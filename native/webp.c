@@ -155,16 +155,20 @@ typedef struct {
 	int opaque;                  /* it has none */
 	Buffer alpha;                /* of all queued pictures */
 	size_t ends[VP8_QUEUE];
+	/* Chunks of pictures without losses, for those that may be smaller like that */
+	Buffer exact;
+	size_t exact_ends[VP8_QUEUE];
+	size_t symbols;              /* of the last picture */
 	int count;
 } Lossy;
 
 /* What the proofs have to know about it, if its encoders are there or not */
 #define LOSSY_COUNT(l) ((l)->count >= 0 && (l)->count <= VP8_QUEUE && (l)->room <= VP8L_AREA && \
-	((l)->open || ((l)->room == 0 && (l)->alpha.room == 0)))
+	((l)->open || ((l)->room == 0 && (l)->alpha.room == 0 && (l)->exact.room == 0)))
 #define LOSSY_STATE(say, l) say(LOSSY_COUNT(l)) \
 	say(growing((l)->vp8, (l)->open, vp8_bytes)) say(growing((l)->vp8l, (l)->open, sizeof(Vp8l))) \
 	VP8L_STATE(say, (l)->open, (l)->vp8l) \
-	say(growing((l)->plane, (l)->room, (l)->room)) say(BUFFER(&(l)->alpha))
+	say(growing((l)->plane, (l)->room, (l)->room)) say(BUFFER(&(l)->alpha)) say(BUFFER(&(l)->exact))
 /* An encoder for lossless pictures, if it's there. say is needs or gives. */
 #define VP8L_STATE(say, there, v) say(!(there) || VP8L_COUNT(v)) say(!(there) || VP8L_TOKENS(v)) say(!(there) || VP8L_SCRATCH(v)) \
 	say(!(there) || VP8L_MASK(v, above)) say(!(there) || VP8L_MASK(v, left))
@@ -181,6 +185,7 @@ PROMISE(
 	gives(growing(l->vp8l, l->open, sizeof(Vp8l)))
 	gives(!l->open || VP8L_EMPTY(l->vp8l))
 	gives(missing(l->plane) && l->room == 0 && missing(l->alpha.data) && l->alpha.size == 0 && l->alpha.room == 0)
+	gives(missing(l->exact.data) && l->exact.size == 0 && l->exact.room == 0)
 )
 {
 	Vp8Tuning tuning;
@@ -203,17 +208,18 @@ lossy_close(Lossy *l)
 PROMISE(
 	needs(object(l, sizeof(Lossy)) && l->room <= VP8L_AREA && VP8(l->vp8))
 	VP8L_NEEDS(l->vp8l)
-	needs(growing(l->plane, l->room, l->room)) needs(BUFFER(&l->alpha))
+	needs(growing(l->plane, l->room, l->room)) needs(BUFFER(&l->alpha)) needs(BUFFER(&l->exact))
 	writes(*l, whole(l->vp8), whole(l->vp8l), heap)
-	frees(l->vp8, l->vp8l, l->plane, l->alpha.data, l->vp8l->tokens, l->vp8l->scratch, l->vp8l->above, l->vp8l->left)
-	gives(!l->open && l->count == 0 && l->room == 0 && l->alpha.size == 0 && l->alpha.room == 0)
-	gives(missing(l->vp8) && missing(l->vp8l) && missing(l->plane) && missing(l->alpha.data))
+	frees(l->vp8, l->vp8l, l->plane, l->alpha.data, l->exact.data, l->vp8l->tokens, l->vp8l->scratch, l->vp8l->above, l->vp8l->left)
+	gives(!l->open && l->count == 0 && l->room == 0 && l->alpha.size == 0 && l->alpha.room == 0 && l->exact.size == 0 && l->exact.room == 0)
+	gives(missing(l->vp8) && missing(l->vp8l) && missing(l->plane) && missing(l->alpha.data) && missing(l->exact.data))
 )
 {
 	vp8_free(l->vp8);
 	vp8l_free(l->vp8l);
 	free(l->plane);
 	free(l->alpha.data);
+	free(l->exact.data);
 	*l = (Lossy) { 0 };
 }
 
@@ -319,7 +325,7 @@ PROMISE(
 	needs(HIDDEN(unseen, w, h))
 	needs(missing(visible) || object(visible, (size_t) w * h))
 	needs(unseen || visible || l->opaque || l->room >= (size_t) w * h)
-	writes(heap, l->count, l->ends, VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(visible); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
+	writes(heap, l->count, l->ends, l->exact_ends, VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(visible); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
 	frees(l->vp8l->tokens, l->vp8l->scratch, l->vp8l->above, l->vp8l->left, l->alpha.data)
 	VP8L_GIVES(l->vp8l)
 	gives(BUFFER_THEN(&l->alpha) && (returned == 0 || returned == 413) && l->count == before(l->count) + 1)
@@ -334,23 +340,31 @@ PROMISE(
 		status = vp8l_alpha(l->vp8l, visible, w, h, search, &l->alpha);
 	else if (!l->opaque)
 		status = vp8l_alpha(l->vp8l, l->plane, w, h, search, &l->alpha);
+	l->exact_ends[l->count] = l->exact.size;
 	l->ends[l->count++] = l->alpha.size;
 	return status;
 }
 
-/* Where the alpha of a queued picture ends. It never needs these limits. */
+/* Where the part of a queued picture ends. It never needs these limits. */
 static size_t
-alpha_end(const Lossy *l, int i)
+part_end(const Buffer *all, const size_t ends[VP8_QUEUE], int i)
 {
-	return i < 0 || i >= VP8_QUEUE ? 0 : l->ends[i] < l->alpha.size ? l->ends[i] : l->alpha.size;
+	return i < 0 || i >= VP8_QUEUE ? 0 : ends[i] < all->size ? ends[i] : all->size;
 }
 
-/* Zero for an opaque picture. */
+/* Zero if it has none */
+static size_t
+part_size(const Buffer *all, const size_t ends[VP8_QUEUE], int i)
+{
+	const size_t start = i > 0 ? part_end(all, ends, i - 1) : 0, end = part_end(all, ends, i);
+	return start < end ? end - start : 0;
+}
+
+/* Zero for an opaque picture */
 static size_t
 alpha_size(const Lossy *l, int i)
 {
-	const size_t start = i > 0 ? alpha_end(l, i - 1) : 0, end = alpha_end(l, i);
-	return start < end ? end - start : 0;
+	return part_size(&l->alpha, l->ends, i);
 }
 
 static size_t
@@ -358,6 +372,14 @@ lossy_size(const Lossy *l, int i)
 {
 	const size_t alpha = alpha_size(l, i);
 	return (alpha ? chunk_size(alpha) : 0) + chunk_size(vp8_size(l->vp8, i));
+}
+
+/* Zero if the picture is smaller with losses */
+static size_t
+exact_size(const Lossy *l, int i)
+{
+	const size_t size = part_size(&l->exact, l->exact_ends, i);
+	return size < lossy_size(l, i) ? size : 0;
 }
 
 /* The header of a chunk. A padding of zero or one byte follows the payload. */
@@ -380,7 +402,7 @@ PROMISE(
 {
 	const size_t alpha = alpha_size(l, i), size = vp8_size(l->vp8, i);
 	if (alpha && !(write_head(out, "ALPH", alpha) &&
-			output_write(out, l->alpha.data + alpha_end(l, i) - alpha, alpha) && output_write(out, "", alpha & 1)))
+			output_write(out, l->alpha.data + part_end(&l->alpha, l->ends, i) - alpha, alpha) && output_write(out, "", alpha & 1)))
 		return 0;
 	return write_head(out, "VP8 ", size) && vp8_write(l->vp8, i, out) && output_write(out, "", size & 1);
 }
@@ -505,32 +527,35 @@ PROMISE(
 }
 
 static int
-add_many_colors(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, Buffer *out)
+add_many_colors(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int edges, Buffer *out)
 PROMISE(
 	ADDS_PICTURE(v, bgra, stride, w, h, out)
 	gives(out->size >= before(out->size))
 )
 {
 	picture_facts(stride, w, h);
-	return vp8l_any(v, (const uint32_t *) bgra, stride / 4, w, h, out);
+	const uint32_t *const pixels = (const uint32_t *) bgra;
+	return edges < 0 ? vp8l_any(v, pixels, stride / 4, w, h, out) : vp8l_drawing(v, pixels, stride / 4, w, h, edges, out);
 }
 
-/* Append the payload of a lossless picture. */
+/* Append the payload of a lossless picture. If it's known to be a drawing, `edges` says about how many
+ * pixels are not like the one to their left. */
+enum { ANY_PICTURE = -1 };
 static int
-add_payload(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, Buffer *out)
+add_payload(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, int edges, Buffer *out)
 PROMISE(
 	ADDS_PICTURE(v, bgra, stride, w, h, out)
 	gives(out->size >= before(out->size))
 )
 {
 	const int status = add_few_colors(v, bgra, stride, w, h, search, out);
-	return status == 415 ? add_many_colors(v, bgra, stride, w, h, out) : status;
+	return status == 415 ? add_many_colors(v, bgra, stride, w, h, edges, out) : status;
 }
 
 /* Append a chunk with its header and padding. After a failure, all memory for
  * the encoder is free again. */
 static int
-add_chunk(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, Buffer *out)
+add_chunk(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, int edges, Buffer *out)
 PROMISE(
 	ADDS_PICTURE(v, bgra, stride, w, h, out)
 	gives(returned || out->size >= before(out->size) + 8)
@@ -540,7 +565,7 @@ PROMISE(
 	if (!buffer_reserve(out, 8))
 		return 413;
 	out->size = head;
-	const int status = add_payload(v, bgra, stride, w, h, search, out);
+	const int status = add_payload(v, bgra, stride, w, h, search, edges, out);
 	const size_t payload = out->size - head;
 	if (status || !buffer_reserve(out, payload & 1)) {
 		vp8l_trim(v);
@@ -634,7 +659,7 @@ PROMISE(
 	int status = 413;
 	if (v && buffer_reserve(&file, 12)) {
 		file.size = 12;
-		status = add_chunk(v, img->frame, 4 * w, w, h, 1, &file);
+		status = add_chunk(v, img->frame, 4 * w, w, h, 1, ANY_PICTURE, &file);
 	}
 	vp8l_free(v);
 	if (status) {
@@ -705,6 +730,8 @@ typedef struct {
 	Rect rect;
 	uint32_t duration;
 	int blend;
+	Rect exact;                  /* its place without losses */
+	int blends;                  /* there, it's transparent where nothing changes */
 	int same;                    /* an earlier frame with this payload */
 } Queued;
 
@@ -763,6 +790,14 @@ struct Movie {
 	uint32_t *screen;
 	uint16_t *seen;
 	int step;                    /* of waves of brightness */
+	int solid;                   /* Is all of the screen opaque? */
+	/* Room for the pixels of a frame without losses. It's optional. */
+	int room;
+	uint32_t *pixels;
+	/* The pixels that all frames together may still have more than they count for the limits */
+	int spare;
+	int rate;                    /* the bytes that such frames needed for 256 units of work, see copy_changed() */
+	unsigned lost;               /* the last pictures that were larger like that */
 	/* Recent rectangles, with their hidden squares behind them. Later
 	 * frames often repeat one of them. */
 	int slots, next;
@@ -1052,17 +1087,26 @@ static int
 write_lossy(Movie *m, Queued q, int index, int picture)
 PROMISE(
 	needs(WRITER(m) && QUEUED(q) && VP8(m->lossy.vp8))
-	needs(BUFFER(&m->lossy.alpha))
+	needs(BUFFER(&m->lossy.alpha) && BUFFER(&m->lossy.exact))
 	writes(WRITES_FRAME(m), whole(m->lossy.vp8))
 )
 {
+	const Lossy *const l = &m->lossy;
+	const size_t exact = exact_size(l, picture);
+	const uint8_t *chunk = NULL;
 	Payload p;
-	const int status = start_frame(m, q, lossy_size(&m->lossy, picture), &p);
+	if (exact) {
+		chunk = l->exact.data + (part_end(&l->exact, l->exact_ends, picture) - exact);
+		/* The limits of its sides are never reached. */
+		q.rect = (Rect) { q.exact.x, q.exact.y, between(1, q.exact.w, MOST_SAMPLES), between(1, q.exact.h, MOST_SAMPLES) };
+		q.blend = q.blends;
+	}
+	const int status = start_frame(m, q, exact ? exact : lossy_size(l, picture), &p);
 	if (status)
 		return status;
-	if (!lossy_write(&m->lossy, picture, &m->out))
+	if (!(exact ? output_write(&m->out, chunk, exact) : lossy_write(l, picture, &m->out)))
 		return 413;
-	p.alpha = alpha_size(&m->lossy, picture) > 0;
+	p.alpha = exact ? exact > 12 && chunk[12] & ALPHA_FLAG : alpha_size(l, picture) > 0;
 	end_frame(m, index, &p);
 	return 0;
 }
@@ -1071,7 +1115,7 @@ PROMISE(
 static void
 clear_queue(Movie *m)
 {
-	m->lossy.count = m->lossy.alpha.size = 0;
+	m->lossy.count = m->lossy.alpha.size = m->lossy.exact.size = 0;
 	m->waiting = 0;
 }
 
@@ -1091,9 +1135,9 @@ flush(Movie *m)
 PROMISE(
 	needs(WRITER(m) && m->waiting >= 0 && m->waiting <= VP8_QUEUE)
 	needs(growing(m->lossy.vp8, m->lossy.open, vp8_bytes))
-	needs(BUFFER(&m->lossy.alpha))
-	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size; m->lossy.open: whole(m->lossy.vp8))
-	gives(m->waiting == 0 && m->lossy.count == 0 && m->lossy.alpha.size == 0)
+	needs(BUFFER(&m->lossy.alpha)) needs(BUFFER(&m->lossy.exact))
+	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size; m->lossy.open: whole(m->lossy.vp8))
+	gives(m->waiting == 0 && m->lossy.count == 0 && m->lossy.alpha.size == 0 && m->lossy.exact.size == 0)
 )
 {
 	const int count = m->waiting;
@@ -1342,7 +1386,7 @@ PROMISE(
 		return repeat_frame(m, q, m->frames);
 	m->coded.size = 0;
 	picture_facts(stride, w, h);
-	if (add_chunk(v, pixels, stride, w, h, 0, &m->coded) || too_large(q, m->coded.size)) {
+	if (add_chunk(v, pixels, stride, w, h, 0, ANY_PICTURE, &m->coded) || too_large(q, m->coded.size)) {
 		free(m->coded.data);
 		m->coded = (Buffer) { 0 };
 		return add_plain(m, q, pixels, stride);
@@ -1379,12 +1423,12 @@ enum { SYMBOLS = 1 << 19 };
 #define LOSSY_OPEN(m) \
 	needs(WRITER(m) && (m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE && (m)->lossy.open && LOSSY_COUNT(&(m)->lossy)) \
 	needs(VP8((m)->lossy.vp8)) VP8L_NEEDS((m)->lossy.vp8l) \
-	needs(growing((m)->lossy.plane, (m)->lossy.room, (m)->lossy.room)) needs(BUFFER(&(m)->lossy.alpha))
+	needs(growing((m)->lossy.plane, (m)->lossy.room, (m)->lossy.room)) needs(BUFFER(&(m)->lossy.alpha)) needs(BUFFER(&(m)->lossy.exact))
 #define LOSSY_STAYS(m) VP8L_GIVES((m)->lossy.vp8l) \
 	gives(LOSSY_COUNT(&(m)->lossy) && (m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE) \
-	gives(renewed((m)->lossy.plane, (m)->lossy.room, (m)->lossy.room)) gives(BUFFER_THEN(&(m)->lossy.alpha))
-#define WRITES_LOSSY(m) (m)->lossy.opaque, pointer((m)->lossy.plane), (m)->lossy.room, (m)->lossy.alpha, (m)->lossy.count, \
-	bytes((m)->lossy.ends, sizeof((m)->lossy.ends)), whole((m)->lossy.vp8), VP8L_ALL((m)->lossy.vp8l); \
+	gives(renewed((m)->lossy.plane, (m)->lossy.room, (m)->lossy.room)) gives(BUFFER_THEN(&(m)->lossy.alpha)) gives((m)->lossy.exact.size <= (m)->lossy.exact.room)
+#define WRITES_LOSSY(m) (m)->lossy.opaque, pointer((m)->lossy.plane), (m)->lossy.room, (m)->lossy.alpha, (m)->lossy.count, (m)->lossy.symbols, (m)->lossy.exact.size, \
+	bytes((m)->lossy.ends, sizeof((m)->lossy.ends)), bytes((m)->lossy.exact_ends, sizeof((m)->lossy.exact_ends)), whole((m)->lossy.vp8), VP8L_ALL((m)->lossy.vp8l); \
 	IF_ANY((m)->lossy.plane); IF_ANY((m)->lossy.alpha.data)
 #define FREES_LOSSY(m) (m)->lossy.vp8l->tokens, (m)->lossy.vp8l->scratch, (m)->lossy.vp8l->above, (m)->lossy.vp8l->left, \
 	(m)->lossy.plane, (m)->lossy.alpha.data
@@ -1395,9 +1439,9 @@ queue_room(Movie *m, size_t area, int alone)
 PROMISE(
 	needs(WRITER(m) && m->waiting >= 0 && m->waiting <= VP8_QUEUE && m->lossy.open && LOSSY_COUNT(&m->lossy))
 	needs(VP8(m->lossy.vp8))
-	needs(BUFFER(&m->lossy.alpha))
-	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, whole(m->lossy.vp8))
-	gives(m->waiting >= 0 && m->waiting < VP8_QUEUE && m->lossy.count >= 0 && m->lossy.count < VP8_QUEUE && m->lossy.alpha.size <= m->lossy.alpha.room)
+	needs(BUFFER(&m->lossy.alpha)) needs(BUFFER(&m->lossy.exact))
+	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size, whole(m->lossy.vp8))
+	gives(m->waiting >= 0 && m->waiting < VP8_QUEUE && m->lossy.count >= 0 && m->lossy.count < VP8_QUEUE && m->lossy.alpha.size <= m->lossy.alpha.room && m->lossy.exact.size <= m->lossy.exact.room)
 )
 {
 	/* A picture is never without its frame. */
@@ -1411,9 +1455,9 @@ finish_frame(Movie *m, Queued q, int alone)
 PROMISE(
 	needs(WRITER(m) && QUEUED(q) && m->waiting >= 0 && m->waiting < VP8_QUEUE && m->lossy.open && LOSSY_COUNT(&m->lossy))
 	needs(VP8(m->lossy.vp8))
-	needs(BUFFER(&m->lossy.alpha))
-	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, bytes(m->queue, sizeof(m->queue)), whole(m->lossy.vp8))
-	gives(m->waiting >= 0 && m->waiting <= VP8_QUEUE && m->lossy.count >= 0 && m->lossy.count <= VP8_QUEUE && m->lossy.alpha.size <= m->lossy.alpha.room)
+	needs(BUFFER(&m->lossy.alpha)) needs(BUFFER(&m->lossy.exact))
+	writes(WRITES_FRAME(m), m->waiting, m->lossy.count, m->lossy.alpha.size, m->lossy.exact.size, bytes(m->queue, sizeof(m->queue)), whole(m->lossy.vp8))
+	gives(m->waiting >= 0 && m->waiting <= VP8_QUEUE && m->lossy.count >= 0 && m->lossy.count <= VP8_QUEUE && m->lossy.alpha.size <= m->lossy.alpha.room && m->lossy.exact.size <= m->lossy.exact.room)
 )
 {
 	if (!alone) {
@@ -1447,6 +1491,8 @@ PROMISE(
 		return status;
 	if (picture) {
 		Lossy *const l = &m->lossy;
+		/* The encoder still knows those of the pictures before, if they are written already. */
+		const size_t before = l->count ? vp8_symbols(l->vp8) : 0;
 		if (visible) {
 			picture_facts(stride, w, h);
 			status = vp8_add(l->vp8, pixels, stride, w, h, visible, 1) ? 0 : 413;
@@ -1455,6 +1501,7 @@ PROMISE(
 			status = lossy_add(l, pixels, stride, w, h, hidden, 1);
 		if (!status)
 			status = lossy_alpha(l, visible ? NULL : hidden, visible, w, h, 0);
+		l->symbols = vp8_symbols(l->vp8) - before;
 		/* This one can need too much memory. Its pixels are still there. */
 		if (alone && (status || !vp8_flush(m->lossy.vp8) || too_large(q, lossy_size(&m->lossy, 0))))
 			return TOO_LARGE;
@@ -1509,6 +1556,10 @@ PROMISE(
 
 /* ---- Movies ---- */
 
+/* The most pixels of a rectangle without losses in a lossy file */
+enum { MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, LEAST_RATE = 32, START_RATE = 77, MOST_LOST = 8 };
+#define ROOM(m) ((m)->room >= 0 && (m)->room <= MOST_EXACT && ((m)->room == 0 || ((m)->rate >= LEAST_RATE && (m)->rate <= 256)) && growing((m)->pixels, (m)->room, 4 * (m)->room))
+
 /* In promises: what is true between two calls. All buffers belong to the
  * movie. say is needs or gives. */
 #define MOVIE_SIZES(m) (VP8L_SIDES((m)->width, (m)->height) && (m)->frames >= 0 && (m)->frames <= MOST_FRAMES && \
@@ -1525,6 +1576,8 @@ PROMISE(
 	say(growing((m)->visible, (m)->shows, VISIBLE_SIZE(m))) \
 	say(growing((m)->screen, (m)->leaves, 4 * PRODUCT((m)->height, (m)->width))) \
 	say(growing((m)->seen, (m)->leaves, 2 * PRODUCT((m)->height, MARK_WORDS((m)->width)) + 2)) \
+	say(ROOM(m)) \
+	say((m)->spare >= 0 && (m)->spare <= MOST_FRAME_RESULTS) \
 	say(growing((m)->saved, (m)->slots, PRODUCT((m)->slots, SLOT_BYTES((m)->width, (m)->height)))) \
 	say(growing((m)->png, (m)->has_png, png_movie_bytes))
 
@@ -1538,7 +1591,7 @@ open_movie(Movie *m)
 PROMISE(
 	needs(object(m, sizeof(Movie)))
 	writes(pointer(m->head), pointer(m->before), pointer(m->vp8l), pointer(m->coded.data), pointer(m->lossy.vp8), pointer(m->lossy.vp8l),
-		pointer(m->lossy.plane), pointer(m->lossy.alpha.data), pointer(m->hidden), pointer(m->visible), pointer(m->screen), pointer(m->seen), pointer(m->saved), pointer(m->png))
+		pointer(m->lossy.plane), pointer(m->lossy.alpha.data), pointer(m->hidden), pointer(m->visible), pointer(m->screen), pointer(m->seen), pointer(m->pixels), pointer(m->lossy.exact.data), pointer(m->saved), pointer(m->png))
 	gives(MOVIE_SIZES(m))
 	MOVIE_STATE(gives, m)
 )
@@ -1612,6 +1665,7 @@ movie_free(Movie *m)
 	free(m->visible);
 	free(m->screen);
 	free(m->seen);
+	free(m->pixels);
 	free(m);
 }
 
@@ -1661,7 +1715,10 @@ begin(Movie *m, const Image *img)
 {
 	const int w = m->width, h = m->height;
 	const uint32_t size = picture_size(w, h);
-	prepare_encoding(img, &m->config);
+	/* Each frame can be the smaller one of a lossy and a lossless picture. Otherwise, the colors of the
+	 * first one decide. */
+	if (m->careful || !img->frame)
+		prepare_encoding(img, &m->config);
 	if (m->config.lossless) {
 		if (!m->brief) {
 			m->before = calloc(size, 1);
@@ -1687,6 +1744,14 @@ begin(Movie *m, const Image *img)
 	m->head = head;
 	if (img->frame && !m->config.lossless && !m->careful && !m->leaves)
 		remember_screen(m);
+	if (!m->config.lossless && !m->careful) {
+		const int most = 16 * MARK_WORDS(w) * h;
+		m->room = most < MOST_EXACT ? most : MOST_EXACT;
+		m->pixels = malloc(4 * m->room);
+		m->room = m->pixels ? m->room : 0;
+		m->rate = START_RATE;
+	}
+	m->spare = MOST_FRAME_RESULTS;
 	m->begun = 1;
 	return 0;
 }
@@ -1791,15 +1856,44 @@ PROMISE(
 	return (Rect) { x, y, between(1, right - x, w - x), between(1, bottom - y, h - y) };
 }
 
-/* Compare pixels as they are. For planes use the same rounding as
- * for the colors of neighboring groups in the GIF reader. */
+/* U and V of a pixel, in levels */
+typedef struct {
+	int u, v;
+} Tint;
+static inline Tint
+tint_of(const uint8_t *pixel)
+{
+	const int blue = pixel[0], green = pixel[1], red = pixel[2];
+	return (Tint) { (112 * blue - 74 * green - 38 * red) / 256, (112 * red - 94 * green - 18 * blue) / 256 };
+}
+
+/* Behind an edge, a decoder has a quarter of the color from the other side. So nobody sees a difference of the
+ * colors up to the step for waves of brightness: a quarter of it is also what a pixel may differ by, see slack_of(). */
 static inline int
-edge_change(const uint8_t *a, int distance, int n, int pixels)
+far_tints(Tint a, Tint b, int step)
+{
+	return abs(a.u - b.u) > step || abs(a.v - b.v) > step;
+}
+
+/* Can somebody see a difference between the colors of visible pixels? `step` is zero to compare all bytes. For planes, it's
+ * PLANES, with the same rounding as for the colors of neighboring groups in the GIF reader. */
+enum { PLANES = -1 };
+static inline int
+edge_change(const uint8_t *a, int distance, int n, int step)
 PROMISE(needs(n >= 1 && n <= 1 << 15 && distance >= n && distance <= 1 << 16 && object(a, distance + n)) writes())
 {
 	const uint8_t *const b = a + distance;
-	if (pixels)
+	if (!step)
 		return memcmp(a, b, n);
+	if (step != PLANES) {
+		if (!memcmp(a, b, n))
+			return 0;
+		for (int i = 0; i + 4 <= n; i += 4)
+		COUNTS(i, n)
+			if (a[i + 3] && b[i + 3] && far_tints(tint_of(a + i), tint_of(b + i), step))
+				return 1;
+		return 0;
+	}
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n)
 		if (((a[i] + 8) ^ (b[i] + 8)) >= 16)
@@ -1811,14 +1905,14 @@ PROMISE(needs(n >= 1 && n <= 1 << 15 && distance >= n && distance <= 1 << 16 && 
  * across the cut. Is there a difference, even at a corner? Columns here
  * are bytes: one per color in a plane, eight per pair of BGRA pixels. */
 static int
-cuts_color(const uint8_t *p, int stride, int w, int h, Rect r, int pixels)
+cuts_color(const uint8_t *p, int stride, int w, int h, Rect r, int step)
 PROMISE(
 	needs(w >= 1 && w <= stride && stride <= 1 << 15 && h >= 1 && h <= MOST_SAMPLES && PART_OF(r, w, h))
 	needs(PRODUCT(h - 1, stride) <= 1 << 28 && object(p, PRODUCT(h - 1, stride) + w))
 	writes()
 )
 {
-	const int dx = pixels ? 8 : 1, dy = pixels ? 2 : 1, right = r.x + r.w, bottom = r.y + r.h;
+	const int dx = step == PLANES ? 1 : 8, dy = step == PLANES ? 1 : 2, right = r.x + r.w, bottom = r.y + r.h;
 	if (!r.x && !r.y && right == w && bottom == h)
 		return 0;
 	/* There can be half a pair at the end of a side. */
@@ -1828,9 +1922,9 @@ PROMISE(
 	for (int i = 0; i < dy; i++)
 	COUNTS(i, dy)
 	{
-		if (r.y && edge_change(p + lines_start(r.y - dy + i, dy, h - 1, stride) + r.x, dy * stride, r.w, pixels))
+		if (r.y && edge_change(p + lines_start(r.y - dy + i, dy, h - 1, stride) + r.x, dy * stride, r.w, step))
 			return 1;
-		if (bottom < h && edge_change(p + lines_start(bottom - dy + i, dy, h - 1, stride) + r.x, dy * stride, r.w, pixels))
+		if (bottom < h && edge_change(p + lines_start(bottom - dy + i, dy, h - 1, stride) + r.x, dy * stride, r.w, step))
 			return 1;
 	}
 	if (r.x || right < w) {
@@ -1839,23 +1933,58 @@ PROMISE(
 		COUNTS(y, end)
 		{
 			const uint8_t *const row = p + row_offset(y, h, stride);
-			if ((r.x && edge_change(row + r.x - dx, dx, dx, pixels)) || (right < w && edge_change(row + right - dx, dx, dx, pixels)))
+			if ((r.x && edge_change(row + r.x - dx, dx, dx, step)) || (right < w && edge_change(row + right - dx, dx, dx, step)))
 				return 1;
 		}
 	}
 	return 0;
 }
 
-/* An empty group along a cut can borrow a different color from its
- * neighbors on either side, even when the pixels agree across the cut.
- * A row or column of empty groups alone lends no color across it. */
+/* Do the visible pixels of a rectangle have about the same color? */
+#define TINTS(low, high) ((low).u >= -256 && (low).u <= 256 && (low).v >= -256 && (low).v <= 256 && \
+	(high).u >= -256 && (high).u <= 256 && (high).v >= -256 && (high).v <= 256)
 static int
-mixed_edge(const uint8_t *p, int w, int h, Rect r)
+same_tint(const uint8_t *p, int w, int h, Rect r, int step)
 PROMISE(
-	needs(CANVAS(p, w, h) && PART_OF(r, w, h))
+	needs(CANVAS(p, w, h) && PART_OF(r, w, h) && step >= 0 && step <= 1000)
 	writes()
 )
 {
+	Tint low = { 256, 256 }, high = { -256, -256 };
+	for (int y = r.y; y < r.y + r.h; y++)
+	LOOP(writes(y, low, high) keeps(y >= r.y && y <= r.y + r.h && TINTS(low, high)) lessens(r.y + r.h - y))
+	{
+		const uint8_t *const row = p + 4 * line_start(y, h, w);
+		for (int x = r.x; x < r.x + r.w; x++)
+		LOOP(writes(x, low, high) keeps(x >= r.x && x <= r.x + r.w && TINTS(low, high)) lessens(r.x + r.w - x))
+		{
+			if (!row[4 * x + 3])
+				continue;
+			const Tint t = tint_of(row + 4 * x);
+			low = (Tint) { t.u < low.u ? t.u : low.u, t.v < low.v ? t.v : low.v };
+			high = (Tint) { larger(t.u, high.u), larger(t.v, high.v) };
+			if (far_tints(low, high, step))
+				return 0;
+		}
+	}
+	return 1;
+}
+
+/* An empty group along a cut can borrow a different color from its
+ * neighbors on either side, even when the pixels agree across the cut.
+ * A row or column of empty groups alone lends no color across it, and nobody sees which one of
+ * the visible pixels around it lends its color if these are all about the same. */
+static int
+mixed_edge(const uint8_t *p, int w, int h, Rect r, int step)
+PROMISE(
+	needs(CANVAS(p, w, h) && PART_OF(r, w, h) && step >= 0 && step <= 1000)
+	writes()
+)
+{
+	const int left = larger(0, r.x - 2), top = larger(0, r.y - 2);
+	const Rect around = { left, top, between(1, r.x + r.w + 2, w) - left, between(1, r.y + r.h + 2, h) - top };
+	if (step && same_tint(p, w, h, around, step))
+		return 0;
 	unsigned kinds = 0;
 	for (int y = 0; y < r.h; y += 2)
 	COUNTS(y, r.h + 1, kinds)
@@ -1877,9 +2006,9 @@ PROMISE(
 }
 
 static int
-cuts_pixels(const uint8_t *p, int w, int h, Rect r, int reach)
+cuts_pixels(const uint8_t *p, int w, int h, Rect r, int clear, int step)
 PROMISE(
-	needs(CANVAS(p, w, h) && PART_OF(r, w, h))
+	needs(CANVAS(p, w, h) && PART_OF(r, w, h) && step >= 0 && step <= 1000)
 	writes()
 )
 {
@@ -1887,14 +2016,69 @@ PROMISE(
 		return 0;
 	(void) part_start((Rect) { 0, 0, w, h }, w, h);
 	const Rect bytes = { 4 * r.x, r.y, 4 * r.w, r.h };
-	if (r.w < 2 || r.h < 2 || cuts_color(p, 4 * w, 4 * w, h, bytes, 1))
+	if (r.w < 2 || r.h < 2 || cuts_color(p, 4 * w, 4 * w, h, bytes, step))
 		return 1;
 	const int right = r.x + r.w, bottom = r.y + r.h;
-	return reach == 4 && (
-		(r.x && mixed_edge(p, w, h, (Rect) { r.x, r.y, 2, r.h })) ||
-		(right < w && mixed_edge(p, w, h, (Rect) { right - 2, r.y, 2, r.h })) ||
-		(r.y && mixed_edge(p, w, h, (Rect) { r.x, r.y, r.w, 2 })) ||
-		(bottom < h && mixed_edge(p, w, h, (Rect) { r.x, bottom - 2, r.w, 2 })));
+	return clear && (
+		(r.x && mixed_edge(p, w, h, (Rect) { r.x, r.y, 2, r.h }, step)) ||
+		(right < w && mixed_edge(p, w, h, (Rect) { right - 2, r.y, 2, r.h }, step)) ||
+		(r.y && mixed_edge(p, w, h, (Rect) { r.x, r.y, r.w, 2 }, step)) ||
+		(bottom < h && mixed_edge(p, w, h, (Rect) { r.x, bottom - 2, r.w, 2 }, step)));
+}
+
+/* Does the edge of a rectangle on this side cut colors that belong together? */
+enum { LEFT, RIGHT, TOP, BOTTOM };
+static int
+side_cuts(const uint8_t *p, int w, int h, Rect r, int side, int step)
+PROMISE(
+	needs(CANVAS(p, w, h) && PART_OF(r, w, h) && step >= 0 && step <= 1000 && side >= LEFT && side <= BOTTOM)
+	needs(side == LEFT ? r.x > 0 : side == RIGHT ? r.x + r.w < w : side == TOP ? r.y > 0 : r.y + r.h < h)
+	writes()
+)
+{
+	const int right = r.x + r.w, bottom = r.y + r.h;
+	/* Only what is next to this edge counts. The part of the canvas has two more pixels at its ends. */
+	const int x = larger(0, r.x - 2), y = larger(0, r.y - 2), columns = between(1, right + 2, w) - x, rows = between(1, bottom + 2, h) - y;
+	const Rect bytes = side == LEFT ? (Rect) { 4 * r.x, 0, 4 * (w - r.x), rows } : side == RIGHT ? (Rect) { 0, 0, 4 * right, rows }
+		: side == TOP ? (Rect) { 0, r.y, 4 * columns, h - r.y } : (Rect) { 0, 0, 4 * columns, bottom };
+	const int across = side <= RIGHT;
+	const uint8_t *const part = p + (across ? 4 * line_start(y, h, w) : 4u * x);
+	if (cuts_color(part, 4 * w, across ? 4 * w : 4 * columns, across ? rows : h, bytes, step))
+		return 1;
+	return mixed_edge(p, w, h, side == LEFT ? (Rect) { r.x, r.y, between(1, 2, r.w), r.h }
+		: side == RIGHT ? (Rect) { larger(r.x, right - 2), r.y, between(1, 2, r.w), r.h }
+		: side == TOP ? (Rect) { r.x, r.y, r.w, between(1, 2, r.h) } : (Rect) { r.x, larger(r.y, bottom - 2), r.w, between(1, 2, r.h) }, step);
+}
+
+/* Move the edges of a rectangle outwards until they don't cut colors. It takes at most four looks along an edge to
+ * add two rows or columns, so the work is in proportion to the result. */
+static Rect
+uncut(const uint8_t *p, int w, int h, Rect r, int step)
+PROMISE(
+	needs(CANVAS(p, w, h) && EVEN_PART(r, w, h) && step >= 0 && step <= 1000)
+	writes()
+	gives(EVEN_PART(returned, w, h))
+)
+{
+	for (int clean = 0, side = LEFT; clean < 4; side = (side + 1) & 3) {
+		const int left = r.x, top = r.y, right = r.x + r.w, bottom = r.y + r.h;
+		const int ends = side == LEFT ? !left : side == RIGHT ? right == w : side == TOP ? !top : bottom == h;
+		if (ends || !side_cuts(p, w, h, r, side, step)) {
+			clean++;
+			continue;
+		}
+		clean = 0;
+		if (side == LEFT)
+			r = (Rect) { left - 2, top, r.w + 2, r.h };
+		else if (side == RIGHT)
+			r.w = between(1, r.w + 2, w - left);
+		else if (side == TOP)
+			r = (Rect) { left, top - 2, r.w, r.h + 2 };
+		else
+			r.h = between(1, r.h + 2, h - top);
+		side = (side + 3) & 3; /* Go on with the same one. */
+	}
+	return r;
 }
 
 /* Give the decoder the real neighbors, but leave the outermost pixels
@@ -1933,7 +2117,7 @@ PROMISE(
 	fewer_macroblocks(r.w, r.h, w, h);
 	smaller_part(r, w, h);
 	if (unseen_marks(marks, w, h, r, changed, reach, m->hidden) >= LEAST_HIDDEN / 16 || border) {
-		if (is_opaque(frame + 4 * part_start(r, w, h), 4 * w, r.w, r.h))
+		if (m->solid || is_opaque(frame + 4 * part_start(r, w, h), 4 * w, r.w, r.h))
 			return KEEPS_HIDDEN;
 		/* A smaller GIF may have partial alpha. A neighbor lending it a
 		 * different color needs a replacement, not a second coat of it. */
@@ -1948,6 +2132,172 @@ PROMISE(
 	}
 	memset(m->hidden, 0, sizeof(Unseen) * all);
 	return KEEPS_NOTHING;
+}
+
+/* ---- Frames without losses between lossy ones ---- */
+
+/* In promises: columns with whole words of marks, and rows of a canvas */
+#define MARKED_PART(r, w, h) ((r).x >= 0 && (r).x < (w) && (r).x % 16 == 0 && (r).w >= 16 && (r).w % 16 == 0 && \
+	(r).w <= 16 * MARK_WORDS(w) - (r).x && (r).y >= 0 && (r).h >= 1 && (r).h <= (h) && (r).y <= (h) - (r).h)
+
+/* The words with marks for a rectangle. Its rows begin with an even one, as those of a frame. */
+static Rect
+marked_part(Rect r, int w, int h)
+PROMISE(
+	needs(VP8L_SIDES(w, h) && PART_OF(r, w, h))
+	writes()
+	gives(MARKED_PART(returned, w, h) && returned.y % 2 == 0)
+)
+{
+	const int x = r.x & ~15, y = r.y & ~1;
+	(void) w, (void) h;
+	return (Rect) { x, y, ((r.x + r.w + 15) & ~15) - x, r.y + r.h - y };
+}
+
+/* Four pixels, or zero for those without a mark or without alpha. fine stays if those with a mark are opaque. */
+INLINE vec
+marked_pixels(const uint32_t *pixels, unsigned marks, vec *fine)
+{
+	const vec bits = wasm_i32x4_const(1, 2, 4, 8);
+	const vec has = wasm_i32x4_eq(wasm_v128_and(wasm_i32x4_splat(marks), bits), bits);
+	const vec four = wasm_v128_and(wasm_v128_load(pixels), has);
+	*fine = wasm_v128_and(*fine, wasm_i32x4_eq(has, wasm_u32x4_gt(four, SPLAT32(0xfeffffff))));
+	return wasm_v128_and(four, wasm_u32x4_gt(four, SPLAT32(0xffffff)));
+}
+
+/* A bit for each of 16 pixels */
+INLINE unsigned
+marks_of(vec a, vec b, vec c, vec d)
+{
+	return wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(a, b), wasm_i16x8_narrow_i32x4(c, d)));
+}
+
+/* Which pixels are not like the one to their left? */
+INLINE vec
+edges_of(vec left, vec pixels)
+{
+	return wasm_i32x4_ne(pixels, wasm_i32x4_shuffle(left, pixels, 3, 4, 5, 6));
+}
+
+/* Copy the pixels of a part that have marks, or all of them if there are none. The others get
+ * transparent, and so does what is above `first`, whose marks are unknown. Returns how much work it is to store
+ * them: one for each pixel that isn't like the one to its left, and five if it isn't like the one above either.
+ * It's -1 if that is more than `most`, or if a pixel with a mark isn't opaque. */
+STEP int
+copy_changed(const uint32_t *frame, int w, int h, Rect r, int first, const uint16_t *marks, int most, uint32_t *out)
+PROMISE(
+	needs(CANVAS(frame, w, h) && MARKED_PART(r, w, h) && (missing(marks) || MARKED(marks, w, h)))
+	needs(most >= 0 && most <= MOST_WORK && PRODUCT(r.h, r.w) <= MOST_EXACT && object(out, 4 * PRODUCT(r.h, r.w)))
+	writes(whole(out))
+)
+{
+	static const uint32_t nothing[16];
+	const int words = MARK_WORDS(w), start = r.x >> 4, end = start + (r.w >> 4);
+	int work = 0;
+	for (int y = 0; y < r.h; y++)
+	LOOP(writes(y, work, whole(out)) keeps(y >= 0 && y <= r.h && work >= 0 && work <= most) lessens(r.h - y))
+	{
+		const uint32_t *const row = frame + line_start(r.y + y, h, w);
+		const uint16_t *const line = marks ? marks + line_start(r.y + y, h, words) : NULL;
+		uint32_t *const to = out + line_start(y, r.h, r.w);
+		vec last = SPLAT32(0), fine = SPLAT32(-1);
+		for (int word = start; word < end; word++)
+		LOOP(
+			writes(word, work, last, fine, whole(out))
+			keeps(word >= start && word <= end && work >= entered(work) && work <= entered(work) + 80 * (word - start))
+			lessens(end - word)
+		)
+		{
+			const int n = w - 16 * word < 16 ? w - 16 * word : 16;
+			const unsigned bits = r.y + y < first ? 0 : (line ? line[word] : 0xffff) & ((1u << n) - 1);
+			uint32_t *const now = to + 16 * (word - start), some[16] = { 0 };
+			if (!bits) {
+				memset(now, 0, 64);
+				work += wasm_i32x4_extract_lane(last, 3) != 0;
+				last = SPLAT32(0);
+				continue;
+			}
+			if (n < 16)
+				memcpy(some, row + 16 * word, 4 * (n & 15));
+			const uint32_t *const from = n < 16 ? some : row + 16 * word;
+			const vec a = marked_pixels(from, bits, &fine), b = marked_pixels(from + 4, bits >> 4, &fine);
+			const vec c = marked_pixels(from + 8, bits >> 8, &fine), d = marked_pixels(from + 12, bits >> 12, &fine);
+			const uint32_t *const above = y ? now - r.w : nothing;
+			const unsigned edges = marks_of(edges_of(last, a), edges_of(a, b), edges_of(b, c), edges_of(c, d));
+			const unsigned other = marks_of(wasm_i32x4_ne(a, wasm_v128_load(above)), wasm_i32x4_ne(b, wasm_v128_load(above + 4)),
+				wasm_i32x4_ne(c, wasm_v128_load(above + 8)), wasm_i32x4_ne(d, wasm_v128_load(above + 12)));
+			work += __builtin_popcount(edges) + 4 * __builtin_popcount(edges & other);
+			wasm_v128_store(now, a);
+			wasm_v128_store(now + 4, b);
+			wasm_v128_store(now + 8, c);
+			wasm_v128_store(now + 12, d);
+			last = d;
+		}
+		if (work > most || (marks && !wasm_i32x4_all_true(fine)))
+			return -1;
+	}
+	return work;
+}
+
+/* A lossy frame has whole squares of 4 × 4 pixels. If only a few pixels change, these alone often need
+ * fewer bytes without losses. So code the last picture in the queue like that, too, if an estimate says that
+ * it may be smaller. Without marks, this is the first frame, and everything has changed. */
+static void
+code_exact(Movie *m, const uint32_t *frame, Rect changed, const uint16_t *marks, int clear)
+PROMISE(
+	LOSSY_OPEN(m)
+	needs(m->waiting >= 1 && m->lossy.count >= 1 && SLOTS_OF(m) && m->room >= 1 && ROOM(m))
+	needs(CANVAS(frame, m->width, m->height) && PART_OF(changed, m->width, m->height))
+	needs(missing(marks) || MARKED(marks, m->width, m->height))
+	writes(heap, bytes(m->queue, sizeof(m->queue)), bytes(m->recent, sizeof(m->recent)), m->rate, m->lost, m->lossy.exact, bytes(m->lossy.exact_ends, sizeof(m->lossy.exact_ends)),
+		whole(m->pixels), VP8L_ALL(m->lossy.vp8l); IF_ANY(m->lossy.exact.data))
+	frees(m->lossy.vp8l->tokens, m->lossy.vp8l->scratch, m->lossy.vp8l->above, m->lossy.vp8l->left, m->lossy.exact.data)
+	VP8L_GIVES(m->lossy.vp8l)
+	gives(BUFFER_THEN(&m->lossy.exact))
+)
+{
+	Lossy *const l = &m->lossy;
+	const int w = m->width, h = m->height, last = l->count - 1;
+	const Rect r = marked_part(changed, w, h);
+	if (product(r.h, r.w) > (uint32_t) m->room)
+		return;
+	/* If this was in vain several times, only try every fourth picture. */
+	if (m->lost >= MOST_LOST && marks && ++m->lost % 4)
+		return;
+	/* Most symbols need a little more than 3 / 8 of a byte. How many bytes a frame needs without losses for
+	 * its work depends on the pictures, so the last ones tell. Patterns with few colors can need far less. */
+	const size_t guess = alpha_size(l, last) + 40 + l->symbols / 8 * 3;
+	const int lossy = guess < MOST_WORK ? (int) guess : MOST_WORK;
+	const int few = !marks && palette_count((const uint8_t *) frame, w, h, 4 * w, 64, 0) <= 64;
+	const int most = few ? MOST_WORK : between(0, 256 * lossy / m->rate, MOST_WORK);
+	int blends = marks != NULL, work = copy_changed(frame, w, h, r, changed.y, marks, most, m->pixels);
+	/* Transparent pixels can't change what is on the screen. But the whole rectangle can replace it. */
+	if (work < 0 && blends && clear) {
+		blends = 0;
+		work = copy_changed(frame, w, h, r, r.y, NULL, most, m->pixels);
+	}
+	m->lost += m->lost < MOST_LOST;
+	if (work < 0) {
+		/* Look again from time to time. */
+		m->rate -= (m->rate - START_RATE) / 8;
+		return;
+	}
+	const Rect frame_part = { changed.x & ~1, r.y, changed.x + changed.w - (changed.x & ~1), r.h };
+	const uint32_t start = part_start((Rect) { frame_part.x - r.x, 0, frame_part.w, r.h }, r.w, r.h);
+	const size_t old = l->exact.size;
+	if (add_chunk(l->vp8l, (const uint8_t *) (m->pixels + start), 4 * r.w, frame_part.w, r.h, 0, work * 2 / 7, &l->exact))
+		return;
+	/* A chunk begins with about 40 bytes that don't depend on the work. */
+	if (l->exact.size - old < guess)
+		m->lost = 0;
+	const size_t size = l->exact.size - old, rate = size > 40 ? (size - 40) * 256 / (work + 1) : 0;
+	m->rate = (m->rate + (rate < LEAST_RATE ? LEAST_RATE : rate < 256 ? (int) rate : 256)) / 2;
+	m->queue[m->waiting - 1].exact = frame_part;
+	m->queue[m->waiting - 1].blends = blends;
+	l->exact_ends[last] = l->exact.size;
+	/* It's transparent where nothing changes this time, so no later frame can repeat it. */
+	if (m->slots)
+		m->recent[m->next ? m->next - 1 : m->slots - 1].w = 0;
 }
 
 /* The encoders of lossy frames. Returns an HTTP status, or 0. */
@@ -1982,6 +2332,7 @@ typedef struct {
 	int from;
 	int hides;                   /* the squares in m->hidden */
 	int exact;                   /* a frame without losses in a lossy file */
+	int clear;                   /* some of its pixels aren't opaque */
 } Picked;
 
 static Picked
@@ -2019,7 +2370,7 @@ PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)))
 	needs(STARTED(m, img) && PART_OF(p->q.rect, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
-	writes(whole(m), p->q.rect, p->q.blend, p->q.same, p->from, p->hides, p->exact, heap)
+	writes(whole(m), p->q.rect, p->q.blend, p->q.same, p->from, p->hides, p->exact, p->clear, heap)
 	gives(STARTED(m, img) && PICKED(m, p))
 )
 {
@@ -2030,19 +2381,23 @@ PROMISE(
 	exchanged(w, h);
 	p->from = ALL_PIXELS;
 	p->hides = 0;
-	p->exact = 0;
+	p->exact = p->clear = 0;
 	if (m->config.lossless)
 		r = even_corner(r);
 	else {
-		int reach = 2;
+		/* Marks for the screen are also where a changed color reaches. */
+		int reach = m->leaves ? 0 : 2;
+		const int step = m->leaves ? m->step : 0;
 		r = whole_pairs(changed, w, h, reach);
 		/* Groups without any visible pixel get their color from the
 		 * next groups, so a change can reach one pair farther. */
-		if ((r.w < w || r.h < h || marks) && !is_opaque(img->frame + 4 * part_start(r, w, h), 4 * w, r.w, r.h)) {
-			reach = 4;
+		if ((r.w < w || r.h < h || marks) && !m->solid && !is_opaque(img->frame + 4 * part_start(r, w, h), 4 * w, r.w, r.h)) {
+			p->clear = 1;
+			reach += 2;
 			r = whole_pairs(changed, w, h, reach);
 		}
-		const int border = !first && cuts_pixels(img->frame, w, h, r, reach);
+		const int border = !first && cuts_pixels(img->frame, w, h, r, p->clear, step);
+		const Rect whole = r;
 		if (border)
 			r = with_border(r, w, h);
 		if (!first && m->hides && (marks || border)) {
@@ -2051,14 +2406,20 @@ PROMISE(
 			p->from = kept == KEEPS_VISIBLE ? VISIBLE_ONLY : ALL_PIXELS;
 		}
 		if (border && !p->hides) {
-			/* The colors at the edges of a lossy rectangle would mix with others. Frames without losses
-			 * don't have this problem, but need more bytes for each pixel: for photos, a tenth of the
-			 * picture is as large as all of it with losses, and for screens a quarter. With 3/16, a whole
-			 * picture takes at most four times as much work as it counts for the limits, see
-			 * frame-sum.h. */
+			/* The colors at the edges of a lossy rectangle would mix with others, so it gets larger. For the
+			 * limits, a frame counts with what it changes and with 1 / 16 of the canvas, see frame-sum.h. If
+			 * all frames together would need twice what an animation can have, it's stored without losses
+			 * instead. */
+			r = uncut(img->frame, w, h, whole, step);
 			smaller_part(changed, w, h);
-			p->exact = product(changed.h, changed.w) < product(h, w) / 16 * 3;
-			r = p->exact ? even_corner(changed) : (Rect) { 0, 0, w, h };
+			smaller_part(r, w, h);
+			const int area = product(r.h, r.w), counted = product(changed.h, changed.w) + product(h, w) / 16;
+			const int more = larger(0, area - counted);
+			p->exact = more > m->spare;
+			if (p->exact)
+				r = even_corner(changed);
+			else
+				m->spare -= more;
 		}
 	}
 	p->q.rect = r;
@@ -2220,6 +2581,24 @@ PROMISE(
 	return status;
 }
 
+/* The same as code_exact(), if it's possible at all */
+static void
+add_exact(Movie *m, const Image *img, Rect changed, const uint16_t *marks, int clear)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && STARTED(m, img))
+	needs(PART_OF(changed, img->width, img->height))
+	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
+	writes(whole(m), heap)
+	gives(STARTED(m, img) && m->hides == before(m->hides))
+)
+{
+	open_movie(m);
+	exchanged(m->width, m->height);
+	if (m->lossy.open && m->lossy.count && m->waiting && m->room)
+		code_exact(m, (const uint32_t *) img->frame, changed, marks, clear);
+	check_movie(m);
+}
+
 /* Add a picture whose changes have marks, or are in all of this rectangle. */
 static int
 add_picture(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks)
@@ -2240,6 +2619,8 @@ PROMISE(
 	if (img->careful)
 		optional_requests(1);
 	const int status = m->config.lossless ? add_picked_lossless(m, img, &p) : add_picked_lossy(m, img, &p);
+	if (!status && !m->config.lossless && p.q.same == PICTURE && (marks || !m->frames))
+		add_exact(m, img, r, m->frames ? marks : NULL, p.clear);
 	finish_picked(m, img, &p, changed);
 	if (img->careful)
 		optional_requests(0);
@@ -2249,10 +2630,11 @@ PROMISE(
 /* Bring a picture to the screen, but no change that nobody sees. The marks and the returned rectangle
  * are about what changes there. */
 static Rect
-update_screen(Movie *m, const Image *img, Rect r)
+update_screen(Movie *m, const Image *img, Rect r, const uint16_t *marks)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && STARTED(m, img) && m->leaves)
 	needs(IN_CANVAS(r, img->width, img->height))
+	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), heap)
 	gives(STARTED(m, img) && IN_CANVAS(returned, img->width, img->height))
 	gives(object(m->screen, 4 * PRODUCT(img->height, img->width)))
@@ -2264,7 +2646,9 @@ PROMISE(
 	exchanged(w, h);
 	(void) product(h, w);
 	(void) product(h, MARK_WORDS(w));
-	r = mark_update(img->frame, w, h, r, m->step, (uint8_t *) m->screen, m->seen);
+	int clear;
+	r = mark_update(img->frame, marks, w, h, r, m->step, (uint8_t *) m->screen, m->seen, &clear);
+	m->solid = m->frames ? m->solid && !clear : is_opaque((const uint8_t *) m->screen, 4 * w, w, h);
 	check_movie(m);
 	return r;
 }
@@ -2278,7 +2662,7 @@ movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t 
 	exchanged(img->width, img->height);
 	if (status || !m->leaves)
 		return status ? status : add_picture(m, img, duration, r, marks);
-	r = update_screen(m, img, r);
+	r = update_screen(m, img, r, marks);
 	exchanged(img->width, img->height);
 	Image shown = *img;
 	shown.frame = (uint8_t *) m->screen;
@@ -2343,8 +2727,8 @@ PROMISE(
 	const Rect colors = { r.x / 2, r.y / 2, (r.w + 1) / 2, (r.h + 1) / 2 };
 	const int across = (w + 1) / 2, down = (h + 1) / 2;
 	planes_facts(planes->stride, w, h);
-	const int border = m->frames && (cuts_color(planes->u, planes->stride / 2, across, down, colors, 0) ||
-		cuts_color(planes->v, planes->stride / 2, across, down, colors, 0));
+	const int border = m->frames && (cuts_color(planes->u, planes->stride / 2, across, down, colors, PLANES) ||
+		cuts_color(planes->v, planes->stride / 2, across, down, colors, PLANES));
 	if (border)
 		r = m->hides ? with_border(r, w, h) : (Rect) { 0, 0, w, h };
 	p->q.rect = r;

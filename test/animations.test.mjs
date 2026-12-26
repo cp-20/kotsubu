@@ -43,6 +43,8 @@ const part = (from, to) => test(`random animations ${from} to ${to}`, async () =
         assert(lossless.every((x, k) => x.equals(exact[k])), `${name}: a lossless screen is wrong`);
         // At a high quality, but not without losses
         compare(await screens((await convert(file, { quality: 89 })).data), exact, w, name);
+        // GIF files take another way at this quality, and many of these frames are stored without losses.
+        compare(await screens((await convert(file, { quality: 95 })).data), exact, w, `${name}, quality 95`);
         // The same screens in other files, of which only the rectangles say what changes
         const copy = Buffer.from((await convert(file, { quality: seed % 2 ? 100 : 89, format: seed % 2 ? "webp" : "png" })).data);
         compare(await screens((await convert(copy, { quality: 89 })).data), exact, w, `${name}, from another format`);
@@ -78,6 +80,14 @@ function storedFrames(data) {
     return frames;
 }
 
+// A frame of this kind for a rectangle, and a few more pixels around it for the colors that a change reaches
+function assertStored([x, y, w, h, kind], [left, top, columns, rows], wanted) {
+    const text = `${kind} at ${x},${y} ${w}x${h} for ${left},${top} ${columns}x${rows}`;
+    assert.equal(kind, wanted, text);
+    assert(x <= left && y <= top && x + w >= left + columns && y + h >= top + rows, text);
+    assert(x >= left - 4 && y >= top - 4 && x + w <= left + columns + 4 && y + h <= top + rows + 4, text);
+}
+
 test("a small change of a lossy picture with transparent pixels never becomes a whole one", async () => {
     const [w, h] = [160, 120], some = random(5);
     // Colors that change from pixel to pixel. Some pixels are transparent, also in what changes.
@@ -86,7 +96,8 @@ test("a small change of a lossy picture with transparent pixels never becomes a 
     const file = apngOf(w, h, { frames: [frame(0, 0, w, h), frame(31, 21, 40, 31), frame(3, 5, 1, 1), frame(20, 10, 120, 100)] });
     const { data } = await convert(file, { format: "webp", quality: 80 }), frames = storedFrames(data);
     // The small ones are exact. Then the colors at their edges can't mix with those around them.
-    assert.deepEqual(frames.slice(1, 3), [[30, 20, 41, 32, "VP8L"], [2, 4, 2, 2, "VP8L"]]);
+    assertStored(frames[1], [31, 21, 40, 31], "VP8L");
+    assertStored(frames[2], [3, 5, 1, 1], "VP8L");
     assert.deepEqual(frames[3].slice(0, 4), [0, 0, w, h]);
     const [shown, wanted] = await Promise.all([screens(data), screens(file)]);
     for (const [k, x, y, a, b] of [[1, 31, 21, 40, 31], [2, 3, 5, 1, 1]]) for (let line = y; line < y + b; line++) {
@@ -105,11 +116,29 @@ test("a frame without losses doesn't repeat an earlier one with losses", async (
     const block = frame(x, y, a, b, rows(a, b, (x, y) => x >= 2 && x < a - 2 && y >= 2 && y < b - 2 ? noise() : gray));
     const file = apngOf(w, h, { frames: [frame(0, 0, w, h, rows(w, h, () => gray)), block, frame(0, 0, w, h, rows(w, h, () => some(5) ? noise() : [0, 0, 0, 0])), block] });
     const { data } = await convert(file, { format: "webp", quality: 80 }), frames = storedFrames(data);
-    // Both have the same rectangle and the same pixels.
-    assert.deepEqual([frames[1], frames[3]], [[x, y, a, b, "VP8 "], [x, y, a, b, "VP8L"]]);
+    // Both show the same pixels.
+    assertStored(frames[1], [x, y, a, b], "VP8 ");
+    assertStored(frames[3], [x, y, a, b], "VP8L");
     const [shown, wanted] = await Promise.all([screens(data), screens(file)]);
     for (let line = y; line < y + b; line++) {
         const at = 4 * (line * w + x);
         assert.deepEqual(shown[3].subarray(at, at + 4 * a), wanted[3].subarray(at, at + 4 * a));
+    }
+});
+
+test("each frame of a lossy animation is stored in the smaller way", async () => {
+    const some = random(8), w = 240, h = 160, grays = Array.from({ length: 60 }, (_, i) => [4 * i, 4 * i, 4 * i]);
+    // A smooth area with noise is much smaller with losses, and a few pixels are smaller without them.
+    const first = Uint8Array.from({ length: w * h }, (_, i) => (i % w) / 5 + some(12)), frames = [{ x: 0, y: 0, w, h, indices: first, gone: 1, delay: 10 }];
+    for (let k = 0; k < 4; k++) {
+        const indices = Uint8Array.from(frames.at(-1).indices);
+        for (let i = 0; i < 6; i++) indices[some(w * h)] = 59;
+        frames.push({ x: 0, y: 0, w, h, indices, gone: 1, delay: 10 });
+    }
+    const file = gifOf(w, h, grays, frames), sources = [file, Buffer.from((await convert(file, { quality: 100 })).data)];
+    for (const source of sources) {
+        const small = Buffer.from((await convert(source, { quality: 90 })).data);
+        assert.deepEqual(storedFrames(small).map(f => f[4]), ["VP8 ", "VP8L", "VP8L", "VP8L", "VP8L"]);
+        assert(small.length < 0.7 * sources[1].length, `${small.length} bytes, ${sources[1].length} without losses`);
     }
 });

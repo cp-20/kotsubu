@@ -3053,6 +3053,35 @@ proof("WEBP", [[0], [6], [9], [15]], function* webp_visible(execute, hidden) {
     }
 });
 
+// The pixels of a frame without losses are those with a mark, or all of them without marks. The others are zero, and so are
+// those without alpha. The
+// result has one for each pixel that isn't like the one to its left, and five if it isn't like the one above either. Above the first
+// row, there are zeros. It's -1 if a pixel with a mark isn't opaque. Then
+// nobody needs the pixels, and with two rows, all of them are opaque.
+proof("WEBP", [[16, 1, 0, 1, 0, 1], [19, 1, 0, 2, 0, 1], [35, 2, 1, 2, 0, 1], [18, 2, 0, 1, 1, 1], [19, 1, 0, 2, 0, 0]], function* webp_changed(execute, w, h, start, columns, first, marked) {
+    const words = Math.ceil(w / 16), n = 16 * columns;
+    const prepare = m => {
+        m.pixels = samples(m, "x", IN, w * h, 32);
+        m.marks = marked ? samples(m, "mark", ABOVE, words * h, 16) : [];
+        m.scratch(OUT, 4 * n * h);
+        if (h > 1) m.assumed = m.pixels.map(x => UGT(x, 0xfeffffff));
+        return [IN, w, h, 16 * start, 0, n, h, first, marked ? ABOVE : 0, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const rows = many(h, y => many(n, i => {
+            const x = 16 * start + i, inside = x < w && y >= first;
+            const has = !inside ? BoolVal(false) : marked ? Extract(x % 16, x % 16, m.marks[y * words + (x >> 4)]).eq(1) : BoolVal(true);
+            return { has, pixel: inside ? If(And(has, UGT(m.pixels[y * w + x], 0xffffff)), m.pixels[y * w + x], word(0)) : word(0) };
+        }));
+        const fine = marked ? And(rows.flat().map(({ has, pixel }) => Implies(has, UGT(pixel, 0xfeffffff)))) : BoolVal(true);
+        const edges = rows.map(row => row.map(({ pixel }, i) => pixel.ne(i ? row[i - 1].pixel : 0)));
+        const fresh = rows.map((row, y) => row.map(({ pixel }, i) => And(edges[y][i], pixel.ne(y ? rows[y - 1][i].pixel : 0))));
+        const work = Sum(edges.flat().map(oneIf)).add(Sum(fresh.flat().map(oneIf)).mul(4));
+        yield [m.returned, If(fine, work, word(-1))];
+        yield* zip(m.read(OUT, n * h, 32), rows.flat()).map(([out, { pixel }]) => [If(fine, out, 0), If(fine, pixel, 0)]);
+    }
+});
+
 // The writer predicts from the pixels that a decoder will have: of all levels times their steps, like lossy_block.
 proof("LOSSY", [[]], function* lossy_rebuilt(execute) {
     const prepare = m => {
@@ -4061,8 +4090,11 @@ proof("CANVAS", [[0, 0, 9, 1], [1, 0, 6, 2], [2, 1, 3, 2], [0, 1, 4, 1], [0, 0, 
 
 // Only pixels of the rectangle can differ. Its rows get marks for those that do.
 // Groups of 8 × 2 pixels stay as they are if nobody sees a difference. The last pixels go on behind the canvas. In one case, the
-// rectangle is the whole canvas, and `only` this pixel differs. Another one has rows without columns.
-proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1, 1, 284], [6, 0, 4, 1, 4], [0, 0, 19, 3, 4, 47], [0, 0, 0, 3, 4], [0, 0, 0, 0, 4]], function* shrink_marks(execute, x, y, columns, rows, step, only = null) {
+// rectangle is the whole canvas, and `only` this pixel differs. Another one has rows without columns. In the
+// last one, marks say where the canvas changed. Groups without any stay as they are.
+// The result is one if some of the new pixels aren't opaque.
+// Where the color of 2 × 2 pixels is another one of 16 levels, or their alpha changes, the pixels next to them get marks, too.
+proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1, 1, 23], [8, 2, 8, 1, 284], [6, 0, 4, 1, 4], [0, 0, 19, 3, 4, 47], [0, 0, 0, 3, 4], [0, 0, 0, 0, 4], [0, 0, 19, 3, 4, 47, 1]], function* shrink_marks(execute, x, y, columns, rows, step, only = null, given = 0) {
     const w = 19, h = 3, words = 2, VIDEO = [[802, 4130, 2104], [3598, -2384, -1214], [-585, -3013, 3598]];
     const differs = i => only === null ? i % w >= x && i % w < x + columns && Math.floor(i / w) >= y && Math.floor(i / w) < y + rows : i === only;
     const prepare = m => {
@@ -4071,46 +4103,64 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
         m.old = m.now.map((now, i) => differs(i) ? m.unknown(`old${i}`, 32) : now);
         m.write(OUT, m.old, 32);
         m.marks = samples(m, "mark", LAST, words * h, 16);
-        // Each group is equal, differs too little, only in what is transparent, only in its color, or in any way.
+        // Each group is equal, differs too little, only in what is transparent, only in its color, only in its brightness, in any way,
+        // in its color as a whole, or a lot in its brightness and a bit in its color.
         m.choose = () => {
-            const kinds = many(3, () => random.some(5)), any = bits => random.some(2 ** bits);
+            const bluer = Math.ceil(step / 22), kinds = many(3, () => random.some(8)), any = bits => random.some(2 ** bits);
             return Object.fromEntries(m.now.flatMap((now, i) => {
-                const kind = kinds[i % w >> 3], value = any(kind === 2 ? 24 : 32), gray = 0xff000000 + (value & 0xfe) * 0x10101;
-                const [a, b] = [[value, value], [gray, gray + (random.often(10) ? 0x10101 : 0)], [value, any(24)], [value - value % 256, value - value % 256 + (random.often(20) ? 8 : 0)], [value, any(32)]][kind];
+                const kind = kinds[i % w >> 3], value = any(kind === 2 ? 24 : 32), gray = 0xff000000 + (value & 0xfe) * 0x10101, middle = 0xff404040 + (value & 0x3f) * 0x10101;
+                const [a, b] = [[value, value], [gray, gray + (random.often(10) ? 0x10101 : 0)], [value, any(24)], [value - value % 256, value - value % 256 + (random.often(20) ? 8 : 0)], [gray, 0xff000000 + any(8) * 0x10101], [value, any(32)], [middle - bluer, middle + bluer], [middle, middle + 0x404041]][kind];
                 return [[`x${i}`, a], [`old${i}`, b]];
             }));
         };
-        return [IN, OUT, w, h, x, y, columns, rows, step, LAST];
+        // Only the group with this pixel can have marks.
+        const group = Math.floor(only / w) * words * 2 + (only % w >> 3);
+        m.changed = given ? m.unknown("changed", 8) : null;
+        if (given) m.write(ABOVE, many(2 * words * h, i => i === group ? m.changed : byte(0)), 8);
+        return [IN, given ? ABOVE : 0, OUT, w, h, x, y, columns, rows, step, LAST];
     };
     for (const m of execute(prepare)) {
-        const out = m.read(OUT, w * h, 32), marks = m.read(LAST, words * h, 16), rest = new Set(range(0, w * h));
-        const bit = i => Extract(i % w % 16, i % w % 16, marks[Math.floor(i / w) * words + (i % w >> 4)]);
+        const after = m.read(OUT, w * h, 32), others = new Set(range(0, w * h)), different = many(w * h, () => BoolVal(false)), tinted = [...different], clear = [];
         for (const top of rows ? range(y & ~1, y + rows, 2) : []) for (const left of range(x & ~7, x + columns, 8)) {
             const at = many(16, i => Math.min(top + (i >> 3), h - 1) * w + Math.min(left + i % 8, w - 1));
             const seen = p => parts(p).map((x, i, all) => If(all[3].eq(0), byte(0), x)), colors = Math.min(4, Math.ceil((w - left) / 2));
             const now = at.map(i => seen(m.now[i])), old = at.map(i => seen(m.old[i]));
             const away = zip(now, old).map(([p, q]) => offsets(p, q)), video = ([blue, green, red], [b, g, r]) => blue.mul(b).add(green.mul(g)).add(red.mul(r));
             const light = away.map(p => video(p, VIDEO[0])), rows = many(4, i => many(4, k => light[4 * k + i]).reduce((a, b) => a.add(b)));
-            const shared = many(4, i => many(3, c => away[2 * i][c].add(away[2 * i + 1][c]).add(away[2 * i + 8][c].add(away[2 * i + 9][c]))));
+            const shared = many(4, i => many(4, c => away[2 * i][c].add(away[2 * i + 1][c]).add(away[2 * i + 8][c].add(away[2 * i + 9][c]))));
             const tints = [1, 2].map(k => many(4, i => i < colors ? video(shared[i], VIDEO[k]) : word(0)));
             const inOrder = ([a, b, c, d]) => a.add(c).add(b.add(d));
             const close = (list, most) => And(list.map(x => absolute(x).le(most * 8192)));
-            const same = And(...zip(now, old).map(([p, q]) => p[3].eq(q[3])), close(light, step >> 2), close([inOrder(rows)], Math.floor(step / 3)),
-                ...tints.map(list => And(close(list, (step >> 3) * 4), close([inOrder(list)], Math.floor(colors * step / 32) * 4))));
-            // z3 needs its time for this condition, so there is only one question about it.
-            const places = [...new Set(at)];
-            yield [Concat([...places.map(i => out[i]), ...places.map(bit)]),
-                If(same, Concat([...places.map(i => m.old[i]), BitVecVal(0, places.length)]), Concat([...places.map(i => m.now[i]), ...places.map(i => If(m.now[i].ne(m.old[i]), BitVecVal(1, 1), BitVecVal(0, 1)))]))];
-            for (const i of places) rest.delete(i);
-        }
-        for (const i of rest) yield [out[i], m.old[i]];
-        // Other pixels of these rows have no mark, and other rows keep theirs.
-        for (const row of range(0, h)) {
-            const inside = rows && row >= (y & ~1) && row < y + rows + (y + rows & 1);
-            for (const k of range(0, words)) {
-                const i = row * words + k, others = many(16, j => 16 * k + j >= w || rest.has(row * w + 16 * k + j));
-                yield inside ? [marks[i].and(BitVecVal(others.reduce((sum, x, j) => sum + (x ? 2 ** j : 0), 0), 16)), 0] : [marks[i], m.marks[i]];
+            const isMarked = given && at.includes(only) ? m.changed.ne(0) : BoolVal(!given);
+            const same = Or(Not(isMarked), And(...zip(now, old).map(([p, q]) => p[3].eq(q[3])), close(light, step >> 2), close([inOrder(rows)], Math.floor(step / 3)),
+                ...tints.map(list => And(close(list, (step >> 3) * 4), close([inOrder(list)], Math.floor(colors * step / 32) * 4)))));
+            // One question for each group, because it's always the same hard one
+            const places = [...new Set(at)], inOne = list => Concat(places.map(i => list[i]));
+            yield [inOne(after), If(same, inOne(m.old), inOne(m.now))];
+            // What is on the screen is right already, so this doesn't ask the same again.
+            clear.push(And(inOne(after).ne(inOne(m.old)), Or(places.map(i => Not(UGT(after[i], 0xfeffffff))))));
+            const changed = Or(places.map(i => m.now[i].ne(m.old[i])));
+            for (const i of places) {
+                others.delete(i);
+                different[i] = And(Not(same), m.now[i].ne(m.old[i]));
             }
+            many(4, i => [0, 1, 8, 9].map(k => 2 * i + k)).slice(0, colors).forEach((four, i) => {
+                const [a, b, c, d] = four.map(k => old[k].map(whole)), before = range(0, 4).map(k => a[k].add(c[k]).add(b[k].add(d[k])));
+                const levels = VIDEO.slice(1).map(weights => {
+                    const level = video(before, weights).add(8 * 4 * 8192), change = video(shared[i], weights);
+                    return And(change.ne(0), level.shr(19).ne(level.add(change).shr(19)));
+                });
+                const other = And(Not(same), changed, Or(shared[i][3].ne(0), ...levels));
+                for (const k of four) tinted[at[k]] = other;
+            });
+        }
+        yield* [...others].map(i => [after[i], m.old[i]]);
+        yield [m.returned, oneIf(Or(clear))];
+        const reached = (row, column) => Or(different[row * w + column], ...pairs(range(row - 1, row + 2), range(column - 1, column + 2))
+            .filter(([k, i]) => k >= 0 && k < h && i >= 0 && i < w).map(([k, i]) => tinted[k * w + i]));
+        for (const row of range(0, h)) {
+            const inside = row >= (y & ~1) - 1 && row <= (rows ? y + rows + (y + rows & 1) : y & ~1), all = a => a.slice(row * words, row * words + words);
+            yield* zip(all(m.read(LAST, words * h, 16)), inside ? many(words, i => bitsOf(many(16, k => 16 * i + k < w ? reached(row, 16 * i + k) : BoolVal(false)))) : all(m.marks));
         }
     }
 });

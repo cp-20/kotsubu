@@ -288,7 +288,11 @@ def shownClaims (s : Slack) : (now shown : List Reduced) → (last : Reduced) �
     exactly or as well as the quality allows, and hides what was there before.
 
     A lossy result may still store a picture without losses, because this often takes fewer
-    bytes for drawings. If only planes were reduced, it has their colors. -/
+    bytes for drawings. If only planes were reduced, it has their colors.
+
+    This is about the samples in the file. A color belongs to 2 × 2 pixels, and most programs
+    smooth it, but only within a frame. So along its sides, they mix a pixel with a quarter
+    less of the color behind the side than in a frame that goes on there. -/
 def Step.claims (s : Step) (t : Trusted) (job : Job) (moving : Bool) (last now : Reduced) (targets : List (Grid UInt8)) : Claims :=
   let place := s.place
   let want := now.cut place

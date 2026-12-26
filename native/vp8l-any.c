@@ -3532,15 +3532,22 @@ PROMISE(
 	return tiles ? sum * 12 / tiles : 0;
 }
 
+/* A photo before its survey. Returns 0 if memory runs out. */
+INLINE int
+photo_begin(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t whole)
+{
+	*s = (Photo) { .pixels = pixels, .reach = reach, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE, .careful = whole <= CAREFUL };
+	s->all = s->across * s->down;
+	s->tiles = malloc(sizeof(Tile) * s->all);
+	return s->tiles != NULL;
+}
+
 /* Begin with a photo, and survey some of its tiles. Returns 0 if memory runs
  * out. */
 INLINE int
 photo_new(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t whole)
 {
-	*s = (Photo) { .pixels = pixels, .reach = reach, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE, .careful = whole <= CAREFUL };
-	s->all = s->across * s->down;
-	s->tiles = malloc(sizeof(Tile) * s->all);
-	if (!s->tiles)
+	if (!photo_begin(s, pixels, reach, stride, w, h, whole))
 		return 0;
 	s->opaque = pixels[0] >> 24 == 255;
 	survey(s, 1);
@@ -3660,6 +3667,14 @@ PROMISE(
 	return status;
 }
 
+/* A small cache is enough for a few colors, and its codes are short. */
+static inline int
+cache_for(size_t colors)
+{
+	const int top = 63 - __builtin_clzll(colors | 1);
+	return top < 9 ? 7 : top > 11 ? CACHE_BITS : top - 2;
+}
+
 /* What to do with a photo after the first part of its survey */
 static Choice
 choose_way(const Photo *s)
@@ -3692,9 +3707,7 @@ PROMISE(
 		if ((!noisy || drawing > 4 * photo) && l.fresh * 16 > l.all && l.known * 3 < l.fresh)
 			return (Choice) { CACHE_BITS, l.fresh == l.all ? ROW_GRADIENT : GRADIENT, few };
 	}
-	/* A small cache is enough for a few colors, and its codes are short. */
-	const int top = 63 - __builtin_clzll(l.fresh * (s->h / LOOKS + 1) | 1);
-	const int cache_bits = top < 9 ? 7 : top > 11 ? CACHE_BITS : top - 2;
+	const int cache_bits = cache_for(l.fresh * (s->h / LOOKS + 1));
 	/* There are few colors, so rounding makes many of the differences equal.
 	 * But copies of the pixels themselves are better for a pattern. */
 	if (noisy && l.known * 32 > l.fresh * NEARLY_ALL && l.fresh * 8 > l.all && l.again * 2 < l.fresh)
@@ -3836,4 +3849,14 @@ vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h)
 	free(s.tiles);
 	/* An index takes about eight bits. */
 	return 8 * l.fresh * 1024ull / l.all > photo + photo / 8;
+int
+vp8l_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int edges, Buffer *out)
+{
+	Photo s;
+	if (!photo_begin(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h))
+		return 413;
+	s.careful = 0;
+	const int status = write_drawing(v, &s, (size_t) w * h, cache_for(edges), 0, out);
+	free(s.tiles);
+	return status;
 }
