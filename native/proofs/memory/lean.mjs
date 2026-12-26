@@ -1,4 +1,4 @@
-// Writes the programs that follow a reader (vp8.h) as definitions in Lean, so that Lean can prove that they are the programs
+// Writes the programs that follow a reader (vp8.h, gif.h, lzw.h) as definitions in Lean, so that Lean can prove that they are the programs
 // of the definitions in ../Spec.
 //     node native/proofs/memory/lean.mjs [--write]    without --write, the files have to be up to date
 //
@@ -25,6 +25,8 @@ const { values: options } = parseArgs({ options: { write: { type: "boolean" } } 
 // Several C files can have the same header, and need other functions of it.
 const programs = [
     { source: "vp8/levels.c", target: "Vp8Followed.lean", space: "Kotsubu.Spec.Vp8.Followed", what: "vp8.h", functions: /^vp8_says(_(chance|begin|level|range|size|blocks|block|block_end|sides|macroblock|macroblock_end))?$/ },
+    { source: "gif-reader.c gif.c", target: "GifFollowed.lean", space: "Kotsubu.Spec.GifPlaces.Followed", what: "gif.h and gif-canvas.h", functions: /^(gif_says_(start|block|more|last|drawn)|walk_(file|begin|block|part|end|end_image|end_extension|scan|plays|has)|seen_(begin|index|image))$/ },
+    { source: "gif-reader.c", target: "LzwFollowed.lean", space: "Kotsubu.Spec.Places.Followed", what: "lzw.h", functions: /^lzw_says(_(begin|color|block|end|gone|code))?$/ },
 ];
 
 /** The table of symbols of a C file, as CBMC reads it */
