@@ -270,9 +270,9 @@ PROMISE(needs(TREE(d) && object(size, sizeof(*size))) writes(*size))
 {
 	uint8_t which;
 	Length l;
-	/* Each step is a factor of 1.2. The last two are smaller and larger. */
+	/* Only smaller and larger take a step from the parent's size. */
 	if (choose(d, value, "xx-small x-small small medium large x-large xx-large smaller larger", &which))
-		*size = parent * pow(1.2, which < 7 ? which - 3 : which == 7 ? -1 : 1);
+		*size = which < 7 ? initial_style.all.size * pow(1.2, which - 3) : which == 7 ? parent / 1.2 : parent * 1.2;
 	else if (set_length(d, value, parent, &l))
 		*size = l.relative ? l.value * parent : l.value;
 	else

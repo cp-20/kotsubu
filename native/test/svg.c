@@ -1072,6 +1072,12 @@ static const char *const same[][2] = {
 		"<path d='M15 15H25' stroke='red' stroke-width='10' stroke-linecap='round'/>" },
 	{ "<text y='30' style='font:ITALIC BOLD 15pX sans-serif'>ABC</text>", "<text y='30' style='font:italic bold 15px sans-serif'>ABC</text>" },
 	{ "<text y='25'>A<tspan baseline-shift='SUPER'>2</tspan></text>", "<text y='25'>A<tspan baseline-shift='super'>2</tspan></text>" },
+	/* Absolute font sizes keep their meaning inside a larger label. */
+	{ "<g font-size='28'><text y='26' font-size='medium'>A</text></g>", "<text y='26' font-size='medium'>A</text>" },
+	{ "<text y='26' font-size='28'><tspan font-size='small'>A</tspan></text>", "<text y='26' font-size='small'>A</text>" },
+	{ "<g font-size='8'><text y='26' font-size='xx-large'>A</text></g>", "<text y='26' font-size='xx-large'>A</text>" },
+	{ "<text y='26' font-size='20'><tspan font-size='larger'>A</tspan></text>", "<text y='26' font-size='24'>A</text>" },
+	{ "<text y='26' font-size='24'><tspan font-size='smaller'>A</tspan></text>", "<text y='26' font-size='20'>A</text>" },
 	{ "<rect " EVERY " fill='hsl(-.5turn 100% 50%)'/>", "<rect " EVERY " fill='cyan'/>" },
 	{ "<rect " EVERY " fill='hsl(200grad,100%,50%)'/>", "<rect " EVERY " fill='cyan'/>" },
 	{ "<rect " EVERY " fill='hsl(3.14159265359RAD 100% 50%)'/>", "<rect " EVERY " fill='cyan'/>" },
