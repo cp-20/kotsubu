@@ -330,6 +330,25 @@ the partitions are, the order of the macroblocks and those without levels, and
 which predictions they have. What the levels become has [a proof for each
 step](#arithmetic), but not for the way from one step to the next.
 
+The first partition gives the frame header and the prediction modes.
+[Lean proves](../native/proofs/Spec/Vp8HeadersAndModes.lean) that whenever the
+definition reads the frame, the programs for the [header](../native/proofs/Spec/Vp8HeaderPlaces.lean)
+and the [modes](../native/proofs/Spec/Vp8ModePlaces.lean) give the same filter
+settings, steps, probabilities and modes. They also give the reader of levels
+the right partitions and tell it which macroblocks to skip. The proof covers
+both ways of reading the modes of the 16 small squares of a macroblock.
+
+[CBMC checks](../native/vp8/modes.c) the arguments of each read and the state
+it leaves for the next one, following any column from row to row. The check for
+[missing data](../native/proofs/Spec/Vp8ModeAvailability.lean) comes [after
+loading the bits](../native/proofs/Spec/Vp8ModeDecisions.lean) and before
+the decision. The last decision can move the reader past the end of the
+partition. The two proofs use separate versions of the program in Lean and C.
+[A test](../native/test/readers/vp8-modes.mjs) compares them on the same
+frames, including the state after each row. It also compares all five compiled
+tables. [Deliberate mistakes](../native/test/vp8-mode-faults.mjs) in copies of
+the reader have to fail the corresponding checks.
+
 ## Tests
 
 Except for the codes of GIF files and the levels of lossy WebP files, no proof
