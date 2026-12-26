@@ -4,6 +4,7 @@
  * describe the lifetime of a slot. PngPut and PngStore give its eventual
  * place. The fields below have the order of Spec/PngPixels.lean. */
 #pragma once
+#include "png-progress.h"
 
 typedef struct {
 	unsigned row, column, down, right;
@@ -148,20 +149,72 @@ png_next_slot(const PngReader *r)
 }
 
 #define PNG_CLAMP(i, last) ((i) > (last) ? (last) : (i))
-#define PNG_PIXEL_AT(r, n) ((r)->pixels + PNG_CLAMP(PRODUCT(n, (r)->pixel_stride), (r)->last))
+#define PNG_OFFSET(r, n) PNG_CLAMP(PRODUCT(n, (r)->pixel_stride), (r)->last)
+#define PNG_PIXEL_AT(r, n) ((r)->pixels + PNG_OFFSET(r, n))
+
+/* Any byte outside the two write ranges keeps its value. PNG slots
+ * include their vector padding. On a plain canvas the next row is
+ * still unreconstructed. PngStore.separate covers all live slots. */
+#define PNG_HITS(r, place, at) PNG_IN_RANGE(at, PNG_OFFSET(r, place), 4 * (r)->w + SLACK)
+#define PNG_TOUCHES(r, place) PNG_HITS(r, place, png_held)
+#define PNG_PRESERVES(r, n, old) PNG_KEEPS_BYTE((r)->pixels, (r)->last + 4 * (r)->full_w, \
+	PNG_TOUCHES(r, NEXT_PLACE(r)) || ((n) == 2 && PNG_TOUCHES(r, NEXT_PLACE(r) + 1)), old)
+
+/* describe_rows installs these lanes. The CBMC model of a bitwise OR
+ * looks at the 16-bit lanes of the opaque mask (wasm_simd128.h). */
+#define PNG_LANE(order_, opaque_, step_, k) ((order_).b[(k) % 16] == \
+	((k) % 16 / 4 * (step_) + ((k) % 4 == 3 ? (step_) - 1 : 2 - (k) % 4)) && \
+	(uint16_t) (opaque_).h[(k) % 16 / 2] == ((step_) == 3 && (k) % 4 >= 2 ? 0xff00 : 0))
+#define PNG_READY_LANE(r, k) PNG_LANE((r)->order, (r)->opaque, (r)->step, k)
+#define PNG_READY(r) (!(r)->direct || whichever(png_component, 4 * (r)->full_w, PNG_READY_LANE(r, png_component)))
+#define PNG_PLAIN(r, in_, out_, n) whichever(png_component, 4 * (r)->w, png_component >= (n) || \
+	!PNG_READY_LANE(r, png_component) || PNG_PLAIN_VALUE((r)->step, in_, out_, png_component))
+
+/* Track one component of each of the one or two pixels at an arbitrary
+ * column. The formula proofs for png_rows check what the kernels return.
+ * Here we sample their result at the call, before the decoder can make
+ * another call or return. The counter excludes an early return that
+ * never called a kernel, even if the destination already had that color. */
+typedef struct {
+	unsigned calls, rows, row, y, slot, keyed;
+	int corrected;
+	uint8_t first, second;
+} PngRestored;
+#define PNG_OBSERVER , PngRestored *restored
+#define PNG_GET(r, p) ((uint32_t) png_component < 4 * (r)->w ? (p)[png_component] : 0)
+#define PNG_MADE(n, first_, second_) do { \
+	made.calls++; \
+	made.rows = (n); \
+	made.row = r->row; \
+	made.y = r->y; \
+	made.slot = slot; \
+	made.first = PNG_GET(r, first_); \
+	if ((n) == 2) made.second = PNG_GET(r, second_); \
+} while (0)
+/* Even on malformed layouts the first value can only change if
+ * correcting the second slot actually reaches that byte. */
+#define PNG_ALIASED(r, i) PNG_HITS(r, (i) + 1, PNG_OFFSET(r, i) + png_component)
+#define PNG_RESTORED(r, result_, n, old) ( \
+	(result_)->calls == old((result_)->calls) + 1 && (result_)->rows == (n) && \
+	(result_)->row == (r)->row && (result_)->y == (r)->y && (result_)->slot == NEXT_PLACE(r) && \
+	(result_)->corrected == (!(r)->direct && !(r)->entries && (r)->levels) && \
+	(result_)->keyed == ((r)->keyed ? (n) : 0) && \
+	((n) == 2 && (r)->keyed && PNG_ALIASED(r, NEXT_PLACE(r)) || \
+		(result_)->first == PNG_GET(r, PNG_PIXEL_AT(r, NEXT_PLACE(r)))) && \
+	((n) == 1 || (result_)->second == PNG_GET(r, PNG_PIXEL_AT(r, NEXT_PLACE(r) + 1))))
 
 #define PNG_DIRECT_ARGS(reader, data, up, dest) \
 	const PngReader *const r_ = (reader); \
 	const uint8_t *const p_ = (data), *const up_ = (up); \
 	uint8_t *const dst_ = (dest); \
-	__CPROVER_assert(r_ == r && r->direct && !decoded && p_ == raw + 1 && dst_ == target && \
+	__CPROVER_assert(r_ == r && r->direct && !made.rows && p_ == raw + 1 && dst_ == target && \
 		up_ == (r->y ? PNG_PIXEL_AT(r, r->newest) : r->zeros), "the next payload, its row above and its slot")
 #define PNG_ONE(reader, data, up, dest, kind) do { \
 	PNG_DIRECT_ARGS(reader, data, up, dest); \
 	const int k_ = (kind); \
 	__CPROVER_assert(k_ == raw[0], "the filter just before this payload"); \
 	direct_row(r_, p_, up_, dst_, k_); \
-	decoded = 1; \
+	PNG_MADE(1, dst_, dst_); \
 } while (0)
 #define PNG_TWO(call, paeth_, reader, data, up, dest, other) do { \
 	PNG_DIRECT_ARGS(reader, data, up, dest); \
@@ -169,7 +222,7 @@ png_next_slot(const PngReader *r)
 	__CPROVER_assert(b_ == PNG_PIXEL_AT(r, slot + 1) && raw[0] >= 3 && raw[r->stride] == raw[0] && \
 		(raw[0] == 4) == (paeth_), "two successive rows with the same filter"); \
 	call(r_, p_, up_, dst_, b_); \
-	decoded = 2; \
+	PNG_MADE(2, dst_, b_); \
 } while (0)
 #define PNG_SAMPLE(reader, data, kind) do { \
 	const PngReader *const r_ = (reader); \
@@ -183,26 +236,29 @@ png_next_slot(const PngReader *r)
 #define PNG_COLORS(call, which, reader, dest) do { \
 	const PngReader *const r_ = (reader); \
 	uint8_t *const dst_ = (dest); \
-	__CPROVER_assert(r_ == r && dst_ == target && sampled && !decoded && (which), \
+	__CPROVER_assert(r_ == r && dst_ == target && sampled && !made.rows && (which), \
 		"convert this reader's samples to pixels in the chosen slot"); \
 	call(r_, dst_); \
-	decoded = 1; \
+	PNG_MADE(1, dst_, dst_); \
 } while (0)
 #define PNG_CORRECT(call, deep_, reader, dest) do { \
 	const PngReader *const r_ = (reader); \
 	uint8_t *const dst_ = (dest); \
-	__CPROVER_assert(r_ == r && dst_ == target && decoded == 1 && !adjusted && !keyed && \
+	__CPROVER_assert(r_ == r && dst_ == target && made.rows == 1 && !made.corrected && !made.keyed && \
 		(deep_) == (r->depth == 16), "adjust the colors of that slot before testing the key"); \
 	call(r_, dst_); \
-	adjusted = 1; \
+	made.first = PNG_GET(r, dst_); \
+	made.corrected = 1; \
 } while (0)
 #define PNG_HIDE(reader, dest) do { \
 	const PngReader *const r_ = (reader); \
 	uint8_t *const dst_ = (dest); \
-	__CPROVER_assert(r_ == r && keyed < decoded && dst_ == PNG_PIXEL_AT(r, slot + keyed), \
+	__CPROVER_assert(r_ == r && made.keyed < made.rows && dst_ == PNG_PIXEL_AT(r, slot + made.keyed), \
 		"apply the key once in each decoded slot"); \
 	hide_key(r_, dst_); \
-	keyed++; \
+	if (made.keyed) made.second = PNG_GET(r, dst_); \
+	else made.first = PNG_GET(r, dst_); \
+	made.keyed++; \
 } while (0)
 
 /* Count bytes and slots from the calls that actually ran. A copy
@@ -211,6 +267,33 @@ png_next_slot(const PngReader *r)
 typedef struct {
 	unsigned y, row, left, newest, waiting, again;
 } PngPosition;
+
+/* The last kernel whose destination includes png_held. At the end
+ * of a batch any change is accounted for by one of the new slots.
+ * When this is our pixel component we also have its exact value,
+ * even if other rows and copies have followed. Only a malformed
+ * non-ring reader could overflow the waiting counter. */
+typedef struct {
+	unsigned wrote, slot;
+	uint8_t value;
+} PngBatch;
+#define PNG_BATCH , PngBatch *batch
+#define PNG_FIRST_SLOT(r, old) (old((r)->waiting) ? old((r)->newest) + 1 : \
+	 (r)->direct ? old((r)->newest) == 0 : 1 - old((r)->newest) % 2)
+#define PNG_APPENDED(r, old) ((r)->waiting < old((r)->waiting) || \
+	((r)->waiting == old((r)->waiting) ? (r)->newest == old((r)->newest) : \
+	 (r)->newest + 1 == PNG_FIRST_SLOT(r, old) + PNG_CHANGE(r, waiting, old)))
+#define PNG_LAST_STORE(r, b, old) whichever(png_held, (int) (r)->last + 4 * (r)->full_w, (b)->wrote ? \
+		((!(r)->ring || (b)->slot <= (r)->newest) && \
+		 ((r)->waiting < old((r)->waiting) || (r)->newest - (b)->slot < PNG_CHANGE(r, waiting, old)) && \
+		 PNG_TOUCHES(r, (b)->slot) && \
+		 ((uint32_t) png_component >= 4 * (r)->w || PNG_OFFSET(r, (b)->slot) + png_component != png_held || \
+			(r)->pixels[png_held] == (b)->value)) : (r)->pixels[png_held] == old((r)->pixels[png_held]))
+#define PNG_REMEMBER(place, component) do { \
+	batch->wrote = 1; \
+	batch->slot = (place); \
+	batch->value = (component); \
+} while (0)
 
 #define PNG_HERE(r, p) ((p).y == (r)->y && (p).row == (r)->row && (p).left == (r)->left && \
 	(p).newest == (r)->newest && (p).waiting == (r)->waiting && (p).again == (r)->again)
@@ -233,9 +316,14 @@ typedef struct {
 #define PNG_DECODE(reader) ({ \
 	const PngReader *const r_ = (reader); \
 	__CPROVER_assert(r_ == r && PNG_HERE(r, expected) && !r->again, "no new slot after a pending copy"); \
-	const int n_ = decode_rows(r_); \
+	PngRestored record_ = { 0 }; \
+	const int n_ = decode_rows(r_, &record_); \
 	__CPROVER_assert((n_ == 1 || (n_ == 2 && r->direct)) && \
 		(!r->ring || !r->waiting || r->newest + n_ < 8), "room for the whole batch"); \
+	if (n_ == 2 && PNG_TOUCHES(r, record_.slot + 1)) \
+		PNG_REMEMBER(record_.slot + 1, record_.second); \
+	else if (PNG_TOUCHES(r, record_.slot)) \
+		PNG_REMEMBER(record_.slot, record_.first); \
 	expected.newest = png_next_slot(r) + n_ - 1; \
 	expected.waiting += n_; \
 	PNG_CONSUME(n_); \
@@ -261,7 +349,8 @@ typedef struct {
 	PngReader *const r_ = (reader); \
 	__CPROVER_assert(r_ == r && !checked, "first process the rows already received"); \
 	checked = 1; \
-	complete_rows(r_); \
+	PngBatch batch_ = { 0 }; \
+	complete_rows(r_, &batch_); \
 })
 #define PNG_HISTORY(reader) do { \
 	PngReader *const r_ = (reader); \

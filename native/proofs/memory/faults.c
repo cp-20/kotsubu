@@ -4,6 +4,7 @@
 #include "contracts.h"
 #include "lines.h"
 #include "gif-lzw.h"
+#include "png-progress.h"
 #include "simd.h"
 
 static const int table[4] = { 1, 2, 3, 4 };
@@ -1164,4 +1165,88 @@ good_lzw(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, int
 LZW_DECODES
 {
 	return lzw_decode(data, at, file, bits, out, count);
+}
+
+/* The same postconditions as the row reader. A successful one-pixel
+ * RGB row with filter None has to write red, including opaque alpha. */
+#define PNG_RED(in, out) PROMISE( \
+	needs(object(in, 4) && object(out, 4) && !(in)[0] && (in)[1] == 255 && !(in)[2] && !(in)[3]) \
+	writes(bytes(out, 4)) \
+	gives(returned == 1 && whichever(png_component, 4, PNG_PLAIN_VALUE(3, (in) + 1, out, png_component))) \
+)
+
+int
+bad_png_no_pixel(const uint8_t *in, uint8_t *out)
+PNG_RED(in, out)
+{
+	return 1;
+}
+
+int
+good_png_red(const uint8_t *in, uint8_t *out)
+PNG_RED(in, out)
+{
+	out[0] = in[3];
+	out[1] = in[2];
+	out[2] = in[1];
+	out[3] = 255;
+	return 1;
+}
+
+/* A slot for a one-pixel row has four bytes and 16 bytes of slack.
+ * The only new slot is the second. The first is still waiting. */
+#define PNG_SECOND(p) PROMISE( \
+	needs(object(p, 40)) writes(whole(p)) \
+	gives(PNG_KEEPS_BYTE(p, 40, PNG_IN_RANGE(png_held, 20u, 20u), before)) \
+)
+
+void
+bad_png_overwrite_live(uint8_t *p)
+PNG_SECOND(p)
+{
+	p[0] = 0;
+	p[20] = 0;
+}
+
+void
+good_png_keep_live(uint8_t *p)
+PNG_SECOND(p)
+{
+	p[20] = 0;
+	p[35] = 255;
+}
+
+typedef struct {
+	unsigned row, left, stride, y, waiting, again;
+} PngCounts;
+
+#define PNG_COUNT_ONE(r) PROMISE( \
+	needs(object(r, sizeof(PngCounts)) && !(r)->row && (r)->stride == 4 && (r)->left == 4) \
+	writes((r)->row, (r)->left, (r)->waiting, (r)->y, (r)->again) \
+	gives(PNG_PROCESSED(r, before)) \
+)
+
+/* Proof: products */
+void
+bad_png_no_y(PngCounts *r)
+PNG_COUNT_ONE(r)
+{
+	r->row += r->stride;
+	r->left -= r->stride;
+	r->waiting++;
+}
+
+/* A copy advances y too, but leaves the pending slots alone.
+ * Proof: products */
+void
+good_png_y(PngCounts *r, int copy)
+PNG_COUNT_ONE(r)
+{
+	r->row += r->stride;
+	r->left -= r->stride;
+	r->y++;
+	if (copy)
+		r->again++;
+	else
+		r->waiting++;
 }
