@@ -977,15 +977,17 @@ decode_rows(const PngReader *r PNG_OBSERVER)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
+	needs(PNG_PLACES(r) && PNG_ROOM_FOR(r, PNG_BATCH_SIZE(r)))
 	needs(!r->direct == !PNG_IS_DIRECT)
 	needs(object(restored, sizeof(PngRestored)))
 	writes(*restored, whole(r->pixels); r->lines != NULL: PNG_DEST_SAMPLES(r))
-	gives(returned >= 1 && returned <= 2)
+	gives(PNG_IS_DIRECT || returned == 1)
+	gives(PNG_ROOM_FOR(r, returned))
 	gives(PNG_RESTORED(r, restored, returned, before))
 	gives(PNG_PRESERVES(r, returned, before))
 	gives(!r->direct || r->keyed || r->window[r->row] != NONE ||
 		PNG_PLAIN(r, r->window + r->row + 1, PNG_PIXEL_AT(r, NEXT_PLACE(r)), 4 * r->w))
-	gives(returned < 2 || (r->direct && r->window[r->row] >= 3 && r->left >= 2 * r->stride &&
+	gives((!PNG_IS_DIRECT || returned < 2) || (r->window[r->row] >= 3 && r->left >= 2 * r->stride &&
 		r->out - r->row >= 2 * r->stride && !(r->ring && NEXT_PLACE(r) == PNG_ROWS - 1)))
 )
 {
@@ -1147,6 +1149,7 @@ static int
 complete_rows(PngReader *r PNG_BATCH)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
+	needs(PNG_PLACES(r))
 	needs(object(batch, sizeof(PngBatch)) && !r->ring == !PNG_IN_RING)
 	writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, whole(r->pixels); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && PNG_GOES_ON(r, before))
@@ -1251,6 +1254,7 @@ read_pixels(PngReader *r, const uint8_t *data, size_t size)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && r->pixels != NULL)
 	PNG_STARTED(needs, r, 1)
+	needs(PNG_PLACES(r))
 	needs(r->fed <= size && size <= ZLIB_MOST && object(data, size))
 	writes(r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && PNG_GOES_ON(r, before))
@@ -1829,6 +1833,7 @@ read_image_data(PngReader *r, const uint8_t *src, size_t len, int whole)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && r->pixels != NULL)
 	PNG_STARTED(needs, r, 1)
+	needs(PNG_PLACES(r))
 	needs(r->pos <= 1 << 28 && len <= 1 << 28 && object(src, len))
 	writes(r->pos, r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 	gives(PNG_FILLED(r))

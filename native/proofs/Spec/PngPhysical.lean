@@ -67,6 +67,20 @@ namespace Ring
 
 variable {α : Type} {expected before after : Nat → α} {r : Ring α} {direct : Bool}
 
+/-- complete_rows reserves two places when the next filter allows
+    a pair. decode_rows may still use just one if the filters differ. -/
+theorem reserved {pairs : Nat} (choice : pairs = 0 ∨ pairs = 1 ∧ direct)
+    (noCopies : r.again = 0) (available : r.waiting ≠ 0 → r.newest + pairs < 7)
+    (actual : 1 ≤ n ∧ n ≤ 1 + pairs) : r.roomFor direct n := by
+  refine ⟨noCopies, ?_, fun h => ?_⟩
+  · rcases choice with none | ⟨one, color⟩
+    · exact .inl (by omega)
+    · by_cases single : n = 1
+      · exact .inl single
+      · exact .inr ⟨by omega, color⟩
+  · have := available h
+    omega
+
 def Stored (r : Ring α) (memory : Nat → α) (pitch k : Nat) : Prop :=
   ∀ i, i < 8 → memory (i * pitch + k) = r.slot i
 
@@ -93,6 +107,56 @@ theorem stored_push (holds : Holds expected r) (old : Stored r before pitch k)
 
 /-- info: 'Kotsubu.Spec.Png.Places.Ring.stored_push' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms stored_push
+
+/- A noninterlaced picture kept on a canvas uses the same fields and
+   the same next and push as the ring, with no drains and no copies.
+   There is no bound of eight here. The pitch is the full row width. -/
+structure Canvas (expected : Nat → α) (r : Ring α) (memory : Nat → α)
+    (height pitch k stride left : Nat) : Prop where
+  bound : r.y ≤ height
+  position : r.onCanvas
+  remaining : left = (height - r.y) * stride
+  live : ∀ i, i < r.y → memory (i * pitch + k) = expected i
+
+variable {height stride left : Nat}
+
+theorem Canvas.initial (spare : Nat → α) :
+    Canvas expected (start spare) before height pitch k stride (height * stride) := by
+  exact ⟨Nat.zero_le _, canvas_start spare, by simp [start], by simp [start]⟩
+
+/-- The address of a new row is y times the pitch. Its final vector
+    can reach unused space but never an earlier row. -/
+theorem canvas_push (ok : Canvas expected r before height pitch k stride left)
+    (inside : k < pitch) (positive : 0 < stride) (someRows : 0 < n) (fits : n * stride ≤ left)
+    (restored : ∀ j, j < n → after ((r.next direct + j) * pitch + k) = expected (r.y + j))
+    (kept : ∀ p, p < height * pitch → ¬touched pitch pitch (r.next direct) n p →
+      after p = before p) :
+    Canvas expected (r.push direct n expected) after height pitch k stride (left - n * stride) := by
+  rw [ok.remaining] at fits
+  obtain ⟨limit, remaining, _⟩ := consumed ok.bound positive fits
+  obtain ⟨first, position⟩ := canvas_step ok.position direct someRows expected
+  refine ⟨limit, position, ?_, ?_⟩
+  · rwa [ok.remaining]
+  · intro i hi
+    change i < r.y + n at hi
+    by_cases earlier : i < r.y
+    · have nextRow := Nat.mul_le_mul_right pitch (show i + 1 ≤ height by omega)
+      rw [Nat.succ_mul] at nextRow
+      rw [first] at kept
+      rw [kept _ (by omega) (canvas_before inside (Nat.le_refl _) earlier)]
+      exact ok.live i earlier
+    · have wrote := restored (i - r.y) (by omega)
+      rwa [first, show r.y + (i - r.y) = i by omega] at wrote
+
+theorem Canvas.finished (ok : Canvas expected r before height pitch k stride left)
+    (done : left < stride) : ∀ i, i < height → before (i * pitch + k) = expected i := by
+  rw [ok.remaining] at done
+  have zero : height - r.y < 1 :=
+    Nat.lt_of_mul_lt_mul_right (by simpa using done : (height - r.y) * stride < 1 * stride)
+  exact fun i hi => ok.live i (by omega)
+
+/-- info: 'Kotsubu.Spec.Png.Places.Ring.canvas_push' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms canvas_push
 
 end Ring
 end Kotsubu.Spec.Png.Places

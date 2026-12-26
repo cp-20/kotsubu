@@ -5,6 +5,7 @@
 #include "lines.h"
 #include "gif-lzw.h"
 #include "png-progress.h"
+#include "png-reader.h"
 #include "simd.h"
 
 static const int table[4] = { 1, 2, 3, 4 };
@@ -1249,4 +1250,90 @@ PNG_COUNT_ONE(r)
 		r->again++;
 	else
 		r->waiting++;
+}
+
+/* Two one-pixel rows have different addresses. Having the correct
+ * offset for the last row does not by itself imply the right pitch. */
+#define PNG_TWO_HIGH(r) PROMISE( \
+	needs(object(r, sizeof(PngReader)) && (r)->full_w == 1 && (r)->full_h == 2 && (r)->last == 4) \
+	needs(!(r)->ring && !(r)->resizing && !(r)->interlaced) \
+	writes((r)->pixel_stride) gives(PNG_PLACES(r)) \
+)
+
+/* Proof: products */
+void
+bad_png_zero_pitch(PngReader *r)
+PNG_TWO_HIGH(r)
+{
+	r->pixel_stride = 0;
+}
+
+/* Proof: products */
+void
+good_png_pitch(PngReader *r)
+PNG_TWO_HIGH(r)
+{
+	r->pixel_stride = 4;
+}
+
+/* At height three, both even rows have to be available after the
+ * earlier passes, including the one below the last odd row. */
+#define PNG_EVEN_ROWS(r) PROMISE( \
+	needs(object(r, sizeof(PngReader)) && (r)->full_w == 1 && (r)->full_h == 3) \
+	needs((r)->ring == 1 && (r)->resizing && (r)->interlaced && (r)->pixel_stride == 20 && (r)->last == 140) \
+	writes((r)->canvas_last) gives(PNG_PLACES(r)) \
+)
+
+/* Proof: products */
+void
+bad_png_even_tail(PngReader *r)
+PNG_EVEN_ROWS(r)
+{
+	r->canvas_last = 0;
+}
+
+/* Proof: products */
+void
+good_png_even_tail(PngReader *r)
+PNG_EVEN_ROWS(r)
+{
+	r->canvas_last = 4;
+}
+
+/* A possible current batch need not have room for the next call.
+ * Zero means that a drain has to come first. */
+#define PNG_RESERVE(r) PROMISE( \
+	needs(object(r, sizeof(PngReader)) && (r)->ring && PNG_WAITING(r)) \
+	writes() gives(!returned || PNG_ROOM_FOR(r, returned)) \
+)
+
+int
+bad_png_full_ring(const PngReader *r)
+PNG_RESERVE(r)
+{
+	return r->newest == 7 && r->waiting == 1 && !r->again;
+}
+
+int
+bad_png_last_pair(const PngReader *r)
+PNG_RESERVE(r)
+{
+	return r->newest == 6 && r->waiting == 1 && r->direct && !r->again ? 2 : 0;
+}
+
+int
+bad_png_undelivered_copy(const PngReader *r)
+PNG_RESERVE(r)
+{
+	return !r->waiting && r->again;
+}
+
+int
+good_png_reserve(const PngReader *r, int pair)
+PNG_RESERVE(r)
+{
+	const int two = pair && r->direct;
+	if (r->again || (r->waiting && r->newest + two >= 7))
+		return 0;
+	return 1 + two;
 }
