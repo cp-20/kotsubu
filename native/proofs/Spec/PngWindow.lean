@@ -73,8 +73,69 @@ theorem preceding (done frame pending : Bytes) (gone : Nat)
     show done.length + frame.length - gone - frame.length = (done.drop gone).length by
       rw [List.length_drop]; omega, List.drop_left, List.take_left]
 
+/-- Count one filter and the payload for each restoration, including
+    those that turn out to be copies. -/
+def through (w bits : Nat) (sent : Produced) :=
+  (sent.map fun row => stride w bits row.1.1).sum
+
+/-- The bytes on the two sides of the row cursor and those which have
+    yet to arrive are three consecutive pieces of the same stream. -/
+def Tracks (w bits : Nat) (parts : Parts) (r : Reader) (b : Window) :=
+  ∃ done gone, gone ≤ done.length ∧ done.length = through w bits r.sent ∧
+    done ++ r.ready.flatten ++ r.later.flatten = parts.flatten ∧ b = view done r.ready.flatten gone
+
+variable {w bits : Nat} {parts : Parts} {r next : Reader} {b : Window}
+
+theorem initial (jobs : List Task) (spare : File) :
+    Tracks w bits parts (Reader.start jobs spare parts) ⟨[], 0⟩ :=
+  ⟨[], 0, Nat.le_refl _, rfl, rfl, rfl⟩
+
+theorem shifted (ok : Tracks w bits parts r b) :
+    Tracks w bits parts r (b.slide b.skip) := by
+  obtain ⟨done, gone, le, size, stream, rfl⟩ := ok
+  have bound : (view done r.ready.flatten gone).skip ≤ done.length - gone := Nat.min_le_right _ _
+  exact ⟨done, _, by omega, size, stream, (history done r.ready.flatten gone).1⟩
+
+theorem pending (ok : Tracks w bits parts r b) :
+    b.data.drop b.row = r.ready.flatten ∧
+      r.ready.flatten ++ r.later.flatten = parts.flatten.drop (through w bits r.sent) := by
+  obtain ⟨done, gone, _, size, stream, rfl⟩ := ok
+  exact ⟨available .., by rw [← size, ← stream, List.append_assoc, List.drop_left]⟩
+
+/-- Receiving a part appends only that part. Restoring a row advances
+    the cursor by exactly its stride. -/
+def update (w bits : Nat) (r next : Reader) (b : Window) : Window :=
+  if r.later.length = next.later.length then b.consume (through w bits next.sent - through w bits r.sent)
+  else b.feed (r.later.headD [])
+
+theorem updated (ok : Tracks w bits parts r b) (move : Reader.Move w bits r next) :
+    Tracks w bits parts next (update w bits r next b) := by
+  obtain ⟨done, gone, le, size, stream, rfl⟩ := ok
+  cases move with
+  | @receive jobs saved ready part later sent =>
+    refine ⟨done, gone, le, size, ?_, ?_⟩
+    · simpa [List.append_assoc] using stream
+    · simp [update, input]
+  | @row p j jobs saved ready later sent filter bytes rest got full =>
+    let frame := filter :: bytes
+    have n : frame.length = stride w bits p := full
+    have split : ready.flatten = frame ++ rest.flatten := by
+      have h := pull_flat (stride w bits p) ready
+      rw [got] at h
+      change frame = ready.flatten.take _ ∧ rest.flatten = ready.flatten.drop _ at h
+      rw [h.1, h.2, List.take_append_drop]
+    refine ⟨done ++ frame, gone, by simp; omega, ?_, ?_, ?_⟩
+    · simp [through, n, size]
+    · simp only [split] at stream
+      simpa [List.append_assoc] using stream
+    · simp only [update, ite_true, through, List.map_append, List.sum_append,
+        List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero, Nat.add_sub_cancel_left]
+      rw [split, ← n, advance done frame rest.flatten le]
+
 /-- info: 'Kotsubu.Spec.Png.Places.Window.history' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms history
+/-- info: 'Kotsubu.Spec.Png.Places.Window.updated' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms updated
 
 end Window
 end Kotsubu.Spec.Png.Places
