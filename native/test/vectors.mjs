@@ -57,6 +57,7 @@ const tested = {
   }],
   'png-writer': ['The pixels that libpng reads, and the checksums of zlib-ng', {
     'checksums.c': 'crc_of',
+    'deflate-blocks.c': 'make_header',
     'deflate.c': 'search choose_matches',
     'png-writer.c': 'fill_rows',
   }],
@@ -82,6 +83,9 @@ const tested = {
   'vp8l-reader': ['The pixels that the decoder of libwebp reads, from random files with everything that the format has', {
     'vp8l-codes.c': 'enter_short_codes same_lengths',
     'vp8l-symbols.c': 'look_up_places',
+  }],
+  webp: ['The canvases of animations that libwebpdemux draws', {
+    'webp-animation.c': 'draw_row',
   }],
   weights: ['The kernels in floating point', {
     'lanczos.c': 'lanczos kernel_values correct_ends weigh_samples lanczos_table',
