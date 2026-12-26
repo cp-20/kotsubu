@@ -16,6 +16,7 @@ import sharp from "sharp";
 import { convert } from "../../src/engine/core.mjs";
 import { countFrames, flat, flatMovie } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
+import { stageOfFile } from "../stages.mjs";
 import { readTable, units } from "./pass-table.mjs";
 import { chance, gifFile, many, ownChance, pixels } from "./readers/sources.mjs";
 import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
@@ -49,14 +50,17 @@ const linear = ([each, pixel, start, again = 0], n, pixels, frames) => each * n 
 const table = new URL("passes.txt", import.meta.url);
 
 // The bound of a loop from what it did: a number for each byte, pixel or frame, and one for the start. The one that is closest to
-// all of the conversions wins. That is a guess: if the source always has as many pixels as the result, both fit. Then it gets four
-// times as large, and a power of two. This finds work that grows faster than the file and its pictures. Small changes don't
-// matter, nor do loops with less than 65,536 passes, which take about 0.1 ms.
+// all of the conversions wins. That is a guess, so it only gets to choose from what the loop can depend on: reading doesn't know
+// the result, and writing doesn't know the source, except for the color profile that it copies. Then it gets four times as large, and
+// a power of two. This finds work that grows faster than the file and its pictures. Small changes don't matter, nor do loops with
+// less than 65,536 passes, which take about 0.1 ms.
+const unknown = { read: ["result"], write: ["bytes", "pixels"] }, both = /^(checksums|output)\.c |_profile\b/;
+const depends = loop => units.slice(0, -1).map(unit => both.test(loop) || !unknown[stageOfFile(loop.split(" ")[0])]?.includes(unit));
 const up = n => n && 2 ** Math.ceil(Math.log2(4 * n));
-function fit(runs) {
+function fit(loop, runs) {
     let best;
-    const most = Math.max(...runs.map(([passes]) => passes));
-    for (let start = 16384; start < 4 * Math.max(most, 16384); start *= 4) for (let unit = 0; unit < units.length - 1; unit++) {
+    const most = Math.max(...runs.map(([passes]) => passes)), known = depends(loop);
+    for (let start = 16384; start < 4 * Math.max(most, 16384); start *= 4) for (let unit = 0; unit < units.length - 1; unit++) if (known[unit]) {
         const each = runs.reduce((each, [passes, ...sizes]) => passes > start ? Math.max(each, (passes - start) / sizes[unit]) : each, 0);
         const far = each < Infinity ? runs.reduce((sum, [passes, ...sizes]) => sum + Math.log((start + each * sizes[unit]) / passes), 0) : Infinity;
         if (!best || far < best.far) best = { far, bound: units.slice(0, -1).map((_, i) => i === unit ? up(each) : 0).concat(up(start)) };
@@ -335,7 +339,7 @@ if (files && !wanted.length) {
 if (write && !wrong) {
     const lines = new Map();
     for (const [loop, list] of [...runs].sort(([a], [b]) => a < b ? -1 : 1)) {
-        const [file, ...name] = loop.split(" "), bound = fit(list).flatMap((n, i) => n ? [`${n} ${units[i]}`.trim()] : []);
+        const [file, ...name] = loop.split(" "), bound = fit(loop, list).flatMap((n, i) => n ? [`${n} ${units[i]}`.trim()] : []);
         lines.set(file, [...lines.get(file) ?? [], `    ${name.join(" ")}: ${bound.join(" + ")}`]);
     }
     const text = [...lines].flatMap(([file, list]) => [file, ...list]).join("\n") + "\n";
