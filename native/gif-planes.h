@@ -127,8 +127,8 @@ extern RowPair planes_pairs[PLANES_FEW];
 /* Update the planes for a canvas whose changed pixels have marks in this
  * rectangle, see GifFrame. It has an index for each pixel and a palette of
  * words, or no palette but the words themselves. 16 bytes behind it can be
- * read, or 32 behind words. Returns the rectangle of all new pixels with
- * another brightness or color. */
+ * read, or 32 behind words. Returns the rectangle to repaint. A pixel
+ * takes color from four groups. Each pair of rows shares brightness marks. */
 Rect planes_update(const Planes *p, const uint8_t *canvas, const uint32_t *palette, Rect changed, const uint16_t *marks)
 PROMISE(
 	needs(PLANES_OF(p))

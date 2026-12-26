@@ -75,6 +75,23 @@ pixels_of(Vp8Planes v, int w, int h)
 	return out;
 }
 
+/* Both rows of a pair go into the same 4 x 4 square. At each pixel, a
+ * decoder mixes the four colors around it, repeating the outermost ones. */
+static int
+changed_at(const uint32_t *before, const uint32_t *now, int w, int h, int x, int y)
+{
+	const int i = y * w + x, j = smaller(y ^ 1, h - 1) * w + x;
+	if (before[i] != now[i] || before[j] != now[j])
+		return 1;
+	const int next = x & 1 ? smaller(x + 1, w - 1) : x ? x - 1 : 0;
+	const int row = y & 1 ? smaller(y + 1, h - 1) : y ? y - 1 : 0;
+	const int around[] = { y * w + next, row * w + x, row * w + next };
+	for (int k = 0; k < 3; k++)
+		if ((before[around[k]] ^ now[around[k]]) >> 8)
+			return 1;
+	return 0;
+}
+
 static void
 check_changes(const char *name, Rect r, const uint16_t *marks, const uint32_t *before, const uint32_t *now, int w, int h)
 {
@@ -82,7 +99,7 @@ check_changes(const char *name, Rect r, const uint16_t *marks, const uint32_t *b
 	const int words = MARK_WORDS(w);
 	for (int y = 0; y < h; y++)
 		for (int x = 0; x < 16 * words; x++) {
-			const int differs = x < w && before[y * w + x] != now[y * w + x];
+			const int differs = x < w && changed_at(before, now, w, h, x, y);
 			if (differs)
 				want = rect_join(want, (Rect) { x, y, 1, 1 });
 			if (y >= r.y && y < r.y + r.h && (marks[y * words + (x >> 4)] >> (x & 15) & 1) != differs)

@@ -240,6 +240,10 @@ gif-planes.c
     reduce_columns: 65536
     reduce_runs 1: 65536
     reduce_runs 2: 65536
+    spread_colors 1: 65536
+    spread_colors 2: 0.015625 result + 65536
+    spread_colors copy 1: 65536
+    spread_colors copy 2: 65536
     sum_lines: 65536
     take_pairs copy: 2 result + 65536
     take_samples: 65536
