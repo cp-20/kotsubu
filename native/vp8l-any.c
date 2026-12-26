@@ -1203,8 +1203,9 @@ run_of(const uint8_t *mask, size_t i)
 }
 
 /* The best copy for the pixels from i on: from the row above, the left pixel,
- * or from the last place that began with the same four pixels. This one doesn't
- * matter if it has the distance `known`. */
+ * or an earlier place that began with the same four pixels. In a gradient
+ * the rounding often repeats at the same distance. In a drawing the next
+ * pixel at distance `known` was already tried. */
 INLINE Copy
 find_copy(const uint32_t *p, const uint8_t *above, const uint8_t *left, uint32_t *places, size_t i, size_t n, unsigned w, unsigned known, int predicted)
 PROMISE(
@@ -1231,14 +1232,17 @@ PROMISE(
 		key ^= same * 0x9e3779b97f4a7c15u >> (64 - PLACE_BITS);
 	}
 	uint32_t *const place = places + key;
-	const unsigned distance = i - *place;
+	const unsigned far = i < FAR ? i : FAR;
+	unsigned distance = i - *place;
 	*place = i;
-	if (distance - 1 < (i < FAR ? i : FAR) && distance != known && wasm_i32x4_all_true(wasm_i32x4_eq(now, load(p + i - distance)))) {
-		const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX, length = 4 + equal_pixels(p, i + 4, i + 4 - distance, most - 4);
-		const int gain = gain_of(length, 5 + 31 - __builtin_clz(distance + NEAR_CODES));
-		if (gain > best.gain && length >= least)
-			best = (Copy) { length, distance, gain };
-	}
+	if (predicted && known - 1 < far && wasm_i32x4_all_true(wasm_i32x4_eq(now, load(p + i - known))))
+		distance = known;
+	else if (distance - 1 >= far || distance == known || !wasm_i32x4_all_true(wasm_i32x4_eq(now, load(p + i - distance))))
+		return best;
+	const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX, length = 4 + equal_pixels(p, i + 4, i + 4 - distance, most - 4);
+	const int gain = gain_of(length, 5 + 31 - __builtin_clz(distance + NEAR_CODES));
+	if (gain > best.gain && length >= least)
+		best = (Copy) { length, distance, gain };
 	return best;
 }
 
@@ -1260,10 +1264,11 @@ PROMISE(
 	const size_t from = i;
 	(void) from;               /* It is only for the proof. */
 	Item *to = items;
+	unsigned previous = 0;
 	Copy c = find_copy(values, above, left, places, i, n, w, 0, predicted);
 	while (i < end)
 	LOOP(
-		writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
+		writes(i, to, c, previous, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
 		keeps(i >= from && i <= n + LENGTH_MAX && COPY(c, w) && together(to, items) && moved(to, items) % sizeof(Item) == 0)
 		keeps(moved(to, items) <= sizeof(Item) * (i < end ? 4 * (i - from) : MOST_ITEMS(end - from)))
 		lessens(n + LENGTH_MAX - i)
@@ -1282,6 +1287,8 @@ PROMISE(
 		if (c.gain <= 0)
 			to = add_pixel(to, values[i++], cache, shift, each);
 		else {
+			if (predicted && c.distance != 1 && c.distance != w)
+				previous = c.distance;
 			to = add_copy(to, c.length, c.distance == w ? 1 : c.distance == 1 ? 2 : distance_code(c.distance, w));
 			const size_t stop = i + c.length;
 			if (c.distance > 1)
@@ -1289,7 +1296,7 @@ PROMISE(
 			i = stop;
 		}
 		if (i < n)
-			c = find_copy(values, above, left, places, i, n, w, 0, predicted);
+			c = find_copy(values, above, left, places, i, n, w, previous, predicted);
 	}
 	*count = to - items;
 	return i;
@@ -1354,6 +1361,8 @@ typedef struct {
 /* In promises: of the tokens in a larger structure */
 #define EACH_AND_SHIFT(t) (((t).each == 3 || (t).each == 4) && (t).shift >= 32 - CACHE_BITS && (t).shift <= 25)
 
+static size_t find_runs(const uint32_t *, const uint8_t *, const uint8_t *, Tokens *, Item *, size_t *, size_t, size_t, size_t);
+
 /* Add the items for the pixels from i on, as long as there surely is room.
  * The result is where the next ones begin. */
 static size_t
@@ -1377,7 +1386,13 @@ PROMISE(
 	)
 	{
 		size_t more;
-		i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, n - i < CHUNK ? n : i + CHUNK, n, w, predicted);
+		const size_t end = n - i < CHUNK ? n : i + CHUNK;
+		/* With random dither nearly every pixel still needs an item.
+		 * Keep the cache and the two near runs, and skip the search. */
+		if (predicted && d->t.shift == 32 - CACHE_BITS && all > 7 * i / 8)
+			i = find_runs(values, above, left, &d->t, items + all, &more, i, end, n);
+		else
+			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, predicted);
 		count_items(items + all, more, d->t.uses);
 		all += more;
 	}
