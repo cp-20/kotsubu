@@ -155,14 +155,17 @@ async function byVips() {
 
 /* ---- Animations ---- */
 
-// Sequences from libaom. They have ten pictures each second.
+// Sequences from libaom. Round the end of each frame, even at half a millisecond.
 async function sequences(count) {
-    const files = await each(many(count, () => 0), async () => {
+    const rates = [[10, 1], [16, 1], [24, 1], [30000, 1001], [60000, 1001]];
+    const files = await each(many(count, i => rates[i % rates.length]), async ([n, d]) => {
         const layout = one(Object.keys(layouts).slice(0, -1)), [across, down, bits] = layouts[layout], wide = often(50), matrix = one([1, 6, 9]), frames = between(2, 5);
         const [w, h] = [across, down].map(n => (n || 1) * between(8, 40)), rgb = Buffer.concat(many(frames, () => Buffer.from(pixels(random, w, h, { opaque: true }).filter((_, i) => i % 4 < 3))));
-        const options = codecs.av01.options({ wide, matrix, quality: often(60) ? 0 : between(1, 50) }).slice(2), file = await encoded({ w, h, rgb }, "libaom-av1", layout, "avif", options);
+        const rate = `${n}/${d}`, end = i => Math.round(i * 1000 * d / n);
+        const options = codecs.av01.options({ wide, matrix, quality: often(60) ? 0 : between(1, 50) }).slice(2), file = await encoded({ w, h, rgb, rate }, "libaom-av1", layout, "avif", options);
         const [{ planes }] = await ffmpegPlanes([file], "mov", /none/, frames);
-        return { file, kind: `${frames} pictures with ${layout}, ${options.join(" ")}`, w, h, screens: parts([...planes], planes.length / frames).map(samples => fromPlanes(samples, w, h, { across, down, matrix, smooth: true }, levels(bits, wide))) };
+        return { file, kind: `${frames} pictures at ${rate} with ${layout}, ${options.join(" ")}`, w, h, times: many(frames, i => end(i + 1) - end(i)),
+            screens: parts([...planes], planes.length / frames).map(samples => fromPlanes(samples, w, h, { across, down, matrix, smooth: true }, levels(bits, wide))) };
     });
     let farthest = 0;
     const oriented = files.map(({ file }, i) => orientTracks(file, 1 + i % 8));
@@ -179,7 +182,7 @@ async function sequences(count) {
         const most = Math.max(...far.flatMap(({ whole, between }) => [whole, between]));
         farthest = Math.max(farthest, most);
         check(most < inexact, `our package shows something else for an animation: ${kind}: ${error ?? most}`, file);
-        check(screens?.length === known.length && times.every(time => time === 100), `our package shows it at other times: ${kind}: ${times}`, file);
+        check(screens?.length === known.length && String(times) === String(files[i].times), `our package shows it at other times: ${kind}: ${times}`, file);
     }
     console.log(`${count} animations from libaom. The farthest colors: ${farthest.toFixed(2)}`);
 }
