@@ -83,6 +83,25 @@ export function mentioned(text) {
     return names;
 }
 
+/** The same with members: x.name for both x.name and x->name. sizeof(x) isn't about x. */
+export function places(text) {
+    const names = new Set(), list = [...words(text)];
+    for (let i = 0; i < list.length; i++) {
+        if (["sizeof", "__builtin_offsetof"].includes(list[i].word) && list[i + 1]?.word === "(") {
+            for (let depth = 0; ++i < list.length;) {
+                if (opens(list[i].word)) depth++;
+                if (closes(list[i].word) && !--depth) break;
+            }
+        } else if (isName(list[i].word) && list[i - 1]?.word !== "." && !(list[i - 1]?.word === ">" && list[i - 2]?.word === "-")) {
+            // (x)->name, too
+            const next = (k, sign) => sign.every((s, n) => list[k + n]?.word === s), k = i + 1 + (list[i - 1]?.word === "(" && next(i + 1, [")"]) && (next(i + 2, ["."]) || next(i + 2, ["-", ">"])));
+            const member = next(k, ["."]) ? list[k + 1] : next(k, ["-", ">"]) ? list[k + 2] : null;
+            names.add(member ? `${list[i].word}.${member.word}` : list[i].word);
+        }
+    }
+    return names;
+}
+
 /** Whether these words before a "{" say that it begins the body of a type: struct, union or enum, maybe with an attribute and a tag */
 function beginsType(list) {
     for (let i = list.length - 1, level = 0; i >= 0; i--) {
@@ -281,6 +300,26 @@ export class Source {
 
     /** What this promise says, or only its clauses that begin with this word */
     promise(name, word) { return this.#promised(name).filter(c => !word || c.word === word).map(c => plain(c.text)).join("\n"); }
+
+    /** How many places a function writes according to its promise */
+    written(name) { return this.#promised(name).filter(c => c.word === "__CPROVER_assigns").reduce((sum, c) => sum + targets(c.text).length, 0); }
+
+    /** The code of a function, without its promise and what its loops write */
+    body(name) {
+        return (this.#places.get(name) ?? []).map(i => this.#parts[i]).map(p => replaced(this.#text.slice(p.head, p.end), (word, clause) => word === "__CPROVER_assigns" ? "" : clause)).join(" ");
+    }
+
+    /** What each closed fact is about, see fact_about() in zlib-codes.h */
+    facts() {
+        const found = new Map(), list = [...words(this.#text)];
+        for (const [i, { word }] of list.entries()) {
+            if (word !== "fact_about") continue;
+            let depth = 0, end = i + 1;
+            do depth += opens(list[end].word) - closes(list[end].word); while (depth && ++end < list.length);
+            found.set(list[i + 2].word, places(joined(list.slice(i + 4, end))));
+        }
+        return found;
+    }
 
     /** Conditions about the returned value that have to be possible, so that each part of the promise says something: another value than 0 for "returned == 0 || a",
      *  and both kinds for "returned ? a : b". The caller has to be able to calculate them, so they can't be about what is behind pointers. */

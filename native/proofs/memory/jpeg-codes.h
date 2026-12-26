@@ -105,6 +105,7 @@ static struct {
 anything(any_window);
 extern int any_code[SKIP_BITS + 1], any_symbol[SKIP_BITS + 1];
 extern unsigned any_sum[SKIP_BITS + 1];
+extern const int anything_any_code, anything_any_symbol, anything_any_sum;
 #endif
 #define REST(window, r) ((window) & ((1 << (r)) - 1))
 #define EACH_REST(F, ...) (F(1, __VA_ARGS__) && F(2, __VA_ARGS__) && F(3, __VA_ARGS__) && F(4, __VA_ARGS__) && F(5, __VA_ARGS__) && F(6, __VA_ARGS__) && \
