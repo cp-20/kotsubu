@@ -725,7 +725,7 @@ theorem write_webp (result : outW * outH ≤ mostResult) (small : bytes ≤ rawF
 
 theorem write_png (result : outW * outH ≤ mostResult) (small : bytes ≤ rawFile outW outH) :
     Writes outW outH bytes (writePng outW outH bytes) := by
-  refine write_good (large := 262144) (sum := 32000000) ?_ ?_ ?_ ?_
+  refine write_good (large := 1272000) (sum := 33300000) ?_ ?_ ?_ ?_
   · simp only [pieces, deflater, largest_cons, largest_append, largest_nil, literal, and_true]
     omega
   · simp only [pieces, deflater, rawFile, cost_append, cost_cons, cost_nil, limits_are, literal] at *

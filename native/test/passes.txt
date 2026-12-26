@@ -117,9 +117,9 @@ complete/codec.c
     swap_rb: 8 result + 65536
 deflate-blocks.c
     block_size 1: 0.125 result + 65536
-    block_size 2: 1024 frames + 65536
-    block_size 3: 1024 frames + 65536
-    code_lengths 1: 16 result + 65536
+    block_size 2: 65536
+    block_size 3: 65536
+    code_lengths 1: 0.0625 result + 65536
     code_lengths 2: 0.0625 result + 65536
     code_lengths 3: 0.0625 result + 65536
     code_lengths 4: 0.125 result + 65536
@@ -132,8 +132,8 @@ deflate-blocks.c
     codes_from 1: 0.0625 result + 65536
     codes_from 2: 65536
     codes_from 3: 0.0625 result + 65536
-    count_bytes 1: 8 result + 65536
-    count_bytes 2: 0.0625 result + 65536
+    count_bytes 1: 1 result + 262144
+    count_bytes 2: 1 result + 65536
     count_uses: 1 result + 65536
     deflate_pixel: 65536
     make_entries 1: 0.03125 result + 65536
@@ -144,7 +144,7 @@ deflate-blocks.c
     make_header 3: 0.0625 result + 65536
     make_header 4: 65536
     make_header 5: 65536
-    make_header 6: 1 result + 65536
+    make_header 6: 256 result + 65536
     make_header 7: 65536
     make_header 8: 65536
     make_pairs 1: 65536
@@ -165,38 +165,70 @@ deflate-blocks.c
     write_sequences 1: 0.03125 result + 65536
     write_sequences 2: 65536
     write_some 1: 1 result + 65536
-    write_some 2: 4 result + 65536
+    write_some 2: 8 bytes + 65536
     write_stored: 65536
     write_trees 1: 65536
     write_trees 2: 65536
+deflate-parts.c
+    bits_for: 1048576 frames + 65536
+    next_piece: 0.5 result + 65536
+    sum_of_uses 1: 0.5 bytes + 262144
+    sum_of_uses 2: 0.00390625 bytes + 65536
+    write_parts: 65536
+deflate-paths.c
+    choose_steps 1: 32 result + 65536
+    choose_steps 2: 65536
+    choose_steps 3: 32 result + 65536
+    count_steps: 16 result + 65536
+    find_options 1: 16 result + 65536
+    find_options 2: 0.125 pixels + 65536
+    find_options 3: 65536
+    find_options 4: 65536
+    find_options 5: 65536
+    find_options copy 1: 65536
+    find_options copy 2: 65536
+    find_path 1: 65536
+    find_path 2: 65536
+    find_path 3: 65536
+    find_path copy: 0.00390625 result + 65536
+    find_prices 1: 65536
+    find_prices 2: 65536
+    find_prices 3: 65536
+    find_prices 4: 65536
+    find_prices 5: 65536
+    find_prices 6: 65536
+    options_at: 64 result + 65536
+    same_length: 0.5 result + 65536
 deflate.c
-    add_match: 0.0625 result + 65536
-    add_whole_pixels: 2 result + 65536
-    best_known: 16 result + 65536
-    choose_matches: 2 result + 65536
-    copy_literals: 4 result + 65536
+    add_match: 65536
+    add_pixels: 65536
+    best_known: 8 result + 65536
+    choose_matches: 4 result + 65536
+    copy_literals: 2 result + 65536
     costs_around: 4 result + 65536
     costs_for 1: 4 result + 65536
     costs_for 2: 4 result + 65536
-    costs_for 3: 2 result + 65536
+    costs_for 3: 1 result + 65536
     deflate_new copy: 65536
     deflate_push: 0.03125 result + 65536
     deflate_room copy: 1 result + 65536
     deflate_same_row copy: 0.5 result + 65536
-    deflate_start copy: 65536 frames + 65536
+    deflate_small: 16 result + 65536
+    deflate_start copy: 131072 frames + 262144
     end_results: 0.25 result + 65536
     expect 1: 0.125 result + 65536
     expect 2: 0.125 result + 65536
     expect_new 1: 16 result + 65536
     expect_new 2: 16 result + 65536
-    expect_rows 1: 16 result + 65536
+    expect_rows 1: 0.03125 result + 65536
     expect_rows 2: 65536
-    extend_match: 2 result + 262144
+    extend_match: 8 result + 65536
     most_common 1: 16 result + 65536
-    most_common 2: 0.125 result + 65536
+    most_common 2: 0.0625 result + 65536
     scan: 1 result + 65536
     search 1: 8 result + 1048576
-    search 2: 4 result + 65536
+    search 2: 0.5 result + 65536
+    search 3: 4 result + 65536
     set_costs: 64 result + 65536
 exif.c
     exif_orientation: 0.25 bytes + 65536
@@ -361,8 +393,8 @@ jpeg-lanes.h
     lane_meets 2: 65536
     lane_rest: 65536
     lane_short: 65536
-    lane_spans 2: 65536
     lane_singles: 65536
+    lane_spans 2: 65536
     lane_step copy: 65536
     lanes_changes: 65536
     lanes_drop: 65536
@@ -803,15 +835,17 @@ png-writer.c
     all_gray 2: 65536
     all_opaque 1: 0.25 result + 65536
     all_opaque 2: 65536
-    best_filter 1: 65536
+    best_filter 1: 0.00390625 result + 65536
     best_filter 2: 2 result + 65536
     best_filter 3: 2 result + 65536
     best_filter 4: 2 result + 65536
     choose_filter: 32 result + 65536
     choose_filter copy 1: 65536
     choose_filter copy 2: 65536
-    compress_rows 1: 0.03125 pixels + 0.03125 result + 65536
+    compress_rows 1: 0.03125 result + 65536
     compress_rows 2: 0.25 result + 65536
+    compress_well: 65536
+    count_new: 2 result + 65536
     fill_filtered copy 1: 0.25 result + 65536
     fill_filtered copy 2: 0.25 result + 65536
     fill_filtered copy 3: 0.25 result + 65536
@@ -820,16 +854,17 @@ png-writer.c
     find_colors 1: 4 result + 65536
     find_colors 2: 1 result + 65536
     find_colors 3: 65536
-    find_indices 1: 65536
+    find_indices 1: 0.125 result + 65536
     find_indices 2: 4 result + 65536
     find_slot: 65536
     index_of: 65536
-    pack_indexes: 65536
+    pack_indexes: 0.125 result + 65536
     palette_size: 65536
-    plain_cost 1: 65536
-    plain_cost 2: 0.125 result + 65536
+    plain_cost 1: 0.00390625 result + 65536
+    plain_cost 2: 0.25 result + 65536
     png_sort_colors: 65536
     png_sort_colors copy: 65536
+    rate_filters: 65536
     same_row 1: 0.25 result + 65536
     same_row 2: 4 result + 65536
     write_control: 65536
@@ -998,8 +1033,8 @@ tiff-pixels.c
     separate_alpha 1: 4 pixels + 65536
     separate_alpha 2: 16 pixels + 262144
     start_gray: 65536
-    start_lightness: 65536
     start_lab: 65536
+    start_lightness: 65536
     start_palette 1: 65536
     start_palette 2: 65536
     start_palette 3: 65536
@@ -1604,12 +1639,12 @@ webp.c
     mixed_edge 2: 65536
     movie_new copy: 65536
     movie_remember copy: 65536
-    remember_screen copy 1: 1 result + 65536
-    remember_screen copy 2: 1 result + 65536
     pick_planes copy: 65536
     place_output: 65536
     planes_to_frame 1: 65536
     planes_to_frame 2: 65536
+    remember_screen copy 1: 1 result + 65536
+    remember_screen copy 2: 1 result + 65536
     same_area: 65536
     same_area copy: 65536
     same_copy copy: 65536

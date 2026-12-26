@@ -12,7 +12,8 @@ enum { COLORS = 256, SLOTS = 1024, WIDEST = 8192 };
 enum { NONE, SUB, UP, AVERAGE, PAETH, FILTERS };
 
 /* How rows get their filters: some of them together the best one, or none. Or each one
- * gets the best one of its own. Or none has one, not even if it is a copy. */
+ * gets the best one of its own. Or none has one, not even if it is a copy. Then the
+ * compressor takes its time in small pictures. */
 enum Ways { IN_GROUPS, EACH_ROW, NO_FILTER };
 
 /* The colors, and where to find them */
@@ -35,6 +36,7 @@ typedef struct {
 	size_t row;                    /* bytes in a row */
 	vec order;                     /* which bytes of four pixels the file has */
 	int filter;
+	int patient;                   /* Take some time for a small picture. */
 	uint8_t *indices;              /* a row with one of them in each byte, only for pictures */
 } Writer;
 
@@ -727,6 +729,34 @@ PROMISE(
 /* A few rows at once are in the fastest memory. */
 enum { FAST = 16384 };
 
+/* The compressor gets all rows of a small picture at once, and takes its time. */
+static int
+compress_well(Writer *w, uint32_t crc)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w) && TARGET(w))
+	writes(NEW_DATA(w))
+	writes(w->kind == PALETTE: whole(w->indices))
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	const size_t line = w->row + 1;
+	deflate_start(w->deflater, line, w->unit, crc, w->out);
+	uint8_t *const to = deflate_small_room(w->deflater);
+	size_t size = 0;
+	for (int y = 0; y < w->from.h; y++, size += line)
+	LOOP(
+		writes(y, size, w->filter, whole(w->deflater->window); w->kind == PALETTE: whole(w->indices))
+		keeps(y >= 0 && y <= w->from.h && size <= SMALL_ROOM && (y == 0 || size > 0))
+		lessens(w->from.h - y)
+	) {
+		if (size + line > SMALL_ROOM)
+			return 0;
+		w->filter = NONE;
+		fill_rows(w, y, 1, to + size);
+	}
+	return deflate_small(w->deflater, size);
+}
+
 /* Compress all rows. With a limit, see deflate_measure(). */
 static int
 compress_rows(Writer *w, uint32_t crc, size_t limit)
@@ -741,9 +771,13 @@ PROMISE(
 	Deflater *const d = w->deflater;
 	const size_t line = w->row + 1, stride = w->stride;
 	const int width = w->from.w, height = w->from.h, copies = w->way != NO_FILTER;
+	if (w->patient && !limit && (w->way == NO_FILTER || w->kind == PALETTE) && line * height <= SMALL_ROOM)
+		return compress_well(w, crc);
 	deflate_start(d, line, w->unit, crc, w->out);
 	if (limit)
 		deflate_measure(d, limit);
+	if (w->patient && (w->way != IN_GROUPS || w->kind == PALETTE))
+		deflate_patiently(d);
 	w->filter = NONE;
 	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
 	LOOP(
@@ -772,11 +806,87 @@ PROMISE(
 	return deflate_end(d);
 }
 
-/* A small picture is too short to show early what is best for it. But it's cheap to try. */
+/* ---- Filters or none? ---- */
+
+/* Mixed rows help neither the search for copies nor the codes for small differences. So one
+ * decision for the whole picture is better, except in photos. */
+
 enum {
-	SMALL = 1 << 14,               /* pixels: which filters? */
-	TINY = 1 << 12,                /* Is a palette worth its space? */
+	TINY = 1 << 12,                /* pixels: Try everything. */
+	SMALL = 1 << 14,               /* pixels: Each row gets its own filter. */
+	LOOKS = 32,                    /* rows that tell about the others */
+	PAIR_BITS = 12,
+	LEAST_SEEN = 50,               /* A few pixels don't tell much. */
+	BANDS = 8, BAND = 8,           /* parts of the picture for a trial, and their rows */
+	TALL = 256,                    /* rows: A trial takes little of the time. */
 };
+
+/* What some rows tell */
+typedef struct {
+	uint64_t plain, filtered;      /* about how much they take, see plain_cost() */
+	uint32_t new_ones, known;      /* pixels unlike their neighbours, and those of them with a pair that was there before */
+} Impression;
+
+/* Count pixels that differ from the one on the left and the one above. After a filter, all
+ * of them take space. But if the same two pixels were somewhere before, a copy is short. */
+STEP void
+count_new(Impression *to, uint32_t *pairs, const uint8_t *above, size_t stride, int width)
+PROMISE(
+	needs(object(to, sizeof(Impression)) && object(pairs, 4 << PAIR_BITS))
+	needs(width >= 1 && width <= WIDEST && stride <= 4 * WIDEST && object(above, stride + 4 * width))
+	writes(to->new_ones, to->known, whole(pairs))
+)
+{
+	const uint8_t *const row = above + stride;
+	uint32_t left = pixel_at(row, 0);
+	for (int x = 1; x < width; x++) COUNTS(x, width, left, to->new_ones, to->known, whole(pairs)) {
+		const uint32_t color = pixel_at(row, x);
+		if (color != left && color != pixel_at(above, x)) {
+			const uint32_t pair = (color * 0x85ebca77 ^ left) * 0x9e3779b1;
+			uint32_t *const slot = pairs + (pair >> (32 - PAIR_BITS));
+			to->new_ones++;
+			to->known += *slot == pair;
+			*slot = pair;
+		}
+		left = color;
+	}
+}
+
+/* How much smaller are filtered rows? The result is 1024 if both ways are about equal, and
+ * more if filters are better. The numbers were fitted to the real sizes of 480 pictures in
+ * three sizes. */
+static uint32_t
+rate_filters(const Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->from.w > BLOCK && w->from.h >= 2)
+	writes()
+	gives(returned <= 4096)
+)
+{
+	uint32_t pairs[1 << PAIR_BITS] = { 0 };
+	Impression seen = { 0 };
+	const int width = w->from.w, height = w->from.h, rows = height - 1 < LOOKS ? height - 1 : LOOKS;
+	for (int i = 0; i < rows; i++)
+	LOOP(
+		writes(i, seen, whole(pairs))
+		keeps(i >= 0 && i <= rows && seen.plain <= (uint64_t) i << 32 && seen.filtered <= (uint64_t) i << 32)
+		lessens(rows - i)
+	) {
+		const int y = 1 + (2 * i + 1) * (height - 1) / (2 * rows);
+		const uint8_t *const above = row_above(w, y < height ? y : height - 1);
+		uint32_t cost;
+		best_filter(above, w->stride, (width - 1) / BLOCK, &cost);
+		seen.filtered += cost;
+		seen.plain += plain_cost(above, w->stride, (width - 1) / BLOCK);
+		count_new(&seen, pairs, above, w->stride, width);
+	}
+	/* Gray has so few colors that this says nothing. */
+	const uint32_t known = w->kind == GRAY ? 0 : 1024 * (uint64_t) seen.known / ((uint64_t) seen.new_ones + LEAST_SEEN);
+	/* 1.05, and up to 0.48 more */
+	const uint32_t limit = 1075 + 614 * (known < 819 ? known : 819) / 1024;
+	const uint64_t rate = (seen.plain << 20) / (seen.filtered * limit + 1);
+	return rate < 4096 ? rate : 4096;
+}
 
 /* The bytes of the pixels, if they are written in this way */
 static size_t
@@ -793,6 +903,43 @@ PROMISE(
 	return compress_rows(w, 0, SIZE_MAX) ? deflate_measured(w->deflater) : SIZE_MAX;
 }
 
+/* The same for some rows */
+static size_t
+size_of_band(const Writer *w, int first, int rows, enum Ways way)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
+	needs(TARGET(w) && w->kind != PALETTE && first >= 0 && rows >= 1 && rows <= w->from.h && first <= w->from.h - rows)
+	writes(*w->out, heap, ALL_OF(w->deflater))
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	Writer band = *w;
+	inside(first, rows - 1, w->from.h - 1, w->stride);
+	band.from.pixels += row_offset(first, w->from.h, w->stride);
+	band.from.h = rows;
+	return size_of(&band, way);
+}
+
+/* Try both ways with some bands of the picture. Proof: unwind try_bands.0:9 */
+static enum Ways
+try_bands(const Writer *w)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
+	needs(TARGET(w) && w->kind != PALETTE && w->from.h >= TALL)
+	writes(*w->out, heap, ALL_OF(w->deflater))
+	gives(returned == NO_FILTER || returned == IN_GROUPS)
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	size_t none = 0, some = 0;
+	for (int i = 0; i < BANDS; i++) {
+		const int first = (2 * i + 1) * (w->from.h - BAND) / (2 * BANDS);
+		none += size_of_band(w, first, BAND, NO_FILTER);
+		some += size_of_band(w, first, BAND, IN_GROUPS);
+	}
+	return none < some ? NO_FILTER : IN_GROUPS;
+}
+
 /* Choose the filters for a picture without a palette, and return the bytes if they were
  * measured. */
 static size_t
@@ -804,13 +951,21 @@ PROMISE(
 	gives(SAME_BUFFERS(w->deflater))
 )
 {
-	w->way = IN_GROUPS;
-	if (w->from.w * w->from.h > SMALL)
-		return 0;
-	const size_t each = size_of(w, EACH_ROW), none = size_of(w, NO_FILTER);
-	if (each < none)
-		w->way = EACH_ROW;
-	return each < none ? each : none;
+	const int area = w->from.w * w->from.h;
+	const int narrow = w->from.w <= BLOCK || w->from.h == 1;
+	const uint32_t rate = narrow || area <= TINY ? 1024 : rate_filters(w);
+	if (area <= SMALL && rate > 870 && rate < 1208) {
+		const size_t each = size_of(w, EACH_ROW), none = size_of(w, NO_FILTER);
+		w->way = each < none ? EACH_ROW : NO_FILTER;
+		return each < none ? each : none;
+	}
+	if (area <= SMALL)
+		w->way = rate < 1024 ? NO_FILTER : EACH_ROW;
+	else if (narrow || w->from.h < TALL)
+		w->way = rate < 1024 ? NO_FILTER : IN_GROUPS;
+	else
+		w->way = rate < 800 ? NO_FILTER : rate < 1100 ? try_bands(w) : IN_GROUPS;
+	return 0;
 }
 
 static int
@@ -860,6 +1015,7 @@ PROMISE(
 		return 0;
 	c.crc = crc_of(c.crc, start, 5);
 	deflate_start(d, DEFLATE_ROOM, 1, c.crc, w->out);
+	deflate_patiently(d);
 	const size_t size = w->from.profile_size;
 	for (size_t i = 0, n; i < size; i += n)
 	LOOP(writes(i, n, *w->out, NEW_ROWS(d)) keeps(i <= size && READY(d) && FITS(d)) lessens(size - i)) {
@@ -975,7 +1131,7 @@ PROMISE(
 int
 png_write(const PngPicture *p, Output *out)
 {
-	Writer w = { .from = *p, .stride = 4 * (size_t) p->w, .out = out, .most = SIZE_MAX };
+	Writer w = { .from = *p, .stride = 4 * (size_t) p->w, .out = out, .most = SIZE_MAX, .patient = 1 };
 	w.palette = malloc(sizeof(Palette));
 	w.indices = malloc(INDICES);
 	w.deflater = deflate_new();
