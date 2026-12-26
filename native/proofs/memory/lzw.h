@@ -1,8 +1,13 @@
 /* What the strings of LZW codes have to be, for the proofs of ../../gif-lzw.h.
  *
  * lzw_says() is step() in ../Spec/LzwPlaces.lean, line by line, and lzw_says_begin() is begin().
- * The reader calls them where it starts, and once for each code. The compiler doesn't see that,
- * and nothing else changes these variables. test/lzw.c compares both programs. */
+ * lzw_says_data() and lzw_says_block() join the sub-blocks of a file to the data of these programs.
+ * The reader calls them where it starts, and once for each code and each sub-block. The compiler
+ * doesn't see that, and nothing else changes these variables. test/readers/lzw.c compares both
+ * programs.
+ *
+ * What lzw_decode() promises about these variables is only worth something if they follow its own
+ * arguments. LZW_BEGAN() and LZW_JOINED() say that. */
 #pragma once
 
 enum { LZW_RUNNING, LZW_COMPLETE, LZW_SHORTER, LZW_WRONG };
@@ -13,9 +18,11 @@ static struct {
 	uint64_t bit;               /* the next one in the data */
 	uint32_t n, w, to;
 	uint32_t source;            /* of any_pixel */
-	/* The data: lzw_flat starts behind the bytes that are gone. */
+	/* The joined data: lzw_flat starts behind the bytes that are gone. */
 	uint32_t gone, size;
-	uint8_t byte;               /* number any_byte */
+	uint32_t from, at;          /* the first and the next sub-block in the file */
+	uint32_t place;             /* of any_byte in the file */
+	uint8_t byte;               /* what is there */
 	int ended;                  /* There are no more. */
 } said;
 static uint32_t said_start[LZW_CODES + 1], said_length[LZW_CODES + 1];
@@ -38,6 +45,13 @@ lzw_says_begin(unsigned bits, uint32_t count)
 	said.w = said.first;
 	said.to = LZW_FRONT;
 	said.gone = said.size = 0;
+}
+
+/* The first sub-block is at this place of the file. */
+static void
+lzw_says_data(uint32_t at)
+{
+	said.from = said.at = at;
 	said.ended = 0;
 }
 
@@ -48,13 +62,32 @@ lzw_says_color(uint32_t c)
 	said_length[c] = 1;
 }
 
-/* These n bytes come next in the data. */
+/* Join the next sub-block of a file with this size. If the file ends too early, it's shorter. */
 static void
-lzw_says_block(const uint8_t *block, uint32_t n)
+lzw_says_block(const uint8_t *data, uint32_t file)
 {
-	if (any_byte >= 0 && said.size <= (uint32_t) any_byte && (uint32_t) any_byte - said.size < n)
-		said.byte = block[any_byte - said.size];
+	const uint32_t at = said.at;
+	if (said.ended)
+		return;
+	if (at >= file || !data[at]) {
+		said.ended = 1;
+		return;
+	}
+	const uint32_t n = data[at] < file - (at + 1) ? data[at] : file - (at + 1);
+	if (any_byte >= 0 && said.size <= (uint32_t) any_byte && (uint32_t) any_byte - said.size < n) {
+		said.place = at + 1 + (any_byte - said.size);
+		said.byte = data[said.place];
+	}
+	said.at = at + 1 + n;
 	said.size += n;
+}
+
+/* The reader stops here, and maybe there are no more of them. */
+static void
+lzw_says_end(const uint8_t *data, uint32_t file)
+{
+	if (said.at >= file || !data[said.at])
+		lzw_says_block(data, file);
 }
 
 /* lzw_flat loses its first n bytes. */
@@ -62,12 +95,6 @@ static void
 lzw_says_gone(uint32_t n)
 {
 	said.gone += n;
-}
-
-static void
-lzw_says_end(int ended)
-{
-	said.ended = ended;
 }
 
 /* The code with w bits from this bit on */
@@ -115,7 +142,7 @@ lzw_says(void)
 
 /* What lzw_says() and lzw_says_block() change */
 #define LZW_SAID said.status, said.bit, said.n, said.w, said.to, said.source, whole(said_start), whole(said_length)
-#define LZW_SAID_BYTES said.gone, said.size, said.byte, said.ended
+#define LZW_SAID_BYTES said.gone, said.size, said.at, said.place, said.byte, said.ended
 #define LZW_NUMBERS (said.status >= LZW_RUNNING && said.status <= LZW_WRONG && \
 	said.first >= 2 && said.first <= LZW_BITS && said.clear == 1u << (said.first - 1) && \
 	said.n > said.clear && said.n <= LZW_CODES && said.w >= 2 && said.w <= LZW_BITS && said.n <= 1u << said.w && \
@@ -141,6 +168,14 @@ lzw_says(void)
 	(uint32_t) any_source != (from) + ((uint32_t) any_pixel - (to)) || (out)[any_pixel] == (out)[any_source])
 /* lzw_flat has the bytes of the data that are not gone. */
 #define LZW_BYTES (any_byte < 0 || (uint32_t) any_byte < said.gone || (uint32_t) any_byte >= said.size || lzw_flat[any_byte - said.gone] == said.byte)
+/* The program has these arguments of lzw_decode(). Only lzw_begin() changes them. */
+#define LZW_BEGAN(bits, count) (said.clear == 1u << (bits) && said.first == (bits) + 1 && said.end == LZW_FRONT + (uint32_t) (count))
+/* Each byte of the data stands in the sub-blocks of this file. */
+#define LZW_FOUND(data, file) (any_byte < 0 || (uint32_t) any_byte >= said.size || \
+	(said.place > said.from && said.place < (uint32_t) (file) && said.byte == (data)[said.place]))
+/* The reader has joined the sub-blocks in front of this place. */
+#define LZW_JOINED(data, file, p) (said.at == (uint32_t) (p) && said.from <= said.at && said.size <= said.at && LZW_FOUND(data, file) && \
+	(said.ended == 0 || (said.ended == 1 && ((p) >= (file) || (data)[p] == 0))))
 /* The reader is as far as lzw_says(). */
 #define LZW_SAME(z) (LZW_NUMBERS && (z)->clear == said.clear && (z)->first == said.first && (z)->end == said.end && (z)->size == said.size - said.gone && \
 	(said.status == LZW_RUNNING ? (z)->to == said.to && (z)->n == said.n && (z)->w == said.w && said.bit == 8ull * said.gone + (z)->bit && (z)->to < (z)->end : \

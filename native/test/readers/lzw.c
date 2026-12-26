@@ -17,9 +17,10 @@ print_entry(uint32_t code)
 		printf("- ");
 }
 
-/* Call lzw_says() for each code, and sometimes move the bytes in lzw_flat. */
+/* Call lzw_says() for each code, and sometimes move the bytes in lzw_flat. The same data is in
+ * these blocks, too. */
 static void
-follow(const uint8_t *data, uint32_t size, unsigned bits, uint32_t count, uint32_t code)
+follow(const uint8_t *data, uint32_t size, const uint8_t *blocks, uint32_t all, unsigned bits, uint32_t count, uint32_t code)
 {
 	memset(&said, 0, sizeof(said));
 	memset(said_start, 0, sizeof(said_start));
@@ -29,13 +30,12 @@ follow(const uint8_t *data, uint32_t size, unsigned bits, uint32_t count, uint32
 		lzw_says_color(c);
 	for (int i = 0; said.status == LZW_RUNNING; i++) {
 		if (i % 50 == 0) {
-			const uint32_t joined = said.size;
 			lzw_says_gone(said.bit / 8 - said.gone);
 			const uint32_t left = size - said.gone, now = left < LZW_FLAT ? left : LZW_FLAT;
 			memset(lzw_flat, 0, sizeof(lzw_flat));
 			memcpy(lzw_flat, data + said.gone, now);
-			lzw_says_block(data + joined, said.gone + now - joined);
-			lzw_says_end(said.size == size);
+			while (!said.ended && said.size - said.gone < LZW_FLAT)
+				lzw_says_block(blocks, all);
 		}
 		lzw_says();
 		printf("%d %llu %u %u %u ", said.status, (unsigned long long) said.bit, said.n, said.w, said.to);
@@ -45,15 +45,11 @@ follow(const uint8_t *data, uint32_t size, unsigned bits, uint32_t count, uint32
 	}
 }
 
-/* The reader has to come to the same end. Its data is in blocks. */
-static void
-compare(const uint8_t *data, uint32_t size, unsigned bits, uint32_t count)
+/* Write the data as sub-blocks, and return their size. */
+static uint32_t
+divide(const uint8_t *data, uint32_t size, uint8_t *blocks)
 {
-	uint8_t *const blocks = malloc(size + size / 255 + 2), *const out = malloc(LZW_FRONT + count + LZW_ROOM);
-	const int status = said.status;
-	const uint32_t to = said.to, source = said.source;
-	const uint64_t bit = said.bit;
-	int all = 0;
+	uint32_t all = 0;
 	for (uint32_t i = 0; i < size; i += 255) {
 		const uint32_t n = size - i < 255 ? size - i : 255;
 		blocks[all++] = n;
@@ -61,6 +57,17 @@ compare(const uint8_t *data, uint32_t size, unsigned bits, uint32_t count)
 		all += n;
 	}
 	blocks[all++] = 0;
+	return all;
+}
+
+/* The reader has to come to the same end. */
+static void
+compare(const uint8_t *data, const uint8_t *blocks, uint32_t all, unsigned bits, uint32_t count)
+{
+	uint8_t *const out = malloc(LZW_FRONT + count + LZW_ROOM);
+	const int status = said.status;
+	const uint32_t to = said.to, source = said.source;
+	const uint64_t bit = said.bit;
 	const uint32_t written = lzw_decode(blocks, 0, all, bits, out, count);
 	if (said.status != status || said.to != to || said.bit != bit || said.source != source)
 		fail("the reader ends with %d at bit %llu\n", said.status, (unsigned long long) said.bit);
@@ -70,7 +77,8 @@ compare(const uint8_t *data, uint32_t size, unsigned bits, uint32_t count)
 		fail("pixel %d isn't the same as %u\n", any_pixel, source);
 	if (!LZW_BYTES || ((uint32_t) any_byte < said.size && said.byte != data[any_byte]))
 		fail("byte %d is another one\n", any_byte);
-	free(blocks);
+	if ((uint32_t) any_byte < said.size && said.byte != blocks[said.place])
+		fail("byte %d isn't at place %u\n", any_byte, said.place);
 	free(out);
 }
 
@@ -78,7 +86,7 @@ int
 main(int argc, char **argv)
 {
 	for (int i = 1; i < argc; i++) {
-		static uint8_t file[1 << 16];
+		static uint8_t file[1 << 16], blocks[1 << 17];
 		FILE *const f = fopen(argv[i], "rb");
 		if (!f)
 			return 2;
@@ -90,8 +98,9 @@ main(int argc, char **argv)
 		memcpy(numbers, file + 1, 12);
 		any_pixel = LZW_FRONT + numbers[1];
 		any_byte = size > 13 ? some(size - 13) : 0;
-		follow(file + 13, size - 13, file[0], numbers[0], numbers[2]);
-		compare(file + 13, size - 13, file[0], numbers[0]);
+		const uint32_t all = divide(file + 13, size - 13, blocks);
+		follow(file + 13, size - 13, blocks, all, file[0], numbers[0], numbers[2]);
+		compare(file + 13, blocks, all, file[0], numbers[0]);
 		puts("");
 	}
 	return failures > 0;

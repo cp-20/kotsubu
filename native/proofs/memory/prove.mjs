@@ -562,7 +562,7 @@ async function main() {
     chosen = share(proofs(chosen.filter(j => !trusted.includes(j))), ...options.shard.split("/").map(Number));
     if (!chosen.length) throw new Stop("Nothing to prove");
     if (!options.trace) {
-        const own = [...test.functions.keys()].filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
+        const own = [...test.functions].filter(([, { file }]) => resolve(file) === faults).map(([n]) => n).filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
         if (!own.length) throw new Stop("faults.c: nothing is there");
         const results = await pool(proofs(own.map(name => ({ unit: test, name, title: name }))), async proof => ({ ...proof, ...await prove(proof, { limit: 120 }) }));
         for (const name of own) {

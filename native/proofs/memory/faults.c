@@ -3,6 +3,7 @@
 #include <wasm_simd128.h>
 #include "contracts.h"
 #include "lines.h"
+#include "gif-lzw.h"
 
 static const int table[4] = { 1, 2, 3, 4 };
 static int state;
@@ -954,4 +955,59 @@ PROMISE(needs(object(k, sizeof(Kept))) writes(pointer(k->p)))
 	if (n)
 		*k->p = n;
 	check_kept(k);
+}
+
+/* ---- The pixels of a GIF file ----
+ * lzw_decode() has to say which arguments its result belongs to. If it didn't, these functions could
+ * promise the same, and so could a reader with the same mistakes. */
+
+/* The first codes of these files have three bits, whatever the file says. */
+uint32_t
+bad_lzw_width(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, int count)
+LZW_DECODES
+{
+	return lzw_decode(data, at, file, 2, out, count);
+}
+
+/* The data begins one byte later. */
+uint32_t
+bad_lzw_place(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, int count)
+LZW_DECODES
+{
+	return lzw_decode(data, at < file ? at + 1 : at, file, bits, out, count);
+}
+
+/* The last pixel is missing. */
+uint32_t
+bad_lzw_count(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, int count)
+LZW_DECODES
+{
+	return lzw_decode(data, at, file, bits, out, count > 1 ? count - 1 : 1);
+}
+
+/* One pixel is the next one. */
+uint32_t
+bad_lzw_output(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, int count)
+LZW_DECODES
+{
+	const uint32_t n = lzw_decode(data, at, file, bits, out, count);
+	if (n > 1)
+		out[LZW_FRONT] = out[LZW_FRONT + 1];
+	return n;
+}
+
+/* The reader and the program which it is compared with have the same wrong clear code. */
+void
+bad_lzw_clear(Lzw *z, uint8_t *out, unsigned bits, uint32_t count)
+LZW_BEGINS
+{
+	lzw_begin(z, out, bits, count);
+	z->clear = said.clear = z->clear + 1;
+}
+
+uint32_t
+good_lzw(const uint8_t *data, int at, int file, unsigned bits, uint8_t *out, int count)
+LZW_DECODES
+{
+	return lzw_decode(data, at, file, bits, out, count);
 }
