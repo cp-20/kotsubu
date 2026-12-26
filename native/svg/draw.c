@@ -1006,6 +1006,8 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	const int filtered = !t->clip && style->filter.length;
 	Place place = *here;
 	double opacity = t->clip ? 1 : style->opacity;
+	if (t->canvas && opacity == 0)
+		return;
 	if (opacity < 1 && t->canvas && !style->mask && !filtered && !style->blend && is_single(style, n)) {
 		place.opacity = opacity;
 		opacity = 1;

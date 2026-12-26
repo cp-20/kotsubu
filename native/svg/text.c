@@ -69,6 +69,7 @@ typedef struct {
 	int most_letters, most_runs, most_levels;
 	/* The rest changes while the letters are read. */
 	int count, runs_count;
+	int missing, visible, painted; /* whether any run lacks a glyph, can clip, or can paint */
 	int splits;                 /* The next letter doesn't continue this one. */
 	int after_space;            /* so another space makes no difference */
 	int spare_space;            /* The last letter is one that isn't needed at the end. */
@@ -86,7 +87,7 @@ typedef struct {
 #define PLACED(w, from, to) ((w)->runs_count >= 1 && (from) >= 0 && (from) < (to) && (to) <= (w)->count)
 #define LETTER(w, l) within((w)->letters, l, (w)->letters + (w)->count - 1)
 /* What changes while they are read */
-#define WRITTEN(w) (w)->count, (w)->runs_count, (w)->splits, (w)->after_space, (w)->spare_space, \
+#define WRITTEN(w) (w)->count, (w)->runs_count, (w)->missing, (w)->visible, (w)->painted, (w)->splits, (w)->after_space, (w)->spare_space, \
 	whole((w)->letters), whole((w)->runs), whole((w)->levels)
 
 /* The run of a letter. There is one if there are letters. */
@@ -487,12 +488,23 @@ baseline_of(const Style *style)
 	return 0;
 }
 
+static int
+has_paint(const Paint *p, double opacity, uint32_t current)
+PROMISE(needs(object(p, sizeof(Paint))) writes())
+{
+	if (p->kind == PAINT_NONE || opacity == 0)
+		return 0;
+	if (p->kind == PAINT_CURRENT || p->kind == PAINT_COLOR)
+		return (p->kind == PAINT_CURRENT ? current : p->color) >> 24;
+	return 1;
+}
+
 static void
 begin_run(const Scene *s, const Place *p, Words *w, int depth)
 PROMISE(
 	needs(SOURCE(s) && object(p, sizeof(Place)) && object(p->style, sizeof(Style)) && WORDS(w))
 	needs(w->runs_count < w->most_runs && depth >= 0 && depth < w->most_levels)
-	writes(w->runs_count, whole(w->runs))
+	writes(w->runs_count, w->visible, w->painted, whole(w->runs))
 	gives(w->runs_count == before(w->runs_count) + 1)
 )
 {
@@ -501,6 +513,12 @@ PROMISE(
 	const Node *n = node_at(s->document, level->node);
 	const double scale = style->all.size / FONT_UNITS;
 	const double low = style->all.vertical ? 0 : baseline_of(style);
+	if (style->all.visible) {
+		w->visible = 1;
+		if (style->all.decorated || has_paint(&style->all.fill, style->all.fill_opacity, style->all.color) ||
+			(style->all.width.value > 0 && has_paint(&style->all.stroke, style->all.stroke_opacity, style->all.color)))
+			w->painted = 1;
+	}
 	Run run = {
 		.node = level->node, .path = level->path, .first = (uint32_t) w->count, .size = style->all.size,
 		.letter_spacing = length_in(p, style->all.letter_spacing, ALONG), .word_spacing = length_in(p, style->all.word_spacing, ALONG),
@@ -547,8 +565,8 @@ PROMISE(
 		Letter l = { .stretch = 1, .run = (uint32_t) w->runs_count - 1, .glyph = (uint8_t) glyph_of(c) };
 		l.width = l.glyph == NO_GLYPH ? space_width(c) : glyph_width(l.glyph);
 		if (!(l.width > 0)) {
-			/* A picture with other letters would be wrong. */
-			fail(s, 415);
+			/* Another run may depend on the widths of these letters. */
+			w->missing = 1;
 			return;
 		}
 		take_values(s->document, place, w, depth, &l);
@@ -1354,6 +1372,12 @@ draw_text(Scene *s, Target *t, uint32_t number, const Place *here)
 {
 	Words w;
 	read_letters(s, number, here, &w);
+	if (!s->status && w.missing) {
+		/* Measuring needs even hidden letters. A clip ignores their paint. */
+		if (!t->canvas || (t->clip ? w.visible : w.painted))
+			fail(s, 415);
+		w.runs_count = 0;
+	}
 	if (!s->status && w.runs_count)
 		place_letters(s, here, &w);
 	if (!s->status && w.runs_count && !is_empty(&w.object)) {

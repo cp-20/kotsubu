@@ -166,6 +166,21 @@ test("letters without a shape in the built-in font keep the vector", async () =>
     assert.deepEqual([width, height, originalWidth, originalHeight], [40, 16, 80, 32]);
     // They don't matter if nobody sees them.
     await convert(file('<title>日本語</title><g display="none"><text>日本語</text></g>'));
+    const rect = '<rect width="20" height="20" fill="red"/>', red = await convert(file(rect));
+    for (const hidden of [
+        '<text y="16" visibility="hidden">日本語</text>', '<g opacity="0"><text y="16">日本語</text></g>',
+        '<text y="16" fill="none">日本語</text>', '<text y="16"><tspan visibility="hidden">日本語</tspan></text>',
+    ]) {
+        assert.deepEqual(await convert(file(rect + hidden)), red, hidden);
+        assert.match(text(await vector(file(rect + hidden))), /日本語/);
+    }
+    // A stroke, a child with its own style or a clipping path can need the letters anyway.
+    for (const visible of [
+        '<text y="16" fill="none" stroke="red">日本語</text>',
+        '<text y="16" visibility="hidden"><tspan visibility="visible">日本語</tspan></text>',
+        '<text y="16" fill="none"><tspan fill="red">日本語</tspan></text>',
+        '<clipPath id="c"><text y="16" fill="none">日本語</text></clipPath><rect width="30" height="20" clip-path="url(#c)"/>',
+    ]) await assert.rejects(convert(file(visible)), code("UNSUPPORTED_FORMAT"), visible);
 });
 
 test("spaces between parts of a text stay", async () => {
