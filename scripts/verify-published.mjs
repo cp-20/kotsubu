@@ -19,7 +19,8 @@ export async function verifyPublished({ version, file, request = fetch, pause = 
         } catch {
             return;
         }
-        await res.body?.cancel();
+        // The status still decides whether to retry if the error stream has already closed.
+        await res.body?.cancel().catch(() => {});
         if (![404, 408, 429].includes(res.status) && res.status < 500)
             throw new Error("Public registry returned HTTP " + res.status);
     }

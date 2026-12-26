@@ -40,13 +40,19 @@ test("wait for the version, latest tag and matching archive after npm accepts a 
     assert.equal(calls.filter(url => url === tarball).length, 2);
 });
 
+const interrupted = status => new Response(new ReadableStream({
+    start(controller) { controller.error(new TypeError("connection closed")); },
+}), { status });
+
 test("retry if the connection ends while reading metadata or the tarball", async () => {
-    const interrupted = () => new Response(new ReadableStream({
-        start(controller) { controller.error(new TypeError("connection closed")); },
-    }));
     const { check, calls } = attempt(interrupted(), Response.json(ready), interrupted(), Response.json(ready), new Response(file));
     await check;
     assert.equal(calls.length, 5);
+});
+
+test("a broken error response still has its HTTP status", async () => {
+    await attempt(interrupted(503), Response.json(ready), new Response(file)).check;
+    await assert.rejects(attempt(interrupted(403)).check, /HTTP 403/);
 });
 
 test("leave time in the 90-minute job even if both reads take their full timeout", async t => {
