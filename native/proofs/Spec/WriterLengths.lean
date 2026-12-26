@@ -2,10 +2,13 @@ import Spec.Basic
 
 /-! # Lengths of the codes that the writers choose
 
-The input is the number of uses of each symbol, in order. The result lists only
-the symbols that have a code. For JPEG they stand in the order of HUFFVAL, for
-the other formats in order of symbol number. The length is the one in the
-header. In WebP a single symbol has length 1 there, but takes no bits later.
+The input gives each symbol a weight. It can be a count, or an estimate as
+in deflate, where sampling gives even unseen literals a weight of one.
+Whether every symbol actually written has a code is a separate claim.
+The result lists only symbols that have a code. For JPEG they stand in
+HUFFVAL order, for the other formats in order of symbol number.
+The length is the one in the header. In WebP a single symbol has length 1
+there, but takes no bits later.
 
 The small programs below use natural numbers. The claim at the end is about
 these programs. That the C functions do the same, including that their
@@ -29,22 +32,22 @@ def Kind.limit : Kind → Nat
 /-- (symbol, length), one pair for each codeword -/
 abbrev Table := List (Nat × Nat)
 
-/-- Numbers of symbols that occur at least once -/
-def used (uses : List Nat) : List Nat :=
-  uses.zipIdx.filterMap fun (count, s) => if count = 0 then none else some s
+/-- Numbers of symbols with positive weight -/
+def used (weights : List Nat) : List Nat :=
+  weights.zipIdx.filterMap fun (count, s) => if count = 0 then none else some s
 
 /-- The sizes of the alphabets, including smaller ones. A mask has at least
     one pixel. Its letters are 0, 15, 240, 255 and the copy lengths. So
     put_lengths has a nonzero length and a run of zeros from 16 to 239. -/
-def Kind.accepts (k : Kind) (uses : List Nat) : Bool :=
-  let n := uses.length
+def Kind.accepts (k : Kind) (weights : List Nat) : Bool :=
+  let n := weights.length
   match k with
   | .deflate => 2 ≤ n && n ≤ 286
   | .deflateLengths => 2 ≤ n && n ≤ 19
   | .webp => 1 ≤ n && n ≤ 280 + 2 ^ 10
-  | .webpLengths => n ≤ 19 && 0 < uses.sum
-  | .maskLengths => n ≤ 19 && 2 ≤ (used uses).length
-  | .mask => n ≤ 280 && 0 < uses.sum
+  | .webpLengths => n ≤ 19 && 0 < weights.sum
+  | .maskLengths => n ≤ 19 && 2 ≤ (used weights).length
+  | .mask => n ≤ 280 && 0 < weights.sum
   | .jpeg => n ≤ 256
 
 /- ---- What the lengths must say ---- -/
@@ -70,7 +73,7 @@ def reserved (table : Table) : Bool :=
     lengths = lengths.mergeSort && (List.range' 1 16).all (fun n => lengths.count n < 256) &&
       space 16 table + 2 ^ (16 - last) = 2 ^ 16
 
-/-- Rules for numbering a table, independent of the input frequencies.
+/-- Rules for numbering a table, independent of the input weights.
     These also cover the fixed tables of deflate, including unused codes. -/
 def valid (k : Kind) (size : Nat) (table : Table) : Bool :=
   let names := table.map Prod.fst
@@ -78,13 +81,13 @@ def valid (k : Kind) (size : Nat) (table : Table) : Bool :=
     if k = .jpeg then size ≤ 256 && reserved table
     else names = names.mergeSort && full k table
 
-/-- Every used symbol has one code. Deflate adds symbols to have at least
+/-- Every symbol with positive weight has one code. Deflate adds symbols to have at least
     two. A simple WebP code can only name bytes, so a lone larger symbol
     gets a companion. An empty WebP alphabet is written as a single zero. -/
-def rightLengths (k : Kind) (uses : List Nat) (table : Table) : Bool :=
+def rightLengths (k : Kind) (weights : List Nat) (table : Table) : Bool :=
   let names := table.map Prod.fst
-  let present := used uses
-  valid k uses.length table && match k, present with
+  let present := used weights
+  valid k weights.length table && match k, present with
     | .jpeg, _ => names.isPerm present
     | .deflate, [] | .deflateLengths, [] => names = [0, 1]
     | .deflate, [s] | .deflateLengths, [s] => names = [0, max 1 s]
@@ -125,8 +128,8 @@ private def earlier (a b : Nat × Nat) : Bool :=
 
 /-- Leaves in order of increasing weight. The one extra leaf for JPEG
     has weight zero and is removed again after shortening. -/
-private def order (k : Kind) (uses : List Nat) : List (Nat × Nat) :=
-  let leaves := uses.zipIdx.filter fun (n, _) => n ≠ 0
+private def order (k : Kind) (weights : List Nat) : List (Nat × Nat) :=
+  let leaves := weights.zipIdx.filter fun (n, _) => n ≠ 0
   match k, leaves with
   | .deflate, [] | .deflateLengths, [] => [(1, 0), (1, 1)]
   | .deflate, [a] | .deflateLengths, [a] => [a, (1, if a.2 = 0 then 1 else 0)].mergeSort earlier
@@ -169,10 +172,11 @@ def jpegCounts (ds : List Nat) : Array Nat := Id.run do
       c := (c.modify j (· - 1)).modify (j + 1) (· + 2)
   return c.modify (lastBefore c 17) (· - 1)
 
-/-- The most frequent symbols get the shortest codes. For JPEG this
-    order goes in the header, too. -/
-def huffman (k : Kind) (uses : List Nat) : Table :=
-  let all := order k uses
+/-- Symbols later in the order get the shorter codes. In WebP the
+    order groups similar weights together. In JPEG the symbols go
+    in the header in order of increasing length. -/
+def huffman (k : Kind) (weights : List Nat) : Table :=
+  let all := order k weights
   let names := (all.reverse.map Prod.snd).take (all.length - if k = .jpeg then 1 else 0)
   if all.length ≤ 1 then names.map (·, 1) else
     let ds := depths (all.map fun (w, _) => (w, [0])) [] (all.length - 1)
@@ -197,11 +201,11 @@ def shorten (limit : Nat) (table : Table) (left : Nat) : Table × Nat := Id.run 
 
 /-- choose_lengths. Count rare symbols more often, take the shortest
     lengths that don't exceed their shares, then use up the space left. -/
-def choose (limit : Nat) (uses : List Nat) : Table := Id.run do
-  let least := uses.sum / 2 ^ (limit - 1) + 1
-  let weights := (uses.zipIdx.filter fun (n, _) => n ≠ 0).map fun (n, s) => (max least n, s)
-  let sum := (weights.map Prod.fst).sum
-  let mut table := weights.map fun (w, s) =>
+def choose (limit : Nat) (weights : List Nat) : Table := Id.run do
+  let least := weights.sum / 2 ^ (limit - 1) + 1
+  let adjusted := (weights.zipIdx.filter fun (n, _) => n ≠ 0).map fun (n, s) => (max least n, s)
+  let sum := (adjusted.map Prod.fst).sum
+  let mut table := adjusted.map fun (w, s) =>
     (s, ((List.range' 1 limit).find? fun n => sum ≤ w * 2 ^ n).getD limit)
   let mut left := 2 ^ limit - space limit table
   for _ in [:280] do
@@ -211,13 +215,14 @@ def choose (limit : Nat) (uses : List Nat) : Table := Id.run do
     left := free
   return table
 
-def make (k : Kind) (uses : List Nat) : Table :=
+def make (k : Kind) (weights : List Nat) : Table :=
   match k with
-  | .mask | .maskLengths => choose k.limit uses
-  | _ => huffman k uses
+  | .mask | .maskLengths => choose k.limit weights
+  | _ => huffman k weights
 
-/-- The claim for every vector of symbol counts. -/
+/-- The claim for every vector of weights, without an upper bound on a
+    weight. C needs separate bounds on the weights the callers give it. -/
 def Lengths : Prop :=
-  ∀ k uses, Kind.accepts k uses → rightLengths k uses (make k uses)
+  ∀ k weights, Kind.accepts k weights → rightLengths k weights (make k weights)
 
 end Kotsubu.Spec.Writer

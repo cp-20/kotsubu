@@ -45,18 +45,24 @@ def write (f : Format) (tables : Array Alphabet) (tokens : List Token) : Option 
   let books := tables.map fun a => number f a.table
   (tokens.mapM (emit f books)).map List.flatten
 
-/-- Fill the last byte with zeros, or in JPEG with ones, and escape FF. -/
-def pack (f : Format) (bits : List Bool) : File := Id.run do
-  let data := bits.toArray
-  let mut file := ByteArray.empty
-  for i in [:(data.size + 7) / 8] do
-    let mut byte := 0
-    for j in [:8] do
-      if data[8 * i + j]?.getD (f == .jpeg) then
-        byte := byte + 2 ^ (if f = .jpeg then 7 - j else j)
-    file := file.push byte.toUInt8
-    if f = .jpeg && byte = 255 then file := file.push 0
-  return file
+/-- The bits at places 0, 1, ..., n-1 of a number, lowest first. -/
+def gather : Nat → (Nat → Bool) → Nat
+  | 0, _ => 0
+  | n + 1, b => (b 0).toNat + 2 * gather n (fun j => b (j + 1))
+
+def place (f : Format) (j : Nat) := if f = .jpeg then 7 - j else j
+
+/-- Fill the last byte with zeros, or in JPEG with ones. -/
+def packedBytes (f : Format) (bits : List Bool) : List UInt8 :=
+  (List.range ((bits.length + 7) / 8)).map fun i =>
+    (gather 8 fun j => bits[8 * i + place f j]?.getD (f == .jpeg)).toUInt8
+
+def escape (bytes : List UInt8) : List UInt8 :=
+  bytes.flatMap fun b => if b = 255 then [255, 0] else [b]
+
+def pack (f : Format) (bits : List Bool) : File :=
+  let bytes := packedBytes f bits
+  ⟨(if f = .jpeg then escape bytes else bytes).toArray⟩
 
 /- ---- Reading with the definitions of the formats ---- -/
 

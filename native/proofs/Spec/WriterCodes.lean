@@ -37,29 +37,35 @@ def reverseBits (x : Nat) : Nat → Nat
   | 0 => 0
   | n + 1 => x % 2 * 2 ^ n + reverseBits (x / 2) n
 
-/-- codes_from, number_codes and order_codes. Start a new length just
-    behind the last shorter code, with one more bit. Then, in the order of
-    the symbols in the header, take the next code of the right length. -/
-def number (f : Format) (table : Table) : Book := Id.run do
-  if f = .webp then
-    if let [(s, _)] := table then return [(s, ⟨0, 0⟩)]
-  let counts := histogram 16 (table.map Prod.snd)
-  let mut next := #[0, 0]
-  for n in [1:16] do
-    next := next.push (2 * (next[n]! + counts[n]!))
-  let mut book := #[]
-  for (s, n) in table do
-    let code := next[n]?.getD 0
-    let value := if f = .jpeg then code else reverseBits code n
-    book := book.push (s, Word.mk n value)
-    next := next.modify n (· + 1)
-  return book.toList
+/-- Start a new length just behind the last shorter code, with one more bit. -/
+def first (table : Table) : Nat → Nat
+  | 0 | 1 => 0
+  | n + 2 => 2 * (first table (n + 1) + (table.map Prod.snd).count (n + 1))
+
+/-- Length, code and symbol, in the order used by Jpeg.Code.all. -/
+abbrev Entry := Nat × Nat × Nat
+
+/-- In the order of the symbols in the header take the next code of the
+    right length. Each assignment advances just that counter. -/
+def assign (next : Nat → Nat) : Table → List Entry
+  | [] => []
+  | (s, n) :: rest =>
+    (n, next n, s) :: assign (fun i => if i = n then next i + 1 else next i) rest
+
+def storeCode (f : Format) : Entry → Nat × Word
+  | (n, x, s) => (s, ⟨n, if f = .jpeg then x else reverseBits x n⟩)
+
+/-- codes_from, number_codes and order_codes -/
+def number (f : Format) (table : Table) : Book :=
+  match f, table with
+  | .webp, [(s, _)] => [(s, ⟨0, 0⟩)]
+  | _, _ => (assign (first table) table).map (storeCode f)
 
 /- ---- The same bits according to the formats ---- -/
 
 /-- Zero in a list of lengths means that the symbol has no code. -/
 def listed (size : Nat) (table : Table) : Array Nat :=
-  table.foldl (init := Array.replicate size 0) fun lengths (s, n) => lengths.modify s fun _ => n
+  ((List.range size).map fun s => (table.lookup s).getD 0).toArray
 
 /-- The counts BITS and the values HUFFVAL in a DHT segment -/
 def dht (table : Table) : Jpeg.Code where
@@ -68,7 +74,7 @@ def dht (table : Table) : Jpeg.Code where
 
 abbrev Paths := List (Nat × List Bool)
 
-private def paths : Vp8l.Code → Paths
+def paths : Vp8l.Code → Paths
   | .symbol s => [(s, [])]
   | .next zero one =>
     (paths zero).map (fun (s, p) => (s, false :: p)) ++ (paths one).map (fun (s, p) => (s, true :: p))
