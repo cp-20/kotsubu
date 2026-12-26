@@ -35,6 +35,7 @@ random_kind(const uint8_t *file, size_t size)
 	const int more = some(2) ? 0 : 1 + some(3);
 	t.samples = t.channels + more;
 	t.alpha = more ? some(3) : TIFF_OPAQUE;
+	t.skip = t.alpha ? some(more) : 0;
 	t.palette = (TiffValues) { .count = 3 << (t.bits < 8 ? t.bits : 8), .type = 3, .shift = 1 };
 	t.w = t.part_w;
 	t.across_y = t.down_y = 1;
@@ -121,7 +122,7 @@ exact_color(const Tiff *t, const uint8_t *s, int color[4])
 			color[k] = s[k];
 		}
 	const int scale = t->colors == TIFF_PALETTE ? 255 / (count - 1) : 1;
-	const int a = color[3] = t->alpha ? s[t->channels] * scale : 255;
+	const int a = color[3] = t->alpha ? s[t->channels + t->skip] * scale : 255;
 	if (t->alpha == TIFF_ASSOCIATED && a)
 		for (int k = 0; k < 3; k++)
 			color[k] = fmin(lround(color[k] * 255. / a), 255);

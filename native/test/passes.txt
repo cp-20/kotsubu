@@ -1044,6 +1044,7 @@ tiff-samples.c
     unpack 2: 0.125 result + 65536
 tiff-tags.c
     number_in_file: 4 pixels + 65536
+    read_alpha: 65536
     read_directory: 65536
     same: 65536
 unseen.c

@@ -311,7 +311,7 @@ read_colors(Tiff *t, const Tags *tags)
 	return t->samples < t->channels ? 415 : 0;
 }
 
-/* Is the first sample behind the colors their opacity? Files have to say that. If they don't,
+/* Does a sample behind the colors give their opacity? Files have to say that. If they don't,
  * this depends on the kind of picture, as it always did with libtiff. */
 static enum TiffAlpha
 unknown_alpha(const Tiff *t, int tiled)
@@ -331,7 +331,14 @@ read_alpha(Tiff *t, const Tags *tags)
 	if (extra.count) {
 		if (extra.count > (uint32_t) t->samples)
 			return 422;
-		kind = tiff_integer(t, extra, 0);
+		/* Section 8: the tag describes each extra sample, in order. */
+		kind = TIFF_OPAQUE;
+		for (uint32_t i = 0; i < extra.count && i < (uint32_t) more; i++)
+		COUNTS(i, extra.count, kind, t->skip)
+			if ((kind = tiff_integer(t, extra, i))) {
+				t->skip = i;
+				break;
+			}
 		/* Corel Draw writes this. */
 		if (kind == 999)
 			kind = TIFF_STRAIGHT;

@@ -73,4 +73,7 @@ const packed = [1, 2, 4].flatMap(bits => many(16, i => predicted(random, bits, i
 await compare("files with differences of packed samples", packed, { libtiff: () => programs.libtiff(packed.map(({ plain }) => plain)) });
 const palettes = [4, 8].flatMap(bits => [false, true].flatMap(planar => many(8, i => extra(random, 3, planar, bits, i + 1, 0))));
 await compare("palettes with opacity", palettes);
+const otherExtras = [1, 2, 3].flatMap(color => [false, true].flatMap(planar => many(16,
+    i => extra(random, color, planar, color === 3 ? one([4, 8]) : 8, i % 8 + 1, i < 8 ? 1 : 2))));
+await compare("files with other samples before opacity", otherExtras);
 finish();

@@ -157,8 +157,10 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 		status = start_lab(p, t);
 	p->colors = t->colors;
 	p->inverted = t->inverted;
-	p->alpha = t->alpha;
 	p->step = t->planar ? tiff_used(t) : t->samples;
+	const int alpha = t->channels + (t->planar ? 0 : t->skip);
+	p->alpha = t->alpha && alpha < p->step ? alpha : 0;
+	p->associated = t->alpha == TIFF_ASSOCIATED;
 	p->wide = t->colors == TIFF_LAB && t->bits == 16;
 	p->across = t->across_y;
 	p->down = t->down_y;
@@ -255,7 +257,7 @@ PROMISE(needs(ROW(p, in, out, count) && p->step >= 3 && !p->wide) writes(whole(o
 		const uint8_t *const s = in + line_start(x, count, step);
 		put_pixel(out + 4 * x, s[0], s[1], s[2]);
 		if (p->alpha)
-			out[4 * x + 3] = s[3];
+			out[4 * x + 3] = s[p->alpha];
 	}
 }
 
@@ -319,7 +321,7 @@ PROMISE(needs(ROW(p, in, out, count) && !p->wide) writes(whole(out)))
 		const uint8_t *const s = in + line_start(x, count, step);
 		memcpy(out + 4 * x, p->palette + s[0], 4);
 		if (p->alpha)
-			out[4 * x + 3] = s[1] * p->palette_scale;
+			out[4 * x + 3] = s[p->alpha] * p->palette_scale;
 	}
 }
 
@@ -359,7 +361,7 @@ static void
 other_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
 PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK || p->step >= 4)) writes(whole(row)))
 {
-	const int step = p->step, channels = p->colors == TIFF_CMYK ? 4 : 3;
+	const int step = p->step;
 	for (int x = 0; x < count; x++)
 	COUNTS(x, count, whole(row))
 	{
@@ -371,7 +373,7 @@ PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK 
 			lab_pixel(p, out, v[0], (int16_t) v[1], (int16_t) v[2]);
 			if (p->alpha) {
 				uint16_t a;
-				memcpy(&a, in + 2 * (at + 3), 2);
+				memcpy(&a, in + 2 * (at + p->alpha), 2);
 				out[3] = (a + 128) / 257;
 			}
 			continue;
@@ -384,7 +386,7 @@ PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK 
 		else
 			lab_pixel(p, out, s[0] * 257, (int8_t) s[1] * 256, (int8_t) s[2] * 256);
 		if (p->alpha)
-			out[3] = s[channels];
+			out[3] = s[p->alpha];
 	}
 }
 
@@ -423,7 +425,7 @@ tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count
 	}
 	else
 		other_row(p, samples, out, count);
-	if (p->alpha == TIFF_ASSOCIATED)
+	if (p->associated)
 		separate_alpha(out, count);
 }
 

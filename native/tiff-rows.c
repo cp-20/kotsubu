@@ -116,6 +116,12 @@ fax_kind(const Tiff *t)
 int
 tiff_part(const Tiff *t, uint32_t part, size_t *start, size_t *size)
 {
+	/* Only the color planes and the alpha plane are read. */
+	if (t->planar && t->skip) {
+		const uint32_t parts = (uint32_t) t->columns * t->rows;
+		if (part >= t->channels * parts)
+			part += t->skip * parts;
+	}
 	if (part >= t->places.count)
 		return 422;
 	const uint32_t at = tiff_integer(t, t->places, part);

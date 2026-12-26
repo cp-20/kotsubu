@@ -37,12 +37,12 @@ typedef struct {
 	int predictor, reversed;       /* reversed: the first pixel is in the lowest bit of a byte. */
 	int fax_options;
 
-	/* The samples of a pixel: how many the colors have, then the alpha, if any,
-	 * then others which don't count */
+	/* The colors of a pixel, then any extra samples */
 	enum TiffColors colors;
 	int inverted;                  /* gray: 0 is white. */
 	int channels, samples;
 	enum TiffAlpha alpha;
+	uint16_t skip;                 /* unused samples between the colors and the alpha */
 	int bits, real;                /* real: floating point */
 	int planar;                    /* each sample has strips or tiles of its own */
 	int across_y, down_y;          /* YCbCr: the pixels which share their colors, see TIFF_SHARED */

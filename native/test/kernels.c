@@ -1432,7 +1432,7 @@ tiff_row(const uint8_t *in, uint8_t *out, int count, int colors, int step, int a
 {
 	TiffPixels p;
 	p.step = step;
-	p.alpha = alpha ? TIFF_STRAIGHT : TIFF_OPAQUE;
+	p.alpha = alpha ? (colors == 0 ? 3 : 1) : 0;
 	p.inverted = inverted;
 	if (colors == 0)
 		rgb_row(&p, in, out, count);
