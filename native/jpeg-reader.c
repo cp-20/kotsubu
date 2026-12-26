@@ -4,15 +4,31 @@
 
 /* All readers share the tables, which are large but quick to build. */
 static Tables shared[4];
-static unsigned shared_by, lanes_by, table_sets;
+/* The codes of each scan have a number: the last one, and those that the tables here and for the
+ * lanes were made for */
+static struct { unsigned last, shared, lanes; } numbers;
 /* Two more tables for the lanes. They are only there without values, in the
  * memory for slots. */
 static Few *lane_few;
 /* The bits that are set in a byte */
 static uint8_t bit_list[256][8];
 
-/* In promises: all of these, for the header */
-#define JPEG_TABLES LANE_STATICS, pointer(lane_few), lanes_by, whole(shared), shared_by, table_sets, whole(bit_list)
+/* In promises: what changes with the tables and what they are used for. All of these, for the header */
+#define TABLE_CHANGES whole(shared), whole(short_skips), SAID_VARIABLES
+#define JPEG_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list)
+#if defined(CBMC) || defined(JPEG_SAYS)
+#include "proofs/memory/jpeg-squares.h"
+#define SAID_VARIABLES said
+#else
+#define SAYS_NOTHING() ((void) 0)
+#define SAYS_REFILL(bytes, in) ((void) 0)
+#define SAYS_DC(bytes, table, codes, before_it) ((void) 0)
+#define SAYS_AC(bytes, table, codes) ((void) 0)
+#define SAYS_SKIP(bytes, table, codes) ((void) 0)
+#define SAYS_SINGLE(bytes, codes) ((void) 0)
+#define SAYS_CODE(codes) ((void) 0)
+#define SAYS_STEP(bytes) ((void) 0)
+#endif
 #define KNOWS_JPEG_READER
 #include "jpeg-reader.h"
 #include <stdlib.h>
@@ -158,7 +174,9 @@ PROMISE(
 	};
 }
 
-/* The one in MCU x */
+/* In promises: the block in MCU x */
+#define SQUARE_OF(s, b, x) ((int16_t *) ((s)->coefficients + (b)->at + ((x) << (b)->shift)))
+
 INLINE int16_t *
 scan_block(const Scan *s, const Blocks *b, int x)
 PROMISE(
@@ -166,6 +184,7 @@ PROMISE(
 	needs(object(b, sizeof(*b)) && BLOCKS_FIT(s, b))
 	writes()
 	gives(within(s->coefficients, (uint8_t *) returned, s->coefficients + (s->room - BLOCK_BYTES(b->scale))))
+	gives(returned == SQUARE_OF(s, b, x))
 )
 {
 	return (int16_t *) (s->coefficients + b->at + (x << b->shift));
@@ -199,32 +218,130 @@ FITS(2 * (SKIP_BITS + MOST_AC), REFILLED);
 /* What it needs to know about a block */
 #define FOR_BLOCK(b) \
 	needs(object(b, sizeof(*(b))) && (b)->scale <= 3 && (b)->unused <= 63 && within(PLACES_OF((b)->scale), (b)->to, PLACES_OF((b)->scale))) \
-	needs(object((b)->ac, sizeof(*(b)->ac) << AC_BITS) && (b)->ac_codes < MOST_CODES)
+	needs(object((b)->ac, sizeof(*(b)->ac) << AC_BITS))
+
+/* The next functions are refill() and look-ups for sequential scans. Their promises
+ * compare them with the program for a square. */
+
+/* Proof: values; tables */
+INLINE void
+refill_next(const uint8_t *input, Cursor *in)
+PROMISE(
+	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && within(input + 7, in->at, input + INPUT_TOP))
+	needs(SAID_STATUS && said.status != SQUARE_COMPLETE) EACH_SAME(needs, input, in)
+	writes(*in)
+	gives(within(input, in->at, before(in->at)) && in->count == (before(in->count) | REFILLED))
+	gives(POSITION(input, in->at, in->count) == POSITION(input, before(in->at), before(in->count)))
+	gives(KNOWN(in->bits == said.window))
+)
+{
+	(void) input;
+	SAYS_REFILL(input, in);
+	refill(in);
+}
+
+/* go_to(), for the place where the program is. Proof: values; known-bytes; tables */
+INLINE void
+go_back(const uint8_t *input, Cursor *in, int position)
+PROMISE(
+	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && position >= REFILLED && position <= 8 * INPUT_TOP + 63)
+	needs(SAID_STATUS && KNOWN(SAID_INSIDE(input) && said.at == position))
+	writes(*in)
+	gives(within(input, in->at, input + INPUT_TOP) && in->count >= REFILLED && in->count < 64 && POSITION(input, in->at, in->count) == position)
+	gives(KNOWN(in->bits == said.window))
+)
+{
+	go_to(input, in, position);
+}
+
+/* The entry in the AC table. Proof: values */
+INLINE uint32_t
+look_ac(const uint8_t *input, const Cursor *in, const uint32_t *table, const Codes *c)
+PROMISE(
+	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && object(table, sizeof(*table) << AC_BITS) && object(c, sizeof(*c)))
+	SAID_NEXT(needs, input, in, AC_BITS) needs(KNOWN(CODES_READY(c) && AC_RIGHT(table, c, 0, 0, 0)))
+	writes(SAID_STEPS)
+	gives(WRONG_STAYS(before))
+	gives(SAID_STATUS && KNOWN((returned & 63) <= AC_BITS && (any_level < said.k || !said.level)))
+	gives(KNOWN(returned & 63 ? SAID_COUNTS(returned) && SAID_PUTS(returned) : SAID_SAME && STEP_OF(returned) == STEP_SLOW && HINT_RIGHT(c, said.window, returned)))
+	SAME_AFTER(gives, 1, input, in, returned)
+)
+{
+	(void) input;
+	(void) c;
+	SAYS_AC(input, table, c);
+	return look32(table, AC_BITS, in);
+}
+
+/* The entry in the table without values. Proof: values */
+INLINE unsigned
+look_skip(const uint8_t *input, const Cursor *in, const uint16_t *table, const Codes *c)
+PROMISE(
+	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && object(table, sizeof(*table) << SKIP_BITS) && object(c, sizeof(*c)))
+	SAID_NEXT(needs, input, in, SKIP_BITS + MOST_AC) needs(KNOWN(CODES_READY(c) && SKIP_RIGHT(table, c)))
+	writes(SAID_SKIPS)
+	gives(WRONG_STAYS(before))
+	gives(returned < 1 << 16 && SAID_STATUS && KNOWN(returned < 1 << 14 && (returned & 63) <= SKIP_BITS + MOST_AC && SAID_LEFT(returned) != STEP_SLOW))
+	gives(KNOWN(SAID_FITS(returned) ? SAID_REACHES(returned) : SAID_SAME))
+	gives(SAID_LEVEL_STAYS && KNOWN(any_level < said.k || !said.level))
+	SAME_AFTER(gives, SAID_FITS(returned), input, in, returned)
+)
+{
+	(void) input;
+	(void) c;
+	SAYS_SKIP(input, table, c);
+	return look16(table, SKIP_BITS, in);
+}
+
+/* The same for one code of any length, after a refill. Proof: values */
+INLINE unsigned
+look_single(const uint8_t *input, const Cursor *in, const Codes *c)
+PROMISE(
+	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && object(c, sizeof(*c)))
+	SAID_NEXT(needs, input, in, REFILLED) needs(KNOWN(in->bits == said.window && CODES_READY(c)))
+	writes(SAID_STEPS)
+	gives(WRONG_STAYS(before))
+	gives(returned < 1 << 16 && SAID_STATUS && KNOWN((returned & 63) <= MOST_CODE + MOST_AC && SAID_FITS(returned) && SAID_LEFT(returned) != STEP_SLOW && SAID_REACHES(returned)))
+	gives(SAID_LEVEL_STAYS && KNOWN(any_level < said.k || !said.level))
+	SAME_AFTER(gives, 1, input, in, returned)
+)
+{
+	(void) input;
+	SAYS_SINGLE(input, c);
+	return single_step(c, in->bits);
+}
 
 /* Damaged data can give anything here and below. Even bits that are no code end a
  * block, and nothing is read or written outside of its memory. */
 
 /* Read the first coefficient of the next block, and add it to the sum for this
- * component. */
+ * component. Proof: values */
 INLINE void
-first_coefficient(const Scan *s, Cursor *in, const Blocks *b, uint32_t *sums)
+first_coefficient(const uint8_t *input, Cursor *in, const Blocks *b, const Codes *c, uint32_t *sums)
 PROMISE(
-	needs(object(s, sizeof(*s))) SCAN_INPUT(s)
-	LOOKS(s->bits.bytes, in, 1)
-	needs(object(b, sizeof(*b)) && object(b->dc, sizeof(*b->dc) << DC_BITS) && b->dc_codes < MOST_CODES && b->component < 4)
+	needs(object(input, INPUT_ROOM) && object(c, sizeof(*c)))
+	LOOKS(input, in, 1)
+	needs(object(b, sizeof(*b)) && object(b->dc, sizeof(*b->dc) << DC_BITS) && b->component < 4)
 	needs(object(sums, SUMS))
-	writes(whole(sums))
+	needs(SAID_STATUS && (said.status == SQUARE_WRONG || (SAID_RUNNING && CODES_READY(c) && DC_RIGHT(b->dc, c) && SAME_BITS(input, in))))
+	writes(whole(sums), SAID_VARIABLES)
+	gives(WRONG_STAYS(before))
+	gives(SAID_STATUS && KNOWN(SAID_RUNNING && said.k == 1 && !said.level))
+	gives(KNOWN((in->count & 63) >= REFILLED - DC_BITS - MOST_DC))
+	gives(KNOWN(sums[b->component] == (uint32_t) said.first))
+	EACH_SAME(gives, input, in)
 )
 {
-	refill(in);
+	refill_next(input, in);
+	SAYS_DC(input, b->dc, c, sums[b->component]);
 	uint32_t e = look16(b->dc, DC_BITS, in);
 	int change = 0;
 	if (__builtin_expect(!e, 0)) {
-		e = slow_dc(&s->codes[b->dc_codes], in->bits);
+		e = slow_dc(c, in->bits);
 		/* The next codes may not fit behind such a long one. */
 		change = difference(e, in->bits);
 		drop(in, e);
-		refill(in);
+		refill_next(input, in);
 		e = 0;
 	}
 	sums[b->component] += change + difference(e, in->bits);
@@ -232,92 +349,136 @@ PROMISE(
 }
 
 /* The entry for the next code of a sequential scan, if the one in the table drops
- * nothing. If there is no code, it's zero, which leads beyond the block. */
+ * nothing. If there is no code, it's zero, which leads beyond the block. Proof: values */
 INLINE uint32_t
-behind_table(const Scan *s, const Cursor *in, const Blocks *b, uint32_t e)
+behind_table(const uint8_t *input, const Cursor *in, const Codes *c, uint32_t e)
 PROMISE(
-	needs(object(s, sizeof(*s)) && object(in, sizeof(*in)) && object(b, sizeof(*b)) && b->ac_codes < MOST_CODES)
-	needs(object(s->codes, MOST_CODES * sizeof(Codes)))
-	writes()
+	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && object(c, sizeof(*c)))
+	SAID_NEXT(needs, input, in, REFILLED) needs(KNOWN(in->bits == said.window && CODES_READY(c) && HINT_RIGHT(c, said.window, e)))
+	writes(SAID_STEPS)
+	gives(WRONG_STAYS(before))
+	gives(SAID_STATUS && KNOWN((returned & 63) <= MOST_CODE + MOST_AC && (any_level < said.k || !said.level)))
+	gives(KNOWN(SAID_COUNTS(returned))) gives(KNOWN(SAID_PUTS(returned)))
+	SAME_AFTER(gives, 1, input, in, returned)
 )
 {
+	(void) input;
+	SAYS_CODE(c);
+	SAYS_STEP(input);
 	const int n = e >> 16 & 15;
-	return n ? symbol_entry(e >> 24, n, in->bits, 0) : slow_code(&s->codes[b->ac_codes], in->bits, 0);
+	return n ? symbol_entry(e >> 24, n, in->bits, 0) : slow_code(c, in->bits, 0);
 }
 
 /* Pass the last coefficients of a block one by one. If it has all of them, there
  * is no code for its end, so a lookup of several codes goes on in the next block.
- * left: how many there are */
+ * left: how many there are. Proof: values */
 INLINE void
-skip_singles(const Scan *s, Cursor *in, const Blocks *b, int left)
+skip_singles(const uint8_t *input, Cursor *in, const Blocks *b, const Codes *c, int left)
+PROMISE(
+	needs(object(input, INPUT_ROOM) && object(c, sizeof(*c)) && left >= 1 && left <= 63)
+	LOOKS(input, in, left)
+	FOR_BLOCK(b)
+	needs(KNOWN(SAID_RUNNING && CODES_READY(c) && (!b->scale || AC_RIGHT(b->ac, c, 0, 0, 0))))
+	SAME_REST(needs, input, in, left)
+	writes(SAID_STEPS)
+	gives(WRONG_STAYS(before))
+	gives(said.status == SQUARE_COMPLETE || said.status == SQUARE_WRONG)
+	gives(KNOWN(said.level == before(said.level) || any_level >= before(said.k)))
+	EACH_SAME(gives, input, in)
+)
 {
 	while (left > 0)
-	LOOP(writes(left, *in) keeps(left > -BEYOND && left <= entered(left) && LOOKED(s->bits.bytes, in, PASSED_SINCE(left))) lessens(left + BEYOND))
+	LOOP(
+		writes(left, *in, SAID_STEPS)
+		keeps(WRONG_STAYS(entered))
+		keeps(left > -BEYOND && left <= entered(left) && LOOKED(input, in, PASSED_SINCE(left)))
+		keeps(KNOWN(said.level == entered(said.level) || any_level >= entered(said.k)))
+		SAME_REST(keeps, input, in, left)
+		lessens(left + BEYOND)
+	)
 	{
-		refill(in);
+		refill_next(input, in);
 		/* The table with values is only there if some are needed. */
-		uint32_t e = b->scale ? look32(b->ac, AC_BITS, in) : 0;
+		uint32_t e = b->scale ? look_ac(input, in, b->ac, c) : 0;
 		if (!(e & 63))
-			e = behind_table(s, in, b, e);
+			e = behind_table(input, in, c, e);
 		drop(in, e);
 		left += STEP_OF(e);
 	}
 }
 
 /* Pass the other coefficients of a block, which aren't needed. left: how many
- * there are */
-INLINE void
-skip_rest(const Scan *s, Cursor *in, const Blocks *b, int left)
+ * there are. Returns how many of them are left for skip_singles().
+ * Proof: values; no-tables */
+INLINE int
+skip_rest(const uint8_t *input, Cursor *in, const uint16_t *skip, const Codes *c, int left)
 PROMISE(
-	needs(object(s, sizeof(*s)) && left >= 1 && left <= 63) SCAN_INPUT(s)
-	LOOKS(s->bits.bytes, in, left)
-	needs(object(b, sizeof(*b)) && IN_TABLES(b->skip, skip) && IN_TABLES(b->ac, ac) && b->ac_codes < MOST_CODES)
+	needs(object(input, INPUT_ROOM) && object(c, sizeof(*c)) && object(skip, sizeof(*skip) << SKIP_BITS) && left >= 1 && left <= 63)
+	LOOKS(input, in, left)
+	needs(KNOWN(SAID_RUNNING && CODES_READY(c) && SKIP_RIGHT(skip, c)))
+	SAME_REST(needs, input, in, left)
+	writes(SAID_SKIPS)
+	gives(WRONG_STAYS(before))
+	gives(returned >= 0 && returned <= left)
+	gives(KNOWN(said.level == before(said.level) || any_level >= before(said.k)))
+	SAME_REST(gives, input, in, returned)
+	gives(POSITION(input, in->at, in->count) >= POSITION(input, before(in->at), before(in->count)) - (left - returned) * MOST_DROPPED)
 )
 {
-	const uint16_t *const skip = b->skip;
 	for (;;)
-	LOOP(writes(left, *in) keeps(left >= 1 && left <= entered(left) && LOOKED(s->bits.bytes, in, entered(left) - left)) lessens(left))
+	LOOP(
+		writes(left, *in, SAID_SKIPS)
+		keeps(WRONG_STAYS(entered))
+		keeps(left >= 1 && left <= entered(left) && LOOKED(input, in, entered(left) - left))
+		keeps(KNOWN(said.level == entered(said.level) || any_level >= entered(said.k)))
+		SAME_REST(keeps, input, in, left)
+		lessens(left)
+	)
 	{
-		refill(in);
-		uint32_t e = look16(skip, SKIP_BITS, in);
+		refill_next(input, in);
+		uint32_t e = look_skip(input, in, skip, c);
 		drop(in, e);
 		left -= PASSED(e);
 		if (left > 0) {
-			e = look16(skip, SKIP_BITS, in);
+			e = look_skip(input, in, skip, c);
 			drop(in, e);
 			left -= PASSED(e);
 			if (left > 0)
 				continue;
 		}
 		if (!left || (left < STEP_SLOW && left > STEP_END))
-			return;
+			return 0;
 		/* It's a long code, or there are some of the next block. Go back. */
-		go_to(s->bits.bytes, in, POSITION(s->bits.bytes, in->at, in->count + e));
+		go_back(input, in, POSITION(input, in->at, in->count + e));
 		left += PASSED(e);
-		if (e & 63) {
-			skip_singles(s, in, b, left);
-			return;
-		}
-		e = slow_code(&s->codes[b->ac_codes], in->bits, 0);
+		if (e & 63)
+			return left;
+		e = behind_table(input, in, c, 0);
 		drop(in, e);
 		left += STEP_OF(e);
 		if (left <= 0)
-			return;
+			return 0;
 	}
 }
 
 /* The coefficients of a block behind the first one. Returns how many are left
- * for skip_rest(). */
+ * for skip_rest(). Proof: values */
 INLINE int
-other_coefficients(const Scan *s, Cursor *in, const Blocks *b, int16_t *block)
+other_coefficients(const uint8_t *input, Cursor *in, const Blocks *b, const Codes *c, int16_t *block)
 PROMISE(
-	needs(object(s, sizeof(*s))) SCAN_INPUT(s)
-	LOOKS(s->bits.bytes, in, 63)
+	needs(object(input, INPUT_ROOM) && object(c, sizeof(*c)))
+	LOOKS(input, in, 63)
 	FOR_BLOCK(b)
 	needs(object(block, BLOCK_BYTES(b->scale)))
-	writes(bytes(block, BLOCK_BYTES(b->scale)))
-	gives(returned >= 0 && returned <= 63)
-	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - (63 - returned) * MOST_DROPPED)
+	needs(KNOWN(SAID_RUNNING && CODES_READY(c) && (b->unused == 63 || AC_RIGHT(b->ac, c, 0, 0, 0))))
+	needs(KNOWN((in->count & 63) >= REFILLED - DC_BITS - MOST_DC && SAME_LEVEL(block, b->to)))
+	SAME_REST(needs, input, in, 63)
+	writes(bytes(block, BLOCK_BYTES(b->scale)), SAID_STEPS)
+	gives(WRONG_STAYS(before))
+	gives(returned >= 0 && returned <= b->unused)
+	gives(KNOWN(SAME_LEVEL(block, b->to)))
+	SAME_REST(gives, input, in, returned)
+	gives(POSITION(input, in->at, in->count) >= POSITION(input, before(in->at), before(in->count)) - (63 - returned) * MOST_DROPPED)
 )
 {
 	const uint32_t *const table = b->ac;
@@ -327,28 +488,33 @@ PROMISE(
 	int left = 63;
 	while (left > unused)
 	LOOP(
-		writes(left, e, *in, bytes(block, BLOCK_BYTES(b->scale)))
-		keeps(left > -BEYOND && left <= 63 && LOOKED(s->bits.bytes, in, PASSED_SINCE(left)))
+		writes(left, e, *in, bytes(block, BLOCK_BYTES(b->scale)), SAID_STEPS)
+		keeps(WRONG_STAYS(entered))
+		SAME_REST(keeps, input, in, left)
+		keeps(KNOWN(SAME_LEVEL(block, to)))
+		keeps(KNOWN(left < 63 || (in->count & 63) >= REFILLED - DC_BITS - MOST_DC))
+		keeps(left > -BEYOND && left <= 63 && LOOKED(input, in, PASSED_SINCE(left)))
 		lessens(left + BEYOND)
 	)
 	{
 		/* Three codes from the table also fit behind a first coefficient. */
 		if (left < 63)
-			refill(in);
-		e = look32(table, AC_BITS, in);
+			refill_next(input, in);
+		e = look_ac(input, in, table, c);
 		left = take(in, e, left, block, b->scale, to);
 		if (left > unused) {
-			e = look32(table, AC_BITS, in);
+			e = look_ac(input, in, table, c);
 			left = take(in, e, left, block, b->scale, to);
 		}
 		if (left > unused) {
-			e = look32(table, AC_BITS, in);
+			e = look_ac(input, in, table, c);
 			left = take(in, e, left, block, b->scale, to);
 		}
 		if (!(e & 63)) {
 			left -= STEP_OF(e);
-			refill(in);
-			left = take(in, behind_table(s, in, b, e), left, block, b->scale, to);
+			refill_next(input, in);
+			e = behind_table(input, in, c, e);
+			left = take(in, e, left, block, b->scale, to);
 		}
 	}
 	return left > 0 ? left : 0;
@@ -372,28 +538,45 @@ PROMISE(
 	gives(BITS(&(s)->bits) && (s)->x >= before((s)->x) && (s)->x <= (stop)) \
 	gives((s)->x > before((s)->x) || (s)->x == (stop) || before((s)->bits.at) < (s)->bits.floor)
 
-/* The next block of a sequential scan, which is in MCU x of the row */
+/* What the program for a square needs to know at its start: the tables are right, and the place
+ * for the level is empty. A status that is wrong tells that it doesn't. */
+#define KNOWS_SQUARE(s, b, in, x) (SAID_RUNNING && CODES_READY(&(s)->codes[(b)->dc_codes]) && CODES_READY(&(s)->codes[(b)->ac_codes]) && \
+	DC_RIGHT((b)->dc, &(s)->codes[(b)->dc_codes]) && SKIP_RIGHT((b)->skip, &(s)->codes[(b)->ac_codes]) && \
+	(!(b)->scale || AC_RIGHT((b)->ac, &(s)->codes[(b)->ac_codes], 0, 0, 0)) && (b)->unused == FOLLOWING(last_index[(b)->scale]) && \
+	SAME_BITS((s)->bits.bytes, in) && (!ANY_PLACE((b)->to) || !*(const int16_t *) ((const uint8_t *) SQUARE_OF(s, b, x) + ANY_PLACE((b)->to))))
+
+/* The next block of a sequential scan, which is in MCU x of the row. Proof: values; any-tables */
 INLINE void
 sequential_block(const Scan *s, const Blocks *b, Cursor *in, uint32_t *sums, int x)
 PROMISE(
 	needs(object(s, sizeof(*s)) && s->across >= 1 && s->across <= MOST_STRIDE && x >= 0 && x < s->across) SCAN_INPUT(s) SCAN_OUTPUT(s)
 	needs(object(b, sizeof(*b)) && BLOCKS(s, b)) needs(object(sums, SUMS))
 	needs(object(in, sizeof(*in)) && within(s->bits.bytes + BLOCK_INPUT, in->at, s->bits.bytes + INPUT_TOP))
-	writes(*in, whole(sums), whole(s->coefficients))
+	needs(SAID_STATUS && (said.status == SQUARE_WRONG || KNOWS_SQUARE(s, b, in, x)))
+	writes(*in, whole(sums), whole(s->coefficients), SAID_VARIABLES)
+	gives(WRONG_STAYS(before))
+	gives(said.status == SQUARE_COMPLETE || said.status == SQUARE_WRONG)
+	gives(KNOWN(sums[b->component] == (uint32_t) said.first && SQUARE_OF(s, b, x)[0] == (int16_t) said.first))
+	gives(KNOWN(SAME_LEVEL(SQUARE_OF(s, b, x), b->to)))
+	EACH_SAME(gives, s->bits.bytes, in)
 	gives(within(s->bits.bytes, in->at, before(in->at)))
 	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - MOST_LOOKUPS * MOST_DROPPED)
 )
 {
-	first_coefficient(s, in, b, sums);
+	const uint8_t *const input = s->bits.bytes;
+	const Codes *const others = &s->codes[b->ac_codes];
+	first_coefficient(input, in, b, &s->codes[b->dc_codes], sums);
 	int16_t *const block = scan_block(s, b, x);
-	const int left = other_coefficients(s, in, b, block);
+	int left = other_coefficients(input, in, b, others, block);
 	if (left)
-		skip_rest(s, in, b, left);
+		left = skip_rest(input, in, b->skip, others, left);
+	if (left)
+		skip_singles(input, in, b, others, left);
 	block[0] = sums[b->component];
 }
 
 /* What the rows of a scan with first coefficients write */
-#define FIRSTS(s) s->x, s->bits.bits, s->bits.count, s->bits.at, bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients)
+#define FIRSTS(s) SAID_VARIABLES, s->x, s->bits.bits, s->bits.count, s->bits.at, bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients)
 
 /* The next MCUs of a row in a sequential scan
  * Proof: unwind sequential_row.0:11 */
@@ -412,17 +595,19 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	int x = s->x;
 	for (; x < stop && in.at >= floor; x++)
 	LOOP(
-		writes(x, in, whole(sums), whole(s->coefficients))
+		writes(x, in, whole(sums), whole(s->coefficients), SAID_VARIABLES)
 		keeps(IN_ROW(s, x, stop, in))
 		lessens(stop - x)
 	)
 		for (int k = 0; k < parts; k++)
 		LOOP(
-			writes(k, in, whole(sums), whole(s->coefficients))
+			writes(k, in, whole(sums), whole(s->coefficients), SAID_VARIABLES)
 			keeps(k >= 0 && k <= parts && LOOKED(s->bits.bytes, &in, k * MOST_LOOKUPS))
 			lessens(parts - k)
-		)
+		) {
+			SAYS_NOTHING();
 			sequential_block(s, &blocks[k], &in, sums, x);
+		}
 	keep_cursor(&s->bits, &in);
 	memcpy(s->last_dc, sums, sizeof(sums));
 	s->x = x;
@@ -437,20 +622,26 @@ FITS(MOST_CODE + MOST_DC + SKIP_BITS + MOST_AC, REFILLED);
 
 /* How much the first coefficient of the next block differs. The
  * others are skipped. Above its lowest six bits, in->count has how many of them
- * are left. */
+ * are left. Proof: values; any-tables */
 INLINE int
 average(const uint8_t *input, Cursor *in, const Tables *t, const Codes *dc, const Codes *ac)
 PROMISE(
 	needs(object(input, INPUT_ROOM))
 	needs(object(in, sizeof(*in)) && within(input + BLOCK_INPUT, in->at, input + INPUT_TOP))
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
-	writes(*in)
+	needs(SAID_STATUS && (said.status == SQUARE_WRONG || (SAID_RUNNING && SAME_BITS(input, in) &&
+		CODES_READY(dc) && CODES_READY(ac) && DC_RIGHT(t->dc, dc) && SKIP_RIGHT(t->skip, ac))))
+	writes(*in, SAID_VARIABLES)
+	gives(WRONG_STAYS(before))
+	gives(said.status == SQUARE_COMPLETE || said.status == SQUARE_WRONG)
+	gives(KNOWN(returned == said.first))
+	EACH_SAME(gives, input, in)
 	gives(within(input, in->at, before(in->at)))
 	gives(POSITION(input, in->at, in->count) >= POSITION(input, before(in->at), before(in->count)) - MOST_LOOKUPS * MOST_DROPPED)
 )
 {
-	(void) input;
-	refill(in);
+	refill_next(input, in);
+	SAYS_DC(input, t->dc, dc, 0);
 	uint32_t e = look16(t->dc, DC_BITS, in);
 	if (__builtin_expect(!e, 0))
 		e = long_dc(dc, in->bits);
@@ -460,20 +651,23 @@ PROMISE(
 	in->count = (in->count & 63) | 63 * PASSED_ONE;
 	for (;;)
 	LOOP(
-		writes(e, next, *in)
+		writes(e, next, *in, SAID_SKIPS)
+		keeps(WRONG_STAYS(entered))
+		keeps(KNOWN((in->count & 63) >= SKIP_BITS + MOST_AC))
+		SAME_REST(keeps, input, in, (int) (in->count >> 6))
 		keeps(in->count >= PASSED_ONE && in->count <= entered(in->count))
 		keeps(LOOKED(input, in, (entered(in->count) >> 6) - (in->count >> 6)))
 		lessens(in->count)
 	)
 	{
 		/* One lookup fits behind the longest difference, and two into a refill. */
-		e = look16(t->skip, SKIP_BITS, in);
+		e = look_skip(input, in, t->skip, ac);
 		next = in->count - PASSED_ONE - e;
 		if ((int) next >= PASSED_ONE) {
 			in->bits <<= e & 63;
 			in->count = next;
-			refill(in);
-			e = look16(t->skip, SKIP_BITS, in);
+			refill_next(input, in);
+			e = look_skip(input, in, t->skip, ac);
 			next = in->count - PASSED_ONE - e;
 			if ((int) next >= PASSED_ONE) {
 				in->bits <<= e & 63;
@@ -484,14 +678,14 @@ PROMISE(
 		if (__builtin_expect(BLOCK_ENDS(next), 1) || next < PASSED_ONE)
 			break;
 		/* It's a long code, or there are some of the next block. */
-		refill(in);
-		e = single_step(ac, in->bits);
+		refill_next(input, in);
+		e = look_single(input, in, ac);
 		next = in->count - PASSED_ONE - e;
 		if ((int) next < PASSED_ONE)
 			break;
 		in->bits <<= e & 63;
 		in->count = next;
-		refill(in);
+		refill_next(input, in);
 	}
 	drop(in, e);
 	return change;
@@ -713,18 +907,24 @@ average_mcu(const Scan *s, Cursor *in, int16_t *out)
 PROMISE(
 	IN_MCU(s, in)
 	needs(object(out, sizeof(*out) * s->parts))
-	writes(*in, whole(out))
+	writes(*in, whole(out), SAID_VARIABLES)
 )
 {
 	const uint8_t *const input = s->bits.bytes;
 	const int parts = s->parts, lumas = s->part->blocks;
 	const Part *const luma = s->part, *const color = &s->part[parts - 1];
 	for (int i = 0; i < lumas; i++)
-	PARTS_READ(i, 0, lumas, input, in, MOST_LOOKUPS, whole(out))
+	PARTS_READ(i, 0, lumas, input, in, MOST_LOOKUPS, whole(out), SAID_VARIABLES)
+	{
+		SAYS_NOTHING();
 		out[i] = average(input, in, &shared[0], &s->codes[luma->dc], &s->codes[luma->ac]);
+	}
 	for (int i = lumas; i < parts; i++)
-	PARTS_READ(i, lumas, parts, input, in, MOST_LOOKUPS, whole(out))
+	PARTS_READ(i, lumas, parts, input, in, MOST_LOOKUPS, whole(out), SAID_VARIABLES)
+	{
+		SAYS_NOTHING();
 		out[i] = average(input, in, &shared[1], &s->codes[color->dc], &s->codes[color->ac]);
+	}
 }
 
 /* The same as sequential_row() for the usual kinds of files if only averages
@@ -742,7 +942,7 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	int x = s->x;
 	while (x < stop && in.at >= floor)
 	LOOP(
-		writes(x, in, whole(changes), whole(sums), whole(s->coefficients))
+		writes(x, in, whole(changes), whole(sums), whole(s->coefficients), SAID_VARIABLES)
 		keeps(IN_ROW(s, x, stop, in))
 		lessens(stop - x)
 	)
@@ -751,7 +951,7 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 		int n = 0;
 		while (n < most && in.at >= floor)
 		LOOP(
-			writes(n, in, whole(changes))
+			writes(n, in, whole(changes), SAID_VARIABLES)
 			keeps(n >= 0 && n <= most && ROW_INPUT(s, in) && (n || in.at >= floor))
 			lessens(most - n)
 		)
@@ -979,7 +1179,7 @@ block_ends(Cursor *in, uint32_t e)
 /* In promises: a block of a progressive scan of other coefficients. It is the
  * only one in its MCU, so there is more input than for other blocks. */
 #define IN_PROGRESSIVE(s, b, in, ends, block) \
-	needs(object(s, sizeof(*(s))) && SCAN_FITS(s) && (s)->first) SCAN_INPUT(s) FOR_BLOCK(b) \
+	needs(object(s, sizeof(*(s))) && SCAN_FITS(s) && (s)->first) SCAN_INPUT(s) FOR_BLOCK(b) needs((b)->ac_codes < MOST_CODES) \
 	needs(object(in, sizeof(*(in))) && object(ends, sizeof(*(ends))) && object(block, BLOCK_BYTES((b)->scale))) \
 	writes(*(in), *(ends), bytes(block, BLOCK_BYTES((b)->scale)))
 #define IN_ONE_BLOCK(s, in) \
@@ -1764,7 +1964,7 @@ static void
 fill_tables(Tables *t, const Codes *dc, const Codes *ac, int needed, int progressive, int low, int high)
 PROMISE(
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && low >= 0 && low <= 13)
-	writes(whole(t))
+	writes(whole(t), whole(short_skips))
 )
 {
 	if (needed & NEEDS_DC) {
@@ -1784,12 +1984,12 @@ build_tables(const Scan *s, int progressive)
 PROMISE(
 	SCAN(s)
 	needs(object(s->codes, MOST_CODES * sizeof(Codes)))
-	writes(whole(shared), shared_by)
+	writes(TABLE_CHANGES, numbers.shared)
 )
 {
 	uint8_t done[4] = { 0 };
 	for (int i = 0; i < s->parts; i++)
-	COUNTS(i, s->parts, whole(done), whole(shared))
+	COUNTS(i, s->parts, whole(done), whole(shared), whole(short_skips))
 	{
 		const Part *const p = &s->part[i];
 		int needed = !s->first && !s->high ? NEEDS_DC : 0;
@@ -1798,7 +1998,7 @@ PROMISE(
 		fill_tables(&shared[p->slot], &s->codes[p->dc], &s->codes[p->ac], needed & ~done[p->slot], progressive, s->low, s->high);
 		done[p->slot] |= needed;
 	}
-	shared_by = s->tables;
+	numbers.shared = s->tables;
 }
 
 /* Prepare the next row of MCUs. */
@@ -1971,7 +2171,7 @@ lanes_tables(const Scan *s, int scale)
 PROMISE(
 	SCAN(s)
 	needs(lanes.parts == s->parts && LANE_LISTS && LANE_STEPS && LANE_CODES && (lanes.values || (lanes.room == MOST_NUMBERS && object(lane_few, 2 * sizeof(Few)))))
-	writes(bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)), lanes_by)
+	writes(bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)), numbers.lanes)
 	writes(whole(lane_part), whole(lane_tables), whole(lane_masks), whole(lane_lists), whole(lane_steps); !lanes.values: whole(lane_few))
 )
 {
@@ -1984,7 +2184,7 @@ PROMISE(
 		lanes.dc[i] = p->dc;
 		lanes.ac[i] = p->ac;
 		lanes.tables[i] = p->slot;
-		if (lanes_by == s->tables || (i && p[-1].slot == p->slot))
+		if (numbers.lanes == s->tables || (i && p[-1].slot == p->slot))
 			continue;
 		if (lanes.values)
 			wide_steps((vec *) steps_of(i, 0), dc, ac);
@@ -1995,7 +2195,7 @@ PROMISE(
 		if (scale == 1 && !lanes.values)
 			few_table(&lane_few[p->slot & 1], dc, ac, lane_lists);
 	}
-	lanes_by = s->tables;
+	numbers.lanes = s->tables;
 	lanes_ready();
 }
 
@@ -2105,7 +2305,7 @@ PROMISE(
 #define FOR_SCAN(r, s, img) \
 	needs(object(r, sizeof(*(r))) && object(s, sizeof(*(s))) && object(img, sizeof(*(img))) && object((img)->src, (img)->len)) \
 	SCAN_INPUT(s)
-#define SCAN_CHANGES(s) FIELDS(s, part, bits.over), whole((s)->bits.bytes)
+#define SCAN_CHANGES(s) SAID_VARIABLES, FIELDS(s, part, bits.over), whole((s)->bits.bytes)
 /* and what is true between two rows */
 #define SCAN_STATE(s, img, clause) clause(SCAN_PLACE(s)) clause((s)->pos <= (img)->len) clause(BITS(&(s)->bits)) PARTS_FIT(s, clause)
 #define UNLESS_WRONG(...) gives(returned == 422 || (__VA_ARGS__))
@@ -2242,13 +2442,13 @@ read_scan(const JpegReader *r, Scan *s, const Image *img, int end)
 PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(r->room >= 1 && object(r->coefficients, r->room))
-	writes(whole(shared), shared_by, SCAN_CHANGES(s), pointer(s->coefficients), s->room, whole(r->coefficients))
+	writes(TABLE_CHANGES, numbers.shared, SCAN_CHANGES(s), pointer(s->coefficients), s->room, whole(r->coefficients))
 	gives(returned == 422 || s->pos <= img->len)
 )
 {
 	if (!scan_goes_on(r, s, img, end))
 		return 422;
-	if (shared_by != s->tables && !s->coding)
+	if (numbers.shared != s->tables && !s->coding)
 		build_tables(s, r->progressive);
 	while (s->y < end)
 	LOOP(
@@ -2291,7 +2491,7 @@ PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(READER_LANES(r)) needs(object(a, sizeof(*a)))
 	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs) needs(s->y < s->down)
-	writes(*a, s->lanes, LANE_STATICS, pointer(lane_few), lanes_by; LANE_MEMORY(r))
+	writes(*a, s->lanes, LANE_STATICS, pointer(lane_few), numbers.lanes; LANE_MEMORY(r))
 	gives(!returned || (LANES_PLACED(r) && points(lane_codes, s->codes) && lanes.parts == s->parts && LANES_STATE(a, img)))
 )
 {
@@ -2418,7 +2618,7 @@ PROMISE(
 	needs(READER_ROWS(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img))
 	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs)
 	needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room && !s->coding && s->y < s->down)
-	writes(LANE_STATICS, pointer(lane_few), lanes_by, SCAN_CHANGES(s), whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
+	writes(LANE_STATICS, pointer(lane_few), numbers.lanes, SCAN_CHANGES(s), whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
 	SCAN_STATE(s, img, gives)
 	gives(RESULT_STATE(r, img))
 )
@@ -2476,7 +2676,7 @@ PROMISE(
 	/* All rows can already be there when more of the input arrives. */
 	if (s->lanes && !s->coding && s->y < s->down)
 		lane_rows(r, s, img);
-	if (shared_by != s->tables && !s->coding)
+	if (numbers.shared != s->tables && !s->coding)
 		build_tables(s, r->progressive);
 	return picture_rows(r, s, img);
 }
@@ -2540,7 +2740,7 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len))
 	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r))
 	needs(r->kept != NULL && i >= 0 && i < r->most_kept && stop >= 0 && stop <= MOST_SAMPLES)
-	writes(whole(shared), shared_by, whole(r->coefficients), whole(r->kept), whole(r->kept_input))
+	writes(TABLE_CHANGES, numbers.shared, whole(r->coefficients), whole(r->kept), whole(r->kept_input))
 )
 {
 	Scan s;
@@ -2560,12 +2760,12 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len))
 	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r))
 	needs(stop >= 0 && stop <= MOST_SAMPLES && r->keeping <= (r->kept ? r->most_kept : 0))
-	writes(whole(shared), shared_by, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
+	writes(TABLE_CHANGES, numbers.shared, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
 )
 {
 	for (int i = 0; i < r->keeping; i++)
 	LOOP(
-		writes(i, whole(shared), shared_by, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
+		writes(i, TABLE_CHANGES, numbers.shared, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
 		keeps(i >= 0)
 		lessens(r->keeping - i)
 	)
@@ -2578,7 +2778,7 @@ PROMISE(
 }
 
 /* What reading the kept scans changes */
-#define BAND_CHANGES(r, img) whole(shared), shared_by, whole((r)->coefficients), (r)->base, RESULT_CHANGES(r, img); \
+#define BAND_CHANGES(r, img) TABLE_CHANGES, numbers.shared, whole((r)->coefficients), (r)->base, RESULT_CHANGES(r, img); \
 	IF_ANY((r)->kept); IF_ANY((r)->kept_input)
 
 /* Read the next rows of all scans that were kept, and turn them into a part of the
@@ -3186,7 +3386,7 @@ start_scan(JpegReader *r, const uint8_t *p, int n)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)) && object(r->scan, sizeof(Scan)))
 	needs(KIND(r->scan) && CONTENTS(p, n))
-	writes(r->scans, ALL_SEEN(r), whole(r->scan), table_sets)
+	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last)
 	gives(returned || (r->scan->parts >= 0 && r->scan->parts <= MOST_PARTS))
 )
 {
@@ -3236,7 +3436,7 @@ PROMISE(
 	s->ends = 0;
 	s->fresh = 1;
 	s->left = s->interval = r->interval;
-	s->tables = ++table_sets;
+	s->tables = ++numbers.last;
 	bits_start(&s->bits);
 	memcpy(s->arithmetic.least, r->least, sizeof(r->least));
 	memcpy(s->arithmetic.most, r->most, sizeof(r->most));
@@ -3738,14 +3938,14 @@ pass_header(JpegReader *r, int n)
 }
 
 /* In promises: what this changes besides the reader and the picture */
-#define START_TABLES table_sets, lanes_by, lanes.values, lanes.room
+#define START_TABLES numbers.last, numbers.lanes, lanes.values, lanes.room
 
 /* The lanes have their own memory. It's only there if they can be used. */
 static void
 allocate_lanes(JpegReader *r)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(r->scan, sizeof(Scan)) && NO_LANES(r))
-	writes(FIELDS(r, lane_memory, lane_size), r->scan->lanes, lanes.values, lanes.room, lanes_by, heap)
+	writes(FIELDS(r, lane_memory, lane_size), r->scan->lanes, lanes.values, lanes.room, numbers.lanes, heap)
 	gives(READER_LANES(r))
 )
 {
@@ -3762,7 +3962,7 @@ PROMISE(
 			r->lane_memory[i] = NULL;
 		}
 	r->scan->lanes = all;
-	lanes_by = 0;
+	numbers.lanes = 0;
 }
 
 /* Get ready for the first scan. */
@@ -3895,7 +4095,7 @@ next_scan(JpegReader *r, const Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len))
-	writes(r->pos, FIELDS(r, scans, skipping), ALL_SEEN(r), whole(r->scan), table_sets)
+	writes(r->pos, FIELDS(r, scans, skipping), ALL_SEEN(r), whole(r->scan), numbers.last)
 	gives(returned || (r->scanning == 1 && r->pos <= img->len && r->pos > before(r->pos)))
 )
 {
@@ -3921,7 +4121,7 @@ read_one_of_scans(JpegReader *r, const Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(img, sizeof(*img)) && object(img->src, img->len))
 	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r)) needs(READER_INPUT(r) && r->pos <= img->len)
-	writes(whole(shared), shared_by, SCAN_DATA_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes))
+	writes(TABLE_CHANGES, numbers.shared, SCAN_DATA_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes))
 	gives(r->pos <= img->len && (returned || (r->pos >= before(r->pos) && !r->scanning)))
 )
 {

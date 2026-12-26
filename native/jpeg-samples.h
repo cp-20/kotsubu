@@ -6,7 +6,7 @@
 enum { SAMPLES_MEMORY = 1 << 20, MOST_SAMPLES_SCANS = 32 };
 
 /* In promises: what the next row of MCUs changes */
-#define SAMPLES_CHANGE(r) FIELDS(r, base, filled), whole(shared), shared_by, whole((r)->coefficients), whole((r)->samples); \
+#define SAMPLES_CHANGE(r) FIELDS(r, base, filled), TABLE_CHANGES, numbers.shared, whole((r)->coefficients), whole((r)->samples); \
 	IF_ANY((r)->kept); IF_ANY((r)->kept_input)
 
 int
@@ -81,7 +81,7 @@ first_samples(JpegReader *r, const Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len))
-	writes(FIELDS(r, component, filled), FIELDS(r, coefficients, kept_input), whole(r->codes), whole(r->scan), r->deep, r->memory, table_sets, heap)
+	writes(FIELDS(r, component, filled), FIELDS(r, coefficients, kept_input), whole(r->codes), whole(r->scan), r->deep, r->memory, numbers.last, heap)
 	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r) && r->pos <= img->len)
 )
 {
@@ -114,13 +114,13 @@ read_samples(JpegReader *r, const Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && READER_INPUT(r) && SAMPLES_READY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len)
-	writes(whole(shared), shared_by, table_sets, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
+	writes(TABLE_CHANGES, numbers.shared, numbers.last, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
 )
 {
 	int status = 0;
 	while (!status)
 	LOOP(
-		writes(status, whole(shared), shared_by, table_sets, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
+		writes(status, TABLE_CHANGES, numbers.shared, numbers.last, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
 		keeps((status || r->pos <= img->len) && COMPONENTS(r))
 		lessens(!status, 2 * (uint64_t) (img->len - r->pos) + !!r->scanning)
 	)

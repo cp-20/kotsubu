@@ -5,6 +5,18 @@
 #include "contracts.h"
 #include "jpeg-types.h"
 #include "simd.h"
+/* What a proof has to know in all of a function */
+#ifdef CBMC
+#define known(type, name, ...) const type name = (__VA_ARGS__)
+#else
+#define known(type, name, ...) _Static_assert(1, "only for the proofs")
+#endif
+/* A promise for proofs with "values" only. Its own function needs this option, too. */
+#ifdef VALUES
+#define tells(...) gives(__VA_ARGS__)
+#else
+#define tells(...)
+#endif
 
 /* ---- Codes ---- */
 
@@ -32,6 +44,20 @@ enum {
 #define VALUE_OF(e) ((int32_t) (e) >> 16)
 /* How many coefficients follow one in its block */
 #define FOLLOWING(index) (63 - (index))
+
+#if defined(CBMC) || defined(JPEG_SAYS)
+#include "proofs/memory/jpeg-codes.h"
+#endif
+#ifdef CBMC
+#define SAYS_ANY_CODE(...) says_any_code(__VA_ARGS__)
+#ifdef BITS_LESS_ONE
+#define IN_CASE(bits) ((bits) == BITS_LESS_ONE + 1)
+#else
+#define IN_CASE(bits) 1
+#endif
+#else
+#define SAYS_ANY_CODE(...) ((void) 0)
+#endif
 
 /* If values aren't needed, an entry has 16 bits: those to drop, then how many
  * coefficients it passes, less one. More than what is left also ends a block. */
@@ -62,23 +88,19 @@ extend(int extra, int size)
 }
 
 /* Find the codes for a table as it is in the file. Returns 0 if it is invalid.
- * Everything below also works for invalid ones, but finds something else. */
+ * Everything below also works for invalid ones, but finds something else.
+ * Proof: no-tables; unwind codes_ready.0:17 */
 STEP int
 codes_ready(Codes *c)
 PROMISE(
 	needs(object(c, sizeof(*c)))
 	writes(bytes(c->limit, sizeof(c->limit)), bytes(c->offset, sizeof(c->offset)), c->known)
+	gives(returned == c->known && (returned ? CODES_READY(c) : !VALID_COUNTS(c)))
 )
 {
 	uint32_t code = 0, k = 0;
 	c->known = 0;
-	for (int n = 1; n <= 16; n++)
-	LOOP(
-		writes(n, code, k, bytes(c->limit, sizeof(c->limit)), bytes(c->offset, sizeof(c->offset)))
-		keeps(n >= 1 && n <= 17)
-		lessens(17 - n)
-	)
-	{
+	for (int n = 1; n <= 16; n++) {
 		c->offset[n] = k - code;
 		k += c->counts[n];
 		code += c->counts[n];
@@ -92,10 +114,15 @@ PROMISE(
 }
 
 /* How long the next code is, from its first 16 bits: one more than there are
- * limits that it reaches. 17 if there is none */
+ * limits that it reaches. 17 if there is none. Proof: values */
 INLINE int
 code_length(const Codes *c, uint32_t next)
-PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned >= 1 && returned <= 17))
+PROMISE(
+	needs(object(c, sizeof(*c)) && next < 1 << 16)
+	writes()
+	gives(returned >= 1 && returned <= 17)
+	gives(!CODES_READY(c) || (returned == 17 ? HAS_NONE(c, next) : HAS_LENGTH(c, next, returned)))
+)
 {
 	const vec v = wasm_i16x8_splat(next);
 	const vec low = wasm_u16x8_ge(v, wasm_v128_load(c->limit + 1)), high = wasm_u16x8_ge(v, wasm_v128_load(c->limit + 9));
@@ -118,7 +145,11 @@ entry(int value, int step, int bits)
 /* The entry for a code with n bits and this symbol, in front of these bits */
 INLINE uint32_t
 symbol_entry(int symbol, int n, uint64_t bits, int shift)
-PROMISE(needs(symbol >= 0 && symbol < 256 && n >= 1 && n <= MOST_CODE && shift >= 0 && shift <= 15) writes())
+PROMISE(
+	needs(symbol >= 0 && symbol < 256 && n >= 1 && n <= MOST_CODE && shift >= 0 && shift <= 15)
+	writes()
+	gives(returned == AC_SAYS(symbol, n, bits, shift))
+)
 {
 	const int run = symbol >> 4, size = symbol & 15;
 	if (!size)
@@ -133,6 +164,7 @@ slow_code(const Codes *c, uint64_t bits, int shift)
 PROMISE(
 	needs(object(c, sizeof(*c)) && shift >= 0 && shift <= 15)
 	writes()
+	gives(!SAID(c, bits) || returned == AC_SAYS(SAID_SYMBOL(c, bits), said.length, bits, shift))
 )
 {
 	const uint32_t next = bits >> 48;
@@ -146,7 +178,12 @@ PROMISE(
  * are not in the table */
 INLINE unsigned
 single_step(const Codes *c, uint64_t bits)
-PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned < 1 << 16))
+PROMISE(
+	needs(object(c, sizeof(*c)))
+	writes()
+	gives(returned < 1 << 16)
+	gives(!SAID(c, bits) || returned == SKIP_SAYS(SAID_SYMBOL(c, bits), said.length))
+)
 {
 	const uint32_t next = bits >> 48;
 	const int n = code_length(c, next);
@@ -160,7 +197,12 @@ PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned < 1 << 16))
  * short one with a size that doesn't exist, which returns 0, too. */
 INLINE unsigned
 long_dc(const Codes *c, uint64_t bits)
-PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned < 1 << 16))
+PROMISE(
+	needs(object(c, sizeof(*c)))
+	writes()
+	gives(returned < 1 << 16)
+	gives(!SAID(c, bits) || returned == DC_SAYS(SAID_SYMBOL(c, bits), said.length))
+)
 {
 	const uint32_t next = bits >> 48;
 	const int n = code_length(c, next), size = n > MOST_CODE ? MOST_DC + 1 : symbol_of(c, next, n);
@@ -169,7 +211,12 @@ PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned < 1 << 16))
 
 STEP unsigned
 slow_dc(const Codes *c, uint64_t bits)
-PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned < 1 << 16))
+PROMISE(
+	needs(object(c, sizeof(*c)))
+	writes()
+	gives(returned < 1 << 16)
+	gives(!SAID(c, bits) || returned == DC_SAYS(SAID_SYMBOL(c, bits), said.length))
+)
 {
 	return long_dc(c, bits);
 }
@@ -178,6 +225,11 @@ PROMISE(needs(object(c, sizeof(*c))) writes() gives(returned < 1 << 16))
  * often too long for a table with their values. */
 INLINE int
 difference(unsigned e, uint64_t bits)
+PROMISE(
+	needs(e < 1 << 16)
+	writes()
+	gives(returned == EXTENDED(EXTRA(bits, e >> 10, e >> 6 & 15), (int) (e >> 6 & 15)))
+)
 {
 	const uint64_t extra = bits << (e >> 10);
 	const int size = e >> 6 & 15, ones = (1 << size) - 1;
@@ -185,14 +237,18 @@ difference(unsigned e, uint64_t bits)
 }
 
 /* In a table, the codes follow each other. Each has the entries whose first
- * bits are the same. There is always room for valid ones. */
+ * bits are the same. There is always room for valid ones. Proof: z3 */
 STEP void
 dc_table(uint16_t *t, const Codes *c)
 PROMISE(
 	needs(object(t, sizeof(*t) << DC_BITS) && object(c, sizeof(*c)))
 	writes(bytes(t, sizeof(*t) << DC_BITS))
+	gives(DC_RIGHT(t, c))
 )
 {
+	known(int, ready, CODES_READY(c));
+	known(int, right, ready && HAS_LENGTH(c, any_next, any_length) ? (int) DC_ANY(c) : -1);
+	known(int, place, (uint16_t) any_next >> (16 - DC_BITS));
 	memset(t, 0, sizeof(*t) << DC_BITS);
 	uint8_t k = 0;
 	int at = 0;
@@ -200,12 +256,16 @@ PROMISE(
 	LOOP(
 		writes(n, k, at, bytes(t, sizeof(*t) << DC_BITS))
 		keeps(n >= 1 && n <= DC_BITS + 1 && at >= 0 && at <= 1 << DC_BITS)
+		keeps(LENGTH_NEXT(c, n, k, at, DC_BITS))
+		keeps(right < 0 || t[place] == (place < at ? right : 0))
 		lessens(DC_BITS + 1 - n)
 	)
 		for (int i = 0; i < c->counts[n]; i++, k++)
 		LOOP(
 			writes(i, k, at, bytes(t, sizeof(*t) << DC_BITS))
 			keeps(i >= 0 && i <= c->counts[n] && at >= 0 && at <= 1 << DC_BITS)
+			keeps(COMES_NEXT(c, n, i, k, at, DC_BITS))
+			keeps(right < 0 || t[place] == (place < at ? right : 0))
 			lessens(c->counts[n] - i)
 		)
 		{
@@ -213,38 +273,65 @@ PROMISE(
 			if (stop > 1 << DC_BITS)
 				return;
 			for (; size <= MOST_DC && at < stop; at++)
-			COUNTS(at, stop, bytes(t, sizeof(*t) << DC_BITS))
+			LOOP(
+				writes(at, bytes(t, sizeof(*t) << DC_BITS))
+				keeps(at >= entered(at) && at <= stop)
+				keeps(right < 0 || t[place] == (place < at ? right : 0))
+				lessens(stop - at)
+			)
 				t[at] = n << 10 | size << 6 | (n + size);
 			at = stop;
 		}
 }
 
-/* The entries for a code with n bits. shift, runs, single: see ac_table() */
+/* The entries for a code with n bits, from this one on. shift, runs, single: see
+ * ac_table(). Proof: z3 */
 INLINE void
-ac_entries(uint32_t *t, int n, int symbol, int shift, int runs, int single)
+ac_entries(uint32_t *t, int from, int n, int symbol, int shift, int runs, int single)
 PROMISE(
 	needs(n >= 1 && n <= AC_BITS && symbol >= 0 && symbol < 256 && shift >= 0 && shift <= 15)
-	needs(object(t, sizeof(*t) << (AC_BITS - n)))
-	writes(bytes(t, sizeof(*t) << (AC_BITS - n)))
+	needs(from >= 0 && from <= (1 << AC_BITS) - (1 << (AC_BITS - n)) && !(from & ((1 << (AC_BITS - n)) - 1)))
+	needs(object(t, sizeof(*t) << AC_BITS))
+	writes(bytes(t, sizeof(*t) << AC_BITS))
+	gives(t[AC_PLACE] == (AC_PLACE >> (AC_BITS - n) == from >> (AC_BITS - n) && !(single && SIZE_OF(symbol) > 1) ?
+		AC_ENTRY(symbol, n, ANY_BITS, shift, runs, 0) : before(t[AC_PLACE])))
 )
 {
+	uint32_t *const out = t + from;
 	const int run = symbol >> 4, size = symbol & 15, rest = AC_BITS - n - size;
+	known(int, old, t[AC_PLACE]);
+	known(int, right, AC_ENTRY(symbol, n, ANY_BITS, shift, runs, 0));
 	if (size > 1 && single)
 		return;
 	if (rest < 0) {
 		for (int i = 0; i < 1 << (AC_BITS - n); i++)
-		COUNTS(i, 1 << (AC_BITS - n), bytes(t, sizeof(*t) << (AC_BITS - n)))
-			t[i] = entry(symbol << 8 | n, STEP_SLOW, 0);
+		LOOP(
+			writes(i, bytes(t, sizeof(*t) << AC_BITS))
+			keeps(i >= 0 && i <= 1 << (AC_BITS - n))
+			keeps((int) t[AC_PLACE] == (AC_PLACE >= from && AC_PLACE < from + i ? right : old))
+			lessens((1 << (AC_BITS - n)) - i)
+		)
+			out[i] = entry(symbol << 8 | n, STEP_SLOW, 0);
 		return;
 	}
 	const int step = size || run == 15 ? -1 - run : STEP_END, more = runs && step == STEP_END ? run : 0;
 	for (int i = 0; i < 1 << size; i++)
-	COUNTS(i, 1 << size, bytes(t, sizeof(*t) << (AC_BITS - n)))
+	LOOP(
+		writes(i, bytes(t, sizeof(*t) << AC_BITS))
+		keeps(i >= 0 && i <= 1 << size)
+		keeps((int) t[AC_PLACE] == (AC_PLACE >= from && AC_PLACE < from + (i << rest) ? right : old))
+		lessens((1 << size) - i)
+	)
 	{
 		const uint32_t e = entry(size ? extend(i, size) * (1 << shift) : more, step, n + size);
 		for (int j = 0; j < 1 << rest; j++)
-		COUNTS(j, 1 << rest, bytes(t, sizeof(*t) << (AC_BITS - n)))
-			t[(i << rest) + j] = e;
+		LOOP(
+			writes(j, bytes(t, sizeof(*t) << AC_BITS))
+			keeps(j >= 0 && j <= 1 << rest)
+			keeps((int) t[AC_PLACE] == (AC_PLACE >= from && AC_PLACE < from + (i << rest) + j ? right : old))
+			lessens((1 << rest) - j)
+		)
+			out[(i << rest) + j] = e;
 	}
 }
 
@@ -252,16 +339,26 @@ PROMISE(
  * first ones. shift: the scale of the coefficients. runs: whether symbols
  * without a size can end several blocks. Then they have a value, how many
  * bits follow for their number. single: leave out coefficients with more than
- * one bit. */
+ * one bit. Proof: z3 */
 STEP void
 ac_table(uint32_t *t, const Codes *c, int shift, int runs, int single)
 PROMISE(
 	needs(object(t, sizeof(*t) << AC_BITS) && object(c, sizeof(*c)) && shift >= 0 && shift <= 15)
 	writes(bytes(t, sizeof(*t) << AC_BITS))
+	gives(AC_RIGHT(t, c, shift, runs, single))
 )
 {
+	known(int, ready, CODES_READY(c));
+	known(int, any, ready && HAS_LENGTH(c, any_next, any_length));
+	known(int, right, any ? (int) AC_ANY(c, shift, runs, single) : 0);
+	known(int, place, AC_PLACE);
 	for (int i = 0; i < 1 << AC_BITS; i++)
-	COUNTS(i, 1 << AC_BITS, bytes(t, sizeof(*t) << AC_BITS))
+	LOOP(
+		writes(i, bytes(t, sizeof(*t) << AC_BITS))
+		keeps(i >= 0 && i <= 1 << AC_BITS)
+		keeps(place >= i || t[place] == AC_NONE)
+		lessens((1 << AC_BITS) - i)
+	)
 		t[i] = entry(0, STEP_SLOW, 0);
 	uint8_t k = 0;
 	int at = 0;
@@ -269,12 +366,16 @@ PROMISE(
 	LOOP(
 		writes(n, k, at, bytes(t, sizeof(*t) << AC_BITS))
 		keeps(n >= 1 && n <= AC_BITS + 1 && at >= 0 && at <= 1 << AC_BITS)
+		keeps(LENGTH_NEXT(c, n, k, at, AC_BITS) && !(at & ((2 << AC_BITS >> n) - 1)))
+		keeps(!any || t[place] == (place < at ? (uint32_t) right : AC_NONE))
 		lessens(AC_BITS + 1 - n)
 	)
 		for (int i = 0; i < c->counts[n]; i++, k++)
 		LOOP(
 			writes(i, k, at, bytes(t, sizeof(*t) << AC_BITS))
 			keeps(i >= 0 && i <= c->counts[n] && at >= 0 && at <= 1 << AC_BITS)
+			keeps(COMES_NEXT(c, n, i, k, at, AC_BITS) && !(at & ((1 << (AC_BITS - n)) - 1)))
+			keeps(!any || t[place] == (place < at ? (uint32_t) right : AC_NONE))
 			lessens(c->counts[n] - i)
 		)
 		{
@@ -282,90 +383,158 @@ PROMISE(
 			at += 1 << (AC_BITS - n);
 			if (at > 1 << AC_BITS)
 				return;
-			ac_entries(t + from, n, c->symbols[k], shift, runs, single);
+			ac_entries(t, from, n, c->symbols[k], shift, runs, single);
 		}
 }
 
-/* The entries for a code with n bits in one of the tables of skip_table() */
+/* In promises: the entry for the same code among those for the bits behind this one, and their sum */
+#define SKIP_NEXT (LAST_CODE(symbol, n, bits) ? 0 : shorter[(1 << (LAST_CODE(symbol, n, bits) ? 0 : bits - n - SIZE_OF(symbol))) + \
+	REST(any_window, LAST_CODE(symbol, n, bits) ? 0 : bits - n - SIZE_OF(symbol))])
+/* The entries for a code with n bits in one of the tables of skip_table(), from this
+ * one on. Proof: z3 */
 INLINE void
-skip_entries(uint16_t *t, const uint16_t *shorter, int bits, int n, int symbol)
+skip_entries(uint16_t *t, int from, const uint16_t *shorter, int bits, int n, int symbol)
 PROMISE(
 	needs(bits >= 1 && bits <= SKIP_BITS && n >= 1 && n <= bits && symbol >= 0 && symbol < 256)
-	needs(object(t, sizeof(*t) << (bits - n)) && object(shorter, sizeof(*shorter) << bits))
-	writes(bytes(t, sizeof(*t) << (bits - n)))
+	needs(from >= 0 && from <= (1 << bits) - (1 << (bits - n)) && !(from & ((1 << (bits - n)) - 1)))
+	needs(object(t, sizeof(*t) << bits) && object(shorter, sizeof(*shorter) << bits))
+	writes(whole(t))
+	gives(t[REST(any_window, bits)] == (REST(any_window, bits) >> (bits - n) == from >> (bits - n) ?
+		(uint16_t) SUM_SAYS(symbol, n, bits, SKIP_NEXT) : before(t[REST(any_window, bits)])))
 )
 {
+	uint16_t *const out = t + from;
 	const int run = symbol >> 4, size = symbol & 15, end = !size && run < 15, rest = bits - n - size;
 	const unsigned first = (end ? -STEP_END : run + 1) << 6 | (n + size);
+	known(int, place, REST(any_window, bits));
+	known(int, old, t[place]);
+	known(int, next, SKIP_NEXT);
+	known(int, right, (uint16_t) SUM_SAYS(symbol, n, bits, (unsigned) next));
 	/* The bits of the coefficient can be behind those of the index. */
 	if (rest <= 0 || end)
 		for (int i = 0; i < 1 << (bits - n); i++)
-		COUNTS(i, 1 << (bits - n), bytes(t, sizeof(*t) << (bits - n)))
-			t[i] = first;
+		LOOP(
+			writes(i, whole(t))
+			keeps(i >= 0 && i <= 1 << (bits - n))
+			keeps(t[place] == (place >= from && place < from + i ? right : old))
+			lessens((1 << (bits - n)) - i)
+		)
+			out[i] = first;
 	else
 		for (int i = 0; i < 1 << size; i++)
-		COUNTS(i, 1 << size, bytes(t, sizeof(*t) << (bits - n)))
+		LOOP(
+			writes(i, whole(t))
+			keeps(i >= 0 && i <= 1 << size)
+			keeps(t[place] == (place >= from && place < from + (i << rest) ? right : old))
+			lessens((1 << size) - i)
+		)
 			for (int j = 0; j < 1 << rest; j++)
-			COUNTS(j, 1 << rest, bytes(t, sizeof(*t) << (bits - n)))
+			LOOP(
+				writes(j, whole(t))
+				keeps(j >= 0 && j <= 1 << rest)
+				keeps(t[place] == (place >= from && place < from + (i << rest) + j ? right : old))
+				lessens((1 << rest) - j)
+			)
 			{
 				/* Without an end, a step to 128 or more would look like one. */
 				const unsigned both = first + shorter[(1 << rest) + j];
-				t[(i << rest) + j] = (both >> 6 & 127) > 64 ? first : both;
+				out[(i << rest) + j] = (both >> 6 & 127) > 64 ? first : both;
 			}
 }
 
 /* One of the tables of skip_table(). Here an entry has all coefficients that
- * it passes from bit 6 on, or is zero if there is no code. */
+ * it passes from bit 6 on, or is zero if there is no code. Proof: z3 */
 STEP void
 skip_codes(uint16_t *t, const uint16_t *shorter, const Codes *c, int bits)
 PROMISE(
 	needs(bits >= 1 && bits <= SKIP_BITS && object(c, sizeof(*c)))
 	needs(object(t, sizeof(*t) << bits) && object(shorter, sizeof(*shorter) << bits))
 	writes(bytes(t, sizeof(*t) << bits))
+	gives(!ANY_CHAIN_OF(c, bits) || !SHORTER_RIGHT(shorter, bits) || t[REST(any_window, bits)] == any_sum[bits])
 )
 {
+	known(int, ready, CODES_READY(c));
+	known(int, any, ANY_CHAIN_OF(c, bits) && SHORTER_RIGHT(shorter, bits));
+	known(int, place, REST(any_window, bits));
 	uint8_t k = 0;
 	int at = 0;
 	for (int n = 1; n <= bits; n++)
 	LOOP(
-		writes(n, k, at, bytes(t, sizeof(*t) << bits))
+		writes(n, k, at, whole(t))
 		keeps(n >= 1 && n <= bits + 1 && at >= 0 && at <= 1 << bits)
+		keeps(LENGTH_NEXT(c, n, k, at, bits) && !(at & ((2 << bits >> n) - 1)))
+		keeps(!any || place >= at || t[place] == any_sum[bits])
 		lessens(bits + 1 - n)
 	)
 		for (int i = 0; i < c->counts[n]; i++, k++)
 		LOOP(
-			writes(i, k, at, bytes(t, sizeof(*t) << bits))
+			writes(i, k, at, whole(t))
 			keeps(i >= 0 && i <= c->counts[n] && at >= 0 && at <= 1 << bits)
+			keeps(COMES_NEXT(c, n, i, k, at, bits) && !(at & ((1 << (bits - n)) - 1)))
+			keeps(!any || place >= at || t[place] == any_sum[bits])
 			lessens(c->counts[n] - i)
 		)
 		{
+			SAYS_ANY_CODE(c, bits, n, i, k, at);
 			const int from = at;
 			at += 1 << (bits - n);
 			if (at > 1 << bits)
 				return;
-			skip_entries(t + from, shorter, bits, n, c->symbols[k]);
+			skip_entries(t, from, shorter, bits, n, c->symbols[k]);
 		}
 	memset(t + at, 0, sizeof(*t) * ((1 << bits) - at));
 }
 
+/* The tables for less bits, only while a table is made. The one for n bits
+ * starts at 1 << n. */
+static uint16_t short_skips[1 << SKIP_BITS];
+
+/* The one for so many bits. Proof: flat-tables; cases BITS_LESS_ONE:11 */
+INLINE void
+shorter_codes(const Codes *c, int bits)
+PROMISE(
+	needs(bits >= 1 && bits < SKIP_BITS && object(c, sizeof(*c)))
+	needs(IN_CASE(bits))
+	writes(whole(short_skips))
+	gives(short_skips[1] == before(short_skips[1]) && EACH_REST(SHORTER_STAYS, short_skips, bits))
+	gives(!ANY_CHAIN_OF(c, bits) || !SHORTER_RIGHT(short_skips, bits) || short_skips[(1 << bits) + REST(any_window, bits)] == any_sum[bits])
+)
+{
+#ifdef BITS_LESS_ONE
+	bits = BITS_LESS_ONE + 1;
+#endif
+	skip_codes(short_skips + (1 << bits), short_skips, c, bits);
+}
+
 /* Each entry holds as many symbols as its bits tell. For what follows the
  * first one, look at the same table for fewer bits. Those are built first,
- * one behind the other. */
+ * one behind the other. Proof: z3 */
 STEP void
 skip_table(uint16_t *t, const Codes *c)
 PROMISE(
 	needs(object(t, sizeof(*t) << SKIP_BITS) && object(c, sizeof(*c)))
-	writes(bytes(t, sizeof(*t) << SKIP_BITS))
+	writes(bytes(t, sizeof(*t) << SKIP_BITS), whole(short_skips))
+	gives(SKIP_RIGHT(t, c))
 )
 {
-	static uint16_t shorter[1 << SKIP_BITS];
-	shorter[1] = 0;                /* for no bits. The table for n bits starts at 1 << n. */
+	known(int, any, ANY_CHAIN(c));
+	short_skips[1] = 0;
 	for (int bits = 1; bits < SKIP_BITS; bits++)
-	COUNTS(bits, SKIP_BITS, whole(shorter))
-		skip_codes(shorter + (1 << bits), shorter, c, bits);
-	skip_codes(t, shorter, c, SKIP_BITS);
+	LOOP(
+		writes(bits, whole(short_skips))
+		keeps(bits >= 1 && bits <= SKIP_BITS && short_skips[1] == 0)
+		keeps(!any || EACH_REST(SHORTER_KNOWN, short_skips, bits))
+		lessens(SKIP_BITS - bits)
+	)
+		shorter_codes(c, bits);
+	skip_codes(t, short_skips, c, SKIP_BITS);
 	for (int i = 0; i < 1 << SKIP_BITS; i++)
-	COUNTS(i, 1 << SKIP_BITS, bytes(t, sizeof(*t) << SKIP_BITS))
+	LOOP(
+		writes(i, bytes(t, sizeof(*t) << SKIP_BITS))
+		keeps(i >= 0 && i <= 1 << SKIP_BITS)
+		keeps(!any || t[any_window] == (any_window < i ? SKIP_ENTRY(any_sum[SKIP_BITS]) : any_sum[SKIP_BITS]))
+		lessens((1 << SKIP_BITS) - i)
+	)
 		t[i] = (t[i] ? t[i] : -STEP_SLOW * PASSED_ONE) - PASSED_ONE;
 }
 
@@ -413,9 +582,10 @@ keep_cursor(Bits *b, const Cursor *in)
 	b->at = in->at - b->bytes;
 }
 
+/* Proof: values */
 INLINE uint64_t
 eight_bytes(const uint8_t *p)
-PROMISE(needs(object(p, 8)) writes())
+PROMISE(needs(object(p, 8)) writes() tells(returned == LONG_AT(p)))
 {
 	uint64_t v;
 	memcpy(&v, p, 8);
@@ -439,17 +609,20 @@ drop(Cursor *in, uint32_t n)
 	in->count -= n;
 }
 
-/* The entry of a table for the next `size` bits. It can be anything. */
+/* The entry of a table for the next `size` bits. It can be anything. Proof: values */
 INLINE unsigned
 look16(const uint16_t *table, int size, const Cursor *in)
-PROMISE(needs(object(in, sizeof(*in)) && size >= 1 && size <= 16 && object(table, sizeof(*table) << size)) writes() gives(returned < 1 << 16))
+PROMISE(needs(object(in, sizeof(*in)) && size >= 1 && size <= 16 && object(table, sizeof(*table) << size)) writes() gives(returned < 1 << 16)
+	tells(returned == table[in->bits >> (64 - size)]))
 {
 	return table[in->bits >> (64 - size)];
 }
 
+/* Proof: values */
 INLINE uint32_t
 look32(const uint32_t *table, int size, const Cursor *in)
-PROMISE(needs(object(in, sizeof(*in)) && size >= 1 && size <= 16 && object(table, sizeof(*table) << size)) writes())
+PROMISE(needs(object(in, sizeof(*in)) && size >= 1 && size <= 16 && object(table, sizeof(*table) << size)) writes()
+	tells(returned == table[in->bits >> (64 - size)]))
 {
 	return table[in->bits >> (64 - size)];
 }
