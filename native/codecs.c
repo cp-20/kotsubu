@@ -32,15 +32,15 @@ has_runs(const uint8_t *pixels, size_t count, unsigned percent)
 }
 
 /* Count up to limit + 1 (at most 256) colors. Most photos exit within
- * one scanline. Exact VP8L preserves hidden RGB, so count it too there.
- * Keep zero as the empty slot and count it separately.
+ * one scanline. When choosing the encoder, transparency counts as one
+ * color, whatever the RGB behind it. Zero is the empty slot.
  *
  * A color is in the first of 512 places which its bits choose, or behind other
  * colors that follow each other from there on. So with n colors, everything is
  * empty from place 512 + n on. There are less than 256, so each search ends. */
 #define PLACES_TAKEN(colors, n) (n <= 255 && every(i, 512 + 256, colors[i] == 0 || (unsigned) i < 512 + n))
 unsigned
-palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int exact)
+palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int count_clear)
 {
 	uint32_t colors[512 + 256] = { 0 };
 	uint32_t last = 0;
@@ -65,11 +65,11 @@ palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int
 			uint32_t pixel;
 			AGAIN(p);
 			memcpy(&pixel, p, 4);
-			if (pixel == 0) {
-				zero = exact;
+			if (!(pixel >> 24)) {
+				zero = count_clear;
 				continue;
 			}
-			if (pixel == last || (!exact && !p[3]))
+			if (pixel == last)
 				continue;
 			last = pixel;
 			unsigned pos = (pixel * 2654435761u) >> 23;
