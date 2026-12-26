@@ -247,11 +247,11 @@ def areas (w h outW outH : α) : List (Blocks α) :=
 def profiles : List (Blocks α) := [⟨2, num mostProfile + 400⟩]
 
 /-- The structures of png-reader.c and zlib-reader.c, and what zlib_read() has written.
-    The first ZlibReader is for the profile. Each one has a second block, for the end of the
-    last piece of the file. -/
-def pngReader (w : α) : List (Blocks α) :=
+    Each stream (the pixels and, for a still picture, the profile) has a ZlibReader and
+    a second block for the end of the last piece of the file. -/
+def pngReader (w streams : α) : List (Blocks α) :=
   [⟨1, 1500⟩,                                               -- png_reader_new()
-   ⟨4, 800⟩,                                                -- zlib_new()
+   ⟨2 * streams, 800⟩,                                      -- zlib_new()
    ⟨1, 65536 + larger (8 * w + 1) 32768 + 400⟩,             -- window: start_rows()
    ⟨1, 4 * w + 16⟩,                                         -- zeros
    ⟨1, 2 * (8 * w + 17)⟩,                                   -- lines
@@ -261,7 +261,7 @@ def pngReader (w : α) : List (Blocks α) :=
     groups of eight rows, which never need more than that. Without a resizer, the pixels
     become the frame. -/
 def readPng (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ pngReader w ++             -- the file: convert() in core.mjs
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ pngReader w 2 ++           -- the file: convert() in core.mjs
       [⟨1, 4 * (512 * 512) + 16⟩] ++                        -- pixels: start_rows()
       resizer w h outW outH ++ [⟨1, frame outW outH + 16⟩], []⟩]⟩ -- prepare()
 
@@ -271,7 +271,7 @@ def pngRing (w : α) : Blocks α := ⟨1, 8 * (4 * w + 16)⟩
 /-- An interlaced PNG file. If there is a resizer, only the even rows have to wait on the
     canvas. Small pictures and those without a resizer have all rows there. -/
 def readInterlacedPng (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ pngReader w ++
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ pngReader w 2 ++
       [pngRing w, ⟨1, larger (4 * w * ((h + 1) / 2)) (4 * (512 * 512)) + 16⟩] ++ -- canvas: start_rows()
       resizer w h outW outH ++ [⟨1, frame outW outH + 16⟩], []⟩]⟩ -- prepare()
 
@@ -433,19 +433,16 @@ def readTiffWhole (n w h outW outH partW depth : α) (decoder : List (Blocks α)
 def readTiffJpeg (n w h outW outH : α) : Stage α :=
   ⟨[], ⟨[⟨1, n⟩, ⟨1, n + 134000⟩], [⟨1, n + 1⟩]⟩ :: (readJpeg 0 w h outW outH).parts⟩
 
-/-- apng_open(): the profile, which the reader for still pictures finds in a file with one
-    pixel, the canvas, and what is below a frame that goes away -/
+/-- apng_open(): the profile and its ZlibReader in png_read_profile(), the canvas,
+    and what is below a frame that goes away -/
 def apng (w h : α) : List (Blocks α) :=
-  [⟨1, 2000⟩] ++ profiles ++ pngReader 1 ++ [⟨2, 4 * (w * h)⟩]
+  [⟨1, 2000⟩] ++ profiles ++ [⟨2, 800⟩, ⟨2, 4 * (w * h)⟩]
 
 /-- A frame of an animated PNG file: a file for a still picture with the data of the
-    frame, and its pixels. A profile that is kept was in the file for apng_open() instead.
-    These two files together aren't larger than the whole one with 130 more bytes. For
-    still_file() alone, its promise in apng.c says this and is proven.
-
-    A profile that isn't kept is read again for each frame: gray pictures have such ones. -/
+    frame, and its pixels. The promise of still_file() in apng.c bounds its size.
+    The profile has already been read, even for gray pictures. -/
 def pngFrame (n w h : α) : List (Blocks α) :=
-  [⟨1, n + 1000⟩, ⟨1, num mostProfile + 400⟩] ++ pngReader w ++ -- still_file() and decode_still()
+  [⟨1, n + 1000⟩] ++ pngReader w 1 ++                        -- still_file() and decode_still()
   [pngRing w, ⟨1, 4 * (w * h) + 16⟩]
 
 /-- An animated PNG file with a single frame: first_frame() in complete/codec.c -/

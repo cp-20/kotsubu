@@ -262,9 +262,9 @@ theorem sample_rows_most (width : w ≤ 8192) : cost (jpegSamples w) ≤ 1560000
   simp only [jpegSamples, cost_cons, cost_nil, literal]
   omega
 
-/-- The reader for a frame of an animated PNG file, with a profile that isn't kept -/
-theorem reader_most (width : w ≤ 8192) : cost (⟨1, num mostProfile + 400⟩ :: pngReader w) ≤ 639000 := by
-  simp only [pngReader, cost_cons, cost_nil, limits_are, literal, number, maximum]
+/-- The reader for a frame of an animated PNG file -/
+theorem reader_most (width : w ≤ 8192) : cost (pngReader w 1) ≤ 375000 := by
+  simp only [pngReader, cost_cons, cost_nil, literal, maximum]
   omega
 
 theorem smaller_most (a b : Nat) : (if a ≤ b then a else b) ≤ b := by

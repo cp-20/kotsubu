@@ -286,8 +286,8 @@ const movies = {
     profileMovie: [(w, h) => pngMovie(w, h, 3, { type: 2, chunks: [iccp()] }), pngs],
     // The reader of still pictures comes to the profile before it knows that there are frames.
     earlyProfile: [(w, h) => pngWith(pngMovie(w, h, 3, { type: 2 }), iccp()), pngs],
-    // A profile for gray isn't kept, so it is read again for each frame.
-    grayMovie: [(w, h) => pngMovie(w, h, 3, { type: 4, chunks: [iccp(gray)] }), pngs],
+    // A gray profile applies to every frame even though it can't stay in the result.
+    grayMovie: [(w, h) => pngMovie(w, h, 3, { type: 4, chunks: [iccp(gray), ...rare.chunks] }), pngs],
     deepMovie: [(w, h) => pngMovie(w, h, 2, rare), pngs],
     hugeMovie: [(w, h) => pngMovie(w, h, 2, { ...rare, chunks: [iccp(huge), ...rare.chunks] }), pngs],
     // There is a copy of the data for each frame.
