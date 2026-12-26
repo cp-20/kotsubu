@@ -418,7 +418,7 @@ PROMISE(
 static int
 is_usual(const Tiff *t)
 {
-	return !t->planar && !t->alpha && !t->inverted && t->samples == t->channels &&
+	return !t->planar && !t->alpha && !t->inverted && !TIFF_RANGED(t) && t->samples == t->channels &&
 		(t->colors == TIFF_GRAY || t->colors == TIFF_RGB || t->colors == TIFF_CMYK);
 }
 

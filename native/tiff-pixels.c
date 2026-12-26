@@ -72,6 +72,24 @@ stretched(int v, float black, float white, float range)
 	return (v - black) * range / (white != black ? white - black : 1);
 }
 
+/* RGB has a pair of levels per component (section 20). Inks can share one pair,
+ * with the level for no ink first (section 16). Packed samples have already been expanded. */
+static void
+start_range(TiffPixels *p, const Tiff *t)
+{
+	const TiffValues range = t->black_white;
+	const int ink = t->colors == TIFF_CMYK, channels = ink ? 4 : 3;
+	const float unit = t->bits < 8 ? 255 / ((1 << t->bits) - 1) : t->real ? 255 : 1;
+	for (int k = 0; k < channels; k++)
+	COUNTS(k, channels, whole(p))
+	{
+		const unsigned first = range.count >= 2u * channels ? 2 * k : 0;
+		const float black = unit * tiff_real(t, range, first + ink), white = unit * tiff_real(t, range, first + !ink);
+		p->range.black[k] = black;
+		p->range.scale[k] = white != black ? 1 / (white - black) : 0;
+	}
+}
+
 /* Can this be a level in a file? */
 static int
 usual(float v)
@@ -159,13 +177,16 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 		status = start_ycc(p, t);
 	else if (t->colors == TIFF_LAB)
 		status = start_lab(p, t);
+	if (TIFF_RANGED(t))
+		start_range(p, t);
+	p->ranged = TIFF_RANGED(t);
 	p->colors = t->colors;
 	p->inverted = t->inverted;
 	p->step = t->planar ? tiff_used(t) : t->samples;
 	const int alpha = t->channels + (t->planar ? 0 : t->skip);
 	p->alpha = t->alpha && alpha < p->step ? alpha : 0;
 	p->associated = t->alpha == TIFF_ASSOCIATED;
-	p->wide = t->colors == TIFF_LAB && t->bits == 16;
+	p->wide = TIFF_WIDE(t);
 	p->across = t->across_y;
 	p->down = t->down_y;
 	p->palette_scale = t->colors == TIFF_PALETTE ? 255 / ((1 << t->bits) - 1) : 1;
@@ -174,19 +195,32 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 
 /* ---- Single pixels ---- */
 
+INLINE void
+put_pixel(uint8_t *out, unsigned r, unsigned g, unsigned b)
+{
+	const uint32_t v = 0xff000000 | r << 16 | g << 8 | b;
+	memcpy(out, &v, 4);
+}
+
+static float
+light(const TiffPixels *p, int i, int v)
+{
+	return between((v - p->range.black[i]) * p->range.scale[i], 0, 1);
+}
+
+static void
+ranged_pixel(const TiffPixels *p, uint8_t *out, int a, int b, int c, int k)
+{
+	const float white = p->colors == TIFF_CMYK ? 255 * light(p, 3, k) : 255;
+	put_pixel(out, white * light(p, 0, a) + 0.5f, white * light(p, 1, b) + 0.5f, white * light(p, 2, c) + 0.5f);
+}
+
 /* A level from 65536 times its value */
 static uint8_t
 clamped(uint32_t sum)
 {
 	const int32_t v = (int32_t) sum >> 16;
 	return v < 0 ? 0 : v > 255 ? 255 : v;
-}
-
-INLINE void
-put_pixel(uint8_t *out, unsigned r, unsigned g, unsigned b)
-{
-	const uint32_t v = 0xff000000 | r << 16 | g << 8 | b;
-	memcpy(out, &v, 4);
 }
 
 INLINE void
@@ -374,7 +408,10 @@ PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK 
 		if (p->wide) {
 			uint16_t v[3];
 			memcpy(v, in + 2 * at, 6);
-			lab_pixel(p, out, v[0], (int16_t) v[1], (int16_t) v[2]);
+			if (p->colors == TIFF_RGB)
+				ranged_pixel(p, out, v[0], v[1], v[2], 0);
+			else
+				lab_pixel(p, out, v[0], (int16_t) v[1], (int16_t) v[2]);
 			if (p->alpha) {
 				uint16_t a;
 				memcpy(&a, in + 2 * (at + p->alpha), 2);
@@ -383,7 +420,9 @@ PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK 
 			continue;
 		}
 		const uint8_t *const s = in + at;
-		if (p->colors == TIFF_CMYK)
+		if (p->ranged)
+			ranged_pixel(p, out, s[0], s[1], s[2], p->colors == TIFF_CMYK ? s[3] : 0);
+		else if (p->colors == TIFF_CMYK)
 			put_pixel(out, left_light(s[0], s[3]), left_light(s[1], s[3]), left_light(s[2], s[3]));
 		else if (p->colors == TIFF_YCC)
 			ycc_pixel(p, out, s[0], s[1], s[2]);
@@ -415,7 +454,7 @@ PROMISE(needs(count >= 1 && count <= 8192 && object(row, 4 * count)) writes(whol
 void
 tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count)
 {
-	if (p->colors == TIFF_RGB)
+	if (p->colors == TIFF_RGB && !p->ranged)
 		rgb_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY && p->step <= 2)
 		gray_row(p, samples, out, count);
@@ -423,7 +462,7 @@ tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count
 		few_colors_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY || p->colors == TIFF_PALETTE)
 		palette_row(p, samples, out, count);
-	else if (p->colors == TIFF_CMYK && p->step == 4) {
+	else if (p->colors == TIFF_CMYK && p->step == 4 && !p->ranged) {
 		few_samples(count, 4);
 		cmyk_row(samples, out, count);
 	}

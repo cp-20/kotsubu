@@ -44,7 +44,7 @@ typedef struct {
 #define READER_ROOM(r, t) ((r)->room >= 1 && (r)->room <= 8192 && PRODUCT((r)->room, (t)->w) <= 1 << 26 && \
 	((r)->whole ? (r)->room == (t)->h : (r)->room >= ((t)->columns == 1 ? BATCH : (t)->part_h < (t)->h ? (t)->part_h : (t)->h)))
 #define READER_SIZES(r, t) (READER_BATCH(r, t) && READER_ROOM(r, t))
-#define READER_PIXELS(p, t) (PIXELS(p) && (p)->step == TIFF_USED_STEP(t) && (p)->wide == ((t)->colors == TIFF_LAB && (t)->bits == 16) && \
+#define READER_PIXELS(p, t) (PIXELS(p) && (p)->step == TIFF_USED_STEP(t) && (p)->wide == TIFF_WIDE(t) && \
 	(p)->across == (t)->across_y && (p)->down == (t)->down_y && PRODUCT(TIFF_WIDTH(t), (p)->step) <= TIFF_MOST_LINE)
 #define JOINED_ROW(r, t) growing((r)->joined, (t)->planar, ((r)->pixels->wide ? 2 : 1) * (size_t) PRODUCT(TIFF_WIDTH(t), (r)->pixels->step) + TIFF_SLACK)
 #define TILE_ROW(r, t) growing((r)->tile_row, (t)->columns > 1, 4 * (TIFF_WIDTH(t) + 16))

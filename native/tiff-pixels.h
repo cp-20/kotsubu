@@ -10,11 +10,14 @@ struct TiffPixels {
 	enum TiffColors colors;
 	int inverted;
 	int alpha;                     /* index of the opacity sample, or 0 if there is none */
-	int step, wide;                /* the samples of a pixel; wide: L*a*b* with 16 bits */
+	int step, wide;                /* the samples of a pixel; wide: still with 16 bits */
 	int across, down;              /* Y'CbCr: the pixels of a unit */
-	uint32_t palette[256];         /* TIFF_GRAY: with the samples of colors only */
+	union {
+		uint32_t palette[256];     /* TIFF_GRAY: with the samples of colors only */
+		struct { float black[4], scale[4]; } range; /* from samples to light in RGB and CMYK */
+	};
 	uint8_t palette_scale;         /* from a palette sample to 0..255 for opacity */
-	uint8_t associated;
+	uint8_t associated, ranged;
 	uint8_t few[48];               /* the first 16 colors: blue, green, red */
 	/* TIFF_YCC: 65536 times what the samples add to the colors. The brightness has a half more, because
 	 * colors are rounded down at the end. */
@@ -28,7 +31,7 @@ struct TiffPixels {
 #define PIXELS(p) (object(p, sizeof(TiffPixels)) && PIXELS_KIND(p) && PIXELS_UNITS(p))
 #define PIXELS_KIND(p) ((p)->colors <= TIFF_LAB && (p)->alpha >= 0 && (p)->alpha < (p)->step && (p)->step >= 1 && (p)->step <= 65535 && \
 	(p)->step >= ((p)->colors == TIFF_GRAY || (p)->colors == TIFF_PALETTE ? 1 : (p)->colors == TIFF_CMYK ? 4 : 3) + ((p)->alpha != 0) && \
-	(!(p)->wide || (p)->colors == TIFF_LAB))
+	(!(p)->wide || (p)->colors == TIFF_LAB || ((p)->colors == TIFF_RGB && (p)->ranged)))
 #define PIXELS_UNITS(p) (SHARES((p)->across) && SHARES((p)->down))
 /* and a row of samples */
 #define ROW(p, samples, out, count) (PIXELS(p) && count >= 1 && count <= 8192 && PRODUCT(count, (p)->step) <= TIFF_MOST_LINE && \
@@ -40,7 +43,7 @@ PROMISE(
 	needs(object(p, sizeof(TiffPixels)) && TIFF_FILE(t) && TIFF(t))
 	writes(whole(p))
 	gives(PIXELS_KIND(p) && PIXELS_UNITS(p) && p->across == t->across_y && p->down == t->down_y)
-	gives(p->step == TIFF_USED_STEP(t) && p->wide == (t->colors == TIFF_LAB && t->bits == 16))
+	gives(p->step == TIFF_USED_STEP(t) && p->wide == TIFF_WIDE(t))
 );
 /* Convert so many pixels. This can write up to 16 pixels behind them. */
 void tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count)

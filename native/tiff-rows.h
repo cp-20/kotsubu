@@ -52,7 +52,7 @@ typedef struct {
 #define ROOM_AT(p, n) object(p, n)
 #endif
 /* The bytes of a row of samples, or of units with shared colors */
-#define TIFF_SAMPLES_ROOM(t) ((TIFF_SHARED(t) ? (t)->row_bytes : ((t)->colors == TIFF_LAB && (t)->bits == 16 ? 2 : 1) * (size_t) (t)->line) + TIFF_SLACK)
+#define TIFF_SAMPLES_ROOM(t) ((TIFF_SHARED(t) ? (t)->row_bytes : (TIFF_WIDE(t) ? 2 : 1) * (size_t) (t)->line) + TIFF_SLACK)
 
 /* How many rows the strips or tiles have which start at y. Those of pixels with shared colors
  * have the units of several rows of pixels. */

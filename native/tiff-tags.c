@@ -14,7 +14,7 @@ enum { BYTE = 1, ASCII, SHORT, LONG, RATIONAL, SBYTE, UNDEFINED, SSHORT, SLONG, 
 	X(WIDTH, 256) X(HEIGHT, 257) X(BITS, 258) X(COMPRESSION, 259) X(COLORS, 262) X(FILL_ORDER, 266) \
 	X(STRIP_PLACES, 273) X(ORIENTATION, 274) X(SAMPLES, 277) X(STRIP_ROWS, 278) X(STRIP_SIZES, 279) X(PLANAR, 284) \
 	X(FAX3, 292) X(PREDICTOR, 317) X(WHITE, 318) X(PALETTE, 320) \
-	X(TILE_W, 322) X(TILE_H, 323) X(TILE_PLACES, 324) X(TILE_SIZES, 325) X(INKS, 332) X(EXTRA, 338) X(FORMAT, 339) \
+	X(TILE_W, 322) X(TILE_H, 323) X(TILE_PLACES, 324) X(TILE_SIZES, 325) X(INKS, 332) X(DOT_RANGE, 336) X(EXTRA, 338) X(FORMAT, 339) \
 	X(JPEG_TABLES, 347) X(STREAM, 513) X(STREAM_SIZE, 514) X(RESTART, 515) X(OLD_Q, 519) X(OLD_DC, 520) X(OLD_AC, 521) \
 	X(LUMA, 529) X(SHARING, 530) X(BLACK_WHITE, 532) X(MATTE, 32995) X(DATA_TYPE, 32996) X(PROFILE, 34675)
 
@@ -593,10 +593,11 @@ tiff_tags(Tiff *t, const uint8_t *file, size_t size)
 	t->reversed = one(t, tag_values(t, &tags, TAG_FILL_ORDER), 1) == 2;
 	t->predictor = one(t, tag_values(t, &tags, TAG_PREDICTOR), 1);
 	t->fax_options = one(t, tag_values(t, &tags, TAG_FAX3), 0);
+	if ((status = read_depth(t, &tags)) || (status = read_colors(t, &tags)) || (status = read_alpha(t, &tags)))
+		return status;
 	t->luma = tag_values(t, &tags, TAG_LUMA);
-	t->black_white = tag_values(t, &tags, TAG_BLACK_WHITE);
-	if ((status = read_depth(t, &tags)) || (status = read_colors(t, &tags)) || (status = read_alpha(t, &tags)) ||
-		(status = check_depth(t)) || (status = check_compression(t)) || (status = read_sharing(t, &tags)))
+	t->black_white = tag_values(t, &tags, t->colors == TIFF_CMYK ? TAG_DOT_RANGE : TAG_BLACK_WHITE);
+	if ((status = check_depth(t)) || (status = check_compression(t)) || (status = read_sharing(t, &tags)))
 		return status;
 	if (w > 8192 || h > 8192)
 		return 413;

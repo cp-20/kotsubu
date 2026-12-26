@@ -55,7 +55,7 @@ typedef struct {
 	size_t row_bytes;              /* as they are decompressed */
 	TiffValues places, sizes;
 
-	TiffValues palette, luma, black_white, white, profile, tables;
+	TiffValues palette, luma, black_white, white, profile, tables; /* black_white: DotRange for CMYK */
 	/* Old JPEG data: a whole stream, or its parts */
 	TiffValues stream, stream_size, restart, old_tables[3];
 	/* What was made from them */
@@ -165,6 +165,11 @@ tiff_used(const Tiff *t)
 
 /* In promises: the samples of a pixel after joining planes */
 #define TIFF_USED_STEP(t) ((t)->planar ? (t)->channels + ((t)->alpha != TIFF_OPAQUE) : (t)->samples)
+/* The range of RGB codes or ink amounts in the directory. JPEG can already have converted YCbCr. */
+#define TIFF_RGB_RANGE(t) ((t)->colors == TIFF_RGB && !(t)->jpeg_ycc && (t)->black_white.count >= 6)
+#define TIFF_RANGED(t) (TIFF_RGB_RANGE(t) || ((t)->colors == TIFF_CMYK && (t)->black_white.count >= 2))
+/* Keep all bits until the color conversion. Two reference levels can be less than one byte value apart. */
+#define TIFF_WIDE(t) ((t)->bits == 16 && ((t)->colors == TIFF_LAB || TIFF_RGB_RANGE(t)))
 /* The samples of a pixel in a strip or tile */
 static inline int
 tiff_step(const Tiff *t)

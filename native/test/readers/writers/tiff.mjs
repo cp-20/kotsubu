@@ -19,9 +19,9 @@ export function tiff(chunks, tags, big) {
     short(table, fields.length, 0);
     fields.forEach(([key, value], i) => {
         const tag = +key, at = 2 + 12 * i, values = [value].flat();
-        const type = [282, 283, 318, 529, 532].includes(tag) ? 5 : [273, 278, 279, 324, 325].includes(tag) ? 4 : 3;
-        const size = type === 3 ? 2 : 4, data = Buffer.alloc(size * values.length);
-        values.forEach((v, j) => (size === 2 ? short : long)(data, v, j * size));
+        const type = [282, 283, 318, 529, 532].includes(tag) ? 5 : [273, 278, 279, 324, 325].includes(tag) ? 4 : tag === 336 && big ? 1 : 3;
+        const size = type === 3 ? 2 : 4, data = type === 1 ? Buffer.from(values) : Buffer.alloc(size * values.length);
+        if (type !== 1) values.forEach((v, j) => (size === 2 ? short : long)(data, v, j * size));
         short(table, tag, at);
         short(table, type, at + 2);
         long(table, values.length / (type === 5 ? 2 : 1), at + 4);
@@ -79,20 +79,24 @@ export function privateTags({ between, noise }, big, count) {
 }
 
 // Four constant 8 × 8 squares. With one DC level per square JPEG can reproduce every sample exactly.
-function squares(values, tags, jpeg, big) {
+function squares(values, tags, jpeg, big, bits = 8, planar = false) {
     const w = 16, h = 16, channels = values[0].length;
     const pixels = many(w * h, i => values[2 * (i >> 7) + (i >> 3 & 1)]);
-    const fields = { 256: w, 257: h, 258: Array(channels).fill(8), 259: jpeg ? 7 : 1, 277: channels, 278: h, 284: 1, ...tags };
-    let data;
+    const fields = { 256: w, 257: h, 258: Array(channels).fill(bits), 259: jpeg ? 7 : 1, 277: channels, 278: h, 284: planar ? 2 : 1, ...tags };
+    const strips = [];
     if (jpeg) {
         const source = fixedPicture(Array(channels).fill([1, 1]), { w, h });
         for (const table of source.steps) table.fill(1);
         source.picture.parts.forEach((part, k) => {
             part.levels = values.map(pixel => [8 * (pixel[k] - 128), ...Array(63).fill(0)]);
         });
-        data = fixedFile(source, 0, [[[...source.picture.parts.keys()], 0, 63, 0, 0]]);
-    } else data = Buffer.from(pixels.flat());
-    return { file: tiff([data], fields, big), pixels, w, h, format: "tiff" };
+        strips.push(fixedFile(source, 0, [[[...source.picture.parts.keys()], 0, 63, 0, 0]]));
+    } else for (let plane = 0; plane < (planar ? channels : 1); plane++) {
+        const all = planar ? pixels.map(p => p[plane]) : pixels.flat();
+        if (bits === 16) strips.push(Buffer.from(all.flatMap(v => big ? [v >> 8, v] : [v, v >> 8])));
+        else strips.push(Buffer.from(all));
+    }
+    return { file: tiff(strips, fields, big), pixels, w, h, format: "tiff" };
 }
 
 // Section 21: the coefficients and coding range in the directory apply equally to JPEG and plain samples.
@@ -107,6 +111,21 @@ export function ycc({ between, some }, luma, video, jpeg) {
         return [r, (light - kr * r - kb * b) / kg, b, 255].map(v => Math.max(0, Math.min(255, v)));
     });
     return { ...picture, known, kind: `YCbCr with weights ${luma}, video ${video}, JPEG ${jpeg}` };
+}
+
+// Inks have 0% and 100% endpoints (section 16). RGB has a black and white code for each channel (section 20).
+export function ranges({ between, some }, ink, bits, separate, jpeg, planar) {
+    const count = ink ? 4 : 3, endpoints = bits === 16 ? [24576, 24612] : ink ? [64, 214] : [16, 235];
+    const pairs = many(count, j => separate ? [endpoints[0] + j, endpoints[1] - j] : endpoints);
+    if (ink && separate) pairs[2].reverse();
+    const tags = ink ? { 262: 5, 332: 1, 336: separate ? pairs.flat() : endpoints } : { 262: 2, 532: pairs.flat().flatMap(v => [v, 1]) };
+    const values = many(4, i => pairs.map(([low, high]) => i === 0 ? low : i === 1 ? high : between(Math.min(low, high), Math.max(low, high))));
+    const { pixels, ...picture } = squares(values, tags, jpeg, some(2), bits, planar);
+    const known = pixels.map(samples => {
+        const levels = pairs.map(([low, high], j) => (samples[j] - low) / (high - low));
+        return [...levels.slice(0, 3).map(v => 255 * (ink ? (1 - v) * (1 - levels[3]) : v)), 255];
+    });
+    return { ...picture, known, kind: `${ink ? "DotRange" : "ReferenceBlackWhite"} ${pairs}, ${bits} bits, JPEG ${jpeg}, planar ${planar}` };
 }
 
 // Section 8: each extra sample has its own meaning. An opacity can follow an unused sample.

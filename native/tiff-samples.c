@@ -304,7 +304,7 @@ tiff_samples(const Tiff *t, const uint8_t *raw, uint8_t *line)
 	/* Wide samples are at the end of the line first. The narrow ones never get in front of
 	 * what is left of them. */
 	if (t->bits == 16) {
-		const int wide = t->colors == TIFF_LAB;
+		const int wide = TIFF_WIDE(t);
 		if (predicted == 1 && !wide) {
 			narrow_words(raw, line, count, t->big);
 			return line;
@@ -350,7 +350,7 @@ tiff_pixar_table(const Tiff *t, uint16_t table[2048])
 		else {
 			const double most = t->bits == 16 ? 65535 : 255, level = (double) v * most + 0.5;
 			const unsigned nearest = !(level > 0) ? 0 : level > most ? most : (unsigned) level;
-			table[i] = t->bits == 16 && t->colors != TIFF_LAB ? (nearest + 128) / 257 : nearest;
+			table[i] = t->bits == 16 && !TIFF_WIDE(t) ? (nearest + 128) / 257 : nearest;
 		}
 	}
 }
@@ -360,7 +360,7 @@ tiff_pixar_samples(const Tiff *t, const uint16_t table[2048], const uint8_t *raw
 {
 	const int step = tiff_step(t), count = t->line;
 	(void) product(TIFF_WIDTH(t), step);
-	const int wide = t->colors == TIFF_LAB && t->bits == 16;
+	const int wide = TIFF_WIDE(t);
 	/* The sums of the differences, behind the samples */
 	uint16_t *const samples = (uint16_t *) line, *const words = samples + count;
 	const uint16_t *const last = words + count - step;
