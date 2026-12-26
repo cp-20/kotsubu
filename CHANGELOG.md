@@ -6,6 +6,8 @@
 
 - Lossy animations made from WebP and PNG files are smaller, by 20 % in the
   median of 30 recordings: only the pixels that change are stored again.
+- Large JPEG photos take 2 to 3 % less time on AMD servers, with the same
+  results.
 
 ## 0.3.0
 
