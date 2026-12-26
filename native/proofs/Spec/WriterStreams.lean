@@ -41,12 +41,13 @@ def Block.literalBits (s : Nat) : Nat :=
 def Block.distanceBits (s : Nat) : Nat :=
   (Deflate.distanceTable[s]?.map Prod.fst).getD 0
 
+def deflateTables (l d : Table) : Array Alphabet :=
+  #[⟨.deflate, 288, l, Block.literalBits⟩, ⟨.deflate, 32, d, Block.distanceBits⟩]
+
 def Block.bits : Block → Read (List Bool)
   | .stored bits => return bits
   | .coded header literals distances ts => do
-    let tables : Array Alphabet := #[
-      ⟨.deflate, 288, literals, literalBits⟩, ⟨.deflate, 32, distances, distanceBits⟩]
-    return header ++ (← payload .deflate tables ts)
+    return header ++ (← payload .deflate (deflateTables literals distances) ts)
 
 /-- The fixed trees have unused codes too. A length always takes one
     distance after it. Only an end code can finish a compressed block. -/
@@ -61,7 +62,7 @@ def Block.legal : List Token → Bool
         | [] => false
     | _ => false
 
-private def allowed : Deflate.Allowed := { distances := 30 }
+def deflateLimits : Deflate.Allowed := { distances := 30 }
 
 def Block.header (b : Block) (file : File) (i : Nat) : Read Unit := do
   let kind ← lowBits file (i + 1) 2
@@ -72,7 +73,7 @@ def Block.header (b : Block) (file : File) (i : Nat) : Read Unit := do
   | .coded head l d ts =>
     let ((lc, dc), start) ← match kind with
       | 1 => pure ((Deflate.codes Deflate.fixedLiterals, Deflate.codes Deflate.fixedDistances), i + 3)
-      | 2 => Deflate.codesInBlock file allowed (i + 3)
+      | 2 => Deflate.codesInBlock file deflateLimits (i + 3)
       | _ => throw (.damaged "a compressed block")
     rule "the header ends at the first token" (i + head.length = start)
     rule "the literal and length codes are those transmitted" (lc = Deflate.codes (listed 288 l))
@@ -90,7 +91,7 @@ def checkBlocks (blocks : List Block) (file : File) : Read Unit := do
   for ((block, bits), j) in (blocks.zip pieces).zipIdx do
     rule "only the last block sets BFINAL" ((← lowBit file i) = if j + 1 = blocks.length then 1 else 0)
     block.header file i
-    let (next, stop) ← Deflate.block file allowed i out
+    let (next, stop) ← Deflate.block file deflateLimits i out
     rule "the decoder stops at the last bit of the block" (stop = i + bits.length)
     i := stop
     out := next
