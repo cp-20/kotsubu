@@ -6,7 +6,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { createAPI } from "../dist/api.mjs";
 import { instantiate } from "../dist/engine/modules.mjs";
 import rasterFactory from "../dist/wasm/raster.mjs";
-import { animated, apng, png, tiff } from "./inputs.mjs";
+import { animated, apng, chunk, png, tiff } from "./inputs.mjs";
 
 const module = new WebAssembly.Module(readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url)));
 // `loads` counts the instances. Don't keep the old ones: a large one has many megabytes.
@@ -17,6 +17,8 @@ function fresh() {
     } });
     return Object.assign(convert, { loads: 0 });
 }
+// deepEqual would list the differences of two whole pictures, which can take more than 12 GB.
+const same = ([a, b]) => Buffer.isBuffer(a) && Buffer.isBuffer(b) ? a.equals(b) : a === b;
 const run = (convert, file, options) => convert(file, options).then(({ data }) => Buffer.from(data), ({ code }) => code);
 const settings = [{ format: "png" }, { format: "png", width: 75 }, { quality: 80 }, { width: 31, quality: 60 }, { format: "baseline-jpeg", width: 100 }];
 
@@ -39,11 +41,17 @@ function picture(seed, colors = 0) {
 }
 
 const pngOf = pixels => apng(W, H, [pixels], [[0, 1]], 0);
+// All rows have filters that look at the one above, also the first. Any bytes are right for them, and with 16 bits they are half as many pixels.
+function filtered(pixels, depth) {
+    const rows = Array.from({ length: H }, (_, y) => Buffer.concat([Buffer.of(2 + y % 3), pixels.subarray(4 * W * y, 4 * W * (y + 1))]));
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", Buffer.of(0, 0, 0, W * 8 / depth, 0, 0, 0, H, depth, 6, 0, 0, 0)),
+        chunk("IDAT", deflateSync(Buffer.concat(rows))), chunk("IEND")]);
+}
 
-// Codes with 9 bits. A clear code comes before the table needs more.
-function gif(frames) {
+// Codes with 9 bits. A clear code comes before the table needs more. `few`: each frame has only 8 colors of its own, but uses more.
+function gif(frames, seed, few) {
     const u16 = n => [n & 255, n >> 8], bytes = [...Buffer.from("GIF89a"), ...u16(W), ...u16(H), 0xf7, 0, 0];
-    for (let i = 0; i < 256; i++) bytes.push(i, i * 7, 255 - i);
+    for (let i = 0; i < 256; i++) bytes.push(i + 40 * seed & 255, i * 7 + 90 * seed & 255, 255 - i);
     for (const pixels of frames) {
         const data = [];
         let value = 0, bits = 0;
@@ -54,7 +62,7 @@ function gif(frames) {
         }
         put(257);
         data.push(value);
-        bytes.push(0x21, 0xf9, 4, 4, 5, 0, 0, 0, 0x2c, 0, 0, 0, 0, ...u16(W), ...u16(H), 0, 8);
+        bytes.push(0x21, 0xf9, 4, 4, 5, 0, 0, 0, 0x2c, 0, 0, 0, 0, ...u16(W), ...u16(H), ...few ? [0x82, ...bytes.slice(13, 13 + 3 * 8)] : [0], 8);
         for (let i = 0; i < data.length; i += 255) bytes.push(Math.min(255, data.length - i), ...data.slice(i, i + 255));
         bytes.push(0);
     }
@@ -71,8 +79,8 @@ async function filesOf(seed, convert) {
     return {
         "JPEG": await encoded(photo, { format: "baseline-jpeg" }), "progressive JPEG": await encoded(photo, { format: "jpeg" }),
         "WebP photo": lossy, "WebP drawing": flat, "WebP animation": animated(W, H, [lossy, await encoded(picture(seed + 9), { quality: 60 })]),
-        "PNG photo": png(W, H, true), "PNG drawing": await encoded(drawing, { format: "png" }), "PNG animation": apng(W, H, [photo, drawing], [[1, 9], [1, 9]], 0),
-        "GIF": gif([drawing]), "GIF animation": gif([photo, drawing, photo]),
+        "PNG photo": png(W, H, true), "PNG with filters": filtered(photo, 8), "deep PNG with filters": filtered(photo, 16), "PNG drawing": await encoded(drawing, { format: "png" }), "PNG animation": apng(W, H, [photo, drawing], [[1, 9], [1, 9]], 0),
+        "GIF": gif([drawing], seed), "GIF animation": gif([photo, drawing, photo], seed), "GIF with few colors": gif([photo], seed, true),
         "TIFF": tiffOf(photo, 1, rgb(photo)), "TIFF with deflate": tiffOf(drawing, 8, deflateSync(rgb(drawing))),
     };
 }
@@ -112,7 +120,7 @@ test("damaged files show nothing of other pictures", async t => {
                 assert(Buffer.isBuffer(await run(convert, others[k][before], size)));
                 return run(convert, file, options);
             }));
-            assert.deepEqual(results[0], results[1], `${name}, file ${i} after ${before} with ${JSON.stringify(options)}`);
+            assert(same(results), `${name}, file ${i} after ${before} with ${JSON.stringify(options)}`);
             shown += Buffer.isBuffer(results[0]);
         }
         t.diagnostic(`${name}: ${shown} of ${i} damaged files gave a picture`);
@@ -120,30 +128,36 @@ test("damaged files show nothing of other pictures", async t => {
     }
 });
 
-// The instance keeps up to 32 MiB. Most of that comes from the large picture, and a small one doesn't write to it.
+// An instance keeps up to 32 MiB of a large picture. Where its bytes are is up to chance. So this also fills all free memory before
+// each file, with opposite bytes in the two instances. Then every byte that is read before it is written makes a difference.
 test("damaged files show nothing of a large picture before them", async t => {
-    const both = [fresh(), fresh()], own = await filesOf(1, fresh()), large = [1, 2].map(() => {
-        const noise = Buffer.alloc(4 * 1000 * 1000);
-        for (let i = 0; i < noise.length; i += 4) noise.writeUInt32LE(random(2 ** 31 - 1), i);
-        return apng(1000, 1000, [noise], [[0, 1]], 0);
-    });
-    const before = async () => {
-        for (const [k, convert] of both.entries()) {
-            assert(Buffer.isBuffer(await run(convert, large[k], { quality: 100 })));
-            assert(convert.instance.HEAPU8.length > 20 * 2 ** 20, "The picture isn't large.");
-        }
-    };
+    const both = [fresh(), fresh()], own = await filesOf(1, fresh()), used = [1, 2].map(() => Buffer.alloc(20 * 2 ** 20)), side = 1000;
+    for (let i = 0; i < used[0].length; i += 4) {
+        const n = random(2 ** 31 - 1);
+        used[0].writeInt32LE(n, i);
+        used[1].writeInt32LE(~n, i);
+    }
+    for (const [k, convert] of both.entries())
+        await convert(apng(side, side, [used[k].subarray(0, 4 * side * side)], [[0, 1]], 0), { quality: 100 });
+    const instances = both.map(({ instance }) => instance), sizes = instances.map(v => v.HEAPU8.length);
+    function fill(v, bytes) {
+        const block = v._malloc(bytes.length);
+        v.HEAPU8.set(bytes, block);
+        v._free(block);
+    }
     for (const [name, file] of Object.entries(own)) {
         let shown = 0, i = 0;
-        for (; shown < 3 && i < 200; i++) {
+        for (; shown < 25 && i < 400; i++) {
             const copy = damaged(file), options = settings[random(settings.length)];
-            await before();
+            instances.forEach((v, k) => fill(v, used[k]));
             const results = await Promise.all(both.map(convert => run(convert, copy, options)));
-            for (const { loads } of both) assert.equal(loads, 1, "The instance of the large picture was dropped, so this says nothing.");
-            assert.deepEqual(results[0], results[1], `${name}, file ${i} with ${JSON.stringify(options)}`);
+            assert(same(results), `${name}, file ${i} with ${JSON.stringify(options)}`);
             shown += Buffer.isBuffer(results[0]);
         }
         t.diagnostic(`${name}: ${shown} of ${i} damaged files gave a picture`);
-        assert(shown, `${name}: all damaged files are refused, so this says nothing`);
+        assert(shown >= 5, `${name}: nearly all damaged files are refused, so this says nothing`);
     }
+    // Everything was in the memory of the large picture.
+    assert.deepEqual(both.map(({ instance }) => instance.HEAPU8.length), sizes);
+    assert.deepEqual(both.map(({ loads }) => loads), [1, 1], "The instance of the large picture was dropped, so this says nothing.");
 });
