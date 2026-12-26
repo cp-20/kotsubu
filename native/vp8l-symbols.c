@@ -972,6 +972,13 @@ PROMISE(
 	l->out = out;
 }
 
+/* In promises: a copy as each valid file has it. Its source begins at the first pixel or later. If that one isn't in the
+ * memory in front of the copy, there was a lap. Then more pixels than the longest copy were kept, so it ends in front of them. */
+#define COPY_KNOWN(out, count, distance, lap) ((distance) >= 1 && ((distance) <= (out) || ((count) <= (out) && (distance) < (lap))))
+/* Each byte is the one that is `distance` in front of it. Behind a lap, that one is still at its old place. */
+#define PUT_RIGHT(old, pixels, out, count, distance, lap) (any_pixel < 0 || any_source < 0 || (uint32_t) any_pixel < (out) || (uint32_t) any_pixel - (out) >= (count) || \
+	((distance) <= (out) ? (uint32_t) any_source != (uint32_t) any_pixel - (distance) || (pixels)[any_pixel] == (pixels)[any_source] : \
+		(uint32_t) any_source != (uint32_t) any_pixel + ((lap) - (distance)) || (pixels)[any_pixel] == old((pixels)[any_source])))
 /* Put a copy at l->out, if there is one with these numbers of bytes. */
 /* Proof: any-loads */
 INLINE int
@@ -985,6 +992,9 @@ PROMISE(
 	needs(style > SIMPLE && style <= GREEN_AND_CACHE && (style != COLORS_AND_CACHE || (l->out % 4 == 0 && count % 4 == 0)))
 	writes(l->out, l->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED)
+	gives(returned == DAMAGED || l->out == before(l->out) + count)
+	gives(STAYS_BEFORE(before, b->pixels, pixel, before(l->out)) && STAYS_BEFORE(before, b->pixels, source, before(l->out)))
+	gives(returned == DAMAGED || !COPY_KNOWN(before(l->out), count, distance, s->lap) || PUT_RIGHT(before, b->pixels, before(l->out), count, distance, s->lap))
 	gives(returned == DAMAGED || (l->out > before(l->out) && l->out <= s->end && (style != COLORS_AND_CACHE || l->out % 4 == 0)))
 )
 {
