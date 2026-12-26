@@ -2892,8 +2892,8 @@ function video(channel) {
 // are in columns. All pixels are opaque, or they have been made so.
 proof("LOSSY", [[80, 0], [48, 1]],
     relies("vp8/encoder.c", `
-    if (!(unseen & UNSEEN_CLEAR) || !s->alpha)
-    import_sharp(b, from, stride, s, 16 * column);`),
+    if (!(unseen & UNSEEN_CLEAR) || !s->alpha) {
+    const int uneven = import_sharp(b, from, stride, s, 16 * column);`),
     relies("vp8/encoder.c", "const int uneven = import_pixels(b, p, stride);"),
     relies("webp.c", "return vp8_add(l->vp8, bgra, stride, w, h, l->opaque ? NULL : l->plane, moving) ? 0 : 413;"),
     function* lossy_import(execute, stride, planar) {

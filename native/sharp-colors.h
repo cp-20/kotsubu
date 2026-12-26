@@ -13,7 +13,7 @@
  * than black or brighter than white, if the format has room. A decoder cuts off colors that are,
  * and then the luminance isn't quite right. Making up for that would move g too far from the source.
  *
- * All pixels are opaque, in the order blue, green, red, alpha. Everything is inline, so that
+ * Pixels are in the order blue, green, red, alpha, and opaque unless a function says something else. Everything is inline, so that
  * the numbers of each writer become constants in its code. */
 #pragma once
 #include <stdint.h>
@@ -53,6 +53,30 @@ INLINE vec
 farther(vec far, vec a, vec b)
 {
 	return wasm_i16x8_max(far, wasm_i16x8_abs(wasm_i16x8_sub(a, b)));
+}
+
+/* The same for pixels that can be transparent. Those that nobody sees have no neighbours. */
+typedef struct {
+	vec tones, seen;
+} Seen;
+
+INLINE Seen
+seen_tones(vec pixels)
+{
+	return (Seen) { tones_of_pixels(pixels), wasm_i32x4_ne(wasm_u32x4_shr(pixels, 24), wasm_i32x4_splat(0)) };
+}
+
+INLINE vec
+farther_seen(vec far, Seen a, Seen b)
+{
+	return wasm_i16x8_max(far, wasm_v128_and(wasm_i16x8_abs(wasm_i16x8_sub(a.tones, b.tones)), wasm_v128_and(a.seen, b.seen)));
+}
+
+/* Compares the first pixel with the second one, and the third with the last. */
+INLINE vec
+farther_beside(vec far, Seen a)
+{
+	return farther_seen(far, a, (Seen) { wasm_i32x4_shuffle(a.tones, a.tones, 1, 0, 3, 2), wasm_i32x4_shuffle(a.seen, a.seen, 1, 0, 3, 2) });
 }
 
 /* The sums of the squares for two groups, from two rows with two channels of four pixels */
@@ -106,6 +130,40 @@ tints_of(const uint8_t *p, const uint8_t *q, int stride, const Shades *s)
 	return tints_from(roots_of(br[0], br[1]), roots_of(g[0], g[1]), s);
 }
 
+/* The mean of one channel, times 4, for groups of four numbers. The sums have each group twice. */
+INLINE vec
+four_times(vec sum, vec shares, vec more)
+{
+	const vec both = wasm_i32x4_add(sum, wasm_i32x4_shuffle(sum, sum, 1, 0, 3, 2));
+	return wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_div(wasm_f32x4_convert_i32x4(wasm_i32x4_shl(both, 2)), wasm_f32x4_convert_i32x4(shares)), more));
+}
+
+/* The same for two groups of pixels that can be transparent, each in two lanes. Each pixel counts by its opacity in 32 steps.
+ * If somebody sees through one of them, the color is the plain mean: in front of white, that's the right one, and in front of
+ * black, the mean of light. Nobody knows what is behind the picture. `seen` gets ones for groups with a pixel that somebody
+ * sees, and the others get zero. */
+INLINE Tints
+seen_tints_of(vec a, vec b, vec *seen, const Shades *s)
+{
+	const vec low = SPLAT32(0xff), some = SPLAT32(7), zero = wasm_i32x4_splat(0), a_alpha = wasm_u32x4_shr(a, 24), b_alpha = wasm_u32x4_shr(b, 24);
+	const vec a_share = wasm_u32x4_shr(wasm_i32x4_add(a_alpha, some), 3), b_share = wasm_u32x4_shr(wasm_i32x4_add(b_alpha, some), 3);
+	const vec shares = wasm_i32x4_add(a_share, b_share), all = wasm_i32x4_add(shares, wasm_i32x4_shuffle(shares, shares, 1, 0, 3, 2));
+	const vec middle = wasm_v128_or(wasm_v128_andnot(wasm_i32x4_ne(a_alpha, zero), wasm_i32x4_eq(a_alpha, low)), wasm_v128_andnot(wasm_i32x4_ne(b_alpha, zero), wasm_i32x4_eq(b_alpha, low)));
+	const vec translucent = wasm_v128_or(middle, wasm_i32x4_shuffle(middle, middle, 1, 0, 3, 2));
+	vec light[3], plain[3];
+	for (int i = 0; i < 3; i++) {
+		const vec x = wasm_v128_and(wasm_u32x4_shr(a, 8 * i), low), y = wasm_v128_and(wasm_u32x4_shr(b, 8 * i), low);
+		const vec x_part = wasm_i32x4_mul(x, a_share), y_part = wasm_i32x4_mul(y, b_share);
+		light[i] = four_times(wasm_i32x4_add(wasm_i32x4_mul(x, x_part), wasm_i32x4_mul(y, y_part)), all, SPLATF(0.f));
+		plain[i] = four_times(wasm_i32x4_add(x_part, y_part), all, SPLATF(.5f));
+	}
+	*seen = wasm_i32x4_ne(all, zero);
+	const vec which = wasm_i16x8_narrow_i32x4(translucent, translucent);
+	const vec blue_red = wasm_v128_bitselect(wasm_i16x8_narrow_i32x4(plain[0], plain[2]), roots_of(light[0], light[2]), wasm_i32x4_shuffle(which, which, 0, 1, 0, 1));
+	const vec green = wasm_v128_bitselect(wasm_i16x8_narrow_i32x4(plain[1], plain[1]), roots_of(light[1], light[1]), which);
+	return tints_from(zip_low16(blue_red, wasm_i64x2_shuffle(blue_red, blue_red, 1, 0)), wasm_u32x4_extend_low_u16x8(green), s);
+}
+
 /* A row of eight groups of one color, less 128, with the ones to the left and to the right of each */
 typedef struct {
 	vec left, own, right;
@@ -122,6 +180,16 @@ mix_tints(vec out[2], const Neighbours *own, const Neighbours *other)
 	const vec odd = wasm_i16x8_add(middle, wasm_i16x8_add(wasm_i16x8_mul(own->right, three), other->right));
 	out[0] = zip_low16(even, odd);
 	out[1] = zip_high16(even, odd);
+}
+
+/* The same without the groups that nobody sees: these are zero in the mixture, and `parts` is how many of 16 parts the others have. */
+INLINE vec
+without_hidden(vec mixture, vec parts)
+{
+	const vec sixteen = SPLATF(16.f), low = wasm_f32x4_convert_i32x4(wasm_i32x4_extend_low_i16x8(mixture)), high = wasm_f32x4_convert_i32x4(wasm_i32x4_extend_high_i16x8(mixture));
+	const vec a = wasm_f32x4_div(wasm_f32x4_mul(low, sixteen), wasm_f32x4_convert_i32x4(wasm_i32x4_extend_low_i16x8(parts)));
+	const vec b = wasm_f32x4_div(wasm_f32x4_mul(high, sixteen), wasm_f32x4_convert_i32x4(wasm_i32x4_extend_high_i16x8(parts)));
+	return wasm_i16x8_narrow_i32x4(wasm_i32x4_trunc_sat_f32x4(a), wasm_i32x4_trunc_sat_f32x4(b));
 }
 
 /* For four pixels, as numbers with fractions: m, and the light of the source less p^2 + q^2, which has to be (gray + m)^2 */
@@ -190,4 +258,29 @@ PROMISE(needs(object(p, 64) && object(u, 2 * sizeof(vec)) && object(v, 2 * sizeo
 		light[i] = right_light(wasm_v128_load(p + 16 * i), uv, s);
 	}
 	return wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(light[0], light[1]), wasm_i16x8_narrow_i32x4(light[2], light[3]));
+}
+
+/* The same for pixels that can be transparent. The more somebody sees through a pixel, the less its brightness changes: in front of
+ * white, the usual one is right, and in front of black this one. Those that nobody sees get zero, and the others at least 1. */
+INLINE vec
+seen_row(const uint8_t *p, const vec u[2], const vec v[2], const Shades *s)
+PROMISE(needs(object(p, 64) && object(u, 2 * sizeof(vec)) && object(v, 2 * sizeof(vec)) && object(s, sizeof(Shades))) writes())
+{
+	const vec opaque = SPLAT32(0xff000000), none = wasm_i32x4_splat(0), a = wasm_v128_load(p), b = wasm_v128_load(p + 16), c = wasm_v128_load(p + 32), d = wasm_v128_load(p + 48);
+	if (wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_and(wasm_v128_and(wasm_v128_and(a, b), wasm_v128_and(c, d)), opaque), opaque)))
+		return wasm_u8x16_max(right_row(p, u, v, s), wasm_i8x16_splat(1));
+	if (!wasm_v128_any_true(wasm_v128_and(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)), opaque)))
+		return none;
+	vec light[4], hidden[4];
+	for (int i = 0; i < 4; i++) {
+		const vec uv = i & 1 ? zip_high16(u[i / 2], v[i / 2]) : zip_low16(u[i / 2], v[i / 2]), pixels = wasm_v128_load(p + 16 * i);
+		const vec full = wasm_v128_or(pixels, opaque), alpha = wasm_u32x4_shr(pixels, 24);
+		const vec usual = weigh_shades(wasm_v128_and(full, SPLAT16(0xff)), wasm_u16x8_shr(full, 8), s->bright, 15), change = wasm_i32x4_sub(right_light(full, uv, s), usual);
+		/* This is change * alpha / 255. */
+		light[i] = wasm_i32x4_add(usual, wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_mul(wasm_i32x4_mul(change, alpha), SPLAT32(257)), SPLAT32(1 << 15)), 16));
+		hidden[i] = wasm_i32x4_eq(wasm_v128_and(pixels, opaque), none);
+	}
+	const vec row = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(light[0], light[1]), wasm_i16x8_narrow_i32x4(light[2], light[3]));
+	const vec without = wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(hidden[0], hidden[1]), wasm_i16x8_narrow_i32x4(hidden[2], hidden[3]));
+	return wasm_v128_andnot(wasm_u8x16_max(row, wasm_i8x16_splat(1)), without);
 }

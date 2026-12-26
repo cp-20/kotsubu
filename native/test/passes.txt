@@ -1298,6 +1298,8 @@ vp8/encoder.c
     code_strip: 0.125 result + 65536
     copy_alpha_around: 0.125 result + 65536
     copy_alpha_around copy: 0.125 result + 65536
+    copy_around 1: 0.5 result + 65536
+    copy_around 2: 8 result + 65536
     copy_edge_pixels 1: 0.5 result + 256 frames + 65536
     copy_edge_pixels 2: 8 result + 4096 frames + 65536
     copy_edge_values 1: 0.5 result + 256 frames + 65536
@@ -1322,6 +1324,7 @@ vp8/encoder.c
     large_errors 1: 0.5 result + 4096 frames + 65536
     large_errors 2: 1 result + 65536 frames + 65536
     number_parts: 65536
+    opaque_around: 0.25 result + 65536
     parts_fit: 65536
     put_bits: 0.5 result + 65536
     repeat_groups 1: 0.5 result + 65536
@@ -1330,8 +1333,6 @@ vp8/encoder.c
     set_scores 1: 65536
     set_scores 2: 65536
     set_scores 3: 65536
-    sharpen_edge 1: 0.5 result + 65536
-    sharpen_edge 2: 8 result + 65536
     submode_scores: 65536
     vp8_flush 1: 65536 ?
     vp8_flush 2: 65536
