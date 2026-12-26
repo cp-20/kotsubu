@@ -759,11 +759,18 @@ planes_of(uint8_t *y, uint16_t *marks, int w, int h, int blocks)
 	return (Planes) { .w = w, .h = h, .out_w = out_w, .blocks = blocks, .lines = lines, .stride = stride, .quarter = lines * stride / 2, .y = y, .marks = marks };
 }
 
-/* The first line of a picture from these sums */
+/* No difference is small enough for this, not even none. */
+static const Slack nothing_fits = { .sums = { -1, -1, -1, -1 }, .outside = { [0 ... 15] = 255 }, .each = 255, .color = 255 };
+
+/* The first line of a picture from these sums. All blocks get their new values, or some may stay if these are the same. */
 PROVE void
-planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8_t *y, uint16_t *marks, int w, int blocks, int terms, int across)
+planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8_t *y, uint16_t *marks, int w, int blocks, int terms, int across, int stay)
 {
 	Planes p = planes_of(y, marks, w, 2, blocks);
+	if (stay)
+		planes_slack(&p, 0);
+	else
+		p.slack = nothing_fits;
 	p.row_pairs = 1;
 	p.across = across;
 	p.terms = terms;
@@ -789,10 +796,14 @@ planes_put(const uint8_t *values, uint8_t *y, int blocks, int block, int colors,
 
 /* A line of a picture which isn't reduced */
 PROVE void
-planes_copied(const uint8_t *canvas, uint8_t *y, uint16_t *marks, int w, int h, int line, int indexed)
+planes_copied(const uint8_t *canvas, uint8_t *y, uint16_t *marks, int w, int h, int line, int indexed, int stay)
 {
 	const int blocks = (w + PLANES_BLOCK - 1) / PLANES_BLOCK;
-	const Planes p = planes_of(y, marks, w, h, blocks);
+	Planes p = planes_of(y, marks, w, h, blocks);
+	if (stay)
+		planes_slack(&p, 0);
+	else
+		p.slack = nothing_fits;
 	const Canvas source = { canvas, indexed };
 	if (indexed)
 		copy_indices(&p, &source, line, 0, blocks);

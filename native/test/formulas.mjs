@@ -3300,14 +3300,22 @@ function* planes_rows(execute, rows, used, indexed) {
 const UNIT_SAMPLES = [[[0, 1, 2], [2, 3, 5, 7]], [[4], [4, 6]], [[1, 2, 3, 4], [6]], [[0], [7]]];
 
 // The sums of columns, divided by all weights in both directions, are the new pixels. Both rows of two columns share a color.
-proof("GIF_PLANES", [[1, 1, 16384, 254, 64000], [2, 1, 15000, 253, 63990], [2, 2, 16384, 254, 64000], [1, 3, 16383, 127, 63999], [1, 4, 16384, 254, 64000], [1, 5, 16384, 254, 64000]], function* planes_columns(execute, blocks, terms, across, light, tint) {
+//
+// planes_put is about blocks which stay as they are because they look the same. Here and in planes_copied, no block can stay.
+// Otherwise the solver would have to look for numbers whose results are the old values. The exceptions are pictures which
+// are completely `known`. A block of them stays if it has the new values already.
+proof("GIF_PLANES", [[1, 1, 16384, 254, 64000], [2, 1, 15000, 253, 63990], [2, 2, 16384, 254, 64000], [1, 3, 16383, 127, 63999], [1, 4, 16384, 254, 64000], [1, 5, 16384, 254, 64000], [1, 1, 16384, 254, 64000, 1], [1, 2, 16384, 254, 64000, 1]], function* planes_columns(execute, blocks, terms, across, light, tint, known = 0) {
     const largest = [light, light, tint, tint].map((all, k) => (k < 2 ? BRIGHTEST * all + 16 + all / 2 : BLUEST * all + 1024 + all / 16) / (k < 2 ? 32 : 2048) | 0); // see planes_rows
     const w = 60, distance = w + 8, units = 4 * blocks, words = Math.ceil(8 * blocks / 16), quarter = 8 * words, n = 8 * blocks;
     const placeOf = (unit, term) => (unit * 11 + term * 13) % (w - 7);
     const prepare = m => {
-        m.sums = many(4, k => many(distance, x => m.unknown(`s${k}_${x}`, 15)));
+        m.sums = many(4, k => many(distance, x => known ? BitVecVal(largest[k], 15) : m.unknown(`s${k}_${x}`, 15)));
         m.sums.forEach((row, k) => m.write(IN + 2 * distance * k, row.map(x => ZeroExt(1, x)), 16));
-        m.weights = many(n, i => many(terms, t => UNIT_SAMPLES[((i >> 1) + t) % 4][i % 2].map((_, k) => m.unknown(`w${i}_${t}_${k}`, 15))));
+        m.weights = many(n, i => {
+            const picks = many(terms, t => UNIT_SAMPLES[((i >> 1) + t) % 4][i % 2]), rest = across + 1 - picks.flat().length;
+            // Known ones are 1, except the first.
+            return picks.map((list, t) => list.map((_, k) => known ? BitVecVal(t + k ? 1 : rest, 15) : m.unknown(`w${i}_${t}_${k}`, 15)));
+        });
         for (let unit = 0; unit < units; unit++) {
             for (let t = 0; t < terms; t++) {
                 const at = ABOVE + 48 * (unit * terms + t), both = UNIT_SAMPLES[(unit + t) % 4];
@@ -3317,6 +3325,9 @@ proof("GIF_PLANES", [[1, 1, 16384, 254, 64000], [2, 1, 15000, 253, 63990], [2, 2
             }
         }
         m.write(MORE, [1, 0, light, light, tint].map(word), 32);
+        m.old = samples(m, "old", OUT, 6 * quarter);
+        m.scratch(LAST, 4 * words); // planes_put is about the marks.
+        if (known) return [IN, ABOVE, MORE, OUT, LAST, w, blocks, terms, across, 1];
         const atMost = (list, most) => new Weighted(list.map(x => [whole(x), word(1)]), most).claims(), lists = m.weights.map(list => list.flat());
         // The second ones follow from the first ones, but the solver takes minutes to find that out.
         m.assumed = [...lists.flatMap(list => atMost(list, across)), ...many(n / 2, x => atMost([...lists[2 * x], ...lists[2 * x + 1]], 2 * across)).flat()];
@@ -3330,13 +3341,17 @@ proof("GIF_PLANES", [[1, 1, 16384, 254, 64000], [2, 1, 15000, 253, 63990], [2, 2
             }
             return chosen;
         };
-        m.old = samples(m, "old", OUT, 6 * quarter);
-        m.scratch(LAST, 4 * words); // planes_put is about the marks.
-        return [IN, ABOVE, MORE, OUT, LAST, w, blocks, terms, across];
+        return [IN, ABOVE, MORE, OUT, LAST, w, blocks, terms, across, 0];
     };
     for (const m of execute(prepare)) {
         const parts = (row, x) => m.weights[x].flatMap((list, t) => list.map((weight, k) => [whole(weight), whole(m.sums[row][placeOf(x >> 1, t) + UNIT_SAMPLES[((x >> 1) + t) % 4][x % 2][k]])]));
         const out = m.read(OUT, 6 * quarter), at = [y => x => 16 * words * y + x, k => x => (4 + k) * quarter + x];
+        if (known) {
+            // White, and next to it the colors that are the furthest away from gray
+            yield* many(2 * n, i => [out[at[0](Math.floor(i / n))(i % n)], 219 + 16]);
+            yield* many(n, i => [out[at[1](Math.floor(2 * i / n))(i % (n / 2))], 224 + 16]);
+            continue;
+        }
         for (let x = 0; x < n; x++) {
             for (let y = 0; y < 2; y++) {
                 const mean = new Weighted(parts(y, x), across);
@@ -3387,24 +3402,24 @@ proof("GIF_PLANES", [[3, 0, 4, 0], [3, 2, 4, 0], [1, 0, 4, 23], [1, 0, 4, 4], [1
 
 // The same without a reduction, for canvases with colors, or with indices of 16 different ones. planes_words is about all others.
 // A new pixel is the nearest level, and a color the mean of 2 x 2 pixels. Halves go up. The last
-// column and row go on. Two blocks of indices are above zeros, which no new value has. Otherwise the solver
-// would have to look for old values that make the blocks look the same, in all combinations.
-proof("GIF_PLANES", [[8, 2, 0, 0], [11, 4, 1, 0], [19, 3, 1, 0], [3, 1, 0, 0], [3, 1, 0, 1], [8, 2, 0, 1], [16, 2, 0, 1, 1]], function* planes_copied(execute, w, h, line, indexed, zeros) {
+// column and row go on.
+proof("GIF_PLANES", [[8, 2, 0, 0], [11, 4, 1, 0], [19, 3, 1, 0], [3, 1, 0, 0], [3, 1, 0, 1], [16, 2, 0, 1], ...pairs([8, 3], [0, 1]).map(([w, indexed]) => [w, 2, 0, indexed, 1])], function* planes_copied(execute, w, h, line, indexed, known = 0) {
     const blocks = Math.ceil(w / 8), words = Math.ceil(8 * blocks / 16), quarter = Math.floor((h + 1) / 2) * 8 * words, rows = [2 * line, Math.min(2 * line + 1, h - 1)], start = 8 * words * line;
     const prepare = m => {
-        const upper = 9, size = indexed ? 1 : 4, colors = indexed ? many(16, i => m.unknown(`palette${i}`, 32)) : [];
+        // Any brightness, and colors below their limit
+        const someWord = i => BitVecVal((((37 * i + 9) % 64) << 10 | (71 * i + 5) % BLUEST) + (((23 * i + 2) % 64) << 10 | (131 * i + 8) % BLUEST) * 2 ** 16, 32);
+        const upper = 9, size = indexed ? 1 : 4, colors = indexed ? many(16, i => known ? someWord(i) : m.unknown(`palette${i}`, 32)) : [];
         if (indexed) m.write(m.module.variables.get("planes_palette").start + 4 * 16 * upper, colors, 32);
         const read = [...new Set(rows)].map(y => {
-            const numbers = many(w, x => m.unknown(`x${y}_${x}`, indexed ? 4 : 32));
+            const numbers = many(w, x => !known ? m.unknown(`x${y}_${x}`, indexed ? 4 : 32) : indexed ? BitVecVal((5 * x + 3 * y) % 16, 4) : someWord(w * y + x));
             m.write(IN + size * w * y, indexed ? numbers.map(i => Concat(BitVecVal(upper, 4), i)) : numbers, 8 * size);
             return indexed ? numbers.map(i => chosen(i, colors)) : numbers;
         });
         m.rows = [read[0], read.at(-1)];
-        m.old = zeros ? many(6 * quarter, () => byte(0)) : samples(m, "old", OUT, 6 * quarter);
-        if (zeros) m.write(OUT, m.old);
+        m.old = samples(m, "old", OUT, 6 * quarter);
         m.assumed = [...indexed ? colors : new Set(m.rows.flat())].flatMap(x => [redOf(x), blueOf(x)].map(color => color.le(BLUEST)));
         m.scratch(LAST + 4 * words * line, 4 * words);
-        return [IN, OUT, LAST, w, h, line, indexed];
+        return [IN, OUT, LAST, w, h, line, indexed, known];
     };
     for (const m of execute(prepare)) {
         const out = m.read(OUT, 6 * quarter), now = [...m.old], pixelAt = (y, x) => m.rows[y][Math.min(x, w - 1)];
