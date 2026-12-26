@@ -466,7 +466,10 @@ check_gradients(int count)
 /* Drawings with a table of colors, and the most bytes that they may take:
  * rings and slanted bands with smooth edges, where each row is a bit beside
  * the ones above, and tiles that repeat. The larger ones are searched in the
- * quick way. */
+ * quick way. In the last one, a ring with other colors in its right half is
+ * below a band with a pattern. There the careful search compares many pixels,
+ * but few for the whole picture. So it must not give up, neither in this band
+ * nor behind it. */
 static void
 check_drawings(void)
 {
@@ -474,7 +477,9 @@ check_drawings(void)
 		{ 'r', 360, 150, 150, 24, 2250 }, { 'r', 360, 170, 90, 12, 1470 },
 		{ 's', 360, 5, 2, 0, 600 }, { 's', 360, 9, 4, 0, 500 }, { 's', 1000, 7, 3, 0, 1900 },
 		{ 't', 360, 45, 45, 0, 1800 }, { 't', 360, 64, 48, 0, 2000 }, { 't', 1000, 90, 70, 0, 4800 },
+		{ 'b', 400, 150, 150, 24, 2900 },
 	};
+	static const char pattern[] = "110343111003122313511151";
 	for (size_t i = 0; i < sizeof(examples) / sizeof(*examples); i++) {
 		const int kind = examples[i].kind, side = examples[i].side, a = examples[i].a, b = examples[i].b, c = examples[i].c;
 		uint32_t *const pixels = malloc((size_t) side * side * 4);
@@ -484,14 +489,14 @@ check_drawings(void)
 		for (int y = 0; y < side; y++)
 			for (int x = 0; x < side; x++) {
 				double shade;    /* 0 to 8 */
-				if (kind == 'r')
+				if (kind == 'r' || kind == 'b')
 					shade = 4 + 8 * (fabs(hypot((x - side / 2) / (double) a, (y - side / 2) / (double) b) - 1) * b - c / 2);
 				else {
 					const double at = (x * b + y * a) % (90 * b) / (double) b;
 					shade = at < 40 ? at : 48 - at;
 				}
-				const int color = kind == 't' ? tile[y % b * a + x % a] * 10 : (int) (fmin(fmax(shade, 0), 8) + 0.5) * 31;
-				pixels[y * side + x] = 0xff000000 + color * 0x10101u;
+				const int color = kind == 't' ? tile[y % b * a + x % a] * 10 : kind == 'b' && y < 24 ? (pattern[(y * side + x) % 24] - '0') * 31 + 15 : (int) (fmin(fmax(shade, 0), 8) + 0.5) * 31;
+				pixels[y * side + x] = 0xff000000 + (color + (kind == 'b' && y >= 24 && x > side / 2 ? 5 : 0)) * 0x10101u;
 			}
 		char name[60];
 		snprintf(name, sizeof(name), "drawing %zu", i);
