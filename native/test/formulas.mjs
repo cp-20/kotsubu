@@ -4137,12 +4137,12 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
             // One question for each group, because it's always the same hard one
             const places = [...new Set(at)], inOne = list => Concat(places.map(i => list[i]));
             yield [inOne(after), If(same, inOne(m.old), inOne(m.now))];
-            // What is on the screen is right already, so this doesn't ask the same again.
-            clear.push(And(inOne(after).ne(inOne(m.old)), Or(places.map(i => Not(UGT(after[i], 0xfeffffff))))));
-            const changed = Or(places.map(i => m.now[i].ne(m.old[i])));
+            // Behind this, it's known that the screen is right. So the others only look at whether it has changed.
+            const isNew = inOne(after).ne(inOne(m.old));
+            clear.push(And(isNew, Or(places.map(i => Not(UGT(after[i], 0xfeffffff))))));
             for (const i of places) {
                 others.delete(i);
-                different[i] = And(Not(same), m.now[i].ne(m.old[i]));
+                different[i] = And(isNew, m.now[i].ne(m.old[i]));
             }
             many(4, i => [0, 1, 8, 9].map(k => 2 * i + k)).slice(0, colors).forEach((four, i) => {
                 const [a, b, c, d] = four.map(k => old[k].map(whole)), before = range(0, 4).map(k => a[k].add(c[k]).add(b[k].add(d[k])));
@@ -4150,7 +4150,7 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
                     const level = video(before, weights).add(8 * 4 * 8192), change = video(shared[i], weights);
                     return And(change.ne(0), level.shr(19).ne(level.add(change).shr(19)));
                 });
-                const other = And(Not(same), changed, Or(shared[i][3].ne(0), ...levels));
+                const other = And(isNew, Or(shared[i][3].ne(0), ...levels));
                 for (const k of four) tinted[at[k]] = other;
             });
         }
