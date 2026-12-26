@@ -1178,20 +1178,22 @@ proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], [2, "mixed"]],
                 strong.push(size.gt(m.weak[place]));
                 yield k ? new Near(levels[k], exact, 0.7493, { low: -128, high: 127 }) : new Near(mean, exact, 0.7493, { low: -32768, high: 32767 });
             }
+            // What follows is only about the first quotients, whatever they are.
+            for (const x of first.map(x => extended(x, 32, true))) yield [x, x];
+            const near = k => Or([-2, -1, 1, 2].filter(by => k + by in some).map(by => some[k + by]));
+            const stays = some.map((x, k) => And(x, Or(strong[k], near(k))));
+            // A file has no code for a level of 0.
+            for (const [k, x] of stays.entries()) if (k) yield Implies(x, levels[k].ne(0));
             yield [levels[0], 0];
             const sizes = [word(0)];
             for (const level of levels.slice(1)) {
                 yield [level, level]; // What follows is only about these.
                 sizes.push(If(level.lt(0), signed(level).neg(), signed(level)));
             }
-            const near = k => Or([-2, -1, 1, 2].filter(by => k + by in some).map(by => some[k + by]));
-            const stays = some.map((x, k) => And(x, Or(strong[k], near(k))));
             for (const [at, all] of [stays, sizes.map(size => size.gt(1))].entries()) {
                 const [mask] = m.read(MORE + 8 * (n * at + i), 1, 64);
                 yield* all.map((x, k) => [Extract(k, k, mask), If(x, BitVecVal(1, 1), 0)]);
             }
-            // A file has no code for a level of 0.
-            for (const [k, x] of stays.entries()) if (k) yield Implies(x, sizes[k].gt(0));
             large.push(Or(sizes.map(size => size.ge(124))));
         }
         yield [m.returned, Sum(large.map((x, i) => oneIf(x).shl(n - 1 - i)))];
@@ -4037,7 +4039,8 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
         return [IN, OUT, w, h, x, y, columns, rows, step, LAST];
     };
     for (const m of execute(prepare)) {
-        const after = [...m.old], different = many(w * h, () => BoolVal(false));
+        const out = m.read(OUT, w * h, 32), marks = m.read(LAST, words * h, 16), rest = new Set(range(0, w * h));
+        const bit = i => Extract(i % w % 16, i % w % 16, marks[Math.floor(i / w) * words + (i % w >> 4)]);
         for (const top of rows ? range(y & ~1, y + rows, 2) : []) for (const left of range(x & ~7, x + columns, 8)) {
             const at = many(16, i => Math.min(top + (i >> 3), h - 1) * w + Math.min(left + i % 8, w - 1));
             const seen = p => parts(p).map((x, i, all) => If(all[3].eq(0), byte(0), x)), colors = Math.min(4, Math.ceil((w - left) / 2));
@@ -4050,15 +4053,20 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
             const close = (list, most) => And(list.map(x => absolute(x).le(most * 8192)));
             const same = And(...zip(now, old).map(([p, q]) => p[3].eq(q[3])), close(light, step >> 2), close([inOrder(rows)], Math.floor(step / 3)),
                 ...tints.map(list => And(close(list, (step >> 3) * 4), close([inOrder(list)], Math.floor(colors * step / 32) * 4))));
-            for (const i of new Set(at)) {
-                after[i] = If(same, m.old[i], m.now[i]);
-                different[i] = And(Not(same), m.now[i].ne(m.old[i]));
-            }
+            // z3 needs its time for this condition, so there is only one question about it.
+            const places = [...new Set(at)];
+            yield [Concat([...places.map(i => out[i]), ...places.map(bit)]),
+                If(same, Concat([...places.map(i => m.old[i]), BitVecVal(0, places.length)]), Concat([...places.map(i => m.now[i]), ...places.map(i => If(m.now[i].ne(m.old[i]), BitVecVal(1, 1), BitVecVal(0, 1)))]))];
+            for (const i of places) rest.delete(i);
         }
-        yield* zip(m.read(OUT, w * h, 32), after);
+        for (const i of rest) yield [out[i], m.old[i]];
+        // Other pixels of these rows have no mark, and other rows keep theirs.
         for (const row of range(0, h)) {
-            const inside = rows && row >= (y & ~1) && row < y + rows + (y + rows & 1) , all = a => a.slice(row * words, row * words + words);
-            yield* zip(all(m.read(LAST, words * h, 16)), inside ? many(words, i => bitsOf(many(16, k => 16 * i + k < w ? different[row * w + 16 * i + k] : BoolVal(false)))) : all(m.marks));
+            const inside = rows && row >= (y & ~1) && row < y + rows + (y + rows & 1);
+            for (const k of range(0, words)) {
+                const i = row * words + k, others = many(16, j => 16 * k + j >= w || rest.has(row * w + 16 * k + j));
+                yield inside ? [marks[i].and(BitVecVal(others.reduce((sum, x, j) => sum + (x ? 2 ** j : 0), 0), 16)), 0] : [marks[i], m.marks[i]];
+            }
         }
     }
 });
