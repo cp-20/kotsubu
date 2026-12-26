@@ -58,6 +58,17 @@ test("other inputs cannot stand in for bytes or a readable stream", async () => 
         await assert.rejects(metadata(input), invalid);
 });
 
+test("streams of another implementation work like our own", async () => {
+    const chunks = [movie().subarray(0, 40), movie().subarray(40)];
+    let released = false;
+    const body = { locked: false, getReader: () => ({
+        read: async () => ({ done: !chunks.length, value: chunks.shift() }),
+        cancel: async () => {}, releaseLock() { released = true; },
+    }) };
+    assert.deepEqual(await metadata(body), await metadata(movie()));
+    assert(released);
+});
+
 test("an unusable chunk after an image still cancels the stream and releases the reader", async () => {
     const detached = new Uint8Array(1), outside = new Uint8Array(new ArrayBuffer(8, { maxByteLength: 8 }), 4);
     detached.buffer.transfer();

@@ -30,6 +30,10 @@ function isBytes(value) {
     }
 }
 
+function unknown() {
+    throw new KotsubuError("INVALID_INPUT", "Expected a Uint8Array, ArrayBuffer, or readable byte stream.");
+}
+
 function checkLength(n) {
     if (n > MAX_INPUT_BYTES) throw new KotsubuError("LIMIT_EXCEEDED", "Input exceeds 8 MiB.");
     if (!n) throw new KotsubuError("INVALID_INPUT", "The input image is empty.");
@@ -53,6 +57,7 @@ function worthwhile(bytes, kind) {
 async function readStream(stream, options, pool) {
     if (stream.locked) throw new KotsubuError("INVALID_INPUT", "The image stream is locked.");
     const reader = stream.getReader();
+    if (typeof reader?.read !== "function") unknown();
     let flow, first, used = 0, fed = 0, batch = 32768;
     let consider = pool && options.format === "webp" && options.width && options.height &&
         options.width <= 1024 && options.height <= 1024;
@@ -119,10 +124,11 @@ export function readInput(input, options, pool) {
         checkLength(input.byteLength);
         return { data: input };
     }
-    if (input instanceof ReadableStream) return readStream(input, options, pool);
+    // Streams can come from another realm or from another implementation.
+    if (typeof input?.getReader === "function") return readStream(input, options, pool);
     if (isArrayBuffer(input)) {
         checkLength(input.byteLength);
         return { data: new Uint8Array(input) };
     }
-    throw new KotsubuError("INVALID_INPUT", "Expected a Uint8Array, ArrayBuffer, or readable byte stream.");
+    unknown();
 }
