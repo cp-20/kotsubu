@@ -58,6 +58,10 @@ PROMISE(
 	needs(object(levels, 32) && object(steps, sizeof(Steps)) && object(blocks, 512))
 	writes(bytes(levels, 32), bytes(blocks, 512))
 	gives(returned >> 32 == 0)
+	VP8_MEANS(
+		gives(VP8_OTHERS(blocks) == before(VP8_OTHERS(blocks)) && (levels)[any_place & 15] == 0)
+		gives((blocks)[(any_block - 1) & 15][0] == 0 || (returned >> 2 * ((any_block - 1) & 15) & 3))
+	)
 )
 {
 	int16_t in[16];
@@ -161,6 +165,10 @@ PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
 	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
 	writes(*to, *c)
+	VP8_MEANS(
+		gives(VP8_IN_Y(c) == (changed ? 0 : before(VP8_IN_Y(c))) && VP8_FIRST_OF_Y(c) == (changed ? 0 : before(VP8_FIRST_OF_Y(c))))
+		gives(VP8_IN_COLOR(c) == before(VP8_IN_COLOR(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
+	)
 )
 {
 	const vec a = wasm_v128_load(above->y), b = wasm_v128_load(left->y);
@@ -182,6 +190,10 @@ PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
 	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
 	writes(*to, *c)
+	VP8_MEANS(
+		gives(VP8_IN_COLOR(c) == (changed ? 0 : before(VP8_IN_COLOR(c))))
+		gives(VP8_IN_Y(c) == before(VP8_IN_Y(c)) && VP8_FIRST_OF_Y(c) == before(VP8_FIRST_OF_Y(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
+	)
 )
 {
 	const vec a = wasm_v128_load(above->color), b = wasm_v128_load(left->color);
@@ -219,6 +231,7 @@ PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
 	needs(object(corner, sizeof(Corner)) && object(modes, 16) && object(right, 4))
 	writes(*to, *c)
+	VP8_MEANS(gives(VP8_IN_Y(c) == 0 && VP8_FIRST_OF_Y(c) == 0 && VP8_IN_COLOR(c) == before(VP8_IN_COLOR(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c))))
 )
 {
 	const vec behind = wasm_v128_load32_zero(right), side = wasm_v128_load(left->y);

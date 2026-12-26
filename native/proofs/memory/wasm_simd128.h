@@ -683,6 +683,7 @@ wasm_f64x2_make(double a, double b)
 #define wasm_f64x2_const_splat(x) wasm_f64x2_make(x, x)
 
 #define wasm_i16x8_extract_lane(a, i) ((a).h[i])
+#define wasm_u16x8_extract_lane(a, i) ((uint16_t) (a).h[i])
 #define wasm_u32x4_extract_lane(a, i) ((a).w[i])
 #define wasm_i64x2_extract_lane(a, i) ((int64_t) (a).l[i])
 #define wasm_f64x2_extract_lane(a, i) ((a).d[i])

@@ -17,7 +17,7 @@
 import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
-import { LANES, extended, lowest } from "./symbolic.mjs";
+import { LANES, extended, lowest, split } from "./symbolic.mjs";
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute,
 } from "./z3.mjs";
@@ -32,12 +32,18 @@ const inWords = x => Array.isArray(x) ? `(${x.map(inWords).join(", ")})` : typeo
     : typeof x === "object" ? `{${Object.entries(x).map(([key, value]) => `${key}: ${inWords(value)}`).join(", ")}}` : String(x);
 
 /** A proof for each case, whose values f gets. name: the function of the subject that it is about */
-export const casesOf = (subject, cases, f, name = f.name) => cases.map(values => ({ title: `${f.name}${values.length ? inWords(values) : ""}`, subject, name, f, values }));
+export const casesOf = (subject, cases, f, name = f.name) => cases.map(values => ({
+    title: `${f.name}${values.length ? inWords(values) : ""}${values.part ? ` part ${values.part[0] + 1} of ${values.part[1]}` : ""}`, subject, name, f, values,
+}));
 
 export const RELIES = [];
 
 /** Proofs that need to know how large the smaller one of two numbers can be, see keepLimits() in symbolic.mjs */
 export const KEEP_LIMITS = new Set(["lossy_submode"]);
+
+/** Cases in parts, because the memory of z3 is too small for all ways of one together. Each part goes through all ways, but
+ * proves only its own ones: the first part the ways 0, count, 2 * count and so on. */
+const inParts = (count, cases) => cases.flatMap(values => many(count, i => Object.assign([...values], { part: [i, count] })));
 
 /** Run a function for each case. It gets what it needs to execute a function of the subject. It yields pairs of results
  * and formulas, or conditions. There can be relies() in front of it. */
@@ -1915,15 +1921,14 @@ proof("DECODER", [[0], [1]], function* lossy_decoded(execute, one) {
 });
 
 // Section 12.2 again. Here, colors are 16 bytes behind brightness in each structure, where v follows u. Its blocks are behind
-// those of u. The changes are what the inverse transform gives, a number with 16 bits divided by 8. They are zero again
-// afterwards.
+// those of u. The changes are what the inverse transform gives, from -4096 to 4096. They are zero again afterwards.
 proof("DECODER", flags(2, 4, 2, 2, 2).filter(([, mode, above, left, changed]) => above && left || mode === 0 && !changed),
     function* lossy_drawn(execute, colors, mode, hasAbove, hasLeft, changed) {
         const prepare = m => {
             m.above = samples(m, "above", IN, 32);
             m.left = samples(m, "left", ABOVE, 32);
             m.corner = samples(m, "corner", MORE, 3);
-            m.changes = changed ? samples(m, "change", LAST, 16 * 25, 16, { used: 13 }) : [];
+            m.changes = changed ? samples(m, "change", LAST, 16 * 25, 16, { used: 14 }) : [];
             return [IN, ABOVE, MORE, OUT, changed ? LAST : 0, colors, mode, hasAbove, hasLeft];
         };
         const [size, n] = colors ? [8, 2] : [16, 4];
@@ -1947,27 +1952,53 @@ proof("DECODER", flags(2, 4, 2, 2, 2).filter(([, mode, above, left, changed]) =>
     });
 
 // Section 14: levels times their steps, and the inverse transform. What is known about a block takes two bits: 1 if only the
-// first level can be something else than zero. Changes beyond 4095 make a pixel 0 or 255, however large they are.
+// first level can be something else than zero. Changes beyond 4095 make a pixel 0 or 255, however large they are. Those of a
+// single level can be 4096.
 proof("DECODER", [[[[0, 2]], 0], [[[0, 1]], 0], [[[3, 2], [5, 1], [11, 1], [14, 2]], 0], [[[1, 1], [15, 2]], 0], [[[2, 2], [16, 1], [23, 2]], 1]],
     function* lossy_changes(execute, kinds, color) {
-        const steps = [6, 9], count = color ? 32 : 16;
+        const count = color ? 32 : 16;
         const prepare = m => {
+            m.known = Object.fromEntries(kinds);
+            m.steps = [m.unknown("first", 16), m.unknown("others", 16)];
             m.blocks = many(count, () => Array(16).fill(BitVecVal(0, 16)));
             for (const [i, kind] of kinds) {
-                const known = kind === 1 ? samples(m, `c${i}_`, IN + 32 * i, 1, 16, { used: 12 }) : samples(m, `c${i}_`, IN + 32 * i, 16, 16);
+                const known = kind === 1 ? samples(m, `c${i}_`, IN + 32 * i, 1, 16) : samples(m, `c${i}_`, IN + 32 * i, 16, 16);
                 m.blocks[i].splice(0, known.length, ...known);
             }
             m.write(IN, m.blocks.flat(), 16);
             const found = kinds.reduce((all, [i, kind]) => all | BigInt(kind) << BigInt(2 * i), 0n);
-            return [IN, Number(found & 0xffffffffn), Number(found >> 32n), ...steps];
+            return [IN, Number(found & 0xffffffffn), Number(found >> 32n), ...m.steps.map(x => ZeroExt(16, x))];
         };
+        // The nearest number of 16 bits gives the same pixel as the whole sum, for every prediction.
+        const any = BitVec("any", 32), prediction = whole(BitVec("prediction", 8));
+        yield [pixel(prediction.add(signed(low16(short(any).shr(3))))), pixel(prediction.add(any.shr(3)))];
         for (const m of execute(prepare)) {
             for (const [i, block] of m.blocks.entries()) {
-                const rows = eighths(unpaired(block.map((x, k) => x.mul(steps[k ? 1 : 0])))), out = m.read(IN + 32 * i, 16, 16);
-                yield* inBlock.map(([y, x]) => [out[4 * x + y], low16(short(rows[y][x]).shr(3))]);
+                const rows = eighths(unpaired(block.map((x, k) => x.mul(m.steps[k ? 1 : 0])))), known = m.known[i], out = m.read(IN + 32 * i, 16, 16);
+                yield* inBlock.map(([y, x]) => [out[4 * x + y], low16((known === 1 ? rows[y][x] : short(rows[y][x])).shr(3))]);
             }
         }
     });
+
+// Section 14.3 in the decoder, for all levels and steps: the first level of each block of brightness. The others stay as they are.
+// The levels are zero afterwards, and two bits for each block tell whether it has got something.
+proof("DECODER", [[]], function* lossy_firsts(execute) {
+    const prepare = m => {
+        m.levels = samples(m, "c", IN, 16, 16);
+        m.blocks = samples(m, "b", OUT, 256, 16);
+        m.steps = [m.unknown("first", 16), m.unknown("others", 16)];
+        return [IN, OUT, ...m.steps.map(x => ZeroExt(16, x)), MORE];
+    };
+    for (const m of execute(prepare)) {
+        const rows = unpaired(m.levels.map((x, k) => signed(x.mul(m.steps[k ? 1 : 0]))));
+        const columns = four.map(x => averagePass(rows.map(row => row[x]))), out = m.read(OUT, 256, 16);
+        const firsts = four.flatMap(y => averagePass(columns.map(column => column[y])).map(v => low16(v.add(3).shr(3))));
+        yield* out.map((x, i) => [x, i % 16 ? m.blocks[i] : firsts[i / 16]]);
+        yield* m.read(IN, 32).map(x => [x, 0]);
+        const [used] = m.read(MORE, 1, 32);
+        yield* firsts.map((x, i) => [Extract(2 * i + 1, 2 * i, used), If(x.eq(0), BitVecVal(0, 2), BitVecVal(1, 2))]);
+    }
+});
 
 // The last row and column of a macroblock are above and on the left of the next ones. The corner is what was above its last
 // column.
@@ -2029,108 +2060,322 @@ proof("DECODER", [...range(0, 8).map(sharpness => [sharpness, 0]), [0, 1], [5, 1
     }
 });
 
-/** How many bits come in until a range is at least 128 */
-const moreBits = exact => range(0, 7).reduce((more, bit) => If(ULT(exact, 128 >> bit), word(bit + 1), more), word(0));
+/** An interval of the next 16 bits (section 7.3), whose highest 8 are what the range counts at first: its first value, its
+ * exact size, by how many places the bits move until this is at least 128, the range then, all moves up to here, and what 1
+ * of the range is in these 16 bits. */
+function interval(first, exact, moves, unit) {
+    const more = range(0, 7).reduce((more, bit) => If(ULT(exact, 128 >> bit), number16(bit + 1), more), number16(0));
+    return { first, exact, more, range: exact.shl(more), moves: moves.add(more), unit: LShR(unit, more) };
+}
 
-// Section 7.3: a bool with this chance, for eight ranges after any bools before it that have moved the bits by so many places.
-// `least` is where an interval starts in the next 16 bits, whose highest 8 are what the range counts at first.
-proof("DECODER", [0, 1, 3, 7, 8, 9, 14].map(moved => [moved]), function* lossy_split(execute, moved) {
+/** The intervals behind a bool: the one for zero and the one for one */
+function nextBool({ first, range, moves, unit }, chance) {
+    const size = LShR(range.sub(1).mul(ZeroExt(8, chance)), 8).add(1);
+    return [interval(first, size, moves, unit), interval(first.add(size.mul(unit)), range.sub(size), moves, unit)].map(x => ({ ...x, size, before: range }));
+}
+
+const number16 = x => BitVecVal(x, 16);
+const allBits = range => ({ first: number16(0), range, moves: number16(0), unit: number16(256) });
+
+/** Cuts for these intervals, see provenInParts(). Without them, there would be products of products. The code has the size
+ * less one, and also powers of two for the moves. */
+const cutsAt = (...intervals) => intervals.flatMap(({ size, before, exact, range, more, unit, moves }) => [
+    [{ term: size, low: 1, high: before.sub(1) }, { term: size.sub(1) }],
+    [{ term: range, low: 128, high: 255, same: exact.shl(more) }, { term: more, low: 0, high: 7, few: true }, { term: number16(1).shl(more) }, { term: LShR(number16(128), more) }],
+    [{ term: unit }, { term: moves }],
+]);
+
+/** Section 7.3 for the next bits as the decoder has them: 64 bits, whose highest byte is below the range. Is the bool in front
+ * of this interval a 1? And what remains behind it */
+const isOne = (bits, { size }) => UGE(bits, ZeroExt(48, size).shl(56));
+const restOf = (bits, x, bool) => (bool ? bits.sub(ZeroExt(48, x.size).shl(56)) : bits).shl(ZeroExt(48, x.more));
+
+// The decoder in memory: the data, the places of the next byte and of the end, the next bits, and the range
+const writeBools = (m, at, end, bits, range) => { m.write(IN, [LAST, at, end], 32); m.write(IN + 16, [bits], 64); m.write(IN + 24, [range, 0], 32); };
+
+// One bool. For any bits, this is wordBool() in native/proofs/Spec/Vp8Places.lean.
+proof("DECODER", [[]], function* lossy_bool(execute) {
     const prepare = m => {
-        m.least = samples(m, "l", IN, 8, 16);
-        m.range = many(8, i => ZeroExt(8, Concat(BitVecVal(1, 1), m.unknown(`r${i}`, 7))));
-        m.write(IN + 16, m.range, 16);
-        m.write(IN + 32, [...Array(8).fill(moved), ...Array(8).fill(256 >> moved)], 16);
-        m.chance = m.unknown("p", 8);
-        return [IN, whole(m.chance), OUT];
+        [m.bits, m.range, m.chance] = [m.unknown("bits", 64), Concat(BitVecVal(1, 9), m.unknown("range", 7)), m.unknown("p", 8)];
+        writeBools(m, 0, 0, m.bits, ZeroExt(16, m.range));
+        return [IN, ZeroExt(24, m.chance)];
     };
     for (const m of execute(prepare)) {
-        for (let i = 0; i < 8; i++) {
-            const size = LShR(whole(m.range[i]).sub(1).mul(whole(m.chance)), 8).add(1);
-            for (const [bool, exact] of [size, whole(m.range[i]).sub(size)].entries()) {
-                const [least, range, moves, unit] = many(4, k => m.read(OUT + 64 * bool + 16 * k, 8, 16)[i]);
-                yield [least, low16(whole(m.least[i]).add(bool ? size.mul(256 >> moved) : 0))];
-                // As long as the range is less than 128, one bit more comes in.
-                const more = moreBits(exact);
-                yield [range, low16(exact.shl(more))];
-                yield [moves, low16(more.add(moved))];
-                yield [unit, low16(LShR(word(256 >> moved), more))];
-            }
+        const [zero, one] = nextBool(allBits(m.range), m.chance), is = isOne(m.bits, zero);
+        yield [m.returned, If(is, word(1), word(0))];
+        yield [m.read(IN + 16, 1, 64)[0], If(is, restOf(m.bits, one, 1), restOf(m.bits, zero, 0))];
+        yield [m.read(IN + 24, 1, 32)[0], ZeroExt(16, If(is, one.range, zero.range))];
+    }
+});
+
+// The bits behind those that are there. A 1 is behind all of them, at bit `mark`, and so many bytes are left. This is Filled in
+// native/proofs/Spec/Vp8Places.lean.
+proof("DECODER", [[0, 9], [31, 1], ...range(32, 64).flatMap(mark => range(0, 5).map(left => [mark, left]))], function* lossy_filled(execute, mark, left) {
+    const at = 5, prepare = m => {
+        const known = 63 - mark;
+        m.data = samples(m, "d", LAST + at, 4);
+        m.bits = known ? Concat(m.unknown("bits", known), BitVecVal(1n << BigInt(mark), 64 - known)) : BitVecVal(1n << 63n, 64);
+        writeBools(m, at, at + left, m.bits, word(200));
+        return [IN];
+    };
+    for (const m of execute(prepare)) {
+        // 32 bits at once, or as many bytes as it takes
+        const bytes = mark < 32 ? 0 : left >= 4 ? 4 : Math.min(left, Math.ceil((mark - 31) / 8)), moved = BigInt(mark) - 8n * BigInt(bytes);
+        const more = bytes ? Concat(BitVecVal(0, 64 - 8 * bytes), ...m.data.slice(0, bytes)) : BitVecVal(0, 64);
+        yield [m.read(IN + 16, 1, 64)[0], bytes ? m.bits.sub(BitVecVal(1n << BigInt(mark), 64)).add(more.shl(1).add(1).shl(BitVecVal(moved, 64))) : m.bits];
+        yield* zip(m.read(IN + 4, 2, 32), [word(at + bytes), word(at + left)]);
+        yield [m.read(IN + 24, 1, 32)[0], word(200)];
+    }
+});
+
+/** What follows an interval up to the first levels, by the tree of section 13.2, and the four answers about it: 0, 1, -1, and
+ * all others. An answer has two halves, and holds from its second one on. The first one has the level, by how many places
+ * the bits move, and the next row. That is for the half of the range behind a sign, or it has the range and the context if
+ * more questions follow. The last answer has a mark if 16 bits are too few for them. */
+function firstLevels(start, [notZero, large], context) {
+    const [zero, some] = nextBool(start, notZero), [one, more] = nextBool(some, large);
+    const plus = LShR(one.range.add(1), 1), exact = one.unit.ne(0); // The sign is a bool with a chance of 128.
+    const sign = (level, half, first) => [half.add(64).shl(5).or((level & 3) << 14).or(one.moves.add(1)), If(exact, first, some.first)];
+    const row = If(exact, more.range.sub(128).shl(4).or(more.moves), some.range.sub(128).shl(4).or(some.moves).or(1 << 15));
+    const answers = [[zero.range.sub(128).shl(5).or(zero.moves), zero.first], sign(1, plus, one.first), sign(-1, one.range.sub(plus), one.first.add(plus.mul(one.unit))),
+        [row.or(context << 11), If(exact, more.first, some.first)]];
+    return { zero, some, one, more, exact, answers };
+}
+
+/** The same for the levels 2, 3 and 4, and whatever is larger. These have no sign yet. */
+function moreLevels(range, [huge, notTwo, notThree]) {
+    const [small, large] = nextBool(allBits(range), huge), [two, others] = nextBool(small, notTwo), [three, four] = nextBool(others, notThree), exact = others.unit.ne(0);
+    const answers = [[two, 2], [three, 3], [four, 4]].map(([x, level]) => [x.range.sub(128).shl(5).or(level << 13).or(x.moves), x.first]);
+    answers.push([If(exact, large.range.sub(128).shl(5).or(large.moves), range.sub(128).shl(5).or(1 << 15)), If(exact, large.first, number16(0))]);
+    return { small, large, two, others, three, four, exact, answers };
+}
+
+/** Both halves of the four answers for one of eight ranges */
+const answersAt = (m, i) => four.map(k => m.read(OUT + 16 * i + 4 * k, 2, 16));
+
+/** Any eight ranges, and any chances of zero in 256 parts */
+function rangesAndChances(m, count) {
+    m.ranges = many(8, i => Concat(BitVecVal(1, 9), m.unknown(`r${i}`, 7)));
+    m.write(IN, m.ranges, 16);
+    m.chances = samples(m, "p", ABOVE, count);
+}
+
+// The tables for the first levels, for all ranges and chances. In most rows, a block can also end.
+proof("DECODER", [[0, 0], [0, 1], [1, 1], [2, 1]], function* lossy_answers(execute, context, canEnd) {
+    const prepare = m => {
+        rangesAndChances(m, 3);
+        return [IN, ABOVE, OUT, context, canEnd];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, range] of m.ranges.entries()) {
+            const start = canEnd ? nextBool(allBits(range), m.chances[0])[1] : allBits(range), before = canEnd ? [start] : [];
+            const { zero, some, one, more, answers } = firstLevels(start, m.chances.slice(1), context);
+            const cuts = [[[...before, zero], before], [[...before, some, one], [...before, some, one]], [[...before, some, one], [...before, some, one]], [[...before, some, one, more], [...before, some, one]]];
+            for (const [found, answer, own] of zip(answersAt(m, i), answers, cuts)) yield* zip(found, answer, own.map(list => cutsAt(...list)));
         }
     }
 });
 
-/** Section 7.3 for an interval of the next 16 bits: its first value, the range that counts 128 to 255 of a unit, how many
- * bits have gone, and the unit. Returns the intervals for zero and one. */
-function nextBool([least, range, moves, unit], chance) {
-    const size = LShR(range.sub(1).mul(whole(chance)), 8).add(1);
-    return [[least, size], [least.add(size.mul(unit)), range.sub(size)]].map(([first, exact]) => {
-        const more = moreBits(exact);
-        return [first, exact.shl(more), moves.add(more), LShR(unit, more)];
-    });
-}
-
-const fresh = x => [word(0), whole(x), word(0), word(256)];
-
-/** Both halves of the four answers for a range */
-const answersOf = (m, start, i, distance) => {
-    const words = m.read(start + distance * i, 8, 16);
-    return four.map(k => words.slice(2 * k, 2 * k + 2));
-};
-
-/** Any ranges, and chances of zero in 256 parts. lossy_split() is about all of them. */
-function rangesAndChances(m, chances) {
-    m.ranges = many(8, i => Concat(BitVecVal(1, 9), m.unknown(`r${i}`, 7)));
-    m.write(IN, m.ranges, 16);
-    m.chances = chances.map(byte);
-    m.write(ABOVE, m.chances);
-}
-
-// The tree of section 13.2 up to the first levels, for all ranges. An answer holds from its first value on. The next row is
-// for the half of the range after a sign, or has the range and the context if more questions follow.
-proof("DECODER", [[0, 1, [253, 136, 254]], [1, 0, [0, 1, 98]], [2, 1, [1, 255, 128]], [1, 1, [128, 0, 0]], [0, 0, [0, 255, 255]]],
-    function* lossy_answers(execute, context, canEnd, chances) {
-        const prepare = m => {
-            rangesAndChances(m, chances);
-            return [IN, ABOVE, OUT, context, canEnd];
-        };
-        for (const m of execute(prepare)) {
-            for (const [i, first] of m.ranges.map(fresh).entries()) {
-                const start = canEnd ? nextBool(first, m.chances[0])[1] : first;
-                const [zero, more] = nextBool(start, m.chances[1]), [one, large] = nextBool(more, m.chances[2]);
-                const plus = LShR(one[1].add(1), 1); // a bool with a chance of 128
-                const exact = one[3].ne(0), answers = answersOf(m, OUT, i, 16);
-                yield [answers[0][0], low16(zero[1].sub(128).shl(5).or(zero[2]))];
-                yield [answers[0][1], low16(zero[0])];
-                for (const [[low, least], level, half, begin] of [[answers[1], 1, plus, one[0]], [answers[2], -1, one[1].sub(plus), one[0].add(plus.mul(one[3]))]]) {
-                    yield [low, low16(half.add(64).shl(5).or((level & 3) << 14).or(one[2].add(1)))];
-                    yield [least, low16(If(exact, begin, more[0]))];
-                }
-                const state = large.map((a, k) => If(exact, a, more[k])), mark = If(exact, word(0), word(1 << 15));
-                yield [answers[3][0], low16(mark.or(context << 11).or(state[1].sub(128).shl(4)).or(state[2]))];
-                yield [answers[3][1], low16(state[0])];
-            }
-        }
-    });
-
-// The levels 2, 3 and 4, and whatever is larger
-proof("DECODER", [[255, 254, 128], [128, 86, 140], [1, 255, 255], [0, 0, 0], [223, 1, 255]], function* lossy_answers2(execute, ...chances) {
+// The tables for larger levels
+proof("DECODER", [[]], function* lossy_answers2(execute) {
     const prepare = m => {
-        rangesAndChances(m, [0, 0, 0, ...chances]);
+        rangesAndChances(m, 6);
         return [IN, ABOVE, OUT];
     };
     for (const m of execute(prepare)) {
-        for (const [i, first] of m.ranges.map(fresh).entries()) {
-            const [small, huge] = nextBool(first, m.chances[3]), [two, more] = nextBool(small, m.chances[4]), [three, four] = nextBool(more, m.chances[5]);
-            const exact = more[3].ne(0), answers = answersOf(m, OUT, i, 16);
-            for (const [[low, least], level, state] of zip(answers, [2, 3, 4], [two, three, four])) {
-                yield [low, low16(state[1].sub(128).shl(5).or(level << 13).or(state[2]))];
-                yield [least, low16(state[0])];
-            }
-            yield [answers[3][0], low16(If(exact, huge[1].sub(128).shl(5).or(huge[2]), whole(m.ranges[i]).sub(128).shl(5).or(1 << 15)))];
-            yield [answers[3][1], low16(If(exact, huge[0], 0))];
+        for (const [i, range] of m.ranges.entries()) {
+            const { small, large, two, others, three, four, answers } = moreLevels(range, m.chances.slice(3));
+            const cuts = [[[small, two], [small]], [[small, others, three], [small, others]], [[small, others, four], [small, others]], [[small, others, large], [small, others]]];
+            for (const [found, answer, own] of zip(answersAt(m, i), answers, cuts)) yield* zip(found, answer, own.map(list => cutsAt(...list)));
         }
     }
 });
+
+// The tables have rows of 16 bytes. Those of two bands take turns.
+proof("DECODER", [[16], [32]], function* lossy_put(execute, distance) {
+    const prepare = m => {
+        [m.before, m.least, m.low] = [samples(m, "b", OUT, 256), samples(m, "x", IN, 32, 16), samples(m, "y", ABOVE, 32, 16)];
+        return [OUT, distance, IN, ABOVE];
+    };
+    for (const m of execute(prepare)) {
+        for (const i of range(0, 8)) {
+            for (const k of four) yield* zip(m.read(OUT + distance * i + 4 * k, 2, 16), [m.low[8 * k + i], m.least[8 * k + i]]);
+            if (distance > 16) yield* zip(m.read(OUT + distance * i + 16, 16), m.before.slice(distance * i + 16));
+        }
+    }
+});
+
+// The probabilities stand next to the tables.
+proof("DECODER", [[]], function* lossy_chances(execute) {
+    const prepare = m => {
+        m.chances = samples(m, "p", IN, 512);
+        return [OUT, IN];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, 512), m.chances);
+});
+
+// Section 13.3: the band of each place in a block, and which column and row it is
+const BANDS = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7], FOUR_ZIGZAG = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15];
+/** The rows of a block are in pairs. */
+const pairedPlace = place => { const [x, y] = [FOUR_ZIGZAG[place] % 4, FOUR_ZIGZAG[place] >> 2]; return (y & 2) * 4 + 2 * x + y % 2; };
+
+// Only these numbers are different from place to place, so lossy_token() has only some places. The first table has a place of
+// its own.
+proof("DECODER", [[]], function* lossy_places(execute) {
+    for (const m of execute(() => [OUT])) {
+        const [large, next] = [8 * 3 * 128 * 16, 256 * 32]; // sizes of the first table, and of those for two bands
+        for (const [place, band] of BANDS.entries())
+            yield* zip(m.read(OUT + 16 * place, 4, 32), [band, pairedPlace(place), place ? large + ((band - 1) >> 1) * next + (band - 1) % 2 * 16 : 0, band * 3 * 128 * 16].map(x => word(x)));
+    }
+});
+
+/** The next 16 bits, and what the decoder has if the bits belong to this interval of them */
+const highest = bits => Extract(63, 48, bits);
+const bitsIn = (bits, { first, moves }) => bits.sub(ZeroExt(48, first).shl(48)).shl(ZeroExt(48, moves));
+const isBehind = (bits, x) => UGE(highest(bits), x.first);
+
+// A bool behind others, by the interval that these have led to. For any state behind up to 8 moves, the bool is a 1 if the bits
+// aren't less than the first value of its second part, and bitsIn() is what the decoder has then. So it doesn't matter if
+// somebody reads one bool after the other, or compares the first values of all these intervals and moves the bits once.
+// lossy_token() relies on this for each bool: it has the same intervals from nextBool().
+PROOFS.push(...casesOf("DECODER", range(0, 9).map(moves => [moves]), function* lossy_interval(execute, moves) {
+    const units = 256 >> moves, wide = x => ZeroExt(16, x), prepare = m => {
+        [m.bits, m.first, m.range, m.chance] = [m.unknown("bits", 64), m.unknown("first", 16), Concat(BitVecVal(1, 9), m.unknown("range", 7)), m.unknown("p", 8)];
+        // The bits belong to this interval, which ends in front of 65536 or there.
+        const inside = m.bits.sub(ZeroExt(48, m.first).shl(48));
+        m.assumed = [ULE(wide(m.first).add(wide(m.range).mul(units)), 65536), ULE(m.first, highest(m.bits)), ULT(ZeroExt(16, highest(inside)), wide(m.range).mul(units))];
+        writeBools(m, 0, 0, bitsIn(m.bits, { first: m.first, moves: number16(moves) }), wide(m.range));
+        return [IN, ZeroExt(24, m.chance)];
+    };
+    for (const m of execute(prepare)) {
+        const [zero, one] = nextBool({ first: m.first, range: m.range, moves: number16(moves), unit: number16(units) }, m.chance), is = UGE(highest(m.bits), one.first);
+        const [bits, size] = [m.read(IN + 16, 1, 64)[0], m.read(IN + 24, 1, 32)[0]], cuts = [[{ term: zero.size, low: 1, high: m.range.sub(1) }, { term: zero.size.sub(1) }]];
+        yield [m.returned, If(is, word(1), word(0)), cuts];
+        for (const [when, x] of [[Not(is), zero], [is, one]]) {
+            yield [Or(Not(when), bits.eq(bitsIn(m.bits, x))), BoolVal(true)];
+            yield [Or(Not(when), size.eq(wide(x.range))), BoolVal(true)];
+            yield [Or(Not(when), ULT(LShR(bits, 56), ZeroExt(32, size))), BoolVal(true)];
+            // The new interval is one of the same kind, as long as 16 bits are enough. Its range is never 255.
+            yield [And(UGE(x.range, 128), ULE(x.range, 254)), BoolVal(true), cuts];
+            yield [Or(Not(when), UGT(x.moves, 8), And(x.unit.eq(LShR(256, x.moves)), ULE(x.first, highest(m.bits)), ULE(wide(x.first).add(wide(x.range).mul(wide(x.unit))), 65536),
+                ULT(ZeroExt(16, highest(m.bits.sub(ZeroExt(48, x.first).shl(48)))), wide(x.range).mul(wide(x.unit))))), BoolVal(true), cuts];
+        }
+    }
+}, "lossy_bool"));
+
+/** Cuts for whoever only compares first values and moves the bits. These intervals are parts of a larger one, from the last
+ * to the first one. */
+const placesOf = (intervals, inOrder) => [...intervals.flatMap(({ size, before, exact, range, more }) => [
+    [{ term: size, low: 1, high: before.sub(1) }, { term: size.sub(1) }], [{ term: range, low: 128, high: 255, same: exact.shl(more) }, { term: more, low: 0, high: 7 }],
+]), inOrder.map(({ first }, i) => ({ term: first, low: 0, high: i ? inOrder[i - 1].first : 65535 }))];
+
+/** The halves of an interval for a sign, which is a bool with a chance of 128: the first one is the larger one, if they
+ * differ. The bits move by one place then. */
+function signsOf(x) {
+    const plus = LShR(x.range.add(1), 1), minus = x.range.sub(plus);
+    return [{ ...x, half: plus, moves: x.moves.add(1) }, { ...x, half: minus, first: x.first.add(plus.mul(x.unit)), moves: x.moves.add(1) }];
+}
+
+// One level, if the tables have what the proofs above say. It has to be the one that section 13.2 gives if it's read bool by
+// bool, with the same bits and range behind it: these bools are those of lossy_interval(). If 16 bits don't tell the level, or
+// if it's above 4, read_huge() has to get the state behind those bools that are known. The proofs of vp8/tokens.h are about
+// what it does then.
+proof("DECODER", inParts(3, [[1, 0, 0], [0, 0, 2], [1, 1, 5], [1, 2, 15]]), relies("vp8/state.h", "enum { AFTER_ONE = 128, AFTER_LARGE = 192, ROWS = 256 };"),
+    ...["Large large[8][3][128];", "Small next[4][ROWS][2];", "Small first[4][128];", "Chances chances[8];"].map(line => relies("vp8/state.h", line)),
+    function* lossy_token(execute, canEnd, context, place) {
+        const TABLES = LAST, ROW = 50000, CHANCES = 90112, next = 32 * 5;
+        const to = OUT + 2 * pairedPlace(place);
+        const prepare = m => {
+            m.bits = m.unknown("bits", 64);
+            const range = Concat(BitVecVal(1, 9), m.unknown("range", 7));
+            m.assumed = [ULT(Extract(63, 56, m.bits), low8(range))];
+            const chances = many(6, i => m.unknown(`p${i}`, 8)), all = allBits(range), start = canEnd ? nextBool(all, chances[0])[1] : all;
+            const first = firstLevels(start, chances.slice(1), context), larger = moreLevels(first.more.range, chances.slice(3));
+            Object.assign(m, { intervals: { start, first, larger }, rows: [], huge: null });
+            m.write(IN, [m.bits, next], 64);
+            m.write(TABLES + ROW + next, first.answers.map(([low, least]) => Concat(least, low)), 32);
+            // The row for larger levels depends on the range. This returns what is in it, and remembers which one it was.
+            m.lookUp = (address, count) => {
+                const offset = Number(simplify(address.parts.at(-1)).value ?? 0);
+                m.rows.push(Extract(31, 0, address).sub(offset));
+                m.isReal = false; // This row isn't in memory.
+                return split(Concat(larger.answers.map(([low, least]) => Concat(least, low)).slice(offset / 4, offset / 4 + 2).reverse()), count);
+            };
+            m.replaced.read_huge = (state, bits, range, chances, least, level) => {
+                m.huge = { bits, range: low16(range), chances, least, level, written: m.unknown("level", 16), after: m.unknown("after", 64), row: m.unknown("row", 32) };
+                m.put(level, split(m.huge.written, 2));
+                m.put(state + 16, split(m.huge.after, 8));
+                return m.huge.row;
+            };
+            return [IN, TABLES, ROW, place, OUT];
+        };
+        for (const m of execute(prepare)) {
+            const term32 = x => isTerm(x) ? x : word(x);
+            const { huge, intervals: { start, first, larger } } = m, { zero, some, one, more, exact } = first, { small, large, two, others, three, four } = larger;
+            // Later, the results are unknown, because prove.mjs looks for some without a formula.
+            const ends = m.ends ??= m.returned.value === 0n;
+            const own = canEnd ? [start] : [], [plus, minus] = signsOf(one);
+            const before = placesOf([...own, zero, some, one, more], [more, minus, some, ...own]), all = [...before, ...placesOf([small, large, two, others, three, four], [large, four, others])];
+            const [bitsNow, rowNow, end] = m.read(IN, 3, 64), looksTwice = m.rows.length > 0;
+            // The bools, by the first values of the intervals. Those for larger levels begin again behind the bools before them.
+            const inside = bitsIn(m.bits, more);
+            const goesOn = canEnd ? isBehind(m.bits, start) : BoolVal(true), [isSome, isNegative, isMore] = [some, minus, more].map(x => isBehind(m.bits, x));
+            const [isLarge, notTwo, isFour] = [large, others, four].map(x => isBehind(inside, x));
+            const when = (condition, statement, cuts) => [Or(Not(condition), statement), BoolVal(true), cuts];
+            // Which bools are known: the first row tells them up to 1, and the other one whether the level is above 4.
+            if (huge || looksTwice) yield [And(goesOn, isSome), BoolVal(true), before];
+            if (looksTwice) {
+                yield [And(exact, isMore), BoolVal(true), before];
+                yield [huge ? Or(Not(larger.exact), isLarge) : And(larger.exact, Not(isLarge)), BoolVal(true), all];
+            } else if (huge) yield [Not(exact), BoolVal(true), before];
+            else if (!ends) yield [And(goesOn, Or(Not(isSome), And(exact, Not(isMore)))), BoolVal(true), before];
+            if (huge) {
+                // Each state apart, by the last bool that is known
+                const states = [[Not(exact), m.bits, some, 1], ...looksTwice ? [[And(exact, Not(larger.exact)), m.bits, more, 2], [And(exact, larger.exact), inside, large, 5]] : []];
+                for (const [known, bits, x, least] of states) {
+                    yield when(known, term32(huge.least).eq(least), all);
+                    yield when(known, huge.bits.eq(bitsIn(bits, x)), all);
+                    yield when(known, huge.range.eq(x.range), all);
+                }
+                yield [term32(huge.chances), TABLES + CHANCES + 64 * BANDS[place] + 16 * context, before];
+                yield [term32(huge.level), to];
+                yield [m.read(to, 1, 16)[0], huge.written];
+                yield [bitsNow, huge.after];
+                yield [rowNow, ZeroExt(32, huge.row)];
+            } else {
+                // Each level apart: when it is there, the bits and the range behind it, and the first row for that
+                const upTo1 = ends ? [[Not(goesOn), m.bits, null, null]] : [
+                    [Not(isSome), bitsIn(m.bits, zero), zero.range.sub(128), 0],
+                    [And(isSome, Not(isMore), Not(isNegative)), bitsIn(m.bits, plus), plus.half.sub(64).add(128), 1], [And(isSome, Not(isMore), isNegative), bitsIn(m.bits, minus), minus.half.sub(64).add(128), -1],
+                ];
+                const above1 = (known, x, level) => {
+                    const bits = bitsIn(inside, x), [plus, minus] = signsOf(x), least = ZeroExt(48, plus.half).shl(56), isNegative = UGE(bits, least);
+                    return [[And(known, Not(isNegative)), bits.shl(1), plus.half.sub(64).add(192), level], [And(known, isNegative), bits.sub(least).shl(1), minus.half.sub(64).add(192), -level]];
+                };
+                const levels = [...upTo1, ...looksTwice ? [...above1(And(isMore, Not(notTwo)), two, 2), ...above1(And(isMore, notTwo, Not(isFour)), three, 3), ...above1(And(isMore, isFour), four, 4)] : []];
+                for (const [known, bits, row, level] of levels) {
+                    yield when(known, bitsNow.eq(bits), all);
+                    yield when(known, rowNow.eq(row === null ? next : ZeroExt(48, row.shl(5))), all);
+                    if (level !== null) yield when(known, m.read(to, 1, 16)[0].eq(BitVecVal(level, 16)), all);
+                }
+            }
+            // The sign of each level from this way as a bool: the range is always below 255 there.
+            for (const x of huge || ends ? [] : looksTwice ? [one, two, three, four] : [one]) {
+                const bools = nextBool(x, byte(128)), cuts = [...placesOf([...own, some, one, more, small, others, two, three, four], []), [{ term: x.moves }, { term: x.unit }]];
+                for (const [half, bool] of zip(signsOf(x), bools)) yield when(ULE(x.range, 254), And(bool.first.eq(half.first), bool.moves.eq(half.moves), bool.range.eq(half.half.shl(1))), cuts);
+            }
+            // At least 24 bits are loaded behind the first 8. Before a bool, the bits have moved by less than that. For its first
+            // interval, `short` says so: read_huge() loads more when it has to.
+            const steps = [...own, zero, some, one, more, small, large, two, others, three, four].map(x => [{ term: x.more, low: 0, high: 7 }]);
+            const short = (...moves) => And(...moves.map(x => ULT(x, 24)));
+            yield [And(short(some.moves), Or(Not(exact), short(more.moves))), BoolVal(true), steps];
+            if (looksTwice) yield [Or(Not(exact), Not(larger.exact), short(more.moves.add(others.moves), more.moves.add(large.moves))), BoolVal(true), steps];
+            yield [m.returned, If(goesOn, word(1), word(0)), before];
+            yield [end, ZeroExt(32, Concat(first.answers[0][1], first.answers[0][0])), before];
+            if (canEnd) yield [Extract(31, 16, end), Concat(low8(start.size), byte(0)), cutsAt(start)];
+            for (const at of m.rows) yield [Or(Not(goesOn), Not(isSome), Not(isMore), Not(exact), at.eq(ZeroExt(16, more.range).sub(128).shl(4).add(TABLES + 6144 * BANDS[place] + 2048 * context))), BoolVal(true), before];
+        }
+    });
 
 /** Blue, green and red of ITU-R BT.601 as sums of brightness and both colors, whose usual ranges are 16 to 235 and 16 to 240.
  * They are pairs of a factor and a term each. RFC 6386, section 9.2, has rounded factors for the same colors. */

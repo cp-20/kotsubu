@@ -50,6 +50,12 @@ test("names behind three dots aren't members", () => {
     assert.ok(plain(other.slice("f(1);")).includes("TOP = 4"));
 });
 
+test("each function with code knows its place", () => {
+    const { functions } = new Source(file);
+    assert.deepEqual(functions.get("third"), { line: 14, file: "a.c" });
+    assert.ok(!functions.has("callback"));
+});
+
 test("comments, the layout and other code don't matter", () => {
     for (const [from, to] of [["int third(Lines l, enum side s) {", "int\nthird(Lines l,\n\t\tenum side s)\n{"], ["# 1 \"a.c\" 2", "\n\n# 70 \"b.c\""], ["return other", "return other + 1"],
         ["return l->from.x", "return l->from.y"], ["state += table", "state -= table"], ["{ [RIGHT - 3] = 1, 2 }", "{ 3, 4 }"]]) assert.equal(depends(from, to), depends(), to);

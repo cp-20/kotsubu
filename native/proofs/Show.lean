@@ -2,6 +2,7 @@ import Spec.Limits
 import Spec.Strict
 import Spec.Pieces
 import Spec.LzwPlaces
+import Spec.Vp8Places
 
 /-! # What is in a file, as JSON
 
@@ -21,7 +22,11 @@ prints true for a file that every program for our contract reads (`Request.sure`
 
     lake exe show --lzw FILE...
 
-prints what a decoder knows after each LZW code, for native/test/readers/lzw.mjs. -/
+prints what a decoder knows after each LZW code, for native/test/readers/lzw.mjs.
+
+    lake exe show --vp8 FILE...
+
+prints what it knows after the levels of a macroblock, for native/test/readers/vp8-levels.mjs. -/
 
 open Kotsubu.Spec
 
@@ -117,9 +122,28 @@ partial def showCodes (file : File) : IO Unit := do
   go (Places.begin bits)
   IO.println ""
 
+/-- A file with the inputs of `Vp8.Places.blocks`, see native/test/readers/vp8-levels.c -/
+def showLevels (file : File) : IO Unit := do
+  let byte (i : Nat) : Nat := (file.get! i).toNat
+  let number (i : Nat) : Nat := (little file i 4).toOption.getD 0
+  let (head, count) := (15, 4 * 8 * 3 * 11)
+  let probs := (Array.range 4).map fun k => (Array.range 8).map fun b => (Array.range 3).map fun c => (Array.range 11).map fun i =>
+    byte (head + ((k * 8 + b) * 3 + c) * 11 + i)
+  let data := file.extract (head + count) file.size
+  let start : Vp8.Places.Coder := { bit := 8, range := 255, value := Jpeg.Places.bitsAt data 0 8 }
+  let f := Vp8.Places.blocks probs data start (byte 0 = 1) (number 3).testBit (number 7).testBit
+  let status := match f.status with
+    | .running => 0
+    | .complete => 1
+    | .wrong => 2
+  let full := String.join ((List.range 25).map fun i => if f.full i then "1" else "0")
+  IO.println s!"{status} {f.coder.bit} {f.coder.range} {f.coder.value} {full} {f.levels (byte 1) (byte 2)}"
+
 def main (words : List String) : IO Unit := do
   if let "--lzw" :: names := words then
     return ← names.forM fun name => do showCodes (← IO.FS.readBinFile name)
+  if let "--vp8" :: names := words then
+    return ← names.forM fun name => do showLevels (← IO.FS.readBinFile name)
   let (say, names) : (File → Text) × List String := match words with
     | "--strict" :: names => (fun file => answer (fun () => object []) (strict file), names)
     | "--sure" :: names => (fun file => answer (fun m => number (Request.sure { file } m)) (read file), names)
