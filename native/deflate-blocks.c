@@ -300,7 +300,7 @@ PROMISE(
 	needs(object(watch, sizeof(*watch)))
 	writes(whole(codes), *watch)
 	gives(watch->index == count && watch->at == count && watch->width == LIMIT + 1)
-	gives(whichever(writer_symbol, count, watch->seen && codes[writer_symbol] == watch->word))
+	gives(NUMBER_DEFLATE(lengths, count))
 )
 {
 	NUMBER_PROOF(
@@ -339,12 +339,18 @@ PROMISE(
 			reference[width] = 2 * (reference[width - 1] + histogram[width - 1]);
 		)
 	}
+	NUMBER_PROOF(
+		if (writer_symbol >= 0 && writer_symbol < total)
+			watch->first = reference[NUMBER_LENGTH(input)];
+	)
 	for (int i = 0; i < count; i++)
 	LOOP(
-		writes(i, whole(next), whole(codes), whole(reference), watch->index, watch->seen, watch->word)
+		writes(i, whole(next), whole(codes), whole(reference), watch->index, watch->seen, watch->word, watch->earlier)
 		keeps(i >= 0 && i <= count && watch->index == i)
 		keeps(every(r, 16, next[r] == reference[r]))
-		keeps(whichever(writer_symbol, count, watch->seen == (writer_symbol < i)) && NUMBER_MATCH(codes, count))
+		keeps(NUMBER_DEFLATE(lengths, i))
+		keeps(whichever(writer_symbol, count, writer_symbol < i || (!watch->seen &&
+			reference[NUMBER_LENGTH(input)] == watch->first + watch->earlier)))
 		lessens(count - i)
 	)
 	{
@@ -358,6 +364,8 @@ PROMISE(
 			NUMBER_CHECK(watch->index < total, "assign a code inside the original table");
 			const unsigned width = input[watch->index] & 15;
 			const unsigned value = width ? reference[width]++ : 0;
+			if (width && writer_symbol > watch->index && writer_symbol < total && width == NUMBER_LENGTH(input))
+				watch->earlier++;
 			number_says(watch, watch->index, NUMBER_REVERSE(value, width));
 			watch->index++;
 		)
@@ -829,6 +837,46 @@ PROMISE(
 	o->count = count;
 }
 
+#if defined(CBMC) || defined(WRITER_SAYS)
+/* BLOCK is a memory bound. A record of the input to write_sequences
+ * needs the exact count as well. Its prefix sums start at zero and
+ * each step uses the original list, including the distance symbol.
+ * There may be a final run with no match after it. */
+typedef struct {
+	size_t sum[SEQUENCES + MORE_SEQUENCES + 1], bad;
+} RunRecord;
+
+#define RUN_PREFIX(b, r, n) ((r)->sum[0] == 0 && (r)->sum[n] <= (n) * LITERAL_ROOM && \
+	(r)->bad <= (b)->count && ((r)->bad == (b)->count || ((r)->bad < (n) && (b)->list[(r)->bad].distance >= DISTANCES)) && \
+	whichever(writer_input, n, (r)->sum[writer_input] <= writer_input * LITERAL_ROOM && \
+		(r)->sum[writer_input + 1] == (r)->sum[writer_input] + (b)->list[writer_input].literals && \
+		((r)->bad < (b)->count || (b)->list[writer_input].distance < DISTANCES)))
+
+int
+block_runs(const Block *b, RunRecord *r)
+PROMISE(
+	needs(object(b, sizeof(Block)) && BLOCK(b) && object(r, sizeof(*r)))
+	writes(*r)
+	gives(RUN_PREFIX(b, r, b->count))
+	gives(returned == (r->bad == b->count && r->sum[b->count] + b->run == b->literal_count))
+)
+{
+	r->bad = b->count;
+	r->sum[0] = 0;
+	for (size_t i = 0; i < b->count; i++)
+	LOOP(
+		writes(i, *r)
+		keeps(i <= b->count && RUN_PREFIX(b, r, i))
+		lessens(b->count - i)
+	) {
+		if (b->list[i].distance >= DISTANCES)
+			r->bad = i;
+		r->sum[i + 1] = r->sum[i] + b->list[i].literals;
+	}
+	return r->bad == b->count && r->sum[b->count] + b->run == b->literal_count;
+}
+#endif
+
 static int
 write_sequences(Block *b, const Lengths *l)
 PROMISE(
@@ -837,6 +885,10 @@ PROMISE(
 	gives(!returned || (b->bits.count <= 7 && b->bits.size <= PACKED + SPARE / 2 + 4))
 )
 {
+#ifdef WRITER_SAYS
+	RunRecord runs;
+	NUMBER_CHECK(block_runs(b, &runs), "every literal and a legal distance for every match");
+#endif
 	Bits *const to = &b->bits;
 	Codes codes;
 	make_entries(&codes, l);

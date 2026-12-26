@@ -252,6 +252,66 @@ PROMISE(
 	return bits;
 }
 
+#if defined(CBMC) || defined(WRITER_SAYS)
+/* Recount from the symbols and lengths returned to the caller, before
+ * either numbering loop uses counts. A certificate includes the running
+ * total for an arbitrary width and the space occupied in the tree. */
+typedef struct {
+	uint32_t histogram[WIDEST + 1], space[ALPHABET + 1], through[ALPHABET + 1];
+	int bad;
+} LengthRecord;
+
+#define NUMBER_ENTRY(i) (symbols[i] < size && (!(i) || symbols[(i) - 1] < symbols[i]) && lengths[i] > 0 && lengths[i] <= limit)
+#define NUMBER_SPACE(i) (lengths[i] && lengths[i] <= limit ? 1u << (limit - lengths[i]) : 0u)
+#define LENGTH_PREFIX(m) (r->space[0] == 0 && r->through[0] == 0 && r->through[m] == r->histogram[row] && \
+	r->space[m] <= (m) * (1u << 14) && r->through[m] <= (m) && r->bad >= 0 && r->bad <= n && \
+	(r->bad == n || (r->bad < (m) && !NUMBER_ENTRY(r->bad))) && \
+	whichever(writer_input, m, (r->bad != n || NUMBER_ENTRY(writer_input)) && \
+		r->space[writer_input] <= writer_input * (1u << 14) && r->through[writer_input] <= writer_input && \
+		r->space[writer_input + 1] == r->space[writer_input] + NUMBER_SPACE(writer_input) && \
+		r->through[writer_input + 1] == r->through[writer_input] + (lengths[writer_input] == row)))
+#define NUMBER_COUNTS(end) every(k_, 16, k_ >= (end) || counts[k_] == r->histogram[k_])
+
+int
+webp_lengths(const uint16_t *symbols, int n, const uint8_t *lengths, const uint32_t *counts, int limit, int size,
+	LengthRecord *r, int row)
+PROMISE(
+	needs(n >= 1 && n <= ALPHABET && size >= 1 && size <= ALPHABET && (limit == 7 || limit == WIDEST))
+	needs(object(symbols, sizeof(*symbols) * n) && object(lengths, n) && object(counts, sizeof(*counts) * (WIDEST + 1)))
+	needs(object(r, sizeof(*r)) && row >= 0 && row <= limit)
+	writes(*r)
+	gives(LENGTH_PREFIX(n))
+	gives(returned == (r->bad == n && r->space[n] == (1u << limit) && NUMBER_COUNTS(limit + 1)))
+)
+{
+	memset(r->histogram, 0, sizeof(r->histogram));
+	r->space[0] = r->through[0] = 0;
+	r->bad = n;
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, *r)
+		keeps(i >= 0 && i <= n && LENGTH_PREFIX(i))
+		lessens(n - i)
+	) {
+		if (!NUMBER_ENTRY(i))
+			r->bad = i;
+		if (lengths[i] <= limit)
+			r->histogram[lengths[i]]++;
+		r->through[i + 1] = r->through[i] + (lengths[i] == row);
+		r->space[i + 1] = r->space[i] + NUMBER_SPACE(i);
+	}
+	for (int j = 0; j <= limit; j++)
+	LOOP(
+		writes(j)
+		keeps(j >= 0 && j <= limit + 1 && NUMBER_COUNTS(j))
+		lessens(limit + 1 - j)
+	)
+		if (r->histogram[j] != counts[j])
+			return 0;
+	return r->bad == n && r->space[n] == (1u << limit);
+}
+#endif
+
 INLINE void
 number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, const uint32_t *counts, uint32_t *codes, int size NUMBER_INPUT)
 {
@@ -259,8 +319,14 @@ number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, 
 		NUMBER_CHECK(source.symbols == symbols && source.n == n && source.lengths == lengths && source.counts == counts &&
 			source.codes == codes && source.limit == limit && source.size == size, "number the table of the caller");
 		uint32_t reference[16] = { 0 };
+		LengthRecord recounted;
+		const int alphabet = size == 32 ? CODE_LENGTHS : size == SYMBOLS ? GREENS : size == WIDE_SYMBOLS ? ALPHABET : size;
+		const int valid = webp_lengths(source.symbols, source.n, source.lengths, source.counts, source.limit, alphabet, &recounted, 1);
 		*watch = (NumberWatch) { .width = 2 };
 	)
+#ifdef WRITER_SAYS
+	NUMBER_CHECK(valid, "ordered symbols, a complete tree and its exact histogram");
+#endif
 	uint32_t next[WIDEST + 1] = { 0 };
 	for (int i = 2; i <= limit; i++)
 	LOOP(
@@ -273,14 +339,16 @@ number_codes(const uint16_t *symbols, int n, const uint8_t *lengths, int limit, 
 		next[i] = (next[i - 1] + counts[i - 1]) << 1;
 		NUMBER_PROOF(
 			const int width = watch->width++;
-			reference[width] = 2 * (reference[width - 1] + source.counts[width - 1]);
+			/* The memory proof also covers malformed arguments. Only an
+			 * accepted record uses a count in the functional proof. */
+			reference[width] = 2 * (reference[width - 1] + (valid ? recounted.histogram[width - 1] : source.counts[width - 1]));
 		)
 	}
 	for (int i = 0; i < n; i++)
 	LOOP(
 		writes(i, whole(next), bytes(codes, sizeof(*codes) * size), whole(reference), watch->index, watch->seen, watch->word)
 		keeps(i >= 0 && i <= n && (size > SYMBOLS || CODES(k_, codes, size, limit)))
-		keeps(watch->index == i && NUMBER_MATCH(codes, size))
+		keeps(watch->index == i && NUMBER_NAMED(symbols, i, size) && NUMBER_MATCH(codes, size))
 		keeps(every(r, 16, r > limit || next[r] == reference[r]))
 		lessens(n - i)
 	)

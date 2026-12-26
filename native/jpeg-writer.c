@@ -1857,7 +1857,7 @@ PROMISE(
 	needs(object(c, sizeof(Code)) && CODE(*c) && object(entries, 4 * 256))
 	needs(object(watch, sizeof(*watch)))
 	writes(whole(entries), *watch)
-	gives(watch->width == 17 && watch->at >= 0 && watch->at <= c->symbols && NUMBER_MATCH(entries, 256))
+	gives(watch->width == 17 && watch->at >= 0 && NUMBER_JPEG(c, 17, 0, watch->at) && NUMBER_MATCH(entries, 256))
 )
 {
 	NUMBER_PROOF(
@@ -1871,7 +1871,7 @@ PROMISE(
 		writes(length, code, at, whole(entries), *watch)
 		keeps(length >= 1 && length <= LONGEST + 1 && at >= 0 && at <= c->symbols)
 		keeps(watch->width == length && watch->at == at && !watch->index && watch->next == code)
-		keeps(NUMBER_MATCH(entries, 256))
+		keeps(NUMBER_JPEG(c, length, 0, at) && NUMBER_MATCH(entries, 256))
 		lessens(LONGEST + 1 - length)
 	)
 	{
@@ -1880,7 +1880,7 @@ PROMISE(
 			writes(i, code, at, whole(entries), *watch)
 			keeps(i >= 0 && i <= c->count[length] && at >= 0 && at <= c->symbols)
 			keeps(watch->width == length && watch->at == at && watch->index == i && watch->next == code)
-			keeps(NUMBER_MATCH(entries, 256))
+			keeps(NUMBER_JPEG(c, length, i, at) && NUMBER_MATCH(entries, 256))
 			lessens(c->symbols - at)
 		)
 		{

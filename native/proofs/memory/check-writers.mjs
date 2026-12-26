@@ -38,8 +38,25 @@ const tests = [
     ["deflate_end", "deflate.c", "FINISH_ALIGN(&d->block.bits, 0,", "FINISH_ALIGN(&d->block.bits, 1,",
         /align the final deflate block with zeros/],
 ];
+// Mutate the witness as well. The postcondition at the boundary must
+// detect the omission even after the numbered loops have finished.
+const coverage = [
+    ["block_runs", "deflate-blocks.c", "return r->bad == b->count && r->sum[b->count] + b->run == b->literal_count;",
+        "return r->sum[b->count] + b->run <= b->literal_count;", wrongValue],
+    ["webp_lengths", "vp8l-writer.c", "if (r->histogram[j] != counts[j])",
+        "if (counts[j] && r->histogram[j] != counts[j])", wrongValue],
+    ["make_token_codes", "vp8l-writer.c", "codes, SYMBOLS NUMBER_FROM(WIDEST, SYMBOLS));",
+        "codes, SYMBOLS NUMBER_FROM(WIDEST, SYMBOLS)); watch->seen = 0;", wrongValue],
+    ["number_codes", "jpeg-writer.c", "number_next_row(watch);\n\t\t)\n\t}",
+        "number_next_row(watch);\n\t\t)\n\t}\n\twatch->seen = 0;", wrongValue],
+    ["codes_from", "deflate-blocks.c", "watch->index++;\n\t\t)\n\t}",
+        "watch->index++;\n\t\t)\n\t}\n\tif (writer_symbol >= 0 && writer_symbol < count) codes[writer_symbol] = watch->word = 0;", wrongValue],
+];
 const names = process.argv.slice(2);
-const chosen = tests.filter(([name]) => !names.length || names.includes(name));
+const checkCoverage = names[0] === "--coverage";
+if (checkCoverage) names.shift();
+const cases = checkCoverage ? coverage : tests;
+const chosen = cases.filter(([name]) => !names.length || names.includes(name));
 if (!chosen.length || names.some(n => !chosen.some(([name]) => name === n))) throw new Error("unknown proof");
 
 mkdirSync(build, { recursive: true });
@@ -72,4 +89,9 @@ try {
     }
 } finally {
     rmSync(temp, { recursive: true, force: true });
+}
+if (!checkCoverage && !names.length) {
+    const extra = spawnSync(process.execPath, [import.meta.filename, "--coverage"], { stdio: "inherit" });
+    if (extra.error) throw extra.error;
+    if (extra.status !== 0) process.exitCode = 1;
 }

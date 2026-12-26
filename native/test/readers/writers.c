@@ -16,6 +16,73 @@
 #include "../../vp8l-writer.c"
 #endif
 
+/* These are otherwise safe inputs to the loops. A memory check alone
+ * cannot tell a missing literal or the wrong starting code. */
+static int
+reject_bad_inputs(void)
+{
+#if FAMILY == 1
+	Sequence list[2] = { { .literals = 2, .distance = 29 }, { .literals = 1 } };
+	Block b = { .list = list, .literal_count = 1 };
+	RunRecord runs;
+	if (block_runs(&b, &runs))
+		return 0;                 /* count = run = 0, one omitted literal */
+	b.run = 1;
+	if (!block_runs(&b, &runs))
+		return 0;
+	b.count = 2;
+	b.literal_count = 4;
+	if (!block_runs(&b, &runs))
+		return 0;
+	list[0].distance = 30;
+	if (block_runs(&b, &runs))
+		return 0;
+	list[0].distance = 29;
+	list[1].literals = 0;
+	if (block_runs(&b, &runs))
+		return 0;
+	list[1].literals = 2;
+	if (block_runs(&b, &runs))
+		return 0;
+#elif FAMILY == 4
+	uint16_t symbols[] = { 0, 1, 2 };
+	uint8_t lengths[] = { 1, 2, 2 };
+	uint32_t counts[16] = { 0 };
+	LengthRecord r;
+#define CHECK_TABLE() webp_lengths(symbols, 3, lengths, counts, 7, 19, &r, 2)
+	if (CHECK_TABLE())
+		return 0;                 /* 0, 00, 01 instead of 0, 10, 11 */
+	counts[1] = 1;
+	counts[2] = 2;
+	if (!CHECK_TABLE())
+		return 0;
+	symbols[1] = 2;
+	if (CHECK_TABLE())
+		return 0;
+	symbols[1] = 3;
+	if (CHECK_TABLE())
+		return 0;
+	symbols[1] = 1;
+	symbols[2] = 19;
+	if (CHECK_TABLE())
+		return 0;
+	symbols[2] = 2;
+	lengths[0] = 0;
+	if (CHECK_TABLE())
+		return 0;
+	lengths[0] = 8;
+	if (CHECK_TABLE())
+		return 0;
+	lengths[0] = 2;
+	counts[1] = 0;
+	counts[2] = 3;
+	if (CHECK_TABLE())
+		return 0;                 /* right histogram, incomplete code */
+#undef CHECK_TABLE
+#endif
+	return 1;
+}
+
 /* Compare the pending bits and the final bytes. The initial value of the
  * unused bits in deflate is deliberately nonzero. JPEG's first output
  * piece holds a chunk of exactly 128 bytes in the worst case. */
@@ -115,6 +182,10 @@ stream(int compressed, int words, unsigned count, uint64_t value, unsigned size)
 int
 main(void)
 {
+	if (!reject_bad_inputs()) {
+		fprintf(stderr, "invalid input accepted by writer %d\n", FAMILY);
+		return 1;
+	}
 	int size, n;
 	unsigned count = 0;
 	while (scanf("%d%d", &size, &n) == 2) {
@@ -154,8 +225,26 @@ main(void)
 			widths[s] = width;
 #endif
 		}
+#if FAMILY == 4
+		/* Exercise the real producer as well as the valid tables sent
+		 * from Lean. Include the zero-weight companion of a wide symbol. */
+		if (n >= 2) {
+			const int limit = size == 19 ? 7 : 15, room = size == 19 ? 32 : WIDE_SYMBOLS;
+			uint32_t weights[WIDE_SYMBOLS], histogram[16];
+			uint8_t made[WIDE_SYMBOLS];
+			LengthRecord r;
+			for (int i = 0; i < n; i++)
+				weights[i] = !i && n == 2 ? 0 : 1 + (i * 413u + count) % 997;
+			make_lengths(weights, n, room, limit, made, histogram);
+			if (!webp_lengths(ids, n, made, histogram, limit, size, &r, limit)) {
+				fprintf(stderr, "make_lengths returned an invalid table for %d symbols\n", n);
+				return 1;
+			}
+		}
+#endif
 		for (int i = 0; i < n || (!i && !n); i++) {
 			NumberWatch w;
+			writer_input = i;
 			writer_symbol = n ? ids[i] : 0;
 #if FAMILY == 1
 			codes_from(widths, size, out, &w);
