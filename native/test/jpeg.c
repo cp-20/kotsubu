@@ -2090,9 +2090,10 @@ check_header_end(void)
 /* A block with all its coefficients has no code that ends it. Here the code
  * behind such a block looks like one, because the same bits mean that the next
  * first coefficient stays the same. FAR_VALUES: there are larger values behind many
- * zeros instead of zeros alone. For a smaller picture, not all of them are needed.
- * LONG_RESTS: the blocks are almost empty, and in front of restart markers there can
- * be so many bytes without a meaning that several parts of a stream have nothing else. */
+ * zeros instead of zeros alone, also at the end of such a block. For a smaller
+ * picture, not all of them are needed. LONG_RESTS: the blocks are almost empty, and
+ * in front of restart markers there can be so many bytes without a meaning that
+ * several parts of a stream have nothing else. */
 enum { FULL_BLOCKS, FAR_VALUES, LONG_RESTS, BLOCK_KINDS };
 
 static void
@@ -2139,7 +2140,7 @@ check_full_blocks(int kind)
 		int left = some(100) < (unsigned) full ? 63 : some(kind == LONG_RESTS ? 3 : 64);
 		const int ends = left < 63;
 		while (left > 0) {
-			const int zero = left > 1 && !some(6), zeros = left > 16 && !some(far ? 4 : 20);
+			const int zero = left > 1 && !some(6), zeros = left > run && !some(far ? 4 : 20);
 			write_bits(&w, zeros ? 14 : zero ? 6 : 2, zeros ? 4 : 2 + zero);
 			write_bits(&w, some(1 << 16), zeros ? size : 1);
 			left -= zeros ? run + 1 : 1 + zero;
