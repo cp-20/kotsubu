@@ -173,8 +173,9 @@ async function main([folder, ...names]) {
     const onlyWays = folder === "--ways", onlyNames = folder === "--repeats";
     if (onlyWays || onlyNames) folder = names.shift();
     for (const list of [PROOFS, FAULTS]) if (new Set(list.map(({ title }) => title)).size < list.length) stop("Two proofs have the same name.");
+    const unknown = names.filter(x => !PROOFS.some(({ title, name }) => x === title || x === name));
+    if (unknown.length) stop(`There is no proof ${unknown.join(", ")}.`);
     const proofs = PROOFS.filter(({ title, name }) => !names.length || names.includes(title) || names.includes(name));
-    if (!proofs.length) stop("There is no such proof.");
     if (folder === "--subjects") return console.log([...new Set(proofs.map(({ subject }) => subject))].sort().join(" "));
     useDirectory(directory = folder);
     checkSources();

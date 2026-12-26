@@ -44,6 +44,15 @@ compile_all() { # DIRECTORY SUBJECT...
     printf '%s\n' "${@:2}" | xargs -P "$(nproc)" -I{} bash -euo pipefail -c "compile $1 {}"
 }
 
+# Compile what these proofs need, or all of them.
+compile_for() { # DIRECTORY [NAME...]
+    local subjects
+    # An unknown name ends prove.sh here, because this is an assignment of its own.
+    subjects=$(node test/prove-all.mjs --subjects "${@:2}")
+    # shellcheck disable=SC2086
+    compile_all "$1" FAULTS $subjects
+}
+
 # Run something, unless it was right before with the same programs and data.
 once() { # NAME "PROGRAM..." "DATA..." COMMAND...
     local used versions key
@@ -67,10 +76,9 @@ instructions() {
 FEW="resize_half(1, 1, 'hidden');resize_add(1, 1);png_rows(2, 8, 1, (4), 'waits');jpeg_reduce(2, 0.5001);lossy_prediction('DC');lossy_submode"
 export FEW
 slices() {
-    local titles subjects
+    local titles
     IFS=';' read -ra titles <<< "$FEW"
-    read -ra subjects <<< "$(node test/prove-all.mjs --subjects "${titles[@]}")"
-    compile_all slices FAULTS "${subjects[@]}"
+    compile_for slices "${titles[@]}"
     SLICES=$tmp/slices node --test --test-reporter=dot test/slices.test.mjs
 }
 tools() {
@@ -90,13 +98,8 @@ twins() {
     node test/twins.mjs --sources
     once twins "twins.mjs replay.mjs" "$(echo "$tmp"/twins/*.{wat,map})" both_twins
 }
-compile_proofs() { # NAME...
-    local subjects
-    read -ra subjects <<< "$(node test/prove-all.mjs --subjects "$@")"
-    compile_all proofs FAULTS "${subjects[@]}"
-}
 ways() {
-    compile_proofs
+    compile_for proofs
     node test/prove-all.mjs --ways "$tmp/proofs"
 }
 proofs() { # NAME...
@@ -122,7 +125,7 @@ if [[ $# != 0 ]]; then
         "$1"
         exit
     fi
-    compile_proofs "$@"
+    compile_for proofs "$@"
     proofs "$@" & wait "$!" || failed=1
     refusals
     exit "$failed"
