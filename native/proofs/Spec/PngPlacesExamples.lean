@@ -74,6 +74,12 @@ def check (w h bits : Nat) (interlaced : Bool) (data : File) : Bool :=
 
 def small : Layout := ⟨5, 5, true, true⟩
 
+-- Only a prefix was delivered. A missing pixel, unlike the suffix, matters.
+def one : Layout := ⟨1, 1, true, true⟩
+#guard imageRight one 8 (file [0, 1, 99]) (read (gray one 8) 1 1 true [[0], [], [1]])
+#guard !imageRight one 8 (file [0, 1, 99]) (read (gray one 8) 1 1 true [[0]])
+#guard imageRight small 8 seven (read (gray small 8) 5 5 true [seven.data.toList.take 36])
+
 -- Lose a byte at a part boundary, reverse the passes, or eat the suffix.
 #guard !bytesRight small 8 seven (scan 5 5 8 (passes true) [seven.data.toList.take 3, seven.data.toList.drop 4])
 #guard !bytesRight small 8 seven (scan 5 5 8 (passes true).reverse [seven.data.toList])
