@@ -89,6 +89,19 @@ test("only the code without promises is there for the list of calls", () => {
     assert.equal(source.promise("first", "__CPROVER_requires"), " __CPROVER_requires ( n > LEFT )");
 });
 
+test("functions of other files only count if they have a promise, and unknown functions keep their declaration", () => {
+    const source = new Source(`# 1 "b.h"
+int __CPROVER_uninterpreted_f(int a);
+static int g(int a) __CPROVER_requires(__CPROVER_uninterpreted_f(a)) { return a; }
+static int h(int a) { return a; }
+# 1 "a.c"
+int k(void) { return g(1) + h(2); }
+`), { functions, promised } = source.used(name => name === "a.c");
+    assert.deepEqual([...functions].sort(), [["g", "b.h"], ["k", "a.c"]]);
+    assert.deepEqual(promised, ["g"]);
+    assert.ok(source.slice("k();", new Set(["g"])).includes("int __CPROVER_uninterpreted_f(int a);"));
+});
+
 /** What the parser says about promises with these conditions */
 const promising = (...gives) => `# 7 "x.c"\nint f(int n)${gives.map(g => ` __CPROVER_ensures(${g.replaceAll("returned", "__CPROVER_return_value")})`).join("")};\n`;
 
@@ -189,6 +202,40 @@ test("a caller checks the words of a promise itself if the proof of that is abou
     const { status, stdout } = prove("second");
     assert.equal(status, 1);
     assert.match(stdout, /^FAILED second .*\n.*arithmetic overflow on signed \+ in n_wrapper \+ 1/m);
+});
+
+test("a caller checks what the proof of a function with \"choose\" only looks at for one entry", cbmc, t => {
+    const prove = tree(t, { "entry.c": `anything(any_entry);
+#define RIGHT whichever(any_entry, 9, 1u << 40 * any_entry == 1u << 40 * any_entry)
+
+/* Proof: choose */
+static int entry(int at) PROMISE(needs(at == 0 && choose(any_entry, at) && RIGHT) writes() gives(returned == at)) { return at; }
+
+int first(int n) PROMISE(needs(1) writes()) { return n + entry(0) - n; }
+` });
+    assert.match(prove("entry").stdout, /^proven entry \(entry\.c\)/m);
+    const { status, stdout } = prove("first");
+    assert.equal(status, 1);
+    assert.match(stdout, /^FAILED first .*\n.*shift distance too large in 1u << 40 \* any_entry/m);
+});
+
+test("only a proof with \"values\" shows what a promise says to others with this option", cbmc, t => {
+    const files = option => ({ "two.c": `#ifdef VALUES
+#define tells(...) gives(__VA_ARGS__)
+#else
+#define tells(...)
+#endif
+
+/* It isn't 2.${option} */
+static int one(int n) PROMISE(needs(1) writes() tells(returned == 2)) { return n - n + 1; }
+
+/* Proof: values */
+int two(int n) PROMISE(needs(1) writes() gives(returned == 2)) { return one(n); }
+` });
+    const { status, stdout } = tree(t, files(""))("two");
+    assert.equal(status, 1);
+    assert.match(stdout, /^FAILED two .*\n +Only proofs with "values" see all that is promised by one\./m);
+    assert.match(tree(t, files(" Proof: values"))("one").stdout, /^FAILED one /m);
 });
 
 test("what other files have to know about a proof stands next to the promise", cbmc, t => {
