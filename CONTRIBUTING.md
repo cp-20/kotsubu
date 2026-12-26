@@ -51,7 +51,7 @@ npm run bench -- --smoke
 | `npm run test:pack` | Pack, install offline in an empty project, run Node.js and use Wrangler dry runs with local workerd for both entries |
 | `npm run check` | The preceding three checks |
 | `npm run test:native` | [Checks of the C code](native/test/) against exact models and [other libraries](native/test/references.sh) for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/correctness.md) with Lean, z3 and CBMC. Byte comparisons with checked-in generated code. For a part of it, use `bash scripts/one-cpu.sh bash scripts/test-native.sh codecs`, `simd` or `module` |
-| `npm run test:memory` | Only the [memory proofs](native/proofs/memory/) with CBMC, on all CPUs. They take 13 hours of CPU time at first. A proof only runs again if its function or something that it needs has changed; comments don't count |
+| `npm run test:memory` | Only the [memory proofs](native/proofs/memory/) with CBMC, on all CPUs. They take 10 hours of CPU time at first. A proof only runs again if its function or something that it needs has changed; comments don't count |
 | `npm run test:formats` | [Files of all formats](native/test/readers/), valid and damaged, from random writers, ffmpeg and libvips. The package, the definitions in Lean, ffmpeg and libvips have to show the same pixels, times and repetitions, and results have to be right by the definitions |
 | `node test/svg-prices.mjs` | How long the module works on SVG files that use one thing as often as possible, until it refuses them. It takes about 20 minutes and doesn't run in CI. Use it after changes in [native/svg](native/svg/) or of its [prices](native/svg/work.h), and add new elements and attributes to it |
 | `node native/test/passes.mjs` | The rounds of each loop in the raster module, compared with [a table](native/test/passes.txt). CI uses random files and the files of the C and format tests. Each loop must run or have a reason why it cannot. The check also finds entries for loops that are gone |
@@ -167,6 +167,10 @@ samples miss a mistake that needs a rare combination of them.
 - If such a proof fails, the message has the line, and tells in the words of
   `contracts.h` what isn't always true there. It also has the command that shows
   how this can happen.
+- The proof also checks the calculations in a promise, from left to right. So
+  say how large the numbers are before you use them, for example
+  `n <= MOST && size >= 16 * n`. If `gives()` begins with a condition about the
+  returned value, both sides of it have to be possible.
 - Before each merge, run `npm run test:memory` on the merged state, and not only
   the proofs of the files that have changed: a change in one file can take away
   the proof of a function in another. It remembers what it has proven. With 8
@@ -178,8 +182,8 @@ samples miss a mistake that needs a rare combination of them.
   a product of two variables. [lines.h](native/lines.h) has facts about these.
   Otherwise, move a part of the function to a `static inline` function with a
   promise of its own. If no part is slower than the others, "parts" in the
-  comment of the function divides its checks into several proofs, see the
-  options in `prove.mjs`.
+  comment of the function divides its checks into several proofs, and "separate"
+  often helps if a promise has many conditions, see the options in `prove.mjs`.
 - For a new size rule, add its definition to `Rules.lean`, what it's good for to
   `Claims.lean`, and the proof to one of the other files. Then write the
   generated files again, as `native/proofs/check.sh` does for the comparison.
