@@ -164,7 +164,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1/3, 2/3, 3/3, programs]
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6, programs]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
