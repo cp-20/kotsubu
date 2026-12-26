@@ -94,19 +94,24 @@ function translated({ source, target, space, what, functions, memberArrays = fal
             return `any.${camel(name.slice(4))}`;
         }
         if (!symbol.isStaticLifetime) fail(x, "unknown variable");
-        if (follow(symbol.type).namedSub?.["#constant"] || symbol.type.namedSub?.["#constant"] || symbol.type.sub?.[0]?.namedSub?.["#constant"]) {
+        if (isConstant(symbol.type)) {
             if (symbol.value.id === "struct") {
                 const own = leanType(symbol.type, name);
                 constants.set(camel(name), `def ${camel(name)} : ${own} := ${value(symbol.value)}`);
                 return camel(name);
             }
             if (symbol.value.id !== "array") fail(symbol.value, "unknown table");
-            tables.set(camel(name), `def ${camel(name)} : Array ${leanType(symbol.type.sub[0])} := #[${symbol.value.sub.map(value).join(", ")}]`);
+            tables.set(camel(name), `def ${camel(name)} : ${tableType(symbol.type)} := ${value(symbol.value)}`);
             return camel(name);
         }
         used.State.set(camel(name), leanType(symbol.type, name));
         return `s.${camel(name)}`;
     };
+
+    /** A table is an array of numbers or of smaller tables. */
+    const tableType = t => t.id === "array" ? `Array ${t.sub[0].id === "array" ? `(${tableType(t.sub[0])})` : leanType(t.sub[0])}` : leanType(t);
+    const isConstant = t => Boolean(t.namedSub?.["#constant"] || follow(t).namedSub?.["#constant"]) || t.id === "array" && isConstant(t.sub[0]);
+    const isTable = x => x.id === "index" ? isTable(x.sub[0]) : x.id === "symbol" && tables.has(value(x));
 
     /** A number that is known now, or null */
     const constant = x => {
@@ -144,7 +149,8 @@ function translated({ source, target, space, what, functions, memberArrays = fal
             const own = leanType(typeOf(x));
             return `({ ${members(type).map(([c, i]) => `${camel(c.namedSub.name.id)} := ${value(x.sub[i])}`).join(", ")} } : ${own})`;
         }
-        case "index": return follow(typeOf(a)).id === "array" && tables.has(value(a)) ? `${value(a)}[${natural(b)}]!` : `(${value(a)} ${natural(b)})`;
+        case "array": return `#[${x.sub.map(value).join(", ")}]`;
+        case "index": return isTable(a) ? `${value(a)}[${natural(b)}]!` : `(${value(a)} ${natural(b)})`;
         case "typecast": return converted(a, type, x);
         case "if": return `((if ${value(a)} then ${value(b)} else ${value(c)}) : ${leanType(type)})`;
         case "=": return `(${value(a)} == ${value(b)})`;
