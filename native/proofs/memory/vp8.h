@@ -50,6 +50,8 @@ static struct {
 	uint32_t at, range;
 	uint64_t value;
 } said_start;
+/* The partition of this row had no byte from the start, so nothing can come from it. */
+static int said_empty;
 
 /* The blocks of a macroblock. With 2 bits for each one: how many of the neighbours in other
  * macroblocks have levels, and EMPTY, ONE or MANY */
@@ -437,6 +439,98 @@ vp8_says_second(const int16_t levels[16])
 /* A level of brightness that second_transform() doesn't change */
 #define VP8_OTHERS(blocks) (blocks)[(any_block - 1) & 15][any_place & 15 ? any_place & 15 : 1]
 
+/* ---- From levels to changes ---- */
+
+/* What the last transform of a block had at any_place: the level, its step, and what it became. If it
+ * looked at the first level only, it was alone. */
+static struct {
+	int calls, level, step, result, alone;
+} said_transform;
+/* The same for the block of first levels, and what any_block got from there */
+static struct {
+	int calls, level, step, first;
+} said_second;
+/* The transform of any_block */
+static struct {
+	int calls, level, step, result, alone;
+} said_change;
+/* The number that the blocks of transform_blocks() begin with */
+static int said_part_from;
+#define VP8_SAID_CHANGES said_transform, said_second, said_change
+#define VP8_PLACE_IN (any_place & 15)
+
+static void
+vp8_says_transform(const int16_t b[16], int step, int alone)
+{
+	said_transform.calls += said_transform.calls < 2;
+	said_transform.level = b[VP8_PLACE_IN];
+	said_transform.step = (uint16_t) step;
+	said_transform.alone = alone;
+}
+#define vp8_says_transformed(b) ((void) (said_transform.result = (b)[VP8_PLACE_IN]))
+/* The step of any_place in both vectors of transform_block() */
+#define VP8_STEP(first, others) (uint16_t) ((VP8_PLACE_IN < 8 ? (first) : (others)).h[VP8_PLACE_IN & 7])
+
+/* If there was a transform since the last call, it was for this block. */
+static void
+vp8_says_changed(int i)
+{
+	if (i == any_block && said_transform.calls) {
+		said_change.calls += said_change.calls < 2 ? said_transform.calls : 0;
+		said_change.level = said_transform.level;
+		said_change.step = said_transform.step;
+		said_change.result = said_transform.result;
+		said_change.alone = said_transform.alone;
+	}
+	said_transform.calls = 0;
+}
+
+static void
+vp8_says_second_transform(const int16_t levels[16], const uint16_t steps[2])
+{
+	said_second.calls += said_second.calls < 2;
+	said_second.level = levels[VP8_PLACE_IN];
+	said_second.step = steps[VP8_PLACE_IN > 0];
+}
+#define vp8_says_firsts(blocks) ((void) (said_second.first = (blocks)[(any_block - 1) & 15][0]))
+
+/* In transform_blocks(): what is known about any_block, and its number at any_place */
+#define vp8_says_part(from) ((void) (said_part_from = (from)))
+#define VP8_IN_PART ((unsigned) any_block - said_part_from)
+#define VP8_FOUND_IN(found) (VP8_IN_PART < 16 ? (int) ((found) >> 2 * VP8_IN_PART & 3) : 0)
+#define VP8_BLOCK_IN(blocks, found) (blocks)[VP8_IN_PART & (7 | ((found) >> 16 != 0) * 8)][any_place & 15]
+/* It was transformed once, or not at all without these bits. */
+#define VP8_BLOCK_CHANGED(now, steps, bits, was) ((bits) ? said_change.calls == 1 && said_change.level == (was) && said_change.result == (now) && \
+	said_change.step == (steps)[VP8_PLACE_IN > 0] && said_change.alone == !((bits) & MANY) : said_change.calls == 0 && (now) == (was))
+#define VP8_CHANGE_STAYS (said_change.calls == entered(said_change.calls) && said_change.level == entered(said_change.level) && \
+	said_change.step == entered(said_change.step) && said_change.result == entered(said_change.result) && said_change.alone == entered(said_change.alone))
+
+/* Nothing of this macroblock is transformed yet. */
+#define VP8_UNCHANGED (said_transform.calls == 0 && said_second.calls == 0 && said_change.calls == 0)
+#define vp8_says_unchanged() ((void) (said_transform.calls = said_second.calls = said_change.calls = 0))
+
+/* What any_block gets from the block of first levels */
+#define VP8_FIRST (said_second.calls ? said_second.first : 0)
+/* The two bits of a block fit to its levels. */
+#define VP8_BITS_FIT(next) (!VP8_IN(0, BLOCKS) || any_block >= (next) || ((said_blocks.found >> 2 * any_block & 3) == EMPTY ? said_blocks.level == 0 : \
+	(said_blocks.found >> 2 * any_block & 3) == ONE ? any_place == 0 || said_blocks.level == 0 : (said_blocks.found >> 2 * any_block & 3) == MANY))
+/* The level that has to be transformed */
+#define VP8_TO_CHANGE (VP8_BLOCK_HAS_PLACE ? said_blocks.level : VP8_FIRST)
+/* The block of first levels had one transform, with its own levels and steps, or it has no level. */
+#define VP8_SECOND_IS(done, steps) (any_block != 0 || any_place < 0 || any_place > 15 || (!said_second.calls ? !(done) || !said_blocks.large || said_blocks.level == 0 : \
+	said_second.calls == 1 && said_blocks.large && said_second.level == said_blocks.level && said_second.step == (steps)[SECOND][any_place > 0]))
+/* So did any_block, and `now` is still what has come out. Without a transform, there is nothing to add. */
+#define VP8_CHANGE_IS(now, steps) (!VP8_IN(1, BLOCKS) || (said_change.calls == 0 ? VP8_TO_CHANGE == 0 && (now) == 0 : \
+	said_change.calls == 1 && said_change.level == VP8_TO_CHANGE && said_change.result == (now) && \
+	said_change.step == (steps)[any_block >= 17 ? COLOR : said_blocks.large ? WITHOUT_FIRST : COMPLETE][any_place > 0] && \
+	(!said_change.alone || any_place == 0 || said_change.level == 0)))
+
+/* In read_quickly(): that is so for the blocks before the next one. The others still wait for it. */
+#define VP8_FIRSTS_ARE(levels, first) (!VP8_IN(1, 17) || !said_blocks.large || (levels)[any_block][0] == (first))
+#define VP8_CHANGES_UP_TO(levels, steps, second) (VP8_BITS_FIT(said_blocks.next) && said_transform.calls == 0 && \
+	((second) ? VP8_SECOND_IS(1, steps) : said_second.calls == 0) && (!VP8_IN(1, BLOCKS) || (any_block < said_blocks.next ? \
+		VP8_CHANGE_IS((levels)[any_block][any_place], steps) : said_change.calls == 0 && VP8_FIRSTS_ARE(levels, VP8_FIRST))))
+
 /* ---- Macroblocks behind each other ---- */
 
 /* This is `next` of ../Spec/Vp8LevelRows.lean: which blocks have levels in the last macroblock of
@@ -450,6 +544,7 @@ static struct {
 static struct {
 	uint32_t at, range, end;     /* The end never changes. */
 	uint64_t value;
+	int missing;                 /* It's empty. */
 } said_part;
 
 /* What a macroblock with these blocks adds to the contexts of the one below, and of the one on the right */
@@ -505,6 +600,7 @@ vp8_says_begins(const Bools *b)
 	said_start.value = said_bools.value;
 	said_start.range = said_bools.range;
 	said_bools.missing = 0;
+	vp8_says_unchanged();
 }
 
 /* It goes back there. */
@@ -515,6 +611,7 @@ vp8_says_again(const Bools *b)
 	said_bools.value = said_start.value;
 	said_bools.range = said_start.range;
 	said_bools.missing = 0;
+	vp8_says_unchanged();
 	__CPROVER_assert(VP8_BOOLS(b), "the macroblock is read again from its start");
 }
 
@@ -523,13 +620,13 @@ static void
 vp8_says_new_row(const Bools *b, int part, int parts)
 {
 	__CPROVER_assert(part == said_rows.y % parts, "the row is in this partition");
-	__CPROVER_assert(part != any_part || (b->at == said_part.at && b->value == said_part.value && b->range == said_part.range && b->end == said_part.end), "it goes on where it was, up to the same end");
+	__CPROVER_assert(part != any_part || (b->at == said_part.at && b->value == said_part.value && b->range == said_part.range && b->end == said_part.end && b->missing == said_part.missing), "it goes on where it was, up to the same end");
 	said_rows.x = 0;
 	said_rows.left = 0;
 	said_bools.at = b->at;
 	said_bools.value = b->value;
 	said_bools.range = b->range;
-	said_bools.missing = 0;
+	said_empty = b->missing;
 }
 
 static void
@@ -539,6 +636,7 @@ vp8_says_row_end(const Bools *b, int part)
 		said_part.at = b->at;
 		said_part.value = b->value;
 		said_part.range = b->range;
+		said_part.missing = 0;
 	}
 	said_rows.y++;
 }
@@ -555,6 +653,7 @@ vp8_says_opened(const Bools *parts, int last_part)
 		said_part.range = b->range;
 		said_part.end = b->end;
 		said_part.value = b->value;
+		said_part.missing = b->missing;
 	}
 }
 
@@ -566,6 +665,9 @@ vp8_says_opened(const Bools *parts, int last_part)
 /* The first number of a block of brightness can come from the block of first levels. If it isn't 0, all others change. So the
  * proofs look at it, too. */
 #define VP8_FIRST_OF_Y(c) (c)->y[(any_block - 1) & 15][0]
+#define VP8_IN_CHANGES(c) (any_block == 0 ? VP8_IN_SECOND(c) : any_block < 17 ? VP8_IN_Y(c) : VP8_IN_COLOR(c))
+/* The levels are still there, and nothing else. */
+#define VP8_ONLY_LEVELS(c) (!VP8_IN(0, BLOCKS) || (VP8_IN_CHANGES(c) == (VP8_BLOCK_HAS_PLACE ? said_blocks.level : 0) && (!said_blocks.large || !VP8_IN(1, 17) || VP8_FIRST_OF_Y(c) == 0)))
 #define VP8_NO_CHANGE(c) ((!VP8_IN(1, 17) || VP8_FIRST_OF_Y(c) == 0) && (!VP8_IN(0, 1) || VP8_IN_SECOND(c) == 0) && (!VP8_IN(1, 17) || VP8_IN_Y(c) == 0) && (!VP8_IN(17, BLOCKS) || VP8_IN_COLOR(c) == 0))
 /* The same for levels in a loop. In a promise, CBMC would not follow this index behind the first member of Changes. */
 #define VP8_NO_LEVEL(levels) ((!VP8_IN(0, BLOCKS) || (levels)[any_block][any_place] == 0) && (!VP8_IN(1, 17) || (levels)[any_block][0] == 0))
@@ -580,14 +682,15 @@ vp8_says_opened(const Bools *parts, int last_part)
 /* The reader has the right probabilities. */
 #define VP8_RIGHT_CHANCES(d) (VP8_ALL_CHANCES((d)->chances) && ((d)->tables == NULL || VP8_ALL_TABLES((d)->tables)))
 /* A partition where the next macroblock can begin */
-#define VP8_CAN_BEGIN(b) (VP8_LOADED(b, (b)->value) && !(b)->missing)
+#define VP8_CAN_BEGIN(b) (VP8_LOADED(b, (b)->value) && (!(b)->missing || said_empty))
 /* All between two rows: the probabilities, the changes, which row is next, the blocks above it, and the partitions */
 #define VP8_KNOWN_NUMBERS(d) (VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(&(d)->changes))
 #define VP8_KNOWN_ROW(d) (said_rows.y == (d)->next && (!VP8_HAS_COLUMN(d) || VP8_FULL_ABOVE(d) == VP8_ABOVE(said_rows.above)))
-#define VP8_KNOWN_PARTS(d) (((d)->last_part & ((d)->last_part + 1)) == 0 && every(part, 8, part > (d)->last_part || VP8_CAN_BEGIN(&(d)->parts[part])) && \
+#define VP8_KNOWN_PARTS(d) (((d)->last_part & ((d)->last_part + 1)) == 0 && every(part, 8, part > (d)->last_part || VP8_LOADED(&(d)->parts[part], (d)->parts[part].value)) && \
 	(any_part < 0 || any_part > (d)->last_part || ((d)->parts[any_part].at == said_part.at && (d)->parts[any_part].value == said_part.value && \
-		(d)->parts[any_part].range == said_part.range && (d)->parts[any_part].end == said_part.end)))
-#define VP8_SAID_ROWS VP8_SAID_BLOCKS, said_rows, said_start
+		(d)->parts[any_part].range == said_part.range && (d)->parts[any_part].end == said_part.end && \
+		(d)->parts[any_part].missing == said_part.missing)))
+#define VP8_SAID_ROWS VP8_SAID_BLOCKS, VP8_SAID_CHANGES, said_part_from, said_rows, said_start, said_empty
 /* What vp8_open() says at its end, and promises for the first row */
 #define VP8_OPEN_LEVELS(d) vp8_says_opened((d)->parts, (d)->last_part)
 #define VP8_OPEN_LEVELS_MEANS(d) writes(said_rows, said_part) \

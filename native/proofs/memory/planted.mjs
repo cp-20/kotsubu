@@ -1,0 +1,82 @@
+// Would the proofs notice a wrong reader, or a wrong program that follows it? Each mistake here is planted in a copy of the
+// sources. In a reader, prove.mjs has to refuse this function because a promise isn't kept. In the program that says what is
+// right (vp8.h), Lean has to refuse that it is the one of the definition.
+//     node native/proofs/memory/planted.mjs [--lean] [--shard 1/4] [WORDS...]
+// --lean takes the mistakes in the program, and WORDS only those with any of these words in their description.
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+const native = resolve(import.meta.dirname, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native"));
+const { values: { shard, lean }, positionals: words } = parseArgs({ allowPositionals: true, options: { shard: { type: "string", default: "1/1" }, lean: { type: "boolean" } } });
+
+// What is wrong, the file, the function, and the code before and after
+const levels = "vp8/levels.c", inReader = [
+    ["no part of a macroblock gets changes", "vp8/tokens.h", "read_quickly", "*parts = parts_of(*found, spread);", "*parts = 0;"],
+    ["a macroblock isn't read", "vp8/decoder.c", "read_levels", "	const Bools start = *b;\n", "	const Bools start = *b;\n	if (x >= 0)\n		return 0;\n"],
+    ["changes stay when a macroblock is read again", "vp8/decoder.c", "read_levels", "			memset(&d->changes, 0, sizeof(d->changes));\n", ""],
+    ["the range stays when a macroblock is read again", "vp8/decoder.c", "read_levels", "			b->range = start.range;\n", ""],
+    ["the bits stay when a macroblock is read again", "vp8/decoder.c", "read_levels", "			b->value = start.value;\n", ""],
+    ["the place in the data stays when a macroblock is read again", "vp8/decoder.c", "read_levels", "			b->at = start.at;\n", ""],
+    ["a skipped macroblock forgets the last block of first levels", "vp8/decoder.c", "next_macroblock", "above->full &= small;", "above->full = 0;"],
+    ["a skipped macroblock keeps its neighbour on the left", "vp8/decoder.c", "next_macroblock", "		d->left.full &= small;\n", ""],
+    ["blocks of colors keep their changes", "vp8/decoder.c", "draw", "draw_colors(b, c, parts >> 1,", "draw_colors(b, c, parts & 1,"],
+    ["the row begins with the neighbour of the last one", "vp8/decoder.c", "set_outside", "	memset(&d->left, 0, sizeof(d->left));\n", ""],
+    ["no row can be read", "vp8/decoder.c", "vp8_more", "	*part = b;\n", "	return 0;\n	*part = b;\n"],
+    ["a partition begins again in each row", "vp8/decoder.c", "vp8_more", "	*part = b;\n", ""],
+    ["the first partition has all rows", "vp8/decoder.c", "vp8_more", "&d->parts[d->next & d->last_part], b", "&d->parts[0], b"],
+    ["the last macroblock of a row is missing", "vp8/decoder.c", "vp8_more", "		if (!next_macroblock(d, &b, x))", "		if (x < d->across - 1 && !next_macroblock(d, &b, x))"],
+];
+// The same with the module of Lean that has to refuse it
+const program = "proofs/memory/vp8.h", inProgram = [
+    ["two places have each other's probabilities", program, "Spec.Vp8Same", "vp8_says_bands[16] = { 0, 1, 2, 3, 6, 4, 5,", "vp8_says_bands[16] = { 0, 1, 2, 3, 6, 5, 4,"],
+    ["a level of 2 counts like 1 for the next one", program, "Spec.Vp8Same", "said_size.least > 1 ? 2 : 1", "said_size.least > 2 ? 2 : 1"],
+    ["a block can end behind a zero", program, "Spec.Vp8Same", "said.status = context ? VP8_COMPLETE : VP8_WRONG;", "said.status = VP8_COMPLETE;"],
+    ["the sign is the wrong way around", program, "Spec.Vp8Same", "one ? -said_size.least : said_size.least", "one ? said_size.least : -said_size.least"],
+    ["one probability of large levels is wrong", program, "Spec.Vp8Same", "254, 254, 243, 230, 196, 177, 153", "254, 254, 243, 230, 196, 177, 154"],
+    ["the blocks above are the wrong ones", program, "Spec.Vp8SameRows", "((full) >> 24 & 0x154)", "((full) >> 22 & 0x154)"],
+    ["the macroblock on the left has no block of first levels", program, "Spec.Vp8SameRows", "#define VP8_LEFT(full) (((full) & 1) + ", "#define VP8_LEFT(full) ("],
+    ["the last block of first levels is forgotten", program, "Spec.Vp8SameRows", "((large) ? (full) : ((before) & 1) | ((full) & ~1ull))", "(full)"],
+    ["the levels above are those of the column before", program, "Spec.Vp8SameRows", "	if (x == any_column)\n		said_rows.above", "	if (x == any_column + 1)\n		said_rows.above"],
+    ["the contexts ignore the left side", program, "Spec.Vp8SameRows", "	said_rows.outside = above + left;", "	said_rows.outside = above;"],
+];
+const mistakes = (lean ? inProgram : inReader).filter(([what]) => !words.length || words.some(w => what.includes(w)));
+
+/** What refuses this function, and why, or everything that prove.mjs says. A program that doesn't compile, a crash or too little time say
+    nothing about the promise. */
+function promises(folder, name) {
+    const { stdout, stderr, status } = spawnSync("node", [join(folder, "native/proofs/memory/prove.mjs"), "--lines", "8", "--limit", "900", name],
+        { encoding: "utf8", env: { ...process.env, BUILD_DIR: build } }), all = stdout + stderr;
+    const [, reasons] = all.match(new RegExp(`FAILED ${name} \\(${levels}\\)[^\\n]*\\n((?:    .*\\n)*)`)) ?? [];
+    return { refused: status && reasons && / this gives\(\)|this needs\(\)|this (?:keeps|promise)|Check ensures clause of contract|:\d+: /.test(reasons) && !/error:|takes more than|Invariant check failed/.test(reasons), reasons: reasons ?? all.slice(-1500) };
+}
+
+/** The same with Lean. The mistake has to be in a proof, and not in the translation. */
+function definitions(folder, name) {
+    execFileSync("node", [join(folder, "native/proofs/memory/lean.mjs"), "--write"]);
+    const { stdout, stderr, status } = spawnSync("lake", ["build", name], { cwd: join(folder, "native/proofs"), encoding: "utf8" }), all = stdout + stderr;
+    const errors = all.split("\n").filter(l => l.startsWith("error: Spec/"));
+    return { refused: status && errors.length && errors.every(l => l.startsWith(`error: ${name.replace(".", "/")}.lean`)), reasons: errors.length ? errors.slice(0, 3).join("\n") : all.slice(-1500) };
+}
+
+const [part, parts] = shard.split("/").map(Number);
+let failures = 0;
+mkdirSync(build, { recursive: true });
+for (const [what, file, name, from, to] of mistakes.filter((_, i) => i % parts === part - 1)) {
+    const folder = mkdtempSync(join(build, "planted-")), code = readFileSync(join(native, file), "utf8"), begin = Date.now();
+    try {
+        if (code.split(from).length !== 2) throw new Error(`${file} has to have this once: ${from}`);
+        cpSync(native, join(folder, "native"), { recursive: true, filter: f => !f.includes("node_modules") });
+        writeFileSync(join(folder, "native", file), code.replace(from, () => to));
+        // What Lean has proven already stays valid in the copy.
+        const lake = join(build, "lake");
+        if (lean && existsSync(lake)) cpSync(lake, join(folder, "build/native/lake"), { recursive: true, preserveTimestamps: true });
+        const { refused, reasons } = (lean ? definitions : promises)(folder, name);
+        failures += !refused;
+        console.log(`${refused ? "refused" : "NOT REFUSED"}: ${what} (${name}, ${Math.round((Date.now() - begin) / 1000)} s)\n${reasons.trimEnd()}`);
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+}
+process.exitCode = failures ? 1 : 0;

@@ -307,13 +307,20 @@ same places, and goes on with the same bit. It also knows the same about which
 blocks have levels, which is what the next macroblocks need. And it doesn't say
 that data is missing, which would make it refuse the file.
 
+That also holds for the way from one macroblock to the next, with or without
+levels, and from one row to the next: each row goes on in its partition where
+that stopped before, its first macroblock has no neighbour on the left, and
+nothing from the macroblock before is left in the changes of the next one. That
+a picture begins in this way is not proven yet.
+
 The reader looks at 16 bits at once, and tables tell it which level they stand
 for. Files with few data are read without tables. Again there is a small
 program in the middle, which reads one bool after the other:
 
 - [Lean proves](../native/proofs/Spec/Vp8Places.lean) that the program gives the
   levels of the definition, and that the 64 bits that the reader has at once
-  stand for the same state, however many of them are left.
+  stand for the same state, however many of them are left. [Another
+  proof](../native/proofs/Spec/Vp8LevelRows.lean) is about whole rows.
 - z3 proves on compiled code that a bool is that of the program, that the tables
   have the right answers for all probabilities, and that looking up a level
   gives the same as reading it bool by bool. These are the proofs from
@@ -323,11 +330,18 @@ program in the middle, which reads one bool after the other:
   program asks for, and the loops over levels and blocks do the same as [the
   program](../native/proofs/memory/vp8.h). These promises stand next to those
   about memory, in `VP8_MEANS()`.
+- This program is in C, and the one that Lean knows isn't. So [a
+  script](../native/proofs/memory/lean.mjs) translates it for Lean, from the
+  tree that CBMC makes of it, and Lean proves for [a
+  macroblock](../native/proofs/Spec/Vp8Same.lean) and [the way to the next
+  one](../native/proofs/Spec/Vp8SameRows.lean) that both do the same.
 
-[A test](../native/test/readers/vp8-levels.mjs) compares both versions of this
-program, too. These parts of a lossy file have no such proof: the header, where
-the partitions are, the order of the macroblocks and those without levels, and
-which predictions they have. What the levels become has [a proof for each
+[Another script](../native/proofs/memory/planted.mjs) plants mistakes in the
+reader and in the program, and all of them have to be refused. [A
+test](../native/test/readers/vp8-levels.mjs) compares both versions of the
+program with random macroblocks, too. These parts of a lossy file have no such
+proof: the header, where the partitions are, and which predictions the
+macroblocks have. What the levels become has [a proof for each
 step](#arithmetic), but not for the way from one step to the next.
 
 ## Tests

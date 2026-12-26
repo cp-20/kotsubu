@@ -434,7 +434,12 @@ PROMISE(
 	needs(object(c, sizeof(Changes)) && object(steps, KINDS * sizeof(Steps)) && found >> 2 * BLOCKS == 0)
 	writes(bytes(c, sizeof(Changes)))
 	gives(returned >= 0 && returned <= 3)
-	VP8_MEANS(needs(VP8_CHANGED_BLOCKS(VP8_NO_CHANGE(c), found, 0ull)) gives(VP8_CHANGED_PARTS(VP8_NO_CHANGE(c), returned)))
+	VP8_MEANS(
+		needs(VP8_CHANGED_BLOCKS(VP8_NO_CHANGE(c), found, 0ull) && VP8_UNCHANGED && VP8_ONLY_LEVELS(c) && VP8_BITS_FIT(BLOCKS))
+		needs(said_blocks.next == BLOCKS && said_blocks.large == large && said_blocks.found == found && (large || !(found & 3)))
+		writes(VP8_SAID_CHANGES, said_part_from)
+		gives(VP8_CHANGED_PARTS(VP8_NO_CHANGE(c), returned) && VP8_SECOND_IS(1, steps) && VP8_CHANGE_IS(VP8_IN_CHANGES(c), steps))
+	)
 )
 {
 	Found brightness = (uint32_t) (found >> 2 * FIRST_BRIGHTNESS), colors = found >> 2 * FIRST_COLOR, spread = 0;
@@ -442,8 +447,10 @@ PROMISE(
 	if (found & 3)
 		spread = second_transform(c->second[0], steps[SECOND], c->y);
 	brightness |= spread & ~(brightness / MANY);
+	vp8_says_part(FIRST_BRIGHTNESS);
 	if (brightness)
 		transform_blocks(c->y, brightness, steps[large ? WITHOUT_FIRST : COMPLETE]);
+	vp8_says_part(FIRST_COLOR);
 	if (colors)
 		transform_blocks(c->color, colors, steps[COLOR]);
 	return parts_of(found, spread);
@@ -459,9 +466,10 @@ PROMISE(
 	gives(PARTITION(b) && returned >= 0 && returned <= 3)
 	VP8_MEANS(
 		needs(VP8_BOOLS(b) && VP8_AT_START && VP8_CAN_BEGIN(b) && said_bools.missing == 0 && VP8_OUTSIDE(d->above[x].full + d->left.full))
-		needs(VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(&d->changes))
-		writes(VP8_SAID_BLOCKS)
-		gives(VP8_BOOLS(b) && VP8_LOADED(b, b->value) && (said_bools.missing || !b->missing))
+		needs(VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(&d->changes) && VP8_UNCHANGED)
+		writes(VP8_SAID_BLOCKS, VP8_SAID_CHANGES, said_part_from)
+		gives(VP8_SECOND_IS(1, d->steps[segment]) && VP8_CHANGE_IS(VP8_IN_CHANGES(&d->changes), d->steps[segment]))
+		gives(VP8_BOOLS(b) && VP8_LOADED(b, b->value) && (said_bools.missing || said_empty || !b->missing))
 		gives(said_blocks.next == BLOCKS && said_blocks.large == large && said_blocks.outside == before(d->above[x].full) + before(d->left.full))
 		gives(d->above[x].full == VP8_ABOVE(VP8_KEEP(large, before(d->above[x].full), VP8_FULL)))
 		gives(d->left.full == VP8_LEFT(VP8_KEEP(large, before(d->left.full), VP8_FULL)))
@@ -551,8 +559,9 @@ PROMISE(
 	VP8_MEANS(
 		needs(VP8_BOOLS(b) && VP8_CAN_BEGIN(b) && VP8_RIGHT_CHANCES(d) && VP8_NO_CHANGE(&d->changes) && VP8_SIDES(d) && x == said_rows.x)
 		writes(VP8_SAID_ROWS)
-		gives(!returned || (VP8_BOOLS(b) && VP8_CAN_BEGIN(b) && VP8_NO_CHANGE(&d->changes) && VP8_SIDES(d)))
-		gives(said_rows.x == x + 1 && said_rows.y == before(said_rows.y) && (returned || said_bools.missing))
+		gives(!returned || (VP8_BOOLS(b) && VP8_LOADED(b, b->value) && !b->missing && VP8_NO_CHANGE(&d->changes) && VP8_SIDES(d)))
+		gives(said_rows.x == x + 1 && said_rows.y == before(said_rows.y) && (returned || said_bools.missing || said_empty))
+		gives(said_empty == before(said_empty))
 	)
 )
 {
@@ -637,7 +646,7 @@ vp8_more(Vp8Reader *d)
 		keeps(x >= 0 && x <= d->across && PARTITION(&b))
 		VP8_MEANS(
 			keeps(VP8_BOOLS(&b) && VP8_CAN_BEGIN(&b) && VP8_NO_CHANGE(&d->changes) && VP8_SIDES(d))
-			keeps(said_rows.x == x && said_rows.y == d->next)
+			keeps(said_rows.x == x && said_rows.y == d->next && (x == 0 || !b.missing))
 		)
 		lessens(d->across - x)
 	)
