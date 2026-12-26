@@ -31,6 +31,9 @@ typedef struct PngReader {
 	uint8_t key[8];                /* up to 6 bytes, and zeros */
 	int entries;                   /* in the table of BGRA pixels, for a palette or few grays */
 	uint32_t table[256];
+#ifdef CBMC
+	PngKnown knows;                /* Only for the proofs: the same, as png-info.h has it */
+#endif
 
 	/* What this means for the rows: */
 	int orientation;
@@ -71,6 +74,7 @@ typedef struct PngReader {
 	uint8_t value;
 	uint64_t stream;               /* The first byte of this chunk's data has this number in the stream. */
 	uint32_t length;               /* what the chunk says, if a part of it was offered */
+	int answer;                    /* what to say about the last chunk in front of the image data */
 #endif
 } PngReader;
 
@@ -106,6 +110,20 @@ typedef struct PngReader {
 #define NO_ROWS(r) (points((r)->levels, NULL) && points((r)->z, NULL) && points((r)->window, NULL) && points((r)->zeros, NULL) && points((r)->lines, NULL) && points((r)->pixels, NULL) && points((r)->canvas, NULL))
 #define PNG_INFO(r) ((r)->pos >= 8 && (r)->pos <= 1 << 28 && PNG_PROFILE(r, (r)->pos) && \
 	((r)->pos == 8 ? !(r)->entries && !(r)->keyed && !(r)->gamma : PNG_HEADER(r)))
+/* All of this is what the chunks in front of `pos` say. Once the rows begin, some of it changes. */
+#define PNG_TOLD(r) ((r)->pos == 8 ? PNG_BARE(r) : PNG_KNOWN(r) && (r)->knows.at == (r)->pos)
+#define PNG_BARE(r) (!(r)->known && !(r)->moving && !(r)->framed && !(r)->profile && !(r)->profile_size)
+/* Any color of the table, and any sample of the transparent pixel. Colors that no
+ * index can have don't matter. */
+#define PNG_KNOWN(r) ((uint32_t) (r)->w == (r)->knows.w && (uint32_t) (r)->h == (r)->knows.h && (uint32_t) (r)->depth == (r)->knows.depth && \
+	(uint32_t) (r)->type == (r)->knows.type && (uint32_t) (r)->interlaced == (r)->knows.interlaced && \
+	(uint32_t) (r)->alpha == (r)->knows.alpha && (uint32_t) (r)->entries == (r)->knows.entries && PNG_COLORED(r) && \
+	(uint32_t) (r)->keyed == (r)->knows.keyed && (!(r)->keyed || PNG_KEY_PLACE >= ((r)->type == 2 ? 3u : 1u) || PNG_KEYED(r) == (r)->knows.sample) && \
+	(uint32_t) (r)->gamma == (r)->knows.gamma && (uint32_t) (r)->known == (r)->knows.known && (r)->knows.known <= 1 && \
+	(uint32_t) (r)->moving == (r)->knows.moving && (uint32_t) (r)->framed == (r)->knows.framed && \
+	(r)->profile == (r)->knows.profile && (r)->profile_size == (r)->knows.profile_size)
+#define PNG_COLORED(r) (!(r)->entries || PNG_COLOR >= 1u << (r)->depth || (r)->table[PNG_COLOR] == (r)->knows.color)
+#define PNG_KEYED(r) ((r)->depth == 16 ? 256u * (r)->key[2 * PNG_KEY_PLACE] + (r)->key[2 * PNG_KEY_PLACE + 1] : (r)->key[PNG_KEY_PLACE])
 #define PNG_PROFILE(r, end) ((r)->profile <= (end) && (r)->profile_size <= (end) - (r)->profile)
 #define PNG_HEADER(r) ((!(r)->gamma || (r)->gamma >= 1000) && (r)->w >= 1 && (r)->w <= 8192 && (r)->h >= 1 && (r)->h <= 8192 && ( \
 	(r)->type == 0 ? PNG_BITS(r) ? (r)->entries == 1 << (r)->depth && !(r)->keyed : PNG_BYTES(r) : \
@@ -278,6 +296,12 @@ typedef struct PngReader {
 #define PNG_SHARED
 #endif
 
+/* Only png-reader.c knows what its proof says about a profile. */
+#ifndef PROFILE_SAYS
+#define PROFILE_SAYS
+#define PROFILE_TOLD(gives, status, img, type, gamma, before)
+#endif
+
 /* ---- Functions ---- */
 
 /* Read an iCCP chunk. A profile takes precedence over the gamma even if
@@ -286,14 +310,16 @@ int png_read_profile(Image *img, int type, const uint8_t *data, size_t n, int *g
 PROMISE(
 	needs(object(img, sizeof(Image)) && PROFILE(img->profile))
 	needs(n <= ZLIB_MOST && object(data, n) && object(gamma, sizeof(*gamma)))
-	writes(*gamma, img->profile, heap)
+	writes(*gamma, img->profile, heap PROFILE_SAYS)
 	gives(PROFILE_THEN(img->profile) && (!*gamma || *gamma == before(*gamma)))
+	gives(returned == 0 || returned == 413)
+	PROFILE_TOLD(gives, returned, img, type, gamma, before)
 );
 
 PngReader *png_reader_new(void)
 PROMISE(
 	writes(heap)
-	gives(returned == NULL || (object(returned, sizeof(PngReader)) && PNG_NOTHING(returned)))
+	gives(returned == NULL || (object(returned, sizeof(PngReader)) && PNG_NOTHING(returned) && PNG_TOLD(returned)))
 );
 void png_reader_free(PngReader *r)
 PROMISE(
@@ -317,19 +343,20 @@ int png_reader_push(PngReader *r, Image *img, int whole)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && r->pos <= 1 << 28)
 	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
-	needs(PNG_FIRST ? PNG_NOTHING(r) && IMAGE_EMPTY(img) : r->z != NULL && r->pixels != NULL)
+	needs(PNG_FIRST ? PNG_NOTHING(r) && PNG_TOLD(r) && IMAGE_EMPTY(img) : r->z != NULL && r->pixels != NULL)
 	needs(!PNG_FIRST || PROFILE(img->profile))
 	PNG_STARTED(needs, r, !PNG_FIRST)
 	needs(PNG_FIRST || PNG_ALL_FED(r))
 	PNG_RESULT(needs, r, img, !PNG_FIRST)
 	writes(PNG_SHARED)
 	writes(r->pos, r->fed, heap;
-		PNG_FIRST: PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r);
+		PNG_FIRST: PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r) PROFILE_SAYS;
 		PNG_FIRST || !r->resizing: PNG_ENDS(r, img);
 		!PNG_FIRST: PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame); FILTER_PARTS(1, img->filter))
 	gives(r->pos <= 1 << 28)
 	gives(returned || r->left < r->stride)
 	gives(r->z != NULL || (returned && PNG_NOTHING(r) && IMAGE_EMPTY(img)))
+	gives(returned != PNG_MORE || r->z != NULL || PNG_TOLD(r))
 	gives(!PNG_WAS_FIRST || PROFILE_THEN(img->profile))
 	/* Once there was image data, and until the canvas is finished, it can go on. */
 	PNG_STARTED(gives, r, PNG_WAS_FIRST && r->z != NULL)

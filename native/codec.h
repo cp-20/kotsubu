@@ -130,6 +130,7 @@ PROMISE(
 		FRAME(img) && (img->filter == NULL ? img->width == w && img->height == h : FILTER_OF(img) && img->filter->w == w && img->filter->h == h))
 	gives(returned || img->filter != NULL || (orientation == 1 && before(img->width) == w && before(img->height) == h))
 	gives(returned || img->filter == NULL || FILTER_SIDES_OF(img))
+	gives(returned == 0 || returned == 413)
 );
 /* Allocate the frame for the result. Its content is undefined for a still. */
 int new_frame(Image *img)
@@ -137,6 +138,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img))
 	writes(pointer(img->frame), heap)
 	gives(returned ? img->frame == NULL : FRAME(img))
+	gives(returned == 0 || returned == 413)
 );
 /* The frame, or the planes instead of it */
 void free_frame(Image *img)
@@ -266,10 +268,21 @@ PROMISE(
 	needs(object(profile, sizeof(Profile)) && profile->size > 0 && PROFILE(*profile) && object(file, sizeof(Output)))
 	writes(*file, heap)
 );
+/* In promises: is this a profile that a result can have? See fitsProfile in Spec/Files.lean. */
+#define PROFILE_NUMBER(p, i) ((uint32_t) (p)[i] << 24 | (uint32_t) (p)[(i) + 1] << 16 | (uint32_t) (p)[(i) + 2] << 8 | (p)[(i) + 3])
+#define FITS_PROFILE(p, n) ((n) >= 132 && (n) <= MOST_PROFILE && PROFILE_NUMBER(p, 16) == 0x52474220 && PROFILE_NUMBER(p, 36) == 0x61637370 && \
+	PROFILE_NUMBER(p, 0) == (n) && ((p)[8] <= 3 || (n) % 4 == 0) && PROFILE_NUMBER(p, 128) <= ((n) - 132) / 12)
+#ifdef CBMC
+extern int any_profile_byte;
+#endif
 /* Keep a copy of the profile, if it is of use and there is none yet. */
 int save_profile(Image *img, const uint8_t *profile, size_t length)
 PROMISE(
 	needs(object(img, sizeof(Image)) && PROFILE(img->profile) && length <= 1 << 28 && object(profile, length))
 	writes(img->profile, heap)
 	gives(PROFILE_THEN(img->profile))
+	gives(returned || before(img->profile.size) || img->profile.size == (FITS_PROFILE(profile, length) ? length : 0))
+	gives(returned || before(img->profile.size) || (uint32_t) any_profile_byte >= img->profile.size ||
+		img->profile.bytes[any_profile_byte] == profile[any_profile_byte])
+	gives(returned == 0 || returned == 413)
 );

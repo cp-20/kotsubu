@@ -661,6 +661,36 @@ check_unusual_files(void)
 	expect("a frame, but no animation", end(CONTROL(RGB(8)), 0), 0, PLAIN(8));
 }
 
+/* Profiles that say they are complete, but are not. The definition of the format has found the first two files: the
+ * reader ignores their gamma because of the profile, although it cannot use that. */
+static void
+check_damaged_profiles(void)
+{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wc23-extensions"
+	static uint8_t cut[] = {
+#embed "readers/profiles/gray-breaks-off.png"
+	}, longer[] = {
+#embed "readers/profiles/gray-longer.png"
+	};
+#pragma clang diagnostic pop
+	check_damaged(&(File) { cut, sizeof(cut) });
+	check_damaged(&(File) { longer, sizeof(longer) });
+	for (int gray = 0; gray < 2; gray++) {
+		int size = 1;
+		/* Up to one that has nothing but its name */
+		for (int missing = 0; size; missing++) {
+			File head = with_gamma(start(gray ? 0 : 2, 8), 100000);
+			const size_t before = head.size;
+			head = with_profile(head, gray ? "GRAY" : "RGB ", "acsp", 0, missing);
+			size = head.size - before > 12 + 5;
+			const File f = end(head, 0);
+			check_damaged(&f);
+			free(f.data);
+		}
+	}
+}
+
 /* All readers share the levels for a gamma value. So two files that arrive at the same time
  * have to get the right ones again and again. */
 static void
@@ -780,6 +810,7 @@ main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 800);
 	check_unusual_files();
+	check_damaged_profiles();
 	check_flat_rows();
 	check_two_readers();
 	check_all_samples();

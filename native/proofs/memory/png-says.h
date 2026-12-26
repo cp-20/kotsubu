@@ -7,6 +7,7 @@
  * with it that a reader which only takes these steps gives each pixel once, with the right value. */
 #pragma once
 #include "lines.h"
+#include "png-info.h"
 
 typedef struct {
 	/* The pass, the bytes that its other rows still have, and the size of a row with its filter */

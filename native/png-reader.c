@@ -5,6 +5,12 @@ static int shared_gamma, shared_largest;
 /* Tests can include the header before. */
 #undef PNG_SHARED
 #define PNG_SHARED whole(shared_levels), shared_gamma, shared_largest
+#ifdef CBMC
+#undef PROFILE_SAYS
+#undef PROFILE_TOLD
+#include "proofs/memory/png-profile.h"
+static PngProfileSays profile_says;
+#endif
 #include "png-reader.h"
 #include <math.h>
 #include <stdlib.h>
@@ -1573,13 +1579,26 @@ PROMISE(
 /* In promises: a reader in front of the first one, and behind it */
 #define NO_COLORS(r) (!(r)->entries && !(r)->keyed && !(r)->gamma)
 #define INFO(r) (object(r, sizeof(PngReader)) && (r)->pos > 8 && PNG_HEADER(r))
+/* The status for a header with n bytes, for another chunk, and at the first image data */
+#define HEADER_STATUS(data, n) ((n) != 13 || !PNG_TYPE((data)[9]) || !PNG_FITS((data)[9], (data)[8]) ? 422 : \
+	PNG_NUMBER(data, 0) > 8192 || PNG_NUMBER(data, 4) > 8192 ? 413 : !PNG_NUMBER(data, 0) || !PNG_NUMBER(data, 4) ? 422 : 0)
+#define CHUNK_STATUS(chunk, n) (PNG_NUMBER(chunk, 4) == PNG_NAMED_ACTL && ((n) != 8 || PNG_NUMBER(chunk, 8) != 1) ? 416 : 0)
+#define IMAGE_STATUS(r) ((r)->type == PALETTE && !(r)->entries ? 422 : (r)->moving && !(r)->framed ? 416 : 0)
+/* What read_info() says at a chunk: more of it has to come, it's in the wrong place, or it has a status. */
+#define INFO_STATUS(r, chunk, there, whole) (PNG_LENGTH(chunk) > CHUNK_LIMIT || (PNG_NUMBER(chunk, 4) == IHDR) != ((r)->pos == 8) ? 422 : \
+	PNG_IS_DATA(chunk) ? IMAGE_STATUS(r) : PNG_LENGTH(chunk) > (there) - EMPTY_CHUNK ? (whole ? 422 : PNG_MORE) : \
+	(r)->pos == 8 ? HEADER_STATUS((chunk) + 8, PNG_LENGTH(chunk)) : CHUNK_STATUS(chunk, PNG_LENGTH(chunk)))
 
+/* The gray with the number that a proof looks at */
+#define GRAY_COLOR(depth) (0xff000000 + 0x010101 * PNG_COLOR * (depth == 1 ? 255 : depth == 2 ? 85 : 17))
 static int
 read_image_header(PngReader *r, const uint8_t *data, uint32_t n)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && NO_COLORS(r) && n <= CHUNK_LIMIT && object(data, n))
-	writes(r->w, r->h, r->depth, r->type, r->interlaced, r->alpha, r->entries, bytes(r->table, sizeof(r->table)))
+	needs(PNG_BARE(r))
+	writes(r->w, r->h, r->depth, r->type, r->interlaced, r->alpha, r->entries, bytes(r->table, sizeof(r->table)), r->knows)
 	gives(returned ? NO_COLORS(r) : PNG_HEADER(r))
+	gives(returned == HEADER_STATUS(data, n) && (returned || (PNG_KNOWN(r) && r->knows.at == 33)))
 )
 {
 	/* The sum of all depths for a type */
@@ -1603,18 +1622,31 @@ PROMISE(
 	if (type == GRAY && depth < 8) {
 		r->entries = 1 << depth;
 		for (int i = 0; i < r->entries; i++)
-		COUNTS(i, r->entries, bytes(r->table, sizeof(r->table)))
+		LOOP(
+			writes(i, bytes(r->table, sizeof(r->table)))
+			keeps(i >= 0 && i <= r->entries && ((int) PNG_COLOR >= i || r->table[PNG_COLOR] == GRAY_COLOR(depth)))
+			lessens(r->entries - i)
+		)
 			r->table[i] = 0xff000000 | i * (255 / (r->entries - 1)) * 0x010101;
 	}
+#ifdef CBMC
+	r->knows = png_info_begin(data);
+#endif
 	return 0;
 }
 
+/* How many colors there are for indices, and the one that a proof looks at */
+#define COLORS(r, n) ((n) / 3 < 1u << (r)->depth ? (n) / 3 : 1u << (r)->depth)
+#define COLOR_FROM(data) (0xff000000 + 65536u * (data)[3 * PNG_COLOR] + 256u * (data)[3 * PNG_COLOR + 1] + (data)[3 * PNG_COLOR + 2])
 static int
 read_palette(PngReader *r, const uint8_t *data, uint32_t n)
 PROMISE(
 	needs(INFO(r) && n <= CHUNK_LIMIT && object(data, n))
 	writes(r->entries, bytes(r->table, sizeof(r->table)))
-	gives(PNG_HEADER(r))
+	gives(PNG_HEADER(r) && returned == 0)
+	gives(r->type == PALETTE || (r->entries == before(r->entries) && r->table[PNG_COLOR] == before(r->table[PNG_COLOR])))
+	gives(r->type != PALETTE || ((uint32_t) r->entries == COLORS(r, n) &&
+		r->table[PNG_COLOR] == (PNG_COLOR < COLORS(r, n) ? COLOR_FROM(data) : 0xff000000)))
 )
 {
 	/* For other types, this is only a suggestion. */
@@ -1623,14 +1655,29 @@ PROMISE(
 	const int count = n / 3 < 1u << r->depth ? n / 3 : 1u << r->depth;
 	/* All other indices are black, like in libpng. */
 	for (int i = 0; i < 256; i++)
-	COUNTS(i, 256, bytes(r->table, sizeof(r->table)))
+	LOOP(
+		writes(i, bytes(r->table, sizeof(r->table)))
+		keeps(i >= 0 && i <= 256 && ((int) PNG_COLOR >= i || r->table[PNG_COLOR] == 0xff000000))
+		lessens(256 - i)
+	)
 		r->table[i] = 0xff000000;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, bytes(r->table, sizeof(r->table)))
+	LOOP(
+		writes(i, bytes(r->table, sizeof(r->table)))
+		keeps(i >= 0 && i <= count && r->table[PNG_COLOR] == ((int) PNG_COLOR >= i ? 0xff000000 : COLOR_FROM(data)))
+		lessens(count - i)
+	)
 		r->table[i] = 0xff000000 | data[3 * i] << 16 | data[3 * i + 1] << 8 | data[3 * i + 2];
 	r->entries = count;
 	return 0;
 }
+
+/* Whether such a chunk counts, the color that a proof looks at with its new alpha, and a sample of the transparent pixel */
+#define HIDES(r, had_alpha, n) (!(had_alpha) && ((r)->type == PALETTE ? (n) != 0 : (n) == ((r)->type == RGB ? 6 : 2)))
+#define HIDDEN_COLOR(r, data, n, old) ( \
+	(r)->type == PALETTE ? PNG_COLOR < (n) && PNG_COLOR < (uint32_t) (r)->entries ? ((old) & 0xffffff) + 16777216u * (data)[PNG_COLOR] : (old) : \
+	(r)->entries && PNG_COLOR == ((data)[1] & (uint32_t) ((r)->entries - 1)) ? (old) & 0xffffff : (old))
+#define KEY_FROM(r, data) ((uint32_t) ((r)->depth == 16 ? 256u * (data)[2 * PNG_KEY_PLACE] : 0) + (data)[2 * PNG_KEY_PLACE + 1])
 
 /* Like other programs, ignore this chunk if it has another size, or if the
  * pixels have their own alpha. */
@@ -1640,6 +1687,12 @@ PROMISE(
 	needs(INFO(r) && n <= CHUNK_LIMIT && object(data, n))
 	writes(r->alpha, r->keyed, bytes(r->key, sizeof(r->key)), bytes(r->table, sizeof(r->table)))
 	gives(PNG_HEADER(r))
+	gives(r->alpha == (HIDES(r, before(r->alpha), n) ? 1 : before(r->alpha)))
+	gives(r->table[PNG_COLOR] == (HIDES(r, before(r->alpha), n) ? HIDDEN_COLOR(r, data, n, before(r->table[PNG_COLOR])) : before(r->table[PNG_COLOR])))
+	gives(HIDES(r, before(r->alpha), n) && r->type != PALETTE && !r->entries ?
+		r->keyed == 1 && (PNG_KEY_PLACE >= n / 2 || PNG_KEYED(r) == KEY_FROM(r, data)) :
+		r->keyed == before(r->keyed) && r->key[PNG_KEY_PLACE] == before(r->key[PNG_KEY_PLACE]) &&
+			r->key[2 * PNG_KEY_PLACE] == before(r->key[2 * PNG_KEY_PLACE]) && r->key[2 * PNG_KEY_PLACE + 1] == before(r->key[2 * PNG_KEY_PLACE + 1]))
 )
 {
 	if (r->alpha || (r->type == PALETTE ? !n : n != (r->type == RGB ? 6 : 2)))
@@ -1647,7 +1700,12 @@ PROMISE(
 	if (r->type == PALETTE)
 		/* There can be more colors than indices, also here. */
 		for (uint32_t i = 0; i < n && i < (uint32_t) r->entries; i++)
-		COUNTS(i, n, bytes(r->table, sizeof(r->table)))
+		LOOP(
+			writes(i, bytes(r->table, sizeof(r->table)))
+			keeps(i <= n && i <= (uint32_t) r->entries && r->table[PNG_COLOR] == (PNG_COLOR >= i ? entered(r->table[PNG_COLOR]) :
+				(entered(r->table[PNG_COLOR]) & 0xffffff) + 16777216u * data[PNG_COLOR]))
+			lessens(n - i)
+		)
 			r->table[i] = (r->table[i] & 0xffffff) | (uint32_t) data[i] << 24;
 	else if (r->entries)
 		r->table[data[1] & (r->entries - 1)] &= 0xffffff;
@@ -1658,7 +1716,11 @@ PROMISE(
 			memcpy(r->key, data, n);
 		else
 			for (uint32_t i = 0; i < n / 2; i++)
-			COUNTS(i, n / 2, bytes(r->key, sizeof(r->key)))
+			LOOP(
+				writes(i, bytes(r->key, sizeof(r->key)))
+				keeps(i <= n / 2 && (PNG_KEY_PLACE >= i || r->key[PNG_KEY_PLACE] == data[2 * PNG_KEY_PLACE + 1]))
+				lessens(n / 2 - i)
+			)
 				r->key[i] = data[2 * i + 1];
 	}
 	r->alpha = 1;
@@ -1672,43 +1734,82 @@ useful_gamma(uint32_t gamma)
 	return (gamma >= 1000 && gamma < 43182) || (gamma > 47847 && gamma <= 10000000) ? gamma : 0;
 }
 
+/* Where the compressed data of an iCCP chunk begins: behind the name of the profile, and how it
+ * is compressed. Returns 0 if one of them is wrong. */
+static size_t
+profile_data(const uint8_t *data, size_t n)
+PROMISE(
+	needs(n <= ZLIB_MOST && object(data, n))
+	writes(profile_says.name)
+	gives(profile_says.name <= 80 && profile_says.name <= n && (PNG_PLACE >= profile_says.name || data[PNG_PLACE]))
+	gives(profile_says.name == 80 || profile_says.name == n || !data[profile_says.name])
+	gives(returned == (profile_says.name && profile_says.name < 80 && profile_says.name + 2 < n && !data[profile_says.name + 1] ? profile_says.name + 2 : 0))
+)
+{
+	size_t at = 0;
+	while (at < n && at < 80 && data[at])
+	LOOP(
+		writes(at)
+		keeps(at <= 80 && at <= n && (PNG_PLACE >= at || data[PNG_PLACE]))
+		lessens(80 - at)
+	)
+		at++;
+	only_proof(profile_says.name = at;)
+	return at == 0 || at == 80 || at + 2 >= n || data[at + 1] ? 0 : at + 2;
+}
+
+/* Is this the start of a profile for such samples? Its header says how large it is and which
+ * samples it is for. A table follows, with 12 bytes for each part of the profile. */
+static int
+is_profile(int type, const uint8_t *start, size_t had)
+PROMISE(
+	needs(object(start, 132 + ZLIB_SLACK) && had <= 132 + ZLIB_OVER)
+	writes()
+	gives(!returned == !PROFILE_COUNTS(type & RGB, start, had))
+)
+{
+	const size_t size = big32(start);
+	return had >= 132 && had <= size && big32(start + 16) == (type & RGB ? TYPE('R', 'G', 'B', ' ') : TYPE('G', 'R', 'A', 'Y')) &&
+		big32(start + 36) == TYPE('a', 'c', 's', 'p') && big32(start + 128) <= (size - 132) / 12;
+}
+
+#ifdef CBMC
+#define zlib_read(...) PNG_READ_PROFILE(__VA_ARGS__)
+#define is_profile(...) PNG_IS_PROFILE(__VA_ARGS__)
+#define save_profile(...) PNG_SAVE_PROFILE(__VA_ARGS__)
+#endif
 int
 png_read_profile(Image *img, int type, const uint8_t *data, size_t n, int *gamma)
 {
-	/* The name comes first, and how the profile is compressed. */
-	size_t at = 0;
-	while (at < n && at < 80 && data[at])
-	COUNTS(at, 80)
-		at++;
-	if (at == 0 || at == 80 || at + 2 >= n || data[at + 1] || (!(type & RGB) && !*gamma))
+#ifdef CBMC
+	profile_says = (PngProfileSays) { 0 };
+#endif
+	const size_t at = profile_data(data, n);
+	only_proof(__CPROVER_assert(at == png_info_compressed(data, n, profile_says.name), "the stream begins where the definition says");)
+	if (!at || (!(type & RGB) && !*gamma))
 		return 0;
-	const uint8_t *const part = data + at + 2;
-	n -= at + 2;
+	const uint8_t *const part = data + at;
+	n -= at;
 	uint8_t start[132 + ZLIB_SLACK], *profile = NULL;
 	ZlibReader *const z = zlib_new();
 	if (!z)
 		return 413;
 	int status = 0;
 	size_t had = 0;
-	/* The header says how large it is and which samples it is for. A table
-	 * follows, with 12 bytes for each part of the profile. */
 	const int result = zlib_read(z, part, n, start, &had, 132);
-	if ((result == ZLIB_FULL || result == ZLIB_END) && had >= 132) {
+	if ((result == ZLIB_FULL || result == ZLIB_END) && is_profile(type, start, had)) {
 		const size_t size = big32(start);
-		if (had <= size && !memcmp(start + 16, type & RGB ? "RGB " : "GRAY", 4) &&
-			!memcmp(start + 36, "acsp", 4) && big32(start + 128) <= (size - 132) / 12) {
-			/* Even a profile we can't keep overrides gAMA. Its header is enough. */
-			if (!(type & RGB) || size > MOST_PROFILE)
+		/* Even a profile we can't keep overrides gAMA. Its header is enough. */
+		if (!(type & RGB) || size > MOST_PROFILE)
+			*gamma = 0;
+		else if (!(profile = malloc(size + 1 + ZLIB_SLACK)))
+			status = 413;
+		else {
+			memcpy(profile, start, had);
+			if (zlib_read(z, part, n, profile, &had, size + 1) == ZLIB_END && had == size) {
 				*gamma = 0;
-			else if (!(profile = malloc(size + 1 + ZLIB_SLACK)))
-				status = 413;
-			else {
-				memcpy(profile, start, had);
-				if (zlib_read(z, part, n, profile, &had, size + 1) == ZLIB_END && had == size) {
-					*gamma = 0;
-					if (save_profile(img, profile, size))
-						status = 413;
-				}
+				if (save_profile(img, profile, size))
+					status = 413;
 			}
 		}
 	}
@@ -1716,17 +1817,27 @@ png_read_profile(Image *img, int type, const uint8_t *data, size_t n, int *gamma
 	zlib_free(z);
 	return status;
 }
+#ifdef CBMC
+#undef zlib_read
+#undef is_profile
+#undef save_profile
+#endif
 
 static int
 read_info_chunk(PngReader *r, const uint8_t *chunk, uint32_t n)
 PROMISE(
-	needs(INFO(r) && PNG_INFO(r) && n <= CHUNK_LIMIT && object(chunk, n + EMPTY_CHUNK))
+	needs(INFO(r) && PNG_INFO(r) && PNG_TOLD(r) && n <= CHUNK_LIMIT && object(chunk, n + EMPTY_CHUNK))
 	writes(PNG_INFO_CHANGES(r))
 	gives(PNG_HEADER(r) && PNG_PROFILE(r, returned ? r->pos : r->pos + 8 + n))
+	gives(returned == CHUNK_STATUS(chunk, n) && PNG_KNOWN(r) && r->knows.at == (returned ? r->pos : r->pos + EMPTY_CHUNK + n))
 )
 {
 	const uint8_t *const data = chunk + 8;
 	const uint32_t type = chunk_type(chunk);
+#ifdef CBMC
+	if (!png_info_refuses(PNG_NUMBER(chunk, 4), data, n))
+		r->knows = png_info_chunk(r->knows, PNG_NUMBER(chunk, 4), data, n);
+#endif
 	if (type == PLTE)
 		return read_palette(r, data, n);
 	if (type == TRNS)
@@ -1756,16 +1867,18 @@ static int
 read_info(PngReader *r, const uint8_t *src, size_t len, int whole)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && len <= 1 << 28 && object(src, len))
-	needs(PNG_INFO(r))
-	writes(r->pos, PNG_INFO_CHANGES(r))
+	needs(PNG_INFO(r) && PNG_TOLD(r))
+	writes(r->pos, PNG_INFO_CHANGES(r), r->answer)
+	gives(PNG_TOLD(r))
 	gives(PNG_INFO(r) && (returned || (r->pos > 8 && r->pos < len && (r->type != PALETTE || r->entries))))
 	gives(returned || (r->pos + 12 <= len && PNG_IS_DATA(src + r->pos)))
+	gives(returned == r->answer)
 )
 {
 	while (r->pos + EMPTY_CHUNK <= len)
 	LOOP(
-		writes(r->pos, PNG_INFO_CHANGES(r))
-		keeps(PNG_INFO(r))
+		writes(r->pos, PNG_INFO_CHANGES(r), r->answer)
+		keeps(PNG_INFO(r) && PNG_TOLD(r))
 		lessens(len - r->pos)
 	)
 	{
@@ -1774,6 +1887,10 @@ PROMISE(
 #ifdef CBMC
 		PNG_CHUNK();
 #endif
+#ifdef CBMC
+		r->answer = INFO_STATUS(r, start_, len - at_chunk, whole);
+		__CPROVER_assert(type != IDAT || n > CHUNK_LIMIT || at_chunk == 8 || r->answer == png_info_ends(r->knows), "begin with image data only if the chunks allow it");
+#endif
 		if (n > CHUNK_LIMIT || (type == IHDR) != (r->pos == 8))
 			return 422;
 		if (type == IDAT)
@@ -1781,6 +1898,10 @@ PROMISE(
 		if (n > len - r->pos - EMPTY_CHUNK)
 			break;
 		const int status = type == IHDR ? read_image_header(r, chunk + 8, n) : read_info_chunk(r, chunk, n);
+#ifdef CBMC
+		__CPROVER_assert(status == (at_chunk == 8 ? png_info_refuses_header(chunk + 8, n) :
+			png_info_refuses(PNG_NUMBER(chunk, 4), chunk + 8, n)), "refuse what the chunk says");
+#endif
 		if (status)
 			return status;
 		r->pos += n + EMPTY_CHUNK;
@@ -1789,6 +1910,10 @@ PROMISE(
 			"advance only past complete chunks before the first IDAT");
 #endif
 	}
+#ifdef CBMC
+	__CPROVER_assert(r->pos + EMPTY_CHUNK > len || r->answer == (whole ? 422 : PNG_MORE), "stop only at a chunk that isn't complete");
+	r->answer = whole ? 422 : PNG_MORE;
+#endif
 	return whole ? 422 : PNG_MORE;
 }
 
@@ -1917,6 +2042,7 @@ PROMISE(
 	needs(NO_ROWS(r) && (!r->gamma || r->gamma >= 1000))
 	writes(r->w, r->h, r->stride, PNG_BEGINS(r), PNG_SHARED, heap)
 	gives(r->row == 0 && r->out == 0 && r->y == 0 && (!returned || NO_ROWS(r)))
+	gives(returned == 0 || returned == 413)
 	gives(returned || r->left >= r->stride)
 	gives(r->w >= 1 && r->w <= 8192 && r->h >= 1 && r->h <= 8192)
 	gives(returned || (r->pixels != NULL && PNG_PLACES(r)))
@@ -2002,6 +2128,7 @@ PROMISE(
 	needs(INFO(r) && (r->type != PALETTE || r->entries))
 	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
 	writes(PNG_PLAN(r, img))
+	gives(returned == 0 || returned == 413)
 	gives(returned || (PNG_ROW(r) && PNG_KEY(r) && SIDES(img) &&
 		(!r->resizing || img->width != r->w || img->height != r->h || r->orientation > 1)))
 	gives(returned || (r->full_w == r->w && r->full_h == r->h && r->ring == (r->resizing || r->interlaced)))
@@ -2041,6 +2168,7 @@ PROMISE(
 	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
 	gives(returned ? points(img->frame, NULL) : FRAME(img))
 	gives(!returned || points(img->filter, NULL))
+	gives(returned == 0 || returned == 413)
 	PNG_FILTER(gives, img->filter, !returned)
 	gives(returned || (img->filter->w == r->full_w && PRODUCT(img->filter->out_w, img->filter->out_h) == RESULT_PIXELS(img)))
 )
@@ -2065,12 +2193,13 @@ PROMISE(
 static int
 start(PngReader *r, Image *img, int whole)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_NOTHING(r))
+	needs(object(r, sizeof(PngReader)) && PNG_NOTHING(r) && PNG_TOLD(r))
 	needs(object(img, sizeof(Image)) && IMAGE_EMPTY(img) && img->len <= 1 << 28 && object(img->src, img->len))
 	needs(PROFILE(img->profile))
-	writes(r->pos, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), PNG_SHARED, img->kernel, pointer(img->frame), pointer(img->filter), heap)
+	writes(r->pos, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), PNG_SHARED, img->kernel, pointer(img->frame), pointer(img->filter), heap PROFILE_SAYS)
 	gives(r->pos <= 1 << 28 && (returned ? PNG_NOTHING(r) && points(img->frame, NULL) && points(img->filter, NULL) : r->pixels != NULL))
 	gives(returned || (r->y == 0 && r->pos + 12 <= img->len && PNG_IS_DATA(img->src + r->pos)))
+	gives(returned != PNG_MORE || PNG_TOLD(r))
 	gives(PROFILE_THEN(img->profile))
 	PNG_STARTED(gives, r, !returned)
 	PNG_RESULT(gives, r, img, !returned)

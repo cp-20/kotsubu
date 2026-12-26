@@ -34,25 +34,29 @@ def transparent (h : Header) (trns : File) : Option (List Nat) :=
 
 /- ---- Color spaces (4.3 and 11.3.2) ---- -/
 
-/-- The color profile in an iCCP chunk (11.3.2.3), if nothing is wrong with it. A
-    profile starts with its size, and also says what it is and which samples it is for
-    (ICC.1, 7.2). Behind these 128 bytes, a table has 12 bytes for each part of it
-    (7.3). Nothing here looks at these parts. The checksum of the compressed data doesn't
-    matter: neither libpng nor our code looks at it, so browsers use such a profile. -/
-def profile (h : Header) (iccp : File) : Option File :=
-  let found : Read File := do
-    -- A name comes first, with a zero behind it.
-    let length := ((List.range 80).find? fun i => hasAt iccp i [0]).getD 0
-    rule "the name of a profile has 1 to 79 bytes" (length > 0)
-    rule "the compression method of a profile is 0" ((← byte iccp (length + 1)) = 0)
-    let (profile, _) ← unchecked iccp (length + 2)
-    rule "a profile starts with its size" ((← big profile 0 4) = profile.size)
-    rule "a profile has the right signature" (hasAt profile 36 (ascii "acsp"))
-    rule "a profile has a table of its parts" (132 + 12 * (← big profile 128 4) ≤ profile.size)
-    let gray := h.type = .gray ∨ h.type = .grayAlpha
-    rule "a profile fits to the type of color" (hasAt profile 16 (ascii (if gray then "GRAY" else "RGB ")))
-    return profile
-  found.toOption
+/-- The color profile in an iCCP chunk (11.3.2.3). A profile starts with its size, and also
+    says what it is and which samples it is for (ICC.1, 7.2). Behind these 128 bytes, a table has
+    12 bytes for each part of it (7.3). Nothing here looks at these parts. The checksum of the
+    compressed data doesn't matter: neither libpng nor our code looks at it, so browsers use
+    such a profile.
+
+    Many files have a profile that isn't for their type of color, and there are others that don't
+    count. Such a chunk is like an unknown one. But if the start says that this is a profile for
+    these samples, it has to be complete. The compressed data itself must be right for all profiles,
+    also for those that don't count. -/
+def profile (h : Header) (iccp : File) : Read (Option File) := do
+  -- A name of 1 to 79 bytes comes first, with a zero behind it, and then the method of compression.
+  let length := ((List.range 80).find? fun i => hasAt iccp i [0]).getD 0
+  if length = 0 ∨ iccp.size ≤ length + 2 ∨ iccp.get! (length + 1) ≠ 0 then return none
+  let (profile, _) ← unchecked (iccp.extract (length + 2) iccp.size) 0
+  if profile.size < 132 then return none
+  let size ← big profile 0 4
+  let gray := h.type = .gray ∨ h.type = .grayAlpha
+  let counts := hasAt profile 36 (ascii "acsp") && hasAt profile 16 (ascii (if gray then "GRAY" else "RGB ")) &&
+    132 + 12 * (← big profile 128 4) ≤ size
+  if !counts then return none
+  rule "a color profile has the size that it says" (size = profile.size)
+  return some profile
 
 /-- Does this sRGB chunk have one of the four rendering intents (11.3.2.5)? -/
 def standard (srgb : File) : Bool := srgb.size = 1 && srgb.get! 0 ≤ 3
@@ -101,13 +105,34 @@ def look (header : Header) (chunks : List Chunk) : Read Look := do
     | .indexed, none => .error (.damaged "there is a palette")
     -- For other types, a palette only has ideas for screens with few colors.
     | _, _ => pure #[]
-  let profile := (find chunks "iCCP").bind (profile header)
+  let profile ← match find chunks "iCCP" with
+    | some iccp => profile header iccp
+    | none => pure none
   -- This order is the one in table 1, except that our code ignores cICP.
   let exponent :=
     if profile.isSome then none
     else if (find chunks "sRGB").any standard then none
     else (find chunks "gAMA").bind exponent
   return { header, palette, transparent := trns.bind (transparent header), profile, exponent }
+
+/-- An iCCP chunk with a profile in a block without compression. It has the type of color `space`, says
+    that it has `says` bytes, and has `has` of them. -/
+private def tagged (space : String) (says has : Nat) : File :=
+  let four (n : Nat) := [n / 2 ^ 24 % 256, n / 2 ^ 16 % 256, n / 2 ^ 8 % 256, n % 256]
+  let profile := four says ++ .replicate 12 0 ++ ascii space ++ .replicate 16 0 ++ ascii "acsp" ++ .replicate (has - 40) 0
+  let stream := [0x78, 1, 1, has % 256, has / 256, 255 - has % 256, 255 - has / 256] ++ profile
+  ⟨(([120, 0, 0] ++ stream).map Nat.toUInt8).toArray⟩
+
+/-- What a profile does in a gray picture with a gamma of 1: is the file valid, does the profile count, and does the gamma? -/
+private def grayWith (iccp : File) : Option (Bool × Bool) :=
+  (look ⟨1, 1, 8, .gray, false⟩ [⟨"gAMA", ⟨#[0, 1, 0x86, 0xa0]⟩⟩, ⟨"iCCP", iccp⟩]).toOption.map fun l => (l.profile.isSome, l.exponent.isSome)
+
+#guard grayWith (tagged "GRAY" 200 200) == some (true, false)
+-- A profile for other samples is common. It is ignored, and the gamma counts.
+#guard grayWith (tagged "RGB " 200 200) == some (false, true)
+-- A profile for gray samples that has another size than it says, or whose data breaks off: the file is damaged.
+#guard grayWith (tagged "GRAY" 201 200) == none && grayWith (tagged "GRAY" 199 200) == none
+#guard grayWith ((tagged "GRAY" 200 200).extract 0 180) == none
 
 /-- The amount of light for a sample of a color, from 0 to 255 (13.12 and 13.13) -/
 def Look.amount (l : Look) (v largest : Nat) : Rat :=

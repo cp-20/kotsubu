@@ -466,9 +466,7 @@ async function testColors() {
         add(`${name}, and gAMA`, 2, 8, [front, odd], kept);
     }
     for (const [name, front] of [["a profile without a name", iccp(rgb, { name: "" })], ["a name of 80 bytes", iccp(rgb, { name: "x".repeat(80) })],
-        ["nothing but a name", ["iCCP", latin("x".repeat(9))]], ["half of a profile", iccp(rgb, last(stream => stream.subarray(0, stream.length >> 1)))],
-        ["a compression method 1 for a profile", iccp(rgb, { method: 1 })], ["a profile without a signature", iccp(icc({ mark: "acsq" }))],
-        ["a profile that says it is larger", iccp(icc({ more: 1 }))], ["a profile that says it is smaller", iccp(icc({ more: -1 }))],
+        ["nothing but a name", ["iCCP", latin("x".repeat(9))]], ["a compression method 1 for a profile", iccp(rgb, { method: 1 })], ["a profile without a signature", iccp(icc({ mark: "acsq" }))],
         ...[128, 140].map(size => [`a profile with ${size} bytes`, iccp(Buffer.concat([u32(size), rgb.subarray(4, size)]))])]) {
         add(name, 2, 8, [front]);
         add(`${name}, and gAMA`, 2, 8, [front, odd], linear);
@@ -623,6 +621,16 @@ function damaged() {
     for (const [size, ...readers] of [[0], [1], [4, "chromium"], [769], [771]])
         add(`a palette with ${size} bytes`, "a palette has 1 to 256 colors with three bytes", indexed.with(1, ["PLTE", Buffer.alloc(size)]), "ffmpeg", ...readers);
     add("5 alpha values for 4 colors", "there are no more alpha values than colors", indexed.toSpliced(2, 0, ["tRNS", Buffer.alloc(5)]), ...others);
+    // A profile for these samples has to be complete. This also counts for gray ones, which no result can keep.
+    const colors = [start, picture], few = ihdr(5, 4, 8, 0), grays = [few, ["IDAT", indices]], cut = { change: stream => stream.subarray(0, stream.length >> 1) };
+    for (const [space, [first, data]] of [["RGB ", colors], ["GRAY", grays]]) {
+        const addProfile = (name, rule, chunk) => add(`${name} for ${space}`, rule, [first, gamma(100000), chunk, data, iend], ...others);
+        addProfile("half of a profile", missing, iccp(icc({ space }), cut));
+        for (const more of [1, -1]) addProfile(`a profile that says it has ${more} byte more`, "a color profile has the size that it says", iccp(icc({ space, more })));
+    }
+    // The first files that showed it, with gray samples and a gamma
+    for (const [name, rule] of [["gray-breaks-off", missing], ["gray-longer", "a color profile has the size that it says"]])
+        add(name, rule, readFileSync(new URL(`profiles/${name}.png`, import.meta.url)), ...others);
     add("no palette", "there is a palette", indexed.toSpliced(1, 1), "ffmpeg");
     const zeros = size => ["IDAT", compress(Buffer.alloc(size))], filter = at => ["IDAT", compress(Buffer.from(many(64, i => 5 * (i === at))))];
     for (const size of [0, 1, 16, 48, 63]) add(`${size} bytes for 4 rows of 16`, rows, [start, zeros(size), iend]);
@@ -660,9 +668,9 @@ function damaged() {
 async function testDamaged() {
     const cases = damaged(), folder = new URL("../../proofs/Spec/", import.meta.url);
     const text = ["Deflate", "PngChunks", "PngColors", "PngPixels", "Apng"].map(name => readFileSync(new URL(`${name}.lean`, folder), "utf8")).join("");
-    // Without a usable profile, a file is still valid. And only results have to keep these two rules.
+    // Only results have to keep these two rules.
     const strict = ["no distance is larger than the window", "there are not more codes for distances than have a meaning"], broken = new Set([...cases, ...streams()].map(({ rule }) => rule));
-    for (const [, rule] of text.matchAll(/(?:rule|damaged)\s+"([^"]+)"/g)) check(rule.includes("profile") || strict.includes(rule) || broken.has(rule), `no file breaks this rule: ${rule}`);
+    for (const [, rule] of text.matchAll(/(?:rule|damaged)\s+"([^"]+)"/g)) check(strict.includes(rule) || broken.has(rule), `no file breaks this rule: ${rule}`);
     await compareDamaged(cases);
     return `${cases.length} files break a single rule`;
 }

@@ -566,14 +566,33 @@ and a file can arrive in pieces:
   versions](../native/proofs/memory/planted/png.mjs) that skip a byte, offer one twice,
   or keep one too few.
 
+The chunks in front of the image data say what the samples mean. For each valid file,
+the reader finds [what the definition says](../native/proofs/Spec/PngColors.lean): the
+sides, the type and depth, all colors of the palette or the levels of gray, the
+transparent ones, the exponent for a gamma, and whether there is a color profile and
+all of its bytes. This is also split:
+
+- [Lean proves](../native/proofs/Spec/PngInfo.lean) it for a program that takes one
+  chunk after the other. The definition looks for each chunk in the whole file, so this
+  depends on the rules about their order and number.
+- CBMC proves that [the reader](../native/png-reader.c) has the same numbers as [that
+  program](../native/proofs/memory/png-info.h) behind each chunk. It follows one color
+  of the table, one sample of a transparent pixel and one byte of the profile, which can
+  be any. [Lean proves](../native/proofs/Spec/PngInfoSame.lean) that the program in C is
+  the one in Lean. The bytes of a profile come from [the
+  decompressor](#deflate-data), so [they are those of its
+  stream](../native/proofs/Spec/PngProfileSame.lean).
+
+If a profile has the right header for the samples, but its data breaks off or has another
+size than it says, the file isn't valid, and nothing is promised about its colors.
+
 Between two pieces, the caller must not change what is there already of the file.
 Two things are not a part of this:
 
 - **The arithmetic of a row.** The proofs [above](#arithmetic) cover it, in
   selected sizes. This one says that it gets the right bytes, and that its result
   stays where it belongs.
-- **The rest of the file**: its chunks, and what they say about colors, the
-  profile and the orientation. That is tested.
+- **The orientation**, and what is behind the image data. That is tested.
 
 **BMP.** A bitmap has a palette, or masks which say where the bits of each color
 are, or neither. Its rows begin at the top or at the bottom, and they can consist

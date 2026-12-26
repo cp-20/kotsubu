@@ -4,7 +4,8 @@ import Spec.PngRing
 
 namespace Kotsubu.Spec.Png.Places
 
-private theorem by_byte (f : File → UInt8 → File) (data : File) (state : Nat → File → Prop)
+/-- A fact about the first bytes that each byte carries on -/
+theorem by_byte (f : File → UInt8 → File) (data : File) (state : Nat → File → Prop)
     (initial : state 0 .empty)
     (step : ∀ (i : Nat) (inside : i < data.size) (row : File), state i row → state (i + 1) (f row data[i])) :
     state data.size (data.foldl f .empty) := by
