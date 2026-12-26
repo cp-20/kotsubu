@@ -87,8 +87,8 @@ const v = await create({
     },
 });
 
-// The counts in memory have the file, the function, the line, the kind, all passes, and the most that a run may have.
-const LOOP = 0, FEW_BYTES = 2, SIZE = 32;
+// The counts in memory have the file, the function, the line, the kind and the passes.
+const LOOP = 0, FEW_BYTES = 2, SIZE = 24;
 function names() {
     const memory = new DataView(v.HEAPU8.buffer), text = at => Buffer.from(v.HEAPU8.subarray(at, v.HEAPU8.indexOf(0, at))).toString(), list = [], places = new Map();
     for (let at = v._loop_counts(); at < v._loop_counts_end(); at += SIZE) {

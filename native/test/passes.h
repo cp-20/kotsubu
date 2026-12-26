@@ -7,7 +7,7 @@
 typedef struct {
 	const char *file, *function;
 	unsigned line, kind;
-	unsigned long long passes, most;  /* all of them, and at most how many each time */
+	unsigned long long passes;
 } LoopCount;
 
 enum { ONE_LOOP, ONE_COPY, FEW_BYTES };
@@ -19,29 +19,17 @@ enum { ONE_LOOP, ONE_COPY, FEW_BYTES };
 })
 
 static inline int
-count_passes(LoopCount *here, unsigned long long passes, unsigned long long most)
+count_passes(LoopCount *here, unsigned long long passes)
 {
 	here->passes += passes;
-	if (most > here->most)
-		here->most = most;
 	return 0;
 }
 
 /* ---- Loops ----
  *
  * LOOP() stands in front of the body. It has an else, so that one behind the loop belongs to
- * what is in front of the loop. What the loop lessens is how many passes are left. If there are
- * several numbers, a later one can start again whenever one before it gets smaller. */
-#define LOOP(...) if (count_passes(NEW_COUNT(ONE_LOOP), 1, 0 __VA_ARGS__)) {} else
-#define writes(...)
-#define keeps(...)
-#define lessens(...) + BY_NUMBER(__VA_ARGS__, PASSES_LEFT_4, PASSES_LEFT_3, PASSES_LEFT_2, PASSES_LEFT_1)(__VA_ARGS__)
-#define PASSES_LEFT_1(a) (unsigned long long) (a)
-#define PASSES_LEFT_2(a, b) (PASSES_LEFT_1(a) + 1) * (PASSES_LEFT_1(b) + 1)
-#define PASSES_LEFT_3(a, b, c) PASSES_LEFT_2(a, b) * (PASSES_LEFT_1(c) + 1)
-#define PASSES_LEFT_4(a, b, c, d) PASSES_LEFT_3(a, b, c) * (PASSES_LEFT_1(d) + 1)
-#define moved(p, start) ((const char *) (p) - (const char *) (start))
-#define heap_now 0
+ * what is in front of the loop. What it promises is only for the proofs. */
+#define LOOP(...) if (count_passes(NEW_COUNT(ONE_LOOP), 1)) {} else
 
 /* ---- Bytes ---- */
 
@@ -50,7 +38,7 @@ count_passes(LoopCount *here, unsigned long long passes, unsigned long long most
 static inline void
 count_copied(LoopCount *here, size_t n)
 {
-	count_passes(here, (n + 15) / 16, (n + 15) / 16);
+	count_passes(here, (n + 15) / 16);
 }
 
 static inline void *
