@@ -78,13 +78,17 @@ PROMISE(
 )
 {
 	Transform own, inverse;
-	FOR_OWNERS(i, number, *m, own, inverse) {
-		if (!find_transform(s, node_at(s->document, number), name, &own))
+	Style style;
+	FOR_OWNERS(i, number, *m, own, inverse, style) {
+		const Attribute *a = find_attribute(s->document, node_at(s->document, number), name);
+		if (!a)
+			continue;
+		style_of(s, number, &style);
+		Text t = text_of(s->document, a->value);
+		if (!read_transform(&t, style.all.size, &own))
 			continue;
 		if (!invert(&own, &inverse))
 			return;
-		Style style;
-		style_of(s, number, &style);
 		Place place = *p;
 		place.style = &style;
 		place.matrix = *m;

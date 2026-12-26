@@ -22,37 +22,6 @@ is_finite(double v)
 	return fabs(v) < INFINITY;
 }
 
-int
-read_length(Text *t, double size, Length *l)
-{
-	double v;
-	if (!read_number(t, &v))
-		return 0;
-	l->relative = 0;
-	if (skip(t, '%')) {
-		v /= 100;
-		l->relative = 1;
-	} else if (SKIP_LETTERS(t, "em")) {
-		v *= size;
-	} else if (SKIP_LETTERS(t, "ex")) {
-		v *= size / 2;
-	} else if (SKIP_LETTERS(t, "in")) {
-		v *= 96;
-	} else if (SKIP_LETTERS(t, "cm")) {
-		v *= 96 / 2.54;
-	} else if (SKIP_LETTERS(t, "mm")) {
-		v *= 96 / 25.4;
-	} else if (SKIP_LETTERS(t, "pt")) {
-		v *= 96. / 72;
-	} else if (SKIP_LETTERS(t, "pc")) {
-		v *= 96. / 6;
-	} else {
-		SKIP_LETTERS(t, "px");
-	}
-	l->value = v;
-	return is_finite(v);
-}
-
 /* A length and nothing else */
 static int
 set_length(const Document *d, Range value, double size, Length *l)
@@ -286,7 +255,7 @@ PROMISE(needs(TREE(d) && object(s, sizeof(*s))) writes(*s))
 {
 	Text t = text_of(d, value);
 	Transform m = unchanged;
-	if (!keyword_is(d, value, "none") && !read_transform(&t, &m))
+	if (!keyword_is(d, value, "none") && !read_transform(&t, s->all.size, &m))
 		return 0;
 	const double x = hypot(m.a, m.b), y = hypot(m.c, m.d);
 	s->flat = !(x > 1e-7 && y > 1e-7 && is_finite(x) && is_finite(y) && is_finite(m.e) && is_finite(m.f));

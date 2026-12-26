@@ -26,6 +26,11 @@ typedef struct {
 	double x, y;
 } Point;
 
+typedef struct {
+	double value;               /* in the units of the element, or a part of 1 */
+	int relative;               /* to the size of the closest svg or symbol */
+} Length;
+
 /* A place (x, y) becomes (a x + c y + e, b x + d y + f). */
 typedef struct {
 	double a, b, c, d, e, f;
@@ -62,6 +67,13 @@ PROMISE(
 	writes(t->at, *value)
 	gives(FINDS(t))
 );
+/* A number with a unit. `size` is the one of the font. */
+int read_length(Text *t, double size, Length *l)
+PROMISE(
+	needs(TEXT(t) && object(l, sizeof(Length)))
+	writes(t->at, *l)
+	gives(FINDS(t))
+);
 /* An angle in degrees. Zero can always stand without a unit. */
 int read_angle(Text *t, double *degrees, int unitless)
 PROMISE(
@@ -78,7 +90,7 @@ PROMISE(
 	gives(MOVES_ON(t))
 );
 /* A list of transforms, up to the end of the text */
-int read_transform(Text *t, Transform *m)
+int read_transform(Text *t, double size, Transform *m)
 PROMISE(
 	needs(TEXT(t) && object(m, sizeof(Transform)))
 	writes(t->at, *m)

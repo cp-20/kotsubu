@@ -226,8 +226,6 @@ PROMISE(
 #define find_word(s, n, name, words, missing) find_word_of(s, n, name, words, sizeof(words) - 1, missing)
 uint32_t find_link(const Scene *s, const Node *n)
 PROMISE(needs(GIVEN(s, n) && TABLE(s->document)) writes());
-int find_transform(const Scene *s, const Node *n, int name, Transform *m)
-PROMISE(needs(GIVEN(s, n) && object(m, sizeof(Transform))) writes(*m));
 
 /* Gradients, patterns and filters can link to others, and take over what they
  * don't say themselves. This is the next one, or 0. */

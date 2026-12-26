@@ -242,13 +242,23 @@ transforms(void)
 		add("%s%s%s(%s", PICK("", " ", "\n"), names[kind], PICK("", " "), PICK("", " "));
 		for (int k = 0; k < count; k++) {
 			steps[i].v[k] = add_number(kind == 3 && !k && some(2) ? 90. * ((int) some(9) - 4) : real(-60, 60));
+			if (kind == 1) {
+				const char *unit = PICK("", "px", "em", "pt");
+				add("%s", unit);
+				steps[i].v[k] *= *unit == 'e' ? 12 : !strcmp(unit, "pt") ? 4. / 3 : 1;
+			} else if (kind >= 3 && !k) {
+				const char *unit = PICK("", "deg", "GRAD");
+				add("%s", unit);
+				if (*unit == 'G')
+					steps[i].v[k] *= 0.9;
+			}
 			add("%s", k + 1 < count ? PICK(",", " ", " , ") : PICK("", " "));
 		}
 		add(")%s", PICK("", " ", ",", " , "));
 	}
 	Text t = copied();
 	Transform m;
-	if (!read_transform(&t, &m) || t.at != length) {
+	if (!read_transform(&t, 12, &m) || t.at != length) {
 		fail("transform %.*s: not read, %zu", (int) length, text, t.at);
 	} else {
 		const Point p = { real(-50, 50), real(-50, 50) }, found = apply(&m, p);
@@ -290,7 +300,7 @@ transforms(void)
 		static const char *const wrong[] = { "rotate(4", "rotate(1 2)", "scale()", "matrix(1 2 3 4 5)", "move(1)", "scale(1 2 3)",
 			"translate 3 4", "scale(1) x" };
 		Text w = { wrong[i], 0, strlen(wrong[i]) };
-		if (read_transform(&w, &m))
+		if (read_transform(&w, 12, &m))
 			fail("%s isn't a transform", wrong[i]);
 	}
 }
@@ -1111,6 +1121,12 @@ static const char *const same[][2] = {
 	{ "<text y='30' xml:space='preserve'>A  B</text>", "<text y='30'>A&#xa0;&#xa0;B</text>" },
 	{ "<linearGradient id='b' x2='.5'>" STOPS "</linearGradient><linearGradient id='a' href='#b' x2='foo'/><rect " EVERY " fill='url(#a)'/>",
 		"<linearGradient id='a' x2='.5'>" STOPS "</linearGradient><rect " EVERY " fill='url(#a)'/>" },
+	{ "<rect width='9' height='9' style='transform: TRANSLATE(10px,4PX)'/>", "<rect x='10' y='4' width='9' height='9'/>" },
+	{ "<rect width='9' height='9' style='transform: translate(1em,6pt); font-size: 14px'/>", "<rect x='14' y='8' width='9' height='9'/>" },
+	{ "<style>rect { transform: translate(25px) rotate(.25turn) }</style><rect width='9' height='7'/>",
+		"<rect x='18' width='7' height='9'/>" },
+	{ "<rect width='9' height='9' style='transform: skewX(10deg) skewY(50grad)'/>",
+		"<rect width='9' height='9' transform='skewX(10) skewY(45)'/>" },
 	/* Declarations that aren't valid don't count, wherever they are. */
 	{ "<rect " EVERY " style='fill: red; fill: color(display-p3 1 0 0)'/>", "<rect " EVERY " fill='red'/>" },
 	{ "<rect " EVERY " fill='red' style='fill: foo'/>", "<rect " EVERY " fill='red'/>" },

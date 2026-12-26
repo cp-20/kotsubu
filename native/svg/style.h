@@ -3,11 +3,6 @@
 #pragma once
 #include "sheet.h"
 
-typedef struct {
-	double value;               /* in the units of the element, or a part of 1 */
-	int relative;               /* to the size of the closest svg or symbol */
-} Length;
-
 /* What an area is filled with */
 enum { PAINT_NONE, PAINT_COLOR, PAINT_CURRENT, PAINT_CONTEXT_FILL, PAINT_CONTEXT_STROKE, PAINT_LINK };
 typedef struct {
@@ -104,13 +99,6 @@ int read_link(Text *t, Range *name)
 PROMISE(
 	needs(TEXT(t) && object(name, sizeof(Range)))
 	writes(t->at, *name)
-	gives(FINDS(t))
-);
-/* A number with a unit. `size` is the one of the font. */
-int read_length(Text *t, double size, Length *l)
-PROMISE(
-	needs(TEXT(t) && object(l, sizeof(Length)))
-	writes(t->at, *l)
 	gives(FINDS(t))
 );
 /* Set *which to the position of a value in such a list as "butt round square",

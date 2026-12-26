@@ -370,10 +370,46 @@ level(double part)
 }
 
 int
+read_length(Text *t, double size, Length *l)
+{
+	double v;
+	if (!read_number(t, &v))
+		return 0;
+	l->relative = 0;
+	if (skip(t, '%')) {
+		v /= 100;
+		l->relative = 1;
+	} else if (!is_letter(next_of(t))) {
+		l->value = v;
+		return 1;
+	} else if (SKIP_LETTERS(t, "em")) {
+		v *= size;
+	} else if (SKIP_LETTERS(t, "ex")) {
+		v *= size / 2;
+	} else if (SKIP_LETTERS(t, "in")) {
+		v *= 96;
+	} else if (SKIP_LETTERS(t, "cm")) {
+		v *= 96 / 2.54;
+	} else if (SKIP_LETTERS(t, "mm")) {
+		v *= 96 / 25.4;
+	} else if (SKIP_LETTERS(t, "pt")) {
+		v *= 96. / 72;
+	} else if (SKIP_LETTERS(t, "pc")) {
+		v *= 96. / 6;
+	} else {
+		SKIP_LETTERS(t, "px");
+	}
+	l->value = v;
+	return fabs(v) < INFINITY;
+}
+
+int
 read_angle(Text *t, double *degrees, int unitless)
 {
 	if (!read_number(t, degrees))
 		return 0;
+	if (!is_letter(next_of(t)))
+		return unitless || *degrees == 0;
 	if (SKIP_LETTERS(t, "deg"))
 		return 1;
 	if (SKIP_LETTERS(t, "grad"))
@@ -484,14 +520,14 @@ turn(double degrees, double *sine, double *cosine)
 static const Word kinds[6] = { WORD("matrix"), WORD("translate"), WORD("scale"), WORD("rotate"), WORD("skewX"), WORD("skewY") };
 
 int
-read_transform(Text *t, Transform *m)
+read_transform(Text *t, double size, Transform *m)
 {
 	*m = unchanged;
 	while (!at_end(t))
 	LOOP(writes(t->at, *m) keeps(READING(t)) lessens(REST(t)))
 	{
 		int kind = 0;
-		while (kind < 6 && !skip_word(t, kinds[kind].text, kinds[kind].length))
+		while (kind < 6 && !skip_letters(t, kinds[kind].text, kinds[kind].length))
 		LOOP(writes(t->at, kind) keeps(READING(t) && kind >= 0 && kind <= 6) lessens(6 - kind))
 			kind++;
 		skip_spaces(t);
@@ -502,8 +538,17 @@ read_transform(Text *t, Transform *m)
 		while (skip_spaces(t), !skip(t, ')'))
 		LOOP(writes(t->at, count, whole(v)) keeps(READING(t) && count >= 0 && count <= 6) lessens(6 - count))
 		{
-			if (count == 6 || !read_item(t, &v[count]))
+			if (count == 6)
 				return 0;
+			if (kind == 1) {
+				Length l;
+				if (!read_length(t, size, &l) || l.relative)
+					return 0;
+				v[count] = l.value;
+			} else if (kind >= 3 && !count ? !read_angle(t, &v[count], 1) : !read_number(t, &v[count]))
+				return 0;
+			skip_spaces(t);
+			skip(t, ',');
 			count++;
 		}
 		skip_spaces(t);

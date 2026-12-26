@@ -73,16 +73,6 @@ find_link(const Scene *s, const Node *n)
 }
 
 int
-find_transform(const Scene *s, const Node *n, int name, Transform *m)
-{
-	const Attribute *a = find_attribute(s->document, n, name);
-	if (!a)
-		return 0;
-	Text t = text_of(s->document, a->value);
-	return read_transform(&t, m);
-}
-
-int
 find_view_box(const Scene *s, const Node *n, Box *box)
 {
 	const Attribute *a = find_attribute(s->document, n, A_VIEW_BOX);
