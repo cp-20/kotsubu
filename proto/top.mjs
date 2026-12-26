@@ -1,0 +1,3 @@
+import { readFileSync } from "node:fs";
+const [name, ...files] = process.argv.slice(2), rows = files.flatMap(f => { const j = JSON.parse(readFileSync(f)); return j.rows.map(r => ({ ...r, e: j.names.indexOf(name) })); });
+for (const w of ["128", "360", "1000"]) { console.log(w); for (const r of rows.filter(r => r.width === w && r.group !== "recordings").sort((a, b) => (b.best[b.e] - b.best[0]) - (a.best[a.e] - a.best[0])).slice(0, 14)) console.log(" ", r.id.padEnd(18), `${r.best[0].toFixed(2)} → ${r.best[r.e].toFixed(2)} ms, ${r.size[0]} → ${r.size[r.e]} (${(100 * (r.size[r.e] / r.size[0] - 1)).toFixed(1)} %)`); }

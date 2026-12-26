@@ -1,0 +1,1559 @@
+/* Functions of the package for prove.mjs: with fixed sizes, and with all
+ * samples in memory. Compile this once for each subject. */
+#define PROVE __attribute__((used, visibility("default")))
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* What these functions allocate is here: first the next free place, then
+ * memory. formulas.mjs calls it LAST. */
+#define HEAP ((uint8_t **) 0x140000)
+
+static inline void *
+allotted(size_t n)
+{
+	uint8_t *const p = *HEAP;
+	*HEAP += (n + 15) / 16 * 16;
+	return p;
+}
+
+static inline void
+all_free(void)
+{
+	*HEAP = (uint8_t *) (HEAP + 4);
+}
+
+#if defined(PNG) || defined(RESIZE) || defined(CANVAS)
+#define malloc(size) allotted(size)
+#define calloc(n, size) memset(allotted((n) * (size)), 0, (n) * (size))
+#define free(p) ((void) (p))
+#endif
+
+#if defined(PNG)
+#include "../codec.h"
+#include "../png-chunks.h"
+#include "../png-reader.h"
+
+/* Instead of the resizer: the rows that it gets, one after the other */
+static void
+follow(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out)
+{
+	const size_t used = 4 * f->w;
+	for (; count; count--, rows += stride, f->fed++)
+		memcpy(out + f->fed * used, rows, used);
+}
+
+#define zlib_new() ((ZlibReader *) allotted(1))
+#define png_orientation(data, size) 0
+#define dimensions_limit(img, w, h, most) 0
+#define prepare(img, w, h, orientation, alpha) 0
+#define from_pixels(img, w, h, orientation, alpha) (alpha)
+#define resize_rows(filter, rows, stride, count, out) follow(filter, rows, stride, count, out)
+/* prove.mjs wants to see each way through this, but not all others around it. */
+static __attribute__((noinline)) int complete_rows(PngReader *r);
+#include "../png-reader.c"
+
+/* A reader which is ready for the rows of a picture. header, palette and hidden
+ * are the data of IHDR, PLTE and tRNS, and may be missing. levels is the table
+ * for a gamma, which has floating point numbers otherwise, or NULL. */
+static int
+reader(PngReader *r, Image *img, const uint8_t *header, const uint8_t *palette, int colors, const uint8_t *hidden, int size,
+	uint8_t *levels)
+{
+	all_free();
+	int status = read_image_header(r, header, 13);
+	if (!status && colors)
+		status = read_palette(r, palette, 3 * colors);
+	if (!status && size)
+		read_transparency(r, hidden, size);
+	r->gamma = levels ? 100000 : 0;
+	if (!status)
+		status = plan_image(r, img);
+	r->gamma = 0;
+	if (!status)
+		status = start_rows(r);
+	r->levels = levels;
+	return status;
+}
+
+/* The rows from y on, as they come out of zlib. Those of the picture, or the
+ * ring, are in pixels. lines has room for the samples of two rows. Those of the
+ * row before are there, unless y is zero. */
+PROVE int
+png_rows(const uint8_t *header, const uint8_t *palette, int colors, const uint8_t *hidden, int size, int y,
+	uint8_t *in, int rows, uint8_t *lines, uint8_t *pixels, uint8_t *resized, uint8_t *levels)
+{
+	/* All of its data is decompressed, but its checksum isn't complete. */
+	uint8_t chunk[12] = { 0, 0, 0, 1, 'I', 'D', 'A', 'T' };
+	PngReader r = { 0 };
+	Image img = { .src = chunk, .len = sizeof(chunk), .resized = !!resized };
+	const int status = reader(&r, &img, header, palette, colors, hidden, size, levels);
+	if (status)
+		return status;
+	Filter filter = { .w = r.w };
+	img.filter = &filter;
+	r.fed = 1;
+	r.y = y;
+	if (y) {
+		r.newest = r.ring ? (y - 1) % PNG_ROWS : y - 1;
+		r.waiting = r.ring ? 0 : y;
+	}
+	r.window = in;
+	r.out = rows * r.stride;
+	r.left -= y * r.stride;
+	if (r.lines) {
+		if (!y)
+			memcpy(lines, r.lines, 2 * (r.stride + SLACK));
+		r.lines = lines;
+	}
+	r.pixels = pixels;
+	img.frame = resized;
+	return read_rows(&r, &img, 0);
+}
+
+/* Whether the canvas has to keep its alpha */
+PROVE int
+png_alpha(const uint8_t *header, uint8_t *pixels)
+{
+	PngReader r = { 0 };
+	Image img = { 0 };
+	const int status = reader(&r, &img, header, NULL, 0, NULL, 0, NULL);
+	r.pixels = pixels;
+	return status ? -status : finish_canvas(&r, &img) != 0;
+}
+
+#elif defined(JPEG)
+#include "../jpeg-reader.c"
+
+PROVE void
+jpeg_color(uint8_t *out, const uint8_t *y, const uint8_t *u, const uint8_t *v, int n)
+{
+	color_row(out, y, u, v, n);
+}
+
+PROVE void
+jpeg_join(uint8_t *out, const uint8_t *r, const uint8_t *g, const uint8_t *b, int n)
+{
+	interleave_row(out, r, g, b, n);
+}
+
+PROVE void
+jpeg_ink(uint8_t *out, const uint8_t *black, int n, int colors, int blacks)
+{
+	ink_row(out, black, n, colors, blacks);
+}
+
+PROVE void
+jpeg_enlarge(uint8_t *out, const uint8_t *near, const uint8_t *far, int n, int wide, int below, int16_t *sums)
+{
+	enlarge(out, near, far, n, wide, below, sums);
+}
+
+PROVE void
+jpeg_block(const int16_t *in, const int16_t *quant, uint8_t *out)
+{
+	vec most = wasm_i64x2_const_splat(0);
+	inverse_8(in, quant, out, 8, &most);
+}
+
+/* A row of blocks which become n x n samples each */
+PROVE void
+jpeg_reduce(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, int stride, int n)
+{
+	if (n == 1)
+		inverse_1(in, quant, blocks, out);
+	else if (n == 2)
+		inverse_2(in, quant, blocks, out, stride);
+	else if (n == 4)
+		inverse_4(in, quant, blocks, out, stride);
+	else
+		for (int x = 0; x < blocks; x++) {
+			vec most = wasm_i64x2_const_splat(0);
+			inverse_8(in + 64 * x, quant, out + 8 * x, stride, &most);
+		}
+}
+
+/* For a row of blocks with 1 << scale samples across and down */
+static Component
+component_of(const int16_t *quant, int across, int stride, int scale)
+{
+	Component c = { .across = across, .stride = (across + 7) & ~7, .scale = scale, .sample_stride = stride };
+	memcpy(c.quant, quant, sizeof(c.quant));
+	return c;
+}
+
+/* plain: the same without a look at the strengths */
+PROVE void
+jpeg_row(const int16_t *in, const int16_t *quant, int across, uint8_t *out, uint8_t *plain, int stride, int scale)
+{
+	const Component c = component_of(quant, across, stride, scale);
+	inverse_row(&c, (const uint8_t *) in, out);
+	jpeg_reduce(in, quant, across, plain, stride, 1 << scale);
+}
+
+PROVE void
+jpeg_strong(const int16_t *in, const int16_t *quant, int across, uint8_t *out, int stride, int scale)
+{
+	const Component c = component_of(quant, across, stride, scale);
+	strong_row(&c, (const uint8_t *) in, out);
+}
+
+PROVE uint32_t
+jpeg_strength(const int16_t *levels, const uint16_t *steps, int n)
+{
+	return strength_of(levels, steps, n);
+}
+
+/* The averages of n MCUs of a photo whose colors have half as many columns. The blocks of
+ * the rows are at 0, 1024, 2048 and 3072 bytes. */
+PROVE int
+jpeg_averages(uint8_t *rows, uint32_t *sums, const int16_t *changes, int parts, int x, int n)
+{
+	Scan s = { .parts = parts, .across = x + n, .coefficients = rows };
+	const int lumas = parts - 2;
+	for (int k = 0; k < parts; k++) {
+		const int color = k < lumas ? 0 : k - lumas + 1;
+		s.part[k] = (Part) { .component = color, .step = color ? 1 : 2, .x = color ? 0 : k & 1, .y = color ? 0 : k >> 1,
+			.blocks = color ? 1 : lumas - k, .row = color ? 1024 + 1024 * color : 1024 * (k >> 1) };
+	}
+	return store_fours(&s, sums, changes, x, n);
+}
+
+/* From the slots of the lanes. from: the number of the first one */
+PROVE void
+jpeg_slots(uint8_t *slots, int from, int n, int parts, int scale, int16_t *out, int step)
+{
+	lane_slots = slots;
+	lanes.parts = parts;
+	slots_to_row(from, n, scale, out, step);
+}
+
+PROVE void
+jpeg_few(uint64_t *out, const uint64_t *tails, int symbol, int state, int n, int left)
+{
+	few_entries(out, tails, symbol, state, n, left);
+}
+
+/* The entries for a table of the lanes: n times the same one, or one in front of n others */
+PROVE void
+jpeg_filled(uint32_t *out, int n, const uint64_t *numbers, int wide)
+{
+	fill_steps(out, n, numbers[0], numbers[1], wide);
+}
+
+PROVE void
+jpeg_steps(uint32_t *out, const uint32_t *from, int n, int most, int reach, int passed, const uint64_t *numbers, int wide)
+{
+	copy_steps(out, from, n, (Most) { most, reach }, passed, numbers[0], numbers[1], wide);
+}
+
+/* Bytes of a scan in reverse order */
+PROVE int
+jpeg_bytes(uint8_t *out, const uint8_t *in)
+{
+	const vec reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0), ones = SPLAT8(-1);
+	return copy_group(out, in, reverse, ones);
+}
+
+PROVE unsigned
+jpeg_odd(const uint64_t *x)
+{
+	return not_plain(x);
+}
+
+/* The value of a coefficient that is in no table. place: of its first bit, `size` bits further */
+PROVE void
+jpeg_value(uint8_t *slots, uint64_t *numbers, int i, int place, int block, int left, uint32_t least)
+{
+	lane_slots = slots;
+	lane_lists = numbers;
+	lanes.values = SLOT;
+	lanes.room = 8;
+	lane_to[i] = 1;
+	odd_value(ODD_SLOT(i), i, at_place(place) | from_low((uint32_t) block << AT_BLOCK | (uint32_t) left << AT_LEFT), least);
+}
+
+/* How long the next code is. The limits begin with that of codes with a single bit. */
+PROVE int
+jpeg_code_length(const uint16_t *limits, uint32_t next)
+{
+	Codes c;
+	memcpy(c.limit + 1, limits, 16 * sizeof(*limits));
+	return code_length(&c, next);
+}
+
+static Codes both_codes[2];
+
+/* The changes of first coefficients by the sums in n + 16 numbers. The codes are the second ones of a file. */
+PROVE void
+jpeg_changes(uint64_t *numbers, int n, const uint8_t *counts, const uint8_t *symbols, int16_t *out)
+{
+	memcpy(both_codes[1].counts + 1, counts, 16);
+	memcpy(both_codes[1].symbols, symbols, 16);
+	codes_ready(&both_codes[1]);
+	memset(lane_part, 0, sizeof(lane_part));
+	lanes.values = SLOT;
+	lanes.dc[0] = 1;
+	lane_codes = both_codes;
+	lane_lists = numbers;
+	sum_changes(0, n, out);
+}
+
+/* The bytes of a scan without those behind 0xff, which `behind` has ones for */
+PROVE int
+jpeg_unstuffed(uint8_t *out, const uint8_t *in, const uint8_t *behind)
+{
+	lane_kept[0][0] = 0;
+	lanes_start(0, 0, 0, 1);
+	return fetch_group(out, wasm_v128_load(in), wasm_v128_load(behind));
+}
+
+#elif defined(PLANES)
+#include "../planes.c"
+
+PROVE void
+planes_range(const uint8_t *in, uint8_t *out, int n, int color)
+{
+	convert_row(in, out, n, color);
+}
+
+/* Two new rows, in one half of the vectors */
+PROVE void
+planes_down(const uint8_t *rows, size_t stride, const Two *weights, int pairs, int16_t *out, int n)
+{
+	sum_rows(rows, stride, weights, pairs, out, n);
+}
+
+/* Four new rows, which become columns if `turn` is 1 */
+PROVE void
+planes_across(int16_t *sums, Window *windows, Two *weights, int pairs, uint8_t *out, int n, int range, int turn, int stride)
+{
+	const Plane p = { .sums = sums, .across = { .pairs = pairs, .windows = windows, .weights = weights }, .w = n, .h = 4, .out = out, .range = range, .turn = turn, .stride = stride };
+	finish_rows(&p, 0);
+}
+
+PROVE void
+planes_turn(const uint8_t *lines, uint8_t *out, int stride, int n)
+{
+	turn_rows(lines, out, stride, n);
+}
+
+#elif defined(LOSSLESS)
+#include "../vp8l.c"
+#include "../vp8l-writer.c"
+
+/* What the simple writer stores for four pixels, two in a row */
+PROVE void
+lossless_rests(const uint32_t *restrict pixels, uint32_t *restrict rests)
+{
+	for (int i = 0; i < 4; i++)
+		rests[i] = less_near(pixels + i, 2, i % 2, i / 2);
+}
+
+/* A bit for each byte or pixel that equals the one d before it */
+PROVE void
+lossless_mask(const void *p, int n, int d, uint8_t *mask, int bytes)
+{
+	if (bytes == 1)
+		compare_bytes(p, n, d, mask);
+	else
+		compare_pixels(p, n, d, mask);
+}
+
+PROVE unsigned
+lossless_length(const uint8_t *plane, int i, int j, unsigned most)
+{
+	return equal_bytes(plane, i, j, most);
+}
+
+PROVE size_t
+lossless_join(const uint8_t *in, int w, int h, int bits, uint8_t *out)
+{
+	return join_indices(in, w, h, bits, out, w * h);
+}
+
+#elif defined(LOSSLESS_COLORS)
+#include "../vp8l-colors.c"
+
+/* Rows of a picture from y on, whose tiles have these pixels */
+PROVE void
+lossless_crossed(uint8_t *to, int stride, const uint8_t *from, int from_stride, int w, int y, int count, const uint32_t *tiles, int across, int shift, int reorder, int last)
+{
+	CrossColor colors[16];
+	for (int i = 0; i < 16; i++)
+		colors[i] = cross_color(tiles[i]);
+	const CrossTiles cross = { colors, across, shift };
+	take_colors(to, stride, from, from_stride, w, y, count, across ? &cross : NULL, reorder, last);
+}
+
+PROVE void
+lossless_green_only(uint8_t *to, int stride, const uint8_t *from, int from_stride, int w, int count, uint32_t constant)
+{
+	take_green(to, stride, from, from_stride, w, count, constant);
+}
+
+PROVE void
+lossless_subtracted(uint8_t *rows, int stride, int w, int count, int from)
+{
+	subtract_colors(rows, stride, w, count, from);
+}
+
+PROVE void
+lossless_green_added(uint8_t *rows, int stride, int w, int count, int inverted)
+{
+	add_green(rows, stride, w, count, inverted);
+}
+
+PROVE void
+lossless_palette(uint8_t *to, int stride, const uint8_t *from, int from_stride, int w, int count, const uint32_t *colors, int shift)
+{
+	look_up_colors(to, stride, from, from_stride, w, count, colors, shift);
+}
+
+PROVE void
+lossless_levels(uint8_t *to, int stride, const uint8_t *from, int from_stride, int w, int count, const uint32_t *colors, int shift)
+{
+	look_up_levels(to, stride, from, from_stride, w, count, colors, shift);
+}
+
+PROVE void
+lossless_kept(uint8_t *row, int w)
+{
+	keep_green(row, w);
+}
+
+#elif defined(LOSSLESS_ROWS)
+#include "../vp8l-predict.c"
+
+PROVE void
+lossless_predicted(uint8_t *above, int stride, int w, int y, int count, const uint8_t *modes, int across, int shift)
+{
+	undo_predictions(above, stride, w, y, count, modes, across, shift);
+}
+
+#elif defined(ALPHA_PLANES)
+#include "../alpha-reader.c"
+
+PROVE void
+alpha_filter(int filter, uint8_t *above, int w, int count, int first)
+{
+	undo_filter(filter, above, w, count, first);
+}
+
+#elif defined(LOSSLESS_SYMBOLS)
+#include "../vp8l-symbols.c"
+
+/* A copy with a distance of up to 15 bytes, or more */
+PROVE void
+lossless_repeated(uint8_t *pixels, int out, int count, int distance)
+{
+	if (distance < 16)
+		repeat_part(pixels, out, out - distance, count, distance);
+	else
+		copy_part(pixels, out, out - distance, count);
+}
+
+PROVE uint32_t
+lossless_changes(const uint8_t *p, int green)
+{
+	return green ? changes(p) : color_changes(p);
+}
+
+#elif defined(LOSSY)
+#include "../vp8/encoder.c"
+
+/* A block from the 13 pixels around it, in the order of Edge */
+PROVE void
+lossy_prediction(const uint8_t *edge, uint8_t *out, int mode)
+{
+	const vec e = wasm_v128_load(edge);
+	wasm_v128_store(out, mode == MODE_DC ? predict_dc(e) : mode == MODE_TM ? predict_tm(e) : predict_mode(e, mode));
+}
+
+PROVE void
+lossy_block(const int16_t *pairs, const uint8_t *prediction, uint8_t *out)
+{
+	const vec p = wasm_v128_load(prediction);
+	wasm_v128_store(out, reconstruct(wasm_v128_load(pairs), wasm_v128_load(pairs + 8),
+		wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p)));
+}
+
+PROVE void
+lossy_second(const int16_t *in, int16_t *out)
+{
+	second_inverse(in, out);
+}
+
+INLINE void
+large(const uint8_t *above, const uint8_t *left, int16_t *restrict out, int n, int has_above, int has_left, int mode)
+{
+	Large p;
+	vec v[32];
+	large_edges(&p, above, left, n, has_above, has_left);
+	large_prediction(&p, (const int[]) { MODE_DC, MODE_TM, MODE_V, MODE_H }[mode], n, v);
+	for (int i = 0; i < 2 * n * n; i++)
+		wasm_v128_store(out + 8 * i, v[i]);
+}
+
+/* A macroblock of brightness, or half as wide for colors, from what is above
+ * and, from the bottom to the corner, what is left of it */
+PROVE void
+lossy_large(const uint8_t *above, const uint8_t *left, int16_t *out, int color, int has_above, int has_left, int mode)
+{
+	if (color)
+		large(above, left, out, 2, has_above, has_left, mode);
+	else
+		large(above, left, out, 4, has_above, has_left, mode);
+}
+
+/* The blocks of a macroblock, from its pixels or planes */
+PROVE void
+lossy_import(const uint8_t *pixels, int stride, Blocks *out, const uint8_t *u, const uint8_t *v)
+{
+	if (u)
+		import_planes(out, pixels, u, v, stride);
+	else
+		import_pixels(out, pixels, stride);
+}
+
+PROVE void
+lossy_forward(const uint8_t *source, const uint8_t *prediction, vec *out)
+{
+	const vec s = wasm_v128_load(source), p = wasm_v128_load(prediction);
+	residual(wasm_u16x8_extend_low_u8x16(s), wasm_u16x8_extend_high_u8x16(s),
+		wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p), out);
+}
+
+PROVE void
+lossy_averages(const int16_t *in, int16_t *out)
+{
+	second_forward(in, out);
+}
+
+/* The numbers for the four kinds of blocks: brightness, the same when the
+ * averages are elsewhere, those averages, and colors */
+PROVE void
+lossy_steps(Vp8 *v, int step, Matrix *out)
+{
+	vp8_tuning(&v->tuning, 0);
+	v->tuning.step = step;
+	set_quantizers(v);
+	out[0] = v->settings.small;
+	out[1] = v->settings.large;
+	out[2] = v->settings.second;
+	out[3] = v->settings.chroma;
+}
+
+/* The symbols of a block. Returns whether it has any levels, and how many symbols there are. */
+PROVE int
+lossy_symbols(const vec *levels, uint32_t *symbols, int paired, int type, int context)
+{
+	uint32_t *end = symbols;
+	block_tables();
+	const int some = put_block(&end, levels[0], levels[1], paired, type, context);
+	return (int) (end - symbols) << 1 | some;
+}
+
+/* Complete the symbols for large levels. Returns how many more there are. */
+PROVE int
+lossy_categories(uint32_t *symbols, const vec *levels, int paired, int first)
+{
+	const vec bytes = pick(wasm_u8x16_narrow_i16x8(levels[0], levels[1]), paired ? KEPT8(ZIGZAG_PAIRED) : KEPT8(ZIGZAG_ROWS));
+	return complete_large(symbols, first, bytes, levels[0], levels[1], paired);
+}
+
+/* What remains of the coefficients of a block. Returns whether it is anything. */
+PROVE int
+lossy_quantize(vec *c, const Matrix *m)
+{
+	vec levels[2];
+	const vec some = put_levels(levels, c, m);
+	c[0] = wasm_i16x8_mul(levels[0], m->step[0]);
+	c[1] = wasm_i16x8_mul(levels[1], m->step[1]);
+	return wasm_v128_any_true(some);
+}
+
+/* The predictions of a block in the order of the modes, and the best one */
+PROVE unsigned
+lossy_submode(const uint8_t *edge, const uint8_t *source, const int32_t *score, vec *predictions)
+{
+	const vec e = wasm_v128_load(edge), s = wasm_v128_load(source);
+	for (int mode = 0; mode < SUBMODES; mode++)
+		predictions[mode] = mode == MODE_DC ? predict_dc(e) : mode == MODE_TM ? predict_tm(e) : predict_mode(e, mode);
+	return best_submode(e, s, score);
+}
+
+/* The errors of the modes for whole macroblocks, whose source has 16 bits. The
+ * first two of these modes need calculations, whose results are in out. */
+PROVE void
+lossy_errors(const uint8_t *above, const uint8_t *left, const vec *source, vec *out, vec *errors, int n)
+{
+	Large p;
+	large_edges(&p, above, left, n, 1, 1);
+	*out = p.dc;
+	if (n == 2)
+		large_prediction(&p, MODE_TM, 2, out + 1);
+	else
+		large_prediction(&p, MODE_TM, 4, out + 1);
+	*errors = large_errors(&p, source, n);
+}
+
+PROVE int
+lossy_choice(const vec *errors, const int32_t *bias, int *score)
+{
+	return best_of_four(*errors, bias, score);
+}
+
+/* The neighbors of all blocks of a macroblock that will look like this. Then what
+ * code_split() leaves for the next macroblocks. */
+PROVE void
+lossy_edges(uint8_t *line, const uint8_t *before, const vec *blocks, int last_column, vec *out, uint8_t *side)
+{
+	Macroblock *const m = &current;
+	m->above_y = line;
+	m->last_column = last_column;
+	memcpy(m->left.y, before, 17);
+	surround(m);
+	for (int i = 0; i < 16; i++)
+		NEAR(m, i & 3, i >> 2) = blocks[i];
+	for (int i = 0; i < 16; i++)
+		out[i] = edge_of(&NEAR(m, i & 3, i >> 2));
+	put_sides(m, NEAR(m, 3, 0), NEAR(m, 3, 1), NEAR(m, 3, 2), NEAR(m, 3, 3));
+	memcpy(side, m->left.y, 16);
+	wasm_v128_store(m->above_y, bottom_row(&NEAR(m, 0, 3)));
+}
+
+/* What a decoder makes of these levels */
+PROVE void
+lossy_rebuilt(const vec *levels, const uint8_t *prediction, const Matrix *m, uint8_t *out)
+{
+	const vec p = wasm_v128_load(prediction), both[2] = { wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p) };
+	wasm_v128_store(out, pixels_of(levels, m, both));
+}
+
+PROVE int
+lossy_mean(const uint8_t *above, const uint8_t *left, int n, int has_above, int has_left)
+{
+	return edge_mean(above, left, n, has_above, has_left);
+}
+
+#elif defined(WEBP)
+#include "../webp.c"
+
+PROVE int
+webp_opaque(const uint8_t *pixels, int stride, int w, int h)
+{
+	return is_opaque(pixels, stride, w, h);
+}
+
+PROVE void
+webp_alpha(const uint8_t *pixels, int stride, int w, int h, uint8_t *out)
+{
+	copy_alpha(pixels, stride, w, h, out);
+}
+
+PROVE int
+webp_visible(uint8_t *out, const uint32_t *pixels, int hidden)
+{
+	return visible_alpha(out, pixels, hidden);
+}
+
+#elif defined(GIF_ROWS)
+#include "../gif-reader.c"
+
+/* The colors of a frame over the canvas without the last one, which can be the
+ * canvas itself. marks tells which pixels changed. */
+PROVE void
+gif_blend(uint32_t *out, const uint32_t *base, const uint32_t *row, uint16_t *marks)
+{
+	const vec c0 = wasm_v128_load(row), c1 = wasm_v128_load(row + 4), c2 = wasm_v128_load(row + 8), c3 = wasm_v128_load(row + 12);
+	const vec b0 = wasm_v128_load(base), b1 = wasm_v128_load(base + 4), b2 = wasm_v128_load(base + 8), b3 = wasm_v128_load(base + 12);
+	*marks = put_group(out, blend(c0, b0), blend(c1, b1), blend(c2, b2), blend(c3, b3));
+}
+
+PROVE void
+gif_restore(uint32_t *out, const uint32_t *base, uint16_t *marks, int groups)
+{
+	restore_groups(out, base, groups, marks);
+}
+
+PROVE void
+gif_indices(uint8_t *out, const uint8_t *base, const uint8_t *row, uint16_t *marks, int groups, int transparent)
+{
+	draw_indices(out, base, row, groups, marks, transparent);
+}
+
+PROVE void
+gif_index_ends(uint8_t *row, const uint8_t *base, const uint8_t *index, int x, int end, uint16_t *marks, int transparent)
+{
+	draw_index_ends(row, base, index, x, end, marks, transparent);
+}
+
+PROVE void
+gif_restore_indices(uint8_t *out, const uint8_t *base, uint16_t *marks, int groups)
+{
+	restore_indices(out, base, groups, marks);
+}
+
+static void
+take_palette(const uint32_t *colors)
+{
+	memcpy(palette, colors, sizeof(palette));
+}
+
+/* From a frame with indices to the canvas, for whole groups of 16 pixels */
+PROVE void
+gif_groups(uint32_t *out, const uint32_t *base, const uint8_t *index, uint16_t *marks, int groups, int transparent, const uint32_t *colors)
+{
+	take_palette(colors);
+	if (out == base)
+		draw_groups(out, index, groups, marks, transparent);
+	else
+		draw_groups_over(out, base, index, groups, marks, transparent);
+}
+
+PROVE void
+gif_ends(uint32_t *row, const uint32_t *base, const uint8_t *index, int x, int end, uint16_t *marks, const uint32_t *colors)
+{
+	take_palette(colors);
+	draw_ends(row, base, index, x, end, marks);
+}
+
+/* Row y of a picture with a single frame, whose rows begin at `top` */
+PROVE void
+gif_picture(const uint8_t *indices, uint8_t *row, int width, int x, int w, int written, const uint32_t *colors, int y, int top, int h, int interlace)
+{
+	take_palette(colors);
+	Gif g = { .width = width, .indices = (uint8_t *) indices - GIF_FRONT, .written = written };
+	g.header.rect = (Rect) { x, top, w, h };
+	g.header.interlace = interlace;
+	gif_row(&g, y, row);
+}
+
+PROVE int
+gif_same(const uint32_t *known, int transparent, const uint32_t *colors)
+{
+	take_palette(colors);
+	Gif g;
+	memcpy(g.known, known, sizeof(g.known));
+	g.header.control.transparent = transparent;
+	return same_colors(&g);
+}
+
+#elif defined(GIF_PLANES)
+#include "../gif-planes.c"
+
+/* The sums of a line, whose rows of the source have these weights. The canvas has 32 rows. */
+PROVE void
+planes_rows(const uint8_t *canvas, const RowPair *rows, const Below *below, int16_t *sums, int w, int indexed, int start, int end)
+{
+	const Planes p = { .w = w, .h = 32, .lines = 1, .row_pairs = below->pairs, .below = (Below *) below, .rows = (RowPair *) rows, .sums = sums };
+	const Canvas source = { canvas, indexed };
+	take_pairs(&p, 0);
+	sum_columns(&p, 0, &source, (Window) { start, end });
+}
+
+static Planes
+planes_of(uint8_t *y, uint16_t *marks, int w, int h, int blocks)
+{
+	const int out_w = PLANES_BLOCK * blocks, lines = (h + 1) / 2, stride = 16 * MARK_WORDS(out_w);
+	return (Planes) { .w = w, .h = h, .out_w = out_w, .blocks = blocks, .lines = lines, .stride = stride, .quarter = lines * stride / 2, .y = y, .marks = marks };
+}
+
+/* The first line of a picture from these sums */
+PROVE void
+planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8_t *y, uint16_t *marks, int w, int blocks, int terms, int across)
+{
+	Planes p = planes_of(y, marks, w, 2, blocks);
+	p.row_pairs = 1;
+	p.across = across;
+	p.terms = terms;
+	p.units = (Term *) units;
+	p.below = (Below *) below;
+	p.sums = (int16_t *) sums;
+	if (terms == 1)
+		reduce_near_columns(&p, 0, 0, blocks);
+	else
+		reduce_far_columns(&p, 0, 0, blocks);
+}
+
+/* Both rows of the brightness of a block, then U and V. Returns their marks. */
+PROVE unsigned
+planes_put(const uint8_t *values, uint8_t *y, int blocks, int block)
+{
+	const Planes p = planes_of(y, NULL, 8, 2, blocks);
+	return put_values(&p, 0, block, wasm_v128_load(values), wasm_v128_load64_zero(values + 16));
+}
+
+/* A line of a picture which isn't reduced */
+PROVE void
+planes_copied(const uint8_t *canvas, uint8_t *y, uint16_t *marks, int w, int h, int line, int indexed)
+{
+	const int blocks = (w + PLANES_BLOCK - 1) / PLANES_BLOCK;
+	const Planes p = planes_of(y, marks, w, h, blocks);
+	const Canvas source = { canvas, indexed };
+	if (indexed)
+		copy_indices(&p, &source, line, 0, blocks);
+	else
+		copy_words(&p, &source, line, 0, blocks);
+}
+
+PROVE void
+planes_words(const uint8_t *indices, uint32_t *out)
+{
+	wasm_v128_store(out, load_four(indices, 1));
+}
+
+/* A bit for each byte that isn't zero */
+PROVE void
+planes_marks_of(const uint8_t *bytes, int end, uint64_t *bits)
+{
+	find_marks(bytes, end, bits);
+}
+
+#elif defined(MARKS)
+#include "../marks.c"
+
+PROVE void
+marks_join(const uint16_t *marks, int stride, int rows, int start, int end, uint16_t *out)
+{
+	join_marks(marks, stride, rows, (Words) { start, end }, out);
+}
+
+#elif defined(DECODER)
+#include <stddef.h>
+#include "../vp8/draw.h"
+#include "../vp8/smooth.h"
+#include "../vp8/tokens.h"
+#include "../vp8/pixels.c"
+
+/* A block of the decoder, with a distance of 1 between levels. They are zero again
+ * afterwards. */
+PROVE void
+lossy_decoded(int16_t *levels, const uint8_t *prediction, uint8_t *out, int one)
+{
+	const vec steps = wasm_i16x8_const_splat(1);
+	if (one)
+		spread_first(levels, 1);
+	else
+		transform_block(levels, steps, steps);
+	wasm_v128_store(out, change_block(wasm_v128_load(prediction), levels));
+}
+
+/* The brightness of a macroblock, or both colors, with a single prediction. changes
+ * can be NULL. */
+PROVE void
+lossy_drawn(const Border *above, const Border *left, const Corner *corner, Blocks *out, Changes *changes, int colors, int mode, int has_above, int has_left)
+{
+	(colors ? draw_colors : draw_large)(out, changes, !!changes, mode, above, left, corner, has_above, has_left);
+}
+
+/* The first level of each block of brightness from the block of first levels, and which ones aren't zero */
+PROVE void
+lossy_firsts(int16_t *levels, int16_t (*blocks)[16], int first, int others, uint32_t *used)
+{
+	*used = (uint32_t) second_transform(levels, (Steps) { first, others }, blocks);
+}
+
+/* The levels of these blocks become what is added to them. */
+PROVE void
+lossy_changes(int16_t (*blocks)[16], int low, int high, int first, int others)
+{
+	transform_blocks(blocks, (uint64_t) (uint32_t) high << 32 | (uint32_t) low, (Steps) { first, others });
+}
+
+PROVE void
+lossy_sides(const Blocks *b, Border *above, Border *left, Corner *corner)
+{
+	keep_sides(b, above, left, corner);
+}
+
+PROVE void
+lossy_turned(vec *lines, int color)
+{
+	(color ? turn_colors : turn_brightness)(lines);
+}
+
+/* Four columns, from a plane and to another one */
+PROVE void
+lossy_columns(const uint8_t *from, uint8_t *to, int place, int apart, int stride, vec *columns)
+{
+	load_columns(columns, from, place, apart, stride);
+	store_columns(columns, to, place, apart, stride);
+}
+
+PROVE void
+lossy_limits(int level, int sharpness, int simple, vec *limits)
+{
+	const Smoothing s = smoothing_of(level, sharpness, simple);
+	memcpy(limits, (const vec[]) { s.outer, s.inner, s.interior, s.rough }, 4 * sizeof(vec));
+}
+
+PROVE int
+lossy_bool(Bools *b, int chance)
+{
+	return any_bool(b, chance);
+}
+
+PROVE void
+lossy_filled(Bools *b)
+{
+	fill(b);
+}
+
+/* What depends on the place of a level */
+PROVE void
+lossy_places(uint32_t (*to)[4])
+{
+	for (int place = 0; place < 16; place++) {
+		to[place][0] = vp8_bands[place];
+		to[place][1] = vp8_scan[place];
+		to[place][2] = vp8_next[place];
+		to[place][3] = vp8_large[place];
+	}
+}
+
+PROVE void
+lossy_chances(Chances *to, const Chances *chances)
+{
+	keep_chances(to, chances);
+}
+
+/* Four answers for each of eight rows */
+PROVE void
+lossy_put(char *to, int distance, const vec *least, const vec *low)
+{
+	put_answers(to, distance, least, low);
+}
+
+/* The tables for eight ranges */
+PROVE void
+lossy_answers(const vec *ranges, const uint8_t *chances, Answer *answers, int context, int can_end)
+{
+	make_small(answers, 16, *ranges, chances, context, can_end);
+}
+
+PROVE void
+lossy_answers2(const vec *ranges, const uint8_t *chances, Large *answers)
+{
+	make_large(answers, *ranges, chances);
+}
+
+/* The next level, with tables that are there already. `state` has the word before and behind it, the next row and the end. */
+PROVE int
+lossy_token(uint64_t *state, const char *tables, uint32_t from, int place, int16_t *block)
+{
+	Bools b = { 0 };
+	Token t = { .value = state[0], .next = state[1] };
+	const int found = read_token(&t, &b, tables, from, place, block);
+	state[0] = t.value;
+	state[1] = t.next;
+	state[2] = t.end;
+	return found;
+}
+
+/* The pixels of row y in a picture with w × h of them. There is room for 16 rows,
+ * which are 128 samples apart, and row `first` is the first one in memory. */
+PROVE void
+lossy_pixels(const uint8_t *planes, int w, int h, int y, int first, const uint8_t *alpha, uint8_t *out)
+{
+	const Vp8Rows rows = { .y = planes, .u = 2048, .v = 2560, .stride = 128, .color_stride = 64, .room = 16, .first = first, .end = h };
+	vp8_pixels(&rows, w, h, y, 1, alpha, out, 4 * w);
+}
+
+/* The edge between four lines and the next four, or the one behind these. What the
+ * code knows about it on the way makes the proof simpler. */
+PROVE void
+lossy_seam(vec *lines, const uint8_t *limits, vec *seen, int outer)
+{
+	const Smoothing s = { .outer = wasm_v128_load8_splat(limits), .inner = wasm_v128_load8_splat(limits),
+		.interior = wasm_v128_load8_splat(limits + 1), .rough = wasm_v128_load8_splat(limits + 2) };
+	const Seam e = look_at_seam(lines + (outer ? 0 : 4), &s, s.outer, outer);
+	seen[0] = e.used;
+	seen[1] = e.rough;
+	seen[2] = e.change;
+	smooth_lines(lines, outer, !outer, &s);
+}
+
+#elif defined(RESIZE)
+#include "../areas.c"
+#include "../lanczos.c"
+#include "../resize.c"
+
+PROVE void
+resize_half(const uint8_t *rows, const uint8_t *held, size_t stride, uint8_t *out, int n, int clear)
+{
+	(clear ? half_clear : half_opaque)(rows, held, stride, out, n);
+}
+
+/* Add one masked row, or 1, 2 or 4 plain ones. */
+PROVE void
+resize_add(const uint8_t *rows, uint32_t stride, const int16_t *weights, int n, int16_t *sums, int w, int start)
+{
+	const uint32_t at[] = { 0, stride, 2 * stride, 3 * stride };
+	(n == MASKED ? add_masked_row : n == 1 ? add_one_row : n == 2 ? add_two_rows : add_four_rows)(rows, at, weights, sums, w, start);
+}
+
+PROVE void
+resize_add_clear(const uint8_t *rows, uint32_t at, const int16_t *weight, int16_t *sums, int w, int start)
+{
+	add_clear_row(rows, &at, weight, sums, w, start);
+}
+
+PROVE void
+resize_add_clear_again(const uint8_t *rows, const int16_t *weight, int16_t *sums, int16_t *once, int w, int start, int again)
+{
+	const uint32_t at = 0;
+	add_clear_row(rows, &at, weight, once, w, 1);
+	add_clear_again(rows, &at, weight, sums, w, start, again);
+}
+
+PROVE int
+resize_kind(const uint8_t *row, int w)
+{
+	return row_kind(row, w);
+}
+
+PROVE int
+resize_same(const uint8_t *last, size_t step, int w)
+{
+	return same_row(last, step, w);
+}
+
+/* total and sum are those of the weights of rows and columns. points: a new pixel
+ * takes a few points of the source instead of a whole area. */
+PROVE void
+resize_finish(int16_t *sums, Pair *pairs, int each, int total, int sum, int points, uint8_t *line, int n, int clear)
+{
+	const Areas area = { .src = sum, .dst = 1, .whole = 1, .most = COLUMNS_MOST };
+	const Areas point = { .src = COLUMNS_MOST, .dst = 1, .points = 1, .whole = sum, .most = COLUMNS_MOST };
+	const Filter f = { .sums = sums, .columns = pairs, .column_pairs = each, .total = total, .line = line, .out_w = n,
+		.x = points ? point : area };
+	(clear ? finish_clear : finish_opaque)(&f);
+}
+
+PROVE void
+resize_widen(const uint8_t *row, int16_t *out, int w, int alpha)
+{
+	widen(row, out, w, alpha);
+}
+
+PROVE void
+resize_columns(const int16_t *wide, int blocks, Pair *pairs, int each, int16_t *out, int n, int alpha, int bits, int one)
+{
+	const Filter f = { .blocks = blocks, .columns = pairs, .column_pairs = each, .out_w = n, .alpha = alpha, .block = { .bits = bits, .one = one } };
+	lanczos_columns(&f, wide, out);
+}
+
+/* A new row, with the sums of the previous one already in kept.
+ * A row of blocks may be on either side of the last one. */
+PROVE void
+resize_reuse(const uint8_t *rows, const uint8_t *row, int blocks, Pair *pairs, int each, int16_t *kept, int n, int alpha,
+	int blocked, int16_t *wide, int step, int previous)
+{
+	Filter f = { .blocks = blocks, .columns = pairs, .column_pairs = each, .out_w = n, .alpha = alpha, .row_pairs = 1,
+		.kept = kept, .block = { .w = blocked ? 2 : 1, .bits = blocked, .one = LANCZOS_ONE } };
+	if (!blocked)
+		widen(row, wide, blocks, alpha);
+	reduce_line(&f, blocked ? (const int16_t *) row : wide, previous, rows, step);
+}
+
+/* Pairs of blocks of n pixels in a row, or in two */
+PROVE void
+resize_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)
+{
+	add_pairs_of_blocks(row, step, sums, n, pairs, alpha, bits);
+}
+
+PROVE void
+resize_down(const int16_t *rows, const Pair *pairs, int each, uint8_t *line, int n, int alpha)
+{
+	const Filter f = { .line = line, .row_pairs = each, .out_w = n, .alpha = alpha };
+	lanczos_rows(&f, rows, pairs);
+}
+
+/* Put row y of a new picture into its place, and find what that changes, in
+ * addition to what has changed before. */
+PROVE void
+resize_place(const uint8_t *row, uint8_t *out, int w, int h, int y, int orientation, Rect *changed)
+{
+	Filter f = { .out_w = w, .out_h = h, .orientation = orientation, .done = y, .update = 1, .changed = *changed };
+	place_row(&f, row, out);
+	*changed = f.changed;
+}
+
+/* The averages of areas for a whole opaque picture */
+PROVE int
+resize_areas(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int out_h, int orientation)
+{
+	all_free();
+	Filter *f = resize_new(w, h, out_w, out_h, orientation, 0, 0, 0, KERNEL_AREA);
+	if (f)
+		resize_frame(f, pixels, out);
+	return !!f;
+}
+
+/* The weights of new sample i, if they are those of the one `period` before it. Returns whether they are. */
+PROVE int
+resize_repeated(Pair *table, int i, int start, int pairs, int period, int shift, int to)
+{
+	const Lanczos a = { .to = to, .period = period, .shift = shift };
+	return repeat_weights(&a, i, start, table, pairs);
+}
+
+#elif defined(CANVAS)
+#include "../areas.c"
+#include "../lanczos.c"
+#include "../marks.c"
+/* The proofs look at the marks instead of the rectangle around them. */
+#define marked_rect(...) ((Rect) { 0 })
+#include "../shrink.c"
+#undef marked_rect
+
+PROVE void
+shrink_copy(const uint8_t *src, uint8_t *canvas, int w, int x, int y, int columns, int rows, Rect *changed)
+{
+	*changed = copy_update(src, w, (Rect) { x, y, columns, rows }, canvas);
+}
+
+PROVE void
+shrink_marks(const uint8_t *src, uint8_t *copy, int w, int h, int x, int y, int columns, int rows, uint16_t *marks)
+{
+	mark_update(src, w, h, (Rect) { x, y, columns, rows }, copy, marks);
+}
+
+/* A part of a row, from two rows with w pixels */
+PROVE void
+shrink_half(const uint32_t *rows, int w, uint32_t *dst, int x, int end, uint16_t *marks)
+{
+	halve_canvas_row(rows, w, dst, x, end, marks);
+}
+
+PROVE void
+shrink_add(const uint32_t *a, int next, const int16_t *weight, int16_t *sums, int n, int first)
+{
+	add_canvas_rows(a, next, weight, sums, n, first);
+}
+
+/* across and down are the sums of the weights of columns and rows. */
+PROVE void
+shrink_finish(int16_t *sums, Pair *pairs, int each, int across, int down, uint32_t *dst, int x, int end, uint16_t *marks)
+{
+	const Shrink s = { .sums = sums, .columns = pairs, .column_pairs = each, .across = across, .out_w = end };
+	average_canvas_row(&s, down, dst, x, end, marks);
+}
+
+/* The averages of areas for the part of an opaque picture that has changed */
+PROVE int
+shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int out_h, Rect *r, const uint16_t *marks, uint16_t *changed)
+{
+	all_free();
+	Shrink *s = shrink_new(w, h, out_w, out_h, 0);
+	if (!s)
+		return 0;
+	shrink_update(s, src, *r, marks, canvas);
+	for (int i = 0; i < out_h * MARK_WORDS(out_w); i++)
+		changed[i] = s->marks[i];
+	return 1;
+}
+#elif defined(MAKE_JPEG)
+#include "../jpeg-writer.c"
+
+/* Rows of 16 n pixels to samples: a single one, or two whose colors get half the size */
+PROVE int
+jpeg_samples(const uint8_t *pixels, int n, uint8_t *y, uint8_t *cb, uint8_t *cr)
+{
+	return whole_row(pixels, n, y, cb, cr);
+}
+
+PROVE int
+jpeg_halves(const uint8_t *pixels, int stride, int n, uint8_t *y, int y_stride, uint8_t *cb, uint8_t *cr)
+{
+	return halved_rows(pixels, stride, n, y, y_stride, cb, cr);
+}
+
+PROVE void
+jpeg_white(uint8_t *pixels, int n)
+{
+	put_on_white(pixels, n);
+}
+
+/* The levels of n blocks, and in `exact` what their bytes are made from */
+PROVE uint32_t
+jpeg_levels(const uint8_t *samples, int stride, int n, const Division *d, int8_t *levels, uint64_t *masks, int16_t *means, int16_t *exact)
+{
+	const Blocks b = { .levels = levels, .masks = { masks, masks + n }, .means = means, .count = n };
+	for (int i = 0; i < n; i++) {
+		vec x[SIDE];
+		levels_of(x, samples + SIDE * i, stride, d);
+		for (int j = 0; j < SIDE; j++)
+			wasm_v128_store(exact + SQUARE * i + SIDE * j, x[j]);
+	}
+	return find_levels(&b, 0, n, samples, stride, d);
+}
+
+PROVE void
+jpeg_large(int8_t *levels, const int16_t *exact, int from)
+{
+	mark_large(levels, exact, from);
+}
+
+/* A bit for each level of these blocks which is at least 4 */
+PROVE void
+jpeg_fourth(int8_t *levels, int count, uint64_t *mask)
+{
+	const Blocks b = { .levels = levels, .masks = { NULL, NULL, mask }, .count = count };
+	find_fourth(&b);
+}
+
+/* Up to 32 entries of a list as tokens. `place` begins with the one in front of them. */
+PROVE int
+jpeg_first(const uint8_t *place, const uint8_t *level, int count, int low, int front, uint16_t *tokens, uint16_t *odd)
+{
+	List l;
+	l.count = count;
+	l.place[FRONT - 1] = place[0];
+	for (int i = 0; i < count; i += 16) {
+		wasm_v128_store(l.place + FRONT + i, wasm_v128_load(place + 1 + i));
+		wasm_v128_store(l.level + i, wasm_v128_load(level + i));
+	}
+	const int found = first_kinds(&l, low, front);
+	for (int i = 0; i < count; i += 8)
+		wasm_v128_store(tokens + i, wasm_v128_load((uint16_t *) l.tokens + i));
+	for (int i = 0; i < count; i += 16)
+		odd[i / 16] = l.odd[i / 8] | l.odd[i / 8 + 1] << 8;
+	return found;
+}
+
+/* The same for new levels and ends in a scan of last bits */
+PROVE int
+jpeg_last(const uint16_t *own, const uint16_t *last_bits, int count, uint32_t *tokens, uint8_t *odd)
+{
+	List l;
+	l.own_count = count;
+	l.own[FRONT - 1] = own[0];
+	for (int i = 0; i < count; i += 8) {
+		wasm_v128_store(l.own + FRONT + i, wasm_v128_load(own + 1 + i));
+		wasm_v128_store(l.last_bits + i, wasm_v128_load(last_bits + i));
+	}
+	const int found = last_kinds(&l);
+	for (int i = 0; i < count; i += 4)
+		wasm_v128_store(tokens + i, wasm_v128_load(l.tokens + i));
+	for (int i = 0; i < count; i += 8)
+		odd[i / 8] = l.odd[i / 8];
+	return found;
+}
+
+/* The means of n MCUs with 3 or 6 blocks, the first ones of this row */
+PROVE int
+jpeg_means(int16_t *means, int mcus, int n, int per, uint16_t *tokens, int *last)
+{
+	const Writer w = { .per = per, .mcus = mcus, .blocks = { .means = means }, .tokens = tokens };
+	Scan s;
+	memcpy(s.before, last, sizeof(s.before));
+	const int count = mean_tokens(&w, &s, 0, n);
+	memcpy(last, s.before, sizeof(s.before));
+	return count;
+}
+
+#elif defined(ANY_COLORS)
+#include "../vp8l-any.c"
+
+/* What is left of rows of 16 pixels, which are `step` pixels apart. In front of
+ * each one, there are four more pixels in the block. */
+PROVE int
+lossless_tile(int mode, const uint32_t *block, int stride, int step, int rows, uint32_t *to, int room)
+{
+	return predict_tile(mode, block, stride, step, rows, to, room);
+}
+
+PROVE int
+lossless_green(const uint32_t *pixels, int reach, int stride, int w, uint32_t *to, int n)
+{
+	return less_green_all(pixels, reach, stride, w, to, n);
+}
+
+PROVE unsigned
+lossless_equal(const uint32_t *pixels, int i, int j, unsigned most)
+{
+	return equal_pixels(pixels, i, j, most);
+}
+
+/* The items of a pixel, 16 bits each */
+PROVE void
+lossless_items(uint32_t value, uint64_t *items)
+{
+	*items = spread(value);
+}
+
+PROVE uint32_t
+lossless_rest(uint32_t x, uint32_t prediction)
+{
+	return rest_of(x, prediction);
+}
+
+/* What the choice for a tile tells about its pixels. all: these bits are set in all pixels so far. */
+PROVE void
+lossless_surveyed(const uint32_t *block, int stride, int rows, Tile *tile, vec *all)
+{
+	survey_tile(block, stride, rows, tile, all);
+}
+
+#elif defined(MAKE_PNG)
+#include "../png-writer.c"
+
+/* Row y with a filter, as the file has it */
+PROVE void
+png_filtered(const uint8_t *pixels, int w, int h, int y, int kind, int filter, uint8_t *to)
+{
+	Writer writer = { .from = { .pixels = pixels, .w = w, .h = h }, .stride = 4 * w, .kind = kind, .depth = 8 };
+	measure_rows(&writer);
+	fill_filtered(&writer, y, filter, to);
+}
+
+/* Bit 0: they are opaque. Bit 1: they are gray. */
+PROVE int
+png_plain(const uint8_t *pixels, int n)
+{
+	return all_opaque(pixels, n) | all_gray(pixels, n) << 1;
+}
+
+PROVE void
+png_packed(const uint8_t *indices, int width, int depth, uint8_t *out)
+{
+	pack_indexes(out, indices, width, depth);
+}
+
+#elif defined(CHECKSUMS)
+#include "../checksums.c"
+
+PROVE void
+crc_folded(uint32_t crc, const uint8_t *data, int vectors, uint8_t *rest)
+{
+	fold(crc, data, vectors, rest);
+}
+
+PROVE uint32_t
+crc_bytes(uint32_t crc, const uint8_t *data, int n)
+{
+	return add_bytes(crc, data, n);
+}
+
+PROVE uint32_t
+adler_bytes(uint32_t adler, const uint8_t *data, int n)
+{
+	return adler_of(adler, data, n);
+}
+
+#elif defined(DEFLATE)
+#include "../deflate.c"
+
+PROVE unsigned
+deflate_same(const uint8_t *window, int at, int distance, int n, int most)
+{
+	return extend_match(window, at, distance, n, most);
+}
+
+PROVE unsigned
+deflate_before(const uint8_t *p, int distance)
+{
+	return same_before(p, distance);
+}
+
+/* The best match so far has these numbers. Returns the next one there. */
+PROVE void
+deflate_better(int *best, const uint8_t *window, int at, int distance, int most, const uint8_t *gains, const uint8_t *distances)
+{
+	const Match m = better_match((Match) { best[0], best[1], best[2] }, window, at, wasm_v128_load(window + at), distance, most, gains, distances);
+	best[0] = m.length;
+	best[1] = m.distance;
+	best[2] = m.gain;
+}
+
+PROVE void
+deflate_literals(uint8_t *to, const uint8_t *from, int n)
+{
+	copy_literals(to, from, n);
+}
+
+#elif defined(SVG_EFFECTS)
+#include "../svg/effects.c"
+
+/* The first direction of a blur. A pixel becomes four sums in units of 1/32. */
+PROVE void
+svg_across(const uint32_t *from, int count, int how, int radius, const int16_t *weights, uint8_t *to)
+{
+	Blur b = { .radius = radius };
+	memcpy(b.weights, weights, sizeof(b.weights));
+	sum_across(to, from, count, how, &b);
+}
+
+/* The other one, for rows of such sums which begin at these places */
+PROVE void
+svg_down(const uint8_t *sums, int count, const int *starts, int how, int radius, const int16_t *weights, uint32_t *to)
+{
+	const Held h = { .sums = (uint8_t *) sums, .count = count };
+	Blur b = { .radius = radius };
+	memcpy(b.weights, weights, sizeof(b.weights));
+	sum_down(to, &h, starts, how, &b);
+}
+
+PROVE void
+svg_spread(uint32_t *row, int step, int count, int largest)
+{
+	spread_row(row, step, count, largest);
+}
+
+PROVE void
+svg_joined(uint32_t *top, const uint32_t *under, int count, int how)
+{
+	join_row(top, under, count, how);
+}
+
+#elif defined(SVG_PAINT)
+#include "../svg/paint.c"
+
+PROVE void
+svg_row(uint32_t *to, const uint32_t *from, uint32_t color, uint32_t *cells, int count, int even_odd)
+{
+	paint_row(to, from, color, cells, count, even_odd);
+}
+
+PROVE void
+svg_over(uint32_t *to, const uint32_t *from, int count, uint32_t alpha)
+{
+	add_over(to, from, count, alpha);
+}
+
+PROVE void
+svg_clipped(uint32_t *to, const uint32_t *shape, int count)
+{
+	clip_run(to, shape, count);
+}
+
+PROVE void
+svg_multiplied(uint32_t *pixels, int count)
+{
+	make_multiplied(pixels, (size_t) count);
+}
+
+PROVE void
+svg_straight(uint32_t *pixels, int count)
+{
+	make_straight(pixels, (size_t) count);
+}
+
+/* The first cell that isn't zero, or the end of the last one */
+PROVE int
+svg_change(const uint32_t *cells, int from, int to, int last)
+{
+	return last ? last_change(cells, from, to) : next_change(cells, from, to);
+}
+
+#elif defined(SAMPLES_OF_TIFF)
+#include "../tiff-samples.c"
+
+PROVE void
+tiff_unpacked(const uint8_t *in, uint8_t *out, int count, int bits, int scale)
+{
+	unpack(in, out, count, bits, scale);
+}
+
+PROVE void
+tiff_summed(const uint8_t *in, uint8_t *out, int count, int step)
+{
+	sum_bytes(in, out, count, step);
+}
+
+PROVE void
+tiff_summed_words(const uint8_t *in, uint16_t *out, int count, int step, int big)
+{
+	sum_words(in, out, count, step, big);
+}
+
+PROVE void
+tiff_narrowed(const uint8_t *in, uint8_t *out, int count, int big)
+{
+	narrow_words(in, out, count, big);
+}
+
+PROVE void
+tiff_reals(const uint32_t *in, uint8_t *out, int count)
+{
+	narrow_reals(in, out, count);
+}
+
+PROVE void
+tiff_joined(const uint8_t *in, uint32_t *out, int count, int step)
+{
+	join_reals(in, out, count, step);
+}
+
+#elif defined(PIXELS_OF_TIFF)
+#include "../tiff-pixels.c"
+
+/* A row of samples which are colors, gray levels, numbers of a palette with up to 16 colors, or inks */
+PROVE void
+tiff_row(const uint8_t *in, uint8_t *out, int count, int colors, int step, int alpha, int inverted, const uint8_t *few)
+{
+	TiffPixels p;
+	p.step = step;
+	p.alpha = alpha ? (colors == 0 ? 3 : 1) : 0;
+	p.inverted = inverted;
+	if (colors == 0)
+		rgb_row(&p, in, out, count);
+	else if (colors == 1)
+		gray_row(&p, in, out, count);
+	else if (colors == 2) {
+		memcpy(p.few, few, sizeof(p.few));
+		few_colors_row(&p, in, out, count);
+	} else
+		cmyk_row(in, out, count);
+}
+
+#elif defined(LZW_OF_TIFF)
+#include "../tiff-lzw.c"
+
+/* The next eight codes with w bits, times four, and then the places of their entries */
+PROVE void
+tiff_codes(const uint8_t *in, unsigned bit, unsigned w, uint16_t *codes, uint16_t *entries)
+{
+	uint8_t picks[32];
+	uint32_t scales[8];
+	align_codes(picks, scales, bit, w);
+	const vec v = next_codes(in, wasm_v128_load(picks), wasm_v128_load(picks + 16), wasm_v128_load(scales), wasm_v128_load(scales + 4), w);
+	wasm_v128_store(codes, v);
+	wasm_v128_store(entries, entries_of(v));
+}
+
+#elif defined(READER_OF_TIFF)
+#include "../tiff-reader.c"
+
+PROVE void
+tiff_planes(uint8_t *out, const uint8_t *a, const uint8_t *b, const uint8_t *c, const uint8_t *d, int w)
+{
+	join_vectors(out, a, b, c, d, w);
+}
+
+#elif defined(BMP)
+#include "../bmp.c"
+
+PROVE void
+bmp_row(const uint8_t *in, uint32_t *out, int w, int depth, const uint32_t *masks, const uint32_t *table)
+{
+	Bitmap b;
+	b.w = w;
+	b.depth = depth;
+	if (depth <= 8)
+		for (int i = 0; i < 1 << depth; i++)
+			b.table[i] = table[i];
+	else {
+		for (int i = 0; i < 4; i++)
+			read_field(masks[i], &b.fields[i]);
+		b.bytes = find_bytes(b.fields, depth >> 3, b.order);
+	}
+	read_row(&b, in, out);
+}
+
+#endif

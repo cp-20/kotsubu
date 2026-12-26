@@ -1,0 +1,293 @@
+/* resize.c against its kernels in floating point */
+#include "../geometry.h"
+#include "../resize.h"
+#include "weights.h"
+
+/* How transparent the pixels are. ENDS: only the rows at the ends of new ones have holes. */
+enum Holes { OPAQUE, OPAQUE_AS_ALPHA, HOLES, ANY_ALPHA, ROWS_DIFFER, ENDS, HOLES_COUNT };
+enum Colors { FLAT, SMOOTH, NOISE, STRIPES, SPARSE, COLORS_COUNT };
+
+static uint32_t *
+picture(int w, int h, int out_h, enum Holes holes, enum Colors colors)
+{
+	uint32_t *const p = malloc((size_t) w * h * 4);
+	const uint32_t flat = some(1 << 24) | (holes == ANY_ALPHA ? 6 + some(250) : 255) << 24;
+	/* Of so many rows, one differs from the row above it. */
+	const int wide = 1 + some(3), rows = some(2), new = some(2) ? 1 : 2 + some(20);
+	for (int y = 0; y < h; y++) {
+		if (y && (colors == SPARSE || some(new))) {
+			memcpy(p + y * w, p + (y - 1) * w, 4 * w);
+			/* One changed sample can affect several groups of columns. */
+			if (colors == SPARSE)
+				p[y * w + some(w)] ^= holes == ANY_ALPHA ? 0xffffffff : 0xffffff;
+			continue;
+		}
+		for (int x = 0; x < w; x++) {
+			uint32_t *const out = p + y * w + x;
+			if (colors == FLAT) {
+				*out = flat;
+				continue;
+			}
+			*out = colors == NOISE ? some(1 << 24) : colors == STRIPES ? (rows ? y : x) / wide % 2 ? 0xffffff : 0
+				: (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16;
+			const enum Holes here = holes == ROWS_DIFFER ? y / 5 % 4
+				: holes == ENDS ? y * out_h / h != (y + 1) * out_h / h ? HOLES : OPAQUE : holes;
+			if (here == HOLES)
+				*out = some(2) ? *out | 0xff000000 : 0;
+			else if (here == ANY_ALPHA)
+				*out |= (some(3) ? some(3) ? some(256) : 255 : 0) << 24;
+			else
+				*out |= 0xff000000;
+		}
+	}
+	return p;
+}
+
+/* Where a pixel of the unoriented result ends up */
+static int
+place(int orientation, int x, int y, int w, int h)
+{
+	const int left = w - 1 - x, up = h - 1 - y;
+	switch (orientation) {
+	case 2: return y * w + left;
+	case 3: return up * w + left;
+	case 4: return up * w + x;
+	case 5: return x * h + y;
+	case 6: return x * h + up;
+	case 7: return left * h + up;
+	case 8: return left * h + y;
+	default: return y * w + x;
+	}
+}
+
+/* The weights of an axis. The last source sample can be incomplete. */
+static double *
+axis(int from, int to, int pad, enum Kernel kernel, int block)
+{
+	double *const w = malloc((size_t) from * to * sizeof(double));
+	const double step = (from - pad / 8.) / to;
+	for (int i = 0; i < to; i++)
+		if (kernel == KERNEL_LANCZOS)
+			block_weights(w + i * from, from, block, (i + 0.5) * step - 0.5, step);
+		else
+			area_weights(w + i * from, from, to, kernel == KERNEL_GRID, i);
+	return w;
+}
+
+/* Colors are multiplied by alpha before they are mixed. Also write how much
+ * rounding the weights may change this. */
+static double *
+exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pad_y, enum Kernel kernel, double **rounding)
+{
+	const int a = usual_block(w, out_w), b = usual_block(h, out_h), large = a > 1 && b > 1;
+	double *const x = axis(w, out_w, pad_x, kernel, large ? a : 1), *const y = axis(h, out_h, pad_y, kernel, large ? b : 1);
+	double *const in = malloc((size_t) w * h * 4 * sizeof(double));
+	for (int i = 0; i < w * h; i++) {
+		in[4 * i + 3] = src[i] >> 24;
+		for (int c = 0; c < 3; c++)
+			in[4 * i + c] = in[4 * i + 3] * (src[i] >> 8 * c & 255);
+	}
+	double *const out = weigh(in, w, h, 4, x, out_w, y, out_h);
+	/* The weights of two samples in each new row are exact. */
+	*rounding = kernel == KERNEL_GRID && h > 2 * out_h ? calloc((size_t) out_w * out_h * 4, sizeof(double))
+		: slack(in, w, h, 4, x, out_w, y, out_h, kernel == KERNEL_LANCZOS);
+	free(x);
+	free(y);
+	free(in);
+	return out;
+}
+
+static Error errors[2];            /* opaque, or with alpha */
+
+static void
+check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y, enum Kernel kernel, enum Colors colors)
+{
+	char name[200];
+	const enum Holes holes = some(HOLES_COUNT);
+	snprintf(name, sizeof(name), "%dx%d to %dx%d, orientation %d, padding %d %d, kernel %d, holes %d, colors %d",
+		w, h, out_w, out_h, orientation, pad_x, pad_y, kernel, holes, colors);
+	uint32_t *const src = picture(w, h, out_h, holes, colors);
+	const size_t size = (size_t) out_w * out_h * 4;
+	uint32_t *const out = malloc(size), *const again = malloc(size);
+	Filter *const f = resize_new(w, h, out_w, out_h, orientation, holes != OPAQUE, pad_x, pad_y, kernel);
+	if (!f) {
+		fail("%s: refused", name);
+		return;
+	}
+	/* The limits for memory in Rules.lean rely on this. */
+	if (f->column_pairs > 3 * (w / out_w) + 4 || f->row_pairs > 3 * (h / out_h) + 4)
+		fail("%s: %d pairs of columns and %d of rows", name, f->column_pairs, f->row_pairs);
+	/* Rows arrive in groups, with nothing behind the last one. The same row can arrive many
+	 * times at once. */
+	for (int y = 0, n; y < h; y += n) {
+		int same = 1;
+		while (y + same < h && !memcmp(src + y * w, src + (y + same) * w, 4 * w))
+			same++;
+		const int again = same > 1 ? some(4) : !some(4);
+		n = again ? 1 + some(same) : smaller(1 + some(9), h - y);
+		const int stride = again ? 0 : w + (some(3) ? 0 : some(9));
+		uint32_t *const rows = malloc(4 * (stride * (n - 1) + w));
+		for (int i = 0; i < n; i++)
+			memcpy(rows + i * stride, src + (y + i) * w, 4 * w);
+		resize_rows(f, (uint8_t *) rows, 4 * stride, n, (uint8_t *) out);
+		free(rows);
+	}
+	/* The filter can be used again. */
+	for (int i = 0; i < 2; i++) {
+		memset(again, 77, size);
+		resize_frame(f, (const uint8_t *) src, (uint8_t *) again);
+		if (memcmp(again, out, size))
+			fail("%s: a whole frame differs from its rows", name);
+	}
+	/* An update writes the same, and tells which part was different. */
+	int left = 1 << 30, top = left, right = -1, bottom = -1;
+	const int columns = orientation >= 5 ? out_h : out_w;
+	for (int n = some(4); n > 0; n--) {
+		const int i = some(out_w * out_h), x = i % columns, y = i / columns;
+		again[i] = ~out[i];
+		left = smaller(left, x);
+		top = smaller(top, y);
+		right = larger(right, x);
+		bottom = larger(bottom, y);
+	}
+	const Rect changed = resize_update(f, (const uint8_t *) src, (Rect) { 0, 0, w, h }, (uint8_t *) again);
+	if (memcmp(again, out, size))
+		fail("%s: an update differs", name);
+	if (right < 0 ? !rect_empty(changed) : changed.x != left || changed.y != top ||
+			changed.x + changed.w != right + 1 || changed.y + changed.h != bottom + 1)
+		fail("%s: %d,%d %dx%d changed, not %d,%d to %d,%d", name, changed.x, changed.y, changed.w, changed.h,
+			left, top, right, bottom);
+	/* Restore a single source row. The new averages can need its neighbours. */
+	const int row = some(h);
+	for (int x = 0; x < w; x++)
+		src[row * w + x] ^= 0xffffff;
+	resize_frame(f, (const uint8_t *) src, (uint8_t *) again);
+	for (int x = 0; x < w; x++)
+		src[row * w + x] ^= 0xffffff;
+	resize_update(f, (const uint8_t *) src, (Rect) { 0, row, w, 1 }, (uint8_t *) again);
+	if (memcmp(again, out, size))
+		fail("%s: replacing source row %d changed the result", name, row);
+	resize_free(f);
+
+	/* An average of very many rows is replaced. */
+	if (kernel == KERNEL_AREA && h > 64 * out_h)
+		kernel = KERNEL_LANCZOS;
+	double *rounding, *const want = exact(src, w, h, out_w, out_h, pad_x, pad_y, kernel, &rounding);
+	const int same = w == out_w && h == out_h && !pad_x && !pad_y;
+	for (int y = 0; y < out_h; y++)
+		for (int x = 0; x < out_w; x++) {
+			const uint32_t p = out[place(orientation, x, y, out_w, out_h)];
+			const double *const e = want + 4 * (y * out_w + x), *const r = rounding + 4 * (y * out_w + x);
+			const double alpha = fmin(fmax(e[3], 0), 255);
+			/* Adding up translucent rows rounds each product. For Lanczos, colors that are
+			 * multiplied by alpha have 16 bits between both steps. */
+			const double more = holes == OPAQUE ? 0 : kernel == KERNEL_LANCZOS ? 0.01 : 0.51;
+			/* That can change one color, too, if it is almost transparent. */
+			const int exactly = colors == FLAT && (kernel == KERNEL_LANCZOS || *src >> 24 == 255);
+			if (exactly ? p != *src : !(p >> 24) && p && !same)
+				fail("%s: %08x at %d,%d", name, p, x, y);
+			for (int c = 0; c < 4; c++) {
+				if (c < 3 && !(p >> 24))
+					continue;
+				const double value = c == 3 ? alpha : fmin(fmax(e[c] / e[3], 0), 255), weight = c == 3 ? 1 : alpha / 255;
+				const double most = 0.52 * weight + more + (c == 3 ? r[3] : r[c] / 255 + 2 * r[3]);
+				if (add_error(&errors[holes != OPAQUE], weight * ((p >> 8 * c & 255) - value)) > most)
+					fail("%s: channel %d is %d at %d,%d, not %.2f (up to %.2f)", name, c, p >> 8 * c & 255, x, y, value, most);
+			}
+		}
+	free(want);
+	free(rounding);
+	free(src);
+	free(out);
+	free(again);
+}
+
+/* A large reduction with blocks: a picture that looks the same from the other sides stays so, and the finest
+ * stripes nearly become what Lanczos makes from single pixels. */
+static void
+check_blocks(int out_w, int out_h)
+{
+	const int w = 4 * out_w + some(1 + 16 * out_w), h = 4 * out_h + some(1 + 16 * out_h);
+	uint32_t *const src = malloc(4 * w * h), *const out = malloc(4 * out_w * out_h);
+	Filter *const f = resize_new(w, h, out_w, out_h, 1, 0, 0, 0, KERNEL_LANCZOS);
+	if (!f) {
+		fail("%dx%d to %dx%d: refused", w, h, out_w, out_h);
+		return;
+	}
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			const uint32_t *const other = y > h - 1 - y ? src + (h - 1 - y) * w + x : x > w - 1 - x ? src + y * w + w - 1 - x : NULL;
+			src[y * w + x] = other ? *other : 0xff000000 | (some(2) ? 0xffffff : 0);
+		}
+	resize_frame(f, (const uint8_t *) src, (uint8_t *) out);
+	for (int y = 0; y < out_h; y++)
+		for (int x = 0; x < out_w; x++) {
+			const int here = out[y * out_w + x] & 255, across = out[y * out_w + out_w - 1 - x] & 255, down = out[(out_h - 1 - y) * out_w + x] & 255;
+			if (abs(here - across) > 1 || abs(here - down) > 1)
+				fail("%dx%d to %dx%d: %d at %d,%d of a symmetric picture, but %d and %d on the other sides", w, h, out_w, out_h, here, x, y, across, down);
+		}
+	for (int down = 0; down < 2; down++) {
+		const int from = down ? h : w, to = down ? out_h : out_w;
+		double *const weights = axis(from, to, 0, KERNEL_LANCZOS, 1);
+		for (int i = 0; i < w * h; i++)
+			src[i] = (down ? i / w : i % w) % 2 ? 0xff000000 : 0xffffffff;
+		resize_frame(f, (const uint8_t *) src, (uint8_t *) out);
+		for (int i = 0; i < out_w * out_h; i++) {
+			const int at = down ? i / out_w : i % out_w, level = out[i] & 255;
+			double want = 0;
+			for (int j = 0; j < from; j += 2)
+				want += 255 * weights[at * from + j];
+			if (fabs(level - want) > (at == 0 || at == to - 1 ? 14 : 4))
+				fail("%dx%d to %dx%d: %s stripes are %d at %d, not %.1f", w, h, out_w, out_h, down ? "horizontal" : "vertical", level, at, want);
+		}
+		free(weights);
+	}
+	resize_free(f);
+	free(src);
+	free(out);
+}
+
+int
+main(int argc, char **argv)
+{
+	const int n = rounds(argc, argv, 1500);
+	check(211, 35, 81, 15, 1, 0, 0, KERNEL_LANCZOS, SPARSE);
+	check(421, 70, 65, 9, 1, 0, 0, KERNEL_LANCZOS, SPARSE);
+	for (int i = 0; i < n / 4; i++)
+		check_blocks(1 + some(20), 1 + some(20));
+	for (int i = 0; i < n; i++) {
+		const int most = i % 50 ? 60 : 300;
+		int w = 1 + some(most), h = 1 + some(most), out_w = 1 + some(w), out_h = 1 + some(h), pad_x = 0, pad_y = 0;
+		const enum Kernel kernel = some(3);
+		const int many = i % 8 == 1;
+		if (many) {
+			/* Many rows for each new one. Those at its ends can have no weight, whatever they are. */
+			w = 1 + some(12);
+			h = 1 + some(6000);
+			out_w = 1 + some(w);
+			out_h = smaller(1 + some(40), h);
+		}
+		switch (many ? 5 : some(5)) {
+		case 0:
+			/* Halves have kernels of their own. */
+			w = 2 * out_w;
+			h = 2 * out_h;
+			break;
+		case 1:
+			w = out_w * (1 + some(7));
+			h = out_h * (1 + some(7));
+			break;
+		case 2:
+		case 3:
+			out_h = usual_height(w, h, out_w);
+		}
+		if (kernel == KERNEL_LANCZOS && !some(3)) {
+			pad_x = some(8);
+			pad_y = some(8);
+		}
+		check(w, h, out_w, out_h, some(2) ? 1 : 1 + some(8), pad_x, pad_y, kernel, some(COLORS_COUNT));
+	}
+	printf("resize: %d pictures, errors up to %.2f (%.3f on average), and %.2f (%.3f) with alpha\n", n,
+		errors[0].most, root_mean_square(&errors[0]), errors[1].most, root_mean_square(&errors[1]));
+	return finish();
+}

@@ -1,0 +1,92 @@
+/* Reduces the canvases of an animation, and finds what changed. */
+#pragma once
+#include <stdint.h>
+#include "contracts.h"
+#include "lanczos.h"
+#include "lines.h"
+#include "marks.h"
+#include "rect.h"
+
+typedef struct {
+	int w, h, out_w, out_h;
+	int half;
+	int across;                /* the sum of the weights of the columns */
+	/* Each new row and column has the same number of pairs. */
+	int row_pairs, column_pairs;
+	Pair *rows, *columns;
+	int16_t *sums;             /* a row of source pixels, 16 bits per channel */
+	uint16_t *marks;           /* of the new pixels, and one word more */
+} Shrink;
+
+/* What the proofs have to know about it. Its buffers belong to it. */
+#define SHRINK(s) (object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && SHRINK_MARKS(s) && \
+	((s)->half ? (s)->rows == NULL && (s)->columns == NULL && (s)->sums == NULL : \
+		SHRINK_ROWS(s) && SHRINK_COLUMNS(s) && SHRINK_SUMS(s)))
+#define SHRINK_SIZES(s) ((s)->out_w >= 1 && (s)->out_w <= (s)->w && (s)->w <= MOST_SAMPLES && \
+	(s)->out_h >= 1 && (s)->out_h <= (s)->h && (s)->h <= MOST_SAMPLES && \
+	((s)->half ? (s)->w == 2 * (s)->out_w && (s)->h == 2 * (s)->out_h : (s)->across >= 1 && (s)->across <= 1 << 14))
+#define SHRINK_ROWS(s) ((s)->row_pairs >= 1 && (s)->row_pairs <= MOST_PAIRS && PAIR_TABLE((s)->rows, (s)->out_h, (s)->row_pairs))
+#define SHRINK_COLUMNS(s) ((s)->column_pairs >= 1 && (s)->column_pairs <= MOST_PAIRS && \
+	PAIR_TABLE((s)->columns, (s)->out_w, (s)->column_pairs) && \
+	PLACED((s)->columns, ALL_PAIRS((s)->out_w, (s)->column_pairs), (s)->w, 8))
+#define SHRINK_WORDS(s) PRODUCT((s)->out_h, MARK_WORDS((s)->out_w))
+#define SHRINK_MARKS(s) (SHRINK_WORDS(s) <= 1 << 23 && object((s)->marks, 2 * SHRINK_WORDS(s) + 2))
+/* The last vectors of a row can pass its end. */
+#define SHRINK_SUMS(s) object((s)->sums, 8 * (s)->w + 64)
+#define SHRINK_OWNED(s) (OWNED((s)->rows) && OWNED((s)->columns) && OWNED((s)->sums) && OWNED((s)->marks))
+/* The bytes of all its blocks */
+#define SHRINK_BYTES(s) (sizeof(Shrink) + 2 * SHRINK_WORDS(s) + 2 + ((s)->half ? 0 : \
+	TABLE_BYTES((s)->out_h, (s)->row_pairs) + TABLE_BYTES((s)->out_w, (s)->column_pairs) + 8 * (s)->w + 64))
+/* Vectors also read 16 bytes behind the source. */
+#define SHRINK_SOURCE(s, src) (PRODUCT((s)->w, (s)->h) <= 1 << 26 && object(src, 4 * PRODUCT((s)->w, (s)->h) + 16))
+
+/* For canvases with only opaque pixels and zeros, and 16 more bytes behind
+ * them. Each new pixel is the average of the area below it. With grid, a
+ * reduction of more than two uses only two samples in each direction. This
+ * limits the number of new colors in line art. The same happens if there are
+ * more rows for each new one than areas_fit() in areas.h allows. No side can
+ * grow. Returns NULL if resizable() in geometry.h is false, or if memory runs
+ * out. */
+Shrink *shrink_new(int w, int h, int out_w, int out_h, int grid)
+PROMISE(
+	needs(1)
+	writes(heap)
+	gives(returned == NULL || (SHRINK(returned) && returned->w == w && returned->h == h && returned->out_w == out_w && returned->out_h == out_h))
+	gives(returned == NULL || (heap_grew(SHRINK_BYTES(returned)) && heap_peak(SHRINK_BYTES(returned))))
+);
+void shrink_free(Shrink *s)
+PROMISE(
+	needs(s == NULL || (object(s, sizeof(Shrink)) && SHRINK_OWNED(s)))
+	writes(heap)
+	frees(s != NULL: s, s->rows, s->columns, s->sums, s->marks)
+);
+
+/* Update canvas for the pixels of src which changed: only those with marks in
+ * this rectangle. Returns the rectangle that is different now, which is empty
+ * if there is no difference. s->marks has the marks in its rows. */
+Rect shrink_update(const Shrink *s, const uint8_t *src, Rect changed, const uint16_t *marks, uint8_t *canvas)
+PROMISE(
+	needs(SHRINK(s) && SHRINK_SOURCE(s, src) && IN_CANVAS(changed, s->w, s->h))
+	needs(PRODUCT(s->h, MARK_WORDS(s->w)) <= 1 << 23 && object(marks, 2 * PRODUCT(s->h, MARK_WORDS(s->w))))
+	needs(PRODUCT(s->out_w, s->out_h) <= 1 << 26 && object(canvas, 4 * PRODUCT(s->out_w, s->out_h)))
+	writes(whole(canvas), whole(s->marks); IF_ANY(s->sums))
+	gives(IN_CANVAS(returned, s->out_w, s->out_h))
+);
+/* The same without marks for a source of the same size, with any alpha. */
+Rect copy_update(const uint8_t *src, int w, Rect changed, uint8_t *canvas)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && IN_CANVAS(changed, w, MOST_SAMPLES) && PRODUCT(changed.y + changed.h, w) <= 1 << 26)
+	needs(object(src, 4 * PRODUCT(changed.y + changed.h, w)) && object(canvas, 4 * PRODUCT(changed.y + changed.h, w)))
+	writes(whole(canvas))
+	gives(IN_CANVAS(returned, w, changed.y + changed.h))
+);
+/* Update a copy of a canvas with h rows, which differs only in this rectangle, and mark in the rows
+ * of the rectangle what changed. Returns the smallest rectangle with all marks. */
+Rect mark_update(const uint8_t *src, int w, int h, Rect changed, uint8_t *copy, uint16_t *marks)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && IN_CANVAS(changed, w, h) && PRODUCT(h, w) <= 1 << 26)
+	needs(object(src, 4 * PRODUCT(h, w)) && object(copy, 4 * PRODUCT(h, w)))
+	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w))))
+	writes(whole(copy), whole(marks))
+	gives(IN_CANVAS(returned, w, h))
+);

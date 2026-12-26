@@ -1,0 +1,540 @@
+/* Animated PNG files. Each frame has a rectangle with the same kind of pixels
+ * as a still picture, so it becomes a PNG file of its own for the usual
+ * readers. See https://www.w3.org/TR/png-3/#apng-frame-based-animation */
+#include "animation.h"
+#include <stdlib.h>
+#include <string.h>
+#include "codec.h"
+#include "over.h"
+#include "png-chunks.h"
+#include "png-reader.h"
+
+/* Chunks which every frame needs, unless there is a profile for all of them. That one
+ * replaces the gamma value, too. */
+static const uint32_t kinds[KEPT] = { ICCP, GAMA, SRGB, PLTE, TRNS };
+/* The start of a file, and one without any data */
+enum { HEADER = APNG_START, EMPTY_FILE = HEADER + EMPTY_CHUNK + EMPTY_CHUNK };
+/* What happens to a frame at its end */
+enum { KEEP, BACKGROUND, PREVIOUS };
+
+/* What a proof has to know about the file, and about the canvas with the
+ * rectangle of the last frame */
+#define SOURCE(a) (object(a, sizeof(Animation)) && (a)->size >= 8 && (a)->size <= MOST_FILE && object((a)->data, (a)->size) && \
+	(a)->png.at <= (a)->size && (a)->png.front <= (a)->size)
+#define CANVAS(a) (object(a, sizeof(Animation)) && ANIMATION_CANVAS(a) && IN_CANVAS((a)->last, (a)->w, (a)->h))
+#define FITS(a, r) IN_CANVAS(r, (a)->w, (a)->h)
+
+/* ---- Chunks ---- */
+
+typedef struct {
+	uint32_t type, n;
+	size_t at;                   /* of its data */
+} Chunk;
+
+/* Read the next chunk. Returns whether there is one. */
+static int
+next_chunk(Animation *a, Chunk *c)
+PROMISE(
+	needs(SOURCE(a) && object(c, sizeof(Chunk)))
+	writes(a->png.at, *c)
+	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size)
+	gives(!returned || (c->at == before(a->png.at) + 8 && c->at <= a->size && c->n <= a->size - c->at && a->png.at == c->at + c->n + 4))
+)
+{
+	const size_t at = a->png.at, size = chunk_size(a->data, a->size, at);
+	if (!size)
+		return 0;
+	*c = (Chunk) { chunk_type(a->data + at), size - EMPTY_CHUNK, at + 8 };
+	a->png.at += size;
+	return 1;
+}
+
+static int
+read_control(Animation *a, const Chunk *c)
+PROMISE(
+	needs(SOURCE(a) && object(c, sizeof(Chunk)) && c->at <= a->size && c->n <= a->size - c->at)
+	writes(a->frames, a->plays)
+)
+{
+	const uint32_t frames = c->n == 8 ? big32(a->data + c->at) : 0;
+	if (!frames)
+		return 0;
+	/* No limit is as high as this. */
+	a->frames = frames < 1 << 30 ? frames : 1 << 30;
+	a->plays = big32(a->data + c->at + 4);
+	return 1;
+}
+
+/* Read everything in front of the first image data. All frames need it, also what
+ * stands behind the first frame control. */
+static int
+read_start(Animation *a, uint32_t *w, uint32_t *h)
+PROMISE(
+	needs(SOURCE(a) && object(w, sizeof(*w)) && object(h, sizeof(*h)))
+	writes(a->png.at, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays, *w, *h)
+	gives(!returned || (a->size >= HEADER && a->png.at <= a->size && a->png.front <= a->size && a->frames >= 1))
+)
+{
+	Chunk c;
+	size_t control = 0;
+	a->png.at = 8;
+	a->png.front = 0;
+	a->frames = 0;
+	if (!next_chunk(a, &c) || c.type != IHDR || c.n != 13)
+		return 0;
+	*w = big32(a->data + c.at);
+	*h = big32(a->data + c.at + 4);
+	for (;;)
+	LOOP(
+		writes(c, control, a->png.at, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays)
+		keeps(a->png.at >= HEADER && a->png.at <= a->size && control <= a->size && a->png.front <= a->png.at)
+		lessens(a->size - a->png.at)
+	)
+	{
+		const size_t at = a->png.at;
+		if (!next_chunk(a, &c))
+			return 0;
+		if (c.type == ACTL && !read_control(a, &c))
+			return 0;
+		int i = 0;
+		while (i < KEPT && kinds[i] != c.type)
+		COUNTS(i, KEPT)
+			i++;
+		if (i < KEPT) {
+			a->png.kept[i] = at;
+			a->png.front += a->png.at - at;
+		}
+		if (c.type == FCTL && !control)
+			control = at;
+		/* If there is no control, this is a still picture and not a frame. */
+		if (c.type == IDAT) {
+			a->png.at = control ? control : at;
+			return a->frames > 0;
+		}
+	}
+}
+
+/* ---- Files for the reader of still pictures ---- */
+
+/* The size of all data of a frame, or 0 if its end is missing. This goes on to the
+ * chunk behind it. */
+static size_t
+data_size(Animation *a)
+PROMISE(
+	needs(SOURCE(a))
+	writes(a->png.at)
+	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size && returned <= a->size)
+)
+{
+	size_t size = 0;
+	for (;;)
+	LOOP(
+		writes(size, a->png.at)
+		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size && size <= a->png.at)
+		lessens(a->size - a->png.at)
+	)
+	{
+		const size_t at = a->png.at;
+		Chunk c;
+		if (!next_chunk(a, &c))
+			return 0;
+		if (c.type == FCTL || c.type == IEND) {
+			a->png.at = at;
+			return size;
+		}
+		if (c.type == FDAT) {
+			if (c.n < 4)
+				return 0;
+			size += c.n - 4;
+		} else if (c.type == IDAT)
+			size += c.n;
+	}
+}
+
+typedef struct {
+	uint8_t *data;
+	size_t length, room;
+} File;
+
+#define FILE_OF(f) (object(f, sizeof(File)) && (f)->room <= 1 << 26 && (f)->length <= (f)->room && object((f)->data, (f)->room))
+
+/* Add bytes, if there is room for them. */
+static void
+put(File *f, const uint8_t *from, size_t n)
+PROMISE(
+	needs(FILE_OF(f) && n <= 1 << 26 && object(from, n))
+	writes(f->length, whole(f->data))
+	gives(f->length >= before(f->length) && f->length <= f->room)
+)
+{
+	if (n > f->room - f->length)
+		return;
+	memcpy(f->data + f->length, from, n);
+	f->length += n;
+}
+
+/* Begin a chunk, and end it with a place for its checksum. Our reader doesn't look at that. */
+static void
+begin_chunk(File *f, uint32_t type, uint32_t n)
+{
+	uint8_t head[8];
+	put_big32(head, n);
+	put_big32(head + 4, type);
+	put(f, head, 8);
+}
+
+static void
+end_chunk(File *f)
+{
+	put(f, (uint8_t[4]) { 0 }, 4);
+}
+
+/* Add the signature, and a header which ends with the given depth, type and three
+ * other bytes. */
+static void
+put_header(File *f, int w, int h, const uint8_t kind[5])
+PROMISE(
+	needs(FILE_OF(f) && object(kind, 5))
+	writes(f->length, whole(f->data))
+	gives(f->length >= before(f->length) && f->length <= f->room)
+)
+{
+	static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+	uint8_t sides[8];
+	put(f, signature, 8);
+	begin_chunk(f, IHDR, 13);
+	put_big32(sides, w);
+	put_big32(sides + 4, h);
+	put(f, sides, 8);
+	put(f, kind, 5);
+	end_chunk(f);
+}
+
+/* Add the data of all chunks from one place to another. */
+static void
+put_data(const Animation *a, File *f, size_t at, size_t end)
+PROMISE(
+	needs(SOURCE(a) && FILE_OF(f) && end <= a->size)
+	writes(f->length, whole(f->data))
+	gives(f->length >= before(f->length) && f->length <= f->room)
+)
+{
+	while (at < end)
+	LOOP(
+		writes(at, f->length, whole(f->data))
+		keeps(at <= a->size && f->length >= entered(f->length) && f->length <= f->room)
+		lessens(a->size - at)
+	)
+	{
+		const size_t size = chunk_size(a->data, a->size, at);
+		if (!size)
+			return;
+		const uint32_t type = chunk_type(a->data + at);
+		const size_t number = type == FDAT ? 4 : 0;
+		if ((type == FDAT || type == IDAT) && size >= EMPTY_CHUNK + number)
+			put(f, a->data + at + 8 + number, size - EMPTY_CHUNK - number);
+		at += size;
+	}
+}
+
+/* The size of a chunk that the file of a frame gets, or 0 */
+static size_t
+kept_size(const Animation *a, int i)
+{
+	return a->png.kept[i] ? chunk_size(a->data, a->size, a->png.kept[i]) : 0;
+}
+
+/* The files of the frames don't need this chunk any more. It is a part of `front`, which
+ * the prover doesn't know. */
+static void
+leave_out(Animation *a, int i)
+PROMISE(
+	needs(SOURCE(a) && i >= 0 && i < KEPT)
+	writes(a->png.front, bytes(a->png.kept, sizeof(a->png.kept)))
+	gives(a->png.front <= before(a->png.front))
+)
+{
+	const size_t size = kept_size(a, i);
+	if (size <= a->png.front) {
+		a->png.front -= size;
+		a->png.kept[i] = 0;
+	}
+}
+
+/* Make the file of a frame, with the data in the chunks from `at` to the next one. It has
+ * parts of the whole file, so it isn't much larger. */
+static uint8_t *
+still_file(const Animation *a, size_t at, Rect r, size_t size, size_t *length)
+PROMISE(
+	needs(SOURCE(a) && a->size >= HEADER && size <= a->size - a->png.front && object(length, sizeof(*length)))
+	writes(*length, heap)
+	gives(returned == NULL || (object(returned, *length) && *length <= a->size + EMPTY_FILE))
+	gives(heap_peak(a->size + EMPTY_FILE))
+)
+{
+	File f = { .room = EMPTY_FILE + a->png.front + size };
+	if (!(f.data = malloc(f.room)))
+		return NULL;
+	put_header(&f, r.w, r.h, a->data + 24);
+	for (int i = 0; i < KEPT; i++)
+	LOOP(
+		writes(i, f.length, whole(f.data))
+		keeps(i >= 0 && i <= KEPT && f.length <= f.room)
+		lessens(KEPT - i)
+	)
+	{
+		const size_t n = kept_size(a, i);
+		if (n)
+			put(&f, a->data + a->png.kept[i], n);
+	}
+	begin_chunk(&f, IDAT, size);
+	put_data(a, &f, at, a->png.at);
+	end_chunk(&f);
+	begin_chunk(&f, IEND, 0);
+	end_chunk(&f);
+	*length = f.length;
+	return f.data;
+}
+
+/* Read the profile once for all frames. Even when it cannot stay in the
+ * result, it can tell us to leave the gamma out of each frame. */
+static int
+read_profile(Animation *a)
+PROMISE(
+	needs(SOURCE(a) && a->size >= HEADER && a->profile.bytes == NULL && a->profile.size == 0)
+	writes(a->profile, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), heap)
+	gives(PROFILE(a->profile) && a->png.front <= before(a->png.front))
+)
+{
+	const size_t size = kept_size(a, 0);
+	if (!size)
+		return 0;
+	Image still = { 0 };
+	int gamma = kept_size(a, 1) != 0;
+	const int status = png_read_profile(&still, a->data[25], a->data + a->png.kept[0] + 8, size - EMPTY_CHUNK, &gamma);
+	a->profile = still.profile;
+	leave_out(a, 0);
+	if (!gamma)
+		leave_out(a, 1);
+	return status;
+}
+
+/* Is there a frame which goes away again, so that what was below it comes back? */
+static int
+has_temporary_frame(const Animation *a)
+PROMISE(needs(SOURCE(a)) writes())
+{
+	size_t at = 8, size;
+	while ((size = chunk_size(a->data, a->size, at)))
+	LOOP(writes(at, size) keeps(at <= a->size) lessens(a->size - at))
+	{
+		if (chunk_type(a->data + at) == FCTL && size == EMPTY_CHUNK + 26 && a->data[at + 8 + 24] == PREVIOUS)
+			return 1;
+		at += size;
+	}
+	return 0;
+}
+
+int
+apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
+{
+	*a = (Animation) { .data = data, .size = size, .is_png = 1, .rgba = rgba };
+	uint32_t w, h;
+	if (size < 8 || size > MOST_FILE || !read_start(a, &w, &h))
+		return 422;
+	if (w > 8192 || h > 8192 || !acceptable(w, h, MOST_RARE_PIXELS))
+		return 413;
+	a->w = w;
+	a->h = h;
+	const int orientation = png_orientation(data, size), status = read_profile(a);
+	a->orientation = orientation ? orientation : 1;
+	if (status)
+		return status;
+	/* These get their memory before the blocks of a single frame, which are all free again
+	 * at its end. So those always find the same place. */
+	const uint32_t pixels = product(h, w);
+	if (has_temporary_frame(a) && !(a->below = malloc(4 * pixels)))
+		return 413;
+	a->canvas = calloc(pixels, 4);
+	return a->canvas ? 0 : 413;
+}
+
+/* ---- The canvas ---- */
+
+/* The rows of a rectangle in the canvas. `at` is the first pixel of each one. */
+#define ROWS(a, r, at) (int at = (r).y * (a)->w + (r).x, rows = (r).h, last = pixels_of(a) - (r).w; rows > 0 && at <= last; \
+	rows--, at += (a)->w)
+static int
+pixels_of(const Animation *a)
+{
+	return product(a->h, a->w);
+}
+
+static void
+draw_frame(const Animation *a, const uint32_t *in, Rect r, int blend)
+PROMISE(
+	needs(CANVAS(a) && FITS(a, r) && PRODUCT(r.h, r.w) <= 1 << 26 && object(in, 4 * PRODUCT(r.h, r.w)))
+	writes(whole(a->canvas))
+)
+{
+	int from = 0;
+	const int count = product(r.h, r.w);
+	for ROWS(a, r, at)
+	LOOP(
+		writes(rows, at, from, whole(a->canvas))
+		keeps(rows <= r.h && at >= 0 && at <= last + a->w && from >= 0 && from <= count)
+		lessens(rows)
+	)
+	{
+		if (from > count - r.w)
+			break;
+		if (!blend && !a->rgba) {
+			memcpy(a->canvas + at, in + from, 4 * r.w);
+			from += r.w;
+			continue;
+		}
+		for (int x = 0; x < r.w; x++)
+		COUNTS(x, r.w, whole(a->canvas))
+		{
+			uint32_t p = in[from + x], *const out = a->canvas + at + x;
+			if (a->rgba)
+				p = (p & 0xff00ff00) | (p >> 16 & 255) | (p & 255) << 16;
+			*out = blend && p >> 24 != 255 ? over(p, *out) : p;
+		}
+		from += r.w;
+	}
+}
+
+/* Take the last frame away, if it doesn't stay. */
+static void
+remove_last(Animation *a)
+PROMISE(
+	needs(CANVAS(a) && ANIMATION_BELOW(a))
+	writes(whole(a->canvas), a->gone)
+	gives(a->gone == KEEP)
+)
+{
+	const Rect r = a->last;
+	const int room = pixels_of(a), clear = a->gone == BACKGROUND;
+	int from = 0;
+	if (clear || (a->gone == PREVIOUS && a->below))
+		for ROWS(a, r, at)
+		LOOP(
+			writes(rows, at, from, whole(a->canvas))
+			keeps(rows <= r.h && at >= 0 && at <= last + a->w && from >= 0 && from <= room)
+			lessens(rows)
+		)
+		{
+			if (clear)
+				memset(a->canvas + at, 0, sizeof(uint32_t) * r.w);
+			else if (from <= room - r.w) {
+				memcpy(a->canvas + at, a->below + from, sizeof(uint32_t) * r.w);
+				from += r.w;
+			}
+		}
+	a->gone = KEEP;
+}
+
+/* Keep what will be below the next frame. */
+static void
+save(const Animation *a, Rect r)
+PROMISE(
+	needs(CANVAS(a) && a->below && ANIMATION_BELOW(a) && FITS(a, r) && r.w >= 1)
+	writes(whole(a->below))
+)
+{
+	const int room = pixels_of(a);
+	int to = 0;
+	for ROWS(a, r, at)
+	LOOP(
+		writes(rows, at, to, whole(a->below))
+		keeps(rows <= r.h && at >= 0 && at <= last + a->w && to >= 0 && to <= room)
+		lessens(rows)
+	)
+	{
+		if (to > room - r.w)
+			break;
+		memcpy(a->below + to, a->canvas + at, sizeof(uint32_t) * r.w);
+		to += r.w;
+	}
+}
+
+/* ---- Frames ---- */
+
+typedef struct {
+	Rect rect;
+	int gone, blend;
+	int64_t ticks;               /* the time */
+} Frame;
+
+/* Find the control chunk of the next frame. */
+static int
+read_frame(Animation *a, Frame *f)
+PROMISE(
+	needs(SOURCE(a) && object(f, sizeof(Frame)) && a->w >= 1 && a->h >= 1)
+	writes(a->png.at, *f)
+	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size)
+	gives(!returned || (FITS(a, f->rect) && f->rect.w >= 1 && f->rect.h >= 1 && f->ticks >= 0 && f->ticks < 1ll << 51))
+)
+{
+	Chunk c = { 0 };
+	while (c.type != FCTL)
+	LOOP(
+		writes(c, a->png.at)
+		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size)
+		keeps(c.type != FCTL || (c.at <= a->size && c.n <= a->size - c.at))
+		lessens(a->size - a->png.at)
+	)
+		if (!next_chunk(a, &c) || c.type == IEND)
+			return 0;
+	if (c.n != 26)
+		return 0;
+	const uint8_t *const p = a->data + c.at;
+	const uint32_t w = big32(p + 4), h = big32(p + 8), x = big32(p + 12), y = big32(p + 16), across = a->w, down = a->h;
+	const unsigned time = big16(p + 20), unit = big16(p + 22);
+	if (!w || w > across || x > across - w || !h || h > down || y > down - h)
+		return 0;
+	f->rect = (Rect) { x, y, w, h };
+	f->gone = p[24];
+	f->blend = p[25];
+	/* The unit is a part of a second. */
+	const int parts = unit ? unit : 100;
+	f->ticks = (2000LL * TICKS * time + parts) / (2 * parts);
+	return 1;
+}
+
+int
+apng_next(Animation *a, int *duration)
+{
+	Frame f;
+	if (a->index >= a->frames || !read_frame(a, &f))
+		return 422;
+	const size_t at = a->png.at, size = data_size(a);
+	/* The data and the chunks for all frames are different parts of the file. */
+	if (!size || size > a->size - a->png.front)
+		return 422;
+	Image still = { .frames = 1 };
+	still.src = still_file(a, at, f.rect, size, &still.len);
+	int status = still.src ? read_png(&still) : 413;
+	free_source(&still);
+	profile_free(&still.profile);
+	if (!status && (still.width != f.rect.w || still.height != f.rect.h))
+		status = 422;
+	remove_last(a);
+	(void) picture_size(f.rect.w, f.rect.h);
+	exchanged(f.rect.w, f.rect.h);
+	if (!status && f.gone == PREVIOUS && a->below)
+		save(a, f.rect);
+	if (!status)
+		draw_frame(a, (const uint32_t *) still.frame, f.rect, f.blend);
+	free_frame(&still);
+	a->last = f.rect;
+	a->gone = status ? KEEP : f.gone;
+	a->index++;
+	/* Don't add up what is lost by rounding. */
+	a->png.late += f.ticks;
+	const int64_t ms = (a->png.late + TICKS / 2) >> 24;
+	*duration = ms < 0xffffff ? ms : 0xffffff;
+	a->png.late -= ms * TICKS;
+	return status;
+}

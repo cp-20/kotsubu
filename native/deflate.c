@@ -578,7 +578,7 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 	const uint8_t *const w = d->window;
 	const size_t row = d->row, oldest = d->oldest;
 	Tables *const t = d->tables;
-	const int anywhere = ANYWHERE(unit) && d->patient;
+	const int anywhere = ANYWHERE(unit) && d->patient && d->worth;
 	const Search all = search_in(d);
 	Results r = results_of(d);
 	size_t at = d->at, start = d->row_at;
@@ -869,7 +869,7 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	d->unit = unit;
 	d->first_end = BEGIN + row;
 	d->begun = 0;
-	d->copied = 1;
+	d->copied = d->worth = 1;
 	d->repeated = 0;
 	d->adler = 1;
 	clear_block(&d->block);
@@ -1023,6 +1023,9 @@ deflate_push(Deflater *d, size_t n, enum Rows kind)
 	if (kind == FILTERED)
 		/* The thorough search only pays where it finds a lot. */
 		d->copied = 8 * (n - new_ones) > n * (d->copied ? 4 : 5);
+#ifdef WORTH
+	d->worth = WORTH * (n - new_ones) > n;
+#endif
 	d->up = d->row;
 	count_uses(&d->block);
 	return 1;

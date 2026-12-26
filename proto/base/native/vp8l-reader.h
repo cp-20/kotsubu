@@ -1,0 +1,142 @@
+/* Reads the data of lossless WebP pictures, and of the transparency of lossy
+ * ones: https://www.rfc-editor.org/rfc/rfc9649#section-3 */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "contracts.h"
+#include "lines.h"
+#include "vp8l-codes.h"
+#include "vp8l-colors.h"
+#include "vp8l-picture.h"
+#include "vp8l-rows.h"
+
+typedef enum {
+	/* A picture with four bytes for each pixel. The data starts with its size,
+	 * which the caller has read already. */
+	VP8L_BGRA,
+	/* Levels of transparency, with one byte for each pixel. There is no size. */
+	VP8L_GREEN,
+} Vp8lKind;
+
+/* At most so many rows come together. */
+enum { VP8L_MOST_ROWS = PICTURE_ROWS };
+
+/* What turns the pixels of the large picture into those of the result, or of the
+ * transform before it. The last one of the file comes first. */
+typedef enum { PREDICTOR, CROSS_COLOR, SUBTRACT_GREEN, COLOR_TABLE, TRANSFORMS } Transformation;
+typedef struct {
+	Transformation kind;
+	int w;                       /* of the rows of its result */
+	int shift, across;           /* the tiles, like in Groups, or how many pixels are in a byte */
+	/* A mode or a CrossColor for each tile, or 256 colors */
+	void *data;
+} Transform;
+
+typedef struct {
+	Vp8lKind kind;
+	int w, h, y;
+	int lenient;                 /* The last symbol can end behind the data. */
+	Vp8lBits bits;
+	int count;
+	Transform transforms[TRANSFORMS];
+	Vp8lPicture *main;
+	/* The last row of the last result, before the green parts were added, and then
+	 * the next ones */
+	uint8_t *rows;
+	size_t stride;
+} Vp8lReader;
+
+/* In promises: the transform i, if there are so many, */
+#define TRANSFORM_TILES(t, h) PRODUCT(TILE_LINES(0, h, (t)->shift), (t)->across)
+#define TRANSFORM_NUMBERS(t, most, h) ((t)->w >= 1 && (t)->w <= (most) && (int) (t)->kind >= PREDICTOR && (t)->kind < TRANSFORMS && \
+	((t)->kind != COLOR_TABLE || ((t)->shift >= 0 && (t)->shift <= 3)) && \
+	((t)->kind > CROSS_COLOR || (TILES_RIGHT((t)->w, 0, h, (t)->across, (t)->shift) && \
+		TRANSFORM_TILES(t, h) >= 1 && TRANSFORM_TILES(t, h) <= 1 << 25)))
+#define TRANSFORM_DATA(t, h) ((t)->kind == SUBTRACT_GREEN ? missing((t)->data) : object((t)->data, \
+	(t)->kind == COLOR_TABLE ? 1024 : (t)->kind == PREDICTOR ? TRANSFORM_TILES(t, h) : sizeof(CrossColor) * (size_t) TRANSFORM_TILES(t, h)))
+#define TRANSFORM_RIGHT(needs, r, i, when) \
+	needs(!(when) || (i) >= (r)->count || (TRANSFORM_NUMBERS(&(r)->transforms[i], (r)->w, (r)->h) && (r)->main->w <= (r)->transforms[i].w)) \
+	needs(!(when) || ((i) >= (r)->count ? missing((r)->transforms[i].data) : TRANSFORM_DATA(&(r)->transforms[i], (r)->h))) \
+	needs(!(when) || (i) >= (r)->count || (r)->transforms[i].kind != COLOR_TABLE || \
+		(r)->main->w == NUMBERS_SIZE((r)->transforms[i].w, (r)->transforms[i].shift))
+/* and everything that a reader has */
+#define VP8L_ROWS_RIGHT(r) ((r)->w >= 1 && (r)->w <= VP8L_MOST_SIDE && (r)->h >= 1 && (r)->h <= VP8L_MOST_SIDE && ROW_SIZE((r)->w, (r)->stride) && \
+	(r)->y >= 0 && (r)->y <= (r)->h && ((r)->y % VP8L_MOST_ROWS == 0 || (r)->y == (r)->h) && (r)->count >= 0 && (r)->count <= TRANSFORMS)
+#define VP8L_READER(needs, r, when, data_right) \
+	needs(!(when) || VP8L_ROWS_RIGHT(r)) \
+	needs(!(when) || (BITS_NUMBERS(&(r)->bits) && (data_right))) \
+	needs(!(when) || (object((r)->main, sizeof(Vp8lPicture)) && (r)->main->h == (r)->h && (r)->main->w <= (r)->w)) \
+	PICTURE_RIGHT(needs, (r)->main, when) \
+	COLORS_RIGHT(needs, (r)->main, when) \
+	needs(!(when) || (ROWS_BEFORE((r)->main, (r)->y) && ((r)->count > 0 ? (r)->transforms[0].w : (r)->main->w) == (r)->w)) \
+	TRANSFORM_RIGHT(needs, r, 0, when) \
+	TRANSFORM_RIGHT(needs, r, 1, when) \
+	TRANSFORM_RIGHT(needs, r, 2, when) \
+	TRANSFORM_RIGHT(needs, r, 3, when) \
+	needs(!(when) || object((r)->rows, (1 + VP8L_MOST_ROWS) * (r)->stride))
+
+/* The data belongs to the caller. Behind the start, it is what the caller gave. */
+#define VP8L_DATA(r) object((r)->bits.data, (r)->bits.size)
+#define VP8L_GIVEN(r, from, length) (points((r)->bits.data, from) && (r)->bits.size == (length))
+
+/* What reading rows changes, and what is true again behind it */
+#define VP8L_CHANGES(r, when) when: (r)->y; when: (r)->bits.at; when: whole((r)->rows); PICTURE_CHANGES((r)->main, when)
+#define VP8L_STATE(r) (VP8L_ROWS_RIGHT(r) && ROWS_BEFORE((r)->main, (r)->y) && PICTURE_STATE((r)->main))
+
+/* Its memory at any time */
+#define VP8L_OWNED(needs, r, when) \
+	needs(!(when) || (object(r, sizeof(Vp8lReader)) && object((r)->main, sizeof(Vp8lPicture)))) \
+	needs(!(when) || OWNED((r)->rows)) \
+	needs(!(when) || OWNED((r)->transforms[0].data)) \
+	needs(!(when) || OWNED((r)->transforms[1].data)) \
+	needs(!(when) || OWNED((r)->transforms[2].data)) \
+	needs(!(when) || OWNED((r)->transforms[3].data)) \
+	needs(!(when) || OWNED((r)->main->cache)) \
+	needs(!(when) || OWNED((r)->main->colors)) \
+	needs(!(when) || OWNED((r)->main->groups.index)) \
+	needs(!(when) || OWNED((r)->main->groups.tables)) \
+	needs(!(when) || OWNED((r)->main->groups.slot)) \
+	needs(!(when) || OWNED((r)->main->groups.group)) \
+	needs(!(when) || OWNED((r)->main->pixels)) \
+	needs(!(when) || OWNED((r)->main->segments))
+#define VP8L_FREES(r, when) frees(when: r, (r)->main, (r)->rows, (r)->transforms[0].data, (r)->transforms[1].data, (r)->transforms[2].data, \
+	(r)->transforms[3].data, (r)->main->cache, (r)->main->colors, (r)->main->groups.index, (r)->main->groups.tables, \
+	(r)->main->groups.slot, (r)->main->groups.group, (r)->main->pixels, (r)->main->segments)
+
+/* Start with the data of a picture. The status becomes 0, or 413 or 422 together
+ * with NULL. The data has to stay until the end. All pictures of a file share `again`,
+ * which starts with most_again(). */
+Vp8lReader *vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, uint32_t *again, int *status)
+PROMISE(
+	needs(size <= 1 << 28 && object(data, size) && object(again, sizeof(uint32_t)) && object(status, sizeof(int)))
+	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (kind == VP8L_BGRA || kind == VP8L_GREEN))
+	writes(*again, *status, heap)
+	gives(*status == 0 || *status == 413 || *status == 422)
+	gives(*status ? missing(returned) : object(returned, sizeof(Vp8lReader)))
+	VP8L_READER(gives, returned, !*status, VP8L_GIVEN(returned, data, size))
+	gives(*status || (returned->w == w && returned->h == h && returned->y == 0 && returned->kind == kind))
+);
+
+/* The next rows, which are there until the next call. Each one begins `stride` bytes
+ * behind the one before. NULL if the data is damaged. Nothing may be asked for after
+ * the last row. */
+const uint8_t *vp8l_rows(Vp8lReader *r, int *count, size_t *stride)
+PROMISE(
+	needs(object(r, sizeof(Vp8lReader)))
+	VP8L_READER(needs, r, 1, VP8L_DATA(r))
+	needs(r->y < r->h && object(count, sizeof(int)) && object(stride, sizeof(size_t)))
+	writes(*count, *stride; VP8L_CHANGES(r, 1))
+	gives(*count == (r->h - before(r->y) < VP8L_MOST_ROWS ? r->h - before(r->y) : VP8L_MOST_ROWS))
+	gives(returned == NULL || r->y == before(r->y) + *count)
+	gives(returned == NULL || *stride == r->stride || (r->kind == VP8L_GREEN && *stride == (size_t) r->w && PRODUCT(*count, r->w) <= r->main->room))
+	gives(returned == NULL || (*stride == r->stride ? within(r->rows, returned, r->rows + r->stride) :
+		within(r->main->pixels, returned, r->main->pixels + (r->main->room - PRODUCT(*count, r->w)))))
+	gives(returned == NULL || VP8L_STATE(r))
+);
+
+void vp8l_close(Vp8lReader *r)
+PROMISE(
+	VP8L_OWNED(needs, r, r != NULL)
+	writes(heap; r != NULL: *r->main)
+	VP8L_FREES(r, r != NULL)
+);

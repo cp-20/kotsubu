@@ -1,0 +1,908 @@
+#include "deflate-blocks.h"
+#include "checksums.h"
+
+enum {
+	STOP = 256,                    /* the end of a block */
+	/* The last two are never used, but the fixed code has them. */
+	SYMBOLS = 288, USED_SYMBOLS = 286, CODE_LENGTHS = 19,
+	LIMIT = 15,                    /* for the lengths of codes */
+};
+
+/* ---- Output ---- */
+
+INLINE void
+store64(uint8_t *p, uint64_t v)
+{
+	memcpy(p, &v, 8);
+}
+
+/* A code with its bits at the top, and its length in the lowest six bits. This
+ * makes it cheap to add one behind others:
+ *   bits = bits >> length | code; count += length;
+ * What is left from the lengths in the lowest bits never moves up. So at most
+ * 58 bits are right at any time. */
+#define CODE(value, length) ((uint64_t) (value) << (64 - (length)) | (length))
+#define ADD_CODE(bits, count, code) do { \
+	const uint64_t code_ = (code); \
+	(bits) = (bits) >> (code_ & 63) | code_; \
+	(count) += (unsigned) code_; \
+} while (0)
+
+/* Write the complete bytes. The others stay at the top. */
+#define WRITE_BITS(to, bits, count) do { \
+	(count) &= 63; \
+	store64(to, (bits) >> (-(count) & 63)); \
+	(to) += (count) >> 3; \
+	(count) &= 7; \
+} while (0)
+
+/* Add this one, and write what is complete. Eight bytes have to be free. */
+INLINE uint8_t *
+append_code(uint8_t *to, uint64_t code, uint64_t *bits, unsigned *count)
+PROMISE(
+	needs(object(to, 8) && object(bits, 8) && object(count, 4))
+	writes(whole(to), *bits, *count)
+	gives(within(to, returned, to + 7) && *count <= 7)
+)
+{
+	ADD_CODE(*bits, *count, code);
+	WRITE_BITS(to, *bits, *count);
+	return to;
+}
+
+void
+add_bits(Bits *b, uint32_t value, unsigned length)
+{
+	uint8_t *to = b->packed + b->size;
+	/* CODE() can't have a length of 0. */
+	b->bits = b->bits >> length | (uint64_t) value << (32 - length) << 32;
+	b->count += length;
+	WRITE_BITS(to, b->bits, b->count);
+	b->size = to - b->packed;
+}
+
+int
+flush_bits(Bits *b)
+{
+	const size_t n = b->size;
+	b->crc = crc_of(b->crc, b->packed, n);
+	b->size = 0;
+	return output_write(b->to, b->packed, n);
+}
+
+/* ---- Codes ---- */
+
+typedef struct {
+	uint8_t symbols[SYMBOLS], distances[DISTANCES];
+} Lengths;
+
+typedef struct {
+	uint64_t literals[LITERALS], lengths[LITERALS], distances[DISTANCES + 2];
+	uint32_t stop, stop_length;
+} Codes;
+
+/* The symbol for a length minus SHORTEST, and how many extra bits it has */
+static int
+length_symbol(int x, int *more)
+PROMISE(
+	needs(x >= 0 && x < LITERALS && object(more, sizeof(int)))
+	writes(*more)
+	gives(returned > STOP && returned < USED_SYMBOLS && *more >= 0 && *more <= 5)
+)
+{
+	*more = 0;
+	if (x < 8)
+		return STOP + 1 + x;
+	if (x == LONGEST - SHORTEST)
+		return USED_SYMBOLS - 1;
+	*more = 29 - __builtin_clz(x);
+	return STOP + 1 + 4 * *more + (x >> *more);
+}
+
+static int
+distance_bits(int symbol)
+{
+	return symbol < 4 ? 0 : symbol / 2 - 1;
+}
+
+/* Tables have more places than there can be symbols. So an index from another table stays
+ * inside, whatever that one contains. */
+enum { COUNT_SHIFT = 9, FEW = 48, PLACES = 512, NODES = 2 * PLACES };
+
+static void
+sort_few(uint32_t *a, int n)
+PROMISE(needs(n >= 0 && n < FEW && object(a, 4 * n)) writes(whole(a)))
+{
+	for (int i = 1; i < n; i++) COUNTS(i, n > 1 ? n : 1, whole(a)) {
+		const uint32_t x = a[i];
+		int j = i;
+		for (; j && a[j - 1] > x; j--)
+		LOOP(writes(j, whole(a)) keeps(j >= 0 && j <= i) lessens(j))
+			a[j] = a[j - 1];
+		a[j] = x;
+	}
+}
+
+/* Sort by eight of the bits. Numbers that have the same ones stay in their order. */
+static void
+sort_byte(uint32_t *a, int n, int shift)
+PROMISE(needs(n >= 0 && n <= PLACES && shift >= 0 && shift < 32 && object(a, 4 * n)) writes(whole(a)))
+{
+	uint32_t other[PLACES];
+	uint16_t start[256] = { 0 };
+	for (int i = 0; i < n; i++) COUNTS(i, n, whole(start))
+		start[a[i] >> shift & 255]++;
+	uint32_t sum = 0;
+	for (int i = 0; i < 256; i++) COUNTS(i, 256, sum, whole(start)) {
+		const uint32_t here = start[i];
+		start[i] = sum;
+		sum += here;
+	}
+	for (int i = 0; i < n; i++) COUNTS(i, n, whole(start), whole(other))
+		other[start[a[i] >> shift & 255]++ % PLACES] = a[i];
+	memcpy(a, other, n * sizeof(*a));
+}
+
+/* Sort numbers of uses, which have the symbol in their lowest bits. These are in order
+ * already. */
+static void
+sort_uses(uint32_t *a, int n)
+PROMISE(needs(n >= 0 && n <= PLACES && object(a, 4 * n)) writes(whole(a)))
+{
+	if (n < FEW) {
+		sort_few(a, n);
+		return;
+	}
+	uint32_t most = 0;
+	for (int i = 0; i < n; i++) COUNTS(i, n, most)
+		most |= a[i];
+	for (int shift = COUNT_SHIFT; shift < 32 && most >> shift; shift += 8)
+	LOOP(writes(shift, whole(a)) keeps(shift >= COUNT_SHIFT && shift < 40) lessens(40 - shift))
+		sort_byte(a, n, shift);
+}
+
+/* Find the lengths of the best prefix code. Symbols without a use get none,
+ * but at least two of them get one. */
+STEP void
+code_lengths(const uint32_t *uses, int count, int limit, uint8_t *lengths)
+PROMISE(
+	needs(count >= 2 && count <= SYMBOLS && limit >= 2 && limit <= LIMIT && object(uses, 4 * count) && object(lengths, count))
+	writes(bytes(lengths, count))
+)
+{
+	uint32_t key[SYMBOLS + 2], weight[NODES];
+	uint16_t parent[NODES];
+	uint8_t depth[NODES];
+	uint32_t of_length[LIMIT + 1] = { 0 };
+	int n = 0;
+
+	memset(lengths, 0, count);
+	for (int i = 0; i < count; i++)
+	LOOP(writes(i, n, whole(key)) keeps(i >= 0 && i <= count && n >= 0 && n <= i) lessens(count - i))
+		if (uses[i])
+			key[n++] = uses[i] << COUNT_SHIFT | i;
+	if (!n)
+		key[n++] = 1 << COUNT_SHIFT;
+	if (n == 1) {
+		/* Any other symbol */
+		const int used = key[0] % (1 << COUNT_SHIFT);
+		key[n++] = 1 << COUNT_SHIFT | !used;
+	}
+	sort_uses(key, n);
+	for (int i = 0; i < n; i++) COUNTS(i, n, whole(weight))
+		weight[i] = key[i] >> COUNT_SHIFT;
+	/* Join the two lightest nodes. The new ones are in order as well. */
+	const int root = 2 * n - 2;
+	int leaf = 0, node = n;
+	for (int next = n; next <= root; next++)
+	LOOP(
+		writes(next, leaf, node, whole(weight), whole(parent))
+		keeps(next >= n && next <= root + 1 && leaf >= 0 && leaf <= n && node >= n && node <= next && leaf + node == 2 * next - n)
+		lessens(root + 1 - next)
+	) {
+#define LIGHTEST (leaf < n && (node == next || weight[leaf] <= weight[node]) ? leaf++ : node++)
+		const int a = LIGHTEST, b = LIGHTEST;
+#undef LIGHTEST
+		parent[a] = parent[b] = next;
+		weight[next] = weight[a] + weight[b];
+	}
+	depth[root] = 0;
+	for (int i = root - 1; i >= 0; i--)
+	LOOP(writes(i, whole(depth), whole(of_length)) keeps(i >= -1 && i < root) lessens(i + 1)) {
+		depth[i] = depth[parent[i] % NODES] + 1;
+		if (i < n)
+			of_length[depth[i] > limit ? limit : depth[i]]++;
+	}
+	/* Codes which were too long took too much space. Shorter ones give some
+	 * of theirs. */
+	uint32_t space = 0;
+	for (int i = 1; i <= limit; i++) COUNTS(i, limit + 1, space)
+		space += of_length[i] << (limit - i);
+	for (; space > 1u << limit; space--)
+	LOOP(writes(space, whole(of_length)) keeps(space <= entered(space)) lessens(space)) {
+		int i = limit - 1;
+		while (i > 1 && !of_length[i])
+		LOOP(writes(i) keeps(i >= 1 && i < limit) lessens(i))
+			i--;
+		of_length[limit]--;
+		of_length[i]--;
+		of_length[i + 1] += 2;
+	}
+	int length = limit;
+	for (int i = 0; i < n && length; i++)
+	LOOP(writes(i, length, whole(of_length), bytes(lengths, count)) keeps(i >= 0 && i <= n && length >= 0 && length <= limit) lessens(n - i)) {
+		while (length && !of_length[length])
+		LOOP(writes(length) keeps(length >= 0 && length <= limit) lessens(length))
+			length--;
+		const int symbol = key[i] % (1 << COUNT_SHIFT);
+		if (symbol < count)
+			lengths[symbol] = length;
+		of_length[length]--;
+	}
+}
+
+/* Reverse 16 bits to put a code in the order of the output. */
+INLINE uint16_t
+reversed(uint32_t x)
+{
+	x = (x & 0x5555) << 1 | (x >> 1 & 0x5555);
+	x = (x & 0x3333) << 2 | (x >> 2 & 0x3333);
+	x = (x & 0x0f0f) << 4 | (x >> 4 & 0x0f0f);
+	return x << 8 | x >> 8;
+}
+
+/* The bits of each code, in the order of the output */
+static void
+codes_from(const uint8_t *lengths, int count, uint16_t *codes)
+PROMISE(
+	needs(count >= 0 && count <= SYMBOLS && object(lengths, count) && object(codes, 2 * count))
+	writes(whole(codes))
+)
+{
+	uint32_t next[LIMIT + 2] = { 0 };
+	for (int i = 0; i < count; i++) COUNTS(i, count, whole(next))
+		next[lengths[i] % (LIMIT + 1) + 1]++;
+	next[1] = 0;
+	for (int i = 2; i <= LIMIT; i++) COUNTS(i, LIMIT + 1, whole(next))
+		next[i] = (next[i] + next[i - 1]) << 1;
+	for (int i = 0; i < count; i++) COUNTS(i, count, whole(next), whole(codes)) {
+		const unsigned length = lengths[i] % (LIMIT + 1);
+		codes[i] = reversed(length ? next[length]++ << (16 - length) : 0);
+	}
+}
+
+/* A row of one pixel has no matches. With the fixed code, five literals,
+ * the end and the block header take 50 to 55 bits. A dynamic header alone
+ * takes at least 65 bits (among at most six symbols one has length 1 or 2,
+ * so the header must give at least 16 lengths for its own code). */
+void
+deflate_pixel(uint8_t *out, const uint8_t *row)
+{
+	uint64_t bits = 3;  /* A last block with the fixed code */
+	int used = 3;
+	for (int i = 0; i < 5; i++)
+	LOOP(writes(i, used, bits) keeps(i >= 0 && i <= 5 && used >= 3 && used <= 3 + 9 * i) lessens(5 - i))
+	{
+		const unsigned b = row[i], code = b < 144 ? (48 + b) << 8 : (256 + b) << 7;
+		bits |= (uint64_t) reversed(code) << used;
+		used += b < 144 ? 8 : 9;
+	}
+	/* The end and padding are zeros. The block always takes seven bytes. */
+	out[0] = 0x78;
+	out[1] = 0x5e;
+	memcpy(out + 2, &bits, 7);
+	const uint32_t check = __builtin_bswap32(adler_of(1, row, 5));
+	memcpy(out + 9, &check, 4);
+}
+
+/* Prepare what write_sequences() adds to the output for each literal, length and
+ * distance. The extra bits of a length are already in there, but there is
+ * still a gap for those of a distance. */
+static void
+make_entries(Codes *c, const Lengths *l)
+PROMISE(
+	needs(object(c, sizeof(Codes)) && object(l, sizeof(Lengths)))
+	writes(whole(c))
+	gives(c->stop_length <= LIMIT)
+)
+{
+	uint16_t codes[SYMBOLS];
+	codes_from(l->symbols, SYMBOLS, codes);
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(c)) {
+		const int length = l->symbols[i] % (LIMIT + 1);
+		c->literals[i] = length ? CODE(codes[i], length) : 0;
+	}
+	const uint32_t stop = codes[STOP];
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(c)) {
+		int more;
+		const int symbol = length_symbol(i, &more), length = l->symbols[symbol] % (LIMIT + 1);
+		c->lengths[i] = length ? CODE(codes[symbol] | (i & ((1 << more) - 1)) << length, length + more) : 0;
+	}
+	codes_from(l->distances, DISTANCES, codes);
+	for (int i = 0; i < DISTANCES; i++) COUNTS(i, DISTANCES, whole(c)) {
+		const int length = l->distances[i] % (LIMIT + 1);
+		c->distances[i] = length ? CODE(codes[i], length + distance_bits(i)) : 0;
+	}
+	c->stop = stop;
+	c->stop_length = l->symbols[STOP] % (LIMIT + 1);
+}
+
+/* The lengths of all codes, as the start of a block has them */
+typedef struct {
+	uint8_t symbol[SYMBOLS + DISTANCES], extra[SYMBOLS + DISTANCES];
+	uint8_t lengths[CODE_LENGTHS];
+	int count, symbols, distances, listed;
+	uint32_t size;                 /* in bits */
+} Header;
+
+static const uint8_t header_order[CODE_LENGTHS] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+
+/* Repetitions of a length, and of zeros */
+enum { AGAIN = 16, ZERO_RUN = 17, LONG_ZERO_RUN = 18 };
+
+static int
+header_bits(int symbol)
+{
+	return symbol < AGAIN ? 0 : symbol == AGAIN ? 2 : symbol == ZERO_RUN ? 3 : 7;
+}
+
+STEP void
+make_header(Header *h, const Lengths *l)
+PROMISE(
+	needs(object(h, sizeof(Header)) && object(l, sizeof(Lengths)))
+	writes(whole(h))
+	gives(h->count >= 0 && h->count <= SYMBOLS + DISTANCES && h->symbols > STOP && h->symbols <= USED_SYMBOLS)
+	gives(h->distances >= 1 && h->distances <= DISTANCES && h->listed >= 4 && h->listed <= CODE_LENGTHS)
+)
+{
+	uint8_t all[SYMBOLS + DISTANCES];
+	uint32_t uses[CODE_LENGTHS] = { 0 };
+	h->symbols = USED_SYMBOLS;
+	while (h->symbols > STOP + 1 && !l->symbols[h->symbols - 1])
+	LOOP(writes(h->symbols) keeps(h->symbols > STOP && h->symbols <= USED_SYMBOLS) lessens(h->symbols))
+		h->symbols--;
+	h->distances = DISTANCES;
+	while (h->distances > 1 && !l->distances[h->distances - 1])
+	LOOP(writes(h->distances) keeps(h->distances >= 1 && h->distances <= DISTANCES) lessens(h->distances))
+		h->distances--;
+	const int symbols = h->symbols, n = symbols + h->distances;
+	for (int i = 0; i < n; i++) COUNTS(i, n, whole(all))
+		all[i] = i < symbols ? l->symbols[i] : l->distances[i - symbols];
+	h->count = 0;
+	for (int i = 0; i < n;)
+	LOOP(
+		writes(i, whole(uses), h->count, bytes(h->symbol, sizeof(h->symbol)), bytes(h->extra, sizeof(h->extra)))
+		keeps(i >= 0 && i <= n && h->count >= 0 && h->count <= i)
+		lessens(n - i)
+	) {
+		const int length = all[i] % AGAIN;
+		int same = 1, symbol = length, extra = 0;
+		/* A small block can leave most of the alphabet unused. */
+		if (!length)
+			while (i + same + 16 <= n && !wasm_v128_any_true(wasm_v128_load(all + i + same)))
+			LOOP(writes(same) keeps(same > 0 && same <= n - i) lessens(n - same))
+				same += 16;
+		while (i + same < n && all[i + same] == length)
+		LOOP(writes(same) keeps(same >= 1 && same <= n - i) lessens(n - i - same))
+			same++;
+		if (!length && same >= 3) {
+			same = same < 138 ? same : 138;
+			symbol = same < 11 ? ZERO_RUN : LONG_ZERO_RUN;
+			extra = same - (same < 11 ? 3 : 11);
+		}
+		else if (i && all[i - 1] == length && same >= 3) {
+			same = same < 6 ? same : 6;
+			symbol = AGAIN;
+			extra = same - 3;
+		}
+		else
+			same = 1;
+		h->symbol[h->count] = symbol;
+		h->extra[h->count++] = extra;
+		uses[symbol]++;
+		i += same;
+	}
+	code_lengths(uses, CODE_LENGTHS, 7, h->lengths);
+	h->listed = CODE_LENGTHS;
+	while (h->listed > 4 && !h->lengths[header_order[h->listed - 1] % CODE_LENGTHS])
+	LOOP(writes(h->listed) keeps(h->listed >= 4 && h->listed <= CODE_LENGTHS) lessens(h->listed))
+		h->listed--;
+	h->size = 5 + 5 + 4 + 3 * h->listed;
+	for (int i = 0; i < CODE_LENGTHS; i++) COUNTS(i, CODE_LENGTHS, h->size)
+		h->size += uses[i] * (h->lengths[i] + header_bits(i));
+}
+
+static void
+write_trees(Bits *b, const Header *h)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS(b, PACKED / 2 + 1) && object(h, sizeof(Header)))
+	needs(h->count >= 0 && h->count <= SYMBOLS + DISTANCES && h->symbols > STOP && h->symbols <= USED_SYMBOLS)
+	needs(h->distances >= 1 && h->distances <= DISTANCES && h->listed >= 4 && h->listed <= CODE_LENGTHS)
+	writes(NEW_BITS(b))
+	gives(b->count <= 7 && b->size <= PACKED)
+)
+{
+	uint16_t codes[CODE_LENGTHS];
+	add_bits(b, (h->symbols - 257) | (h->distances - 1) << 5 | (h->listed - 4) << 10, 14);
+	for (int i = 0; i < h->listed; i++)
+	LOOP(writes(i, NEW_BITS(b)) keeps(i >= 0 && i <= h->listed && b->count <= 7 && b->size <= PACKED / 2 + 5 + i) lessens(h->listed - i))
+		add_bits(b, h->lengths[header_order[i] % CODE_LENGTHS], 3);
+	codes_from(h->lengths, CODE_LENGTHS, codes);
+	for (int i = 0; i < h->count; i++)
+	LOOP(writes(i, NEW_BITS(b)) keeps(i >= 0 && i <= h->count && b->count <= 7 && b->size <= PACKED / 2 + 24 + 4 * i) lessens(h->count - i)) {
+		const int symbol = h->symbol[i] % 32 < CODE_LENGTHS ? h->symbol[i] % 32 : 0, length = h->lengths[symbol] % 8;
+		add_bits(b, codes[symbol] | h->extra[i] << length, length + header_bits(symbol));
+	}
+}
+
+/* ---- Statistics ---- */
+
+void
+clear_block(Block *b)
+{
+	b->literal_count = b->count = b->run = b->counted = b->listed = 0;
+	b->sampled = 0;
+	b->uses = (Uses) { 0 };
+}
+
+INLINE void
+count_literals(uint32_t *uses, const uint8_t *p, uint32_t weight)
+{
+	uint64_t x;
+	memcpy(&x, p, 8);
+	uses[x & 255] += weight;
+	uses[x >> 8 & 255] += weight;
+	uses[x >> 16 & 255] += weight;
+	uses[x >> 24 & 255] += weight;
+	uses[x >> 32 & 255] += weight;
+	uses[x >> 40 & 255] += weight;
+	uses[x >> 48 & 255] += weight;
+	uses[x >> 56] += weight;
+}
+
+enum { MANY = 4096, SAMPLE = 4 };
+
+/* How many groups of eight bytes there are for each one that counts */
+static int
+step_for(size_t n, int most)
+{
+	return n < MANY ? 1 : most;
+}
+
+void
+count_bytes(uint32_t *uses, const uint8_t *p, size_t n, int most)
+{
+	const size_t step = step_for(n, most), group = 8 * step;
+	size_t i = 0;
+	for (; i + group <= n; i += group) COUNTS(i, n, bytes(uses, LITERALS * 4))
+		count_literals(uses, p + i, step);
+	for (; i < n; i++) COUNTS(i, n, bytes(uses, LITERALS * 4))
+		uses[p[i]]++;
+}
+
+void
+count_uses(Block *b)
+{
+	Uses *const u = &b->uses;
+	const size_t n = b->literal_count - b->counted;
+	count_bytes(u->literals, b->literals + b->counted, n, SAMPLE);
+	b->sampled |= step_for(n, SAMPLE) > 1;
+	b->counted = b->literal_count;
+	for (size_t i = b->listed; i < b->count; i++) COUNTS(i, b->count, b->uses) {
+		u->lengths[b->list[i].length]++;
+		u->distances[b->list[i].distance % (DISTANCES + 2)]++;
+	}
+	b->listed = b->count;
+}
+
+/* ---- Blocks ---- */
+
+/* How many bits a block has with these codes, without its start */
+static size_t
+block_size(const uint32_t *symbols, const uint32_t *distances, const Lengths *l)
+PROMISE(
+	needs(object(symbols, 4 * SYMBOLS) && object(distances, 4 * DISTANCES) && object(l, sizeof(Lengths)))
+	writes()
+)
+{
+	size_t size = 0;
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, size)
+		size += symbols[i] * l->symbols[i];
+	for (int i = LITERALS; i < SYMBOLS; i++) COUNTS(i, SYMBOLS, size)
+		size += symbols[i] * (l->symbols[i] + (i > 264 && i < 285 ? (i - 261) / 4 : 0));
+	for (int i = 0; i < DISTANCES; i++) COUNTS(i, DISTANCES, size)
+		size += distances[i] * (l->distances[i] + distance_bits(i));
+	return size;
+}
+
+/* Most literals in photos are small differences. The code of two such literals, for each
+ * pair of them: the bits of both at the top, and the sum of their lengths below. */
+enum { NEAR = 32, PAIRS = 4 * NEAR * NEAR, LONG_RUN = 32 };
+
+/* So many bits can follow after up to seven others. See CODE. */
+enum { MOST_BITS = 58 - 7 };
+
+STEP void
+make_pairs(uint64_t *pairs, const uint64_t *literals)
+PROMISE(
+	needs(object(pairs, 8 * PAIRS) && object(literals, 8 * LITERALS))
+	writes(whole(pairs))
+)
+{
+	uint64_t codes[2 * NEAR], lengths[2 * NEAR];
+	for (int i = 0; i < 2 * NEAR; i++) COUNTS(i, 2 * NEAR, whole(codes), whole(lengths)) {
+		const uint64_t code = literals[(i - NEAR) & 255];
+		codes[i] = code & ~(uint64_t) 63;
+		lengths[i] = code & 63;
+	}
+	for (int second = 0; second < 2 * NEAR; second++) COUNTS(second, 2 * NEAR, whole(pairs)) {
+		const uint64_t code = codes[second] | lengths[second];
+		for (int first = 0; first < 2 * NEAR; first++) COUNTS(first, 2 * NEAR, whole(pairs))
+			pairs[2 * NEAR * second + first] = (codes[first] >> (code & 63) | code) + lengths[first];
+	}
+}
+
+/* How far write_some() came */
+typedef struct {
+	size_t literal, sequence;
+	size_t run;                    /* literals until the next match */
+} Progress;
+
+/* Write four literals. Their codes are joined first, so only one step of four depends
+ * on what came before. */
+INLINE uint8_t *
+append_four(uint8_t *to, const uint8_t *from, const uint64_t *literals, uint64_t *bits, unsigned *count)
+PROMISE(
+	needs(object(to, 32) && object(from, 4) && object(literals, 8 * LITERALS) && object(bits, 8) && object(count, 4))
+	writes(whole(to), *bits, *count)
+	gives(within(to, returned, to + 28) && *count <= 7)
+)
+{
+	uint32_t x;
+	memcpy(&x, from, 4);
+	const uint64_t code1 = literals[x & 255], code2 = literals[x >> 8 & 255], code3 = literals[x >> 16 & 255], code4 = literals[x >> 24];
+	const unsigned length = (unsigned) (code1 + code2) + (unsigned) (code3 + code4);
+	if (length > MOST_BITS) {
+		to = append_code(to, code1, bits, count);
+		to = append_code(to, code2, bits, count);
+		to = append_code(to, code3, bits, count);
+		return append_code(to, code4, bits, count);
+	}
+	uint64_t all = code1 >> (code2 & 63) | code2;
+	all = all >> (code3 & 63) | code3;
+	all = all >> (code4 & 63) | code4;
+	*bits = *bits >> length | all;
+	*count += length;
+	WRITE_BITS(to, *bits, *count);
+	return to;
+}
+
+/* The place is in bytes. */
+INLINE uint64_t
+pair_at(const uint64_t *pairs, unsigned place)
+PROMISE(needs(object(pairs, 8 * PAIRS)) writes())
+{
+	return *(const uint64_t *) ((const uint8_t *) pairs + (place & 8 * (PAIRS - 1)));
+}
+
+/* Write eight literals as four pairs, or return NULL if these are too long. Each 16 bits
+ * of `at` are the place of a pair, in bytes. */
+INLINE uint8_t *
+append_pairs(uint8_t *to, uint64_t at, const uint64_t *pairs, uint64_t *bits, unsigned *count)
+PROMISE(
+	needs(object(to, 8) && object(pairs, 8 * PAIRS) && object(bits, 8) && object(count, 4) && *count <= 7)
+	writes(whole(to), *bits, *count)
+	gives(*count <= 7 && (returned == NULL || within(to, returned, to + 7)))
+)
+{
+	const uint64_t code1 = pair_at(pairs, at), code2 = pair_at(pairs, at >> 16), code3 = pair_at(pairs, at >> 32), code4 = pair_at(pairs, at >> 48);
+	const unsigned length1 = (unsigned) (code1 + code2), length2 = (unsigned) (code3 + code4);
+	if (length1 + length2 > MOST_BITS)
+		return NULL;
+	const uint64_t first = code1 >> (code2 & 63) | code2, second = code3 >> (code4 & 63) | code4;
+	*bits = *bits >> (length1 + length2) | first >> (length2 & 63) | second;
+	*count += length1 + length2;
+	WRITE_BITS(to, *bits, *count);
+	return to;
+}
+
+/* Write up to three literals. */
+INLINE uint8_t *
+append_few(uint8_t *to, const uint8_t *from, size_t n, const uint64_t *literals, uint64_t *bits, unsigned *count)
+PROMISE(
+	needs(n <= 3 && object(to, 24) && object(from, n) && object(literals, 8 * LITERALS) && object(bits, 8) && object(count, 4) && *count <= 7)
+	writes(whole(to), *bits, *count)
+	gives(within(to, returned, to + 21) && *count <= 7)
+)
+{
+	switch (n) {
+	case 3: to = append_code(to, literals[*from++], bits, count); /* fall through */
+	case 2: to = append_code(to, literals[*from++], bits, count); /* fall through */
+	case 1: to = append_code(to, literals[*from], bits, count);
+	}
+	return to;
+}
+
+/* Write a match. */
+INLINE uint8_t *
+append_match(uint8_t *to, const Sequence *s, const Codes *c, uint64_t *bits, unsigned *count)
+PROMISE(
+	needs(object(to, 8) && object(s, sizeof(Sequence)) && object(c, sizeof(Codes)) && object(bits, 8) && object(count, 4) && *count <= 7)
+	writes(whole(to), *bits, *count)
+	gives(within(to, returned, to + 7) && *count <= 7)
+)
+{
+	ADD_CODE(*bits, *count, c->lengths[s->length]);
+	const uint64_t distance = c->distances[s->distance % (DISTANCES + 2)] | (uint64_t) s->more << 32;
+	return append_code(to, distance, bits, count);
+}
+
+/* Write groups of eight literals until fewer are left or the buffer is full. Returns how
+ * many it wrote. */
+STEP size_t
+write_pairs(const uint8_t *from, size_t n, const Codes *c, const uint64_t *pairs, Bits *o)
+PROMISE(
+	needs(n >= LONG_RUN && n <= LITERAL_ROOM && object(from, n) && object(c, sizeof(Codes)) && object(pairs, 8 * PAIRS))
+	needs(object(o, sizeof(Bits)) && BITS(o, PACKED + SPARE / 2))
+	writes(NEW_BITS(o))
+	gives(returned <= n && o->count <= 7 && o->size <= PACKED + SPARE / 2 && (returned || before(o->size) >= PACKED))
+)
+{
+	const vec middle = SPLAT8(NEAR), outside = SPLAT8((int8_t) ~(2 * NEAR - 1)), low = SPLAT16(255);
+	const uint8_t *const start = from, *const last = from + n - 8, *const full = o->packed + PACKED;
+	uint8_t *to = o->packed + o->size;
+	uint64_t bits = o->bits;
+	unsigned count = o->count;
+	for (; from <= last && to < full; from += 8)
+	LOOP(
+		writes(from, to, bits, count, whole(o->packed))
+		keeps(together(from, start) && moved(from, start) <= n && moved(from, start) % 8 == 0)
+		keeps(from != start || to == entered(to))
+		keeps(count <= 7 && together(to, o->packed) && moved(to, o->packed) <= PACKED + SPARE / 2)
+		lessens(n - moved(from, start))
+	) {
+		remember(from, start);
+		remember(to, o->packed);
+		const vec v = wasm_i8x16_add(wasm_v128_load64_zero(from), middle);
+		if (!wasm_i64x2_extract_lane(wasm_v128_and(v, outside), 0)) {
+			/* The second one of a pair selects 64 entries, and the first one an entry of 8 bytes. */
+			const uint64_t at = wasm_i64x2_extract_lane(wasm_v128_or(wasm_i16x8_shl(wasm_v128_and(v, low), 3), wasm_i16x8_shl(wasm_v128_andnot(v, low), 1)), 0);
+			uint8_t *const behind = append_pairs(to, at, pairs, &bits, &count);
+			if (behind) {
+				to = behind;
+				continue;
+			}
+		}
+		to = append_four(to, from, c->literals, &bits, &count);
+		to = append_four(to, from + 4, c->literals, &bits, &count);
+	}
+	o->size = to - o->packed;
+	o->bits = bits;
+	o->count = count;
+	return from - start;
+}
+
+/* Write literals and matches until the buffer is full, or everything is done. */
+STEP void
+write_some(Block *b, const Codes *c, const uint64_t *pairs, Progress *p)
+PROMISE(
+	needs(object(b, sizeof(Block)) && BLOCK(b) && BITS(&b->bits, PACKED) && object(c, sizeof(Codes)) && object(p, sizeof(Progress)))
+	needs(pairs == NULL || object(pairs, 8 * PAIRS))
+	needs(p->literal <= b->literal_count && p->run <= b->literal_count - p->literal && p->sequence <= b->count)
+	writes(*p, NEW_BITS(&b->bits))
+	gives(p->literal <= b->literal_count && p->run <= b->literal_count - p->literal && p->sequence <= b->count)
+	gives(b->bits.count <= 7 && b->bits.size <= PACKED + SPARE / 2)
+	gives(p->sequence >= before(p->sequence) && p->literal >= before(p->literal))
+	gives((before(p->sequence) == b->count && !before(p->run)) || before(b->bits.size) >= PACKED ||
+		p->sequence > before(p->sequence) || p->literal > before(p->literal))
+)
+{
+	Bits *const o = &b->bits;
+	uint8_t *to = o->packed + o->size;
+	const uint8_t *const full = o->packed + PACKED;
+	const uint8_t *from = b->literals + p->literal;
+	const Sequence *s = b->list + p->sequence;
+	const Sequence *const end = b->list + b->count;
+	const uint8_t *const last = b->literals + b->literal_count;
+	uint64_t bits = o->bits;
+	unsigned count = o->count;
+	size_t run = p->run;
+	for (;;)
+	LOOP(
+		writes(to, from, s, bits, count, run, NEW_BITS(o))
+		keeps(together(from, b->literals) && moved(from, b->literals) + run <= b->literal_count)
+		keeps(moved(from, b->literals) >= p->literal)
+		keeps(together(s, b->list) && moved(s, b->list) % sizeof(Sequence) == 0 && moved(s, b->list) <= sizeof(Sequence) * b->count)
+		keeps(moved(s, b->list) >= sizeof(Sequence) * p->sequence)
+		keeps(run == p->run || moved(s, b->list) > sizeof(Sequence) * p->sequence || moved(from, b->literals) > p->literal)
+		keeps(to == entered(to) || moved(s, b->list) > sizeof(Sequence) * p->sequence || moved(from, b->literals) > p->literal)
+		keeps(count <= 7 && together(to, o->packed) && moved(to, o->packed) <= PACKED + SPARE / 2)
+		lessens(sizeof(Sequence) * b->count - moved(s, b->list))
+	) {
+		remember(from, b->literals);
+		remember(s, b->list);
+		remember(to, o->packed);
+		if (pairs && run >= LONG_RUN) {
+			o->size = to - o->packed;
+			o->bits = bits;
+			o->count = count;
+			const size_t n = write_pairs(from, run, c, pairs, o);
+			to = o->packed + o->size;
+			bits = o->bits;
+			count = o->count;
+			from += n;
+			run -= n;
+		}
+		for (; run >= 4 && to < full; run -= 4, from += 4)
+		LOOP(
+			writes(run, from, to, bits, count, whole(o->packed))
+			keeps(together(from, b->literals) && moved(from, b->literals) + run <= b->literal_count)
+			keeps(moved(from, b->literals) >= p->literal && run <= entered(run))
+			keeps(run == entered(run) ? to == entered(to) && from == entered(from) : moved(from, b->literals) > p->literal)
+			keeps(count <= 7 && together(to, o->packed) && moved(to, o->packed) <= PACKED + SPARE / 2)
+			lessens(run)
+		) {
+			remember(from, b->literals);
+			remember(to, o->packed);
+			to = append_four(to, from, c->literals, &bits, &count);
+		}
+		remember(from, b->literals);
+		remember(to, o->packed);
+		if (to >= full)
+			break;
+		to = append_few(to, from, run, c->literals, &bits, &count);
+		from += run;
+		run = 0;
+		if (s == end)
+			break;
+		to = append_match(to, s, c, &bits, &count);
+		s++;
+		/* All of these together are as many as there are. */
+		const size_t next = s < end ? s->literals : b->run, left = last - from;
+		run = next < left ? next : left;
+	}
+	*p = (Progress) { from - b->literals, s - b->list, run };
+	o->size = to - o->packed;
+	o->bits = bits;
+	o->count = count;
+}
+
+static int
+write_sequences(Block *b, const Lengths *l)
+PROMISE(
+	needs(object(b, sizeof(Block)) && BLOCK(b) && BITS(&b->bits, PACKED) && object(b->bits.to, sizeof(Output)) && object(l, sizeof(Lengths)))
+	writes(NEW_FILE(&b->bits))
+	gives(!returned || (b->bits.count <= 7 && b->bits.size <= PACKED + SPARE / 2 + 4))
+)
+{
+	Bits *const to = &b->bits;
+	Codes codes;
+	make_entries(&codes, l);
+	uint64_t pairs[PAIRS];
+	uint32_t near = 0, all = 0;
+	if (b->literal_count > 4 * PAIRS)
+		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, near, all) {
+			all += b->uses.literals[i];
+			near += i < NEAR || i >= LITERALS - NEAR ? b->uses.literals[i] : 0;
+		}
+	const int many = b->literal_count > 4 * PAIRS && all - near < all / 8;
+	if (many)
+		make_pairs(pairs, codes.literals);
+	const size_t first = b->count ? b->list[0].literals : b->run;
+	Progress p = { .run = first < b->literal_count ? first : b->literal_count };
+	write_some(b, &codes, many ? pairs : NULL, &p);
+	while (p.sequence < b->count || p.run)
+	LOOP(
+		writes(p, NEW_FILE(to))
+		keeps(p.literal <= b->literal_count && p.run <= b->literal_count - p.literal && p.sequence <= b->count)
+		keeps(to->count <= 7 && to->size <= PACKED + SPARE / 2)
+		lessens(b->count - p.sequence + b->literal_count - p.literal)
+	) {
+		if (!flush_bits(to))
+			return 0;
+		write_some(b, &codes, many ? pairs : NULL, &p);
+	}
+	add_bits(to, codes.stop, codes.stop_length);
+	return 1;
+}
+
+/* The bytes as they are, in blocks with up to so many of them */
+enum { MOST_STORED = 65535 };
+
+static int
+write_stored(const uint8_t *from, size_t n, int last, Bits *to)
+PROMISE(
+	needs(n <= 1 << 28 && object(from, n))
+	needs(object(to, sizeof(Bits)) && object(to->to, sizeof(Output)) && BITS(to, PACKED / 2))
+	writes(NEW_FILE(to))
+	gives(!returned || FLUSHED(to))
+)
+{
+	size_t at = 0;
+	for (;;)
+	LOOP(
+		writes(at, NEW_FILE(to))
+		keeps(at <= n && FLUSHED(to))
+		lessens(n - at)
+	) {
+		const size_t left = n - at, part = left < MOST_STORED ? left : MOST_STORED;
+		add_bits(to, last && part == left, 3);
+		if (to->count)
+			add_bits(to, 0, 8 - to->count);
+		add_bits(to, part | ~(uint32_t) part << 16, 32);
+		if (!flush_bits(to))
+			return 0;
+		to->crc = crc_of(to->crc, from + at, part);
+		if (!output_write(to->to, from + at, part))
+			return 0;
+		at += part;
+		if (at == n)
+			return 1;
+	}
+}
+
+int
+write_block(Block *b, const uint8_t *from, size_t n, int last)
+{
+	Bits *const to = &b->bits;
+	uint32_t symbols[SYMBOLS];
+	Lengths fixed, best;
+	Header header;
+	if (!b->count) {
+		from = b->literals;
+		n = b->literal_count;
+	}
+	count_uses(b);
+	if (!b->sampled)
+		memcpy(symbols, b->uses.literals, sizeof(b->uses.literals));
+	else
+		/* Those which were not among the counted ones may exist as well. */
+		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(symbols))
+			symbols[i] = b->uses.literals[i] + !b->uses.literals[i];
+	memset(symbols + LITERALS, 0, sizeof(symbols) - LITERALS * sizeof(*symbols));
+	symbols[STOP] = 1;
+	/* A short list has fewer matches than there are possible lengths. */
+	if (b->count < LITERALS)
+		for (size_t i = 0; i < b->count; i++) COUNTS(i, b->count, whole(symbols)) {
+			int more;
+			symbols[length_symbol(b->list[i].length, &more)]++;
+		}
+	else
+		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(symbols)) {
+			int more;
+			symbols[length_symbol(i, &more)] += b->uses.lengths[i];
+		}
+	memset(fixed.symbols, 8, 144);
+	memset(fixed.symbols + 144, 9, 112);
+	memset(fixed.symbols + 256, 7, 24);
+	memset(fixed.symbols + 280, 8, 8);
+	memset(fixed.distances, 5, DISTANCES);
+	code_lengths(symbols, USED_SYMBOLS, LIMIT, best.symbols);
+	best.symbols[USED_SYMBOLS] = best.symbols[USED_SYMBOLS + 1] = 0;
+	code_lengths(b->uses.distances, DISTANCES, LIMIT, best.distances);
+	make_header(&header, &best);
+	const size_t usual = block_size(symbols, b->uses.distances, &fixed), smallest = header.size + block_size(symbols, b->uses.distances, &best);
+	const size_t stored = from ? 8 * n + (n / MOST_STORED + 1) * (3 + 7 + 32) : SIZE_MAX;
+	if (to->measures) {
+		const size_t least = usual < smallest ? usual : smallest;
+		const int only = last && !to->measured;
+		to->measured += 3 + (stored < least ? stored : least);
+		/* All of it is still here. Keep the sequences and codes if this way wins. */
+		if (!only || to->measures == SIZE_MAX || to->measured / 8 > to->measures)
+			return 1;
+		to->measures = 0;
+	}
+	int good;
+	if (stored < usual && stored < smallest)
+		good = write_stored(from, n, last, to);
+	else if (usual <= smallest) {
+		add_bits(to, last | 1 << 1, 3);
+		good = write_sequences(b, &fixed);
+	}
+	else {
+		add_bits(to, last | 2 << 1, 3);
+		write_trees(to, &header);
+		good = write_sequences(b, &best);
+	}
+	return good && (to->size < PACKED / 2 || flush_bits(to));
+}

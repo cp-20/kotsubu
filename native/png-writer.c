@@ -778,14 +778,8 @@ PROMISE(
 	deflate_start(d, line, w->unit, crc, w->out);
 	if (limit)
 		deflate_measure(d, limit);
-#ifndef FRAMES_CAREFUL
 	if (w->patient)
-#endif
-#ifdef FRAMES_WHOLE
-		deflate_patiently(d, w->patient && (w->way != IN_GROUPS || w->kind == PALETTE));
-#else
 		deflate_patiently(d, w->way != IN_GROUPS || w->kind == PALETTE);
-#endif
 	w->filter = NONE;
 	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
 	LOOP(
@@ -825,7 +819,6 @@ enum {
 	LOOKS = 32,                    /* rows that tell about the others */
 	PAIR_BITS = 12,
 	LEAST_SEEN = 50,               /* A few pixels don't tell much. */
-	BANDS = 4, BAND = 8,          /* parts of the picture for a trial, and their rows */
 };
 
 /* What some rows tell */
@@ -910,45 +903,6 @@ PROMISE(
 	return compress_rows(w, 0, SIZE_MAX) ? deflate_measured(w->deflater) : SIZE_MAX;
 }
 
-/* The same for some rows */
-static size_t
-size_of_band(const Writer *w, int first, int rows, enum Ways way)
-PROMISE(
-	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
-	needs(TARGET(w) && w->kind != PALETTE && first >= 0 && rows >= 1 && rows <= w->from.h && first <= w->from.h - rows)
-	writes(*w->out, heap, ALL_OF(w->deflater))
-	gives(SAME_BUFFERS(w->deflater))
-)
-{
-	Writer band = *w;
-	inside(first, rows - 1, w->from.h - 1, w->stride);
-	band.from.pixels += row_offset(first, w->from.h, w->stride);
-	band.from.h = rows;
-	return size_of(&band, way);
-}
-
-/* Try both ways with some bands of the picture. Proof: unwind try_bands.0:5 */
-static enum Ways
-try_bands(const Writer *w)
-PROMISE(
-	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
-	needs(TARGET(w) && w->kind != PALETTE)
-	writes(*w->out, heap, ALL_OF(w->deflater))
-	gives(returned == NO_FILTER || returned == IN_GROUPS)
-	gives(SAME_BUFFERS(w->deflater))
-)
-{
-	const int height = w->from.h, most = height / (8 * BANDS) > BAND ? height / (8 * BANDS) : BAND;
-	const int bands = height < (BANDS + 1) * BAND ? 1 : BANDS, rows = bands == 1 ? height : most;
-	size_t none = 0, some = 0;
-	for (int i = 0; i < bands; i++) {
-		const int first = (2 * i + 1) * (height - rows) / (2 * bands);
-		none += size_of_band(w, first, rows, NO_FILTER);
-		some += size_of_band(w, first, rows, IN_GROUPS);
-	}
-	return none < some ? NO_FILTER : IN_GROUPS;
-}
-
 /* Choose the filters for a picture without a palette, and return the bytes if they were
  * measured. */
 static size_t
@@ -970,14 +924,8 @@ PROMISE(
 	}
 	if (area <= SMALL)
 		w->way = rate < 1024 ? NO_FILTER : EACH_ROW;
-	else if (narrow)
-		w->way = IN_GROUPS;
 	else
-#ifdef NO_TRIAL
 		w->way = rate < 1024 ? NO_FILTER : IN_GROUPS;
-#else
-		w->way = rate < 942 ? NO_FILTER : rate < 1045 ? try_bands(w) : IN_GROUPS;
-#endif
 	return 0;
 }
 
@@ -1311,13 +1259,7 @@ PROMISE(
 	w->from.w = r.w;
 	w->from.h = r.h;
 	measure_rows(w);
-	/* write_data() tries both ways for small ones. */
-	const int small = r.w * r.h <= SMALL;
 	w->way = IN_GROUPS;
-#ifdef FRAMES_WAY
-	if (!small)
-		choose_way(w);
-#endif
 	Chunk c;
 	if (!start_chunk(&c, m->frames ? FDAT : IDAT, w->out))
 		return 0;
@@ -1338,7 +1280,7 @@ PROMISE(
 		c.crc = crc_of(c.crc, data, sizeof(data));
 		return output_write(w->out, data, sizeof(data)) && finish_chunk(&c, w->out) && w->out->size <= w->most;
 	}
-	return write_data(w, c, small) && w->out->size <= w->most;
+	return write_data(w, c, r.w * r.h <= SMALL) && w->out->size <= w->most;
 }
 
 int
