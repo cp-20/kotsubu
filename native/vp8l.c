@@ -328,9 +328,11 @@ slot_of(const uint8_t *p)
 	return x * 0x9e3779b1u >> 20;
 }
 
-/* Compare with the last place that had the same four bytes. */
+/* Compare with the last place that had the same four bytes. The differences
+ * in a smooth alpha plane are often only zeros and ones, so it takes sixteen
+ * of them to tell the patterns of its steps apart. */
 INLINE Match
-match_far(int32_t *recent, const uint8_t *plane, size_t i, int w, unsigned most, Match m)
+match_far(int32_t *recent, const uint8_t *plane, size_t i, int w, unsigned most, Match m, int smooth)
 PROMISE(
 	needs(object(recent, sizeof(int32_t) * VP8L_PLACES) && object(plane, i + most + 15))
 	needs(i < VP8L_AREA && most >= 4 && most <= LENGTH_MAX)
@@ -339,11 +341,19 @@ PROMISE(
 	gives(returned.length <= LENGTH_MAX && returned.code >= 1 && returned.code <= FARTHEST)
 )
 {
-	const uint32_t slot = slot_of(plane + i);
+	uint32_t slot;
+	if (smooth && most >= 16) {
+		uint64_t a, b;
+		memcpy(&a, plane + i, 8);
+		memcpy(&b, plane + i + 8, 8);
+		slot = (a * 0x9e3779b97f4a7c15u + b * 0xc2b2ae3d27d4eb4fu) >> 52;
+	}
+	else
+		slot = slot_of(plane + i);
 	const size_t last = recent[slot];
 	recent[slot] = i;
 	/* There is none if it is -1. */
-	if (last < i && m.length < 8) {
+	if (last < i && (smooth || m.length < 8)) {
 		const unsigned other = equal_bytes(plane, i, last, most);
 		/* A distance without a short code takes more bits. */
 		if (other > m.length + 2) {
@@ -377,16 +387,21 @@ PROMISE(
 		recent[slot_of(plane + k)] = k;
 }
 
-/* Find the tokens for a plane with matches at any distance. The token of the
- * distance follows that of the length. */
+/* The most tokens for n indices, or for an alpha plane: it has room for those
+ * of a group, but they can cover many more pixels. */
+#define MATCH_ROOM(n, smooth) ((smooth) && (n) > GROUP ? (size_t) GROUP : (n))
+
+/* Find the tokens for a plane with matches at any distance: for indices, or the
+ * differences in a smooth alpha plane. The token of the distance follows that
+ * of the length. There are no tokens if those of an alpha plane don't fit. */
 STEP void
-find_matches(Vp8l *v, const uint8_t *plane, int w, size_t n, Parsed *result, uint32_t *distances)
+find_matches(Vp8l *v, const uint8_t *plane, int w, size_t n, Parsed *result, uint32_t *distances, int smooth)
 PROMISE(
-	READY(v, n, n + 1)
-	needs(object(plane, n + SLACK) && object(result, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES))
+	READY(v, n, MATCH_ROOM(n, smooth) + 1)
+	needs(object(plane, smooth ? n : n + SLACK) && object(result, sizeof(Parsed)) && object(distances, sizeof(uint32_t) * DISTANCES))
 	needs(w >= 1 && w <= 8192 && n >= 1 && n <= VP8L_AREA)
 	writes(whole(v->tokens), bytes(v->recent, sizeof(v->recent)), *result, whole(distances))
-	gives(result->tokens <= n + 1 && TOKENS_RIGHT(v->tokens, result->tokens) && NO_LENGTH_LAST(v->tokens, result->tokens))
+	gives(result->tokens <= MATCH_ROOM(n, smooth) + 1 && TOKENS_RIGHT(v->tokens, result->tokens) && NO_LENGTH_LAST(v->tokens, result->tokens))
 )
 {
 	const uint8_t *const above = v->above, *const left = v->left;
@@ -397,14 +412,19 @@ PROMISE(
 	memset(recent, 0xff, sizeof(v->recent));
 	for (size_t i = 0; i < n;)
 	LOOP(
-		writes(i, token, more, whole(v->tokens), bytes(v->recent, sizeof(v->recent)), bytes(result->uses, sizeof(result->uses)), whole(distances))
+		writes(i, token, more, whole(v->tokens), bytes(v->recent, sizeof(v->recent)), result->tokens, bytes(result->uses, sizeof(result->uses)), whole(distances))
 		keeps(i <= n + LENGTH_MAX && together(token, v->tokens) && moved(token, v->tokens) <= sizeof(uint32_t) * (i <= n ? i : n + 1))
 		keeps(moved(token, v->tokens) % sizeof(*token) == 0 && TOKENS_RIGHT(v->tokens, moved(token, v->tokens) / sizeof(*token)))
 		keeps(token == v->tokens || SYMBOL_OF(token[-1]) < LITERALS)
+		keeps(!smooth || moved(token, v->tokens) <= sizeof(uint32_t) * (GROUP + 1))
 		lessens(n + LENGTH_MAX - i)
 	)
 	{
 		remember(token, v->tokens);
+		if (smooth && token - v->tokens >= GROUP) {
+			result->tokens = 0;
+			return;
+		}
 		Match m = { run_at(above, i), 1 };
 		unsigned other = run_at(left, i);
 		if (m.length > 56)
@@ -413,12 +433,14 @@ PROMISE(
 			other = long_run(left, i);
 		if (other > m.length)
 			m = (Match) { other, 2 };
-		const size_t rest = n - i;
-		if (m.length < 32 && rest >= 4) {
-			const unsigned most = rest < LENGTH_MAX ? rest : LENGTH_MAX;
+		/* There is more memory behind indices, but none behind an alpha
+		 * plane, so its last bytes only have runs. */
+		const size_t rest = n - i, pad = smooth ? 15 : 0;
+		if (m.length < 32 && rest >= 4 + pad) {
+			const unsigned most = rest - pad < LENGTH_MAX ? rest - pad : LENGTH_MAX;
 			if (w > 4 && i >= 2 * (size_t) w + 2)
 				m = match_near(plane, i, w, most, m);
-			m = match_far(recent, plane, i, w, most, m);
+			m = match_far(recent, plane, i, w, most, m, smooth);
 		}
 		if (m.length < 3) {
 			uses[plane[i]]++;
@@ -432,7 +454,8 @@ PROMISE(
 		distances[token[1] & 511]++;
 		more += (token[0] >> TOKEN_MORE & 15) + (token[1] >> TOKEN_MORE & 15);
 		token += 2;
-		skip_match(recent, plane, i, m.length, n);
+		if (!smooth)
+			skip_match(recent, plane, i, m.length, n);
 		i += m.length;
 	}
 	result->tokens = token - v->tokens;
@@ -692,7 +715,7 @@ PROMISE(
 
 /* ---- Alpha planes ---- */
 
-enum { NO_FILTER = 0, GRADIENT = 3 };
+enum { NO_FILTER = 0, HORIZONTAL = 1, GRADIENT = 3 };
 
 /* The end of the group that begins at i */
 #define GROUP_END(i, n) ((n) - (i) < GROUP ? (n) : (i) + GROUP)
@@ -779,7 +802,7 @@ static int
 add_plane(Vp8l *v, const uint8_t *plane, int w, size_t n, int filter, size_t most, Buffer *out)
 PROMISE(
 	READY(v, n, GROUP_END(0, n) + 1)
-	needs(object(plane, n) && w >= 1 && w <= n && n <= VP8L_AREA && (filter == NO_FILTER || filter == GRADIENT))
+	needs(object(plane, n) && w >= 1 && w <= n && n <= VP8L_AREA && (filter == NO_FILTER || filter == HORIZONTAL || filter == GRADIENT))
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
 	writes(whole(v->above), whole(v->left), whole(v->tokens), FOUND(v), heap, BUFFER_ALL(out))
 	frees(out->data)
@@ -820,9 +843,10 @@ PROMISE(
 }
 
 /* Replace the values of a row by the differences to those which continue the
- * gradient. The first row has none above it. */
+ * gradient, or to the left ones. The first value has the one above it on its
+ * left. The first row has none above it. */
 INLINE void
-filter_row(const uint8_t *row, const uint8_t *above, int w, uint8_t *out)
+filter_row(const uint8_t *row, const uint8_t *above, int w, uint8_t *out, int horizontal)
 PROMISE(
 	needs(object(row, w) && object(out, w) && w >= 1 && w <= 8192)
 	needs(missing(above) || object(above, w))
@@ -831,6 +855,8 @@ PROMISE(
 {
 	if (above)
 		out[0] = row[0] - above[0];
+	if (horizontal)
+		above = NULL;
 	for (int x = 1; x < w; x++)
 	COUNTS(x, w, whole(out))
 	{
@@ -841,45 +867,115 @@ PROMISE(
 
 /* The same for all rows. line has the original one meanwhile. */
 STEP void
-filter_gradient(uint8_t *plane, int w, int h, uint8_t *line)
+filter_gradient(uint8_t *plane, int w, size_t n, uint8_t *line, int horizontal)
 PROMISE(
-	needs(object(plane, (size_t) w * h) && object(line, w) && VP8L_SIDES(w, h))
+	needs(object(plane, n) && object(line, w) && w >= 1 && w <= 8192 && w <= n && n <= VP8L_AREA)
 	writes(whole(plane), whole(line))
 )
 {
 	/* From the last row to the first */
-	for (size_t at = (size_t) w * h; at >= (size_t) w;)
+	for (size_t at = n; at >= (size_t) w;)
 	LOOP(
 		writes(at, whole(plane), whole(line))
-		keeps(at <= (size_t) w * h)
+		keeps(at <= n)
 		lessens(at)
 	)
 	{
 		at -= w;
 		uint8_t *const out = plane + at;
 		copy_data(line, out, w);
-		filter_row(line, at >= (size_t) w ? out - w : NULL, w, out);
+		filter_row(line, at >= (size_t) w ? out - w : NULL, w, out, horizontal);
 	}
 }
 
+/* Is there a small change within four pixels, as in a gradient? */
+INLINE int
+alpha_step(const uint8_t *plane, int w, int h, int k)
+PROMISE(
+	needs(object(plane, (size_t) w * h) && VP8L_SIDES(w, h) && w >= 8 && h >= 8 && k >= 0 && k < 16)
+	writes()
+	gives(returned == 0 || returned == 1)
+)
+{
+	const int x = 4 + (k * 5 % 16) * (w - 4) / 16, y = 4 + k * (h - 4) / 16;
+	const size_t i = (size_t) y * w + x;
+	/* This never happens, but a proof can't know it. */
+	if (i < 4 * (size_t) w || i >= (size_t) w * h)
+		return 0;
+	const int value = plane[i], dx = abs(value - plane[i - 4]), dy = abs(value - plane[i - 4 * w]);
+	return value > 0 && value < 255 && dx <= 8 && dy <= 8 && dx + dy > 0;
+}
+
+/* Is nearly all of a plane a gradient? Look at 16 pixels in different rows and
+ * columns, which aren't on one line: a gradient can wrap there.
+ * Proof: unwind smooth_alpha.0:17 */
+static int
+smooth_alpha(const uint8_t *plane, int w, int h)
+PROMISE(
+	needs(object(plane, (size_t) w * h) && VP8L_SIDES(w, h))
+	writes()
+)
+{
+	if (w < 8 || h < 8)
+		return 0;
+	int slopes = 0;
+	for (int k = 0; k < 16; k++)
+		slopes += alpha_step(plane, w, h, k);
+	return slopes >= 12;
+}
+
+/* The differences of a smooth plane from the left. The steps of a slanted
+ * gradient are the same again several rows further, so look for matches. If
+ * there are too many tokens, only runs remain. */
+STEP int
+add_smooth(Vp8l *v, const uint8_t *plane, int w, size_t n, size_t most, Buffer *out)
+PROMISE(
+	READY(v, n, GROUP_END(0, n) + 2)
+	needs(object(plane, n) && w >= 1 && w <= 8192 && w <= n && n <= VP8L_AREA)
+	needs(object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(whole(v->above), whole(v->left), whole(v->tokens), FOUND(v), bytes(v->recent, sizeof(v->recent)), heap, BUFFER_ALL(out))
+	frees(out->data)
+	gives(VP8L_COUNT(v))
+	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413))
+)
+{
+	Parsed p = { 0 };
+	uint32_t distances[DISTANCES] = { 0 }, codes[SYMBOLS] = { 0 }, distance_codes[SYMBOLS] = { 0 };
+	mark_runs(v, plane, w, n);
+	find_matches(v, plane, w, n, &p, distances, 1);
+	if (!p.tokens)
+		return add_plane(v, plane, w, n, HORIZONTAL, most, out);
+	uint8_t head[HEAD];
+	Bits b = { head, 0, 0 };
+	put(&b, 1 | HORIZONTAL << 2, 8 + 3);
+	size_t bits = p.more + write_token_code(&b, p.uses, GREENS, codes);
+	put_zeros(&b);
+	bits += write_token_code(&b, distances, DISTANCES, distance_codes);
+	if ((b.out - head) + (b.used + bits + 7) / 8 > most)
+		return 0;
+	return append_tokens(v, &p, bits, codes, distance_codes, head, b, out) ? 0 : 413;
+}
+
+/* Proof: parts 3 */
 int
 vp8l_alpha(Vp8l *v, uint8_t *plane, int w, int h, int search, Buffer *out)
 {
 	const size_t n = (size_t) w * h, start = out->size;
-	if (!make_tables(v, n, GROUP_END(0, n) + 1))
+	const int smooth = search && smooth_alpha(plane, w, h);
+	if (!make_tables(v, n, GROUP_END(0, n) + 1 + smooth))
 		return 413;
 	int status = add_plane(v, plane, w, n, NO_FILTER, n + 1, out);
 	const size_t size = out->size - start;
 	/* Edges are smaller without a filter, but smooth transitions are not. */
-	if (status || !search || 16 * size < 5 * n)
+	if (status || !search || (!smooth && 16 * size < 5 * n))
 		return status;
 	uint8_t *const line = scratch(v, w);
 	if (!line)
 		return 413;
-	filter_gradient(plane, w, h, line);
+	filter_gradient(plane, w, n, line, smooth);
 	/* A smaller one takes the place of the first. */
 	out->size = start;
-	status = add_plane(v, plane, w, n, GRADIENT, size - 1, out);
+	status = smooth ? add_smooth(v, plane, w, n, size - 1, out) : add_plane(v, plane, w, n, GRADIENT, size - 1, out);
 	if (out->size == start)
 		out->size += size;
 	return status;
@@ -1200,7 +1296,7 @@ PROMISE(
 	const size_t size = pack_indices(plane, (uint8_t *) v->tokens, &row, h, *bits, n);
 	compare_bytes(plane, size, row, v->above);
 	compare_bytes(plane, size, 1, v->left);
-	find_matches(v, plane, row, size, p, distances);
+	find_matches(v, plane, row, size, p, distances, 0);
 	return 0;
 }
 
