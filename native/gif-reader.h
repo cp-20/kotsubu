@@ -195,10 +195,9 @@ typedef struct {
 	Rect changed;
 } GifFrame;
 
-/* Draw the next frame to g->canvas. The file can have moved and grown since the
- * last call. The next frame must be complete. Returns an HTTP status, or 0. It
- * is GIF_OTHER if a pixel of a canvas for video becomes transparent. Then the
- * file has to be read again as GIF_BGRA. */
+/* Draw the next frame to g->canvas. It must be complete. Returns an HTTP
+ * status, or 0. It is GIF_OTHER if a pixel of a canvas for video becomes
+ * transparent. Then the file has to be read again as GIF_BGRA. */
 enum { GIF_OTHER = 415 };
 int gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 PROMISE(

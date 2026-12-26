@@ -23,7 +23,6 @@
 
 #include "codec.h"
 #include <emscripten/emscripten.h>
-#include "complete/flow.h"
 #include "frame-sum.h"
 #include "gif-reader.h"
 #include "shrink.h"
@@ -41,8 +40,8 @@ typedef struct {
 	FrameSum sum;
 } GifScan;
 
-/* In promises: the file of a picture, and where a scan can be in it. The file
- * grows, so nothing is said about its end. */
+/* In promises: the file of a picture, and where a scan can be in it. That can be
+ * behind its end, if the file is damaged. */
 #define GIF_FILE(img) ((img)->len <= GIF_LARGEST && object((img)->src, (img)->len))
 #define SCAN(s) ((s)->pos <= GIF_LARGEST + 2048 && (s)->count <= MOST_FRAMES && (!(s)->block || (s)->start < (s)->pos) && \
 	((s)->block != 0x2c || (s)->count < MOST_FRAMES) && (!(s)->pos || SUM_RIGHT(&(s)->sum)))
@@ -59,7 +58,7 @@ typedef struct {
 #define SCAN_FAILS(img, s) (SCAN_LOST || ((s)->trailer ? walk.images == 0 : walk.status == WALK_BLOCK && WALK_AT((img)->src, (img)->len, walk.at) == 0x2c && \
 	(WALK_TWO((img)->src, (img)->len, walk.at + 1) + WALK_TWO((img)->src, (img)->len, walk.at + 5) > (uint32_t) (img)->source_w || \
 	WALK_TWO((img)->src, (img)->len, walk.at + 3) + WALK_TWO((img)->src, (img)->len, walk.at + 7) > (uint32_t) (img)->source_h)))
-/* Between two calls */
+/* Between two blocks, or parts of one */
 #define SCANNED(s) ((s)->pos == 0 ? !(s)->block && !(s)->count && !(s)->trailer : (s)->trailer ? SCAN_ENDED(s) : SCAN_STANDS(s))
 
 #define SOURCE(img) ((img)->source_w >= 1 && (img)->source_w <= MOST_SAMPLES && (img)->source_h >= 1 && (img)->source_h <= MOST_SAMPLES && SIDES(img))
@@ -113,7 +112,6 @@ PROMISE(
 		walk_part(p, n);
 		i += p[i] + 1;
 	}
-	/* A block without an end is read again from its last part. */
 	s->pos = i;
 	if (i >= n)
 		return 0;
@@ -197,16 +195,14 @@ static int
 scan_gif(Image *img, GifScan *s)
 PROMISE(
 	needs(object(img, sizeof(Image)) && GIF_FILE(img) && object(s, sizeof(GifScan)) && SCAN(s))
-	needs(SCANNED(s) && (s->pos == 0 || SCAN_OF(img, s)))
+	needs(SCANNED(s) && s->pos == 0)
 	writes(*s, img->source_w, img->source_h, img->width, img->height, img->resized SCAN_VARIABLES)
 	gives(SCAN(s) && (returned || (SCAN_OF(img, s) && s->pos != 0)))
 	gives(SCANNED(s) && (s->pos == 0 || SCAN_OF(img, s)) && WALK_FILE(img->src, img->len))
-	gives(returned || before(s->pos) || img->transpose || (img->source_w == (int) WALK_TWO(img->src, img->len, 6) && img->source_h == (int) WALK_TWO(img->src, img->len, 8)))
+	gives(returned || img->transpose || (img->source_w == (int) WALK_TWO(img->src, img->len, 6) && img->source_h == (int) WALK_TWO(img->src, img->len, 8)))
 	gives(returned || s->trailer || SCAN_SHORT(img, s))
 	gives(returned == 0 || returned == 413 || img->len < 13 || SCAN_FAILS(img, s) ||
-		(before(s->pos) == 0 && (WALK_TWO(img->src, img->len, 6) == 0 || WALK_TWO(img->src, img->len, 8) == 0)))
-	gives(before(s->pos) == 0 || (s->pos != 0 && img->source_w == before(img->source_w) && img->source_h == before(img->source_h) &&
-		img->width == before(img->width) && img->height == before(img->height)))
+		WALK_TWO(img->src, img->len, 6) == 0 || WALK_TWO(img->src, img->len, 8) == 0)
 )
 {
 	const uint8_t *const p = img->src;
@@ -214,17 +210,15 @@ PROMISE(
 	walk_file(p, n);
 	if (n < 13)
 		return 422;
-	if (!s->pos) {
-		const int status = dimensions(img, little16(p + 6), little16(p + 8));
-		if (status)
-			return status;
-		s->pos = 13;
-		s->plays = 1;
-		s->sum = (FrameSum) { .w = img->source_w, .h = img->source_h, .out_w = img->width, .out_h = img->height };
-		walk_scan(p, n);
-		if (p[10] & 128)
-			s->pos += 6u << (p[10] & 7);
-	}
+	const int status = dimensions(img, little16(p + 6), little16(p + 8));
+	if (status)
+		return status;
+	s->pos = 13;
+	s->plays = 1;
+	s->sum = (FrameSum) { .w = img->source_w, .h = img->source_h, .out_w = img->width, .out_h = img->height };
+	walk_scan(p, n);
+	if (p[10] & 128)
+		s->pos += 6u << (p[10] & 7);
 	while (s->pos < n && !s->trailer)
 	LOOP(
 		writes(*s SCAN_VARIABLES)
@@ -233,9 +227,9 @@ PROMISE(
 	)
 	{
 		if (!s->block) {
-			const int status = scan_header(img, s);
-			if (status >= 0)
-				return status;
+			const int ended = scan_header(img, s);
+			if (ended >= 0)
+				return ended;
 			continue;
 		}
 		if (!scan_data(img, s))
@@ -287,9 +281,6 @@ typedef struct {
 	int begun;                 /* is there a movie? */
 	Movie *movie;
 } GifProgress;
-#ifdef CBMC
-const size_t gif_decoder_bytes = sizeof(GifProgress);
-#endif
 
 /* In promises: what is true between two frames. say is needs or gives. */
 #define SHRINK_THEN(s, w_, h_, img) (SHRINK(s) && (s)->w == (w_) && (s)->h == (h_) && (s)->out_w == (img)->width && (s)->out_h == (img)->height)
@@ -475,7 +466,7 @@ PROMISE(
 	(void) product(2 * lines, words);
 }
 
-/* left is the number of frames from this one to the end, or zero. */
+/* left is the number of frames from this one to the end. */
 #define ADDS_FRAME(img, d, frame) \
 	PROGRESS_NEEDS(img, d) \
 	needs(object(frame, sizeof(GifFrame)) && IN_CANVAS((frame)->changed, (img)->source_w, (img)->source_h) && (d)->index > 0 && (d)->begun)
@@ -535,10 +526,9 @@ PROMISE(
 	return status;
 }
 
-/* Add all complete frames. all is the number of frames in the file, or zero
- * if it is not known yet. */
+/* Add all frames. */
 static int
-add_frames(Image *img, GifProgress *d, const Settings *config, unsigned all)
+add_frames(Image *img, GifProgress *d, const Settings *config)
 PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(GIF_FILE(img) && object(config, sizeof(Settings)))
@@ -549,7 +539,7 @@ PROMISE(
 	while (d->index < d->scan.count)
 	LOOP(writes(NEW_FRAME(img, d)) keeps(img->frame == NULL) lessens(d->scan.count - d->index))
 	{
-		const unsigned left = all ? all - d->index : 0;
+		const unsigned left = d->scan.count - d->index;
 		GifFrame frame;
 		int status = read_next(img, d, &frame);
 		if (!status && !d->begun)
@@ -662,66 +652,6 @@ PROMISE(
 }
 
 /* ---- For the other files ---- */
-
-void
-drop_gif(Flow *f)
-{
-	close_gif(&f->image, f->gif);
-	free(f->gif);
-	f->gif = NULL;
-}
-
-/* Look for the frames that are complete by now. */
-static int
-find_frames(Image *img, GifProgress *d, const Settings *config)
-PROMISE(
-	needs(object(img, sizeof(Image)) && GIF_FILE(img) && object(d, sizeof(GifProgress)) && object(config, sizeof(Settings)))
-	writes(d->scan, d->pixels, READS_FRAME(d), img->source_w, img->source_h, img->width, img->height, img->resized)
-	gives(returned || (SOURCE(img) && d->scan.pos != 0 && NEEDS_PIXELS(img, d)))
-)
-{
-	open_progress(img, d);
-	const int status = scan_gif(img, &d->scan);
-	d->pixels = needs_pixels(img, config);
-	check_progress(img, d);
-	return status;
-}
-
-int
-push_gif(Flow *f)
-{
-	Image *img = &f->image;
-	if (!f->gif) {
-		if (!(f->gif = calloc(1, sizeof(GifProgress))))
-			return 413;
-		check_progress(img, f->gif);
-	}
-	GifProgress *const d = f->gif;
-	int status = find_frames(img, d, &f->config);
-	if (status)
-		return status;
-	/* Large compositing canvases belong on the synchronous path. The
-	 * first frame's resize kernel depends on whether frame two exists. */
-	if (img->source_w * img->source_h > (1 << 20))
-		return 415;
-	const unsigned count = d->scan.count;
-	if (!d->scan.trailer && (count < 2 || count == d->index))
-		return 0;
-	img->frames = count;
-	img->animated = count > 1;
-	if (img->animated) {
-		/* Total length and frame count are unknown until EOF. Never
-		 * prune based on a Content-Length hint or a partial prefix. */
-		status = add_frames(img, d, &f->config, 0);
-		if (!status && d->scan.trailer)
-			status = finish_gif(img, d, &f->movie);
-	}
-	else
-		status = still_frame(img);
-	f->rows = count;
-	f->ready = d->scan.trailer && !status;
-	return status;
-}
 
 /* A complete file. */
 static int
@@ -841,11 +771,11 @@ convert_gif(Image *img, const Settings *config, Output *out)
 		return 409;
 	GifProgress d = { .scan = scan, .pixels = needs_pixels(img, config) };
 	check_progress(img, &d);
-	status = add_frames(img, &d, config, scan.count);
+	status = add_frames(img, &d, config);
 	if (status == GIF_OTHER && !d.pixels) {
 		/* A later frame has transparent pixels. */
 		close_gif(img, &d);
-		status = add_frames(img, &d, config, scan.count);
+		status = add_frames(img, &d, config);
 	}
 	if (!status)
 		status = finish_gif(img, &d, out);

@@ -287,19 +287,6 @@ test("calls in any order do no harm", async () => {
         }
     }
     const at = v._malloc(size), files = anySize.map(kind => source(kind, w, h));
-    const streams = files.filter(file => [0x89, 0xff, 0x47].includes(file[0]));
-    for (let round = 0; round < 1500; round++) {
-        const file = one(...streams), flow = v._flow_new(one(0, 20, w), one(0, 20, h), one(1, 80, 100));
-        for (let fed = 0, calls = some(20); calls; calls--) {
-            const n = one(0, 1, 12, 13, 500, 5000, file.length), left = Math.min(n, file.length - fed);
-            const place = some(8) ? v._flow_reserve(flow, left) : 0;
-            if (place) v.HEAPU8.set(file.subarray(fed, fed + left), place);
-            // Without a place, there may be room from an earlier call. Nobody wrote anything there.
-            if (v._flow_push(flow, some(8) ? left : odd()) >= 0 && place) fed += left;
-            if (!some(6)) look(v._flow_finish(flow));
-        }
-        v._flow_drop(flow);
-    }
     for (let round = 0; round < 500; round++) {
         const frames = 1 + some(4), sequence = v._sequence_new(w, h, frames, some(3), one(0, 20), 0, one(80, 100), some(2), 1 + some(8), some(2));
         for (let calls = some(9), complete = false; calls; calls--) {
