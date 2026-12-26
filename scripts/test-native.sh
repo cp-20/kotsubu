@@ -11,7 +11,8 @@ for part in "$@"; do
     codecs)
         bash native/test/run.sh ;;
     simd)
-        bash native/test/simd.sh
+        # Only the comparison needs a single CPU. The proofs use all of them.
+        bash scripts/one-cpu.sh bash native/test/simd.sh
         bash native/test/prove.sh ;;
     module)
         SANITIZE=1 OUT_DIR="$BUILD_DIR/sanitized" bash native/compact.sh
