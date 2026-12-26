@@ -264,6 +264,9 @@ PROMISE(
 	}
 }
 
+/* The visible pixels of two squares, from the two bits for the hidden ones. */
+static const uint8_t shown[4] = { 0xff, 0xf0, 0x0f, 0 };
+
 /* The first row of pixels of a row of squares, which begins at this bit. So many bytes before it are the
  * same as above. Returns the number of those behind its last change. */
 static int
@@ -275,7 +278,6 @@ PROMISE(
 	gives(returned >= 0 && returned <= copies + (w + 7) / 8)
 )
 {
-	static const uint8_t shown[4] = { 0xff, 0xf0, 0x0f, 0 };
 	const int columns = (w + 15) >> 4, bytes = (w + 7) >> 3;
 	int done = 0;                /* bytes of this row */
 	for (int k = 0; 64 * k < columns; k++)
@@ -363,6 +365,17 @@ PROMISE(needs(ALL_WRITER(b)) needs(MASK_OF(unseen, w, h)) writes(WRITES(b)) give
 
 	Symbols s = { .counting = 1 };
 	add_lines(&s, b, unseen, w, h);
+	/* A second row always adds a copy. In one row every byte can be the
+	 * same literal, which then takes no bits after the codes. */
+	if (h == 1) {
+		(void) product(1, (w + 15) >> 4);
+		const unsigned first = shown[unseen[0] & 3];
+		if (s.uses[first] == ((unsigned) w + 7) / 8) {
+			append_bits(b, 1 | 1 << 2 | first << 3, 11);
+			append_bits(b, 0x1111, 16 + 7);  /* four single zeros, then fill the byte */
+			return;
+		}
+	}
 	choose_lengths(s.uses, CODES, LONGEST, s.codes.length);
 	order_codes(s.codes.length, CODES, s.codes.code);
 	put_lengths(b, s.codes.length);
