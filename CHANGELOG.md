@@ -23,8 +23,6 @@
   [limits](docs/api.md#resource-bounds). Of 80 public recordings of screens, 64
   convert to a width of 360 pixels, instead of 44. Everything that was converted
   before still is.
-- In lossy animations with transparent pixels, a small change no longer stores
-  the whole picture again. Its rectangle is stored without losses instead.
 - Lossless WebP with up to 160,000 pixels. With a width of 360 pixels, drawings
   take 5% less space, screenshots and photos 2%, and gray photos 24%. This takes
   0.2 to 0.5 ms longer.
