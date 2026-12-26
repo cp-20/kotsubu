@@ -10,8 +10,8 @@
   such as the noise of a recorded screen. Half of the recordings get 4 % smaller
   or more, those with noise up to 50 %.
 - Lossy WebP files have better quality for their size: at the same quality by
-  SSIMULACRA2, photos need about 12 % fewer bytes at a width of 360 pixels, large
-  photos 16 %, screenshots 5 % and drawings 3 %. Smooth areas show fewer squares.
+  SSIMULACRA2, photos need about 13 % fewer bytes at a width of 360 pixels, large
+  photos 15 %, screenshots 4 to 5 % and drawings about 2 %. Smooth areas show fewer squares.
   At quality 80, files are 1 to 7 % smaller than before and look better.
 - JPEG files have better quality for their size: at the same quality by
   SSIMULACRA2, photos, screenshots and drawings need 6 to 8 % fewer bytes at a
