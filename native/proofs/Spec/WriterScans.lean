@@ -112,6 +112,7 @@ private def Scan.check (t : Scan) (state : Jpeg.State) (segment : Jpeg.Segment) 
   let head := segment.data
   let n ← byte head 0
   let ids ← (List.range n).mapM fun i => byte head (1 + 2 * i)
+  rule "a sequential scan ends with level 63" (frame.progressive || (← byte head (head.size - 2)) = 63)
   let band ← Jpeg.readBand frame n head (1 + 2 * n)
   let channels ← (frame.channels.filter (ids.contains ·.id)).mapM (·.start state.steps band frame.baseline)
   let parts ← state.parts frame band channels head

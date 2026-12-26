@@ -36,6 +36,7 @@ def xy : List UInt8 := [88, 89, 88, 89, 88, 89, 88]
 #guard copies (List.replicate 13 0) 1 [code 0 265 0 1, code 1 0, done] == none
 #guard copies (List.replicate 13 0) 1 [code 0 265 1 2, code 1 0, done] == none
 #guard copies (List.replicate 259 0) 1 [code 0 285, code 1 0, done] == some 259
+#guard copies (List.replicate 259 0) 1 [code 0 284 5 31, code 1 0, done] == none
 
 def zlibLetter : File := ⟨#[120, 94, 115, 4, 0, 0, 66, 0, 66]⟩
 

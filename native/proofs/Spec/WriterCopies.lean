@@ -35,7 +35,9 @@ def copies (input : List UInt8) (pos : Nat) : List Token → Option Nat
           | some (1, ds) => do
             let n ← amount Deflate.lengthTable (s - 257) t.extra
             let distance ← amount Deflate.distanceTable ds d.extra
-            if matchesInput input pos distance n then copies input (pos + n) rest else none
+            if matchesInput input pos distance n && Block.usedLength s t.extra then
+              copies input (pos + n) rest
+            else none
           | _ => none
     | _ => none
 

@@ -91,7 +91,7 @@ theorem compressed_input {input : List UInt8} {file : File} {l d : Table}
               | some distance =>
                 simp only [len, dis, Option.bind_eq_bind, Option.bind_some, Option.ite_none_right_eq_some] at source
                 obtain ⟨matchInput, source⟩ := source
-                obtain ⟨valid, window, _, equal⟩ := copy_input matchInput
+                obtain ⟨valid, window, _, equal⟩ := copy_input (Bool.and_eq_true .. |>.mp matchInput).1
                 obtain ⟨later, decode⟩ := ih tail source (by simp at enough; omega)
                 refine ⟨by omega, ?_⟩
                 intro fuel bound

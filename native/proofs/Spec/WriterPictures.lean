@@ -1,4 +1,5 @@
 import Spec.WriterStreams
+import Spec.Strict
 
 /-! # The codes a lossless WebP image actually uses
 
@@ -122,10 +123,12 @@ private def ImageHeader.check (a : ImageHeader) (file : File) (k : Kind) (record
 def checkImages (kind : PictureKind) (records : List Image) (file : File) : Read Unit := do
   let (w, h, start, stop, k) ← match kind with
     | .vp8l => do
+      Webp.strictVp8l file
       let (_, stop) ← Vp8l.readImage file 0
       pure ((← lowBits file 8 14) + 1, (← lowBits file 22 14) + 1, 40, stop, Kind.webp)
     | .alpha w h | .mask w h => do
       rule "a compressed alpha plane" ((← lowBits file 0 2) = 1 && 0 < w && 0 < h)
+      Webp.strictAlpha w h file
       let (_, stop) ← Vp8l.readImageStream w h file 8
       pure (w, h, 8, stop, match kind with | .mask .. => Kind.mask | _ => .webp)
   let headers ← images file h 5 w start

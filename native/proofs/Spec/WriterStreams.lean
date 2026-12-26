@@ -49,6 +49,10 @@ def Block.bits : Block → Read (List Bool)
   | .coded header literals distances ts => do
     return header ++ (← payload .deflate (deflateTables literals distances) ts)
 
+/-- Readers accept the extra value 31 for code 284. A writer must use
+    the dedicated code 285 for 258 bytes (RFC 1951, section 3.2.5). -/
+def Block.usedLength (s : Nat) (extra : Word) : Bool := s ≠ 284 || extra.value ≠ 31
+
 /-- The fixed trees have unused codes too. A length always takes one
     distance after it. Only an end code can finish a compressed block. -/
 def Block.legal : List Token → Bool
@@ -57,7 +61,7 @@ def Block.legal : List Token → Bool
     | some (0, s) =>
       if s < 256 then legal ts
       else if s = 256 then ts.isEmpty
-      else s < 286 && match ts with
+      else s < 286 && usedLength s t.extra && match ts with
         | d :: more => (d.code.any fun (k, n) => k = 1 && n < 30) && legal more
         | [] => false
     | _ => false

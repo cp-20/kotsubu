@@ -24,6 +24,9 @@ def letter := [code 0 65, code 0 256]
 #guard (checkBlocks [fixed letter] ⟨#[0x73, 4, 128]⟩).toOption.isNone
 #guard !checkFixed [code 0 65]
 #guard checkFixed [code 0 65, code 0 257, code 1 0, code 0 256]
+#guard checkFixed [code 0 65, code 0 284 5 30, code 1 0, code 0 256]
+#guard checkFixed [code 0 65, code 0 285, code 1 0, code 0 256]
+#guard !checkFixed [code 0 65, code 0 284 5 31, code 1 0, code 0 256]
 #guard !checkFixed [code 0 65, code 0 257, code 1 30, code 0 256]
 #guard !checkFixed [code 0 257, code 1 0, code 0 256]
 -- Change only unused entries. The codes for the literal and EOB remain
@@ -58,6 +61,9 @@ def black : Image := ⟨vpHeader 1 ++ low 4 1 ++ four, [⟨zero, zero, zero, zer
 def blackFile : File := ⟨#[47, 0, 0, 0, 16, 136, 136, 8]⟩
 
 #guard (checkImages .vp8l [black] blackFile).toOption.isSome
+#guard
+  let missing := { black with header := black.header.set 36 false }
+  (checkImages .vp8l [missing] (pack .webp missing.header)).toOption.isNone
 -- Swapping two zero-bit codes doesn't change the bits.
 #guard (checkImages .vp8l [{ black with tokens := [code 0 0, code 2 0, code 1 0, code 3 0] }]
   blackFile).toOption.isNone
@@ -97,6 +103,9 @@ def maskBits := palette.header ++ low 2 2 ++ mask.header
 
 #guard maskBits.length = 87
 #guard (checkImages (.mask 516 1) [palette, mask] (pack .webp maskBits)).toOption.isSome
+#guard
+  let reserved := { palette with header := palette.header.set 6 true }
+  (checkImages (.mask 516 1) [reserved, mask] (pack .webp (maskBits.set 6 true))).toOption.isNone
 #guard (checkImages (.mask 516 1) [palette, mask] ((pack .webp maskBits).push 0)).toOption.isNone
 
 /- ---- JPEG ---- -/
@@ -118,6 +127,9 @@ def sequential (n : UInt8) (data : List UInt8) : File :=
 def flat : Scan := { dc0 := zero, ac0 := zero, raw := [11 * 128, 0], tokens := [code 0 0, code 2 0] }
 
 #guard (checkScans [flat] (sequential 0 [63])).toOption.isSome
+#guard
+  let file := sequential 0 [63]
+  (checkScans [flat] ⟨file.data.set! (file.size - 5) 0⟩).toOption.isNone
 #guard (checkScans [flat] (sequential 0 [0])).toOption.isNone
 #guard (checkScans [flat] (sequential 0 [63, 0])).toOption.isNone
 #guard (checkScans [{ flat with raw := [0, 11 * 128] }] (sequential 0 [63])).toOption.isNone
