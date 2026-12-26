@@ -395,13 +395,17 @@ cut_at(const LanePiece *a, uint32_t c)
 /* ---- The data ---- */
 
 /* Copy 64 bytes in reverse order, with all bits inverted. Returns how many of them are
- * in front of the first 0xff, or 64. */
+ * in front of the first 0xff, or 64. Meaning: values */
 INLINE int
 fetch_group(uint8_t *out, const uint8_t *from)
 PROMISE(
 	needs(object(out, FETCHED) && object(from, FETCHED))
 	writes(bytes(out, FETCHED))
 	gives(returned >= 0 && returned <= FETCHED)
+	SCAN_MEANS(
+		gives(every(i, FETCHED, out[i] == (from[FETCHED - 1 - i] ^ 0xff) && (from[i] != 0xff || i >= returned)))
+		gives(returned == FETCHED || from[returned] == 0xff)
+	)
 )
 {
 	const vec ones = SPLAT8(-1), reverse = KEPT8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0);
@@ -421,13 +425,22 @@ PROMISE(
 }
 
 /* Fetch more of the data, until there are this many bytes, or up to a marker
- * that isn't a restart marker. */
+ * that isn't a restart marker. Meaning: z3 */
 STEP void
 lanes_fetch(const uint8_t *data, size_t size, uint32_t enough)
 PROMISE(
 	needs(object(data, size) && LANE_DATA(size) && LANE_NUMBERS && enough <= DATA_ROOM - DATA_MARGIN - FETCHED)
 	writes(lanes.pos, lanes.filled, lanes.over, lanes.marks, whole(lane_bytes), bytes(lanes.mark, sizeof(lanes.mark)))
 	gives(LANE_NUMBERS && LANE_DATA(size))
+	SCAN_MEANS(
+		needs(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at == lanes.pos && said_scan.status == (lanes.over ? SCAN_OVER : SCAN_READING)))
+		needs(SCAN_HOLDS(lane_bytes, DATA_ROOM - lanes.filled, DATA_ROOM, 0, 0xff) && SCAN_MARKS(lanes.marks, lanes.mark, lanes.filled) && SCAN_IN_ORDER(lanes.marks, lanes.mark, lanes.filled))
+		writes(said_scan)
+		gives(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at == lanes.pos && said_scan.status == (lanes.over ? SCAN_OVER : SCAN_READING)))
+		gives(SCAN_HOLDS(lane_bytes, DATA_ROOM - lanes.filled, DATA_ROOM, 0, 0xff) && SCAN_MARKS(lanes.marks, lanes.mark, lanes.filled) && SCAN_IN_ORDER(lanes.marks, lanes.mark, lanes.filled))
+		gives(SCAN_KNOWN(said_scan.passed - lanes.filled == before(said_scan.passed) - before(lanes.filled)))
+		gives(lanes.over || lanes.filled > enough || lanes.marks >= lane_limits.marks || SCAN_ONLY_FF(data, lanes.pos, size))
+	)
 )
 {
 	const uint32_t low = DATA_ROOM - enough;
@@ -435,19 +448,30 @@ PROMISE(
 	size_t pos = lanes.pos;
 	while (!lanes.over && out >= low && pos < size)
 	LOOP(
-		writes(out, pos, lanes.over, lanes.marks, whole(lane_bytes), bytes(lanes.mark, sizeof(lanes.mark)))
+		writes(out, pos, lanes.over, lanes.marks, whole(lane_bytes), bytes(lanes.mark, sizeof(lanes.mark)) SCAN_ALSO(said_scan))
 		keeps(lanes.first <= pos && pos <= size && (!lanes.over || pos > lanes.first) && out >= DATA_MARGIN && out <= DATA_ROOM && lanes.marks <= MOST_MARKS)
+		SCAN_MEANS(
+			keeps(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at == pos && said_scan.status == (lanes.over ? SCAN_OVER : SCAN_READING)) && SCAN_HOLDS(lane_bytes, out, DATA_ROOM, 0, 0xff))
+			keeps(SCAN_MARKS(lanes.marks, lanes.mark, DATA_ROOM - out) && SCAN_IN_ORDER(lanes.marks, lanes.mark, DATA_ROOM - out))
+			keeps(SCAN_KNOWN(said_scan.passed + out == entered(said_scan.passed) + entered(out)))
+		)
 		lessens(size - pos)
 	)
 	{
 		while (out >= low && size - pos > FETCHED)
 		LOOP(
-			writes(out, pos, whole(lane_bytes))
+			writes(out, pos, whole(lane_bytes) SCAN_ALSO(said_scan))
 			keeps(pos >= entered(pos) && pos <= size && out >= low - FETCHED && out <= entered(out))
+			SCAN_MEANS(
+				keeps(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at == pos && said_scan.status == SCAN_READING) && SCAN_HOLDS(lane_bytes, out, DATA_ROOM, 0, 0xff))
+				keeps(said_scan.marks == entered(said_scan.marks) && said_scan.marked == entered(said_scan.marked))
+				keeps(SCAN_KNOWN(said_scan.passed + out == entered(said_scan.passed) + entered(out)))
+			)
 			lessens(size - pos)
 		)
 		{
 			const int n = fetch_group(lane_bytes + out - FETCHED, data + pos);
+			jpeg_says_run(data, size, n);
 			if (__builtin_expect(n == FETCHED, 1)) {
 				pos += FETCHED;
 				out -= FETCHED;
@@ -458,6 +482,7 @@ PROMISE(
 			/* A zero behind 0xff isn't a part of the data. Anything else there is a marker. */
 			if (data[pos + 1])
 				break;
+			jpeg_says_end(data, size, pos + 1);
 			pos += 2;
 			out--;
 		}
@@ -467,25 +492,37 @@ PROMISE(
 		if (out < low || !rest)
 			break;
 		if (data[pos] != 0xff) {
+			jpeg_says_run(data, size, 1);
 			lane_bytes[--out] = ~data[pos++];
 			continue;
 		}
 		/* Any number of 0xff can precede a marker. */
 		size_t next = pos + 1;
 		while (next < size && data[next] == 0xff)
-		COUNTS(next, size)
+		LOOP(
+			writes(next)
+			keeps(next >= entered(next) && next <= size)
+			SCAN_MEANS(keeps(SCAN_ONLY_FF(data, pos, next)))
+			lessens(size - next)
+		)
 			next++;
 		const size_t left = size - next;
 		if (!left)
 			break;
-		if (!data[next])
+		if (!data[next]) {
+			jpeg_says_end(data, size, next);
 			lane_bytes[--out] = 0;
+		}
 		else if ((data[next] & 0xf8) == 0xd0) {
 			if (lanes.marks >= lane_limits.marks)
 				break;
+			jpeg_says_end(data, size, next);
+			jpeg_says_segment(data, size);
 			lanes.mark[lanes.marks++] = DATA_ROOM - out;
 		}
 		else {
+			jpeg_says_end(data, size, next);
+			jpeg_says_segment(data, size);
 			lanes.over = 1;
 			pos = next;
 			break;
@@ -1454,13 +1491,20 @@ PROMISE(
 	return all;
 }
 
-/* Remove the data that was read. */
+/* Remove the data that was read. Meaning: z3 */
 INLINE void
 lanes_drop(void)
 PROMISE(
 	needs(LANE_NUMBERS)
 	writes(lanes.filled, lanes.start, lanes.marks, whole(lane_bytes), bytes(lanes.mark, sizeof(lanes.mark)))
 	gives(LANE_NUMBERS && lanes.start < 8)
+	SCAN_MEANS(
+		needs(SCAN_HOLDS(lane_bytes, DATA_ROOM - lanes.filled, DATA_ROOM, 0, 0xff) && SCAN_MARKS(lanes.marks, lanes.mark, lanes.filled) && SCAN_IN_ORDER(lanes.marks, lanes.mark, lanes.filled))
+		gives(SCAN_HOLDS(lane_bytes, DATA_ROOM - lanes.filled, DATA_ROOM, 0, 0xff) && SCAN_MARKS(lanes.marks, lanes.mark, lanes.filled) && SCAN_IN_ORDER(lanes.marks, lanes.mark, lanes.filled))
+		gives(before(lanes.start) > 8 * before(lanes.filled) || (lanes.filled == before(lanes.filled) - (before(lanes.start) >> 3) && lanes.start == (before(lanes.start) & 7)))
+		gives(SCAN_KNOWN(SCAN_LISTED(lanes.marks) || !SCAN_LISTED(before(lanes.marks)) ||
+			said_scan.marked + lanes.filled < said_scan.passed || (lanes.restart && said_scan.marked + lanes.filled == said_scan.passed)))
+	)
 )
 {
 	const uint32_t read = lanes.start >> 3, gone = read < lanes.filled ? read : lanes.filled;
@@ -1468,14 +1512,30 @@ PROMISE(
 	lanes.start &= 7;
 	memmove(lane_bytes + DATA_ROOM - lanes.filled, lane_bytes + DATA_ROOM - lanes.filled - gone, lanes.filled);
 	uint32_t marks = 0;
+	SCAN_MEANS(
+		/* Marker any_mark: whether it's in the list and stays there, its place, and how many bytes were in front of it */
+		const int listed = SCAN_LISTED(lanes.marks);
+		const uint32_t index = SCAN_INDEX(lanes.marks), in_front = SCAN_IN_FRONT(lanes.filled + gone);
+		const int stays = in_front > gone || (in_front == gone && !lanes.restart);
+	)
 	for (uint32_t i = 0; i < lanes.marks; i++)
 	LOOP(
 		writes(i, marks, bytes(lanes.mark, sizeof(lanes.mark)))
 		keeps(marks <= i && i <= lanes.marks)
+		SCAN_MEANS(
+			keeps(SCAN_KNOWN(!listed || i > index || (lanes.mark[index] == in_front && (stays || marks == 0))))
+			keeps(SCAN_KNOWN(!listed || i <= index || (stays ? i - marks <= index && lanes.mark[index - (i - marks)] == in_front - gone : i - marks > index)))
+			keeps(SCAN_KNOWN((uint32_t) any_listed >= marks || (lanes.mark[any_listed] <= lanes.filled && (!listed || !stays ||
+				(i > index && (uint32_t) any_listed >= index - (i - marks) ? lanes.mark[any_listed] >= in_front - gone : lanes.mark[any_listed] <= in_front - gone)))))
+			keeps(SCAN_KNOWN((uint32_t) any_listed < i || (uint32_t) any_listed >= lanes.marks || SCAN_MARK_AT(any_listed, lanes.mark[any_listed], lanes.marks, lanes.filled + gone)))
+		)
 		lessens(lanes.marks - i)
 	)
+	{
+		jpeg_says_listed(i, lanes.mark[i], lanes.marks, lanes.filled + gone);
 		if (lanes.mark[i] > gone || (lanes.mark[i] == gone && !lanes.restart))
 			lanes.mark[marks++] = lanes.mark[i] - gone;
+	}
 	lanes.marks = marks;
 }
 
