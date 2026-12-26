@@ -117,6 +117,7 @@ complete/codec.c
 deflate-blocks.c
     block_size 1: 32 result + 65536
     block_size 2: 1024 frames + 65536
+    block_size 3: 1024 frames + 65536
     code_lengths 1: 16 result + 65536
     code_lengths 2: 0.0625 result + 65536
     code_lengths 3: 0.0625 result + 65536
@@ -141,9 +142,10 @@ deflate-blocks.c
     make_header 2: 512 frames + 65536
     make_header 3: 16 result + 65536
     make_header 4: 65536
-    make_header 5: 32 result + 65536
-    make_header 6: 65536
+    make_header 5: 2 result + 65536
+    make_header 6: 32 result + 65536
     make_header 7: 65536
+    make_header 8: 65536
     make_pairs 1: 65536
     make_pairs 2: 65536
     make_pairs 3: 1 result + 65536

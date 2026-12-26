@@ -377,6 +377,11 @@ PROMISE(
 	) {
 		const int length = all[i] % AGAIN;
 		int same = 1, symbol = length, extra = 0;
+		/* A small block can leave most of the alphabet unused. */
+		if (!length)
+			while (i + same + 16 <= n && !wasm_v128_any_true(wasm_v128_load(all + i + same)))
+			LOOP(writes(same) keeps(same > 0 && same <= n - i) lessens(n - same))
+				same += 16;
 		while (i + same < n && all[i + same] == length)
 		LOOP(writes(same) keeps(same >= 1 && same <= n - i) lessens(n - i - same))
 			same++;
@@ -501,7 +506,9 @@ PROMISE(
 )
 {
 	size_t size = 0;
-	for (int i = 0; i < SYMBOLS; i++) COUNTS(i, SYMBOLS, size)
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, size)
+		size += symbols[i] * l->symbols[i];
+	for (int i = LITERALS; i < SYMBOLS; i++) COUNTS(i, SYMBOLS, size)
 		size += symbols[i] * (l->symbols[i] + (i > 264 && i < 285 ? (i - 261) / 4 : 0));
 	for (int i = 0; i < DISTANCES; i++) COUNTS(i, DISTANCES, size)
 		size += distances[i] * (l->distances[i] + distance_bits(i));
@@ -773,10 +780,11 @@ PROMISE(
 	make_entries(&codes, l);
 	uint64_t pairs[PAIRS];
 	uint32_t near = 0, all = 0;
-	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, near, all) {
-		all += b->uses.literals[i];
-		near += i < NEAR || i >= LITERALS - NEAR ? b->uses.literals[i] : 0;
-	}
+	if (b->literal_count > 4 * PAIRS)
+		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, near, all) {
+			all += b->uses.literals[i];
+			near += i < NEAR || i >= LITERALS - NEAR ? b->uses.literals[i] : 0;
+		}
 	const int many = b->literal_count > 4 * PAIRS && all - near < all / 8;
 	if (many)
 		make_pairs(pairs, codes.literals);
@@ -845,17 +853,29 @@ write_block(Block *b, const uint8_t *from, size_t n, int last)
 		n = b->literal_count;
 	}
 	count_uses(b);
-	/* Those which were not among the counted ones may exist as well. */
-	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(symbols))
-		symbols[i] = b->uses.literals[i] + (b->sampled && !b->uses.literals[i]);
+	if (!b->sampled)
+		memcpy(symbols, b->uses.literals, sizeof(b->uses.literals));
+	else
+		/* Those which were not among the counted ones may exist as well. */
+		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(symbols))
+			symbols[i] = b->uses.literals[i] + !b->uses.literals[i];
 	memset(symbols + LITERALS, 0, sizeof(symbols) - LITERALS * sizeof(*symbols));
 	symbols[STOP] = 1;
-	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(symbols)) {
-		int more;
-		symbols[length_symbol(i, &more)] += b->uses.lengths[i];
-	}
-	for (int i = 0; i < SYMBOLS; i++) COUNTS(i, SYMBOLS, fixed)
-		fixed.symbols[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+	/* A short list has fewer matches than there are possible lengths. */
+	if (b->count < LITERALS)
+		for (size_t i = 0; i < b->count; i++) COUNTS(i, b->count, whole(symbols)) {
+			int more;
+			symbols[length_symbol(b->list[i].length, &more)]++;
+		}
+	else
+		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(symbols)) {
+			int more;
+			symbols[length_symbol(i, &more)] += b->uses.lengths[i];
+		}
+	memset(fixed.symbols, 8, 144);
+	memset(fixed.symbols + 144, 9, 112);
+	memset(fixed.symbols + 256, 7, 24);
+	memset(fixed.symbols + 280, 8, 8);
 	memset(fixed.distances, 5, DISTANCES);
 	code_lengths(symbols, USED_SYMBOLS, LIMIT, best.symbols);
 	best.symbols[USED_SYMBOLS] = best.symbols[USED_SYMBOLS + 1] = 0;
