@@ -15,6 +15,18 @@ constexpr unsigned max_pixels = 4u << 20;
 static bool fits(unsigned w, unsigned h) {
     return w && w <= 8192 && h && h <= 8192 && w * h <= max_pixels;
 }
+
+// A 'prem' reference means that the color samples already include alpha.
+// The resizer and encoders take straight RGBA. Lossy samples can exceed alpha.
+static void straighten(uint8_t* rgba, uint32_t pixels) {
+    for (uint32_t i = 0; i < pixels; i++, rgba += 4) {
+        const unsigned a = rgba[3];
+        if (a && a < 255)
+            for (int c = 0; c < 3; c++)
+                rgba[c] = rgba[c] >= a ? 255 : (rgba[c] * 255 + a / 2) / a;
+    }
+}
+
 static int status_of(const heif_error& error) {
     switch (error.code) {
     case heif_error_Ok:
@@ -58,6 +70,8 @@ int heic_read(const uint8_t* data, size_t size, Decoded* out) try {
     if (!plane || stride < row) return 422;
     for (uint32_t y = 1; y < out->height; y++)
         std::memmove(plane + y * row, plane + y * stride, row);
+    if (heif_image_handle_is_premultiplied_alpha(handle))
+        straighten(plane, out->width * out->height);
     out->pixels = plane;
     return 0;
 } catch (std::bad_alloc&) {

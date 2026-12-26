@@ -37,10 +37,10 @@ const demuxers = { hevc: "hevc", avif: "mov" };
 
 // A picture as an item for a file, and its planes. x265 says which sum they have. For 12 bits and a very low quality, ffmpeg gets
 // another one, so nobody knows the right planes. Then there are none.
-async function item(random, codec, w, h, info) {
-    const rgba = pixels(random, w, h, { opaque: true });
+async function item(random, codec, w, h, info, rgb) {
+    rgb ??= Buffer.from(pixels(random, w, h, { opaque: true }).filter((_, i) => i % 4 < 3));
     const { encoder, stream, read, options } = codecs[codec], [across, down, bits] = layouts[info.layout];
-    const data = await encoded({ w, h, rgb: Buffer.from(rgba.filter((_, i) => i % 4 < 3)) }, encoder, info.layout, stream, options(info)), [{ planes, fault }] = await ffmpegPlanes([data], demuxers[stream], /mismatch/);
+    const data = await encoded({ w, h, rgb }, encoder, info.layout, stream, options(info)), [{ planes, fault }] = await ffmpegPlanes([data], demuxers[stream], /mismatch/);
     if (fault === "mismatch") return null;
     if (fault) throw new Error(fault);
     return { ...read(data, across === 2 ? 3 - down : 3 * across, bits), planes };
@@ -59,6 +59,27 @@ function joined(tiles, columns, tw, th, w, h, { layout }) {
 
 // How each orientation is written: first the turns, then the mirror
 const turns = { 1: [], 2: [mirrored(1)], 3: [rotated(2)], 4: [mirrored(0)], 5: [rotated(1), mirrored(0)], 6: [rotated(3)], 7: [rotated(3), mirrored(0)], 8: [rotated(1)] };
+
+// A 'prem' reference means that the colors already include the alpha factor. White has the same samples as the mask.
+async function premultiplied(random, codec, bits) {
+    const { format } = codecs[codec], { between } = random, w = between(33, 49), h = between(33, 49), orientation = between(1, 8);
+    const layout = bits === 8 ? "gray" : `gray${bits}le`, info = { layout, wide: true, matrix: 1, quality: 0 };
+    const values = many(w * h, i => i < 256 ? i : random.some(256));
+    const mask = await item(random, codec, w, h, info, Buffer.from(values.flatMap(a => [a, a, a])));
+    const rgb = codec === "hvc1" && bits === 8;
+    const picture = rgb ? await item(random, codec, w, h, { ...info, layout: "gbrp", matrix: 0 },
+        Buffer.from(values.flatMap(a => [a, a >> 1, a >> 2]))) : mask;
+    const items = [
+        { type: codec, data: picture.data, properties: [size(w, h), depth(rgb ? 3 : 1, bits), colors(1, 13, rgb ? 0 : 1, true), picture.decoder, ...turns[orientation]], uses: { prem: [2] } },
+        { type: codec, data: mask.data, properties: [size(w, h), depth(1, bits), mask.decoder, alpha, ...turns[orientation]], uses: { auxl: [1] }, hidden: true },
+    ];
+    const known = many(w * h, i => {
+        const a = mask.planes[i] * 255 / (2 ** bits - 1);
+        return rgb ? [...[2, 0, 1].map(channel => picture.planes[channel * w * h + i]), a] : [a, a, a, a];
+    });
+    return { file: heif(items, format), format, w, h, known, orientation, most: format === "heic" && bits > 8 ? 1 : inexact,
+        kind: `${format} with premultiplied alpha, ${bits} bits, orientation ${orientation}` };
+}
 
 // A file of its own random numbers, or null if nobody knows what it shows
 async function file(random, codec) {
@@ -155,6 +176,7 @@ async function results(count) {
 }
 
 for (const [codec, count] of [["av01", 120], ["hvc1", 120]]) {
+    await compare(`${codec} files with premultiplied alpha`, await each([8, 10, 12], bits => premultiplied(ownChance(seed, bits), codec, bits)));
     const files = (await each(many(count, i => i), i => file(ownChance(seed, i), codec))).filter(Boolean);
     check(files.length > 0.8 * count, `ffmpeg reads only ${files.length} of ${count} files with ${codec}`);
     await compare(`files with ${codec}`, files, { libheif });
