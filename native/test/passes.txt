@@ -746,9 +746,8 @@ png-reader.c
     correct_row: 65536
     deep_pixels: 1 pixels + 65536
     direct_row 1: 1 pixels + 65536
-    direct_row 2: 1 pixels + 65536
-    direct_row 3: 0.25 pixels + 65536
-    direct_row 4: 1 pixels + 65536
+    direct_row 2: 0.25 pixels + 65536
+    direct_row 3: 1 pixels + 65536
     gamma_levels: 1024 frames + 65536
     gamma_levels copy: 32768 frames + 65536
     hide_key 1: 65536
@@ -784,6 +783,7 @@ png-reader.c
     start_rows copy 2: 65536
     undo_two_rows 1: 0.25 pixels + 65536
     undo_two_rows 2: 2 pixels + 65536
+    unfiltered_row: 1 pixels + 65536
 png-writer.c
     all_gray 1: 1 result + 65536
     all_gray 2: 65536

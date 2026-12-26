@@ -98,6 +98,11 @@ png_reader_rows(const PngReader *r)
 #define DIRECT(r, rows, size, above) (object(r, sizeof(PngReader)) && PNG_ROW(r) && (r)->direct && \
 	PNG_PIXELS(r) && ROW_ABOVE(r, above) && object(rows, (size) + SLACK))
 
+/* The stores of one row may reach a vector's tail past its last pixel.
+ * A complete ring slot and all earlier canvas rows remain separate. */
+#define PNG_DEST(r, p) bytes(p, 4 * (r)->w + SLACK)
+#define PNG_DEST_SAMPLES(r) bytes(PNG_LINE(r, (r)->newest + 1), (r)->stride + SLACK)
+
 INLINE vec
 load_pixel(const uint8_t *p)
 {
@@ -164,7 +169,7 @@ PROMISE(needs(object(above, 64)) writes())
 
 #define TWO_ROWS(r, row, above, a, b) PROMISE( \
 	needs(DIRECT(r, row, 2 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b)) \
-	writes(whole(r->pixels)) \
+	writes(bytes(a, 4 * r->w), bytes(b, 4 * r->w)) \
 )
 
 /* Undo Paeth or the average in two rows at the same time. The first one is a pixel
@@ -190,7 +195,7 @@ TWO_ROWS(r, row, above, a, b)
 	vec corner = wasm_u16x8_extend_low_u8x16(load_pixel(above));
 	vec left = wasm_i8x16_add(filter == PAETH ? corner : wasm_u16x8_shr(corner, 1), pick(load_pixel(in), wide));
 #define TWO_PIXELS() LOOP( \
-	writes(x, in, second, corner, left, whole(a), ahead, stored, second_out, copied) \
+	writes(x, in, second, corner, left, bytes(a, bytes), bytes(b, bytes), ahead, stored, second_out, copied) \
 	keeps(x >= entered(x) && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
 	keeps(together(second, row) && moved(second, row) == r->stride + moved(in, row)) \
 	keeps(stored == x && ahead == x + 4 && !second_out) \
@@ -271,7 +276,7 @@ STEP void
 chained_row(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *out, int filter)
 PROMISE(
 	needs(DIRECT(r, row, r->stride, above) && A_ROW(r, out))
-	writes(whole(r->pixels))
+	writes(bytes(out, 4 * r->w))
 )
 {
 	const int step = r->step, bytes = 4 * r->w;
@@ -279,7 +284,7 @@ PROMISE(
 	const vec wide = WIDE, opaque = r->opaque;
 	vec left = wasm_i32x4_splat(0), corner = left;
 #define ONE_PIXEL() LOOP( \
-	writes(x, in, left, corner, whole(out)) \
+	writes(x, in, left, corner, bytes(out, bytes)) \
 	keeps(x >= entered(x) && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
 	lessens(bytes - x) \
 )
@@ -308,15 +313,65 @@ PROMISE(
 #undef ONE_PIXEL
 }
 
+/* The four pixels of an unfiltered row. */
+#define PLAIN_FOUR(in, out, order, opaque) wasm_v128_store(out, wasm_v128_or(opaque, pick(wasm_v128_load(in), order)))
+#ifdef CBMC
+/* Check the vector operation on its own. Use addresses here so CBMC
+ * reads the same union members in the contract and in the operation.
+ * Proof: values; bytewise */
+static void
+png_plain_four(const uint8_t *in, uint8_t *out, const vec *order, const vec *opaque, int step)
+PROMISE(
+	needs(object(order, sizeof(vec)) && object(opaque, sizeof(vec)))
+	needs(object(in, 16) && object(out, 16) && (step == 3 || step == 4))
+	writes(bytes(out, 16))
+	gives(every(i, 16, !PNG_LANE(*order, *opaque, step, i) || PNG_PLAIN_VALUE(step, in, out, i)))
+)
+{
+	PLAIN_FOUR(in, out, *order, *opaque);
+}
+#define plain_four(p, d, ord, mask) png_plain_four(p, d, &(ord), &(mask), r->step)
+#else
+#define plain_four PLAIN_FOUR
+#endif
+
+/* A row without prediction. */
+INLINE void
+unfiltered_row(const PngReader *r, const uint8_t *row, uint8_t *out)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->direct && object(row, r->stride + SLACK) && object(out, 4 * r->w + SLACK))
+	writes(PNG_DEST(r, out))
+	gives(PNG_PLAIN(r, row, out, 4 * r->w))
+)
+{
+	const int step = 4 * r->step, bytes = 4 * r->w;
+	const vec order = r->order, opaque = r->opaque;
+	const uint8_t *in = row;
+	for (int x = 0; x < bytes; x += 16, in += step)
+	LOOP(
+		writes(x, in, PNG_DEST(r, out))
+		keeps(x >= 0 && x <= bytes + 12 && x % 16 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
+		keeps(PNG_PLAIN(r, row, out, x))
+		lessens(bytes + 12 - x)
+	)
+	{
+		remember(in, row);
+		plain_four(in, out + x, order, opaque);
+	}
+}
+#undef plain_four
+#undef PLAIN_FOUR
+
 #ifdef CBMC
 #define chained_row(...) PNG_CHAIN(__VA_ARGS__)
 #endif
-/* Undo the filter of a row of 8-bit RGB or RGBA, straight to BGRA. */
+/* Undo the filter of a row of 8-bit RGB or RGBA, straight to BGRA. Proof: separate */
 STEP void
 direct_row(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *out, int filter)
 PROMISE(
 	needs(DIRECT(r, row, r->stride, above) && A_ROW(r, out))
-	writes(whole(r->pixels))
+	writes(PNG_DEST(r, out))
+	gives(filter != NONE || PNG_PLAIN(r, row, out, 4 * r->w))
 )
 {
 	const int step = 4 * r->step, bytes = 4 * r->w;
@@ -324,7 +379,7 @@ PROMISE(
 	const uint8_t *in = row;
 /* A pass for four pixels */
 #define FOURS(...) LOOP( \
-	writes(x, in, ##__VA_ARGS__, whole(out)) \
+	writes(x, in, ##__VA_ARGS__, PNG_DEST(r, out)) \
 	keeps(x >= entered(x) && x <= bytes + 12 && x % 16 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
 	lessens(bytes + 12 - x) \
 )
@@ -337,14 +392,8 @@ PROMISE(
 				pick(wasm_v128_load(in), order))));
 		}
 	}
-	else if (filter == NONE) {
-		for (int x = 0; x < bytes; x += 16, in += step)
-		FOURS()
-		{
-			remember(in, row);
-			wasm_v128_store(out + x, wasm_v128_or(opaque, pick(wasm_v128_load(in), order)));
-		}
-	}
+	else if (filter == NONE)
+		unfiltered_row(r, row, out);
 	else if (filter == SUB) {
 		const vec zero = wasm_i32x4_splat(0);
 		vec left = zero;
@@ -401,7 +450,7 @@ INLINE void
 predict(const PngReader *r, const uint8_t *in, int filter)
 PROMISE(
 	needs(SAMPLED(r) && object(in, r->stride + SLACK))
-	writes(whole(r->lines))
+	writes(PNG_DEST_SAMPLES(r))
 )
 {
 	const uint8_t *const above = samples(r, r->newest);
@@ -413,7 +462,7 @@ PROMISE(
 	/* The bytes at the same place of each pixel form a chain. */
 	for (int i = 0; i < step; i++)
 	LOOP(
-		writes(i, whole(out))
+		writes(i, PNG_DEST_SAMPLES(r))
 		keeps(i >= 0 && i <= step)
 		lessens(step - i)
 	)
@@ -421,7 +470,7 @@ PROMISE(
 		int a = 0, c = 0;
 		for (int x = i; x < n; x += step)
 		LOOP(
-			writes(x, a, c, whole(out))
+			writes(x, a, c, PNG_DEST_SAMPLES(r))
 			keeps(x >= i && x < n + step && a >= 0 && a < 256 && c >= 0 && c < 256)
 			lessens(n + step - x)
 		)
@@ -446,7 +495,7 @@ INLINE void
 predict_pixels(const PngReader *r, const uint8_t *in, int filter)
 PROMISE(
 	needs(SAMPLED(r) && r->step >= 2 && object(in, r->stride + SLACK))
-	writes(whole(r->lines))
+	writes(PNG_DEST_SAMPLES(r))
 )
 {
 	const uint8_t *const above = samples(r, r->newest);
@@ -458,7 +507,7 @@ PROMISE(
 	vec left = wasm_i32x4_splat(0), corner = left;
 	for (int x = 0; x < n; x += step)
 	LOOP(
-		writes(x, left, corner, whole(out))
+		writes(x, left, corner, PNG_DEST_SAMPLES(r))
 		keeps(x >= 0 && x < n + step)
 		lessens(n + step - x)
 	)
@@ -479,7 +528,7 @@ STEP void
 sample_row(const PngReader *r, const uint8_t *in, int filter)
 PROMISE(
 	needs(SAMPLED(r) && object(in, r->stride + SLACK))
-	writes(whole(r->lines))
+	writes(PNG_DEST_SAMPLES(r))
 )
 {
 	const uint8_t *const above = samples(r, r->newest);
@@ -493,7 +542,7 @@ PROMISE(
 	else if (filter == UP)
 		for (int x = 0; x < n; x += 16)
 		LOOP(
-			writes(x, whole(out))
+			writes(x, PNG_DEST_SAMPLES(r))
 			keeps(x >= 0 && x < n + 16)
 			lessens(n + 16 - x)
 		)
@@ -594,7 +643,7 @@ put_colors(uint8_t *out, vec indices, const uint32_t *table)
 /* What table_row() needs */
 #define LOOKED_UP(r, out) \
 	needs(SAMPLED(r) && r->entries && PNG_PIXELS(r) && A_ROW(r, out)) \
-	writes(whole(r->pixels))
+	writes(bytes(out, 4 * (r)->w))
 
 /* 16 pixels at a time. Nothing may follow the last ones.
  *
@@ -612,7 +661,7 @@ PROMISE(
 	uint8_t rest[64];
 	for (int x = 0, at = 0; x < w; x += 16, at += 2 * depth)
 	LOOP(
-		writes(x, at, whole(rest), whole(out))
+		writes(x, at, whole(rest), bytes(out, 4 * r->w))
 		keeps(x >= 0 && x <= w + 15 && x % 16 == 0 && at == (depth == 8 ? x : depth == 4 ? x / 2 : depth == 2 ? x / 4 : x / 8))
 		lessens(w + 15 - x)
 	)
@@ -662,7 +711,7 @@ STEP void
 sample_pixels(const PngReader *r, uint8_t *out)
 PROMISE(
 	needs(SAMPLED(r) && !r->entries && PNG_PIXELS(r) && A_ROW(r, out))
-	writes(whole(r->pixels))
+	writes(PNG_DEST(r, out))
 )
 {
 	const uint8_t *const line = samples(r, r->newest + 1), *in = line;
@@ -670,7 +719,7 @@ PROMISE(
 	const vec order = r->order, opaque = r->opaque;
 	for (int x = 0; x < bytes; x += 8, in += step)
 	LOOP(
-		writes(x, in, whole(out))
+		writes(x, in, PNG_DEST(r, out))
 		keeps(x >= 0 && x <= bytes + 4 && x % 8 == 0 && together(in, line) && moved(in, line) == PNG_STEPS(r, x / 4))
 		lessens(bytes + 4 - x)
 	)
@@ -695,7 +744,7 @@ STEP void
 deep_pixels(const PngReader *r, uint8_t *out)
 PROMISE(
 	needs(SAMPLED(r) && !r->entries && PNG_PIXELS(r) && A_ROW(r, out))
-	writes(whole(r->pixels))
+	writes(PNG_DEST(r, out))
 )
 {
 	const uint8_t *const line = samples(r, r->newest + 1);
@@ -705,7 +754,7 @@ PROMISE(
 	 * are the first two again. */
 	for (int x = 0, at = 0; x < bytes; x += 16, at += 2 * step)
 	LOOP(
-		writes(x, at, whole(out))
+		writes(x, at, PNG_DEST(r, out))
 		keeps(x >= 0 && x <= bytes + 12 && x % 16 == 0 && at == PNG_STEPS(r, x / 4))
 		lessens(bytes + 12 - x)
 	)
@@ -760,14 +809,14 @@ STEP void
 correct_row(const PngReader *r, uint8_t *row)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->depth <= 8 && PNG_LEVELS(r) && r->levels != NULL && PNG_PIXELS(r) && A_ROW(r, row))
-	writes(whole(r->pixels))
+	writes(bytes(row, 4 * r->w))
 )
 {
 	const uint8_t *const levels = r->levels;
 	const int bytes = 4 * r->w;
 	for (int x = 0; x < bytes; x += 4)
 	LOOP(
-		writes(x, whole(row))
+		writes(x, bytes(row, bytes))
 		keeps(x >= 0 && x <= bytes && x % 4 == 0)
 		lessens(bytes - x)
 	)
@@ -785,14 +834,14 @@ correct_deep_row(const PngReader *r, uint8_t *out)
 PROMISE(
 	needs(SAMPLED(r) && !r->entries && r->depth == 16)
 	needs(PNG_LEVELS(r) && r->levels != NULL && PNG_PIXELS(r) && A_ROW(r, out))
-	writes(whole(r->pixels))
+	writes(bytes(out, 4 * r->w))
 )
 {
 	const uint8_t *const levels = r->levels, *const in = samples(r, r->newest + 1);
 	const int step = r->step, bytes = 4 * r->w, next = r->type & RGB ? 2 : 0;
 	for (int x = 0, at = 0; x < bytes; x += 4, at += step)
 	LOOP(
-		writes(x, at, whole(out))
+		writes(x, at, bytes(out, bytes))
 		keeps(x >= 0 && x <= bytes && x % 4 == 0 && at == PNG_STEPS(r, x / 4))
 		lessens(bytes - x)
 	)
@@ -840,7 +889,7 @@ hide_key(const PngReader *r, uint8_t *row)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && !r->entries && r->step <= 6 && PNG_PIXELS(r) && A_ROW(r, row))
 	needs(r->direct || object(r->lines, 2 * (r->stride + SLACK)))
-	writes(whole(r->pixels))
+	writes(PNG_DEST(r, row))
 )
 {
 	const int step = r->step, bytes = 4 * r->w;
@@ -850,7 +899,7 @@ PROMISE(
 		const vec key = wasm_i32x4_splat((uint32_t) r->key[0] << 24 | r->key[1] << 16 | r->key[2] << 8);
 		for (int x = 0; x < bytes; x += 16)
 		LOOP(
-			writes(x, whole(row))
+			writes(x, PNG_DEST(r, row))
 			keeps(x >= 0 && x <= bytes + 12 && x % 16 == 0)
 			lessens(bytes + 12 - x)
 		)
@@ -864,7 +913,7 @@ PROMISE(
 	const uint64_t key = first_bytes(r->key, step);
 	for (int x = 0, at = 0; x < bytes; x += 4, at += step)
 	LOOP(
-		writes(x, at, whole(row))
+		writes(x, at, PNG_DEST(r, row))
 		keeps(x >= 0 && x <= bytes && x % 4 == 0 && at == PNG_STEPS(r, x / 4))
 		lessens(bytes - x)
 	)
@@ -915,16 +964,27 @@ in_pairs(const PngReader *r)
 #define correct_row(...) PNG_CORRECT(correct_row, 0, __VA_ARGS__)
 #define correct_deep_row(...) PNG_CORRECT(correct_deep_row, 1, __VA_ARGS__)
 #define hide_key(...) PNG_HIDE(__VA_ARGS__)
+#ifndef PNG_IS_DIRECT
+#define PNG_IS_DIRECT (r->direct)
+#endif
+#else
+#define PNG_OBSERVER
 #endif
 /* Decode the next row, or two of them at the same time. Returns how many. Unknown
- * filters are the same as one of the others. */
+ * filters are the same as one of the others. Proof: cases PNG_IS_DIRECT */
 STEP int
-decode_rows(const PngReader *r)
+decode_rows(const PngReader *r PNG_OBSERVER)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
-	writes(whole(r->pixels); IF_ANY(r->lines))
+	needs(!r->direct == !PNG_IS_DIRECT)
+	needs(object(restored, sizeof(PngRestored)))
+	writes(*restored, whole(r->pixels); r->lines != NULL: PNG_DEST_SAMPLES(r))
 	gives(returned >= 1 && returned <= 2)
+	gives(PNG_RESTORED(r, restored, returned, before))
+	gives(PNG_PRESERVES(r, returned, before))
+	gives(!r->direct || r->keyed || r->window[r->row] != NONE ||
+		PNG_PLAIN(r, r->window + r->row + 1, PNG_PIXEL_AT(r, NEXT_PLACE(r)), 4 * r->w))
 	gives(returned < 2 || (r->direct && r->window[r->row] >= 3 && r->left >= 2 * r->stride &&
 		r->out - r->row >= 2 * r->stride && !(r->ring && NEXT_PLACE(r) == PNG_ROWS - 1)))
 )
@@ -933,7 +993,8 @@ PROMISE(
 	const uint8_t *const raw = r->window + r->row;
 	const unsigned slot = png_next_slot(r);
 	uint8_t *const target = PNG_PIXEL_AT(r, slot);
-	int decoded = 0, sampled = 0, adjusted = 0, keyed = 0;
+	PngRestored made = { .calls = restored->calls };
+	int sampled = 0;
 #endif
 	const uint8_t *const row = r->window + r->row, *const in = row + 1;
 	const int filter = row[0];
@@ -974,12 +1035,14 @@ PROMISE(
 			hide_key(r, pixel_row(r, place + 1));
 	}
 #ifdef CBMC
-	__CPROVER_assert(decoded == rows && sampled == !r->direct &&
-		adjusted == (!r->direct && !r->entries && r->levels) && keyed == (r->keyed ? rows : 0),
+	__CPROVER_assert(made.rows == rows && sampled == !r->direct &&
+		made.corrected == (!r->direct && !r->entries && r->levels) && made.keyed == (r->keyed ? rows : 0),
 		"each decoded slot received its pixels and any color correction and key");
+	*restored = made;
 #endif
 	return rows;
 }
+#undef PNG_OBSERVER
 #ifdef CBMC
 #undef hide_key
 #undef correct_deep_row
@@ -1053,17 +1116,43 @@ PROMISE(
 }
 
 #ifdef CBMC
+/* Appending a row or pair to a batch consumes exactly that many
+ * strides. For a large stride, even the batch just before crossing
+ * 32768 rows would be larger than a window. As in lines.h, do the
+ * multiplication in this proof only.
+ * Proof: products */
+static void
+png_strides(size_t stride)
+PROMISE(
+	needs(stride <= 65537)
+	writes()
+	gives(!PRODUCT(0, stride) && PRODUCT(1, stride) == stride && PRODUCT(2, stride) == 2 * stride)
+	gives(stride < 8192 || (PRODUCT(32767, stride) > 1 << 19 && PRODUCT(32768, stride) > 1 << 19))
+)
+{
+	(void) stride;
+}
+
 #define repeats(...) PNG_REPEATS(__VA_ARGS__)
 #define decode_rows(...) PNG_DECODE(__VA_ARGS__)
+#ifndef PNG_IN_RING
+#define PNG_IN_RING (r->ring)
+#endif
+#else
+#define PNG_BATCH
 #endif
 /* Finish the rows which are decompressed, until the ring is full. The resizer gets a row only
- * once if others follow that are the same. */
+ * once if others follow that are the same. Proof: cases PNG_IN_RING */
 static int
-complete_rows(PngReader *r)
+complete_rows(PngReader *r PNG_BATCH)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
-	writes(r->row, r->left, r->y, r->newest, r->waiting, r->again, whole(r->pixels); IF_ANY(r->lines))
+	needs(object(batch, sizeof(PngBatch)) && !r->ring == !PNG_IN_RING)
+	writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, whole(r->pixels); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && PNG_GOES_ON(r, before))
+	gives(PNG_PROCESSED(r, before))
+	gives(PNG_APPENDED(r, before))
+	gives(PNG_LAST_STORE(r, batch, before))
 	gives(!r->ring || returned || before(r->left) < r->stride || r->left >= r->stride)
 	gives((returned == RING_FULL && PNG_FULL(r)) ||
 		(!returned && (r->left < r->stride || r->out - r->row < r->stride ||
@@ -1072,13 +1161,18 @@ PROMISE(
 {
 #ifdef CBMC
 	PngPosition expected = { r->y, r->row, r->left, r->newest, r->waiting, r->again };
+	const unsigned initial_y = r->y;
+	batch->wrote = 0;
 #endif
 	while (r->left >= r->stride && r->out - r->row >= r->stride)
 	LOOP(
-		writes(r->row, r->left, r->y, r->newest, r->waiting, r->again, expected, whole(r->pixels); IF_ANY(r->lines))
+		writes(*batch, r->row, r->left, r->y, r->newest, r->waiting, r->again, expected, whole(r->pixels); IF_ANY(r->lines))
 		keeps(PNG_FILLED(r) && r->row + r->left == entered(r->row) + entered(r->left) && PNG_GOES_ON(r, entered))
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
 		keeps(PNG_HERE(r, expected))
+		keeps(PNG_PROCESSED(r, entered))
+		keeps(PNG_APPENDED(r, entered))
+		keeps(PNG_LAST_STORE(r, batch, entered))
 		lessens(r->left)
 	)
 	{
@@ -1096,6 +1190,10 @@ PROMISE(
 			r->waiting += rows;
 		}
 		const size_t bytes = rows > 1 ? 2 * r->stride : r->stride;
+#ifdef CBMC
+		png_strides(r->stride);
+		adds_up(r->y - initial_y, rows, r->y - initial_y + rows, r->stride);
+#endif
 		r->row += bytes;
 		r->left -= bytes;
 		r->y += rows;
@@ -1107,6 +1205,7 @@ PROMISE(
 	}
 	return 0;
 }
+#undef PNG_BATCH
 #ifdef CBMC
 #undef decode_rows
 #undef repeats
@@ -1509,6 +1608,7 @@ PROMISE(
 	needs(INFO(r) && (r->type != PALETTE || r->entries) && r->full_w == r->w)
 	writes(r->direct, r->step, r->stride, r->full_stride, r->order, r->opaque)
 	gives(PNG_ROW(r) && PNG_KEY(r))
+	gives(PNG_READY(r))
 )
 {
 	static const uint8_t channels[7] = { 1, 0, 3, 1, 2, 0, 4 };
@@ -1628,6 +1728,7 @@ PROMISE(
 	gives(returned || (PNG_ROW(r) && PNG_KEY(r) && SIDES(img) &&
 		(!r->resizing || img->width != r->w || img->height != r->h || r->orientation > 1)))
 	gives(returned || (r->full_w == r->w && r->full_h == r->h && r->ring == (r->resizing || r->interlaced)))
+	gives(returned || PNG_READY(r))
 	gives(!r->gamma || r->gamma >= 1000)
 )
 {
