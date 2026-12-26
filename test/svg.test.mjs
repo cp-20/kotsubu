@@ -67,6 +67,29 @@ test("CSS keyframes disappear without losing the static styles around them", asy
     assert.deepEqual(await convert(quoted), await convert(file('<rect fill="red" width="9" height="5"/>')));
 });
 
+test("a looping diagram keeps the dashed edge and the dot in their original places", async () => {
+    const diagram = (rules, motion) => file('<style>.dot{fill:blue;animation:pulse 1s infinite}' + rules +
+        '.edge{stroke:red;stroke-dasharray:6,3;animation:dash 2s linear infinite}</style>' +
+        '<path id="line" class="edge" d="M4 12H68"/>' +
+        '<circle class="dot" cx="12" cy="12" r="8"' + (motion ? ">" + motion + "</circle>" : "/>"));
+    const input = diagram(
+        '@-webkit-keyframes pulse{to{opacity:.5}}@keyframes pulse{to{opacity:0}}@keyframes dash{to{stroke-dashoffset:0}}' +
+        '<![CDATA[@KEYFRAMES pulse{0%,100%{opacity:1}50%{opacity:.5}}]]>',
+        '<animate attributeName="r" values="8;4;8" dur="1s" repeatCount="3"/>' +
+        '<animateMotion dur="2s" repeatCount="indefinite"><mpath href="#line"/></animateMotion>' +
+        '<animateTransform attributeName="transform" type="rotate" from="0 30 12" to="360 30 12" dur="1s" repeatDur="8s"/>');
+    const still = diagram("", ""), plain = file('<path stroke="red" stroke-dasharray="6,3" d="M4 12H68"/>' +
+        '<circle fill="blue" cx="12" cy="12" r="8"/>');
+    for (const entry of [{ convert, optimize }, lite]) {
+        const result = await entry.optimize(input, { format: "svg" });
+        assert.deepEqual(result.data, still);
+        assert.equal((await entry.optimize(result.data, { format: "svg" })).action, "original");
+        const expected = await entry.convert(plain);
+        assert.deepEqual(await entry.convert(input), expected);
+        assert.deepEqual(await entry.convert(result.data), expected);
+    }
+});
+
 test("a prefix or an entity can stand for something in an SVG file", async () => {
     const plain = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 20"><g fill="red"><path d="M1 2 9 9V2Z"/><path d="M1 2h4"/></g></svg>';
     const prefix = plain.replaceAll("</", "</s:").replaceAll(/<(?=\w)/g, "<s:").replace("xmlns", "xmlns:s");
