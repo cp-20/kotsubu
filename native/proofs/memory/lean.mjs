@@ -26,7 +26,7 @@ const programs = [
 function symbolsOf(source) {
     const folder = mkdtempSync(join(tmpdir(), "kotsubu-")), out = join(folder, "program.i");
     try {
-        execFileSync("goto-cc", ["-E", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), "-I", here, "-I", native, join(native, source), "-o", out]);
+        execFileSync("goto-cc", ["-E", "-Werror", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), "-I", here, "-I", native, join(native, source), "-o", out]);
         return JSON.parse(execFileSync("cbmc", ["--show-symbol-table", "--json-ui", out], { maxBuffer: 2 ** 30 })).find(x => x.symbolTable).symbolTable;
     } finally {
         rmSync(folder, { recursive: true });
