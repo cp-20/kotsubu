@@ -1672,12 +1672,6 @@ strips_restart(Strips *s)
 		memset(s->differ, 0xff, sizeof(*s->differ) * CHUNKS(s->w));
 }
 
-/* A structure without buffers */
-#define NEW_STRIPS(s) (object(s, sizeof(Strips)) && (s)->w >= 1 && (s)->w <= MOST_SAMPLES && (s)->h >= 1 && (s)->h <= MOST_SAMPLES && \
-	(s)->out_w >= 1 && (s)->out_w <= MOST_SAMPLES && (s)->out_h >= 1 && (s)->out_h <= MOST_SAMPLES && \
-	(s)->columns == NULL && (s)->rows == NULL && (s)->strip == NULL && (s)->values == NULL && (s)->begin == NULL && (s)->partial == NULL && \
-	(s)->lanes == NULL && (s)->last == NULL && (s)->held == NULL && (s)->differ == NULL && (s)->packed == NULL && (s)->wide == NULL)
-
 /* Room for the groups of all strips
  * Proof: products */
 static uint32_t
@@ -1691,6 +1685,7 @@ PROMISE(
 	return count * room;
 }
 
+/* Returns 0 if memory runs out. */
 static int
 allocate_buffers(Strips *s, int pad_x, int pad_y)
 {
@@ -1726,23 +1721,6 @@ allocate_buffers(Strips *s, int pad_x, int pad_y)
 	return s->held && s->differ && s->packed && (!alpha || (s->wide = malloc(WIDE_BYTES(w))));
 }
 
-/* Returns 0 if memory runs out. Then nothing is left, not even the structure. */
-static int
-allocate_strips(Strips *s, int pad_x, int pad_y)
-PROMISE(
-	needs(NEW_STRIPS(s) && pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7)
-	writes(FIELDS(s, block, wide), heap)
-	frees(s)
-	gives(!returned || (STRIPS_SIZES(s) && STRIPS_BUFFERS(s)))
-	gives(!returned || (heap_grew(STRIPS_BYTES(s) - sizeof(Strips)) && heap_peak(STRIPS_BYTES(s) - sizeof(Strips))))
-)
-{
-	if (allocate_buffers(s, pad_x, pad_y))
-		return 1;
-	strips_free(s);
-	return 0;
-}
-
 Strips *
 strips_new(int w, int h, int out_w, int out_h, int alpha, int pad_x, int pad_y)
 {
@@ -1750,7 +1728,10 @@ strips_new(int w, int h, int out_w, int out_h, int alpha, int pad_x, int pad_y)
 	if (!s)
 		return NULL;
 	*s = (Strips) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .alpha = !!alpha };
-	return allocate_strips(s, pad_x, pad_y) ? s : NULL;
+	if (allocate_buffers(s, pad_x, pad_y))
+		return s;
+	strips_free(s);
+	return NULL;
 }
 
 void
