@@ -15,7 +15,7 @@ could cause trouble, and tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
-| Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its modes and levels. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel, and for [the blocks of baseline JPEG files](#blocks), from the bits to the coefficients. Tested for everything else |
+| Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its modes and levels. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel, for [BMP](#rows), from the file to each pixel, and for [the blocks of baseline JPEG files](#blocks), from the bits to the coefficients. Tested for everything else |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
@@ -428,14 +428,18 @@ Again there are two proofs with a program between them:
   rows on, and begin the next of the smaller pictures. They can come in any
   order in which each one is allowed.
 - CBMC proves that [the reader](../native/png-reader.c) only takes [these
-  steps](../native/proofs/memory/png-rows.h), and only when they are allowed. It
+  steps](../native/proofs/memory/png-says.h), and only when they are allowed. It
   follows one byte of the data and one byte of the pixels, which can be any. It
   has to refuse [wrong versions](../native/proofs/memory/faults.c) that change
   the first or the last byte they move, that lose one, or that move them one
   place too far.
 
-That both mean the same steps can be seen by reading them side by side. Three
-things are not a part of this:
+The steps are small functions in C. [A script](../native/proofs/memory/lean.mjs)
+translates them to Lean, where [another proof](../native/proofs/Spec/PngSame.lean)
+says that whatever they do, the program can do too, with the same numbers. That
+the reader takes a step where it says so can only be seen by reading [the
+macros](../native/proofs/memory/png-rows.h) around its calls. Three things are not
+a part of this:
 
 - **The decompressor.** Only tests show that it gives the right bytes. The proof
   just says that it leaves alone what it has given before.
@@ -444,6 +448,34 @@ things are not a part of this:
   stays where it belongs.
 - **The rest of the file**: its chunks, and what they say about colors, the
   profile and the orientation. That is tested.
+
+**BMP.** A bitmap has a palette, or masks which say where the bits of each color
+are, or neither. Its rows begin at the top or at the bottom, and they can consist
+of runs, which can also skip pixels. Take any file that [the
+definition](../native/proofs/Spec/Bmp.lean) can read, with up to 8 MiB, 8,192
+pixels on each side and 4,194,304 in all. It is proven that [our
+reader](../native/bmp.c) accepts it, with the right size, and that each pixel has
+the color of the definition. A color from a mask is the nearest one of 256 levels.
+Pixels that no run has, and indices behind the end of the palette, are black. The
+color behind a pixel that is fully transparent doesn't count.
+
+This has the same parts as the proof for PNG:
+
+- [Lean proves](../native/proofs/Spec/BmpRuns.lean) that a program which looks for
+  a single pixel finds the color of the definition.
+- CBMC proves that the reader always has the same numbers as [small functions in
+  C](../native/proofs/memory/bitmap.h): the layout, an entry of the palette, the
+  bits of a mask, the place of each row, and each step through the runs. The
+  entry, the bits and the pixel that it follows can be any.
+- These functions are translated to Lean as well, and [the last
+  proof](../native/proofs/Spec/BmpSameRows.lean) says that they give the pixels of
+  the program.
+
+Again, people have to read the macros which compare the reader with these
+functions. The proof says nothing about files that the definition refuses. The
+reader may take them or not, and the picture can be any then, but it still can't
+[read or write outside of its data](#memory-safety). What happens to the pixels
+behind the reader, such as a change of their size, isn't a part of this either.
 
 ## Blocks
 
@@ -477,8 +509,8 @@ own](../native/jpeg-steps.h).
 ## Tests
 
 Except for GIF files, the header, modes and levels of lossy WebP files, the rows
-of PNG files, and the blocks of baseline JPEG files, no proof says that the
-parsers and the entropy coders understand a file in the right way, and nothing
+of PNG files, BMP files, and the blocks of baseline JPEG files, no proof says that
+the parsers and the entropy coders understand a file in the right way, and nothing
 here proves the libraries for AVIF and HEIC, the compilers and V8. These tests
 cover them:
 
