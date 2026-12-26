@@ -602,7 +602,7 @@ PROMISE(
 
 /* ---- Alpha planes ---- */
 
-enum { NO_FILTER = 0, GRADIENT = 3 };
+enum { NO_FILTER = 0, HORIZONTAL = 1, GRADIENT = 3 };
 
 /* The end of the group that begins at i */
 #define GROUP_END(i, n) ((n) - (i) < GROUP ? (n) : (i) + GROUP)
@@ -748,11 +748,13 @@ PROMISE(
 	}
 }
 
-/* The same for all rows. line has the original one meanwhile. */
+/* With horizontal prediction the differences go to a separate plane, with
+ * room to read past the last one when looking for longer matches. Otherwise
+ * replace each row in place, keeping only one original row. */
 STEP void
-filter_gradient(uint8_t *plane, int w, int h, uint8_t *line)
+filter_gradient(uint8_t *plane, int w, int h, uint8_t *line, int horizontal)
 PROMISE(
-	needs(object(plane, (size_t) w * h) && object(line, w) && VP8L_SIDES(w, h))
+	needs(object(plane, (size_t) w * h) && object(line, horizontal ? (size_t) w * h : (size_t) w) && VP8L_SIDES(w, h))
 	writes(whole(plane), whole(line))
 )
 {
@@ -766,29 +768,102 @@ PROMISE(
 	{
 		at -= w;
 		uint8_t *const out = plane + at;
-		copy_data(line, out, w);
-		filter_row(line, at >= (size_t) w ? out - w : NULL, w, out);
+		const uint8_t *const above = at >= (size_t) w ? out - w : NULL;
+		if (horizontal) {
+			line[at] = out[0] - (above ? above[0] : 0);
+			filter_row(out, NULL, w, line + at);
+		}
+		else {
+			copy_data(line, out, w);
+			filter_row(line, above, w, out);
+		}
 	}
+}
+
+/* Look for a small change over four pixels, so rounding can leave a step. */
+INLINE int
+alpha_step(const uint8_t *plane, int w, int h, int k)
+PROMISE(
+	needs(object(plane, (size_t) w * h) && VP8L_SIDES(w, h) && w >= 8 && h >= 8 && k >= 0 && k < 16)
+	writes()
+	gives(returned == 0 || returned == 1)
+)
+{
+	const int x = 4 + (k * 7 % 16) * (w - 4) / 16, y = 4 + k * (h - 4) / 16;
+	const size_t i = (size_t) y * w + x;
+	if (i < 4 * (size_t) w || i >= (size_t) w * h)
+		return 0;
+	const int value = plane[i], dx = abs(value - plane[i - 4]), dy = abs(value - plane[i - 4 * w]);
+	return value > 0 && value < 255 && dx <= 8 && dy <= 8 && dx + dy > 0;
+}
+
+/* Visit each of 16 columns and rows once, away from a single diagonal.
+ * Proof: unwind smooth_alpha.0:17 */
+static int
+smooth_alpha(const uint8_t *plane, int w, int h)
+PROMISE(
+	needs(object(plane, (size_t) w * h) && VP8L_SIDES(w, h))
+	writes()
+)
+{
+	if (w < 8 || h < 8)
+		return 0;
+	int slopes = 0;
+	for (int k = 0; k < 16; k++)
+		slopes += alpha_step(plane, w, h, k);
+	return slopes >= 12;
+}
+
+/* In a slanted gradient the steps can line up again several rows away.
+ * Use the same search as for color indices, within the room of one group. */
+static int
+add_smooth(Vp8l *v, const uint8_t *plane, int w, size_t n, size_t most, Buffer *out)
+PROMISE(
+	READY(v, n, n + 2)
+	needs(object(plane, n + SLACK) && w >= 1 && w <= 8192 && w <= n && n <= GROUP)
+	needs(object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(whole(v->above), whole(v->left), whole(v->tokens), bytes(v->recent, sizeof(v->recent)), heap, BUFFER_ALL(out))
+	frees(out->data)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413))
+)
+{
+	Parsed p = { 0 };
+	uint32_t distances[DISTANCES] = { 0 }, codes[SYMBOLS] = { 0 }, distance_codes[SYMBOLS] = { 0 };
+	mark_runs(v, plane, w, n);
+	find_matches(v, plane, w, n, &p, distances);
+	uint8_t head[HEAD];
+	Bits b = { head, 0, 0 };
+	put(&b, 1 | HORIZONTAL << 2, 8 + 3);
+	size_t bits = p.more + write_token_code(&b, p.uses, GREENS, codes);
+	put_zeros(&b);
+	bits += write_token_code(&b, distances, DISTANCES, distance_codes);
+	if ((b.out - head) + (b.used + bits + 7) / 8 > most)
+		return 0;
+	return append_tokens(v, &p, bits, codes, distance_codes, head, b, out) ? 0 : 413;
 }
 
 int
 vp8l_alpha(Vp8l *v, uint8_t *plane, int w, int h, int search, Buffer *out)
 {
 	const size_t n = (size_t) w * h, start = out->size;
-	if (!make_tables(v, n, GROUP_END(0, n) + 1))
+	const int smooth = search && smooth_alpha(plane, w, h);
+	if (!make_tables(v, n, GROUP_END(0, n) + 1 + smooth))
 		return 413;
 	int status = add_plane(v, plane, w, n, NO_FILTER, n + 1, out);
 	const size_t size = out->size - start;
 	/* Edges are smaller without a filter, but smooth transitions are not. */
-	if (status || !search || 16 * size < 5 * n)
+	const int few = 16 * size < 5 * n;
+	if (status || !search || (!smooth && few))
 		return status;
-	uint8_t *const line = scratch(v, w);
+	/* If it already had long runs, a filter alone can join them. */
+	const int matches = smooth && !few && n <= GROUP;
+	uint8_t *const line = scratch(v, matches ? n + SLACK : (size_t) w);
 	if (!line)
 		return 413;
-	filter_gradient(plane, w, h, line);
+	filter_gradient(plane, w, h, line, matches);
 	/* A smaller one takes the place of the first. */
 	out->size = start;
-	status = add_plane(v, plane, w, n, GRADIENT, size - 1, out);
+	status = matches ? add_smooth(v, line, w, n, size - 1, out) : add_plane(v, plane, w, n, GRADIENT, size - 1, out);
 	if (out->size == start)
 		out->size += size;
 	return status;

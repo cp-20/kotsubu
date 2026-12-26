@@ -173,7 +173,7 @@ background(int w, int h, size_t *size)
 	return file;
 }
 
-static void
+static size_t
 check_alpha(const char *name, const uint8_t *plane, int w, int h, int search)
 {
 	const size_t n = (size_t) w * h;
@@ -184,7 +184,7 @@ check_alpha(const char *name, const uint8_t *plane, int w, int h, int search)
 	free(in);
 	if (status) {
 		fail("%s: status %d", name, status);
-		return;
+		return SIZE_MAX;
 	}
 	const uint8_t *const data = out.data + before;
 	planes++;
@@ -212,6 +212,28 @@ check_alpha(const char *name, const uint8_t *plane, int w, int h, int search)
 	WebPFree(back);
 	WebPFree(lossy);
 	free(file);
+	return out.size - before;
+}
+
+/* The alpha plane in a lossy picture. The steps of the slanted gradients
+ * repeat beyond the two distances of an ordinary mask. */
+static void
+check_alpha_gradients(int count)
+{
+	for (int i = 0; i < count; i++) {
+		const int w = i < 3 ? 256 : 1 + some(650), h = i < 3 ? 256 : 1 + some(650);
+		const int dx = some(8), dy = some(8), slope = 1 + some(24);
+		uint8_t *const plane = malloc(w * h);
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+				plane[y * w + x] = !i ? x : i == 1 ? y : i == 2 ? (x + y) / 2 : (x * dx + y * dy) / slope;
+		char name[60];
+		snprintf(name, sizeof(name), "alpha gradient %d, %dx%d", i, w, h);
+		const size_t size = check_alpha(name, plane, w, h, 1);
+		if (i < 3 && size > 128)
+			fail("%s: %zu bytes for repeating errors", name, size);
+		free(plane);
+	}
 }
 
 /* Pictures with runs, repeated rows, gradients and noise */
@@ -446,6 +468,7 @@ main(int argc, char **argv)
 	check_far_matches();
 	check_photos(n / 20 + 10);
 	check_gradients(n / 20 + 10);
+	check_alpha_gradients(n / 100 + 8);
 	vp8l_free(encoder);
 	free(out.data);
 	printf("lossless: %ld pictures, %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",
