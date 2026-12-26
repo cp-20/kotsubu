@@ -254,8 +254,7 @@ def pngReader (w streams : α) : List (Blocks α) :=
    ⟨2 * streams, 800⟩,                                      -- zlib_new()
    ⟨1, 65536 + larger (8 * w + 1) 32768 + 400⟩,             -- window: start_rows()
    ⟨1, 4 * w + 16⟩,                                         -- zeros
-   ⟨1, 2 * (8 * w + 17)⟩,                                   -- lines
-   ⟨1, 65536⟩]                                              -- levels, only for a gamma
+   ⟨1, 2 * (8 * w + 17)⟩]                                   -- lines
 
 /-- png-reader.c. Small pictures stay as a whole for a while. Others go to the resizer in
     groups of eight rows, which never need more than that. Without a resizer, the pixels

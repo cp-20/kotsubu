@@ -656,7 +656,7 @@ PROMISE(
 #define FLOW_MEMORY(f) (f)->jpeg, (f)->gif; IMAGE_MEMORY(&(f)->image); PNG_MEMORY((f)->png != NULL, PNG_IN_PIXELS(f), (f)->png)
 #define PNG_WRITES(there, in_pixels, r) there: whole(r); in_pixels: ZLIB_CHANGES((r)->z), whole((r)->window), whole((r)->pixels); \
 	in_pixels && IF_ANY((r)->lines); in_pixels && IF_ANY((r)->canvas)
-#define PNG_MEMORY(there, in_pixels, r) there: r, (r)->levels, (r)->window, (r)->zeros, (r)->lines, (r)->pixels, (r)->canvas; in_pixels: (r)->z, (r)->z->kept
+#define PNG_MEMORY(there, in_pixels, r) there: r, (r)->window, (r)->zeros, (r)->lines, (r)->pixels, (r)->canvas; in_pixels: (r)->z, (r)->z->kept
 /* A reader has a file and a color profile, and in the pixels also a result. */
 #define PART_WRITES(f, in_pixels) in_pixels && IF_ANY((f)->image.frame); in_pixels && IF_ANY((f)->image.planes); FILTER_PARTS(in_pixels, (f)->image.filter)
 #define PART_MEMORY(f, in_pixels) (f)->image.src, (f)->image.profile.bytes; in_pixels: (f)->image.frame, (f)->image.planes; in_pixels && FILTER_MEMORY((f)->image.filter)
