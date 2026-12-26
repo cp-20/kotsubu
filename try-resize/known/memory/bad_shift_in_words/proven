@@ -1,0 +1,5 @@
+e67dbb6bb3ea486164afb07cde86654d6abc2a9e82a50e04f1b5e9417360318c
+0.45850515499999894
+refused
+native/proofs/memory/faults.c:174: shift distance is negative in 1 << n_wrapper - 1
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_shift_in_words.undefined-shift.1 bad_shift_in_words

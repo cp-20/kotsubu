@@ -1,0 +1,5 @@
+6dfc573ab6f3921283d88e4299d0db1f0995cf3628e5bc76d7b71afc75667941
+0.6049172599999947
+refused
+native/proofs/memory/faults.c:1399: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_png_even_tail.postcondition.1 bad_png_even_tail

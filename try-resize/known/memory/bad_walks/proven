@@ -1,0 +1,6 @@
+333a2d1f7b28a9d6800d195ab3335386dab8328f37123cc920650feb61aed83a
+0.7422461700000058
+refused
+native/proofs/memory/faults.c:839: dereference failure: pointer outside object bounds in p[1]
+native/proofs/memory/faults.c:839: dereference failure: pointer outside object bounds in p[1]
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_walks.pointer_dereference.5 bad_walks

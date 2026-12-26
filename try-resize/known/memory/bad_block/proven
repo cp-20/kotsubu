@@ -1,0 +1,9 @@
+2a420e8dfae883554696744d1251e7da1f14e8dfb41bfee015d32e04e2aa9aae
+0.5431965599999967
+refused
+native/proofs/memory/faults.c:98: *p changes, but it isn't in writes()
+native/proofs/memory/faults.c:98: dereference failure: pointer NULL in *p
+native/proofs/memory/faults.c:98: dereference failure: deallocated dynamic object in *p
+native/proofs/memory/faults.c:98: dereference failure: dead object in *p
+native/proofs/memory/faults.c:98: dereference failure: pointer outside object bounds in *p
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_block.assigns.1 bad_block

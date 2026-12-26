@@ -1,0 +1,5 @@
+f66c5fe5fec43e24ea5ce3a65b0e89f4425939d3f666b88c0e063101275a2223
+1.9944006339999978
+refused
+native/proofs/memory/faults.c:794: keeps() isn't true after a pass of this loop, or lessens() is below 0 then
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_alone_loop.loop_invariant_step.2 bad_alone_loop

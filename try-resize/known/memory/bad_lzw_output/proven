@@ -1,0 +1,5 @@
+931d7ce3a3382b65f4f72f91be454f1b9d2ddf72b7715e5659d5c03d23b22ee5
+2.4703717500000058
+refused
+native/proofs/memory/faults.c:1193: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_lzw_output.postcondition.1 bad_lzw_output

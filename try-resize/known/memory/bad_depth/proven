@@ -1,0 +1,5 @@
+2d93b80b11422a39203a19137e4441784fce8507d46c07712ad591ce67b9923e
+0.5105780630000009
+refused
+native/proofs/memory/faults.c:692: dereference failure: pointer outside object bounds in p[4]
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_depth.pointer_dereference.5 bad_depth

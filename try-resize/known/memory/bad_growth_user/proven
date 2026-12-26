@@ -1,0 +1,6 @@
+131300999feecabb24328d409e9449d7772e334783fa13cbae7f2ea6b6d5aeca
+2.021429945
+refused
+native/proofs/memory/faults.c:671: pointer arithmetic: deallocated dynamic object in old + 0
+native/proofs/memory/faults.c:671: dereference failure: deallocated dynamic object in old[0]
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_growth_user.pointer_arithmetic.3 bad_growth_user

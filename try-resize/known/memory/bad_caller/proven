@@ -1,0 +1,5 @@
+7d2e6ed5f61fe1372f83d986d5c91d89cff6a1f0b4218a5c2dda4f1d54132cd7
+0.5109836080000023
+refused
+native/proofs/memory/faults.c:50: good_index() is called, but this needs() isn't true then
+How this can happen: node native/proofs/memory/prove.mjs --trace good_index.precondition.1 bad_caller

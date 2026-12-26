@@ -1,0 +1,6 @@
+2e0d994e33584dd6da5da511572bd6a2ccb663881388c94ac6273cbfc46caecd
+1.016300725000001
+refused
+__CPROVER_pointer_equals is only called with valid pointers
+native/proofs/memory/faults.c:646: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace __CPROVER_contracts_pointer_equals.assertion.4 bad_growth

@@ -1,0 +1,5 @@
+03dcc3350d6a035feee058d4284915a5f560bd99bfed5d13dda44b5c4b029c28
+0.4027082190000001
+refused
+native/proofs/memory/faults.c:81: arithmetic overflow on float to signed integer type conversion in (signed int)v
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_conversion.overflow.1 bad_conversion

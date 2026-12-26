@@ -1,0 +1,7 @@
+8e6045daca3bb4af7167f3e4fe1f5829c6c91ffafab1435298bea58d88eefee2
+0.5879122900000002
+refused
+native/proofs/memory/faults.c:62: pointer arithmetic: pointer outside object bounds in p + (n - 1)
+native/proofs/memory/faults.c:62: dereference failure: pointer outside object bounds in p[(n - 1)]
+writes() has something that isn't there, or that is smaller
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_size.pointer_arithmetic.5 bad_size

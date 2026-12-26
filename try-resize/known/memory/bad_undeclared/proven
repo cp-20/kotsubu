@@ -1,0 +1,4 @@
+dc99fd9cfc07ec0db74fd3b1ca4c62cad9829bcf636bd42c12b7e541f29312fe
+0.03547528099999909
+refused
+native/proofs/memory/faults.c:168:1: error: function 'isdigit' is not declared

@@ -1,0 +1,5 @@
+a8a5c0e39dfb68046078c7db516c9bb9390761c4fd948a7405020d3e05036651
+0.7416106300000028
+refused
+native/proofs/memory/faults.c:579: good_look_up() is called, but this needs() isn't true then
+How this can happen: node native/proofs/memory/prove.mjs --trace good_look_up.precondition.1 bad_table_user

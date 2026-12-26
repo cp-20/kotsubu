@@ -1,0 +1,5 @@
+e80a7b20341f5e63d09e90cce378b2a568b8ffd5d08f310978ee3ceb995abd01
+0.42046532699999806
+refused
+native/proofs/memory/faults.c:751: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_neighbor.postcondition.1 bad_neighbor

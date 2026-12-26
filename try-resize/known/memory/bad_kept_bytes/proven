@@ -1,0 +1,5 @@
+495c5e5d7c8eb77e9f162cee78cb02e80d6d0c542e9c6b29a02667f0dbae2ec4
+0.5187272499999999
+refused
+native/proofs/memory/faults.c:37: constant bytes in a loop
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_kept_bytes.assertion.2 bad_kept_bytes

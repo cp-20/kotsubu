@@ -1,0 +1,6 @@
+cbb9db8604d1eebd199732039e5d30d2526c92f139af700f6907c09ef9c1c979
+0.5788756340000036
+refused
+native/proofs/memory/faults.c:951: array 'table' upper bound in table[places[i]]
+native/proofs/memory/faults.c:951: array 'table' upper bound in table[places[i]]
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_entry.array_bounds.2 bad_entry

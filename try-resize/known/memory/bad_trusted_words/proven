@@ -1,0 +1,5 @@
+30861091a36b4f880bef7abae7e4d59734133852bbd92cb9cb32e87fb9c91ed9
+0.48413531700000023
+refused
+native/proofs/memory/faults.c:208: arithmetic overflow on signed + in n_wrapper + 1
+How this can happen: node native/proofs/memory/prove.mjs --trace same_or_next.overflow.1 bad_trusted_words

@@ -1,0 +1,5 @@
+e97b420089a1648821e4483bcc3c7d75bf010c369a3f85ccbec159ecf1c7d733
+0.5896131610000012
+refused
+native/proofs/memory/faults.c:153: dereference failure: deallocated dynamic object in *p
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_free.pointer_dereference.9 bad_free

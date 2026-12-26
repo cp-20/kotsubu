@@ -1,0 +1,5 @@
+5103a7e4ac3f00fd5e676431229d010d14ea1860296cac64b86d808bd5350351
+0.4741737270000012
+refused
+native/proofs/memory/faults.c:1315: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_png_overwrite_live.postcondition.1 bad_png_overwrite_live

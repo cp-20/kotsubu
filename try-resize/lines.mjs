@@ -1,0 +1,5 @@
+import sharp from "sharp"; import { resolve } from "node:path"; import { pictures, folder } from "../bench/pictures.mjs";
+const m = await (await import(resolve("../resize/now-c1.mjs"))).default({ print: console.log });
+for (const p of pictures.filter(p => p.group === "screens-webp")) { const { data, info: { width: w, height: h } } = await sharp(folder + p.file).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); if (w <= 360 && h <= 360) continue;
+ const s = Math.min(360 / w, 360 / h), ow = Math.max(1, Math.floor(w * s + 1e-9)), oh = Math.max(1, Math.floor(h * s + 1e-9)); if (w / ow < 4 || h / oh < 4) continue;
+ const a = m._malloc(w * h * 4), b = m._malloc(ow * oh * 4 + 99999); m.HEAPU8.set(data, a); m._pixels(w, h, ow, oh, 0, 0, 0, a, b, b, 0); console.log(p.id, w, h); m._counted(); m._free(a); m._free(b); } process.exit(0);

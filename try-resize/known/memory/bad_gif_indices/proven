@@ -1,0 +1,5 @@
+5860642fb54d1414872b457699c20cf17f56f372790e9b2cbedc9afaa914f3f5
+12.132989149
+refused
+native/gif-says.h:236: gif_says_color() is called, but this needs() isn't true then
+How this can happen: node native/proofs/memory/prove.mjs --trace gif_says_color.precondition.5 bad_gif_indices

@@ -1,0 +1,5 @@
+829bb955cf54fbab514d9c259ddd7a32ffd979d69aa33c4f17c13101ba4e4920
+0.4711451059999963
+refused
+native/proofs/memory/faults.c:445: p[i] changes, but it isn't in writes()
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_plain_loop.assigns.1 bad_plain_loop

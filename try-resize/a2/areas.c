@@ -1,0 +1,145 @@
+#include "areas.h"
+#include <stdlib.h>
+
+/* The limits in this file are never reached. But that takes facts about
+ * divisions, which are hard to prove. The safety of memory and the 16 bits of
+ * sums rely on the limits. */
+
+Areas
+areas_axis(int src, int dst, int grid, int most)
+{
+	Areas a = { .src = src, .dst = dst, .most = most };
+	const int divisor = common_divisor(src, dst), parts = src / divisor;
+	int whole;
+	if (grid && src > 2 * dst) {
+		a.points = 2;
+		whole = most / 4 * 2;
+	}
+	else if (parts <= most)
+		whole = most / parts * (dst / divisor);
+	else
+		/* Both ends can be rounded up. */
+		whole = (most - 1) * dst / src;
+	a.whole = between(1, whole, most);
+	return a;
+}
+
+Window
+areas_window(const Areas *a, int i)
+{
+	const int end = between(1, ((i + 1) * a->src + a->dst - 1) / a->dst, a->src);
+	return (Window) { between(0, i * a->src / a->dst, end - 1), end };
+}
+
+/* Twice the number of points before this place in a new sample, whose length
+ * is src. A point which lies there belongs to both sides. */
+static int
+points_before(const Areas *a, int place)
+{
+	const int at = 4 * place, first = a->src, second = 3 * a->src;
+	return (at > first) + (at >= first) + (at > second) + (at >= second);
+}
+
+int
+areas_weight(const Areas *a, int i, int j, int sum)
+{
+	/* A source sample has the length dst. */
+	const int start = j * a->dst - i * a->src, end = start + a->dst;
+	if (!a->points && start >= 0 && end <= a->src)
+		return between(0, a->whole, a->most - sum);
+	const int from = start > 0 ? start : 0, to = end < a->src ? end : a->src;
+	if (from >= to)
+		return 0;
+	const int weight = a->points ? (points_before(a, to) - points_before(a, from)) * (a->whole / 2)
+		: ((to - from) * a->whole + a->dst / 2) / a->dst;
+	return between(0, weight, a->most - sum);
+}
+
+int
+areas_sum(const Areas *a)
+{
+	return between(1, a->points ? a->points * a->whole : a->whole * a->src / a->dst, a->most);
+}
+
+int
+areas_fit(int src, int dst)
+{
+	return src <= 64 * dst;
+}
+
+/* Write the weights of the source samples of new sample i, leaving out pairs
+ * that have none. Returns the number of pairs. */
+static int
+area_pairs(const Areas *a, int i, Pair *out, int most)
+PROMISE(
+	needs(object(a, sizeof(*a)) && AREAS(*a) && i >= 0 && i < a->dst)
+	needs(out == NULL || (most >= 1 && most <= MOST_PAIRS && object(out, sizeof(Pair) * most)))
+	writes(IF_ANY(out))
+	gives(returned >= 0 && returned <= MOST_PAIRS)
+)
+{
+	int pairs = 0, open = -1, sum = 0;
+	const Window window = areas_window(a, i);
+	for (int j = window.start; j < window.end; j++)
+	LOOP(
+		writes(j, pairs, open, sum; IF_ANY(out))
+		keeps(j >= window.start && j <= window.end && sum >= 0 && sum <= a->most && (out == NULL || pairs <= most))
+		keeps(open < 0 ? open == -1 && pairs == 0 : pairs >= 1 && pairs <= MOST_PAIRS && open < j && 2 * (pairs - 1) <= open)
+		lessens(window.end - j)
+	)
+	{
+		const int weight = areas_weight(a, i, j, sum);
+		if (!weight)
+			continue;
+		sum += weight;
+		if (open < 0 || j > open + 1) {
+			/* There is always room for as many as were counted before. */
+			if (out && pairs == most)
+				break;
+			open = j;
+			pairs++;
+			if (out)
+				out[pairs - 1] = (Pair) { .offset = j };
+		}
+		if (out)
+			out[pairs - 1].weight[j - open] = weight;
+	}
+	if (out)
+		for (int k = pairs; k < most; k++)
+		COUNTS(k, most, whole(out))
+			out[k] = (Pair) { .offset = out[0].offset };
+	return pairs;
+}
+
+int
+areas_table(const Areas *a, Pair **out)
+{
+	int most = 1;
+	for (int i = 0; i < a->dst; i++)
+	LOOP(
+		writes(i, most)
+		keeps(i >= 0 && i <= a->dst && most >= 1 && most <= MOST_PAIRS)
+		lessens(a->dst - i)
+	)
+	{
+		int n;
+		if (a->points)
+			n = area_pairs(a, i, NULL, 0);
+		else {
+			Window window = areas_window(a, i);
+			window.start += !areas_weight(a, i, window.start, 0);
+			window.end -= window.end > window.start && !areas_weight(a, i, window.end - 1, 0);
+			n = (window.end - window.start + 1) / 2;
+		}
+		if (n > most)
+			most = n;
+	}
+	Pair *const table = calloc(product(PADDED(a->dst), most), sizeof(Pair));
+	*out = table;
+	if (!table)
+		return 0;
+	for (int i = 0; i < a->dst; i++)
+	COUNTS(i, a->dst, whole(table))
+		area_pairs(a, i, table + line_start(i, PADDED(a->dst), most), most);
+	return most;
+}

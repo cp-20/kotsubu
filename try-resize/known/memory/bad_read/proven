@@ -1,0 +1,5 @@
+82fd985f85f9f1fc03c93af85f3da7a315276e0b95dd7ae2e3b9024c7f34dae9
+0.5278885579999988
+refused
+native/proofs/memory/faults.c:416: dereference failure: pointer outside object bounds in p[i]
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_read.pointer_dereference.11 bad_read

@@ -1,0 +1,5 @@
+// GROUP=… SHARD=i/n node fetch.mjs: the public pictures of one part
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"; import { dirname, join } from "node:path"; import sharp from "sharp"; import { folder, pictures } from "../bench/pictures.mjs";
+const [part, parts] = (process.env.SHARD ?? "0/1").split("/").map(Number), queue = pictures.filter(p => p.group === process.env.GROUP).filter((_, i) => i % +(process.env.EVERY ?? 1) === 0 && Math.floor(i / +(process.env.EVERY ?? 1)) % parts === part);
+const of = p => pictures.find(q => q.file === p.from) ?? p, load = async (p, n = 0) => { const r = await fetch(p.url).catch(() => ({})); if (r.ok) return Buffer.from(await r.arrayBuffer()); if (n > 4) throw new Error(p.url); await new Promise(f => setTimeout(f, 2000)); return load(p, n + 1); };
+await Promise.all(Array.from({ length: 6 }, async () => { for (let p; (p = queue.shift());) { let data = await load(of(p)); if (p.from) data = await sharp(data).keepIccProfile().toFormat(p.kind, p.options).toBuffer(); mkdirSync(dirname(join(folder, p.file)), { recursive: true }); writeFileSync(join(folder, p.file), data); } }));

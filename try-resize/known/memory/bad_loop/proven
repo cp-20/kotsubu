@@ -1,0 +1,5 @@
+f6a158d99373cd4ac9ff29b661f9cbcada3cede44112d4cc11203adac1eb6177
+0.531211470000002
+refused
+native/proofs/memory/faults.c:300: lessens() doesn't get smaller in each pass of this loop
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_loop.loop_decreases.1 bad_loop

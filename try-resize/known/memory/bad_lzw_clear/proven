@@ -1,0 +1,8 @@
+69508a4ba8a316c106231ae067c3884421687a4f7362a4650887fb28244d7c6d
+3.984381153000002
+refused
+native/proofs/memory/faults.c:1207: said.clear changes, but it isn't in writes()
+native/proofs/memory/faults.c:1204: this gives() isn't true at the end
+native/proofs/memory/faults.c:1204: this gives() isn't true at the end
+native/proofs/memory/faults.c:1204: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_lzw_clear.assigns.1 bad_lzw_clear

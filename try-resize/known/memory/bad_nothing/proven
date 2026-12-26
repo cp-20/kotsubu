@@ -1,0 +1,4 @@
+01090207b3e5a7e2dbc1d434f755328f33bf612b6c781c5e87139fd16acfdd9c
+0.48539158999999926
+refused
+Nothing gets to the end with !(returned == ( ( void * ) 0 )), so a part of gives() is empty.

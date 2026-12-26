@@ -1,0 +1,5 @@
+81ca458de21b42e69ea4ad4fc02efd3a2ed7e6d54f0f4fc2dd6416a2683d903c
+0.4204909899999984
+refused
+native/proofs/memory/faults.c:182: arithmetic overflow on signed + in a_wrapper + b_wrapper
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_sum_in_words.overflow.1 bad_sum_in_words

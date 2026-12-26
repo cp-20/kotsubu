@@ -1,0 +1,6 @@
+205626813cc15018e5435cbe1edb0580dfcc3559dc90fedd0616069cd0cba0c3
+0.7746020429999989
+refused
+native/proofs/memory/faults.c:776: this gives() isn't true at the end
+native/proofs/memory/faults.c:778: array 'table' upper bound in table[i]
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_alone_rest.postcondition.1 bad_alone_rest

@@ -1,0 +1,5 @@
+1603c88bb18b286e3a2eb860ebb8fe0c3d083c0fbe87d8885d858747b6bdd21f
+0.589186345999995
+refused
+native/proofs/memory/faults.c:464: array 'table' upper bound in table[k]
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_mixed_loops.array_bounds.10 bad_mixed_loops

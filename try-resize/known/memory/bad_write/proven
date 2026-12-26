@@ -1,0 +1,5 @@
+e37533b24881029a9863d51c3e3d17812fb6164b61ab93eb39e06ded9c2c4c78
+0.4462783120000022
+refused
+native/proofs/memory/faults.c:141: p[1] changes, but it isn't in writes()
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_write.assigns.1 bad_write

@@ -1,0 +1,4 @@
+41f2c55e647616e72b17fedd22294e6a31f2ceadce1761fe1de92e715ce13a49
+0.3838639849999963
+refused
+Nothing gets to the end with !(returned >= 0), so a part of gives() is empty.

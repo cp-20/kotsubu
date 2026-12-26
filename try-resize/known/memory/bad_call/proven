@@ -1,0 +1,5 @@
+0962053a155dc1d2196c8bb961993aaabe54d942f6f455984e249552afd954e7
+0.3757155240000066
+refused
+native/proofs/memory/faults.c:13: a function is called that has no code and no promise
+How this can happen: node native/proofs/memory/prove.mjs --trace unknown.assertion.1 bad_call

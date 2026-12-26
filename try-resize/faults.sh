@@ -1,0 +1,5 @@
+# faults.sh PART: does the test of the resizer find these faults?
+faults=("s/s->waiting == 4 || s->fed == s->h/s->waiting == 4/ strips.c" "s/head = first_group(s, place, between(0, t->head, groups - 1), groups), n/head = between(0, t->head, groups), n/ strips.c" "s/finish_columns(f, clear, f->column_pairs, 1);/finish_columns(f, clear, f->column_pairs, 0);/ resize.c" "s/between(4, count & ~3, MOST_LINES)/between(4, count \& ~3, 32)/ strips.c" "s/return s->lines ? mask : mask | 1;/return mask;/ strips.c" "s/all\[-k\] = begin\[0\];/;/ strips.c" "s/ && (!f->alpha || f->above.end - f->above.start == f->w)// resize.c")
+f=${faults[$1]}; d=$PWD/build/fault$1; rm -rf "$d"; mkdir -p "$d/build"; cp -r native "$d/"; ln -s "$PWD/build/tools" "$d/build/tools"; ln -s "$PWD/build/native" "$d/build/native"
+sed -i "${f% *}" "$d/native/${f##* }"; cmp -s "$d/native/${f##* }" "native/${f##* }" && echo "NOT CHANGED"
+echo "== $f"; (cd "$d" && timeout 50 bash native/test/run.sh resize 120 2>&1 | cut -c1-200 | awk '{l=$0} NR<3{print} END{print l}')

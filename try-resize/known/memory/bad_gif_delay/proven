@@ -1,0 +1,5 @@
+795107de52a4cfdee7cacf42660f017e068f4901df8769bec46bbdaa7939b866
+19.994264558
+refused
+native/proofs/memory/faults.c:1266: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_gif_delay.postcondition.33 bad_gif_delay

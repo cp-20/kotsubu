@@ -1,0 +1,6 @@
+7cf8eb2bc51c073a447b8b85443bec324c11b6fb5170722ad2f699dd692bc654
+3.7512085270000024
+refused
+native/proofs/memory/faults.c:1213: this gives() isn't true at the end
+native/proofs/memory/faults.c:1213: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_lzw_literal.postcondition.2 bad_lzw_literal

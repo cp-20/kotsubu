@@ -1,0 +1,5 @@
+7844fe89175d06d4a72ebcdbde263b77d439e77ad424a5857750979199978eb2
+1.0006924880000005
+refused
+native/proofs/memory/faults.c:1488: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_png_short_move.postcondition.1 bad_png_short_move

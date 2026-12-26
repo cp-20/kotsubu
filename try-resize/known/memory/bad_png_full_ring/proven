@@ -1,0 +1,5 @@
+7ae269ea0a334c4001ded45f56feb968fe52b51ccbfd15b842f47cc365270375
+0.5057201369999966
+refused
+native/proofs/memory/faults.c:1421: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_png_full_ring.postcondition.1 bad_png_full_ring

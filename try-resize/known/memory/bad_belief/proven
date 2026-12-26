@@ -1,0 +1,6 @@
+fe48ef1d0965ebb63562e13b1a0e2fc9cf3379773d66ad9813978d40896d7f51
+0.5332957939999978
+refused
+native/proofs/memory/faults.c:284: array 'table' lower bound in table[p[1]]
+native/proofs/memory/faults.c:284: array 'table' upper bound in table[p[1]]
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_belief.array_bounds.1 bad_belief

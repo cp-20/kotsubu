@@ -1,0 +1,6 @@
+1a1dbc8c68d76750c7030d390a45ac0b2e24d7ef1285be7183f78f6eefd76c4d
+0.6804837690000058
+refused
+native/proofs/memory/library/c.c:103: pointer arithmetic: pointer outside object bounds in q + i
+native/proofs/memory/library/c.c:103: dereference failure: pointer outside object bounds in q[i]
+How this can happen: node native/proofs/memory/prove.mjs --trace memcmp.pointer_arithmetic.23 bad_comparison

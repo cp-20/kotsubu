@@ -1,0 +1,6 @@
+e3cfe253cdd64afc9ba164b1297ee3bb91d4ab7275fa039ba7c0382611183bb3
+0.6074109489999974
+refused
+native/proofs/memory/library/c.c:120: dereference failure: pointer outside object bounds in p[i]
+native/proofs/memory/library/c.c:120: dereference failure: pointer outside object bounds in p[i]
+How this can happen: node native/proofs/memory/prove.mjs --trace memchr.pointer_dereference.5 bad_search

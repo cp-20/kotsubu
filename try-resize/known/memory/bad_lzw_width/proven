@@ -1,0 +1,5 @@
+a4250269288cfe2d4edc2af0e762491a8bbaf8882ca1a5ae9cd047f88c5d26e5
+2.4145781449999997
+refused
+native/proofs/memory/faults.c:1161: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_lzw_width.postcondition.1 bad_lzw_width

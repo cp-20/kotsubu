@@ -1,0 +1,8 @@
+f36b87d6038027f2097b728a6aad2c0c3db0d8a090a20cab6ddfe332c5697c11
+0.484546199000004
+refused
+native/proofs/memory/faults.c:189: division by zero in a_wrapper / b_wrapper
+harness.c:6: division by zero in a / b
+harness.c:6: arithmetic overflow on signed division in a / b
+harness.c:8: division by zero in a / b
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_quotient_in_words.division-by-zero.1 bad_quotient_in_words

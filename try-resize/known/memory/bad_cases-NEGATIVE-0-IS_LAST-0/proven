@@ -1,0 +1,5 @@
+56c838a05905b2193c238e0455af34815aeff6d7220e7fc0312a5704312118d8
+0.684378079999995
+refused
+native/proofs/memory/faults.c:999: dereference failure: pointer outside object bounds in p[(n < 0 ? i : (i == 3 ? n : n + 1))]
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_cases.pointer_dereference.5 bad_cases

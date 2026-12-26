@@ -1,0 +1,7 @@
+a78797f6432e47107daf1c6dc36c73840bfc734a83a15c8f781d73491fda74fc
+0.468148374999997
+refused
+native/proofs/memory/faults.c:45: p[n] changes, but it isn't in writes()
+native/proofs/memory/faults.c:45: dereference failure: pointer outside object bounds in p[n]
+writes() has something that isn't there, or that is smaller
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_index.assigns.1 bad_index

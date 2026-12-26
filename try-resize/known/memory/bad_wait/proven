@@ -1,0 +1,5 @@
+25c06e6e39da5329ec051b2ea23291300543ac29f93e71081ac1ed82a248d534
+0.4468667110000024
+refused
+native/proofs/memory/faults.c:292: this loop has no LOOP, and more passes than CBMC tried
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_wait.unwind.1 bad_wait

@@ -1,0 +1,7 @@
+ac3a6a52a562d81ece75b524ed5d3d5d215da1c15166ff214ab785fa5f9a831d
+0.5931204949999955
+refused
+native/proofs/memory/faults.c:818: p[(return_value_line_start + (unsigned int)size)] changes, but it isn't in writes()
+native/proofs/memory/faults.c:818: dereference failure: pointer outside object bounds in p[(return_value_line_start + (unsigned int)size)]
+writes() has something that isn't there, or that is smaller
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_line.assigns.1 bad_line

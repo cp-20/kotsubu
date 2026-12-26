@@ -1,0 +1,10 @@
+99f231e80298aab417198f584a3226d7bc0c67c98eadc8442c1decbcbc419ed6
+0.5199321760000021
+refused
+native/proofs/memory/faults.c:200: arithmetic overflow on signed shl in 1 << (i - 1) * 4
+native/proofs/memory/faults.c:200: arithmetic overflow on signed shl in 1 << (i - 1) * 4
+native/proofs/memory/faults.c:200: shift distance is negative in 1 << (i - 1) * 4
+native/proofs/memory/faults.c:200: shift distance is negative in 1 << (i - 1) * 4
+native/proofs/memory/faults.c:200: shift distance too large in 1 << (i - 1) * 4
+native/proofs/memory/faults.c:200: shift distance too large in 1 << (i - 1) * 4
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_shift_in_keeps.overflow.12 bad_shift_in_keeps

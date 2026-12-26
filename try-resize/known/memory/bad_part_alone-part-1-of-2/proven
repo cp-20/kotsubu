@@ -1,0 +1,5 @@
+e3d76baafe6fee8b360459ee980999122380f09ba4a59152803f6212430f0f19
+0.6066294410000046
+refused
+native/proofs/memory/faults.c:1015: this gives() isn't true at the end
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_part_alone.postcondition.1 bad_part_alone

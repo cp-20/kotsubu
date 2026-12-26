@@ -1,0 +1,5 @@
+44b210d0fdae5cd3e9ce89bbdd1e935b9e24a49839de1dd3b04ea271858348c3
+0.5501849249999942
+refused
+native/proofs/memory/faults.c:346: keeps() isn't true after a pass of this loop, or lessens() is below 0 then
+How this can happen: node native/proofs/memory/prove.mjs --trace bad_countdown.loop_invariant_step.2 bad_countdown
