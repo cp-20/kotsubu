@@ -61,6 +61,13 @@ typedef struct PngReader {
 	/* Where the last row is in `pixels`, how many up to there nobody has taken yet, and how
 	 * often the last one follows once more */
 	unsigned newest, waiting, again;
+#ifdef CBMC
+	/* Only for the proofs, which follow one byte of the decompressed data. So many bytes were
+	 * decompressed but are no longer in the window, so many went into rows, and byte number
+	 * png_sought has this value. These numbers can wrap around. */
+	unsigned gone, used;
+	uint8_t value;
+#endif
 } PngReader;
 
 /* ---- In promises ---- */
@@ -114,6 +121,7 @@ typedef struct PngReader {
 	needs(!(when) || ZLIB_READER((r)->z)) \
 	needs(!(when) || ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK))) \
 	needs(!(when) || PNG_FILLED(r)) \
+	needs(!(when) || (PNG_STREAM(r) && PNG_DELIVERED(r))) \
 	needs(!(when) || PNG_LINES(r)) \
 	needs(!(when) || (r)->pixels == NULL || PNG_PIXELS(r)) \
 	PNG_CANVAS(needs, r, when)
@@ -127,7 +135,16 @@ typedef struct PngReader {
 #define PNG_WINDOW(r) ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK) && PNG_FILLED(r))
 #define PNG_FILLED(r) ((r)->row <= (r)->out && (r)->out <= (r)->end + ZLIB_OVER && \
 	(r)->left <= 1 << 30 && (r)->out - (r)->row <= (r)->left + ZLIB_OVER && \
-	(PNG_LARGE(r) || (r)->row + (r)->left <= (r)->end) && PNG_WAITING(r))
+	(PNG_LARGE(r) || (r)->row + (r)->left <= (r)->end) && PNG_WAITING(r) && (r)->used == (r)->gone + (r)->row)
+/* If the window has the byte that a proof follows, it's in its place. This can be any one, so all of them
+ * are there. The rows have used those in front of `row`. See Window.Tracks in Spec/PngWindow.lean.
+ * With anything(), prove.mjs would choose the way for large tables. That is slower here, and CBMC
+ * fails with it in png_reader_push(). */
+#ifdef CBMC
+extern int png_sought;
+#endif
+#define PNG_SOUGHT(r) ((uint32_t) png_sought - (r)->gone)
+#define PNG_STREAM(r) (PNG_SOUGHT(r) >= (r)->out || (r)->window[PNG_SOUGHT(r)] == (r)->value)
 #define PNG_WAITING(r) ((r)->again <= PNG_AGAIN && (!(r)->ring ? !(r)->again : ((r)->newest < PNG_ROWS && (r)->waiting <= (r)->newest + 1)))
 /* Ring.roomFor in Spec/PngRing.lean. A copy must be delivered before
  * opening another slot. Only an empty ring can start again at the front. */
@@ -139,6 +156,13 @@ typedef struct PngReader {
 	((r)->left == old((r)->left) && (r)->waiting == old((r)->waiting) && (r)->again == old((r)->again)))
 #define PNG_FULL(r) ((r)->ring && ((r)->left < before((r)->left) || \
 	((r)->left == before((r)->left) && (before((r)->waiting) || before((r)->again)))))
+/* Without room or data for another row, everything stays as it was. */
+#define PNG_IDLE(r, old) (old((r)->left) >= (r)->stride || \
+	((r)->left == old((r)->left) && (r)->waiting == old((r)->waiting) && (r)->again == old((r)->again)))
+/* Between two calls, nothing waits in the ring behind the last row of a pass, and the next pass has
+ * begun. So without rows that are left, all of them are where they belong: Machine.finished in
+ * Spec/PngReading.lean. */
+#define PNG_DELIVERED(r) (!(r)->ring || (r)->left || (!(r)->waiting && !(r)->again && (!(r)->interlaced || (r)->pass == 6)))
 #define PNG_LARGE(r) ((r)->end >= (r)->full_stride + PNG_PART && (r)->end >= ZLIB_HISTORY + PNG_PART)
 #define PNG_LINES(r) (object((r)->zeros, 4 * (r)->full_w + PNG_SLACK) && \
 	((r)->direct ? (r)->lines == NULL : object((r)->lines, 2 * ((r)->full_stride + PNG_SLACK))))
@@ -150,6 +174,7 @@ typedef struct PngReader {
 #define PNG_STATE(needs, r, when) \
 	needs(!(when) || (PNG_ROW(r) && (r)->pass >= 0 && (r)->pass <= 6)) \
 	needs(!(when) || PNG_FILLED(r)) \
+	needs(!(when) || (PNG_STREAM(r) && PNG_DELIVERED(r))) \
 	needs(!(when) || ZLIB_STATE((r)->z))
 
 /* What becomes of the rows: there are all of them, in `pixels` or on the canvas. If the
@@ -273,6 +298,7 @@ PROMISE(
 		PNG_FIRST || !r->resizing: PNG_ENDS(r, img);
 		!PNG_FIRST: PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame); PNG_FILTER_CHANGES(img->filter))
 	gives(r->pos <= 1 << 28)
+	gives(returned || r->left < r->stride)
 	gives(r->z != NULL || (returned && PNG_NOTHING(r) && IMAGE_EMPTY(img)))
 	gives(!PNG_WAS_FIRST || PROFILE_THEN(img->profile))
 	/* Once there was image data, and until the canvas is finished, it can go on. */

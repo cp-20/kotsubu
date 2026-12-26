@@ -17,6 +17,13 @@ anything(png_held);
 #define PNG_KEEPS_BYTE(pixels, length, touched, old) whichever(png_held, (int) (length), \
 	(touched) || (pixels)[png_held] == old((pixels)[png_held]))
 
+/* What moving the end of the window from `from` to `to` leaves there.
+ * The bytes in front of that distance are gone. Each other one, whose
+ * place was `at`, is as far from the end as before and has the same
+ * value: the first one, the last one, and all of an incomplete row. */
+#define PNG_RETAINED(p, at, from, to, value) ((to) <= (from) && \
+	((at) < (from) - (to) || (at) >= (from) || (p)[(at) - ((from) - (to))] == (value)))
+
 #define PNG_CHANGE(r, field, old) ((r)->field - old((r)->field))
 /* The window is shorter than 2^19 bytes. Even for the widest rows
  * (stride <= 65537), the product below must fit in 32 bits. */

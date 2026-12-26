@@ -1337,3 +1337,62 @@ PNG_RESERVE(r)
 		return 0;
 	return 1 + two;
 }
+
+/* The end of the window moves by some bytes to the front. Everything that is
+ * still there has to be the same, wherever a row was split. */
+anything(png_saved);
+#define PNG_SLIDE(p, n, by) PROMISE( \
+	needs((n) >= 2 && (n) <= 1 << 19 && (by) >= 1 && (by) <= 1 << 19 && object(p, (n) + (by))) \
+	writes(whole(p)) \
+	gives(PNG_RETAINED(p, (uint32_t) png_saved, (n) + (by), n, before((p)[(uint32_t) png_saved]))) \
+)
+
+/* Proof: z3 */
+void
+bad_png_no_move(uint8_t *p, size_t n, size_t by)
+PNG_SLIDE(p, n, by)
+{
+	(void) p;
+}
+
+/* Proof: z3 */
+void
+bad_png_first_byte(uint8_t *p, size_t n, size_t by)
+PNG_SLIDE(p, n, by)
+{
+	memmove(p, p + by, n);
+	p[0] ^= 1;
+}
+
+/* Proof: z3 */
+void
+bad_png_last_byte(uint8_t *p, size_t n, size_t by)
+PNG_SLIDE(p, n, by)
+{
+	memmove(p, p + by, n);
+	p[n - 1] ^= 1;
+}
+
+/* Proof: z3 */
+void
+bad_png_short_move(uint8_t *p, size_t n, size_t by)
+PNG_SLIDE(p, n, by)
+{
+	memmove(p, p + by, n - 1);
+}
+
+/* Proof: z3 */
+void
+bad_png_far_move(uint8_t *p, size_t n, size_t by)
+PNG_SLIDE(p, n, by)
+{
+	memmove(p, p + by + 1, n - 1);
+}
+
+/* Proof: z3 */
+void
+good_png_slide(uint8_t *p, size_t n, size_t by)
+PNG_SLIDE(p, n, by)
+{
+	memmove(p, p + by, n);
+}
