@@ -365,9 +365,9 @@ that data is missing, which would make it refuse the file.
 That also holds for the way from one macroblock to the next, with or without
 levels, and from one row to the next: each row goes on in its partition where
 that stopped before, its first macroblock has no neighbour on the left, and
-nothing from the macroblock before is left in the changes of the next one. The
-first row has no neighbours above it, and begins where the header puts its
-partition.
+each macroblock is drawn from its own changes, without anything that is left
+from the row before. The first row has no neighbours above it, and begins where
+the header puts its partition.
 
 The reader looks at 16 bits at once, and tables tell it which level they stand
 for. Files with few data are read without tables. Again there is a small

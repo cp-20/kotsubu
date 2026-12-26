@@ -35,6 +35,7 @@
 #define WEBP_LOSSY(so, r, when) \
 	so(!(when) || VP8_READER_SIZES(&(r)->lossy)) \
 	so(!(when) || object((r)->lossy.above, ((r)->lossy.across + 1) * sizeof(Neighbour))) \
+	so(!(when) || object((r)->lossy.changes, (r)->lossy.across * sizeof(Changes))) \
 	so(!(when) || object((r)->lossy.planes, VP8_PLANES_SIZE((r)->lossy.room, (r)->lossy.rows.stride))) \
 	so(!(when) || (r)->lossy.tables == NULL || object((r)->lossy.tables, KINDS * sizeof(Tables))) \
 	so(!(when) || VP8_READER_ROWS(&(r)->lossy)) \
@@ -58,7 +59,7 @@
 #define WEBP_PARTS_CHANGE(r) (r)->y, (r)->open LOSSY_CHANGES(r) LOSSLESS_CHANGES(r) TRANSPARENCY_CHANGES(r)
 #define LOSSLESS_CHANGES(r) ; VP8L_CHANGES((r)->lossless, IS_LOSSLESS(r))
 #define LOSSY_CHANGES(r) , VP8_CHANGED_NUMBERS(&(r)->lossy), VP8_CHANGED_PLACES(&(r)->lossy); \
-	!IS_LOSSLESS(r): whole((r)->lossy.above); !IS_LOSSLESS(r): whole((r)->lossy.planes); !IS_LOSSLESS(r): whole((r)->rows)
+	!IS_LOSSLESS(r): whole((r)->lossy.above); !IS_LOSSLESS(r): whole((r)->lossy.changes); !IS_LOSSLESS(r): whole((r)->lossy.planes); !IS_LOSSLESS(r): whole((r)->rows)
 #define TRANSPARENCY_CHANGES(r) ; ALPHA_CHANGES((r)->alpha, HAS_ALPHA(r))
 /* CBMC compares each place with all others, so those that a kind doesn't have are left out. */
 #ifdef FOR_KIND
@@ -81,14 +82,14 @@
 	needs(IS_LOSSLESS(r) ? (r)->lossless != NULL : (r)->lossless == NULL) \
 	needs(IS_LOSSLESS(r) || HAS_ALPHA(r) || (r)->alpha == NULL) \
 	VP8L_OWNED(needs, (r)->lossless, IS_LOSSLESS(r)) \
-	needs(IS_LOSSLESS(r) || (OWNED((r)->lossy.tables) && OWNED((r)->lossy.above) && OWNED((r)->lossy.planes) && OWNED((r)->rows))) \
+	needs(IS_LOSSLESS(r) || (OWNED((r)->lossy.tables) && OWNED((r)->lossy.above) && OWNED((r)->lossy.changes) && OWNED((r)->lossy.planes) && OWNED((r)->rows))) \
 	needs(!HAS_ALPHA(r) || (object((r)->alpha, sizeof(AlphaReader)) && OWNED((r)->alpha->levels))) \
 	needs(!HAS_ALPHA(r) || !HAS_RAW((r)->alpha) || (r)->alpha->packed == NULL) \
 	VP8L_OWNED(needs, (r)->alpha->packed, HAS_ALPHA(r) && !HAS_RAW((r)->alpha))
 #define WEBP_PARTS_FREED(r) \
 	writes(IS_LOSSLESS(r): *(r)->lossless->main; HAS_ALPHA(r) && !HAS_RAW((r)->alpha): *(r)->alpha->packed->main) \
 	VP8L_FREES((r)->lossless, IS_LOSSLESS(r)) \
-	frees(!IS_LOSSLESS(r): (r)->lossy.tables, (r)->lossy.above, (r)->lossy.planes, (r)->rows; HAS_ALPHA(r): (r)->alpha, (r)->alpha->levels) \
+	frees(!IS_LOSSLESS(r): (r)->lossy.tables, (r)->lossy.above, (r)->lossy.changes, (r)->lossy.planes, (r)->rows; HAS_ALPHA(r): (r)->alpha, (r)->alpha->levels) \
 	VP8L_FREES((r)->alpha->packed, HAS_ALPHA(r) && !HAS_RAW((r)->alpha))
 
 #include "webp-reader.h"

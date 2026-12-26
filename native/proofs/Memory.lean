@@ -254,7 +254,7 @@ theorem lossless_most (s : Sides w h pixels) :
   generalize w * h = p at *
   split <;> omega
 
-theorem lossy_most (width : w ≤ 8192) : cost (lossy w) ≤ 2764300 := by
+theorem lossy_most (width : w ≤ 8192) : cost (lossy w) ≤ 3191200 := by
   simp only [lossy, cost_cons, cost_nil, literal]
   omega
 

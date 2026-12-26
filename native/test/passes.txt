@@ -1110,11 +1110,14 @@ vp8/coder.h
     write_slowly: 65536
     write_units: 4 result + 65536
 vp8/decoder.c
+    clear_changes copy: 65536
     get_memory copy: 65536
     move_rows copy 1: 0.03125 bytes + 65536
     move_rows copy 2: 65536
     move_rows copy 3: 65536
     open_parts: 65536
+    open_picture: 65536
+    open_picture copy: 8 bytes + 65536
     read_chances: 0.5 bytes + 65536
     read_changes: 4 bytes + 65536
     read_modes: 65536
@@ -1122,9 +1125,8 @@ vp8/decoder.c
     small_modes_surely 1: 65536
     small_modes_surely 2: 0.25 bytes + 65536
     start_neighbours: 65536
-    vp8_more: 65536
-    vp8_open: 65536
-    vp8_open copy: 8 bytes + 65536
+    vp8_more 1: 65536
+    vp8_more 2: 65536
 vp8/draw.h
     transform_blocks 1: 65536
     transform_blocks 2: 0.125 pixels + 65536
