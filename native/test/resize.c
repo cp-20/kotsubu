@@ -157,16 +157,32 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 			changed.x + changed.w != right + 1 || changed.y + changed.h != bottom + 1)
 		fail("%s: %d,%d %dx%d changed, not %d,%d to %d,%d", name, changed.x, changed.y, changed.w, changed.h,
 			left, top, right, bottom);
-	/* Restore a single source row. The new averages can need its neighbours. */
-	const int row = some(h);
-	for (int x = 0; x < w; x++)
-		src[row * w + x] ^= 0xffffff;
-	resize_frame(f, (const uint8_t *) src, (uint8_t *) again);
-	for (int x = 0; x < w; x++)
-		src[row * w + x] ^= 0xffffff;
-	resize_update(f, (const uint8_t *) src, (Rect) { 0, row, w, 1 }, (uint8_t *) again);
-	if (memcmp(again, out, size))
-		fail("%s: replacing source row %d changed the result", name, row);
+	/* Restore a rectangle of the source: rows, columns, a few pixels, or any other. The new averages
+	 * can need its neighbours. */
+	for (int i = 0; i < 4; i++) {
+		Rect r = { some(w), some(h), 1, 1 };
+		if (i == 0)
+			r = (Rect) { 0, r.y, w, 1 };
+		else if (i == 1)
+			r = (Rect) { r.x, 0, 1, h };
+		else if (i == 2)
+			r.w += some(w - r.x), r.h += some(h - r.y);
+		for (int n = 0; n < 2; n++) {
+			for (int y = r.y; y < r.y + r.h; y++)
+				for (int x = r.x; x < r.x + r.w; x++)
+					src[y * w + x] ^= 0xffffff;
+			if (!n)
+				resize_frame(f, (const uint8_t *) src, (uint8_t *) again);
+		}
+		resize_update(f, (const uint8_t *) src, r, (uint8_t *) again);
+		if (memcmp(again, out, size))
+			fail("%s: replacing %dx%d pixels at %d,%d changed the result", name, r.w, r.h, r.x, r.y);
+		/* It uses all columns again. */
+		memset(again, 77, size);
+		resize_frame(f, (const uint8_t *) src, (uint8_t *) again);
+		if (memcmp(again, out, size))
+			fail("%s: a whole frame differs after an update of %dx%d pixels at %d,%d", name, r.w, r.h, r.x, r.y);
+	}
 	resize_free(f);
 
 	/* An average of very many rows is replaced. */

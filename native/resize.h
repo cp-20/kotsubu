@@ -114,6 +114,9 @@ typedef struct Filter {
 	int first;                 /* WAY_LANCZOS: the first one of them in kept */
 	Window window;             /* WAY_LANCZOS: those below the next new row */
 	int update;                /* note what differs from the old picture */
+	/* The columns that an update needs, in the source and in new rows. Otherwise, these are all.
+	 * They begin with whole groups of four pixels. WAY_LANCZOS always needs all. */
+	Window above, below;
 	Rect changed;
 } Filter;
 
@@ -151,13 +154,16 @@ typedef struct Filter {
 
 #define FILTER_SIDES(f) ((f)->out_w >= 1 && (f)->out_w <= (f)->w && (f)->w <= MOST_SAMPLES && \
 	(f)->out_h >= 1 && (f)->out_h <= (f)->h && (f)->h <= MOST_SAMPLES && (f)->orientation >= 1 && (f)->orientation <= 8)
+#define COLUMN_GROUPS(columns, w) ((columns).start >= 0 && (columns).start < (columns).end && (columns).end <= (w) && \
+	(columns).start % 4 == 0 && ((columns).end % 4 == 0 || (columns).end == (w)))
 #define FILTER_SIZES(f) (FILTER_SIDES(f) && (f)->way >= WAY_COPY && (f)->way <= WAY_LANCZOS && \
 	((f)->way != WAY_COPY || ((f)->w == (f)->out_w && (f)->h == (f)->out_h)) && \
 	((f)->way != WAY_HALF || ((f)->w == 2 * (f)->out_w && (f)->h == 2 * (f)->out_h)) && \
 	((f)->way != WAY_AREA || (AREAS((f)->x) && AREAS((f)->y) && (f)->y.src == (f)->h && (f)->y.dst == (f)->out_h)))
 
 /* The numbers change with each source row. Between two calls: */
-#define FILTER_STATE(f) ((f)->fed >= 0 && (f)->fed <= (f)->h && (f)->done >= 0 && (f)->done <= (f)->out_h && \
+#define FILTER_CHOICE(f) (COLUMN_GROUPS((f)->above, (f)->w) && COLUMN_GROUPS((f)->below, (f)->out_w))
+#define FILTER_STATE(f) (FILTER_CHOICE(f) && (f)->fed >= 0 && (f)->fed <= (f)->h && (f)->done >= 0 && (f)->done <= (f)->out_h && \
 	((f)->way != WAY_COPY || (f)->done == (f)->fed) && \
 	((f)->way != WAY_HALF || (f)->done == (f)->fed / 2) && \
 	((f)->way != WAY_AREA || (((f)->done == (f)->out_h || (f)->next == (f)->fed) && AREA_TOTAL(f))) && \
@@ -237,6 +243,6 @@ Rect resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture
 PROMISE(
 	needs(FILTER(f) && PRODUCT(f->w, f->h) <= 1 << 26 && object(pixels, 4 * PRODUCT(f->w, f->h)) && FILTER_RESULT(f, picture))
 	needs(IN_CANVAS(part, f->w, f->h))
-	writes(whole(picture), f->update, FILTER_CHANGES(f))
+	writes(whole(picture), f->update, f->above, f->below, FILTER_CHANGES(f))
 	gives(FILTER_STATE(f) && IN_RESULT(f, returned))
 );

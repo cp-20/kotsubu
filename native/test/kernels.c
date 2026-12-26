@@ -1060,7 +1060,7 @@ resize_finish(int16_t *sums, Pair *pairs, int each, int total, int sum, int poin
 {
 	const Areas area = { .src = sum, .dst = 1, .whole = 1, .most = COLUMNS_MOST };
 	const Areas point = { .src = COLUMNS_MOST, .dst = 1, .points = 1, .whole = sum, .most = COLUMNS_MOST };
-	const Filter f = { .sums = sums, .columns = pairs, .column_pairs = each, .total = total, .line = line, .out_w = n,
+	const Filter f = { .sums = sums, .columns = pairs, .column_pairs = each, .total = total, .line = line, .out_w = n, .below = { 0, n },
 		.x = points ? point : area };
 	(clear ? finish_clear : finish_opaque)(&f);
 }
@@ -1105,12 +1105,12 @@ resize_down(const int16_t *rows, const Pair *pairs, int each, uint8_t *line, int
 	lanczos_rows(&f, rows, pairs);
 }
 
-/* Put row y of a new picture into its place, and find what that changes, in
- * addition to what has changed before. */
+/* Put the pixels from `start` to `end` of row y of a new picture into their
+ * places, and find what that changes, in addition to what has changed before. */
 PROVE void
-resize_place(const uint8_t *row, uint8_t *out, int w, int h, int y, int orientation, Rect *changed)
+resize_place(const uint8_t *row, uint8_t *out, int w, int h, int y, int orientation, Rect *changed, int start, int end)
 {
-	Filter f = { .out_w = w, .out_h = h, .orientation = orientation, .done = y, .update = 1, .changed = *changed };
+	Filter f = { .out_w = w, .below = { start, end }, .out_h = h, .orientation = orientation, .done = y, .update = 1, .changed = *changed };
 	place_row(&f, row, out);
 	*changed = f.changed;
 }

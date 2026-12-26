@@ -34,8 +34,8 @@ export const NEVER = [
     ["decode_rows", "true: (i32.eq (local.get *) (i32.const 7))", PAIR],
     ["repeats", "true: (i32.eq * (i32.const 8192))", "Nobody can look at 8192 equal rows here."],
     ["repeats", "true: (i32.ge_u (local.get *) (local.get *))", PIXEL],
-    ["finish_clear", "false: (local.get $15)", PAIRS],
-    ["finish_opaque", "false: (local.get $14)", PAIRS],
+    ["finish_clear", "false: (local.get $13)", PAIRS],
+    ["finish_opaque", "false: (local.get $13)", PAIRS],
     ["memcmp", "true: (i32.and (i32.or (local.get *) (local.get *)) (i32.const 3))", BYTES],
     ["memcmp", "false: (i32.eqz (local.get *))", BYTES],
     ["memcmp", "false: (local.tee * (i32.sub (local.get *) (i32.const 1)))", BYTES],
@@ -45,6 +45,8 @@ export const NEVER = [
     ["marks_join", "false: (i32.gt_s (local.get *) (i32.const 0))", "Nobody joins no rows."],
     ["join_indices", "true: (i32.gt_u *", "All rows are in the plane."],
     ["join_indices", "false: (i32.le_u *", "All rows are in the plane."],
+    ["place_row", "true: (i32.le_s (local.get *) (local.get *))", "At least one column is chosen."],
+    ["place_row", "true: (local.get $15)", "Only rows whose pixels stay next to each other are compared with vectors up to their end, and those aren't mirrored."],
     ["place_row", "false: (i32.ne * (i32.const 1))", "Rows whose pixels stay next to each other are copied at once."],
     ["average_canvas_row", "true: (local.*", WEIGHT],
     ["average_canvas_row", "false: (i32.gt_s *", WEIGHT],
@@ -151,7 +153,7 @@ export const TESTED = [
         "true: (i32.eqz (local.get $))",
     ]],
     ["png_rows", REFUSED, [
-        "false: (i32.eqz (local.tee $ (call $reader (local.get $) (i32.add (local.get $) (i32.const 252)) * (local.get $) (local.get $))))",
+        "false: (i32.eqz (local.tee $ (call $reader (local.get $) (i32.add (local.get $) (i32.const 268)) * (local.get $) (local.get $))))",
     ]],
     ["plan_image", PICTURES, [
         "true: (i32.load offset=44 (local.get $))",

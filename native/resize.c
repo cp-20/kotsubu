@@ -394,7 +394,7 @@ typedef struct {
 #define GROUP(g, count) (CHOSEN(g, 0, count) && CHOSEN(g, 1, count) && CHOSEN(g, 2, count) && CHOSEN(g, 3, count) && (g).sum >= 0)
 #define CHOSEN(g, i, count) ((g).row[i] >= 0 && (g).row[i] < (count))
 /* What the proofs have to know about a filter for areas */
-#define AREA_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && (f)->way == WAY_AREA && object((f)->sums, WIDE_ROW((f)->w)))
+#define AREA_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && (f)->way == WAY_AREA && object((f)->sums, WIDE_ROW((f)->w)))
 
 /* Kernels read and write four pixels at a time. Copy the last ones, because
  * nothing may follow them. clear: how many times to add a translucent
@@ -409,10 +409,10 @@ PROMISE(
 	gives(f->total == before(f->total) + before(g->sum))
 )
 {
-	const int whole = f->w & ~3, rest = f->w & 3, start = !f->total;
+	const int from = f->above.start, whole = f->above.end & ~3, rest = f->above.end & 3, start = !f->total;
 	const uint32_t at[4] = { row_offset(g->row[0], count, stride), row_offset(g->row[1], count, stride),
 		row_offset(g->row[2], count, stride), row_offset(g->row[3], count, stride) };
-	add_part(rows, at, g->weight, g->n, clear, f->sums, whole, start);
+	add_part(rows + 4 * from, at, g->weight, g->n, clear, f->sums + 4 * from, whole - from, start);
 	if (rest) {
 		uint32_t tails[4][4] = { 0 };
 		for (int i = 0; i < 4; i++)
@@ -569,7 +569,7 @@ PROMISE(needs(AREA_COLUMNS(f) && pairs == f->column_pairs) writes(whole(f->line)
 {
 	const int16_t *const sums = f->sums;
 	const Pair *const table = f->columns, *at = table;
-	const int n = f->out_w, sum = areas_sum(&f->x);
+	const int n = f->out_w, from = f->below.start, end = f->below.end, sum = areas_sum(&f->x);
 	const uint32_t all = product(PADDED(n), pairs);
 	uint8_t *line = f->line;
 	const Finish k = FINISH(1.f / (f->total * sum));
@@ -577,11 +577,14 @@ PROMISE(needs(AREA_COLUMNS(f) && pairs == f->column_pairs) writes(whole(f->line)
 	(void) product(0, pairs);
 	WALKS(at);
 	WALKS(line);
-	for (int x = 0; x < n; x += 4, line += 16)
+	inside(from, 4, PADDED(n), pairs);
+	at += product(from, pairs);
+	line += 4 * from;
+	for (int x = from; x < end; x += 4, line += 16)
 	LOOP(
 		writes(x, at, line, whole(line))
-		keeps(x >= 0 && x % 4 == 0 && x <= PADDED(n) && WALKED(at, sizeof(Pair) * PRODUCT(x, pairs)) && WALKED(line, 4 * x))
-		lessens(PADDED(n) - x)
+		keeps(x >= from && x % 4 == 0 && x <= PADDED(end) && WALKED(at, sizeof(Pair) * PRODUCT(x, pairs)) && WALKED(line, 4 * x))
+		lessens(PADDED(end) - x)
 	)
 	{
 		inside(x, 4, PADDED(n), pairs);
@@ -862,7 +865,7 @@ PROMISE(
 }
 
 /* What the proofs have to know about a filter for Lanczos */
-#define LANCZOS_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && (f)->way == WAY_LANCZOS && \
+#define LANCZOS_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && (f)->way == WAY_LANCZOS && \
 	(f)->row_pairs >= 1 && (f)->row_pairs <= MOST_PAIRS && FILTER_BLOCKS(f))
 #define LINES(f, rows, n) (PRODUCT(n, PADDED((f)->out_w)) <= 1 << 28 && object(rows, 8 * PRODUCT(n, PADDED((f)->out_w))))
 
@@ -1164,7 +1167,7 @@ PROMISE(
 	return line_start(along, w, h) + line;
 }
 
-#define NEW_LINE(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && IN_RESULT(f, (f)->changed))
+#define NEW_LINE(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && IN_RESULT(f, (f)->changed))
 
 /* Add the pixels of a row which differ to the rectangle of changes. */
 static void
@@ -1176,7 +1179,7 @@ PROMISE(
 )
 {
 	const int w = f->out_w, h = f->out_h, orientation = f->orientation;
-	int a = 0, b = w - 1;
+	int a = f->below.start, b = f->below.end - 1;
 	exchanged(w, h);
 	if (orientation == 1 || orientation == 4) {
 		const uint32_t *const same = old + line_start(line, h, w);
@@ -1205,7 +1208,7 @@ PROMISE(
 	gives(f->done == before(f->done) + 1 && IN_RESULT(f, f->changed))
 )
 {
-	const int w = f->out_w, h = f->out_h, orientation = f->orientation, y = f->done++;
+	const int w = f->out_w, h = f->out_h, orientation = f->orientation, y = f->done++, first = f->below.start, end = f->below.end;
 	/* Orientations 3, 4, 6 and 7 begin with the last row. */
 	const int line = 0xd8 >> orientation & 1 ? h - 1 - y : y;
 	const uint32_t *const from = (const uint32_t *) row;
@@ -1214,16 +1217,16 @@ PROMISE(
 		note_changes(f, from, to, line);
 	exchanged(w, h);
 	if (orientation == 1 || orientation == 4) {
-		memcpy(to + line_start(line, h, w), from, 4 * w);
+		memcpy(to + line_start(line, h, w) + first, from + first, 4 * (end - first));
 		return;
 	}
-	uint32_t at = pixel_place(0, line, w, h, orientation);
+	uint32_t at = pixel_place(first, line, w, h, orientation);
 	const int step = PLACE_STEP(h, orientation);
-	for (int x = 0; x < w; x++, at += step)
+	for (int x = first; x < end; x++, at += step)
 	LOOP(
 		writes(x, at, whole(out))
-		keeps(x >= 0 && x <= w && (x == w || at == PLACE(x, line, w, h, orientation)))
-		lessens(w - x)
+		keeps(x >= first && x <= end && (x == w || at == PLACE(x, line, w, h, orientation)))
+		lessens(end - x)
 	)
 	{
 		(void) pixel_place(x, line, w, h, orientation); /* only for the proof */
@@ -1245,14 +1248,14 @@ half_pixels(const uint8_t *rows, const uint8_t *held, size_t stride, uint8_t *ou
 static void
 half_row(const Filter *f, const uint8_t *rows, size_t stride)
 PROMISE(
-	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && f->way == WAY_HALF && object(f->held, 4 * f->w) && NEW_ROW(f))
+	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && f->way == WAY_HALF && object(f->held, 4 * f->w) && NEW_ROW(f))
 	needs(stride <= 1 << 16 && object(rows, (f->fed & 1 ? 0 : stride) + 4 * f->w))
 	writes(whole(f->line))
 )
 {
-	const int whole = f->out_w & ~3, rest = f->out_w & 3;
+	const int from = f->below.start, whole = f->below.end & ~3, rest = f->below.end & 3;
 	const uint8_t *const held = f->fed & 1 ? f->held : NULL;
-	half_pixels(rows, held, stride, f->line, whole, f->alpha);
+	half_pixels(rows + 8 * from, held ? held + 8 * from : NULL, stride, f->line + 4 * from, whole - from, f->alpha);
 	if (rest) {
 		uint32_t tails[2][8] = { 0 };
 		memcpy(tails[0], (held ? held : rows) + 8 * whole, 8 * rest);
@@ -1683,7 +1686,7 @@ resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *o
 static void
 restart(Filter *f)
 PROMISE(
-	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f))
+	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f))
 	needs(f->way != WAY_LANCZOS || (f->row_pairs >= 1 && f->row_pairs <= MOST_PAIRS && FILTER_BLOCKS(f) && FILTER_DOWN(f)))
 	writes(f->fed, f->next, f->done, f->first, f->window, f->total, f->clear, f->added, f->side, f->lines, f->changed)
 	gives(FILTER_STATE(f))
@@ -1703,12 +1706,54 @@ resize_frame(Filter *f, const uint8_t *pixels, uint8_t *out)
 	resize_rows(f, pixels, 4 * f->w, f->h, out);
 }
 
+/* ---- Updates ---- */
+
+static void
+all_columns(Filter *f)
+PROMISE(
+	needs(object(f, sizeof(Filter)) && f->w >= 1 && f->out_w >= 1)
+	writes(f->above, f->below)
+	gives(FILTER_CHOICE(f))
+)
+{
+	f->above = (Window) { 0, f->w };
+	f->below = (Window) { 0, f->out_w };
+}
+
+/* Whole groups of four columns which contain these */
+static Window
+column_groups(Window columns, int w)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && columns.start >= 0 && columns.start < columns.end && columns.end <= w)
+	writes()
+	gives(COLUMN_GROUPS(returned, w) && returned.start <= columns.start && returned.end >= columns.end)
+)
+{
+	const int end = PADDED(columns.end);
+	return (Window) { columns.start & ~3, end < w ? end : w };
+}
+
+/* Choose the new columns which can change if these ones of the source do, and all columns above them. */
+static void
+choose_columns(Filter *f, int start, int end)
+PROMISE(
+	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && f->way != WAY_LANCZOS && start >= 0 && start < end && end <= f->w)
+	writes(f->above, f->below)
+	gives(FILTER_CHOICE(f))
+)
+{
+	f->below = column_groups(samples_above(start, end, f->w, f->out_w), f->out_w);
+	f->above = column_groups(samples_above(f->below.start, f->below.end, f->out_w, f->w), f->w);
+}
+
 Rect
 resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 {
 	if (rect_empty(part))
 		return (Rect) { 0 };
 	f->update = 1;
+	if (f->way != WAY_LANCZOS)
+		choose_columns(f, part.x, part.x + part.w);
 	if (f->way == WAY_LANCZOS || part.h == f->h)
 		resize_frame(f, pixels, picture);
 	else {
@@ -1734,6 +1779,7 @@ resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 		resize_rows(f, pixels + product(from.start, stride), stride, n, picture);
 	}
 	f->update = 0;
+	all_columns(f);
 	return f->changed;
 }
 
@@ -1837,7 +1883,8 @@ resize_new(int w, int h, int out_w, int out_h, int orientation, int alpha, int p
 	Filter *const f = calloc(1, sizeof(*f));
 	if (!f)
 		return NULL;
-	*f = (Filter) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .orientation = orientation, .alpha = !!alpha };
+	*f = (Filter) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .orientation = orientation, .alpha = !!alpha,
+		.above = { 0, w }, .below = { 0, out_w } };
 	if (!allocate(f, pad_x, pad_y, kernel)) {
 		resize_free(f);
 		return NULL;

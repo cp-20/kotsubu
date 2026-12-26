@@ -3882,19 +3882,21 @@ function oriented(orientation, x, y, w, h) {
     return { place: [[x, y], [left, y], [left, up], [x, up], [y, x], [up, x], [up, left], [y, left]][orientation - 1], width: orientation >= 5 ? h : w };
 }
 
-// A row goes to its place, and the smallest rectangle around all pixels which have changed so far is noted.
-proof("RESIZE", [...range(1, 9).flatMap(orientation => (orientation === 1 ? [1, 2, 5, 8] : [1, 3]).map(w => [orientation, w, []])), [2, 8, []], [1, 3, [1, 0, 1, 1]], [6, 3, [0, 2, 3, 1]]],
-    function* resize_place(execute, orientation, w, changed) {
+// The chosen columns of a row go to their places, and all others stay. The smallest rectangle around all pixels which have changed so far is noted.
+proof("RESIZE", [...range(1, 9).flatMap(orientation => (orientation === 1 ? [1, 2, 5, 8] : [1, 3]).map(w => [orientation, w, []])), [2, 8, []], [2, 12, []], [1, 3, [1, 0, 1, 1]], [6, 3, [0, 2, 3, 1]],
+    [1, 8, [], 1, 7], ...range(2, 9).map(orientation => [orientation, 4, [], 1, 3])],
+    function* resize_place(execute, orientation, w, changed, start = 0, end = w) {
         const h = 3, y = 1;
         const prepare = m => {
             m.row = samples(m, "x", IN, w, 32);
             m.old = samples(m, "old", OUT, w * h, 32);
             m.write(LAST, changed.length ? changed : [0, 0, 0, 0], 32);
-            return [IN, OUT, w, h, y, orientation, LAST];
+            return [IN, OUT, w, h, y, orientation, LAST, start, end];
         };
         for (const m of execute(prepare)) {
             const places = new Map(), { width } = oriented(orientation, 0, 0, w, h);
             for (const [x, value] of m.row.entries()) {
+                if (x < start || x >= end) continue;
                 const [column, row] = oriented(orientation, x, y, w, h).place;
                 places.set(row * width + column, value);
             }
