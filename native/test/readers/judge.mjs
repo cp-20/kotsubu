@@ -11,6 +11,8 @@
 //     this for lossy WebP files which become new ones.
 //   - Opaque GIF animations become brightness and colors at once, without any pixels between. Then these
 //     are the smaller pictures, and judge-gif.c makes them.
+//   - A lossy animation can leave out what nobody sees. The rule for that is here once more, so the pictures
+//     for which its screens stand are known, too.
 //   - The source can have losses, too. Then a conversion to PNG shows the pixels of its frames.
 // Nobody has to believe in them. If any of them make all claims true, the result is right.
 //
@@ -20,7 +22,7 @@
 // The definition also has to notice mistakes. So the result for another picture or for other options has
 // to be wrong for the first ones.
 import { execFile } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -29,7 +31,7 @@ import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { codec } from "../../../dist/engine/node.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import raster from "../../../dist/wasm/raster.mjs";
-import { bmpFile, chance, gifFile, jpegFile, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
+import { bmpFile, chance, film, gifFile, jpegFile, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
@@ -122,16 +124,73 @@ function cut({ w, data }, [left, top, across, down], side) {
         for (let x = 0; x < size[0]; x++) out[size[0] * y + x] = data[w * (top + Math.min(y, down - 1)) + left + Math.min(x, across - 1)];
     return plane(out, ...size);
 }
+
+/* ---- What a lossy animation leaves out ---- */
+
+const table = readFileSync(new URL("../../vp8/tables.h", import.meta.url), "utf8").match(/vp8_ac_steps\[128\] = \{([^}]*)/)[1].split(",").map(Number);
+const stepOf = quality => table[Math.min(127, Math.max(0, Math.floor(127 * (1 - Math.cbrt(quality < 75 ? quality / 150 : quality / 50 - 1)))))];
+
+// Each frame is a list of planes { w, h, data, across, down, most, sum }: groups with these sides, where a single value and
+// their sum may differ by so much. A block of 8 × 2 pixels keeps its last values if that is so for all of its groups.
+// Twice in a row, nearly all blocks had to change: then the next frame has all of its new values, or those of the blocks
+// where the source changed (`always`).
+function leaveOut(frames, w, h, always) {
+    let last = frames[0]?.map(p => Buffer.alloc(p.data.length)), before, busy = 0;
+    return frames.map(planes => {
+        const blocks = [];
+        let active = 0;
+        for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 8) {
+            const groups = planes.map(p => {
+                const left = x * p.across >> 3, top = y * p.down >> 1, all = [];
+                for (let k = 0; k < p.across * p.down; k++) all.push(Math.min(top + Math.floor(k / p.across), p.h - 1) * p.w + Math.min(left + k % p.across, p.w - 1));
+                return all;
+            });
+            const looks = planes.every((p, i) => {
+                const off = groups[i].map(at => p.data[at] - last[i][at]);
+                // At the end of a row, a color has values behind the picture.
+                const most = p.partial !== undefined && x + 8 > w ? p.partial : p.most;
+                return off.every(v => Math.abs(v) <= most) && Math.abs(off.reduce((a, b) => a + b, 0)) <= p.sum;
+            });
+            active += !looks;
+            blocks.push([groups, looks]);
+        }
+        const all = busy === 2;
+        for (const [groups, looks] of blocks) {
+            if (looks && !(all && (always || planes.some((p, i) => groups[i].some(at => p.data[at] !== before[i].data[at]))))) continue;
+            planes.forEach((p, i) => groups[i].forEach(at => last[i][at] = p.data[at]));
+        }
+        busy = 10 * active < 9 * blocks.length ? 0 : Math.min(2, busy + 1);
+        before = planes;
+        return last.map(data => Buffer.from(data));
+    });
+}
+// Of brightness and colors. They have a copy of the last value behind their end.
+function leaveVideo(videos, [w, h], quality, always) {
+    const step = stepOf(quality), half = Math.floor(step / 4);
+    const rules = [{ across: 8, down: 2, most: half, sum: Math.floor(step / 2) }, ...Array(2).fill({ across: 4, down: 1, most: Math.floor(step / 8), partial: Math.floor(step / 16), sum: half })];
+    return leaveOut(videos.map(planes => planes.map((p, i) => ({ ...p, ...rules[i] }))), w, h, always).map((all, k) => all.map((data, i) => ({ ...videos[k][i], data })));
+}
+// Of pixels: a plane for each part. More than 31 would also be allowed, but never happens.
+function leavePixels(screens, quality, always) {
+    const { w, h } = screens[0], step = stepOf(quality), rule = { w, h, across: 8, down: 2, most: Math.min(31, Math.floor(step / 4)), sum: Math.floor(step / 2) };
+    const frames = screens.map(({ pixels }) => [0, 1, 2, 3].map(c => ({ ...rule, ...c === 3 && { most: 0 }, data: Buffer.from({ length: w * h }, (_, i) => c < 3 && !pixels[4 * i + 3] ? 0 : pixels[4 * i + c]) })));
+    return leaveOut(frames, w, h, always).map(all => ({ w, h, pixels: Buffer.from({ length: 4 * w * h }, (_, i) => all[i % 4][i >> 2]) }));
+}
+
 // What this means for all screens and the frames of a result, for both kernels
-async function filmed(input, size, goal, to) {
+async function filmed(input, size, goal, to, quality) {
     const screens = await shown(input), same = size[0] === goal[0] && size[1] === goal[1];
     if (goal[0] > size[0] || goal[1] > size[1] || screens.some(({ pixels }) => pixels.some((a, i) => i % 4 === 3 && a < 255))) return [];
-    return ["average", "two"].map((kernel, two) => {
+    return ["average", "two"].flatMap((kernel, two) => {
         const videos = screens.map(screen => video(screen, goal, two));
-        return Buffer.concat([u32(8, 0, 1), list([]), same ? list([]) : list([reduction(kernel, size, goal, 254)]),
-            list(videos.map(planes => Buffer.concat([u32(1), ...planes.map(({ w, h, data }) => plane(data, w, h))]))),
-            list(to.map(({ place: [left, top, w, h], lossy }, i) => list(!lossy || !videos[i] ? [] : videos[i].map((plane, k) =>
-                k ? cut(plane, [left >> 1, top >> 1, w + 1 >> 1, h + 1 >> 1], 8) : cut(plane, [left, top, w, h], 16)))))]);
+        const all = list(videos.map(planes => Buffer.concat([u32(1), ...planes.map(({ w, h, data }) => plane(data, w, h))])));
+        return [false, true].map(always => {
+            const left = leaveVideo(videos, goal, quality, always);
+            return Buffer.concat([u32(8, 0, 1), list([]), same ? list([]) : list([reduction(kernel, size, goal, 254)]), all,
+                list(to.map(({ place: [x, y, w, h], lossy }, i) => list(!lossy || !left[i] ? [] : left[i].map((plane, k) =>
+                    k ? cut(plane, [x >> 1, y >> 1, w + 1 >> 1, h + 1 >> 1], 8) : cut(plane, [x, y, w, h], 16))))),
+                list(left.map(planes => Buffer.concat([u32(1), ...planes.map(({ w, h, data }) => plane(data, w, h))])))]);
+        });
     });
 }
 
@@ -141,7 +200,7 @@ async function photo(input, { format, quality }, { width: w, height: h }, to) {
     const all = look(input, (file, size) => parts._photo(file, size, ["webp", "png", "jpeg", "baseline-jpeg"].indexOf(format), quality, w, h, !to.some(({ lossy }) => lossy)));
     if (!all) throw new Error("The reader refuses a photo.");
     const last = all.readInt32LE(0) ? [] : [list(await Promise.all(to.filter(frame => frame.lossy).map(frame => targets(frame, { w, h, pixels: all.subarray(-4 * w * h) }))))];
-    return [Buffer.concat([all.subarray(4), ...last])];
+    return [Buffer.concat([all.subarray(4), ...last, list([])])];
 }
 
 // Everything between a source and its result, once for each kernel
@@ -156,12 +215,18 @@ async function between({ input, size, turned, options, convert }, result) {
     const larger = goal[0] > w || goal[1] > h, own = turned ? { width: h, height: w } : { width: w, height: h };
     if (input[0] === 255) return photo(input, options, larger ? own : result, to);
     const planes = from[0]?.lossy && to[0]?.lossy && result.format === "webp" && look(input, (file, size) => parts._video(file, size, result.width, result.height));
-    if (planes) return [planes];
+    if (planes) return [Buffer.concat([planes, list([])])];
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
     const screens = to.some(frame => frame.lossy) ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
-    const last = [list(screens.map(screen => Buffer.concat([u32(0), picture(screen)]))), list(screens.length ? await Promise.all(to.map((frame, i) => targets(frame, screens[i] ?? screens[0]))) : [])];
-    const ways = reductions(size, goal, result.frames > 1).map(all => Buffer.concat([u32(8, 0, 1), list(frames), all, ...last]));
-    return input[0] === 71 && result.frames > 1 && screens.length ? [...await filmed(input, size, goal, to), ...ways] : ways;
+    const all = pictures => list(pictures.map(screen => Buffer.concat([u32(0), picture(screen)])));
+    const aims = async pictures => list(pictures.length ? await Promise.all(to.map((frame, i) => targets(frame, pictures[i] ?? pictures[0]))) : []);
+    const ways = [Buffer.concat([await aims(screens), list([])])], quality = options.quality ?? 80;
+    if (result.frames > 1 && screens.length && quality < 100) for (const always of [false, true]) {
+        const left = leavePixels(screens, quality, always);
+        ways.push(Buffer.concat([await aims(left), all(left)]));
+    }
+    const some = reductions(size, goal, result.frames > 1).flatMap(weights => ways.map(way => Buffer.concat([u32(8, 0, 1), list(frames), weights, all(screens), way])));
+    return input[0] === 71 && result.frames > 1 && screens.length && quality < 100 ? [...await filmed(input, size, goal, to, quality), ...some] : some;
 }
 
 /* ---- Random jobs ---- */
@@ -195,7 +260,8 @@ const unusual = () => {
 function describe() {
     const kind = one(["png", "png", "gif", "recording", "bmp", "webp", "mixed", "jpeg", "photo", "photo", "rare"]), side = some(8) ? 48 : 150;
     const rules = { simple: kind === "gif", opaque: ["bmp", "photo", "rare"].includes(kind), even: kind === "mixed" };
-    const m = kind === "recording" ? recording(random, side) : movie(random, ["bmp", "jpeg", "photo", "rare"].includes(kind) || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
+    const noisy = ["png", "gif", "recording", "webp"].includes(kind) && !some(3);
+    const m = noisy ? film(random, side, kind === "recording") : kind === "recording" ? recording(random, side) : movie(random, ["bmp", "jpeg", "photo", "rare"].includes(kind) || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
     if (!["png", "photo", "rare"].includes(kind)) m.orientation = 1;
     const formats = ["webp", "webp", "png"];
     if (m.frames.length === 1) formats.push("jpeg", "baseline-jpeg");

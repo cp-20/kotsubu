@@ -73,6 +73,9 @@ def weight (f : File) : Input Int := do
 
 def weights (f : File) : Input Weights := do return { first := ← number f, values := ← several f (weight f) }
 
+def reduced (f : File) : Input Reduced := do
+  if (← number f) = 1 then return .planes (← plane f) (← plane f) (← plane f) else return .pixels (← picture f)
+
 /-- Everything in the order of `Between` -/
 def evidence (f : File) : Input Between := do
   let yes := choice f [false, true]
@@ -83,9 +86,9 @@ def evidence (f : File) : Input Between := do
     frames := ← several f (picture f)
     reductions := ← several f do
       return { kernel := ← choice f [.average, .lanczos, .two], across := ← several f (weights f), down := ← several f (weights f) }
-    reduced := ← several f do
-      if ← yes then return .planes (← plane f) (← plane f) (← plane f) else return .pixels (← picture f)
-    targets := ← several f (several f (plane f)) }
+    reduced := ← several f (reduced f)
+    targets := ← several f (several f (plane f))
+    shown := ← several f (reduced f) }
 
 /-- The pixels of a picture that has them without losses -/
 def pixels : Step → Option Picture

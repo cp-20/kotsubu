@@ -154,6 +154,13 @@ PROMISE(MARKS_ROW(row, x, end, marks) needs(x < end && end - x < 4))
 	memcpy(row + x, old, 4 * (end - x));
 }
 
+/* Zero for transparent pixels */
+INLINE vec
+seen_color(vec pixels)
+{
+	return wasm_v128_and(pixels, wasm_u32x4_gt(pixels, SPLAT32(0xffffff)));
+}
+
 /* Are 8 × 2 pixels so close to the old ones that nobody sees a difference? */
 INLINE int
 pixels_look_same(const Slack *s, const vec now[4], const vec old[4])
@@ -162,8 +169,10 @@ pixels_look_same(const Slack *s, const vec now[4], const vec old[4])
 	const vec most = wasm_v128_and(wasm_u8x16_min(wasm_v128_load8_splat(&s->each), SPLAT8(31)), SPLAT32(0xffffff));
 	vec over = SPLAT32(0), sums = SPLAT32(0);
 	for (int i = 0; i < 4; i++) {
-		over = wasm_v128_or(over, wasm_u8x16_sub_sat(wasm_v128_or(wasm_u8x16_sub_sat(now[i], old[i]), wasm_u8x16_sub_sat(old[i], now[i])), most));
-		sums = wasm_i8x16_add(sums, wasm_i8x16_sub(now[i], old[i]));
+		/* Nobody sees the color of a transparent pixel. */
+		const vec a = seen_color(now[i]), b = seen_color(old[i]);
+		over = wasm_v128_or(over, wasm_u8x16_sub_sat(wasm_v128_or(wasm_u8x16_sub_sat(a, b), wasm_u8x16_sub_sat(b, a)), most));
+		sums = wasm_i8x16_add(sums, wasm_i8x16_sub(a, b));
 	}
 	if (wasm_v128_any_true(over))
 		return 0;
