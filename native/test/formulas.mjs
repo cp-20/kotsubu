@@ -3749,7 +3749,7 @@ proof("RESIZE", [[0], [1]], function* resize_widen(execute, alpha) {
 
 // Sums of blocks begin with nothing, which is -32768 with alpha.
 proof("RESIZE", [[0], [1]], function* resize_start(execute, alpha) {
-    for (const n of [0, 8, 24]) {
+    for (const n of [0, 8, 24, 64, 72]) {
         const prepare = m => {
             m.scratch(OUT, 2 * n);
             return [OUT, n, alpha];
