@@ -114,6 +114,36 @@ guess_from(const int filter, vec left, vec up, vec corner)
  * alpha is garbage until the end. */
 #define WIDE KEPT8(2, -1, 1, -1, 0, -1, 3, -1, 6, -1, 5, -1, 4, -1, 7, -1)
 
+/* Which bits occur in the next 16 pixels of RGBA differences? */
+INLINE vec
+any_raw(const uint8_t *p)
+{
+	const vec a = wasm_v128_or(wasm_v128_load(p), wasm_v128_load(p + 16));
+	const vec b = wasm_v128_or(wasm_v128_load(p + 32), wasm_v128_load(p + 48));
+	return wasm_v128_or(a, b);
+}
+
+/* Once left equals corner, Paeth predicts the pixel above, so a run of
+ * zeros copies that row. Average does too when the color stays the same
+ * in the upper row and at the start of both rows. */
+INLINE int
+predicts_above(vec left, vec corner, const uint8_t *above, int filter, int both)
+{
+	if (wasm_v128_any_true(wasm_v128_xor(left, corner)))
+		return 0;
+	if (filter == PAETH)
+		return 1;
+	const vec p = wasm_u8x16_narrow_i16x8(left, left);
+	const vec pixel = wasm_i32x4_shuffle(p, p, 0, 0, 0, 0);
+	if (both && wasm_v128_any_true(wasm_v128_xor(p, pixel)))
+		return 0;
+	const vec a = wasm_v128_xor(wasm_v128_load(above), pixel);
+	const vec b = wasm_v128_xor(wasm_v128_load(above + 16), pixel);
+	const vec c = wasm_v128_xor(wasm_v128_load(above + 32), pixel);
+	const vec d = wasm_v128_xor(wasm_v128_load(above + 48), pixel);
+	return !wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)));
+}
+
 /* Undo Paeth or the average in two rows at the same time. The first one is a pixel
  * ahead, so its last result is already above the next pixel of the second one. */
 INLINE void
@@ -125,27 +155,45 @@ undo_two_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint
 	/* The low half belongs to the first row. */
 	vec corner = wasm_u16x8_extend_low_u8x16(load_pixel(above));
 	vec left = wasm_i8x16_add(filter == PAETH ? corner : wasm_u16x8_shr(corner, 1), pick(load_pixel(in), wide));
-	for (int x = 0; x < bytes; x += 4)
-	LOOP(
-		writes(x, in, second, corner, left, whole(a))
-		keeps(x >= 0 && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
-		keeps(together(second, row) && moved(second, row) == r->stride + moved(in, row))
-		lessens(bytes - x)
-	)
+#define TWO_PIXELS() LOOP( \
+	writes(x, in, second, corner, left, whole(a)) \
+	keeps(x >= 0 && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
+	keeps(together(second, row) && moved(second, row) == r->stride + moved(in, row)) \
+	lessens(bytes - x) \
+)
+	for (int x = 0; x < bytes;)
+	TWO_PIXELS()
 	{
-		remember(in, row);
-		remember(second, row);
-		in += step;
-		const vec raw = pick(wasm_v128_load32_lane(second, load_pixel(in), 1), wide);
-		second += step;
-		const vec up = low_halves(wasm_u16x8_extend_low_u8x16(load_pixel(above + x + 4)), left);
-		const vec next = wasm_i8x16_add(raw, guess_from(filter, left, up, corner));
-		const vec done = wasm_v128_or(wasm_u8x16_narrow_i16x8(left, next), opaque);
-		wasm_v128_store32_lane(a + x, done, 0);
-		wasm_v128_store32_lane(b + x, done, 3);
-		corner = up;
-		left = next;
+		if (step == 4 && x + 64 < bytes && predicts_above(left, corner, above + x + 4, filter, 1) &&
+			!wasm_v128_any_true(wasm_v128_or(any_raw(in + 4), any_raw(second)))) {
+			/* The ring can reuse the upper row for b. */
+			memmove(a + x, above + x, 64);
+			memmove(b + x, above + x, 64);
+			in += 64;
+			second += 64;
+			x += 64;
+			left = corner = wasm_u16x8_extend_low_u8x16(wasm_v128_load32_lane(above + x - 4, load_pixel(above + x), 1));
+			continue;
+		}
+		const int end = step == 4 && x + 64 < bytes ? x + 64 : bytes;
+		for (; x < end; x += 4)
+		TWO_PIXELS()
+		{
+			remember(in, row);
+			remember(second, row);
+			in += step;
+			const vec raw = pick(wasm_v128_load32_lane(second, load_pixel(in), 1), wide);
+			second += step;
+			const vec up = low_halves(wasm_u16x8_extend_low_u8x16(load_pixel(above + x + 4)), left);
+			const vec next = wasm_i8x16_add(raw, guess_from(filter, left, up, corner));
+			const vec done = wasm_v128_or(wasm_u8x16_narrow_i16x8(left, next), opaque);
+			wasm_v128_store32_lane(a + x, done, 0);
+			wasm_v128_store32_lane(b + x, done, 3);
+			corner = up;
+			left = next;
+		}
 	}
+#undef TWO_PIXELS
 }
 
 #define TWO_ROWS(r, row, above, a, b) PROMISE( \
@@ -178,19 +226,33 @@ PROMISE(
 	const uint8_t *in = row;
 	const vec wide = WIDE, opaque = r->opaque;
 	vec left = wasm_i32x4_splat(0), corner = left;
-	for (int x = 0; x < bytes; x += 4, in += step)
-	LOOP(
-		writes(x, in, left, corner, whole(out))
-		keeps(x >= 0 && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
-		lessens(bytes - x)
-	)
+#define ONE_PIXEL() LOOP( \
+	writes(x, in, left, corner, whole(out)) \
+	keeps(x >= 0 && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
+	lessens(bytes - x) \
+)
+	for (int x = 0; x < bytes;)
+	ONE_PIXEL()
 	{
-		remember(in, row);
-		const vec up = wasm_u16x8_extend_low_u8x16(load_pixel(above + x));
-		left = wasm_i8x16_add(pick(load_pixel(in), wide), guess_from(filter, left, up, corner));
-		corner = up;
-		wasm_v128_store32_lane(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(left, left), opaque), 0);
+		if (step == 4 && x + 64 <= bytes && predicts_above(left, corner, above + x, filter, 0) && !wasm_v128_any_true(any_raw(in))) {
+			memmove(out + x, above + x, 64);
+			in += 64;
+			x += 64;
+			left = corner = wasm_u16x8_extend_low_u8x16(load_pixel(above + x - 4));
+			continue;
+		}
+		const int end = step == 4 && x + 64 < bytes ? x + 64 : bytes;
+		for (; x < end; x += 4, in += step)
+		ONE_PIXEL()
+		{
+			remember(in, row);
+			const vec up = wasm_u16x8_extend_low_u8x16(load_pixel(above + x));
+			left = wasm_i8x16_add(pick(load_pixel(in), wide), guess_from(filter, left, up, corner));
+			corner = up;
+			wasm_v128_store32_lane(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(left, left), opaque), 0);
+		}
 	}
+#undef ONE_PIXEL
 }
 
 /* Undo the filter of a row of 8-bit RGB or RGBA, straight to BGRA. */
@@ -230,16 +292,30 @@ PROMISE(
 	else if (filter == SUB) {
 		const vec zero = wasm_i32x4_splat(0);
 		vec left = zero;
-		for (int x = 0; x < bytes; x += 16, in += step)
+		for (int x = 0; x < bytes;)
 		FOURS(left)
 		{
-			remember(in, row);
-			vec v = pick(wasm_v128_load(in), order);
-			v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 4, 5, 6));
-			v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 1, 4, 5));
-			v = wasm_i8x16_add(v, left);
-			left = wasm_i32x4_shuffle(v, v, 3, 3, 3, 3);
-			wasm_v128_store(out + x, wasm_v128_or(v, opaque));
+			if (step == 16 && x + 64 <= bytes && !wasm_v128_any_true(any_raw(in))) {
+				wasm_v128_store(out + x, left);
+				wasm_v128_store(out + x + 16, left);
+				wasm_v128_store(out + x + 32, left);
+				wasm_v128_store(out + x + 48, left);
+				in += 64;
+				x += 64;
+				continue;
+			}
+			const int end = step == 16 && x + 64 < bytes ? x + 64 : bytes;
+			for (; x < end; x += 16, in += step)
+			FOURS(left)
+			{
+				remember(in, row);
+				vec v = pick(wasm_v128_load(in), order);
+				v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 4, 5, 6));
+				v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 1, 4, 5));
+				v = wasm_i8x16_add(v, left);
+				left = wasm_i32x4_shuffle(v, v, 3, 3, 3, 3);
+				wasm_v128_store(out + x, wasm_v128_or(v, opaque));
+			}
 		}
 	}
 	else if (filter == PAETH)

@@ -661,6 +661,41 @@ check_unusual_files(void)
 	expect("a frame, but no animation", end(CONTROL(RGB(8)), 0), 0, PLAIN(8));
 }
 
+/* Long runs of zeros, with changes on either side of a group of 16.
+ * Check single rows and pairs, also when the ring wraps around. */
+static void
+check_flat_rows(void)
+{
+	enum { WIDE = 65, HIGH = 17, ROW = 4 * WIDE + 1 };
+	for (int filter = 1; filter <= 4; filter++) {
+		uint8_t rows[HIGH][ROW] = { 0 };
+		for (int y = 0; y < HIGH; y++) {
+			rows[y][0] = y ? filter : 1;
+			for (int c = 0; c < 4; c++) {
+				const int value = 55 * c + 23;
+				if (!y || filter == 1)
+					rows[y][1 + c] = value;
+				else if (filter == 3)
+					rows[y][1 + c] = (value + 1) / 2;
+			}
+			if (y >= 4)
+				rows[y][1 + 4 * (16 * (1 + y % 3) + y / 3 % 3 - 1) + y % 4] = 255;
+		}
+		File f = { 0 };
+		const uint8_t head[13] = { [3] = WIDE, [7] = HIGH, [8] = 8, [9] = 6 };
+		put(&f, "\211PNG\r\n\032\n", 8);
+		put_chunk(&f, "IHDR", head, 13);
+		uLongf size = compressBound(sizeof(rows));
+		uint8_t *const data = malloc(size);
+		compress(data, &size, rows[0], sizeof(rows));
+		put_chunk(&f, "IDAT", data, size);
+		put_chunk(&f, "IEND", NULL, 0);
+		check("flat rows", &f);
+		free(data);
+		free(f.data);
+	}
+}
+
 /* All values of a 16-bit sample, each as the upper and the lower bytes of a pixel */
 static void
 check_all_samples(void)
@@ -706,6 +741,7 @@ main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 800);
 	check_unusual_files();
+	check_flat_rows();
 	check_all_samples();
 	for (int i = 0; i < n; i++) {
 		char name[100];

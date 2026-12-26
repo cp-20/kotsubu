@@ -417,30 +417,38 @@ row_kind(const uint8_t *row, int w)
 PROMISE(needs(w >= 1 && w <= MOST_SAMPLES && object(row, 4 * w)) writes())
 {
 	const vec opaque = SPLAT32(0xff000000), zero = wasm_i32x4_const(0, 0, 0, 0);
-	vec all = opaque;
-	int x = 0;
-	for (; x + 4 <= w; x += 4)
-	COUNTS(x, w, all)
-		all = wasm_v128_and(all, wasm_v128_load(row + 4 * x));
-	uint32_t rest[4] = { 0 };
-	memcpy(rest, row + 4 * x, 4 * (w - x));
-	int clear = !wasm_i32x4_all_true(wasm_i32x4_eq(all, opaque));
-	for (int i = 0; i < w - x; i++)
-	COUNTS(i, w - x, clear)
-		clear |= rest[i] < 0xff000000;
-	if (!clear)
-		return OPAQUE;
-#define PLAIN(v) wasm_i32x4_all_true(wasm_v128_or(wasm_i32x4_eq(v, zero), wasm_u32x4_ge(v, opaque)))
-	for (x = 0; x + 4 <= w; x += 4)
+	/* Most rows are opaque. Stop at the first group that isn't. */
+	int x = 0, kind = OPAQUE;
+	for (; x + 16 <= w; x += 16)
 	COUNTS(x, w)
 	{
-		const vec v = wasm_v128_load(row + 4 * x);
-		if (!PLAIN(v))
-			return TRANSLUCENT;
+		const uint8_t *const p = row + 4 * x;
+		const vec ab = wasm_v128_and(wasm_v128_load(p), wasm_v128_load(p + 16));
+		const vec cd = wasm_v128_and(wasm_v128_load(p + 32), wasm_v128_load(p + 48));
+		if (!wasm_i32x4_all_true(wasm_u32x4_ge(wasm_v128_and(ab, cd), opaque)))
+			break;
 	}
-	const vec v = wasm_v128_load(rest);
-	return PLAIN(v) ? HIDDEN : TRANSLUCENT;
-#undef PLAIN
+	for (; x + 4 <= w; x += 4)
+	COUNTS(x, w, kind)
+	{
+		const vec v = wasm_v128_load(row + 4 * x), full = wasm_u32x4_ge(v, opaque);
+		if (!wasm_i32x4_all_true(wasm_v128_or(wasm_i32x4_eq(v, zero), full)))
+			return TRANSLUCENT;
+		if (!wasm_i32x4_all_true(full))
+			kind = HIDDEN;
+	}
+	for (; x < w; x++)
+	COUNTS(x, w, kind)
+	{
+		uint32_t pixel;
+		memcpy(&pixel, row + 4 * x, sizeof(pixel));
+		if (pixel < 0xff000000) {
+			if (pixel)
+				return TRANSLUCENT;
+			kind = HIDDEN;
+		}
+	}
+	return kind;
 }
 
 /* Add n rows from `first` on, all of which belong to the next new one. */
@@ -536,11 +544,11 @@ finished_pixel(vec sums, const Finish *k, int clear)
 }
 
 INLINE void
-finish_columns(const Filter *f, int clear)
+finish_columns(const Filter *f, int clear, int pairs)
 {
 	const int16_t *const sums = f->sums;
 	const Pair *const table = f->columns, *at = table;
-	const int n = f->out_w, pairs = f->column_pairs, sum = areas_sum(&f->x);
+	const int n = f->out_w, sum = areas_sum(&f->x);
 	const uint32_t all = product(PADDED(n), pairs);
 	uint8_t *line = f->line;
 	const Finish k = FINISH(1.f / (f->total * sum));
@@ -565,20 +573,33 @@ finish_columns(const Filter *f, int clear)
 	}
 }
 
+INLINE void
+finish_area(const Filter *f, int clear)
+{
+	/* Each pair is one dot product. Give the compiler a fixed number
+	 * of them for the usual reductions. */
+	switch (f->column_pairs) {
+	case 1: finish_columns(f, clear, 1); break;
+	case 2: finish_columns(f, clear, 2); break;
+	case 3: finish_columns(f, clear, 3); break;
+	default: finish_columns(f, clear, f->column_pairs);
+	}
+}
+
 #define NEW_ROW(f) object((f)->line, 4 * PADDED((f)->out_w))
 
 STEP void
 finish_opaque(const Filter *f)
 PROMISE(needs(AREA_FILTER(f) && AREA_TOTAL(f) && FILTER_COLUMNS(f) && NEW_ROW(f)) writes(whole(f->line)))
 {
-	finish_columns(f, 0);
+	finish_area(f, 0);
 }
 
 STEP void
 finish_clear(const Filter *f)
 PROMISE(needs(AREA_FILTER(f) && AREA_TOTAL(f) && FILTER_COLUMNS(f) && NEW_ROW(f)) writes(whole(f->line)))
 {
-	finish_columns(f, 1);
+	finish_area(f, 1);
 }
 
 /* ---- Lanczos ---- */
