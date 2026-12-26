@@ -297,6 +297,11 @@ compression, it can be 300 ns, but no more than 3 ms in all.
 A still WebP picture with few pixels or few colors can need both WebP files,
 which takes the sum of both times.
 
+The slowest animation that we found for writing takes 0.4 to 0.7 s, depending on
+the server. It has 32 frames of 720 × 720 pixels, and all pixels are noise in a
+few colors that changes in each frame. So each frame is coded twice, with losses
+and without them.
+
 An SVG file can ask for a lot of work with few bytes. So everything that draws
 has [a price](../native/svg/work.h), and a file whose sum gets too high is
 refused after a few seconds. [svg-prices.mjs](../test/svg-prices.mjs) has about

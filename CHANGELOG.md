@@ -22,8 +22,12 @@
 - More animations convert. A frame that only changes a small rectangle no longer
   counts as a whole picture for the
   [limits](docs/api.md#resource-bounds). Of 80 public recordings of screens, 64
-  convert to a width of 360 pixels, instead of 44. Everything that was converted
-  before still is.
+  convert to a width of 360 pixels, instead of 44.
+- A few lossy animations can now be larger than the 12 MiB that a result can have.
+  We only know this from animations made for it: strong noise with transparent
+  pixels, 1000 to 1400 pixels wide. The edges between their frames now keep the
+  right colors, and that takes more space. None of the 101 public files that 0.3.0
+  converts is refused.
 - Lossless WebP with up to 160,000 pixels. With a width of 360 pixels, drawings
   take 13% less space, screenshots and photos 2%, and gray photos 26%. This takes
   0.2 to 0.5 ms longer.
