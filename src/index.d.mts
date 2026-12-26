@@ -14,7 +14,7 @@ export interface ResizeOptions {
 export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends ResizeOptions {
     /** Defaults to WebP. */
     format?: F;
-    /** 1–100, default 90. WebP at 100 uses lossless encoding. PNG ignores quality. */
+    /** 1–100, default 90. WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes. PNG ignores quality. */
     quality?: number;
 }
 export interface OptimizeOptions extends Omit<ConvertOptions, "format"> {

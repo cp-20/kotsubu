@@ -66,6 +66,7 @@ void vp8_tuning(Vp8Tuning *t, int quality)
 PROMISE(
 	needs(object(t, sizeof(Vp8Tuning)))
 	writes(*t)
+	gives(t->step >= 0 && t->step <= 127)
 );
 /* The step for waves of brightness */
 int vp8_step(int quality)

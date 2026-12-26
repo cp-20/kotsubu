@@ -4,14 +4,14 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-584 functions of Kotsubu use SIMD instructions.
+601 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all inputs](#proven-for-all-inputs) | 402 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 140 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 23 | A larger file, or more time |
+| [Only a choice](#only-a-choice) | 40 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
 
@@ -122,3 +122,4 @@ right.
 |  | Predictions of pixels. There are proofs for each of them, `lossless_tile`. |
 | [vp8l-any.c](../native/vp8l-any.c): `number_of`, `long_number`, `find_near`, `find_candidates` | Where the same pixels may have been before. `look_up` and `equal_pixels` compare them. |
 | [vp8l-any.c](../native/vp8l-any.c): `cheapest_way`, `sum4`, `fill_costs`, `guessed_size`, `relate_colors` | What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`. |
+| [webp-choice.c](../native/webp-choice.c): `weights`, `sum_of_four`, `code_bits`, `is_like_left`, `survey_row`, `level_bits`, `square_bits`, `fill_square`, `square_seen`, `part`, `light`, `red_or_blue`, `green`, `light_bits`, `place_bits`, `places_bits`, `guess_lossy` | Whether a lossless or a lossy file is smaller. `encode_webp` writes one of them. |

@@ -532,6 +532,16 @@ decode_still(Image *img)
 	return 415;
 }
 
+unsigned
+small_palette(const Image *img)
+{
+	const unsigned limit = img->type == '<' ? 255 : 64;
+	exchanged(img->width, img->height);
+	(void) picture_size(img->width, img->height);
+	const unsigned n = palette_count(img->frame, img->width, img->height, img->width * 4, limit, 1);
+	return n <= limit ? n : 0;
+}
+
 void
 prepare_encoding(const Image *img, Settings *config)
 {
@@ -540,10 +550,6 @@ prepare_encoding(const Image *img, Settings *config)
 	 * A blank intro tells us too little about the following frames. */
 	if (config->lossless || config->quality < 90 || img->type == 0xff || !img->frame)
 		return;
-	const unsigned limit = img->type == '<' ? 255 : 64;
-	exchanged(img->width, img->height);
-	(void) picture_size(img->width, img->height);
-	const unsigned n = palette_count(img->frame, img->width, img->height, img->width * 4, limit, 1);
-	if (n <= limit && (!img->animated || n > 1))
+	if (small_palette(img) > (unsigned) !!img->animated)
 		config->lossless = 1;
 }

@@ -1,0 +1,75 @@
+// A still WebP file has losses, or none if that takes about as few bytes. The writer guesses from some rows which one it has to write.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { deflateSync } from "node:zlib";
+import sharp from "sharp";
+import { convert } from "kotsubu";
+import { chunk } from "./inputs.mjs";
+
+/** A PNG file with color(x, y) = [red, green, blue, alpha] */
+function picture(w, h, color) {
+    const rows = Buffer.alloc((4 * w + 1) * h), head = Buffer.alloc(13);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rows.set(color(x, y), y * (4 * w + 1) + 4 * x + 1);
+    head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head.set([8, 6], 8);
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND")]);
+}
+
+/** The chunk with the pixels */
+function kind(file) {
+    for (let at = 12; at < file.length; at += 8 + file.readUInt32LE(at + 4) + 1 & ~1) {
+        const name = file.toString("latin1", at, at + 4);
+        if (/^VP8[L ]$/.test(name)) return name === "VP8L" ? "lossless" : "lossy";
+    }
+}
+
+const encode = async (file, quality) => Buffer.from((await convert(file, { format: "webp", quality })).data);
+const pixels = file => sharp(file).ensureAlpha().raw().toBuffer();
+
+// Discs with smooth edges on a flat background, so there are many colors, but nearly all pixels are like others
+const shade = (x, y, alpha) => {
+    const k = (Math.floor(x / 40) * 7 + Math.floor(y / 40) * 13) % 11, far = Math.hypot(x % 40 - 20, y % 40 - 20), inside = Math.max(0, Math.min(1, 16 - far));
+    const disc = [20 * k, 230 - 17 * k, 60 + 9 * k];
+    return alpha ? [...disc, Math.round(255 * inside)] : [...disc.map(c => Math.round(c * inside + 245 * (1 - inside))), 255];
+};
+let seed = 5;
+const noise = () => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0) >>> 24;
+const tile = Array.from({ length: 256 }, () => 100 + 4 * (noise() >> 4));
+const wave = (x, y) => 128 + 60 * Math.sin(x / 23) * Math.cos(y / 31);
+
+// Sizes with every row in the guess, with some of them, and those that are too large for both files
+for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480]]) {
+    test(`${w} x ${h}: drawings lose nothing, photos and gradients do`, async () => {
+        const cases = {
+            "a drawing": ["lossless", (x, y) => shade(x, y)], "a transparent drawing": ["lossless", (x, y) => shade(x, y, true)],
+            "a pattern": ["lossless", (x, y) => (x + y) % 4 < 2 ? [200, 30, 30, 255] : [30, 30, 200, 255]],
+            // Nothing next to a pixel is like it, but the tiles repeat. The guess doesn't see that. But with
+            // at most 64 colors, there is always a lossless file from quality 90 on.
+            "tiles": ["lossless", (x, y) => [...Array(3).fill(tile[y % 16 * 16 + x % 16]), 255]],
+            "a photo": ["lossy", (x, y) => [0, 40, 80].map(k => wave(x + k, y) + noise() / 12).concat(255)],
+            // It has fewer than 64 colors. They made it lossless once, with 25 times as many bytes.
+            "a gradient": ["lossy", (x, y) => [...Array(3).fill(100 + Math.round((x / w + y / h) * 25 + noise() / 256)), 255]],
+        };
+        for (const [name, [wanted, color]] of Object.entries(cases)) {
+            const file = picture(w, h, color), exact = await encode(file, 100);
+            const repeats = name === "tiles" || (name === "a pattern" && w * h > 250000);
+            for (const quality of repeats ? [90, 99] : [75, 90]) {
+                const chosen = await encode(file, quality);
+                assert.equal(kind(chosen), wanted, `${name}, quality ${quality}`);
+                assert.ok(chosen.length <= exact.length, `${name}, quality ${quality}: ${chosen.length} bytes, and ${exact.length} without losses`);
+                if (wanted === "lossless") assert.deepEqual(visible(await pixels(chosen)), visible(await pixels(file)), name);
+            }
+            assert.equal(kind(exact), "lossless");
+        }
+    });
+}
+
+/** Without the colors that nobody sees */
+function visible(data) {
+    for (let i = 0; i < data.length; i += 4) if (!data[i + 3]) data.fill(0, i, i + 3);
+    return data;
+}
+
+test("the same input always gives the same bytes", async () => {
+    const file = picture(300, 200, (x, y) => shade(x, y, x > 150));
+    assert.deepEqual(await encode(file, 80), await encode(file, 80));
+});

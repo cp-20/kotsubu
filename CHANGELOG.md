@@ -30,6 +30,9 @@
   0.2 to 0.5 ms longer.
 - Larger lossless WebP pictures with few colors take 29% less space for gray
   photos, which are also faster, and 4% for drawings.
+- A drawing or screenshot as WebP loses nothing any more if that takes about as
+  few bytes, at each quality and with any number of colors. Before, that needed
+  at most 64 colors and quality 90, also if it took many more bytes.
 
 ### Faster
 

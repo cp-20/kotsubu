@@ -192,7 +192,6 @@ PROMISE(
 		return 500;
 	switch (img->target) {
 	case WEBP_OUT:
-		prepare_encoding(img, config);
 		return encode_webp(config, img, out);
 	case RGBA_OUT:
 		return write_pixels(img, out);

@@ -13,6 +13,7 @@
 #include "simd.h"
 #include "vp8/encoder.h"
 #include "vp8l.h"
+#include "webp-choice.h"
 
 /* The bytes of these chunks, the last one without its picture, and the flags in the first one */
 enum { VP8X_CHUNK_SIZE = 10, ANIM_CHUNK_SIZE = 6, ANMF_CHUNK_SIZE = 16 };
@@ -417,67 +418,33 @@ PROMISE(
 	(void) w, (void) h;
 }
 
-/* Append the file of the only queued picture, whose colors are coded. What nobody needs any
+/* The bytes of a still in front of its picture */
+#define STILL_HEAD(alpha) ((alpha) ? 12 + 8 + VP8X_CHUNK_SIZE : 12)
+
+/* Append the file of the only queued picture, whose colors and alpha are coded. What nobody needs any
  * more is free before the output grows. */
 static int
 write_still(Lossy *l, int alpha, int w, int h, Output *out)
 PROMISE(
-	needs(object(l, sizeof(Lossy)) && l->open && l->count == 0 && VP8L_SIDES(w, h) && object(out, sizeof(Output)))
-	LOSSY_STATE(needs, l)
-	needs(!alpha || l->room >= (size_t) w * h)
-	writes(heap, *l, *out, whole(l->vp8), VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(l->alpha.data))
-	frees(l->plane, l->vp8l->tokens, l->vp8l->scratch, l->vp8l->above, l->vp8l->left, l->alpha.data)
+	needs(object(l, sizeof(Lossy)) && l->room <= VP8L_AREA && growing(l->plane, l->room, l->room) && VP8(l->vp8))
+	needs(BUFFER(&l->alpha) && VP8L_SIDES(w, h) && object(out, sizeof(Output)))
+	writes(heap, pointer(l->plane), l->room, *out, whole(l->vp8); IF_ANY(l->plane))
+	frees(l->plane)
 	gives(returned == 0 || returned == 413)
-	gives(points(l->vp8, before(l->vp8)) && l->open && missing(l->plane) && l->room == 0)
-	gives(points(l->vp8l, before(l->vp8l)))
-	VP8L_GIVES(l->vp8l)
-	gives(BUFFER_THEN(&l->alpha))
+	gives(missing(l->plane) && l->room == 0)
 )
 {
-	const int status = alpha ? lossy_alpha(l, NULL, NULL, w, h, 1) : 0;
 	free(l->plane);
 	l->plane = NULL;
 	l->room = 0;
-	const size_t head = alpha ? 12 + 8 + VP8X_CHUNK_SIZE : 12;
-	uint8_t *const p = status ? NULL : output_add(out, head);
+	const size_t head = STILL_HEAD(alpha);
+	uint8_t *const p = output_add(out, head);
 	if (!p)
 		return 413;
 	put_file(p, head + lossy_size(l, 0));
 	if (alpha)
 		put_extended(p + 12, ALPHA_FLAG, w, h);
 	return lossy_write(l, 0, out) ? 0 : 413;
-}
-
-/* If this fails for a lack of memory, the frame or the planes are often still there. */
-static int
-encode_lossy(int quality, Image *img, Output *out)
-PROMISE(
-	needs(object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
-	needs(RESULT(img))
-	writes(pointer(img->frame), pointer(img->planes), *out, heap)
-	frees(img->frame, img->planes)
-	gives(used_up(img->frame) && used_up(img->planes))
-)
-{
-	const int w = img->width, h = img->height;
-	(void) picture_size(w, h);
-	planes_as_products(w, h);
-	Lossy l;
-	int status = lossy_open(&l, quality);
-	if (!status)
-		status = !img->planes ? lossy_add(&l, img->frame, 4 * w, w, h, NULL, 0)
-			: vp8_add_planes(l.vp8, img->planes, w, h) ? 0 : 413;
-	if (!status && !vp8_flush(l.vp8))
-		status = 413;
-	if (!status) {
-		/* What follows almost never needs more memory than this. */
-		const int alpha = !img->planes && !l.opaque;
-		free_frame(img);
-		status = write_still(&l, alpha, w, h, out);
-	}
-	if (l.open)
-		lossy_close(&l);
-	return status;
 }
 
 /* ---- Lossless pictures ---- */
@@ -620,37 +587,142 @@ PROMISE(
 	return 1;
 }
 
-static int
-encode_lossless(const Image *img, Output *out)
+/* A buffer without any memory */
+#define NO_BUFFER(b) (missing((b)->data) && (b)->size == 0 && (b)->room == 0)
+/* In gives(): it is empty, new, or as before */
+#define BUFFER_AFTER(b) (((b)->room == 0 ? missing((b)->data) : before((b)->room) == 0 ? object((b)->data, (b)->room) \
+	: !__CPROVER_was_freed(before((b)->data)) && (b)->room == before((b)->room) && points((b)->data, before((b)->data))) && \
+	(b)->size <= (b)->room && (b)->room <= MOST_BUFFER)
+
+/* The whole lossless file, or nothing if there is not enough memory */
+static void
+make_lossless(const Image *img, Buffer *file)
 PROMISE(
-	needs(object(img, sizeof(Image)) && FRAME(img) && object(out, sizeof(Output)))
-	writes(*out, heap)
+	needs(object(img, sizeof(Image)) && FRAME(img) && object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
+	writes(*file, heap)
+	gives(BUFFER(file))
 )
 {
 	const int w = img->width, h = img->height;
 	(void) picture_size(w, h);
 	Vp8l *v = vp8l_new(!img->lossless);
-	Buffer file = { 0 };
+	Buffer b = { 0 };
 	int status = 413;
-	if (v && buffer_reserve(&file, 12)) {
-		file.size = 12;
-		status = add_chunk(v, img->frame, 4 * w, w, h, 1, &file);
+	if (v && buffer_reserve(&b, 12)) {
+		b.size = 12;
+		status = add_chunk(v, img->frame, 4 * w, w, h, 1, &b);
 	}
 	vp8l_free(v);
 	if (status) {
-		free(file.data);
-		return status;
+		free(b.data);
+		return;
 	}
-	put_file(file.data, file.size);
-	return output_take(out, file.data, file.size) ? 0 : 413;
+	put_file(b.data, b.size);
+	*file = b;
+}
+
+/* Append this file. The buffer is empty then. */
+static int
+take_file(Buffer *file, Output *out)
+PROMISE(
+	needs(object(file, sizeof(Buffer)) && BUFFER(file) && file->size > 0 && object(out, sizeof(Output)))
+	writes(*file, *out, heap)
+	frees(file->data)
+	gives(NO_BUFFER(file))
+)
+{
+	const Buffer b = *file;
+	*file = (Buffer) { 0 };
+	return output_take(out, b.data, b.size) ? 0 : 413;
+}
+
+/* There is a lossy file with so many bytes. Make a lossless one as well if that may pay.
+ * The pixels are free after that. */
+static void
+try_lossless(Image *img, const Guess *guess, size_t lossy, Buffer *file)
+PROMISE(
+	needs(object(img, sizeof(Image)) && FRAME(img) && img->planes == NULL && object(guess, sizeof(Guess)))
+	needs(object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
+	writes(pointer(img->frame), pointer(img->planes), *file, heap)
+	frees(img->frame)
+	gives(gone(before(img->frame)) && missing(img->frame) && missing(img->planes) && BUFFER(file))
+)
+{
+	if (lossless_pays(guess, lossy))
+		make_lossless(img, file);
+	free_frame(img);
+}
+
+/* If there are pixels, `guess` is about them, and `file` can be their lossless file already. If the guess says
+ * that it may pay, this makes one. The result is the lossless file if that isn't much larger than the lossy one.
+ * If this fails for a lack of memory, the frame or the planes are often still there. Proof: parts 3 */
+static int
+encode_lossy(int quality, Image *img, const Guess *guess, Buffer *file, Output *out)
+PROMISE(
+	needs(object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
+	needs(RESULT(img))
+	needs(object(guess, sizeof(Guess)) && object(file, sizeof(Buffer)) && BUFFER(file))
+	writes(pointer(img->frame), pointer(img->planes), *file, *out, heap)
+	frees(img->frame, img->planes, file->data)
+	gives(used_up(img->frame) && used_up(img->planes))
+	gives(BUFFER_AFTER(file))
+)
+{
+	const int w = img->width, h = img->height;
+	(void) picture_size(w, h);
+	planes_as_products(w, h);
+	Lossy l;
+	int status = lossy_open(&l, quality);
+	if (!status)
+		status = !img->planes ? lossy_add(&l, img->frame, 4 * w, w, h, NULL, 0)
+			: vp8_add_planes(l.vp8, img->planes, w, h) ? 0 : 413;
+	if (!status && !vp8_flush(l.vp8))
+		status = 413;
+	const int alpha = !status && !img->planes && !l.opaque;
+	/* What follows almost never needs more memory than the pixels. */
+	const int only = img->planes || guess->large || file->data || lossless_first(guess);
+	if (!status && only)
+		free_frame(img);
+	if (alpha)
+		status = lossy_alpha(&l, NULL, NULL, w, h, 1);
+	if (!status) {
+		const size_t size = STILL_HEAD(alpha) + lossy_size(&l, 0);
+		if (!only)
+			try_lossless(img, guess, size, file);
+		status = file->size && lossless_wins(file->size, size) ? take_file(file, out) : write_still(&l, alpha, w, h, out);
+	}
+	if (l.open)
+		lossy_close(&l);
+	return status;
 }
 
 int
 encode_webp(const Settings *config, Image *img, Output *out)
 {
-	/* Planes are always lossy. */
-	const int status = img->careful ? 413 : config->lossless && !img->planes ? encode_lossless(img, out)
-		: encode_lossy(config->quality, img, out);
+	int status = 413;
+	if (!img->careful) {
+		/* Planes are always lossy. */
+		const int exact = config->lossless && !img->planes;
+		Guess guess = { 0 };
+		Buffer file = { 0 };
+		if (!exact && !img->planes) {
+			Vp8Tuning tuning;
+			vp8_tuning(&tuning, config->quality);
+			exchanged(img->width, img->height);
+			(void) picture_size(img->width, img->height);
+			guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
+			if (config->quality >= 90 && !lossless_first(&guess))
+				guess.few = !!small_palette(img);
+		}
+		if (exact || (!img->planes && lossless_first(&guess)))
+			make_lossless(img, &file);
+		if (!exact && !(file.size && lossless_enough(&guess, file.size)))
+			status = encode_lossy(config->quality, img, &guess, &file, out);
+		/* It is also good if there was not enough memory for the lossy one. */
+		if (status == 413 && file.size)
+			status = take_file(&file, out);
+		free(file.data);
+	}
 	if (status != 413 || (img->planes && !planes_to_frame(img)) || !img->frame)
 		return status;
 	/* A few pictures take too many bits, or more memory than there is. The simple way always

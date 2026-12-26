@@ -72,8 +72,9 @@ PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned 
 /* In gives(): a writer can have freed it, or replaced planes by a frame. */
 #define RESULT_USED(img) (used_up((img)->planes) && (before((img)->frame) == NULL ? ANY_BLOCK((img)->frame) : used_up((img)->frame)))
 
-/* How to write a result. prepare_encoding() can choose the lossless way as well
- * if that is likely to take fewer bytes. */
+/* How to write a result. prepare_encoding() can choose the lossless way for an
+ * animation, and encode_webp() for a still picture, if that is likely to take
+ * fewer bytes. */
 typedef struct {
 	int quality;                 /* 1 to 100 */
 	int lossless;                /* only for WebP: exactly the same pixels */
@@ -182,7 +183,8 @@ PROMISE(
 	needs((img)->frame == NULL && (img)->filter == NULL && (img)->scratch == NULL)
 #define READS_FILE(img) (img)->source_w, (img)->source_h, (img)->width, (img)->height, (img)->resized, (img)->kernel, \
 	pointer((img)->frame), pointer((img)->filter), pointer((img)->scratch)
-/* Write a WebP file. The frame or the planes are free then, unless it fails. */
+/* Write a WebP file. Unless there are planes, a lossy one can also become lossless, see webp-choice.h.
+ * The frame or the planes are free then, unless it fails. */
 int encode_webp(const Settings *config, Image *img, Output *out)
 PROMISE(
 	needs(object(config, sizeof(Settings)) && object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
@@ -191,6 +193,9 @@ PROMISE(
 	frees(img->frame, img->planes)
 	gives(RESULT_USED(img))
 );
+/* How many colors there are, or 0 if there are more than 64, or 255 in an SVG file */
+unsigned small_palette(const Image *img)
+PROMISE(needs(object(img, sizeof(Image)) && FRAME(img)) writes());
 /* Without a frame, the lossy encoder stays. */
 void prepare_encoding(const Image *img, Settings *config)
 PROMISE(

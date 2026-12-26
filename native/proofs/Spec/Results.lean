@@ -288,7 +288,9 @@ def shownClaims (s : Slack) : (now shown : List Reduced) â†’ (last : Reduced) â†
     exactly or as well as the quality allows, and hides what was there before.
 
     A lossy result may still store a picture without losses, because this often takes fewer
-    bytes for drawings. If only planes were reduced, it has their colors. -/
+    bytes for drawings. If the writer has made both files of a still picture, it takes the
+    lossless one if that is at most 1.05 times as large as the other one. If only planes were
+    reduced, a picture without losses has their colors. -/
 def Step.claims (s : Step) (t : Trusted) (job : Job) (moving : Bool) (last now : Reduced) (targets : List (Grid UInt8)) : Claims :=
   let place := s.place
   let want := now.cut place
