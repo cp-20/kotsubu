@@ -11,7 +11,7 @@ fetch() {
     local name=$1 version=$2 digest=$3
     local base="$name-$version"
     if [[ ! -f "$base.tar.gz" ]]; then
-        curl -fSsL --retry 2 "https://github.com/strukturag/$name/releases/download/v$version/$base.tar.gz" -o "$base.tar.gz.tmp"
+        curl -fSsL --retry 8 --retry-all-errors "https://github.com/strukturag/$name/releases/download/v$version/$base.tar.gz" -o "$base.tar.gz.tmp"
         mv "$base.tar.gz.tmp" "$base.tar.gz"
     fi
     echo "$digest  $base.tar.gz" | sha256sum --check --status

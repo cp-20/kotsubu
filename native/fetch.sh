@@ -3,7 +3,7 @@
 fetch() {
     if [[ ! -f $1 ]]; then
         mkdir -p "$(dirname "$1")"
-        curl --retry 3 -fLsS "$2" -o "$1.part"
+        curl --retry 8 --retry-all-errors -fLsS "$2" -o "$1.part"
         mv "$1.part" "$1"
     fi
     echo "$3  $1" | sha256sum --check --status || {

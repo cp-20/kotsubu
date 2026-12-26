@@ -10,7 +10,7 @@ cd "$root"
 fetch() {
     local name=$1 url=$2 digest=$3
     if [[ ! -f "$name.tar.gz" ]]; then
-        curl -fSsL --retry 2 "$url" -o "$name.tar.gz.tmp"
+        curl -fSsL --retry 8 --retry-all-errors "$url" -o "$name.tar.gz.tmp"
         mv "$name.tar.gz.tmp" "$name.tar.gz"
     fi
     echo "$digest  $name.tar.gz" | sha256sum --check --status

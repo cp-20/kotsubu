@@ -33,14 +33,14 @@ fi
 
 if [[ $wanted == *' lean '* && ! -x "$root/lean-$lean-linux/bin/lean" ]]; then
     url="https://github.com/leanprover/lean4/releases/download/v$lean/lean-$lean-linux.tar.zst"
-    curl -fsSL --retry 3 "$url" -o "$root/lean.tar.zst"
+    curl -fsSL --retry 8 --retry-all-errors "$url" -o "$root/lean.tar.zst"
     echo "$lean_sha  $root/lean.tar.zst" | sha256sum -c -
     tar --zstd -xf "$root/lean.tar.zst" -C "$root"
     rm "$root/lean.tar.zst"
 fi
 if [[ $wanted == *' cbmc '* && ! -x "$root/cbmc-$cbmc/usr/bin/cbmc" ]]; then
     url="https://github.com/diffblue/cbmc/releases/download/cbmc-$cbmc/ubuntu-24.04-cbmc-$cbmc-Linux.deb"
-    curl -fsSL --retry 3 "$url" -o "$root/cbmc.deb"
+    curl -fsSL --retry 8 --retry-all-errors "$url" -o "$root/cbmc.deb"
     echo "$cbmc_sha  $root/cbmc.deb" | sha256sum -c -
     mkdir -p "$root/cbmc-$cbmc"
     ar p "$root/cbmc.deb" data.tar.gz | tar -xz -C "$root/cbmc-$cbmc"
@@ -49,7 +49,7 @@ fi
 if [[ $wanted == *' z3 '* && ! -x "$root/z3-$z3/bin/z3" ]]; then
     # This is only the program, from an archive of the project that is made for older systems, too.
     url="https://files.pythonhosted.org/packages/7e/46/fae38234604627a175c91baa0a02bcb4c42786e33102a0f83cd3604e5965/z3_solver-$z3.0-py3-none-manylinux_2_27_x86_64.whl"
-    curl -fsSL --retry 3 "$url" -o "$root/z3.zip"
+    curl -fsSL --retry 8 --retry-all-errors "$url" -o "$root/z3.zip"
     echo "$z3_sha  $root/z3.zip" | sha256sum -c -
     mkdir -p "$root/z3-$z3/bin"
     unzip -p "$root/z3.zip" "z3_solver-$z3.0.data/data/bin/z3" > "$root/z3-$z3/bin/z3"
