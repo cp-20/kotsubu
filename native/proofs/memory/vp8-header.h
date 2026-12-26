@@ -169,3 +169,52 @@ vp8_says_context_end(void)
 		said_chances.value = said_changes.values[any_chance % 16];
 	said_chances.row++;
 }
+
+/* openParts. All offsets are from the start of the same file. A slot beyond
+ * the last partition holds an empty span and starts with missing set. */
+static struct {
+	uint32_t first[8], stop[8], at, bytes;
+	int count, last;
+} said_parts;
+
+#define VP8_STARTED(b, p, lo, hi) ((b).data == (p) && (b).at == (lo) && (b).end == (hi) && \
+	(b).range == 255 && (b).value == 1ull << 63 && (b).missing == ((lo) == (hi)))
+#define VP8_PART_LIST(d, n) (said_parts.count == (n) && (d)->bytes == said_parts.bytes && \
+	(d)->last_part == said_parts.last && every(j, 8, j >= (n) || \
+	VP8_STARTED((d)->parts[j], said_file.data, said_parts.first[j], said_parts.stop[j])))
+#define VP8_SPANS(d) (VP8_PART_LIST(d, 8) && said_parts.at == said_file.size && \
+	((d)->last_part == 0 || (d)->last_part == 1 || (d)->last_part == 3 || (d)->last_part == 7))
+
+static void
+vp8_says_parts(void)
+{
+	said_parts.last = (1 << vp8_take_word(VP8_NUMBER, 2)) - 1;
+	said_parts.at = said_source.end + 3 * said_parts.last;
+	said_parts.count = 0;
+	if (said_parts.at >= said_file.size)
+		said_phase = VP8_BAD_PARTS;
+	else
+		said_parts.bytes = said_file.size - said_parts.at;
+}
+
+static void
+vp8_says_part(const uint8_t *data)
+{
+	const int i = said_parts.count;
+	const uint32_t left = said_file.size - said_parts.at;
+	uint32_t n = left;
+	if (i < said_parts.last) {
+		const uint32_t size = said_source.end + 3 * i;
+		const uint32_t length = data[size] + 256 * data[size + 1] + 65536 * data[size + 2];
+		if (length < left)
+			n = length;
+	}
+	if (i == said_parts.last && !n) {
+		said_phase = VP8_BAD_PARTS;
+		return;
+	}
+	said_parts.first[i] = said_parts.at;
+	said_parts.at += n;
+	said_parts.stop[i] = said_parts.at;
+	said_parts.count++;
+}

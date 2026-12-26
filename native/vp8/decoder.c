@@ -143,22 +143,34 @@ PROMISE(
 	needs(HEADER(d))
 	writes(READING(&d->modes), d->last_part, d->bytes, bytes(d->parts, sizeof(d->parts)))
 	gives(PARTITION(&d->modes) && (!returned || VP8_PARTS(d)))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_PARTITIONS))
+		writes(VP8_HEADER_WRITES, said_parts)
+		gives(VP8_HEADER_BEHIND(d, returned ? VP8_QUANTIZER : VP8_BAD_PARTS) && (!returned || VP8_SPANS(d)))
+	)
 )
 {
 	const uint8_t *const data = d->modes.data;
 	const uint32_t sizes = d->modes.end;
 	d->last_part = (1 << next_bits(&d->modes, 2)) - 1;
+	VP8_WORD_MEANS(vp8_says_parts();)
 	if (d->size - sizes <= 3 * (uint32_t) d->last_part)
 		return 0;
 	uint32_t at = sizes + 3 * d->last_part;
 	d->bytes = d->size - at;
 	for (int i = 0; i < 8; i++)
 	LOOP(
-		writes(i, at, bytes(d->parts, sizeof(d->parts)))
+		writes(i, at, bytes(d->parts, sizeof(d->parts)) VP8_WORD_ALSO(said_phase, said_parts.at, said_parts.count,
+			bytes(said_parts.first, sizeof(said_parts.first)), bytes(said_parts.stop, sizeof(said_parts.stop))))
 		keeps(i >= 0 && i <= 8 && at <= d->size && every(k, 8, k >= i || (PARTITION(&d->parts[k]) && d->parts[k].end <= d->size)))
+		VP8_WORD_MEANS(
+			keeps(said_phase == VP8_PARTITIONS && VP8_PART_LIST(d, i) && said_parts.at == at)
+			keeps(i <= d->last_part || at == d->size)
+		)
 		lessens(8 - i)
 	)
 	{
+		VP8_WORD_MEANS(vp8_says_part(data);)
 		uint32_t part = d->size - at;
 		if (i < d->last_part) {
 			const uint8_t *const s = data + sizes + 3 * i;
@@ -171,6 +183,7 @@ PROMISE(
 		d->parts[i] = start_bools(data, at, at + part);
 		at += part;
 	}
+	VP8_WORD_MEANS(said_phase = VP8_QUANTIZER;)
 	return 1;
 }
 
