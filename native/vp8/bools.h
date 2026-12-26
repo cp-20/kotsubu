@@ -115,7 +115,7 @@ next_bool(Bools *b, int chance)
 PROMISE(
 	needs(BOOLS(b) && CHANCE(chance)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned <= 1)
 	VP8_WORD_MEANS(
-		needs(VP8_NEXT(b)) writes(said_bools, said_word)
+		needs(VP8_WORD_NEXT(b)) writes(said_bools, said_word)
 		gives(VP8_RESULT(b, VP8_DECISION, chance, returned))
 		gives(said_bools.missing == (before(said_bools.missing) | NOTHING_LEFT(before(b->at), before(b->value), b->end)))
 		gives(b->missing == before(b->missing) || NOTHING_LEFT(before(b->at), before(b->value), b->end))
@@ -141,7 +141,7 @@ PROMISE(
 	needs(BOOLS(b) && count >= 0 && count <= 8)
 	writes(READING(b))
 	gives(PARTITION(b) && returned >= 0 && returned < 1 << count)
-	VP8_WORD_MEANS(needs(VP8_NEXT(b)) writes(said_bools, said_word) gives(VP8_RESULT(b, VP8_NUMBER, count, returned)))
+	VP8_WORD_MEANS(needs(VP8_WORD_NEXT(b)) writes(said_bools, said_word) gives(VP8_RESULT(b, VP8_NUMBER, count, returned)))
 )
 {
 	int value = 0;
@@ -150,7 +150,7 @@ PROMISE(
 	LOOP(
 		writes(i, value, READING(b) VP8_WORD_ALSO(number, bits, said_bools, said_word))
 		keeps(i >= 0 && i <= count && value >= 0 && value < 1 << i && PARTITION(b))
-		VP8_WORD_MEANS(keeps(VP8_NEXT(b) && VP8_ACCEPTS(b, entered) && number == value && bits == i))
+		VP8_WORD_MEANS(keeps(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, entered) && number == value && bits == i))
 		lessens(count - i)
 	)
 	{
@@ -168,7 +168,7 @@ PROMISE(
 	needs(BOOLS(b) && count >= 0 && count <= 7)
 	writes(READING(b))
 	gives(PARTITION(b) && returned > -128 && returned < 128)
-	VP8_WORD_MEANS(needs(VP8_NEXT(b)) writes(said_bools, said_word) gives(VP8_RESULT(b, VP8_SIGNED, count, returned)))
+	VP8_WORD_MEANS(needs(VP8_WORD_NEXT(b)) writes(said_bools, said_word) gives(VP8_RESULT(b, VP8_SIGNED, count, returned)))
 )
 {
 	if (!next_bits(b, 1)) {

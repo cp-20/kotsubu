@@ -18,7 +18,7 @@ static struct {
 } said_word;
 
 #define VP8_SOURCE(b) (said_source.data == (b)->data && said_source.end == (b)->end)
-#define VP8_NEXT(b) (VP8_SOURCE(b) && VP8_BOOLS(b) && said_word.kind == VP8_TAKEN)
+#define VP8_WORD_NEXT(b) (VP8_SOURCE(b) && VP8_BOOLS(b) && said_word.kind == VP8_TAKEN)
 #define VP8_RESULT(b, type, n, result) (VP8_SOURCE(b) && VP8_BOOLS(b) && VP8_ACCEPTS(b, before) && \
 	said_word.kind == (type) && said_word.count == (n) && said_word.value == (result))
 
@@ -44,7 +44,7 @@ vp8_take_word(int kind, int count)
 static int
 vp8_checked(Bools *b, int chance)
 {
-	__CPROVER_assert(VP8_NEXT(b), "the next decision of this partition");
+	__CPROVER_assert(VP8_WORD_NEXT(b), "the next decision of this partition");
 	said_bools.missing |= NOTHING_LEFT(b->at, b->value, b->end);
 	const int bit = checked_bool(b, chance);
 	said_bools.at = b->at;
