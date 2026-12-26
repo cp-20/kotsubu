@@ -2097,6 +2097,32 @@ append_bits(BitWriter *w, uint8_t *p, uint64_t bits, unsigned n)
 	return p - (all >> 3);
 }
 
+#ifdef CBMC
+#include "proofs/memory/append.h"
+
+/* A sequence of bytes starting at the end and running backwards.
+ * Input bits sit at the bottom, pending bits at the top. */
+uint8_t *
+jpeg_appends(BitWriter *w, uint8_t *to, uint64_t bits, unsigned n)
+#define HELD before(w->count)
+#define ALL_BITS (HELD + n)
+#define MERGED JOIN_HIGH(TOP_BITS(before(w->bits), HELD), bits, n)
+PROMISE(
+	needs(object(w, sizeof(BitWriter)) && object(to, 8) && w->count < 8 && n < 64 - w->count)
+	needs((w->bits << w->count) == 0 && (bits >> n) == 0)
+	writes(w->bits, w->count, bytes(to, 8))
+	gives(returned == to + 8 - ALL_BITS / 8 && w->count == ALL_BITS % 8)
+	gives(COMPLETE_BACKWARDS(to + 8, ALL_BITS, MERGED))
+	gives(TOP_BITS(w->bits, w->count) == BOTTOM(MERGED, w->count) && (w->bits << w->count) == 0)
+)
+#undef MERGED
+#undef ALL_BITS
+#undef HELD
+{
+	return append_bits(w, to + 8, bits, n);
+}
+#endif
+
 /* The promise of a function which puts n tokens of this size into a buffer. It
  * returns where they start. */
 #define PACKED(w, tokens, n, bits, buffer, size) PROMISE( \

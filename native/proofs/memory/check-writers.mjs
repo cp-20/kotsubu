@@ -17,6 +17,16 @@ const tests = [
     ["number_codes", "jpeg-writer.c", "entries[c->symbol[at++]] = code++ << 8 | length",
         "entries[c->symbol[at++]] = code++ << 9 | length", wrongValue],
     ["order_codes", "alpha-mask.c", "code[i] = turned", "code[0] = turned", wrongValue],
+    ["deflate_adds", "deflate-blocks.c", "b->size = to - b->packed;",
+        "b->size = (to - b->packed) & ~1u;", wrongValue],
+    ["deflate_appends", "deflate-blocks.c", "ADD_CODE(*bits, *count, code);",
+        "ADD_CODE(*bits, *count, code ^ (1ull << 63));", wrongValue],
+    ["mask_appends", "alpha-mask.c", "b->out[b->size++] = b->bits;",
+        "b->out[b->size++] = b->bits >> 1;", wrongValue],
+    ["jpeg_appends", "jpeg-writer.c", "return p - (all >> 3);", "return p - (all >> 4);", wrongValue],
+    ["webp_puts", "vp8l-writer.h", "b->bits |= x << b->used;",
+        "b->bits |= x << ((b->used + 1) & 63);", wrongValue],
+    ["webp_spills", "vp8l-writer.h", "b->out += b->used / 8;", "b->out += b->used / 16;", wrongValue],
 ];
 const names = process.argv.slice(2);
 const chosen = tests.filter(([name]) => !names.length || names.includes(name));
@@ -44,7 +54,8 @@ try {
     }
     const after = prove();
     for (const [name, file, , , expected] of chosen) {
-        const problem = after.log.split(/^(?=FAILED |proven )/m).find(p => p.startsWith(`FAILED ${name} (${file})`));
+        const unit = file.replace(/\.h$/, ".c");
+        const problem = after.log.split(/^(?=FAILED |proven )/m).find(p => p.startsWith(`FAILED ${name} (${unit})`));
         if (after.status !== 1 || !problem || !expected.test(problem) || !problem.includes("--trace"))
             throw new Error(`the proof did not reject the change in ${name}\n` + (problem ?? after.log).slice(-3000));
         console.log(`rejected the change in ${name}: ${problem.match(expected)[0]}`);

@@ -62,6 +62,56 @@ add_bits(Bits *b, uint32_t value, unsigned length)
 	b->size = to - b->packed;
 }
 
+#ifdef CBMC
+#include "proofs/memory/append.h"
+
+/* The function bodies are checked here too. Keep the ordinary promises
+ * small for callers which need only the bounds on memory.
+ * Proof: inline add_bits; z3 */
+void
+deflate_adds(Bits *b, uint32_t value, unsigned length)
+#define ALL_BITS (before(b->count) + length)
+#define MERGED JOIN_LOW(TOP_BITS(before(b->bits), before(b->count)), before(b->count), BOTTOM(value, length))
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS(b, PACKED + SPARE - 8) && length <= 32)
+	writes(b->size, b->count, b->bits, bytes(b->packed + b->size, 8))
+	gives(b->size == before(b->size) + ALL_BITS / 8 && b->count == ALL_BITS % 8)
+	gives(COMPLETE(b->packed + before(b->size), ALL_BITS, MERGED))
+	gives(TOP_BITS(b->bits, b->count) == REMAIN(MERGED, ALL_BITS))
+)
+#undef ALL_BITS
+#undef MERGED
+{
+	add_bits(b, value, length);
+}
+
+/* Codes are clean between the length and the high bits. The low six
+ * bits of count also suffice just after ADD_CODE, before WRITE_BITS.
+ * Proof: inline append_code */
+uint8_t *
+deflate_appends(uint8_t *to, uint64_t code, uint64_t *bits, unsigned *count)
+#define WIDTH (code & 63)
+#define HELD (before(*count) & 63)
+#define ALL_BITS (HELD + WIDTH)
+#define MERGED JOIN_LOW(TOP_BITS(before(*bits), HELD), HELD, TOP_BITS(code, WIDTH))
+#define FITS (ALL_BITS <= 58 && !(code & ((~0ull >> WIDTH) & ~63ull)))
+PROMISE(
+	needs(object(to, 8) && object(bits, 8) && object(count, 4))
+	writes(bytes(to, 8), *bits, *count)
+	gives(returned == to + (ALL_BITS & 63) / 8 && *count == ALL_BITS % 8)
+	gives(!FITS || COMPLETE(to, ALL_BITS, MERGED))
+	gives(!FITS || TOP_BITS(*bits, *count) == REMAIN(MERGED, ALL_BITS))
+)
+#undef WIDTH
+#undef HELD
+#undef ALL_BITS
+#undef MERGED
+#undef FITS
+{
+	return append_code(to, code, bits, count);
+}
+#endif
+
 int
 flush_bits(Bits *b)
 {

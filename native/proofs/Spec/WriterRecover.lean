@@ -79,7 +79,7 @@ theorem read_code {a : Alphabet} {f s} (format : a.kind.format = f)
   apply read_specified v got _ feed
   exact perm.mem_iff.mpr (List.mem_map.mpr ⟨(s, w), mem_of_lookup assigned, rfl⟩)
 
-private theorem write_cons {f tables tokens t bits rest}
+theorem write_cons {f tables tokens t bits rest}
     (one : emit f ((tables : Array Alphabet).map fun a => number f a.table) t = some bits)
     (tail : write f tables tokens = some rest) :
     write f tables (t :: tokens) = some (bits ++ rest) := by

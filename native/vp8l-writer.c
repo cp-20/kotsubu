@@ -1,6 +1,36 @@
 #include "vp8l-writer.h"
 #include "proofs/memory/writer.h"
 
+#ifdef CBMC
+#include "proofs/memory/append.h"
+
+/* Several calls of put can precede one of spill. */
+void
+webp_puts(Bits *b, uint64_t x, unsigned n)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && b->used < 64 && n < 64 - b->used)
+	writes(b->bits, b->used)
+	gives(b->bits == JOIN_LOW(before(b->bits), before(b->used), x) && b->used == before(b->used) + n)
+)
+{
+	put(b, x, n);
+}
+
+void
+webp_spills(Bits *b)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && object(b->out, 8) && b->used < 64)
+	writes(b->bits, b->used, pointer(b->out), bytes(b->out, 8))
+	gives(b->out == before(b->out) + before(b->used) / 8 && b->used == before(b->used) % 8)
+	gives(COMPLETE(before(b->out), before(b->used), before(b->bits)))
+	gives(*b->out == (uint8_t) b->bits)
+	gives(b->bits == REMAIN(before(b->bits), before(b->used)))
+)
+{
+	spill(b);
+}
+#endif
+
 enum {
 	CODE_LENGTHS = 19,
 	/* A code has at most this many bits. In the code for the lengths of

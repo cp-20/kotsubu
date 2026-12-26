@@ -43,6 +43,31 @@ PROMISE(needs(ALL_WRITER(b) && bits >= 0 && bits <= 32) writes(WRITES(b)) gives(
 	}
 }
 
+#ifdef CBMC
+#include "proofs/memory/append.h"
+
+/* Include the case when the buffer fills before the last byte.
+ * Proof: inline append_bits; unwind append_bits.0:5 */
+void
+mask_appends(Writer *b, unsigned value, int bits)
+#define ALL_BITS (before(b->count) + bits)
+#define MERGED JOIN_LOW(before(b->bits), before(b->count), value)
+#define WANTED (before(b->size) + ALL_BITS / 8)
+PROMISE(
+	needs(ALL_WRITER(b) && bits >= 0 && bits <= 32)
+	writes(b->size, b->count, b->bits, bytes(b->out + b->size, b->most - b->size))
+	gives(b->size == (WANTED < b->most ? WANTED : b->most) && b->count == ALL_BITS % 8)
+	gives(COMPLETE(b->out + before(b->size), 8 * (b->size - before(b->size)), MERGED))
+	gives(b->bits == REMAIN(MERGED, ALL_BITS))
+)
+#undef WANTED
+#undef MERGED
+#undef ALL_BITS
+{
+	append_bits(b, value, bits);
+}
+#endif
+
 /* ---- Codes ---- */
 
 /* The bits of a code for each symbol, and their number. All tables have room
