@@ -53,7 +53,7 @@ for (let w = 1; w <= most; w++) for (let h = 1; h <= most; h++) {
         assert.deepEqual([out.width, out.height, again.width, again.height], [w, h, w, h], name);
     }
     for (const [name, kind] of Object.entries(readers)) {
-        const p = { width: 1 + w * h % w, height: 0, format: "webp", quality: 90 };
+        const p = { width: 1 + h % w, height: 0, format: "webp", quality: 90 };
         run(`${name}, ${w} × ${h} to ${p.width}`, () => convert(v, flat[name](w, h), kind, p));
     }
 }

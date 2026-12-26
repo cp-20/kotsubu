@@ -272,9 +272,11 @@ let at = 0, right = 0;
 await Promise.all(Array.from({ length: Math.max(1, Number(process.env.CPUS) || availableParallelism()) }, async () => {
     while (at < checks.length) {
         const some = checks.slice(at, at += 10);
-        const { stdout } = await run(program, some.map(({ name }) => name), { maxBuffer: 1 << 26 }).catch(error => error.stdout ? error : Promise.reject(error));
-        stdout.trim().split("\n").forEach((line, i) => {
-            const { name, text, mistake, claim } = some[i], answer = line.slice(name.length + 2);
+        // It ends with 1 if a result isn't right. If it stops earlier, some answers are missing.
+        const { stdout } = await run(program, some.map(({ name }) => name), { maxBuffer: 1 << 26 }).catch(error => error.stdout ? error : Promise.reject(error)), lines = stdout.trim().split("\n");
+        some.forEach(({ name, text, mistake, claim }, i) => {
+            if (!lines[i]?.startsWith(name + ": ")) throw new Error(`No answer for ${name} (${text}), but: ${lines[i]}`);
+            const answer = lines[i].slice(name.length + 2);
             if (mistake) {
                 noticed[mistake] = (noticed[mistake] ?? 0) + 1;
                 if (!new RegExp(claim).test(answer)) found.push(`${name.slice(folder.length)} (${text}): ${answer}`);
