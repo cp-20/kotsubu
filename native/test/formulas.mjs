@@ -219,6 +219,10 @@ function* pngCases() {
     // The last of these takes 15 minutes, and more with the average. For four rows, that and RGB only have one span.
     yield [RGBA, 8, 1, Array(4).fill(AVERAGE), "one span"];
     yield* [0, 1].map(y => [RGB, 8, y, Array(4).fill(PAETH), "one span"]);
+    yield [RGB, 8, 1, Array(4).fill(AVERAGE), "one span"];
+    // The second or the third of them has another filter, or only two are there.
+    yield* [[PAETH, UP, UP, UP], [PAETH, PAETH, UP, UP]].map(filters => [RGB, 8, 1, filters, ""]);
+    yield [RGB, 8, 1, [PAETH, PAETH], "half"];
     // If only one of them is there, it waits for the other one.
     yield [RGB, 8, 1, [PAETH], "waits"];
     yield* [2, 4].map(rows => [RGB, 8, 1, Array(rows).fill(PAETH), "hidden"]);
@@ -312,7 +316,7 @@ proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filter
         // this is the pixel that can be different.
         for (const level of special === "hidden" && type === GRAY && depth < 8 ? range(0, 2 ** depth) : special.startsWith("others") ? range(0, w) : [0]) {
             const prepare = m => {
-                m.write(PNG_HEADER, pngHeader(w, special === "resized" ? 513 : y + count + (special === "more" || special === "waits" ? 1 : 0), type, depth));
+                m.write(PNG_HEADER, pngHeader(w, special === "resized" ? 513 : y + count + ({ more: 1, waits: 1, half: 2 }[special] ?? 0), type, depth));
                 const entries = pngColors(m, type, depth, special, level);
                 m.levels = special === "gamma" ? samples(m, "level", PNG_LEVELS, 256) : DEEP_LEVELS[special];
                 if (DEEP_LEVELS[special]) m.table(PNG_DEEP_LEVELS, 1 << 16, m.levels);

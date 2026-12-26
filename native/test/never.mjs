@@ -32,6 +32,9 @@ export const NEVER = [
     ["complete_rows", "true: (i32.load offset=24 *", "An interlaced picture decodes equal rows like all others."],
     ["decode_rows", "true: (i32.lt_u (i32.sub (i32.load offset=1232 *", PAIR],
     ["decode_rows", "true: (i32.eq (local.get *) (i32.const 7))", PAIR],
+    ["decode_four", "false: (i32.load offset=1108 (local.get *))", "Only rows of 8-bit RGB and RGBA go together."],
+    ["four_paeth_rows four_average_rows", "false: (i32.ge_s (local.tee * (i32.load offset=8 (local.get *))) (i32.const -2))", PIXEL],
+    ["four_paeth_rows four_average_rows", "true: (i32.lt_s (local.get *) (i32.const 0))", "The place in the first row starts at 0, and only grows."],
     ["repeats", "true: (i32.eq * (i32.const 8192))", "Nobody can look at 8192 equal rows here."],
     ["repeats", "true: (i32.ge_u (local.get *) (local.get *))", PIXEL],
     ["finish_clear", "false: (local.get $13)", PAIRS],
@@ -145,7 +148,7 @@ const MASKS = "This finds out where the bits of a mask are, before the first row
 export const TESTED = [
     ["read_image_header", REFUSED, [
         "true: (i32.gt_u (local.tee $ (i32.load8_u offset=9 (local.get $))) (i32.const 6))",
-        "true: (i32.eqz (i32.and (local.tee $ (i32.load8_u offset=8 (local.get $))) (i32.load8_u offset=1104 (local.get $))))",
+        "true: (i32.eqz (i32.and (local.tee $ (i32.load8_u offset=8 (local.get $))) (i32.load8_u offset=* (local.get $))))",
         "true: (i32.and (i32.sub (local.get $) (i32.const 1)) (local.get $))",
         "true: (i32.gt_u (local.tee $ (i32.xor (i32.shr_u (i32.and (i32.xor (local.tee $ (i32.load align=1 * (i32.const 8)))) (i32.const 8192))",
         "true: (i32.gt_u (local.tee $ (i32.xor (i32.shr_u (i32.and (i32.xor (local.tee $ (i32.load offset=4 * (i32.const 8)))) (i32.const 8192))",
