@@ -54,13 +54,26 @@ npm run bench -- --smoke
 | `npm run test:memory` | Only the [memory proofs](native/proofs/memory/) with CBMC, on all CPUs. They take 13 hours of CPU time at first. A proof only runs again if its function or something that it needs has changed; comments don't count |
 | `npm run test:formats` | [Files of all formats](native/test/readers/), valid and damaged, from random writers, ffmpeg and libvips. The package, the definitions in Lean, ffmpeg and libvips have to show the same pixels, times and repetitions, and results have to be right by the definitions |
 | `node test/svg-prices.mjs` | How long the module works on SVG files that use one thing as often as possible, until it refuses them. It takes about 20 minutes and doesn't run in CI. Use it after changes in [native/svg](native/svg/) or of its [prices](native/svg/work.h), and add new elements and attributes to it |
-| `node native/test/passes.mjs` | How many rounds each loop of the C code takes for files of all kinds, compared with [a table](native/test/passes.txt). CI does this with random files. After changes of loops, do it with the files of the other tests and `--write`; the test itself says how |
+| `node native/test/passes.mjs` | The rounds of each loop in the raster module, compared with [a table](native/test/passes.txt). CI uses random files and the files of the C and format tests. Each loop must run or have a reason why it cannot. The check also finds entries for loops that are gone |
 | `npm run bench:check` | The [results of the benchmark](bench/results/), the published page and the numbers in both READMEs |
 | `npm run bench -- --smoke` | The whole benchmark with one picture of each kind. It downloads them |
 
 [See the benchmark guide](bench/README.md) for the full measurement
 procedure. The native build and benchmarks run on one allowed logical CPU.
 The first build compiles codecs and may take a while.
+
+After changes to loops, make a new table with the same pictures that CI uses.
+Check any higher bounds before keeping them.
+
+```sh
+export KEEP=$(mktemp -d)
+bash scripts/one-cpu.sh bash scripts/test-native.sh codecs
+npm run test:formats
+BUILD_DIR=$PWD/build/native OUT_DIR=$PWD/build/native/counted COUNT=1 bash scripts/one-cpu.sh bash native/compact.sh
+node native/test/passes.mjs build/native/counted/raster.mjs --files "$KEEP" --rounds 3000 --write
+rm -r -- "$KEEP"
+unset KEEP
+```
 
 ## Code map
 

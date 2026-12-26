@@ -89,31 +89,26 @@ jobs:
       - name: Run the API tests on the minimum supported Node.js
         run: npm test
 
-  native:
-    name: "Native code: ${{ matrix.part }}"
+  simd:
+    name: "Native code: simd"
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [codecs, simd, module]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: emscripten lean
+          tools: emscripten
       # Proofs that passed before for the same code, formulas and tools aren't repeated.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ matrix.part == 'simd' }}
         with:
           path: build/native/proven
           key: simd-${{ github.sha }}
           restore-keys: simd-
       # The proofs for SIMD use all CPUs.
-      - run: ${{ matrix.part != 'simd' && 'bash scripts/one-cpu.sh' || '' }} bash scripts/test-native.sh ${{ matrix.part }}
+      - run: bash scripts/test-native.sh simd
 
   memory:
     name: Memory proofs ${{ matrix.part }} of 8
@@ -150,15 +145,37 @@ jobs:
           path: build/native/memory/*/proven
           key: memory-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}
 
-  formats:
-    name: Files of all formats ${{ matrix.part }} of 3
+  files:
+    name: "${{ matrix.part == 'codecs' && 'Native code: codecs' || format('Files of all formats {0} of 3', matrix.part) }}"
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.part == 'codecs' && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [codecs, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: ${{ matrix.part == 'codecs' && 'emscripten' || 'emscripten lean' }}
+          packages: ${{ matrix.part != 'codecs' && 'ffmpeg' || '' }}
+      - run: bash scripts/ci-files.sh ${{ matrix.part }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-${{ matrix.part }}
+          path: build/files-${{ matrix.part }}.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  module:
+    name: "Native code: module"
+    needs: files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,7 +183,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: emscripten lean
-          packages: ffmpeg
-      - name: Check the definition of correct results
-        run: cd native/proofs && lake build
-      - run: npm run test:formats -- --shard ${{ matrix.part }}/3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: files-*
+          path: build
+          merge-multiple: true
+      - run: bash scripts/ci-files.sh module
