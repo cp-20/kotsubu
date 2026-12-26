@@ -12,7 +12,7 @@ steps, and larger ones make smaller files.
 Rounding strengths to whole steps is what saves bytes. So this is what makes a
 lossy result right: **no strength in the file is further from the exact one than a
 part of a step.** A JPEG level has to be the nearest one, up to the precision of a
-transform: some strength within 0.3 of the exact one has it as its nearest level. In
+transform, or 0 if the strength is less than 3 / 4 of a step. In
 WebP files, 2 / 3 of a step are allowed, because our encoder prefers smaller levels.
 
 So these rules say how much a square of samples can lose at most. If two levels are both near
@@ -28,6 +28,9 @@ structure Term where
   pattern : Array Rat
   step : Nat
   level : Int
+  /-- How short the waves of a pattern for the brightness of 4 × 4 samples are: the number of half waves
+      from left to right, and from top to bottom. 0 for all other patterns -/
+  waves : Nat := 0
 
 /-- A square of samples as its file has it: a prediction, and what to add -/
 structure Piece where
@@ -52,17 +55,26 @@ def Piece.samples (p : Piece) : Array Rat :=
   p.terms.foldl (init := p.prediction) fun sum t =>
     if t.level = 0 then sum else sum.zipWith (· + ·) (t.pattern.map (· * (t.level * t.step)))
 
-/-- How far from the exact strength a level may be, above or below, in units of
-    strength, for this step and level. The nearest level would be up to step / 2
-    away. -/
-abbrev Precision := (step : Nat) → (level : Int) → Rat
+/-- How far a level may be from the exact strength, in units of strength. The nearest level would
+    be up to step / 2 away. -/
+structure Precision where
+  /-- if the level is nearer to zero than the exact strength -/
+  below : Term → Rat
+  /-- if it's further away from zero -/
+  above : Term → Rat
+
+/-- Is a level right if the exact strength is this much larger than what the level stands for? -/
+def Precision.allows (precision : Precision) (t : Term) (apart : Rat) : Bool :=
+  if t.level = 0 then -precision.below t ≤ apart && apart ≤ precision.below t
+  else if 0 < t.level then -precision.above t ≤ apart && apart ≤ precision.below t
+  else -precision.below t ≤ apart && apart ≤ precision.above t
 
 /-- Are all levels of this square right for these samples of the source? -/
 def Piece.right (p : Piece) (precision : Precision) (source : Nat → Nat → Rat) : Bool :=
   let square := Array.ofFn fun i : Fin (p.side * p.side) =>
     source (p.x + i % p.side) (p.y + i / p.side) - p.prediction[i.val]?.getD 0
   p.terms.all fun t =>
-    distance (strength t.pattern square) (t.level * t.step) ≤ precision t.step t.level
+    precision.allows t (strength t.pattern square - t.level * t.step)
 
 /- ---- WebP ---- -/
 
@@ -118,30 +130,64 @@ def filterOf (quality : Nat) : Nat :=
 /-- Our encoder often takes the smaller one of two levels, which needs fewer bits, if it's not
     further away than 2 / 3 of a step. It multiplies with a rounded 1 / (4 · step) instead of dividing.
     That makes a difference for large levels. Its transforms are precise to 0.6. -/
-def webpPrecision : Precision := fun step level => 2 / 3 * step + level.natAbs * step ^ 2 / 2 ^ 14 + 0.6
+def webpPrecision : Precision :=
+  let most (t : Term) : Rat := 2 / 3 * t.step + t.level.natAbs * t.step ^ 2 / 2 ^ 14 + 0.6
+  { below := most, above := most }
 
 /- ---- JPEG ---- -/
 
-/-- T.81, tables K.1 and K.2, in rows -/
-def brightnessTable : Array Nat := #[
-  16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51,
-  87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101,
-  72, 92, 95, 98, 112, 100, 103, 99]
+/-! The steps of quality 50, in rows. The format leaves them to the encoder. Of all that we compared, these give the smallest
+    files that look equally good. A color stands for 2 × 2 pixels below quality 90, and needs other steps there. -/
 
+/-- Brightness below quality 90 -/
+def brightnessTable : Array Nat := #[
+  14, 13, 13, 16, 22, 34, 49, 70, 13, 14, 16, 22, 29, 40, 49, 62,
+  14, 16, 20, 26, 38, 55, 76, 98, 15, 22, 26, 33, 47, 69, 89, 111,
+  21, 27, 37, 48, 62, 88, 111, 136, 30, 35, 54, 64, 82, 107, 138, 169,
+  49, 50, 79, 91, 111, 140, 174, 182, 73, 71, 111, 125, 149, 172, 183, 181]
+
+/-- Halved colors, below quality 90 -/
 def colorTable : Array Nat := #[
-  17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99,
-  99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
-  99, 99, 99, 99, 99, 99]
+  12, 12, 14, 21, 36, 44, 54, 66, 12, 14, 16, 30, 42, 45, 52, 62,
+  14, 16, 26, 40, 47, 56, 68, 83, 21, 30, 40, 45, 52, 62, 74, 89,
+  36, 42, 47, 52, 60, 69, 82, 98, 44, 45, 56, 62, 69, 80, 93, 111,
+  54, 52, 68, 74, 82, 93, 108, 114, 66, 62, 83, 89, 98, 111, 114, 114]
+
+/-- Brightness from quality 90 on -/
+def fineBrightnessTable : Array Nat := #[
+  16, 14, 13, 15, 20, 29, 39, 53, 14, 14, 16, 20, 24, 32, 37, 44,
+  14, 15, 18, 22, 30, 41, 53, 63, 15, 20, 22, 27, 35, 48, 58, 66,
+  19, 23, 30, 36, 43, 57, 66, 74, 25, 28, 41, 45, 53, 64, 75, 83,
+  39, 38, 55, 59, 66, 76, 85, 80, 55, 50, 72, 74, 81, 85, 81, 70]
+
+/-- Colors of the full size, from quality 90 on -/
+def wholeColorTable : Array Nat := #[
+  21, 21, 24, 36, 62, 76, 93, 115, 21, 24, 29, 53, 73, 79, 91, 108,
+  24, 29, 46, 69, 82, 98, 119, 145, 36, 53, 69, 79, 91, 107, 128, 155,
+  62, 73, 82, 91, 103, 121, 142, 171, 76, 79, 98, 107, 121, 138, 162, 192,
+  93, 91, 119, 128, 142, 162, 187, 199, 115, 108, 145, 155, 171, 192, 199, 199]
 
 /-- The steps for a quality: these tables times 50 / quality, or
     2 - quality / 50 from 50 on. This is libjpeg's rule. -/
 def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
   let percent := if quality < 50 then 5000 / quality else 200 - 2 * quality
-  (if color then colorTable else brightnessTable).map fun step => max 1 (min 255 ((step * percent + 50) / 100))
+  let table := if quality < 90 then (if color then colorTable else brightnessTable) else if color then wholeColorTable else fineBrightnessTable
+  table.map fun step => max 1 (min 255 ((step * percent + 50) / 100))
 
-/-- The nearest level is at most half of a step away. libjpeg's transform is precise to
-    0.3. -/
-def jpegPrecision : Precision := fun step _ => step / 2 + 0.3
+/-- The nearest level is at most half of a step away. A lonely small level needs many bits and is
+    hardly seen, so it may be left out: then the strength is up to 3 / 4 of a step from 0. That is
+    never so for a mean, which makes edges between squares, and for steps of 1 and 2, which are for pictures that should lose nothing. No level is further
+    from 0 than the nearest one. The transform is precise to 0.3. So whatever the file doesn't have
+    is weaker than one step of its wave. -/
+def jpegPrecision : Precision :=
+  { below := fun t => (if t.level = 0 && t.step ≥ 3 && t.waves > 0 then 3 / 4 else 1 / 2) * t.step + 0.3
+    above := fun t => t.step / 2 + 0.3 }
+
+/-- White is 255 and black is 0, but levels can stand for more than white and less than black.
+    Decoders show these as white and black. So a file may have any such value there, up to
+    this distance. That avoids shadows around text, and nobody sees the difference in a decoder that
+    keeps samples between 0 and 255. -/
+def mostBehind : Nat := 15
 
 /-- cos (k · π / 16). All but one of these are rounded to 64 bits. The one for 7 is
     calculated from them, so that the waves below are exactly at right angles to each

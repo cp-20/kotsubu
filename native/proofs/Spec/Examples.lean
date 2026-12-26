@@ -1006,31 +1006,40 @@ def odd : Reduced := .planes (plain 5 3 128) (plain 3 2 128) (plain 3 2 128)
 /- ---- JPEG ---- -/
 
 /-- A picture that becomes a JPEG file with these levels in the first column of its brightness, and
-    only mean colors. `targets` are the planes for which they stand. -/
-def printedAs (quality : Nat) (p : Picture) (brightness : Array Int) (colors : Int × Int) (targets : List (Grid UInt8)) : List String :=
+    only mean colors. `targets` are the planes for which they stand, and `behind` is how far white and
+    black go behind these. -/
+def printedAs (quality : Nat) (p : Picture) (brightness : Array Int) (colors : Int × Int) (targets : List (Grid UInt8))
+    (behind : UInt8 := 0) : List String :=
   let n := if quality < 90 then 2 else 1
   let component (factor : Nat) (color : Bool) (level : Array Int) : Component :=
     { across := factor, down := factor, steps := jpegSteps quality color
       squares := plain 1 1 (.ofFn fun k : Fin 64 => if k.val % 8 = 0 then level.getD (k.val / 8) 0 else 0) }
   let photo : Photo := { w := p.w, h := p.h, space := .ycc, baseline := true, components :=
     [component n false brightness, component 1 true #[colors.1], component 1 true #[colors.2]] }
-  faults { webp quality with format := .baseline } (picture p) (still (.photo photo)) { frames [p] [p] with targets := [targets] }
+  faults { webp quality with format := .baseline } (picture p) (still (.photo photo)) { frames [p] [p] with targets := [targets ++ [targets.head!.map fun _ => behind]] }
+
+/-- The nearest levels for the first column of patterns in a square -/
+def columnOf (quality : Nat) (color : Bool) (plane : Grid UInt8) : Array Int := .ofFn fun k : Fin 8 =>
+  let square : Array Rat := .ofFn fun i : Fin 64 => (plane.at (i.val % 8) (i.val / 8)).toNat - 128
+  (strength cosines[8 * k.val]! square / (jpegSteps quality color)[8 * k.val]! + 1 / 2).floor
+/-- The nearest level of the mean, if all samples have this value -/
+def meanOf (quality : Nat) (color : Bool) (value : UInt8) : Int := (columnOf quality color (plain 8 8 value))[0]!
 
 /-- Red above blue. A plane of colors with half the size has one row of means here. -/
 def redBlue (color2 color3 : Nat) : List String :=
   let p : Picture := .make 1 2 fun _ y => if y = 0 then ⟨255, 0, 0, 255⟩ else ⟨0, 0, 255, 255⟩
   let colors (first rest : UInt8) : Grid UInt8 := .make 8 8 fun _ y => if y = 0 then first else rest
-  printedAs 50 p #[-47, 5, 4, 4, 3, 2, 1, 0] (20, 25)
-    [.make 8 8 fun _ y => if y = 0 then 76 else 29, colors 170 (.ofNat color2), colors 181 (.ofNat color3)]
+  let light : Grid UInt8 := .make 8 8 fun _ y => if y = 0 then 76 else 29
+  printedAs 50 p (columnOf 50 false light) (meanOf 50 true 170, meanOf 50 true 181) [light, colors 170 (.ofNat color2), colors 181 (.ofNat color3)]
 
 #guard redBlue 170 181 = []
 -- The last row of colors goes on, not the last row of pixels.
 #guard redBlue 255 107 = ["its planes stand for the pixels", "each level is right"]
 
 -- The blue of this color is 128.17, so half of it isn't 127, also if a program rounds twice.
-def bluish (u : UInt8) (level : Int) : List String :=
-  printedAs 89 (pixel 0 |>.map fun _ => ⟨254, 255, 255, 255⟩) #[254] (level, 0) [plain 8 8 255, plain 8 8 u, plain 8 8 128]
-#guard bluish 128 0 = [] && bluish 127 (-2) = ["its planes stand for the pixels"] && bluish 129 2 = ["its planes stand for the pixels"]
+def bluish (u : UInt8) : List String :=
+  printedAs 89 (pixel 0 |>.map fun _ => ⟨254, 255, 255, 255⟩) #[meanOf 89 false 255] (meanOf 89 true u, 0) [plain 8 8 255, plain 8 8 u, plain 8 8 128]
+#guard bluish 128 = [] && bluish 127 = ["its planes stand for the pixels"] && bluish 129 = ["its planes stand for the pixels"]
 
 /-- A gray photo with two squares, which becomes a JPEG file with three planes. In the second
     square, the levels of both colors are the lowest ones, or there are none. -/
@@ -1043,7 +1052,7 @@ def recolored (wrong : Bool) : List String :=
   let same (n : Nat) : List Weights := (List.range n).map fun i => ⟨i, [2 ^ 14]⟩
   faults { webp 100 with format := .baseline } (still (.photo source) .jpeg) (still (.photo target))
     { parts := [{ samples := plain 16 8 128 }], reductions := [{ kernel := .lanczos, across := same 16, down := same 8 }]
-      reduced := [.planes gray8 gray8 gray8], targets := [[gray8, gray8, gray8]] }
+      reduced := [.planes gray8 gray8 gray8], targets := [[gray8, gray8, gray8, plain 16 8 0]] }
 #guard recolored false = [] && recolored true = ["each level is right"]
 
 -- Behind a transparent pixel, there is exactly white. A gray one with alpha 128 is 154.75 in
@@ -1052,8 +1061,53 @@ def recolored (wrong : Bool) : List String :=
 #guard printedAs 100 (pixel 0 0) #[1008] (-8, -8) [plain 8 8 254, plain 8 8 127, plain 8 8 127] = ["its planes stand for the pixels"]
 #guard printedAs 100 (pixel 55 128) #[216] (0, 0) [plain 8 8 155, plain 8 8 128, plain 8 8 128] = []
 #guard printedAs 100 (pixel 55 128) #[208] (0, 0) [plain 8 8 154, plain 8 8 128, plain 8 8 128] = ["its planes stand for the pixels"]
-#guard printedAs 89 (pixel 0 0) #[254] (0, 0) [plain 8 8 255, plain 8 8 128, plain 8 8 128] = []
-#guard printedAs 89 (pixel 0 0) #[254] (-2, -2) [plain 8 8 255, plain 8 8 127, plain 8 8 127] = ["its planes stand for the pixels"]
+#guard printedAs 89 (pixel 0 0) #[meanOf 89 false 255] (0, 0) [plain 8 8 255, plain 8 8 128, plain 8 8 128] = []
+#guard printedAs 89 (pixel 0 0) #[meanOf 89 false 255] (meanOf 89 true 127, meanOf 89 true 127) [plain 8 8 255, plain 8 8 127, plain 8 8 127] = ["its planes stand for the pixels"]
+
+/-- A gray square with wave 4 from top to bottom, which has the strength `eighths` / 8. Each sample changes
+    it by 1 / 8. The levels of all other waves are 0, and this one has `level`. -/
+def ripple (quality eighths : Nat) (level : Int) : List String :=
+  let light : Grid UInt8 := .make 8 8 fun x y =>
+    -- Two rows with different signs follow each other, so the mean stays the same.
+    let more := eighths / 64 + if 8 * (y / 2) + x < eighths % 64 / 2 then 1 else 0
+    .ofNat (if y % 4 = 0 || y % 4 = 3 then 128 + more else 128 - more)
+  printedAs quality (light.map (gray ·)) (#[0, 0, 0, 0].push level) (0, 0) [light, plain 8 8 128, plain 8 8 128]
+/-- The largest even number of eighths of a strength which is not above this one -/
+def eighthsOf (strength : Rat) : Nat := (4 * strength).floor.toNat * 2
+-- A level can be left out if the strength is at most 3 / 4 of a step, and 0.3 for the precision of transforms.
+#guard
+  let step := (jpegSteps 50 false)[32]!
+  let most := eighthsOf (3 / 4 * step + 0.3)
+  ripple 50 most 0 = [] && ripple 50 (most + 2) 0 = ["each level is right"] &&
+  -- All others are the nearest ones: from half of a step on, and up to one and a half.
+  ripple 50 (eighthsOf (step / 2 - 0.3) + 2) 1 = [] && ripple 50 (eighthsOf (step / 2 - 0.3) - 2) 1 = ["each level is right"] &&
+  ripple 50 (eighthsOf (3 / 2 * step + 0.3)) 1 = [] && ripple 50 (eighthsOf (3 / 2 * step + 0.3) + 2) 1 = ["each level is right"]
+-- With steps of 1 and 2, nothing is left out.
+#guard [0, 1].map (fun level => [1, 2, 3].map fun step => jpegPrecision.below { pattern := #[], step, level, waves := 1 }) =
+  [[0.8, 1.3, 2.55], [0.8, 1.3, 1.8]]
+-- A mean is never left out. This one has a strength between a half and 3 / 4 of its step.
+#guard
+  let step := (jpegSteps 50 false)[0]!
+  let value := 128 + step / 16 + 1
+  let strength : Rat := 8 * (value - 128 : Nat)
+  step / 2 + 0.3 < strength && strength ≤ 3 / 4 * step + 0.3 &&
+  [0, 1].map (fun level => printedAs 50 (pixel (.ofNat value)) #[level] (0, 0) [plain 8 8 (.ofNat value), plain 8 8 128, plain 8 8 128]) =
+    [["each level is right"], []]
+
+/-- A square with one gray, whose file stands for samples which are `behind` away from it, and `more` further away -/
+def beyond (value behind : UInt8) (more : Int := 0) : List String :=
+  -- The strength of the mean is 8 times as large as a sample.
+  let away := 8 * (behind.toNat + more)
+  let strength : Int := 8 * (value.toNat - 128) + if value < 128 then -away else away
+  let step : Int := (jpegSteps 50 false)[0]!
+  printedAs 50 (pixel value) #[(2 * strength + step) / (2 * step)] (0, 0) [plain 8 8 value, plain 8 8 128, plain 8 8 128] behind
+-- White can be whiter, and black blacker, but only up to this distance.
+#guard [0, 255].all fun value => beyond value 0 = [] && beyond value (.ofNat mostBehind) = [] &&
+  beyond value (.ofNat (mostBehind + 1)) = ["samples are only a bit behind white and black"] &&
+  -- The levels have to stand for exactly these samples.
+  beyond value 0 4 = ["each level is right"] && beyond value (.ofNat mostBehind) (-4) = ["each level is right"]
+-- All other samples stay as they are.
+#guard [1, 128, 254].all fun value => beyond value 8 (-8) = [] && beyond value 8 = ["each level is right"]
 
 -- The brightness of this color is 127.499, but a wave between 127 and 128 comes from nowhere.
 def solid : Picture := plain 8 8 ⟨111, 136, 127, 255⟩

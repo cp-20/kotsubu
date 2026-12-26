@@ -780,6 +780,21 @@ def Piece.loss (p : Piece) (source : Nat → Nat → Rat) : Rat :=
   total ((List.range (p.side * p.side)).map fun i =>
     (source (p.x + i % p.side) (p.y + i / p.side) - p.samples[i]!) ^ 2)
 
+/-- The largest distance from the exact strength -/
+def Precision.most (precision : Precision) (t : Term) : Rat :=
+  if precision.below t ≤ precision.above t then precision.above t else precision.below t
+
+theorem Precision.allows_most {precision : Precision} {t : Term} {apart : Rat} (right : precision.allows t apart = true) :
+    -precision.most t ≤ apart ∧ apart ≤ precision.most t := by
+  unfold Precision.allows at right
+  unfold Precision.most
+  generalize precision.below t = below at *
+  generalize precision.above t = above at *
+  split at right <;> try split at right
+  all_goals
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at right
+    split <;> constructor <;> grind
+
 /-- **What right levels mean for the samples.** The sum of the squared errors of
     a square is at most this: for each pattern, the largest error of its
     strength, squared, times the sum of the squares of the pattern itself. This sum is about 1 / 4
@@ -787,7 +802,7 @@ def Piece.loss (p : Piece) (source : Nat → Nat → Rat) : Rat :=
 theorem Piece.loss_le {p : Piece} {precision : Precision} {source : Nat → Nat → Rat} (complete : p.Complete)
     (right : p.right precision source = true) :
     p.loss source ≤ total (p.terms.map fun t =>
-      precision t.step t.level ^ 2 * dot t.pattern t.pattern) := by
+      precision.most t ^ 2 * dot t.pattern t.pattern) := by
   let n := p.side * p.side
   let at' (t : Term) (i : Nat) : Rat := t.pattern[i]!
   let amount (t : Term) : Rat := t.level * t.step
@@ -841,13 +856,13 @@ theorem Piece.loss_le {p : Piece} {precision : Precision} {source : Nat → Nat 
     show (Array.ofFn _)[i]! * _ = (_ - p.prediction[i]!) * _
     rw [getElem!_pos _ i (by simpa using inside), getElem!_pos p.prediction i size]
     simp [size, at']
-  have near := of_decide_eq_true near
-  rw [strong, distance_le] at near
+  rw [strong] at near
+  have near := Precision.allows_most near
   show (along n error (at' t) / along n (at' t) (at' t)) ^ 2 * along n (at' t) (at' t) ≤ _ * dot t.pattern t.pattern
   rw [square t ht, rest t ht]
   generalize along n missing (at' t) = x at *
   generalize along n (at' t) (at' t) = q at *
-  generalize precision t.step t.level = most at *
+  generalize precision.most t = most at *
   have : (x - amount t * q) / q = x / q - amount t := by grind
   rw [this]
   refine Rat.mul_le_mul_of_nonneg_right ?_ positive

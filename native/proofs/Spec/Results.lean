@@ -143,10 +143,19 @@ def Video.claims (v : Video) (moving : Bool) (want : Reduced) (keeps : Nat → N
 
 /- ---- JPEG ---- -/
 
+/-- The brightness for which the levels of a JPEG file stand. Only white and black samples can be
+    different from those of the picture: `behind` says how much whiter or blacker they are. -/
+def pushed (plane behind : Grid UInt8) (x y : Nat) : Rat :=
+  let value : Rat := (plane.at x y).toNat
+  let more : Rat := (behind.at x y).toNat
+  if value = 255 then value + more else if value = 0 then value - more else value
+
 /-- JPEG: are planes and levels right for this picture? If its colors have half the size, each
-    value stands for 2 × 2 pixels. In whole squares, the last row of a plane goes on. -/
+    value stands for 2 × 2 pixels. In whole squares, the last row of a plane goes on. The fourth
+    plane says how far white and black samples are behind these. -/
 def Photo.holds (p : Photo) (want : Reduced) (targets : List (Grid UInt8)) : Claims :=
   let per := p.across
+  let (targets, behind) := (targets.take 3, targets.drop 3)
   [match want with
    | .pixels want =>
      let plane (per : Nat) : Grid (List Wanted) :=
@@ -157,7 +166,14 @@ def Photo.holds (p : Photo) (want : Reduced) (targets : List (Grid UInt8)) : Cla
          stands cb (plane per) (·.ycc.cb) && stands cr (plane per) (·.ycc.cr)
        | _ => false)
    | .planes y cb cr => ("its planes are the reduced ones", areWhole targets [y, cb, cr] [8, 8, 8]),
-   ("each level is right", p.pieces.all (levelsRight jpegPrecision targets))]
+   ("samples are only a bit behind white and black", match targets, behind with
+     | y :: _, [behind] => (y.w, y.h) = (behind.w, behind.h) && behind.values.all (·.toNat ≤ mostBehind)
+     | _, _ => false),
+   ("each level is right", match targets, behind with
+     | y :: _, [behind] => p.pieces.all fun piece =>
+       if piece.plane = 0 then piece.x + piece.side ≤ y.w && piece.y + piece.side ≤ y.h && piece.right jpegPrecision (pushed y behind)
+       else levelsRight jpegPrecision targets piece
+     | _, _ => false)]
 
 /- ---- The steps of a result ---- -/
 

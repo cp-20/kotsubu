@@ -9,13 +9,15 @@ every pattern, also those whose level is 0. -/
 
 namespace Kotsubu.Spec
 
-/-- The squares of a JPEG picture. Each one is a middle gray and its patterns. -/
+/-- The squares of a JPEG picture. Each one is a middle gray and its patterns. All but the mean have
+    waves, also those of colors. -/
 def Photo.pieces (p : Photo) : List Piece :=
   p.components.zipIdx.flatMap fun (c, plane) =>
     (List.range c.squares.h).flatMap fun row => (List.range c.squares.w).map fun column =>
       { plane, x := 8 * column, y := 8 * row, side := 8, prediction := .replicate 64 128
         terms := (List.range 64).map fun k =>
-          { pattern := cosines[k]!, step := c.steps[k]!, level := (c.squares.at column row)[k]! } }
+          { pattern := cosines[k]!, step := c.steps[k]!, level := (c.squares.at column row)[k]!
+            waves := k % 8 + k / 8 } }
 
 open Vp8 in
 /-- Square i of a macroblock, which is at (x, y) in its plane -/
