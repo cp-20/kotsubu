@@ -184,7 +184,10 @@ async function sideBySide(todo) {
 }
 
 test("exactly those proofs run again that depend on a change", { skip: !process.env.SLICES && "it needs the compiled code" }, async () => {
-    const few = process.env.FEW.split(";").sort(), { text, compiled } = await run([]);
+    const few = process.env.FEW.split(";").sort();
+    // prove-all.mjs ignores a name that no proof has if there are others.
+    assert.deepEqual(few.filter(title => !formulas.PROOFS.some(proof => proof.title === title)), [], "FEW in prove.sh has names without a proof");
+    const { text, compiled } = await run([]);
     assert(!/REFUSED/.test(text) && /wrong functions and formulas are refused/.test(text), text);
     cpSync(join(compiled, "proven.json"), join(folder, "proven.json"));
     const [lossy, resize, half] = ["lossy_", "resize_", "resize_half"].map(start => few.filter(title => title.startsWith(start)));
