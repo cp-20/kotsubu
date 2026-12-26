@@ -6,6 +6,7 @@
 455 read_picture_rows (vp8l-picture.c)
 425 write_chosen (vp8l-any.c)
 406 read_fast (vp8l-picture.c) OPAQUE=0
+365 deflate_small (deflate.c)
 357 deflate_push (deflate.c)
 351 add_picked_lossy (webp.c) part 1 of 2
 343 enter_row (vp8l-picture.c)
@@ -309,6 +310,7 @@
 42 prepare_video (gif-reader.c)
 42 read_lengths (vp8l-codes.c) part 12 of 12
 42 read_ring (png-reader.c) RESIZES=1
+42 write_parts (deflate-parts.c)
 41 alpha_rows (alpha-reader.c) FOR_RAW=0
 41 next_row (tiff-rows.c)
 41 search_3 (deflate.c)

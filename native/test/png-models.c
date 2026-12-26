@@ -1,11 +1,13 @@
 /* The functions with SIMD in the writer of PNG files against plain models. Other ones only
  * choose between valid files. So a mistake in them would never show up in the pixels. */
 #include "../deflate-blocks.c"
+#include "../deflate-parts.c"
+#include "../deflate-paths.c"
 #include "../deflate.c"
 #include "../png-writer.c"
 #include "check.h"
 
-static long hits, copies, costs;
+static long hits, copies, costs, steps_seen;
 
 /* A few words in any order, so each has many places before with other bytes behind it */
 static void
@@ -605,6 +607,127 @@ check_pixel(Deflater *d)
 	}
 }
 
+/* ---- Paths and parts ---- */
+
+static uint32_t
+step_price(const Prices *p, const Step *s, uint8_t literal)
+{
+	return s->distance ? p->distances[s->symbol] + p->lengths[s->length + SHORTEST] : p->literals[literal];
+}
+
+/* The cheapest way with these options, one by one */
+static uint32_t
+plain_way(const Paths *p, const uint8_t *data, size_t n, size_t options, const Prices *prices)
+{
+	uint32_t *const best = malloc(4 * (n + 1));
+	best[n] = 0;
+	for (size_t i = n; i--;) {
+		if (p->counts[i] == JUMP) {
+			const Step s = p->options[--options];
+			const size_t length = s.length + SHORTEST, start = i + 1 - length;
+			for (size_t k = i; k + 1 > start; k--) {
+				const size_t left = i + 1 - k;
+				const Step rest = { s.distance, left - SHORTEST, s.symbol }, none = { 0 };
+				best[k] = left < SHORTEST ? best[k + 1] + step_price(prices, &none, data[k]) : best[i + 1] + step_price(prices, &rest, 0);
+				if (!k)
+					break;
+			}
+			i = start;
+			continue;
+		}
+		best[i] = best[i + 1] + prices->literals[data[i]];
+		options -= p->counts[i];
+		for (int k = 0; k < p->counts[i]; k++) {
+			Step s = p->options[options + k];
+			for (int length = s.length + SHORTEST, most = length; length >= SHORTEST; length--)
+				if (length > most - 4 || length < 7) {
+					s.length = length - SHORTEST;
+					const uint32_t price = best[i + length] + step_price(prices, &s, 0);
+					best[i] = price < best[i] ? price : best[i];
+				}
+		}
+	}
+	const uint32_t all = best[0];
+	free(best);
+	return all;
+}
+
+/* All options are copies, and the steps are the cheapest way. */
+static void
+check_paths(const uint8_t *data, Paths *p)
+{
+	const size_t n = 1 + some(some(4) ? 3000 : 30000);
+	const unsigned unit = 1 + some(4), row = some(5) ? 1 + unit * (1 + some(400)) : 1 + some(40000);
+	const size_t options = find_options(p, data, n, unit, row);
+	size_t left = options;
+	for (size_t i = n; i--;) {
+		const int jump = p->counts[i] == JUMP, count = jump ? 1 : p->counts[i];
+		left -= count;
+		size_t at = i;
+		for (int k = 0; k < count; k++) {
+			const Step s = p->options[left + k];
+			at = jump ? i + 1 - (s.length + SHORTEST) : i;
+			if (s.distance > at || s.distance > 1 << 15 || at + s.length + SHORTEST > n || plain_same(data + at, s.distance, n - at) < (size_t) s.length + SHORTEST)
+				fail("find_options: this is not a copy");
+		}
+		i = at;
+	}
+	if (left)
+		fail("find_options: %zu options too many", left);
+	Uses u = { 0 };
+	const int rare = some(3);
+	for (int i = 0; i < LITERALS; i++)
+		u.literals[i] = some(rare ? 20 : 2000), u.lengths[i] = some(4) ? 0 : some(300);
+	for (int i = 0; i < DISTANCES; i++)
+		u.distances[i] = some(100);
+	Prices prices;
+	find_prices(&prices, &u);
+	/* What was there before doesn't matter: zeros, or prices of another round */
+	for (size_t i = 0; i < n; i++)
+		p->best[i] = some(3) ? some(MOST_PRICE / CHOICES + 1) * CHOICES : some(2) * MOST_PRICE;
+	choose_steps(p, data, n, options, &prices);
+	const uint32_t cheapest = plain_way(p, data, n, options, &prices);
+	uint32_t sum = 0;
+	size_t i = 0;
+	while (i < n) {
+		const Step s = p->steps[i];
+		if (s.distance && (s.distance > i || plain_same(data + i, s.distance, n - i) < (size_t) s.length + SHORTEST))
+			fail("choose_steps: this is not a copy");
+		sum += step_price(&prices, &s, data[i]);
+		i += step_length(&s);
+		steps_seen++;
+	}
+	if (i != n || p->best[0] != cheapest || sum != cheapest)
+		fail("choose_steps: %u and %u instead of %u for %zu bytes", p->best[0], sum, cheapest, n);
+}
+
+/* n * log2(n), exactly */
+static double
+plain_product(double n)
+{
+	return n ? n * log2(n) : 0;
+}
+
+static void
+check_bits(void)
+{
+	Uses a, b;
+	double bits = 80, all[2] = { 0 }, kinds = 0;
+	const int most = some(2) ? 3 : 3000;
+	for (size_t i = 0; i < sizeof(Uses) / 4; i++) {
+		const uint32_t x = some(2) ? some(most) : 0, y = some(2) ? some(most) : 0;
+		((uint32_t *) &a)[i] = x;
+		((uint32_t *) &b)[i] = y;
+		bits -= plain_product(x + y);
+		all[i >= 2 * LITERALS] += x + y;
+		kinds += x + y > 0;
+	}
+	bits += plain_product(all[0]) + plain_product(all[1]) + 4.25 * kinds;
+	/* The parabola is wrong by up to 0.009 for each use, on both sides. */
+	if (fabs(bits_for(&a, &b) - bits) > 1 + .018 * (all[0] + all[1]))
+		fail("bits_for: %f instead of %f", bits_for(&a, &b), bits);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -613,6 +736,7 @@ main(int argc, char **argv)
 	Tables *const tables = malloc(sizeof(Tables));
 	uint32_t *const marks = malloc(4 << MARK_BITS);
 	check_pixel(d);
+	Paths *const paths = malloc(sizeof(Paths));
 	d->oldest = VECTOR;
 	for (int i = 0; i < n; i++) {
 		draw_bytes(d->window, WINDOW + BEHIND);
@@ -622,15 +746,18 @@ main(int argc, char **argv)
 		check_costs(d->window);
 		check_tables(d, tables);
 		check_scan(d, marks);
+		check_paths(d->window, paths);
+		check_bits();
 		for (int k = 0; k < 10; k++) {
 			check_colors();
 			check_rows();
 		}
 		check_pairs();
 	}
-	printf("png-models: %ld costs, %ld matches in tables, %ld places from the fast search\n", costs, hits, copies);
+	printf("png-models: %ld costs, %ld matches in tables, %ld places from the fast search, %ld steps\n", costs, hits, copies, steps_seen);
 	deflate_free(d);
 	free(tables);
 	free(marks);
+	free(paths);
 	return finish();
 }
