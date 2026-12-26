@@ -42,9 +42,9 @@ export function readTable(text, loops, never) {
 /** What a bound allows for a conversion with these numbers of bytes, pixels and frames */
 export const mostPasses = (bound, sizes) => sizes.reduce((sum, size, i) => sum + size * bound[i], bound.at(-1));
 
-// What the bound of a loop can depend on: reading doesn't know the result, and writing doesn't know the source, except for the color
-// profile that it copies.
-const unknown = { read: ["result"], write: ["bytes", "pixels"] }, both = /^(checksums|output)\.c |_profile\b/;
+// What the bound of a loop can depend on: reading doesn't know the result, reducing doesn't know the file, and writing knows nothing of the
+// source, except for the color profile that it copies.
+const unknown = { read: ["result"], reduce: ["bytes"], write: ["bytes", "pixels"] }, both = /^(checksums|output)\.c |_profile\b/;
 const depends = loop => units.slice(0, -1).map(unit => both.test(loop) || !unknown[stageOfFile(loop.split(" ")[0])]?.includes(unit));
 const up = n => n && 2 ** Math.ceil(Math.log2(4 * n));
 

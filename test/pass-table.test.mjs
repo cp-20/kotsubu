@@ -28,7 +28,8 @@ test("a new table only changes the bounds that don't fit any more", () => {
     assert.equal(boundFor(loop, [still, movie], old), old);
     // Too little room, or none at all
     for (const bound of [undefined, [0, 0, 0.125, 0, 65536], [0, 0, 0, 512, 65536]]) assert.deepEqual(boundFor(loop, [still, movie], bound), [0, 0, 0.5, 0, 65536]);
-    // A writer doesn't know the file that the picture came from.
+    // Only the reader knows the file that the picture came from.
     assert.deepEqual(boundFor(loop, [still], [64, 0, 0, 0, 65536]), [0, 0, 0.5, 0, 65536]);
+    assert.deepEqual(boundFor("resize.c find", [still], [64, 0, 0, 0, 65536]), [0, 0.5, 0, 0, 65536]);
     assert.deepEqual(boundFor("png-reader.c find", [still], [64, 0, 0, 0, 65536]), [64, 0, 0, 0, 65536]);
 });
