@@ -26,12 +26,28 @@ static const uint8_t passes[LAST_PASS + 1][4] = {
 	{ 0, 0, 8, 8 }, { 4, 0, 8, 8 }, { 0, 4, 4, 8 }, { 2, 0, 4, 4 }, { 0, 2, 2, 4 }, { 1, 0, 2, 2 }, { 0, 1, 1, 2 },
 };
 
+#ifdef CBMC
+#include "proofs/memory/png-rows.h"
+
+void
+png_adam7(int i)
+PROMISE(needs(i >= 0 && i < 7) writes())
+{
+	const PngPass p = png_pass(i);
+	__CPROVER_assert(LAST_PASS == 6 && passes[i][0] == p.column && passes[i][1] == p.row &&
+		passes[i][2] == p.right && passes[i][3] == p.down, "the geometry of every Adam7 pass");
+}
+#endif
+
 PngReader *
 png_reader_new(void)
 {
 	PngReader *const r = calloc(1, sizeof(PngReader));
 	if (r)
 		r->pos = 8;            /* behind the signature */
+#ifdef CBMC
+	__CPROVER_assert(!r || (!r->y && !r->fed && r->pos == 8), "start before the first row and first chunk");
+#endif
 	return r;
 }
 
@@ -153,6 +169,13 @@ PROMISE(needs(object(above, 64)) writes())
 
 /* Undo Paeth or the average in two rows at the same time. The first one is a pixel
  * ahead, so its last result is already above the next pixel of the second one. */
+#ifdef CBMC
+#define load_pixel(...) PNG_LOOK(__VA_ARGS__)
+#define wasm_v128_store32_lane(...) PNG_STORE_PAIR(__VA_ARGS__)
+#define wasm_v128_load32_lane(...) PNG_LOOK_BACK(__VA_ARGS__)
+#define predicts_above(...) PNG_LOOK_AHEAD(__VA_ARGS__)
+#define memmove(...) PNG_COPY_PAIR(__VA_ARGS__)
+#endif
 INLINE void
 undo_two_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, const int filter)
 TWO_ROWS(r, row, above, a, b)
@@ -160,13 +183,17 @@ TWO_ROWS(r, row, above, a, b)
 	const int step = r->step, bytes = 4 * r->w;
 	const uint8_t *in = row, *second = row + r->stride;
 	const vec wide = WIDE, opaque = r->opaque;
+#ifdef CBMC
+	int ahead = 0, stored = 0, second_out = 0, copied = 0;
+#endif
 	/* The low half belongs to the first row. */
 	vec corner = wasm_u16x8_extend_low_u8x16(load_pixel(above));
 	vec left = wasm_i8x16_add(filter == PAETH ? corner : wasm_u16x8_shr(corner, 1), pick(load_pixel(in), wide));
 #define TWO_PIXELS() LOOP( \
-	writes(x, in, second, corner, left, whole(a)) \
+	writes(x, in, second, corner, left, whole(a), ahead, stored, second_out, copied) \
 	keeps(x >= entered(x) && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
 	keeps(together(second, row) && moved(second, row) == r->stride + moved(in, row)) \
+	keeps(stored == x && ahead == x + 4 && !second_out) \
 	lessens(bytes - x) \
 )
 	for (int x = 0; x < bytes;)
@@ -204,8 +231,21 @@ TWO_ROWS(r, row, above, a, b)
 		}
 	}
 #undef TWO_PIXELS
+#ifdef CBMC
+	__CPROVER_assert(stored == bytes && !second_out, "both direct rows were written");
+#endif
 }
+#ifdef CBMC
+#undef load_pixel
+#undef wasm_v128_store32_lane
+#undef wasm_v128_load32_lane
+#undef predicts_above
+#undef memmove
+#endif
 
+#ifdef CBMC
+#define undo_two_rows(...) PNG_UNDO(4, __VA_ARGS__)
+#endif
 STEP void
 paeth_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b)
 TWO_ROWS(r, row, above, a, b)
@@ -213,12 +253,19 @@ TWO_ROWS(r, row, above, a, b)
 	undo_two_rows(r, row, above, a, b, PAETH);
 }
 
+#ifdef CBMC
+#undef undo_two_rows
+#define undo_two_rows(...) PNG_UNDO(3, __VA_ARGS__)
+#endif
 STEP void
 average_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b)
 TWO_ROWS(r, row, above, a, b)
 {
 	undo_two_rows(r, row, above, a, b, AVERAGE);
 }
+#ifdef CBMC
+#undef undo_two_rows
+#endif
 
 STEP void
 chained_row(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *out, int filter)
@@ -261,6 +308,9 @@ PROMISE(
 #undef ONE_PIXEL
 }
 
+#ifdef CBMC
+#define chained_row(...) PNG_CHAIN(__VA_ARGS__)
+#endif
 /* Undo the filter of a row of 8-bit RGB or RGBA, straight to BGRA. */
 STEP void
 direct_row(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *out, int filter)
@@ -331,6 +381,9 @@ PROMISE(
 		chained_row(r, row, above, out, AVERAGE);
 #undef FOURS
 }
+#ifdef CBMC
+#undef chained_row
+#endif
 
 /* The samples of the row at this place, or for the next one. There is only room for this
  * one and the one above, and one of their places is always even. */
@@ -353,6 +406,9 @@ PROMISE(
 {
 	const uint8_t *const above = samples(r, r->newest);
 	uint8_t *const out = samples(r, r->newest + 1);
+#ifdef CBMC
+	PNG_SAMPLED_LINES();
+#endif
 	const int step = r->step, n = r->stride - 1;
 	/* The bytes at the same place of each pixel form a chain. */
 	for (int i = 0; i < step; i++)
@@ -395,6 +451,9 @@ PROMISE(
 {
 	const uint8_t *const above = samples(r, r->newest);
 	uint8_t *const out = samples(r, r->newest + 1);
+#ifdef CBMC
+	PNG_SAMPLED_LINES();
+#endif
 	const int step = r->step, n = r->stride - 1;
 	vec left = wasm_i32x4_splat(0), corner = left;
 	for (int x = 0; x < n; x += step)
@@ -411,6 +470,10 @@ PROMISE(
 	}
 }
 
+#ifdef CBMC
+#define predict(...) PNG_PREDICT(predict, 0, __VA_ARGS__)
+#define predict_pixels(...) PNG_PREDICT(predict_pixels, 1, __VA_ARGS__)
+#endif
 /* Undo the filter of a row of any samples. */
 STEP void
 sample_row(const PngReader *r, const uint8_t *in, int filter)
@@ -421,6 +484,9 @@ PROMISE(
 {
 	const uint8_t *const above = samples(r, r->newest);
 	uint8_t *const out = samples(r, r->newest + 1);
+#ifdef CBMC
+	PNG_SAMPLED_LINES();
+#endif
 	const int n = r->stride - 1;
 	if (filter == NONE)
 		memcpy(out, in, n);
@@ -447,6 +513,11 @@ PROMISE(
 	else
 		predict(r, in, PAETH);
 }
+#ifdef CBMC
+#undef predict_pixels
+#undef predict
+#define samples(...) PNG_COLOR_LINE(__VA_ARGS__)
+#endif
 
 /* ---- Pixels ---- */
 
@@ -565,6 +636,9 @@ PROMISE(
 	memcpy(out + 4 * most, rest, 4 * (w - most));
 }
 
+#ifdef CBMC
+#define look_up_row(...) PNG_LOOK_UP(__VA_ARGS__)
+#endif
 STEP void
 table_row(const PngReader *r, uint8_t *out)
 PROMISE(LOOKED_UP(r, out))
@@ -580,6 +654,9 @@ PROMISE(LOOKED_UP(r, out))
 	else
 		look_up_row(r, out, 8, 0);
 }
+#ifdef CBMC
+#undef look_up_row
+#endif
 
 STEP void
 sample_pixels(const PngReader *r, uint8_t *out)
@@ -795,9 +872,17 @@ PROMISE(
 			row[x + 3] = 0;
 }
 
-/* A row of the canvas or the ring. None begins behind the last one. */
+#ifdef CBMC
+#undef samples
+#endif
+/* A row of the canvas or the ring. None begins behind the last one. Proof: products */
 INLINE uint8_t *
 pixel_row(const PngReader *r, unsigned i)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && r->full_w >= 1 && r->full_w <= 8192 && PNG_PIXELS(r))
+	writes()
+	gives(points(returned, PNG_PIXEL_AT(r, i)))
+)
 {
 	const size_t at = i * r->pixel_stride;
 	return r->pixels + (at < r->last ? at : r->last);
@@ -819,6 +904,18 @@ in_pairs(const PngReader *r)
 	return r->direct && r->window[r->row] >= AVERAGE && r->left >= 2 * r->stride;
 }
 
+#ifdef CBMC
+#define direct_row(...) PNG_ONE(__VA_ARGS__)
+#define average_rows(...) PNG_TWO(average_rows, 0, __VA_ARGS__)
+#define paeth_rows(...) PNG_TWO(paeth_rows, 1, __VA_ARGS__)
+#define sample_row(...) PNG_SAMPLE(__VA_ARGS__)
+#define table_row(...) PNG_COLORS(table_row, r->entries, __VA_ARGS__)
+#define deep_pixels(...) PNG_COLORS(deep_pixels, !r->entries && r->depth == 16, __VA_ARGS__)
+#define sample_pixels(...) PNG_COLORS(sample_pixels, !r->entries && r->depth != 16, __VA_ARGS__)
+#define correct_row(...) PNG_CORRECT(correct_row, 0, __VA_ARGS__)
+#define correct_deep_row(...) PNG_CORRECT(correct_deep_row, 1, __VA_ARGS__)
+#define hide_key(...) PNG_HIDE(__VA_ARGS__)
+#endif
 /* Decode the next row, or two of them at the same time. Returns how many. Unknown
  * filters are the same as one of the others. */
 STEP int
@@ -828,9 +925,16 @@ PROMISE(
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
 	writes(whole(r->pixels); IF_ANY(r->lines))
 	gives(returned >= 1 && returned <= 2)
-	gives(returned < 2 || (r->left >= 2 * r->stride && r->out - r->row >= 2 * r->stride && !(r->ring && NEXT_PLACE(r) == PNG_ROWS - 1)))
+	gives(returned < 2 || (r->direct && r->window[r->row] >= 3 && r->left >= 2 * r->stride &&
+		r->out - r->row >= 2 * r->stride && !(r->ring && NEXT_PLACE(r) == PNG_ROWS - 1)))
 )
 {
+#ifdef CBMC
+	const uint8_t *const raw = r->window + r->row;
+	const unsigned slot = png_next_slot(r);
+	uint8_t *const target = PNG_PIXEL_AT(r, slot);
+	int decoded = 0, sampled = 0, adjusted = 0, keyed = 0;
+#endif
 	const uint8_t *const row = r->window + r->row, *const in = row + 1;
 	const int filter = row[0];
 	const unsigned place = next_place(r);
@@ -869,12 +973,34 @@ PROMISE(
 		if (rows > 1)
 			hide_key(r, pixel_row(r, place + 1));
 	}
+#ifdef CBMC
+	__CPROVER_assert(decoded == rows && sampled == !r->direct &&
+		adjusted == (!r->direct && !r->entries && r->levels) && keyed == (r->keyed ? rows : 0),
+		"each decoded slot received its pixels and any color correction and key");
+#endif
 	return rows;
 }
+#ifdef CBMC
+#undef hide_key
+#undef correct_deep_row
+#undef correct_row
+#undef sample_pixels
+#undef deep_pixels
+#undef table_row
+#undef sample_row
+#undef paeth_rows
+#undef average_rows
+#undef direct_row
+#endif
 
-/* Are these 64 bytes different? */
+/* Are these 64 bytes different? Proof: values; bytewise */
 INLINE int
 differ(const uint8_t *a, const uint8_t *b)
+PROMISE(
+	needs(object(a, 64) && object(b, 64))
+	writes()
+	gives(returned || every(i, 64, a[i] == b[i]))
+)
 {
 	const vec first = wasm_v128_xor(wasm_v128_load(a), wasm_v128_load(b));
 	const vec second = wasm_v128_xor(wasm_v128_load(a + 16), wasm_v128_load(b + 16));
@@ -883,32 +1009,39 @@ differ(const uint8_t *a, const uint8_t *b)
 	return wasm_v128_any_true(wasm_v128_or(wasm_v128_or(first, second), wasm_v128_or(third, last)));
 }
 
+/* Equal at an arbitrary byte, including in a final overlapping block.
+ * Proof: z3 */
 INLINE int
 same_bytes(const uint8_t *a, const uint8_t *b, size_t n)
+PROMISE(
+	needs(n >= 1 && n <= 65537 && object(a, n) && object(b, n))
+	writes()
+	gives(!returned || PNG_SAME(a, b, n))
+)
 {
 	size_t i = 0;
 	for (; i + 64 <= n; i += 64)
-	LOOP(writes(i) keeps(i <= n && i % 64 == 0) lessens(n - i))
+	LOOP(writes(i) keeps(i <= n && i % 64 == 0 && PNG_SAME(a, b, i)) lessens(n - i))
 		if (differ(a + i, b + i))
 			return 0;
 	if (n >= 64)
 		return !differ(a + n - 64, b + n - 64);
 	int all = 0;
 	for (; i < n; i++)
-	COUNTS(i, n, all)
+	LOOP(writes(i, all) keeps(i <= n && (all || PNG_SAME(a, b, i))) lessens(n - i))
 		all |= any_at(a + i) ^ any_at(b + i);
 	return !all;
 }
 
 /* Is it certain that the next row is the same as the one above it? Its filter can add nothing
- * to that, or it has the same data and a filter that doesn't look at it. Proof: any-loads */
+ * to that, or it has the same data and a filter that doesn't look at it. */
 STEP int
 repeats(const PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_WINDOW(r) && object(r->zeros, 4 * r->full_w + SLACK))
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
 	writes()
-	gives(!returned || r->again < PNG_AGAIN)
+	gives(!returned || PNG_REPEAT(r, r->window + r->row))
 )
 {
 	const uint8_t *const row = r->window + r->row;
@@ -919,6 +1052,10 @@ PROMISE(
 	return row[0] <= SUB && r->row >= r->stride && same_bytes(row, row - r->stride, r->stride);
 }
 
+#ifdef CBMC
+#define repeats(...) PNG_REPEATS(__VA_ARGS__)
+#define decode_rows(...) PNG_DECODE(__VA_ARGS__)
+#endif
 /* Finish the rows which are decompressed, until the ring is full. The resizer gets a row only
  * once if others follow that are the same. */
 static int
@@ -927,15 +1064,21 @@ PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_WINDOW(r) && PNG_LINES(r) && PNG_PIXELS(r))
 	writes(r->row, r->left, r->y, r->newest, r->waiting, r->again, whole(r->pixels); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && r->row + r->left == before(r->row) + before(r->left) && PNG_GOES_ON(r, before))
+	gives(!r->ring || returned || before(r->left) < r->stride || r->left >= r->stride)
 	gives((returned == RING_FULL && PNG_FULL(r)) ||
 		(!returned && (r->left < r->stride || r->out - r->row < r->stride ||
 			(r->direct && r->left >= 2 * r->stride && r->out - r->row < 2 * r->stride))))
 )
 {
+#ifdef CBMC
+	PngPosition expected = { r->y, r->row, r->left, r->newest, r->waiting, r->again };
+#endif
 	while (r->left >= r->stride && r->out - r->row >= r->stride)
 	LOOP(
-		writes(r->row, r->left, r->y, r->newest, r->waiting, r->again, whole(r->pixels); IF_ANY(r->lines))
+		writes(r->row, r->left, r->y, r->newest, r->waiting, r->again, expected, whole(r->pixels); IF_ANY(r->lines))
 		keeps(PNG_FILLED(r) && r->row + r->left == entered(r->row) + entered(r->left) && PNG_GOES_ON(r, entered))
+		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
+		keeps(PNG_HERE(r, expected))
 		lessens(r->left)
 	)
 	{
@@ -956,12 +1099,22 @@ PROMISE(
 		r->row += bytes;
 		r->left -= bytes;
 		r->y += rows;
+#ifdef CBMC
+		__CPROVER_assert(PNG_HERE(r, expected), "only the rows just decoded or copied were consumed");
+#endif
 		if (r->ring && r->left < r->stride)
 			return RING_FULL;
 	}
 	return 0;
 }
+#ifdef CBMC
+#undef decode_rows
+#undef repeats
+#endif
 
+#ifdef CBMC
+#define memmove(...) PNG_MOVE(__VA_ARGS__)
+#endif
 /* Make room in the window. The history and the incomplete row stay. */
 static void
 keep_history(PngReader *r)
@@ -973,11 +1126,24 @@ PROMISE(
 		before(r->out) > ZLIB_HISTORY ? ZLIB_HISTORY : before(r->out)))
 )
 {
+#ifdef CBMC
+	const size_t skip = PNG_FROM(r), position = r->row, end = r->out;
+	int moved_window = 0;
+#endif
 	const size_t from = r->out - r->row > ZLIB_HISTORY ? r->row : r->out > ZLIB_HISTORY ? r->out - ZLIB_HISTORY : 0;
 	memmove(r->window, r->window + from, r->out - from);
 	r->row -= from;
 	r->out -= from;
+#ifdef CBMC
+	__CPROVER_assert(moved_window && r->row + skip == position && r->out + skip == end, "move both positions with the window");
+#endif
 }
+#ifdef CBMC
+#undef memmove
+#define complete_rows(...) PNG_COMPLETE(__VA_ARGS__)
+#define keep_history(...) PNG_HISTORY(__VA_ARGS__)
+#define zlib_read(...) PNG_INFLATE(__VA_ARGS__)
+#endif
 
 /* Read image data, whose first r->fed bytes are done. Returns 0 if it needs more
  * of it, or has all rows. */
@@ -990,6 +1156,8 @@ PROMISE(
 	writes(r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 	gives(PNG_FILLED(r) && PNG_GOES_ON(r, before))
 	gives(ZLIB_STATE(r->z))
+	gives((r->fed == before(r->fed) || r->fed == size) && (returned || r->fed == size || r->left < r->stride))
+	gives(!r->ring || returned || before(r->left) < r->stride || r->left >= r->stride)
 	gives(!returned || returned == 422 || (returned == RING_FULL && PNG_FULL(r)))
 )
 {
@@ -997,11 +1165,20 @@ PROMISE(
 	LOOP(
 		writes(r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 		keeps(PNG_FILLED(r) && r->fed <= size && PNG_GOES_ON(r, entered))
+		keeps(r->fed == entered(r->fed) || r->fed == size)
+		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
 		keeps(ZLIB_STATE(r->z))
 		lessens(size - r->fed, r->left, r->left + ZLIB_OVER - (r->out - r->row))
 	)
 	{
+#ifdef CBMC
+		const size_t first_fed = r->fed;
+		int checked = 0, offered = 0;
+#endif
 		const int status = complete_rows(r);
+#ifdef CBMC
+		__CPROVER_assert(checked && first_fed == r->fed, "completing rows consumes no compressed input");
+#endif
 		/* Like other programs, ignore more data than the rows need. There are
 		 * some which cut a picture by changing only its height. */
 		if (status || r->left < r->stride || r->fed == size)
@@ -1014,8 +1191,16 @@ PROMISE(
 			return 422;
 		if (result == ZLIB_MORE)
 			r->fed = size;
+#ifdef CBMC
+		__CPROVER_assert(offered && r->fed == (result == ZLIB_MORE ? size : first_fed), "advance only on MORE");
+#endif
 	}
 }
+#ifdef CBMC
+#undef zlib_read
+#undef keep_history
+#undef complete_rows
+#endif
 
 /* ---- Chunks in front of the image data ---- */
 
@@ -1208,6 +1393,7 @@ PROMISE(
 	needs(PNG_INFO(r))
 	writes(r->pos, PNG_INFO_CHANGES(r))
 	gives(PNG_INFO(r) && (returned || (r->pos > 8 && r->pos < len && (r->type != PALETTE || r->entries))))
+	gives(returned || (r->pos + 12 <= len && PNG_IS_DATA(src + r->pos)))
 )
 {
 	while (r->pos + EMPTY_CHUNK <= len)
@@ -1219,6 +1405,9 @@ PROMISE(
 	{
 		const uint8_t *const chunk = src + r->pos;
 		const uint32_t n = big32(chunk), type = chunk_type(chunk);
+#ifdef CBMC
+		PNG_CHUNK();
+#endif
 		if (n > CHUNK_LIMIT || (type == IHDR) != (r->pos == 8))
 			return 422;
 		if (type == IDAT)
@@ -1229,6 +1418,10 @@ PROMISE(
 		if (status)
 			return status;
 		r->pos += n + EMPTY_CHUNK;
+#ifdef CBMC
+		__CPROVER_assert(!PNG_IS_DATA(start_) && r->pos == at_chunk + 12 + PNG_LENGTH(start_),
+			"advance only past complete chunks before the first IDAT");
+#endif
 	}
 	return whole ? 422 : PNG_MORE;
 }
@@ -1243,6 +1436,7 @@ PROMISE(
 	needs(r->direct ? r->lines == NULL : object(r->lines, 2 * (r->full_stride + SLACK)))
 	writes(r->w, r->h, r->stride, r->left, r->y; IF_ANY(r->lines))
 	gives(PNG_ROW(r) && r->w == w && r->h == h && r->left <= 1 << 30)
+	gives(!r->y && r->left == PRODUCT(h, r->stride - 1) + h && r->left >= r->stride)
 )
 {
 	r->w = w;
@@ -1252,7 +1446,14 @@ PROMISE(
 	r->y = 0;
 	if (r->lines)
 		memset(samples(r, r->newest), 0, r->stride);
+#ifdef CBMC
+	__CPROVER_assert(PNG_CLEAR(r), "zeros above the first row of every sampled pass");
+#endif
 }
+
+#ifdef CBMC
+#define begin_rows(...) PNG_BEGIN(__VA_ARGS__)
+#endif
 
 /* Go on to the next pass that has pixels. Returns 0 if there is none. */
 static int
@@ -1263,22 +1464,41 @@ PROMISE(
 	writes(PNG_PASS_CHANGES(r), r->left, r->y; IF_ANY(r->lines))
 	gives(PNG_ROW(r) && r->pass <= LAST_PASS)
 	gives(returned ? r->pass > before(r->pass) && r->left <= 1 << 30 : r->pass >= before(r->pass) && r->left == before(r->left))
+	gives(returned ? r->left >= r->stride && !r->y : r->pass == LAST_PASS)
 )
 {
+#ifdef CBMC
+	int next = r->pass + 1, begun = 0;
+#endif
 	while (r->pass < LAST_PASS)
 	LOOP(
-		writes(PNG_PASS_CHANGES(r), r->left, r->y; IF_ANY(r->lines))
+		writes(PNG_PASS_CHANGES(r), r->left, r->y, next, begun; IF_ANY(r->lines))
 		keeps(PNG_ROW(r) && r->pass >= entered(r->pass) && r->pass <= LAST_PASS && r->left == entered(r->left))
+		keeps(next == r->pass + 1 && !begun)
 		lessens(LAST_PASS - r->pass)
 	)
 	{
 		const uint8_t *const p = passes[++r->pass];
 		const int w = (r->full_w - p[0] + p[2] - 1) / p[2], h = (r->full_h - p[1] + p[3] - 1) / p[3];
+#ifdef CBMC
+		const PngPass shape = png_pass(next);
+		__CPROVER_assert(r->pass == next && PNG_PASS_FITS(r, shape, w, h), "consider the very next pass");
+		next++;
+#endif
 		if (w > 0 && h > 0) {
 			begin_rows(r, w, h);
+#ifdef CBMC
+			__CPROVER_assert(begun == 1, "begin the first nonempty pass exactly once");
+#endif
 			return 1;
 		}
+#ifdef CBMC
+		__CPROVER_assert(!PNG_ACROSS(r, shape) || !PNG_DOWN(r, shape), "only empty passes are skipped");
+#endif
 	}
+#ifdef CBMC
+	__CPROVER_assert(next == 7 && !begun, "no pass left");
+#endif
 	return 0;
 }
 
@@ -1297,6 +1517,14 @@ PROMISE(
 	r->direct = r->depth == 8 && r->type & RGB && r->type != PALETTE && !r->gamma;
 	r->step = (bits + 7) / 8;
 	r->stride = r->full_stride = 1 + (r->w * bits + 7) / 8;
+#ifdef CBMC
+	const int samples_ = r->type == 6 ? 4 : r->type == 2 ? 3 : r->type == 4 ? 2 : 1;
+	__CPROVER_assert(bits == samples_ * r->depth && r->step == (samples_ * r->depth + 7) / 8 &&
+		r->full_stride == 1 + (r->full_w * samples_ * r->depth + 7) / 8,
+		"ceil the bits per pixel for the predictor and the whole row for the stride");
+	__CPROVER_assert(r->direct == (r->depth == 8 && (r->type == 2 || r->type == 6) && !r->gamma),
+		"only unchanged eight-bit color channels can stand in for samples above");
+#endif
 	/* The channels of each pixel for blue, green, red and alpha. Samples with
 	 * two bytes begin with the upper one, but not the numbers here. */
 	const int color = r->type & RGB ? 1 : 0, bytes = r->depth == 16 ? 2 : 1;
@@ -1318,11 +1546,17 @@ PROMISE(
 	needs(NO_ROWS(r) && (!r->gamma || r->gamma >= 1000))
 	writes(r->w, r->h, r->stride, PNG_BEGINS(r), heap)
 	gives(r->row == 0 && r->out == 0 && (!returned || NO_ROWS(r)))
+	gives(returned || r->y == (r->interlaced ? 0 : before(r->y)))
+	gives(returned || r->left >= r->stride)
 	gives(r->w >= 1 && r->w <= 8192 && r->h >= 1 && r->h <= 8192)
 	gives(returned || (r->pixels != NULL && PNG_PLACES(r)))
 	PNG_STARTED(gives, r, !returned)
 )
 {
+#ifdef CBMC
+	int begun = 0;
+	const unsigned first_y = r->y;
+#endif
 	const size_t most = (r->stride > ZLIB_HISTORY ? r->stride : ZLIB_HISTORY) + PNG_PART;
 	/* Each row has a byte for the filter, too. */
 	r->left = product(r->h, r->stride - 1) + r->h;
@@ -1363,8 +1597,25 @@ PROMISE(
 		r->pass = 0;
 		begin_rows(r, (r->w + 7) / 8, (r->h + 7) / 8);
 	}
+#ifdef CBMC
+	__CPROVER_assert(r->newest == 7 && !r->waiting && !r->again &&
+		(r->interlaced ? begun == 1 && !r->pass && !r->y : !begun && r->pass == 6 && r->y == first_y),
+		"begin with an empty ring and the first nonempty pass");
+	__CPROVER_assert(r->left == PRODUCT(r->h, r->stride - 1) + r->h, "the pass includes one filter byte per row");
+	__CPROVER_assert(r->ring || r->pixel_stride == 4 * r->full_w, "consecutive rows in a plain canvas");
+	__CPROVER_assert(!r->interlaced || r->canvas_last ==
+		PRODUCT((r->resizing ? (r->full_h + 1) / 2 : r->full_h) - 1, 4 * r->full_w),
+		"an interlaced canvas has every row, or precisely the even ones");
+	__CPROVER_assert(whichever(png_byte, 4 * r->full_w, !r->zeros[png_byte]), "the first direct row has zeros above it");
+	__CPROVER_assert(r->interlaced || PNG_CLEAR(r), "the first sampled row has zeros above it");
+#endif
 	return 0;
 }
+#undef begin_rows
+
+#ifdef CBMC
+#define describe_rows(...) PNG_READER_STEP(describe_rows, __VA_ARGS__)
+#endif
 
 /* Whether this picture can be read, the size of the result, and whether its rows
  * go to a canvas or through a ring to the resizer */
@@ -1397,6 +1648,10 @@ PROMISE(
 	r->ring = r->resizing || r->interlaced;
 	return 0;
 }
+#ifdef CBMC
+#undef describe_rows
+#define prepare(...) PNG_HANDOFF(prepare, r->alpha, __VA_ARGS__)
+#endif
 
 /* Get the frame, and the resizer which fills it. */
 static int
@@ -1421,6 +1676,13 @@ PROMISE(
 	return status;
 }
 
+#ifdef CBMC
+#undef prepare
+#define read_info(...) PNG_READ_INFO(__VA_ARGS__)
+#define plan_image(...) PNG_IMAGE_STEP(plan_image, __VA_ARGS__)
+#define start_rows(...) PNG_READER_STEP(start_rows, __VA_ARGS__)
+#define start_filter(...) PNG_IMAGE_STEP(start_filter, __VA_ARGS__)
+#endif
 /* Read what is in front of the image data, and get everything ready for that. */
 static int
 start(PngReader *r, Image *img, int whole)
@@ -1430,6 +1692,7 @@ PROMISE(
 	needs(PROFILE(img->profile))
 	writes(r->pos, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), img->kernel, pointer(img->frame), pointer(img->filter), heap)
 	gives(r->pos <= 1 << 28 && (returned ? PNG_NOTHING(r) && points(img->frame, NULL) && points(img->filter, NULL) : r->pixels != NULL))
+	gives(returned || (r->y == (r->interlaced ? 0 : before(r->y)) && r->pos + 12 <= img->len && PNG_IS_DATA(img->src + r->pos)))
 	gives(PROFILE_THEN(img->profile))
 	PNG_STARTED(gives, r, !returned)
 	PNG_RESULT(gives, r, img, !returned)
@@ -1451,6 +1714,13 @@ PROMISE(
 	return status;
 }
 
+#ifdef CBMC
+#undef start_filter
+#undef start_rows
+#undef plan_image
+#undef read_info
+#define read_pixels(...) PNG_DATA(__VA_ARGS__)
+#endif
 /* Read the image data as it arrives, and the chunks behind it. Returns 0 at
  * the end of the file. */
 static int
@@ -1463,12 +1733,14 @@ PROMISE(
 	gives(PNG_FILLED(r))
 	gives(ZLIB_STATE(r->z))
 	gives(r->pos <= 1 << 28 && PNG_GOES_ON(r, before) && (returned != RING_FULL || PNG_FULL(r)))
+	gives(returned || (r->left < r->stride && (!r->ring || before(r->left) < r->stride)))
 )
 {
 	while (r->pos + EMPTY_CHUNK <= len)
 	LOOP(
 		writes(r->pos, r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
 		keeps(r->pos <= 1 << 28 && PNG_GOES_ON(r, entered))
+		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
 		keeps(PNG_FILLED(r))
 		keeps(ZLIB_STATE(r->z))
 		lessens(len - r->pos)
@@ -1477,6 +1749,11 @@ PROMISE(
 		const uint8_t *const chunk = src + r->pos;
 		const uint32_t n = big32(chunk), type = chunk_type(chunk);
 		const size_t have = len - r->pos - 8, size = n < have ? n : have;
+#ifdef CBMC
+		PNG_CHUNK();
+		const size_t already = r->fed;
+		int provided = 0;
+#endif
 		if (n > CHUNK_LIMIT)
 			return 422;
 		if (type == IDAT) {
@@ -1484,6 +1761,11 @@ PROMISE(
 			if (status)
 				return status;
 		}
+#ifdef CBMC
+		__CPROVER_assert(r->pos == at_chunk && provided == PNG_IS_DATA(start_) &&
+			(!provided || r->left < r->stride || r->fed == PNG_CLAMP(n, len - at_chunk - 8)),
+			"finish this prefix or all the rows before asking for another");
+#endif
 		if (n + 4 > have)
 			break;
 		if (type != IDAT && r->left >= r->stride)
@@ -1494,19 +1776,34 @@ PROMISE(
 			return 415;
 		r->pos += n + EMPTY_CHUNK;
 		r->fed = 0;
+#ifdef CBMC
+		__CPROVER_assert(!r->fed && r->pos == at_chunk + 12 + PNG_LENGTH(start_) && r->pos <= len,
+			"start at byte zero of the following chunk only after a complete chunk");
+#endif
 	}
 	return whole ? 422 : PNG_MORE;
 }
+#ifdef CBMC
+#undef read_pixels
+#endif
 
 /* A row in the canvas of an interlaced picture. If there is a resizer, the canvas only has
- * the even ones. */
+ * the even ones. Proof: products */
 INLINE uint8_t *
 canvas_row(const PngReader *r, unsigned y)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && r->full_w >= 1 && r->full_w <= 8192 && PNG_ON_CANVAS(r))
+	writes()
+	gives(points(returned, PNG_CANVAS_AT(r, y)))
+)
 {
 	const size_t at = (r->resizing ? y / 2 : y) * 4 * r->full_w;
 	return r->canvas + (at < r->canvas_last ? at : r->canvas_last);
 }
 
+#ifdef CBMC
+#define memcpy(...) PNG_PUT(__VA_ARGS__)
+#endif
 /* Put a row of the current pass where it belongs. */
 static void
 add_pass_row(const PngReader *r, const uint8_t *in, unsigned y)
@@ -1519,14 +1816,29 @@ PROMISE(
 	const uint8_t *const p = passes[r->pass];
 	uint8_t *const out = canvas_row(r, p[1] + y * p[3]);
 	const int step = 4 * p[2], bytes = 4 * r->full_w;
+#ifdef CBMC
+	const PngPass shape = png_pass(r->pass);
+	unsigned copied = 0;
+	__CPROVER_assert(out == PNG_CANVAS_AT(r, shape.row + y * shape.down), "the canvas row of this pass");
+#endif
 	for (int x = 4 * p[0], at = 0; x < bytes; x += step, at += 4)
 	LOOP(
-		writes(x, at, whole(out))
+		writes(x, at, whole(out), copied)
 		keeps(x >= at && x <= bytes + 32 && x % 4 == 0 && at >= 0 && at % 4 == 0)
+		keeps(copied <= 8192 && copied <= PNG_ACROSS(r, shape) &&
+			at == 4 * copied && x == 4 * (shape.column + copied * shape.right))
 		lessens(bytes + 32 - x)
 	)
 		memcpy(out + x, in + at, 4);
+#ifdef CBMC
+	__CPROVER_assert(copied == PNG_ACROSS(r, shape), "every column of this pass was written");
+#endif
 }
+
+#ifdef CBMC
+#undef memcpy
+#define add_pass_row(...) PNG_ADD(__VA_ARGS__)
+#endif
 
 /* The rows in the ring are the next ones of a pass: put them on the canvas, */
 static void
@@ -1537,10 +1849,21 @@ PROMISE(
 	writes(whole(r->canvas))
 )
 {
+#ifdef CBMC
+	int sent = 0;
+#endif
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, whole(r->canvas))
+	LOOP(writes(i, whole(r->canvas), sent) keeps(i >= 0 && i <= count && sent == i) lessens(count - i))
 		add_pass_row(r, r->pixels + row_offset(place + i, PNG_ROWS, r->pixel_stride), first + i);
+#ifdef CBMC
+	__CPROVER_assert(sent == count, "all pending rows went to the canvas");
+#endif
 }
+
+#ifdef CBMC
+#undef add_pass_row
+#define resize_rows(...) PNG_PAIR(__VA_ARGS__)
+#endif
 
 /* or, for the last pass, give them to the resizer, each behind the even one above it. */
 static void
@@ -1553,10 +1876,13 @@ PROMISE(
 	gives(FILTER_STATE(f))
 )
 {
+#ifdef CBMC
+	int sent = 0;
+#endif
 	for (int i = 0; i < count; i++)
 	LOOP(
-		writes(i, whole(frame), FILTER_CHANGES(f))
-		keeps(i >= 0 && i <= count)
+		writes(i, sent, whole(frame), FILTER_CHANGES(f))
+		keeps(i >= 0 && i <= count && sent == i * 2)
 		keeps(FILTER_STATE(f))
 		lessens(count - i)
 	)
@@ -1564,7 +1890,13 @@ PROMISE(
 		resize_rows(f, canvas_row(r, 2 * (first + i)), 0, 1, frame);
 		resize_rows(f, r->pixels + row_offset(place + i, PNG_ROWS, r->pixel_stride), 0, 1, frame);
 	}
+#ifdef CBMC
+	__CPROVER_assert(sent == 2 * count, "one pair for each incoming odd row");
+#endif
 }
+#ifdef CBMC
+#undef resize_rows
+#endif
 
 /* A fact for a proof, like those in lines.h. It is about a row that follows many times.
  *
@@ -1575,6 +1907,13 @@ PROMISE(needs(1) writes() gives(PRODUCT(rows, 0) == 0))
 {
 	(void) rows;
 }
+
+#ifdef CBMC
+#define resize_rows(...) PNG_DRAIN(__VA_ARGS__)
+#define add_pass_rows(...) PNG_SAVE(__VA_ARGS__)
+#define resize_last_pass(...) PNG_ALTERNATE(__VA_ARGS__)
+#define next_pass(...) PNG_ADVANCE(__VA_ARGS__)
+#endif
 
 /* Take the rows out of the ring. If they complete a pass, the next one follows. */
 static void
@@ -1591,12 +1930,19 @@ PROMISE(
 	gives(PNG_ROW(r) && r->pass >= before(r->pass) && r->pass <= LAST_PASS)
 	gives(r->pass > before(r->pass) || r->left == before(r->left))
 	gives(!r->waiting && !r->again)
+	gives(!r->interlaced || r->left || r->pass == LAST_PASS)
 	gives(!r->resizing || FILTER_STATE(f))
 )
 {
 	const int count = r->waiting, again = r->again, place = r->newest + 1 - count;
 	const uint8_t *const newest = r->pixels + row_offset(r->newest, PNG_ROWS, r->pixel_stride);
 	const unsigned first = r->y - count;
+#ifdef CBMC
+	const int finished = !r->left;
+	int emitted = 0, batches = 0, advanced = 0, last = 0;
+	__CPROVER_assert(count == r->waiting && again == r->again && place + count == r->newest + 1 &&
+		first == r->y - r->waiting, "the ring holds the consecutive pending slots");
+#endif
 	r->waiting = r->again = 0;
 	if (!r->interlaced) {
 		if (count) {
@@ -1608,6 +1954,9 @@ PROMISE(
 			stays(again - 1);
 			resize_rows(f, newest, 0, again, frame);
 		}
+#ifdef CBMC
+		__CPROVER_assert(emitted == count + again, "all pending rows and their copies were delivered");
+#endif
 		return;
 	}
 	if (r->pass == LAST_PASS && r->resizing)
@@ -1616,7 +1965,17 @@ PROMISE(
 		add_pass_rows(r, place, first, count);
 	if (!r->left && !next_pass(r) && r->resizing && r->full_h % 2)
 		resize_rows(f, canvas_row(r, r->full_h - 1), 0, 1, frame);
+#ifdef CBMC
+	__CPROVER_assert(batches == 1 && advanced == finished && emitted == (last && r->resizing && r->full_h % 2),
+		"consume the batch, advance at pass end, and supply an unpaired row exactly once");
+#endif
 }
+#ifdef CBMC
+#undef next_pass
+#undef resize_last_pass
+#undef add_pass_rows
+#undef resize_rows
+#endif
 
 /* What the functions for the rows in the ring need, and what they change */
 #define PNG_FEEDS(r, f, frame, src, len) \
@@ -1629,6 +1988,10 @@ PROMISE(
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
 #define PNG_FED(r) r->pos, r->fed, PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas)
 
+#ifdef CBMC
+#define read_image_data(...) PNG_READ_DATA(1, src, len, __VA_ARGS__)
+#define take_rows(...) PNG_TAKE(__VA_ARGS__)
+#endif
 /* Fill the ring, and empty it again. */
 static int
 feed_ring(PngReader *r, Filter *f, uint8_t *frame, const uint8_t *src, size_t len, int whole)
@@ -1640,13 +2003,25 @@ PROMISE(
 	gives(!r->resizing || FILTER_STATE(f))
 	gives(returned != RING_FULL || r->pass > before(r->pass) || (r->pass == before(r->pass) && PNG_FULL(r)))
 	gives(returned != RING_FULL || (!r->waiting && !r->again))
+	gives(returned || r->left < r->stride)
 )
 {
+#ifdef CBMC
+	int taken = 0;
+#endif
 	const int status = read_image_data(r, src, len, whole);
 	if (status == RING_FULL)
 		take_rows(r, f, frame);
+#ifdef CBMC
+	__CPROVER_assert(taken == (status == RING_FULL), "drain once, only on a full ring");
+#endif
 	return status;
 }
+#ifdef CBMC
+#undef take_rows
+#undef read_image_data
+#define feed_ring(...) PNG_READ_RING(feed_ring, f, frame, src, len, __VA_ARGS__)
+#endif
 
 /* A list of what a loop writes can't ask whether there is a resizer. So the proof looks at
  * both cases one after the other. */
@@ -1669,7 +2044,8 @@ PROMISE(
 	PNG_FEEDS(r, f, frame, src, len)
 	needs(!r->resizing == !RESIZES)
 	writes(PNG_FED(r); IF_ANY(frame); PNG_FILTER_CHANGES(f))
-	gives(r->pos <= 1 << 28)
+	gives(r->pos <= 1 << 28 && returned != RING_FULL)
+	gives(returned || r->left < r->stride)
 	PNG_STATE(gives, r, 1)
 	gives(!r->resizing || FILTER_STATE(f))
 )
@@ -1679,6 +2055,7 @@ PROMISE(
 	LOOP(
 		writes(status, PNG_FED(r); RESIZER_CHANGES(f, frame))
 		keeps(r->pos <= 1 << 28)
+		keeps(status || r->left < r->stride)
 		PNG_STATE(keeps, r, 1)
 		keeps(!r->resizing || FILTER_STATE(f))
 		lessens(status == RING_FULL, LAST_PASS - r->pass, r->left, r->waiting || r->again)
@@ -1686,6 +2063,9 @@ PROMISE(
 		status = feed_ring(r, f, frame, src, len, whole);
 	return status;
 }
+#ifdef CBMC
+#undef feed_ring
+#endif
 
 /* ---- The result ---- */
 
@@ -1717,6 +2097,9 @@ PROMISE(
 	return alpha == 255 && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_or(all, wasm_i32x4_splat(0xffffff)), wasm_i32x4_splat(-1)));
 }
 
+#ifdef CBMC
+#define from_pixels(...) PNG_HANDOFF(from_pixels, alpha, __VA_ARGS__)
+#endif
 /* Make the frame from the canvas. */
 static int
 finish_canvas(PngReader *r, Image *img)
@@ -1738,6 +2121,12 @@ PROMISE(
 	return from_pixels(img, r->full_w, r->full_h, r->orientation ? r->orientation : 1, alpha) ? 413 : 0;
 }
 
+#ifdef CBMC
+#undef from_pixels
+#define read_ring(...) PNG_READ_RING(read_ring, img->filter, img->frame, img->src, img->len, __VA_ARGS__)
+#define read_image_data(...) PNG_READ_DATA(0, img->src, img->len, __VA_ARGS__)
+#define finish_canvas(...) PNG_IMAGE_STEP(finish_canvas, __VA_ARGS__)
+#endif
 /* Continue with the image data, which goes to the resizer or to the canvas. */
 static int
 read_rows(PngReader *r, Image *img, int whole)
@@ -1753,6 +2142,7 @@ PROMISE(
 	gives(!r->resizing || FILTER_STATE(img->filter))
 	PNG_KEPT(gives, r, img, !r->resizing)
 	gives(r->pixels != NULL ? returned || r->resizing : returned != PNG_MORE)
+	gives(returned || r->left < r->stride)
 	PNG_FINISHED(gives, r, img, returned, r->pixels == NULL)
 	PNG_GIVEN(gives, r, img, r->pixels == NULL)
 )
@@ -1770,6 +2160,13 @@ PROMISE(
 	}
 	return finish_canvas(r, img);
 }
+#ifdef CBMC
+#undef finish_canvas
+#undef read_image_data
+#undef read_ring
+#define read_rows(...) PNG_PUSH(read_rows, __VA_ARGS__)
+#define start(...) PNG_PUSH(start, __VA_ARGS__)
+#endif
 
 int
 png_reader_push(PngReader *r, Image *img, int whole)
@@ -1779,3 +2176,7 @@ png_reader_push(PngReader *r, Image *img, int whole)
 	const int status = start(r, img, whole);
 	return status ? status : read_rows(r, img, whole);
 }
+#ifdef CBMC
+#undef start
+#undef read_rows
+#endif
