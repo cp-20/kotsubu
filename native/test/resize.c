@@ -265,10 +265,40 @@ check_blocks(int out_w, int out_h)
 	free(out);
 }
 
+/* Whether any pixel is translucent decides how a new row is divided, also in columns where all are opaque. That rounds
+ * a few pixels in a million differently. So an update of only these columns has to know about the other ones. */
+static void
+check_translucent_column(int clear)
+{
+	const int w = 600 + some(400), h = 600 + some(400), out_w = w / (3 + some(3)) - some(20), out_h = h / (3 + some(3)) - some(20);
+	const size_t size = (size_t) out_w * out_h * 4;
+	uint32_t *const src = picture(w, h, out_h, OPAQUE, NOISE), *const want = malloc(size), *const out = malloc(size);
+	Filter *const f = resize_new(w, h, out_w, out_h, 1, 1, 0, 0, KERNEL_AREA);
+	for (int y = 0; clear && y < h; y++)
+		src[y * w + w - 1] ^= 0x80000000;
+	resize_frame(f, (const uint8_t *) src, (uint8_t *) want);
+	for (int all = 0; all < 2; all++) {
+		/* Everything was changed in between, either in all columns or in all but the last ones. */
+		const int columns = all ? w : w - 20;
+		memcpy(out, want, size);
+		for (int y = 0; y < out_h; y++)
+			memset(out + y * out_w, 77, 4 * (columns * out_w / w));
+		resize_update(f, (const uint8_t *) src, (Rect) { 0, 0, columns, h }, (uint8_t *) out);
+		if (memcmp(out, want, size))
+			fail("%dx%d to %dx%d: updating %d columns differs%s", w, h, out_w, out_h, columns, clear ? ", with a translucent one" : "");
+	}
+	resize_free(f);
+	free(src);
+	free(want);
+	free(out);
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 1500);
+	for (int i = 0; i < 20; i++)
+		check_translucent_column(i % 4 != 0);
 	check(211, 35, 81, 15, 1, 0, 0, KERNEL_LANCZOS, SPARSE);
 	check(421, 70, 65, 9, 1, 0, 0, KERNEL_LANCZOS, SPARSE);
 	for (int i = 0; i < n / 4; i++)
