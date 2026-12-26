@@ -43,6 +43,7 @@ typedef struct {
 	int channels, samples;
 	enum TiffAlpha alpha;
 	uint16_t skip;                 /* unused samples between the colors and the alpha */
+	uint8_t sub_x, sub_y;          /* separate YCbCr planes: how much smaller Cb and Cr are, or zero */
 	int bits, real;                /* real: floating point */
 	int planar;                    /* each sample has strips or tiles of its own */
 	int across_y, down_y;          /* YCbCr: the pixels which share their colors, see TIFF_SHARED */

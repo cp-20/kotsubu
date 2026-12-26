@@ -987,6 +987,7 @@ tiff-reader.c
     copy_part_rows: 65536
     copy_part_rows copy: 1 pixels + 65536
     free_reader: 65536
+    join_chroma: 1 pixels + 65536
     join_plane: 4 pixels + 65536
     join_vectors: 0.25 pixels + 65536
     parts_fit: 65536

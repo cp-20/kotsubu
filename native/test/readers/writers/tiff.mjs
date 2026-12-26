@@ -123,6 +123,30 @@ export function ycc({ between, some }, luma, video, jpeg) {
     return { ...picture, known, kind: `YCbCr with weights ${luma}, video ${video}, JPEG ${jpeg}` };
 }
 
+// Section 21: the two chrominance planes have fewer rows or columns, but as many strips or tiles as Y.
+export function yccPlanes({ between, some, noise }, across, down, tiled, compressed, orientation) {
+    const w = across * between(9, 18), h = down * between(6, 19), width = tiled ? 16 : w, rows = tiled ? 16 : down * between(1, 5);
+    const predicted = compressed && orientation > 4;
+    const planes = [noise(w * h), noise(w * h / (across * down)), noise(w * h / (across * down))], strips = [];
+    for (const [i, plane] of planes.entries()) {
+        const dx = i ? across : 1, dy = i ? down : 1;
+        for (let y = 0; y < h; y += rows) for (let x = 0; x < w; x += width) {
+            const span = width / dx, lines = (tiled ? rows : Math.min(rows, h - y)) / dy, data = Buffer.alloc(span * lines);
+            for (let row = 0; row < lines && y + row * dy < h; row++) {
+                const at = (y / dy + row) * (w / dx) + x / dx;
+                plane.copy(data, row * span, at, at + Math.min(width, w - x) / dx);
+                if (predicted) for (let j = (row + 1) * span - 1; j > row * span; j--) data[j] -= data[j - 1];
+            }
+            strips.push(compressed ? lzw(data) : data);
+        }
+    }
+    const tags = { 256: w, 257: h, 258: [8, 8, 8], 259: compressed ? 5 : 1, 262: 6, 274: orientation, 277: 3, 284: 2,
+        ...tiled ? { 322: width, 323: rows } : { 278: rows }, ...predicted ? { 317: 2 } : {},
+        530: [across, down], 532: [0, 255, 128, 255, 128, 255].flatMap(v => [v, 1]) };
+    return { file: tiff(strips, tags, some(2)), w, h, orientation, planes: Buffer.concat(planes), format: "tiff",
+        kind: `YCbCr planes, ${across} × ${down}, ${tiled ? "tiles" : "strips"}, LZW ${compressed}` };
+}
+
 // Inks have 0% and 100% endpoints (section 16). RGB has a black and white code for each channel (section 20).
 export function ranges({ between, some }, ink, bits, separate, jpeg, planar) {
     const count = ink ? 4 : 3, endpoints = bits === 16 ? [24576, 24612] : ink ? [64, 214] : [16, 235];

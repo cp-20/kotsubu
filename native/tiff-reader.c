@@ -20,6 +20,7 @@ enum {
 
 typedef struct {
 	const Tiff *t;
+	const Tiff *chroma;            /* the dimensions of smaller Cb and Cr planes, if any */
 	TiffRows *planes;              /* the rows of each plane, or of everything */
 	int plane_count;
 	int batch;                     /* rows of pixels at a time */
@@ -51,8 +52,14 @@ typedef struct {
 #define READER_PLANES(t) ((t)->planar ? TIFF_USED_STEP(t) : 1)
 /* There is always room for the most planes. Proofs are much harder with a size that depends on the file. */
 #define PLANE_ROWS(r) object((r)->planes, TIFF_MOST_USED * sizeof(TiffRows))
+#define SMALL_PLANES(c, t) (points((c)->file, (t)->file) && (c)->size == (t)->size && missing((c)->joined) && !(c)->joined_size && \
+	TIFF(c) && !TIFF_SHARED(c) && (c)->compression == (t)->compression && (t)->compression != TIFF_PIXAR && \
+	(t)->planar && (t)->colors == TIFF_YCC && (t)->samples == 3 && (t)->bits == 8 && \
+	SHARES((t)->sub_x) && SHARES((t)->sub_y) && (c)->line > (TIFF_WIDTH(t) - 1) / (t)->sub_x)
+#define CHROMA(r) (!(r)->chroma || (object((r)->chroma, sizeof(Tiff)) && SMALL_PLANES((r)->chroma, (r)->t)))
 #define with_buffers(so, r, t) \
 	so(PLANE_ROWS(r)) \
+	so(CHROMA(r)) \
 	so(READER_SIZES(r, t)) \
 	so(READER_PIXELS((r)->pixels, t)) \
 	so(JOINED_ROW(r, t)) \
@@ -100,7 +107,7 @@ static TiffRows *
 plane_at(const Reader *r, int i)
 {
 	TiffRows *const p = r->planes + i;
-	p->t = r->t;
+	p->t = i && r->chroma ? r->chroma : r->t;
 	return p;
 }
 
@@ -166,9 +173,26 @@ plane_samples(const Reader *r, int i)
 	return tiff_next_samples(plane_at(r, i), r->pixar);
 }
 
+/* Repeat the two colors across each group. They stay in the joined row until the next group of rows. */
+static void
+join_chroma(uint8_t *out, const uint8_t *cb, const uint8_t *cr, int w, int across)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && SHARES(across))
+	needs(object(out, 3 * w) && object(cb, (w - 1) / across + 1) && object(cr, (w - 1) / across + 1))
+	writes(whole(out))
+)
+{
+	for (int x = 0; x < w; x++)
+	COUNTS(x, w, whole(out))
+	{
+		out[3 * x + 1] = cb[x / across];
+		out[3 * x + 2] = cr[x / across];
+	}
+}
+
 /* The next row with all samples, of which w pixels count. Returns NULL if the data is damaged. */
 static const uint8_t *
-row_samples(Reader *r, int w)
+row_samples(Reader *r, int w, int y)
 PROMISE(
 	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && r->t->planar && w >= 1 && w <= TIFF_WIDTH(r->t))
 	needs(ZLIB_TABLES_RIGHT)
@@ -182,6 +206,19 @@ PROMISE(
 	const int n = r->plane_count, wide = r->pixels->wide;
 	(void) lines_start(0, w, TIFF_WIDTH(r->t), n);
 	few_samples(w, n);
+	if (r->chroma) {
+		const uint8_t *const light = plane_samples(r, 0);
+		if (!light)
+			return NULL;
+		join_plane(r->joined, light, w, 3, 0, 0);
+		if (y % r->t->sub_y == 0) {
+			const uint8_t *const cb = plane_samples(r, 1), *const cr = plane_samples(r, 2);
+			if (!cb || !cr)
+				return NULL;
+			join_chroma(r->joined, cb, cr, w, r->t->sub_x);
+		}
+		return r->joined;
+	}
 	if (!wide && (n == 3 || n == 4)) {
 		const uint8_t *const a = plane_samples(r, 0), *const b = plane_samples(r, 1), *const c = plane_samples(r, 2);
 		const uint8_t *const d = n == 4 ? plane_samples(r, 3) : NULL;
@@ -247,7 +284,7 @@ PROMISE(
 		lessens(n + down - k)
 	)
 	{
-		const uint8_t *const samples = t->planar ? row_samples(r, w) : plane_samples(r, 0);
+		const uint8_t *const samples = t->planar ? row_samples(r, w, y + k) : plane_samples(r, 0);
 		if (!samples)
 			return 0;
 		for (int j = 0; j < down && k + j < n; j++)
@@ -465,6 +502,7 @@ start_part(const Reader *r, uint32_t part, int y)
 PROMISE(
 	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && y >= 0 && y < r->t->h)
 	needs(PLANE_ROWS(r) && r->plane_count == READER_PLANES(r->t))
+	needs(CHROMA(r))
 	needs(TIFF_JOINED(r->t))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES) writes(whole(r->planes), heap)
@@ -473,10 +511,12 @@ PROMISE(
 {
 	const Tiff *const t = r->t;
 	const uint32_t parts = (uint32_t) t->rows * t->columns;
+	const int rows = tiff_part_rows(t, y);
 	for (int i = 0; i < r->plane_count; i++)
 	LOOP(writes(i, whole(r->planes), heap) keeps(ZLIB_TABLES_RIGHT && i >= 0 && i <= r->plane_count) lessens(r->plane_count - i))
 	{
-		const int status = tiff_rows_start(plane_at(r, i), part + i * parts, tiff_part_rows(t, y));
+		const int height = i && r->chroma ? (rows - 1) / t->sub_y + 1 : rows;
+		const int status = tiff_rows_start(plane_at(r, i), part + i * parts, height);
 		if (status)
 			return status;
 	}
@@ -632,6 +672,7 @@ static int
 start_plane_rows(Reader *r, int planes, int batch)
 PROMISE(
 	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && r->planes == NULL && r->plane_count == 0)
+	needs(CHROMA(r))
 	needs(planes >= 1 && planes <= TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH)
 	needs(ZLIB_TABLES_RIGHT)
 	writes(pointer(r->planes), r->plane_count, heap)
@@ -650,7 +691,7 @@ PROMISE(
 		lessens(planes - i)
 	)
 	{
-		if (!tiff_rows_open(r->planes + i, t, i, batch))
+		if (!tiff_rows_open(r->planes + i, i && r->chroma ? r->chroma : t, i, batch))
 			return 413;
 		r->plane_count = i + 1;
 		/* This is only possible if they overlap, or if their sizes are missing. */
@@ -667,6 +708,7 @@ start_memory(Reader *r)
 PROMISE(
 	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && READER_PIXELS(r->pixels, r->t))
 	needs(r->planes == NULL && r->plane_count == 0 && r->joined == NULL && r->tile_row == NULL && r->pixar == NULL)
+	needs(CHROMA(r))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(pointer(r->planes), r->plane_count, r->batch, pointer(r->joined), pointer(r->tile_row), pointer(r->pixar), heap)
 	gives(r->plane_count >= 0 && r->plane_count <= READER_PLANES(r->t))
@@ -780,6 +822,29 @@ PROMISE(
 	free(r);
 }
 
+/* Section 21 of TIFF 6.0. All three planes have the same grid of parts, but the two
+ * with the colors have fewer samples in each part. Read them as ordinary planes. */
+static int
+small_planes(Tiff *c, const Tiff *t)
+PROMISE(
+	needs(object(c, sizeof(Tiff)) && TIFF_FILE(t) && TIFF(t) && TIFF_JOINED(t))
+	writes(*c)
+	gives(returned || SMALL_PLANES(c, t))
+)
+{
+	const int x = t->sub_x, y = t->sub_y;
+	if (!t->planar || t->colors != TIFF_YCC || t->samples != 3 || t->bits != 8 || t->compression == TIFF_PIXAR || t->joined ||
+	    !SHARES(x) || !SHARES(y) || t->w % x || t->h % y || t->part_w % x || t->part_h % y)
+		return 415;
+	*c = *t;
+	c->w /= x;
+	c->h /= y;
+	c->part_w /= x;
+	c->part_h /= y;
+	c->sub_x = c->sub_y = 0;
+	return tiff_measure(c);
+}
+
 static int
 read_all_parts(Image *img, const Tiff *t)
 PROMISE(
@@ -795,10 +860,13 @@ PROMISE(
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 )
 {
+	Tiff chroma;
+	if (t->sub_x && small_planes(&chroma, t))
+		return 415;
 	Reader *const r = malloc(sizeof(Reader));
 	if (!r)
 		return 413;
-	*r = (Reader) { .t = t, .pixels = malloc(sizeof(TiffPixels)), .again = most_again(product(t->h, t->w), 1) };
+	*r = (Reader) { .t = t, .chroma = t->sub_x ? &chroma : NULL, .pixels = malloc(sizeof(TiffPixels)), .again = most_again(product(t->h, t->w), 1) };
 	int status = r->pixels ? tiff_pixels_start(r->pixels, t) : 413;
 	(void) product(TIFF_WIDTH(t), t->planar ? tiff_used(t) : 1);
 	if (!status && !(status = start_canvas(r, img)) && !(status = start_memory(r)))

@@ -455,14 +455,19 @@ read_sharing(Tiff *t, const Tags *tags)
 		t->old_down = y;
 		return 0;
 	}
-	t->across_y = x;
-	t->down_y = y;
 	if (x == 1 && y == 1)
 		return 0;
 	/* Only two rows may share their colors if they are shared less across, which TIFF 6.0 doesn't
 	 * allow. But ffmpeg writes such files. */
-	if (t->planar || t->samples != 3 || t->compression == TIFF_WEBP || t->compression == TIFF_PIXAR || (x < y && y > 2) || (int) x > t->w || (int) y > t->h)
+	if (t->samples != 3 || t->compression == TIFF_WEBP || t->compression == TIFF_PIXAR || (x < y && y > 2) || (int) x > t->w || (int) y > t->h)
 		return 415;
+	if (t->planar) {
+		t->sub_x = x;
+		t->sub_y = y;
+	} else {
+		t->across_y = x;
+		t->down_y = y;
+	}
 	return 0;
 }
 
