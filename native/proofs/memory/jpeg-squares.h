@@ -218,8 +218,8 @@ PROMISE(
 static void
 says_behind(const uint8_t *bytes, int at, uint64_t window, int gone)
 PROMISE(
-	needs(object(bytes, INPUT_ROOM) && SAID_INSIDE(bytes) && gone >= 0 && gone <= 32 && said.at == at - gone)
-	needs(at >= 0 && at <= 8 * INPUT_TOP + 63 && window == WINDOW(bytes, at))
+	needs(object(bytes, INPUT_ROOM) && at >= 0 && at <= 8 * INPUT_TOP + 63 && gone >= 0 && gone <= 32)
+	needs(SAID_INSIDE(bytes) && said.at == at - gone && window == WINDOW(bytes, at))
 	writes()
 	gives(said.window >> gone == window << gone >> gone)
 	gives(gone > SKIP_BITS || SAID_REST((int) (window >> (64 - SKIP_BITS)), SKIP_BITS - gone))
@@ -391,7 +391,12 @@ PROMISE(
 }
 
 /* No proof has the promises that a square needs. */
-#define SAYS_NOTHING() (said.status = SQUARE_WRONG)
+static void
+says_nothing(void)
+{
+	said.status = SQUARE_WRONG;
+}
+#define SAYS_NOTHING() says_nothing()
 #define SAYS_REFILL(bytes, in) do { remember((in)->at, bytes); if (SAID_RUNNING) says_bytes(bytes, (in)->at, (in)->count & 63); } while (0)
 #define SAYS_DC(bytes, t, c, before_it) do { if (SAID_RUNNING) says_dc(bytes, t, c, before_it); } while (0)
 #define SAYS_AC(bytes, t, c) do { if (SAID_RUNNING) says_ac(bytes, t, c); } while (0)

@@ -258,7 +258,8 @@ PROMISE(
 INLINE uint32_t
 look_ac(const uint8_t *input, const Cursor *in, const uint32_t *table, const Codes *c)
 PROMISE(
-	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && object(table, sizeof(*table) << AC_BITS) && object(c, sizeof(*c)))
+	needs(object(input, INPUT_ROOM) && object(table, sizeof(*table) << AC_BITS) && object(c, sizeof(*c)))
+	needs(object(in, sizeof(*in)) && within(input, in->at, input + INPUT_TOP))
 	SAID_NEXT(needs, input, in, AC_BITS) needs(KNOWN(CODES_READY(c) && AC_RIGHT(table, c, 0, 0, 0)))
 	writes(SAID_STEPS)
 	gives(WRONG_STAYS(before))
@@ -277,7 +278,8 @@ PROMISE(
 INLINE unsigned
 look_skip(const uint8_t *input, const Cursor *in, const uint16_t *table, const Codes *c)
 PROMISE(
-	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && object(table, sizeof(*table) << SKIP_BITS) && object(c, sizeof(*c)))
+	needs(object(input, INPUT_ROOM) && object(table, sizeof(*table) << SKIP_BITS) && object(c, sizeof(*c)))
+	needs(object(in, sizeof(*in)) && within(input, in->at, input + INPUT_TOP))
 	SAID_NEXT(needs, input, in, SKIP_BITS + MOST_AC) needs(KNOWN(CODES_READY(c) && SKIP_RIGHT(table, c)))
 	writes(SAID_SKIPS)
 	gives(WRONG_STAYS(before))
@@ -297,7 +299,8 @@ PROMISE(
 INLINE unsigned
 look_single(const uint8_t *input, const Cursor *in, const Codes *c)
 PROMISE(
-	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && object(c, sizeof(*c)))
+	needs(object(input, INPUT_ROOM) && object(c, sizeof(*c)))
+	needs(object(in, sizeof(*in)) && within(input, in->at, input + INPUT_TOP))
 	SAID_NEXT(needs, input, in, REFILLED) needs(KNOWN(in->bits == said.window && CODES_READY(c)))
 	writes(SAID_STEPS)
 	gives(WRONG_STAYS(before))
@@ -353,7 +356,8 @@ PROMISE(
 INLINE uint32_t
 behind_table(const uint8_t *input, const Cursor *in, const Codes *c, uint32_t e)
 PROMISE(
-	needs(object(input, INPUT_ROOM) && object(in, sizeof(*in)) && object(c, sizeof(*c)))
+	needs(object(input, INPUT_ROOM) && object(c, sizeof(*c)))
+	needs(object(in, sizeof(*in)) && within(input, in->at, input + INPUT_TOP))
 	SAID_NEXT(needs, input, in, REFILLED) needs(KNOWN(in->bits == said.window && CODES_READY(c) && HINT_RIGHT(c, said.window, e)))
 	writes(SAID_STEPS)
 	gives(WRONG_STAYS(before))
@@ -489,11 +493,11 @@ PROMISE(
 	while (left > unused)
 	LOOP(
 		writes(left, e, *in, bytes(block, BLOCK_BYTES(b->scale)), SAID_STEPS)
+		keeps(left > -BEYOND && left <= 63 && LOOKED(input, in, PASSED_SINCE(left)))
 		keeps(WRONG_STAYS(entered))
 		SAME_REST(keeps, input, in, left)
 		keeps(KNOWN(SAME_LEVEL(block, to)))
 		keeps(KNOWN(left < 63 || (in->count & 63) >= REFILLED - DC_BITS - MOST_DC))
-		keeps(left > -BEYOND && left <= 63 && LOOKED(input, in, PASSED_SINCE(left)))
 		lessens(left + BEYOND)
 	)
 	{
@@ -579,7 +583,7 @@ PROMISE(
 #define FIRSTS(s) SAID_VARIABLES, s->x, s->bits.bits, s->bits.count, s->bits.at, bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients)
 
 /* The next MCUs of a row in a sequential scan
- * Proof: unwind sequential_row.0:11 */
+ * Proof: unwind sequential_row.0:11; any-tables */
 STEP void
 sequential_row(Scan *s, int stop)
 PROMISE(ROW(s, stop) writes(FIRSTS(s)))
@@ -652,11 +656,11 @@ PROMISE(
 	for (;;)
 	LOOP(
 		writes(e, next, *in, SAID_SKIPS)
+		keeps(in->count >= PASSED_ONE && in->count <= entered(in->count))
+		keeps(LOOKED(input, in, (entered(in->count) >> 6) - (in->count >> 6)))
 		keeps(WRONG_STAYS(entered))
 		keeps(KNOWN((in->count & 63) >= SKIP_BITS + MOST_AC))
 		SAME_REST(keeps, input, in, (int) (in->count >> 6))
-		keeps(in->count >= PASSED_ONE && in->count <= entered(in->count))
-		keeps(LOOKED(input, in, (entered(in->count) >> 6) - (in->count >> 6)))
 		lessens(in->count)
 	)
 	{
@@ -901,7 +905,7 @@ PROMISE(
 )
 
 /* The differences in an MCU: some blocks of brightness, then the colors, which
- * share their tables */
+ * share their tables. Proof: any-tables */
 INLINE void
 average_mcu(const Scan *s, Cursor *in, int16_t *out)
 PROMISE(
