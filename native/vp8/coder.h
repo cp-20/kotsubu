@@ -97,7 +97,7 @@ static struct {
 	int extra[LANES];            /* entries which passed the last block */
 	uint32_t ends[LANES];        /* units before which the lane switches */
 	uint16_t switches[UNITS + OVERRUN_UNITS]; /* the same by unit */
-	int swapped;                 /* begins in the place of partition 8, and that one here */
+	int16_t order[PARTITIONS];   /* the longest partitions begin first */
 } lanes __attribute__((aligned(16)));
 
 INLINE Partition *
@@ -829,11 +829,11 @@ PROMISE(
 	lanes.switches[unit] |= 1 << k;
 }
 
-/* The partitions begin in this order: usually by their numbers. */
+/* The partition that begins after i others */
 INLINE int
 in_turn(int i)
 {
-	return i == lanes.swapped ? 8 : i == 8 ? lanes.swapped : i;
+	return i >= 0 && i < PARTITIONS ? lanes.order[i] : -1;
 }
 
 /* Fill one lane for the next block, with several partitions if they are
@@ -945,32 +945,43 @@ PROMISE(
 	}
 }
 
-/* The partition with the least room for bytes, which depends on its symbols */
-static int
-shortest(const Partition *list, int count)
-PROMISE(
-	needs(LIST(list) && count >= 1 && count <= PARTITIONS)
-	writes()
-	gives(returned >= 0 && returned < count)
-)
+/* The room for the bytes of a partition depends on its symbols. */
+static size_t
+length_of(const Partition *p)
 {
-	int best = 0;
-	size_t least = (size_t) -1;
-	for (int i = 0; i < count; i++)
-	LOOP(writes(i, best, least) keeps(i >= 0 && i <= count && best >= 0 && best < count) lessens(count - i))
-	{
-		const Piece *const p = piece_at(list[i].bytes);
-		if (p && p->room < least) {
-			least = p->room;
-			best = i;
-		}
-	}
-	return best;
+	const Piece *const bytes = p ? piece_at(p->bytes) : NULL;
+	return bytes ? bytes->room : 0;
 }
 
-/* Code all symbols of any number of partitions. Those with the most
- * symbols should come first. At most LANES of them can be open. Returns 0 if
- * memory runs out. */
+/* Put the longest partitions first. The lanes then end at about the same time. Returns how
+ * many lanes are the fastest: half of them if these wait for the longest partition anyway. */
+static int
+sort_partitions(Partition *list, int count)
+PROMISE(
+	needs(LIST(list) && count >= 0 && count <= PARTITIONS)
+	writes(whole(&lanes))
+	gives(returned >= 0 && returned <= LANES && returned <= count)
+)
+{
+	size_t all = 0, longest = 0;
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, all, longest, whole(&lanes))
+	{
+		const size_t length = length_of(&list[i]);
+		int at = i;
+		for (; at > 0 && length_of(partition_at(list, lanes.order[at - 1])) < length; at--)
+		LOOP(writes(at, whole(&lanes)) keeps(at >= 0 && at <= i) lessens(at))
+			lanes.order[at] = lanes.order[at - 1];
+		lanes.order[at] = i;
+		all += length;
+		longest = length > longest ? length : longest;
+	}
+	const int most = longest * (LANES / 2 + 1) >= all ? LANES / 2 : LANES;
+	return count < most ? count : most;
+}
+
+/* Code all symbols of any number of partitions. Only the first LANES / 2 of them can be
+ * open, without others. Returns 0 if memory runs out. */
 static int
 code_partitions(Partition *list, int count, size_t symbols, const Vectors tokens)
 PROMISE(
@@ -978,10 +989,7 @@ PROMISE(
 	writes(whole(list), whole(&lanes), heap)
 )
 {
-	/* A single picture has nine at most. Half of the lanes are faster than all of them,
-	 * even if two partitions share one. */
-	lanes.swapped = count == 9 ? shortest(list, count) : 8;
-	int next = count == 9 ? 8 : count < LANES ? count : LANES;
+	int next = sort_partitions(list, count);
 	start_lanes(list, next);
 	/* Each block takes a symbol or ends a partition, so there cannot be more. */
 	for (uint64_t most = (uint64_t) symbols + count + 1; most; most--)

@@ -84,7 +84,7 @@ enum {
 };
 typedef struct {
 	uint16_t entry[HEADER_ENTRIES];
-	int n;
+	int n, parts;                /* where the number of partitions is */
 } Header;
 
 static Counts counts __attribute__((aligned(16)));
@@ -107,6 +107,9 @@ typedef struct {
 	int width, height;
 	uint32_t rows, macroblocks, skipped;
 	uint32_t early;              /* rows which are coded already */
+	uint32_t symbols;            /* of all coefficients */
+	int part_bits;               /* of the number of partitions for them */
+	int first;                   /* the first one of these */
 	Place runs;                  /* an array with the coefficients of each row */
 	Run modes;
 } Frame;
@@ -129,9 +132,11 @@ struct Vp8 {
 
 	/* The coefficients of all frames, then their modes */
 	Partition list[PARTITIONS];
-	int part_bits;               /* of the number of partitions for the coefficients of a frame */
+	int parts;                   /* how many of these are for coefficients */
 	int skip;                    /* the probability of a macroblock with coefficients */
-	/* The start of the mode partitions, the same for the whole batch. */
+	/* The start of the mode partitions. In a batch, it depends only on the number of
+	 * partitions, and this one is for these bits. */
+	int head_bits;
 	Coder prefix;
 	uint8_t head[SINGLE_BYTES(HEADER_ENTRIES)];
 	size_t head_size;
@@ -719,37 +724,39 @@ add_lanes4(vec a, vec b, vec c, vec d)
 	return wasm_i32x4_add(low_halves(ab, cd), high_halves(ab, cd));
 }
 
+/* Four sums of the squared errors of a prediction. An error above 127 counts like that. */
 INLINE vec
-squares(vec s0, vec s1, vec p)
+squares(vec s, vec p, vec most, vec ones)
 {
-	const vec d0 = wasm_i16x8_sub(s0, wasm_u16x8_extend_low_u8x16(p));
-	const vec d1 = wasm_i16x8_sub(s1, wasm_u16x8_extend_high_u8x16(p));
-	return wasm_i32x4_add(wasm_i32x4_dot_i16x8(d0, d0), wasm_i32x4_dot_i16x8(d1, d1));
+	const vec d = wasm_u8x16_min(wasm_v128_or(wasm_u8x16_sub_sat(s, p), wasm_u8x16_sub_sat(p, s)), most);
+	return wasm_i32x4_dot_i16x8(wasm_i16x8_relaxed_dot_i8x16_i7x16(d, d), ones);
 }
 
 /* Score the ten predictions of a block. The low four bits hold the mode. */
 INLINE unsigned
-best_submode(vec e, vec s0, vec s1, const int32_t score[12])
+best_submode(vec e, vec source, const int32_t score[12])
 PROMISE(needs(object(score, 12 * sizeof(int32_t))) writes())
 {
 	const Edge s = smooth_edge(e);
+	const vec most = SPLAT8(127), ones = SPLAT16(1);
 	const vec lower = low_halves(s.two, s.three);
 	const vec upper = wasm_v128_or(pick8(s.two, 5, 6, 7, 8, 9, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1),
 		pick8(s.three, -1, -1, -1, -1, -1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12));
-	const vec dc = squares(s0, s1, predict_dc(e));
-	const vec tm = squares(s0, s1, predict_tm(e));
-	const vec ve = squares(s0, s1, pick8(s.three, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9));
-	const vec he = squares(s0, s1, pick8(s.three, 4, 3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1));
-	const vec rd = squares(s0, s1, pick8(s.three, 5, 4, 3, 2, 6, 5, 4, 3, 7, 6, 5, 4, 8, 7, 6, 5));
+	const vec dc = squares(source, predict_dc(e), most, ones);
+	const vec tm = squares(source, predict_tm(e), most, ones);
+	const vec ve = squares(source, pick8(s.three, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9), most, ones);
+	const vec he = squares(source, pick8(s.three, 4, 3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1, 4, 3, 2, 1), most, ones);
+	const vec rd = squares(source, pick8(s.three, 5, 4, 3, 2, 6, 5, 4, 3, 7, 6, 5, 4, 8, 7, 6, 5), most, ones);
 	/* upper = two[5..9], three[3..12] */
-	const vec vr = squares(s0, s1, pick8(upper, 0, 7, 6, 5, 1, 8, 0, 7, 2, 9, 1, 8, 3, 10, 2, 9));
-	const vec ld = squares(s0, s1, pick8(s.three, 7, 8, 9, 10, 8, 9, 10, 11, 9, 10, 11, 12, 10, 11, 12, 13));
-	const vec vl = squares(s0, s1, pick8(upper, 1, 9, 2, 10, 2, 10, 3, 11, 3, 11, 4, 12, 4, 12, 13, 14));
+	const vec vr = squares(source, pick8(upper, 0, 7, 6, 5, 1, 8, 0, 7, 2, 9, 1, 8, 3, 10, 2, 9), most, ones);
+	const vec ld = squares(source, pick8(s.three, 7, 8, 9, 10, 8, 9, 10, 11, 9, 10, 11, 12, 10, 11, 12, 13), most, ones);
+	const vec vl = squares(source, pick8(upper, 1, 9, 2, 10, 2, 10, 3, 11, 3, 11, 4, 12, 4, 12, 13, 14), most, ones);
 	/* lower = two[0..7], three[0..7] */
-	const vec hd = squares(s0, s1, pick8(lower, 4, 3, 2, 1, 13, 12, 11, 10, 14, 4, 3, 2, 15, 13, 12, 11));
-	const vec hu = squares(s0, s1, pick8(lower, 3, 2, 1, 0, 11, 10, 9, 0, 2, 1, 0, 0, 10, 9, 0, 0));
+	const vec hd = squares(source, pick8(lower, 4, 3, 2, 1, 13, 12, 11, 10, 14, 4, 3, 2, 15, 13, 12, 11), most, ones);
+	const vec hu = squares(source, pick8(lower, 3, 2, 1, 0, 11, 10, 9, 0, 2, 1, 0, 0, 10, 9, 0, 0), most, ones);
 	vec a = wasm_i32x4_shl(add_lanes4(dc, tm, ve, he), 4), b = wasm_i32x4_shl(add_lanes4(rd, vr, ld, vl), 4);
-	vec c = wasm_i32x4_shl(add_lanes4(hd, hu, hd, hu), 4);
+	const vec last = wasm_i32x4_add(zip_low32(hd, hu), zip_high32(hd, hu));
+	vec c = wasm_i32x4_shl(wasm_i32x4_add(last, swap_halves(last)), 4);
 	a = wasm_i32x4_add(a, wasm_v128_load(score));
 	b = wasm_i32x4_add(b, wasm_v128_load(score + 4));
 	c = wasm_i32x4_add(c, wasm_v128_load(score + 8));
@@ -797,19 +804,19 @@ PROMISE(
 	const uint8_t *up = top;
 	const int32_t (*const score)[16][12] = m->settings->submode_score;
 	for (int y = 0; y < 4; y++) {
-		const vec *s = m->source.luma + 4 * y, *w = m->source.wide_luma + 8 * y;
+		const vec *s = m->source.luma + 4 * y;
 		const vec left = wasm_v128_load64_zero(m->left.y + 12 - 4 * y);
 		uint8_t *out = mode + 4 * y;
-		unsigned r = best_submode(EDGE_0(left, above), w[0], w[1], score[up[0]][side[y]]);
+		unsigned r = best_submode(EDGE_0(left, above), s[0], score[up[0]][side[y]]);
 		out[0] = r & 15;
 		total += r >> 4;
-		r = best_submode(EDGE_1(s[0], above), w[2], w[3], score[up[1]][out[0]]);
+		r = best_submode(EDGE_1(s[0], above), s[1], score[up[1]][out[0]]);
 		out[1] = r & 15;
 		total += r >> 4;
-		r = best_submode(EDGE_2(s[1], above), w[4], w[5], score[up[2]][out[1]]);
+		r = best_submode(EDGE_2(s[1], above), s[2], score[up[2]][out[1]]);
 		out[2] = r & 15;
 		total += r >> 4;
-		r = best_submode(EDGE_3(s[2], above, right), w[6], w[7], score[up[3]][out[2]]);
+		r = best_submode(EDGE_3(s[2], above, right), s[3], score[up[3]][out[2]]);
 		out[3] = r & 15;
 		total += r >> 4;
 		if (total >= limit)
@@ -1538,8 +1545,8 @@ PROMISE(
 	}
 }
 
-/* Everything which precedes the modes is the same for the whole batch. The
- * sizes of the pictures follow later. */
+/* Everything which precedes the modes is the same for the whole batch, except for
+ * the number of partitions. The sizes of the pictures follow later. */
 static void
 write_settings(const Vp8 *v, Header *h)
 PROMISE(
@@ -1554,7 +1561,8 @@ PROMISE(
 	put_bits(h, v->filter, 6);
 	put_bits(h, 0, 3);                    /* sharpness */
 	put_bits(h, 0, 1);                    /* no filter deltas */
-	put_bits(h, v->part_bits, 2);
+	h->parts = h->n;
+	put_bits(h, 0, 2);
 	put_bits(h, t->step, 7);
 	put_signed(h, 0, 4);
 	put_signed(h, 0, 4);
@@ -1608,46 +1616,85 @@ queued(const Vp8 *v)
 	return clamp(v->count, 0, QUEUE);
 }
 
+/* The bits of the number of partitions for the coefficients of a picture */
 static int
-part_bits(const Vp8 *v)
+part_bits(const Vp8 *v, int picture)
 {
-	return v->part_bits & 3;
+	return v->frames[picture & (QUEUE - 1)].part_bits & 3;
 }
 
 /* The partition with the given part of the coefficients of a picture */
 static int
 token_part(const Vp8 *v, int picture, int part)
 {
-	return ((picture & (QUEUE - 1)) << part_bits(v)) + (part & (MAX_PARTS - 1));
+	return clamp(v->frames[picture & (QUEUE - 1)].first, 0, MAX_PARTS * (QUEUE - 1)) + (part & (MAX_PARTS - 1));
 }
 
 static int
 mode_part(const Vp8 *v, int picture)
 {
-	return (queued(v) << part_bits(v)) + (picture & (QUEUE - 1));
+	return clamp(v->parts, 0, MAX_PARTS * QUEUE) + (picture & (QUEUE - 1));
 }
 
-/* Independent partitions advance together, so a small batch needs more of
- * them. Each costs about five bytes. Returns the bits of their number. */
-static int
-choose_parts(const Vp8 *v, int count)
+/* Independent partitions advance together. So none should be longer than what a lane has
+ * to do. Each costs about five bytes. */
+static void
+choose_parts(Vp8 *v, int count)
 PROMISE(
 	needs(ENCODER(v) && count >= 0 && count <= QUEUE)
-	writes()
-	gives(returned >= 0 && returned <= 3)
+	writes(bytes(v->frames, sizeof(v->frames)))
 )
 {
-	uint32_t rows = 1;
-	int bits = 0;
+	const int fixed = v->tuning.parts > 0 ? __builtin_ctz(v->tuning.parts) & 3 : 0;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, rows)
-		if (v->frames[i].rows > rows)
-			rows = v->frames[i].rows;
-	while (bits < 3 && 2u << bits <= rows && (2 << bits) * count <= LANES &&
-		v->symbols > (size_t) 1000 * count << bits)
-	LOOP(writes(bits) keeps(bits >= 0 && bits <= 3) lessens(3 - bits))
-		bits++;
-	return bits;
+	COUNTS(i, count, bytes(v->frames, sizeof(v->frames)))
+	{
+		Frame *const f = &v->frames[i];
+		int bits = fixed;
+		while (!v->tuning.parts && bits < 3 && 2u << bits <= f->rows && f->symbols > 1000u << bits &&
+			(uint64_t) f->symbols * LANES > (uint64_t) v->symbols << bits)
+		LOOP(writes(bits) keeps(bits >= 0 && bits <= 3) lessens(3 - bits))
+			bits++;
+		f->part_bits = bits;
+	}
+}
+
+/* Give numbers to the partitions of all pictures. */
+static void
+number_parts(Vp8 *v, int count)
+PROMISE(
+	needs(ENCODER(v) && count >= 0 && count <= QUEUE)
+	writes(bytes(v->frames, sizeof(v->frames)), v->parts)
+	gives(v->parts >= 0 && v->parts <= MAX_PARTS * count)
+)
+{
+	int parts = 0;
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, parts, bytes(v->frames, sizeof(v->frames)))
+		keeps(i >= 0 && i <= count && parts >= 0 && parts <= MAX_PARTS * i)
+		lessens(count - i)
+	)
+	{
+		v->frames[i].first = parts;
+		parts += 1 << part_bits(v, i);
+	}
+	v->parts = parts;
+}
+
+/* Code the start of the modes for pictures with this number of partitions. */
+static void
+code_head(Vp8 *v, int bits)
+PROMISE(
+	needs(ENCODER(v) && bits >= 0 && bits <= 3)
+	writes(whole(v), whole(&header))
+)
+{
+	const int at = clamp(header.parts, 0, HEADER_ENTRIES - 2);
+	header.entry[at] = entry_of(128, bits >> 1);
+	header.entry[at + 1] = entry_of(128, bits & 1);
+	v->head_size = code_single(&v->prefix, header.entry, clamp(header.n, 0, HEADER_ENTRIES), v->head);
+	v->head_bits = bits;
 }
 
 /* Choose the probabilities from the symbols so far, and code what all
@@ -1677,14 +1724,14 @@ PROMISE(
 		count_branches(type);
 	const int skip = skipped && macroblocks ? 255 - (int) (skipped * 255 / macroblocks & 255) : 255;
 	v->skip = skip ? skip : 1;
-	v->part_bits = v->tuning.parts > 0 ? __builtin_ctz(v->tuning.parts) & 3 : choose_parts(v, count);
+	choose_parts(v, count);
 	header.n = 0;
 	write_settings(v, &header);
 	write_probabilities(&header, probs, branches, step, count);
 	put_bits(&header, 1, 1);
 	put_bits(&header, v->skip, 8);
 	token_vectors(v->vectors, probs);
-	v->head_size = code_single(&v->prefix, header.entry, clamp(header.n, 0, HEADER_ENTRIES), v->head);
+	code_head(v, part_bits(v, 0));
 	v->begun = 1;
 }
 
@@ -1707,7 +1754,7 @@ PROMISE(
 )
 {
 	const Frame *const f = &v->frames[picture];
-	const int parts = 1 << part_bits(v);
+	const int parts = 1 << part_bits(v, picture);
 	size_t symbols[MAX_PARTS] = { 0 };
 	for (uint32_t row = 0; row < f->rows; row++)
 	COUNTS(row, f->rows, whole(symbols))
@@ -1728,7 +1775,7 @@ PROMISE(
 )
 {
 	const Place runs = v->frames[picture].runs;
-	const int bits = part_bits(v);
+	const int bits = part_bits(v, picture);
 	for (int k = 0; k < 1 << bits; k++)
 	COUNTS(k, 1 << bits, whole(v))
 	{
@@ -1743,7 +1790,7 @@ PROMISE(
 	}
 }
 
-/* Begin the partition with the modes of a picture. */
+/* Begin the partition with the modes of a picture. The start of the modes is coded. */
 static int
 begin_modes(Vp8 *v, int picture)
 PROMISE(
@@ -1763,6 +1810,31 @@ PROMISE(
 	return 1;
 }
 
+/* The same for all pictures, together with their starts */
+static int
+begin_all_modes(Vp8 *v, int count)
+PROMISE(
+	needs(ENCODER(v) && count >= 0 && count <= QUEUE)
+	writes(whole(v), whole(&header), heap)
+)
+{
+	/* The start is there for some of them. */
+	const int there = v->head_bits & 3;
+	for (int k = 0; k < 4; k++)
+	COUNTS(k, 4, whole(v), whole(&header), heap)
+		for (int i = 0; i < count; i++)
+		COUNTS(i, count, whole(v), whole(&header), heap)
+		{
+			if (part_bits(v, i) != (there + k) % 4)
+				continue;
+			if (v->head_bits != (there + k) % 4)
+				code_head(v, (there + k) % 4);
+			if (!begin_modes(v, i))
+				return 0;
+		}
+	return 1;
+}
+
 /* Code the rows of a large picture which are complete. */
 static int
 code_early(Vp8 *v, uint32_t from, uint32_t to)
@@ -1773,11 +1845,12 @@ PROMISE(
 {
 	if (!v->begun) {
 		begin_batch(v, 1);
+		number_parts(v, 1);
 		if (!begin_tokens(v, 0))
 			return 0;
 	}
 	hand_over(v, 0, from, to, 1);
-	if (!code_partitions(v->list, 1 << part_bits(v), v->symbols, v->vectors))
+	if (!code_partitions(v->list, 1 << part_bits(v, 0), v->symbols, v->vectors))
 		return 0;
 	output_rewind(&v->tokens);
 	v->symbols = 0;
@@ -2004,33 +2077,33 @@ PROMISE(
 	const int number = v->count, columns = (s->width + 15) >> 4, rows = (s->height + 15) >> 4;
 	if (number < 0 || number >= QUEUE)
 		return 0;
-	Frame f = { .width = s->width, .height = s->height, .rows = rows };
-	Run *const runs = add_runs(&v->modes, rows, &f.runs);
+	Frame *const f = &v->frames[number];
+	*f = (Frame) { .width = s->width, .height = s->height, .rows = rows };
+	Run *const runs = add_runs(&v->modes, rows, &f->runs);
 	if (!runs)
 		return 0;
-	f.modes.start = output_end(&v->modes);
+	f->modes.start = output_end(&v->modes);
 	clear_edges(&v->above, columns);
 	for (int row = 0; row < rows; row++)
-	COUNTS(row, rows, f.modes.symbols, f.macroblocks, f.skipped, f.early, whole(runs), whole(v), whole(&current), whole(counts), whole(branches), whole(probs),
+	COUNTS(row, rows, whole(runs), whole(v), whole(&current), whole(counts), whole(branches), whole(probs),
 		whole(&header), whole(&lanes), heap)
 	{
 		Coded c;
 		if (!code_row(v, s, row, &c))
 			return 0;
 		runs[row] = c.tokens;
-		f.modes.symbols += c.modes;
-		f.macroblocks += columns;
-		f.skipped += c.skipped;
+		f->modes.symbols += c.modes;
+		f->macroblocks += columns;
+		f->skipped += c.skipped;
+		f->symbols += c.tokens.symbols;
 		v->symbols += c.tokens.symbols;
 		/* Code the rows of a large picture which are complete. */
 		if (v->symbols > (size_t) v->tuning.symbols && !number && (row + 1) % MAX_PARTS == 0 && row + 1 < rows) {
-			v->frames[0] = f;
-			if (!code_early(v, f.early, row + 1))
+			if (!code_early(v, f->early, row + 1))
 				return 0;
-			f.early = row + 1;
+			f->early = row + 1;
 		}
 	}
-	v->frames[number] = f;
 	v->count = number + 1;
 	return 1;
 }
@@ -2100,6 +2173,11 @@ vp8_flush(Vp8 *v)
 	const int begun = v->begun;
 	if (!begun)
 		begin_batch(v, count);
+	/* The entries of the start are gone if it was in another call. */
+	for (int i = 1; begun && i < count; i++)
+	COUNTS(i, count, bytes(v->frames, sizeof(v->frames)))
+		v->frames[i].part_bits = v->head_bits;
+	number_parts(v, count);
 	v->coded = 1;
 	size_t symbols = v->symbols;
 	for (int i = 0; i < count; i++)
@@ -2108,12 +2186,11 @@ vp8_flush(Vp8 *v)
 		if (!(begun && !i) && !begin_tokens(v, i))
 			return 0;
 		hand_over(v, i, v->frames[i].early, v->frames[i].rows, 0);
-		if (!begin_modes(v, i))
-			return 0;
 		symbols += v->frames[i].modes.symbols;
 	}
+	if (!begin_all_modes(v, count))
+		return 0;
 	mode_vecs[VEC_FIXED][7] = v->skip;
-	/* Coefficients come first. They are longer and fill the lanes. */
 	const int parts = mode_part(v, 0) + count;
 	return code_partitions(v->list, parts, symbols, v->vectors) && parts_fit(v, parts);
 }
@@ -2133,7 +2210,7 @@ vp8_symbols(const Vp8 *v)
 size_t
 vp8_size(const Vp8 *v, int index)
 {
-	const int parts = 1 << part_bits(v);
+	const int parts = 1 << part_bits(v, index);
 	size_t size = 10 + part_size(&v->list[mode_part(v, index)]) + 3 * (parts - 1);
 	for (int k = 0; k < parts; k++)
 	COUNTS(k, parts, size)
@@ -2172,7 +2249,7 @@ int
 vp8_write(Vp8 *v, int index, Output *out)
 {
 	const Frame *const f = &v->frames[index & (QUEUE - 1)];
-	const int parts = 1 << part_bits(v);
+	const int parts = 1 << part_bits(v, index);
 	const uint32_t tag = 1 << 4 | (uint32_t) part_size(&v->list[mode_part(v, index)]) << 5;
 	const uint8_t head[10] = { tag, tag >> 8, tag >> 16, 0x9d, 0x01, 0x2a,
 		f->width, f->width >> 8, f->height, f->height >> 8 };

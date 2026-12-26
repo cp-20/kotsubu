@@ -587,7 +587,7 @@ lossy_submode(const uint8_t *edge, const uint8_t *source, const int32_t *score, 
 	const vec e = wasm_v128_load(edge), s = wasm_v128_load(source);
 	for (int mode = 0; mode < SUBMODES; mode++)
 		predictions[mode] = mode == MODE_DC ? predict_dc(e) : mode == MODE_TM ? predict_tm(e) : predict_mode(e, mode);
-	return best_submode(e, wasm_u16x8_extend_low_u8x16(s), wasm_u16x8_extend_high_u8x16(s), score);
+	return best_submode(e, s, score);
 }
 
 /* The errors of the modes for whole macroblocks, whose source has 16 bits. The

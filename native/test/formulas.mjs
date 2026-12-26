@@ -17,7 +17,7 @@
 import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
-import { LANES, extended } from "./symbolic.mjs";
+import { LANES, extended, lowest } from "./symbolic.mjs";
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute,
 } from "./z3.mjs";
@@ -2221,6 +2221,13 @@ const squares = (a, b) => Sum(zip(a, b).map(([x, y]) => {
     return distance.mul(distance);
 }));
 
+/** The same, but differences above 127 count like that */
+const limitedSquares = (a, b) => Sum(zip(a, b.map(y => lowest(y, 8))).map(([x, y]) => {
+    // One of both is zero, and the other one is the distance.
+    const limited = extended(LANES.min_u(LANES.sub_sat_u(x, y).or(LANES.sub_sat_u(y, x)), byte(127)), 32);
+    return limited.mul(limited);
+}));
+
 // The mode with the smallest error, which also has a price for each one. The four lowest bits of these numbers are the mode.
 proof("LOSSY", [[]], function* lossy_submode(execute) {
     const prepare = m => {
@@ -2233,7 +2240,7 @@ proof("LOSSY", [[]], function* lossy_submode(execute) {
     for (const m of execute(prepare)) {
         const blocks = MODES.map((_, mode) => usedLater(m.read(OUT + 16 * mode, 16)));
         for (const [i, mode] of MODES.entries()) yield* zip(blocks[i], predictionOf(m, mode).map(whole));
-        const costs = blocks.map((block, i) => squares(m.source, block).shl(4).add(m.prices[i]));
+        const costs = blocks.map((block, i) => limitedSquares(m.source, block).shl(4).add(m.prices[i]));
         // The smallest one, in the order of the code: the solver finds it hard to see that others are the same.
         const [a, b, c, d] = four.map(k => every(costs, k, 4).reduce(smaller));
         yield [m.returned, smaller(smaller(a, c), smaller(b, d))];

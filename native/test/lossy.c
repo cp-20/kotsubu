@@ -430,6 +430,50 @@ check_modes(void)
 	vp8_free(v);
 }
 
+/* The first picture of a queue can be so large that its first rows are coded before the others are there.
+ * It has other numbers of partitions, and others behind it. */
+static void
+check_early(void)
+{
+	Vp8Tuning t;
+	vp8_tuning(&t, 95);
+	for (int kind = 0; kind < 8; kind++) {
+		t.symbols = kind & 1 ? 3000 : 1 << 30;
+		t.parts = kind & 2 ? 0 : 4;
+		Vp8 *const v = vp8_new(&t);
+		Source list[3];
+		const int count = kind & 4 ? 3 : 1;
+		for (int i = 0; i < count; i++) {
+			const int w = 40 + 30 * i, h = i ? 48 : 300, stride = vp8_stride(w), rows = vp8_rows(h);
+			list[i] = (Source) { .w = w, .h = h, .planar = 1, .planes = malloc((size_t) stride * rows * 3 / 2), .lowest = malloc(sizeof(Above)) };
+			for (int k = 0; k < stride * rows * 3 / 2; k++)
+				list[i].planes[k] = 60 + some(100);
+			if (!add(v, &list[i]))
+				fail("out of memory");
+			if (!i && (v->begun != 0) != (kind & 1))
+				fail("a picture with %d rows of macroblocks is coded in %s", rows / 16, v->begun ? "several runs" : "one run");
+			*list[i].lowest = v->above;
+		}
+		if (!vp8_flush(v))
+			fail("cannot code several runs");
+		for (int i = 0; i < count; i++) {
+			Output out = { 0 };
+			const size_t size = vp8_size(v, i);
+			uint8_t *const payload = malloc(size), *to = payload;
+			vp8_write(v, i, &out);
+			for (const Piece *p = out.first; p; to += p->size, p = p->next)
+				memcpy(to, p->data, p->size);
+			output_clear(&out);
+			char name[60];
+			snprintf(name, sizeof(name), "picture %d of %d, %s", i, count, kind & 1 ? "several runs" : "one run");
+			compare(name, &list[i], payload, size, 0);
+			free(payload);
+			drop(&list[i]);
+		}
+		vp8_free(v);
+	}
+}
+
 /* Units of a lane are products and sums of a large number, whose first bytes are written
  * soon. Many sums here are as large as possible. Then they add one to bytes that are written
  * already, and to some before these. Some units also add more bits than a code value has. */
@@ -546,6 +590,7 @@ main(int argc, char **argv)
 	check_means();
 	check_modes();
 	check_bytes(n);
+	check_early();
 	check_quiet(4 * n);
 	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
 		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));
