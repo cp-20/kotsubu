@@ -270,19 +270,50 @@ PROMISE(
 	return depth[at];
 }
 
+/* In promises: `sum` codes have a length up to a limit. Both are arguments only in the proofs. */
+#ifdef CBMC
+#define SUM , int limit, uint32_t sum
+#define SUM_UP_TO(limit) , limit, COUNTS_UP_TO(of_length, limit)
+#else
+#define SUM
+#define SUM_UP_TO(limit)
+#endif
+#ifndef THIS_LENGTH
+#define THIS_LENGTH length
+#endif
+
+/* Count n more codes with this length. For a single length, it's easy to prove that their sum changes
+ * like that. If the length can be any one, it takes many minutes.
+ * Proof: z3; cases THIS_LENGTH:16 */
+INLINE void
+add_codes(uint32_t *of_length, int length, int n SUM)
+PROMISE(
+	needs(object(of_length, 4 * (LIMIT + 1)) && limit <= LIMIT && length == THIS_LENGTH && length >= 0 && length <= limit)
+	needs(COUNTS_UP_TO(of_length, limit) == sum)
+	writes(whole(of_length))
+	gives(!length || COUNTS_UP_TO(of_length, limit) == sum + n)
+)
+{
+	of_length[length] += n;
+}
+
 /* In the proof below, the few symbols of distances are a case of their own, because only this one is
- * about more than the limit. */
+ * about more than the limit. For each of the two limits, sums up to it are easy for the solver. */
 #ifndef FOR_DISTANCES
 #define FOR_DISTANCES (count <= DISTANCES)
 #endif
+#ifndef FOR_HEADER
+#define FOR_HEADER (limit != LIMIT)
+#endif
+#define THIS_LIMIT (FOR_HEADER ? 7 : LIMIT)
 
 /* Find the lengths of the best prefix code. Symbols without a use get none,
  * but at least two of them get one.
- * Proof: cases FOR_DISTANCES */
+ * Proof: cases FOR_DISTANCES FOR_HEADER */
 STEP void
 code_lengths(const uint32_t *uses, int count, int limit, uint8_t *lengths)
 PROMISE(
-	needs(count >= 2 && count <= SYMBOLS && FOR_DISTANCES == (count <= DISTANCES) && limit >= 2 && limit <= LIMIT && object(uses, 4 * count) && object(lengths, count))
+	needs(count >= 2 && count <= SYMBOLS && FOR_DISTANCES == (count <= DISTANCES) && limit == THIS_LIMIT && object(uses, 4 * count) && object(lengths, count))
 	writes(bytes(lengths, count))
 	gives(whichever(any_symbol, count, lengths[any_symbol] <= limit))
 	/* This is true for any count, but only the distances need a proof of it. */
@@ -295,6 +326,7 @@ PROMISE(
 	uint32_t of_length[LIMIT + 1] = { 0 };
 	int n = 0;
 
+	only_proof(__CPROVER_assert(limit == THIS_LIMIT, "it stays the same"); limit = THIS_LIMIT;)
 	memset(lengths, 0, count);
 	only_proof(int place = -1;)     /* of any_symbol, if it has a use */
 	for (int i = 0; i < count; i++)
@@ -345,7 +377,7 @@ PROMISE(
 	) {
 		depth[i] = depth_at(depth, parent_at(parent, i, root) % NODES, i, root, FOR_DISTANCES) + 1;
 		if (i < n)
-			of_length[depth[i] > limit ? limit : depth[i]]++;
+			add_codes(of_length, depth[i] > limit ? limit : depth[i], 1 SUM_UP_TO(limit));
 	}
 	/* Codes which were too long took too much space. Shorter ones give some
 	 * of theirs. */
@@ -362,9 +394,9 @@ PROMISE(
 		while (i > 1 && !of_length[i])
 		LOOP(writes(i) keeps(i >= 1 && i < limit) lessens(i))
 			i--;
-		of_length[limit]--;
-		of_length[i]--;
-		of_length[i + 1] += 2;
+		add_codes(of_length, limit, -1 SUM_UP_TO(limit));
+		add_codes(of_length, i, -1 SUM_UP_TO(limit));
+		add_codes(of_length, i + 1, 2 SUM_UP_TO(limit));
 	}
 	int length = limit;
 	for (int i = 0; i < n && length; i++)
@@ -385,7 +417,7 @@ PROMISE(
 		const int symbol = key[i] % (1 << COUNT_SHIFT);
 		if (symbol < count)
 			lengths[symbol] = length;
-		of_length[length]--;
+		add_codes(of_length, length, -1 SUM_UP_TO(length));
 	}
 }
 
