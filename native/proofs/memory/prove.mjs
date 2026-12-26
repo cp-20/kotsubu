@@ -14,7 +14,8 @@
 // --jobs N at the same time, --limit SECONDS (1800) and --memory GB for each proof (all that the
 // computer has, except for 2 GB), --again for what is proven already, --lines N (30) of what is
 // wrong. --also FOLDER (can be repeated) takes over what is proven in the build/native/memory of
-// another checkout, if it is still the same.
+// another checkout, if it is still the same. planted.mjs uses --results FOLDER, which gets all new
+// results, even of what is wrong, so that they don't replace those of the right code.
 //
 // Each result comes with the seconds that it took, and with the memory if that was 1 GB or more. If
 // a proof needs almost as much as CI has, chance decides there. So the last line names those.
@@ -138,7 +139,7 @@ const views = new Map();
 const { values: options, positionals: names } = parseArgs({ allowPositionals: true, options: {
     file: { type: "string", multiple: true, default: [] }, shard: { type: "string", default: "1/1" }, missing: { type: "boolean" }, slow: { type: "boolean" }, write: { type: "boolean" }, trace: { type: "string" },
     again: { type: "boolean" }, also: { type: "string", multiple: true, default: [] }, jobs: { type: "string", default: String(availableParallelism()) }, limit: { type: "string", default: "1800" },
-    memory: { type: "string" }, lines: { type: "string", default: "30" },
+    memory: { type: "string" }, lines: { type: "string", default: "30" }, results: { type: "string" },
 } });
 
 // The solver is 10% faster with large pages of memory.
@@ -591,10 +592,16 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         if (place !== kept) writeFileSync(kept, before);
         return result(verdict === "proven", lines.join("\n"), { known: true, seconds, peak: memory });
     }
+    const other = options.results && join(options.results, key);
+    if (other && !options.again && existsSync(other)) {
+        const [verdict, ...lines] = readFileSync(other, "utf8").split("\n");
+        return result(verdict === "proven", lines.join("\n"), { known: true, seconds: 0 });
+    }
     // The messages about other functions have to name the right lines.
     const definite = (good, text) => {
         const done = result(good, text);
-        if (good || unit.path === faults) writeFileSync(kept, [key, `${done.seconds} ${peak.toFixed(1)}`, good ? "proven" : "refused", text].join("\n"));
+        if (other) writeFileSync(other, [good ? "proven" : "refused", text].join("\n"));
+        else if (good || unit.path === faults) writeFileSync(kept, [key, `${done.seconds} ${peak.toFixed(1)}`, good ? "proven" : "refused", text].join("\n"));
         return done;
     };
 

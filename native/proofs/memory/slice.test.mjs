@@ -160,7 +160,7 @@ test("the variables of a header, without numbers from anything() and functions",
 });
 
 const cbmc = { skip: spawnSync("cbmc", ["--version"]).error && "this needs CBMC" };
-/** A tree with only these files in native/. The result runs its prover for one function, after a change of the prover itself. */
+/** A tree with only these files in native/. The result runs its prover for one function, after a change of the prover itself, with these options. */
 function tree(t, files) {
     const root = mkdtempSync(join(tmpdir(), "proofs-")), native = join(root, "native"), here = join(native, "proofs/memory"), file = join(here, "prove.mjs"), original = readFileSync(join(import.meta.dirname, "prove.mjs"), "utf8");
     t.after(() => rmSync(root, { recursive: true }));
@@ -172,10 +172,10 @@ int good_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { retur
 int bad_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 0)) { return n + 1; }
 `);
     for (const [name, text] of Object.entries(files)) writeFileSync(join(native, name), `#include "contracts.h"\n${text}`);
-    return (name, from = "", to = "") => {
+    return (name, from = "", to = "", ...options) => {
         assert.ok(original.includes(from));
         writeFileSync(file, original.replace(from, to));
-        return spawnSync(process.execPath, [file, name], { env: { ...process.env, BUILD_DIR: join(root, "build") }, encoding: "utf8" });
+        return spawnSync(process.execPath, [file, name, ...options], { env: { ...process.env, BUILD_DIR: join(root, "build") }, encoding: "utf8" });
     };
 }
 
@@ -260,6 +260,23 @@ test("a result of an earlier run doesn't count if a part has other checks now", 
         return stdout.match(/ \(as before\)$/gm)?.length ?? 0;
     };
     assert.deepEqual([known(prove("next")), known(prove("next")), known(prove("next", "=== part - 1", "=== parts - part"))], [0, 2, 0]);
+});
+
+test("a planted mistake doesn't have to be refused again", cbmc, t => {
+    const results = mkdtempSync(join(tmpdir(), "results-"));
+    t.after(() => rmSync(results, { recursive: true }));
+    const wrong = tree(t, { "next.c": "int next(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { return n + 2; }\n" });
+    const reasons = (time, ...options) => {
+        const { status, stdout } = wrong("next", "", "", ...options), [, before, lines] = stdout.match(/^FAILED next \(next\.c\) \((as before|\d+ s)\)\n((?: {4}.*\n)+)/m) ?? [];
+        assert.equal(status, 1);
+        assert.match(before, time, stdout);
+        return lines;
+    };
+    const first = reasons(/ s$/, "--results", results);
+    assert.match(first, /--trace /);
+    assert.equal(reasons(/^as before$/, "--results", results), first);
+    // Everybody else gets the message with the right lines.
+    reasons(/ s$/);
 });
 
 test("what other files have to know about a proof stands next to the promise", cbmc, t => {

@@ -2,12 +2,14 @@
 // and vp8-header.h). Each one is planted in a copy of the sources of its own. There, prove.mjs has to refuse the function because a promise
 // isn't kept, and for a program, Lean has to refuse that it is the one of the definition.
 // That only means something if the same check accepts everything without a mistake. So each run begins with that. Results of earlier proofs of exactly
-// the same program count there, like for prove.mjs, also those in other folders with --also.
+// the same program count there, like for prove.mjs, also those in other folders with --also. In the same way, a mistake that was refused before doesn't
+// run again. These results are in build/native/planted/.
 //     node native/proofs/memory/planted.mjs [--lean] [--shard 1/4] [--jobs N] [--also FOLDER] [WORDS...]
 //     node native/proofs/memory/planted.mjs --places
 // --lean takes the mistakes in the programs, which need Lean, and otherwise it takes all the others. WORDS chooses those that have one of them in
 // their description, file or function. --places only looks whether each mistake still has its place in the code, which takes no time.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -23,7 +25,7 @@ const { values: { lean, places, shard, jobs, also }, positionals: words } = pars
     lean: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...writers, ...modes, ...levels];
+const inCode = [...writers, ...modes, ...levels], known = join(build, "planted");
 // How many GB there are for all proofs together, as in prove.mjs
 const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2);
 
@@ -57,15 +59,31 @@ const run = (command, args, options) => new Promise(done => execFile(command, ar
 async function proofs(folder, names, [, , , , , reason = some] = [], ...options) {
     const { good, text } = await run("node", [join(folder, "native/proofs/memory/prove.mjs"), "--lines", "8", ...options, ...names], { env: { ...process.env, BUILD_DIR: build, GITHUB_ACTIONS: "" } });
     const refusals = [...text.matchAll(new RegExp(`^FAILED ${names[0]} .*\\n((?:    .*\\n)*)`, "gm"))].map(([, lines]) => lines);
-    return { accepted: good, reasons: refusals.find(lines => lines.includes("--trace ") && (typeof reason === "string" ? lines.includes(reason) : reason.test(lines))), text };
+    return { accepted: good, reasons: refusals.find(lines => lines.includes("--trace ") && (typeof reason === "string" ? lines.includes(reason) : reason.test(lines))), text, again: text.includes("(as before)\n    ") };
+}
+
+/** The texts of a module of Lean and of all those that it imports. Those of Lean itself have no file here. */
+function textsOf(folder, name, texts = new Map()) {
+    const file = join(folder, `${name.replaceAll(".", "/")}.lean`);
+    if (texts.has(name) || !existsSync(file)) return texts;
+    texts.set(name, readFileSync(file, "utf8"));
+    for (const [, other] of texts.get(name).matchAll(/^(?:\w+ )*import (?:all )?(\S+)/gm)) textsOf(folder, other, texts);
+    return texts;
 }
 
 /** The same with Lean. The mistake has to be in this proof, and not in the translation. */
-async function definitions(folder, names) {
+async function definitions(folder, names, mistake) {
     const cwd = join(folder, "native/proofs"), written = await run("node", [join(cwd, "memory/lean.mjs"), "--write"]);
     if (!written.good) return { text: written.text };
+    const all = [names, ...["lean-toolchain", "lakefile.toml"].map(file => readFileSync(join(cwd, file), "utf8")), ...names.flatMap(name => [...textsOf(cwd, name)])];
+    const before = join(known, createHash("sha256").update(JSON.stringify(all)).digest("hex"));
+    if (mistake && existsSync(before)) return { reasons: readFileSync(before, "utf8"), again: true };
+    // What Lean has proven already stays valid in the copy.
+    if (existsSync(join(build, "lake"))) cpSync(join(build, "lake"), join(folder, "build/native/lake"), { recursive: true, preserveTimestamps: true });
     const { good, text } = await run("lake", ["build", ...names], { cwd }), errors = text.split("\n").filter(line => line.startsWith("error: Spec/"));
-    return { accepted: good, reasons: errors.length && errors.every(line => line.startsWith(`error: ${names[0].replace(".", "/")}.lean`)) ? errors.slice(0, 3).join("\n") : undefined, text };
+    const reasons = errors.length && errors.every(line => line.startsWith(`error: ${names[0].replace(".", "/")}.lean`)) ? errors.slice(0, 3).join("\n") : undefined;
+    if (mistake && reasons) writeFileSync(before, reasons);
+    return { accepted: good, reasons, text };
 }
 
 /** Is the check right about a copy of the sources, maybe with a mistake? Without `last`, undefined means that it needs more time or memory. */
@@ -74,10 +92,9 @@ async function check(names, mistake, last, ...options) {
     try {
         cpSync(native, join(folder, "native"), { recursive: true, filter: file => !["node_modules", ".lake"].includes(basename(file)) });
         if (mistake) writeFileSync(join(folder, "native", mistake[1]), planted(native, mistake));
-        // What Lean has proven already stays valid in the copy.
-        if (lean && existsSync(join(build, "lake"))) cpSync(join(build, "lake"), join(folder, "build/native/lake"), { recursive: true, preserveTimestamps: true });
-        const { accepted, reasons, text } = lean ? await definitions(folder, names) : await proofs(folder, names, mistake, ...options);
-        const right = mistake ? Boolean(reasons) : accepted, answer = mistake ? "refused" : "accepted", about = `${mistake?.[0] ?? "no mistake"} (${names.join(", ")}, ${Math.round((Date.now() - begin) / 1000)} s)`;
+        const { accepted, reasons, text, again } = lean ? await definitions(folder, names, mistake) : await proofs(folder, names, mistake, ...mistake ? ["--results", known] : [], ...options);
+        const right = mistake ? Boolean(reasons) : accepted, answer = mistake ? "refused" : "accepted", time = mistake && again ? "as before" : `${Math.round((Date.now() - begin) / 1000)} s`;
+        const about = `${mistake?.[0] ?? "no mistake"} (${names.join(", ")}, ${time})`;
         if (!right && !accepted && !last) return undefined;
         console.log(right ? `${answer}: ${about}${reasons ? `\n${reasons.trimEnd()}` : ""}` : `NOT ${answer.toUpperCase()}: ${about}\n${text.slice(-3000).trimEnd()}`);
         return right;
@@ -94,7 +111,7 @@ if (places) {
 const [part, parts] = shard.split("/").map(Number);
 const chosen = (lean ? programs : inCode).filter(mistake => !words.length || words.some(word => mistake.slice(0, 3).some(text => text.includes(word)))).filter((_, i) => i % parts === part - 1);
 if (!chosen.length) throw new Error("There is no such mistake.");
-mkdirSync(build, { recursive: true });
+mkdirSync(known, { recursive: true });
 if (!await check([...new Set(chosen.map(([, , name]) => name))], undefined, true, "--jobs", jobs, ...also.flatMap(folder => ["--also", resolve(folder)]))) process.exit(1);
 
 // Several at the same time, each one with the same share of the memory. Those that need more run again with half as many, and so on. Lean takes about 4 GB.
