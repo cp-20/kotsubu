@@ -216,6 +216,41 @@ check_alpha(const char *name, const uint8_t *plane, int w, int h, int search)
 	return out.size - before;
 }
 
+/* The alpha plane in a lossy picture. The steps of the slanted gradients
+ * repeat beyond the two distances of an ordinary mask. */
+static void
+check_alpha_gradients(int count)
+{
+	/* The first ones are straight or slanted. Then one with long runs even
+	 * without a filter, one pixel below and above a group of 2^18, and four
+	 * groups with and without enough dither to run out of room for matches. */
+	typedef struct { int w, h, dx, dy, step, offset, dither, most; } Slope;
+	static const Slope examples[] = {
+		{ 256, 256, 1, 0, 1, 0, 0, 128 }, { 256, 256, 0, 1, 1, 0, 0, 128 },
+		{ 256, 256, 1, 1, 2, 0, 0, 128 }, { 321, 193, 11, 20, 32, 48, 0, 512 },
+		{ 640, 480, 2, 6, 21, 420, 0, 1024 },
+		{ 511, 513, 1, 1, 2, 0, 0, 1024 }, { 512, 512, 1, 1, 4, 0, 0, 1024 },
+		{ 481, 545, 1, 1, 4, 0, 0, 1024 }, { 1024, 1024, 3, 2, 9, 0, 0, 4096 },
+		{ 1024, 1024, 1, 1, 3, 0, 1, 300000 },
+	};
+	enum { EXAMPLES = sizeof(examples) / sizeof(*examples) };
+	for (int i = 0; i < EXAMPLES + count; i++) {
+		const Slope s = i < EXAMPLES ? examples[i] :
+			(Slope) { 1 + some(650), 1 + some(650), some(8), some(8), 1 + some(24), 0, some(2), 0 };
+		const int w = s.w, h = s.h;
+		uint8_t *const plane = malloc(w * h);
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+				plane[y * w + x] = (x * s.dx + y * s.dy + s.offset) / s.step + (s.dither && some(2));
+		char name[60];
+		snprintf(name, sizeof(name), "alpha gradient %d, %dx%d", i, w, h);
+		const size_t size = check_alpha(name, plane, w, h, 1);
+		if (s.most && size > (size_t) s.most)
+			fail("%s: %zu bytes for repeating errors", name, size);
+		free(plane);
+	}
+}
+
 /* Pictures with runs, repeated rows, gradients and noise */
 static void
 draw(uint32_t *pixels, int w, int h, int alpha)
@@ -476,6 +511,7 @@ main(int argc, char **argv)
 	check_far_matches();
 	check_photos(n / 20 + 10);
 	check_gradients(n / 20);
+	check_alpha_gradients(n / 100);
 	vp8l_free(encoder);
 	free(out.data);
 	printf("lossless: %ld pictures, %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",
