@@ -1247,8 +1247,9 @@ PROMISE(
 }
 
 /* Find the tokens of a drawing for the pixels from i on, until `end` or the
- * end of a copy behind it. The result is where the next ones begin. */
-STEP size_t
+ * end of a copy behind it. The result is where the next ones begin.
+ * Inline this so each loop has just one kind of search. */
+INLINE size_t
 find_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Tokens *t, uint32_t *places,
 	Item *items, size_t *count, size_t i, size_t end, size_t n, unsigned w, int predicted)
 PROMISE(
@@ -1365,7 +1366,7 @@ static size_t find_runs(const uint32_t *, const uint8_t *, const uint8_t *, Toke
 
 /* Add the items for the pixels from i on, as long as there surely is room.
  * The result is where the next ones begin. */
-static size_t
+STEP size_t
 find_some_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Item *items, size_t room,
 	size_t *count, size_t i, size_t n, int w, int predicted)
 PROMISE(
@@ -1387,12 +1388,14 @@ PROMISE(
 	{
 		size_t more;
 		const size_t end = n - i < CHUNK ? n : i + CHUNK;
+		if (!predicted)
+			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 0);
 		/* With random dither nearly every pixel still needs an item.
 		 * Keep the cache and the two near runs, and skip the search. */
-		if (predicted && d->t.shift == 32 - CACHE_BITS && all > 7 * i / 8)
+		else if (d->t.shift == 32 - CACHE_BITS && all > 7 * i / 8)
 			i = find_runs(values, above, left, &d->t, items + all, &more, i, end, n);
 		else
-			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, predicted);
+			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 1);
 		count_items(items + all, more, d->t.uses);
 		all += more;
 	}
