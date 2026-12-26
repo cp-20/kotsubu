@@ -203,7 +203,15 @@ extern int any_k, any_n, any_bits, any_at; /* test/codes.c looks at all of them.
 /* ---- What a file says about a code (RFC 9649, 3.7.2.1) ---- */
 
 /* The first bit says which form it has. In all others, `at` is the bit behind it. */
-#define IS_SHORT(b, at) (BITS_THERE(b, at, 1) == 1)
+#define SHORT_THERE(b, at) (BITS_THERE(b, at, 1) == 1)
+#ifdef FOR_SHORT
+/* read_prefix_code() is proven for each form alone, see "cases" in prove.mjs. */
+#define IS_SHORT(b, at) FOR_SHORT
+#define FORM_KNOWN(b) (SHORT_THERE(b, (b)->at) == FOR_SHORT)
+#else
+#define IS_SHORT(b, at) SHORT_THERE(b, at)
+#define FORM_KNOWN(b) 1
+#endif
 /* 3.7.2.1.1, behind a 1: whether there are two symbols, whether the first one has 8 bits or a single one, and the
  * symbols. Those beyond the alphabet don't count. */
 #define HAS_TWO_SYMBOLS(b, at) (BITS_THERE(b, at, 1) == 1)
@@ -252,6 +260,7 @@ extern int any_k, any_n, any_bits, any_at; /* test/codes.c looks at all of them.
 #define NEVER_TWICE(c) 1
 #define IN_ALPHABET(c, alphabet) 1
 #define IS_SHORT(b, at) 1
+#define FORM_KNOWN(b) 1
 #define SHORT_END(b, from) ((b)->at)
 #define SHORT_FORM(c, x, y, alphabet) 1
 #define NO_SYMBOL(b, at, alphabet) 1
@@ -267,10 +276,11 @@ extern int any_k, any_n, any_bits, any_at; /* test/codes.c looks at all of them.
 #define NOTES
 #endif
 
-/* Read a code for an alphabet. Returns 0 if it isn't complete, or damaged. */
+/* Read a code for an alphabet. Returns 0 if it isn't complete, or damaged.
+ * Proof: z3; cases FOR_SHORT; parts 4 */
 int read_prefix_code(Vp8lBits *b, PrefixCode *c, int alphabet)
 PROMISE(
-	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b))
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && FORM_KNOWN(b))
 	needs(object(c, sizeof(PrefixCode)) && alphabet >= DISTANCES && alphabet <= MOST_SYMBOLS)
 	writes(b->at, bytes(c, sizeof(PrefixCode)) NOTES)
 	gives(!returned || (CODE_RIGHT(c) && CODE_SORTED(c)))

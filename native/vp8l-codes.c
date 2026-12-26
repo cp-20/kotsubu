@@ -1145,7 +1145,6 @@ PROMISE(
 	return c->count != 0;
 }
 
-/* Proof: z3; parts 9 */
 int
 read_prefix_code(Vp8lBits *b, PrefixCode *c, int alphabet)
 {
