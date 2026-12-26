@@ -3387,8 +3387,9 @@ proof("GIF_PLANES", [[3, 0, 4, 0], [3, 2, 4, 0], [1, 0, 4, 23], [1, 0, 4, 4], [1
 
 // The same without a reduction, for canvases with colors, or with indices of 16 different ones. planes_words is about all others.
 // A new pixel is the nearest level, and a color the mean of 2 x 2 pixels. Halves go up. The last
-// column and row go on.
-proof("GIF_PLANES", [[8, 2, 0, 0], [11, 4, 1, 0], [19, 3, 1, 0], [3, 1, 0, 0], [3, 1, 0, 1], [16, 2, 0, 1]], function* planes_copied(execute, w, h, line, indexed) {
+// column and row go on. Two blocks of indices are above zeros, which no new value has. Otherwise the solver
+// would have to look for old values that make the blocks look the same, in all combinations.
+proof("GIF_PLANES", [[8, 2, 0, 0], [11, 4, 1, 0], [19, 3, 1, 0], [3, 1, 0, 0], [3, 1, 0, 1], [8, 2, 0, 1], [16, 2, 0, 1, 1]], function* planes_copied(execute, w, h, line, indexed, zeros) {
     const blocks = Math.ceil(w / 8), words = Math.ceil(8 * blocks / 16), quarter = Math.floor((h + 1) / 2) * 8 * words, rows = [2 * line, Math.min(2 * line + 1, h - 1)], start = 8 * words * line;
     const prepare = m => {
         const upper = 9, size = indexed ? 1 : 4, colors = indexed ? many(16, i => m.unknown(`palette${i}`, 32)) : [];
@@ -3399,7 +3400,8 @@ proof("GIF_PLANES", [[8, 2, 0, 0], [11, 4, 1, 0], [19, 3, 1, 0], [3, 1, 0, 0], [
             return indexed ? numbers.map(i => chosen(i, colors)) : numbers;
         });
         m.rows = [read[0], read.at(-1)];
-        m.old = samples(m, "old", OUT, 6 * quarter);
+        m.old = zeros ? many(6 * quarter, () => byte(0)) : samples(m, "old", OUT, 6 * quarter);
+        if (zeros) m.write(OUT, m.old);
         m.assumed = [...indexed ? colors : new Set(m.rows.flat())].flatMap(x => [redOf(x), blueOf(x)].map(color => color.le(BLUEST)));
         m.scratch(LAST + 4 * words * line, 4 * words);
         return [IN, OUT, LAST, w, h, line, indexed];
