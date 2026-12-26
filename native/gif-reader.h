@@ -133,6 +133,10 @@ typedef struct {
 #define GIF_FOLLOWS
 #define GIF_NEXT(g, data, size) 1
 #define GIF_WALKED(data, size) 1
+#define GIF_AT_START 1
+#define GIF_ONE_MORE 1
+#define GIF_TIMED(frame) 1
+#define GIF_FAILS(g, data, size) 1
 #define GIF_SEEN(g) 1
 #define GIF_CHANGED(g, changed) 1
 #define GIF_FIRST(g) 1
@@ -159,7 +163,7 @@ PROMISE(
 	needs(object(data, size) && size <= GIF_LARGEST && w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
 	needs(PRODUCT(h, w) <= 1 << 26)
 	writes(heap GIF_VARIABLES)
-	gives(returned == NULL || (GIF_NEXT(returned, data, size) && GIF_WALKED(data, size) && GIF_SEEN(returned)))
+	gives(returned == NULL || (GIF_NEXT(returned, data, size) && GIF_WALKED(data, size) && GIF_AT_START && GIF_SEEN(returned)))
 	gives(returned == NULL || (GIF(returned) && GIF_STATE(returned) && returned->width == w && returned->height == h))
 	gives(returned == NULL || (missing(returned->line) && missing(returned->marks) && missing(returned->canvas) && missing(returned->saved)))
 	gives(returned == NULL || (!returned->reserved && !returned->canvas_room && !returned->saved_room))
@@ -201,7 +205,8 @@ PROMISE(
 	needs(object(data, size) && size <= GIF_LARGEST && object(frame, sizeof(GifFrame)))
 	needs(GIF_NEXT(g, data, size) && GIF_SEEN(g))
 	GIF_GIVES(g)
-	gives(GIF_WALKED(data, size) && (returned || (GIF_NEXT(g, data, size) && GIF_SEEN(g) && GIF_CHANGED(g, frame->changed))))
+	gives(GIF_WALKED(data, size) && (returned || (GIF_NEXT(g, data, size) && GIF_ONE_MORE && GIF_TIMED(frame) && GIF_SEEN(g) && GIF_CHANGED(g, frame->changed))))
+	gives(!returned || returned == 413 || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO) || GIF_FAILS(g, data, size))
 	writes(g->pixels, g->kind, g->header, g->disposal, g->written, g->empty, g->replaced, g->position, GIF_BLOCKS(g) GIF_VARIABLES)
 	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)), whole(g->indices), *frame)
 	writes(g->line != NULL: whole(g->line); g->marks != NULL: whole(g->marks); g->canvas != NULL: whole(g->canvas); g->saved != NULL: whole(g->saved))
@@ -218,7 +223,7 @@ PROMISE(
 	needs(GIF_NEXT(g, data, size))
 	writes(g->header, g->written, g->position, whole(g->indices) GIF_VARIABLES)
 	gives(GIF_STATE(g))
-	gives(GIF_WALKED(data, size) && (returned || (GIF_NEXT(g, data, size) && GIF_FIRST(g))))
+	gives(GIF_WALKED(data, size) && (returned ? GIF_FAILS(g, data, size) : GIF_NEXT(g, data, size) && GIF_ONE_MORE && GIF_FIRST(g)))
 );
 /* The most colors that the canvas can have */
 unsigned gif_colors(const Gif *g)

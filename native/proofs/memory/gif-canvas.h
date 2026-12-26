@@ -18,14 +18,24 @@ seen_begin(void)
 
 #define SEEN_INSIDE walk_has(&walk, (uint32_t) any_column, (uint32_t) any_row)
 
-/* The reader has the indices of the image, and this is its file. */
+/* These indices are the output of all codes of the last image: lzw_decode() has read them from its
+ * first sub-block on, with its number of bits, and for all of its pixels. */
+#define SEEN_DECODED(indices) (LZW_BEGAN(walk.image.bits, PRODUCT(walk.image.h, walk.image.w)) && said.from == walk.image.data && \
+	said.data == walk.data && said.file == walk.size && said.status == LZW_COMPLETE && LZW_COLORS && LZW_OUTPUT(indices))
+
+/* The reader has the indices of the next image, and this is its file. */
 static void
 seen_index(const uint8_t *indices, const uint8_t *data, uint32_t size, int rgba)
 {
 	__CPROVER_assert(WALK_FILE(data, size), "this is the file");
 	seen.color = seen.entry = 0;
-	if (walk.status == WALK_DAMAGED || !SEEN_INSIDE)
+	if (walk.status == WALK_DAMAGED)
 		return;
+	seen.read++;
+	__CPROVER_assert(seen.read == walk.images, "each image is read once");
+	if (!SEEN_INSIDE)
+		return;
+	__CPROVER_assert(SEEN_DECODED(indices), "the indices come from the codes of this image");
 	seen.from = LZW_FRONT + PRODUCT(WALK_ROW((uint32_t) any_row - walk.image.y, walk.image.h, walk.image.interlaced), walk.image.w) + ((uint32_t) any_column - walk.image.x);
 	seen.entry = indices[seen.from];
 	seen.color = WALK_COLOR(&walk, data, size, seen.entry, rgba);
@@ -38,6 +48,8 @@ seen_index(const uint8_t *indices, const uint8_t *data, uint32_t size, int rgba)
 static void
 seen_image(void)
 {
+	seen.drawn++;
+	__CPROVER_assert(seen.drawn == seen.read && seen.read == walk.images, "each image is drawn once");
 	gif_says_drawn(&seen, &walk, SEEN_INSIDE, seen.color);
 }
 

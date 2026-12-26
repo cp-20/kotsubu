@@ -3,7 +3,7 @@
 #include <wasm_simd128.h>
 #include "contracts.h"
 #include "lines.h"
-#include "gif-lzw.h"
+#include "gif-reader.c"
 #include "png-progress.h"
 #include "png-reader.h"
 #include "simd.h"
@@ -1220,6 +1220,36 @@ LZW_DECODES
 	said.to = said.end;
 	said.status = LZW_COMPLETE;
 	return count;
+}
+
+/* One pixel is another one than its code says. */
+int
+bad_gif_indices(Gif *g, const uint8_t *data, int size)
+READS_INDICES
+{
+	const int status = read_header(g, data, size);
+	g->written = 0;
+	if (status)
+		return status;
+	const Header *const h = &g->header;
+	if (h->pixels) {
+		g->written = lzw_decode(data, h->data, size, h->bits, g->indices, h->pixels);
+		walk_codes();
+		g->indices[GIF_FRONT] = 0;
+	}
+	g->position = skip_blocks(data, size, h->data);
+	gif_says_color(g, data, size);
+	return 0;
+}
+
+/* Each frame has the same time. */
+int
+bad_gif_delay(Gif *g, Rect last, GifFrame *frame)
+DRAWS_FRAME
+{
+	const int status = draw_next_frame(g, last, frame);
+	frame->delay = 10;
+	return status;
 }
 
 uint32_t

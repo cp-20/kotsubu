@@ -25,12 +25,18 @@ anything(any_color);
 /* The walk went through this file. */
 #define GIF_WALKED(data, size) WALK_FILE(data, size)
 /* In promises: the file may be damaged, or the walk through it comes to the next block at the place
- * where the reader goes on. */
+ * where the reader goes on. It has read all images in front of that. */
 #define WALK_LOST (walk.status == WALK_DAMAGED)
 #define WALK_USUAL(c) ((c).transparent == -1 && (c).after == AFTER_KEEP && (c).delay == 10)
-#define GIF_NEXT(g, data, size) (WALK_LOST || (walk.status == WALK_BLOCK && walk.at == (uint32_t) (g)->position && WALK_USUAL(walk.control) && \
+#define GIF_NEXT(g, data, size) (WALK_LOST || (walk.status == WALK_BLOCK && walk.at == (uint32_t) (g)->position && WALK_USUAL(walk.control) && seen.read == walk.images && \
 	WALK_TABLE(walk) && (g)->colors == walk.colors && \
 	whichever(any_color, COLORS, (g)->global[any_color] == WALK_ENTRY(data, (uint32_t) (size), walk.table, walk.colors, any_color, (g)->pixels == GIF_RGBA))))
+/* A new reader begins with the first image, and each call reads the next one, with its time. */
+#define GIF_AT_START (WALK_LOST || walk.images == 0)
+#define GIF_ONE_MORE (WALK_LOST || walk.images == before(walk.images) + 1)
+#define GIF_TIMED(frame) (WALK_LOST || (frame)->delay == walk.image.control.delay)
+/* It only fails for a damaged file. */
+#define GIF_FAILS(g, data, size) (WALK_LOST || REFUSED(g, data, size))
 /* The pixel of the canvas is that of the definition. What changed has a mark. */
 #define GIF_CHANGED(g, changed) (!FOLLOWED(g) || CHANGE_MARKED(g, changed))
 /* The first image without a canvas, and its rows */
@@ -119,6 +125,8 @@ static uint32_t video_words[__CPROVER_constant_infinity_uint];
 /* What stands for a color in a canvas of each kind */
 #define STANDS(g, value, color) ((g)->kind == GIF_COLORS ? (value) == (color) : (color) != 0 && ((g)->kind == GIF_WORDS ? (value) == VIDEO(color) : \
 	(value) < COLORS && (g)->known[(value) & 255] == (color) && (g)->words[(value) & 255] == VIDEO(color)))
+/* What seen_index() changes */
+#define SEEN_INDEX seen.read, seen.from, seen.color, seen.entry
 /* The index of the pixel in the last image that was read, and its color. The second one is for the
  * palette of the canvas. */
 #define FROM(g, r) (GIF_FRONT + PRODUCT(WALK_ROW(any_row - (r).y, (r).h, (g)->header.interlace), (r).w) + (uint32_t) (any_column - (r).x))
@@ -146,7 +154,10 @@ static uint32_t video_words[__CPROVER_constant_infinity_uint];
 #define HAS_SCREEN(g, last) (AT_PLACE(g) && HAS_PIXELS(g) && (!(g)->empty || seen.below == 0) && RIGHT_KIND(g) && ((g)->canvas_room ? \
 	STANDS(g, spot.now, seen.shown) && HAS_BELOW(g, last) : \
 	(g)->kind == GIF_COLORS && seen.shown == 0 && seen.below == 0 && (g)->empty && (g)->disposal <= KEEP))
-#define GIF_SEEN(g) (HAS_WORDS(g) && (!FOLLOWED(g) || HAS_SCREEN(g, (g)->header.rect)))
+#define GIF_SEEN(g) (HAS_WORDS(g) && ALL_DRAWN && (!FOLLOWED(g) || HAS_SCREEN(g, (g)->header.rect)))
+/* No image is missing on the canvas, or only the last one. */
+#define ALL_DRAWN (WALK_LOST || seen.drawn == walk.images)
+#define NEXT_TO_DRAW (WALK_LOST || (seen.read == walk.images && seen.drawn + 1 == walk.images))
 /* The next frame can be drawn. If it replaces all of the canvas, that can have other colors. A canvas for
  * video has no transparent pixels. */
 #define CAN_DRAW(g, last) (AT_PLACE(g) && HAS_PIXELS(g) && (!(g)->empty || seen.below == 0) && HAS_ENTRY(g) && \
@@ -226,8 +237,10 @@ PROMISE(
 	needs(WALK_FILE(data, size))
 	needs(WALK_LOST || (SAME_HEADER(g->header) && walk.image.table <= GIF_LARGEST && NO_COLOR(g->header.control.transparent)))
 	needs(WALK_LOST || whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->pixels == GIF_RGBA)))
+	needs(WALK_LOST || (seen.read + 1 == walk.images && (WALK_EMPTY || SEEN_DECODED(g->indices))))
 	needs(choose(any_color, FOLLOWED(g) && HIT(g->header.rect) ? g->indices[FROM(g, g->header.rect)] : 0))
-	writes(seen.from, seen.color, seen.entry, walk.status)
+	writes(SEEN_INDEX, walk.status)
+	gives(WALK_LOST || seen.read == walk.images)
 	gives(ANY_ENTRY && (walk.status == before(walk.status) || WALK_LOST) && (!FOLLOWED(g) || (HAS_COLOR(g) && FEW_BITS(g))))
 )
 {
@@ -270,10 +283,11 @@ gif_says_kept(const Gif *g)
 static void
 gif_says_image(const Gif *g)
 {
-	if (!FOLLOWED(g))
+	if (WALK_LOST)
 		return;
 	seen_image();
-	spot.now = spot.next;
+	if (IN_VIEW(g))
+		spot.now = spot.next;
 }
 #endif
 

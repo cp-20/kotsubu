@@ -47,6 +47,13 @@ typedef struct {
 #define SCAN_STANDS(s) (SCAN_KNOWS(s) && (SCAN_LOST || (walk.at == (s)->pos && \
 	((s)->block ? walk.status == ((s)->block == 0x2c ? WALK_IMAGE : WALK_EXTENSION) && walk_from == (s)->start : walk.status == WALK_BLOCK))))
 #define SCAN_ENDED(s) (SCAN_KNOWS(s) && (SCAN_LOST || walk.status == WALK_ENDED))
+/* It only stops where a valid file never ends, */
+#define SCAN_SHORT(img, s) ((s)->pos >= (img)->len || (!(s)->block && ((img)->src[(s)->pos] == 0x21 ? (s)->pos + 1 == (img)->len : \
+	(img)->src[(s)->pos] == 0x2c && (img)->len - (s)->pos < 10)))
+/* and only refuses a file that is damaged or has no image. The last case is an image that sticks out of the screen. */
+#define SCAN_FAILS(img, s) (SCAN_LOST || ((s)->trailer ? walk.images == 0 : walk.status == WALK_BLOCK && WALK_AT((img)->src, (img)->len, walk.at) == 0x2c && \
+	(WALK_TWO((img)->src, (img)->len, walk.at + 1) + WALK_TWO((img)->src, (img)->len, walk.at + 5) > (uint32_t) (img)->source_w || \
+	WALK_TWO((img)->src, (img)->len, walk.at + 3) + WALK_TWO((img)->src, (img)->len, walk.at + 7) > (uint32_t) (img)->source_h)))
 /* Between two calls */
 #define SCANNED(s) ((s)->pos == 0 ? !(s)->block && !(s)->count && !(s)->trailer : (s)->trailer ? SCAN_ENDED(s) : SCAN_STANDS(s))
 
@@ -80,7 +87,7 @@ PROMISE(
 	writes(*s SCAN_VARIABLES)
 	gives(WALK_FILE(img->src, img->len))
 	gives(SCAN(s) && s->pos > before(s->pos) && s->trailer == before(s->trailer) && SCAN_STANDS(s))
-	gives(!returned || !s->block)
+	gives(returned ? !s->block : s->pos >= img->len)
 )
 {
 	const uint8_t *const p = img->src;
@@ -125,6 +132,8 @@ PROMISE(
 	gives(SCAN(s) && returned >= -1 && s->count == before(s->count) && s->pos >= before(s->pos))
 	gives(s->trailer ? returned != -1 && SCAN_ENDED(s) : SCAN_STANDS(s))
 	gives(returned != -1 || (s->block && s->pos > before(s->pos)))
+	gives(returned != 0 || s->trailer || SCAN_SHORT(img, s))
+	gives(returned <= 0 || returned == 413 || SCAN_FAILS(img, s))
 )
 {
 	const uint8_t *const p = img->src;
@@ -173,6 +182,9 @@ PROMISE(
 	gives(SCAN(s) && (returned || (SOURCE(img) && s->pos != 0)))
 	gives(SCANNED(s) && (s->pos == 0 || SOURCE(img)) && WALK_FILE(img->src, img->len))
 	gives(returned || before(s->pos) || img->transpose || (img->source_w == (int) WALK_TWO(img->src, img->len, 6) && img->source_h == (int) WALK_TWO(img->src, img->len, 8)))
+	gives(returned || s->trailer || SCAN_SHORT(img, s))
+	gives(returned == 0 || returned == 413 || img->len < 13 || SCAN_FAILS(img, s) ||
+		(before(s->pos) == 0 && (WALK_TWO(img->src, img->len, 6) == 0 || WALK_TWO(img->src, img->len, 8) == 0)))
 	gives(before(s->pos) == 0 || (s->pos != 0 && img->source_w == before(img->source_w) && img->source_h == before(img->source_h) &&
 		img->width == before(img->width) && img->height == before(img->height)))
 )

@@ -86,6 +86,7 @@ PROMISE(
 	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
 	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
+	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 	gives(returned || (img->resized != 0) == (w != img->width || h != img->height))
 );
 int dimensions(Image *img, int w, int h)
@@ -94,6 +95,7 @@ PROMISE(
 	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
 	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
+	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 );
 /* The pixels up to the last one of a picture whose rows are so many bytes apart */
 unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int count_clear)
