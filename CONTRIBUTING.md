@@ -62,6 +62,19 @@ npm run bench -- --smoke
 procedure. The native build and benchmarks run on one allowed logical CPU.
 The first build compiles codecs and may take a while.
 
+Before pushing, `node scripts/test-ci.mjs` builds the current commit and runs
+the package job in a fresh checkout, including the smoke benchmark, packing
+and the tests on Node.js 22.19.0. Commit your changes first. Use Node.js
+24.19.0 and the system packages above. Each job installs its own dependencies
+and tools in a temporary directory. Only the archives that CI would pass to
+it come from earlier jobs.
+
+Select jobs by name, for example `node scripts/test-ci.mjs module` runs
+`codecs` and `formats-1` through `formats-3` for the pictures, then `module`.
+The other choices are `package`, `simd` and `memory-1` through `memory-8`.
+`all` runs every job in turn, including all proofs without a cache. To use a
+build of the same commit from CI, add `--archive path/to/built.tar.zst`.
+
 After changes to loops, make a new table with the same pictures that CI uses.
 Check any higher bounds before keeping them.
 
