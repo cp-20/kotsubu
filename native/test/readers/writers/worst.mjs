@@ -95,6 +95,13 @@ export function blocksForBytes(h) {
     return png.pack([png.ihdr(1000, h, 8, 0), ["IDAT", data], png.iend]);
 }
 
+// Only the header of a profile too large to keep should be decompressed.
+function largeProfile() {
+    const profile = png.icc({ size: 8 << 20 });
+    profile.fill(65, 4 << 20);
+    return png.pack([png.ihdr(1, 1, 8, 2), png.iccp(profile), png.gamma(100000), ["IDAT", png.compress(Buffer.of(0, 64, 128, 192))], png.iend]);
+}
+
 /* ---- GIF ---- */
 
 const u16 = (...values) => values.flatMap(n => [n & 255, n >> 8]), palette = Buffer.from(many(768, i => i * 7 & 255));
@@ -363,6 +370,7 @@ export function worstFiles(largest = false) {
         "webp: frames with large codes of several lengths": [() => framesWithLargeCodes(...size([100, 2], [1000, 33]), true)],
         "webp: lossy noise": [() => noise(size(512, 1750)).webp({ quality: 100, effort: 0 }).toBuffer()],
         "png: a block for each byte": [() => blocksForBytes(size(100, 700))],
+        "png: a large color profile": [largeProfile],
         "png: noise": [() => noise(size(512, 1600)).png({ compressionLevel: 1 }).toBuffer()],
         "png: interlaced noise with 16 bits": [() => noise(size(512, 1100)).toColourspace("rgb16").png({ compressionLevel: 1, progressive: true }).toBuffer()],
         "gif: a new table for each pixel": [() => clearedPixels(size(1000, 3300))],
