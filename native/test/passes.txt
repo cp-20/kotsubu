@@ -1031,6 +1031,7 @@ tiff-samples.c
     sum_bytes 4: 4 result + 65536
     sum_bytes copy: 65536
     sum_longs: 4 bytes + 65536
+    sum_packed: 16 pixels + 65536
     sum_words 1: 65536
     sum_words 2: 4 pixels + 65536
     sum_words 3: 65536

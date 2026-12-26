@@ -30,7 +30,7 @@ random_kind(const uint8_t *file, size_t size)
 	else if (kind >= 2 && t.bits > 8)
 		t.bits = 8;
 	t.real = t.bits == 32;
-	t.predictor = t.bits < 8 || !some(3) ? 1 : t.real && some(2) ? 3 : 2;
+	t.predictor = !some(3) ? 1 : t.real && some(2) ? 3 : 2;
 	t.inverted = kind == 0 && some(2);
 	const int more = some(2) ? 0 : 1 + some(3);
 	t.samples = t.channels + more;

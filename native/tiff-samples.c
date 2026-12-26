@@ -42,6 +42,19 @@ PROMISE(
 
 /* ---- Horizontal differences ---- */
 
+/* Section 14: differences wrap at the depth of a sample, even if several share
+ * a byte. After unpacking, the wrap is scaled just like the samples. */
+static void
+sum_packed(uint8_t *line, int count, int step, int range)
+{
+	for (int i = step; i < count; i++)
+	COUNTS(i, count, whole(line))
+	{
+		const int v = line[i] + line[i - step];
+		line[i] = v >= range ? v - range : v;
+	}
+}
+
 /* A vector whose bytes are k places later, behind zeros */
 #define LATER(v, k) wasm_i8x16_shuffle(wasm_i64x2_const_splat(0), v, 16 - (k), 17 - (k), 18 - (k), 19 - (k), 20 - (k), 21 - (k), \
 	22 - (k), 23 - (k), 24 - (k), 25 - (k), 26 - (k), 27 - (k), 28 - (k), 29 - (k), 30 - (k), 31 - (k))
@@ -282,7 +295,10 @@ tiff_samples(const Tiff *t, const uint8_t *raw, uint8_t *line)
 		return line;
 	}
 	if (t->bits < 8) {
-		unpack(raw, line, count, t->bits, t->colors == TIFF_PALETTE ? 1 : 255 / ((1 << t->bits) - 1));
+		const int levels = 1 << t->bits, scale = t->colors == TIFF_PALETTE ? 1 : 255 / (levels - 1);
+		unpack(raw, line, count, t->bits, scale);
+		if (predicted == 2)
+			sum_packed(line, count, step, levels * scale);
 		return line;
 	}
 	/* Wide samples are at the end of the line first. The narrow ones never get in front of

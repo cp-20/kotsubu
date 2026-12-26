@@ -416,7 +416,7 @@ check_compression(const Tiff *t)
 	case TIFF_LZW:
 	case TIFF_DEFLATE:
 	case TIFF_OLD_DEFLATE:
-		return t->predictor == 1 || (t->predictor == 2 && t->bits >= 8) || (t->predictor == 3 && t->real) ? 0 : 422;
+		return t->predictor == 1 || t->predictor == 2 || (t->predictor == 3 && t->real) ? 0 : 422;
 	default:
 		return 0;
 	}
