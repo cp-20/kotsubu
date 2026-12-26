@@ -14,6 +14,8 @@ enum {
 	LETTER_SPACE = 8,
 	LETTER_APART = 16,          /* Lines under a text aren't straight up to here. */
 	LETTER_AWAY = 32,           /* There is no place for it. */
+	LETTER_FITTED = 64,         /* A child has given these letters their length. */
+	LETTER_LAST = 128,          /* The last of them */
 };
 
 /* All lengths are in the user space of the text, except where noted. */
@@ -41,9 +43,14 @@ typedef struct {
 	double size;                /* of the font */
 	double letter_spacing, word_spacing;
 	double shift;               /* how much lower its baseline is */
-	double length;              /* that the author wants, or -1 */
-	uint8_t stretches, kerning, anchor;
+	uint8_t kerning, anchor;
 } Run;
+
+/* A textLength can cover several runs. The inner ones come first. */
+typedef struct {
+	int from, to, stretches;
+	double length;
+} TextLength;
 
 /* The values that an element gives to its letters */
 enum { GIVEN_X, GIVEN_Y, GIVEN_DX, GIVEN_DY, GIVEN_ANGLE, LISTS };
@@ -66,9 +73,10 @@ typedef struct {
 	Letter *letters;
 	Run *runs;
 	Level *levels;              /* elements inside of each other */
-	int most_letters, most_runs, most_levels;
+	TextLength *lengths;
+	int most_letters, most_runs, most_levels, most_lengths;
 	/* The rest changes while the letters are read. */
-	int count, runs_count;
+	int count, runs_count, lengths_count;
 	int missing, visible, painted; /* whether any run lacks a glyph, can clip, or can paint */
 	int splits;                 /* The next letter doesn't continue this one. */
 	int after_space;            /* so another space makes no difference */
@@ -79,16 +87,19 @@ typedef struct {
 /* What a proof has to know about them. What is in the letters and runs can be
  * anything. */
 #define WORDS(w) (object(w, sizeof(Words)) && COUNTED_WORDS(w) && object((w)->letters, sizeof(Letter) * (w)->most_letters) && \
-	object((w)->runs, sizeof(Run) * (w)->most_runs) && LEVELS(w))
+	object((w)->runs, sizeof(Run) * (w)->most_runs) && LEVELS(w) && LENGTHS(w))
+#define LENGTHS(w) ((w)->most_lengths ? object((w)->lengths, sizeof(TextLength) * (w)->most_lengths) : (w)->lengths == NULL)
 #define LEVELS(w) ((w)->most_levels >= 1 && (w)->most_levels <= MOST_DEPTH && object((w)->levels, sizeof(Level) * (w)->most_levels))
 #define COUNTED_WORDS(w) ((w)->most_letters >= 0 && (w)->most_letters <= MOST_LETTERS && (w)->count >= 0 && (w)->count <= (w)->most_letters && \
-	(w)->most_runs >= 0 && (w)->most_runs <= MOST_LETTERS && (w)->runs_count >= 0 && (w)->runs_count <= (w)->most_runs)
+	(w)->most_runs >= 0 && (w)->most_runs <= MOST_LETTERS && (w)->runs_count >= 0 && (w)->runs_count <= (w)->most_runs && \
+	(w)->most_lengths >= 0 && (w)->most_lengths <= MOST_LETTERS && (w)->lengths_count >= 0 && (w)->lengths_count <= (w)->most_lengths)
 /* There are some, and these are among them. */
 #define PLACED(w, from, to) ((w)->runs_count >= 1 && (from) >= 0 && (from) < (to) && (to) <= (w)->count)
 #define LETTER(w, l) within((w)->letters, l, (w)->letters + (w)->count - 1)
 /* What changes while they are read */
 #define WRITTEN(w) (w)->count, (w)->runs_count, (w)->missing, (w)->visible, (w)->painted, (w)->splits, (w)->after_space, (w)->spare_space, \
 	whole((w)->letters), whole((w)->runs), whole((w)->levels)
+#define ADDED(w) WRITTEN(w), (w)->lengths_count; (w)->most_lengths: whole((w)->lengths)
 
 /* The run of a letter. There is one if there are letters. */
 static inline Run *
@@ -500,9 +511,9 @@ PROMISE(needs(object(p, sizeof(Paint))) writes())
 }
 
 static void
-begin_run(const Scene *s, const Place *p, Words *w, int depth)
+begin_run(const Place *p, Words *w, int depth)
 PROMISE(
-	needs(SOURCE(s) && object(p, sizeof(Place)) && object(p->style, sizeof(Style)) && WORDS(w))
+	needs(object(p, sizeof(Place)) && object(p->style, sizeof(Style)) && WORDS(w))
 	needs(w->runs_count < w->most_runs && depth >= 0 && depth < w->most_levels)
 	writes(w->runs_count, w->visible, w->painted, whole(w->runs))
 	gives(w->runs_count == before(w->runs_count) + 1)
@@ -510,7 +521,6 @@ PROMISE(
 {
 	const Level *level = &w->levels[depth];
 	const Style *style = p->style;
-	const Node *n = node_at(s->document, level->node);
 	const double scale = style->all.size / FONT_UNITS;
 	const double low = style->all.vertical ? 0 : baseline_of(style);
 	if (style->all.visible) {
@@ -523,12 +533,10 @@ PROMISE(
 		.node = level->node, .path = level->path, .first = (uint32_t) w->count, .size = style->all.size,
 		.letter_spacing = length_in(p, style->all.letter_spacing, ALONG), .word_spacing = length_in(p, style->all.word_spacing, ALONG),
 		.shift = (low + level->steps_down * (double) FONT_LOWERED - level->steps_up * (double) FONT_RAISED) * scale - level->raised,
-		.length = -1, .kerning = style->all.kerning, .anchor = style->all.anchor,
+		.kerning = style->all.kerning, .anchor = style->all.anchor,
 	};
 	for (int i = 0; i < LINES; i++)
 		run.lines[i] = level->lines[i];
-	find_length(s, p, n, A_TEXT_LENGTH, ALONG, &run.length);
-	run.stretches = (uint8_t) find_word(s, n, A_LENGTH_ADJUST, "spacing spacingAndGlyphs", 0);
 	w->runs[w->runs_count++] = run;
 }
 
@@ -560,7 +568,7 @@ PROMISE(
 			return;
 		}
 		if (!begun)
-			begin_run(s, place, w, depth);
+			begin_run(place, w, depth);
 		level->runs = w->runs_count;
 		Letter l = { .stretch = 1, .run = (uint32_t) w->runs_count - 1, .glyph = (uint8_t) glyph_of(c) };
 		l.width = l.glyph == NO_GLYPH ? space_width(c) : glyph_width(l.glyph);
@@ -635,7 +643,7 @@ PROMISE(
 	needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet) && BUSY(s) && WORDS(w) && depth >= 0 && depth < w->most_levels)
 	needs(object(place, sizeof(Place)) && object(place->style, sizeof(Style)))
 	needs(object(here, sizeof(Place)) && object(here->style, sizeof(Style)))
-	writes(WRITTEN(w), whole(s->busy), s->depth, s->work, s->status, heap)
+	writes(whole(s->busy), s->depth, s->work, s->status, heap, ADDED(w))
 	gives(COUNTED_WORDS(w))
 	gives(s->depth == before(s->depth))
 );
@@ -647,7 +655,7 @@ PROMISE(
 	needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet) && BUSY(s) && WORDS(w) && depth >= 0 && depth < w->most_levels)
 	needs(object(place, sizeof(Place)) && object(place->style, sizeof(Style)))
 	needs(object(here, sizeof(Place)) && object(here->style, sizeof(Style)))
-	writes(WRITTEN(w), whole(s->busy), s->depth, s->work, s->status, heap)
+	writes(whole(s->busy), s->depth, s->work, s->status, heap, ADDED(w))
 	gives(COUNTED_WORDS(w))
 	gives(s->depth == before(s->depth))
 )
@@ -699,8 +707,9 @@ add_letters(Scene *s, Words *w, int depth, const Place *place, const Place *here
 		if (style->decoration >> i & 1)
 			level.lines[i] = level.node;
 	w->levels[depth] = level;
+	const int first = w->count;
 	for (uint32_t i = n->child; i && charge(s, PRICE_NODE); i = next_node(d, i))
-	LOOP(writes(i, WRITTEN(w), whole(s->busy), s->depth, s->work, s->status, heap) keeps(COUNTED_WORDS(w) && s->depth == entered(s->depth)) lessens(NODES_LEFT(i)))
+	LOOP(writes(i, whole(s->busy), s->depth, s->work, s->status, heap, ADDED(w)) keeps(COUNTED_WORDS(w) && s->depth == entered(s->depth)) lessens(NODES_LEFT(i)))
 	{
 		const int kind = node_at(d, i)->kind, on_path = kind == E_TEXT_PATH && own == E_TEXT;
 		if (kind == E_WORDS) {
@@ -712,6 +721,14 @@ add_letters(Scene *s, Words *w, int depth, const Place *place, const Place *here
 			leave(s, i);
 		}
 	}
+	double length;
+	if (first < w->count && find_length(s, place, n, A_TEXT_LENGTH, ALONG, &length) && length >= 0) {
+		const int stretches = find_word(s, n, A_LENGTH_ADJUST, "spacing spacingAndGlyphs", 0);
+		if (w->lengths_count < w->most_lengths)
+			w->lengths[w->lengths_count++] = (TextLength) { first, w->count, stretches, length };
+		else
+			fail(s, 413);
+	}
 }
 
 /* Make room for the letters in a text. Each one needs at least a byte, and
@@ -722,19 +739,21 @@ PROMISE(
 	needs(SOURCE(s) && object(w, sizeof(Words)))
 	writes(*w, s->work, s->status, heap)
 	gives(returned ? COUNTED_WORDS(w) && object(w->letters, sizeof(Letter) * w->most_letters) && object(w->runs, sizeof(Run) * w->most_runs) &&
-		LEVELS(w) : BLOCK(w->letters) && BLOCK(w->runs) && BLOCK(w->levels) && !w->count)
+		LEVELS(w) && LENGTHS(w) : BLOCK(w->letters) && BLOCK(w->runs) && BLOCK(w->levels) && BLOCK(w->lengths) && !w->count)
 	gives(w->spare_space == 0)
 )
 {
 	const Document *d = s->document;
-	uint32_t bytes = 0, parts = 0;
+	uint32_t bytes = 0, parts = 0, lengths = find_attribute(d, node_at(d, number), A_TEXT_LENGTH) != NULL;
 	/* Everything in an element comes right after it. */
 	for (uint32_t i = number + 1; i < d->count && node_at(d, i)->parent >= number && charge(s, PRICE_NODE); i++)
-	LOOP(writes(i, bytes, parts, s->work, s->status) keeps(bytes <= MOST_LETTERS && parts <= MOST_LETTERS) lessens(UINT32_MAX - i))
+	LOOP(writes(i, bytes, parts, lengths, s->work, s->status) keeps(bytes <= MOST_LETTERS && parts <= MOST_LETTERS && lengths <= MOST_LETTERS) lessens(UINT32_MAX - i))
 	{
 		const Node *n = node_at(d, i);
-		if (n->kind != E_WORDS)
+		if (n->kind != E_WORDS) {
+			lengths += lengths < MOST_LETTERS && find_attribute(d, n, A_TEXT_LENGTH);
 			continue;
+		}
 		bytes = n->count < MOST_LETTERS - bytes ? bytes + n->count : MOST_LETTERS;
 		parts += parts < MOST_LETTERS;
 	}
@@ -742,7 +761,10 @@ PROMISE(
 	w->letters = malloc(sizeof(Letter) * (size_t) (bytes ? bytes : 1));
 	w->runs = malloc(sizeof(Run) * (size_t) (parts ? parts : 1));
 	w->levels = malloc(sizeof(Level) * MOST_DEPTH);
-	return w->letters && w->runs && w->levels;
+	w->most_lengths = (int) lengths;
+	if (lengths)
+		w->lengths = malloc(sizeof(TextLength) * lengths);
+	return w->letters && w->runs && w->levels && (!lengths || w->lengths);
 }
 
 /* ---- Places ---- */
@@ -787,40 +809,67 @@ PROMISE(
 		l->advance += run->word_spacing;
 }
 
-/* Make the letters from..to - 1 of a run as long as the author wants. */
+/* A parent sets the gap after a child, but leaves its letters alone. */
 static void
-fit_letters(const Words *w, int from, int to, int on_path)
-PROMISE(needs(WORDS(w) && PLACED(w, from, to)) writes(whole(w->letters)))
+fit_letter(Letter *l, int stretches, double factor, double gap)
+PROMISE(needs(object(l, sizeof(Letter))) writes(*l))
+{
+	if (l->flags & LETTER_LAST) {
+		l->advance -= l->spare;
+		l->spare = 0;
+	}
+	if (stretches) {
+		if (!(l->flags & LETTER_FITTED) && factor >= 0.001 && factor < 1e30) {
+			l->stretch = factor;
+			l->advance *= factor;
+		}
+	} else if (!(l->flags & LETTER_FITTED) || l->flags & LETTER_LAST) {
+		l->advance += gap;
+		l->spare = gap;
+	}
+	l->flags = (l->flags | LETTER_FITTED) & ~LETTER_LAST;
+}
+
+/* A child with its own textLength keeps that width. It counts as one
+ * letter when spreading the remaining space over the gaps. */
+static void
+fit_letters(const Words *w, TextLength fit)
+PROMISE(needs(WORDS(w)) writes(whole(w->letters)))
 {
 	Letter *const letters = w->letters;
-	const Run *run = run_of(w, &letters[from]);
-	double width = 0;
-	for (int i = from; i < to; i++)
-	COUNTS(i, to, width)
-		width += letters[i].width;
-	if (run->length < 0)
+	/* A trailing space can have been left out. */
+	const int from = fit.from, to = fit.to < w->count ? fit.to : w->count;
+	if (from < 0 || from >= to)
 		return;
-	const double factor = run->length / width, more = to - from > 1 ? (run->length - width) / (to - from - 1) : 0;
+	double width = 0, fixed = 0;
+	int parts = 0;
+	for (int i = from; i < to; i++)
+	LOOP(writes(i, width, fixed, parts) keeps(i >= from && i <= to && parts >= 0 && parts <= i) lessens(to - i))
+	{
+		const Letter *l = &letters[i];
+		if (l->flags & LETTER_FITTED) {
+			const int last = (l->flags & LETTER_LAST) != 0;
+			fixed += l->advance - (last ? l->spare : 0);
+			parts += last;
+		} else {
+			width += l->advance;
+			parts++;
+		}
+	}
+	const double factor = width > 0 ? (fit.length - fixed) / width : 1;
+	const double more = parts > 1 ? (fit.length - fixed - width) / (parts - 1) : 0;
 	for (int i = from; i < to; i++)
 	COUNTS(i, to, whole(letters))
 	{
-		Letter *l = &letters[i];
-		if (!run->stretches) {
-			l->advance = l->width + more;
-			l->spare = more;
-		} else if (factor >= 0.001 && factor < 1e30) {
-			l->stretch = factor;
-			if (on_path) {
-				l->advance *= factor;
-				l->width *= factor;
-			}
-		}
+		const int follows = i + 1 < w->count && !(letters[i + 1].flags & LETTER_STARTS);
+		fit_letter(&letters[i], fit.stretches, factor, follows ? more : 0);
 	}
+	letters[to - 1].flags |= LETTER_LAST;
 }
 
 /* The sizes of the letters from..to - 1, which are next to each other */
 static void
-measure_letters(const Words *w, int from, int to, int on_path)
+measure_letters(const Words *w, int from, int to)
 PROMISE(needs(WORDS(w) && PLACED(w, from, to)) writes(whole(w->letters)))
 {
 	Letter *const letters = w->letters;
@@ -834,14 +883,6 @@ PROMISE(needs(WORDS(w) && PLACED(w, from, to)) writes(whole(w->letters)))
 	for (int i = from; i < to; i++)
 	COUNTS(i, to, whole(letters))
 		measure_letter(run_of(w, &letters[i]), &letters[i], spaced, i + 1 == to);
-	for (int i = from, end; i < to; i = end)
-	LOOP(writes(i, end, whole(letters)) keeps(i >= from && i <= to) lessens(to - i))
-	{
-		for (end = i + 1; end < to && letters[end].run == letters[i].run; end++)
-		COUNTS(end, to)
-			;
-		fit_letters(w, i, end, on_path);
-	}
 }
 
 static Transform
@@ -911,7 +952,7 @@ PROMISE(
 {
 	Letter l = w->letters[number];
 	const double shift = run_of(w, &w->letters[number])->shift, side = sideways(here, w, &w->letters[number]);
-	l.place = then(then(then(*line, shifted(0, shift)), (Transform) { l.stretch, 0, 0, 1, 0, 0 }), shifted(x, down + side));
+	l.place = then(*line, (Transform) { l.stretch, 0, 0, 1, x, shift + down + side });
 	if (l.angle)
 		l.place = then(l.place, turned(l.angle));
 	if (l.angle || apart)
@@ -964,12 +1005,12 @@ PROMISE(
 {
 	Letter l = w->letters[number];
 	l.flags |= LETTER_APART;
-	const double distance = x + l.width / 2;
+	const double half = l.width * l.stretch / 2, distance = x + half;
 	if (distance >= 0 && distance < 1e30 && walk_to(s, rail, distance)) {
 		const double shift = run_of(w, &w->letters[number])->shift, side = sideways(here, w, &w->letters[number]);
 		Point middle, way;
 		place_on_line(rail, distance, &middle, &way);
-		l.place = then((Transform) { way.x, way.y, -way.y, way.x, middle.x, middle.y }, shifted(-l.width / 2, down + shift));
+		l.place = then((Transform) { way.x, way.y, -way.y, way.x, middle.x, middle.y }, shifted(-half, down + shift));
 		if (l.angle)
 			l.place = then(l.place, turned(l.angle));
 		l.place = then(l.place, (Transform) { l.stretch, 0, 0, 1, 0, side });
@@ -1082,7 +1123,7 @@ PROMISE(
 			width += w->letters[to].advance;
 		if (l->flags & LETTER_AWAY || !(width > 0))
 			continue;
-		add_rail(o, &l->place, width, y - half, y + half);
+		add_rail(o, &l->place, width / l->stretch, y - half, y + half);
 	}
 }
 
@@ -1098,8 +1139,9 @@ PROMISE(
 	if (l->flags & LETTER_AWAY)
 		return nowhere;
 	const double scale = run_of(w, l)->size / FONT_UNITS;
-	const Box area = { 0, -FONT_ASCENT * scale, l->advance > 0 ? l->advance : 1, -FONT_DESCENT * scale };
-	const Box standing = { 0, -l->width / 2, l->advance > 0 ? l->advance : 1, l->width / 2 };
+	const double advance = l->advance > 0 ? l->advance / l->stretch : 1;
+	const Box area = { 0, -FONT_ASCENT * scale, advance, -FONT_DESCENT * scale };
+	const Box standing = { 0, -l->width / 2, advance, l->width / 2 };
 	const Transform m = place_of(here, w, l);
 	return move_box(&m, here->style->all.vertical && is_upright(l->glyph) ? &standing : &area);
 }
@@ -1124,6 +1166,18 @@ PROMISE(
 	close_outline(&o);
 }
 
+/* Up to the next letter with a place of its own */
+static int
+end_of_chunk(const Words *w, int from)
+PROMISE(needs(WORDS(w) && from >= 0 && from < w->count) writes() gives(returned > from && returned <= w->count))
+{
+	int to = from + 1;
+	while (to < w->count && !(w->letters[to].flags & LETTER_STARTS))
+	COUNTS(to, w->count)
+		to++;
+	return to;
+}
+
 /* Find the places of all letters, and the box around them. */
 static void
 place_letters(Scene *s, const Place *here, Words *w)
@@ -1134,14 +1188,19 @@ PROMISE(
 {
 	Point at = { 0, 0 };
 	for (int from = 0, to; from < w->count; from = to)
+	LOOP(writes(from, to, whole(w->letters)) keeps(from >= 0 && from <= w->count) lessens(w->count - from))
+	{
+		to = end_of_chunk(w, from);
+		measure_letters(w, from, to);
+	}
+	for (int i = 0; i < w->lengths_count; i++)
+	COUNTS(i, w->lengths_count, whole(w->letters))
+		fit_letters(w, w->lengths[i]);
+	for (int from = 0, to; from < w->count; from = to)
 	LOOP(writes(from, to, at, whole(w->letters), s->work, s->status, heap) keeps(from >= 0 && from <= w->count) lessens(w->count - from))
 	{
-		to = from + 1;
-		while (to < w->count && !(w->letters[to].flags & LETTER_STARTS))
-		COUNTS(to, w->count)
-			to++;
+		to = end_of_chunk(w, from);
 		const int on_path = run_of(w, &w->letters[from])->path != 0;
-		measure_letters(w, from, to, on_path);
 		if (on_path)
 			place_on_path(s, here, w, from, to, &at);
 		else
@@ -1333,7 +1392,7 @@ PROMISE(
 	gives(s->depth == before(s->depth) && (s->status || COUNTED_WORDS(w)))
 	gives(s->status ? BLOCK(w->letters) && BLOCK(w->runs) :
 		object(w->letters, sizeof(Letter) * w->most_letters) && object(w->runs, sizeof(Run) * w->most_runs))
-	gives(s->status ? BLOCK(w->levels) : LEVELS(w))
+	gives(s->status ? BLOCK(w->levels) && BLOCK(w->lengths) : LEVELS(w) && LENGTHS(w))
 )
 {
 	if (!open_words(s, number, w)) {
@@ -1395,4 +1454,5 @@ draw_text(Scene *s, Target *t, uint32_t number, const Place *here)
 	free(w.letters);
 	free(w.runs);
 	free(w.levels);
+	free(w.lengths);
 }

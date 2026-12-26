@@ -1127,6 +1127,30 @@ static const char *const same[][2] = {
 	{ "<text y='30'>A<tspan text-rendering='optimizeSpeed'>B</tspan></text>", "<text y='30'>A<tspan>B</tspan></text>" },
 	{ "<text y='30'>  A \n  B  </text>", "<text y='30'>A B</text>" },
 	{ "<text y='30' xml:space='preserve'>A  B</text>", "<text y='30'>A&#xa0;&#xa0;B</text>" },
+	/* A change of style needn't start a new textLength. */
+	{ "<text y='25' textLength='36'>A<tspan>B</tspan>C</text>", "<text y='25' textLength='36'>ABC</text>" },
+	{ "<text y='25' textLength='36' lengthAdjust='spacingAndGlyphs'><tspan>ABC</tspan></text>",
+		"<text y='25' textLength='36' lengthAdjust='spacingAndGlyphs'>ABC</text>" },
+	{ "<text y='25' textLength='36' lengthAdjust='spacingAndGlyphs'>A<tspan>B</tspan>C</text>",
+		"<text y='25' textLength='36' lengthAdjust='spacingAndGlyphs'>ABC</text>" },
+	{ "<text y='25'><tspan textLength='3em'>A<tspan>B</tspan>C</tspan></text>", "<text y='25' textLength='36'>ABC</text>" },
+	{ "<text y='25' textLength='36'><tspan textLength='24'>ABC</tspan></text>", "<text y='25' textLength='24'>ABC</text>" },
+	/* For spacing the gap also follows the span. A pair with normal spacing
+	 * then ends at twice the requested length. */
+	{ "<text y='25' font-kerning='none'><tspan textLength='16'>AA</tspan>AA</text>",
+		"<text y='25' textLength='16' font-kerning='none'>AA</text><text x='32' y='25' text-anchor='end' font-kerning='none'>AA</text>" },
+	{ "<text y='25'><tspan textLength='16' lengthAdjust='spacingAndGlyphs'>AB</tspan>CD</text>",
+		"<text y='25' textLength='16' lengthAdjust='spacingAndGlyphs'>AB</text><text x='16' y='25'>CD</text>" },
+	{ "<text y='25' textLength='36'>A<tspan textLength='12'>BC</tspan>D</text>",
+		"<text y='25' textLength='36'>A<tspan textLength='12'><tspan>BC</tspan></tspan>D</text>" },
+	{ "<text y='25' textLength='36' font-kerning='none'>A<tspan textLength='12'>AA</tspan>A</text>",
+		"<text y='25'>A</text><text x='12' y='25' textLength='12' font-kerning='none'>AA</text>"
+		"<text x='36' y='25' text-anchor='end'>A</text>" },
+	{ "<text y='25' textLength='36' lengthAdjust='spacingAndGlyphs' font-kerning='none'>A"
+		"<tspan textLength='12' lengthAdjust='spacingAndGlyphs'>AA</tspan>A</text>",
+		"<text y='25' textLength='12' lengthAdjust='spacingAndGlyphs'>A</text>"
+		"<text x='12' y='25' textLength='12' lengthAdjust='spacingAndGlyphs' font-kerning='none'>AA</text>"
+		"<text x='24' y='25' textLength='12' lengthAdjust='spacingAndGlyphs'>A</text>" },
 	{ "<linearGradient id='b' x2='.5'>" STOPS "</linearGradient><linearGradient id='a' href='#b' x2='foo'/><rect " EVERY " fill='url(#a)'/>",
 		"<linearGradient id='a' x2='.5'>" STOPS "</linearGradient><rect " EVERY " fill='url(#a)'/>" },
 	{ "<rect width='9' height='9' style='transform: TRANSLATE(10px,4PX)'/>", "<rect x='10' y='4' width='9' height='9'/>" },
