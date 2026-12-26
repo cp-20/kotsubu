@@ -172,11 +172,11 @@ int good_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { retur
 int bad_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 0)) { return n + 1; }
 `);
     for (const [name, text] of Object.entries(files)) writeFileSync(join(native, name), `#include "contracts.h"\n${text}`);
-    return (name, from = "", to = "", ...options) => {
+    return Object.assign((name, from = "", to = "", ...options) => {
         assert.ok(original.includes(from));
         writeFileSync(file, original.replace(from, to));
         return spawnSync(process.execPath, [file, name, ...options], { env: { ...process.env, BUILD_DIR: join(root, "build") }, encoding: "utf8" });
-    };
+    }, { root });
 }
 
 test("a result of an earlier run doesn't count for a prover with stricter options", cbmc, t => {
@@ -277,6 +277,21 @@ test("a planted mistake doesn't have to be refused again", cbmc, t => {
     assert.equal(reasons(/^as before$/, "--results", results), first);
     // Everybody else gets the message with the right lines.
     reasons(/ s$/);
+});
+
+test("computers with the same results only divide what is left", cbmc, t => {
+    // By all of these times, the first one and the last one would be together, and so would the others.
+    const names = ["one", "two", "three", "four"], files = { "next.c": names.map((name, i) => `int ${name}(int n) PROMISE(needs(n == 0) writes() gives(returned == ${i})) { return n + ${i}; }\n`).join(""),
+        "proofs/memory/slow.txt": names.map((name, i) => `${100 - 10 * i} ${name} (next.c)\n`).join("") };
+    const before = tree(t, files), build = join(before.root, "build/memory");
+    for (const name of ["one", "four"]) assert.equal(before(name).status, 0);
+    const parts = [1, 2].map(part => {
+        const { status, stdout } = tree(t, files)("--file", "", "", "next.c", "--shard", `${part}/2`, "--also", build);
+        assert.equal(status, 0, stdout);
+        return [...stdout.matchAll(/^proven (\w+) .* \((as before|\d+ s)\)$/gm)].map(([, name, time]) => time === "as before" ? `${name} again` : name);
+    });
+    assert.deepEqual(parts.flat().sort(), ["four again", "one again", "three", "two"]);
+    for (const part of parts) assert.equal(part.filter(name => !name.endsWith("again")).length, 1, part.join());
 });
 
 test("what other files have to know about a proof stands next to the promise", cbmc, t => {

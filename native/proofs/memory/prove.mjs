@@ -4,7 +4,8 @@
 //                               have one with the same name.
 //   prove.mjs --file FILE       those of this file, e.g. svg/path.c (can be repeated)
 //   prove.mjs --shard 2/4       the second of four parts that take about the same time, for
-//                               several computers
+//                               several computers. If they all have the same --also, only the
+//                               time of what isn't proven there counts.
 //   prove.mjs --slow            after a complete run: write slow.txt, which knows these times
 //   prove.mjs --missing         compare the functions that no proof reaches with unproven.txt,
 //                               --write to change the list
@@ -514,12 +515,13 @@ function groups(checks, z3, part, parts) {
 
 /** Whether a function keeps its promise, what is wrong or how much was checked, the time and the memory in GB. "broken" means that nobody knows, because a
  *  program failed, and "large" that it needs more memory. */
-async function prove(proof, { limit = Number(options.limit), memory = most } = {}) {
+async function prove(proof, { limit = Number(options.limit), memory = most, ask } = {}) {
     const wrong = proof.unit.unchecked(proof.name) ?? await proof.unit.meddles(proof.name), folder = join(work, slug(proof.title));
-    return wrong ? { good: false, text: wrong, seconds: 0, peak: 0 } : alone(folder, () => proveIn(folder, proof, { folder, limit, memory }));
+    return wrong ? { good: false, text: wrong, seconds: 0, peak: 0 } : alone(folder, () => proveIn(folder, proof, { folder, limit, memory }, ask));
 }
 
-async function proveIn(folder, { unit, name, only, part, parts }, limits) {
+/** The same in a folder of its own. With `ask`, it only looks for an earlier result. */
+async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
     const start = performance.now(), extra = unit.options(name), given = parameters(unit.functions.get(name).type);
     let peak = 0;
     const result = (good, text, more) => ({ good, text, seconds: (performance.now() - start) / 1000, peak, ...more });
@@ -597,6 +599,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         const [verdict, ...lines] = readFileSync(other, "utf8").split("\n");
         return result(verdict === "proven", lines.join("\n"), { known: true, seconds: 0 });
     }
+    if (ask) return result(false, "");
     // The messages about other functions have to name the right lines.
     const definite = (good, text) => {
         const done = result(good, text);
@@ -677,10 +680,12 @@ const proofs = jobs => jobs.flatMap(job => {
 });
 
 /** The proofs of one part of --shard, the longest ones first. slow.txt has all that take more than half a minute, and shares them out by their time. The name of
- *  each other one decides about its part. So a new function doesn't move others to a part that has no results of them yet. */
-function share(all, part, parts) {
+ *  each other one decides about its part. So a new function doesn't move others to a part that has no results of them yet. With `known`, all parts have the
+ *  results of these proofs, so their time doesn't count. */
+function share(all, part, parts, known = new Set()) {
     const sums = Array(parts).fill(0), places = new Map();
     for (const [, seconds, title] of readFileSync(slow, "utf8").matchAll(/^(\d+) (.*)$/gm)) {
+        if (known.has(title)) continue;
         const least = sums.indexOf(Math.min(...sums));
         sums[least] += Number(seconds);
         places.set(title, { part: least, rank: places.size });
@@ -748,7 +753,10 @@ async function main() {
     let chosen = jobs.filter(j => wanted(j.name, j.file));
     const unknown = names.filter(n => !chosen.some(j => j.name === n));
     if (unknown.length) throw new Stop(`No promise for ${unknown.join(", ")}`);
-    chosen = share(proofs(chosen.filter(j => !trusted.includes(j) && !formula.includes(j))), ...options.shard.split("/").map(Number));
+    chosen = proofs(chosen.filter(j => !trusted.includes(j) && !formula.includes(j)));
+    const [part, parts] = options.shard.split("/").map(Number), known = new Set();
+    if (parts > 1 && options.also.length) await pool(chosen, async proof => { if ((await prove(proof, { ask: true })).known) known.add(proof.title); });
+    chosen = share(chosen, part, parts, known);
     if (!chosen.length) throw new Stop("Nothing to prove");
     if (!options.trace) {
         const own = [...test.functions].filter(([, { file }]) => resolve(file) === faults).map(([n]) => n).filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
