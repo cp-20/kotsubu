@@ -99,5 +99,11 @@ main(void)
 	const JpegSettings coarse = { .width = 1, .height = 1, .quality = 80, .progressive = 1 };
 	begin(&out);
 	pieces("jpeg_write_coarse", jpeg_write(&coarse, bgra, &out), &out);
+	const JpegSettings wide = { .width = 2501, .height = 8, .quality = 80, .progressive = 1 };
+	static uint8_t gray[2501 * 8 * 4];
+	for (size_t i = 0; i < sizeof(gray); i++)
+		gray[i] = i % 4 == 3 ? 255 : 128;
+	begin(&out);
+	pieces("jpeg_write_wide", jpeg_write(&wide, gray, &out), &out);
 	return 0;
 }

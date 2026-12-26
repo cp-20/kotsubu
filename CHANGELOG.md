@@ -21,6 +21,9 @@
   less noise around them.
 - Small JPEG files need fewer tables, with the same pixels. At quality 80, those of
   64 × 64 pixels are 3 to 5 % smaller, and drawings with a width of 360 pixels 2 %.
+- JPEG files with up to 10,000 pixels are baseline instead of progressive, and with
+  up to 16,384 at a quality of 80 or less. At quality 80, this makes them 9 to 11 %
+  smaller at 32 × 32 pixels and 4 to 6 % at 64 × 64, with the same pixels.
 - More animations convert. A frame that only changes a small rectangle no longer
   counts as a whole picture for the
   [limits](docs/api.md#resource-bounds). Of 80 public recordings of screens, 64

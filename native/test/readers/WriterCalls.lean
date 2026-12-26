@@ -43,6 +43,18 @@ private def plain : PlainInput :=
   let bits := predictions.header ++ residuals.header
   ⟨13, true, pack .webp (bits.take 96), ⟨4, 1⟩, [zero, zero, zero, singleton 1].map (number .webp)⟩
 
+-- A row of squares with too many pixels for a single scan. No scan has anything but the ends of
+-- its squares, 313 of brightness or 157 of a color: 2 ^ 8 + 57 or 2 ^ 7 + 29.
+private def wide : JpegSettings := { coarse with w := 2501, h := 8 }
+private def ends (n rest : Nat) : Scan := { ac0 := singleton (16 * n), raw := [16 * n * 256 + rest], tokens := [⟨some (2, 16 * n), ⟨n, rest⟩⟩] }
+private def wideScans : List Scan :=
+  [{ dc0 := zero, dc1 := zero, raw := (List.replicate 157 (List.replicate 4 0 ++ [32768, 32768])).flatten
+     tokens := (List.replicate 157 (List.replicate 4 (code 0 0) ++ [code 1 0, code 1 0])).flatten },
+    ends 8 57, ends 7 29, ends 7 29, ends 8 57, { ends 8 57 with raw := [128 * 2 ^ 23 + 57] }]
+private def widePixels : ByteArray := ByteArray.mk ((List.replicate (2501 * 8) [(128 : UInt8), 128, 128, 255]).flatten.toArray)
+private def wideJpeg := Emission.jpeg_write wide widePixels ⟨widePixels, wide.steps 0, wide.steps 1,
+  [313, 157, 157].map fun n => Array.replicate n (Array.replicate 64 0)⟩ wideScans
+
 private def cases : List (String × Emission) := [
   ("deflate", compressed),
   ("mask_write", .mask_write 516 1 (Array.replicate 33 10) [palette, alternate]),
@@ -54,7 +66,8 @@ private def cases : List (String × Emission) := [
   ("vp8l_colors_search", .vp8l_colors twoPixels true [apart]),
   ("vp8l_any", .vp8l_any blackPixel [cache]),
   ("vp8l_write_plain", .vp8l_write_plain blackPixel plain [predictions, residuals]),
-  ("jpeg_write", jpeg), ("jpeg_write_planes", photo), ("jpeg_write_coarse", coarseJpeg)]
+  ("jpeg_write", jpeg), ("jpeg_write_planes", photo), ("jpeg_write_coarse", coarseJpeg),
+  ("jpeg_write_wide", wideJpeg)]
 
 def main : IO Unit := do
   let input ← IO.getStdin

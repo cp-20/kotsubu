@@ -190,11 +190,11 @@ AVIF. PNG rounds the time of each frame above 65 seconds to 10 ms or more. This 
 change the time of the whole animation. WebP plays an animation at most 65,535
 times, or forever.
 
-<!-- TODO(coordinator): small JPEG files with one scan. -->
-
-**JPEG.** `"baseline-jpeg"` always gives a baseline file, which the simplest decoders
-can read. With `"jpeg"`, files are progressive, which is usually smaller. Both report
-`"jpeg"`, and put transparent pictures on white. JPEG always has losses, also at Q100.
+**JPEG.** `"baseline-jpeg"` always gives a baseline file with one scan, which the simplest
+decoders can read. With `"jpeg"`, files with more than 10,000 pixels are progressive, and
+up to Q80 only those with more than 16,384 (128 × 128). That is usually smaller. Below, one
+scan is smaller, so these are baseline files, too. Both report `"jpeg"`, and put
+transparent pictures on white. JPEG always has losses, also at Q100.
 
 **PNG** has no losses, and ignores `quality`.
 

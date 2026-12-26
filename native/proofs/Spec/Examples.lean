@@ -534,6 +534,18 @@ def withoutBit (step : Nat) (refined : Bool) : List String :=
 
 /- ---- The planes of a photo ---- -/
 
+/-- Which JPEG files a result can be, with 16384, 16385, 10000 and 10001 pixels: baseline with one scan (1), with two (2), or
+    progressive (4). A small file has one scan, up to quality 80 also a bit larger ones. -/
+def scansOf (format : Format) (quality : Nat) : List Nat :=
+  [(128, 128), (113, 145), (100, 100), (73, 137)].map fun (w, h) =>
+    let fits (p : Photo) := format.fits quality (still (.photo p) .jpeg)
+    let photo : Photo := { w, h, space := .ycc, components := [] }
+    (if fits { photo with baseline := true } then 1 else 0) + (if fits { photo with baseline := true, scans := 2 } then 2 else 0) +
+      if fits { photo with progressive := true, scans := 6 } then 4 else 0
+
+#guard scansOf .jpeg 80 = [1, 4, 1, 1] && scansOf .jpeg 81 = [4, 4, 1, 4] && scansOf .jpeg 100 = [4, 4, 1, 4]
+#guard scansOf .baseline 80 = [1, 1, 1, 1] && scansOf .baseline 81 = [1, 1, 1, 1] && scansOf .png 80 = [0, 0, 0, 0]
+
 /-- 4 × 2 pixels whose planes are reduced on their own, by half, and turned. The weights for
     columns have these sums. -/
 def planesOf (orientation : Nat) (y u : List Nat) (format : Format := .webp) (source : Kind := .jpeg) (quality := 80)

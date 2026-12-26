@@ -2943,7 +2943,7 @@ PROMISE(
 /* Everything in front of the first scan */
 /* Proof: unwind write_header.0:65 write_header.1:3 */
 static int
-write_header(Output *out, const JpegSettings *set, const uint8_t steps[2][SQUARE])
+write_header(Output *out, const JpegSettings *set, const uint8_t steps[2][SQUARE], int progressive)
 PROMISE(
 	needs(object(out, sizeof(Output)) && object(set, sizeof(JpegSettings)) && JPEG_SETTINGS(set) && object(steps, 2 * SQUARE))
 	needs(set->profile_size == 0 || object(set->profile, set->profile_size))
@@ -2969,7 +2969,7 @@ PROMISE(
 		for (int k = 0; k < SQUARE; k++)
 			*p++ = steps[t][PLACE[k] % 8 * 8 + PLACE[k] / 8];
 	}
-	if (!(p = begin_segment(out, set->progressive ? 0xc2 : 0xc0, 6 + 3 * COMPONENTS)))
+	if (!(p = begin_segment(out, progressive ? 0xc2 : 0xc0, 6 + 3 * COMPONENTS)))
 		return 0;
 	const int per = set->quality < WHOLE_COLORS ? 2 : 1;
 	const uint8_t frame[6 + 3 * COMPONENTS] = {
@@ -3022,13 +3022,13 @@ PROMISE(
 
 /* ---- Everything together ---- */
 
-/* Each scan has its own codes, which take room in the file. So small pictures
- * have few of them. The others have two bands for brightness, and its last
- * bits at the end. This makes files a bit smaller than libjpeg's 10 scans. */
-enum Script { AT_ONCE_ALL, SMALL, USUAL, FINE, FINEST, SCRIPTS };
+/* Each scan has its own head and codes, which take room in the file. So small pictures
+ * have a single scan, and nobody could see them getting finer anyway. The others have two
+ * bands for brightness, and its last bits at the end. This makes files a bit smaller than
+ * libjpeg's 10 scans. */
+enum Script { AT_ONCE_ALL, USUAL, FINE, FINEST, SCRIPTS };
 static const Plan PLANS[SCRIPTS][MOST_SCANS] = {
 	[AT_ONCE_ALL] = { { EVERYTHING, 0, 0, 63, 0 } },
-	[SMALL] = { { MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 63, 0 }, { FIRST, 1, 1, 63, 0 }, { FIRST, 2, 1, 63, 0 } },
 	[USUAL] = {
 		{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 1 }, { FIRST, 1, 1, 63, 0 }, { FIRST, 2, 1, 63, 0 }, { FIRST, 0, 9, 63, 1 }, { LAST, 0, 1, 63, 0 },
 	},
@@ -3041,7 +3041,7 @@ static const Plan PLANS[SCRIPTS][MOST_SCANS] = {
 		{ LAST, 0, 1, 63, 1 }, { LAST, 1, 1, 63, 0 }, { LAST, 2, 1, 63, 0 }, { LAST, 0, 1, 63, 0 },
 	},
 };
-static const uint8_t SCANS_OF[SCRIPTS] = { 1, 4, 6, 8, 9 };
+static const uint8_t SCANS_OF[SCRIPTS] = { 1, 6, 8, 9 };
 
 static Plan
 plan_of(int script, int scan)
@@ -3054,13 +3054,13 @@ PROMISE(
 	return PLANS[script][scan];
 }
 
+/* Several scans save more, the more data there is. In the median, they are worth it from about
+ * 20,000 pixels on at quality 80, and from 10,000 on at 90. */
 static enum Script
 choose_script(const JpegSettings *s)
 {
-	if (!s->progressive)
+	if (!s->progressive || s->width * s->height <= (s->quality <= 80 ? 128 * 128 : 100 * 100))
 		return AT_ONCE_ALL;
-	if (s->width * s->height <= 100 * 100)
-		return SMALL;
 	return s->quality < WHOLE_COLORS ? USUAL : s->quality < 97 ? FINE : FINEST;
 }
 
@@ -3893,7 +3893,7 @@ PROMISE(
 		start_scans(w->scan);
 		make_tokens(w, 0);
 	}
-	if (!write_header(out, &w->set, (const uint8_t (*)[SQUARE]) w->steps))
+	if (!write_header(out, &w->set, (const uint8_t (*)[SQUARE]) w->steps, w->script != AT_ONCE_ALL))
 		return 0;
 	Table t = { 0 };
 	int shared = 0;

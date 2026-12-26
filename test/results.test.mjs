@@ -84,9 +84,10 @@ test("all actions return independent bytes that survive other calls", async () =
 });
 
 test("both JPEG encoders composite on white and switch sampling at quality 90", async () => {
-    for (const [format, marker] of [["jpeg", 0xc2], ["baseline-jpeg", 0xc0]]) {
+    // Only a progressive file shows a coarse picture early, but it has more headers.
+    for (const [format, side, marker] of [["jpeg", 16, 0xc0], ["jpeg", 160, 0xc2], ["baseline-jpeg", 16, 0xc0], ["baseline-jpeg", 160, 0xc0]]) {
         for (const quality of [89, 90, 100]) {
-            const result = await full.convert(flat.png(16, 16), { format, quality });
+            const result = await full.convert(flat.png(side, side), { format, quality });
             const frame = result.data.findIndex((c, i, bytes) => bytes[i - 1] === 255 && (c === 0xc0 || c === 0xc2));
             assert.equal(result.data[frame], marker);
             assert.equal(result.data[frame + 10], quality < 90 ? 0x22 : 0x11);

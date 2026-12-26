@@ -471,7 +471,9 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source
 		if ((int) c.image_width != s->width || (int) c.image_height != s->height || c.num_components != 3 ||
 			c.jpeg_color_space != JCS_YCbCr || c.data_precision != 8 || !c.saw_JFIF_marker || c.arith_code)
 			wrong = "the kind of file";
-		if (frame_marker(file) != (s->progressive ? 0xc2 : 0xc0))
+		/* Small files have a single scan. */
+		const int single = !s->progressive || s->width * s->height <= (s->quality <= 80 ? 16384 : 10000);
+		if (frame_marker(file) != (single ? 0xc0 : 0xc2))
 			wrong = "the process";
 		for (int i = 0; i < 3 && !wrong; i++)
 			if (c.comp_info[i].h_samp_factor != (i ? 1 : per) || c.comp_info[i].v_samp_factor != (i ? 1 : per))
@@ -702,6 +704,12 @@ main(int argc, char **argv)
 	for (int quality = 1; quality <= 100; quality++) {
 		const JpegSettings s = { .width = 128, .height = 128, .quality = quality };
 		check(&s, NOISE, draw_losing(&s));
+	}
+	/* The last sizes with a single scan, and the first ones with several */
+	for (int i = 0; i < 8; i++) {
+		static const int SIDES[][2] = { { 128, 128 }, { 113, 145 }, { 100, 100 }, { 73, 137 } };
+		const JpegSettings s = { .width = SIDES[i & 3][0], .height = SIDES[i & 3][1], .quality = i & 2 ? 81 : 80, .progressive = 1 };
+		check(&s, i & 4 ? NOISE : DRAWING, draw(s.width, s.height, i & 4 ? NOISE : DRAWING, 1));
 	}
 	/* More than 2^16 tokens of a kind */
 	for (int progressive = 0; progressive < 2; progressive++)

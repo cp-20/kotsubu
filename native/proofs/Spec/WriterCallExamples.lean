@@ -129,14 +129,16 @@ def only (symbol : Nat) : Scan := { ac0 := [(symbol, 1)], raw := [], tokens := [
 #guard !(call (.jpeg_write_planes settings (planes.push 0) (quantized planes) [gray]) 230).accepts (reply 1 grayBytes)
 
 -- With quality 80, steps aren't 1, and there are four squares of brightness for one of each color.
+-- Such a small picture has a single scan, also in a file that may be progressive.
 def coarse : JpegSettings := { settings with quality := 80, progressive := true }
-def coarseScans : List Scan :=
-  { dc0 := zero, dc1 := zero, raw := List.replicate 4 0 ++ [32768, 32768], tokens := List.replicate 4 (code 0 0) ++ [code 1 0, code 1 0] } ::
-    List.replicate 3 { ac0 := zero, raw := [0], tokens := [code 2 0] }
-def coarseJpeg := Emission.jpeg_write coarse bgra ⟨bgra, coarse.steps 0, coarse.steps 1, levels⟩ coarseScans
-def coarseBytes := ((coarse.plan levels).file coarseScans).toOption.getD .empty
+def coarseScan : Scan := { gray with
+  raw := (List.replicate 4 [11 * 128, 0]).flatten ++ (List.replicate 2 [267 * 128, 256 * 128]).flatten
+  tokens := (List.replicate 4 [code 0 0, code 2 0]).flatten ++ (List.replicate 2 [code 1 0, code 3 0]).flatten }
+def coarseJpeg := Emission.jpeg_write coarse bgra ⟨bgra, coarse.steps 0, coarse.steps 1, levels⟩ [coarseScan]
+def coarseBytes := ((coarse.plan levels).file [coarseScan]).toOption.getD .empty
 #guard (call coarseJpeg coarseBytes.size).accepts (reply 1 coarseBytes)
 -- The first step, behind both markers, the JFIF header and the head of its segment
 #guard !(call coarseJpeg coarseBytes.size).accepts (reply 1 ⟨coarseBytes.data.set! 25 16⟩)
+#guard [(128, 128, 80), (113, 145, 80), (100, 100, 81), (73, 137, 81)].map (fun (w, h, quality) => ({ coarse with w, h, quality }.script).length) = [1, 6, 1, 6]
 
 end Kotsubu.Spec.Writer.CallExamples

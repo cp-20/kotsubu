@@ -64,15 +64,15 @@ def Format.kind : Format → Kind
   | .png => .png
   | .avif => .avif
 
-/-- Does this file have the format, and pictures as only this format has them? A progressive
-    JPEG file shows a coarse picture early, and every program can read a baseline file. The
+/-- Does this file have the format, and pictures as only this format has them with this quality? JPEG
+    files are baseline ones with a single scan, which every program can read, or progressive. The
     frames of an AVIF file always have its whole size. -/
-def Format.fits (f : Format) (m : Movie) : Bool :=
+def Format.fits (f : Format) (quality : Nat) (m : Movie) : Bool :=
   m.kind = f.kind && m.steps.all fun s => match f, s.image with
   | .webp, .pixels _ | .webp, .video _ | .png, .pixels _ => true
   | .avif, .pixels _ => s.place = ⟨0, 0, m.w, m.h⟩ && !s.front
-  | .jpeg, .photo p => p.progressive
-  | .baseline, .photo p => p.baseline
+  | .jpeg, .photo p | .baseline, .photo p =>
+    if oneScan (f = .baseline) quality p.w p.h then p.baseline && p.scans = 1 else p.progressive
   | _, _ => false
 
 /- ---- What they give back ---- -/

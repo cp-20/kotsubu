@@ -427,7 +427,7 @@ def formClaims (t : Trusted) (job : Job) (target : Movie) (r : Result) : Claims 
   let times : List Nat := target.steps.map (·.time.floor.toNat)
   [("the file keeps all rules of its format", job.format.strict t r.file),
    ("the description of the result is complete", target.sound),
-   ("the format is the one that was asked for", job.format.fits target &&
+   ("the format is the one that was asked for", job.format.fits job.quality target &&
       r.format = target.kind.name && r.contentType = target.kind.type),
    ("the file has this size and number of frames", target.w = r.w && target.h = r.h && target.steps.length = r.frames),
    ("the result isn't larger than the box", job.width.all (r.w ≤ ·) && job.height.all (r.h ≤ ·)),

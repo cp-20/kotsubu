@@ -51,6 +51,11 @@ structure Photo where
   /-- All parts of the file with levels -/
   scans : Nat := 1
 
+/-- Does a JPEG result have a single scan? Baseline files always do, and also others with few pixels: several scans would
+    take more room than they save. A progressive file shows a coarse picture early, but a small one is there at once. -/
+def oneScan (baseline : Bool) (quality w h : Nat) : Bool :=
+  baseline || w * h ≤ if quality ≤ 80 then 128 * 128 else 100 * 100
+
 /-- The distance between two whole samples, on a scale up to 255 -/
 def Photo.unit (p : Photo) : Rat := 255 / (2 ^ p.bits - 1 : Nat)
 

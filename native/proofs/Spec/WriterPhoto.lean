@@ -50,8 +50,7 @@ def JpegSettings.script (a : JpegSettings) : List ScanPlan :=
   let means : ScanPlan := ⟨.means, 0, 0, 0, 0⟩
   let first (c lo hi bit : Nat) : ScanPlan := ⟨.first, c, lo, hi, bit⟩
   let last (c bit : Nat) : ScanPlan := ⟨.last, c, 1, 63, bit⟩
-  if !a.progressive then [⟨.everything, 0, 0, 63, 0⟩]
-  else if a.w * a.h ≤ 10000 then [means, first 0 1 63 0, first 1 1 63 0, first 2 1 63 0]
+  if oneScan (!a.progressive) a.quality a.w a.h then [⟨.everything, 0, 0, 63, 0⟩]
   else if a.quality < 90 then
     [means, first 0 1 8 1, first 1 1 63 0, first 2 1 63 0, first 0 9 63 1, last 0 0]
   else if a.quality < 97 then
@@ -77,6 +76,8 @@ structure JpegPlan where
 def JpegSettings.plan (a : JpegSettings) (levels : Levels) : JpegPlan :=
   { settings := a, scans := a.script, levels }
 
+def JpegPlan.progressive (p : JpegPlan) : Bool := p.scans.all (·.mode ≠ .everything)
+
 abbrev Header := Nat × List UInt8
 
 private def profiles (p : File) : List Header :=
@@ -97,11 +98,11 @@ def JpegPlan.headers (p : JpegPlan) : List Header :=
   let channels := if p.gray then [1, 1, 17, 0] else [3, 1, if a.quality < 90 then 34 else 17, 0, 2, 17, 1, 3, 17, 1]
   let dimension (n : Nat) := [(n / 256).toUInt8, n.toUInt8]
   let frame := [8] ++ dimension a.h ++ dimension a.w ++ channels.map Nat.toUInt8
-  (if p.gray then [] else [jfif]) ++ profiles a.profile ++ [(0xdb, dqt), (if a.progressive then 0xc2 else 0xc0, frame)]
+  (if p.gray then [] else [jfif]) ++ profiles a.profile ++ [(0xdb, dqt), (if p.progressive then 0xc2 else 0xc0, frame)]
 
 def JpegPlan.agrees (p : JpegPlan) (photo : Photo) : Bool :=
   let a := p.settings
-  a.valid && photo.w = a.w && photo.h = a.h && photo.bits = 8 && photo.progressive = a.progressive &&
+  a.valid && photo.w = a.w && photo.h = a.h && photo.bits = 8 && photo.progressive = p.progressive &&
     photo.space = (if p.gray then .gray else .ycc) &&
     photo.components.map (·.squares.values) = p.levels &&
     photo.components.map (·.steps) = (if p.gray then [a.steps 0] else [a.steps 0, a.steps 1, a.steps 1])
