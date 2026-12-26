@@ -186,6 +186,20 @@ test("letters without a shape in the built-in font keep the vector", async () =>
     ]) await assert.rejects(convert(file(visible)), code("UNSUPPORTED_FORMAT"), visible);
 });
 
+test("a badge keeps the width and opacity of its label when the words have their own styles", async () => {
+    const badge = (place, opacity, adjust, words) => file('<rect width="80" height="32" rx="4" fill="#326"/>' +
+        `<g ${place} text-anchor="middle" font-size="110" fill="white"><text ${opacity} x="350" y="160" ` +
+        `textLength="500" lengthAdjust="${adjust}">${words}</text></g>`);
+    for (const adjust of ["spacing", "spacingAndGlyphs"]) {
+        const input = badge('style="transform:translate(5px,4px) scale(.1)"', "", adjust,
+            '<tspan opacity=".5">build<tspan> 87</tspan></tspan>');
+        const plain = badge('transform="translate(5 4) scale(.1)"', 'opacity=".5"', adjust, "build 87");
+        const expected = await convert(plain, { format: "png" });
+        assert.deepEqual(await convert(input, { format: "png" }), expected);
+        assert.deepEqual(await convert((await vector(input)).data, { format: "png" }), expected);
+    }
+});
+
 test("spaces between parts of a text stay", async () => {
     const spaced = file('<text y="16"><tspan>A</tspan> <tspan>B</tspan></text>'), result = await optimize(spaced, { format: "svg" });
     assert.match(text(result), /A<\/tspan> <tspan>B/);
