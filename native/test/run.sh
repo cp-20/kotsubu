@@ -31,28 +31,30 @@ declare -A sources=(
 # These also run with -O3: with the assembly, or because the compiler treats floats in another way then.
 declare -A optimized=([zlib]=1 [jpeg]=1 [weights]=1)
 names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict lossy unseen vp8 webp vp8l-reader codes)
-for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
-    files=()
-    for file in ${sources[$name]}; do
-        files+=("$file.c")
-    done
-    # With WRITER_SAYS, writers also check each value that they add to their bits (see proofs/memory/clean.h).
-    sanitizers='-O1 -g -DWRITER_SAYS -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-sanitize=alignment'
-    for flags in "$sanitizers${COVERAGE:+ -fprofile-instr-generate -fcoverage-mapping -sNODERAWFS=1}" ${optimized[$name]:+-O3}; do
-        # shellcheck disable=SC2086
-        emcc -std=gnu11 $flags -msimd128 -mrelaxed-simd -Wall -Wextra -Werror \
-            -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" -I"$BUILD_DIR/font" \
-            -I"$tmp" -I. -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H \
-            "test/$name.c" "${files[@]}" -L"$BUILD_DIR/prefix/lib" -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
-            -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=1048576 \
-            -sENVIRONMENT=node -sEXIT_RUNTIME=1 -o "$tmp/$name.cjs"
-        LLVM_PROFILE_FILE="$tmp/$name.raw" node "$tmp/$name.cjs" "${@:2:2}"
-        [[ ! ${COVERAGE:-} ]] || break
-    done
-    if [[ ${COVERAGE:-} ]]; then
-        llvm=$(dirname "$(command -v emcc)")/../bin
-        "$llvm/llvm-profdata" merge -o "$tmp/$name.data" "$tmp/$name.raw"
-        # shellcheck disable=SC2086
-        "$llvm/llvm-cov" show "$tmp/$name.wasm" -instr-profile="$tmp/$name.data" --use-color=0 $COVERAGE | grep -E '^(/.*:$|  +[0-9]+\|  +0\|)'
-    fi
+if [[ $# == 0 ]]; then
+    bash ../scripts/each.sh test/run.sh "${names[@]}"
+    exit
+fi
+name=$1 files=()
+for file in ${sources[$name]}; do
+    files+=("$file.c")
 done
+# With WRITER_SAYS, writers also check each value that they add to their bits (see proofs/memory/clean.h).
+sanitizers='-O1 -g -DWRITER_SAYS -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-sanitize=alignment'
+for flags in "$sanitizers${COVERAGE:+ -fprofile-instr-generate -fcoverage-mapping -sNODERAWFS=1}" ${optimized[$name]:+-O3}; do
+    # shellcheck disable=SC2086
+    emcc -std=gnu11 $flags -msimd128 -mrelaxed-simd -Wall -Wextra -Werror \
+        -I"$BUILD_DIR/prefix/include" -I"$BUILD_DIR/jpeg/src" -I"$BUILD_DIR/jpeg/out" -I"$BUILD_DIR/font" \
+        -I"$tmp" -I. -I"$BUILD_DIR/webp" -I"$BUILD_DIR/webp/out" -DHAVE_CONFIG_H \
+        "test/$name.c" "${files[@]}" -L"$BUILD_DIR/prefix/lib" -ltiff -ljpeg -lpng -lz -lwebpdemux -lwebp -lsharpyuv \
+        -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sSTACK_SIZE=1048576 \
+        -sENVIRONMENT=node -sEXIT_RUNTIME=1 -o "$tmp/$name.cjs"
+    LLVM_PROFILE_FILE="$tmp/$name.raw" node "$tmp/$name.cjs" "${@:2:2}"
+    [[ ! ${COVERAGE:-} ]] || break
+done
+if [[ ${COVERAGE:-} ]]; then
+    llvm=$(dirname "$(command -v emcc)")/../bin
+    "$llvm/llvm-profdata" merge -o "$tmp/$name.data" "$tmp/$name.raw"
+    # shellcheck disable=SC2086
+    "$llvm/llvm-cov" show "$tmp/$name.wasm" -instr-profile="$tmp/$name.data" --use-color=0 $COVERAGE | grep -E '^(/.*:$|  +[0-9]+\|  +0\|)'
+fi

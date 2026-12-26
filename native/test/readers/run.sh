@@ -27,6 +27,12 @@ if [[ $1 == --shard ]]; then
     set -- "${tests[@]}"
 fi
 if $list; then printf '%s\n' "$@"; exit; fi
+if (( $# > 1 )); then
+    bash scripts/each.sh native/test/readers/run.sh "$@"
+    exit
+fi
+name=$1
+echo "== $name"
 export BUILD_DIR=${BUILD_DIR:-$PWD/build/native}
 bash native/test/references.sh
 (cd native/proofs && lake build show judge)
@@ -37,34 +43,31 @@ library() { # LIBRARY -lNAME...
     emcc -O2 -Wall -Wextra -Werror -I"$prefix/include" "native/test/readers/$1.c" "${@:2}" -L"$prefix/lib" -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 \
         -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP16,HEAP32,UTF8ToString -o "build/readers/$1.mjs"
 }
-for name in "$@"; do
-    echo "== $name"
-    if [ "$name" = judge ]; then
-        mkdir -p build/readers/judge
-        emcc -std=gnu11 -O2 -Wall -Wextra -Werror -msimd128 -mrelaxed-simd \
-            native/test/readers/judge{,-gif,-jpeg,-photo,-video}.c native/{alpha-reader,areas,exif,gif-planes,gif-reader,jpeg-data,jpeg-wide,lanczos,marks,output,planes,resize,unseen,webp-file}.c \
-            native/vp8l-{codes,colors,picture,predict,reader,symbols}.c native/vp8/{decoder,pixels}.c \
-            -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
-            -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 --emit-symbol-map -o build/readers/judge/parts.mjs
-        # Our code has to calculate the same here as in the package.
-        "$(dirname "$(readlink -f "$(command -v emcc)")")/../bin/wasm-dis" build/readers/judge/parts.wasm -o build/readers/judge/parts.wat
-        node native/test/relaxed.mjs build/readers/judge/parts.wat build/readers/judge/parts.mjs.symbols
-    fi
-    if [ "$name" = lzw ] || [ "$name" = gif ] || [ "$name" = vp8-levels ]; then
-        mkdir -p build/readers
-        emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test "native/test/readers/$name.c" \
-            -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o "build/readers/$name.cjs"
-    fi
-    if [ "$name" = squares ]; then
-        mkdir -p build/readers
-        emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test native/test/readers/squares.c \
-            native/{planes,lanczos,jpeg-data,jpeg-wide}.c \
-            -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o build/readers/squares.cjs
-    fi
-    case $name in
-        # With its own reader for containers. sharp uses the reader of the demuxer.
-        webp | vp8) library libwebp -lwebp -lsharpyuv ;;
-        jpeg) library libjpeg -ljpeg ;;
-    esac
-    node "native/test/readers/$name.mjs"
-done
+if [ "$name" = judge ]; then
+    mkdir -p build/readers/judge
+    emcc -std=gnu11 -O2 -Wall -Wextra -Werror -msimd128 -mrelaxed-simd \
+        native/test/readers/judge{,-gif,-jpeg,-photo,-video}.c native/{alpha-reader,areas,exif,gif-planes,gif-reader,jpeg-data,jpeg-wide,lanczos,marks,output,planes,resize,unseen,webp-file}.c \
+        native/vp8l-{codes,colors,picture,predict,reader,symbols}.c native/vp8/{decoder,pixels}.c \
+        -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
+        -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 --emit-symbol-map -o build/readers/judge/parts.mjs
+    # Our code has to calculate the same here as in the package.
+    "$(dirname "$(readlink -f "$(command -v emcc)")")/../bin/wasm-dis" build/readers/judge/parts.wasm -o build/readers/judge/parts.wat
+    node native/test/relaxed.mjs build/readers/judge/parts.wat build/readers/judge/parts.mjs.symbols
+fi
+if [ "$name" = lzw ] || [ "$name" = gif ] || [ "$name" = vp8-levels ]; then
+    mkdir -p build/readers
+    emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test "native/test/readers/$name.c" \
+        -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o "build/readers/$name.cjs"
+fi
+if [ "$name" = squares ]; then
+    mkdir -p build/readers
+    emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test native/test/readers/squares.c \
+        native/{planes,lanczos,jpeg-data,jpeg-wide}.c \
+        -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o build/readers/squares.cjs
+fi
+case $name in
+    # With its own reader for containers. sharp uses the reader of the demuxer.
+    webp | vp8) library libwebp -lwebp -lsharpyuv ;;
+    jpeg) library libjpeg -ljpeg ;;
+esac
+node "native/test/readers/$name.mjs"
