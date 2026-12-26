@@ -24,7 +24,9 @@
 // file than what a proof needs (slice.mjs). As long as that stays the same, it isn't repeated.
 //
 // A promise that nothing can satisfy would make everything true. So the end of each function also
-// has to be within reach. faults.c has faults that have to be found first.
+// has to be within reach. A promise that begins with "!returned ||" or "returned == NULL ||" is only
+// about success, so a function that always fails would keep it. Then success has to be within
+// reach. faults.c has faults that have to be found first.
 //
 // Loops need LOOP. CBMC unwinds loops with a constant number of passes by itself, but only if no
 // other loop in the same proof has LOOP. The option "unwind" is for the other ones.
@@ -68,7 +70,7 @@ import { parseArgs } from "node:util";
 import { Source, mentioned, plain } from "./slice.mjs";
 
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
-const end = "the end is within reach", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
+const spaced = text => (text.match(/\w+|==|\|\||\S/g) ?? []).join(" "), end = "the end is within reach", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
 const compile = ["goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), ...[here, native,
     ...["avif/prefix/include", "font"].map(f => join(build, f))].flatMap(f => ["-I", f])];
 // What has to be true about all code. goto-instrument adds this before the promises. What they read
@@ -177,7 +179,7 @@ const written = promise => (promise.namedSub["#spec_assigns"]?.sub ?? []).map(t 
 
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
-    functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); #sources = new Map();
+    functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); fails = new Set(); #sources = new Map();
     constructor(path) { this.path = path; this.title = relative(native, path); }
 
     /** The file as the compiler sees it with these macros */
@@ -210,9 +212,10 @@ class Unit {
             if (symbol.type.id !== "code" || symbol.isType) continue;
             const file = symbol.location.file ? resolve(symbol.location.file) : "", line = Number(symbol.location.line ?? 0), place = { file, line, id: `${file}:${line}` };
             if (name.startsWith("contract::")) {
-                const promised = name.slice(10), gives = new Set(source.promise(promised, "__CPROVER_ensures").split(/\W+/));
+                const promised = name.slice(10), ensures = source.promise(promised, "__CPROVER_ensures"), gives = new Set(ensures.split(/\W+/));
                 this.promises.set(promised, place);
                 this.about.set(promised, source.anything.filter(n => gives.has(n)));
+                if (/\( (! __CPROVER_return_value|__CPROVER_return_value == \( \( void \* \) 0 \)) \|\|/.test(spaced(ensures))) this.fails.add(promised);
                 if (written(symbol.type).some(type => type.id === "pointer")) this.pointers.add(promised);
             } else if (functions.has(name)) {
                 // A parameter x of f which hides a variable has the name f$$x there.
@@ -381,7 +384,8 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
 
     // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
     const macros = [...only ? only.split(" ") : [], ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].map(x => "-D" + x);
-    const reach = "harness.assertion.1", harness = `void harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}\t${name}(${given.map(p => p.name).join(", ")});\n\t__CPROVER_assert(0, "${end}");\n}\n`;
+    const call = `${name}(${given.map(p => p.name).join(", ")})`;
+    const reach = "harness.assertion.1", harness = `void harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}\t${unit.fails.has(name) ? `if (${call})\n\t\t` : `${call};\n\t`}__CPROVER_assert(0, "${end}");\n}\n`;
     const promises = new Set([...unit.promises.keys()].filter(f => f !== name && !extra.inline?.includes(f)));
     const files = [["program.i", `${(await unit.preprocessed(macros)).slice(harness, promises)}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
     for (const { path, source } of libraries) {
@@ -473,7 +477,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     }
     // One check has to fail: it says that nothing gets to the end.
     const wrong = found.filter(f => f.meaning !== end);
-    if (!found.length && (parts === 1 || groups.flat().includes(reach))) return definite(false, "Nothing gets to the end, so all of its promises are empty.");
+    if (!found.length && (parts === 1 || groups.flat().includes(reach))) return definite(false, unit.fails.has(name) ? "It never succeeds, so its promises about success are empty." : "Nothing gets to the end, so all of its promises are empty.");
     if (!wrong.length) return definite(true, `${right} checks`);
     const example = `How this can happen: node native/proofs/memory/prove.mjs --trace ${wrong[0].check} ${name}`;
     return { ...definite(false, [...wrong.slice(0, options.lines).map(f => f.text), example].join("\n")), wrong };

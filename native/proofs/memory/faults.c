@@ -881,6 +881,31 @@ PROMISE(needs(i > 3 && i < 4) writes() gives(returned == i))
 	return table[i];
 }
 
+/* These promises are only about success, and there is none. */
+int
+bad_never(int *p, int i)
+PROMISE(needs(object(p, sizeof(int))) writes(*p) gives(!returned || *p == i))
+{
+	*p = i + (i < 0);
+	return *p != i && i >= 0;
+}
+
+int *
+bad_nothing(int *p, int i)
+PROMISE(needs(object(p, sizeof(int))) writes(*p) gives(returned == NULL || *returned == i))
+{
+	*p = i + (i < 0);
+	return *p != i && i >= 0 ? p : NULL;
+}
+
+int
+good_sometimes(int *p, int i)
+PROMISE(needs(object(p, sizeof(int))) writes(*p) gives(!returned || *p == i))
+{
+	*p = i + (i < 0);
+	return *p == i;
+}
+
 /* Proof: parts 3 */
 int
 good_part(const int *p, int i)
