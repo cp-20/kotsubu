@@ -162,7 +162,7 @@ partial def showPlaces (x y byte : Nat) (f : File) : IO Unit := do
     let next := s.step f
     let (c, i) := (next.image.control, next.image)
     let control (c : Gif.Control) := s!"{(c.transparent.map toString).getD "-"} {short c.after} {c.delay}"
-    IO.println s!"{short next.status} {next.at} {control next.control} {next.images} {next.plays}"
+    IO.println s!"{short next.status} {next.at} {control next.control} {next.images} {if next.status = .extension ∨ next.status = .damaged then "-" else toString next.plays}"
     if s.status = .block ∧ next.status = .image then
       let j := joined { «at» := i.data }
       IO.println s!"image {control c} {i.place.x} {i.place.y} {i.place.w} {i.place.h} {i.interlaced} {i.table} {i.colors} {i.bits} {i.data}"

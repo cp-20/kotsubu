@@ -1,6 +1,7 @@
 /* What the strings of LZW codes have to be, for the proofs of ../../gif-lzw.h.
  *
- * lzw_says() is step() in ../Spec/LzwPlaces.lean, line by line, and lzw_says_begin() is begin().
+ * lzw_says() is step() in ../Spec/LzwPlaces.lean, and lzw_says_begin() is begin(). lean.mjs translates
+ * these functions, and ../Spec/LzwSame.lean proves that they are the same.
  * lzw_says_block() joins the sub-blocks of a file to the data of this program, like Join.step() in
  * ../Spec/GifPlaces.lean.
  * The reader calls them where it starts, and once for each code and each sub-block. The compiler
@@ -112,12 +113,19 @@ lzw_says_gone(uint32_t n)
 }
 
 /* The code with w bits from this bit on */
-#define LZW_CODE_AT(p, bit, w) (((unsigned) ((p)[(bit) / 8] | (p)[(bit) / 8 + 1] << 8 | (p)[(bit) / 8 + 2] << 16) >> (bit) % 8) & ((1u << (w)) - 1))
+#define LZW_CODE_AT(p, bit, w) ((((unsigned) (p)[(bit) / 8] | (unsigned) (p)[(bit) / 8 + 1] << 8 | (unsigned) (p)[(bit) / 8 + 2] << 16) >> (bit) % 8) & ((1u << (w)) - 1))
 /* lzw_flat has the bytes of the data that are not gone. */
 #define LZW_BYTES (any_byte < 0 || (uint32_t) any_byte < said.gone || (uint32_t) any_byte >= said.size || lzw_flat[any_byte - said.gone] == said.byte)
-/* The code is there. */
+/* It has room for them, and the next bit is there. */
+#define LZW_WINDOW (said.bit >= 8ull * said.gone && said.gone <= said.size && said.size - said.gone <= LZW_FILLED)
 #define LZW_BIT ((uint32_t) (said.bit - 8ull * said.gone))
 #define LZW_NEXT LZW_CODE_AT(lzw_flat, LZW_BIT, said.w)
+
+static uint32_t
+lzw_says_code(void)
+{
+	return LZW_NEXT;
+}
 
 static void
 lzw_says(void)
@@ -129,8 +137,8 @@ lzw_says(void)
 		said.status = LZW_SHORTER;
 		return;
 	}
-	__CPROVER_assert(LZW_BYTES, "the code comes from the joined bytes");
-	const uint32_t code = LZW_NEXT;
+	__CPROVER_assert(LZW_WINDOW && LZW_BYTES, "the code comes from the joined bytes");
+	const uint32_t code = lzw_says_code();
 	if (code == said.clear) {
 		said.bit += said.w;
 		said.n = said.clear + 1;

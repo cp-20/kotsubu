@@ -875,7 +875,7 @@ static int
 skip_blocks(const uint8_t *data, int size, int at)
 PROMISE(
 	needs(size >= 0 && size <= GIF_LARGEST && object(data, size) && at >= 0 && at <= GIF_LARGEST + 2)
-	needs(WALK_FILE(data, size) && (WALK_LOST || (IN_PARTS && walk.at == (uint32_t) at)))
+	needs(WALK_FILE(data, size) && (WALK_LOST || (IN_PARTS && walk.at == (uint32_t) at && !walk.scans)))
 	writes(walk.status, walk.at, walk.images)
 	gives(returned > at && returned <= GIF_LARGEST + 256)
 	gives(WALK_LOST || (before(walk.status) != WALK_DAMAGED && walk.status == WALK_BLOCK && walk.at == (uint32_t) returned &&
@@ -893,7 +893,7 @@ PROMISE(
 		walk_part(data, size);
 		at += data[at] + 1;
 	}
-	walk_part(data, size);
+	walk_end(data, size);
 	return at + 1;
 }
 
@@ -912,7 +912,7 @@ PROMISE(
 	gives(returned || (NO_COLOR(g->header.control.transparent) && (WALK_LOST || walk.image.table <= GIF_LARGEST)))
 	gives(returned || WALK_LOST || WALK_EMPTY || g->header.pixels != 0)
 	gives(before(walk.status) != WALK_DAMAGED || WALK_LOST)
-	gives(WALK_LOST || (WALK_SAME && (returned ? REFUSED(g, data, size) : walk.status == WALK_IMAGE && walk.at == walk.image.data && WALK_USUAL(walk.control) &&
+	gives(WALK_LOST || (WALK_SAME && (returned ? REFUSED(g, data, size) : walk.status == WALK_IMAGE && walk.at == walk.image.data && !walk.scans && WALK_USUAL(walk.control) &&
 		SAME_HEADER(g->header) && whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->pixels == GIF_RGBA)))))
 	gives(returned || (g->header.data <= size && (g->header.pixels == 0 || (g->header.bits >= 1 && g->header.bits <= LZW_INDEX))))
 )
@@ -923,7 +923,7 @@ PROMISE(
 	(void) product(0, 0);
 	while (size - at > 10 && data[at] == 0x21)
 	LOOP(
-		writes(at, h->control, walk.status, walk.at, walk.images, walk.control)
+		writes(at, h->control, walk.status, walk.at, walk.from, walk.images, walk.control)
 		keeps(at >= 0 && at <= GIF_LARGEST + 256 && h->control.transparent >= -1 && h->control.transparent <= 255)
 		keeps(WALK_LOST || (walk.status == WALK_BLOCK && walk.at == (uint32_t) at && walk.images == entered(walk.images) && SAME_CONTROL(h->control, walk.control)))
 		keeps(entered(walk.status) != WALK_DAMAGED || WALK_LOST)
@@ -931,7 +931,7 @@ PROMISE(
 	)
 	{
 		const uint8_t *const p = data + at;
-		walk_step(data, size);
+		walk_block(data, size);
 		if (p[1] == 0xf9) {
 			h->control.delay = little(p + 4);
 			h->control.transparent = p[3] & 1 ? p[6] : -1;
@@ -945,7 +945,7 @@ PROMISE(
 	}
 	if (size - at < 12 || data[at] != 0x2c)
 		return 422;
-	walk_step(data, size);
+	walk_block(data, size);
 	const uint8_t *const p = data + at;
 	const Rect r = { little(p + 1), little(p + 3), little(p + 5), little(p + 7) };
 	if (r.x + r.w > g->width || r.y + r.h > g->height)
