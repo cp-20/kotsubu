@@ -89,6 +89,19 @@ test("only the code without promises is there for the list of calls", () => {
     assert.equal(source.promise("first", "__CPROVER_requires"), " __CPROVER_requires ( n > LEFT )");
 });
 
+test("functions of other files only count if they have a promise, and unknown functions keep their declaration", () => {
+    const source = new Source(`# 1 "b.h"
+int __CPROVER_uninterpreted_f(int a);
+static int g(int a) __CPROVER_requires(__CPROVER_uninterpreted_f(a)) { return a; }
+static int h(int a) { return a; }
+# 1 "a.c"
+int k(void) { return g(1) + h(2); }
+`), { functions, promised } = source.used(name => name === "a.c");
+    assert.deepEqual([...functions].sort(), [["g", "b.h"], ["k", "a.c"]]);
+    assert.deepEqual(promised, ["g"]);
+    assert.ok(source.slice("k();", new Set(["g"])).includes("int __CPROVER_uninterpreted_f(int a);"));
+});
+
 /** What the parser says about promises with these conditions */
 const promising = (...gives) => `# 7 "x.c"\nint f(int n)${gives.map(g => ` __CPROVER_ensures(${g.replaceAll("returned", "__CPROVER_return_value")})`).join("")};\n`;
 

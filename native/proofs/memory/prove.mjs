@@ -41,7 +41,14 @@
 // - "products" is for small facts about products (see lines.h), which z3 proves.
 // - "z3" proves everything with z3, and each promise and keeps() on its own. That is much better for
 //   what tables contain, and much slower for most other functions.
+// - "no-tables" is for functions that don't look into large tables, although they mention numbers from anything(), and for
+//   those with an array of structures in an array, such as codes[k].limit[n], where CBMC stops with "unexpected array
+//   expression" otherwise. "tables" is for the opposite: functions that read from a large array without such numbers.
+// - "flat-tables" turns tables into single bits for the solver. That takes a lot of memory, but not the changes of large
+//   parts of a table, which are slow otherwise.
 // - "choose" is for functions that look something up in a large table (see contracts.h).
+// - "known-bytes" is for facts about the bits of a file, which can be anything elsewhere (see jpeg-squares.h).
+// - "any-tables" is for functions that only pass on that the tables for codes are right (see jpeg-codes.h).
 // - "cases X" makes two proofs, with the macro X as 1 and as 0, "cases X:3" also one with 2, and
 //   "cases X Y" one for each combination. That is much faster if promises tell kinds of data
 //   apart. X stands for a condition that doesn't change during the function, and all parts of
@@ -106,7 +113,8 @@ const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null
 const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose"], known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "no-tables", "z3", "formula", "meddles", ...switches];
+const switches = ["values", "any-loads", "bytewise", "products", "choose", "known-bytes", "any-tables"];
+const known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "z3", "no-tables", "tables", "flat-tables", "formula", "meddles", ...switches];
 const formulas = readFileSync(join(native, "test/formulas.mjs"), "utf8");
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
@@ -478,11 +486,11 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     // --arrays-uf-always is much faster for large tables, which have promises with anything(). CBMC then only adds the facts about tables that it finds
     // relevant. If it misses one, it can report a failure that doesn't exist, but it can't miss a real one. That happened for the first keeps() about the
     // table in double_entries() (vp8l-codes.c), which z3 proves, and CaDiCaL too without this option.
-    const z3 = "z3" in extra || "products" in extra, tables = !("z3" in extra) && !("no-tables" in extra) && (await unit.preprocessed()).anything.some(n => mentions.has(n));
-    const command = ["cbmc", ...solver, ...tables ? ["--arrays-uf-always"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
+    const z3 = "z3" in extra || "products" in extra, flat = "flat-tables" in extra, tables = !("z3" in extra || "no-tables" in extra || flat) && ("tables" in extra || (await unit.preprocessed()).anything.some(n => mentions.has(n)));
+    const command = ["cbmc", ...solver, ...tables ? ["--arrays-uf-always"] : flat ? ["--arrays-uf-never"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
     // CBMC adds the facts about what is in memory only when the solver misses them. Most slow proofs take half of the time then, but those with large
     // tables take much longer. That is another way to the same result, so it isn't a part of the key.
-    const lazy = z3 || tables ? [] : ["--refine-arrays"];
+    const lazy = z3 || tables || flat ? [] : ["--refine-arrays"];
 
     // The same words have the same proof. Comments and the numbers of lines don't matter.
     const key = createHash("sha256").update(JSON.stringify([edition, unit.path === faults && prover, await version("cbmc"), z3 && await version("z3"),
@@ -593,7 +601,7 @@ async function main() {
     await pool(units, unit => unit.read(wanted));
     const test = await new Unit(faults).read(), all = new Map(), contained = new Set();
     // Nobody would prove these, but other proofs would rely on them.
-    const lost = units.flatMap(u => [...u.promises].filter(([, p]) => dirname(p.file) === here).map(([name]) => name));
+    const lost = units.flatMap(u => [...u.promises].filter(([name, p]) => dirname(p.file) === here && !u.functions.has(name)).map(([name]) => name));
     if (lost.length) throw new Stop(`Promises in this folder have no proof: ${[...new Set(lost)].join(", ")}`);
     for (const f of readdirSync(join(here, "library")).filter(f => f.endsWith(".c")).sort()) {
         const unit = await new Unit(join(here, "library", f)).read();
