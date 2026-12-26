@@ -544,6 +544,27 @@ PROMISE(
 #undef NEXT
 }
 
+/* The four modes above the macroblock are replaced by the four at its bottom.
+ * The information about the levels is still that of the preceding row.
+ * Meaning: no-tables */
+INLINE void
+mode_column(const Vp8Reader *d, Bools *b, Neighbour *n, uint8_t side[4])
+PROMISE(
+	needs(object(d, sizeof(Vp8Reader)) && BOOLS(b) && object(n, sizeof(*n)) && object(side, 4))
+	writes(READING(b), n->next, bytes(n->modes, 4), bytes(side, 4))
+	gives(PARTITION(b))
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && VP8_MODE_PROBS(d) && VP8_COLUMN_BEGIN(n, side))
+		writes(VP8_ROW_WRITES)
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_COLUMN_END(n, side))
+	)
+)
+{
+	VP8_WORD_MEANS(vp8_says_column(n->modes);)
+	next_modes(d, b, n->modes, side, &n->next);
+	VP8_WORD_MEANS(vp8_says_column_end();)
+}
+
 /* The modes of the next row. All of them are read before its levels, because the code
  * for both doesn't fit into the processor's first cache for code. */
 STEP void

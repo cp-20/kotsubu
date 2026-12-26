@@ -188,9 +188,11 @@ vp8_says_mode_bit(int bit)
 
 anything(any_mode_square);
 #define VP8_MODES_WRITES said_bools, said_word, said_squares, pointer(said_small_row), said_modes
+#define VP8_MODE_BYTE(m) (m)->small[any_mode_square & 15]
+#define VP8_SQUARE_BYTE said_squares.small[any_mode_square & 15]
 #define VP8_ONE_MODE(top, left, m) (said_modes.question == VP8_ALL_MODES && said_modes.segment == (m)->segment && \
 	said_modes.skipped == (m)->skipped && said_modes.brightness == (m)->brightness && said_modes.color == (m)->color && \
-	VP8_EDGES(top, left) && ((m)->brightness != 10 || said_squares.small[any_mode_square & 15] == (m)->small[any_mode_square & 15]) && \
+	VP8_EDGES(top, left) && ((m)->brightness != 10 || VP8_SQUARE_BYTE == VP8_MODE_BYTE(m)) && \
 	every(i, 4, (top)[i] < 10 && (left)[i] < 10))
 
 /* The same column as for the levels. */
@@ -199,3 +201,69 @@ anything(any_column);
 #define VP8_HAS_COLUMN(d) (any_column >= 0 && any_column < (d)->across)
 #define VP8_FULL_ABOVE(d) (d)->above[VP8_HAS_COLUMN(d) ? any_column : 0].full
 #endif
+
+/* A row, with any column watched from its first four inputs to the modes which
+ * the reader leaves there for the levels and for the next row. */
+static struct {
+	int across, at, y;
+	uint8_t top[4], side[4], bottom[4];
+	int segment, skipped, brightness, color, small;
+} said_row;
+
+#define VP8_ROW_INPUT(d) (said_row.across == (d)->across && \
+	whichever(any_column, (d)->across, every(k, 4, (d)->above[any_column].modes[k] == said_row.top[k])))
+#define VP8_ROW_RESULT(m) ((m).segment == said_row.segment && (m).skipped == said_row.skipped && \
+	(m).brightness == said_row.brightness && (m).color == said_row.color && \
+	((m).brightness != 10 || VP8_MODE_BYTE(&(m)) == said_row.small))
+#define VP8_ROW_AT(d, n) (said_row.at == (n) && whichever(any_column, (d)->across, \
+	every(k, 4, (d)->above[any_column].modes[k] == (any_column < (n) ? said_row.bottom[k] : said_row.top[k])) && \
+	(any_column >= (n) || VP8_ROW_RESULT((d)->above[any_column].next))))
+#define VP8_ROW_WRITES VP8_MODES_WRITES, said_row.at, bytes(said_row.side, 4), bytes(said_row.bottom, 4), \
+	said_row.segment, said_row.skipped, said_row.brightness, said_row.color, said_row.small
+#define VP8_COLUMN_BEGIN(n, left) (said_row.at >= 0 && said_row.at < 1024 && \
+	every(j, 4, said_row.side[j] == (left)[j] && (said_row.at != any_column || said_row.top[j] == (n)->modes[j])))
+#define VP8_COLUMN_END(n, left) (said_row.at == before(said_row.at) + 1 && every(j, 4, said_row.side[j] == (left)[j]) && \
+	(before(said_row.at) == any_column ? (VP8_ROW_RESULT((n)->next) && every(l, 4, said_row.bottom[l] == (n)->modes[l])) : \
+	(said_row.segment == before(said_row.segment) && said_row.skipped == before(said_row.skipped) && \
+	said_row.brightness == before(said_row.brightness) && said_row.color == before(said_row.color) && \
+	said_row.small == before(said_row.small) && said_row.bottom[0] == before(said_row.bottom[0]) && \
+	said_row.bottom[1] == before(said_row.bottom[1]) && said_row.bottom[2] == before(said_row.bottom[2]) && \
+	said_row.bottom[3] == before(said_row.bottom[3]))))
+
+/* Copy just these four entries, even when they are in a long row. */
+static void
+vp8_copy_edge(uint8_t to[4], const uint8_t from[4])
+{
+	to[0] = from[0];
+	to[1] = from[1];
+	to[2] = from[2];
+	to[3] = from[3];
+}
+
+static void
+vp8_says_column(const uint8_t up[4])
+{
+	const int x = said_row.at;
+	if (x == any_column)
+		vp8_copy_edge(said_squares.up, said_row.top);
+	else
+		vp8_copy_edge(said_squares.up, up);
+	vp8_copy_edge(said_squares.side, said_row.side);
+	said_squares.count = 0;
+}
+
+static void
+vp8_says_column_end(void)
+{
+	vp8_copy_edge(said_row.side, said_squares.side);
+	if (said_row.at == any_column) {
+		vp8_copy_edge(said_row.bottom, said_squares.up);
+		said_row.segment = said_modes.segment;
+		said_row.skipped = said_modes.skipped;
+		said_row.brightness = said_modes.brightness;
+		said_row.color = said_modes.color;
+		if (said_modes.brightness == 10)
+			said_row.small = VP8_SQUARE_BYTE;
+	}
+	said_row.at++;
+}
