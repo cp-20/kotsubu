@@ -94,7 +94,8 @@ jobs:
     name: "Native code: simd"
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Without any results from before, the proofs alone take up to 100 minutes.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,14 +103,22 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: emscripten
-      # Proofs that passed before for the same code, formulas and tools aren't repeated.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Proofs that passed before for the same code, formulas and tools aren't repeated. That is only for pull requests.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ github.event_name == 'pull_request' }}
         with:
           path: build/native/proven
-          key: simd-${{ github.sha }}
+          key: simd-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: simd-
-      # The proofs for SIMD use all CPUs.
+      - run: echo "::notice::This run repeats all proofs of the native code. Only pull requests use the results of earlier runs."
+        if: ${{ github.event_name != 'pull_request' }}
+      # The proofs for SIMD use all CPUs. If one fails, the next run doesn't repeat the other ones.
       - run: bash scripts/test-native.sh simd
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() }}
+        with:
+          path: build/native/proven
+          key: simd-${{ github.sha }}-${{ github.run_attempt }}
 
   memory:
     name: Memory proofs ${{ matrix.part }} of 8
@@ -128,7 +137,9 @@ jobs:
         with:
           tools: cbmc z3
       # For each proof, a hash of the function and of everything that it needs. If that is still the same, so is the result.
+      # On the main branch and before a release, everything is proven again.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ github.event_name == 'pull_request' }}
         with:
           path: build/native/memory/*/proven
           key: memory-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}

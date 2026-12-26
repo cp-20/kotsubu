@@ -17,6 +17,8 @@ import {
 const TOKEN = /;;[^\n]*|([()])|("(?:[^"\\]|\\.)*")|([^\s()";]+)/g;
 const NAMED = { t: 9, n: 10, r: 13 };
 const STACK = 65536; // emcc's default
+/** Where proofs put what a function gets and makes, far behind everything that belongs to a module */
+export const IN = 0x100000, ABOVE = 0x110000, MORE = 0x120000, OUT = 0x130000, LAST = 0x140000;
 const MOST_ROUNDS = 1 << 18; // of all loops in one run
 
 /** Why nobody can say what the code does */
@@ -352,7 +354,7 @@ export function oneOf(value, end, a, b) {
 let keepsLimits = false;
 
 /** Whether smallerOf() says how large its result can be. join() leaves zeros out because of that, and z3 has to compare to find
- * them again. That is too hard for it in the products of svg_row(), so only the proofs in KEEP_LIMITS do this. */
+ * them again. That is too hard for it in the products of svg_row(), so only proofs with KEEP_LIMITS do this. */
 export function keepLimits(on) {
     keepsLimits = on;
 }
@@ -733,9 +735,11 @@ class Branch {
     }
 }
 
-/** The functions and the static data of a module. The text comes from wasm-dis, and the map from the linker. */
+/** The functions and the static data of a module. The text comes from wasm-dis, and the map from the linker. seen has the
+ * functions that somebody got from function(), because the result of a proof depends on these. */
 export class Module {
-    functions = new Map();
+    #functions = new Map();
+    seen = new Set();
     globals = new Map();
     data = new Map();
     table = new Map();
@@ -745,7 +749,7 @@ export class Module {
     constructor(text, map = "") {
         for (const item of parse(text).slice(2)) {
             const [kind, name] = item;
-            if (kind === "func" && item.length > 1 && Array.isArray(item.at(-1))) this.functions.set(name, item.slice(2));
+            if (kind === "func" && item.length > 1 && Array.isArray(item.at(-1))) this.#functions.set(name, item.slice(2));
             else if (kind === "global") this.globals.set(name, number(item[3][1]));
             else if (kind === "data" || kind === "elem") {
                 const start = number(item.find(x => Array.isArray(x) && String(x[0]).endsWith(".const"))[1]);
@@ -763,6 +767,15 @@ export class Module {
             else if (variable) this.variables.set(variable[1], place);
         }
     }
+
+    /** The parameters, variables and instructions of a function */
+    function(name) {
+        this.seen.add(name);
+        return this.#functions.get(name);
+    }
+
+    /** All functions with their names, for what isn't part of a proof */
+    get all() { return [...this.#functions]; }
 }
 
 /** Whether an instruction only changes variables, with all that is in it */
@@ -813,7 +826,6 @@ export class Machine {
 
     constructor(module, decisions = []) {
         this.module = module;
-        this.functions = module.functions;
         this.globals = new Map(module.globals);
         this.decisions = [...decisions];
     }
@@ -1011,7 +1023,7 @@ export class Machine {
     }
 
     call(name, ...values) {
-        const body = this.functions.get(name), other = this.replaced[name.slice(1)];
+        const body = this.module.function(name), other = this.replaced[name.slice(1)];
         if (other) {
             this.isReal = false;
             const result = other(...values) ?? null;
@@ -1145,7 +1157,7 @@ export class Machine {
     kindOf([name, ...rest]) {
         if (name === "local.get" || name === "local.tee") return this.kinds.get(rest[0]);
         if (name === "select") return this.kindOf(rest[0][0] === "result" ? rest[1] : rest[0]);
-        if (!name.includes(".")) return (name === "call" ? this.functions.get(rest[0]) : rest).find(x => x[0] === "result")[1];
+        if (!name.includes(".")) return (name === "call" ? this.module.function(rest[0]) : rest).find(x => x[0] === "result")[1];
         const [shape, operation] = name.split("."), isVector = shape.includes("x");
         if (!isVector && (COMPARE[operation] || COMPARE_FLOATS[operation]) || ["eqz", "any_true", "all_true", "bitmask"].includes(operation)) return "i32";
         if (operation.startsWith("extract_lane")) return { i8x16: "i32", i16x8: "i32" }[shape] ?? shape.slice(0, 3);

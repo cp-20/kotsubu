@@ -19,12 +19,11 @@
 import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
-import { LANES, absolute, extended, join, lowest, split, term } from "./symbolic.mjs";
+import { ABOVE, IN, LANES, LAST, MORE, OUT, absolute, extended, join, lowest, split, term } from "./symbolic.mjs";
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute,
 } from "./z3.mjs";
 
-export const IN = 0x100000, ABOVE = 0x110000, MORE = 0x120000, OUT = 0x130000, LAST = 0x140000;
 export const CLOSE = 0.5001; // How far a rounded number may be away: a tiny bit more than half, because factors or floats aren't exact
 
 export const PROOFS = [];
@@ -40,19 +39,19 @@ export const casesOf = (subject, cases, f, name = f.name) => cases.map(values =>
 
 export const RELIES = [];
 
-/** Proofs that need to know how large the smaller one of two numbers can be, see keepLimits() in symbolic.mjs */
-export const KEEP_LIMITS = new Set(["lossy_submode"]);
+/** With this, a proof knows how large the smaller one of two numbers can be, see keepLimits() in symbolic.mjs. */
+const KEEP_LIMITS = "keep limits";
 
 /** Cases in parts, because the memory of z3 is too small for all ways of one together. Each part goes through all ways, but
  * proves only its own ones: the first part the ways 0, count, 2 * count and so on. */
 const inParts = (count, cases) => cases.flatMap(values => many(count, i => Object.assign([...values], { part: [i, count] })));
 
 /** Run a function for each case. It gets what it needs to execute a function of the subject. It yields pairs of results
- * and formulas, or conditions. There can be relies() in front of it. */
+ * and formulas, or conditions. There can be KEEP_LIMITS and relies() in front of it. */
 function proof(subject, cases, ...rest) {
-    const f = rest.pop();
-    PROOFS.push(...casesOf(subject, cases, f));
-    for (const code of rest) RELIES.push([f.name, ...code]);
+    const f = rest.pop(), limits = rest.includes(KEEP_LIMITS);
+    PROOFS.push(...casesOf(subject, cases, f).map(x => ({ ...x, limits })));
+    for (const code of rest) if (code !== KEEP_LIMITS) RELIES.push([f.name, ...code]);
 }
 
 /** A proof is only useful as long as a file of the package has this text, whatever its spaces are. */
@@ -2631,7 +2630,7 @@ const limitedSquares = (a, b) => Sum(zip(a, b.map(y => lowest(y, 8))).map(([x, y
 }));
 
 // The mode with the smallest error, which also has a price for each one. The four lowest bits of these numbers are the mode.
-proof("LOSSY", [[]], function* lossy_submode(execute) {
+proof("LOSSY", [[]], KEEP_LIMITS, function* lossy_submode(execute) {
     const prepare = m => {
         surroundings(m);
         m.source = samples(m, "s", ABOVE, 16);

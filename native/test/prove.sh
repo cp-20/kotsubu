@@ -7,20 +7,22 @@
 #   prove.sh           everything
 #   prove.sh ways      only whether all proofs together go everywhere
 #   prove.sh tools     only what checks our tools
+#   prove.sh slices    only the test of what repeats a proof
 #   prove.sh twins     only the assembly
 #   prove.sh NAME...   only these functions of formulas.mjs
 #
 # It uses all CPUs that it may run on, see taskset, and up to 3 GB for each.
-# Everything takes more than two hours of CPU time. Proofs are repeated only if
-# something has changed: the compiled code, the formulas or the tools. Delete
-# proven/ in the build directory to repeat all of them.
+# Everything takes more than two hours of CPU time. A proof is repeated only if
+# something has changed that it uses: the compiled functions that it runs, its
+# formulas (see slices.mjs) or our tools. Delete proven/ in the build directory
+# to repeat all of them, as CI does on the main branch.
 export ANY_CPUS=1 BUILD_DIR=${BUILD_DIR:-$(cd "$(dirname "$0")/../.." && pwd)/build/native}
 source "$(dirname "$0")/../complete/env.sh"
 tmp=${KERNELS:-$(mktemp -d)}
 [[ ${KERNELS:-} ]] || trap 'rm -rf -- "$tmp"' EXIT
 binaryen=$(dirname "$(readlink -f "$(command -v emcc)")")/../bin
 export tmp binaryen
-mkdir -p "$tmp"/{tools,twins,proofs} "$BUILD_DIR/proven"
+mkdir -p "$tmp"/{tools,twins,proofs,slices} "$BUILD_DIR/proven"
 export PROVEN=$BUILD_DIR/proven/proven.json
 
 # Like in compact.sh, the functions of the package stay apart. The map has the
@@ -42,56 +44,65 @@ compile_all() { # DIRECTORY SUBJECT...
     printf '%s\n' "${@:2}" | xargs -P "$(nproc)" -I{} bash -euo pipefail -c "compile $1 {}"
 }
 
-# The programs and our tools, for all of which a result is right
-versions() {
-    cat test/{terms,ranges,instructions,symbolic,reals,fraction,random,z3,pool,worker,prove,formulas,faults,replay,definitions}.mjs test/definitions.txt
-    node -p 'process.version + require("z3-solver/package.json").version'
-    emcc --version
-}
-tools() {
-    node test/vectors.mjs
-    local key
-    key=$(versions | sha256sum)
-    if [[ $(cat "$BUILD_DIR/proven/tools" 2> /dev/null) == "$key" ]]; then
-        echo "The tools and what checks them are the same as the last time."
+# Run something, unless it was right before with the same programs and data.
+once() { # NAME "PROGRAM..." "DATA..." COMMAND...
+    local used versions key
+    # Each on its own, so that prove.sh ends if one of them fails.
+    used=$(node test/slices.mjs $2)
+    versions=$(node -p 'process.version + require("z3-solver/package.json").version' && emcc --version)
+    key=$( (echo "$used $versions" && cat /dev/null $3 | sed "s|$tmp||g") | sha256sum)
+    if [[ $(cat "$BUILD_DIR/proven/$1" 2> /dev/null) == "$key" ]]; then
+        echo "$1: everything is the same as the last time."
         return
     fi
-    node test/ranges.mjs
-    node test/terms.mjs
+    "${@:4}"
+    echo "$key" > "$BUILD_DIR/proven/$1"
+}
+instructions() {
     node test/instructions.mjs "$tmp/tools"
     "$binaryen/wasm-as" -all "$tmp/tools/PROGRAMS.wat" -o "$tmp/tools/PROGRAMS.wasm"
     node test/replay.mjs "$tmp/tools"
-    node test/definitions.mjs
-    echo "$key" > "$BUILD_DIR/proven/tools"
+}
+# Some quick proofs. Two share their compiled module, and two others also a formula.
+FEW="resize_half(1, 1, 'hidden');resize_columns(1, 1, 2, 2);png_rows(2, 8, 1, (4), 'waits');jpeg_reduce(2, 0.5001);lossy_prediction('DC');lossy_submode"
+export FEW
+slices() {
+    local titles subjects
+    IFS=';' read -ra titles <<< "$FEW"
+    read -ra subjects <<< "$(node test/prove-all.mjs --subjects "${titles[@]}")"
+    compile_all slices FAULTS "${subjects[@]}"
+    SLICES=$tmp/slices node --test --test-reporter=dot test/slices.test.mjs
+}
+tools() {
+    node test/vectors.mjs
+    slices
+    once ranges ranges.mjs "" node test/ranges.mjs
+    once terms terms.mjs "" node test/terms.mjs
+    once instructions "instructions.mjs replay.mjs" "" instructions
+    once definitions definitions.mjs "" node test/definitions.mjs
+}
+both_twins() {
+    node test/twins.mjs "$tmp/twins"
+    node test/replay.mjs "$tmp/twins"
 }
 twins() {
     compile_all twins {MISTAKES,MOVED,IN_ZLIB,IN_LANES,IN_COEFFICIENTS,IN_SYMBOLS}{,_C}
     node test/twins.mjs --sources
-    local key
-    key=$( (versions
-        cat test/twins.mjs
-        cat "$tmp"/twins/*.{wat,map} | sed "s|$tmp||g") | sha256sum)
-    if [[ $(cat "$BUILD_DIR/proven/twins" 2> /dev/null) == "$key" ]]; then
-        echo "The assembly and its C code are the same as the last time."
-        return
-    fi
-    node test/twins.mjs "$tmp/twins"
-    node test/replay.mjs "$tmp/twins"
-    echo "$key" > "$BUILD_DIR/proven/twins"
+    once twins "twins.mjs replay.mjs" "$(echo "$tmp"/twins/*.{wat,map})" both_twins
 }
 compile_proofs() { # NAME...
     local subjects
-    read -ra subjects <<< "$(node test/prove.mjs --subjects "$@")"
+    read -ra subjects <<< "$(node test/prove-all.mjs --subjects "$@")"
     compile_all proofs FAULTS "${subjects[@]}"
 }
 ways() {
     compile_proofs
-    node test/prove.mjs --ways "$tmp/proofs"
+    node test/prove-all.mjs --ways "$tmp/proofs"
 }
 proofs() { # NAME...
     local failed=0
     rm -f "$tmp"/proofs/{runs.json,proven.json,refused.txt}
-    node test/prove.mjs "$tmp/proofs" "$@" || failed=1
+    node test/prove-all.mjs "$tmp/proofs" "$@" || failed=1
     # Nothing was executed if a fault in faults.mjs was accepted.
     [[ -e $tmp/proofs/runs.json ]] || return 1
     node test/replay.mjs "$tmp/proofs"
@@ -107,7 +118,7 @@ refusals() {
 
 failed=0
 if [[ $# != 0 ]]; then
-    if [[ $1 == ways || $1 == tools || $1 == twins ]]; then
+    if [[ $1 =~ ^(ways|tools|slices|twins)$ ]]; then
         "$1"
         exit
     fi

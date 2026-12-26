@@ -3,9 +3,10 @@
 //
 // The functions are in faults.c. Fault 0 is always the right code, which has to be accepted with the same formula. Some
 // formulas are wrong instead.
-import { ABOVE, CLOSE, IN, OUT, alphaOfFour, byte, casesOf, chosen, colorsOfFour, inPairs, low8, many, meanColor, sameExcept, samples, signed, unfiltered, whole, zip } from "./formulas.mjs";
+import { CLOSE, alphaOfFour, byte, casesOf, chosen, colorsOfFour, inPairs, low8, many, meanColor, sameExcept, samples, signed, unfiltered, whole, zip } from "./formulas.mjs";
 import { Fraction } from "./fraction.mjs";
 import { Assumption, Near, Real, Weighted, cosine } from "./reals.mjs";
+import { ABOVE, IN, OUT } from "./symbolic.mjs";
 import { BitVecVal, Extract, If, LShR, Sum, UDiv, UGT, ULT, ZeroExt, simplify, substitute } from "./z3.mjs";
 
 export const FAULTS = [];

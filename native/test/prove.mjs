@@ -1,11 +1,7 @@
-// Prove for all samples that functions of the package compute what formulas.mjs says.
+// Prove for all samples that functions of the package compute what formulas.mjs says. prove-all.mjs runs all of these proofs.
 //
-//     prove.mjs DIRECTORY [NAME...]
-//     prove.mjs --subjects [NAME...]    which subjects of kernels.c this needs
-//     prove.mjs --ways DIRECTORY        only whether all proofs together go everywhere
-//
-// The directory has these as text, from wasm-dis, and maps of their static variables, from the linker. A proof is about
-// the compiled code, for the sizes used here. It shows that
+// A directory has the subjects of kernels.c as text, from wasm-dis, and maps of their static variables, from the linker. A
+// proof is about the compiled code, for the sizes used here. It shows that
 //
 // - every result is what its formula says, for all inputs,
 // - there is a formula for each byte that the function writes, except for those which formulas.mjs calls scratch. So it
@@ -28,23 +24,15 @@
 // examples then have to be as near as it says.
 //
 // twins.mjs uses this file, too, to compare assembly with C code.
-//
-// prove.sh keeps proven.json. Proofs in there aren't repeated as long as the compiled code of their subject, all
-// formulas and these tools stay the same.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join as path } from "node:path";
+import { readFileSync } from "node:fs";
 import { receiveMessageOnPort } from "node:worker_threads";
-import { FAULTS, UNSEEN } from "./faults.mjs";
-import { ABOVE, IN, KEEP_LIMITS, LAST, MORE, OUT, PROOFS, RELIES } from "./formulas.mjs";
 import { KNOWN } from "./instructions.mjs";
-import { NEVER, TESTED } from "./never.mjs";
-import { answers } from "./pool.mjs";
 import * as random from "./random.mjs";
 import { Meaning, Near, Unclear } from "./reals.mjs";
-import { Machine, Module, Stuck, isKnown, join, keepLimits, most, run, setRange, span, split, term } from "./symbolic.mjs";
+import { ABOVE, IN, LAST, MORE, Machine, Module, OUT, Stuck, isKnown, join, keepLimits, most, run, setRange, span, split, term } from "./symbolic.mjs";
 import {
-    And, BitVec, BitVecVal, BoolVal, Concat, Const, Extract, FreshConst, If, Not, Op, Solver, ULE, VERSION, cache, forget, isTerm, isFalse, isTrue, onlyBits, simplify, substitute, ZeroExt,
+    And, BitVec, BitVecVal, BoolVal, Concat, Const, Extract, FreshConst, If, Not, Op, Solver, ULE, cache, forget, isTerm, isFalse, isTrue, onlyBits, simplify, substitute, ZeroExt,
 } from "./z3.mjs";
 
 export const LIMIT = 100_000_000; // steps of z3 for each question: a minute or so, 6 times what the hardest one needs
@@ -642,13 +630,14 @@ function prove(module, name, f, values) {
     return { proof, groups };
 }
 
-/* ---- Everything ---- */
+/* ---- Ways through the code ---- */
 
-/** All instructions that decide where to go: their function, a number, the ways that need a proof, and what they depend
- * on */
+/** All instructions that decide where to go: their function, their number in it, the ways that need a proof, and what they
+ * depend on */
 export function branches(module) {
     const found = new Map();
-    for (const [name, body] of module.functions) {
+    for (const [name, body] of module.all) {
+        let count = 0;
         // sizes has the variables that belong to flags, see sizeIn().
         const sizes = new Map(), enter = items => items.forEach((item, i) => {
             if (!Array.isArray(item)) return;
@@ -656,10 +645,10 @@ export function branches(module) {
                 let ways = item[0] === "br_table" ? new Set(item.slice(1).filter(x => typeof x === "string")) : new Set([true, false]);
                 const parts = item.slice(1).filter(x => Array.isArray(x) && x[0] !== "result");
                 const [condition, after] = item[0] === "if" ? [parts[0], parts[1].slice(1)] : [parts.at(-1), items.slice(i + 1)];
-                const count = after[0]?.at(-1), size = sizeIn(condition, sizes);
+                const length = after[0]?.at(-1), size = sizeIn(condition, sizes);
                 // The other way only skips zero bytes.
-                if (["memory.copy", "memory.fill"].includes(after[0]?.[0]) && count[0] === "local.get" && count[1] === size) ways = new Set([item[0] === "if"]);
-                found.set(item, [name, found.size, ways, condition]);
+                if (["memory.copy", "memory.fill"].includes(after[0]?.[0]) && length[0] === "local.get" && length[1] === size) ways = new Set([item[0] === "if"]);
+                found.set(item, [name, count++, ways, condition]);
             }
             enter(item);
             if (item[0] !== "local.set" && item[0] !== "local.tee") return;
@@ -702,6 +691,8 @@ export function* unseen(ways) {
     }
 }
 
+/* ---- One proof ---- */
+
 const MODULES = new Map();
 let directory;
 
@@ -716,14 +707,18 @@ export function moduleOf(subject) {
 }
 
 /** One proof in a thread of its own: either why it's refused, or how many results there are, its time in seconds, the runs
- * for replay.mjs, and the ways that it has seen. For the kind "ways", it's only these. */
-export function work({ kind, number }, folder) {
+ * for replay.mjs, the ways that it has seen, and the functions that it has looked at. For the kind "ways", it's only the
+ * ways. file: where the formulas of this proof are, and nothing else (see slices.mjs). */
+export async function work({ kind, file, title }, folder) {
     useDirectory(folder);
-    const { title, subject, name, f, values } = (kind === "fault" ? FAULTS : PROOFS)[number];
+    const { PROOFS, FAULTS } = await import(file), found = (FAULTS ?? PROOFS).filter(x => x.title === title);
+    if (found.length !== 1) throw new Error(`${file} has ${found.length} proofs with the name ${title}`);
+    const [{ subject, name, f, values, limits = false }] = found;
     random.seed(title);
     forget();
-    keepLimits(KEEP_LIMITS.has(f.name));
+    keepLimits(limits);
     const module = moduleOf(subject), start = process.threadCpuUsage();
+    module.seen.clear();
     try {
         // Nothing leads to a way without an example.
         const waysIn = machines => waysOf(subject, machines.filter(machine => machine.rehearsals.length));
@@ -731,7 +726,7 @@ export function work({ kind, number }, folder) {
         const { proof, groups } = prove(module, name, f, values), machines = groups.flat(), runs = machines.flatMap(machine => recorded(machine, subject));
         checkWrites(f, values, groups);
         const { user, system } = process.threadCpuUsage(start);
-        return { results: proof.length, seconds: (user + system) / 1e6, runs, ways: waysIn(machines) };
+        return { results: proof.length, seconds: (user + system) / 1e6, runs, ways: waysIn(machines), called: [...module.seen].sort() };
     } catch (reason) {
         // z3 has no memory left, or something like that. Nobody can use this thread anymore.
         if (reason instanceof WebAssembly.RuntimeError) throw reason;
@@ -740,166 +735,3 @@ export function work({ kind, number }, folder) {
         return { refused: `${title}: ${isUsual ? reason.message : reason.stack}`.slice(0, 2000) };
     }
 }
-
-/** A pattern where * is anything, and ? any character */
-const patternOf = text => new RegExp(`^${text.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*").replaceAll("?", ".")}$`, "s");
-
-/** Whether all proofs together go everywhere, and never.mjs names the other ways */
-function checkWays(ways) {
-    const open = [...unseen(ways)], named = new Set(), problems = [];
-    // Each of the functions has to need it, not only one of them.
-    for (const [names, pattern] of NEVER) {
-        for (const name of names.split(" ")) {
-            const found = open.filter(([other, way]) => other === name && patternOf(pattern).test(way));
-            found.forEach(item => named.add(item));
-            if (!found.length) problems.push(`never.mjs has ${pattern} for ${name}, but nothing like that is left.`);
-        }
-    }
-    for (const [name, , patterns] of TESTED) {
-        for (const [pattern, { length }] of Map.groupBy(patterns, x => x)) {
-            const found = open.filter(([other, way]) => other === name && patternOf(pattern).test(way.replace(/\$\d+/g, "$")));
-            found.forEach(item => named.add(item));
-            if (found.length !== length) problems.push(`never.mjs has ${pattern} for ${name} ${length} times, but the code has it ${found.length} times.`);
-        }
-    }
-    problems.push(...open.filter(item => !named.has(item)).map(([name, way]) => `${name}: no proof goes where this is ${way}`.slice(0, 300)));
-    problems.forEach(problem => console.log(problem));
-    return !problems.length;
-}
-
-function stop(reason) {
-    console.error(reason);
-    process.exit(1);
-}
-
-/** Everything in faults.mjs has to have the right answer. */
-async function checkFaults() {
-    const ways = [];
-    for await (const [number, answer] of answers(import.meta.url, FAULTS.map((_, number) => ({ kind: "fault", number })), directory)) {
-        const { reason, title } = FAULTS[number];
-        if (reason === null ? answer.refused : !answer.refused?.includes(reason)) {
-            stop(`faults.mjs says about ${title} "${reason ?? "this is right"}", but the answer was ${answer.refused ?? `${answer.results} results`}`);
-        }
-        ways.push(...answer.ways ?? []);
-    }
-    const names = new Set([...unseen(ways)].map(([name]) => name));
-    if (!UNSEEN.every(name => names.has(name))) stop(`${UNSEEN} in faults.mjs has a way that no proof goes, and nobody has noticed it`);
-    console.log(`${FAULTS.filter(({ reason }) => reason !== null).length} wrong functions and formulas are refused.`);
-}
-
-/** The code that some formulas rely on */
-function checkSources() {
-    const plain = text => text.replace(/\s+/g, "");
-    for (const [name, file, text] of RELIES) {
-        if (!plain(readFileSync(path(import.meta.dirname, "..", file), "utf8")).includes(plain(text))) stop(`${name} in formulas.mjs is only right if ${file} has this: ${text}`);
-    }
-}
-
-/** What earlier runs have proven: for each proof, what that depended on, its time, how many results it has, and the ways
- * that it has seen */
-class Proven {
-    static FAULTS = "faults.mjs";
-    #keys = new Map();
-
-    constructor(file) {
-        this.entries = file && existsSync(file) ? JSON.parse(readFileSync(file)) : {};
-        const tools = ["prove", "formulas", "symbolic", "reals", "fraction", "random", "z3", "pool", "worker", "instructions", "faults", "replay"];
-        this.tools = [VERSION, process.version, ...tools.map(name => readFileSync(path(import.meta.dirname, `${name}.mjs`)))];
-    }
-
-    key(subject) {
-        if (!this.#keys.has(subject)) {
-            const hash = createHash("sha256");
-            // The map has the paths of its files, which may be temporary.
-            const files = ["wat", "map"].map(kind => readFileSync(`${directory}/${subject}.${kind}`, "latin1").replaceAll(directory, ""));
-            for (const part of [...this.tools, ...files]) hash.update(createHash("sha256").update(part).digest());
-            this.#keys.set(subject, hash.digest("hex"));
-        }
-        return this.#keys.get(subject);
-    }
-
-    /** The entry if nothing has changed since then */
-    get(name, subject) {
-        const entry = this.entries[name];
-        return entry?.key === this.key(subject) ? entry : null;
-    }
-
-    add(name, subject, { seconds = 0, results = 0, ways = [] } = {}) {
-        this.entries[name] = { key: this.key(subject), seconds, results, ways };
-    }
-
-    /** How long a proof took the last time */
-    seconds(name) {
-        return this.entries[name]?.seconds ?? Infinity;
-    }
-
-    write() {
-        const names = new Set([Proven.FAULTS, ...PROOFS.map(({ title }) => title)]);
-        writeFileSync(`${directory}/proven.json`, JSON.stringify(Object.fromEntries(Object.entries(this.entries).filter(([name]) => names.has(name)))));
-    }
-}
-
-/** The ways that these proofs go */
-async function waysOfAll(proofs) {
-    const ways = [], refused = [];
-    for await (const [, answer] of answers(import.meta.url, proofs.map(({ number }) => ({ kind: "ways", number })), directory)) {
-        if (answer.refused) refused.push(answer.refused);
-        else ways.push(...answer.ways);
-    }
-    // All at once: this takes minutes.
-    if (refused.length) stop(refused.join("\n"));
-    return ways;
-}
-
-async function main([folder, ...names]) {
-    const onlyWays = folder === "--ways";
-    if (onlyWays) folder = names.shift();
-    const proofs = PROOFS.map((proof, number) => ({ ...proof, number })).filter(({ title, name }) => !names.length || names.includes(title) || names.includes(name));
-    if (!proofs.length) stop("There is no such proof.");
-    if (folder === "--subjects") return console.log([...new Set(proofs.map(({ subject }) => subject))].sort().join(" "));
-    useDirectory(folder);
-    checkSources();
-    const before = new Proven(process.env.PROVEN), ways = [], runs = [], totals = new Map(), todo = [];
-    const refused = [];
-    for (const proof of proofs) {
-        const found = before.get(proof.title, proof.subject);
-        if (found) ways.push(...found.ways);
-        else todo.push(proof);
-    }
-    if (todo.length < proofs.length) console.log(`${proofs.length - todo.length} cases are proven already for the same code and formulas.`);
-    // Start with the slowest ones, so that no CPU has to wait for them at the end.
-    todo.sort((a, b) => before.seconds(b.title) - before.seconds(a.title) || 0);
-    for (const { name } of todo) totals.set(name, { left: (totals.get(name)?.left ?? 0) + 1, cases: 0, refused: 0, results: 0, seconds: 0 });
-    if (onlyWays) {
-        if (!checkWays([...ways, ...await waysOfAll(todo)])) stop("So nothing was proven. More cases in formulas.mjs can go there, or never.mjs says why nothing does.");
-        return console.log("The proofs together go each way of the code.");
-    }
-    if (!before.get(Proven.FAULTS, "FAULTS")) {
-        await checkFaults();
-        before.add(Proven.FAULTS, "FAULTS");
-    }
-    for await (const [i, answer] of answers(import.meta.url, todo.map(({ number }) => ({ kind: "proof", number })), folder)) {
-        const { title, subject, name } = todo[i], total = totals.get(name);
-        total.left--;
-        total.cases++;
-        if (answer.refused) {
-            console.log(answer.refused);
-            refused.push(answer.refused);
-            total.refused++;
-        } else {
-            before.add(title, subject, answer);
-            total.results += answer.results;
-            total.seconds += answer.seconds;
-            runs.push(...answer.runs);
-            ways.push(...answer.ways);
-        }
-        if (!total.left) console.log(total.refused ? `${name}: ${total.refused} of ${total.cases} cases REFUSED` : `${name}: ${total.cases} cases, ${total.results} results, ${total.seconds.toFixed(1)} s`);
-    }
-    before.write();
-    writeFileSync(`${folder}/runs.json`, JSON.stringify(runs));
-    // prove.sh repeats this at its end. Nobody knows which ways the refused cases go, so there is nothing to say about that.
-    writeFileSync(`${folder}/refused.txt`, refused.length ? `REFUSED cases: ${refused.length}\n${refused.map(text => `${text.slice(0, 300)}\n`).join("")}` : "");
-    process.exitCode = refused.length || (!names.length && !checkWays(ways)) ? 1 : 0;
-}
-
-if (import.meta.main) await main(process.argv.slice(2));

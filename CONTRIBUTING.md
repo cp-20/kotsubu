@@ -175,13 +175,20 @@ samples miss a mistake that needs a rare combination of them.
   [planted.mjs](native/proofs/memory/planted.mjs) does. A refusal only counts if
   the same run accepts the code without the mistake, with the same options:
   something else could be wrong, too.
-- Before each merge, run `npm run test:memory` on the merged state, and not only
-  the proofs of the files that have changed: a change in one file can take away
-  the proof of a function in another. It remembers what it has proven. With 8
+- Before each merge, run `native/test/prove.sh` on the merged state. It only
+  repeats a proof if something has changed that it uses: its formulas, the
+  compiled functions that it executes, or our tools. Without earlier results it
+  takes more than two hours of CPU time, so copy `build/native/proven` from
+  another checkout.
+- Also run `npm run test:memory` on the merged state, and not only the proofs of
+  the files that have changed: a change in one file can take away the proof of a
+  function in another. It remembers what it has proven. With 8
   CPUs it takes less than 2 minutes if nothing has changed, a few more after
   most changes, up to an hour if a type has changed that many files use, and an
   hour and a half without earlier results. Those of another checkout also count
   with `npm run test:memory -- --also FOLDER`, for its `build/native/memory`.
+- CI also uses earlier results, but only for pull requests. On the main branch
+  and before a release, it proves everything again.
 - No proof should take more than five minutes. If one does, the reason often is
   a product of two variables. [lines.h](native/lines.h) has facts about these.
   Otherwise, move a part of the function to a `static inline` function with a

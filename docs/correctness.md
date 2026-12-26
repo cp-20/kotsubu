@@ -194,6 +194,10 @@ A mistake in the tool could hide one in the code. So there are checks for it:
   conclusions from them.
 - [V8 repeats the runs](../native/test/replay.mjs) with random samples, and has
   to leave the same bytes in memory, except for the stack.
+- An earlier result only counts if everything is still the same that it depends
+  on. So each proof runs with [a file that only has its own
+  formulas](../native/test/slices.mjs), and the tool keeps a list of the functions
+  that it has executed. Before a release, all proofs run again.
 
 Parts of the loops that read the codes of PNG and JPEG files are in assembly.
 The sanitizers and the proofs about memory only see the C code next to it, and
