@@ -4008,13 +4008,15 @@ proof("CANVAS", [[0, 0, 9, 1], [1, 0, 6, 2], [2, 1, 3, 2], [0, 1, 4, 1], [0, 0, 
 });
 
 // Only pixels of the rectangle can differ. Its rows get marks for those that do.
-// Groups of 8 × 2 pixels stay as they are if nobody sees a difference. The last pixels go on behind the canvas.
-proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1, 1, 284], [6, 0, 4, 1, 4], [0, 0, 0, 0, 4]], function* shrink_marks(execute, x, y, columns, rows, step) {
+// Groups of 8 × 2 pixels stay as they are if nobody sees a difference. The last pixels go on behind the canvas. In one case, the
+// rectangle is the whole canvas, and `only` this pixel differs. Another one has rows without columns.
+proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1, 1, 284], [6, 0, 4, 1, 4], [0, 0, 19, 3, 4, 47], [0, 0, 0, 3, 4], [0, 0, 0, 0, 4]], function* shrink_marks(execute, x, y, columns, rows, step, only = null) {
     const w = 19, h = 3, words = 2, VIDEO = [[802, 4130, 2104], [3598, -2384, -1214], [-585, -3013, 3598]];
+    const differs = i => only === null ? i % w >= x && i % w < x + columns && Math.floor(i / w) >= y && Math.floor(i / w) < y + rows : i === only;
     const prepare = m => {
         m.old = [];
         m.now = samples(m, "x", IN, w * h, 32);
-        m.old = m.now.map((now, i) => i % w >= x && i % w < x + columns && Math.floor(i / w) >= y && Math.floor(i / w) < y + rows ? m.unknown(`old${i}`, 32) : now);
+        m.old = m.now.map((now, i) => differs(i) ? m.unknown(`old${i}`, 32) : now);
         m.write(OUT, m.old, 32);
         m.marks = samples(m, "mark", LAST, words * h, 16);
         // Each group is equal, differs too little, only in what is transparent, only in its color, or in any way.
