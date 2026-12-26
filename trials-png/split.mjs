@@ -1,0 +1,20 @@
+import { readFileSync, writeFileSync } from "node:fs";
+let t = readFileSync("trials-png/chase.h", "utf8");
+const r = (a, b) => { if (t.split(a).length < 2) throw new Error(a); t = t.replaceAll(a, () => b); };
+r("records[ROWS + 8][LANES]", "records[LANES][ROWS + 8]");
+r("record[(row) * LANES + k] =", "record[(row) + (k) * (ROWS + 8)] =");
+r("record += 4 * LANES;", "record += 4;");
+r("record < records[ROWS]", "record < records[0] + ROWS");
+r("record[k] = l.entry & KIND", "record[(k) * (ROWS + 8)] = l.entry & KIND");
+r("return (record - records[0]) / LANES;", "return record - records[0];");
+r("((uint32_t) records[row][k])", "((uint32_t) records[k][row])");
+r("r < end && out < stop; r += LANES", "r < end && out < stop; r++");
+r("&records[runs[run_now].end][k]", "&records[k][runs[run_now].end]");
+r("&records[runs[run_now].row][k]", "&records[k][runs[run_now].row]");
+r("runs[run_now].row = (r - records[0]) / LANES;", "runs[run_now].row = r - records[k];");
+r("(r - &records[k][runs[run_now].row]) / LANES", "r - &records[k][runs[run_now].row]");
+// One load for an entry
+r(`		const uint32_t e = *(const uint32_t *) t, value = *(const uint16_t *) (t + 6);
+		const uint32_t whole = value + (raw >> (*(const uint32_t *) (t + 4) & 31) & e >> 16);`, `		const uint64_t entry = *(const uint64_t *) t;
+		const uint32_t e = entry, whole = (uint32_t) (entry >> 48) + (raw >> (entry >> 32 & 31) & e >> 16);`);
+writeFileSync("trials-png/chase.h", t);

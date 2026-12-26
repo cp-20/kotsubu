@@ -1,0 +1,2 @@
+mkdir -p build/inf
+for n in "$@"; do emcc -std=gnu11 -O3 -flto -DNDEBUG -msimd128 -mrelaxed-simd -Inative '-DZLIB="../native/zlib-reader.c"' -DNEW=$n trials-png/rows.c -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30 -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 -o build/inf/rows$n.cjs || exit 1; done

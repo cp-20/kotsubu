@@ -624,28 +624,53 @@ PROMISE(
 	return 1;
 }
 
-/* Make the table for single codes. */
+/* In promises: what it has for any_next */
+#define SINGLE_SAYS(symbol, n) (!SIZE_OF(symbol) && RUN_OF(symbol) < 15 ? 0 : RUN_OF(symbol) << AT_RUN | SIZE_OF(symbol) << AT_SIZE | (n))
+#define SINGLE_RIGHT(t, c) (!ANY_CODE(c) || (t)[any_next >> (16 - SINGLE_BITS)] == (any_length <= SINGLE_BITS ? SINGLE_SAYS(ANY_SYMBOL(c), any_length) : 0))
+
+/* Make the table for single codes. Proof: z3 */
 INLINE void
 single_codes(uint16_t *t, const Codes *c)
 PROMISE(
 	needs(object(t, sizeof(*t) << SINGLE_BITS) && object(c, sizeof(*c)))
 	writes(bytes(t, sizeof(*t) << SINGLE_BITS))
+	gives(SINGLE_RIGHT(t, c))
 )
 {
+	known(int, ready, CODES_READY(c));
+	known(int, right, ready && HAS_LENGTH(c, any_next, any_length) ? any_length <= SINGLE_BITS ? SINGLE_SAYS(ANY_SYMBOL(c), any_length) : 0 : -1);
+	known(int, place, (uint16_t) any_next >> (16 - SINGLE_BITS));
 	memset(t, 0, sizeof(*t) << SINGLE_BITS);
 	int at = 1 << SINGLE_BITS;
 	uint8_t k = 0;
 	for (int n = 1; n <= SINGLE_BITS; n++)
-	CODES_LOOP(n, k, at, SINGLE_BITS, bytes(t, sizeof(*t) << SINGLE_BITS))
+	LOOP(
+		writes(n, k, at, bytes(t, sizeof(*t) << SINGLE_BITS))
+		keeps(n >= 1 && n <= SINGLE_BITS + 1 && at >= 0 && at <= 1 << SINGLE_BITS)
+		keeps(LENGTH_NEXT(c, n, k, (1 << SINGLE_BITS) - at, SINGLE_BITS))
+		keeps(right < 0 || t[place] == (place < (1 << SINGLE_BITS) - at ? right : 0))
+		lessens(SINGLE_BITS + 1 - n)
+	)
 		for (int i = 0; i < c->counts[n] && at >= 1 << (SINGLE_BITS - n); i++, k++)
-		CODES_LOOP_INSIDE(i, k, at, c->counts[n], SINGLE_BITS, bytes(t, sizeof(*t) << SINGLE_BITS))
+		LOOP(
+			writes(i, k, at, bytes(t, sizeof(*t) << SINGLE_BITS))
+			keeps(i >= 0 && i <= c->counts[n] && at >= 0 && at <= 1 << SINGLE_BITS)
+			keeps(COMES_NEXT(c, n, i, k, (1 << SINGLE_BITS) - at, SINGLE_BITS))
+			keeps(right < 0 || t[place] == (place < (1 << SINGLE_BITS) - at ? right : 0))
+			lessens(c->counts[n] - i)
+		)
 		{
 			const int run = c->symbols[k] >> 4, size = c->symbols[k] & 15, all = 1 << (SINGLE_BITS - n), from = (1 << SINGLE_BITS) - at;
 			at -= all;
 			if (!size && run < 15)
 				continue;
 			for (int j = 0; j < all; j++)
-			COUNTS(j, all, bytes(t, sizeof(*t) << SINGLE_BITS))
+			LOOP(
+				writes(j, bytes(t, sizeof(*t) << SINGLE_BITS))
+				keeps(j >= 0 && j <= all)
+				keeps(right < 0 || t[place] == (place < from + j ? right : 0))
+				lessens(all - j)
+			)
 				t[from + j] = run << AT_RUN | size << AT_SIZE | n;
 		}
 }

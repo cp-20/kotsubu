@@ -1,0 +1,6 @@
+// plain-streams.mjs STREAMS: streams of one kind of token each. h: the photos with literals only; m, n: only matches of 8 bytes, near (up to 2 KB) and far (up to 32 KB) ones; x: literals and matches in turns as a coin decides
+import { readFileSync, readdirSync, writeFileSync } from "node:fs"; import { inflateSync, deflateSync, constants } from "node:zlib"; const out = process.argv[2];
+let seed = 1; const random = n => { seed = Math.imul(seed, 1103515245) + 12345 >>> 0; return Math.floor(seed / 4294967296 * n); };
+for (const f of readdirSync(out).filter(f => /^p.*\.z$/.test(f)).slice(0, 4)) writeFileSync(`${out}/h${f.slice(1)}`, deflateSync(inflateSync(readFileSync(`${out}/${f}`)), { strategy: constants.Z_HUFFMAN_ONLY, level: 6 }));
+const matches = (words, share) => { const n = 4e6, b = Buffer.alloc(n + 300); let at = 0; while (at < words * 8 + 64) b[at++] = random(64); while (at < n) { if (random(1000) < share) { const from = at - 8 * (1 + random(words)); for (let i = 0; i < 8; i++) b[at + i] = b[from + i]; at += 8; } else b[at++] = random(64); } return b.subarray(0, n); };
+for (const [name, words, share] of [["m1", 256, 1000], ["n1", 4000, 1000], ["x1", 256, 400], ["y1", 4000, 400]]) writeFileSync(`${out}/${name}.z`, deflateSync(matches(words, share), { level: 9 }));

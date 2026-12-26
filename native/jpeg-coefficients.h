@@ -94,6 +94,11 @@ static const uint8_t few_at[32] = { 0, 32, 16, 0, 48 };
  * lead to later ones. */
 #define NEXT_TABLES(t, n) object(t, (sizeof(*(t)) << FEW_BITS) * (n))
 #define STATE(state, left) (state >= 0 && state < 4 && left >= 1 && left <= FEW_BITS)
+#ifdef CBMC
+#include "proofs/memory/few-tables.h"
+#else
+#define SAYS_FEW_FIRST(...) ((void) 0)
+#endif
 
 /* Fill n entries, which are a power of two. */
 INLINE void
@@ -101,34 +106,55 @@ fill_few(uint64_t *out, int n, uint64_t e)
 PROMISE(
 	needs(n >= 1 && n <= FEW_TABLE && !(n & (n - 1)) && object(out, sizeof(*out) * n))
 	writes(bytes(out, sizeof(*out) * n))
+	gives(!SEEN(n) || out[seen_entry] == e)
 )
 {
 	*out = e;
 	for (int i = 0; i < (n & ~1); i += 2)
-	LOOP(writes(i, bytes(out, sizeof(*out) * n)) keeps(i >= 0 && i <= n && !(i & 1)) lessens(n - i))
+	LOOP(
+		writes(i, bytes(out, sizeof(*out) * n))
+		keeps(i >= 0 && i <= n && !(i & 1))
+		keeps((i <= seen_entry && seen_entry) || !SEEN(n) || out[seen_entry] == e)
+		lessens(n - i)
+	)
 		wasm_v128_store(out + i, wasm_i64x2_splat(e));
 }
 
+/* In promises: any_window has this code, and everything is known about it. */
+#define FEW_CODE (IS_WINDOW(any_window) && NO_FEW && FEW_MEANS(symbol, n, left, state) && \
+	FEW_BEHIND_IS(tails, state + 1, FEW_THEN(symbol, state), FEW_BEHIND(symbol, n, left, state)))
+#define FEW_ENTRY (out[PLACE_OF_REST(any_window, left - n)] == any_few[state][left])
+
 /* The entries for the lowest `left` bits of a window if they start with a code
  * of n bits, and `state` is the index of the next coefficient, less one. See
- * few_codes(). */
+ * few_codes(). Proof: z3 */
 INLINE void
 few_entries(uint64_t *out, const uint64_t *tails, int symbol, int state, int n, int left)
 PROMISE(
 	needs(STATE(state, left) && n >= 1 && n <= left && symbol >= 0 && symbol < 256)
 	needs(object(out, sizeof(*out) << (left - n)) && NEXT_TABLES(tails, 3 - state))
-	writes(bytes(out, sizeof(*out) << (left - n)))
+	writes(bytes(out, sizeof(*out) << (left - n)), seen_entry)
+	gives(!FEW_CODE || FEW_ENTRY)
 )
 {
 	/* With the bits in front of these, that is FEW_DONE. */
 	const uint64_t done = FEW_DONE - FEW_BITS + left;
 	const int run = symbol >> 4, size = symbol & 15, rest = left - n, at = state + 1 + run, tail = rest - size;
+	known(int, any, FEW_CODE);
+	known(int, place, PLACE_OF_REST(any_window, left - n));
+	SEE_ENTRY(PLACE_OF_REST(any_window, left - n));
 	if (!size || at > 4 || tail < 0) {
 		fill_few(out, 1 << rest, size && at <= 4 ? 0 : done);
 		return;
 	}
+	SEE_ENTRY(PLACE_OF_REST(any_window, tail));
 	for (int j = 0; j < 1 << size; j++)
-	COUNTS(j, 1 << size, bytes(out, sizeof(*out) << (left - n)))
+	LOOP(
+		writes(j, bytes(out, sizeof(*out) << (left - n)))
+		keeps(j >= 0 && j <= 1 << size)
+		keeps(!any || place >> tail >= j || out[place] == any_few[state][left])
+		lessens((1 << size) - j)
+	)
 	{
 		const uint64_t value = at == 3 ? 0 : (uint64_t) (uint16_t) extend(~j & ((1 << size) - 1), size) << few_at[at];
 		uint64_t *const to = out + (j << tail);
@@ -138,7 +164,12 @@ PROMISE(
 			const uint64_t *const from = tails + (run << FEW_BITS) + (1 << tail);
 			const vec add = wasm_i64x2_splat(value + ((uint64_t) (at - state) << AT_NEXT) + n + size);
 			for (int m = 0; m < 1 << tail; m += 2)
-			LOOP(writes(m, bytes(out, sizeof(*out) << (left - n))) keeps(m >= 0 && m <= 1 << tail && !(m & 1)) lessens((1 << tail) - m))
+			LOOP(
+				writes(m, bytes(out, sizeof(*out) << (left - n)))
+				keeps(m >= 0 && m <= 1 << tail && !(m & 1))
+				keeps(!any || place >= (j << tail) + m || out[place] == any_few[state][left])
+				lessens((1 << tail) - m)
+			)
 				wasm_v128_store(to + m, wasm_i64x2_add(wasm_v128_load(from + m), add));
 		}
 	}
@@ -146,78 +177,205 @@ PROMISE(
 
 /* What to do for the lowest `left` bits of a window. tails has the same for less
  * bits, from entry 1 << bits on, for each state behind this one. An entry is zero
- * if its code isn't complete. */
+ * if its code isn't complete. Proof: z3 */
 INLINE void
 few_codes(uint64_t *out, const uint64_t *tails, const Codes *c, int state, int left)
 PROMISE(
 	needs(STATE(state, left) && object(c, sizeof(*c)))
 	needs(object(out, sizeof(*out) << left) && NEXT_TABLES(tails, 3 - state))
-	writes(bytes(out, sizeof(*out) << left))
+	writes(bytes(out, sizeof(*out) << left), seen_entry)
+	gives(!FEW_KNOWN(c, tails, state, left) || out[PLACE_OF_REST(any_window, left)] == any_few[state][left])
 )
 {
+	known(int, ready, CODES_READY(c));
+	known(int, any, FEW_KNOWN(c, tails, state, left));
+	known(int, place, PLACE_OF_REST(any_window, left));
 	int at = 1 << left;
 	uint8_t k = 0;
 	for (int n = 1; n <= left; n++)
-	CODES_LOOP(n, k, at, left, bytes(out, sizeof(*out) << left))
+	LOOP(
+		writes(n, k, at, bytes(out, sizeof(*out) << left), seen_entry)
+		keeps(n >= 1 && n <= left + 1 && at >= 0 && at <= 1 << left)
+		keeps(LENGTH_NEXT(c, n, k, (1 << left) - at, left))
+		keeps(!any || place < at || out[place] == any_few[state][left])
+		lessens(left + 1 - n)
+	)
 		for (int i = 0; i < c->counts[n] && at >= 1 << (left - n); i++, k++)
-		CODES_LOOP_INSIDE(i, k, at, c->counts[n], left, bytes(out, sizeof(*out) << left))
+		LOOP(
+			writes(i, k, at, bytes(out, sizeof(*out) << left), seen_entry)
+			keeps(i >= 0 && i <= c->counts[n] && at >= 0 && at <= 1 << left)
+			keeps(COMES_NEXT(c, n, i, k, (1 << left) - at, left))
+			keeps(!any || place < at || out[place] == any_few[state][left])
+			lessens(c->counts[n] - i)
+		)
 		{
+			SAYS_LANE_CODE(c, left, n, i, k, (1 << left) - at);
 			at -= 1 << (left - n);
 			few_entries(out + at, tails, c->symbols[k], state, n, left);
 		}
-	memset(out, 0, sizeof(*out) * at);
+	for (int i = 0; i < at; i++)
+	LOOP(
+		writes(i, bytes(out, sizeof(*out) << left))
+		keeps(i >= 0 && i <= at)
+		keeps(!any || (place >= i && place < at) || out[place] == any_few[state][left])
+		lessens(at - i)
+	)
+		out[i] = 0;
+}
+
+/* The same for one of the tables behind each other. Proof: z3; cases STATE_NUMBER:4 */
+INLINE void
+few_shorter(uint64_t *tails, const Codes *ac, int state, int left)
+PROMISE(
+	needs(state >= 0 && state < 4 && left >= 1 && left < FEW_BITS && IN_CASE(state) && NEXT_TABLES(tails, 4) && object(ac, sizeof(*ac)))
+	needs(!ALL_FEW(ac, state) || !FEW_FROM(tails, state + 1) || FEW_LESS(tails, state, left))
+	writes(bytes(tails + (state << FEW_BITS), sizeof(*tails) * FEW_TABLE), seen_entry)
+	gives(!ALL_FEW(ac, state) || !FEW_FROM(tails, state + 1) || FEW_LESS(tails, state, left + 1))
+)
+{
+#ifdef STATE_NUMBER
+	state = STATE_NUMBER;
+#endif
+	uint64_t *const here = tails + (state << FEW_BITS);
+	few_codes(here + (1 << left), here + FEW_TABLE, ac, state, left);
 }
 
 /* The table next[] for a state, after those behind it. tails: room for as much as
- * there is for all of them, which is not needed later */
+ * there is for all of them, which is not needed later. Proof: z3; cases STATE_NUMBER:4 */
 INLINE void
 few_state(uint64_t *next, const Codes *ac, uint64_t *tails, int state)
 PROMISE(
-	needs(state >= 0 && state < 4 && NEXT_TABLES(next, 4) && NEXT_TABLES(tails, 4) && object(ac, sizeof(*ac)))
-	writes(whole(next), whole(tails))
+	needs(state >= 0 && state < 4 && IN_CASE(state) && NEXT_TABLES(next, 4) && NEXT_TABLES(tails, 4) && object(ac, sizeof(*ac)))
+	writes(bytes(next + (state << FEW_BITS), sizeof(*next) * FEW_TABLE), bytes(tails + (state << FEW_BITS), sizeof(*tails) * FEW_TABLE), seen_entry)
+	gives(!ALL_FEW(ac, state) || !FEW_FROM(tails, state + 1) || (FEW_LESS(tails, state, FEW_BITS) && FEW_NEXT_IS(next, state)))
 )
 {
-	uint64_t *const here = tails + (state << FEW_BITS), *const behind = here + FEW_TABLE;
+#ifdef STATE_NUMBER
+	state = STATE_NUMBER;
+#endif
 	for (int left = 1; left < FEW_BITS; left++)
-	COUNTS(left, FEW_BITS, whole(tails))
-		few_codes(here + (1 << left), behind, ac, state, left);
-	few_codes(next + (state << FEW_BITS), behind, ac, state, FEW_BITS);
+	LOOP(
+		writes(left, bytes(tails + (state << FEW_BITS), sizeof(*tails) * FEW_TABLE), seen_entry)
+		keeps(left >= 1 && left <= FEW_BITS)
+		keeps(!ALL_FEW(ac, state) || !FEW_FROM(tails, state + 1) || FEW_LESS(tails, state, left))
+		lessens(FEW_BITS - left)
+	)
+		few_shorter(tails, ac, state, left);
+	few_codes(next + (state << FEW_BITS), tails + ((state + 1) << FEW_BITS), ac, state, FEW_BITS);
 }
 
+/* The codes and their lengths. Proof: z3 */
+INLINE void
+few_next_codes(uint16_t *t, const Codes *ac)
+PROMISE(
+	needs(object(t, sizeof(*t) * FEW_TABLE) && object(ac, sizeof(*ac)))
+	writes(bytes(t, sizeof(*t) * FEW_TABLE))
+	gives(!FEW_CODE_KNOWN(ac) || FEW_CODE_IS(t))
+)
+{
+	known(int, ready, CODES_READY(ac));
+	known(int, any, FEW_CODE_KNOWN(ac));
+	known(int, place, PLACE_OF_REST(any_window, FEW_BITS));
+	int at = FEW_TABLE;
+	uint8_t k = 0;
+	for (int n = 1; n <= FEW_BITS; n++)
+	LOOP(
+		writes(n, k, at, bytes(t, sizeof(*t) * FEW_TABLE))
+		keeps(n >= 1 && n <= FEW_BITS + 1 && at >= 0 && at <= FEW_TABLE)
+		keeps(LENGTH_NEXT(ac, n, k, FEW_TABLE - at, FEW_BITS))
+		keeps(!any || place < at || FEW_CODE_IS(t))
+		lessens(FEW_BITS + 1 - n)
+	)
+		for (int i = 0; i < ac->counts[n] && at >= 1 << (FEW_BITS - n); i++, k++)
+		LOOP(
+			writes(i, k, at, bytes(t, sizeof(*t) * FEW_TABLE))
+			keeps(i >= 0 && i <= ac->counts[n] && at >= 0 && at <= FEW_TABLE)
+			keeps(COMES_NEXT(ac, n, i, k, FEW_TABLE - at, FEW_BITS))
+			keeps(!any || place < at || FEW_CODE_IS(t))
+			lessens(ac->counts[n] - i)
+		)
+		{
+			SAYS_LANE_CODE(ac, FEW_BITS, n, i, k, FEW_TABLE - at);
+			const int stop = at - (1 << (FEW_BITS - n));
+			while (at > stop)
+			LOOP(
+				writes(at, bytes(t, sizeof(*t) * FEW_TABLE))
+				keeps(at >= stop && at <= entered(at))
+				keeps(!any || place < at || FEW_CODE_IS(t))
+				lessens(at - stop)
+			)
+				t[--at] = n << 8 | ac->symbols[k];
+		}
+	for (int i = 0; i < at; i++)
+	LOOP(
+		writes(i, bytes(t, sizeof(*t) * FEW_TABLE))
+		keeps(i >= 0 && i <= at)
+		keeps(!any || (place >= i && place < at) || FEW_CODE_IS(t))
+		lessens(at - i)
+	)
+		t[i] = 0;
+}
+
+/* The bits of first coefficients. Proof: z3 */
+INLINE void
+few_first_bits(uint8_t *t, const Codes *dc)
+PROMISE(
+	needs(object(t, 1 << FEW_DC_BITS) && object(dc, sizeof(*dc)))
+	writes(bytes(t, 1 << FEW_DC_BITS))
+	gives(!CHANGE_KNOWN(dc) || FEW_FIRST_IS(t))
+)
+{
+	known(int, ready, CODES_READY(dc));
+	known(int, any, CHANGE_KNOWN(dc));
+	int at = 1 << FEW_DC_BITS;
+	uint8_t k = 0;
+	for (int n = 1; n <= FEW_DC_BITS; n++)
+	LOOP(
+		writes(n, k, at, bytes(t, 1 << FEW_DC_BITS))
+		keeps(n >= 1 && n <= FEW_DC_BITS + 1 && at >= 0 && at <= 1 << FEW_DC_BITS)
+		keeps(LENGTH_NEXT(dc, n, k, (1 << FEW_DC_BITS) - at, FEW_DC_BITS))
+		keeps(!any || FEW_FIRST_PLACE < at || FEW_FIRST_IS(t))
+		lessens(FEW_DC_BITS + 1 - n)
+	)
+		for (int i = 0; i < dc->counts[n] && at >= 1 << (FEW_DC_BITS - n); i++, k++)
+		LOOP(
+			writes(i, k, at, bytes(t, 1 << FEW_DC_BITS))
+			keeps(i >= 0 && i <= dc->counts[n] && at >= 0 && at <= 1 << FEW_DC_BITS)
+			keeps(COMES_NEXT(dc, n, i, k, (1 << FEW_DC_BITS) - at, FEW_DC_BITS))
+			keeps(!any || FEW_FIRST_PLACE < at || FEW_FIRST_IS(t))
+			lessens(dc->counts[n] - i)
+		)
+		{
+			SAYS_FEW_FIRST(dc, n, i, k, (1 << FEW_DC_BITS) - at);
+			at -= 1 << (FEW_DC_BITS - n);
+			memset(t + at, dc->symbols[k] <= MOST_DC ? n + dc->symbols[k] : NO_LENGTH, 1 << (FEW_DC_BITS - n));
+		}
+	memset(t, NO_LENGTH, at);
+}
+
+#define EACH_FEW(c) (ALL_FEW(c, 0) && ALL_FEW(c, 1) && ALL_FEW(c, 2) && ALL_FEW(c, 3))
+/* Proof: any-tables; z3 */
 STEP void
 few_table(Few *t, const Codes *dc, const Codes *ac, uint64_t *tails)
 PROMISE(
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && NEXT_TABLES(tails, 4))
-	writes(whole(t), whole(tails))
+	writes(whole(t), whole(tails), seen_entry)
+	gives(!EACH_FEW(ac) || (FEW_NEXT_IS(t->next, 0) && FEW_NEXT_IS(t->next, 1) && FEW_NEXT_IS(t->next, 2) && FEW_NEXT_IS(t->next, 3)))
+	gives(!FEW_CODE_KNOWN(ac) || FEW_CODE_IS(t->code))
+	gives(!CHANGE_KNOWN(dc) || FEW_FIRST_IS(t->dc))
 )
 {
 	for (int state = 3; state >= 0; state--)
-	LOOP(writes(state, whole(t), whole(tails)) keeps(state >= -1 && state <= 3) lessens(state + 1))
+	LOOP(
+		writes(state, bytes(t->next, sizeof(t->next)), whole(tails), seen_entry)
+		keeps(state >= -1 && state <= 3)
+		keeps(!EACH_FEW(ac) || FEW_FROM(tails, state + 1))
+		keeps(!EACH_FEW(ac) || ((state >= 0 || FEW_NEXT_IS(t->next, 0)) && (state >= 1 || FEW_NEXT_IS(t->next, 1)) && (state >= 2 || FEW_NEXT_IS(t->next, 2)) && (state >= 3 || FEW_NEXT_IS(t->next, 3))))
+		lessens(state + 1)
+	)
 		few_state(t->next, ac, tails, state);
-	int at = FEW_TABLE;
-	uint8_t k = 0;
-	for (int n = 1; n <= FEW_BITS; n++)
-	CODES_LOOP(n, k, at, FEW_BITS, bytes(t->code, sizeof(t->code)))
-		for (int i = 0; i < ac->counts[n] && at >= 1 << (FEW_BITS - n); i++, k++)
-		CODES_LOOP_INSIDE(i, k, at, ac->counts[n], FEW_BITS, bytes(t->code, sizeof(t->code)))
-		{
-			const int stop = at - (1 << (FEW_BITS - n));
-			while (at > stop)
-			LOOP(writes(at, bytes(t->code, sizeof(t->code))) keeps(at >= stop && at <= entered(at)) lessens(at - stop))
-				t->code[--at] = n << 8 | ac->symbols[k];
-		}
-	memset(t->code, 0, sizeof(*t->code) * at);
-	at = 1 << FEW_DC_BITS;
-	k = 0;
-	for (int n = 1; n <= FEW_DC_BITS; n++)
-	CODES_LOOP(n, k, at, FEW_DC_BITS, bytes(t->dc, sizeof(t->dc)))
-		for (int i = 0; i < dc->counts[n] && at >= 1 << (FEW_DC_BITS - n); i++, k++)
-		CODES_LOOP_INSIDE(i, k, at, dc->counts[n], FEW_DC_BITS, bytes(t->dc, sizeof(t->dc)))
-		{
-			at -= 1 << (FEW_DC_BITS - n);
-			memset(t->dc + at, dc->symbols[k] <= MOST_DC ? n + dc->symbols[k] : NO_LENGTH, 1 << (FEW_DC_BITS - n));
-		}
-	memset(t->dc, NO_LENGTH, at);
+	few_next_codes(t->code, ac);
+	few_first_bits(t->dc, dc);
 }
 
 /* What the tables have for the next bits. It can be anything. */

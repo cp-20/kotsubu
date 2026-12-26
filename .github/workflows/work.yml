@@ -1,0 +1,23 @@
+name: Work on a branch
+on: { push: { branches: ["work/**"] } }
+permissions: { contents: read, actions: read }
+jobs:
+  work:
+    name: "steps5 ${{ matrix.part }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    strategy: { fail-fast: false, matrix: { part: [1,2,3,4,5,6,7,8] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup
+        with: { tools: "cbmc z3", packages: " zstd", built: "false" }
+      - if: true
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run download 51885975723 -R cp-20/kotsubu -n built -D build && tar --zstd -xf build/built.tar.zst && rm build/built.tar.zst
+      - run: bash .github/work.sh
+        timeout-minutes: 70
+        env: { PART: "${{ matrix.part }}", PARTS: "8" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "out-${{ matrix.part }}", path: out/, retention-days: 1 }

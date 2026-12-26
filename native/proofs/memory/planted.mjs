@@ -13,7 +13,7 @@ const native = resolve(import.meta.dirname, "../.."), build = resolve(process.en
 const { values: { shard, lean }, positionals: words } = parseArgs({ allowPositionals: true, options: { shard: { type: "string", default: "1/1" }, lean: { type: "boolean" } } });
 
 // What is wrong, the file, the function, and the code before and after
-const levels = "vp8/levels.c", inReader = [
+const steps = "jpeg-steps.h", inReader = [
     ["no part of a macroblock gets changes", "vp8/tokens.h", "read_quickly", "*parts = parts_of(*found, spread);", "*parts = 0;"],
     ["a macroblock isn't read", "vp8/decoder.c", "read_levels", "	const Bools start = *b;\n", "	const Bools start = *b;\n	if (x >= 0)\n		return 0;\n"],
     ["changes stay when a macroblock is read again", "vp8/decoder.c", "read_levels", "			memset(&d->changes, 0, sizeof(d->changes));\n", ""],
@@ -34,6 +34,20 @@ const levels = "vp8/levels.c", inReader = [
     ["the modes are those of the first macroblock", "vp8/decoder.c", "next_macroblock", "const Modes m = above->next;", "const Modes m = d->above[0].next;"],
     ["the segment is ignored", "vp8/decoder.c", "next_macroblock", "segment = m.segment & 3;", "segment = 0;"],
     ["the last macroblock of a row is missing", "vp8/decoder.c", "vp8_more", "		if (!next_macroblock(d, &b, x))", "		if (x < d->across - 1 && !next_macroblock(d, &b, x))"],
+    ["a value of the JPEG lanes is one place too far", steps, "copy_steps", "(i) + passed : -1)\n", "(i) + passed + 1 : -1)\n"],
+    ["a lookup passes one coefficient too many", steps, "copy_steps", "passed_by(e, wide) + passed > MOST_PASSED ||", "passed_by(e, wide) + passed > MOST_PASSED + 1 ||"],
+    ["values which have no room are lost", steps, "copy_steps", "wasm_v128_any_true(wasm_v128_and(v, lost)) ? add :", "0 ? add :"],
+    ["a value with 8 bits is taken for one with 7", steps, "code_entries", "size > 7 || run >= SHOWN", "size > 8 || run >= SHOWN"],
+    ["a block goes on behind its end", steps, "code_entries", "NEXT_BLOCK - KIND, wide), wide);\n\t\treturn (Most) { 0, 0 };", "-KIND, wide), wide);\n\t\treturn (Most) { 0, 0 };"],
+    ["the bits of a value aren't inverted", steps, "code_entries", "extend(~j & ((1 << size) - 1), size) << 8", "extend(j, size) << 8"],
+    ["long codes are looked up with one bit too few", steps, "code_steps", "new_step(63, ones, 0, KIND, wide) : 0;", "new_step(63, ones - 1, 0, KIND, wide) : 0;"],
+    ["a first coefficient changes the wrong way around", steps, "first_entries", "first_change(extend(~j & ((1 << size) - 1), size), wide)", "first_change(-extend(~j & ((1 << size) - 1), size), wide)"],
+    ["a first coefficient can have 12 bits", steps, "first_entries", "if (size > MOST_DC)", "if (size > MOST_DC + 1)"],
+    ["the rest of a long code goes on as a new code", steps, "rest_entries", "new_step(used, used, passed, -KIND, wide)", "new_step(used, used, passed, 0, wide)"],
+    ["the long codes begin one too late", steps, "rest_steps", "(k - ac->offset[n]) & ((1 << bits) - 1)", "(k + 1 - ac->offset[n]) & ((1 << bits) - 1)"],
+    ["the last bits of a value are one less", steps, "later_steps", "new_step(LATER, LATER, 0, -2 * KIND, wide)", "new_step(LATER, LATER - 1, 0, -2 * KIND, wide)"],
+    ["a first coefficient at the end of the window counts as missing", steps, "first_changes", "size > MOST_DC || rest < 0 ?", "size > MOST_DC || rest <= 0 ?"],
+    ["16 zeros count as the end of a block", "jpeg-lanes.h", "single_codes", "if (!size && run < 15)", "if (!size && run <= 15)"],
 ];
 // The same with the module of Lean that has to refuse it
 const program = "proofs/memory/vp8.h", modes = "proofs/memory/vp8-modes.h", header = "proofs/memory/vp8-header.h", inProgram = [
@@ -70,8 +84,8 @@ function promises(folder, names, ...more) {
     const [name] = names;
     const { stdout, stderr, status } = spawnSync("node", [join(folder, "native/proofs/memory/prove.mjs"), "--lines", "8", "--limit", "900", ...more, ...names],
         { encoding: "utf8", env: { ...process.env, BUILD_DIR: build } }), all = stdout + stderr;
-    const [, reasons] = all.match(new RegExp(`FAILED ${name} \\(${levels}\\)[^\\n]*\\n((?:    .*\\n)*)`)) ?? [];
-    return { accepted: !status && names.every(n => all.includes(`proven ${n} (${levels})`)), refused: status && reasons && / this gives\(\)|this needs\(\)|this (?:keeps|promise)|Check ensures clause of contract|:\d+: /.test(reasons) && !/error:|takes more than|Invariant check failed/.test(reasons), reasons: reasons ?? all.slice(-1500) };
+    const [, reasons] = all.match(new RegExp(`FAILED ${name} \\([^)]*\\)[^\\n]*\\n((?:    .*\\n)*)`)) ?? [];
+    return { accepted: !status && names.every(n => all.includes(`proven ${n} (`)), refused: status && reasons && / this gives\(\)|this needs\(\)|this (?:keeps|promise)|Check ensures clause of contract|:\d+: /.test(reasons) && !/error:|takes more than|Invariant check failed/.test(reasons), reasons: reasons ?? all.slice(-1500) };
 }
 
 /** The same with Lean. The mistake has to be in a proof, and not in the translation. */

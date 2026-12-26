@@ -1,0 +1,5 @@
+import { readFileSync, writeFileSync } from "node:fs";
+const change = (f, ...list) => { let t = readFileSync(f, "utf8"); for (const [a, b] of list) { if (t.split(a).length !== 2) throw new Error(f + ": " + t.split(a).length + " " + a); t = t.replace(a, () => b); } writeFileSync(f, t); };
+change("native/png-reader.c", ["Proof: cases PNG_IS_PAETH PNG_HAS_KEY; no-tables */", "Proof: cases PNG_IS_PAETH PNG_HAS_KEY; no-tables; separate */"],
+ ["/* Appending a row or pair to a batch consumes exactly that many\n * strides. For a large stride, even the batch just before crossing\n * 32768 rows would be larger than a window.", "/* Appending up to four rows to a batch consumes exactly that many\n * strides. For a large stride, even the batch just before crossing\n * 32768 rows would be larger than a window."],
+ ["	gives(stride < 8192 || (PRODUCT(32767, stride) > 1 << 19 && PRODUCT(32768, stride) > 1 << 19))", "	gives(stride < 8192 || (PRODUCT(32765, stride) > 1 << 19 && PRODUCT(32766, stride) > 1 << 19 &&\n		PRODUCT(32767, stride) > 1 << 19 && PRODUCT(32768, stride) > 1 << 19))"]);

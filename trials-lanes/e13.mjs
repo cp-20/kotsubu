@@ -1,0 +1,10 @@
+import { readFileSync, writeFileSync } from "node:fs";
+let f, t; const open = n => { f = n; t = readFileSync(f, "utf8"); }, r = (a, b) => { if (t.split(a).length !== 2) throw new Error(t.split(a).length - 1 + " times " + a); t = t.replace(a, () => b); };
+open("native/proofs/memory/lane-tables.h");
+r("#define BEHIND_IS(t, most, b, wide) (", "/* A narrow step has its shift below the coefficients. For r bits it's never more than this, so that a sum stays below 64. */\n#define SHIFT_FITS(step, r, wide) ((wide) || (int) ((step) & 255) <= 63 - WINDOW + (r))\n#define BEHIND_IS(t, most, b, wide) (SHIFT_FITS(any_step[b], b, wide) && ");
+writeFileSync(f, t);
+open("native/jpeg-steps.h");
+r("	gives(!CODE_KNOWN || left == WINDOW || MOST_ABOVE(returned, any_step[left], any_shown[left], wide))\n", "	gives(!CODE_KNOWN || left == WINDOW || MOST_ABOVE(returned, any_step[left], any_shown[left], wide))\n	gives(!CODE_KNOWN || SHIFT_FITS(any_step[left], left, wide))\n");
+r("	gives(!STEPS_KNOWN(c, tails, most, left, wide) || left == WINDOW || MOST_HOLDS(most[left], any_step[left], any_shown[left], wide))\n", "	gives(!STEPS_KNOWN(c, tails, most, left, wide) || left == WINDOW || MOST_HOLDS(most[left], any_step[left], any_shown[left], wide))\n	gives(!STEPS_KNOWN(c, tails, most, left, wide) || SHIFT_FITS(any_step[left], left, wide))\n");
+t = t.replaceAll("		keeps(!any || place < at || left == WINDOW || ALL_MOST(all, far))\n", "		keeps(!any || place < at || left == WINDOW || ALL_MOST(all, far))\n		keeps(!any || place < at || SHIFT_FITS(any_step[left], left, wide))\n").replaceAll("			keeps(!any || place < at || left == WINDOW || ALL_MOST(all, far))\n		keeps", "			keeps(!any || place < at || left == WINDOW || ALL_MOST(all, far))\n			keeps");
+writeFileSync(f, t);
