@@ -23,6 +23,8 @@ HEIC uses libheif 1.23.7 and libde265 1.1.3, under the GNU LGPL.
 Local changes (2026-12-25): native/complete/heic.patch corrects the quantizer for
 colors in libde265 and the video range in libheif, omits the optional Emscripten JS
 binding registration, and retains the HEVC deblocking and SAO filters on Emscripten.
+On 2026-12-26, the patch also corrects the colors of 4:2:2 images with an odd
+width when libheif rotates them by 180 degrees.
 The decoder is a separate module. See heic-deps.sh, heic-link.sh and heic.cpp there
 to modify and relink it.
 The LGPL, GPL and library notices follow. No restriction on debugging

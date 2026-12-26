@@ -24,7 +24,9 @@ The npm archive includes them for both entry points.
 [A patch](../native/emmalloc-grow.patch) lets the memory allocator of
 Emscripten use free space at the end of its memory, and [one for
 libavif](../native/complete/avif-memory.patch) selects an encoder mode that
-needs less of it. The [tables of the VP8
+needs less of it. A [second libavif patch](../native/complete/avif-track.patch)
+reads rotations and reflections from the display matrix of a track.
+The [tables of the VP8
 format](../native/vp8/tables.h) are copied from libwebp by [a
 script](../native/vp8/tables.mjs), and the [table of the colors in SGI
 LogLuv](../native/tiff-log.c) data comes from libtiff 4.7.2. [Another
