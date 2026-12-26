@@ -76,10 +76,14 @@ const spaced = text => (text.match(/\w+|==|\|\||\S/g) ?? []).join(" "), end = "t
 const compile = ["goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), ...[here, native,
     ...["avif/prefix/include", "font"].map(f => join(build, f))].flatMap(f => ["-I", f])];
 // What has to be true about all code. goto-instrument adds this before the promises. What they read
-// and calculate themselves isn't checked: if something isn't there, its value is unknown, so nobody
-// can prove or learn anything from it. These checks would take most of the time.
-const checks = ["--bounds-check", "--pointer-check", "--pointer-overflow-check", "--signed-overflow-check", "--div-by-zero-check", "--undefined-shift-check",
-    "--pointer-primitive-check"];
+// themselves isn't checked: if something isn't there, its value is unknown, so nobody can prove or
+// learn anything from it. These checks would take most of the time.
+const checks = ["--bounds-check", "--pointer-check", "--pointer-overflow-check", "--pointer-primitive-check"];
+// It adds these behind the promises, so that they are also about their words. For CBMC, a shift by -1
+// or a sum that is too large has a value. So a promise could say something else than it seems to. Only
+// what stands in every() isn't checked. One proof of the same words is enough, see checks().
+const calculations = ["signed-overflow", "div-by-zero", "undefined-shift"];
+const withoutThem = text => `#pragma CPROVER check push\n${calculations.map(c => `#pragma CPROVER check disable "${c}"\n`).join("")}${text}#pragma CPROVER check pop\n`;
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
 // The results of earlier runs count as long as the same program gets the same options. A higher number makes them worthless. That is necessary if this
@@ -99,7 +103,9 @@ const running = new Set(), stop = child => { try { process.kill(-child.pid, "SIG
 process.on("exit", () => { running.forEach(stop); rmSync(compiled, { recursive: true, force: true }); });
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, (_, number) => process.exit(128 + number));
 // What the proofs assume about libraries. A file with the name of the unit has no part in its own proofs.
-const libraries = [];
+const libraries = [], units = [];
+// For the place of a function: its promise as each file sees it that has the function, in all "cases". See checks().
+const views = new Map();
 
 const { values: options, positionals: names } = parseArgs({ allowPositionals: true, options: {
     file: { type: "string", multiple: true, default: [] }, shard: { type: "string", default: "1/1" }, missing: { type: "boolean" }, slow: { type: "boolean" }, write: { type: "boolean" }, trace: { type: "string" },
@@ -181,7 +187,7 @@ const written = promise => (promise.namedSub["#spec_assigns"]?.sub ?? []).map(t 
 
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
-    functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); fails = new Set(); #sources = new Map();
+    functions = new Map(); promises = new Map(); about = new Map(); calls = new Map(); pointers = new Set(); fails = new Set(); #sources = new Map(); #options = new Map();
     constructor(path) { this.path = path; this.title = relative(native, path); }
 
     /** The file as the compiler sees it with these macros */
@@ -254,6 +260,20 @@ class Unit {
     /** What the promise of a function needs, as this file sees it */
     async needs(name) { return (await this.preprocessed()).promise(name, "__CPROVER_requires"); }
 
+    /** Whether a proof of this function checks the calculations in the same promise, for all values that they can get. Then its callers don't have to do that
+     *  again, which would take much longer. The macros of a file or of "cases" can give a promise other words. A function of a header is only proven in one of
+     *  the files that have it, so all of them have to see the same ones. */
+    async checks(name, promise) {
+        const { cases, trusted } = this.options(name), place = async unit => (await unit.preprocessed()).functions.get(name), own = await place(this), key = `${own} ${name}`;
+        if (!views.has(key)) views.set(key, Promise.all([...new Set([this, ...units])].map(async unit => {
+            const file = await place(unit);
+            if (!file || own && resolve(file) !== resolve(own)) return [];
+            return [await Promise.all(kinds(cases).map(async kind => (await unit.preprocessed(defined(kind))).promise(name)))];
+        })));
+        const seen = (await views.get(key)).flat();
+        return !trusted && seen.length > 0 && seen.every(words => words.includes(promise));
+    }
+
     /** The source of a function, without its last line */
     source(name) {
         const { file, line } = this.functions.get(name), lines = readFileSync(file, "utf8").split("\n").slice(line - 1);
@@ -277,6 +297,11 @@ class Unit {
 
     /** The comment with "Proof:" before a function or its promise */
     options(name) {
+        if (!this.#options.has(name)) this.#options.set(name, this.#read(name));
+        return this.#options.get(name);
+    }
+
+    #read(name) {
         const found = {};
         for (const place of [this.functions.get(name), this.promises.get(name)]) {
             if (!place) continue;
@@ -286,6 +311,9 @@ class Unit {
             for (const option of text?.split(";") ?? []) {
                 const [key, ...values] = option.trim().split(/\s+/);
                 if (!known.includes(key)) throw new Stop(`${name}: unknown option for the proof: ${key}`);
+                // Other files only see the comment next to the promise, and they have to know these, see checks().
+                const promised = this.promises.get(name)?.file ?? place.file;
+                if (["cases", "trusted"].includes(key) && place.file !== promised) throw new Stop(`${name}: "${key}" has to stand next to the promise in ${relative(native, promised)}, where other files see it`);
                 found[key] = [...new Set([...found[key] ?? [], ...values])];
             }
         }
@@ -386,12 +414,14 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);
 
     // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
-    const macros = [...only ? only.split(" ") : [], ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].map(x => "-D" + x);
+    const macros = defined([only, ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].join(" "));
     const call = `${name}(${given.map(p => p.name).join(", ")})`;
     const reach = "harness.assertion.1", harness = `void harness(void)\n{\n${given.map(p => `\t${p.text};\n`).join("")}\t${unit.fails.has(name) ? `if (${call})\n\t\t` : `${call};\n\t`}__CPROVER_assert(0, "${end}");\n}\n`;
     const promises = new Set([...unit.promises.keys()].filter(f => f !== name && !extra.inline?.includes(f)));
     const form = "separate" in extra ? separated : text => text;
-    const files = [["program.i", `${(await unit.preprocessed(macros)).slice(harness, promises, { change: form })}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
+    const source = await unit.preprocessed(macros), checked = new Set((await Promise.all(callees.map(async f => await unit.checks(f, source.promise(f)) ? [f] : []))).flat());
+    const needed = source.slice(harness, promises, { change: (text, names) => [...names].some(n => checked.has(n)) ? withoutThem(form(text)) : form(text) });
+    const files = [["program.i", `${needed}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
     for (const { path, source } of libraries) {
         const needed = [...mentions].filter(f => source.functions.has(f)).join(" ");
         if (needed && basename(path) !== basename(unit.path)) files.push([`library-${basename(path, ".c")}.i`, source.slice(needed, new Set(), { change: form })]);
@@ -402,7 +432,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         // goto-instrument would take loops without LOOP for faults. So they have to be gone before it looks at the others.
         ...extra.unwind ? [change(...extra.unwind.flatMap(u => ["--unwindset", u]), "--unwinding-assertions")] : [],
         change("--drop-unused-functions"), change("--add-library"), change(...checks, ..."conversions" in extra ? ["--conversion-check"] : [])];
-    const contracts = ["goto-instrument", "--dfcc", "harness", used.has(name) ? "--enforce-contract-rec" : "--enforce-contract", name, ...callees.flatMap(p => ["--replace-call-with-contract", p])];
+    const contracts = ["goto-instrument", ...calculations.map(c => `--${c}-check`), "--dfcc", "harness", used.has(name) ? "--enforce-contract-rec" : "--enforce-contract", name, ...callees.flatMap(p => ["--replace-call-with-contract", p])];
     // stayed() needs __CPROVER_was_freed(). For the promise of a called function, goto-instrument checks that the block is in frees(). But it
     // looks in the wrong list, which is always empty. So this check gets an empty body.
     const check = "__CPROVER_contracts_check_replace_ensures_was_freed_preconditions";
@@ -487,14 +517,17 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
     return { ...definite(false, [...wrong.slice(0, options.lines).map(f => f.text), example].join("\n")), wrong };
 }
 
+/** The values of the macros for each proof of a function with these "cases", and what the compiler gets for one of them */
+const kinds = (cases = []) => cases.reduce((before, c) => {
+    const [x, count = 2] = c.split(":");
+    return before.flatMap(b => Array.from({ length: Number(count) }, (_, i) => `${b} ${x}=${count - 1 - i}`.trim()));
+}, [""]);
+const defined = kind => kind.split(" ").filter(Boolean).map(x => "-D" + x);
+
 /** The proofs of these functions. With "cases" and "parts", one has several of them. */
 const proofs = jobs => jobs.flatMap(job => {
-    const { cases = [], parts: [count] = [1] } = job.unit.options(job.name), parts = options.trace ? 1 : Number(count);
-    const kinds = cases.reduce((before, c) => {
-        const [x, count = 2] = c.split(":");
-        return before.flatMap(b => Array.from({ length: Number(count) }, (_, i) => `${b} ${x}=${count - 1 - i}`.trim()));
-    }, [""]);
-    return kinds.flatMap(only => Array.from({ length: parts }, (_, i) =>
+    const { cases, parts: [count] = [1] } = job.unit.options(job.name), parts = options.trace ? 1 : Number(count);
+    return kinds(cases).flatMap(only => Array.from({ length: parts }, (_, i) =>
         ({ ...job, only, part: i + 1, parts, title: [job.title, only, parts > 1 ? `part ${i + 1} of ${parts}` : ""].filter(Boolean).join(" ") })));
 });
 
@@ -514,7 +547,9 @@ function share(all, part, parts) {
 async function main() {
     const paths = [".", "svg", "vp8", "complete"].flatMap(folder => readdirSync(join(native, folder)).filter(f => f.endsWith(".c")).sort().map(f => join(native, folder, f)));
     const wanted = (name, file) => options.missing || options.slow || !names.length && !options.file.length || names.includes(name) || options.file.includes(file);
-    const test = await new Unit(faults).read(), units = await pool(paths, path => new Unit(path).read(wanted)), all = new Map(), contained = new Set();
+    units.push(...paths.map(path => new Unit(path)));
+    await pool(units, unit => unit.read(wanted));
+    const test = await new Unit(faults).read(), all = new Map(), contained = new Set();
     // Nobody would prove these, but other proofs would rely on them.
     const lost = units.flatMap(u => [...u.promises].filter(([, p]) => dirname(p.file) === here).map(([name]) => name));
     if (lost.length) throw new Stop(`Promises in this folder have no proof: ${[...new Set(lost)].join(", ")}`);

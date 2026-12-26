@@ -734,7 +734,7 @@ PROMISE(
 }
 
 /* Decode a few codes with all checks. Returns 1 at the end of the data. That can also be a code
- * which isn't in the table. */
+ * which isn't in the table. Proof: separate */
 STEP int
 lzw_codes_alone(Lzw *z, uint8_t *out)
 PROMISE(

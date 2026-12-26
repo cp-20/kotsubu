@@ -106,9 +106,10 @@ test("lines with # that change everything behind them aren't allowed", () => {
     assert.throws(() => new Source(`${file}#pragma pack(1)\nstruct last { int a; };\n`), /a.c:\d+ has a line with #/);
 });
 
-test("a result of an earlier run doesn't count for a prover with stricter options", { skip: spawnSync("cbmc", ["--version"]).error && "this needs CBMC" }, t => {
-    // A tree with one function of its own. It calls one that nobody has declared, but CBMC has code for that.
-    const root = mkdtempSync(join(tmpdir(), "proofs-")), native = join(root, "native"), here = join(native, "proofs/memory"), file = join(here, "prove.mjs");
+const cbmc = { skip: spawnSync("cbmc", ["--version"]).error && "this needs CBMC" };
+/** A tree with only these files in native/. The result runs its prover for one function, after a change of the prover itself. */
+function tree(t, files) {
+    const root = mkdtempSync(join(tmpdir(), "proofs-")), native = join(root, "native"), here = join(native, "proofs/memory"), file = join(here, "prove.mjs"), original = readFileSync(join(import.meta.dirname, "prove.mjs"), "utf8");
     t.after(() => rmSync(root, { recursive: true }));
     for (const folder of ["svg", "vp8", "complete"]) mkdirSync(join(native, folder), { recursive: true });
     cpSync(import.meta.dirname, here, { recursive: true });
@@ -117,21 +118,41 @@ test("a result of an earlier run doesn't count for a prover with stricter option
 int good_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { return n + 1; }
 int bad_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 0)) { return n + 1; }
 `);
-    writeFileSync(join(native, "digits.c"), `#include "contracts.h"
-int is_one(int c) PROMISE(needs(c == '1') writes() gives(returned != 0))
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(native, name), `#include "contracts.h"\n${text}`);
+    return (name, from = "", to = "") => {
+        assert.ok(original.includes(from));
+        writeFileSync(file, original.replace(from, to));
+        return spawnSync(process.execPath, [file, name], { env: { ...process.env, BUILD_DIR: join(root, "build") }, encoding: "utf8" });
+    };
+}
+
+test("a result of an earlier run doesn't count for a prover with stricter options", cbmc, t => {
+    // is_one() calls a function that nobody has declared, but CBMC has code for that.
+    const prove = tree(t, { "digits.c": `int is_one(int c) PROMISE(needs(c == '1') writes() gives(returned != 0))
 {
 	return isdigit(c);
 }
-`);
-    const strict = readFileSync(file, "utf8"), easy = strict.replace('"-Wall", "-Werror", ', "");
-    assert.notEqual(easy, strict);
-    const prove = prover => {
-        writeFileSync(file, prover);
-        return spawnSync(process.execPath, [file, "is_one"], { env: { ...process.env, BUILD_DIR: join(root, "build") }, encoding: "utf8" });
-    };
-    assert.match(prove(easy).stdout, /^proven is_one .* checks \(\d+ s\)$/m);
-    assert.match(prove(easy).stdout, /^proven is_one .* \(as before\)$/m);
-    const { status, stdout } = prove(strict);
+` }), easy = () => prove("is_one", '"-Wall", "-Werror", ');
+    assert.match(easy().stdout, /^proven is_one .* checks \(\d+ s\)$/m);
+    assert.match(easy().stdout, /^proven is_one .* \(as before\)$/m);
+    const { status, stdout } = prove("is_one");
     assert.equal(status, 1);
     assert.match(stdout, /^FAILED is_one .*\n +native\/digits\.c:4:1: error: function 'isdigit' is not declared$/m);
+});
+
+test("a caller checks the words of a promise itself if the proof of that is about other ones", cbmc, t => {
+    // same() is proven in first.c. Only second.c sees a sum in its promise that can be too large.
+    const header = `static inline int same(int n) PROMISE(needs(1) writes() gives(returned == n && LIMIT(n))) { return n; }\n`, caller = name => `int ${name}(int n) PROMISE(needs(1) writes()) { return same(n); }\n`;
+    const prove = tree(t, { "same.h": header, "first.c": `#define LIMIT(n) 1\n#include "same.h"\n${caller("first")}`, "second.c": `#define LIMIT(n) (n + 1 > n || n == 2147483647)\n#include "same.h"\n${caller("second")}` });
+    assert.match(prove("same").stdout, /^proven same \(same\.h\)/m);
+    // If first.c saw the same words, its proof would find that. But now it doesn't, and these are only the words of second.c.
+    const { status, stdout } = prove("second");
+    assert.equal(status, 1);
+    assert.match(stdout, /^FAILED second .*\n.*arithmetic overflow on signed \+ in n_wrapper \+ 1/m);
+});
+
+test("what other files have to know about a proof stands next to the promise", cbmc, t => {
+    const next = option => tree(t, { "next.h": "int next(int n) PROMISE(needs(n == 0) writes() gives(returned == 1));\n", "next.c": `#include "next.h"\n\n/* Proof: ${option} */\nint next(int n) { return n + 1; }\n` })("next");
+    assert.match(next("parts 2").stdout, /^2 of 2 functions keep their promises/m);
+    for (const option of ["cases FOR_X", "trusted"]) assert.match(next(option).stderr, /^next: "(cases|trusted)" has to stand next to the promise in next\.h/);
 });

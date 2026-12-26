@@ -6,7 +6,7 @@ typedef struct {
 } Rect;
 
 /* In promises: it is inside of a picture of this size. */
-#define IN_CANVAS(r, width, height) ((r).x >= 0 && (r).y >= 0 && (r).w >= 0 && (r).h >= 0 && \
+#define IN_CANVAS(r, width, height) ((r).x >= 0 && (r).y >= 0 && (r).w >= 0 && (r).h >= 0 && (r).w <= (width) && (r).h <= (height) && \
 	(r).x <= (width) - (r).w && (r).y <= (height) - (r).h)
 
 static inline int

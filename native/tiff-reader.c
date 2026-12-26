@@ -41,11 +41,11 @@ typedef struct {
 
 /* ---- Promises ---- */
 
-#define READER_BATCH(r, t) ((r)->batch >= (t)->down_y && (r)->batch <= BATCH && (r)->batch % (t)->down_y == 0)
+#define READER_BATCH(r, t) ((t)->down_y >= 1 && (r)->batch >= (t)->down_y && (r)->batch <= BATCH && (r)->batch % (t)->down_y == 0)
 #define READER_ROOM(r, t) ((r)->room >= 1 && (r)->room <= 8192 && PRODUCT((r)->room, (t)->w) <= 1 << 26 && \
 	((r)->whole ? (r)->room == (t)->h : (r)->room >= ((t)->columns == 1 ? BATCH : (t)->part_h < (t)->h ? (t)->part_h : (t)->h)))
 #define READER_SIZES(r, t) (READER_BATCH(r, t) && READER_ROOM(r, t))
-#define READER_PIXELS(p, t) (PIXELS(p) && (p)->step == TIFF_USED_STEP(t) && (p)->wide == TIFF_WIDE(t) && \
+#define READER_PIXELS(p, t) (PIXELS(p) && (t)->channels <= 4 && (p)->step == TIFF_USED_STEP(t) && (p)->wide == TIFF_WIDE(t) && \
 	(p)->across == (t)->across_y && (p)->down == (t)->down_y && PRODUCT(TIFF_WIDTH(t), (p)->step) <= TIFF_MOST_LINE)
 #define JOINED_ROW(r, t) growing((r)->joined, (t)->planar, ((r)->pixels->wide ? 2 : 1) * (size_t) PRODUCT(TIFF_WIDTH(t), (r)->pixels->step) + TIFF_SLACK)
 #define TILE_ROW(r, t) growing((r)->tile_row, (t)->columns > 1, 4 * (TIFF_WIDTH(t) + 16))
@@ -190,7 +190,8 @@ PROMISE(
 	}
 }
 
-/* The next row with all samples, of which w pixels count. Returns NULL if the data is damaged. */
+/* The next row with all samples, of which w pixels count. Returns NULL if the data is damaged.
+ * Proof: separate */
 static const uint8_t *
 row_samples(Reader *r, int w, int y)
 PROMISE(
@@ -379,7 +380,8 @@ PROMISE(
 	}
 }
 
-/* Read a WebP picture. A part at the end of the picture can have more rows than belong to it. */
+/* Read a WebP picture. A part at the end of the picture can have more rows than belong to it.
+ * Proof: separate */
 static int
 read_webp_rows(Reader *r, const uint8_t *in, size_t size, const WebpPicture *picture)
 PROMISE(
@@ -496,7 +498,7 @@ PROMISE(
 	return 0;
 }
 
-/* Get ready for the rows of a part. */
+/* Get ready for the rows of a part. Proof: separate */
 static int
 start_part(const Reader *r, uint32_t part, int y)
 PROMISE(
@@ -523,7 +525,7 @@ PROMISE(
 	return 0;
 }
 
-/* Read a part whose rows are decompressed a few at a time. */
+/* Read a part whose rows are decompressed a few at a time. Proof: separate */
 static int
 read_row_part(Reader *r, uint32_t part, int rows, int x, int y)
 PROMISE(
@@ -559,7 +561,7 @@ PROMISE(
 	return 0;
 }
 
-/* Read a part whose first pixel is at x and y. */
+/* Read a part whose first pixel is at x and y. Proof: separate */
 static int
 read_one_part(Reader *r, const Image *img, uint32_t part, int rows, int x, int y)
 PROMISE(

@@ -966,7 +966,7 @@ PROMISE(
 INLINE vec
 column_of_pairs(const int16_t *row, uint32_t size, const Pair **at, int pairs, vec total)
 PROMISE(
-	needs(size >= 16 * pairs && size <= 8 * MOST_SAMPLES + 32 && object(row, size) && pairs >= 1 && pairs <= MOST_PAIRS)
+	needs(pairs >= 1 && pairs <= MOST_PAIRS && size >= 16 * pairs && size <= 8 * MOST_SAMPLES + 32 && object(row, size))
 	needs(object(at, sizeof(*at)) && object(*at, sizeof(Pair) * pairs))
 	writes(pointer(*at))
 	gives(points(*at, before(*at) + pairs))

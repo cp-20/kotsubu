@@ -123,7 +123,7 @@ typedef struct Filter {
 	OWNS((f)->way != WAY_COPY, (f)->line, 4 * PADDED((f)->out_w)) && \
 	OWNS((f)->way == WAY_HALF, (f)->held, 4 * (f)->w) && \
 	OWNS((f)->way == WAY_AREA, (f)->sums, WIDE_ROW((f)->w)) && \
-	OWNS((f)->way == WAY_LANCZOS, (f)->wide, WIDE_SIZE(f)) && ((f)->way != WAY_LANCZOS || FILTER_BLOCKS(f)) && \
+	((f)->way != WAY_LANCZOS || FILTER_BLOCKS(f)) && OWNS((f)->way == WAY_LANCZOS, (f)->wide, WIDE_SIZE(f)) && \
 	((f)->way < WAY_AREA ? (f)->columns == NULL : FILTER_COLUMNS(f)) && \
 	((f)->way != WAY_LANCZOS ? (f)->rows == NULL && (f)->kept == NULL : FILTER_ROWS(f) && FILTER_KEPT(f)))
 #define OWNS(needed, p, size) ((needed) ? object(p, size) : (p) == NULL)

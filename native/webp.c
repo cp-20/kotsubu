@@ -120,6 +120,7 @@ PROMISE(
 	(void) rows, (void) words;
 }
 
+/* Proof: separate */
 static inline void
 reach_as_product(int stride, int w, int h)
 PROMISE(
@@ -2222,7 +2223,7 @@ part_of_planes(const Vp8Planes *p, Rect r, int w, int h)
 	return (Vp8Planes) { p->y + c.light, p->u + c.colors, p->v + c.colors, p->stride };
 }
 
-/* The planes of a frame */
+/* The planes of a frame. Proof: separate */
 static void
 pick_planes(Movie *m, const Image *img, const Vp8Planes *planes, const uint16_t *marks, Picked *p)
 PROMISE(

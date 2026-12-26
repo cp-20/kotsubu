@@ -79,7 +79,7 @@ PROMISE(
 /* The next rows, at most as many as alpha_open knows about. They have a byte for
  * each pixel and no gaps between them, and are there until the next call. NULL if
  * the data is damaged.
- * Proof: cases FOR_RAW */
+ * Proof: cases FOR_RAW; separate */
 const uint8_t *alpha_rows(AlphaReader *a, int count)
 PROMISE(
 	needs(object(a, sizeof(AlphaReader)))

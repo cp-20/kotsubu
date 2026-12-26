@@ -191,7 +191,7 @@ PROMISE(needs(count >= 0 && count <= COLORS && object(colors, 4 * COLORS)) write
 	uint32_t opaque[COLORS];
 	int n = 0, clear = 0;
 	for (int i = 0; i < count; i++)
-	LOOP(writes(i, n, clear, whole(opaque), bytes(colors, 4 * COLORS)) keeps(i >= 0 && i <= count && n >= 0 && clear >= 0 && n + clear == i) lessens(count - i))
+	LOOP(writes(i, n, clear, whole(opaque), bytes(colors, 4 * COLORS)) keeps(i >= 0 && i <= count && n >= 0 && n <= i && clear == i - n) lessens(count - i))
 		if (colors[i] >> 24 == 255)
 			opaque[n++] = colors[i];
 		else

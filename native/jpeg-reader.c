@@ -1678,7 +1678,7 @@ PROMISE(FOR_PLANE(r, i, p) needs(row >= 0 && row < r->down))
 /* The next rows of MCUs up to `stop` */
 static void
 finish_plane_rows(JpegReader *r, int i, Plane *p, int stop)
-PROMISE(FOR_PLANE(r, i, p) needs(stop <= r->down))
+PROMISE(FOR_PLANE(r, i, p) needs(stop >= 0 && stop <= r->down))
 {
 	for (int row = r->row; row < stop; row++)
 	LOOP(
@@ -3857,7 +3857,7 @@ PROMISE(
 	img->frame = img->planes = NULL;
 }
 
-/* Read everything up to the first scan, and get ready for it. */
+/* Read everything up to the first scan, and get ready for it. Proof: separate */
 static int
 read_headers(JpegReader *r, Image *img, int whole)
 PROMISE(

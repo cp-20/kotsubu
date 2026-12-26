@@ -202,7 +202,8 @@ PROMISE(
 	}
 }
 
-/* Rows of runs, from the bottom to the top. Pixels without a value are black. */
+/* Rows of runs, from the bottom to the top. Pixels without a value are black.
+ * Proof: separate */
 static int
 read_runs(const Bitmap *b, const uint8_t *data, size_t length, uint32_t *pixels)
 PROMISE(

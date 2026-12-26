@@ -166,6 +166,84 @@ PROMISE(needs(c == '1') writes() gives(returned != 0))
 	return isdigit(c);
 }
 
+/* For CBMC, 1 << -1 is 0. */
+int
+bad_shift_in_words(int n)
+PROMISE(needs(n >= 0 && n <= 7) writes() gives(returned == 1 << (n - 1)))
+{
+	return n ? 1 << (n - 1) : 0;
+}
+
+/* This only seems to say that the sum isn't too large. */
+int
+bad_sum_in_words(int a, int b)
+PROMISE(needs(a >= 0 && b >= 0 && a + b >= 0) writes() gives(returned >= 0))
+{
+	return a + b;
+}
+
+int
+bad_quotient_in_words(int a, int b)
+PROMISE(needs(a >= 0 && a <= 100 && b >= 0 && b <= 10) writes() gives(returned == a / b || b == 0))
+{
+	return b ? a / b : 0;
+}
+
+int
+bad_shift_in_keeps(int n)
+PROMISE(needs(n >= 0 && n <= 9) writes())
+{
+	int bits = 0;
+	for (int i = 0; i < n; i++)
+	LOOP(writes(i, bits) keeps(i >= 0 && i <= n && bits <= 1 << (i - 1) * 4) lessens(n - i))
+		bits = 0;
+	return bits;
+}
+
+/* Nobody proves this one, so the functions that call it have to look at its words. Proof: trusted */
+static int
+same_or_next(int n)
+PROMISE(needs(1) writes() gives(returned == n || returned == n + 1))
+{
+	return n;
+}
+
+int
+bad_trusted_words(int n)
+PROMISE(needs(1) writes())
+{
+	return same_or_next(n);
+}
+
+/* The next one doesn't have to, although the returned value could be anything there until the
+ * promise is over. */
+static int
+good_next(int n)
+PROMISE(needs(n >= 0 && n <= 9) writes() gives(returned - 1 == n && returned <= 10))
+{
+	return n + 1;
+}
+
+int
+good_after_next(int n)
+PROMISE(needs(n >= 0 && n <= 8) writes() gives(returned == n + 2))
+{
+	return good_next(n) + 1;
+}
+
+/* What stands in front of a calculation can say that it is possible. */
+int
+good_words(int a, int b, int n)
+PROMISE(
+	needs(a >= 0 && a <= 1000 && b >= 0 && b <= 1000 && a + b >= 10)
+	needs(n >= 0 && n <= 7)
+	writes()
+	gives(n == 0 || returned == (a + b) / n << (n - 1))
+)
+{
+	return n ? (a + b) / n << (n - 1) : 0;
+}
+
 int
 bad_caller(int *p)
 PROMISE(needs(object(p, 4 * sizeof(int))) writes(whole(p)))

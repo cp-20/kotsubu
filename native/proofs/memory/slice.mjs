@@ -210,13 +210,13 @@ function targets(clause) {
 /** A preprocessed file */
 export class Source {
     #text; #parts; #places = new Map(); #mentions = new Map();
-    /** The functions which have their code here, and the numbers from anything(), see contracts.h */
-    functions = new Set(); anything = [];
+    /** The functions which have their code here, each with its file, and the numbers from anything(), see contracts.h */
+    functions = new Map(); anything = [];
     constructor(text) {
         this.#text = text;
         this.#parts = [...parts(text)];
         for (const [i, part] of this.#parts.entries()) for (const name of part.names) this.#places.set(name, [...this.#places.get(name) ?? [], i]);
-        for (const { names, head, end } of this.#parts) if (head < end) for (const name of names) this.functions.add(name);
+        for (const { names, head, end, file } of this.#parts) if (head < end) for (const name of names) this.functions.set(name, file);
         for (const name of this.#places.keys()) if (name.startsWith("anything_")) this.anything.push(name.slice("anything_".length));
     }
 
@@ -244,11 +244,11 @@ export class Source {
     }
 
     /** What this C code behind the file needs of it. Functions in `promises` have `body` instead of their code. Each part knows its place in the
-     *  original file, for messages, and `change` gets its text. */
+     *  original file, for messages, and `change` gets its text with the names in it. */
     slice(code, promises = new Set(), { body = ";", change = text => text } = {}) {
         return [...this.#needed(mentioned(code), promises)].sort(([a], [b]) => a - b).map(([i, last]) => {
-            const { start, end, line, file } = this.#parts[i];
-            return change(`# ${line} "${file}"\n${this.#text.slice(start, last)}${last < end ? body : ""}\n`);
+            const { start, end, line, file, names } = this.#parts[i];
+            return change(`# ${line} "${file}"\n${this.#text.slice(start, last)}${last < end ? body : ""}\n`, names);
         }).join("");
     }
 
@@ -273,9 +273,11 @@ export class Source {
     /** The code of these functions and what it needs, without any promises */
     code(names) { return replaced(this.slice([...names].join(" ")), () => ""); }
 
-    /** What the promise of a function says in its clauses that begin with this word */
-    promise(name, word) {
-        const heads = (this.#places.get(name) ?? []).map(i => this.#parts[i]).map(p => this.#text.slice(p.start, p.head));
-        return heads.flatMap(h => [...clauses(h)].filter(c => c.word === word).map(c => plain(h.slice(c.start, c.end)))).join("\n");
+    /** The clauses of the promise of a function */
+    #promised(name) {
+        return (this.#places.get(name) ?? []).map(i => this.#parts[i]).map(p => this.#text.slice(p.start, p.head)).flatMap(h => [...clauses(h)].map(c => ({ ...c, text: h.slice(c.start, c.end) })));
     }
+
+    /** What this promise says, or only its clauses that begin with this word */
+    promise(name, word) { return this.#promised(name).filter(c => !word || c.word === word).map(c => plain(c.text)).join("\n"); }
 }

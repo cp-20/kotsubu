@@ -43,7 +43,7 @@ typedef struct {
 anything(any_string);
 #define TIFF_LZW(z) (object(z, sizeof(TiffLzw)) && (z)->room >= LZW_FRONT && (z)->room <= LZW_MOST + LZW_FRONT && \
 	object((z)->out, (z)->room + LZW_SLACK) && object((z)->string, sizeof(uint32_t) * LZW_STRINGS) && LZW_STATE(z))
-#define LZW_STATE(z) (LZW_TABLE(z) && LZW_WIDTH(z) && (z)->next >= LZW_FIRST && (z)->next <= LZW_CODES + 1 && (z)->width >= 9 && (z)->width <= 12 && \
+#define LZW_STATE(z) (LZW_TABLE(z) && (z)->width >= 9 && (z)->width <= 12 && LZW_WIDTH(z) && (z)->next >= LZW_FIRST && (z)->next <= LZW_CODES + 1 && \
 	(z)->from >= LZW_FRONT && (z)->from <= (z)->to && (z)->to <= (z)->done + 1 && (z)->from <= (z)->done && (z)->done <= (z)->room)
 #define LZW_WIDTH(z) (((z)->old == 0 || (z)->old == 1) && ((z)->width == 12 || (z)->next < (1u << (z)->width) + (z)->old))
 #define LZW_TABLE(z) whichever(any_string, LZW_STRINGS, (z)->string[any_string] <= (z)->room)

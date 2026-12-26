@@ -202,7 +202,7 @@ PROMISE(
 INLINE int
 change_above(const TiffFax *z, int i)
 PROMISE(
-	needs(TIFF_FAX(z) && i >= 0 && choose(any_place, (z->here ? 0 : z->w + 5) + i))
+	needs(TIFF_FAX(z) && i >= 0 && choose(any_place, (z->here ? 0 : z->w + 5) + (i < z->w + 5 ? i : 0)))
 	writes()
 	gives(returned >= 0 && returned <= z->w && (i < z->w + 5 || returned == z->w))
 )
@@ -241,7 +241,8 @@ PROMISE(
 }
 
 /* Optional uncompressed mode (TIFF 6.0 section 11). A one after five zeros is
- * padding. Six zeros and a one end the sequence, followed by the next run's color. */
+ * padding. Six zeros and a one end the sequence, followed by the next run's color.
+ * Proof: separate */
 static int
 uncompressed(TiffFax *z, const uint8_t *in, size_t size, int at, int bits)
 PROMISE(

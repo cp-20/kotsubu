@@ -792,12 +792,12 @@ PROMISE(
 	LOOP(
 		writes(row, whole(b->cells), whole(b->row), whole(c->pixels))
 		keeps(row >= 0)
-		lessens(cover.drawn.bottom - row)
+		lessens(row < cover.drawn.bottom ? cover.drawn.bottom - row : 0)
 	)
 		paint_covered(c, left, top, &cover, row, ink, b->row, s->even_odd);
 }
 
-/* Paint what is in an area with at most MOST_SIDE columns. */
+/* Paint what is in an area with at most MOST_SIDE columns. Proof: separate */
 static void
 paint_area(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Area area, Work *work)
 PROMISE(

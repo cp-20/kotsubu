@@ -55,7 +55,7 @@ typedef struct {
 /* Start with a picture in a file, which has to stay until the end. All pictures of a file
  * share `again`, which starts with most_again(). Returns 0, or 413 or 422, and then there
  * is nothing to finish.
- * Proof: cases FOR_KIND:4 */
+ * Proof: cases FOR_KIND:4; separate */
 int webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p, uint32_t *again)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(p, sizeof(*p)) && PICTURE(*p, size) && p->w <= VP8L_MOST_SIDE && p->h <= VP8L_MOST_SIDE)
@@ -69,7 +69,7 @@ PROMISE(
 
 /* The next rows of BGRA pixels, which are there until the next call. NULL if the data is
  * damaged, and then nothing else may be asked for, nor after the last row.
- * Proof: cases FOR_KIND:4 */
+ * Proof: cases FOR_KIND:4; separate */
 const uint8_t *webp_rows(WebpReader *r, int *count)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(count, sizeof(int)))

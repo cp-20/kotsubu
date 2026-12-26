@@ -330,7 +330,7 @@ PROMISE(
 	}
 }
 
-/* Proof: cases FOR_FILTER */
+/* Proof: cases FOR_FILTER; separate */
 static int
 read_webp_rows(WebpRows *t, const WebpPicture *p)
 PROMISE(

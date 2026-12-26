@@ -290,7 +290,7 @@ PROMISE(
 static int
 next_planes(Vp8Reader *d, int w, Plane *light, Plane *blue, Plane *red)
 PROMISE(
-	needs(VP8_READER(d) && d->next < d->down && w >= 1 && d->across == (w + 15) / 16)
+	needs(VP8_READER(d) && d->next < d->down && w >= 1 && w <= 1 << 14 && d->across == (w + 15) / 16)
 	needs(THREE_PLANES(light, blue, red, w, d->h) && THREE_WAIT(light, blue, red, &d->rows) && KEEPS_FOR(d, light, blue, red))
 	writes(VP8_CHANGED_READER(d), ALL_CHANGED(light, blue, red))
 	gives(returned == 0 || returned == 422)

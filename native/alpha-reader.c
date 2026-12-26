@@ -232,7 +232,7 @@ PROMISE(
 /* ---- Rows ---- */
 
 /* Read the next rows. Returns how many, or 0 if the data is damaged.
- * Proof: cases FOR_RAW */
+ * Proof: cases FOR_RAW; separate */
 static int
 next_levels(AlphaReader *a, uint32_t to)
 PROMISE(
