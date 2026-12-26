@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { convert, MAX_INPUT_BYTES } from "kotsubu";
+import { files } from "./assets.mjs";
+import { bundle, worker } from "./workerd.mjs";
+import { movie, png, svg } from "../test/inputs.mjs";
+
+const cwd = mkdtempSync(join(tmpdir(), "kotsubu-"));
+const run = (cmd, args, dir = cwd) => execFileSync(cmd, args, {
+    cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
+});
+try {
+    const [pack] = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", cwd], process.cwd()));
+    assert.equal(pack.name, "kotsubu");
+    const expected = ["README.md", "README.ja.md", "LICENSE", "package.json", ...files("dist")].sort();
+    assert.deepEqual(pack.files.map(f => f.path).sort(), expected);
+    for (const entry of pack.files) {
+        if (entry.path.startsWith("dist/"))
+            assert.equal(entry.mode, entry.path.endsWith(".sh") ? 0o755 : 0o644,
+                "Unexpected permissions in the archive: " + entry.path);
+    }
+    console.log("npm archive: " + pack.size + " bytes, " + expected.length + " files");
+    writeFileSync(join(cwd, "package.json"), '{"type":"module","private":true}');
+    run("npm", ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "./" + pack.filename]);
+    const install = join(cwd, "node_modules/kotsubu");
+    for (const file of expected) {
+        assert(readFileSync(join(install, file)).equals(readFileSync(file)), "Packed bytes differ: " + file);
+    }
+
+    // Test the tarball outside the checkout. Package self-resolution must not
+    // hide missing exports, assets or accidental dependency on a devDependency.
+    writeFileSync(join(cwd, "input.png"), png(320, 240));
+    writeFileSync(join(cwd, "input.gif"), movie());
+    writeFileSync(join(cwd, "input.svg"), svg);
+    cpSync("examples/node.mjs", join(cwd, "node.mjs"));
+    run(process.execPath, ["node.mjs", "input.png", "thumb.webp"]);
+    run(process.execPath, ["--input-type=module", "-e", `
+        import assert from "node:assert/strict";
+        import { readFileSync as read } from "node:fs";
+        import * as full from "kotsubu";
+        import * as lite from "kotsubu/lite";
+        const { convert, metadata } = full;
+        const names = ["KotsubuError", "MAX_INPUT_BYTES", "convert", "metadata", "optimize", "warmUp"];
+        for (const entry of [full, lite]) {
+            assert.deepEqual(Object.keys(entry).sort(), names);
+            assert.equal(entry.MAX_INPUT_BYTES, 8388608);
+        }
+        assert.equal(full.KotsubuError, lite.KotsubuError);
+        assert.equal((await metadata(read("thumb.webp"))).width, 256);
+        assert.equal((await lite.convert(read("input.gif"))).frames, 3);
+        assert.equal((await convert(read("input.svg"))).format, "webp");
+        assert.equal((await convert(read("input.png"), { format: "avif" })).format, "avif");
+    `]);
+
+    for (const lite of [true, false]) {
+        const source = readFileSync("examples/worker/src/index.ts", "utf8");
+        writeFileSync(join(cwd, "index.ts"), lite ? source : source.replace("kotsubu/lite", "kotsubu"));
+        const build = bundle(cwd, "index.ts");
+        assert.equal(build.parts.length, lite ? 2 : 4);
+        assert(build.bytes < (lite ? 2 : 7) * 1024 ** 2, "Uncompressed Worker bundle grew too large");
+        assert(build.gzip < (lite ? 1 : 3) * 1024 ** 2, "Compressed Worker bundle grew too large");
+        assert(!readFileSync(build.modules[0].path, "utf8").includes("node:fs"));
+        console.log((lite ? "lite" : "full") + ": " + build.bytes + " bytes, " + build.gzip + " gzip");
+        const app = worker(build);
+        try {
+            const send = body => app.dispatchFetch("http://localhost/", { method: "POST", body });
+            const get = await app.dispatchFetch("http://localhost/");
+            assert.equal(get.status, 405);
+            assert.equal(get.headers.get("allow"), "POST");
+            assert.equal((await send()).status, 400);
+            for (const bytes of [png(320, 240), movie(), svg]) {
+                const response = await send(bytes);
+                const out = Buffer.from(await response.arrayBuffer());
+                assert.equal(response.status, 200, out.toString("utf8", 0, 100));
+                assert.equal(response.headers.get("content-type"), "image/webp");
+                assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+                assert.equal(out.toString("ascii", 8, 12), "WEBP");
+                assert.deepEqual(out, Buffer.from((await convert(bytes, { width: 128, height: 128 })).data));
+                if (bytes[0] === 71) assert(out.includes(Buffer.from("ANIM")));
+            }
+            for (const [input, status, code] of [
+                [new Uint8Array([1, 2]), 415, "UNSUPPORTED_FORMAT"],
+                [png().subarray(0, 18), 422, "DECODE_FAILED"],
+                [new Uint8Array(MAX_INPUT_BYTES + 1), 413, "LIMIT_EXCEEDED"],
+            ]) {
+                const invalid = await send(input);
+                assert.equal(invalid.status, status);
+                assert.equal(await invalid.text(), code);
+            }
+        } finally {
+            await app.dispose();
+        }
+    }
+
+    // The Durable Object in the documentation, with its configuration
+    const guide = readFileSync("docs/limits.md", "utf8"), block = language => guide.split("```" + language + "\n")[1].split("```")[0];
+    const { durable_objects: { bindings: [binding] }, migrations: [{ new_sqlite_classes: classes }] } = JSON.parse(block("json"));
+    assert.deepEqual(classes, [binding.class_name]);
+    writeFileSync(join(cwd, "object.mjs"), block("js"));
+    const objects = worker(bundle(cwd, "object.mjs"), { durableObjects: { [binding.name]: { className: binding.class_name, useSQLite: true } } });
+    try {
+        const photo = png(900, 600), avif = await convert(photo, { format: "avif", width: 600 });
+        for (const body of [photo, movie(), avif.data]) {
+            const response = await objects.dispatchFetch("http://localhost/", { method: "POST", body });
+            const out = Buffer.from(await response.arrayBuffer());
+            assert.equal(response.status, 200, out.toString("utf8", 0, 200));
+            assert.equal(response.headers.get("content-type"), "image/webp");
+            assert.deepEqual(out, Buffer.from((await convert(body, { format: "webp", width: 360 })).data));
+        }
+    } finally {
+        await objects.dispose();
+    }
+
+    const { default: node } = await import("../test/entries.mjs");
+    cpSync("test/entries.mjs", join(cwd, "entries.mjs"));
+    const both = worker(bundle(cwd, "entries.mjs"));
+    try {
+        const url = "http://localhost/";
+        const photo = png(60, 40), avif = await convert(photo, { format: "avif" });
+        for (const body of [photo, movie(), svg, avif.data, Uint8Array.of(1, 2, 3)]) {
+            const init = { method: "POST", body };
+            const expected = await node.fetch(new Request(url, init));
+            const actual = await both.dispatchFetch(url, init);
+            assert.equal(actual.status, 200);
+            assert.deepEqual(await actual.json(), await expected.json());
+        }
+    } finally {
+        await both.dispose();
+    }
+} finally {
+    rmSync(cwd, { recursive: true, force: true });
+}

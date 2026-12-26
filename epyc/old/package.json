@@ -1,0 +1,85 @@
+{
+  "name": "kotsubu",
+  "version": "0.3.0",
+  "description": "Resize images and convert animated GIFs to WebP in Cloudflare Workers and Node.js with WebAssembly.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cp-20/kotsubu.git"
+  },
+  "homepage": "https://github.com/cp-20/kotsubu#readme",
+  "bugs": "https://github.com/cp-20/kotsubu/issues",
+  "keywords": [
+    "webassembly",
+    "wasm",
+    "image",
+    "resize",
+    "thumbnail",
+    "cloudflare-workers",
+    "webp",
+    "animated-gif",
+    "avif",
+    "jpeg",
+    "png",
+    "svg"
+  ],
+  "files": [
+    "dist/",
+    "LICENSE",
+    "README.md",
+    "README.ja.md"
+  ],
+  "main": "./dist/node.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "workerd": "./dist/worker.mjs",
+      "node": "./dist/node.mjs",
+      "default": "./dist/worker.mjs"
+    },
+    "./lite": {
+      "types": "./dist/lite.d.mts",
+      "workerd": "./dist/lite-worker.mjs",
+      "node": "./dist/lite-node.mjs",
+      "default": "./dist/lite-worker.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "npm run build:wasm && npm run assemble",
+    "build:wasm": "bash scripts/one-cpu.sh bash scripts/build-native.sh",
+    "assemble": "node scripts/assemble.mjs",
+    "prepack": "node scripts/assemble.mjs --check",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "test:native": "bash scripts/one-cpu.sh bash scripts/test-native.sh && npm run test:memory",
+    "test:memory": "node --test native/proofs/memory/slice.test.mjs native/proofs/memory/lean.test.mjs && node native/proofs/memory/prove.mjs --missing && node native/proofs/memory/lean.mjs && node native/proofs/memory/prove.mjs",
+    "test:formats": "bash native/test/readers/run.sh",
+    "test:types": "tsc -p test/types && tsc -p test/types/worker.json",
+    "test:pack": "bash scripts/one-cpu.sh node scripts/test-package.mjs",
+    "check": "npm test && npm run test:types && npm run test:pack",
+    "bench": "bash scripts/one-cpu.sh bash bench/run.sh",
+    "bench:report": "node bench/report.mjs",
+    "bench:check": "node --test --test-concurrency=1 bench/*.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@types/node": "24.19.5",
+    "happy-dom": "21.0.4",
+    "miniflare": "5.20261217.1",
+    "sharp": "0.35.5",
+    "typescript": "5.9.3",
+    "wasm-image-optimization": "2.0.15",
+    "wrangler": "4.176.2",
+    "z3-solver": "5.5.0"
+  }
+}

@@ -1,0 +1,472 @@
+/* jpeg-writer.c: libjpeg reads the files. Then each level has to be the right
+ * one for the exact transform of samples that stand for the pixels, as
+ * proofs/Spec/Results.lean and Lossy.lean say. */
+#include "../jpeg-writer.h"
+#include "check.h"
+#define JPEG_INTERNALS
+#include <jpeglib.h>
+#include <setjmp.h>
+
+enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, KINDS, EACH_WAVE };
+
+/* The writer in other-cpu.c */
+int other_jpeg_write(const JpegSettings *s, uint8_t *pixels, Output *out);
+int other_jpeg_write_planes(const JpegSettings *s, const uint8_t *planes, Output *out);
+
+static long pictures, large_levels;
+static Error samples[2], strengths[2];     /* for colors with the full size, and with half of it */
+
+static uint8_t
+value_at(enum Kind kind, int x, int y, int channel, unsigned base)
+{
+	switch (kind) {
+	case FLAT: return base >> 8 * channel;
+	case SMOOTH: return 128 + 100 * sin((x + (channel + 1) * 0.3 * y) * (1 + (base & 7)) / 40 + channel) + some(1 + (base >> 3 & 7));
+	case DRAWING: return ((x >> 3) + (y >> 2) & 3) * 80 + (x * y % 23 < 3 ? channel * 7 : 0);
+	case BLACK_AND_WHITE: return 255 * some(2);
+	case SPARSE: return some(300) ? base >> 8 * channel : some(256);
+	/* The largest strengths that are possible */
+	case WAVES: return cos((2 * (x & 7) + 1) * (base & 7) * M_PI / 16) * cos((2 * (y & 7) + 1) * (base >> 3 & 7) * M_PI / 16) >= 0 ? 255 : 0;
+	/* All of them, block by block */
+	case EACH_WAVE: return value_at(WAVES, x, y, channel, (x >> 3 & 7) | (y >> 3 & 7) << 3) ^ (base & 1 ? 255 : 0);
+	default: return some(256);
+	}
+}
+
+/* What a file is made of: pixels, or planes with complete blocks of 16 × 16 pixels */
+typedef struct {
+	size_t size;
+	uint8_t *data;
+	int is_planes;
+} Source;
+
+static Source
+draw(int w, int h, enum Kind kind, int opaque)
+{
+	const size_t size = (size_t) w * h * 4;
+	uint8_t *const pixels = malloc(size);
+	const unsigned base = some(1 << 24), first = some(3);
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			uint8_t *const p = pixels + ((size_t) y * w + x) * 4;
+			for (int c = 0; c < 3; c++)
+				p[c] = value_at(kind, x, y, c, base);
+			/* Nine rows with any alpha, nine opaque ones, and nine with about one translucent pixel in each of them */
+			const int part = (y / 9 + first) % 3;
+			p[3] = opaque || part == 1 || (part == 2 && some(w)) ? 255 : some(3) ? 0 : some(256);
+		}
+	return (Source) { size, pixels, 0 };
+}
+
+/* The size of a plane, and where it starts */
+static size_t
+find_plane(const JpegSettings *s, int component, int *stride, int *rows)
+{
+	const int half = s->quality < 90, w = (s->width + 15) / 16 * 16, h = (s->height + 15) / 16 * 16;
+	*stride = component && half ? w / 2 : w;
+	*rows = component && half ? h / 2 : h;
+	return component ? w * h + (component - 1) * (size_t) *stride * *rows : 0;
+}
+
+/* The last column and row of the picture go on up to the end of the blocks. */
+static Source
+draw_planes(const JpegSettings *s, enum Kind kind)
+{
+	int stride, rows;
+	const size_t size = find_plane(s, 3, &stride, &rows);
+	uint8_t *const planes = malloc(size);
+	const unsigned base = some(1 << 24);
+	for (int c = 0; c < 3; c++) {
+		uint8_t *const plane = planes + find_plane(s, c, &stride, &rows);
+		const int per = c && s->quality < 90 ? 2 : 1, w = (s->width + per - 1) / per, h = (s->height + per - 1) / per;
+		for (int y = 0; y < rows; y++)
+			for (int x = 0; x < stride; x++)
+				plane[y * stride + x] = y < h && x < w ? value_at(kind, x, y, c, base) : plane[smaller(y, h - 1) * stride + smaller(x, w - 1)];
+	}
+	return (Source) { size, planes, 1 };
+}
+
+/* ---- What the file should have ---- */
+
+/* Planes of exact samples, and those which the writer has to use, with whole blocks */
+typedef struct {
+	int w, h;
+	int *samples;
+} Plane;
+
+/* Like the writer: a * b / 2^15, rounded */
+static int
+times(int a, int b)
+{
+	return (a * b + 16384) >> 15;
+}
+
+/* All samples of a pixel */
+static int
+color(const int sum[3], int component)
+{
+	const int b = sum[0] << 7, g = sum[1] << 7, r = sum[2] << 7;
+	const int y = g + times(r - g, 9798) + times(b - g, 3735);
+	return component == 0 ? (y + 64) >> 7 : smaller((times(component == 1 ? b - y : r - y, component == 1 ? 18492 : 23372) + 16448) >> 7, 255);
+}
+
+/* Those of some pixels: weights with 15 bits, and rounded once */
+static int
+weigh(const int sum[3], const int weights[3], int middle, int shift)
+{
+	const int v = (int) floor(ldexp((double) weights[0] * sum[0] + (double) weights[1] * sum[1] + (double) weights[2] * sum[2] + middle, -shift));
+	return smaller(v, 255);
+}
+
+static Plane
+make_plane(const JpegSettings *s, const Source *source, int component)
+{
+	const uint8_t *const pixels = source->data;
+	const int w = s->width, h = s->height, halved = s->quality < 90, per = halved && component ? 2 : 1;
+	Error *const e = &samples[per == 2];
+	static const int WEIGHTS[3][3] = { { 3735, 19235, 9798 }, { 16384, -10855, -5529 }, { -2664, -13720, 16384 } };
+	const int half = per == 2, across = (w + 8 * per - 1) / (8 * per) * 8, rows = (h + per - 1) / per;
+	Plane p = { across, (rows + 7) / 8 * 8, NULL };
+	const size_t start = source->is_planes ? find_plane(s, component, &p.w, &p.h) : 0;
+	p.samples = malloc((size_t) p.w * p.h * sizeof(int));
+	if (source->is_planes) {
+		for (int i = 0; i < p.w * p.h; i++)
+			p.samples[i] = source->data[start + i];
+		return p;
+	}
+	for (int y = 0; y < p.h; y++)
+		for (int x = 0; x < p.w; x++) {
+			int sum[3] = { 0 };
+			for (int i = 0; i < per * per; i++) {
+				const int from_x = smaller(per * x + i % per, w - 1), from_y = smaller(per * smaller(y, rows - 1) + i / per, h - 1);
+				const uint8_t *const at = pixels + ((size_t) from_y * w + from_x) * 4;
+				for (int c = 0; c < 3; c++)
+					sum[c] += lround((at[c] * at[3] + 255. * (255 - at[3])) / 255);
+			}
+			const int all = per * per, middle = component ? 255 * 16512 * all : 255 * 64;
+			const int got = halved ? weigh(sum, WEIGHTS[component], middle, half ? 17 : 15) : color(sum, component);
+			const double b = (double) sum[0] / all, g = (double) sum[1] / all, r = (double) sum[2] / all;
+			const double bright = 0.299 * r + 0.587 * g + 0.114 * b;
+			const double exact = component == 0 ? bright : component == 1 ? 128 + (b - bright) / 1.772 : 128 + (r - bright) / 1.402;
+			add_error(e, got - exact);
+			p.samples[y * p.w + x] = got;
+		}
+	return p;
+}
+
+/* The strength of all 64 waves (T.81, A.3.3) */
+static void
+transform(const Plane *p, int left, int top, double *out)
+{
+	static double wave[8][8];
+	if (!wave[0][0])
+		for (int k = 0; k < 8; k++)
+			for (int x = 0; x < 8; x++)
+				wave[k][x] = (k ? 0.5 : sqrt(0.125)) * cos((2 * x + 1) * k * M_PI / 16);
+	double rows[8][8] = { 0 };
+	for (int y = 0; y < 8; y++)
+		for (int u = 0; u < 8; u++)
+			for (int x = 0; x < 8; x++)
+				rows[y][u] += (p->samples[(top + y) * p->w + left + x] - 128) * wave[u][x];
+	for (int v = 0; v < 8; v++)
+		for (int u = 0; u < 8; u++) {
+			out[8 * v + u] = 0;
+			for (int y = 0; y < 8; y++)
+				out[8 * v + u] += rows[y][u] * wave[v][y];
+		}
+}
+
+/* ---- What it has ---- */
+
+typedef struct {
+	struct jpeg_error_mgr manager;
+	jmp_buf stop;
+	char text[JMSG_LENGTH_MAX];
+} Errors;
+
+static void
+give_up(j_common_ptr c)
+{
+	Errors *const e = (Errors *) c->err;
+	e->manager.format_message(c, e->text);
+	longjmp(e->stop, 1);
+}
+
+/* Warnings are errors here. */
+static void
+hear(j_common_ptr c, int level)
+{
+	if (level < 0)
+		give_up(c);
+}
+
+/* Our tables with libjpeg's meaning of a quality. proofs/Spec/Lossy.lean has the same ones. */
+static void
+usual_steps(int quality, uint16_t steps[2][64])
+{
+	static const unsigned TABLES[2][2][64] = { {
+		{
+			14, 13, 13, 16, 22, 34, 49, 70, 13, 14, 16, 22, 29, 40, 49, 62,
+			14, 16, 20, 26, 38, 55, 76, 98, 15, 22, 26, 33, 47, 69, 89, 111,
+			21, 27, 37, 48, 62, 88, 111, 136, 30, 35, 54, 64, 82, 107, 138, 169,
+			49, 50, 79, 91, 111, 140, 174, 182, 73, 71, 111, 125, 149, 172, 183, 181,
+		}, {
+			12, 12, 14, 21, 36, 44, 54, 66, 12, 14, 16, 30, 42, 45, 52, 62,
+			14, 16, 26, 40, 47, 56, 68, 83, 21, 30, 40, 45, 52, 62, 74, 89,
+			36, 42, 47, 52, 60, 69, 82, 98, 44, 45, 56, 62, 69, 80, 93, 111,
+			54, 52, 68, 74, 82, 93, 108, 114, 66, 62, 83, 89, 98, 111, 114, 114,
+		},
+	}, {
+		{
+			16, 14, 13, 15, 20, 29, 39, 53, 14, 14, 16, 20, 24, 32, 37, 44,
+			14, 15, 18, 22, 30, 41, 53, 63, 15, 20, 22, 27, 35, 48, 58, 66,
+			19, 23, 30, 36, 43, 57, 66, 74, 25, 28, 41, 45, 53, 64, 75, 83,
+			39, 38, 55, 59, 66, 76, 85, 80, 55, 50, 72, 74, 81, 85, 81, 70,
+		}, {
+			21, 21, 24, 36, 62, 76, 93, 115, 21, 24, 29, 53, 73, 79, 91, 108,
+			24, 29, 46, 69, 82, 98, 119, 145, 36, 53, 69, 79, 91, 107, 128, 155,
+			62, 73, 82, 91, 103, 121, 142, 171, 76, 79, 98, 107, 121, 138, 162, 192,
+			93, 91, 119, 128, 142, 162, 187, 199, 115, 108, 145, 155, 171, 192, 199, 199,
+		},
+	} };
+	struct jpeg_error_mgr errors;
+	struct jpeg_compress_struct c;
+	c.err = jpeg_std_error(&errors);
+	jpeg_create_compress(&c);
+	c.in_color_space = JCS_RGB;
+	c.input_components = 3;
+	jpeg_set_defaults(&c);
+	for (int i = 0; i < 2; i++) {
+		jpeg_add_quant_table(&c, i, TABLES[quality >= 90][i], jpeg_quality_scaling(quality), TRUE);
+		memcpy(steps[i], c.quant_tbl_ptrs[i]->quantval, 64 * sizeof(uint16_t));
+	}
+	jpeg_destroy_compress(&c);
+}
+
+/* White and black samples can go behind these. Which values did the writer take? See jpeg-behind.h. */
+void jpeg_behind(const uint8_t *samples, int quality, int8_t *behind);
+static long pushed_blocks, dropped_levels;
+
+/* The strengths for which the levels of this block stand */
+static void
+wanted_strengths(const Plane *p, int left, int top, int bright, int quality, double *out)
+{
+	transform(p, left, top, out);
+	uint8_t samples[64];
+	int8_t behind[64];
+	int edges = 0;
+	for (int i = 0; i < 64; i++) {
+		samples[i] = p->samples[(top + i / 8) * p->w + left + i % 8];
+		edges += samples[i] == 0 || samples[i] == 255;
+	}
+	if (!bright || !edges)
+		return;
+	jpeg_behind(samples, quality, behind);
+	int other[64], any = 0;
+	for (int i = 0; i < 64; i++) {
+		any |= behind[i];
+		if (behind[i] && !(samples[i] == 255 ? behind[i] > 0 && behind[i] <= 15 : samples[i] == 0 && behind[i] < 0 && behind[i] >= -15))
+			fail("a sample behind white or black");
+		other[i] = samples[i] + behind[i];
+	}
+	pushed_blocks += any != 0;
+	transform(&(Plane) { 8, 8, other }, 0, 0, out);
+}
+
+static const char *
+check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i, const Plane *p, const uint16_t *steps, int quality, Error *e)
+{
+	const jpeg_component_info *const info = &c->comp_info[i];
+	if (memcmp(info->quant_table->quantval, steps, 64 * sizeof(*steps)))
+		return "the steps";
+	for (int y = 0; y < (int) info->height_in_blocks; y++) {
+		const JBLOCKROW row = c->mem->access_virt_barray((j_common_ptr) c, array, y, 1, FALSE)[0];
+		for (int x = 0; x < (int) info->width_in_blocks; x++) {
+			double exact[64];
+			wanted_strengths(p, 8 * x, 8 * y, !i, quality, exact);
+			for (int k = 0; k < 64; k++) {
+				const double off = fabs(exact[k] - row[x][k] * steps[k]) - steps[k] / 2.;
+				/* Weak levels can be left out, but not the mean, and nothing with steps of 1 and 2. */
+				if (k && !row[x][k] && steps[k] >= 3 && off > 0) {
+					dropped_levels++;
+					if (off > steps[k] / 4. + 0.3)
+						return "a level that is left out";
+					continue;
+				}
+				large_levels += abs(row[x][k]) > 127;
+				if (k ? abs(row[x][k]) > 1023 : row[x][k] < -1024 || row[x][k] > 1023)
+					return "a level";
+				if (off > 0 && add_error(e, off) > 0.3) {
+					static char text[120];
+					snprintf(text, sizeof(text), "level %d of component %d, block %d|%d, place %d: the strength is %.4f, the step %d",
+						row[x][k], i, x, y, k, exact[k], steps[k]);
+					return text;
+				}
+			}
+		}
+	}
+	return NULL;
+}
+
+/* The marker of the frame tells the process: 0xc0 is baseline, and 0xc2 is progressive. */
+static int
+frame_marker(const uint8_t *file)
+{
+	size_t at = 2;
+	while (file[at + 1] < 0xc0 || file[at + 1] > 0xc3)
+		at += 2 + (file[at + 2] << 8 | file[at + 3]);
+	return file[at + 1];
+}
+
+/* Returns what is wrong with a file, or NULL. */
+static const char *
+check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source *source)
+{
+	static Errors errors;
+	struct jpeg_decompress_struct c;
+	jpeg_std_error(&errors.manager);
+	errors.manager.error_exit = give_up;
+	errors.manager.emit_message = hear;
+	c.err = &errors.manager;
+	Plane planes[3] = { 0 };
+	const char *volatile wrong = NULL;
+	jpeg_create_decompress(&c);
+	if (setjmp(errors.stop))
+		wrong = errors.text;
+	else {
+		const int per = s->quality < 90 ? 2 : 1;
+		jpeg_save_markers(&c, JPEG_APP0 + 2, 0xffff);
+		jpeg_mem_src(&c, file, size);
+		jpeg_read_header(&c, TRUE);
+		if ((int) c.image_width != s->width || (int) c.image_height != s->height || c.num_components != 3 ||
+			c.jpeg_color_space != JCS_YCbCr || c.data_precision != 8 || !c.saw_JFIF_marker || c.arith_code)
+			wrong = "the kind of file";
+		if (frame_marker(file) != (s->progressive ? 0xc2 : 0xc0))
+			wrong = "the process";
+		for (int i = 0; i < 3 && !wrong; i++)
+			if (c.comp_info[i].h_samp_factor != (i ? 1 : per) || c.comp_info[i].v_samp_factor != (i ? 1 : per))
+				wrong = "the size of the colors";
+		JOCTET *profile = NULL;
+		unsigned length = 0;
+		const int found = jpeg_read_icc_profile(&c, &profile, &length);
+		if (!wrong && (found != (s->profile_size > 0) || length != s->profile_size || (found && memcmp(profile, s->profile, length))))
+			wrong = "the profile";
+		free(profile);
+		jvirt_barray_ptr *const arrays = jpeg_read_coefficients(&c);
+		uint16_t steps[2][64];
+		usual_steps(s->quality, steps);
+		for (int i = 0; i < 3 && !wrong; i++) {
+			planes[i] = make_plane(s, source, i);
+			wrong = check_component(&c, arrays[i], i, &planes[i], steps[i > 0], s->quality, &strengths[s->quality >= 90]);
+		}
+		jpeg_finish_decompress(&c);
+	}
+	for (int i = 0; i < 3; i++)
+		free(planes[i].samples);
+	jpeg_destroy_decompress(&c);
+	return wrong;
+}
+
+/* ---- */
+
+static uint8_t *
+joined(const Output *o)
+{
+	uint8_t *const all = malloc(o->size);
+	size_t at = 0;
+	for (const Piece *p = o->first; p; p = p->next) {
+		memcpy(all + at, p->data, p->size);
+		at += p->size;
+	}
+	return all;
+}
+
+/* The file for a copy of the source, maybe by the writer in other-cpu.c */
+static uint8_t *
+write_copy(const JpegSettings *s, const Source *source, int other, size_t *size)
+{
+	uint8_t *const copy = malloc(source->size);
+	memcpy(copy, source->data, source->size);
+	Output out = { 0 };
+	uint8_t *file = NULL;
+	if (source->is_planes ? (other ? other_jpeg_write_planes : jpeg_write_planes)(s, copy, &out)
+			: (other ? other_jpeg_write : jpeg_write)(s, copy, &out)) {
+		*size = out.size;
+		file = joined(&out);
+	}
+	output_clear(&out);
+	free(copy);
+	return file;
+}
+
+static void
+check(const JpegSettings *s, enum Kind kind, Source source)
+{
+	size_t size = 0, other_size = 0;
+	uint8_t *const file = write_copy(s, &source, 0, &size);
+	const char *wrong = file ? check_file(file, size, s, &source) : "no file";
+	/* With less memory, the file is the same. */
+	JpegSettings careful = *s;
+	careful.careful = !s->careful;
+	uint8_t *other = write_copy(&careful, &source, 0, &other_size);
+	if (!wrong && (!other || other_size != size || memcmp(other, file, size)))
+		wrong = "the file with less memory";
+	free(other);
+	other = write_copy(s, &source, 1, &other_size);
+	if (!wrong && (!other || other_size != size || memcmp(other, file, size)))
+		wrong = "the file of another CPU";
+	if (wrong)
+		fail("%d x %d, quality %d, %s, kind %d%s, profile %zu: %s", s->width, s->height, s->quality, s->progressive ? "progressive" : "baseline",
+			kind, source.is_planes ? " as planes" : "", s->profile_size, wrong);
+	pictures++;
+	free(other);
+	free(file);
+	free(source.data);
+}
+
+int
+main(int argc, char **argv)
+{
+	const int count = rounds(argc, argv, 3000);
+	static uint8_t profile[200000];
+	for (size_t i = 0; i < sizeof(profile); i++)
+		profile[i] = some(256);
+	/* Hundreds of levels in a row that aren't new in scans of last bits */
+	for (int quality = 95; quality <= 100; quality++)
+		check(&(JpegSettings) { .width = 700, .height = 90, .quality = quality, .progressive = 1 }, BLACK_AND_WHITE, draw(700, 90, BLACK_AND_WHITE, 1));
+	/* The strongest waves, with the largest numbers that the transform can have */
+	for (int i = 0; i < 32; i++) {
+		static const uint8_t QUALITIES[] = { 1, 50, 89, 90, 95, 98, 99, 100 };
+		const JpegSettings s = { .width = 128, .height = 128, .quality = QUALITIES[i / 4], .progressive = i & 1 };
+		check(&s, EACH_WAVE, i & 2 ? draw_planes(&s, EACH_WAVE) : draw(s.width, s.height, EACH_WAVE, 1));
+	}
+	/* More than 2^16 tokens of a kind */
+	for (int progressive = 0; progressive < 2; progressive++)
+		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));
+	/* All sizes up to some MCUs, and random ones */
+	for (int i = 0; i < count; i++) {
+		const int shape = some(40), quality = some(4) ? 1 + some(100) : 86 + some(15);
+		JpegSettings s = {
+			.width = i < 40 * 20 ? 1 + i % 40 : 1 + some(shape < 2 ? 2500 : shape < 20 ? 300 : 60),
+			.height = i < 40 * 20 ? 1 + i / 40 : 1 + some(shape == 2 ? 1500 : shape < 20 ? 100 : 60),
+			.quality = quality, .progressive = some(3) > 0, .careful = some(2),
+		};
+		if (!some(20)) {
+			static const size_t SIZES[] = { 65518, 65519, 65520, 2 * 65519, 2 * 65519 + 1 };
+			s.profile = profile;
+			s.profile_size = some(2) ? 1 + some(4000) : SIZES[some(5)];
+		}
+		const enum Kind kind = some(KINDS);
+		if (i < 40 * 20 || some(3))
+			check(&s, kind, draw(s.width, s.height, kind, some(3)));
+		if (i < 40 * 20 || !some(3))
+			check(&s, kind, draw_planes(&s, kind));
+	}
+	printf("%ld pictures with %ld levels of more than 7 bits. Samples are up to %.3f from the exact ones, and colors with half the size %.3f.\n",
+		pictures, large_levels, samples[0].most, samples[1].most);
+	printf("Strengths are up to half a step + %.4f from the level, and + %.4f from quality 90 on.\n", strengths[0].most, strengths[1].most);
+	printf("%ld levels are left out, and %ld blocks have samples behind white or black.\n", dropped_levels, pushed_blocks);
+	if (samples[0].most > 0.52 || samples[1].most > 1.02)
+		fail("the samples aren't exact enough");
+	return finish();
+}

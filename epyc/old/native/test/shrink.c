@@ -1,0 +1,249 @@
+/* shrink.c: updates of a part against complete ones, and both against exact
+ * averages */
+#include "../marks.h"
+#include "../shrink.h"
+#include "weights.h"
+
+static Error error;
+
+/* The smallest rectangle with all differences */
+static Rect
+difference(const uint32_t *a, const uint32_t *b, int w, int h)
+{
+	Rect r = { 0 };
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+			if (a[y * w + x] != b[y * w + x])
+				r = rect_join(r, (Rect) { x, y, 1, 1 });
+	return r;
+}
+
+static int
+same_rect(Rect a, Rect b)
+{
+	return rect_empty(a) ? rect_empty(b) : a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+/* The marks of the pixels that differ. Some others may be marked, too. */
+static void
+mark(uint16_t *marks, const uint32_t *a, const uint32_t *b, int w, int h)
+{
+	const int more = some(3);
+	memset(marks, 0, 2 * MARK_WORDS(w) * h);
+	for (int i = 0; i < w * h; i++)
+		if (a[i] != b[i] || (more == 1 && !some(50)) || (more == 2 && some(3)))
+			marks[i / w * MARK_WORDS(w) + (i % w >> 4)] |= 1 << (i % w & 15);
+}
+
+/* Whether these are the marks of all pixels that differ, in these rows */
+static int
+marks_right(const uint16_t *marks, const uint32_t *a, const uint32_t *b, int w, Rect rows)
+{
+	for (int y = rows.y; y < rows.y + rows.h; y++)
+		for (int x = 0; x < 16 * MARK_WORDS(w); x++)
+			if ((marks[y * MARK_WORDS(w) + (x >> 4)] >> (x & 15) & 1) != (x < w && a[y * w + x] != b[y * w + x]))
+				return 0;
+	return 1;
+}
+
+/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slackOf() in Results.lean, and the
+ * coefficients those of the code. Behind the last column and row, these go on. */
+static int
+looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)
+{
+	static const int video[3][3] = { { 802, 4130, 2104 }, { 3598, -2384, -1214 }, { -585, -3013, 3598 } };
+	const int colors = smaller(4, (w - x + 1) / 2), one = 8192;
+	int light = 0, tint[2][4] = { { 0 } };
+	for (int i = 0; i < 16; i++) {
+		const int at = smaller(y + i / 8, h - 1) * w + smaller(x + i % 8, w - 1);
+		const uint32_t p = a[at] >> 24 ? a[at] : 0, q = b[at] >> 24 ? b[at] : 0;
+		int all[3] = { 0 };
+		for (int k = 0; k < 3; k++)
+			for (int c = 0; c < 3; c++)
+				all[k] += video[k][c] * ((int) (p >> 8 * c & 255) - (int) (q >> 8 * c & 255));
+		if (p >> 24 != q >> 24 || abs(all[0]) > step / 4 * one)
+			return 0;
+		light += all[0];
+		tint[0][i % 8 / 2] += all[1];
+		tint[1][i % 8 / 2] += all[2];
+	}
+	for (int k = 0; k < 2; k++) {
+		int sum = 0;
+		for (int i = 0; i < colors; sum += tint[k][i++])
+			if (abs(tint[k][i]) > step / 8 * 4 * one)
+				return 0;
+		if (abs(sum) > colors * step / 32 * 4 * one)
+			return 0;
+	}
+	return abs(light) <= step / 3 * one;
+}
+
+static int
+same_block(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y)
+{
+	const size_t bytes = 4 * smaller(8, w - x);
+	return !memcmp(a + y * w + x, b + y * w + x, bytes) && (y + 1 == h || !memcmp(a + (y + 1) * w + x, b + (y + 1) * w + x, bytes));
+}
+
+/* A block has its old pixels exactly if nobody sees the difference, and otherwise the new ones. */
+static void
+check_left_out(const char *name, const uint32_t *old, const uint32_t *now, const uint32_t *exact, int w, int h, int step)
+{
+	for (int y = 0; y < h; y += 2)
+		for (int x = 0; x < w; x += 8)
+			if (!same_block(now, looks(old, exact, w, h, x, y, step) ? old : exact, w, h, x, y))
+				fail("%s: wrong pixels in the block at %d,%d (step %d)", name, x, y, step);
+}
+
+/* Colors only count where there is something. */
+static void
+compare(const char *name, const uint32_t *canvas, const uint32_t *src, int w, int h, int out_w, int out_h, int grid)
+{
+	/* An average of very many rows is replaced. */
+	grid |= h > 64 * out_h;
+	double *const across = malloc((size_t) w * out_w * sizeof(double)), *const down = malloc((size_t) h * out_h * sizeof(double));
+	double *const in = malloc((size_t) w * h * 4 * sizeof(double));
+	for (int i = 0; i < out_w; i++)
+		area_weights(across + i * w, w, out_w, grid, i);
+	for (int i = 0; i < out_h; i++)
+		area_weights(down + i * h, h, out_h, grid, i);
+	for (int i = 0; i < 4 * w * h; i++)
+		in[i] = src[i / 4] >> 8 * (i % 4) & 255;
+	double *const want = weigh(in, w, h, 4, across, out_w, down, out_h);
+	double *const rounding = grid ? calloc((size_t) out_w * out_h * 4, sizeof(double))
+		: slack(in, w, h, 4, across, out_w, down, out_h, 0);
+	for (int i = 0; i < out_w * out_h; i++) {
+		const double *const e = want + 4 * i, *const r = rounding + 4 * i;
+		if (!(canvas[i] >> 24) != !canvas[i])
+			fail("%s: a color without alpha", name);
+		for (int c = 0; c < 4 && e[3] >= 0.5; c++) {
+			const double value = canvas[i] >> 8 * c & 255, d = c < 3 ? value * e[3] / 255 - e[c] : value - e[3];
+			const double most = c < 3 ? 0.52 * e[3] / 255 + r[c] + 2 * r[3] : 0.52 + r[3];
+			if (add_error(&error, d) > most)
+				fail("%s: channel %d is %.0f at %d,%d, not %.2f (up to %.2f)", name, c, value, i % out_w, i / out_w,
+					c < 3 ? e[c] * 255 / e[3] : e[3], most);
+		}
+	}
+	free(across);
+	free(down);
+	free(in);
+	free(want);
+	free(rounding);
+}
+
+static void
+check(int w, int h, int out_w, int out_h, int grid)
+{
+	char name[200];
+	snprintf(name, sizeof(name), "%dx%d to %dx%d%s", w, h, out_w, out_h, grid ? ", grid" : "");
+	const size_t size = (size_t) out_w * out_h * 4, pixels = (size_t) w * h;
+	/* Kernels read up to 16 bytes behind the source. */
+	uint32_t *const src = calloc(pixels + 4, 4), *const copy = calloc(pixels, 4), *const copied = malloc(4 * pixels);
+	uint32_t *const canvas = calloc(1, size), *const before = malloc(size), *const whole = malloc(size);
+	uint32_t *const last = malloc(4 * pixels);
+	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * MARK_WORDS(w) * h);
+	/* What the screen of an animation shows if it leaves small changes out */
+	uint32_t *const kept = calloc(pixels, 4);
+	const int noise = some(3) ? 0 : 1 + some(12), step = 4 + some(some(2) ? 30 : 281);
+	memset(all, 0xff, 2 * MARK_WORDS(w) * h);
+	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
+	/* The limits for memory in Rules.lean rely on this. */
+	if (s->column_pairs > w / out_w + 2 || s->row_pairs > h / out_h + 2)
+		fail("%s: %d pairs of columns and %d of rows", name, s->column_pairs, s->row_pairs);
+	for (int frame = 0; frame < 6; frame++) {
+		Rect r = { 0, 0, w, h };
+		if (frame) {
+			r.x = some(w);
+			r.y = some(h);
+			r.w = 1 + some(w - r.x);
+			r.h = 1 + some(h - r.y);
+		}
+		memcpy(last, src, 4 * pixels);
+		const int few = some(3);
+		const int smooth = some(2), stripes = some(4), holes = some(4);
+		for (int y = r.y; y < r.y + r.h; y++)
+			for (int x = r.x; x < r.x + r.w; x++) {
+				const uint32_t color = noise ? 0x646464 + some(noise) * 0x10101 + some(3) : smooth ? (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16
+					: stripes ? y / stripes % 2 ? 0xffffff : 0 : some(1 << 24);
+				if (few && some(200))
+					continue;
+				src[y * w + x] = holes && (int) some(4) < holes ? 0 : color | 0xff000000;
+			}
+		mark(marks, src, last, w, h);
+		memcpy(before, canvas, size);
+		const Rect changed = shrink_update(s, (const uint8_t *) src, r, marks, (uint8_t *) canvas);
+		if (!same_rect(changed, difference(canvas, before, out_w, out_h)))
+			fail("%s: wrong rectangle for the changes", name);
+		if (!marks_right(s->marks, canvas, before, out_w, changed))
+			fail("%s: wrong marks for the changes", name);
+		memset(whole, 0, size);
+		shrink_update(s, (const uint8_t *) src, (Rect) { 0, 0, w, h }, all, (uint8_t *) whole);
+		if (memcmp(canvas, whole, size))
+			fail("%s: the update of %d,%d %dx%d differs from a complete one", name, r.x, r.y, r.w, r.h);
+		compare(name, canvas, src, w, h, out_w, out_h, grid);
+
+		memcpy(copied, copy, 4 * pixels);
+		const Rect other = copy_update((const uint8_t *) src, w, r, (uint8_t *) copy);
+		if (memcmp(copy, src, 4 * pixels) || !same_rect(other, difference(copy, copied, w, h)))
+			fail("%s: wrong copy", name);
+		memset(noted, 0xff, 2 * MARK_WORDS(w) * h);
+		const Rect marked = mark_update((const uint8_t *) src, w, h, r, 0, (uint8_t *) copied, noted);
+		if (memcmp(copied, src, 4 * pixels) || !marks_right(noted, src, last, w, r) || !same_rect(marked, other))
+			fail("%s: wrong marks for a copy", name);
+
+		memcpy(last, kept, 4 * pixels);
+		const Rect seen = mark_update((const uint8_t *) src, w, h, r, step, (uint8_t *) kept, noted);
+		check_left_out(name, last, kept, src, w, h, step);
+		if (!marks_right(noted, kept, last, w, r) || !same_rect(seen, difference(kept, last, w, h)))
+			fail("%s: wrong marks without small changes", name);
+	}
+	shrink_free(s);
+	free(src);
+	free(copy);
+	free(copied);
+	free(last);
+	free(marks);
+	free(all);
+	free(noted);
+	free(kept);
+	free(canvas);
+	free(before);
+	free(whole);
+}
+
+int
+main(int argc, char **argv)
+{
+	const int n = rounds(argc, argv, 300);
+	for (int i = 0; i < n; i++) {
+		int w = 1 + some(100), h = 1 + some(100), out_w = 1 + some(w), out_h = 1 + some(h);
+		const int kind = some(5);
+		if (!kind) {
+			/* Halves have a kernel of their own. */
+			w = 2 * out_w;
+			h = 2 * out_h;
+		}
+		else if (kind < 3)
+			out_h = usual_height(w, h, out_w);
+		else if (!some(6)) {
+			/* The weights of so many pixels aren't exact. */
+			w = 500 + some(1500);
+			h = 1 + some(12);
+			out_w = 1 + some(w);
+			out_h = 1 + some(h);
+		}
+		else if (!some(6)) {
+			/* Many rows for each new one */
+			w = 1 + some(12);
+			h = 1 + some(3000);
+			out_w = 1 + some(w);
+			out_h = smaller(1 + some(40), h);
+		}
+		check(w, h, out_w, out_h, some(2));
+	}
+	/* Nearly all are the nearest number. */
+	if (root_mean_square(&error) > 0.29)
+		fail("too many small errors");
+	printf("shrink: %d animations, errors up to %.2f (%.3f on average)\n", n, error.most, root_mean_square(&error));
+	return finish();
+}
