@@ -81,14 +81,8 @@ typedef struct {
 	uint32_t stop, stop_length;
 } Codes;
 
-/* The symbol for a length minus SHORTEST, and how many extra bits it has */
-static int
+int
 length_symbol(int x, int *more)
-PROMISE(
-	needs(x >= 0 && x < LITERALS && object(more, sizeof(int)))
-	writes(*more)
-	gives(returned > STOP && returned < USED_SYMBOLS && *more >= 0 && *more <= 5)
-)
 {
 	*more = 0;
 	if (x < 8)
@@ -440,7 +434,7 @@ PROMISE(
 void
 clear_block(Block *b)
 {
-	b->literal_count = b->count = b->run = b->counted = b->listed = 0;
+	b->literal_count = b->count = b->run = b->first_literal = b->first = b->counted = b->listed = 0;
 	b->sampled = 0;
 	b->uses = (Uses) { 0 };
 }
@@ -780,16 +774,17 @@ PROMISE(
 	make_entries(&codes, l);
 	uint64_t pairs[PAIRS];
 	uint32_t near = 0, all = 0;
-	if (b->literal_count > 4 * PAIRS)
+	const size_t literals = b->literal_count - b->first_literal;
+	if (literals > 4 * PAIRS)
 		for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, near, all) {
 			all += b->uses.literals[i];
 			near += i < NEAR || i >= LITERALS - NEAR ? b->uses.literals[i] : 0;
 		}
-	const int many = b->literal_count > 4 * PAIRS && all - near < all / 8;
+	const int many = literals > 4 * PAIRS && all - near < all / 8;
 	if (many)
 		make_pairs(pairs, codes.literals);
-	const size_t first = b->count ? b->list[0].literals : b->run;
-	Progress p = { .run = first < b->literal_count ? first : b->literal_count };
+	const size_t first = b->first < b->count ? b->list[b->first].literals : b->run;
+	Progress p = { b->first_literal, b->first, first < literals ? first : literals };
 	write_some(b, &codes, many ? pairs : NULL, &p);
 	while (p.sequence < b->count || p.run)
 	LOOP(
@@ -848,9 +843,9 @@ write_block(Block *b, const uint8_t *from, size_t n, int last)
 	uint32_t symbols[SYMBOLS];
 	Lengths fixed, best;
 	Header header;
-	if (!b->count) {
-		from = b->literals;
-		n = b->literal_count;
+	if (b->first == b->count) {
+		from = b->literals + b->first_literal;
+		n = b->literal_count - b->first_literal;
 	}
 	count_uses(b);
 	if (!b->sampled)
@@ -862,8 +857,8 @@ write_block(Block *b, const uint8_t *from, size_t n, int last)
 	memset(symbols + LITERALS, 0, sizeof(symbols) - LITERALS * sizeof(*symbols));
 	symbols[STOP] = 1;
 	/* A short list has fewer matches than there are possible lengths. */
-	if (b->count < LITERALS)
-		for (size_t i = 0; i < b->count; i++) COUNTS(i, b->count, whole(symbols)) {
+	if (b->count - b->first < LITERALS)
+		for (size_t i = b->first; i < b->count; i++) COUNTS(i, b->count, whole(symbols)) {
 			int more;
 			symbols[length_symbol(b->list[i].length, &more)]++;
 		}

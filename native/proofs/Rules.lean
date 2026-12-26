@@ -469,8 +469,8 @@ def writeWebp (outW outH bytes : α) : Stage α :=
   ⟨result outW outH, [⟨pieces bytes ++ [⟨1, num mostProfile + 100⟩], []⟩]⟩
 
 /-- deflate_new(): the window and what the search found, the tables, literals and matches,
-    the output, and the Deflater -/
-def deflater : List (Blocks α) := [⟨2, 131200⟩, ⟨1, 82000⟩, ⟨2, 67600⟩, ⟨1, 17000⟩, ⟨1, 4600⟩]
+    the output, and the Deflater. deflate_small() needs the Paths for a while. -/
+def deflater : List (Blocks α) := [⟨2, 131200⟩, ⟨1, 82000⟩, ⟨2, 67600⟩, ⟨1, 17000⟩, ⟨1, 4600⟩, ⟨1, 1272000⟩]
 
 /-- png_write() has a palette and a row of indices, too. -/
 def writePng (outW outH bytes : α) : Stage α :=

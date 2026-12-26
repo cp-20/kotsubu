@@ -67,6 +67,7 @@ typedef struct {
 	int begun;
 	enum Rows kind;                /* of the last rows */
 	int copied;                    /* A good part of the last rows was a copy. */
+	int splits;                    /* Blocks end where that makes them shorter. */
 	int repeated;                  /* The last match is a whole row that was there before. */
 	uint32_t adler;
 	Uses before;                   /* what to expect in a new block */
@@ -88,7 +89,8 @@ typedef struct {
 #define NEW_BLOCK(d) NEW_RESULTS(d), (d)->block.uses, (d)->block.sampled, (d)->block.counted, (d)->block.listed, \
 	(d)->before, (d)->repeated, (d)->block_at, NEW_FILE(&(d)->block.bits)
 #define NEW_START(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->block_at, (d)->row, (d)->up, (d)->unit, (d)->first_end, \
-	(d)->begun, (d)->copied, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
+	(d)->begun, (d)->copied, (d)->splits, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
+	(d)->block.first_literal, (d)->block.first, \
 	(d)->block.counted, (d)->block.listed, (d)->block.sampled, (d)->block.uses, whole((d)->tables), NEW_BITS(&(d)->block.bits), \
 	(d)->block.bits.crc, (d)->block.bits.measures, (d)->block.bits.measured, pointer((d)->block.bits.to)
 #define NEW_ROWS(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->up, (d)->first_end, (d)->begun, (d)->kind, (d)->copied, (d)->adler, \
@@ -135,9 +137,13 @@ PROMISE(
 	needs(unit >= 1 && unit <= 4 && row > (size_t) unit && row <= DEFLATE_ROOM)
 	writes(NEW_START(d))
 	gives(points(d->block.bits.to, out))
-	gives(READY(d) && FITS(d) && d->row == row && d->unit == unit)
+	gives(READY(d) && FITS(d) && d->at == BEGIN && d->row == row && d->unit == unit)
 );
 
+/* Right after the start: end blocks where that makes the data shorter. This takes some
+ * time, and does little for photos after a filter. */
+void deflate_split(Deflater *d)
+PROMISE(needs(object(d, sizeof(Deflater))) writes(d->splits));
 /* Right after the start: only measure (SIZE_MAX), or write a single block
  * if it has at most this many bytes. Zero always writes. */
 void deflate_measure(Deflater *d, size_t limit)
@@ -178,6 +184,24 @@ int deflate_end(Deflater *d)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d))
 	writes(NEW_BLOCK(d))
+);
+
+/* For all data at once, instead of deflate_room(), deflate_push() and deflate_end(), if there
+ * are at most SMALL_ROOM bytes. This takes longer, but looks for the smallest result. Write
+ * the data to the first one, and then call the second one. It returns 0 if there is no
+ * memory. */
+enum { SMALL_ROOM = 66000 };
+uint8_t *deflate_small_room(Deflater *d)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND))
+	writes()
+	gives(points(returned, d->window + BEGIN))
+);
+int deflate_small(Deflater *d, size_t n)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= SMALL_ROOM)
+	needs(d->at == BEGIN)
+	writes(d->filled, d->at, d->row_at, d->splits, d->adler, NEW_BLOCK(d), whole(d->window))
 );
 
 /* The CRC of what was written */
