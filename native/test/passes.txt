@@ -584,6 +584,7 @@ jpeg-writer.c
     add_reversed 1: 1 result + 65536
     add_reversed 2: 0.00048828125 bytes + 65536
     all_tokens: 0.125 result + 65536
+    are_coarse: 65536
     block_with: 0.00390625 bytes + 65536
     blocks_of: 0.0078125 bytes + 65536
     count 1: 4 result + 65536
@@ -598,6 +599,7 @@ jpeg-writer.c
     find_depths 1: 65536
     find_depths 2: 65536
     find_depths 3: 65536
+    find_edges: 0.03125 result + 65536
     find_fourth: 0.0625 result + 65536
     find_groups: 0.125 result + 65536
     find_kinds 1: 65536
@@ -628,6 +630,7 @@ jpeg-writer.c
     mark_large: 1 bytes + 65536
     mean_tokens 1: 65536
     mean_tokens 2: 65536
+    new_writer copy: 65536
     next_odd: 2 result + 65536
     note_ends 1: 0.0078125 bytes + 65536
     note_ends 2: 0.25 result + 65536
@@ -647,6 +650,7 @@ jpeg-writer.c
     repeat_row copy: 65536
     row_levels 1: 65536
     row_levels 2: 65536
+    row_levels 3: 65536
     scan_all: 65536
     scan_blocks: 65536
     scan_together: 65536
