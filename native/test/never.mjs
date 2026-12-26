@@ -8,6 +8,8 @@
 // prove.mjs fails if a way without a proof isn't here, and also if a function doesn't have one that is here for it. No
 // proof depends on this file, so a new reason doesn't repeat any.
 const PIXEL = "A row has at least one pixel, and a pixel at least one byte.";
+const SPAN = "The outer loop still has pixels. The inner loop ends at the next 16 pixels or the row end, both ahead of its start.";
+const PAIRS = "This is the number of pairs minus one. The loop for a variable number of pairs always has at least four.";
 const WEIGHT = "At least one source pixel is below a new one.";
 const LARGE = "A macroblock has 2 or 4 blocks in a row.";
 const BYTES = "This is from the C library. It gets whole pixels, and compares single bytes only for others.";
@@ -20,7 +22,10 @@ const SQUARES = "Blocks have 1, 4, 16 or 64 coefficients, and there is at least 
 const REST = "The compiler takes two of the last ones at a time, and there are at most three.";
 export const NEVER = [
     ["direct_row sample_row hide_key place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
-    ["paeth_rows average_rows chained_row table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
+    ["paeth_rows average_rows chained_row direct_row table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
+    ["direct_row", "false: (i32.lt_s (local.get *) (local.get *))", SPAN],
+    ["chained_row", "true: (i32.le_s (local.get *) (local.get *))", SPAN],
+    ["paeth_rows average_rows", "true: (i32.le_s (local.tee * (block * (result i32) *) (local.get *))", SPAN],
     ["sample_row", "true: (i32.ne (local.get *) (i32.const 1))", "A step has at least one byte."],
     ["hide_key", "true: (i32.lt_u (i32.add (local.get *) (i32.const 3)) *", "Samples and pixels are in different buffers."],
     ["complete_rows", "true: (i32.load offset=24 *", "An interlaced picture decodes equal rows like all others."],
@@ -28,7 +33,8 @@ export const NEVER = [
     ["decode_rows", "true: (i32.eq (local.get *) (i32.const 7))", PAIR],
     ["repeats", "true: (i32.eq * (i32.const 8192))", "Nobody can look at 8192 equal rows here."],
     ["repeats", "true: (i32.ge_u (local.get *) (local.get *))", PIXEL],
-    ["row_kind", "true: (i32.ge_u *", VECTORS],
+    ["finish_clear", "false: (local.get $15)", PAIRS],
+    ["finish_opaque", "false: (local.get $14)", PAIRS],
     ["memcmp", "true: (i32.and (i32.or (local.get *) (local.get *)) (i32.const 3))", BYTES],
     ["memcmp", "false: (i32.eqz (local.get *))", BYTES],
     ["memcmp", "false: (local.tee * (i32.sub (local.get *) (i32.const 1)))", BYTES],

@@ -45,19 +45,23 @@ check_lanczos(Lanczos usual, int samples, int side, double before, int even)
 	const Lanczos axis = even ? even_pairs(usual) : usual;
 	Pair *table;
 	const int pairs = lanczos_table(&axis, &table);
-	/* reduce_line() checks the whole span using its first and last kernels. */
-	for (int i = 1; even && i < to; i++)
-		if (table[i * pairs].offset < table[(i - 1) * pairs].offset)
-			fail("%s: kernel %d begins before its predecessor", name, i);
+	/* reduce_line() checks the whole span using its first and last kernels.
+	 * Check all the starts, including those between the samples below. */
+	for (int i = 0, previous = 0; even && i < to; i++) {
+		const int start = table[i * pairs].offset;
+		if (start < previous || start % 2 || start > from + from % 2 - 2 * pairs)
+			fail("%s: kernel %d begins at %d after %d", name, i, start, previous);
+		previous = start;
+		/* column_of_pairs() only looks at the first offset. */
+		for (int k = 0; k < pairs; k++) {
+			const Pair *const p = &table[i * pairs + k];
+			if ((p->weight[0] || p->weight[1]) && p->offset != start + 2 * k)
+				fail("%s: pair %d for %d begins at %d, and the first one at %d", name, k, i, p->offset, start);
+		}
+	}
 	double *const want = malloc(samples * sizeof(*want));
 	for (int i = 0; i < to; i = following(i, to)) {
 		int *const got = gather(table + i * pairs, pairs, from, name), sum = 0, all = 0;
-		/* column_of_pairs() only looks at the first offset. */
-		for (int k = 0, start = table[i * pairs].offset; even && k < pairs; k++) {
-			const Pair *const p = &table[i * pairs + k];
-			if (start % 2 || start + 2 * pairs > from + from % 2 || ((p->weight[0] || p->weight[1]) && p->offset != start + 2 * k))
-				fail("%s: pair %d for %d begins at %d, and the first one at %d", name, k, i, p->offset, start);
-		}
 		double exact = 0;
 		block_weights(want, samples, side, (i + .5 - before) * step - .5, step);
 		for (int j = 0; j < from; j++) {
