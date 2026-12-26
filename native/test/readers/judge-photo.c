@@ -146,13 +146,13 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 	if (!r || jpeg_reader_push(r, &img, 1))
 		return NULL;
 	put_number(&b, img.planes != NULL);
-	put_number(&b, r->component[0].size * r->component[0].h * r->component[0].right / r->most_h);
+	put_number(&b, r->component[0].size * r->component[0].h * SAMPLE_SPAN / (r->component[0].horizontal * r->most_h));
 	put_number(&b, r->components);
 	for (int i = 0; i < r->components; i++) {
 		const Component *const c = &r->component[i];
 		put_number(&b, c->size);
 		put_number(&b, r->progressive && !last_bits_matter(r, i));
-		put_number(&b, !r->deep || (c->right <= 2 && c->below <= 2));
+		put_number(&b, !r->deep || (2 * c->horizontal >= SAMPLE_SPAN && 2 * c->vertical >= SAMPLE_SPAN));
 		put_number(&b, c->width);
 		put_number(&b, c->height);
 		for (int k = 0; k < c->width * c->height; k++)

@@ -493,8 +493,7 @@ jpeg-reader.c
     read_code_table 2: 8 pixels + 65536
     read_code_tables: 4 pixels + 65536
     read_conditions: 65536
-    read_factors 1: 65536
-    read_factors 2: 65536
+    read_factors: 65536
     read_frame_header: 65536
     read_headers: 4 pixels + 65536
     read_parts: 65536

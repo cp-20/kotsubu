@@ -2793,8 +2793,8 @@ PROMISE(needs(object(codes, MOST_CODES * sizeof(Codes))) writes(whole(codes)))
 	}
 }
 
-/* What the MCUs of a frame are made of. Returns 415 if no program reads that. */
-static int
+/* What the MCUs of a frame are made of */
+static void
 read_factors(JpegReader *r)
 PROMISE(
 	needs(object(r, sizeof(*r)) && r->components >= 1 && r->components <= 4)
@@ -2809,13 +2809,8 @@ PROMISE(
 		r->most_h = larger(r->most_h, c[i].h);
 		r->most_v = larger(r->most_v, c[i].v);
 	}
-	int fit = 1;
-	for (int i = 0; i < r->components; i++)
-	COUNTS(i, r->components, fit)
-		fit &= c[i].h > 0 && c[i].v > 0 && r->most_h % c[i].h == 0 && r->most_v % c[i].v == 0;
 	/* Usually the first one, brightness, has all samples. */
 	r->deep = r->depth != 8 || r->lossless || r->most_h > 2 || r->most_v > 2 || c->h < r->most_h || c->v < r->most_v;
-	return fit ? 0 : 415;
 }
 
 static int
@@ -2857,7 +2852,8 @@ PROMISE(
 		memset(c->precision, -1, sizeof(c->precision));
 	}
 	r->components = count;
-	return read_factors(r);
+	read_factors(r);
+	return 0;
 }
 
 /* DAC: what arithmetic coding expects in the tables from now on. If something is wrong, that
@@ -3500,8 +3496,10 @@ PROMISE(
 	c->down = divide_up(r->h * v, down);
 	c->width = divide_up(r->w * h * samples, across);
 	c->height = divide_up(r->h * v * samples, down);
-	c->right = r->most_h * size / (h * samples);
-	c->below = r->most_v * size / (v * samples);
+	/* A.1.1 allows e.g. two samples for three pixels. All factors divide 12,
+	 * and when producing pixels, samples is a multiple of size. */
+	c->horizontal = SAMPLE_SPAN * h * samples / (r->most_h * size);
+	c->vertical = SAMPLE_SPAN * v * samples / (r->most_v * size);
 	c->stride = (r->across * h + 7) & ~7;
 	c->row_bytes = ROW_BYTES(c->stride, c->scale) + (r->progressive ? c->stride * sizeof(uint64_t) : 0);
 	c->room = v * samples;

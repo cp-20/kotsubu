@@ -138,13 +138,14 @@ typedef struct {
 typedef struct {
 	int fine;                      /* no complaints */
 	int components, w, h;
+	int most_h, most_v;            /* largest sampling factors */
 	int most;                      /* the largest sample */
 	uint16_t *lossless;            /* all samples of such a file instead */
 	J_COLOR_SPACE space;
 	int adobe;
 	struct {
 		int w, h;                  /* in blocks */
-		int right, below;          /* columns and rows of the picture for a sample */
+		int across, down;          /* sampling factors */
 		JCOEF *blocks;
 		uint16_t quant[64];
 	} component[4];
@@ -248,6 +249,8 @@ read_reference(Reference *r, const uint8_t *file, size_t size)
 	else
 		arrays = jpeg_read_coefficients(&c);
 	r->components = c.num_components;
+	r->most_h = c.max_h_samp_factor;
+	r->most_v = c.max_v_samp_factor;
 	r->w = c.image_width;
 	r->h = c.image_height;
 	r->most = (1 << c.data_precision) - 1;
@@ -255,8 +258,8 @@ read_reference(Reference *r, const uint8_t *file, size_t size)
 	r->adobe = c.saw_Adobe_marker;
 	for (int i = 0; arrays && i < r->components; i++) {
 		const jpeg_component_info *const info = &c.comp_info[i];
-		r->component[i].right = c.max_h_samp_factor / info->h_samp_factor;
-		r->component[i].below = c.max_v_samp_factor / info->v_samp_factor;
+		r->component[i].across = info->h_samp_factor;
+		r->component[i].down = info->v_samp_factor;
 		const int w = info->width_in_blocks, h = info->height_in_blocks;
 		r->component[i].w = w;
 		r->component[i].h = h;
@@ -522,25 +525,26 @@ deep_value(int i, int x, int y, int size)
 	if (r->lossless)
 		return r->lossless[((size_t) y * r->w + x) * r->components + i];
 	/* Colors can have larger blocks instead. */
-	int right = r->component[i].right, below = r->component[i].below, n = size;
-	while (n < 8 && right % 2 == 0 && below % 2 == 0) {
-		right /= 2;
-		below /= 2;
+	int across = r->component[i].across, down = r->component[i].down, n = size;
+	while (n < 8 && r->most_h % (2 * across) == 0 && r->most_v % (2 * down) == 0) {
+		across *= 2;
+		down *= 2;
 		n *= 2;
 	}
-	const int all_w = (r->w * size + 7) / 8, all_h = (r->h * size + 7) / 8;
 	const int w = view.reader->component[i].width, h = view.reader->component[i].height;
-	const int u = x / right, v = y / below;
-	view.wrong += w < (all_w + right - 1) / right || h < (all_h + below - 1) / below;
+	const int u = x * across / r->most_h, v = y * down / r->most_v;
+	view.wrong += w != (r->w * size * across + 8 * r->most_h - 1) / (8 * r->most_h) ||
+		h != (r->h * size * down + 8 * r->most_v - 1) / (8 * r->most_v);
 	const int near = deep_sample_at(i, smaller(u, w - 1), smaller(v, h - 1), n);
-	if (right > 2 || below > 2)
+	if (r->most_h > 2 * across || r->most_v > 2 * down)
 		return near;
-	const int next_u = right == 1 ? u : x & 1 ? smaller(u + 1, w - 1) : u ? u - 1 : 0;
-	const int next_v = below == 1 ? v : y & 1 ? smaller(v + 1, h - 1) : v ? v - 1 : 0;
+	const int wide = r->most_h == 2 * across, tall = r->most_v == 2 * down;
+	const int next_u = !wide ? u : x & 1 ? smaller(u + 1, w - 1) : u ? u - 1 : 0;
+	const int next_v = !tall ? v : y & 1 ? smaller(v + 1, h - 1) : v ? v - 1 : 0;
 	const int beside = deep_sample_at(i, next_u, v, n), above = deep_sample_at(i, u, next_v, n);
-	if (right == 2 && below == 2)
+	if (wide && tall)
 		return (9 * near + 3 * beside + 3 * above + deep_sample_at(i, next_u, next_v, n) + (x & 1 ? 7 : 8)) >> 4;
-	return right == 2 ? (3 * near + beside + 1 + (x & 1)) >> 2 : below == 2 ? (3 * near + above + 1 + (y & 1)) >> 2 : near;
+	return wide ? (3 * near + beside + 1 + (x & 1)) >> 2 : tall ? (3 * near + above + 1 + (y & 1)) >> 2 : near;
 }
 
 /* Whether this is the nearest level. Both neighbours of a half are. */
@@ -1098,22 +1102,25 @@ make_blocks(struct jpeg_compress_struct *c)
 }
 
 /* Sampling factors of the first three components. In some files, colors have more samples. */
-enum { USUAL_FACTORS = 9, ALL_FACTORS = 20 };
+enum { USUAL_FACTORS = 9, INTEGRAL_FACTORS = 20, ALL_FACTORS = 26 };
 static const uint8_t factors[ALL_FACTORS][6] = {
 	{ 2, 2, 1, 1, 1, 1 }, { 2, 2, 1, 1, 1, 1 }, { 2, 1, 1, 1, 1, 1 }, { 1, 2, 1, 1, 1, 1 }, { 1, 1, 1, 1, 1, 1 },
 	{ 2, 2, 2, 1, 1, 2 }, { 2, 2, 1, 2, 1, 2 }, { 2, 1, 2, 1, 1, 1 }, { 2, 1, 1, 1, 2, 1 },
 	{ 4, 1, 1, 1, 1, 1 }, { 1, 4, 1, 1, 1, 1 }, { 4, 2, 1, 1, 1, 1 }, { 4, 1, 2, 1, 2, 1 }, { 3, 1, 1, 1, 1, 1 }, { 1, 3, 1, 1, 1, 1 },
 	{ 3, 2, 1, 1, 1, 1 }, { 1, 1, 2, 2, 1, 1 }, { 1, 2, 2, 2, 1, 1 }, { 1, 1, 1, 1, 4, 1 }, { 1, 1, 2, 1, 1, 2 },
+	/* libjpeg only writes these directly from blocks. */
+	{ 3, 1, 2, 1, 1, 1 }, { 1, 2, 1, 1, 1, 3 }, { 4, 1, 3, 1, 1, 1 }, { 1, 2, 3, 1, 1, 3 }, { 2, 2, 1, 3, 1, 1 },
+	{ 4, 1, 3, 1, 3, 1 },
 };
 
 /* Choose some, also for black, which often has as few samples as a color. An MCU has up to
  * ten blocks. */
 static void
-choose_factors(int channels, int h[4], int v[4])
+choose_factors(int channels, int h[4], int v[4], int blocks_only)
 {
 	int blocks;
 	do {
-		const uint8_t *const f = factors[some(some(3) ? USUAL_FACTORS : ALL_FACTORS)];
+		const uint8_t *const f = factors[some(some(3) ? USUAL_FACTORS : blocks_only ? ALL_FACTORS : INTEGRAL_FACTORS)];
 		const int black = some(2);
 		blocks = 0;
 		for (int i = 0; i < channels; i++) {
@@ -1210,7 +1217,7 @@ make(enum Kind huge)
 		c.write_Adobe_marker = some(2);
 	}
 	int across[4], down[4];
-	choose_factors(channels, across, down);
+	choose_factors(channels, across, down, f.made_up);
 	for (int i = 0; i < channels; i++) {
 		c.comp_info[i].h_samp_factor = across[i];
 		c.comp_info[i].v_samp_factor = down[i];
@@ -1370,7 +1377,7 @@ make_lossless(void)
 	File *const f = &w.file;
 	const int n = some(4) ? 3 : some(2) ? 4 : 1, depth = 2 + some(15), together = some(3);
 	int h[4], v[4], most_h = 1, most_v = 1;
-	choose_factors(n, h, v);
+	choose_factors(n, h, v, 0);
 	for (int i = 0; i < n; i++) {
 		if (some(2))
 			h[i] = v[i] = 1;
@@ -2008,18 +2015,17 @@ check_typical_codes(void)
 	free(progressive.data);
 }
 
-/* Factors that don't divide the largest one */
+/* Factors outside the range of 1 to 4 */
 static void
 check_odd_factors(void)
 {
-	static const uint8_t odd[][3] = { { 0x31, 0x21, 0x11 }, { 0x11, 0x13, 0x12 }, { 0x41, 0x31, 0x31 }, { 0x51, 0x11, 0x11 }, { 0x11, 0x01, 0x11 } };
+	static const uint8_t odd[][3] = { { 0x51, 0x11, 0x11 }, { 0x11, 0x01, 0x11 } };
 	const File f = make_small(3, 3, 0);
-	for (int i = 0; i < 5; i++) {
+	for (int i = 0; i < 2; i++) {
 		const File other = with(&f, 0, NULL, 0);
 		for (int k = 0; k < 3; k++)
 			other.data[find_segment(&f, 0xc0, 0) + 11 + 3 * k] = odd[i][k];
-		/* The last ones don't exist. */
-		expect_status("odd factors", other, i < 3 ? 415 : 422);
+		expect_status("odd factors", other, 422);
 	}
 	free(f.data);
 }

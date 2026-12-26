@@ -368,6 +368,8 @@ async function testReductions() {
     let farthest = 0, pairs = 0;
     const layouts = [1, 3, 4].map(count => Array(count).fill([1, 1]));
     layouts.push([[2, 2], [1, 1], [1, 1]], [[1, 2], [3, 1], [1, 1]], [[1, 1], [4, 4], [2, 2]]);
+    // A.1.1 also allows factors which do not divide the largest one.
+    layouts.push([[3, 1], [2, 1], [1, 1]], [[1, 2], [1, 1], [1, 3]], [[4, 4], [3, 3], [2, 2]], [[3, 2], [2, 3], [1, 1]]);
     for (const bits of [8, 12]) for (const factors of layouts) for (let orientation = 1; orientation <= 8; orientation++) {
         const count = factors.length, separate = factors.reduce((sum, [x, y]) => sum + x * y, 0) > 10;
         const kind = count === 1 ? "gray" : count === 3 ? "rgb" : "cmyk", inverted = count === 4 && often(50);
@@ -378,7 +380,7 @@ async function testReductions() {
         const plain = make(bits === 8 ? 0 : 1, separate ? apart(count) : [[[...picture.picture.parts.keys()], 0, 63, 0, 0]]), progressive = make(2, scans);
         const photo = libjpeg.levels(plain);
         check(isDeepStrictEqual(photo.components, libjpeg.levels(progressive).components), "the levels differ before reduction", progressive);
-        for (const n of [4, 2, 1]) {
+        for (const n of [8, 4, 2, 1]) {
             const w = photo.w * n / 8, h = photo.h * n / 8, width = orientation > 4 ? h : w, height = orientation > 4 ? w : h;
             const planes = reducedPlanes(photo, w, h, n, bits);
             const want = turned(many(w * h, i => colorOf({ kind, inverted }, planes.map(p => p[i]))), w, h, orientation);
@@ -396,7 +398,7 @@ async function testReductions() {
             pairs++;
         }
     }
-    return `${pairs} pairs of reductions to 1/2, 1/4 and 1/8. The farthest colors: ${farthest.toFixed(2)}`;
+    return `${pairs} pairs at full size, 1/2, 1/4 and 1/8. The farthest colors: ${farthest.toFixed(2)}`;
 }
 
 /* ---- Files of encoders ---- */
@@ -555,6 +557,9 @@ const unnoticed = [
     "there is nothing behind the last square of a restart interval", "a restart marker is between two restart intervals",
 ];
 
+// These are outside the subset in Spec/Jpeg.lean and are tested separately.
+const beyondDefinition = ["arithmetic coding", "sampling factors that aren't divisors of the largest one"];
+
 async function testBroken() {
     const broken = Object.entries(brokenFiles()).flatMap(([rule, files]) => files.map(file => ({ rule, file }))), files = broken.map(({ file }) => file);
     const [movies, own] = await Promise.all([defined(files), ours(files)]), missed = new Set();
@@ -562,8 +567,7 @@ async function testBroken() {
         check(reason(movies[i]) === rule, `a file breaks only one rule, "${rule}": ${reason(movies[i])}`, file);
         const theirs = libjpeg.levels(file);
         if (!theirs.error && !theirs.warnings.length) missed.add(rule);
-        // What our package shows for a damaged file doesn't matter. It reads arithmetic coding, which the definition doesn't have.
-        check(!movies[i].unsupported || reasons.includes(own[i].error) || rule === "arithmetic coding", `our package says ${own[i].error} for an unsupported kind of file: ${rule}`, file);
+        check(!movies[i].unsupported || reasons.includes(own[i].error) || beyondDefinition.includes(rule), `our package says ${own[i].error} for an unsupported kind of file: ${rule}`, file);
     });
     for (const rule of new Set([...missed, ...unnoticed])) check(missed.has(rule) === unnoticed.includes(rule), `libjpeg ${missed.has(rule) ? "reads a file" : "notices"} that breaks a rule: ${rule}`);
     // The largest size needs gigabytes, if a program makes room for all squares. So only the definition gets it.
@@ -592,7 +596,7 @@ async function testChanges(count) {
         missed++;
         check(unnoticed.includes(reason(movie)), `libjpeg reads a file that breaks a rule: ${reason(movie)}`, files[i]);
     });
-    const unsupported = files.filter((_, i) => movies[i].unsupported && reason(movies[i]) !== "arithmetic coding");
+    const unsupported = files.filter((_, i) => movies[i].unsupported && !beyondDefinition.includes(reason(movies[i])));
     (await ours(unsupported)).forEach(({ error }, i) => check(reasons.includes(error), `our package says ${error} for an unsupported kind of file`, unsupported[i]));
     const valid = [...files.keys()].filter(i => movies[i].steps);
     // ffmpeg only finds a restart marker if the unused bits in front of it are all the same.

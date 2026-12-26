@@ -200,8 +200,7 @@ a profile to the pixels. It ignores those of other formats.
 
 These kinds of files are not supported:
 
-- JPEG with two components, without its height in the header, or with sampling
-  factors that don't divide the largest one in their direction, like 3, 2 and 1.
+- JPEG with two components or without its height in the header.
 - GIF without an image.
 - TIFF with signed numbers, with integers of 12, 14, 24 or 32 bits, with
   floating-point numbers of 16 or 64 bits, or with ZSTD, LZMA, LERC or JBIG

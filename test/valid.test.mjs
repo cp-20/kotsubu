@@ -261,9 +261,10 @@ test("a JPEG file can have harmless oddities", async () => {
     await same(Buffer.from(file).fill(0, end, end + 1), file, { format: "png" });
 });
 
-test("lossless JPEG files, and those with other numbers of bits", async () => {
+test("lossless JPEG files and those with unusual depths or sampling factors", async () => {
     const gray = await convert(flat.jpeg(60, 40), { format: "png" });
     for (const options of [
+        { sampling: [[3, 1], [2, 1], [1, 1]] },
         { bits: 12 }, { bits: 12, progressive: true }, { bits: 12, sampling: [[1, 1]] }, { bits: 12, sampling: [[4, 1], [1, 1], [2, 1]] },
         ...[8, 12, 16].map(bits => ({ lossless: true, bits, sampling: [[1, 1]] })),
         { lossless: true, sampling: [[2, 2], [1, 1], [1, 1]] }, { lossless: true, alone: true, bits: 16 },
@@ -430,7 +431,6 @@ test("unsupported files are not called damaged or too large", async () => {
         { 259: 50000 }, { 259: 34925 }, { 259: 34887 },
     ]) for (const size of [{}, { 256: 9000, 257: 9000 }])
         await assert.rejects(convert(strip(data, { ...more, ...size })), code("UNSUPPORTED_FORMAT"), JSON.stringify({ ...more, ...size }));
-    await assert.rejects(convert(flatJpeg(60, 40, { sampling: [[3, 1], [2, 1], [1, 1]] })), code("UNSUPPORTED_FORMAT"));
 });
 
 test("damaged files are not called unsupported or too large", async () => {

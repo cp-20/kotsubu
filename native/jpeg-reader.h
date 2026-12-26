@@ -35,6 +35,7 @@ enum { JPEG_MORE = 100, JPEG_WHOLE = 101 };
 enum {
 	MOST_PARTS = 10, MOST_SCANS = 128,
 	RING = 8,                      /* rows to pass to the resizer at a time */
+	SAMPLE_SPAN = 12,              /* each possible sampling factor divides this */
 };
 
 /* What changes together is side by side in these structures. So promises can
@@ -46,7 +47,7 @@ typedef struct {
 	int across, down;              /* blocks with a part of the picture */
 	int width, height;             /* samples with a part of the picture */
 	int stride;                    /* blocks from a row to the next */
-	int right, below;              /* pixels for each sample, across and down */
+	int horizontal, vertical;      /* samples in SAMPLE_SPAN pixels, across and down */
 	int room;                      /* for planes: rows of samples in memory */
 	/* The coefficients of the rows of MCUs from `base` on: the size of a row of
 	 * blocks, and where the first one is. In progressive files, each is

@@ -643,14 +643,14 @@ PROMISE(
 /* The samples of a component for a row of pixels */
 typedef struct {
 	size_t near, far;              /* where the row is in memory, and the next one for smooth steps */
-	int right;                     /* pixels for each of them */
+	uint8_t step;                  /* samples in SAMPLE_SPAN pixels */
 	int smooth;                    /* 1 if the ones on both sides count, too */
 	int last;                      /* the last column */
 	int half;                      /* added to 16 parts of a sample before they are rounded */
 } DeepRow;
 
 /* In promises: its samples exist. */
-#define DEEP_ROW(d, room) ((d).right >= 1 && (d).smooth >= 0 && (d).smooth <= 1 && (d).half >= 7 && (d).half <= 8 && (d).last >= 0 && (d).last < 1 << 14 && \
+#define DEEP_ROW(d, room) ((d).smooth >= 0 && (d).smooth <= 1 && (d).half >= 7 && (d).half <= 8 && (d).last >= 0 && (d).last < 1 << 14 && \
 	(d).near <= (room) && (d).far <= (room) && 2 * (size_t) ((d).last + 1) <= (room) - (d).near && 2 * (size_t) ((d).last + 1) <= (room) - (d).far)
 
 /* Those of component i for row y of the picture, which is in the current row of MCUs. If it
@@ -667,8 +667,10 @@ PROMISE(
 )
 {
 	const Component *const c = &r->component[i];
-	const int smooth = !r->lossless && c->right <= 2 && c->below <= 2, wide = smooth && c->right == 2, tall = smooth && c->below == 2;
-	const int above = r->row * (c->v << c->scale), at = y / (c->below & 7 ? c->below & 7 : 1) - above;
+	const uint8_t horizontal = c->horizontal, vertical = c->vertical;
+	const int half = SAMPLE_SPAN / 2, smooth = !r->lossless && horizontal >= half && vertical >= half;
+	const int wide = smooth && horizontal == half, tall = smooth && vertical == half;
+	const int above = r->row * (c->v << c->scale), at = y * vertical / SAMPLE_SPAN - above;
 	const size_t near = sample_row(r, c, at + 1) - r->samples;
 	size_t far = near;
 	if (tall) {
@@ -676,7 +678,7 @@ PROMISE(
 		far = sample_row(r, c, (next < most ? next : most) + 1) - r->samples;
 	}
 	/* One half goes up as often as down, like in enlarge(). */
-	*d = (DeepRow) { near, far, larger(1, c->right), wide, c->width - 1, wide ? 7 + tall : 7 + (y & 1) };
+	*d = (DeepRow) { near, far, horizontal, wide, c->width - 1, wide ? 7 + tall : 7 + (y & 1) };
 }
 
 /* The sample for pixel x */
@@ -690,7 +692,7 @@ PROMISE(
 )
 {
 	const uint16_t *const near = (const uint16_t *) (r->samples + d->near), *const far = (const uint16_t *) (r->samples + d->far);
-	int k = d->right == 1 ? x : x / d->right;
+	int k = x * d->step / SAMPLE_SPAN;
 	k = k < d->last ? k : d->last;
 	if (!d->smooth && near == far)
 		return near[k];
