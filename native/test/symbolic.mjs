@@ -334,7 +334,8 @@ export function clamp(value, bits, signed) {
     const limited = If(value.lt(low), low, If(value.gt(high), high, value));
     // The general rules don't see that these conditions limit the value.
     setRange(limited, [low, high], signed ? undefined : high);
-    if (!signed) FLOORS.set(limited, lower(higher(smallest, least(value)), high));
+    // A negative value becomes 0, and without its sign it's above all others.
+    if (!signed) FLOORS.set(limited, smallest < 0n ? 0n : lower(higher(smallest, least(value)), high));
     return lowest(limited, bits);
 }
 

@@ -107,6 +107,24 @@ function limited(value, bits, signed) {
     return Extract(bits - 1, 0, If(value.lt(low), low, If(value.gt(high), high, value)));
 }
 
+/** What the rules say about the range of a result, which has to be true for the plain one */
+function* ranges(name, result, plain) {
+    const [low, high] = span(result), number = value => BitVecVal(value, result.size);
+    yield [name, And(plain.ge(low), plain.le(high), ULE(number(least(result)), plain), ULE(plain, number(most(result)))), BoolVal(true)];
+    yield [name, plain.and(number(settable(result)).not()).eq(0), BoolVal(true)];
+}
+
+/** The limits of numbers that are far away from each other. Random terms rarely have them. */
+function checkLimits() {
+    const value = If(VARIABLES[2].eq(0), BitVecVal(-5, 16), BitVecVal(100, 16));
+    for (const signed of [false, true]) {
+        const found = clamp(value, 8, signed), plain = limited(value, 8, signed);
+        for (const [, result, expected] of [["", found, plain], ...ranges("", found, plain)]) {
+            if (answerTo(result.ne(expected)) !== "unsat") stop(`The rules are wrong about ${value} within its limits: ${result}`);
+        }
+    }
+}
+
 /** What the rules make of a term, and what that has to be */
 function* claims(term) {
     const { size, kind, parts } = term, extend = (signed, bits, x) => (signed ? SignExt : ZeroExt)(bits - x.size, x), yes = BoolVal(true);
@@ -118,6 +136,7 @@ function* claims(term) {
             yield ["clamp", result, plain];
             yield ["clamp", extended(result, size, signed), extend(signed, size, plain)];
             yield ["clamp", extended(result, size, !signed), extend(!signed, size, plain)];
+            yield* ranges("clamp", result, plain);
         }
         const bytes = split(term, size / 8);
         yield ["split", Concat(bytes.map(part => termOf(join([part]), 8)).reverse()), term];
@@ -156,10 +175,8 @@ function* claims(term) {
     const smaller = If(term.lt(other), term, other), larger = If(term.gt(other), term, other);
     for (const [name, result, plain] of [["absolute", absolute(term), If(term.lt(0), term.neg(), term)], ["oneOf", oneOf(smaller, lower, term, other), smaller],
         ["oneOf", oneOf(larger, higher, term, other), larger], ["smallerOf", smallerOf(term, other), If(ULT(term, other), term, other)]]) {
-        const [low, high] = span(result);
         yield [name, result, plain];
-        yield [name, plain.and(BitVecVal(settable(result), size).not()).eq(0), yes];
-        yield [name, And(plain.ge(low), plain.le(high), ULE(plain, most(result))), yes];
+        yield* ranges(name, result, plain);
     }
 }
 
@@ -364,6 +381,7 @@ function checkZeros() {
 async function main() {
     checkMistakes();
     checkZeros();
+    checkLimits();
     checkTables();
     checkWays();
     checkChoices();
