@@ -371,6 +371,12 @@ lossless_join(const uint8_t *in, int w, int h, int bits, uint8_t *out)
 	return join_indices(in, w, h, bits, out, w * h);
 }
 
+PROVE void
+lossless_spread(const uint8_t *in, int n, uint32_t *out)
+{
+	spread_indices(in, n, out);
+}
+
 #elif defined(LOSSLESS_COLORS)
 #include "../vp8l-colors.c"
 
@@ -1320,9 +1326,16 @@ lossless_rest(uint32_t x, uint32_t prediction)
 
 /* What the choice for a tile tells about its pixels. all: these bits are set in all pixels so far. */
 PROVE void
-lossless_surveyed(const uint32_t *block, int stride, int rows, Tile *tile, vec *all)
+lossless_surveyed(const uint32_t *block, int stride, int rows, int step, Tile *tile, vec *all)
 {
-	survey_tile(block, stride, rows, tile, all);
+	survey_tile(block, stride, rows, step, tile, all);
+}
+
+/* Subtract parts of green and red, with factors from -128 to 127. */
+PROVE void
+lossless_related(uint32_t *to, int rows, int cols, int distance, int green_red, int green_blue, int red_blue)
+{
+	relate_tile(to, rows, cols, distance, (Tile) { .green_red = green_red, .green_blue = green_blue, .red_blue = red_blue });
 }
 
 #elif defined(MAKE_PNG)

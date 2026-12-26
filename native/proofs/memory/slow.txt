@@ -4,19 +4,20 @@
 570 read_prefix_code (vp8l-codes.c) part 7 of 9
 456 read_lengths (vp8l-codes.c) part 7 of 12
 455 read_picture_rows (vp8l-picture.c)
+425 write_chosen (vp8l-any.c)
 406 read_fast (vp8l-picture.c) OPAQUE=0
 357 deflate_push (deflate.c)
 351 add_picked_lossy (webp.c) part 1 of 2
 343 enter_row (vp8l-picture.c)
 342 add_planes (webp.c) part 1 of 2
 335 read_first_lengths (vp8l-codes.c)
+332 write_drawing_tokens (vp8l-any.c)
 331 enter_codeword (vp8l-codes.c) part 3 of 5
 301 undo_four_rows (png-reader.c)
 299 complete (vp8l-codes.c)
 290 read_lengths (vp8l-codes.c) part 6 of 12
 278 add_line (alpha-mask.c) COUNTING=0
 268 read_prefix_code (vp8l-codes.c) part 4 of 9
-257 write_chosen (vp8l-any.c)
 240 table_says (vp8l-codes.c)
 235 deflate_few (deflate-blocks.c) SHORT_COUNT=3
 232 start_picture (jpeg-reader.c)
@@ -30,15 +31,17 @@
 199 copy_above (alpha-mask.c)
 199 vp8l_open (vp8l-reader.c)
 193 count_lengths (vp8l-writer.c)
+186 vp8l_colors (vp8l.c) VP8L_SEARCH=1
 180 read_webp_rows (tiff-reader.c)
 177 read_picture (jpeg-reader.c) FOR_PLANES=1 part 1 of 2
 175 add_pixels (webp.c) part 1 of 2
 174 read_scan_row (jpeg-reader.c)
 172 lane_rows (jpeg-reader.c) FOR_PLANES=1
 171 png_reader_push (png-reader.c) PNG_FIRST=1
-170 find_matches (vp8l.c)
 169 lossy_alpha (webp.c) part 1 of 2
 169 push_png (complete/codec.c) PNG_STAGE=2 part 1 of 2
+168 read_simple (vp8l-picture.c)
+165 find_matches (vp8l.c)
 164 flow_push (complete/codec.c) part 1 of 4
 164 read_picture (jpeg-reader.c) FOR_PLANES=0 part 1 of 2
 161 encode_lossy (webp.c)
@@ -47,6 +50,7 @@
 160 write_still (webp.c)
 159 sum_rows (planes.c)
 158 lane_row (jpeg-reader.c)
+156 predict_band (vp8l-any.c) part 2 of 2
 154 read_headers (jpeg-reader.c)
 153 add_reversed (jpeg-writer.c)
 153 complete_rows (png-reader.c) PNG_IN_RING=1
@@ -54,8 +58,12 @@
 152 picture_rows (jpeg-reader.c) FOR_PLANES=1
 152 read_row_part (tiff-reader.c)
 151 read_parts (jpeg-reader.c) FOR_PLANES=0
+151 predict_band (vp8l-any.c) part 1 of 2
 150 flow_push (complete/codec.c) part 4 of 4
+150 try_both (vp8l-any.c)
 148 webp_start (webp-reader.c) FOR_KIND=3
+148 find_copy (vp8l-any.c)
+146 find_copies (vp8l-any.c)
 145 read_directory (tiff-tags.c)
 144 more_bits (vp8l-codes.c) part 2 of 5
 142 lossy_alpha (webp.c) part 2 of 2
@@ -63,14 +71,17 @@
 138 tiff_jpeg_start (tiff-jpeg.c) part 1 of 2
 137 store_firsts (jpeg-reader.c) part 2 of 2
 136 plain_row (jpeg-rare.h)
+136 write_smaller (vp8l-any.c)
 135 add_planes (webp.c) part 2 of 2
 135 push_jpeg (complete/codec.c) JPEG_STAGE=2
 135 read_bands (jpeg-reader.c) FOR_PLANES=1
-135 read_simple (vp8l-picture.c)
+135 vp8l_alpha (vp8l.c) part 3 of 3
 134 finish_scans (jpeg-reader.c) FOR_PLANES=1
+132 add_route (vp8l-any.c)
 131 lane_rows (jpeg-reader.c) FOR_PLANES=0
 131 unseen_row (unseen.c) part 2 of 2
 130 read_across (tiff-reader.c)
+130 vp8l_alpha (vp8l.c) part 1 of 3
 129 push_png (complete/codec.c) PNG_STAGE=1 part 1 of 2
 129 take_rows (png-reader.c)
 128 read_one_part (tiff-reader.c)
@@ -79,15 +90,16 @@
 126 start_planes (jpeg-reader.c)
 126 webp_rows (webp-reader.c) FOR_KIND=3
 125 add_animation (complete/codec.c)
-125 vp8l_colors (vp8l.c) VP8L_SEARCH=0
+125 write_photo (vp8l-any.c)
+125 vp8l_any (vp8l-any.c)
 124 add_video (webp.c)
 123 code_split (vp8/encoder.c)
 123 read_webp_rows (codecs.c) FOR_FILTER=1
+123 relate_all (vp8l-any.c)
 122 add_chunk (webp.c)
 117 add_lines (alpha-mask.c)
 117 take_webp_rows (tiff-reader.c)
 116 read_scan_or_segment (jpeg-reader.c) FOR_PLANES=1
-115 vp8l_colors (vp8l.c) VP8L_SEARCH=1
 114 read_scan_data (jpeg-reader.c) FOR_PLANES=1
 114 small_modes_surely (vp8/decoder.c)
 113 read_prefix_code (vp8l-codes.c) part 5 of 9
@@ -99,24 +111,25 @@
 110 push_png (complete/codec.c) PNG_STAGE=0 part 1 of 2
 110 read_scans (jpeg-reader.c) FOR_PLANES=0
 110 tiff_next_samples (tiff-rows.c)
+110 vp8l_colors (vp8l.c) VP8L_SEARCH=0
 109 packbits_rows (tiff-rows.c)
 109 pick_planes (webp.c)
-109 vp8l_alpha (vp8l.c)
+109 smooth_alpha (vp8l.c)
 108 flow_finish (complete/codec.c)
 108 lzw_repeat (gif-lzw.h)
 108 read_groups (vp8l-picture.c)
 108 tiff_tags (tiff-tags.c)
-106 find_copy (vp8l-any.c)
 106 read_next (gif.c)
 105 merge_pixels (vp8l-symbols.c) PIXEL_TABLE=3
 105 skip_rest (jpeg-reader.c)
 104 read_down (tiff-reader.c)
+103 find_runs (vp8l-any.c)
 101 read_number (vp8l-codes.c) OPAQUE=0
 101 rough_row (jpeg-reader.c)
 100 read_planes (webp-reader.c)
+100 find_drawing_tokens (vp8l-any.c)
 99 more_ready (alpha-reader.c) FOR_RAW=0
 97 enter_short_codes (vp8l-codes.c)
-97 predict_band (vp8l-any.c) part 1 of 2
 97 read_webp_part (tiff-reader.c)
 96 draw_group (svg/draw.c)
 96 palette_count (codecs.c)
@@ -126,11 +139,10 @@
 93 jpeg_reader_push (jpeg-reader.c) FOR_PLANES=0 IS_STARTED=0
 93 lanes_follow (jpeg-reader.c) FOR_PLANES=0 part 2 of 2
 92 lzw_join (gif-lzw.h)
-92 try_both (vp8l-any.c)
 92 complete_rows (png-reader.c) PNG_IN_RING=0
+91 survey_row (vp8l-any.c)
 90 lanes_follow (jpeg-reader.c) FOR_PLANES=0 part 1 of 2
 90 paint_area (svg/paint.c)
-90 predict_band (vp8l-any.c) part 2 of 2
 90 store_fours (jpeg-reader.c)
 90 write_sequences (deflate-blocks.c)
 89 compress_rows (png-writer.c)
@@ -149,7 +161,7 @@
 82 webp_rows (webp-reader.c) FOR_KIND=0
 81 add_payload (webp.c)
 81 read_prefix_code (vp8l-codes.c) part 9 of 9
-81 write_photo (vp8l-any.c)
+81 write_indices (vp8l.c)
 80 add_element (svg/filter.c)
 80 add_pixels (webp.c) part 2 of 2
 80 read_scan_or_segment (jpeg-reader.c) FOR_PLANES=0
@@ -181,26 +193,28 @@
 70 lane_meets (jpeg-lanes.h) part 1 of 2
 70 mixed_first_row (jpeg-reader.c)
 70 read_first_tokens (zlib-reader.c)
-70 vp8l_any (vp8l-any.c)
 69 radial_row (svg/paint.c)
 69 start_row (jpeg-reader.c)
 68 add_crisp (svg/cover.c)
 68 keep_harmless (svg/document.c)
 68 next_band (jpeg-reader.c) FOR_PLANES=1
 68 rows_that_fit (svg/paint.c)
+68 write_photo_as (vp8l-any.c)
 67 add_line (svg/cover.c)
 67 finish_picture_rows (jpeg-reader.c)
-67 survey_row (vp8l-any.c)
 66 free_memory (jpeg-reader.c)
 65 find_visible (webp.c) part 2 of 2
 65 finish_picked (webp.c) part 1 of 2
 65 read_part (codecs.c) FOR_FILTER=1
 64 finish_until (jpeg-reader.c) FOR_PLANES=0
+64 survey_tile (vp8l-any.c)
+63 add_columns_5 (planes.c)
 63 make_straight (svg/paint.c)
 62 decode_picture (complete/codec.c)
 62 sum_matrix (svg/effects.c)
 61 code_unit (vp8/coder.h)
 61 take_part (codecs.c) FOR_FILTER=1
+61 write_photo_file (vp8l-any.c)
 60 encode_lossless (webp.c)
 60 flow_push (complete/codec.c) part 3 of 4
 60 webp_start (webp-reader.c) FOR_KIND=2
@@ -210,8 +224,9 @@
 58 add_picture (vp8/encoder.c)
 57 push_jpeg (complete/codec.c) JPEG_STAGE=0
 57 rows_to_filter (jpeg-reader.c)
-57 survey_tile (vp8l-any.c)
 57 zlib_read (zlib-reader.c)
+57 parse_colors (vp8l.c)
+57 find_photo_tokens (vp8l-any.c)
 56 begin_movie (gif.c)
 56 blur_step (svg/effects.c)
 56 first_row (jpeg-reader.c)
@@ -219,17 +234,19 @@
 56 put_old_header (tiff-jpeg.c)
 56 read_picture (jpeg-reader.c) FOR_PLANES=1 part 2 of 2
 56 read_scan_data (jpeg-reader.c) FOR_PLANES=0
-56 write_smaller (vp8l-any.c)
 55 check_png (complete/codec.c)
 55 look_up_symbols (vp8l-symbols.c)
+55 write_drawing (vp8l-any.c)
 54 finish_added_planes (webp.c)
 54 merge_pixels (vp8l-symbols.c) PIXEL_TABLE=0
 53 add_lossless (webp.c)
 53 write_mask (alpha-mask.c)
+53 write_gradient (vp8l-any.c)
 52 add_letters (svg/text.c)
 52 draw_content (svg/draw.c)
 52 next_planes (webp-reader.c)
 52 read_tiff_picture (tiff-reader.c)
+52 write_photo_rows (vp8l-any.c) part 1 of 2
 51 add_any_columns (planes.c)
 51 decide_block (jpeg-rare.h)
 51 draw_letters (svg/text.c)
@@ -240,10 +257,12 @@
 51 weigh_rows (svg/effects.c)
 51 write_pairs (deflate-blocks.c)
 50 convert_rows (tiff-reader.c)
-50 find_runs (vp8l-any.c)
 50 find_visible (webp.c) part 1 of 2
 50 look_ahead (jpeg-reader.c)
 50 vp8l_close (vp8l-reader.c)
+50 predict_gradient (vp8l-any.c)
+50 cheapest_way (vp8l-any.c)
+49 add_columns_8 (planes.c)
 49 choose_2 (deflate.c)
 49 find_recent (webp.c)
 49 plane_new (planes.c)
@@ -261,16 +280,16 @@
 47 finish_scans (jpeg-reader.c) FOR_PLANES=0
 47 linear_row (svg/paint.c)
 47 read_picture (jpeg-reader.c) FOR_PLANES=0 part 2 of 2
-47 write_photo_as (vp8l-any.c)
+47 write_segments (vp8l-any.c)
 46 choose_1 (deflate.c)
 46 draw_frame_line (gif-reader.c)
 46 lane_event (jpeg-lanes.h)
 46 search_1 (deflate.c)
 46 transform_blocks (vp8/draw.h)
+46 vp8l_alpha (vp8l.c) part 2 of 3
 45 lane_done (jpeg-lanes.h)
 45 lane_meets (jpeg-lanes.h) part 2 of 2
 45 mark_filters (svg/filter.c)
-45 write_photo_rows (vp8l-any.c) part 1 of 2
 44 finish_pixels (jpeg-reader.c)
 44 flow_drop (complete/codec.c)
 44 mcus_to_row (jpeg-reader.c)
@@ -295,10 +314,15 @@
 41 search_3 (deflate.c)
 41 undo_table (vp8l-reader.c)
 41 usual_samples (jpeg-wide.c)
+41 index_pixels (vp8l.c)
+41 write_joined (vp8l-any.c)
+41 vp8l_plan_plain (vp8l.c)
+41 predict_nearer (vp8l-any.c)
 40 encode_webp (webp.c)
 40 finish_picture (jpeg-reader.c)
 40 resize_until (tiff-reader.c)
 40 start_canvas (tiff-reader.c)
+40 write_all (vp8l.c)
 39 join_others (vp8l-symbols.c) LOOKS=0
 39 take_place (vp8l-codes.c) THIS_LENGTH=0
 39 write_photo_rows (vp8l-any.c) part 2 of 2
@@ -306,23 +330,24 @@
 38 draw_run (svg/text.c)
 38 empty_queue (vp8/encoder.c)
 38 find_ends (svg/marker.c)
-38 predict_gradient (vp8l-any.c)
 38 read_run (tiff-fax.c)
 38 read_with_loop (vp8l-picture.c)
 38 row_of_runs (tiff-fax.c)
 38 run_filter (svg/filter.c)
 38 send_planes (gif.c)
 38 take_place (vp8l-codes.c) THIS_LENGTH=1
+38 find_some_runs (vp8l-any.c)
+38 predict_above (vp8l-any.c)
 37 add_glyph (svg/text.c)
 37 code_large (vp8/encoder.c)
 37 copy_pixels (gif-planes.c)
 37 start (png-reader.c)
-37 write_drawing (vp8l-any.c)
+37 predict_left (vp8l-any.c)
 36 clear_rows (vp8/encoder.c)
 36 lanczos_rows (resize.c)
-36 predict_above (vp8l-any.c)
 36 run_step (svg/filter.c)
 36 take_place (vp8l-codes.c) THIS_LENGTH=3
+36 predict_average (vp8l-any.c)
 35 area_rows (resize.c)
 35 find_frames (gif.c)
 35 find_group (vp8l-picture.c)
@@ -330,13 +355,9 @@
 35 large_blocks (jpeg-reader.c)
 35 put_old_file (tiff-jpeg.c)
 35 webp_rows (webp-reader.c) FOR_KIND=2
-35 write_all (vp8l.c)
 34 draw_inside (svg/draw.c)
 34 feed_ring (png-reader.c)
 34 filter_still (gif.c)
-34 find_copies (vp8l-any.c)
-34 find_photo_tokens (vp8l-any.c)
-34 find_some_runs (vp8l-any.c)
 34 go_on (zlib-reader.c)
 34 jpeg_four (jpeg-writer.c)
 34 open_element (svg/document.c)
@@ -348,6 +369,9 @@
 34 switch_lanes (vp8/coder.h)
 34 tiff_jpeg_free (tiff-jpeg.c)
 34 vp8_open (vp8/decoder.c)
+34 add_plane (vp8l.c)
+34 predict_half (vp8l-any.c)
+34 count_noisy (vp8l-any.c)
 33 add_picked_lossless (webp.c)
 33 append_few (deflate-blocks.c)
 33 lzw_eight (gif-lzw.h)
@@ -356,13 +380,14 @@
 33 prepare_frame (webp.c)
 33 send_pixels (gif.c)
 33 sort_uses (deflate-blocks.c)
+33 index_colors (vp8l.c)
 32 add_png (webp.c)
 32 draw_some (svg/marker.c)
 32 mask_layer (svg/draw.c)
 32 open_pattern (svg/ink.c)
 32 png_reader_push (png-reader.c) PNG_FIRST=0
 32 shrink_update (shrink.c)
-31 parse_colors (vp8l.c)
+32 write_factors (vp8l-any.c)
 31 read_chances (vp8/decoder.c)
 31 search_2 (deflate.c)
 31 start_part (tiff-reader.c)
@@ -370,12 +395,12 @@
 31 sum_canvas_rows (shrink.c)
 31 take_place (vp8l-codes.c) THIS_LENGTH=8
 31 webp_rows (webp-reader.c) FOR_KIND=1
-31 write_image (vp8l-any.c)
 30 deflate_four (deflate-blocks.c)
 30 draw_root (svg/svg.c)
-30 find_drawing_tokens (vp8l-any.c)
 30 finish_plane (jpeg-reader.c)
-30 index_pixels (vp8l.c)
 30 no_beginning (vp8l-codes.c)
 30 resize_rows (resize.c)
 30 start_lanes (vp8/coder.h)
+30 find_cheapest_copies (vp8l-any.c)
+30 write_image (vp8l-any.c)
+30 vp8l_indices (vp8l-any.c)

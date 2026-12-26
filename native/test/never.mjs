@@ -116,6 +116,8 @@ export const NEVER = [
     ["nearer_waves half_gradient_waves", "false: (i32.ge_s (local.get *) (i32.const -1))", "No wave ends before its start."],
     ["nearer_wave half_gradient_wave", "true: (i32.eqz (local.get *))", "Only a wave of eight rows can start behind the last pixels, and these two are for four."],
     ["nearer_waves half_gradient_waves", "true: (i32.eqz (local.get *))", "A wave starts behind the last pixels only if a corner was done before."],
+    ["lossless_related", "true: (i32.le_s (local.get *) (i32.const 0))", "A tile has at least one row and one column."],
+    ["lossless_spread", "false: (local.get *)", "A picture has at least one index."],
     ["lossless_surveyed", "true: (i32.le_s (local.get *) (i32.const 0))", "A tile has at least one row."],
     ["lossless_surveyed", "false: (local.get *)", "A tile has at least one row."],
     ["svg_over svg_clipped", "false: (i32.lt_u (local.tee *", VECTORS],

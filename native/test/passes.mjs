@@ -266,6 +266,13 @@ for (const [w, h] of kinds.length ? [[96, 80], [320, 256], [515, 131]] : []) for
         for (const width of [0, w >> 1]) for (const quality of [60, 100]) count(`smooth movie, ${size}, width ${width}, quality ${quality}`, from, "webp", data.length, false, () => convert(v, data, from, { ...still, width, quality }));
 }
 
+// A slope of alpha, whose steps repeat only after some pixels
+for (const [w, h, dx, dy, step] of kinds.length ? [[256, 256, 1, 1, 2], [640, 480, 2, 6, 21], [321, 193, 11, 20, 32]] : []) {
+    const slope = Buffer.from(many(4 * w * h, i => i % 4 < 3 ? 128 : (((i >> 2) % w) * dx + Math.floor((i >> 2) / w) * dy) / step));
+    const data = await sharp(slope, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+    count(`a slope of alpha, ${w} × ${h}`, "png", "webp", data.length, false, () => convert(v, data, "png", still));
+}
+
 // The first frame has so many symbols that most of its rows are coded before the second one is there. That one is small, and
 // little is left of the first one, because the encoder doesn't collect more frames otherwise.
 if (kinds.length) {

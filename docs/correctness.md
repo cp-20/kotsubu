@@ -165,7 +165,7 @@ definition yet.
 | JPEG | Reading: the inverse transform with all coefficients and quantization tables. Those for a reduced size are less than 1 level away from the exact sum of cosines, if the coefficients aren't unusually strong. The way for those is tested. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. Writing: the conversion to planes, the transform, and the levels for three quantization tables |
 | Lossy WebP, reading | The prediction of large blocks and of single small ones, both inverse transforms with all steps between levels, the loop filter for all edges of a macroblock in their order, and the conversion to RGB, at most 0.54 away from the exact number. Tests with random files compare the rest with libwebp: the samples around small blocks |
 | Lossy WebP, writing | The conversion of opaque pixels to the colors of BT.601, at most 0.51 away from the exact number. The predictions in all modes and sizes, and the errors that decide between them. The transforms in both directions, and the quantization, which moves no coefficient by more than half a step and the dead zone, apart from the rounding of its factors. Only weak waves of brightness can miss more: they are left out up to 0.55 to 0.95 of a step, more for shorter waves |
-| Lossless WebP | Reading: all 14 predictors, and indices that share a byte. Writing: the differences for the six predictors that it uses, joining indices, and the comparisons that find equal pixels. Where to look for them is tested |
+| Lossless WebP | Reading: all 14 predictors, and indices that share a byte. Writing: the differences for the six predictors that it uses and between the colors of a pixel, joining indices, and the comparisons that find equal pixels. Where to look for them is tested |
 | GIF | Drawing groups of pixels above a picture, whether they have transparent pixels or palettes, and restoring what was there before. Tests check which picture comes back |
 | Resizing | Averages of areas and of 2 × 2 pixels, sums with weights within the limits of the kernel, and each step of the sums of small blocks, with which a large reduction starts. With transparency, the mean color of what is visible. For opaque pixels, the averages that we looked at are at most 0.5001 away from the exact number, except that of 509 rows for 8 new ones, which is up to 1.85 away. Tests check the weights, how the blocks come together, and the last ones, which can have fewer pixels |
 
@@ -283,7 +283,8 @@ rounds don't count.
 
 Writing depends less on the content. Noise is the worst that we found: 75 ns for
 each pixel for lossless WebP, 50 ns for lossy WebP, 70 ns for PNG and 70 ns for
-JPEG at Q100. Usual pictures take 8 to 17 ns.
+JPEG at Q100. Lossless WebP pictures with up to 160,000 pixels are searched more
+thoroughly, which takes up to 100 ns for each. Usual pictures take 8 to 17 ns.
 
 An SVG file can ask for a lot of work with few bytes. So everything that draws
 has [a price](../native/svg/work.h), and a file whose sum gets too high is

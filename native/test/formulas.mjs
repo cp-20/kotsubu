@@ -1439,6 +1439,17 @@ proof("LOSSLESS", [...pairs([[1, 3], [2, 2], [15, 2], [16, 1], [18, 2], [33, 1]]
         }
     });
 
+// An index is the green value of a pixel.
+proof("LOSSLESS", [[1], [8], [21]], function* lossless_spread(execute, n) {
+    const prepare = m => {
+        m.items = samples(m, "x", IN, n);
+        m.margin(IN + n, 8);
+        m.scratch(OUT + 4 * n, 32);
+        return [IN, n, OUT];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, 4 * n), m.items.flatMap(x => [byte(0), x, byte(0), byte(0)]));
+});
+
 /** The predictions of the lossless format that the writer uses: RFC 9649, section 4.1. Pixels are lists of four numbers. */
 export function losslessPrediction(mode, left, above, corner) {
     const average = left.map((a, i) => LShR(a.add(above[i]), 1)), near = x => whole(pixel(x));
@@ -1541,16 +1552,16 @@ proof("ANY_COLORS", [[]], function* lossless_rest(execute) {
     }
 });
 
-// The choice of a mode for a tile looks at every fifth row. If all of its pixels are opaque there, the writer looks at the
+// The choice of a mode for a tile looks at every second or fifth row. If all of its pixels are opaque there, the writer looks at the
 // others, too. The mode is one of those in lossless_tile.
-proof("ANY_COLORS", [[1], [6], [16]], relies("vp8l-any.c", "SURVEY_STEP = 5"), function* lossless_surveyed(execute, rows) {
-    const stride = 20, seen = range(0, rows, 5);
+proof("ANY_COLORS", [[1, 5], [6, 5], [16, 5], [3, 2], [16, 2]], relies("vp8l-any.c", "v.rows, s->careful ? 2 : 5,"), function* lossless_surveyed(execute, rows, step) {
+    const stride = 20, seen = range(0, rows, step);
     const prepare = m => {
         m.lines = Object.fromEntries(seen.flatMap(y => [y, y + 1]).map(y => [y, samples(m, `p${y}_`, IN + 4 * stride * y, stride, 32)]));
         m.all = samples(m, "all", MORE, 4, 32);
         m.scratch(OUT, 3); // how good the mode is
-        m.scratch(OUT + 4, 2);
-        return [IN, stride, rows, OUT, MORE];
+        m.scratch(OUT + 4, 4); // its group, and three factors
+        return [IN, stride, rows, step, OUT, MORE];
     };
     for (const m of execute(prepare)) {
         yield ULT(m.read(OUT + 3, 1)[0], 6);
@@ -1586,6 +1597,27 @@ export function crossedPixel([blue, green, red, alpha], tile, last) {
     if (last === ADD_GREEN) [blue, red] = [blue, red].map(x => x.add(green));
     return [blue, green, red, alpha].map(x => last === NEGATE ? x.neg() : x);
 }
+
+// A decoder that adds parts of green and red gets the same pixels again: crossedPixel() adds `part` of the same factors and
+// colors that are subtracted here, and it knows red when it comes to blue.
+proof("ANY_COLORS", [[1, 1], [1, 2], [2, 3], [2, 4], [2, 7], [1, 16]], function* lossless_related(execute, rows, cols) {
+    const part = (factor, color) => Extract(12, 5, SignExt(8, factor).mul(SignExt(8, color)));
+    const factor = BitVec("factor", 8), color = BitVec("color", 8), none = byte(0);
+    yield [part(factor, color), crossedPixel([none, color, none, none], [factor, none, none], NO_CHANGE)[2]];
+    yield [part(factor, color), crossedPixel([none, color, none, none], [none, factor, none], NO_CHANGE)[0]];
+    yield [part(factor, color), crossedPixel([none, none, color, none], [none, none, factor], NO_CHANGE)[0]];
+    const distance = cols + 3;
+    const prepare = m => {
+        m.rows = many(rows, y => samples(m, `p${y}_`, OUT + 4 * distance * y, 4 * cols));
+        m.factors = many(3, i => m.unknown(`factor${i}`, 8));
+        return [OUT, rows, cols, distance, ...m.factors.map(x => SignExt(24, x))];
+    };
+    for (const m of execute(prepare)) for (const [y, row] of m.rows.entries()) {
+        const [greenRed, greenBlue, redBlue] = m.factors;
+        yield* zip(m.read(OUT + 4 * distance * y, 4 * cols), fours(row).flatMap(([blue, green, red, alpha]) =>
+            [blue.sub(part(greenBlue, green)).sub(part(redBlue, red)), green, red.sub(part(greenRed, green)), alpha]));
+    }
+});
 
 // Pixels can come in the order in which the data has them: green, red, blue and alpha. Tiles have 1 << shift pixels.
 // The last cases change rows in their place.

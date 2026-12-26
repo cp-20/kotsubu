@@ -4,14 +4,14 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-572 functions of Kotsubu use SIMD instructions.
+581 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 399 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 139 | The same |
+| [Proven for all inputs](#proven-for-all-inputs) | 402 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 140 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 15 | A larger file, or more time |
+| [Only a choice](#only-a-choice) | 20 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
 
@@ -58,12 +58,12 @@ takes for granted about the inputs, and which code makes sure of that.
 | [vp8/predict.h](../native/vp8/predict.h): `smooth_edge`, `predict_dc`, `predict_tm`, `predict_mode`, `bottom_row` | `lossy_prediction`, `lossy_submode`, `lossy_sides`, `lossy_edges` |
 | [vp8/smooth.h](../native/vp8/smooth.h): `smoothing_of`, `difference`, `look_at_seam`, `eighth`, `smooth_inner`, `smooth_outer`, `smooth_lines`, `turn`, `turn_block`, `turn_half`, `turn_brightness`, `turn_colors`, `load_columns`, `store_columns`, `put_smoothed` | `lossy_limits`, `lossy_seam`, `lossy_placed`, `lossy_columns`, `lossy_turned` |
 | [vp8/tokens.h](../native/vp8/tokens.h): `stretched`, `split`, `put_answers`, `place_of`, `make_small`, `make_large` | `lossy_answers`, `lossy_answers2`, `lossy_put` |
-| [vp8l-any.c](../native/vp8l-any.c): `spread`, `average`, `halved`, `gradient`, `half_gradient`, `difference`, `nearer`, `less_green`, `rest`, `beside`, `is_opaque`, `predict_left`, `predict_above`, `predict_average`, `predict_nearer`, `predict_gradient`, `predict_half`, `limited`, `sum16`, `survey_tile`, `equal_pixels`, `less_green_row`, `less_green_all`, `rest_of` | `lossless_items`, `lossless_tile`, `lossless_surveyed`, `lossless_green`, `lossless_rest`, `lossless_equal` |
+| [vp8l-any.c](../native/vp8l-any.c): `spread`, `average`, `halved`, `gradient`, `half_gradient`, `difference`, `nearer`, `less_green`, `rest`, `beside`, `is_opaque`, `predict_left`, `predict_above`, `predict_average`, `predict_nearer`, `predict_gradient`, `predict_half`, `less_related`, `relate_tile`, `limited`, `sum16`, `survey_tile`, `equal_pixels`, `less_green_row`, `less_green_all`, `rest_of` | `lossless_items`, `lossless_tile`, `lossless_surveyed`, `lossless_green`, `lossless_rest`, `lossless_related`, `lossless_equal` |
 | [vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green` | `lossless_crossed`, `lossless_green_added`, `lossless_green_only`, `lossless_subtracted`, `lossless_palette`, `lossless_levels`, `lossless_kept` |
 | [vp8l-predict.c](../native/vp8l-predict.c): `difference`, `half`, `predicted`, `pixels`, `add_left_pixels`, `add_row_above`, `transpose`, `slanted`, `four_steps`, `wave`, `copy_pixel`, `undo_tiles` | `lossless_predicted` |
 | [vp8l-symbols.c](../native/vp8l-symbols.c): `copy_part`, `repeat_part`, `changes`, `color_changes` | `lossless_repeated`, `lossless_changes` |
 | [vp8l-writer.c](../native/vp8l-writer.c): `compare_bytes`, `compare_pixels` | `lossless_mask` |
-| [vp8l.c](../native/vp8l.c): `equal_bytes`, `join_indices` | `lossless_length`, `lossless_join` |
+| [vp8l.c](../native/vp8l.c): `equal_bytes`, `join_indices`, `spread_indices` | `lossless_length`, `lossless_join`, `lossless_spread` |
 | [webp.c](../native/webp.c): `is_opaque`, `copy_alpha`, `visible_alpha` | `webp_opaque`, `webp_alpha`, `webp_visible` |
 
 ## Compared with exact models
@@ -79,7 +79,7 @@ which sanitizers can check.
 | [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
 | [jpeg-bits.h](../native/jpeg-bits.h): `bits_fetch`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`, `lanes_tables`<br>[jpeg-steps.h](../native/jpeg-steps.h): `wide_steps` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
 | [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `find_edges`, `waves_back`, `values_behind`, `push_behind`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
-| [vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
+| [vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy`, `look_up` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
 | [unseen.c](../native/unseen.c): `values_from`, `seen_bits`, `unseen_row`<br>[marks.c](../native/marks.c): `add_squares`, `four_from`, `all_of`, `add_colors`<br>[alpha-mask.c](../native/alpha-mask.c): `find_changes` | [unseen.c](../native/test/unseen.c) | Plain code for each square, and the alpha that the decoder of libwebp reads |
 | [vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `add_shares`, `colors_of`, `clear_rows`, `weights_of`, `pairs_of`, `add_products`, `mean_of`, `mean_colors`, `store_clear_light`, `store_clear_colors`, `color_at`, `fill_means`, `seen_in_row`, `fill_touching`, `import_clear`, `choose_mode`, `code_block`, `code_split`, `code_averages`, `code_large`, `code_chroma`, `put_submodes`, `put_blocks`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren't opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch |
 | [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[png-writer.c](../native/png-writer.c): `find_colors`, `find_indices`, `same_row` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
@@ -120,4 +120,5 @@ right.
 | [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `best_known`, `add_found`, `scan` | They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are inside of the history. |
 | [png-writer.c](../native/png-writer.c): `pixel_bits`, `sum_of`, `plain_cost`, `best_filter` | Filters of rows. There is a proof for each of them, `png_filtered`. |
 |  | Predictions of pixels. There are proofs for each of them, `lossless_tile`. |
-| [vp8l-any.c](../native/vp8l-any.c): `number_of` | Where the same pixels may have been before. `find_copy` compares them. |
+| [vp8l-any.c](../native/vp8l-any.c): `number_of` | Where the same pixels may have been before. `find_copy` and `look_up` compare them. |
+| [vp8l-any.c](../native/vp8l-any.c): `cheapest_way`, `sum4`, `fill_costs`, `guessed_size`, `relate_colors` | What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`. |
