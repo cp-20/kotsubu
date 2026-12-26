@@ -40,7 +40,6 @@ export const NEVER = [
     ["average_canvas_row", "false: (i32.gt_s *", WEIGHT],
     ["average_canvas_row", "true: (i32.le_s *", PIXEL],
     ["large_edges large_errors", "*", "A macroblock has 2 or 4 blocks in a row."],
-    ["lossy_visible", "true: (i32.l?_s * (i32.const 0))", "A macroblock has at least one pixel."],
     ["predict_tile whole_row halved_rows jpeg_levels put_row", "false: (i32.gt_s (local.get *) (i32.const 0))", PIXEL],
     ["predict_tile less_green_all put_on_white pack_indexes", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
     ["find_levels", "true: (i32.eqz (local.get $1))", "There is at least one block."],

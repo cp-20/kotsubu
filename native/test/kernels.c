@@ -517,12 +517,6 @@ lossy_import(const uint8_t *pixels, int stride, Blocks *out, const uint8_t *u, c
 		import_pixels(out, pixels, stride);
 }
 
-PROVE int
-lossy_visible(const uint8_t *alpha, int width, int w, int h)
-{
-	return visibility(alpha, width, w, h);
-}
-
 PROVE void
 lossy_forward(const uint8_t *source, const uint8_t *prediction, vec *out)
 {
@@ -660,9 +654,9 @@ webp_alpha(const uint8_t *pixels, int stride, int w, int h, uint8_t *out)
 }
 
 PROVE int
-webp_visible(uint32_t *out, const uint32_t *pixels, int none)
+webp_visible(uint8_t *out, const uint32_t *pixels, int hidden)
 {
-	return copy_opaque(out, pixels, none);
+	return visible_alpha(out, pixels, hidden);
 }
 
 #elif defined(GIF_ROWS)

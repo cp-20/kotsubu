@@ -193,7 +193,7 @@ add(Vp8 *v, const Source *p)
 	uint8_t *const pixels = malloc(4 * ((size_t) stride * (p->h - 1) + p->w));
 	for (int y = 0; y < p->h; y++)
 		memcpy(pixels + 4 * (size_t) y * stride, p->pixels + 4 * (size_t) y * p->w, 4 * p->w);
-	const int added = vp8_add(v, pixels, 4 * stride, p->w, p->h, p->opaque ? NULL : p->alpha);
+	const int added = vp8_add(v, pixels, 4 * stride, p->w, p->h, p->opaque ? NULL : p->alpha, 0);
 	free(pixels);
 	return added;
 }
@@ -350,7 +350,8 @@ check_shares(int count)
 		for (int i = 0; i < 256; i++)
 			all[i] = (all[i] & 0xffffff) | (uint32_t) alpha[i] << 24;
 		Blocks b, plain;
-		import_clear(&b, (const uint8_t *) all, 64);
+		import_clear(&b, (const uint8_t *) all, 64, &(Strip) { .bgra = (const uint8_t *) all, .alpha = alpha, .stride = 64,
+			.width = 16, .height = 16 }, 0, 0);
 		uint32_t opaque[256];
 		for (int i = 0; i < 256; i++)
 			opaque[i] = all[i] | 0xff000000;
@@ -391,13 +392,65 @@ check_shares(int count)
 						fail("an opaque color is %d instead of %d", got, ((uint8_t *) plain.chroma)[at]);
 					if (shares && add_error(&error[1], got - 128 - sum / shares) > 0.51)
 						fail("a color of %d instead of %.3f", got, 128 + sum / shares);
-					samples[8 * y + x] = got;
-					is_hidden[8 * y + x] = !shares;
 				}
-			check_hidden(samples, is_hidden, 8);
 		}
 	}
 	printf("lossy: errors with transparency up to %.3f and %.3f\n", error[0].most, error[1].most);
+}
+
+/* A transparent sample of the colors is the mean of the seen pixels that it touches, weighted by their alpha. This
+ * is also so at the edges of macroblocks and of the picture. */
+static void
+check_touching(int count)
+{
+	enum { MOST = 56 };
+	static uint32_t pixels[MOST * MOST];
+	static uint8_t alpha[MOST * MOST], color[2][MOST / 2 + 8][MOST / 2 + 8];
+	long touching = 0;
+	for (int round = 0; round < count; round++) {
+		const int w = 1 + some(MOST), h = 1 + some(MOST), much = 2 + some(some(2) ? 200 : 6);
+		for (int i = 0; i < w * h; i++) {
+			const int block = i % w / 5 + i / w / 5;
+			pixels[i] = some(much) || (round & 1 && block % 3) ? some(1 << 24) : some(1 << 24) | (1 + some(255)) << 24;
+			/* A frame can also keep pixels that aren't transparent. */
+			alpha[i] = round % 3 || some(4) ? pixels[i] >> 24 : 0;
+		}
+		const Picture p = { .bgra = (const uint8_t *) pixels, .alpha = alpha, .stride = 4 * w, .width = w, .height = h, .bytes = 4 * w * h, .alpha_bytes = w * h };
+		for (int row = 0; 16 * row < h; row++)
+			for (int column = 0; 16 * column < w; column++) {
+				Strip strip;
+				Blocks b;
+				strip_of(&p, row, &strip);
+				unsigned any = 0;
+				for (int y = 16 * row; y < smaller(h, 16 * row + 16); y++)
+					for (int x = 16 * column; x < smaller(w, 16 * column + 16); x++)
+						any |= pixels[y * w + x] >> 24;
+				load_pixels(&b, &strip, column, UNSEEN_CLEAR | (any ? 0 : UNSEEN_LIGHT));
+				for (int i = 0; i < 128; i++)
+					color[i / 64][8 * row + i / 32 % 2 * 4 + i % 4][8 * column + i / 16 % 2 * 4 + i / 4 % 4] = ((uint8_t *) b.chroma)[i];
+			}
+		for (int y = 0; y < (h + 1) / 2; y++)
+			for (int x = 0; x < (w + 1) / 2; x++) {
+				int any = 0, sums[2] = { 0 }, all = 0;
+				for (int k = 0; k < 4; k++)
+					any |= pixels[smaller(2 * y + k / 2, h - 1) * w + smaller(2 * x + k % 2, w - 1)] >> 24;
+				for (int k = 0; k < 16 && !any; k++) {
+					const int px = 2 * x + k % 4 - 1, py = 2 * y + k / 4 - 1;
+					if (px < 0 || py < 0 || px >= w || py >= h)
+						continue;
+					const int weight = alpha[py * w + px];
+					all += weight;
+					for (int c = 0; c < 2; c++)
+						sums[c] += weight * color[c][py / 2][px / 2];
+				}
+				for (int c = 0; c < 2 && all; c++)
+					if (2 * abs(color[c][y][x] * all - sums[c]) > all)
+						fail("%d x %d pixels: the hidden color at %d, %d is %d instead of %.3f", w, h, x, y, color[c][y][x], (double) sums[c] / all);
+				touching += all > 0;
+			}
+	}
+	if (touching < 10 * count)
+		fail("nothing touches");
 }
 
 /* The format has 19 bits for the size of the modes. Even with the least likely
@@ -420,7 +473,7 @@ check_modes(void)
 		uint8_t *const pixels = malloc(4 * W * h);
 		for (int i = 0; i < 4 * W * h; i++)
 			pixels[i] = i % 4 == 3 ? 255 : 128;
-		if (!vp8_add(v, pixels, 4 * W, W, h, NULL))
+		if (!vp8_add(v, pixels, 4 * W, W, h, NULL, 0))
 			fail("%d rows of macroblocks: out of memory", rows);
 		if (vp8_flush(v) == large)
 			fail("%d rows of macroblocks: %s", rows, large ? "their modes should need too many bits" : "they should fit");
@@ -587,10 +640,11 @@ main(int argc, char **argv)
 		check(i);
 	check_colors();
 	check_shares(10 * n);
+	check_touching(10 * n);
 	check_means();
 	check_modes();
-	check_bytes(n);
 	check_early();
+	check_bytes(n);
 	check_quiet(4 * n);
 	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
 		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));

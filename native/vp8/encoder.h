@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "../lines.h"
 #include "../output.h"
+#include "../unseen.h"
 
 typedef struct Vp8 Vp8;
 
@@ -74,23 +75,23 @@ PROMISE(
 );
 
 /* Queue a picture of BGRA pixels. alpha is its alpha plane without row
- * padding, or NULL when every pixel is opaque. Returns 0 if memory runs
- * out. The pixels are not used after this call. The memory for a large
- * picture is only bounded if it is the first one in the queue. */
-int vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *alpha)
+ * padding, or NULL when every pixel is opaque. It can hide more pixels than those that
+ * are transparent. If the picture is a frame of an animation, it is moving: then all
+ * that nobody sees is left out. Returns 0 if memory runs out. The pixels are not used after
+ * this call. The memory for a large picture is only bounded if it is the first one in the queue. */
+int vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *alpha, int moving)
 PROMISE(
 	needs(VP8(v) && VP8_SIZES(width, height) && stride >= 4 * width && stride <= 1 << 16)
 	needs(object(bgra, (size_t) stride * (height - 1) + 4 * width))
 	needs(alpha == NULL || object(alpha, (size_t) width * height))
 	writes(whole(v), heap VP8_VARIABLES)
 );
-/* The same for an opaque picture. hidden has a byte for each macroblock, row by
- * row: nobody sees the ones for which it isn't zero. */
-int vp8_add_visible(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *hidden)
+/* The same for an opaque picture. unseen has an entry for each macroblock, row by row. */
+int vp8_add_visible(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const Unseen *unseen)
 PROMISE(
 	needs(VP8(v) && VP8_SIZES(width, height) && stride >= 4 * width && stride <= 1 << 16)
 	needs(object(bgra, (size_t) stride * (height - 1) + 4 * width))
-	needs(object(hidden, VP8_MACROBLOCKS(width, height)))
+	needs(object(unseen, sizeof(Unseen) * VP8_MACROBLOCKS(width, height)))
 	writes(whole(v), heap VP8_VARIABLES)
 );
 /* Brightness, and colors with half the stride and half as many rows. The last
@@ -100,13 +101,13 @@ typedef struct {
 	int stride;
 } Vp8Planes;
 #define VP8_COLORS(stride, width, height) ((size_t) (stride) / 2 * (((height) - 1) >> 1) + (((width) + 1) >> 1))
-/* The same for such planes. hidden can be NULL. */
-int vp8_add_visible_planes(Vp8 *v, const Vp8Planes *p, int width, int height, const uint8_t *hidden)
+/* The same for such planes. unseen can be NULL. */
+int vp8_add_visible_planes(Vp8 *v, const Vp8Planes *p, int width, int height, const Unseen *unseen)
 PROMISE(
 	needs(VP8(v) && VP8_SIZES(width, height) && object(p, sizeof(*p)) && p->stride % 16 == 0 && p->stride >= width && p->stride <= 1 << 16)
 	needs(object(p->y, (size_t) p->stride * (height - 1) + width))
 	needs(object(p->u, VP8_COLORS(p->stride, width, height)) && object(p->v, VP8_COLORS(p->stride, width, height)))
-	needs(hidden == NULL || object(hidden, VP8_MACROBLOCKS(width, height)))
+	needs(unseen == NULL || object(unseen, sizeof(Unseen) * VP8_MACROBLOCKS(width, height)))
 	writes(whole(v), heap VP8_VARIABLES)
 );
 /* The same for an opaque picture with separate brightness and colors. These

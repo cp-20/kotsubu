@@ -42,9 +42,14 @@ const tested = {
     'vp8l-writer.c': 'find_symbols',
     'vp8l-any.c': 'survey_row none write_joined find_copy',
   }],
-  lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For transparent pixels, the exact mean of their colors', {
+  unseen: ['Plain code for each square, and the alpha that the decoder of libwebp reads', {
+    'unseen.c': 'values_from seen_bits unseen_row',
+    'marks.c': 'add_squares four_from all_of add_colors',
+    'alpha-mask.c': 'find_changes',
+  }],
+  lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren\'t opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch', {
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand',
-    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means import_clear code_split code_averages code_large code_chroma put_submodes put_blocks code_macroblock',
+    'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means add_shares colors_of clear_rows weights_of pairs_of add_products mean_of mean_colors store_clear_light store_clear_colors color_at fill_means seen_in_row fill_touching import_clear code_split code_averages code_large code_chroma put_submodes put_blocks code_macroblock',
   }],
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',

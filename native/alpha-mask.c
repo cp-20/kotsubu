@@ -1,15 +1,16 @@
-/* A lossless picture with the colors 0 and 255 has a bit for each pixel, so
- * each macroblock takes two bytes in a row. The first row of a macroblock is
- * written as it is. The others are a copy of it, and so are all rows of the
- * macroblocks below if they hide the same columns. */
+/* A lossless picture with the colors 0 and 255 has a bit for each pixel, so a byte stands for
+ * two squares. All bytes that are the same as in the row above are copies of these. */
 #include "alpha-mask.h"
 #include <string.h>
+#include "simd.h"
 
 enum {
 	LITERALS = 256, LENGTHS = 24, CODES = LITERALS + LENGTHS,
 	MOST_COPY = 4096,
+	SHORT = 4,                 /* bytes */
 	COPY_BITS = 11,            /* the most extra bits of a length */
-	LONGEST = 8,               /* the most bits of a code here */
+	LONGEST = 10,              /* the most bits of a code here, and of one for lengths */
+	LONGEST_LENGTH = 7,
 	ZEROS = 18,                /* the code for 11 to 138 lengths of zero */
 	LENGTH_CODES = 19,
 };
@@ -47,51 +48,58 @@ PROMISE(needs(ALL_WRITER(b) && bits >= 0 && bits <= 32) writes(WRITES(b)) gives(
  * for CODES symbols. */
 typedef struct {
 	uint8_t length[CODES];
-	uint8_t code[CODES];
+	uint16_t code[CODES];
 } Codes;
 
-/* Codes for the symbols which are used. The three most frequent ones get
- * short codes. The others are rare, and share the rest. */
+/* Codes for the symbols which are used, with at most so many bits. There are at least two of them. */
 static void
-choose_lengths(const uint32_t *uses, int symbols, uint8_t *length)
+choose_lengths(const uint32_t *uses, int symbols, int most, uint8_t *length)
 PROMISE(
 	needs(symbols >= 1 && symbols <= CODES && object(uses, sizeof(*uses) * CODES) && object(length, CODES))
+	needs(most >= 1 && most <= LONGEST)
 	writes(whole(length))
 )
 {
-	int left = 0;
+	uint32_t all = 0, sum = 0;
 	for (int i = 0; i < symbols; i++)
-	LOOP(writes(i, left, whole(length)) keeps(i >= 0 && i <= symbols && left >= 0 && left <= i) lessens(symbols - i))
+	COUNTS(i, symbols, all)
+		all += uses[i];
+	/* Rare symbols count as if they had this many uses. */
+	const uint32_t least = (all >> (most - 1)) + 1;
+	for (int i = 0; i < symbols; i++)
+	COUNTS(i, symbols, sum)
+		if (uses[i])
+			sum += uses[i] > least ? uses[i] : least;
+	/* So many of the longest codes are left. */
+	int left = 1 << most;
+	for (int i = 0; i < symbols; i++)
+	COUNTS(i, symbols, left, whole(length))
 	{
-		length[i] = 0;
-		left += uses[i] != 0;
+		const uint64_t n = uses[i] > least ? uses[i] : least;
+		int bits = 1;
+		while (bits < most && n << bits < sum)
+		LOOP(writes(bits) keeps(bits >= 1 && bits <= most) lessens(most - bits))
+			bits++;
+		length[i] = uses[i] ? bits : 0;
+		left -= uses[i] ? 1u << (most - bits) : 0;
 	}
-	int bits = 0;
-	for (; bits < 3 && left > 1; bits++, left--)
-	LOOP(writes(bits, left, whole(length)) keeps(bits >= 0 && bits <= 3 && left >= 0 && left <= symbols) lessens(3 - bits))
-	{
-		int most = 0;
+	/* Each round makes at least one code shorter, until there are no others. */
+	for (int round = 0; left > 0 && round < CODES; round++)
+	COUNTS(round, CODES, left, whole(length))
 		for (int i = 0; i < symbols; i++)
-		LOOP(writes(i, most) keeps(i >= 0 && i <= symbols && most >= 0 && most < symbols) lessens(symbols - i))
-			if (uses[i] && !length[i] && (!uses[most] || length[most] || uses[i] > uses[most]))
-				most = i;
-		length[most] = bits + 1;
-	}
-	/* 2^more codes for the others, or half as many for some of them */
-	const int more = left > 1 ? 32 - __builtin_clz(left - 1) : 0;
-	int shorter = (1 << more) - left;
-	for (int i = 0; i < symbols; i++)
-	LOOP(writes(i, shorter, whole(length)) keeps(i >= 0 && i <= symbols && shorter >= -CODES - i && shorter <= CODES) lessens(symbols - i))
-		if (uses[i] && !length[i])
-			length[i] = bits + more - (shorter-- > 0);
+		COUNTS(i, symbols, left, whole(length))
+			if (length[i] > 1 && 1 << ((most - length[i]) & 15) <= left) {
+				left -= 1 << ((most - length[i]) & 15);
+				length[i]--;
+			}
 }
 
 /* The codes of each length follow each other. Their first bit is the lowest
  * one in the file. */
 static void
-order_codes(const uint8_t *length, int symbols, uint8_t *code)
+order_codes(const uint8_t *length, int symbols, uint16_t *code)
 PROMISE(
-	needs(symbols >= 1 && symbols <= CODES && object(length, CODES) && object(code, CODES))
+	needs(symbols >= 1 && symbols <= CODES && object(length, CODES) && object(code, 2 * CODES))
 	writes(whole(code))
 )
 {
@@ -145,8 +153,9 @@ PROMISE(needs(ALL_WRITER(b) && object(length, CODES)) writes(WRITES(b)) gives(WR
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, whole(uses))
 		uses[symbol[i]]++;
-	uint8_t bits[CODES], code[CODES];
-	choose_lengths(uses, LENGTH_CODES, bits);
+	uint8_t bits[CODES];
+	uint16_t code[CODES];
+	choose_lengths(uses, LENGTH_CODES, LONGEST_LENGTH, bits);
 	order_codes(bits, LENGTH_CODES, code);
 	int last = LENGTH_CODES - 1;
 	while (last > 3 && !bits[order[last]])
@@ -210,38 +219,131 @@ PROMISE(ALL_SYMBOLS(s, b) needs(pixels >= 0))
 	}
 }
 
+/* For each of the four rows of squares in a row of macroblocks: the macroblocks where they are
+ * different from the row above, 64 in each word */
+enum { WIDEST_WORDS = 1 << (14 - 4 - 6) };
+typedef struct {
+	uint64_t macroblocks[4][WIDEST_WORDS];
+} Changes;
+
+/* If there is a row above, it comes first in `rows`. Without it, all of them are different. */
 static void
-add_lines(Symbols *s, Writer *b, const uint8_t *hidden, int w, int h)
-PROMISE(ALL_SYMBOLS(s, b) needs(MASK_OF(hidden, w, h)))
+find_changes(const Unseen *rows, int above, int columns, Changes *out)
+PROMISE(
+	needs(columns >= 1 && columns <= 1 << 10 && (above == 0 || above == 1))
+	needs(object(rows, sizeof(Unseen) * (above ? 2 * columns : columns)))
+	needs(object(out, sizeof(Changes)))
+	writes(*out)
+)
+{
+	const Unseen *const row = above ? rows + columns : rows;
+	memset(out, 0, sizeof(*out));
+	for (int i = 0; i < columns; i += 4)
+	LOOP(writes(i, *out) keeps(i >= 0 && i % 4 == 0 && i <= columns + 3) lessens(columns + 4 - i))
+	{
+		Unseen here[4] = { 0 }, up[4] = { 0 };
+		const Unseen *a = row + i, *b = above ? rows + i : up;
+		if (i + 4 > columns) {
+			memcpy(here, a, sizeof(Unseen) * (columns & 3));
+			a = here;
+			if (above)
+				memcpy(up, b, sizeof(Unseen) * (columns & 3));
+			b = up;
+		}
+		const vec now = wasm_v128_load(a), last = wasm_u32x4_shr(wasm_i32x4_shl(wasm_v128_load(b), 16), 28);
+		const vec changed = wasm_v128_xor(now, wasm_v128_or(wasm_i32x4_shl(now, 4), last)), four = wasm_i32x4_const_splat(15), zero = wasm_i32x4_const_splat(0);
+		uint32_t bits = wasm_i32x4_bitmask(wasm_i32x4_ne(wasm_v128_and(changed, four), zero));
+		bits |= wasm_i32x4_bitmask(wasm_i32x4_ne(wasm_v128_and(wasm_u32x4_shr(changed, 4), four), zero)) << 4;
+		bits |= wasm_i32x4_bitmask(wasm_i32x4_ne(wasm_v128_and(wasm_u32x4_shr(changed, 8), four), zero)) << 8;
+		bits |= wasm_i32x4_bitmask(wasm_i32x4_ne(wasm_v128_and(wasm_u32x4_shr(changed, 12), four), zero)) << 12;
+		if (!above)
+			bits |= 15;
+		for (int k = 0; k < 4; k++)
+		COUNTS(k, 4, *out)
+			out->macroblocks[k][i >> 6 & (WIDEST_WORDS - 1)] |= (uint64_t) (bits >> 4 * k & 15) << (i & 63);
+	}
+}
+
+/* The first row of pixels of a row of squares, which begins at this bit. So many bytes before it are the
+ * same as above. Returns the number of those behind its last change. */
+static int
+add_line(Symbols *s, Writer *b, const Unseen *row, const uint64_t changed[WIDEST_WORDS], int shift, int w, int copies)
+PROMISE(
+	ALL_SYMBOLS(s, b)
+	needs(w >= 1 && w <= 1 << 14 && object(row, sizeof(Unseen) * ((w + 15) >> 4)) && object(changed, 8 * WIDEST_WORDS))
+	needs(shift >= 0 && shift <= 12 && copies >= 0 && copies <= 1 << 28)
+	gives(returned >= 0 && returned <= copies + (w + 7) / 8)
+)
+{
+	static const uint8_t shown[4] = { 0xff, 0xf0, 0x0f, 0 };
+	const int columns = (w + 15) >> 4, bytes = (w + 7) >> 3;
+	int done = 0;                /* bytes of this row */
+	for (int k = 0; 64 * k < columns; k++)
+	LOOP(
+		writes(k, done, copies, VISITS(s, b))
+		keeps(k >= 0 && k <= WIDEST_WORDS && done >= 0 && done <= bytes && copies >= 0 && copies <= entered(copies) && WRITER(b))
+		lessens(WIDEST_WORDS - k)
+	)
+		for (uint64_t left = changed[k]; left; left &= left - 1)
+		LOOP(
+			writes(left, done, copies, VISITS(s, b))
+			keeps(done >= 0 && done <= bytes && copies >= 0 && copies <= entered(copies) && WRITER(b))
+			lessens(left)
+		)
+		{
+			const int i = 64 * k + __builtin_ctzll(left);
+			if (i >= columns)
+				break;
+			/* Between two changes, a short copy takes more space than its bytes. */
+			if (copies || 2 * i - done > SHORT) {
+				copy_above(s, b, copies + (2 * i > done ? 2 * i - done : 0));
+				copies = 0;
+				done = 2 * i;
+			}
+			for (; done < 2 * i + 2 && done < bytes; done++)
+			LOOP(writes(done, VISITS(s, b)) keeps(done >= 0 && done <= bytes && WRITER(b)) lessens(bytes - done))
+				add_symbol(s, b, shown[row[done >> 1] >> (shift + 2 * (done & 1)) & 3]);
+		}
+	return copies + bytes - done;
+}
+
+static void
+add_lines(Symbols *s, Writer *b, const Unseen *unseen, int w, int h)
+PROMISE(ALL_SYMBOLS(s, b) needs(MASK_OF(unseen, w, h)))
 {
 	const int columns = (w + 15) >> 4, lines = (h + 15) >> 4, bytes = (w + 7) >> 3;
 	int copies = 0;
+	Changes changes;
 	for (int i = 0; i < lines; i++)
 	LOOP(
-		writes(i, copies, VISITS(s, b))
-		keeps(i >= 0 && i <= lines && copies >= 0 && copies <= 16 * i && WRITER(b))
+		writes(i, copies, changes, VISITS(s, b))
+		keeps(i >= 0 && i <= lines && copies >= 0 && copies <= i << 15 && WRITER(b))
 		lessens(lines - i)
 	)
 	{
-		const uint8_t *const line = hidden + line_start(i, lines, columns);
-		const int rows = h - 16 * i < 16 ? h - 16 * i : 16;
-		if (i && !memcmp(line, hidden + line_start(i - 1, lines, columns), columns)) {
-			copies += rows;
-			continue;
+		const int above = i > 0;
+		const Unseen *const rows = unseen + lines_start(i - above, 1 + above, lines, columns);
+		(void) product(1 + above, columns);
+		find_changes(rows, above, columns, &changes);
+		const Unseen *const row = unseen + line_start(i, lines, columns);
+		for (int k = 0; k < 4 && 16 * i + 4 * k < h; k++)
+		LOOP(
+			writes(k, copies, VISITS(s, b))
+			keeps(k >= 0 && k <= 4 && copies >= 0 && copies <= (i << 15) + (k << 13) && WRITER(b))
+			lessens(4 - k)
+		)
+		{
+			const int left = h - 16 * i - 4 * k;
+			copies = add_line(s, b, row, changes.macroblocks[k], 4 * k, w, copies) + (left < 4 ? left - 1 : 3) * bytes;
 		}
-		copy_above(s, b, copies * bytes);
-		for (int x = 0; x < bytes; x++)
-		LOOP(writes(x, VISITS(s, b)) keeps(x >= 0 && x <= bytes && WRITER(b)) lessens(bytes - x))
-			add_symbol(s, b, line[x >> 1] ? 0 : 255);
-		copies = rows - 1;
 	}
-	copy_above(s, b, copies * bytes);
+	copy_above(s, b, copies);
 }
 
 /* Write all of it. */
 static void
-write_mask(const uint8_t *hidden, int w, int h, Writer *b)
-PROMISE(needs(ALL_WRITER(b)) needs(MASK_OF(hidden, w, h)) writes(WRITES(b)) gives(WRITER(b)))
+write_mask(const Unseen *unseen, int w, int h, Writer *b)
+PROMISE(needs(ALL_WRITER(b)) needs(MASK_OF(unseen, w, h)) writes(WRITES(b)) gives(WRITER(b)))
 {
 	append_bits(b, 1, 8);              /* a lossless picture, without a filter */
 	/* A palette with two colors, whose green is the alpha */
@@ -260,26 +362,26 @@ PROMISE(needs(ALL_WRITER(b)) needs(MASK_OF(hidden, w, h)) writes(WRITES(b)) give
 	append_bits(b, 0, 3);
 
 	Symbols s = { .counting = 1 };
-	add_lines(&s, b, hidden, w, h);
-	choose_lengths(s.uses, CODES, s.codes.length);
+	add_lines(&s, b, unseen, w, h);
+	choose_lengths(s.uses, CODES, LONGEST, s.codes.length);
 	order_codes(s.codes.length, CODES, s.codes.code);
 	put_lengths(b, s.codes.length);
 	for (int i = 0; i < 4; i++)
 	LOOP(writes(i, WRITES(b)) keeps(i >= 0 && i <= 4 && WRITER(b)) lessens(4 - i))
 		put_single(b);
 	s.counting = 0;
-	add_lines(&s, b, hidden, w, h);
+	add_lines(&s, b, unseen, w, h);
 	append_bits(b, 0, 7);
 }
 
 int
-mask_write(const uint8_t *hidden, int w, int h, Buffer *out)
+mask_write(const Unseen *unseen, int w, int h, Buffer *out)
 {
 	const uint32_t most = MASK_BYTES(w, h);
 	if (!buffer_reserve(out, most))
 		return 0;
 	Writer b = { .out = out->data + out->size, .most = most };
-	write_mask(hidden, w, h, &b);
+	write_mask(unseen, w, h, &b);
 	out->size += b.size;
 	return 1;
 }

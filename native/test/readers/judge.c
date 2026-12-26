@@ -58,12 +58,15 @@ planes(const uint8_t *bgra, const uint8_t *alpha, int w, int h)
 	uint8_t *const y = calloc(VP8_PLANES(w, h), 1), *const u = y + VP8_BRIGHTNESS(w, h), *const v = u + VP8_BRIGHTNESS(w, h) / 4;
 	if (!y)
 		abort();
+	const Picture s = { .bgra = bgra, .alpha = alpha, .stride = 4 * w, .width = w, .height = h, .bytes = (size_t) 4 * w * h, .alpha_bytes = (size_t) w * h };
 	for (int row = 0; row < rows; row++) {
-		const int height = h - 16 * row < 16 ? h - 16 * row : 16;
-		const Strip s = { .bgra = bgra + 64 * w * row, .alpha = alpha + 16 * w * row, .stride = 4 * w, .width = w, .height = height };
+		static Unseen unseen[COLUMNS];
+		Strip strip;
+		if (!strip_of(&s, row, &strip))
+			abort();
+		find_unseen(&strip, unseen);
 		for (int column = 0; column < columns; column++) {
-			if (!import_macroblock(&b, &s, column))
-				continue;
+			load_pixels(&b, &strip, column, unseen[column] & UNSEEN_CLEAR);
 			for (int i = 0; i < 256; i++)
 				y[(16 * row + light[i] / 16) * stride + 16 * column + light[i] % 16] = ((const uint8_t *) b.luma)[i];
 			for (int i = 0; i < 128; i++) {

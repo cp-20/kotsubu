@@ -270,29 +270,29 @@ PROMISE(
 	}
 }
 
-/* The macroblocks that nobody sees, or NULL */
-#define HIDDEN(hidden, w, h) (missing(hidden) || object(hidden, VP8_MACROBLOCKS(w, h)))
+/* What nobody sees of a picture, or NULL */
+#define HIDDEN(unseen, w, h) (missing(unseen) || object(unseen, sizeof(Unseen) * VP8_MACROBLOCKS(w, h)))
 
-/* Queue the colors of a picture, and copy its alpha. If hidden is there, all
- * pixels are opaque, but nobody sees these macroblocks. */
+/* Queue the colors of a picture, and copy its alpha. If `unseen` is there, all
+ * pixels are opaque, but nobody sees these squares. */
 static int
-lossy_add(Lossy *l, const uint8_t *bgra, int stride, int w, int h, const uint8_t *hidden)
+lossy_add(Lossy *l, const uint8_t *bgra, int stride, int w, int h, const Unseen *unseen, int moving)
 PROMISE(
 	needs(object(l, sizeof(Lossy)) && l->room <= VP8L_AREA && VP8(l->vp8))
 	needs(growing(l->plane, l->room, l->room))
 	needs(PIXELS(bgra, stride, w, h))
-	needs(HIDDEN(hidden, w, h))
+	needs(HIDDEN(unseen, w, h))
 	writes(l->opaque, pointer(l->plane), l->room, whole(l->vp8), heap; IF_ANY(l->plane))
 	frees(l->plane)
 	gives(returned == 0 || returned == 413)
 	gives(renewed(l->plane, l->room, l->room) && l->room <= VP8L_AREA)
-	gives(returned || hidden || l->opaque || l->room >= (size_t) w * h)
+	gives(returned || unseen || l->opaque || l->room >= (size_t) w * h)
 )
 {
 	picture_facts(stride, w, h);
 	const size_t n = (size_t) w * h;
-	if (hidden)
-		return vp8_add_visible(l->vp8, bgra, stride, w, h, hidden) ? 0 : 413;
+	if (unseen)
+		return vp8_add_visible(l->vp8, bgra, stride, w, h, unseen) ? 0 : 413;
 	l->opaque = is_opaque(bgra, stride, w, h);
 	if (!l->opaque) {
 		if (n > l->room) {
@@ -304,20 +304,20 @@ PROMISE(
 		}
 		copy_alpha(bgra, stride, w, h, l->plane);
 	}
-	return vp8_add(l->vp8, bgra, stride, w, h, l->opaque ? NULL : l->plane) ? 0 : 413;
+	return vp8_add(l->vp8, bgra, stride, w, h, l->opaque ? NULL : l->plane, moving) ? 0 : 413;
 }
 
-/* Then code its alpha, which doesn't need the pixels. hidden is the same as
- * for the colors. With search, this takes more time and less space.
- * Proof: parts 2 */
+/* Then write its alpha: that of these squares, or else of `visible` if it is there, or its own.
+ * With search, this takes more time and less space. Proof: parts 2 */
 static int
-lossy_alpha(Lossy *l, const uint8_t *hidden, int w, int h, int search)
+lossy_alpha(Lossy *l, const Unseen *unseen, uint8_t *visible, int w, int h, int search)
 PROMISE(
 	needs(object(l, sizeof(Lossy)) && l->open && l->count < VP8_QUEUE && VP8L_SIDES(w, h))
 	LOSSY_STATE(needs, l)
-	needs(HIDDEN(hidden, w, h))
-	needs(hidden || l->opaque || l->room >= (size_t) w * h)
-	writes(heap, l->count, l->ends, VP8L_ALL(l->vp8l); IF_ANY(l->plane); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
+	needs(HIDDEN(unseen, w, h))
+	needs(missing(visible) || object(visible, (size_t) w * h))
+	needs(unseen || visible || l->opaque || l->room >= (size_t) w * h)
+	writes(heap, l->count, l->ends, VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(visible); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
 	frees(l->vp8l->tokens, l->vp8l->scratch, l->vp8l->above, l->vp8l->left, l->alpha.data)
 	VP8L_GIVES(l->vp8l)
 	gives(BUFFER_THEN(&l->alpha) && (returned == 0 || returned == 413) && l->count == before(l->count) + 1)
@@ -325,8 +325,13 @@ PROMISE(
 {
 	(void) macroblocks(w, h);
 	picture_facts(4 * w, w, h);
-	const int status = hidden ? mask_write(hidden, w, h, &l->alpha) ? 0 : 413
-		: l->opaque ? 0 : vp8l_alpha(l->vp8l, l->plane, w, h, search, &l->alpha);
+	int status = 0;
+	if (unseen)
+		status = mask_write(unseen, w, h, &l->alpha) ? 0 : 413;
+	else if (visible)
+		status = vp8l_alpha(l->vp8l, visible, w, h, search, &l->alpha);
+	else if (!l->opaque)
+		status = vp8l_alpha(l->vp8l, l->plane, w, h, search, &l->alpha);
 	l->ends[l->count++] = l->alpha.size;
 	return status;
 }
@@ -427,7 +432,7 @@ PROMISE(
 	gives(BUFFER_THEN(&l->alpha))
 )
 {
-	const int status = alpha ? lossy_alpha(l, NULL, w, h, 1) : 0;
+	const int status = alpha ? lossy_alpha(l, NULL, NULL, w, h, 1) : 0;
 	free(l->plane);
 	l->plane = NULL;
 	l->room = 0;
@@ -458,7 +463,7 @@ PROMISE(
 	Lossy l;
 	int status = lossy_open(&l, quality);
 	if (!status)
-		status = !img->planes ? lossy_add(&l, img->frame, 4 * w, w, h, NULL)
+		status = !img->planes ? lossy_add(&l, img->frame, 4 * w, w, h, NULL, 0)
 			: vp8_add_planes(l.vp8, img->planes, w, h) ? 0 : 413;
 	if (!status && !vp8_flush(l.vp8))
 		status = 413;
@@ -705,8 +710,8 @@ enum {
 	PICTURE = -1, HOLD = -2, /* no earlier frame, or no change at all */
 	TOO_LARGE = -1,              /* a status: the simple way has to write this frame */
 	SLOTS = 8, SAVED = 128 * 1024,
-	/* A mask takes about as many bytes as so many macroblocks. */
-	LEAST_HIDDEN = 4,
+	/* A mask takes about as many bytes as so many pixels. */
+	LEAST_HIDDEN = 4 * 256,
 	FRAME_HEAD = 8 + ANMF_CHUNK_SIZE,
 	HEADER = 12 + 8 + VP8X_CHUNK_SIZE + 8 + ANIM_CHUNK_SIZE,
 };
@@ -742,15 +747,15 @@ struct Movie {
 	Lossy lossy;                 /* opened when it is needed */
 	Queued queue[VP8_QUEUE];
 	int waiting;
-	/* A byte for each macroblock of the rectangle: whether a lossy frame
-	 * keeps what is on the screen there. All of them are zero between two
-	 * frames. Without this memory, no frame does it. */
+	/* The squares of the rectangle where a lossy frame keeps what is on
+	 * the screen. There are none between two frames. Without this memory,
+	 * no frame does it. */
 	int hides;
-	uint8_t *hidden;
-	/* The pixels of a frame which keeps others, if some are transparent */
+	Unseen *hidden;
+	/* The alpha of a frame which keeps such squares, if some of its pixels are transparent */
 	int shows;
-	uint32_t *visible;
-	/* Recent rectangles, with their hidden macroblocks behind them. Later
+	uint8_t *visible;
+	/* Recent rectangles, with their hidden squares behind them. Later
 	 * frames often repeat one of them. */
 	int slots, next;
 	uint8_t *saved;
@@ -760,7 +765,8 @@ struct Movie {
 const size_t movie_bytes = sizeof(Movie);
 #endif
 
-#define PADDED16(w) (((w) + 15) & ~15)
+/* In promises: the bytes of m->hidden */
+#define MASK_SIZE(m) (sizeof(Unseen) * VP8_MACROBLOCKS((m)->width, (m)->height))
 
 /* ---- The pixels of a canvas ---- */
 
@@ -878,138 +884,73 @@ marks_from(const uint16_t *row, int x)
 	return (row[x >> 4] | (x & 15 ? (uint32_t) row[(x >> 4) + 1] << 16 : 0)) >> (x & 15) & 0xffff;
 }
 
-/* Find the macroblocks of a row without marks. The words of the row end before
- * the entry `end`, and its first macroblock starts at column x. Returns their number. */
-static int
-find_unmarked(uint16_t line[MARK_WORDS(MOST_SAMPLES) + 2], int end, int x, uint8_t *hidden, int columns)
-PROMISE(
-	needs(object(line, 2 * (MARK_WORDS(MOST_SAMPLES) + 2)) && end >= 0 && end <= MARK_WORDS(MOST_SAMPLES))
-	needs(columns >= 1 && columns <= MARK_WORDS(MOST_SAMPLES) && x >= 0 && x <= MOST_SAMPLES && x + 16 * columns < 16 * (MARK_WORDS(MOST_SAMPLES) + 1))
-	needs(object(hidden, columns))
-	writes(whole(line), bytes(hidden, columns))
-	gives(returned >= 0 && returned <= columns)
-)
-{
-	int unmarked = 0;
-	line[end] = line[end + 1] = 0;
-	for (int i = 0; i < columns; i++)
-	LOOP(
-		writes(i, unmarked, bytes(hidden, columns))
-		keeps(i >= 0 && i <= columns && unmarked >= 0 && unmarked <= i)
-		lessens(columns - i)
-	)
-	{
-		const int none = !marks_from(line, x + 16 * i);
-		hidden[i] = none;
-		unmarked += none;
-	}
-	return unmarked;
-}
-
-/* Find the macroblocks of a rectangle without marks, and set these bytes.
- * Returns their number. */
-static int
-find_unchanged(uint8_t *hidden, int w, int h, Rect r, const uint16_t *marks)
-PROMISE(
-	needs(VP8L_SIDES(w, h) && PART_OF(r, w, h) && object(hidden, VP8_MACROBLOCKS(r.w, r.h)))
-	needs(MARKED(marks, w, h))
-	writes(whole(hidden))
-	gives(returned >= 0 && returned <= 1 << 18)
-)
-{
-	const int stride = MARK_WORDS(w), columns = MARK_WORDS(r.w), rows = MARK_WORDS(r.h);
-	const Words words = words_of(r.x, r.x + r.w);
-	uint16_t line[MARK_WORDS(MOST_SAMPLES) + 2];
-	int unchanged = 0;
-	(void) macroblocks(r.w, r.h);
-	for (int row = 0; row < rows; row++)
-	LOOP(
-		writes(row, unchanged, whole(line), whole(hidden))
-		keeps(row >= 0 && row <= rows && unchanged >= 0 && unchanged <= row << 9)
-		lessens(rows - row)
-	)
-	{
-		const int y = 16 * row, count = r.h - y < 16 ? r.h - y : 16;
-		uint8_t *const out = hidden + line_start(row, rows, columns);
-		const uint32_t first = lines_start(r.y + y, count, h, stride);
-		adds_up(count - 1, 1, count, stride);
-		(void) product(1, stride);
-		join_marks(marks + first, stride, count, words, line);
-		unchanged += find_unmarked(line, words.end, r.x, out, columns);
-	}
-	return unchanged;
-}
-
-/* Copy 16 pixels without those that are not opaque, or none of them. Returns
- * the bits of the opaque ones. */
+/* The alpha of 16 pixels of a frame that covers the last one: 255 for those that are opaque and
+ * not in one of the four hidden squares. Returns the bits of the opaque ones. */
 INLINE unsigned
-copy_opaque(uint32_t *dst, const uint32_t *src, int none)
+visible_alpha(uint8_t *out, const uint32_t *src, unsigned hidden)
 {
-	const vec p0 = wasm_v128_load(src), p1 = wasm_v128_load(src + 4), p2 = wasm_v128_load(src + 8), p3 = wasm_v128_load(src + 12);
 	const vec least = wasm_i32x4_const_splat(-0x1000000);
-	const vec o0 = wasm_u32x4_ge(p0, least), o1 = wasm_u32x4_ge(p1, least), o2 = wasm_u32x4_ge(p2, least), o3 = wasm_u32x4_ge(p3, least);
-	const vec all = wasm_i32x4_splat(none ? 0 : -1);
-	wasm_v128_store(dst, wasm_v128_and(wasm_v128_and(p0, o0), all));
-	wasm_v128_store(dst + 4, wasm_v128_and(wasm_v128_and(p1, o1), all));
-	wasm_v128_store(dst + 8, wasm_v128_and(wasm_v128_and(p2, o2), all));
-	wasm_v128_store(dst + 12, wasm_v128_and(wasm_v128_and(p3, o3), all));
-	return wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(o0, o1), wasm_i16x8_narrow_i32x4(o2, o3)));
+	const vec o0 = wasm_u32x4_ge(wasm_v128_load(src), least), o1 = wasm_u32x4_ge(wasm_v128_load(src + 4), least);
+	const vec o2 = wasm_u32x4_ge(wasm_v128_load(src + 8), least), o3 = wasm_u32x4_ge(wasm_v128_load(src + 12), least);
+	const vec opaque = wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(o0, o1), wasm_i16x8_narrow_i32x4(o2, o3));
+	const vec squares = wasm_v128_and(wasm_i32x4_splat(hidden), wasm_i32x4_const(1, 2, 4, 8));
+	wasm_v128_store(out, wasm_v128_and(opaque, wasm_i32x4_eq(squares, wasm_i32x4_const_splat(0))));
+	return wasm_i8x16_bitmask(opaque);
 }
 
-/* Copy the pixels of a rectangle for a frame which covers the last one. Its
- * transparent pixels keep what is there: all of an unchanged macroblock, and
- * those which are not opaque in others. Returns how many macroblocks are
- * only hidden by this, or -1 if a pixel has to become transparent.
- * Proof: parts 2 */
+/* The alpha of a frame which covers the last one. Its transparent pixels keep what is there: all
+ * of a hidden square, and those which are not opaque in others. Returns how many opaque pixels
+ * are hidden, or -1 if a pixel has to become transparent. Proof: parts 2 */
 STEP int
-copy_visible(const uint32_t *frame, int w, int h, Rect r, const uint16_t *marks, uint8_t *hidden, uint32_t *dst)
+find_visible(const uint32_t *frame, int w, int h, Rect r, const uint16_t *marks, const Unseen *hidden, uint8_t *alpha)
 PROMISE(
-	needs(CANVAS(frame, w, h) && PART_OF(r, w, h) && object(hidden, VP8_MACROBLOCKS(r.w, r.h)))
+	needs(CANVAS(frame, w, h) && PART_OF(r, w, h) && object(hidden, sizeof(Unseen) * VP8_MACROBLOCKS(r.w, r.h)))
 	needs(MARKED(marks, w, h))
-	needs(PRODUCT(r.h, PADDED16(r.w)) <= 1 << 27 && object(dst, 4 * PRODUCT(r.h, PADDED16(r.w))))
-	writes(whole(hidden), whole(dst))
+	needs(PRODUCT(r.h, r.w) <= VP8L_AREA && object(alpha, PRODUCT(r.h, r.w)))
+	writes(whole(alpha))
 	gives(returned >= -1)
 )
 {
-	const int columns = MARK_WORDS(r.w), rows = MARK_WORDS(r.h), whole = r.w >> 4, rest = r.w & 15, words = MARK_WORDS(w);
+	const int columns = MARK_WORDS(r.w), rows = MARK_WORDS(r.h), words = MARK_WORDS(w);
 	int saved = 0;
 	(void) part_start(r, w, h);
 	(void) macroblocks(r.w, r.h);
 	for (int y = 0; y < r.h; y++)
 	LOOP(
-		writes(y, saved, whole(hidden), whole(dst))
-		keeps(y >= 0 && y <= r.h && saved >= 0 && saved <= y << 9)
+		writes(y, saved, whole(alpha))
+		keeps(y >= 0 && y <= r.h && saved >= 0 && saved <= y << 13)
 		lessens(r.h - y)
 	)
 	{
 		const uint32_t *const src = frame + line_start(r.y + y, h, w) + r.x;
 		const uint16_t *const row = marks + line_start(r.y + y, h, words);
-		uint8_t *const hide = hidden + line_start(y >> 4, rows, columns);
-		uint32_t *const out = dst + line_start(y, r.h, PADDED16(r.w));
-		for (int i = 0; i < columns; i++)
+		const Unseen *const hide = hidden + line_start(y >> 4, rows, columns);
+		uint8_t *const out = alpha + line_start(y, r.h, r.w);
+		for (int x = 0; x < r.w; x += 16)
 		LOOP(
-			writes(i, saved, whole(hidden), whole(dst))
-			keeps(i >= 0 && i <= columns && saved >= entered(saved) && saved <= entered(saved) + i)
-			lessens(columns - i)
+			writes(x, saved, whole(alpha))
+			keeps(x >= 0 && x % 16 == 0 && x < r.w + 16 && saved >= entered(saved) && saved <= entered(saved) + x)
+			lessens(r.w + 16 - x)
 		)
 		{
+			const int n = r.w - x < 16 ? r.w - x : 16;
+			const unsigned squares = hide[x >> 4] >> (y & 12) & 15;
 			uint32_t last[16] = { 0 };
-			if (i == whole)
-				memcpy(last, src + 16 * i, 4 * rest);
-			const unsigned opaque = copy_opaque(out + 16 * i, i == whole ? last : src + 16 * i, hide[i]);
-			const unsigned inside = i == whole ? (1u << rest) - 1 : 0xffff;
-			if (!hide[i] && (marks_from(row, r.x + 16 * i) & inside & ~opaque))
+			uint8_t four[16];
+			if (n < 16)
+				memcpy(last, src + x, 4 * (n & 15));
+			const unsigned opaque = visible_alpha(n < 16 ? four : out + x, n < 16 ? last : src + x, squares);
+			if (n < 16)
+				memcpy(out + x, four, n & 15);
+			if (marks_from(row, r.x + x) & ((1u << n) - 1) & ~opaque)
 				return -1;
-			/* It counts once, with its first opaque pixel. */
-			if (hide[i] == 1 && opaque) {
-				hide[i] = 2;
-				saved++;
-			}
+			/* Four bits for each square */
+			const unsigned wide = (squares & 1) | (squares & 2) << 3 | (squares & 4) << 6 | (squares & 8) << 9;
+			saved += __builtin_popcount(opaque & 15 * wide);
 		}
 	}
 	return saved;
 }
-
 
 /* The header of a frame, whose payload has an even size */
 static void
@@ -1168,7 +1109,6 @@ typedef struct {
 } Area;
 typedef struct {
 	Area areas[3];
-	const uint8_t *hidden;       /* nobody sees these macroblocks, or NULL */
 } Shown;
 
 /* The bytes of its areas without anything between the rows */
@@ -1215,17 +1155,17 @@ PROMISE(
 }
 
 /* The bytes for a recent rectangle, which can be as large as the canvas */
-#define SLOT_BYTES(w, h) (4 * PRODUCT(h, w) + VP8_MACROBLOCKS(w, h))
+#define SLOT_BYTES(w, h) (4 * PRODUCT(h, w) + 4 * VP8_MACROBLOCKS(w, h))
 static int
 slot_bytes(int w, int h)
 PROMISE(
 	needs(VP8L_SIDES(w, h))
 	writes()
-	gives((uint32_t) returned == SLOT_BYTES(w, h) && returned >= 1 && returned <= (1 << 28) + (1 << 18))
+	gives((uint32_t) returned == SLOT_BYTES(w, h) && returned >= 1 && returned <= (1 << 28) + (1 << 20))
 )
 {
 	(void) picture_size(w, h);
-	return 4 * product(h, w) + macroblocks(w, h);
+	return 4 * product(h, w) + 4 * macroblocks(w, h);
 }
 
 /* In promises: the copies of recent pictures */
@@ -1255,12 +1195,12 @@ copy_at(const Movie *m, int i)
 	return m->saved + slot_start(i, m->slots, slot_bytes(m->width, m->height));
 }
 
-/* In promises: a copy with a mask of this size behind it, if there is one */
-#define COPY_OF(copy, s, hidden, mask) needs(mask >= 0 && mask <= 1 << 18 && (mask ? object(hidden, mask) : missing(hidden))) \
+/* In promises: a copy with a mask of so many bytes behind it, if there is one */
+#define COPY_OF(copy, s, hidden, mask) needs(mask >= 0 && mask <= 1 << 20 && (mask ? object(hidden, mask) : missing(hidden))) \
 	SHOWN(s) needs(object(copy, SHOWN_BYTES(s) + mask))
 
 static int
-same_copy(const uint8_t *copy, const Shown *s, const uint8_t *hidden, int mask)
+same_copy(const uint8_t *copy, const Shown *s, const Unseen *hidden, int mask)
 PROMISE(
 	COPY_OF(copy, s, hidden, mask)
 	writes()
@@ -1272,7 +1212,7 @@ PROMISE(
 }
 
 static void
-write_copy(uint8_t *copy, const Shown *s, const uint8_t *hidden, int mask)
+write_copy(uint8_t *copy, const Shown *s, const Unseen *hidden, int mask)
 PROMISE(
 	COPY_OF(copy, s, hidden, mask)
 	writes(bytes(copy, SHOWN_BYTES(s) + mask))
@@ -1295,11 +1235,11 @@ PROMISE(
 	needs(COPIES(m))
 	SHOWN(s)
 	needs(FITS(s, r, m))
-	needs(growing(m->hidden, m->hides, VP8_MACROBLOCKS(m->width, m->height)))
+	needs(growing(m->hidden, m->hides, MASK_SIZE(m)))
 	writes()
 )
 {
-	const int mask = m->hides ? macroblocks(r.w, r.h) : 0;
+	const int mask = m->hides ? 4 * macroblocks(r.w, r.h) : 0;
 	fewer_macroblocks(r.w, r.h, m->width, m->height);
 	for (int i = 0; i < m->slots; ++i)
 	COUNTS(i, m->slots)
@@ -1317,7 +1257,7 @@ PROMISE(
 	needs(COPIES(m))
 	SHOWN(s)
 	needs(FITS(s, r, m))
-	needs(growing(m->hidden, m->hides, VP8_MACROBLOCKS(m->width, m->height)))
+	needs(growing(m->hidden, m->hides, MASK_SIZE(m)))
 	writes(m->next, bytes(m->recent, sizeof(m->recent)); m->slots != 0: whole(m->saved))
 	gives(SLOTS_OF(m))
 )
@@ -1325,7 +1265,7 @@ PROMISE(
 	if (!m->slots)
 		return;
 	fewer_macroblocks(r.w, r.h, m->width, m->height);
-	write_copy(copy_at(m, m->next), s, m->hidden, m->hides ? macroblocks(r.w, r.h) : 0);
+	write_copy(copy_at(m, m->next), s, m->hidden, m->hides ? 4 * macroblocks(r.w, r.h) : 0);
 	m->recent[m->next] = (Recent) { r.w, r.h, m->frames };
 	m->next = m->next + 1 < m->slots ? m->next + 1 : 0;
 }
@@ -1403,14 +1343,14 @@ PROMISE(
 
 /* The pixels of all macroblocks which are not hidden */
 static size_t
-visible_area(const uint8_t *hidden, int w, int h)
-PROMISE(needs(VP8L_SIDES(w, h) && object(hidden, VP8_MACROBLOCKS(w, h))) writes())
+visible_area(const Unseen *hidden, int w, int h)
+PROMISE(needs(VP8L_SIDES(w, h) && object(hidden, sizeof(Unseen) * VP8_MACROBLOCKS(w, h))) writes())
 {
 	const int all = macroblocks(w, h);
 	int visible = 0;
 	for (int i = 0; i < all; i++)
 	LOOP(writes(i, visible) keeps(i >= 0 && i <= all && visible >= 0 && visible <= i) lessens(all - i))
-		visible += !hidden[i];
+		visible += (hidden[i] & UNSEEN_ALL) != UNSEEN_ALL;
 	return 256 * visible;
 }
 
@@ -1468,15 +1408,16 @@ PROMISE(
 	return status;
 }
 
-/* A frame of pixels. Those of the hidden macroblocks don't matter, if there
- * are any. */
+/* A frame of pixels. It keeps what is in the hidden squares, if there are any. With `visible`, that
+ * is the alpha of the frame. Proof: parts 2 */
 static int
-add_pixels(Movie *m, Queued q, const uint8_t *pixels, int stride, const uint8_t *hidden)
+add_pixels(Movie *m, Queued q, const uint8_t *pixels, int stride, const Unseen *hidden, uint8_t *visible)
 PROMISE(
 	LOSSY_OPEN(m)
 	needs(QUEUED(q) && (q.same != PICTURE || PIXELS(pixels, stride, q.rect.w, q.rect.h)))
 	needs(q.same != PICTURE || HIDDEN(hidden, q.rect.w, q.rect.h))
-	writes(WRITES_FRAME(m), m->waiting, bytes(m->queue, sizeof(m->queue)), WRITES_LOSSY(m))
+	needs(q.same != PICTURE || missing(visible) || object(visible, PRODUCT(q.rect.h, q.rect.w)))
+	writes(WRITES_FRAME(m), m->waiting, bytes(m->queue, sizeof(m->queue)), WRITES_LOSSY(m); q.same == PICTURE && visible != NULL: whole(visible))
 	frees(FREES_LOSSY(m))
 	LOSSY_STAYS(m)
 )
@@ -1488,9 +1429,15 @@ PROMISE(
 	if (status)
 		return status;
 	if (picture) {
-		status = lossy_add(&m->lossy, pixels, stride, w, h, hidden);
+		Lossy *const l = &m->lossy;
+		if (visible) {
+			picture_facts(stride, w, h);
+			status = vp8_add(l->vp8, pixels, stride, w, h, visible, 1) ? 0 : 413;
+		}
+		else
+			status = lossy_add(l, pixels, stride, w, h, hidden, 1);
 		if (!status)
-			status = lossy_alpha(&m->lossy, hidden, w, h, 0);
+			status = lossy_alpha(l, visible ? NULL : hidden, visible, w, h, 0);
 		/* This one can need too much memory. Its pixels are still there. */
 		if (alone && (status || !vp8_flush(m->lossy.vp8) || too_large(q, lossy_size(&m->lossy, 0))))
 			return TOO_LARGE;
@@ -1515,10 +1462,9 @@ PROMISE(
 	(void) product(PLANE_ROWS(h), stride / 2);
 }
 
-/* A frame of planes. Those of the hidden macroblocks don't matter, if there
- * are any. */
+/* A frame of planes. It keeps what is in the hidden squares, if there are any. */
 static int
-add_video(Movie *m, Queued q, const Vp8Planes *p, const uint8_t *hidden)
+add_video(Movie *m, Queued q, const Vp8Planes *p, const Unseen *hidden)
 PROMISE(
 	LOSSY_OPEN(m)
 	needs(QUEUED(q) && (q.same != PICTURE || CANVAS_PLANES(p, q.rect.w, q.rect.h)))
@@ -1537,7 +1483,7 @@ PROMISE(
 	if (picture) {
 		planes_facts(p->stride, w, h);
 		m->lossy.opaque = 1;
-		status = vp8_add_visible_planes(m->lossy.vp8, p, w, h, hidden) ? lossy_alpha(&m->lossy, hidden, w, h, 0) : 413;
+		status = vp8_add_visible_planes(m->lossy.vp8, p, w, h, hidden) ? lossy_alpha(&m->lossy, hidden, NULL, w, h, 0) : 413;
 		if (alone && (status || !vp8_flush(m->lossy.vp8) || too_large(q, lossy_size(&m->lossy, 0))))
 			return TOO_LARGE;
 	}
@@ -1553,8 +1499,7 @@ PROMISE(
 	ONE_OR_NONE((m)->codes) && ONE_OR_NONE((m)->hides) && ONE_OR_NONE((m)->shows) && ONE_OR_NONE((m)->has_png) && \
 	(!(m)->begun || !(m)->config.lossless || (m)->codes))
 #define ONE_OR_NONE(flag) ((flag) == 0 || (flag) == 1)
-#define MASK_SIZE(m) VP8_MACROBLOCKS((m)->width, (m)->height)
-#define VISIBLE_SIZE(m) (4 * PRODUCT((m)->height, PADDED16((m)->width)))
+#define VISIBLE_SIZE(m) PRODUCT((m)->height, (m)->width)
 #define MOVIE_STATE(say, m) say(growing((m)->head, (m)->begun, HEADER)) \
 	say(growing((m)->before, (m)->remembers, 4 * PRODUCT((m)->height, (m)->width))) \
 	say(growing((m)->vp8l, (m)->codes, sizeof(Vp8l))) VP8L_STATE(say, (m)->codes, (m)->vp8l) \
@@ -1683,7 +1628,7 @@ begin(Movie *m, const Image *img, int marked)
 			return 413;
 	}
 	else if (marked && !m->careful) {
-		m->hidden = calloc(macroblocks(w, h), 1);
+		m->hidden = calloc(sizeof(Unseen) * macroblocks(w, h), 1);
 		m->hides = m->hidden != NULL;
 	}
 	place_output(m);
@@ -1772,22 +1717,19 @@ smaller_part(Rect r, int w, int h)
 PROMISE(
 	needs(VP8L_SIDES(w, h) && PART_OF(r, w, h))
 	writes()
-	gives(PRODUCT(h, w) <= VP8L_AREA && PRODUCT(h, PADDED16(w)) <= 1 << 27 && PRODUCT(r.h, PADDED16(r.w)) <= PRODUCT(h, PADDED16(w)))
+	gives(PRODUCT(h, w) <= VP8L_AREA)
 	gives(PRODUCT(r.h, 4 * r.w) <= 4 * PRODUCT(h, w) && PRODUCT(r.h, r.w) <= PRODUCT(h, w))
 	gives(PRODUCT((r.h + 1) / 2, (r.w + 1) / 2) <= PRODUCT(r.h, r.w))
-	gives(PRODUCT(r.h - 1, 4 * PADDED16(r.w)) <= 1 << 28 && PRODUCT(r.h - 1, 4 * PADDED16(r.w)) + 4 * r.w <= 4 * PRODUCT(r.h, PADDED16(r.w)))
 )
 {
 	smaller(r.h, r.w, h, w);
-	smaller(r.h, PADDED16(r.w), h, PADDED16(w));
 	smaller((r.h + 1) / 2, (r.w + 1) / 2, r.h, r.w);
 	words_as_bytes(r.h, r.w);
-	(void) picture_size(PADDED16(r.w), r.h);
 }
 
 /* Find what a lossy frame can and should keep of the screen. m->hidden then
- * has the macroblocks which didn't change. If other pixels are transparent,
- * m->visible has the pixels instead, and m->hidden is empty. */
+ * has the squares which didn't change. If some pixels are transparent,
+ * m->visible has the alpha of the frame. */
 enum { KEEPS_NOTHING, KEEPS_HIDDEN, KEEPS_VISIBLE };
 static int
 keep_unchanged(Movie *m, const uint8_t *frame, Rect r, const uint16_t *marks)
@@ -1804,19 +1746,17 @@ PROMISE(
 	const int w = m->width, h = m->height, all = macroblocks(r.w, r.h);
 	fewer_macroblocks(r.w, r.h, w, h);
 	smaller_part(r, w, h);
-	if (find_unchanged(m->hidden, w, h, r, marks) >= LEAST_HIDDEN) {
+	if (unseen_marks(marks, w, h, r, m->hidden) >= LEAST_HIDDEN / 16) {
 		if (is_opaque(frame + 4 * part_start(r, w, h), 4 * w, r.w, r.h))
 			return KEEPS_HIDDEN;
 		if (!m->shows) {
-			m->visible = malloc(4 * product(h, PADDED16(w)));
+			m->visible = malloc(product(h, w));
 			m->shows = m->visible != NULL;
 		}
-		if (m->shows && copy_visible((const uint32_t *) frame, w, h, r, marks, m->hidden, m->visible) >= LEAST_HIDDEN) {
-			memset(m->hidden, 0, all);
+		if (m->shows && find_visible((const uint32_t *) frame, w, h, r, marks, m->hidden, m->visible) >= LEAST_HIDDEN)
 			return KEEPS_VISIBLE;
-		}
 	}
-	memset(m->hidden, 0, all);
+	memset(m->hidden, 0, sizeof(Unseen) * all);
 	return KEEPS_NOTHING;
 }
 
@@ -1844,13 +1784,13 @@ find_repeated(Movie *m, const Shown *s, Rect r)
 	return same;
 }
 
-/* A frame on its way to the encoder, and which pixels it takes: those of the
- * canvas, or m->before with the difference, or m->visible */
+/* A frame on its way to the encoder, and which pixels it takes: those of the canvas, with
+ * their own alpha or with m->visible, or m->before with the difference */
 enum { ALL_PIXELS, DIFFERENCE, VISIBLE_ONLY };
 typedef struct {
 	Queued q;
 	int from;
-	int hides;                   /* the macroblocks in m->hidden */
+	int hides;                   /* the squares in m->hidden */
 } Picked;
 
 static Picked
@@ -1868,11 +1808,10 @@ static const uint8_t *
 picked_pixels(const Movie *m, const Image *img, const Picked *p, int *stride)
 {
 	const uint32_t start = part_start(p->q.rect, m->width, m->height);
-	*stride = p->from == VISIBLE_ONLY ? 4 * PADDED16(p->q.rect.w) : 4 * m->width;
+	*stride = 4 * m->width;
 	exchanged(m->width, m->height);
 	smaller_part(p->q.rect, m->width, m->height);
-	return p->from == VISIBLE_ONLY ? (const uint8_t *) m->visible : p->from == DIFFERENCE ? (const uint8_t *) (m->before + start) :
-		img->frame + 4 * start;
+	return p->from == DIFFERENCE ? (const uint8_t *) (m->before + start) : img->frame + 4 * start;
 }
 
 /* Choose what the frame for a rectangle stores. */
@@ -1902,7 +1841,7 @@ PROMISE(
 	}
 	else if (!first && marks && m->hides) {
 		const int kept = keep_unchanged(m, img->frame, r, marks);
-		p->hides = kept == KEEPS_HIDDEN;
+		p->hides = kept != KEEPS_NOTHING;
 		p->from = kept == KEEPS_VISIBLE ? VISIBLE_ONLY : ALL_PIXELS;
 	}
 	p->q.blend = p->hides || p->from != ALL_PIXELS;
@@ -1936,6 +1875,7 @@ PROMISE(
 	return status;
 }
 
+/* Proof: parts 2 */
 static int
 add_picked_lossy(Movie *m, const Image *img, const Picked *p)
 PROMISE(ADDS_PICKED(m, img, p))
@@ -1944,25 +1884,28 @@ PROMISE(ADDS_PICKED(m, img, p))
 	int stride, status = open_encoders(m);
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
 	if (!status)
-		status = add_pixels(m, p->q, pixels, stride, p->hides ? m->hidden : NULL);
+		status = add_pixels(m, p->q, pixels, stride, p->hides ? m->hidden : NULL, p->from == VISIBLE_ONLY ? m->visible : NULL);
 	else if (m->careful)
 		status = TOO_LARGE;
 	if (status == TOO_LARGE) {
 		close_encoders(m);
-		status = p->q.same == PICTURE ? add_plain(m, p->q, pixels, stride) : repeat_frame(m, p->q, m->frames);
+		/* With all of its pixels, the frame replaces the last one. */
+		Queued q = p->q;
+		q.blend &= p->from != VISIBLE_ONLY;
+		status = q.same == PICTURE ? add_plain(m, q, pixels, stride) : repeat_frame(m, q, m->frames);
 	}
 	check_movie(m);
 	return status;
 }
 
-/* No other frame has these hidden macroblocks. */
+/* No other frame has these hidden squares. */
 static void
 leave_frame(Movie *m, const Picked *p)
 {
 	const Rect r = p->q.rect;
 	if (p->hides) {
 		fewer_macroblocks(r.w, r.h, m->width, m->height);
-		memset(m->hidden, 0, macroblocks(r.w, r.h));
+		memset(m->hidden, 0, sizeof(Unseen) * macroblocks(r.w, r.h));
 	}
 	m->frames++;
 }
@@ -2128,10 +2071,11 @@ PROMISE(
 	p->from = ALL_PIXELS;
 	p->hides = 0;
 	fewer_macroblocks(r.w, r.h, w, h);
-	if (m->hides && m->frames && find_unchanged(m->hidden, w, h, r, marks) >= LEAST_HIDDEN)
+	(void) macroblocks(r.w, r.h);
+	if (m->hides && m->frames && unseen_marks(marks, w, h, r, m->hidden) >= LEAST_HIDDEN / 16)
 		p->hides = 1;
 	else if (m->hides)
-		memset(m->hidden, 0, macroblocks(r.w, r.h));
+		memset(m->hidden, 0, sizeof(Unseen) * macroblocks(r.w, r.h));
 	p->q.blend = p->hides;
 	const Vp8Planes part = part_of_planes(planes, r, w, h);
 	smaller_part(r, w, h);

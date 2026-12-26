@@ -21,14 +21,15 @@ declare -A sources=(
     [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [gif-planes]='gif-planes gif-reader areas lanczos marks' [jpeg]='planes lanczos jpeg-data jpeg-wide'
     [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks output png-chunks png-writer'
     [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
-    [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [lossy]=output [vp8]=''
+    [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [lossy]='output unseen' [vp8]=''
+    [unseen]='unseen marks alpha-mask vp8/encoder vp8l vp8l-any vp8l-writer output'
     [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels vp8l-reader vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols alpha-reader'
     [vp8l-reader]='vp8l-codes vp8l-colors vp8l-predict vp8l-symbols'
     [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
     [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
 )
 declare -A assembly=([zlib]=1 [jpeg]=1)
-names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict lossy vp8 webp vp8l-reader)
+names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict lossy unseen vp8 webp vp8l-reader)
 for name in "${@:1:1}" $([[ $# == 0 ]] && echo "${names[@]}"); do
     files=()
     for file in ${sources[$name]}; do

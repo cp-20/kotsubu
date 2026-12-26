@@ -2294,8 +2294,10 @@ function video(channel) {
 // The blocks of a macroblock: those of brightness in rows, then half as many in each direction for both colors. Their bytes
 // are in columns. All pixels are opaque, or they have been made so.
 proof("LOSSY", [[80, 0], [48, 1]],
-    relies("vp8/encoder.c", "const int visible = s->alpha ? visibility(s->alpha + 16 * column, s->width, w, h) : 2;"),
-    relies("webp.c", "return vp8_add(l->vp8, bgra, stride, w, h, l->opaque ? NULL : l->plane) ? 0 : 413;"),
+    relies("vp8/encoder.c", `
+    if (!(unseen & UNSEEN_CLEAR) || !s->alpha)
+    import_pixels(b, from, stride);`),
+    relies("webp.c", "return vp8_add(l->vp8, bgra, stride, w, h, l->opaque ? NULL : l->plane, moving) ? 0 : 413;"),
     function* lossy_import(execute, stride, planar) {
         const prepare = m => {
             if (planar) {
@@ -2326,15 +2328,6 @@ proof("LOSSY", [[80, 0], [48, 1]],
             }
         }
     });
-
-proof("LOSSY", [[16, 1], [16, 2], [16, 16], [1, 1], [5, 3], [8, 2], [15, 2]], function* lossy_visible(execute, w, h) {
-    const width = w + 5;
-    const prepare = m => {
-        m.alphas = many(h, y => samples(m, `a${y}_`, IN + y * width, w)).flat();
-        return [IN, width, w, h];
-    };
-    for (const m of execute(prepare)) yield [m.returned, If(And(m.alphas.map(x => x.eq(255))), word(2), oneIf(Or(m.alphas.map(x => x.ne(0)))))];
-});
 
 // What is around each block of a macroblock, section 12.3, and what is around the next macroblocks
 proof("LOSSY", [[0], [1]],
@@ -2622,15 +2615,16 @@ proof("WEBP", [[1, 1], [5, 3], [8, 1], [10, 1], [16, 2], [35, 2]], function* web
     for (const m of execute(prepare)) yield* zip(m.read(OUT, w * h), m.rows.flatMap(row => every(row, 3, 4)));
 });
 
-// The opaque pixels among 16, or nothing. The result has a bit for each opaque one.
-proof("WEBP", [[0], [1]], function* webp_visible(execute, none) {
+// The alpha of 16 pixels: 255 for the opaque ones, but not in hidden squares, and 0 for all others. The result has a bit
+// for each opaque one.
+proof("WEBP", [[0], [6], [9], [15]], function* webp_visible(execute, hidden) {
     const prepare = m => {
         m.row = samples(m, "x", IN, 16, 32);
-        return [OUT, IN, none];
+        return [OUT, IN, hidden];
     };
     for (const m of execute(prepare)) {
         const opaque = m.row.map(x => Extract(31, 24, x).eq(255));
-        yield* zip(m.read(OUT, 16, 32), m.row.map((x, i) => none ? 0 : If(opaque[i], x, 0)));
+        yield* zip(m.read(OUT, 16), opaque.map((x, i) => hidden >> (i >> 2) & 1 ? 0 : If(x, byte(255), 0)));
         yield [m.returned, ZeroExt(16, bitsOf(opaque))];
     }
 });

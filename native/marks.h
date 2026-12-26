@@ -6,6 +6,7 @@
 #include "lanczos.h"
 #include "lines.h"
 #include "rect.h"
+#include "unseen.h"
 
 /* The words of a row of w pixels */
 #define MARK_WORDS(w) (((w) + 15) >> 4)
@@ -75,3 +76,15 @@ PROMISE(
 	const int last = between(1, (end * to + from - 1) / from, to);
 	return (Window) { between(0, start * to / from, last - 1), last };
 }
+
+/* The squares of a rectangle without any marks. Returns how many there are for brightness, without
+ * those behind its edges. */
+#define UNSEEN_OF(unseen, w, h) object(unseen, sizeof(Unseen) * PRODUCT(MARK_WORDS(h), MARK_WORDS(w)))
+int unseen_marks(const uint16_t *marks, int w, int h, Rect r, Unseen *out)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
+	needs(r.w >= 1 && r.h >= 1 && r.x >= 0 && r.y >= 0 && r.x <= w - r.w && r.y <= h - r.h && r.w <= w && r.h <= h)
+	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w)) + 2))
+	needs(PRODUCT(MARK_WORDS(r.h), MARK_WORDS(r.w)) <= 1 << 18 && UNSEEN_OF(out, r.w, r.h))
+	writes(whole(out))
+);

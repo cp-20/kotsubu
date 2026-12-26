@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include "coder.h"
 #include "block.h"
+#include "../unseen.h"
 
 enum { QUEUE = 32, MAX_PARTS = 8 };
 static const uint16_t large_cost[4] = { 663, 919, 872, 919 };
@@ -61,6 +62,7 @@ typedef struct {
 	uint16_t *above_set;
 	Left left;
 	int last_column;
+	Unseen unseen;               /* these squares have no levels */
 	Blocks source;
 	Matrix small, large, second, chroma;  /* the same as in the settings, but at a constant address */
 	Work work;
@@ -95,9 +97,16 @@ static int ready;                /* the tables are complete */
 /* The macroblock that is being coded. At a constant address, most of its parts need no
  * check of their bounds. */
 static Macroblock current __attribute__((aligned(16)));
+/* The colors of a macroblock, with those right around it: the first ones are above and to the left. There is zero
+ * where nobody sees anything, or where nobody needs to know it. For a macroblock at the edge of the picture, the
+ * alpha of its pixels and of those right around it, with zero behind the edge */
+static struct {
+	uint8_t u[10][16], v[10][16];
+	uint8_t alpha[18][32];
+} around __attribute__((aligned(16)));
 
 #define VP8_VARIABLES , whole(rows), whole(row_bits), whole(mode_vecs), whole(submode_cost), whole(ending_row), \
-	whole(&current), whole(&lanes), whole(counts), whole(branches), whole(probs), whole(&header), ready
+	whole(&current), whole(&around), whole(&lanes), whole(counts), whole(branches), whole(probs), whole(&header), ready
 #include "encoder.h"
 _Static_assert(QUEUE == VP8_QUEUE && PARTITIONS == QUEUE * (MAX_PARTS + 1) && COLUMNS * 16 > VP8_SIDE, "these belong together");
 
@@ -366,25 +375,36 @@ weigh(vec br, vec ga, vec k_br, vec k_ga, int shift)
 }
 
 INLINE void
-widen_blocks(Blocks *b)
+widen_light(Blocks *b)
 {
 	for (int i = 0; i < 16; i++) {
 		b->wide_luma[2 * i] = wasm_u16x8_extend_low_u8x16(b->luma[i]);
 		b->wide_luma[2 * i + 1] = wasm_u16x8_extend_high_u8x16(b->luma[i]);
 	}
+}
+
+INLINE void
+widen_colors(Blocks *b)
+{
 	for (int i = 0; i < 8; i++) {
 		b->wide_chroma[2 * i] = wasm_u16x8_extend_low_u8x16(b->chroma[i]);
 		b->wide_chroma[2 * i + 1] = wasm_u16x8_extend_high_u8x16(b->chroma[i]);
 	}
 }
 
-/* The blocks of a macroblock from its rows. Those for colors have eight bytes
- * for each of them. */
+/* The blocks of a macroblock from its rows. Those for colors have eight bytes for each
+ * of them. */
 INLINE void
-store_blocks(Blocks *b, const vec row[16], const vec color[8])
+store_light(Blocks *b, const vec row[16])
 {
 	for (int y = 0; y < 16; y += 4)
 		columns_of(row[y], row[y + 1], row[y + 2], row[y + 3], b->luma + y);
+	widen_light(b);
+}
+
+INLINE void
+store_colors(Blocks *b, const vec color[8])
+{
 	for (int y = 0; y < 2; y++) {
 		vec c[4];
 		columns_of(color[4 * y], color[4 * y + 1], color[4 * y + 2], color[4 * y + 3], c);
@@ -393,7 +413,7 @@ store_blocks(Blocks *b, const vec row[16], const vec color[8])
 		b->chroma[4 + 2 * y] = c[2];
 		b->chroma[4 + 2 * y + 1] = c[3];
 	}
-	widen_blocks(b);
+	widen_colors(b);
 }
 
 /* BT.601 with video range. Opaque alpha supplies the constant terms.
@@ -431,10 +451,35 @@ PROMISE(
 			wasm_i16x8_narrow_i32x4(weigh(br0, ga0, u_br, u_ga, 17), weigh(br1, ga1, u_br, u_ga, 17)),
 			wasm_i16x8_narrow_i32x4(weigh(br0, ga0, v_br, v_ga, 17), weigh(br1, ga1, v_br, v_ga, 17)));
 	}
-	store_blocks(b, row, color);
+	store_light(b, row);
+	store_colors(b, color);
 }
 
-/* The same for planes */
+/* The colors of a macroblock from planes */
+STEP void
+import_colors(Blocks *b, const uint8_t *u, const uint8_t *v, int stride)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16)
+	needs(object(u, 7 * (stride / 2) + 8) && object(v, 7 * (stride / 2) + 8))
+	writes(*b)
+)
+{
+	for (int i = 0; i < 2; i++) {
+		vec row[4], c[4];
+		for (int k = 0; k < 4; k++) {
+			const int at = (4 * i + k) * (stride / 2);
+			row[k] = wasm_v128_load64_lane(v + at, wasm_v128_load64_zero(u + at), 1);
+		}
+		columns_of(row[0], row[1], row[2], row[3], c);
+		b->chroma[2 * i] = c[0];
+		b->chroma[2 * i + 1] = c[1];
+		b->chroma[4 + 2 * i] = c[2];
+		b->chroma[4 + 2 * i + 1] = c[3];
+	}
+	widen_colors(b);
+}
+
+/* All of it */
 STEP void
 import_planes(Blocks *b, const uint8_t *y, const uint8_t *u, const uint8_t *v, int stride)
 PROMISE(
@@ -448,19 +493,8 @@ PROMISE(
 		columns_of(wasm_v128_load(row), wasm_v128_load(row + stride), wasm_v128_load(row + 2 * stride),
 			wasm_v128_load(row + 3 * stride), b->luma + 4 * i);
 	}
-	for (int i = 0; i < 2; i++) {
-		vec row[4], c[4];
-		for (int k = 0; k < 4; k++) {
-			const int at = (4 * i + k) * (stride / 2);
-			row[k] = wasm_v128_load64_lane(v + at, wasm_v128_load64_zero(u + at), 1);
-		}
-		columns_of(row[0], row[1], row[2], row[3], c);
-		b->chroma[2 * i] = c[0];
-		b->chroma[2 * i + 1] = c[1];
-		b->chroma[4 + 2 * i] = c[2];
-		b->chroma[4 + 2 * i + 1] = c[3];
-	}
-	widen_blocks(b);
+	widen_light(b);
+	import_colors(b, u, v, stride);
 }
 
 /* Copy a block, repeating the last row and column of the picture. */
@@ -526,179 +560,472 @@ quarter_means(vec sum, vec number)
 		wasm_f32x4_splat(.5f)));
 }
 
-/* The same for a macroblock with transparent parts. The color of 2x2 pixels is
- * their average, where each counts by its opacity in 32 steps. Whatever nobody
- * sees takes the mean of its quarter, or of the macroblock if a quarter is
- * hidden. */
+/* ---- Pictures with transparent parts ---- */
+
+/* Add four pixels to the sums of a color. Each one counts by its opacity in 32 steps, and the sum
+ * of alpha gets 255 for each step. Returns the pixels as if they were opaque. */
+typedef struct {
+	vec br, ga;
+} Shares;
+INLINE Shares
+add_shares(Shares *sum, vec c, vec *transparent)
+{
+	const vec c_br = wasm_v128_and(c, SPLAT16(0xff)), c_ga = wasm_u16x8_shr(c, 8);
+	const vec share = wasm_u32x4_shr(wasm_i16x8_add(c_ga, PAIR16(0, 7)), 19);
+	const vec shares = wasm_v128_or(share, wasm_i32x4_shl(share, 16)), c_g1 = wasm_v128_or(c_ga, PAIR16(0, 255));
+	*transparent = wasm_i32x4_eq(share, wasm_i32x4_splat(0));
+	sum->br = wasm_i16x8_add(sum->br, wasm_i16x8_mul(c_br, shares));
+	sum->ga = wasm_i16x8_add(sum->ga, wasm_i16x8_mul(c_g1, shares));
+	return (Shares) { c_br, c_g1 };
+}
+
+/* Four colors of 2 x 2 pixels from their sums, or zero, which no color is */
+typedef struct {
+	vec u, v;
+} Colors;
+INLINE Colors
+colors_of(vec s_br, vec s_ga)
+{
+	const vec zero = wasm_i32x4_splat(0), all = wasm_u32x4_shr(s_ga, 16);
+	const vec scale = wasm_f32x4_div(SPLATF(4.f * 255), wasm_f32x4_convert_i32x4(all));
+	const vec start = wasm_v128_andnot(SPLAT32(4 * 255 * 16512), wasm_i32x4_eq(all, zero));
+	const vec u = wasm_i32x4_add(wasm_i32x4_dot_i16x8(s_br, PAIR16(14392, -4857)), wasm_i32x4_dot_i16x8(s_ga, PAIR16(-9535, 0)));
+	const vec v = wasm_i32x4_add(wasm_i32x4_dot_i16x8(s_br, PAIR16(-2340, 14392)), wasm_i32x4_dot_i16x8(s_ga, PAIR16(-12052, 0)));
+	return (Colors) {
+		wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(u), scale)), start), 17),
+		wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(v), scale)), start), 17),
+	};
+}
+
+/* The rows of a macroblock. Transparent pixels are zero. */
 STEP void
-import_clear(Blocks *b, const uint8_t *p, int stride)
+clear_rows(const uint8_t *p, int stride, vec row[16], vec color[8])
 PROMISE(
-	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
-	writes(*b)
+	needs(stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64) && object(row, 16 * sizeof(vec)) && object(color, 8 * sizeof(vec)))
+	writes(whole(row), whole(color))
 )
 {
-	const vec even = SPLAT16(0xff), opaque = PAIR16(0, 255), up = PAIR16(0, 7), zero = wasm_i32x4_splat(0);
-	const vec y_br = PAIR16(3208, 8414), y_ga = PAIR16(16520, 2120);
-	const vec u_br = PAIR16(14392, -4857), u_g = PAIR16(-9535, 0);
-	const vec v_br = PAIR16(-2340, 14392), v_g = PAIR16(-12052, 0);
-	const vec middle = SPLAT32(4 * 255 * 16512), four = SPLATF(4.f * 255);
-	vec row[16], color[8];
+	const vec zero = wasm_i32x4_splat(0), y_br = PAIR16(3208, 8414), y_ga = PAIR16(16520, 2120);
 	for (int y = 0; y < 16; y += 2) {
-		vec br[4], ga[4], light[2][4];
+		Shares sum[4];
+		vec light[2][4];
 		for (int i = 0; i < 4; i++) {
-			br[i] = ga[i] = zero;
+			sum[i] = (Shares) { zero, zero };
 			for (int k = 0; k < 2; k++) {
-				const vec c = wasm_v128_load(p + (y + k) * stride + 16 * i);
-				const vec c_br = wasm_v128_and(c, even), c_ga = wasm_u16x8_shr(c, 8);
-				const vec share = wasm_u32x4_shr(wasm_i16x8_add(c_ga, up), 19);
-				const vec shares = wasm_v128_or(share, wasm_i32x4_shl(share, 16)), c_g1 = wasm_v128_or(c_ga, opaque);
-				light[k][i] = wasm_v128_andnot(weigh(c_br, c_g1, y_br, y_ga, 15), wasm_i32x4_eq(share, zero));
-				br[i] = wasm_i16x8_add(br[i], wasm_i16x8_mul(c_br, shares));
-				ga[i] = wasm_i16x8_add(ga[i], wasm_i16x8_mul(c_g1, shares));
+				vec transparent;
+				const Shares c = add_shares(&sum[i], wasm_v128_load(p + (y + k) * stride + 16 * i), &transparent);
+				light[k][i] = wasm_v128_andnot(weigh(c.br, c.ga, y_br, y_ga, 15), transparent);
 			}
 		}
 		for (int k = 0; k < 2; k++)
 			row[y + k] = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(light[k][0], light[k][1]),
 				wasm_i16x8_narrow_i32x4(light[k][2], light[k][3]));
-		vec u[2], v[2];
-		for (int i = 0; i < 2; i++) {
-			const vec s_br = add_neighbours(br[2 * i], br[2 * i + 1]), s_ga = add_neighbours(ga[2 * i], ga[2 * i + 1]);
-			const vec all = wasm_u32x4_shr(s_ga, 16);                /* 255 for each step */
-			const vec scale = wasm_f32x4_div(four, wasm_f32x4_convert_i32x4(all));
-			const vec start = wasm_v128_andnot(middle, wasm_i32x4_eq(all, zero));
-			const vec su = wasm_i32x4_add(wasm_i32x4_dot_i16x8(s_br, u_br), wasm_i32x4_dot_i16x8(s_ga, u_g));
-			const vec sv = wasm_i32x4_add(wasm_i32x4_dot_i16x8(s_br, v_br), wasm_i32x4_dot_i16x8(s_ga, v_g));
-			u[i] = wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(su), scale)), start), 17);
-			v[i] = wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(sv), scale)), start), 17);
-		}
-		color[y / 2] = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(u[0], u[1]), wasm_i16x8_narrow_i32x4(v[0], v[1]));
+		const Colors c0 = colors_of(add_neighbours(sum[0].br, sum[1].br), add_neighbours(sum[0].ga, sum[1].ga));
+		const Colors c1 = colors_of(add_neighbours(sum[2].br, sum[3].br), add_neighbours(sum[2].ga, sum[3].ga));
+		color[y / 2] = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(c0.u, c1.u), wasm_i16x8_narrow_i32x4(c0.v, c1.v));
 	}
-	/* Nothing visible is zero in the range of videos. */
-	vec light[2] = { zero, zero }, dark[2] = { zero, zero }, colors[2] = { zero, zero }, without[2] = { zero, zero };
-	vec no_light[16], no_color[8];
+}
+
+/* How much three groups of 2 x 2 pixels count for each of eight samples in the group between them: with
+ * their alpha in one row of the 4 x 4 pixels around it. The row begins one pixel before the first group. */
+typedef struct {
+	vec left, middle, right;     /* 16 bits */
+} Weights;
+
+INLINE Weights
+weights_of(const uint8_t *row)
+{
+	const vec a = wasm_v128_load(row), b = wasm_v128_load(row + 2), low = SPLAT16(0xff);
+	return (Weights) { wasm_v128_and(a, low), wasm_i16x8_add(wasm_u16x8_shr(a, 8), wasm_v128_and(b, low)), wasm_u16x8_shr(b, 8) };
+}
+
+/* Two weights for each of eight samples */
+typedef struct {
+	vec low, high;
+} Pairs;
+
+INLINE Pairs
+pairs_of(vec a, vec b)
+{
+	return (Pairs) { zip_low16(a, b), zip_high16(a, b) };
+}
+
+/* Add the products with two colors for each sample. */
+INLINE void
+add_products(vec sum[2], const Pairs *weights, vec colors)
+{
+	sum[0] = wasm_i32x4_add(sum[0], wasm_i32x4_dot_i16x8(weights->low, wasm_u16x8_extend_low_u8x16(colors)));
+	sum[1] = wasm_i32x4_add(sum[1], wasm_i32x4_dot_i16x8(weights->high, wasm_u16x8_extend_high_u8x16(colors)));
+}
+
+/* The means of one component. c has its values above, beside and below the samples, from the group to the
+ * left of the first sample on. The weights are those above, beside, below, and to the right in both of these. */
+INLINE vec
+mean_of(const vec c[3], const Pairs weights[4], const vec part[2])
+{
+	vec sum[2] = { wasm_i32x4_splat(0), wasm_i32x4_splat(0) };
+	add_products(sum, &weights[0], wasm_i8x16_shuffle(c[0], c[0], 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8));
+	add_products(sum, &weights[1], wasm_i8x16_shuffle(c[1], c[1], 0, 2, 1, 3, 2, 4, 3, 5, 4, 6, 5, 7, 6, 8, 7, 9));
+	add_products(sum, &weights[2], wasm_i8x16_shuffle(c[2], c[2], 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8));
+	add_products(sum, &weights[3], wasm_i8x16_shuffle(c[0], c[2], 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23, 8, 24, 9, 25));
+	for (int i = 0; i < 2; i++)
+		sum[i] = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(sum[i]), part[i]), SPLATF(.5f)));
+	return wasm_i16x8_narrow_i32x4(sum[0], sum[1]);
+}
+
+/* A transparent sample of the colors gets into the 4 x 4 pixels around it. If somebody sees any of these, it is
+ * the mean of their colors, weighted by alpha. For the others, this gives zero. The weights add up to
+ * 3060 at most, so the mean is one of the nearest numbers. Both rows of the group itself are in `own`. */
+INLINE vec
+mean_colors(const Weights *up, const Weights *own, const Weights *down, const vec u[3], const vec v[3])
+{
+	const vec all = wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_add(up->left, up->middle), wasm_i16x8_add(up->right, own->left)),
+		wasm_i16x8_add(wasm_i16x8_add(own->right, down->left), wasm_i16x8_add(down->middle, down->right)));
+	if (!wasm_v128_any_true(all))
+		return all;
+	const vec part[2] = { wasm_f32x4_div(SPLATF(1.f), wasm_f32x4_convert_i32x4(wasm_u32x4_extend_low_u16x8(all))),
+		wasm_f32x4_div(SPLATF(1.f), wasm_f32x4_convert_i32x4(wasm_u32x4_extend_high_u16x8(all))) };
+	const Pairs weights[4] = { pairs_of(up->left, up->middle), pairs_of(own->left, own->right), pairs_of(down->left, down->middle),
+		pairs_of(up->right, down->right) };
+	return wasm_u8x16_narrow_i16x8(mean_of(u, weights, part), mean_of(v, weights, part));
+}
+
+/* The blocks of brightness of such a macroblock. All zeros take the mean of their quarter, or of the
+ * macroblock if a quarter only has zeros. */
+INLINE void
+store_clear_light(Blocks *b, vec row[16])
+{
+	const vec zero = wasm_i32x4_splat(0);
+	vec light[2] = { zero, zero }, dark[2] = { zero, zero }, none[16];
 	for (int y = 0; y < 16; y++) {
-		no_light[y] = wasm_i8x16_eq(row[y], zero);
+		none[y] = wasm_i8x16_eq(row[y], zero);
 		light[y / 8] = wasm_i16x8_add(light[y / 8], wasm_u16x8_extadd_pairwise_u8x16(row[y]));
-		dark[y / 8] = wasm_i8x16_sub(dark[y / 8], no_light[y]);
+		dark[y / 8] = wasm_i8x16_sub(dark[y / 8], none[y]);
 	}
-	for (int y = 0; y < 8; y++) {
-		no_color[y] = wasm_i8x16_eq(color[y], zero);
-		colors[y / 4] = wasm_i16x8_add(colors[y / 4], wasm_u16x8_extadd_pairwise_u8x16(color[y]));
-		without[y / 4] = wasm_i8x16_sub(without[y / 4], no_color[y]);
-	}
-	const vec lights = quarter_means(sum_quarters(light[0], light[1]), wasm_i32x4_sub(wasm_i32x4_splat(64),
+	const vec means = quarter_means(sum_quarters(light[0], light[1]), wasm_i32x4_sub(wasm_i32x4_splat(64),
 		sum_quarters(wasm_u16x8_extadd_pairwise_u8x16(dark[0]), wasm_u16x8_extadd_pairwise_u8x16(dark[1]))));
+	for (int y = 0; y < 16; y += 8) {
+		const vec fill = y ? wasm_i8x16_shuffle(means, means, 8, 8, 8, 8, 8, 8, 8, 8, 12, 12, 12, 12, 12, 12, 12, 12) :
+			wasm_i8x16_shuffle(means, means, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4, 4);
+		for (int i = 0; i < 8; i++)
+			row[y + i] = wasm_v128_or(row[y + i], wasm_v128_and(fill, none[y + i]));
+	}
+	store_light(b, row);
+}
+
+/* The same for the colors */
+INLINE void
+store_clear_colors(Blocks *b, vec color[8])
+{
+	const vec zero = wasm_i32x4_splat(0);
+	vec colors[2] = { zero, zero }, without[2] = { zero, zero }, none[8];
+	for (int y = 0; y < 8; y++) {
+		none[y] = wasm_i8x16_eq(color[y], zero);
+		colors[y / 4] = wasm_i16x8_add(colors[y / 4], wasm_u16x8_extadd_pairwise_u8x16(color[y]));
+		without[y / 4] = wasm_i8x16_sub(without[y / 4], none[y]);
+	}
 	const vec c0 = wasm_u32x4_extadd_pairwise_u16x8(colors[0]), c1 = wasm_u32x4_extadd_pairwise_u16x8(colors[1]);
 	const vec w0 = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(without[0]));
 	const vec w1 = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(without[1]));
 	const vec number = wasm_i32x4_sub(wasm_i32x4_splat(16), low_halves(w0, w1));
 	const vec us = quarter_means(low_halves(c0, c1), number), vs = quarter_means(high_halves(c0, c1), number);
-	/* One byte for each: brightness, U, V */
-	const vec bytes = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(lights, lights), wasm_i16x8_narrow_i32x4(us, vs));
-	for (int y = 0; y < 16; y += 8) {
-		const vec fill = y ? wasm_i8x16_shuffle(bytes, bytes, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3) :
-			wasm_i8x16_shuffle(bytes, bytes, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
-		for (int i = 0; i < 8; i++)
-			row[y + i] = wasm_v128_or(row[y + i], wasm_v128_and(fill, no_light[y + i]));
-	}
 	for (int y = 0; y < 8; y += 4) {
-		const vec fill = y ? wasm_i8x16_shuffle(bytes, bytes, 10, 10, 10, 10, 11, 11, 11, 11, 14, 14, 14, 14, 15, 15, 15, 15) :
-			wasm_i8x16_shuffle(bytes, bytes, 8, 8, 8, 8, 9, 9, 9, 9, 12, 12, 12, 12, 13, 13, 13, 13);
+		const vec fill = y ? wasm_i8x16_shuffle(us, vs, 8, 8, 8, 8, 12, 12, 12, 12, 24, 24, 24, 24, 28, 28, 28, 28) :
+			wasm_i8x16_shuffle(us, vs, 0, 0, 0, 0, 4, 4, 4, 4, 16, 16, 16, 16, 20, 20, 20, 20);
 		for (int i = 0; i < 4; i++)
-			color[y + i] = wasm_v128_or(color[y + i], wasm_v128_and(fill, no_color[y + i]));
+			color[y + i] = wasm_v128_or(color[y + i], wasm_v128_and(fill, none[y + i]));
 	}
-	store_blocks(b, row, color);
+	store_colors(b, color);
 }
 
-/* 0: hidden, 1: partly visible, 2: opaque */
-static int
-visibility(const uint8_t *alpha, int width, int w, int h)
-PROMISE(
-	needs(w >= 1 && w <= 16 && h >= 1 && h <= 16 && width >= 1 && width <= VP8_SIDE && object(alpha, width * (h - 1) + w))
-	writes()
-	gives(returned >= 0 && returned <= 2)
-)
-{
-	const int last = width * (h - 1);
-	unsigned any = 0, all = 255;
-	if (w == 16) {
-		vec o = wasm_i32x4_splat(0), a = wasm_i32x4_splat(-1);
-		for (int at = 0; at <= last; at += width)
-		LOOP(writes(at, o, a) keeps(at >= 0 && at <= last + width) lessens(last + width - at))
-		{
-			const vec p = wasm_v128_load(alpha + at);
-			o = wasm_v128_or(o, p);
-			a = wasm_v128_and(a, p);
-		}
-		any = wasm_v128_any_true(o);
-		all = wasm_i8x16_bitmask(wasm_i8x16_eq(a, wasm_i32x4_splat(-1))) == 0xffff ? 255 : 0;
-	}
-	else
-		for (int at = 0; at <= last; at += width)
-		LOOP(writes(at, any, all) keeps(at >= 0 && at <= last + width) lessens(last + width - at))
-			for (int x = 0; x < w; x++)
-			COUNTS(x, w, any, all)
-			{
-				any |= alpha[at + x];
-				all &= alpha[at + x];
-			}
-	return all == 255 ? 2 : any != 0;
-}
+/* ---- Pictures ---- */
+
+typedef struct {
+	const uint8_t *bgra, *alpha;
+	const uint8_t *y, *u, *v;    /* instead of the pixels */
+	int complete;                /* the planes consist of whole macroblocks */
+	int moving;                  /* a frame of an animation */
+	const Unseen *unseen;        /* for each macroblock, or NULL */
+	size_t macroblocks;          /* how many of these there are */
+	int stride, width, height;
+	size_t bytes;                /* of the pixels, or of the brightness */
+	size_t colors;               /* of U, and of V */
+	size_t alpha_bytes;
+} Picture;
+
+/* What a proof has to know about a picture */
+#define PICTURE(s) (object(s, sizeof(Picture)) && VP8_SIZES((s)->width, (s)->height) && \
+	(s)->macroblocks <= 1 << 20 && \
+	((s)->unseen == NULL || object((s)->unseen, sizeof(Unseen) * (s)->macroblocks)) && (s)->stride <= 1 << 16 && ((s)->y ? \
+	(s)->stride % 16 == 0 && (s)->stride >= ((s)->complete ? ((s)->width + 15) & ~15 : (s)->width) && (s)->bytes <= 1 << 30 && \
+	object((s)->y, (s)->bytes) && object((s)->u, (s)->colors) && object((s)->v, (s)->colors) : \
+	(s)->stride >= 4 * (s)->width && object((s)->bgra, (s)->bytes) && \
+	((s)->alpha == NULL || object((s)->alpha, (s)->alpha_bytes))))
 
 /* The source of a row of macroblocks: up to 16 rows of pixels, or planes */
 typedef struct {
-	const uint8_t *bgra, *alpha;
+	const uint8_t *bgra, *alpha; /* alpha is NULL if all pixels are opaque. */
 	const uint8_t *y, *u, *v;
-	const uint8_t *hidden;       /* for each macroblock, or NULL */
+	const Unseen *unseen;        /* for each macroblock, or NULL */
 	int complete;                /* the planes have all values of the last macroblock */
+	int moving;
 	int stride, width, height;
+	int above, below;            /* so many more rows of pixels before and behind these are there: up to 2 */
 } Strip;
+#define STRIP_ROWS(s) ((s)->above + (s)->height + (s)->below)
 #define STRIP_PLANES(s, rows, columns) ((s)->stride % 16 == 0 && object((s)->y, (s)->stride * ((rows) - 1) + (columns)) && \
 	object((s)->u, VP8_COLORS((s)->stride, columns, rows)) && object((s)->v, VP8_COLORS((s)->stride, columns, rows)))
 #define STRIP(s) (object(s, sizeof(Strip)) && (s)->width >= 1 && (s)->width <= VP8_SIDE && (s)->height >= 1 && (s)->height <= 16 && \
-	(s)->stride >= (s)->width && (s)->stride <= 1 << 16 && ((s)->hidden == NULL || object((s)->hidden, ((s)->width + 15) >> 4)) && ((s)->y ? \
+	(s)->stride >= (s)->width && (s)->stride <= 1 << 16 && \
+	((s)->unseen == NULL || object((s)->unseen, sizeof(Unseen) * (((s)->width + 15) >> 4))) && ((s)->y ? \
 	((s)->complete ? (s)->stride >= (((s)->width + 15) & ~15) && STRIP_PLANES(s, 16, ((s)->width + 15) & ~15) : \
 		STRIP_PLANES(s, (s)->height, (s)->width)) : \
-	(s)->stride >= 4 * (s)->width && object((s)->bgra, (s)->stride * ((s)->height - 1) + 4 * (s)->width) && \
-	((s)->alpha == NULL || object((s)->alpha, (s)->width * (s)->height))))
+	(s)->above >= 0 && (s)->above % 2 == 0 && (s)->above <= 2 && (s)->below >= 0 && (s)->below <= 2 && \
+	(s)->stride >= 4 * (s)->width && object((s)->bgra, (s)->stride * (STRIP_ROWS(s) - 1) + 4 * (s)->width) && \
+	((s)->alpha == NULL || object((s)->alpha, (s)->width * STRIP_ROWS(s)))))
 
-/* Load the source of a macroblock. Returns whether any of it is visible. */
-static int
-import_macroblock(Blocks *b, const Strip *s, int column)
+/* The color of the 2 x 2 pixels with this one: U, and V in the next byte. The last row and column of the picture
+ * go on. y counts from the first row of the strip, and can be in those above and below. */
+static unsigned
+color_at(const Strip *s, int x, int y)
+PROMISE(needs(STRIP(s) && !s->y && x >= 0 && x < s->width && y >= -s->above && y < s->height + s->below) writes())
+{
+	const vec zero = wasm_i32x4_splat(0);
+	const int left = x & ~1, first = s->above + (y & ~1), second = first + 1 < STRIP_ROWS(s) ? first + 1 : first;
+	const uint8_t *const a = s->bgra + first * s->stride + 4 * left, *const b = s->bgra + second * s->stride + 4 * left;
+	const int bytes = left + 1 < s->width ? 8 : 4;
+	Shares sum = { zero, zero };
+	vec ignored;
+	add_shares(&sum, bytes == 8 ? wasm_v128_load64_lane(b, wasm_v128_load64_zero(a), 1) :
+		wasm_i32x4_shuffle(wasm_v128_load32_zero(a), wasm_v128_load32_zero(b), 0, 0, 4, 4), &ignored);
+	sum.br = wasm_i16x8_add(sum.br, swap_halves(sum.br));
+	sum.ga = wasm_i16x8_add(sum.ga, swap_halves(sum.ga));
+	const Colors c = colors_of(add_neighbours(sum.br, sum.br), add_neighbours(sum.ga, sum.ga));
+	return (uint32_t) wasm_i32x4_extract_lane(c.u, 0) | (uint32_t) wasm_i32x4_extract_lane(c.v, 0) << 8;
+}
+
+/* Copy the alpha of a macroblock at the edge of the picture, and of the pixels right around it. */
+static void
+copy_alpha_around(const Strip *s, int left)
 PROMISE(
-	needs(object(b, sizeof(Blocks)) && STRIP(s) && column >= 0 && column <= (s->width - 1) / 16)
+	needs(STRIP(s) && !s->y && s->alpha != NULL && left >= 0 && left < s->width)
+	writes(whole(&around))
+)
+{
+	const int start = left ? left - 1 : 0, skipped = left ? 0 : 1, n = s->width - start < 18 - skipped ? s->width - start : 18 - skipped;
+	memset(around.alpha, 0, sizeof(around.alpha));
+	for (int i = 0; i < 18; i++)
+	COUNTS(i, 18, whole(&around))
+	{
+		const int row = s->above + i - 1;
+		if (row >= 0 && row < STRIP_ROWS(s))
+			memcpy(around.alpha[i] + skipped, s->alpha + row * s->width + start, n & 31);
+	}
+}
+
+/* Put the color of a pixel into the ones around the macroblock. */
+static void
+put_around(const Strip *s, int x, int y, int column, int row)
+PROMISE(
+	needs(STRIP(s) && !s->y && column >= 0 && column < 10 && row >= 0 && row < 10)
+	writes(whole(&around))
+)
+{
+	if (x < 0 || x >= s->width || y < -s->above || y >= s->height + s->below)
+		return;
+	const unsigned c = color_at(s, x, y);
+	around.u[row][column] = c;
+	around.v[row][column] = c >> 8;
+}
+
+/* What to find on each side of a macroblock: above, below, to the left, and to the right */
+typedef struct {
+	unsigned groups[4];          /* a bit for each 2 x 2 pixels whose color is needed. Above and below, the first ones are to the left. */
+	unsigned seen[4];            /* two bits for each of them: whether somebody sees the two pixels next to the macroblock */
+} Sides;
+
+/* Find the colors around a macroblock. */
+static void
+find_around(const Strip *s, int left, const Sides *n)
+PROMISE(
+	needs(STRIP(s) && !s->y && left >= 0 && left < s->width && object(n, sizeof(Sides)))
+	writes(whole(&around))
+)
+{
+	for (int side = 0; side < 4; side++)
+	COUNTS(side, 4, whole(&around))
+	{
+		const unsigned seen = n->seen[side];
+		for (unsigned groups = n->groups[side] & 0x3ff; groups; groups &= groups - 1)
+		LOOP(writes(groups, whole(&around)) keeps(groups <= 0x3ff) lessens(groups))
+		{
+			const int i = __builtin_ctz(groups) % 10, two = seen >> 2 * i & 3, at = 2 * i + (two & 1 ? 0 : 1);
+			if (two && side < 2)
+				put_around(s, left - 2 + at, side ? 16 : -1, i, 9 * side);
+			else if (two)
+				put_around(s, left + (side == 3 ? 16 : -1), at, side == 3 ? 9 : 0, 1 + i % 8);
+		}
+	}
+}
+
+/* Which pixels in the row above or below a macroblock have alpha. The first one is to the left of it, and
+ * belongs to a group with one before, so its bit is the second one. */
+INLINE unsigned
+seen_in_row(const uint8_t *row)
+{
+	const unsigned most = wasm_i8x16_bitmask(wasm_i8x16_eq(wasm_v128_load(row), wasm_i32x4_splat(0))) ^ 0xffff;
+	return (most | (row[16] ? 1 << 16 : 0) | (row[17] ? 1 << 17 : 0)) << 1;
+}
+
+/* The same for the 16 pixels beside it */
+INLINE unsigned
+seen_in_column(const uint8_t *p, int stride)
+{
+	unsigned seen = 0;
+	for (int y = 0; y < 16; y++)
+		seen |= (p[y * stride] ? 1u : 0) << y;
+	return seen;
+}
+
+/* Give the transparent samples of a macroblock the means of the colors that they touch. alpha begins with the
+ * pixel above and to the left. The colors are also in `around`, with those of its neighbours. */
+STEP void
+fill_means(const uint8_t *alpha, int stride, vec color[8])
+PROMISE(
+	needs(stride >= 18 && stride <= VP8_SIDE && object(alpha, 17 * stride + 18) && object(color, 8 * sizeof(vec)))
+	writes(whole(color))
+)
+{
+	const vec zero = wasm_i32x4_splat(0);
+	Weights up = weights_of(alpha), first = weights_of(alpha + stride);
+	vec u[3] = { zero, wasm_v128_load(around.u[0]), wasm_v128_load(around.u[1]) };
+	vec v[3] = { zero, wasm_v128_load(around.v[0]), wasm_v128_load(around.v[1]) };
+	for (int y = 0; y < 8; y++) {
+		const uint8_t *const row = alpha + (2 * y + 2) * stride;
+		const Weights second = weights_of(row), down = weights_of(row + stride);
+		u[0] = u[1], u[1] = u[2], u[2] = wasm_v128_load(around.u[y + 2]);
+		v[0] = v[1], v[1] = v[2], v[2] = wasm_v128_load(around.v[y + 2]);
+		const vec none = wasm_i8x16_eq(color[y], zero);
+		if (wasm_v128_any_true(none)) {
+			const Weights own = { wasm_i16x8_add(first.left, second.left), zero, wasm_i16x8_add(first.right, second.right) };
+			color[y] = wasm_v128_or(color[y], wasm_v128_and(mean_colors(&up, &own, &down, u, v), none));
+		}
+		up = second;
+		first = down;
+	}
+}
+
+/* Transparent samples of the colors get into all pixels that they touch. Give them a color that is right for
+ * those which somebody sees. The macroblock begins at this column. */
+static void
+fill_touching(const Strip *s, int left, vec color[8])
+PROMISE(
+	needs(STRIP(s) && !s->y && s->alpha != NULL && left >= 0 && left < s->width)
+	needs(object(color, 8 * sizeof(vec)))
+	writes(whole(color), whole(&around))
+)
+{
+	const vec zero = wasm_i32x4_splat(0);
+	unsigned none[8], first = 0, last = 0, any = 0;
+	for (int y = 0; y < 8; y++) {
+		none[y] = wasm_i8x16_bitmask(wasm_i8x16_eq(color[y], zero));
+		/* Those of U. Where nobody sees it, V is zero as well. */
+		first |= (none[y] & 1) << y;
+		last |= (none[y] >> 7 & 1) << y;
+		any |= none[y];
+	}
+	if (!any)
+		return;
+	const uint8_t *alpha = around.alpha[0];
+	int stride = 32;
+	if (s->above && s->below && s->height == 16 && left && left + 17 <= s->width) {
+		stride = s->width;
+		alpha = s->alpha + (s->above - 1) * stride + left - 1;
+	}
+	else
+		copy_alpha_around(s, left);
+	/* Each sample at an edge can touch three groups in the next row or column. */
+	const unsigned up = none[0] & 0xff, down = none[7] & 0xff;
+	const Sides sides = {
+		.groups = { up | up << 1 | up << 2, down | down << 1 | down << 2, (first | first << 1 | first >> 1) & 0xff, (last | last << 1 | last >> 1) & 0xff },
+		.seen = { up ? seen_in_row(alpha) : 0, down ? seen_in_row(alpha + 17 * stride) : 0,
+			first ? seen_in_column(alpha + stride, stride) : 0, last ? seen_in_column(alpha + stride + 17, stride) : 0 },
+	};
+	/* The rows begin with a value from another macroblock, and also end with one. */
+	for (int y = 0; y < 8; y++) {
+		wasm_v128_store(around.u[1 + y], wasm_i8x16_shuffle(color[y], zero, 16, 0, 1, 2, 3, 4, 5, 6, 7, 16, 16, 16, 16, 16, 16, 16));
+		wasm_v128_store(around.v[1 + y], wasm_i8x16_shuffle(color[y], zero, 16, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 16, 16));
+	}
+	wasm_v128_store(around.u[0], zero);
+	wasm_v128_store(around.v[0], zero);
+	wasm_v128_store(around.u[9], zero);
+	wasm_v128_store(around.v[9], zero);
+	find_around(s, left, &sides);
+	fill_means(alpha, stride, color);
+}
+
+/* A macroblock with pixels that aren't opaque. If all of them are transparent, only its colors matter. */
+INLINE void
+import_clear(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left, int transparent)
+{
+	vec row[16], color[8];
+	if (!transparent) {
+		clear_rows(p, stride, row, color);
+		store_clear_light(b, row);
+	}
+	else
+		for (int y = 0; y < 8; y++)
+			color[y] = wasm_i32x4_splat(0);
+	fill_touching(s, left, color);
+	store_clear_colors(b, color);
+}
+
+/* Load a macroblock from planes. */
+static void
+load_planes(Blocks *b, const Strip *s, int column, Unseen unseen)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && STRIP(s) && s->y != NULL && column >= 0 && column <= (s->width - 1) / 16)
 	writes(*b)
 )
 {
-	if (s->hidden && s->hidden[column])
-		return 0;
 	const int w = s->width - 16 * column < 16 ? s->width - 16 * column : 16, h = s->height;
-	if (s->y) {
-		const uint8_t *const y = s->y + 16 * column, *const u = s->u + 8 * column, *const v = s->v + 8 * column;
-		if (s->complete || (w == 16 && h == 16)) {
+	const uint8_t *const y = s->y + 16 * column, *const u = s->u + 8 * column, *const v = s->v + 8 * column;
+	if (s->complete || (w == 16 && h == 16)) {
+		if ((unseen & UNSEEN_LIGHT) == UNSEEN_LIGHT)
+			import_colors(b, u, v, s->stride);
+		else
 			import_planes(b, y, u, v, s->stride);
-			return 1;
-		}
-		uint8_t bright[256] __attribute__((aligned(16))), first[64], second[64];
-		copy_edge_values(bright, 16, y, s->stride, w, h);
-		copy_edge_values(first, 8, u, s->stride / 2, (w + 1) / 2, (h + 1) / 2);
-		copy_edge_values(second, 8, v, s->stride / 2, (w + 1) / 2, (h + 1) / 2);
-		import_planes(b, bright, first, second, 16);
-		return 1;
+		return;
 	}
-	const uint8_t *const p = s->bgra + 64 * column;
-	const int visible = s->alpha ? visibility(s->alpha + 16 * column, s->width, w, h) : 2;
-	const int complete = w == 16 && h == 16;
+	uint8_t bright[256] __attribute__((aligned(16))), first[64], second[64];
+	copy_edge_values(bright, 16, y, s->stride, w, h);
+	copy_edge_values(first, 8, u, s->stride / 2, (w + 1) / 2, (h + 1) / 2);
+	copy_edge_values(second, 8, v, s->stride / 2, (w + 1) / 2, (h + 1) / 2);
+	import_planes(b, bright, first, second, 16);
+}
+
+/* Load a macroblock from pixels. */
+static void
+load_pixels(Blocks *b, const Strip *s, int column, Unseen unseen)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && STRIP(s) && !s->y && column >= 0 && column <= (s->width - 1) / 16)
+	writes(*b, whole(&around))
+)
+{
+	const int w = s->width - 16 * column < 16 ? s->width - 16 * column : 16, h = s->height;
+	const uint8_t *from = s->bgra + s->above * s->stride + 64 * column;
+	int stride = s->stride;
 	uint32_t copy[256] __attribute__((aligned(16)));
-	if (visible && !complete)
-		copy_edge_pixels(copy, p, s->stride, w, h);
-	const uint8_t *const from = complete ? p : (const uint8_t *) copy;
-	const int stride = complete ? s->stride : 64;
-	if (visible == 1)
-		import_clear(b, from, stride);
-	else if (visible)
+	if (w < 16 || h < 16) {
+		copy_edge_pixels(copy, from, stride, w, h);
+		from = (const uint8_t *) copy;
+		stride = 64;
+	}
+	if (!(unseen & UNSEEN_CLEAR) || !s->alpha)
 		import_pixels(b, from, stride);
-	return visible != 0;
+	else
+		/* A frame of an animation can have other pixels there, which it only keeps. */
+		import_clear(b, from, stride, s, 16 * column, !s->moving && (unseen & UNSEEN_LIGHT) == UNSEEN_LIGHT);
 }
 
 /* ---- Macroblocks ---- */
@@ -1001,7 +1328,7 @@ pixels_of(const vec l[2], const Matrix *q, const vec predicted[2])
 	return reconstruct(wasm_i16x8_mul(l[0], q->step[0]), wasm_i16x8_mul(l[1], q->step[1]), predicted[0], predicted[1]);
 }
 
-/* The brightness with a mode for each block */
+/* The brightness with a mode for each block. What nobody sees is as the decoder expects it. */
 STEP void
 code_split(Macroblock *m, const uint8_t mode[16])
 PROMISE(
@@ -1020,6 +1347,11 @@ PROMISE(
 		vec *const near = &NEAR(m, i & 3, i >> 2);
 		const vec e = edge_of(near);
 		const vec p = mode[i] == MODE_DC ? predict_dc(e) : mode[i] == MODE_TM ? predict_tm(e) : predict_mode(e, mode[i]);
+		if (m->unseen >> i & 1) {
+			w->levels[i][0] = w->levels[i][1] = wasm_i32x4_splat(0);
+			*near = p;
+			continue;
+		}
 		const vec wide[2] = { wasm_u16x8_extend_low_u8x16(p), wasm_u16x8_extend_high_u8x16(p) };
 		vec c[2];
 		residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], wide[0], wide[1], c);
@@ -1112,6 +1444,10 @@ PROMISE(
 			vec c[2];
 			residual(m->source.wide_luma[2 * i], m->source.wide_luma[2 * i + 1], w->predicted[2 * i], w->predicted[2 * i + 1], c);
 			dc[i] = wasm_i16x8_extract_lane(c[0], 0);
+			if (m->unseen >> i & 1) {
+				w->levels[i][0] = w->levels[i][1] = wasm_i32x4_splat(0);
+				continue;
+			}
 			some = wasm_v128_or(some, put_levels(w->levels[i], c, &m->large));
 		}
 		w->some[0] = wasm_v128_any_true(some);
@@ -1150,6 +1486,10 @@ PROMISE(
 		const vec *const source = m->source.wide_chroma + 8 * plane, *const p = w->predicted;
 		large_prediction(&w->edges[1 + plane], mode, 2, w->predicted);
 		for (int i = 0; i < 4 && !quiet; i++) {
+			if (m->unseen & UNSEEN_COLOR << i) {
+				levels[i][0] = levels[i][1] = wasm_i32x4_splat(0);
+				continue;
+			}
 			vec c[2];
 			residual(source[2 * i], source[2 * i + 1], p[2 * i], p[2 * i + 1], c);
 			some = wasm_v128_or(some, put_levels(levels[i], c, &m->chroma));
@@ -1243,22 +1583,33 @@ edge_mean(const uint8_t *above, const uint8_t *left, int n, int has_above, int h
 	return has_above | has_left ? (sum + (1u << (shift - 1))) >> shift : 128;
 }
 
-/* The pixels of a macroblock that nobody sees are the mean of those around it. */
+/* The brightness of a macroblock that nobody sees is the mean of what is around it. */
 static void
-fill_edges(Macroblock *m, int has_above, int has_left)
+fill_light(Macroblock *m, int has_above, int has_left)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && object(m->above_y, 16) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs(object(m, sizeof(Macroblock)) && object(m->above_y, 16))
 	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
-	writes(m->left, bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8))
+	writes(m->left, bytes(m->above_y, 16))
 )
 {
 	const int y = edge_mean(m->above_y, m->left.y, 4, has_above, has_left);
-	const int u = edge_mean(m->above_u, m->left.u, 2, has_above, has_left), v = edge_mean(m->above_v, m->left.v, 2, has_above, has_left);
 	m->left.y[16] = m->above_y[15];
-	m->left.u[8] = m->above_u[7];
-	m->left.v[8] = m->above_v[7];
 	memset(m->left.y, y, 16);
 	memset(m->above_y, y, 16);
+}
+
+/* The same for its colors */
+static void
+fill_colors(Macroblock *m, int has_above, int has_left)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
+	writes(m->left, bytes(m->above_u, 8), bytes(m->above_v, 8))
+)
+{
+	const int u = edge_mean(m->above_u, m->left.u, 2, has_above, has_left), v = edge_mean(m->above_v, m->left.v, 2, has_above, has_left);
+	m->left.u[8] = m->above_u[7];
+	m->left.v[8] = m->above_v[7];
 	memset(m->left.u, u, 8);
 	memset(m->above_u, u, 8);
 	memset(m->left.v, v, 8);
@@ -1294,7 +1645,7 @@ enum {
 
 /* Returns whether the macroblock has no coefficients. */
 static int
-code_macroblock(Macroblock *m, int visible, int has_above, int has_left)
+code_macroblock(Macroblock *m, int has_above, int has_left)
 PROMISE(
 	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
 	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
@@ -1305,8 +1656,9 @@ PROMISE(
 	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
 )
 {
-	if (!visible) {
-		fill_edges(m, has_above, has_left);
+	if ((m->unseen & UNSEEN_ALL) == UNSEEN_ALL) {
+		fill_light(m, has_above, has_left);
+		fill_colors(m, has_above, has_left);
 		memset(m->above_modes, 0, 4);
 		memset(m->left.modes, 0, 4);
 		*m->above_set = 0;
@@ -1320,22 +1672,31 @@ PROMISE(
 	const Settings *const v = m->settings;
 	Work *const w = &m->work;
 	Large *const e = w->edges;
-	large_edges(&e[0], m->above_y, m->left.y, 4, has_above, has_left);
 	large_edges(&e[1], m->above_u, m->left.u, 2, has_above, has_left);
 	large_edges(&e[2], m->above_v, m->left.v, 2, has_above, has_left);
-	int score;
+	int score, mode = MODE_DC, divided = 0, quiet = 1;
 	uint8_t split[16];
-	int mode = best_of_four(large_errors(&e[0], m->source.wide_luma, 4), v->large_score, &score);
-	const int limit = (int) ((unsigned) score - v->penalty);
-	const int divided = limit > 0 && choose_submodes(m, split, limit);
-	const int quiet = (int) ((unsigned) score - v->large_score[mode]) < v->quiet;
+	/* Without any pixel that somebody sees, this is only about its colors. */
+	const int light = (m->unseen & UNSEEN_LIGHT) != UNSEEN_LIGHT;
+	if (light) {
+		large_edges(&e[0], m->above_y, m->left.y, 4, has_above, has_left);
+		mode = best_of_four(large_errors(&e[0], m->source.wide_luma, 4), v->large_score, &score);
+		const int limit = (int) ((unsigned) score - v->penalty);
+		divided = limit > 0 && choose_submodes(m, split, limit);
+		quiet = (int) ((unsigned) score - v->large_score[mode]) < v->quiet;
+	}
 	const vec errors = wasm_i32x4_add(large_errors(&e[1], m->source.wide_chroma, 2), large_errors(&e[2], m->source.wide_chroma + 8, 2));
 	const int chroma = best_of_four(errors, v->chroma_score, &score), quiet_chroma = (int) ((unsigned) score - v->chroma_score[chroma]) < v->quiet_chroma;
 
 	if (divided)
 		code_split(m, split);
-	else
+	else if (light)
 		code_large(m, mode, quiet);
+	else {
+		fill_light(m, has_above, has_left);
+		w->some[0] = w->some[3] = 0;
+		w->levels[24][0] = w->levels[24][1] = wasm_i32x4_splat(0);
+	}
 	code_chroma(m, chroma, quiet_chroma);
 	const int skip = !(w->some[0] | w->some[1] | w->some[2] | w->some[3]);
 	if (skip) {
@@ -1857,26 +2218,7 @@ PROMISE(
 	return 1;
 }
 
-/* ---- Pictures ---- */
-
-typedef struct {
-	const uint8_t *bgra, *alpha;
-	const uint8_t *y, *u, *v;    /* instead of the pixels */
-	int complete;                /* the planes consist of whole macroblocks */
-	const uint8_t *hidden;       /* for each macroblock, or NULL */
-	int stride, width, height;
-	size_t bytes;                /* of the pixels, or of the brightness */
-	size_t colors;               /* of U, and of V */
-	size_t alpha_bytes;
-} Picture;
-
-/* What a proof has to know about a picture */
-#define PICTURE(s) (object(s, sizeof(Picture)) && VP8_SIZES((s)->width, (s)->height) && \
-	((s)->hidden == NULL || object((s)->hidden, VP8_MACROBLOCKS((s)->width, (s)->height))) && (s)->stride <= 1 << 16 && ((s)->y ? \
-	(s)->stride % 16 == 0 && (s)->stride >= ((s)->complete ? ((s)->width + 15) & ~15 : (s)->width) && (s)->bytes <= 1 << 30 && \
-	object((s)->y, (s)->bytes) && object((s)->u, (s)->colors) && object((s)->v, (s)->colors) : \
-	(s)->stride >= 4 * (s)->width && object((s)->bgra, (s)->bytes) && \
-	((s)->alpha == NULL || object((s)->alpha, (s)->alpha_bytes))))
+/* ---- Rows of macroblocks ---- */
 
 /* The symbols of a row of macroblocks */
 typedef struct {
@@ -1893,7 +2235,7 @@ enum {
 
 /* Code a macroblock below a row. Returns whether it has no coefficients. */
 static int
-code_below(Macroblock *m, Above *above, int column, int visible, int has_above)
+code_below(Macroblock *m, Above *above, int column, int has_above)
 PROMISE(
 	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25))
 	needs(object(m->modes, sizeof(uint32_t) * MB_MODES) && object(above, sizeof(Above)))
@@ -1908,7 +2250,7 @@ PROMISE(
 	m->above_v = above->v + 8 * column;
 	m->above_modes = above->modes + 4 * column;
 	m->above_set = above->set + column;
-	return code_macroblock(m, visible, has_above, column > 0);
+	return code_macroblock(m, has_above, column > 0);
 }
 
 /* Where the symbols of the next macroblock go. Returns 0 if memory runs out. */
@@ -1929,11 +2271,11 @@ PROMISE(
 /* Turn a macroblock of a row into symbols. m has the edges of the one to the
  * left. Returns 0 if memory runs out. */
 static int
-code_column(Vp8 *v, Macroblock *m, const Strip *s, int column, int top, Coded *r)
+code_column(Vp8 *v, Macroblock *m, const Strip *s, int row, int column, Coded *r)
 PROMISE(
 	needs(ENCODER(v) && object(m, sizeof(Macroblock)))
 	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16 && object(r, sizeof(Coded)))
-	writes(v->tokens, v->modes, v->above, *m, *r, heap)
+	writes(v->tokens, v->modes, v->above, *m, *r, whole(&around), heap)
 )
 {
 	uint32_t *token, *mode;
@@ -1945,8 +2287,16 @@ PROMISE(
 	m->tokens = token;
 	m->modes = mode;
 	m->last_column = column == (s->width - 1) / 16;
-	const int visible = import_macroblock(&m->source, s, column);
-	r->skipped += code_below(m, &v->above, column, visible, !top);
+	m->unseen = s->unseen ? s->unseen[column] : 0;
+	if (s->moving)
+		m->unseen |= unseen_outside(s->width - 16 * column, s->height);
+	if ((m->unseen & UNSEEN_ALL) != UNSEEN_ALL) {
+		if (s->y)
+			load_planes(&m->source, s, column, m->unseen);
+		else
+			load_pixels(&m->source, s, column, m->unseen);
+	}
+	r->skipped += code_below(m, &v->above, column, row > 0);
 	const uint32_t symbols = m->tokens - token, mode_symbols = m->modes - mode;
 	output_used(&v->tokens, sizeof(*token) * symbols);
 	output_used(&v->modes, sizeof(*mode) * mode_symbols);
@@ -1957,10 +2307,10 @@ PROMISE(
 
 /* Turn a row of macroblocks into symbols. */
 static int
-code_strip(Vp8 *v, const Strip *s, int top, Coded *r)
+code_strip(Vp8 *v, const Strip *s, int row, Coded *r)
 PROMISE(
 	needs(ENCODER(v) && STRIP(s) && object(r, sizeof(Coded)))
-	writes(v->tokens, v->modes, v->above, *r, whole(&current), heap)
+	writes(v->tokens, v->modes, v->above, *r, whole(&current), whole(&around), heap)
 )
 {
 	Macroblock *const m = &current;
@@ -1972,61 +2322,105 @@ PROMISE(
 	memset(m->left.y, 129, sizeof(m->left.y));
 	memset(m->left.u, 129, sizeof(m->left.u));
 	memset(m->left.v, 129, sizeof(m->left.v));
-	if (top)
+	if (!row)
 		m->left.y[16] = m->left.u[8] = m->left.v[8] = 127;
 	*r = (Coded) { 0 };
 	const int columns = (s->width + 15) / 16;
 	for (int column = 0; column < columns; column++)
-	COUNTS(column, columns, v->tokens, v->modes, v->above, *m, *r, heap)
-		if (!code_column(v, m, s, column, top, r))
+	COUNTS(column, columns, v->tokens, v->modes, v->above, *m, *r, whole(&around), heap)
+		if (!code_column(v, m, s, row, column, r))
 			return 0;
 	output_used(&v->tokens, (-output_end(&v->tokens).at & 15) + GAP);
 	return 1;
 }
 
-/* The source of a row of macroblocks. Returns 0 if the picture ends before it. */
+/* The parts of a strip that pictures of both kinds have. Returns the rows of the picture from there on,
+ * or 0 if it ends before. */
+INLINE int
+begin_strip(const Picture *s, int row, Strip *out)
+{
+	const int rest = s->height - 16 * row;
+	const size_t columns = (s->width + 15) >> 4, at = columns * row;
+	*out = (Strip) { .complete = s->complete, .moving = s->moving, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
+	if (s->unseen && (at > s->macroblocks || s->macroblocks - at < columns))
+		return 0;
+	if (s->unseen)
+		out->unseen = s->unseen + at;
+	return rest;
+}
+
+/* Turn a row of macroblocks into symbols, from planes. Returns 0 if memory runs out. */
+static int
+code_row_of_planes(Vp8 *v, const Picture *s, int row, Coded *r)
+PROMISE(
+	needs(ENCODER(v) && PICTURE(s) && s->y != NULL && row >= 0 && row < COLUMNS && object(r, sizeof(Coded)))
+	writes(v->tokens, v->modes, v->above, *r, whole(&current), whole(&around), heap)
+)
+{
+	Strip strip;
+	if (begin_strip(s, row, &strip) < 1)
+		return 0;
+	const size_t at = (size_t) 16 * s->stride * row;
+	const int w = s->complete ? (s->width + 15) & ~15 : s->width, h = s->complete ? 16 : strip.height;
+	if (at > s->bytes || s->bytes - at < (size_t) (s->stride * (h - 1) + w) || at / 4 > s->colors || s->colors - at / 4 < VP8_COLORS(s->stride, w, h))
+		return 0;
+	strip.y = s->y + at;
+	strip.u = s->u + at / 4;
+	strip.v = s->v + at / 4;
+	return code_strip(v, &strip, row, r);
+}
+
+/* A row of macroblocks of pixels, with those around it. Returns 0 if the picture ends before it. */
 static int
 strip_of(const Picture *s, int row, Strip *out)
 {
-	const int height = s->height - 16 * row < 16 ? s->height - 16 * row : 16;
-	*out = (Strip) { .complete = s->complete, .stride = s->stride, .width = s->width, .height = height };
-	const size_t at = (size_t) 16 * out->stride * row, alpha = (size_t) 16 * s->width * row;
-	if (height < 1 || at > s->bytes)
+	const int rest = begin_strip(s, row, out);
+	if (rest < 1)
 		return 0;
-	const size_t left = s->bytes - at;
-	(void) macroblocks(s->width, s->height);
-	if (s->hidden)
-		out->hidden = s->hidden + line_start(row, (s->height + 15) >> 4, (s->width + 15) >> 4);
-	if (s->y) {
-		const int w = s->complete ? (s->width + 15) & ~15 : s->width, h = s->complete ? 16 : height;
-		if (left < (size_t) (s->stride * (h - 1) + w) || at / 4 > s->colors || s->colors - at / 4 < VP8_COLORS(s->stride, w, h))
-			return 0;
-		out->y = s->y + at;
-		out->u = s->u + at / 4;
-		out->v = s->v + at / 4;
-		return 1;
-	}
-	if (left < (size_t) (out->stride * (out->height - 1) + 4 * out->width))
+	out->above = row ? 2 : 0;
+	out->below = rest < 18 ? rest - out->height : 2;
+	const size_t first = 16 * row - out->above, at = first * s->stride;
+	if (at > s->bytes || s->bytes - at < (size_t) (s->stride * (STRIP_ROWS(out) - 1) + 4 * s->width))
 		return 0;
 	out->bgra = s->bgra + at;
 	if (s->alpha) {
-		if (alpha > s->alpha_bytes || s->alpha_bytes - alpha < (size_t) (out->width * out->height))
+		const size_t start = first * s->width;
+		if (start > s->alpha_bytes || s->alpha_bytes - start < (size_t) (s->width * STRIP_ROWS(out)))
 			return 0;
-		out->alpha = s->alpha + alpha;
+		out->alpha = s->alpha + start;
 	}
 	return 1;
 }
 
-/* Turn a row of macroblocks of a picture into symbols. */
-static int
-code_row(Vp8 *v, const Picture *s, int row, Coded *r)
+/* Find what nobody sees in a row of macroblocks. */
+static void
+find_unseen(const Strip *s, Unseen *out)
 PROMISE(
-	needs(ENCODER(v) && PICTURE(s) && row >= 0 && row < COLUMNS && object(r, sizeof(Coded)))
-	writes(v->tokens, v->modes, v->above, *r, whole(&current), heap)
+	needs(STRIP(s) && !s->y && s->alpha != NULL && object(out, sizeof(Unseen) * COLUMNS))
+	writes(whole(out))
+)
+{
+	const int above = s->above ? 1 : 0, below = s->below ? 1 : 0;
+	unseen_row(s->alpha + (s->above - above) * s->width, above, s->height, below, s->width, s->moving, out);
+}
+
+/* The same as code_row_of_planes(), from pixels */
+static int
+code_row_of_pixels(Vp8 *v, const Picture *s, int row, Coded *r)
+PROMISE(
+	needs(ENCODER(v) && PICTURE(s) && !s->y && row >= 0 && row < COLUMNS && object(r, sizeof(Coded)))
+	writes(v->tokens, v->modes, v->above, *r, whole(&current), whole(&around), heap)
 )
 {
 	Strip strip;
-	return strip_of(s, row, &strip) && code_strip(v, &strip, !row, r);
+	Unseen unseen[COLUMNS];
+	if (!strip_of(s, row, &strip))
+		return 0;
+	if (strip.alpha) {
+		find_unseen(&strip, unseen);
+		strip.unseen = unseen;
+	}
+	return code_strip(v, &strip, row, r);
 }
 
 /* What is above the first row */
@@ -2069,7 +2463,7 @@ static int
 add_picture(Vp8 *v, const Picture *s)
 PROMISE(
 	needs(ENCODER(v) && PICTURE(s))
-	writes(whole(v), whole(&current), whole(counts), whole(branches), whole(probs), whole(&header), whole(&lanes), heap)
+	writes(whole(v), whole(&current), whole(&around), whole(counts), whole(branches), whole(probs), whole(&header), whole(&lanes), heap)
 )
 {
 	if (v->coded)
@@ -2085,11 +2479,11 @@ PROMISE(
 	f->modes.start = output_end(&v->modes);
 	clear_edges(&v->above, columns);
 	for (int row = 0; row < rows; row++)
-	COUNTS(row, rows, whole(runs), whole(v), whole(&current), whole(counts), whole(branches), whole(probs),
+	COUNTS(row, rows, whole(runs), whole(v), whole(&current), whole(&around), whole(counts), whole(branches), whole(probs),
 		whole(&header), whole(&lanes), heap)
 	{
 		Coded c;
-		if (!code_row(v, s, row, &c))
+		if (!(s->y ? code_row_of_planes(v, s, row, &c) : code_row_of_pixels(v, s, row, &c)))
 			return 0;
 		runs[row] = c.tokens;
 		f->modes.symbols += c.modes;
@@ -2109,18 +2503,18 @@ PROMISE(
 }
 
 int
-vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *alpha)
+vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *alpha, int moving)
 {
-	const Picture s = { .bgra = bgra, .alpha = alpha, .stride = stride, .width = width, .height = height,
+	const Picture s = { .bgra = bgra, .alpha = alpha, .moving = moving, .stride = stride, .width = width, .height = height,
 		.bytes = (size_t) stride * (height - 1) + 4 * width, .alpha_bytes = (size_t) width * height };
 	return add_picture(v, &s);
 }
 
 int
-vp8_add_visible(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *hidden)
+vp8_add_visible(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const Unseen *unseen)
 {
-	const Picture s = { .bgra = bgra, .hidden = hidden, .stride = stride, .width = width, .height = height,
-		.bytes = (size_t) stride * (height - 1) + 4 * width };
+	const Picture s = { .bgra = bgra, .unseen = unseen, .macroblocks = VP8_MACROBLOCKS(width, height), .moving = 1,
+		.stride = stride, .width = width, .height = height, .bytes = (size_t) stride * (height - 1) + 4 * width };
 	return add_picture(v, &s);
 }
 
@@ -2134,9 +2528,10 @@ vp8_add_planes(Vp8 *v, const uint8_t *planes, int width, int height)
 }
 
 int
-vp8_add_visible_planes(Vp8 *v, const Vp8Planes *p, int width, int height, const uint8_t *hidden)
+vp8_add_visible_planes(Vp8 *v, const Vp8Planes *p, int width, int height, const Unseen *unseen)
 {
-	const Picture s = { .y = p->y, .u = p->u, .v = p->v, .hidden = hidden, .stride = p->stride, .width = width, .height = height,
+	const Picture s = { .y = p->y, .u = p->u, .v = p->v, .unseen = unseen, .macroblocks = VP8_MACROBLOCKS(width, height),
+		.moving = 1, .stride = p->stride, .width = width, .height = height,
 		.bytes = (size_t) p->stride * (height - 1) + width, .colors = VP8_COLORS(p->stride, width, height) };
 	return add_picture(v, &s);
 }
