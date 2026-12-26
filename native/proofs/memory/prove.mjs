@@ -549,6 +549,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits) {
         const single = check => !("z3" in extra) || /\.(postcondition|loop_invariant_(base|step))\.\d+$/.test(check), rest = others.filter(check => !single(check));
         // Neighbors have much in common. So each part has checks that follow each other. Those in harness() belong together.
         groups = [own, ...others.filter(single).map(check => [check]), ...rest.length ? [rest] : []].filter((_, i, list) => Math.floor(i * parts / list.length) === part - 1);
+        if (!groups.length) return definite(true, "no checks");
         if (!("z3" in extra)) groups = [groups.flat()];
     }
     const found = [];

@@ -238,6 +238,13 @@ int two(int n) PROMISE(needs(1) writes() gives(returned == 2)) { return one(n); 
     assert.match(tree(t, files(" Proof: values"))("one").stdout, /^FAILED one /m);
 });
 
+test("a proof can have more parts than checks", cbmc, t => {
+    const prove = tree(t, { "next.c": "/* Proof: z3; parts 9 */\nint next(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { return n + 1; }\n" });
+    const { status, stdout } = prove("next");
+    assert.equal(status, 0, stdout);
+    assert.match(stdout, /^9 of 9 functions keep their promises/m);
+});
+
 test("what other files have to know about a proof stands next to the promise", cbmc, t => {
     const next = option => tree(t, { "next.h": "int next(int n) PROMISE(needs(n == 0) writes() gives(returned == 1));\n", "next.c": `#include "next.h"\n\n/* Proof: ${option} */\nint next(int n) { return n + 1; }\n` })("next");
     assert.match(next("parts 2").stdout, /^2 of 2 functions keep their promises/m);
