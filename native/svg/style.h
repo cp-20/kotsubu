@@ -58,7 +58,7 @@ typedef struct {
 	Range shift;                /* of the baseline */
 	uint32_t stop, flood, light, background;    /* colors */
 	double stop_opacity, flood_opacity;
-	Transform transform;
+	TransformList transform;
 	Length origin[2];
 	uint8_t has_origin;
 } Style;

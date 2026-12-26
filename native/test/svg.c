@@ -243,9 +243,10 @@ transforms(void)
 		for (int k = 0; k < count; k++) {
 			steps[i].v[k] = add_number(kind == 3 && !k && some(2) ? 90. * ((int) some(9) - 4) : real(-60, 60));
 			if (kind == 1) {
-				const char *unit = PICK("", "px", "em", "pt");
+				const char *unit = PICK("", "px", "em", "pt", "%");
 				add("%s", unit);
-				steps[i].v[k] *= *unit == 'e' ? 12 : !strcmp(unit, "pt") ? 4. / 3 : 1;
+				/* The viewport is 80 across and 40 high. */
+				steps[i].v[k] *= *unit == '%' ? (k ? 0.4 : 0.8) : *unit == 'e' ? 12 : !strcmp(unit, "pt") ? 4. / 3 : 1;
 			} else if (kind >= 3 && !k) {
 				const char *unit = PICK("", "deg", "GRAD");
 				add("%s", unit);
@@ -257,10 +258,11 @@ transforms(void)
 		add(")%s", PICK("", " ", ",", " , "));
 	}
 	Text t = copied();
-	Transform m;
-	if (!read_transform(&t, 12, &m) || t.at != length) {
+	TransformList list;
+	if (!read_transform(&t, 12, &list) || t.at != length) {
 		fail("transform %.*s: not read, %zu", (int) length, text, t.at);
 	} else {
+		const Transform m = transform_in(&list, 80, 40);
 		const Point p = { real(-50, 50), real(-50, 50) }, found = apply(&m, p);
 		double x = p.x, y = p.y;
 		for (int i = n; i--;) {
@@ -300,7 +302,7 @@ transforms(void)
 		static const char *const wrong[] = { "rotate(4", "rotate(1 2)", "scale()", "matrix(1 2 3 4 5)", "move(1)", "scale(1 2 3)",
 			"translate 3 4", "scale(1) x" };
 		Text w = { wrong[i], 0, strlen(wrong[i]) };
-		if (read_transform(&w, 12, &m))
+		if (read_transform(&w, 12, &list))
 			fail("%s isn't a transform", wrong[i]);
 	}
 }
@@ -1184,6 +1186,18 @@ static const char *const same[][2] = {
 		"<rect x='18' width='7' height='9'/>" },
 	{ "<rect width='9' height='9' style='transform: skewX(10deg) skewY(50grad)'/>",
 		"<rect width='9' height='9' transform='skewX(10) skewY(45)'/>" },
+	/* Percentages use the closest viewport, before a rotation or scale. */
+	{ "<svg x='4' y='4' width='32' height='16' viewBox='0 0 16 8'><rect width='8' height='6' style='transform:translate(50%,25%)'/></svg>",
+		"<rect x='20' y='8' width='16' height='12'/>" },
+	{ "<rect width='8' height='6' style='transform:translate(30px,0px) rotate(90deg) translate(25%,25%)'/>",
+		"<rect x='14' y='10' width='6' height='8'/>" },
+	{ "<rect width='8' height='6' style='transform:translate(10%,10%) scale(1.5) translate(20%,20%)'/>",
+		"<rect x='16' y='16' width='12' height='9'/>" },
+	{ "<rect width='8' height='6' style='transform:translate(25%,25%) scale(.5);transform-origin:center'/>",
+		"<rect x='20' y='20' width='4' height='3'/>" },
+	{ "<g style='transform:translate(25%,10%)'><rect width='8' height='6' style='transform:inherit'/></g>",
+		"<rect x='20' y='8' width='8' height='6'/>" },
+	{ "<rect width='8' height='6' style='transform:translate(25%);transform:none'/>", "<rect width='8' height='6'/>" },
 	/* Declarations that aren't valid don't count, wherever they are. */
 	{ "<rect " EVERY " style='fill: red; fill: color(display-p3 1 0 0)'/>", "<rect " EVERY " fill='red'/>" },
 	{ "<rect " EVERY " fill='red' style='fill: foo'/>", "<rect " EVERY " fill='red'/>" },

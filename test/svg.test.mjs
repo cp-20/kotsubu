@@ -214,12 +214,14 @@ test("a badge keeps the width and opacity of its label when the words have their
         `<g ${place} text-anchor="middle" font-size="110" fill="white"><text ${opacity} x="350" y="160" ` +
         `textLength="500" lengthAdjust="${adjust}">${words}</text></g>`);
     for (const adjust of ["spacing", "spacingAndGlyphs"]) {
-        const input = badge('style="transform:translate(5px,4px) scale(.1)"', "", adjust,
-            '<tspan opacity=".5">build<tspan> 87</tspan></tspan>');
         const plain = badge('transform="translate(5 4) scale(.1)"', 'opacity=".5"', adjust, "build 87");
         const expected = await convert(plain, { format: "png" });
-        assert.deepEqual(await convert(input, { format: "png" }), expected);
-        assert.deepEqual(await convert((await vector(input)).data, { format: "png" }), expected);
+        for (const offset of ["5px,4px", "6.25%,12.5%"]) {
+            const input = badge(`style="transform:translate(${offset}) scale(.1)"`, "", adjust,
+                '<tspan opacity=".5">build<tspan> 87</tspan></tspan>');
+            assert.deepEqual(await convert(input, { format: "png" }), expected);
+            assert.deepEqual(await convert((await vector(input)).data, { format: "png" }), expected);
+        }
     }
 });
 

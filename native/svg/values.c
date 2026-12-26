@@ -520,11 +520,12 @@ turn(double degrees, double *sine, double *cosine)
 static const Word kinds[6] = { WORD("matrix"), WORD("translate"), WORD("scale"), WORD("rotate"), WORD("skewX"), WORD("skewY") };
 
 int
-read_transform(Text *t, double size, Transform *m)
+read_transform(Text *t, double size, TransformList *list)
 {
-	*m = unchanged;
+	*list = (TransformList) { .matrix = unchanged };
+	Transform *const m = &list->matrix;
 	while (!at_end(t))
-	LOOP(writes(t->at, *m) keeps(READING(t)) lessens(REST(t)))
+	LOOP(writes(t->at, *list) keeps(READING(t)) lessens(REST(t)))
 	{
 		int kind = 0;
 		while (kind < 6 && !skip_letters(t, kinds[kind].text, kinds[kind].length))
@@ -534,16 +535,18 @@ read_transform(Text *t, double size, Transform *m)
 		if (kind == 6 || !skip(t, '('))
 			return 0;
 		double v[6] = { 0 };
-		int count = 0;
+		int count = 0, relative = 0;
 		while (skip_spaces(t), !skip(t, ')'))
-		LOOP(writes(t->at, count, whole(v)) keeps(READING(t) && count >= 0 && count <= 6) lessens(6 - count))
+		LOOP(writes(t->at, count, relative, whole(v)) keeps(READING(t) && count >= 0 && count <= 6) lessens(6 - count))
 		{
 			if (count == 6)
 				return 0;
 			if (kind == 1) {
 				Length l;
-				if (!read_length(t, size, &l) || l.relative)
+				if (!read_length(t, size, &l))
 					return 0;
+				if (l.relative)
+					relative |= 1 << count;
 				v[count] = l.value;
 			} else if (kind >= 3 && !count ? !read_angle(t, &v[count], 1) : !read_number(t, &v[count]))
 				return 0;
@@ -557,8 +560,20 @@ read_transform(Text *t, double size, Transform *m)
 		if (kind == 0 && count == 6) {
 			next = (Transform) { v[0], v[1], v[2], v[3], v[4], v[5] };
 		} else if (kind == 1 && (count == 1 || count == 2)) {
-			next.e = v[0];
-			next.f = v[1];
+			/* Earlier transforms also rotate or scale the offset. */
+			if (relative & 1) {
+				list->by_width.x += m->a * v[0];
+				list->by_width.y += m->b * v[0];
+			} else {
+				next.e = v[0];
+			}
+			if (relative & 2) {
+				list->by_height.x += m->c * v[1];
+				list->by_height.y += m->d * v[1];
+			} else {
+				next.f = v[1];
+			}
+			list->relative |= relative;
 		} else if (kind == 2 && (count == 1 || count == 2)) {
 			next.a = v[0];
 			next.d = count == 1 ? v[0] : v[1];

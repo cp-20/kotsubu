@@ -11,7 +11,7 @@ const Style initial_style = {
 		.kerning = 1,
 	},
 	.opacity = 1, .overflows = 1, .stop = BLACK, .flood = BLACK, .light = 0xffffffff, .stop_opacity = 1, .flood_opacity = 1,
-	.transform = { 1, 0, 0, 1, 0, 0 },
+	.transform = { .matrix = { 1, 0, 0, 1, 0, 0 } },
 };
 
 /* ---- Values ---- */
@@ -254,12 +254,13 @@ set_transform(const Document *d, Range value, Style *s)
 PROMISE(needs(TREE(d) && object(s, sizeof(*s))) writes(*s))
 {
 	Text t = text_of(d, value);
-	Transform m = unchanged;
-	if (!keyword_is(d, value, "none") && !read_transform(&t, s->all.size, &m))
+	TransformList list = { .matrix = unchanged };
+	if (!keyword_is(d, value, "none") && !read_transform(&t, s->all.size, &list))
 		return 0;
+	const Transform m = list.matrix;
 	const double x = hypot(m.a, m.b), y = hypot(m.c, m.d);
 	s->flat = !(x > 1e-7 && y > 1e-7 && is_finite(x) && is_finite(y) && is_finite(m.e) && is_finite(m.f));
-	s->transform = s->flat ? unchanged : m;
+	s->transform = s->flat ? initial_style.transform : list;
 	return 1;
 }
 

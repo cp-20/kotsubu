@@ -245,7 +245,7 @@ void
 move_place(Place *p)
 {
 	const Style *style = p->style;
-	Transform m = style->transform;
+	Transform m = transform_in(&style->transform, p->width, p->height);
 	if (style->has_origin) {
 		const double x = length_in(p, style->origin[0], ACROSS), y = length_in(p, style->origin[1], DOWN);
 		m.e += x - (m.a * x + m.c * y);

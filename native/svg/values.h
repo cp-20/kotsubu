@@ -38,6 +38,14 @@ typedef struct {
 
 static const Transform unchanged = { 1, 0, 0, 1, 0, 0 };
 
+/* Keep the contributions of the viewport width and height separate
+ * until their values are known when drawing the element. */
+typedef struct {
+	Transform matrix;
+	Point by_width, by_height; /* how much each dimension adds to the translation */
+	int relative;
+} TransformList;
+
 /* All of these return whether there was such a value. They skip spaces in
  * front of it. */
 int read_number(Text *t, double *value)
@@ -90,12 +98,23 @@ PROMISE(
 	gives(MOVES_ON(t))
 );
 /* A list of transforms, up to the end of the text */
-int read_transform(Text *t, double size, Transform *m)
+int read_transform(Text *t, double size, TransformList *list)
 PROMISE(
-	needs(TEXT(t) && object(m, sizeof(Transform)))
-	writes(t->at, *m)
+	needs(TEXT(t) && object(list, sizeof(TransformList)))
+	writes(t->at, *list)
 	gives(MOVES_ON(t))
 );
+
+static inline Transform
+transform_in(const TransformList *list, double width, double height)
+{
+	Transform m = list->matrix;
+	if (list->relative) {
+		m.e += list->by_width.x * width + list->by_height.x * height;
+		m.f += list->by_width.y * width + list->by_height.y * height;
+	}
+	return m;
+}
 
 /* Apply `inner` before `outer`. */
 Transform combine(const Transform *outer, const Transform *inner)
