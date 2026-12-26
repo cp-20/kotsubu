@@ -833,6 +833,7 @@ marks_join(const uint16_t *marks, int stride, int rows, int start, int end, uint
 #elif defined(DECODER)
 #include <stddef.h>
 #include "../vp8/draw.h"
+#define EDGE STEP
 #include "../vp8/smooth.h"
 #include "../vp8/tokens.h"
 #include "../vp8/pixels.c"
@@ -982,27 +983,18 @@ lossy_seam(vec *lines, const uint8_t *limits, vec *seen, int outer)
 	seen[0] = e.used;
 	seen[1] = e.rough;
 	seen[2] = e.change;
-	smooth_lines(lines, outer, !outer, &s);
-}
-
-/* An edge of each kind for the first lines, and then as many as there are */
-PROVE void
-lossy_lines(vec *lines, const Smoothing *s, Seam *seen, int outer, int inner)
-{
-	seen[0] = look_at_seam(lines + 4, s, s->inner, 0);
-	seen[1] = look_at_seam(lines, s, s->outer, 1);
-	smooth_lines(lines, outer, inner, s);
-}
-
-/* apart: where the second color begins, or 0 for brightness */
-PROVE void
-lossy_placed(const vec *blocks, uint8_t *plane, int place, int apart, int stride, const Smoothing *s, int left, int above, int inside)
-{
-	const Seams at = { left, above, inside };
-	if (apart)
-		put_colors(blocks, plane, place, apart, stride, s, at);
+	if (outer)
+		smooth_outer(lines, &s);
 	else
-		put_brightness(blocks, plane, place, stride, s, at);
+		smooth_inner(lines + 4, &s);
+}
+
+/* at: which edges there are, on the left, above, and inside, and whether colors have them, too */
+PROVE void
+lossy_placed(const Blocks *blocks, uint8_t *planes, int place, int color, int apart, int stride, const Smoothing *s, int at)
+{
+	const Seams seams = { at & 1, at >> 1 & 1, at >> 2 & 1, at >> 3 };
+	put_smoothed(blocks, planes, place, color, apart, stride, s, seams);
 }
 
 #elif defined(RESIZE)

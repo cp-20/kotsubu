@@ -94,6 +94,10 @@ typedef struct {
 	vec y[16], color[8];         /* four of u, then four of v */
 } Blocks;
 
+/* So many macroblocks are drawn before they get into the picture. The code for both together is too
+ * long for the first caches of some processors. */
+enum { DRAWN_AT_ONCE = 16 };
+
 /* The samples next to a macroblock on one side: brightness, and eight of each
  * color */
 typedef struct {
@@ -160,7 +164,7 @@ typedef struct {
 	Neighbour *above, left;      /* one more than there are columns */
 	Corner corner;
 	Changes *changes;            /* of each macroblock in this row, between reading its levels and drawing it */
-	Blocks blocks;
+	Blocks blocks[DRAWN_AT_ONCE]; /* of the macroblocks that were drawn, but aren't in the picture yet */
 	/* ---- Finished rows, in macroblocks ---- */
 	uint8_t *planes;             /* brightness, u and v */
 	int room, first;             /* so many rows are there, from this one on */
