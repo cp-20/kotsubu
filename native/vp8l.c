@@ -826,7 +826,7 @@ PROMISE(
 
 /* In a slanted gradient the steps can line up again several rows away.
  * Use the same search as for color indices, within the room of one group. */
-static int
+STEP int
 add_smooth(Vp8l *v, const uint8_t *plane, int w, size_t n, size_t most, Buffer *out)
 PROMISE(
 	READY(v, n, n + 2)
@@ -1161,7 +1161,7 @@ PROMISE(
 
 /* Find the tokens of a picture with a search, and the bits per index.
  * Zero bits asks for prediction instead of indices. */
-static int
+STEP int
 search_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Parsed *p, uint32_t *distances, int *bits)
 PROMISE(
 	READY(v, (size_t) w * h, (size_t) w * h + SLACK / 4)
