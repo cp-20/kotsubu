@@ -40,7 +40,7 @@ typedef struct {
 	unsigned count;
 	uint32_t crc;
 	Output *to;
-	int measures;                  /* Only count the bits of blocks, and write nothing. */
+	size_t measures;               /* Count only (SIZE_MAX) or write if at most this many bytes. Zero always writes. */
 	size_t measured;
 } Bits;
 
@@ -64,7 +64,7 @@ typedef struct {
 	(b)->run <= (b)->literal_count && (b)->counted <= (b)->literal_count && (b)->listed <= (b)->count)
 #define BITS(b, most) (object((b)->packed, PACKED + SPARE) && (b)->count <= 7 && (b)->size <= (most))
 #define NEW_BITS(b) (b)->size, (b)->bits, (b)->count, whole((b)->packed)
-#define NEW_FILE(b) NEW_BITS(b), (b)->measured, (b)->crc, *(b)->to, heap
+#define NEW_FILE(b) NEW_BITS(b), (b)->measures, (b)->measured, (b)->crc, *(b)->to, heap
 #define FLUSHED(b) ((b)->count <= 7 && (b)->size <= PACKED / 2)
 
 /* Add up to 32 bits. The first one is the lowest. */

@@ -33,7 +33,7 @@ const NEVER = new Map([
 // All loops together: passes for each byte, each pixel, the start and each further frame. Count pixels in whole
 // 16 × 16 squares because even short rows have a start.
 // gamma_levels fills the table for up to 2^16 samples once per file, in at most 256 runs.
-// For a small frame choose_way tries two filters before write_data. Each deflate_start clears 81,920 bytes of Tables,
+// A small frame can try two filters and repeat the better one. Each deflate_start clears 81,920 bytes of Tables,
 // and set_costs counts 256 literals and 544 entries of Uses per group of eight rows (two groups in a square).
 const pngFrame = 3 * (81920 / 16 + 2 * (256 + 544));
 const reading = {

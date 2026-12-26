@@ -835,8 +835,12 @@ write_block(Block *b, const uint8_t *from, size_t n, int last)
 	const size_t stored = from ? 8 * n + (n / MOST_STORED + 1) * (3 + 7 + 32) : SIZE_MAX;
 	if (to->measures) {
 		const size_t least = usual < smallest ? usual : smallest;
+		const int only = last && !to->measured;
 		to->measured += 3 + (stored < least ? stored : least);
-		return 1;
+		/* All of it is still here. Keep the sequences and codes if this way wins. */
+		if (!only || to->measures == SIZE_MAX || to->measured / 8 > to->measures)
+			return 1;
+		to->measures = 0;
 	}
 	int good;
 	if (stored < usual && stored < smallest)
