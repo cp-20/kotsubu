@@ -43,11 +43,13 @@ import * as random from "./random.mjs";
 import { Meaning, Near, Unclear } from "./reals.mjs";
 import { Machine, Module, Stuck, isKnown, join, keepLimits, most, run, setRange, span, split, term } from "./symbolic.mjs";
 import {
-    And, BitVec, BitVecVal, BoolVal, Concat, Const, FreshConst, If, Not, Op, Solver, ULE, VERSION, cache, forget, isTerm, isTrue, onlyBits, simplify, substitute,
+    And, BitVec, BitVecVal, BoolVal, Concat, Const, Extract, FreshConst, If, Not, Op, Solver, ULE, VERSION, cache, forget, isTerm, isFalse, isTrue, onlyBits, simplify, substitute, ZeroExt,
 } from "./z3.mjs";
 
 export const LIMIT = 100_000_000; // steps of z3 for each question: a minute or so, 6 times what the hardest one needs
 const SHORT_LIMIT = 3_000_000; // when the answer should be easy
+const CASE_LIMIT = 4_000_000; // before a question is divided into cases
+const SAMPLES = 12; // If two values are equal for so many inputs, they are probably always equal.
 
 const CALCULATIONS = new Set([Op.BADD, Op.BSUB, Op.BMUL, Op.BASHR, Op.BLSHR]);
 const NORMAL = cache(), VARIABLES = cache();
@@ -173,6 +175,41 @@ function renamed(goal) {
     return substitute(goal, [...variablesOf(goal)].map((x, i) => [x, Const(`${x.sort} ${i}`, x.sort)]));
 }
 
+// Shapes of terms, as numbers. All variables with the same type and range have the same shape.
+const SHAPES = new Map(), SHAPE_OF = cache(), COMMUTATIVE = new Set([Op.AND, Op.OR, Op.EQ, Op.BADD, Op.BMUL, Op.BAND, Op.BOR, Op.BXOR]);
+
+/** What one node of a term is, without its parts */
+const nodeOf = x => x.isVariable ? `${x.sort} ${x.size ? [...span(x), most(x)] : ""}` : x.parts.length ? `${x.kind} ${x.params} ${x.sort}` : `${x} ${x.sort}`;
+
+/** The parts of a term, in an order that only depends on shapes if any order is the same */
+function inShape(x) {
+    return COMMUTATIVE.has(x.kind) ? [...x.parts].sort((a, b) => shapeOf(a) - shapeOf(b)) : x.parts;
+}
+
+function shapeOf(x) {
+    if (!SHAPE_OF.has(x)) {
+        const text = `${nodeOf(x)} ${inShape(x).map(shapeOf)}`;
+        if (!SHAPES.has(text)) SHAPES.set(text, SHAPES.size);
+        SHAPE_OF.set(x, SHAPES.get(text));
+    }
+    return SHAPE_OF.get(x);
+}
+
+/** A text for terms, which says everything but the names of variables. Terms that have the same one are the same question. */
+function questionOf(terms) {
+    const numbers = new Map(), lines = [];
+    const visit = x => {
+        if (!numbers.has(x)) {
+            const parts = inShape(x).map(visit);
+            lines.push(`${nodeOf(x)} ${parts}`);
+            numbers.set(x, numbers.size);
+        }
+        return numbers.get(x);
+    };
+    lines.push(terms.map(visit).join());
+    return createHash("sha256").update(lines.join("\n")).digest("base64");
+}
+
 /** All that has to be true together */
 function conditionsOf(path) {
     return path.kind === Op.AND ? path.parts.flatMap(conditionsOf) : [path];
@@ -228,6 +265,83 @@ export function proven([path, result, formula, before], known, limit = LIMIT) {
     }
     return false;
 }
+
+/** If this is hard, prove it for each value of a variable that has only a few, and so on. cases: variables with their first
+ * and last values */
+function provenInCases([path, result, formula], cases, known, limit) {
+    const variables = variablesOf(path, result, formula), [first, ...others] = cases.filter(x => variables.has(x.variable));
+    if (proven([path, result, formula, []], known, first ? CASE_LIMIT : limit)) return true;
+    if (!first) return false;
+    for (let value = first.low; value <= first.high; value++) {
+        const now = [path, result, formula].map(x => simplify(substitute(x, [[first.variable, BitVecVal(value, first.variable.size)]])));
+        if (!isFalse(now[0]) && !provenInCases(now, others, known, limit)) return false;
+    }
+    return true;
+}
+
+/** The same for a long calculation, which a proof has divided with cuts. These are values on the way, in groups that follow
+ * each other. A cut has a term, and low and high if it is in this range. Others depend on those. high can be a term. With
+ * same, it's still known behind the cut that the term is equal to this one. few: see provenInCases()
+ *
+ * The code may calculate a value in another way. So this looks for all parts of the result that are equal to it for some
+ * inputs, and proves that they always are. Then it goes on with any value in the range. That is more than necessary, but
+ * nothing of what is in front of a cut is left. The same happens in the condition for this way through the function. */
+export function provenInParts([path, result, formula], groups, known, limit = LIMIT) {
+    const question = `${limit} ${questionOf([path, result, formula, ...groups.flat().flatMap(({ term, low = 0, high = 0, same = term }) => [term, low, high, same]).map(x => isTerm(x) ? x : BitVecVal(x, 32))])}`;
+    if (known.has(question)) return true;
+    const conditions = [], ranges = [], swaps = [], cases = [];
+    const later = x => swaps.reduce((x, swap) => substitute(x, [swap]), x), size = x => partsOf(x).length;
+    const fit = (x, bits) => x.size === bits ? x : x.size > bits ? Extract(bits - 1, 0, x) : ZeroExt(bits - x.size, x);
+    for (const group of groups) {
+        const cuts = group.map(({ term, low, high, same, few }) => ({ term: later(term), same: same && later(same), low, few, high: high === undefined ? null : isTerm(high) ? later(high) : BitVecVal(high, term.size) }))
+            .filter(({ term }) => !term.isVariable); // It has been cut already.
+        const own = new Set(cuts.flatMap(({ term }) => partsOf(term).slice(1)));
+        const parts = [...new Set([path, result].flatMap(x => partsOf(x)))].filter(x => x.size >= 4 && x.size <= 64 && !x.isVariable && x.value === null && !own.has(x));
+        const some = Array.from({ length: SAMPLES }, () => {
+            const values = new Map([...variablesOf(path, result, ...cuts.map(x => x.term), ...ranges.map(x => x.high))].map(x => [x, BitVecVal(random.bits(x.size), x.size)]));
+            for (const { variable, low, high } of ranges) values.set(variable, BitVecVal(random.between(low, Number(numbers([high], values)[0])), variable.size));
+            return numbers([...cuts.map(x => x.term), ...parts], values);
+        });
+        const replaced = new Map(), here = And(path, ...conditions), next = [];
+        for (const [k, { term, low, high, same, few }] of cuts.entries()) {
+            parts.forEach((part, i) => {
+                if (replaced.has(part) || !some.every(values => values[cuts.length + i] === values[k])) return;
+                if (proven([here, part, fit(term, part.size), []], known, limit)) replaced.set(part, fit(term, part.size));
+            });
+            if (!high) continue;
+            const inside = And(ULE(BitVecVal(low, term.size), term), ULE(term, high));
+            if (!proven([here, inside, BoolVal(true), []], known, limit)) throw new Refused("a value on the way can be outside of its range");
+            const top = high.value ?? (1n << BigInt(term.size)) - 1n;
+            // With the same names each time, similar results lead to the same questions.
+            const variable = Const(`cut ${swaps.length + next.length} ${low} ${top}`, term.sort);
+            setRange(variable, top >> BigInt(term.size - 1) ? [-(1n << BigInt(term.size - 1)), (1n << BigInt(term.size - 1)) - 1n] : [BigInt(low), top], top);
+            if (same && !proven([here, term, same, []], known, limit)) throw new Refused("a value on the way can be something else");
+            next.push({ term, variable, low, high, same });
+            if (few) cases.push({ variable, low, high: Number(high.value) });
+        }
+        // Large parts are first, so that others inside of them don't matter.
+        const replace = swap => [path, result] = [path, result].map(x => substitute(x, [swap]));
+        [...replaced].sort(([a], [b]) => size(b) - size(a)).forEach(replace);
+        // A limit or an equal value can be made of other terms of this group.
+        const inTerms = (term, x) => next.reduce((x, y) => y.term === term ? x : substitute(x, [[y.term, y.variable]]), x);
+        for (const { term, variable, low, high: limit } of next.sort((a, b) => size(b.term) - size(a.term))) {
+            const high = inTerms(term, limit);
+            swaps.push([term, variable]);
+            ranges.push({ variable, low, high });
+            conditions.push(ULE(BitVecVal(low, term.size), variable), ULE(variable, high));
+            replace([term, variable]);
+        }
+        // The term itself can be the same as the other one, so it isn't replaced there.
+        for (const { term, variable, same } of next) if (same) conditions.push(variable.eq(inTerms(term, same)));
+        formula = later(formula);
+    }
+    if (!provenInCases([And(path, ...conditions), result, formula], cases, known, limit)) return false;
+    known.add(question);
+    return true;
+}
+
+/** A statement with or without cuts */
+const isRight = ([path, result, formula, before, cuts], known, limit) => cuts ? provenInParts([path, result, formula], cuts, known, limit) : proven([path, result, formula, before], known, limit);
 
 /** Inputs for which the formula is wrong */
 function exampleAgainst([path, result, formula]) {
@@ -423,9 +537,10 @@ function checkWrites(f, values, groups) {
     for (const x of coverage) x.finish();
 }
 
-/** Pairs of results and formulas, which can be numbers. A condition has to be true, and a Near has everything in itself. */
+/** Pairs of results and formulas, which can be numbers. Cuts can follow, see provenInParts(). A condition has to be true, and
+ * a Near has everything in itself. */
 function* statements(results) {
-    for (const x of results) yield isTerm(x) ? [x, BoolVal(true)] : x instanceof Near ? [x, null] : [x[0], term(x[1], x[0].size)];
+    for (const x of results) yield isTerm(x) ? [x, BoolVal(true)] : x instanceof Near ? [x, null] : [x[0], term(x[1], x[0].size), x[2]];
 }
 
 /** How far a result can be from a real number */
@@ -456,10 +571,10 @@ function checkExamples(claims, values) {
 }
 
 /** The solver has to refuse a formula which is wrong for one input only. */
-export function checkDoubt([path, result, formula, before], machine) {
+export function checkDoubt([path, result, formula, before, cuts], machine) {
     const here = And(valuesIn(random.one(machine.rehearsals).values, path, result, formula).map(([x, value]) => x.eq(value)));
     const wrong = formula.sort.isBool ? And(formula, Not(here)) : If(here, formula.xor(1), formula);
-    if (proven([path, result, wrong, before], new Set(), SHORT_LIMIT)) throw new Refused("the solver accepts a wrong formula, too");
+    if (isRight([path, result, wrong, before, cuts], new Set(), SHORT_LIMIT)) throw new Refused("the solver accepts a wrong formula, too");
 }
 
 /** The machines after all runs, without any proof */
@@ -483,9 +598,11 @@ function prove(module, name, f, values) {
     let worst = null; // of the results that are further away from a real number than the proof says
     function* execute(prepare) {
         const group = [];
+        let way = 0;
         groups.push(group);
         unfinished.add(group);
         for (const machine of run(module, name, prepare, decisions => new Recorder(module, decisions))) {
+            if (values.part && way++ % values.part[1] !== values.part[0]) continue; // Another part of this case proves it.
             Object.assign(machine, { before: [], meanings: null, claims: [] });
             if (machine.returned !== null) machine.returned = term(machine.returned, 32);
             checkReads(machine);
@@ -495,7 +612,7 @@ function prove(module, name, f, values) {
         }
         unfinished.delete(group);
     }
-    for (const [result, formula] of statements(f(execute, ...values))) {
+    for (const [result, formula, cuts] of statements(f(execute, ...values))) {
         const machine = groups.at(-1)?.at(-1);
         if (result instanceof Near) {
             if (machine.rehearsals.length) { // Without them, it's impossible to get here.
@@ -507,8 +624,8 @@ function prove(module, name, f, values) {
             continue;
         }
         if (machine?.assumptions.length) throw new Refused("only reals.mjs knows what the proof assumes");
-        const statement = [machine ? machine.condition() : BoolVal(true), result, formula, machine ? [...machine.before] : []];
-        if (!proven(statement, known)) throw new Refused(`result ${proof.length} is wrong for ${exampleAgainst(statement)}`);
+        const statement = [machine ? machine.condition() : BoolVal(true), result, formula, machine ? [...machine.before] : [], cuts];
+        if (!isRight(statement, known)) throw new Refused(`result ${proof.length} is wrong for ${exampleAgainst(statement)}`);
         if (machine) {
             machine.claims.push([proof.length, result, formula]);
             if (result.parts.length) machine.before.push([variablesOf(result), result, anythingLike(result)]);

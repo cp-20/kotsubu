@@ -1,0 +1,285 @@
+// Writes the programs that follow a reader (vp8.h) as definitions in Lean, so that Lean can prove that they are the programs
+// of the definitions in ../Spec.
+//     node native/proofs/memory/lean.mjs [--write]    without --write, the files have to be up to date
+//
+// CBMC reads the C code, so both see the same types, conversions and macros. This file only prints its tree:
+// - An unsigned number is a Nat, and every sum, difference, product and shift to the left is modulo a power of two.
+// - A signed number is an Int without any limit. The proofs of the same functions show that none of them overflows.
+// - All variables that the functions change are fields of `State`. Those of anything() are in `Any`.
+// - A function gets a state and returns the next one, or a value if it changes nothing.
+// - A pointer to a structure stands for what is in it. Nothing may write there.
+// Assertions are left out: CBMC proves them. An operation that isn't in this file stops it.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+const here = import.meta.dirname, native = resolve(here, "../..");
+const { values: options } = parseArgs({ options: { write: { type: "boolean" } } });
+
+const programs = [
+    { source: "vp8/levels.c", target: "Vp8Followed.lean", space: "Kotsubu.Spec.Vp8.Followed", what: "vp8.h", functions: /^vp8_says(_(chance|begin|level|range|size|blocks|block|block_end|sides|macroblock|macroblock_end))?$/ },
+];
+
+/** The table of symbols of a C file, as CBMC reads it */
+function symbolsOf(source) {
+    const folder = mkdtempSync(join(tmpdir(), "kotsubu-")), out = join(folder, "program.i");
+    try {
+        execFileSync("goto-cc", ["-E", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), "-I", here, "-I", native, join(native, source), "-o", out]);
+        return JSON.parse(execFileSync("cbmc", ["--show-symbol-table", "--json-ui", out], { maxBuffer: 2 ** 30 })).find(x => x.symbolTable).symbolTable;
+    } finally {
+        rmSync(folder, { recursive: true });
+    }
+}
+
+const statementOf = x => x.namedSub?.statement?.id, typeOf = x => x.namedSub.type, nameOf = x => x.namedSub.identifier.id;
+const isCode = (x, statement) => x?.id === "code" && statementOf(x) === statement, isEffect = (x, statement) => x?.id === "side_effect" && statementOf(x) === statement;
+const operations = { shl: (a, b) => a << b, lshr: (a, b) => a >> b, "+": (a, b) => a + b, "*": (a, b) => a * b, bitor: (a, b) => a | b, bitand: (a, b) => a & b, bitnot: null };
+const camel = name => name.replace(/_+(\w)/g, (_, c) => c.toUpperCase()), title = name => camel(name).replace(/^./, c => c.toUpperCase());
+const indented = text => text.split("\n").map(l => "  " + l).join("\n");
+
+function translated({ source, target, space, what, functions }) {
+    const symbols = symbolsOf(source), used = { State: new Map(), Any: new Map() }, tables = new Map(), records = new Map(), done = new Map();
+    const fail = (x, why) => { throw new Error(`${source}: ${why}: ${JSON.stringify(x).slice(0, 400)}`); };
+    const follow = type => {
+        while (/^(struct|union|c_enum)_tag$|^symbol_type$/.test(type.id)) type = symbols[nameOf(type)].type;
+        return type;
+    };
+    const width = type => Number(type.namedSub.width.id), isSigned = type => type.id === "signedbv" || type.id === "c_enum";
+
+    /** The type in Lean. Structures are named after the variable or the parameter that has them. */
+    const leanType = (type, name) => {
+        const t = follow(type);
+        if (isSigned(t)) return "Int";
+        if (t.id === "unsignedbv") return "Nat";
+        if (t.id === "bool" || t.id === "c_bool") return "Bool";
+        if (t.id === "array") return `(Nat → ${leanType(t.sub[0], name)})`;
+        if (t.id === "pointer") return leanType(t.sub[0], name);
+        if (t.id !== "struct") fail(t, "unknown type");
+        const parts = t.namedSub.components.sub.filter(c => !["pointer", "array"].includes(follow(typeOf(c)).id) && c.namedSub.name.id[0] !== "$");
+        const own = title(name), text = `structure ${own} where\n` + parts.map(c => `  ${camel(c.namedSub.name.id)} : ${leanType(typeOf(c))}`).join("\n") + "\n  deriving Repr, DecidableEq, Inhabited";
+        if (records.has(own) && records.get(own) !== text) fail(t, "two structures with the same name");
+        records.set(own, text);
+        return own;
+    };
+
+    const known = new Map(); // the names of parameters and local variables
+    const variable = x => {
+        const name = nameOf(x), symbol = symbols[name];
+        if (known.has(name)) return known.get(name);
+        if (name.startsWith("any_")) {
+            used.Any.set(camel(name.slice(4)), leanType(symbol.type));
+            return `any.${camel(name.slice(4))}`;
+        }
+        if (!symbol.isStaticLifetime) fail(x, "unknown variable");
+        if (follow(symbol.type).namedSub?.["#constant"] || symbol.type.namedSub?.["#constant"] || symbol.type.sub?.[0]?.namedSub?.["#constant"]) {
+            if (symbol.value.id !== "array") fail(symbol.value, "unknown table");
+            tables.set(camel(name), `def ${camel(name)} : Array ${leanType(symbol.type.sub[0])} := #[${symbol.value.sub.map(value).join(", ")}]`);
+            return camel(name);
+        }
+        used.State.set(camel(name), leanType(symbol.type, name));
+        return `s.${camel(name)}`;
+    };
+
+    /** A number that is known now, or null */
+    const constant = x => {
+        if (x.id === "typecast" && ["signedbv", "unsignedbv"].includes(typeOf(x).id)) {
+            const n = constant(x.sub[0]);
+            return n === null ? null : typeOf(x).id === "unsignedbv" ? BigInt.asUintN(width(typeOf(x)), n) : BigInt.asIntN(width(typeOf(x)), n);
+        }
+        if (!x.namedSub?.type || !["signedbv", "unsignedbv"].includes(typeOf(x).id)) return null;
+        const bits = width(typeOf(x)), fitting = n => typeOf(x).id === "unsignedbv" ? BigInt.asUintN(bits, n) : BigInt.asIntN(bits, n);
+        if (x.id === "constant") return fitting(BigInt("0x" + x.namedSub.value.id));
+        const parts = x.id in operations && x.sub.map(constant);
+        if (!parts || parts.includes(null) || x.id === "lshr" && parts[0] < 0n) return null;
+        const all = x.id === "bitnot" ? ~parts[0] : parts.reduce(operations[x.id]);
+        // A signed number that doesn't fit is left to CBMC, which refuses it.
+        return typeOf(x).id === "signedbv" && fitting(all) !== all ? null : fitting(all);
+    };
+
+    /** An expression without effects */
+    const value = x => {
+        const n = constant(x), type = x.namedSub?.type && follow(typeOf(x)), [a, b, c] = x.sub ?? [];
+        if (n !== null) return n < 0n ? `(${n})` : `${n}`;
+        const signed = type && isSigned(type), size = !signed && type?.id === "unsignedbv" && `2 ^ ${width(type)}`, all = join => `(${x.sub.map(value).join(` ${join} `)})`;
+        const rest = text => size ? `(${text} % ${size})` : text, count = () => isSigned(follow(typeOf(b))) ? `${value(b)}.toNat`.replace(/^(\d+)\.toNat$/, "$1") : value(b);
+        switch (x.id) {
+        case "symbol": return variable(x);
+        case "member": return `${value(a)}.${camel(x.namedSub.component_name.id)}`;
+        case "dereference": return value(a);
+        case "index": return follow(typeOf(a)).id === "array" && tables.has(value(a)) ? `${value(a)}[${natural(b)}]!` : `(${value(a)} ${natural(b)})`;
+        case "typecast": return converted(a, type, x);
+        case "if": return `((if ${value(a)} then ${value(b)} else ${value(c)}) : ${leanType(type)})`;
+        case "=": return `(${value(a)} == ${value(b)})`;
+        case "notequal": return `(${value(a)} != ${value(b)})`;
+        case "<": case ">": case "<=": case ">=": return `(decide (${value(a)} ${{ "<=": "≤", ">=": "≥" }[x.id] ?? x.id} ${value(b)}))`;
+        case "and": return all("&&");
+        case "or": return all("||");
+        case "not": return `(!${value(a)})`;
+        case "+": case "*": return rest(all(x.id));
+        case "-": return signed ? all("-") : `((${value(a)} + (${size} - ${value(b)})) % ${size})`;
+        case "unary-": return signed ? `(-${value(a)})` : fail(x, "the negative of an unsigned number");
+        case "/": return signed ? `(${value(a)}.tdiv ${value(b)})` : all("/");
+        case "mod": return signed ? `(Int.tmod ${value(a)} ${value(b)})` : all("%");
+        case "shl": return signed ? `(${value(a)} * 2 ^ ${count()})` : rest(`(${value(a)} <<< ${count()})`);
+        case "lshr": return `(${value(a)} >>> ${count()})`;
+        // The bits of a signed number are those of the unsigned one modulo the same power of two.
+        case "bitand": case "bitor": return signed ? converted(unsigned(x, width(type)), type, x) : all({ bitand: "&&&", bitor: "|||" }[x.id]);
+        case "bitnot": return signed ? fail(x, "bits of a signed number") : `(${size} - 1 - ${value(a)})`;
+        case "side_effect": if (isEffect(x, "function_call")) return called(x, false);
+        }
+        return fail(x, "unknown expression");
+    };
+    // An index can be a number that the compiler has made longer.
+    const natural = x => {
+        while (x.id === "typecast" && isSigned(typeOf(x)) && typeOf(x.sub[0]).id === "signedbv" && width(typeOf(x)) >= width(typeOf(x.sub[0]))) x = x.sub[0];
+        const n = constant(x);
+        return n !== null ? `${n}` : isSigned(follow(typeOf(x))) ? `${value(x)}.toNat` : value(x);
+    };
+    const converted = (x, to, whole) => {
+        const from = follow(typeOf(x)), text = value(x);
+        if (to.id === "bool") return from.id === "bool" ? text : `(${text} != 0)`;
+        if (from.id === "bool") return isSigned(to) ? `(${text}.toNat : Int)` : `${text}.toNat`;
+        if (!["signedbv", "unsignedbv", "c_enum"].includes(from.id) || !["signedbv", "unsignedbv", "c_enum"].includes(to.id)) return fail(whole, "unknown conversion");
+        if (isSigned(to)) {
+            if (isSigned(from)) return width(to) >= width(from) ? text : `(Int.bmod ${text} (2 ^ ${width(to)}))`;
+            return width(to) > width(from) ? `((${text} : Nat) : Int)` : `(Int.bmod ((${text} : Nat) : Int) (2 ^ ${width(to)}))`;
+        }
+        if (isSigned(from)) return `(${text} % 2 ^ ${width(to)}).toNat`;
+        return width(to) >= width(from) ? text : `(${text} % 2 ^ ${width(to)})`;
+    };
+    const unsigned = (x, bits) => {
+        const type = { id: "unsignedbv", namedSub: { width: { id: String(bits) } } };
+        return { ...x, namedSub: { type }, sub: x.sub.map(y => ({ id: "typecast", namedSub: { type }, sub: [y] })) };
+    };
+    const called = (x, changes) => {
+        const [f, { sub: values = [] }] = x.sub, name = nameOf(f);
+        if (define(name).changes !== changes) fail(x, changes ? "nothing uses this value" : "a value and an effect");
+        return `(${[camel(name), "any", "s", ...values.map(value)].join(" ")})`;
+    };
+
+    /** The next state after an assignment to this place */
+    const changed = (place, text) => {
+        if (place.id === "member" && place.sub[0].id === "symbol") {
+            const whole = variable(place.sub[0]);
+            if (whole.startsWith("s.")) return `let s := { s with ${whole.slice(2)}.${camel(place.namedSub.component_name.id)} := ${text} }`;
+        }
+        return fail(place, "unknown place");
+    };
+
+    /** Effects come first, and then the rest of the expression sees the new values. */
+    const effects = x => {
+        if (isEffect(x, "assign")) {
+            // a = b = 0
+            const inner = isEffect(x.sub[1], "assign") ? effects(x.sub[1]) : [[], x.sub[1]];
+            return [[...inner[0], changed(x.sub[0], value(inner[1]))], x.sub[0]];
+        }
+        if (isEffect(x, "assign_bitor")) return [[changed(x.sub[0], value({ id: "bitor", namedSub: { type: typeOf(x.sub[0]) }, sub: x.sub }))], x.sub[0]];
+        if (isEffect(x, "preincrement")) return [[changed(x.sub[0], `${value(x.sub[0])} + 1`)], x.sub[0]];
+        if (isEffect(x, "postincrement")) return [[changed(x.sub[0], `${value(x.sub[0])} + 1`)], null];
+        if (!x.sub?.length || x.id === "side_effect") return [[], x];
+        const [first, ...others] = x.sub, [before, now] = effects(first);
+        if (now === null || others.some(o => effects(o)[0].length)) fail(x, "an effect in the middle of an expression");
+        return [before, before.length ? { ...x, sub: [now, ...others] } : x];
+    };
+
+    const leaves = x => x && typeof x === "object" && (isCode(x, "return") || (x.sub ?? []).some(leaves));
+
+    /** Statements, and what comes behind them */
+    const run = (list, end) => {
+        if (!list.length) return end();
+        const [x, ...rest] = list;
+        if (x.id === "nil" || isCode(x, "skip")) return run(rest, end);
+        if (x.id !== "code") fail(x, "unknown statement");
+        switch (statementOf(x)) {
+        case "block": return run([...x.sub, ...rest], end);
+        case "decl": case "decl_block": {
+            const [place, first] = statementOf(x) === "decl_block" ? fail(x, "several variables") : x.sub, name = nameOf(place).split("::").pop();
+            if (!first) fail(x, "a variable without a value");
+            const text = `let ${camel(name)} : ${leanType(typeOf(place))} := ${value(first)}`;
+            known.set(nameOf(place), camel(name));
+            return `${text}\n${run(rest, end)}`;
+        }
+        case "expression": {
+            const [e] = x.sub;
+            if (e.id === "typecast" || e.id === "symbol") return run(rest, end); // (void) x
+            if (isEffect(e, "function_call")) {
+                if (/^__CPROVER_(assert|assume)$/.test(nameOf(e.sub[0]))) return run(rest, end);
+                return `let s := ${called(e, true)}\n${run(rest, end)}`;
+            }
+            return `${effects(e)[0].join("\n")}\n${run(rest, end)}`;
+        }
+        case "ifthenelse": {
+            const [before, condition] = effects(x.sub[0]), branches = x.sub.slice(1, 3).map(b => b ? [b] : []), head = before.map(l => l + "\n").join("");
+            if (branches.length < 2) branches.push([]);
+            const c = value(condition);
+            // With a return in one of them, both go on with the rest.
+            if (branches.some(b => b.some(leaves))) return `${head}if ${c} then\n${indented(run([...branches[0], ...rest], end))}\nelse\n${indented(run([...branches[1], ...rest], end))}`;
+            return `${head}let s := if ${c} then\n${branches.map(b => indented(indented(run(b, () => "s")))).join("\n  else\n")}\n${run(rest, end)}`;
+        }
+        case "return": return x.sub?.[0] && x.sub[0].id !== "nil" ? value(x.sub[0]) : "s";
+        case "switch": {
+            if (rest.some(r => r.id !== "nil") || leaves(x)) fail(x, "a switch that isn't the last statement");
+            const cases = [];
+            for (const y of x.sub[1].sub) {
+                let inner = y;
+                if (isCode(y, "switch_case")) {
+                    cases.push({ of: y.namedSub.default ? null : value(y.sub[0]), all: [], ends: false });
+                    inner = y.sub[1];
+                    if (isCode(inner, "switch_case")) fail(y, "two cases at once");
+                }
+                if (cases.at(-1).ends) fail(y, "something behind a break");
+                if (isCode(inner, "break")) cases.at(-1).ends = true;
+                else cases.at(-1).all.push(inner);
+            }
+            if (cases.at(-1).of !== null || cases.slice(0, -1).some(c => !c.ends || c.of === null)) fail(x, "every case needs a break, and the last one has to be the default");
+            return `let question := ${value(x.sub[0])}\n` + cases.map((c, i) => `${c.of === null ? "else" : `${i ? "else " : ""}if question == ${c.of} then`}\n${indented(run(c.all, end))}`).join("\n");
+        }
+        }
+        return fail(x, "unknown statement");
+    };
+
+    /** Whether a function changes something, and its text */
+    const define = name => {
+        if (done.has(name)) return done.get(name);
+        const symbol = symbols[name];
+        if (symbol?.value?.id !== "code") throw new Error(`${source}: there is no function ${name}`);
+        const result = symbol.type.namedSub.return_type, changes = result.id === "empty", own = [];
+        for (const p of symbol.type.namedSub.parameters.sub ?? []) {
+            const full = p.namedSub["#identifier"].id, short = camel(p.namedSub["#base_name"].id);
+            // What only assertions look at can have any type.
+            if (follow(typeOf(p)).id === "pointer" && follow(follow(typeOf(p)).sub[0]).id !== "struct") {
+                known.set(full, null);
+                own.push(null);
+                continue;
+            }
+            known.set(full, short);
+            own.push(`(${short} : ${leanType(typeOf(p), follow(typeOf(p)).id === "pointer" ? nameOf(follow(typeOf(p)).sub[0]).replace(/^tag-/, "") : undefined)})`);
+        }
+        const body = run([symbol.value], () => changes ? "s" : fail(symbol.value, "a way without a return"));
+        const text = `/-- ${name}() -/\ndef ${camel(name)} ${[..."_any _s".split(" ").map((n, i) => `(${n.slice(1)} : ${["Any", "State"][i]})`), ...own.filter(Boolean)].join(" ")} : ${changes ? "State" : leanType(result)} :=\n${indented(body)}`;
+        done.set(name, { changes, text });
+        return done.get(name);
+    };
+
+    const wanted = Object.keys(symbols).filter(n => functions.test(n) && symbols[n].value?.id === "code").sort((a, b) => symbols[a].location.line - symbols[b].location.line);
+    if (!wanted.length) throw new Error(`${source}: no function has such a name`);
+    wanted.forEach(define);
+    const structure = name => `structure ${name} where\n${[...used[name]].map(([field, type]) => `  ${field} : ${type}`).join("\n")}\n  deriving Inhabited`;
+    return [target, [
+        `/-! # What native/proofs/memory/${what} does`, "", `native/proofs/memory/lean.mjs has written this file from the C code, and explains it there. Don't change it by hand. -/`, "",
+        "set_option linter.unusedVariables false", "", `namespace ${space}`, "",
+        ...[...tables.values(), ...records.values(), structure("State"), structure("Any"), ...[...done.values()].map(d => d.text)].flatMap(t => [t, ""]), `end ${space}`, ""].join("\n")];
+}
+
+let old = false;
+for (const program of programs) {
+    const [target, text] = translated(program), file = join(native, "proofs/Spec", target);
+    if (options.write) writeFileSync(file, text);
+    else if (!existsSync(file) || readFileSync(file, "utf8") !== text) {
+        console.log(`Spec/${target} isn't what the C code says now (lean.mjs --write)`);
+        old = true;
+    }
+}
+process.exitCode = old ? 1 : 0;

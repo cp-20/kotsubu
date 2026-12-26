@@ -15,7 +15,7 @@ could cause trouble, and tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
-| Does a reader get the right values from compressed data? | [Proven for GIF](#codes), from the codes to the color indices. Tested for the other formats |
+| Does a reader get the right values from compressed data? | [Proven for GIF](#codes), from the codes to the color indices, and for lossy WebP, from the bits to the levels of a macroblock. Tested for the other formats |
 | Does a reader put the right row in the right place? | [Proven for PNG](#rows), from the decompressed bytes to each pixel. Tested for the other formats |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
@@ -300,6 +300,38 @@ side by side. [A test](../native/test/readers/lzw.mjs) compares everything that
 they know after each code. The proofs don't say that the reader finds the data
 of an image in its file, or that it puts rows and colors to the right places.
 
+**Lossy WebP.** A macroblock has up to 25 blocks with 16 levels each. They are
+stored as answers to questions, whose probabilities depend on the place, the
+level before and the neighbours. For all data, all probabilities and all
+neighbours: if [the definition](../native/proofs/Spec/Vp8.lean) gives the levels
+of a macroblock, [our reader](../native/vp8/tokens.h) finds the same ones at the
+same places, and goes on with the same bit. It also knows the same about which
+blocks have levels, which is what the next macroblocks need. And it doesn't say
+that data is missing, which would make it refuse the file.
+
+The reader looks at 16 bits at once, and tables tell it which level they stand
+for. Files with few data are read without tables. Again there is a small
+program in the middle, which reads one bool after the other:
+
+- [Lean proves](../native/proofs/Spec/Vp8Places.lean) that the program gives the
+  levels of the definition, and that the 64 bits that the reader has at once
+  stand for the same state, however many of them are left.
+- z3 proves on compiled code that a bool is that of the program, that the tables
+  have the right answers for all probabilities, and that looking up a level
+  gives the same as reading it bool by bool. These are the proofs from
+  `lossy_bool` to `lossy_token` in
+  [formulas.mjs](../native/test/formulas.mjs).
+- CBMC proves the rest: every bool without a table has the probability that the
+  program asks for, and the loops over levels and blocks do the same as [the
+  program](../native/proofs/memory/vp8.h). These promises stand next to those
+  about memory, in `VP8_MEANS()`.
+
+[A test](../native/test/readers/vp8-levels.mjs) compares both versions of this
+program, too. These parts of a lossy file have no such proof: the header, where
+the partitions are, the order of the macroblocks and those without levels, and
+which predictions they have. What the levels become has [a proof for each
+step](#arithmetic), but not for the way from one step to the next.
+
 ## Rows
 
 **PNG.** The decompressed data of a PNG file has all rows one after the other.
@@ -344,10 +376,10 @@ things are not a part of this:
 
 ## Tests
 
-Except for the codes of GIF files and the rows of PNG files, no proof says that
-the parsers and the entropy coders understand a file in the right way, and
-nothing here proves the libraries for AVIF and HEIC, the compilers and V8. These
-tests cover them:
+Except for the codes of GIF files, the levels of lossy WebP files and the rows of
+PNG files, no proof says that the parsers and the entropy coders understand a
+file in the right way, and nothing here proves the libraries for AVIF and HEIC,
+the compilers and V8. These tests cover them:
 
 - [Checks of the C code](../native/test/) compare thousands of random files with
   the results of exact models and of [other

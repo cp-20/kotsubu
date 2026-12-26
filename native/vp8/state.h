@@ -22,6 +22,9 @@ typedef struct {
 #define READING(b) (b)->at, (b)->value, (b)->range, (b)->missing
 #define PARTITION(b) ((b)->at <= (b)->end && (b)->end <= 1u << 28 && (b)->range >= 128 && (b)->range <= 255)
 #define BOOLS(b) (object(b, sizeof(Bools)) && PARTITION(b) && object((b)->data, (b)->end))
+/* The 1 behind the data is in the first byte, or already gone, and nothing can come behind it. So
+ * the next bool would need bits that don't exist. */
+#define NOTHING_LEFT(at, value, end) (!((value) << 8) && ((at) == (end) || !(value)))
 
 /* ---- Levels ---- */
 
@@ -162,3 +165,36 @@ typedef struct {
 	int room, first;             /* so many rows are there, from this one on */
 	int kept, next;              /* The reader can want to see so many rows before the next one again. */
 } Vp8Reader;
+
+/* levels.c also proves that the levels are the right ones, with a second program next to the
+ * reader. All other files prove without it that the memory is safe. */
+#ifdef VP8_SAYS
+#include "../proofs/memory/vp8.h"
+#define VP8_MEANS(...) __VA_ARGS__
+#define VP8_ALSO(...) , __VA_ARGS__
+/* A number stands for the contents of a table. */
+#define VP8_TABLE_BYTES(p, size) said_tables.row
+#define VP8_CHANCE_BYTES(p, size) said_tables.chance
+#else
+#define VP8_MEANS(...)
+#define VP8_ALSO(...)
+#define VP8_TABLE_BYTES(p, size) bytes(p, size)
+#define VP8_CHANCE_BYTES(p, size) bytes(p, size)
+#define vp8_says_before(b, chance) ((void) 0)
+#define vp8_says_after(b, one) ((void) 0)
+#define vp8_says_filling(b) ((void) 0)
+#define vp8_says_filled(b) ((void) 0)
+#define vp8_says_tables() ((void) 0)
+#define vp8_says_tables_end(t) ((void) 0)
+#define vp8_says_row(band, context) ((void) 0)
+#define vp8_says_blocks(large, contexts) ((void) 0)
+#define vp8_says_block(i) ((void) 0)
+#define vp8_says_block_end(i, levels) ((void) 0)
+#define vp8_says_second(levels) ((void) 0)
+#define vp8_says_macroblock(x, skipped, large, above, left) ((void) 0)
+#define vp8_says_macroblock_end(x, large) ((void) 0)
+#define vp8_says_begins(b) ((void) 0)
+#define vp8_says_again(b) ((void) 0)
+#define vp8_says_new_row(b, part, parts) ((void) 0)
+#define vp8_says_row_end(b, part) ((void) 0)
+#endif

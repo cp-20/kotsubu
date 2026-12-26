@@ -849,6 +849,13 @@ lossy_drawn(const Border *above, const Border *left, const Corner *corner, Block
 	(colors ? draw_colors : draw_large)(out, changes, !!changes, mode, above, left, corner, has_above, has_left);
 }
 
+/* The first level of each block of brightness from the block of first levels, and which ones aren't zero */
+PROVE void
+lossy_firsts(int16_t *levels, int16_t (*blocks)[16], int first, int others, uint32_t *used)
+{
+	*used = (uint32_t) second_transform(levels, (Steps) { first, others }, blocks);
+}
+
 /* The levels of these blocks become what is added to them. */
 PROVE void
 lossy_changes(int16_t (*blocks)[16], int low, int high, int first, int others)
@@ -883,13 +890,41 @@ lossy_limits(int level, int sharpness, int simple, vec *limits)
 	memcpy(limits, (const vec[]) { s.outer, s.inner, s.interior, s.rough }, 4 * sizeof(vec));
 }
 
-/* What happens to eight intervals if the next bool is zero, and if it's one */
-PROVE void
-lossy_split(const Intervals *before, int chance, Intervals *after)
+PROVE int
+lossy_bool(Bools *b, int chance)
 {
-	Intervals v = *before;
-	after[1] = split(&v, wasm_i16x8_splat(chance));
-	after[0] = v;
+	return any_bool(b, chance);
+}
+
+PROVE void
+lossy_filled(Bools *b)
+{
+	fill(b);
+}
+
+/* What depends on the place of a level */
+PROVE void
+lossy_places(uint32_t (*to)[4])
+{
+	for (int place = 0; place < 16; place++) {
+		to[place][0] = vp8_bands[place];
+		to[place][1] = vp8_scan[place];
+		to[place][2] = vp8_next[place];
+		to[place][3] = vp8_large[place];
+	}
+}
+
+PROVE void
+lossy_chances(Chances *to, const Chances *chances)
+{
+	keep_chances(to, chances);
+}
+
+/* Four answers for each of eight rows */
+PROVE void
+lossy_put(char *to, int distance, const vec *least, const vec *low)
+{
+	put_answers(to, distance, least, low);
 }
 
 /* The tables for eight ranges */
@@ -903,6 +938,19 @@ PROVE void
 lossy_answers2(const vec *ranges, const uint8_t *chances, Large *answers)
 {
 	make_large(answers, *ranges, chances);
+}
+
+/* The next level, with tables that are there already. `state` has the word before and behind it, the next row and the end. */
+PROVE int
+lossy_token(uint64_t *state, const char *tables, uint32_t from, int place, int16_t *block)
+{
+	Bools b = { 0 };
+	Token t = { .value = state[0], .next = state[1] };
+	const int found = read_token(&t, &b, tables, from, place, block);
+	state[0] = t.value;
+	state[1] = t.next;
+	state[2] = t.end;
+	return found;
 }
 
 /* The pixels of row y in a picture with w × h of them. There is room for 16 rows,
