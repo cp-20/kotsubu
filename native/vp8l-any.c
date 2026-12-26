@@ -1,7 +1,7 @@
 /* Lossless WebP pictures with any number of colors. There are two ways:
  *
- * - Drawings are written as they are: as copies of what came before, and with
- *   a cache of the last colors.
+ * - Drawings use copies of what came before, and a cache of the last colors.
+ *   For gradients the copies are of the errors of a prediction.
  * - Photos are predicted from the pixels on the left and above, in a way that
  *   fits to each tile. What is left has small numbers, for which there are
  *   several groups of prefix codes: by how much is left of a tile. Calm tiles
@@ -387,6 +387,7 @@ typedef struct {
 	int stride, w, h;
 	int across, down, all;     /* tiles */
 	Tile *tiles;
+	int single;                /* the first tile gives the prediction for all */
 	int opaque;                /* are the pixels opaque, as far as we know? */
 	int calm;                  /* is group 0 for calm tiles? */
 	int count;                 /* of groups */
@@ -1212,10 +1213,11 @@ run_of(const uint8_t *mask, size_t i)
 }
 
 /* The best copy for the pixels from i on: from the row above, the left pixel,
- * or from the last place that began with the same four pixels. This one doesn't
- * matter if it has the distance `known`. */
+ * or an earlier place that began with the same four pixels. In a gradient
+ * the rounding often repeats at the same distance. In a drawing the next
+ * pixel at distance `known` was already tried. */
 INLINE Copy
-find_copy(const uint32_t *p, const uint8_t *above, const uint8_t *left, uint32_t *places, size_t i, size_t n, unsigned w, unsigned known)
+find_copy(const uint32_t *p, const uint8_t *above, const uint8_t *left, uint32_t *places, size_t i, size_t n, unsigned w, unsigned known, int predicted)
 PROMISE(
 	needs(VALUES(p, n) && BOTH_MASKS(above, left, n) && i < n && w >= 1 && w <= 8192)
 	needs(object(places, sizeof(uint32_t) << PLACE_BITS))
@@ -1225,27 +1227,41 @@ PROMISE(
 {
 	const unsigned a = run_of(above, i), b = run_of(left, i);
 	Copy best = a >= b ? (Copy) { a, w, 0 } : (Copy) { b, 1, 0 };
-	best.gain = best.length >= LEAST_COPY ? gain_of(best.length, 3) : 0;
+	const unsigned least = predicted ? LEAST_RUN : LEAST_COPY;
+	best.gain = best.length >= least ? gain_of(best.length, 3) : 0;
 	if (best.length >= 8 || i + 8 > n)
 		return best;
 	const vec now = load(p + i);
-	uint32_t *const place = places + number_of(now);
-	const unsigned distance = i - *place;
-	*place = i;
-	if (distance - 1 < (i < FAR ? i : FAR) && distance != known && wasm_i32x4_all_true(wasm_i32x4_eq(now, load(p + i - distance)))) {
-		const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX, length = 4 + equal_pixels(p, i + 4, i + 4 - distance, most - 4);
-		const int gain = gain_of(length, 5 + 31 - __builtin_clz(distance + NEAR_CODES));
-		if (gain > best.gain)
-			best = (Copy) { length, distance, gain };
+	unsigned key = number_of(now);
+	if (predicted) {
+		/* Four zeros are common. Include where the next 48 pixels
+		 * change, skipping the comparison with the pixel before i. */
+		uint64_t same;
+		memcpy(&same, left + i / 8, 8);
+		same = same >> (i % 8 + 1) & (((uint64_t) 1 << 47) - 1);
+		key ^= same * 0x9e3779b97f4a7c15u >> (64 - PLACE_BITS);
 	}
+	uint32_t *const place = places + key;
+	const unsigned far = i < FAR ? i : FAR;
+	unsigned distance = i - *place;
+	*place = i;
+	if (predicted && known - 1 < far && wasm_i32x4_all_true(wasm_i32x4_eq(now, load(p + i - known))))
+		distance = known;
+	else if (distance - 1 >= far || distance == known || !wasm_i32x4_all_true(wasm_i32x4_eq(now, load(p + i - distance))))
+		return best;
+	const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX, length = 4 + equal_pixels(p, i + 4, i + 4 - distance, most - 4);
+	const int gain = gain_of(length, 5 + 31 - __builtin_clz(distance + NEAR_CODES));
+	if (gain > best.gain && length >= least)
+		best = (Copy) { length, distance, gain };
 	return best;
 }
 
 /* Find the tokens of a drawing for the pixels from i on, until `end` or the
- * end of a copy behind it. The result is where the next ones begin. */
-STEP size_t
+ * end of a copy behind it. The result is where the next ones begin. There is
+ * a loop of its own for what is left of a prediction. */
+INLINE size_t
 find_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Tokens *t, uint32_t *places,
-	Item *items, size_t *count, size_t i, size_t end, size_t n, unsigned w)
+	Item *items, size_t *count, size_t i, size_t end, size_t n, unsigned w, int predicted)
 PROMISE(
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
 	needs(TOKENS(t) && object(places, sizeof(uint32_t) << PLACE_BITS))
@@ -1259,9 +1275,10 @@ PROMISE(
 	const size_t from = i;
 	(void) from;               /* It is only for the proof. */
 	Item *to = items;
+	unsigned previous = 0;
 	while (i < end)
 	LOOP(
-		writes(i, to, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
+		writes(i, to, previous, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
 		keeps(i >= from && i <= n + LENGTH_MAX && together(to, items) && moved(to, items) % sizeof(Item) == 0)
 		keeps(moved(to, items) <= sizeof(Item) * (i < end ? 4 * (i - from) : MOST_ITEMS(end - from)))
 		lessens(n + LENGTH_MAX - i)
@@ -1269,9 +1286,9 @@ PROMISE(
 	{
 		const size_t at = i;
 		(void) at;         /* It is only for the proof. */
-		Copy c = find_copy(values, above, left, places, i, n, w, 0);
+		Copy c = find_copy(values, above, left, places, i, n, w, previous, predicted);
 		/* Is there a better one from the next pixel on? */
-		while (c.gain > 0 && c.length < 16 && i + 1 < end)
+		while (!predicted && c.gain > 0 && c.length < 16 && i + 1 < end)
 		LOOP(
 			writes(i, to, c, bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), whole(items))
 			keeps(i >= at && i < end && COPY(c, w) && together(to, items) && moved(to, items) % sizeof(Item) == 0)
@@ -1280,7 +1297,7 @@ PROMISE(
 		)
 		{
 			remember(to, items);
-			const Copy next = find_copy(values, above, left, places, i + 1, n, w, c.distance);
+			const Copy next = find_copy(values, above, left, places, i + 1, n, w, c.distance, 0);
 			if (next.gain <= c.gain + 4)
 				break;
 			to = add_pixel(to, values[i++], cache, shift, each);
@@ -1290,6 +1307,8 @@ PROMISE(
 		if (c.gain <= 0)
 			to = add_pixel(to, values[i++], cache, shift, each);
 		else {
+			if (predicted && c.distance != 1 && c.distance != w)
+				previous = c.distance;
 			to = add_copy(to, c.length, c.distance == w ? 1 : c.distance == 1 ? 2 : distance_code(c.distance, w));
 			const size_t stop = i + c.length;
 			if (c.distance > 1)
@@ -1360,11 +1379,13 @@ typedef struct {
 /* In promises: of the tokens in a larger structure */
 #define EACH_AND_SHIFT(t) (((t).each == 3 || (t).each == 4) && (t).shift >= 32 - CACHE_BITS && (t).shift <= 25)
 
+static size_t find_runs(const uint32_t *, const uint8_t *, const uint8_t *, Tokens *, Item *, size_t *, size_t, size_t, size_t);
+
 /* Add the items for the pixels from i on, as long as there surely is room.
  * The result is where the next ones begin. */
-static size_t
+STEP size_t
 find_some_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Item *items, size_t room,
-	size_t *count, size_t i, size_t n, int w)
+	size_t *count, size_t i, size_t n, int w, int predicted)
 PROMISE(
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t))
@@ -1383,7 +1404,15 @@ PROMISE(
 	)
 	{
 		size_t more;
-		i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, n - i < CHUNK ? n : i + CHUNK, n, w);
+		const size_t end = n - i < CHUNK ? n : i + CHUNK;
+		if (!predicted)
+			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 0);
+		/* With random dither nearly every pixel still needs an item.
+		 * Keep the cache and the two near runs, and skip the search. */
+		else if (d->t.shift == 32 - CACHE_BITS && all > 7 * i / 8)
+			i = find_runs(values, above, left, &d->t, items + all, &more, i, end, n);
+		else
+			i = find_copies(values, above, left, &d->t, d->places, items + all, &more, i, end, n, w, 1);
 		count_items(items + all, more, d->t.uses);
 		all += more;
 	}
@@ -1413,7 +1442,7 @@ PROMISE(
 
 /* Find all tokens of a drawing. Returns 0 if memory runs out. */
 static int
-find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, size_t n, int w, Buffer *items)
+find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, size_t n, int w, int predicted, Buffer *items)
 PROMISE(
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t))
@@ -1430,7 +1459,7 @@ PROMISE(
 	if (i < n) { \
 		if (!reserve_items(items, count, most)) \
 			return 0; \
-		i = find_some_copies(values, above, left, d, (Item *) items->data, items->room / sizeof(Item), &count, i, n, w); \
+		i = find_some_copies(values, above, left, d, (Item *) items->data, items->room / sizeof(Item), &count, i, n, w, predicted); \
 	}
 	FIND(FIRST_ITEMS(n));
 	FIND(SECOND_ITEMS(n));
@@ -1453,9 +1482,10 @@ PROMISE(
 
 /* Write a drawing whose tokens are known. The result is an HTTP status, or 0. */
 static int
-write_drawing_tokens(Drawing *d, const Item *items, size_t count, int w, int h, int opaque, int cache_bits, size_t n, Buffer *out)
+write_drawing_tokens(Drawing *d, const Item *items, size_t count, const Photo *s, int predicted, int opaque, int cache_bits, size_t n, Buffer *out)
 PROMISE(
-	needs(object(d, sizeof(Drawing)) && cache_bits >= 7 && cache_bits <= CACHE_BITS && VP8L_SIDES(w, h) && n >= 1 && n <= VP8L_AREA)
+	needs(object(s, sizeof(Photo)) && SIZES_OF(s) && object(s->tiles, sizeof(Tile) * s->all))
+	needs(object(d, sizeof(Drawing)) && cache_bits >= 7 && cache_bits <= CACHE_BITS && n >= 1 && n <= VP8L_AREA)
 	needs(count <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * (count + 4)))
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
 	writes(whole(d), heap, BUFFER_ALL(out))
@@ -1465,11 +1495,17 @@ PROMISE(
 )
 {
 	const size_t start = out->size, most = 4 * n + VP8L_MORE;
-	if (!buffer_reserve(out, HEAD_ROOM + ITEM_CODES))
+	const int tiles = s->single ? 1 : s->all;
+	if (!buffer_reserve(out, HEAD_ROOM + ITEM_CODES + (predicted ? IMAGE_ROOM(tiles) : 0)))
 		return 413;
 	uint8_t *const head = out->data + start;
 	Bits b = { head, 0, 0 };
-	write_size(&b, w, h, opaque);
+	write_size(&b, s->w, s->h, opaque);
+	if (predicted) {
+		put(&b, 1 | (TILE_BITS - 2) << 3, 6);
+		/* With only one symbol, all its repetitions take zero bits. */
+		write_image(&b, s->tiles, tiles, 0);
+	}
 	/* Subtract green, no other transform, a cache, and no groups of codes. */
 	put(&b, 1 | 2 << 1, 4);
 	put(&b, 1 | cache_bits << 1, 6);
@@ -1492,11 +1528,14 @@ PROMISE(
 	return 0;
 }
 
+static int predict_all(const Photo *s, uint32_t *to, size_t n);
+
 static int
-write_drawing(Vp8l *v, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t n, int cache_bits, Buffer *out)
+write_drawing(Vp8l *v, const Photo *s, size_t n, int cache_bits, int predicted, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
-	needs(PIXELS_OF(pixels, reach, stride, w, h, n) && cache_bits >= 7 && cache_bits <= CACHE_BITS)
+	PHOTO(s)
+	needs(n >= (size_t) s->w && n <= VP8L_AREA && cache_bits >= 7 && cache_bits <= CACHE_BITS)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
 	APPENDS(v, out)
 	gives((returned == 413 || returned == 415) && out->size == before(out->size) || returned == 0 && AT_MOST(out, n))
@@ -1507,17 +1546,17 @@ PROMISE(
 	Drawing *const d = malloc(sizeof(Drawing));
 	if (!d)
 		return 413;
-	const int opaque = less_green_all(pixels, reach, stride, w, v->tokens, n);
-	compare_pixels(v->tokens, n, w, v->above);
+	const int opaque = predicted ? predict_all(s, v->tokens, n) : less_green_all(s->pixels, s->reach, s->stride, s->w, v->tokens, n);
+	compare_pixels(v->tokens, n, s->w, v->above);
 	compare_pixels(v->tokens, n, 1, v->left);
 	memset(&d->t, 0, sizeof(d->t));
 	d->t.each = 4 - opaque;
 	d->t.shift = 32 - cache_bits;
-	d->t.uses[ALPHAS + 255] = opaque;
+	d->t.uses[ALPHAS + (predicted ? 0 : 255)] = opaque;
 	Buffer items = { 0 };
 	int status = 413;
-	if (find_drawing_tokens(v->tokens, v->above, v->left, d, n, w, &items))
-		status = write_drawing_tokens(d, (const Item *) items.data, items.size / sizeof(Item), w, h, opaque, cache_bits, n, out);
+	if (find_drawing_tokens(v->tokens, v->above, v->left, d, n, s->w, predicted, &items))
+		status = write_drawing_tokens(d, (const Item *) items.data, items.size / sizeof(Item), s, predicted, opaque, cache_bits, n, out);
 	free(items.data);
 	free(d);
 	return status;
@@ -1614,7 +1653,7 @@ PROMISE(
 	)
 	{
 		const View v = view(s, tx, ty, copy);
-		const int cols = w - tx * TILE, mode = s->tiles[first + tx].mode;
+		const int cols = w - tx * TILE, mode = s->tiles[s->single ? 0 : first + tx].mode;
 		if (v.rows < 1)
 			break;
 		if (cols >= TILE)
@@ -2312,7 +2351,7 @@ PROMISE(
 )
 {
 	const size_t start = out->size;
-	const int first = write_drawing(v, s->pixels, s->reach, s->stride, s->w, s->h, n, cache_bits, out);
+	const int first = write_drawing(v, s, n, cache_bits, 0, out);
 	const size_t drawing = out->size - start;
 	const int second = write_photo(v, s, n, out);
 	const size_t photo = out->size - start - drawing;
@@ -2375,10 +2414,8 @@ PROMISE(
 	return status;
 }
 
-typedef struct {
-	int cache_bits, is_photo;
-	int is_clear;              /* or is it better to try both ways? */
-} Choice;
+enum { DRAWING, PHOTOGRAPH, TRY_BOTH, GRADIENT, ROW_GRADIENT };
+typedef struct { int cache_bits, way; } Choice;
 
 /* What to do with a photo after the first part of its survey */
 static Choice
@@ -2390,12 +2427,31 @@ PROMISE(
 )
 {
 	const Look l = look_at(s->pixels, s->reach, s->stride, s->w, s->h);
-	const size_t photo = photo_bits(s), drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024 / l.all : 0;
+	const size_t n = (size_t) s->w * s->h, photo = photo_bits(s);
+	const size_t drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024ull / l.all : 0;
+	const int noisy = photo > 800;
+	/* Many new colors, yet very little left after prediction. Even when
+	 * rounding leaves a pattern instead of zeros, the errors repeat. On
+	 * a steady slope, the differences along whole rows repeat too. */
+	if (n > VP8L_COLORS && l.all) {
+		if (!l.fresh && photo <= 100)
+			return (Choice) { CACHE_BITS, ROW_GRADIENT };
+		/* Along a circle the color changes often, but is usually
+		 * already in the cache from another part of the same ring. */
+		if (l.fresh * 2 > l.all && l.known * 4 > l.fresh * 3 && drawing > 2 * photo)
+			return (Choice) { CACHE_BITS, ROW_GRADIENT };
+		/* A strip of new colors on an otherwise quiet background
+		 * can take most of the file even when it covers little area. */
+		if ((!noisy || drawing > 4 * photo) && l.fresh * 16 > l.all && l.known * 3 < l.fresh)
+			return (Choice) { CACHE_BITS, l.fresh == l.all ? ROW_GRADIENT : GRADIENT };
+	}
 	/* A small cache is enough for a few colors. */
 	const int top = 63 - __builtin_clzll(l.fresh * (s->h / LOOKS + 1) | 1);
+	const int cache_bits = top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3;
 	/* The estimate for a photo is too low if most tiles are calm. */
-	const int is_photo = photo > 800 && (drawing > 2 * photo || ((size_t) s->w * s->h > SMALL && drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3));
-	return (Choice) { top < 10 ? 7 : top > 13 ? CACHE_BITS : top - 3, is_photo, is_photo || drawing * 5 <= photo * 4 };
+	if (noisy && (drawing > 2 * photo || (n > SMALL && drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3)))
+		return (Choice) { cache_bits, PHOTOGRAPH };
+	return (Choice) { cache_bits, drawing * 5 <= photo * 4 ? DRAWING : TRY_BOTH };
 }
 
 static int
@@ -2405,21 +2461,31 @@ PROMISE(
 	PHOTO(s)
 	needs(n >= (size_t) s->w && n <= VP8L_AREA && c.cache_bits >= 7 && c.cache_bits <= CACHE_BITS)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
-	writes(heap, s->opaque, s->calm, s->count, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	writes(heap, s->opaque, s->calm, s->count, s->single, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size))
 	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	if (!c.is_clear && (s->h <= 2 * TRIAL || n <= SMALL))
-		return write_smaller(v, s, n, c.cache_bits, &c.is_photo, out);
-	if (!c.is_clear) {
-		const int status = try_both(v, s->pixels, s->reach, s->stride, s->w, s->h, c.cache_bits, &c.is_photo, out);
+	if (c.way == GRADIENT || c.way == ROW_GRADIENT) {
+		if (c.way == ROW_GRADIENT) {
+			s->single = 1;
+			s->tiles[0] = (Tile) { .mode = 0 };   /* predict from the left */
+		}
+		else
+			survey(s, 0);
+		return write_drawing(v, s, n, c.cache_bits, 1, out);
+	}
+	int photo = c.way == PHOTOGRAPH;
+	if (c.way == TRY_BOTH) {
+		if (s->h <= 2 * TRIAL || n <= SMALL)
+			return write_smaller(v, s, n, c.cache_bits, &photo, out);
+		const int status = try_both(v, s->pixels, s->reach, s->stride, s->w, s->h, c.cache_bits, &photo, out);
 		if (status == 413)
 			return status;
 	}
-	return c.is_photo ? write_photo(v, s, n, out) : write_drawing(v, s->pixels, s->reach, s->stride, s->w, s->h, n, c.cache_bits, out);
+	return photo ? write_photo(v, s, n, out) : write_drawing(v, s, n, c.cache_bits, 0, out);
 }
 
 int
