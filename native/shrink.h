@@ -6,6 +6,7 @@
 #include "lines.h"
 #include "marks.h"
 #include "rect.h"
+#include "slack.h"
 
 typedef struct {
 	int w, h, out_w, out_h;
@@ -80,13 +81,14 @@ PROMISE(
 	writes(whole(canvas))
 	gives(IN_CANVAS(returned, w, changed.y + changed.h))
 );
-/* Update a copy of a canvas with h rows, which differs only in this rectangle, and mark in the rows
- * of the rectangle what changed. Returns the smallest rectangle with all marks. */
-Rect mark_update(const uint8_t *src, int w, int h, Rect changed, uint8_t *copy, uint16_t *marks)
+/* Update what is on the screen from a canvas with h rows, which has changed only in this rectangle, and
+ * mark in its rows what changed on the screen. A change that nobody sees with this step of waves is left out.
+ * Returns the smallest rectangle with all marks. */
+Rect mark_update(const uint8_t *canvas, int w, int h, Rect changed, int step, uint8_t *screen, uint16_t *marks)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && IN_CANVAS(changed, w, h) && PRODUCT(h, w) <= 1 << 26)
-	needs(object(src, 4 * PRODUCT(h, w)) && object(copy, 4 * PRODUCT(h, w)))
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && IN_CANVAS(changed, w, h) && PRODUCT(h, w) <= 1 << 26 && step >= 0 && step <= 1000)
+	needs(object(canvas, 4 * PRODUCT(h, w)) && object(screen, 4 * PRODUCT(h, w)))
 	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w))))
-	writes(whole(copy), whole(marks))
+	writes(whole(screen), whole(marks))
 	gives(IN_CANVAS(returned, w, h))
 );

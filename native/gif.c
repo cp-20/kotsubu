@@ -398,6 +398,8 @@ PROMISE(
 		d->planes = planes_new(w, h, img->width, img->height,
 			g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID);
 		d->video = d->planes != NULL;
+		if (d->video)
+			planes_slack(d->planes, vp8_step(config->quality));
 		status = d->video ? 0 : 413;
 	}
 	else if (!d->video && !d->shrink && (img->width != w || img->height != h)) {

@@ -9,6 +9,7 @@
 #include "geometry.h"
 #include "marks.h"
 #include "png-writer.h"
+#include "shrink.h"
 #include "simd.h"
 #include "vp8/encoder.h"
 #include "vp8l.h"
@@ -756,6 +757,12 @@ struct Movie {
 	/* The alpha of a frame which keeps such squares, if some of its pixels are transparent */
 	int shows;
 	uint8_t *visible;
+	/* What is on the screen: the last pictures without changes that nobody sees, and marks for what a
+	 * frame changes there, see marks.h. Without this memory, a lossy frame has the exact picture. */
+	int leaves;
+	uint32_t *screen;
+	uint16_t *seen;
+	int step;                    /* of waves of brightness */
 	/* Recent rectangles, with their hidden squares behind them. Later
 	 * frames often repeat one of them. */
 	int slots, next;
@@ -1506,8 +1513,8 @@ PROMISE(
  * movie. say is needs or gives. */
 #define MOVIE_SIZES(m) (VP8L_SIDES((m)->width, (m)->height) && (m)->frames >= 0 && (m)->frames <= MOST_FRAMES && \
 	(m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE && SLOTS_OF(m) && ONE_OR_NONE((m)->begun) && ONE_OR_NONE((m)->remembers) && \
-	ONE_OR_NONE((m)->codes) && ONE_OR_NONE((m)->hides) && ONE_OR_NONE((m)->shows) && ONE_OR_NONE((m)->has_png) && \
-	(!(m)->begun || !(m)->config.lossless || (m)->codes))
+	ONE_OR_NONE((m)->codes) && ONE_OR_NONE((m)->hides) && ONE_OR_NONE((m)->shows) && ONE_OR_NONE((m)->leaves) && ONE_OR_NONE((m)->has_png) && \
+	(!(m)->begun || !(m)->config.lossless || (m)->codes) && (m)->step >= 0 && (m)->step <= 1000)
 #define ONE_OR_NONE(flag) ((flag) == 0 || (flag) == 1)
 #define VISIBLE_SIZE(m) PRODUCT((m)->height, (m)->width)
 #define MOVIE_STATE(say, m) say(growing((m)->head, (m)->begun, HEADER)) \
@@ -1516,6 +1523,8 @@ PROMISE(
 	say(BUFFER(&(m)->coded)) LOSSY_STATE(say, &(m)->lossy) \
 	say(growing((m)->hidden, (m)->hides, MASK_SIZE(m))) \
 	say(growing((m)->visible, (m)->shows, VISIBLE_SIZE(m))) \
+	say(growing((m)->screen, (m)->leaves, 4 * PRODUCT((m)->height, (m)->width))) \
+	say(growing((m)->seen, (m)->leaves, 2 * PRODUCT((m)->height, MARK_WORDS((m)->width)) + 2)) \
 	say(growing((m)->saved, (m)->slots, PRODUCT((m)->slots, SLOT_BYTES((m)->width, (m)->height)))) \
 	say(growing((m)->png, (m)->has_png, png_movie_bytes))
 
@@ -1529,7 +1538,7 @@ open_movie(Movie *m)
 PROMISE(
 	needs(object(m, sizeof(Movie)))
 	writes(pointer(m->head), pointer(m->before), pointer(m->vp8l), pointer(m->coded.data), pointer(m->lossy.vp8), pointer(m->lossy.vp8l),
-		pointer(m->lossy.plane), pointer(m->lossy.alpha.data), pointer(m->hidden), pointer(m->visible), pointer(m->saved), pointer(m->png))
+		pointer(m->lossy.plane), pointer(m->lossy.alpha.data), pointer(m->hidden), pointer(m->visible), pointer(m->screen), pointer(m->seen), pointer(m->saved), pointer(m->png))
 	gives(MOVIE_SIZES(m))
 	MOVIE_STATE(gives, m)
 )
@@ -1601,6 +1610,8 @@ movie_free(Movie *m)
 	free(m->saved);
 	free(m->hidden);
 	free(m->visible);
+	free(m->screen);
+	free(m->seen);
 	free(m);
 }
 
@@ -1618,6 +1629,30 @@ PROMISE(
 	while (!output_space(&m->out, most, &room) && most > HEADER)
 	LOOP(writes(most, room, m->out, heap) keeps(most <= MOST_MOVIE) lessens(most))
 		most /= 2;
+}
+
+/* Start with an empty screen. Without the memory for it, frames only get larger. */
+static void
+remember_screen(Movie *m)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && VP8L_SIDES(m->width, m->height) && m->leaves == 0)
+	writes(m->leaves, m->step, pointer(m->screen), pointer(m->seen), heap)
+	gives(ONE_OR_NONE(m->leaves) && m->step >= 0 && m->step <= 1000)
+	gives(growing(m->screen, m->leaves, 4 * PRODUCT(m->height, m->width)))
+	gives(growing(m->seen, m->leaves, 2 * PRODUCT(m->height, MARK_WORDS(m->width)) + 2))
+)
+{
+	const int w = m->width, h = m->height;
+	m->step = vp8_step(m->config.quality);
+	m->screen = calloc(product(h, w), 4);
+	m->seen = calloc(product(h, MARK_WORDS(w)) + 1, sizeof(*m->seen));
+	m->leaves = m->screen && m->seen;
+	if (m->leaves)
+		return;
+	free(m->screen);
+	free(m->seen);
+	m->screen = NULL;
+	m->seen = NULL;
 }
 
 /* What the first frame decides. Returns an HTTP status, or 0. */
@@ -1650,6 +1685,8 @@ begin(Movie *m, const Image *img)
 	put32(put_head(head + 12 + 8 + VP8X_CHUNK_SIZE, "ANIM", ANIM_CHUNK_SIZE), m->background);
 	put16(head + HEADER - 2, 0);
 	m->head = head;
+	if (img->frame && !m->config.lossless && !m->careful && !m->leaves)
+		remember_screen(m);
 	m->begun = 1;
 	return 0;
 }
@@ -2162,14 +2199,16 @@ PROMISE(
 	return status;
 }
 
-int
-movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks, unsigned left)
+/* Add a picture whose changes have marks, or are in all of this rectangle. */
+static int
+add_picture(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && STARTED(m, img))
+	needs(IN_CANVAS(r, img->width, img->height))
+	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
+	writes(whole(m), heap)
+)
 {
-	if (m->is_png)
-		return add_png(m, img, duration, r);
-	int status = prepare_frame(m, img, left);
-	if (status)
-		return status;
 	Picked p = unchanged(duration);
 	const int changed = !rect_empty(r);
 	if (changed) {
@@ -2179,11 +2218,50 @@ movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t 
 	/* A careful attempt can do without the memory of the encoders. */
 	if (img->careful)
 		optional_requests(1);
-	status = m->config.lossless ? add_picked_lossless(m, img, &p) : add_picked_lossy(m, img, &p);
+	const int status = m->config.lossless ? add_picked_lossless(m, img, &p) : add_picked_lossy(m, img, &p);
 	finish_picked(m, img, &p, changed);
 	if (img->careful)
 		optional_requests(0);
 	return status;
+}
+
+/* Bring a picture to the screen, but no change that nobody sees. The marks and the returned rectangle
+ * are about what changes there. */
+static Rect
+update_screen(Movie *m, const Image *img, Rect r)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && STARTED(m, img) && m->leaves)
+	needs(IN_CANVAS(r, img->width, img->height))
+	writes(whole(m), heap)
+	gives(STARTED(m, img) && IN_CANVAS(returned, img->width, img->height))
+	gives(object(m->screen, 4 * PRODUCT(img->height, img->width)))
+	gives(CANVAS_MARKS(m->seen, img->width, img->height))
+)
+{
+	open_movie(m);
+	const int w = m->width, h = m->height;
+	exchanged(w, h);
+	(void) product(h, w);
+	(void) product(h, MARK_WORDS(w));
+	r = mark_update(img->frame, w, h, r, m->step, (uint8_t *) m->screen, m->seen);
+	check_movie(m);
+	return r;
+}
+
+int
+movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks, unsigned left)
+{
+	if (m->is_png)
+		return add_png(m, img, duration, r);
+	const int status = prepare_frame(m, img, left);
+	exchanged(img->width, img->height);
+	if (status || !m->leaves)
+		return status ? status : add_picture(m, img, duration, r, marks);
+	r = update_screen(m, img, r);
+	exchanged(img->width, img->height);
+	Image shown = *img;
+	shown.frame = (uint8_t *) m->screen;
+	return add_picture(m, &shown, duration, r, m->seen);
 }
 
 /* Where such a rectangle begins in the brightness and in the colors */

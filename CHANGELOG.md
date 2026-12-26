@@ -6,6 +6,9 @@
 
 - Lossy animations made from WebP and PNG files are smaller, by 20 % in the
   median of 30 recordings: only the pixels that change are stored again.
+- Lossy animations no longer store changes that nobody sees at their quality,
+  such as the noise of a recorded screen. Half of the recordings get 4 % smaller
+  or more, those with noise up to 50 %.
 - Large JPEG photos take 2 to 3 % less time on AMD servers, with the same
   results.
 

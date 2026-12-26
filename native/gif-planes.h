@@ -9,6 +9,7 @@
 #include "marks.h"
 #include "rect.h"
 #include "simd.h"
+#include "slack.h"
 #include "vp8/encoder.h"
 
 enum {
@@ -53,6 +54,9 @@ typedef struct {
 	int blocks;                /* of a new row */
 	int lines;                 /* two new rows each */
 	int stride;                /* of the brightness, a multiple of 16 */
+	/* What the caller allows, nothing at first, and the same for the last block of a row if only a
+	 * part of it is in the picture */
+	Slack slack, partial;
 	/* The brightness has four times so many bytes. Then follow U and V. */
 	uint32_t quarter;
 	uint8_t *y;
@@ -108,6 +112,9 @@ PROMISE(
 	PLANES_GIVES(returned)
 	gives(returned == NULL || (returned->w == w && returned->h == h && returned->out_w == out_w && returned->out_h == out_h))
 );
+/* Leave out changes that are too small for this step. */
+void planes_slack(Planes *p, int step)
+PROMISE(needs(PLANES_OF(p) && step >= 0 && step <= 1000) writes(p->slack, p->partial));
 void planes_free(Planes *p)
 PROMISE(
 	needs(p == NULL || (object(p, sizeof(Planes)) && OWNED(p->y) && OWNED(p->marks) && OWNED(p->below) && OWNED(p->rows) &&

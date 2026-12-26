@@ -112,8 +112,6 @@ codecs.c
     take_webp 2: 65536
 complete/codec.c
     add_animation: 65536
-    remember_shown copy 1: 0.5 result + 65536
-    remember_shown copy 2: 65536
     save_profile copy: 65536
     swap_rb: 8 result + 65536
 deflate-blocks.c
@@ -893,10 +891,9 @@ shrink.c
     halve_canvas_row: 65536
     halve_canvas_row copy 1: 65536
     halve_canvas_row copy 2: 65536
-    mark_canvas_row: 1 result + 65536
-    mark_canvas_row copy: 65536
-    mark_update: 65536
-    mark_update copy: 65536
+    mark_update 1: 0.5 result + 65536
+    mark_update 2: 0.5 result + 65536
+    mark_update copy: 1 result + 65536
     put_last copy 1: 65536
     put_last copy 2: 65536
     put_last copy 3: 65536
@@ -905,7 +902,12 @@ shrink.c
     shrink_update: 65536
     shrink_update copy: 65536
     sum_canvas_rows: 0.0625 result + 65536
+    update_rest 1: 8 result + 65536
+    update_rest 2: 1 result + 65536
+    update_rest copy: 4 result + 65536
     update_row: 65536
+slack.h
+    slack_of: 65536
 tiff-fax.c
     change_behind: 1 result + 65536
     paint_black copy: 65536
@@ -1512,6 +1514,8 @@ webp.c
     mixed_edge 2: 65536
     movie_new copy: 65536
     movie_remember copy: 65536
+    remember_screen copy 1: 1 result + 65536
+    remember_screen copy 2: 1 result + 65536
     pick_planes copy: 65536
     place_output: 65536
     planes_to_frame 1: 65536

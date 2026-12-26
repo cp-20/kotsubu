@@ -299,12 +299,42 @@ scaled(vec sums, vec scale)
 	return wasm_v128_and(x, SPLAT32(255));
 }
 
+/* The distances of bytes */
+INLINE vec
+distances(vec a, vec b)
+{
+	return wasm_v128_or(wasm_u8x16_sub_sat(a, b), wasm_u8x16_sub_sat(b, a));
+}
+
+/* The sums of four bytes each */
+INLINE vec
+fours(vec v)
+{
+	return wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(v));
+}
+
+/* Are the values of a block so close to the old ones that nobody sees a difference? */
+INLINE int
+looks_same(const Slack *s, vec light, vec old, vec colors, vec before)
+{
+	const vec over = wasm_u8x16_sub_sat(distances(light, old), wasm_v128_load8_splat(&s->each));
+	const vec outside = wasm_v128_load(s->outside), now = wasm_v128_andnot(colors, outside), then = wasm_v128_andnot(before, outside);
+	const vec tint = wasm_u8x16_sub_sat(distances(now, then), wasm_v128_load8_splat(&s->color));
+	if (wasm_v128_any_true(wasm_v128_or(over, tint)))
+		return 0;
+	const vec zero = SPLAT32(0), four = wasm_i32x4_sub(fours(light), fours(old)), tints = wasm_i32x4_sub(fours(now), fours(then));
+	const vec two = wasm_i32x4_add(wasm_i32x4_shuffle(four, tints, 0, 1, 4, 5), wasm_i32x4_shuffle(four, zero, 2, 3, 4, 4));
+	const vec sums = wasm_i32x4_add(two, wasm_i32x4_shuffle(two, zero, 1, 4, 4, 4));
+	return !wasm_v128_any_true(wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums)));
+}
+
 /* Store the values of a block: two rows of brightness, and four values of U
  * and of V. `at` is where its line begins in a quarter of the brightness.
  * Both rows go into the same square of the mask. Save their common
  * marks in the first byte. For the neighboring squares, use only the
  * changes of color rounded to the nearest 16. Video colors are from
- * 16 to 240, so adding 8 keeps each of them in its byte. */
+ * 16 to 240, so adding 8 keeps each of them in its byte. A block that looks the same keeps its old
+ * values, and has no marks. */
 INLINE unsigned
 put_values(const Planes *p, uint32_t at, int block, vec both, vec uv)
 PROMISE(
@@ -318,8 +348,11 @@ PROMISE(
 	uint8_t *const y = p->y + 4 * at + PLANES_BLOCK * block;
 	uint8_t *const u = p->y + 4 * quarter + at + PLANES_BLOCK / 2 * block, *const v = u + quarter;
 	const vec old = wasm_v128_load64_lane(y + stride, wasm_v128_load64_zero(y), 1);
-	const vec light = wasm_v128_xor(both, old);
 	const vec then = wasm_v128_load32_lane(v, wasm_v128_load32_zero(u), 1);
+	const Slack *const s = block == p->out_w / PLANES_BLOCK ? &p->partial : &p->slack;
+	if (looks_same(s, both, old, uv, then))
+		return 0;
+	const vec light = wasm_v128_xor(both, old);
 	const vec bias = wasm_i8x16_splat(8);
 	const vec color = wasm_v128_xor(wasm_i8x16_add(uv, bias), wasm_i8x16_add(then, bias));
 	const vec rows = wasm_v128_or(light, wasm_i64x2_shuffle(light, light, 1, 0));
@@ -862,6 +895,13 @@ planes_new(int w, int h, int out_w, int out_h, int grid)
 	make_rows(&y, p->row_pairs, p->below, p->rows);
 	make_units(&x, blocks, p->terms, p->units, p->spans);
 	return p;
+}
+
+void
+planes_slack(Planes *p, int step)
+{
+	p->slack = slack_of(step, 4);
+	p->partial = slack_of(step, (p->out_w % PLANES_BLOCK + 1) / 2);
 }
 
 void

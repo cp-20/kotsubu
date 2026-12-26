@@ -233,6 +233,14 @@ PROMISE(
 	score[10] = score[11] = 1 << 30;
 }
 
+int
+vp8_step(int quality)
+{
+	Vp8Tuning t;
+	vp8_tuning(&t, quality);
+	return vp8_ac_steps[clamp(t.step, 0, 127)];
+}
+
 static void
 set_scores(Settings *s, const Vp8Tuning *t)
 PROMISE(
