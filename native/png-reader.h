@@ -4,6 +4,9 @@
 #include "contracts.h"
 #include "simd.h"
 #include "zlib-reader.h"
+#ifdef CBMC
+#include "proofs/memory/png-says.h"
+#endif
 
 enum { PNG_MORE = 100 };
 enum {
@@ -62,10 +65,9 @@ typedef struct PngReader {
 	 * often the last one follows once more */
 	unsigned newest, waiting, again;
 #ifdef CBMC
-	/* Only for the proofs, which follow one byte of the decompressed data. So many bytes were
-	 * decompressed but are no longer in the window, so many went into rows, and byte number
-	 * png_sought has this value. These numbers can wrap around. */
-	unsigned gone, used;
+	/* Only for the proofs: the same numbers, which only the steps in png-says.h change, and the
+	 * value of byte number any_png_byte of the decompressed data */
+	PngSteps said;
 	uint8_t value;
 #endif
 } PngReader;
@@ -98,7 +100,7 @@ typedef struct PngReader {
 /* Before the first image data there is nothing but what the chunks say. The
  * first one has the sides, the type (gray, RGB, palette, gray with alpha or
  * RGBA) and the depth. Only few grays and palettes need a table. */
-#define PNG_NOTHING(r) (NO_ROWS(r) && (r)->row == 0 && (r)->out == 0 && PNG_INFO(r))
+#define PNG_NOTHING(r) (NO_ROWS(r) && (r)->row == 0 && (r)->out == 0 && (r)->y == 0 && PNG_INFO(r))
 #define NO_ROWS(r) (points((r)->levels, NULL) && points((r)->z, NULL) && points((r)->window, NULL) && points((r)->zeros, NULL) && points((r)->lines, NULL) && points((r)->pixels, NULL) && points((r)->canvas, NULL))
 #define PNG_INFO(r) ((r)->pos >= 8 && (r)->pos <= 1 << 28 && PNG_PROFILE(r, (r)->pos) && \
 	((r)->pos == 8 ? !(r)->entries && !(r)->keyed && !(r)->gamma : PNG_HEADER(r)))
@@ -122,7 +124,7 @@ typedef struct PngReader {
 	needs(!(when) || ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK))) \
 	needs(!(when) || PNG_FILLED(r)) \
 	needs(!(when) || (PNG_STREAM(r) && PNG_DELIVERED(r))) \
-	needs(!(when) || PNG_LINES(r)) \
+	needs(!(when) || (PNG_LINES(r) && PNG_BLANK(r))) \
 	needs(!(when) || (r)->pixels == NULL || PNG_PIXELS(r)) \
 	PNG_CANVAS(needs, r, when)
 /* Interlaced pictures have a canvas. The others have only the last pass. */
@@ -135,16 +137,19 @@ typedef struct PngReader {
 #define PNG_WINDOW(r) ((r)->end <= 1 << 18 && object((r)->window, (r)->end + ZLIB_SLACK) && PNG_FILLED(r))
 #define PNG_FILLED(r) ((r)->row <= (r)->out && (r)->out <= (r)->end + ZLIB_OVER && \
 	(r)->left <= 1 << 30 && (r)->out - (r)->row <= (r)->left + ZLIB_OVER && \
-	(PNG_LARGE(r) || (r)->row + (r)->left <= (r)->end) && PNG_WAITING(r) && (r)->used == (r)->gone + (r)->row)
-/* If the window has the byte that a proof follows, it's in its place. This can be any one, so all of them
- * are there. The rows have used those in front of `row`. See Window.Tracks in Spec/PngWindow.lean.
- * With anything(), prove.mjs would choose the way for large tables. That is slower here, and CBMC
- * fails with it in png_reader_push(). */
-#ifdef CBMC
-extern int png_sought;
-#endif
-#define PNG_SOUGHT(r) ((uint32_t) png_sought - (r)->gone)
+	(PNG_LARGE(r) || (r)->row + (r)->left <= (r)->end) && PNG_WAITING(r) && PNG_SAYS(r))
+/* The reader is where the last step has left it. */
+#define PNG_SAYS(r) ((r)->said.pass == (uint32_t) (r)->pass && (r)->said.left == (r)->left && (r)->said.stride == (r)->stride && \
+	(r)->said.row == (r)->row && (r)->said.out == (r)->out && (r)->said.y == (r)->y && \
+	(r)->said.newest == (r)->newest && (r)->said.waiting == (r)->waiting && (r)->said.again == (r)->again)
+/* If the window has the byte that a proof follows, it's in its place, as in png_says_holds(). This can be
+ * any one, so all of them are there. See Window.Tracks in Spec/PngWindow.lean. */
+#define PNG_SOUGHT(r) ((uint32_t) any_png_byte - (r)->said.gone)
 #define PNG_STREAM(r) (PNG_SOUGHT(r) >= (r)->out || (r)->window[PNG_SOUGHT(r)] == (r)->value)
+/* The window has stayed where it was. */
+#define PNG_STAYS(r, old) ((r)->said.gone == old((r)->said.gone))
+/* There are zeros above the first row. The same line tells whether a filter adds anything. */
+#define PNG_BLANK(r) ((uint32_t) any_png_place >= 4u * (r)->full_w || !(r)->zeros[any_png_place])
 #define PNG_WAITING(r) ((r)->again <= PNG_AGAIN && (!(r)->ring ? !(r)->again : ((r)->newest < PNG_ROWS && (r)->waiting <= (r)->newest + 1)))
 /* Ring.roomFor in Spec/PngRing.lean. A copy must be delivered before
  * opening another slot. Only an empty ring can start again at the front. */
@@ -170,7 +175,7 @@ extern int png_sought;
  * what is true again behind it */
 #define PNG_CHANGES(r) bytes(&(r)->y, sizeof(PngReader) - offsetof(PngReader, y)), ZLIB_CHANGES((r)->z), whole((r)->window), whole((r)->pixels)
 /* and what the next pass changes, unless there is no canvas also that */
-#define PNG_PASS_CHANGES(r) (r)->w, (r)->h, (r)->stride, (r)->pass
+#define PNG_PASS_CHANGES(r) (r)->w, (r)->h, (r)->stride, (r)->pass, (r)->said
 #define PNG_STATE(needs, r, when) \
 	needs(!(when) || (PNG_ROW(r) && (r)->pass >= 0 && (r)->pass <= 6)) \
 	needs(!(when) || PNG_FILLED(r)) \
