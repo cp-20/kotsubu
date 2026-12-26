@@ -893,6 +893,56 @@ def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (sour
 #guard filmed (lossyFrame 128 136 0) = [] && filmed (lossyFrame 128 136) = []
 #guard filmed (lossyFrame 128 136 0) (brightness 129 137) = ["the result has weighted means of the pixels",
   "what stays on the screen doesn't change in the source", "its planes are the reduced ones"]
+
+-- At quality 80, the step is 23. So a pixel can be off by 5, and 16 of them by 7 together.
+#guard
+  let screen (light : Nat → Nat → Nat) : Reduced := .planes (.make 24 5 fun x y => (light x y).toUInt8) (plain 12 3 128) (plain 12 3 128)
+  let looks (light : Nat → Nat → Nat) : Bool := (screen fun _ _ => 100).looks (slackOf 80) (screen light)
+  -- One pixel, two of the same block, and noise
+  looks (fun x y => if x = 9 && y = 2 then 105 else 100) && !looks (fun x y => if x = 9 && y = 2 then 106 else 100) &&
+  looks (fun x y => if x / 2 = 4 && y = 2 then 103 else 100) && !looks (fun x y => if x / 2 = 4 && y = 2 then 104 else 100) &&
+  looks (fun x y => if (x + y) % 2 = 0 then 105 else 95) &&
+  -- One level more everywhere, and a pale line in a column or a row
+  !looks (fun _ _ => 101) && !looks (fun x _ => if x = 9 then 106 else 100) && !looks (fun _ y => if y = 2 then 102 else 100)
+-- A color can be off by 2, and four of them in a row by 2 together. There are fewer at the end of a row.
+#guard
+  let looks (color : Nat → UInt8) : Bool := (Reduced.planes (plain 22 2 100) (plain 11 1 128) (plain 11 1 128)).looks (slackOf 80)
+    (.planes (plain 22 2 100) (.make 11 1 fun x _ => color x) (plain 11 1 128))
+  looks (fun x => if x % 4 < 2 then 129 else 128) && !looks (fun x => if x = 5 || x = 6 then 129 else if x = 7 then 129 else 128) &&
+  looks (fun x => if x % 4 = 1 then 130 else if x % 4 = 2 then 126 else 128) && !looks (fun x => if x % 4 = 1 then 131 else if x % 4 = 2 then 125 else 128) &&
+  looks (fun x => if x = 9 then 129 else 128) && !looks (fun x => if 8 ≤ x then 129 else 128)
+-- Pixels count in the same way. One level of blue is a tenth of a level of brightness and 0.44 of its color, one of green is half of
+-- a level of brightness.
+#guard
+  let looks (c : Nat → Nat → Color) : Bool := (Reduced.pixels (plain 8 3 (gray 100))).looks (slackOf 80) (.pixels (.make 8 3 c))
+  let one (c : Color) : Bool := looks fun x y => if x = 5 && y = 1 then c else gray 100
+  one ⟨100, 111, 100, 255⟩ && !one ⟨100, 112, 100, 255⟩ && one ⟨100, 100, 126, 255⟩ && !one ⟨100, 100, 127, 255⟩ &&
+  looks (fun x _ => gray (if x % 2 = 0 then 106 else 94)) && !looks (fun _ _ => gray 101) &&
+  looks (fun _ _ => ⟨100, 100, 101, 255⟩) && !looks (fun _ _ => ⟨100, 100, 102, 255⟩)
+-- Alpha never changes, and nobody sees the color of a transparent pixel.
+#guard
+  let looks (now old : Color) : Bool := (Reduced.pixels (plain 8 2 now)).looks (slackOf 80) (.pixels (plain 8 2 old))
+  looks (gray 9 255) (gray 9 255) && !looks (gray 9 255) (gray 9 254) && looks (gray 9 0) (gray 99 0) && !looks (gray 9 1) (gray 99 1)
+-- Better qualities keep more. The brightness has 219 levels.
+#guard [50, 75, 80, 90, 95, 99].map (fun q => let s := slackOf q; (s.each.floor, (16 * s.mean).floor, s.color.floor)) =
+  [(10, 14, 5), (7, 10, 3), (5, 7, 2), (3, 4, 1), (2, 2, 1), (1, 1, 0)]
+
+/-- The first `count` pixels become this gray, whose brightness is `light`. The second frame leaves this out,
+    and says that its screen has this brightness there. Before, it was 128. -/
+def leaves (count : Nat) (level light : UInt8) (says : Option UInt8 := some 128) : List String :=
+  let source : Picture := .make 32 16 fun x y => gray (if x < count && y = 0 then level else if x < 16 then 130 else 140)
+  let screen (first : UInt8) (right : UInt8 := 136) : Reduced :=
+    .planes (.make 32 16 fun x y => if x < count && y = 0 then first else if x < 16 then 128 else right) (plain 16 8 128) (plain 16 8 128)
+  let first := screen 128 128
+  let all := [halves 130 130, source]
+  faults (webp 99) (movie (all.map frame)) (movie [lossyFrame 128 128, lossyFrame 128 136 0])
+    { frames := all, reduced := [first, screen light], shown := (says.map fun v => [first, screen v]).getD []
+      targets := [brightness 128 128, brightness 128 136] }
+#guard leaves 1 132 129 = [] && leaves 2 132 129 = ["what an animation leaves out is too small to see"]
+#guard leaves 1 134 131 = ["what an animation leaves out is too small to see"]
+#guard leaves 1 132 129 none = ["what stays on the screen doesn't change in the source"]
+-- This is close enough, but it's another change.
+#guard leaves 1 132 129 (some 130) = ["a pixel is the new one or the one before", "what stays on the screen doesn't change in the source"]
 -- Every screen has to be opaque.
 #guard filmed (lossyFrame 128 136) (source := .make 32 16 fun x _ => if x = 0 then gray 130 254 else gray (if x < 16 then 130 else 140)) =
   ["the result has weighted means of the pixels"]

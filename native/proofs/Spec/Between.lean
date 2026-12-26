@@ -52,6 +52,9 @@ structure Between where
   reduced : List Reduced := []
   /-- For each frame of a lossy result, the planes for which its levels stand -/
   targets : List (List (Grid UInt8)) := []
+  /-- Of a lossy animation that leaves small changes out: the pictures for which its screens stand.
+      Without them, these are the reduced ones. -/
+  shown : List Reduced := []
 
 /- ---- What the file shows ---- -/
 

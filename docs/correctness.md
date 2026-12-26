@@ -55,6 +55,11 @@ times, and the color profile. For its pixels:
   the pixels, the quality and the place in the file. So the definition doesn't
   only say how far a pixel may be off. It leaves no more freedom than the
   rounding of a level needs.
+- **Lossy animations** may keep what is on the screen where nobody sees the
+  difference to the new picture. The limits are parts of the step that belongs to
+  the quality, and they are much tighter for the mean of a few pixels than for
+  each one. It is always the new picture that counts, so small changes don't add
+  up.
 
 Lean proves some consequences, which show that the definition means what it
 should. For a valid file up to the documented sizes, an error doesn't fulfil the
