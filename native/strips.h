@@ -155,7 +155,7 @@ enum { MOST_GROUPS = ROOM(MOST_PAIRS) };
 #define STRIPS_STATE(s) ((s)->fed >= 0 && (s)->fed <= (s)->h && (s)->done >= 0 && (s)->done <= (s)->out_h && \
 	(s)->window.start >= 0 && (s)->window.start < (s)->window.end && (s)->window.end <= (s)->down.from + 1 && \
 	(s)->waiting >= 0 && (s)->waiting <= 3 && (s)->wait >= 0 && (s)->wait <= 256 && (s)->longer >= 0 && (s)->longer <= 256 && \
-	((s)->block.w > 1 || ((s)->lines >= 0 && (s)->lines + (s)->waiting == (s)->fed)) && \
+	((s)->block.w > 1 || ((s)->lines >= 0 && (s)->lines == (s)->fed - (s)->waiting)) && \
 	(s)->pending >= 0 && (s)->pending <= 3 && (s)->seen >= 0 && (s)->seen <= (s)->down.from && (s)->added >= 0 && (s)->added < (s)->block.h && STRIPS_FIT(s))
 #define STRIPS_NUMBERS(s) FIELDS(s, fed, where)
 
@@ -197,7 +197,7 @@ anything(any_strip);
 	((s)->block.w > 1 ? 5 * BLOCK_ROW(s) : 16 * (s)->w + 8 * CHUNKS((s)->w) + PACKED_ROOM((s)->w) + ((s)->alpha ? WIDE_BYTES((s)->w) : 0)))
 
 /* For a picture of w x h BGRA pixels, see resize_new(). Returns NULL if memory runs out. Before the first row, call
- * strips_restart(). */
+ * strips_restart(). Proof: inline strips_free */
 Strips *strips_new(int w, int h, int out_w, int out_h, int alpha, int pad_x, int pad_y)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && out_w >= 1 && out_w <= MOST_SAMPLES && out_h >= 1 && out_h <= MOST_SAMPLES)

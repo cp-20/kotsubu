@@ -56,8 +56,8 @@ typedef struct Filter {
 	OWNS((f)->way == WAY_AREA, (f)->sums, AREA_ROW((f)->w, (f)->column_pairs)) && \
 	((f)->way == WAY_LANCZOS ? FILTER_STRIPS(f) : (f)->strips == NULL))
 #define OWNS(needed, p, size) ((needed) ? object(p, size) : (p) == NULL)
-#define FILTER_OWNED(f) (OWNED((f)->columns) && OWNED((f)->line) && OWNED((f)->held) && OWNED((f)->sums) && \
-	((f)->strips == NULL || STRIPS_OWNED((f)->strips)))
+#define FILTER_OWNED(f) (FILTER_BLOCKS_OWNED(f) && ((f)->strips == NULL || STRIPS_OWNED((f)->strips)))
+#define FILTER_BLOCKS_OWNED(f) (OWNED((f)->columns) && OWNED((f)->line) && OWNED((f)->held) && OWNED((f)->sums))
 /* 16 bits per channel. All pairs of a new column can be read, and the first one can begin with the last sample. */
 #define AREA_ROW(w, pairs) (8 * (PADDED(w) + 2 * (pairs)))
 #define FILTER_COLUMNS(f) ((f)->column_pairs >= 1 && (f)->column_pairs <= MOST_PAIRS && PAIR_TABLE((f)->columns, (f)->out_w, (f)->column_pairs) && \

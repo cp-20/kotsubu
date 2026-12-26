@@ -1297,7 +1297,7 @@ PROMISE(
 	needs(NEW_FILTER(f) && f->line == NULL && pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7)
 	writes(f->way, f->x, f->y, f->column_pairs, heap)
 	writes(pointer(f->columns), pointer(f->line), pointer(f->held), pointer(f->sums), pointer(f->strips))
-	gives(returned ? FILTER_SIZES(f) && FILTER_BUFFERS(f) : FILTER_OWNED(f))
+	gives(returned ? FILTER_SIZES(f) && FILTER_BUFFERS(f) : FILTER_BLOCKS_OWNED(f) && f->strips == NULL)
 	gives(!returned || (heap_grew(FILTER_BYTES(f) - sizeof(Filter)) && heap_peak(FILTER_BYTES(f) - sizeof(Filter))))
 )
 {
