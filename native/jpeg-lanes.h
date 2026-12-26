@@ -663,20 +663,17 @@ PROMISE(
 		return x;
 	const uint32_t number = to + block_of(x), start = bit_of(x), open = left_of(x) - 63;
 	const uint16_t *const single = lane_single[lanes.tables[lane_part[block_of(x)] & 15] & 1];
-	uint32_t bit = start, loaded = start, left = open;
+	uint32_t bit = start, left = open;
+	/* These are enough: the first two lookups of a round drop as many bits as MOST_SHIFT
+	 * at most, and the third one sees no more than its window. */
 	uint64_t bits = lane_bits(start);
 	while (left)
 	LOOP(
-		writes(bit, loaded, bits, left; wide: whole(lane_lists); wide: whole(lane_slots))
+		writes(bit, bits, left; wide: whole(lane_lists); wide: whole(lane_slots))
 		keeps(left <= open)
 		lessens(left)
 	)
 	{
-		/* A code from the table and its value have up to 25 bits. */
-		if (__builtin_expect(bit - loaded > 57 - SINGLE_BITS - 15, 0)) {
-			loaded = bit;
-			bits = lane_bits(bit);
-		}
 		const uint32_t e = single[bits >> (64 - SINGLE_BITS)], passed = (e >> AT_RUN) + 1, size = e >> AT_SIZE & 15, n = e & 15;
 		if (!e || passed > left)
 			break;
