@@ -1,5 +1,6 @@
 // TIFF 6.0 files with combinations that the usual writers don't offer.
 import { many, parts } from "../sources.mjs";
+import { fixedFile, fixedPicture } from "./jpeg.mjs";
 
 // The strips or tiles start at byte 8. The directory follows them, then the long lists of values.
 export function tiff(chunks, tags, big) {
@@ -75,6 +76,37 @@ export function privateTags({ between, noise }, big, count) {
     for (let i = 0; i < count; i++) tags[0xd000 + i] = i;
     const known = Array.from(gray, v => [v, v, v, 255]);
     return { file: tiff([gray], tags, big), known, w, h, format: "tiff", kind: `${count} private tags` };
+}
+
+// Four constant 8 × 8 squares. With one DC level per square JPEG can reproduce every sample exactly.
+function squares(values, tags, jpeg, big) {
+    const w = 16, h = 16, channels = values[0].length;
+    const pixels = many(w * h, i => values[2 * (i >> 7) + (i >> 3 & 1)]);
+    const fields = { 256: w, 257: h, 258: Array(channels).fill(8), 259: jpeg ? 7 : 1, 277: channels, 278: h, 284: 1, ...tags };
+    let data;
+    if (jpeg) {
+        const source = fixedPicture(Array(channels).fill([1, 1]), { w, h });
+        for (const table of source.steps) table.fill(1);
+        source.picture.parts.forEach((part, k) => {
+            part.levels = values.map(pixel => [8 * (pixel[k] - 128), ...Array(63).fill(0)]);
+        });
+        data = fixedFile(source, 0, [[[...source.picture.parts.keys()], 0, 63, 0, 0]]);
+    } else data = Buffer.from(pixels.flat());
+    return { file: tiff([data], fields, big), pixels, w, h, format: "tiff" };
+}
+
+// Section 21: the coefficients and coding range in the directory apply equally to JPEG and plain samples.
+export function ycc({ between, some }, luma, video, jpeg) {
+    const [kr, kg, kb] = luma.map(v => v / 1000), low = video ? 16 : 0, high = video ? 235 : 255, top = video ? 240 : 255;
+    const tags = { 262: 6, 529: luma.flatMap(v => [v, 1000]), 530: [1, 1], 532: [low, high, 128, top, 128, top].flatMap(v => [v, 1]) };
+    const values = many(4, () => [between(55, 200), between(100, 157), between(100, 157)]);
+    const { pixels, ...picture } = squares(values, tags, jpeg, some(2));
+    const known = pixels.map(([y, cb, cr]) => {
+        const light = (y - low) * 255 / (high - low);
+        const r = light + (cr - 128) * 127 / (top - 128) * (2 - 2 * kr), b = light + (cb - 128) * 127 / (top - 128) * (2 - 2 * kb);
+        return [r, (light - kr * r - kb * b) / kg, b, 255].map(v => Math.max(0, Math.min(255, v)));
+    });
+    return { ...picture, known, kind: `YCbCr with weights ${luma}, video ${video}, JPEG ${jpeg}` };
 }
 
 // Section 8: each extra sample has its own meaning. An opacity can follow an unused sample.

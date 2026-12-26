@@ -1,4 +1,5 @@
 #include "tiff-pixels.h"
+#include <float.h>
 #include <math.h>
 #include <string.h>
 #include "bytes.h"
@@ -102,7 +103,10 @@ PROMISE(
 	if (luma[0] != luma[0] || luma[1] != luma[1] || luma[1] == 0 || luma[2] != luma[2])
 		return 415;
 	const float to_red = between(2 - 2 * luma[0], 0, 2), to_blue = between(2 - 2 * luma[2], 0, 2);
-	const float green_r = between(luma[0] * to_red / luma[1], 0, 2), green_b = between(luma[2] * to_blue / luma[1], 0, 2);
+	/* Green divides by its weight. Unlike the other two factors these can exceed two. */
+	const float green_r = luma[0] * to_red / luma[1], green_b = luma[2] * to_blue / luma[1];
+	if (!(green_r >= -FLT_MAX && green_r <= FLT_MAX && green_b >= -FLT_MAX && green_b <= FLT_MAX))
+		return 415;
 	for (int i = 0; i < 256; i++)
 	COUNTS(i, 256, whole(p))
 	{

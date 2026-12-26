@@ -4,7 +4,7 @@
 import sharp from "sharp";
 import { bySharp, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights } from "./programs.mjs";
 import { chance, many, pixels } from "./sources.mjs";
-import { extra, predicted, privateTags } from "./writers/tiff.mjs";
+import { extra, predicted, privateTags, ycc } from "./writers/tiff.mjs";
 
 const random = chance(59), { some, one, often, between, noise } = random;
 
@@ -78,4 +78,7 @@ const otherExtras = [1, 2, 3].flatMap(color => [false, true].flatMap(planar => m
 await compare("files with other samples before opacity", otherExtras);
 const directories = [false, true].flatMap(big => [4084, 4085, 8192].map(n => privateTags(random, big, n)));
 await compare("files with many private tags", directories, { ffmpeg: programs.ffmpeg });
+const colors = [[299, 587, 114], [212, 716, 72], [450, 100, 450]].flatMap(luma =>
+    [false, true].flatMap(video => [false, true].map(jpeg => ycc(random, luma, video, jpeg))));
+await compare("files with YCbCr coefficients and reference levels", colors);
 finish();

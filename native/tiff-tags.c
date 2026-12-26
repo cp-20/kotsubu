@@ -438,9 +438,12 @@ read_sharing(Tiff *t, const Tags *tags)
 	if (t->colors != TIFF_YCC)
 		return 0;
 	if (t->compression == TIFF_JPEG && !t->planar) {
-		/* JPEG data says how it shares its colors. */
-		t->colors = TIFF_RGB;
-		t->jpeg_ycc = 1;
+		/* JPEG data says how it shares its colors. Only the usual matrix and range
+		 * can be left to the JPEG reader (TIFF Technical Note 2). */
+		if (tiff_usual_ycc(t)) {
+			t->colors = TIFF_RGB;
+			t->jpeg_ycc = 1;
+		}
 		return t->samples == 3 ? 0 : 415;
 	}
 	const TiffValues sharing = tag_values(t, tags, TAG_SHARING);
@@ -590,6 +593,8 @@ tiff_tags(Tiff *t, const uint8_t *file, size_t size)
 	t->reversed = one(t, tag_values(t, &tags, TAG_FILL_ORDER), 1) == 2;
 	t->predictor = one(t, tag_values(t, &tags, TAG_PREDICTOR), 1);
 	t->fax_options = one(t, tag_values(t, &tags, TAG_FAX3), 0);
+	t->luma = tag_values(t, &tags, TAG_LUMA);
+	t->black_white = tag_values(t, &tags, TAG_BLACK_WHITE);
 	if ((status = read_depth(t, &tags)) || (status = read_colors(t, &tags)) || (status = read_alpha(t, &tags)) ||
 		(status = check_depth(t)) || (status = check_compression(t)) || (status = read_sharing(t, &tags)))
 		return status;
@@ -598,8 +603,6 @@ tiff_tags(Tiff *t, const uint8_t *file, size_t size)
 	if ((status = read_grid(t, &tags)))
 		return status;
 	t->palette = tag_values(t, &tags, TAG_PALETTE);
-	t->luma = tag_values(t, &tags, TAG_LUMA);
-	t->black_white = tag_values(t, &tags, TAG_BLACK_WHITE);
 	t->white = tag_values(t, &tags, TAG_WHITE);
 	const TiffValues profile = tag_values(t, &tags, TAG_PROFILE);
 	if (profile.shift == 0)
