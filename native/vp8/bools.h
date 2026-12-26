@@ -98,11 +98,31 @@ PROMISE(
 	return any_bool(b, chance);
 }
 
+/* Only modes.c follows the numbers made of these bools. */
+#ifdef VP8_MODES_SAYS
+#include "../proofs/memory/vp8-words.h"
+#define VP8_WORD_MEANS(...) __VA_ARGS__
+#define VP8_WORD_ALSO(...) , __VA_ARGS__
+#define VP8_CHECKED vp8_checked
+#else
+#define VP8_WORD_MEANS(...)
+#define VP8_WORD_ALSO(...)
+#define VP8_CHECKED checked_bool
+#endif
+
 STEP int
 next_bool(Bools *b, int chance)
-PROMISE(needs(BOOLS(b) && CHANCE(chance)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned <= 1))
+PROMISE(
+	needs(BOOLS(b) && CHANCE(chance)) writes(READING(b)) gives(PARTITION(b) && returned >= 0 && returned <= 1)
+	VP8_WORD_MEANS(
+		needs(VP8_NEXT(b)) writes(said_bools, said_word)
+		gives(VP8_RESULT(b, VP8_DECISION, chance, returned))
+		gives(said_bools.missing == (before(said_bools.missing) | NOTHING_LEFT(before(b->at), before(b->value), b->end)))
+		gives(b->missing == before(b->missing) || NOTHING_LEFT(before(b->at), before(b->value), b->end))
+	)
+)
 {
-	return checked_bool(b, chance);
+	return VP8_CHECKED(b, chance);
 }
 
 /* The different ways to read a bool, for functions that are inlined */
@@ -121,12 +141,23 @@ PROMISE(
 	needs(BOOLS(b) && count >= 0 && count <= 8)
 	writes(READING(b))
 	gives(PARTITION(b) && returned >= 0 && returned < 1 << count)
+	VP8_WORD_MEANS(needs(VP8_NEXT(b)) writes(said_bools, said_word) gives(VP8_RESULT(b, VP8_NUMBER, count, returned)))
 )
 {
 	int value = 0;
+	VP8_WORD_MEANS(int number = 0, bits = 0;)
 	for (int i = 0; i < count; i++)
-	LOOP(writes(i, value, READING(b)) keeps(i >= 0 && i <= count && value >= 0 && value < 1 << i && PARTITION(b)) lessens(count - i))
+	LOOP(
+		writes(i, value, READING(b) VP8_WORD_ALSO(number, bits, said_bools, said_word))
+		keeps(i >= 0 && i <= count && value >= 0 && value < 1 << i && PARTITION(b))
+		VP8_WORD_MEANS(keeps(VP8_NEXT(b) && VP8_ACCEPTS(b, entered) && number == value && bits == i))
+		lessens(count - i)
+	)
+	{
 		value = 2 * value + next_bool(b, 128);
+		VP8_WORD_MEANS(number = 2 * number + vp8_take_word(VP8_DECISION, 128); bits++;)
+	}
+	VP8_WORD_MEANS(vp8_says_word(VP8_NUMBER, bits, number);)
 	return value;
 }
 
@@ -137,10 +168,20 @@ PROMISE(
 	needs(BOOLS(b) && count >= 0 && count <= 7)
 	writes(READING(b))
 	gives(PARTITION(b) && returned > -128 && returned < 128)
+	VP8_WORD_MEANS(needs(VP8_NEXT(b)) writes(said_bools, said_word) gives(VP8_RESULT(b, VP8_SIGNED, count, returned)))
 )
 {
-	if (!next_bits(b, 1))
+	if (!next_bits(b, 1)) {
+		VP8_WORD_MEANS(
+			__CPROVER_assert(!vp8_take_word(VP8_NUMBER, 1), "the signed number is absent");
+			vp8_says_word(VP8_SIGNED, count, 0);
+		)
 		return 0;
+	}
+	VP8_WORD_MEANS(__CPROVER_assert(vp8_take_word(VP8_NUMBER, 1), "the signed number is present");)
 	const int value = next_bits(b, count);
-	return next_bits(b, 1) ? -value : value;
+	VP8_WORD_MEANS(const int magnitude = vp8_take_word(VP8_NUMBER, count);)
+	const int negative = next_bits(b, 1);
+	VP8_WORD_MEANS(vp8_says_word(VP8_SIGNED, count, vp8_take_word(VP8_NUMBER, 1) ? -magnitude : magnitude);)
+	return negative ? -value : value;
 }
