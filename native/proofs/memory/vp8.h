@@ -469,7 +469,13 @@ vp8_says_transform(const int16_t b[16], int step, int alone)
 }
 #define vp8_says_transformed(b) ((void) (said_transform.result = (b)[VP8_PLACE_IN]))
 /* The step of any_place in both vectors of transform_block() */
-#define VP8_STEP(first, others) (uint16_t) ((VP8_PLACE_IN < 8 ? (first) : (others)).h[VP8_PLACE_IN & 7])
+/* The prover has its own vectors. The test in ../../test/readers/vp8-levels.c uses those of the compiler. */
+#ifdef CBMC
+#define VP8_WORDS_OF(v) (v).h
+#else
+#define VP8_WORDS_OF(v) ((int16_t __attribute__((vector_size(16)))) (v))
+#endif
+#define VP8_STEP(first, others) (uint16_t) VP8_WORDS_OF(VP8_PLACE_IN < 8 ? (first) : (others))[VP8_PLACE_IN & 7]
 
 /* If there was a transform since the last call, it was for this block. */
 static void
