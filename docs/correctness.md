@@ -16,6 +16,7 @@ could cause trouble, and tests cover the rest.
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
 | Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its modes and levels. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel, for [BMP](#rows), from the file to each pixel, and for [the blocks of baseline JPEG files](#blocks), from the bits to the coefficients. Tested for everything else |
+| Do the codes in a file that we write stay as they are when they are put together? | [Proven for PNG](#files-that-we-write), and in part for WebP and JPEG |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
 `npm run test:native` checks the proofs and compares the C code with other
@@ -524,6 +525,48 @@ out the zeros behind each byte 255, and that blocks follow each other in the rig
 also over restart markers. The same goes for progressive files, and for the loops
 that read several places of a scan at once, with [tables of their
 own](../native/jpeg-steps.h).
+
+## Files that we write
+
+A writer collects codes and other
+numbers in a word of 64 bits, and moves complete bytes from there to the file. If
+a number had a bit above its length, that would change the next one.
+
+- [Lean proves](../native/proofs/Spec/WriterBatch.lean) that the file has the bits
+  of all numbers in their order, wherever the writer moves bytes, if none has such
+  a bit. This is also so if some of them are joined first.
+- CBMC proves for each number that the DEFLATE and WebP writers add that it has no
+  such bit, that the word has none above its end, and that there is room for it.
+  The one writer without this proof is in the list below.
+- DEFLATE has fast ways for four literals, up to three, pairs of literals, and a
+  match. CBMC proves that each gives the same bits as [one code after the
+  other](../native/proofs/memory/fast.h). It looks at one bit, which can be any.
+
+[A test](../native/proofs/memory/check-writers.mjs) puts mistakes into the
+writers, such as a code that is left out or two in the wrong order, and
+the proofs have to refuse each one. These things are open:
+
+- For JPEG it is proven that adding a number works if it has no bit above its
+  length, and that four at once are the same as one after the other. That each one
+  is like that is only tested, whenever one is added.
+- Lossless WebP pictures with many colors have a fast writer of their own for the pixels. It
+  is only proven that it stays inside its memory. That its numbers are like that is
+  tested, whenever one is added.
+- That the statements for CBMC and those in Lean mean the same can only be seen by
+  reading them side by side.
+
+**New code that adds a value** has to show that nothing else changes:
+
+- `put()`, `add_bits()`, `append_code()` and `append_bits()` need a value below 2^n, and room for
+  n bits. If one of them is an argument, say in `needs()` how large it can be.
+- For a value from a table, `needs()` says that all of it is right, for example with `CODES_RIGHT` or
+  `ENTRIES_RIGHT` from [clean.h](../native/proofs/memory/clean.h). Read it with a small function like
+  `code_at()`, which has "Proof: choose". Whoever fills the table promises the same.
+- To add several codes at once, promise the same bits as one after the other, like
+  `deflate_four()`, and plant a mistake in `check-writers.mjs`.
+- JPEG values are only tested: `native/test/run.sh` stops at each wrong one.
+- Then run `prove.mjs --file FILE.c` and `check-writers.mjs`. If a proof is slow, try "cases",
+  "z3" or "no-tables".
 
 ## Tests
 
