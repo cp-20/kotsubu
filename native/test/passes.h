@@ -10,7 +10,8 @@ typedef struct {
 	unsigned long long passes;
 } LoopCount;
 
-enum { ONE_LOOP, ONE_COPY, FEW_BYTES };
+/* These names expand at the call site, alongside the codec's own macros. */
+enum { PASS_LOOP, PASS_COPY, PASS_FEW_BYTES };
 
 /* The linker puts all of them behind each other, also those of loops that never run. */
 #define NEW_COUNT(kind) ({ \
@@ -29,11 +30,11 @@ count_passes(LoopCount *here, unsigned long long passes)
  *
  * LOOP() stands in front of the body. It has an else, so that one behind the loop belongs to
  * what is in front of the loop. What it promises is only for the proofs. */
-#define LOOP(...) if (count_passes(NEW_COUNT(ONE_LOOP), 1)) {} else
+#define LOOP(...) if (count_passes(NEW_COUNT(PASS_LOOP), 1)) {} else
 
 /* ---- Bytes ---- */
 
-#define COUNT_COPY(n) NEW_COUNT(__builtin_choose_expr(__builtin_constant_p(n), (n), 1 << 20) <= 1024 ? FEW_BYTES : ONE_COPY)
+#define COUNT_COPY(n) NEW_COUNT(__builtin_choose_expr(__builtin_constant_p(n), (n), 1 << 20) <= 1024 ? PASS_FEW_BYTES : PASS_COPY)
 
 static inline void
 count_copied(LoopCount *here, size_t n)
