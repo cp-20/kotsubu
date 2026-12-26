@@ -599,6 +599,25 @@ PROMISE(needs(SMALL && choose(k, other)) writes() gives(whichever(other, 2000, n
 {
 }
 
+/* The arbitrary number can also be an element of an array. */
+extern int several[2];
+extern const int anything_several;
+/* Proof: choose */
+int
+good_element(int i)
+PROMISE(needs(i >= 0 && i < 2000 && whichever(several[1], 2000, numbers[several[1]] < 4) && choose(several[1], i)) writes() gives(returned < 4))
+{
+	return numbers[i];
+}
+
+/* This is only true for the chosen one.
+ * Proof: choose */
+void
+bad_element(int i)
+PROMISE(needs(i >= 0 && i < 2000 && choose(several[1], i)) writes() gives(several[1] == i))
+{
+}
+
 /* Not all of them are small after the second write. */
 int
 bad_table_user(int i)
@@ -1504,4 +1523,54 @@ good_png_slide(uint8_t *p, size_t n, size_t by)
 PNG_SLIDE(p, n, by)
 {
 	memmove(p, p + by, n);
+}
+
+/* ---- Closed facts ---- */
+
+static int half, held[64];
+#ifdef CLOSED_TABLES
+static _Bool held_say;
+#endif
+#define HELD_RIGHT CLOSED(held_say, whichever(k, 64, held[k] < 4))
+
+void
+good_holding(int i)
+PROMISE(needs(i >= 0 && i < 64 && HELD_RIGHT) writes(half HIDDEN(held) ALSO(held_say)) gives(HELD_RIGHT))
+{
+	held[i] = 3;
+}
+
+/* Proof: closed-tables */
+void
+good_closed(int i)
+PROMISE(needs(i >= 0 && i < 63 && HELD_RIGHT) writes(half HIDDEN(held) ALSO(held_say)) gives(HELD_RIGHT))
+{
+	good_holding(i);
+	good_holding(i + 1);
+}
+
+void
+good_spoiling(int i)
+PROMISE(needs(i >= 0 && i < 64) writes(half HIDDEN(held)))
+{
+	held[i] = 4;
+}
+
+/* The list of changes above doesn't say that this isn't true any more.
+ * Proof: closed-tables */
+void
+bad_closed(int i)
+PROMISE(needs(i >= 0 && i < 64 && HELD_RIGHT) writes(half HIDDEN(held) ALSO(held_say)) gives(HELD_RIGHT))
+{
+	good_spoiling(i);
+}
+
+/* It would still have the number from before.
+ * Proof: closed-tables */
+int
+bad_hidden(int i)
+PROMISE(needs(i >= 0 && i < 64 && held[0] == 1) writes(half HIDDEN(held)) gives(returned == 1))
+{
+	good_spoiling(i);
+	return held[0];
 }

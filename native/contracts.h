@@ -35,7 +35,9 @@
 #define entered(...) __CPROVER_loop_entry(__VA_ARGS__)
 /* This many bytes, which don't overlap with those of another argument */
 #define object(p, size) __CPROVER_is_fresh(p, size)
-/* All bytes of the object that p points into, or this many from there on */
+/* All bytes of the object that p points into, or this many from there on. An array or a structure
+ * of the file itself can be in writes() with only its name. That is much less work for the solver,
+ * which would look for the object otherwise. */
 #define whole(p) __CPROVER_object_whole(p)
 #define bytes(p, size) __CPROVER_object_upto(p, size)
 /* In writes(): all bytes from p up to the end of its object. Those before p stay. */
@@ -80,7 +82,8 @@
 #define every(i, n, ...) __CPROVER_forall { int i; (0 <= i && i < (n)) ==> (__VA_ARGS__) }
 /* The same for a large table. A proof only looks at one i. That can be any
  * number, and it stays the same. What is proven for that one is true for all
- * of them, so this may not be negated. anything(i) declares it before. */
+ * of them, so this may not be negated. anything(i) declares it before. An array
+ * of such numbers needs its own declaration, and anything_i as well. */
 #define whichever(i, n, ...) (i < 0 || i >= (n) || (__VA_ARGS__))
 #define anything(i) extern int i; extern const int anything_##i
 /* For functions that look something up in such a table, in needs(): their own
@@ -89,11 +92,34 @@
  * function, and gives() can't say something about i, but about other numbers
  * from anything(). x can depend on these. */
 #ifdef CHOOSE
-#define choose(i, x) (i == (int) (x))
+/* Only for the numbers of this promise. prove.mjs defines CHOSEN_i as "~," for them. For an element
+ * i[1] of an array, the [1] stays behind that comma. */
+#define choose(i, x) CHOICE(CHOSEN_##i, (i == (int) (x)), 1, )
+#define CHOICE(...) CHOICE_(__VA_ARGS__)
+#define CHOICE_(a, b, c, ...) c
 #else
 /* prove.mjs reads here which number that is. */
 extern const int chosen_number;
 #define choose(i, x) (sizeof(chosen_number + (i)) > 0)
+#endif
+/* Many functions don't look into a table, they only pass on that it is right. With the option
+ * "closed-tables", their proofs just see whether that is true: the variable `says`, which is any
+ * _Bool. So these proofs are right for any fact. Everything that changes a table can also change what
+ * is true about it, so each list of changes with something that a fact is about has ALSO() for it.
+ * Such a list doesn't have what is in HIDDEN() then, which is the most work for the solver. So these
+ * proofs can't read that. prove.mjs makes sure of both. */
+#ifdef CLOSED_TABLES
+#ifdef NAME_FACTS
+#define CLOSED(says, ...) fact_about(says, __VA_ARGS__)
+#else
+#define CLOSED(says, ...) says
+#endif
+#define ALSO(says) , says
+#define HIDDEN(...)
+#else
+#define CLOSED(says, ...) (__VA_ARGS__)
+#define ALSO(says)
+#define HIDDEN(...) , __VA_ARGS__
 #endif
 /* p is somewhere from low to high in the same object. */
 #define within(low, p, high) __CPROVER_pointer_in_range_dfcc(low, p, high)

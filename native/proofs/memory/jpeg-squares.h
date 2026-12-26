@@ -186,7 +186,7 @@ PROMISE(
 }
 
 /* What is right for any window is right for the next one. Proof: choose; no-tables */
-#define CHOOSE_REST(r, any, said) choose((any)[r], (said)[r])
+#define CHOOSE_REST(r, any, said) choose(any[r], (said)[r])
 static void
 says_skip_entry(const uint16_t *t, const Codes *c)
 PROMISE(
