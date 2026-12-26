@@ -197,7 +197,7 @@ lzw_says(void)
 #define LZW_COPIED(out, to, from, size) (any_pixel < 0 || (uint32_t) any_pixel < (to) || (uint32_t) any_pixel - (to) >= (size) || any_source < 0 || \
 	(uint32_t) any_source != (from) + ((uint32_t) any_pixel - (to)) || (out)[any_pixel] == (out)[any_source])
 /* The program has these arguments of lzw_decode(). */
-#define LZW_BEGAN(bits, count) (said.clear == 1u << (bits) && said.first == (bits) + 1 && said.end == LZW_FRONT + (uint32_t) (count))
+#define LZW_BEGAN(bits, count) ((bits) <= LZW_INDEX && said.clear == 1u << (bits) && said.first == (bits) + 1 && said.end == LZW_FRONT + (uint32_t) (count))
 /* It has read this file and no other one. */
 #define LZW_FILE(data_, file_) (said.data == LZW_WHERE(data_) && said.file == (uint32_t) (file_))
 /* Each byte of the data stands in the sub-blocks of this file. */
