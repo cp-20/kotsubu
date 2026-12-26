@@ -36,6 +36,13 @@ const programs = [
     { source: "bmp.c", target: "BmpFollowed.lean", space: "Kotsubu.Spec.Bmp.Followed", what: "bitmap.h", functions: /^bitmap_says_/ },
 ];
 
+/** What CBMC prints. Most of it are the spaces in front of its lines, and with them it can be longer than any string. */
+function parsed(output) {
+    const decoder = new TextDecoder(), parts = [];
+    for (let at = 0; at < output.length; at += 2 ** 24) parts.push(decoder.decode(output.subarray(at, at + 2 ** 24), { stream: true }).replace(/\n +/g, "\n"));
+    return JSON.parse(parts.join("") + decoder.decode());
+}
+
 /** The table of symbols of a C file, as CBMC reads it. If that of a whole reader is too large for JSON.parse(), the source can be the header with
  *  the program. It needs the macro that shows it, and the names of functions, because CBMC only keeps what something `uses`. */
 function symbolsOf(source, { knows, uses }) {
@@ -44,7 +51,7 @@ function symbolsOf(source, { knows, uses }) {
         const file = uses ? join(folder, "program.c") : resolve(native, source);
         if (uses) writeFileSync(file, `#define ${knows}\n#include "${source}"\nvoid uses(void) { ${uses.map(f => `(void) ${f};`).join(" ")} }\n`);
         execFileSync("goto-cc", ["-E", "-Werror", "-DCBMC", "-DNDEBUG", "-DPRODUCTS", "-std=gnu11", "-include", join(here, "wasm32.h"), "-I", here, "-I", native, file, "-o", out]);
-        return JSON.parse(execFileSync("cbmc", ["--show-symbol-table", "--json-ui", out], { maxBuffer: 2 ** 30 })).find(x => x.symbolTable).symbolTable;
+        return parsed(execFileSync("cbmc", ["--show-symbol-table", "--json-ui", out], { maxBuffer: Infinity })).find(x => x.symbolTable).symbolTable;
     } finally {
         rmSync(folder, { recursive: true });
     }
