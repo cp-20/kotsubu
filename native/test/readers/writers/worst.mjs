@@ -3,10 +3,18 @@ import { readFileSync } from "node:fs";
 import sharp from "sharp";
 import { apngOf } from "../../../../test/inputs.mjs";
 import * as png from "./png.mjs";
-import { anim, anmf, Bits, chunk, Code, flags, normal, only, riff, vp8x, withGroups } from "./webp.mjs";
+import { anim, anmf, Bits, chunk, Code, flags, normal, only, riff, vp8x, withBits, withGroups } from "./webp.mjs";
 import { chance, many } from "../sources.mjs";
 
 /* ---- Lossless WebP ---- */
+
+// Every code has just one symbol. The transform still has to visit all the pixels, either to
+// look up their colors or to predict each one from the four around it (mode 10).
+function oneTransform(colors) {
+    const codes = green => [green, 0, 0, 255, 0].flatMap(symbol => only(symbol));
+    const transform = colors ? [[3, 2], [colors - 1, 8]] : [[0, 2], [5, 3]];
+    return withBits(1088, 1024, [1, 1], ...transform, [0, 1], ...codes(colors ? 1 : 10), [0, 3], ...codes(1));
+}
 
 // A lossless picture whose tiles of 4 × 4 pixels have these groups of codes. The codes of a group are as long as possible, and
 // a copy of four pixels only takes a single bit.
@@ -79,6 +87,16 @@ export function framesWithLargeCodes(count, more, mixed) {
 }
 
 /* ---- PNG ---- */
+
+// Nonzero differences keep the chains going. Alternating filters prevent decoding two rows
+// together. With short blocks, the reader also builds many tables of lengths and distances.
+function filteredRows(type, filters, short = false) {
+    const w = 768, h = 512, stride = w * png.samplesIn[type] + 1;
+    const rows = short ? chance(1).noise(h * stride).map(x => x % 4) : Buffer.alloc(h * stride, 11);
+    for (let y = 0; y < h; y++) rows[y * stride] = filters[y % filters.length];
+    const data = png.compress(rows, short ? { level: 1, memLevel: 1 } : {});
+    return png.pack([png.ihdr(w, h, 8, type), ["IDAT", data], png.iend]);
+}
 
 // A black gray picture with 1000 columns. Each of its bytes has a block with codes of its own.
 export function blocksForBytes(h) {
@@ -370,6 +388,14 @@ export function worstFiles(largest = false) {
         "webp: frames with large codes": [() => framesWithLargeCodes(...size([100, 5], [1000, 280]))],
         "webp: frames with large codes of several lengths": [() => framesWithLargeCodes(...size([100, 2], [1000, 33]), true)],
         "webp: lossy noise": [() => noise(size(512, 1750)).webp({ quality: 100, effort: 0 }).toBuffer()],
+        "webp: four colors": [() => oneTransform(4)],
+        "webp: 64 colors": [() => oneTransform(64)],
+        "webp: predictions from four neighbors": [() => oneTransform(0)],
+        "png: Sub in short blocks": [() => filteredRows(6, [1], true)],
+        "png: Up": [() => filteredRows(6, [2])],
+        "png: Paeth in pairs": [() => filteredRows(6, [4])],
+        "png: Average and Paeth in turns": [() => filteredRows(6, [3, 4])],
+        "png: Average on gray samples": [() => filteredRows(0, [3])],
         "png: a block for each byte": [() => blocksForBytes(size(100, 700))],
         "png: a large color profile": [largeProfile],
         "png: tiny frames with gamma correction": [() => apngOf(1, 1, {
