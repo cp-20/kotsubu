@@ -144,7 +144,7 @@ deflate-blocks.c
     make_header 3: 0.0625 result + 2048 frames + 65536
     make_header 4: 65536
     make_header 5: 65536
-    make_header 6: 256 result + 65536
+    make_header 6: 0.0625 result + 2048 frames + 65536
     make_header 7: 65536
     make_header 8: 65536
     make_pairs 1: 65536

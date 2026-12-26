@@ -654,23 +654,22 @@ PROMISE(
 		keeps(i >= 0 && i <= n && h->count >= 0 && h->count <= i && RUNS_RIGHT(h, h->count))
 		lessens(n - i)
 	) {
-		const int length = all[i] % AGAIN;
+		const int length = all[i] % AGAIN, most = length ? 6 : 138; /* for one symbol */
 		int same = 1, symbol = length, extra = 0;
 		/* A small block can leave most of the alphabet unused. */
 		if (!length)
-			while (i + same + 16 <= n && !wasm_v128_any_true(wasm_v128_load(all + i + same)))
+			while (same < most && i + same + 16 <= n && !wasm_v128_any_true(wasm_v128_load(all + i + same)))
 			LOOP(writes(same) keeps(same > 0 && same <= n - i) lessens(n - same))
 				same += 16;
-		while (i + same < n && all[i + same] == length)
-		LOOP(writes(same) keeps(same >= 1 && same <= n - i) lessens(n - i - same))
+		while (same < most && i + same < n && all[i + same] == length)
+		LOOP(writes(same) keeps(same >= 1 && same <= n - i && (!length || same <= most)) lessens(n - i - same))
 			same++;
 		if (!length && same >= 3) {
-			same = same < 138 ? same : 138;
+			same = same < most ? same : most;
 			symbol = same < 11 ? ZERO_RUN : LONG_ZERO_RUN;
 			extra = same - (same < 11 ? 3 : 11);
 		}
 		else if (i && all[i - 1] == length && same >= 3) {
-			same = same < 6 ? same : 6;
 			symbol = AGAIN;
 			extra = same - 3;
 		}
