@@ -40,7 +40,8 @@ enum { SECOND = 1 << 6, STOP = 1 << 7 };      /* the end of the block, or no cod
 enum { RARE = 1 << 6, WORDS = 1 << 7, END = 1 << 8, LONG = 2 << 8, KINDS = 3 << 8 };
 
 /* The tables for the current block of one reader. A fixed address makes each
- * look-up faster. */
+ * look-up faster. An owner of tokens means that the last reader left the
+ * tables of the fixed code ready for the next one. */
 static const void *owner;
 static uint64_t tokens[(1 << TOKEN_BITS) + 2] __attribute__((aligned(16)));
 static uint32_t distance_table[1 << DISTANCE_BITS], litlen_more[LITLEN_ROOM], distance_more[DISTANCE_ROOM];
@@ -125,7 +126,7 @@ void
 zlib_free(ZlibReader *z)
 {
 	if (owner == z)
-		owner = NULL;
+		owner = z->litlen == ZLIB_LITLEN ? tokens : NULL;
 	free(z->kept);
 	free(z);
 }
@@ -134,7 +135,7 @@ void
 zlib_restart(ZlibReader *z)
 {
 	if (owner == z)
-		owner = NULL;
+		owner = z->litlen == ZLIB_LITLEN ? tokens : NULL;
 	memset(&z->at, 0, sizeof(ZlibReader) - offsetof(ZlibReader, at));
 	z->waits = 1;
 }
@@ -682,12 +683,17 @@ SECOND_TABLE(litlen, SYMBOLS, TOKEN_BITS, LITLEN_ROOM, TOKENS_UP_TO, LITLEN_MORE
 static int
 own_tables(const ZlibReader *z)
 PROMISE(
-	needs(object(z, sizeof(ZlibReader)) && ZLIB_SIZES(z))
+	needs(object(z, sizeof(ZlibReader)) && ZLIB_SIZES(z) && ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
 	gives(ZLIB_TABLES_RIGHT)
 	gives(returned ? owner == z : owner == NULL)
 )
 {
+	/* A dynamic code has at most 286 symbols. Only the fixed one has 288. */
+	if (owner == tokens && z->litlen == ZLIB_LITLEN) {
+		owner = z;
+		return 1;
+	}
 	owner = NULL;
 	reach = 0;
 	litlen_size = distance_size = 0;
