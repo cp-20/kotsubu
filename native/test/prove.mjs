@@ -840,11 +840,13 @@ class Proven {
 
 /** The ways that these proofs go */
 async function waysOfAll(proofs) {
-    const ways = [];
+    const ways = [], refused = [];
     for await (const [, answer] of answers(import.meta.url, proofs.map(({ number }) => ({ kind: "ways", number })), directory)) {
-        if (answer.refused) stop(answer.refused);
-        ways.push(...answer.ways);
+        if (answer.refused) refused.push(answer.refused);
+        else ways.push(...answer.ways);
     }
+    // All at once: this takes minutes.
+    if (refused.length) stop(refused.join("\n"));
     return ways;
 }
 
