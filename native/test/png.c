@@ -661,6 +661,45 @@ check_unusual_files(void)
 	expect("a frame, but no animation", end(CONTROL(RGB(8)), 0), 0, PLAIN(8));
 }
 
+/* All readers share the levels for a gamma value. So two files that arrive at the same time
+ * have to get the right ones again and again. */
+static void
+check_two_readers(void)
+{
+	static const struct { uint32_t gamma; int type, depth; } kinds[] = {
+		{ 0, 2, 8 }, { 100000, 2, 8 }, { 100000, 2, 16 }, { 20000, 2, 8 }, { 20000, 0, 16 }, { 1000, 6, 16 }, { 30000, 0, 4 },
+	};
+	const int count = sizeof(kinds) / sizeof(*kinds);
+	for (int i = 0; i < count * count; i++) {
+		File f[2];
+		Image img[2] = { 0 };
+		PngReader *reader[2];
+		int status[2] = { PNG_MORE, PNG_MORE };
+		for (int k = 0; k < 2; k++) {
+			const int j = k ? i / count : i % count;
+			const File head = start(kinds[j].type, kinds[j].depth);
+			f[k] = end(kinds[j].gamma ? with_gamma(head, kinds[j].gamma) : head, 0);
+			reader[k] = png_reader_new();
+		}
+		for (size_t have = 8; status[0] == PNG_MORE || status[1] == PNG_MORE; have += 5)
+			for (int k = 0; k < 2; k++) {
+				if (status[k] != PNG_MORE)
+					continue;
+				img[k].src = f[k].data;
+				img[k].len = have < f[k].size ? have : f[k].size;
+				status[k] = png_reader_push(reader[k], &img[k], have >= f[k].size);
+			}
+		for (int k = 0; k < 2; k++) {
+			Reference r = reference(f[k].data, f[k].size);
+			if (status[k] || memcmp(img[k].frame, r.pixels, 4 * W * H))
+				fail("two readers at the same time, %d: the picture %d is wrong", i, k);
+			free(r.pixels);
+			png_reader_free(reader[k]);
+			release(&img[k]);
+		}
+	}
+}
+
 /* Long runs of zeros, with changes on either side of a group of 16.
  * Check single rows and pairs, also when the ring wraps around. */
 static void
@@ -742,6 +781,7 @@ main(int argc, char **argv)
 	const int n = rounds(argc, argv, 800);
 	check_unusual_files();
 	check_flat_rows();
+	check_two_readers();
 	check_all_samples();
 	for (int i = 0; i < n; i++) {
 		char name[100];

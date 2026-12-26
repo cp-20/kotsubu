@@ -43,7 +43,7 @@ typedef struct PngReader {
 	int resizing;                  /* because the resizer takes them as they arrive */
 
 	/* The decompressed bytes. Those before `row` are only history. */
-	uint8_t *levels;               /* of all samples, for a gamma */
+	const uint8_t *levels;         /* of all samples, for a gamma: see own_levels() */
 	ZlibReader *z;
 	uint8_t *window;
 	size_t end;
@@ -235,7 +235,7 @@ typedef struct PngReader {
 
 /* Its memory at any time */
 #define PNG_OWNED(r) (((r)->z == NULL || (object((r)->z, sizeof(ZlibReader)) && object((r)->z->kept, ZLIB_KEPT + ZLIB_STEP))) && \
-	OWNED((r)->levels) && OWNED((r)->window) && OWNED((r)->zeros) && OWNED((r)->lines) && OWNED((r)->pixels) && OWNED((r)->canvas))
+	OWNED((r)->window) && OWNED((r)->zeros) && OWNED((r)->lines) && OWNED((r)->pixels) && OWNED((r)->canvas))
 
 /* What each step changes: the chunks in front of the image data, */
 #define PNG_INFO_CHANGES(r) PNG_PART_OF(r, w, orientation)
@@ -254,6 +254,12 @@ typedef struct PngReader {
 	(f) != NULL && (f)->line != NULL: whole((f)->line); (f) != NULL && (f)->held != NULL: whole((f)->held); \
 	(f) != NULL && (f)->sums != NULL: whole((f)->sums); (f) != NULL && (f)->wide != NULL: whole((f)->wide); \
 	(f) != NULL && (f)->kept != NULL: whole((f)->kept)
+
+/* All readers share the table for a gamma. Only png-reader.c can see and change it, so
+ * only its own proofs need to know that. */
+#ifndef PNG_SHARED
+#define PNG_SHARED
+#endif
 
 /* ---- Functions ---- */
 
@@ -276,7 +282,7 @@ void png_reader_free(PngReader *r)
 PROMISE(
 	needs(r == NULL || (object(r, sizeof(PngReader)) && PNG_OWNED(r)))
 	writes(heap; r != NULL: pointer(r->levels), pointer(r->z), pointer(r->window), pointer(r->zeros), pointer(r->lines), pointer(r->pixels), pointer(r->canvas))
-	frees(r != NULL: r, r->levels, r->window, r->zeros, r->lines, r->pixels, r->canvas; r != NULL && r->z != NULL: r->z, r->z->kept)
+	frees(r != NULL: r, r->window, r->zeros, r->lines, r->pixels, r->canvas; r != NULL && r->z != NULL: r->z, r->z->kept)
 );
 
 /* Continue with what was added to img->src since the last time. It has to
@@ -298,6 +304,7 @@ PROMISE(
 	needs(!PNG_FIRST || PROFILE(img->profile))
 	PNG_STARTED(needs, r, !PNG_FIRST)
 	PNG_RESULT(needs, r, img, !PNG_FIRST)
+	writes(PNG_SHARED)
 	writes(r->pos, r->fed, heap;
 		PNG_FIRST: PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r);
 		PNG_FIRST || !r->resizing: PNG_ENDS(r, img);

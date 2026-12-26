@@ -1,3 +1,10 @@
+#include <stdint.h>
+/* The levels of all samples for the last gamma, and which one that was */
+static uint8_t shared_levels[65536];
+static int shared_gamma, shared_largest;
+/* Tests can include the header before. */
+#undef PNG_SHARED
+#define PNG_SHARED whole(shared_levels), shared_gamma, shared_largest
 #include "png-reader.h"
 #include <math.h>
 #include <stdlib.h>
@@ -57,20 +64,20 @@ free_rows(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_OWNED(r))
 	writes(pointer(r->levels), pointer(r->z), pointer(r->window), pointer(r->zeros), pointer(r->lines), pointer(r->pixels), pointer(r->canvas), heap)
-	frees(r->levels, r->window, r->zeros, r->lines, r->pixels, r->canvas; r->z != NULL: r->z, r->z->kept)
+	frees(r->window, r->zeros, r->lines, r->pixels, r->canvas; r->z != NULL: r->z, r->z->kept)
 	gives(NO_ROWS(r))
 )
 {
 	if (r->z)
 		zlib_free(r->z);
-	free(r->levels);
 	free(r->window);
 	free(r->zeros);
 	free(r->lines);
 	free(r->pixels);
 	free(r->canvas);
 	r->z = NULL;
-	r->levels = r->window = r->zeros = r->lines = r->pixels = r->canvas = NULL;
+	r->levels = NULL;
+	r->window = r->zeros = r->lines = r->pixels = r->canvas = NULL;
 }
 
 void
@@ -852,24 +859,35 @@ PROMISE(
 	}
 }
 
-/* Get the table for this picture, and correct the colors in the other one. */
-static int
-start_levels(PngReader *r)
+/* Make the shared levels right for this picture. All frames of an animation need the same
+ * ones, but another reader can have changed them since the last part of a file. */
+static void
+own_levels(const PngReader *r)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->levels == NULL && r->gamma >= 1000)
-	writes(pointer(r->levels), bytes(r->table, sizeof(r->table)), heap)
-	gives(returned ? points(r->levels, NULL) : object(r->levels, PNG_LEVEL_COUNT(r)))
+	needs(object(r, sizeof(PngReader)))
+	writes(PNG_SHARED)
 )
 {
 	const int largest = r->depth == 16 ? 65535 : 255;
-	if (!(r->levels = malloc(largest + 1)))
-		return 413;
+	if (shared_gamma == r->gamma && shared_largest == largest)
+		return;
+	shared_gamma = r->gamma;
+	shared_largest = largest;
 	/* Usual screens show samples with the power 2.2. */
-	gamma_levels(r->levels, largest, 100000 / (r->gamma * 2.2));
+	gamma_levels(shared_levels, largest, 100000 / (r->gamma * 2.2));
+}
+
+/* Correct the colors of the pixels in the table. */
+static void
+correct_table(PngReader *r)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r))
+	writes(bytes(r->table, sizeof(r->table)))
+)
+{
 	for (int i = 0; i < r->entries; i++)
 	COUNTS(i, r->entries, bytes(r->table, sizeof(r->table)))
-		r->table[i] = corrected(r->levels, r->table[i]);
-	return 0;
+		r->table[i] = corrected(shared_levels, r->table[i]);
 }
 
 /* ---- Rows ---- */
@@ -1668,7 +1686,7 @@ PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && r->full_w == r->w)
 	needs(r->h >= 1 && r->h <= 8192 && r->full_h == r->h && r->row == 0 && r->out == 0 && r->y == 0 && r->ring == (r->resizing || r->interlaced))
 	needs(NO_ROWS(r) && (!r->gamma || r->gamma >= 1000))
-	writes(r->w, r->h, r->stride, PNG_BEGINS(r), heap)
+	writes(r->w, r->h, r->stride, PNG_BEGINS(r), PNG_SHARED, heap)
 	gives(r->row == 0 && r->out == 0 && r->y == 0 && (!returned || NO_ROWS(r)))
 	gives(returned || r->left >= r->stride)
 	gives(r->w >= 1 && r->w <= 8192 && r->h >= 1 && r->h <= 8192)
@@ -1694,8 +1712,11 @@ PROMISE(
 		size = picture_size(r->w, r->h) + SLACK;
 		r->last = size - SLACK - r->pixel_stride;
 	}
-	if (r->gamma && start_levels(r))
-		return 413;
+	if (r->gamma) {
+		own_levels(r);
+		correct_table(r);
+		r->levels = shared_levels;
+	}
 	r->z = zlib_new();
 	r->window = malloc(r->end + ZLIB_SLACK);
 	r->zeros = calloc(1, 4 * r->w + SLACK);
@@ -1816,7 +1837,7 @@ PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_NOTHING(r))
 	needs(object(img, sizeof(Image)) && IMAGE_EMPTY(img) && img->len <= 1 << 28 && object(img->src, img->len))
 	needs(PROFILE(img->profile))
-	writes(r->pos, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), img->kernel, pointer(img->frame), pointer(img->filter), heap)
+	writes(r->pos, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), PNG_SHARED, img->kernel, pointer(img->frame), pointer(img->filter), heap)
 	gives(r->pos <= 1 << 28 && (returned ? PNG_NOTHING(r) && points(img->frame, NULL) && points(img->filter, NULL) : r->pixels != NULL))
 	gives(returned || (r->y == 0 && r->pos + 12 <= img->len && PNG_IS_DATA(img->src + r->pos)))
 	gives(PROFILE_THEN(img->profile))
@@ -2307,8 +2328,11 @@ PROMISE(
 int
 png_reader_push(PngReader *r, Image *img, int whole)
 {
-	if (r->z)
+	if (r->z) {
+		if (r->levels)
+			own_levels(r);
 		return read_rows(r, img, whole);
+	}
 	const int status = start(r, img, whole);
 	return status ? status : read_rows(r, img, whole);
 }

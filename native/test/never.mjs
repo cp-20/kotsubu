@@ -176,7 +176,7 @@ export const TESTED = [
     ["start_rows", PICTURES, [
         "false: (i32.gt_u (local.tee $ (i32.add (select (i32.const 32768) (local.get $) (i32.le_u (local.get * (i32.const 65536))) (local.get $))",
         "false: (i32.eqz (i32.load offset=24 (local.get $)))",
-        "false: (i32.eqz (local.tee $ (i32.load offset=40 (local.get $))))",
+        "true: (local.tee $ (i32.load offset=40 (local.get $)))",
         "true: (local.tee $ (i32.load offset=24 (local.get $)))",
         "false: (local.tee $ (i32.load offset=1180 (local.get $)))",
         "true: (i32.eqz (i32.load offset=1184 (local.get $)))",
