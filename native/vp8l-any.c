@@ -2418,6 +2418,10 @@ PROMISE(
 	if (n > VP8L_COLORS && l.all) {
 		if (!l.fresh && photo <= 100)
 			return (Choice) { CACHE_BITS, ROW_GRADIENT };
+		/* Along a circle the color changes often, but is usually
+		 * already in the cache from another part of the same ring. */
+		if (l.fresh * 2 > l.all && l.known * 4 > l.fresh * 3 && drawing > 2 * photo)
+			return (Choice) { CACHE_BITS, ROW_GRADIENT };
 		if (drawing > 4 * photo && l.fresh * 16 > l.all && l.known * 2 < l.fresh)
 			return (Choice) { CACHE_BITS, l.fresh == l.all ? ROW_GRADIENT : GRADIENT };
 	}

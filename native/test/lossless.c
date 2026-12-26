@@ -378,8 +378,8 @@ check_photos(int count)
 /* The colors can all be different even if the errors repeat. Only the edges
  * have errors in the first picture. Rounding leaves a pattern in the second.
  * In the third the estimate of bits for a drawing needs more than 32 bits.
- * Four vary in only one direction, with or without a palette. The last
- * has random dither, so the search can stop after a few rows. */
+ * Four vary in only one direction, with or without a palette. Then a
+ * slope with random dither, and a radial one whose colors often repeat. */
 static void
 check_gradients(int count)
 {
@@ -387,7 +387,7 @@ check_gradients(int count)
 		{ 256, 256, 128 }, { 321, 193, 700 }, { 7800, 31, 4096 },
 		{ 513, 257, 384 }, { 257, 513, 512 },
 		{ 256, 256, 128 }, { 256, 256, 128 },
-		{ 256, 256, 16384 },
+		{ 256, 256, 16384 }, { 320, 240, 20000 },
 	};
 	enum { SIDE = 400, EXAMPLES = sizeof(examples) / sizeof(*examples) };
 	for (int i = 0; i < count; i++) {
@@ -417,6 +417,12 @@ check_gradients(int count)
 					r = i == 5 ? x : 80, g = i == 6 ? y : 80, b = 101;
 				else if (i == 7)
 					r = x, g = y, b = 101 + some(2);
+				else if (i == 8) {
+					const double t = hypot(x - 150, y - 120);
+					r = t + 0.5;
+					g = 230.5 - 0.8 * t;
+					b = 0.5 * t + 0.5;
+				}
 				else if (kind == 0)
 					b = 0;
 				else if (kind == 1)
