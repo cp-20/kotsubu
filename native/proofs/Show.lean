@@ -3,6 +3,7 @@ import Spec.Strict
 import Spec.Pieces
 import Spec.LzwPlaces
 import Spec.Vp8Places
+import Spec.GifPlaces
 
 /-! # What is in a file, as JSON
 
@@ -26,7 +27,13 @@ prints what a decoder knows after each LZW code, for native/test/readers/lzw.mjs
 
     lake exe show --vp8 FILE...
 
-prints what it knows after the levels of a macroblock, for native/test/readers/vp8-levels.mjs. -/
+prints what it knows after the levels of a macroblock, for native/test/readers/vp8-levels.mjs.
+
+    lake exe show --gif COLUMN ROW BYTE FILE...
+
+prints what a decoder knows about a GIF file after each block, and about this byte of the
+data of each image, and this pixel. If the file is valid, all pixels are compared with the
+definition. This is for native/test/readers/gif.mjs. -/
 
 open Kotsubu.Spec
 
@@ -139,11 +146,64 @@ def showLevels (file : File) : IO Unit := do
   let full := String.join ((List.range 25).map fun i => if f.full i then "1" else "0")
   IO.println s!"{status} {f.coder.bit} {f.coder.range} {f.coder.value} {full} {f.levels (byte 1) (byte 2)}"
 
+/-- The name of a value without those of its type -/
+def short [Repr α] (value : α) : String := ((reprStr value).splitOn ".").getLast!
+
+/-- What Spec/GifPlaces.lean says about a file. An image has its indices from the definition. -/
+partial def showPlaces (x y byte : Nat) (f : File) : IO Unit := do
+  let movie := (readGif f).toOption
+  let screens := (movie.map GifPlaces.shown).getD []
+  let rec joined (j : GifPlaces.Join) : GifPlaces.Join := if j.ended then j else joined (j.step f)
+  let rec go (s : GifPlaces.Walk) (seen : GifPlaces.Pixel) (all : List (Nat × GifPlaces.Pixel)) : IO GifPlaces.Walk := do
+    if s.status = .ended ∨ s.status = .damaged then return s
+    if let some m := movie then
+      if s.status = .block ∧ s.images < m.steps.length ∧ ¬(s.at + 12 ≤ f.size ∧ (Places.at0 f s.at = 0x21 ∨ Places.at0 f s.at = 0x2c)) then
+        IO.println "WRONG: no other image"
+    let next := s.step f
+    let (c, i) := (next.image.control, next.image)
+    let control (c : Gif.Control) := s!"{(c.transparent.map toString).getD "-"} {short c.after} {c.delay}"
+    IO.println s!"{short next.status} {next.at} {control next.control} {next.images} {next.plays}"
+    if s.status = .block ∧ next.status = .image then
+      let j := joined { «at» := i.data }
+      IO.println s!"image {control c} {i.place.x} {i.place.y} {i.place.w} {i.place.h} {i.interlaced} {i.table} {i.colors} {i.bits} {i.data}"
+      IO.println s!"data {j.at} {j.size} {if byte < j.size then j.source byte else 0}"
+    if s.images = next.images then go next seen all else
+    let r := s.image.place
+    let j := joined { «at» := s.image.data }
+    -- Files with screens that take too long are not for this.
+    let few := r.w * r.h < 2 ^ 20
+    let some indices := if !few then none else (lzw s.image.bits ⟨.ofFn fun k : Fin j.size => f.get! (j.source k)⟩ (r.w * r.h)).toOption
+      | IO.println "no indices"; return next
+    let output (p : Nat) : Nat := indices[p - Places.front]!
+    let seen := seen.draw f s.image output x y
+    IO.println s!"pixel {seen.shown} {seen.below}"
+    let all := all.map fun (p, pixel) => (p, pixel.draw f s.image output (p % 2 ^ 16) (p / 2 ^ 16))
+    if let some m := movie then
+      let some step := m.steps[s.images]? | IO.println "WRONG: another image"
+      let some screen := screens[s.images]? | IO.println "WRONG: no screen"
+      if step.time ≠ 10 * s.image.control.delay then IO.println "WRONG: the time"
+      for (p, pixel) in all do
+        if GifPlaces.number (screen.at (p % 2 ^ 16) (p / 2 ^ 16)) ≠ pixel.shown then IO.println s!"WRONG: pixel {p % 2 ^ 16}, {p / 2 ^ 16}"
+    go next seen all
+  let places := match movie with
+    | some m => (List.range m.h).flatMap fun y => (List.range m.w).map fun x => (2 ^ 16 * y + x, {})
+    | none => []
+  let start := GifPlaces.Walk.start f
+  IO.println s!"{GifPlaces.two f 6} {GifPlaces.two f 8} {short start.status} {start.at} {start.table} {start.colors}"
+  let last ← go start {} places
+  if let some m := movie then
+    if last.status ≠ .ended ∨ last.images ≠ m.steps.length ∨ m.plays ≠ (if last.plays = 0 then none else some last.plays) ∨
+        (m.w, m.h) ≠ (GifPlaces.two f 6, GifPlaces.two f 8) then IO.println "WRONG: the movie"
+    IO.println s!"valid {m.steps.length}"
+  IO.println ""
+
 def main (words : List String) : IO Unit := do
   if let "--lzw" :: names := words then
     return ← names.forM fun name => do showCodes (← IO.FS.readBinFile name)
   if let "--vp8" :: names := words then
     return ← names.forM fun name => do showLevels (← IO.FS.readBinFile name)
+  if let "--gif" :: x :: y :: byte :: names := words then
+    return ← names.forM fun name => do showPlaces x.toNat! y.toNat! byte.toNat! (← IO.FS.readBinFile name)
   let (say, names) : (File → Text) × List String := match words with
     | "--strict" :: names => (fun file => answer (fun () => object []) (strict file), names)
     | "--sure" :: names => (fun file => answer (fun m => number (Request.sure { file } m)) (read file), names)
