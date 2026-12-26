@@ -11,13 +11,14 @@
 /* What the proofs compare a scan with. The compiler sees nothing of it. */
 #ifdef CBMC
 #include "proofs/memory/gif.h"
-#define SCAN_VARIABLES , whole(&walk), walk_from
+#define SCAN_VARIABLES , whole(&walk)
 #else
 #define walk_file(data, size) ((void) 0)
 #define walk_scan(data, size) ((void) 0)
 #define walk_block(data, size) ((void) 0)
+#define walk_end_image(data, size) ((void) 0)
+#define walk_end_extension(label, data, size) ((void) 0)
 #define walk_part(data, size) ((void) 0)
-#define walk_plays(label, size) ((void) 0)
 #endif
 
 #include "codec.h"
@@ -43,9 +44,9 @@ typedef struct {
 	((s)->block != 0x2c || (s)->count < MOST_FRAMES))
 /* The scan is where the walk through the file is, and knows the same, unless the file is damaged. */
 #define SCAN_LOST (walk.status == WALK_DAMAGED)
-#define SCAN_KNOWS(s) (SCAN_LOST || (walk.images == (s)->count && walk.plays == (s)->plays))
+#define SCAN_KNOWS(s) (SCAN_LOST || (walk.scans && walk.images == (s)->count && walk.plays == (s)->plays))
 #define SCAN_STANDS(s) (SCAN_KNOWS(s) && (SCAN_LOST || (walk.at == (s)->pos && \
-	((s)->block ? walk.status == ((s)->block == 0x2c ? WALK_IMAGE : WALK_EXTENSION) && walk_from == (s)->start : walk.status == WALK_BLOCK))))
+	((s)->block ? walk.status == ((s)->block == 0x2c ? WALK_IMAGE : WALK_EXTENSION) && walk.from == (s)->start : walk.status == WALK_BLOCK))))
 #define SCAN_ENDED(s) (SCAN_KNOWS(s) && (SCAN_LOST || walk.status == WALK_ENDED))
 /* It only stops where a valid file never ends, */
 #define SCAN_SHORT(img, s) ((s)->pos >= (img)->len || (!(s)->block && ((img)->src[(s)->pos] == 0x21 ? (s)->pos + 1 == (img)->len : \
@@ -65,9 +66,10 @@ scan_plays(const uint8_t *data, size_t size, GifScan *s)
 PROMISE(
 	needs(size <= GIF_LARGEST && object(data, size) && object(s, sizeof(GifScan)) && s->start < size)
 	needs(WALK_FILE(data, size))
-	needs(SCAN_LOST || (walk.plays == s->plays && walk_from == s->start && walk.status == WALK_EXTENSION))
-	writes(s->plays, walk.plays, walk.status)
-	gives(SCAN_LOST || (walk.plays == s->plays && walk.status == before(walk.status)))
+	needs(SCAN_LOST || (walk.plays == s->plays && walk.from == s->start && walk.status == WALK_EXTENSION && walk.at < size && !data[walk.at]))
+	writes(s->plays, walk.plays, walk.status, walk.at, walk.images)
+	gives(SCAN_LOST || (walk.plays == s->plays && walk.status == WALK_BLOCK && walk.at == before(walk.at) + 1 && walk.images == before(walk.images)))
+	gives(before(walk.status) != WALK_DAMAGED || SCAN_LOST)
 )
 {
 	const uint8_t *const label = data + s->start + 1;
@@ -75,7 +77,7 @@ PROMISE(
 	const int plays = gif_plays(label, rest);
 	if (plays >= 0)
 		s->plays = plays;
-	walk_plays(label, rest);
+	walk_end_extension(label, data, size);
 }
 
 /* Go on behind the data of the current block. Returns 0 if it isn't complete. */
@@ -108,13 +110,14 @@ PROMISE(
 	s->pos = i;
 	if (i >= n)
 		return 0;
-	if (s->block == 0x2c)
+	if (s->block == 0x2c) {
 		s->count++;
+		walk_end_image(p, n);
+	}
 	else {
 		scan_plays(p, n, s);
 		s->restores |= gif_restores(p + s->start + 1, i - s->start - 1);
 	}
-	walk_part(p, n);
 	s->pos++;
 	s->block = 0;
 	return 1;
