@@ -127,18 +127,18 @@ typedef struct Strips {
 /* Rows of blocks have complete pairs of them. */
 #define EVEN(n) ((n) + 1 & ~1)
 #define BLOCK_ROW(s) (8 * EVEN((s)->blocks))
-#define CHUNKS(w) (((w) + CHUNK - 1) / CHUNK)
+#define STRIPS_CHUNKS(w) (((w) + CHUNK - 1) / CHUNK)
 /* The bytes for a new row */
 #define STRIPS_LINE(out_w) (4 * STRIP * (((out_w) + STRIP - 1) / STRIP))
 /* The numbers in a group: four lines for each channel of the 16 pixels, one behind the other */
 #define GROUP_NUMBERS(alpha) ((alpha) ? 4 * 4 * STRIP : 3 * 4 * STRIP)
 /* How many groups a strip can need at a time. The next new row looks at less than 2 * row_pairs lines that are there. Each four of
  * these are a group, but the first one can begin before them, and the last one can have fewer. Up to MOST_LINES / 4 are new. */
-#define ROOM(row_pairs) ((row_pairs) / 2 + 2 + MOST_LINES / 4)
-enum { MOST_GROUPS = ROOM(MOST_PAIRS) };
+#define STRIPS_ROOM(row_pairs) ((row_pairs) / 2 + 2 + MOST_LINES / 4)
+enum { MOST_GROUPS = STRIPS_ROOM(MOST_PAIRS) };
 /* For four rows of w pixels: packed, or with 16 bits */
-#define PACKED_ROOM(w) (12 * PADDED(w))
-#define WIDE_BYTES(w) (4 * 8 * PADDED(w))
+#define STRIPS_PACKED(w) (12 * PADDED(w))
+#define STRIPS_WIDE(w) (4 * 8 * PADDED(w))
 
 /* What the proofs have to know about it. The sizes and the buffers stay the same: */
 #define STRIPS_SIZES(s) ((s)->w >= 1 && (s)->w <= MOST_SAMPLES && (s)->h >= 1 && (s)->h <= MOST_SAMPLES && \
@@ -147,7 +147,7 @@ enum { MOST_GROUPS = ROOM(MOST_PAIRS) };
 	AXIS((s)->down) && (s)->down.from <= (s)->h && ((s)->block.w > 1 || (s)->down.from == (s)->h) && (s)->down.to == (s)->out_h && \
 	(s)->column_pairs >= 1 && (s)->column_pairs <= MOST_PAIRS && 2 * (s)->column_pairs <= (s)->blocks + 1 && \
 	(s)->row_pairs >= 1 && (s)->row_pairs <= MOST_PAIRS && \
-	(s)->count == ((s)->out_w + STRIP - 1) / STRIP && (s)->room == ROOM((s)->row_pairs))
+	(s)->count == ((s)->out_w + STRIP - 1) / STRIP && (s)->room == STRIPS_ROOM((s)->row_pairs))
 #define STRIPS_BLOCKS_FIT(s) ((s)->block.w == 1 ? (s)->blocks == (s)->w : (s)->blocks <= MOST_SAMPLES / 2 && (s)->blocks <= ((s)->w + 2) / 2 && \
 	2 * (s)->block.w <= (s)->w && (s)->blocks <= (s)->w && (s)->blocks * (s)->block.w >= (s)->w && (s)->blocks * (s)->block.w < (s)->w + 2 * (s)->block.w)
 #define STRIPS_SELF(s) (object(s, sizeof(Strips)) && STRIPS_SIZES(s))
@@ -169,8 +169,8 @@ anything(any_strip);
 #define STRIPS(s) (STRIPS_SELF(s) && STRIPS_BUFFERS(s))
 #define STRIPS_BUFFERS(s) (STRIPS_COLUMNS(s) && STRIPS_ROWS(s) && STRIPS_GROUPS(s) && object((s)->lanes, 16 * (s)->room) && object((s)->last, 4 * (s)->w) && \
 	((s)->block.w > 1 ? (s)->held == NULL && (s)->differ == NULL && (s)->packed == NULL && object((s)->wide, 5 * BLOCK_ROW(s)) : \
-		object((s)->held, 16 * (s)->w) && object((s)->differ, 8 * CHUNKS((s)->w)) && object((s)->packed, PACKED_ROOM((s)->w)) && \
-		((s)->alpha ? object((s)->wide, WIDE_BYTES((s)->w)) : (s)->wide == NULL)))
+		object((s)->held, 16 * (s)->w) && object((s)->differ, 8 * STRIPS_CHUNKS((s)->w)) && object((s)->packed, STRIPS_PACKED((s)->w)) && \
+		((s)->alpha ? object((s)->wide, STRIPS_WIDE((s)->w)) : (s)->wide == NULL)))
 #define STRIPS_COLUMNS(s) PAIR_TABLE((s)->columns, (s)->out_w, (s)->column_pairs)
 #define STRIPS_ROWS(s) (PAIR_TABLE((s)->rows, (s)->out_h, (s)->row_pairs) && object((s)->partial, 2 * (2 * (s)->row_pairs + 1)))
 /* A block for each source row or line */
@@ -194,7 +194,7 @@ anything(any_strip);
 /* How many bytes all of them have */
 #define STRIPS_BYTES(s) ((uint64_t) sizeof(Strips) + TABLE_BYTES((s)->out_w, (s)->column_pairs) + TABLE_BYTES((s)->out_h, (s)->row_pairs) + sizeof(Strip) * (s)->count + \
 	(2 * GROUP_NUMBERS((s)->alpha) + 8) * PRODUCT((s)->count, (s)->room) + 2 * (2 * (s)->row_pairs + 1) + 16 * (s)->room + 4 * (s)->w + \
-	((s)->block.w > 1 ? 5 * BLOCK_ROW(s) : 16 * (s)->w + 8 * CHUNKS((s)->w) + PACKED_ROOM((s)->w) + ((s)->alpha ? WIDE_BYTES((s)->w) : 0)))
+	((s)->block.w > 1 ? 5 * BLOCK_ROW(s) : 16 * (s)->w + 8 * STRIPS_CHUNKS((s)->w) + STRIPS_PACKED((s)->w) + ((s)->alpha ? STRIPS_WIDE((s)->w) : 0)))
 
 /* For a picture of w x h BGRA pixels, see resize_new(). Returns NULL if memory runs out. Before the first row, call
  * strips_restart(). Proof: inline strips_free */

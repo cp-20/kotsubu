@@ -45,13 +45,15 @@ else
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30)
 fi
 simd=(-msimd128 -mrelaxed-simd)
+# Two headers with the same name for different things: promises would say something else, depending on the order.
+names=(-Werror=macro-redefined)
 # Most of the work for an SVG file is in the others.
 cold=()
 for name in sheet style draw ink filter marker text picture svg; do
-    emcc "${mode[@]}" ${COLD:--Oz} -DNDEBUG "${simd[@]}" -I"$build/font" -c "$here/svg/$name.c" -o "$tmp/$name.o"
+    emcc "${mode[@]}" ${COLD:--Oz} -DNDEBUG "${simd[@]}" "${names[@]}" -I"$build/font" -c "$here/svg/$name.c" -o "$tmp/$name.o"
     cold+=("$tmp/$name.o")
 done
-emcc "${mode[@]}" "${settings[@]}" -DNDEBUG "${simd[@]}" --no-entry \
+emcc "${mode[@]}" "${settings[@]}" -DNDEBUG "${simd[@]}" "${names[@]}" --no-entry \
     "$here"/{alpha-mask,alpha-reader,apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,exif,gif,gif-planes,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,marks,memory,output,planes,png-chunks,png-reader,png-writer,resize,shrink,strips,tiff-fax,tiff-jpeg,tiff-log,tiff-lzw,tiff-pixels,tiff-reader,tiff-rows,tiff-samples,tiff-tags,unseen,vp8l,vp8l-any,vp8l-codes,vp8l-colors,vp8l-picture,vp8l-predict,vp8l-reader,vp8l-symbols,vp8l-writer,webp,webp-animation,webp-file,webp-reader,zlib-reader}.c \
     "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/codec.c "${memory[@]}" \
     -Wl,--wrap=emscripten_resize_heap \

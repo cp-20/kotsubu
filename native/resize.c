@@ -31,8 +31,8 @@ enum {
 INLINE vec
 column(const int16_t *row, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, vec total)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && object(row, AREA_ROW(w, pairs)) && all <= 1 << 25 && object(table, sizeof(Pair) * all))
-	needs(PLACED(table, all, w, 8) && pairs >= 1 && pairs <= MOST_PAIRS && pairs <= all)
+	needs(w >= 1 && w <= MOST_SAMPLES && pairs >= 1 && pairs <= MOST_PAIRS && object(row, AREA_ROW(w, pairs)))
+	needs(all <= 1 << 25 && object(table, sizeof(Pair) * all) && PLACED(table, all, w, 8) && pairs <= all)
 	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, pairs, table, all))
 	writes(pointer(*at))
 	gives(points(*at, before(*at) + pairs))
@@ -62,8 +62,8 @@ PROMISE(
 INLINE vec
 column_in_order(const int16_t *row, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, vec total)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && object(row, AREA_ROW(w, pairs)) && all <= 1 << 25 && object(table, sizeof(Pair) * all))
-	needs(PLACED(table, all, w, 8) && pairs >= 1 && pairs <= MOST_PAIRS && pairs <= all)
+	needs(w >= 1 && w <= MOST_SAMPLES && pairs >= 1 && pairs <= MOST_PAIRS && object(row, AREA_ROW(w, pairs)))
+	needs(all <= 1 << 25 && object(table, sizeof(Pair) * all) && PLACED(table, all, w, 8) && pairs <= all)
 	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, pairs, table, all))
 	writes(pointer(*at))
 	gives(points(*at, before(*at) + pairs))
@@ -1263,7 +1263,7 @@ resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 
 /* What the proofs have to know about a filter without buffers */
 #define NEW_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIDES(f) && (f)->columns == NULL && (f)->held == NULL && \
-	(f)->sums == NULL && (f)->strips == NULL)
+	(f)->sums == NULL)
 
 static int
 allocate_areas(Filter *f, int grid)
@@ -1290,15 +1290,15 @@ PROMISE(
 	return 1;
 }
 
-/* Choose the way for the sizes in f, and prepare its buffers. */
+/* Choose the way for the sizes in f, and prepare all of its buffers but the strips. */
 static int
 allocate(Filter *f, int pad_x, int pad_y, enum Kernel kernel)
 PROMISE(
-	needs(NEW_FILTER(f) && f->line == NULL && pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7)
+	needs(NEW_FILTER(f) && f->line == NULL)
 	writes(f->way, f->x, f->y, f->column_pairs, heap)
-	writes(pointer(f->columns), pointer(f->line), pointer(f->held), pointer(f->sums), pointer(f->strips))
-	gives(returned ? FILTER_SIZES(f) && FILTER_BUFFERS(f) : FILTER_BLOCKS_OWNED(f) && f->strips == NULL)
-	gives(!returned || (heap_grew(FILTER_BYTES(f) - sizeof(Filter)) && heap_peak(FILTER_BYTES(f) - sizeof(Filter))))
+	writes(pointer(f->columns), pointer(f->line), pointer(f->held), pointer(f->sums))
+	gives(returned ? FILTER_SIZES(f) && FILTER_BLOCKS(f) : FILTER_BLOCKS_OWNED(f))
+	gives(!returned || (heap_grew(FILTER_BLOCK_BYTES(f)) && heap_peak(FILTER_BLOCK_BYTES(f))))
 )
 {
 	const int w = f->w, h = f->h, out_w = f->out_w, out_h = f->out_h;
@@ -1314,7 +1314,7 @@ PROMISE(
 	if (kernel == KERNEL_GRID || (kernel == KERNEL_AREA && areas_fit(h, out_h)))
 		return allocate_areas(f, kernel == KERNEL_GRID);
 	f->way = WAY_LANCZOS;
-	return !!(f->strips = strips_new(w, h, out_w, out_h, f->alpha, pad_x, pad_y));
+	return 1;
 }
 
 Filter *
@@ -1330,7 +1330,8 @@ resize_new(int w, int h, int out_w, int out_h, int orientation, int alpha, int p
 		return NULL;
 	*f = (Filter) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .orientation = orientation, .alpha = !!alpha,
 		.above = { 0, w }, .below = { 0, out_w } };
-	if (!allocate(f, pad_x, pad_y, kernel)) {
+	if (!allocate(f, pad_x, pad_y, kernel) ||
+			(f->way == WAY_LANCZOS && !(f->strips = strips_new(w, h, out_w, out_h, f->alpha, pad_x, pad_y)))) {
 		resize_free(f);
 		return NULL;
 	}

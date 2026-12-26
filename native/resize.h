@@ -49,12 +49,12 @@ typedef struct Filter {
 
 /* What the proofs have to know about a filter. Its buffers belong to it, and
  * stay the same until the end: */
-#define FILTER_BUFFERS(f) ( \
+#define FILTER_BUFFERS(f) (FILTER_BLOCKS(f) && ((f)->way == WAY_LANCZOS ? FILTER_STRIPS(f) : (f)->strips == NULL))
+#define FILTER_BLOCKS(f) ( \
 	OWNS((f)->way != WAY_COPY, (f)->line, STRIPS_LINE((f)->out_w)) && \
 	OWNS((f)->way == WAY_HALF, (f)->held, 4 * (f)->w) && \
 	((f)->way == WAY_AREA ? FILTER_COLUMNS(f) : (f)->columns == NULL) && \
-	OWNS((f)->way == WAY_AREA, (f)->sums, AREA_ROW((f)->w, (f)->column_pairs)) && \
-	((f)->way == WAY_LANCZOS ? FILTER_STRIPS(f) : (f)->strips == NULL))
+	OWNS((f)->way == WAY_AREA, (f)->sums, AREA_ROW((f)->w, (f)->column_pairs)))
 #define OWNS(needed, p, size) ((needed) ? object(p, size) : (p) == NULL)
 #define FILTER_OWNED(f) (FILTER_BLOCKS_OWNED(f) && ((f)->strips == NULL || STRIPS_OWNED((f)->strips)))
 #define FILTER_BLOCKS_OWNED(f) (OWNED((f)->columns) && OWNED((f)->line) && OWNED((f)->held) && OWNED((f)->sums))
@@ -101,8 +101,8 @@ typedef struct Filter {
 #define FILTER_RESULT(f, out) (PRODUCT((f)->out_w, (f)->out_h) <= 1 << 26 && object(out, 4 * PRODUCT((f)->out_w, (f)->out_h)))
 
 /* The bytes of all blocks of a filter */
-#define FILTER_BYTES(f) (sizeof(Filter) + ((f)->way == WAY_COPY ? 0 : STRIPS_LINE((f)->out_w)) + \
-	((f)->way == WAY_HALF ? 4 * (f)->w : (f)->way == WAY_AREA ? AREA_BYTES(f) : (f)->way == WAY_LANCZOS ? STRIPS_BYTES((f)->strips) : 0))
+#define FILTER_BYTES(f) (sizeof(Filter) + FILTER_BLOCK_BYTES(f) + ((f)->way == WAY_LANCZOS ? STRIPS_BYTES((f)->strips) : 0))
+#define FILTER_BLOCK_BYTES(f) (((f)->way == WAY_COPY ? 0 : STRIPS_LINE((f)->out_w)) + ((f)->way == WAY_HALF ? 4 * (f)->w : (f)->way == WAY_AREA ? AREA_BYTES(f) : 0))
 #define AREA_BYTES(f) (TABLE_BYTES((f)->out_w, (f)->column_pairs) + AREA_ROW((f)->w, (f)->column_pairs))
 
 /* In frees(): all blocks of a filter, if there is one */
@@ -112,7 +112,7 @@ typedef struct Filter {
  * set. The EXIF orientation applies to the result, so orientations of five
  * and more exchange its sides. The last column and row can be incomplete:
  * the padding is what they lack, in eighths of a pixel. Returns NULL if
- * resizable() in geometry.h is false, or if memory runs out. */
+ * resizable() in geometry.h is false, or if memory runs out. Proof: separate */
 Filter *resize_new(int w, int h, int out_w, int out_h, int orientation, int alpha,
 	int pad_x, int pad_y, enum Kernel kernel)
 PROMISE(

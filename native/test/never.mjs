@@ -15,6 +15,7 @@ const LARGE = "A macroblock has 2 or 4 blocks in a row.";
 const BYTES = "This is from the C library. It gets whole pixels, and compares single bytes only for others.";
 const LISTS = "This is only here: it brings the lists from our memory to first_kinds() or last_kinds(), and back.";
 const PAIR = "complete_rows waits until there is data and room for both rows of a pair.";
+const COLUMN = "A strip has at least one new column.";
 const VECTORS = "The compiler makes a loop with vectors for the last pixels, too, but there are never enough of them.";
 const GROUPS = "Rows with less than one whole group of pixels go another way.";
 const SIDES = "Blocks with 2 or 3 pixels in a row, and opaque ones with 4, have functions of their own.";
@@ -34,11 +35,19 @@ export const NEVER = [
     ["decode_rows", "true: (i32.eq (local.get *) (i32.const 7))", PAIR],
     ["repeats", "true: (i32.eq * (i32.const 8192))", "Nobody can look at 8192 equal rows here."],
     ["repeats", "true: (i32.ge_u (local.get *) (local.get *))", PIXEL],
-    ["finish_clear", "false: (local.get $13)", PAIRS],
-    ["finish_opaque", "false: (local.get $13)", PAIRS],
+    ["finish_clear", "false: (local.get $15)", PAIRS],
+    ["finish_opaque", "false: (i32.eqz (local.get $19))", PAIRS],
     ["memcmp", "true: (i32.and (i32.or (local.get *) (local.get *)) (i32.const 3))", BYTES],
     ["memcmp", "false: (i32.eqz (local.get *))", BYTES],
     ["memcmp", "false: (local.tee * (i32.sub (local.get *) (i32.const 1)))", BYTES],
+    ["memcmp", "false: (i32.ge_u (local.get *) (i32.const 4))", BYTES],
+    ["packed_strip packed_clear_strip wide_strip wide_clear_strip", "true: (i32.le_s (local.get *) (i32.const 0))", COLUMN],
+    ["wide_clear_strip", "false: (i32.gt_s (local.get *) (i32.const 0))", COLUMN],
+    ["sum_opaque sum_clear", "false: (i32.gt_s (local.get *) (i32.const 0))", "A new row needs at least one group of lines."],
+    ["pack_if_opaque", "true: (i32.le_s (local.get *) (i32.const 0))", "Packed rows have at least one pair of pixels."],
+    ["pack_opaque", "false: (i32.gt_s (local.get *) (i32.const 0))", "Packed rows have at least one pair of pixels."],
+    ["compare_rows", "false: (i32.gt_s (local.get *) (i32.const 0))", "At least one row with at least one pixel arrives."],
+    ["compare_rows", "true: (i32.le_s (local.get *) (i32.const 0))", "At least one row with at least one pixel arrives."],
     ["copy_alpha", "false: (i32.le_u (local.get *) (i32.const 16))", VECTORS],
     ["draw_groups draw_groups_over restore_groups restore_indices", "false: (i32.gt_s (local.get *) (i32.const 0))", GROUPS],
     ["draw_ends draw_index_ends", "true: (i32.eqz (local.get *))", "The compiler asks twice whether a place is at the start of a group."],

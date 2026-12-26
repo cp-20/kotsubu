@@ -3555,7 +3555,7 @@ proof("RESIZE", [2, 4, 6, 8].flatMap(n => [[n, n, 0], [n, n, 1], [n, n - 1, 0]])
     // The code has products with a sign, of samples that are 128 less.
     const less = (x, weight) => SignExt(8, x.xor(0x80)).mul(weight), sample = BitVec("sample", 8), factor = ZeroExt(9, BitVec("factor", 7));
     yield [less(sample, factor).add(factor.mul(128)), factor.mul(ZeroExt(8, sample))];
-    for (const w of n === 2 ? [0, 4, 8] : [4]) {
+    for (const w of [0, 4, 8]) {
         const stride = 4 * w + 4, prepare = m => {
             m.rows = many(count, k => samples(m, `x${k}_`, IN + stride * k, 4 * w));
             m.weights = many(8, k => k < count ? ZeroExt(9, m.unknown(`w${k}`, 7)) : BitVecVal(0, 16));
@@ -3639,7 +3639,7 @@ proof("RESIZE", [[]], function* resize_same(execute) {
 
 // Which rows differ from the one above, for each 16 pixels. A row can count as different if it isn't, and what was known about
 // the rows before moves down. Behind the last 16 pixels, each byte is a way of its own, so there are only few of these.
-proof("RESIZE", [[1, 16, ""], [1, 7, ""], [2, 2, ""], [1, 18, ""], [2, 16, "all"], [4, 16, "all"], [16, 16, ""]], function* resize_differ(execute, n, w, last) {
+proof("RESIZE", [[1, 16, ""], [1, 7, ""], [2, 2, ""], [3, 1, ""], [1, 18, ""], [2, 16, "all"], [4, 16, "all"], [16, 16, ""]], function* resize_differ(execute, n, w, last) {
     const stride = 4 * w + 12, chunks = Math.ceil(w / 16);
     const prepare = m => {
         m.rows = [samples(m, "above", ABOVE, w, 32), ...many(n, k => samples(m, `row${k}_`, IN + stride * k, w, 32))];
@@ -3701,7 +3701,7 @@ proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat())
     relies("test/weights.c", "if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))"),
     relies("test/weights.c", "if ((p[k].weight[0] || p[k].weight[1]) && p[k].offset != p->offset + 2 * k)"),
     function* resize_finish(execute, clear, each, points) {
-        for (const n of points ? [4] : [0, 4, 7]) {
+        for (const n of [0, 4, 7]) {
             const prepare = m => {
                 m.table = pairsOf(m, each, padded(n), false, !clear && !points).slice(0, n);
                 m.scratch(OUT + 4 * n, 4 * upTo(n, 4));
@@ -3850,9 +3850,12 @@ proof("RESIZE", pairs([0, 1], [[1, 1], [1, 2], [2, 3], [2, 4], [3, 5], [4, 8]]).
     }
 });
 
+// How many new pixels a proof has for so many pairs. The usual numbers have loops of their own.
+const widthsOf = each => each === 1 ? [1, 2, 4] : each >= 4 && each < 14 ? [4] : [2];
+
 // Sums of the columns of a strip for four lines at once. The results have 6 more bits than colors. In a picture with alpha they
 // are a quarter of the products with that, which is 255 here.
-proof("RESIZE", pairs([0, 1], [1, 2, 3, 4, 7, 13, 14]).flatMap(([alpha, each]) => (each === 1 ? [1, 2, 4] : [2]).map(n => [alpha, each, n])), ...ORDERED,
+proof("RESIZE", pairs([0, 1], range(1, 15)).flatMap(([alpha, each]) => widthsOf(each).map(n => [alpha, each, n])), ...ORDERED,
     function* resize_packed(execute, alpha, each, n) {
         const samplesOf = 2 * each + 4, prepare = m => {
             m.packed = samples(m, "x", IN, 12 * samplesOf);
@@ -3873,10 +3876,10 @@ proof("RESIZE", pairs([0, 1], [1, 2, 3, 4, 7, 13, 14]).flatMap(([alpha, each]) =
     });
 
 // The same for lines of blocks with these sides, and for colors times alpha. The four lines begin anywhere, and can be the same.
-proof("RESIZE", [...range(1, 15).map(each => [1, each, 1, 1]), ...pairs([0, 1], [[1, 2, 2], [3, 3, 3], [4, 3, 2], [2, 11, 11], [3, 5, 7], [13, 2, 2]]).map(x => x.flat())], ...ORDERED,
+proof("RESIZE", [...range(1, 15).map(each => [1, each, 1, 1]), ...range(4, 14).map(each => [0, each, 3, 2]), ...pairs([0, 1], [[1, 2, 2], [3, 3, 3], [2, 11, 11], [3, 5, 7], [14, 2, 2]]).map(x => x.flat())], ...ORDERED,
     function* resize_wide(execute, alpha, each, w, h) {
         const { bits, one } = blockOf(w, h), shift = alpha ? 16 : 15, largest = alpha ? Math.floor(65025 * w * h / (1 << bits)) + h : 255 * w * h << 7 - bits;
-        for (const n of each === 1 ? [1, 2, 3] : [2]) {
+        for (const n of widthsOf(each)) {
             const width = 2 * each + 4, size = 8 * width, rows = [0, 1, 2, 2], prepare = m => {
                 pairsInOrder(m, each, n, one);
                 m.lines = many(3, k => many(4 * width, i => alpha ? m.unknown(`x${k}_${i}`, 16) : ZeroExt(1, m.unknown(`x${k}_${i}`, 15))));
