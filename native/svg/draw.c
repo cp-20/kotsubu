@@ -391,6 +391,7 @@ PROMISE(needs(CANVAS(c)) writes(CANVAS_STATE(c)))
 
 static int
 object_clip(const Scene *s, uint32_t clip)
+PROMISE(needs(SOURCE(s)) writes())
 {
 	return find_word(s, node_at(s->document, clip), A_CLIP_PATH_UNITS, "userSpaceOnUse objectBoundingBox", 0);
 }
@@ -871,6 +872,12 @@ PROMISE(
 
 static void
 draw_from(Scene *s, Target *t, uint32_t first, const Place *place)
+PROMISE(
+	needs(SCENE(s) && PLACE(place))
+	needs_target(s, t)
+	writes(DRAWS(s, t))
+	gives(s->depth == before(s->depth))
+)
 {
 	const Document *d = s->document;
 	for (uint32_t i = first; i && !s->status; i = next_node(d, i))
@@ -1013,6 +1020,10 @@ PROMISE(
  * layer larger. Only an effect in object coordinates still needs the box. */
 static int
 fills_layer(Scene *s, const Box *drawn, const Transform *m, Area open, uint32_t clip)
+PROMISE(
+	needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet) && object(drawn, sizeof(Box)) && object(m, sizeof(Transform)))
+	writes(s->work, s->status)
+)
 {
 	const Box box = move_box(m, drawn);
 	const Area part = common_area(area_of(&box), open);
