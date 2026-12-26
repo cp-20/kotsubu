@@ -11,11 +11,13 @@
 #define VP8_MODE_BIT(bit) vp8_says_mode_bit(bit)
 #define VP8_SEG_ITEM(item) vp8_says_segment(item)
 #define VP8_UPDATE(bit) vp8_says_update(bit)
+#define VP8_FILTER_ITEM(item) vp8_says_filter(item)
 #else
 #define VP8_SMALL_BIT(bit) (bit)
 #define VP8_MODE_BIT(bit) (bit)
 #define VP8_SEG_ITEM(item) (item)
 #define VP8_UPDATE(bit) (bit)
+#define VP8_FILTER_ITEM(item) (item)
 #endif
 
 /* If there are less bytes of levels, making the tables would take longer than it
@@ -81,22 +83,30 @@ PROMISE(
 }
 
 /* 9.6 and 9.3: how much of its edges is smoothed depends on the segment of a
- * macroblock, and on its prediction. */
+ * macroblock, and on its prediction.
+ * Meaning: no-tables */
 static void
 read_smoothing(Vp8Reader *d, const Segments *s)
 PROMISE(
 	needs(HEADER(d) && object(s, sizeof(*s)) && SEGMENTS(s))
 	writes(READING(&d->modes), d->simple, bytes(d->smoothing, sizeof(d->smoothing)))
 	gives(PARTITION(&d->modes))
+	VP8_WORD_MEANS(
+		needs(VP8_HEADER_AT(d, VP8_FILTER) && VP8_SEGMENT_VALUES(s))
+		writes(VP8_HEADER_WRITES, said_filter)
+		gives(VP8_HEADER_BEHIND(d, VP8_PARTITIONS) && VP8_LIMITS(d))
+	)
 )
 {
 	Bools *const b = &d->modes;
-	d->simple = next_bits(b, 1);
-	const int level = next_bits(b, 6), sharpness = next_bits(b, 3);
+	VP8_WORD_MEANS(memset(&said_filter, 0, sizeof(said_filter));)
+	d->simple = VP8_FILTER_ITEM(next_bits(b, 1));
+	const int level = VP8_FILTER_ITEM(next_bits(b, 6)), sharpness = VP8_FILTER_ITEM(next_bits(b, 3));
 	int changes[8] = { 0 };
-	if (next_bits(b, 1) && next_bits(b, 1))
+	if (VP8_FILTER_ITEM(next_bits(b, 1)) && VP8_FILTER_ITEM(next_bits(b, 1)))
 		for (int i = 0; i < 8; i++)
-			changes[i] = next_signed(b, 6);
+			changes[i] = VP8_FILTER_ITEM(next_signed(b, 6));
+	VP8_WORD_MEANS(vp8_says_limits();)
 	/* Without a level for the picture, those of its segments don't matter. */
 	const int most = level ? 63 : 0;
 	for (int i = 0; i < 4; i++) {

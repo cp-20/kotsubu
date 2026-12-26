@@ -170,6 +170,50 @@ vp8_says_context_end(void)
 	said_chances.row++;
 }
 
+/* readSmoothing. Remember all of the changes until both levels can be
+ * calculated. Check any lane of either filter for any of the four segments. */
+anything(any_vp8_limit);
+#define VP8_FILTER_INDEX ((unsigned) any_vp8_limit % 8)
+#define VP8_FILTER_LANE ((unsigned) any_vp8_limit / 8 % 16)
+#define VP8_FILTER_ENTRY(d) (d)->smoothing[VP8_FILTER_INDEX / 2][VP8_FILTER_INDEX % 2]
+#define VP8_LIMITS(d) ((d)->simple == said_filter.simple && VP8_FILTER_ENTRY(d).level == said_filter.selected && \
+	VP8_LANE(VP8_FILTER_ENTRY(d), said_filter.selected, said_filter.sharpness, said_filter.simple, VP8_FILTER_LANE))
+static struct {
+	int index, simple, level, sharpness, changes[8], selected;
+} said_filter;
+
+static int
+vp8_says_filter(int value)
+{
+	const int i = said_filter.index++;
+	const int width = i == 1 ? 6 : i == 2 ? 3 : i < 5 ? 1 : 6;
+	const int v = vp8_take_word(i < 5 ? VP8_NUMBER : VP8_SIGNED, width);
+	switch (i) {
+	case 0: said_filter.simple = v; break;
+	case 1: said_filter.level = v; break;
+	case 2: said_filter.sharpness = v; break;
+	case 3:
+	case 4:
+		if (!v)
+			said_filter.index = 13;
+		break;
+	default: said_filter.changes[i - 5] = v;
+	}
+	return value;
+}
+
+static void
+vp8_says_limits(void)
+{
+	__CPROVER_assert(said_filter.index == 13, "all changes of the filter have been read");
+	const int level = said_filter.level;
+	const int index = said_segments.level[VP8_FILTER_INDEX / 2] + (said_segments.absolute ? 0 : level);
+	const int base = VP8_CLAMP(index, 63) + said_filter.changes[0];
+	const int v = base + (VP8_FILTER_INDEX % 2 ? said_filter.changes[4] : 0);
+	said_filter.selected = VP8_CLAMP(v, level ? 63 : 0);
+	said_phase = VP8_PARTITIONS;
+}
+
 /* openParts. All offsets are from the start of the same file. A slot beyond
  * the last partition holds an empty span and starts with missing set. */
 static struct {
