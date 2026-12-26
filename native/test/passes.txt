@@ -734,14 +734,16 @@ png-reader.c
     begin_rows copy: 65536
     canvas_opaque 1: 1 pixels + 65536
     canvas_opaque 2: 65536
-    chained_row: 65536
+    chained_row 1: 0.25 pixels + 65536
+    chained_row 2: 65536
     complete_rows: 0.125 pixels + 65536
     correct_deep_row: 4 pixels + 65536
     correct_row: 65536
     deep_pixels: 1 pixels + 65536
     direct_row 1: 65536
     direct_row 2: 1 pixels + 65536
-    direct_row 3: 65536
+    direct_row 3: 0.25 pixels + 65536
+    direct_row 4: 65536
     gamma_levels 1: 1024 frames + 65536
     gamma_levels 2: 262144 frames + 262144
     hide_key 1: 65536
@@ -775,7 +777,8 @@ png-reader.c
     start_levels: 65536
     start_rows copy 1: 65536
     start_rows copy 2: 65536
-    undo_two_rows: 65536
+    undo_two_rows 1: 0.25 pixels + 65536
+    undo_two_rows 2: 65536
 png-writer.c
     all_gray 1: 1 result + 65536
     all_gray 2: 65536
@@ -849,7 +852,7 @@ resize.c
     half_rows: 65536
     half_rows copy: 65536
     lanczos_block_rows: 65536
-    lanczos_columns: 8 result + 65536
+    lanczos_pairs: 8 result + 65536
     lanczos_picture_rows: 65536
     lanczos_rows 1: 2 result + 65536
     lanczos_rows 2: 8 pixels + 65536
@@ -859,11 +862,11 @@ resize.c
     note_changes 3: 1 pixels + 65536
     place_row: 4 result + 65536
     place_row copy: 2 result + 65536
+    reduce_line: 0.25 pixels + 65536
     repeat_line copy: 4 pixels + 65536
     row_kind 1: 2 pixels + 65536
     row_kind 2: 2 pixels + 65536
     row_kind 3: 2 pixels + 65536
-    row_kind copy: 0.5 result + 65536
     same_row: 0.5 pixels + 65536
     same_row copy: 2 result + 65536
     widen: 1 pixels + 65536
