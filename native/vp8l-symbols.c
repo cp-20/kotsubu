@@ -61,6 +61,9 @@ static const uint32_t distances[64] = { LENGTH_NUMBERS, TWO(11), TWO(12), TWO(13
 #define TABLE_BITS(bits) ((bits) == 8 || (bits) == MOST_LOOP_BITS)
 #define COLOR_TABLE_BITS(bits) ((bits) == 8 || (bits) == LARGE_LOOK_UP(COLORS_AND_CACHE))
 
+/* In promises: RFC 9649, 3.6.2.2: a number has a symbol for the smallest one with as many extra bits. */
+#define EXTRA_OF(symbol) ((symbol) < 4 ? 0 : ((symbol) - 2) >> 1)
+#define LEAST_OF(symbol) ((symbol) < 4 ? (symbol) + 1 : ((2 + ((symbol) & 1)) << EXTRA_OF(symbol)) + 1)
 /* What the entries mean. Only the proofs with LOOKS look at that, because it makes the others very large. */
 #ifdef LOOKS
 /* Any place in the tables of each part. The proofs say something if each one is where the bits behind the codeword
@@ -91,9 +94,6 @@ anything(any_alpha);
 /* COLORS_AND_CACHE: a word of the table, or a part of it */
 #define WORD(x) (((const AnyWord *) (table + 4 * (x)))->v)
 #define FIELD(word, from, count) ((word) >> (from) & ((1u << (count)) - 1))
-/* RFC 9649, 3.6.2.2: a number has a symbol for the smallest one with as many extra bits. */
-#define EXTRA_OF(symbol) ((symbol) < 4 ? 0 : ((symbol) - 2) >> 1)
-#define LEAST_OF(symbol) ((symbol) < 4 ? (symbol) + 1 : ((2 + ((symbol) & 1)) << EXTRA_OF(symbol)) + 1)
 #define IS_PLACE(x) (SIZE_OF(x) != TOO_LONG && SYMBOL_OF(x) >= LITERALS + LENGTHS)
 /* No code has other symbols. */
 #define KNOWN_SYMBOL(x) (SIZE_OF(x) == TOO_LONG || SYMBOL_OF(x) < MOST_SYMBOLS)
@@ -784,6 +784,13 @@ typedef struct {
 	/* Each look-up and each segment gives something. So this never becomes 0, whatever
 	 * the tables are. */
 	uint32_t steps;
+#ifdef CBMC
+	/* The proofs note the numbers of the last copy: how many pixels, which distance, how many bits both have, and the
+	 * entry of the codeword for the distance. */
+	struct {
+		uint32_t count, distance, size, entry;
+	} copy;
+#endif
 } Place;
 
 /* A loop looks at the limit after four look-ups. Then there are so many more bits at the
@@ -1012,16 +1019,34 @@ PROMISE(
 	return FINISHED;
 }
 
+/* In promises: the number for a symbol, if these bits follow */
+#define NUMBER_FOR(symbol, bits) (LEAST_OF(symbol) + ((uint32_t) (bits) & ((1u << EXTRA_OF(symbol)) - 1)))
+/* The second number of a copy begins with a codeword behind the first one. */
+#define FAR_BITS(prefix, bits) ((bits) >> EXTRA_OF(prefix))
+#define COPY_EACH(style) (ONE_BYTE(style) ? 1u : 4u)
+#define COPY_NOTE(l) , (l)->copy.count, (l)->copy.distance, (l)->copy.size, (l)->copy.entry
+/* What the file says about the numbers of the last copy. The entry is the one of the codeword for the distance. */
+#define NOTED_COPY(l, prefix, bits) ((prefix) >= LENGTHS || (l)->copy.entry >> 4 >= DISTANCES || ((l)->copy.count == NUMBER_FOR(prefix, bits) && \
+	(l)->copy.distance == NUMBER_FOR((l)->copy.entry >> 4, FAR_BITS(prefix, bits) >> ((l)->copy.entry & 15)) && \
+	(l)->copy.size == EXTRA_OF(prefix) + ((l)->copy.entry & 15) + EXTRA_OF((l)->copy.entry >> 4)))
+#define NOTED_ENTRY(l, table, prefix, bits) ((prefix) >= LENGTHS || (l)->copy.entry == find_entry(table, DISTANCE_ROOM, FAR_BITS(prefix, bits)))
+/* In bytes, and a number up to 128 is one in `near`. */
+#define NOTED_DISTANCE(l, s, each) ((l)->copy.distance <= 128 ? (s)->near[(l)->copy.distance & 127] : ((l)->copy.distance - 120) * (each))
 /* Copy pixels. `symbol` is the one for their number, and l->at is behind it. */
-/* Proof: any-loads */
 INLINE int
 read_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t symbol, Style style, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15)
-	writes(l->at, l->out, l->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	writes(l->at, l->out, l->fresh COPY_NOTE(l); CACHED(style): whole(b->cache); 1: whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED)
 	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end))
+	gives(NOTED_COPY(l, symbol - LITERALS, bits_at(b->data, before(l->at))))
+	gives(NOTED_ENTRY(l, codes_of(b, l, style, wide) + places[DISTANCE], symbol - LITERALS, bits_at(b->data, before(l->at))))
+	gives(returned == DAMAGED || (l->at == before(l->at) + l->copy.size && l->out == before(l->out) + l->copy.count * COPY_EACH(style)))
+	gives(STAYS_BEFORE(before, b->pixels, pixel, before(l->out)) && STAYS_BEFORE(before, b->pixels, source, before(l->out)))
+	gives(returned == DAMAGED || !COPY_KNOWN(before(l->out), l->copy.count * COPY_EACH(style), NOTED_DISTANCE(l, s, COPY_EACH(style)), s->lap) || \
+		PUT_RIGHT(before, b->pixels, before(l->out), l->copy.count * COPY_EACH(style), NOTED_DISTANCE(l, s, COPY_EACH(style)), s->lap))
 )
 {
 	const uint32_t each = ONE_BYTE(style) ? 1 : 4, length = lengths[(symbol - LITERALS) & 31], more = length & 31;
@@ -1032,6 +1057,12 @@ PROMISE(
 	const uint32_t far = find_entry(codes_of(b, l, style, wide) + places[DISTANCE], DISTANCE_ROOM, bits), base = distances[far >> 4 & 63];
 	bits >>= far & 15;
 	const uint32_t number = (base >> 5) + ((uint32_t) bits & ((1u << (base & 31)) - 1));
+#ifdef CBMC
+	l->copy.count = count;
+	l->copy.distance = number;
+	l->copy.size = more + (far & 15) + (base & 31);
+	l->copy.entry = far;
+#endif
 	l->at += more + (far & 15) + (base & 31);
 	return put_copy(s, b, l, count * each, number <= 128 ? any_at(&s->near[number & 127]) : (number - 120) * each, style);
 }
@@ -1043,7 +1074,7 @@ read_rare_symbol(const Symbols *s, const Buffers *b, Place *l, Style style, int 
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && l->place < PARTS(style) << wide)
-	writes(l->at, l->out, l->part, l->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	writes(l->at, l->out, l->part, l->fresh COPY_NOTE(l); CACHED(style): whole(b->cache); 1: whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED || (returned == UNUSUAL && CACHED(style)))
 	gives(returned == DAMAGED || PLACE_RIGHT(l, s, style))
 	gives(returned != UNUSUAL || l->out == before(l->out))
