@@ -4,6 +4,8 @@ import Spec.BmpRows
 
 namespace Kotsubu.Spec.Bmp.Places
 
+open ReadFacts
+
 theorem same_place {w x y u v : Nat} (hx : x < w) (hu : u < w) (eq : y * w + x = v * w + u) :
     x = u ∧ y = v := by
   rw [Nat.mul_comm y, Nat.mul_comm v] at eq
@@ -12,6 +14,36 @@ theorem same_place {w x y u v : Nat} (hx : x < w) (hu : u < w) (eq : y * w + x =
   simp only [Nat.mul_add_mod, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hu] at column
   simp only [Nat.mul_add_div (show 0 < w by omega), Nat.div_eq_of_lt hx, Nat.div_eq_of_lt hu, Nat.add_zero] at line
   exact ⟨column, line⟩
+
+/-- The C cursor counts from the bottom by subtracting a width for each
+    row. A delta past the top makes that offset negative and ends the run. -/
+theorem signed_delta {w h y : Nat} (width : 0 < w) (below : y < h) (dy : Nat) :
+    let line := ((h - 1 - y : Nat) : Int) * w - (dy : Int) * w
+    if h ≤ y + dy then line < 0
+    else line = ((h - 1 - min h (y + dy) : Nat) : Int) * w := by
+  dsimp
+  rw [← Int.sub_mul]
+  split
+  · exact Int.mul_neg_of_neg_of_pos (by omega) (by omega)
+  · exact congrArg (· * (w : Int)) (by omega)
+
+/-- Testing a clipped interval of linear addresses is precisely the
+    two-dimensional test in paint. The offset within that run is x-first. -/
+theorem run_hit {w h x y below first stop : Nat} (hx : x < w) (hy : y < h)
+    (line : below < h) (right : stop ≤ w) :
+    let row := (h - 1 - below) * w
+    let watch := (h - 1 - y) * w + x
+    (row + first ≤ watch ∧ watch < row + stop) ↔
+      y = below ∧ first ≤ x ∧ x < stop ∧ watch - (row + first) = x - first := by
+  dsimp
+  rcases Nat.lt_trichotomy y below with lt | rfl | gt
+  · have bound := Nat.mul_le_mul_right w (show (h - 1 - below) + 1 ≤ h - 1 - y by omega)
+    rw [Nat.succ_mul] at bound
+    omega
+  · omega
+  · have bound := Nat.mul_le_mul_right w (show (h - 1 - y) + 1 ≤ h - 1 - below by omega)
+    rw [Nat.succ_mul] at bound
+    omega
 
 /-- The effect of drawing all colors in a run, clipped at the right edge.
     Rows and columns in this proof are counted from the bottom left. -/

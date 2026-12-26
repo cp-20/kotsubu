@@ -4,11 +4,42 @@ import Spec.BmpHeader
 
 namespace Kotsubu.Spec.Bmp.Places
 
+open ReadFacts
+
 theorem place {w h x y : Nat} (hx : x < w) (hy : y < h) : y * w + x < w * h := by
   have enough := Nat.mul_le_mul_right w hy
   rw [Nat.succ_mul] at enough
   rw [Nat.mul_comm w h]
   omega
+
+/-- File offset and signed destination offset before each call to read_row.
+    Only a call advances these two numbers in the proof of the C loop. -/
+def walk (w h start stride : Nat) (down : Bool) : Nat → Nat × Int
+  | 0 => (start, if down then 0 else (w : Int) * h - w)
+  | i + 1 =>
+    let (pos, line) := walk w h start stride down i
+    (pos + stride, line + (if down then (w : Int) else -(w : Int)))
+
+theorem walk_row (w h start stride : Nat) (down : Bool) (i : Nat) :
+    walk w h start stride down i = (start + i * stride,
+      (if down then (i : Int) else (h : Int) - 1 - i) * w) := by
+  induction i with
+  | zero => cases down <;> simp [walk, Int.mul_sub, Int.mul_comm]
+  | succ i ih =>
+    cases down <;> simp [walk, ih, Nat.succ_mul, Nat.add_assoc, Int.add_mul, Int.sub_mul] <;> omega
+
+theorem walk_at (w h start stride : Nat) (down : Bool) {y : Nat} (hy : y < h) :
+    let i := if down then y else h - 1 - y
+    i < h ∧ walk w h start stride down i = (start + i * stride, (y : Int) * w) := by
+  dsimp
+  rw [walk_row]
+  cases down <;> simp [hy]
+  exact ⟨by omega, congrArg (· * (w : Int)) (by omega)⟩
+
+theorem walk_end (w h start stride : Nat) (down : Bool) :
+    (walk w h start stride down h).2 = (if down then (w : Int) * h else -(w : Int)) := by
+  rw [walk_row]
+  cases down <;> simp [Int.mul_comm] <;> omega
 
 theorem grid_at [Inhabited α] {w h x y : Nat} (g : Nat → Nat → α) (hx : x < w) (hy : y < h) :
     (Grid.make w h g).at x y = g x y := by
