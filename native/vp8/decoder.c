@@ -305,6 +305,38 @@ PROMISE(
 	}
 }
 
+/* One decision from the word, without a load. */
+INLINE int
+mode_zero(uint64_t *value, uint32_t *range, int chance)
+PROMISE(
+	needs(object(value, sizeof(*value)) && object(range, sizeof(*range)) && *value << 8 && *range >= 128 && *range <= 255 && CHANCE(chance))
+	writes(*value, *range)
+	gives(*range >= 128 && *range <= 255 && ZEROS_BEHIND(*value) <= ZEROS_BEHIND(before(*value)) + 7)
+	gives(returned == 0 || returned == 1)
+	VP8_WORD_MEANS(
+		needs(said_bools.value == *value && said_bools.range == *range && said_word.kind == VP8_TAKEN)
+		writes(said_bools.value, said_bools.range, said_word)
+		gives(said_bools.value == *value && said_bools.range == *range)
+		gives(said_word.kind == VP8_DECISION && said_word.count == chance && said_word.value == !returned)
+	)
+)
+{
+	VP8_WORD_MEANS(vp8_says_buffered(*value, *range, chance);)
+	const uint32_t split = 1 + ((*range - 1) * (uint32_t) chance >> 8);
+	const uint64_t least = (uint64_t) split << 56;
+	if (*value < least) {
+		const int moves = __builtin_clz(split) - 24;
+		*range = split << moves;
+		*value <<= moves;
+		return 1;
+	}
+	*range -= split;
+	const int moves = __builtin_clz(*range) - 24;
+	*range <<= moves;
+	*value = (*value - least) << moves;
+	return 0;
+}
+
 /* The same if enough bytes are left. There are 32 bits or more before the first four
  * bools of a mode, and also before the others. Each of them takes up to 7. */
 INLINE void
@@ -313,6 +345,11 @@ PROMISE(
 	needs(BOOLS(b) && object(up, 4) && object(side, 4) && object(small, 16) && ENOUGH(b, 16 * 9))
 	writes(b->at, b->value, b->range, bytes(up, 4), bytes(side, 4), bytes(small, 16))
 	gives(PARTITION(b) && BITS_READ(b) <= BITS_BEFORE(b) + 16 * 9 * 7)
+	VP8_WORD_MEANS(
+		needs(VP8_WORD_NEXT(b) && VP8_SQUARES(up, side, small, 0) && b->end - b->at >= 140)
+		writes(VP8_FAST_WRITES)
+		gives(VP8_WORD_NEXT(b) && VP8_ACCEPTS(b, before) && VP8_SQUARES(up, side, small, 16))
+	)
 )
 {
 	uint64_t value = b->value;
@@ -320,20 +357,24 @@ PROMISE(
 #define STILL_ENOUGH(modes) (BITS_UP_TO(b->at, value) <= BITS_UP_TO(entered(b->at), entered(value)) + 9 * 7 * (modes))
 	for (int y = 0; y < 4; y++)
 	LOOP(
-		writes(y, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4), bytes(side, 4))
+		writes(y, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4), bytes(side, 4) VP8_WORD_ALSO(VP8_FAST_WRITES))
 		keeps(y >= 0 && y <= 4 && range >= 128 && range <= 255 && b->at <= b->end && STILL_ENOUGH(4 * y))
+		VP8_WORD_MEANS(keeps(VP8_AT(b, value, range) && said_word.kind == VP8_TAKEN && VP8_SQUARES(up, side, small, 4 * y)))
 		lessens(4 - y)
 	)
 	{
 		uint32_t mode = side[y] & 15;
 		for (int x = 0; x < 4; x++)
 		LOOP(
-			writes(x, mode, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4))
+			writes(x, mode, value, range, b->at, b->value, bytes(small, 16), bytes(up, 4) VP8_WORD_ALSO(VP8_FAST_WRITES))
 			keeps(x >= 0 && x <= 4 && mode < 16 && range >= 128 && range <= 255 && b->at <= b->end && STILL_ENOUGH(x))
+			VP8_WORD_MEANS(keeps(VP8_AT(b, value, range) && said_word.kind == VP8_TAKEN && VP8_MOVING(up, side, small, x, y, mode)))
 			lessens(4 - x)
 		)
 		{
+			VP8_WORD_MEANS(Vp8Small tree = { 0 }; const uint8_t *const expected = vp8_says_next_square();)
 #define MORE() \
+			VP8_WORD_MEANS(vp8_says_more(&tree, b, value, range);) \
 			if (!(uint32_t) value) { \
 				b->value = value; \
 				add_bits(b); \
@@ -345,19 +386,9 @@ PROMISE(
 			memcpy(&chances, p, 8);
 			/* If the next bool is zero, go on with `then`. Otherwise go on behind this. */
 #define ZERO(chance, then) { \
-				const uint32_t split = 1 + ((range - 1) * (uint32_t) (chance) >> 8); \
-				const uint64_t least = (uint64_t) split << 56; \
-				const int zero = value < least; \
-				if (zero) { \
-					const int moves = __builtin_clz(split) - 24; \
-					range = split << moves; \
-					value <<= moves; \
-					then; \
-				} \
-				range -= split; \
-				const int moves = __builtin_clz(range) - 24; \
-				range <<= moves; \
-				value = (value - least) << moves; \
+				const int zero = mode_zero(&value, &range, chance); \
+				VP8_WORD_MEANS(vp8_says_fast_step(&tree, expected);) \
+				if (zero) { then; } \
 			}
 #define CHANCE_OF(i) (chances >> 8 * (i) & 255)
 #define DONE(number) { mode = number; goto done; }
@@ -376,6 +407,10 @@ left:
 			ZERO(CHANCE_OF(5), DONE(4));
 			mode = 5;
 done:
+			VP8_WORD_MEANS(
+				__CPROVER_assert(tree.question == 9 && VP8_AT(b, value, range), "the last decision of the square");
+				vp8_says_square(tree.answer);
+			)
 			small[4 * y + x] = up[x] = mode;
 #undef DONE
 #undef CHANCE_OF
