@@ -299,7 +299,7 @@ PROMISE(
 		needs(VP8_GETS_BLOCKS(blocks))
 		needs(VP8_GETS_PLACE(place, color, apart, stride))
 		needs(s == said_put.smoothing)
-		needs(VP8_GETS_SEAMS(at))
+		needs(VP8_GETS_SEAMS(at) && VP8_GETS_NEXT)
 	)
 )
 {

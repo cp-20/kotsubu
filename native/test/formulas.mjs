@@ -2579,13 +2579,13 @@ const smoothedLines = (lines, seen, out, limits, outer) => range(0, 16).flatMap(
 // The largest limit for the difference at the edge is 2 * 63 + 63 + 4.
 const atMost193 = x => If(ULT(x, 193), x, 193);
 
-// One edge: what the compiled code does, step by step
+// One edge: what the compiled code does, step by step. Both kinds of edges have a limit of their own.
 proof("DECODER", [[0], [1]], function* lossy_seam(execute, outer) {
     const prepare = m => {
         m.lines = samples(m, "line", IN, 12 * 16);
-        const [edge, ...others] = samples(m, "limit", MORE, 3);
-        m.limits = [atMost193(edge), ...others];
-        m.write(MORE, m.limits);
+        const [between, inside, ...others] = samples(m, "limit", MORE, 4), edges = [between, inside].map(atMost193);
+        m.limits = [edges[outer ? 0 : 1], ...others];
+        m.write(MORE, [...edges, ...others]);
         return [IN, MORE, ABOVE, outer];
     };
     const first = outer ? 0 : 4;

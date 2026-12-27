@@ -194,7 +194,8 @@ These proofs are about baseline scans with 8 bits.
   [`some_run`](../native/proofs/Spec/Vp8DrawnSome.lean) shows that the conditions don't
   contradict each other.
 - **The conditions.** z3 proves what the functions for drawing and smoothing do with
-  their arguments: `lossy_small`, `lossy_small_block`, `lossy_drawn`, `lossy_placed`.
+  their arguments: `lossy_small`, `lossy_small_block`, `lossy_drawn`, `lossy_placed`, and
+  `lossy_seam` for the limits, which are others at the edges between macroblocks than inside.
   CBMC looks at the arguments in [samples.c](../native/vp8/samples.c). If the filter is
   on, inner edges are smoothed in a macroblock with small predictions or with levels.
 - **Samples around a macroblock.** [vp8-samples.h](../native/proofs/memory/vp8-samples.h)
@@ -202,12 +203,27 @@ These proofs are about baseline scans with 8 bits.
   ([`sides_followed`](../native/proofs/Spec/Vp8DrawnAround.lean)), and the places in
   memory, too ([`place_right`](../native/proofs/Spec/Vp8DrawnAround.lean)), also after
   rows have moved ([`kept_right`](../native/proofs/Spec/Vp8DrawnAround.lean)).
+- **From one function to the next.** The levels of a macroblock are read with the segment
+  that the file has for it. What the transforms make of them is still the same when it's
+  added to the prediction. A row goes on with the state in which the last one in its
+  partition stopped. Each macroblock of a row is drawn once and put into the picture once,
+  from the left to the right, and nothing else but moving rows changes a sample there. For
+  that, the programs in [vp8.h](../native/proofs/memory/vp8.h) and
+  [vp8-samples.h](../native/proofs/memory/vp8-samples.h) calculate each value from what they
+  know, and the function that uses it has to get this one. They never take over a value of
+  the reader that no proof compares. Samples are the exception, because z3 looks at these:
+  the program notes them where the function that z3 has proven ends.
+- **All rows.** [`every_row`](../native/proofs/Spec/Vp8DrawnRows.lean): the rows that the
+  reader gives away leave none out.
+- **Mistakes.** The proofs refuse [mistakes in the
+  code](../native/proofs/memory/planted/vp8-levels.mjs), also [between two
+  functions](../native/proofs/memory/planted/vp8-drawing.mjs) and [in what z3 looks
+  at](../native/proofs/memory/planted/vp8-compiled.mjs).
 - **Open:**
-  - That each macroblock of a row is put into the picture exactly once.
-  - That the steps of a macroblock are those of its own segment, where it's passed on
-    from the modes to the levels.
-  - That nothing changes the results of the transforms between reading and drawing.
-  - That a row goes on with the state in which the last one in its partition stopped.
+  - A condition in Lean and the promise or formula that is named next to it are in
+    different languages. Only a reader can see that they say the same.
+  - z3 looks at `put_smoothed()` for two distances between rows, 40 and 1234 bytes. For all
+    others, CBMC only proves which rows it writes to.
 
 ### Lossless WebP
 

@@ -23,6 +23,7 @@ structure SaidDrawn where
 
 structure State where
   saidAround : SaidAround
+  saidPlaced : Nat
   saidDrawn : SaidDrawn
   deriving Inhabited
 
@@ -41,6 +42,7 @@ def vp8SaysPicture (any : Any) (s : State) : State :=
 /-- vp8_says_around_row() -/
 def vp8SaysAroundRow (any : Any) (s : State) (across : Int) : State :=
   let s := { s with saidAround.x := 0 }
+  let s := { s with saidPlaced := 0 }
   let s := { s with saidAround.left := 129 }
   let s := { s with saidAround.corner := ((if (s.saidAround.y != 0) then 129 else 127) : Int) }
   let s := if ((any.column == across) && (s.saidAround.y != 0)) then
@@ -68,7 +70,7 @@ def vp8SaysAroundNext (any : Any) (s : State) (across : Int) : State :=
   s
 
 /-- vp8_says_around_end() -/
-def vp8SaysAroundEnd (any : Any) (s : State) : State :=
+def vp8SaysAroundEnd (any : Any) (s : State) (across : Int) : State :=
   let s := { s with saidAround.y := (s.saidAround.y + 1) }
   s
 

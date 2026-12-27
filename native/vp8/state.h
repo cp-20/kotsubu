@@ -212,17 +212,16 @@ typedef struct {
 #define vp8_says_macroblock(x, skipped, large, above, left) ((void) 0)
 #define vp8_says_macroblock_end(x, large) ((void) 0)
 #define vp8_says_any_column(d, x) ((void) 0)
-#define vp8_says_waiting(d, x, skipped) ((void) 0)
-#define vp8_says_drawn(d, x) ((void) 0)
+#define vp8_says_waiting(x) ((void) 0)
+#define vp8_says_drawing(d, x) ((void) 0)
 #define vp8_says_draw(edge, mode, change) ((void) 0)
 #define vp8_says_sample(samples) ((void) 0)
 #define vp8_says_drew(i) ((void) 0)
 #define vp8_says_undrawn() ((void) 0)
-#define vp8_says_adding(x, c, colors) ((void) 0)
 #define vp8_says_begins(b) ((void) 0)
 #define vp8_says_again(b) ((void) 0)
 #define vp8_says_new_row(b, part, parts) ((void) 0)
-#define vp8_says_row_end(b, part) ((void) 0)
+#define vp8_says_row_end() ((void) 0)
 #endif
 
 /* samples.c proves which samples each macroblock is drawn from, and where it goes, with another program. */
@@ -238,10 +237,12 @@ typedef struct {
 #define vp8_says_picture() ((void) 0)
 #define vp8_says_around_row(across) ((void) 0)
 #define vp8_says_around_next(across) ((void) 0)
-#define vp8_says_around_end() ((void) 0)
+#define vp8_says_around_end(across) ((void) 0)
 #define vp8_says_row_modes(d) ((void) 0)
 #define vp8_says_row_parts(d, x) ((void) 0)
 #define vp8_says_plane(b, colors) ((void) 0)
 #define vp8_says_put(d, x) ((void) 0)
+#define VP8_PLACES(d, call) call
+#define vp8_says_stored(d) ((void) 0)
 #define vp8_says_moved(d) ((void) 0)
 #endif

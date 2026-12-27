@@ -342,7 +342,7 @@ theorem shown_some {p : Plane} (k : p.known) (frame : Frame) : ∃ r, Shown p fr
     split
     · rfl
     · next later =>
-      change 0 + 4 ≤ _
+      change 0 + p.n ≤ _
       have : p.n * 1 ≤ p.n * (i / frame.w) := Nat.mul_le_mul_left _ (Nat.one_le_iff_ne_zero.mpr later)
       omega
   · intro i hi

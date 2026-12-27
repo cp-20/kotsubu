@@ -45,6 +45,8 @@ static struct {
 static struct {
 	int below, end, right;
 } said_drawn;
+/* So many macroblocks of this row are in the picture. */
+static uint32_t said_placed;
 
 /* The picture begins, with 127 above it. */
 static void
@@ -59,6 +61,7 @@ static void
 vp8_says_around_row(int across)
 {
 	said_around.x = 0;
+	said_placed = 0;
 	said_around.left = 129;
 	said_around.corner = said_around.y ? 129 : 127;
 	if (any_column == across && said_around.y)
@@ -79,8 +82,9 @@ vp8_says_around_next(int across)
 }
 
 static void
-vp8_says_around_end(void)
+vp8_says_around_end(int across)
 {
+	__CPROVER_assert(said_around.x == across && said_placed == across, "each macroblock of the row was drawn and put into the picture");
 	said_around.y++;
 }
 
@@ -162,7 +166,13 @@ static int said_waits;               /* This sample of any_column has to wait. *
 #define VP8_WAITING_STAYS(d, x) (any_column == (x) ? VP8_WAITS_IN(&(d)->blocks[(x) % 16]) : said_waits == before(said_waits) && (!VP8_HAS_ROW || \
 	(any_column & 15) == (x) % 16 || VP8_IN_BLOCKS(&(d)->blocks[any_column & 15], VP8_K, VP8_ROW) == before(VP8_IN_BLOCKS(&(d)->blocks[any_column & 15], VP8_K, VP8_ROW))))
 
-/* One plane was drawn: brightness, or both colors. */
+/* At the end of the functions for drawing: these are the samples, for brightness or for both colors. That is what test/formulas.mjs
+ * proves about the same functions. */
+#define VP8_IS_DRAWN(b) (!VP8_HAS_SAMPLE || (said_drawn.below == VP8_IN_BLOCKS(b, VP8_K, VP8_WIDE - 1) && said_drawn.end == VP8_IN_BLOCKS(b, VP8_WIDE - 1, VP8_WIDE - 1) && \
+	said_drawn.right == VP8_IN_BLOCKS(b, VP8_WIDE - 1, VP8_K) && (said_around.x != any_column || VP8_WAITS_IN(b))))
+#define VP8_DRAWS(b, colors) ((any_plane > 0) == (colors) ? VP8_IS_DRAWN(b) : \
+	said_drawn.below == before(said_drawn.below) && said_drawn.end == before(said_drawn.end) && said_drawn.right == before(said_drawn.right))
+#define VP8_DRAWS_ONLY(colors) (((any_plane > 0) == (colors) && said_around.x == any_column) || said_waits == before(said_waits))
 static void
 vp8_says_plane(const Blocks *b, int colors)
 {
@@ -217,6 +227,8 @@ vp8_says_put(const Vp8Reader *d, int x)
 #define VP8_PUT_APART (4 * PRODUCT(said_put.room, said_put.stride))
 #define VP8_GETS_BLOCKS(blocks) (said_put.x != any_column || VP8_WAITS_IN(blocks))
 #define VP8_GETS_PLACE(place, color, apart, stride_) ((place) == VP8_PUT_PLACE && (color) == VP8_PUT_COLOR && (apart) == VP8_PUT_APART && (stride_) == said_put.stride)
+/* It's the next one of this row. */
+#define VP8_GETS_NEXT (said_put.x == said_placed)
 #define VP8_GETS_SEAMS(at) ((at).left == said_put.left && (at).above == said_put.above && (at).inside == said_put.inside && (at).colors == said_put.colors)
 
 /* ---- The rows of the picture that are in memory ---- */
@@ -247,6 +259,35 @@ vp8_says_put(const Vp8Reader *d, int x)
 /* A finished sample is as it was at `first`. */
 #define VP8_FINISHED_STAY(d, first) (!VP8_FINISHED(d, (d)->next) || VP8_SAMPLE_IN(d) == first(VP8_SAMPLE_IN(d)))
 
+/* What the picture has to have at any_stored: `came` is from before the rows moved, and `value` is what moving them or put_smoothed() has left there.
+ * Nobody else may change a sample, also of a row that isn't finished. */
+static struct {
+	int came, value;
+	uint32_t at;                 /* its place, or 0 if it isn't in the planes */
+} said_stored;
+#define VP8_STORED(d) (said_stored.at == (VP8_IN_PLANES(d) ? VP8_SAMPLE : 0) && VP8_SAMPLE_IN(d) == said_stored.value)
+
+static void
+vp8_says_stored(const Vp8Reader *d)
+{
+	said_stored.value = VP8_SAMPLE_IN(d);
+}
+
+static void
+vp8_says_placed(const Vp8Reader *d)
+{
+	said_placed++;
+	vp8_says_stored(d);
+}
+
+/* The call that puts the next macroblock into the picture. It starts from all samples that the calls before have left there,
+ * and nothing can come between it and the note of what it leaves. */
+#define VP8_PLACES(d, call) do { \
+	__CPROVER_assert(VP8_STORED(d), "nothing else has changed a sample"); \
+	call; \
+	vp8_says_placed(d); \
+} while (0)
+
 /* The rows that stay are in memory. The promises need this fact about products before the rows move. */
 static void
 vp8_says_moved(const Vp8Reader *d)
@@ -255,4 +296,6 @@ vp8_says_moved(const Vp8Reader *d)
 	if (gone)
 		inside(gone, d->kept + 1, d->room, d->rows.stride);
 	(void) product(d->room, d->rows.stride);
+	said_stored.at = VP8_IN_PLANES(d) ? VP8_SAMPLE : 0;
+	said_stored.came = VP8_MOVED_SAMPLE(d);
 }

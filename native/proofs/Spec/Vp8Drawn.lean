@@ -70,8 +70,8 @@ structure Follows (p : Plane) (frame : Frame) (r : Run) : Prop where
   /-- z3, for put_smoothed(). CBMC: it gets macroblock i, its place and its settings, and between two calls no sample changes that is still there. -/
   memory : ∀ i, i < frame.w * frame.h → ∀ x y, x < p.n * frame.w → r.first (i + 1) ≤ y → y < p.n * (i / frame.w) + p.n →
     r.memory (i + 1) x y = (putOne frame p.n i (r.drawn i) (.make (p.n * frame.w) (p.n * frame.h) (r.memory i))).at x y
-  /-- CBMC: rows only go away, none of them in the first row of macroblocks, and the last four above a macroblock are there. -/
-  room : (∀ i, r.first i ≤ r.first (i + 1)) ∧ ∀ i, i < frame.w * frame.h → if i / frame.w = 0 then r.first (i + 1) = 0 else r.first (i + 1) + 4 ≤ p.n * (i / frame.w)
+  /-- CBMC: rows only go away, none of them in the first row of macroblocks, and those of the whole macroblock above are there. -/
+  room : (∀ i, r.first i ≤ r.first (i + 1)) ∧ ∀ i, i < frame.w * frame.h → if i / frame.w = 0 then r.first (i + 1) = 0 else r.first (i + 1) + p.n ≤ p.n * (i / frame.w)
 
 /-- So many rows of samples are given away when `rows` rows of macroblocks are there (`rows.end` in C) -/
 def finished (n h rows : Nat) : Nat := if rows = h then n * h else n * rows - n / 2
@@ -83,6 +83,11 @@ def SamplesRight : Prop :=
     ∀ p, p = light ∨ p = blue ∨ p = red → ∀ r, Follows p frame r → ∀ rows, 0 < rows → rows ≤ frame.h →
       ∀ x y, x < (p.shown video).w → y < (p.shown video).h → r.first (rows * frame.w) ≤ y → y < finished p.n frame.h rows →
         (p.shown video).at x y = .ofNat (r.memory (rows * frame.w) x y)
+
+/-- No row is forgotten: each one is finished and still in memory behind one of the rows of macroblocks. -/
+def EveryRow : Prop :=
+  ∀ p, p = light ∨ p = blue ∨ p = red → ∀ frame r, 0 < frame.w → Follows p frame r → ∀ y, y < p.n * frame.h →
+    ∃ rows, 0 < rows ∧ rows ≤ frame.h ∧ r.first (rows * frame.w) ≤ y ∧ y < finished p.n frame.h rows
 
 /-- The conditions don't contradict each other: for each file that the definition reads, there is such a run. -/
 def SomeRun : Prop :=

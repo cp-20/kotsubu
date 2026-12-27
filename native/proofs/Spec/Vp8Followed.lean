@@ -46,6 +46,7 @@ structure SaidBlocks where
 structure SaidRows where
   x : Int
   y : Int
+  part : Int
   above : Nat
   left : Nat
   outside : Nat

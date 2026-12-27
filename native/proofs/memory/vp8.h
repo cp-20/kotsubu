@@ -517,7 +517,8 @@ vp8_says_firsts(int16_t (*blocks)[16])
 #define VP8_SPREADS (said_second.calls && said_second.any)
 /* Brightness has bit 0 exactly if one of its blocks has levels or gets something from the block of first levels, and colors
  * have bit 1 exactly if one of theirs has levels. */
-#define VP8_PARTS_ARE(parts) ((parts) == (((uint32_t) (said_blocks.found >> 2) != 0 || VP8_SPREADS) | (said_blocks.found >> 34 != 0) << 1))
+#define VP8_CHANGING (((uint32_t) (said_blocks.found >> 2) != 0 || VP8_SPREADS) | (said_blocks.found >> 34 != 0) << 1)
+#define VP8_PARTS_ARE(parts) ((parts) == VP8_CHANGING)
 
 /* In transform_blocks(): what is known about any_block, and its number at any_place */
 static void
@@ -558,6 +559,9 @@ vp8_says_part_from(int from)
 #define VP8_CHANGE_IS(now, step_) (!VP8_IN(1, BLOCKS) || (said_change.calls == 0 ? VP8_TO_CHANGE == 0 && (now) == 0 : \
 	said_change.calls == 1 && said_change.level == VP8_TO_CHANGE && said_change.result == (now) && \
 	(any_place > 0 && said_change.alone ? said_change.level == 0 : said_change.step == (step_))))
+
+/* What any_block has at any_place after its transform. That is the subject of test/formulas.mjs. Nothing is left of the first levels. */
+#define VP8_FROM_LEVELS (VP8_IN(1, BLOCKS) && said_change.calls ? said_change.result : 0)
 
 /* In read_quickly(): that is so for the blocks before the next one. The others still wait for it. */
 #define VP8_FIRSTS_ARE(levels, first) (!VP8_IN(1, 17) || !said_blocks.large || (levels)[any_block][0] == (first))
@@ -635,6 +639,7 @@ vp8_says_undrawn(void)
  * any_column, and in the last one of this row. Only the lower bit of each block is used. */
 static struct {
 	int x, y;                    /* the next macroblock */
+	int part;                    /* the partition with the levels of this row */
 	Found above, left;
 	Found outside;               /* what the reader takes from both sides */
 } said_rows;
@@ -720,6 +725,7 @@ vp8_says_new_row(const Bools *b, int part, int parts)
 	__CPROVER_assert(part == said_rows.y % parts, "the row is in this partition");
 	__CPROVER_assert(part != any_part || (b->at == said_part.at && b->value == said_part.value && b->range == said_part.range && b->end == said_part.end && b->missing == said_part.missing), "it goes on where it was, up to the same end");
 	said_rows.x = 0;
+	said_rows.part = part;
 	said_rows.left = 0;
 	said_bools.at = b->at;
 	said_bools.value = b->value;
@@ -727,17 +733,21 @@ vp8_says_new_row(const Bools *b, int part, int parts)
 	said_empty = b->missing;
 }
 
+/* It keeps this place for its next row, and the reader has to have the same one then. */
 static void
-vp8_says_row_end(const Bools *b, int part)
+vp8_says_row_end(void)
 {
-	if (part == any_part) {
-		said_part.at = b->at;
-		said_part.value = b->value;
-		said_part.range = b->range;
+	if (said_rows.part == any_part) {
+		said_part.at = said_bools.at;
+		said_part.value = said_bools.value;
+		said_part.range = said_bools.range;
 		said_part.missing = 0;
 	}
 	said_rows.y++;
 }
+
+/* The levels of this row come from its partition, up to the end of that. */
+#define VP8_IN_THIS_PART(b) (said_rows.part != any_part || (b)->end == said_part.end)
 
 /* The picture begins: there is nothing above its first row, and all partitions are where they start. */
 static void
@@ -788,7 +798,8 @@ static struct {
 } said_waiting;
 #define VP8_CHANGES_OF(d) (d)->changes[VP8_HAS_COLUMN(d) ? any_column : 0]
 /* It still has exactly that. */
-#define VP8_WAITS(d) (VP8_IN_CHANGES(&VP8_CHANGES_OF(d)) == said_waiting.number && VP8_CHANGES_OF(d).parts == said_waiting.parts && \
+#define VP8_IS_WAITING(c) ((!VP8_IN(0, BLOCKS) || VP8_IN_CHANGES(c) == said_waiting.number) && (c)->parts == said_waiting.parts)
+#define VP8_WAITS(d) (VP8_IS_WAITING(&VP8_CHANGES_OF(d)) && \
 	VP8_CHANGED_PARTS(VP8_NO_CHANGE(&VP8_CHANGES_OF(d)), said_waiting.parts))
 /* The first x columns have been read, and nothing is left in the others from the row before. */
 #define VP8_WAITING(d, x) (!VP8_HAS_COLUMN(d) || any_column >= (x) || VP8_WAITS(d))
@@ -806,37 +817,32 @@ vp8_says_any_column(const Vp8Reader *d, int x)
 #endif
 }
 
-/* It was read, */
+/* It was read. The program knows what has to wait now, and VP8_WAITING promises that the reader has it. */
 static void
-vp8_says_waiting(const Vp8Reader *d, int x, int skipped)
+vp8_says_waiting(int x)
 {
-	__CPROVER_assert(!skipped || d->changes[x].parts == 0, "no part of a skipped macroblock changes");
-	__CPROVER_assert(VP8_PARTS_ARE(d->changes[x].parts), "exactly the parts with levels change");
 	if (x == any_column) {
-		said_waiting.number = VP8_IN_CHANGES(&d->changes[x]);
-		said_waiting.parts = d->changes[x].parts;
+		said_waiting.number = VP8_FROM_LEVELS;
+		said_waiting.parts = VP8_CHANGING;
 	}
 }
 
-/* and is drawn now. Again, the promise is about any column. */
+/* Macroblock x is drawn now. Again, the promise is about any column. */
+static int said_drawing;
+#define VP8_SAID_DRAWING VP8_SAID_SMALL, said_drawing
 static void
-vp8_says_drawn(const Vp8Reader *d, int x)
+vp8_says_drawing(const Vp8Reader *d, int x)
 {
-	__CPROVER_assert(x != any_column || (VP8_IN_CHANGES(&d->changes[x]) == said_waiting.number && d->changes[x].parts == said_waiting.parts),
-		"these are the changes from the levels of this macroblock");
+	__CPROVER_assert(x != any_column || VP8_IS_WAITING(&d->changes[x]), "these are the changes from the levels of this macroblock");
+	said_drawing = x;
 #ifdef CBMC
 	__CPROVER_assume(VP8_CHANGED_PARTS(VP8_NO_CHANGE(&d->changes[x]), d->changes[x].parts));
 #endif
 }
 
-/* The functions for drawing add them to the predictions: first those of brightness, then those of colors. */
-#define VP8_ADDS(x, c) ((x) != any_column || (VP8_IN_CHANGES(c) == said_waiting.number && (c)->parts == said_waiting.parts))
-static void
-vp8_says_adding(int x, const Changes *c, int colors)
-{
-	__CPROVER_assert(x != any_column || !(colors ? VP8_IN(17, BLOCKS) : VP8_IN(1, 17)) || VP8_IN_CHANGES(c) == said_waiting.number,
-		"these changes are the ones from the levels");
-}
+/* draw() gets them, and then the functions that add them to the predictions: first those of brightness, then those of colors. */
+#define VP8_ADDS(x, c) ((x) == said_drawing && ((x) != any_column || VP8_IS_WAITING(c)))
+#define VP8_GETS_CHANGE(first, end, change) (said_drawing != any_column || !VP8_IN(first, end) || (change) == said_waiting.number)
 
 /* A partition where the next macroblock can begin */
 #define VP8_CAN_BEGIN(b) (VP8_LOADED(b, (b)->value) && (!(b)->missing || said_empty))

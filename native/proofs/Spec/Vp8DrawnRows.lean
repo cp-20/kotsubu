@@ -275,7 +275,11 @@ theorem memory_right {p : Plane} (k : p.known) {frame : Frame} {r : Run} (f : Fo
       have := Nat.mul_le_mul_left p.n this
       omega
     rw [f.memory i hi x y hx there last]
-    have step := step_local hn frame i _ hi (f.room.2 i hi)
+    have near : if i / frame.w = 0 then r.first (i + 1) = 0 else r.first (i + 1) + 4 ≤ p.n * (i / frame.w) := by
+      have := f.room.2 i hi
+      split at this <;> simp only [*, if_true, if_false]
+      rcases k with rfl | rfl | rfl <;> simp only [light, blue, red] at this ⊢ <;> omega
+    have step := step_local hn frame i _ hi near
     have old := smoothed_size hn frame plane hw hh i (by omega)
     rw [smoothed_next]
     -- Both planes before the filter
@@ -411,6 +415,40 @@ theorem samples_right : SamplesRight := by
   unfold Frame.finish
   simp only
   rw [at_make _ hx hy, memory, ← stay]
+
+/-- Behind row `rows` of macroblocks, the first row in memory isn't behind the ones that were given away before it. -/
+theorem every_row : EveryRow := by
+  intro p k frame r wide f y small
+  have size : p.n = 16 ∨ p.n = 8 := by rcases k with rfl | rfl | rfl <;> simp [light, blue, red]
+  -- The first one that is finished with this row
+  have search : ∀ rows, 0 < rows → rows ≤ frame.h → y < finished p.n frame.h rows →
+      ∃ rows, 0 < rows ∧ rows ≤ frame.h ∧ r.first (rows * frame.w) ≤ y ∧ y < finished p.n frame.h rows := by
+    intro rows
+    induction rows with
+    | zero => intro no; exact absurd no (Nat.lt_irrefl 0)
+    | succ rows ih =>
+      intro _ less done
+      by_cases first : rows = 0
+      · subst first
+        have room := f.room.2 (frame.w - 1) (Nat.lt_of_lt_of_le (Nat.sub_lt wide Nat.one_pos) (Nat.le_mul_of_pos_right _ (by omega)))
+        rw [if_pos (Nat.div_eq_of_lt (Nat.sub_lt wide Nat.one_pos)), Nat.sub_add_cancel wide] at room
+        exact ⟨1, Nat.one_pos, less, by rw [Nat.one_mul, room]; exact Nat.zero_le _, done⟩
+      · by_cases before : y < finished p.n frame.h rows
+        · exact ih (by omega) (by omega) before
+        · refine ⟨rows + 1, by omega, less, ?_, done⟩
+          have last : (rows + 1) * frame.w - 1 + 1 = (rows + 1) * frame.w := Nat.sub_add_cancel (Nat.mul_pos (by omega) wide)
+          have here : ((rows + 1) * frame.w - 1) / frame.w = rows := by
+            rw [Nat.div_eq_iff wide]; rw [Nat.succ_mul]; omega
+          have room := f.room.2 ((rows + 1) * frame.w - 1) (by rw [Nat.mul_comm frame.w]; exact Nat.lt_of_lt_of_le (by omega) (Nat.mul_le_mul_right frame.w less))
+          rw [here, if_neg first, last] at room
+          unfold finished at before
+          rw [if_neg (by omega)] at before
+          rcases size with e | e <;> rw [e] at room before <;> omega
+  have some : 0 < frame.h := Nat.pos_of_ne_zero fun h => by rw [h, Nat.mul_zero] at small; exact absurd small (Nat.not_lt_zero _)
+  exact search frame.h some (Nat.le_refl _) (by unfold finished; rw [if_pos rfl]; exact small)
+
+/-- info: 'Kotsubu.Spec.Vp8.Drawn.every_row' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms every_row
 
 /-- info: 'Kotsubu.Spec.Vp8.Drawn.samples_right' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms samples_right

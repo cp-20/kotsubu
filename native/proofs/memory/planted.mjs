@@ -1,12 +1,12 @@
 // Would the proofs notice a mistake? The lists in planted/ have some for the code, and for the programs that say what is right (vp8.h, vp8-modes.h,
 // vp8-header.h, jpeg-scan.h and jpeg-waves.h). Each one is planted in a copy of the sources of its own. There, prove.mjs has to refuse the function because a promise
-// isn't kept, and for a program, Lean has to refuse that it is the one of the definition.
+// isn't kept, and for a program, Lean has to refuse that it is the one of the definition. Some are for prove.sh, which looks at the compiled code.
 // That only means something if the same check accepts everything without a mistake. So each run begins with that. Results of earlier proofs of exactly
 // the same program count there, like for prove.mjs, also those in other folders with --also. In the same way, a mistake that was refused before doesn't
 // run again. These results are in build/native/planted/.
-//     node native/proofs/memory/planted.mjs [--lean] [--shard 1/4] [--jobs N] [--also FOLDER] [WORDS...]
+//     node native/proofs/memory/planted.mjs [--lean | --compiled] [--shard 1/4] [--jobs N] [--also FOLDER] [WORDS...]
 //     node native/proofs/memory/planted.mjs --places
-// --lean takes the mistakes in the programs, which need Lean, and otherwise it takes all the others. WORDS chooses those that have one of them in
+// --lean takes the mistakes in the programs, which need Lean, --compiled those for prove.sh, which needs Emscripten, and otherwise it takes all the others. WORDS chooses those that have one of them in
 // their description, file or function. --places only looks whether each mistake still has its place in the code, which takes no time.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -25,6 +25,7 @@ import squares from "./planted/jpeg-squares.mjs";
 import png, { programs as pngPrograms } from "./planted/png.mjs";
 import { some } from "./planted/reasons.mjs";
 import tiff from "./planted/tiff.mjs";
+import vp8Compiled from "./planted/vp8-compiled.mjs";
 import drawing from "./planted/vp8-drawing.mjs";
 import levels from "./planted/vp8-levels.mjs";
 import modes from "./planted/vp8-modes.mjs";
@@ -33,11 +34,13 @@ import pixels from "./planted/vp8l-pixels.mjs";
 import writers from "./planted/writers.mjs";
 
 const native = resolve(import.meta.dirname, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native"));
-const { values: { lean, places, shard, jobs, also }, positionals: words } = parseArgs({ allowPositionals: true, options: {
-    lean: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
+const { values: { lean, compiled, places, shard, jobs, also }, positionals: words } = parseArgs({ allowPositionals: true, options: {
+    lean: { type: "boolean" }, compiled: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
 const inCode = [...writers, ...deflate, ...bmp, ...gif, ...frames, ...png, ...modes, ...levels, ...drawing, ...scan, ...lanes, ...squares, ...pixels, ...tiff], programs = [...vp8Programs, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
+// Those for prove.sh
+const inCompiled = [...vp8Compiled];
 // How many GB there are for all proofs together, as in prove.mjs
 const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2);
 
@@ -55,12 +58,12 @@ function inlines(folder, name, inside) {
     return new RegExp(`\\binline [^;*]*\\b${inside}\\b`).test(text.slice(text.lastIndexOf("/*", at), at));
 }
 
-/** The code of a file with a mistake: what is wrong, the file, the function (or the module of Lean), and the code before and after. The place has to be
+/** The code of a file with a mistake: what is wrong, the file, the function (or the module of Lean, or the proof of the compiled code), and the code before and after. The place has to be
  *  there once, and the proof of this function has to depend on it. Otherwise the code has moved, and the list has to follow. */
 function planted(native, [what, file, name, from, to]) {
     const path = join(native, file), source = readFileSync(path, "utf8"), at = source.indexOf(from), inside = functionAt(source, at);
     if (at < 0 || source.includes(from, at + 1)) throw new Error(`${what}: ${file} has to have this once: ${from}`);
-    if (inside && !name.startsWith("Spec.") && !name.endsWith(inside) && !inlines(dirname(path), name, inside)) throw new Error(`${what}: this is in ${inside}(), and not in ${name}(): ${from}`);
+    if (inside && !inCompiled.some(mistake => mistake[2] === name) && !name.startsWith("Spec.") && !name.endsWith(inside) && !inlines(dirname(path), name, inside)) throw new Error(`${what}: this is in ${inside}(), and not in ${name}(): ${from}`);
     return source.slice(0, at) + to + source.slice(at + from.length);
 }
 
@@ -98,13 +101,23 @@ async function definitions(folder, names, mistake) {
     return { accepted: good, reasons, text };
 }
 
+/** The same with z3 and the compiled code. The mistake has to give a wrong result, and may not only stop the compiler. */
+async function results(folder, names, [, , , , , reason] = []) {
+    // The faults that our tools have to find first are the same in each copy.
+    const proven = join(folder, "build/native/proven");
+    if (existsSync(join(build, "proven"))) cpSync(join(build, "proven"), proven, { recursive: true });
+    const { good, text } = await run("bash", [join(folder, "native/test/prove.sh"), ...names], { env: { ...process.env, BUILD_DIR: join(folder, "build/native"), KERNELS: "" } });
+    const reasons = text.split("\n").filter(line => names.some(name => line.startsWith(name) && "(:".includes(line[name.length])) && line.includes(reason)).slice(0, 3).map(line => line.slice(0, 300)).join("\n");
+    return { accepted: good, reasons: good ? undefined : reasons || undefined, text };
+}
+
 /** Is the check right about a copy of the sources, maybe with a mistake? Without `last`, undefined means that it needs more time or memory. */
 async function check(names, mistake, last, ...options) {
     const folder = mkdtempSync(join(build, "planted-")), begin = Date.now();
     try {
         cpSync(native, join(folder, "native"), { recursive: true, filter: file => !["node_modules", ".lake"].includes(basename(file)) });
         if (mistake) writeFileSync(join(folder, "native", mistake[1]), planted(native, mistake));
-        const { accepted, reasons, text, again } = lean ? await definitions(folder, names, mistake) : await proofs(folder, names, mistake, ...mistake ? ["--results", known] : [], ...options);
+        const { accepted, reasons, text, again } = lean ? await definitions(folder, names, mistake) : compiled ? await results(folder, names, mistake) : await proofs(folder, names, mistake, ...mistake ? ["--results", known] : [], ...options);
         const right = mistake ? Boolean(reasons) : accepted, answer = mistake ? "refused" : "accepted", time = mistake && again ? "as before" : `${Math.round((Date.now() - begin) / 1000)} s`;
         const about = `${mistake?.[0] ?? "no mistake"} (${names.join(", ")}, ${time})`;
         if (!right && !accepted && !last) return undefined;
@@ -116,19 +129,20 @@ async function check(names, mistake, last, ...options) {
 }
 
 if (places) {
-    for (const mistake of [...inCode, ...programs]) planted(native, mistake);
-    console.log(`All ${inCode.length + programs.length} mistakes have their place.`);
+    for (const mistake of [...inCode, ...programs, ...inCompiled]) planted(native, mistake);
+    console.log(`All ${inCode.length + programs.length + inCompiled.length} mistakes have their place.`);
     process.exit(0);
 }
 const [part, parts] = shard.split("/").map(Number);
-const chosen = (lean ? programs : inCode).filter(mistake => !words.length || words.some(word => mistake.slice(0, 3).some(text => text.includes(word)))).filter((_, i) => i % parts === part - 1);
+const chosen = (lean ? programs : compiled ? inCompiled : inCode).filter(mistake => !words.length || words.some(word => mistake.slice(0, 3).some(text => text.includes(word)))).filter((_, i) => i % parts === part - 1);
 if (!chosen.length) throw new Error("There is no such mistake.");
 mkdirSync(known, { recursive: true });
 if (!await check([...new Set(chosen.map(([, , name]) => name))], undefined, true, "--jobs", jobs, ...also.flatMap(folder => ["--also", resolve(folder)]))) process.exit(1);
 
 // Several at the same time, each one with the same share of the memory. Those that need more run again with half as many, and so on. Lean takes about 4 GB.
+// The proofs of the compiled code use all CPUs by themselves.
 let refused = 0;
-for (let rest = chosen, count = lean ? Math.max(1, Math.min(jobs, Math.floor(room / 4))) : Number(jobs); rest.length; count = Math.ceil(count / 2)) {
+for (let rest = chosen, count = lean ? Math.max(1, Math.min(jobs, Math.floor(room / 4))) : compiled ? 1 : Number(jobs); rest.length; count = Math.ceil(count / 2)) {
     const waiting = [...rest], again = [], share = String(Math.floor(room / count));
     await Promise.all(Array.from({ length: count }, async () => {
         for (let mistake; mistake = waiting.shift();) {

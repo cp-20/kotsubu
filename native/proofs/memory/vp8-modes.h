@@ -295,12 +295,24 @@ static struct {
 	VP8_STAYS(VP8_COLUMN_OF(d).next.brightness, first) && VP8_STAYS(VP8_COLUMN_OF(d).next.color, first) && \
 	VP8_STAYS(VP8_COLUMN_OF(d).next.small[any_mode_square & 15], first))
 
-/* The levels are read and drawn with the modes that the file has for this macroblock. */
+/* The levels are read with the modes that the file has for this macroblock. */
 static void
-vp8_says_modes_used(int x, int skipped, int large, int segment)
+vp8_says_modes_used(int x, int skipped, int large)
 {
-	__CPROVER_assert(x != any_column || (skipped == said_row.skipped && large == (said_row.brightness != 10) && segment == (said_row.segment & 3)),
-		"these are the modes of this macroblock");
+	__CPROVER_assert(x != any_column || (skipped == said_row.skipped && large == (said_row.brightness != 10)), "these are the modes of this macroblock");
+}
+#define VP8_LARGE_IN_FILE (said_row.brightness != 10)
+#define VP8_SEGMENT_IN_FILE (said_row.segment & 3)
+#define VP8_READS_MODES(x, large, segment) ((x) != any_column || (!said_row.skipped && (large) == VP8_LARGE_IN_FILE && (segment) == VP8_SEGMENT_IN_FILE))
+
+/* All levels of macroblock x became changes, with the steps of its segment. */
+static void
+vp8_says_macroblock_changed(const Vp8Reader *d, int x)
+{
+	__CPROVER_assert(x != any_column || (said_blocks.large == VP8_LARGE_IN_FILE && (!said_row.skipped || (said_blocks.found == 0 && !said_second.calls && !said_change.calls))),
+		"nothing of a skipped macroblock changes");
+	__CPROVER_assert(x != any_column || VP8_SECOND_IS(1, VP8_SECOND_STEP(d->steps[VP8_SEGMENT_IN_FILE])), "these are the steps for the first levels");
+	__CPROVER_assert(x != any_column || VP8_CHANGE_IS(VP8_FROM_LEVELS, VP8_ANY_STEP(d->steps[VP8_SEGMENT_IN_FILE], said_blocks.large)), "these are the steps for all other levels");
 }
 
 static void

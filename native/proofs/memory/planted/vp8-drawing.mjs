@@ -34,5 +34,10 @@ export default [
     ["the edges are those of the first macroblock", "vp8/decoder.c", "put_macroblock", "small || d->changes[x].parts", "small || d->changes[0].parts", calls("put_smoothed")],
     ["the second row in memory has no edge above", "vp8/decoder.c", "put_macroblock", "s->level && d->next,", "s->level && y > 1,", calls("put_smoothed")],
     ["all segments are smoothed in the same way", "vp8/decoder.c", "put_macroblock", "d->smoothing[m->segment & 3]", "d->smoothing[0]", calls("put_smoothed")],
+    ["only the first of 16 macroblocks is put into the picture", "vp8/decoder.c", "show_macroblocks", "\t\tput_macroblock(d, i);\n", "\t\tput_macroblock(d, x);\n"],
+    ["macroblocks are put into the picture twice", "vp8/decoder.c", "show_macroblocks", "\t\tput_macroblock(d, i);\n", "\t{\n\t\tput_macroblock(d, i);\n\t\tput_macroblock(d, i);\n\t}\n"],
+    ["a sample changes behind a macroblock that was just put there", "vp8/decoder.c", "put_macroblock", "4 * plane, stride, s, seams));\n", "4 * plane, stride, s, seams));\n\td->planes[16 * row + 16 * x] = 0;\n"],
+    ["a sample changes between the rows of macroblocks", "vp8/decoder.c", "vp8_more", "\td->rows.end = d->next == d->down ?", "\td->planes[(d->rows.room - 1) * d->rows.stride] = 0;\n\td->rows.end = d->next == d->down ?"],
+    ["a sample changes before it is kept for the next macroblocks", "vp8/decoder.c", "draw", "\tkeep_sides(b, ", "\t((uint8_t *) b->y)[50] = 0;\n\tkeep_sides(b, "],
     ["a row above the edge changes", "vp8/smooth.h", "put_smoothed", "for (int i = 1; at.above && i < 4; i++)", "for (int i = 0; at.above && i < 4; i++)", writes],
 ];

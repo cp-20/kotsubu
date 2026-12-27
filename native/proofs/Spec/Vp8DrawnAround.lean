@@ -15,7 +15,7 @@ def around_ (any : Any) (n w k : Nat) (drawn : (i column row : Nat) → Nat) : N
   | 0 => vp8SaysAroundRow any (vp8SaysPicture any default) w
   | i + 1 =>
     let s := vp8SaysAroundNext any { around_ any n w k drawn i with saidDrawn := ⟨drawn i k (n - 1), drawn i (n - 1) (n - 1), drawn i (n - 1) k⟩ } w
-    if (i + 1) % w = 0 then vp8SaysAroundRow any (vp8SaysAroundEnd any s) w else s
+    if (i + 1) % w = 0 then vp8SaysAroundRow any (vp8SaysAroundEnd any s w) w else s
 
 /-- The column whose last sample is followed -/
 def endColumn (w c : Nat) : Nat := if c = w then w - 1 else c

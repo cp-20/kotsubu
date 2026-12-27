@@ -13,7 +13,8 @@
 #define VP8_MODES_STORED(d, x) 1
 #define VP8_MODES_ACCEPTED(d) 1
 #define vp8_says_mode_row(d) ((void) 0)
-#define vp8_says_modes_used(x, skipped, large, segment) ((void) 0)
+#define vp8_says_modes_used(x, skipped, large) ((void) 0)
+#define vp8_says_macroblock_changed(d, x) ((void) 0)
 #endif
 #ifndef VP8_OPEN_LEVELS
 #define VP8_OPEN_LEVELS(d) ((void) 0)
@@ -81,7 +82,7 @@ PROMISE(
 	needs(object(d, sizeof(*(d))) && size <= 1 << 28 && object(data, size)) \
 	needs(w >= 1 && w <= 1 << 14 && h >= 1 && h <= 1 << 14 && kept >= 0) \
 	writes(*(d), heap) \
-	gives(returned == 0 || returned == 413 || returned == 422) \
+	gives((returned == 0 || returned == 413 || returned == 422) && (returned != 413 || heap_can_fail)) \
 	gives(returned || (VP8_READER_SIZES(d) && (d)->h == h && (d)->across == (w + 15) / 16 && VP8_READER_MEMORY(d) && VP8_READER_ROWS(d))) \
 	gives(returned || (VP8_READER_STATE(d) && (d)->next == 0 && 16 * (d)->kept >= (kept < h ? kept : h))) \
 	gives(returned || (VP8_HEADER_DONE(d) && (d)->size == size && (d)->modes.end <= size && points((d)->modes.data, data))) \
@@ -121,7 +122,7 @@ PROMISE(
 			gives(!returned || VP8_MODES_KNOWN(d))
 			gives(returned || said_bools.missing || said_empty || saved_mode_bools.missing)
 		)
-		writes(VP8_SAID_ROWS, VP8_SAID_SMALL, said_part)
+		writes(VP8_SAID_ROWS, VP8_SAID_DRAWING, said_part)
 		gives(returned || said_bools.missing || said_empty || d->modes.missing)
 		gives(!returned || VP8_KNOWN_NUMBERS(d))
 		gives(!returned || VP8_KNOWN_ROW(d))
@@ -129,8 +130,9 @@ PROMISE(
 	)
 	VP8_SAMPLES_MEANS(
 		needs(VP8_KNOWN_SAMPLES(d))
-		writes(said_around, said_drawn, said_waits, said_mode, said_put)
+		writes(said_around, said_drawn, said_waits, said_mode, said_put, said_placed, said_stored)
 		gives(!returned || VP8_KNOWN_SAMPLES(d))
+		gives(!returned || (VP8_STORED(d) && said_stored.came == before(VP8_MOVED_SAMPLE(d))))
 		gives(!returned || !VP8_FINISHED(d, d->next - 1) || VP8_SAMPLE_IN(d) == before(VP8_MOVED_SAMPLE(d)))
 	)
 );

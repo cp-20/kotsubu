@@ -217,12 +217,15 @@ PROMISE(
 	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
 	writes(*to, *c)
 	VP8_MEANS(
+		needs(VP8_GETS_CHANGE(1, 17, VP8_IN_Y(c)))
 		gives(VP8_IN_Y(c) == (changed ? 0 : before(VP8_IN_Y(c))) && VP8_FIRST_OF_Y(c) == (changed ? 0 : before(VP8_FIRST_OF_Y(c))))
 		gives(VP8_IN_COLOR(c) == before(VP8_IN_COLOR(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
 	)
 	VP8_SAMPLES_MEANS(
 		needs(VP8_GETS_SIDES(above, left, corner) && VP8_GETS_EDGES(has_above, has_left))
 		needs(VP8_GETS_MODE(mode == said_mode.brightness && changed == (said_mode.parts & 1)))
+		writes(said_drawn, said_waits)
+		gives(VP8_DRAWS(to, 0) && VP8_DRAWS_ONLY(0))
 		gives(c->parts == before(c->parts))
 	)
 )
@@ -237,6 +240,7 @@ PROMISE(
 		const vec v = predicted(&p, i & 3, i >> 2);
 		to->y[i] = changed ? change_block(v, c->y[i]) : v;
 	}
+	vp8_says_plane(to, 0);
 }
 
 /* Draw both colors. */
@@ -247,12 +251,15 @@ PROMISE(
 	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
 	writes(*to, *c)
 	VP8_MEANS(
+		needs(VP8_GETS_CHANGE(17, BLOCKS, VP8_IN_COLOR(c)))
 		gives(VP8_IN_COLOR(c) == (changed ? 0 : before(VP8_IN_COLOR(c))))
 		gives(VP8_IN_Y(c) == before(VP8_IN_Y(c)) && VP8_FIRST_OF_Y(c) == before(VP8_FIRST_OF_Y(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
 	)
 	VP8_SAMPLES_MEANS(
 		needs(VP8_GETS_SIDES(above, left, corner) && VP8_GETS_EDGES(has_above, has_left))
 		needs(VP8_GETS_MODE(mode == said_mode.color && changed == said_mode.parts >> 1))
+		writes(said_drawn, said_waits)
+		gives(VP8_DRAWS(to, 1) && VP8_DRAWS_ONLY(1))
 		gives(c->parts == before(c->parts))
 		gives(any_plane != 0 || VP8_WATCHED(to, VP8_IS_BEFORE))
 	)
@@ -271,6 +278,7 @@ PROMISE(
 		const vec block = predicted(&p, first + (i & 1), first + (i >> 1 & 1));
 		to->color[i] = changed ? change_block(block, c->color[i]) : block;
 	}
+	vp8_says_plane(to, 1);
 }
 
 /* ---- Small predictions ---- */
@@ -302,6 +310,7 @@ PROMISE(
 	needs(object(corner, sizeof(Corner)) && object(modes, 16) && object(right, 4))
 	writes(*to, *c)
 	VP8_MEANS(
+		needs(VP8_GETS_CHANGE(1, 17, VP8_IN_Y(c)))
 		gives(VP8_IN_Y(c) == 0 && VP8_FIRST_OF_Y(c) == 0 && VP8_IN_COLOR(c) == before(VP8_IN_COLOR(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
 		writes(VP8_SAID_SMALL)
 		gives(!VP8_IN(1, 17) || (said_small.calls == 1 && said_small.mode == (modes[VP8_SMALL_BLOCK] & 15) && said_small.change == before(VP8_IN_Y(c))))
@@ -310,6 +319,8 @@ PROMISE(
 	VP8_SAMPLES_MEANS(
 		needs(VP8_GETS_SIDES(above, left, corner) && VP8_GETS_RIGHT(right))
 		needs(VP8_GETS_MODE(said_mode.brightness == VP8_SMALL && modes[VP8_K] == said_mode.small))
+		writes(said_drawn, said_waits)
+		gives(VP8_DRAWS(to, 0) && VP8_DRAWS_ONLY(0))
 		gives(c->parts == before(c->parts))
 	)
 )
@@ -335,6 +346,7 @@ PROMISE(
 		top = bottom_row(r);
 		next = wasm_i8x16_shuffle(next, last, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19);
 	}
+	vp8_says_plane(to, 0);
 }
 
 /* ---- The next macroblocks ---- */

@@ -1027,14 +1027,14 @@ lossy_pixels(const uint8_t *planes, int w, int h, int y, int first, const uint8_
 	vp8_pixels(&rows, w, h, y, 1, alpha, out, 4 * w);
 }
 
-/* The edge between four lines and the next four, or the one behind these. What the
- * code knows about it on the way makes the proof simpler. */
+/* The edge between four lines and the next four, or the one behind these. Limits: for an edge between macroblocks,
+ * for one inside, and the other two. What the code knows about the edge on the way makes the proof simpler. */
 PROVE void
 lossy_seam(vec *lines, const uint8_t *limits, vec *seen, int outer)
 {
-	const Smoothing s = { .outer = wasm_v128_load8_splat(limits), .inner = wasm_v128_load8_splat(limits),
-		.interior = wasm_v128_load8_splat(limits + 1), .rough = wasm_v128_load8_splat(limits + 2) };
-	const Seam e = look_at_seam(lines + (outer ? 0 : 4), &s, s.outer, outer);
+	const Smoothing s = { .outer = wasm_v128_load8_splat(limits), .inner = wasm_v128_load8_splat(limits + 1),
+		.interior = wasm_v128_load8_splat(limits + 2), .rough = wasm_v128_load8_splat(limits + 3) };
+	const Seam e = look_at_seam(lines + (outer ? 0 : 4), &s, outer ? s.outer : s.inner, outer);
 	seen[0] = e.used;
 	seen[1] = e.rough;
 	seen[2] = e.change;

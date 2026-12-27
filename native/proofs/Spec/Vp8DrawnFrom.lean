@@ -36,7 +36,7 @@ structure Shown (p : Plane) (frame : Frame) (r : Reading) : Prop where
   /-- CBMC: the sides of each macroblock -/
   sides : ∀ i, i < frame.w * frame.h → SameSides p.n frame.w i (r.given i) (Sides.sides p.n frame.w (planeOf p.n frame.w frame.h r.drawn) i)
   /-- CBMC: which rows are there -/
-  room : (∀ i, r.first i ≤ r.first (i + 1)) ∧ ∀ i, i < frame.w * frame.h → if i / frame.w = 0 then r.first (i + 1) = 0 else r.first (i + 1) + 4 ≤ p.n * (i / frame.w)
+  room : (∀ i, r.first i ≤ r.first (i + 1)) ∧ ∀ i, i < frame.w * frame.h → if i / frame.w = 0 then r.first (i + 1) = 0 else r.first (i + 1) + p.n ≤ p.n * (i / frame.w)
   /-- z3: `lossy_drawn`, `lossy_small`, `lossy_small_block`, `lossy_changes`, `lossy_firsts` -/
   draws : ∀ i, i < frame.w * frame.h → r.draws p frame i
   /-- `lossy_firsts`, also for the planes of colors -/
