@@ -39,7 +39,7 @@ export function encodeMovie(v, reader, p, av) {
     function resize() {
         const f = reader.next();
         if (f.status) return f;
-        const out = convert(v, f.data, "rgba", pixels, 0, reader);
+        const out = convert(v, f.data, "rgba", pixels, reader);
         out.ms = f.ms;
         return out;
     }

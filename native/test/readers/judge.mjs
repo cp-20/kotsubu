@@ -32,6 +32,7 @@ import sharp from "sharp";
 import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { instantiate } from "../../../dist/engine/instance.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
+import { gifOf, padded } from "../../../test/screens.mjs";
 import { bmpFile, chance, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
@@ -417,6 +418,20 @@ for (let i = -smallest.length; i < count; i++) {
     if (mistake === "another quality" && wrong.result.format === "webp" && webpFrames(Buffer.from(wrong.result.data), wrong.result.width, wrong.result.height).every(frame => !frame.lossy)) continue;
     checks.push({ name: write(done, wrong.result, [...await between(done, wrong.result), ...await between(wrong, wrong.result)]), text: `${text}, ${mistake}`, mistake, claim });
 }
+
+// If a frame of an opaque GIF file is cleared, a later one can have a hole, and then the conversion starts again in another way. Its file can be smaller than
+// what was there before, so optimize() has to wait for the end. The size of these files is just above that of the result, or a bit more.
+let late = 0;
+for (let i = 0; i < 24; i++) {
+    const { some } = own, w = 1 + some(3), h = 1 + some(3), n = 30 + some(40), hole = n - 1 - some(8), same = 1 + some(5);
+    const colors = Array.from({ length: 256 }, (_, k) => k < 6 ? [k * 51, 255 - k * 40, k * 97 & 255] : [k, k, k]), options = { format: "webp", quality: 80 };
+    const file = gifOf(w, h, colors, Array.from({ length: n }, (_, k) => ({ x: 0, y: 0, w, h, delay: 10, gone: k === hole - 1 ? 2 : 1, none: k === hole ? 0 : undefined,
+        indices: Array.from({ length: w * h }, (_, at) => k === hole && at === 0 ? 0 : (Math.floor(k / same) + at) % 6) })));
+    const result = await convert(file, options), least = Math.max(result.data.length + 1 + some(2) * some(200), file.length + 5), input = padded(file, least);
+    late += result.data.length < input.length;
+    if (!await agree({ kind: "gif", m: { w, h }, options }, { input }, result)) found.push(`a GIF file of ${w} × ${h} pixels with ${n} frames and a hole in frame ${hole + 1}: optimize() doesn't agree`);
+}
+if (late < 20) throw new Error("Most of these files should get smaller");
 
 const run = promisify(execFile), noticed = {};
 let at = 0, right = 0;

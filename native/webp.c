@@ -858,7 +858,7 @@ enum {
 	FRAME_HEAD = 8 + ANMF_CHUNK_SIZE,
 	HEADER = 12 + 8 + VP8X_CHUNK_SIZE + 8 + ANIM_CHUNK_SIZE,
 };
-_Static_assert(FRAME_HEADER == FRAME_HEAD, "check least_file");
+_Static_assert(FRAME_HEADER == FRAME_HEAD, "check plainFrame");
 _Static_assert(PLAIN_HEAD == VP8L_MORE, "check largest_frame");
 _Static_assert(sizeof(void *) != 4 || (MOST_PIECE == sizeof(Piece) + MOST_ADDED && MOST_ADDED >= USUAL_ROOM), "check the plans for writing");
 
@@ -1918,7 +1918,7 @@ movie_remember(Movie *m, const Image *img)
 
 /* Prepare for one more frame. */
 static int
-prepare_frame(Movie *m, const Image *img, unsigned left)
+prepare_frame(Movie *m, const Image *img)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && (img->frame == NULL || FRAME(img)))
 	writes(whole(m), heap)
@@ -1926,14 +1926,8 @@ PROMISE(
 )
 {
 	open_movie(m);
-	/* Every frame which is not written yet adds at least a header and the
-	 * smallest payload. A repeated payload is copied in full. */
-	const int written = !m->begun ? HEADER : m->out.size < MOST_MOVIE ? (int) m->out.size : MOST_MOVIE;
-	const int more = left < MOST_FRAMES ? left : MOST_FRAMES;
 	int status = 0;
-	if (left && img->budget && least_file(written, m->waiting + more) >= (int) img->budget)
-		status = 204;
-	else if (m->is_png || img->width != m->width || img->height != m->height)
+	if (m->is_png || img->width != m->width || img->height != m->height)
 		status = 500;
 	else if (m->frames == MOST_FRAMES)
 		status = 413;
@@ -3027,11 +3021,11 @@ PROMISE(
 }
 
 int
-movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks, unsigned left, Rect squares)
+movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks, Rect squares)
 {
 	if (m->is_png)
 		return add_png(m, img, duration, r);
-	const int status = prepare_frame(m, img, left);
+	const int status = prepare_frame(m, img);
 	exchanged(img->width, img->height);
 	if (status || !m->leaves)
 		return status ? status : add_picture(m, img, duration, r, marks, squares);
@@ -3162,9 +3156,9 @@ PROMISE(
 }
 
 int
-movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect r, const Vp8Planes *planes, const uint16_t *marks, unsigned left)
+movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect r, const Vp8Planes *planes, const uint16_t *marks)
 {
-	int status = prepare_frame(m, img, left);
+	int status = prepare_frame(m, img);
 	if (status)
 		return status;
 	Picked p = unchanged(duration);

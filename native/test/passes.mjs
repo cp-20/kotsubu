@@ -201,7 +201,7 @@ const random = chance(+seed), pictures = {
 for (const [name, make] of Object.entries(pictures)) for (const [w, h] of [[512, 512], [8192, 1], [1, 8192], [3, 3]]) for (const to of Object.keys(writing)) for (const quality of [60, 90, 100])
     if (wants("only " + name)) {
         const data = make(w, h);
-        count(`only ${name}, ${w} × ${h}, quality ${quality}`, "rgba", to, 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: to, quality }, 0, { width: w, height: h }));
+        count(`only ${name}, ${w} × ${h}, quality ${quality}`, "rgba", to, 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: to, quality }, { width: w, height: h }));
     }
 
 // Short patterns, where the same four pixels come at several distances, in pictures that are small enough for the search of the cheapest
@@ -209,13 +209,13 @@ for (const [name, make] of Object.entries(pictures)) for (const [w, h] of [[512,
 if (wants("patterns")) for (const others of [20, 300]) for (const [digits, w, h] of [["01012101112101", 400, 400], ["01230123120", 400, 400], ["10110111110131131", 14, 7796], ["110343111003122313511151", 45, 272]]) {
     const data = Buffer.alloc(4 * w * h);
     for (let i = 0; i < w * h; i++) data.writeUInt32LE((0xff000000 | Math.imul(1 + (i < others ? 100 + i : +digits[i % digits.length]), 0x9e3779b1) >>> 8) >>> 0, 4 * i);
-    count(`patterns, ${digits}, ${w} × ${h}, ${others} other colors`, "rgba", "webp", 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: "webp", quality: 100 }, 0, { width: w, height: h }));
+    count(`patterns, ${digits}, ${w} × ${h}, ${others} other colors`, "rgba", "webp", 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: "webp", quality: 100 }, { width: w, height: h }));
 }
 
 // Very thin pictures. The resizer keeps rows of them for a long time, and moves these more often than in others.
 if (wants("thin")) for (const [w, h] of [[1, 8192], [3, 7329]]) for (const height of [12, 48, 160, 420, 700]) for (const kind of ["noise", "opaque noise"]) {
     const data = pictures[kind](w, h);
-    count(`thin ${kind}, ${w} × ${h}, height ${height}`, "rgba", "rgba", 0, false, () => convert(v, data, "rgba", { width: 0, height, format: "rgba", quality: 90 }, 0, { width: w, height: h }));
+    count(`thin ${kind}, ${w} × ${h}, height ${height}`, "rgba", "rgba", 0, false, () => convert(v, data, "rgba", { width: 0, height, format: "rgba", quality: 90 }, { width: w, height: h }));
 }
 
 // A movie whose last frame is damaged. Until then, there is as much work as for all others.
@@ -233,7 +233,7 @@ for await (const { name, from, to, options, make, sizes: [small, large, most] } 
     for (const size of [small, large]) {
         const { data, raw, parts, kind, w, h, width = 0 } = await make(size), values = { width, height: 0, format: to, ...options };
         known ??= formatOf(data);
-        count(`stretched: ${name}, ${size}`, known, to, raw ? 0 : data.length, false, () => kind ? run(v, kind, data, w, h, values) : convert(v, data, known, values, 0, raw), parts);
+        count(`stretched: ${name}, ${size}`, known, to, raw ? 0 : data.length, false, () => kind ? run(v, kind, data, w, h, values) : convert(v, data, known, values, raw), parts);
         for (const loop of counts.found.keys()) stretched.add(loop);
         two.push(counts);
     }

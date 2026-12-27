@@ -38,6 +38,17 @@ export function gifOf(w, h, colors, frames) {
         }), 0x3b]);
 }
 
+// Comments in a GIF file change its size, but not the result. They take at least five bytes.
+export function padded(gif, size) {
+    const parts = [gif.subarray(0, -1), [0x21, 0xfe]];
+    for (let rest = size - gif.length - 3; rest;) {
+        const n = rest === 257 ? 255 : Math.min(rest, 256);
+        parts.push([n - 1], new Uint8Array(n - 1));
+        rest -= n;
+    }
+    return Buffer.concat([...parts, [0, 0x3b]].map(part => Buffer.from(part)));
+}
+
 // The pixels of each screen, as RGBA
 export function gifScreens(w, h, colors, frames) {
     let screen = Buffer.alloc(4 * w * h);

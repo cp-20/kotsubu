@@ -30,7 +30,7 @@ export function result(v, at, target) {
     };
 }
 
-export function convert(v, bytes, kind, p, budget = 0, raw) {
+export function convert(v, bytes, kind, p, raw) {
     const target = ids[p.format];
     if (target === undefined) return { status: 400 };
     const ptr = v._malloc(bytes.length);
@@ -38,7 +38,7 @@ export function convert(v, bytes, kind, p, budget = 0, raw) {
     v.HEAPU8.set(bytes, ptr);
     // This frees the block, whose size is the second argument.
     return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, target,
-         raw?.width ?? 0, raw?.height ?? 0, budget, raw?.orientation ?? 1,
+         raw?.width ?? 0, raw?.height ?? 0, raw?.orientation ?? 1,
         raw?.kernel ?? (raw?.frames > 1 ? 1 : 0), p.careful), target);
 }
 

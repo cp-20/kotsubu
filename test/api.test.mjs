@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { convert, optimize, metadata, warmUp, KotsubuError, MAX_INPUT_BYTES } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { movie, png, stream, svg } from "./inputs.mjs";
+import { gifOf, padded } from "./screens.mjs";
 
 const webp = x => assert.equal(Buffer.from(x.data).toString("ascii", 8, 12), "WEBP");
 const throwsCode = (fn, code) => assert.rejects(fn, e => e instanceof KotsubuError && e.code === code);
@@ -122,18 +123,7 @@ test("WebP quality 1–100 respects bounds, frame counts and the original byte b
     }
 });
 
-// optimize() stops as soon as the frames that are left can't fit into the size of the source any more.
 test("an animation that gets a single byte smaller replaces the original", async () => {
-    // Comments in a GIF file change its size, but not the result. They take at least five bytes.
-    function padded(gif, size) {
-        const parts = [gif.subarray(0, -1), [0x21, 0xfe]];
-        for (let rest = size - gif.length - 3; rest;) {
-            const n = rest === 257 ? 255 : Math.min(rest, 256);
-            parts.push([n - 1], new Uint8Array(n - 1));
-            rest -= n;
-        }
-        return Buffer.concat([...parts, [0, 0x3b]].map(part => Buffer.from(part)));
-    }
     for (const quality of [1, 80, 95, 100]) {
         const { data } = await convert(movie(), { quality });
         for (const [size, action] of [[data.length, "original"], [data.length + 1, "encoded"]]) {
@@ -143,6 +133,24 @@ test("an animation that gets a single byte smaller replaces the original", async
             assert.deepEqual(result.data, action === "encoded" ? data : new Uint8Array(file));
         }
     }
+});
+
+// The last frame but one leaves a hole in the canvas here, so the conversion starts again in another way. That file can be
+// smaller than what was there before the hole, so optimize() has to wait for the end.
+test("optimize() also takes the smaller file if a GIF animation has a hole in a late frame", async () => {
+    const colors = Array.from({ length: 256 }, (_, i) => i ? i === 1 ? [0, 0, 255] : [i, i, i] : [255, 0, 0]);
+    let smaller = 0;
+    for (const n of [34, 35, 36, 60]) for (const same of [1, 4]) {
+        const index = i => Math.floor(i / same) % 2, gif = gifOf(1, 1, colors, Array.from({ length: n }, (_, i) =>
+            ({ x: 0, y: 0, w: 1, h: 1, delay: 10, indices: [index(i)], gone: i === n - 2 ? 2 : 1, none: i === n - 1 ? index(i) : undefined })));
+        const { data } = await convert(gif, { quality: 80 }), rest = data.length + 1 - gif.length;
+        for (const file of [gif, ...rest > 4 ? [padded(gif, data.length + 1)] : []]) {
+            const best = await optimize(file, { quality: 80 }), right = data.length < file.length ? data : new Uint8Array(file);
+            assert.deepEqual(best.data, right, `${n} frames, a new color after ${same}: ${best.data.length} bytes instead of ${right.length}`);
+            smaller += right === data;
+        }
+    }
+    assert.ok(smaller > 4);
 });
 
 test("warmUp can convert its pictures in both entries and does not change other results", async () => {

@@ -4,14 +4,14 @@ import { animation, convert } from "./core.mjs";
 import { encodeMovie } from "./sequence.mjs";
 export { writeAvif } from "./sequence.mjs";
 
-function readFrames(v, reader, p, budget, av) {
+function readFrames(v, reader, p, av) {
     if (reader.frames > 1) return p.format === "avif"
         ? encodeMovie(v, reader, p, av) : animation(v, reader, p);
     const frame = reader.next();
-    return frame.status ? frame : convert(v, frame.data, "rgba", p, budget, reader);
+    return frame.status ? frame : convert(v, frame.data, "rgba", p, reader);
 }
 
-export function readAvif(v, av, bytes, p, budget) {
+export function readAvif(v, av, bytes, p) {
     const ptr = av._malloc(24 + bytes.length);
     if (!ptr) return { status: 413 };
     let handle;
@@ -30,14 +30,14 @@ export function readAvif(v, av, bytes, p, budget) {
                     ms: av.HEAPU32[i + 5],
                 };
             },
-        }, p, budget, av);
+        }, p, av);
     } finally {
         if (handle) av._av_close(handle);
         av._free(ptr);
     }
 }
 
-export function readHeic(v, lib, bytes, p, budget) {
+export function readHeic(v, lib, bytes, p) {
     const ptr = lib._malloc(16 + bytes.length);
     if (!ptr) return { status: 413 };
     try {
@@ -47,7 +47,7 @@ export function readHeic(v, lib, bytes, p, budget) {
         if (status) return { status };
         const pos = ptr >>> 2;
         const [, pixels, width, height] = lib.HEAPU32.subarray(pos, pos + 4);
-        return convert(v, lib.HEAPU8.subarray(pixels, pixels + width * height * 4), "rgba", p, budget, { width, height });
+        return convert(v, lib.HEAPU8.subarray(pixels, pixels + width * height * 4), "rgba", p, { width, height });
     } finally {
         lib._heic_release(ptr);
         lib._free(ptr);

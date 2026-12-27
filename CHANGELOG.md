@@ -137,6 +137,11 @@
   They convert now.
 - JPEG files with a color profile between their scans and another one behind the last of
   them kept the second one. The first one counts.
+- `optimize` could keep a GIF animation although its WebP file is smaller, if one of its
+  last frames has transparent pixels where a frame before it was cleared. It gave up too
+  early. The size of the original no longer stops a conversion, only the limits do. If the
+  original is smaller, it takes as long as `convert` now: hardly longer at the default
+  quality, and up to twice as long at 100, or more for a few files.
 
 ## 0.3.0
 

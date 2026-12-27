@@ -96,32 +96,9 @@ theorem one_of_them (original : Nat) (offers : List Nat) : offers.foldl choose o
       simp only [List.mem_cons] at this ⊢
       exact this.elim .inl fun h => .inr (.inr h)
 
-theorem least_file (written : Nat) (missing : List Nat) (valid : ∀ n ∈ missing, leastFrame ≤ n) :
-    leastFile written missing.length ≤ missing.foldl (fun sum n => sum + frameHeader + n) written := by
-  induction missing generalizing written with
-  | nil => exact Nat.le_refl _
-  | cons n rest ih =>
-    have own := valid n (List.mem_cons_self ..)
-    have := ih (written + frameHeader + n) fun k h => valid k (List.mem_cons_of_mem _ h)
-    rw [List.foldl_cons, List.length_cons]
-    refine Nat.le_trans ?_ this
-    show written + (frameHeader + leastFrame) * (rest.length + 1) ≤
-      written + frameHeader + n + (frameHeader + leastFrame) * rest.length
-    rw [Nat.mul_add]
-    omega
-
-theorem hopeless (current written : Nat) (missing : List Nat) (valid : ∀ n ∈ missing, leastFrame ≤ n)
-    (stop : current ≤ leastFile written missing.length) :
-    choose current (missing.foldl (fun sum n => sum + frameHeader + n) written) = current := by
-  have := least_file written missing valid
-  rcases choose_cases current (missing.foldl (fun sum n => sum + frameHeader + n) written) with ⟨_, _, h⟩ | ⟨h, _⟩
-  · omega
-  · exact h
-
 theorem smaller : Smaller where
   least := least
   one := one_of_them
-  hopeless := hopeless
 
 /- ---- The dictionary ---- -/
 

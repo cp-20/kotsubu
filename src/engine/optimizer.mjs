@@ -8,7 +8,7 @@ import { nativeMovie } from "./sequence.mjs";
 
 export function createOptimizer(m) {
     // `needed` says what an SVG file becomes.
-    async function candidate(run, bytes, kind, p, budget, needed) {
+    async function candidate(run, bytes, kind, p, needed) {
         const common = p.format === "avif" ? ["core", "avif"] : ["core"];
         const use = (more, work) => run([...common, ...more], work);
         let output;
@@ -16,13 +16,13 @@ export function createOptimizer(m) {
             output = await use([], ({ core }) => convertSvg(core, bytes, p, needed));
             if (output.vector) output.vector = shorterVector(output.vector) ?? output.vector;
         } else if (kind === "avif") {
-            output = await use(["avif"], ({ core, avif }) => readAvif(core, avif, bytes, p, budget));
+            output = await use(["avif"], ({ core, avif }) => readAvif(core, avif, bytes, p));
         } else if (kind === "heic") {
-            output = await use(["heic"], ({ core, heic }) => readHeic(core, heic, bytes, p, budget));
+            output = await use(["heic"], ({ core, heic }) => readHeic(core, heic, bytes, p));
         } else {
             // The readers of JPEG files want the start marker at once.
             const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;
-            output = await use([], ({ core }) => convert(core, file, kind, p, budget));
+            output = await use([], ({ core }) => convert(core, file, kind, p));
             if (output.status === 409 && p.format === "avif")
                 output = await use([], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
         }
@@ -37,7 +37,7 @@ export function createOptimizer(m) {
     // one only to check the file and to count its frames.
     async function measure(run, bytes, kind, p) {
         if (kind === "svg") return run(["core"], ({ core }) => convertSvg(core, bytes, p, 0));
-        const result = await candidate(run, bytes, kind, { ...p, format: "webp", quality: 1, width: 32, height: 32 }, 0);
+        const result = await candidate(run, bytes, kind, { ...p, format: "webp", quality: 1, width: 32, height: 32 });
         if (result.status) return result;
         const { originalWidth: w, originalHeight: h } = result;
         const x = bounded(w, p.width), y = bounded(h, p.height);
@@ -63,21 +63,19 @@ export function createOptimizer(m) {
     return async function run(bytes, kind, p, operation) {
         if (operation === "metadata") return attempt((use, p) => measure(use, bytes, kind, p), p);
         const minimize = operation === "optimize";
-        // Only the WebP animation writer may stop when the original wins.
-        const budget = minimize && kind === "gif" && p.format === "webp" ? bytes.length : 0;
         const needed = !minimize ? DRAW : p.format === "svg" ? CLEAN : DRAW | CLEAN;
-        let result = await attempt((use, p) => candidate(use, bytes, kind, p, budget, needed), p);
+        let result = await attempt((use, p) => candidate(use, bytes, kind, p, needed), p);
         if (!minimize) return result;
 
         const original = { data: bytes, kind, path: "source" };
         if (kind !== "svg") {
             // Also keep a picture that is too large to convert.
-            if ([204, 409, 413].includes(result.status)) return original;
+            if ([409, 413].includes(result.status)) return original;
             return result.status ? result : choose(original, result);
         }
         // A drawing that needs too much memory can still become a shorter one.
         if (result.status === 413 && !result.vector)
-            result = await attempt((use, p) => candidate(use, bytes, kind, p, 0, CLEAN), p);
+            result = await attempt((use, p) => candidate(use, bytes, kind, p, CLEAN), p);
         const files = result.vector ? [{ data: result.vector, kind: "svg", path: "vector" }] : [];
         if (result.data?.length) files.push(result);
         // The source may hold scripts or links to other files.

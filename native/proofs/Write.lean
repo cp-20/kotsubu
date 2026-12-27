@@ -57,7 +57,7 @@ def header : String :=
   s!"\tMOST_RARE_PIXELS = {mostRarePixels},\n\tMOST_PNG_PIXELS = {mostPngPixels},\n" ++
   s!"\tMOST_WHOLE_PIXELS = {mostWholePixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
   s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n\tMOST_FRAME_PIXELS = {mostFramePixels},\n\tMOST_FRAME_RESULTS = {mostFrameResults},\n" ++
-  s!"\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n" ++
+  s!"\tFRAME_HEADER = {frameHeader},\n" ++
   s!"\tMOST_MOVIE = {mostMovie},\n\tPLAIN_HEAD = {plainHead},\n\tMOST_PIECE = {mostPiece},\n};\n" ++
   "\nstatic inline int\nlarger(int a, int b)\n{\n\treturn a > b ? a : b;\n}\n" ++
   function "acceptable" ["w", "h", "pixels"] (acceptable w h (name "pixels")) ++
@@ -73,7 +73,6 @@ def header : String :=
   function "padding" ["side", "samples"] (padding side samples) ++
   function "resizable" ["w", "h", "out_w", "out_h", "orientation", "pad_x", "pad_y"]
     (resizable w h outW outH (name "orientation") (name "pad_x") (name "pad_y")) ++
-  function "least_file" ["written", "pictures"] (leastFile (name "written") (name "pictures")) ++
   function "largest_frame" ["w", "h"] (largestFrame w h)
 
 /- ---- JavaScript ---- -/

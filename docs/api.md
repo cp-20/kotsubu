@@ -122,8 +122,7 @@ The original also comes back if it has [too many pixels](#resource-bounds) to
 convert, or if the requested format cannot hold its animation. An input above the
 limit for bytes is still an error. So are most unsupported files, and damaged ones
 that cannot be read. But a returned original can be damaged or unsupported, too:
-Kotsubu can stop decoding when it knows that the image is too large, or that a WebP
-file made from a GIF animation can't get smaller.
+Kotsubu can stop decoding when it knows that the image is too large.
 
 ## metadata(input, bounds?)
 

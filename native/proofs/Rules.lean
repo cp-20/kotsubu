@@ -134,15 +134,10 @@ def resizable (w h outW outH orientation padX padY : α) : α :=
     empty. -/
 def replaces (current offer : α) : α := all [(1, offer), (offer + 1, current)]
 
-/-- The bytes that each picture adds to an animated WebP file: a header, and at
-    least this much of its own -/
-def frameHeader := 24
-def leastFrame := 14
-
-/-- The least size of a file, if this much is written and some pictures follow -/
-def leastFile (written pictures : α) : α := written + num (frameHeader + leastFrame) * pictures
-
 /- ---- The largest file ---- -/
+
+/-- The header of each picture in an animated WebP file -/
+def frameHeader := 24
 
 /-- The most bytes of an animation -/
 def mostMovie := 12 * 2 ^ 20

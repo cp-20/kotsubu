@@ -88,10 +88,7 @@ def Best.isOriginal (best : Best) (t : Trusted) (job : Job) : Prop :=
     The result is this one if it's smaller than the original, and otherwise the original. The
     original also comes back if there is no result because of its size, or because the format
     can't hold an animation. (`Job.Reason` says why this can also be the reason for a file of an
-    unsupported kind.)
-
-    While a program converts a GIF animation to WebP, it can stop as soon as it knows that the
-    original is smaller. So it may miss that the rest of the file is damaged. -/
+    unsupported kind.) -/
 def RightBest (t : Trusted) (job : Job) (converted : Except Code Result) (best : Except Code Best) : Prop :=
   Right t job converted ∧
   match job.early t, converted, best with
@@ -99,9 +96,7 @@ def RightBest (t : Trusted) (job : Job) (converted : Except Code Result) (best :
   | none, .ok r, .ok (.encoded s) => s = r ∧ r.file.size < job.file.size
   | none, .ok r, .ok best => best.isOriginal t job ∧ job.file.size ≤ r.file.size
   | none, .ok _, .error _ => False
-  | none, .error code, .ok best => best.isOriginal t job ∧
-    (code = .limitExceeded ∨ code = .unsupportedConversion ∨
-      (t.kind job.file = some .gif ∧ job.format = .webp ∧ ∃ why, job.source t = .error (.damaged why)))
+  | none, .error code, .ok best => best.isOriginal t job ∧ (code = .limitExceeded ∨ code = .unsupportedConversion)
   | none, .error code, .error same => same = code ∧ code ≠ .limitExceeded ∧ code ≠ .unsupportedConversion
 
 /- ---- metadata() ---- -/

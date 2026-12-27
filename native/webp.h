@@ -46,12 +46,10 @@ PROMISE(
 );
 /* Add the canvas in img->frame. A lossy frame can need the colors around
  * the changed rectangle. marks tells which of its pixels changed, see
- * marks.h, or is NULL. A word follows the last one. left is the number
- * of frames from this one to the end, or zero if it is unknown. If the pixels
- * come from a lossy frame and still have their size, squares is its place on
- * the canvas, and otherwise empty. The result is 204 once the file cannot
- * become smaller than img->budget. */
-int movie_add(Movie *m, const Image *img, unsigned duration, Rect changed, const uint16_t *marks, unsigned left, Rect squares)
+ * marks.h, or is NULL. A word follows the last one. If the pixels come from a
+ * lossy frame and still have their size, squares is its place on the canvas,
+ * and otherwise empty. */
+int movie_add(Movie *m, const Image *img, unsigned duration, Rect changed, const uint16_t *marks, Rect squares)
 PROMISE(
 	needs(MOVIE(m) && object(img, sizeof(Image)) && FRAME(img) && IN_CANVAS(changed, img->width, img->height))
 	needs(IN_CANVAS(squares, img->width, img->height))
@@ -61,7 +59,7 @@ PROMISE(
 /* The same for a canvas of planes, all of whose frames are opaque. The movie has
  * to be lossy, and not a careful attempt. All frames have to come in the same
  * way. */
-int movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect changed, const Vp8Planes *canvas, const uint16_t *marks, unsigned left)
+int movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect changed, const Vp8Planes *canvas, const uint16_t *marks)
 PROMISE(
 	needs(MOVIE(m) && object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && IN_CANVAS(changed, img->width, img->height))
 	needs(CANVAS_PLANES(canvas, img->width, img->height))

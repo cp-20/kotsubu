@@ -17,7 +17,6 @@ enum {
 	MOST_FRAME_PIXELS = 67108864,
 	MOST_FRAME_RESULTS = 16777216,
 	FRAME_HEADER = 24,
-	LEAST_FRAME = 14,
 	MOST_MOVIE = 12582912,
 	PLAIN_HEAD = 33,
 	MOST_PIECE = 65557,
@@ -102,12 +101,6 @@ resizable(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pa
 	return 1 <= out_w && out_w <= w && w <= 8192 && 1 <= out_h && out_h <= h && h <= 8192 &&
 		1 <= orientation && orientation <= 8 && 0 <= pad_x && pad_x <= 7 && 0 <= pad_y &&
 		pad_y <= 7;
-}
-
-static inline int
-least_file(int written, int pictures)
-{
-	return written + 38 * pictures;
 }
 
 static inline int

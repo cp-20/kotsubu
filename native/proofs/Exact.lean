@@ -111,12 +111,6 @@ theorem resizable_ok (w h outW outH orientation padX padY : Nat) (hw : w < 2 ^ 3
   steps resizable
   omega
 
-theorem least_file_ok (written pictures : Nat) (hw : written ≤ 2 ^ 30) (few : pictures ≤ mostFrames) :
-    (leastFile (int written) (int pictures)).ok := by
-  steps leastFile
-  simp only [num, frameHeader, leastFrame, mostFrames] at *
-  omega
-
 theorem largest_ok (w h : Nat) (hw : w ≤ 8192) (hh : h ≤ 8192) : (largestFrame (int w) (int h)).ok := by
   have pixels : 4 * w * h ≤ 4 * 8192 * 8192 := Nat.mul_le_mul (by omega) hh
   steps largestFrame
@@ -136,7 +130,6 @@ theorem exact : Exact where
   reduced side samples hs small := ⟨(reduced_ok side samples hs.2 small).1, rfl⟩
   padding side samples hs small := ⟨(reduced_ok side samples hs.2 small).2, rfl⟩
   resizable w h x y o px py hw hh hx hy ho ha hb := ⟨resizable_ok w h x y o px py hw hh hx hy ho ha hb, rfl⟩
-  leastFile written pictures hw few := ⟨least_file_ok written pictures hw few, rfl⟩
   largestFrame w h hw hh := ⟨largest_ok w h hw.2 hh.2, rfl⟩
 
 end Kotsubu.Proofs

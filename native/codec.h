@@ -23,7 +23,6 @@ typedef struct {
 	/* After a lack of memory: use the ways for which Claims.lean promises
 	 * that there is enough. They are slower, or lead to larger files. */
 	int careful;
-	size_t budget;
 	int resized;
 	int width;
 	int height;
@@ -251,8 +250,8 @@ PROMISE(
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(GIF_REFUSES(img, returned))
 );
-/* What codec.c writes. Its status can also be 204, if the original is already at least as
- * small, and 409 for an animation which needs a different writer. */
+/* What codec.c writes. Its status can also be 409, for an animation which needs a different
+ * writer. */
 enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
 /* What codecs.c changes in its own proofs */
 #ifndef STILL_VARIABLES

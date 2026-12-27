@@ -350,7 +350,7 @@ const nowhere = {
 // Convert a file with an instance of the common module.
 export function run(v, kind, file, w, h, options) {
     const p = { width: 0, height: 0, format: "webp", quality: 90, ...options };
-    if (kind === "pixels") return convert(v, file, "rgba", p, 0, { width: w, height: h });
+    if (kind === "pixels") return convert(v, file, "rgba", p, { width: w, height: h });
     if (kind === "pixelMovie")
         return animation(v, { width: w, height: h, frames: 3, loops: 0, next: () => ({ data: file.map(x => x += 9), ms: 50 }) }, p);
     const type = { 0x89: "png", 0xff: "jpeg", 0x47: "gif" }[file[0]] ?? "other", result = convert(v, file, type, p);

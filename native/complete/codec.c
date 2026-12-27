@@ -225,8 +225,6 @@ PROMISE(
 	if (!status && img->profile.size && img->target == WEBP_OUT)
 		status = add_rgb_profile(&img->profile, img->width, img->height, out);
 	profile_free(&img->profile);
-	if (!status && img->budget && out->size >= img->budget)
-		status = 204;
 	if (status)
 		output_clear(out);
 	last = (Result) { status, img->width, img->height, img->source_w, img->source_h,
@@ -400,7 +398,7 @@ PROMISE(
 	const Rect changed = img->filter ? resize_update(img->filter, bgra, part, img->frame)
 		: copy_update(bgra, img->width, part, img->frame);
 	/* Nothing is left of its squares if the pixels get resized or turned. */
-	return movie_add(s->movie, img, duration, changed, NULL, 0, img->filter ? (Rect) { 0 } : lossy);
+	return movie_add(s->movie, img, duration, changed, NULL, img->filter ? (Rect) { 0 } : lossy);
 }
 
 static int
@@ -614,7 +612,7 @@ PROMISE(
 EMSCRIPTEN_KEEPALIVE
 const Result *
 proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int target,
-	int rw, int rh, size_t budget, int orientation, int kernel, int careful)
+	int rw, int rh, int orientation, int kernel, int careful)
 PROMISE(
 	needs(object(data, len))
 	writes(whole(data), last, heap)
@@ -623,7 +621,7 @@ PROMISE(
 )
 {
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
-		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .budget = budget, .general = !!rw, .careful = careful,
+		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .general = !!rw, .careful = careful,
 		.lossless = quality == 100 && target == WEBP_OUT, .whole_colors = quality >= WHOLE_COLORS && target != WEBP_OUT };
 	Settings config;
 	Output out = { 0 };

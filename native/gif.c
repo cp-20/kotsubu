@@ -534,13 +534,6 @@ PROMISE(
 	(void) product(2 * lines, words);
 }
 
-/* For the frame that was read last: the number of frames from this one to the end */
-static unsigned
-frames_left(const GifProgress *d)
-{
-	return d->scan.count + 1 - d->index;
-}
-
 #define ADDS_FRAME(img, d, frame) \
 	PROGRESS_NEEDS(img, d) \
 	needs(object(frame, sizeof(GifFrame)) && IN_CANVAS((frame)->changed, (img)->source_w, (img)->source_h) && (d)->index > 0 && (d)->index <= (d)->scan.count && (d)->begun)
@@ -561,7 +554,7 @@ PROMISE(
 	(void) product(g->height, g->width);
 	const Rect changed = planes_update(d->planes, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame->changed, g->marks);
 	const Vp8Planes canvas = planes_view(d->planes);
-	const int status = movie_add_planes(d->movie, img, frame->delay * 10, changed, &canvas, planes_marks(d->planes), frames_left(d));
+	const int status = movie_add_planes(d->movie, img, frame->delay * 10, changed, &canvas, planes_marks(d->planes));
 	refused(MOVIE_REFUSES, status == 413);
 	check_progress(img, d);
 	return status;
@@ -589,7 +582,7 @@ PROMISE(
 	else if (d->shrink) {
 		const Rect changed = shrink_update(d->shrink, g->canvas, frame->changed, g->marks, d->frame);
 		img->frame = d->frame;
-		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, frames_left(d), (Rect) { 0 });
+		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, (Rect) { 0 });
 		refused(MOVIE_REFUSES, status == 413);
 	}
 	else {
@@ -597,7 +590,7 @@ PROMISE(
 		const Rect changed = marked_rect(g->marks, words, frame->changed);
 		/* Without a reduction, the result is the canvas itself. */
 		img->frame = g->canvas;
-		status = movie_add(d->movie, img, duration, changed, g->marks, frames_left(d), (Rect) { 0 });
+		status = movie_add(d->movie, img, duration, changed, g->marks, (Rect) { 0 });
 		refused(MOVIE_REFUSES, status == 413);
 	}
 	img->frame = NULL;

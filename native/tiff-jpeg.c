@@ -492,7 +492,7 @@ tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t
 	int status = put_part(t, at, size, rows, &w);
 	if (!status) {
 		/* The resizer needs pixels here, also for lossy formats. For those, the result would be planes. */
-		Image one = { .src = w.out, .len = w.at, .type = 0xff, .careful = img->careful, .budget = img->budget, .target = PNG_OUT };
+		Image one = { .src = w.out, .len = w.at, .type = 0xff, .careful = img->careful, .target = PNG_OUT };
 		status = read_jpeg(&one);
 		if (!status && (!one.frame || one.width != t->part_w || one.height < rows))
 			status = 422;

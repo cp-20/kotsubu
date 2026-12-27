@@ -120,7 +120,7 @@ for (let i = 0; i < 100; i++) {
     const colors = picture(w, h, some(2), some(30)), expected = new Uint8Array(4 * width * height);
     for (let row = 0; row < h; row++) expected.set(colors.subarray(4 * row * w, 4 * (row + 1) * w), 4 * ((row + y) * width + x));
     const name = `WebP with one frame of ${w} × ${h} on ${width} × ${height}`;
-    const still = run(name, () => convert(v, colors, "rgba", { ...all, format: "webp", quality: 100 }, 0, { width: w, height: h }));
+    const still = run(name, () => convert(v, colors, "rgba", { ...all, format: "webp", quality: 100 }, { width: w, height: h }));
     const file = animated(w, h, [Buffer.from(still.data)], 50, [width, height], [x, y]);
     const out = run(name, () => convert(v, file, "webp", { ...all, format: "rgba", quality: 90 }));
     assert.deepEqual([out.width, out.height], [width, height], name);

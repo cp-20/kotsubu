@@ -184,9 +184,6 @@ structure Exact : Prop where
     (Rules.resizable (int w) (int h) (int outW) (int outH) (int orientation) (int padX) (int padY)).ok ∧
     (Rules.resizable (int w) (int h) (int outW) (int outH) (int orientation) (int padX) (int padY)).value =
       Rules.resizable w h outW outH orientation padX padY
-  leastFile : ∀ written pictures, written ≤ 2 ^ 30 → pictures ≤ mostFrames →
-    (Rules.leastFile (int written) (int pictures)).ok ∧
-    (Rules.leastFile (int written) (int pictures)).value = Rules.leastFile written pictures
   largestFrame : ∀ w h, aSide w → aSide h →
     (Rules.largestFrame (int w) (int h)).ok ∧ (Rules.largestFrame (int w) (int h)).value = Rules.largestFrame w h
 
@@ -459,13 +456,6 @@ structure Smaller : Prop where
     offers.foldl choose original ≤ one
   /-- It's one of them. -/
   one : ∀ (original : Nat) (offers : List Nat), offers.foldl choose original ∈ original :: offers
-  /-- movie_add() in webp.c gives up if least_file() isn't smaller than the file to
-      replace. Each picture that is still missing adds a header and its own bytes,
-      of which there are at least leastFrame. So the file is never one that choose()
-      would have taken. -/
-  hopeless : ∀ (current written : Nat) (missing : List Nat), (∀ n ∈ missing, leastFrame ≤ n) →
-    current ≤ leastFile written missing.length →
-    choose current (missing.foldl (fun sum n => sum + frameHeader + n) written) = current
 
 /- ---- The dictionary of a GIF file ---- -/
 
