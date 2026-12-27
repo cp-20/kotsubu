@@ -39,7 +39,7 @@ const tested = {
   }],
   lossless: ['The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other', {
     'changes.h': 'changes',
-    'vp8l.c': 'match_near index_row',
+    'vp8l.c': 'match_near index_row chain_colors',
     'vp8l-writer.c': 'find_symbols',
     'vp8l-any.c': 'survey_row none write_joined find_copy look_up note_range weigh_group predict_and_count',
   }],
@@ -120,7 +120,7 @@ const choices = [
     'vp8l-any.c': 'number_of long_number find_near find_candidates',
   }],
   ['What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`.', {
-    'vp8l-any.c': 'cheapest_way sum4 fill_costs guessed_size relate_colors',
+    'vp8l-any.c': 'cheapest_way sum4 fill_code fill_costs guessed_code guessed_size relate_colors',
   }],
   ['Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`.', {
     'vp8/encoder.c': 'next_score cost_of modes_to_try cost_of_large',
