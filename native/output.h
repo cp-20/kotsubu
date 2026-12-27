@@ -151,8 +151,10 @@ PROMISE(
  * at that time. What was written since then is gone, with its pieces, and so are places behind this one. */
 void output_cut(Output *o, Place end, size_t size)
 PROMISE(
-	needs(object(o, sizeof(Output)))
+	needs(object(o, sizeof(Output)) && end.number == (uint32_t) size)
 	writes(*o, heap)
+	gives(size == 0 || size > before(o->size) || o->size == size)
+	gives(OUTPUT_KEEPS(o))
 );
 
 /* For writers that do not know how much comes next: the room at the end, and
@@ -210,7 +212,8 @@ PROMISE(
 }
 
 /* The piece of a place that output_end() has given. What is written stays there, so this piece has the byte at output_source if that is in it.
- * There is one, unless the place is at the end, or was at the start of an empty output. Proof: trusted */
+ * There is one, unless the place is at the end, or was at the start of an empty output. After output_cut(), a place behind the cut is gone, also
+ * when there are as many bytes again. Nobody may keep one. Proof: trusted */
 static inline const Piece *
 source_at(const Output *o, const Place *from)
 PROMISE(
@@ -222,6 +225,7 @@ PROMISE(
 		returned->data[from->at + ((uint32_t) output_source - from->number)] == o->source)
 )
 {
+	(void) o;
 	return from->piece;
 }
 

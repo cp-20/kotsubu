@@ -264,7 +264,7 @@ PROMISE(
 void
 output_cut(Output *o, Place end, size_t size)
 {
-	Piece *const last = piece_at(end.piece);
+	Piece *const last = (Piece *) source_at(o, &end);
 	if (!last || end.at > last->size)
 		return;
 	while (drop_next(last))
@@ -274,6 +274,8 @@ output_cut(Output *o, Place end, size_t size)
 	check_piece(last);
 	o->last = last;
 	o->size = size;
+	only_proof(o->left = last->room - end.at;)
+	check_last(o, o->last);
 }
 
 void

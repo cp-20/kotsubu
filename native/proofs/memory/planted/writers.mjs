@@ -104,4 +104,8 @@ export default [
     ["only the first piece of some data is written", "output.c", "output_write", "(const uint8_t *) data + at, n - at)", "(const uint8_t *) data, n - at)", keeps],
     ["a copy leaves out the first byte of each further piece", "output.c", "copy_part", "(Place) { p->next, 0", "(Place) { p->next, 1", value],
     ["what is written doesn't count", "output.c", "output_used", "	o->size += now;\n", "", value],
+    ["the last piece keeps its size when the output goes back", "output.c", "output_cut", "	last->size = end.at;\n", "", calls("check_last")],
+    ["the output goes back, but still ends with a piece that is gone", "output.c", "output_cut", "	o->last = last;\n	o->size = size;", "	o->size = size;", calls("check_last")],
+    ["the output goes back, but still counts what is gone", "output.c", "output_cut", "	o->size = size;\n	only_proof(", "	only_proof(", value],
+    ["a frame goes back to the end of the larger one", "png-writer.c", "add_changes", "output_cut(w->out, end, size);", "output_cut(w->out, output_end(w->out), size);", calls("output_cut")],
 ];
