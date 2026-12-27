@@ -46,7 +46,7 @@ npm run bench -- --smoke
 
 | Command | Coverage |
 | --- | --- |
-| `npm test` | API behavior, byte ownership, animation, errors, concurrency, input streams and requests that end in the middle of a conversion. Valid files with unusual properties or of the largest sizes. Conversions with exactly the memory that the proofs assume |
+| `npm test` | API behavior, byte ownership, animation, errors, concurrency, input streams and requests that end in the middle of a conversion. Valid files with unusual properties or of the largest sizes. Conversions with exactly the memory that the proofs assume. [Properties](test/properties/) of thousands of made pictures |
 | `npm run test:types` | TypeScript consumers under NodeNext and Workers bundler resolution |
 | `npm run test:pack` | Pack, install offline in an empty project, run Node.js and use Wrangler dry runs with local workerd for both entries |
 | `npm run check` | The preceding three checks |
