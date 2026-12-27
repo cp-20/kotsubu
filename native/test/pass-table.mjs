@@ -4,13 +4,14 @@ import { stageOfFile } from "../stages.mjs";
 
 export const units = ["bytes", "pixels", "result", "frames", ""];
 
-/** The bound of each loop: a number for each byte, pixel or frame, and one for the start */
+/** The bound of each loop: a number for each byte, pixel or frame, and one for the start. If nobody knows whether a loop grows, because none of the
+ *  inputs from stretch.mjs reach it, its constant bound has a question mark, and `open` here. */
 export function parseTable(text) {
     const bounds = new Map();
     let file;
     for (const line of text.trimEnd().split("\n")) {
         if (!line.startsWith(" ")) { file = line; continue; }
-        const [, name, sum] = line.match(/^ {4}(.+): (.+)$/) ?? [];
+        const [, name, sum, open] = line.match(/^ {4}(.+): (.+?)( \?)?$/) ?? [];
         const loop = file + " " + name, bound = units.map(() => 0);
         if (!name || bounds.has(loop)) throw new Error("Invalid or repeated bound: " + line);
         for (const term of sum.split(" + ")) {
@@ -19,7 +20,8 @@ export function parseTable(text) {
                 throw new Error("Invalid bound: " + line);
             bound[i] = +number;
         }
-        bounds.set(loop, bound);
+        if (open && bound.slice(0, -1).some(Boolean)) throw new Error("Only a constant bound can be open: " + line);
+        bounds.set(loop, Object.assign(bound, { open: !!open }));
     }
     return bounds;
 }
@@ -49,17 +51,29 @@ const depends = loop => units.slice(0, -1).map(unit => both.test(loop) || !unkno
 const up = n => n && 2 ** Math.ceil(Math.log2(4 * n));
 
 /** The bound of a loop from what it did, a list of [passes, ...sizes]. The old one stays as long as it has room for twice as many passes, because
- *  somebody can have thought about it. Otherwise, this is a guess: the unit and the start that are closest to all of the conversions win. Then both
- *  get four times as large, and a power of two. This finds work that grows faster than the file and its pictures. Small changes don't matter, nor
- *  do loops with less than 65,536 passes, which take about 0.1 ms. */
+ *  somebody can have thought about it. Otherwise, this is a guess: the unit and the start that are closest to all of the conversions win, with
+ *  another number for each frame if that comes much closer. Then all of them get four times as large, and a power of two. This finds work that
+ *  grows faster than the file and its pictures. Small changes don't matter, nor do loops with less than 65,536 passes, which take about 0.1 ms. */
 export function boundFor(loop, runs, old) {
     const known = depends(loop), most = runs.reduce((most, [passes]) => Math.max(most, passes), 0);
     if (old && known.every((is, unit) => is || !old[unit]) && runs.every(([passes, ...sizes]) => 2 * passes <= mostPasses(old, sizes))) return old;
-    let best;
-    for (let start = 16384; start < 4 * Math.max(most, 16384); start *= 4) for (let unit = 0; unit < units.length - 1; unit++) if (known[unit]) {
-        const each = runs.reduce((each, [passes, ...sizes]) => passes > start ? Math.max(each, (passes - start) / sizes[unit]) : each, 0);
-        const far = each < Infinity ? runs.reduce((sum, [passes, ...sizes]) => sum + Math.log((start + each * sizes[unit]) / passes), 0) : Infinity;
-        if (!best || far < best.far) best = { far, bound: units.slice(0, -1).map((_, i) => i === unit ? up(each) : 0).concat(up(start)) };
-    }
+    const last = units.indexOf("frames"), each = [0];
+    for (let n = 64; n < 2 * most; n *= 4) each.push(n);
+    // With a number for each frame, what is left has to be in proportion to one of the others.
+    const guess = perFrame => {
+        let best;
+        for (let start = 16384; start < 4 * Math.max(most, 16384); start *= 4) for (let unit = 0; unit < units.length - 1; unit++) if (known[unit] && !(perFrame && unit === last)) {
+            const base = sizes => start + perFrame * (sizes[last] - 1);
+            const slope = runs.reduce((slope, [passes, ...sizes]) => passes > base(sizes) ? Math.max(slope, (passes - base(sizes)) / sizes[unit]) : slope, 0);
+            const far = slope < Infinity ? runs.reduce((sum, [passes, ...sizes]) => sum + Math.log((base(sizes) + slope * sizes[unit]) / passes), 0) : Infinity;
+            if (!best || far < best.far) best = { far, bound: units.slice(0, -1).map((_, i) => i === unit ? up(slope) : i === last ? up(perFrame) : 0).concat(up(start)) };
+        }
+        return best;
+    };
+    // Two numbers always come closer than one. They are worth it if that halves the bound for one in a hundred conversions. Most are so small that
+    // only the start counts.
+    const [one, ...two] = each.map(guess), least = one.far - Math.log(2) * runs.length / 100;
+    const best = two.reduce((best, other) => other.far < Math.min(least, best.far) ? other : best, one);
+    if (!(best.far < Infinity)) throw new Error("No bound fits " + loop);
     return best.bound;
 }

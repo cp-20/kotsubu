@@ -1,0 +1,91 @@
+// Inputs that differ in a single quantity: pixels, width, height, colors, frames, or bytes of the file. passes.mjs converts each of them in
+// two sizes, and follows the line through both to the largest size that a file can have. So it sees that the limit of a loop lacks
+// something, even if small inputs are still far from that limit.
+import sharp from "sharp";
+import { chunk, flatMovie, riff } from "../../test/inputs.mjs";
+import { addNoise, source } from "../../test/memory-cases.mjs";
+import { gifFile, many, pngFile } from "./readers/sources.mjs";
+
+// The largest values, see geometry.h
+const MOST_PIXELS = 6000000, MOST_SIDE = 16383, MOST_FRAMES = 1000, MOST_BYTES = 8388608;
+
+// One of so many colors, or a transparent one
+const color = (i, colors) => (Math.imul(i % colors + 43, 0x9e3779b1) & 0xffffff00 | 255) >>> 0;
+const fields = {
+    ...Object.fromEntries([2, 23, 250, 256, 4096, 1 << 20].map(colors => [`${colors} colors`, (x, y) => color(x + 3 * y + (colors > 256 ? x * y : 0), colors)])),
+    "a slope": (x, y) => ((x >> 2 & 255) << 24 | (y >> 2 & 255) << 16 | 128 << 8 | 255) >>> 0,
+    holes: (x, y) => x % 5 && y % 7 ? color(x * y, 99) : 0,
+};
+function paint(w, h, field, i = 0) {
+    const pixels = Buffer.alloc(4 * w * h);
+    for (let at = 0; at < w * h; at++) pixels.writeUInt32BE(field(at % w + i, Math.floor(at / w)), 4 * at);
+    return pixels;
+}
+
+const square = n => [Math.round(Math.sqrt(n)), Math.round(Math.sqrt(n))];
+const shapes = [["pixels", square, [1 << 16, 1 << 18, MOST_PIXELS]], ["width", n => [n, 1], [2048, 8192, MOST_SIDE]], ["height", n => [1, n], [2048, 8192, MOST_SIDE]]];
+const writers = [["webp", 80], ["webp", 100], ["png", 100], ["jpeg", 90], ["baseline-jpeg", 80]], movieWriters = writers.slice(0, 3);
+const savers = {
+    png: ["png", s => s.png()], palette: ["png", s => s.png({ palette: true })], gif: ["gif", s => s.gif()], lossless: ["webp", s => s.webp({ lossless: true })], lossy: ["webp", s => s.webp({ quality: 80 })],
+    jpeg: ["jpeg", s => s.jpeg({ quality: 90, chromaSubsampling: "4:4:4" })], progressive: ["jpeg", s => s.jpeg({ quality: 80, progressive: true })], tiff: ["tiff", s => s.tiff({ compression: "lzw" })],
+};
+const save = async (name, w, h, pixels) => ({ data: await savers[name][1](sharp(pixels, { raw: { width: w, height: h, channels: 4 } })).toBuffer() });
+
+/* ---- Bytes that don't change the picture ---- */
+
+const again = (n, part) => Buffer.alloc(n * part.length, part), insert = (file, at, more) => Buffer.concat([file.subarray(0, at), more, file.subarray(at)]);
+const fillers = {
+    "chunks of PNG": ["png", 12, (file, n) => insert(file, 33, again(n, chunk("teXt")))],
+    "empty data chunks of PNG": ["png", 12, (file, n) => insert(file, file.indexOf("IDAT") - 4, again(n, chunk("IDAT")))],
+    "comments in GIF": ["gif", 5, (file, n) => insert(file, 13 + (file[10] & 128 ? 6 << (file[10] & 7) : 0), again(n, Buffer.of(33, 254, 1, 65, 0)))],
+    "comments in JPEG": ["jpeg", 4, (file, n) => insert(file, 2, again(n, Buffer.of(255, 254, 0, 2)))],
+    "bytes in front of a marker of JPEG": ["jpeg", 1, (file, n) => insert(file, 2, again(n, Buffer.of(255)))],
+    "chunks of WebP": ["lossless", 8, (file, n) => riff("RIFF", Buffer.concat([file.subarray(8), again(n, riff("ABCD", Buffer.alloc(0)))]))],
+};
+
+// A result can have all of the pixels, exactly half of the sides, or something else.
+const reductions = [["", () => 0], [", half", w => Math.ceil(w / 2)], [", reduced", w => Math.ceil(w * 0.3)]];
+
+/** All of them: { name, from, to, options, sizes: [small, large, most], make }. `make` gets a size and returns { data, raw, parts, width }, or for the
+ *  tests of memory.mjs { data, kind, w, h, width }. It needs the module that writes the files with noise. */
+export async function* stretches(v) {
+    for (const [field, at] of Object.entries(fields)) for (const [quantity, sides, sizes] of shapes) {
+        const about = `the ${quantity} with ${field}`;
+        for (const [to, quality] of writers) yield { name: about, from: "rgba", to, options: { quality }, sizes, make: n => {
+            const [width, height] = sides(n);
+            return { data: paint(width, height, at), raw: { width, height } };
+        } };
+        for (const [saver, [from]] of Object.entries(savers)) for (const [size, reduce] of reductions) for (const [to, quality] of [["rgba", 90], ["webp", 80]])
+            yield { name: `${about}, ${saver}${size}`, from, to, options: { quality }, sizes, make: async n => ({ ...await save(saver, ...sides(n), paint(...sides(n), at)), width: reduce(sides(n)[0]) }) };
+    }
+    // Only the number of colors changes.
+    for (const [to, quality] of writers) for (const [small, large] of [[2, 16], [64, 256], [257, 4096], [16384, 65536]]) yield {
+        name: "the colors", from: "rgba", to, options: { quality }, sizes: [small, large, large], make: colors => ({ data: paint(256, 256, (x, y) => color(x + 256 * y, colors)), raw: { width: 256, height: 256 } }),
+    };
+    for (const [name, [saver, each, fill]] of Object.entries(fillers)) yield {
+        name: `the bytes with ${name}`, from: savers[saver][0], to: "rgba", options: { quality: 90 }, sizes: [1 << 12, 1 << 16, Math.floor(MOST_BYTES / each) - 1000], make: async n => {
+            const { data } = await save(saver, 64, 64, paint(64, 64, fields["23 colors"]));
+            return { data: fill(data, n) };
+        },
+    };
+    // Frames that change a pixel, a row, a column or everything
+    for (const [w, h] of [[16, 16], [1, 2048], [2048, 1], [64, 64], [256, 256]]) for (const [change, fw, fh] of [["a pixel", 1, 1], ["a row", w, 1], ["a column", 1, h], ["all", w, h]])
+        for (const field of ["23 colors", "250 colors", "holes"]) for (const [from, make] of [["gif", gifFile], ["png", pngFile], ...field === "holes" ? [["webp"]] : []]) for (const [to, quality] of movieWriters) for (const [size, reduce] of reductions) yield {
+            name: `the frames, ${change} of ${w} × ${h}, ${field}${size}`, from, to, options: { quality }, sizes: w * h > 1 << 13 ? [5, 20, MOST_FRAMES] : w * h > 1 << 9 ? [20, 80, MOST_FRAMES] : [250, MOST_FRAMES, MOST_FRAMES], make: n => {
+                // The places in a WebP file are even.
+                const place = (i, size, all, step) => size === all ? 0 : 2 * (step * i % Math.ceil(all / 2));
+                const parts = many(n, i => i ? { x: place(i >> 1, fw, w, 43), y: place(i >> 1, fh, h, 73), w: fw, h: fh, other: i & 1 } : { x: 0, y: 0, w, h });
+                if (!make) return { data: flatMovie.webp(w, h, parts), parts, width: reduce(w) };
+                return { data: make({ w, h, plays: 0, shared: true, frames: parts.map((part, i) => ({ ...part, pixels: paint(part.w, part.h, fields[field], i), delay: 2, unit: 100, gone: 0, blend: 0 })) }), parts, width: reduce(w) };
+            },
+        };
+    // Files of all kinds
+    const [stills, movies] = await addNoise(() => v, []);
+    for (const kind of [...stills, ...movies]) for (const [quantity, sides, sizes] of [["pixels", square, [1 << 14, 1 << 18, MOST_PIXELS / 3]], ["width", n => [n, 32], [512, 2048, MOST_SIDE]], ["height", n => [32, n], [512, 2048, MOST_SIDE]]]) {
+        await addNoise(() => v, sizes.slice(0, 2).map(n => [kind, ...sides(n)]));
+        for (const [to, quality] of movies.includes(kind) ? movieWriters : [["rgba", 90], ["webp", 80]]) for (const [size, reduce] of reductions) yield { name: `the ${quantity} of ${kind}${size}`, to, options: { quality }, sizes, make: n => {
+            const [w, h] = sides(n);
+            return { data: source(kind, w, h), kind, w, h, width: reduce(w) };
+        } };
+    }
+}

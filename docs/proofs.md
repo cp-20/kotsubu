@@ -318,6 +318,16 @@ a loop has more rounds than [its limit](../native/test/passes.txt), or if it nev
 and nobody has said why. In CI, it also converts the files that the C and format tests
 have made.
 
+A loop can grow with something that its limit lacks, and still stay below it for all of
+these files. [Other inputs](../native/test/stretch.mjs) show this. In each group of them,
+only one thing changes: the pixels, the width, the height, the colors, the frames, or the
+bytes of the file. The test converts two sizes, follows the line through both numbers of
+rounds to the largest size that a file can have, and compares that with the limit, too.
+It misses a loop that is small at both sizes and then grows faster than this line. A
+question mark in the table means that no such input reaches the loop, so nobody knows
+whether its constant limit is enough for larger files. Small changes of an animation count
+with the squares of 16 × 16 pixels that they touch.
+
 A proof of these limits would need more: loops inside each other don't all reach their
 maximum together, so the product of their limits allows far more than any file can
 cause.

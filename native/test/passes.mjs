@@ -18,6 +18,7 @@ import { countFrames, flat, flatMovie } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
 import { boundFor, mostPasses, parseTable, readTable, units } from "./pass-table.mjs";
 import { chance, gifFile, many, ownChance, pixels } from "./readers/sources.mjs";
+import { stretches } from "./stretch.mjs";
 import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
 
 /* ---- Loops that never run ---- */
@@ -37,13 +38,19 @@ const NEVER = new Map([
 // A small frame can try two filters and repeat the better one. Each deflate_start clears 81,920 bytes of Tables,
 // and set_costs counts 256 literals and 544 entries of Uses per group of eight rows (two groups in a square).
 const pngFrame = 3 * (81920 / 16 + 2 * (256 + 544));
+// Each GIF frame clears the table of strings and what is in front of its pixels (lzw_begin), and sets all 256 colors in both.
+const gifFrame = 2053 + 2 * 256;
+// A small frame is also tried without losses, in several ways. Each of them makes tables and codes for more than 1,000 symbols, even for a few
+// pixels. All of this together takes up to 23,000 passes.
+const webpFrame = 30000;
 const reading = {
-    jpeg: [500, 50, 1000000], png: [120, 8, 100000], gif: [8, 6, 40000], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
+    jpeg: [500, 50, 1000000], png: [120, 8, 100000], gif: [8, 6, 40000, gifFrame], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
 };
 // The same for a result
-const writing = { webp: [0, 25, 100000], png: [0, 50, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
+const writing = { webp: [0, 25, 100000, webpFrame], png: [0, 50, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
 
 const whole = side => Math.ceil(side / 16) * 16;
+const inSquares = ({ x, y, w, h, gone }) => ({ x: x & ~15, y: y & ~15, w: whole(x + w) - (x & ~15), h: whole(y + h) - (y & ~15), gone });
 const linear = ([each, pixel, start, again = 0], n, pixels, frames) => each * n + pixel * pixels + start + again * (frames - 1);
 
 const table = new URL("passes.txt", import.meta.url);
@@ -116,20 +123,13 @@ const complain = text => {
     wrong++;
     console.error(text);
 };
-// `parts` are the frames of an animation with small changes. It counts like it does for the limits, and otherwise every frame counts as
-// a whole.
-function count(name, from, to, n, refused, work, parts) {
-    counted();
-    last = 0;
-    const r = work(), found = counted(), { originalWidth: w = 0, originalHeight: h = 0, width = 0, height = 0, frames: known } = sizesOf(r), frames = known || 1;
-    const passes = found.values().reduce((sum, passes) => sum + passes, 0);
-    const [before, after] = parts ? countFrames(w, h, width, height, parts) : [whole(w) * whole(h) * frames, whole(width) * whole(height) * frames];
-    const bound = linear(reading[from], n, before, frames) + linear(writing[to], 0, after, frames), share = passes / bound;
-    const about = `${name}, ${from} to ${to}: ${n} bytes, ${w} × ${h} × ${frames} pixels and ${width} × ${height}${parts ? `, which count as ${before} and ${after}` : ""}`;
-    conversions++;
-    if (refused !== undefined && !!r.status !== refused) complain(`${about}: status ${r.status ?? 0}`);
-    if (share > 1) complain(`${about}: ${passes} passes, but the bound is ${bound}.`);
-    const sizes = [n, before, after, frames];
+function compareAll(found, from, to, [n, before, after, frames]) {
+    const passes = found.values().reduce((sum, passes) => sum + passes, 0), bound = linear(reading[from], n, before, frames) + linear(writing[to], 0, after, frames);
+    return { passes, bound, share: passes / bound };
+}
+function compare(about, from, to, found, sizes) {
+    const all = compareAll(found, from, to, sizes);
+    if (all.share > 1) complain(`${about}: ${all.passes} passes, but the bound is ${all.bound}.`);
     for (const [loop, passes] of found) {
         if (!runs.has(loop)) runs.set(loop, []);
         runs.get(loop).push([passes, ...sizes]);
@@ -137,6 +137,23 @@ function count(name, from, to, n, refused, work, parts) {
         const bound = bounds.get(loop), most = bound ? mostPasses(bound, sizes) : 0;
         if (passes > most) complain(`${about}: ${passes} passes of ${loop}, but the bound is ${most}.`);
     }
+}
+
+// What the last conversion did
+let counts;
+// `parts` are the frames of an animation with small changes. It counts like it does for the limits, and otherwise every frame counts as
+// a whole.
+function count(name, from, to, n, refused, work, parts) {
+    counted();
+    last = 0;
+    const r = work(), found = counted(), { originalWidth: w = 0, originalHeight: h = 0, width = 0, height = 0, frames: known } = sizesOf(r), frames = known || 1;
+    const [before, after] = parts ? countFrames(whole(w), whole(h), whole(width), whole(height), parts.map(inSquares)) : [whole(w) * whole(h) * frames, whole(width) * whole(height) * frames];
+    const share = compareAll(found, from, to, [n, before, after, frames]).share;
+    const about = `${name}, ${from} to ${to}: ${n} bytes, ${w} × ${h} × ${frames} pixels and ${width} × ${height}${parts ? `, which count as ${before} and ${after}` : ""}`;
+    conversions++;
+    if (refused !== undefined && !!r.status !== refused) complain(`${about}: status ${r.status ?? 0}`);
+    counts = { found, sizes: [n, before, after, frames], failed: !!r.status };
+    compare(about, from, to, found, counts.sizes);
     for (const kind of [`read ${from}`, `write ${to}`]) if (share > (shares.get(kind)?.share ?? 0)) shares.set(kind, { share, name });
     return r;
 }
@@ -206,6 +223,25 @@ if (wants("a damaged end")) for (const [w, h, frames] of [[2053, 3, 2], [3, 2053
     const data = Buffer.from(flat.animated(w, h, frames));
     data.fill(255, data.lastIndexOf("VP8L") + 13);
     count(`a damaged end, ${w} × ${h}`, "webp", format, data.length, true, () => convert(v, data, "webp", { width: 0, height: 0, format, quality }));
+}
+
+const stretched = new Set();
+for await (const { name, from, to, options, make, sizes: [small, large, most] } of stretches(v)) {
+    if (!wants(`stretched: ${name}`)) continue;
+    const two = [];
+    let known = from;
+    for (const size of [small, large]) {
+        const { data, raw, parts, kind, w, h, width = 0 } = await make(size), values = { width, height: 0, format: to, ...options };
+        known ??= formatOf(data);
+        count(`stretched: ${name}, ${size}`, known, to, raw ? 0 : data.length, false, () => kind ? run(v, kind, data, w, h, values) : convert(v, data, known, values, 0, raw), parts);
+        for (const loop of counts.found.keys()) stretched.add(loop);
+        two.push(counts);
+    }
+    // Some loops have less to do for the second size. Then the largest one counts with at least as much.
+    const far = (a, b) => Math.max(b, a + (b - a) * (most - small) / (large - small)), [a, b] = two;
+    if (a.failed || b.failed || large === most) continue;
+    compare(`stretched: ${name}, ${known} to ${to} ${options.quality ?? ""}, from ${small} and ${large} to ${most}`, known, to,
+        new Map([...b.found].map(([loop, passes]) => [loop, Math.round(far(a.found.get(loop) ?? 0, passes))])), b.sizes.map((size, i) => far(a.sizes[i], size)));
 }
 
 const [stills, movies] = await addNoise(() => v, []), kinds = [...stills, ...movies].filter(kind => kind !== "pixels" && kind !== "pixelMovie" && wants(kind)), cases = [];
@@ -364,6 +400,12 @@ for (const name of inputs) {
 }
 
 if (!conversions) complain("No conversions.");
+// A constant bound is only a guess if nobody knows whether the loop grows. The table has to say so.
+const constant = bound => !bound.slice(0, -1).some(Boolean);
+if (!wanted.length && !write) for (const [name, bound] of bounds) {
+    if (constant(bound) && !bound.open && !stretched.has(name)) complain(`Nothing says whether ${name} grows, but its bound is constant.`);
+    if (bound.open && stretched.has(name)) complain(`${name} has an open bound, but now there are inputs that show whether it grows.`);
+}
 if (files && !wanted.length) {
     for (const name of compiled) if (!runs.has(name) && !NEVER.has(name)) complain(`${name} never runs.`);
     for (const name of NEVER.keys()) if (runs.has(name)) complain(`${name} runs, but it is in NEVER.`);
@@ -371,13 +413,15 @@ if (files && !wanted.length) {
 if (write && !wrong) {
     const lines = new Map(), old = parseTable(readFileSync(table, "utf8"));
     for (const [loop, list] of [...runs].sort(([a], [b]) => a < b ? -1 : 1)) {
-        const [file, ...name] = loop.split(" "), bound = boundFor(loop, list, old.get(loop)).flatMap((n, i) => n ? [`${n} ${units[i]}`.trim()] : []);
-        lines.set(file, [...lines.get(file) ?? [], `    ${name.join(" ")}: ${bound.join(" + ")}`]);
+        const [file, ...name] = loop.split(" "), bound = boundFor(loop, list, old.get(loop)), terms = bound.flatMap((n, i) => n ? [`${n} ${units[i]}`.trim()] : []);
+        lines.set(file, [...lines.get(file) ?? [], `    ${name.join(" ")}: ${terms.join(" + ")}${constant(bound) && !stretched.has(loop) ? " ?" : ""}`]);
     }
     const text = [...lines].flatMap(([file, list]) => [file, ...list]).join("\n") + "\n";
     readTable(text, compiled, NEVER);
     writeFileSync(table, text);
 }
+const open = bounds.values().filter(bound => bound.open).toArray().length;
+if (open) console.log(`${open} loops have a constant bound, but no input shows whether they grow.`);
 console.log(`passes: ${runs.size} loops in ${conversions} conversions, ${wrong} faults. The largest shares of the bounds for all of them:`);
 for (const [kind, { share, name }] of [...shares].sort()) console.log(`  ${kind}: ${(100 * share).toFixed(0)} %, ${name}`);
 process.exitCode = wrong ? 1 : 0;
