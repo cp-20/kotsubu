@@ -53,6 +53,7 @@ const programs = [
     { source: "jpeg-scan.c", target: "JpegScanFollowed.lean", space: "Kotsubu.Spec.Jpeg.ScanFollowed", what: "jpeg-scan.h", functions: /^jpeg_says_(run|end|segment)$/ },
     { source: "proofs/memory/jpeg-waves.h", knows: "KNOWS_WAVES", uses: ["jpeg_says_level", "jpeg_says_place"], target: "JpegWavesFollowed.lean", space: "Kotsubu.Spec.Jpeg.WavesFollowed", what: "jpeg-waves.h", functions: /^jpeg_says_(level|place)$/ },
     { source: "webp-file.c", target: "WebpFollowed.lean", space: "Kotsubu.Spec.Webp.Followed", what: "webp-walk.h", functions: /^webp_says_/ },
+    { source: "proofs/memory/webp-written.h", knows: "KNOWS_WRITTEN", uses: ["webp_writes_canvas", "webp_writes_profile", "webp_writes_plays", "webp_writes_frame"], target: "WebpWrittenFollowed.lean", space: "Kotsubu.Spec.Webp.WrittenFollowed", what: "webp-written.h", functions: /^webp_writes_/ },
     { source: "apng.c", target: "ApngFollowed.lean", space: "Kotsubu.Spec.Png.FramesFollowed", what: "apng-walk.h", functions: /^apng_says_/ },
     { source: "proofs/memory/vp8l-steps.h", uses: "all", target: "Vp8lStepsFollowed.lean", space: "Kotsubu.Spec.Vp8l.StepsFollowed", what: "vp8l-steps.h", functions: /^steps_/ },
     { source: "vp8l.c vp8l-writer.c", whole: true, given: ["output_write", "output_space", "output_used"], target: "WriterFollowed.lean", space: "Kotsubu.Spec.Writer.Followed", what: "native/vp8l.c and native/vp8l-writer.c",
