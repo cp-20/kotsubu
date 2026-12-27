@@ -41,7 +41,11 @@ rounded(vec v, const Finish *k, int clip)
 INLINE vec
 clear_pixels(vec a, vec b, vec c, vec d, const Finish *k, int clip)
 {
-	const vec sums = wasm_f32x4_convert_i32x4(high_halves(zip_high32(a, b), zip_high32(c, d)));
+	const vec shares = high_halves(zip_high32(a, b), zip_high32(c, d));
+	/* Transparent pixels are often next to each other. */
+	if (!wasm_v128_any_true(shares))
+		return shares;
+	const vec sums = wasm_f32x4_convert_i32x4(shares);
 	const vec inverse = wasm_f32x4_div(k->full, sums), alpha = wasm_i32x4_shl(rounded(wasm_f32x4_mul(sums, k->scale), k, clip), 24);
 #define COLORS(v, i) wasm_v128_and(rounded(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(v), wasm_i32x4_shuffle(inverse, inverse, i, i, i, i)), k, clip), k->low)
 	const vec colors = narrow_pixels(COLORS(a, 0), COLORS(b, 1), COLORS(c, 2), COLORS(d, 3));
