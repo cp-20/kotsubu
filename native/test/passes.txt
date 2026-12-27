@@ -1496,11 +1496,11 @@ vp8l-codes.c
     enter_short_codes 1: 2 pixels + 65536
     enter_short_codes 2: 8 pixels + 65536
     fill_entries: 256 bytes + 65536
+    first_code: 4 pixels + 65536
     list_first: 4 pixels + 65536
     more_bits: 0.0009765625 pixels + 65536
     read_each_length: 256 bytes + 65536
-    read_first_lengths 1: 4 pixels + 65536
-    read_first_lengths 2: 4 pixels + 65536
+    read_sizes_there: 4 pixels + 65536
 vp8l-codes.h
     start_bits: 65536
 vp8l-colors.c

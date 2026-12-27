@@ -856,13 +856,15 @@ PROMISE(
 static const uint8_t order[19] = { 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 #ifdef CBMC
 #define SMALL(sizes, n) ((sizes)[n] <= LENGTH_BITS)
+#define IS_ZERO(sizes, n) ((sizes)[n] == 0)
+#define SIZES_ZERO (ALL_LENGTHS(IS_ZERO, sizes) && IS_ZERO(sizes, 16) && IS_ZERO(sizes, 17) && IS_ZERO(sizes, 18))
 #define SIZES_SMALL (ALL_LENGTHS(SMALL, sizes) && SMALL(sizes, 16) && SMALL(sizes, 17) && SMALL(sizes, 18))
 #define NONE_BEHIND(most, n) ((n) <= (most) || numbers[n] == 0)
 #endif
 #ifdef CBMC
 /* What is true for the length of any symbol is true for this one. */
 #define SIZE_RIGHT(b, at, s) ((s) < 0 || (s) >= 19 || sizes[s] == FIRST_LENGTH(b, at, s))
-/* Proof: z3; choose */
+/* Proof: separate; choose */
 static void
 size_right(const Vp8lBits *b, uint32_t at, const uint8_t *sizes, int i)
 PROMISE(
@@ -874,8 +876,160 @@ PROMISE(
 {
 	(void) bits_from(b, at), (void) sizes, (void) i;
 }
+
+/* The document gives symbol i its length, and the reader has the same one. */
+/* Proof: separate */
+static void
+says_size(const Vp8lBits *b, uint32_t at, const uint8_t *sizes, int i)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(sizes, 19) && i >= 0 && i < 19 && SIZE_RIGHT(b, at, any_s))
+	needs(said.from == at && said.next == i && said.left == 19 - i && said.number >= 0 && said.number <= i && said.symbols >= 0 && said.symbols <= i)
+	writes(said.next, said.left, said.length, said.number, said.symbols)
+	gives(said.next == i + 1 && said.left == 18 - i && said.length == (any_s == i ? sizes[i] : before(said.length)))
+	gives(said.number == before(said.number) + (sizes[i] == any_n) && said.symbols == before(said.symbols) + (sizes[i] != 0))
+)
+{
+	size_right(b, at, sizes, i);
+	says_first(b);
+}
+
+/* The prover leaves out functions that only promises call. So this calls them once, where the pointers are simple. */
+#define KEEP_BITS(b) ((void) bits_from(b, 0))
+
+/* These bits, for proofs that only have to know that they are the same ones */
+/* Proof: separate */
+static int
+bits_there(const Vp8lBits *b, uint32_t at, int count)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && count >= 1 && count <= 16)
+	writes()
+	gives(returned == BITS_THERE(b, at, count))
+)
+{
+	return BITS_THERE(b, at, count);
+}
 #endif
-/* Proof: z3 */
+
+/* The same as take_bits(). A proof that takes some bits several times doesn't have to look at the pointers each time then.
+ * Proof: separate */
+INLINE int
+take_number(Vp8lBits *b, int count)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && count >= 1 && count <= 16)
+	writes(b->at)
+	gives(b->at == before(b->at) + count && returned == BITS_THERE(b, before(b->at), count) && returned >= 0 && returned < 1 << count)
+)
+{
+	return take_bits(b, count);
+}
+
+/* The lengths of the first code that the file has. In proofs, `its` is the one of symbol any_s, and `its_order` others are
+ * in front of it. Proof: separate */
+INLINE void
+read_sizes_there(Vp8lBits *b, uint8_t *sizes, int count, int its_order, int its)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(sizes, 19) && SIZES_ZERO && count >= 4 && count <= 19)
+	needs(any_s < 0 || any_s >= 19 || (its_order == length_places[any_s] && its == BITS_THERE(b, b->at + 3 * its_order, 3)))
+	writes(b->at, bytes(sizes, 19))
+	gives(b->at == before(b->at) + 3 * count && SIZES_SMALL)
+	gives(any_s < 0 || any_s >= 19 || sizes[any_s] == (its_order < count ? its : 0))
+)
+{
+	(void) its_order, (void) its;
+#ifdef CBMC
+	KEEP_BITS(b);
+#endif
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, b->at, bytes(sizes, 19))
+		keeps(i >= 0 && i <= count && SIZES_SMALL && b->at == entered(b->at) + 3 * i)
+		keeps(any_s < 0 || any_s >= 19 || sizes[any_s] == (its_order < i ? its : 0))
+		lessens(count - i)
+	)
+		sizes[order[i]] = take_number(b, 3);
+}
+
+/* How long the codewords of the first code are. The first bits say how many of these lengths the file has.
+ * Proof: separate */
+INLINE void
+read_first_sizes(Vp8lBits *b, uint8_t *sizes)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(sizes, 19) && SIZES_ZERO)
+	writes(b->at, bytes(sizes, 19))
+	gives(b->at == before(b->at) + 4 + 3 * (4 + BITS_THERE(b, before(b->at), 4)))
+	gives(SIZES_SMALL && SIZE_RIGHT(b, before(b->at), any_s))
+)
+{
+	const int count = 4 + take_number(b, 4);
+	int its_order = 0, its = 0;
+#ifdef CBMC
+	KEEP_BITS(b);
+	if (any_s >= 0 && any_s < 19) {
+		its_order = length_places[any_s];
+		its = bits_there(b, b->at + 3 * its_order, 3);
+	}
+#endif
+	read_sizes_there(b, sizes, count, its_order, its);
+}
+
+/* Make the first code of these lengths, which begin at bit `from`. The caller has the room for it. Proof: z3 */
+INLINE int
+first_code(const Vp8lBits *b, uint32_t from, const uint8_t *sizes, uint16_t *entries, int *numbers, PrefixCode *c)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(sizes, 19) && object(c, sizeof(PrefixCode)))
+	needs(object(entries, 2 * 19) && object(numbers, sizeof(int) * (MOST_CODE_BITS + 1)) && ALL_LENGTHS(IS_ZERO, numbers))
+	needs(SIZES_SMALL && SIZE_RIGHT(b, from, any_s))
+	writes(bytes(entries, 2 * 19), bytes(numbers, sizeof(int) * (MOST_CODE_BITS + 1)), bytes(c, sizeof(PrefixCode)) NOTES)
+	/* The symbols 0 to 18 have the lengths which the file has there. */
+	gives(said.from == from && said.next == 19)
+	gives(!returned || (CODE_RIGHT(c) && CODE_SORTED(c)))
+	gives(!returned || (NEVER_TWICE(c) && IN_ALPHABET(c, 19)))
+	gives(!returned || EACH_FROM_FILE(c))
+	gives(!returned || ALL_FROM_FILE(c, 19))
+	gives(returned || FIRST_REFUSED(from))
+	/* No codeword has more than 7 bits. */
+	gives(!returned || c->count == 1 || c->ends[LENGTH_BITS] == c->ends[MOST_CODE_BITS])
+)
+{
+	int n = 0;
+	(void) b, (void) from;
+#ifdef CBMC
+	KEEP_BITS(b);
+	its_index = 0;
+	says_start(from, 19);
+	__CPROVER_assume(COUNTED(0) == 0);
+#endif
+	for (int i = 0; i < 19; i++)
+	LOOP(
+		writes(i, n, its_index, whole(&said), whole(entries), whole(numbers))
+		keeps(i >= 0 && i <= 19 && n >= 0 && n <= i && NUMBERS(n) && ALL_LENGTHS(NONE_BEHIND, LENGTH_BITS))
+		keeps(SAME_COUNT(n))
+		keeps(said.from == from && said.left == 19 - i && SAME_LIST(i, n))
+		lessens(19 - i)
+	)
+	{
+#ifdef CBMC
+		says_size(b, from, sizes, i);
+#endif
+		if (sizes[i]) {
+#ifdef CBMC
+			if (i == any_s)
+				its_index = n;
+#endif
+			entries[n++] = i << 4 | sizes[i];
+			numbers[sizes[i]]++;
+#ifdef CBMC
+			DEFINE_COUNTED(entries, n - 1);
+#endif
+		}
+	}
+#ifdef CBMC
+	NOTE_NUMBERS(FIRST_LENGTHS);
+#endif
+	return complete(c, entries, n, numbers);
+}
+
+/* Proof: separate */
 static int
 read_first_lengths(Vp8lBits *b, PrefixCode *c)
 PROMISE(
@@ -896,54 +1050,13 @@ PROMISE(
 {
 	uint8_t sizes[19] = { 0 };
 	uint16_t entries[19];
-	int numbers[MOST_CODE_BITS + 1] = { 0 }, n = 0;
-	const int count = 4 + take_bits(b, 4);
+	int numbers[MOST_CODE_BITS + 1] = { 0 };
+	const uint32_t from = b->at;
 #ifdef CBMC
-	const uint32_t from = b->at - 4;
-	const int known = any_s >= 0 && any_s < 19, its_order = known ? length_places[any_s] : 0, its = BITS_THERE(b, b->at + 3 * its_order, 3);
+	KEEP_BITS(b);
 #endif
-	for (int i = 0; i < count; i++)
-	LOOP(
-		writes(i, b->at, whole(sizes))
-		keeps(i >= 0 && i <= count && SIZES_SMALL && b->at == entered(b->at) + 3 * i)
-		keeps(!known || sizes[any_s] == (its_order < i ? its : 0))
-		lessens(count - i)
-	)
-		sizes[order[i]] = take_bits(b, 3);
-#ifdef CBMC
-	its_index = 0;
-	says_start(from, 19);
-	__CPROVER_assume(COUNTED(0) == 0);
-#endif
-	for (int i = 0; i < 19; i++)
-	LOOP(
-		writes(i, n, its_index, whole(&said), whole(entries), whole(numbers))
-		keeps(i >= 0 && i <= 19 && n >= 0 && n <= i && NUMBERS(n) && ALL_LENGTHS(NONE_BEHIND, LENGTH_BITS))
-		keeps(SAME_COUNT(n))
-		keeps(said.from == from && said.left == 19 - i && SAME_LIST(i, n))
-		lessens(19 - i)
-	)
-	{
-#ifdef CBMC
-		size_right(b, from, sizes, i);
-		says_first(b);
-#endif
-		if (sizes[i]) {
-#ifdef CBMC
-			if (i == any_s)
-				its_index = n;
-#endif
-			entries[n++] = i << 4 | sizes[i];
-			numbers[sizes[i]]++;
-#ifdef CBMC
-			DEFINE_COUNTED(entries, n - 1);
-#endif
-		}
-	}
-#ifdef CBMC
-	NOTE_NUMBERS(FIRST_LENGTHS);
-#endif
-	return complete(c, entries, n, numbers);
+	read_first_sizes(b, sizes);
+	return first_code(b, from, sizes, entries, numbers, c);
 }
 
 #ifdef CBMC
@@ -1075,6 +1188,26 @@ PROMISE(
 	return complete(c, entries, n, numbers);
 }
 
+#ifdef CBMC
+/* The next number, if there is only one length. It takes no bits. */
+/* Proof: separate */
+static void
+says_only(const Vp8lBits *b, const PrefixCode *c, int only)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(c, sizeof(PrefixCode)))
+	needs(only >= 1 && only <= MOST_CODE_BITS && c->count == 1 && c->entries[0] == only << 4 && !said.wrong && said.most >= 1 && said.left >= 1)
+	needs(said.next >= 0 && said.next <= MOST_SYMBOLS && said.number >= 0 && said.number <= said.next && said.symbols >= 0 && said.symbols <= said.next)
+	writes(said.at, said.most, said.wrong, said.length, said.number, said.symbols, said.next, said.left, said.last)
+	gives(said.at == before(said.at) && !said.wrong && said.most == before(said.most) - 1 && said.left == before(said.left) - 1)
+	gives(said.next == before(said.next) + 1 && said.symbols == before(said.symbols) + 1 && said.number == before(said.number) + (only == any_n))
+	gives(said.length == (any_s == before(said.next) ? only : before(said.length)))
+)
+{
+	(void) only;
+	says_next(b, c);
+}
+#endif
+
 /* Proof: z3; parts 12 */
 static int
 read_lengths(Vp8lBits *b, PrefixCode *c, int alphabet)
@@ -1092,12 +1225,15 @@ PROMISE(
 	gives(returned || LONG_REFUSED(b, before(b->at), alphabet))
 )
 {
+#ifdef CBMC
+	KEEP_BITS(b);
+#endif
 	if (!read_first_lengths(b, c))
 		return 0;
 	int most = alphabet;         /* lengths and repetitions that follow */
-	if (take_bits(b, 1)) {
-		const int bits = 2 + 2 * take_bits(b, 3);
-		most = 2 + take_bits(b, bits);
+	if (take_number(b, 1)) {
+		const int bits = 2 + 2 * take_number(b, 3);
+		most = 2 + take_number(b, bits);
 		if (most > alphabet) {
 #ifdef CBMC
 			its_step = LIMIT;
@@ -1119,7 +1255,7 @@ PROMISE(
 		keeps(said.next == i && said.length == (any_s >= 0 && any_s < i ? only : 0) && said.symbols == i && said.number == (only == any_n ? i : 0))
 		lessens(most - i)
 	)
-		says_next(b, c);
+		says_only(b, c, only);
 	/* In case that this is no complete code */
 	(void) ALL_LENGTHS(TAKE_ONLY, only);
 	its_count = most;
