@@ -2494,6 +2494,7 @@ lanes_tables(const Scan *s, int scale)
 PROMISE(
 	FOR_TABLES(s)
 	writes(TABLES_FILLED, whole(lane_part), whole(lane_tables), whole(lane_masks); !lanes.values: whole(lane_few))
+	gives(every(n, 64, lane_part[n] <= n))
 	gives(!said_sure || (PARTS_THERE(s, s->parts) && SLOTS_BUILT(LANES_WIDE) && TABLES_KNOWN(LANES_WIDE) && CODES_KNOWN(LANES_WIDE)))
 )
 {
@@ -2784,7 +2785,7 @@ typedef struct {
 
 /* In promises: what the lanes need for a scan, and what is true between two of
  * their rows */
-#define LANES_READY(s) (lanes.parts == (s)->parts && LANE_LISTS && LANE_STEPS && LANE_CODES && \
+#define LANES_READY(s) (lanes.parts == (s)->parts && LANE_ROOMS && LANE_LISTS && LANE_STEPS && LANE_CODES && \
 	(lanes.values ? LANE_SLOTS : object(lane_few, 2 * sizeof(Few))))
 #define LANES_STATE(a, img) ((a)->span >= 0 && (a)->span <= MOST_SPANS && lanes.spans >= 0 && lanes.spans <= MOST_SPANS && \
 	LANE_DATA((img)->len) && LANE_NUMBERS && lanes.most <= LANE_BYTES)
@@ -2803,7 +2804,7 @@ PROMISE(
 	needs(READER_LANES(r)) needs(object(a, sizeof(*a)))
 	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs) needs(s->y < s->down)
 	writes(*a, LANE_STATICS, pointer(lane_few); LANE_MEMORY(r))
-	gives(!returned || (LANES_PLACED(r) && points(lane_codes, s->codes) && lanes.parts == s->parts && LANES_STATE(a, img)))
+	gives(!returned || (LANES_PLACED(r) && points(lane_codes, s->codes) && lanes.parts == s->parts && LANE_ROOMS && LANES_STATE(a, img)))
 )
 {
 	const int scale = largest_scale(s);
