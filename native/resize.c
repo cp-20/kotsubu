@@ -389,52 +389,88 @@ DOT_ROWS(dot_rows_4, 4)
 DOT_ROWS(dot_rows_6, 6)
 DOT_ROWS(dot_rows_8, 8)
 
-/* A row with some translucent pixels. It adds color * alpha / 255, so many times. */
+/* Rows with some translucent pixels. They add color * alpha / 255, and a single one so many times. */
 INLINE void
-add_clear(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start, const int again)
+add_clear(const uint8_t *rows, const uint32_t *at, const int16_t *weights, const int n, int16_t *sums, int w, int start, const int again)
 {
-	const uint8_t *row = rows + at[0];
-	const int factor = (weights[0] * 65536 / 255 + 1) / 2;
-	const vec opaque = SPLAT32(0xff000000), flip = SPLAT16(-32768), k = wasm_i16x8_splat(factor);
-	const vec low_alpha = LOW_ALPHA, high_alpha = HIGH_ALPHA;
-	const vec bias = wasm_i16x8_splat((uint32_t) again * factor - (start ? 32768 : 0)), n = wasm_i16x8_splat(again);
-	WALKS(row);
+	const uint8_t *a = rows + at[0], *b = rows + at[n > 1 ? 1 : 0], *c = rows + at[n > 2 ? 2 : 0], *d = rows + at[n > 2 ? 3 : 0];
+#define FACTOR(i) ((weights[i] * 65536 / 255 + 1) / 2)
+	const int one = FACTOR(0), two = n > 1 ? FACTOR(1) : 0, three = n > 2 ? FACTOR(2) : 0, four = n > 2 ? FACTOR(3) : 0;
+#undef FACTOR
+	const vec ka = wasm_i16x8_splat(one), kb = wasm_i16x8_splat(two), kc = wasm_i16x8_splat(three), kd = wasm_i16x8_splat(four);
+	const vec opaque = SPLAT32(0xff000000), flip = SPLAT16(-32768), low_alpha = LOW_ALPHA, high_alpha = HIGH_ALPHA;
+	const vec bias = wasm_i16x8_splat((uint32_t) again * (one + two + three + four) - (start ? 32768 : 0)), times_n = wasm_i16x8_splat(again);
+	/* The products need all 16 bits, but this multiplies signed ones. */
+#define ADD(p, k) do { \
+		const vec v = wasm_v128_load(p), full = wasm_v128_or(v, opaque); \
+		const vec products = times(wasm_v128_xor(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(full), pick(v, low_alpha)), flip), k); \
+		low = wasm_i16x8_add(low, again == 1 ? products : wasm_i16x8_mul(products, times_n)); \
+		const vec others = times(wasm_v128_xor(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(full), pick(v, high_alpha)), flip), k); \
+		high = wasm_i16x8_add(high, again == 1 ? others : wasm_i16x8_mul(others, times_n)); \
+	} while (0)
+	WALKS(a);
+	WALKS(b);
+	WALKS(c);
+	WALKS(d);
 	WALKS(sums);
-	for (; w > 0; w -= 4, row += 16, sums += 16)
+#define WAY (entered(w) - w)
+	for (; w > 0; w -= 4)
 	LOOP(
-		writes(w, row, sums, whole(sums))
-		keeps(w >= 0 && w <= entered(w) && w % 4 == 0 && WALKED(row, 4 * (entered(w) - w)) && WALKED(sums, 8 * (entered(w) - w)))
+		writes(w, a, b, c, d, sums, whole(sums))
+		keeps(w >= 0 && w <= entered(w) && w % 4 == 0 && WALKED(a, 4 * WAY) && WALKED(b, n > 1 ? 4 * WAY : 0) &&
+			WALKED(c, n > 2 ? 4 * WAY : 0) && WALKED(d, n > 2 ? 4 * WAY : 0) && WALKED(sums, 8 * WAY))
 		lessens(w)
 	)
 	{
-		AGAIN(row);
+		AGAIN(a);
+		AGAIN(b);
+		AGAIN(c);
+		AGAIN(d);
 		AGAIN(sums);
-		const vec v = wasm_v128_load(row), full = wasm_v128_or(v, opaque);
-		vec low = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(full), pick(v, low_alpha));
-		vec high = wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(full), pick(v, high_alpha));
-		/* The products need all 16 bits, but this multiplies signed ones. */
-		low = times(wasm_v128_xor(low, flip), k);
-		high = times(wasm_v128_xor(high, flip), k);
-		if (again != 1) {
-			low = wasm_i16x8_mul(low, n);
-			high = wasm_i16x8_mul(high, n);
-		}
-		low = wasm_i16x8_add(low, bias);
-		high = wasm_i16x8_add(high, bias);
+		vec low = bias, high = bias;
 		if (!start) {
 			low = wasm_i16x8_add(low, wasm_v128_load(sums));
 			high = wasm_i16x8_add(high, wasm_v128_load(sums + 8));
 		}
+		ADD(a, ka);
+		a += 16;
+		if (n > 1) {
+			ADD(b, kb);
+			b += 16;
+		}
+		if (n > 2) {
+			ADD(c, kc);
+			c += 16;
+			ADD(d, kd);
+			d += 16;
+		}
 		wasm_v128_store(sums, low);
 		wasm_v128_store(sums + 8, high);
+		sums += 16;
 	}
+#undef WAY
+#undef ADD
 }
 
 STEP void
 add_clear_row(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start)
 ADDS_ROWS(rows, at, weights, sums, w)
 {
-	add_clear(rows, at, weights, sums, w, start, 1);
+	add_clear(rows, at, weights, 1, sums, w, start, 1);
+}
+
+STEP void
+add_two_clear(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start)
+ADDS_ROWS(rows, at, weights, sums, w)
+{
+	add_clear(rows, at, weights, 2, sums, w, start, 1);
+}
+
+STEP void
+add_four_clear(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int16_t *sums, int w, int start)
+ADDS_ROWS(rows, at, weights, sums, w)
+{
+	add_clear(rows, at, weights, 4, sums, w, start, 1);
 }
 
 STEP void
@@ -444,7 +480,7 @@ PROMISE(
 	ADDING_ROWS(rows, at, weights, sums, w)
 )
 {
-	add_clear(rows, at, weights, sums, w, start, again);
+	add_clear(rows, at, weights, 1, sums, w, start, again);
 }
 
 enum { MASKED = -1, OPAQUE, HIDDEN, TRANSLUCENT };
@@ -457,7 +493,7 @@ add_part(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int n,
 	else if (clear == MASKED)
 		add_masked_row(rows, at, weights, sums, w, start);
 	else if (clear)
-		add_clear_row(rows, at, weights, sums, w, start);
+		(n == 1 ? add_clear_row : n == 2 ? add_two_clear : add_four_clear)(rows, at, weights, sums, w, start);
 	else if (n == 1)
 		add_one_row(rows, at, weights, sums, w, start);
 	else if (n == 2)
@@ -663,39 +699,46 @@ PROMISE(
 	gives(AREA_TOTAL(f))
 )
 {
-	Group group = { .row = { first, first, first, first } };
+	/* The opaque rows, and those with translucent pixels */
+	Group groups[2] = { { .row = { first, first, first, first } }, { .row = { first, first, first, first } } };
 	for (int i = 0; i < n; i++)
 	LOOP(
-		writes(i, whole(&group), whole(f->sums), f->total, f->clear)
-		keeps(i >= 0 && i <= n && group.n >= 0 && group.n < 4 && GROUP(group, count))
-		keeps(f->total >= 0 && f->total <= f->y.most && group.sum <= f->y.most - f->total)
+		writes(i, whole(groups), whole(f->sums), f->total, f->clear)
+		keeps(i >= 0 && i <= n && groups[0].n >= 0 && groups[0].n < 4 && GROUP(groups[0], count) && groups[1].n >= 0 && groups[1].n < 4 && GROUP(groups[1], count))
+		keeps(f->total >= 0 && f->total <= f->y.most && groups[0].sum + groups[1].sum <= f->y.most - f->total)
 		lessens(n - i)
 	)
 	{
-		const int row = first + i, weight = areas_weight(&f->y, f->done, next + i, f->total + group.sum);
+		const int row = first + i, weight = areas_weight(&f->y, f->done, next + i, f->total + groups[0].sum + groups[1].sum);
+		int clear = 0;
 		if (!weight)
 			continue;
 		if (f->alpha) {
 			const int kind = row_kind(rows + row_offset(row, count, stride), f->w);
 			f->clear |= kind != OPAQUE;
-			if (kind == TRANSLUCENT || kind == MASKED) {
+			clear = kind == TRANSLUCENT;
+			if (kind == MASKED) {
 				const Group one = { 1, { row, row, row, row }, { weight }, weight };
-				add_group(f, rows, stride, count, &one, kind == MASKED ? MASKED : 1);
+				add_group(f, rows, stride, count, &one, MASKED);
 				continue;
 			}
 		}
-		group.row[group.n] = row;
-		group.weight[group.n] = weight;
-		group.sum += weight;
-		if (++group.n == 4) {
-			add_group(f, rows, stride, count, &group, 0);
-			group.n = group.sum = 0;
+		Group *const g = groups + clear;
+		g->row[g->n] = row;
+		g->weight[g->n] = weight;
+		g->sum += weight;
+		if (++g->n == 4) {
+			add_group(f, rows, stride, count, g, clear);
+			g->n = g->sum = 0;
 		}
 	}
-	if (group.n == 3)
-		group.weight[group.n++] = 0;
-	if (group.n)
-		add_group(f, rows, stride, count, &group, 0);
+	for (int clear = 0; clear < 2; clear++) {
+		Group *const g = groups + clear;
+		if (g->n == 3)
+			g->weight[g->n++] = 0;
+		if (g->n)
+			add_group(f, rows, stride, count, g, clear);
+	}
 }
 
 /* The same, eight at a time where that is possible */
