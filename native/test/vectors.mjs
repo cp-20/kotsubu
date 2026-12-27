@@ -54,7 +54,7 @@ const tested = {
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',
     'deflate-parts.c': 'log_products sum_of_lanes bits_for',
-    'deflate-paths.c': 'same_16 same_length options_at choose_steps',
+    'deflate-paths.c': 'same_16 same_length options_at longer_option choose_steps',
     'png-writer.c': 'find_colors find_indices same_row',
   }],
   'png-writer': ['The pixels that libpng reads, and the checksums of zlib-ng', {
@@ -104,9 +104,9 @@ const tested = {
 // These choose how to write something. A bad choice costs bytes or time, or stores a drawing with losses that could have been
 // stored without them. For each group, what checks each way.
 const choices = [
-  ['They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are '
-    + 'inside of the history.', {
-    'deflate.c': 'costs_around most_common costs_for gains_of limited slots_of remember_place best_known add_found scan',
+  ['They suggest places where the same bytes may have been before. `better_match` and `extend_match` compare them, and the memory proofs know that they '
+    + 'are inside of the history.', {
+    'deflate.c': 'costs_around most_common costs_for gains_of limited slots_of remember_place best_known match_beyond add_found scan',
   }],
   ['The fewest bits for some symbols in any code. If this were too high, a frame of an animation could get larger.', {
     'deflate-blocks.c': 'logs_of entropy_of',

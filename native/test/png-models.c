@@ -7,7 +7,7 @@
 #include "../png-writer.c"
 #include "check.h"
 
-static long hits, copies, costs, steps_seen;
+static long hits, copies, costs, steps_seen, longer, joins, tails;
 
 /* A few words in any order, so each has many places before with other bytes behind it */
 static void
@@ -254,6 +254,16 @@ check_tables(Deflater *d, Tables *mine)
 		const Slots other = slots_of(copy, wasm_v128_load(copy), unit);
 		if (large != (other.series == s.series && other.hash == s.hash))
 			fail("slots_of: another length of the series");
+		const size_t room = 20 + some(300), along = plain_same(p, unit, room);
+		if (along >= VECTOR && along + VECTOR <= room) {
+			const uint8_t *const distances = d->costs.distances;
+			const Match beyond = match_beyond((Match) { along, unit, ALONG }, d->tables, d->window, d->oldest, at, room, unit, distances);
+			if (beyond.length > room || plain_same(p, beyond.distance, room) < beyond.length)
+				fail("match_beyond: this is not a copy");
+			if (beyond.distance != (size_t) unit && (beyond.length < along + LONGER || cost_of(distances, beyond.distance) > cost_of(distances, unit) + DEARER))
+				fail("match_beyond: %zu bytes from %zu aren't worth it", beyond.length, beyond.distance);
+			longer += beyond.distance != (size_t) unit;
+		}
 		int gains[16];
 		uint8_t bytes[16];
 		plain_gains(&d->costs, p, gains);
@@ -607,6 +617,79 @@ check_pixel(Deflater *d)
 	}
 }
 
+/* Some pixels like the one before, then something that came earlier, with the same pixels in front of it */
+static void
+check_beyond(Deflater *d)
+{
+	Uses u;
+	draw_uses(&u);
+	costs_for(&d->costs, &u);
+	memset(d->tables, 0, sizeof(Tables));
+	uint8_t *const w = d->window;
+	const uint8_t *const costs = d->costs.distances;
+	const size_t unit = 1 + some(4), run = VECTOR + some(100), tail = VECTOR + some(60), all = unit + run + tail;
+	const size_t first = BEGIN + unit + some(3000), at = first + all + some(some(2) ? 100 : 20000), oldest = some(4) ? d->oldest : first + some(40);
+	for (size_t i = 0; i < all; i++)
+		w[first - unit + i] = i >= unit && i < unit + run ? w[first - 2 * unit + i] : some(256);
+	memcpy(w + at - unit, w + first - unit, all);
+	w[at + run + some(tail)] ^= 1;
+	const size_t most = run + tail + some(20), along = plain_same(w + at, unit, most), reach = at - oldest < HISTORY ? at - oldest : HISTORY;
+	if (along + VECTOR > most)
+		return;
+	const Slots old = slots_of(w + first + along, wasm_v128_load(w + first + along), unit), s = slots_of(w + at + along, wasm_v128_load(w + at + along), unit);
+	remember_place(d->tables, &old, first + along);
+	Match best = { along, unit, ALONG };
+	if (at - first <= reach && (old.one == s.one || old.four == s.four)) {
+		const size_t length = plain_same(w + at, at - first, most);
+		if (length >= along + LONGER && cost_of(costs, at - first) <= cost_of(costs, unit) + DEARER)
+			best = (Match) { length, at - first, ALONG };
+	}
+	const Match beyond = match_beyond((Match) { along, unit, ALONG }, d->tables, w, oldest, at, most, unit, costs);
+	if (beyond.length != best.length || beyond.distance != best.distance)
+		fail("match_beyond: %zu bytes from %zu instead of %zu from %zu", beyond.length, beyond.distance, best.length, best.distance);
+	longer += best.length != along;
+}
+
+/* Which matches does a new one replace? Try each number of them. */
+static void
+check_joined(Deflater *d)
+{
+	Uses u;
+	draw_uses(&u);
+	costs_for(&d->costs, &u);
+	const uint8_t *const costs = d->costs.distances;
+	Sequence *const list = d->block.list;
+	const size_t all = 12, count = some(all + 1), oldest = some(2) ? VECTOR : BEGIN, at = BEGIN + 4000 + some(3000), from = some(3) ? BEGIN : at - some(500);
+	const size_t distance = 1 + some(some(3) ? 9 : 5000), length = SHORTEST + some(some(2) ? 20 : 900), run = some(some(9) ? 4 : 90), room = some(4) ? 1000 : some(40);
+	for (size_t i = 0; i < all; i++)
+		list[i] = (Sequence) { some(some(9) ? 4 : 90), some(some(3) ? 20 : 256), some(DISTANCES), 0 };
+	/* A part of the bytes in front, or all of them, are a copy with this distance. */
+	for (size_t i = at - some(3500); i < at; i++)
+		d->window[i] = d->window[i - distance];
+	Joined best = { .literals = run };
+	size_t more = 0, between = 0, behind = run;
+	int freed = 0, most = LEAST_SAVED;
+	for (size_t k = 1; k <= count && k <= JOINED; k++) {
+		const Sequence s = list[all - k];
+		more += SHORTEST + s.length + behind;
+		between += behind;
+		if (behind > MOST_BETWEEN || between > room || at - more < from || at - more < oldest + distance || plain_same(d->window + at - more, distance, more) < more)
+			break;
+		behind = s.literals;
+		freed += costs[s.distance / 2] + LENGTH_COST;
+		const int now = (length + LONGEST - 1) / LONGEST, then = (length + more + LONGEST - 1) / LONGEST;
+		const int saved = freed + LITERAL_COST * (int) between - (then - now) * (cost_of(costs, distance) + LENGTH_COST);
+		if (saved > most) {
+			most = saved;
+			best = (Joined) { k, more, between, behind };
+		}
+	}
+	const Joined j = joined(list, all, count, run, room, d->window, from, oldest, at, distance, length, costs);
+	if (memcmp(&j, &best, sizeof(j)))
+		fail("joined: %zu matches with %zu bytes instead of %zu with %zu", j.count, j.more, best.count, best.more);
+	joins += j.count;
+}
+
 /* ---- Paths and parts ---- */
 
 static uint32_t
@@ -652,6 +735,36 @@ plain_way(const Paths *p, const uint8_t *data, size_t n, size_t options, const P
 	return all;
 }
 
+/* The longest copy of the places that had the last bytes of a match and the one behind it. The
+ * tables may know places from anywhere in the data. */
+static void
+check_longer(const uint8_t *data, const Paths *p, size_t n)
+{
+	for (int k = 0; k < 200 && n > 8; k++) {
+		const size_t i = n - 8 - some(some(2) ? (n - 7 < 40 ? n - 7 : 40) : n - 7), most = n - i < LONGEST ? n - i : LONGEST, reach = i < 1 << 15 ? i : 1 << 15;
+		const unsigned length = SHORTEST + some(some(3) && most > 12 ? 10 : most - SHORTEST + 1), nothing = some(256);
+		size_t longest = length, from = 0;
+		if (length + 4 <= most)
+			for (unsigned tries = 0, place = p->four[slot_of_4(load32(data + i + length - 1))]; tries < DEPTH && longest < most; tries++) {
+				const size_t distance = (i + length - place) & 0xffff;
+				if (!distance || distance > reach)
+					break;
+				const size_t same = plain_same(data + i, distance, most);
+				if (same > longest) {
+					longest = same;
+					from = distance;
+				}
+				place = p->earlier[(place - 1) & 0xffff];
+			}
+		Step s = { nothing, 0, 0 };
+		const Step best = from ? match_step(from, longest) : s;
+		const unsigned found = longer_option(p, data, i, most, length, &s);
+		if (found != (from != 0) || s.distance != best.distance || s.length != best.length || s.symbol != best.symbol)
+			fail("longer_option: %u, %d bytes from %d instead of %zu from %zu", found, s.length + SHORTEST, s.distance, longest, from);
+		tails += found;
+	}
+}
+
 /* All options are copies, and the steps are the cheapest way. */
 static void
 check_paths(const uint8_t *data, Paths *p)
@@ -674,6 +787,7 @@ check_paths(const uint8_t *data, Paths *p)
 	}
 	if (left)
 		fail("find_options: %zu options too many", left);
+	check_longer(data, p, n);
 	Uses u = { 0 };
 	const int rare = some(3);
 	for (int i = 0; i < LITERALS; i++)
@@ -747,6 +861,10 @@ main(int argc, char **argv)
 		check_tables(d, tables);
 		check_scan(d, marks);
 		check_paths(d->window, paths);
+		for (int k = 0; k < 10; k++) {
+			check_beyond(d);
+			check_joined(d);
+		}
 		check_bits();
 		for (int k = 0; k < 10; k++) {
 			check_colors();
@@ -754,7 +872,10 @@ main(int argc, char **argv)
 		}
 		check_pairs();
 	}
-	printf("png-models: %ld costs, %ld matches in tables, %ld places from the fast search, %ld steps\n", costs, hits, copies, steps_seen);
+	printf("png-models: %ld costs, %ld matches in tables, %ld places from the fast search, %ld steps, %ld longer and %ld joined matches, %ld longer options\n", costs, hits, copies, steps_seen,
+		longer, joins, tails);
+	if (!longer || !joins || !tails)
+		fail("the rare matches never came");
 	deflate_free(d);
 	free(tables);
 	free(marks);

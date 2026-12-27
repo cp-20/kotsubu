@@ -214,7 +214,7 @@ int deflate_small(Deflater *d, size_t n)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= SMALL_ROOM)
 	needs(NOTHING_YET(d))
-	writes(d->filled, d->at, d->row_at, d->patient, d->adler, NEW_BLOCK(d), whole(d->window))
+	writes(d->filled, d->at, d->row_at, d->patient, d->adler, d->costs, NEW_BLOCK(d), whole(d->window))
 );
 
 /* The CRC of what was written */

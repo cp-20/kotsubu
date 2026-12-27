@@ -4,15 +4,15 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-691 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+693 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all samples](#proven-for-all-samples) | 466 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 157 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 158 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 49 | A larger file, more time, or losses that aren't needed |
+| [Only a choice](#only-a-choice) | 50 | A larger file, more time, or losses that aren't needed |
 
 The checks fail when a new function is in none of these groups.
 
@@ -91,7 +91,7 @@ which sanitizers can check.
 | [vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy`, `look_up`, `note_range`, `weigh_group`, `predict_and_count` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
 | [unseen.c](../native/unseen.c): `values_from`, `seen_bits`, `unseen_row`<br>[marks.c](../native/marks.c): `add_squares`, `four_from`, `all_of`, `add_colors`<br>[alpha-mask.c](../native/alpha-mask.c): `find_changes` | [unseen.c](../native/test/unseen.c) | Plain code for each square, and the alpha that the decoder of libwebp reads |
 | [vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `add_shares`, `colors_of`, `clear_rows`, `weights_of`, `pairs_of`, `add_products`, `mean_of`, `mean_colors`, `store_clear_light`, `store_clear_colors`, `color_at`, `fill_means`, `seen_in_row`, `fill_touching`, `import_clear`, `forward_block`, `compare_modes`, `choose_mode`, `code_block`, `code_split`, `keep_split`, `code_averages`, `code_large`, `try_colors`, `code_chroma`, `put_submodes`, `put_blocks`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren't opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch |
-| [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[deflate-parts.c](../native/deflate-parts.c): `log_products`, `sum_of_lanes`, `bits_for`<br>[deflate-paths.c](../native/deflate-paths.c): `same_16`, `same_length`, `options_at`, `choose_steps`<br>[png-writer.c](../native/png-writer.c): `find_colors`, `find_indices`, `same_row` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
+| [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[deflate-parts.c](../native/deflate-parts.c): `log_products`, `sum_of_lanes`, `bits_for`<br>[deflate-paths.c](../native/deflate-paths.c): `same_16`, `same_length`, `options_at`, `longer_option`, `choose_steps`<br>[png-writer.c](../native/png-writer.c): `find_colors`, `find_indices`, `same_row` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
 | [checksums.c](../native/checksums.c): `crc_of`<br>[deflate-blocks.c](../native/deflate-blocks.c): `make_header`<br>[deflate.c](../native/deflate.c): `look_at`, `search`, `choose_matches`<br>[png-writer.c](../native/png-writer.c): `fill_rows`, `store_changed` | [png-writer.c](../native/test/png-writer.c) | The pixels that libpng reads, and the checksums of zlib-ng |
 | [tiff-samples.c](../native/tiff-samples.c): `real_levels`, `narrow_reals`, `shorten_reals` | [samples.c](../native/test/samples.c) | The exact samples and colors, calculated one after the other |
 | [shrink.c](../native/shrink.c): `mark_four` | [shrink.c](../native/test/shrink.c) | The pixels that differ, one after the other |
@@ -128,7 +128,7 @@ each way has a proof or a test of its own.
 
 | Functions | What checks each way |
 | --- | --- |
-| [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `best_known`, `add_found`, `scan` | They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are inside of the history. |
+| [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `best_known`, `match_beyond`, `add_found`, `scan` | They suggest places where the same bytes may have been before. `better_match` and `extend_match` compare them, and the memory proofs know that they are inside of the history. |
 | [deflate-blocks.c](../native/deflate-blocks.c): `logs_of`, `entropy_of` | The fewest bits for some symbols in any code. If this were too high, a frame of an animation could get larger. |
 | [png-writer.c](../native/png-writer.c): `pixel_bits`, `sum_of`, `plain_cost`, `best_filter` | Filters of rows. There is a proof for each of them, `png_filtered`. |
 | [vp8l-any.c](../native/vp8l-any.c): `number_of`, `long_number`, `find_near`, `find_candidates` | Where the same pixels may have been before. `look_up` and `equal_pixels` compare them. |

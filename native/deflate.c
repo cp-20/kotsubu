@@ -225,18 +225,26 @@ same_bytes(vec here, const uint8_t *p)
 }
 
 /* How many bytes at this place are the same as those before by the distance, if the first
- * n are. Proof: any-loads */
+ * n are. */
 INLINE size_t
 extend_match(const uint8_t *window, size_t at, size_t distance, size_t n, size_t most)
 PROMISE(
 	needs(object(window, WINDOW + BEHIND) && at <= WINDOW && distance <= at && most <= WINDOW - at)
 	writes()
-	gives(returned <= most)
+	gives(returned <= most && (before(n) > most || COPIES(window, at + before(n), at + returned, distance)))
 )
 {
 	const uint8_t *const p = window + at;
+	only_proof(
+		const _Bool seen = n <= most && any_copied >= 0 && (size_t) any_copied >= at + n && (size_t) any_copied < at + most;
+		const uint8_t byte = seen ? window[any_copied] : 0, before_it = seen ? window[any_copied - distance] : 0;
+	)
 	for (; n < most; n += VECTOR)
-	LOOP(writes(n) lessens(n < most ? most - n : 0)) {
+	LOOP(
+		writes(n)
+		keeps(n >= entered(n) && (n == entered(n) || n < most + VECTOR) && (!seen || (size_t) any_copied >= at + n || byte == before_it))
+		lessens(n < most ? most - n : 0)
+	) {
 		const unsigned same = same_bytes(wasm_v128_load(p + n), p + n - distance);
 		if (same < VECTOR) {
 			n += same;
@@ -378,18 +386,117 @@ PROMISE(
 	return count;
 }
 
+/* ---- Joined matches ---- */
+
+enum {
+	JOINED = 8, MOST_BETWEEN = 64,      /* matches, and literals in front of each */
+	/* About what the length of a match and a literal cost, in halves of a bit */
+	LENGTH_COST = 12, LITERAL_COST = 8,
+	LEAST_SAVED = 8,                    /* These costs are only estimates. */
+};
+
+/* What a new match can replace in front of it */
+typedef struct {
+	size_t count;                  /* the last matches */
+	size_t more;                   /* their bytes, with the literals behind them */
+	size_t between;                /* these literals */
+	size_t literals;               /* in front of all this, since the match before */
+} Joined;
+
+/* add_match() makes so many sequences. */
+INLINE size_t
+pieces(size_t length)
+{
+	return (length + LONGEST - 1) / LONGEST;
+}
+
+/* The same with one more match in front, if this distance is right for its bytes and the
+ * literals behind it, or no change. Proof: any-loads */
+INLINE Joined
+one_more(Joined j, Sequence s, const uint8_t *window, size_t from, size_t oldest, size_t at, size_t distance)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && oldest >= VECTOR && from >= oldest && from <= at && at <= WINDOW)
+	needs(distance >= 1 && distance <= HISTORY && j.count < JOINED && j.more <= at - from)
+	writes()
+	gives(returned.count == j.count || (returned.count == j.count + 1 && returned.more <= at - from && returned.more <= j.more + LONGEST + MOST_BETWEEN &&
+		j.literals <= MOST_BETWEEN && returned.between == j.between + j.literals &&
+		returned.more + distance <= at && COPIES(window, at - returned.more, at - j.more, distance)))
+)
+{
+	const size_t part = SHORTEST + s.length + j.literals, end = at - j.more;
+	if (j.literals > MOST_BETWEEN || end < from + part || end < oldest + part + distance)
+		return j;
+	const size_t start = end - part;
+	if (window[start] != window[start - distance] || extend_match(window, start, distance, 0, part) != part)
+		return j;
+	return (Joined) { j.count + 1, j.more + part, j.between + j.literals, s.literals };
+}
+
+/* The matches before the place `at` were chosen when nobody knew the next one. If its distance
+ * is right for them and the literals between them as well, a longer match can start there.
+ * Then fewer distances and literals have to be written. Only the last `count` matches, `room`
+ * literals and the bytes from `from` on can be replaced. */
+static Joined
+joined(const Sequence *list, size_t all, size_t count, size_t run, size_t room, const uint8_t *window, size_t from, size_t oldest,
+	size_t at, size_t distance, size_t length, const uint8_t *distances)
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && all <= SEQUENCES + MORE_SEQUENCES && count <= all)
+	needs(object(window, WINDOW + BEHIND) && object(distances, 16) && oldest >= VECTOR && oldest <= BEGIN && from >= oldest && from <= at && at <= WINDOW)
+	needs(distance >= 1 && distance <= HISTORY && length <= WINDOW && run <= LITERAL_ROOM + DEFLATE_ROOM && room <= LITERAL_ROOM + DEFLATE_ROOM)
+	writes()
+	gives(returned.count <= count && returned.count <= JOINED && returned.more <= at - from && returned.more <= JOINED * (LONGEST + MOST_BETWEEN))
+	gives(returned.count ? returned.between >= run && returned.between <= room : returned.more == 0 && returned.between == 0 && returned.literals == run)
+)
+{
+	Joined now = { .literals = run }, best = now;
+	const int again = cost_of(distances, distance) + LENGTH_COST;
+	const size_t alone = pieces(length);
+	int freed = 0, most = LEAST_SAVED;
+	while (now.count < JOINED && now.count < count)
+	LOOP(
+		writes(now, best, freed, most)
+		keeps(now.count <= JOINED && now.count <= count && now.more <= at - from && now.more <= now.count * (LONGEST + MOST_BETWEEN))
+		keeps(now.count ? now.between >= run && now.between <= room : now.between == 0 && now.literals == run)
+		keeps(best.count <= now.count && best.more <= at - from && best.more <= JOINED * (LONGEST + MOST_BETWEEN))
+		keeps(best.count ? best.between >= run && best.between <= room : best.more == 0 && best.between == 0 && best.literals == run)
+		keeps((!now.count || now.more + distance <= at) && COPIES(window, at - now.more, at, distance))
+		keeps((!best.count || best.more + distance <= at) && COPIES(window, at - best.more, at, distance))
+		keeps(freed >= 0 && freed <= (int) now.count * (255 + LENGTH_COST) && now.between <= now.count * MOST_BETWEEN)
+		lessens(JOINED - now.count)
+	) {
+		const Sequence s = list[all - now.count - 1];
+		const Joined next = one_more(now, s, window, from, oldest, at, distance);
+		if (next.count == now.count || next.between > room)
+			break;
+		now = next;
+		freed += distances[s.distance / 2 % 16] + LENGTH_COST;
+		const int saved = freed + LITERAL_COST * (int) now.between - ((int) pieces(length + now.more) - (int) alone) * again;
+		if (saved > most) {
+			most = saved;
+			best = now;
+		}
+	}
+	/* No caller has to know this. */
+	only_proof(__CPROVER_assert(COPIES(window, at - best.more, at, distance), "all of this is a copy");)
+	return best;
+}
+
 /* What stays the same during a search */
 typedef struct {
 	const uint8_t *window;
 	uint8_t *literals;
 	Sequence *list;
 	size_t filled, row;
+	/* Everything from here on is new: not counted yet, so it can still be joined. */
+	size_t from, count, literal_count;
+	size_t oldest;
+	const uint8_t *distances;      /* their costs */
 } Search;
 
 INLINE Search
 search_in(const Deflater *d)
 {
-	return (Search) { d->window, d->block.literals, d->block.list, d->filled, d->row };
+	return (Search) { d->window, d->block.literals, d->block.list, d->filled, d->row, d->at, d->block.count, d->block.literal_count, d->oldest, d->costs.distances };
 }
 
 /* How far the results of a search are */
@@ -423,18 +530,20 @@ use_spare(Results *r, Sequence *list, size_t until)
 }
 
 /* Add this match, without the start of a pixel at its end if there should only be `whole`
- * pixels. Returns 0 if it is too short then. */
+ * pixels. Returns 0 if it is too short then. With `joins`, it can replace matches before it. */
 INLINE int
-add_pixels(Results *r, const Search *d, size_t at, size_t length, size_t distance, const int unit, const int whole)
+add_pixels(Results *r, const Search *d, size_t at, size_t length, size_t distance, const int unit, const int whole, const int joins)
 PROMISE(
 	needs(object(r, sizeof(Results)) && object(d, sizeof(Search)) && object(d->window, WINDOW + BEHIND))
 	needs(object(d->literals, LITERAL_ROOM + VECTOR) && object(d->list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)))
 	needs(d->filled <= WINDOW && d->row >= 1 && d->row <= DEFLATE_ROOM && unit >= 1 && unit <= 4)
 	needs(RESULTS(*r, d->filled) && r->count <= SEQUENCES && at >= r->done && at <= d->filled && length <= d->filled - at)
 	needs(d->filled - r->done <= DEFLATE_ROOM && distance >= 1 && distance <= HISTORY && SEQUENCES_RIGHT(d->list, r->count))
+	needs(object(d->distances, 16) && d->oldest >= VECTOR && d->oldest <= BEGIN && d->from >= d->oldest && d->from <= r->done && d->filled - d->from <= DEFLATE_ROOM)
+	needs(d->count <= r->count && d->literal_count <= r->literals)
 	writes(*r, whole(d->literals), whole(d->list))
-	gives(SEQUENCES_RIGHT(d->list, r->count) && DISTANCES_STAY(d->list, before(r->count), before))
-	gives(RESULTS(*r, d->filled) && r->count >= before(r->count) && r->literals >= before(r->literals))
+	gives(SEQUENCES_RIGHT(d->list, r->count) && DISTANCES_STAY(d->list, d->count, before))
+	gives(RESULTS(*r, d->filled) && r->count >= d->count && r->literals >= d->literal_count)
 	gives(returned ? r->done >= at + SHORTEST && r->done <= at + length : r->done == before(r->done) && r->count == before(r->count))
 )
 {
@@ -447,10 +556,15 @@ PROMISE(
 	if (length < rest + SHORTEST)
 		return 0;
 	use_spare(r, d->list, at);
-	const size_t n = at - r->done;
-	copy_literals(d->literals + r->literals, d->window + r->done, n);
-	r->count = add_match(d->list, r->count, r->run + n, length - rest, distance);
-	r->literals += n;
+	const size_t n = at - r->done, run = r->run + n;
+	/* The last byte in front tells most often that there is nothing to join. */
+	const int maybe = joins && distance < at && d->window[at - 1] == d->window[at - 1 - distance];
+	const Joined j = maybe ? joined(d->list, r->count, r->count - d->count, run, r->literals + n - d->literal_count, d->window, d->from, d->oldest,
+		at, distance, length - rest, d->distances) : (Joined) { .literals = run };
+	if (!j.count)
+		copy_literals(d->literals + r->literals, d->window + r->done, n);
+	r->count = add_match(d->list, r->count - j.count, j.literals, length - rest + j.more, distance);
+	r->literals += n - j.between;
 	r->run = 0;
 	r->done = stop - rest;
 	r->line = line;
@@ -550,10 +664,54 @@ PROMISE(
 
 /* This gain means that a match goes on for a whole vector with the pixel before or above, and
  * nobody looked any further. */
-enum { ALONG = 1 << 20 };
+enum {
+	ALONG = 1 << 20,
+	/* For match_beyond(): bytes, and halves of a bit */
+	LONGER = 6, DEARER = 8,
+};
 
 /* In promises */
+#define IS_MATCH(m, other) ((m).length == (other).length && (m).distance == (other).distance)
 #define MATCH_AT(m, at) ((m).distance >= 1 && (m).distance <= HISTORY && (m).distance <= (at) - VECTOR)
+
+/* The match with this distance, if it goes further than the best one so far. Proof: any-loads */
+INLINE Match
+further(Match best, const uint8_t *window, size_t at, size_t distance, size_t reach, size_t most)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && at >= VECTOR && at <= WINDOW && most <= WINDOW - at && reach <= HISTORY && reach <= at - VECTOR)
+	needs(best.length < most && MATCH_AT(best, at))
+	writes()
+	gives(MATCH_AT(returned, at) && returned.length >= best.length && returned.length <= most)
+	gives(IS_MATCH(returned, best) || COPIES(window, at, at + returned.length, returned.distance))
+)
+{
+	const uint8_t *const p = window + at;
+	if (distance - 1 >= reach || p[best.length] != *(p - distance + best.length))
+		return best;
+	const size_t length = extend_match(window, at, distance, 0, most);
+	return length > best.length ? (Match) { length, distance, ALONG } : best;
+}
+
+/* With pixels like those before or above, a match often ends where something new comes. If that
+ * was there before, with the same pixels in front of it, another match contains both. It has
+ * to be longer by some bytes, and the distance may only cost a bit more. Proof: any-loads */
+INLINE Match
+match_beyond(Match usual, const Tables *t, const uint8_t *window, size_t oldest, size_t at, size_t most, int unit, const uint8_t *distances)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && object(t, sizeof(Tables)) && object(distances, 16))
+	needs(oldest >= VECTOR && at >= oldest && at <= WINDOW && most <= WINDOW - at && usual.length < most && most - usual.length >= VECTOR && MATCH_AT(usual, at))
+	writes()
+	gives(MATCH_AT(returned, at))
+	gives(IS_MATCH(returned, usual) || (returned.length <= most && COPIES(window, at, at + returned.length, returned.distance)))
+)
+{
+	const size_t end = at + usual.length, reach = at - oldest < HISTORY ? at - oldest : HISTORY;
+	const Slots s = slots_of(window + end, wasm_v128_load(window + end), unit);
+	Match best = further(usual, window, at, (end - t->four[s.four]) & 0xffff, reach, most);
+	if (best.length < most)
+		best = further(best, window, at, (end - t->one[s.one]) & 0xffff, reach, most);
+	return best.length >= usual.length + LONGER && cost_of(distances, best.distance) <= cost_of(distances, usual.distance) + DEARER ? best : usual;
+}
 
 /* The best match at one place. Proof: any-loads */
 INLINE Match
@@ -573,7 +731,8 @@ PROMISE(
 	if (along == VECTOR || above == VECTOR) {
 		const size_t a = along == VECTOR ? extend_match(w, at, unit, VECTOR, most) : along;
 		const size_t b = above == VECTOR ? extend_match(w, at, up, VECTOR, most) : above;
-		return b <= a || a >= LONGEST ? (Match) { a, unit, ALONG } : (Match) { b, up, ALONG };
+		const Match usual = b <= a || a >= LONGEST ? (Match) { a, unit, ALONG } : (Match) { b, up, ALONG };
+		return d->patient && usual.length < LONGEST && usual.length + VECTOR <= most ? match_beyond(usual, t, w, d->oldest, at, most, unit, distances) : usual;
 	}
 	const Slots s = slots_of(p, here, unit);
 	Match best = { 0, unit, 0 };
@@ -641,7 +800,7 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 				back = back < at - best.distance - oldest ? back : at - best.distance - oldest;
 			}
 			const size_t length = limited(p, best.length < end - at ? best.length : end - at, best.distance, unit);
-			if (add_pixels(&r, &all, at - back, length + back, best.distance, unit, !anywhere)) {
+			if (add_pixels(&r, &all, at - back, length + back, best.distance, unit, !anywhere, d->patient && d->found_some)) {
 				const size_t from = at;
 				if (r.done > at)
 					at = r.done;
@@ -861,7 +1020,7 @@ choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int uni
 		back = back < place - r.done ? back : place - r.done;
 		back = back < place - distance - oldest ? back : place - distance - oldest;
 		const size_t length = limited(p, best.length < most ? best.length : most, distance, unit);
-		add_pixels(&r, &all, place - back, length + back, distance, unit, 1);
+		add_pixels(&r, &all, place - back, length + back, distance, unit, 1, 0);
 	}
 	end_results(&r, d, r.done > stop ? r.done : stop);
 }
@@ -1199,15 +1358,16 @@ deflate_small_room(Deflater *d)
 	return d->window + BEGIN;
 }
 
-/* Add a match, or this literal if there is none.
+/* Add a match that replaces the ones before it, or this literal if there is none.
  * Proof: z3 */
 INLINE void
-put_step(Block *b, Step s, uint8_t literal)
+put_step(Block *b, Step s, Joined j, uint8_t literal)
 PROMISE(
 	needs(object(b, sizeof(Block)) && COUNTED_BLOCK(b) && b->count < SEQUENCES && b->literal_count < LITERAL_ROOM)
+	needs(s.distance <= HISTORY && j.count <= b->count - b->listed && j.between <= b->literal_count - b->counted && j.more <= JOINED * (LONGEST + MOST_BETWEEN))
 	writes(b->count, b->run, b->literal_count, whole(b->literals), whole(b->list))
-	gives(b->count >= before(b->count) && b->count <= SEQUENCES + 130 && b->run <= b->literal_count)
-	gives(b->literal_count >= before(b->literal_count) && b->literal_count <= before(b->literal_count) + 1)
+	gives((b->count >= before(b->count) || b->count > b->listed) && b->count <= SEQUENCES + 130 && b->run <= b->literal_count)
+	gives(b->literal_count >= b->counted && b->literal_count <= before(b->literal_count) + 1)
 	gives(SEQUENCES_RIGHT(b->list, b->count) && USES_KNOWN(b, b->listed))
 )
 {
@@ -1216,8 +1376,8 @@ PROMISE(
 		b->run++;
 		return;
 	}
-	/* find_path() has no larger distances, but it doesn't promise that. */
-	b->count = add_match(b->list, b->count, b->run, s.length + SHORTEST, (s.distance - 1) % HISTORY + 1);
+	b->count = add_match(b->list, b->count - j.count, j.literals, SHORTEST + s.length + j.more, s.distance);
+	b->literal_count -= j.between;
 	b->run = 0;
 }
 
@@ -1242,8 +1402,12 @@ PROMISE(
 		keeps(!good || (PLACED(d) && FITS(d) && b->count < SEQUENCES && b->literal_count < LITERAL_ROOM))
 		lessens(i < n ? n - i : 0)
 	) {
-		const Step s = any_at(&p->steps[i]);
-		put_step(b, s, any_at(&data[i]));
+		Step s = any_at(&p->steps[i]);
+		/* find_path() has no larger distances, but it doesn't promise that. */
+		s.distance = s.distance ? (s.distance - 1) % HISTORY + 1 : 0;
+		const Joined j = s.distance ? joined(b->list, b->count, b->count - b->listed, b->run, b->literal_count - b->counted, d->window, BEGIN, BEGIN,
+			BEGIN + i, s.distance, SHORTEST + s.length, d->costs.distances) : (Joined) { 0 };
+		put_step(b, s, j, any_at(&data[i]));
 		i += step_length(&s);
 		d->filled = d->at = d->row_at = BEGIN + (i < n ? i : n);
 		if (b->count >= SEQUENCES || b->literal_count >= LITERAL_ROOM)
@@ -1279,7 +1443,9 @@ deflate_small(Deflater *d, size_t n)
 	if (!p)
 		return 0;
 	memset(d->window + BEGIN + n, 0, BEHIND);
-	find_path(p, data, n, d->unit, d->row);
+	Uses uses;
+	find_path(p, data, n, d->unit, d->row, &uses);
+	costs_for(&d->costs, &uses);
 	d->adler = adler_of(d->adler, data, n);
 	d->patient = 1;
 	int good = follow_path(d, p, n);

@@ -181,11 +181,11 @@ deflate-parts.c
     write_parts: 65536
 deflate-paths.c
     choose_steps 1: 32 result + 65536
-    choose_steps 2: 0.0625 result + 65536
+    choose_steps 2: 8 result + 65536
     choose_steps 3: 32 result + 65536
     count_steps: 16 result + 65536
     find_options 1: 16 result + 65536
-    find_options 2: 0.125 result + 65536
+    find_options 2: 8 result + 65536
     find_options 3: 65536
     find_options 4: 65536
     find_options 5: 65536
@@ -201,8 +201,9 @@ deflate-paths.c
     find_prices 4: 65536
     find_prices 5: 65536
     find_prices 6: 65536
+    longer_option: 32 result + 65536
     options_at: 64 result + 65536
-    same_length: 0.5 result + 65536
+    same_length: 4 result + 65536
 deflate.c
     add_match: 0.0625 result + 65536
     add_pixels: 0.5 result + 65536
@@ -227,6 +228,7 @@ deflate.c
     expect_rows 2: 128 frames + 65536
     extend_match: 8 result + 65536
     follow_path: 16 result + 65536
+    joined: 1 result + 65536
     most_common 1: 16 result + 65536
     most_common 2: 1 result + 65536
     scan: 1 result + 65536
@@ -877,6 +879,7 @@ png-writer.c
     png_sort_colors: 65536
     png_sort_colors copy: 65536
     rate_filters: 65536
+    rows_differ: 65536
     same_row 1: 0.25 result + 65536
     same_row 2: 4 result + 65536
     take_band: 65536

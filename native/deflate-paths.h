@@ -11,7 +11,7 @@ enum {
 	/* The most matches to choose from at one place, and in all. There is hardly more than one
 	 * for each place on average. */
 	PATH_OPTIONS = 6, ALL_OPTIONS = 2 * PATH_ROOM,
-	/* So many bytes at the start of a long match can also be the end of another one. */
+	/* A match of so many bytes is always taken. */
 	REACH = 64,
 };
 
@@ -23,7 +23,7 @@ typedef struct {
 } Step;
 
 typedef struct {
-	Step steps[PATH_ROOM + REACH];    /* the choice for each place, if the path gets there */
+	Step steps[PATH_ROOM];         /* the choice for each place, if the path gets there */
 	Step options[ALL_OPTIONS + PATH_OPTIONS];
 	uint8_t counts[PATH_ROOM];     /* options at each place */
 	/* The price of everything from here on. No match goes further than the last ones. */
@@ -33,11 +33,19 @@ typedef struct {
 	uint16_t three[1 << PLACE_BITS], four[1 << PLACE_BITS], earlier[1 << 16];
 } Paths;
 
-/* Choose steps from 0 to n. The data has rows with one byte and then pixels of `unit` bytes. */
-void find_path(Paths *p, const uint8_t *data, size_t n, unsigned unit, size_t row)
+/* The bytes from one place up to another one are the same as those before them by this distance.
+ * A match has to be such a copy, or the file is wrong. The proofs look at any place. */
+anything(any_copied);
+#define COPIES(data, from, to, distance) whichever(any_copied, 1 << 30, (size_t) any_copied < (from) || (size_t) any_copied >= (to) || \
+	(data)[any_copied] == (data)[any_copied - (distance)])
+
+/* Choose steps from 0 to n. The data has rows with one byte and then pixels of `unit` bytes.
+ * `uses` tells about how often each symbol is needed: the numbers of the last round but one. */
+void find_path(Paths *p, const uint8_t *data, size_t n, unsigned unit, size_t row, Uses *uses)
 PROMISE(
 	needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && n >= 1 && n <= PATH_ROOM && unit >= 1 && unit <= 4 && row >= 1 && row <= 1 << 16)
-	writes(whole(p))
+	needs(object(uses, sizeof(Uses)))
+	writes(whole(p), *uses)
 );
 
 /* How many bytes a step takes */

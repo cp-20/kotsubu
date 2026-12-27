@@ -1231,6 +1231,20 @@ palette_size(const Palette *p)
 	return EMPTY_CHUNK + 3 * p->count + (clear ? EMPTY_CHUNK + clear : 0);
 }
 
+/* Are most rows unlike the one before? Then zeros for a row that repeats would only interrupt
+ * the matches of the others. */
+static int
+rows_differ(const Writer *w)
+PROMISE(needs(object(w, sizeof(Writer)) && SOURCE(w)) writes() gives(returned == 0 || returned == 1))
+{
+	if (w->from.h < 16)
+		return 0;
+	int same = 0;
+	for (int i = 1; i < 16; i++) LOOP(writes(i, same) keeps(i >= 1 && i <= 16 && same >= 0 && same < i) lessens(16 - i))
+		same += !!same_row(row_above(w, i * w->from.h / 16), w->stride, w->from.w);
+	return same < 8;
+}
+
 /* In a small picture, a palette can take more than it saves. */
 static void
 choose_layout(Writer *w)
@@ -1249,7 +1263,7 @@ PROMISE(
 		choose_way(w);
 		return;
 	}
-	w->way = area > SMALL ? IN_GROUPS : NO_FILTER;
+	w->way = area > SMALL && !(w->depth == 8 && rows_differ(w)) ? IN_GROUPS : NO_FILTER;
 	w->search = NO_FILTER;
 	w->least = 0;
 	if (area > TINY)
