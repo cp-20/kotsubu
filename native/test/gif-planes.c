@@ -8,6 +8,8 @@
 
 enum { PALETTE = 256 };
 
+/* Each picture counts once, with the mean of its squares. A flat one has the same error everywhere, so a few large ones
+ * of them could outweigh all others. */
 static Error light, tint;
 
 typedef struct {
@@ -36,16 +38,26 @@ mean(const double *p, const Sizes *s, int x, int y, int c)
 }
 
 static void
+add_picture(Error *all, const Error *one)
+{
+	all->squares += one->squares / one->count;
+	all->count++;
+	if (one->most > all->most)
+		all->most = one->most;
+}
+
+static void
 compare(const char *name, Vp8Planes v, const uint8_t *canvas, const uint32_t *colors, const Sizes *s)
 {
 	double *const in = malloc((size_t) s->w * s->h * 3 * sizeof(double));
 	for (int i = 0; i < s->w * s->h; i++)
 		exact_color(colors[canvas[i]], in + 3 * i);
 	double *const want = weigh(in, s->w, s->h, 3, s->across, s->out_w, s->down, s->out_h);
+	Error one = { 0 }, two = { 0 };
 	for (int y = 0; y < s->out_h; y++)
 		for (int x = 0; x < s->out_w; x++) {
 			const int i = 3 * (y * s->out_w + x), value = v.y[y * v.stride + x];
-			if (add_error(&light, value - want[i]) > 0.6)
+			if (add_error(&one, value - want[i]) > 0.6)
 				fail("%s: the brightness is %d at %d,%d, not %.2f", name, value, x, y, want[i]);
 		}
 	for (int y = 0; y < (s->out_h + 1) / 2; y++)
@@ -55,9 +67,11 @@ compare(const char *name, Vp8Planes v, const uint8_t *canvas, const uint32_t *co
 				const double e = mean(want, s, x, y, c);
 				/* 1/2 for the last step, 1/8 for the numbers of the palette, 1/64 against
 				 * different results of flat areas, and the weights of rows */
-				if (add_error(&tint, value - e) > 0.72)
+				if (add_error(&two, value - e) > 0.72)
 					fail("%s: color %d is %d at %d,%d, not %.2f", name, c, value, x, y, e);
 			}
+	add_picture(&light, &one);
+	add_picture(&tint, &two);
 	free(in);
 	free(want);
 }
@@ -384,8 +398,8 @@ main(int argc, char **argv)
 	check_sizes((Sizes) { .w = 720, .h = 405, .out_w = 360, .out_h = 203 }, 0);
 	check_sizes((Sizes) { .w = 750, .h = 422, .out_w = 375, .out_h = 211 }, 1);
 	check_sizes((Sizes) { .w = 16, .h = 9, .out_w = 8, .out_h = 5 }, 0);
-	/* A few animations can be unusual. */
-	if (n >= 50 && (root_mean_square(&light) > 0.34 || root_mean_square(&tint) > 0.3))
+	/* A few animations can be unusual, or have the same error everywhere. In 300 of them, that doesn't change the mean much. */
+	if (n >= 300 && (root_mean_square(&light) > 0.34 || root_mean_square(&tint) > 0.3))
 		fail("too many small errors");
 	printf("gif-planes: %d animations, errors up to %.2f (%.3f on average) and %.2f (%.3f)\n", n,
 		light.most, root_mean_square(&light), tint.most, root_mean_square(&tint));
