@@ -1,6 +1,6 @@
 // Are the results of the built package right? For random pictures and options, native/proofs/Judge.lean
 // looks at all claims of native/proofs/Spec/Results.lean: node judge.mjs [COUNT [SEED]]
-// First come results with all sides from 1 to 5, in all formats.
+// First come results with all sides from 1 to 5, in all formats. At most 40 mistakes get a line, or LINES of them.
 //
 // The definition asks for the pictures and weights between a source and its result. They come from here:
 //   - The weights are those that judge.c gets from the package's own code, for each kernel.
@@ -464,6 +464,7 @@ await Promise.all(Array.from({ length: Math.max(1, Number(process.env.CPUS) || a
         });
     }
 }));
-for (const line of found.slice(0, 40)) console.log(line);
+for (const line of found.slice(0, Number(process.env.LINES) || 40)) console.log(line);
+if (found.length) console.log(`${found.length} mistakes`);
 console.log(`${checks.filter(({ mistake }) => !mistake).length} results, ${right} of them are right. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
 process.exitCode = found.length ? 1 : 0;
