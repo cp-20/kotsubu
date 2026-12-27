@@ -1,0 +1,44 @@
+// Look for an example that breaks a property: node test/properties/run.mjs [--seconds 60] [--seed 1] [--count N] [--only NAME] [--dist FOLDER] [--first] [--quiet]
+// Each example has a number of its own, so `--seed S --from N --count 1` repeats it. With --first, it stops at the first one that fails, and doesn't make it smaller.
+import { parseArgs } from "node:util";
+import { ownChance } from "../../native/test/readers/sources.mjs";
+import { engineOf } from "./engine.mjs";
+import { properties } from "./properties.mjs";
+import examples from "./examples.mjs";
+import { exampleOf, kindOf, lineOf, shrink } from "./shrink.mjs";
+
+/** Examples until the time is over: { made, failed: [{ name, number, why, line }], times } */
+export async function search({ seconds = 60, seed = 1, from = 0, count = Infinity, only, dist, first } = {}) {
+    const engine = await engineOf(dist), names = Object.entries(properties).filter(([name]) => !only || name === only).flatMap(([name, { weight }]) => Array(weight).fill(name));
+    const end = Date.now() + 1000 * seconds, failed = [], times = {}, tried = new Set();
+    let number = from;
+    for (const [name, example] of from || only && !examples.some(([n]) => n === only) ? [] : examples) {
+        try { await properties[name].holds(exampleOf(example), engine); } catch (error) { failed.push({ name, number: "in examples.mjs", why: error.message }); }
+    }
+    if (failed.length) return { made: 0, failed, times, engine };
+    for (; number < from + count && Date.now() < end; number++) {
+        const random = ownChance(seed, number), name = random.one(names), begin = performance.now(), { make, holds } = properties[name];
+        const fails = async example => { try { await holds(example, engine); } catch (error) { await engine.again(); return error.message || String(error); } };
+        const example = make(random), why = await fails(example), time = times[name] ??= { count: 0, ms: 0 };
+        time.count++, time.ms += performance.now() - begin;
+        if (!why) continue;
+        // One example for each kind of failure is enough.
+        const kind = name + kindOf(why);
+        if (tried.has(kind)) continue;
+        tried.add(kind);
+        if (first) return { made: number - from + 1, failed: [{ name, number, why }], times, engine };
+        const small = await shrink(example, fails);
+        failed.push({ name, number, why: small.why, before: why, line: lineOf(name, small.example) });
+        if (failed.length > 7) break;
+    }
+    return { made: number - from, failed, times, engine };
+}
+
+if (import.meta.main ?? process.argv[1] === import.meta.filename) {
+    const { values } = parseArgs({ options: { seconds: { type: "string", default: "60" }, seed: { type: "string", default: "1" }, from: { type: "string", default: "0" }, count: { type: "string" }, only: { type: "string" },
+        dist: { type: "string" }, first: { type: "boolean" } } });
+    const begin = Date.now(), { made, failed, times, engine } = await search({ ...values, seconds: +values.seconds, from: +values.from, count: values.count ? +values.count : Infinity });
+    for (const { name, number, why, before, line } of failed) console.log(`${name}, example ${number} of seed ${values.seed}: ${why}${before && before !== why ? ` (at first: ${before})` : ""}${line ? `\n    ${line}` : ""}`);
+    console.log(`${made} examples and ${engine.count} conversions in ${((Date.now() - begin) / 1000).toFixed(1)} s, ${failed.length} failed. ${Object.entries(times).map(([name, { count, ms }]) => `${name}: ${count}, ${(ms / count).toFixed(2)} ms`).join("; ")}`);
+    process.exitCode = failed.length ? 1 : 0;
+}

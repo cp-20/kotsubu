@@ -1,0 +1,39 @@
+// The module of the package, without waiting for anything: engineOf(FOLDER) for a copy of dist/. If the folder has raster.mjs, this is a version with the
+// sanitizers, which stops at a wrong access or at undefined behavior (SANITIZE=1 in native/compact.sh).
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export async function engineOf(folder = resolve(import.meta.dirname, "../../dist")) {
+    const script = [join(folder, "raster.mjs"), join(folder, "wasm/raster.mjs")].find(existsSync), wasm = new WebAssembly.Module(readFileSync(script?.replace(/mjs$/, "wasm") ?? join(folder, "wasm/raster.wasm")));
+    const engine = existsSync(join(folder, "engine")) ? join(folder, "engine") : resolve(import.meta.dirname, "../../src/engine");
+    const [{ convert }, { instantiate }] = await Promise.all(["core", "instance"].map(name => import(pathToFileURL(join(engine, name + ".mjs")))));
+    let report = [], count = 0, v;
+    async function start() {
+        if (!script) return instantiate(wasm);
+        const { default: create } = await import(pathToFileURL(script));
+        return create({
+            instantiateWasm(imports, receive) { const instance = new WebAssembly.Instance(wasm, imports); receive(instance, wasm); return instance.exports; },
+            print: line => report.push(line), printErr: line => report.push(line),
+        });
+    }
+    v = await start();
+    return {
+        /** { data, width, height, frames, kind }, or an error with its status. The next conversions use the same memory, as in the package. */
+        convert(file, { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = {}) {
+            count++;
+            if (!v) throw new Error("the module has stopped");
+            let result;
+            try { result = convert(v, file, "", { format, quality, width, height, careful }); } catch (error) {
+                v = undefined; // nobody uses an instance after an exception
+                throw new Error(`the module stops: ${report.find(line => /ERROR|error/.test(line)) ?? error.message}`);
+            }
+            if (report.length) throw new Error(`the module says: ${report[0]}`);
+            if (result.status) throw new Error(`status ${result.status}`);
+            return result;
+        },
+        /** After an exception, or something that the sanitizers have said, begin again. */
+        async again() { if (!v || report.length) report = [], v = await start(); },
+        get count() { return count; },
+    };
+}
