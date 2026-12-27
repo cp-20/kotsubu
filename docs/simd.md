@@ -4,12 +4,12 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-666 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+668 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all samples](#proven-for-all-samples) | 449 | Wrong pixels, or a file that nobody can read |
+| [Proven for all samples](#proven-for-all-samples) | 451 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 151 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 47 | A larger file, more time, or losses that aren't needed |
@@ -50,7 +50,7 @@ granted about the inputs, and which code makes sure of that.
 | [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `guess_from`, `any_raw`, `predicts_above`, `undo_two_rows`, `step_down`, `undo_four_rows`, `chained_row`, `unfiltered_row`, `direct_row`, `predict_pixels`, `sample_row`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
 | [png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `measure_rows`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `fill_filtered`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | `png_plain`, `png_filtered`, `png_packed` |
 | [resize.c](../native/resize.c): `column`, `column_in_order`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `dot_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `note_changes`, `dot_rows_2`, `dot_rows_4`, `dot_rows_6`, `dot_rows_8` | `resize_finish`, `resize_areas`, `resize_half`, `resize_add`, `resize_dots`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_place` |
-| [shrink.c](../native/shrink.c): `no_changes`, `seen_color`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `video_of`, `sum_lanes`, `is_beyond`, `inside_colors`, `share_colors`, `pixels_look_same`, `means_of`, `most_green`, `is_far`, `tints_of`, `other_tints`, `load_groups`, `store_groups`, `other_pixels`, `update_group`, `update_two`, `last_unmarked`, `update_rows`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_unmarked`, `shrink_add` |
+| [shrink.c](../native/shrink.c): `no_changes`, `seen_color`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `video_of`, `sum_lanes`, `common_bits`, `all_opaque`, `compare_pixels`, `pixels_look_same`, `means_of`, `most_green`, `is_far`, `nobody_sees`, `tints_of`, `other_tints`, `load_groups`, `store_groups`, `other_pixels`, `clear_pairs`, `update_group`, `update_two`, `last_unmarked`, `update_rows`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_unmarked`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
 | [strips.c](../native/strips.c): `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `pack_four`, `pack_rows`, `pack_if_opaque`, `packed_colors`, `times_opaque`, `packed_columns`, `wide_sums`, `wide_columns`, `wide_strip`, `wide_clear_strip`, `join_lines`, `opaque_pixels`, `opaque_strip`, `clear_strip`, `same_sixteen`, `compare_rows`, `start_sums` | `resize_widen`, `resize_blocks`, `resize_pack`, `resize_packed`, `resize_wide`, `resize_sum`, `resize_copy`, `resize_same`, `resize_differ`, `resize_start` |
 | [svg/effects.c](../native/svg/effects.c): `two_pixels`, `three_times`, `sum_across`, `keep_row`, `halve_rows`, `double_rows`, `weigh_rows`, `spread_row`, `join_four`, `alphas_of`, `join_pixel`, `join_row` | `svg_across`, `svg_down`, `svg_spread`, `svg_joined` |

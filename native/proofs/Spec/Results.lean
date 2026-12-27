@@ -216,13 +216,13 @@ def Image.alpha : Image → (x y : Nat) → Rat
 /-- How far what is on the screen may be from the new picture, so that a lossy animation can leave it
     there. These are levels of brightness and colors in the range of video. -/
 structure Slack where
-  /-- For the brightness of each pixel -/
+  /-- For the brightness of each pixel, and for both of its colors if it isn't in planes -/
   each : Rat
-  /-- For its mean in 8 × 2 pixels -/
+  /-- For the mean brightness of 8 × 2 pixels -/
   mean : Rat
-  /-- For a color of 2 × 2 pixels -/
+  /-- For the mean of 2 × 2 pixels, or a color in planes, which belongs to as many -/
   color : Rat
-  /-- For the mean of four of them in a row -/
+  /-- For the mean color of 8 × 2 pixels -/
   colorMean : Rat
 
 /-- All of it comes from the step for waves of brightness, so it's less than what this quality loses
@@ -240,6 +240,10 @@ def Grid.level (most : Rat) (now old : Grid Rat) : Bool :=
   let sum (g : Grid Rat) (i j : Nat) : Rat := total ((List.range 16).map fun k => g.nearest (8 * i + k % 8) (2 * j + k / 8))
   everywhere ((now.w + 7) / 8) ((now.h + 1) / 2) fun i j => distance (sum now i j) (sum old i j) ≤ 16 * most
 
+/-- The means of 2 × 2 values. The last column and row go on. -/
+def Grid.pairs (g : Grid Rat) : Grid Rat := .make ((g.w + 1) / 2) ((g.h + 1) / 2) fun x y =>
+  total ((List.range 4).map fun k => g.nearest (2 * x + k % 2) (2 * y + k / 2)) / 4
+
 /-- Is the mean of four values in a row close to the new one? At the end of a row, there can be fewer. -/
 def Grid.levelInRows (most : Rat) (now old : Grid Rat) : Bool :=
   everywhere ((now.w + 3) / 4) now.h fun i y =>
@@ -247,28 +251,27 @@ def Grid.levelInRows (most : Rat) (now old : Grid Rat) : Bool :=
     let sum (g : Grid Rat) : Rat := total (places.map fun x => g.at x y)
     distance (sum now) (sum old) ≤ places.length * most
 
-/-- Its brightness, and two colors for each 2 × 2 pixels. Nobody sees the color of a transparent pixel, so
-    it counts as black. Behind an odd side, the last pixels go on. -/
-def Reduced.video : Reduced → List (Grid Rat)
-  | .planes y u v => [y, u, v].map (·.map fun x => (x.toNat : Rat))
-  | .pixels p =>
-    let all := p.map fun c => (if c.a = 0 then Light.solid 0 0 0 else .solid c.r.toNat c.g.toNat c.b.toNat).ycc.video
-    let colors (part : Ycc → Rat) : Grid Rat := .make ((p.w + 1) / 2) ((p.h + 1) / 2) fun x y =>
-      total ((List.range 4).map fun k => part (all.nearest (2 * x + k % 2) (2 * y + k / 2))) / 4
-    [all.map (·.y), colors (·.cb), colors (·.cr)]
+/-- The brightness and both colors of each pixel. Nobody sees the color of a transparent one, so it counts as
+    black. -/
+def Picture.video (p : Picture) : List (Grid Rat) :=
+  let all := p.map fun c => (if c.a = 0 then Light.solid 0 0 0 else .solid c.r.toNat c.g.toNat c.b.toNat).ycc.video
+  [all.map (·.y), all.map (·.cb), all.map (·.cr)]
 
-/-- Does the `old` picture look like the one of `now`? Its alpha is the same. The code compares pixels with
-    coefficients of 13 bits, which changes a limit by less than 1 / 50. -/
+/-- Does the `old` picture look like the one of `now`? If they have pixels, their alpha is the same. And each
+    pixel has limits for its brightness and for both colors, because in a mean, the change of one pixel could make up
+    for that of the next one. The means of 2 × 2 and of 8 × 2 pixels have smaller ones. The code compares them with coefficients of 13 bits, which changes a limit by less
+    than 1 / 50. -/
 def Reduced.looks (s : Slack) (now old : Reduced) : Bool :=
-  let (alike, more) : Bool × Rat := match now, old with
-    | .pixels p, .pixels q => (p.both (fun a b => a.a = b.a) q, 1 / 50)
-    | .planes .., .planes .. => (true, 0)
-    | _, _ => (false, 0)
-  alike && match now.video, old.video with
-    | [y, u, v], [y', u', v'] =>
-      y.near (s.each + more) y' && y.level (s.mean + more) y' &&
-      [(u, u'), (v, v')].all fun (c, c') => c.near (s.color + more) c' && c.levelInRows (s.colorMean + more) c'
-    | _, _ => false
+  match now, old with
+  | .pixels p, .pixels q =>
+    p.both (fun a b => a.a = b.a) q &&
+    ((p.video.zip q.video).zip [s.mean, s.colorMean, s.colorMean]).all fun ((c, c'), mean) =>
+      c.near (s.each + 1 / 50) c' && c.pairs.near (s.color + 1 / 50) c'.pairs && c.level (mean + 1 / 50) c'
+  | .planes y u v, .planes y' u' v' =>
+    let numbers (g : Grid UInt8) : Grid Rat := g.map fun x => (x.toNat : Rat)
+    (numbers y).near s.each (numbers y') && (numbers y).level s.mean (numbers y') &&
+    [(u, u'), (v, v')].all fun (c, c') => (numbers c).near s.color (numbers c') && (numbers c).levelInRows s.colorMean (numbers c')
+  | _, _ => false
 
 /-- May the screens stand for the pictures `shown`? Each one looks like the new picture of its own time.
     So it doesn't matter how long something stays, and small changes don't add up. A pixel only has its

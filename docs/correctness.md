@@ -19,7 +19,7 @@ This page tells what you can expect from it, and what that is based on.
 
 | Question | Proven | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 449 of the 666 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 451 of the 668 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends | The compiled module, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
@@ -58,7 +58,6 @@ says so](api.md#formats). For its pixels, [these
 rules](../native/proofs/Spec/Results.lean) count:
 
 <!-- TODO(coordinator): the definition of a right lossy result will change, with the way colors are reduced. -->
-<!-- TODO(coordinator): the rule for pixels that stay in animations will change. -->
 
 - **Smaller pictures** are weighted means of the source. The rules say which
   weights are right, and limit the rounding error.
@@ -68,11 +67,17 @@ rules](../native/proofs/Spec/Results.lean) count:
   step. The quality gives the steps, and the rules limit how far each wave may be
   off. They don't say directly how far a single pixel may be off, or what people
   notice.
-- **Animated WebP below Q100** can keep pixels of the frame before. The rules
-  limit the difference to the new picture, by the quality. They always compare
-  with the new picture, so many small changes can't add up to a larger
-  difference than that. The limits are partly for means of a few pixels, so they
-  don't promise that nobody sees a difference.
+- **Animated WebP below Q100** can keep pixels of the frame before, if they have
+  the same alpha. The rules compare them with the new picture: the brightness and
+  both colors of each visible pixel, and the means of each 2 × 2 and each 8 × 2
+  pixels, which have smaller limits. At Q90, red, green and blue may be off by at
+  most 9, 8 and 11 of 255, and at Q80 by 17, 14 and 19. In fine stripes and
+  checkerboards of one or two pixels, the differences can cancel in the means. So
+  such a weak pattern can stay invisible, but no single pixel can be off by more.
+  It's always the new picture that counts, so many small changes can't add up. What
+  the frame itself loses comes on top. If a GIF file is reduced as brightness and
+  colors, without RGB between, there are such limits for these samples, and each
+  color belongs to 2 × 2 pixels.
 
 Lean proves two facts about these rules, which show that they mean something. If a
 valid image and a supported conversion pass the size checks of the contract, only a
@@ -122,7 +127,7 @@ model](proofs.md#how-they-fit-together) that the proofs of the C code use.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 449 of these 666
+and another order of steps than the specification. For 451 of these 668
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.

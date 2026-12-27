@@ -328,3 +328,23 @@ rare_size(const int *in, int n)
 		return in[0];
 	return 0;
 }
+
+/* Another function here has this name. */
+#define larger larger_number
+#include "../shrink.c"
+#undef larger
+
+/* Do 8 × 2 pixels look the same? The wrong version has limits only for the brightness and color of all of them together. */
+PROVE int
+swapped_colors(const uint32_t *now, const uint32_t *old, int step, int fault)
+{
+	Slack s = slack_of(step, 4);
+	if (fault)
+		s.each = 255;
+	vec a[4], b[4];
+	for (int i = 0; i < 4; i++) {
+		a[i] = seen_color(wasm_v128_load(now + 4 * i));
+		b[i] = seen_color(wasm_v128_load(old + 4 * i));
+	}
+	return pixels_look_same(&s, a, b);
+}

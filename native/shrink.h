@@ -84,6 +84,8 @@ PROMISE(
 /* Update what is on the screen from a canvas with h rows, which has changed only in this rectangle, and
  * mark in its rows what changed on the screen. A change that nobody sees with this step of waves is left out.
  * Where a color changes visibly, the pixels next to it have marks, too, because decoders mix it with theirs.
+ * Transparent pixels of the canvas have to be zero, as all functions here and those of GIF files leave them. Otherwise,
+ * colors that nobody sees would count as changes.
  * Returns the smallest rectangle with all marks. `differs` has marks for at least the pixels of the canvas that
  * are not as they were at the last call, or is NULL. *clear gets 1 if some of the new pixels aren't opaque. */
 Rect mark_update(const uint8_t *canvas, const uint16_t *differs, int w, int h, Rect changed, int step, uint8_t *screen, uint16_t *marks, int *clear)

@@ -75,6 +75,21 @@ tint_at(const uint32_t *a, int w, int h, int x, int y, int out[3])
 	out[2] = middle(mean[3], 255);
 }
 
+/* Does a decoder mix another color into the pixels around these 2 × 2? If one of them isn't opaque, any change counts. */
+static int
+other_tint(const uint32_t *old, const uint32_t *now, int w, int h, int x, int y)
+{
+	int a[3], b[3], differs = 0, clear = 0;
+	tint_at(old, w, h, x, y, a);
+	tint_at(now, w, h, x, y, b);
+	for (int i = 0; i < 4; i++) {
+		const int at = smaller((y & ~1) + i / 2, h - 1) * w + smaller((x & ~1) + i % 2, w - 1);
+		differs |= old[at] != now[at];
+		clear |= now[at] >> 24 != 255;
+	}
+	return memcmp(a, b, sizeof(a)) || (differs && clear);
+}
+
 /* The marks for a new screen: pixels that differ, and those next to a group whose color changes visibly.
  * Returns the rectangle around them. */
 static Rect
@@ -84,12 +99,9 @@ mark_seen(uint16_t *marks, const uint32_t *old, const uint32_t *now, int w, int 
 	memset(marks, 0, 2 * MARK_WORDS(w) * h);
 	for (int i = 0; i < 9 * w * h; i++) {
 		const int x = i / 9 % w, y = i / 9 / w, column = x + i % 3 - 1, row = y + i % 9 / 3 - 1;
-		int a[3], b[3];
 		if (column < 0 || column >= w || row < 0 || row >= h)
 			continue;
-		tint_at(old, w, h, column, row, a);
-		tint_at(now, w, h, column, row, b);
-		if (old[y * w + x] == now[y * w + x] && !memcmp(a, b, sizeof(a)))
+		if (old[y * w + x] == now[y * w + x] && !other_tint(old, now, w, h, column, row))
 			continue;
 		marks[y * MARK_WORDS(w) + (x >> 4)] |= 1 << (x & 15);
 		r = rect_join(r, (Rect) { x, y, 1, 1 });
@@ -110,8 +122,8 @@ same_marks(const uint16_t *marked, const uint16_t *want, int w, int h, Rect r)
 static int
 looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)
 {
-	const int colors = smaller(4, (w - x + 1) / 2), one = 8192;
-	int light = 0, tint[2][4] = { { 0 } }, green = 0;
+	const int one = 8192;
+	int sums[3] = { 0 }, pairs[3][4] = { 0 }, green = 0;
 	for (int i = 0; i < 4; i++) {
 		int p[4], q[4];
 		mean_at(a, w, h, x + 2 * i, y, p);
@@ -125,25 +137,22 @@ looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step
 	for (int i = 0; i < 16; i++) {
 		const int at = smaller(y + i / 8, h - 1) * w + smaller(x + i % 8, w - 1);
 		const uint32_t p = a[at] >> 24 ? a[at] : 0, q = b[at] >> 24 ? b[at] : 0;
-		int all[3] = { 0 };
-		for (int k = 0; k < 3; k++)
+		if (p >> 24 != q >> 24)
+			return 0;
+		for (int k = 0; k < 3; k++) {
+			int one_pixel = 0;
 			for (int c = 0; c < 3; c++)
-				all[k] += video[k][c] * ((int) (p >> 8 * c & 255) - (int) (q >> 8 * c & 255));
-		if (p >> 24 != q >> 24 || abs(all[0]) > step / 4 * one)
-			return 0;
-		light += all[0];
-		tint[0][i % 8 / 2] += all[1];
-		tint[1][i % 8 / 2] += all[2];
-	}
-	for (int k = 0; k < 2; k++) {
-		int sum = 0;
-		for (int i = 0; i < colors; sum += tint[k][i++])
-			if (abs(tint[k][i]) > step / 8 * 4 * one)
+				one_pixel += video[k][c] * ((int) (p >> 8 * c & 255) - (int) (q >> 8 * c & 255));
+			if (abs(one_pixel) > step / 4 * one)
 				return 0;
-		if (abs(sum) > colors * step / 32 * 4 * one)
-			return 0;
+			sums[k] += one_pixel;
+			pairs[k][i % 8 / 2] += one_pixel;
+		}
 	}
-	return abs(light) <= step / 3 * one;
+	for (int i = 0; i < 12; i++)
+		if (2 * abs(pairs[i / 4][i % 4]) > step * one)
+			return 0;
+	return abs(sums[0]) <= step / 3 * one && 2 * abs(sums[1]) <= step * one && 2 * abs(sums[2]) <= step * one;
 }
 
 static int
@@ -171,6 +180,16 @@ changes_to_clear(const uint32_t *now, const uint32_t *old, int w, int h)
 		if (now[i] >> 24 != 255 && !same_block(now, old, w, h, i % w & ~7, i / w & ~1))
 			return 1;
 	return 0;
+}
+
+/* Four colors of the same brightness for each 2 × 2 pixels, which change places from frame to frame. So their mean stays
+ * the same. */
+static uint32_t
+exchanged_color(int x, int y, int frame)
+{
+	const uint32_t seed = ((y >> 1) * 1021 + (x >> 1)) * 4 + (((x & 1) + 2 * (y & 1) + frame) & 3);
+	const uint32_t bits = (seed * 2654435761u ^ seed * 40503u << 9) >> 8, red = bits >> 8 & 255, blue = bits & 255;
+	return red << 16 | (200 * 4130 - 2104 * red - 802 * blue) / 4130 << 8 | blue;
 }
 
 /* Colors only count where there is something. */
@@ -222,7 +241,9 @@ check(int w, int h, int out_w, int out_h, int grid)
 	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * MARK_WORDS(w) * h), *const want = malloc(2 * MARK_WORDS(w) * h);
 	uint16_t *const changes = malloc(2 * MARK_WORDS(w) * h);
 	/* What the screen of an animation shows if it leaves small changes out */
-	uint32_t *const kept = calloc(pixels, 4), *const hidden = malloc(4 * pixels);
+	uint32_t *const kept = calloc(pixels, 4), *const hidden = malloc(4 * pixels), *const shown = malloc(4 * pixels);
+	/* In some of them, every other pixel is faint, so its color can't stand for that of the next one. */
+	const uint32_t faint = (uint32_t[]) { 255, 255, 1, 16, 128, 254 }[some(6)] << 24, swaps = !some(3), exchanges = !some(4);
 	const int noise = some(3) ? 0 : 1 + some(12), step = 4 + some(some(2) ? 30 : 281);
 	memset(all, 0xff, 2 * MARK_WORDS(w) * h);
 	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
@@ -242,7 +263,8 @@ check(int w, int h, int out_w, int out_h, int grid)
 		const int smooth = some(2), stripes = some(4), holes = some(4);
 		for (int y = r.y; y < r.y + r.h; y++)
 			for (int x = r.x; x < r.x + r.w; x++) {
-				const uint32_t color = noise ? 0x646464 + some(noise) * 0x10101 + some(3) : smooth ? (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16
+				/* Red and green have the same brightness. */
+				const uint32_t color = exchanges ? exchanged_color(x, y, frame) : swaps ? (x + frame) & 1 ? 0xff0000 : 0x008200 : noise ? 0x646464 + some(noise) * 0x10101 + some(3) : smooth ? (3 * x & 255) | (2 * y & 255) << 8 | ((x + y) & 255) << 16
 					: stripes ? y / stripes % 2 ? 0xffffff : 0 : some(1 << 24);
 				if (few && some(200))
 					continue;
@@ -276,10 +298,12 @@ check(int w, int h, int out_w, int out_h, int grid)
 			fail("%s: wrong marks for a copy", name);
 
 		memcpy(last, kept, 4 * pixels);
-		const Rect seen = mark_update((const uint8_t *) src, some(2) ? changes : NULL, w, h, r, step, (uint8_t *) kept, noted, &clear);
+		for (size_t i = 0; i < pixels; i++)
+			shown[i] = src[i] && i % w & 1 ? (src[i] & 0xffffff) | faint : src[i];
+		const Rect seen = mark_update((const uint8_t *) shown, some(2) ? changes : NULL, w, h, r, step, (uint8_t *) kept, noted, &clear);
 		if (clear != changes_to_clear(kept, last, w, h))
 			fail("%s: %s of the new pixels are transparent", name, clear ? "none" : "some");
-		check_left_out(name, last, kept, src, w, h, step);
+		check_left_out(name, last, kept, shown, w, h, step);
 		if (!same_rect(seen, mark_seen(want, last, kept, w, h)) || !same_marks(noted, want, w, h, r))
 			fail("%s: wrong marks without small changes", name);
 	}
@@ -295,15 +319,61 @@ check(int w, int h, int out_w, int out_h, int grid)
 	free(changes);
 	free(kept);
 	free(hidden);
+	free(shown);
 	free(canvas);
 	free(before);
 	free(whole);
+}
+
+/* How much contrast can a flat screen miss for as long as a pattern stays? Some pixels get these levels of red, green and blue more
+ * than the gray screen, and the others as much less, in stripes of so many columns or rows, or in squares. */
+enum { COLUMNS_OF, ROWS_OF, SQUARES_OF };
+static int
+stays_hidden(int kind, int size, int shift, const int by[3], int step)
+{
+	enum { W = 32, H = 4 };
+	uint32_t now[W * H], screen[W * H];
+	uint16_t marks[MARK_WORDS(W) * H];
+	for (int i = 0; i < W * H; i++) {
+		const int column = (i % W + shift) / size, row = (i / W + shift) / size, sign = (kind == COLUMNS_OF ? column : kind == ROWS_OF ? row : column + row) & 1 ? -1 : 1;
+		now[i] = 0xff000000 | (128 + sign * by[0]) << 16 | (128 + sign * by[1]) << 8 | (128 + sign * by[2]);
+		screen[i] = 0xff808080;
+	}
+	int clear;
+	return rect_empty(mark_update((const uint8_t *) now, NULL, W, H, (Rect) { 0, 0, W, H }, step, (uint8_t *) screen, marks, &clear));
+}
+
+static void
+hidden_contrast(int quality, int step)
+{
+	static const struct { int kind, size; } patterns[] = { { COLUMNS_OF, 1 }, { COLUMNS_OF, 2 }, { COLUMNS_OF, 4 }, { COLUMNS_OF, 8 }, { ROWS_OF, 1 }, { ROWS_OF, 2 }, { SQUARES_OF, 1 }, { SQUARES_OF, 2 } };
+	static const char *const names[] = { "columns", "rows", "squares" };
+	for (size_t i = 0; i < sizeof(patterns) / sizeof(*patterns); i++) {
+		const int kind = patterns[i].kind, size = patterns[i].size;
+		int gray = 0, most[3] = { 0 };
+		for (int shift = 0; shift < size; shift++)
+			for (int red = 0; red <= step; red++)
+				for (int green = -step; green <= step; green++)
+					for (int blue = -step; blue <= step; blue++) {
+						const int by[3] = { red, green, blue };
+						if (!stays_hidden(kind, size, shift, by, step))
+							continue;
+						for (int c = 0; c < 3; c++)
+							if (abs(by[c]) > most[c])
+								most[c] = abs(by[c]);
+						if (red == green && green == blue && red > gray)
+							gray = red;
+					}
+		printf("quality %d, %s of %d: a contrast of up to %d levels of gray, or %d, %d, %d of red, green and blue stays hidden\n", quality, names[kind], size, 2 * gray, 2 * most[0], 2 * most[1], 2 * most[2]);
+	}
 }
 
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 300);
+	hidden_contrast(80, 25);
+	hidden_contrast(90, 14);
 	for (int i = 0; i < n; i++) {
 		int w = 1 + some(100), h = 1 + some(100), out_w = 1 + some(w), out_h = 1 + some(h);
 		const int kind = some(5);

@@ -935,18 +935,38 @@ def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (sour
   looks (fun x => if 4 ≤ x && x < 7 then 129 else 128) && !looks (fun x => if 4 ≤ x && x < 8 then 129 else 128) &&
   looks (fun x => if x % 4 = 1 then 131 else if x % 4 = 2 then 125 else 128) && !looks (fun x => if x % 4 = 1 then 132 else if x % 4 = 2 then 124 else 128) &&
   looks (fun x => if x = 9 then 129 else 128) && !looks (fun x => if 8 ≤ x then 129 else 128)
--- Pixels count in the same way. One level of blue is a tenth of a level of brightness and 0.44 of its color, one of green is half of
--- a level of brightness.
+-- For pixels, each color has the limit of the brightness. One level of blue is a tenth of a level of brightness and 0.44 of its color, one
+-- of green is half of a level of brightness.
 #guard
   let looks (c : Nat → Nat → Color) : Bool := (Reduced.pixels (plain 8 3 (gray 100))).looks (slackOf 80) (.pixels (.make 8 3 c))
   let one (c : Color) : Bool := looks fun x y => if x = 5 && y = 1 then c else gray 100
-  one ⟨100, 112, 100, 255⟩ && !one ⟨100, 113, 100, 255⟩ && one ⟨100, 100, 128, 255⟩ && !one ⟨100, 100, 129, 255⟩ &&
+  one ⟨100, 112, 100, 255⟩ && !one ⟨100, 113, 100, 255⟩ && one ⟨100, 100, 114, 255⟩ && !one ⟨100, 100, 115, 255⟩ &&
   looks (fun x _ => gray (if x % 2 = 0 then 107 else 93)) && !looks (fun _ _ => gray 101) &&
   looks (fun _ _ => ⟨100, 100, 101, 255⟩) && !looks (fun _ _ => ⟨100, 100, 102, 255⟩)
 -- Alpha never changes, and nobody sees the color of a transparent pixel.
 #guard
   let looks (now old : Color) : Bool := (Reduced.pixels (plain 8 2 now)).looks (slackOf 80) (.pixels (plain 8 2 old))
   looks (gray 9 255) (gray 9 255) && !looks (gray 9 255) (gray 9 254) && looks (gray 9 0) (gray 99 0) && !looks (gray 9 1) (gray 99 1)
+-- Red and green of the same brightness change places. The mean stays the same, but somebody sees each pixel change, also next to a faint
+-- one. A pixel that is alone between transparent ones counts like the others.
+#guard
+  let board (a b : Color) : Picture := .make 16 2 fun x y => if (x + y) % 2 = 0 then a else b
+  let looks (now old : Picture) : Bool := (Reduced.pixels now).looks (slackOf 80) (.pixels old)
+  let alone (c : Color) : Picture := .make 8 2 fun x y => if (x, y) = (4, 0) then c else gray 200 0
+  let swapped := [1, 16, 128, 254, 255].map fun alpha => looks (board ⟨0, 130, 0, 255⟩ ⟨255, 0, 0, alpha⟩) (board ⟨255, 0, 0, 255⟩ ⟨0, 130, 0, alpha⟩)
+  -- Blue and yellow that differ less, by 20 and by 10 levels
+  let paler := [20, 10].map fun (by_ : UInt8) => looks (board ⟨100, 100, 100 + by_, 255⟩ ⟨100, 100, 100 - by_, 9⟩) (board (gray 100) (gray 100 9))
+  swapped = [false, false, false, false, false] && paler = [false, true] &&
+  !looks (alone ⟨100, 95, 124, 255⟩) (alone (gray 100)) && looks (alone ⟨100, 100, 110, 255⟩) (alone (gray 100))
+-- A color has a limit for its mean, too. Without one, a gray area could keep this tint, whose brightness is the same.
+#guard
+  let looks (old : Color) : Bool := (Reduced.pixels (plain 9 3 (gray 100))).looks (slackOf 80) (.pixels (plain 9 3 old))
+  !looks ⟨98, 100, 105, 255⟩ && looks ⟨100, 100, 101, 255⟩
+-- Stripes of four columns can cancel in the mean of 8 × 2 pixels, so each 2 × 2 pixels have a limit. But they can also cancel in there.
+#guard
+  let looks (size shift : Nat) (red blue : UInt8) : Bool := (Reduced.pixels (plain 24 4 (gray 128))).looks (slackOf 80) (.pixels (.make 24 4 fun x _ =>
+    if (x + shift) / size % 2 = 0 then ⟨128 + red, 128, 128 + blue, 255⟩ else ⟨128 - red, 128, 128 - blue, 255⟩))
+  [0, 1, 2, 3].map (looks 4 · 16 19) = [false, false, false, false] && looks 4 0 8 9 && !looks 2 0 16 19 && looks 2 1 16 19 && looks 1 0 16 19
 -- Better qualities keep more. The brightness has 219 levels.
 #guard [50, 75, 80, 90, 95, 99].map (fun q => let s := slackOf q; (s.each.floor, (16 * s.mean).floor, s.color.floor)) =
   [(11, 14, 5), (8, 10, 4), (6, 8, 3), (3, 4, 1), (2, 2, 1), (1, 1, 0)]

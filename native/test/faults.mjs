@@ -340,3 +340,15 @@ fault([[0, "there are more ways"], [1, "nothing was executed"]], function* few_w
     const { value: m } = execute(prepare).next(), [a, b] = m.numbers;
     yield [m.returned, If(a.gt(b), a, b)];
 }, "larger");
+
+// Red and green of the same brightness change places. The change of one pixel can't hide that of another one, whatever their alpha is.
+fault([[0, null], [1, WRONG]], function* swapped_colors(execute, wrong) {
+    const RED = 0xff0000, GREEN = 0x008200;
+    const prepare = m => {
+        const alpha = many(16, i => i % 2 ? ZeroExt(24, m.unknown(`alpha${i}`, 8)).shl(24) : word(0xff000000));
+        for (const [k, at] of [IN, ABOVE].entries()) m.write(at, alpha.map((a, i) => word(i % 2 === k ? RED : GREEN).or(a)), 32);
+        m.choose = () => Object.fromEntries(many(8, i => [`alpha${2 * i + 1}`, 1]));
+        return [IN, ABOVE, 25, wrong];
+    };
+    for (const m of execute(prepare)) yield [m.returned, 0];
+});

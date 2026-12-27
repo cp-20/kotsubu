@@ -30,7 +30,7 @@ import sharp from "sharp";
 import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { instantiate } from "../../../dist/engine/instance.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
-import { bmpFile, chance, film, gifFile, jpegFile, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
+import { bmpFile, chance, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
@@ -158,18 +158,24 @@ function leaveVideo(videos, [w, h], quality) {
 // Of pixels: their brightness and colors with the coefficients of the code, their alpha, and the pixels themselves
 const VIDEO = [[2104, 4130, 802], [-1214, -2384, 3598], [3598, -3013, -585]], ONE = 8192;
 function leavePixels(screens, quality) {
-    const { w, h } = screens[0], step = parts._step(quality), part = Math.floor, half = [w + 1 >> 1, h + 1 >> 1], free = { across: 8, down: 2, most: Infinity, sum: () => Infinity };
+    const { w, h } = screens[0], step = parts._step(quality), part = Math.floor, free = { across: 8, down: 2, most: Infinity, sum: () => Infinity };
     const frames = screens.map(({ pixels }) => {
         const video = (k, x, y) => {
             const at = 4 * (Math.min(y, h - 1) * w + Math.min(x, w - 1));
             return pixels[at + 3] ? VIDEO[k].reduce((sum, n, c) => sum + n * pixels[at + c], 0) : 0;
         };
-        const color = k => Int32Array.from({ length: half[0] * half[1] }, (_, i) => [0, 1, 2, 3].reduce((sum, n) => sum + video(k, 2 * (i % half[0]) + n % 2, 2 * part(i / half[0]) + (n >> 1)), 0));
-        return [{ w, h, across: 8, down: 2, most: part(step / 4) * ONE, sum: () => part(step / 3) * ONE, data: Int32Array.from({ length: w * h }, (_, i) => video(0, i % w, part(i / w))) },
-            ...[1, 2].map(k => ({ w: half[0], h: half[1], across: 4, down: 1, most: part(step / 8) * 4 * ONE, sum: n => part(n * step / 32) * 4 * ONE, ends: true, data: color(k) })),
-            ...[3, 0, 1, 2].map(c => ({ ...free, ...c === 3 && { most: 0 }, w, h, data: Int32Array.from({ length: w * h }, (_, i) => pixels[4 * i + c]) }))];
+        // The code never leaves out a change if the green of a mean of 2 × 2 pixels, or of four of them together, differs by more
+        // than this. These means are rounded up twice. Behind the last column and row, the last pixels go on.
+        const middle = (a, b) => a + b + 1 >> 1, green = (x, y) => { const at = 4 * (Math.min(y, h - 1) * w + Math.min(x, w - 1)); return pixels[at + 3] && pixels[at + 1]; };
+        const means = { w: 4 * Math.ceil(w / 8), h: h + 1 >> 1, across: 4, down: 1, most: part(part(step / 3) / 3) + 1, sum: () => part(part(step / 3) / 3) + 1 };
+        const greens = Int32Array.from({ length: means.w * means.h }, (_, i) => { const x = 2 * (i % means.w), y = 2 * part(i / means.w); return middle(middle(green(x, y), green(x, y + 1)), middle(green(x + 1, y), green(x + 1, y + 1))); });
+        const sums = [part(step / 3), step / 2, step / 2];
+        return [...sums.map((most, k) => ({ w, h, across: 8, down: 2, most: part(step / 4) * ONE, sum: () => most * ONE, data: Int32Array.from({ length: w * h }, (_, i) => video(k, i % w, part(i / w))) })),
+            // The same limit for each 2 × 2 pixels. Their sums are also there behind an odd side.
+            ...[0, 1, 2].map(k => ({ ...means, most: step / 2 * ONE, sum: () => Infinity, data: Int32Array.from({ length: means.w * means.h }, (_, i) => [0, 1, 2, 3].reduce((all, n) => all + video(k, 2 * (i % means.w) + n % 2, 2 * part(i / means.w) + (n >> 1)), 0)) })),
+            ...[3, 0, 1, 2].map(c => ({ ...free, ...c === 3 && { most: 0 }, w, h, data: Int32Array.from({ length: w * h }, (_, i) => pixels[4 * i + 3] && pixels[4 * i + c]) })), { ...means, data: greens }];
     });
-    return leaveOut(frames, w, h).map(all => ({ w, h, pixels: Buffer.from(Uint8Array.from({ length: 4 * w * h }, (_, i) => all[[4, 5, 6, 3][i % 4]][i >> 2])) }));
+    return leaveOut(frames, w, h).map(all => ({ w, h, pixels: Buffer.from(Uint8Array.from({ length: 4 * w * h }, (_, i) => all[[7, 8, 9, 6][i % 4]][i >> 2])) }));
 }
 
 // What this means for all screens and the frames of a result, for both kernels
@@ -196,8 +202,8 @@ async function photo(input, { format, quality }, { width: w, height: h }, to) {
     return [Buffer.concat([all.subarray(4), ...last, list([])])];
 }
 
-// Everything between a source and its result, once for each kernel
-async function between({ input, size, turned, options, convert }, result) {
+// Everything between a source and its result, once for each kernel. leave() says for which pictures the screens of an animation stand.
+async function between({ input, size, turned, options, convert }, result, leave = leavePixels) {
     const [w, h] = size;
     const goal = turned ? [result.height, result.width] : [result.width, result.height];
     // Pixels of a file without losses are in the file, so nothing has to say what they are.
@@ -210,16 +216,18 @@ async function between({ input, size, turned, options, convert }, result) {
     const planes = from[0]?.lossy && to[0]?.lossy && result.format === "webp" && look(input, (file, size) => parts._video(file, size, result.width, result.height));
     if (planes) return [Buffer.concat([planes, list([])])];
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
-    const screens = to.some(frame => frame.lossy) ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
+    const quality = options.quality ?? 80, leaves = result.format === "webp" && result.frames > 1 && quality < 100;
+    // An animation can leave something out, also if no frame has losses.
+    const screens = leaves || to.some(frame => frame.lossy) ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
     const all = pictures => list(pictures.map(screen => Buffer.concat([u32(0), picture(screen)])));
     const aims = async pictures => list(pictures.length ? await Promise.all(to.map((frame, i) => targets(frame, pictures[i] ?? pictures[0]))) : []);
-    const ways = [Buffer.concat([await aims(screens), list([])])], quality = options.quality ?? 80;
-    if (result.frames > 1 && screens.length && quality < 100) {
-        const left = leavePixels(screens, quality);
+    const ways = [Buffer.concat([await aims(screens), list([])])];
+    if (leaves) {
+        const left = leave(screens, quality);
         ways.push(Buffer.concat([await aims(left), all(left)]));
     }
     const some = reductions(size, goal, result.frames > 1).flatMap(weights => ways.map(way => Buffer.concat([u32(8, 0, 1), list(frames), weights, all(screens), way])));
-    return input[0] === 71 && result.frames > 1 && screens.length && quality < 100 ? [...await filmed(input, size, goal, to, quality), ...some] : some;
+    return input[0] === 71 && leaves ? [...await filmed(input, size, goal, to, quality), ...some] : some;
 }
 
 /* ---- Random jobs ---- */
@@ -314,6 +322,51 @@ async function agree({ kind, m, options }, { input, turned }, result) {
 }
 
 const checks = [], found = [];   // the name of a job, its text, and what should be wrong with it
+
+// Small animations of 500 ms for each screen, whose pixels at x,y are at(x, y, k)
+const small = (w, h, n, at, quality) => complete({ kind: "png", options: { format: "webp", quality }, m: { w, h, plays: 0, frames: Array.from({ length: n }, (_, k) =>
+    ({ x: 0, y: 0, w, h, delay: 1, unit: 2, gone: 0, blend: 0, pixels: Buffer.from(Array.from({ length: w * h }, (_, i) => at(i % w, Math.floor(i / w), k)).flat()) })) } });
+// Changes that everybody sees although the mean stays the same, after a white screen. Red and green of the same brightness change places,
+// and every other pixel can be faint, or they do so slowly. Or random colors of the same brightness change places in 2 × 2 pixels. In others, one pixel is
+// alone between transparent ones. The definition has to refuse a result that keeps the screen `held` from there on.
+const swapped = alpha => (x, y, k) => !k ? [255, 255, 255, 255] : [...(x + k) % 2 ? [255, 0, 0] : [0, 130, 0], x % 2 ? alpha : 255];
+const slowly = (x, y, k) => {
+    const t = Math.min(255, 4 * k - 4), green = Math.round(t * 2104 / 4130);
+    return !k ? [255, 255, 255, 255] : x % 2 ? [t, 130 - green, 0, 255] : [255 - t, green, 0, 255];
+};
+const own = chance(5);   // so that the random jobs stay the same
+const exchanged = alphas => {
+    const colors = many(8 * 4, () => {
+        const red = own.some(256), blue = own.some(256);
+        return [red, Math.round(200 - (2104 * red + 802 * blue) / 4130), blue];
+    });
+    return (x, y, k) => !k ? [255, 255, 255, 255] : [...colors[4 * (8 * (y >> 1) + (x >> 1)) % 32 + ((x & 1) + 2 * (y & 1) + k & 3)], alphas[(x + 2 * y) % alphas.length]];
+};
+const alone = color => (x, y, k) => x || y ? [0, 0, 0, 0] : [...k ? color : [100, 100, 100], 255];
+const visible = [...[1, 16, 128, 255].flatMap(alpha => [80, 90, 99].map(quality => [`red and green with alpha ${alpha}`, 8, 3, 1, quality, swapped(alpha)])),
+    ...[80, 90, 99].map(quality => ["red and green, slowly", 8, 65, 1, quality, slowly]),
+    ...[[255], [255, 128, 1], [0, 255, 0, 0, 255]].flatMap(alphas => [50, 80, 90].map(quality => [`random colors with alpha ${alphas}`, 16, 3, 1, quality, exchanged(alphas)])),
+    ["a pixel alone", 8, 2, 0, 80, alone([100, 95, 124])], ["a pixel alone", 8, 2, 0, 50, alone([100, 92, 140])]];
+for (const [name, w, n, held, quality, at] of visible) {
+    const job = await small(w, 2, n, at, quality), old = await small(w, 2, n, (x, y, k) => at(x, y, Math.min(k, held)), quality);
+    const text = `${name}, Q${quality}`, mistake = "a visible change left out";
+    checks.push({ name: write(job, job.result, await between(job, job.result)), text });
+    // Every second way says that something is left out.
+    const ways = (await between(job, old.result, screens => screens.map((_, k) => screens[Math.min(k, held)]))).filter((_, i) => i % 2);
+    checks.push({ name: write(job, old.result, ways), text: `${text}, ${mistake}`, mistake, claim: "^(what an animation leaves out is too small to see(; |$))+$" });
+}
+// Nobody sees that these stripes get one level of blue. No frame has losses, and still the second one can leave that out.
+{
+    const job = await small(16, 2, 2, (x, y, k) => x > 7 ? [0, 0, 0, 0] : x % 2 ? [100, 100, 100 + k, 255] : [255, 0, 0, 255], 80), file = Buffer.from(job.result.data);
+    if (webpFrames(file, 16, 2).some(frame => frame.lossy) || (await shown(file)).at(-1).pixels[6] !== 100) throw new Error("These stripes should have no losses, and leave the change out");
+    checks.push({ name: write(job, job.result, await between(job, job.result)), text: "a small change left out without losses" });
+}
+// Four columns change in one direction and the next four in the other one, more on the left than on the right. Both halves may stay, but the
+// code only leaves out the right one.
+{
+    const job = await small(16, 4, 2, (x, y, k) => { const by = x & 4 ? -k : k; return [128 - by, 128 + by * (x < 8 ? 4 : 3), 128, 255]; }, 80);
+    checks.push({ name: write(job, job.result, await between(job, job.result)), text: "a change that is only left out in one half" });
+}
 for (let i = 0; i < count; i++) {
     const job = describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${job.careful ? "carefully, " : ""}${JSON.stringify(job.options)}`;
     const ways = await between(done, result);
@@ -323,6 +376,8 @@ for (let i = 0; i < count; i++) {
     if (!other) continue;
     const wrong = await complete(other);
     if (Buffer.from(wrong.result.data).equals(result.data)) continue;
+    // Without losses, the quality only says what an animation may leave out, and a better one leaves out less.
+    if (mistake === "another quality" && wrong.result.format === "webp" && webpFrames(Buffer.from(wrong.result.data), wrong.result.width, wrong.result.height).every(frame => !frame.lossy)) continue;
     checks.push({ name: write(done, wrong.result, [...await between(done, wrong.result), ...await between(wrong, wrong.result)]), text: `${text}, ${mistake}`, mistake, claim });
 }
 
