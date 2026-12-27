@@ -1426,17 +1426,25 @@ PROMISE(
  * Transparency counts less than the colors, since only few values of it are used. */
 static void
 chain_colors(uint32_t *colors, uint8_t *from, int count)
+PROMISE(
+	needs(count >= 1 && count <= LITERALS && object(colors, sizeof(uint32_t) * count) && object(from, count))
+	writes(whole(colors), whole(from))
+)
 {
 	uint32_t rest[LITERALS + 4], last = 0;
 	uint8_t places[LITERALS];
 	memcpy(rest, colors, sizeof(uint32_t) * count);
 	memcpy(places, from, count);
-	for (int done = 0; done < count; done++) {
+	for (int done = 0; done < count; done++)
+	COUNTS(done, count, last, whole(rest), whole(places), whole(colors), whole(from))
+	{
 		const int left = count - done;
 		/* The lanes behind the end have the last color again. The first of two equal ones wins. */
 		rest[left] = rest[left + 1] = rest[left + 2] = rest[left - 1];
 		v128_t least = wasm_i32x4_splat(INT32_MAX), at = wasm_i32x4_const(0, 1, 2, 3);
-		for (int k = 0; k < left; k += 4) {
+		for (int k = 0; k < left; k += 4)
+		LOOP(writes(k, least, at) keeps(k >= 0 && k <= left + 3 && k % 4 == 0) lessens(left + 3 - k))
+		{
 			const v128_t far = wasm_i8x16_abs(wasm_i8x16_sub(wasm_v128_load(rest + k), wasm_i32x4_splat(last)));
 			const v128_t rgb = wasm_v128_and(far, wasm_i32x4_splat(0xffffff));
 			const v128_t sum = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(rgb));
@@ -1457,6 +1465,7 @@ chain_colors(uint32_t *colors, uint8_t *from, int count)
 /* How many bits a table of these colors takes */
 static size_t
 table_bits(const uint32_t *colors, int count)
+PROMISE(needs(object(colors, sizeof(*colors) * count) && count >= 0 && count <= LITERALS) writes())
 {
 	uint8_t room[COLORS_ROOM];
 	Bits b = { room, 0, 0 };
