@@ -73,6 +73,20 @@ test("large and transparent drawings lose nothing", async () => {
     assert.equal(kind(await encode(file, 80)), "lossless");
 });
 
+test("the files are compared when both are as short as they get", async () => {
+    // The alpha repeats, which only the second try for the alpha of a lossy file sees. Before that, the lossy file is the larger one.
+    // Without losses, few copies help, because the colors don't repeat.
+    for (const [w, h] of [[200, 150], [390, 300]]) for (const period of [9, 16]) for (const levels of [2, 3]) for (const [block, contrast] of [[8, 12], [8, 40], [16, 40]]) {
+        const alphas = Array.from({ length: period * period }, () => 255 - noise() % levels), across = Math.ceil(w / block);
+        const colors = Array.from({ length: across * Math.ceil(h / block) }, () => [0, 1, 2].map(() => 100 + (noise() & 128 ? contrast : 0)));
+        const file = picture(w, h, (x, y) => [...colors[Math.floor(y / block) * across + Math.floor(x / block)], alphas[y % period * period + x % period]]), exact = await encode(file, 100);
+        for (const quality of [80, 90]) {
+            const chosen = await encode(file, quality), what = `${w} x ${h}, period ${period}, ${levels} levels, blocks of ${block}, quality ${quality}`;
+            assert.ok(chosen.length < 0.6 * exact.length, `${what}: ${chosen.length} bytes, and ${exact.length} without losses`);
+        }
+    }
+});
+
 // Each row of the guess could be one of the calm ones, or none of them. And nothing next to a pixel says that all of them repeat.
 const color = i => Math.imul(i + 43, 0x9e3779b1) >>> 8, rgb = c => [c >> 16, c >> 8 & 255, c & 255, 255], gray = i => rgb(0x808080 + (color(i) & 0x070707));
 const patterns = {

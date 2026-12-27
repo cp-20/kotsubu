@@ -383,8 +383,8 @@ exact_size(const Lossy *l, int i)
 	return size < lossy_size(l, i) ? size : 0;
 }
 
-/* This picture stays lossy, and its file has so many bytes. If much of it is alpha
- * without a filter, try another way to write that. */
+/* The lossy file has so many bytes. If much of it is alpha without a filter, try another
+ * way to write that. */
 enum { LARGE_ALPHA = 128, ALPHA_PART = 6 };
 static void
 shorten_alpha(Lossy *l, int w, int h, size_t file)
@@ -465,10 +465,29 @@ PROMISE(
 /* The bytes of a still in front of its picture */
 #define STILL_HEAD(alpha) ((alpha) ? 12 + 8 + VP8X_CHUNK_SIZE : 12)
 
-/* Append the file of the only queued picture, whose colors and alpha are coded. It has `size` bytes, or
- * fewer if there is a shorter way for the alpha. What nobody needs any more is free before the output grows. */
+/* The lossy file has `size` bytes. Try to shorten its alpha, and return the new size. This takes time, and doesn't
+ * help if there is a lossless file that is smaller than all the rest. */
+static size_t
+shorten_still(Lossy *l, int w, int h, size_t size, size_t lossless)
+PROMISE(
+	needs(object(l, sizeof(Lossy)) && l->open && l->count == 1 && VP8L_SIDES(w, h) && l->room >= (size_t) w * h)
+	LOSSY_STATE(needs, l)
+	writes(heap, l->ends, VP8L_ALL(l->vp8l); IF_ANY(l->plane); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
+	frees(l->vp8l->tokens, l->vp8l->scratch, l->vp8l->above, l->vp8l->left, l->alpha.data)
+	VP8L_GIVES(l->vp8l)
+	gives(BUFFER_THEN(&l->alpha))
+)
+{
+	if (lossless && lossless <= size - alpha_size(l, 0))
+		return size;
+	shorten_alpha(l, w, h, size);
+	return STILL_HEAD(1) + lossy_size(l, 0);
+}
+
+/* Append the file of the only queued picture, whose colors and alpha are coded. What nobody needs
+ * any more is free before the output grows. */
 static int
-write_still(Lossy *l, int alpha, int w, int h, size_t size, Output *out)
+write_still(Lossy *l, int alpha, int w, int h, Output *out)
 PROMISE(
 	needs(object(l, sizeof(Lossy)) && l->open && VP8L_SIDES(w, h) && object(out, sizeof(Output)))
 	needs(!alpha || (l->count == 1 && l->room >= (size_t) w * h))
@@ -479,8 +498,6 @@ PROMISE(
 	gives(missing(l->plane) && l->room == 0 && VP8L_EMPTY(l->vp8l) && BUFFER_THEN(&l->alpha))
 )
 {
-	if (alpha)
-		shorten_alpha(l, w, h, size);
 	vp8l_trim(l->vp8l);
 	free(l->plane);
 	l->plane = NULL;
@@ -776,10 +793,12 @@ PROMISE(
 	if (alpha)
 		status = lossy_alpha(&l, NULL, NULL, w, h, 1);
 	if (!status) {
-		const size_t size = STILL_HEAD(alpha) + lossy_size(&l, 0);
+		size_t size = STILL_HEAD(alpha) + lossy_size(&l, 0);
 		if (!only)
 			try_lossless(img, guess, size, file);
-		status = file->size && lossless_wins(file->size, size) ? take_file(file, out) : write_still(&l, alpha, w, h, size, out);
+		if (alpha)
+			size = shorten_still(&l, w, h, size, file->size);
+		status = file->size && lossless_wins(file->size, size) ? take_file(file, out) : write_still(&l, alpha, w, h, out);
 	}
 	if (l.open)
 		lossy_close(&l);
