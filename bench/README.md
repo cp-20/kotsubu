@@ -88,11 +88,13 @@ repository, and nobody has removed any because of its result.
 ### More kinds of pictures
 
 All 120 photos above have 1024 pixels on the longer side and no EXIF data, and no
-screenshot is from a phone. [more.json](more.json) has 200 other files for that:
+screenshot is from a phone. [more.json](more.json) has 205 other files for that:
 original photos of phones and cameras, photos and logos from websites, food products,
 faces, scans, screenshots of phones, prints, pixel art, charts, maps, banners, and small
 animations. They come from other sources. The number of each kind was fixed before any of
-them was converted, and nobody has exchanged one because of its result.
+them was converted, and nobody has exchanged one because of its result. Five animated PNG
+files were added after the first results, because nothing else showed how animations with
+soft transparency do.
 
 With `--more`, the scripts take these pictures instead of the first ones. The published
 page doesn't have them.

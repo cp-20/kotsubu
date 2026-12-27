@@ -1,4 +1,4 @@
-// The pictures of the benchmark: 500 public files, and some of them again in other formats. With --more, there are 200 others
+// The pictures of the benchmark: 500 public files, and some of them again in other formats. With --more, there are 205 others
 // instead: kinds that are rare or missing among the first ones, from other sources.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,7 @@ export const groups = more ? [
     { id: "charts", name: "Charts and maps", note: "PNG" },
     { id: "banners", name: "Banners", note: "PNG, JPEG and WebP" },
     { id: "stickers", name: "Icons and logos", note: "PNG, 32 to 512 pixels" },
-    { id: "small", name: "Small animations", note: "GIF and WebP" },
+    { id: "small", name: "Small animations", note: "GIF, WebP and animated PNG" },
 ] : [
     { id: "photos", name: "Photos", note: "JPEG, about 0.8 megapixels" },
     { id: "large", name: "Large photos", note: "JPEG, about 9 megapixels" },
