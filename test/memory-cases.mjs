@@ -443,7 +443,7 @@ export const exact = [
     ["noise", 700, 700, { format: "png" }, 4.5, 4.5],
     ["noise", 700, 700, { format: "jpeg", quality: 100 }, 4, 6.4],
     ["noise", 90, 70, { width: 60 }, 0.1, 0.3],
-    ["profilePng", 900, 700, { width: 800 }, 5.3, 8.2],
+    ["profilePng", 900, 700, { width: 800 }, 5.3, 9.9],
     ["interlaced", 500, 400, { width: 300 }, 1.2, 1.7],
     ["interlaced", 2000, 1500, { width: 1500 }, 13, 19.8],
     ["deep", 1200, 1000, { width: 1100 }, 4.3, 10.3],

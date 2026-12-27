@@ -9,7 +9,8 @@
 enum {
 	LOOK = 4096,                 /* A first look at so many pixels is enough for most photos, */
 	LEAST = 8192, ROWS = 32,     /* and at so many pixels and rows for all others. */
-	LARGE = 250000,              /* For more pixels, only one file is written. */
+	LARGE = 250000,              /* For more pixels, a lossless file is enough, */
+	VERY_LARGE = 500000,         /* and for even more, a lossy one is, too. */
 	SOME_BYTES = 100,            /* in each lossless file, for its codes */
 	LOSSY_BYTES = 150,           /* in each lossy file */
 };
@@ -37,8 +38,9 @@ lossless_first(const Guess *g)
 	if (g->few || only_alpha(g))
 		return 1;
 	/* The guess for a lossy file leaves out its alpha. */
-	const int repeats = g->repeats && (g->large ? g->transparent || g->lossless < 2 * g->lossy : g->lossless < PATTERN * g->lossy);
-	return repeats || g->lossless < 0.6f * g->lossy;
+	if (g->repeats)
+		return (g->large && g->transparent) || g->lossless < (float) PATTERN * g->lossy;
+	return g->lossless < 0.6f * g->lossy;
 }
 
 int
@@ -52,7 +54,7 @@ lossless_enough(const Guess *g, size_t lossless)
 int
 lossless_pays(const Guess *g, size_t lossy)
 {
-	return !g->large && (g->lossless < 1.1f * lossy || (g->repeats && g->lossless < (float) PATTERN * lossy));
+	return !g->huge && (g->lossless < 1.1f * lossy || (g->repeats && g->lossless < (float) PATTERN * lossy));
 }
 
 /* ---- The lossless file ---- */
@@ -386,7 +388,7 @@ guess_sizes(Guess *g, const uint32_t *pixels, int w, int h, int step)
 	const int area = product(h, w), wide = area / LEAST, all = wide <= 1 ? 1 : wide < h / ROWS ? wide : h / ROWS + 1;
 	const int few = area / LOOK > 8 * all ? area / LOOK : 8 * all, squares = area < 2 * LEAST ? 8 : area < 32 * LEAST ? 32 : 64;
 	uint32_t new;
-	*g = (Guess) { .large = area >= LARGE };
+	*g = (Guess) { .large = area >= LARGE, .huge = area >= VERY_LARGE };
 	/* First a few rows, which are enough for photos. */
 	if (few <= h / 2) {
 		survey_rows(&s, pixels, w, h, few);

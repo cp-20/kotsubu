@@ -36,8 +36,8 @@ const noise = () => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0) >>> 24;
 const tile = Array.from({ length: 256 }, () => 100 + 4 * (noise() >> 4));
 const wave = (x, y) => 128 + 60 * Math.sin(x / 23) * Math.cos(y / 31);
 
-// Sizes with every row in the guess, with some of them, and those that are too large for both files
-for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480]]) {
+// Sizes with every row in the guess, with some of them, and those that are too large for a lossy file after a lossless one, or for both in any order
+for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]]) {
     test(`${w} x ${h}: drawings lose nothing, photos and gradients do`, async () => {
         const cases = {
             "a drawing": ["lossless", (x, y) => shade(x, y)], "a transparent drawing": ["lossless", (x, y) => shade(x, y, true)],
@@ -51,8 +51,7 @@ for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480]]) {
         };
         for (const [name, [wanted, color]] of Object.entries(cases)) {
             const file = picture(w, h, color), exact = await encode(file, 100);
-            const repeats = name === "tiles" || (name === "a pattern" && w * h > 250000);
-            for (const quality of repeats ? [90, 99] : [75, 90]) {
+            for (const quality of name === "tiles" ? [90, 99] : [75, 90]) {
                 const chosen = await encode(file, quality);
                 assert.equal(kind(chosen), wanted, `${name}, quality ${quality}`);
                 assert.ok(chosen.length <= exact.length, `${name}, quality ${quality}: ${chosen.length} bytes, and ${exact.length} without losses`);
@@ -62,6 +61,16 @@ for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480]]) {
         }
     });
 }
+
+test("large and transparent drawings lose nothing", async () => {
+    // Thin rings with six colors. The lossy file is nearly all alpha, which the guess leaves out. It has 30 times as many bytes.
+    const ring = (x, y) => Math.round(255 * Math.max(0, Math.min(1, 1.5 - Math.abs(Math.hypot(x % 40 - 20, y % 40 - 20) - 15))));
+    const file = picture(1000, 900, (x, y) => {
+        const alpha = ring(x, y), part = Math.floor(x * 6 / 1000);
+        return alpha ? [40 * part, 200 - 30 * part, 90 + 20 * part, alpha] : [0, 0, 0, 0];
+    });
+    assert.equal(kind(await encode(file, 80)), "lossless");
+});
 
 /** Without the colors that nobody sees */
 function visible(data) {

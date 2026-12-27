@@ -744,7 +744,7 @@ PROMISE(
 		status = 413;
 	const int alpha = !status && !img->planes && !l.opaque;
 	/* What follows almost never needs more memory than the pixels. */
-	const int only = img->planes || guess->large || file->data || lossless_first(guess);
+	const int only = img->planes || guess->huge || file->data || lossless_first(guess);
 	if (!status && only)
 		free_frame(img);
 	if (alpha)
