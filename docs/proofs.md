@@ -471,7 +471,10 @@ the file. If a value had a bit above its length, it would change the next one.
   bits. A picture has at most 2^26 pixels.
 - The lengths of a code are written as runs, up to the last symbol that is used. Lean proves
   [`says`](../native/proofs/Spec/WriterRuns.lean): a reader that expands these runs gets
-  the length of each of these symbols. The bits of the runs are open.
+  the length of each of these symbols. [`read_runs`](../native/proofs/Spec/WriterHead.lean)
+  says the same about a file: if the codewords of the runs and their additional bits are in
+  it, the definition of the format reads these lengths. That the writer puts these bits there
+  is open.
 - The simplest way for lossless WebP, which never fails for its size, plans the size of its
   file first. Lean proves [`exact`](../native/proofs/Spec/WriterPlain.lean): it writes exactly
   as many bytes as planned, or memory runs out. It takes as given that the plan was made for
