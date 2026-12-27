@@ -4,12 +4,12 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-695 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+696 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all samples](#proven-for-all-samples) | 468 | Wrong pixels, or a file that nobody can read |
+| [Proven for all samples](#proven-for-all-samples) | 469 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 158 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 50 | A larger file, more time, or losses that aren't needed |
@@ -73,7 +73,7 @@ granted about the inputs, and which code makes sure of that.
 | [vp8l-symbols.c](../native/vp8l-symbols.c): `load_vector`, `store_vector`, `repeat_part`, `changes`, `color_changes` | `lossless_repeated`, `lossless_changes` |
 | [vp8l-writer.c](../native/vp8l-writer.c): `compare_bytes`, `compare_pixels` | `lossless_mask` |
 | [vp8l.c](../native/vp8l.c): `equal_bytes`, `less_gradient`, `filter_row`, `join_indices`, `spread_indices` | `lossless_length`, `lossless_filtered`, `lossless_join`, `lossless_spread` |
-| [webp.c](../native/webp.c): `is_opaque`, `copy_alpha`, `visible_alpha`, `load_word`, `store_marked`, `copy_changed` | `webp_opaque`, `webp_alpha`, `webp_visible`, `webp_changed` |
+| [webp.c](../native/webp.c): `is_opaque`, `copy_alpha`, `keep_same`, `visible_alpha`, `load_word`, `store_marked`, `copy_changed` | `webp_opaque`, `webp_alpha`, `webp_same`, `webp_visible`, `webp_changed` |
 
 ## Compared with exact models
 
@@ -135,4 +135,4 @@ each way has a proof or a test of its own.
 | [vp8l-any.c](../native/vp8l-any.c): `cheapest_way`, `sum4`, `fill_costs`, `guessed_size`, `relate_colors` | What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`. |
 | [vp8/encoder.c](../native/vp8/encoder.c): `next_score`, `cost_of`, `modes_to_try`, `cost_of_large` | Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`. |
 | [webp-choice.c](../native/webp-choice.c): `weights`, `sum_of_four`, `code_bits`, `is_like_left`, `survey_row`, `level_bits`, `square_bits`, `fill_square`, `square_seen`, `part`, `light`, `red_or_blue`, `green`, `light_bits`, `place_bits`, `places_bits`, `guess_lossy` | An estimate of which encoding to try. Tests cover both encoders. |
-| [webp.c](../native/webp.c): `unlike`, `edges_of`, `row_work` | An estimate of whether to try a frame without losses, too. Tests cover both encoders. |
+| [webp.c](../native/webp.c): `unlike`, `edges_of`, `row_work` | An estimate of whether to try a frame without losses, too, or only the pixels that change. Tests cover all of these ways. |

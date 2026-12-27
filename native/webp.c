@@ -938,6 +938,9 @@ struct Movie {
 	uint32_t *pixels;
 	/* The pixels that all frames together may still have more than they count for the limits */
 	int spare;
+	/* The last frame that has all of its pixels, in a file without losses */
+	size_t whole_bytes;
+	int whole_area;
 	int rate;                    /* the bytes that such frames needed for 256 units of work, see row_work() */
 	unsigned lost;               /* the last pictures that were larger like that */
 	/* Recent rectangles, with their hidden squares behind them. Later
@@ -995,51 +998,87 @@ PROMISE(
 	exchanged(all_rows, all_columns);
 }
 
+/* In promises: any pixel of a row, and what keep_same() makes of it if all new ones are opaque, or if `some` aren't */
+anything(any_pixel);
+#define PIXEL_OF(n) (any_pixel < 0 || any_pixel >= (n) ? 0 : any_pixel)
+#define DIFFERENT(now, old, changed, some) ((now) == (old) ? (changed) == 0 : (changed) == (now) && ((some) || (now) >> 24 == 255))
+
+/* Clear the pixels of a row that are the same as in the last canvas, and store the others there. Returns how many of
+ * those that stay aren't transparent, or -1 if a new one isn't opaque: it couldn't hide the old one. */
+STEP int
+keep_same(const uint32_t *src, uint32_t *dst, int n)
+PROMISE(
+	needs(n >= 1 && n <= MOST_SAMPLES && object(src, 4 * n) && object(dst, 4 * n))
+	writes(whole(dst))
+	gives(returned >= -1 && returned <= n)
+	gives(DIFFERENT(src[PIXEL_OF(n)], before(dst[PIXEL_OF(n)]), dst[PIXEL_OF(n)], returned < 0))
+)
+{
+	const vec zero = SPLAT32(0), least = wasm_i32x4_const_splat(-0x1000000);
+	vec fine = SPLAT32(-1), kept = zero;
+	int x = 0;
+	for (; x + 4 <= n; x += 4)
+	LOOP(
+		writes(x, fine, kept, whole(dst))
+		keeps(x >= 0 && x % 4 == 0 && x <= n)
+		keeps(PIXEL_OF(n) >= x ? dst[PIXEL_OF(n)] == entered(dst[PIXEL_OF(n)]) :
+			DIFFERENT(src[PIXEL_OF(n)], entered(dst[PIXEL_OF(n)]), dst[PIXEL_OF(n)], !((const uint32_t *) &fine)[PIXEL_OF(n) % 4]))
+		lessens(n - x)
+	)
+	{
+		const vec now = wasm_v128_load(src + x), same = wasm_i32x4_eq(now, wasm_v128_load(dst + x));
+		fine = wasm_v128_and(fine, wasm_v128_or(same, wasm_u32x4_ge(now, least)));
+		kept = wasm_i32x4_sub(kept, wasm_v128_andnot(same, wasm_i32x4_eq(now, zero)));
+		wasm_v128_store(dst + x, wasm_v128_andnot(now, same));
+	}
+	int opaque = wasm_i32x4_all_true(fine);
+	int count = wasm_i32x4_extract_lane(kept, 0) + wasm_i32x4_extract_lane(kept, 1) + wasm_i32x4_extract_lane(kept, 2) + wasm_i32x4_extract_lane(kept, 3);
+	/* There are at most three. */
+	_Pragma("clang loop vectorize(disable) unroll(disable)")
+	for (; x < n; x++)
+	LOOP(
+		writes(x, opaque, count, whole(dst))
+		keeps(x >= entered(x) && x <= n && opaque >= 0 && opaque <= entered(opaque))
+		keeps(PIXEL_OF(n) < entered(x) || PIXEL_OF(n) >= x ? dst[PIXEL_OF(n)] == entered(dst[PIXEL_OF(n)]) :
+			DIFFERENT(src[PIXEL_OF(n)], entered(dst[PIXEL_OF(n)]), dst[PIXEL_OF(n)], !opaque))
+		lessens(n - x)
+	)
+	{
+		const uint32_t now = src[x];
+		const int same = now == dst[x];
+		opaque &= same | (now >> 24 == 255);
+		count += same & (now != 0);
+		dst[x] = same ? 0 : now;
+	}
+	return opaque ? between(0, count, n) : -1;
+}
+
 /* Animated WebP can keep a pixel by alpha-blending transparent black.
  * Use this for lossless opaque replacements. An erasure or a partial alpha
  * must be stored as it is. Build the difference in the old canvas. */
 static int
-blend_delta(const uint32_t *frame, uint32_t *before, int w, int h, Rect r, int resized)
+blend_delta(const uint32_t *frame, uint32_t *before, int w, int h, Rect r, int eighths)
 PROMISE(
-	needs(CANVAS(frame, w, h) && PART_OF(r, w, h))
+	needs(CANVAS(frame, w, h) && PART_OF(r, w, h) && eighths >= 1 && eighths <= 7)
 	needs(object(before, 4 * PRODUCT(h, w)))
 	writes(whole(before))
 )
 {
-	const uint32_t start = part_start(r, w, h);
 	int reused = 0;
-	/* Adding transparent black as a 257th color disables VP8L palette
-	 * coding. The palette of a GIF which is not resized may be full. */
-	if (!resized && palette_count((const uint8_t *) (frame + start), r.w, r.h, 4 * w, 255, 0) == 256)
-		return 0;
 	for (int y = 0; y < r.h; y++)
 	LOOP(
 		writes(y, reused, whole(before))
-		keeps(y >= 0 && y <= r.h && reused >= 0 && reused <= y << 13)
+		keeps(y >= 0 && y <= r.h && reused >= 0 && reused <= y << 14)
 		lessens(r.h - y)
 	)
 	{
 		const uint32_t at = line_start(r.y + y, h, w) + r.x;
-		const uint32_t *const src = frame + at;
-		uint32_t *const dst = before + at;
-		for (int x = 0; x < r.w; x++)
-		LOOP(
-			writes(x, reused, whole(before))
-			keeps(x >= 0 && x <= r.w && reused >= entered(reused) && reused <= entered(reused) + x)
-			lessens(r.w - x)
-		)
-		{
-			if (src[x] == dst[x]) {
-				reused += src[x] != 0;
-				dst[x] = 0;
-			}
-			else if (src[x] >> 24 == 255)
-				dst[x] = src[x];
-			else
-				return 0;
-		}
+		const int kept = keep_same(frame + at, before + at, r.w);
+		if (kept < 0)
+			return 0;
+		reused += kept;
 	}
-	return reused > r.w * r.h / 8;
+	return reused > r.w * r.h / 8 * eighths;
 }
 
 /* The canvas before the next frame has these pixels of the last one. */
@@ -1722,7 +1761,7 @@ PROMISE(
 /* ---- Movies ---- */
 
 /* The most pixels of a rectangle without losses in a lossy file */
-enum { MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, LEAST_RATE = 32, START_RATE = 77, MOST_LOST = 8 };
+enum { MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, WHOLE_WORK = 1 << 26, LEAST_RATE = 32, START_RATE = 77, MOST_LOST = 8 };
 #define ROOM(m) ((m)->room >= 0 && (m)->room <= MOST_EXACT && ((m)->room == 0 || ((m)->rate >= LEAST_RATE && (m)->rate <= 256)) && growing((m)->pixels, (m)->room, 4 * (m)->room))
 
 /* In promises: what is true between two calls. All buffers belong to the
@@ -2448,18 +2487,18 @@ PROMISE(
 	return work;
 }
 
-/* The same for all rows of a part, from `first` on. Every fourth row stands for the others in a large one. Returns
- * -1 if it's more than `most`. */
+/* The same for all rows of a part, from `first` on. Every fourth row stands for the others in a large one, unless
+ * they all have to count (`each`). Returns -1 if it's more than `most`. */
 static int
-work_of(const uint32_t *frame, int w, int h, Rect r, int first, const uint16_t *marks, int most)
+work_of(const uint32_t *frame, int w, int h, Rect r, int first, const uint16_t *marks, int each, int most)
 PROMISE(
 	needs(CANVAS(frame, w, h) && MARKED_PART(r, w, h) && (missing(marks) || MARKED(marks, w, h)) && first >= r.y && first <= r.y + 1)
-	needs(most >= 0 && most <= MOST_WORK)
+	needs(most >= 0 && most <= WHOLE_WORK)
 	writes()
 	gives(returned >= -1 && returned <= most)
 )
 {
-	const int words = MARK_WORDS(w), start = r.x >> 4, end = start + (r.w >> 4), step = r.h >= 32 ? 4 : 1;
+	const int words = MARK_WORDS(w), start = r.x >> 4, end = start + (r.w >> 4), step = !each && r.h >= 32 ? 4 : 1;
 	int work = 0;
 	/* The first row costs more than others, so it doesn't stand for them. */
 	for (int y = first + (step > 1); y < r.y + r.h; y += step)
@@ -2472,6 +2511,42 @@ PROMISE(
 			return -1;
 	}
 	return step * work;
+}
+
+/* Is a frame with 256 colors or more smaller if it only has the difference to the last canvas? With all of its pixels,
+ * it would need about `expected` bytes. Transparent pixels are one color more, so there is no palette any more. They also
+ * spoil what the encoder can guess from the pixels around. So each unit of work may need 3 / 2 of the bytes that it needs
+ * in the whole frame, or of START_RATE / 256 if that is more. */
+static int
+less_work(const uint32_t *frame, const uint32_t *difference, int w, int h, Rect changed, uint32_t expected)
+PROMISE(
+	needs(CANVAS(frame, w, h) && CANVAS(difference, w, h) && PART_OF(changed, w, h) && expected <= MOST_BUFFER)
+	writes()
+)
+{
+	const Rect r = marked_part(changed, w, h);
+	const int all = work_of(frame, w, h, r, r.y, NULL, 1, WHOLE_WORK);
+	if (all <= 0)
+		return 0;
+	const uint32_t least = (uint32_t) ((uint64_t) all * START_RATE / 256), bytes = expected > least ? expected : least;
+	const uint64_t most = (uint64_t) all * expected * 2 / (3 * (uint64_t) bytes + 1);
+	return work_of(difference, w, h, r, r.y, NULL, 1, most < WHOLE_WORK ? (int) most : WHOLE_WORK) >= 0;
+}
+
+/* What a frame with all pixels of this part would need, if they are like those of the last one */
+static uint32_t
+expected_bytes(const Movie *m, Rect r)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && VP8L_SIDES(r.w, r.h))
+	writes()
+	gives(returned <= MOST_BUFFER)
+)
+{
+	/* A chunk begins with about 40 bytes that don't depend on the pixels. */
+	if (m->whole_area <= 0 || m->whole_bytes <= 40 || m->whole_bytes > MOST_BUFFER)
+		return 0;
+	const uint64_t bytes = (uint64_t) (m->whole_bytes - 40) * product(r.h, r.w) / (unsigned) m->whole_area;
+	return bytes < MOST_BUFFER ? (uint32_t) bytes : MOST_BUFFER;
 }
 
 /* Store 16 pixels, but zeros for those without a mark and those with less alpha than in `least`. The bits that the
@@ -2539,7 +2614,7 @@ PROMISE(
 	gives(returned >= -1 && returned <= most)
 )
 {
-	const int work = work_of(frame, w, h, r, first, marks, most);
+	const int work = work_of(frame, w, h, r, first, marks, 0, most);
 	return work >= 0 && copy_changed(frame, w, h, r, first, marks, out) ? work : -1;
 }
 
@@ -2731,8 +2806,11 @@ PROMISE(
 		}
 	}
 	p->q.rect = r;
-	if (!first && m->config.lossless) {
-		if (m->remembers && blend_delta((const uint32_t *) img->frame, m->before, w, h, r, img->resized))
+	if (!first && m->config.lossless && m->remembers) {
+		const uint32_t *const now = (const uint32_t *) img->frame;
+		/* It stops counting at 256. After resizing, there is usually no palette to lose. */
+		const int many = !img->resized && palette_count((const uint8_t *) (now + part_start(r, w, h)), r.w, r.h, 4 * w, 255, 0) == 256;
+		if (blend_delta(now, m->before, w, h, r, many ? 3 : 1) && (!many || less_work(now, m->before, w, h, r, expected_bytes(m, r))))
 			p->from = DIFFERENCE;
 	}
 	p->q.blend = p->hides || p->from != ALL_PIXELS;
@@ -2763,6 +2841,10 @@ PROMISE(
 	int stride;
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
 	const int status = add_lossless(m, m->vp8l, p->q, pixels, stride);
+	if (!status && p->from == ALL_PIXELS && p->q.same == PICTURE) {
+		m->whole_bytes = m->coded.size;
+		m->whole_area = product(p->q.rect.h, p->q.rect.w);
+	}
 	check_movie(m);
 	return status;
 }

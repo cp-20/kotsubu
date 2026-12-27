@@ -127,7 +127,7 @@ const choices = [
     'webp-choice.c': 'weights sum_of_four code_bits is_like_left survey_row level_bits square_bits fill_square square_seen part light red_or_blue '
       + 'green light_bits place_bits places_bits guess_lossy',
   }],
-  ['An estimate of whether to try a frame without losses, too. Tests cover both encoders.', {
+  ['An estimate of whether to try a frame without losses, too, or only the pixels that change. Tests cover all of these ways.', {
     'webp.c': 'unlike edges_of row_work',
   }],
 ];

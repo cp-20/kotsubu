@@ -686,6 +686,12 @@ webp_visible(uint8_t *out, const uint32_t *pixels, int hidden)
 }
 
 PROVE int
+webp_same(const uint32_t *src, uint32_t *dst, int n)
+{
+	return keep_same(src, dst, n);
+}
+
+PROVE int
 webp_changed(const uint32_t *frame, int w, int h, int x, int y, int columns, int rows, int first, const uint16_t *marks, uint32_t *out)
 {
 	return copy_changed(frame, w, h, (Rect) { x, y, columns, rows }, first, marks, out);

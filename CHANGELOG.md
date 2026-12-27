@@ -58,6 +58,11 @@
   if they have much detail. The encoder took a table of their colors too often.
 - Lossless WebP animations whose large first frame repeats a pattern can be hundreds
   of times smaller. This frame is searched like a still picture then.
+- Lossless WebP animations with 256 colors or more in a frame are smaller at their own
+  size: pixels that don't change are only stored again if that takes fewer bytes.
+  Before, this was only so with fewer colors, or after resizing. Of 31 GIF recordings,
+  6 get smaller, up to 79 %, and all of them together 16 %. None of 108 animations
+  gets larger. GIF files take less time, also with fewer colors.
 - A drawing or screenshot as WebP loses nothing any more if that takes about as
   few bytes, at each quality and with any number of colors. Before, that needed
   at most 64 colors and quality 90, also if it took many more bytes.

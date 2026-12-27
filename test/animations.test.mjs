@@ -114,6 +114,31 @@ test("the last column and the last row change like all others", async () => {
     }
 });
 
+// With 256 colors or more, a frame without losses keeps the pixels that stay, too, if it gets smaller like that. The encoder learns in
+// the middle of it whether a new pixel isn't opaque. Then the frame needs all pixels, and the next one has to know what is on the screen.
+test("pixels stay in frames with many colors", async () => {
+    const some = random(11), color = alpha => (alpha << 24 | some(1 << 24)) >>> 0;
+    for (let w = 1; w <= 41; w++) {
+        const h = 1 + some(40), n = w * h, canvas = Uint32Array.from({ length: n }, () => color(255)), shown = [], soft = w % 3;
+        for (let k = 0; k < 7; k++) {
+            if (k) for (let i = 0; i < n; i++) if (some(10) < k % 4) canvas[i] = color(255);
+            // Colors that are almost the same, and at the end of a row a pixel that isn't opaque
+            const near = some(n);
+            if (canvas[near]) canvas[near] ^= 1;
+            if (soft && k % 3 === 2) canvas[n - 1 - w * some(h)] = soft === 1 ? 0 : color(128);
+            shown.push(Buffer.from(canvas.slice().buffer));
+        }
+        const rows = pixels => Buffer.concat(Array.from({ length: h }, (_, y) => Buffer.concat([Buffer.alloc(1), pixels.subarray(4 * w * y, 4 * w * (y + 1))])));
+        const file = apngOf(w, h, { frames: shown.map(pixels => ({ x: 0, y: 0, w, h, rows: rows(pixels), delay: 1, unit: 10, gone: 0, blend: 0 })) });
+        const { data } = await convert(file, { format: "webp", quality: 100 });
+        (await screens(data)).forEach((screen, k) => assert(shown[k].equals(screen), `${w} × ${h}: screen ${k} is wrong`));
+        if (!soft && n >= 600) {
+            const out = Buffer.from(data), first = out.indexOf("ANMF"), next = out.indexOf("ANMF", first + 4), sizes = [first, next].map(at => out.readUInt32LE(at + 4));
+            assert(sizes[1] < sizes[0] / 2, `${w} × ${h}: a frame with a tenth of the pixels takes ${sizes[1]} bytes, and all of them ${sizes[0]}`);
+        }
+    }
+});
+
 // A frame of this kind for a rectangle, and a few more pixels around it for the colors that a change reaches
 function assertStored([x, y, w, h, kind], [left, top, columns, rows], wanted) {
     const text = `${kind} at ${x},${y} ${w}x${h} for ${left},${top} ${columns}x${rows}`;

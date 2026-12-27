@@ -3131,6 +3131,22 @@ proof("WEBP", [[0], [6], [9], [15]], function* webp_visible(execute, hidden) {
     }
 });
 
+// Pixels that are the same as in the last canvas are cleared there, and the new ones are stored. The result is how many of
+// the former aren't zero, or -1 if a new one isn't opaque.
+proof("WEBP", [[1], [3], [4], [7], [9]], function* webp_same(execute, n) {
+    const prepare = m => {
+        m.now = samples(m, "x", IN, n, 32);
+        m.last = samples(m, "y", ABOVE, n, 32);
+        return [IN, ABOVE, n];
+    };
+    for (const m of execute(prepare)) {
+        const same = zip(m.now, m.last).map(([x, y]) => x.eq(y));
+        yield* zip(m.read(ABOVE, n, 32), m.now).map(([out, x], i) => [out, If(same[i], word(0), x)]);
+        const fine = And(m.now.map((x, i) => Or(same[i], Extract(31, 24, x).eq(255))));
+        yield [m.returned, If(fine, Sum(m.now.map((x, i) => If(And(same[i], Not(x.eq(0))), word(1), word(0)))), word(-1))];
+    }
+});
+
 // The pixels of a frame without losses are those with a mark, or all of them without marks. The others are zero, and so are
 // those without alpha and what is above the first row. The result is zero if a pixel with a mark isn't opaque. Then nobody needs the
 // pixels. The part begins in row `top` of the frame, and rows can follow behind it.

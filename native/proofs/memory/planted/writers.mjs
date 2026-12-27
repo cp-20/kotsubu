@@ -69,6 +69,8 @@ export default [
     ["the range of a narrow tile is that of a whole one", "vp8l-any.c", "predict_and_count", "note_range(band + x, w, rows, cols,", "note_range(band + x, w, rows, TILE,", calls("note_range")],
     ["a low row of tiles is counted from behind its last row", "vp8l-any.c", "predict_and_count", "start < rows ? start : 0", "start", calls("count_rows")],
     ["a probability can be 0", "vp8/encoder.c", "nearest_probability", "return p < 1 ? 1 : p < 255", "return p < 255", value],
+    ["a pixel stays the same that is only similar", "webp.c", "keep_same", "const int same = now == dst[x];", "const int same = (now ^ dst[x]) < 2;", keeps],
+    ["the pixels behind the last full vector aren't compared", "webp.c", "keep_same", "return opaque ?", "for (int i = 0; i < n % 4; i++) dst[n - 1 - i] = 0;\n\treturn opaque ?", value],
     ["the look at a first frame takes bytes for pixels", "webp.c", "add_lossless", "vp8l_repeats((const uint32_t *) pixels, stride / 4, w, h)", "vp8l_repeats((const uint32_t *) pixels, stride, w, h)", calls("vp8l_repeats")],
     ["a sample whose last band starts behind the rows", "png-writer.c", "take_band", "(w->from.h - rows) / (2 * bands)", "w->from.h / (2 * bands)"],
     ["a sample that takes pixels behind the end of a row", "png-writer.c", "take_band", "(w->from.w - width) / (2 * bands)", "w->from.w / (2 * bands)", "memcpy source region readable"],

@@ -1735,8 +1735,7 @@ webp.c
     add_rgb_profile copy: 65536
     begin copy 1: 0.5 result + 65536
     begin copy 2: 65536
-    blend_delta 1: 0.125 result + 65536
-    blend_delta 2: 4 result + 65536
+    blend_delta: 0.125 result + 65536
     clear_colors: 8 result + 65536
     copy_alpha 1: 0.25 result + 256 frames + 65536
     copy_alpha 2: 0.25 result + 16384 frames + 65536
@@ -1762,6 +1761,8 @@ webp.c
     is_opaque 1: 0.25 result + 65536
     is_opaque 2: 0.25 result + 65536
     is_opaque 3: 2 result + 65536
+    keep_same 1: 1 result + 65536
+    keep_same 2: 1 result + 65536
     keep_unchanged copy: 0.00390625 result + 65536
     leave_frame copy: 65536
     load_word copy: 1 result + 65536

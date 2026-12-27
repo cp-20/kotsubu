@@ -42,11 +42,12 @@ for (const [w, h, x, y] of [[2, 1, 0, 0], [33, 18, 16, 0], [40, 40, 7, 9]]) {
 }
 // A hole in the last frame begins again with pixels, after planes for the others.
 files.push(["late", gifOf(20, 17, colors, [1, 2, 3, 4].map(k => ({ x: 0, y: 0, w: 20, h: 17, delay: 10, gone: k === 3 ? 2 : 1, none: k === 4 ? 7 : undefined, indices: Array.from({ length: 340 }, (_, i) => (i + k * (i % 3)) % 9) }))), true]);
-// Only the first and the last pixel change. A careful attempt has to remember all of the last canvas for a moment to see that.
-{
-    const w = 48, h = 48, first = Buffer.from(Array.from({ length: w * h }, () => [...colors[random.some(200)], 255]).flat());
+// Only the first and the last pixel change, in a picture with a palette and in one with too many colors. A careful attempt has to
+// remember all of the last canvas for a moment to see that.
+for (const [name, color] of [["same", () => colors[random.some(200)]], ["sameMany", () => [random.some(256), random.some(256), random.some(256)]]]) {
+    const w = 48, h = 48, first = Buffer.from(Array.from({ length: w * h }, () => [...color(), 255]).flat());
     const frames = [0, 1, 2].map(k => { const pixels = Buffer.from(first); for (const at of [0, w * h - 1]) pixels.fill(80 * k, 4 * at, 4 * at + 3); return { x: 0, y: 0, w, h, pixels, delay: 1, unit: 10, gone: 0, blend: 0 }; });
-    files.push(["same", pngFile({ w, h, frames, plays: 0 }), true]);
+    files.push([name, pngFile({ w, h, frames, plays: 0 }), true]);
 }
 // A frame with more than 2^19 visible pixels is coded alone, and stored with all of its pixels if there is no memory for that. The second one
 // has much more detail, so the encoder needs new memory for it. A part in the middle stays, where some pixels are half transparent, but none next to a change. If they
@@ -115,7 +116,7 @@ for (const [kind, input, moving] of files) {
         const options = { format, quality, ...width && { width } }, name = `${kind}, ${JSON.stringify(options)}`, seen = new Set();
         const usual = await attempt(input, options), careful = await attempt(input, options, -1);
         if (usual.code || careful.code || careful.instances.length !== 2) { found.push(`${name}: ${usual.code ?? careful.code ?? "one attempt is enough without any memory"}`); continue; }
-        if (kind === "same" && format === "webp" && quality === 100 && careful.data.length > 1.2 * usual.data.length) found.push(`${name}: ${careful.data.length} bytes without any memory in the first attempt, instead of ${usual.data.length}`);
+        if (kind.startsWith("same") && format === "webp" && quality === 100 && careful.data.length > 1.2 * usual.data.length) found.push(`${name}: ${careful.data.length} bytes without any memory in the first attempt, instead of ${usual.data.length}`);
         const lossy = format !== "png" && quality < 100, right = await look(usual.data), exact = lossy && await look((await convert(input, { ...options, format: "webp", quality: 100 })).data);
         // The usual result can be without losses by chance, if that is smaller. Then another one still may have them.
         const most = lossy && 4 + 1.5 * Math.max(distance(exact.pixels, right.pixels), distance(exact.pixels, (await look(careful.data)).pixels));
