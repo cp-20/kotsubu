@@ -33,11 +33,18 @@ chunk_type(const uint8_t *chunk)
 	return big32(chunk + 4);
 }
 
+/* png-chunks.c also promises where it ends. */
+#ifndef TURN_WRITES
+#define TURN_WRITES
+#define TURN_ENDS_AS(gives, returned)
+#endif
+
 /* The orientation from the first eXIf chunk of a file, or 0. It may
  * follow the image data. */
 int png_orientation(const uint8_t *data, size_t size)
 PROMISE(
 	needs(size <= 1 << 28 && object(data, size))
-	writes()
+	writes(TURN_WRITES)
 	gives(returned >= 0 && returned <= 8)
+	TURN_ENDS_AS(gives, returned)
 );

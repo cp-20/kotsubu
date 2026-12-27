@@ -808,7 +808,6 @@ png-reader.c
     next_pass: 65536
     pair_up: 65536 ?
     png_read_profile copy: 65536
-    png_reader_new copy: 256 frames + 65536
     predict: 4 pixels + 65536
     predict_pixels: 2 pixels + 65536
     profile_data: 65536
@@ -823,6 +822,7 @@ png-reader.c
     read_transparency 1: 65536
     read_transparency 2: 65536 ?
     read_transparency copy: 65536 ?
+    reader_new copy: 256 frames + 65536
     resize_last_pass: 65536
     row_behind: 0.0625 bytes + 65536
     row_below: 1 pixels + 65536

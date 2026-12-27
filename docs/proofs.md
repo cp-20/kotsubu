@@ -104,8 +104,8 @@ coefficients in JPEG files, and levels in WebP files.
   [`learned_shows`](../native/proofs/Spec/PngInfoSame.lean). CBMC compares the
   reader with [png-info.h](../native/proofs/memory/png-info.h), and proves which
   chunks it refuses. An animation goes on to another reader.
-- **Compressed data.** The chunks give the stream of the definition, however the file
-  is cut ([`from_file`](../native/proofs/Spec/PngOffered.lean),
+- **Compressed data.** The chunks give the stream of the definition
+  ([`from_file`](../native/proofs/Spec/PngOffered.lean),
   [`from_stream`](../native/proofs/Spec/PngInflated.lean)). CBMC proves that each
   call of `zlib_read()` gets the next part or the same one again, and that the window
   has the last 32 KiB.
@@ -131,14 +131,22 @@ coefficients in JPEG files, and levels in WebP files.
   [A test](../native/test/readers/png.mjs) compares all entries with the definition for the
   gammas 1/2.2 and 1.0, and for the smallest and the largest one that the reader uses. With an
   sRGB chunk, the reader ignores the gamma.
+- **The orientation and the end of the file.** Lean:
+  [`ends_statement`](../native/proofs/Spec/PngEndsSame.lean), for files up to 8 MiB. If the
+  image data has all rows, the reader finds no reason to refuse a chunk, and gets to the
+  last one. The orientation is that of the definition, whether its chunk comes before or
+  behind the image data. CBMC compares each step with
+  [exif-says.h](../native/proofs/memory/exif-says.h) and
+  [png-info.h](../native/proofs/memory/png-info.h), and Lean shows that these are the steps
+  of the statement ([`turn_said`](../native/proofs/Spec/ExifSame.lean),
+  [`answer_said`](../native/proofs/Spec/ExifSame.lean)).
 - **Not a part of this:** a change of the size.
 - **Refused files.** CBMC proves that the reader only refuses a file for one of these
   reasons: a chunk in front of the image data has a mistake, or the file is an animation.
   The picture or the result is above the [limits](api.md#resource-bounds), or a request for
   memory fails. A chunk has more than 8 MiB. The decompressor finds a mistake or an end
   before the last row. The file ends before its last chunk, or other chunks begin before the
-  image data is complete. While a file still arrives, an orientation behind the image data
-  is refused, too.
+  image data is complete.
 
 ### Deflate data
 

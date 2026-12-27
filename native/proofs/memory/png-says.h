@@ -25,7 +25,7 @@ typedef struct {
 
 /* Any byte of the decompressed data, and any one of a row. They have no anything(): with that,
  * prove.mjs would choose the way for large tables. It is slower here, and CBMC fails with it in
- * png_reader_push(). */
+ * read_png(). */
 extern int any_png_byte, any_png_place;
 /* Whether the reader knows the chunk where it is, see CLOSED in contracts.h */
 static _Bool chunk_say;

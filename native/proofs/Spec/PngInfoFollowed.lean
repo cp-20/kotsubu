@@ -113,6 +113,14 @@ def pngInfoProfile (any : Any) (s : State) (color : Int) (start : Nat → Nat) (
     let parts : Nat := ((((((((16777216 * (start 128)) % 2 ^ 32) + ((65536 * (start 129)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (start 130)) % 2 ^ 32)) % 2 ^ 32) + (start 131)) % 2 ^ 32)
     (((((decide (had ≤ size)) && (space == ((if (color != 0) then 1380401696 else 1196573017) : Nat))) && (((((((((16777216 * (start 36)) % 2 ^ 32) + ((65536 * (start 37)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (start 38)) % 2 ^ 32)) % 2 ^ 32) + (start 39)) % 2 ^ 32) == 1633907568)) && (decide (parts ≤ (((size + (2 ^ 32 - 132)) % 2 ^ 32) / 12)))).toNat : Int)
 
+/-- png_info_look() -/
+def pngInfoLook (any : Any) (s : State) (chunk : Nat → Nat) (there : Nat) : Int :=
+  ((if (((decide (there < 12)) || (decide (((((((((16777216 * (chunk 0)) % 2 ^ 32) + ((65536 * (chunk 1)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 2)) % 2 ^ 32)) % 2 ^ 32) + (chunk 3)) % 2 ^ 32) > ((there + (2 ^ 32 - 12)) % 2 ^ 32)))) || (((((((((16777216 * (chunk 4)) % 2 ^ 32) + ((65536 * (chunk 5)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 6)) % 2 ^ 32)) % 2 ^ 32) + (chunk 7)) % 2 ^ 32) == 1229278788)) then 1 else ((if (((((((((16777216 * (chunk 4)) % 2 ^ 32) + ((65536 * (chunk 5)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 6)) % 2 ^ 32)) % 2 ^ 32) + (chunk 7)) % 2 ^ 32) == 1700284774) then 2 else 0) : Int)) : Int)
+
+/-- png_info_answer() -/
+def pngInfoAnswer (any : Any) (s : State) (chunk : Nat → Nat) (there : Nat) (rows : Nat) (broken : Nat) : Int :=
+  ((if (((decide (there < 12)) || (decide (((((((((16777216 * (chunk 0)) % 2 ^ 32) + ((65536 * (chunk 1)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 2)) % 2 ^ 32)) % 2 ^ 32) + (chunk 3)) % 2 ^ 32) > 8388608))) || (decide (((((((((16777216 * (chunk 0)) % 2 ^ 32) + ((65536 * (chunk 1)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 2)) % 2 ^ 32)) % 2 ^ 32) + (chunk 3)) % 2 ^ 32) > ((there + (2 ^ 32 - 12)) % 2 ^ 32)))) then 422 else ((if (((((((((16777216 * (chunk 4)) % 2 ^ 32) + ((65536 * (chunk 5)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 6)) % 2 ^ 32)) % 2 ^ 32) + (chunk 7)) % 2 ^ 32) == 1229209940) then ((if (broken != 0) then 422 else (-1)) : Int) else ((if (!(rows != 0)) then 422 else ((if (((((((((16777216 * (chunk 4)) % 2 ^ 32) + ((65536 * (chunk 5)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 6)) % 2 ^ 32)) % 2 ^ 32) + (chunk 7)) % 2 ^ 32) == 1229278788) then 0 else (-1)) : Int)) : Int)) : Int)) : Int)
+
 /-- png_info_ends() -/
 def pngInfoEnds (any : Any) (s : State) (now : PngKnown) : Int :=
   ((if ((now.type == 3) && (!(now.entries != 0))) then 422 else ((if ((now.moving != 0) && (!(now.framed != 0))) then 416 else 0) : Int)) : Int)

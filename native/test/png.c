@@ -1,5 +1,5 @@
 /* png-reader.c against libpng: random files with every type of pixel, some
- * of them damaged, at once and as streams */
+ * of them damaged */
 #include <math.h>
 #include <png.h>
 #include <zlib.h>
@@ -195,27 +195,17 @@ typedef struct {
 	size_t size;
 } File;
 
-/* Give a file to the reader, at once or in parts. */
+/* Give a copy of a file to the reader. Nothing is behind it. */
 static int
-decode(Image *img, const File *f, int stream)
+decode(Image *img, const File *f)
 {
-	PngReader *const reader = png_reader_new();
-	size_t have = stream ? 8 : 0;
-	int status = PNG_MORE;
-	/* The data moves when more arrives, and nothing is behind it. */
-	while (status == PNG_MORE && have < f->size) {
-		const size_t left = f->size - have, more = !stream ? left : 1 + some(some(3) ? left / 4 + 2 : 40);
-		have += more < left ? more : left;
-		free(img->src);
-		img->src = malloc(have);
-		memcpy(img->src, f->data, have);
-		img->len = have;
-		status = png_reader_push(reader, img, !stream);
-	}
-	png_reader_free(reader);
+	img->src = malloc(f->size);
+	memcpy(img->src, f->data, f->size);
+	img->len = f->size;
+	const int status = read_png(img);
 	runs++;
 	accepted += !status;
-	return status == PNG_MORE ? 422 : status;
+	return status;
 }
 
 static void
@@ -229,10 +219,10 @@ release(Image *img)
 }
 
 static void
-compare(const char *name, const File *f, const Reference *r, int stream, int resized)
+compare(const char *name, const File *f, const Reference *r, int resized)
 {
 	Image img = { .resized = resized };
-	const int status = decode(&img, f, stream);
+	const int status = decode(&img, f);
 	if (status != r->status)
 		fail("%s: status %d, libpng %d", name, status, r->status);
 	else if (!status) {
@@ -256,8 +246,8 @@ static void
 check(const char *name, const File *f)
 {
 	Reference r = reference(f->data, f->size);
-	for (int i = 0; i < 4; i++)
-		compare(name, f, &r, i & 1, i >> 1);
+	for (int resized = 0; resized < 2; resized++)
+		compare(name, f, &r, resized);
 	free(r.pixels);
 }
 
@@ -266,9 +256,9 @@ check(const char *name, const File *f)
 static void
 check_damaged(const File *f)
 {
-	for (int i = 0; i < 4; i++) {
-		Image img = { .resized = i >> 1 };
-		decode(&img, f, i & 1);
+	for (int resized = 0; resized < 2; resized++) {
+		Image img = { .resized = resized };
+		decode(&img, f);
 		release(&img);
 	}
 }
@@ -535,21 +525,19 @@ end(File f, int more)
 static void
 expect(const char *name, File f, int status, File other)
 {
-	for (int stream = 0; stream < 2; stream++) {
-		Image a = { 0 }, b = { 0 };
-		const int got = decode(&a, &f, stream);
-		const int turned = a.transpose, see_through = transparent;
-		if (decode(&b, &other, 0))
-			fail("%s: the usual file is wrong", name);
-		else if (got != status)
-			fail("%s: status %d instead of %d", name, got, status);
-		else if (!got && (memcmp(a.frame, b.frame, 4 * W * H) || turned != b.transpose || see_through != transparent))
-			fail("%s: another picture", name);
-		else if (!got && a.profile.size != b.profile.size)
-			fail("%s: a profile of %zu bytes instead of %zu", name, a.profile.size, b.profile.size);
-		release(&a);
-		release(&b);
-	}
+	Image a = { 0 }, b = { 0 };
+	const int got = decode(&a, &f);
+	const int turned = a.transpose, see_through = transparent;
+	if (decode(&b, &other))
+		fail("%s: the usual file is wrong", name);
+	else if (got != status)
+		fail("%s: status %d instead of %d", name, got, status);
+	else if (!got && (memcmp(a.frame, b.frame, 4 * W * H) || turned != b.transpose || see_through != transparent))
+		fail("%s: another picture", name);
+	else if (!got && a.profile.size != b.profile.size)
+		fail("%s: a profile of %zu bytes instead of %zu", name, a.profile.size, b.profile.size);
+	release(&a);
+	release(&b);
 	free(f.data);
 	free(other.data);
 }
@@ -691,42 +679,26 @@ check_damaged_profiles(void)
 	}
 }
 
-/* All readers share the levels for a gamma value. So two files that arrive at the same time
- * have to get the right ones again and again. */
+/* All readers share the levels for a gamma value. So each one has to get the right ones, whatever
+ * the picture before has left there. */
 static void
-check_two_readers(void)
+check_gammas_in_turn(void)
 {
 	static const struct { uint32_t gamma; int type, depth; } kinds[] = {
 		{ 0, 2, 8 }, { 100000, 2, 8 }, { 100000, 2, 16 }, { 20000, 2, 8 }, { 20000, 0, 16 }, { 1000, 6, 16 }, { 30000, 0, 4 },
 	};
 	const int count = sizeof(kinds) / sizeof(*kinds);
-	for (int i = 0; i < count * count; i++) {
-		File f[2];
-		Image img[2] = { 0 };
-		PngReader *reader[2];
-		int status[2] = { PNG_MORE, PNG_MORE };
-		for (int k = 0; k < 2; k++) {
-			const int j = k ? i / count : i % count;
-			const File head = start(kinds[j].type, kinds[j].depth);
-			f[k] = end(kinds[j].gamma ? with_gamma(head, kinds[j].gamma) : head, 0);
-			reader[k] = png_reader_new();
-		}
-		for (size_t have = 8; status[0] == PNG_MORE || status[1] == PNG_MORE; have += 5)
-			for (int k = 0; k < 2; k++) {
-				if (status[k] != PNG_MORE)
-					continue;
-				img[k].src = f[k].data;
-				img[k].len = have < f[k].size ? have : f[k].size;
-				status[k] = png_reader_push(reader[k], &img[k], have >= f[k].size);
-			}
-		for (int k = 0; k < 2; k++) {
-			Reference r = reference(f[k].data, f[k].size);
-			if (status[k] || memcmp(img[k].frame, r.pixels, 4 * W * H))
-				fail("two readers at the same time, %d: the picture %d is wrong", i, k);
-			free(r.pixels);
-			png_reader_free(reader[k]);
-			release(&img[k]);
-		}
+	for (int i = 0; i < 2 * count * count; i++) {
+		const int j = i & 1 ? i / 2 / count : i / 2 % count;
+		const File head = start(kinds[j].type, kinds[j].depth);
+		const File f = end(kinds[j].gamma ? with_gamma(head, kinds[j].gamma) : head, 0);
+		Image img = { 0 };
+		Reference r = reference(f.data, f.size);
+		if (decode(&img, &f) || memcmp(img.frame, r.pixels, 4 * W * H))
+			fail("a picture with another gamma before it, %d: wrong", i);
+		free(r.pixels);
+		free(f.data);
+		release(&img);
 	}
 }
 
@@ -787,7 +759,7 @@ check_all_samples(void)
 	put_chunk(&f, "IDAT", data, size);
 	put_chunk(&f, "IEND", NULL, 0);
 	Image img = { 0 };
-	if (decode(&img, &f, 0))
+	if (decode(&img, &f))
 		fail("all samples: not accepted");
 	else
 		for (int v = 0; v < 65536; v++) {
@@ -812,7 +784,7 @@ main(int argc, char **argv)
 	check_unusual_files();
 	check_damaged_profiles();
 	check_flat_rows();
-	check_two_readers();
+	check_gammas_in_turn();
 	check_all_samples();
 	for (int i = 0; i < n; i++) {
 		char name[100];

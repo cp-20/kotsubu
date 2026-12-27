@@ -466,7 +466,10 @@ typedef struct {
 	__CPROVER_assert(r_ == r && !checked, "first process the rows already received"); \
 	checked = 1; \
 	PngBatch batch_ = { 0 }; \
-	complete_rows(r_, &batch_); \
+	const int done_ = complete_rows(r_, &batch_); \
+	if (batch_.wrote && png_held >= 0 && png_held < (int) r->last + 4 * r->full_w) \
+		r->shown = r->pixels[png_held]; \
+	done_; \
 })
 #define PNG_HISTORY(reader) do { \
 	PngReader *const r_ = (reader); \
@@ -518,17 +521,21 @@ typedef struct {
 })
 
 /* The outer loops, including a suspension to empty the ring, must keep
- * the reader, cumulative input, filter and output frame together. */
-#define PNG_PART_ARGS(from_, size_, reader, data, length, final) \
+ * the reader, the file, filter and output frame together. */
+#define PNG_PART_ARGS(from_, size_, reader, data, length) \
 	PngReader *const r_ = (reader); \
 	const uint8_t *const data_ = (data); \
 	const size_t len_ = (length); \
-	const int end_ = (final); \
-	__CPROVER_assert(r_ == r && data_ == (from_) && len_ == (size_) && end_ == whole, \
-		"the same reader and cumulative file prefix")
+	__CPROVER_assert(r_ == r && data_ == (from_) && len_ == (size_), "the same reader and file")
 #define PNG_READ_INFO(...) ({ \
 	PNG_PART_ARGS(img->src, img->len, __VA_ARGS__); \
-	read_info(r_, data_, len_, end_); \
+	read_info(r_, data_, len_); \
+})
+#define PNG_TURN(from_, size_) ({ \
+	const uint8_t *const data_ = (from_); \
+	const size_t len_ = (size_); \
+	__CPROVER_assert(data_ == img->src && len_ == img->len, "look for the orientation in the whole file"); \
+	png_orientation(data_, len_); \
 })
 #define PNG_READER_STEP(call, reader) ({ \
 	PngReader *const r_ = (reader); \
@@ -551,16 +558,16 @@ typedef struct {
 #define PNG_READ_DATA(ring_, from_, size_, ...) ({ \
 	PNG_PART_ARGS(from_, size_, __VA_ARGS__); \
 	__CPROVER_assert(!!r->ring == (ring_), "use the selected delivery method"); \
-	read_image_data(r_, data_, len_, end_); \
+	read_image_data(r_, data_, len_); \
 })
 #define PNG_FILTER_ARGS(filter_, result_, state, dst) \
 	Filter *const f_ = (state); \
 	uint8_t *const frame_ = (dst); \
 	__CPROVER_assert(r->ring && f_ == (filter_) && frame_ == (result_), "the same ring, filter and frame")
-#define PNG_READ_RING(call, filter_, result_, from_, size_, reader, state, dest, data, length, final) ({ \
-	PNG_PART_ARGS(from_, size_, reader, data, length, final); \
+#define PNG_READ_RING(call, filter_, result_, from_, size_, reader, state, dest, data, length) ({ \
+	PNG_PART_ARGS(from_, size_, reader, data, length); \
 	PNG_FILTER_ARGS(filter_, result_, state, dest); \
-	call(r_, f_, frame_, data_, len_, end_); \
+	call(r_, f_, frame_, data_, len_); \
 })
 #define PNG_TAKE(reader, state, dest) do { \
 	PngReader *const r_ = (reader); \
@@ -569,13 +576,6 @@ typedef struct {
 	take_rows(r_, f_, frame_); \
 	taken = 1; \
 } while (0)
-#define PNG_PUSH(call, reader, image, final) ({ \
-	PngReader *const r_ = (reader); \
-	Image *const img_ = (image); \
-	const int end_ = (final); \
-	__CPROVER_assert(r_ == r && img_ == img && end_ == whole, "resume the image with the same reader"); \
-	call(r_, img_, end_); \
-})
 
 /* Places in a canvas, including the clamp used outside a valid image.
  * On the rows of put and take the offset never exceeds canvas_last. */

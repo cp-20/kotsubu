@@ -127,7 +127,6 @@ const CHANNELS = { [GRAY]: 1, [RGB]: 3, [PALETTE]: 1, [GRAY_ALPHA]: 2, [RGBA]: 4
 const DEPTHS = [[GRAY, [1, 2, 4, 8, 16]], [RGB, [8, 16]], [PALETTE, [1, 2, 4, 8]], [GRAY_ALPHA, [8, 16]], [RGBA, [8, 16]]];
 // Rows have so many bytes behind them which the reader may read and write
 const PNG_SLACK = 16;
-const PNG_MORE = 100; // There can be more image data.
 const PNG_HEADER = IN, PNG_COLORS = IN + 0x100, PNG_ALPHAS = IN + 0x800, PNG_LEVELS = IN + 0x1000, PNG_DEEP_LEVELS = 0x150000;
 // Instead of all tables for a gamma and samples with 16 bits. Both parts of a sample show that the code takes the level at
 // its place.
@@ -352,7 +351,7 @@ proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filter
                     ring ? resized : 0, !m.levels ? 0 : depth === 16 ? PNG_DEEP_LEVELS : PNG_LEVELS];
             };
             for (const m of execute(prepare)) {
-                yield [m.returned, PNG_MORE];
+                yield [m.returned, special === "waits" ? y : y + count];
                 if (special === "waits") continue;
                 let { above } = m;
                 for (const [i, filter] of filters.entries()) {

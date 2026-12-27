@@ -37,9 +37,26 @@ export default [
     ["wide rows are too large", file, "start_rows", "|| (r->interlaced && !r->canvas)) {", "|| (r->interlaced && !r->canvas) || r->full_w > 5000) {"],
     ["parts of the image data have at most 64 KB", file, "read_image_data", "if (n > CHUNK_LIMIT)\n", "if (n > CHUNK_LIMIT || (type == IDAT && n > 65536))\n"],
     ["a file without its last rows is complete", file, "read_image_data", "if (type != IDAT && r->left >= r->stride)\n", "if (type != IDAT && r->left >= r->stride && r->interlaced)\n"],
+    ["image data in several chunks changes a pixel that is there already", file, "read_pixels", "\t\tconst int status = complete_rows(r);\n", "\t\tif (r->y > 1 && !r->fed)\n\t\t\tr->pixels[0] ^= 1;\n\t\tconst int status = complete_rows(r);\n"],
     ["long image data can't fill the window", file, "read_pixels", "if (result == ZLIB_ERROR ||", "if (result == ZLIB_ERROR || (result == ZLIB_FULL && size > 4096) ||"],
+    ["files above 1 MB are too large", file, "read_png", "\tif (!r)\n\t\treturn 413;\n", "\tif (!r || img->len > 1 << 20)\n\t\treturn 413;\n"],
+
+    // The orientation, and the end of the file
+    ["any type of number is an orientation", "exif.c", "exif_orientation", " && read16(tag + 2, big) == 3 &&", " &&"],
+    ["an orientation above 8 stays", "exif.c", "exif_orientation", "value >= 1 && value <= 8 ? value : 1;", "value ? value & 15 : 1;"],
+    ["the directory is always at the start", "exif.c", "exif_orientation", "start = read32(data + 4, big);", "start = 8;"],
+    ["only the first 100 entries can have the orientation", "exif.c", "exif_orientation", "i < count && length - at >= 12;", "i < count && i < 100 && length - at >= 12;"],
+    ["an orientation behind the end of the file counts", "png-chunks.c", "png_orientation", " && chunk_type(data + at) != IEND)", ")"],
+    ["the checksum belongs to the orientation", "png-chunks.c", "png_orientation", "n - EMPTY_CHUNK)", "n - 8)"],
+    ["an orientation is only read in front of the other chunks", "png-chunks.c", "png_orientation", "\t\tat += n;\n", "\t\tat += n;\n\t\tif (at > 4096)\n\t\t\treturn 0;\n"],
+    ["the last chunk can lack its checksum", file, "read_image_data", "if (n + 4 > have)\n", "if (n + (type == IEND ? 0 : 4) > have)\n"],
+    ["a chunk behind the image data is damaged", file, "read_image_data", "if (type == IEND)\n", "if (type != IDAT && type != IEND)\n\t\t\treturn 422;\n\t\tif (type == IEND)\n"],
 
     // A row, and its pixels
+    ["the first row of a pass has the last one of the pass before above it", file, "begin_rows", "\tif (r->lines)\n\t\tmemset(", "\tif (r->lines && !r->pass)\n\t\tmemset("],
+    ["the bits behind the last pixel are zero in the row above", file, "paint_row", "\tif (r->keyed)\n\t\thide_samples(r, out);\n", "\tif (r->keyed)\n\t\thide_samples(r, out);\n\tif (r->depth < 8 && r->w * r->depth % 8)\n\t\t((uint8_t *) samples(r, r->newest + 1))[r->stride - 2] &= 0xff00 >> r->w * r->depth % 8;\n"],
+    ["only the upper byte of a transparent sample counts", file, "hide_samples", "if (first_bytes(line + at, step) == key)", "if (r->depth == 16 ? !((first_bytes(line + at, step) ^ key) & 0x00ff00ff00ff00ff) : first_bytes(line + at, step) == key)"],
+    ["a sample of 129 of 65,535 becomes 0", file, "nearest_levels", "wasm_i16x8_splat(127)", "wasm_i16x8_splat(126)"],
     ["Paeth prefers the pixel above if it's a tie", file, "guess_from", "wasm_v128_andnot(low, below), wasm_v128_andnot(high, above)", "wasm_v128_andnot(high, below), wasm_v128_andnot(low, above)"],
     ["the average is rounded up", file, "guess_from", "wasm_u16x8_shr(wasm_i16x8_add(left, up), 1)", "wasm_u8x16_avgr(left, up)"],
     ["the average of a gray pixel is rounded up", file, "predict", "guess = (a + b) >> 1;", "guess = (a + b + 1) >> 1;"],
@@ -70,8 +87,14 @@ export default [
     ["alpha is opaque although there are samples for it", file, "describe_rows", "r->type == GRAY_ALPHA || r->type == RGBA ? 0", "r->type == RGBA ? 0"],
 ];
 
-const program = "proofs/memory/png-info.h", rows = "proofs/memory/png-row.h";
+const program = "proofs/memory/png-info.h", rows = "proofs/memory/png-row.h", exif = "proofs/memory/exif-says.h";
 export const programs = [
+    ["the last chunk has no checksum", program, "Spec.ExifSame", "PNG_NUMBER(chunk, 0) > 8388608 || PNG_NUMBER(chunk, 0) > there - 12", "PNG_NUMBER(chunk, 0) > 8388608 || PNG_NUMBER(chunk, 0) > there - 8"],
+    ["the file can end before its last row", program, "Spec.ExifSame", ": !rows ? 422 :", ":"],
+    ["nothing ends the search for the orientation", program, "Spec.ExifSame", " || PNG_NUMBER(chunk, 4) == PNG_NAMED_IEND ? 1 :", " ? 1 :"],
+    ["the two orders of bytes are exchanged", exif, "Spec.ExifSame", "== 0x4d4d002a ? 1 :", "== 0x4d4d002a ? 2 :"],
+    ["an orientation above 8 stays", exif, "Spec.ExifSame", "value >= 1 && value <= 8 ?", "value >= 1 ?"],
+    ["several numbers are an orientation", exif, "Spec.ExifSame", " && exif_says_four(tag + 4, large) == 1 ?", " ?"],
     ["a type with three samples can have few bits", program, "Spec.PngInfoSame", "((type) == 0 || (type) == 3) && (", "((type) % 3 == 0) && ("],
     ["the green of a palette is its blue", program, "Spec.PngInfoSame", "256u * data[3 * PNG_COLOR + 1]", "256u * data[3 * PNG_COLOR + 2]"],
     ["a transparent level doesn't matter", program, "Spec.PngInfoSame", "png_info_level(now.depth, data[1]) ?", "256u ?"],

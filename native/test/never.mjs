@@ -213,7 +213,6 @@ export const TESTED = [
         "true: (i32.gt_u (i32.add (local.tee $ (i32.load (local.get $))) (i32.const 12)) (local.get $))",
         "true: (i32.gt_u (local.tee $ (i32.xor (i32.shr_u (i32.and (i32.xor (local.tee $ (i32.load align=1 * (i32.const 8388608))",
         "false: (i32.eq (local.tee $ (i32.xor (i32.shr_u (i32.and (i32.xor (local.tee $ (i32.load offset=4 * (i32.const 1229209940))",
-        "true: (i32.lt_u (local.tee $ (select (local.get $) (local.get $) (i32.lt_u (local.get $) (local.get $)))) (i32.load offset=4 (local.get $)))",
         "false: (i32.eq (local.tee $ (i32.load offset=4 (local.get $))) (local.get $))",
         "false: (i32.gt_u (i32.add (local.get $) (i32.const 4)) (local.get $))",
     ]],

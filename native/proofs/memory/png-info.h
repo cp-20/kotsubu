@@ -65,6 +65,9 @@ png_info_begin(const uint8_t *data)
 #define PNG_NAMED_GAMA PNG_NAME(103u, 65u, 77u, 65u)
 #define PNG_NAMED_ACTL PNG_NAME(97u, 99u, 84u, 76u)
 #define PNG_NAMED_FCTL PNG_NAME(102u, 99u, 84u, 76u)
+#define PNG_NAMED_EXIF PNG_NAME(101u, 88u, 73u, 102u)
+#define PNG_NAMED_IDAT PNG_NAME(73u, 68u, 65u, 84u)
+#define PNG_NAMED_IEND PNG_NAME(73u, 69u, 78u, 68u)
 
 /* An animation is something for another reader, unless its only frame is this picture. */
 static int
@@ -155,6 +158,23 @@ png_info_profile(int color, const uint8_t *start, uint32_t had)
 	const uint32_t size = PNG_NUMBER(start, 0), space = PNG_NUMBER(start, 16), parts = PNG_NUMBER(start, 128);
 	return had <= size && space == (color ? PNG_NAME(82u, 71u, 66u, 32u) : PNG_NAME(71u, 82u, 65u, 89u)) &&
 		PNG_NUMBER(start, 36) == PNG_NAME(97u, 99u, 115u, 112u) && parts <= (size - 132) / 12;
+}
+
+/* png_orientation() at a chunk, if there are so many bytes from it to the end of the file: 2 for the orientation, 1 if nothing else
+ * comes, or 0 if the next chunk follows */
+static int
+png_info_look(const uint8_t *chunk, uint32_t there)
+{
+	return there < 12 || PNG_NUMBER(chunk, 0) > there - 12 || PNG_NUMBER(chunk, 4) == PNG_NAMED_IEND ? 1 : PNG_NUMBER(chunk, 4) == PNG_NAMED_EXIF ? 2 : 0;
+}
+
+/* The status at a chunk from the first image data on, or -1 if the next one follows. `rows`: no row is missing. `broken`: the
+ * compressed data has a mistake, or ends too early. */
+static int
+png_info_answer(const uint8_t *chunk, uint32_t there, uint32_t rows, uint32_t broken)
+{
+	return there < 12 || PNG_NUMBER(chunk, 0) > 8388608 || PNG_NUMBER(chunk, 0) > there - 12 ? 422 :
+		PNG_NUMBER(chunk, 4) == PNG_NAMED_IDAT ? (broken ? 422 : -1) : !rows ? 422 : PNG_NUMBER(chunk, 4) == PNG_NAMED_IEND ? 0 : -1;
 }
 
 /* The status when the image data begins, or 0 */

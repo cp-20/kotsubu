@@ -10,6 +10,7 @@ static int shared_gamma, shared_largest;
 #undef PROFILE_TOLD
 #include "proofs/memory/png-profile.h"
 static PngProfileSays profile_says;
+#define PNG_WRITES , PNG_SHARED PROFILE_SAYS
 #endif
 #include "png-reader.h"
 #include <math.h>
@@ -42,16 +43,12 @@ static const uint8_t passes[LAST_PASS + 1][4] = {
 #ifdef CBMC
 /* The status at the last chunk that read_image_data() looks at, if it doesn't stop because a ring is full. Behind a
  * complete part of the image data, or another chunk without a mistake, it goes on. */
-#define PNG_DATA_STATUS(r, src, len, whole) ((r)->pos + 12 > (len) ? PNG_CUT(whole) : PNG_STATUS_AT(r, (src) + (r)->pos, (len) - (r)->pos - 8, whole))
-#define PNG_CUT(whole) ((whole) ? 422 : PNG_MORE)
-#define PNG_STATUS_AT(r, chunk, have, whole) (PNG_NUMBER(chunk, 0) > CHUNK_LIMIT ? 422 : \
-	PNG_NUMBER(chunk, 4) == IDAT && ((r)->broken || (r)->fed > (have) || (r)->fed > PNG_NUMBER(chunk, 0)) ? 422 : \
-	PNG_NUMBER(chunk, 0) > (have) - 4 ? PNG_CUT(whole) : \
-	PNG_NUMBER(chunk, 4) == IDAT ? -1 : (r)->left >= (r)->stride ? 422 : PNG_NUMBER(chunk, 4) == IEND ? 0 : \
-	PNG_NUMBER(chunk, 4) == EXIF && !(r)->orientation && !(whole) ? 415 : -1)
+#define PNG_DATA_STATUS(r, src, len) ((r)->pos + 12 > (len) ? 422 : PNG_STATUS_AT(r, (src) + (r)->pos, (len) - (r)->pos - 8))
+#define PNG_STATUS_AT(r, chunk, have) (PNG_NUMBER(chunk, 0) > CHUNK_LIMIT || (PNG_NUMBER(chunk, 4) == IDAT && (r)->broken) || PNG_NUMBER(chunk, 0) > (have) - 4 ? 422 : \
+	PNG_NUMBER(chunk, 4) == IDAT ? -1 : (r)->left >= (r)->stride ? 422 : PNG_NUMBER(chunk, 4) == IEND ? 0 : -1)
 /* Without a mistake in the file, only a lack of memory or a limit leads to an error, in front of the image data and there. */
 #define PNG_START_STATUS(r, img, status) ((status) == (r)->answer || (!(r)->answer && (status) == 413 && (heap_can_fail || PNG_TOO_LARGE(r, img))))
-#define PNG_READ_STATUS(r, img, whole, status) ((status) == PNG_DATA_STATUS(r, (img)->src, (img)->len, whole) || ((status) == 413 && heap_can_fail))
+#define PNG_READ_STATUS(r, img, status) ((status) == PNG_DATA_STATUS(r, (img)->src, (img)->len) || ((status) == 413 && heap_can_fail))
 #include "proofs/memory/png-rows.h"
 
 void
@@ -64,8 +61,14 @@ PROMISE(needs(i >= 0 && i < 7) writes())
 }
 #endif
 
-PngReader *
-png_reader_new(void)
+/* A reader for a new file */
+static PngReader *
+reader_new(void)
+PROMISE(
+	writes(heap)
+	gives(returned == NULL || (object(returned, sizeof(PngReader)) && PNG_NEW(returned)))
+	gives(returned != NULL || heap_can_fail)
+)
 {
 	PngReader *const r = calloc(1, sizeof(PngReader));
 	if (r)
@@ -98,19 +101,6 @@ PROMISE(
 	r->window = r->zeros = r->lines = r->pixels = r->canvas = NULL;
 }
 
-void
-png_reader_free(PngReader *r)
-{
-	if (r)
-		free_rows(r);
-	free(r);
-}
-
-int
-png_reader_rows(const PngReader *r)
-{
-	return r->y;
-}
 
 /* ---- Filters ---- */
 
@@ -2302,7 +2292,7 @@ PROMISE(
 	writes(r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
 	gives((returned == 422) == (r->broken != 0))
 	gives(PNG_FILLED(r) && PNG_GOES_ON(r, before))
-	gives(PNG_STREAM(r) && PNG_IDLE(r, before))
+	gives(PNG_STREAM(r) && PNG_SHOWN(r) && PNG_IDLE(r, before))
 	gives(returned || PNG_AWAIT(r))
 	gives(ZLIB_STATE(r->z) && PNG_WRITTEN(r))
 	gives(returned == 422 || before(r->left) < r->stride || PNG_IN_PART(r, size))
@@ -2316,7 +2306,7 @@ PROMISE(
 	LOOP(
 		writes(r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
 		keeps(!r->broken && PNG_FILLED(r) && r->fed <= size && PNG_GOES_ON(r, entered))
-		keeps(PNG_STREAM(r) && PNG_IDLE(r, entered))
+		keeps(PNG_STREAM(r) && PNG_SHOWN(r) && PNG_IDLE(r, entered))
 		keeps(r->fed == entered(r->fed) || r->fed == size)
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
 		keeps(ZLIB_STATE(r->z) && PNG_WRITTEN(r))
@@ -2366,8 +2356,8 @@ PROMISE(
 #define CHUNK_STATUS(chunk, n) (PNG_NUMBER(chunk, 4) == PNG_NAMED_ACTL && ((n) != 8 || PNG_NUMBER(chunk, 8) != 1) ? 416 : 0)
 #define IMAGE_STATUS(r) ((r)->type == PALETTE && !(r)->entries ? 422 : (r)->moving && !(r)->framed ? 416 : 0)
 /* What read_info() says at a chunk: more of it has to come, it's in the wrong place, or it has a status. */
-#define INFO_STATUS(r, chunk, there, whole) (PNG_LENGTH(chunk) > CHUNK_LIMIT || (PNG_NUMBER(chunk, 4) == IHDR) != ((r)->pos == 8) ? 422 : \
-	PNG_IS_DATA(chunk) ? IMAGE_STATUS(r) : PNG_LENGTH(chunk) > (there) - EMPTY_CHUNK ? (whole ? 422 : PNG_MORE) : \
+#define INFO_STATUS(r, chunk, there) (PNG_LENGTH(chunk) > CHUNK_LIMIT || (PNG_NUMBER(chunk, 4) == IHDR) != ((r)->pos == 8) ? 422 : \
+	PNG_IS_DATA(chunk) ? IMAGE_STATUS(r) : PNG_LENGTH(chunk) > (there) - EMPTY_CHUNK ? 422 : \
 	(r)->pos == 8 ? HEADER_STATUS((chunk) + 8, PNG_LENGTH(chunk)) : CHUNK_STATUS(chunk, PNG_LENGTH(chunk)))
 
 /* The gray with the number that a proof looks at */
@@ -2645,20 +2635,19 @@ PROMISE(
 	return 0;
 }
 
-/* In promises: a new reader has the sides from the first chunk of this file. */
+/* In promises: the reader has the sides from the first chunk of the file. */
 #define HAS_SIDES(r, src, len) ((len) >= 24 && (uint32_t) (r)->w == PNG_SIDE(src, 16) && (uint32_t) (r)->h == PNG_SIDE(src, 20))
 /* Returns 0 once image data follows which this can read. */
 static int
-read_info(PngReader *r, const uint8_t *src, size_t len, int whole)
+read_info(PngReader *r, const uint8_t *src, size_t len)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && len <= 1 << 28 && object(src, len))
-	needs(PNG_INFO(r) && PNG_TOLD(r))
+	needs(PNG_NEW(r))
 	writes(r->pos, PNG_INFO_CHANGES(r), r->answer)
-	gives(PNG_TOLD(r))
 	gives(PNG_INFO(r) && (returned || (r->pos > 8 && r->pos < len && (r->type != PALETTE || r->entries))))
 	gives(returned || (r->pos + 12 <= len && PNG_IS_DATA(src + r->pos)))
 	gives(returned == r->answer)
-	gives(before(r->pos) != 8 || r->pos == 8 || HAS_SIDES(r, src, len))
+	gives(r->pos == 8 || HAS_SIDES(r, src, len))
 	gives(returned != 413 || (len >= 24 && (PNG_SIDE(src, 16) > 8192 || PNG_SIDE(src, 20) > 8192)))
 )
 {
@@ -2666,7 +2655,7 @@ PROMISE(
 	LOOP(
 		writes(r->pos, PNG_INFO_CHANGES(r), r->answer)
 		keeps(PNG_INFO(r) && PNG_TOLD(r))
-		keeps(entered(r->pos) != 8 || r->pos == 8 || HAS_SIDES(r, src, len))
+		keeps(r->pos == 8 || HAS_SIDES(r, src, len))
 		lessens(len - r->pos)
 	)
 	{
@@ -2676,7 +2665,7 @@ PROMISE(
 		PNG_CHUNK();
 #endif
 #ifdef CBMC
-		r->answer = INFO_STATUS(r, start_, len - at_chunk, whole);
+		r->answer = INFO_STATUS(r, start_, len - at_chunk);
 		__CPROVER_assert(type != IDAT || n > CHUNK_LIMIT || at_chunk == 8 || r->answer == png_info_ends(r->knows), "begin with image data only if the chunks allow it");
 #endif
 		if (n > CHUNK_LIMIT || (type == IHDR) != (r->pos == 8))
@@ -2699,10 +2688,10 @@ PROMISE(
 #endif
 	}
 #ifdef CBMC
-	__CPROVER_assert(r->pos + EMPTY_CHUNK > len || r->answer == (whole ? 422 : PNG_MORE), "stop only at a chunk that isn't complete");
-	r->answer = whole ? 422 : PNG_MORE;
+	__CPROVER_assert(r->pos + EMPTY_CHUNK > len || r->answer == 422, "stop only at a chunk that isn't complete");
+	r->answer = 422;
 #endif
-	return whole ? 422 : PNG_MORE;
+	return 422;
 }
 
 /* ---- The image data ---- */
@@ -2835,7 +2824,7 @@ PROMISE(
 	gives(r->w >= 1 && r->w <= 8192 && r->h >= 1 && r->h <= 8192)
 	gives(returned || (r->pixels != NULL && PNG_PLACES(r)))
 	PNG_STARTED(gives, r, !returned)
-	gives(returned || r->fed != 0 || PNG_ALL_FED(r))
+	gives(returned || r->fed != 0 || PNG_FRESH(r))
 )
 {
 #ifdef CBMC
@@ -2871,6 +2860,8 @@ PROMISE(
 	r->newest = PNG_ROWS - 1;
 #ifdef CBMC
 	r->stream = 0;
+	if (r->pixels && png_held >= 0 && png_held < (int) r->last + 4 * r->w)
+		r->shown = r->pixels[png_held];
 	r->said = png_says_start(r->full_w, r->full_h, r->depth, r->step, r->interlaced);
 #endif
 	if (r->interlaced) {
@@ -2906,6 +2897,7 @@ PROMISE(
 
 #ifdef CBMC
 #define describe_rows(...) PNG_READER_STEP(describe_rows, __VA_ARGS__)
+#define png_orientation(...) PNG_TURN(__VA_ARGS__)
 #endif
 
 /* Whether this picture can be read, the size of the result, and whether its rows
@@ -2947,6 +2939,7 @@ PROMISE(
 }
 #ifdef CBMC
 #undef describe_rows
+#undef png_orientation
 #define prepare(...) PNG_HANDOFF(prepare, r->alpha, __VA_ARGS__)
 #endif
 
@@ -2985,28 +2978,27 @@ PROMISE(
 #endif
 /* Read what is in front of the image data, and get everything ready for that. */
 static int
-start(PngReader *r, Image *img, int whole)
+start(PngReader *r, Image *img)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_NOTHING(r) && PNG_TOLD(r))
+	needs(object(r, sizeof(PngReader)) && PNG_NEW(r))
 	needs(object(img, sizeof(Image)) && IMAGE_EMPTY(img) && img->len <= 1 << 28 && object(img->src, img->len))
 	needs(PROFILE(img->profile) && !img->pad_x && !img->pad_y)
 	writes(r->pos, r->answer, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), PNG_SHARED, img->kernel, pointer(img->frame), pointer(img->filter), heap PROFILE_SAYS)
-	gives(r->pos <= 1 << 28 && (returned ? PNG_NOTHING(r) && points(img->frame, NULL) && points(img->filter, NULL) : r->pixels != NULL))
+	gives(r->pos <= 1 << 28 && (returned ? NO_ROWS(r) && points(img->frame, NULL) && points(img->filter, NULL) : r->pixels != NULL))
 	gives(returned || (r->y == 0 && r->pos + 12 <= img->len && PNG_IS_DATA(img->src + r->pos)))
-	gives(returned != PNG_MORE || PNG_TOLD(r))
 	gives(PROFILE_THEN(img->profile))
 	PNG_STARTED(gives, r, !returned)
 	PNG_RESULT(gives, r, img, !returned)
-	gives(returned || PNG_ALL_FED(r))
+	gives(returned || PNG_FRESH(r))
 	gives(PNG_START_STATUS(r, img, returned))
-	gives(before(r->pos) != 8 || returned != 413 || heap_can_fail || PNG_TOO_MANY(img))
+	gives(returned != 413 || heap_can_fail || PNG_TOO_MANY(img))
 )
 {
 #ifdef CBMC
 	int asked = 0;
 #endif
 	/* Each part returns 0 if the next one can follow. */
-	int status = read_info(r, img->src, img->len, whole);
+	int status = read_info(r, img->src, img->len);
 	if (!status && r->profile_size)
 		status = png_read_profile(img, r->type, img->src + r->profile, r->profile_size, &r->gamma);
 	only_proof(__CPROVER_assert(asked == (!r->answer && r->profile_size), "no profile is skipped");)
@@ -3030,25 +3022,25 @@ PROMISE(
 #undef read_info
 #define read_pixels(...) PNG_DATA(__VA_ARGS__)
 #endif
-/* Read the image data as it arrives, and the chunks behind it. Returns 0 at
- * the end of the file. */
+/* Read the image data, and the chunks behind it. Returns 0 at the end of the file, or RING_FULL. Then the next call
+ * goes on in the same chunk. */
 static int
-read_image_data(PngReader *r, const uint8_t *src, size_t len, int whole)
+read_image_data(PngReader *r, const uint8_t *src, size_t len)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && r->pixels != NULL)
 	PNG_STARTED(needs, r, 1)
 	needs(PNG_PLACES(r))
 	needs(r->pos <= 1 << 28 && len <= 1 << 28 && object(src, len))
 	needs(r->left < r->stride || PNG_OFFERED(r, src, len))
-	needs(!r->broken)
+	needs(!r->broken && PNG_WITHIN(r, src, len))
 	writes(r->pos, r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
-	gives(returned == RING_FULL || returned == PNG_DATA_STATUS(r, src, len, whole))
+	gives(returned == RING_FULL || returned == PNG_DATA_STATUS(r, src, len))
 	gives(returned == 422 || !r->broken)
+	gives(returned != RING_FULL || PNG_WITHIN(r, src, len))
 	gives(PNG_FILLED(r))
-	gives(PNG_STREAM(r) && PNG_IDLE(r, before))
+	gives(PNG_STREAM(r) && PNG_SHOWN(r) && PNG_IDLE(r, before))
 	gives(ZLIB_STATE(r->z) && PNG_WRITTEN(r))
 	gives(returned != RING_FULL || (before(r->left) >= r->stride && PNG_OFFERED(r, src, len)))
-	gives(returned != PNG_MORE || PNG_ALL_FED(r))
 	gives(r->pos <= 1 << 28 && PNG_GOES_ON(r, before) && (returned != RING_FULL || PNG_FULL(r)))
 	gives(returned || (r->left < r->stride && (!r->ring || before(r->left) < r->stride)))
 	gives(returned == RING_FULL || !r->ring || before(r->left) < r->stride || r->left >= r->stride)
@@ -3057,11 +3049,11 @@ PROMISE(
 	while (r->pos + EMPTY_CHUNK <= len)
 	LOOP(
 		writes(r->pos, r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
-		keeps(!r->broken)
+		keeps(!r->broken && (!r->fed || (r->pos == entered(r->pos) && r->fed == entered(r->fed) && r->length == entered(r->length))))
 		keeps(r->pos <= 1 << 28 && PNG_GOES_ON(r, entered))
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
 		keeps(PNG_FILLED(r))
-		keeps(PNG_STREAM(r) && PNG_IDLE(r, entered))
+		keeps(PNG_STREAM(r) && PNG_SHOWN(r) && PNG_IDLE(r, entered))
 		keeps(ZLIB_STATE(r->z) && PNG_WRITTEN(r))
 		/* Only the first chunk can be one that was read in part. */
 		keeps(r->left < r->stride || PNG_FED_UP_TO(r) || (r->pos == entered(r->pos) && r->fed == entered(r->fed) && r->length == entered(r->length) &&
@@ -3080,7 +3072,7 @@ PROMISE(
 		if (n > CHUNK_LIMIT)
 			return 422;
 		if (type == IDAT) {
-			const int status = r->fed > size ? 422 : read_pixels(r, chunk + 8, size);
+			const int status = read_pixels(r, chunk + 8, size);
 			if (status)
 				return status;
 		}
@@ -3095,9 +3087,8 @@ PROMISE(
 			return 422;
 		if (type == IEND)
 			return 0;
-		if (type == EXIF && !r->orientation && !whole)
-			return 415;
 #ifdef CBMC
+		__CPROVER_assert(png_info_answer(start_, len - at_chunk, r->left < r->stride, r->broken) == -1, "the next chunk follows");
 		r->stream = png_says_stream(r->stream, n, type == IDAT, r->fed);
 #endif
 		r->pos += n + EMPTY_CHUNK;
@@ -3107,7 +3098,7 @@ PROMISE(
 			"start at byte zero of the following chunk only after a complete chunk");
 #endif
 	}
-	return whole ? 422 : PNG_MORE;
+	return 422;
 }
 #ifdef CBMC
 #undef read_pixels
@@ -3312,7 +3303,7 @@ PROMISE(
 	PNG_STARTED(needs, r, 1) \
 	needs(r->pos <= 1 << 28 && len <= 1 << 28 && object(src, len)) \
 	needs(r->ring && PNG_PLACES(r)) \
-	needs(r->left < r->stride || PNG_OFFERED(r, src, len)) \
+	needs(PNG_WITHIN(r, src, len) && (r->left < r->stride || PNG_OFFERED(r, src, len))) \
 	needs(r->resizing || (f == NULL && frame == NULL)) \
 	PNG_FILTER(needs, f, r->resizing) \
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
@@ -3324,7 +3315,7 @@ PROMISE(
 #endif
 /* Fill the ring, and empty it again. Proof: closed-tables */
 static int
-feed_ring(PngReader *r, Filter *f, uint8_t *frame, const uint8_t *src, size_t len, int whole)
+feed_ring(PngReader *r, Filter *f, uint8_t *frame, const uint8_t *src, size_t len)
 PROMISE(
 	PNG_FEEDS(r, f, frame, src, len)
 	writes(PNG_FED(r); IF_ANY(frame); FILTER_PARTS(1, f))
@@ -3333,15 +3324,14 @@ PROMISE(
 	gives(!r->resizing || FILTER_STATE(f))
 	gives(returned != RING_FULL || r->pass > before(r->pass) || (r->pass == before(r->pass) && PNG_FULL(r)))
 	gives(returned != RING_FULL || (!r->waiting && !r->again && PNG_OFFERED(r, src, len)))
-	gives(returned != PNG_MORE || PNG_ALL_FED(r))
 	gives(returned || r->left < r->stride)
-	gives(returned == RING_FULL ? !r->broken : returned == PNG_DATA_STATUS(r, src, len, whole))
+	gives(returned == RING_FULL ? !r->broken && PNG_WITHIN(r, src, len) : returned == PNG_DATA_STATUS(r, src, len))
 )
 {
 #ifdef CBMC
 	int taken = 0;
 #endif
-	const int status = read_image_data(r, src, len, whole);
+	const int status = read_image_data(r, src, len);
 	if (status == RING_FULL)
 		take_rows(r, f, frame);
 #ifdef CBMC
@@ -3371,15 +3361,14 @@ PROMISE(
  *
  * Proof: closed-tables; cases RESIZES */
 static int
-read_ring(PngReader *r, Filter *f, uint8_t *frame, const uint8_t *src, size_t len, int whole)
+read_ring(PngReader *r, Filter *f, uint8_t *frame, const uint8_t *src, size_t len)
 PROMISE(
 	PNG_FEEDS(r, f, frame, src, len)
 	needs(!r->resizing == !RESIZES)
 	writes(PNG_FED(r); IF_ANY(frame); FILTER_PARTS(1, f))
 	gives(r->pos <= 1 << 28 && returned != RING_FULL)
-	gives(returned == PNG_DATA_STATUS(r, src, len, whole))
+	gives(returned == PNG_DATA_STATUS(r, src, len))
 	gives(returned || r->left < r->stride)
-	gives(returned != PNG_MORE || PNG_ALL_FED(r))
 	PNG_STATE(gives, r, 1)
 	gives(!r->resizing || FILTER_STATE(f))
 )
@@ -3389,14 +3378,14 @@ PROMISE(
 	LOOP(
 		writes(status, PNG_FED(r); RESIZER_CHANGES(f, frame))
 		keeps(r->pos <= 1 << 28)
-		keeps(status == RING_FULL ? !r->broken : status == PNG_DATA_STATUS(r, src, len, whole))
+		keeps(status == RING_FULL ? !r->broken && PNG_WITHIN(r, src, len) : status == PNG_DATA_STATUS(r, src, len))
 		keeps(status || r->left < r->stride)
-		keeps(status == RING_FULL ? r->left < r->stride || PNG_OFFERED(r, src, len) : status != PNG_MORE || PNG_ALL_FED(r))
+		keeps(status != RING_FULL || r->left < r->stride || PNG_OFFERED(r, src, len))
 		PNG_STATE(keeps, r, 1)
 		keeps(!r->resizing || FILTER_STATE(f))
 		lessens(status == RING_FULL, LAST_PASS - r->pass, r->left, r->waiting || r->again)
 	)
-		status = feed_ring(r, f, frame, src, len, whole);
+		status = feed_ring(r, f, frame, src, len);
 	return status;
 }
 #ifdef CBMC
@@ -3465,32 +3454,31 @@ PROMISE(
 #define read_image_data(...) PNG_READ_DATA(0, img->src, img->len, __VA_ARGS__)
 #define finish_canvas(...) PNG_IMAGE_STEP(finish_canvas, __VA_ARGS__)
 #endif
-/* Continue with the image data, which goes to the resizer or to the canvas. Proof: closed-tables */
+/* Read the image data, which goes to the resizer or to the canvas. Proof: closed-tables */
 static int
-read_rows(PngReader *r, Image *img, int whole)
+read_rows(PngReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && r->pos <= 1 << 28 && r->pixels != NULL)
 	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
 	PNG_STARTED(needs, r, 1)
 	PNG_RESULT(needs, r, img, 1)
-	needs(PNG_ALL_FED(r))
+	needs(PNG_FRESH(r))
 	writes(r->pos, r->fed, r->broken, PNG_CHANGES(r), PNG_PASS_CHANGES(r), heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
 		FILTER_PARTS(1, img->filter); !r->resizing: PNG_ENDS(r, img))
-	gives(r->pos <= 1 << 28)
-	PNG_STATE(gives, r, 1)
 	gives(!r->resizing || FILTER_STATE(img->filter))
 	PNG_KEPT(gives, r, img, !r->resizing)
-	gives(r->pixels != NULL ? returned || r->resizing : returned != PNG_MORE)
-	gives(PNG_READ_STATUS(r, img, whole, returned))
+	gives(r->pixels == NULL || returned || r->resizing)
+	gives(PNG_READ_STATUS(r, img, returned))
 	gives(returned || r->left < r->stride)
-	gives(returned != PNG_MORE || PNG_ALL_FED(r))
 	PNG_FINISHED(gives, r, img, returned, r->pixels == NULL)
 	PNG_GIVEN(gives, r, img, r->pixels == NULL)
 )
 {
-	const int status = r->ring ? read_ring(r, img->filter, img->frame, img->src, img->len, whole) :
-		read_image_data(r, img->src, img->len, whole);
+	const int status = r->ring ? read_ring(r, img->filter, img->frame, img->src, img->len) :
+		read_image_data(r, img->src, img->len);
 #ifdef CBMC
+	__CPROVER_assert(status == (r->pos > img->len ? 422 : png_info_answer(img->src + r->pos, img->len - r->pos, r->left < r->stride, r->broken)),
+		"the answer at the last chunk");
 	__CPROVER_assert(status || png_says_done(r->said, r->ring, r->interlaced), "all rows are where they belong");
 #endif
 	if (status || r->resizing)
@@ -3508,20 +3496,22 @@ PROMISE(
 #undef finish_canvas
 #undef read_image_data
 #undef read_ring
-#define read_rows(...) PNG_PUSH(read_rows, __VA_ARGS__)
-#define start(...) PNG_PUSH(start, __VA_ARGS__)
+#define read_rows(...) PNG_IMAGE_STEP(read_rows, __VA_ARGS__)
+#define start(...) PNG_IMAGE_STEP(start, __VA_ARGS__)
 #endif
 
 int
-png_reader_push(PngReader *r, Image *img, int whole)
+read_png(Image *img)
 {
-	if (r->z) {
-		if (r->levels)
-			own_levels(r);
-		return read_rows(r, img, whole);
-	}
-	const int status = start(r, img, whole);
-	return status ? status : read_rows(r, img, whole);
+	PngReader *const r = reader_new();
+	if (!r)
+		return 413;
+	int status = start(r, img);
+	if (!status)
+		status = read_rows(r, img);
+	free_rows(r);
+	free(r);
+	return status;
 }
 #ifdef CBMC
 #undef start

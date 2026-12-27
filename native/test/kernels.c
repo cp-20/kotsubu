@@ -79,12 +79,12 @@ reader(PngReader *r, Image *img, const uint8_t *header, const uint8_t *palette, 
 
 /* The rows from y on, as they come out of zlib. Those of the picture, or the
  * ring, are in pixels. lines has room for the samples of two rows. Those of the
- * row before are there, unless y is zero. */
+ * row before are there, unless y is zero. Returns the number of the next row. */
 PROVE int
 png_rows(const uint8_t *header, const uint8_t *palette, int colors, const uint8_t *hidden, int size, int y,
 	uint8_t *in, int rows, uint8_t *lines, uint8_t *pixels, uint8_t *resized, uint8_t *levels)
 {
-	/* All of its data is decompressed, but its checksum isn't complete. */
+	/* All of its data is decompressed. Then the file ends in the middle of a checksum. */
 	uint8_t chunk[12] = { 0, 0, 0, 1, 'I', 'D', 'A', 'T' };
 	PngReader r = { 0 };
 	Image img = { .src = chunk, .len = sizeof(chunk), .resized = !!resized };
@@ -113,7 +113,7 @@ png_rows(const uint8_t *header, const uint8_t *palette, int colors, const uint8_
 	}
 	r.pixels = pixels;
 	img.frame = resized;
-	return read_rows(&r, &img, 0);
+	return read_rows(&r, &img) == 422 ? r.y : -1;
 }
 
 /* Whether the canvas has to keep its alpha */

@@ -1,4 +1,4 @@
-/* Decode a PNG file, at once or as it arrives. */
+/* Decode a PNG file: read_png() in codec.h */
 #pragma once
 #include "codec.h"
 #include "contracts.h"
@@ -8,7 +8,6 @@
 #include "proofs/memory/png-says.h"
 #endif
 
-enum { PNG_MORE = 100 };
 enum {
 	PNG_SLACK = 16,                /* The kernels read and write this much behind a row. */
 	PNG_PART = 65536,              /* how much to decompress at a time, besides the history */
@@ -77,6 +76,7 @@ typedef struct PngReader {
 	 * value of byte number any_png_byte of the decompressed data */
 	PngSteps said;
 	uint8_t value;
+	uint8_t shown;                 /* byte number png_held of `pixels`: only a new row changes it */
 	uint64_t stream;               /* The first byte of this chunk's data has this number in the stream. */
 	uint32_t length;               /* what the chunk says, if a part of it was offered */
 #endif
@@ -107,6 +107,8 @@ typedef struct PngReader {
 #define PNG_KEY(r) (!(r)->keyed || (!(r)->entries && (r)->type != 4 && (r)->type != 6 && (r)->step <= 6))
 #define PNG_PIXELS(r) ((r)->last <= 1 << 28 && object((r)->pixels, (r)->last + 4 * (r)->full_w + PNG_SLACK))
 
+/* A reader for a new file */
+#define PNG_NEW(r) (PNG_NOTHING(r) && PNG_BARE(r) && (r)->pos == 8)
 /* Before the first image data there is nothing but what the chunks say. The
  * first one has the sides, the type (gray, RGB, palette, gray with alpha or
  * RGBA) and the depth. Only few grays and palettes need a table. */
@@ -150,6 +152,7 @@ typedef struct PngReader {
 	needs(!(when) || (PNG_STREAM(r) && PNG_DELIVERED(r))) \
 	needs(!(when) || (PNG_LINES(r) && PNG_BLANK(r))) \
 	needs(!(when) || (r)->pixels == NULL || PNG_PIXELS(r)) \
+	needs(!(when) || (r)->pixels == NULL || PNG_SHOWN(r)) \
 	PNG_CANVAS(needs, r, when)
 /* Interlaced pictures have a canvas. The others have only the last pass. */
 #define PNG_ON_CANVAS(r) ((r)->canvas_last <= 1 << 28 && object((r)->canvas, (r)->canvas_last + 4 * (r)->full_w + PNG_SLACK))
@@ -170,6 +173,8 @@ typedef struct PngReader {
  * any one, so all of them are there. See Window.Tracks in Spec/PngWindow.lean. */
 #define PNG_SOUGHT(r) ((uint32_t) any_png_byte - (r)->said.gone)
 #define PNG_STREAM(r) (PNG_SOUGHT(r) >= (r)->out || (r)->window[PNG_SOUGHT(r)] == (r)->value)
+/* The same for the pixels: every byte is still what the last row with it has made. */
+#define PNG_SHOWN(r) whichever(png_held, (int) ((uint32_t) (r)->last + 4u * (r)->full_w), (r)->pixels[png_held] == (r)->shown)
 /* The window ends where the decompressor has stopped, and has the history that this needs: ZLIB_DUTY. */
 #define PNG_WRITTEN(r) ((uint32_t) (r)->z->told.written == (r)->said.gone + (r)->out && (r)->out <= (r)->z->told.written && \
 	((r)->out == (r)->z->told.written || (r)->out >= ZLIB_HISTORY) && PNG_NEEDED(r))
@@ -181,10 +186,12 @@ typedef struct PngReader {
 /* or it is in the middle of a part, which begins there and ends with the bytes that are `there` of this chunk. */
 #define PNG_IN_PART(r, there) (PNG_FED_UP_TO(r) || (!(r)->z->waits && (r)->fed < (there) && (r)->z->size == (there) - (r)->fed && \
 	(r)->z->told.arrived == (r)->stream + (there)))
-/* Between two pieces of a file. When all rows are there, the rest of the stream doesn't matter. */
-#define PNG_ALL_FED(r) (!(r)->broken && ((r)->left < (r)->stride || PNG_FED_UP_TO(r)))
+/* At the start of the image data */
+#define PNG_FRESH(r) (!(r)->broken && !(r)->fed && PNG_FED_UP_TO(r))
 /* While the ring is emptied, the reader can be in the middle of a part. */
 #define PNG_OFFERED(r, src, len) (PNG_FED_UP_TO(r) || (CLOSED(chunk_say, PNG_NAMED(r, src, len)) && PNG_IN_PART(r, PNG_THERE(r, len))))
+/* What was read in part is still the same chunk. */
+#define PNG_WITHIN(r, src, len) (!(r)->fed || (CLOSED(chunk_say, PNG_NAMED(r, src, len)) && (r)->fed <= PNG_THERE(r, len)))
 #define PNG_NAMED(r, src, len) ((r)->pos + 12 <= (len) && PNG_IS_DATA((src) + (r)->pos) && (r)->length == PNG_LENGTH((src) + (r)->pos))
 #define PNG_THERE(r, len) ((r)->length < (len) - (r)->pos - 8 ? (r)->length : (len) - (r)->pos - 8)
 /* The window has stayed where it was. */
@@ -224,7 +231,7 @@ typedef struct PngReader {
 #define PNG_STATE(needs, r, when) \
 	needs(!(when) || (PNG_ROW(r) && (r)->pass >= 0 && (r)->pass <= 6)) \
 	needs(!(when) || PNG_FILLED(r)) \
-	needs(!(when) || (PNG_STREAM(r) && PNG_DELIVERED(r))) \
+	needs(!(when) || (PNG_STREAM(r) && PNG_SHOWN(r) && PNG_DELIVERED(r))) \
 	needs(!(when) || (ZLIB_STATE((r)->z) && PNG_WRITTEN(r)))
 
 /* What becomes of the rows: there are all of them, in `pixels` or on the canvas. If the
@@ -260,7 +267,7 @@ typedef struct PngReader {
 
 /* Until then, nothing goes anywhere else, */
 #define PNG_KEPT(gives, r, img, when) \
-	gives(!(when) || ((r)->pixels ? points((r)->pixels, before((r)->pixels)) && IMAGE_EMPTY(img) && SIDES(img) && PNG_SIZES(r, img) : points((r)->pixels, NULL))) \
+	gives(!(when) || ((r)->pixels ? points((r)->pixels, before((r)->pixels)) && IMAGE_EMPTY(img) && SIDES(img) : points((r)->pixels, NULL))) \
 	gives(!(when) || (r)->last == ((r)->pixels == NULL && (r)->interlaced ? (r)->canvas_last : before((r)->last))) \
 	gives(!(when) || (r)->pixels == NULL || points((r)->canvas, before((r)->canvas))) \
 	gives(!(when) || (r)->pixels != NULL || (r)->interlaced || points((r)->canvas, before((r)->canvas))) \
@@ -275,15 +282,6 @@ typedef struct PngReader {
 /* Why a picture is too large. docs/api.md says the same. The largest ones are only for small results. */
 #define PNG_TOO_LARGE(r, img) (SIZE_TOO_LARGE(img, (r)->full_w, (r)->full_h, MOST_PNG_PIXELS) || ((r)->full_w * (r)->full_h > MOST_PIXELS && \
 	((r)->interlaced || (r)->orientation > 1 || (r)->full_w > 4096 || (r)->full_h > 4096 || (img)->width > 1024 || (img)->height > 1024)))
-
-/* No image data has arrived before a call of png_reader_push(). Its proof looks
- * at both cases one after the other, and then this is just 1 or 0. */
-#ifdef PNG_FIRST
-#define PNG_WAS_FIRST PNG_FIRST
-#else
-#define PNG_FIRST (r->z == NULL)
-#define PNG_WAS_FIRST (before(r->z) == NULL)
-#endif
 
 /* Its memory at any time */
 #define PNG_OWNED(r) (((r)->z == NULL || (object((r)->z, sizeof(ZlibReader)) && object((r)->z->kept, ZLIB_KEPT + ZLIB_STEP))) && \
@@ -326,67 +324,3 @@ PROMISE(
 	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	PROFILE_TOLD(gives, returned, img, type, gamma, before)
 );
-
-PngReader *png_reader_new(void)
-PROMISE(
-	writes(heap)
-	gives(returned == NULL || (object(returned, sizeof(PngReader)) && PNG_NOTHING(returned) && PNG_TOLD(returned)))
-	gives(returned == NULL || returned->pos == 8)
-	gives(returned != NULL || heap_can_fail)
-);
-void png_reader_free(PngReader *r)
-PROMISE(
-	needs(r == NULL || (object(r, sizeof(PngReader)) && PNG_OWNED(r)))
-	writes(heap; r != NULL: pointer(r->levels), pointer(r->z), pointer(r->window), pointer(r->zeros), pointer(r->lines), pointer(r->pixels), pointer(r->canvas))
-	frees(r != NULL: r, r->window, r->zeros, r->lines, r->pixels, r->canvas; r != NULL && r->z != NULL: r->z, r->z->kept)
-);
-
-/* Continue with what was added to img->src since the last time. It has to
- * start with the signature. whole: there won't be more. Returns 0 once
- * img->frame is complete, PNG_MORE if it isn't, or
- * - 413 if it is too large
- * - 415 for an orientation which comes behind the image data. This is only for
- *   parts of a file. Give it the whole file then.
- * - 416 for an animation
- * - 422 if it is damaged.
- * This is the last call then, unless it is PNG_MORE.
- *
- * Proof: cases PNG_FIRST */
-int png_reader_push(PngReader *r, Image *img, int whole)
-PROMISE(
-	needs(object(r, sizeof(PngReader)) && r->pos <= 1 << 28)
-	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
-	needs(PNG_FIRST ? PNG_NOTHING(r) && PNG_TOLD(r) && IMAGE_EMPTY(img) : r->z != NULL && r->pixels != NULL)
-	needs(!PNG_FIRST || (PROFILE(img->profile) && !img->pad_x && !img->pad_y))
-	PNG_STARTED(needs, r, !PNG_FIRST)
-	needs(PNG_FIRST || PNG_ALL_FED(r))
-	PNG_RESULT(needs, r, img, !PNG_FIRST)
-	writes(PNG_SHARED)
-	writes(r->pos, r->fed, r->broken, r->answer, heap;
-		PNG_FIRST: PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r) PROFILE_SAYS;
-		PNG_FIRST || !r->resizing: PNG_ENDS(r, img);
-		!PNG_FIRST: PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame); FILTER_PARTS(1, img->filter))
-	gives(r->pos <= 1 << 28)
-	gives(returned || r->left < r->stride)
-	gives(r->z != NULL || (returned && PNG_NOTHING(r) && IMAGE_EMPTY(img)))
-	gives(returned != PNG_MORE || r->z != NULL || PNG_TOLD(r))
-	gives(!PNG_WAS_FIRST || PROFILE_THEN(img->profile))
-	gives(before(r->pos) != 8 || returned != 413 || heap_can_fail || PNG_TOO_MANY(img))
-	/* Once there was image data, and until the canvas is finished, it can go on. */
-	PNG_STARTED(gives, r, PNG_WAS_FIRST && r->z != NULL)
-	PNG_RESULT(gives, r, img, PNG_WAS_FIRST && r->z != NULL && r->pixels != NULL)
-	PNG_STATE(gives, r, !PNG_WAS_FIRST)
-	gives(returned != PNG_MORE || r->z == NULL || PNG_ALL_FED(r))
-	gives(PNG_WAS_FIRST || !r->resizing || FILTER_STATE(img->filter))
-	PNG_KEPT(gives, r, img, !PNG_WAS_FIRST && !r->resizing)
-	gives(r->z == NULL || (r->pixels != NULL ? returned || r->resizing : returned != PNG_MORE))
-	PNG_FINISHED(gives, r, img, returned, r->z != NULL && r->pixels == NULL)
-	PNG_GIVEN(gives, r, img, !PNG_WAS_FIRST && r->pixels == NULL)
-	gives(!PNG_WAS_FIRST || r->z == NULL || r->pixels != NULL || img->scratch == NULL || object(img->scratch, 1))
-	gives(!PNG_WAS_FIRST || r->z == NULL || r->pixels != NULL || img->scratch != NULL || FRAME(img))
-	gives(!PNG_WAS_FIRST || r->z == NULL || r->pixels != NULL || OWNED(r->canvas))
-);
-
-/* How many rows are complete */
-int png_reader_rows(const PngReader *r)
-PROMISE(needs(object(r, sizeof(PngReader))) writes());

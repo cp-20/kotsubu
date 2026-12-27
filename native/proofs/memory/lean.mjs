@@ -36,6 +36,7 @@ const programs = [
     { source: "gif-reader.c", target: "LzwFollowed.lean", space: "Kotsubu.Spec.Places.Followed", what: "lzw.h", functions: /^lzw_says(_(begin|color|block|end|gone|code))?$/ },
     { source: "proofs/memory/png-says.h", uses: "all", target: "PngFollowed.lean", space: "Kotsubu.Spec.Png.Followed", what: "png-says.h", functions: /^png_says_/ },
     { source: "proofs/memory/png-info.h", uses: "all", target: "PngInfoFollowed.lean", space: "Kotsubu.Spec.Png.InfoFollowed", what: "png-info.h", functions: /^png_info_/ },
+    { source: "exif.c", target: "ExifFollowed.lean", space: "Kotsubu.Spec.ExifFollowed", what: "exif-says.h", functions: /^exif_says_/ },
     { source: "proofs/memory/png-row.h", uses: "all", target: "PngRowFollowed.lean", space: "Kotsubu.Spec.Png.RowFollowed", what: "png-row.h", functions: /^png_row_/ },
     { source: "vp8l-codes.h", knows: "KNOWS_CODES", uses: ["says_begin", "says_number"], target: "Vp8lFollowed.lean", space: "Kotsubu.Spec.Vp8l.Followed", what: "vp8l-lengths.h", functions: /^says_(length|start|begin|number)$/ },
     { source: "jpeg-scan.c", target: "JpegScanFollowed.lean", space: "Kotsubu.Spec.Jpeg.ScanFollowed", what: "jpeg-scan.h", functions: /^jpeg_says_(run|end|segment)$/ },

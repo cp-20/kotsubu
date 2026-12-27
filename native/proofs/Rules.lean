@@ -264,7 +264,7 @@ def profiles : List (Blocks α) := [⟨2, num mostProfile + 400⟩]
     Each stream (the pixels and, for a still picture, the profile) has a ZlibReader and
     a second block for the end of the last piece of the file. -/
 def pngReader (w streams : α) : List (Blocks α) :=
-  [⟨1, 1500⟩,                                               -- png_reader_new()
+  [⟨1, 1500⟩,                                               -- a PngReader
    ⟨2 * streams, 800⟩,                                      -- zlib_new()
    ⟨1, 65536 + larger (8 * w + 1) 32768 + 400⟩,             -- window: start_rows()
    ⟨1, 4 * w + 16⟩,                                         -- zeros
