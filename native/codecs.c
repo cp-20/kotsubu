@@ -15,6 +15,7 @@ static int bitmap_status;
 #include "bmp.h"
 #include "codec.h"
 #include "jpeg-reader.h"
+#include "planned.h"
 #include "png-chunks.h"
 #include "png-reader.h"
 #include "vp8/encoder.h"
@@ -186,7 +187,7 @@ int
 new_frame(Image *img)
 {
 	const size_t size = picture_size(img->width, img->height);
-	img->frame = img->animated ? calloc(1, size) : malloc(size);
+	img->frame = img->animated ? calloc(1, planned(size, PLAN_FRAME(img->height, img->width))) : malloc(planned(size, PLAN_FRAME(img->height, img->width)));
 	return img->frame ? 0 : 413;
 }
 
@@ -228,7 +229,7 @@ prepare_planes(Image *img, int orientation)
 {
 	if (orientation >= 5)
 		exchange_sides(img);
-	img->planes = malloc(planes_bytes(img));
+	img->planes = malloc(planned(planes_bytes(img), PLAN_PLANES((img->height + 15) & ~15, (img->width + 15) & ~15)));
 	return img->planes ? 0 : 413;
 }
 
@@ -433,7 +434,7 @@ PROMISE(
 	gives(TAKES_STATE(t))
 )
 {
-	t->row = calloc(w, 4);
+	t->row = calloc(planned_each(w, 4, PLAN_ROW(w)));
 	if (!t->row)
 		return 413;
 	take_canvas_row(t, t->part.y);
@@ -549,7 +550,7 @@ PROMISE(
 	if (status)
 		return status;
 	img->general = 1;
-	if (!(img->scratch = malloc(bitmap_size(&b))))
+	if (!(img->scratch = malloc(planned(bitmap_size(&b), PLAN_PIXELS(b.w, b.h)))))
 		return 413;
 	status = read_bitmap_pixels(&b, img->src, img->len, (uint32_t *) img->scratch);
 	bitmap_says(status);

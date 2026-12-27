@@ -4,6 +4,7 @@
 #include "areas.h"
 #include "geometry.h"
 #include "marks.h"
+#include "planned.h"
 #include "simd.h"
 
 /* All sums are exact, except for two steps that round. Between both
@@ -1047,13 +1048,13 @@ planes_new(int w, int h, int out_w, int out_h, int grid)
 		return NULL;
 	const int blocks = (out_w + PLANES_BLOCK - 1) / PLANES_BLOCK, lines = (out_h + 1) / 2, stride = 16 * MARK_WORDS(out_w);
 	const uint32_t quarter = product(lines, stride / 2);
-	Planes *const p = calloc(1, sizeof(*p));
+	Planes *const p = calloc(1, planned_first(sizeof(*p)));
 	if (!p)
 		return NULL;
 	*p = (Planes) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .copies = w == out_w && h == out_h,
 		.blocks = blocks, .lines = lines, .stride = stride, .quarter = quarter };
-	p->y = calloc(quarter, 6);
-	p->marks = calloc(product(2 * lines, MARK_WORDS(out_w)) + MARKS_BEHIND, sizeof(*p->marks));
+	p->y = calloc(quarter, planned_first(6));
+	p->marks = calloc(product(2 * lines, MARK_WORDS(out_w)) + MARKS_BEHIND, planned_first(sizeof(*p->marks)));
 	if (!p->y || !p->marks) {
 		planes_free(p);
 		return NULL;
@@ -1065,11 +1066,11 @@ planes_new(int w, int h, int out_w, int out_h, int grid)
 	p->across = areas_sum(&x);
 	p->row_pairs = most_row_pairs(&y);
 	p->terms = most_terms(&x, BLOCK_UNITS * blocks);
-	p->below = calloc(lines, sizeof(*p->below));
-	p->rows = aligned_alloc(16, sizeof(*p->rows) * product(lines, p->row_pairs));
-	p->units = aligned_alloc(16, sizeof(*p->units) * product(BLOCK_UNITS * blocks, p->terms));
-	p->spans = calloc(blocks, sizeof(*p->spans));
-	p->sums = calloc(w + PLANES_BLOCK, 4 * sizeof(*p->sums));
+	p->below = calloc(lines, planned_first(sizeof(*p->below)));
+	p->rows = aligned_alloc(16, planned_first(sizeof(*p->rows) * product(lines, p->row_pairs)));
+	p->units = aligned_alloc(16, planned_first(sizeof(*p->units) * product(BLOCK_UNITS * blocks, p->terms)));
+	p->spans = calloc(blocks, planned_first(sizeof(*p->spans)));
+	p->sums = calloc(w + PLANES_BLOCK, planned_first(4 * sizeof(*p->sums)));
 	if (!p->below || !p->rows || !p->units || !p->spans || !p->sums) {
 		planes_free(p);
 		return NULL;

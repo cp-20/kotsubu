@@ -43,6 +43,7 @@ static int refusals;
 #include <emscripten/emscripten.h>
 #include "frame-sum.h"
 #include "gif-reader.h"
+#include "planned.h"
 #include "shrink.h"
 #include "webp.h"
 
@@ -742,7 +743,7 @@ PROMISE(
 		img->kernel = KERNEL_AREA;
 	if (!status)
 		status = prepare(img, w, h, 1, 1);
-	if (!status && img->filter && !(img->scratch = malloc(4 * product(ROWS, w))))
+	if (!status && img->filter && !(img->scratch = malloc(planned(4 * product(ROWS, w), PLAN_GIF_ROWS(ROWS, w)))))
 		status = 413;
 	exchanged(w, h);
 	if (!status && img->filter)
@@ -793,7 +794,7 @@ PROMISE(
 	if ((meta[0] = open_gif(&img, &scan)))
 		return NULL;
 	meta[0] = 413;
-	GifSource *s = malloc(sizeof(*s));
+	GifSource *s = malloc(planned_constant(sizeof(*s), PLAN_SEQUENCE));
 	if (!s)
 		return NULL;
 	(void) product(img.source_h, img.source_w);

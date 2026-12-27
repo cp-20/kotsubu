@@ -12,6 +12,7 @@
 #include "../codec.h"
 #include "../jpeg-reader.h"
 #include "../jpeg-writer.h"
+#include "../planned.h"
 #include "../png-reader.h"
 #include "../png-writer.h"
 #include "../shrink.h"
@@ -63,7 +64,7 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 		big32(p + 36) != 0x61637370 || /* "acsp" */ big32(p) != n || (p[8] > 3 && n & 3) ||
 		big32(p + 128) > (n - 132) / 12 || img->profile.size)
 		return 0;
-	uint8_t *const copy = malloc(n);
+	uint8_t *const copy = malloc(planned(n, PLAN_PROFILE));
 	if (!copy)
 		return 413;
 	img->profile = (Profile) { memcpy(copy, p, n), n };
@@ -677,7 +678,7 @@ PROMISE(writes(heap))
 {
 	if (x < 0 || y < 0 || x > 8192 || y > 8192)
 		return NULL;
-	Sequence *s = calloc(1, sizeof(*s));
+	Sequence *s = calloc(1, planned_constant(sizeof(*s), PLAN_SEQUENCE));
 	if (!s)
 		return NULL;
 	s->img = (Image) { .bound_w = x, .bound_h = y, .target = target, .careful = careful, .lossless = q == 100 && target == WEBP_OUT };
@@ -851,7 +852,7 @@ PROMISE(
 	writes(bytes(meta, 7 * sizeof(*meta)), heap)
 )
 {
-	Animation *a = malloc(sizeof(*a));
+	Animation *a = malloc(planned_constant(sizeof(*a), PLAN_SEQUENCE));
 	if (!a) {
 		meta[0] = 413;
 		return NULL;

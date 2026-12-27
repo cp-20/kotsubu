@@ -183,7 +183,20 @@ def entryMacros : String :=
   define ["across"] (Plan.lossyAbove across) ++
   define ["across"] (Plan.lossyChanges across) ++
   define ["rows", "stride"] (Plan.lossyPlanes rows stride) ++
-  define [] Plan.lossyTables
+  define [] Plan.lossyTables ++
+  define ["w", "h"] (Plan.frame w h) ++
+  define ["w", "h"] (Plan.planes w h) ++
+  define ["w", "h"] (Plan.pixels w h) ++
+  define ["w"] (Plan.row w) ++
+  define [] Plan.profile ++
+  define [] Plan.sequence ++
+  define ["size"] (Plan.stillFile size) ++
+  define [] Plan.gif ++
+  define ["all"] (Plan.gifIndices all) ++
+  define ["all"] (Plan.gifCanvas all) ++
+  define ["w"] (Plan.gifLine w) ++
+  define ["w", "h"] (Plan.gifMarks w h) ++
+  define ["rows", "w"] (Plan.gifRows rows w)
 
 /- ---- JavaScript ---- -/
 

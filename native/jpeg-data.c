@@ -1,6 +1,7 @@
 #include "jpeg-data.h"
 #include <stdlib.h>
 #include <string.h>
+#include "planned.h"
 
 int
 has_jpeg_profile(const uint8_t *data, int n)
@@ -54,7 +55,7 @@ keep_jpeg_profile(const JpegData *d, Image *img)
 	const uint32_t size = profile_size(d);
 	if (!size)
 		return 0;
-	uint8_t *const profile = malloc(size);
+	uint8_t *const profile = malloc(planned(size, PLAN_PROFILE));
 	if (!profile)
 		return 413;
 	uint32_t done = 0;

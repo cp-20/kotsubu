@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gif-lzw.h"
+#include "planned.h"
 #include "simd.h"
 
 /* For the last frame that was read, as BGRA or as words if the canvas has
@@ -93,7 +94,7 @@ gif_new(const uint8_t *data, size_t size, int w, int h, GifPixels pixels)
 	const uint32_t count = product(h, w);
 	(void) product(h, MARK_WORDS(w));
 	(void) product(0, 0);
-	Gif *const g = calloc(1, sizeof(*g));
+	Gif *const g = calloc(1, planned_constant(sizeof(*g), PLAN_GIF));
 	if (!g)
 		return NULL;
 	*g = (Gif) { .width = w, .height = h, .count = count, .colors = 2, .pixels = pixels, .empty = 1, .position = 13 };
@@ -108,7 +109,7 @@ gif_new(const uint8_t *data, size_t size, int w, int h, GifPixels pixels)
 		static const uint8_t two[] = { 0, 0, 0, 255, 255, 255 };
 		read_colors(g->global, two, 2, rgba);
 	}
-	g->indices = malloc(GIF_FRONT + count + GIF_MORE);
+	g->indices = malloc(planned(GIF_FRONT + count + GIF_MORE, PLAN_GIF_INDICES(count)));
 	if (!g->indices) {
 		gif_free(g);
 		return NULL;
@@ -145,8 +146,9 @@ PROMISE(
 )
 {
 	const uint32_t room = GIF_BYTES(g) + GIF_BEHIND;
-	uint8_t *const canvas = calloc(1, room), *const line = malloc(4 * g->width);
-	uint16_t *const marks = malloc(2 * product(g->height, MARK_WORDS(g->width)) + 16);
+	exchanged(g->height, MARK_WORDS(g->width));
+	uint8_t *const canvas = calloc(1, planned(room, PLAN_GIF_CANVAS(g->count))), *const line = malloc(planned(4 * g->width, PLAN_GIF_LINE(g->width)));
+	uint16_t *const marks = malloc(planned(2 * product(g->height, MARK_WORDS(g->width)) + 16, PLAN_GIF_MARKS(g->width, g->height)));
 	if (!canvas || !line || !marks) {
 		free(canvas);
 		free(line);
@@ -175,7 +177,7 @@ PROMISE(
 )
 {
 	const uint32_t room = GIF_BYTES(g);
-	uint8_t *const saved = malloc(room);
+	uint8_t *const saved = malloc(planned(room, PLAN_GIF_CANVAS(g->count)));
 	if (!saved)
 		return 413;
 	g->saved = saved;
@@ -1389,7 +1391,7 @@ PROMISE(
 )
 {
 	const uint32_t count = g->count;
-	uint32_t *const canvas = malloc(4 * count + GIF_BEHIND), *const saved = g->saved_room ? malloc(4 * count) : NULL;
+	uint32_t *const canvas = malloc(planned_first(4 * count + GIF_BEHIND)), *const saved = g->saved_room ? malloc(planned_first(4 * count)) : NULL;
 	if (!canvas || (g->saved_room && !saved)) {
 		free(canvas);
 		free(saved);

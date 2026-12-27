@@ -17,8 +17,12 @@
 /* A multiple of 16 as the address of a block can need so many bytes more, see Enough in proofs/Claims.lean. That isn't proven for higher
  * powers of two. */
 enum { PLAN_ALIGNED = 8 };
+/* The plans are for the careful attempt, so they have nothing for requests of the first one alone. native/test/memory.mjs refuses this
+ * name in a careful attempt. */
+#define planned_first(size) NAMED_REQUEST("PLAN_FIRST", (size))
 
 #ifdef CBMC
+#define NAMED_REQUEST(name, ...) (__VA_ARGS__)
 #define PLAN_HAS_ROOM(...) __CPROVER_assert(__VA_ARGS__, "the plan has room for this request")
 #define planned(size, entry) ({ const size_t size_ = (size); PLAN_HAS_ROOM(size_ <= (entry)); size_; })
 #define planned_each(count, size, entry) ({ const size_t count_ = (count); PLAN_HAS_ROOM((uint64_t) count_ * (size) <= (entry)); count_; }), (size)

@@ -6,6 +6,7 @@
 #include <string.h>
 #include "codec.h"
 #include "over.h"
+#include "planned.h"
 #include "png-chunks.h"
 #include "png-reader.h"
 
@@ -301,7 +302,7 @@ PROMISE(
 )
 {
 	File f = { .room = EMPTY_FILE + a->png.front + size };
-	if (!(f.data = malloc(f.room)))
+	if (!(f.data = malloc(planned(f.room, PLAN_STILL_FILE(a->size)))))
 		return NULL;
 	put_header(&f, r.w, r.h, a->data + 24);
 	for (int i = 0; i < KEPT; i++)
@@ -382,9 +383,9 @@ apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 	/* These get their memory before the blocks of a single frame, which are all free again
 	 * at its end. So those always find the same place. */
 	const uint32_t pixels = product(h, w);
-	if (has_temporary_frame(a) && !(a->below = malloc(4 * pixels)))
+	if (has_temporary_frame(a) && !(a->below = malloc(planned(4 * pixels, PLAN_PIXELS(h, w)))))
 		return 413;
-	a->canvas = calloc(pixels, 4);
+	a->canvas = calloc(planned_each(pixels, 4, PLAN_PIXELS(h, w)));
 	return a->canvas ? 0 : 413;
 }
 

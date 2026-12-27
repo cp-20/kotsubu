@@ -5,6 +5,7 @@
 #include "simd.h"
 #include "codec.h"
 #include "over.h"
+#include "planned.h"
 #include "webp-reader.h"
 
 /* In promises: the canvas, and a rectangle on it */
@@ -34,7 +35,7 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 		if (status)
 			return status;
 	}
-	a->canvas = calloc(product(a->h, a->w), 4);
+	a->canvas = calloc(planned_each(product(a->h, a->w), 4, PLAN_PIXELS(a->h, a->w)));
 	return a->canvas ? 0 : 413;
 }
 
