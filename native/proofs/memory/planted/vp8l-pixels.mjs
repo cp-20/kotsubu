@@ -61,4 +61,13 @@ export default [
     ["the simple function changes a color right after it was written", picture, "read_simple", "\t\t\tpixels[at] = color;\n", "\t\t\tpixels[at] = color;\n\t\t\tpixels[at] ^= 1;\n"],
     ["the simple function changes the first pixel of a copy", picture, "read_simple", "\t\t\tcopy_pixels(pixels, at, from, count only_proof(, p, distance));\n", "\t\t\tcopy_pixels(pixels, at, from, count only_proof(, p, distance));\n\t\t\tpixels[at] ^= 1;\n"],
     ["the simple function changes a color from the cache", picture, "read_simple", "\t\t\tremember_pixels(p, at, count);\n", "\t\t\tremember_pixels(p, at, count), pixels[at] ^= symbol >= LITERALS + LENGTHS;\n"],
+    // Valid pictures that are refused
+    ["a small picture with 7 rows is refused", picture, "read_small_picture", "\t*status = open_cache(b, &p);\n", "\t*status = h == 7 ? 413 : open_cache(b, &p);\n", gives],
+    ["a small picture with 7 columns is refused when all is done", picture, "read_tiles", "\tif (!index)\n\t\treturn count;\n", "\tif (index && across == 7) {\n\t\tfree(pixels);\n\t\tg->index = NULL;\n\t\t*status = 413;\n\t\treturn count;\n\t}\n\tif (!index)\n\t\treturn count;\n", gives],
+    ["a cache with 7 bits is refused", picture, "open_cache", "\tif (!(p->cache = calloc(CACHE_ENTRIES, sizeof(*p->cache))))\n", "\tif (bits == 7 || !(p->cache = calloc(CACHE_ENTRIES, sizeof(*p->cache))))\n", gives],
+    ["a picture with 7 columns is refused", picture, "open_main_picture", "\tif (status) {\n\t\tp->colors = NULL;\n", "\tif (!status && w == 7)\n\t\tstatus = 413;\n\tif (status) {\n\t\tp->colors = NULL;\n", gives],
+    ["a picture with 7 groups builds too many again", picture, "groups_fit", "\tif (g->count <= g->slots)\n", "\tif (g->count <= g->slots && g->count != 7)\n", gives],
+    ["only half of the tables have room", picture, "reserve_tables", "const uint32_t most = GROUPS_ROOM / g->slot_size;", "const uint32_t most = GROUPS_ROOM / 2 / g->slot_size;", gives],
+    ["a transform with tiles of 7 bits is refused", "vp8l-reader.c", "open_transform", "\tif (status)\n\t\treturn status;\n", "\tif (!status && t->kind == CROSS_COLOR && t->shift == 7) {\n\t\tfree(pixels);\n\t\treturn 413;\n\t}\n\tif (status)\n\t\treturn status;\n", gives],
+    ["a file with a table and 7 columns is refused", "vp8l-reader.c", "vp8l_open", "\tif (!*status && !(r->rows = ", "\tif (!*status && table && w == 7)\n\t\t*status = 413;\n\tif (!*status && !(r->rows = ", gives],
 ];

@@ -1,6 +1,7 @@
 /* The data starts with a list of transforms. Some of them have a small picture,
  * with a pixel for each tile of the large one. Then the large picture follows. The
  * transforms turn its pixels into those of the result. */
+#define KNOWS_GROUPS
 #include "vp8l-reader.h"
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +48,7 @@ PROMISE(
 	needs(count >= 1 && count <= 1 << 25 && object(pixels, 4 * count))
 	writes(heap)
 	frees(pixels)
-	gives(returned == NULL || object(returned, sizeof(CrossColor) * count))
+	gives(returned == NULL ? heap_can_fail : object(returned, sizeof(CrossColor) * count))
 )
 {
 	CrossColor *const factors = malloc(count * sizeof(*factors));
@@ -66,7 +67,7 @@ PROMISE(
 	needs(count >= 1 && count <= 256 && object(pixels, 4 * count))
 	writes(heap)
 	frees(pixels)
-	gives(returned == NULL || object(returned, 1024))
+	gives(returned == NULL ? heap_can_fail : object(returned, 1024))
 )
 {
 	/* Each color is the difference to the one before. */
@@ -87,8 +88,8 @@ open_transform(Vp8lBits *b, Transform *t, int *w, int h)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(t, sizeof(Transform)) && (int) t->kind >= PREDICTOR && t->kind < TRANSFORMS)
 	needs(object(w, sizeof(int)) && *w >= 1 && *w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE)
-	writes(b->at, *w, t->w, t->shift, t->across, pointer(t->data), heap)
-	gives(returned == 0 || returned == 413 || returned == 422)
+	writes(b->at, *w, t->w, t->shift, t->across, pointer(t->data), heap GROUPS_NOTE)
+	gives(returned == 0 || (returned == 413 && heap_can_fail) || returned == 422)
 	gives(t->w == before(*w) && *w == (!returned && t->kind == COLOR_TABLE ? NUMBERS_SIZE(t->w, t->shift) : *w) && *w >= 1 && *w <= before(*w))
 	gives(returned || t->kind == COLOR_TABLE || *w == before(*w))
 	gives(returned || TRANSFORM_NUMBERS(t, VP8L_MOST_SIDE, h))

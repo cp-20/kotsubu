@@ -100,6 +100,17 @@ extern int any_number, any_listed, its_literal;
 #define LITERAL_NOTE
 #endif
 
+/* Can the picture have more groups than there are surely tables for? Only then, or if a request for memory fails, a valid one
+ * gets 413. A file that wants to pass this on defines KNOWS_GROUPS. */
+#if defined CBMC && defined KNOWS_GROUPS
+extern int many_groups;
+#define TOO_MANY_GROUPS (many_groups != 0)
+#define GROUPS_NOTE , many_groups
+#else
+#define TOO_MANY_GROUPS 1
+#define GROUPS_NOTE
+#endif
+
 #if defined CBMC && defined KNOWS_TABLES
 /* Tables stay as they were built until a loop has read the pixels of all tiles that need them. The proofs look at any
  * byte of any slot: which group it was built for (-1 before that), and what it was then. */
@@ -255,8 +266,8 @@ uint32_t *read_small_picture(Vp8lBits *b, int w, int h, int *status)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(status, sizeof(int)))
 	needs(w >= 1 && w <= 1 << 12 && h >= 1 && h <= 1 << 12)
-	writes(b->at, *status, heap TABLE_NOTES LITERAL_NOTE PIXEL_NOTE ALSO(segments_say))
-	gives(*status == 0 || *status == 413 || *status == 422)
+	writes(b->at, *status, heap TABLE_NOTES LITERAL_NOTE PIXEL_NOTE GROUPS_NOTE ALSO(segments_say))
+	gives(*status == 0 || (*status == 413 && heap_can_fail) || *status == 422)
 	gives(PRODUCT(h, w) >= 1 && PRODUCT(h, w) <= 1 << 25)
 	gives(*status ? missing(returned) : object(returned, 4 * PRODUCT(h, w)))
 );
@@ -282,8 +293,8 @@ PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (colors == NULL || object(colors, 1024)))
 	needs(object(again, sizeof(uint32_t)) && (opaque == NULL || OPAQUE_LITERALS(opaque)))
-	writes(b->at, *p, *again, heap TABLE_NOTES TILE_NOTES LITERAL_NOTE PIXEL_NOTE)
-	gives(returned == 0 || returned == 413 || returned == 422)
+	writes(b->at, *p, *again, heap TABLE_NOTES TILE_NOTES LITERAL_NOTE PIXEL_NOTE GROUPS_NOTE)
+	gives(returned == 0 || (returned == 413 && (heap_can_fail || TOO_MANY_GROUPS)) || returned == 422)
 	gives(returned ? PICTURE_BLOCKS(missing, p) : p->w == w && p->h == h && p->at == 0 && p->done == 0)
 	PICTURE_RIGHT(gives, p, !returned)
 	gives(returned || (colors != NULL && !p->cache_bits ? points(p->colors, colors) : missing(p->colors)))

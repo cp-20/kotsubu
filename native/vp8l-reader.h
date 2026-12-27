@@ -110,8 +110,8 @@ Vp8lReader *vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind k
 PROMISE(
 	needs(size <= 1 << 28 && object(data, size) && object(again, sizeof(uint32_t)) && object(status, sizeof(int)))
 	needs(w >= 1 && w <= VP8L_MOST_SIDE && h >= 1 && h <= VP8L_MOST_SIDE && (kind == VP8L_BGRA || kind == VP8L_GREEN))
-	writes(*again, *status, heap)
-	gives(*status == 0 || *status == 413 || *status == 422)
+	writes(*again, *status, heap GROUPS_NOTE)
+	gives(*status == 0 || (*status == 413 && (heap_can_fail || TOO_MANY_GROUPS)) || *status == 422)
 	gives(*status ? missing(returned) : object(returned, sizeof(Vp8lReader)))
 	VP8L_READER(gives, returned, !*status, VP8L_GIVEN(returned, data, size))
 	gives(*status || (returned->w == w && returned->h == h && returned->y == 0 && returned->kind == kind))

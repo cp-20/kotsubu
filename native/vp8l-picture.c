@@ -1,4 +1,5 @@
 #define KNOWS_TABLES
+#define KNOWS_GROUPS
 #include "vp8l-picture.h"
 #include <stdlib.h>
 #include <string.h>
@@ -346,6 +347,10 @@ PROMISE(
 		p->symbols.near[i & 127] = (has_green(p) ? 1 : 4) * real_distance(i, p->w);
 }
 
+/* So many groups always have a slot. */
+enum { FEW_GROUPS = 320 };
+#define ENOUGH_SLOTS(p) ((p)->groups.slots == (p)->groups.count || (p)->groups.slots >= FEW_GROUPS)
+
 #define EMPTY_BELOW(i) (any_slot < 0 || any_slot >= (i) || slot[any_slot].group == -1)
 /* Reserve the tables of all groups, or of as many as there is room for, and find the
  * distances that they need. Returns 0 if there is not enough memory. */
@@ -364,6 +369,7 @@ PROMISE(
 	gives(returned ? object(p->groups.tables, PRODUCT(p->groups.slots, p->groups.slot_size)) : missing(p->groups.tables))
 	gives(returned ? object(p->groups.slot, sizeof(Slot) * p->groups.slots) : missing(p->groups.slot))
 	gives(!returned || (TABLE_STAYS(p) && its_group == -1 && !tables_lost))
+	gives(returned ? ENOUGH_SLOTS(p) : heap_can_fail)
 )
 {
 	Groups *const g = &p->groups;
@@ -443,9 +449,6 @@ PROMISE(
 	return used;
 }
 
-/* So many groups always have a slot. */
-enum { FEW_GROUPS = 320 };
-
 /* Are there enough slots for the groups of each line of tiles? If codes have to be read again,
  * this may only happen `*again` times. Each line does it once at most for each of its groups.
  * No picture from the encoder of libwebp has more than 2,600 tiles. */
@@ -455,12 +458,17 @@ groups_fit(const Vp8lPicture *p, uint32_t *again)
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && object(again, sizeof(uint32_t)))
 	TABLES_RIGHT(needs, p, 1)
+	needs(ENOUGH_SLOTS(p))
 	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
-	writes(*again, whole(p->groups.group) ALSO(slot_codes) ALSO(slot_loops))
+	writes(*again, whole(p->groups.group) GROUPS_NOTE ALSO(slot_codes) ALSO(slot_loops))
 	gives(TABLE_STAYS(p))
+	gives(returned || (TOO_MANY_GROUPS && p->groups.count > FEW_GROUPS))
 )
 {
 	const Groups *const g = &p->groups;
+#ifdef CBMC
+	many_groups = g->count > FEW_GROUPS;
+#endif
 	if (g->count <= g->slots)
 		return 1;
 	uint32_t all = 0;
@@ -632,8 +640,8 @@ PROMISE(
 	needs(opaque == NULL ? !p->opaque : OPAQUE_LITERALS(opaque))
 	writes(b->at, *again, p->plain, p->opaque, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next,
 		bytes(p->symbols.near, sizeof(p->symbols.near)),
-		pointer(p->groups.tables), pointer(p->groups.slot), pointer(p->groups.group) TABLE_NOTES LITERAL_NOTE; p->groups.index != NULL: whole(p->groups.index))
-	gives(returned == 0 || returned == 413 || returned == 422)
+		pointer(p->groups.tables), pointer(p->groups.slot), pointer(p->groups.group) TABLE_NOTES LITERAL_NOTE GROUPS_NOTE; p->groups.index != NULL: whole(p->groups.index))
+	gives(returned == 0 || (returned == 413 && (heap_can_fail || (TOO_MANY_GROUPS && count > FEW_GROUPS))) || returned == 422)
 	gives(loops || returned || p->style == SIMPLE)
 	gives(returned || OPAQUE_SO_FAR(p, opaque))
 	gives(returned || (SLOTS_RIGHT(p) && TABLES_FIT(p) && COLORS_READ(p)))
@@ -1072,7 +1080,7 @@ PROMISE(
 	needs(p->groups.tiles || !SLOT_IS_ANY(p) || SLOT_HAS(0, 0))
 	needs(p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache))
 	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES TILE_NOTES; p->cache != NULL: whole(p->cache))
-	gives(returned ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments))
+	gives(returned ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments) && heap_can_fail)
 	gives(!returned || LOOP_NUMBERS(p))
 	/* Nobody has written to the cache. The color 0 belongs to the first place, unless no pixel can have it. */
 	gives(!returned || !p->cache || any_place < 1 || any_place > CACHED_COLORS(p) || \
@@ -1593,7 +1601,7 @@ open_cache(Vp8lBits *b, Vp8lPicture *p)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->cache_bits == 0 && p->cache == NULL)
 	writes(b->at, p->cache_bits, pointer(p->cache), heap ALSO(slot_codes) ALSO(slot_loops))
-	gives(returned == 0 || returned == 413 || returned == 422)
+	gives(returned == 0 || (returned == 413 && heap_can_fail) || returned == 422)
 	gives(returned ? missing(p->cache) : p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
 	gives(returned || (p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache)))
 )
@@ -1641,8 +1649,8 @@ read_tiles(Vp8lBits *b, Vp8lPicture *p, int *status)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && object(status, sizeof(int)))
 	needs(p->w >= 1 && p->w <= VP8L_MOST_SIDE && p->h >= 1 && p->h <= VP8L_MOST_SIDE)
-	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap TABLE_NOTES LITERAL_NOTE PIXEL_NOTE)
-	gives(returned >= 1 && returned <= 1 << 16 && (*status == 0 || *status == 413 || *status == 422))
+	writes(b->at, *status, p->groups.shift, p->groups.across, p->groups.tiles, pointer(p->groups.index), heap TABLE_NOTES LITERAL_NOTE PIXEL_NOTE GROUPS_NOTE)
+	gives(returned >= 1 && returned <= 1 << 16 && (*status == 0 || (*status == 413 && heap_can_fail) || *status == 422))
 	gives(*status ? missing(p->groups.index) : TILES_KNOWN(p) && p->groups.tiles >= 1)
 	gives(*status || object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
 )
