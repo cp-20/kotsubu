@@ -1297,7 +1297,9 @@ vp8/encoder.c
     clear_edges copy 5: 65536
     code_strip: 0.125 result + 65536
     copy_touching: 0.125 result + 65536
-    copy_touching copy: 0.125 result + 65536
+    copy_touching copy 1: 16 result + 256 frames + 65536
+    copy_touching copy 2: 1 result + 65536
+    copy_touching copy 3: 1 result + 65536
     copy_around 1: 0.5 result + 65536
     copy_around 2: 8 result + 65536
     copy_edge_pixels 1: 0.5 result + 256 frames + 65536
@@ -1316,6 +1318,8 @@ vp8/encoder.c
     count_vector: 0.25 result + 256 frames + 65536
     empty_queue: 256 frames + 65536
     far_along: 0.25 result + 65536
+    fill_means 1: 0.5 result + 256 frames + 65536
+    fill_means 2: 4 result + 1024 frames + 65536
     hand_over: 65536
     large_edges 1: 0.5 result + 4096 frames + 65536
     large_edges 2: 0.5 result + 4096 frames + 65536
@@ -1325,6 +1329,8 @@ vp8/encoder.c
     opaque_around: 0.25 result + 65536
     parts_fit: 65536
     put_bits: 0.5 result + 65536
+    repeat_colors 1: 0.5 result + 256 frames + 65536
+    repeat_colors 2: 4 result + 1024 frames + 65536
     repeat_groups 1: 0.5 result + 65536
     repeat_groups 2: 4 result + 65536
     set_least: 65536
