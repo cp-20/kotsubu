@@ -44,6 +44,26 @@ anything(output_source);
 	(OUTPUT_NEXT(o) < (n) ? OUTPUT_WRAPS(before((o)->size), n) || output_source >= before((o)->size) || SOURCE_NEXT(o) < (n) || (uint32_t) output_source - (from) != OUTPUT_NEXT(o) || (o)->seen == before((o)->source) : \
 		(o)->seen == before((o)->seen)))
 
+#ifdef CBMC
+/* Only for proofs: the last n bytes of the output are those at `data`. Everybody calls it who has written into the memory of output_add() or
+ * output_space(), right behind output_used() for the last one. Nobody else says what `seen` and `source` are. */
+static inline void
+output_notes(Output *o, const uint8_t *data, size_t n)
+PROMISE(
+	needs(object(o, sizeof(Output)) && object(data, n))
+	writes(o->seen, o->source)
+	gives(o->seen == ((uint32_t) output_place - (uint32_t) (o->size - n) < n ? data[(uint32_t) output_place - (uint32_t) (o->size - n)] : before(o->seen)))
+	gives(o->source == ((uint32_t) output_source - (uint32_t) (o->size - n) < n ? data[(uint32_t) output_source - (uint32_t) (o->size - n)] : before(o->source)))
+)
+{
+	const uint32_t start = o->size - n, place = (uint32_t) output_place - start, source = (uint32_t) output_source - start;
+	if (place < n)
+		o->seen = data[place];
+	if (source < n)
+		o->source = data[source];
+}
+#endif
+
 /* A byte of an output, maybe the next one to be written */
 typedef struct {
 	const Piece *piece;

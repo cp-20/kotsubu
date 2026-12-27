@@ -116,12 +116,9 @@ PROMISE(
 	if (!p)
 		return 0;
 	const size_t now = n < room ? n : room;
-	only_proof(const uint32_t next = (uint32_t) output_place - (uint32_t) o->size;)
-	copy_bytes(p, data, now only_proof(, next));
-	only_proof(o->seen = next < now ? p[next] : o->seen;)
-	only_proof(const uint32_t source = (uint32_t) output_source - (uint32_t) o->size;)
-	only_proof(o->source = source < now ? p[source] : o->source;)
+	copy_bytes(p, data, now only_proof(, (uint32_t) output_place - (uint32_t) o->size));
 	output_used(o, now);
+	only_proof(output_notes(o, p, now);)
 	return now;
 }
 
@@ -199,8 +196,7 @@ output_take(Output *o, void *data, size_t n)
 	check_piece(p);
 	append(o, p);
 	o->size += n;
-	only_proof(o->seen = (uint32_t) output_place - (uint32_t) (o->size - n) < n ? ((const uint8_t *) data)[(uint32_t) output_place - (uint32_t) (o->size - n)] : o->seen;)
-	only_proof(o->source = (uint32_t) output_source - (uint32_t) (o->size - n) < n ? ((const uint8_t *) data)[(uint32_t) output_source - (uint32_t) (o->size - n)] : o->source;)
+	only_proof(output_notes(o, data, n);)
 	return 1;
 }
 
