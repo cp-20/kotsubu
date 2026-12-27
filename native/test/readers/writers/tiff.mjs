@@ -1,4 +1,5 @@
 // TIFF 6.0 files with combinations that the usual writers don't offer.
+import { deflateSync } from "node:zlib";
 import { many, parts } from "../sources.mjs";
 import { bytes, fixedFile, fixedPicture, segment } from "./jpeg.mjs";
 
@@ -245,6 +246,56 @@ export function closeLevels({ some, between }, bits, ycc) {
     const { pixels, ...picture } = squares(values, { 262: ycc ? 6 : 2, ...ycc && { 530: [1, 1] }, 532: ycc ? [...pair, 128, 1, 255, 1, 128, 1, 255, 1] : [...pair, ...pair, ...pair] }, false, some(2), bits);
     const known = pixels.map(([v]) => [...Array(3).fill(v < middle ? 0 : v > middle ? 255 : 255 * before / (before + behind)), 255]);
     return { ...picture, known, kind: `${ycc ? "YCbCr" : "RGB"} with ${bits} bits, black at ${pair.slice(0, 2).join("/")} and white at ${pair.slice(2).join("/")}` };
+}
+
+// Runs and literals of up to 100 bytes (section 9)
+const packBits = data => Buffer.concat(parts([...data], 100).map(bytes => bytes.length > 1 && bytes.every(v => v === bytes[0]) ? Buffer.of(257 - bytes.length, bytes[0]) : Buffer.of(bytes.length - 1, ...bytes)));
+
+const turnedBits = many(256, i => parseInt(i.toString(2).padStart(8, "0").split("").reverse().join(""), 2));
+
+// How rows can be in a file, and any samples with any meaning. Both have nothing to do with each other: `plain` has the same samples in
+// a single strip without compression, and shows the same.
+export function layout({ some, between, one, often }) {
+    const [photo, channels, depths, name] = one([[0, 1, [1, 2, 4, 8, 16, 32], "white"], [1, 1, [1, 2, 4, 8, 16, 32], "black"], [2, 3, [1, 2, 4, 8, 16, 32], "rgb"], [3, 1, [1, 2, 4, 8], "palette"],
+        [5, 4, [1, 2, 4, 8, 16], "inks"], [6, 3, [8], "ycc"], [8, 3, [8, 16], "lab"], [8, 1, [8], "lightness"]]), bits = one(depths), most = 2 ** bits - 1, real = bits === 32;
+    const extras = often(50) ? [] : many(between(1, 3), () => some(3)), n = channels + extras.length, w = between(1, 50), h = between(1, 40), ranged = often(40), float = new DataView(new ArrayBuffer(4));
+    const number = () => {
+        if (!real) return some(2) ? some(2 ** bits) : some(2) && most;
+        float.setFloat32(0, some(1300) / 1000 - 0.1);
+        return float.getUint32(0);
+    };
+    const values = many(w * h, () => many(n, number)), level = () => real ? [some(400), 999] : [some(most + 1), between(1, 3)];
+    const tags = { 256: w, 257: h, 258: Array(n).fill(bits), 262: photo, 277: n, ...extras.length && { 338: extras }, ...real && { 339: Array(n).fill(3) },
+        ...name === "palette" && { 320: many(3 * 2 ** bits, () => some(65536)) }, ...name === "ycc" && { 530: [1, 1] },
+        ...ranged && (name === "rgb" || name === "ycc") && { 532: many(6, level).flat() }, ...ranged && name === "inks" && { 336: many(one([2, 8]), () => some(most + 1)) } };
+    // A row of a strip or tile with so many samples for each pixel. The two predictors are in section 14 and technical note 3.
+    const pack = (row, step, big, predictor) => {
+        const v = row.map((v, i) => (predictor === 2 && i >= step ? v - row[i - step] : v) >>> 0), data = Buffer.alloc(Math.ceil(v.length * bits / 8));
+        if (bits < 8) v.forEach((v, i) => { data[i * bits >> 3] |= (v & most) << (8 - bits - i * bits % 8); });
+        else v.forEach((v, i) => { for (let k = 0; k < bits / 8; k++) data[i * bits / 8 + k] = v / 2 ** (8 * (big ? bits / 8 - 1 - k : k)); });
+        if (predictor !== 3) return data;
+        const planes = Buffer.concat(many(4, k => Buffer.from(row.map(v => v >>> 24 - 8 * k))));
+        return planes.map((v, i) => i >= step ? v - planes[i - step] : v);
+    };
+    const write = ({ tileW, rows, planar, compression, predictor, big, turned, orientation }) => {
+        const all = [], width = tileW || w;
+        for (const plane of planar ? many(n, k => k) : [-1]) for (let y = 0; y < h; y += rows) for (let x = 0; x < w; x += width) {
+            const lines = many(tileW ? rows : Math.min(rows, h - y), j => {
+                // What is outside of the picture has other samples.
+                const pixels = many(width, i => x + i < w && y + j < h ? values[(y + j) * w + x + i] : Array(n).fill(most));
+                return pack(planar ? pixels.map(pixel => pixel[plane]) : pixels.flat(), planar ? 1 : n, big, predictor);
+            });
+            // Each row begins with a new code of PackBits.
+            const data = compression === 32773 ? Buffer.concat(lines.map(packBits)) : Buffer.concat(lines), packed = { 5: lzw, 8: deflateSync }[compression]?.(data) ?? data;
+            all.push(turned ? packed.map(v => turnedBits[v]) : packed);
+        }
+        return tiff(all, { ...tags, 259: compression, 274: orientation, 284: planar ? 2 : 1, 317: predictor, ...turned && { 266: 2 }, ...tileW ? { 322: tileW, 323: rows } : { 278: rows } }, big);
+    };
+    const compression = one([1, 5, 8, 32773]), tileW = often(50) && 16 * between(1, 4), planar = n > 1 && often(50);
+    const way = { tileW, rows: tileW ? 16 * between(1, 3) : between(1, h), planar, compression, predictor: compression === 5 || compression === 8 ? one([1, 2, real ? 3 : 2]) : 1,
+        big: some(2) === 1, turned: often(20), orientation: often(30) ? between(2, 8) : 1 };
+    return { file: write(way), plain: write({ rows: h, compression: 1, predictor: 1, orientation: 1 }), w, h, orientation: way.orientation, format: "tiff",
+        kind: `${name} with ${bits} bits, extra samples ${extras}, tags ${Object.keys(tags)}, ${JSON.stringify(way)}` };
 }
 
 // Section 21: the two chrominance planes have fewer rows or columns, but as many strips or tiles as Y.

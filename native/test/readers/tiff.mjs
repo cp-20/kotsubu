@@ -2,9 +2,9 @@
 // format. But native/test/tiff.c compares random files of all kinds with libtiff. Here, the files come from the encoders
 // of libvips and ffmpeg, and go through the whole package.
 import sharp from "sharp";
-import { bySharp, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights, ours } from "./programs.mjs";
+import { bySharp, check, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights, ours } from "./programs.mjs";
 import { chance, many, pixels } from "./sources.mjs";
-import { closeLevels, extra, fax, lightness, oldLossless, opacity, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
+import { closeLevels, extra, fax, layout, lightness, oldLossless, opacity, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
 
 const random = chance(59), { some, one, often, between, noise } = random;
 
@@ -120,4 +120,8 @@ const same = (await ours(opacities.map(({ straight }) => straight))).map(({ pixe
 await compare("files with each kind of opacity", opacities.map((file, i) => file.kind.startsWith("lab") ? { ...file, known: same[i] } : file));
 const steps = [[8, false], [16, false], [8, true]].flatMap(options => many(8, () => closeLevels(random, ...options)));
 await compare("files with close levels of black and white", steps);
+// samples.c compares what samples mean, and here they are the same in any order.
+const arranged = many(1500, () => layout(random)), shown = (await ours(arranged.map(({ plain }) => plain))).map(({ pixels, error }, i) => pixels ? lights(pixels) : `${error} for ${arranged[i].kind}`);
+for (const found of shown) check(typeof found !== "string", `a plain file isn't read: ${found}`);
+await compare("files with any layout", arranged.map((file, i) => ({ ...file, known: shown[i] })).filter(({ known }) => typeof known !== "string"));
 finish();
