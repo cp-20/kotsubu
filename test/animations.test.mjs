@@ -92,6 +92,28 @@ function storedFrames(data) {
     return frames;
 }
 
+// The encoder leaves out whole squares of 4 × 4 pixels, and the last ones of a row or column can be smaller. So at each size of them, the
+// first and the last pixels change, and nothing between them.
+test("the last column and the last row change like all others", async () => {
+    const some = random(9), colors = [[0, 0, 0], [255, 255, 255], ...Array.from({ length: 254 }, () => [80 + some(90), 80 + some(90), 80 + some(90)])];
+    for (let more = 1; more <= 8; more++) {
+        const w = 64 + more, h = 56 + more, edge = (x, y) => x === w - 1 || y === h - 1, noise = Uint8Array.from({ length: w * h }, () => 2 + some(254));
+        // A part in the corner has other noise each time, so that a frame with losses is the smaller one.
+        const frame = turned => ({ x: 0, y: 0, w, h, gone: 1, delay: 10, indices: noise.map((n, i) => edge(i % w, Math.floor(i / w)) || !i ? turned : i % w < 32 && i < 32 * w ? 2 + some(254) : n) });
+        const gif = gifOf(w, h, colors, [frame(0), frame(1), frame(0)]);
+        for (const [name, file] of [["GIF", gif], ["PNG", Buffer.from((await convert(gif, { format: "png" })).data)], ["WebP", Buffer.from((await convert(gif, { quality: 100 })).data)]])
+            for (const quality of [60, 80, 89]) {
+                const { data } = await convert(file, { format: "webp", quality }), about = `${name}, ${w} × ${h}, quality ${quality}`;
+                assert(storedFrames(data).every(([, , , , kind]) => kind !== "VP8L"), `${about}: ${JSON.stringify(storedFrames(data))}`);
+                (await screens(data)).forEach((screen, k) => {
+                    for (let i = 0; i < w * h; i++)
+                        if (edge(i % w, Math.floor(i / w)))
+                            assert(k === 1 ? light(screen, 4 * i) > 170 : light(screen, 4 * i) < 85, `${about}: ${i % w}, ${Math.floor(i / w)} of screen ${k} is ${light(screen, 4 * i).toFixed()}`);
+                });
+            }
+    }
+});
+
 // A frame of this kind for a rectangle, and a few more pixels around it for the colors that a change reaches
 function assertStored([x, y, w, h, kind], [left, top, columns, rows], wanted) {
     const text = `${kind} at ${x},${y} ${w}x${h} for ${left},${top} ${columns}x${rows}`;
