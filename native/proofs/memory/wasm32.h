@@ -21,6 +21,12 @@
  * writes(heap) stands for both. */
 extern uint64_t heap_now, heap_most;
 
+/* Can a request for memory fail? Nobody ever writes this. So a proof covers both answers, and no call of a function
+ * changes the answer. gives(returned != 413 || heap_can_fail) means that 413 only comes if a request has failed:
+ * without one, the function does the same as if none could. A request for more than there can ever be fails, too. */
+extern int heap_can_fail;
+#define heap_result(p) ((p) ? (void) 0 : __CPROVER_assume(heap_can_fail))
+
 static inline void
 more_heap(uint64_t size)
 {
@@ -32,6 +38,7 @@ static inline void *
 counted_malloc(size_t size)
 {
 	void *p = malloc(size);
+	heap_result(p);
 	if (p) {
 		more_heap(size);
 		heap_now += size;
@@ -44,6 +51,7 @@ counted_calloc(size_t count, size_t size)
 {
 	/* It returns NULL if the product is too large. */
 	void *p = (uint64_t) count * size <= UINT32_MAX ? calloc(count, size) : NULL;
+	heap_result(p);
 	if (p) {
 		more_heap((uint64_t) count * size);
 		heap_now += (uint64_t) count * size;
@@ -73,6 +81,7 @@ counted_realloc(void *old, size_t size)
 {
 	const uint64_t before_ = old ? __CPROVER_OBJECT_SIZE(old) : 0;
 	void *p = realloc(old, size);
+	heap_result(p);
 	if (p) {
 		more_heap(size);
 		heap_now += size - before_;

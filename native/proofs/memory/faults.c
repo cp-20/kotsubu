@@ -119,6 +119,48 @@ PROMISE(
 	return malloc(n);
 }
 
+/* 413 is only right if a request has failed, see heap_can_fail in wasm32.h. */
+int
+bad_refusal(int n)
+PROMISE(needs(n >= 1 && n <= 8) writes(heap) gives(returned != 413 || heap_can_fail))
+{
+	void *const p = malloc(n);
+	free(p);
+	return n == 8 ? 413 : 0;
+}
+
+/* Another call that changes the heap doesn't make anybody forget why. */
+int
+good_refusal(int n)
+PROMISE(needs(n >= 8 && n <= 16) writes(heap) gives(returned != 413 || heap_can_fail))
+{
+	void *const p = calloc(n, 4);
+	good_size(n);
+	if (!p)
+		return 413;
+	void *const more = realloc(p, 8 * n);
+	free(more ? more : p);
+	return more ? 0 : 413;
+}
+
+/* The promise of good_refusal() doesn't excuse others, */
+int
+bad_refusal_of_caller(int n)
+PROMISE(needs(n >= 8 && n <= 16) writes(heap) gives(returned != 413 || heap_can_fail))
+{
+	return good_refusal(n) == 413 || n == 9 ? 413 : 0;
+}
+
+/* but they can pass its answer on. */
+int
+good_refusal_of_caller(int n)
+PROMISE(needs(n >= 8 && n <= 16) writes(heap) gives(returned != 413 || heap_can_fail))
+{
+	const int status = good_refusal(n);
+	good_size(8);
+	return status;
+}
+
 /* It can have any value, not only the one at the start. */
 int
 bad_state(void)

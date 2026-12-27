@@ -5,6 +5,7 @@
 double nondet_double(void);
 float nondet_float(void);
 uint64_t heap_now, heap_most;
+int heap_can_fail;
 
 /* Their results don't matter for memory, only that they are numbers. */
 double
