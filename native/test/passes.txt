@@ -384,6 +384,8 @@ jpeg-data.c
     profile_size: 65536
 jpeg-lanes.h
     clear_slots: 0.5 bytes + 65536
+    drop_marks: 65536
+    drop_used copy: 65536
     fetch_groups: 0.125 bytes + 65536
     lane_begins: 65536
     lane_done 1: 65536
@@ -398,8 +400,6 @@ jpeg-lanes.h
     lane_spans 2: 65536
     lane_step copy: 65536
     lanes_changes: 65536
-    lanes_drop: 65536
-    lanes_drop copy: 65536
     lanes_fetch: 65536
     lanes_full: 65536
     lanes_join: 65536

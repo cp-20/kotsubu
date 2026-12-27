@@ -23,7 +23,8 @@
 #define jpeg_says_run(data, size, n) ((void) (data), (void) (size), (void) (n))
 #define jpeg_says_end(data, size, next) ((void) (data), (void) (size), (void) (next))
 #define jpeg_says_segment(data, size) ((void) (data), (void) (size))
-#define jpeg_says_listed(i, number, n, filled) ((void) 0)
+#define jpeg_says_gone(filled) ((void) (filled))
+#define jpeg_says_listed(i, number, marks, n, filled) ((void) 0)
 #endif
 /* A promise for proofs with "values" only. Its own function needs this option, too. */
 #ifdef VALUES
