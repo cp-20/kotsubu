@@ -787,30 +787,28 @@ png-reader.c
     begin_rows copy: 65536
     canvas_opaque 1: 1 pixels + 65536
     canvas_opaque 2: 65536
-    chained_row 1: 0.125 pixels + 65536
-    chained_row 2: 4 pixels + 65536
+    chain_up: 4 pixels + 65536
+    chained_row: 0.125 pixels + 65536
     complete_rows: 0.125 pixels + 65536
     correct_deep_row: 4 pixels + 65536
     correct_row: 65536 ?
     correct_table: 65536 ?
     deep_pixels: 1 pixels + 65536
-    direct_row 1: 1 pixels + 65536
-    direct_row 2: 0.25 pixels + 65536
-    direct_row 3: 1 pixels + 65536
     gamma_levels: 65536 ?
     gamma_levels copy: 65536 ?
-    hide_key 1: 65536 ?
-    hide_key 2: 65536 ?
+    hide_colors: 65536 ?
+    hide_samples: 65536 ?
     keep_history copy: 1 pixels + 65536
     look_up_row: 0.25 pixels + 65536
-    look_up_row copy: 4096 frames + 65536
+    next_fours: 0.125 pixels + 65536
     next_pass: 65536
+    pair_up: 65536 ?
     png_read_profile copy: 65536
     png_reader_new copy: 256 frames + 65536
-    predict 1: 65536 ?
-    predict 2: 4 pixels + 65536
+    predict: 4 pixels + 65536
     predict_pixels: 2 pixels + 65536
     profile_data: 65536
+    put_rest copy: 0.0625 pixels + 65536
     read_image_data: 0.5 bytes + 65536
     read_image_header: 65536 ?
     read_info: 0.5 bytes + 65536
@@ -822,17 +820,18 @@ png-reader.c
     read_transparency 2: 65536 ?
     read_transparency copy: 65536 ?
     resize_last_pass: 65536
+    row_behind: 0.0625 bytes + 65536
+    row_below: 1 pixels + 65536
     same_bytes 1: 0.25 pixels + 65536
     same_bytes 2: 8 pixels + 262144
     sample_pixels: 2 pixels + 65536
-    sample_row: 65536 ?
     sample_row copy: 2 pixels + 65536
+    samples_below: 65536 ?
     start_rows copy 1: 1024 frames + 65536
     start_rows copy 2: 0.125 pixels + 65536
-    undo_four_rows 1: 2 pixels + 65536
-    undo_four_rows 2: 0.25 pixels + 65536
-    undo_two_rows 1: 65536 ?
-    undo_two_rows 2: 2 pixels + 65536
+    sum_up: 1 bytes + 65536
+    undo_four_rows: 65536 ?
+    undo_two_rows: 65536 ?
     unfiltered_row: 1 pixels + 65536
 png-writer.c
     all_gray 1: 1 result + 65536
@@ -872,7 +871,7 @@ png-writer.c
     same_row 1: 0.25 result + 65536
     same_row 2: 4 result + 65536
     take_band: 65536
-    take_band copy: 131072
+    take_band copy: 262144
     write_control: 65536 ?
     write_palette: 65536
     write_profile: 65536 ?

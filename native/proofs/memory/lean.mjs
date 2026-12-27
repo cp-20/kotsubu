@@ -34,9 +34,9 @@ const programs = [
     { source: "gif-reader.c gif.c", target: "GifFollowed.lean", space: "Kotsubu.Spec.GifPlaces.Followed", what: "gif.h and gif-canvas.h", functions: /^(gif_says_(start|block|more|last|drawn|counts)|walk_(file|begin|scan_block|block|part|end|end_image|end_extension|scan|plays|has)|seen_(begin|index|image))$/ },
     { source: "gif.c", target: "FramesFollowed.lean", space: "Kotsubu.Spec.Frames.Followed", what: "../../frame-sum.h", functions: /^count_frame$/ },
     { source: "gif-reader.c", target: "LzwFollowed.lean", space: "Kotsubu.Spec.Places.Followed", what: "lzw.h", functions: /^lzw_says(_(begin|color|block|end|gone|code))?$/ },
-    { source: "png-reader.c", target: "PngFollowed.lean", space: "Kotsubu.Spec.Png.Followed", what: "png-says.h", functions: /^png_says_/ },
-    { source: "png-reader.c", target: "PngInfoFollowed.lean", space: "Kotsubu.Spec.Png.InfoFollowed", what: "png-info.h", functions: /^png_info_/ },
-    { source: "png-reader.c", target: "PngRowFollowed.lean", space: "Kotsubu.Spec.Png.RowFollowed", what: "png-row.h", functions: /^png_row_/ },
+    { source: "proofs/memory/png-says.h", uses: "all", target: "PngFollowed.lean", space: "Kotsubu.Spec.Png.Followed", what: "png-says.h", functions: /^png_says_/ },
+    { source: "proofs/memory/png-info.h", uses: "all", target: "PngInfoFollowed.lean", space: "Kotsubu.Spec.Png.InfoFollowed", what: "png-info.h", functions: /^png_info_/ },
+    { source: "proofs/memory/png-row.h", uses: "all", target: "PngRowFollowed.lean", space: "Kotsubu.Spec.Png.RowFollowed", what: "png-row.h", functions: /^png_row_/ },
     { source: "vp8l-codes.h", knows: "KNOWS_CODES", uses: ["says_begin", "says_number"], target: "Vp8lFollowed.lean", space: "Kotsubu.Spec.Vp8l.Followed", what: "vp8l-lengths.h", functions: /^says_(length|start|begin|number)$/ },
     { source: "jpeg-scan.c", target: "JpegScanFollowed.lean", space: "Kotsubu.Spec.Jpeg.ScanFollowed", what: "jpeg-scan.h", functions: /^jpeg_says_(run|end|segment)$/ },
     { source: "proofs/memory/jpeg-waves.h", knows: "KNOWS_WAVES", uses: ["jpeg_says_level", "jpeg_says_place"], target: "JpegWavesFollowed.lean", space: "Kotsubu.Spec.Jpeg.WavesFollowed", what: "jpeg-waves.h", functions: /^jpeg_says_(level|place)$/ },
@@ -53,12 +53,13 @@ function parsed(output) {
 }
 
 /** The table of symbols of a C file, as CBMC reads it. If that of a whole reader is too large for JSON.parse(), the source can be the header with
- *  the program. It needs the macro that shows it, and the names of functions, because CBMC only keeps what something `uses`. */
-function symbolsOf(source, { knows, uses }) {
+ *  the program. It needs the macro that shows it, if there is one, and the names of functions or "all", because CBMC only keeps what something `uses`. */
+function symbolsOf(source, { knows, uses, functions }) {
+    if (uses === "all") uses = [...readFileSync(resolve(native, source), "utf8").matchAll(/^(\w+)\(/gm)].map(m => m[1]).filter(name => functions.test(name));
     const folder = mkdtempSync(join(tmpdir(), "kotsubu-")), out = join(folder, "program.i");
     try {
         const file = uses ? join(folder, "program.c") : resolve(native, source);
-        if (uses) writeFileSync(file, `#define ${knows}\n#include "${source}"\nvoid uses(void) { ${uses.map(f => `(void) ${f};`).join(" ")} }\n`);
+        if (uses) writeFileSync(file, `${knows ? `#define ${knows}\n` : ""}#include "contracts.h"\n#include "${source}"\nvoid uses(void) { ${uses.map(f => `(void) ${f};`).join(" ")} }\n`);
         execFileSync("goto-cc", ["-E", "-Werror", "-DCBMC", "-DNDEBUG", "-DPRODUCTS", "-std=gnu11", "-include", join(here, "wasm32.h"), "-I", here, "-I", native, file, "-o", out]);
         return parsed(execFileSync("cbmc", ["--show-symbol-table", "--json-ui", out], { maxBuffer: Infinity })).find(x => x.symbolTable).symbolTable;
     } finally {
