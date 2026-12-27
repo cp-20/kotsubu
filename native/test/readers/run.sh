@@ -54,6 +54,9 @@ if [ "$name" = judge ]; then
     "$(dirname "$(readlink -f "$(command -v emcc)")")/../bin/wasm-dis" build/readers/judge/parts.wasm -o build/readers/judge/parts.wat
     node native/test/relaxed.mjs build/readers/judge/parts.wat build/readers/judge/parts.mjs.symbols
 fi
+if [ "$name" = refusals ]; then
+    REFUSE=1 OUT_DIR=build/readers/refusals bash native/compact.sh
+fi
 if [ "$name" = lzw ] || [ "$name" = gif ] || [ "$name" = vp8-levels ]; then
     mkdir -p build/readers
     emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test "native/test/readers/$name.c" \

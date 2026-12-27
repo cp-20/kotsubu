@@ -1,0 +1,119 @@
+// What does a conversion give if a single request for memory fails? Many blocks are optional: without them, a file gets larger, or the
+// work takes longer. So a conversion can go on after a failure, in a way that no other test takes. Here, each request of each conversion
+// fails once, and all others succeed: node refusals.mjs [KIND...]
+//
+//   - In the first attempt, there has to be a result, from this attempt or from the careful one.
+//   - If there is no memory at all in the first attempt, and one request fails in the careful one, there is a result or LIMIT_EXCEEDED. It
+//     has to be a result if the block was optional, see careful.h.
+//   - Each result keeps all rules of its format (`show --strict`), and shows the same as the one without a failure: exactly in formats without
+//     losses, and otherwise about as close to the source.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import sharp from "sharp";
+import { createAPI } from "../../../dist/api.mjs";
+import { instantiate } from "../../../dist/engine/instance.mjs";
+import { convert } from "../../../dist/lite-node.mjs";
+import { addNoise, source } from "../../../test/memory-cases.mjs";
+import { gifOf } from "../../../test/screens.mjs";
+import { chance, gifFile, movie, pngFile } from "./sources.mjs";
+
+const build = new URL("../../../build/", import.meta.url).pathname, show = build + "native/lake/bin/show", folder = build + "readers/refusals";
+const wasm = new WebAssembly.Module(readFileSync(folder + "/raster.wasm")), wanted = process.argv.slice(2);
+rmSync(folder + "/results", { recursive: true, force: true });
+mkdirSync(folder + "/results", { recursive: true });
+
+/* ---- Files ---- */
+
+// Files with many empty chunks take long. pixelMovie and pixels aren't files.
+const [stills, movies] = await addNoise(() => instantiate(wasm), [["grain", 37, 29], ["lossy", 37, 29], ["lossless", 37, 29], ["fullWebp", 37, 29], ["fullWebpTile", 37, 29], ["storm", 37, 29]]);
+const files = [...stills, ...movies].filter(kind => !["chunks", "pixels", "pixelMovie"].includes(kind)).map(kind => [kind, source(kind, 37, 29), movies.includes(kind)]);
+const random = chance(5), colors = Array.from({ length: 256 }, (_, i) => [i * 37 & 255, i * 91 & 255, i * 151 & 255]);
+for (let i = 0; i < 6; i++) {
+    files.push([`gif${i}`, gifFile(movie(random, 3 + i, { side: 40, simple: true, opaque: i % 2 })), true]);
+    files.push([`apng${i}`, pngFile(movie(random, 3 + i, { side: 40 })), true]);
+}
+// The first frame leaves a part of the canvas transparent, and the next one doesn't. The smaller canvas is in reports of a defect.
+for (const [w, h, x, y] of [[2, 1, 0, 0], [33, 18, 16, 0], [40, 40, 7, 9]]) {
+    const part = { x, y, w: Math.max(1, w >> 1), h: Math.max(1, h >> 1) }, fill = (f, index) => ({ ...f, delay: 10, gone: 1, indices: Array(f.w * f.h).fill(index) });
+    files.push([`hole${w}`, gifOf(w, h, colors, [fill(part, 1), fill({ x: 0, y: 0, w, h }, 2), fill(part, 3)]), true]);
+}
+// A hole in the last frame begins again with pixels, after planes for the others.
+files.push(["late", gifOf(20, 17, colors, [1, 2, 3, 4].map(k => ({ x: 0, y: 0, w: 20, h: 17, delay: 10, gone: k === 3 ? 2 : 1, none: k === 4 ? 7 : undefined, indices: Array.from({ length: 340 }, (_, i) => (i + k * (i % 3)) % 9) }))), true]);
+
+/* ---- Conversions ---- */
+
+// The result, or the code of an error, and the instances that it took. `refused` has the request that fails in each of them.
+async function attempt(input, options, ...refused) {
+    const instances = [], { convert } = createAPI({
+        core() {
+            const v = instantiate(wasm);
+            v._refuse_request(refused[instances.length] ?? 0);
+            instances.push(v);
+            return v;
+        },
+    });
+    return { ...await convert(input, options).catch(error => ({ code: error.code, cause: error.cause })), instances };
+}
+
+// All pixels of all screens, with nothing where they are transparent, and the times
+async function look(data) {
+    const { data: file } = await convert(data, { format: "webp", quality: 100 }), picture = sharp(Buffer.from(file), { animated: true }), { delay, loop, pages } = await picture.metadata();
+    const { data: pixels } = await picture.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    for (let i = 0; i < pixels.length; i += 4) if (!pixels[i + 3]) pixels.fill(0, i, i + 4);
+    return { pixels, times: JSON.stringify([delay, loop, pages]) };
+}
+function distance(a, b) {
+    let sum = 0;
+    for (let i = 0; i < a.length; i += 4) for (let k = 0; k < 3; k++) sum += Math.abs(a[i + k] - b[i + k]) * a[i + 3] / 255;
+    return sum / a.length * 4 / 3;
+}
+
+const found = [], results = [], counts = { first: 0, careful: 0, limits: 0, optional: 0 };
+for (const [kind, input, moving] of files) {
+    if (wanted.length && !wanted.includes(kind)) continue;
+    const formats = [["webp", 80], ["webp", 95], ["webp", 100], ["png", 90], ...moving ? [] : [["jpeg", 80], ["baseline-jpeg", 95]]];
+    for (const [format, quality] of formats) for (const width of [undefined, 19]) {
+        const options = { format, quality, ...width && { width } }, name = `${kind}, ${JSON.stringify(options)}`, seen = new Set();
+        const usual = await attempt(input, options), careful = await attempt(input, options, -1);
+        if (usual.code || careful.code || careful.instances.length !== 2) { found.push(`${name}: ${usual.code ?? careful.code ?? "one attempt is enough without any memory"}`); continue; }
+        const lossy = format !== "png" && quality < 100, right = await look(usual.data), exact = lossy && await look((await convert(input, { ...options, format: "webp", quality: 100 })).data);
+        // The usual result can be without losses by chance, if that is smaller. Then another one still may have them.
+        const most = lossy && 4 + 1.5 * Math.max(distance(exact.pixels, right.pixels), distance(exact.pixels, (await look(careful.data)).pixels));
+        async function check(result, about) {
+            const key = createHash("sha256").update(result.data).digest("hex");
+            if (seen.has(key)) return;
+            seen.add(key);
+            results.push([`${folder}/results/${results.length}`, `${name}: ${about}`]);
+            writeFileSync(results.at(-1)[0], result.data);
+            const { pixels, times } = await look(result.data), same = i => pixels[i] === right.pixels[i];
+            if (times !== right.times || pixels.length !== right.pixels.length) found.push(`${name}: ${about}: other times or sizes`);
+            else if (lossy ? !pixels.every((_, i) => i % 4 !== 3 || same(i)) || distance(exact.pixels, pixels) > most : !pixels.every((_, i) => same(i)))
+                found.push(`${name}: ${about}: another picture${lossy ? `, ${distance(exact.pixels, pixels).toFixed(2)} from the source instead of ${most.toFixed(2)}` : ""}`);
+        }
+        await check(usual, "no failure");
+        await check(careful, "no memory in the first attempt");
+        for (let k = 1; k <= usual.instances[0]._requests(); k++, counts.first++) {
+            const result = await attempt(input, options, k), about = `without block ${k} of the first attempt`;
+            if (result.code) found.push(`${name}: ${about}: ${result.code} ${result.cause ?? ""}`);
+            else await check(result, about);
+        }
+        for (let k = 1; k <= careful.instances[1]._requests(); k++, counts.careful++) {
+            const result = await attempt(input, options, -1, k), about = `without block ${k} of the careful attempt`, optional = result.instances[1]._refused_optional();
+            counts.optional += optional;
+            counts.limits += result.code === "LIMIT_EXCEEDED";
+            if (result.code && (result.code !== "LIMIT_EXCEEDED" || optional)) found.push(`${name}: ${about}, which is ${optional ? "optional" : "required"}: ${result.code} ${result.cause ?? ""}`);
+            else if (!result.code) await check(result, about);
+        }
+    }
+}
+for (let i = 0; i < results.length; i += 100) {
+    const some = results.slice(i, i + 100);
+    execFileSync(show, ["--strict", ...some.map(([file]) => file)], { encoding: "utf8", maxBuffer: 1 << 26 }).trim().split("\n").forEach((line, k) => {
+        if (line !== "{}") found.push(`${some[k][1]}: ${line}`);
+    });
+}
+for (const line of found.slice(0, 60)) console.log(line);
+console.log(`${counts.first} failures in the first attempt and ${counts.careful} in the careful one (${counts.optional} of optional blocks, ${counts.limits} with LIMIT_EXCEEDED), ${results.length} different results, ${found.length} mistakes`);
+if (!wanted.length && (counts.optional < 100 || counts.limits < 100)) throw new Error("There are too few failures.");
+process.exitCode = found.length ? 1 : 0;

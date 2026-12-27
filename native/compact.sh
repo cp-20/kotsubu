@@ -4,7 +4,8 @@
 # functions, for bench/stages.mjs. With SANITIZE=1, make a version for
 # native/test/{module,memory}.mjs which stops at wrong accesses and at undefined
 # behavior in our files, and reports all requests for memory. With COUNT=1, it's
-# one for native/test/passes.mjs, which counts the passes through loops.
+# one for native/test/passes.mjs, which counts the passes through loops. With REFUSE=1,
+# native/test/readers/refusals.mjs can let any request for memory fail.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 build=${BUILD_DIR:-"$here/build"}
@@ -55,6 +56,10 @@ fi
 simd=(-msimd128 -mrelaxed-simd)
 # Two headers with the same name for different things: promises would say something else, depending on the order.
 names=(-Werror=macro-redefined)
+if [[ ${REFUSE:-} ]]; then
+    memory+=("$here/test/refuse.c")
+    names+=(-DRECORD_REQUESTS -D{malloc=refusing_malloc,calloc=refusing_calloc,realloc=refusing_realloc,aligned_alloc=refusing_aligned_alloc})
+fi
 # Most of the work for an SVG file is in the others.
 cold=()
 for name in sheet style draw ink filter marker text picture svg; do
