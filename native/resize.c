@@ -186,9 +186,9 @@ HALVES_ROWS(rows, held, stride, out, n)
 			const vec q = wasm_v128_xor(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(x), pick(four[i], high)), flip);
 			const vec sums = wasm_i32x4_add(wasm_i32x4_dot_i16x8(zip_low16(p, q), ones),
 				wasm_i32x4_dot_i16x8(zip_high16(p, q), ones));
-			v[i] = clear_pixel(wasm_i32x4_add(sums, bias), &finish);
+			v[i] = wasm_i32x4_add(sums, bias);
 		}
-		wasm_v128_store(out, clear_hidden(narrow_pixels(v[0], v[1], v[2], v[3])));
+		wasm_v128_store(out, clear_pixels(v[0], v[1], v[2], v[3], &finish, 0));
 	}
 }
 
@@ -769,10 +769,11 @@ PROMISE(
 	}
 }
 
+/* What clear_pixels() needs of a pixel, or an opaque one */
 INLINE vec
-finished_pixel(vec sums, const Finish *k, int clear)
+added_pixel(vec sums, const Finish *k, int clear)
 {
-	return clear ? clear_pixel(sums, k) : opaque_pixel(sums, k);
+	return clear ? sums : opaque_pixel(sums, k);
 }
 
 #define NEW_ROW(f) object((f)->line, STRIPS_LINE((f)->out_w))
@@ -806,10 +807,10 @@ PROMISE(needs(AREA_COLUMNS(f) && pairs == f->column_pairs) writes(whole(f->line)
 		inside(x, 4, PADDED(n), pairs);
 		AGAIN(at);
 		AGAIN(line);
-#define NEXT_PIXEL finished_pixel((apart ? column : column_in_order)(sums, f->w, table, all, &at, pairs, start), &k, clear)
-		const vec a = NEXT_PIXEL, b = NEXT_PIXEL, c = NEXT_PIXEL, d = NEXT_PIXEL, pixels = narrow_pixels(a, b, c, d);
+#define NEXT_PIXEL added_pixel((apart ? column : column_in_order)(sums, f->w, table, all, &at, pairs, start), &k, clear)
+		const vec a = NEXT_PIXEL, b = NEXT_PIXEL, c = NEXT_PIXEL, d = NEXT_PIXEL;
 #undef NEXT_PIXEL
-		wasm_v128_store(line, clear ? clear_hidden(pixels) : wasm_v128_or(pixels, opaque));
+		wasm_v128_store(line, clear ? clear_pixels(a, b, c, d, &k, 0) : wasm_v128_or(narrow_pixels(a, b, c, d), opaque));
 	}
 }
 

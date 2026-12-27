@@ -889,10 +889,10 @@ clear_strip(const int16_t *values, const int16_t *lanes, const int groups, uint8
 				ADD(a, 0);
 #undef ADD
 			}
-			pixels[2 * half] = clear_pixel(join_lines(a, b), &k);
-			pixels[2 * half + 1] = clear_pixel(join_lines(c, d), &k);
+			pixels[2 * half] = join_lines(a, b);
+			pixels[2 * half + 1] = join_lines(c, d);
 		}
-		wasm_v128_store(line, clear_hidden(narrow_pixels(pixels[0], pixels[1], pixels[2], pixels[3])));
+		wasm_v128_store(line, clear_pixels(pixels[0], pixels[1], pixels[2], pixels[3], &k, 1));
 	}
 }
 
