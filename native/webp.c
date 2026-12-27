@@ -2215,8 +2215,6 @@ PROMISE(
 {
 	const int left = larger(0, r.x - 2), top = larger(0, r.y - 2);
 	const Rect around = { left, top, between(1, r.x + r.w + 2, w) - left, between(1, r.y + r.h + 2, h) - top };
-	if (step && same_tint(p, w, h, around, step))
-		return 0;
 	unsigned kinds = 0;
 	for (int y = 0; y < r.h; y += 2)
 	COUNTS(y, r.h + 1, kinds)
@@ -2231,7 +2229,7 @@ PROMISE(
 				alpha |= a[4 * x + 7] | b[4 * x + 7];
 			kinds |= alpha ? 1 : 2;
 			if (kinds == 3)
-				return 1;
+				return !step || !same_tint(p, w, h, around, step);
 		}
 	}
 	return 0;

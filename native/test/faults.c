@@ -346,5 +346,7 @@ swapped_colors(const uint32_t *now, const uint32_t *old, int step, int fault)
 		a[i] = seen_color(wasm_v128_load(now + 4 * i));
 		b[i] = seen_color(wasm_v128_load(old + 4 * i));
 	}
-	return pixels_look_same(&s, a, b);
+	const Limits l = limits_of(&s);
+	const vec bits = wasm_v128_or(wasm_v128_or(wasm_v128_xor(a[0], b[0]), wasm_v128_xor(a[1], b[1])), wasm_v128_or(wasm_v128_xor(a[2], b[2]), wasm_v128_xor(a[3], b[3])));
+	return !is_seen(&l, a, b, bits, means_of(a), means_of(b));
 }

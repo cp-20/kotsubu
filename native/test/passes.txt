@@ -963,14 +963,14 @@ shrink.c
     shrink_new copy 2: 65536
     shrink_update: 0.25 result + 65536
     shrink_update copy: 8192 frames + 65536
-    spread_tints: 1 result + 65536
+    spread_tints 1: 1 result + 65536
+    spread_tints 2: 1 result + 65536
     sum_canvas_rows: 0.125 pixels + 65536
     update_rest 1: 8 result + 65536
     update_rest 2: 1 result + 65536
     update_rest copy: 4 result + 65536
     update_row: 0.125 result + 65536
-    update_rows 1: 0.125 result + 65536
-    update_rows 2: 0.25 result + 65536
+    update_rows: 0.25 result + 65536
 slack.h
     slack_of: 65536
 strips.c

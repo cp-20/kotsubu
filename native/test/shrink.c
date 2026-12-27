@@ -244,7 +244,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 	uint32_t *const kept = calloc(pixels, 4), *const hidden = malloc(4 * pixels), *const shown = malloc(4 * pixels);
 	/* In some of them, every other pixel is faint, so its color can't stand for that of the next one. */
 	const uint32_t faint = (uint32_t[]) { 255, 255, 1, 16, 128, 254 }[some(6)] << 24, swaps = !some(3), exchanges = !some(4);
-	const int noise = some(3) ? 0 : 1 + some(12), step = 4 + some(some(2) ? 30 : 281);
+	const int noise = some(3) ? 0 : 1 + some(12), step = 4 + some(some(2) ? 30 : 423);
 	memset(all, 0xff, 2 * MARK_WORDS(w) * h);
 	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
 	/* The limits for memory in Rules.lean rely on this. */
@@ -380,7 +380,7 @@ main(int argc, char **argv)
 	hidden_contrast(80, 25);
 	hidden_contrast(90, 14);
 	for (int i = 0; i < n; i++) {
-		int w = 1 + some(100), h = 1 + some(100), out_w = 1 + some(w), out_h = 1 + some(h);
+		int w = 1 + some(some(4) ? 100 : 300), h = 1 + some(100), out_w = 1 + some(w), out_h = 1 + some(h);
 		const int kind = some(5);
 		if (!kind) {
 			/* Halves have a kernel of their own. */
