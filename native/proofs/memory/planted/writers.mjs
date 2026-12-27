@@ -62,7 +62,7 @@ export default [
     ["there is no room to try the colors of indices twice", "vp8l-any.c", "write_with_care", "!buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD)", "!buffer_reserve(out, INDEX_HEAD + DIRECT_HEAD)", calls("try_direct")],
     ["the second file of a picture moves with the bytes in front of it", "vp8l.c", "try_apart", "memmove(out->data + start, out->data + first, size);", "memmove(out->data + start, out->data + first, out->size);", some],
     ["the file with a table begins at the start of all bytes", "vp8l-any.c", "vp8l_without_table", "const size_t one = out->size - start;\n\tconst int status", "const size_t one = out->size;\n\tconst int status", calls("keep_smaller")],
-    ["16 values of alpha at once go on behind the end of a row", "vp8l.c", "filter_row", "for (; x + 16 <= w; x += 16)", "for (; x < w; x += 16)"],
+    ["16 values of alpha at once go on behind the end of a row", "vp8l.c", "filter_row", "\tint x = 1;\n\tfor (; x + 16 <= w; x += 16)", "\tint x = 1;\n\tfor (; x < w; x += 16)"],
     ["there is one more token than room", "vp8l.c", "find_matches", ">= room) {", "> room) {", keeps],
     ["the second way for alpha has no room for the last tokens", "vp8l.c", "vp8l_alpha_again", "make_tables(v, n, room + 2)", "make_tables(v, n, room)", calls("add_matches")],
     ["a part of a picture can begin at its last pixel", "vp8l-any.c", "try_part", "if (from <= reach - part.w)", "if (from <= reach)", calls("copy_line")],
