@@ -79,7 +79,14 @@ coefficients in JPEG files, and levels in WebP files.
   one, too.
 - A canvas for lossy animations has another number for each color. The proof only
   knows that `video_color()` always gives the same number for the same color.
-- **Open:** the reader may say that a file is too large, without a reason.
+- The reader refuses a file with at least one image only in these cases: a request
+  for memory fails, or the sides, the pixels of the canvas or the result, the
+  number of frames, or the pixels of all frames together are above the
+  [limits](api.md#resource-bounds). An image without pixels counts like one with a
+  single pixel.
+- **Open:** that the pixels of all frames are added up as the definition says, and
+  why the code for the result, such as the writer of an animation, says that a file
+  is too large.
 
 ### BMP
 
