@@ -578,6 +578,7 @@ static int
 read_file(Image *img, const Settings *config, Output *out)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
+	needs(UPRIGHT(img))
 	needs(img->profile.bytes == NULL && img->profile.size == 0 && (img->target != WEBP_OUT || !img->whole_colors))
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
 	writes(STILL_CHANGES(img), img->frames, img->animated, *out, heap)
@@ -781,6 +782,7 @@ static int
 read_first_picture(Image *img)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
+	needs(UPRIGHT(img))
 	needs(img->profile.bytes == NULL && img->profile.size == 0 && img->target == RGBA_OUT && !img->animated)
 	writes(STILL_CHANGES(img), img->frames, img->animated, heap)
 	gives(ANY_BLOCK(img->scratch))

@@ -208,6 +208,7 @@ PROMISE(
 	needs(pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7)
 	writes(heap)
 	gives(returned == NULL || (STRIPS(returned) && returned->w == w && returned->h == h && returned->out_w == out_w && returned->out_h == out_h))
+	gives(returned != NULL || heap_can_fail)
 	gives(returned == NULL || (heap_grew(STRIPS_BYTES(returned)) && heap_peak(STRIPS_BYTES(returned))))
 );
 void strips_free(Strips *s)

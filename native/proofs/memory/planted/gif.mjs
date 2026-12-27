@@ -1,5 +1,5 @@
 // Mistakes in the scan of a GIF file and in the loop over its frames: see ../planted.mjs. Most of them break several promises.
-import { calls, value } from "./reasons.mjs";
+import { calls, some, value } from "./reasons.mjs";
 
 const scan = (what, name, from, to, ...reason) => [what, "gif.c", name, from, to, ...reason];
 
@@ -37,4 +37,41 @@ export default [
     ["a frame that restores the canvas is refused", "gif-reader.c", "draw_next_frame", "if (!g->saved_room && reserve_saved(g))", "if (!g->saved_room)", value],
     ["a canvas can't change to words", "gif-reader.c", "prepare_video", "		const int status = use_words(g);\n		if (status)\n			return status;", "		use_words(g);\n		return 413;", value],
     ["a canvas isn't there although it is", "gif-reader.c", "reserve_canvas", "	g->reserved = 1;\n	gif_says_empty();\n	return 0;", "	g->reserved = 1;\n	gif_says_empty();\n	return 413;", value],
+    // What the frames count together
+    scan("an image without pixels goes away", "scan_header", "(Rect) { 0, 0, 1, 1 }), 0, p, n)", "(Rect) { 0, 0, 1, 1 }), s->gone, p, n)", some),
+    scan("a frame counts without the end of its place", "scan_header", "count_image(&s->sum, r, s->gone, p, n);", "count_image(&s->sum, r, 0, p, n);", some),
+    scan("a frame counts twice", "scan_header", "			count_image(&s->sum, r, s->gone, p, n);", "			count_image(&s->sum, r, s->gone, p, n), count_frame(&s->sum, r, s->gone);", value),
+    scan("each frame ends like the one before it", "scan_header", "		s->gone = 0;\n", "", value),
+    scan("what comes back doesn't change its place", "scan_data", "s->gone = disposal != GIF_STAYS;", "s->gone = disposal == GIF_CLEARS;", value),
+    scan("an extension without a control lets the next frame stay", "scan_data", "		if (disposal != GIF_SAYS_NOTHING)\n", "", value),
+    scan("the sum loses its frames", "scan_data", "	s->pos++;\n	s->block = 0;", "	s->pos++;\n	s->sum.pixels = 1;\n	s->block = 0;", value),
+    // Requests for memory that succeed, but not for these sizes
+    ["there is no table for more than eight pairs", "areas.c", "areas_table", "Pair *const table = calloc(", "Pair *const table = most > 8 ? NULL : calloc(", value],
+    ["a picture with an odd number of pixels in a row has no tables", "strips.c", "allocate_tables", "	return columns && rows;", "	return columns && rows && w % 2 == 0;", value],
+    ["a single new column has no groups", "strips.c", "allocate_groups", "s->partial && s->lanes;", "s->partial && s->lanes && s->out_w > 1;", value],
+    ["only a transparent picture has rows", "strips.c", "allocate_source", "s->packed && (!s->alpha || (s->wide", "s->packed && (!s->alpha && (s->wide", value],
+    ["a single new column has no strips", "strips.c", "strips_new", "Strips *const s = calloc(1, sizeof(*s));", "Strips *const s = out_w == 1 ? NULL : calloc(1, sizeof(*s));", value],
+    ["areas don't fit a single row", "resize.c", "allocate_areas", "	if (!f->columns || !f->sums)", "	if (!f->columns || !f->sums || h == 1)", value],
+    ["a picture can't become half as large", "resize.c", "allocate", "		return !!(f->held = malloc(4 * w));", "		return !(f->held = malloc(4 * w));", value],
+    ["a single new row has no filter", "resize.c", "resize_new", "Filter *const f = calloc(1, sizeof(*f));", "Filter *const f = out_h == 1 ? NULL : calloc(1, sizeof(*f));", value],
+    ["a canvas can't become half as large", "shrink.c", "shrink_new", "	if (s->half)\n		return s;", "	if (s->half) {\n		shrink_free(s);\n		return NULL;\n	}", value],
+    ["planes can't be as large as the canvas", "gif-planes.c", "planes_new", "	if (p->copies)\n		return p;", "	if (p->copies) {\n		planes_free(p);\n		return NULL;\n	}", value],
+    ["a movie can't have a single column", "webp.c", "movie_new", "Movie *const m = calloc(1, sizeof(*m));", "Movie *const m = img->width == 1 ? NULL : calloc(1, sizeof(*m));", value],
+    ["an animation has no frame", "codecs.c", "new_frame", "img->animated ? calloc(1, size) : malloc(size)", "img->animated ? NULL : malloc(size)", value],
+    ["a picture can't be upside down", "codecs.c", "prepare", "		if (!img->filter)\n			return 413;\n		if (orientation >= 5)", "		if (!img->filter || orientation == 3)\n			return 413;\n		if (orientation >= 5)", value],
+    ["planes can't lie on their side", "codecs.c", "prepare_planes", "	img->planes = malloc(planes_bytes(img));", "	img->planes = orientation >= 5 ? NULL : malloc(planes_bytes(img));", value],
+    ["pixels can't have another size", "codecs.c", "from_pixels", "	int status = prepare(img, w, h, orientation, alpha);\n	if (!status)", "	int status = prepare(img, w, h, orientation, alpha);\n	if (!status && w != img->width)\n		status = 413;\n	if (!status)", value],
+    ["a result has two columns at least", "codecs.c", "dimensions_limit", "img->width = fit_width(w, h, x, y);", "img->width = larger(2, fit_width(w, h, x, y));", value],
+];
+
+/** Mistakes that Lean has to refuse: in the sum of all frames, and in what says how an image counts */
+export const programs = [
+    ["the first frame only counts with its own place", "frame-sum.h", "Spec.FrameSums", "!sum->pixels ? (Rect) { 0, 0, sum->w, sum->h }", "!sum->pixels ? r"],
+    ["not every frame that goes away counts for the next one", "frame-sum.h", "Spec.FrameSums", "sum->gone ? rect_join(sum->last, r) : r;", "sum->gone > 0 ? rect_join(sum->last, r) : r;"],
+    ["a frame that stays counts for the next one", "frame-sum.h", "Spec.FrameSums", "sum->gone ? rect_join(sum->last, r) : r;", "rect_join(sum->last, r);"],
+    ["the sum remembers the place of the first frame", "frame-sum.h", "Spec.FrameSums", "	sum->last = r;\n", ""],
+    ["new pixels count without their last part", "marks.h", "Spec.FrameSums", "(end * to + from - 1) / from", "end * to / from"],
+    ["an image without a column counts with its place", "proofs/memory/gif.h", "Spec.GifCounted", "return across == 0 || down == 0 ? x == 0", "return down == 0 ? x == 0"],
+    ["what comes back counts like what stays", "proofs/memory/gif.h", "Spec.GifCounted", "(gone == 0) == (walk.control.after == AFTER_KEEP);", "(gone == 0) == (walk.control.after != AFTER_CLEAR);"],
+    ["the place of an image is one column further", "proofs/memory/gif.h", "Spec.GifCounted", "x == (int) WALK_TWO(f, size, i + 1) &&", "x == (int) WALK_TWO(f, size, i + 1) + 1 &&"],
 ];

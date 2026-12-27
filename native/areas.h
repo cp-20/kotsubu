@@ -59,6 +59,6 @@ PROMISE(
 	needs(object(a, sizeof(*a)) && AREAS(*a) && object(out, sizeof(*out)))
 	writes(pointer(*out), heap)
 	gives(returned >= 0 && returned <= MOST_PAIRS)
-	gives(returned ? PAIR_TABLE(*out, a->dst, returned) : *out == NULL)
+	gives(returned ? PAIR_TABLE(*out, a->dst, returned) : *out == NULL && heap_can_fail)
 	gives(returned == 0 || (heap_grew(TABLE_BYTES(a->dst, returned)) && heap_peak(TABLE_BYTES(a->dst, returned))))
 );

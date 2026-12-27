@@ -95,6 +95,7 @@ PROMISE(
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, pixels))
 	gives(returned || (img->resized != 0) == (w != img->width || h != img->height))
+	gives(returned || (img->width <= w && img->height <= h))
 );
 int dimensions(Image *img, int w, int h)
 PROMISE(
@@ -104,6 +105,7 @@ PROMISE(
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, MOST_PIXELS))
+	gives(returned || (img->width <= w && img->height <= h))
 );
 /* The pixels up to the last one of a picture whose rows are so many bytes apart */
 unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int count_clear)
@@ -128,7 +130,8 @@ PROMISE(needs(pixels <= 1 << 26 && object(bgra, 4 * pixels)) writes());
 int has_runs(const uint8_t *pixels, size_t count, unsigned percent)
 PROMISE(needs(count <= 1 << 26 && object(pixels, 4 * count)) writes());
 /* Get the frame, and a filter if a picture with w x h pixels has to be reduced
- * or turned. */
+ * or turned. Every reader has sizes that resizable() accepts, see Sizes in Claims.lean. Then only a lack of memory
+ * leads to 413. */
 int prepare(Image *img, int w, int h, int orientation, int alpha)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
@@ -137,7 +140,8 @@ PROMISE(
 		FRAME(img) && (img->filter == NULL ? img->width == w && img->height == h : FILTER_OF(img) && img->filter->w == w && img->filter->h == h))
 	gives(returned || img->filter != NULL || (orientation == 1 && before(img->width) == w && before(img->height) == h))
 	gives(returned || img->filter == NULL || FILTER_SIDES_OF(img))
-	gives(returned == 0 || returned == 413)
+	gives(returned == 0 || (returned == 413 && (heap_can_fail ||
+		!RESIZABLE(w, h, before(img->width), before(img->height), orientation, (int) img->pad_x, (int) img->pad_y))))
 );
 /* Allocate the frame for the result. Its content is undefined for a still. */
 int new_frame(Image *img)
@@ -145,7 +149,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img))
 	writes(pointer(img->frame), heap)
 	gives(returned ? img->frame == NULL : FRAME(img))
-	gives(returned == 0 || returned == 413)
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
 );
 /* The frame, or the planes instead of it */
 void free_frame(Image *img)
@@ -170,6 +174,7 @@ PROMISE(
 	gives(img->width == (orientation >= 5 ? before(img->height) : before(img->width)))
 	gives(img->height == (orientation >= 5 ? before(img->width) : before(img->height)))
 	gives(returned ? img->planes == NULL : PLANES(img))
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
 );
 /* Make the frame from the pixels in img->scratch. If nothing has to change,
  * they become the frame. */
@@ -182,6 +187,8 @@ PROMISE(
 	gives(orientation == 1 && w == before(img->width) && h == before(img->height) ?
 		!returned && points(img->frame, before(img->scratch)) && img->scratch == NULL && img->filter == NULL && img->width == w && img->height == h :
 		points(img->scratch, before(img->scratch)) && ANY_FILTER(img->filter) && (returned ? img->frame == NULL : FRAME(img)))
+	gives(returned == 0 || (returned == 413 && (heap_can_fail ||
+		!RESIZABLE(w, h, before(img->width), before(img->height), orientation, (int) img->pad_x, (int) img->pad_y))))
 );
 /* The palette for the planes of a GIF file, for the proofs of gif.c */
 #ifndef PALETTE_VARIABLES
@@ -215,10 +222,13 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && object(config, sizeof(Settings)) && (img->frame == NULL || FRAME(img)))
 	writes(*config)
 );
+/* In promises: no reader has said yet that a picture is turned, or that its last column and row are incomplete. */
+#define UPRIGHT(img) (!(img)->transpose && !(img)->pad_x && !(img)->pad_y)
 /* Convert an animation, or read the only frame like a still picture. */
 int convert_gif(Image *img, const Settings *config, Output *out)
 PROMISE(
 	NEW_FILE(img)
+	needs(UPRIGHT(img))
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
 	writes(READS_FILE(img), img->frames, img->animated, *out, heap PALETTE_VARIABLES)
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
@@ -229,6 +239,7 @@ PROMISE(
 int read_first_frame(Image *img)
 PROMISE(
 	NEW_FILE(img)
+	needs(UPRIGHT(img))
 	writes(READS_FILE(img), heap PALETTE_VARIABLES)
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))

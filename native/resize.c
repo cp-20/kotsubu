@@ -1272,6 +1272,7 @@ PROMISE(
 	writes(f->way, f->x, f->y, f->column_pairs, pointer(f->columns), pointer(f->sums), heap)
 	gives(returned ? f->way == WAY_AREA && FILTER_SIZES(f) && FILTER_COLUMNS(f) && object(f->sums, AREA_ROW(f->w, f->column_pairs))
 		: OWNED(f->columns) && OWNED(f->sums))
+	gives(returned || heap_can_fail)
 	gives(!returned || (heap_grew(AREA_BYTES(f)) && heap_peak(AREA_BYTES(f))))
 )
 {
@@ -1298,6 +1299,7 @@ PROMISE(
 	writes(f->way, f->x, f->y, f->column_pairs, heap)
 	writes(pointer(f->columns), pointer(f->line), pointer(f->held), pointer(f->sums))
 	gives(returned ? FILTER_SIZES(f) && FILTER_BLOCKS(f) : FILTER_BLOCKS_OWNED(f))
+	gives(returned || heap_can_fail)
 	gives(!returned || (heap_grew(FILTER_BLOCK_BYTES(f)) && heap_peak(FILTER_BLOCK_BYTES(f))))
 )
 {

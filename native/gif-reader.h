@@ -154,8 +154,13 @@ PROMISE(
 /* What this extension says about the time after the next frame: the frame stays, its place becomes
  * transparent, or what was there before comes back. Most extensions say nothing about it. */
 enum { GIF_STAYS, GIF_CLEARS, GIF_RESTORES, GIF_SAYS_NOTHING };
+#define GIF_METHOD(packed) ((packed) / 4 % 8 == 2 ? GIF_CLEARS : (packed) / 4 % 8 == 3 || (packed) / 4 % 8 == 4 ? GIF_RESTORES : GIF_STAYS)
 int gif_disposal(const uint8_t *p, size_t size)
-PROMISE(needs(object(p, size)) writes() gives(returned >= GIF_STAYS && returned <= GIF_SAYS_NOTHING));
+PROMISE(
+	needs(object(p, size))
+	writes()
+	gives(returned == (size >= 1 && p[0] < 0x80 ? GIF_STAYS : size < 3 || p[0] != 0xf9 ? GIF_SAYS_NOTHING : GIF_METHOD(p[2])))
+);
 
 /* The file starts with the complete header and global palette. The canvas has
  * w x h pixels. Returns NULL if memory runs out. */

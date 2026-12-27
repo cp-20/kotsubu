@@ -228,6 +228,27 @@ walk_end_extension(const uint8_t *label, const uint8_t *data, uint32_t size)
 	__CPROVER_assert(walk.from < size && WALK_WHERE(label) == walk.data + walk.from + 1, "this is the label");
 	gif_says_last(label, size - walk.from - 1);
 }
+
+/* Whether the image that comes next counts with this place in the sum of all frames, and whether it is taken away before
+ * another one is drawn. An image without pixels counts like one pixel that stays. */
+static int
+gif_says_counts(const uint8_t *f, uint32_t size, int x, int y, int w, int h, int gone)
+{
+	const uint32_t i = walk.at, across = WALK_TWO(f, size, i + 5), down = WALK_TWO(f, size, i + 7);
+	return across == 0 || down == 0 ? x == 0 && y == 0 && w == 1 && h == 1 && gone == 0 :
+		x == (int) WALK_TWO(f, size, i + 1) && y == (int) WALK_TWO(f, size, i + 3) && w == (int) across && h == (int) down &&
+		(gone == 0) == (walk.control.after == AFTER_KEEP);
+}
+
+/* A valid file never has a control extension without any data. The scan doesn't look at the bytes behind it, but a
+ * step does. */
+static void
+walk_scan_block(const uint8_t *data, uint32_t size)
+{
+	walk_block(data, size);
+	if (walk.status == WALK_EXTENSION && WALK_AT(data, size, walk.from + 1) == 0xf9 && WALK_AT(data, size, walk.from + 2) == 0)
+		walk.status = WALK_DAMAGED;
+}
 #endif
 
 /* ---- A pixel of the screen ---- */

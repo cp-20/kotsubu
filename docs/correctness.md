@@ -104,8 +104,8 @@ proof of a whole reader.
 
 The proofs are about files that the definition of the format can read, and say
 nothing about damaged ones. That the reader accepts each of these files is proven
-only for BMP, within its limits. For GIF, it is proven except for [two
-steps](proofs.md#gif). For all other formats, it is tested.
+only for BMP, within its limits. For GIF, it is proven except for [one
+step](proofs.md#gif). For all other formats, it is tested.
 
 The links lead to the statements in Lean. For deflate data and the blocks of JPEG
 files, [only tests compare them with the

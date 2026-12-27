@@ -7,7 +7,8 @@
 // - A signed number is an Int without any limit. The proofs of the same functions show that none of them overflows.
 // - All variables that the functions change are fields of `State`. Those of anything() are in `Any`.
 // - A function gets a state and returns the next one, or a value if it changes nothing.
-// - A pointer to a structure stands for what is in it. Nothing may write there.
+// - A pointer to a structure stands for what is in it. A function that writes there changes nothing else, and returns the new
+//   structure. No other function calls it.
 // - A pointer to numbers is a function that gives the one at each place. Its address as a number is another one of `Any`.
 // - An array that the functions change is such a function, too. With memberArrays, so are
 //   arrays in structures. A structure with a function needn't have decidable equality.
@@ -30,7 +31,8 @@ const programs = [
         functions: /^vp8_(first_part|begin_file|(segment|filter)_(bits|signed|answer)|says_(segments|smoothing|changes|chances|context_end)|filter_level|outer|inner|interior|rough|quant_(base|answer|step)|(update|usual)_chance|(change|parts?)_answer)$/ },
     { source: "vp8/levels.c", target: "Vp8Followed.lean", space: "Kotsubu.Spec.Vp8.Followed", what: "vp8.h", functions: /^vp8_says(_(chance|begin|level|range|size|blocks|block|block_end|sides|macroblock|macroblock_end))?$/ },
     { source: "vp8/samples.c", target: "Vp8SidesFollowed.lean", space: "Kotsubu.Spec.Vp8.SidesFollowed", what: "vp8-samples.h", functions: /^vp8_says_(picture|around_(row|next|end))$/ },
-    { source: "gif-reader.c gif.c", target: "GifFollowed.lean", space: "Kotsubu.Spec.GifPlaces.Followed", what: "gif.h and gif-canvas.h", functions: /^(gif_says_(start|block|more|last|drawn)|walk_(file|begin|block|part|end|end_image|end_extension|scan|plays|has)|seen_(begin|index|image))$/ },
+    { source: "gif-reader.c gif.c", target: "GifFollowed.lean", space: "Kotsubu.Spec.GifPlaces.Followed", what: "gif.h and gif-canvas.h", functions: /^(gif_says_(start|block|more|last|drawn|counts)|walk_(file|begin|scan_block|block|part|end|end_image|end_extension|scan|plays|has)|seen_(begin|index|image))$/ },
+    { source: "gif.c", target: "FramesFollowed.lean", space: "Kotsubu.Spec.Frames.Followed", what: "../../frame-sum.h", functions: /^count_frame$/ },
     { source: "gif-reader.c", target: "LzwFollowed.lean", space: "Kotsubu.Spec.Places.Followed", what: "lzw.h", functions: /^lzw_says(_(begin|color|block|end|gone|code))?$/ },
     { source: "png-reader.c", target: "PngFollowed.lean", space: "Kotsubu.Spec.Png.Followed", what: "png-says.h", functions: /^png_says_/ },
     { source: "png-reader.c", target: "PngInfoFollowed.lean", space: "Kotsubu.Spec.Png.InfoFollowed", what: "png-info.h", functions: /^png_info_/ },
@@ -172,7 +174,7 @@ export function translated(program) {
         case "array": return `#[${x.sub.map(value).join(", ")}]`;
         case "index": return isTable(a) ? `${value(a)}[${natural(b)}]!` : `(${value(a)} ${natural(b)})`;
         case "typecast": return converted(a, type, x);
-        case "if": return `((if ${value(a)} then ${value(b)} else ${value(c)}) : ${leanType(type)})`;
+        case "if": return `((if ${value(a)} then ${value(b)} else ${value(c)}) : ${leanType(type.id === "struct" ? typeOf(x) : type)})`;
         case "=": return `(${value(a)} == ${value(b)})`;
         case "notequal": return `(${value(a)} != ${value(b)})`;
         case "<": case ">": case "<=": case ">=": return `(decide (${value(a)} ${{ "<=": "≤", ">=": "≥" }[x.id] ?? x.id} ${value(b)}))`;
@@ -239,10 +241,21 @@ export function translated(program) {
         return `(${[camel(name), "any", "s", ...values.filter((_, i) => done.get(name).kept[i]).map(value)].join(" ")})`;
     };
 
+    /** The parameter of the current function that points to the only structure which it changes, if there is one */
+    let written = null;
+    const changesPlace = (x, name) => !!x && typeof x === "object" && ((x.id === "side_effect" && /^(assign|(pre|post)(in|de)crement)/.test(statementOf(x)) && rootOf(x.sub[0]) === name) || (x.sub ?? []).some(y => changesPlace(y, name)));
+    const rootOf = x => x.id === "member" || x.id === "index" ? rootOf(x.sub[0]) : x.id === "dereference" && x.sub[0].id === "symbol" ? nameOf(x.sub[0]) : null;
+
     /** The next state after an assignment to this place */
     const changed = (place, text) => {
         const path = [];
         let whole = place;
+        if (written) {
+            for (; whole.id === "member"; whole = whole.sub[0]) path.unshift(camel(whole.namedSub.component_name.id));
+            if (!(whole.id === "dereference" && whole.sub[0].id === "symbol" && nameOf(whole.sub[0]) === written)) fail(place, "a second place that changes");
+            const own = known.get(written);
+            return `let ${own} := ${path.length ? `{ ${own} with ${path.join(".")} := ${text} }` : text}`;
+        }
         if (whole.id === "index") whole = whole.sub[0];
         for (; whole.id === "member"; whole = whole.sub[0]) path.unshift(camel(whole.namedSub.component_name.id));
         const first = whole.id === "symbol" ? variable(whole) : "";
@@ -297,6 +310,7 @@ export function translated(program) {
             const [e] = x.sub;
             if (e.id === "typecast" || e.id === "symbol") return hasEffect(e) ? fail(x, "unknown effect") : run(rest, end); // (void) x
             if (isEffect(e, "function_call")) {
+                if (written && !/^__CPROVER/.test(nameOf(e.sub[0]))) fail(x, "a call between changes of a structure");
                 if (/^__CPROVER_(assert|assume)$/.test(nameOf(e.sub[0]))) return hasEffect(e.sub[1]) ? fail(x, "unknown effect") : run(rest, end);
                 return `let s := ${called(e, true)}\n${run(rest, end)}`;
             }
@@ -305,6 +319,7 @@ export function translated(program) {
             return `${changes.join("\n")}\n${run(rest, end)}`;
         }
         case "ifthenelse": {
+            if (written) fail(x, "a condition in a function that changes a structure");
             const [before, condition] = effects(x.sub[0]), branches = x.sub.slice(1, 3).map(b => b ? [b] : []), head = before.map(l => l + "\n").join("");
             if (branches.length < 2) branches.push([]);
             const c = value(condition);
@@ -354,11 +369,17 @@ export function translated(program) {
             else own.push(`(${short} : ${leanType(typeOf(p), follow(typeOf(p)).id === "pointer" ? nameOf(follow(typeOf(p)).sub[0]).replace(/^tag-/, "") : undefined)})`);
         }
         done.get(name).kept = own.map(Boolean);
-        const body = run([symbol.value], () => changes ? "s" : fail(symbol.value, "a way without a return"));
-        const text = `/-- ${name}() -/\ndef ${camel(name)} ${[..."_any _s".split(" ").map((n, i) => `(${n.slice(1)} : ${["Any", "State"][i]})`), ...own.filter(Boolean)].join(" ")} : ${changes ? "State" : leanType(result)} :=\n${indented(body)}`;
+        const target = changes && (symbol.type.namedSub.parameters.sub ?? []).find(p => follow(typeOf(p)).id === "pointer" && follow(follow(typeOf(p)).sub[0]).id === "struct" && changesPlace(symbol.value, p.namedSub["#identifier"].id));
+        const outer = written;
+        written = target ? target.namedSub["#identifier"].id : null;
+        const last = target ? known.get(written) : "s", body = run([symbol.value], () => changes ? last : fail(symbol.value, "a way without a return"));
+        if (target && leaves(symbol.value)) fail(symbol.value, "a return from a function that changes a structure");
+        written = outer;
+        if (target) done.get(name).changes = null;
+        const text = `/-- ${name}() -/\ndef ${camel(name)} ${[..."_any _s".split(" ").map((n, i) => `(${n.slice(1)} : ${["Any", "State"][i]})`), ...own.filter(Boolean)].join(" ")} : ${target ? leanType(follow(typeOf(target)).sub[0]) : changes ? "State" : leanType(result)} :=\n${indented(body)}`;
         // It stands behind the functions that it calls.
         done.delete(name);
-        done.set(name, { changes, kept: own.map(Boolean), text });
+        done.set(name, { changes: target ? null : changes, kept: own.map(Boolean), text });
         return done.get(name);
     };
 
@@ -367,7 +388,7 @@ export function translated(program) {
     wanted.forEach(define);
     const structure = name => `structure ${name} where\n${[...used[name]].map(([field, type]) => `  ${field} : ${type}`).join("\n")}\n  deriving Inhabited`;
     return [target, [
-        `/-! # What native/proofs/memory/${what} does`, "", `native/proofs/memory/lean.mjs has written this file from the C code, and explains it there. Don't change it by hand. -/`, "",
+        `/-! # What ${join("native/proofs/memory", what)} does`, "", `native/proofs/memory/lean.mjs has written this file from the C code, and explains it there. Don't change it by hand. -/`, "",
         "set_option linter.unusedVariables false", "", `namespace ${space}`, "",
         ...[...tables.values(), ...records.values(), ...constants.values(), structure("State"), structure("Any"), ...[...done.values()].map(d => d.text)].flatMap(t => [t, ""]), `end ${space}`, ""].join("\n")];
 }

@@ -11,6 +11,12 @@ enum {
 	MOST_BLOCK = 11,           /* samples in a block, because the sums of 11 x 11 pixels have 16 bits */
 };
 
+/* In promises: resizable() in geometry.h. No side can grow, and the proofs show that nothing else is refused as long as
+ * there is memory. */
+#define REDUCES(w, h, out_w, out_h) ((out_w) >= 1 && (out_w) <= (w) && (w) <= MOST_SAMPLES && (out_h) >= 1 && (out_h) <= (h) && (h) <= MOST_SAMPLES)
+#define RESIZABLE(w, h, out_w, out_h, orientation, pad_x, pad_y) (REDUCES(w, h, out_w, out_h) && (orientation) >= 1 && (orientation) <= 8 && \
+	(pad_x) >= 0 && (pad_x) <= 7 && (pad_y) >= 0 && (pad_y) <= 7)
+
 /* Two adjacent source samples, or rows, with their weights. The second one
  * may be behind the end, with the weight zero. */
 typedef struct {
@@ -191,7 +197,7 @@ PROMISE(
 	needs(object(a, sizeof(*a)) && AXIS(*a) && object(out, sizeof(*out)))
 	writes(pointer(*out), heap)
 	gives(returned >= 0 && returned <= MOST_PAIRS)
-	gives(returned ? PAIR_TABLE(*out, a->to, returned) : *out == NULL)
+	gives(returned ? PAIR_TABLE(*out, a->to, returned) : *out == NULL && heap_can_fail)
 	gives(returned == 0 || (heap_grew(TABLE_BYTES(a->to, returned)) && heap_peak(TABLE_BYTES(a->to, returned))))
 	gives(2 * returned <= a->from + 1)
 );

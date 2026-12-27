@@ -1696,6 +1696,7 @@ PROMISE(
 	needs(pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7)
 	writes(s->block, s->blocks, s->down, s->column_pairs, s->row_pairs, s->count, s->room, pointer(s->columns), pointer(s->rows), heap)
 	gives(returned ? STRIPS_SIZES(s) && STRIPS_COLUMNS(s) && PAIR_TABLE(s->rows, s->out_h, s->row_pairs) : OWNED(s->columns) && OWNED(s->rows))
+	gives(returned || heap_can_fail)
 	gives(!returned || (heap_grew(STRIPS_TABLE_BYTES(s)) && heap_peak(STRIPS_TABLE_BYTES(s))))
 )
 {
@@ -1722,6 +1723,7 @@ PROMISE(
 	writes(pointer(s->strip), pointer(s->values), pointer(s->begin), pointer(s->partial), pointer(s->lanes), heap)
 	gives(returned ? STRIPS_GROUPS(s) && object(s->partial, 2 * (2 * s->row_pairs + 1)) && object(s->lanes, 16 * s->room)
 		: OWNED(s->strip) && OWNED(s->values) && OWNED(s->begin) && OWNED(s->partial) && OWNED(s->lanes))
+	gives(returned || heap_can_fail)
 	gives(!returned || (heap_grew(STRIPS_GROUP_BYTES(s)) && heap_peak(STRIPS_GROUP_BYTES(s))))
 )
 {
@@ -1741,6 +1743,7 @@ PROMISE(
 	needs(STRIPS_SELF(s) && s->held == NULL && s->differ == NULL && s->packed == NULL && s->wide == NULL)
 	writes(pointer(s->last), pointer(s->held), pointer(s->differ), pointer(s->packed), pointer(s->wide), heap)
 	gives(returned ? STRIPS_SOURCE(s) : OWNED(s->last) && OWNED(s->held) && OWNED(s->differ) && OWNED(s->packed) && OWNED(s->wide))
+	gives(returned || heap_can_fail)
 	gives(!returned || (heap_grew(STRIPS_SOURCE_BYTES(s)) && heap_peak(STRIPS_SOURCE_BYTES(s))))
 )
 {

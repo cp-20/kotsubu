@@ -70,8 +70,9 @@ coefficients in JPEG files, and levels in WebP files.
 
 - Lean: [`fromFile`](../native/proofs/Spec/GifPlacesProof.lean) for the size, the
   frames, the times and the plays, [`toScreen`](../native/proofs/Spec/GifPlacesProof.lean)
-  for the pixels, and [`statement`](../native/proofs/Spec/LzwPlaces.lean) for the
-  codes.
+  for the pixels, [`statement`](../native/proofs/Spec/LzwPlaces.lean) for the
+  codes, and [`counted`](../native/proofs/Spec/GifCounted.lean) for the pixels that
+  all frames count together.
 - CBMC: [blocks](../native/proofs/memory/gif.h),
   [codes](../native/proofs/memory/lzw.h) and
   [pixels](../native/proofs/memory/gif-canvas.h). Each pixel that differs from the
@@ -84,9 +85,11 @@ coefficients in JPEG files, and levels in WebP files.
   number of frames, or the pixels of all frames together are above the
   [limits](api.md#resource-bounds). An image without pixels counts like one with a
   single pixel.
-- **Open:** that the pixels of all frames are added up as the definition says, and
-  why the code for the result, such as the writer of an animation, says that a file
-  is too large.
+- Other readers of animations add up the pixels with the [same
+  code](../native/frame-sum.h). For them, nothing proves that each frame counts once
+  and with its own place.
+- **Open:** why the writer of an animation says that a file is too large. For a still
+  picture, and for animations in other formats, that is proven for the reader.
 
 ### BMP
 

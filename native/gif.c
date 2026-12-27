@@ -12,10 +12,16 @@
 /* What the proofs compare a scan with. The compiler sees nothing of it. */
 #ifdef CBMC
 #include "proofs/memory/gif.h"
-#define SCAN_VARIABLES , whole(&walk)
+#include "frame-sum.h"
+/* The images in the sum of a scan, and what it was after the last one: see count_image() */
+static struct {
+	FrameSum sum;
+	uint32_t images;
+} counted;
+#define SCAN_VARIABLES , whole(&walk), whole(&counted)
 /* Bits for who has refused a file with 413: the scan, or something in another file. scan_gif() promises why the scan
- * does. Those in the other files have no such promise yet. */
-enum { SCAN_REFUSES = 1, OTHERS_REFUSE = 2 };
+ * does. The movie has no such promise yet. */
+enum { SCAN_REFUSES = 1, MOVIE_REFUSES = 2 };
 static int refusals;
 /* In promises: a status is only 413 if a request for memory has failed, or if somebody has refused the file during
  * this call. */
@@ -25,7 +31,9 @@ static int refusals;
 #define refused(who, when) ((void) 0)
 #define walk_file(data, size) ((void) 0)
 #define walk_scan(data, size) ((void) 0)
-#define walk_block(data, size) ((void) 0)
+#define walk_scan_block(data, size) ((void) 0)
+#define count_begins(img, s) ((void) 0)
+#define count_image(sum, place, gone, data, size) count_frame(sum, place, gone)
 #define walk_end_image(data, size) ((void) 0)
 #define walk_end_extension(label, data, size) ((void) 0)
 #define walk_part(data, size) ((void) 0)
@@ -73,12 +81,52 @@ typedef struct {
 #define FRAMES_TOO_MANY(img, s) ((s)->count >= MOST_FRAMES || ((s)->pictures ? \
 	(int) (s)->count >= MOST_FRAME_PIXELS / ((s)->sum.w * (s)->sum.h) || (int) (s)->count >= MOST_FRAME_RESULTS / ((img)->width * (img)->height) : \
 	(s)->sum.pixels > MOST_FRAME_PIXELS || (s)->sum.results > MOST_FRAME_RESULTS))
+/* The sum has exactly the images that the walk has seen, each one with the place and the end that the file says. Lean proves
+ * the rest: Counted in proofs/Spec/GifCounted.lean. */
+#define SAME_SUM(a, b) ((a).w == (b).w && (a).h == (b).h && (a).out_w == (b).out_w && (a).out_h == (b).out_h && \
+	(a).pixels == (b).pixels && (a).results == (b).results && FRAME_LAST(a, (b).last, (b).gone))
+#define SCAN_COUNTED(s, more) (SCAN_LOST || (SAME_SUM((s)->sum, counted.sum) && counted.images == walk.images + (more)))
+/* The scan and the walk also know the same about what happens to the next frame. In front of the data of an extension,
+ * the scan hasn't read yet what this one says about it. */
+#define SCAN_GONE(img, s) (SCAN_LOST || (!(s)->block || (s)->block == 0x2c ? !(s)->gone == (walk.control.after == AFTER_KEEP) : (s)->pos == (s)->start + 2 && \
+	SCAN_ENDS((img)->src, (img)->len, (s)->start + 1, (s)->gone)))
+#define SCAN_ENDS(f, size, i, gone_) ((walk.control.after == AFTER_KEEP) == (WALK_AT(f, size, i) == 0xf9 ? \
+	GIF_METHOD(WALK_AT(f, size, (i) + 2)) == GIF_STAYS : WALK_AT(f, size, i) < 0x80 || !(gone_)) && \
+	(WALK_AT(f, size, i) != 0xf9 || WALK_AT(f, size, (i) + 1) != 0))
+#define SCAN_COUNTS(img, s) (SCAN_COUNTED(s, (s)->block == 0x2c) && SCAN_GONE(img, s))
 /* Between two blocks, or parts of one */
 #define SCANNED(s) ((s)->pos == 0 ? !(s)->block && !(s)->count && !(s)->trailer : (s)->trailer ? SCAN_ENDED(s) : SCAN_STANDS(s))
 
-#define SOURCE(img) ((img)->source_w >= 1 && (img)->source_w <= MOST_SAMPLES && (img)->source_h >= 1 && (img)->source_h <= MOST_SAMPLES && SIDES(img))
+/* No side of the result is longer than that of the canvas, so all of the reductions are possible. */
+#define SOURCE(img) ((img)->source_w >= 1 && (img)->source_w <= MOST_SAMPLES && (img)->source_h >= 1 && (img)->source_h <= MOST_SAMPLES && SIDES(img) && \
+	REDUCES((img)->source_w, (img)->source_h, (img)->width, (img)->height))
 /* After its start, a scan counts for the canvas of this picture. */
 #define SCAN_OF(img, s) (SOURCE(img) && (s)->sum.w == (img)->source_w && (s)->sum.h == (img)->source_h)
+
+#ifdef CBMC
+/* The images in the sum, and what it was after the last one. Nobody else changes these variables. */
+static void
+count_begins(const Image *img, const FrameSum *s)
+{
+	__CPROVER_assert(s->w == img->source_w && s->h == img->source_h && s->out_w == img->width && s->out_h == img->height, "these are the canvas and the result");
+	__CPROVER_assert(!s->pixels && !s->results, "there is no image yet");
+	counted.sum = *s;
+	counted.images = 0;
+}
+
+/* count_frame() for the image that comes next in this file */
+static void
+count_image(FrameSum *s, Rect r, int gone, const uint8_t *data, size_t size)
+{
+	const uint32_t images = counted.images;
+	__CPROVER_assert(SCAN_LOST || (walk.status == WALK_BLOCK && WALK_AT(data, size, walk.at) == 0x2c && images == walk.images), "each image counts once");
+	__CPROVER_assert(SCAN_LOST || SAME_SUM(*s, counted.sum), "nobody else has changed the sum");
+	__CPROVER_assert(SCAN_LOST || gif_says_counts(data, size, r.x, r.y, r.w, r.h, gone), "the file says this about it");
+	count_frame(s, r, gone);
+	counted.sum = *s;
+	counted.images = images + 1;
+}
+#endif
 
 /* A complete extension can say how often the animation plays. */
 static void
@@ -105,12 +153,12 @@ static int
 scan_data(const Image *img, GifScan *s)
 PROMISE(
 	needs(object(img, sizeof(Image)) && GIF_FILE(img) && object(s, sizeof(GifScan)) && SCAN(s))
-	needs(s->block && s->pos < img->len && SCAN_STANDS(s) && WALK_FILE(img->src, img->len))
+	needs(s->block && s->pos < img->len && SCAN_STANDS(s) && SCAN_COUNTS(img, s) && WALK_FILE(img->src, img->len))
 	writes(*s SCAN_VARIABLES)
 	gives(WALK_FILE(img->src, img->len))
 	gives(SCAN(s) && s->pos > before(s->pos) && s->trailer == before(s->trailer) && SCAN_STANDS(s))
 	gives(s->sum.w == before(s->sum.w) && s->sum.h == before(s->sum.h))
-	gives(returned ? !s->block : s->pos >= img->len)
+	gives(returned ? !s->block && SCAN_COUNTS(img, s) : s->pos >= img->len)
 )
 {
 	const uint8_t *const p = img->src;
@@ -119,7 +167,7 @@ PROMISE(
 	while (i < n && p[i])
 	LOOP(
 		writes(i, walk.status, walk.at, walk.images)
-		keeps(i >= entered(i) && i <= n + 255 && walk.status == entered(walk.status))
+		keeps((i == entered(i) || i > entered(i) + 1) && i <= n + 255 && walk.status == entered(walk.status))
 		keeps(SCAN_LOST || (walk.at == i && walk.images == entered(walk.images) && walk.plays == entered(walk.plays)))
 		lessens(n + 256 - i)
 	)
@@ -152,12 +200,13 @@ static int
 scan_header(const Image *img, GifScan *s)
 PROMISE(
 	needs(object(img, sizeof(Image)) && GIF_FILE(img) && object(s, sizeof(GifScan)) && SCAN(s))
-	needs(!s->block && !s->trailer && s->pos >= 1 && s->pos < img->len && SCAN_OF(img, s) && SCAN_STANDS(s) && WALK_FILE(img->src, img->len))
+	needs(!s->block && !s->trailer && s->pos >= 1 && s->pos < img->len && SCAN_OF(img, s) && SCAN_STANDS(s) && SCAN_COUNTS(img, s) && WALK_FILE(img->src, img->len))
 	writes(*s SCAN_VARIABLES)
 	gives(WALK_FILE(img->src, img->len))
 	gives(SCAN(s) && SCAN_OF(img, s) && returned >= -1 && s->count == before(s->count) && s->pos >= before(s->pos))
 	gives(s->trailer ? returned != -1 && SCAN_ENDED(s) : SCAN_STANDS(s))
 	gives(returned != -1 || (s->block && s->pos > before(s->pos)))
+	gives(returned == -1 ? SCAN_COUNTS(img, s) : SCAN_COUNTED(s, returned == 413))
 	gives(returned != 0 || s->trailer || SCAN_SHORT(img, s))
 	gives(returned <= 0 || (returned == 413 ? !s->trailer && FRAMES_TOO_MANY(img, s) : SCAN_FAILS(img, s)))
 )
@@ -179,9 +228,9 @@ PROMISE(
 			return 422;
 		/* An image without pixels only takes its time. It counts like one pixel. */
 		if (rect_empty(r))
-			count_frame(&s->sum, (Rect) { 0, 0, 1, 1 }, 0);
+			count_image(&s->sum, ((Rect) { 0, 0, 1, 1 }), 0, p, n);
 		else
-			count_frame(&s->sum, r, s->gone);
+			count_image(&s->sum, r, s->gone, p, n);
 		s->gone = 0;
 		if (s->pictures ? !acceptable_pictures(s->count + 1, s->sum.w, s->sum.h, img->width, img->height) :
 				!acceptable_frames(s->count + 1, s->sum.pixels, s->sum.results))
@@ -196,10 +245,10 @@ PROMISE(
 		 * and show the frames in front of it. A file without a frame
 		 * can be valid, but there is nothing to show. */
 		s->trailer = 1;
-		walk_block(p, n);
+		walk_scan_block(p, n);
 		return s->count ? 0 : p[i - 1] == 0x3b ? 415 : 422;
 	}
-	walk_block(p, n);
+	walk_scan_block(p, n);
 	s->block = p[s->pos];
 	s->start = s->pos;
 	s->pos = i;
@@ -210,11 +259,11 @@ static int
 scan_gif(Image *img, GifScan *s)
 PROMISE(
 	needs(object(img, sizeof(Image)) && GIF_FILE(img) && object(s, sizeof(GifScan)) && SCAN(s))
-	needs(SCANNED(s) && s->pos == 0)
+	needs(SCANNED(s) && s->pos == 0 && !s->gone && UPRIGHT(img))
 	writes(*s, img->source_w, img->source_h, img->width, img->height, img->resized SCAN_VARIABLES)
 	gives(SCAN(s) && (returned || (SCAN_OF(img, s) && s->pos != 0)))
 	gives(SCANNED(s) && (s->pos == 0 || SCAN_OF(img, s)) && WALK_FILE(img->src, img->len))
-	gives(returned || img->transpose || (img->source_w == (int) WALK_TWO(img->src, img->len, 6) && img->source_h == (int) WALK_TWO(img->src, img->len, 8)))
+	gives(returned || (img->source_w == (int) WALK_TWO(img->src, img->len, 6) && img->source_h == (int) WALK_TWO(img->src, img->len, 8)))
 	gives(returned || s->trailer || SCAN_SHORT(img, s))
 	gives(returned != 413 || (s->pos == 0 ? SIZE_TOO_LARGE(img, (int) WALK_TWO(img->src, img->len, 6), (int) WALK_TWO(img->src, img->len, 8), MOST_PIXELS) :
 		FRAMES_TOO_MANY(img, s)))
@@ -234,12 +283,14 @@ PROMISE(
 	s->plays = 1;
 	s->sum = (FrameSum) { .w = img->source_w, .h = img->source_h, .out_w = img->width, .out_h = img->height };
 	walk_scan(p, n);
+	count_begins(img, &s->sum);
 	if (p[10] & 128)
 		s->pos += 6u << (p[10] & 7);
 	while (s->pos < n && !s->trailer)
 	LOOP(
 		writes(*s SCAN_VARIABLES)
 		keeps(SCAN(s) && s->pos > 0 && SCAN_OF(img, s) && SCANNED(s) && WALK_FILE(p, n))
+		keeps(s->trailer || SCAN_COUNTS(img, s))
 		lessens(2 * (GIF_LARGEST + 4096 - s->pos) + !s->block)
 	)
 	{
@@ -413,9 +464,9 @@ begin_movie(Image *img, GifProgress *d, const Settings *config)
 PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(object(config, sizeof(Settings)) && d->index > 0 && !d->begun)
-	writes(READS_FRAME(d), pointer(img->frame), d->video, d->begun, refusals)
+	writes(READS_FRAME(d), pointer(img->frame), d->video, d->begun)
 	gives(d->index == before(d->index) && (returned || d->begun) && missing(img->frame))
-	gives(REFUSES(returned))
+	gives(returned != 413 || heap_can_fail)
 )
 {
 	const int w = img->source_w, h = img->source_h;
@@ -425,7 +476,6 @@ PROMISE(
 	if (g->kind != GIF_COLORS && !d->shrink && !d->video) {
 		d->planes = planes_new(w, h, img->width, img->height,
 			g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID);
-		refused(OTHERS_REFUSE, !d->planes);
 		d->video = d->planes != NULL;
 		if (d->video)
 			planes_slack(d->planes, vp8_step(config->quality));
@@ -434,7 +484,6 @@ PROMISE(
 	else if (!d->video && !d->shrink && (img->width != w || img->height != h)) {
 		Shrink *const s = shrink_new(w, h, img->width, img->height, gif_kernel(g->canvas, g->count) == KERNEL_GRID);
 		if (!s || new_frame(img)) {
-			refused(OTHERS_REFUSE, !s || !img->frame);
 			shrink_free(s);
 			status = 413;
 		}
@@ -446,7 +495,6 @@ PROMISE(
 	}
 	if (!status) {
 		d->movie = movie_new(img, config, 0);
-		refused(OTHERS_REFUSE, !d->movie);
 		d->begun = d->movie != NULL;
 		status = d->begun ? 0 : 413;
 	}
@@ -516,7 +564,7 @@ PROMISE(
 	const Rect changed = planes_update(d->planes, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame->changed, g->marks);
 	const Vp8Planes canvas = planes_view(d->planes);
 	const int status = movie_add_planes(d->movie, img, frame->delay * 10, changed, &canvas, planes_marks(d->planes), frames_left(d));
-	refused(OTHERS_REFUSE, status == 413);
+	refused(MOVIE_REFUSES, status == 413);
 	check_progress(img, d);
 	return status;
 }
@@ -544,7 +592,7 @@ PROMISE(
 		const Rect changed = shrink_update(d->shrink, g->canvas, frame->changed, g->marks, d->frame);
 		img->frame = d->frame;
 		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, frames_left(d), (Rect) { 0 });
-		refused(OTHERS_REFUSE, status == 413);
+		refused(MOVIE_REFUSES, status == 413);
 	}
 	else {
 		inside(0, frame->changed.y + frame->changed.h, img->source_h, words);
@@ -552,7 +600,7 @@ PROMISE(
 		/* Without a reduction, the result is the canvas itself. */
 		img->frame = g->canvas;
 		status = movie_add(d->movie, img, duration, changed, g->marks, frames_left(d), (Rect) { 0 });
-		refused(OTHERS_REFUSE, status == 413);
+		refused(MOVIE_REFUSES, status == 413);
 	}
 	img->frame = NULL;
 	check_progress(img, d);
@@ -595,7 +643,7 @@ PROMISE(
 {
 	open_progress(img, d);
 	const int status = d->begun ? movie_finish(d->movie, d->scan.plays, out) : 422;
-	refused(OTHERS_REFUSE, status == 413);
+	refused(MOVIE_REFUSES, status == 413);
 	check_progress(img, d);
 	return status;
 }
@@ -658,9 +706,9 @@ PROMISE(
 static int
 still_frame(Image *img)
 PROMISE(
-	needs(object(img, sizeof(Image)) && GIF_FILE(img) && SOURCE(img) && img->frame == NULL && img->filter == NULL && img->scratch == NULL)
-	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap, refusals)
-	gives(REFUSES(returned))
+	needs(object(img, sizeof(Image)) && GIF_FILE(img) && SOURCE(img) && UPRIGHT(img) && img->frame == NULL && img->filter == NULL && img->scratch == NULL)
+	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap)
+	gives(returned != 413 || heap_can_fail)
 	gives(ANY_FILTER(img->filter))
 	gives(img->scratch == NULL || object(img->scratch, 1))
 	gives(returned ? img->frame == NULL || object(img->frame, 1) : FRAME(img))
@@ -674,10 +722,8 @@ PROMISE(
 	int status = gif_read_rows(g, img->src, img->len);
 	if (!status && gif_colors(g) <= 32)
 		img->kernel = KERNEL_AREA;
-	if (!status) {
+	if (!status)
 		status = prepare(img, w, h, 1, 1);
-		refused(OTHERS_REFUSE, status == 413);
-	}
 	if (!status && img->filter && !(img->scratch = malloc(4 * product(ROWS, w))))
 		status = 413;
 	exchanged(w, h);

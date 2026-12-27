@@ -94,6 +94,51 @@ palette_art(const uint8_t *bgra, size_t pixels)
 	return palette_count(bgra, (int) pixels, 1, 0, 32, 0) <= 32;
 }
 
+/* Three facts for proofs. The first two are about numbers as PRODUCT() has them, see lines.h. Proof: products */
+static inline void
+side_product(int a, int b)
+PROMISE(needs(a >= 0 && a <= MOST_SAMPLES && b >= 0 && b <= MOST_SAMPLES) writes() gives(PRODUCT(a, b) == (uint32_t) (a * b)))
+{
+	(void) a, (void) b;
+}
+
+/* Like whole_lines(). Proof: cases PRODUCTS:1 */
+static inline void
+rounds_down(int all, int part)
+PROMISE(
+	needs(all >= 0 && all <= 1 << 26 && part >= 1 && part <= MOST_SAMPLES)
+	writes()
+	gives(PRODUCT(all / part, part) <= (uint32_t) all)
+	gives(all / part <= 1 << 15 || PRODUCT(1 << 15, part) <= (uint32_t) all)
+)
+{
+	(void) all, (void) part;
+}
+
+/* A side doesn't grow if the other one doesn't. Lean says the same: `fits` in proofs/Claims.lean. Proof: z3 */
+static inline void
+not_longer(int side, int bound, int other)
+PROMISE(
+	needs(side >= 1 && side <= MOST_SAMPLES && other >= 1 && other <= MOST_SAMPLES && bound >= 0 && bound <= other)
+	writes()
+	gives(side * bound / other <= side)
+)
+{
+	(void) side, (void) bound, (void) other;
+#ifdef CBMC
+	const int now = side * bound / other;
+	side_product(side, bound);
+	rounds_down(side * bound, other);
+	(void) product(side, other);
+	/* side * bound <= side * other < (side + 1) * other */
+	exchanged(side, bound);
+	exchanged(side, other);
+	lines_apart(bound, other, side);
+	lines_apart(side, now <= 1 << 15 ? now : 1 << 15, other);
+#endif
+}
+
+/* Proof: z3 */
 int
 dimensions_limit(Image *img, int w, int h, int pixels)
 {
@@ -105,6 +150,8 @@ dimensions_limit(Image *img, int w, int h, int pixels)
 	 * filtering, so the two bounds must be exchanged before filtering. */
 	const int x = bounded(w, img->transpose ? img->bound_h : img->bound_w);
 	const int y = bounded(h, img->transpose ? img->bound_w : img->bound_h);
+	not_longer(w, y, h);
+	not_longer(h, x, w);
 	img->source_w = img->transpose ? h : w;
 	img->source_h = img->transpose ? w : h;
 	img->width = fit_width(w, h, x, y);

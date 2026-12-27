@@ -281,4 +281,21 @@ def walkEndExtension (any : Any) (s : State) (label : Nat → Nat) (size : Nat) 
     let s := (gifSaysLast any s label ((((size + (2 ^ 32 - s.walk.«from»)) % 2 ^ 32) + (2 ^ 32 - 1)) % 2 ^ 32))
     s
 
+/-- gif_says_counts() -/
+def gifSaysCounts (any : Any) (s : State) (f : Nat → Nat) (size : Nat) (x : Int) (y : Int) (w : Int) (h : Int) (gone : Int) : Int :=
+  let i : Nat := s.walk.«at»
+  let across : Nat := ((((if (decide (((i + 5) % 2 ^ 32) < size)) then (f ((i + 5) % 2 ^ 32)) else 0) : Nat) + ((256 * ((if (decide (((((i + 5) % 2 ^ 32) + 1) % 2 ^ 32) < size)) then (f ((((i + 5) % 2 ^ 32) + 1) % 2 ^ 32)) else 0) : Nat)) % 2 ^ 32)) % 2 ^ 32)
+  let down : Nat := ((((if (decide (((i + 7) % 2 ^ 32) < size)) then (f ((i + 7) % 2 ^ 32)) else 0) : Nat) + ((256 * ((if (decide (((((i + 7) % 2 ^ 32) + 1) % 2 ^ 32) < size)) then (f ((((i + 7) % 2 ^ 32) + 1) % 2 ^ 32)) else 0) : Nat)) % 2 ^ 32)) % 2 ^ 32)
+  (((if ((across == 0) || (down == 0)) then (((((x == 0) && (y == 0)) && (w == 1)) && (h == 1)) && (gone == 0)) else (((((x == (Int.bmod ((((((if (decide (((i + 1) % 2 ^ 32) < size)) then (f ((i + 1) % 2 ^ 32)) else 0) : Nat) + ((256 * ((if (decide (((((i + 1) % 2 ^ 32) + 1) % 2 ^ 32) < size)) then (f ((((i + 1) % 2 ^ 32) + 1) % 2 ^ 32)) else 0) : Nat)) % 2 ^ 32)) % 2 ^ 32) : Nat) : Int) (2 ^ 32))) && (y == (Int.bmod ((((((if (decide (((i + 3) % 2 ^ 32) < size)) then (f ((i + 3) % 2 ^ 32)) else 0) : Nat) + ((256 * ((if (decide (((((i + 3) % 2 ^ 32) + 1) % 2 ^ 32) < size)) then (f ((((i + 3) % 2 ^ 32) + 1) % 2 ^ 32)) else 0) : Nat)) % 2 ^ 32)) % 2 ^ 32) : Nat) : Int) (2 ^ 32)))) && (w == (Int.bmod ((across : Nat) : Int) (2 ^ 32)))) && (h == (Int.bmod ((down : Nat) : Int) (2 ^ 32)))) && ((gone == 0) == (s.walk.control.after == 1)))) : Bool).toNat : Int)
+
+/-- walk_scan_block() -/
+def walkScanBlock (any : Any) (s : State) (data : Nat → Nat) (size : Nat) : State :=
+  let s := (walkBlock any s data size)
+  let s := if (((s.walk.status == 1) && (((if (decide (((s.walk.«from» + 1) % 2 ^ 32) < size)) then (data ((s.walk.«from» + 1) % 2 ^ 32)) else 0) : Nat) == 249)) && (((if (decide (((s.walk.«from» + 2) % 2 ^ 32) < size)) then (data ((s.walk.«from» + 2) % 2 ^ 32)) else 0) : Nat) == 0)) then
+      let s := { s with walk.status := 4 }
+      s
+    else
+      s
+  s
+
 end Kotsubu.Spec.GifPlaces.Followed

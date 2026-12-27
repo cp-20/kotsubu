@@ -27,7 +27,7 @@ Movie *movie_new(const Image *img, const Settings *config, uint32_t background)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && object(config, sizeof(Settings)))
 	writes(heap)
-	gives(returned == NULL || MOVIE(returned))
+	gives(returned == NULL ? heap_can_fail : MOVIE(returned))
 );
 void movie_free(Movie *m)
 PROMISE(

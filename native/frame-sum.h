@@ -22,20 +22,25 @@ typedef struct {
 	(s)->results >= 0 && (s)->results <= MOST_FRAME_RESULTS + 1 && \
 	(!(s)->pixels || (IN_CANVAS((s)->last, (s)->w, (s)->h) && (s)->last.w >= 1 && (s)->last.h >= 1)))
 
+/* In promises: this is the last frame. */
+#define FRAME_LAST(s, r, gone_) ((s).last.x == (r).x && (s).last.y == (r).y && (s).last.w == (r).w && (s).last.h == (r).h && (s).gone == (gone_))
+
+/* Add a frame. Its place is r, and gone says whether it's taken away before the next one is drawn. lean.mjs translates this
+ * function, and native/proofs/Spec/FrameSums.lean proves that the sums are those of the definition. */
 static inline void
-count_frame(FrameSum *s, Rect r, int gone)
+count_frame(FrameSum *sum, Rect r, int gone)
 PROMISE(
-	needs(FRAME_SUM(s) && IN_CANVAS(r, s->w, s->h) && r.w >= 1 && r.h >= 1)
-	writes(s->pixels, s->results, s->gone, s->last)
-	gives(SUM_RIGHT(s) && s->pixels >= 1)
+	needs(FRAME_SUM(sum) && IN_CANVAS(r, sum->w, sum->h) && r.w >= 1 && r.h >= 1)
+	writes(sum->pixels, sum->results, sum->gone, sum->last)
+	gives(SUM_RIGHT(sum) && sum->pixels >= 1 && FRAME_LAST(*sum, r, gone))
 )
 {
-	const Rect part = !s->pixels ? (Rect) { 0, 0, s->w, s->h } : s->gone ? rect_join(s->last, r) : r;
+	const Rect part = !sum->pixels ? (Rect) { 0, 0, sum->w, sum->h } : sum->gone ? rect_join(sum->last, r) : r;
 	/* All new pixels which are at least partly above the old ones */
-	const Window x = samples_above(part.x, part.x + part.w, s->w, s->out_w);
-	const Window y = samples_above(part.y, part.y + part.h, s->h, s->out_h);
-	s->pixels = count_pixels(s->pixels, product(s->h, s->w), product(part.h, part.w), MOST_FRAME_PIXELS);
-	s->results = count_pixels(s->results, product(s->out_h, s->out_w), product(y.end - y.start, x.end - x.start), MOST_FRAME_RESULTS);
-	s->last = r;
-	s->gone = gone;
+	const Window x = samples_above(part.x, part.x + part.w, sum->w, sum->out_w);
+	const Window y = samples_above(part.y, part.y + part.h, sum->h, sum->out_h);
+	sum->pixels = count_pixels(sum->pixels, product(sum->h, sum->w), product(part.h, part.w), MOST_FRAME_PIXELS);
+	sum->results = count_pixels(sum->results, product(sum->out_h, sum->out_w), product(y.end - y.start, x.end - x.start), MOST_FRAME_RESULTS);
+	sum->last = r;
+	sum->gone = gone;
 }

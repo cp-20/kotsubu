@@ -113,6 +113,7 @@ PROMISE(
 	needs(1)
 	writes(heap)
 	PLANES_GIVES(returned)
+	gives(returned != NULL || heap_can_fail || !REDUCES(w, h, out_w, out_h))
 	gives(returned == NULL || (returned->w == w && returned->h == h && returned->out_w == out_w && returned->out_h == out_h))
 );
 /* Leave out changes that are too small for this step. */

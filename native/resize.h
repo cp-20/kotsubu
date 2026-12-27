@@ -120,6 +120,7 @@ PROMISE(
 	writes(heap)
 	gives(returned == NULL || (FILTER(returned) && returned->w == w && returned->h == h &&
 		returned->out_w == out_w && returned->out_h == out_h && returned->orientation == orientation))
+	gives(returned != NULL || heap_can_fail || !RESIZABLE(w, h, out_w, out_h, orientation, pad_x, pad_y))
 	gives(returned == NULL || (heap_grew(FILTER_BYTES(returned)) && heap_peak(FILTER_BYTES(returned))))
 );
 void resize_free(Filter *f)
