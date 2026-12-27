@@ -465,5 +465,5 @@ await Promise.all(Array.from({ length: Math.max(1, Number(process.env.CPUS) || a
     }
 }));
 for (const line of found.slice(0, 40)) console.log(line);
-console.log(`${first.length + count} results, ${right} of them are right. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
+console.log(`${checks.filter(({ mistake }) => !mistake).length} results, ${right} of them are right. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
 process.exitCode = found.length ? 1 : 0;
