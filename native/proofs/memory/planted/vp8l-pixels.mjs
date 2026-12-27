@@ -1,7 +1,7 @@
 // Mistakes in the loops for lossless WebP pictures, see ../planted.mjs
 import { calls, gives, keeps, value } from "./reasons.mjs";
 
-const symbols = "vp8l-symbols.c", picture = "vp8l-picture.c";
+const symbols = "vp8l-symbols.c", picture = "vp8l-picture.c", codes = "vp8l-codes.c";
 export default [
     // Copies
     ["a copy loads all vectors before it stores one", symbols, "copy_part",
@@ -18,6 +18,11 @@ export default [
     ["far distances are one pixel too large", symbols, "read_copy", "any_at(&s->near[number & 127]) : (number - 120) * each", "any_at(&s->near[number & 127]) : (number - 119) * each", gives],
     ["the extra bits of the length aren't skipped", symbols, "read_copy", "\tbits >>= more;\n\tconst uint32_t far = find_entry(codes_of(b, l, style, wide)", "\tconst uint32_t far = find_entry(codes_of(b, l, style, wide)", gives],
     ["the last distances have the bits of others", symbols, "read_copy", "TWO(16), TWO(17), TWO(18) };", "TWO(16), TWO(17), TWO(17) };", gives],
+    ["each copy of colors repeats the pixel in front of it", symbols, "copy_colors", "4 * distance, COLORS_AND_CACHE)", "4 * (distance > 0), COLORS_AND_CACHE)", gives],
+    ["the second pixel of a copy that repeats one is black", picture, "copy_pixels", "\t\tpixels[to + i] = pixels[from + i];\n", "\t\tpixels[to + i] = pixels[from + i];\n\tif (from + 1 == to && count > 1)\n\t\tpixels[to + 1] = 0;\n", gives],
+    // Codes
+    ["the data always ends too early for a list of lengths for distances", codes, "read_prefix_code", "\treturn (take_bits(b, 1) ? read_symbols(b, c, alphabet) : read_lengths(b, c, alphabet)) && !too_far(b);",
+        "\tif (take_bits(b, 1))\n\t\treturn read_symbols(b, c, alphabet) && !too_far(b);\n\tconst int right = read_lengths(b, c, alphabet);\n\tif (alphabet == DISTANCES)\n\t\tb->at = last_bit(b) + 1;\n\treturn right && !too_far(b);", gives],
     // Laps
     ["a lap keeps no pixels for copies", picture, "read_picture_rows", "p->at >= p->lap + LONGEST_COPY + (p->done - start)", "p->at >= p->lap + (p->done - start)", calls("start_lap")],
     ["the pixels move back by one byte too much", picture, "move_to_front", "memmove(pixels, pixels + by, n);", "memmove(pixels, pixels + by - 1, n);"],

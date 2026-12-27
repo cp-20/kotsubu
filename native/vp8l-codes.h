@@ -307,7 +307,9 @@ PROMISE(
 	gives(returned || !IS_SHORT(b, before(b->at)) || NO_SYMBOL(b, before(b->at) + 1, alphabet) || too_far(b))
 	gives(!returned || IS_SHORT(b, before(b->at)) || LONG_FORM(b, c, alphabet))
 	gives(!returned || IS_SHORT(b, before(b->at)) || LONG_HEADER(b, before(b->at) + 1, alphabet))
-	gives(returned || IS_SHORT(b, before(b->at)) || LONG_REFUSED(b, before(b->at) + 1, alphabet) || too_far(b))
+	/* If nothing is wrong with it but that it ends behind the data, that is where it really ends. */
+	gives(returned || IS_SHORT(b, before(b->at)) || LONG_REFUSED(b, before(b->at) + 1, alphabet) || \
+		(too_far(b) && LONG_HEADER(b, before(b->at) + 1, alphabet) && LONG_FORM(b, c, alphabet)))
 );
 
 /* A table has an entry for each value of the next bits. If the lowest four bits of

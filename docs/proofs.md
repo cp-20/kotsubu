@@ -181,7 +181,14 @@ A code has a length for each symbol, and everything else follows from these leng
   leads to the right symbol and length ([vp8l-codes.h](../native/vp8l-codes.h)). Entries
   that give several symbols at once say the same as one look-up after the other. So
   does the table for near pixels, for each width.
-- **Copies.** A pixel that is still needed stays as it is when rows move in memory.
+- **Damaged codes.** The reader refuses a code only if its lengths are no complete code,
+  if they or their limit go beyond the alphabet, if a short form has no symbol of the
+  alphabet, or if the data ends before the code does.
+- **Copies.** A pixel that is still needed stays as it is when rows move in memory. Each
+  function that copies gives every pixel the color that the distance leads to, also if
+  the copy has just written that one itself. In the loops, the distance and the extra bits
+  of the length are those behind the codeword. The proofs refuse [mistakes in this
+  code](../native/proofs/memory/planted/vp8l-pixels.mjs).
 - **Tiles.** Each tile of a picture can have other codes. The reader takes the tables of
   the tile that the next pixel is in, wherever the last copy has ended
   ([vp8l-symbols.h](../native/vp8l-symbols.h)).
@@ -189,15 +196,13 @@ A code has a length for each symbol, and everything else follows from these leng
   says from which codes it follows that all pixels are opaque. Otherwise the reader
   looks at the pixels.
 - **Open:**
-  - The reader may refuse a valid code in the long form, and a table whose codes have
-    more than 8 bits. [enough.mjs](../native/test/enough.mjs) calculates that these have
-    enough room.
-  - Copies that overlap themselves, and the distance of a copy in the loop for many
-    colors.
-  - That a row of tiles never needs more tables than there are places, and that a code
-    is the same when it's read again.
+  - That a row of tiles never needs more tables than there are places.
+  - That a code is the same when it's read again.
+  - That the loops find the right entry of each table, ask for the right copies, and
+    leave each pixel at its place.
   - That the fast loops stop at a place in the color cache that nobody has written.
-  - That the loops put the pixels to the right places.
+  - The reader may refuse a table whose codes have more than 8 bits.
+    [enough.mjs](../native/test/enough.mjs) calculates that these have enough room.
 
 ## What only people can check
 

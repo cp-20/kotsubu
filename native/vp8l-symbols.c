@@ -1039,7 +1039,7 @@ PROMISE(
 	needs(THIS_STYLE(style) && style > SIMPLE && style <= GREEN_AND_CACHE && (style != COLORS_AND_CACHE || (l->out % 4 == 0 && count % 4 == 0)))
 	writes(l->out, l->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED)
-	gives(returned == DAMAGED || l->out == before(l->out) + count)
+	gives(returned == DAMAGED || (l->out == before(l->out) + count && count <= 4 * LONGEST_COPY))
 	gives(STAYS_BEFORE(before, b->pixels, pixel, before(l->out)) && STAYS_BEFORE(before, b->pixels, source, before(l->out)))
 	gives(returned == DAMAGED || !COPY_KNOWN(before(l->out), count, distance, s->lap) || PUT_RIGHT(before, b->pixels, before(l->out), count, distance, s->lap))
 	gives(returned == DAMAGED || (l->out > before(l->out) && l->out <= s->end && (style != COLORS_AND_CACHE || l->out % 4 == 0)))
@@ -1227,17 +1227,34 @@ PROMISE(
 	l->bits = bits;
 }
 
+/* In promises: the same for copy_colors(), where l->copy.distance counts pixels. The table has a word for the bits at the distance. It has the
+ * smallest distance, and how many bits are to skip and to add. Or it is DISTANCE_LONG, and the codeword says the distance. */
+#define FAR_WORD(tables, wide, bits) (((const AnyWord *) ((tables) + (8u << (wide)) + 4 * ((uint32_t) (bits) & ((1 << DISTANCE_BITS) - 1))))->v)
+#define FAR_MORE(word) ((word) >> MORE_BITS & 31)
+#define NUMBER_AT(l, bits) NUMBER_FOR((l)->copy.entry >> 4, (bits) >> ((l)->copy.entry & 15))
+#define PIXELS_AWAY(s, number) ((number) <= 128 ? (s)->near[(number) & 127] / 4 : (number) - 120)
+#define NOTED_FAR(l, s, word, bits) (((word) & 31) != DISTANCE_LONG ? (l)->copy.size == ((word) & 31) + FAR_MORE(word) && \
+	(l)->copy.distance == ((word) >> LEAST_DISTANCE) + ((uint32_t) ((bits) >> ((word) & 31)) & ((1u << FAR_MORE(word)) - 1)) : \
+	(l)->copy.entry >> 4 >= DISTANCES || ((l)->copy.size == ((l)->copy.entry & 15) + EXTRA_OF((l)->copy.entry >> 4) && (l)->copy.distance == PIXELS_AWAY(s, NUMBER_AT(l, bits))))
 /* Copy pixels. l->at is behind the codeword for their number, and the bits as well. */
-/* Proof: any-loads */
 INLINE int
 copy_colors(const Symbols *s, const Buffers *b, Place *l, uint32_t least, uint32_t extra, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
 	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15 && extra <= 31)
-	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels))
+	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) COPY_NOTE(l))
 	gives(returned == FINISHED || returned == DAMAGED)
 	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end && l->out % 4 == 0))
-	gives(returned == DAMAGED || STAYS_KNOWN(s, b->pixels, COLORS_AND_CACHE, l->noted, l->out))
+	gives(l->copy.count == least + ((uint32_t) bits_at(b->data, before(l->at)) & ((1u << extra) - 1)))
+	gives(NOTED_FAR(l, s, FAR_WORD(b->tables + l->tables, wide, bits_at(b->data, before(l->at)) >> extra), bits_at(b->data, before(l->at)) >> extra))
+	gives((FAR_WORD(b->tables + l->tables, wide, bits_at(b->data, before(l->at)) >> extra) & 31) != DISTANCE_LONG || \
+		l->copy.entry == find_entry(codes_of(b, l, COLORS_AND_CACHE, wide) + places[DISTANCE], DISTANCE_ROOM, bits_at(b->data, before(l->at)) >> extra))
+	gives(returned == DAMAGED || (l->at == before(l->at) + extra + l->copy.size && l->out == before(l->out) + 4 * l->copy.count))
+	gives(STAYS_BEFORE(before, b->pixels, pixel, before(l->out)) && STAYS_BEFORE(before, b->pixels, source, before(l->out)))
+	gives(returned == DAMAGED || (STAYS_KNOWN(s, b->pixels, COLORS_AND_CACHE, l->noted, l->out) && \
+		COPIES_OLD(COLORS_AND_CACHE, b->pixels, s->gone, s->lap, l->noted, before(l->out), 4 * l->copy.count, 4 * l->copy.distance)))
+	gives(returned == DAMAGED || !COPY_KNOWN(before(l->out), 4 * l->copy.count, 4 * l->copy.distance, s->lap) || \
+		PUT_RIGHT(before, b->pixels, before(l->out), 4 * l->copy.count, 4 * l->copy.distance, s->lap))
 )
 {
 	const uint8_t *const tables = b->tables + l->tables;
@@ -1250,11 +1267,19 @@ PROMISE(
 		distance += (uint32_t) (bits >> size) & ((1u << more) - 1);
 	else {
 		const uint32_t far = find_entry(codes_of(b, l, COLORS_AND_CACHE, wide) + places[DISTANCE], DISTANCE_ROOM, bits), base = distances[far >> 4 & 63];
+#ifdef CBMC
+		l->copy.entry = far;
+#endif
 		size = far & 15;
 		more = base & 31;
 		const uint32_t number = (base >> 5) + ((uint32_t) (bits >> size) & ((1u << more) - 1));
 		distance = number <= 128 ? any_at(&s->near[number & 127]) / 4 : number - 120;
 	}
+#ifdef CBMC
+	l->copy.count = count;
+	l->copy.distance = distance;
+	l->copy.size = size + more;
+#endif
 	l->at += extra + size + more;
 	l->bits = bits >> size >> more;
 	return put_copy(s, b, l, 4 * count, 4 * distance, COLORS_AND_CACHE);
@@ -1267,7 +1292,7 @@ read_color(const Symbols *s, const Buffers *b, Place *l, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
 	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS)
-	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels))
+	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) COPY_NOTE(l))
 	gives(returned == FINISHED || returned == DAMAGED || returned == UNUSUAL)
 	gives(returned == DAMAGED || (PLACE_RIGHT(l, s, COLORS_AND_CACHE) && STAYS_KNOWN(s, b->pixels, COLORS_AND_CACHE, l->noted, l->out)))
 	gives(returned == DAMAGED || l->out > before(l->out) || (returned == UNUSUAL && l->out == before(l->out)))

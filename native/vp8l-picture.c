@@ -642,6 +642,8 @@ PROMISE(
 	writes(whole(p->pixels))
 	gives(OLD_STAYS(SIMPLE, p->pixels, GONE(p), LAP_NOW(p), 4 * p->at, 4 * (p->at + count)))
 	gives(COPIES_OLD(SIMPLE, p->pixels, GONE(p), LAP_NOW(p), 4 * p->at, 4 * p->at, 4 * count, 4 * distance))
+	/* Each byte is the one that the distance leads to, also if the copy has written that itself. */
+	gives(COPIED(before, p->pixels, 4 * p->at, 4 * from, 4 * count))
 )
 {
 #ifdef CBMC
