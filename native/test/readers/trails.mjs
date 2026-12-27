@@ -228,13 +228,15 @@ assert(mixed >= 8, `only ${mixed} files have both kinds of frames`);
 // Where a whole group is transparent, its neighbors lend it their colors.
 // On the third screen the same stripes must give it the same color again,
 // even if only some of the neighbors would be painted over the second.
+// Small differences between neighbors, the same on all screens, make frames with losses
+// smaller than those without. Only these borrow colors.
 async function clearStripes(w, h, color) {
     const frames = many(3, k => {
         const pixels = Buffer.alloc(4 * w * h);
         for (let y = 0; y < h; y++)
             for (let x = 0; x < w; x++) {
                 const rgb = color(x, y, k);
-                if (rgb) pixels.set([...rgb, 255], 4 * (y * w + x));
+                if (rgb) pixels.set([...rgb.map(v => v ^ Math.imul(y * w + x + 7, 2654435761) >>> 29), 255], 4 * (y * w + x));
             }
         return { w, h, x: 0, y: 0, pixels, delay: 1, unit: 10, gone: 0, blend: 0 };
     });
@@ -242,11 +244,15 @@ async function clearStripes(w, h, color) {
         const file = make({ w, h, frames, plays: 1, shared: true });
         const [exact] = await oursMoving([file]);
         assert.deepEqual(exact.screens[0], exact.screens[2]);
-        const { data } = await convert(file, { quality: 89 });
-        const [{ screens: [before, , after] }] = await bySharp([data]);
-        for (let i = 0; i < before.length; i++) {
-            if (i % 4 === 3) assert.equal(after[i], before[i]);
-            else if (before[i | 3]) assert(Math.abs(before[i] - after[i]) < 26, `stripes changed at byte ${i}`);
+        for (const [quality, most] of [[80, 26], [50, 40]]) {
+            const { data } = await convert(file, { quality });
+            const [first, , last] = webpFrames(Buffer.from(data), w, h).map(f => f.lossy);
+            assert(first && (last || quality === 80), `the frames at quality ${quality} should have losses`);
+            const [{ screens: [before, , after] }] = await bySharp([data]);
+            for (let i = 0; i < before.length; i++) {
+                if (i % 4 === 3) assert.equal(after[i], before[i]);
+                else if (before[i | 3]) assert(Math.abs(before[i] - after[i]) < most, `stripes changed at byte ${i} by ${Math.abs(before[i] - after[i])}, quality ${quality}`);
+            }
         }
     }
 }
