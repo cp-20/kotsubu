@@ -662,7 +662,7 @@ PROMISE(
 	}
 }
 
-/* The table for so many bits, behind those for less. Proof: any-tables; z3; object-bits 9; separate; cases WIDE_TABLE; parts 3 */
+/* The table for so many bits, behind those for less. Proof: any-tables; z3; object-bits 9; separate; cases WIDE_TABLE; parts 6 */
 INLINE void
 next_steps(uint32_t *tails, Most *most, const Codes *ac, int left, int wide)
 PROMISE(
