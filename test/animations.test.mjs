@@ -56,6 +56,18 @@ const part = (from, to) => test(`random animations ${from} to ${to}`, async () =
 });
 for (let i = 0; i < 6; i++) part(1 + 50 * i, 51 + 50 * i);
 
+// Without a search, the first one takes 302,238 bytes and the second one 21,726. The same picture alone takes 776 and 272.
+test("a large first frame that repeats is searched like a still picture", async () => {
+    const w = 1024, h = 512, colors = Array.from({ length: 32 }, (_, i) => [i * 83 & 255, i * 151 & 255, i * 199 & 255]);
+    for (const [name, index] of [["tiles", (x, y) => (x + 11 * y) % 23], ["bars", (x, y) => y % 8 ? 0 : x % 5]]) {
+        const frames = [{ x: 0, y: 0, w, h, indices: Uint8Array.from({ length: w * h }, (_, i) => index(i % w, Math.floor(i / w))), gone: 1, delay: 10 },
+            { x: 6, y: 4, w: 1, h: 1, indices: Uint8Array.of(31), gone: 1, delay: 10 }];
+        const file = gifOf(w, h, colors, frames), { data } = await convert(file, { quality: 100 }), exact = gifScreens(w, h, colors, frames);
+        assert((await screens(data)).every((x, k) => x.equals(exact[k])), `${name}: a screen is wrong`);
+        assert(data.length < 1200, `${name}: ${data.length} bytes`);
+    }
+});
+
 // Two small changes in opposite corners, once as a GIF file and once as the same frames in others
 test("a lossy animation only codes what changed", async () => {
     const some = random(7), w = 240, h = 160, colors = Array.from({ length: 64 }, () => [some(256), some(256), some(256)]);

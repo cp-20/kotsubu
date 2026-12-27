@@ -50,6 +50,8 @@
   encoder took them for a drawing or a photo: 59 KB instead of about 100 bytes. It now
   tries three ways for such pictures. All others stay as they are, and take the
   same time.
+- Lossless WebP animations whose large first frame repeats a pattern can be hundreds
+  of times smaller. This frame is searched like a still picture then.
 - A drawing or screenshot as WebP loses nothing any more if that takes about as
   few bytes, at each quality and with any number of colors. Before, that needed
   at most 64 colors and quality 90, also if it took many more bytes.

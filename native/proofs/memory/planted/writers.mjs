@@ -55,6 +55,7 @@ export default [
     ["the look at steady differences goes on behind the last row", "vp8l-any.c", "is_steady", "y < h && at <= reach - w &&", "y < h &&", value],
     ["the third way is compared with the first one", "vp8l-any.c", "write_steady", "if (keep_smaller(out, start, best, failed, third))", "if (keep_smaller(out, start, drawing, failed, third))", calls("keep_smaller")],
     ["a trial with rows that a low picture lacks", "vp8l-any.c", "write_chosen", "s->h * (ways - 1) <= ways * TRIAL || n <= (steady", "n <= (steady", calls("try_rows")],
+    ["the look at a first frame takes bytes for pixels", "webp.c", "add_lossless", "vp8l_repeats((const uint32_t *) pixels, stride / 4, w, h)", "vp8l_repeats((const uint32_t *) pixels, stride, w, h)", calls("vp8l_repeats")],
     ["a sample whose last band starts behind the rows", "png-writer.c", "take_band", "(w->from.h - rows) / (2 * bands)", "w->from.h / (2 * bands)"],
     ["a sample that takes pixels behind the end of a row", "png-writer.c", "take_band", "(w->from.w - width) / (2 * bands)", "w->from.w / (2 * bands)", "memcpy source region readable"],
     ["a band more than a sample has room for", "png-writer.c", "try_sample", "i < bands; i++)\n\t\ttake_band", "i <= bands; i++)\n\t\ttake_band"],

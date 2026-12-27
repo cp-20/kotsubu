@@ -4383,6 +4383,13 @@ vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h)
 }
 
 int
+vp8l_repeats(const uint32_t *pixels, int stride, int w, int h)
+{
+	const Look l = look_at(pixels, VP8L_REACH(stride, w, h), stride, w, h, 1);
+	return l.fresh * 32 > l.all && l.again * 10 > l.fresh * 7;
+}
+
+int
 vp8l_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int edges, Buffer *out)
 {
 	Photo s;

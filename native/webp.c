@@ -525,7 +525,7 @@ static int
 add_chunk(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, int edges, Buffer *out)
 PROMISE(
 	ADDS_PICTURE(v, bgra, stride, w, h, out)
-	gives(returned || out->size >= before(out->size) + 8)
+	gives(returned ? out->size == before(out->size) : out->size >= before(out->size) + 8)
 )
 {
 	const size_t start = out->size, head = start + 8;
@@ -1479,6 +1479,24 @@ too_large(Queued q, size_t size)
 	return FRAME_HEAD + size > (size_t) largest_frame(q.rect.w, q.rect.h);
 }
 
+/* A search takes too long for each frame, but the first one is often larger than all others together. If there isn't
+ * enough memory for it, do without. And later frames don't need as much. */
+static int
+add_frame_chunk(Vp8l *v, const uint8_t *pixels, int stride, int w, int h, int search, Buffer *out)
+PROMISE(
+	ADDS_PICTURE(v, pixels, stride, w, h, out)
+	gives(returned || out->size >= before(out->size) + 8)
+)
+{
+	if (search) {
+		const int failed = add_chunk(v, pixels, stride, w, h, 1, ANY_PICTURE, out);
+		vp8l_trim(v);
+		if (!failed)
+			return 0;
+	}
+	return add_chunk(v, pixels, stride, w, h, 0, ANY_PICTURE, out);
+}
+
 /* The encoder for lossless frames, and the place for its results */
 #define LOSSLESS_NEEDS(m, v) VP8L_NEEDS(v) needs(BUFFER(&(m)->coded))
 #define LOSSLESS_GIVES(m, v) VP8L_GIVES(v) gives(renewed((m)->coded.data, (m)->coded.room, (m)->coded.room) && \
@@ -1500,7 +1518,8 @@ PROMISE(
 		return repeat_frame(m, q, m->frames);
 	m->coded.size = 0;
 	picture_facts(stride, w, h);
-	if (add_chunk(v, pixels, stride, w, h, 0, ANY_PICTURE, &m->coded) || too_large(q, m->coded.size)) {
+	const int search = !m->frames && vp8l_repeats((const uint32_t *) pixels, stride / 4, w, h);
+	if (add_frame_chunk(v, pixels, stride, w, h, search, &m->coded) || too_large(q, m->coded.size)) {
 		free(m->coded.data);
 		m->coded = (Buffer) { 0 };
 		return add_plain(m, q, pixels, stride);

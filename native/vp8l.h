@@ -170,6 +170,14 @@ PROMISE(
 	gives(returned || VP8L_FITS(out, w, h))
 );
 
+/* Do many pixels begin something that was there before? Then a search takes less time than none, and the file can
+ * be hundreds of times smaller. */
+int vp8l_repeats(const uint32_t *pixels, int stride, int w, int h)
+PROMISE(
+	needs(VP8L_PICTURE(pixels, stride, w, h))
+	writes()
+);
+
 /* The same for a drawing, of which so many pixels are not like the one to their left. This doesn't try
  * whether it's a photo. */
 int vp8l_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int edges, Buffer *out)
