@@ -81,7 +81,7 @@ typedef struct {
 #define TIFF_IS_LOG(t) ((t)->compression == TIFF_LOG || (t)->compression == TIFF_LOG24)
 #define TIFF_BITS(t) ((t)->bits == 1 || (t)->bits == 2 || (t)->bits == 4 || (t)->bits == 8 || (t)->bits == 16 || (t)->bits == 32)
 #define TIFF_SAMPLES(t) (TIFF_BITS(t) && (t)->samples >= (t)->channels && (t)->samples <= 65535 && (t)->alpha <= TIFF_STRAIGHT && \
-	((t)->alpha == TIFF_OPAQUE || (t)->samples > (t)->channels) && (t)->colors <= TIFF_LIGHTNESS && \
+	((t)->alpha == TIFF_OPAQUE || (t)->samples > (t)->channels + (t)->skip) && (t)->colors <= TIFF_LIGHTNESS && \
 	(t)->channels == ((t)->colors == TIFF_GRAY || (t)->colors == TIFF_PALETTE || (t)->colors == TIFF_LIGHTNESS ? 1 : (t)->colors == TIFF_CMYK ? 4 : 3) && \
 	((t)->colors != TIFF_PALETTE || (t)->bits <= 8) && ((t)->compression != TIFF_PIXAR || (t)->bits >= 8) && (!TIFF_IS_LOG(t) || (t)->bits == 8))
 #define TIFF_UNITS(t) (SHARES((t)->across_y) && SHARES((t)->down_y) && (!TIFF_SHARED(t) || ((t)->colors == TIFF_YCC && (t)->bits == 8 && \
@@ -172,8 +172,10 @@ tiff_used(const Tiff *t)
 /* The range of RGB codes or ink amounts in the directory. JPEG can already have converted YCbCr. */
 #define TIFF_RGB_RANGE(t) ((t)->colors == TIFF_RGB && !(t)->jpeg_ycc && (t)->black_white.count >= 6)
 #define TIFF_RANGED(t) (TIFF_RGB_RANGE(t) || ((t)->colors == TIFF_CMYK && (t)->black_white.count >= 2))
-/* Keep all bits until the color conversion. Two reference levels can be less than one byte value apart. */
-#define TIFF_WIDE(t) ((t)->bits == 16 && ((t)->colors == TIFF_LAB || (t)->colors == TIFF_CMYK || TIFF_RGB_RANGE(t)))
+/* Keep all bits until the color conversion. Two reference levels can be less than one byte value apart, and a division
+ * by the opacity makes each error larger. */
+#define TIFF_WIDE(t) ((t)->bits == 16 && ((t)->colors == TIFF_LAB || (t)->colors == TIFF_CMYK || TIFF_RGB_RANGE(t) || \
+	((t)->alpha == TIFF_ASSOCIATED && ((t)->colors == TIFF_GRAY || (t)->colors == TIFF_RGB))))
 /* The samples of a pixel in a strip or tile */
 static inline int
 tiff_step(const Tiff *t)

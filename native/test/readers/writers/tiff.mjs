@@ -244,9 +244,7 @@ export function opacity({ some, between }, colors, bits, associated, planar, ski
         const rgb = { white: () => Array(3).fill(1 - r), inks: () => [r, g, b].map(ink => (1 - ink) * (1 - k)), lightness: () => Array(3).fill(neutral(100 * r)) }[colors]?.() ?? [r, g, b];
         return [...rgb.map(v => v * opaque), opaque];
     });
-    // Gray and RGB lose bits before the opacity goes.
-    const loses = associated && bits > 8 && ["white", "black", "rgb"].includes(colors);
-    return { ...picture, known, straight: squares(samples(false), fields(2), jpeg, big, bits, planar).file, ...loses && { most: 2.1 },
+    return { ...picture, known, straight: squares(samples(false), fields(2), jpeg, big, bits, planar).file,
         kind: `${colors} with ${bits} bits, ${associated ? "associated" : "straight"} opacity behind ${skip} others, planar ${planar}, JPEG ${jpeg}` };
 }
 

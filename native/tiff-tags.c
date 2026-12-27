@@ -337,7 +337,7 @@ read_alpha(Tiff *t, const Tags *tags)
 		/* Section 8: the tag describes each extra sample, in order. */
 		kind = TIFF_OPAQUE;
 		for (uint32_t i = 0; i < extra.count && i < (uint32_t) more; i++)
-		COUNTS(i, extra.count, kind, t->skip)
+		LOOP(writes(i, kind, t->skip) keeps(i <= extra.count && kind == TIFF_OPAQUE) lessens(extra.count - i))
 			if ((kind = tiff_integer(t, extra, i))) {
 				t->skip = i;
 				break;

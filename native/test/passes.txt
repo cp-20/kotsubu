@@ -1080,6 +1080,8 @@ tiff-lzw.c
     read_single_codes 2: 32 pixels + 65536
     tiff_lzw_read: 4 pixels + 65536
 tiff-pixels.c
+    associated_light_row 1: 4 pixels + 65536
+    associated_light_row 2: 16 pixels + 262144
     associated_lightness_row: 4 pixels + 65536
     associated_palette_row 1: 4 pixels + 65536
     associated_palette_row 2: 16 pixels + 262144

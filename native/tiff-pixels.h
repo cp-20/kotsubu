@@ -35,8 +35,9 @@ struct TiffPixels {
 #define PIXELS(p) (object(p, sizeof(TiffPixels)) && PIXELS_KIND(p) && PIXELS_UNITS(p))
 #define PIXELS_KIND(p) ((p)->colors <= TIFF_LAB && (p)->alpha >= 0 && (p)->alpha < (p)->step && (p)->step >= 1 && (p)->step <= 65535 && \
 	(p)->step >= ((p)->colors == TIFF_GRAY || (p)->colors == TIFF_PALETTE ? 1 : (p)->colors == TIFF_CMYK ? 4 : 3) + ((p)->alpha != 0) && \
-	(!(p)->early || (p)->alpha != 0) && \
-	(!(p)->wide || (p)->colors == TIFF_LAB || (p)->colors == TIFF_CMYK || ((p)->colors == TIFF_RGB && (p)->ranged)))
+	(!(p)->early || ((p)->alpha != 0 && (p)->colors != TIFF_YCC && ((p)->wide || ((p)->colors != TIFF_GRAY && (p)->colors != TIFF_RGB)))) && \
+	(!(p)->wide || (p)->colors == TIFF_LAB || (p)->colors == TIFF_CMYK || ((p)->colors == TIFF_RGB && (p)->ranged) || \
+		((p)->early && ((p)->colors == TIFF_GRAY || (p)->colors == TIFF_RGB))))
 #define PIXELS_UNITS(p) (SHARES((p)->across) && SHARES((p)->down))
 /* and a row of samples */
 #define ROW(p, samples, out, count) (PIXELS(p) && count >= 1 && count <= 8192 && PRODUCT(count, (p)->step) <= TIFF_MOST_LINE && \

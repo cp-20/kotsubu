@@ -227,16 +227,21 @@ straight(unsigned x, unsigned a)
 	return x >= a ? 255 : (x * 255 + a / 2) / a;
 }
 
+static uint16_t
+word(const uint8_t *p)
+{
+	uint16_t v;
+	memcpy(&v, p, 2);
+	return v;
+}
+
 static uint8_t
 sample(const uint8_t *p, int bytes)
 {
 	if (bytes == 1)
 		return *p;
-	if (bytes == 2) {
-		uint16_t v;
-		memcpy(&v, p, 2);
-		return (v + 128u) / 257;
-	}
+	if (bytes == 2)
+		return (word(p) + 128u) / 257;
 	float v;
 	memcpy(&v, p, 4);
 	return !(v > 0) ? 0 : v >= 1 ? 255 : (uint8_t) (255 * v + 0.5f);
@@ -261,10 +266,18 @@ scanlines(Picture *p, TIFF *t, int gray, int invert, int samples, int bytes, int
 		const uint8_t *in = row;
 		uint8_t *out = p->pixels + (size_t) 4 * p->w * y;
 		for (int x = 0; x < p->w && good; x++, in += samples * bytes, out += 4) {
-			const unsigned a = alpha ? sample(in + (samples - 1) * bytes, bytes) : 255;
+			const uint8_t *const last = in + (samples - 1) * bytes;
+			const unsigned a = alpha ? sample(last, bytes) : 255;
 			for (int k = 0; k < 3; k++) {
-				const unsigned v = sample(in + (gray ? 0 : 2 - k) * bytes, bytes) ^ (invert ? 255 : 0);
-				out[k] = associated ? straight(v, a) : v;
+				const uint8_t *const c = in + (gray ? 0 : 2 - k) * bytes;
+				const unsigned v = sample(c, bytes) ^ (invert ? 255 : 0);
+				/* All bits count until the opacity is gone. */
+				if (associated && bytes == 2) {
+					const unsigned whole = word(last), light = word(c) ^ (invert ? 65535 : 0);
+					out[k] = light < whole ? (light * 255 + whole / 2) / whole : 255;
+				}
+				else
+					out[k] = associated ? straight(v, a) : v;
 			}
 			out[3] = a;
 		}
@@ -801,6 +814,9 @@ write_file(const Kind *k)
 static int
 tolerance(const Kind *k, const Picture *there, int alpha, int more)
 {
+	/* Nobody sees these colors, and dividing them by such a small opacity says nothing. */
+	if (!alpha && k->bits == 16 && k->extra == EXTRASAMPLE_ASSOCALPHA)
+		return 255;
 	/* The reader for JPEG files interpolates the colors, also between two strips. */
 	int most = more + (k->compression == COMPRESSION_JPEG ? k->across * k->down > 1 ? 255 : 3 : 0);
 	/* The library drops the fractions of brightness and colors before it multiplies these. */

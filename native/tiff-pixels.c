@@ -206,13 +206,12 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 	p->colors = t->colors == TIFF_LIGHTNESS ? TIFF_PALETTE : t->colors;
 	p->inverted = t->inverted;
 	p->step = t->planar ? tiff_used(t) : t->samples;
-	const int alpha = t->channels + (t->planar ? 0 : t->skip);
-	p->alpha = t->alpha && alpha < p->step ? alpha : 0;
+	p->alpha = t->alpha ? t->channels + (t->planar ? 0 : t->skip) : 0;
 	p->associated = t->alpha == TIFF_ASSOCIATED;
-	/* These samples aren't proportional to light, and the colors of a palette have 16 bits. Where 0 is white, other
-	 * programs agree that the light was multiplied, and not the darkness. */
-	p->early = p->associated && p->alpha && t->colors != TIFF_GRAY && t->colors != TIFF_RGB && t->colors != TIFF_YCC;
 	p->wide = TIFF_WIDE(t);
+	/* Other samples than these three aren't proportional to light, and the colors of a palette have 16 bits. Where 0 is
+	 * white, other programs agree that the light was multiplied, and not the darkness. */
+	p->early = p->associated && (p->wide || (t->colors != TIFF_GRAY && t->colors != TIFF_RGB && t->colors != TIFF_YCC));
 	p->across = t->across_y;
 	p->down = t->down_y;
 	p->lightness = t->colors == TIFF_LIGHTNESS;
@@ -497,6 +496,31 @@ PROMISE(needs(ROW(p, in, out, count) && p->alpha && !p->wide) writes(whole(out))
 	}
 }
 
+/* Gray and RGB with 16 bits that were multiplied by the opacity */
+static void
+associated_light_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
+PROMISE(needs(ROW(p, in, row, count) && p->alpha && p->wide && (p->colors == TIFF_GRAY || p->colors == TIFF_RGB)) writes(whole(row)))
+{
+	const int step = p->step, apart = p->colors == TIFF_RGB;
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(row))
+	{
+		const uint8_t *const s = in + 2 * line_start(x, count, step);
+		uint8_t *const out = row + 4 * x;
+		uint16_t a;
+		memcpy(&a, s + 2 * p->alpha, 2);
+		for (int k = 0; k < 3; k++)
+		COUNTS(k, 3, whole(row))
+		{
+			uint16_t v;
+			memcpy(&v, s + 2 * (apart * k), 2);
+			const double level = p->ranged ? 65535 * light(p, k, v) : p->inverted ? 65535 - v : v;
+			out[2 - k] = level < a ? 255 * level / a + 0.5 : 255;
+		}
+		out[3] = (a + 128) / 257;
+	}
+}
+
 /* Colors of a palette that were multiplied by the opacity */
 static void
 associated_palette_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
@@ -575,6 +599,21 @@ PROMISE(needs(ROW(p, in, row, count) && p->alpha && p->step >= 4) writes(whole(r
 	}
 }
 
+/* All of these are rare. They stay out of the function for the other rows, so that those don't get slower. */
+STEP void
+early_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
+PROMISE(needs(ROW(p, in, row, count) && p->early) writes(whole(row)))
+{
+	if (p->colors == TIFF_GRAY || p->colors == TIFF_RGB)
+		associated_light_row(p, in, row, count);
+	else if (p->colors != TIFF_PALETTE)
+		associated_row(p, in, row, count);
+	else if (p->lightness)
+		associated_lightness_row(p, in, row, count);
+	else
+		associated_palette_row(p, in, row, count);
+}
+
 /* The colors of transparent pixels are multiplied by their alpha. Undo that. */
 static void
 separate_alpha(uint8_t *row, int count)
@@ -596,29 +635,27 @@ PROMISE(needs(count >= 1 && count <= 8192 && object(row, 4 * count)) writes(whol
 void
 tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count)
 {
+	if (p->early) {
+		early_row(p, samples, out, count);
+		return;
+	}
 	if (p->colors == TIFF_RGB && !p->ranged)
 		rgb_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY && p->step <= 2)
 		gray_row(p, samples, out, count);
 	else if (p->colors == TIFF_PALETTE && p->step == 1 && p->palette_scale > 1)
 		few_colors_row(p, samples, out, count);
-	else if (p->colors == TIFF_PALETTE && p->early && p->lightness)
-		associated_lightness_row(p, samples, out, count);
-	else if (p->colors == TIFF_PALETTE && p->early)
-		associated_palette_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY || p->colors == TIFF_PALETTE)
 		palette_row(p, samples, out, count);
 	else if (p->colors == TIFF_YCC)
 		ycc_row(p, samples, out, count);
-	else if (p->early)
-		associated_row(p, samples, out, count);
 	else if (p->colors == TIFF_CMYK && p->step == 4 && !p->ranged && !p->wide) {
 		few_samples(count, 4);
 		cmyk_row(samples, out, count);
 	}
 	else
 		other_row(p, samples, out, count);
-	if (p->associated && !p->early)
+	if (p->associated)
 		separate_alpha(out, count);
 }
 

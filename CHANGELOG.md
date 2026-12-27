@@ -123,6 +123,9 @@
 - TIFF files with inks or L\*a\*b\* colors that are multiplied by their opacity had wrong
   colors: black with half opacity was nearly white. Those of a palette were up to a few
   levels off.
+- Gray and RGB TIFF files with 16 bits whose colors are multiplied by their opacity lost
+  bits before the division: colors were up to 2 levels off at half opacity, and more
+  where less is left. All bits count now.
 - TIFF files with the old kind of JPEG data (compression 6) could be distorted if
   their tiles are wider than the picture. Several columns of tiles were refused.
   They convert now.
