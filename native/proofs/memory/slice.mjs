@@ -447,8 +447,8 @@ export class Source {
     /** What the code of a function changes itself, and the functions without a promise that it calls. What those with a promise change isn't in this. */
     changed(name, promised) {
         const { own, through } = this.#changed(name, promised, []);
-        // Constants of an enum can be in the arguments of a function that nobody knows.
-        return new Set([...own, ...through].filter(place => !(this.#places.get(place) ?? [-1]).every(i => /^\s*(typedef\s+)?enum\b/.test(this.#text.slice(this.#parts[i]?.start, this.#parts[i]?.end)))));
+        // Constants of an enum can be in the arguments of a function that nobody knows, and types in front of a pointer.
+        return new Set([...own, ...through].filter(place => !(this.#places.get(place.split(".")[0]) ?? [-1]).every(i => /^\s*(typedef|enum)\b/.test(this.#text.slice(this.#parts[i]?.start, this.#parts[i]?.end)))));
     }
 
     /** The names of the parameters of a function */

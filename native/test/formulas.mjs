@@ -1862,7 +1862,9 @@ proof("LOSSLESS_ROWS", PREDICTED, function* lossless_predicted(execute, w, y, co
         // Eight rows are computed in any case.
         for (let i = 0; i <= 8; i++) {
             const size = i > count ? 0 : 4 * w;
-            m.margin(OUT + stride * i + size, stride - size);
+            // With NEARER, the code chooses a shorter way if some pixels are zero, and these can be among them. Then any value has to be right.
+            if (modes.includes(11)) samples(m, `behind${i}_`, OUT + stride * i + size, stride - size);
+            else m.margin(OUT + stride * i + size, stride - size);
             m.scratch(OUT + stride * i + size, stride - size);
         }
         m.write(ABOVE + (y >> shift) * across, modes); // for the first of these rows

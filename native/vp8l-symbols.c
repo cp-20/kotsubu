@@ -810,8 +810,8 @@ PROMISE(
 }
 /* The next bits for COLORS_AND_CACHE: at least so many of l->bits are those of the file. */
 #define BITS_KNOWN(b, l, n) (tables_lost || LOW_BITS((l)->bits, FILE_BITS((b)->data, (l)->at), n))
-/* So many are there when a look-up starts, and behind three of them. */
-enum { BITS_FOR_ONE = MOST_LOOP_BITS, BITS_BEHIND_THREE = LOADED_BITS - 3 * MOST_LOOP_BITS };
+/* So many are there when a look-up starts, and behind two or three of them. If the third one stops, only two have used bits. */
+enum { BITS_FOR_ONE = MOST_LOOP_BITS, BITS_BEHIND_TWO = LOADED_BITS - 2 * MOST_LOOP_BITS, BITS_BEHIND_THREE = LOADED_BITS - 3 * MOST_LOOP_BITS };
 #endif
 /* In promises: everything that the parts of a loop need, and what stays true */
 #define PLACE_NEEDS(s, b, l, style, bits) \
@@ -1251,14 +1251,15 @@ PROMISE(
 			const uint32_t a_ = any_at(&cache[value_ & 2047]), b_ = any_at(&cache[value_ >> 11 & 2047]), c_ = any_at(&cache[value_ >> 22]); \
 			if (a_ == UNWRITTEN || b_ == UNWRITTEN || c_ == UNWRITTEN) \
 				break; \
-			to[0] = a_ >> 8; \
-			to[1] = b_ >> 8; \
-			to[2] = c_ >> 8; \
+			*to = a_ >> 8; \
+			*(to + 1) = b_ >> 8; \
+			*(to + 2) = c_ >> 8; \
 		} \
 		else \
 			store32(to, value_); \
 		if (style == WHOLE_COLORS) { \
-			to = start_of(to, pixels) + (entry >> 5); \
+			to = start_of(to, pixels); \
+			to += entry >> 5; \
 			LOOK((entry >> 5 & 3) << wide, bits >> size_) \
 		} \
 		else { \
@@ -1344,7 +1345,8 @@ PROMISE(
 	{
 		const uint32_t entry = find_entry(greens, s->green_room, bits_at(data, at)), symbol = entry >> 4;
 		check_entry(s, b, l, GREEN, style, wide, bits_at(data, at), entry);
-		b->pixels[out] = CACHED(style) ? any_at(&b->cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]) >> 8 : symbol;
+		uint8_t *const to = b->pixels + out;
+		*to = CACHED(style) ? any_at(&b->cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]) >> 8 : symbol;
 		at += entry & 15;
 	}
 	l->at = at;
@@ -1517,7 +1519,7 @@ PROMISE(
 	gives(l->at <= s->limit + FOUR_LOOK_UPS && l->out % 4 == 0 && l->out >= before(l->out) && l->out < l->stop + 8)
 	gives(l->entry & STOP ? l->out < l->stop : l->out > before(l->out))
 	/* These are the bits behind all of that, and the word says what comes there, or a single look-up has to. */
-	gives(BITS_KNOWN(b, l, BITS_BEHIND_THREE))
+	gives(BITS_KNOWN(b, l, l->entry & STOP ? BITS_BEHIND_TWO : BITS_BEHIND_THREE))
 	gives(tables_lost || !(l->entry & STOP) || l->entry == STOP || l->entry == GREEN_WORD(b, l, wide, l->bits))
 	gives(STAYS_KNOWN(s, b->pixels, COLORS_AND_CACHE, l->noted, l->out))
 )
@@ -1665,7 +1667,7 @@ INLINE int
 put_color(const Symbols *s, const Buffers *b, Place *l, uint32_t at, uint32_t used, uint32_t symbol, uint32_t others, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
-	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && BITS_KNOWN(b, l, BITS_BEHIND_THREE))
+	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && BITS_KNOWN(b, l, BITS_BEHIND_TWO))
 	needs(used <= 15 && at >= l->at && at <= l->at + 15)
 	needs(tables_lost || others == OTHERS_LONG || (at == l->at + used && used <= (uint32_t) wide && (others >> 8 & 255) <= (uint32_t) wide))
 	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) ALSO(place_says) ALSO(place_singles))
@@ -1684,7 +1686,7 @@ PROMISE(
 		at += more;
 #ifdef CBMC
 		if (!tables_lost)
-			bits_follow(data, DATA_SIZE(s), l->at, l->bits, BITS_BEHIND_THREE, used + more);
+			bits_follow(data, DATA_SIZE(s), l->at, l->bits, BITS_BEHIND_TWO, used + more);
 #endif
 		l->bits = l->bits >> used >> more;
 	}
@@ -1723,7 +1725,7 @@ INLINE int
 read_color(const Symbols *s, const Buffers *b, Place *l, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
-	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && BITS_KNOWN(b, l, BITS_BEHIND_THREE))
+	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && BITS_KNOWN(b, l, BITS_BEHIND_TWO))
 	needs(l->entry & STOP && (tables_lost || l->entry == STOP || l->entry == GREEN_WORD(b, l, wide, l->bits)))
 	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) COPY_NOTE(l) ALSO(place_says) ALSO(place_singles))
 	gives(returned == FINISHED || returned == DAMAGED || returned == UNUSUAL)

@@ -965,20 +965,37 @@ next_lengths(uint32_t next, const uint16_t *table, int last, int *taken)
 }
 
 #ifdef CBMC
+/* No codeword is longer than the bits that the table for the lengths has. */
+/* Proof: z3; choose; cases HIDES_CODEWORDS:1 */
+static void
+entry_short(const PrefixCode *c, uint32_t next)
+PROMISE(
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c) && CODE_CHOSEN(c, next) && SIZES_RIGHT(c))
+	needs(c->count == 1 || c->ends[LENGTH_BITS] == c->ends[MOST_CODE_BITS])
+	writes()
+	gives((says_entry(c, next) & 15) <= LENGTH_BITS)
+)
+{
+	(void) says_entry(c, next);
+	codeword_says(c, next);
+}
+
 /* The table has what the document says about these bits, whatever follows them. */
-/* Proof: z3; choose */
+/* Proof: z3; cases HIDES_CODEWORDS:1 */
 static void
 table_says(const uint16_t *table, const PrefixCode *c, uint32_t next)
 PROMISE(
 	needs(object(table, 2 << LENGTH_BITS) && object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
 	needs(c->count == 1 || c->ends[LENGTH_BITS] == c->ends[MOST_CODE_BITS])
-	needs(THIS_CODE(c) && choose(any_bits, LOWEST(next, MOST_CODE_BITS)) && choose(any_k, says_codeword(c, next) & 0xffff) && choose(any_n, says_codeword(c, next) >> 16))
 	needs(CODE_SORTED(c) && IN_ALPHABET(c, 19) && FIRST_TABLE_RIGHT(table, LENGTH_BITS, c))
 	writes()
 	gives(table[LOWEST(next, LENGTH_BITS)] == says_entry(c, next) && says_entry(c, next) >> 4 < 19)
 )
 {
 	(void) table, (void) says_entry(c, next);
+	first_says(table, LENGTH_BITS, c, next);
+	entry_says(c, next, 19);
+	entry_short(c, next);
 }
 
 /* The old entries are still there, and the new symbols from i on are behind them. */

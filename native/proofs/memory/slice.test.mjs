@@ -185,7 +185,7 @@ test("a function that writes several members of a structure writes those between
 });
 
 test("a function changes what it assigns itself, also through local pointers and by functions without a promise", () => {
-    const changed = code => [...new Source(`# 1 "x.c"\nstruct s { int a, b[4]; struct s *c; };\nint x, y[4];\nvoid g(int *);\nvoid h(int *);\nint k(const struct s *p, int n) { n++; return p->a + n; }\nvoid l(int n, struct s *to) { to->a = n; x = 1; }\nvoid m(struct s *q) { l(1, q); }\nvoid f(struct s *p, struct s *q, int i) { ${code} }\n`).changed("f", name => name === "g")].filter(n => !["i", "n", "t", "r", "own"].includes(n)).sort().join(" ");
+    const changed = code => [...new Source(`# 1 "x.c"\nstruct s { int a, b[4]; struct s *c; };\ntypedef struct s pair;\nint x, y[4];\nvoid g(int *);\nvoid h(int *);\nint k(const struct s *p, int n) { n++; return p->a + n; }\nvoid l(int n, struct s *to) { to->a = n; x = 1; }\nvoid m(struct s *q) { l(1, q); }\nvoid f(struct s *p, struct s *q, int i) { ${code} }\n`).changed("f", name => name === "g")].filter(n => !["i", "n", "t", "r", "own"].includes(n)).sort().join(" ");
     assert.equal(changed("x = y[i]; if (x == 1 || x <= 2 || x != 3) return;"), "x");
     assert.equal(changed("p->a = 1; q->b[p->a]++; --p->c->a; p->b[1] <<= 2;"), "p.a p.b p.c q.b");
     assert.equal(changed("struct s *t = q->c; t->a = 1;"), "q.c t.a");
@@ -211,6 +211,8 @@ test("a function changes what it assigns itself, also through local pointers and
     assert.equal(changed("p->a = x; p->a += y[0];"), "p.a");
     assert.equal(changed("*p = (struct s) { .a = q->a, .c = q };"), "p");
     assert.equal(changed("(*p).a = 2; (p + i)->c = 0; ++*y;"), "p y");
+    // The name of a type is no place.
+    assert.equal(changed("((pair *) y)->a = 1; pair *t = (pair *) q->c; t->a = 1;"), "q.c t.a y");
 });
 
 test("a fact is about what its pointers lead to", () => {

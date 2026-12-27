@@ -238,6 +238,11 @@ copy_steps(uint8_t *p, size_t next, vec *left, vec *corner, vec over[4])
  * row for the step i. It becomes the one for the rows below these. */
 INLINE void
 four_steps(int mode, uint8_t *p, size_t next, vec *left, vec *corner, vec over[4], const int32_t turn[4][4], int everybody)
+PROMISE(
+	needs(next >= 16 && next <= 1 << 16 && object(p, 3 * next + 16) && object(turn, 4 * sizeof(*turn)))
+	needs(object(left, sizeof(*left)) && object(corner, sizeof(*corner)) && object(over, 4 * sizeof(*over)))
+	writes(bytes(p, 3 * next + 16), *left, *corner, bytes(over, 4 * sizeof(*over)))
+)
 {
 	vec v[4] = { wasm_v128_load(p), wasm_v128_load(p + next), wasm_v128_load(p + 2 * next), wasm_v128_load(p + 3 * next) };
 	if (mode == NEARER && everybody && !wasm_v128_any_true(wasm_v128_or(wasm_v128_or(v[0], v[1]), wasm_v128_or(v[2], v[3]))) && copy_steps(p, next, left, corner, over))
@@ -261,7 +266,6 @@ four_steps(int mode, uint8_t *p, size_t next, vec *left, vec *corner, vec over[4
 #define WAVE_RIGHT(above, stride, x, end, start, first, rows) (stride <= 1 << 16 && x >= 0 && x <= end && end <= 1 << 14 && \
 	x % 4 == 0 && end % 4 == 0 && 4 * end + 32 <= stride && start >= START && start <= AFTER_CORNER && (start != START || x > 0) && \
 	first >= 0 && first <= 1 && object(above, (1 + rows) * stride))
-/* Proof: unwind four_steps.0:5 */
 INLINE void
 wave(int mode, uint8_t *above, size_t stride, int x, int end, int start, int first, int eight)
 PROMISE(
