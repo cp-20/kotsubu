@@ -170,6 +170,13 @@ function real(big, v) {
     return data;
 }
 
+// Technical note 3: the nearest number with 5 bits for the exponent and 10 for the fraction
+function half(v) {
+    const size = Math.abs(v), exponent = Math.max(-14, Math.floor(Math.log2(size)));
+    // One that is rounded up to the next power of two gets the next exponent by itself.
+    return (v < 0 ? 0x8000 : 0) + (exponent + 14) * 1024 + Math.round(size * 2 ** (10 - exponent));
+}
+
 // Four constant 8 × 8 squares. With one DC level per square JPEG can reproduce every sample exactly.
 function squares(values, tags, jpeg, big, bits = 8, planar = false) {
     const w = 16, h = 16, channels = values[0].length;
@@ -283,11 +290,13 @@ const faxed = (rows, compression) => {
 // a single strip without compression, and shows the same.
 export function layout({ some, between, one, often }) {
     const [photo, channels, depths, name] = one([[0, 1, [1, 2, 4, 8, 16, 32], "white"], [1, 1, [1, 2, 4, 8, 16, 32], "black"], [2, 3, [1, 2, 4, 8, 16, 32], "rgb"], [3, 1, [1, 2, 4, 8], "palette"],
-        [5, 4, [1, 2, 4, 8, 16], "inks"], [6, 3, [8], "ycc"], [8, 3, [8, 16], "lab"], [8, 1, [8], "lightness"]]), bits = one(depths), most = 2 ** bits - 1, real = bits === 32;
+        [5, 4, [1, 2, 4, 8, 16], "inks"], [6, 3, [8], "ycc"], [8, 3, [8, 16], "lab"], [8, 1, [8], "lightness"]]), bits = one(depths), most = 2 ** bits - 1, real = bits === 32 || bits === 16 && photo < 3 && often(30);
     const extras = often(50) ? [] : many(between(1, 3), () => some(3)), n = channels + extras.length, w = between(1, 50), h = between(1, 40), ranged = often(40), float = new DataView(new ArrayBuffer(4));
     const number = () => {
         if (!real) return some(2) ? some(2 ** bits) : some(2) && most;
-        float.setFloat32(0, some(1300) / 1000 - 0.1);
+        const v = some(1300) / 1000 - 0.1;
+        if (bits === 16) return half(v);
+        float.setFloat32(0, v);
         return float.getUint32(0);
     };
     const values = many(w * h, () => many(n, number)), level = () => real ? [some(400), 999] : [some(most + 1), between(1, 3)];
@@ -300,7 +309,7 @@ export function layout({ some, between, one, often }) {
         if (bits < 8) v.forEach((v, i) => { data[i * bits >> 3] |= (v & most) << (8 - bits - i * bits % 8); });
         else v.forEach((v, i) => { for (let k = 0; k < bits / 8; k++) data[i * bits / 8 + k] = v / 2 ** (8 * (big ? bits / 8 - 1 - k : k)); });
         if (predictor !== 3) return data;
-        const planes = Buffer.concat(many(4, k => Buffer.from(row.map(v => v >>> 24 - 8 * k))));
+        const planes = Buffer.concat(many(bits / 8, k => Buffer.from(row.map(v => v >>> bits - 8 - 8 * k))));
         return planes.map((v, i) => i >= step ? v - planes[i - step] : v);
     };
     const write = ({ tileW, rows, planar, compression, predictor, big, turned, orientation }) => {
@@ -323,7 +332,7 @@ export function layout({ some, between, one, often }) {
     const way = { tileW, rows: tileW ? 16 * between(1, 3) : between(1, h), planar, compression, predictor: compression === 5 || compression === 8 ? one([1, 2, real ? 3 : 2]) : 1,
         big: some(2) === 1, turned: often(20), orientation: often(30) ? between(2, 8) : 1 };
     return { file: write(way), plain: write({ rows: h, compression: 1, predictor: 1, orientation: 1 }), w, h, orientation: way.orientation, format: "tiff",
-        kind: `${name} with ${bits} bits, extra samples ${extras}, tags ${Object.keys(tags)}, ${JSON.stringify(way)}` };
+        kind: `${name} with ${bits} bits${real ? " of floating point" : ""}, extra samples ${extras}, tags ${Object.keys(tags)}, ${JSON.stringify(way)}` };
 }
 
 // Section 21: the two chrominance planes have fewer rows or columns, but as many strips or tiles as Y.

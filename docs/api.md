@@ -233,6 +233,10 @@ attached to WebP, JPEG and PNG results, except in APNG. A profile with a broken 
 is left out. Kotsubu never applies a profile to the pixels. It ignores those of other
 formats.
 
+Floating-point numbers in a TIFF file go from 0 for black to 1 for white, and count as sRGB
+like all other samples. Some programs, such as sharp, take RGB without a profile as linear
+light instead, which looks brighter.
+
 **Background.** Animations start with a transparent canvas. A WebP file can name a
 background color, but browsers ignore it, and Kotsubu doesn't draw it.
 
@@ -241,7 +245,7 @@ These kinds of files are not supported, among others:
 - JPEG with two components, with more than four, or without its height in the header.
 - GIF without an image.
 - TIFF with signed numbers, with integers of 12, 14, 24 or 32 bits, with
-  floating-point numbers of 16 or 64 bits, or with ZSTD, LZMA, LERC or JBIG
+  floating-point numbers of 24 or 64 bits, or with ZSTD, LZMA, LERC or JBIG
   compression.
 - BMP from OS/2 2.x, from Windows CE with 2 bits per pixel, or with RLE24, JPEG
   or PNG data.

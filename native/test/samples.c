@@ -100,7 +100,7 @@ random_kind(uint8_t *file, size_t size)
 		t.bits = 8;
 	else if (kind > 4)
 		t.bits = 8;
-	t.real = t.bits == 32;
+	t.real = t.bits == 32 || (kind < 2 && t.bits == 16 && !some(3));
 	t.predictor = !some(3) ? 1 : t.real && some(2) ? 3 : 2;
 	t.inverted = kind == 0 && some(2);
 	const int more = some(2) ? 0 : 1 + some(3);
@@ -144,11 +144,15 @@ exact_numbers(const Tiff *t, const uint8_t *raw, uint32_t *v, int count)
 {
 	const int step = t->samples;
 	if (t->predictor == 3) {
-		uint8_t *const sums = malloc(4 * count);
-		for (int i = 0; i < 4 * count; i++)
+		const int size = t->bits / 8;
+		uint8_t *const sums = malloc(size * count);
+		for (int i = 0; i < size * count; i++)
 			sums[i] = raw[i] + (i < step ? 0 : sums[i - step]);
-		for (int i = 0; i < count; i++)
-			v[i] = (uint32_t) sums[i] << 24 | sums[count + i] << 16 | sums[2 * count + i] << 8 | sums[3 * count + i];
+		for (int i = 0; i < count; i++) {
+			v[i] = 0;
+			for (int k = 0; k < size; k++)
+				v[i] = v[i] << 8 | sums[k * count + i];
+		}
 		free(sums);
 		return;
 	}
@@ -164,15 +168,28 @@ is_wide(const Tiff *t)
 	return t->bits >= 16 && (t->colors == TIFF_LAB || t->colors == TIFF_CMYK || t->black_white.count || (t->alpha == TIFF_ASSOCIATED && t->colors != TIFF_PALETTE));
 }
 
+/* A number of floating point. Technical note 3 has those with 16 bits. */
+static double
+exact_real(const Tiff *t, uint32_t v)
+{
+	if (t->bits == 16) {
+		const int exponent = v >> 10 & 31, fraction = v & 1023;
+		const double size = exponent == 31 ? fraction ? NAN : INFINITY : exponent ? ldexp(1024 + fraction, exponent - 25) : ldexp(fraction, -24);
+		return v >> 15 ? -size : size;
+	}
+	float f;
+	memcpy(&f, &v, 4);
+	return f;
+}
+
 /* Is this the level for a number? */
 static int
 is_level(const Tiff *t, uint32_t v, int level)
 {
-	if (t->bits == 32) {
+	if (t->real) {
 		const int wide = is_wide(t);
 		const double most = wide ? 65535 : 255;
-		float f;
-		memcpy(&f, &v, 4);
+		const double f = exact_real(t, v);
 		/* The sums are floats, too. */
 		return f > 0 ? fabs(level - most * fmin(f, 1)) < (wide ? 0.51 : 0.5001) : level == 0;
 	}
@@ -359,10 +376,10 @@ fill(const Tiff *t, uint8_t *raw, size_t size)
 	const int kind = some(4);
 	for (size_t i = 0; i < size; i++)
 		raw[i] = kind == 0 ? some(256) : kind == 1 ? some(3) - 1 : kind == 2 && i ? raw[i - 1] : some(4) ? 0 : 255 - some(2);
-	if (t->bits < 32 || t->predictor == 3 || !some(3))
+	if (!t->real || t->predictor == 3 || !some(3))
 		return;
-	/* Random bytes are nearly never between 0 and 1. */
-	for (size_t i = 0; i + 4 <= size; i += 4) {
+	/* Random bytes are nearly never between 0 and 1. For half floats, this is so for one in four of them. */
+	for (size_t i = 0; t->bits == 32 && i + 4 <= size; i += 4) {
 		const float f = some(16) ? some(1 << 20) / (float) (1 << 20) : some(2) ? 1 : some(2) ? NAN : -1;
 		uint32_t v;
 		memcpy(&v, &f, 4);

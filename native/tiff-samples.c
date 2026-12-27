@@ -278,6 +278,45 @@ PROMISE(
 	}
 }
 
+/* The same for numbers with 16 bits */
+STEP void
+join_halves(const uint8_t *in, uint8_t *out, int count, int step)
+PROMISE(
+	needs(count >= 1 && count <= TIFF_MOST_ROW / 2 && step >= 1 && step <= count)
+	needs(object(in, 2 * count + 16) && object(out, 4 * count + 16))
+	writes(whole(out))
+)
+{
+	uint8_t *const line = out + 2 * (size_t) count;
+	sum_bytes(in, line, 2 * count, step);
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, whole(out))
+	{
+		const uint16_t v = line[i] << 8 | line[count + i];
+		memcpy(out + 2 * i, &v, 2);
+	}
+}
+
+/* The numbers with 16 bits have a sign, 5 bits for the exponent and 10 for the fraction. They get the usual 32 bits at the
+ * same place, from the last one on because they become longer. Negative ones and what isn't a number become 0. */
+STEP void
+widen_halves(uint8_t *line, int count)
+PROMISE(needs(count >= 1 && count <= TIFF_MOST_ROW / 2 && object(line, 4 * count)) writes(whole(line)))
+{
+	for (int i = count - 1; i >= 0; i--)
+	LOOP(writes(i, whole(line)) keeps(i >= -1 && i < count) lessens(i + 1))
+	{
+		uint16_t half;
+		memcpy(&half, line + 2 * i, 2);
+		const uint32_t bits = half > 0x7c00 ? 0 : (uint32_t) half << 13;
+		float v;
+		memcpy(&v, &bits, 4);
+		/* The exponents of the two kinds begin at different numbers. */
+		v *= 0x1p112f;
+		memcpy(line + 4 * i, &v, 4);
+	}
+}
+
 /* ---- All of them ---- */
 
 void
@@ -318,7 +357,7 @@ tiff_samples(const Tiff *t, const uint8_t *raw, uint8_t *line)
 	/* Wide samples are at the end of the line first. The narrow ones never get in front of
 	 * what is left of them. */
 	if (t->bits == 16) {
-		const int wide = TIFF_WIDE(t);
+		const int wide = TIFF_WIDE(t) || t->real;
 		if (predicted == 1 && !wide) {
 			narrow_words(raw, line, count, t->big);
 			return line;
@@ -326,20 +365,24 @@ tiff_samples(const Tiff *t, const uint8_t *raw, uint8_t *line)
 		uint16_t *const words = (uint16_t *) line;
 		if (predicted == 1)
 			order_words(raw, words, count, t->big);
+		else if (predicted == 3)
+			join_halves(raw, line, count, step);
 		else
 			sum_words(raw, words, count, step, t->big);
 		if (!wide)
 			narrow_words(line, line, count, 0);
-		return line;
+		if (!t->real)
+			return line;
+		widen_halves(line, count);
 	}
 	uint32_t *const longs = (uint32_t *) line;
-	if (predicted == 3)
+	if (t->bits == 32 && predicted == 3)
 		join_reals(raw, longs, count, step);
-	else
+	else if (t->bits == 32)
 		for (int i = 0; i < count; i++)
 		COUNTS(i, count, whole(line))
 			longs[i] = t->big ? big32(raw + 4 * i) : little32(raw + 4 * i);
-	if (predicted == 2)
+	if (predicted == 2 && t->bits == 32)
 		sum_longs(longs, count, step);
 	if (TIFF_WIDE(t))
 		shorten_reals(longs, (uint16_t *) line, count);

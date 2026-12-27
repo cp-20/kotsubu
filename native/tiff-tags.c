@@ -378,7 +378,7 @@ read_depth(Tiff *t, const Tags *tags)
 		return 415;
 	t->bits = bits < 64 ? bits : 64;
 	t->real = format == REAL;
-	return t->real ? t->bits == 32 ? 0 : 415 : t->bits == 1 || t->bits == 2 || t->bits == 4 || t->bits == 8 || t->bits == 16 ? 0 : 415;
+	return t->real ? t->bits == 16 || t->bits == 32 ? 0 : 415 : t->bits == 1 || t->bits == 2 || t->bits == 4 || t->bits == 8 || t->bits == 16 ? 0 : 415;
 }
 
 /* Which samples each kind of colors can have */
@@ -392,7 +392,7 @@ check_depth(const Tiff *t)
 	case TIFF_LAB:
 		return !t->real && t->bits >= 8 ? 0 : 415;
 	case TIFF_CMYK:
-		return t->bits <= 16 ? 0 : 415;
+		return t->bits <= 16 && !t->real ? 0 : 415;
 	case TIFF_LIGHTNESS:
 	case TIFF_YCC:
 		return t->bits == 8 && !t->real ? 0 : 415;

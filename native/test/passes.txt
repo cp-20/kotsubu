@@ -1156,6 +1156,7 @@ tiff-rows.c
     thunder_row 4: 2 bytes + 65536
     thunder_row copy: 65536 ?
 tiff-samples.c
+    join_halves: 16 pixels + 65536
     join_reals: 65536 ?
     narrow_reals: 1 pixels + 65536
     narrow_words: 1 pixels + 65536
@@ -1178,6 +1179,7 @@ tiff-samples.c
     tiff_shared_samples: 4 pixels + 65536
     unpack 1: 0.25 pixels + 65536
     unpack 2: 0.25 bytes + 65536
+    widen_halves: 16 pixels + 65536
 tiff-tags.c
     number_in_file: 1 bytes + 4 pixels + 65536
     read_alpha: 65536

@@ -188,6 +188,7 @@ Free, and what to do with the others.
     with unknown bytes behind the last image.
   - WebP with metadata in front of the header.
   - BMP with a short color table, or with high bits in its masks.
+  - TIFF with floating-point numbers of 16 bits.
   - TIFF whose colors belong to two rows, with differences of samples of 1, 2 or
     4 bits, with more than 4,096 fields, with unused samples in front of the
     opacity, or with unusual YCbCr coefficients in JPEG data.

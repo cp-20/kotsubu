@@ -427,7 +427,7 @@ test("the first box of an AVIF file can be long, or have a size with 64 bits", a
 test("unsupported files are not called damaged or too large", async () => {
     const data = Buffer.alloc(8 * 2400);
     for (const more of [
-        { 258: 12, 262: 1, 277: 1 }, { 258: 32, 262: 1, 277: 1 }, { 258: 16, 262: 1, 277: 1, 339: 2 }, { 258: 16, 262: 1, 277: 1, 339: 3 },
+        { 258: 12, 262: 1, 277: 1 }, { 258: 32, 262: 1, 277: 1 }, { 258: 16, 262: 1, 277: 1, 339: 2 }, { 258: 64, 262: 1, 277: 1, 339: 3 },
         { 259: 50000 }, { 259: 34925 }, { 259: 34887 },
     ]) for (const size of [{}, { 256: 9000, 257: 9000 }])
         await assert.rejects(convert(strip(data, { ...more, ...size })), code("UNSUPPORTED_FORMAT"), JSON.stringify({ ...more, ...size }));
