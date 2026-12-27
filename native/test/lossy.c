@@ -16,6 +16,8 @@ typedef struct {
 
 static Error errors[2][2];         /* brightness and colors, with fine quantizers and all others */
 static long pictures;
+/* Draw only large pictures of noise */
+static int only_noise;
 
 static uint8_t
 value_at(enum Kind kind, int x, int y, int channel, unsigned base)
@@ -35,12 +37,14 @@ static Source
 draw(void)
 {
 	Source p = { .planar = some(2), .opaque = some(2) };
-	const enum Kind kind = some(KINDS);
+	const enum Kind kind = only_noise ? NOISE : some(KINDS);
 	const unsigned base = some(1 << 24);
 	/* Enough rows for several runs, or enough columns for a full block of memory */
 	const int shape = some(20);
 	p.w = 1 + some(shape < 2 ? 700 : 80);
 	p.h = 1 + some(shape == 2 ? 400 : 80);
+	if (only_noise)
+		p.w = p.h = 96;
 	if (some(2))
 		p.h = (p.h + 15) & ~15;
 	const int stride = vp8_stride(p.w), rows = vp8_rows(p.h);
@@ -211,7 +215,10 @@ change_choices(Settings *s)
 					s->submode_score[above][left][mode] = 1 << 24 | mode;
 }
 
-/* Pictures of the same queue share their probabilities, and nothing else. */
+/* How many queues had several tables of probabilities */
+static int divided_queues;
+
+/* Small pictures of the same queue share their probabilities, and all pictures share nothing else. */
 static void
 check(int round)
 {
@@ -227,7 +234,7 @@ check(int round)
 	Vp8 *const v = vp8_new(&t);
 	if (!some(4))
 		change_choices(&v->settings);
-	const int count = 1 + some(some(4) ? 3 : VP8_QUEUE);
+	const int count = only_noise ? VP8_QUEUE : 1 + some(some(4) ? 3 : VP8_QUEUE);
 	for (int again = 0; again < 2; again++) {
 		Source list[VP8_QUEUE];
 		for (int i = 0; i < count; i++) {
@@ -239,6 +246,7 @@ check(int round)
 		}
 		if (vp8_count(v) != count || !vp8_flush(v))
 			fail("round %d: cannot code %d pictures", round, count);
+		divided_queues += v->tables > 1;
 		for (int i = 0; i < count; i++) {
 			const size_t size = vp8_size(v, i);
 			uint8_t *const payload = malloc(size);
@@ -638,6 +646,15 @@ main(int argc, char **argv)
 	const int n = rounds(argc, argv, 300);
 	for (int i = 0; i < n; i++)
 		check(i);
+	if (!divided_queues)
+		fail("no queue has several tables of probabilities");
+	/* More pictures with many coefficients than tables */
+	only_noise = 1;
+	divided_queues = 0;
+	for (int i = 0; i < 3; i++)
+		check(n + i);
+	if (!divided_queues)
+		fail("a queue of noise has a single table of probabilities");
 	check_colors();
 	check_shares(10 * n);
 	check_touching(10 * n);

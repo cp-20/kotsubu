@@ -125,6 +125,7 @@ typedef struct {
 	uint32_t symbols;            /* of all coefficients */
 	int part_bits;               /* of the number of partitions for them */
 	int first;                   /* the first one of these */
+	int table;                   /* of its probabilities */
 	Place runs;                  /* an array with the coefficients of each row */
 	Run modes;
 } Frame;
@@ -149,15 +150,17 @@ struct Vp8 {
 	Partition list[PARTITIONS];
 	int parts;                   /* how many of these are for coefficients */
 	int skip;                    /* the probability of a macroblock with coefficients */
-	/* The start of the mode partitions. In a batch, it depends only on the number of
+	/* The start of the mode partitions. It depends only on the table and on the number of
 	 * partitions, and this one is for these bits. */
 	int head_bits;
 	Coder prefix;
 	uint8_t head[SINGLE_BYTES(HEADER_ENTRIES)];
 	size_t head_size;
-	Vectors vectors __attribute__((aligned(16)));
+	int tables;                  /* how many are in use */
 
-	Above above;                 /* vp8_new() doesn't clear this */
+	/* vp8_new() doesn't clear these. */
+	Above above;
+	Vectors vectors[TABLES] __attribute__((aligned(16)));
 };
 #ifdef CBMC
 const size_t vp8_bytes = sizeof(Vp8);
@@ -2049,7 +2052,12 @@ PROMISE(
 
 /* ---- Statistics and headers ---- */
 
-enum { SAMPLES = 32000, SAMPLE = 64 };
+enum {
+	SAMPLES = 32000, SAMPLE = 64,
+	/* A picture with this many coefficients gets a table of its own. Making one takes about 20 us, so
+	 * with fewer coefficients it saves too little. */
+	OWN_TABLE = 6000,
+};
 
 /* The table has room for any symbol. */
 INLINE void
@@ -2294,10 +2302,11 @@ PROMISE(
 		const Tally c = count[i];
 		const int update = updates[i];
 		int p = usual[i], use = 0;
-		if (c.zero || c.one) {
+		const int price = pictures * (vp8_bit_cost[255 - update] - vp8_bit_cost[update] + 8 * 256);
+		/* No bit costs more than the first one of the table, so a few of them can't save this. */
+		if (((uint64_t) c.zero + c.one) * step * vp8_bit_cost[0] > (uint64_t) price) {
 			const int next = nearest_probability(c, p, step > 1);
 			const int64_t gain = branch_cost(c, p) - branch_cost(c, next);
-			const int price = pictures * (vp8_bit_cost[255 - update] - vp8_bit_cost[update] + 8 * 256);
 			if (gain > price / step) {
 				use = 1;
 				p = next;
@@ -2399,8 +2408,75 @@ PROMISE(
 	v->head_bits = bits;
 }
 
-/* Choose the probabilities from the symbols so far, and code what all
- * pictures begin with. */
+/* The number of the table for a picture */
+static int
+table_of(const Vp8 *v, int picture)
+{
+	return v->frames[picture & (QUEUE - 1)].table & (TABLES - 1);
+}
+
+/* Each picture repeats its probabilities, so sharing them only saves time. Pictures with many coefficients
+ * have tables of their own, as long as there are some. */
+static void
+choose_tables(Vp8 *v, int count)
+PROMISE(
+	needs(ENCODER(v) && count >= 1 && count <= QUEUE)
+	writes(bytes(v->frames, sizeof(v->frames)), v->tables)
+	gives(v->tables >= 1 && v->tables <= TABLES)
+)
+{
+	/* The first table is for all pictures with fewer coefficients, if there are any. */
+	int tables = 0;
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, tables)
+		tables |= v->frames[i].symbols < OWN_TABLE;
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, tables, bytes(v->frames, sizeof(v->frames)))
+	{
+		Frame *const f = &v->frames[i];
+		f->table = f->symbols >= OWN_TABLE && tables < TABLES ? tables++ : 0;
+	}
+	v->tables = clamp(tables, 1, TABLES);
+}
+
+/* Choose the probabilities of a table from the symbols of its pictures, and code what
+ * these begin with. */
+static void
+make_table(Vp8 *v, int table, int count)
+PROMISE(
+	needs(ENCODER(v) && table >= 0 && table < TABLES && count >= 1 && count <= QUEUE)
+	writes(whole(v), whole(counts), whole(branches), whole(probs), whole(&header))
+)
+{
+	size_t at = 0, symbols = 0;
+	int first = 0, pictures = 0;
+	for (int i = count - 1; i >= 0; i--)
+	LOOP(writes(i, first, pictures, symbols) keeps(i >= -1 && i < count && first >= 0 && first < count && pictures >= 0 && pictures < count - i) lessens(i + 1))
+		if (table_of(v, i) == table) {
+			first = i;
+			pictures++;
+			symbols += v->frames[i].symbols;
+		}
+	const int step = 1 + (int) (symbols / SAMPLES);
+	memset(counts, 0, sizeof(counts));
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, at, whole(counts))
+		if (table_of(v, i) == table)
+			at = count_picture(&v->frames[i], (size_t) SAMPLE * step, at);
+	memset(branches, 0, sizeof(branches));
+	for (int type = 0; type < 4; type++)
+	COUNTS(type, 4, whole(branches))
+		count_branches(type);
+	header.n = 0;
+	write_settings(v, &header);
+	write_probabilities(&header, probs, branches, step, pictures ? pictures : 1);
+	put_bits(&header, 1, 1);
+	put_bits(&header, v->skip, 8);
+	token_vectors(v->vectors[table], probs);
+	code_head(v, part_bits(v, first));
+}
+
+/* Choose what the pictures have in common, from the symbols so far, and make the first table. */
 static void
 begin_batch(Vp8 *v, int count)
 PROMISE(
@@ -2409,31 +2485,17 @@ PROMISE(
 )
 {
 	uint64_t macroblocks = 0, skipped = 0;
-	size_t at = 0;
-	const int step = 1 + (int) (v->symbols / SAMPLES);
-	memset(counts, 0, sizeof(counts));
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, macroblocks, skipped, at, whole(counts))
+	COUNTS(i, count, macroblocks, skipped)
 	{
-		const Frame *const f = &v->frames[i];
-		macroblocks += f->macroblocks;
-		skipped += f->skipped;
-		at = count_picture(f, (size_t) SAMPLE * step, at);
+		macroblocks += v->frames[i].macroblocks;
+		skipped += v->frames[i].skipped;
 	}
-	memset(branches, 0, sizeof(branches));
-	for (int type = 0; type < 4; type++)
-	COUNTS(type, 4, whole(branches))
-		count_branches(type);
 	const int skip = skipped && macroblocks ? 255 - (int) (skipped * 255 / macroblocks & 255) : 255;
 	v->skip = skip ? skip : 1;
 	choose_parts(v, count);
-	header.n = 0;
-	write_settings(v, &header);
-	write_probabilities(&header, probs, branches, step, count);
-	put_bits(&header, 1, 1);
-	put_bits(&header, v->skip, 8);
-	token_vectors(v->vectors, probs);
-	code_head(v, part_bits(v, 0));
+	choose_tables(v, count);
+	make_table(v, 0, count);
 	v->begun = 1;
 }
 
@@ -2489,6 +2551,7 @@ PROMISE(
 		p->distance = 1 << bits;
 		p->left = to > first ? ((to - first - 1) >> bits) + 1 : 0;
 		p->open = open;
+		p->table = table_of(v, picture);
 	}
 }
 
@@ -2512,9 +2575,9 @@ PROMISE(
 	return 1;
 }
 
-/* The same for all pictures, together with their starts */
+/* The same for all pictures with this table, together with their starts */
 static int
-begin_all_modes(Vp8 *v, int count)
+begin_modes_of(Vp8 *v, int table, int count)
 PROMISE(
 	needs(ENCODER(v) && count >= 0 && count <= QUEUE)
 	writes(whole(v), whole(&header), heap)
@@ -2527,13 +2590,33 @@ PROMISE(
 		for (int i = 0; i < count; i++)
 		COUNTS(i, count, whole(v), whole(&header), heap)
 		{
-			if (part_bits(v, i) != (there + k) % 4)
+			if (table_of(v, i) != table || part_bits(v, i) != (there + k) % 4)
 				continue;
 			if (v->head_bits != (there + k) % 4)
 				code_head(v, (there + k) % 4);
 			if (!begin_modes(v, i))
 				return 0;
 		}
+	return 1;
+}
+
+/* Begin the modes of all pictures. The first table is there, and the start that belongs to it. */
+static int
+begin_all_modes(Vp8 *v, int count)
+PROMISE(
+	needs(ENCODER(v) && count >= 1 && count <= QUEUE)
+	writes(whole(v), whole(counts), whole(branches), whole(probs), whole(&header), heap)
+)
+{
+	const int tables = clamp(v->tables, 1, TABLES);
+	for (int i = 0; i < tables; i++)
+	COUNTS(i, tables, whole(v), whole(counts), whole(branches), whole(probs), whole(&header), heap)
+	{
+		if (i)
+			make_table(v, i, count);
+		if (!begin_modes_of(v, i, count))
+			return 0;
+	}
 	return 1;
 }
 

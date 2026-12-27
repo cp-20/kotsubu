@@ -33,6 +33,7 @@ typedef struct {
 } Coder;
 
 enum { UNIT = 16 };              /* steps between two writes */
+enum { TABLES = 16 };            /* the most tables of probabilities for coefficients. A power of two */
 
 /* Runs of symbols, and the bytes which they become */
 typedef struct {
@@ -40,6 +41,7 @@ typedef struct {
 	Place runs;                  /* an array with the following ones: */
 	uint32_t at, distance, left; /* the next one, how far it is to the one after it, and how many are left */
 	int modes;                   /* are these symbols modes, and not coefficients? */
+	int table;                   /* of the probabilities for coefficients */
 	/* The first byte is never used: it receives no carry. */
 	Piece *bytes;
 	Coder coder;
@@ -68,6 +70,7 @@ enum {
 /* What a proof has to know about all partitions, and about probabilities */
 #define LIST(list) object(list, sizeof(Partition) * PARTITIONS)
 #define VECTORS(v) object(v, sizeof(Vectors))
+#define TABLES_OF(v) object(v, sizeof(Vectors) * TABLES)
 /* p is at most n bytes behind start. */
 #define UP_TO(p, start, n) (together(p, start) && moved(p, start) <= (n))
 
@@ -721,9 +724,9 @@ skip_symbols(Run *r, uint32_t n)
 /* Append the bits of a partition to a lane until it is full, or until the
  * partition has no more symbols. Returns the new end of the lane. */
 static int
-take_symbols(Partition *p, const Vectors tokens, uint16_t *entry, int at)
+take_symbols(Partition *p, const Vectors *tables, uint16_t *entry, int at)
 PROMISE(
-	needs(object(p, sizeof(Partition)) && VECTORS(tokens) && object(entry, sizeof(uint16_t) * ROW) && at >= 0 && at < STEPS)
+	needs(object(p, sizeof(Partition)) && TABLES_OF(tables) && object(entry, sizeof(uint16_t) * ROW) && at >= 0 && at < STEPS)
 	writes(p->now, p->at, p->left, p->held, whole(entry))
 	gives(returned >= 0 && returned < STEPS + OVERRUN)
 )
@@ -749,7 +752,7 @@ PROMISE(
 		uint32_t n;
 		const uint32_t *const symbol = next_symbols(&p->now, &n);
 		if (symbol)
-			skip_symbols(&p->now, expand(symbol, n, p->modes ? mode_vecs : tokens, entry, &at));
+			skip_symbols(&p->now, expand(symbol, n, p->modes ? mode_vecs : tables[p->table & (TABLES - 1)], entry, &at));
 		else
 			p->now.symbols = 0;
 	}
@@ -839,9 +842,9 @@ in_turn(int i)
 /* Fill one lane for the next block, with several partitions if they are
  * short. Returns the first partition for the other lanes. */
 static int
-fill_lane(Partition *list, int count, const Vectors tokens, int k, int next)
+fill_lane(Partition *list, int count, const Vectors *tables, int k, int next)
 PROMISE(
-	needs(LIST(list) && VECTORS(tokens) && count >= 0 && count <= PARTITIONS && k >= 0 && k < LANES && next >= 0 && next <= count)
+	needs(LIST(list) && TABLES_OF(tables) && count >= 0 && count <= PARTITIONS && k >= 0 && k < LANES && next >= 0 && next <= count)
 	writes(whole(list), whole(&lanes))
 	gives(returned >= next && returned <= count)
 )
@@ -855,7 +858,7 @@ PROMISE(
 	)
 	{
 		Partition *const p = &list[i];
-		at = take_symbols(p, tokens, lanes.entry[k], at);
+		at = take_symbols(p, tables, lanes.entry[k], at);
 		if (at >= STEPS)
 			break;
 		at = end_partition(p, lanes.entry[k], at);
@@ -869,9 +872,9 @@ PROMISE(
 
 /* Fill all lanes. Returns how many are in use, and the length of the longest. */
 static int
-fill_lanes(Partition *list, int count, const Vectors tokens, int *next, int *units)
+fill_lanes(Partition *list, int count, const Vectors *tables, int *next, int *units)
 PROMISE(
-	needs(LIST(list) && VECTORS(tokens) && count >= 0 && count <= PARTITIONS)
+	needs(LIST(list) && TABLES_OF(tables) && count >= 0 && count <= PARTITIONS)
 	needs(object(next, sizeof(*next)) && *next >= 0 && *next <= count && object(units, sizeof(*units)))
 	writes(whole(list), whole(&lanes), *next, *units)
 	gives(returned >= 0 && returned <= LANES && *next >= 0 && *next <= count && *units >= 0 && *units <= UNITS)
@@ -889,7 +892,7 @@ PROMISE(
 		/* The last partition of this lane is complete. */
 		if (lanes.part[k] < 0)
 			continue;
-		*next = fill_lane(list, count, tokens, k, *next);
+		*next = fill_lane(list, count, tables, k, *next);
 		used = k + 1;
 		const int last = lanes.tail[k] >= 0 ? UNITS : 31 - __builtin_clz(lanes.ends[k] | 1);
 		if (last > *units)
@@ -983,9 +986,9 @@ PROMISE(
 /* Code all symbols of any number of partitions. Only the first LANES / 2 of them can be
  * open, without others. Returns 0 if memory runs out. */
 static int
-code_partitions(Partition *list, int count, size_t symbols, const Vectors tokens)
+code_partitions(Partition *list, int count, size_t symbols, const Vectors *tables)
 PROMISE(
-	needs(LIST(list) && VECTORS(tokens) && count >= 0 && count <= PARTITIONS)
+	needs(LIST(list) && TABLES_OF(tables) && count >= 0 && count <= PARTITIONS)
 	writes(whole(list), whole(&lanes), heap)
 )
 {
@@ -1000,7 +1003,7 @@ PROMISE(
 	)
 	{
 		int units;
-		const int used = fill_lanes(list, count, tokens, &next, &units);
+		const int used = fill_lanes(list, count, tables, &next, &units);
 		if (!used)
 			return 1;
 		if (!code_lanes(list, used, units))
