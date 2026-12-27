@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 export async function engineOf(folder = resolve(import.meta.dirname, "../../dist")) {
     const script = [join(folder, "raster.mjs"), join(folder, "wasm/raster.mjs")].find(existsSync), wasm = new WebAssembly.Module(readFileSync(script?.replace(/mjs$/, "wasm") ?? join(folder, "wasm/raster.wasm")));
     const engine = existsSync(join(folder, "engine")) ? join(folder, "engine") : resolve(import.meta.dirname, "../../src/engine");
-    const [{ convert }, { instantiate }] = await Promise.all(["core", "instance"].map(name => import(pathToFileURL(join(engine, name + ".mjs")))));
+    const [{ convert }, { instantiate }, { createOptimizer }] = await Promise.all(["core", "instance", "optimizer"].map(name => import(pathToFileURL(join(engine, name + ".mjs")))));
     let report = [], count = 0, v;
     // Some conversions of before: { file, options, data, turn }
     const kept = [];
@@ -35,6 +35,14 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
             if (result.status) throw new Error(`status ${result.status}`);
             if (count % 16 === 0) kept.push({ file, options, data: result.data, turn: count }), kept.length > 32 && kept.shift();
             return result;
+        },
+        /** The file that optimize() gives. */
+        async optimize(file, options = {}) {
+            const { format = "webp", quality = 90, width = 0, height = 0 } = options, kind = file[0] === 0x47 ? "gif" : file[0] === 0x52 ? "webp" : "png";
+            count++;
+            const run = createOptimizer({ use: async (names, work) => work({ core: v }), done() {} }), { status, data } = await run(file, kind, { format, quality, width, height, careful: 0 }, "optimize");
+            if (status) throw new Error(`status ${status}`);
+            return data;
         },
         /** Do an old conversion again, after others have used the same memory. It has to give the same bytes: nothing of another picture may be left. */
         repeat(number) {

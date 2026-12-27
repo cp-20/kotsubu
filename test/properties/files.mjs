@@ -42,9 +42,10 @@ const fitsGif = ({ frames }) => frames.every((f, i) => {
     return colors.size < 257 && [...colors].every(p => p === 0 || p >= 0xff000000) && (f.blend || !i || !colors.has(0));
 });
 
-function gifFile({ w, h, frames, plays = 0 }, { interlaced, shared, version = "GIF89a", piece = 255, notes, bare, ...codes }) {
+function gifFile({ w, h, frames, plays = 0 }, { interlaced, shared, version = "GIF89a", piece = 255, notes, bare, spare = 0, ...codes }) {
     const parts = [Buffer.from(version), u16(w), u16(h)], all = frames.map(f => new Set(f.pixels.map(p => p < 0x1000000 ? 0 : p))), together = new Set(all.flatMap(set => [...set]));
-    const tableOf = set => { const list = [...set], bits = Math.max(1, Math.ceil(Math.log2(list.length))); return { bits, places: new Map(list.map((p, i) => [p, i])), bytes: Array.from({ length: 1 << bits }, (_, i) => channels(list[i] ?? 0)).flat() }; };
+    // A table can have more colors than the pixels need. With many, a file can be read in another way.
+    const tableOf = set => { const list = [...set, ...Array.from({ length: Math.min(spare, 256 - set.size) }, (_, i) => 0xff000000 + i * 0x30507)], bits = Math.max(1, Math.ceil(Math.log2(list.length))); return { bits, places: new Map([...set].map((p, i) => [p, i])), bytes: Array.from({ length: 1 << bits }, (_, i) => channels(list[i] ?? 0)).flat() }; };
     const common = shared && together.size < 257 ? tableOf(together) : undefined;
     parts.push([common ? 0xf0 | common.bits - 1 : 0, 0, 0], common?.bytes ?? []);
     if (plays !== 1 && frames.length > 1) parts.push([33, 255, 11, ...Buffer.from("NETSCAPE2.0"), 3, 1, ...u16(plays && plays - 1), 0]);
@@ -141,7 +142,7 @@ export function sourceFor({ some, one, often, between }, moving) {
     const kind = one(moving ? ["png", "png", "gif", "gif", "webp"] : ["png", "png", "png", "gif", "bmp", "tiff", "webp"]), maybe = (value, percent = 40) => often(percent) ? value : undefined;
     const chosen = {
         png: () => ({ form: some(12), interlaced: maybe(true, 25), filters: maybe(Array.from({ length: 1 + some(5) }, () => some(5)), 80), rest: maybe(255), cuts: maybe(Array.from({ length: 1 + some(4) }, () => one([0, 0, 0.001, some(1000) / 1000, 1]))), level: maybe(one([0, 6, 9]), 50), ...!moving && { orientation: maybe(1 + some(8), 12), profile: maybe(often(10) ? 66000 + 4 * some(900) : 4 * some(40), 12), low: maybe(1 + some(250)), gamma: maybe(one([1000, 30000, 43181, 43182, 45455, 47847, 47848, 50000, 100000, 999, 10000000, 10000001]), 12), srgb: maybe(true, 15) } }),
-        gif: () => ({ interlaced: maybe(true), shared: maybe(true, 60), clear: maybe(one([1, 2, 250, 1000])), late: maybe(true, 30), piece: maybe(one([1, 2, 254])), notes: maybe(true, 20), bare: maybe(true, 20) }),
+        gif: () => ({ interlaced: maybe(true), shared: maybe(true, 60), clear: maybe(one([1, 2, 250, 1000])), late: maybe(true, 30), piece: maybe(one([1, 2, 254])), notes: maybe(true, 20), bare: maybe(true, 20), spare: maybe(one([1, 20, 70, 250, 250]), 60) }),
         bmp: () => ({ bits: one([1, 4, 8, 24, 32]), down: maybe(true) }),
         tiff: () => ({ big: maybe(true), rows: maybe(between(1, 40)), tiled: maybe(16 * between(1, 4)), packed: one([1, 8, 32773]), deep: maybe(true, 25), apart: maybe(true, 30), predicted: maybe(true), orientation: maybe(1 + some(8), 12) }),
         webp: () => ({ profile: maybe(4 * some(40), 12) }),

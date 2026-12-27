@@ -1,7 +1,7 @@
 // How good is the search? Plant each known mistake in the code, build the module, and see whether the search finds it:
-//     node test/properties/planted.mjs [--seconds 60] [--seed 1] [--shard 1/4] [--jobs N] [--none] [--small] [--sanitize] [--only PROPERTY] [--list FILE] [WORDS...]
+//     node test/properties/planted.mjs [--seconds 60] [--seed 1] [--shard 1/4] [--jobs N] [--none] [--small] [--sanitize] [--only PROPERTY] [--list FILE] [--past] [WORDS...]
 // The mistakes are those of native/proofs/memory/planted/ and mistakes.mjs. A mistake that only changes proofs, or gives the same module, doesn't count.
-// WORDS chooses those that have one of them in their description or file. --none first searches without a mistake, which must find nothing. --small prints
+// With --past, they are only those of past.mjs. WORDS chooses those that have one of them in their description or file. --none first searches without a mistake, which must find nothing. --small prints
 // the smallest examples. --sanitize uses a module that stops at wrong accesses, which is slower.
 import { execFile } from "node:child_process";
 import { cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,9 +9,10 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import mistakes from "./mistakes.mjs";
+import past from "./past.mjs";
 
 const { values, positionals: words } = parseArgs({ allowPositionals: true, options: { seconds: { type: "string", default: "60" }, seed: { type: "string", default: "1" }, shard: { type: "string", default: "1/1" },
-    jobs: { type: "string", default: String(availableParallelism()) }, none: { type: "boolean" }, small: { type: "boolean" }, only: { type: "string" }, sanitize: { type: "boolean" }, list: { type: "string" } } });
+    jobs: { type: "string", default: String(availableParallelism()) }, none: { type: "boolean" }, small: { type: "boolean" }, only: { type: "string" }, sanitize: { type: "boolean" }, list: { type: "string" }, past: { type: "boolean" } } });
 const root = resolve(import.meta.dirname, "../.."), native = join(root, "native"), build = process.env.BUILD_DIR ?? join(root, "build/native"), work = mkdtempSync(join(tmpdir(), "planted-"));
 const run = (command, args, options = {}) => new Promise(done => execFile(command, args, { maxBuffer: 2 ** 26, ...options }, (error, out, errors) => done({ good: !error, killed: error?.killed, code: error?.code, text: out + errors })));
 const must = async (...all) => { const { good, text } = await run(...all); if (!good) throw new Error(text.slice(-2000)); return text; };
@@ -71,7 +72,7 @@ async function search(folder) {
 /* ---- All mistakes ---- */
 
 const lists = await Promise.all(globSync(join(native, "proofs/memory/planted/*.mjs")).filter(file => !file.endsWith("reasons.mjs")).sort().map(async file => (await import(file)).default));
-const all = [...mistakes.map(m => ["own: " + m[0], ...m.slice(1)]), ...lists.flat()].filter(([, file]) => !file.startsWith("proofs/")).filter(([what, file]) => !words.length || words.some(word => what.includes(word) || file.includes(word)));
+const all = (values.past ? past : [...mistakes.map(m => ["own: " + m[0], ...m.slice(1)]), ...lists.flat()]).filter(([, file]) => !file.startsWith("proofs/")).filter(([what, file]) => !words.length || words.some(word => what.includes(word) || file.includes(word)));
 const [part, parts] = values.shard.split("/").map(Number), chosen = all.filter((_, i) => i % parts === part - 1), done = [];
 const right = await assemble(sources.map(name => known.get(name).object), join(work, "right"));
 if (values.none) {
@@ -79,16 +80,16 @@ if (values.none) {
     if (found) { console.log(`The code without a mistake fails: ${found.why}`); process.exit(1); }
     console.log("nothing found without a mistake");
 }
-await each(chosen, jobs, async ([what, file, , from, to], i) => {
-    const folder = join(work, String(i)), copy = join(folder, "native"), text = readFileSync(join(native, file), "utf8"), result = { what, file };
+await each(chosen, jobs, async ([what, file, , from, to, ...others], i) => {
+    const folder = join(work, String(i)), copy = join(folder, "native"), edits = Object.groupBy([[file, from, to], ...others], ([file]) => file), result = { what, file };
     done.push(result);
     try {
-        if (text.split(from).length < 2) return result.kind = "has no place";
-        const changed = sources.filter(name => known.get(name).uses.has(file));
+        for (const [file, list] of Object.entries(edits)) for (const [, from] of list) if (!readFileSync(join(native, file), "utf8").includes(from)) return result.kind = "has no place", result.why = from;
+        const changed = sources.filter(name => Object.keys(edits).some(file => known.get(name).uses.has(file)));
         cpSync(native, copy, { recursive: true, filter: from => !/\/(proofs|node_modules|\.lake)$/.test(from) || from === native });
         // Headers for promises are there for all.
         cpSync(join(native, "proofs/memory"), join(copy, "proofs/memory"), { recursive: true, filter: from => !/\/planted/.test(from) });
-        writeFileSync(join(copy, file), text.replace(from, () => to));
+        for (const [file, list] of Object.entries(edits)) writeFileSync(join(copy, file), list.reduce((text, [, from, to]) => text.replace(from, () => to), readFileSync(join(native, file), "utf8")));
         const objects = Object.fromEntries(sources.map(name => [name, known.get(name).object]));
         for (const name of changed) {
             const { object, error } = await compile(copy, name, folder);

@@ -1,7 +1,7 @@
 # Properties
 
 These tests make thousands of pictures, files and options, and check sentences that have to be true for each of
-them. `npm test` tries about 9,000 examples. A longer search with other examples is
+them. `npm test` tries about 16,000 examples in half a minute. A longer search with other examples is
 `node test/properties/run.mjs --seconds 1800 --seed N`.
 
 **To add a property,** write an entry in [properties.mjs](properties.mjs). `make(random)` returns an example
@@ -16,6 +16,13 @@ Before you blame the code, look whether [the documentation](../../docs/api.md) p
 one minute on one CPU found 397 of 544 (73 %), half of those within half a second. This was one search with one seed, and
 before large files were added and the weights changed. Most of the others need damaged files, very large ones, or show only
 in the memory.
+
+`planted.mjs --past` does the same with 36 mistakes that were really there: [past.mjs](past.mjs) puts back what was repaired
+after version 0.3.0 in readers, writers and animations. On 2026-12-28, one minute on one CPU found 34 of them with one seed,
+and 33 with another. Empty groups that borrow a color across an edge need some minutes of `--only film`. Squares of a JPEG file
+that get brighter because of samples behind white were never found here, only by `native/test/jpeg-writer.c`.
+**After repairing a mistake that no property found,** add it to past.mjs, and write down the sentence that it breaks instead of
+its picture.
 
 `sizes.mjs OLD NEW` looks for results that got larger, with pictures and with [animations that change their
 character](turns.mjs) in the middle.

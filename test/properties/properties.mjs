@@ -2,13 +2,17 @@
 // true for it. An example is { w, h, frames, plays, source, options }: a movie, or a picture with a single frame, how its file is made, and what is asked for.
 // An example says everything, so that shrink.mjs can make it smaller, and a test can repeat it.
 import sharp from "sharp";
-import { apart, fixedFile, fixedPicture, progression, random as jpegChance, randomFile, together } from "../../native/test/readers/writers/jpeg.mjs";
+import { ownChance } from "../../native/test/readers/sources.mjs";
+import { apart, bytes, fixedFile, fixedPicture, icc, progression, random as jpegChance, randomFile, segment, split, together } from "../../native/test/readers/writers/jpeg.mjs";
 import { filled, frame, random as vp8Chance, randomFrame, webp, write } from "../../native/test/readers/writers/vp8.mjs";
 import { fileOf, hasProfile, tiffFile, lit, orientationOf, plainOf, profileOf, sourceFor } from "./files.mjs";
+import { arithmeticFile, change, losses } from "./jpegs.mjs";
 import { largeFile, squares } from "./large.mjs";
 import { placeIn, picture, seen, sizeFor, turned } from "./pictures.mjs";
-import { exifOf, readPng, screensOf } from "./png.mjs";
+import { exifOf, pngFile, readPng, screensOf } from "./png.mjs";
+import { tiffKinds, tiffOf } from "./tiffs.mjs";
 import { canvas, grounds, scenes } from "./turns.mjs";
+import { padded } from "../screens.mjs";
 import { insist, readWebp } from "./webp.mjs";
 
 const hex = p => (p >>> 0).toString(16).padStart(8, "0");
@@ -25,8 +29,8 @@ const plain = { kind: "png" };
 const isExact = ({ format = "webp", quality = 90 }) => format === "png" || format === "webp" && quality === 100;
 
 /** Frames that change a little, or a lot, or go back to what was there before */
-function movie(random, most = 1500) {
-    const { some, one, often, between } = random, simple = often(60), [w, h] = sizeFor(random, most), count = between(2, 6), opaque = often(40);
+function movie(random, most = 1500, count = random.between(2, 6)) {
+    const { some, one, often, between } = random, simple = often(60), [w, h] = sizeFor(random, most), opaque = often(40);
     const own = (size, more = {}) => picture(random, { size, simple, opaque, ...more }), frames = [];
     for (let k = 0; k < count; k++) {
         const last = frames.findLast(f => f.w === w && f.h === h), kind = k ? some(10) : 0, time = 10 * between(2, 60), rest = { time, gone: one([0, 0, 0, 1, 2]), blend: simple && often(50) };
@@ -46,6 +50,35 @@ function movie(random, most = 1500) {
         }
     }
     return { w, h, frames, plays: some(4) };
+}
+
+/** A block with a strong color jumps over something flat or stripes, and an area gets weak stripes, or two colors of the same brightness in it change places. Frames of such films only store parts, and what they
+ *  leave out or forget stays on the screen. Some rows and columns, or small holes, can be transparent. */
+function jumping({ some, one, often, between }, twice) {
+    const [w, h] = twice ? [2 * between(10, 35), 2 * between(8, 20)] : [between(20, 70), between(16, 40)], strong = [0xffff0000, 0xff0c14f0, 0xff48e80a, 0xff32b4eb, 0xffcc5a19, 0xff808080, some(2 ** 24) + 0xff000000], ground = [one(strong), one(strong)], wide = one([0, 0, 2, 4, 9, 20]);
+    const across = often(50), clear = often(twice ? 0 : 25) ? [between(5, 14), between(5, 14)] : [0, 0], holes = often(twice ? 0 : 35) ? Array.from({ length: between(1, 6) }, () => {
+        // At an edge of the ground, a hole can borrow either color.
+        const [a, b] = [some(w), some(h)], edge = v => wide && often(60) ? Math.max(0, Math.round(v / wide) * wide - between(0, 4)) : v;
+        return [across ? edge(a) : a, across ? b : edge(b), between(1, 5), between(1, 5)];
+    }) : [], many = often(50), grain = !twice && often(50) ? some(2 ** 30) : 0, weak = one(twice ? ["pair", "stripes", "stripes"] : [undefined, "pair", "stripes"]), size = twice ? one([2, 4, 8]) : one([1, 1, 2, 4]), far = one(twice ? [7, 7, 10] : [3, 5, 7, 10, 14]), from = [some(w), some(h)];
+    const frames = Array.from({ length: between(3, 7) }, (_, k) => {
+        const side = one([1, 2, 3, 8, 15, 16, 17]), near = holes.length && often(60) ? one(holes) : undefined, x0 = near ? Math.max(0, near[0] + between(-8 - side, 10)) : some(w), y0 = near ? Math.max(0, near[1] + between(-8 - side, 10)) : some(h), color = often(70) ? one(strong) : undefined, on = some(2), pixels = new Uint32Array(w * h);
+        for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+            if (clear[0] && (x % clear[0] === 1 || y % clear[1] < 2) || holes.some(([a, b, across, down]) => x >= a && x < a + across && y >= b && y < b + down)) continue;
+            let p = ground[wide && (across ? x : y) / wide & 1];
+            if (weak && x >= from[0] && y >= from[1]) {
+                const turn = Math.floor((across ? x : y) / size) + k & 1;
+                p = weak === "pair" ? turn ? 0xff0000ff : 0xff008200 : on ? 0xff808080 + (turn ? far : -far) * 0x10101 : 0xff808080;
+            }
+            // With so many colors, a file can have losses at each quality.
+            if (many && !y) p = 0xff000000 + (60 + 2 * x) * 0x10101;
+            if (color !== undefined && x >= x0 && x < x0 + side && y >= y0 && y < y0 + side) p = color;
+            // Small differences between neighbors, always the same at a place: then also small frames can have losses.
+            pixels[i] = grain ? (p ^ (Math.imul(i + grain, 2654435761) >>> 29) * 0x20202) >>> 0 : p;
+        }
+        return { x: 0, y: 0, w, h, pixels, time: 10 * between(2, 9), gone: 0, blend: false };
+    });
+    return { w, h, frames, plays: some(3) };
 }
 
 /** Two scenes of turns.mjs in turns, in a small picture and with a few or many frames */
@@ -75,7 +108,7 @@ function shown(result, { w, h, frames, plays }, format) {
 export const properties = {
     /** A picture without losses is exactly the same, from any file, and the file keeps all rules. Also with a lower quality, if the file has no losses. */
     exact: {
-        weight: 20,
+        weight: 14,
         make(random) {
             const { one, often, some } = random, example = still(random, picture(random, often(1) ? { most: 5e5, kind: one(["walk", "walk", "runs", "flat", "mixed", "photo"]) } : { most: often(4) ? 40000 : often(30) ? 6000 : 1200 }));
             return { ...example, options: { ...one([{ quality: 100 }, { quality: 100 }, { quality: 100 }, { format: "png" }, { quality: one([90, 80, 60, 1 + some(99)]) }]), ...often(8) && { careful: 1 } } };
@@ -162,18 +195,18 @@ export const properties = {
     },
     /** JPEG files with the same levels give the same result, however these are coded, also for smaller pictures. Large files are read in a faster way. */
     coded: {
-        weight: 1,
+        weight: 0.5,
         make(random) {
             const { one, often, some, between } = random, levels = often(30), large = often(levels ? 25 : 15), size = large ? [between(260, 420), between(260, 420)] : [between(1, 90), between(1, 90)], [w, h] = size;
             const example = still(random, picture(random, { size, opaque: true, kind: one(["photo", "walk", "noise", "mixed", "text", "gradient"]) }));
-            const source = !levels ? { kind: "jpeg", quality: one([30, 75, 90, 97]), chromaSubsampling: one(["4:4:4", "4:2:0"]), gray: often(15) } : { kind: "levels", factors: one([[1, 1], [2, 2], [2, 1], [1, 2]]), interval: one([0, 1, 7, 64, 100]), number: some(2 ** 32) };
+            const source = !levels ? { kind: "jpeg", quality: one([30, 75, 90, 97]), chromaSubsampling: one(["4:4:4", "4:2:0"]), gray: often(15) } : { kind: "levels", factors: one([[[1, 1]], [[2, 2]], [[2, 1]], [[1, 2]], [[3, 1], [2, 1]], [[1, 3], [1, 2]], [[3, 2], [2, 1], [1, 2]]]), interval: one([0, 1, 7, 64, 100]), number: some(2 ** 32) };
             return { ...example, source, options: { ...one([{ quality: 100 }, { format: "png" }, { quality: 80 }, { format: "jpeg", quality: 85 }]), ...often(65) && { width: Math.max(1, one([w >> 1, w >> 2, w >> 3, 1 + some(w)])) } } };
         },
         async holds({ w, h, frames: [{ pixels }], source, options }, engine) {
             let files;
             if (source.kind === "levels") {
                 jpegChance.again(source.number);
-                const all = w * h < 1e4 ? fixedPicture([source.factors, [1, 1], [1, 1]], { w, h }) : largeLevels[source.factors] ??= fixedPicture([source.factors, [1, 1], [1, 1]], { w: 344, h: 296 });
+                const factors = [0, 1, 2].map(k => source.factors[k] ?? [1, 1]), all = w * h < 1e4 ? fixedPicture(factors, { w, h }) : largeLevels[factors] ??= fixedPicture(factors, { w: 344, h: 296 });
                 files = [[0, together, 0], [0, together, source.interval], ...w * h < 1e4 ? [[0, apart(3), source.interval], [2, progression, source.interval]] : []].map(how => fixedFile(all, ...how));
             } else {
                 const { kind, gray, ...how } = source, raw = sharp(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength), { raw: { width: w, height: h, channels: 4 } }).removeAlpha();
@@ -208,6 +241,124 @@ export const properties = {
             if (others.some(c => c.across > first.across || c.down > first.down)) return;
             // Other programs don't know all of these files, and make progressive ones smoother if something is missing.
             if (want.bits === 8 && want.components.length !== 4 && (!want.progressive || isComplete(file, want.components.length))) await alike(file, options, engine, !full, true, 6);
+        },
+    },
+    /** A TIFF file shows the light that TIFF 6.0 gives to its samples, whatever these are and however they are stored. The nearest level is at most a half away. */
+    samples: {
+        weight: 3,
+        make: ({ one, some }) => ({ w: 1, h: 1, frames: [], source: { kind: one(tiffKinds), number: some(2 ** 32) }, options: { format: "png" } }),
+        holds({ source: { kind, number }, options }, engine) {
+            const { file, plain, known, w, h, orientation = 1, kind: about } = tiffOf(kind, ownChance(number, 0)), found = readPng(engine.convert(file, options).data).frames[0];
+            const all = plain && !known ? readPng(engine.convert(plain, options).data).frames[0].pixels : undefined, places = turned({ w, h, pixels: Uint32Array.from({ length: w * h }, (_, i) => i) }, orientation);
+            insist(found.w === places.w && found.h === places.h, `${about}: the picture has ${found.w} × ${found.h} pixels`);
+            places.pixels.forEach((from, i) => {
+                const p = found.pixels[i], a = p >>> 24, place = `${about}: the pixel (${i % found.w}, ${Math.floor(i / found.w)}) is ${hex(p)}`;
+                if (all) return insist(p === all[from] || a === 0 && all[from] < 0x1000000, `${place} instead of ${hex(all[from])}`);
+                const [r, g, b, alpha] = known[from], light = [r, g, b].map(v => v * 255 / (alpha || 1));
+                insist(Math.abs(a - alpha) < 0.501 && (!a || light.every((v, k) => Math.abs((p >>> 8 * k & 255) - v) < 0.501)), `${place} instead of ${[...light, alpha].map(v => v.toFixed(2))}`);
+            });
+        },
+    },
+    /** A JPEG file with samples instead of waves shows exactly these. */
+    unwaved: {
+        weight: 0.5,
+        make(random) {
+            const { some, often, between } = random, example = still(random, picture(random, { most: 1500, opaque: true }));
+            return { ...example, source: { kind: "arithmetic", predictor: between(1, 7), gray: often(50) }, options: { format: "png" } };
+        },
+        holds({ w, h, frames: [{ pixels }], source: { predictor, gray }, options }, engine) {
+            const planes = (gray ? [0] : [0, 8, 16]).map(k => Uint8Array.from(pixels, p => p >>> k)), found = readPng(engine.convert(arithmeticFile(planes, w, h, predictor), options).data).frames[0];
+            same(found.pixels, gray ? pixels.map(p => (0xff000000 | (p & 255) * 0x10101) >>> 0) : pixels, w, "samples of a JPEG file");
+        },
+    },
+    /** The colors that nobody sees change nothing, not even the size of the result. Only PNG files and WebP files with the best quality can keep them. */
+    hidden: {
+        weight: 16,
+        make(random) {
+            const { one, often, some } = random, moving = often(30), example = moving ? { ...often(30) ? turning(random, 1500) : movie(random, 700) } : still(random, picture(random, { most: often(30) ? 9000 : 2500 })), { w, h } = example;
+            // Something has to be transparent, and then stay so.
+            for (const f of example.frames) if (often(moving ? 60 : 90)) { const part = one([1, 1, 4]), [x, y] = [Math.floor(some(f.w) / part), Math.floor(some(f.h) / part)]; f.pixels.forEach((_, i) => { if (i % f.w >= x && i / f.w >= y) f.pixels[i] = 0; }); }
+            return { ...example, source: { kind: "hidden", number: some(2 ** 32), way: one(["noise", "one", "few", "frames", "spots", "spots", "spots", "spots"]), ...!moving && often(40) && { tiff: true } },
+                options: { ...one([{ quality: one([95, 90, 80, 50]) }, { quality: one([90, 80]) }, { quality: one([95, 90]) }, { quality: 95 }, one([{ quality: 100 }, { format: "png" }, ...moving ? [] : [{ format: "jpeg", quality: 85 }]])]), ...often(40) && one([{ width: Math.max(1, w >> 1) }, { width: 1 + some(w) }, { height: 1 + some(h) }]) } };
+        },
+        holds(example, engine) {
+            const { source: { number, way, tiff }, options } = example, random = ownChance(number, 0), color = random.some(2 ** 24);
+            const files = [() => 0, k => way === "frames" ? color + k * 0x10305 & 0xffffff : way === "one" ? color : way === "few" ? color ^ random.some(2) : way === "spots" ? random.some(50) ? 0 : color : random.some(2 ** 24)].map(hide =>
+                (tiff ? tiffFile : pngFile)({ ...example, frames: example.frames.map((f, k) => ({ ...f, pixels: f.pixels.map(p => p < 0x1000000 ? hide(k) : p) })) }, tiff ? {} : [6, 8]));
+            const [a, b] = files.map(file => engine.convert(file, options).data);
+            if (isExact(options)) {
+                const [now, before] = [a, b].map(data => screensOf(read(data, options.format)));
+                return now.forEach((screen, k) => same(seen(screen), seen(before[k]), example.w, `frame ${k} with other hidden colors`));
+            }
+            if (equal(a, b)) return;
+            insist(a.length === b.length, `hidden colors change the size from ${a.length} to ${b.length} bytes`);
+            throw new Error("hidden colors change the result");
+        },
+    },
+    /** What doesn't count in a file changes nothing: notes, unknown parts, a color behind an animation, and a profile that comes too late or where another one was before. */
+    unused: {
+        weight: 1,
+        make(random) {
+            const { one, often, some } = random, kind = one(["jpeg", "jpeg", "webp"]), example = kind === "webp" ? movie(random, 500) : still(random, picture(random, { most: 1500, opaque: true }));
+            return { ...example, source: { kind, progressive: often(60), profile: often(70) ? 4 * some(30) : undefined, late: often(70) ? 4 * some(30) : undefined, place: some(12), notes: often(50), color: some(2 ** 32) }, options: one([{ quality: 100 }, { quality: 80 }]) };
+        },
+        async holds(example, engine) {
+            const { w, h, source: { kind, progressive, profile, late, place, notes, color }, options } = example;
+            let files;
+            if (kind === "webp") {
+                const plainFile = Buffer.from(engine.convert(fileOf(example, plain, engine), { quality: 100 }).data), at = plainFile.indexOf("ANIM"), more = Buffer.from("NOTE\x04\0\0\0text", "latin1");
+                const other = notes ? Buffer.concat([plainFile, more]) : Buffer.from(plainFile);
+                other.writeUInt32LE(other.length - 8, 4);
+                if (at > 0) other.writeUInt32LE(color, at + 8);
+                files = [plainFile, other];
+            } else {
+                const { pixels } = example.frames[0], parts = split(await sharp(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength), { raw: { width: w, height: h, channels: 4 } }).removeAlpha().jpeg({ progressive, quality: 90 }).toBuffer());
+                const last = parts.findLastIndex(part => part[1] === 0xda), own = profile === undefined ? [] : [icc(profileOf(profile), [1], 1)], note = notes ? [segment(0xfe, "note"), segment(0xe7, "other")] : [];
+                // In front of the last scan, any place is right for a profile.
+                const at = 2 + place % (last - 1);
+                files = [[parts[0], ...own, ...parts.slice(1)], [...parts.slice(0, at), ...own, ...note, ...parts.slice(at, last + 1), ...late === undefined ? [] : [icc(Buffer.concat([profileOf(late), Buffer.from("late")]), [1], 1)], ...note, ...parts.slice(last + 1)]].map(list => bytes(...list));
+            }
+            const [a, b] = files.map(file => engine.convert(file, options).data);
+            insist(equal(a, b), `what doesn't count changes the result from ${a.length} to ${b.length} bytes`);
+        },
+    },
+    /** No square of 8 × 8 pixels of a JPEG file gets much brighter or darker, or loses more than its quality allows. Gray pictures show it without other errors. */
+    squares: {
+        weight: 3,
+        make(random) {
+            const { one, between, some, often } = random, most = often(25) ? 24 : 5, size = [8 * between(1, most), 8 * between(1, most)], example = still(random, picture(random, { size, opaque: true }));
+            const levels = often(60) ? Array.from({ length: between(2, 5) }, () => one([0, 255, 255, some(256)])) : undefined, mostly = often(50), [w] = size;
+            // In each square, an edge of white or black can go through some gray, or both are mixed.
+            const edges = often(40) ? Array.from({ length: size[0] * size[1] / 64 }, () => ({ a: between(-4, 3), b: between(-4, 3), from: between(-16, 15), end: one([0, 255, 255]), gray: some(256), mixed: often(60) && some(2 ** 32) })) : undefined;
+            example.frames[0].pixels = example.frames[0].pixels.map((p, i) => (0xff000000 | (edges ? edgeAt(edges, i % w, Math.floor(i / w), w) : levels ? levels[mostly && p % 7 ? 0 : (p ^ p >>> 9) % levels.length] : p & 255) * 0x10101) >>> 0);
+            return { ...example, source: plain, options: { format: one(["jpeg", "baseline-jpeg"]), quality: one([between(3, 8), between(1, 12), between(1, 100)]) } };
+        },
+        async holds(example, engine) {
+            const { w, h, frames: [{ pixels }], options } = example;
+            if (w % 8 || h % 8 || pixels.some(p => p < 0xff000000)) return;
+            const found = await other(engine.convert(fileOf(example, plain, engine), options).data);
+            for (let y = 0; y < h; y += 8) for (let x = 0; x < w; x += 8) {
+                const [now, before] = [found, pixels].map(list => Float64Array.from({ length: 64 }, (_, i) => (list[(y + (i >> 3)) * w + x + i % 8] & 255) - 128));
+                // A decoder cuts what is behind white and black, so the square in the file can be brighter where this one is white, and darker where it's black.
+                const black = now.includes(-128), white = now.includes(127), { mean, waves } = black || white ? { mean: Math.max(black ? 0 : change(now, before, options.quality), white ? 0 : -change(now, before, options.quality)), waves: 0 } : losses(now, before, options.quality);
+                insist(mean <= 1 && waves <= 1, `the square at (${x}, ${y}) has ${mean.toFixed(2)} of the change of its mean that is allowed, and lost ${waves.toFixed(2)} of its waves`);
+            }
+        },
+    },
+    /** optimize() gives the result of convert(), or the source if that isn't larger. */
+    smallest: {
+        weight: 1,
+        make(random) {
+            const { often, one, between } = random, example = often(70) ? movie(random, one([4, 30, 300]), one([between(2, 6), between(7, 40)])) : still(random, picture(random, { most: 200 }));
+            // Often, a hole only appears near the end, when most of the file is written.
+            if (often(50)) example.frames.slice(0, -2).forEach(f => { f.gone = 0; });
+            return { ...example, source: { ...often(70) ? { kind: "gif", shared: often(60), ...often(40) && { spare: one([20, 250]) } } : sourceFor(random, true), above: one([1, 1, 5, 100]) }, options: { quality: one([100, 90, 80, 50]) } };
+        },
+        async holds(example, engine) {
+            const { source: { above, ...source }, options } = example, first = fileOf(example, source, engine), { data } = engine.convert(first, options);
+            // A comment makes a GIF file larger, so that its size is just above that of the result.
+            const file = first[0] === 0x47 && data.length + above >= first.length + 5 ? padded(first, data.length + above) : first, best = await engine.optimize(file, options);
+            insist(equal(best, data.length < file.length ? data : file), `optimize() gives ${best.length} bytes, and convert() ${data.length} for a file with ${file.length}`);
         },
     },
     /** Large files inside the limits of docs/api.md are never refused, and a result of a few pixels has the right colors. These take long, so there are few of them. */
@@ -263,19 +414,39 @@ export const properties = {
     },
     /** An animation with losses: each screen has exactly the alpha of the source and about its brightness, and another reader sees the same screens. */
     film: {
-        weight: 2,
+        weight: 8,
         make(random) {
-            const { one, often, some } = random, example = often(30) ? turning(random, 3000) : movie(random, often(10) ? 8000 : 1500), { w, h } = example;
+            const { one, often, some } = random, half = often(8), example = half || often(45) ? jumping(random, half) : often(30) ? turning(random, 3000) : movie(random, often(10) ? 8000 : 1500), { w, h } = example;
+            // Half the size of a GIF file has a way of its own.
+            if (half) return { ...example, source: { ...sourceFor(random, true), kind: "gif" }, options: { quality: one([90, 80, 80, 50]), width: w >> 1 } };
             return { ...example, source: often(20) ? { kind: "lossy", quality: one([90, 60]) } : sourceFor(random, true), options: { quality: one([95, 90, 80, 50, 10]), ...often(35) && one([{ width: Math.max(1, w >> 1) }, { width: 1 + some(w) }, { height: 1 + some(h) }]) } };
         },
         async holds(example, engine) {
             const { options, frames, source } = example, file = source.kind === "lossy" ? Buffer.from(engine.convert(fileOf(example, plain, engine), { quality: source.quality }).data) : fileOf(example, source, engine);
             const result = engine.convert(file, options), { data, width: w, height: h } = result, small = w < example.w || h < example.h;
-            shown(result, { ...example, w, h }, options.format);
+            const { frames: stored } = shown(result, { ...example, w, h }, options.format);
             const ours = screensOf(readPng(engine.convert(data, { format: "png" }).data)), theirs = await other(data, false, true);
             // Without losses, the same file shows what a smaller picture has to be. A file with losses is what another reader finds in it.
             const wanted = small ? screensOf(readWebp(engine.convert(file, { ...options, quality: 100 }).data)) : source.kind === "lossy" ? cut(await other(file, false, true), w * h) : screensOf(example);
             insist(theirs.length === w * h * frames.length && ours.length === frames.length, "another reader finds all frames");
+            if (source.kind !== "lossy") {
+                const seen = means => nobodySees(stored, wanted, w, h, stepOf(options.quality), means);
+                try { seen(false); } catch (error) {
+                    // An opaque GIF file can become brightness and colors at once, unless frames can be without losses.
+                    if (source.kind !== "gif" || options.quality >= 90 || wanted.some(screen => screen.some(p => p < 0xff000000))) throw error;
+                    seen(true);
+                }
+                // As long as all frames have losses, a color stays where nothing changes close to it, and is there again if everything is as it was two frames before. A frame without losses doesn't mix colors, so it can change them.
+                for (let k = 1; k < stored.length && stored[k - 1].lossy && stored[k].lossy; k++) for (const last of k > 1 ? [k - 1, k - 2] : [0]) {
+                    const near = changesNear(wanted[k], wanted[last], w, h, 4), [now, before] = [k, last].map(k => theirs.subarray(k * w * h, (k + 1) * w * h));
+                    wanted[k].forEach((p, i) => {
+                        if (near[i] || p < 0xff000000 || now[i] === before[i]) return;
+                        const off = Math.max(...video.slice(1).map(weight => Math.abs(weight.reduce((sum, v, b) => sum + v * ((now[i] >>> 8 * b & 255) - (before[i] >>> 8 * b & 255)), 0))));
+                        insist(off <= 0.6 * stepOf(options.quality) + 5, `the pixel (${i % w}, ${Math.floor(i / w)}) of frame ${k} is ${hex(now[i])}, but ${hex(before[i])} in frame ${last}, and nothing around it is different`);
+                    });
+                }
+                wanted.forEach((screen, k) => noOldColors(theirs.subarray(k * w * h, (k + 1) * w * h), screen, w, h, stepOf(options.quality) / 2 + 14, k));
+            }
             ours.forEach((screen, k) => {
                 let off = 0, rough = 0;
                 screen.forEach((p, i) => {
@@ -292,6 +463,93 @@ export const properties = {
         },
     },
 };
+
+/** The weights of red, green and blue in the brightness and both colors of a video */
+const video = [[0.257, 0.504, 0.098], [-0.148, -0.291, 0.439], [0.439, -0.368, -0.071]];
+const edgeAt = (edges, x, y, w) => { const { a, b, from, end, gray, mixed } = edges[(y >> 3) * (w >> 3) + (x >> 3)]; return (mixed ? Math.imul(mixed + 64 * (y & 7) + (x & 7), 2654435761) >>> 27 < 16 + from / 2 : (x & 7) * a + (y & 7) * b > from) ? end : gray; };
+
+/** Whether something changed for each pixel or up to `most` pixels away */
+function changesNear(now, before, w, h, most) {
+    let near = Uint8Array.from(now, (p, i) => p !== before[i]);
+    for (const [step, side, at] of [[1, w, i => i % w], [w, h, i => Math.floor(i / w)]]) {
+        const last = near;
+        near = last.slice();
+        for (let i = 0; i < w * h; i++) if (last[i]) for (let d = Math.max(-most, -at(i)), end = Math.min(most, side - 1 - at(i)); d <= end; d++) near[i + d * step] = 1;
+    }
+    return near;
+}
+
+/** The step for waves of brightness in a lossy WebP file. vp8_tuning() in native/vp8/encoder.c chooses its number, and it is in RFC 6386, 14.1: one more for each number at first, then two.
+ *  (After 83 it is three, but no quality here needs that.) */
+function stepOf(quality) {
+    const q = quality / 100, place = Math.floor(127 * (1 - Math.cbrt(q < 0.75 ? q * 2 / 3 : 2 * q - 1))), number = place + (place < 9 ? 0 : place < 13 ? 1 : 2);
+    return number < 55 ? number + 4 : 2 * number - 50;
+}
+
+/** Each opaque pixel has a color between those that are now up to three pixels away, up to `most` more for the losses. A decoder mixes the colors of neighbors. So a frame with a wrong edge, or one that forgets
+ *  what a change reaches, shows a color that is gone. A change of less than one of 16 levels doesn't reach others, see other_tints() in native/shrink.c: that is up to 13 here. */
+function noOldColors(shown, screen, w, h, most, k) {
+    for (const weight of video.slice(1)) {
+        const color = p => weight[0] * (p & 255) + weight[1] * (p >>> 8 & 255) + weight[2] * (p >>> 16 & 255);
+        let low = Float64Array.from(screen, p => p < 0x1000000 ? Infinity : color(p)), high = low.map(v => v === Infinity ? -v : v);
+        // The least and the most in seven columns, and then in seven rows
+        for (const [step, side, at] of [[1, w, i => i % w], [w, h, i => Math.floor(i / w)]]) {
+            const [a, b] = [low, high];
+            low = a.slice(), high = b.slice();
+            for (let i = 0; i < w * h; i++) for (let d = Math.max(-3, -at(i)), end = Math.min(3, side - 1 - at(i)); d <= end; d++) low[i] = Math.min(low[i], a[i + d * step]), high[i] = Math.max(high[i], b[i + d * step]);
+        }
+        screen.forEach((p, i) => {
+            if (p < 0xff000000) return;
+            const v = color(shown[i]);
+            insist(v >= low[i] - most && v <= high[i] + most, `the pixel (${i % w}, ${Math.floor(i / w)}) of frame ${k} is ${hex(shown[i])} instead of ${hex(p)}, and nothing around it has such a color`);
+        });
+    }
+}
+
+/** What a frame of a lossy animation leaves out looks like what has been there since a frame painted it. A quarter of the step for waves may be missing in the brightness and in both colors of a pixel,
+ *  and half as much in the means of 2 × 2 pixels (slackOf() in native/proofs/Spec/Results.lean). With `means`, only these have colors: each pixel shows
+ *  the one that its 2 × 2 pixels had when a frame painted it. */
+function nobodySees(stored, wanted, w, h, step, means) {
+    const last = wanted[0].slice(), offs = (now, old) => video.map(weight => weight.reduce((sum, v, b) => sum + v * ((now >>> 8 * b & 255) - (old >>> 8 * b & 255)), 0));
+    const near = (now, old) => now === old || Math.max(now, old) < 0x1000000 || now >>> 24 === old >>> 24 && offs(now, old).every((off, c) => c && means || Math.abs(off) <= step / 4 + 1.5);
+    // A painted pixel gets its new color, or the one before if nobody sees a difference. So there can be several colors of which each may be there.
+    const others = new Map(), at2 = i => (Math.floor(i / w) >> 1) * (w + 1 >> 1) + (i % w >> 1), tints = means ? wanted.map(screen => tintsOf(screen, w, h)) : [], times = new Map();
+    const tinted = (i, k) => { const g = 2 * at2(i); return (times.get(i) ?? [0]).filter(j => [0, 1].every(c => Math.abs(tints[k][g + c] - tints[j][g + c]) <= step / 8 + 1.5)); };
+    for (let k = 1; k < wanted.length; k++) {
+        const { x, y, w: across, h: down, blend, lossy, alpha, pixels } = stored[k], sums = new Float64Array(3 * (w + 1 >> 1));
+        for (let i = 0; i < w * h; i++) {
+            const column = i % w, row = Math.floor(i / w), now = wanted[k][i], old = last[i];
+            if (means || now !== old || others.has(i)) {
+                const at = (row - y) * across + column - x, inside = column >= x && column < x + across && row >= y && row < y + down;
+                const painted = inside && (!blend || (lossy ? alpha?.[at] ?? 255 : pixels[at] >>> 24)), may = [old, ...others.get(i) ?? []].filter(p => near(now, p));
+                insist(painted || may.length, `the pixel (${column}, ${row}) of frame ${k} stays ${hex(old)} instead of ${hex(now)}`);
+                if (means) {
+                    // Which pictures can have given this pixel its color?
+                    const from = tinted(i, k);
+                    insist(painted || from.length, `the color of the pixel (${column}, ${row}) of frame ${k} stays ${hex(old)} instead of ${hex(now)}`);
+                    times.set(i, painted ? [k, ...from] : from);
+                }
+                if (painted && !may.includes(now)) may.unshift(now);
+                last[i] = may.shift();
+                if (may.length) others.set(i, may); else others.delete(i);
+                if (!painted && !may.length && Math.max(now, old) >= 0x1000000) offs(now, last[i]).forEach((off, c) => { if (!c || !means) sums[3 * (column >> 1) + c] += off; });
+            }
+            if (column === w - 1 && (row & 1 || row === h - 1)) {
+                // At an odd side, the last pixels count twice.
+                const times = c => (row & 1 ? 1 : 2) * (w & 1 && c === w >> 1 ? 2 : 1);
+                sums.forEach((sum, j) => insist(Math.abs(sum) * times(Math.floor(j / 3)) / 4 <= step / 8 + 1.5, `the mean of 2 × 2 pixels at (${2 * Math.floor(j / 3)}, ${row & ~1}) of frame ${k} has changed by ${(sum / 4).toFixed(1)}`));
+                sums.fill(0);
+            }
+        }
+    }
+}
+
+/** Both colors of each 2 × 2 pixels */
+function tintsOf(screen, w, h) {
+    const across = w + 1 >> 1, sums = new Float64Array(2 * across * (h + 1 >> 1)), count = new Uint8Array(sums.length >> 1);
+    screen.forEach((p, i) => { const g = (Math.floor(i / w) >> 1) * across + (i % w >> 1); count[g]++, video.slice(1).forEach((weight, c) => { sums[2 * g + c] += weight.reduce((sum, v, b) => sum + v * (p >>> 8 * b & 255), 0); }); });
+    return sums.map((sum, i) => sum / count[i >> 1]);
+}
 
 const cut = (all, size) => Array.from({ length: all.length / size }, (_, i) => all.subarray(i * size, (i + 1) * size));
 /** Making the levels of a large picture takes long, so there is only one for each choice of factors. */

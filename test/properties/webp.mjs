@@ -248,6 +248,7 @@ export function readWebp(file) {
     if (moving) {
         const [name, data] = chunks.shift() ?? [];
         insist(name === "ANIM" && data.length === 6 && chunks.length, "an animation has its settings and frames");
+        insist(number(data, 0) === 0, "the background is transparent");
         plays = number(data, 4, 2);
         for (const [name, data] of chunks) {
             insist(name === "ANMF" && data[15] < 4, "nothing else is between frames");

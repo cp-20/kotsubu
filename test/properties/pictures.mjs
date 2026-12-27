@@ -11,7 +11,8 @@ const extreme = [[1, 2048], [2048, 1], [8192, 3], [3, 8192], [513, 2], [2, 513],
 export function sizeFor({ some, one, between, often }, most = 6000) {
     // Some limits are only there for large pictures, like 2^18 pixels.
     if (most > 1e5) return [between(200, 700), between(200, 700)];
-    if (often(1.5)) return one(extreme.filter(([w, h]) => w * h <= 4 * most));
+    const long = extreme.filter(([w, h]) => w * h <= 4 * most);
+    if (long.length && often(1.5)) return one(long);
     const side = () => {
         const kind = some(100);
         return kind < 22 ? between(1, 5) : kind < 52 ? one(around(8, 16)) : kind < 67 ? one(around(24, 32, 48)) : kind < 77 ? one(around(64, 128)) : kind < 80 ? one(around(256, 512)) : between(6, 90);
