@@ -37,10 +37,9 @@ Cloudflare, mostly between 2.1 and 2.6. An earlier trial with 0.3.0 and 11 pictu
 found 1.88. With that, 70% of the pictures would fit.
 
 Both trials had few requests. A Worker with more of them could be faster, because V8
-only optimizes functions that run often. With 0.2.0, 763 requests took about as
-long as on our laptop. But single requests can also take much longer than usual:
-another trial had two over 10 ms, for pictures that take at most 4 ms on the
-server. So look at the CPU times of your own Worker.
+only optimizes functions that run often. But single requests can also take much longer
+than usual: another trial had two over 10 ms, for pictures that take at most 4 ms on
+the server. So look at the CPU times of your own Worker.
 
 ## What to do with the others
 
@@ -58,8 +57,8 @@ server. So look at the CPU times of your own Worker.
 [Cloudflare's
 limits](https://developers.cloudflare.com/durable-objects/platform/limits/) give
 a Durable Object 30 s of CPU time for each request, and don't name less for
-Workers Free. We tried it once with a free account, and all five pictures came
-back:
+Workers Free. We tried it once with a free account and version 0.3.0, and all five
+pictures came back:
 
 | Source | CPU time of the object | CPU time of the Worker |
 | --- | --- | --- |
@@ -127,8 +126,8 @@ places again if a reader starts somewhere in the middle. Kotsubu uses that to
 read at up to four places at once.
 
 **A processor does a limited number of things at a time.** The table is about
-the 40 pictures of the benchmark that take more than 10 ms on a laptop with a
-Ryzen 9 6900HS. It has the time that their instructions would take if the
+the 40 pictures of the benchmark that take more than 10 ms with version 0.3.0 on a
+laptop with a Ryzen 9 6900HS. It has the time that their instructions would take if the
 processor (Zen 3) always did six things at once and never waited for a result or
 for memory, with 15 cycles for each branch that it guesses wrong.
 
