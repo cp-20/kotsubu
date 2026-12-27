@@ -160,13 +160,23 @@ These proofs are about baseline scans with 8 bits.
   CBMC proves that the reader's tables say the same, for all four sizes.
 - **Bytes of a scan.** [`says_right`](../native/proofs/Spec/JpegScanSame.lean): the zero
   behind each byte 255 is gone, and markers are found. CBMC and z3 compare this with
-  [both ways to copy the data](../native/proofs/memory/jpeg-scan.h).
+  [both ways to copy the data](../native/proofs/memory/jpeg-scan.h). The loops for several
+  places keep a list of the markers. Each one gets into it, and none leaves it before it
+  was passed.
+- **Several places at once.** For large scans, [these loops](../native/jpeg-lanes.h) use
+  [tables of their own](../native/jpeg-steps.h). An entry can have several codes with
+  their values, and CBMC and z3 prove that it says the same as these codes one after the
+  other. They also compare a loop with
+  [jpeg-squares.h](../native/proofs/memory/jpeg-squares.h). If it begins at the start of a
+  block, with the right tables, it's at the same bit and wave after each of its 48 rounds,
+  or it gives up. A block with all 64 waves has no code for its end. There, the loop can
+  go too far, and then it reads the block again code by code.
 - **Open:**
-  - The list of restart markers may lose some of them.
   - A restart marker has to set the numbers for the first waves back to 0.
   - A segment has to begin without any bits that are left from before.
-  - The choice of the tables, the order of the blocks, progressive files, and what the
-    loops that read several places at once find.
+  - The choice of the tables, the order of the blocks, and progressive files.
+  - For several places at once: that each part of a scan gets its tables, that the blocks
+    are put together in the right order, and that each value gets to its place.
 
 ### Lossy WebP
 
