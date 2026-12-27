@@ -59,54 +59,67 @@ sum_packed(uint8_t *line, int count, int step, int range)
 #define LATER(v, k) wasm_i8x16_shuffle(wasm_i64x2_const_splat(0), v, 16 - (k), 17 - (k), 18 - (k), 19 - (k), 20 - (k), 21 - (k), \
 	22 - (k), 23 - (k), 24 - (k), 25 - (k), 26 - (k), 27 - (k), 28 - (k), 29 - (k), 30 - (k), 31 - (k))
 
+/* The sums within a vector of whole pixels */
+INLINE vec
+sum_pixels(vec v, const int step)
+{
+	if (step == 1) {
+		v = wasm_i8x16_add(v, LATER(v, 1));
+		v = wasm_i8x16_add(v, LATER(v, 2));
+	}
+	if (step == 3) {
+		v = wasm_i8x16_add(v, LATER(v, 3));
+		return wasm_i8x16_add(v, LATER(v, 6));
+	}
+	v = wasm_i8x16_add(v, LATER(v, 4));
+	return wasm_i8x16_add(v, LATER(v, 8));
+}
+
+#define BYTES_SUMMED(in, out, count, step) PROMISE( \
+	needs(count >= 1 && count <= 4 * TIFF_MOST_ROW && step >= 1 && step <= count) \
+	needs(object(in, count + 16) && object(out, count + 16)) \
+	writes(whole(out)) \
+)
+
+/* The vectors can end behind the row. `last` has the places of the last pixel, again and again. Each sum depends on the one before,
+ * so four vectors are added up on their own first. Then the CPU only has to wait once for all of them. */
+INLINE void
+sum_vectors(const uint8_t *in, uint8_t *out, int count, const int step, vec last)
+BYTES_SUMMED(in, out, count, step)
+{
+	const int size = step == 3 ? 12 : 16;
+	vec sum = wasm_i64x2_const_splat(0);
+	int i = 0;
+	for (; i + 4 * size <= count; i += 4 * size)
+	LOOP(writes(i, sum, whole(out)) keeps(i >= 0 && i <= count && i % size == 0) lessens(count - i))
+	{
+		const vec before = pick(sum, last), a = sum_pixels(wasm_v128_load(in + i), step);
+		const vec b = wasm_i8x16_add(sum_pixels(wasm_v128_load(in + i + size), step), pick(a, last));
+		const vec c = wasm_i8x16_add(sum_pixels(wasm_v128_load(in + i + 2 * size), step), pick(b, last));
+		const vec d = wasm_i8x16_add(sum_pixels(wasm_v128_load(in + i + 3 * size), step), pick(c, last));
+		/* With 12 bytes, a vector ends where the next one is, so the order matters. */
+		wasm_v128_store(out + i, wasm_i8x16_add(a, before));
+		wasm_v128_store(out + i + size, wasm_i8x16_add(b, before));
+		wasm_v128_store(out + i + 2 * size, wasm_i8x16_add(c, before));
+		wasm_v128_store(out + i + 3 * size, sum = wasm_i8x16_add(d, before));
+	}
+	for (; i < count; i += size)
+	LOOP(writes(i, sum, whole(out)) keeps(i >= 0 && i < count + size && i % size == 0) lessens(count + size - i))
+		wasm_v128_store(out + i, sum = wasm_i8x16_add(sum_pixels(wasm_v128_load(in + i), step), pick(sum, last)));
+}
+
 /* The numbers at the same place of each pixel form a chain. The usual pixels fit into a vector
- * several times. The vectors can end behind the row. */
+ * several times. */
 static void
 sum_bytes(const uint8_t *in, uint8_t *out, int count, int step)
-PROMISE(
-	needs(count >= 1 && count <= 4 * TIFF_MOST_ROW && step >= 1 && step <= count)
-	needs(object(in, count + 16) && object(out, count + 16))
-	writes(whole(out))
-)
+BYTES_SUMMED(in, out, count, step)
 {
-	vec sum = wasm_i64x2_const_splat(0);
-	if (step == 1) {
-		const vec last = SPLAT8(15);
-		for (int i = 0; i < count; i += 16)
-		LOOP(writes(i, sum, whole(out)) keeps(i >= 0 && i < count + 16) lessens(count + 16 - i))
-		{
-			vec v = wasm_v128_load(in + i);
-			v = wasm_i8x16_add(v, LATER(v, 1));
-			v = wasm_i8x16_add(v, LATER(v, 2));
-			v = wasm_i8x16_add(v, LATER(v, 4));
-			v = wasm_i8x16_add(v, LATER(v, 8));
-			v = wasm_i8x16_add(v, wasm_i8x16_swizzle(sum, last));
-			wasm_v128_store(out + i, sum = v);
-		}
-	}
-	else if (step == 3) {
-		const vec last = KEPT8(9, 10, 11, 9, 10, 11, 9, 10, 11, 9, 10, 11, -1, -1, -1, -1);
-		for (int i = 0; i < count; i += 12)
-		LOOP(writes(i, sum, whole(out)) keeps(i >= 0 && i < count + 12) lessens(count + 12 - i))
-		{
-			vec v = wasm_v128_load(in + i);
-			v = wasm_i8x16_add(v, LATER(v, 3));
-			v = wasm_i8x16_add(v, LATER(v, 6));
-			v = wasm_i8x16_add(v, wasm_i8x16_swizzle(sum, last));
-			wasm_v128_store(out + i, sum = v);
-		}
-	}
-	else if (step == 4) {
-		for (int i = 0; i < count; i += 16)
-		LOOP(writes(i, sum, whole(out)) keeps(i >= 0 && i < count + 16) lessens(count + 16 - i))
-		{
-			vec v = wasm_v128_load(in + i);
-			v = wasm_i8x16_add(v, LATER(v, 4));
-			v = wasm_i8x16_add(v, LATER(v, 8));
-			v = wasm_i8x16_add(v, wasm_i32x4_shuffle(sum, sum, 3, 3, 3, 3));
-			wasm_v128_store(out + i, sum = v);
-		}
-	}
+	if (step == 1)
+		sum_vectors(in, out, count, 1, SPLAT8(15));
+	else if (step == 3)
+		sum_vectors(in, out, count, 3, KEPT8(9, 10, 11, 9, 10, 11, 9, 10, 11, 9, 10, 11, -1, -1, -1, -1));
+	else if (step == 4)
+		sum_vectors(in, out, count, 4, KEPT8(12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15, 12, 13, 14, 15));
 	else {
 		memcpy(out, in, step);
 		for (int i = step; i < count; i++)
