@@ -288,24 +288,17 @@ PROMISE(needs(object(p, 64) && object(u, 2 * sizeof(vec)) && object(v, 2 * sizeo
 	return wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(light[0], light[1]), wasm_i16x8_narrow_i32x4(light[2], light[3]));
 }
 
-/* The same for pixels that can be transparent. The more somebody sees through a pixel, the less its brightness changes: in front of
- * white, the usual one is right, and in front of black this one. Those that nobody sees get zero, and the others at least 1. */
+/* The same for pixels that can be transparent. Those that nobody sees get zero, and the others at least 1. Translucent ones get
+ * the brightness that is right in front of black. In front of white, it is a bit too bright, but nobody knows what is behind. */
 INLINE vec
 seen_row(const uint8_t *p, const vec u[2], const vec v[2], const Shades *s)
 PROMISE(needs(object(p, 64) && object(u, 2 * sizeof(vec)) && object(v, 2 * sizeof(vec)) && object(s, sizeof(Shades))) writes())
 {
-	const vec opaque = SPLAT32(0xff000000), none = wasm_i32x4_splat(0), a = wasm_v128_load(p), b = wasm_v128_load(p + 16), c = wasm_v128_load(p + 32), d = wasm_v128_load(p + 48);
-	if (wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_and(wasm_v128_and(wasm_v128_and(a, b), wasm_v128_and(c, d)), opaque), opaque)))
-		return wasm_u8x16_max(right_row(p, u, v, s), wasm_i8x16_splat(1));
-	if (!wasm_v128_any_true(wasm_v128_and(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)), opaque)))
-		return none;
+	const vec opaque = SPLAT32(0xff000000), none = wasm_i32x4_splat(0);
 	vec light[4], hidden[4];
 	for (int i = 0; i < 4; i++) {
 		const vec uv = i & 1 ? zip_high16(u[i / 2], v[i / 2]) : zip_low16(u[i / 2], v[i / 2]), pixels = wasm_v128_load(p + 16 * i);
-		const vec full = wasm_v128_or(pixels, opaque), alpha = wasm_u32x4_shr(pixels, 24);
-		const vec usual = weigh_shades(wasm_v128_and(full, SPLAT16(0xff)), wasm_u16x8_shr(full, 8), s->bright, 15), change = wasm_i32x4_sub(right_light(full, uv, s), usual);
-		/* This is change * alpha / 255. */
-		light[i] = wasm_i32x4_add(usual, wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_mul(wasm_i32x4_mul(change, alpha), SPLAT32(257)), SPLAT32(1 << 15)), 16));
+		light[i] = right_light(wasm_v128_or(pixels, opaque), uv, s);
 		hidden[i] = wasm_i32x4_eq(wasm_v128_and(pixels, opaque), none);
 	}
 	const vec row = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(light[0], light[1]), wasm_i16x8_narrow_i32x4(light[2], light[3]));

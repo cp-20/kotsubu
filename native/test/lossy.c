@@ -280,11 +280,11 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			const double rest = luminance - squares + m * m, gray = sqrt(fmax(0, rest)) - m;
 			/* The factors of the encoder have 15 digits, and its floats 24. Near zero, the root makes that larger. */
 			const double off = 0.01 + (fabs(mixed[0]) + fabs(mixed[1])) * sqrt(squares) / (1 << 15);
-			doubt[y][x] = 219 / 255. * (sqrt(fmax(0, rest + off)) - sqrt(fmax(0, rest - off))) * alpha_at(p, left + x, top + y) / 255;
+			doubt[y][x] = 219 / 255. * (sqrt(fmax(0, rest + off)) - sqrt(fmax(0, rest - off)));
 			/* The encoder cuts off fractions, so for numbers below 0, it adds up to 1 more. */
 			if (16 + 219 / 255. * gray < 0)
-				doubt[y][x] += alpha_at(p, left + x, top + y) / 255.;
-			light[y][x] = fmin(255, fmax(0, light[y][x] + (16 + 219 / 255. * gray - light[y][x]) * alpha_at(p, left + x, top + y) / 255));
+				doubt[y][x] += 1;
+			light[y][x] = fmin(255, fmax(0, 16 + 219 / 255. * gray));
 		}
 	return close ? -1 : uneven;
 }
@@ -543,11 +543,10 @@ check_macroblock(const Source *p, int column, int row, double light[16][16], Fou
 		const int y = i / 64 * 4 + i % 4, x = i / 16 % 4 * 4 + i / 4 % 4, got = ((uint8_t *) b.luma)[i];
 		if (!alpha_at(p, 16 * column + x, 16 * row + y))
 			continue;
-		/* For translucent pixels, two numbers are rounded. */
 		const int translucent = alpha_at(p, 16 * column + x, 16 * row + y) < 255;
 		/* Next to transparent pixels, 0 becomes 1, because zero stands for what nobody sees. */
 		const double want = !p->opaque && got == 1 && light[y][x] < 1 ? 1 : light[y][x];
-		if (add_error(&found->error[translucent], got - want) > (translucent ? 1.02 : 0.52) + doubt[y][x])
+		if (add_error(&found->error[translucent], got - want) > 0.52 + doubt[y][x])
 			fail("%d x %d pixels: the brightness at %d, %d is %d instead of %.3f", p->w, p->h, 16 * column + x, 16 * row + y, got, light[y][x]);
 		found->steps += got < 16 || got > 235;
 	}
