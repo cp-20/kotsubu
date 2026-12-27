@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-    ADD_GREEN, FILTERS, LOSSLESS_MODES, MODES, averageColumns, averageRows, columnsOf, crossedPixel, difference, limitsFor, losslessPrediction, low8, many, pixel, predicted, predictionAt, predictionFor, range, rowsOf, shareOf, smoothed,
+    ADD_GREEN, FILTERS, LOSSLESS_MODES, MODES, averageColumns, averageRows, columnsOf, crossedPixel, difference, edges, limitsFor, losslessPrediction, low8, many, neighbours, pixel, predicted, predictionAt, predictionFor, range, rowsOf, shareOf, smoothed,
     subblock, unfiltered, whole,
 } from "./formulas.mjs";
 import { proven, provenInParts } from "./prove.mjs";
@@ -163,6 +163,13 @@ const COMPARED = {
         const all = predicted(["dc", "tm", "v", "h"].indexOf(mode), above.map(whole), left.map(whole), whole(corner[0]), up, side);
         return [{ above: samples(above), left: samples(left), corner: samples(corner) }, all.flat()];
     }]))),
+    "neighbours": () => {
+        const [above, right, left, corner, inside] = [["above", 16], ["right", 4], ["left", 16], ["corner", 1], ["inside", 256]].map(([name, count]) => bytes(name, count).map(whole));
+        const all = range(0, 16).map(k => neighbours(above, right, left, corner[0], (column, row) => inside[16 * row + column], k));
+        const known = Object.entries({ above, right, left, corner, inside }).map(([name, list]) => [name, [list, 0, 255]]);
+        return [Object.fromEntries(known), all.flatMap(x => [...x.above, ...x.left, x.corner])];
+    },
+    "edges": () => [{}, [8, 16].flatMap(n => range(0, 8).flatMap(k => edges(n, k & 4, k & 2, k & 1))).flatMap(e => [e.outer, e.vertical, e.at]).map(x => BitVecVal(x, 32))],
     // Between the two halves of a transform, all numbers have to fit into 16 bits. The definition refuses other files.
     ...Object.fromEntries([["dct", columnsOf, rowsOf], ["wht", averageColumns, averageRows]].flatMap(([name, columns, rows]) => [
         [`${name} columns`, () => {

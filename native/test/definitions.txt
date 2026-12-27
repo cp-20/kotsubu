@@ -3210,6 +3210,141 @@ max 0 1312
 toNat 1313
 -> 9 15 21 27 33 39 45 51 57 63 69 75 81 87 93 99 105 110 115 120 125 130 135 140 145 150 155 160 165 170 175 180 186 191 196 201 206 211 216 221 226 231 236 241 246 251 256 261 267 272 277 282 287 292 297 302 307 312 317 322 327 332 337 342 348 353 358 363 368 373 378 383 388 393 398 403 408 413 418 423 429 434 439 444 449 454 459 464 469 474 479 484 489 494 499 504 510 515 520 525 530 535 540 545 550 555 560 565 570 575 580 585 591 596 601 606 611 616 621 626 631 636 641 646 651 656 661 666 672 677 682 687 692 697 702 707 712 717 722 727 732 737 742 747 753 758 763 768 773 778 783 788 793 798 803 808 813 818 823 828 834 839 844 849 854 859 864 869 874 879 884 889 894 899 904 909 915 920 925 930 935 940 945 950 955 960 965 970 975 980 985 990 996 1001 1006 1011 1016 1021 1026 1031 1036 1041 1046 1051 1056 1061 1066 1071 1077 1082 1087 1092 1097 1102 1107 1112 1117 1122 1127 1132 1137 1142 1147 1152 1158 1163 1168 1173 1178 1183 1188 1193 1198 1203 1208 1213 1218 1223 1228 1233 1239 1244 1249 1254 1259 1264 1269 1274 1279 1284 1289 1294 1299 1304 1309 1314
 
+neighbours
+in above 0
+in above 1
+in above 2
+in above 3
+in above 4
+in above 5
+in above 6
+in above 7
+in left 0
+in left 1
+in left 2
+in left 3
+in corner 0
+in above 8
+in above 9
+in above 10
+in above 11
+in inside 3
+in inside 19
+in inside 35
+in inside 51
+in above 12
+in above 13
+in above 14
+in above 15
+in inside 7
+in inside 23
+in inside 39
+in inside 55
+in right 0
+in right 1
+in right 2
+in right 3
+in inside 11
+in inside 27
+in inside 43
+in inside 59
+in inside 48
+in inside 49
+in inside 50
+in inside 52
+in inside 53
+in inside 54
+in left 4
+in left 5
+in left 6
+in left 7
+in inside 56
+in inside 57
+in inside 58
+in inside 67
+in inside 83
+in inside 99
+in inside 115
+in inside 60
+in inside 61
+in inside 62
+in inside 63
+in inside 71
+in inside 87
+in inside 103
+in inside 119
+in inside 75
+in inside 91
+in inside 107
+in inside 123
+in inside 112
+in inside 113
+in inside 114
+in inside 116
+in inside 117
+in inside 118
+in left 8
+in left 9
+in left 10
+in left 11
+in inside 120
+in inside 121
+in inside 122
+in inside 131
+in inside 147
+in inside 163
+in inside 179
+in inside 124
+in inside 125
+in inside 126
+in inside 127
+in inside 135
+in inside 151
+in inside 167
+in inside 183
+in inside 139
+in inside 155
+in inside 171
+in inside 187
+in inside 176
+in inside 177
+in inside 178
+in inside 180
+in inside 181
+in inside 182
+in left 12
+in left 13
+in left 14
+in left 15
+in inside 184
+in inside 185
+in inside 186
+in inside 195
+in inside 211
+in inside 227
+in inside 243
+in inside 188
+in inside 189
+in inside 190
+in inside 191
+in inside 199
+in inside 215
+in inside 231
+in inside 247
+in inside 203
+in inside 219
+in inside 235
+in inside 251
+-> 0 1 2 3 4 5 6 7 8 9 10 11 12 4 5 6 7 13 14 15 16 17 18 19 20 3 13 14 15 16 21 22 23 24 25 26 27 28 7 21 22 23 24 29 30 31 32 33 34 35 36 16 37 38 39 20 40 41 42 28 43 44 45 46 11 40 41 42 28 47 48 49 36 50 51 52 53 20 47 48 49 36 54 55 56 57 58 59 60 61 28 54 55 56 57 29 30 31 32 62 63 64 65 36 66 67 68 53 69 70 71 61 72 73 74 75 46 69 70 71 61 76 77 78 65 79 80 81 82 53 76 77 78 65 83 84 85 86 87 88 89 90 61 83 84 85 86 29 30 31 32 91 92 93 94 65 95 96 97 82 98 99 100 90 101 102 103 104 75 98 99 100 90 105 106 107 94 108 109 110 111 82 105 106 107 94 112 113 114 115 116 117 118 119 90 112 113 114 115 29 30 31 32 120 121 122 123 94
+
+edges
+= 0
+= 1
+= 4
+= 8
+= 12
+-> 0 1 2 0 0 2 1 0 0 0 1 2 1 0 0 0 0 2 1 1 0 1 1 0 0 1 2 0 0 2 1 1 0 1 0 0 1 1 0 0 1 2 1 0 0 0 0 2 0 1 2 0 1 3 0 1 4 0 0 2 0 0 3 0 0 4 1 0 0 0 1 2 0 1 3 0 1 4 1 0 0 0 0 2 0 0 3 0 0 4 1 1 0 1 1 0 0 1 2 0 1 3 0 1 4 0 0 2 0 0 3 0 0 4 1 1 0 1 0 0 1 1 0 0 1 2 0 1 3 0 1 4 1 0 0 0 0 2 0 0 3 0 0 4
+
 dct columns
 in x 0
 in x 8

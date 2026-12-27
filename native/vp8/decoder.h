@@ -92,7 +92,8 @@ PROMISE(
 		gives(returned || VP8_OPENED(d, data, size, w, h, kept)) \
 		gives(returned || (VP8_WORD_NEXT(&(d)->modes) && VP8_MODES_KNOWN(d) && saved_mode_bools.missing == said_bools.missing)) \
 		VP8_OPEN_LEVELS_MEANS(d) \
-	)
+	) \
+	VP8_SAMPLES_MEANS(writes(said_around) gives(returned || VP8_KNOWN_SAMPLES(d)))
 
 /* Start with the data of a picture of w × h pixels, which have to stay until the end.
  * Returns 0, or 413 if there isn't enough memory, or 422 if the data are damaged.
@@ -113,20 +114,24 @@ PROMISE(
 	gives(!returned || (VP8_READER_STATE(d) && VP8_HEADER_DONE(d) && d->next == before(d->next) + 1 && d->first >= before(d->first)))
 	gives(!returned || d->first == before(d->first) || d->first + d->kept + 1 <= before(d->next))
 	VP8_MEANS(
-		needs(VP8_KNOWN_NUMBERS(d) && VP8_KNOWN_ROW(d) && VP8_KNOWN_PARTS(d) && VP8_CANVAS(d))
+		needs(VP8_KNOWN_NUMBERS(d) && VP8_KNOWN_ROW(d) && VP8_KNOWN_PARTS(d))
 		VP8_FRAME_MEANS(
 			needs(VP8_MODES_KNOWN(d))
 			writes(VP8_MODES_WRITTEN)
 			gives(!returned || VP8_MODES_KNOWN(d))
 			gives(returned || said_bools.missing || said_empty || saved_mode_bools.missing)
 		)
-		writes(VP8_SAID_ROWS, VP8_SAID_DRAWN, said_part)
+		writes(VP8_SAID_ROWS, VP8_SAID_SMALL, said_part)
 		gives(returned || said_bools.missing || said_empty || d->modes.missing)
-		gives(!returned || !VP8_FINISHED(d, d->next - 1) || VP8_SAMPLE_IN(d) == before(VP8_MOVED_SAMPLE(d)))
 		gives(!returned || VP8_KNOWN_NUMBERS(d))
 		gives(!returned || VP8_KNOWN_ROW(d))
-		gives(!returned || VP8_CANVAS(d))
 		gives(!returned || VP8_KNOWN_PARTS(d))
+	)
+	VP8_SAMPLES_MEANS(
+		needs(VP8_KNOWN_SAMPLES(d))
+		writes(said_around, said_drawn, said_waits, said_mode, said_put)
+		gives(!returned || VP8_KNOWN_SAMPLES(d))
+		gives(!returned || !VP8_FINISHED(d, d->next - 1) || VP8_SAMPLE_IN(d) == before(VP8_MOVED_SAMPLE(d)))
 	)
 );
 

@@ -862,6 +862,7 @@ marks_join(const uint16_t *marks, int stride, int rows, int start, int end, uint
 
 #elif defined(DECODER)
 #include <stddef.h>
+#define SMALL_BLOCK STEP
 #include "../vp8/draw.h"
 #define EDGE STEP
 #include "../vp8/smooth.h"
@@ -889,6 +890,20 @@ lossy_drawn(const Border *above, const Border *left, const Corner *corner, Block
 	(colors ? draw_colors : draw_large)(out, changes, !!changes, mode, above, left, corner, has_above, has_left);
 }
 
+/* The brightness of a macroblock with a prediction for each block */
+PROVE void
+lossy_small(const Border *above, const Border *left, const Corner *corner, const uint8_t *right, const uint8_t *modes, Blocks *out, Changes *changes)
+{
+	draw_small(out, changes, modes, above, right, left, corner);
+}
+
+/* One of these blocks, from the 13 samples around it in the order of Edge */
+PROVE void
+lossy_small_block(const uint8_t *edge, int mode, int16_t *change, uint8_t *out)
+{
+	wasm_v128_store(out, draw_block(wasm_v128_load(edge), mode, change));
+}
+
 /* The first level of each block of brightness from the block of first levels, and which ones aren't zero */
 PROVE void
 lossy_firsts(int16_t *levels, int16_t (*blocks)[16], int first, int others, uint32_t *used)
@@ -901,6 +916,16 @@ PROVE void
 lossy_changes(int16_t (*blocks)[16], int low, int high, int first, int others)
 {
 	transform_blocks(blocks, (uint64_t) (uint32_t) high << 32 | (uint32_t) low, (Steps) { first, others });
+}
+
+/* The place of each sample of a macroblock in Blocks */
+PROVE void
+lossy_order(uint16_t *out)
+{
+	for (int plane = 0; plane < 3; plane++)
+		for (int row = 0; row < (plane ? 8 : 16); row++)
+			for (int column = 0; column < (plane ? 8 : 16); column++)
+				*out++ = PLACE_IN_BLOCKS(plane, column, row);
 }
 
 PROVE void

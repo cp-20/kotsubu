@@ -82,13 +82,13 @@ def middle (input : Array Int) : Array Int :=
   let columns := (List.range 4).map fun x => wht1 input[x]! input[4 + x]! input[8 + x]! input[12 + x]!
   Array.ofFn fun k : Fin 16 => columns[k.val % 4]![k.val / 4]!
 
-def rowsOf (middle : Array Int) : List Int :=
+def outputOf (middle : Array Int) : List Int :=
   ((List.range 4).flatMap fun y => wht1 middle[4 * y]! middle[4 * y + 1]! middle[4 * y + 2]! middle[4 * y + 3]!).map fun (v : Int) => (v + 3) >>> 3
 
 theorem passes {input out : Array Int} (h : inverseWht input = .ok out) :
-    out = (rowsOf (middle input)).toArray := by
-  change (fits input >>= fun _ => fits (middle input) >>= fun _ => pure (rowsOf (middle input)).toArray) = .ok out at h
-  generalize (rowsOf (middle input)).toArray = result at h ⊢
+    out = (outputOf (middle input)).toArray := by
+  change (fits input >>= fun _ => fits (middle input) >>= fun _ => pure (outputOf (middle input)).toArray) = .ok out at h
+  generalize (outputOf (middle input)).toArray = result at h ⊢
   generalize fits input = first at h
   generalize fits (middle input) = second at h
   cases first <;> cases second <;> simp [bind, Except.bind, pure, Except.pure] at h
@@ -108,10 +108,10 @@ theorem zeros_from_small {input out : Array Int} (h : inverseWht input = .ok out
   have rows : ∀ y : Nat, y < 4 → ∀ v ∈ wht1 (middle input)[4 * y]! (middle input)[4 * y + 1]! (middle input)[4 * y + 2]! (middle input)[4 * y + 3]!, (v + 3) >>> 3 = 0 := by
     intro y hy v hv
     have inside : (v + 3) >>> 3 ∈ out := by
-      rw [out_eq, rowsOf]
+      rw [out_eq, outputOf]
       simp only [List.mem_toArray, List.mem_map, List.mem_flatMap, List.mem_range]
       exact ⟨v, ⟨y, hy, hv⟩, rfl⟩
-    have size : out.size = 16 := by rw [out_eq]; simp [rowsOf, wht1, List.range, List.range.loop]
+    have size : out.size = 16 := by rw [out_eq]; simp [outputOf, wht1, List.range, List.range.loop]
     obtain ⟨i, less, e⟩ := Array.mem_iff_getElem.mp inside
     have := zero i (by omega)
     rw [getElem!_pos out i less, e] at this
@@ -158,9 +158,9 @@ def InnerEdges : Prop :=
     inverseWht (Block.of 0 levels dc ac).products = .ok out →
     ((∃ i : Nat, i < 16 ∧ out[i]! ≠ 0) ↔ levels ≠ [])
 
-theorem inner_edges : InnerEdges := by
-  intro probs d e context levels dc ac out hp g hdc hac h transformed
-  have known := some_level hp 16 g h
+/-- The same for any levels, if one of them isn't zero unless there are none -/
+theorem inner_edges_of {levels : Levels} (known : levels ≠ [] → ∃ i, i < 16 ∧ levels.getD i 0 ≠ 0) {dc ac : Nat} (hdc : 8 ≤ dc) (hac : 8 ≤ ac) {out : Array Int}
+    (transformed : inverseWht (Block.of 0 levels dc ac).products = .ok out) : (∃ i : Nat, i < 16 ∧ out[i]! ≠ 0) ↔ levels ≠ [] := by
   have product (k : Nat) (hk : k < 16) : (Block.of 0 levels dc ac).products[k]! = levels.getD (zigzag.toList.idxOf k) 0 * ((if k = 0 then dc else ac : Nat) : Int) := by
     simp [Block.products, Block.of, Block.step, getElem!_def, hk]
   constructor
@@ -170,11 +170,11 @@ theorem inner_edges : InnerEdges := by
     have all : (Block.of 0 [] dc ac).products = Array.ofFn fun _ : Fin 16 => (0 : Int) := by
       apply Array.ext <;> simp [Block.products, Block.of]
     rw [all] at transformed
-    have zeros : ∀ i : Nat, i < 16 → (rowsOf (middle (Array.ofFn fun _ : Fin 16 => (0 : Int)))).toArray[i]! = 0 := by decide
+    have zeros : ∀ i : Nat, i < 16 → (outputOf (middle (Array.ofFn fun _ : Fin 16 => (0 : Int)))).toArray[i]! = 0 := by decide
     rw [passes transformed]
     exact zeros i hi
   · intro any
-    obtain ⟨n, less, other⟩ := known.2.2 any
+    obtain ⟨n, less, other⟩ := known any
     refine Classical.byContradiction fun none => ?_
     have zero : ∀ i : Nat, i < 16 → out[i]! = 0 := fun i hi => Classical.byContradiction fun e => none ⟨i, hi, e⟩
     have place : ∀ n : Nat, n < 16 → zigzag[n]! < 16 ∧ zigzag.toList.idxOf zigzag[n]! = n := by decide
@@ -189,6 +189,11 @@ theorem inner_edges : InnerEdges := by
     · rcases Int.lt_or_gt_of_ne other with neg | pos
       · have := Int.mul_le_mul_of_nonneg_right (show level ≤ -1 by omega) (show (0 : Int) ≤ (ac : Int) by omega); omega
       · have := Int.mul_le_mul_of_nonneg_right (show 1 ≤ level by omega) (show (0 : Int) ≤ (ac : Int) by omega); omega
+
+theorem inner_edges : InnerEdges := by
+  intro probs d e context levels dc ac out hp g hdc hac h transformed
+  have known := some_level hp 16 g h
+  exact inner_edges_of (fun any => let ⟨i, less, other⟩ := known.2.2 any; ⟨i, by omega, other⟩) hdc hac transformed
 
 /-- info: 'Kotsubu.Spec.Vp8.Places.inner_edges' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms inner_edges

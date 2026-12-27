@@ -3,6 +3,7 @@ import Spec.Vp8Filter
 import Spec.Vp8Transform
 import Spec.Vp8l
 import Spec.PngPixels
+import Spec.Vp8Drawn
 
 /-! # Definitions as plain terms
 
@@ -312,6 +313,14 @@ def all : List (String × String) := [
   ("large 16 v 1 1", terms% (fun (above left corner : Nat → Int) => (around above left (corner 0) true true 16 .v).toList) with prediction_terms),
   ("large 16 h 1 1", terms% (fun (above left corner : Nat → Int) => (around above left (corner 0) true true 16 .h).toList) with prediction_terms),
   ("large 16 tm 1 1", terms% (fun (above left corner : Nat → Int) => (around above left (corner 0) true true 16 .tm).toList) with prediction_terms),
+  -- All 16 blocks of a macroblock, one after the other. The samples inside of it are row by row.
+  ("neighbours", terms% (fun (above right left corner inside : Nat → Int) => (List.range 16).flatMap fun k =>
+    let (a, l, c) := Drawn.neighbours above right left (corner 0) (fun column row => inside (16 * row + column)) k
+    a.toList ++ l.toList ++ [c]) with to_terms [Drawn.neighbours, Array.toList_ofFn, List.range, List.range.loop, List.cons_append, List.nil_append, eq_self, known_less, Nat.reduceLeDiff,
+      Nat.reduceEqDiff, true_or, or_true, false_or, or_false, true_and, false_and, and_true, and_false]),
+  -- Each edge has three numbers.
+  ("edges", terms% (fun (_none : Nat → Nat) => [8, 16].flatMap fun n => [false, true].flatMap fun left => [false, true].flatMap fun above => [false, true].flatMap fun inside =>
+    (Drawn.edges n left above inside).flatMap fun e => [e.outer.toNat, e.vertical.toNat, e.at_]) with to_terms [Bool.toNat, Bool.cond_true, Bool.cond_false]),
   ("dct columns", terms% (fun (x : Nat → Int) => (columnsOf dct1 (square x)).toList) with transform_terms),
   ("dct rows", terms% (fun (x : Nat → Int) => rowsOf dct1 4 (square x)) with transform_terms),
   ("wht columns", terms% (fun (x : Nat → Int) => (columnsOf wht1 (square x)).toList) with transform_terms),

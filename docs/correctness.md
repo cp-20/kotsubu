@@ -15,7 +15,7 @@ could cause trouble, and tests cover the rest.
 | Do all steps accept the sizes that they get, without an overflow? | [Proven for all sizes](#sizes) |
 | Is there enough memory for each accepted size? | [Proven for the common module](#memory), with two assumptions that are tested |
 | Does the SIMD code compute what the formats prescribe? | For about 70% of its functions, [proven for all samples](#arithmetic) in selected sizes, on the compiled code. Tested for the rest. [A list](simd.md) has every function |
-| Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its modes and levels. [Proven for deflate data](#deflate-data), from the bits to the bytes. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel, for [BMP](#rows), from the file to each pixel, and for [the blocks of baseline JPEG files](#blocks), from the bits to the coefficients. Tested for everything else |
+| Does a reader understand a file in the right way? | [Proven for GIF](#gif-files), from the bytes of the file to the size, the times and the pixels of each frame, and for [lossy WebP](#lossy-webp-files), from the bytes of a frame to its finished rows of samples, with [some links that are trusted](#lossy-webp-files). [Proven for deflate data](#deflate-data), from the bits to the bytes. [Proven for the rows of PNG](#rows), from the decompressed bytes to each pixel, for [BMP](#rows), from the file to each pixel, and for [the blocks of baseline JPEG files](#blocks), from the bits to the coefficients. Tested for everything else |
 | Do the codes in a file that we write stay as they are when they are put together? | [Proven for PNG](#files-that-we-write), and in part for WebP and JPEG |
 | Does everything else work, such as the parsers and the entropy coders? | [Tested](#tests) against other programs, also with damaged files |
 
@@ -154,7 +154,7 @@ far away from them a result can be.
 
 For some parts of WebP and PNG, the formulas are also compared with [our
 definitions of the formats](../native/proofs/Spec/): the predictions, both inverse
-transforms and the loop filter of lossy WebP, the predictions and the color
+transforms, the loop filter, the edges of a macroblock and the neighbours of its blocks in lossy WebP, the predictions and the color
 transform of lossless WebP, and the filters of PNG. [Lean
 turns](../native/proofs/Spec/Terms.lean) these definitions into terms that consist
 only of sums, products, shifts, comparisons and the like, and proves each step.
@@ -166,7 +166,7 @@ definition yet.
 | --- | --- |
 | PNG | Reading: rows of every kind of pixel with all five filters, palettes, transparent colors, and the conversion to 8 bits. Writing: the filters for pixels with 8 bits per sample, palette indices that share a byte, and the steps of both checksums. Tests check most tables for gamma |
 | JPEG | Reading: the inverse transform with all coefficients and quantization tables. Those for a reduced size are less than 1 level away from the exact sum of cosines, if the coefficients aren't unusually strong. The way for those is tested. The interpolation of reduced colors, the conversion to RGB and gray, and black in CMYK files. Writing: the conversion to planes, the transform, and the levels for three quantization tables |
-| Lossy WebP, reading | The prediction of large blocks and of single small ones, both inverse transforms with all steps between levels, the loop filter for all edges of a macroblock in their order, and the conversion to RGB, at most 0.54 away from the exact number. Which samples each prediction gets is proven [separately](#lossy-webp-files) |
+| Lossy WebP, reading | The prediction of large blocks and of all small ones, both inverse transforms with all steps between levels, the loop filter for all edges of a macroblock in their order, and the conversion to RGB, at most 0.54 away from the exact number. Which samples each prediction gets is proven [separately](#lossy-webp-files) |
 | Lossy WebP, writing | The conversion of opaque pixels to the colors of BT.601, at most 0.51 away from the exact number. The predictions in all modes and sizes, and their errors. The encoder decides between the modes by these errors and by estimated costs, and any choice gives a right file. The transforms in both directions, and the quantization, which moves no coefficient by more than half a step and the dead zone, apart from the rounding of its factors. Only weak waves of brightness can miss more: they are left out up to 0.55 to 0.95 of a step, more for shorter waves |
 | Lossless WebP | Reading: all 14 predictors, and indices that share a byte. Writing: the differences for the six predictors that it uses and between the colors of a pixel, joining indices, and the comparisons that find equal pixels. Where to look for them is tested |
 | GIF | Drawing groups of pixels above a picture, whether they have transparent pixels or palettes, and restoring what was there before. Tests check which picture comes back |
@@ -452,34 +452,56 @@ run.
 
 What the levels become has [a proof for each step](#arithmetic). CBMC also
 proves that every block is transformed at most once, from its own levels and
-with the steps of its segment. Lean proves two facts about the order: [smoothing
-each macroblock at once](../native/proofs/Spec/Vp8Smoothed.lean) gives the same
-picture as smoothing the whole frame at the end, and [the last row and
-column](../native/proofs/Spec/Vp8Sides.lean) of each macroblock are all that the
-next predictions need.
+with the steps of its segment.
 
-CBMC proves that [our code](../native/vp8/draw.h) gives exactly these samples to
-each prediction, for any block of any macroblock:
+From here on, one theorem in Lean goes from levels to samples: if a list of
+conditions is true, every sample that our reader gives away is the one of the
+definition ([`rows_right`](../native/proofs/Spec/Vp8DrawnFrom.lean)).
+The definition draws a whole frame, and smooths it afterwards. Our reader never
+has the whole frame: it draws each macroblock from the last row and column of its
+neighbours, puts it into a few rows of the picture, smooths it there, and gives
+rows away as soon as nothing changes them any more. Two facts make that right:
+[smoothing each macroblock at once](../native/proofs/Spec/Vp8Smoothed.lean) gives the
+same picture, and [the last row and
+column](../native/proofs/Spec/Vp8Sides.lean) of each macroblock are all that the next
+predictions need. Each condition in the list is one proof about our code:
 
-- A prediction for 16 × 16 samples, or for a color, gets the mode of its
-  macroblock, the samples that are kept above and on the left, the corner between
-  them, and whether there is anything on each side.
-- Each of the 16 small blocks is predicted once, with its own mode. The 13
-  samples around it are those of the blocks that were drawn before it, or kept
-  ones. All four rows of blocks see the same samples above on the right.
-- Each block then gets its own changes once.
-- What is kept behind a macroblock, and at the start of a row, is what `keep` and
-  `begin` in Vp8Sides.lean say. The samples above stay as they are until the next
-  row, whatever else happens in between.
-- The reader has only some rows in memory. If it moves them, each sample that it
-  still needs goes to its new place. No later macroblock changes a row that was
-  handed on.
+- z3 proves on compiled code what the functions for drawing and smoothing do with
+  their arguments, for all samples: which samples each small block is predicted
+  from, for all 10 modes (`lossy_small`, `lossy_small_block`), a macroblock with one
+  prediction, also at the edges of the picture (`lossy_drawn`), and the order of the
+  edges in a macroblock (`lossy_placed`).
+- CBMC proves that these functions get the right arguments, in
+  [samples.c](../native/vp8/samples.c): the samples of the neighbours from before
+  they were smoothed, 127 and 129 outside of the picture, the modes and parts of the
+  same macroblock, its own changes, its place in the picture, its edges, and the
+  settings of its segment. [Another program in
+  C](../native/proofs/memory/vp8-samples.h) says what the neighbours are, and [Lean
+  compares it](../native/proofs/Spec/Vp8DrawnAround.lean) with the definition.
+- CBMC also proves that what is kept for the next macroblocks stays as it is until
+  they need it, that no later macroblock changes a row that was given away, and that
+  each sample that is still needed goes to its new place if rows move in memory.
+- Inner edges may only be smoothed if a macroblock has levels. So CBMC proves
+  that the reader knows exactly which parts have some, not only that it misses none.
 
-What the predictions do with these samples, and that a macroblock with its
-smoothed edges is put where the reader says, is proven [on compiled
-code](#arithmetic). Only tests show that the reader says the right place, the
-right edges and the settings of the right segment. No proof connects these parts
-into one statement from the bytes of a file to the samples of its picture yet.
+[Lean also proves](../native/proofs/Spec/Vp8DrawnSome.lean) that the conditions can
+all be true at once, for each file. This is what we trust there:
+
+- A function in the proofs of CBMC and the one with the same name in those of z3 are
+  the same. Their arguments are the only link between both.
+- `put_smoothed()` does the same for all widths. z3 looks at two distances between
+  rows, 40 and 1234 bytes, and there it also proves that no other sample changes, such
+  as those of a macroblock further on the left. For all others, CBMC only proves which
+  rows it writes to.
+- Conditions in Lean say the same as the formula or promise that is named next to
+  them. Terms.lean compares the formulas for predictions, transforms, edges and
+  neighbours, but not how they are put together.
+- Nothing is said about files that the definition refuses. For what happens to rows
+  after the reader has finished them, there are other proofs and tests.
+
+So what is still missing for one statement from the bytes of a file to its samples is
+the step between the tools: Lean takes what CBMC and z3 prove about modes, levels,
+arguments and samples as conditions, and only a reader can see that they are the same.
 
 ## Deflate data
 

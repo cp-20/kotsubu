@@ -1,4 +1,6 @@
 // Mistakes in the reader for the levels of lossy WebP files, see ../planted.mjs
+import { gives } from "./reasons.mjs";
+
 export default [
     ["no part of a macroblock gets changes", "vp8/tokens.h", "read_quickly", "*parts = parts_of(*found, spread);", "*parts = 0;"],
     ["a macroblock isn't read", "vp8/decoder.c", "read_levels", "\tconst Bools start = *b;\n", "\tconst Bools start = *b;\n\tif (x >= 0)\n\t\treturn;\n"],
@@ -8,7 +10,7 @@ export default [
     ["the place in the data stays when a macroblock is read again", "vp8/decoder.c", "read_levels", "\t\t\tb->at = start.at;\n", ""],
     ["a skipped macroblock forgets the last block of first levels", "vp8/decoder.c", "read_macroblock", "above->full &= small;", "above->full = 0;"],
     ["a skipped macroblock keeps its neighbour on the left", "vp8/decoder.c", "read_macroblock", "\t\td->left.full &= small;\n", ""],
-    ["blocks of colors keep their changes", "vp8/decoder.c", "draw_between", "draw_colors(to, c, parts >> 1,", "draw_colors(to, c, parts & 1,"],
+    ["blocks of colors keep their changes", "vp8/decoder.c", "draw", "draw_colors(b, c, parts >> 1,", "draw_colors(b, c, parts & 1,"],
     ["the row begins with the neighbour of the last one", "vp8/decoder.c", "set_outside", "\tmemset(&d->left, 0, sizeof(d->left));\n", ""],
     ["no row can be read", "vp8/decoder.c", "vp8_more", "\t*part = b;\n", "\treturn 0;\n\t*part = b;\n"],
     ["a partition begins again in each row", "vp8/decoder.c", "vp8_more", "\t*part = b;\n", ""],
@@ -24,5 +26,7 @@ export default [
     ["a picture begins with changes from somewhere else", "vp8/decoder.c", "vp8_open", "\tif (!status)\n\t\tclear_changes(d);\n", "\tif (!status && d->across > 1)\n\t\tclear_changes(d);\n"],
     ["a skipped macroblock has the parts of the row before", "vp8/decoder.c", "read_macroblock", "\t\td->changes[x].parts = 0;\n", ""],
     ["all macroblocks are drawn from the changes of the first one", "vp8/decoder.c", "draw_macroblock", "draw(d, x, &m, &d->changes[x]);", "draw(d, x, &m, &d->changes[0]);"],
+    ["brightness always counts as changed", "vp8/decoder.c", "read_levels", "c->parts = parts;", "c->parts = parts | 1;", gives],
+    ["colors count as changed when brightness does", "vp8/decoder.c", "transform", "return parts_of(found, spread);", "return parts_of(found, spread) & 1 ? 3 : parts_of(found, spread);", gives],
     ["one of 17 macroblocks isn't drawn", "vp8/decoder.c", "vp8_more", "x += DRAWN_AT_ONCE)", "x += DRAWN_AT_ONCE + 1)"],
 ];

@@ -1888,6 +1888,17 @@ export function subblock(mode, left, corner, above) {
 
 export const MODES = ["DC", "TM", "VE", "HE", "RD", "VR", "LD", "VL", "HD", "HU"];
 
+/** The samples around block k of a macroblock, from those around the macroblock and from what is drawn so far. The four behind
+ * the row above belong to all rows of blocks (12.3). */
+export function neighbours(above, right, left, corner, inside, k) {
+    const x = 4 * (k % 4), y = k - k % 4;
+    const up = column => column >= 16 ? right[column - 16] : y ? inside(column, y - 1) : above[column], side = row => x ? inside(x - 1, row) : left[row];
+    return { above: many(8, i => up(x + i)), left: many(4, i => side(y + i)), corner: y ? side(y - 1) : x ? above[x - 1] : corner };
+}
+
+/** The same 13 samples in the order that the code uses. Both ends are repeated. */
+const inOrder = ({ above, left, corner }) => [left[3], ...left.toReversed(), corner, ...above, above[7], above[7]];
+
 /** One pass of the inverse transform, section 14.4. There, one factor is 35468 / 65536, which is too large for 16 bits and a
  * sign. */
 function inverse(x) {
@@ -1958,6 +1969,18 @@ export function predicted(mode, above, left, corner, hasAbove, hasLeft) {
 
 const flags = (...counts) => counts.reduce((all, count) => all.flatMap(x => range(0, count).map(i => [...x, i])), [[]]);
 
+/** Where the decoder has a sample of a macroblock: 16 blocks of brightness, and behind them four for each color. In a block, the
+ * samples of a column are next to each other. */
+const placeOf = (plane, column, row) => 16 * ([0, 16, 20][plane] + (row >> 2) * (plane ? 2 : 4) + (column >> 2)) + 4 * (column % 4) + row % 4;
+
+// The memory proofs in native/vp8/samples.c have the same idea of it.
+proof("DECODER", [[]], function* lossy_order(execute) {
+    for (const m of execute(() => [OUT])) {
+        const all = range(0, 3).flatMap(plane => pairs(range(0, plane ? 8 : 16), range(0, plane ? 8 : 16)).map(([row, column]) => placeOf(plane, column, row)));
+        yield* zip(m.read(OUT, all.length, 16), all);
+    }
+});
+
 // Whole macroblocks. At the edges of a picture, the encoder has 127 or 129 there.
 proof("LOSSY", flags(2, 4, 2, 2), function* lossy_large(execute, color, mode, hasAbove, hasLeft) {
     const size = color ? 8 : 16;
@@ -1994,35 +2017,71 @@ proof("DECODER", [[0], [1]], function* lossy_decoded(execute, one) {
     }
 });
 
-// The same in the decoder. Here, colors are 16 bytes behind brightness in each structure, where v follows u. Its blocks are behind
-// those of u. The changes are what the inverse transform gives, from -4096 to 4096. They are zero again afterwards.
-proof("DECODER", flags(2, 4, 2, 2, 2).filter(([, mode, above, left, changed]) => above && left || mode === 0 && !changed),
-    function* lossy_drawn(execute, colors, mode, hasAbove, hasLeft, changed) {
-        const prepare = m => {
-            m.above = samples(m, "above", IN, 32);
-            m.left = samples(m, "left", ABOVE, 32);
-            m.corner = samples(m, "corner", MORE, 3);
-            m.changes = changed ? samples(m, "change", LAST, 16 * 25, 16, { used: 14 }) : [];
-            return [IN, ABOVE, MORE, OUT, changed ? LAST : 0, colors, mode, hasAbove, hasLeft];
-        };
-        const [size, n] = colors ? [8, 2] : [16, 4];
-        for (const m of execute(prepare)) {
-            for (const plane of colors ? [1, 2] : [0]) {
-                const first = plane ? 8 + 8 * plane : 0, [above, left] = [m.above, m.left].map(x => x.slice(first, first + size).map(whole));
-                const rows = predicted(mode, above, left, whole(m.corner[plane]), hasAbove, hasLeft);
-                const out = m.read(OUT + (plane ? 64 * plane + 192 : 0), size * size);
-                for (const [y, x] of pairs(range(0, size), range(0, size))) {
-                    const block = (y >> 2) * n + (x >> 2), place = 4 * (x % 4) + y % 4;
-                    const change = m.changes[16 * ([1, 17, 21][plane] + block) + place];
-                    yield [out[16 * block + place], changed ? pixel(rows[y][x].add(signed(change))) : low8(rows[y][x])];
-                }
-            }
-            if (changed) {
-                const [first, count] = colors ? [17, 8] : [1, 16];
-                yield* m.read(LAST + 32 * first, 16 * count, 16).map(x => [x, 0]);
+// The same in the decoder. Here, colors are 16 bytes behind brightness in each structure, where v follows u. The changes are what the inverse transform gives, from -4096 to 4096. They are zero again afterwards.
+proof("DECODER", flags(2, 4, 2, 2, 2), function* lossy_drawn(execute, colors, mode, hasAbove, hasLeft, changed) {
+    const prepare = m => {
+        m.above = samples(m, "above", IN, 32);
+        m.left = samples(m, "left", ABOVE, 32);
+        m.corner = samples(m, "corner", MORE, 3);
+        m.changes = changed ? samples(m, "change", LAST, 16 * 25, 16, { used: 14 }) : [];
+        return [IN, ABOVE, MORE, OUT, changed ? LAST : 0, colors, mode, hasAbove, hasLeft];
+    };
+    const size = colors ? 8 : 16, [first, count] = colors ? [16, 8] : [0, 16];
+    for (const m of execute(prepare)) {
+        const out = new Map(m.read(OUT + 16 * first, 16 * count).map((x, i) => [16 * first + i, x]));
+        for (const plane of colors ? [1, 2] : [0]) {
+            const start = plane && 8 + 8 * plane, [above, left] = [m.above, m.left].map(x => x.slice(start, start + size).map(whole));
+            const rows = predicted(mode, above, left, whole(m.corner[plane]), hasAbove, hasLeft);
+            for (const [y, x] of pairs(range(0, size), range(0, size))) {
+                const place = placeOf(plane, x, y);
+                // The first of 25 blocks of changes has the first levels.
+                yield [out.get(place), changed ? pixel(rows[y][x].add(signed(m.changes[16 + place]))) : low8(rows[y][x])];
             }
         }
-    });
+        if (changed) yield* m.read(LAST + 32 * (1 + first), 16 * count, 16).map(x => [x, 0]);
+    }
+});
+
+// Small predictions: which samples, which mode and which changes each block gets, and where it goes. What becomes of them is
+// unknown here, and lossy_small_block() says it.
+proof("DECODER", [[]], function* lossy_small(execute) {
+    const RIGHT = MORE + 16, SMALL = MORE + 32;
+    const prepare = m => {
+        const above = samples(m, "above", IN, 32), left = samples(m, "left", ABOVE, 32), corner = samples(m, "corner", MORE, 3)[0], right = samples(m, "right", RIGHT, 4);
+        m.around = [above, right, left, corner];
+        m.modes = samples(m, "mode", SMALL, 16);
+        m.blocks = [];
+        m.replaced.draw_block = (edge, mode, change) => {
+            const drawn = many(16, i => m.unknown(`drawn${m.blocks.length}_${i}`, 8));
+            m.blocks.push({ edge, mode, change, drawn });
+            return drawn.flatMap(x => split(x, 1));
+        };
+        return [IN, ABOVE, MORE, RIGHT, SMALL, OUT, LAST];
+    };
+    for (const m of execute(prepare)) {
+        yield [word(m.blocks.length), word(16)];
+        const inside = (column, row) => m.blocks[4 * (row >> 2) + (column >> 2)].drawn[4 * (column % 4) + row % 4];
+        for (const [k, { edge, mode, change }] of m.blocks.entries()) {
+            yield* zip(edge.map(x => join([x])), inOrder(neighbours(...m.around, inside, k)));
+            yield* [[mode, whole(m.modes[k])], [word(change), word(LAST + 2 * 16 * (1 + k))]];
+        }
+        const out = m.read(OUT, 256);
+        yield* pairs(range(0, 16), range(0, 16)).map(([row, column]) => [out[placeOf(0, column, row)], inside(column, row)]);
+    }
+});
+
+proof("DECODER", MODES.map(mode => [mode]), function* lossy_small_block(execute, mode) {
+    const prepare = m => {
+        surroundings(m);
+        m.changes = samples(m, "change", LAST, 16, 16, { used: 14 });
+        return [IN, MODES.indexOf(mode), LAST, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const block = subblock(mode, m.left.map(whole), whole(m.corner), m.above.map(whole));
+        yield* m.read(OUT, 16).map((x, i) => [x, pixel(block[i % 4][i >> 2].add(signed(m.changes[i])))]);
+        yield* m.read(LAST, 16, 16).map(x => [x, 0]);
+    }
+});
 
 // Section 14: levels times their steps, and the inverse transform. What is known about a block takes two bits: 1 if only the
 // first level can be something else than zero. Changes beyond 4095 make a pixel 0 or 255, however large they are. Those of a
@@ -2081,12 +2140,11 @@ proof("DECODER", [[]], function* lossy_sides(execute) {
         return [IN, ABOVE, OUT, MORE];
     };
     for (const m of execute(prepare)) {
-        const planes = [[0, 0, 4], [256, 16, 2], [320, 24, 2]]; // where their blocks and borders are, and how many blocks are in a row
-        for (const [corner, [first, at, n]] of zip(m.read(MORE, 3), planes)) {
-            const sample = (y, x) => m.blocks[first + 16 * ((y >> 2) * n + (x >> 2)) + 4 * (x % 4) + y % 4], last = 4 * n - 1;
-            yield [corner, m.above[at + last]];
-            yield* zip(m.read(ABOVE + at, 4 * n), many(4 * n, x => sample(last, x)));
-            yield* zip(m.read(OUT + at, 4 * n), many(4 * n, y => sample(y, last)));
+        for (const [plane, corner] of m.read(MORE, 3).entries()) {
+            const n = plane ? 8 : 16, at = plane && 8 + 8 * plane;
+            yield [corner, m.above[at + n - 1]];
+            yield* zip(m.read(ABOVE + at, n), many(n, x => m.blocks[placeOf(plane, x, n - 1)]));
+            yield* zip(m.read(OUT + at, n), many(n, y => m.blocks[placeOf(plane, n - 1, y)]));
         }
     }
 });
@@ -2538,21 +2596,28 @@ proof("DECODER", [[0], [1]], function* lossy_seam(execute, outer) {
     }
 });
 
-// The four steps for a macroblock, section 15.1: the edge on its left, those of the blocks in it, and then the same for the
-// horizontal edges. An edge can do anything here: its result is unknown, and only the same samples lead to the same result.
+/** The edges of a macroblock with n x n samples in their order, section 15.1: whether it's one to its neighbours, whether it's
+ * vertical, and how far it's from the first sample */
+export function edges(n, left, above, inside) {
+    const inner = vertical => inside ? range(4, n, 4).map(at => ({ outer: 0, vertical, at })) : [];
+    return [...left ? [{ outer: 1, vertical: 1, at: 0 }] : [], ...inner(1), ...above ? [{ outer: 1, vertical: 0, at: 0 }] : [], ...inner(0)];
+}
+
+// All edges of a macroblock. An edge can do anything here: its result is unknown, and only the same samples lead to the same result.
 // lossy_seam has what it really does. at: which edges there are, on the left, above, and inside, and whether colors have them.
-// The simple filter leaves colors alone.
-proof("DECODER", range(0, 16).map(at => [at]), function* lossy_placed(execute, at) {
-    const [left, above, inside, colors] = [1, 2, 4, 8].map(bit => at & bit ? 1 : 0), stride = 40, place = 4 * stride + 4, color = 24 * stride, apart = 13 * stride / 2;
-    // Brightness, and the planes of both colors: samples in a row, the first one, the next row, and the first block
-    const planes = [[16, OUT + place, stride, 0], [8, OUT + color, stride / 2, 16], [8, OUT + color + apart, stride / 2, 20]];
+// The simple filter leaves colors alone. stride: how far two rows are apart. The other distances depend on it, too, and two strides
+// that have nothing in common don't fit to the same wrong number.
+proof("DECODER", pairs(range(0, 16), [40, 1234]), function* lossy_placed(execute, at, stride) {
+    const [left, above, inside, colors] = [1, 2, 4, 8].map(bit => at & bit ? 1 : 0), place = 4 * stride + 4, color = 24 * stride + 6, apart = 13 * stride / 2;
+    // Brightness, and the planes of both colors: samples in a row, the first one, and the next row
+    const planes = [[16, OUT + place, stride], [8, OUT + color, stride / 2], [8, OUT + color + apart, stride / 2]];
     const addressOf = ([, first, next], y, x) => first + y * next + x;
     const prepare = m => {
         const blocks = samples(m, "b", IN, 24 * 16), results = new Map();
         m.pictures = planes.map((plane, k) => {
-            const [n, , , block] = plane;
+            const [n] = plane;
             return new Map([
-                ...pairs(range(0, n), range(0, n)).map(([y, x]) => [`${y} ${x}`, blocks[16 * (block + (y >> 2) * n / 4 + (x >> 2)) + 4 * (x % 4) + y % 4]]),
+                ...pairs(range(0, n), range(0, n)).map(([y, x]) => [`${y} ${x}`, blocks[placeOf(k, x, y)]]),
                 ...left ? range(0, n).flatMap(y => zip(range(-4, 0).map(x => `${y} ${x}`), samples(m, `left${k}_${y}_`, addressOf(plane, y, -4), 4))) : [],
                 ...above ? range(-4, 0).flatMap(y => zip(range(0, n).map(x => `${y} ${x}`), samples(m, `above${k}_${y + 4}_`, addressOf(plane, y, 0), n))) : [],
             ]);
@@ -2579,11 +2644,7 @@ proof("DECODER", range(0, 16).map(at => [at]), function* lossy_placed(execute, a
             };
             if (k && !colors) continue;
             const vertical = x => many(n, y => many(8, k => `${y} ${x + k - 4}`)), horizontal = y => many(n, x => many(8, k => `${y + k - 4} ${x}`));
-            const inner = inside ? range(4, n, 4) : [];
-            if (left) smooth(1, vertical(0));
-            for (const x of inner) smooth(0, vertical(x));
-            if (above) smooth(1, horizontal(0));
-            for (const y of inner) smooth(0, horizontal(y));
+            for (const edge of edges(n, left, above, inside)) smooth(edge.outer, (edge.vertical ? vertical : horizontal)(edge.at));
         }
         for (const [k, picture] of m.pictures.entries()) yield* [...picture].map(([place, x]) => [m.read(addressOf(planes[k], ...place.split(" ").map(Number)), 1)[0], x]);
         yield* m.limits.map(address => [word(address), word(MORE)]);
@@ -2592,12 +2653,12 @@ proof("DECODER", range(0, 16).map(at => [at]), function* lossy_placed(execute, a
 
 /* ---- Writing lossy WebP ---- */
 
-/** The 13 pixels around a block, in the order that the encoder uses */
+/** The 13 pixels around a block */
 function surroundings(m) {
     m.left = samples(m, "left", IN, 4);
     m.above = samples(m, "above", IN, 8);
     m.corner = m.unknown("corner", 8);
-    m.write(IN, [m.left[3], ...m.left.toReversed(), m.corner, ...m.above, m.above[7], m.above[7]]);
+    m.write(IN, inOrder(m));
 }
 
 /** The prediction from them, for the bytes of a block */

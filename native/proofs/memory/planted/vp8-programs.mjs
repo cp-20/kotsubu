@@ -1,5 +1,5 @@
 // Mistakes in the programs which say what the reader of lossy WebP files has to do, with the module of Lean that has to refuse each one: see ../planted.mjs
-const levels = "proofs/memory/vp8.h", modes = "proofs/memory/vp8-modes.h", header = "proofs/memory/vp8-header.h";
+const levels = "proofs/memory/vp8.h", modes = "proofs/memory/vp8-modes.h", header = "proofs/memory/vp8-header.h", around = "proofs/memory/vp8-samples.h";
 
 export default [
     ["two places have each other's probabilities", levels, "Spec.Vp8Same", "vp8_says_bands[16] = { 0, 1, 2, 3, 6, 4, 5,", "vp8_says_bands[16] = { 0, 1, 2, 3, 6, 5, 4,"],
@@ -26,4 +26,8 @@ export default [
     ["the size of a partition begins with its highest byte", header, "Spec.Vp8SameHeader", "data[at] + 256 * data[at + 1] + 65536 * data[at + 2]", "data[at + 2] + 256 * data[at + 1] + 65536 * data[at]"],
     ["the last partition can be empty", header, "Spec.Vp8SameHeader", "if (i == said_parts.last && !n)", "if (i == said_parts.last + 1 && !n)"],
     ["a hidden frame is accepted", header, "Spec.Vp8SameHeader", "((p)[0] & 25) != 16", "((p)[0] & 9) != 0"],
+    ["the corner is the last sample of the macroblock itself", around, "Spec.Vp8DrawnAround", "said_around.corner = said_around.end;", "said_around.corner = said_drawn.end;"],
+    ["the corner of the first row is 129, too", around, "Spec.Vp8DrawnAround", "said_around.corner = said_around.y ? 129 : 127;", "said_around.corner = 129;"],
+    ["127 is behind the last column", around, "Spec.Vp8DrawnAround", "said_around.above = said_around.end;", "said_around.above = 127;"],
+    ["the left side stays for the whole row", around, "Spec.Vp8DrawnAround", "\tsaid_around.left = said_drawn.right;\n", ""],
 ];

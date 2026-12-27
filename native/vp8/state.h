@@ -93,6 +93,9 @@ typedef struct {
 typedef struct {
 	vec y[16], color[8];         /* four of u, then four of v */
 } Blocks;
+/* So many bytes are in front of a sample there. Plane 0 is brightness, 1 is u, and 2 is v. Only the proofs need this. */
+#define PLACE_IN_BLOCKS(plane, column, row) \
+	(16 * (((plane) ? 12 + 4 * (plane) : 0) + (row) / 4 * ((plane) ? 2 : 4) + (column) / 4) + (column) % 4 * 4 + (row) % 4)
 
 /* So many macroblocks are drawn before they get into the picture. The code for both together is too
  * long for the first caches of some processors. */
@@ -215,14 +218,30 @@ typedef struct {
 #define vp8_says_sample(samples) ((void) 0)
 #define vp8_says_drew(i) ((void) 0)
 #define vp8_says_undrawn() ((void) 0)
-#define vp8_says_large(c, changed, mode, above, left, corner, up, side) ((void) 0)
-#define vp8_says_large_end(to) ((void) 0)
-#define vp8_says_colors(c, changed, mode, above, left, corner, up, side) ((void) 0)
-#define vp8_says_colors_end(to) ((void) 0)
-#define vp8_says_canvas(x, b) ((void) 0)
-#define vp8_says_moved(d) ((void) 0)
+#define vp8_says_adding(x, c, colors) ((void) 0)
 #define vp8_says_begins(b) ((void) 0)
 #define vp8_says_again(b) ((void) 0)
 #define vp8_says_new_row(b, part, parts) ((void) 0)
 #define vp8_says_row_end(b, part) ((void) 0)
+#endif
+
+/* samples.c proves which samples each macroblock is drawn from, and where it goes, with another program. */
+#ifdef VP8_SAMPLES_SAYS
+#include "../proofs/memory/vp8-samples.h"
+#define VP8_SAMPLES_MEANS(...) __VA_ARGS__
+#define VP8_SAMPLES_ALSO(...) , __VA_ARGS__
+#undef VP8_ALL_OF
+#define VP8_ALL_OF(c) bytes(c, sizeof(*(c)) * ((any_sample & 15) < 16))
+#else
+#define VP8_SAMPLES_MEANS(...)
+#define VP8_SAMPLES_ALSO(...)
+#define vp8_says_picture() ((void) 0)
+#define vp8_says_around_row(across) ((void) 0)
+#define vp8_says_around_next(across) ((void) 0)
+#define vp8_says_around_end() ((void) 0)
+#define vp8_says_row_modes(d) ((void) 0)
+#define vp8_says_row_parts(d, x) ((void) 0)
+#define vp8_says_plane(b, colors) ((void) 0)
+#define vp8_says_put(d, x) ((void) 0)
+#define vp8_says_moved(d) ((void) 0)
 #endif

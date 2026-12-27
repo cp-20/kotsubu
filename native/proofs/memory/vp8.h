@@ -87,8 +87,6 @@ _Bool __CPROVER_uninterpreted_vp8_right(const void *tables, int kind);
 /* Any column of macroblocks, and any partition with levels */
 anything(any_column);
 anything(any_part);
-/* Any sample of the picture: its place in the planes */
-anything(any_sample);
 
 /* Section 13.3. A level goes to the place that its number has in the zigzag order. The rows are in pairs. */
 static const uint8_t vp8_says_bands[16] = { 0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7 };
@@ -448,9 +446,9 @@ vp8_says_second(const int16_t levels[16])
 static struct {
 	int calls, level, step, result, alone;
 } said_transform;
-/* The same for the block of first levels, and what any_block got from there */
+/* The same for the block of first levels, what any_block got from there, and whether any block got something */
 static struct {
-	int calls, level, step, first;
+	int calls, level, step, first, any;
 } said_second;
 /* The transform of any_block */
 static struct {
@@ -507,11 +505,19 @@ vp8_says_second_transform(const int16_t levels[16], const uint16_t steps[2])
 	said_second.step = steps[VP8_PLACE_IN > 0];
 }
 
+#define VP8_FOUR_FIRSTS(blocks, i) ((blocks)[i][0] || (blocks)[(i) + 1][0] || (blocks)[(i) + 2][0] || (blocks)[(i) + 3][0])
+#define VP8_ANY_FIRST(blocks) (VP8_FOUR_FIRSTS(blocks, 0) || VP8_FOUR_FIRSTS(blocks, 4) || VP8_FOUR_FIRSTS(blocks, 8) || VP8_FOUR_FIRSTS(blocks, 12))
+
 static void
 vp8_says_firsts(int16_t (*blocks)[16])
 {
 	said_second.first = blocks[((unsigned) any_block - 1) & 15][0];
+	said_second.any = VP8_ANY_FIRST(blocks);
 }
+#define VP8_SPREADS (said_second.calls && said_second.any)
+/* Brightness has bit 0 exactly if one of its blocks has levels or gets something from the block of first levels, and colors
+ * have bit 1 exactly if one of theirs has levels. */
+#define VP8_PARTS_ARE(parts) ((parts) == (((uint32_t) (said_blocks.found >> 2) != 0 || VP8_SPREADS) | (said_blocks.found >> 34 != 0) << 1))
 
 /* In transform_blocks(): what is known about any_block, and its number at any_place */
 static void
@@ -616,14 +622,12 @@ vp8_says_undrawn(void)
  * twice or three times. This is the place of number k in the macroblock for the block in this column and row. */
 #define VP8_EDGE_X(column, k) (4 * (column) - 1 + ((k) < 6 ? 0 : (k) > 13 ? 8 : (k) - 5))
 #define VP8_EDGE_Y(row, k) (4 * (row) - 1 + ((k) > 4 ? 0 : (k) == 0 ? 4 : 5 - (k)))
-/* The sample at (x, y) of a macroblock, or of its neighbours, which are as they were at `first`. All rows of blocks have the
- * same ones on the right (12.3). */
-#define VP8_SAMPLE_AT(first, to, above, right, left, corner, column, row) ((column) > 15 ? first((right)[(column) & 3]) : (row) < 0 ? (column) < 0 ? first((corner)->y) : first((above)->y[(column) & 15]) : \
-	(column) < 0 ? first((left)->y[(row) & 15]) : VP8_LANE_AT((to)->y[((row) & 12) + (((column) & 15) >> 2)], 4 * ((column) & 3) + ((row) & 3)))
+/* The sample at (x, y) of a macroblock, or of its neighbours. All rows of blocks have the same ones on the right (12.3). */
+#define VP8_SAMPLE_AT(to, above, right, left, corner, column, row) ((column) > 15 ? (right)[(column) & 3] : (row) < 0 ? (column) < 0 ? (corner)->y : (above)->y[(column) & 15] : \
+	(column) < 0 ? (left)->y[(row) & 15] : VP8_LANE_AT((to)->y[((row) & 12) + (((column) & 15) >> 2)], 4 * ((column) & 3) + ((row) & 3)))
 #define VP8_SMALL_BLOCK (((unsigned) any_block - 1) & 15)
-#define VP8_NOW(x) (x)
-#define VP8_SMALL_EDGE(first, to, above, right, left, corner) \
-	VP8_SAMPLE_AT(first, to, above, right, left, corner, VP8_EDGE_X((int) VP8_SMALL_BLOCK % 4, VP8_PLACE_IN), VP8_EDGE_Y((int) VP8_SMALL_BLOCK / 4, VP8_PLACE_IN))
+#define VP8_SMALL_EDGE(to, above, right, left, corner) \
+	VP8_SAMPLE_AT(to, above, right, left, corner, VP8_EDGE_X((int) VP8_SMALL_BLOCK % 4, VP8_PLACE_IN), VP8_EDGE_Y((int) VP8_SMALL_BLOCK / 4, VP8_PLACE_IN))
 
 /* ---- Macroblocks behind each other ---- */
 
@@ -634,11 +638,6 @@ static struct {
 	Found above, left;
 	Found outside;               /* what the reader takes from both sides */
 } said_rows;
-/* The samples at any_place of the last row of the macroblock that was drawn last in any_column, or 127 before the first row.
- * They are as they were drawn, before the edges are smoothed. */
-static struct {
-	int y, color;
-} said_canvas;
 /* The partition any_part between two of its rows */
 static struct {
 	uint32_t at, range, end;     /* The end never changes. */
@@ -744,7 +743,6 @@ vp8_says_row_end(const Bools *b, int part)
 static void
 vp8_says_opened(const Bools *parts, int last_part)
 {
-	said_canvas.y = said_canvas.color = 127;
 	said_rows.x = said_rows.y = 0;
 	said_rows.above = said_rows.left = said_rows.outside = 0;
 	if (any_part >= 0 && any_part <= last_part) {
@@ -775,112 +773,6 @@ vp8_says_opened(const Bools *parts, int last_part)
 #define VP8_CHANGED_BLOCKS(none, found, spread) ((none) || ((found) >> 2 * any_block & 3) || \
 	(VP8_IN(1, 17) && ((spread) >> 2 * (any_block - 1) & 3)))
 #define VP8_CHANGED_PARTS(none, parts) ((none) || (VP8_IN(1, 17) && ((parts) & 1)) || (VP8_IN(17, BLOCKS) && ((parts) & 2)))
-/* ---- Whole macroblocks ---- */
-
-/* What the last large prediction had: its mode, whether there is something above and on the left, whether changes were added,
- * and at any_place, the samples on both sides, and those of any_block with its changes. The same for colors */
-typedef struct {
-	int mode, up, side, changed, above, left, corner, change, sample;
-} SaidLarge;
-static SaidLarge said_large, said_colors;
-/* What changes with a macroblock, and with whole rows */
-#define VP8_SAID_PARTS VP8_SAID_SMALL, said_large, said_colors
-#define VP8_SAID_DRAWN VP8_SAID_PARTS, said_canvas
-#define VP8_COLOR_BLOCK (((unsigned) any_block - 17) & 7)
-#define VP8_COLOR_CORNER(corner) (VP8_PLACE_IN < 8 ? (corner)->u : (corner)->v)
-
-static void
-vp8_says_large(const Changes *c, int changed, int mode, const Border *above, const Border *left, const Corner *corner, int up, int side)
-{
-	said_large = (SaidLarge) { .mode = mode, .up = up, .side = side, .changed = changed != 0, .above = above->y[VP8_PLACE_IN], .left = left->y[VP8_PLACE_IN],
-		.corner = corner->y, .change = VP8_IN_Y(c) };
-}
-
-static void
-vp8_says_large_end(const Blocks *to)
-{
-	said_large.sample = VP8_LANE_AT(to->y[VP8_SMALL_BLOCK], VP8_PLACE_IN);
-}
-
-static void
-vp8_says_colors(const Changes *c, int changed, int mode, const Border *above, const Border *left, const Corner *corner, int up, int side)
-{
-	said_colors = (SaidLarge) { .mode = mode, .up = up, .side = side, .changed = changed != 0, .above = above->color[VP8_PLACE_IN], .left = left->color[VP8_PLACE_IN],
-		.corner = VP8_COLOR_CORNER(corner), .change = VP8_IN_COLOR(c) };
-}
-
-static void
-vp8_says_colors_end(const Blocks *to)
-{
-	said_colors.sample = VP8_LANE_AT(to->color[VP8_COLOR_BLOCK], VP8_PLACE_IN);
-}
-
-/* The prediction had all of this. */
-#define VP8_LARGE_IS(said, mode_, up_, side_, changed_, above_, left_, corner_, change_, sample_) ((said).mode == (mode_) && (said).up == (up_) && (said).side == (side_) && \
-	(said).changed == (changed_) && (said).above == (above_) && (said).left == (left_) && (said).corner == (corner_) && (said).change == (change_) && (said).sample == (sample_))
-/* The last row and column of a macroblock are above and on the left of the next ones. The corner is what was above its last column. */
-#define VP8_KEEPS_SIDES(first, b, above_, left_, corner_) ( \
-	(above_)->y[VP8_PLACE_IN] == VP8_LANE_AT((b)->y[12 + VP8_PLACE_IN / 4], 4 * (VP8_PLACE_IN % 4) + 3) && (left_)->y[VP8_PLACE_IN] == VP8_LANE_AT((b)->y[VP8_PLACE_IN / 4 * 4 + 3], 12 + VP8_PLACE_IN % 4) && \
-	(above_)->color[VP8_PLACE_IN] == VP8_LANE_AT((b)->color[VP8_PLACE_IN / 8 * 4 + 2 + VP8_PLACE_IN / 4 % 2], 4 * (VP8_PLACE_IN % 4) + 3) && \
-	(left_)->color[VP8_PLACE_IN] == VP8_LANE_AT((b)->color[VP8_PLACE_IN / 8 * 4 + 1 + VP8_PLACE_IN / 4 % 2 * 2], 12 + VP8_PLACE_IN % 4) && \
-	(corner_)->y == first((above_)->y[15]) && (corner_)->u == first((above_)->color[7]) && (corner_)->v == first((above_)->color[15]))
-/* The next row gets the samples of the canvas from above. */
-#define VP8_CANVAS(d) (!VP8_HAS_COLUMN(d) || (VP8_COLUMN_SAMPLES(d, y) == said_canvas.y && VP8_COLUMN_SAMPLES(d, color) == said_canvas.color))
-/* Macroblock x was drawn into these blocks. */
-static void
-vp8_says_canvas(int x, const Blocks *b)
-{
-	if (x == any_column) {
-		said_canvas.y = VP8_LANE_AT(b->y[12 + VP8_PLACE_IN / 4], 4 * (VP8_PLACE_IN % 4) + 3);
-		said_canvas.color = VP8_LANE_AT(b->color[VP8_PLACE_IN / 8 * 4 + 2 + VP8_PLACE_IN / 4 % 2], 4 * (VP8_PLACE_IN % 4) + 3);
-	}
-}
-
-/* Where macroblock x is until it's in the picture */
-#define VP8_DRAWN_AT(d, x) (&(d)->blocks[(x) % DRAWN_AT_ONCE])
-/* any_column can also be the one behind the last macroblock. Its samples are as before. */
-#define VP8_OTHER_COLUMN(d, x) (any_column >= 0 && any_column <= (d)->across && any_column != (x))
-#define VP8_ANY_COLUMN(d) (any_column >= 0 && any_column <= (d)->across ? any_column : 0)
-#define VP8_COLUMN_SAMPLES(d, member) (d)->above[VP8_ANY_COLUMN(d)].samples.member[VP8_PLACE_IN]
-/* Column x begins with 127, and nothing else changes. */
-#define VP8_STARTED_COLUMN(d, member, x, first) (VP8_COLUMN_SAMPLES(d, member) == ((x) == VP8_ANY_COLUMN(d) ? 127 : first(VP8_COLUMN_SAMPLES(d, member))))
-
-/* ---- The rows of the picture that are in memory ---- */
-
-/* The place of any_sample, and where its plane begins. So many rows of macroblocks are in front of it in this plane if each
- * one has 16 rows of brightness, or as many bytes as 4 of these for a color. */
-#define VP8_SAMPLE ((uint32_t) any_sample)
-#define VP8_PLANE_ROWS(d) PRODUCT((d)->room, (d)->rows.stride)
-#define VP8_IN_PLANES(d) (VP8_SAMPLE < 24 * VP8_PLANE_ROWS(d))
-#define VP8_OF_BRIGHTNESS(d) (VP8_SAMPLE < 16 * VP8_PLANE_ROWS(d))
-#define VP8_PLANE_OF_SAMPLE(d) (VP8_OF_BRIGHTNESS(d) ? 0 : VP8_SAMPLE < 20 * VP8_PLANE_ROWS(d) ? 16 * VP8_PLANE_ROWS(d) : 20 * VP8_PLANE_ROWS(d))
-#define VP8_BYTES_OF_ROWS(d, n) ((VP8_OF_BRIGHTNESS(d) ? 16 : 4) * PRODUCT(n, (d)->rows.stride))
-/* It's in the rows that are in memory and before row `next`. */
-#define VP8_IN_ROWS(d, next) (VP8_IN_PLANES(d) && VP8_SAMPLE - VP8_PLANE_OF_SAMPLE(d) < VP8_BYTES_OF_ROWS(d, (next) - (d)->first))
-/* It is finished: the edges of later macroblocks only reach into the last eight rows of brightness, or four of each color. */
-#define VP8_FINISHED(d, next) (VP8_IN_ROWS(d, next) && \
-	VP8_SAMPLE - VP8_PLANE_OF_SAMPLE(d) + (VP8_OF_BRIGHTNESS(d) ? 8 : 2) * (d)->rows.stride < VP8_BYTES_OF_ROWS(d, (next) - (d)->first))
-/* So many rows of macroblocks go away before the next one gets room. */
-#define VP8_ROWS_GONE(d) ((d)->next - (d)->first < (d)->room ? 0 : (d)->next - (d)->first - (d)->kept - 1)
-/* Where any_sample was before that. This is only asked for the rows that stay. */
-#define VP8_SAMPLE_BEFORE(d) (VP8_ROWS_GONE(d) == 0 ? VP8_SAMPLE : VP8_SAMPLE - VP8_PLANE_OF_SAMPLE(d) < VP8_BYTES_OF_ROWS(d, (d)->kept + 1) ? VP8_SAMPLE + VP8_BYTES_OF_ROWS(d, VP8_ROWS_GONE(d)) : 0)
-/* The same for one move of all planes: whether any_sample is in one of the rows that move, and how far it comes */
-#define VP8_IN_PLANE(first, size) (VP8_SAMPLE >= (first) && VP8_SAMPLE - (first) < (size))
-#define VP8_MOVES(plane, size) (VP8_IN_PLANE(0, 16 * (size)) || VP8_IN_PLANE(16 * (plane), 4 * (size)) || VP8_IN_PLANE(20 * (plane), 4 * (size)))
-#define VP8_MOVE_SIZE(size, from) ((VP8_SAMPLE < 16 * (size) ? 16 : 4) * (from))
-#define VP8_SAMPLE_IN(d) (d)->planes[VP8_IN_PLANES(d) ? VP8_SAMPLE : 0]
-#define VP8_MOVED_SAMPLE(d) (d)->planes[VP8_IN_PLANES(d) ? VP8_SAMPLE_BEFORE(d) : 0]
-
-/* The rows that stay are in memory. The promises need this fact about products before the rows move. */
-static void
-vp8_says_moved(const Vp8Reader *d)
-{
-	const int gone = VP8_ROWS_GONE(d);
-	if (gone)
-		inside(gone, d->kept + 1, d->room, d->rows.stride);
-	(void) product(d->room, d->rows.stride);
-}
-
 /* The blocks that have levels above and on the left */
 #define VP8_HAS_COLUMN(d) (any_column >= 0 && any_column < (d)->across)
 #define VP8_FULL_ABOVE(d) (d)->above[VP8_HAS_COLUMN(d) ? any_column : 0].full
@@ -919,6 +811,7 @@ static void
 vp8_says_waiting(const Vp8Reader *d, int x, int skipped)
 {
 	__CPROVER_assert(!skipped || d->changes[x].parts == 0, "no part of a skipped macroblock changes");
+	__CPROVER_assert(VP8_PARTS_ARE(d->changes[x].parts), "exactly the parts with levels change");
 	if (x == any_column) {
 		said_waiting.number = VP8_IN_CHANGES(&d->changes[x]);
 		said_waiting.parts = d->changes[x].parts;
@@ -936,6 +829,15 @@ vp8_says_drawn(const Vp8Reader *d, int x)
 #endif
 }
 
+/* The functions for drawing add them to the predictions: first those of brightness, then those of colors. */
+#define VP8_ADDS(x, c) ((x) != any_column || (VP8_IN_CHANGES(c) == said_waiting.number && (c)->parts == said_waiting.parts))
+static void
+vp8_says_adding(int x, const Changes *c, int colors)
+{
+	__CPROVER_assert(x != any_column || !(colors ? VP8_IN(17, BLOCKS) : VP8_IN(1, 17)) || VP8_IN_CHANGES(c) == said_waiting.number,
+		"these changes are the ones from the levels");
+}
+
 /* A partition where the next macroblock can begin */
 #define VP8_CAN_BEGIN(b) (VP8_LOADED(b, (b)->value) && (!(b)->missing || said_empty))
 /* All between two rows: the probabilities, the changes, which row is next, the blocks above it, and the partitions */
@@ -948,7 +850,7 @@ vp8_says_drawn(const Vp8Reader *d, int x)
 #define VP8_SAID_ROWS VP8_SAID_BLOCKS, VP8_SAID_CHANGES, said_part_from, said_rows, said_start, said_empty, said_waiting
 /* What vp8_open() says at its end, and promises for the first row */
 #define VP8_OPEN_LEVELS(d) vp8_says_opened((d)->parts, (d)->last_part)
-#define VP8_OPEN_LEVELS_MEANS(d) writes(said_rows, said_part, said_canvas) gives(returned || VP8_CANVAS(d)) \
+#define VP8_OPEN_LEVELS_MEANS(d) writes(said_rows, said_part) \
 	gives(returned || VP8_RIGHT_CHANCES(d)) gives(returned || VP8_KNOWN_ROW(d)) gives(returned || VP8_KNOWN_PARTS(d))
 
 /* All tables are there. */

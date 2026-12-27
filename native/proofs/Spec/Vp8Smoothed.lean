@@ -45,7 +45,7 @@ theorem index_same {w x y c r : Nat} (hx : x < w) (hc : c < w) : (r * w + c = y 
     exact ⟨a, by omega⟩
   · rintro ⟨rfl, rfl⟩; rfl
 
-theorem at_make {w h : Nat} (f : Nat → Nat → Nat) {x y : Nat} (hx : x < w) (hy : y < h) : (Grid.make w h f).at x y = f x y := by
+theorem at_make {α : Type} [Inhabited α] {w h : Nat} (f : Nat → Nat → α) {x y : Nat} (hx : x < w) (hy : y < h) : (Grid.make w h f).at x y = f x y := by
   have pos : 0 < w := by omega
   have a : (y * w + x) % w = x := by rw [Nat.mul_comm, Nat.mul_add_mod, Nat.mod_eq_of_lt hx]
   have b : (y * w + x) / w = y := by rw [Nat.mul_comm, Nat.mul_add_div pos, Nat.div_eq_of_lt hx, Nat.add_zero]
@@ -154,25 +154,30 @@ theorem square_of {n x : Nat} (i : Nat) (hn : 0 < n) : (n * i ≤ x ∧ x < n * 
     have := Nat.mod_lt x hn
     omega
 
-theorem macroblock_local {n w h : Nat} (hn : n = 8 ∨ n = 16) (simple : Bool) (sharpness column row : Nat) (hc : column < w) (hr : row < h) (mb : Filtered) :
-    Local (n * w) (n * h) (first n w (row * w + column + 1)) (filterMacroblock simple sharpness n (n * column) (n * row) mb) := by
+/-- The filter for a macroblock stays in its own samples and those in front of it, and doesn't look at more than four rows above it. -/
+theorem macroblock_from {n w h : Nat} (hn : n = 8 ∨ n = 16) (simple : Bool) (sharpness column row low : Nat) (hc : column < w) (hr : row < h)
+    (rows : if row = 0 then low = 0 else low + 4 ≤ n * row) (mb : Filtered) :
+    Local (n * w) (n * h) (fun x y => first n w (row * w + column + 1) x y ∧ low ≤ y) (filterMacroblock simple sharpness n (n * column) (n * row) mb) := by
   have pos : 0 < n := by omega
   have right : n * column + n ≤ n * w := by have := Nat.mul_le_mul_left n (show column + 1 ≤ w by omega); rwa [Nat.mul_add, Nat.mul_one] at this
   have below : n * row + n ≤ n * h := by have := Nat.mul_le_mul_left n (show row + 1 ≤ h by omega); rwa [Nat.mul_add, Nat.mul_one] at this
   -- Every sample up to the last one of this macroblock belongs to these.
-  have there (x y : Nat) (hx : x < n * column + n) (hy : y < n * row + n) : x < n * w ∧ y < n * h ∧ first n w (row * w + column + 1) x y := by
-    refine ⟨by omega, by omega, ?_⟩
+  have there (x y : Nat) (hx : x < n * column + n) (hy : y < n * row + n) (hl : n * row ≤ y + 4) : x < n * w ∧ y < n * h ∧ first n w (row * w + column + 1) x y ∧ low ≤ y := by
+    refine ⟨by omega, by omega, ?_, by
+      by_cases z : row = 0
+      · rw [if_pos z] at rows; omega
+      · rw [if_neg z] at rows; omega⟩
     have a : x / n < column + 1 := by rw [Nat.div_lt_iff_lt_mul pos, Nat.mul_comm]; rw [Nat.mul_add]; omega
     have b : y / n < row + 1 := by rw [Nat.div_lt_iff_lt_mul pos, Nat.mul_comm]; rw [Nat.mul_add]; omega
     unfold first
     have := Nat.mul_le_mul_right w (show y / n ≤ row by omega)
     omega
   have vertical (f : Segment → Segment) (k : Nat) (hk : k < n) (four : k % 4 = 0) (inner : 0 < k ∨ 0 < column) :
-      Local (n * w) (n * h) (first n w (row * w + column + 1)) (filterEdge f true (n * column + k) (n * row) n) :=
-    edge_local f true _ _ n fun i j hi hj => there _ _ (by simp only [ite_true]; omega) (by simp only [ite_true]; omega)
+      Local (n * w) (n * h) (fun x y => first n w (row * w + column + 1) x y ∧ low ≤ y) (filterEdge f true (n * column + k) (n * row) n) :=
+    edge_local f true _ _ n fun i j hi hj => there _ _ (by simp only [ite_true]; omega) (by simp only [ite_true]; omega) (by simp only [ite_true]; omega)
   have horizontal (f : Segment → Segment) (k : Nat) (hk : k < n) (four : k % 4 = 0) (inner : 0 < k ∨ 0 < row) :
-      Local (n * w) (n * h) (first n w (row * w + column + 1)) (filterEdge f false (n * column) (n * row + k) n) :=
-    edge_local f false _ _ n fun i j hi hj => there _ _ (by simp only [Bool.false_eq_true, ite_false]; omega) (by simp only [Bool.false_eq_true, ite_false]; omega)
+      Local (n * w) (n * h) (fun x y => first n w (row * w + column + 1) x y ∧ low ≤ y) (filterEdge f false (n * column) (n * row + k) n) :=
+    edge_local f false _ _ n fun i j hi hj => there _ _ (by simp only [Bool.false_eq_true, ite_false]; omega) (by simp only [Bool.false_eq_true, ite_false]; omega) (by simp only [Bool.false_eq_true, ite_false]; omega)
   have places : ∀ k ∈ (if mb.inner then (List.range (n / 4 - 1)).map fun k => 4 * (k + 1) else []), 0 < k ∧ k < n ∧ k % 4 = 0 := by
     intro k hk
     split at hk
@@ -195,6 +200,14 @@ theorem macroblock_local {n w h : Nat} (hn : n = 8 ∨ n = 16) (simple : Bool) (
       · exact .none
     · obtain ⟨a, b, c⟩ := places k hk
       exact horizontal _ k b c (.inl a)
+
+theorem macroblock_local {n w h : Nat} (hn : n = 8 ∨ n = 16) (simple : Bool) (sharpness column row : Nat) (hc : column < w) (hr : row < h) (mb : Filtered) :
+    Local (n * w) (n * h) (first n w (row * w + column + 1)) (filterMacroblock simple sharpness n (n * column) (n * row) mb) := by
+  have := macroblock_from (h := h) hn simple sharpness column row 0 hc hr (by
+    split
+    · rfl
+    · next some => have := Nat.mul_le_mul_left n (show 1 ≤ row by omega); omega) mb
+  simpa using this
 
 theorem steps {n w h : Nat} (hn : n = 8 ∨ n = 16) (simple : Bool) (sharpness : Nat) (samples : Nat → Nat → Nat) (l : List Filtered) :
     ∀ (k : Nat) (p q : Samples), k + l.length ≤ w * h → p.w = n * w → p.h = n * h → q.w = n * w → q.h = n * h → Agree (first n w k) p q →

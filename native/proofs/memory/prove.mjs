@@ -81,7 +81,7 @@
 //
 // A file that defines X_SAYS has a second program next to the code, which says what the results have
 // to be. There, promises have more in X_MEANS(...), and these functions are proven a second time. In
-// front of them, "Meaning: ..." has the options for that. "formula NAME..." is for functions with
+// front of them, "Meaning: ..." has the options for that. Two files can know different X_MEANS(). "formula NAME..." is for functions with
 // vectors or products: test/formulas.mjs proves what they promise in X_MEANS(), and the usual proof
 // is about the rest. --missing names them.
 //
@@ -244,13 +244,13 @@ function promiseAt({ file, line }) {
 
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
-    functions = new Map(); promises = new Map(); about = new Map(); chosen = new Map(); calls = new Map(); pointers = new Set(); #sources = new Map(); #options = new Map();
+    functions = new Map(); promises = new Map(); about = new Map(); chosen = new Map(); calls = new Map(); pointers = new Set(); #meant = new Set(); #sources = new Map(); #options = new Map();
     constructor(path) { this.path = path; this.title = relative(native, path); this.says = /^#define \w+_SAYS$/m.test(readFileSync(path, "utf8")); }
 
-    /** Whether this file has more promises for a function than others. A promise can also stand in a header. */
+    /** The words X_MEANS in which this file has more promises for a function than others, or nothing. A promise can also stand in a header. */
     means(name, place = this.functions.get(name)) {
-        const promise = this.promises.get(name);
-        return this.says && !!place && /\w_MEANS\(/.test(sourceAt(place) + (promise ? promiseAt(promise) : ""));
+        const promise = this.promises.get(name), text = this.says && place ? sourceAt(place) + (promise ? promiseAt(promise) : "") : "";
+        return [...new Set([...text.matchAll(/\b\w+_MEANS(?=\()/g)].map(([word]) => word))].filter(word => this.#meant.has(word)).sort().join(" ");
     }
 
     /** The file as the compiler sees it with these macros */
@@ -271,7 +271,14 @@ class Unit {
         const ours = file => inside(resolve(file), native) && (dirname(this.path) === here || !inside(resolve(file), here));
         const source = await this.preprocessed(), { functions, promised, idle } = source.used(ours), own = [...functions.keys()];
         if (idle.length) throw new Stop(`${this.title}: nobody calls ${idle.join(", ")}, so nothing proves the promise. Without "static", it gets a proof.`);
-        if (![...functions].some(([name, file]) => wanted(name, relative(native, resolve(file))))) return this;
+        // All functions of a file with a second program can be from other files.
+        if (![...functions].some(([name, file]) => wanted(name, relative(native, resolve(file))) || wanted(name, this.title))) return this;
+        // Files can follow different programs. Those that this one doesn't know are empty here.
+        if (this.says) {
+            // goto-cc doesn't list macros.
+            for (const [, word] of (await this.#compiled(["gcc", ...compile.slice(1), "-E", "-dM", this.path])).output.matchAll(/^#define (\w+_MEANS)\([^)]*\) \S/gm)) this.#meant.add(word);
+            if (!this.#meant.size) throw new Stop(`${this.title} has a second program, but no promises about it`);
+        }
         const program = async (kind, text) => {
             const out = join(compiled, `${slug(this.title)}-${kind}.goto`);
             writeFileSync(`${out}.i`, text);

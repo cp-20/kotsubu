@@ -106,7 +106,7 @@ PROMISE(
 	VP8_MEANS(
 		gives(VP8_OTHERS(blocks) == before(VP8_OTHERS(blocks)) && (levels)[any_place & 15] == 0)
 		gives((blocks)[((unsigned) any_block - 1) & 15][0] == 0 || (returned >> 2 * (((unsigned) any_block - 1) & 15) & 3))
-		gives((returned & 0xaaaaaaaaull) == 0)
+		gives((returned & 0xaaaaaaaaull) == 0 && (returned != 0) == said_second.any)
 		writes(said_second)
 		gives(said_second.calls == before(said_second.calls) + (before(said_second.calls) < 2) && said_second.level == before((levels)[any_place & 15]))
 		gives(said_second.step == steps[(any_place & 15) > 0] && said_second.first == (blocks)[((unsigned) any_block - 1) & 15][0])
@@ -215,16 +215,18 @@ draw_large(Blocks *to, Changes *c, int changed, int mode, const Border *above, c
 PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
 	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
-	writes(bytes(to->y, sizeof(to->y)), bytes(c->y, sizeof(c->y)))
+	writes(*to, *c)
 	VP8_MEANS(
 		gives(VP8_IN_Y(c) == (changed ? 0 : before(VP8_IN_Y(c))) && VP8_FIRST_OF_Y(c) == (changed ? 0 : before(VP8_FIRST_OF_Y(c))))
-		writes(said_large)
-		gives(VP8_LARGE_IS(said_large, mode, has_above, has_left, changed != 0, above->y[any_place & 15], left->y[any_place & 15], corner->y,
-			before(VP8_IN_Y(c)), VP8_LANE_AT(to->y[VP8_SMALL_BLOCK], any_place)))
+		gives(VP8_IN_COLOR(c) == before(VP8_IN_COLOR(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
+	)
+	VP8_SAMPLES_MEANS(
+		needs(VP8_GETS_SIDES(above, left, corner) && VP8_GETS_EDGES(has_above, has_left))
+		needs(VP8_GETS_MODE(mode == said_mode.brightness && changed == (said_mode.parts & 1)))
+		gives(c->parts == before(c->parts))
 	)
 )
 {
-	vp8_says_large(c, changed, mode, above, left, corner, has_above, has_left);
 	const vec a = wasm_v128_load(above->y), b = wasm_v128_load(left->y);
 	vec sum = sum_sides(a, b, has_above, has_left);
 	sum = wasm_i32x4_add(sum, swap_halves(sum));
@@ -235,7 +237,6 @@ PROMISE(
 		const vec v = predicted(&p, i & 3, i >> 2);
 		to->y[i] = changed ? change_block(v, c->y[i]) : v;
 	}
-	vp8_says_large_end(to);
 }
 
 /* Draw both colors. */
@@ -244,16 +245,19 @@ draw_colors(Blocks *to, Changes *c, int changed, int mode, const Border *above, 
 PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
 	needs(object(corner, sizeof(Corner)) && has_above >= 0 && has_above <= 1 && has_left >= 0 && has_left <= 1)
-	writes(bytes(to->color, sizeof(to->color)), bytes(c->color, sizeof(c->color)))
+	writes(*to, *c)
 	VP8_MEANS(
 		gives(VP8_IN_COLOR(c) == (changed ? 0 : before(VP8_IN_COLOR(c))))
-		writes(said_colors)
-		gives(VP8_LARGE_IS(said_colors, mode, has_above, has_left, changed != 0, above->color[any_place & 15], left->color[any_place & 15], VP8_COLOR_CORNER(corner),
-			before(VP8_IN_COLOR(c)), VP8_LANE_AT(to->color[VP8_COLOR_BLOCK], any_place)))
+		gives(VP8_IN_Y(c) == before(VP8_IN_Y(c)) && VP8_FIRST_OF_Y(c) == before(VP8_FIRST_OF_Y(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
+	)
+	VP8_SAMPLES_MEANS(
+		needs(VP8_GETS_SIDES(above, left, corner) && VP8_GETS_EDGES(has_above, has_left))
+		needs(VP8_GETS_MODE(mode == said_mode.color && changed == said_mode.parts >> 1))
+		gives(c->parts == before(c->parts))
+		gives(any_plane != 0 || VP8_WATCHED(to, VP8_IS_BEFORE))
 	)
 )
 {
-	vp8_says_colors(c, changed, mode, above, left, corner, has_above, has_left);
 	const vec a = wasm_v128_load(above->color), b = wasm_v128_load(left->color);
 	const vec half = sum_sides(a, b, has_above, has_left), sum = wasm_i32x4_add(half, wasm_i32x4_shuffle(half, half, 1, 0, 3, 2));
 	const int sides = has_above + has_left;
@@ -267,12 +271,17 @@ PROMISE(
 		const vec block = predicted(&p, first + (i & 1), first + (i >> 1 & 1));
 		to->color[i] = changed ? change_block(block, c->color[i]) : block;
 	}
-	vp8_says_colors_end(to);
 }
 
 /* ---- Small predictions ---- */
 
-INLINE vec
+/* As for EDGE in smooth.h: the proofs of the compiled code can only tell which samples each block looks
+ * at if this is a function of its own. */
+#ifndef SMALL_BLOCK
+#define SMALL_BLOCK INLINE
+#endif
+
+SMALL_BLOCK vec
 draw_block(vec edge, int number, int16_t change[16])
 {
 	const int mode = number & 15;
@@ -285,18 +294,23 @@ draw_block(vec edge, int number, int16_t change[16])
 #define SMALL_MODES(modes) every(i, 16, (modes)[i] < 16)
 
 /* Draw the brightness with a prediction for each block. right has the next four
- * samples of the row above. All rows of blocks use these. Meaning: values no-tables */
+ * samples of the row above. All rows of blocks use these. Meaning: values; no-tables */
 STEP void
 draw_small(Blocks *to, Changes *c, const uint8_t modes[16], const Border *above, const uint8_t right[4], const Border *left, const Corner *corner)
 PROMISE(
 	needs(object(to, sizeof(Blocks)) && object(c, sizeof(Changes)) && object(above, sizeof(Border)) && object(left, sizeof(Border)))
 	needs(object(corner, sizeof(Corner)) && object(modes, 16) && object(right, 4))
-	writes(bytes(to->y, sizeof(to->y)), bytes(c->y, sizeof(c->y)))
+	writes(*to, *c)
 	VP8_MEANS(
-		gives(VP8_IN_Y(c) == 0 && VP8_FIRST_OF_Y(c) == 0)
+		gives(VP8_IN_Y(c) == 0 && VP8_FIRST_OF_Y(c) == 0 && VP8_IN_COLOR(c) == before(VP8_IN_COLOR(c)) && VP8_IN_SECOND(c) == before(VP8_IN_SECOND(c)))
 		writes(VP8_SAID_SMALL)
 		gives(!VP8_IN(1, 17) || (said_small.calls == 1 && said_small.mode == (modes[VP8_SMALL_BLOCK] & 15) && said_small.change == before(VP8_IN_Y(c))))
-		gives(!VP8_IN(1, 17) || (said_small.sample == VP8_LANE_AT(to->y[VP8_SMALL_BLOCK], any_place) && said_small.edge == VP8_SMALL_EDGE(VP8_NOW, to, above, right, left, corner)))
+		gives(!VP8_IN(1, 17) || (said_small.sample == VP8_LANE_AT(to->y[VP8_SMALL_BLOCK], any_place) && said_small.edge == VP8_SMALL_EDGE(to, above, right, left, corner)))
+	)
+	VP8_SAMPLES_MEANS(
+		needs(VP8_GETS_SIDES(above, left, corner) && VP8_GETS_RIGHT(right))
+		needs(VP8_GETS_MODE(said_mode.brightness == VP8_SMALL && modes[VP8_K] == said_mode.small))
+		gives(c->parts == before(c->parts))
 	)
 )
 {
@@ -333,13 +347,13 @@ last_column(vec a, vec b, vec c, vec d)
 }
 
 /* Keep the last rows and columns for the macroblocks below and on the right.
- * Meaning: values no-tables */
+ * Meaning: values */
 INLINE void
 keep_sides(const Blocks *b, Border *above, Border *left, Corner *corner)
 PROMISE(
 	needs(object(b, sizeof(Blocks)) && object(above, sizeof(Border)) && object(left, sizeof(Border)) && object(corner, sizeof(Corner)))
 	writes(*above, *left, *corner)
-	VP8_MEANS(gives(VP8_KEEPS_SIDES(before, b, above, left, corner)))
+	VP8_SAMPLES_MEANS(gives(VP8_KEEPS_SIDES(b, above, left, corner)))
 )
 {
 	const vec *const y = b->y, *const c = b->color;

@@ -78,7 +78,6 @@ const tested = {
     'tiff-rows.c': 'packbits_rows',
   }],
   vp8: ['The planes that libwebp reads, for random files with everything that VP8 has', {
-    'vp8/draw.h': 'draw_block draw_small',
     'vp8/tokens.h': 'level_tables read_quickly',
   }],
   'vp8l-reader': ['The pixels that the decoder of libwebp reads, from random files with everything that the format has', {
