@@ -114,6 +114,8 @@
 - TIFF files with the old kind of JPEG data (compression 6) could be distorted if
   their tiles are wider than the picture. Several columns of tiles were refused.
   They convert now.
+- JPEG files with a color profile between their scans and another one behind the last of
+  them kept the second one. The first one counts.
 
 ## 0.3.0
 

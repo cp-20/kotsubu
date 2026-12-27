@@ -308,7 +308,10 @@ async function testLosslessArithmetic() {
 
 async function testMetadata() {
     const plain = Array(3).fill([1, 1]), file = fixedFile(fixedPicture(plain), 0, together), scans = fixedFile(fixedPicture(plain), 0, apart(3));
-    const { icc: profile } = await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).withIccProfile("srgb").png().toBuffer().then(png => sharp(png).metadata());
+    const [profile, another] = await each(["srgb", "p3"], async name => {
+        const png = await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).withIccProfile(name).png().toBuffer();
+        return (await sharp(png).metadata()).icc;
+    });
     const part = (...options) => icc(profile, ...options), xmp = segment(0xe1, "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>");
     // The file, its orientation, and its profile
     const cases = [
@@ -333,7 +336,12 @@ async function testMetadata() {
         [behind(scans, 0xda, bytes(exif(6), part([1], 1))), 1, profile],
         [behind(scans, 0xda, part([1, 2], 2)), 1],
         [behind(behind(scans, 0xd8, part([1], 2)), 0xda, part([2], 2)), 1],
-        [behind(scans, 0xda, part([1], 1), 2), 1]);
+        [behind(scans, 0xda, part([1], 1), 2), 1],
+        // Those behind the last scan change nothing, and between scans there can only be one.
+        [behind(behind(scans, 0xda, part([1], 1)), 0xda, icc(another, [1], 1), 2), 1, profile],
+        [behind(behind(scans, 0xda, part([1], 1), 1), 0xda, icc(another, [1], 1), 2), 1, profile],
+        [behind(behind(scans, 0xd8, part([1], 1)), 0xda, icc(another, [1], 1), 2), 1, profile],
+        [behind(behind(scans, 0xda, part([1], 1)), 0xda, icc(another, [1], 1), 1), 1]);
     const files = cases.map(([file]) => file), movies = await defined(files), profileOf = async file => (await sharp(Buffer.from((await convert(file, { format: "webp", quality: 100 })).data)).metadata()).icc;
     const kept = await each(files, profileOf);
     cases.forEach(([, orientation, want], i) => {

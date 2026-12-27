@@ -3581,8 +3581,10 @@ PROMISE(
 		if (transform)
 			adobe = transform;
 		if (marker == 0xe2 && has_jpeg_profile(p, length)) {
+			/* Others can follow behind the last scan. */
+			if (!profiles)
+				profile = at;
 			profiles += profiles < 2;
-			profile = at;
 		}
 		at += 4 + length;
 		if (marker != 0xda || length < 6)
