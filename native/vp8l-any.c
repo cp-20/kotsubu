@@ -1786,6 +1786,14 @@ enum {
 	/* Work is counted in pixels that are compared to find the end of a copy. More
 	 * than this for each pixel of the picture isn't worth it. */
 	COMPARED = 64,
+	/* A run, and a copy that begins behind it: is that one copy from the same
+	 * place? This has a limit of its own for each pixel of a block, because it
+	 * must not take the work from the other places. Looking at one counts too, and
+	 * it is a little dearer than it seems: new distances make all others longer. */
+	JOIN_RUN = 4,
+	JOINED = 4,
+	JOIN_TRY = 32,
+	JOIN_COST = 32,            /* sixteenths of a bit */
 	/* The same for indices, where trying a copy and an index by itself count,
 	 * too. The most for a picture takes about 2.5 ms on an EPYC 9V74. */
 	TRY = 96,
@@ -2109,17 +2117,18 @@ PROMISE(
 	 * And a later one with the same end is only of interest behind a copy.
 	 * If several distances take turns, their ends are forgotten, and pixels are
 	 * compared again and again. That is rare, so there only is a limit. */
-	uint32_t same = 0, longer = 0;
-	unsigned same_end = 0, longer_end = 0, near_end[7] = { 0 }, left_over = *may_compare, tries = 0;
+	uint32_t same = 0, longer = 0, joined = 0;
+	unsigned same_end = 0, longer_end = 0, joined_end = 0, may_join = JOINED * m + LENGTH_MAX, near_end[7] = { 0 }, left_over = *may_compare, tries = 0;
 	const int near_places = !cached && effort >= ALL_PLACES && w > SLANTED, long_places = !cached && effort >= LONG_PLACES;
 	int64_t least = INT64_MAX;
 	cost[0] = 0;
 	for (unsigned at = 0; at < m; at++)
 	LOOP(
-		writes(at, farthest, goal, least, left_over, tries, same, same_end, longer, longer_end, whole(near_end), bytes(ways->longs, sizeof(ways->longs)), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
+		writes(at, farthest, goal, least, left_over, tries, same, same_end, longer, longer_end, joined, joined_end, may_join, whole(near_end), bytes(ways->longs, sizeof(ways->longs)), bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)))
 		keeps(at <= m && farthest <= BLOCK + LENGTH_MAX && goal >= m && goal <= BLOCK + LENGTH_MAX)
 		keeps(same_end <= n - start && same_end <= BLOCK + LENGTH_MAX)
 		keeps(longer_end <= n - start && longer_end <= BLOCK + LENGTH_MAX)
+		keeps(joined_end <= n - start && joined_end <= BLOCK + LENGTH_MAX)
 		keeps(every(k_, 7, near_end[k_] <= n - start && near_end[k_] <= BLOCK + LENGTH_MAX))
 		lessens(m - at)
 	)
@@ -2174,6 +2183,21 @@ PROMISE(
 		if (run >= 2)
 			COPY_TO(run, any_at(&cost_of[a >= l ? FARS : FARS + 1]), a >= l ? w : 1);
 		const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX;
+		if (!cached && run >= JOIN_RUN && at + run < m) {
+			const uint32_t distance = any_at(&candidate[at + run]) & (BEGINS - 1);
+			if (distance > 1 && distance != w && distance <= i) {
+				const int known_end = distance == joined && at + run < joined_end;
+				int longer_than_run = known_end && arrived;
+				if (!known_end && may_join >= LENGTH_MAX + JOIN_TRY && v == any_at(&values[i - distance]) && any_at(&values[i + run]) == any_at(&values[i + run - distance])) {
+					const unsigned equal = equal_pixels(values, i, i - distance, most);
+					may_join -= equal + JOIN_TRY;
+					joined = distance, joined_end = at + equal;
+					longer_than_run = equal > run;
+				}
+				if (longer_than_run)
+					COPY_TO(joined_end - at, far_cost(ways, distance_code(distance, w)) + JOIN_COST, distance);
+			}
+		}
 		if (near_places && run < NEAR_RUN && i > 2 * w + 2) {
 			tries++;
 			for (unsigned places = find_near(values, i, w); places; places &= places - 1)

@@ -52,6 +52,7 @@ export default [
     ["the codeword of the watched symbol is missing", "deflate-blocks.c", "codes_from", "watch->index++;\n\t\t)\n\t}", "watch->index++;\n\t\t)\n\t}\n\tif (writer_symbol >= 0 && writer_symbol < count) codes[writer_symbol] = watch->word = 0;", value],
     ["the quick search of a block goes on behind it", "vp8l-any.c", "find_some_copies", "const size_t end = stop - i < CHUNK ? stop : i + CHUNK;", "const size_t end = i + CHUNK;", calls("find_copies")],
     ["the quick search of a block can stop where it began", "vp8l-any.c", "find_some_copies", "while (i < stop && room - all >= NEED)", "while (i < stop && room - all >= 2 * NEED)", value],
+    ["what follows a run is looked up behind its block", "vp8l-any.c", "cheapest_way", "if (!cached && run >= JOIN_RUN && at + run < m) {", "if (!cached && run >= JOIN_RUN) {", "pointer outside object bounds"],
     ["a block without any effort is searched carefully", "vp8l-any.c", "find_cheapest_copies", "if (effort == QUICK) {", "if (effort == QUICK && !work->quick) {", calls("note_work")],
     ["the look at steady differences goes on behind the last row", "vp8l-any.c", "is_steady", "y < h && at <= reach - w &&", "y < h &&", value],
     ["the third way is compared with the first one", "vp8l-any.c", "write_steady", "if (keep_smaller(out, start, best, failed, third) || close)", "if (keep_smaller(out, start, one, failed, third) || close)", calls("keep_smaller")],
