@@ -648,11 +648,38 @@ PROMISE(
 	return status;
 }
 
-/* Whether frames can be lossless, or have to be possible with little memory */
+/* The entries of the table that all frames share, or as many as possible if there is none. Many programs fill it up with the same
+ * color to a power of two. Only one of these counts. */
+static int
+shared_colors(const Image *img)
+PROMISE(
+	needs(object(img, sizeof(Image)) && GIF_FILE(img))
+	writes()
+	gives(returned >= 1 && returned <= GIF_PALETTE)
+)
+{
+	const uint8_t *const file = img->src;
+	if (img->len < 13 || !(file[10] & 128))
+		return GIF_PALETTE;
+	int n = 2 << (file[10] & 7);
+	if (img->len < 13 + 3 * (size_t) n)
+		return GIF_PALETTE;
+	while (n > 1 && !memcmp(file + 13 + 3 * (n - 1), file + 13 + 3 * (n - 2), 3))
+	LOOP(writes(n) keeps(n >= 1 && n <= GIF_PALETTE && 13 + 3 * (size_t) n <= img->len) lessens(n))
+		n--;
+	return n;
+}
+
+/* Whether frames have to be possible with little memory, or can be lossless. With few colors, that is often much smaller, but
+ * a reduction mixes them. For all others, planes are faster. */
 static int
 needs_pixels(const Image *img, const Settings *config)
 {
-	return img->careful || img->target == PNG_OUT || config->lossless || config->quality >= 90;
+	if (img->careful || img->target == PNG_OUT || config->lossless || config->quality >= 90)
+		return 1;
+	const int resized = img->width != img->source_w || img->height != img->source_h;
+	/* 16 or 64 colors, one for transparent pixels, and one that fills the table up */
+	return shared_colors(img) <= (resized ? 18 : 66);
 }
 
 /* ---- Stills ---- */

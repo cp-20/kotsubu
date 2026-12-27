@@ -180,8 +180,8 @@ function expected({ w, h, pixels }) {
 // A cut between stripes must not replace a neighbor with the color of the edge.
 const { some, one } = chance(9043);
 let mixed = 0;
-for (let trial = 0; trial < 16; trial++) {
-    const w = 76 + some(7), h = 65 + some(7), quality = trial < 8 ? 89 : 95;
+for (let trial = 0; trial < 24; trial++) {
+    const w = 76 + some(7), h = 65 + some(7), quality = trial < 8 || trial > 15 ? 89 : 95, colorful = trial < 16;
     const stripe = trial % 2 ? (trial & 4 ? 4 : 2) : 0;
     const frames = many(9, k => {
         const pixels = Buffer.alloc(4 * w * h), side = one([1, 2, 15, 16, 17, 24]);
@@ -194,9 +194,9 @@ for (let trial = 0; trial < 16; trial++) {
                 const across = trial & 2 ? x : y;
                 const background = stripe ? (across & stripe ? [235, 180, 50] : [25, 90, 204]) : [128, 128, 128];
                 const rgb = k % 3 !== 2 && (square || corner) ? color : background;
-                // At Q95 the GIF reader passes pixels instead of planes. Keep
-                // enough colors for the encoder to use VP8 then too.
-                pixels.set(quality === 95 && !y ? [60 + x, 60 + x, 60 + x, 255] : [...rgb, 255], 4 * (y * w + x));
+                // The GIF reader passes planes at Q89 if there are more than 64 colors, and otherwise
+                // pixels. At Q95, the encoder only uses VP8 for so many.
+                pixels.set(colorful && !y ? [60 + x, 60 + x, 60 + x, 255] : [...rgb, 255], 4 * (y * w + x));
             }
         return { w, h, x: 0, y: 0, pixels, delay: 1, unit: 10, gone: 0, blend: 0 };
     });
@@ -210,7 +210,7 @@ for (let trial = 0; trial < 16; trial++) {
         const [shown] = await bySharp([data]);
         assert.deepEqual([shown.w, shown.h, shown.screens.length], [w, h, frames.length]);
         const kinds = webpFrames(Buffer.from(data), w, h).map(f => f.lossy);
-        assert(quality === 95 || kind !== "GIF" || kinds.every(Boolean));
+        assert(kind !== "GIF" || quality === 95 || kinds.every(Boolean) === colorful);
         mixed += kinds.includes(true) && kinds.includes(false);
         shown.screens.forEach((screen, k) => {
             let peak = 0, at;

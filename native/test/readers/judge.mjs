@@ -357,7 +357,7 @@ const checks = [], found = [];   // the name of a job, its text, and what should
 // Small animations of 500 ms for each screen, whose pixels at x,y are at(x, y, k)
 const small = (w, h, n, at, quality, { kind = "png", width } = {}) => complete({ kind, options: { format: "webp", quality, width }, m: { w, h, plays: 0, frames: Array.from({ length: n }, (_, k) =>
     ({ x: 0, y: 0, w, h, delay: 1, unit: 2, gone: 0, blend: 0, pixels: Buffer.from(Array.from({ length: w * h }, (_, i) => at(i % w, Math.floor(i / w), k)).flat()) })) } });
-// Changes that everybody sees although the mean stays the same, after a white screen. Red and green of the same brightness change places,
+// Changes that everybody sees although the mean stays the same, after another screen. Red and green of the same brightness change places,
 // and every other pixel can be faint, or they do so slowly. Or random colors of the same brightness change places in 2 × 2 pixels. In others, one pixel is
 // alone between transparent ones, or a gray area gets stripes. The definition has to refuse a result that keeps the screen `held` from there on.
 const swapped = alpha => (x, y, k) => !k ? [255, 255, 255, 255] : [...(x + k) % 2 ? [255, 0, 0] : [0, 130, 0], x % 2 ? alpha : 255];
@@ -374,7 +374,8 @@ const exchanged = alphas => {
     return (x, y, k) => !k ? [255, 255, 255, 255] : [...colors[4 * (8 * (y >> 1) + (x >> 1)) % 32 + ((x & 1) + 2 * (y & 1) + k & 3)], alphas[(x + 2 * y) % alphas.length]];
 };
 const alone = color => (x, y, k) => x || y ? [0, 0, 0, 0] : [...k ? color : [100, 100, 100], 255];
-const striped = size => (x, y, k) => Array(4).fill(255).fill(!k ? 255 : k < 2 ? 128 : Math.floor(x / size) % 2 ? 135 : 121, 0, 3);
+// The first screen has so many grays that the GIF file isn't read as pixels.
+const striped = size => (x, y, k) => Array(4).fill(255).fill(!k ? 200 + x + 3 * y : k < 2 ? 128 : Math.floor(x / size) % 2 ? 135 : 121, 0, 3);
 const visible = [...[1, 16, 128, 255].flatMap(alpha => [80, 90, 99].map(quality => [`red and green with alpha ${alpha}`, 8, 3, 1, quality, swapped(alpha)])),
     ...[80, 90, 99].map(quality => ["red and green, slowly", 8, 65, 1, quality, slowly]),
     ...[[255], [255, 128, 1], [0, 255, 0, 0, 255]].flatMap(alphas => [50, 80, 90].map(quality => [`random colors with alpha ${alphas}`, 16, 3, 1, quality, exchanged(alphas)])),

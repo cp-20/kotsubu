@@ -282,8 +282,15 @@ const stills = {
 const writers = (movie, pictures) => ({ webp: movie, png: movie, avif: pictures });
 const gifs = writers(plans.gifMovie, plans.gifPictures), webps = writers(plans.webpMovie, plans.webpPictures);
 const pngs = writers(plans.apngMovie, plans.apngPictures);
+// The same GIF file with a table of 256 different colors, so its frames are only read as pixels at a high quality.
+function colorful(file) {
+    const table = Buffer.from(Array.from({ length: 256 }, (_, i) => [i, 255 - i, 128]).flat()), end = 13 + (6 << (file[10] & 7));
+    file.copy(table, 0, 13, end);
+    return Buffer.concat([file.subarray(0, 10), Buffer.from([file[10] | 7]), file.subarray(11, 13), table, file.subarray(end)]);
+}
 const movies = {
     slides: [(w, h) => flat.movie(w, h, 3), gifs],
+    colorfulSlides: [(w, h) => colorful(flat.movie(w, h, 3)), gifs],
     restored: [(w, h) => flat.movie(w, h, 3, 3), gifs],
     growing: [(w, h) => growing(w, h, 6), gifs],
     frames: [(w, h) => flat.animated(w, h, 3), webps],
@@ -493,7 +500,7 @@ export const exact = [
     ["tiffLuv", 1200, 1000, { width: 1100 }, 4.4, 10.3],
     ["pixels", 1200, 1000, { width: 1100, format: "rgba" }, 8.9, 8.9],
     ["slides", 1200, 1000, {}, 19.1, 13.6],
-    ["slides", 1200, 1000, { width: 1000, quality: 80 }, 22.5, 4.4],
+    ["colorfulSlides", 1200, 1000, { width: 1000, quality: 80 }, 22.5, 4.4],
     ["slides", 1200, 1000, { width: 1000, quality: 100 }, 29.2, 16.7],
     ["slides", 1200, 1000, { width: 700, format: "png" }, 21, 8.5],
     ["restored", 1200, 1000, { width: 1000 }, 27.3, 15.5],

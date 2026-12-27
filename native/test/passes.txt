@@ -332,6 +332,7 @@ gif.c
     indices_have_runs: 65536
     scan_data: 1 bytes + 65536
     scan_gif: 2 bytes + 65536
+    shared_colors: 65536
 jpeg-bits.h
     ac_entries 1: 4 bytes + 32 pixels + 65536
     ac_entries 2: 8 bytes + 4 pixels + 65536

@@ -31,6 +31,7 @@ function paint(w, h, field, i = 0) {
 
 const square = n => [Math.round(Math.sqrt(n)), Math.round(Math.sqrt(n))];
 const shapes = [["pixels", square, [1 << 16, 1 << 18, MOST_PIXELS]], ["width", n => [n, 1], [2048, 8192, MOST_SIDE]], ["height", n => [1, n], [2048, 8192, MOST_SIDE]]];
+const movieShapes = [["pixels", square, [1 << 14, 1 << 18, MOST_PIXELS / 3]], ["width", n => [n, 32], [512, 2048, MOST_SIDE]], ["height", n => [32, n], [512, 2048, MOST_SIDE]]];
 // The scans of a JPEG file depend on the quality, see choose_script() in jpeg-writer.c.
 const writers = [["webp", 80], ["webp", 100], ["png", 100], ...["jpeg", "baseline-jpeg"].flatMap(to => [80, 90, 100].map(quality => [to, quality]))], movieWriters = writers.slice(0, 3);
 const savers = {
@@ -87,9 +88,17 @@ export async function* stretches(v) {
                 return { data: make({ w, h, plays: 0, shared: true, frames: parts.map((part, i) => ({ ...part, pixels: paint(part.w, part.h, fields[field], i), delay: 2, unit: 100, gone: 0, blend: 0 })) }), parts, width: reduce(w) };
             },
         };
+    // GIF files with runs and too many colors for lossless frames, see needs_pixels() in gif.c
+    for (const [quantity, sides, sizes] of movieShapes) for (const [size, reduce] of reductions) yield {
+        name: `the ${quantity} of a GIF movie with runs of 250 colors${size}`, from: "gif", to: "webp", options: { quality: 80 }, sizes, make: n => {
+            const [w, h] = sides(n), parts = many(2, () => ({ x: 0, y: 0, w, h }));
+            const pixels = i => paint(w, h, (x, y) => color((x >> 3) + 7 * (y >> 3) + i, 250));
+            return { data: gifFile({ w, h, plays: 0, shared: true, frames: parts.map((part, i) => ({ ...part, pixels: pixels(i), delay: 2, unit: 100, gone: 0, blend: 0 })) }), parts, width: reduce(w) };
+        },
+    };
     // Files of all kinds
     const [stills, movies] = await addNoise(() => v, []);
-    for (const kind of [...stills, ...movies]) for (const [quantity, sides, sizes] of [["pixels", square, [1 << 14, 1 << 18, MOST_PIXELS / 3]], ["width", n => [n, 32], [512, 2048, MOST_SIDE]], ["height", n => [32, n], [512, 2048, MOST_SIDE]]]) {
+    for (const kind of [...stills, ...movies]) for (const [quantity, sides, sizes] of movieShapes) {
         await addNoise(() => v, sizes.slice(0, 2).map(n => [kind, ...sides(n)]));
         for (const [to, quality] of movies.includes(kind) ? movieWriters : [["rgba", 90], ["webp", 80]]) for (const [size, reduce] of reductions) yield { name: `the ${quantity} of ${kind}${size}`, to, options: { quality }, sizes, make: n => {
             const [w, h] = sides(n);
