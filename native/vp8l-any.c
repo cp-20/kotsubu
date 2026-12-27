@@ -3821,7 +3821,11 @@ PROMISE(
 	if (s->count > 1) {
 		put(b, TILE_BITS - 2, 3);
 		spill(b);
-		write_group_image(b, s->tiles, s->all, s->across);
+		/* The groups of a photo without flat parts have hardly any runs. */
+		if (s->calm)
+			write_group_image(b, s->tiles, s->all, s->across);
+		else
+			write_image(b, s->tiles, s->all, 1);
 	}
 	spill(b);
 	size_t bits = s->calm ? write_item_codes(b, c->t.uses, CACHE_BITS, c->table) : 0;
