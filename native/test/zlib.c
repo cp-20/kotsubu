@@ -214,6 +214,7 @@ decode(Decoder *d)
 	if (d->window && some(2) && d->next + 1 + d->window < stop)
 		stop = d->next + 1 + some(d->window);
 	const size_t start = d->next;
+	d->z->follows = d->at < d->end && some(2);
 	d->status = zlib_read(d->z, d->part, d->size, d->buffer, &d->next, stop);
 	if (d->z == owner && d->z->state == CODES && !some(10))
 		check_tokens();

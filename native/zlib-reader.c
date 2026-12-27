@@ -2587,6 +2587,9 @@ PROMISE(
 		return GOES_ON;
 	}
 	const size_t have = z->end - z->at;
+	/* The fast loop needs some bytes behind each symbol. The next part has them. */
+	if (z->follows && z->place != ZLIB_START_KEPT && have < (z->state == CODES ? ZLIB_STEP : z->state == BLOCK ? ZLIB_HEAD : 0))
+		return ZLIB_MORE;
 	zlib_says_from(z->at);
 	switch (z->state) {
 	case HEAD:

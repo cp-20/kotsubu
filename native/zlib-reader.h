@@ -47,6 +47,7 @@ typedef struct {
 	enum { ZLIB_ALL_KEPT, ZLIB_START_KEPT, ZLIB_IN_PART } place;
 	size_t seam, size;             /* the size of the part */
 	int waits;                     /* for the next part */
+	int follows;                   /* The caller knows that there is a next part. This is only for speed. */
 	int state;
 	/* The current block: is it the last one, how many bytes are left if it
 	 * isn't compressed, and the bits of all codewords */

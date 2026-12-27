@@ -3072,6 +3072,7 @@ PROMISE(
 		if (n > CHUNK_LIMIT)
 			return 422;
 		if (type == IDAT) {
+			r->z->follows = n + EMPTY_CHUNK <= have && chunk_type(chunk + n + EMPTY_CHUNK) == IDAT;
 			const int status = read_pixels(r, chunk + 8, size);
 			if (status)
 				return status;
