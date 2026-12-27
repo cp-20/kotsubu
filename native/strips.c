@@ -487,9 +487,25 @@ PROMISE(
 )
 {
 	vec blue = start, green = start, red = start;
-	for (int k = 0; k < pairs; k++)
-	COUNTS(k, pairs, blue, green, red)
+	int k = 0;
+	/* V8 checks each load, so load two pairs at once: blue and green, red and blue, green and red */
+	for (; k + 2 <= pairs; k += 2)
+	LOOP(writes(k, blue, green, red) keeps(k >= 0 && k <= pairs && k % 2 == 0) lessens(pairs - k))
 	{
+		const vec both = wasm_v128_load(weights + k), one = wasm_i32x4_shuffle(both, both, 1, 1, 1, 1), two = wasm_i32x4_shuffle(both, both, 3, 3, 3, 3);
+		const vec first = wasm_v128_load(p + 24 * k), second = wasm_v128_load(p + 24 * k + 16), third = wasm_v128_load(p + 24 * k + 32);
+#define ADD(sum, half, bytes, weight) sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(wasm_u16x8_extend_##half##_u8x16(bytes), weight))
+		ADD(blue, low, first, one);
+		ADD(green, high, first, one);
+		ADD(red, low, second, one);
+		SUMS_IN_ORDER(red, green, blue);
+		ADD(blue, high, second, two);
+		ADD(green, low, third, two);
+		ADD(red, high, third, two);
+#undef ADD
+		SUMS_IN_ORDER(red, green, blue);
+	}
+	if (k < pairs) {
 		const vec weight = wasm_v128_load32_splat(weights[k].weight);
 		red = wasm_i32x4_add(red, wasm_i32x4_dot_i16x8(wasm_u16x8_load8x8(p + 24 * k + 16), weight));
 		green = wasm_i32x4_add(green, wasm_i32x4_dot_i16x8(wasm_u16x8_load8x8(p + 24 * k + 8), weight));
