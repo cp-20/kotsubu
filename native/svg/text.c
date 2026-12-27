@@ -835,7 +835,7 @@ PROMISE(needs(object(l, sizeof(Letter))) writes(*l))
 /* A child with its own textLength keeps that width. It counts as one
  * letter when spreading the remaining space over the gaps. */
 static void
-fit_letters(const Words *w, TextLength fit)
+fit_letters(const Words *w, TextLength fit, int vertical)
 PROMISE(needs(WORDS(w)) writes(whole(w->letters)))
 {
 	Letter *const letters = w->letters;
@@ -849,6 +849,9 @@ PROMISE(needs(WORDS(w)) writes(whole(w->letters)))
 	LOOP(writes(i, width, fixed, parts) keeps(i >= from && i <= to && parts >= 0 && parts <= i) lessens(to - i))
 	{
 		const Letter *l = &letters[i];
+		/* What moves a letter away from the one before is a part of the length. */
+		if (i > from && !(l->flags & LETTER_STARTS))
+			fixed += vertical ? l->dy : l->dx;
 		if (l->flags & LETTER_FITTED) {
 			const int last = (l->flags & LETTER_LAST) != 0;
 			fixed += l->advance - (last ? l->spare : 0);
@@ -1197,7 +1200,7 @@ PROMISE(
 	}
 	for (int i = 0; i < w->lengths_count; i++)
 	COUNTS(i, w->lengths_count, whole(w->letters))
-		fit_letters(w, w->lengths[i]);
+		fit_letters(w, w->lengths[i], here->style->all.vertical);
 	for (int from = 0, to; from < w->count; from = to)
 	LOOP(writes(from, to, at, whole(w->letters), s->work, s->status, heap) keeps(from >= 0 && from <= w->count) lessens(w->count - from))
 	{

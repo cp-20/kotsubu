@@ -1186,6 +1186,19 @@ static const char *const same[][2] = {
 		"<text y='25' textLength='12' lengthAdjust='spacingAndGlyphs'>A</text>"
 		"<text x='12' y='25' textLength='12' lengthAdjust='spacingAndGlyphs' font-kerning='none'>AA</text>"
 		"<text x='24' y='25' textLength='12' lengthAdjust='spacingAndGlyphs'>A</text>" },
+	/* Distances between letters are a part of it, but not the one in front of the first letter. */
+	{ "<text y='25' textLength='36' font-kerning='none'>A<tspan dx='9'>A</tspan></text>", "<text y='25' textLength='36' font-kerning='none'>AA</text>" },
+	{ "<text y='25' textLength='36' font-kerning='none' dx='4 -5'>AA</text>", "<text x='4' y='25' textLength='36' font-kerning='none'>AA</text>" },
+	{ "<text x='20' y='2' textLength='36' font-kerning='none' writing-mode='tb'>A<tspan dy='9'>A</tspan></text>",
+		"<text x='20' y='2' textLength='36' font-kerning='none' writing-mode='tb'>AA</text>" },
+	{ "<text y='25' textLength='36' font-kerning='none'>A<tspan dx='6'>A</tspan>A</text>",
+		"<text y='25'>A</text><text x='21' y='25' text-anchor='middle'>A</text><text x='36' y='25' text-anchor='end'>A</text>" },
+	{ "<text y='25' textLength='36' font-kerning='none'>A<tspan dx='6' textLength='12'>AA</tspan></text>",
+		"<text y='25'>A</text><text x='24' y='25' textLength='12' font-kerning='none'>AA</text>" },
+	{ "<text y='25' textLength='36' font-kerning='none'>A<tspan textLength='12'>A<tspan dx='3'>A</tspan></tspan>A</text>",
+		"<text y='25' textLength='36' font-kerning='none'>A<tspan textLength='12'>AA</tspan>A</text>" },
+	{ "<text y='25' textLength='36' lengthAdjust='spacingAndGlyphs' font-kerning='none'>A<tspan dx='12'>A</tspan></text>",
+		"<text y='25' textLength='12' lengthAdjust='spacingAndGlyphs'>A</text><text x='24' y='25' textLength='12' lengthAdjust='spacingAndGlyphs'>A</text>" },
 	{ "<linearGradient id='b' x2='.5'>" STOPS "</linearGradient><linearGradient id='a' href='#b' x2='foo'/><rect " EVERY " fill='url(#a)'/>",
 		"<linearGradient id='a' x2='.5'>" STOPS "</linearGradient><rect " EVERY " fill='url(#a)'/>" },
 	{ "<rect width='9' height='9' style='transform: TRANSLATE(10px,4PX)'/>", "<rect x='10' y='4' width='9' height='9'/>" },
