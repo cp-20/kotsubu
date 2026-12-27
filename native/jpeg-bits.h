@@ -660,6 +660,7 @@ PROMISE(
 	needs(object(b, sizeof(*b)))
 	writes(b->bits, b->count, b->at, b->floor, b->end, b->over)
 	gives(BITS(b) && !b->over && b->at < b->floor)
+	gives(!b->bits && !b->count && b->at == b->end - 8)
 	SCAN_MEANS(
 		needs(object(b->bytes, INPUT_ROOM) && said_scan.first == said_scan.passed)
 		gives(SCAN_HOLDS(b->bytes, b->end, b->at + 16, said_scan.first, 0))

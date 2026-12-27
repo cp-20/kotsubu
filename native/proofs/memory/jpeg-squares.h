@@ -19,6 +19,12 @@ enum { SQUARE_RUNNING, SQUARE_COMPLETE, SQUARE_WRONG };
 
 /* Any level behind the first one */
 anything(any_level);
+#include "jpeg-waves.h"
+/* any_wave is the one that has this level in the file. There is one for each level. */
+#define THE_WAVE (any_level >= 1 && any_wave >= 1 && any_wave < 64 && jpeg_waves[any_wave >= 1 && any_wave < 64 ? any_wave : 0] == any_level)
+/* The level is where a block with 1 << scale rows has its wave, if it has that. */
+#define LEVEL_PLACED(block, scale) (!THE_WAVE || !WAVE_AT(1 << (scale), any_wave) || \
+	*(const int16_t *) ((const uint8_t *) (block) + WAVE_AT(1 << (scale), any_wave)) == said.level)
 
 /* 64 bits from this number on. Most proofs take them from an endless table with any content. So they are true for
  * the real ones, too, since nothing here changes these bytes. */
@@ -323,16 +329,17 @@ says_dc(const uint8_t *bytes, const uint16_t *t, const Codes *c, int before_it)
 PROMISE(
 	needs(object(bytes, INPUT_ROOM) && object(t, sizeof(*t) << DC_BITS) && object(c, sizeof(*c)))
 	needs(SAID_RUNNING && SAID_INSIDE(bytes) && said.at >= 63 && CODES_READY(c) && DC_RIGHT(t, c))
-	writes(SAID_STEPS, said.first)
+	writes(SAID_STEPS, said.first, said.change)
 	gives(SAID_STATUS && KNOWN(SAID_RUNNING && said.k == 1 && !said.level && SAID(c, before(said.window)) &&
 		said.symbol == SAID_SYMBOL(c, before(said.window)) && said.symbol <= MOST_DC && SAID_GONE(bytes, said.length + said.symbol)))
-	gives(KNOWN((uint32_t) said.first == (uint32_t) before_it + EXTENDED(EXTRA(before(said.window), said.length, said.symbol), said.symbol)))
+	gives(KNOWN((uint32_t) said.first == (uint32_t) before_it + said.change && said.change == EXTENDED(EXTRA(before(said.window), said.length, said.symbol), said.symbol)))
 	gives(KNOWN(t[before(said.window) >> (64 - DC_BITS)] == (said.length <= DC_BITS ? DC_SAYS(said.symbol, said.length) : 0)))
 )
 {
 	says_code(c);
 	says_dc_entry(t, c);
 	says_first(bytes, before_it);
+	said.change = (uint32_t) said.first - (uint32_t) before_it;
 }
 
 /* One of the others, if its code is in the table */
@@ -388,6 +395,15 @@ PROMISE(
 {
 	says_code(c);
 	says_step(bytes);
+}
+
+/* A square begins at this place. */
+static void
+says_square_at(const uint8_t *bytes, int at)
+{
+	(void) bytes;
+	said.at = at;
+	said.window = WINDOW(bytes, at);
 }
 
 /* No proof has the promises that a square needs. */

@@ -124,15 +124,19 @@ These proofs are about baseline scans with 8 bits.
   right bit, with the waves of the definition. CBMC compares [the
   reader](../native/jpeg-reader.c) with
   [jpeg-squares.h](../native/proofs/memory/jpeg-squares.h), for the full size, a half, a
-  quarter, an eighth, and for means alone.
+  quarter, an eighth, and for means alone. The first wave of a block is stored as the
+  difference to the block before. The reader adds it to the number that it has for this
+  component, and leaves those of the others as they are.
+- **Places.** [`places_right`](../native/proofs/Spec/JpegWaves.lean): a [table for the
+  proofs](../native/proofs/memory/jpeg-waves.h) has the zigzag order of the definition.
+  CBMC proves that the reader's tables say the same, for all four sizes.
 - **Bytes of a scan.** [`says_right`](../native/proofs/Spec/JpegScanSame.lean): the zero
   behind each byte 255 is gone, and markers are found. CBMC and z3 compare this with
   [both ways to copy the data](../native/proofs/memory/jpeg-scan.h).
 - **Open:**
-  - The first wave of a block is stored as the difference to the block before. It isn't
-    proven that the reader adds it to the right number.
-  - The table that gives each wave its place is only compared with itself.
   - The list of restart markers may lose some of them.
+  - It isn't proven that blocks follow each other in the right order, and that a restart
+    marker sets the numbers for the first waves back to 0.
   - A segment has to begin without any bits that are left from before.
   - The choice of the tables, the order of the blocks, progressive files, and what the
     loops that read several places at once find.

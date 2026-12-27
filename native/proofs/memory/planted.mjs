@@ -1,5 +1,5 @@
 // Would the proofs notice a mistake? The lists in planted/ have some for the code, and for the programs that say what is right (vp8.h, vp8-modes.h,
-// vp8-header.h and jpeg-scan.h). Each one is planted in a copy of the sources of its own. There, prove.mjs has to refuse the function because a promise
+// vp8-header.h, jpeg-scan.h and jpeg-waves.h). Each one is planted in a copy of the sources of its own. There, prove.mjs has to refuse the function because a promise
 // isn't kept, and for a program, Lean has to refuse that it is the one of the definition.
 // That only means something if the same check accepts everything without a mistake. So each run begins with that. Results of earlier proofs of exactly
 // the same program count there, like for prove.mjs, also those in other folders with --also. In the same way, a mistake that was refused before doesn't
@@ -18,6 +18,7 @@ import deflate from "./planted/deflate.mjs";
 import gif from "./planted/gif.mjs";
 import jpegPrograms from "./planted/jpeg-programs.mjs";
 import scan from "./planted/jpeg-scan.mjs";
+import squares from "./planted/jpeg-squares.mjs";
 import png, { programs as pngPrograms } from "./planted/png.mjs";
 import { some } from "./planted/reasons.mjs";
 import drawing from "./planted/vp8-drawing.mjs";
@@ -32,7 +33,7 @@ const { values: { lean, places, shard, jobs, also }, positionals: words } = pars
     lean: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...writers, ...deflate, ...gif, ...png, ...modes, ...levels, ...drawing, ...scan, ...pixels], programs = [...vp8Programs, ...jpegPrograms, ...pngPrograms], known = join(build, "planted");
+const inCode = [...writers, ...deflate, ...gif, ...png, ...modes, ...levels, ...drawing, ...scan, ...squares, ...pixels], programs = [...vp8Programs, ...jpegPrograms, ...pngPrograms], known = join(build, "planted");
 // How many GB there are for all proofs together, as in prove.mjs
 const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2);
 

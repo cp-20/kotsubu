@@ -88,6 +88,46 @@ place(int index)
 	return (zigzag[index] & 7) << 3 | zigzag[index] >> 3;
 }
 
+#ifdef CBMC
+/* The order of the coefficients is the one of T.81, see jpeg-waves.h, and this is about each of them. */
+void
+jpeg_order(int wave)
+PROMISE(needs(wave >= 0 && wave < 64) writes())
+{
+	__CPROVER_assert(zigzag[jpeg_waves[wave]] == wave, "each wave has its place in the file");
+	__CPROVER_assert(2 * place(jpeg_waves[wave]) == WAVE_AT(8, wave), "columns follow each other in memory");
+}
+
+/* The places in blocks of all sizes, too */
+static void
+says_place(const uint8_t *to, int scale)
+PROMISE(
+	needs(scale >= 0 && scale <= 3 && within(PLACES_OF(scale), to, PLACES_OF(scale)))
+	writes()
+	gives(!THE_WAVE || ANY_PLACE(to) == WAVE_AT(1 << scale, any_wave))
+)
+{
+	(void) to;
+	(void) scale;
+}
+
+/* Behind bits_start(), the reader is at the first bit that it gets, and has none before that. That's what
+ * SAME_BITS() says, which each block needs. */
+void
+jpeg_first_bit(Bits *b)
+PROMISE(needs(object(b, sizeof(*b)) && object(b->bytes, INPUT_ROOM)) writes(b->bits, b->count, b->at, b->floor, b->end, b->over, SAID_VARIABLES))
+{
+	bits_start(b);
+	const Cursor in = cursor_of(b);
+	says_square_at(b->bytes, 8 * (b->end - 8));
+	__CPROVER_assert(SAID_INSIDE(b->bytes) && SAME_PLACE(b->bytes, &in), "the next bit is the first one that is fetched");
+	__CPROVER_assert(SAME_FIRST_BITS(&in) && SAME_LAST_BITS(&in), "no other bits are left");
+}
+#define SAYS_PLACE(to, scale) says_place(to, scale)
+#else
+#define SAYS_PLACE(to, scale) ((void) 0)
+#endif
+
 /* ---- Blocks ---- */
 
 /* Whether there is no room for all coefficients */
@@ -327,11 +367,11 @@ PROMISE(
 	needs(object(b, sizeof(*b)) && object(b->dc, sizeof(*b->dc) << DC_BITS) && b->component < 4)
 	needs(object(sums, SUMS))
 	needs(SAID_STATUS && (said.status == SQUARE_WRONG || (SAID_RUNNING && CODES_READY(c) && DC_RIGHT(b->dc, c) && SAME_BITS(input, in))))
-	writes(whole(sums), SAID_VARIABLES)
+	writes(sums[b->component], SAID_VARIABLES)
 	gives(WRONG_STAYS(before))
 	gives(SAID_STATUS && KNOWN(SAID_RUNNING && said.k == 1 && !said.level))
 	gives(KNOWN((in->count & 63) >= REFILLED - DC_BITS - MOST_DC))
-	gives(KNOWN(sums[b->component] == (uint32_t) said.first))
+	gives(KNOWN(sums[b->component] == (uint32_t) said.first && (uint32_t) said.first == before(sums[b->component]) + said.change))
 	EACH_SAME(gives, input, in)
 )
 {
@@ -557,11 +597,11 @@ PROMISE(
 	needs(object(b, sizeof(*b)) && BLOCKS(s, b)) needs(object(sums, SUMS))
 	needs(object(in, sizeof(*in)) && within(s->bits.bytes + BLOCK_INPUT, in->at, s->bits.bytes + INPUT_TOP))
 	needs(SAID_STATUS && (said.status == SQUARE_WRONG || KNOWS_SQUARE(s, b, in, x)))
-	writes(*in, whole(sums), whole(s->coefficients), SAID_VARIABLES)
+	writes(*in, sums[b->component], whole(s->coefficients), SAID_VARIABLES)
 	gives(WRONG_STAYS(before))
 	gives(said.status == SQUARE_COMPLETE || said.status == SQUARE_WRONG)
-	gives(KNOWN(sums[b->component] == (uint32_t) said.first && SQUARE_OF(s, b, x)[0] == (int16_t) said.first))
-	gives(KNOWN(SAME_LEVEL(SQUARE_OF(s, b, x), b->to)))
+	gives(KNOWN(sums[b->component] == (uint32_t) said.first && (uint32_t) said.first == before(sums[b->component]) + said.change))
+	gives(KNOWN(SQUARE_OF(s, b, x)[0] == (int16_t) said.first && LEVEL_PLACED(SQUARE_OF(s, b, x), b->scale)))
 	EACH_SAME(gives, s->bits.bytes, in)
 	gives(within(s->bits.bytes, in->at, before(in->at)))
 	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - MOST_LOOKUPS * MOST_DROPPED)
@@ -577,6 +617,7 @@ PROMISE(
 	if (left)
 		skip_singles(input, in, b, others, left);
 	block[0] = sums[b->component];
+	SAYS_PLACE(b->to, b->scale);
 }
 
 /* What the rows of a scan with first coefficients write */
