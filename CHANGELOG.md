@@ -14,6 +14,9 @@
   photos 19 %, screenshots 8 % and drawings 5 %. Smooth areas show fewer squares.
   At quality 80, files are 3 to 8 % smaller than before and look better. At this
   width, photos take about 0.2 ms longer.
+- Small lossy WebP files are another 1 % smaller at the same quality. This is for
+  still pictures of 65 to 300 blocks of 16 × 16 pixels, such as 256 × 256 or
+  320 × 240. Photos of this size take up to 0.1 ms longer.
 - JPEG files have better quality for their size: at the same quality by
   SSIMULACRA2, photos, screenshots and drawings need 8 to 9 % fewer bytes at a
   width of 360 pixels, and 7 to 10 % at 1000. At the default quality of 90, files

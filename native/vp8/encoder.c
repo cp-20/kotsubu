@@ -174,7 +174,9 @@ enum { COST_UNIT = 64 };
 /* How the modes are chosen. Animations have many frames, and take the modes with the smallest errors. Other pictures
  * also compare what some modes cost, and a small one takes little time even if it compares many. */
 enum { BY_ERRORS, BY_COSTS, THOROUGH };
-enum { SMALL_PICTURE = 400 };    /* macroblocks: 360 x 270 pixels take about 0.1 ms longer */
+/* In macroblocks. So many take about 0.1 ms longer like this. Wide photos with 360 pixels in a row have 345 or 391,
+ * and some of them already need nearly the 10 ms that Cloudflare gives a conversion. */
+enum { SMALL_PICTURE = 300 };
 
 /* ---- Quantizers ---- */
 
