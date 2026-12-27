@@ -247,6 +247,17 @@ sample(const uint8_t *p, int bytes)
 	return !(v > 0) ? 0 : v >= 1 ? 255 : (uint8_t) (255 * v + 0.5f);
 }
 
+/* The same with all bits, from 0 to 65535 */
+static double
+part(const uint8_t *p, int bytes)
+{
+	if (bytes == 2)
+		return word(p);
+	float v;
+	memcpy(&v, p, 4);
+	return !(v > 0) ? 0 : v < 1 ? 65535. * v : 65535;
+}
+
 typedef struct {
 	int status, w, h;
 	int exact;                     /* The library didn't multiply the colors by alpha. */
@@ -272,9 +283,9 @@ scanlines(Picture *p, TIFF *t, int gray, int invert, int samples, int bytes, int
 				const uint8_t *const c = in + (gray ? 0 : 2 - k) * bytes;
 				const unsigned v = sample(c, bytes) ^ (invert ? 255 : 0);
 				/* All bits count until the opacity is gone. */
-				if (associated && bytes == 2) {
-					const unsigned whole = word(last), light = word(c) ^ (invert ? 65535 : 0);
-					out[k] = light < whole ? (light * 255 + whole / 2) / whole : 255;
+				if (associated && bytes > 1) {
+					const double whole = part(last, bytes), light = invert ? 65535 - part(c, bytes) : part(c, bytes);
+					out[k] = light < whole ? 255 * light / whole + 0.5 : 255;
 				}
 				else
 					out[k] = associated ? straight(v, a) : v;
@@ -815,10 +826,14 @@ static int
 tolerance(const Kind *k, const Picture *there, int alpha, int more)
 {
 	/* Nobody sees these colors, and dividing them by such a small opacity says nothing. */
-	if (!alpha && k->bits == 16 && k->extra == EXTRASAMPLE_ASSOCALPHA)
+	const int associated = k->bits >= 16 && k->extra == EXTRASAMPLE_ASSOCALPHA;
+	if (!alpha && associated)
 		return 255;
 	/* The reader for JPEG files interpolates the colors, also between two strips. */
 	int most = more + (k->compression == COMPRESSION_JPEG ? k->across * k->down > 1 ? 255 : 3 : 0);
+	/* Floating point becomes 16 bits here, and the opacity divides what that changes. */
+	if (associated && k->bits == 32)
+		most += 1 + 2 / alpha;
 	/* The library drops the fractions of brightness and colors before it multiplies these. */
 	if (k->colors == PHOTOMETRIC_YCBCR && k->compression != COMPRESSION_JPEG)
 		most += 3;

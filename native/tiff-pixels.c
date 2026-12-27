@@ -93,13 +93,14 @@ stretched(int v, double black, double white, double range)
 }
 
 /* RGB has a pair of levels per component (section 20). Inks can share one pair,
- * with the level for no ink first (section 16). Packed samples have already been expanded. */
+ * with the level for no ink first (section 16). Packed samples have already been expanded, and
+ * floating point has become 16 bits. */
 static void
 start_range(TiffPixels *p, const Tiff *t)
 {
 	const TiffValues range = t->black_white;
 	const int ink = t->colors == TIFF_CMYK, channels = ink ? 4 : 3;
-	const int unit = t->bits < 8 ? 255 / ((1 << t->bits) - 1) : t->real ? 255 : 1;
+	const int unit = t->bits < 8 ? 255 / ((1 << t->bits) - 1) : t->real ? 65535 : 1;
 	for (int k = 0; k < channels; k++)
 	COUNTS(k, channels, whole(p))
 	{
@@ -496,7 +497,7 @@ PROMISE(needs(ROW(p, in, out, count) && p->alpha && !p->wide) writes(whole(out))
 	}
 }
 
-/* Gray and RGB with 16 bits that were multiplied by the opacity */
+/* Gray and RGB with 16 bits, or floating point, that were multiplied by the opacity */
 static void
 associated_light_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
 PROMISE(needs(ROW(p, in, row, count) && p->alpha && p->wide && (p->colors == TIFF_GRAY || p->colors == TIFF_RGB)) writes(whole(row)))

@@ -163,6 +163,13 @@ export function palette({ some }, bits, big, high) {
     return { file, known, w, h, format: "tiff", kind: `${count} colors up to ${high}` };
 }
 
+// Floating point for a number from 0 to 65535
+function real(big, v) {
+    const data = Buffer.alloc(4);
+    data[big ? "writeFloatBE" : "writeFloatLE"](v / 65535);
+    return data;
+}
+
 // Four constant 8 × 8 squares. With one DC level per square JPEG can reproduce every sample exactly.
 function squares(values, tags, jpeg, big, bits = 8, planar = false) {
     const w = 16, h = 16, channels = values[0].length;
@@ -178,7 +185,8 @@ function squares(values, tags, jpeg, big, bits = 8, planar = false) {
         strips.push(fixedFile(source, 0, [[[...source.picture.parts.keys()], 0, 63, 0, 0]]));
     } else for (let plane = 0; plane < (planar ? channels : 1); plane++) {
         const all = planar ? pixels.map(p => p[plane]) : pixels.flat();
-        if (bits === 16) strips.push(Buffer.from(all.flatMap(v => big ? [v >> 8, v] : [v, v >> 8])));
+        if (bits === 32) strips.push(Buffer.concat(all.map(v => real(big, v))));
+        else if (bits === 16) strips.push(Buffer.from(all.flatMap(v => big ? [v >> 8, v] : [v, v >> 8])));
         else strips.push(Buffer.from(all));
     }
     return { file: tiff(strips, fields, big), pixels, w, h, format: "tiff" };
@@ -229,7 +237,7 @@ export function fadedPalette({ some, between }, bits, planar) {
 // Section 18: samples of any kind can be multiplied by the opacity, and then they have to say the same as those which aren't.
 // `straight` is the same picture with samples that aren't multiplied. Its colors are only known without L*a*b*.
 export function opacity({ some, between }, colors, bits, associated, planar, skip, jpeg = false) {
-    const high = 2 ** bits - 1, part = [3, 5, 15][some(3)], most = high / part, half = (high - 1) / 2;
+    const high = 2 ** Math.min(bits, 16) - 1, part = [3, 5, 15][some(3)], most = high / part, half = (high - 1) / 2;
     const [photo, channels] = { white: [0, 1], black: [1, 1], rgb: [2, 3], inks: [5, 4], lab: [8, 3], lightness: [8, 1] }[colors];
     const light = i => colors === "lab" && i % channels ? between(-Math.floor(half / part), Math.floor(half / part)) : some(most + 1);
     // All products are whole numbers.
@@ -237,7 +245,7 @@ export function opacity({ some, between }, colors, bits, associated, planar, ski
     // Where 0 is white, other programs agree that the light was multiplied, and not the darkness.
     const times = (v, a) => colors === "white" ? high - (high - v) * a / part : v * a / part;
     const samples = multiplied => values.map(({ v, a }) => [...v.map(v => (multiplied ? times(v, a) : v) & high), ...many(skip, () => some(high + 1)), a * most]);
-    const fields = kind => ({ 262: photo, 338: [...Array(skip).fill(0), kind] }), big = some(2);
+    const fields = kind => ({ 262: photo, 338: [...Array(skip).fill(0), kind], ...bits === 32 && { 339: Array(channels + skip + 1).fill(3) } }), big = some(2);
     const { pixels, ...picture } = squares(samples(associated), fields(associated ? 1 : 2), jpeg, big, bits, planar);
     const known = pixels.map((_, i) => {
         const { v, a } = values[2 * (i >> 7) + (i >> 3 & 1)], [r, g = r, b = r, k = 0] = v.map(v => v / high), opaque = 255 * a / part;

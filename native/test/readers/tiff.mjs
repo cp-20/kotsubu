@@ -112,7 +112,7 @@ const inks = [null, false, true].flatMap(separate => many(8, i => ranges(random,
 await compare("16-bit CMYK files", inks);
 const tiles = [1, 3].flatMap(n => [0, between(1, 7)].flatMap(shift => many(14, i => oldLossless(random, n, i % 7 + 1, shift, false, true))));
 await compare("lossless JPEG files with tiles", tiles, { libtiff: () => programs.libtiff(tiles.map(({ modern }) => modern)) });
-const opacities = ["white", "black", "rgb", "inks", "lab", "lightness"].flatMap(kind => (kind === "lightness" ? [8] : [8, 16]).flatMap(bits =>
+const opacities = ["white", "black", "rgb", "inks", "lab", "lightness"].flatMap(kind => ({ lightness: [8], inks: [8, 16], lab: [8, 16] }[kind] ?? [8, 16, 32]).flatMap(bits =>
     [false, true].flatMap(associated => [...many(4, i => opacity(random, kind, bits, associated, !!(i & 1), i >> 1)),
         // JPEG data has up to four samples for each pixel.
         ...bits === 8 && kind !== "inks" ? [opacity(random, kind, bits, associated, false, 0, true)] : []])));

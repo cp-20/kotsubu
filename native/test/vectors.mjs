@@ -64,7 +64,7 @@ const tested = {
     'png-writer.c': 'fill_rows',
   }],
   samples: ['The exact samples and colors, calculated one after the other', {
-    'tiff-samples.c': 'real_levels narrow_reals',
+    'tiff-samples.c': 'real_levels narrow_reals shorten_reals',
   }],
   svg: ['The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character '
     + 'after the other', {

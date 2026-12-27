@@ -217,25 +217,39 @@ real_level(float v)
 	return !(v > 0) ? 0 : v >= 1 ? 255 : (uint8_t) (255 * v + 0.5f);
 }
 
-/* Everything below 0 and what isn't a number becomes 0. */
+/* From 0 to the last level. Everything below 0 and what isn't a number becomes 0. */
 INLINE vec
-real_levels(vec v)
+real_levels(vec v, vec last)
 {
 	const vec one = SPLATF(1);
 	v = wasm_v128_and(v, wasm_f32x4_gt(v, wasm_i64x2_const_splat(0)));
 	v = wasm_v128_bitselect(v, one, wasm_f32x4_lt(v, one));
-	return wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_mul(v, SPLATF(255)), SPLATF(0.5f)));
+	return wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_mul(v, last), SPLATF(0.5f)));
 }
 
 static void
 narrow_reals(const uint32_t *in, uint8_t *out, int count)
 {
+	const vec last = SPLATF(255);
 	for (int i = 0; i < count; i += 16)
 	LOOP(writes(i, whole(out)) keeps(i >= 0 && i < count + 16) lessens(count + 16 - i))
 	{
-		const vec a = wasm_i16x8_narrow_i32x4(real_levels(wasm_v128_load(in + i)), real_levels(wasm_v128_load(in + i + 4)));
-		const vec b = wasm_i16x8_narrow_i32x4(real_levels(wasm_v128_load(in + i + 8)), real_levels(wasm_v128_load(in + i + 12)));
+		const vec a = wasm_i16x8_narrow_i32x4(real_levels(wasm_v128_load(in + i), last), real_levels(wasm_v128_load(in + i + 4), last));
+		const vec b = wasm_i16x8_narrow_i32x4(real_levels(wasm_v128_load(in + i + 8), last), real_levels(wasm_v128_load(in + i + 12), last));
 		wasm_v128_store(out + i, wasm_u8x16_narrow_i16x8(a, b));
+	}
+}
+
+/* The same with 16 bits. The words can be where the numbers are. */
+static void
+shorten_reals(const uint32_t *in, uint16_t *out, int count)
+{
+	const vec last = SPLATF(65535);
+	for (int i = 0; i < count; i += 8)
+	LOOP(writes(i, whole(out)) keeps(i >= 0 && i < count + 8) lessens(count + 8 - i))
+	{
+		const vec a = real_levels(wasm_v128_load(in + i), last), b = real_levels(wasm_v128_load(in + i + 4), last);
+		wasm_v128_store(out + i, wasm_u16x8_narrow_i32x4(a, b));
 	}
 }
 
@@ -327,30 +341,34 @@ tiff_samples(const Tiff *t, const uint8_t *raw, uint8_t *line)
 			longs[i] = t->big ? big32(raw + 4 * i) : little32(raw + 4 * i);
 	if (predicted == 2)
 		sum_longs(longs, count, step);
-	narrow_reals(longs, line, count);
+	if (TIFF_WIDE(t))
+		shorten_reals(longs, (uint16_t *) line, count);
+	else
+		narrow_reals(longs, line, count);
 	return line;
 }
 
 /* ---- PixarLog ---- */
 
 /* The numbers from 0 to 2047 begin with a line up to a factor of e, and go on with powers of about
- * 1.004, whose logarithm is 1 / 250. 1250 is white. Files with 16 bits or floating point have more precise colors, but what
- * they would become with eight bits is all that matters. */
+ * 1.004, whose logarithm is 1 / 250. 1250 is white. Files with 16 bits or floating point have more precise colors, but only
+ * those of TIFF_WIDE() need them. */
 void
 tiff_pixar_table(const Tiff *t, uint16_t table[2048])
 {
 	enum { LINEAR = 250 };
-	const double c = 1.0 / LINEAR, b = exp(-c * 1250), rise = b * c * exp(1);
+	const double c = 1.0 / LINEAR, b = exp(-c * 1250), rise = b * c * exp(1), most = t->bits >= 16 ? 65535 : 255;
+	const int wide = TIFF_WIDE(t);
 	for (int i = 0; i < 2048; i++)
 	COUNTS(i, 2048, whole(table))
 	{
 		const float v = i < LINEAR ? i * rise : b * exp(c * i);
-		if (t->real)
+		if (t->real && !wide)
 			table[i] = real_level(v);
 		else {
-			const double most = t->bits == 16 ? 65535 : 255, level = (double) v * most + 0.5;
+			const double level = (double) v * most + 0.5;
 			const unsigned nearest = !(level > 0) ? 0 : level > most ? most : (unsigned) level;
-			table[i] = t->bits == 16 && !TIFF_WIDE(t) ? (nearest + 128) / 257 : nearest;
+			table[i] = t->bits == 16 && !wide ? (nearest + 128) / 257 : nearest;
 		}
 	}
 }

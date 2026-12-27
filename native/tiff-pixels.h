@@ -10,7 +10,7 @@ struct TiffPixels {
 	enum TiffColors colors;
 	int inverted;
 	int alpha;                     /* index of the opacity sample, or 0 if there is none */
-	int step, wide;                /* the samples of a pixel; wide: still with 16 bits */
+	int step, wide;                /* the samples of a pixel; wide: with 16 bits */
 	int across, down;              /* Y'CbCr: the pixels of a unit */
 	union {
 		uint32_t palette[256];     /* TIFF_GRAY: with the samples of colors only */

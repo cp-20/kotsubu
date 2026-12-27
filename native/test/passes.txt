@@ -1129,7 +1129,7 @@ tiff-reader.c
     read_jpeg_part: 65536
     read_row_part: 65536
     read_webp_rows: 65536
-    row_samples: 65536 ?
+    row_samples: 65536
     start_part: 65536
     start_plane_rows: 65536
     take_webp_row: 4 pixels + 262144
@@ -1159,6 +1159,7 @@ tiff-samples.c
     narrow_reals: 1 pixels + 65536
     narrow_words: 1 pixels + 65536
     order_words: 16 pixels + 65536
+    shorten_reals: 2 pixels + 65536
     sum_bytes 1: 65536 ?
     sum_bytes 2: 65536 ?
     sum_bytes 3: 1 pixels + 65536

@@ -157,28 +157,30 @@ exact_numbers(const Tiff *t, const uint8_t *raw, uint32_t *v, int count)
 		v[i] = (stored(t, raw, i) + (t->predictor == 2 && i >= step ? v[i - step] : 0)) & mask;
 }
 
+/* Do the samples have 16 bits when they become colors? */
+static int
+is_wide(const Tiff *t)
+{
+	return t->bits >= 16 && (t->colors == TIFF_LAB || t->colors == TIFF_CMYK || t->black_white.count || (t->alpha == TIFF_ASSOCIATED && t->colors != TIFF_PALETTE));
+}
+
 /* Is this the level for a number? */
 static int
 is_level(const Tiff *t, uint32_t v, int level)
 {
 	if (t->bits == 32) {
+		const int wide = is_wide(t);
+		const double most = wide ? 65535 : 255;
 		float f;
 		memcpy(&f, &v, 4);
 		/* The sums are floats, too. */
-		return f > 0 ? fabs(level - 255. * fmin(f, 1)) < 0.5001 : level == 0;
+		return f > 0 ? fabs(level - most * fmin(f, 1)) < (wide ? 0.51 : 0.5001) : level == 0;
 	}
 	const int most = (1 << t->bits) - 1;
 	return level == (t->colors == TIFF_PALETTE ? (int) v : (int) lround(255. * v / most));
 }
 
 /* ---- Pixels ---- */
-
-/* Do the samples keep all of their 16 bits? */
-static int
-is_wide(const Tiff *t)
-{
-	return t->bits == 16 && (t->colors == TIFF_LAB || t->colors == TIFF_CMYK || t->black_white.count || (t->alpha == TIFF_ASSOCIATED && t->colors != TIFF_PALETTE));
-}
 
 static double
 sample(const Tiff *t, const uint8_t *s, int i)
@@ -201,7 +203,7 @@ clamp(double v, double low, double high)
 static double
 exact_level(const Tiff *t, int i)
 {
-	return is_wide(t) ? levels[i] : levels[i] * 255 / (t->real ? 1 : (1 << t->bits) - 1);
+	return is_wide(t) ? levels[i] * (t->real ? 65535 : 1) : levels[i] * 255 / ((1 << t->bits) - 1);
 }
 
 /* How far a sample is from the first to the second level of its color. Inks have no ink first. */
@@ -384,7 +386,7 @@ check_row(const Tiff *t)
 		uint16_t word = samples[i];
 		if (wide)
 			memcpy(&word, samples + 2 * i, 2);
-		if (wide ? word != v[i] : !is_level(t, v[i], word)) {
+		if (wide && !t->real ? word != v[i] : !is_level(t, v[i], word)) {
 			fail("sample %d is %d for %#x: %s", i, word, v[i], describe(t));
 			break;
 		}

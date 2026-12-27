@@ -18,7 +18,7 @@ tiff_prediction(const Tiff *t)
 #define TIFF_SHAPE(t) (object(t, sizeof(Tiff)) && TIFF_SIDES(t) && TIFF_SAMPLES(t) && TIFF_UNITS(t) && TIFF_ROW(t))
 
 /* Undo the prediction of a row, and give the samples eight bits: from 0 to 255, or the number in
- * a palette. Those of L*a*b* keep 16 bits. Returns where they are: in `raw` or in `line`. */
+ * a palette. Those of TIFF_WIDE() get 16 bits. Returns where they are: in `raw` or in `line`. */
 const uint8_t *tiff_samples(const Tiff *t, const uint8_t *raw, uint8_t *line)
 PROMISE(
 	needs(TIFF_SHAPE(t) && t->compression != TIFF_PIXAR && !TIFF_SHARED(t))

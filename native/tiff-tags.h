@@ -172,9 +172,9 @@ tiff_used(const Tiff *t)
 /* The range of RGB codes or ink amounts in the directory. JPEG can already have converted YCbCr. */
 #define TIFF_RGB_RANGE(t) ((t)->colors == TIFF_RGB && !(t)->jpeg_ycc && (t)->black_white.count >= 6)
 #define TIFF_RANGED(t) (TIFF_RGB_RANGE(t) || ((t)->colors == TIFF_CMYK && (t)->black_white.count >= 2))
-/* Keep all bits until the color conversion. Two reference levels can be less than one byte value apart, and a division
- * by the opacity makes each error larger. */
-#define TIFF_WIDE(t) ((t)->bits == 16 && ((t)->colors == TIFF_LAB || (t)->colors == TIFF_CMYK || TIFF_RGB_RANGE(t) || \
+/* Samples with 16 bits until the color conversion, also from floating point. Two reference levels can be less than one
+ * byte value apart, and a division by the opacity makes each error larger. */
+#define TIFF_WIDE(t) ((t)->bits >= 16 && ((t)->colors == TIFF_LAB || (t)->colors == TIFF_CMYK || TIFF_RGB_RANGE(t) || \
 	((t)->alpha == TIFF_ASSOCIATED && ((t)->colors == TIFF_GRAY || (t)->colors == TIFF_RGB))))
 /* The samples of a pixel in a strip or tile */
 static inline int
