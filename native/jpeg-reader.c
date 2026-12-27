@@ -2217,12 +2217,12 @@ PROMISE(
 	SCAN(s)
 	needs(lanes.parts == s->parts && LANE_LISTS && LANE_STEPS && LANE_CODES && (lanes.values || (lanes.room == MOST_NUMBERS && object(lane_few, 2 * sizeof(Few)))))
 	writes(bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)), numbers.lanes)
-	writes(whole(lane_part), whole(lane_tables), whole(lane_masks), whole(lane_single), whole(lane_lists), whole(lane_steps); !lanes.values: whole(lane_few))
+	writes(whole(lane_part), whole(lane_tables), whole(lane_masks), whole(lane_single), whole(lane_lists), LANE_SEEN, whole(lane_steps); !lanes.values: whole(lane_few))
 )
 {
 	for (int i = 0; i < s->parts; i++)
 	COUNTS(i, s->parts, bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)),
-		whole(lane_single), whole(lane_lists), whole(lane_steps); !lanes.values: whole(lane_few))
+		whole(lane_single), whole(lane_lists), LANE_SEEN, whole(lane_steps); !lanes.values: whole(lane_few))
 	{
 		const Part *const p = &s->part[i];
 		const Codes *const dc = &lane_codes[p->dc], *const ac = &lane_codes[p->ac];
@@ -2231,15 +2231,21 @@ PROMISE(
 		lanes.tables[i] = p->slot;
 		if (numbers.lanes == s->tables || (i && p[-1].slot == p->slot))
 			continue;
+		SAYS_ONE();
 		if (lanes.values)
-			wide_steps((vec *) steps_of(i, 0), dc, ac);
+			wide_steps(steps_of(i, 0), dc, ac);
 		else {
 			narrow_steps(steps_of(i, 0), dc, ac);
 			first_changes(changes_of(i), dc);
 		}
 		single_codes(lane_single[p->slot & 1], ac);
-		if (scale == 1 && !lanes.values)
-			few_table(&lane_few[p->slot & 1], dc, ac, lane_lists);
+		if (scale == 1 && !lanes.values) {
+			Few *const few = &lane_few[p->slot & 1];
+			few_steps(few->next, ac, lane_lists);
+			SAYS_ONE();
+			few_next_codes(few->code, ac);
+			few_first_bits(few->dc, dc);
+		}
 	}
 	numbers.lanes = s->tables;
 	lanes_ready();

@@ -355,24 +355,24 @@ jpeg-bits.h
     skip_table 1: 65536
     skip_table 2: 0.0625 pixels + 65536
 jpeg-coefficients.h
+    add_few: 65536
     few_codes 1: 65536 ?
     few_codes 2: 65536 ?
-    few_codes copy: 65536 ?
-    few_entries 1: 65536 ?
-    few_entries 2: 65536 ?
+    few_codes 3: 65536
+    few_entries: 65536
+    few_first_bits 1: 65536
+    few_first_bits 2: 65536
+    few_first_bits copy 1: 65536
+    few_first_bits copy 2: 65536
     few_more 1: 65536 ?
     few_more 2: 65536 ?
+    few_next_codes 1: 65536
+    few_next_codes 2: 65536
+    few_next_codes 3: 65536
+    few_next_codes 4: 65536
     few_slowly: 65536 ?
     few_state: 65536 ?
-    few_table 1: 65536 ?
-    few_table 2: 65536 ?
-    few_table 3: 65536 ?
-    few_table 4: 65536 ?
-    few_table 5: 65536 ?
-    few_table 6: 65536 ?
-    few_table copy 1: 65536 ?
-    few_table copy 2: 65536 ?
-    few_table copy 3: 65536 ?
+    few_steps: 65536
     fill_few: 65536 ?
     large_values 1: 65536
     large_values 2: 2 pixels + 65536
@@ -403,6 +403,7 @@ jpeg-lanes.h
     lanes_changes: 65536 ?
     lanes_fetch: 65536
     lanes_full: 0.25 bytes + 65536
+    lanes_go_on: 65536
     lanes_join: 65536
     lanes_next: 0.125 pixels + 65536
     lanes_odd_values 1: 0.25 pixels + 65536
@@ -411,8 +412,7 @@ jpeg-lanes.h
     lanes_ready 2: 65536
     lanes_split 1: 65536
     lanes_split 2: 65536 ?
-    lanes_turn 1: 0.5 bytes + 65536
-    lanes_turn 2: 0.25 pixels + 65536
+    lanes_turn: 65536
     part_changes 1: 65536 ?
     part_changes 2: 65536 ?
     short_changes: 65536 ?
@@ -585,9 +585,6 @@ jpeg-samples.h
     plain_samples copy: 0.5 bytes + 65536
     read_samples: 65536
 jpeg-steps.h
-    build_steps 1: 65536
-    build_steps 2: 65536
-    build_steps 3: 65536
     code_entries: 0.015625 pixels + 65536
     code_steps 1: 65536
     code_steps 2: 65536
@@ -600,6 +597,7 @@ jpeg-steps.h
     copy_steps 6: 1 bytes + 65536
     fill_steps 1: 65536 ?
     fill_steps 2: 0.5 pixels + 65536
+    fill_table: 65536
     first_changes 1: 65536 ?
     first_changes 2: 65536 ?
     first_changes 3: 65536 ?
@@ -607,10 +605,11 @@ jpeg-steps.h
     first_entries: 65536
     first_steps 1: 65536
     first_steps 2: 65536
-    first_steps 3: 0.03125 pixels + 65536
+    later_steps: 65536
+    no_first: 65536
     rest_steps 1: 65536
     rest_steps 2: 65536
-    rest_steps 3: 65536
+    shorter_steps: 65536
 jpeg-wide.c
     exact_samples 1: 65536 ?
     exact_samples 2: 8 bytes + 65536

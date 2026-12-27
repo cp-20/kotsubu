@@ -87,41 +87,50 @@ PROMISE(
 	said.symbol = said.length > 16 ? 0 : SYMBOL_OF(c, next, said.length);
 }
 
+/* The lines of the program are macros, because the one next to the lanes has other bytes, see lane-squares.h. drop(n): these bits are gone. */
+#define SQUARE_FIRST(drop, before) \
+	const int n = said.length, size = said.symbol; \
+	said.status = n == 17 || size > 11 ? SQUARE_WRONG : SQUARE_RUNNING; \
+	said.k = 1; \
+	said.level = 0; \
+	if (said.status != SQUARE_RUNNING) \
+		return; \
+	const int extra = EXTRA(said.window, n, size); \
+	said.first = (uint32_t) before + EXTENDED(extra, size); \
+	drop(n + size);
 static void
 says_first(const uint8_t *bytes, int before)
 {
-	const int n = said.length, size = said.symbol;
-	said.status = n == 17 || size > 11 ? SQUARE_WRONG : SQUARE_RUNNING;
-	said.k = 1;
-	said.level = 0;
-	if (said.status != SQUARE_RUNNING)
-		return;
-	const int extra = EXTRA(said.window, n, size);
-	said.first = (uint32_t) before + EXTENDED(extra, size);
-	says_drop(bytes, n + size);
+#define DROP(n) says_drop(bytes, n)
+	SQUARE_FIRST(DROP, before)
+#undef DROP
 }
 
+#define SQUARE_STEP(drop) \
+	if (said.status != SQUARE_RUNNING) \
+		return; \
+	const int n = said.length, run = said.symbol / 16, size = said.symbol % 16, k = said.k + run + 1; \
+	if (n == 17) \
+		said.status = SQUARE_WRONG; \
+	else if (!size && run < 15) { \
+		said.status = run ? SQUARE_WRONG : SQUARE_COMPLETE; \
+		drop(n); \
+	} else if (k > 64 || (!size && k == 64) || size > 10) \
+		said.status = SQUARE_WRONG; \
+	else { \
+		const int extra = EXTRA(said.window, n, size); \
+		said.status = k == 64 ? SQUARE_COMPLETE : SQUARE_RUNNING; \
+		said.k = k; \
+		if (size && k - 1 == any_level) \
+			said.level = EXTENDED(extra, size); \
+		drop(n + size); \
+	}
 static void
 says_step(const uint8_t *bytes)
 {
-	if (said.status != SQUARE_RUNNING)
-		return;
-	const int n = said.length, run = said.symbol / 16, size = said.symbol % 16, k = said.k + run + 1;
-	if (n == 17)
-		said.status = SQUARE_WRONG;
-	else if (!size && run < 15) {
-		said.status = run ? SQUARE_WRONG : SQUARE_COMPLETE;
-		says_drop(bytes, n);
-	} else if (k > 64 || (!size && k == 64) || size > 10)
-		said.status = SQUARE_WRONG;
-	else {
-		const int extra = EXTRA(said.window, n, size);
-		said.status = k == 64 ? SQUARE_COMPLETE : SQUARE_RUNNING;
-		said.k = k;
-		if (size && k - 1 == any_level)
-			said.level = EXTENDED(extra, size);
-		says_drop(bytes, n + size);
-	}
+#define DROP(n) says_drop(bytes, n)
+	SQUARE_STEP(DROP)
+#undef DROP
 }
 
 /* ---- What the tables have for the next code ---- */

@@ -178,19 +178,45 @@ static uint8_t lane_bytes[DATA_ROOM + 16] __attribute__((aligned(16)));
 	lanes.filled <= DATA_ROOM - DATA_MARGIN)
 /* The bytes of all tables */
 #define STEPS_BYTES(wide) ((sizeof(uint32_t) * 8 * TABLE << 2 * (wide)) + ((wide) ? 0 : sizeof(int16_t) * 2 * TABLE))
-/* All variables above */
+/* All variables above, and what only the promises know */
 #define LANE_STATICS whole(&lanes), whole(lane_piece), whole(lane_x), whole(lane_before), whole(lane_was), whole(lane_least), whole(lane_to), \
 	whole(lane_room), whole(lane_clean), whole(lane_log), pointer(lane_lists), pointer(lane_slots), pointer(lane_steps), pointer(lane_codes), \
-	whole(lane_tables), whole(lane_masks), whole(lane_part), whole(lane_single), whole(lane_bytes)
+	whole(lane_tables), whole(lane_masks), whole(lane_part), whole(lane_single), whole(lane_bytes), LANE_SEEN, SAID_ROUNDS, said_lane
+
+/* Where a lane is that reads one code after the other: its next bits, as many as there were from the bit `loaded` on, the
+ * number of the first of them, and how many coefficients of the block are left */
+typedef struct {
+	uint64_t bits;
+	uint32_t bit, left, loaded;
+} Singles;
+
+#ifdef CBMC
+#include "proofs/memory/lane-squares.h"
+#else
+#define SAYS_IF(...) ((void) 0)
+#define SAYS_NEXT_ROUND(...) ((void) 0)
+#define SAID_HERE(...) ((void) 0)
+#define SAYS_CODES_AT(...) ((void) 0)
+#define SAYS_AGAIN(...) ((void) 0)
+#define SAYS_REPEATED(...) ((void) 0)
+#define SAYS_LEFT(...) ((void) 0)
+#define SAYS_NOBODY() ((void) 0)
+#define SAYS_NOT_HERE() ((void) 0)
+#define SAYS_ROUND(...) ((void) 0)
+#endif
 
 /* A loop over the lanes. It's as fast as without one. */
 #ifdef CBMC
-#define EACH_LANE(...) for (int i = 0; i < LANES; i++) LOOP( \
+#define EACH_LANE(...) EACH_LANE_KEEPS(1, ##__VA_ARGS__)
+/* This is also true in front of each lane, and at the end. */
+#define EACH_LANE_KEEPS(condition, ...) for (int i = 0; i < LANES; i++) LOOP( \
 	writes(i, ##__VA_ARGS__) \
 	keeps(i >= 0 && i <= LANES && LANES_FIT) \
+	keeps(condition) \
 	lessens(LANES - i) \
 )
 #else
+#define EACH_LANE_KEEPS(condition, ...) EACH_LANE()
 #define EACH_LANE(...) _Pragma("clang loop unroll(full)") for (int i = 0; i < LANES; i++)
 #endif
 
@@ -375,9 +401,10 @@ load_place(uint32_t place)
 	return eight_bytes(lane_bytes + ((place & PLACE_MASK) >> 3));
 }
 
-/* At least 57 bits from this one on */
+/* At least 57 bits from this one on. Proof: values; known-bytes; tables */
 INLINE uint64_t
 lane_bits(uint32_t bit)
+PROMISE(writes() gives(!(returned & ((1 << (bit & 7)) - 1))) tells(bit > LANE_TOP - 64 || !((returned ^ LANE_WINDOW(LANE_TOP - 64 - (int) bit)) >> 7)))
 {
 	return ~eight_bytes(lane_bytes + ((DATA_ROOM - 8 - (bit >> 3)) & (DATA_ROOM - 1))) << (bit & 7);
 }
@@ -693,10 +720,10 @@ PROMISE(
 
 /* ---- The kernel ---- */
 
-/* The word of a lane, with its next bit at AHEAD */
+/* The word of a lane, with its next bit at AHEAD. Proof: values; known-bytes; tables */
 INLINE uint64_t
 lane_word(uint32_t place)
-PROMISE(needs(place <= PLACE_MASK + 15) writes())
+PROMISE(needs(place <= PLACE_MASK + 15) writes() tells(place < 8 || place > PLACE_MASK || !((returned << 8 ^ ~LANE_WINDOW(place - 8)) >> 8)))
 {
 #if __has_feature(address_sanitizer)
 	return __builtin_rotateright64(eight_bytes(lane_bytes + (place >> 3)), place & 7);
@@ -755,12 +782,14 @@ large_value(uint8_t *at, uint32_t number, int value)
 
 /* Read the next code of a block that a lane is in. `to` is where block 0 is in
  * the lists if values are needed, otherwise NONE. Returns 0 if there is no code,
- * or if the block has too many coefficients. */
+ * or if the block has too many coefficients. Proof: open-steps; values; z3; object-bits 9; separate; cases WIDE_TABLE; parts 3 */
 static int
 lane_step(uint64_t *lane, int part, uint32_t to)
 PROMISE(
-	needs(object(lane, sizeof(*lane)) && LANE_CODES && LANE_LISTS && LANE_SLOTS && (to == (uint32_t) NONE || lanes.values))
-	writes(*lane; to != (uint32_t) NONE: whole(lane_lists), whole(lane_slots))
+	needs(object(lane, sizeof(*lane)) && LANE_CODES && LANE_LISTS && LANE_SLOTS && (to == (uint32_t) NONE || lanes.values) && ONE_LANES_WIDTH)
+	needs(!said_here || (BLOCK_KNOWN && said_part == (part & 15) && said_x == *lane && X_BLOCK(*lane, LANES_WIDE) == said_block && PART_KNOWN(LANES_WIDE) && PLACE_KNOWN(LANES_WIDE)))
+	writes(*lane; to != (uint32_t) NONE: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, said.first, said_x ALSO(place_say))
+	gives(!said_here || !returned || (said_x == *lane && PLACE_KNOWN(LANES_WIDE)))
 )
 {
 	const Codes *const ac = ac_of(part);
@@ -769,9 +798,11 @@ PROMISE(
 	switch (kind_of(x)) {
 	case 0: {
 		const uint64_t bits = lane_bits(bit_of(x));
+		SAID_HERE(says_code(dc_of(part)));
 		const unsigned e = long_dc(dc_of(part), bits);
 		if (!e)
 			return 0;
+		SAID_HERE(if (SAID_RUNNING) says_lane_first());
 		x -= both_steps(first_change(difference(e, bits), wide), new_step(0, e & 63, 1, KIND, wide));
 		break;
 	}
@@ -783,9 +814,11 @@ PROMISE(
 		x += at_place(ones_of(ac)) - from_low(KIND);
 		__attribute__((fallthrough));
 	default: {
+		SAID_HERE(says_code(ac));
 		const uint32_t e = slow_code(ac, lane_bits(bit_of(x)), 0);
 		if (!e)
 			return 0;
+		SAID_HERE(says_lane_step());
 		if (STEP_OF(e) != STEP_END) {
 			x -= new_step(0, e & 63, -STEP_OF(e), 0, wide);
 			const uint32_t low = WIDE_LOW(x);
@@ -808,97 +841,160 @@ PROMISE(
 		return 0;
 	if (left == 63)
 		x += from_low(NEXT_BLOCK) - from_low(KIND);
+	SAID_HERE(says_mask((int) index_of(x), LANES_WIDE));
 	*lane = x | lane_masks[index_of(x)];
+	SAID_HERE(says_x(*lane));
 	return 1;
 }
 
-/* Make the table for single codes. */
+/* Make the table for single codes. Proof: open-steps; z3 */
 INLINE void
 single_codes(uint16_t *t, const Codes *c)
 PROMISE(
 	needs(object(t, sizeof(*t) << SINGLE_BITS) && object(c, sizeof(*c)))
 	writes(bytes(t, sizeof(*t) << SINGLE_BITS))
+	gives(SINGLE_RIGHT(t, c))
 )
 {
+	known(int, ready, CODES_READY(c));
+	known(int, right, ready && HAS_LENGTH(c, any_next, any_length) ? any_length <= SINGLE_BITS ? SINGLE_SAYS(ANY_SYMBOL(c), any_length) : 0 : -1);
+	known(int, place, (uint16_t) any_next >> (16 - SINGLE_BITS));
 	memset(t, 0, sizeof(*t) << SINGLE_BITS);
 	int at = 1 << SINGLE_BITS;
 	uint8_t k = 0;
 	for (int n = 1; n <= SINGLE_BITS; n++)
-	CODES_LOOP(n, k, at, SINGLE_BITS, bytes(t, sizeof(*t) << SINGLE_BITS))
+	LOOP(
+		writes(n, k, at, bytes(t, sizeof(*t) << SINGLE_BITS))
+		keeps(n >= 1 && n <= SINGLE_BITS + 1 && at >= 0 && at <= 1 << SINGLE_BITS)
+		keeps(LENGTH_NEXT(c, n, k, (1 << SINGLE_BITS) - at, SINGLE_BITS))
+		keeps(right < 0 || t[place] == (place < (1 << SINGLE_BITS) - at ? right : 0))
+		lessens(SINGLE_BITS + 1 - n)
+	)
 		for (int i = 0; i < c->counts[n] && at >= 1 << (SINGLE_BITS - n); i++, k++)
-		CODES_LOOP_INSIDE(i, k, at, c->counts[n], SINGLE_BITS, bytes(t, sizeof(*t) << SINGLE_BITS))
+		LOOP(
+			writes(i, k, at, bytes(t, sizeof(*t) << SINGLE_BITS))
+			keeps(i >= 0 && i <= c->counts[n] && at >= 0 && at <= 1 << SINGLE_BITS)
+			keeps(COMES_NEXT(c, n, i, k, (1 << SINGLE_BITS) - at, SINGLE_BITS))
+			keeps(right < 0 || t[place] == (place < (1 << SINGLE_BITS) - at ? right : 0))
+			lessens(c->counts[n] - i)
+		)
 		{
 			const int run = c->symbols[k] >> 4, size = c->symbols[k] & 15, all = 1 << (SINGLE_BITS - n), from = (1 << SINGLE_BITS) - at;
 			at -= all;
 			if (!size && run < 15)
 				continue;
 			for (int j = 0; j < all; j++)
-			COUNTS(j, all, bytes(t, sizeof(*t) << SINGLE_BITS))
+			LOOP(
+				writes(j, bytes(t, sizeof(*t) << SINGLE_BITS))
+				keeps(j >= 0 && j <= all)
+				keeps(right < 0 || t[place] == (place < from + j ? right : 0))
+				lessens(all - j)
+			)
 				t[from + j] = run << AT_RUN | size << AT_SIZE | n;
 		}
 }
 
+/* Write the value of a code, which passes so many of the coefficients that are left. Its bits are the highest ones of `bits`. */
+INLINE void
+lane_value(uint32_t number, uint32_t left, uint32_t passed, uint64_t bits, int size)
+PROMISE(
+	needs(lanes.values && LANE_LISTS && LANE_SLOTS && passed >= 1 && passed <= left && left <= 64 && size >= 0 && size <= 15)
+	writes(whole(lane_lists), whole(lane_slots))
+)
+{
+	/* The ones that it passes are zero. */
+	uint8_t *const last = slot_at(number) + 63 + left, *const at = last + 1 - passed;
+	const int value = extend(bits >> 1 >> (63 - size), size);
+	memset(last - 15, 0, 16);
+	*at = value;
+	if (__builtin_expect(value != (int8_t) value, 0))
+		large_value(at, number, value);
+}
+
+/* Read the next code of a block if it's short. table: the one for its part. number: where the values of the block go.
+ * Returns 0 if the code isn't in the table, or if it has more coefficients than there are left.
+ * Proof: any-tables; values; z3; separate; cases WIDE_TABLE */
+INLINE int
+lane_single_code(Singles *s, int part, int table, uint32_t number, int wide)
+PROMISE(
+	needs(object(s, sizeof(*s)) && ONE_WIDTH && wide == !!lanes.values && LANE_LISTS && LANE_SLOTS && s->left >= 1 && s->left <= 64)
+	needs(table == (lanes.tables[part & 15] & 1))
+	needs(!said_here || (LANE_CODES && said_part == (part & 15) && SINGLES_ARE(*s) && PART_KNOWN(wide) && SINGLES_AHEAD(wide)))
+	writes(*s; wide: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, whole(&said_singles) ALSO(place_say) ALSO(singles_say))
+	gives(returned == 0 || returned == 1)
+	gives(returned ? s->left < before(s->left) : s->left == before(s->left))
+	gives(!said_here || (SINGLES_ARE(*s) && SINGLES_AHEAD(wide)))
+)
+{
+	const uint16_t *const single = lane_single[table];
+	(void) part;
+	if (__builtin_expect(s->bit - s->loaded > 57 - SINGLE_BITS - MOST_AC, 0))
+		s->bits = lane_bits(s->loaded = s->bit);
+	SAID_HERE(says_singles(s->bits, s->bit, s->left, s->loaded); says_code(ac_of(part)); says_lane_single(single, ac_of(part)));
+	const uint32_t e = single[s->bits >> (64 - SINGLE_BITS)], passed = (e >> AT_RUN) + 1, size = e >> AT_SIZE & 15, n = e & 15;
+	if (!e || passed > s->left)
+		return 0;
+	SAID_HERE(says_lane_step());
+	if (wide)
+		lane_value(number, s->left, passed, s->bits << n, size);
+	s->left -= passed;
+	s->bit += n + size;
+	s->bits <<= n + size;
+	SAID_HERE(says_singles(s->bits, s->bit, s->left, s->loaded));
+	return 1;
+}
+
 /* Pass the last coefficients of a block one by one, as far as their codes are short.
- * With that, a block with all of them is complete. */
+ * With that, a block with all of them is complete. Proof: values; closed-tables; separate; cases WIDE_TABLE */
 INLINE uint64_t
 lane_singles(uint32_t to, uint64_t x, int wide)
 PROMISE(
-	needs(wide == !!lanes.values && LANE_LISTS && LANE_SLOTS)
-	writes(wide: whole(lane_lists), whole(lane_slots))
+	needs(ONE_WIDTH && wide == !!lanes.values && LANE_LISTS && LANE_SLOTS)
+	needs(!said_here || (LANE_CODES && BLOCK_KNOWN && said_x == x && PART_KNOWN(wide) && PLACE_KNOWN(wide)))
+	writes(wide: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, said_x, whole(&said_singles) ALSO(place_say) ALSO(singles_say) ALSO(fits_say))
+	gives(!said_here || (said_x == returned && PLACE_KNOWN(wide)))
 )
 {
 	if (kind_of(x) != 1 || left_of(x) < 64)
 		return x;
-	const uint32_t number = to + block_of(x), start = bit_of(x), open = left_of(x) - 63;
-	const uint16_t *const single = lane_single[lanes.tables[lane_part[block_of(x)] & 15] & 1];
-	uint32_t bit = start, left = open;
-	/* These are enough: the first two lookups of a round drop as many bits as MOST_SHIFT
-	 * at most, and the third one sees no more than its window. */
-	uint64_t bits = lane_bits(start);
-	while (left)
+	const int part = lane_part[block_of(x)], table = lanes.tables[part & 15] & 1;
+	const uint32_t start = bit_of(x), open = left_of(x) - 63;
+	Singles s = { lane_bits(start), start, open, start };
+	SAID_HERE(says_singles_at(x, start, s.bits, wide));
+	for (int more = 1; more && s.left;)
 	LOOP(
-		writes(bit, bits, left; wide: whole(lane_lists); wide: whole(lane_slots))
-		keeps(left <= open)
-		lessens(left)
+		writes(more, s; wide: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, whole(&said_singles) ALSO(place_say) ALSO(singles_say))
+		keeps((more == 0 || more == 1) && s.left <= open)
+		keeps(!said_here || (SINGLES_ARE(s) && SINGLES_AHEAD(wide)))
+		lessens(s.left + more)
 	)
-	{
-		const uint32_t e = single[bits >> (64 - SINGLE_BITS)], passed = (e >> AT_RUN) + 1, size = e >> AT_SIZE & 15, n = e & 15;
-		if (!e || passed > left)
-			break;
-		if (wide) {
-			/* The ones that it passes are zero. */
-			uint8_t *const last = slot_at(number) + 63 + left, *const at = last + 1 - passed;
-			const int value = extend(bits << n >> 1 >> (63 - size), size);
-			memset(last - 15, 0, 16);
-			*at = value;
-			if (__builtin_expect(value != (int8_t) value, 0))
-				large_value(at, number, value);
-		}
-		left -= passed;
-		bit += n + size;
-		bits <<= n + size;
-	}
-	x -= at_place(bit - start) + from_low((open - left) << AT_LEFT);
-	return left ? x : x + from_low(NEXT_BLOCK) - from_low(KIND);
+		more = lane_single_code(&s, part, table, to + block_of(x), wide);
+	const uint64_t next = x - (at_place(s.bit - start) + from_low((open - s.left) << AT_LEFT)) + (s.left ? 0 : from_low(NEXT_BLOCK) - from_low(KIND));
+	SAID_HERE(says_singles_end(x, start, next, wide));
+	return next;
 }
 
 /* Repeat a round that went beyond the end of a block, up to there. x: the lane in
  * front of this round. There is no code for the end of a block with all
  * coefficients. So the tables can already have taken what follows for one of its
- * codes. */
+ * codes. Proof: closed-tables; separate; cases WIDE_TABLE */
 INLINE uint64_t
 lane_full(int i, uint64_t x, int wide)
 PROMISE(
-	needs(i >= 0 && i < LANES && wide == !!lanes.values && LANE_FITS(i) && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES)
-	writes(lanes.lost; wide: whole(lane_lists), whole(lane_slots))
+	needs(i >= 0 && i < LANES && ONE_WIDTH && wide == !!lanes.values && LANE_FITS(i) && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES)
+	needs(!said_here || (BLOCK_KNOWN && said_x == x && said_block == X_BLOCK(x, wide) && PART_KNOWN(wide) && PLACE_KNOWN(wide)))
+	writes(lanes.lost; wide: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, said.first, said_x, whole(&said_singles) ALSO(place_say) ALSO(singles_say) ALSO(fits_say))
+	gives(lanes.lost == before(lanes.lost) || lanes.lost == (before(lanes.lost) | 1u << i))
+	gives(!said_here || (lanes.lost >> i & 1) || (said_x == returned && X_BLOCK(returned, wide) != said_block && PLACE_KNOWN(wide)))
 )
 {
 	const uint32_t block = block_of(x);
 	x = lane_singles(lane_to[i], x, wide);
 	for (int codes = 0; __builtin_expect(block_of(x) == block, 0); codes++)
 	LOOP(
-		writes(codes, x, lanes.lost; wide: whole(lane_lists); wide: whole(lane_slots))
-		keeps(codes >= 0 && codes <= 3 * 64)
+		writes(codes, x, lanes.lost; wide: whole(lane_lists); wide: whole(lane_slots); said_here: SAID_STEPS, said.first, said_x, whole(&said_singles) ALSO(place_say) ALSO(singles_say) ALSO(fits_say))
+		keeps(codes >= 0 && codes <= 3 * 64 && lanes.lost == entered(lanes.lost))
+		keeps(!said_here || (said_x == x && PLACE_KNOWN(wide)))
 		lessens(3 * 64 - codes)
 	)
 	{
@@ -912,36 +1008,86 @@ PROMISE(
 	return x;
 }
 
-/* Finish the round where a turn has stopped. */
+/* Whether a lane went beyond the end of its block. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+INLINE int
+lane_went_beyond(int i)
+PROMISE(
+	needs(i >= 0 && i < LANES && ONE_LANES_WIDTH)
+	needs(!LANE_FOLLOWED || ROUND_LOOKED(LANES_WIDE))
+	writes()
+	gives(returned == 0 || returned == 1)
+	gives(!LANE_FOLLOWED || i != said_lane || (returned ? said_left < (int) OPEN : ROUND_REPEATED(LANES_WIDE)))
+)
+{
+	return !(left_of(lane_x[i]) & OPEN);
+}
+
+/* Repeat the round of the first lane of `full`. Returns the others. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+INLINE uint32_t
+lane_repeats(uint32_t full)
+PROMISE(
+	needs(full >= 1 && full < 1 << LANES && LANES_FIT && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && ONE_LANES_WIDTH)
+	needs(!LANE_FOLLOWED || (CODES_KNOWN(LANES_WIDE) && (full >> IS_FOLLOWED & 1 ? ROUND_LOOKED(LANES_WIDE) : ROUND_REPEATED(LANES_WIDE))))
+	writes(lanes.lost, said_here, SAID_PLACE HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say); lanes.values: whole(lane_lists), whole(lane_slots); LANE_FOLLOWED: SAID_STEPS, said.first)
+	gives(returned == (full & (full - 1)))
+	gives(!LANE_FOLLOWED || (returned >> IS_FOLLOWED & 1 ? ROUND_LOOKED(LANES_WIDE) : ROUND_REPEATED(LANES_WIDE)))
+)
+{
+	const int i = __builtin_ctz(full);
+	SAYS_AGAIN(i);
+	SAYS_CODES_AT(i, lane_before[i], LANES_WIDE);
+	lane_x[i] = lanes.values ? lane_full(i, lane_before[i], 1) : lane_full(i, lane_before[i], 0);
+	return full & (full - 1);
+}
+
+/* The end of a round for one lane, also if it was repeated. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+INLINE void
+lane_listed_again(int i, int round)
+PROMISE(
+	needs(i >= 0 && i < LANES && round >= 0 && round < ROUNDS && LANES_FIT && LANE_LISTS && ONE_LANES_WIDTH)
+	needs(!LANE_FOLLOWED || (CODES_KNOWN(LANES_WIDE) && FOLLOWED(i, LANE_LOST(IS_FOLLOWED) || ROUND_BEGINS(LANES_WIDE), ROUND_REPEATED(LANES_WIDE))))
+	needs(!LANE_FOLLOWED || said_round == round + (i > said_lane))
+	writes(said_round HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say), whole(lane_lists), whole(lane_log); i == said_lane: SAID_STEPS, said_from)
+	gives(FOLLOWED(i + 1, LANE_LOST(IS_FOLLOWED) || ROUND_BEGINS(LANES_WIDE), ROUND_REPEATED(LANES_WIDE)))
+	gives(!LANE_FOLLOWED || said_round == round + (i >= said_lane))
+)
+{
+	known(int, wide, LANES_WIDE);
+	uint64_t x = lane_x[i];
+	SAYS_REPEATED(i, X_BLOCK(lane_before[i], wide), X_ONES(lane_before[i], wide), x);
+	SAYS_ROUND(i, round + 1);
+	lane_log[round][i] = x;
+	x |= lane_masks[index_of(x)];
+	lane_x[i] = x;
+	*number_at(lane_to[i] + index_of(x)) = listed(x);
+}
+
+/* Finish the round where a turn has stopped. Proof: closed-tables */
 STEP void
 lanes_full(int round)
 PROMISE(
 	needs(round >= 0 && round < ROUNDS && LANES_FIT && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES)
-	writes(whole(lane_x), whole(lane_log), lanes.lost, lanes.repeated, whole(lane_lists); lanes.values: whole(lane_slots))
+	needs(!LANE_FOLLOWED || (CODES_KNOWN(LANES_WIDE) && ROUND_LOOKED(LANES_WIDE) && said_round == round))
+	writes(lanes.lost, lanes.repeated, said_round, said_here, SAID_PLACE HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say), whole(lane_log), whole(lane_lists);
+		lanes.values: whole(lane_slots); LANE_FOLLOWED: SAID_STEPS, said.first, said_from)
+	gives(!LANE_FOLLOWED || (said_round == round + 1 && (LANE_LOST(IS_FOLLOWED) || ROUND_BEGINS(LANES_WIDE))))
 )
 {
 	lanes.repeated++;
 	uint32_t full = 0;
-	EACH_LANE(full)
-		full |= (uint32_t) !(left_of(lane_x[i]) & OPEN) << i;
-	for (full &= (1 << LANES) - 1; full; full &= full - 1)
+	EACH_LANE_KEEPS(full < 1u << i && FOLLOWED(i, full >> IS_FOLLOWED & 1 || ROUND_REPEATED(LANES_WIDE), 1), full)
+		full |= (uint32_t) lane_went_beyond(i) << i;
+	while (full)
 	LOOP(
-		writes(full, whole(lane_x), lanes.lost; lanes.values: whole(lane_lists); lanes.values: whole(lane_slots))
+		writes(full, lanes.lost, said_here, SAID_PLACE HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say); lanes.values: whole(lane_lists); lanes.values: whole(lane_slots); LANE_FOLLOWED: SAID_STEPS, said.first)
 		keeps(full < 1 << LANES)
+		keeps(!LANE_FOLLOWED || (full >> IS_FOLLOWED & 1 ? ROUND_LOOKED(LANES_WIDE) : ROUND_REPEATED(LANES_WIDE)))
 		lessens(full)
 	)
-	{
-		const int i = __builtin_ctz(full);
-		lane_x[i] = lanes.values ? lane_full(i, lane_before[i], 1) : lane_full(i, lane_before[i], 0);
-	}
-	EACH_LANE(whole(lane_x), whole(lane_log), whole(lane_lists))
-	{
-		uint64_t x = lane_x[i];
-		lane_log[round][i] = x;
-		x |= lane_masks[index_of(x)];
-		lane_x[i] = x;
-		*number_at(lane_to[i] + index_of(x)) = listed(x);
-	}
+		full = lane_repeats(full);
+	EACH_LANE_KEEPS(FOLLOWED(i, (LANE_LOST(IS_FOLLOWED) || ROUND_BEGINS(LANES_WIDE)) && said_round == round + 1, ROUND_REPEATED(LANES_WIDE) && said_round == round),
+		said_round HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say), whole(lane_log), whole(lane_lists); LANE_FOLLOWED: SAID_STEPS, said_from)
+		lane_listed_again(i, round);
 }
 
 /* ---- A turn ---- */
@@ -952,29 +1098,98 @@ PROMISE(
  * coefficients, before the numbers go to the list. (V8 makes a loop slower if it
  * calls another function, however rarely.) */
 #if __has_feature(address_sanitizer)
-/* This is what the assembly does. The tests with sanitizers and the proofs see
- * it. */
+/* This is what the assembly does. The tests with sanitizers and the proofs see it.
+ *
+ * One look-up. Proof: values; any-tables; z3; separate; cases WIDE_TABLE */
+INLINE void
+lane_look(int i, uint64_t *lane, uint64_t *word, int part, int look, int kind, int wide)
+PROMISE(
+	needs(i >= 0 && i < LANES && ONE_WIDTH && wide == !!lanes.values && lanes.room >= LEAST_NUMBERS && lanes.room <= MOST_NUMBERS)
+	needs(LANE_FITS(i) && LANE_SLOTS && LANE_STEPS && object(lane, sizeof(*lane)) && object(word, sizeof(*word)) && look >= 0 && look < 3 && kind >= 0 && kind < 4)
+	needs(i != said_lane || (LANE_CODES && BLOCK_KNOWN && said_part == (part & 15) && ENTRIES_KNOWN(wide)))
+	needs(i != said_lane || (said_x == *lane && said_word == *word && said_look == look && kind == (look ? 1 : X_KIND(*lane, wide)) && LOOK_KNOWN(wide)))
+	writes(*lane, *word; wide: whole(lane_slots); i == said_lane: SAID_LOOKS, said_x, said_word, said_look ALSO(place_say) ALSO(look_say))
+	gives(i != said_lane || (said_x == *lane && said_word == *word && said_look == look + 1 && LOOK_KNOWN(wide)))
+)
+{
+	KNOW_WIDTH();
+	const uint64_t x = *lane, w = *word;
+	const uint32_t *const t = steps_of(part, kind), *const e = t + ENTRIES(seen_in(w));
+	(void) look;
+	SAYS_IF(i == said_lane, says_look(t, dc_of(part), ac_of(part), x, w, said_block, look, wide));
+	if (wide)
+		memcpy(values_at(i, x), e, SHOWN);
+	const uint64_t step = step_of(e, wide);
+	*lane = x - step;
+	*word = w << (step >> (wide ? WIDE_ROOM : 0) & 63);
+	SAYS_IF(i == said_lane, says_looked(*lane, *word, look + 1));
+}
+
+/* Those of a round. Proof: values; closed-tables; separate; cases WIDE_TABLE */
 INLINE uint64_t
 lane_looks(int i, uint64_t x, int wide)
 PROMISE(
-	needs(i >= 0 && i < LANES && wide == !!lanes.values && lanes.room >= LEAST_NUMBERS && lanes.room <= MOST_NUMBERS)
+	needs(i >= 0 && i < LANES && ONE_WIDTH && wide == !!lanes.values && lanes.room >= LEAST_NUMBERS && lanes.room <= MOST_NUMBERS)
 	needs(LANE_FITS(i) && LANE_SLOTS && LANE_STEPS)
-	writes(wide: whole(lane_slots))
+	needs(i != said_lane || (LANE_CODES && BLOCK_KNOWN && said_x == x && said_block == X_BLOCK(x, wide) && ENTRIES_KNOWN(wide) && PLACE_KNOWN(wide)))
+	writes(wide: whole(lane_slots); i == said_lane: SAID_LOOKS, said_x, said_word, said_look ALSO(place_say) ALSO(look_say))
+	gives(i != said_lane || (said_x == returned && said_look == 3 && LOOK_KNOWN(wide)))
 )
 {
+	KNOW_WIDTH();
 	const int part = lane_part[block_of(x)], kind = kind_of(x);
 	uint64_t w = lane_word(place_of(x));
+	SAYS_IF(i == said_lane, says_word_at(x, w, wide));
 	for (int look = 0; look < 3; look++)
-	COUNTS(look, 3, x, w; wide: whole(lane_slots))
-	{
-		const uint32_t *const e = steps_of(part, look ? 1 : kind) + ENTRIES(seen_in(w));
-		if (wide)
-			memcpy(values_at(i, x), e, SHOWN);
-		const uint64_t step = step_of(e, wide);
-		x -= step;
-		w <<= step >> (wide ? WIDE_ROOM : 0) & 63;
-	}
+	LOOP(
+		writes(look, x, w; wide: whole(lane_slots); i == said_lane: SAID_LOOKS, said_x, said_word, said_look ALSO(place_say) ALSO(look_say))
+		keeps(look >= 0 && look <= 3 && (look || x == entered(x)))
+		keeps(i != said_lane || (said_x == x && said_word == w && said_look == look && LOOK_KNOWN(wide)))
+		lessens(3 - look)
+	)
+		lane_look(i, &x, &w, part, look, look ? 1 : kind, wide);
 	return x;
+}
+
+/* The look-ups of a round for one lane. Returns how many coefficients are left. Proof: any-tables; z3; object-bits 9; separate; cases WIDE_TABLE; parts 3 */
+INLINE uint32_t
+lane_round(int i, int wide)
+PROMISE(
+	needs(i >= 0 && i < LANES && ONE_WIDTH && wide == !!lanes.values && lanes.room >= LEAST_NUMBERS && lanes.room <= MOST_NUMBERS)
+	needs(LANES_FIT && LANE_SLOTS && LANE_STEPS && LANE_CODES)
+	needs(!LANE_FOLLOWED || (TABLES_KNOWN(wide) && FOLLOWED(i, ROUND_LOOKED(wide), ROUND_BEGINS(wide))))
+	writes(said_left HIDDEN(whole(lane_x), whole(lane_before), whole(&said_old)) ALSO(begins_say) ALSO(ends_say); wide: whole(lane_slots); i == said_lane: SAID_LOOKS, SAID_LOOKED)
+	gives(FOLLOWED(i + 1, ROUND_LOOKED(wide), ROUND_BEGINS(wide)))
+	gives(returned <= 127 && said_left == (i == said_lane ? (int) returned : before(said_left)))
+)
+{
+	KNOW_WIDTH();
+	SAYS_IF(i == said_lane, says_round_at(lane_x[i], wide));
+	lane_before[i] = lane_x[i];
+	lane_x[i] = lane_looks(i, lane_x[i], wide);
+	SAYS_LEFT(i, lane_x[i]);
+	return left_of(lane_x[i]);
+}
+
+/* The end of a round for one lane: its number goes to the list. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+INLINE void
+lane_listed(int i, int round, int wide)
+PROMISE(
+	needs(i >= 0 && i < LANES && round >= 0 && round < ROUNDS && ONE_WIDTH && wide == !!lanes.values && LANES_FIT && LANE_LISTS)
+	needs(!LANE_FOLLOWED || (TABLES_KNOWN(wide) && FOLLOWED(i, ROUND_BEGINS(wide), ROUND_LOOKED(wide) && said_left >= (int) OPEN)))
+	needs(!LANE_FOLLOWED || said_round == round + (i > said_lane))
+	writes(said_round HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say), whole(lane_lists); wide: whole(lane_log); i == said_lane: said.status, said.at, said.window, said.k, said_from)
+	gives(FOLLOWED(i + 1, ROUND_BEGINS(wide), ROUND_LOOKED(wide)))
+	gives(!LANE_FOLLOWED || said_round == round + (i >= said_lane))
+)
+{
+	KNOW_WIDTH();
+	if (wide)
+		lane_log[round][i] = lane_x[i];
+	SAYS_NEXT_ROUND(i, X_BLOCK(lane_before[i], wide), X_ONES(lane_before[i], wide), lane_x[i]);
+	SAYS_ROUND(i, round + 1);
+	lane_x[i] |= lane_masks[index_of(lane_x[i])];
+	lane_lists[lane_to[i] + index_of(lane_x[i])] = listed(lane_x[i]);
 }
 
 INLINE int
@@ -982,27 +1197,22 @@ lanes_rounds(int round, int wide)
 {
 	for (; round < ROUNDS; round++)
 	LOOP(
-		writes(round, whole(lane_x), whole(lane_before), whole(lane_lists); wide: whole(lane_log); wide: whole(lane_slots))
+		writes(round, said_round, said_left HIDDEN(whole(lane_x), whole(lane_before), whole(&said_old)) ALSO(begins_say) ALSO(ends_say), whole(lane_lists);
+			wide: whole(lane_log); wide: whole(lane_slots); LANE_FOLLOWED: SAID_LOOKS, SAID_LOOKED, said_from)
 		keeps(round >= entered(round) && round <= ROUNDS)
+		keeps(!LANE_FOLLOWED || (ROUND_BEGINS(wide) && said_round == round))
 		lessens(ROUNDS - round)
 	)
 	{
 		uint32_t open = OPEN;
-		EACH_LANE(open, whole(lane_x), whole(lane_before); wide: whole(lane_slots))
-		{
-			lane_before[i] = lane_x[i];
-			lane_x[i] = lane_looks(i, lane_x[i], wide);
-			open &= left_of(lane_x[i]);
-		}
+		EACH_LANE_KEEPS((open & OPEN) == open && FOLLOWED(i, ROUND_LOOKED(wide) && said_left >= 0 && (!open || said_left & OPEN), ROUND_BEGINS(wide)),
+			open, said_left HIDDEN(whole(lane_x), whole(lane_before), whole(&said_old)) ALSO(begins_say) ALSO(ends_say); wide: whole(lane_slots); LANE_FOLLOWED: SAID_LOOKS, SAID_LOOKED)
+			open &= lane_round(i, wide);
 		if (!open)
 			break;
-		EACH_LANE(whole(lane_x), whole(lane_lists); wide: whole(lane_log))
-		{
-			if (wide)
-				lane_log[round][i] = lane_x[i];
-			lane_x[i] |= lane_masks[index_of(lane_x[i])];
-			lane_lists[lane_to[i] + index_of(lane_x[i])] = listed(lane_x[i]);
-		}
+		EACH_LANE_KEEPS(FOLLOWED(i, ROUND_BEGINS(wide) && said_round == round + 1, ROUND_LOOKED(wide) && said_round == round && said_left >= (int) OPEN),
+			said_round HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say), whole(lane_lists); wide: whole(lane_log); LANE_FOLLOWED: said.status, said.at, said.window, said.k, said_from)
+			lane_listed(i, round, wide);
 	}
 	return round;
 }
@@ -1154,23 +1364,28 @@ wide_rounds(int round)
 }
 #endif
 
-/* In promises: what the lanes need for a turn, and what they write */
-#define FOR_TURN \
-	needs(LANES_FIT && LANE_LISTS && LANE_SLOTS && LANE_STEPS && round >= 0 && round < ROUNDS) \
+/* In promises: what the lanes need for a turn, and what they write. If the program follows one of them, it goes on
+ * with it, or it has stopped after the look-ups of a round. */
+#define FOR_TURN(wide) \
+	needs(LANES_FIT && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && round >= 0 && round < ROUNDS) \
+	needs(!LANE_FOLLOWED || (TABLES_KNOWN(wide) && ROUND_BEGINS(wide) && said_round == round)) \
+	writes(said_round, said_left HIDDEN(whole(lane_x), whole(lane_before), whole(&said_old)) ALSO(begins_say) ALSO(ends_say), whole(lane_log), whole(lane_lists); \
+		lanes.values: whole(lane_slots); LANE_FOLLOWED: SAID_LOOKS, SAID_LOOKED, said_from) \
 	gives(returned >= round && returned <= ROUNDS) \
-	writes(whole(lane_x), whole(lane_before), whole(lane_log), whole(lane_lists); lanes.values: whole(lane_slots))
+	gives(!LANE_FOLLOWED || (said_round == returned && (returned == ROUNDS ? ROUND_BEGINS(wide) : ROUND_LOOKED(wide))))
 
+/* Proof: closed-tables */
 STEP int
 narrow_turn(int round)
-PROMISE(FOR_TURN needs(!lanes.values))
+PROMISE(FOR_TURN(0) needs(!lanes.values))
 {
 	return narrow_rounds(round);
 }
 
-/* The same with wide tables. Then the values go to the slots. */
+/* The same with wide tables. Then the values go to the slots. Proof: closed-tables */
 STEP int
 wide_turn(int round)
-PROMISE(FOR_TURN needs(lanes.values))
+PROMISE(FOR_TURN(1) needs(lanes.values))
 {
 	return wide_rounds(round);
 }
@@ -1322,9 +1537,10 @@ PROMISE(
 
 /* In promises: what lanes change when they go on with their pieces, in a turn,
  * and with the next MCUs, besides the slots */
-#define LANE_PIECES FIELDS(&lanes, piece, active), LANE_PLACES
-#define LANES_TURN FIELDS(&lanes, piece, odd), LANE_PLACES, whole(lane_before), whole(lane_log)
-#define LANES_NEXT FIELDS(&lanes, pos, spans), LANE_PLACES, whole(lane_before), whole(lane_log), whole(lane_bytes), whole(lane_room)
+#define LANE_PIECES FIELDS(&lanes, piece, active), LANE_PLACES, said_here
+#define ROUNDS_WRITE lanes.lost, lanes.repeated, SAID_ROUNDS HIDDEN(whole(lane_x), whole(lane_before)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say), whole(lane_log), whole(lane_lists)
+#define LANES_TURN FIELDS(&lanes, piece, odd), LANE_PLACES, SAID_ROUNDS, whole(lane_before), whole(lane_log)
+#define LANES_NEXT FIELDS(&lanes, pos, spans), LANE_PLACES, SAID_ROUNDS, said_lane, whole(lane_before), whole(lane_log), whole(lane_bytes), whole(lane_room)
 #define LANE_PLACES whole(lane_piece), whole(lane_x), whole(lane_was), whole(lane_least), whole(lane_to), whole(lane_clean), whole(lane_lists)
 /* For the functions below that go on with lane i */
 #define FOR_LANE(i) \
@@ -1511,11 +1727,12 @@ PROMISE(FOR_LANE(i))
 }
 
 /* Whether there is another block in the last byte in front of a marker. If not,
- * the byte is filled with ones, which are never a code. */
+ * the byte is filled with ones, which are never a code. Proof: any-tables */
 static int
 lane_short(uint32_t bit, uint32_t stop)
-PROMISE(needs(LANE_CODES && LANE_LISTS && LANE_SLOTS) writes())
+PROMISE(needs(LANE_CODES && LANE_LISTS && LANE_SLOTS) writes(said_here))
 {
+	SAYS_NOT_HERE();
 	uint64_t x = lane_at(bit, 0, 0);
 	for (int bits = 0; bits < 8 && !block_of(x) && bit_of(x) < stop; bits++)
 	COUNTS(bits, 8, x)
@@ -1526,7 +1743,7 @@ PROMISE(needs(LANE_CODES && LANE_LISTS && LANE_SLOTS) writes())
 
 /* Go on with the last block, where x is. If the tables don't know its next code,
  * read that one alone. bit, next: where this block starts, and what follows it.
- * Returns 0 if the lane can't go on here. */
+ * Returns 0 if the lane can't go on here. Proof: any-tables */
 static int
 lane_continues(int i, uint64_t x, uint32_t bit, uint32_t next)
 PROMISE(FOR_LANE(i) needs(LANE_CODES && LANE_SLOTS) writes(lanes.values: whole(lane_slots)))
@@ -1534,6 +1751,7 @@ PROMISE(FOR_LANE(i) needs(LANE_CODES && LANE_SLOTS) writes(lanes.values: whole(l
 	LanePiece *const a = piece_of(i);
 	if (x == lane_was[i] || !seen_in(lane_word(place_of(x)))) {
 		const uint32_t part = block_of(x);
+		SAYS_NOT_HERE();
 		if (!lane_step(&x, part, lanes.values ? a->list + a->n - part : NONE)) {
 			if (next + 16 > a->stop && a->stop == lanes.filled * 8)
 				lane_done(i);
@@ -1570,7 +1788,7 @@ PROMISE(FOR_LANE(i) needs(LANE_CODES && LANE_SLOTS) writes(lanes.values: whole(l
 	if (bit_of(lane_was[i]) < a->limit)
 		a->seen = zero + k;
 	for (;; k++)
-	LOOP(writes(k, bit, next, marker) keeps(k <= 63) lessens(63 - k))
+	LOOP(writes(k, bit, next, marker, said_here) keeps(k <= 63) lessens(63 - k))
 	{
 		bit = block_bit(a, zero + k);
 		next = k < last ? block_bit(a, zero + k + 1) : bit_of(x);
@@ -1846,22 +2064,19 @@ PROMISE(
 		lane_begins(i, i);
 }
 
-/* One turn of all lanes */
-INLINE void
-lanes_turn(void)
+/* All rounds of a turn, as long as no lane is lost. Returns how many there were. Proof: closed-tables */
+INLINE int
+lanes_go_on(void)
 PROMISE(
-	needs(LANE_NUMBERS && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && LANES_FIT)
-	writes(LANES_TURN; lanes.values: whole(lane_slots))
-	gives(LANE_NUMBERS && LANES_FIT)
+	needs(LANES_FIT && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && !LANE_FOLLOWED)
+	writes(ROUNDS_WRITE; lanes.values: whole(lane_slots))
+	gives(returned >= 0 && returned <= ROUNDS)
 )
 {
-	lanes.lost = 0;
-	if (lanes.values)
-		lanes_clear();
 	int round = 0;
 	while (round < ROUNDS && !lanes.lost)
 	LOOP(
-		writes(round, lanes.lost, lanes.repeated, whole(lane_x), whole(lane_before), whole(lane_log), whole(lane_lists); lanes.values: whole(lane_slots))
+		writes(round, ROUNDS_WRITE; lanes.values: whole(lane_slots))
 		keeps(round >= 0 && round <= ROUNDS)
 		lessens(ROUNDS - round)
 	)
@@ -1870,6 +2085,22 @@ PROMISE(
 		if (round < ROUNDS)
 			lanes_full(round++);
 	}
+	return round;
+}
+
+/* One turn of all lanes. Proof: any-tables */
+INLINE void
+lanes_turn(void)
+PROMISE(
+	needs(LANE_NUMBERS && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && LANES_FIT && !LANE_FOLLOWED)
+	writes(LANES_TURN; lanes.values: whole(lane_slots))
+	gives(LANE_NUMBERS && LANES_FIT)
+)
+{
+	lanes.lost = 0;
+	if (lanes.values)
+		lanes_clear();
+	const int round = lanes_go_on();
 	if (lanes.values)
 		lanes_odd_values(round);
 	lanes.rounds += ROUNDS;
@@ -1892,6 +2123,7 @@ PROMISE(
 	gives(LANE_DATA(size) && LANE_NUMBERS && lanes.most <= LANE_BYTES && lanes.spans >= 0 && lanes.spans <= MOST_SPANS)
 )
 {
+	SAYS_NOBODY();
 	lanes_drop();
 	/* The lists should have enough room. The last lane reads somewhat more. */
 	uint32_t each = lanes_list() / 2 * lanes.density / 8;

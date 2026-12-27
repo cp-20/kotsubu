@@ -871,7 +871,7 @@ proof("JPEG", [[1, 1, 1, 0, 1], [2, 2, 1, 1, 2], [3, 1, 1, 0, 1], [3, 2, 6, 3, 2
 /** F.2.2.1, EXTEND: what so many bits mean */
 const meaningOf = (bits, size) => bits >> size - 1 ? bits : bits - 2 ** size + 1;
 
-// What few_table() knows about the next bits for 2 x 2 samples: what a code and its value stand for, together with all that
+// What few_steps() knows about the next bits for 2 x 2 samples: what a code and its value stand for, together with all that
 // follows. The numbers of the data are inverted. In an entry, coefficients 2, 1 and 4 of the file have 16 bits each above
 // the lowest ones.
 const FEW_PLACES = { 1: 32, 2: 16, 4: 48 };

@@ -180,6 +180,7 @@ PROMISE(
 	needs(object(c, sizeof(*c)) && shift >= 0 && shift <= 15)
 	writes()
 	gives(!SAID(c, bits) || returned == AC_SAYS(SAID_SYMBOL(c, bits), said.length, bits, shift))
+	gives(!returned || ((returned & 63) >= 1 && (returned & 63) <= MOST_CODE + MOST_AC && (STEP_OF(returned) == STEP_END || (STEP_OF(returned) >= -16 && STEP_OF(returned) < 0))))
 )
 {
 	const uint32_t next = bits >> 48;
@@ -215,7 +216,7 @@ long_dc(const Codes *c, uint64_t bits)
 PROMISE(
 	needs(object(c, sizeof(*c)))
 	writes()
-	gives(returned < 1 << 16)
+	gives(returned < 1 << 16 && (!returned || ((returned & 63) >= 1 && (returned & 63) <= MOST_CODE + MOST_DC)))
 	gives(!SAID(c, bits) || returned == DC_SAYS(SAID_SYMBOL(c, bits), said.length))
 )
 {

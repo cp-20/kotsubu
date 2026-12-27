@@ -1,0 +1,995 @@
+/* What the program for a square does while a lane of ../../jpeg-lanes.h passes it.
+ *
+ * The state of the program is `said` in jpeg-codes.h, see jpeg-squares.h. The number x of a lane says the same: where
+ * the next bit is, how many coefficients there were, and what comes next. An entry of a table is several steps of the
+ * program at once. The compiler doesn't see any of this. */
+#pragma once
+#include "jpeg-squares.h"
+#include "lane-tables.h"
+
+/* ---- The bits ---- */
+
+/* 64 bits of the data from this number on, as WINDOW() has them for the other reader. The lanes have all bits inverted. */
+#if defined(CBMC) && !defined(KNOWN_BYTES)
+#define LANE_WINDOW(at) any_windows[at]
+#else
+#define LANE_WINDOW(at) (~(LONG_AT(lane_bytes + ((at) >> 3)) >> ((at) & 7) | (uint64_t) lane_bytes[((at) >> 3) + 8] << 56 << (8 - ((at) & 7))))
+#endif
+#define LANE_TOP (8 * DATA_ROOM)
+#define INSIDE(s) ((s).at >= 0 && (s).at <= LANE_TOP && (s).window == LANE_WINDOW((s).at))
+#define LANE_INSIDE INSIDE(said)
+
+/* These bits are gone. Proof: known-bytes; tables */
+static void
+says_lane_drop(int n)
+PROMISE(
+	needs(LANE_INSIDE && n >= 0 && n <= 32 && n <= said.at)
+	writes(said.at, said.window)
+	gives(said.at == before(said.at) - n && LANE_INSIDE)
+	gives(said.window >> n == before(said.window) << n >> n)
+)
+{
+	said.at -= n;
+	said.window = LANE_WINDOW(said.at);
+}
+
+/* says_step() in this data */
+static void
+says_lane_step(void)
+{
+#define DROP says_lane_drop
+	SQUARE_STEP(DROP)
+#undef DROP
+}
+
+static void
+says_lane_first(void)
+{
+#define DROP says_lane_drop
+	SQUARE_FIRST(DROP, 0)
+#undef DROP
+}
+
+/* The same bits from another place on. Proof: known-bytes; tables */
+static void
+says_same_bits(int at, int gone)
+PROMISE(
+	needs(at >= gone && at <= LANE_TOP && gone >= 0 && gone <= 32)
+	writes()
+	gives(LANE_WINDOW(at) << gone >> gone == LANE_WINDOW(at - gone) >> gone)
+)
+{
+	(void) at;
+	(void) gone;
+}
+
+/* ---- The number of a lane ---- */
+
+/* Its parts, as low_of(), place_of() and so on have them in jpeg-lanes.h */
+#define X_LOW(x, wide) ((uint32_t) (x) << ((wide) ? AT_LEFT : 0))
+#define X_PLACE(x, wide) ((int) ((x) >> ((wide) ? WIDE_PLACE : AT_PLACE)))
+#define X_ROOM(x, wide) ((int) ((wide) ? (x) >> WIDE_ROOM & 8191 : (x) & 255))
+#define X_LEFT(x, wide) ((int) LEFT_OF(X_LOW(x, wide)))
+#define X_KIND(x, wide) ((int) KIND_OF(X_LOW(x, wide)))
+#define X_BLOCK(x, wide) ((int) BLOCK_OF(X_LOW(x, wide)))
+
+/* ---- The codes in a window ---- */
+
+/* What the program finds in the bits for a look-up, see any_code in jpeg-codes.h and any_step in lane-tables.h */
+static int said_window, said_code[WINDOW + 1], said_symbol[WINDOW + 1];
+static uint64_t said_step[WINDOW + 1], said_shown[WINDOW + 1];
+static int said_first_code, said_first_size, said_rest_code, said_rest_symbol;
+#define SAID_CODES said_window, whole(said_code), whole(said_symbol), whole(said_step), whole(said_shown)
+/* How much a step takes from the room for the shifts */
+#define STEP_ROOM(step, wide) ((int) ((wide) ? (step) >> WIDE_ROOM & 8191 : (step) & 255))
+/* and how far it moves the place */
+#define STEP_BITS(step, wide) ((step) >> ((wide) ? WIDE_PLACE : AT_PLACE))
+/* A step for r bits either shifts as much as it moves the place, and then other codes follow, or nothing is left of the word. */
+#define STEP_GOES(step, r, wide) (STEP_ROOM(step, wide) == 63 - WINDOW + (r) || (STEP_ROOM(step, wide) <= MOST_SHIFT - WINDOW + (r) && \
+	(step) == NEW_STEP(STEP_ROOM(step, wide), STEP_ROOM(step, wide), PASSED_BY(step, wide), 0, wide)))
+/* What it subtracts from the block, what comes next and whether all values were plain is this. */
+#define STEP_TURNS(step, more, wide) (!((X_LOW(step, wide) ^ LOW_STEP(PASSED_BY(step, wide), more)) & 0xffff00))
+/* What comes next is another code, the rest of one, the end of the value, or the next block. */
+#define STEP_TURNS_CODE(step, ones, wide) (STEP_TURNS(step, 0, wide) || (LONG_ONES(ones) && STEP_TURNS(step, KIND, wide)) || STEP_TURNS(step, (wide) ? -PLAIN : 2 * KIND, wide) || STEP_TURNS(step, NEXT_BLOCK - KIND, wide))
+#define LONG_ONES(ones) ((ones) >= 16 - WINDOW && (ones) < WINDOW)
+/* and never changes a part of x that it isn't about. */
+#ifdef SEES_STEPS
+#define STEP_FITS(x, r, ones, wide) (((wide) || !(x##_step[r] >> 32)) && PASSED_BY(x##_step[r], wide) <= MOST_PASSED && STEP_ROOM(x##_step[r], wide) <= 63 - WINDOW + (r) && STEP_BITS(x##_step[r], wide) <= (r) + MOST_AC && \
+	STEP_GOES(x##_step[r], r, wide) && STEP_TURNS_CODE(x##_step[r], ones, wide))
+#else
+#define STEP_FITS(...) NEEDS_OPEN_STEPS
+#endif
+#define STEP_SAID(r, ones, wide) (ANY_CODE_FITS(said, r) && STEP_FITS(said, r, ones, wide))
+#define SAID_BEFORE(r, at, c, wide) ((r) >= (at) || (ANY_STEP_IS(r, said, c, wide) && STEP_SAID(r, ONES_OF(c), wide)))
+#ifdef SEES_STEPS
+#define SAID_ENTRY(c, wide) (CODES_READY(c) && IS_WINDOW(said_window) && NOTHING_LEFT(said) && EACH_BITS(SAID_BEFORE, WINDOW + 1, c, wide))
+#else
+#define SAID_ENTRY(...) NEEDS_OPEN_STEPS
+#endif
+
+/* The codes for so many bits, if those for fewer are there. Proof: open-steps; z3; object-bits 9; separate; cases WIDE_TABLE; parts 2 */
+static void
+says_one_code(const Codes *ac, int r, int wide)
+PROMISE(
+	needs(object(ac, sizeof(*ac)) && ONE_WIDTH && (wide == 0 || wide == 1) && r >= 1 && r <= WINDOW)
+	needs(CODES_READY(ac) && IS_WINDOW(said_window) && NOTHING_LEFT(said) && EACH_BITS(SAID_BEFORE, r, ac, wide))
+	writes(said_code[r], said_symbol[r], said_step[r], said_shown[r])
+	gives(NOTHING_LEFT(said) && EACH_BITS(SAID_BEFORE, r + 1, ac, wide))
+)
+{
+	KNOW_WIDTH();
+	const int next = REST_NEXT(said_window, r), n = LENGTH_OF(ac, next);
+	said_code[r] = said_symbol[r] = 0;
+	said_step[r] = NO_STEP(ac, r, wide);
+	said_shown[r] = 0;
+	if (n <= r) {
+		const int symbol = SYMBOL_OF(ac, next, n), left = BEHIND(symbol, n, r, wide);
+		said_code[r] = n;
+		said_symbol[r] = symbol;
+		said_step[r] = STEP_SAYS(symbol, n, r, said_step[left], said_shown[left], wide);
+		said_shown[r] = wide ? SHOWN_SAYS(said_window, symbol, n, r, said_step[left], said_shown[left], wide) : 0;
+	}
+}
+
+/* Proof: unwind says_lane_codes.0:13; any-tables; z3; separate; cases WIDE_TABLE */
+static void
+says_lane_codes(const Codes *ac, int window, int wide)
+PROMISE(
+	needs(object(ac, sizeof(*ac)) && ONE_WIDTH && (wide == 0 || wide == 1) && CODES_READY(ac) && IS_WINDOW(window))
+	writes(SAID_CODES)
+	gives(said_window == window && SAID_ENTRY(ac, wide))
+)
+{
+	KNOW_WIDTH();
+	said_window = window;
+	said_step[0] = said_shown[0] = 0;
+	for (int r = 1; r <= WINDOW; r++)
+		says_one_code(ac, r, wide);
+}
+
+/* ---- One lane and the program ---- */
+
+/* How far the next look-up is behind the bits that the program has read: it has passed the first bits of a long code,
+ * which the program reads at once, and is in front of the last bits of a value, which the program has read. */
+#define X_BEHIND(kind, ones) ((kind) == 2 ? (ones) : (kind) == 3 ? -LATER : 0)
+/* The place where the square began. The data of the lanes has 512 bytes behind it, which is more than any square needs. */
+static int said_from;
+#define LEAST_FROM (8 * DATA_MARGIN - 64)
+#define NOT_FAR(s) (said_from >= LEAST_FROM && said_from <= LANE_TOP - 64 && (s).at <= said_from && (s).at >= said_from - (MOST_CODE + MOST_AC) * (s).k)
+#define LANE_FAR NOT_FAR(said)
+/* The program is at the place of x. At the start of a block, it hasn't read the first coefficient. */
+#ifdef SEES_STEPS
+#define RUNS_AT(s, x, ones, wide) ((s).status == SQUARE_RUNNING && INSIDE(s) && (X_KIND(x, wide) ? (s).k >= 1 && (s).k <= 63 : (s).k == 0) && NOT_FAR(s) && \
+	(X_KIND(x, wide) != 2 || (LONG_ONES(ones) && !(~(s).window >> (64 - (ones))))) && \
+	X_LEFT(x, wide) == 127 - (s).k && X_PLACE(x, wide) == (s).at + 8 - X_BEHIND(X_KIND(x, wide), ones))
+#else
+#define RUNS_AT(...) NEEDS_OPEN_STEPS
+#endif
+#define LANE_RUNS(x, ones, wide) RUNS_AT(said, x, ones, wide)
+/* The square was complete on the way to x: x stands for the next one, or it had all coefficients. Then x can be anywhere,
+ * but the bit that lanes_rounds() looks at is missing. */
+#ifdef SEES_STEPS
+#define LANE_ENDS(x, block, wide) (said.status == SQUARE_COMPLETE && (said.k == 64 ? X_LEFT(x, wide) < 64 : \
+	LANE_INSIDE && X_KIND(x, wide) == 0 && X_BLOCK(x, wide) == (block) + 1 && X_PLACE(x, wide) == said.at + 8))
+#else
+#define LANE_ENDS(...) NEEDS_OPEN_STEPS
+#endif
+/* What is below the place in x and in a step adds up without a carry to it, and so do the coefficients. With wide tables,
+ * the room can get a carry from below. */
+#define BELOW(x, wide) ((x) & (((uint64_t) 1 << ((wide) ? WIDE_PLACE : AT_LEFT)) - 1))
+#define NO_CARRY(x, step, wide) (BELOW(x, wide) + BELOW(step, wide) <= BELOW(~(uint64_t) 0, wide) && X_LEFT(x, wide) + PASSED_BY(step, wide) <= 127)
+/* The next r bits of the program are the last ones of the window. */
+#define SAID_LAST(r) (said.window >> 1 >> (63 - (r)) == (uint64_t) REST(said_window, r))
+
+/* The first code in the lowest r bits, on the way to a number `x`. The rest of the entry for r bits is still in front of it.
+ * Returns how many bits are left. Proof: open-steps; z3; object-bits 9; separate; cases WIDE_TABLE; parts 3 */
+static int
+says_next_code(const Codes *ac, int r, uint64_t x, int block, int wide)
+PROMISE(
+	needs(object(ac, sizeof(*ac)) && ONE_WIDTH && (wide == 0 || wide == 1) && r >= 1 && r <= WINDOW && SAID_ENTRY(ac, wide))
+	needs(LANE_RUNS(x + said_step[r], ONES_OF(ac), wide) && X_KIND(x + said_step[r], wide) == 1 && SAID_LAST(r))
+	needs(X_BLOCK(x + said_step[r], wide) == block && block >= 0 && block < 63 && NO_CARRY(x, said_step[r], wide))
+	writes(SAID_STEPS)
+	gives(returned >= 0 && returned < r && SAID_STATUS)
+	gives(KNOWN(!SAID_RUNNING || LANE_RUNS(x + said_step[returned], ONES_OF(ac), wide)))
+	gives(KNOWN(!SAID_RUNNING || X_BLOCK(x + said_step[returned], wide) == block))
+	gives(KNOWN(!SAID_RUNNING || !returned || (X_KIND(x + said_step[returned], wide) == 1 && SAID_LAST(returned))))
+	gives(KNOWN(!SAID_RUNNING || NO_CARRY(x, said_step[returned], wide)))
+	gives(KNOWN(SAID_RUNNING || LANE_ENDS(x, block, wide)))
+)
+{
+	KNOW_WIDTH();
+	const int n = said_code[r], symbol = said_symbol[r];
+	if (!n || (r < WINDOW && ALONE(symbol, n, r, wide) && !ALONE_STEP(symbol, n, r, wide)))
+		return 0;
+	const int left = BEHIND(symbol, n, r, wide), last = ALONE(symbol, n, r, wide) || NOT_BOTH(RUN_OF(symbol) + 1, said_step[left], said_shown[left], wide);
+	says_code(ac);
+	says_lane_step();
+	return last ? 0 : left;
+}
+
+/* All codes for the lowest r bits of the window. x: the number behind them. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+static void
+says_lane_entry(const Codes *ac, int r, uint64_t x, int block, int wide)
+PROMISE(
+	needs(object(ac, sizeof(*ac)) && ONE_WIDTH && (wide == 0 || wide == 1) && SAID_ENTRY(ac, wide) && r >= 0 && r <= WINDOW)
+	needs(LANE_RUNS(x + said_step[r], ONES_OF(ac), wide) && X_KIND(x + said_step[r], wide) == 1 && SAID_LAST(r))
+	needs(X_BLOCK(x + said_step[r], wide) == block && block >= 0 && block < 63 && NO_CARRY(x, said_step[r], wide))
+	writes(SAID_STEPS)
+	gives(SAID_STATUS)
+	gives(KNOWN(SAID_RUNNING ? LANE_RUNS(x, ONES_OF(ac), wide) && X_BLOCK(x, wide) == block : LANE_ENDS(x, block, wide)))
+)
+{
+	KNOW_WIDTH();
+	known(int, ones, ONES_OF(ac));
+	while (r > 0 && SAID_RUNNING)
+	LOOP(
+		writes(r, SAID_STEPS)
+		keeps(r >= 0 && r <= WINDOW && SAID_STATUS)
+		keeps(KNOWN(!SAID_RUNNING || LANE_RUNS(x + said_step[r], ones, wide)))
+		keeps(KNOWN(!SAID_RUNNING || (X_BLOCK(x + said_step[r], wide) == block && NO_CARRY(x, said_step[r], wide))))
+		keeps(KNOWN(!SAID_RUNNING || !r || (X_KIND(x + said_step[r], wide) == 1 && SAID_LAST(r))))
+		keeps(KNOWN(SAID_RUNNING || LANE_ENDS(x, block, wide)))
+		lessens(r)
+	)
+		r = says_next_code(ac, r, x, block, wide);
+}
+
+/* ---- A look-up ---- */
+
+/* This is STEP_GOES() for the number in front of it. */
+#define STEP_LEADS(x, step, wide) (PASSED_BY(step, wide) <= MOST_PASSED && STEP_BITS(step, wide) <= 32 && (STEP_ROOM(step, wide) == 63 || (STEP_ROOM(step, wide) <= MOST_SHIFT && \
+	X_KIND((x) - (step), wide) == 1 && (X_PLACE(x, wide) < 64 || X_PLACE((x) - (step), wide) == X_PLACE(x, wide) - STEP_ROOM(step, wide)))))
+
+#define CHOOSE_CODE(r) (choose(any_code[r], said_code[r]) && choose(any_symbol[r], said_symbol[r]))
+/* choose() for a number of 64 bits */
+#ifdef CHOOSE
+#define CHOOSE_LONG(any, said) CHOICE(CHOSEN_##any, ((any) == (said)), 1, )
+#else
+#define CHOOSE_LONG(any, said) choose(any, said)
+#endif
+#define CHOOSE_STEP(r) (CHOOSE_LONG(any_step[r], said_step[r]) && CHOOSE_LONG(any_shown[r], said_shown[r]))
+#define CHOOSE_BITS(r) (CHOOSE_CODE(r) && CHOOSE_STEP(r))
+/* What is right for any window is right for this one. Proof: any-tables; choose; z3; cases WIDE_TABLE */
+static void
+says_other_entry(const uint32_t *t, const Codes *ac, int wide)
+PROMISE(
+	SOME_ENTRIES(t, TABLE)
+	needs(object(ac, sizeof(*ac)) && SAID_ENTRY(ac, wide) && OTHERS_RIGHT(any, t, ac, wide))
+	needs(choose(any_window, said_window) && CHOOSE_STEP(0) && CHOOSE_BITS(1) && CHOOSE_BITS(2) && CHOOSE_BITS(3) && CHOOSE_BITS(4) && CHOOSE_BITS(5) && CHOOSE_BITS(6))
+	needs(CHOOSE_BITS(7) && CHOOSE_BITS(8) && CHOOSE_BITS(9) && CHOOSE_BITS(10) && CHOOSE_BITS(11) && CHOOSE_BITS(12))
+	writes()
+	gives(KIND_IS(said, t, said_step[WINDOW], said_shown[WINDOW], wide))
+)
+{
+	(void) t;
+	(void) ac;
+	(void) wide;
+}
+
+/* The same at the start of a block. Proof: any-tables; choose; z3; cases WIDE_TABLE */
+static void
+says_start_entry(const uint32_t *t, const Codes *dc, const Codes *ac, int wide)
+PROMISE(
+	SOME_ENTRIES(t, TABLE)
+	needs(object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && SAID_ENTRY(ac, wide) && CHANGE_KNOWN(said, dc) && STARTS_RIGHT(any, t, dc, ac, wide))
+	needs(choose(any_window, said_window) && CHOOSE_STEP(0) && CHOOSE_BITS(1) && CHOOSE_BITS(2) && CHOOSE_BITS(3) && CHOOSE_BITS(4) && CHOOSE_BITS(5) && CHOOSE_BITS(6))
+	needs(CHOOSE_BITS(7) && CHOOSE_BITS(8) && CHOOSE_BITS(9) && CHOOSE_BITS(10) && CHOOSE_BITS(11) && CHOOSE_BITS(12))
+	needs(choose(any_first_code, said_first_code) && choose(any_first_size, said_first_size))
+	writes()
+	gives(KIND_IS(said, t, START_STEP(said, wide), START_SHOWN(said, wide), wide))
+)
+{
+	(void) t;
+	(void) dc;
+	(void) ac;
+	(void) wide;
+}
+
+/* and for the last bits of a value. Proof: any-tables; choose; z3; cases WIDE_TABLE */
+static void
+says_later_entry(const uint32_t *t, const Codes *ac, int wide)
+PROMISE(
+	SOME_ENTRIES(t, TABLE)
+	needs(object(ac, sizeof(*ac)) && SAID_ENTRY(ac, wide) && LATERS_RIGHT(any, t, ac, wide))
+	needs(choose(any_window, said_window) && CHOOSE_STEP(0) && CHOOSE_BITS(1) && CHOOSE_BITS(2) && CHOOSE_BITS(3) && CHOOSE_BITS(4) && CHOOSE_BITS(5) && CHOOSE_BITS(6))
+	needs(CHOOSE_BITS(7) && CHOOSE_BITS(8) && CHOOSE_BITS(9) && CHOOSE_BITS(10) && CHOOSE_BITS(11) && CHOOSE_BITS(12))
+	writes()
+	gives(KIND_IS(said, t, BOTH_STEPS(LATER_STEP(wide), said_step[WINDOW - LATER]), said_shown[WINDOW - LATER], wide))
+)
+{
+	(void) t;
+	(void) ac;
+	(void) wide;
+}
+
+/* and for the rest of a long code. Proof: any-tables; choose; z3; cases WIDE_TABLE */
+static void
+says_rest_entry(const uint32_t *t, const Codes *ac, int wide)
+PROMISE(
+	SOME_ENTRIES(t, TABLE)
+	needs(object(ac, sizeof(*ac)) && RESTS_KNOWN(said, ac) && RESTS_RIGHT(any, t, ac, wide))
+	needs(choose(any_window, said_window) && choose(any_rest_code, said_rest_code) && choose(any_rest_symbol, said_rest_symbol))
+	writes()
+	gives(KIND_IS(said, t, said_rest_code ? REST_SAYS(said_rest_symbol, said_rest_code - ONES_OF(ac), wide) : UNKNOWN_STEP(wide), said_rest_code ? REST_SHOWN(said_rest_symbol) : 0, wide))
+)
+{
+	(void) t;
+	(void) ac;
+	(void) wide;
+}
+
+/* The code of a first coefficient at the start of the window. Proof: open-steps; z3 */
+static void
+says_start_number(const Codes *dc)
+PROMISE(
+	needs(object(dc, sizeof(*dc)) && CODES_READY(dc) && IS_WINDOW(said_window))
+	writes(said_first_code, said_first_size)
+	gives(CHANGE_KNOWN(said, dc) && FIRST_FITS(said))
+)
+{
+	const int next = REST_NEXT(said_window, WINDOW), n = LENGTH_OF(dc, next);
+	said_first_code = n <= WINDOW ? n : 0;
+	said_first_size = n <= WINDOW ? SYMBOL_OF(dc, next, n) : 0;
+}
+
+/* The long code whose rest the window is. Proof: open-steps; z3 */
+static void
+says_long_number(const Codes *ac)
+PROMISE(
+	needs(object(ac, sizeof(*ac)) && CODES_READY(ac) && LONG_CODES(ac) && IS_WINDOW(said_window))
+	writes(said_rest_code, said_rest_symbol)
+	gives(RESTS_KNOWN(said, ac) && REST_FITS(said))
+)
+{
+	const int next = BEHIND_ONES(said_window, ONES_OF(ac)), n = LENGTH_OF(ac, next);
+	said_rest_code = n > WINDOW && n <= 16 ? n : 0;
+	said_rest_symbol = said_rest_code ? SYMBOL_OF(ac, next, n) : 0;
+}
+
+/* Some proofs are easier for what comes next in a square, one kind at a time. */
+#ifdef LANE_KIND
+#define ONE_KIND ((kind) == LANE_KIND)
+#define KNOW_KIND() (kind = LANE_KIND)
+#else
+#define ONE_KIND ((kind) >= 0 && (kind) < 4)
+#define KNOW_KIND() ((void) 0)
+#endif
+/* The table for this kind is right, */
+#ifdef SEES_STEPS
+#define KIND_RIGHT(t, dc, ac, kind, wide) (((kind) != 0 || STARTS_RIGHT(any, t, dc, ac, wide)) && ((kind) != 1 || OTHERS_RIGHT(any, t, ac, wide)) && \
+	((kind) != 2 || RESTS_RIGHT(any, t, ac, wide)) && ((kind) != 3 || LATERS_RIGHT(any, t, ac, wide)))
+#else
+#define KIND_RIGHT(...) NEEDS_OPEN_STEPS
+#endif
+/* the numbers for the window are known, */
+#define SAID_NUMBERS(dc, ac, kind, wide) ((kind) == 2 ? RESTS_KNOWN(said, ac) : SAID_ENTRY(ac, wide) && ((kind) != 0 || CHANGE_KNOWN(said, dc)))
+/* and with them its entry has this step. */
+#ifdef SEES_STEPS
+#define SAID_STEP(kind, ones, wide) ((kind) == 0 ? START_STEP(said, wide) : (kind) == 1 ? said_step[WINDOW] : (kind) == 3 ? BOTH_STEPS(LATER_STEP(wide), said_step[WINDOW - LATER]) : \
+	said_rest_code ? REST_SAYS(said_rest_symbol, said_rest_code - (ones), wide) : UNKNOWN_STEP(wide))
+#else
+#define SAID_STEP(...) NEEDS_OPEN_STEPS
+#endif
+#define SAID_OTHERS said_first_code, said_first_size, said_rest_code, said_rest_symbol
+
+/* The entry for these bits says what its codes mean. Proof: any-tables; z3; separate; cases WIDE_TABLE LANE_KIND:4 */
+static void
+says_entry(const uint32_t *t, const Codes *dc, const Codes *ac, int seen, int kind, int wide)
+PROMISE(
+	SOME_ENTRIES(t, TABLE)
+	needs(object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && CODES_READY(dc) && CODES_READY(ac) && seen >= 0 && seen < TABLE && ONE_KIND)
+	needs((kind != 2 || LONG_CODES(ac)) && KIND_RIGHT(t, dc, ac, kind, wide))
+	writes(SAID_CODES, SAID_OTHERS)
+	gives(said_window == TABLE - 1 - seen && SAID_NUMBERS(dc, ac, kind, wide))
+	gives(STEP_IN(t, seen, wide) == (seen ? SAID_STEP(kind, ONES_OF(ac), wide) : 0))
+)
+{
+	KNOW_WIDTH();
+	KNOW_KIND();
+	if (kind != 2)
+		says_lane_codes(ac, TABLE - 1 - seen, wide);
+	if (kind == 0) {
+		says_start_number(dc);
+		says_start_entry(t, dc, ac, wide);
+	}
+	else if (kind == 1)
+		says_other_entry(t, ac, wide);
+	else if (kind == 2) {
+		said_window = TABLE - 1 - seen;
+		says_long_number(ac);
+		says_rest_entry(t, ac, wide);
+	}
+	else
+		says_later_entry(t, ac, wide);
+}
+
+/* ---- The program at a look-up ---- */
+
+/* In promises: the program is at the place of x, and the window and its step are known. */
+#define LOOKS_UP(kind, numbers) \
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && object(ac, sizeof(*ac)) && CODES_READY(ac) && numbers && step == SAID_STEP(kind, ONES_OF(ac), wide)) \
+	needs(LANE_RUNS(x, ONES_OF(ac), wide) && X_KIND(x, wide) == (kind) && X_BLOCK(x, wide) < 63 && X_ROOM(x, wide) >= 64) \
+	writes(SAID_STEPS) \
+	gives(SAID_STATUS) \
+	gives(KNOWN(SAID_RUNNING ? LANE_RUNS(x - step, ONES_OF(ac), wide) && X_BLOCK(x - step, wide) == X_BLOCK(x, wide) : LANE_ENDS(x - step, X_BLOCK(x, wide), wide)))
+
+/* The program finds the code of a first coefficient that the window has. Proof: open-steps; z3 */
+static void
+says_start_code(const Codes *dc)
+PROMISE(
+	needs(object(dc, sizeof(*dc)) && CODES_READY(dc) && CHANGE_KNOWN(said, dc) && said_first_code && said_window == (int) (said.window >> (64 - WINDOW)))
+	writes(said.length, said.symbol)
+	gives(said.length == 17 || (said.length == said_first_code && said.symbol == said_first_size))
+)
+{
+	says_code(dc);
+}
+
+/* The start of a block. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+static void
+says_starts(const Codes *dc, const Codes *ac, uint64_t x, uint64_t step, int wide)
+PROMISE(
+	needs(object(dc, sizeof(*dc)) && CODES_READY(dc))
+	LOOKS_UP(0, SAID_NUMBERS(dc, ac, 0, wide))
+	needs(said_window == (int) (said.window >> (64 - WINDOW)))
+	writes(said.first)
+)
+{
+	KNOW_WIDTH();
+	const int n = said_first_code, size = said_first_size;
+	if (!n || size > MOST_DC)
+		return;
+	says_start_code(dc);
+	says_lane_first();
+	const int left = FIRST_LEFT(size, n), alone = FIRST_FAR(size, n) || NOT_BOTH(1, said_step[left], said_shown[left], wide);
+	if (!alone && SAID_RUNNING)
+		says_lane_entry(ac, left, x - step, X_BLOCK(x, wide), wide);
+}
+
+/* The last bits of a value, which the program has read. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+static void
+says_laters(const Codes *ac, uint64_t x, uint64_t step, int wide)
+PROMISE(
+	LOOKS_UP(3, SAID_ENTRY(ac, wide))
+	needs(said_window == (int) (LANE_WINDOW(said.at + LATER) >> (64 - WINDOW)))
+)
+{
+	KNOW_WIDTH();
+	says_same_bits(said.at + LATER, LATER);
+	says_lane_entry(ac, WINDOW - LATER, x - step, X_BLOCK(x, wide), wide);
+}
+
+/* The program finds the long code whose rest the window is. Proof: open-steps; z3 */
+static void
+says_long_code(const Codes *ac)
+PROMISE(
+	needs(object(ac, sizeof(*ac)) && CODES_READY(ac) && RESTS_KNOWN(said, ac) && said_rest_code && LONG_CODES(ac))
+	needs(!(~said.window >> (64 - ONES_OF(ac))) && said_window == (int) (said.window << ONES_OF(ac) >> (64 - WINDOW)))
+	writes(said.length, said.symbol)
+	gives(said.length == 17 || (said.length == said_rest_code && said.symbol == said_rest_symbol))
+)
+{
+	says_code(ac);
+}
+
+/* The rest of a long code, which the program reads now. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+static void
+says_rests(const Codes *ac, uint64_t x, uint64_t step, int wide)
+PROMISE(
+	LOOKS_UP(2, RESTS_KNOWN(said, ac))
+	needs(said_window == (int) (LANE_WINDOW(said.at - ONES_OF(ac)) >> (64 - WINDOW)))
+)
+{
+	KNOW_WIDTH();
+	(void) x;
+	(void) step;
+	if (!said_rest_code)
+		return;
+	says_same_bits(said.at, ONES_OF(ac));
+	says_long_code(ac);
+	says_lane_step();
+}
+
+/* ---- The look-ups of a round ---- */
+
+/* The highest bits of a word are those at the place of x, after so many others. Or there are none. */
+#define WORD_FOLLOWS(w, x, gone, wide) (X_PLACE(x, wide) >= 8 && X_PLACE(x, wide) <= LANE_TOP + 8 && !(((w) << 8 ^ ~LANE_WINDOW(X_PLACE(x, wide) - 8)) >> (8 + (gone))))
+#define NEXT_ENTRY(w) ((int) ((uint64_t) (w) >> (AHEAD + 1 - WINDOW) & (TABLE - 1)))
+#define WORD_EMPTY(w) (!NEXT_ENTRY(w))
+/* After some look-ups of a round, x is in order, whatever the data is: it's in the same block, or at the start of the next one
+ * without any more bits. Otherwise another code comes next. After three look-ups, the word doesn't matter. */
+#define X_PLAIN(x, wide) (X_LOW(x, wide) & PLAIN)
+#ifdef SEES_STEPS
+#define LANE_ANY(x, w, block, looks, ones, wide) (X_ROOM(x, wide) >= 255 - 64 * (looks) && X_LEFT(x, wide) >= 64 - (looks) * MOST_PASSED && (X_KIND(x, wide) != 2 || LONG_ONES(ones)) && \
+	((X_BLOCK(x, wide) == (block) && (!(looks) || X_KIND(x, wide) == 1) && X_PLAIN(x, wide)) || \
+	((looks) && (X_BLOCK(x, wide) == (block) || (X_BLOCK(x, wide) == (block) + 1 && X_KIND(x, wide) == 0)) && ((looks) > 2 || WORD_EMPTY(w)))))
+#else
+#define LANE_ANY(...) NEEDS_OPEN_STEPS
+#endif
+/* and x and the program are at the same place, or the square is complete. */
+#ifdef SEES_STEPS
+#define LANE_STATE(x, w, block, looks, ones, wide) (SAID_RUNNING ? LANE_RUNS(x, ones, wide) && X_BLOCK(x, wide) == (block) && \
+	((looks) > 2 || ((looks) && WORD_EMPTY(w)) || WORD_FOLLOWS(w, x, (looks) * MOST_SHIFT, wide)) : \
+	said.k == 64 ? said.status == SQUARE_COMPLETE && X_LEFT(x, wide) <= 63 : LANE_ENDS(x, block, wide) && ((looks) > 2 || WORD_EMPTY(w)))
+#else
+#define LANE_STATE(...) NEEDS_OPEN_STEPS
+#endif
+#define LOOKED_UP STEP_IN(t, NEXT_ENTRY(w), wide)
+
+/* The word after a step is right for the place behind it. Proof: z3; separate; cases WIDE_TABLE */
+static void
+says_word(uint64_t x, uint64_t w, uint64_t step, int gone, int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && gone >= 0 && gone <= 2 * MOST_SHIFT && WORD_FOLLOWS(w, x, gone, wide) && STEP_LEADS(x, step, wide))
+	needs(X_PLACE(x, wide) >= 64)
+	writes()
+	gives(WORD_EMPTY(w << STEP_ROOM(step, wide)) || (X_KIND(x - step, wide) == 1 && (gone + MOST_SHIFT > 2 * MOST_SHIFT || WORD_FOLLOWS(w << STEP_ROOM(step, wide), x - step, gone + MOST_SHIFT, wide))))
+)
+{
+	KNOW_WIDTH();
+	const int room = STEP_ROOM(step, wide);
+	if (room <= MOST_SHIFT)
+		says_same_bits(X_PLACE(x, wide) - 8, room);
+}
+
+/* Whatever the bits are, x stays in order. Proof: open-steps; z3; separate; cases WIDE_TABLE LANE_KIND:4 */
+static void
+says_fits(uint64_t x, uint64_t w, uint64_t step, int block, int looks, int ones, int kind, int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && ONE_KIND && looks >= 0 && looks < 3 && block >= 0 && block < 63 && LANE_ANY(x, w, block, looks, ones, wide))
+	needs(IS_WINDOW(said_window) && (kind != 0 || FIRST_FITS(said)) && (kind == 2 ? REST_FITS(said) && LONG_ONES(ones) : NOTHING_LEFT(said) && EACH_BITS(STEP_SAID, ones, wide)))
+	needs(NEXT_ENTRY(w) ? X_KIND(x, wide) == kind && step == SAID_STEP(kind, ones, wide) : !step)
+	writes()
+	gives(LANE_ANY(x - step, w << STEP_ROOM(step, wide), block, looks + 1, ones, wide))
+	gives(STEP_ROOM(step, wide) <= 63 && X_LEFT(x - step, wide) <= X_LEFT(x, wide) && (!NEXT_ENTRY(w) || STEP_LEADS(x, step, wide)))
+)
+{
+	(void) x;
+	(void) w;
+	(void) step;
+	(void) block;
+	(void) looks;
+	(void) ones;
+	(void) kind;
+	(void) wide;
+}
+
+#define SAID_LOOKS SAID_STEPS, SAID_CODES, SAID_OTHERS, said.first
+/* What the look-ups of a round change besides */
+#define SAID_LOOKED SAID_PLACE, said_word, said_look
+/* One look-up. t: the table for the kind of x, or for other coefficients if it isn't the first look-up
+ * Proof: any-tables; z3; separate; cases WIDE_TABLE */
+static void
+says_look(const uint32_t *t, const Codes *dc, const Codes *ac, uint64_t x, uint64_t w, int block, int looks, int wide)
+PROMISE(
+	SOME_ENTRIES(t, TABLE)
+	needs(object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && CODES_READY(dc) && CODES_READY(ac) && looks >= 0 && looks < 3 && block >= 0 && block < 63)
+	needs(KIND_RIGHT(t, dc, ac, looks ? 1 : X_KIND(x, wide), wide) && LANE_ANY(x, w, block, looks, ONES_OF(ac), wide))
+	needs(SAID_STATUS && KNOWN((looks || SAID_RUNNING) && LANE_STATE(x, w, block, looks, ONES_OF(ac), wide)))
+	writes(SAID_LOOKS)
+	gives(SAID_STATUS && STEP_ROOM(LOOKED_UP, wide) <= 63)
+	gives(LANE_ANY(x - LOOKED_UP, w << STEP_ROOM(LOOKED_UP, wide), block, looks + 1, ONES_OF(ac), wide))
+	gives(KNOWN(LANE_STATE(x - LOOKED_UP, w << STEP_ROOM(LOOKED_UP, wide), block, looks + 1, ONES_OF(ac), wide)))
+)
+{
+	KNOW_WIDTH();
+	const int seen = NEXT_ENTRY(w), kind = looks ? 1 : X_KIND(x, wide);
+	const uint64_t step = STEP_IN(t, seen, wide);
+	says_entry(t, dc, ac, seen, kind, wide);
+	says_fits(x, w, step, block, looks, ONES_OF(ac), kind, wide);
+	if (!seen || !SAID_RUNNING)
+		return;
+	if (kind == 0)
+		says_starts(dc, ac, x, step, wide);
+	else if (kind == 1)
+		says_lane_entry(ac, WINDOW, x - step, block, wide);
+	else if (kind == 2)
+		says_rests(ac, x, step, wide);
+	else
+		says_laters(ac, x, step, wide);
+	says_word(x, w, step, looks * MOST_SHIFT, wide);
+}
+
+/* ---- A lane ---- */
+
+/* The one that the program follows, if there is any, and how many ones all long codes for a part of an MCU start with */
+static int said_lane, said_ones[16];
+#define LANE_FOLLOWED (said_lane >= 0 && said_lane < LANES)
+#define IS_FOLLOWED (said_lane & (LANES - 1))
+/* The codes for a part of an MCU, and its tables, as ac_of() and steps_of() find them */
+#define PART_DC(p) (&lane_codes[lanes.dc[(p) & 15] & (MOST_CODES - 1)])
+#define PART_AC(p) (&lane_codes[lanes.ac[(p) & 15] & (MOST_CODES - 1)])
+/* They are never the same: all codes for first coefficients are in front of the others. */
+#define TWO_CODES(p) ((lanes.dc[(p) & 15] & (MOST_CODES - 1)) < AC && (lanes.ac[(p) & 15] & (MOST_CODES - 1)) >= AC)
+/* How many ones all long codes of the block start with in which x is */
+#define X_ONES(x, wide) said_ones[lane_part[X_BLOCK(x, wide)] & 15]
+#define PART_STEPS(p, kind, wide) (lane_steps + (((lanes.tables[(p) & 15] & 1) * 4 + (kind)) * TABLE << 2 * (wide)))
+#ifdef SEES_STEPS
+#define PART_RIGHT(p, wide) (TWO_CODES(p) && said_ones[(p) & 15] == ONES_OF(PART_AC(p)) && CODES_READY(PART_DC(p)) && CODES_READY(PART_AC(p)) && STARTS_RIGHT(any, PART_STEPS(p, 0, wide), PART_DC(p), PART_AC(p), wide) && \
+	OTHERS_RIGHT(any, PART_STEPS(p, 1, wide), PART_AC(p), wide) && RESTS_RIGHT(any, PART_STEPS(p, 2, wide), PART_AC(p), wide) && LATERS_RIGHT(any, PART_STEPS(p, 3, wide), PART_AC(p), wide))
+#else
+#define PART_RIGHT(...) NEEDS_OPEN_STEPS
+#endif
+/* At the start of a round, the lane is where the program is. */
+#define BEGINS_AT(s, x, block, ones, wide) (LANE_ANY(x, 0, block, 0, ones, wide) && ((s).status == SQUARE_WRONG || RUNS_AT(s, x, ones, wide)))
+#define LANE_BEGINS(x, block, ones, wide) BEGINS_AT(said, x, block, ones, wide)
+
+/* ---- The rounds of a turn ---- */
+
+anything(any_in_list);
+anything(any_mask);
+#define PARTS_RIGHT(wide) whichever(any_in_list, 64, PART_RIGHT(lane_part[any_in_list], wide))
+/* What is right for the part of any block is right for that of this one. Proof: any-tables; choose; z3; separate; cases WIDE_TABLE */
+static void
+says_part(int block, int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && object(lane_steps, STEPS_BYTES(wide)) && LANE_CODES && block >= 0 && block < 64)
+	needs(PARTS_RIGHT(wide) && choose(any_in_list, block))
+	writes()
+	gives(PART_RIGHT(lane_part[block], wide))
+)
+{
+	(void) block;
+	(void) wide;
+}
+
+/* and so are the bits that a round sets, see lanes_ready(). Proof: open-steps; choose */
+#ifdef SEES_STEPS
+#define MASK_IS(n, wide) (lane_masks[n] == ((wide) ? ((uint64_t) 1 << WIDE_PLACE) - ((uint64_t) 1 << WIDE_ROOM) | (PLAIN | ((n) < 64 ? LEFT_MASK : 0)) >> AT_LEFT : \
+	(uint64_t) ((1 << AT_LEFT) - 1) | PLAIN | ((n) < 64 ? LEFT_MASK : 0)))
+#else
+#define MASK_IS(...) NEEDS_OPEN_STEPS
+#endif
+#define MASK_RIGHT(n, wide) ((n) < 0 || (n) > 255 || MASK_IS(n, wide))
+static void
+says_mask(int n, int wide)
+PROMISE(needs(MASK_RIGHT(any_mask, wide) && choose(any_mask, n)) writes() gives(MASK_RIGHT(n, wide)))
+{
+	(void) n;
+	(void) wide;
+}
+
+/* At the start of a round, the lane is in one of its first blocks. */
+#ifdef SEES_STEPS
+#define GOES_AT(s, x, round, wide) ((round) >= 0 && (round) <= ROUNDS && X_BLOCK(x, wide) <= MCU_BLOCKS + (round) && BEGINS_AT(s, x, X_BLOCK(x, wide), X_ONES(x, wide), wide))
+#else
+#define GOES_AT(...) NEEDS_OPEN_STEPS
+#endif
+#define LANE_GOES(x, round, wide) GOES_AT(said, x, round, wide)
+/* Where the program was at the start of a round, in case that it has to be repeated */
+static struct { int status, at, k; uint64_t window; } said_old;
+#define SAID_IS_OLD (said_old.status == said.status && said_old.at == said.at && said_old.k == said.k && said_old.window == said.window)
+static void
+says_keep(void)
+PROMISE(writes(whole(&said_old)) gives(SAID_IS_OLD))
+{
+	said_old.status = said.status;
+	said_old.at = said.at;
+	said_old.k = said.k;
+	said_old.window = said.window;
+}
+static void
+says_again(void)
+PROMISE(writes(said.status, said.at, said.k, said.window) gives(SAID_IS_OLD))
+{
+	said.status = said_old.status;
+	said.at = said_old.at;
+	said.k = said_old.k;
+	said.window = said_old.window;
+}
+/* At its end, x is this if it was `before`. */
+#ifdef SEES_STEPS
+#define LANE_WENT(before, x, wide) (LANE_ANY(x, 0, X_BLOCK(before, wide), 3, X_ONES(before, wide), wide) && SAID_STATUS && \
+	KNOWN(LANE_STATE(x, 0, X_BLOCK(before, wide), 3, X_ONES(before, wide), wide)))
+#else
+#define LANE_WENT(...) NEEDS_OPEN_STEPS
+#endif
+
+/* The program starts again with each block, also if the one before it was wrong. x: the lane with the bits of `mask`
+ * Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_next_round(uint64_t x, uint64_t mask, int block, int ones, int next, int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && block >= 0 && block < 63)
+	needs(X_KIND(x, wide) == 0 ? X_BLOCK(x, wide) == block || X_BLOCK(x, wide) == block + 1 : LANE_ANY(x, 0, block, 3, ones, wide) && X_LEFT(x, wide) >= 64)
+	needs(X_KIND(x, wide) == 0 || (SAID_STATUS && KNOWN(LANE_STATE(x, 0, block, 3, ones, wide))))
+	needs(mask == ((wide) ? ((uint64_t) 1 << WIDE_PLACE) - ((uint64_t) 1 << WIDE_ROOM) | (PLAIN | (X_KIND(x, wide) ? 0 : LEFT_MASK)) >> AT_LEFT : (uint64_t) ((1 << AT_LEFT) - 1) | PLAIN | (X_KIND(x, wide) ? 0 : LEFT_MASK)))
+	needs(next == ones || X_KIND(x, wide) == 0)
+	writes(said.status, said.at, said.window, said.k, said_from)
+	gives(X_BLOCK(x | mask, wide) <= block + 1 && LANE_BEGINS(x | mask, X_BLOCK(x | mask, wide), next, wide))
+	gives(X_KIND(x | mask, wide) == X_KIND(x, wide) && X_BLOCK(x | mask, wide) == X_BLOCK(x, wide) && (X_KIND(x, wide) == 0 || X_BLOCK(x, wide) == block))
+)
+{
+	KNOW_WIDTH();
+	(void) mask;
+	(void) block;
+	(void) ones;
+	(void) next;
+	if (X_KIND(x, wide))
+		return;
+	said.k = 0;
+	/* It doesn't follow a lane that is somewhere behind the data. */
+	const int from = X_PLACE(x, wide);
+	said.status = from >= LEAST_FROM + 8 && from <= LANE_TOP - 56 ? SQUARE_RUNNING : SQUARE_WRONG;
+	if (!SAID_RUNNING)
+		return;
+	said_from = said.at = from - 8;
+	said.window = LANE_WINDOW(said.at);
+}
+#define SAYS_NEXT_ROUND(i, block, ones, x) if ((i) == said_lane) { \
+	says_mask((int) INDEX_OF(X_LOW(x, wide)), wide); \
+	says_next_round(x, lane_masks[INDEX_OF(X_LOW(x, wide))], block, ones, X_ONES(x, wide), wide); \
+}
+
+/* ---- A block with all coefficients ---- */
+
+/* Whether the functions that read one code after the other do so for the lane that is followed */
+static int said_here;
+static void
+says_here(int here)
+PROMISE(writes(said_here) gives(said_here == here))
+{
+	said_here = here;
+}
+/* The codes of a part, and its table for single ones */
+#ifdef SEES_STEPS
+#define CODES_RIGHT(p) (CODES_READY(PART_DC(p)) && CODES_READY(PART_AC(p)) && said_ones[(p) & 15] == ONES_OF(PART_AC(p)))
+#else
+#define CODES_RIGHT(...) NEEDS_OPEN_STEPS
+#endif
+#define SINGLES_RIGHT(p) SINGLE_RIGHT(lane_single[lanes.tables[(p) & 15] & 1], PART_AC(p))
+#define SINGLE_SAYS(symbol, n) (!SIZE_OF(symbol) && RUN_OF(symbol) < 15 ? 0 : RUN_OF(symbol) << AT_RUN | SIZE_OF(symbol) << AT_SIZE | (n))
+#ifdef SEES_STEPS
+#define SINGLE_RIGHT(t, c) (!ANY_CODE(c) || (t)[any_next >> (16 - SINGLE_BITS)] == (any_length <= SINGLE_BITS ? SINGLE_SAYS(ANY_SYMBOL(c), any_length) : 0))
+#else
+#define SINGLE_RIGHT(...) NEEDS_OPEN_STEPS
+#endif
+/* The lane is still in its block, where the program is, */
+#define LANE_ON(x, block, ones, wide) (X_BLOCK(x, wide) == (block) && LANE_BEGINS(x, block, ones, wide))
+/* or at the start of the next one, and the program is at the end of this one. */
+#ifdef SEES_STEPS
+#define LANE_OVER(x, block, wide) (X_BLOCK(x, wide) == (block) + 1 && X_KIND(x, wide) == 0 && SAID_STATUS && KNOWN(said.status == SQUARE_COMPLETE && LANE_INSIDE && X_PLACE(x, wide) == said.at + 8))
+#else
+#define LANE_OVER(...) NEEDS_OPEN_STEPS
+#endif
+/* The highest n bits are those that come next in the program. */
+#define HAS_NEXT_BITS(bits, n) (!(((bits) ^ said.window) >> 1 >> (63 - (n))))
+/* All lanes have the same kind of tables. */
+#define LANES_WIDE (!!lanes.values)
+#ifdef WIDE_TABLE
+#define ONE_LANES_WIDTH (LANES_WIDE == WIDE_TABLE)
+#else
+#define ONE_LANES_WIDTH 1
+#endif
+
+/* The next code is in the table for single ones. Proof: open-steps; choose */
+static void
+says_lane_single(const uint16_t *t, const Codes *c)
+PROMISE(
+	needs(object(t, sizeof(*t) << SINGLE_BITS) && object(c, sizeof(*c)) && SAID_CODE(c) && SINGLE_RIGHT(t, c))
+	needs(choose(any_next, said.window >> 48) && choose(any_length, said.length))
+	writes()
+	gives(said.length == 17 || t[said.window >> (64 - SINGLE_BITS)] == (said.length <= SINGLE_BITS ? SINGLE_SAYS(said.symbol, said.length) : 0))
+)
+{
+	(void) t;
+	(void) c;
+}
+#define SAID_HERE(...) if (said_here) { __VA_ARGS__; }
+
+#define ALL_CODES_RIGHT whichever(any_in_list, 64, CODES_RIGHT(lane_part[any_in_list]) && SINGLES_RIGHT(lane_part[any_in_list]))
+/* The same about its codes. Proof: any-tables; choose; z3; separate */
+static void
+says_part_codes(int block)
+PROMISE(
+	needs(LANE_CODES && block >= 0 && block < 64 && ALL_CODES_RIGHT && choose(any_in_list, block))
+	writes()
+	gives(CODES_RIGHT(lane_part[block]) && SINGLES_RIGHT(lane_part[block]))
+)
+{
+	(void) block;
+}
+/* The block that a round began in, and what is true when it's over, also if it was repeated */
+#ifdef SEES_STEPS
+#define LANE_WAS(before, x, wide) (X_KIND(x, wide) == 0 ? X_BLOCK(x, wide) == X_BLOCK(before, wide) || X_BLOCK(x, wide) == X_BLOCK(before, wide) + 1 : LANE_WENT(before, x, wide) && X_LEFT(x, wide) >= 64)
+#else
+#define LANE_WAS(...) NEEDS_OPEN_STEPS
+#endif
+/* A round is repeated from its start on. */
+#define SAYS_AGAIN(i) if ((i) == said_lane) says_again()
+#define LANE_LOST(i) (lanes.lost >> (i) & 1)
+#define SAYS_REPEATED(i, block, ones, x) if (!LANE_LOST(i)) SAYS_NEXT_ROUND(i, block, ones, x)
+/* The lane that is followed after its round was repeated, or if that isn't necessary. It can also be lost. */
+#define LANE_REPEATED(before, x, wide) (LANE_LOST(IS_FOLLOWED) || LANE_WAS(before, x, wide))
+
+/* ---- What the loops over rounds only pass on ---- */
+
+/* The round that the lane begins next, and the coefficients that are left after its look-ups */
+static int said_round, said_left;
+static void
+says_round(int round)
+PROMISE(writes(said_round) gives(said_round == round))
+{
+	said_round = round;
+}
+static void
+says_left(int left)
+PROMISE(writes(said_left) gives(said_left == left))
+{
+	said_left = left;
+}
+#ifdef CLOSED_TABLES
+static _Bool tables_say, codes_say, begins_say, ends_say, repeated_say;
+#endif
+#define TABLES_KNOWN(wide) CLOSED(tables_say, PARTS_RIGHT(wide) && MASK_RIGHT(any_mask, wide))
+#define CODES_KNOWN(wide) CLOSED(codes_say, ALL_CODES_RIGHT && MASK_RIGHT(any_mask, wide))
+/* The lane begins round said_round, */
+#define ROUND_BEGINS(wide) CLOSED(begins_say, LANE_GOES(lane_x[IS_FOLLOWED], said_round, wide))
+/* or it has done its look-ups, but it isn't clear that they were right, */
+#define ROUND_LOOKED(wide) CLOSED(ends_say, LANE_WENT(lane_before[IS_FOLLOWED], lane_x[IS_FOLLOWED], wide) && X_LEFT(lane_x[IS_FOLLOWED], wide) == said_left && \
+	GOES_AT(said_old, lane_before[IS_FOLLOWED], said_round, wide))
+/* and now it is. */
+#define ROUND_REPEATED(wide) CLOSED(repeated_say, said_round >= 0 && said_round <= ROUNDS && LANE_REPEATED(lane_before[IS_FOLLOWED], lane_x[IS_FOLLOWED], wide) && X_BLOCK(lane_before[IS_FOLLOWED], wide) <= MCU_BLOCKS + said_round)
+
+/* ---- What the loops over the codes of a block only pass on ---- */
+
+/* The number of the lane, the word behind it, how many look-ups of the round are over, the block and its part of the MCU */
+static uint64_t said_x, said_word;
+static int said_look, said_block, said_part;
+#define SAID_PLACE said_x, said_block, said_part, whole(&said_singles)
+/* A lane that reads one code after the other */
+static Singles said_singles;
+#define BLOCK_KNOWN (said_block >= 0 && said_block < 63 && said_part == (lane_part[said_block] & 15))
+#ifdef CLOSED_TABLES
+static _Bool steps_say, part_say, place_say, look_say, singles_say, fits_say;
+#endif
+/* The tables for this part are right. */
+#define ENTRIES_KNOWN(wide) CLOSED(steps_say, PART_RIGHT(said_part, wide))
+#define PART_KNOWN(wide) CLOSED(part_say, CODES_RIGHT(said_part) && SINGLES_RIGHT(said_part) && MASK_RIGHT(any_mask, wide))
+/* Between two codes, x is still in this block or at the start of the next one. */
+#define PLACE_KNOWN(wide) CLOSED(place_say, LANE_OVER(said_x, said_block, wide) || LANE_ON(said_x, said_block, said_ones[said_part & 15], wide))
+/* The same between two look-ups of a round */
+#define LOOK_KNOWN(wide) CLOSED(look_say, LANE_ANY(said_x, said_word, said_block, said_look, said_ones[said_part & 15], wide) && SAID_STATUS && \
+	KNOWN((said_look || SAID_RUNNING) && LANE_STATE(said_x, said_word, said_block, said_look, said_ones[said_part & 15], wide)))
+
+static void
+says_x(uint64_t x)
+PROMISE(writes(said_x ALSO(place_say)) gives(said_x == x))
+{
+	said_x = x;
+}
+static void
+says_looked(uint64_t x, uint64_t w, int look)
+PROMISE(writes(said_x, said_word, said_look) gives(said_x == x && said_word == w && said_look == look))
+{
+	said_x = x;
+	said_word = w;
+	said_look = look;
+}
+static void
+says_block(uint64_t x, int wide)
+PROMISE(writes(SAID_PLACE) gives(said_x == x && said_block == X_BLOCK(x, wide) && said_part == (lane_part[said_block] & 15)))
+{
+	said_x = x;
+	said_block = X_BLOCK(x, wide);
+	said_part = lane_part[said_block] & 15;
+}
+/* A round begins at x. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+static void
+says_round_at(uint64_t x, int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && object(lane_steps, STEPS_BYTES(wide)) && LANE_CODES && TABLES_KNOWN(wide))
+	needs(X_BLOCK(x, wide) < 63 && LANE_BEGINS(x, X_BLOCK(x, wide), X_ONES(x, wide), wide))
+	writes(SAID_PLACE, whole(&said_old))
+	gives(said_x == x && said_block == X_BLOCK(x, wide) && BLOCK_KNOWN && SAID_IS_OLD && ENTRIES_KNOWN(wide) && PLACE_KNOWN(wide))
+)
+{
+	KNOW_WIDTH();
+	says_part(X_BLOCK(x, wide), wide);
+	says_block(x, wide);
+	says_keep();
+}
+/* and this is the word there. Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_word_at(uint64_t x, uint64_t w, int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && BLOCK_KNOWN && said_x == x && X_BLOCK(x, wide) == said_block && PLACE_KNOWN(wide))
+	needs(X_PLACE(x, wide) < 8 || X_PLACE(x, wide) > PLACE_MASK || !((w << 8 ^ ~LANE_WINDOW(X_PLACE(x, wide) - 8)) >> 8))
+	writes(said_word, said_look ALSO(look_say))
+	gives(said_word == w && !said_look && LOOK_KNOWN(wide))
+)
+{
+	KNOW_WIDTH();
+	(void) x;
+	said_word = w;
+	said_look = 0;
+}
+/* The codes of a block are read one after the other from x on. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+static void
+says_codes_at(uint64_t x, int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && LANE_CODES && CODES_KNOWN(wide))
+	needs(X_BLOCK(x, wide) < 63 && LANE_BEGINS(x, X_BLOCK(x, wide), X_ONES(x, wide), wide))
+	writes(said_here, SAID_PLACE)
+	gives(said_here && said_x == x && said_block == X_BLOCK(x, wide) && BLOCK_KNOWN && PART_KNOWN(wide) && PLACE_KNOWN(wide))
+)
+{
+	KNOW_WIDTH();
+	says_here(1);
+	says_part_codes(X_BLOCK(x, wide));
+	says_block(x, wide);
+}
+/* The program knows these numbers. */
+#define SINGLES_ARE(s) (said_singles.bits == (s).bits && said_singles.bit == (s).bit && said_singles.left == (s).left && said_singles.loaded == (s).loaded)
+/* This lane is where the program is. */
+#define SINGLES_AHEAD(wide) CLOSED(singles_say, SAID_STATUS && KNOWN(X_PLACE(said_x, wide) >= 0 && X_PLACE(said_x, wide) <= PLACE_MASK && said_singles.left <= 64 && said_singles.bit <= LANE_TOP && said.k == 64 - (int) said_singles.left && said.k >= 1 && LANE_INSIDE && LANE_FAR && \
+	said.status == (said_singles.left ? SQUARE_RUNNING : SQUARE_COMPLETE) && said.at == LANE_TOP - 64 - (int) said_singles.bit && \
+	said_singles.bit - said_singles.loaded <= 57 && HAS_NEXT_BITS(said_singles.bits, 57 - (int) (said_singles.bit - said_singles.loaded))))
+/* What is true about its number in front of them, whatever the bits are */
+#ifdef SEES_STEPS
+#define SINGLES_FIT(x, wide) (X_KIND(x, wide) == 1 && X_LEFT(x, wide) >= 64 && X_BLOCK(x, wide) == said_block && X_ROOM(x, wide) >= 255 && X_PLAIN(x, wide))
+#else
+#define SINGLES_FIT(...) NEEDS_OPEN_STEPS
+#endif
+#define FIT_KNOWN(wide) CLOSED(fits_say, SINGLES_FIT(said_x, wide))
+#define X_BIT(x, wide) ((uint32_t) FIRST_PLACE - (uint32_t) ((wide) ? (x) >> WIDE_PLACE : (x) >> AT_PLACE & PLACE_MASK))
+#define HALF_AT(low, wide) ((uint64_t) ((uint32_t) (low) >> ((wide) ? AT_LEFT : 0)))
+/* The number behind them */
+#define SINGLES_END(x, start, wide) ((x) - (((uint64_t) (uint32_t) (said_singles.bit - (start)) << ((wide) ? WIDE_PLACE : AT_PLACE)) + \
+	HALF_AT(((uint32_t) X_LEFT(x, wide) - 63 - said_singles.left) << AT_LEFT, wide)) + (said_singles.left ? 0 : HALF_AT(NEXT_BLOCK, wide) - HALF_AT(KIND, wide)))
+static void
+says_singles(uint64_t bits, uint32_t bit, uint32_t left, uint32_t loaded)
+PROMISE(writes(whole(&said_singles)) gives(said_singles.bits == bits && said_singles.bit == bit && said_singles.left == left && said_singles.loaded == loaded))
+{
+	said_singles = (Singles) { bits, bit, left, loaded };
+}
+/* The lane begins to read single codes. Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_singles_at(uint64_t x, uint32_t start, uint64_t bits, int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && BLOCK_KNOWN && said_x == x && X_KIND(x, wide) == 1 && X_LEFT(x, wide) >= 64 && start == X_BIT(x, wide) && PLACE_KNOWN(wide))
+	needs(start > LANE_TOP - 64 || !((bits ^ LANE_WINDOW(LANE_TOP - 64 - (int) start)) >> 7))
+	writes(whole(&said_singles) ALSO(singles_say))
+	gives(said_singles.bits == bits && said_singles.bit == start && said_singles.left == (uint32_t) X_LEFT(x, wide) - 63 && said_singles.loaded == start)
+	gives(SINGLES_AHEAD(wide) && FIT_KNOWN(wide) && X_BLOCK(x, wide) == said_block)
+)
+{
+	KNOW_WIDTH();
+	says_singles(bits, start, X_LEFT(x, wide) - 63, start);
+}
+/* It goes on as before. Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_singles_end(uint64_t x, uint32_t start, uint64_t after, int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && BLOCK_KNOWN && said_x == x && start == X_BIT(x, wide) && FIT_KNOWN(wide) && SINGLES_AHEAD(wide))
+	needs(said_singles.left <= (uint32_t) X_LEFT(x, wide) - 63 && after == SINGLES_END(x, start, wide))
+	writes(said_x ALSO(place_say) ALSO(fits_say) ALSO(singles_say))
+	gives(said_x == after && PLACE_KNOWN(wide))
+)
+{
+	KNOW_WIDTH();
+	(void) x;
+	(void) start;
+	said_x = after;
+}
+#define SAYS_CODES_AT(i, x, wide) if ((i) == said_lane) says_codes_at(x, wide); else says_here(0)
+#define SAYS_IF(condition, ...) if (condition) { __VA_ARGS__; }
+
+/* For the lanes in front of i in a loop over all of them, and for the others */
+#define FOLLOWED(i, done, open) (!LANE_FOLLOWED || ((i) > said_lane ? (done) : (open)))
+#define SAYS_LEFT(i, x) if ((i) == said_lane) says_left(X_LEFT(x, wide))
+#define SAYS_ROUND(i, round) if ((i) == said_lane) says_round(round)
+
+/* ---- Functions that don't tell yet what they do with the lane that the program follows ---- */
+
+static void
+says_nobody(void)
+PROMISE(writes(said_lane) gives(!LANE_FOLLOWED))
+{
+	said_lane = -1;
+}
+#define SAYS_NOBODY() says_nobody()
+#define SAYS_NOT_HERE() says_here(0)
+/* What the loops over rounds write, besides what is only written if there is such a lane */
+#define SAID_ROUNDS said_round, said_left, said_here, SAID_PLACE, said_word, said_look, whole(&said_old)
