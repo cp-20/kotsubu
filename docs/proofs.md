@@ -264,6 +264,10 @@ A code has a length for each symbol, and everything else follows from these leng
   leads to the right symbol and length ([vp8l-codes.h](../native/vp8l-codes.h)). Entries
   that give several symbols at once say the same as one look-up after the other. So
   does the table for near pixels, for each width.
+- **Look-ups.** Whenever a loop looks into these tables, it finds the codewords that the
+  file has at this bit, in the codes for this tile. The next look-up begins right behind
+  them. That holds for each part of a color, for lengths and distances, and for places in
+  the color cache ([vp8l-symbols.c](../native/vp8l-symbols.c)).
 - **Damaged codes.** The reader refuses a code only if its lengths are no complete code,
   if they or their limit go beyond the alphabet, if a short form has no symbol of the
   alphabet, or if the data ends before the code does.
@@ -280,8 +284,8 @@ A code has a length for each symbol, and everything else follows from these leng
 - **Open:**
   - That a row of tiles never needs more tables than there are places.
   - That a code is the same when it's read again.
-  - That the loops find the right entry of each table, ask for the right copies, and
-    leave each pixel at its place.
+  - That the loops write what these codewords say: each part of a color to its pixel,
+    and the copies with these numbers.
   - That the fast loops stop at a place in the color cache that nobody has written.
   - The reader may refuse a table whose codes have more than 8 bits.
     [enough.mjs](../native/test/enough.mjs) calculates that these have enough room.

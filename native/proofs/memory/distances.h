@@ -15,6 +15,7 @@ static const signed char nearby_pixels[120][2] = {
 	{ -7, 4 }, { 8, 1 }, { 8, 2 }, { 6, 6 }, { -6, 6 }, { 8, 3 }, { 5, 7 }, { -5, 7 }, { 7, 5 }, { -7, 5 },
 	{ 8, 4 }, { 6, 7 }, { -6, 7 }, { 7, 6 }, { -7, 6 }, { 8, 5 }, { 7, 7 }, { -7, 7 }, { 8, 6 }, { 8, 7 },
 };
-#define PIXELS_BEFORE(number, w) (nearby_pixels[(number) - 1][0] + nearby_pixels[(number) - 1][1] * (w))
+/* This can be below 0 for a narrow picture, so the width must not make it unsigned. */
+#define PIXELS_BEFORE(number, w) (nearby_pixels[(number) - 1][0] + nearby_pixels[(number) - 1][1] * (int) (w))
 /* How many pixels before the current one a copy begins, in a picture with w columns */
 #define DISTANCE_OF(number, w) ((number) > 120 ? (int) (number) - 120 : PIXELS_BEFORE(number, w) < 1 ? 1 : PIXELS_BEFORE(number, w))

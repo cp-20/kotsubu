@@ -2,39 +2,6 @@
 
 /* ---- Tables ---- */
 
-/* There are pairs of tables. The first one has a byte for each entry: how many bits
- * the codewords have together, and more from bit 5 on. Or it is SPECIAL: a length, or
- * something that a single look-up doesn't know. The second one has 32 bits: what the
- * loop has to write, or for SPECIAL the entry of build_first_table(). The first tables
- * of all pairs come before the second ones. These are the pairs:
- *
- * WHOLE_COLORS: one for each part of a color where a look-up can start. The second
- *   table has the next bytes, and from bit 5 on is where they end in the pixel, 1 to 4.
- * ONLY_GREEN, GREEN_AND_CACHE: up to three pixels, and from bit 5 on how many. These
- *   are bytes, or places in the cache, which start with 1. */
-enum { SPECIAL = 16, PLACE_BITS = 11 };
-
-/* COLORS_AND_CACHE has three tables with 32 bits for each entry instead, one after the
- * other. In all of them, the lowest bits are the number of bits that belong to it.
- *
- * Green: one place in the cache at FIRST_PLACE, and with TWO_PLACES another one at
- *   SECOND_PLACE, where the same one is otherwise. With STOP it is something else:
- *   LITERAL with the green part at GREEN_PART, COPY with the number of extra bits at
- *   EXTRA_BITS and the smallest length at LEAST_LENGTH, or a longer codeword.
- * Other parts of a color: all three where they belong, and the number of bits in the byte
- *   for the green part. This is OTHERS_LONG if a single look-up doesn't know them.
- * Distances: the number of extra bits at MORE_BITS, and the smallest distance in pixels at
- *   LEAST_DISTANCE. The extra bits are already in there if the look-up knows them. All of
- *   the lowest five bits are set if it doesn't know the codeword. */
-enum { STOP = 1 << 6, LITERAL = 1 << 7, TWO_PLACES = 1 << 7, COPY = 1 << 8,
-	FIRST_PLACE = 8, SECOND_PLACE = 21, GREEN_PART = 24, EXTRA_BITS = 14, LEAST_LENGTH = 19,
-	OTHERS_LONG = 0xff00, MORE_BITS = 5, LEAST_DISTANCE = 10, DISTANCE_LONG = 31 };
-
-/* 32 bits at any address */
-typedef struct {
-	uint32_t v;
-} __attribute__((packed, may_alias)) AnyWord;
-
 INLINE uint32_t
 load32(const uint8_t *p)
 {
@@ -61,18 +28,8 @@ static const uint32_t distances[64] = { LENGTH_NUMBERS, TWO(11), TWO(12), TWO(13
 #define TABLE_BITS(bits) ((bits) == 8 || (bits) == MOST_LOOP_BITS)
 #define COLOR_TABLE_BITS(bits) ((bits) == 8 || (bits) == LARGE_LOOK_UP(COLORS_AND_CACHE))
 
-/* In promises: RFC 9649, 3.6.2.2: a number has a symbol for the smallest one with as many extra bits. */
-#define EXTRA_OF(symbol) ((symbol) < 4 ? 0 : ((symbol) - 2) >> 1)
-#define LEAST_OF(symbol) ((symbol) < 4 ? (symbol) + 1 : ((2 + ((symbol) & 1)) << EXTRA_OF(symbol)) + 1)
 /* What the entries mean. Only the proofs with LOOKS look at that, because it makes the others very large. */
 #ifdef LOOKS
-/* Any place in the tables of each part. The proofs say something if each one is where the bits behind the codeword
- * of the part before lead. */
-anything(any_green);
-anything(any_red);
-anything(any_blue);
-anything(any_alpha);
-#define PLACE_IN(part) ((part) == GREEN ? any_green : (part) == RED ? any_red : (part) == BLUE ? any_blue : any_alpha)
 #define INSIDE(x) ((x) >= 0 && (x) < 1 << bits)
 /* before() reads its place in any case. */
 #define PLACE_BEFORE(x) (INSIDE(x) ? (x) : 0)
@@ -91,21 +48,9 @@ anything(any_alpha);
 /* The tables of the parts behind this one don't change. */
 #define PART_KEPT(old, part, q, x) ((q) <= (part) || !INSIDE(x) || (SIZES(q, x) == old(SIZES(q, PLACE_BEFORE(x))) && VALUES(q, x) == old(VALUES(q, PLACE_BEFORE(x)))))
 #define PARTS_KEPT(old, part) (PART_KEPT(old, part, RED, any_red) && PART_KEPT(old, part, BLUE, any_blue) && PART_KEPT(old, part, ALPHA, any_alpha))
-/* COLORS_AND_CACHE: a word of the table, or a part of it */
+/* COLORS_AND_CACHE: a word of the table */
 #define WORD(x) (((const AnyWord *) (table + 4 * (x)))->v)
-#define FIELD(word, from, count) ((word) >> (from) & ((1u << (count)) - 1))
-#define IS_PLACE(x) (SIZE_OF(x) != TOO_LONG && SYMBOL_OF(x) >= LITERALS + LENGTHS)
-/* No code has other symbols. */
-#define KNOWN_SYMBOL(x) (SIZE_OF(x) == TOO_LONG || SYMBOL_OF(x) < MOST_SYMBOLS)
-#define CACHE_PLACE(x) (SYMBOL_OF(x) - LITERALS - LENGTHS)
 #define SECOND_IN(x) ((x) >> SIZE_OF(x))
-#define GREEN_RIGHT(x, w) (!KNOWN_SYMBOL(x) || !KNOWN_SYMBOL(SECOND_IN(x)) || (SIZE_OF(x) == TOO_LONG ? (w) == STOP : \
-	SYMBOL_OF(x) < LITERALS ? (w) == (SIZE_OF(x) | STOP | LITERAL | (uint32_t) SYMBOL_OF(x) << GREEN_PART) : \
-	SYMBOL_OF(x) < LITERALS + LENGTHS ? FIELD(w, 0, 6) == SIZE_OF(x) && ((w) & (STOP | LITERAL | COPY)) == (STOP | COPY) && \
-		FIELD(w, EXTRA_BITS, 5) == EXTRA_OF(SYMBOL_OF(x) - LITERALS) && (w) >> LEAST_LENGTH == LEAST_OF(SYMBOL_OF(x) - LITERALS) : \
-	((w) & STOP) == 0 && FIELD(w, FIRST_PLACE, 11) == CACHE_PLACE(x) && (!((w) & TWO_PLACES) ? FIELD(w, 0, 6) == SIZE_OF(x) && (w) >> SECOND_PLACE == CACHE_PLACE(x) : \
-		IS_PLACE(SECOND_IN(x)) && SIZE_OF(x) + SIZE_OF(SECOND_IN(x)) <= bits && FIELD(w, 0, 6) == SIZE_OF(x) + SIZE_OF(SECOND_IN(x)) && \
-		(w) >> SECOND_PLACE == CACHE_PLACE(SECOND_IN(x)))))
 /* A part of a color in front of the others: `rest` is what was there for the bits behind it. */
 #define PART_AT(shift) ((shift) == 24 ? ALPHA : (shift) == 0 ? BLUE : RED)
 #define NEXT_PART(shift) ((shift) == 16 ? any_blue : any_alpha)
@@ -114,53 +59,33 @@ anything(any_alpha);
 #define OTHER_JOINED(old) (!INSIDE(PLACE_IN(PART_AT(shift))) || (!last && NEXT_PART(shift) != SECOND_IN(PLACE_IN(PART_AT(shift)))) || \
 	OTHER_RIGHT(PLACE_IN(PART_AT(shift)), WORD(PLACE_IN(PART_AT(shift))), (last ? 0 : old(WORD(PLACE_BEFORE(NEXT_PART(shift)))))))
 #define OTHER_KEPT(i) (last || !INSIDE(NEXT_PART(shift)) || (uint32_t) NEXT_PART(shift) >= (i) || WORD(NEXT_PART(shift)) == entered(WORD(PLACE_BEFORE(NEXT_PART(shift)))))
-/* Distances: the look-up knows the extra bits, or how many they are, or nothing. There are 22 bits for a distance.
- * Near pixels are less than eight rows away, and no row has more than 16,384 pixels. */
-#define NUMBER_IN(x) (LEAST_OF(SYMBOL_OF(x)) + FIELD((x) >> SIZE_OF(x), 0, EXTRA_OF(SYMBOL_OF(x))))
-#define DISTANCE_RIGHT(x, w) (FIELD(w, 0, 5) == DISTANCE_LONG || SYMBOL_OF(x) >= DISTANCES || (SIZE_OF(x) != TOO_LONG && \
-	(FIELD(w, 0, 5) == SIZE_OF(x) + EXTRA_OF(SYMBOL_OF(x)) && FIELD(w, 0, 5) <= DISTANCE_BITS && FIELD(w, MORE_BITS, 5) == 0 ? \
-		(w) >> LEAST_DISTANCE == (NUMBER_IN(x) <= 120 ? (near[NUMBER_IN(x)] / 4 & (1 << 22) - 1) : NUMBER_IN(x) - 120) : \
-	FIELD(w, 0, 5) == SIZE_OF(x) && FIELD(w, MORE_BITS, 5) == EXTRA_OF(SYMBOL_OF(x)) && LEAST_OF(SYMBOL_OF(x)) > 120 && \
-		(w) >> LEAST_DISTANCE == LEAST_OF(SYMBOL_OF(x)) - 120)))
-#define DISTANCES_BELOW(i) (any_green < 0 || (uint32_t) any_green >= (i) || DISTANCE_RIGHT(any_green, WORD(any_green)))
+#define DISTANCES_BELOW(i) (any_green < 0 || (uint32_t) any_green >= (i) || DISTANCE_RIGHT(any_green, own[any_green], WORD(any_green), near))
 #define RIGHT_BELOW(i, x, right) (!INSIDE(x) || (uint32_t) (x) >= (i) || (right))
 #define RIGHT_FROM(i, x, right) (!INSIDE(x) || (uint32_t) (x) < (i) || (right))
 #define LOOK_BITS(large) (bits == (LOOKS ? (large) : 8))
-/* All tables together: `its` has what the tables of build_first_table() say at these places. */
-extern uint32_t its[4];
-#define ITS , whole(its) BUILT
+#define ITS BUILT
+#define LOOK_AT(...) (__VA_ARGS__)
 /* `own` is the table of this code. */
 #define IS_FROM(part) __CPROVER_assert(BUILT_FROM(&codes[part]), "the table belongs to this code")
-#define ITS_SIZE(part) (its[part] & 15)
-#define ITS_SYMBOL(part) (its[part] >> 4)
-#define IS_BYTE(part) (ITS_SIZE(part) != TOO_LONG && ITS_SYMBOL(part) < LITERALS)
-#define LINKED(part) (INSIDE(PLACE_IN(part)) && ((part) == ALPHA || PLACE_IN((part) + 1) == PLACE_IN(part) >> ITS_SIZE(part)))
-#define FROM(part, F) ((GREEN < (part) || F(GREEN)) && (RED < (part) || F(RED)) && (BLUE < (part) || F(BLUE)) && F(ALPHA))
-#define ADD_FROM(part, F) ((GREEN < (part) ? 0 : F(part, GREEN)) + (RED < (part) ? 0 : F(part, RED)) + (BLUE < (part) ? 0 : F(part, BLUE)) + F(part, ALPHA))
-#define ONE_SIZE(part, q) ITS_SIZE(q)
-#define ONE_BYTE_OF(part, q) (ITS_SYMBOL(q) << 8 * ((q) - (part) & 3))
-#define WHOLE_RIGHT(part) (!FROM(part, LINKED) || (!IS_BYTE(part) ? SIZES(part, PLACE_IN(part)) == SPECIAL && VALUES(part, PLACE_IN(part)) == its[part] : \
-	(SIZES(part, PLACE_IN(part)) == (ITS_SIZE(part) | ((part) + 1) << 5) && VALUES(part, PLACE_IN(part)) == ITS_SYMBOL(part)) || \
-	(FROM(part, IS_BYTE) && ADD_FROM(part, ONE_SIZE) <= (uint32_t) bits && SIZES(part, PLACE_IN(part)) == (ADD_FROM(part, ONE_SIZE) | 4 << 5) && \
-		VALUES(part, PLACE_IN(part)) == ADD_FROM(part, ONE_BYTE_OF))))
-#define OTHERS_RIGHT(w) (!FROM(RED, LINKED) || (w) == OTHERS_LONG || (ITS_SIZE(RED) != TOO_LONG && ITS_SIZE(BLUE) != TOO_LONG && ITS_SIZE(ALPHA) != TOO_LONG && \
-	ADD_FROM(RED, ONE_SIZE) <= (uint32_t) bits && (!FROM(RED, IS_BYTE) || \
-	(w) == (ITS_SYMBOL(ALPHA) << 24 | ITS_SYMBOL(RED) << 16 | ITS_SYMBOL(BLUE) | ADD_FROM(RED, ONE_SIZE) << 8))))
-#define NOTE(part) IS_FROM(part); its[part] = INSIDE(PLACE_IN(part)) ? own[PLACE_IN(part)] : 0
 #else
 #define DISTANCES_BELOW(i) 1
-#define NOTE(part) (void) 0
 #define IS_FROM(part) (void) 0
 #define ITS
 #define LOOK_BITS(large) 1
-#define WHOLE_RIGHT(part) 1
-#define OTHERS_RIGHT(w) 1
+#define LOOK_AT(...) CLOSED(loop_says, __VA_ARGS__)
 #define PART_MERGED(part) 1
 #define PARTS_KEPT(old, part) 1
 #define OTHER_JOINED(old) 1
 #define OTHER_KEPT(i) 1
 #define RIGHT_BELOW(i, x, right) 1
 #define RIGHT_FROM(i, x, right) 1
+#endif
+
+/* And it has what the code says about the bits at the place of this part. */
+#ifdef CBMC
+#define NOTE(part) { IS_FROM(part); if (PLACE_IN(part) >= 0 && PLACE_IN(part) < 1 << bits) first_known(own, bits, CODE_OF(group, part), PLACE_IN(part)); }
+#else
+#define NOTE(part) (void) 0
 #endif
 
 /* The tables for a part of a color. The codes for it are in `own`. The next part comes
@@ -202,14 +127,11 @@ PROMISE(
 	}
 }
 
-/* In proofs: 1 more for a large table, and 2 more for places in the cache. Only the proof of merge_pixels() itself
- * has this number, and what the table contains. No caller needs that, and it would make their proofs very large. */
+/* In proofs: 1 more for a large table, and 2 more for places in the cache. Only the proofs of merge_pixels() and build_pixels()
+ * have this number, and see what the table contains. It would make the others very large. */
 #ifdef PIXEL_TABLE
-/* Any bits for a look-up, those behind their first codeword, and those behind the second one. The last two
- * have names, because look-ups inside of look-ups would make the proof slow. */
-anything(any_look);
-anything(any_second);
-anything(any_third);
+#define PIXEL_KIND(style, bits) ((bits) == (PIXEL_TABLE & 1 ? MOST_LOOP_BITS : 8) && (style) == (PIXEL_TABLE >> 1 ? GREEN_AND_CACHE : ONLY_GREEN))
+#define PIXEL_FACT(...) (__VA_ARGS__)
 #define SIZE_OF(x) (own[x] & 15)
 /* This codeword is a pixel with this number. */
 #define NUMBER_OF(x) ((own[x] >> 4) - first + least)
@@ -225,14 +147,15 @@ anything(any_third);
 #define NOT_SPECIAL(x, right) (IS_PIXEL(x) ? tables[x] >> 5 >= 1 && tables[x] >> 5 <= 3 && (right) : tables[x] == SPECIAL && VALUE_AT(x) == own[x])
 /* The same as with one look-up after the other */
 #define NO_LOOK (any_look < 0 || any_look >= 1 << bits || any_second != any_look >> SIZE_OF(any_look) || any_third != any_second >> SIZE_OF(any_second))
-#define LOOK_RIGHT (NO_LOOK || \
-	NOT_SPECIAL(any_look, HAS_ONE(any_look) || HAS_TWO(any_look, any_second) || HAS_THREE(any_look, any_second, any_third)))
+#define LOOK_RIGHT LOOK_SAYS(tables, bits, first, least, width, own[any_look], own[any_second], own[any_third])
 /* That needs only these from the other places. */
 #define REST_RIGHT (NO_LOOK || \
 	(NOT_SPECIAL(any_second, tables[any_second] >> 5 == 3 || HAS_ONE(any_second) || HAS_TWO(any_second, any_third)) && \
 	NOT_SPECIAL(any_third, tables[any_third] >> 5 > 1 || HAS_ONE(any_third))))
 #define DONE_BEFORE(i, x, right) (NO_LOOK || (uint32_t) (x) >= (i) || (right))
 #else
+#define PIXEL_KIND(style, bits) 1
+#define PIXEL_FACT(...) CLOSED(loop_says, __VA_ARGS__)
 #define PIXEL_TABLE ((bits == MOST_LOOP_BITS) + 2 * (width == PLACE_BITS))
 #define LOOK_RIGHT 1
 #define REST_RIGHT 1
@@ -303,14 +226,14 @@ PROMISE(
 	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
 	needs(COLOR_TABLE_BITS(bits) && object(table, 4 << bits) && object(own, 2 << bits))
 	writes(bytes(table, 4 << bits))
-	gives(RIGHT_FROM(0, any_green, GREEN_RIGHT(any_green, WORD(any_green))))
+	gives(RIGHT_FROM(0, any_green, GREEN_RIGHT(own[any_green], own[SECOND_IN(any_green)], WORD(any_green), bits)))
 )
 {
 	for (uint32_t i = 0; i < 1u << bits; i++)
 	LOOP(
 		writes(i, bytes(table, 4 << bits))
 		keeps(i <= 1u << bits)
-		keeps(RIGHT_BELOW(i, any_green, GREEN_RIGHT(any_green, WORD(any_green))))
+		keeps(RIGHT_BELOW(i, any_green, GREEN_RIGHT(own[any_green], own[SECOND_IN(any_green)], WORD(any_green), bits)))
 		lessens((1u << bits) - i)
 	)
 	{
@@ -393,22 +316,19 @@ PROMISE(
 }
 
 /* All tables for WHOLE_COLORS. The entries say the same as one look-up after the other. */
-/* Proof: z3; cases LOOKS; unwind build_colors.0:5 */
+/* Proof: z3; separate; cases LOOKS; unwind build_colors.0:5 */
 static void
-build_colors(uint8_t *tables, int bits, const PrefixCode codes[CODES])
+build_colors(uint8_t *tables, int bits, const PrefixCode codes[CODES] only_proof(, uint32_t group))
 PROMISE(
 	needs(LOOK_BITS(MOST_LOOP_BITS))
-	needs(TABLE_BITS(bits) && object(tables, 20 << bits) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	writes(bytes(tables, 20 << bits) ITS)
-	gives(WHOLE_RIGHT(GREEN))
-	gives(WHOLE_RIGHT(RED))
-	gives(WHOLE_RIGHT(BLUE))
-	gives(WHOLE_RIGHT(ALPHA))
+	needs(TABLE_BITS(bits) && object(tables, 20 << bits) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group))
+	writes(bytes(tables, 20 << bits) ITS ALSO(loop_says))
+	gives(LOOK_AT(LOOP_SAYS(tables, WHOLE_COLORS, bits, group, 1)))
 )
 {
 	uint16_t own[1 << MOST_LOOP_BITS];
 	for (int part = ALPHA; part >= GREEN; part--) {
-		build_first_table(own, bits, &codes[part]);
+		build_first_table(own, bits, &codes[part] only_proof(, CODE_OF(group, part), MOST_SYMBOLS));
 		NOTE(part);
 		merge_parts(tables, own, part, bits);
 	}
@@ -417,103 +337,143 @@ PROMISE(
 /* The first table for COLORS_AND_CACHE. `own` has room for the table of a code. */
 /* Proof: z3; cases LOOKS */
 static void
-build_greens(uint8_t *table, uint16_t *own, int bits, const PrefixCode codes[CODES])
+build_greens(uint8_t *table, uint16_t *own, int bits, const PrefixCode codes[CODES] only_proof(, uint32_t group))
 PROMISE(
 	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
 	needs(COLOR_TABLE_BITS(bits) && object(table, 4 << bits) && object(own, 2 << MOST_LOOP_BITS))
-	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group))
 	writes(bytes(table, 4 << bits), whole(own) ITS)
-	gives(RIGHT_FROM(0, any_green, GREEN_RIGHT(any_green, WORD(any_green))))
+	gives(LOOK_AT(GREENS_SAY(table, bits, group)))
 )
 {
-	build_first_table(own, bits, &codes[GREEN]);
+	build_first_table(own, bits, &codes[GREEN] only_proof(, CODE_OF(group, GREEN), MOST_SYMBOLS));
 	IS_FROM(GREEN);
 	join_places(table, own, bits);
+#ifdef CBMC
+	if (any_green >= 0 && any_green < 1 << bits) {
+		first_known(own, bits, CODE_OF(group, GREEN), any_green);
+		first_known(own, bits, CODE_OF(group, GREEN), any_green >> (own[any_green] & 15));
+	}
+#endif
 }
 
 /* The second one */
 /* Proof: z3; cases LOOKS */
 static void
-build_others(uint8_t *table, uint16_t *own, int bits, const PrefixCode codes[CODES])
+build_others(uint8_t *table, uint16_t *own, int bits, const PrefixCode codes[CODES] only_proof(, uint32_t group))
 PROMISE(
 	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
 	needs(COLOR_TABLE_BITS(bits) && object(table, 4 << bits) && object(own, 2 << MOST_LOOP_BITS))
-	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group))
 	writes(bytes(table, 4 << bits), whole(own) ITS)
-	gives(OTHERS_RIGHT(((const AnyWord *) (table + 4 * any_red))->v))
+	gives(LOOK_AT(OTHERS_SAY(table, bits, group)))
 )
 {
-	build_first_table(own, bits, &codes[ALPHA]);
+	build_first_table(own, bits, &codes[ALPHA] only_proof(, CODE_OF(group, ALPHA), MOST_SYMBOLS));
 	NOTE(ALPHA);
 	join_others(table, own, bits, 24, 1);
-	build_first_table(own, bits, &codes[BLUE]);
+	build_first_table(own, bits, &codes[BLUE] only_proof(, CODE_OF(group, BLUE), MOST_SYMBOLS));
 	NOTE(BLUE);
 	join_others(table, own, bits, 0, 0);
-	build_first_table(own, bits, &codes[RED]);
+	build_first_table(own, bits, &codes[RED] only_proof(, CODE_OF(group, RED), MOST_SYMBOLS));
 	NOTE(RED);
 	join_others(table, own, bits, 16, 0);
 }
 
+#ifdef CBMC
+/* The entry for this number has the right distance. */
+/* Proof: z3; choose */
+static inline void
+near_known(const uint32_t *near, int w, uint32_t number)
+PROMISE(
+	needs(object(near, 512) && w >= 1 && w <= 1 << 14 && number >= 1 && number <= 120)
+	needs(NEAR_SAYS(near, 4u, w) && choose(any_near, number))
+	writes()
+	gives((near[number] / 4 & (1 << 22) - 1) == (uint32_t) DISTANCE_OF(number, w))
+)
+{
+	(void) near, (void) w, (void) number;
+}
+#endif
+
 /* The third one */
 /* Proof: z3; cases LOOKS:1 */
 static void
-build_distances(uint8_t *table, uint16_t *own, const PrefixCode codes[CODES], const uint32_t *near)
+build_distances(uint8_t *table, uint16_t *own, const PrefixCode codes[CODES], const uint32_t *near only_proof(, uint32_t group, int w))
 PROMISE(
-	needs(object(table, 4 << DISTANCE_BITS) && object(own, 2 << MOST_LOOP_BITS) && object(near, 512))
-	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
+	needs(object(table, 4 << DISTANCE_BITS) && object(own, 2 << MOST_LOOP_BITS) && object(near, 512) && w >= 1 && w <= 1 << 14 && NEAR_SAYS(near, 4u, w))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group))
 	writes(bytes(table, 4 << DISTANCE_BITS), whole(own) ITS)
-	gives(DISTANCES_BELOW(1u << DISTANCE_BITS))
+	gives(LOOK_AT(DISTANCES_SAY(table, w, group)))
 )
 {
-	build_first_table(own, DISTANCE_BITS, &codes[DISTANCE]);
+	build_first_table(own, DISTANCE_BITS, &codes[DISTANCE] only_proof(, CODE_OF(group, DISTANCE), MOST_SYMBOLS));
 	IS_FROM(DISTANCE);
 	join_distances(table, own, near);
+#ifdef CBMC
+	if (any_green >= 0 && any_green < 1 << DISTANCE_BITS) {
+		const uint32_t entry = own[any_green];
+		first_known(own, DISTANCE_BITS, CODE_OF(group, DISTANCE), any_green);
+		if (entry >> 4 < DISTANCES && NUMBER_IN(any_green, entry) <= 120)
+			near_known(near, w, NUMBER_IN(any_green, entry));
+	}
+#endif
 }
 
 /* All tables for COLORS_AND_CACHE */
-/* Proof: z3 */
+/* Proof: separate; cases LOOKS */
 static void
-build_places(uint8_t *tables, int bits, const PrefixCode codes[CODES], const uint32_t *near)
+build_places(uint8_t *tables, int bits, const PrefixCode codes[CODES], const uint32_t *near only_proof(, uint32_t group, int w))
 PROMISE(
+	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
 	needs(COLOR_TABLE_BITS(bits) && object(tables, (8 << bits) + (4 << DISTANCE_BITS)))
-	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && object(near, 512))
-	writes(bytes(tables, (8 << bits) + (4 << DISTANCE_BITS)))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group) && object(near, 512) && w >= 1 && w <= 1 << 14 && NEAR_SAYS(near, 4u, w))
+	writes(bytes(tables, (8 << bits) + (4 << DISTANCE_BITS)) ITS ALSO(loop_says))
+	gives(LOOK_AT(LOOP_SAYS(tables, COLORS_AND_CACHE, bits, group, w)))
 )
 {
 	uint16_t own[1 << MOST_LOOP_BITS];
-	build_greens(tables, own, bits, codes);
-	build_others(tables + (4u << bits), own, bits, codes);
-	build_distances(tables + (8u << bits), own, codes, near);
+	build_greens(tables, own, bits, codes only_proof(, group));
+	build_others(tables + (4u << bits), own, bits, codes only_proof(, group));
+	build_distances(tables + (8u << bits), own, codes, near only_proof(, group, w));
 }
 
 /* All tables if only the green part has a code for more than one symbol */
-/* Proof: z3; cases LOOKS */
+/* Proof: z3; cases PIXEL_TABLE:4 */
 static void
-build_pixels(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES])
+build_pixels(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES] only_proof(, uint32_t group))
 PROMISE(
-	needs(LOOK_BITS(MOST_LOOP_BITS))
-	needs(TABLE_BITS(bits) && object(tables, 5 << bits) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	writes(bytes(tables, 5 << bits) ITS)
+	needs(PIXEL_KIND(style, bits))
+	needs(TABLE_BITS(bits) && object(tables, 5 << bits) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group))
+	writes(bytes(tables, 5 << bits) ITS ALSO(loop_says))
+	gives(PIXEL_FACT(LOOP_SAYS(tables, style, bits, group, 1)))
 )
 {
 	uint16_t own[1 << MOST_LOOP_BITS];
-	build_first_table(own, bits, &codes[GREEN]);
-	IS_FROM(GREEN);
+	build_first_table(own, bits, &codes[GREEN] only_proof(, CODE_OF(group, GREEN), MOST_SYMBOLS));
 	if (style == ONLY_GREEN)
 		merge_pixels(tables, own, bits, 0, 0, 8);
 	else
 		merge_pixels(tables, own, bits, LITERALS + LENGTHS, 1, PLACE_BITS);
+#ifdef CBMC
+	if (any_look >= 0 && any_look < 1 << bits) {
+		const uint32_t second = any_look >> (own[any_look] & 15);
+		first_known(own, bits, CODE_OF(group, GREEN), any_look);
+		first_known(own, bits, CODE_OF(group, GREEN), second);
+		first_known(own, bits, CODE_OF(group, GREEN), second >> (own[second] & 15));
+	}
+#endif
 }
 
 void
-build_loop_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES], const uint32_t *near)
+build_loop_tables(uint8_t *tables, Style style, int bits, const PrefixCode codes[CODES], const uint32_t *near only_proof(, uint32_t group, int w))
 {
 	if (style == WHOLE_COLORS)
-		build_colors(tables, bits, codes);
+		build_colors(tables, bits, codes only_proof(, group));
 	else if (style == COLORS_AND_CACHE)
-		build_places(tables, bits, codes, near);
+		build_places(tables, bits, codes, near only_proof(, group, w));
 	else
-		build_pixels(tables, style, bits, codes);
+		build_pixels(tables, style, bits, codes only_proof(, group));
 }
 
 /* ---- Copies ---- */
@@ -783,6 +743,9 @@ typedef struct {
 #ifdef CBMC
 	uint32_t noted;              /* The proofs know the pixels in front of this byte, see its_color. */
 	uint32_t row, y;             /* like those of Symbols */
+	uint32_t group;              /* the number of the group whose tables these are */
+	Style kind;                  /* what the tables are for, and for how many bits */
+	int wide;
 	/* The proofs note the numbers of the last copy: how many pixels, which distance, how many bits both have, and the
 	 * entry of the codeword for the distance. */
 	struct {
@@ -796,13 +759,68 @@ typedef struct {
 enum { FOUR_LOOK_UPS = 120, MOST_BITS = 240 };
 #define PARTS(style) ((style) == WHOLE_COLORS ? 4u : 1u)
 
+#ifdef CBMC
+/* Proofs with "closed-tables" don't see which tables that is about. So this says for which style and how many bits they are. */
+#define PLACE_SINGLES(s, b, l, style, bits) ((l)->kind == (style) && (l)->wide == (bits) && CLOSED(place_singles, tables_lost || SINGLES_SAY((b)->tables + (l)->tables, s, style, bits, (l)->group)))
+#define PLACE_SAYS(s, b, l, style, bits) (CLOSED(place_says, tables_lost || LOOP_SAYS((b)->tables + (l)->tables, style, bits, (l)->group, (s)->w)) && PLACE_SINGLES(s, b, l, style, bits))
+#endif
+#ifdef CBMC
+/* The same as bits_at(), for conditions of loops */
+#define FILE_BITS(data, at) (((const AnyLong *) ((data) + ((at) >> 3)))->v >> ((at) & 7))
+/* The lowest n bits of both are the same. */
+#define LOW_BITS(a, b, n) ((((uint64_t) (a) ^ (uint64_t) (b)) & (((uint64_t) 1 << (n)) - 1)) == 0)
+/* A load has at least so many bits of the file from its place on, */
+enum { LOADED_BITS = 57 };
+/* and these are those behind the first n of them. The bits in `bits` don't have to come from a single load. */
+static void
+bits_follow(const uint8_t *data, uint32_t size, uint32_t at, uint64_t bits, int known, uint32_t n)
+PROMISE(
+	needs(size <= 1 << 30 && object(data, size) && at <= (1u << 31) + 512 && (at >> 3) + 32 <= size && known >= 0 && known <= LOADED_BITS && n <= (uint32_t) known)
+	needs(LOW_BITS(bits, bits_at(data, at), known))
+	writes()
+	gives(LOW_BITS(bits >> n, bits_at(data, at + n), known - (int) n))
+)
+{
+	(void) bits_at(data, at), (void) bits_at(data, at + n), (void) bits, (void) known;
+}
+/* Two shifts, one after the other */
+static void
+shift_on(uint64_t loaded, uint32_t used, uint64_t bits, uint32_t n)
+PROMISE(
+	needs(used <= 45 && n <= 10 && bits == loaded >> used)
+	writes()
+	gives(bits >> n == loaded >> (used + n))
+)
+{
+	(void) loaded, (void) used, (void) bits, (void) n;
+}
+#define DATA_SIZE(s) (((s)->limit >> 3) + SPARE_BYTES)
+/* The next look-up was chosen with the bits behind the first `used` of a load. It is the one for the bits of the file there. */
+static void
+place_follows(const uint8_t *data, uint32_t size, uint32_t start, uint64_t loaded, uint32_t used, uint32_t at, uint32_t place, int wide)
+PROMISE(
+	needs(size <= 1 << 30 && object(data, size) && start <= (1u << 31) + 512 && (start >> 3) + 32 <= size && used <= 4 * MOST_LOOP_BITS && at == start + used)
+	needs(loaded == bits_at(data, start) && (wide == 8 || wide == MOST_LOOP_BITS) && LOW_BITS(place, loaded >> used, wide))
+	writes()
+	gives(LOW_BITS(place, bits_at(data, at), wide))
+)
+{
+	(void) bits_at(data, at), (void) place, (void) wide;
+	bits_follow(data, size, start, loaded, LOADED_BITS, used);
+}
+/* The next bits for COLORS_AND_CACHE: at least so many of l->bits are those of the file. */
+#define BITS_KNOWN(b, l, n) (tables_lost || LOW_BITS((l)->bits, FILE_BITS((b)->data, (l)->at), n))
+/* So many are there when a look-up starts, and behind three of them. */
+enum { BITS_FOR_ONE = 9, BITS_BEHIND_THREE = LOADED_BITS - 3 * 9 };
+#endif
 /* In promises: everything that the parts of a loop need, and what stays true */
 #define PLACE_NEEDS(s, b, l, style, bits) \
 	needs(object(l, sizeof(Place))) \
 	READS(needs, s, b, (l)->until, style, bits) \
 	needs(CACHED(style) ? object((b)->cache, 4 * CACHE_ENTRIES) : missing((b)->cache)) \
 	needs(PLACE_RIGHT(l, s, style)) \
-	needs(STAYS_KNOWN(s, (b)->pixels, style, (l)->noted, (l)->out))
+	needs(STAYS_KNOWN(s, (b)->pixels, style, (l)->noted, (l)->out)) \
+	needs((s)->w >= 1 && (s)->w <= 1 << 14 && PLACE_SAYS(s, b, l, style, bits))
 /* No old pixel has changed. A look-up can also give some behind the segment, but these don't count. */
 #define OLD_KEPT(l, s, b, style) STAYS_KNOWN(s, (b)->pixels, style, (l)->noted, (l)->out < (l)->stop ? (l)->out : (l)->stop)
 #define PLACE_RIGHT(l, s, style) ((l)->noted >= BYTES_KEPT(style, (s)->out) && BYTES_KEPT(style, (l)->noted) <= (l)->out && (l)->at <= (s)->limit + MOST_BITS && (l)->part < PARTS(style) && (l)->stop <= (l)->until && \
@@ -848,7 +866,7 @@ PROMISE(
 	needs(object(segments, sizeof(Segment) * s->count) && object(l, sizeof(Place)) && l->stop <= l->until && l->steps >= 1 && l->tables <= s->last_group)
 	needs(l->tables == GROUP_AT(s, segments) && style >= WHOLE_COLORS && style <= GREEN_AND_CACHE)
 	needs(SEGMENTS_KNOWN(s, segments, style) && ROW_KNOWN(s, l, l->until, style) && LINE_KNOWN(s, l->out, l->until, style) && l->until <= 1 << 28)
-	writes(s->next, l->stop, l->tables, l->steps, l->row, l->y)
+	writes(s->next, l->stop, l->tables, l->steps, l->row, l->y ALSO(place_says) ALSO(place_singles))
 	gives(l->tables == GROUP_AT(s, segments) && ROW_KNOWN(s, l, l->until, style))
 	gives(s->next >= 0 && s->next < s->count && l->stop <= l->until && l->tables <= s->last_group && l->steps <= before(l->steps))
 	gives(!returned || (l->out < l->stop && l->steps >= 1))
@@ -890,9 +908,287 @@ PROMISE(
 	return 1;
 }
 
+#ifdef CBMC
+/* The table of one of the codes is right, and the code itself, too. */
+/* Proof: z3; choose */
+static void
+code_known(const Symbols *s, const Buffers *b, const Place *l, int part, Style style, int wide)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(style, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(style, wide, s->green_room)))
+	needs(part >= GREEN && part <= DISTANCE && choose(any_part, part) && !tables_lost && PLACE_SINGLES(s, b, l, style, wide))
+	writes()
+	gives(CODEWORDS_RIGHT(CODE_OF(l->group, part), ALPHABET(part, s->green_room - GREEN_ROOM)))
+	gives(!FIFTEEN(any_next) || (ONE_BYTE(style) && IS_COLOR(part) ? CODEWORD(CODE_OF(l->group, part), any_next) == CONSTANT_ENTRY(s->constant, part) : \
+		TABLE_SAYS(codes_of(b, l, style, wide) + places[part], part == GREEN ? s->green_room : rooms[part], CODE_OF(l->group, part), any_next)))
+)
+{
+	(void) s, (void) part, (void) codes_of(b, l, style, wide);
+}
+
+/* This entry is the codeword that these bits begin with, in the code of this part of the group of the tile. The entry comes from find_entry(). */
+/* Proof: closed-tables */
+static void
+check_entry(const Symbols *s, const Buffers *b, const Place *l, int part, Style style, int wide, uint32_t next, uint32_t entry)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(style, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(style, wide, s->green_room)))
+	needs(part >= GREEN && part <= DISTANCE && !(ONE_BYTE(style) && IS_COLOR(part)) && PLACE_SINGLES(s, b, l, style, wide))
+	needs(entry == find_entry(codes_of(b, l, style, wide) + places[part], part == GREEN ? s->green_room : rooms[part], next))
+	writes()
+	gives(tables_lost || (entry == CODEWORD(CODE_OF(l->group, part), next) && entry >> 4 < (uint32_t) ALPHABET(part, s->green_room - GREEN_ROOM)))
+)
+{
+	(void) entry, (void) find_entry(codes_of(b, l, style, wide) + places[part], part == GREEN ? s->green_room : rooms[part], next);
+	if (tables_lost)
+		return;
+	const uint32_t code = CODE_OF(l->group, part);
+	const int alphabet = ALPHABET(part, s->green_room - GREEN_ROOM);
+	code_known(s, b, l, part, style, wide);
+	same_codeword(code, alphabet, next, next);
+	entry_known(codes_of(b, l, style, wide) + places[part], part == GREEN ? s->green_room : rooms[part], code, next);
+}
+/* Bits which agree with others as far as the look-up reaches begin with the same codeword of this part, or with one that is too long. */
+/* Proof: closed-tables */
+static void
+same_part(const Symbols *s, const Buffers *b, const Place *l, int part, Style style, int wide, uint32_t next, uint32_t other)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(style, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(style, wide, s->green_room)))
+	needs(!tables_lost && PLACE_SINGLES(s, b, l, style, wide) && part >= GREEN && part <= DISTANCE && !(ONE_BYTE(style) && IS_COLOR(part)))
+	writes()
+	gives(!SAME_BITS(next, other, CODEWORD(CODE_OF(l->group, part), next) & 15) || CODEWORD(CODE_OF(l->group, part), other) == CODEWORD(CODE_OF(l->group, part), next))
+	gives(!SAME_BITS(next, other, CODEWORD(CODE_OF(l->group, part), other) & 15) || CODEWORD(CODE_OF(l->group, part), other) == CODEWORD(CODE_OF(l->group, part), next))
+	gives((CODEWORD(CODE_OF(l->group, part), next) >> 4) < (uint32_t) ALPHABET(part, s->green_room - GREEN_ROOM))
+)
+{
+	const uint32_t code = CODE_OF(l->group, part);
+	const int alphabet = ALPHABET(part, s->green_room - GREEN_ROOM);
+	(void) codes_of(b, l, style, wide);
+	code_known(s, b, l, part, style, wide);
+	same_codeword(code, alphabet, next, other);
+	same_codeword(code, alphabet, other, next);
+}
+
+/* So many of the next bits decide where a look-up goes. This is what they say about the codewords there, one after the other. */
+#define GREEN_AFTER(g, next, bits) ENTRY_AT(g, GREEN, next, bits)
+#define NEXT_AFTER(g, next, bits) ((uint32_t) (next) >> (GREEN_AFTER(g, next, bits) & 15))
+#define LOOKED_GREEN(entry, value, style, bits, g, next) LOOKED(entry, value, bits, FIRST_PIXEL(style), LEAST_NUMBER(style), NUMBER_WIDTH(style), GREEN_AFTER(g, next, bits), \
+	GREEN_AFTER(g, NEXT_AFTER(g, next, bits), bits), GREEN_AFTER(g, NEXT_AFTER(g, NEXT_AFTER(g, next, bits), bits), bits))
+/* The entries for these bits are the codewords that they begin with, up to three. */
+/* Proof: z3; choose */
+static void
+pixels_known(const Symbols *s, const Buffers *b, const Place *l, Style style, int wide, uint32_t next)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(style, wide) && ONE_BYTE(style) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(style, wide, s->green_room)))
+	needs(!tables_lost && PLACE_SAYS(s, b, l, style, wide) && choose(any_look, next & ((1u << wide) - 1)))
+	needs(choose(any_second, NEXT_AFTER(l->group, next & ((1u << wide) - 1), wide)) && choose(any_third, NEXT_AFTER(l->group, NEXT_AFTER(l->group, next & ((1u << wide) - 1), wide), wide)))
+	writes()
+	gives(LOOKED_GREEN((b->tables + l->tables)[next & ((1u << wide) - 1)], VALUE_THERE(b->tables + l->tables, wide, 1u, 0, next & ((1u << wide) - 1)), style, wide, l->group, next))
+)
+{
+	const uint32_t look = next & ((1u << wide) - 1), second = NEXT_AFTER(l->group, look, wide), next_second = NEXT_AFTER(l->group, next, wide);
+	/* Each of these bits begins with the same codeword as those of the look-up, unless that is too long. */
+	same_part(s, b, l, GREEN, style, wide, look, next);
+	same_part(s, b, l, GREEN, style, wide, second, next_second);
+	same_part(s, b, l, GREEN, style, wide, NEXT_AFTER(l->group, second, wide), NEXT_AFTER(l->group, next_second, wide));
+}
+
+/* WHOLE_COLORS: a look-up starts at a part of the color, and these are the bits where each part from there on begins. */
+#define PART_AFTER(g, part, next, bits) ((uint32_t) (next) >> (ENTRY_AT(g, part, next, bits) & 15))
+#define RED_BITS(g, part, next, bits) ((part) == GREEN ? PART_AFTER(g, GREEN, next, bits) : (part) == RED ? (uint32_t) (next) : 0)
+#define BLUE_BITS(g, part, next, bits) ((part) <= RED ? PART_AFTER(g, RED, RED_BITS(g, part, next, bits), bits) : (part) == BLUE ? (uint32_t) (next) : 0)
+#define ALPHA_BITS(g, part, next, bits) ((part) <= BLUE ? PART_AFTER(g, BLUE, BLUE_BITS(g, part, next, bits), bits) : (uint32_t) (next))
+#define GREEN_CODE(g, part, next, bits) ENTRY_AT(g, GREEN, (part) == GREEN ? (uint32_t) (next) : 0, bits)
+#define RED_CODE(g, part, next, bits) ENTRY_AT(g, RED, RED_BITS(g, part, next, bits), bits)
+#define BLUE_CODE(g, part, next, bits) ENTRY_AT(g, BLUE, BLUE_BITS(g, part, next, bits), bits)
+#define ALPHA_CODE(g, part, next, bits) ENTRY_AT(g, ALPHA, ALPHA_BITS(g, part, next, bits), bits)
+/* What such a look-up finds if these are the codewords of all parts: the one of this part, or it and all behind it. */
+#define BYTE_CODE(e) (((e) & 15) != TOO_LONG && (e) >> 4 < LITERALS)
+#define THIS_CODE(part, G, R, B, A) ((part) == GREEN ? (G) : (part) == RED ? (R) : (part) == BLUE ? (B) : (A))
+#define IF_FROM(part, q, x) ((q) < (part) ? 0 : (x))
+#define ALL_SIZES(part, G, R, B, A) (IF_FROM(part, GREEN, (G) & 15) + IF_FROM(part, RED, (R) & 15) + IF_FROM(part, BLUE, (B) & 15) + ((A) & 15))
+#define CODE_BYTE(part, q, e) IF_FROM(part, q, (uint32_t) (e) >> 4 << 8 * ((q) - (part) & 3))
+#define LOOKED_COLOR(size_, value_, bits, part, G, R, B, A) (!BYTE_CODE(THIS_CODE(part, G, R, B, A)) ? (size_) == SPECIAL && (value_) == THIS_CODE(part, G, R, B, A) : \
+	((size_) == ((THIS_CODE(part, G, R, B, A) & 15) | ((part) + 1) << 5) && (value_) == THIS_CODE(part, G, R, B, A) >> 4) || \
+	(((part) > GREEN || BYTE_CODE(G)) && ((part) > RED || BYTE_CODE(R)) && ((part) > BLUE || BYTE_CODE(B)) && BYTE_CODE(A) && ALL_SIZES(part, G, R, B, A) <= (uint32_t) (bits) && \
+		(size_) == (ALL_SIZES(part, G, R, B, A) | 4 << 5) && (value_) == CODE_BYTE(part, GREEN, G) + CODE_BYTE(part, RED, R) + CODE_BYTE(part, BLUE, B) + CODE_BYTE(part, ALPHA, A)))
+#define LOOKED_PARTS(size_, value_, bits, g, part, next) LOOKED_COLOR(size_, value_, bits, part, \
+	GREEN_CODE(g, part, next, bits), RED_CODE(g, part, next, bits), BLUE_CODE(g, part, next, bits), ALPHA_CODE(g, part, next, bits))
+
+/* The entries for these bits are the codewords that they begin with. */
+/* Proof: z3; choose */
+static void
+colors_known(const Symbols *s, const Buffers *b, const Place *l, int wide, int part, uint32_t next)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(WHOLE_COLORS, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(WHOLE_COLORS, wide, s->green_room)))
+	needs(!tables_lost && PLACE_SAYS(s, b, l, WHOLE_COLORS, wide) && part >= GREEN && part <= ALPHA)
+	needs(choose(any_green, part == GREEN ? next & ((1u << wide) - 1) : 0) && choose(any_red, RED_BITS(l->group, part, next & ((1u << wide) - 1), wide)))
+	needs(choose(any_blue, BLUE_BITS(l->group, part, next & ((1u << wide) - 1), wide)) && choose(any_alpha, ALPHA_BITS(l->group, part, next & ((1u << wide) - 1), wide)))
+	writes()
+	gives(LOOKED_PARTS(SIZE_THERE(b->tables + l->tables, wide, part, next & ((1u << wide) - 1)), VALUE_THERE(b->tables + l->tables, wide, 4u, part, next & ((1u << wide) - 1)), wide, l->group, part, next))
+)
+{
+	const uint32_t look = next & ((1u << wide) - 1), g = l->group;
+	if (part == GREEN)
+		same_part(s, b, l, GREEN, WHOLE_COLORS, wide, look, next);
+	if (part <= RED)
+		same_part(s, b, l, RED, WHOLE_COLORS, wide, RED_BITS(g, part, look, wide), RED_BITS(g, part, next, wide));
+	if (part <= BLUE)
+		same_part(s, b, l, BLUE, WHOLE_COLORS, wide, BLUE_BITS(g, part, look, wide), BLUE_BITS(g, part, next, wide));
+	same_part(s, b, l, ALPHA, WHOLE_COLORS, wide, ALPHA_BITS(g, part, look, wide), ALPHA_BITS(g, part, next, wide));
+}
+
+/* COLORS_AND_CACHE: the word for these bits says which codeword they begin with, and maybe the next one. */
+#define GREEN_WORD(b, l, wide, next) WORD_AT((b)->tables + (l)->tables, (uint32_t) (next) & ((1u << (wide)) - 1))
+/* Proof: z3; choose */
+static void
+places_known(const Symbols *s, const Buffers *b, const Place *l, int wide, uint32_t next)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(COLORS_AND_CACHE, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(COLORS_AND_CACHE, wide, s->green_room)))
+	needs(!tables_lost && s->w >= 1 && s->w <= 1 << 14 && PLACE_SAYS(s, b, l, COLORS_AND_CACHE, wide))
+	needs(choose(any_green, next & ((1u << wide) - 1)))
+	writes()
+	gives(GREEN_RIGHT(GREEN_AFTER(l->group, next, wide), GREEN_AFTER(l->group, NEXT_AFTER(l->group, next, wide), wide), WORD_AT(b->tables + l->tables, next & ((1u << wide) - 1)), wide))
+)
+{
+	const uint32_t look = next & ((1u << wide) - 1);
+	same_part(s, b, l, GREEN, COLORS_AND_CACHE, wide, look, next);
+	same_part(s, b, l, GREEN, COLORS_AND_CACHE, wide, NEXT_AFTER(l->group, look, wide), NEXT_AFTER(l->group, next, wide));
+}
+
+/* And the one for red, blue and alpha */
+#define OTHERS_LOOKED(w, bits, R, B, A) ((w) == OTHERS_LONG || (((R) & 15) != TOO_LONG && ((B) & 15) != TOO_LONG && ((A) & 15) != TOO_LONG && ALL_SIZES(RED, 0, R, B, A) <= (uint32_t) (bits) && \
+	(!(BYTE_CODE(R) && BYTE_CODE(B) && BYTE_CODE(A)) || (w) == ((A) >> 4 << 24 | (R) >> 4 << 16 | (B) >> 4 | ALL_SIZES(RED, 0, R, B, A) << 8))))
+/* Proof: z3; choose */
+static void
+others_known(const Symbols *s, const Buffers *b, const Place *l, int wide, uint32_t next)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(COLORS_AND_CACHE, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(COLORS_AND_CACHE, wide, s->green_room)))
+	needs(!tables_lost && s->w >= 1 && s->w <= 1 << 14 && PLACE_SAYS(s, b, l, COLORS_AND_CACHE, wide))
+	needs(choose(any_red, next & ((1u << wide) - 1)) && choose(any_blue, BLUE_BITS(l->group, RED, next & ((1u << wide) - 1), wide)))
+	needs(choose(any_alpha, ALPHA_BITS(l->group, RED, next & ((1u << wide) - 1), wide)))
+	writes()
+	gives(OTHERS_LOOKED(WORD_AT(b->tables + l->tables + (4u << wide), next & ((1u << wide) - 1)), wide, \
+		RED_CODE(l->group, RED, next, wide), BLUE_CODE(l->group, RED, next, wide), ALPHA_CODE(l->group, RED, next, wide)))
+	gives(WORD_AT(b->tables + l->tables + (4u << wide), next & ((1u << wide) - 1)) == OTHERS_LONG || \
+		(WORD_AT(b->tables + l->tables + (4u << wide), next & ((1u << wide) - 1)) >> 8 & 255) <= (uint32_t) wide)
+)
+{
+	const uint32_t look = next & ((1u << wide) - 1), g = l->group;
+	same_part(s, b, l, RED, COLORS_AND_CACHE, wide, look, next);
+	same_part(s, b, l, BLUE, COLORS_AND_CACHE, wide, BLUE_BITS(g, RED, look, wide), BLUE_BITS(g, RED, next, wide));
+	same_part(s, b, l, ALPHA, COLORS_AND_CACHE, wide, ALPHA_BITS(g, RED, look, wide), ALPHA_BITS(g, RED, next, wide));
+}
+
+/* And the one for a distance, with its extra bits */
+#define FAR_CODE(g, next) ENTRY_AT(g, DISTANCE, next, DISTANCE_BITS)
+/* Proof: z3; choose */
+static void
+distance_known(const Symbols *s, const Buffers *b, const Place *l, int wide, uint32_t next)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(COLORS_AND_CACHE, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(COLORS_AND_CACHE, wide, s->green_room)))
+	needs(!tables_lost && s->w >= 1 && s->w <= 1 << 14 && PLACE_SAYS(s, b, l, COLORS_AND_CACHE, wide))
+	needs(choose(any_green, next & ((1u << DISTANCE_BITS) - 1)))
+	writes()
+	gives(DISTANCE_IS(next, FAR_CODE(l->group, next), WORD_AT(b->tables + l->tables + (8u << wide), next & ((1u << DISTANCE_BITS) - 1)), \
+		(uint32_t) DISTANCE_OF(NUMBER_IN(next, FAR_CODE(l->group, next)), s->w)))
+	/* It uses so many bits at most, together with the extra bits. */
+	gives(FIELD(WORD_AT(b->tables + l->tables + (8u << wide), next & ((1u << DISTANCE_BITS) - 1)), 0, 5) == DISTANCE_LONG || \
+		FIELD(WORD_AT(b->tables + l->tables + (8u << wide), next & ((1u << DISTANCE_BITS) - 1)), 0, 5) + \
+		FIELD(WORD_AT(b->tables + l->tables + (8u << wide), next & ((1u << DISTANCE_BITS) - 1)), MORE_BITS, 5) <= DISTANCE_BITS + 18)
+)
+{
+	same_part(s, b, l, DISTANCE, COLORS_AND_CACHE, wide, next & ((1u << DISTANCE_BITS) - 1), next);
+}
+
+#define LOOKED_VALUE(tables, style, wide, place) VALUE_THERE(tables, wide, PARTS(style), 0, place)
+/* A look-up at this place finds the codewords that the next bits begin with. So it takes no more bits than it looked at. */
+/* Proof: z3; closed-tables; cases FOR_PAIRS:3 */
+static void
+check_look(const Symbols *s, const Buffers *b, const Place *l, Style style, int wide, uint32_t place, uint64_t next)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(style, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(style, wide, s->green_room)))
+	needs(THESE_PAIRS(style) && style != COLORS_AND_CACHE && place < PARTS(style) << wide && (tables_lost || LOW_BITS(place, next, wide)) && PLACE_SAYS(s, b, l, style, wide))
+	writes()
+	gives(tables_lost || (b->tables + l->tables)[place] == SPECIAL || ((b->tables + l->tables)[place] & (SPECIAL | 15)) <= (uint32_t) wide)
+)
+{
+	if (tables_lost)
+		return;
+	if (ONE_BYTE(style))
+		pixels_known(s, b, l, style, wide, next);
+	else
+		colors_known(s, b, l, wide, place >> wide, next);
+}
+
+/* A special entry has the one that find_entry() gives for these bits, or says that the codeword is longer. */
+/* Proof: z3; closed-tables; cases FOR_PAIRS:3 */
+static void
+special_known(const Symbols *s, const Buffers *b, const Place *l, Style style, int wide, uint32_t place, uint64_t next)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(style, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(style, wide, s->green_room)))
+	needs(THESE_PAIRS(style) && style != COLORS_AND_CACHE && place < PARTS(style) << wide && (tables_lost || LOW_BITS(place, next, wide)) && PLACE_SAYS(s, b, l, style, wide))
+	writes()
+	gives(tables_lost || !((b->tables + l->tables)[place] & SPECIAL) || (LOOKED_VALUE(b->tables + l->tables, style, wide, place) & 15) == TOO_LONG || \
+		LOOKED_VALUE(b->tables + l->tables, style, wide, place) == CODEWORD(CODE_OF(l->group, place >> wide), next))
+)
+{
+	if (tables_lost)
+		return;
+	if (ONE_BYTE(style))
+		pixels_known(s, b, l, style, wide, next);
+	else
+		colors_known(s, b, l, wide, place >> wide, next);
+}
+
+/* The place of the value for an entry */
+static void
+check_value(const uint8_t *tables, uint32_t place, uint32_t entries, Style style, int wide)
+PROMISE(
+	needs(LOOP_RIGHT(style, wide) && style != COLORS_AND_CACHE && entries == PAIRS_OF(style) << wide && object(tables, LOOP_TABLES_SIZE(style, wide)) && place < PARTS(style) << wide)
+	writes()
+)
+{
+	__CPROVER_assert(value_for(tables, tables + place, entries) == LOOKED_VALUE(tables, style, wide, place), "the value belongs to the entry");
+}
+
+/* The same for places in the cache */
+/* Proof: z3; closed-tables */
+static void
+check_places(const Symbols *s, const Buffers *b, const Place *l, int wide, uint32_t next)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(COLORS_AND_CACHE, wide) && l->tables <= s->last_group && s->last_group <= 1 << 23)
+	needs(s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(COLORS_AND_CACHE, wide, s->green_room)))
+	needs(s->w >= 1 && s->w <= 1 << 14 && PLACE_SAYS(s, b, l, COLORS_AND_CACHE, wide))
+	writes()
+	gives(tables_lost || (GREEN_WORD(b, l, wide, next) & 63) <= (uint32_t) wide || GREEN_WORD(b, l, wide, next) == STOP)
+	gives(tables_lost || (GREEN_WORD(b, l, wide, next) & (STOP | COPY)) != (STOP | COPY) || (GREEN_WORD(b, l, wide, next) >> EXTRA_BITS & 31) <= 10)
+)
+{
+	if (tables_lost)
+		return;
+	places_known(s, b, l, wide, next);
+	const uint32_t first = GREEN_AFTER(l->group, next, wide), g = l->group;
+	same_part(s, b, l, GREEN, COLORS_AND_CACHE, wide, next, next);
+	same_part(s, b, l, GREEN, COLORS_AND_CACHE, wide, NEXT_AFTER(g, next, wide), NEXT_AFTER(g, next, wide));
+	__CPROVER_assert(KNOWN_SYMBOL(first) && KNOWN_SYMBOL(GREEN_AFTER(g, NEXT_AFTER(g, next, wide), wide)), "no code has other symbols");
+}
+#else
+#define check_entry(s, b, l, part, style, wide, next, entry) ((void) 0)
+#define check_places(s, b, l, wide, next) ((void) 0)
+#endif
+
 #define LOOK_UP_CHANGES(l) (l)->at, (l)->out, (l)->part, (l)->place, (l)->entry, (l)->steps
 /* Read what look-ups know, until the segment ends or something else comes. */
-/* Proof: any-loads; cases FOR_PAIRS:3 */
+/* Proof: closed-tables; separate; cases FOR_PAIRS:3 */
 INLINE int
 look_up_symbols(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 PROMISE(
@@ -903,6 +1199,9 @@ PROMISE(
 	gives(returned != FINISHED || (PLACE_RIGHT(l, s, style) && l->steps < before(l->steps) && l->place < PARTS(style) << wide))
 	gives(returned == FINISHED || (l->out >= BYTES_KEPT(style, s->out) && l->out < l->until))
 	gives(returned != FINISHED || l->at <= s->limit + FOUR_LOOK_UPS)
+	/* The next look-up is for the bits there. If the segment isn't complete, it's the last one, and found something else or an unwritten place. */
+	gives(returned != FINISHED || tables_lost || LOW_BITS(l->place, bits_at(b->data, l->at), wide))
+	gives(returned != FINISHED || l->out >= l->stop || (l->entry == (b->tables + l->tables)[l->place] && (CACHED(style) || l->entry & SPECIAL)))
 	gives(OLD_KEPT(l, s, b, style) && l->out >= BYTES_KEPT(style, l->noted))
 	gives(returned != FINISHED || l->out <= l->stop || style == WHOLE_COLORS || \
 		(l->entry >> 5 <= l->out - l->noted && l->out - l->stop < 28 && l->entry <= 255 && l->at >= (l->entry & 15)))
@@ -918,6 +1217,23 @@ PROMISE(
 	const uint8_t *place;
 	int status = FINISHED;
 	uint64_t bits = bits_at(data, at);
+	/* Each look-up finds the codewords that the next bits begin with. The proof knows them as those behind the first `used` of `loaded`. */
+#ifdef CBMC
+	uint64_t loaded = bits;
+	uint32_t used = 0, start = at;
+#define CHECK_LOOK() check_look(s, b, l, style, wide, moved(place, tables), bits); \
+	check_value(tables, moved(place, tables), entries, style, wide);
+#define SKIP_BITS(n) if (!tables_lost) { \
+		shift_on(loaded, used, bits, n); \
+		used += n; \
+	}
+#define FOLLOW_BITS() if (!tables_lost) \
+		place_follows(data, DATA_SIZE(s), start, loaded, used, at, moved(place, tables), wide);
+#else
+#define CHECK_LOOK()
+#define SKIP_BITS(n)
+#define FOLLOW_BITS()
+#endif
 	/* The offset is ready before the bits are, so it comes first. */
 #define LOOK(offset, next) { \
 		const uint8_t *table_ = tables + (offset); \
@@ -925,6 +1241,7 @@ PROMISE(
 		place = table_ + ((uint32_t) (next) & ((1u << wide) - 1)); \
 	}
 #define PUT() { \
+		CHECK_LOOK() \
 		entry = any_at(place); \
 		if (entry & SPECIAL) \
 			break; \
@@ -948,6 +1265,7 @@ PROMISE(
 			to += entry >> 5; \
 			LOOK(0, bits >> size_) \
 		} \
+		SKIP_BITS(size_) \
 		bits >>= size_; \
 		at += size_; \
 		if (to >= stop) \
@@ -956,11 +1274,12 @@ PROMISE(
 	LOOK(l->part << wide, bits)
 	for (;;)
 	LOOP(
-		writes(at, to, bits, place, entry, steps, status, whole(pixels))
+		writes(at, to, bits, place, entry, steps, status, loaded, used, start, whole(pixels))
 		keeps(at <= limit + MOST_BITS && steps >= 1 && steps <= entered(steps) && status == FINISHED)
 		keeps(together(to, pixels) && moved(to, pixels) >= BYTES_KEPT(style, l->noted) && moved(to, pixels) < l->stop)
 		keeps(STAYS_KNOWN(s, pixels, style, l->noted, moved(to, pixels)))
 		keeps(together(place, tables) && moved(place, tables) < PARTS(style) << wide)
+		keeps(tables_lost || LOW_BITS(moved(place, tables), FILE_BITS(data, at), wide))
 		lessens(steps)
 	)
 	{
@@ -971,9 +1290,22 @@ PROMISE(
 			break;
 		}
 		bits = bits_at(data, at);
+#ifdef CBMC
+		loaded = bits;
+		used = 0;
+		start = at;
+#endif
 		PUT() PUT() PUT() PUT()
+		FOLLOW_BITS()
 	}
+#ifdef CBMC
+	if (status == FINISHED)
+		FOLLOW_BITS()
+#endif
 #undef PUT
+#undef CHECK_LOOK
+#undef SKIP_BITS
+#undef FOLLOW_BITS
 #undef LOOK
 	l->at = at;
 	l->out = to - pixels;
@@ -986,7 +1318,7 @@ PROMISE(
 
 /* The last look-up also gave pixels of the next segment. Read those which belong to this
  * one again, one after the other. */
-/* Proof: any-loads */
+/* Proof: closed-tables; separate */
 INLINE void
 finish_segment(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 PROMISE(
@@ -1011,6 +1343,7 @@ PROMISE(
 	)
 	{
 		const uint32_t entry = find_entry(greens, s->green_room, bits_at(data, at)), symbol = entry >> 4;
+		check_entry(s, b, l, GREEN, style, wide, bits_at(data, at), entry);
 		b->pixels[out] = CACHED(style) ? any_at(&b->cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]) >> 8 : symbol;
 		at += entry & 15;
 	}
@@ -1037,7 +1370,7 @@ PROMISE(
 	needs(l->out < l->stop && l->out >= BYTES_KEPT(style, l->noted) && l->noted >= BYTES_KEPT(style, s->out))
 	needs(STAYS_KNOWN(s, b->pixels, style, l->noted, l->out))
 	needs(THIS_STYLE(style) && style > SIMPLE && style <= GREEN_AND_CACHE && (style != COLORS_AND_CACHE || (l->out % 4 == 0 && count % 4 == 0)))
-	writes(l->out, l->fresh; CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	writes(l->out, l->fresh ALSO(place_says) ALSO(place_singles); CACHED(style): whole(b->cache); 1: whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED)
 	gives(returned == DAMAGED || (l->out == before(l->out) + count && count <= 4 * LONGEST_COPY))
 	gives(STAYS_BEFORE(before, b->pixels, pixel, before(l->out)) && STAYS_BEFORE(before, b->pixels, source, before(l->out)))
@@ -1078,13 +1411,13 @@ PROMISE(
 /* In bytes, and a number up to 128 is one in `near`. */
 #define NOTED_DISTANCE(l, s, each) ((l)->copy.distance <= 128 ? (s)->near[(l)->copy.distance & 127] : ((l)->copy.distance - 120) * (each))
 /* Copy pixels. `symbol` is the one for their number, and l->at is behind it. */
-/* Proof: cases FOR_PAIRS:3 */
+/* Proof: closed-tables; cases FOR_PAIRS:3 */
 INLINE int
 read_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t symbol, Style style, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(THESE_PAIRS(style) && style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15)
-	writes(l->at, l->out, l->fresh COPY_NOTE(l); CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	writes(l->at, l->out, l->fresh COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); CACHED(style): whole(b->cache); 1: whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED)
 	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end))
 	gives(NOTED_COPY(l, symbol - LITERALS, bits_at(b->data, before(l->at))))
@@ -1103,6 +1436,7 @@ PROMISE(
 	const uint32_t count = (length >> 5) + ((uint32_t) bits & ((1u << more) - 1));
 	bits >>= more;
 	const uint32_t far = find_entry(codes_of(b, l, style, wide) + places[DISTANCE], DISTANCE_ROOM, bits), base = distances[far >> 4 & 63];
+	check_entry(s, b, l, DISTANCE, style, wide, bits, far);
 	bits >>= far & 15;
 	const uint32_t number = (base >> 5) + ((uint32_t) bits & ((1u << (base & 31)) - 1));
 #ifdef CBMC
@@ -1116,13 +1450,14 @@ PROMISE(
 }
 
 /* Read a symbol that look-ups don't know: a length, a long code, or a color for the cache. */
-/* Proof: any-loads */
+/* Proof: closed-tables; separate */
 INLINE int
 read_rare_symbol(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && l->place < PARTS(style) << wide)
-	writes(l->at, l->out, l->part, l->fresh COPY_NOTE(l); CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	needs((tables_lost || LOW_BITS(l->place, bits_at(b->data, l->at), wide)) && l->entry == (b->tables + l->tables)[l->place] && (CACHED(style) || l->entry & SPECIAL))
+	writes(l->at, l->out, l->part, l->fresh COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); b->cache != NULL: whole(b->cache); 1: whole(b->pixels))
 	gives(returned == FINISHED || returned == DAMAGED || (returned == UNUSUAL && CACHED(style)))
 	gives(returned == DAMAGED || (PLACE_RIGHT(l, s, style) && STAYS_KNOWN(s, b->pixels, style, l->noted, l->out)))
 	gives(returned != UNUSUAL || l->out == before(l->out))
@@ -1133,10 +1468,18 @@ PROMISE(
 	const uint8_t *const tables = b->tables + l->tables;
 	uint8_t *const to = b->pixels + l->out;
 	uint32_t *const cache = b->cache;
+#ifdef CBMC
+	special_known(s, b, l, style, wide, l->place, bits_at(b->data, start));
+#endif
 	/* Unwritten places can be behind the segment, so look at a single symbol then. */
 	uint32_t entry = !cached || l->entry & SPECIAL ? value_for(tables, tables + l->place, entries) : TOO_LONG;
-	if ((entry & 15) == TOO_LONG)
+	if ((entry & 15) == TOO_LONG) {
 		entry = find_entry(codes_of(b, l, style, wide) + places[part], part ? COLOR_ROOM : s->green_room, bits_at(b->data, start));
+		check_entry(s, b, l, part, style, wide, bits_at(b->data, start), entry);
+	}
+#ifdef CBMC
+	__CPROVER_assert(tables_lost || entry == CODEWORD(CODE_OF(l->group, part), bits_at(b->data, start)), "this is the codeword of the file");
+#endif
 	const uint32_t symbol = entry >> 4;
 	l->part = 0;
 	if (symbol >= LITERALS && (!cached || symbol < LITERALS + LENGTHS)) {
@@ -1164,15 +1507,18 @@ PROMISE(
 
 /* Read up to three times one or two places in the cache, until the segment ends or something
  * else comes. Then l->entry has STOP, and l->bits is enough for three more look-ups. */
-/* Proof: any-loads */
+/* Proof: closed-tables; separate */
 INLINE void
 look_up_places(const Symbols *s, const Buffers *b, Place *l, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
-	needs(l->out < l->stop && l->at <= s->limit)
+	needs(l->out < l->stop && l->at <= s->limit && BITS_KNOWN(b, l, BITS_FOR_ONE))
 	writes(l->at, l->out, l->entry, l->bits, whole(b->pixels))
 	gives(l->at <= s->limit + FOUR_LOOK_UPS && l->out % 4 == 0 && l->out >= before(l->out) && l->out < l->stop + 8)
 	gives(l->entry & STOP ? l->out < l->stop : l->out > before(l->out))
+	/* These are the bits behind all of that, and the word says what comes there, or a single look-up has to. */
+	gives(BITS_KNOWN(b, l, BITS_BEHIND_THREE))
+	gives(tables_lost || !(l->entry & STOP) || l->entry == STOP || l->entry == GREEN_WORD(b, l, wide, l->bits))
 	gives(STAYS_KNOWN(s, b->pixels, COLORS_AND_CACHE, l->noted, l->out))
 )
 {
@@ -1186,8 +1532,21 @@ PROMISE(
 	/* There are always two colors. Without TWO_PLACES the second one is the first one again,
 	 * and doesn't count. Any other place could be unwritten. All look-ups together use less
 	 * than 64 bits, so their number is in the lowest bits of `used`. */
+#ifdef CBMC
+	/* At least `known` of `bits` are those of the file from `now` on. */
+	uint32_t now = at;
+	int known = LOADED_BITS;
+#define SKIP_BITS(n) if (!tables_lost) { \
+		bits_follow(data, DATA_SIZE(s), now, bits, known, n); \
+		now += (n); \
+		known -= 9; \
+	}
+#else
+#define SKIP_BITS(n)
+#endif
 #define LOOK_UP() { \
 		entry = load32(tables + 4 * (next & ((1u << wide) - 1))); \
+		check_places(s, b, l, wide, next); \
 		if (entry & STOP) \
 			break; \
 		const vec first_ = wasm_v128_load32_zero(&colors[entry >> FIRST_PLACE & 2047]); \
@@ -1196,6 +1555,7 @@ PROMISE(
 		unknown = wasm_v128_or(unknown, wasm_i32x4_eq(both_, SPLAT32(UNWRITTEN))); \
 		to += 4 + (entry >> 5 & 4); \
 		used += entry; \
+		SKIP_BITS(entry & 63) \
 		bits >>= entry & 63; \
 		next = bits; \
 		if (to >= stop) \
@@ -1205,6 +1565,7 @@ PROMISE(
 		LOOK_UP() LOOK_UP() LOOK_UP()
 	} while (0);
 #undef LOOK_UP
+#undef SKIP_BITS
 	if (wasm_v128_any_true(unknown)) {
 		/* This can also be a place behind the segment. So read a single symbol, as if its
 		 * codeword was too long. */
@@ -1237,14 +1598,15 @@ PROMISE(
 	(l)->copy.distance == ((word) >> LEAST_DISTANCE) + ((uint32_t) ((bits) >> ((word) & 31)) & ((1u << FAR_MORE(word)) - 1)) : \
 	(l)->copy.entry >> 4 >= DISTANCES || ((l)->copy.size == ((l)->copy.entry & 15) + EXTRA_OF((l)->copy.entry >> 4) && (l)->copy.distance == PIXELS_AWAY(s, NUMBER_AT(l, bits))))
 /* Copy pixels. l->at is behind the codeword for their number, and the bits as well. */
+/* Proof: closed-tables; separate */
 INLINE int
 copy_colors(const Symbols *s, const Buffers *b, Place *l, uint32_t least, uint32_t extra, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
-	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15 && extra <= 31)
-	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) COPY_NOTE(l))
+	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15 && extra <= 31 && (tables_lost || extra <= 10))
+	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) COPY_NOTE(l) ALSO(place_says) ALSO(place_singles))
 	gives(returned == FINISHED || returned == DAMAGED)
-	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end && l->out % 4 == 0))
+	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end && l->out % 4 == 0 && BITS_KNOWN(b, l, BITS_FOR_ONE)))
 	gives(l->copy.count == least + ((uint32_t) bits_at(b->data, before(l->at)) & ((1u << extra) - 1)))
 	gives(NOTED_FAR(l, s, FAR_WORD(b->tables + l->tables, wide, bits_at(b->data, before(l->at)) >> extra), bits_at(b->data, before(l->at)) >> extra))
 	gives((FAR_WORD(b->tables + l->tables, wide, bits_at(b->data, before(l->at)) >> extra) & 31) != DISTANCE_LONG || \
@@ -1260,9 +1622,17 @@ PROMISE(
 	const uint8_t *const tables = b->tables + l->tables;
 	uint64_t bits = bits_at(b->data, l->at);
 	const uint32_t count = least + ((uint32_t) bits & ((1u << extra) - 1));
+#ifdef CBMC
+	if (!tables_lost)
+		bits_follow(b->data, DATA_SIZE(s), l->at, bits, LOADED_BITS, extra);
+#endif
 	bits >>= extra;
 	const uint32_t entry = load32(tables + (8u << wide) + 4 * ((uint32_t) bits & ((1 << DISTANCE_BITS) - 1)));
 	uint32_t distance = entry >> LEAST_DISTANCE, size = entry & 31, more = entry >> MORE_BITS & 31;
+#ifdef CBMC
+	if (!tables_lost)
+		distance_known(s, b, l, wide, bits);
+#endif
 	if (size != DISTANCE_LONG)
 		distance += (uint32_t) (bits >> size) & ((1u << more) - 1);
 	else {
@@ -1270,6 +1640,7 @@ PROMISE(
 #ifdef CBMC
 		l->copy.entry = far;
 #endif
+		check_entry(s, b, l, DISTANCE, COLORS_AND_CACHE, wide, bits, far);
 		size = far & 15;
 		more = base & 31;
 		const uint32_t number = (base >> 5) + ((uint32_t) (bits >> size) & ((1u << more) - 1));
@@ -1279,54 +1650,43 @@ PROMISE(
 	l->copy.count = count;
 	l->copy.distance = distance;
 	l->copy.size = size + more;
+	if (!tables_lost)
+		bits_follow(b->data, DATA_SIZE(s), l->at + extra, bits, LOADED_BITS - (int) extra, size + more);
 #endif
 	l->at += extra + size + more;
 	l->bits = bits >> size >> more;
 	return put_copy(s, b, l, 4 * count, 4 * distance, COLORS_AND_CACHE);
 }
 
-/* Read a symbol that isn't a place in the cache, or that has a long codeword. */
-/* Proof: any-loads; unwind read_color.0:4 */
+/* Put a color, whose green part ends at `at`. A look-up knows the other parts, and that this one has `used` bits. Or `others` is OTHERS_LONG,
+ * and then the symbol can also be a place in the cache. */
+/* Proof: closed-tables; separate; unwind put_color.0:4 */
 INLINE int
-read_color(const Symbols *s, const Buffers *b, Place *l, int wide)
+put_color(const Symbols *s, const Buffers *b, Place *l, uint32_t at, uint32_t used, uint32_t symbol, uint32_t others, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
-	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS)
-	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) COPY_NOTE(l))
-	gives(returned == FINISHED || returned == DAMAGED || returned == UNUSUAL)
-	gives(returned == DAMAGED || (PLACE_RIGHT(l, s, COLORS_AND_CACHE) && STAYS_KNOWN(s, b->pixels, COLORS_AND_CACHE, l->noted, l->out)))
-	gives(returned == DAMAGED || l->out > before(l->out) || (returned == UNUSUAL && l->out == before(l->out)))
+	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && BITS_KNOWN(b, l, BITS_BEHIND_THREE))
+	needs(used <= 15 && at >= l->at && at <= l->at + 15)
+	needs(tables_lost || others == OTHERS_LONG || (at == l->at + used && used <= (uint32_t) wide && (others >> 8 & 255) <= (uint32_t) wide))
+	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) ALSO(place_says) ALSO(place_singles))
+	gives(returned == FINISHED || returned == UNUSUAL)
+	gives(PLACE_RIGHT(l, s, COLORS_AND_CACHE) && STAYS_KNOWN(s, b->pixels, COLORS_AND_CACHE, l->noted, l->out))
+	gives(returned == UNUSUAL ? l->out == before(l->out) : l->out > before(l->out) && BITS_KNOWN(b, l, BITS_FOR_ONE))
 )
 {
-	const uint8_t *const data = b->data, *const tables = b->tables + l->tables;
+	const uint8_t *const data = b->data;
 	const uint16_t *const codes = codes_of(b, l, COLORS_AND_CACHE, wide);
 	uint32_t *const cache = b->cache;
-	const uint32_t entry = l->entry;
-	uint32_t at = l->at + (entry & 15), symbol = entry >> GREEN_PART, color, others = OTHERS_LONG;
-	if (entry & LITERAL)
-		others = load32(tables + (4u << wide) + 4 * ((uint32_t) (l->bits >> (entry & 15)) & ((1u << wide) - 1)));
-	else {
-		uint32_t least = entry >> LEAST_LENGTH, extra = entry >> EXTRA_BITS & 31;
-		int copy = entry & COPY;
-		if (!copy) {
-			const uint32_t next = find_entry(codes + places[GREEN], s->green_room, l->bits);
-			at = l->at + (next & 15);
-			symbol = next >> 4;
-			copy = symbol >= LITERALS && symbol < LITERALS + LENGTHS;
-			least = lengths[(symbol - LITERALS) & 31] >> 5;
-			extra = lengths[(symbol - LITERALS) & 31] & 31;
-		}
-		if (copy) {
-			l->at = at;
-			return copy_colors(s, b, l, least, extra, wide);
-		}
-	}
 	const uint32_t more = others >> 8 & 255;
 	uint8_t *const to = b->pixels + l->out;
-	color = (others & ~OTHERS_LONG) | symbol << 8;
+	uint32_t color = (others & ~OTHERS_LONG) | symbol << 8;
 	if (more <= 15) {
 		at += more;
-		l->bits = l->bits >> (entry & 15) >> more;
+#ifdef CBMC
+		if (!tables_lost)
+			bits_follow(data, DATA_SIZE(s), l->at, l->bits, BITS_BEHIND_THREE, used + more);
+#endif
+		l->bits = l->bits >> used >> more;
 	}
 	else {
 		if (symbol >= LITERALS + LENGTHS) {
@@ -1342,6 +1702,7 @@ PROMISE(
 		color = symbol << 8;
 		for (int i = RED; i <= ALPHA; i++) {
 			const uint32_t next = find_entry(codes + places[i], COLOR_ROOM, bits_at(data, at));
+			check_entry(s, b, l, i, COLORS_AND_CACHE, wide, bits_at(data, at), next);
 			at += next & 15;
 			color |= next >> 4 << (i == RED ? 16 : i == BLUE ? 0 : 24);
 		}
@@ -1354,6 +1715,56 @@ PROMISE(
 	l->at = at;
 	l->out += 4;
 	return FINISHED;
+}
+
+/* Read a symbol that isn't a place in the cache, or that has a long codeword. */
+/* Proof: closed-tables; separate */
+INLINE int
+read_color(const Symbols *s, const Buffers *b, Place *l, int wide)
+PROMISE(
+	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
+	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && BITS_KNOWN(b, l, BITS_BEHIND_THREE))
+	needs(l->entry & STOP && (tables_lost || l->entry == STOP || l->entry == GREEN_WORD(b, l, wide, l->bits)))
+	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) COPY_NOTE(l) ALSO(place_says) ALSO(place_singles))
+	gives(returned == FINISHED || returned == DAMAGED || returned == UNUSUAL)
+	gives(returned == DAMAGED || (PLACE_RIGHT(l, s, COLORS_AND_CACHE) && STAYS_KNOWN(s, b->pixels, COLORS_AND_CACHE, l->noted, l->out)))
+	gives(returned == DAMAGED || l->out > before(l->out) || (returned == UNUSUAL && l->out == before(l->out)))
+	gives(returned != FINISHED || BITS_KNOWN(b, l, BITS_FOR_ONE))
+)
+{
+	const uint8_t *const tables = b->tables + l->tables;
+	const uint16_t *const codes = codes_of(b, l, COLORS_AND_CACHE, wide);
+	const uint32_t entry = l->entry;
+	uint32_t at = l->at + (entry & 15), symbol = entry >> GREEN_PART, others = OTHERS_LONG;
+#ifdef CBMC
+	(void) bits_at(b->data, l->at);
+#endif
+	check_places(s, b, l, wide, l->bits);
+	if (entry & LITERAL) {
+		others = load32(tables + (4u << wide) + 4 * ((uint32_t) (l->bits >> (entry & 15)) & ((1u << wide) - 1)));
+#ifdef CBMC
+		if (!tables_lost)
+			others_known(s, b, l, wide, l->bits >> (entry & 15));
+#endif
+	}
+	else {
+		uint32_t least = entry >> LEAST_LENGTH, extra = entry >> EXTRA_BITS & 31;
+		int copy = entry & COPY;
+		if (!copy) {
+			const uint32_t next = find_entry(codes + places[GREEN], s->green_room, l->bits);
+			check_entry(s, b, l, GREEN, COLORS_AND_CACHE, wide, l->bits, next);
+			at = l->at + (next & 15);
+			symbol = next >> 4;
+			copy = symbol >= LITERALS && symbol < LITERALS + LENGTHS;
+			least = lengths[(symbol - LITERALS) & 31] >> 5;
+			extra = lengths[(symbol - LITERALS) & 31] & 31;
+		}
+		if (copy) {
+			l->at = at;
+			return copy_colors(s, b, l, least, extra, wide);
+		}
+	}
+	return put_color(s, b, l, at, entry & 15, symbol, others, wide);
 }
 
 /* ---- All of a loop ---- */
@@ -1384,9 +1795,28 @@ PROMISE(
 	(void) s, (void) segments, (void) x, (void) style;
 }
 
+/* The tables of this tile say what the codes of its group do. */
+/* Proof: choose; cases OPAQUE:1 */
+static void
+tile_known(const Symbols *s, const Buffers *b, Place *l, uint32_t tile, Style style, int wide)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)) && LOOP_RIGHT(style, wide) && s->w >= 1 && s->w <= 1 << 14 && s->shift >= 2 && s->shift <= 14)
+	needs(s->last_group <= 1 << 23 && s->green_room >= GREEN_ROOM && s->green_room <= GREEN_ROOM + (1 << MOST_CACHE_BITS) && object(b->tables, s->last_group + GROUP_SIZE(style, wide, s->green_room)))
+	needs(tile <= (s->w - 1) >> s->shift && tile < 1 << 12 && tile_tables[tile] <= s->last_group && l->tables == tile_tables[tile])
+	needs(choose(any_tile, tile) && TILES_SAY(s, b->tables, style, wide))
+	writes(l->group, l->kind, l->wide ALSO(place_says) ALSO(place_singles))
+	gives(l->group == tile_groups[tile] && PLACE_SAYS(s, b, l, style, wide))
+)
+{
+	(void) s, (void) b;
+	l->group = tile_groups[tile];
+	l->kind = style;
+	l->wide = wide;
+}
+
 /* The next codeword is read with the tables of the tile that has the next pixel. */
 static void
-check_tables(const Symbols *s, const Buffers *b, const Place *l, Style style)
+check_tables(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 {
 	const uint32_t pixel = s->gone + l->out / PIXEL_SIZE(style), y = line_of(pixel, s->w, s->low, s->high), x = pixel - PRODUCT(y, s->w);
 	segment_known(b->segments, s->next);
@@ -1396,10 +1826,11 @@ check_tables(const Symbols *s, const Buffers *b, const Place *l, Style style)
 	}
 	column_known(s, b->segments, x, style);
 	__CPROVER_assert(y >= s->low && y < s->high && l->tables == tile_tables[x >> s->shift], "the tables belong to the tile of the pixel");
+	tile_known(s, b, l, x >> s->shift, style, wide);
 }
 #else
 #define note_pixels(s, b, l, style) ((void) 0)
-#define check_tables(s, b, l, style) ((void) 0)
+#define check_tables(s, b, l, style, wide) ((void) 0)
 #endif
 
 INLINE int
@@ -1417,10 +1848,11 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 #endif
 	while (status == FINISHED)
 	LOOP(
-		writes(place, status, s->next COLOR_NOTE; CACHED(style): whole(own.cache); 1: whole(own.pixels))
+		writes(place, status, s->next COLOR_NOTE ALSO(place_says) ALSO(place_singles); CACHED(style): whole(own.cache); 1: whole(own.pixels))
 		keeps(status >= FINISHED && status <= UNUSUAL && (status != UNUSUAL || CACHED(style)) && (status != OUT_OF_BITS || place.at > s->limit))
 		keeps(status == DAMAGED || (place.out >= BYTES_KEPT(style, s->out) && place.out <= s->end + 28 && (style != COLORS_AND_CACHE || place.out % 4 == 0)))
 		keeps(status != FINISHED || (PLACE_RIGHT(&place, s, style) && place.until == until))
+		keeps(status != FINISHED || style != COLORS_AND_CACHE || BITS_KNOWN(&own, &place, BITS_FOR_ONE))
 		keeps(s->next >= 0 && s->next < s->count)
 		keeps(status == DAMAGED || (place.tables == GROUP_AT(s, own.segments) && ROW_KNOWN(s, &place, until, style)))
 		keeps(status == DAMAGED || (place.noted >= BYTES_KEPT(style, s->out) && BYTES_KEPT(style, place.noted) <= place.out && STAYS_KNOWN(s, own.pixels, style, place.noted, place.out)))
@@ -1433,7 +1865,7 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 			status = l->steps ? FINISHED : DAMAGED;
 			break;
 		}
-		check_tables(s, b, l, style);
+		check_tables(s, b, l, style, wide);
 		if (style == COLORS_AND_CACHE) {
 			if (l->at > s->limit) {
 				status = OUT_OF_BITS;
@@ -1486,7 +1918,6 @@ LOOPS(colors_and_cache, COLORS_AND_CACHE)
 LOOPS(green_and_cache, GREEN_AND_CACHE)
 #undef LOOPS
 
-/* Proof: closed-tables; separate */
 int
 read_loop(Symbols *s, const Buffers *b, uint32_t until, Style style, int bits)
 {

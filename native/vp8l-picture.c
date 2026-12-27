@@ -38,20 +38,24 @@ cached_colors(const Vp8lPicture *p)
 #define LOOP_SIZE_RIGHT(p) ((p)->groups.loop_size <= 20 << MOST_LOOP_BITS && (p)->groups.loop_size % 2 == 0 && \
 	((p)->style == SIMPLE || (p)->groups.loop_size == LOOP_TABLES_SIZE((p)->style, (p)->look_up)))
 
-/* Read the codes of a group. Returns 0 if the data is damaged. */
+/* Read the codes of a group. Returns 0 if the data is damaged. In proofs, this is where each code gets its number. */
 /* Proof: unwind read_group_codes.0:6 */
 static int
-read_group_codes(Vp8lBits *b, const Vp8lPicture *p, PrefixCode codes[CODES])
+read_group_codes(Vp8lBits *b, const Vp8lPicture *p, PrefixCode codes[CODES] only_proof(, uint32_t group))
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && CODES_OF(p) && object(codes, CODES * sizeof(PrefixCode)))
 	needs(p->colors == NULL || object(p->colors, 1024))
-	writes(b->at, bytes(codes, CODES * sizeof(PrefixCode)))
-	gives(!returned || CODES_RIGHT(codes))
+	writes(b->at, whole(codes))
+	gives(!returned || (CODES_RIGHT(codes) && ITS_CODES(codes, group)))
 )
 {
-	for (int i = 0; i < CODES; i++)
+	for (int i = 0; i < CODES; i++) {
 		if (!read_prefix_code(b, &codes[i], i == GREEN ? LITERALS + LENGTHS + cached_colors(p) : i == DISTANCE ? DISTANCES : LITERALS))
 			return 0;
+#ifdef CBMC
+		codes[i].number = CODE_OF(group, i);
+#endif
+	}
 	uint16_t *const entries = codes[GREEN].entries;
 	for (int i = 0, count = codes[GREEN].count; p->colors && i < count; i++)
 	COUNTS(i, count, bytes(entries, sizeof(codes[GREEN].entries)))
@@ -63,27 +67,84 @@ PROMISE(
 	return 1;
 }
 
-/* Returns 0 if there isn't enough room, which doesn't happen. */
-/* Proof: unwind build_group_tables.0:6 */
-static int
-build_group_tables(const Vp8lPicture *p, uint8_t *tables, const PrefixCode codes[CODES])
+#ifdef CBMC
+/* The codewords with the numbers of these three codes are their single symbols. */
+/* Proof: z3 */
+static void
+constant_known(const PrefixCode codes[CODES], uint32_t constant, uint32_t group)
 PROMISE(
-	needs(CODES_OF(p) && LOOP_SIZE_RIGHT(p))
-	needs(p->groups.slot_size == TABLES_SIZE(p))
-	needs(object(tables, p->groups.slot_size) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	writes(bytes(tables, p->groups.slot_size))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group) && ONE_COLOR(codes) && CONSTANT_OF(codes) == constant)
+	writes()
+	gives(CONSTANTS_SAY(constant, group))
 )
 {
-	if (p->style != SIMPLE)
-		build_loop_tables(tables, p->style, p->look_up, codes, p->symbols.near);
-	uint16_t *const all = (uint16_t *) (tables + p->groups.loop_size);
+	(void) constant;
+	code_defined(&codes[RED], CODE_OF(group, RED), LITERALS);
+	code_defined(&codes[BLUE], CODE_OF(group, BLUE), LITERALS);
+	code_defined(&codes[ALPHA], CODE_OF(group, ALPHA), LITERALS);
+}
+#endif
+
+#ifdef CBMC
+/* The tables of the first parts say what their codes do. A constant part has none. */
+#define PARTS_BUILT(p, all, group, i) (any_part < 0 || any_part >= (i) || !FIFTEEN(any_next) || (NO_TABLES(p) && IS_COLOR(any_part)) || \
+	(CODEWORDS_RIGHT(CODE_OF(group, any_part), ALPHABET(any_part, CACHED_COLORS(p))) && \
+		TABLE_SAYS((all) + places[any_part], rooms[any_part] + (any_part == GREEN ? CACHED_COLORS(p) : 0), CODE_OF(group, any_part), any_next)))
+#endif
+/* The tables for a single symbol. Returns 0 if there isn't enough room, which doesn't happen. */
+/* Proof: separate */
+INLINE int
+build_codes(const Vp8lPicture *p, uint16_t *all, const PrefixCode codes[CODES] only_proof(, uint32_t group, uint32_t size))
+PROMISE(
+	needs(CODES_OF(p) && size == 2 * (CODES_ROOM + CACHED_COLORS(p)) && object(all, size) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group))
+	needs(tables_lost || CONSTANT_RIGHT(p, codes))
+	writes(bytes(all, size) ALSO(codes_say))
+	gives(!returned || tables_lost || CLOSED(codes_say, CODES_SAY(all, CACHED_COLORS(p), NO_TABLES(p), p->constant, group)))
+)
+{
 	/* With one group a constant channel has no bits to read. */
 	const int plain = p->style == SIMPLE && !p->groups.tiles && p->plain;
 	for (int i = 0; i < CODES; i++)
+	LOOP(
+		writes(i, bytes(all, size))
+		keeps(i >= 0 && i <= CODES && PARTS_BUILT(p, all, group, i))
+		lessens(CODES - i)
+	)
 		if ((!plain || i == GREEN || i == DISTANCE) &&
-				!build_table(all + places[i], rooms[i] + (i == GREEN ? cached_colors(p) : 0), &codes[i]))
+				!build_table(all + places[i], rooms[i] + (i == GREEN ? cached_colors(p) : 0), &codes[i] only_proof(, CODE_OF(group, i), ALPHABET(i, CACHED_COLORS(p)))))
 			return 0;
+#ifdef CBMC
+	if (NO_TABLES(p) && !tables_lost) {
+		constant_known(codes, p->constant, group);
+		if (IS_COLOR(any_part))
+			code_defined(&codes[any_part], CODE_OF(group, any_part), LITERALS);
+	}
+#endif
 	return 1;
+}
+
+/* Returns 0 if there isn't enough room, which doesn't happen. */
+/* Proof: separate */
+static int
+build_group_tables(const Vp8lPicture *p, uint8_t *tables, const PrefixCode codes[CODES] only_proof(, uint32_t group))
+PROMISE(
+	needs(CODES_OF(p) && LOOP_SIZE_RIGHT(p) && (p->style == SIMPLE || NEAR_RIGHT(p)))
+	needs(p->groups.slot_size == TABLES_SIZE(p))
+	needs(object(tables, p->groups.slot_size) && object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group))
+	needs(tables_lost || CONSTANT_RIGHT(p, codes))
+	writes(bytes(tables, p->groups.slot_size) ALSO(codes_say) ALSO(loop_says))
+	gives(!returned || tables_lost || CLOSED(codes_say, CODES_SAY((const uint16_t *) (tables + p->groups.loop_size), CACHED_COLORS(p), NO_TABLES(p), p->constant, group)))
+	gives(p->style == SIMPLE || CLOSED(loop_says, LOOP_SAYS(tables, p->style, p->look_up, group, p->w)))
+	gives(tables_lost || !HAS_GREEN(p) || CONSTANTS_SAY(p->constant, group))
+)
+{
+	if (p->style != SIMPLE)
+		build_loop_tables(tables, p->style, p->look_up, codes, p->symbols.near only_proof(, group, p->w));
+#ifdef CBMC
+	if (HAS_GREEN(p) && !tables_lost)
+		constant_known(codes, p->constant, group);
+#endif
+	return build_codes(p, (uint16_t *) (tables + p->groups.loop_size), codes only_proof(, group, p->groups.slot_size - p->groups.loop_size));
 }
 
 /* Do all pixels of a group have the same red, blue and alpha? */
@@ -156,11 +217,11 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)))
 	TABLES_RIGHT(needs, p, 1)
 	needs(slot >= 0 && slot < p->groups.slots && group >= 0 && group < p->groups.count)
-	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	writes(whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), its_group, its_byte)
-	gives(TABLE_STAYS(p))
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group) && (tables_lost || CONSTANT_RIGHT(p, codes)))
+	writes(whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), its_group, its_byte, tables_lost ALSO(slot_codes) ALSO(slot_loops))
+	gives(TABLE_STAYS(p) && (returned ? tables_lost == before(tables_lost) : tables_lost))
 	/* Another slot doesn't change. */
-	gives(any_slot == slot && any_byte < p->groups.slot_size ? its_group == group : its_group == before(its_group))
+	gives(any_slot == slot && any_byte >= 0 && (uint32_t) any_byte < p->groups.slot_size ? its_group == group : its_group == before(its_group))
 	gives(!SLOT_IS_ANY(p) || any_slot == slot || p->groups.slot[any_slot].line == before(p->groups.slot[any_slot].line))
 	gives(p->groups.slot[slot].group == group)
 )
@@ -175,9 +236,11 @@ PROMISE(
 		(void) line_start(any_slot, g->slots, g->slot_size);
 	}
 #endif
-	const int built = build_group_tables(p, g->tables + line_start(slot, g->slots, g->slot_size), codes);
+	const int built = build_group_tables(p, g->tables + line_start(slot, g->slots, g->slot_size), codes only_proof(, group));
 #ifdef CBMC
-	if (any_slot == slot && any_byte < g->slot_size) {
+	if (!built)
+		tables_lost = 1;
+	if (any_slot == slot && any_byte >= 0 && (uint32_t) any_byte < g->slot_size) {
 		its_group = group;
 		its_byte = ANY_TABLE_BYTE(p);
 	}
@@ -222,6 +285,7 @@ PROMISE(
 
 /* The place of the tables of a group, for a tile in this line. Its codes were read before, so
  * there is no error. */
+/* Proof: separate; cases OPAQUE:1 */
 static uint32_t
 find_group(Vp8lBits *b, Vp8lPicture *p, uint32_t i, int line)
 PROMISE(
@@ -248,12 +312,13 @@ PROMISE(
 		const uint32_t at = b->at;
 		slot = free_slot(p, line);
 		b->at = g->group[group].start;
-		if (read_group_codes(b, p, codes))
-			fill_slot(p, slot, group, codes);
+		const int there = read_group_codes(b, p, codes only_proof(, group));
 #ifdef CBMC
-		else
+		if (!there || !CONSTANT_RIGHT(p, codes))
 			tables_lost = 1;
 #endif
+		if (there)
+			fill_slot(p, slot, group, codes);
 		b->at = at;
 	}
 	g->slot[slot].line = line;
@@ -284,7 +349,7 @@ PROMISE(
 #define EMPTY_BELOW(i) (any_slot < 0 || any_slot >= (i) || slot[any_slot].group == -1)
 /* Reserve the tables of all groups, or of as many as there is room for, and find the
  * distances that they need. Returns 0 if there is not enough memory. */
-/* Proof: products */
+/* Proof: products; cases OPAQUE:1 */
 static int
 reserve_tables(Vp8lPicture *p, Style style)
 PROMISE(
@@ -391,7 +456,8 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && object(again, sizeof(uint32_t)))
 	TABLES_RIGHT(needs, p, 1)
 	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
-	writes(*again, whole(p->groups.group))
+	writes(*again, whole(p->groups.group) ALSO(slot_codes) ALSO(slot_loops))
+	gives(TABLE_STAYS(p))
 )
 {
 	const Groups *const g = &p->groups;
@@ -477,8 +543,25 @@ PROMISE(
 enum { OTHER_STYLE = 1 };
 
 anything(any_group);
+/* Red, blue and alpha never change if this is also true for the next group. */
+static void
+stay_plain(Vp8lPicture *p, int plain)
+PROMISE(
+	needs(object(p, sizeof(Vp8lPicture)))
+	TABLES_RIGHT(needs, p, 1)
+	needs(p->groups.tiles || its_group == -1)
+	writes(p->plain ALSO(slot_codes))
+	gives(p->plain == (before(p->plain) & plain) && TABLE_STAYS(p))
+)
+{
+	p->plain &= plain;
+}
+
+/* In promises: a picture without tiles has a single group. Its style and the constant parts are those of this group. */
+#define FIRST_FITS(p, count, codes) ((p)->groups.tiles || ((count) == 1 && CONSTANT_OF(codes) == (p)->constant && ((p)->style == SIMPLE || HAS_GREEN(p) == ONE_COLOR(codes))))
 /* Read the groups from i on, whose codes are there already, and build the tables of the first
  * ones that have a number. Returns 0, 422 or OTHER_STYLE. */
+/* Proof: closed-tables; separate */
 static int
 build_groups(Vp8lBits *b, Vp8lPicture *p, const int *numbers, int i, int count, uint32_t start, PrefixCode codes[CODES], const OpaqueLiterals *opaque)
 PROMISE(
@@ -486,8 +569,8 @@ PROMISE(
 	TABLES_RIGHT(needs, p, 1)
 	needs(p->colors == NULL || object(p->colors, 1024))
 	needs(count <= 1 << 16 && i >= 0 && i < count && object(numbers, sizeof(int) * count))
-	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes))
-	needs(its_group == -1 && its_literal == UNSEEN)
+	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, numbers[i]))
+	needs(its_group == -1 && its_literal == UNSEEN && FIRST_FITS(p, count, codes) && (p->groups.tiles || numbers[i] == 0))
 	needs(opaque == NULL ? !p->opaque : OPAQUE_LITERALS(opaque))
 	writes(b->at, p->plain, p->opaque, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES LITERAL_NOTE)
 	/* It has looked at the group with any number, if there is one. */
@@ -495,7 +578,9 @@ PROMISE(
 	gives(returned || opaque == NULL || any_group < i || any_group >= count || any_number < 0 || numbers[any_group] != any_number || its_literal != UNSEEN)
 	gives(returned == 0 || returned == 422 || (returned == OTHER_STYLE && HAS_GREEN(p)))
 	/* The first groups have the first slots. */
-	gives(TABLE_STAYS(p) && tables_lost == before(tables_lost) && (its_group == -1 || its_group == any_slot))
+	gives(TABLE_STAYS(p) && (returned || tables_lost == before(tables_lost)) && (its_group == -1 || its_group == any_slot))
+	gives(returned != OTHER_STYLE || p->groups.tiles)
+	gives(returned || COLORS_READ(p))
 	gives(returned || numbers[i] != 0 || !SLOT_IS_ANY(p) || any_slot != 0 || its_group == 0)
 )
 {
@@ -506,14 +591,15 @@ PROMISE(
 		writes(i, start, b->at, p->plain, p->opaque, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group), bytes(codes, CODES * sizeof(PrefixCode)) TABLE_NOTES LITERAL_NOTE)
 		keeps(OPAQUE_SO_FAR(p, opaque) && (opaque != NULL || !p->opaque))
 		keeps(opaque == NULL || any_group < entered(i) || any_group >= i || any_number < 0 || numbers[any_group] != any_number || its_literal != UNSEEN)
-		keeps(i >= 0 && i < count && CODES_RIGHT(codes))
+		keeps(i >= 0 && i < count && CODES_RIGHT(codes) && ITS_CODES(codes, numbers[i]))
 		keeps(TABLE_STAYS(p) && tables_lost == entered(tables_lost) && (its_group == -1 || its_group == any_slot))
+		keeps(p->groups.tiles || (its_group == -1 && FIRST_FITS(p, count, codes) && numbers[i] == 0))
 		keeps(i == entered(i) || numbers[entered(i)] != 0 || !SLOT_IS_ANY(p) || any_slot != 0 || its_group == 0)
 		lessens(count - i)
 	)
 	{
 		const int n = numbers[i], green = only_green(codes);
-		p->plain &= green || (n < 0 && !all_count);
+		stay_plain(p, green || (n < 0 && !all_count));
 		if (n >= 0)
 			look_at_literals(p, codes, opaque, n);
 		if (n >= 0 && n < p->groups.count) {
@@ -526,13 +612,14 @@ PROMISE(
 		if (++i == count)
 			return 0;
 		start = b->at;
-		if (!read_group_codes(b, p, codes))
+		if (!read_group_codes(b, p, codes only_proof(, numbers[i])))
 			return 422;
 	}
 }
 
 /* Read all groups. The first one that a tile has tells which loop is likely the right one,
  * if there may be one. `again` is like for open_main_picture(). */
+/* Proof: closed-tables; separate */
 static int
 read_groups(Vp8lBits *b, Vp8lPicture *p, int count, int loops, const OpaqueLiterals *opaque, uint32_t *again)
 PROMISE(
@@ -541,7 +628,7 @@ PROMISE(
 	needs(p->style == SIMPLE && p->look_up == 8 && TILES_KNOWN(p) && count >= 1 && count <= 1 << 16 && p->w >= 1 && p->w <= VP8L_MOST_SIDE)
 	needs(p->groups.tables == NULL && p->groups.slot == NULL && p->groups.group == NULL)
 	needs(p->colors == NULL || object(p->colors, 1024))
-	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index))
+	needs(p->groups.tiles ? object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) : missing(p->groups.index) && count == 1)
 	needs(opaque == NULL ? !p->opaque : OPAQUE_LITERALS(opaque))
 	writes(b->at, *again, p->plain, p->opaque, p->constant, p->style, p->look_up, heap, p->groups.count, p->groups.loop_size, p->groups.slot_size, p->groups.slots, p->groups.next,
 		bytes(p->symbols.near, sizeof(p->symbols.near)),
@@ -549,7 +636,7 @@ PROMISE(
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(loops || returned || p->style == SIMPLE)
 	gives(returned || OPAQUE_SO_FAR(p, opaque))
-	gives(returned || (SLOTS_RIGHT(p) && TABLES_FIT(p)))
+	gives(returned || (SLOTS_RIGHT(p) && TABLES_FIT(p) && COLORS_READ(p)))
 	gives(!returned || p->groups.tables == NULL || object(p->groups.tables, 1))
 	gives(!returned || p->groups.slot == NULL || object(p->groups.slot, 1))
 	gives(!returned || p->groups.group == NULL || object(p->groups.group, 1))
@@ -574,19 +661,19 @@ PROMISE(
 	status = 413;
 	if (!(g->group = malloc(sizeof(*g->group) * g->count)))
 		goto done;
-	int right = read_group_codes(b, p, codes), plain = 1;
+	int right = read_group_codes(b, p, codes only_proof(, numbers[0])), plain = 1;
 	const int all_count = count <= 1000 && (uint32_t) count <= p->all;
 	for (; right && numbers[i] < 0 && i < count - 1; i++)
 	LOOP(
 		writes(i, start, right, plain, b->at, bytes(codes, sizeof(codes)))
-		keeps(i >= 0 && i < count && (!right || CODES_RIGHT(codes)))
+		keeps(i >= 0 && i < count && (!right || (CODES_RIGHT(codes) && ITS_CODES(codes, numbers[i]))))
 		keeps(g->tiles || i == 0)
 		lessens(count - i)
 	)
 	{
 		plain &= only_green(codes) || !all_count;
 		start = b->at;
-		right = read_group_codes(b, p, codes);
+		right = read_group_codes(b, p, codes only_proof(, numbers[i + 1]));
 	}
 	status = 422;
 	if (!right)
@@ -607,7 +694,7 @@ PROMISE(
 		if (!reserve_tables(p, style))
 			goto done;
 		b->at = start;
-		status = read_group_codes(b, p, codes) && b->at == next ? build_groups(b, p, numbers, i, count, start, codes, opaque) : 422;
+		status = read_group_codes(b, p, codes only_proof(, numbers[i])) && b->at == next ? build_groups(b, p, numbers, i, count, start, codes, opaque) : 422;
 		if (status == OTHER_STYLE)
 			status = 422;
 	}
@@ -725,11 +812,129 @@ PROMISE(
 {
 	(void) p, (void) offset, (void) x, (void) y;
 }
+
+/* The tables that begin at `all` say what the codes of this group do. */
+#define GROUP_TABLES(p, slot) ((const uint16_t *) ((p)->groups.tables + PRODUCT(slot, (p)->groups.slot_size) + (p)->groups.loop_size))
+#define TABLES_OF(all, cached, plain, constant, group) CLOSED(group_says, tables_lost || CODES_SAY(all, cached, plain, constant, group))
+/* That is true for a slot which was built for it. A proof with "closed-tables" doesn't see which tables such a fact is about. So these have the
+ * same name wherever it is used. */
+/* Proof: choose; cases OPAQUE:1 */
+static void
+group_known(const Vp8lPicture *p, int slot, const uint16_t *tables, uint32_t group)
+PROMISE(
+	needs(object(p, sizeof(Vp8lPicture)))
+	TABLES_RIGHT(needs, p, 1)
+	needs(slot >= 0 && slot < p->groups.slots && group <= 1 << 16 && tables == GROUP_TABLES(p, slot))
+	needs(choose(any_slot, slot) && choose(any_byte, 0) && SLOT_HAS(slot, (int) group))
+	writes()
+	gives(TABLES_OF(tables, CACHED_COLORS(p), NO_TABLES(p), p->constant, group))
+)
+{
+	(void) p, (void) tables, (void) group;
+	(void) line_start(slot, p->groups.slots, p->groups.slot_size);
+}
+
+#define ROOM_OF(part, cached) ((part) == GREEN ? GREEN_ROOM + (cached) : rooms[part])
+/* What is true for any part is true for this one. */
+/* Proof: z3; choose */
+static void
+part_known(const uint16_t *all, int cached, int plain, uint32_t constant, uint32_t group, int part)
+PROMISE(
+	needs(cached >= 0 && cached <= 1 << MOST_CACHE_BITS && object(all, 2 * (CODES_ROOM + cached)) && group <= 1 << 16)
+	needs(part >= GREEN && part <= DISTANCE && !tables_lost && choose(any_part, part) && TABLES_OF(all, cached, plain, constant, group))
+	writes()
+	gives(CODEWORDS_RIGHT(CODE_OF(group, part), ALPHABET(part, cached)))
+	gives(!FIFTEEN(any_next) || (plain && IS_COLOR(part) ? CODEWORD(CODE_OF(group, part), any_next) == CONSTANT_ENTRY(constant, part) : \
+		TABLE_SAYS(all + places[part], ROOM_OF(part, cached), CODE_OF(group, part), any_next)))
+)
+{
+	(void) all, (void) plain, (void) constant, (void) group, (void) part;
+}
+
+/* A part with a single value has no bits, and the code of the group says the same. */
+/* Proof: choose */
+static void
+same_constant(uint32_t constant, uint32_t group, int part, uint32_t next)
+PROMISE(
+	needs(IS_COLOR(part) && group <= 1 << 16 && choose(any_next, next & 0x7fff))
+	needs(!FIFTEEN(any_next) || CODEWORD(CODE_OF(group, part), any_next) == CONSTANT_ENTRY(constant, part))
+	writes()
+	gives(CODEWORD(CODE_OF(group, part), next) == CONSTANT_ENTRY(constant, part))
+)
+{
+	(void) constant, (void) group, (void) part, (void) next;
+}
+
+/* What find_entry() finds there is the codeword that these bits begin with, in the code of this part of the group. Or the part has a single value. */
+/* Proof: closed-tables */
+static void
+check_symbol(const uint16_t *all, int cached, int plain, uint32_t constant, uint32_t group, int part, uint32_t next)
+PROMISE(
+	needs(cached >= 0 && cached <= 1 << MOST_CACHE_BITS && object(all, 2 * (CODES_ROOM + cached)) && group <= 1 << 16)
+	needs(part >= GREEN && part <= DISTANCE && TABLES_OF(all, cached, plain, constant, group))
+	writes()
+	gives(tables_lost || (plain && IS_COLOR(part) ? CODEWORD(CODE_OF(group, part), next) == CONSTANT_ENTRY(constant, part) : \
+		find_entry(all + places[part], ROOM_OF(part, cached), next) == CODEWORD(CODE_OF(group, part), next)))
+)
+{
+	(void) find_entry(all + places[part], ROOM_OF(part, cached), next);
+	if (tables_lost)
+		return;
+	part_known(all, cached, plain, constant, group, part);
+	if (plain && IS_COLOR(part)) {
+		same_constant(constant, group, part, next);
+		return;
+	}
+	same_codeword(CODE_OF(group, part), ALPHABET(part, cached), next, next);
+	entry_known(all + places[part], ROOM_OF(part, cached), CODE_OF(group, part), next);
+}
+
+/* These parts of a color have no codewords. Each one has a single value, which is in `constant`. */
+/* Proof: closed-tables */
+static void
+check_constants(const uint16_t *tables, int cached, int plain, uint32_t constant, uint32_t group, uint32_t next)
+PROMISE(
+	needs(cached >= 0 && cached <= 1 << MOST_CACHE_BITS && object(tables, 2 * (CODES_ROOM + cached)) && group <= 1 << 16)
+	needs(plain && TABLES_OF(tables, cached, plain, constant, group))
+	writes()
+	gives(tables_lost || (CODEWORD(CODE_OF(group, RED), next) == CONSTANT_ENTRY(constant, RED) && CODEWORD(CODE_OF(group, BLUE), next) == CONSTANT_ENTRY(constant, BLUE) && \
+		CODEWORD(CODE_OF(group, ALPHA), next) == CONSTANT_ENTRY(constant, ALPHA)))
+)
+{
+	check_symbol(tables, cached, plain, constant, group, RED, next);
+	check_symbol(tables, cached, plain, constant, group, BLUE, next);
+	check_symbol(tables, cached, plain, constant, group, ALPHA, next);
+}
 #endif
+
+/* Read a symbol for this part with the tables of a group, which have `cached` symbols for the cache. If the group is `plain`, some parts have no
+ * tables. */
+/* Proof: closed-tables */
+INLINE uint32_t
+read_symbol_of(Vp8lBits *b, const uint16_t *tables, int part, int cached only_proof(, int plain, uint32_t constant, uint32_t group))
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b))
+	needs(cached >= 0 && cached <= 1 << MOST_CACHE_BITS && object(tables, 2 * (CODES_ROOM + cached)) && group <= 1 << 16)
+	needs(part >= GREEN && part <= DISTANCE && !(plain && IS_COLOR(part)) && TABLES_OF(tables, cached, plain, constant, group))
+	writes(b->at)
+	gives(returned <= 1 << 12 && b->at - before(b->at) <= 15)
+)
+{
+#ifdef CBMC
+	const uint32_t at = b->at, next = next_bits(b);
+	check_symbol(tables, cached, plain, constant, group, part, next);
+#endif
+	const uint32_t symbol = read_symbol(b, tables + places[part], part == GREEN ? GREEN_ROOM + cached : rooms[part]);
+#ifdef CBMC
+	const uint32_t right = CODEWORD(CODE_OF(group, part), next);
+	__CPROVER_assert(tables_lost || (symbol == right >> 4 && b->at == at + (right & 15)), "this is the codeword that the next bits begin with, and the next one begins behind it");
+#endif
+	return symbol;
+}
 
 /* Read symbols until there are so many pixels. A copy can add more. This knows all
  * pictures, but it isn't fast. */
-/* Proof: separate */
+/* Proof: closed-tables; separate */
 static int
 read_simple(Vp8lBits *b, Vp8lPicture *p, uint32_t until)
 PROMISE(
@@ -770,40 +975,71 @@ PROMISE(
 #ifdef CBMC
 		(void) product(0, g->slot_size);
 		check_tile(p, offset, x, y);
+		const int slot = g->tiles ? found_slot : 0;
+		const uint32_t tile_group = group_of(g, x, y), group = GROUP_NUMBER(*g, tile_group);
 #endif
 		const uint16_t *const tables = (const uint16_t *) (g->tables + offset + g->loop_size);
-#define READ(code, room) read_symbol(b, tables + places[code], room)
+#ifdef CBMC
+		group_known(p, slot, tables, group);
+#endif
+#define READ(part) read_symbol_of(b, tables, part, cached_colors(p) only_proof(, NO_TABLES(p), p->constant, group))
 		const uint32_t at = p->at, left = p->all - p->done, room = p->room - at;
-		const uint32_t symbol = READ(GREEN, GREEN_ROOM + cached_colors(p));
+		const uint32_t symbol = READ(GREEN);
 		uint32_t count = 1;
 		if (!room)
 			return 0;
+#ifdef CBMC
+		/* The color that belongs there. Or a copy begins at this pixel, and any byte of its source is this one before. */
+		uint32_t right = 0, source = p->room;
+		uint8_t its_source = 0;
+#endif
 		if (symbol < LITERALS) {
 			uint32_t color = symbol << 8;
-			if (!g->tiles && p->plain)
+			if (!g->tiles && p->plain) {
+#ifdef CBMC
+				check_constants(tables, cached_colors(p), NO_TABLES(p), p->constant, group, next_bits(b));
+#endif
 				color |= p->constant;
-			else {
-				color |= READ(RED, COLOR_ROOM) << 16;
-				color |= READ(BLUE, COLOR_ROOM);
-				color |= READ(ALPHA, COLOR_ROOM) << 24;
 			}
+			else {
+				color |= READ(RED) << 16;
+				color |= READ(BLUE);
+				color |= READ(ALPHA) << 24;
+			}
+#ifdef CBMC
+			right = color;
+#endif
 			pixels[at] = color;
 		}
 		else if (symbol < LITERALS + LENGTHS) {
 			count = read_prefixed(b, symbol - LITERALS);
-			const uint32_t prefix = READ(DISTANCE, DISTANCE_ROOM), distance = real_distance(read_prefixed(b, prefix), w);
+			const uint32_t prefix = READ(DISTANCE), distance = real_distance(read_prefixed(b, prefix), w);
 			/* A part of the source can still be behind the last lap. */
 			const uint32_t from = at < distance ? at + (p->lap - distance) : at - distance;
 			if (distance > p->done || !count || count > left || count > room || from > p->room - count)
 				return 0;
+#ifdef CBMC
+			source = from;
+			if (any_source >= 0 && (uint32_t) any_source < 4 * p->room)
+				its_source = p->pixels[any_source];
+#endif
 			copy_pixels(pixels, at, from, count only_proof(, p, distance));
 		}
-		else if (p->cache)
+		else if (p->cache) {
+#ifdef CBMC
+			right = p->cache[(symbol - LITERALS - LENGTHS) & ((1 << MOST_CACHE_BITS) - 1)];
+#endif
 			pixels[at] = p->cache[(symbol - LITERALS - LENGTHS) & ((1 << MOST_CACHE_BITS) - 1)];
+		}
 #undef READ
 		if (p->cache)
 			remember_pixels(p, at, count);
 #ifdef CBMC
+		/* The new pixels have these colors in the end. From here on, they are old ones. */
+		if (source == p->room)
+			__CPROVER_assert(!(symbol < LITERALS || p->cache) || pixels[at] == right, "the pixel has the color of its codewords");
+		else
+			__CPROVER_assert(!IS_COPIED(4 * at, 4 * source, 4 * count) || p->pixels[any_pixel] == (source < at ? p->pixels[any_source] : its_source), "each pixel of the copy has the color of its source");
 		if (any_old >= 0 && (uint32_t) any_old >= p->done && (uint32_t) any_old < p->done + count)
 			its_color = pixels[(uint32_t) any_old - GONE(p)];
 #endif
@@ -826,11 +1062,13 @@ PROMISE(
 
 anything(any_place);
 /* Prepare the loop that reads the picture. Returns 0 if there is not enough memory. */
+/* Proof: separate; cases OPAQUE:1 */
 static int
 start_loop(Vp8lPicture *p)
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS && p->w >= 1 && p->w <= VP8L_MOST_SIDE)
-	needs(p->style != SIMPLE && SLOTS_RIGHT(p) && p->groups.across >= 1 && p->groups.across <= 1 << 12)
+	needs(p->style != SIMPLE && SLOTS_RIGHT(p) && TABLES_FIT(p) && p->groups.across >= 1 && p->groups.across <= 1 << 12)
+	TABLES_THERE(needs, p, 1)
 	needs(p->groups.tiles || !SLOT_IS_ANY(p) || SLOT_HAS(0, 0))
 	needs(p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache))
 	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES TILE_NOTES; p->cache != NULL: whole(p->cache))
@@ -840,7 +1078,7 @@ PROMISE(
 	gives(!returned || !p->cache || any_place < 1 || any_place > CACHED_COLORS(p) || \
 		p->cache[any_place] == (any_place == 1 && !p->never_zero && !(HAS_GREEN(p) && p->constant) ? 0 : UNWRITTEN))
 	gives(!returned || (p->line == -1 && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
-	gives(its_group == before(its_group) && its_byte == before(its_byte) && tables_lost == before(tables_lost))
+	gives(TABLE_STAYS(p) && its_group == before(its_group) && its_byte == before(its_byte) && tables_lost == before(tables_lost))
 )
 {
 	Symbols *const s = &p->symbols;
@@ -875,7 +1113,7 @@ PROMISE(
 	adds_up(g->slots - 1, 1, g->slots, g->slot_size);
 	s->w = p->w;
 	s->shift = TILE_SHIFT(p);
-	tile_tables[0] = segment_begins[0] = 0;
+	tile_tables[0] = tile_groups[0] = segment_begins[0] = 0;
 	segment_begins[1] = PIXEL_SIZE(p->style) * p->w;
 	tiled = (__typeof__(tiled)) { .w = p->w, .each = PIXEL_SIZE(p->style), .shift = s->shift, .columns = p->w, .count = 1, .single = 1, .last_group = s->last_group };
 #endif
@@ -944,7 +1182,7 @@ PROMISE(
 /* So many segments have the first i tiles of this line. Each tile leads to the tables of its group, and none of these went to another group meanwhile. */
 #define TILES_DONE(p, line, i, n) (NEXT_RIGHT(p) && TABLE_STAYS(p) && ROW_NUMBERS && LINE_OF_PICTURE(p) && \
 	tiled.columns == ((i) < (p)->groups.across ? (i) << (p)->groups.shift : (uint32_t) (p)->w) && tiled.count == (n) && SEGMENTS_SAY((p)->segments) && \
-	(any_tile < 0 || (uint32_t) any_tile >= (i) || (TILE_AT(p, its_slot) && its_number == TILE_GROUP((p)->groups, line) && SLOT_IN_LINE(its_slot, its_number))) && \
+	(any_tile < 0 || (uint32_t) any_tile >= (i) || (TILE_AT(p, its_slot) && tile_groups[any_tile] == (uint32_t) its_number && its_number == TILE_GROUP((p)->groups, line) && SLOT_IN_LINE(its_slot, its_number))) && \
 	(!(i) || (SEGMENT_AT(p, (n) - 1, found_slot) && SLOT_IN_LINE(found_slot, (p)->groups.index[FIRST_TILE((p)->groups, line) + (i) - 1]))))
 /* Put the next tile of a line into the segments, of which there are `count`. Returns how many there are then. */
 /* Proof: closed-tables; separate */
@@ -969,6 +1207,7 @@ PROMISE(
 		begin_segment(segments, count++, find_group(b, p, tiles[i], line) only_proof(, g->across));
 	widen_segment(segments, count - 1, each * (end - start) only_proof(, i, g->across));
 #ifdef CBMC
+	tile_groups[i] = GROUP_NUMBER(*g, tiles[i]);
 	if (i == (uint32_t) any_tile) {
 		its_slot = found_slot;
 		its_number = GROUP_NUMBER(*g, tiles[i]);
@@ -1094,7 +1333,7 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && CACHED(p->style) && p->room <= 1 << 26 && p->at <= p->room)
 	needs(object(p->pixels, 4 * p->room) && object(p->cache, 4 * CACHE_ENTRIES))
 	needs(PROGRESS_RIGHT(p) && PLACES_RIGHT(p) && PIXELS_STAY(p))
-	writes(p->style, whole(p->pixels), whole(p->cache) PIXEL_NOTE)
+	writes(p->style, whole(p->pixels), whole(p->cache) PIXEL_NOTE ALSO(slot_loops))
 	gives(p->style == SIMPLE && PIXELS_STAY(p) && COLOR_SAME(p))
 )
 {
@@ -1129,23 +1368,20 @@ PROMISE(
 	GONE_RIGHT((p)->style, (p)->symbols.gone, (p)->symbols.lap, (p)->symbols.out))
 #define LOOP_KNOWN(p) STAYS_KNOWN(&(p)->symbols, (p)->pixels, (p)->style, (p)->symbols.out, (p)->symbols.out)
 
-/* In promises: tile_tables[] leads to the tables that were built for the group of each tile, with all of their bytes. */
 #ifdef CBMC
-#define TILE_TABLES_RIGHT(p) (tables_lost || !SLOT_IS_ANY(p) || any_slot != ((p)->groups.tiles ? its_slot : 0) || \
-	((p)->groups.tiles && ((p)->line < 0 || any_tile < 0 || any_tile >= (int) (p)->groups.across)) || \
-	(its_group == ((p)->groups.tiles ? TILE_GROUP((p)->groups, (p)->line) : 0) && \
-		(p)->groups.tables[tile_tables[(p)->groups.tiles ? any_tile : 0] + any_byte] == its_byte))
-/* This follows from what each function passes on. read_with_loop() calls it, because the loop reads the tables there. */
-void
+/* The tables of each tile of the line say what the codes of its group do. This follows from what is true about the slots. */
+/* Proof: choose; cases OPAQUE:1 */
+static void
 tile_tables_right(const Vp8lPicture *p)
 PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE && p->h >= 1 && TABLES_KNOWN(p))
 	TABLES_THERE(needs, p, 1)
 	EXTRAS_RIGHT(needs, p, 1)
-	needs(p->groups.tiles || tile_tables[0] == 0)
-	needs(TABLES_FOUND(p) && NUMBER_RIGHT(p))
+	needs(choose(any_slot, p->groups.tiles ? its_slot : 0) && choose(any_byte, 0) && PICTURE_SIDES(p) && LOOP_NUMBERS(p) && COLORS_READ(p))
+	needs((p->groups.tiles ? p->line >= 0 : tile_tables[0] == 0 && tile_groups[0] == 0))
+	needs(p->symbols.w == (uint32_t) p->w && p->symbols.shift == TILE_SHIFT(p) && TABLES_FOUND(p))
 	writes()
-	gives(TILE_TABLES_RIGHT(p))
+	gives(TILES_SAY(&p->symbols, p->groups.tables, p->style, p->look_up))
 )
 {
 	(void) product(0, p->groups.slot_size);
@@ -1155,14 +1391,14 @@ PROMISE(
 #endif
 /* Let the loop read until the byte `goal`. Returns what it returns, but the bits at the end
  * of the data continue in the copy with zeros behind them. */
-/* Proof: closed-tables; separate */
+/* Proof: separate; cases OPAQUE:1 */
 static int
 read_with_loop(Vp8lBits *b, Vp8lPicture *p, uint32_t goal)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE)
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
-	needs(TILES_READ(&p->symbols, p->segments, goal, p->style))
+	needs(TILES_READ(&p->symbols, p->segments, goal, p->style) && SEGMENTS_RIGHT(p) && (p->groups.tiles == 0 || p->line >= 0))
 	needs(LOOP_STATE(p) && LOOP_KNOWN(p) && goal <= p->symbols.end && (p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0))
 	writes(b->at, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels) PIXEL_NOTE ALSO(segments_say); p->cache != NULL: whole(p->cache))
 	gives(SEGMENTS_KNOWN(&p->symbols, p->segments, p->style))
@@ -1356,7 +1592,7 @@ static int
 open_cache(Vp8lBits *b, Vp8lPicture *p)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->cache_bits == 0 && p->cache == NULL)
-	writes(b->at, p->cache_bits, pointer(p->cache), heap)
+	writes(b->at, p->cache_bits, pointer(p->cache), heap ALSO(slot_codes) ALSO(slot_loops))
 	gives(returned == 0 || returned == 413 || returned == 422)
 	gives(returned ? missing(p->cache) : p->cache_bits >= 0 && p->cache_bits <= MOST_CACHE_BITS)
 	gives(returned || (p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache)))
@@ -1375,6 +1611,7 @@ PROMISE(
 	return 0;
 }
 
+/* Proof: closed-tables; separate */
 uint32_t *
 read_small_picture(Vp8lBits *b, int w, int h, int *status)
 {
@@ -1433,6 +1670,7 @@ PROMISE(
 	return count;
 }
 
+/* Proof: closed-tables; separate */
 int
 open_main_picture(Vp8lBits *b, Vp8lPicture *p, int w, int h, uint32_t *colors, const OpaqueLiterals *opaque, uint32_t *again)
 {

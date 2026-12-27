@@ -190,9 +190,191 @@ PROMISE(
 		wasm_v128_store(table + i, wasm_i32x4_splat(pair));
 }
 
+#ifdef CBMC
+/* These functions tell what the entries of a complete code mean for other files. The ends that they look at are those of the code. */
+#ifdef CHOOSE
+#define THIS_CODE(c) ((c)->count == 1 || (ITS_CODE(c) && ALL_LENGTHS(NEXT_FIRST, 0)))
+#else
+#define THIS_CODE(c) 1
+#endif
+#define CODE_CHOSEN(c, next) (THIS_CODE(c) && choose(any_bits, LOWEST(next, MOST_CODE_BITS)) && choose(any_k, says_codeword(c, next) & 0xffff) && \
+	choose(any_n, says_codeword(c, next) >> 16))
+/* The first codeword with n bits: only its highest n bits can be 1, and there is a place for all codewords with so many bits. */
+/* Proof: z3 */
+static void
+code_begins(int n)
+PROMISE(
+	needs(n >= 1 && n <= MOST_CODE_BITS)
+	writes()
+	gives(!CODES_COMPLETE || (any_first[n] >= 0 && LOWEST(any_first[n], MOST_CODE_BITS - n) == 0 && PLACE(any_ends[n], n) <= 1 << MOST_CODE_BITS))
+	gives(!CODES_COMPLETE || (any_ends[n - 1] >= 0 && any_ends[n - 1] <= any_ends[n] && any_ends[n] <= MOST_SYMBOLS))
+)
+{
+	if (n < MOST_CODE_BITS)
+		in_order(n, MOST_CODE_BITS);
+	for (int i = 1; i < n; i++)
+	LOOP(
+		writes(i)
+		keeps(i >= 1 && i <= n && (!CODES_COMPLETE || (any_first[i] >= 0 && LOWEST(any_first[i], MOST_CODE_BITS - i) == 0)))
+		lessens(n - i)
+	)
+		;
+}
+
+/* A codeword with n bits that begins at `first`, and so many places further on: it has the highest n bits of the place. */
+static void
+code_there(uint32_t bits, uint32_t first, int n)
+PROMISE(
+	needs(n >= 1 && n <= MOST_CODE_BITS && first <= (uint32_t) REVERSED(bits & 0x7fff) && LOWEST(first, MOST_CODE_BITS - n) == 0)
+	writes()
+	gives((uint32_t) REVERSED(LOWEST(bits & 0x7fff, n)) == first + ((((uint32_t) REVERSED(bits & 0x7fff) - first) >> (MOST_CODE_BITS - n)) << (MOST_CODE_BITS - n)))
+)
+{
+	(void) bits, (void) first, (void) n;
+}
+
+/* The program finds the codeword that these bits begin with, in each complete code. A proof looks at one length of it, or for 0, at whether it
+ * has one. */
+#ifdef THIS_SIZE
+#define FOUND_SIZE(n, ...) (THIS_SIZE ? (n) != THIS_SIZE || (__VA_ARGS__) : (n) >= 1 && (n) <= MOST_CODE_BITS)
+#else
+#define FOUND_SIZE(n, ...) (__VA_ARGS__)
+#endif
+/* Proof: cases THIS_SIZE:16 */
+static void
+codeword_found(const PrefixCode *c, uint32_t next)
+PROMISE(
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c) && c->count > 1)
+	needs(ITS_CODE(c) && CODES_COMPLETE)
+	writes()
+	gives(FOUND_SIZE((int) (says_codeword(c, next) >> 16), \
+		BEGINS_WITH(LOWEST(next, MOST_CODE_BITS), (int) (says_codeword(c, next) & 0xffff), (int) (says_codeword(c, next) >> 16))))
+)
+{
+	const uint32_t found = says_codeword(c, next);
+#define CODE_BEGINS(x, n) (code_begins((n) + !(n)), 1)
+	(void) ALL_LENGTHS(CODE_BEGINS, 0);
+#undef CODE_BEGINS
+	if (found >> 16 >= 1 && found >> 16 <= MOST_CODE_BITS && any_first[found >> 16] <= REVERSED(next & 0x7fff))
+		code_there(next, any_first[found >> 16], found >> 16);
+}
+
+/* The same for any code */
+/* Proof: z3; cases HIDES_CODEWORDS:1 */
+static void
+codeword_says(const PrefixCode *c, uint32_t next)
+PROMISE(
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
+	writes()
+	gives(c->count == 1 || !(ITS_CODE(c) && CODES_COMPLETE) || BEGINS_WITH(LOWEST(next, MOST_CODE_BITS), (int) (says_codeword(c, next) & 0xffff), (int) (says_codeword(c, next) >> 16)))
+)
+{
+	if (c->count > 1 && ITS_CODE(c) && CODES_COMPLETE)
+		codeword_found(c, next);
+}
+
+/* The first table has the entry for these bits, or knows that it is too long. */
+/* Proof: z3; choose; cases HIDES_CODEWORDS:1 */
+static void
+first_says(const uint16_t *table, int bits, const PrefixCode *c, uint32_t next)
+PROMISE(
+	needs(bits >= 4 && bits <= 10 && object(table, 2 << bits) && object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
+	needs(CODE_CHOSEN(c, next) && SIZES_RIGHT(c) && FIRST_TABLE_RIGHT(table, bits, c))
+	writes()
+	gives(table[LOWEST(next, bits)] == KNOWN_ENTRY(says_entry(c, next), bits))
+)
+{
+	(void) table, (void) bits, (void) says_entry(c, next);
+	codeword_says(c, next);
+}
+
+/* The codeword is one of the code, and it has its length. */
+/* Proof: z3; choose; cases HIDES_CODEWORDS:1 */
+static void
+entry_says(const PrefixCode *c, uint32_t next, int alphabet)
+PROMISE(
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c) && alphabet >= 1 && alphabet <= MOST_SYMBOLS)
+	needs(CODE_CHOSEN(c, next) && SIZES_RIGHT(c) && IN_ALPHABET(c, alphabet))
+	writes()
+	gives(says_entry(c, next) >> 4 < (uint32_t) alphabet && (says_entry(c, next) & 15) == (c->count == 1 ? 0 : says_codeword(c, next) >> 16))
+)
+{
+	(void) says_entry(c, next), (void) alphabet;
+	codeword_says(c, next);
+}
+
+/* Other bits that begin with the same codeword have the same entry. */
+/* Proof: z3; choose; cases HIDES_CODEWORDS:1 */
+static void
+same_entry(const PrefixCode *c, uint32_t next, uint32_t other)
+PROMISE(
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c) && THIS_CODE(c) && SIZES_RIGHT(c))
+	needs(choose(any_bits, LOWEST(other, MOST_CODE_BITS)) && choose(any_k, says_codeword(c, next) & 0xffff) && choose(any_n, says_codeword(c, next) >> 16))
+	writes()
+	gives(!SAME_BITS(next, other, says_entry(c, next) & 15) || says_entry(c, next) == says_entry(c, other))
+)
+{
+	const uint32_t found = says_codeword(c, other), k = found & 0xffff, n = found >> 16;
+	(void) says_entry(c, next);
+	codeword_says(c, next);
+	codeword_says(c, other);
+	if (c->count > 1 && n >= 1 && n <= MOST_CODE_BITS)
+		no_beginning(LOWEST(other, n), k, n);
+}
+
+/* This defines what a code with this number says about these bits. Nobody writes codewords[], and a number belongs to a single code. So it
+ * can't be false: there is such a table for each list of codes. */
+#define DEFINE_CODEWORD(c, code, bits) __CPROVER_assume(CODEWORD(code, bits) == says_entry(c, bits))
+/* Proof: z3; cases HIDES_CODEWORDS:1 */
+static void
+define_codewords(const PrefixCode *c, uint32_t code, int alphabet)
+PROMISE(
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c) && SIZES_RIGHT(c) && alphabet >= 1 && alphabet <= MOST_SYMBOLS && IN_ALPHABET(c, alphabet))
+	needs(HAS_NUMBER(c, code))
+	writes()
+	gives(!FIFTEEN(any_next) || CODEWORD(code, any_next) == says_entry(c, any_next))
+	gives(CODEWORDS_RIGHT(code, alphabet))
+)
+{
+	if (!FIFTEEN(any_next))
+		return;
+	DEFINE_CODEWORD(c, code, any_next);
+	entry_says(c, any_next, alphabet);
+	if (!FIFTEEN(any_other))
+		return;
+	DEFINE_CODEWORD(c, code, any_other);
+	same_entry(c, any_next, any_other);
+}
+
+void
+code_defined(const PrefixCode *c, uint32_t code, int alphabet)
+{
+	(void) says_entry(c, 0);
+	define_codewords(c, code, alphabet);
+}
+
+/* So a table from build_first_table() says what the code with this number does. */
+/* Proof: z3; cases HIDES_CODEWORDS:1 */
+static void
+first_defined(const uint16_t *table, int bits, const PrefixCode *c, uint32_t code, int alphabet)
+PROMISE(
+	needs(bits >= 4 && bits <= 10 && object(table, 2 << bits) && object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
+	needs(SIZES_RIGHT(c) && alphabet >= 1 && alphabet <= MOST_SYMBOLS && IN_ALPHABET(c, alphabet) && FIRST_TABLE_RIGHT(table, bits, c) && HAS_NUMBER(c, code))
+	writes()
+	gives(CODEWORDS_RIGHT(code, alphabet) && (!FIFTEEN(any_next) || FIRST_SAYS(table, bits, code, any_next)))
+)
+{
+	if (!FIFTEEN(any_next))
+		return;
+	(void) says_entry(c, any_next);
+	define_codewords(c, code, alphabet);
+	first_says(table, bits, c, any_next);
+}
+#endif
+
 /* Proof: z3 */
 void
-build_first_table(uint16_t *table, int bits, const PrefixCode *c)
+build_first_table(uint16_t *table, int bits, const PrefixCode *c only_proof(, uint32_t code, int alphabet))
 {
 	if (c->count <= 2)
 		fill_entries(table, 1 << bits, c);
@@ -200,6 +382,8 @@ build_first_table(uint16_t *table, int bits, const PrefixCode *c)
 		enter_short_codes(table, bits, c);
 #ifdef CBMC
 	built_from = __CPROVER_POINTER_OFFSET(c);
+	if (code != NO_CODE)
+		first_defined(table, bits, c, code, alphabet);
 #endif
 }
 
@@ -353,9 +537,17 @@ PROMISE(
 	return 1;
 }
 
+/* The same with a promise that only looks at the entries of the code */
 /* Proof: z3; parts 3 */
-int
-build_table(uint16_t *table, int room, const PrefixCode *c)
+INLINE int
+enter_codewords(uint16_t *table, int room, const PrefixCode *c)
+PROMISE(
+	needs(room >= 1 << FIRST_BITS && room <= 1 << 12 && object(table, 2 * room))
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
+	writes(bytes(table, 2 * room))
+	gives(!returned || TABLE_RIGHT(table, room, c))
+	gives(returned || !ONLY_FIRST_TABLE(c))
+)
 {
 	if (c->count <= 2) {
 		fill_entries(table, 1 << FIRST_BITS, c);
@@ -391,6 +583,52 @@ build_table(uint16_t *table, int room, const PrefixCode *c)
 			if (!enter_codeword(table, room, c, k, code, length, &s))
 				return 0;
 	return 1;
+}
+
+#ifdef CBMC
+/* The same for a table from build_table() */
+/* Proof: z3; choose; cases HIDES_CODEWORDS:1 */
+static void
+table_found(const uint16_t *table, int room, const PrefixCode *c, uint32_t next)
+PROMISE(
+	needs(room >= 1 << FIRST_BITS && room <= 1 << 12 && object(table, 2 * room) && object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
+	needs(CODE_CHOSEN(c, next) && choose(any_at, FOUND_PLACE(table, next)) && SIZES_RIGHT(c) && TABLE_RIGHT(table, room, c))
+	writes()
+	gives(FOUND_SAYS(table, room, says_entry(c, next), next))
+)
+{
+	(void) table, (void) room, (void) says_entry(c, next);
+	codeword_says(c, next);
+}
+
+/* Proof: z3; cases HIDES_CODEWORDS:1 */
+static void
+table_defined(const uint16_t *table, int room, const PrefixCode *c, uint32_t code, int alphabet)
+PROMISE(
+	needs(room >= 1 << FIRST_BITS && room <= 1 << 12 && object(table, 2 * room) && object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
+	needs(SIZES_RIGHT(c) && alphabet >= 1 && alphabet <= MOST_SYMBOLS && IN_ALPHABET(c, alphabet) && TABLE_RIGHT(table, room, c) && HAS_NUMBER(c, code))
+	writes()
+	gives(CODEWORDS_RIGHT(code, alphabet) && (!FIFTEEN(any_next) || TABLE_SAYS(table, room, code, any_next)))
+)
+{
+	if (!FIFTEEN(any_next))
+		return;
+	(void) says_entry(c, any_next);
+	define_codewords(c, code, alphabet);
+	table_found(table, room, c, any_next);
+}
+#endif
+
+/* Proof: z3 */
+int
+build_table(uint16_t *table, int room, const PrefixCode *c only_proof(, uint32_t code, int alphabet))
+{
+	const int built = enter_codewords(table, room, c);
+#ifdef CBMC
+	if (built && code != NO_CODE)
+		table_defined(table, room, c, code, alphabet);
+#endif
+	return built;
 }
 
 #ifdef CBMC
@@ -728,11 +966,6 @@ next_lengths(uint32_t next, const uint16_t *table, int last, int *taken)
 
 #ifdef CBMC
 /* The table has what the document says about these bits, whatever follows them. */
-#ifdef CHOOSE
-#define THIS_CODE(c) ((c)->count == 1 || (ITS_CODE(c) && ALL_LENGTHS(NEXT_FIRST, 0)))
-#else
-#define THIS_CODE(c) 1
-#endif
 /* Proof: z3; choose */
 static void
 table_says(const uint16_t *table, const PrefixCode *c, uint32_t next)
@@ -1151,7 +1384,7 @@ PROMISE(
 {
 	uint16_t table[1 << LENGTH_BITS], entries[MOST_SYMBOLS];
 	int numbers[MOST_CODE_BITS + 1] = { 0 }, n = 0;
-	build_first_table(table, LENGTH_BITS, c);
+	build_first_table(table, LENGTH_BITS, c only_proof(, NO_CODE, 19));
 #ifdef CBMC
 	its_index = 0;
 	says_begin(b->at, alphabet, most);

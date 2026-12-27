@@ -10,11 +10,6 @@
 #include "vp8l-codes.h"
 #include "vp8l-rows.h"
 #include "vp8l-symbols.h"
-#ifdef CBMC
-#include "distances.h"
-/* Any of the first 128 distances */
-extern int any_near;
-#endif
 
 /* At most so many rows are read together. */
 enum { PICTURE_ROWS = 16 };
@@ -108,24 +103,35 @@ extern int any_number, any_listed, its_literal;
 #if defined CBMC && defined KNOWS_TABLES
 /* Tables stay as they were built until a loop has read the pixels of all tiles that need them. The proofs look at any
  * byte of any slot: which group it was built for (-1 before that), and what it was then. */
-extern int any_slot, its_group;
-extern uint32_t any_byte;
+anything(any_slot);
+extern int its_group;
+anything(any_byte);
 extern uint8_t its_byte;
-/* A slot was taken from a group that this line of tiles needs, too, because all slots were like that. Or the codes of
- * a group couldn't be read again. groups_fit() excludes the first one. The second one doesn't happen, because reading
- * depends on the bits alone. No proof says these two things. */
-extern int tables_lost;
 /* The slot that find_group() has found. And for any tile of the line, its slot. */
-extern int found_slot, any_tile, its_slot;
+extern int found_slot, its_slot;
 /* The number of its group */
 extern int its_number;
 /* For functions that find the segments of a line */
-#define TILE_NOTES , whole(tile_tables), whole(segment_begins), tiled ALSO(segments_say)
-#define TABLE_NOTES , its_group, its_byte, tables_lost, found_slot, its_slot, its_number
-#define TABLE_NOTES_IF(when) ; when: its_color; when: its_number; when: its_group; when: its_byte; when: tables_lost; when: found_slot; when: its_slot; when: whole(tile_tables); when: whole(segment_begins); when: tiled ALSO(segments_say)
-#define SLOT_IS_ANY(p) (any_slot >= 0 && any_slot < (p)->groups.slots && any_byte < (p)->groups.slot_size)
+#define TILE_NOTES , whole(tile_tables), whole(tile_groups), whole(segment_begins), tiled ALSO(segments_say)
+#define TABLE_NOTES , its_group, its_byte, tables_lost, found_slot, its_slot, its_number ALSO(slot_codes) ALSO(slot_loops) ALSO(group_says)
+#define TABLE_NOTES_IF(when) ; when: its_color; when: its_number; when: its_group; when: its_byte; when: tables_lost; when: found_slot; when: its_slot; when: whole(tile_tables); when: whole(tile_groups); when: whole(segment_begins); when: tiled ALSO(segments_say) ALSO(slot_codes) ALSO(slot_loops) ALSO(group_says)
+#define SLOT_IS_ANY(p) (any_slot >= 0 && any_slot < (p)->groups.slots && any_byte >= 0 && (uint32_t) any_byte < (p)->groups.slot_size)
 #define ANY_TABLE_BYTE(p) (p)->groups.tables[PRODUCT(any_slot, (p)->groups.slot_size) + any_byte]
-#define TABLE_STAYS(p) (!SLOT_IS_ANY(p) || ((p)->groups.slot[any_slot].group == its_group && (its_group < 0 || ANY_TABLE_BYTE(p) == its_byte)))
+#define TABLE_STAYS(p) ((!SLOT_IS_ANY(p) || ((p)->groups.slot[any_slot].group == its_group && (its_group < 0 || ANY_TABLE_BYTE(p) == its_byte))) && SLOT_CODES(p) && SLOT_LOOPS(p))
+/* The tables in each slot say what the codes of its group do: those for a single symbol, and those for the loop. */
+extern _Bool slot_codes, slot_loops;
+/* And the ones that the simple function has found, for a single symbol */
+extern _Bool group_says;
+#define SLOT_GROUP(p) (p)->groups.slot[any_slot].group
+#define SLOT_TABLES(p) ((p)->groups.tables + PRODUCT(any_slot, (p)->groups.slot_size))
+#define SLOT_EMPTY(p) (tables_lost || !SLOT_IS_ANY(p) || SLOT_GROUP(p) < 0)
+#define SLOT_CODES(p) CLOSED(slot_codes, SLOT_EMPTY(p) || CODES_SAY((const uint16_t *) (SLOT_TABLES(p) + (p)->groups.loop_size), CACHED_COLORS(p), NO_TABLES(p), (p)->constant, SLOT_GROUP(p)))
+#define SLOT_LOOPS(p) ((p)->style == SIMPLE || CLOSED(slot_loops, SLOT_EMPTY(p) || ((!HAS_GREEN(p) || CONSTANTS_SAY((p)->constant, SLOT_GROUP(p))) && \
+	LOOP_SAYS(SLOT_TABLES(p), (p)->style, (p)->look_up, SLOT_GROUP(p), (p)->w))))
+#define ONE_COLOR(codes) ((codes)[RED].count == 1 && (codes)[BLUE].count == 1 && (codes)[ALPHA].count == 1)
+#define CONSTANT_OF(codes) ((uint32_t) ((codes)[ALPHA].entries[0] >> 4) << 24 | (uint32_t) ((codes)[RED].entries[0] >> 4) << 16 | (codes)[BLUE].entries[0] >> 4)
+/* The codes of a group have the constant parts of the picture, if there are some. */
+#define CONSTANT_RIGHT(p, codes) (!(HAS_GREEN(p) || NO_TABLES(p)) || (ONE_COLOR(codes) && CONSTANT_OF(codes) == (p)->constant))
 /* An old pixel is still in memory, at its place and behind the lap, see vp8l-symbols.h. */
 #define PIXEL_NOTE , its_color
 #define GONE(p) ((p)->done - (p)->at)
@@ -138,7 +144,7 @@ extern int its_number;
 #define FIRST_TILE(g, line) PRODUCT(line, (g).across)
 #define GROUP_NUMBER(g, i) ((i) < (uint32_t) (g).count ? (int) (i) : 0)
 #define TILE_GROUP(g, line) GROUP_NUMBER(g, (g).index[FIRST_TILE(g, line) + any_tile])
-#define SLOT_HAS(k, number) (tables_lost || any_slot != (k) || any_byte >= p->groups.slot_size || its_group == (number))
+#define SLOT_HAS(k, number) (tables_lost || any_slot != (k) || any_byte < 0 || (uint32_t) any_byte >= p->groups.slot_size || its_group == (number))
 #define SEGMENT_AT(p, i, k) ((k) >= 0 && (k) < (p)->groups.slots && (p)->segments[i].group == PRODUCT(k, (p)->groups.slot_size))
 /* A picture without tiles has a single group in the first slot. */
 #define SINGLE_RIGHT(p) ((p)->groups.tiles || SLOT_HAS(0, 0))
@@ -146,16 +152,16 @@ extern int its_number;
 #define TILE_SHIFT(p) ((p)->groups.tiles ? (p)->groups.shift : 14)
 /* Where the segments of the line are, and which tables its tiles have */
 #define PLACES_FOUND(p) ((p)->symbols.w == (uint32_t) (p)->w && (p)->symbols.shift == TILE_SHIFT(p) && ((p)->groups.tiles == 0 ? \
-	(p)->symbols.count == 1 && SEGMENTS_KNOWN(&(p)->symbols, (p)->segments, (p)->style) && tile_tables[0] == 0 : \
+	(p)->symbols.count == 1 && SEGMENTS_KNOWN(&(p)->symbols, (p)->segments, (p)->style) && tile_tables[0] == 0 && tile_groups[0] == 0 : \
 	(p)->line < 0 || SEGMENTS_KNOWN(&(p)->symbols, (p)->segments, (p)->style)))
 #define TABLES_FOUND(p) ((p)->groups.tiles == 0 ? SLOT_HAS(0, 0) : \
-	(p)->line < 0 || any_tile < 0 || any_tile >= (int) (p)->groups.across || (TILE_AT(p, its_slot) && SLOT_HAS(its_slot, its_number)))
+	(p)->line < 0 || any_tile < 0 || any_tile >= (int) (p)->groups.across || (TILE_AT(p, its_slot) && tile_groups[any_tile] == (uint32_t) its_number && its_number >= 0 && SLOT_HAS(its_slot, its_number)))
 #define SEGMENTS_RIGHT(p) (PLACES_FOUND(p) && TABLES_FOUND(p))
 #ifdef OPAQUE
 /* With "cases OPAQUE:1", for functions that only pass this on. What is true for any such table is also true for the one that says for which lines
  * and numbers it holds. They don't change the tiles. */
 static _Bool any_facts[__CPROVER_constant_infinity_uint];
-#define NUMBER_RIGHT(p) any_facts[(uint64_t) (uint32_t) (p)->line << 32 | (uint32_t) its_number]
+#define NUMBER_RIGHT(p) ((p)->line < 0 || any_facts[(uint64_t) (uint32_t) (p)->line << 32 | (uint32_t) its_number])
 #else
 #define NUMBER_RIGHT(p) ((p)->groups.tiles == 0 || (p)->line < 0 || any_tile < 0 || any_tile >= (int) (p)->groups.across || \
 	its_number == TILE_GROUP((p)->groups, (p)->line))
@@ -174,9 +180,12 @@ static _Bool any_facts[__CPROVER_constant_infinity_uint];
 #endif
 
 #define HAS_GREEN(p) ((p)->style == ONLY_GREEN || (p)->style == GREEN_AND_CACHE)
+/* With a single group, constant parts of a color have no bits to read. The loops for whole colors don't know that. */
+#define NO_TABLES(p) (!(p)->groups.tiles && (p)->plain)
+#define COLORS_READ(p) ((p)->style == SIMPLE || HAS_GREEN(p) || !NO_TABLES(p))
 /* The first distances are those of the picture, in bytes. */
 #define NEAR_RIGHT(p) ((p)->w >= 1 && (p)->w <= VP8L_MOST_SIDE && \
-	(any_near < 1 || any_near > 128 || (p)->symbols.near[any_near & 127] == (HAS_GREEN(p) ? 1u : 4u) * DISTANCE_OF(any_near, (p)->w)))
+	NEAR_SAYS((p)->symbols.near, HAS_GREEN(p) ? 1u : 4u, (p)->w))
 #define CACHED_COLORS(p) ((p)->cache_bits ? 1 << (p)->cache_bits : 0)
 #define PICTURE_SIDES(p) ((p)->w >= 1 && (p)->w <= VP8L_MOST_SIDE && (p)->h >= 1 && (p)->h <= VP8L_MOST_SIDE && \
 	(p)->all == PRODUCT((p)->h, (p)->w) && (p)->all >= 1 && (p)->all <= 1 << 30)
@@ -216,10 +225,10 @@ static _Bool any_facts[__CPROVER_constant_infinity_uint];
 #define LOOP_NUMBERS(p) ((p)->symbols.last_group == PRODUCT((p)->groups.slots, (p)->groups.slot_size) - (p)->groups.slot_size && \
 	(p)->groups.slot_size <= PRODUCT((p)->groups.slots, (p)->groups.slot_size) && \
 	(p)->symbols.count >= 1 && (p)->symbols.count <= (int) (p)->groups.across && (p)->symbols.next >= 0 && (p)->symbols.next < (p)->symbols.count && \
-	NEAR_RIGHT(p) && (p)->symbols.green_room == GREEN_ROOM + CACHED_COLORS(p) && (p)->symbols.cache_shift == 32 - (p)->cache_bits)
+	NEAR_RIGHT(p) && (p)->symbols.constant == (p)->constant && (p)->symbols.green_room == GREEN_ROOM + CACHED_COLORS(p) && (p)->symbols.cache_shift == 32 - (p)->cache_bits)
 /* All that is known about its numbers. Reading needs this and gives it back, so that more can be
  * read. That includes those which never change, because then nobody has to tell which ones do. */
-#define PICTURE_STATE(p) (PICTURE_SIDES(p) && PLACES_RIGHT(p) && TABLES_KNOWN(p) && PROGRESS_RIGHT(p) && \
+#define PICTURE_STATE(p) (COLORS_READ(p) && PICTURE_SIDES(p) && PLACES_RIGHT(p) && TABLES_KNOWN(p) && PROGRESS_RIGHT(p) && \
 	!!(p)->narrow == ((p)->style == ONLY_GREEN) && ((p)->style == SIMPLE || ((p)->segments != NULL && LOOP_NUMBERS(p))))
 /* A complete picture whose pixels can be read */
 #define PICTURE_RIGHT(needs, p, when) \
@@ -246,7 +255,7 @@ uint32_t *read_small_picture(Vp8lBits *b, int w, int h, int *status)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(status, sizeof(int)))
 	needs(w >= 1 && w <= 1 << 12 && h >= 1 && h <= 1 << 12)
-	writes(b->at, *status, heap TABLE_NOTES LITERAL_NOTE PIXEL_NOTE)
+	writes(b->at, *status, heap TABLE_NOTES LITERAL_NOTE PIXEL_NOTE ALSO(segments_say))
 	gives(*status == 0 || *status == 413 || *status == 422)
 	gives(PRODUCT(h, w) >= 1 && PRODUCT(h, w) <= 1 << 25)
 	gives(*status ? missing(returned) : object(returned, 4 * PRODUCT(h, w)))
@@ -306,7 +315,7 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)))
 	needs(OWNED(p->cache)) needs(OWNED(p->colors)) needs(OWNED(p->groups.index)) needs(OWNED(p->groups.tables))
 	needs(OWNED(p->groups.slot)) needs(OWNED(p->groups.group)) needs(OWNED(p->pixels)) needs(OWNED(p->segments))
-	writes(*p, heap)
+	writes(*p, heap ALSO(slot_codes) ALSO(slot_loops) ALSO(segments_say))
 	frees(p->cache, p->colors, p->groups.index, p->groups.tables, p->groups.slot, p->groups.group, p->pixels, p->segments)
 	gives(PICTURE_BLOCKS(missing, p))
 );

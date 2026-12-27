@@ -70,6 +70,13 @@ says_codeword(const PrefixCode *c, uint32_t bits)
 	return found;
 }
 
+#ifdef HIDES_CODEWORDS
+/* With "cases HIDES_CODEWORDS:1", for functions that only use what codeword_says() has proven about it. What is true for any table is
+ * also true for the one with these codewords. */
+static uint32_t any_codewords[__CPROVER_constant_infinity_uint];
+#define says_codeword(c, bits) any_codewords[(uint32_t) (bits) & 0x7fff]
+#endif
+
 /* The symbol and the bits that it takes, like an entry. A single one takes none. */
 static uint32_t
 says_entry(const PrefixCode *c, uint32_t bits)

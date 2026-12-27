@@ -122,6 +122,9 @@ typedef struct {
 	int count;
 	int ends[MOST_CODE_BITS + 1]; /* where the entries end which have this length at most, if there are more than one */
 	uint16_t entries[MOST_SYMBOLS];
+#ifdef CBMC
+	uint32_t number;             /* in codewords[]. The reader of a group gives it to each code. */
+#endif
 } PrefixCode;
 #if defined CBMC && (defined KNOWS_CODES || defined LOOKS)
 /* Only proofs have this number: which code the last table from build_first_table() belongs to */
@@ -140,6 +143,82 @@ extern __CPROVER_size_t built_from;
 	((c)->ends[0] == 0 && (c)->ends[MOST_CODE_BITS] == (c)->count && ALL_LENGTHS(END_INSIDE, c))))
 
 /* ---- What the tables have to say ---- */
+
+/* A table has an entry for each value of the next bits. If the lowest four bits of
+ * it are more than FIRST_BITS, the codeword is longer. Then the next bits, so many
+ * less FIRST_BITS, are the place in a second table, which starts at the number
+ * above. The room is enough for all codes. */
+enum { FIRST_BITS = 8, COLOR_ROOM = 630, DISTANCE_ROOM = 410, GREEN_ROOM = 656 };
+/* The table from build_first_table() has this instead of a longer codeword. */
+enum { TOO_LONG = 15 };
+
+#ifdef CBMC
+/* The codewords of all codes, for the proofs of other files: which symbol and length the codeword has that any 15 bits begin
+ * with, like an entry. Each code gets a number when it's read, and all of its tables have to say the same. The first one that is built defines what that is. */
+static uint32_t codewords[__CPROVER_constant_infinity_uint];
+#define CODEWORD(code, bits) codewords[(uint64_t) (uint32_t) (code) << 15 | ((uint32_t) (bits) & 0x7fff)]
+/* This isn't one of them, but the code for the lengths of another one. */
+#define NO_CODE 0xffffffffu
+/* Nobody takes one code for another one. */
+#define HAS_NUMBER(c, code) ((code) == NO_CODE || (c)->number == (code))
+/* Any 15 bits, and others */
+anything(any_next);
+anything(any_other);
+#define FIFTEEN(x) ((x) >= 0 && (x) < 1 << 15)
+/* The lowest n bits of both are the same. */
+#define SAME_BITS(a, b, n) ((((uint32_t) (a) ^ (uint32_t) (b)) & ((1u << ((n) & 15)) - 1)) == 0)
+/* The codewords only have symbols of the alphabet. Only the bits of a codeword decide about it. */
+#define CODEWORDS_RIGHT(code, alphabet) (!FIFTEEN(any_next) || ((CODEWORD(code, any_next) & 15) <= MOST_CODE_BITS && CODEWORD(code, any_next) >> 4 < (uint32_t) (alphabet) && \
+	(!FIFTEEN(any_other) || !SAME_BITS(any_next, any_other, CODEWORD(code, any_next) & 15) || CODEWORD(code, any_other) == CODEWORD(code, any_next))))
+/* A table from build_first_table() has the codewords with so many bits at most. */
+#define KNOWN_ENTRY(entry, bits) (((entry) & 15) <= (uint32_t) (bits) ? (entry) : TOO_LONG)
+#define FIRST_SAYS(table, bits, code, next) ((table)[(uint32_t) (next) & ((1u << (bits)) - 1)] == KNOWN_ENTRY(CODEWORD(code, next), bits))
+/* What is true for any bits is true for these. */
+/* Proof: choose */
+static inline void
+first_known(const uint16_t *table, int bits, uint32_t code, uint32_t next)
+PROMISE(
+	needs(bits >= 4 && bits <= 10 && object(table, 2 << bits) && next < 1 << 15)
+	needs((!FIFTEEN(any_next) || FIRST_SAYS(table, bits, code, any_next)) && choose(any_next, next))
+	writes()
+	gives(FIRST_SAYS(table, bits, code, next))
+)
+{
+	(void) table, (void) bits, (void) code, (void) next;
+}
+/* Only the bits of a codeword decide about it. */
+/* Proof: z3; choose */
+static inline void
+same_codeword(uint32_t code, int alphabet, uint32_t next, uint32_t other)
+PROMISE(
+	needs(alphabet >= 1 && alphabet <= MOST_SYMBOLS && CODEWORDS_RIGHT(code, alphabet))
+	needs(choose(any_next, next & 0x7fff) && choose(any_other, other & 0x7fff))
+	writes()
+	gives(CODEWORD(code, next) >> 4 < (uint32_t) alphabet && (!SAME_BITS(next, other, CODEWORD(code, next) & 15) || CODEWORD(code, other) == CODEWORD(code, next)))
+)
+{
+	(void) code, (void) alphabet, (void) next, (void) other;
+}
+/* What find_entry() finds in a table from build_table() */
+#define FOUND_FIRST(table, next) ((uint32_t) (table)[(uint32_t) (next) & ((1 << FIRST_BITS) - 1)])
+#define FOUND_PLACE(table, next) ((FOUND_FIRST(table, next) >> 4) + ((uint32_t) (next) >> FIRST_BITS & ((1u << (((FOUND_FIRST(table, next) & 15) - FIRST_BITS) & 7)) - 1)))
+#define FOUND_SAYS(table, room, entry, next) ((FOUND_FIRST(table, next) & 15) <= FIRST_BITS ? FOUND_FIRST(table, next) == (entry) : \
+	FOUND_PLACE(table, next) < (uint32_t) (room) && (table)[FOUND_PLACE(table, next)] + (uint32_t) FIRST_BITS == (entry))
+#define TABLE_SAYS(table, room, code, next) FOUND_SAYS(table, room, CODEWORD(code, next), next)
+/* It is the codeword that these bits begin with. */
+/* Proof: choose */
+static inline void
+entry_known(const uint16_t *table, int room, uint32_t code, uint32_t next)
+PROMISE(
+	needs(room >= 1 << FIRST_BITS && room <= 1 << 12 && object(table, 2 * room))
+	needs((!FIFTEEN(any_next) || TABLE_SAYS(table, room, code, any_next)) && choose(any_next, next & 0x7fff))
+	writes()
+	gives(FOUND_SAYS(table, room, CODEWORD(code, next), next))
+)
+{
+	(void) table, (void) room, (void) code, (void) next;
+}
+#endif
 
 #ifdef KNOWS_CODES
 extern int any_first[MOST_CODE_BITS + 1], any_ends[MOST_CODE_BITS + 1];
@@ -202,10 +281,10 @@ extern int any_k, any_n, any_bits, any_at; /* test/codes.c looks at all of them.
 #define ANY_PLACE(c, more) (any_n >= 1 && any_n <= MOST_CODE_BITS && any_k >= (c)->ends[any_n - (any_n > 0)] && any_k < (c)->ends[any_n] - (more))
 /* The code is complete, shorter codewords come first, and those of the same length are in the order of
  * their symbols. A single symbol has no bits. */
-#define CODE_SORTED(c) ((c)->count == 1 ? ((c)->entries[0] & 15) == 0 : \
-	(!(ITS_CODE(c) && ALL_LENGTHS(NEXT_FIRST, 0)) || CODES_COMPLETE) && \
-	(!ANY_PLACE(c, 0) || ((c)->entries[any_k] & 15) == any_n) && \
-	(!ANY_PLACE(c, 1) || (c)->entries[any_k] >> 4 < (c)->entries[any_k + 1] >> 4))
+#define CODE_SORTED(c) (SIZES_RIGHT(c) && ((c)->count == 1 || !ANY_PLACE(c, 1) || (c)->entries[any_k] >> 4 < (c)->entries[any_k + 1] >> 4))
+/* Without the order, because the symbols of some codes are replaced later */
+#define SIZES_RIGHT(c) ((c)->count == 1 ? ((c)->entries[0] & 15) == 0 : \
+	(!(ITS_CODE(c) && ALL_LENGTHS(NEXT_FIRST, 0)) || CODES_COMPLETE) && (!ANY_PLACE(c, 0) || ((c)->entries[any_k] & 15) == any_n))
 /* No symbol is there twice, and all of them are in the alphabet. */
 #define OTHER_PLACE(c) (any_m >= 1 && any_m <= MOST_CODE_BITS && any_l >= (c)->ends[any_m - (any_m > 0)] && any_l < (c)->ends[any_m])
 #define NEVER_TWICE(c) ((c)->count == 1 || !ANY_PLACE(c, 0) || !OTHER_PLACE(c) || any_k == any_l || \
@@ -287,6 +366,7 @@ extern int any_k, any_n, any_bits, any_at; /* test/codes.c looks at all of them.
 #define FIRST_TABLE_RIGHT(table, bits, c) 1
 #define ONLY_FIRST_TABLE(c) ((c)->count <= 2)
 #define CODE_SORTED(c) 1
+#define SIZES_RIGHT(c) 1
 #endif
 #ifndef NOTES
 #define NOTES
@@ -312,30 +392,39 @@ PROMISE(
 		(too_far(b) && LONG_HEADER(b, before(b->at) + 1, alphabet) && LONG_FORM(b, c, alphabet)))
 );
 
-/* A table has an entry for each value of the next bits. If the lowest four bits of
- * it are more than FIRST_BITS, the codeword is longer. Then the next bits, so many
- * less FIRST_BITS, are the place in a second table, which starts at the number
- * above. The room is enough for all codes. */
-enum { FIRST_BITS = 8, COLOR_ROOM = 630, DISTANCE_ROOM = 410, GREEN_ROOM = 656 };
+#ifdef CBMC
+/* The codewords with this number are those of this code. If it has one symbol, that is there for all bits.
+ * Proof: z3; cases HIDES_CODEWORDS:1 */
+void code_defined(const PrefixCode *c, uint32_t code, int alphabet)
+PROMISE(
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c) && SIZES_RIGHT(c) && alphabet >= 1 && alphabet <= MOST_SYMBOLS && IN_ALPHABET(c, alphabet))
+	needs(HAS_NUMBER(c, code))
+	writes()
+	gives(CODEWORDS_RIGHT(code, alphabet) && (c->count != 1 || !FIFTEEN(any_next) || (CODEWORD(code, any_next) == (c->entries[0] & ~15u))))
+);
+#endif
 
 /* Returns 0 if the room isn't enough, which doesn't happen. */
-int build_table(uint16_t *table, int room, const PrefixCode *c)
+int build_table(uint16_t *table, int room, const PrefixCode *c only_proof(, uint32_t code, int alphabet))
 PROMISE(
 	needs(room >= 1 << FIRST_BITS && room <= 1 << 12 && object(table, 2 * room))
-	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c) && SIZES_RIGHT(c) && alphabet >= 1 && alphabet <= MOST_SYMBOLS && IN_ALPHABET(c, alphabet))
+	needs(HAS_NUMBER(c, code))
 	writes(bytes(table, 2 * room))
+	gives(!returned || code == NO_CODE || (CODEWORDS_RIGHT(code, alphabet) && (!FIFTEEN(any_next) || TABLE_SAYS(table, room, code, any_next))))
 	gives(!returned || TABLE_RIGHT(table, room, c))
 	gives(returned || !ONLY_FIRST_TABLE(c))
 );
 
 /* A table with only the codewords that have up to `bits` bits. The others have
  * TOO_LONG instead. There are at least 16 entries. */
-enum { TOO_LONG = 15 };
-void build_first_table(uint16_t *table, int bits, const PrefixCode *c)
+void build_first_table(uint16_t *table, int bits, const PrefixCode *c only_proof(, uint32_t code, int alphabet))
 PROMISE(
 	needs(bits >= 4 && bits <= 10 && object(table, 2 << bits))
-	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
+	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c) && SIZES_RIGHT(c) && alphabet >= 1 && alphabet <= MOST_SYMBOLS && IN_ALPHABET(c, alphabet))
+	needs(HAS_NUMBER(c, code))
 	writes(whole(table) BUILT)
+	gives(code == NO_CODE || (CODEWORDS_RIGHT(code, alphabet) && (!FIFTEEN(any_next) || FIRST_SAYS(table, bits, code, any_next))))
 	gives(FIRST_TABLE_RIGHT(table, bits, c))
 	gives(BUILT_FROM(c))
 );

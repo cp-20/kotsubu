@@ -43,4 +43,22 @@ export default [
     ["the last tile of a line is as wide as the others", picture, "add_tile", "< w ? start + (1 << g->shift) : w;", "< w ? start + (1 << g->shift) : start + (1 << g->shift);"],
     ["the simple function takes the tile to the right", picture, "read_simple", "g->across) + (x >> g->shift);", "g->across) + (x >> g->shift) + 1;"],
     ["a long copy ends in the next row", picture, "read_simple", "\t\t\ty += rows;\n", "\t\t\ty++;\n"],
+    // The codeword of each entry
+    ["a look-up with two places reads the first one twice", symbols, "join_places", "const uint32_t next = own[i >> size],", "const uint32_t next = own[i],"],
+    ["a near distance is the one before it", symbols, "join_distances", "number <= 120 ? near[number] / 4", "number <= 120 ? near[number - 1] / 4"],
+    ["the tables of the colors begin with the code for blue", symbols, "build_others", "&codes[ALPHA] only_proof(", "&codes[BLUE] only_proof("],
+    ["the next look-up begins at the same bit", symbols, "look_up_symbols", "\t\t\tLOOK(0, bits >> size_) \\\n", "\t\t\tLOOK(0, bits) \\\n"],
+    ["the next place in the cache is looked up with the same bits", symbols, "look_up_places", "\t\tnext = bits; \\\n", ""],
+    ["rare symbols are always read as green ones", symbols, "read_rare_symbol", "+ places[part], part ? COLOR_ROOM : s->green_room", "+ places[GREEN], part ? COLOR_ROOM : s->green_room"],
+    ["the other parts of a color are read from the green one on", symbols, "read_color", "(uint32_t) (l->bits >> (entry & 15)) & ((1u << wide) - 1)", "(uint32_t) l->bits & ((1u << wide) - 1)"],
+    ["blue has the code of red", symbols, "put_color", "find_entry(codes + places[i], COLOR_ROOM", "find_entry(codes + places[i == BLUE ? RED : i], COLOR_ROOM"],
+    ["the bits behind a copy are those of its extra bits", symbols, "copy_colors", "l->bits = bits >> size >> more;", "l->bits = bits >> size;"],
+    ["the codes of a group are read into each other's places", picture, "read_group_codes", "!read_prefix_code(b, &codes[i],", "!read_prefix_code(b, &codes[i ^ (i < 2)],"],
+    ["a group gets the codes of another part", picture, "build_codes", "cached_colors(p) : 0), &codes[i] only_proof(", "cached_colors(p) : 0), &codes[i == BLUE ? RED : i] only_proof("],
+    ["the simple function reads the tables of the first slot", picture, "read_simple", "(const uint16_t *) (g->tables + offset + g->loop_size)", "(const uint16_t *) (g->tables + g->loop_size)"],
+    ["a picture with one group keeps the constant parts of another", picture, "read_simple", "if (!g->tiles && p->plain)", "if (p->plain)"],
+    // What was written in the same step
+    ["the simple function changes a color right after it was written", picture, "read_simple", "\t\t\tpixels[at] = color;\n", "\t\t\tpixels[at] = color;\n\t\t\tpixels[at] ^= 1;\n"],
+    ["the simple function changes the first pixel of a copy", picture, "read_simple", "\t\t\tcopy_pixels(pixels, at, from, count only_proof(, p, distance));\n", "\t\t\tcopy_pixels(pixels, at, from, count only_proof(, p, distance));\n\t\t\tpixels[at] ^= 1;\n"],
+    ["the simple function changes a color from the cache", picture, "read_simple", "\t\t\tremember_pixels(p, at, count);\n", "\t\t\tremember_pixels(p, at, count), pixels[at] ^= symbol >= LITERALS + LENGTHS;\n"],
 ];
