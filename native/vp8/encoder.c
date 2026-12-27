@@ -108,7 +108,7 @@ static Macroblock current __attribute__((aligned(16)));
  * behind the edge. Only the first 18 pixels of a row count. */
 static struct {
 	uint32_t pixels[18][20];
-	uint8_t alpha[18][32];
+	uint8_t alpha[18][32], last[18][32];     /* the last ones are only for the outermost rows and columns: see surrounded() */
 } around __attribute__((aligned(16)));
 
 #define VP8_VARIABLES , whole(rows), whole(row_bits), whole(mode_vecs), whole(submode_cost), whole(ending_row), \
@@ -842,25 +842,44 @@ PROMISE(
 }
 
 /* A decoder gives a pixel 9 sixteenths of the color of its own group, 3 of each group beside that one, and 1 of the one across the
- * corner. So a pixel around a group can show more of its color than its own four, if these are nearly transparent. Then the color
- * comes from all 16. This can only be if none of the four has this much alpha. */
-enum { FAINT = 85 };
+ * corner. At the edges of the picture, a group is missing, and the next one counts for it. There, 3 and 1 are 4. So a pixel
+ * around a group can show more of its color than its own four, if these are nearly transparent. Then the color comes from
+ * all 16. This can only be if none of the four has this much alpha: 9 times as much is more than 4 * 255. */
+enum { FAINT = 114 };
 
-/* Which ones of eight groups is that so for? `most` has the largest alpha of their own pixels. The other alpha begins with the pixel
- * above and to the left of these. */
+/* The largest alpha of the pixels beside each of eight groups, and of those above and below. rows[i][k] has k more columns than
+ * the pixels to the left of these groups, and is for the outer or the inner two of four rows. */
 INLINE vec
-surrounded(vec most, const uint8_t *alpha, int across)
+most_beside(const vec rows[2][3])
 {
 	const vec low = SPLAT16(0xff);
-	vec outer[3], inner[3];
+	const vec beside = wasm_i16x8_max(wasm_v128_and(rows[1][0], low), wasm_u16x8_shr(rows[1][2], 8));
+	return wasm_i16x8_max(beside, wasm_i16x8_max(wasm_v128_and(rows[0][1], low), wasm_u16x8_shr(rows[0][1], 8)));
+}
+
+INLINE void
+load_around(vec rows[2][3], const uint8_t *alpha, int across)
+{
 	for (int i = 0; i < 3; i++) {
-		outer[i] = wasm_u8x16_max(wasm_v128_load(alpha + i), wasm_v128_load(alpha + 3 * across + i));
-		inner[i] = wasm_u8x16_max(wasm_v128_load(alpha + across + i), wasm_v128_load(alpha + 2 * across + i));
+		rows[0][i] = wasm_u8x16_max(wasm_v128_load(alpha + i), wasm_v128_load(alpha + 3 * across + i));
+		rows[1][i] = wasm_u8x16_max(wasm_v128_load(alpha + across + i), wasm_v128_load(alpha + 2 * across + i));
 	}
-	const vec beside = wasm_i16x8_max(wasm_v128_and(inner[0], low), wasm_u16x8_shr(inner[2], 8));
-	const vec above = wasm_i16x8_max(wasm_v128_and(outer[1], low), wasm_u16x8_shr(outer[1], 8));
-	const vec corners = wasm_i16x8_max(wasm_v128_and(outer[0], low), wasm_u16x8_shr(outer[2], 8));
-	return wasm_v128_or(wasm_i16x8_lt(wasm_i16x8_mul(most, SPLAT16(3)), wasm_i16x8_max(beside, above)), wasm_i16x8_lt(wasm_i16x8_mul(most, SPLAT16(9)), corners));
+}
+
+/* For which ones of eight groups is that so? `most` has the largest alpha of their own pixels. The other alpha begins with the pixel
+ * above and to the left of these. `last` is the same for only those pixels where a group is missing, or NULL. */
+INLINE vec
+surrounded(vec most, const uint8_t *alpha, const uint8_t *last, int across)
+{
+	vec rows[2][3];
+	load_around(rows, alpha, across);
+	const vec nine = wasm_i16x8_mul(most, SPLAT16(9)), corners = wasm_i16x8_max(wasm_v128_and(rows[0][0], SPLAT16(0xff)), wasm_u16x8_shr(rows[0][2], 8));
+	vec shown = wasm_i16x8_max(wasm_i16x8_mul(most_beside(rows), SPLAT16(3)), corners);
+	if (last) {
+		load_around(rows, last, across);
+		shown = wasm_i16x8_max(shown, wasm_i16x8_shl(most_beside(rows), 2));
+	}
+	return wasm_i16x8_lt(nine, shown);
 }
 
 /* The blocks of brightness of such a macroblock. All zeros take the mean of their quarter, or of the
@@ -967,6 +986,8 @@ PROMISE(
 )
 {
 	const int start = left ? left - 1 : 0, skipped = left ? 0 : 1, n = s->width - start < 18 - skipped ? s->width - start : 18 - skipped;
+	/* A decoder misses a group beside each pixel of the first column and row, and of the last ones if their number is even. */
+	const int end = s->width % 2 == 0 && s->width - left <= 16 ? s->width - left : 0;
 	memset(&around, 0, sizeof(around));
 	for (int i = 0; i < 18; i++)
 	COUNTS(i, 18, whole(&around))
@@ -975,6 +996,12 @@ PROMISE(
 		if (row >= 0 && row < STRIP_ROWS(s)) {
 			memcpy(around.alpha[i] + skipped, s->alpha + row * s->width + start, n & 31);
 			memcpy(around.pixels[i] + skipped, s->bgra + row * s->stride + 4 * start, 4 * (n & 31));
+			if ((row == 0 && !s->above) || (row == STRIP_ROWS(s) - 1 && !s->below && s->height % 2 == 0))
+				memcpy(around.last[i], around.alpha[i], sizeof(around.last[i]));
+			if (!left)
+				around.last[i][1] = around.alpha[i][1];
+			if (end)
+				around.last[i][end] = around.alpha[i][end];
 		}
 	}
 }
@@ -1001,11 +1028,12 @@ PROMISE(
 }
 
 /* Transparent and faint samples of the colors get into all pixels that they touch. Give them the mean of these pixels, or the
- * stronger one of both means. p and alpha begin with the pixel above and to the left of the macroblock. */
+ * stronger one of both means. p and alpha begin with the pixel above and to the left of the macroblock. `last` is like in surrounded(). */
 STEP void
-fill_means(const uint8_t *p, int stride, const uint8_t *alpha, int across, const vec most[8], vec color[8], int stronger)
+fill_means(const uint8_t *p, int stride, const uint8_t *alpha, const uint8_t *last, int across, const vec most[8], vec color[8], int stronger)
 PROMISE(
 	needs(stride >= 0 && stride <= 1 << 16 && object(p, 17 * stride + 80) && across >= 18 && across <= VP8_SIDE && object(alpha, 17 * across + 20))
+	needs(last == NULL || object(last, 17 * across + 20))
 	needs(object(most, 8 * sizeof(vec)) && object(color, 8 * sizeof(vec)))
 	writes(whole(color))
 )
@@ -1015,7 +1043,7 @@ PROMISE(
 			continue;
 		uint8_t *const out = (uint8_t *) &color[y];
 		const uint8_t *const pixels = p + 2 * y * stride, *const shown = alpha + 2 * y * across;
-		const unsigned some = wasm_i16x8_bitmask(surrounded(most[y], shown, across));
+		const unsigned some = wasm_i16x8_bitmask(surrounded(most[y], shown, last ? last + 2 * y * across : NULL, across));
 		for (int x = 0; x < 8 && some >> x; x++)
 			if (some >> x & 1) {
 				const Tints t = tints_around(pixels + 8 * x, stride, shown + 2 * x, across, stronger, &SHADES);
@@ -1040,10 +1068,10 @@ PROMISE(
 	if (!wasm_v128_any_true(faint))
 		return;
 	if (s->above && s->below && s->height == 16 && left && left + 19 <= s->width)
-		fill_means(s->bgra + (s->above - 1) * s->stride + 4 * (left - 1), s->stride, s->alpha + (s->above - 1) * s->width + left - 1, s->width, most, color, stronger);
+		fill_means(s->bgra + (s->above - 1) * s->stride + 4 * (left - 1), s->stride, s->alpha + (s->above - 1) * s->width + left - 1, NULL, s->width, most, color, stronger);
 	else {
 		copy_touching(s, left);
-		fill_means((const uint8_t *) around.pixels, sizeof(around.pixels[0]), around.alpha[0], sizeof(around.alpha[0]), most, color, stronger);
+		fill_means((const uint8_t *) around.pixels, sizeof(around.pixels[0]), around.alpha[0], around.last[0], sizeof(around.alpha[0]), most, color, stronger);
 	}
 }
 

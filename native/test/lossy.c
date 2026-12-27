@@ -118,13 +118,20 @@ most_of_group(const Source *p, int x, int y)
 	return most;
 }
 
-/* Of 4 x 4 pixels, the outer ones get 3 sixteenths of the color in the middle, or 1 at a corner, and the four inner ones get 9. Is there
- * an outer one that shows more of it than each inner one? `most` is the alpha of these. */
+/* A pixel gets 3 quarters of the colors of its own column of groups, and a quarter of the one that is nearer. At an edge, there isn't
+ * any, so it gets this quarter from its own one, too. This is how many quarters it gets from a column, and the same for rows. */
 static int
-shows_more(int k, int alpha, int most)
+quarters_of(int pixel, int group, int size)
 {
-	const int beside = k % 4 % 3 == 0, above = k / 4 % 3 == 0;
-	return (beside || above) && alpha * (beside && above ? 1 : 3) > 9 * most;
+	const int own = pixel / 2, next = pixel % 2 ? own + 1 : own - 1, there = next >= 0 && next <= (size - 1) / 2 ? next : own;
+	return 3 * (own == group) + (there == group);
+}
+
+/* Does this pixel show more of the color of a group than that one's own pixels, whose largest alpha is `most`? */
+static int
+shows_more(int w, int h, int px, int py, int x, int y, int alpha, int most)
+{
+	return (px / 2 != x || py / 2 != y) && alpha * quarters_of(px, x, w) * quarters_of(py, y, h) > 9 * most;
 }
 
 /* What libwebp adds to its brightness for each color, and the parts of blue, green and red in the luminance */
@@ -214,7 +221,7 @@ add_around(const Source *p, int x, int y, double plain[3], double light[3])
 		if (p->opaque || px < 0 || py < 0 || px >= p->w || py >= p->h)
 			continue;
 		const int alpha = alpha_at(p, px, py);
-		more |= shows_more(k, alpha, most_of_group(p, x, y));
+		more |= shows_more(p->w, p->h, px, py, x, y, alpha, most_of_group(p, x, y));
 		all += alpha;
 		for (int c = 0; c < 3; c++) {
 			const int value = channel_at(p, px, py, c);
@@ -899,7 +906,7 @@ check_touching(int count)
 					const int px = 2 * x + k % 4 - 1, py = 2 * y + k / 4 - 1;
 					if (px < 0 || py < 0 || px >= w || py >= h)
 						continue;
-					more |= shows_more(k, alpha[py * w + px], own_alpha);
+					more |= shows_more(w, h, px, py, x, y, alpha[py * w + px], own_alpha);
 					all += alpha[py * w + px];
 					for (int c = 0; c < 2; c++)
 						sums[c] += alpha[py * w + px] * pixel_color(pixels[py * w + px], c);
