@@ -113,15 +113,17 @@ with_most(int sum, int most)
 	return most * 51 / 32 > sum ? most * 51 / 32 : sum;
 }
 
-/* How much the 2 x 2 pixels of a color count. Behind the edge of the picture, the last ones go on, but not `once`: then only
- * those that there are count, unless there are none. */
+/* How much the 2 x 2 pixels of a color count. Behind the edges of the picture, the last color goes on. If only a part of these pixels
+ * is in the picture, the last ones count again, but not `once`. */
 static int
 alpha_of_group(const Source *p, int x, int y, int once)
 {
 	int sum = 0, most = 0;
+	x = smaller(x, (p->w - 1) / 2);
+	y = smaller(y, (p->h - 1) / 2);
 	for (int k = 0; k < 4; k++) {
 		const int alpha = alpha_at(p, 2 * x + k % 2, 2 * y + k / 2);
-		if (once && 2 * x < p->w && 2 * y < p->h && (2 * x + k % 2 >= p->w || 2 * y + k / 2 >= p->h))
+		if (once && (2 * x + k % 2 >= p->w || 2 * y + k / 2 >= p->h))
 			continue;
 		sum += alpha;
 		most = alpha > most ? alpha : most;
