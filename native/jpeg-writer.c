@@ -332,6 +332,49 @@ static const double DOWN[8] = { 1, 1.0195911582, 0.7653668647, 1.0814397330, 1, 
 #define ORDER_3 23, 31, 38, 45, 52, 59, 60, 53, 46, 39, 47, 54, 61, 62, 55, 63
 static const uint8_t PLACE[SQUARE] = { ORDER_0, ORDER_1, ORDER_2, ORDER_3 };
 
+/* The steps of quality 50 in the standard (T.81, tables K.1 and K.2), in rows: for brightness and
+ * for colors. We have our own, see find_steps(). These say how much a file may lose. */
+static const uint8_t STANDARD[2][SQUARE] = {
+	{
+		16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
+		14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
+		18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
+		49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+	}, {
+		17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99,
+		24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
+		99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+		99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+	},
+};
+
+/* The step of the standard for a quality, times 20 */
+static int
+standard_step(int color, int i, int quality)
+{
+	const int step = STANDARD[color][i], scaled = quality < 50 ? 1000 * step / quality : 2 * step * (100 - quality) / 5;
+	return scaled < 20 ? 20 : smaller(scaled, 20 * 255);
+}
+
+/* How much brighter or darker a square may get, times 10: 1 level, and 0.1 more for each step of
+ * the quality below 100, but at least 1.5 */
+static int
+allowance(int quality)
+{
+	return quality > 95 ? 15 : 110 - quality;
+}
+
+/* So much more than half a step of the standard may be left out, in hundredths. Then no square loses
+ * more than 1.75 allowances beyond such halves. These lines are just below the most that the worst
+ * square allows for each quality. The narrowest places are 95, 79, 4 and 3. */
+static int
+left_out(int color, int quality)
+{
+	if (color)
+		return quality < WHOLE_COLORS ? 1600 : quality < 95 ? 75 + 27 * (95 - quality) : 75;
+	return quality < 70 ? smaller(530 + 25 * (70 - quality), 1370) : 530;
+}
+
 /* Division by the steps: level = (strength * factor >> 15) * shift >> 15, both rounded.
  * The first quotient is 32768 / shift times as large as the level. Up to `none`, the
  * level is left out, and up to `weak` if no other one is near it. */
@@ -342,16 +385,18 @@ typedef struct {
 
 /* The steps are in rows, those of the division in the order of the transform. */
 static void
-prepare_division(Division *d, const uint8_t *steps)
+prepare_division(Division *d, const uint8_t *steps, int color, int quality)
 PROMISE(
-	needs(object(d, sizeof(Division)) && object(steps, SQUARE))
+	needs(object(d, sizeof(Division)) && object(steps, SQUARE) && (color == 0 || color == 1) && quality >= 1 && quality <= 100)
 	writes(*d)
 )
 {
+	const double extra = left_out(color, quality) / 100.;
 	for (int i = 0; i < SQUARE; i++)
 	COUNTS(i, SQUARE, *d)
 	{
-		const double whole = ACROSS[i / 8] * DOWN[i % 8] * steps[i % 8 * 8 + i / 8];
+		const int place = i % 8 * 8 + i / 8, step = steps[place], fine = step < 3;
+		const double whole = ACROSS[i / 8] * DOWN[i % 8] * step;
 		/* The largest factor that fits in 16 bits. The quotient is at least 24, so
 		 * the shift is at most 2048. */
 		const int more = smaller(bit_length((unsigned) (32767.5 / 32768 * whole) | 1) - 1, 14);
@@ -359,12 +404,12 @@ PROMISE(
 		d->shift[i] = (int16_t) (32768 >> more);
 		/* Fine waves need the most bits, and nobody sees them. Steps of 1 and 2 are for
 		 * pictures which should lose nothing. */
-		d->eight[i] = 8 * steps[i % 8 * 8 + i / 8];
-		const int fine = steps[i % 8 * 8 + i / 8] < 3;
-		const double least = fine ? 0.5 : 0.5 + 0.1 * (i / 8 + i % 8) / 14;
+		d->eight[i] = 8 * step;
+		const double own = 0.5 + 0.1 * (i / 8 + i % 8) / 14, may = (standard_step(color, place, quality) / 40. + extra) / step, most = may > 0.5 ? may : 0.5;
+		const double least = fine ? 0.5 : own < most ? own : most;
 		/* More than a half never becomes 0, so each level that isn't left out has a code. */
 		d->none[i] = (int16_t) (least * (1 << more));
-		d->weak[i] = (int16_t) ((fine ? least : least + 0.12) * (1 << more));
+		d->weak[i] = (int16_t) ((fine ? least : own + 0.12 < most ? own + 0.12 : most) * (1 << more));
 	}
 }
 
@@ -2662,6 +2707,10 @@ _Static_assert(BETWEEN == 20, "find_steps() divides by 100 * 100 * 20, and by 24
  * so their steps get finer. All steps of brightness are up to 5 % coarser on the way,
  * because files would be larger otherwise. The mean of a block is the first wave. With steps
  * of more than 152, below quality 5, blocks would get much brighter or darker.
+ *
+ * No step is far above that of the standard: by 5 allowances at most, and by 1.5 for colors with
+ * the full size. With larger steps, less could be left out, see left_out(). From 6.4 or 2 on, a
+ * square could lose too much even if each level is the nearest one.
  * proofs/Spec/Lossy.lean has the same formula. */
 static void
 find_steps(uint8_t *steps, int color, int quality)
@@ -2678,7 +2727,8 @@ PROMISE(
 	COUNTS(i, SQUARE, bytes(steps, SQUARE))
 	{
 		const int step = ((rough[i] * rest + fine[i] * part) * size * percent + 100000) / 200000;
-		steps[i] = step < 1 ? 1 : smaller(step, i ? 255 : 152);
+		const int most = (standard_step(!!color, i, quality) + (color && quality >= WHOLE_COLORS ? 3 : 10) * allowance(quality)) / 20;
+		steps[i] = step < 1 ? 1 : smaller(smaller(step, most), i ? 255 : 152);
 	}
 }
 
@@ -3656,7 +3706,7 @@ PROMISE(
 	w->down = (s->height + SIDE - 1) / SIDE;
 	for (int i = 0; i < 2; i++) {
 		find_steps(w->steps[i], i, s->quality);
-		prepare_division(&w->division[i], w->steps[i]);
+		prepare_division(&w->division[i], w->steps[i], i, s->quality);
 	}
 	w->behind = are_coarse(w->steps[0]);
 	place_samples(w);

@@ -13,7 +13,7 @@ block_behind(const uint8_t *samples, size_t stride, int quality, int8_t *behind)
 	uint8_t steps[SQUARE], both[SIDE * 2 * SIDE];
 	Division d;
 	find_steps(steps, 0, quality);
-	prepare_division(&d, steps);
+	prepare_division(&d, steps, 0, quality);
 	/* find_edges() reads two blocks. */
 	for (int i = 0; i < SIDE * 2 * SIDE; i++)
 		both[i] = samples[i / (2 * SIDE) * stride + i % SIDE];

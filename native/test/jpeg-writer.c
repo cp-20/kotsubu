@@ -156,25 +156,31 @@ make_plane(const JpegSettings *s, const Source *source, int component)
 	return p;
 }
 
+/* Wave k at place x */
+static double
+wave_at(int k, int x)
+{
+	static double wave[8][8];
+	if (!wave[0][0])
+		for (int i = 0; i < 64; i++)
+			wave[i / 8][i % 8] = (i / 8 ? 0.5 : sqrt(0.125)) * cos((2 * (i % 8) + 1) * (i / 8) * M_PI / 16);
+	return wave[k][x];
+}
+
 /* The strength of all 64 waves (T.81, A.3.3) */
 static void
 transform(const Plane *p, int left, int top, double *out)
 {
-	static double wave[8][8];
-	if (!wave[0][0])
-		for (int k = 0; k < 8; k++)
-			for (int x = 0; x < 8; x++)
-				wave[k][x] = (k ? 0.5 : sqrt(0.125)) * cos((2 * x + 1) * k * M_PI / 16);
 	double rows[8][8] = { 0 };
 	for (int y = 0; y < 8; y++)
 		for (int u = 0; u < 8; u++)
 			for (int x = 0; x < 8; x++)
-				rows[y][u] += (p->samples[(top + y) * p->w + left + x] - 128) * wave[u][x];
+				rows[y][u] += (p->samples[(top + y) * p->w + left + x] - 128) * wave_at(u, x);
 	for (int v = 0; v < 8; v++)
 		for (int u = 0; u < 8; u++) {
 			out[8 * v + u] = 0;
 			for (int y = 0; y < 8; y++)
-				out[8 * v + u] += rows[y][u] * wave[v][y];
+				out[8 * v + u] += rows[y][u] * wave_at(v, y);
 		}
 }
 
@@ -200,6 +206,21 @@ hear(j_common_ptr c, int level)
 {
 	if (level < 0)
 		give_up(c);
+}
+
+/* How much brighter or darker a square may get: 1 level, and 0.1 more for each step of the quality below 100, but at least 1.5 */
+static double
+allowance(int quality)
+{
+	return fmax(1.5, 1 + (100 - quality) / 10.);
+}
+
+/* The steps of the standard (T.81, tables K.1 and K.2) for a quality. They aren't rounded. */
+static uint16_t standard[2][64];
+static double
+standard_step(int color, int k, int quality)
+{
+	return fmin(255, fmax(1, standard[color][k] * (quality < 50 ? 50. / quality : 2 - quality / 50.)));
 }
 
 /* Our tables with libjpeg's meaning of a quality. proofs/Spec/Lossy.lean has the same ones. */
@@ -238,26 +259,62 @@ usual_steps(int quality, uint16_t steps[2][64])
 	c.in_color_space = JCS_RGB;
 	c.input_components = 3;
 	jpeg_set_defaults(&c);
+	jpeg_set_linear_quality(&c, 100, TRUE);
 	for (int i = 0; i < 2; i++) {
+		memcpy(standard[i], c.quant_tbl_ptrs[i]->quantval, sizeof(standard[i]));
 		/* Brightness goes over from one table to the other between 70 and 90. */
 		const double part = quality >= 90 ? 1 : i || quality <= 70 ? 0 : (quality - 70) / 20.;
 		const double coarser = 1 + rint(100 / 3. * part * part * (1 - part)) / 100;
 		unsigned table[64];
 		for (int k = 0; k < 64; k++)
 			table[k] = (unsigned) floor(((1 - part) * TABLES[0][i][k] + part * TABLES[1][i][k]) * coarser * jpeg_quality_scaling(quality) / 100 + 0.5 + 1e-9);
+		/* None is far above that of the standard, which are libjpeg's own. */
 		table[0] = smaller(table[0], 152);
+		for (int k = 0; k < 64; k++)
+			table[k] = smaller(table[k], (int) floor(standard_step(i, k, quality) + (i && quality >= 90 ? 1.5 : 5) * allowance(quality) + 1e-9));
 		jpeg_add_quant_table(&c, i, table, 100, TRUE);
 		memcpy(steps[i], c.quant_tbl_ptrs[i]->quantval, 64 * sizeof(uint16_t));
 	}
 	jpeg_destroy_compress(&c);
 }
 
+/* Planes whose waves are nearly all halfway between two levels, or just small enough to be left out. No square loses more. */
+static Source
+draw_losing(const JpegSettings *s)
+{
+	int stride, rows;
+	uint16_t steps[2][64];
+	usual_steps(s->quality, steps);
+	const size_t size = find_plane(s, 3, &stride, &rows);
+	uint8_t *const planes = malloc(size);
+	for (int c = 0; c < 3; c++) {
+		uint8_t *const plane = planes + find_plane(s, c, &stride, &rows);
+		for (int y = 0; y < rows; y += 8)
+			for (int x = 0; x < stride; x += 8) {
+				double strengths[64];
+				const int kind = some(4);
+				for (int k = 0; k < 64; k++) {
+					const double part = kind == 0 ? 0.49 : (kind == 1 ? 0.49 : kind == 2 || some(4) ? 0.49 + 0.1 * (k / 8 + k % 8) / 14 : 0.61 + 0.1 * (k / 8 + k % 8) / 14);
+					strengths[k] = (some(2) ? 1 : -1) * steps[c > 0][k] * (k && kind != 1 ? part : part + some(2));
+				}
+				for (int i = 0; i < 64; i++) {
+					double value = 128;
+					for (int k = 0; k < 64; k++)
+						value += strengths[k] * wave_at(k % 8, i % 8) * wave_at(k / 8, i / 8);
+					plane[(y + i / 8) * stride + x + i % 8] = lround(fmin(255, fmax(0, value)));
+				}
+			}
+	}
+	return (Source) { size, planes, 1 };
+}
+
 /* White and black samples can go behind these. Which values did the writer take? See jpeg-behind.h. */
 void jpeg_behind(const uint8_t *samples, int quality, int8_t *behind);
 static long pushed_blocks, dropped_levels;
+static double most_lost;
 
-/* The strengths for which the levels of this block stand */
-static void
+/* The strengths for which the levels of this block stand. Returns whether samples went behind white or black. */
+static int
 wanted_strengths(const Plane *p, int left, int top, int bright, int quality, double *out)
 {
 	transform(p, left, top, out);
@@ -269,7 +326,7 @@ wanted_strengths(const Plane *p, int left, int top, int bright, int quality, dou
 		edges += samples[i] == 0 || samples[i] == 255;
 	}
 	if (!bright || !edges)
-		return;
+		return 0;
 	jpeg_behind(samples, quality, behind);
 	int other[64], any = 0;
 	for (int i = 0; i < 64; i++) {
@@ -280,6 +337,21 @@ wanted_strengths(const Plane *p, int left, int top, int bright, int quality, dou
 	}
 	pushed_blocks += any != 0;
 	transform(&(Plane) { 8, 8, other }, 0, 0, out);
+	return any != 0;
+}
+
+/* A wave may lose half a step of the standard, but not more than it has. What do the waves of this square lose beyond that? The root of
+ * the mean square, as a part of the limit. That is 1.75 allowances, less 1.54: a decoder rounds by up to 0.5, and samples are up to
+ * 0.52 from the exact ones, which counts for the picture and for the error. */
+static double
+lost_too_much(const double *exact, const int16_t *levels, const uint16_t *steps, int color, int quality)
+{
+	double sum = 0;
+	for (int k = 0; k < 64; k++) {
+		const double may = k ? fmin(fabs(exact[k]), standard_step(color, k, quality) / 2) : 0;
+		sum += pow(fmax(0, fabs(levels[k] * steps[k] - exact[k]) - may), 2);
+	}
+	return sqrt(sum / 64) / (1.75 * allowance(quality) - 1.54);
 }
 
 static const char *
@@ -292,7 +364,12 @@ check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i,
 		const JBLOCKROW row = c->mem->access_virt_barray((j_common_ptr) c, array, y, 1, FALSE)[0];
 		for (int x = 0; x < (int) info->width_in_blocks; x++) {
 			double exact[64];
-			wanted_strengths(p, 8 * x, 8 * y, !i, quality, exact);
+			if (!wanted_strengths(p, 8 * x, 8 * y, !i, quality, exact)) {
+				const double lost = lost_too_much(exact, row[x], steps, !!i, quality);
+				most_lost = fmax(most_lost, lost);
+				if (lost > 1)
+					return "waves that lost too much";
+			}
 			for (int k = 0; k < 64; k++) {
 				const double off = fabs(exact[k] - row[x][k] * steps[k]) - steps[k] / 2.;
 				/* Weak levels can be left out, but not the mean, and nothing with steps of 1 and 2. */
@@ -575,6 +652,10 @@ main(int argc, char **argv)
 	}
 	for (int quality = 60; quality < 100; quality += 5)
 		check(&(JpegSettings) { .width = 400, .height = 300, .quality = quality, .progressive = 1 }, RED, draw(400, 300, RED, 1));
+	for (int quality = 1; quality <= 100; quality++) {
+		const JpegSettings s = { .width = 128, .height = 128, .quality = quality };
+		check(&s, NOISE, draw_losing(&s));
+	}
 	/* More than 2^16 tokens of a kind */
 	for (int progressive = 0; progressive < 2; progressive++)
 		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));
@@ -600,7 +681,8 @@ main(int argc, char **argv)
 	printf("%ld pictures with %ld levels of more than 7 bits. Samples are up to %.3f from the exact ones, and colors with half the size %.3f.\n",
 		pictures, large_levels, samples[0].most, samples[1].most);
 	printf("Strengths are up to half a step + %.4f from the level, and + %.4f from quality 90 on.\n", strengths[0].most, strengths[1].most);
-	printf("%ld levels are left out, and %ld blocks have samples behind white or black.\n", dropped_levels, pushed_blocks);
+	printf("%ld levels are left out, and %ld blocks have samples behind white or black. The others lose up to %.3f of what they may.\n", dropped_levels, pushed_blocks,
+		most_lost);
 	printf("%ld scans have one code for the means of brightness and colors, %ld one for the other levels, and %ld one from an earlier scan.\n",
 		shared_means, shared_others, kept_codes);
 	if (count >= 1000 && (!shared_means || !shared_others || !kept_codes))

@@ -196,18 +196,42 @@ def wholeColorTable : Array Nat := #[
   64, 75, 84, 94, 106, 125, 146, 176, 78, 81, 101, 110, 125, 142, 167, 198,
   96, 94, 123, 132, 146, 167, 193, 205, 118, 111, 149, 160, 176, 198, 205, 205]
 
+/-- The steps of quality 50 in the standard (T.81, tables K.1 and K.2) -/
+def standardTable (color : Bool) : Array Nat := if color then #[
+  17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99,
+  24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
+  99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+  99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99] else #[
+  16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
+  14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
+  18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92,
+  49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99]
+
+/-- Those for another quality, between 1 and 255. They aren't rounded. -/
+def standardSteps (quality : Nat) (color : Bool) : Array Rat :=
+  let times : Rat := if quality < 50 then 50 / quality else 2 - (quality : Rat) / 50
+  (standardTable color).map fun (step : Nat) => max 1 (min 255 (step * times))
+
+/-- How much brighter or darker a square may get: 1 level, and 0.1 more for each step of the quality
+    below 100, but at least 1.5 -/
+def allowance (quality : Nat) : Rat := max (3 / 2) (1 + (100 - quality) / 10)
+
 /-- The steps for a quality: these tables times 50 / quality, or 2 - quality / 50 from 50 on. This is
     libjpeg's rule. The higher the quality, the better people see the short waves of brightness. So from
     70 to 90 its table goes over to the finer one, in equal parts. Files would get larger by that, so
     the steps are also up to 5 % coarser on the way there. The first step is that of the mean, and at
-    most 152: with half of it, a square gets 9.5 levels brighter or darker, and quality 4 allows 10.6. -/
+    most 152: with half of it, a square gets 9.5 levels brighter or darker, and quality 4 allows 10.6.
+    None is far above that of the standard: by 5 allowances at most, and by 1.5 for colors of the full
+    size. So a square doesn't lose too much, even if each wave is off by half a step. -/
 def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
   let percent := if quality < 50 then 5000 / quality else 200 - 2 * quality
   let (rough, fine) := if color then (colorTable, wholeColorTable) else (brightnessTable, fineBrightnessTable)
   let part := if quality ≥ 90 then 20 else if color then 0 else quality - 70
   let size := 100 + (part ^ 2 * (20 - part) + 120) / 240
-  (rough.zip fine).mapIdx fun wave (rough, fine) =>
-    max 1 (min (if wave = 0 then 152 else 255) (((rough * (20 - part) + fine * part) * size * percent + 100000) / 200000))
+  let above := (if color && quality ≥ 90 then 3 / 2 else 5) * allowance quality
+  ((rough.zip fine).zip (standardSteps quality color)).mapIdx fun wave ((rough, fine), standard) =>
+    let most := min (standard + above).floor.toNat (if wave = 0 then 152 else 255)
+    max 1 (min most (((rough * (20 - part) + fine * part) * size * percent + 100000) / 200000))
 
 /-- The nearest level is at most half of a step away. A lonely small level needs many bits and is
     hardly seen, so it may be left out: then the strength is up to 3 / 4 of a step from 0. That is
