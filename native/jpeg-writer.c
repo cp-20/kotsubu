@@ -37,6 +37,9 @@ enum { MOST_BLOCKS = 3 * MOST_SIDE / SIDE };
 #define MEANS(b) object((b)->means, 2 * ((b)->count + 8))
 #define LARGE_ONES(b) object((b)->large, 2 * SQUARE * ((b)->count + CHUNK))
 
+/* All of a member, for writes() */
+#define ALL(member) bytes(member, sizeof(member))
+
 /* Load a vector here, and not earlier. LLVM would load all constants and tables
  * at the start of a loop, and V8 would put them on the stack. */
 INLINE vec
@@ -403,8 +406,7 @@ PROMISE(
 	 * because the waves of the picture differ by it, too. A decoder rounds by up to 0.5, and
 	 * strengths are precise to 0.3. The first wave is 8 times the mean. */
 	const double least = 0.175 * allowance(quality) - 2 * 0.52 - 0.5 - 0.3;
-	d->mean = (int) (128 * (0.1 * allowance(quality) - 0.52 - 0.5 - 0.3 / 8));
-	d->rest = (int) (256 * SQUARE * least * least);
+	const int mean = (int) (128 * (0.1 * allowance(quality) - 0.52 - 0.5 - 0.3 / 8)), rest = (int) (256 * SQUARE * least * least);
 	const double extra = left_out(color, quality) / 100.;
 	for (int i = 0; i < SQUARE; i++)
 	COUNTS(i, SQUARE, *d)
@@ -430,6 +432,8 @@ PROMISE(
 		d->scale[i] = (int16_t) (16 * 32768 * step / whole + 0.5);
 		d->half[i] = (int16_t) (i ? 2 * standard / 5 : 0);
 	}
+	d->mean = mean;
+	d->rest = rest;
 }
 
 /* Eight waves down for all columns. Samples are from 0 to 255 here, and x[0]
@@ -822,12 +826,12 @@ waves_back(vec *v)
 	}
 }
 
-/* The sum of four numbers with 32 bits */
+/* The sum of four numbers with 32 bits. All of our sums fit, but the proof of the memory doesn't know that. */
 INLINE int
 sum_of(vec v)
 {
 	v = wasm_i32x4_add(v, wasm_i64x2_shuffle(v, v, 1, 0));
-	return wasm_i32x4_extract_lane(v, 0) + wasm_i32x4_extract_lane(v, 1);
+	return (int) ((uint32_t) wasm_i32x4_extract_lane(v, 0) + (uint32_t) wasm_i32x4_extract_lane(v, 1));
 }
 
 /* How far white and black samples go behind these if they become what the first levels stand
@@ -903,7 +907,7 @@ add_squares(vec sum, vec v)
 /* Does a square with these levels neither get too bright or dark, nor lose too much? A decoder shows
  * 255 for each larger value, so any of these may take the place of a white sample, and it's the
  * same for black. So a square is right if some values that look the same are near enough. */
-/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 square_stays.0:9 square_stays.2:9 square_stays.3:9 square_stays.4:9 values_of.0:3 values_of.1:5 values_of.2:9 to_bytes.0:5 store_levels.0:5 */
+/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 square_stays.0:9 square_stays.2:9 square_stays.3:9 square_stays.4:9 values_of.0:5 values_of.1:3 values_of.2:9 to_bytes.0:5 store_levels.0:5 */
 STEP int
 square_stays(const vec *x, const vec *kept, const vec *strengths, const Division *d)
 PROMISE(
@@ -1353,8 +1357,6 @@ typedef struct {
 } List;
 #define LIST(l) (object(l, sizeof(List)) && (l)->count >= 0 && (l)->count <= ENTRIES && \
 	(l)->own_count >= 0 && (l)->own_count <= (l)->count && (l)->end_count >= 0 && (l)->end_count <= CHUNK)
-/* All of a member, for writes() */
-#define ALL(member) bytes(member, sizeof(member))
 /* A run before and after some more blocks */
 #define RUN(run) ((run) >= 0 && (run) <= MOST_RUN - CHUNK)
 #define LONGER_RUN(run) ((run) >= 0 && (run) <= MOST_RUN)
@@ -2940,7 +2942,7 @@ static int
 write_header(Output *out, const JpegSettings *set, const uint8_t steps[2][SQUARE], int progressive, int gray)
 PROMISE(
 	needs(object(out, sizeof(Output)) && object(set, sizeof(JpegSettings)) && JPEG_SETTINGS(set) && object(steps, 2 * SQUARE))
-	needs(set->profile_size == 0 || object(set->profile, set->profile_size))
+	needs((gray == 0 || gray == 1) && (set->profile_size == 0 || object(set->profile, set->profile_size)))
 	writes(*out, heap)
 )
 {
@@ -3042,7 +3044,7 @@ plan_of(int script, int scan)
 PROMISE(
 	needs(script >= 0 && script < SCRIPTS && scan >= 0 && scan < MOST_SCANS)
 	writes()
-	gives(PLAN(&returned))
+	gives(PLAN(&returned) && (scan > 0 || returned.type == MEANS || returned.type == EVERYTHING))
 )
 {
 	return PLANS[script][scan];
@@ -3625,12 +3627,18 @@ PROMISE(
 /* The tokens for the means of n blocks from the first one on, in a file with brightness only. There is room for 7 more. */
 static int
 gray_means(const Writer *w, Scan *s, int first, int n)
+PROMISE(
+	needs(WRITER(w) && n >= 1 && n <= 1024 && first >= 0 && first <= w->blocks.count - n)
+	needs(BUFFERS(w) && object(s, sizeof(Scan)))
+	writes(ALL(s->before), whole(w->tokens))
+	gives(returned == n)
+)
 {
 	const MeanTables k = MEAN_TABLES;
 	const int16_t *const means = w->blocks.means + first;
 	vec last = wasm_i16x8_splat(s->before[0]);
 	for (int i = 0; i < n; i += 8)
-	LOOP(writes(i, last, whole(w->tokens)) keeps(i >= 0 && i <= n + 7) lessens(n + 8 - i))
+	LOOP(writes(i, last, whole(w->tokens)) keeps(i >= 0 && i % 8 == 0 && i <= n + 7) lessens(n + 7 - i))
 	{
 		const vec now = wasm_v128_load(means + i);
 		wasm_v128_store(w->tokens + i, mean_kinds(wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 14)), &k));
@@ -3643,42 +3651,63 @@ gray_means(const Writer *w, Scan *s, int first, int n)
 /* The same with all of their levels */
 static int
 gray_levels(const Writer *w, Scan *s, int first, int n)
+PROMISE(
+	needs(WRITER(w) && n >= 1 && n <= 30 && first >= 0 && first <= w->blocks.count - n)
+	needs(BUFFERS(w) && object(s, sizeof(Scan)))
+	writes(ALL(s->before), whole(w->tokens))
+	gives(returned >= 0 && returned <= 2 * TOKENS)
+)
 {
-	uint16_t *t = w->tokens;
-	for (int i = first; i < first + n; i++)
-	LOOP(writes(i, t, s->before[0], whole(w->tokens)) keeps(i >= first && i <= first + n) lessens(first + n - i))
+	uint16_t *const t = w->tokens;
+	int count = 0;
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i, count, ALL(s->before), whole(t))
+		keeps(i >= 0 && i <= n && count >= 0 && count <= (MOST_TOKENS + 2) * i)
+		lessens(n - i)
+	)
 	{
-		const int mean = w->blocks.means[i];
-		t = put_level(t, MEAN, 4, mean - s->before[0], LESS_PLAIN);
-		t += put_levels(t, &w->blocks, i, 0);
+		const int mean = w->blocks.means[first + i], change = mean - (int16_t) s->before[0];
 		s->before[0] = mean;
+		count += (int) (put_level(t + count, MEAN, 4, change, LESS_PLAIN) - (t + count));
+		count += put_levels(t + count, &w->blocks, first + i, 0);
 	}
-	return (int) (t - w->tokens);
+	return count;
 }
 
-/* The scan of means or of everything in a file with brightness only, whose blocks come row by row */
+/* A row of blocks from this one on, for a scan of means or of everything in a file with brightness only */
+static int
+scan_gray_blocks(const Writer *w, Scan *s, const Plan *p, int first, const Goal *g)
+SCANS(w, s, p, g, LONGER_RUN(s->run) && (p->type == MEANS || p->type == EVERYTHING) && first >= 0 && first <= w->blocks.count - w->across)
+{
+	/* The tokens of this many blocks fit into w->tokens. */
+	const int chunk = p->type == MEANS ? 1024 : 30;
+	for (int at = 0; at < w->across; at += chunk)
+	LOOP(
+		writes(at, SCAN_STATE(w, s), GOAL_STATE(g))
+		keeps(at >= 0 && at <= w->across + chunk - 1 && LONGER_RUN(s->run) && GOAL_STAYS(g))
+		lessens(w->across + chunk - at)
+	)
+	{
+		const int n = smaller(w->across - at, chunk);
+		const int count = p->type == MEANS ? gray_means(w, s, first + at, n) : gray_levels(w, s, first + at, n);
+		if (!use_tokens(s, p->type, w->tokens, count, g))
+			return 0;
+	}
+	return 1;
+}
+
+/* Such a scan for a row of MCUs. Its blocks come row by row. */
 /* Proof: unwind scan_gray.0:3 */
 static int
 scan_gray(const Writer *w, Scan *s, const Plan *p, int row, const Goal *g)
 SCANS(w, s, p, g, (p->type == MEANS || p->type == EVERYTHING) && row >= 0 && row <= w->rows)
 {
-	/* The tokens of this many blocks fit into w->tokens. */
-	const int chunk = p->type == MEANS ? 1024 : 30, down = row < w->rows ? rows_in(w, row) : 0;
-	for (int y = 0; y < down; y++) {
-		const int first = y ? 2 * w->mcus : 0;
-		for (int at = 0; at < w->across; at += chunk)
-		LOOP(
-			writes(at, SCAN_STATE(w, s), GOAL_STATE(g))
-			keeps(at >= 0 && at <= w->across + chunk - 1 && GOAL_STAYS(g))
-			lessens(w->across + chunk - at)
-		)
-		{
-			const int n = smaller(w->across - at, chunk);
-			const int count = p->type == MEANS ? gray_means(w, s, first + at, n) : gray_levels(w, s, first + at, n);
-			if (!use_tokens(s, p->type, w->tokens, count, g))
-				return 0;
-		}
-	}
+	const int down = row < w->rows ? rows_in(w, row) : 0;
+	s->run = 0;
+	for (int y = 0; y < down; y++)
+		if (!scan_gray_blocks(w, s, p, y ? 2 * w->mcus : 0, g))
+			return 0;
 	return 1;
 }
 
@@ -3972,6 +4001,11 @@ PROMISE(
  * treat gray files in another way. So has one with a profile, which is for the colors of the source. */
 static int
 is_gray_smaller(const Writer *w)
+PROMISE(
+	needs(WRITER(w) && SCAN_BUFFER(w))
+	writes()
+	gives(returned == 0 || returned == 1)
+)
 {
 	if (w->scan[GRAY].colored)
 		return 0;
@@ -3982,6 +4016,11 @@ is_gray_smaller(const Writer *w)
 	/* The steps of the colors, their places in the frame and in this scan, and their own scans */
 	int less = SQUARE + 1 + 6 + 4;
 	for (int i = 0; i < SCANS_OF[w->script]; i++)
+	LOOP(
+		writes(i, less)
+		keeps(i >= 0 && i <= SCANS_OF[w->script] && less >= 0 && less <= SQUARE + 11 + 11 * i)
+		lessens(SCANS_OF[w->script] - i)
+	)
 		less += plan_of(w->script, i).component ? 11 : 0;
 	/* A byte 255 takes two (T.81, B.1.1.5), and nobody knows yet how many there are: about one in 256. */
 	const uint64_t size = size_of(&one, w->scan[GRAY].counts);
