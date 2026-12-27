@@ -9,15 +9,14 @@ together, what each one covers, and where a mistake could still hide.
 
 A definition of a format reads a file bit by bit, and keeps lists of what it finds.
 Our readers take many bits at once, look them up in tables, and write into buffers.
-No prover can compare these two directly. So most readers have a small program in
-between, which does one thing after the other, but with places in memory like the
-reader.
+We compare them through a smaller program in between, which does one thing after the
+other, but with places in memory like the reader.
 
 | Step | Tool | Where |
 | --- | --- | --- |
 | The program gives what the definition says | Lean | [Spec/](../native/proofs/Spec/) |
 | The program in C is the one in Lean | [lean.mjs](../native/proofs/memory/lean.mjs) translates it, and Lean compares both | `*Same.lean` and `*Followed.lean` in [Spec/](../native/proofs/Spec/) |
-| The reader always has the same numbers as the program in C | CBMC | [native/proofs/memory/](../native/proofs/memory/), next to the promises of the functions |
+| The reader has the same numbers as the program in C, at each step that we compare | CBMC | [native/proofs/memory/](../native/proofs/memory/), next to the promises of the functions |
 | The compiled functions with SIMD give what a formula says | z3 | [formulas.mjs](../native/test/formulas.mjs) |
 
 CBMC follows one byte, one pixel or one entry of a table, which can be any. So what
@@ -41,6 +40,22 @@ to read these files:
 | [contracts.h](../native/contracts.h) | The words for the promises of C functions |
 | [formulas.mjs](../native/test/formulas.mjs) | What the functions with SIMD have to compute |
 | [never.mjs](../native/test/never.mjs) | Ways through their code that no proof goes, and why |
+
+## Where an error keeps the contract
+
+[`always`](../native/proofs/Spec/Contract.lean) says for which valid files only a right
+result keeps the contract. They have to pass
+[`Job.sure`](../native/proofs/Spec/Limits.lean). For all others, `LIMIT_EXCEEDED` keeps
+it, too:
+
+- Files and results above the [guaranteed limits](api.md#resource-bounds).
+- All TIFF, AVIF, HEIC and SVG files. The limits for the first three depend on how a file
+  is made, and the contract has no definition of that. For TIFF, there is still [a plan of
+  the memory](correctness.md#memory). An SVG file can need any amount.
+- Animations whose file could have more than 12 MiB in the worst case. This counts each
+  frame as a whole picture that doesn't get smaller, with 4 bytes for each pixel and 128
+  more in WebP. So four frames with 1024 × 1024 pixels are too many, even if their file
+  would be tiny.
 
 ## Readers
 
@@ -87,6 +102,9 @@ coefficients in JPEG files, and levels in WebP files.
   [`from_stream`](../native/proofs/Spec/PngInflated.lean)). CBMC proves that each
   call of `zlib_read()` gets the next part or the same one again, and that the window
   has the last 32 KiB.
+- **Color profiles.** Once the reader looks at a profile, it has the bytes of the stream,
+  and decides as the definition does whether the profile counts
+  ([`profile_kept`](../native/proofs/Spec/PngProfileSame.lean)).
 - **Rows.** [`complete`](../native/proofs/Spec/PngSame.lean): when the reader says
   that it has all rows, each pixel was made once, from the right filter, bytes and
   row above. The reader never waits for data that it has
@@ -163,6 +181,11 @@ These proofs are about baseline scans with 8 bits.
   their arguments: `lossy_small`, `lossy_small_block`, `lossy_drawn`, `lossy_placed`.
   CBMC looks at the arguments in [samples.c](../native/vp8/samples.c). If the filter is
   on, inner edges are smoothed in a macroblock with small predictions or with levels.
+- **Samples around a macroblock.** [vp8-samples.h](../native/proofs/memory/vp8-samples.h)
+  says which ones a prediction gets. Lean compares this with the definition
+  ([`sides_followed`](../native/proofs/Spec/Vp8DrawnAround.lean)), and the places in
+  memory, too ([`place_right`](../native/proofs/Spec/Vp8DrawnAround.lean)), also after
+  rows have moved ([`kept_right`](../native/proofs/Spec/Vp8DrawnAround.lean)).
 - **Open:**
   - That each macroblock of a row is put into the picture exactly once.
   - That the steps of a macroblock are those of its own segment, where it's passed on
@@ -226,6 +249,8 @@ No tool compares the statements of two provers. These links need a reader:
 [prove.mjs](../native/test/prove.mjs) executes a compiled function with unknown
 samples, and z3 compares each result with its formula. Each proof has a few sizes and
 settings. Together, those of a function have to go each way at each branch.
+[never.mjs](../native/test/never.mjs) has the exceptions, with a reason for each: ways that
+nothing can go, and ways that only tests look at.
 
 | Format | What is proven | Largest error |
 | --- | --- | --- |
@@ -236,7 +261,9 @@ settings. Together, those of a function have to go each way at each branch.
 | GIF | Drawing above a picture, and restoring what was there | None |
 | Resizing | Averages of areas and of 2 × 2 pixels, and sums with weights. The weights themselves are only tested | Opaque pixels, in the sizes that we looked at: 0.5001. One size, 509 rows for 8, has 1.85 |
 
-An error is the distance to the exact number, in levels of 255.
+An error is the distance to the exact number, in levels of 255. If a definition has cosines
+or other real numbers, [reals.mjs](../native/test/reals.mjs) proves how far away a result can
+be.
 
 [definitions.mjs](../native/test/definitions.mjs) compares some formulas with the
 definitions in Lean: predictions, transforms, smoothing, edges and neighbours of lossy
@@ -297,8 +324,10 @@ A writer collects values in a word of 64 bits, and moves complete bytes from the
 the file. If a value had a bit above its length, it would change the next one.
 
 - Lean: [`Buffer.groups_bits`](../native/proofs/Spec/WriterBatch.lean) says that the file
-  has the bits of all values in their order, wherever bytes are moved, if no value has
-  such a bit.
+  and the word together have the bits of all values in their order, wherever bytes are
+  moved, if no value has such a bit. [`Calls.finish`](../native/proofs/Spec/WriterBatch.lean)
+  is about the finished file. It needs valid tables, and exactly the values of the
+  definition.
 - CBMC proves that in the writers for DEFLATE and lossless WebP, no value has such a bit,
   and that there is room for it ([clean.h](../native/proofs/memory/clean.h)).
 - DEFLATE has fast ways for four literals, up to three, pairs of them, and a match. CBMC
@@ -315,9 +344,10 @@ the file. If a value had a bit above its length, it would change the next one.
   - A copy of 258 bytes needs a symbol of its own in DEFLATE. No proof asks for it.
   - A block of DEFLATE data could lack some of its literals.
 
-Tests check the open points whenever a value is added: `native/test/run.sh` stops at each
-value with a bit above its length, and [writers.mjs](../native/test/readers/writers.mjs)
-compares tables, streams and some calls with Lean.
+Only tests look at the open points. `native/test/run.sh` stops when a writer adds a value
+with a bit above its length. It can't notice a value that is missing.
+[writers.mjs](../native/test/readers/writers.mjs) compares some tables, streams and calls
+with Lean.
 
 ### If you add a value to a file
 

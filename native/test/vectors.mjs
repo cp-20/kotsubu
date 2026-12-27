@@ -117,11 +117,11 @@ const choices = [
   ['Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`.', {
     'vp8/encoder.c': 'next_score cost_of modes_to_try cost_of_large',
   }],
-  ['Whether a lossless or a lossy file is smaller. `encode_webp` writes one of them.', {
+  ['An estimate of which encoding to try. Tests cover both encoders.', {
     'webp-choice.c': 'weights sum_of_four code_bits is_like_left survey_row level_bits square_bits fill_square square_seen part light red_or_blue '
       + 'green light_bits place_bits places_bits guess_lossy',
   }],
-  ['Whether a frame may be smaller without losses. It is stored in both ways then, and there are proofs for each of them.', {
+  ['An estimate of whether to try a frame without losses, too. Tests cover both encoders.', {
     'webp.c': 'unlike edges_of row_work',
   }],
 ];
@@ -340,7 +340,8 @@ The checks fail when a new function is in none of these groups.
 
 The proofs execute the compiled code with unknown samples. They show that each
 result equals a formula, or is as close to it as the formula says. This is true for
-all values of the samples, in the few sizes and settings that each proof looks at.
+all samples that the formula allows, in the few sizes and settings that each proof
+looks at.
 Whether a formula is the right one for the format has to be checked by reading.
 
 Each proof has the name of its formula in

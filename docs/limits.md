@@ -113,8 +113,8 @@ we know:
 
 **Little can be skipped.** To get the [right result](correctness.md#a-correct-result),
 a program has to look at each part of a file that can change it. That is nearly
-everything, but not all: Kotsubu leaves out the scans of a progressive JPEG file and
-the frequencies that the requested size doesn't need.
+everything, but not all: Kotsubu can leave out scans of a progressive JPEG file and
+frequencies that the requested size doesn't need.
 
 **Codes come one after another.** Where a code starts is only known when the one
 before it has been read. In a lossy WebP file, even the meaning of the next bit

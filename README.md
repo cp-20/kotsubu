@@ -44,7 +44,7 @@ for SVG files.
 | Function | Use it when | Result |
 | --- | --- | --- |
 | `convert(input, options)` | You need a specific format and bounds. | A new file in this format, even if it is larger than the source, or an error. |
-| `optimize(input, options)` | You want to minimize transferred bytes. | The smallest of the original, a new encoding and, for SVG, a compact vector. The original wins ties. |
+| `optimize(input, options)` | You want to minimize transferred bytes. | The smallest of the original, a new encoding and, for SVG, a compact vector. The original wins ties. An SVG with scripts never comes back as it is. |
 | `metadata(input, bounds)` | You need source and fitted dimensions. | Dimensions and frame count. This takes as long as a conversion to a tiny picture. |
 
 ```js
@@ -117,15 +117,16 @@ for error codes, format details, stream behavior and resource limits.
 
 Images from strangers can be rare, very large or broken. Kotsubu is made for that:
 
-- Every valid file up to the [documented sizes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds)
-  should convert, for example a JPEG photo with 50 million pixels to a thumbnail. If one
-  doesn't, please [tell us](https://github.com/cp-20/kotsubu/issues).
-- A damaged file gives an error, or a picture that can look wrong. It can't make our C
-  code read or write outside of its memory.
+- Every valid file within the [guaranteed limits](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds)
+  of the conversion should convert, for example a JPEG photo with 50 million pixels to a
+  thumbnail. If one doesn't, please [tell us](https://github.com/cp-20/kotsubu/issues).
+- A damaged file gives an error, or a picture that can look wrong. Our C code still
+  doesn't read or write outside of its memory.
 
-Computers check proofs for the second point, for the memory that a conversion needs, and
-for many steps of our readers. No proof covers a whole conversion, and there is none for
-the libraries that read and write AVIF and HEIC. [Read what is proven, and what is only
+Computers check proofs of the C code for the second point, for the memory that a
+conversion needs, and for many steps of our readers. No proof covers a whole
+conversion, and there is none for the libraries that read and write AVIF and HEIC.
+[Read what is proven, and what is only
 tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
 ## Performance

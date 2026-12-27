@@ -5,25 +5,25 @@
 Kotsubu reads and writes most formats with its own code, in C and WebAssembly.
 This page tells what you can expect from it, and what that is based on.
 
-- **A valid image** of a supported kind should convert to a right picture, if it
-  stays within the [limits](api.md#resource-bounds). If one doesn't, we count
-  that as a fault. No proof covers a whole conversion. Proofs cover many of its
-  steps, and tests compare whole conversions with other programs and with [a
-  definition of right results](#a-correct-result).
-- **A damaged image** gives an error, or any picture. It can't make our C code
-  read or write outside of its memory, or run forever: that is
-  [proven](#memory-safety). That nothing of an earlier image gets into the
-  result is tested.
-- **AVIF and HEIC** are different. Libraries of other projects read and write
-  them, in modules with their own memory. For them, there are only tests.
+- **A valid image** should give a right picture with `convert`, for all [supported
+  conversions](api.md#formats) within the [guaranteed
+  limits](api.md#resource-bounds). Larger images may work. No proof covers a whole
+  conversion. Proofs cover many of its steps, and tests compare whole conversions
+  with [a definition of right results](#a-correct-result).
+- **A damaged image** gives an error, or a picture that can be wrong. Our C code
+  stays within its memory, and its loops end. That is
+  [proven](#memory-safety), if we can trust the things below. A file can still
+  take longer than a Worker allows.
+- **AVIF and HEIC** are different. Libraries of other projects read both and write
+  AVIF. For them, there are only tests.
 
 | Question | Proven | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 449 of the 666 functions with SIMD | Whole conversions, and nearly everything about TIFF and SVG files |
-| [Can a file do harm?](#memory-safety) | The C code stays within its memory, and each loop ends | The compiled module, and that no earlier picture shows up |
-| [Is the memory enough?](#memory) | All planned blocks fit into 64 MiB, up to the documented sizes | That conversions need no more than planned |
-| [How long can it take?](#time) | Each loop ends | That the work grows at most as fast as the file and its pixels |
-| [Are our files right?](#files-that-we-write) | In PNG and lossless WebP files, most codes are put together without changing each other | Everything else, by the strict rules of each format |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 449 of the 666 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends | The compiled module, and that no earlier picture shows up |
+| [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
+| [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
+| [Are our files right?](#files-that-we-write) | In PNG and lossless WebP files, most codes are put together without changing each other | The structure of JPEG, PNG and WebP files, and whether results show their source |
 
 **We trust these things without a proof:**
 
@@ -33,10 +33,10 @@ This page tells what you can expect from it, and what that is based on.
 - Our definitions of the formats. We wrote them after the specifications. Tests
   compare them with other programs.
 - Our models of the C library and of the SIMD instructions, which the proofs of
-  the C code use. Tests compare the instructions with the real ones.
-- The links between proofs. Each proof is about a small part, and in some places
-  only people can see that two of them speak of the same thing. [They are listed
-  here](proofs.md#what-only-people-can-check).
+  the C code use.
+- What JavaScript does with the C code, and [a few small functions](#memory-safety).
+- The links between proofs. In some places, [only people can
+  see](proofs.md#what-only-people-can-check) that two speak of the same thing.
 
 If you only want to know whether to use the package, you can stop here.
 
@@ -52,7 +52,7 @@ formats](../native/proofs/Spec/). They are programs that read a file bit by bit,
 without regard to speed. For TIFF, AVIF, HEIC and SVG files, it takes the word of
 another program for what is in the file.
 
-A right result has the requested format, the right size, all frames of the
+A right result of `convert()` has the requested format, the right size, all frames of the
 source with their times in whole milliseconds, and the color profile if [the API
 says so](api.md#formats). For its pixels, [these
 rules](../native/proofs/Spec/Results.lean) count:
@@ -74,9 +74,11 @@ rules](../native/proofs/Spec/Results.lean) count:
   difference than that. The limits are partly for means of a few pixels, so they
   don't promise that nobody sees a difference.
 
-Lean proves two facts about these rules, which show that they mean something. For
-a valid image within the lower limits, and a format that can hold it, an error
-never keeps the contract ([`always`](../native/proofs/Spec/Contract.lean)). And
+Lean proves two facts about these rules, which show that they mean something. If a
+valid image and a supported conversion pass the size checks of the contract, only a
+right result keeps it, and no error does
+([`always`](../native/proofs/Spec/Contract.lean)). [Some conversions within the
+documented limits don't pass them](proofs.md#where-an-error-keeps-the-contract). And
 the limits for the waves of a square also limit the sum of its squared errors
 ([`Piece.loss_le`](../native/proofs/Spec/Meaning.lean)). Both are about the rules,
 and not about our code. [Examples](../native/proofs/Spec/Examples.lean) show
@@ -91,25 +93,28 @@ options.
 
 ### Reading files
 
-Each proof in this table has the same form: if the definition of the format can
-read a file, and our reader finishes it, then the reader has found the same. This
-says nothing about damaged files. That a reader accepts each valid file is proven
-only for BMP. For all other formats, it is tested.
+This table names steps of our readers, and what is proven about each of them. Some of
+these proofs take the result of another step for granted. So together, they are no
+proof of a whole reader.
 
-Each proof has parts from several tools, and [some links between
-them](proofs.md#what-only-people-can-check) can only be checked by reading. The table
-names the statement in Lean.
+The proofs are about files that the definition of the format can read, and say
+nothing about damaged ones. That the reader accepts each of these files is proven
+only for BMP, within its limits. For all other formats, it is tested.
+
+The links lead to the statements in Lean. For deflate data and the blocks of JPEG
+files, [only tests compare them with the
+model](proofs.md#how-they-fit-together) that the proofs of the C code use.
 
 | Format | Proven | Only tested |
 | --- | --- | --- |
 | GIF | The size, the number of frames and plays, the time of each frame ([`fromFile`](../native/proofs/Spec/GifPlacesProof.lean)) and each of its pixels ([`toScreen`](../native/proofs/Spec/GifPlacesProof.lean)) | |
 | BMP | The size and each pixel ([`complete`](../native/proofs/Spec/BmpSameRows.lean)) | |
 | PNG | The size, the kind of its pixels, the palette, and the transparent colors ([`learned_shows`](../native/proofs/Spec/PngInfoSame.lean)). Each pixel is made exactly once, from the right filter, bytes and row above ([`complete`](../native/proofs/Spec/PngSame.lean)) | That no color profile is skipped, that sRGB switches off gamma, the orientation, and how the frames of an animation come together |
-| Deflate data in PNG and TIFF files | The bytes, up to 2 GiB, if the caller keeps the last 32 KiB of them ([`statement`](../native/proofs/Spec/DeflatePlaces.lean)). The PNG reader does | That the TIFF reader does, too |
-| JPEG, baseline | Each code ([`codes`](../native/proofs/Spec/JpegPlaces.lean)). Each block ends at the right bit, and its waves have the right values, if the tables are right ([`squares`](../native/proofs/Spec/JpegPlaces.lean)). Each wave gets to its place ([`places_right`](../native/proofs/Spec/JpegWaves.lean)), and the mean of a block is added to the last one of its component. The bytes of a scan ([`says_right`](../native/proofs/Spec/JpegScanSame.lean)) | That no restart marker gets lost, that each one sets the means back to 0, the choice of the tables, and the order of the blocks |
+| Deflate data in PNG and TIFF files | The bytes of one stream, below 2 GiB, if the caller keeps [two rules](proofs.md#deflate-data) about the data and the bytes before ([`statement`](../native/proofs/Spec/DeflatePlaces.lean)). The PNG reader does | That the TIFF reader does, too |
+| JPEG, baseline | Each code ([`codes`](../native/proofs/Spec/JpegPlaces.lean)). If a block starts at the right bit, with the right tables and the right mean before it, then it ends at the right bit, and its waves have the right values ([`squares`](../native/proofs/Spec/JpegPlaces.lean)). Each wave gets to its place ([`places_right`](../native/proofs/Spec/JpegWaves.lean)), and the mean of a block is added to the last one of its component. The bytes of a scan ([`says_right`](../native/proofs/Spec/JpegScanSame.lean)) | That no restart marker gets lost, that each one sets the means back to 0, the choice of the tables, and the order of the blocks |
 | JPEG, all others | | Everything, such as progressive files |
-| Lossy WebP, one picture | The header and the modes ([`headers_and_modes`](../native/proofs/Spec/Vp8HeadersAndModes.lean)), the numbers behind them ([`levelRows_right`](../native/proofs/Spec/Vp8LevelRows.lean)), and the samples of brightness and color, if a [list of conditions](proofs.md#lossy-webp) is true ([`rows_right`](../native/proofs/Spec/Vp8DrawnFrom.lean)). Most conditions are proven | The other conditions: each square is drawn exactly once, from its own numbers, and each row of squares goes on where its data stopped before |
-| Lossless WebP | The lengths of all codes ([`follows`](../native/proofs/Spec/Vp8lSame.lean)), and the tables that are made of them. Each code is read with the tables of the right tile. A copy of earlier pixels has the colors that its distance leads to. When a picture has no transparent pixel for sure ([`readImageStream_opaque`](../native/proofs/Spec/Vp8lOpaque.lean)) | That the loops find the right entry of each table, ask for the right copies, and put each pixel to its place |
+| Lossy WebP, one picture | The header and the modes ([`headers_and_modes`](../native/proofs/Spec/Vp8HeadersAndModes.lean)), the numbers behind them ([`levelRows_right`](../native/proofs/Spec/Vp8LevelRows.lean)), and the samples of brightness and color, if a [list of conditions](proofs.md#lossy-webp) is true ([`rows_right`](../native/proofs/Spec/Vp8DrawnFrom.lean)). Most conditions are proven | The [other conditions](proofs.md#lossy-webp). For example, each square is drawn exactly once, and each row of squares goes on where its data stopped before |
+| Lossless WebP | The lengths of all codes ([`follows`](../native/proofs/Spec/Vp8lSame.lean)), and the tables that are made of them. Each code is read with the tables of the right tile. A copy of earlier pixels has the colors that its distance leads to. That a picture is opaque, if its codes and the color cache can't give any other pixel ([`readImageStream_opaque`](../native/proofs/Spec/Vp8lOpaque.lean)) | That the loops find the right entry of each table, ask for the right copies, and put each pixel to its place |
 | WebP, everything around the pictures | | Alpha, and how the frames of an animation come together |
 | TIFF and SVG | | Everything, except for some functions with SIMD |
 
@@ -120,8 +125,8 @@ and another order of steps than the specification. For 449 of these 666
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.
-That is true for all values of the samples, but only for the few sizes and
-settings that each proof looks at. Whether a formula is the one of the format has
+That is true for all samples that the formula allows, but only for the few sizes
+and settings that each proof looks at. Whether a formula is the one of the format has
 to be checked by reading. For many formulas of WebP and for the filters of PNG,
 [z3 compares them with our definitions](../native/test/definitions.mjs), too.
 
@@ -181,9 +186,9 @@ a plan of all blocks that a conversion needs. This is proven:
    more bytes, until it and all newer ones are free.
 2. Each plan fits into 64 MiB, as long as the file, the picture and the result stay
    within their limits ([`memories`](../native/proofs/Memory.lean)).
-3. The size of a result fits into the requested box, is never larger than the
-   source, and keeps its proportions up to one pixel
-   ([`sizes`](../native/proofs/Sizes.lean)). The calculations of these sizes don't
+3. The size of a result fits into the requested box, and keeps its proportions up to
+   one pixel. It's never larger than the source, if that has pixels and isn't an SVG
+   file ([`sizes`](../native/proofs/Sizes.lean)). The calculations of these sizes don't
    overflow ([`exact`](../native/proofs/Exact.lean)).
 
 The first two are about models. Tests check that the code follows them: [one
@@ -191,6 +196,11 @@ test](../test/memory.test.mjs) makes the same random calls to the real malloc an
 the model, and converts large pictures with only as much memory as the plan
 says. [Another one](../native/test/memory.mjs) compares the requests of random
 conversions with their plans.
+
+The file of an animation can have 12 MiB, and it is proven when this is always enough
+([`Movies`](../native/proofs/Claims.lean)). That proof counts each frame as a whole
+picture. The [limits for the work](api.md#limits-for-results) can count less for a
+frame. So an animation can stay within them, and its file can still be too large.
 
 A conversion first takes the fastest way, which can need more than the plan. If
 that fails, Kotsubu starts again in a new instance, in the way that the plan is
@@ -209,8 +219,8 @@ These things are not covered:
 
 ## Time
 
-It is proven that each loop ends. It is not proven that a whole conversion takes a
-time in proportion to its size. [A test](../native/test/passes.mjs) checks that for
+It is proven that each loop ends. No CPU time is guaranteed, and it isn't proven that
+the work grows in proportion to the size. [A test](../native/test/passes.mjs) checks that for
 random files of all kinds, and for about 30 kinds of files that were made to be
 slow: it counts the rounds of each loop, and compares them with [a
 table](../native/test/passes.txt) of limits. They grow with the bytes of the file,
@@ -244,8 +254,9 @@ slowest that we made took 12 s until then, on a busy server.
 A writer chooses codes for the pixels, and puts their bits together. This is
 proven:
 
-- The bits of all codes are in the file in their order, if no code has a bit above
-  its length ([`Buffer.groups_bits`](../native/proofs/Spec/WriterBatch.lean)).
+- In a model of the writers, all codes that they add keep their bits and their order,
+  whenever bytes move to the file, if no code has a bit above its length
+  ([`Buffer.groups_bits`](../native/proofs/Spec/WriterBatch.lean)).
 - The writers for PNG and lossless WebP only add codes without such bits, and there
   is always room for them. This doesn't cover the pixels of lossless WebP pictures
   with many colors.
@@ -260,10 +271,13 @@ This is only tested:
   value.
 - That a file has all the right parts in front of its pixels and behind them.
 
-For that, [a test](../native/test/readers/results.mjs) converts random pictures. It
-compares the pixels with the source, and checks the files by [strict
-rules](../native/proofs/Spec/Strict.lean). These have more in them than most readers
-need. For example, nothing may stand behind the last pixel.
+For that, two tests convert random pictures. [One](../native/test/readers/results.mjs)
+checks the structure of JPEG, PNG and WebP files by [strict
+rules](../native/proofs/Spec/Strict.lean), which have more in them than most readers
+need. For example, the data of a lossless WebP picture has to end in the byte with its
+last pixel. This test doesn't look at the source. [The
+other](../native/test/readers/judge.mjs) compares results with their sources, by the
+rules for [a correct result](#a-correct-result).
 
 ## Tests
 

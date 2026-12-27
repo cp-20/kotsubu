@@ -34,13 +34,14 @@ settles. Shared memory is unsupported.
 
 The input limit is `MAX_INPUT_BYTES` (8,388,608 bytes), and 1,048,576 bytes for
 SVG files. An empty image is an error. Streams are consumed once. A stream that
-exceeds the limit or emits an invalid chunk is cancelled and its reader is
-released. Errors from the transport propagate to the caller.
+exceeds 8,388,608 bytes or emits an invalid chunk is cancelled and its reader is
+released. The limit for SVG files is only checked when the whole stream is there.
+Errors from the transport propagate to the caller.
 
 In a Worker, pass `request.body`, or the body of a response or an R2 object, as
 it is. Kotsubu reads such streams in large pieces. In our measurements, this took
 about as much CPU time as `await request.arrayBuffer()`, or a little less for
-large files. It also stops when a file is too large, without waiting for the rest.
+large files. It also stops at 8 MiB, without waiting for the rest.
 A stream that went through a `TransformStream` can have small pieces, which take
 longer.
 
@@ -56,12 +57,12 @@ All options are optional. Unknown keys and invalid numbers cause
 | `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"` | `"webp"` |
 | `quality` | Integer from 1 to 100. Applies to WebP, JPEG and AVIF. | `90` |
 
-The result fits inside the box and keeps the aspect ratio. One side fills the box,
-and the other one is rounded down to a whole pixel, with a minimum of one pixel.
-Either bound can be omitted. Raster images never grow. An SVG with only a
-`viewBox` and no explicit size can render above its intrinsic size. There
-is no crop option. The bounds don't apply if `optimize` returns the original or a
-vector.
+The result fits inside the box and keeps the aspect ratio. If a raster image gets
+smaller, one side fills its bound, and the other one is rounded down to a whole
+pixel, with a minimum of one pixel. Either bound can be omitted. Raster images never
+grow. An SVG with only a `viewBox` and no explicit size can render above its
+intrinsic size. There is no crop option. The bounds don't apply if `optimize`
+returns the original or a vector.
 
 - `metadata` accepts only `width` and `height`.
 - `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
@@ -89,11 +90,11 @@ subsequent calls.
 ## optimize(input, options?)
 
 Returns a `Promise<OptimizedImage>` with the smallest of the original, the
-specified encoding and, for SVG sources, a compact vector. It makes one encoding,
-with your options, and doesn't search for better ones. The original wins ties.
+specified encoding and, for SVG sources, a compact vector. It uses your
+options, and doesn't try others. The original wins ties.
 
 The result never has more bytes than the input, with one exception. The original
-of an SVG file only counts if it has nothing that Kotsubu would remove, such as
+of an SVG file only counts if Kotsubu has nothing to change or remove in it, such as
 scripts. Without it, both others can be larger in rare cases.
 
 ```ts
@@ -121,8 +122,8 @@ The original also comes back if it has [too many pixels](#resource-bounds) to
 convert, or if the requested format cannot hold its animation. An input above the
 limit for bytes is still an error. So are most unsupported files, and damaged ones
 that cannot be read. But a returned original can be damaged or unsupported, too:
-Kotsubu stops reading as soon as it knows that the file is too large, or that a
-WebP file made from a GIF animation can't get smaller.
+Kotsubu can stop decoding when it knows that the image is too large, or that a WebP
+file made from a GIF animation can't get smaller.
 
 ## metadata(input, bounds?)
 
@@ -138,10 +139,11 @@ const info = await metadata(input, { width: 96 });
 console.log(info.originalWidth, info.width, info.frames);
 ```
 
-This takes about as long as a conversion to a tiny picture, because it reads the
-whole file to check it and to count its frames. An SVG file is measured, and not
-drawn. So `metadata` also works if a raster result with these bounds would be too
-large. If you plan to convert, use the dimensions that `convert` already returns.
+This takes about as long as a conversion to a tiny picture, because it makes one, of
+at most 32 × 32 pixels, to count the frames. It doesn't notice all damage in a file.
+An SVG file is measured, and not drawn. So `metadata` also works if a raster result
+with these bounds would be too large. If you plan to convert, use the dimensions
+that `convert` already returns.
 
 ## warmUp()
 
@@ -159,7 +161,7 @@ await warmUp();
 
 The global scope runs before the first request. Its time counts towards the
 [startup limit](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time)
-of a Worker, not towards the CPU limit of a request. That limit is one
+of a Worker, not towards the CPU limit of a request. The startup limit is one
 second. The pictures cover JPEG, PNG, WebP, GIF and SVG input with WebP output,
 and JPEG and PNG output. The code for other formats, such as TIFF, AVIF and HEIC,
 still compiles on its first use.
@@ -182,10 +184,12 @@ still compiles on its first use.
 
 **Animations.** WebP is the default for them. PNG results are APNG files then, and
 the full entry can also write AVIF sequences. JPEG cannot hold an animation, so
-`convert` reports an error. The result has all frames. Their times are rounded to
-whole milliseconds, without adding up the errors. A frame lasts at most 4 hours and
-39 minutes, and at least one millisecond in AVIF. PNG rounds times above 65 seconds
-to 10 ms or more. WebP plays an animation at most 65,535 times, or forever.
+`convert` reports an error. The result has all frames. The times at which they end
+are rounded to whole milliseconds, so these errors don't add up. A frame lasts at
+most 16,777,215 ms, about 4 hours and 39 minutes, and at least one millisecond in
+AVIF. PNG rounds the time of each frame above 65 seconds to 10 ms or more. This can
+change the time of the whole animation. WebP plays an animation at most 65,535
+times, or forever.
 
 <!-- TODO(coordinator): small JPEG files with one scan. -->
 
@@ -213,7 +217,7 @@ transparent pixel isn't kept.
 
 **Colors.** Lossy WebP, and JPEG below Q90, store the brightness of each pixel, but
 only one color for 2 × 2 pixels. From Q90 on, a JPEG file has the color of each pixel.
-So colored edges are cleaner, and the file is larger than at Q89.
+This can make colored edges cleaner, and the file larger.
 
 <!-- TODO(coordinator): these numbers come from an older version. -->
 
@@ -269,13 +273,14 @@ untrusted uploads.
 A file can have 8 MiB, and each side of an image 8192 pixels. The table is about the
 number of pixels in the source. For an animation, that is the size of its canvas.
 
-- Up to the first number, there is always enough memory. A valid file should convert if
+- The first number is the guaranteed limit. Up to there, a valid file should convert if
   it also keeps to the limits below the table, and to those of the
   [result](#limits-for-results).
 - Up to the second number, it depends on how much memory the image needs.
-- Above that, you get `LIMIT_EXCEEDED`.
+- Above that, `convert` reports `LIMIT_EXCEEDED`. `optimize` can return the original.
 
-[Read how we know](correctness.md#memory) that the memory is enough.
+[Read how we know](correctness.md#memory) that the memory is enough, and what we
+assume for that.
 
 | Source | Enough memory up to | Can convert up to |
 | --- | --- | --- |
@@ -288,7 +293,7 @@ number of pixels in the source. For an animation, that is the size of its canvas
 | APNG | 2,097,152 | 2,097,152 |
 | TIFF | 2,097,152 | 16,777,216 |
 | BMP | 4,194,304 | 4,194,304 |
-| AVIF and HEIC | 1,000,000 | 4,194,304 |
+| AVIF and HEIC | 1,000,000 (measured) | 4,194,304 |
 | SVG | No guarantee | A result of 2,097,152 |
 
 For AVIF and HEIC, the first number comes from measurements and not from a proof. An APNG
@@ -304,13 +309,14 @@ programs that don't know APNG.
   their data, their compressed sizes are added up. More than 1 MiB plus four times the
   size of the file is refused. Shared JPEG tables with more than 4,096 bytes count for
   each strip or tile.
-- Lossless WebP files can have different tables for different parts of a picture,
+- Lossless WebP pictures can have different tables for different parts of a picture,
   called groups of prefix codes. Up to 320 different groups in a picture are always fine.
   If a picture has more, count the different groups in each row of its tiles. No row can
   have more than 320. All rows of all such pictures in the file together can have 4096, and
   one more for each 1024 pixels. For that, multiply the size of the canvas with the number
-  of frames, but take at most 67,108,864 pixels. TIFF files with WebP data have the
-  same limit for all of their strips or tiles together.
+  of frames, but take at most 67,108,864 pixels. All of this also applies to the lossless
+  frames of an animation, and to compressed alpha in a lossy WebP file. TIFF files with
+  WebP data have the same limit for all of their strips or tiles together.
 - The first number for AVIF and HEIC is for sides up to 4096.
 - SVG files can have 1 MiB. Each group with an effect and each filter needs as much
   memory as the part of the picture that it covers. Drawing also has a limit for the
@@ -339,7 +345,8 @@ before and 16,777,216 after resizing. They count like this:
 - No frame counts more than the whole picture. For an AVIF source or result, each one
   counts as a whole picture.
 
-The result of an animation can have 12 MiB. A larger one raises `LIMIT_EXCEEDED`.
+The result of an animation can have 12 MiB. For a larger one, `convert` reports
+`LIMIT_EXCEEDED`.
 For WebP, 12 MiB are always enough if all frames together have at most 3,000,000
 pixels, where each frame counts as a whole picture.
 
@@ -389,7 +396,7 @@ new instance, so they do not depend on what the stopped one left in memory.
 A conversion that runs out of memory starts again in a new instance, in a way
 that needs less of it. This takes longer, and WebP files can become larger. It
 mostly happens to large images that are hard to compress. If the memory isn't enough
-for that either, you get `LIMIT_EXCEEDED`.
+for that either, `convert` reports `LIMIT_EXCEEDED`.
 
 A conversion starts when all bytes of a stream are there, and the result is
 complete when you get it. While a stream is slow, other requests can use the
