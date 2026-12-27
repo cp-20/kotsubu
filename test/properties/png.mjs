@@ -106,6 +106,16 @@ export function chunk(name, data = Buffer.alloc(0)) {
 }
 const words = pixels => Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
 
+/** EXIF data with an orientation: in this order of bytes, with so many other tags in front of it, and with a directory that begins later. `other` is one that doesn't count,
+ *  since it has another type or no meaning. */
+export function exifOf(orientation, { little, more = 0, gap = 0, other } = {}) {
+    const tags = [...Array.from({ length: more }, (_, i) => [0x100 + (i & 15), 3, i]), ...other ? [[274, other === "long" ? 4 : 3, other === "long" ? 6 : 9]] : [[274, 3, orientation]]], data = Buffer.alloc(8 + gap + 2 + 12 * tags.length + 4);
+    const put = (v, at, n) => little ? data.writeUIntLE(v, at, n) : data.writeUIntBE(v, at, n);
+    data.write(little ? "II" : "MM"), put(42, 2, 2), put(8 + gap, 4, 4), put(tags.length, 8 + gap, 2);
+    tags.forEach(([tag, type, v], i) => { const at = 10 + gap + 12 * i; put(tag, at, 2), put(type, at + 2, 2), put(1, at + 4, 4), put(v, at + 8, type === 4 ? 4 : 2); });
+    return data;
+}
+
 /** Which types and depths can have exactly these pixels, as [type, depth, how]. `how` has a palette or a color that is transparent. */
 export function formsOf(pixels) {
     const forms = [[6, 8], [6, 16]], colors = new Map();
@@ -117,9 +127,10 @@ export function formsOf(pixels) {
         if ((p & 255) !== (p >>> 8 & 255) || (p & 255) !== (p >>> 16 & 255)) gray = false;
         if (colors.size < 257 && !colors.has(p)) colors.set(p, colors.size);
     }
-    // A single transparent color, which no opaque pixel has
+    // A single transparent color, which no opaque pixel has. With 16 bits, such a pixel can still have other lower bytes.
     const key = clear !== undefined && clear !== null && !colors.has((clear | 0xff000000) >>> 0) && colors.size < 257 ? clear : undefined;
-    if (opaque || key !== undefined) forms.push([2, 8, { key }], [2, 16, { key }]);
+    if (opaque || key !== undefined) forms.push([2, 8, { key }]);
+    if (opaque || clear !== undefined && clear !== null) forms.push([2, 16, { key: clear ?? undefined, close: key === undefined && !opaque }]);
     if (gray) {
         forms.push([4, 8], [4, 16]);
         if (opaque || key !== undefined) for (const depth of [1, 2, 4, 8, 16]) {
@@ -132,8 +143,11 @@ export function formsOf(pixels) {
 }
 
 /** The filtered rows of a picture. `filter(y)` chooses the filter of each row, and `rest` fills the bits that no pixel needs. */
-function rowsOf(pixels, w, h, [type, depth, how = {}], { interlaced, filter = () => 0, rest = 0 }) {
+function rowsOf(pixels, w, h, [type, depth, how = {}], { interlaced, filter = () => 0, rest = 0, low = 0 }) {
+    if (how.close) low ||= 1;
     const samples = samplesIn[type], unit = Math.max(1, samples * depth >> 3), parts = [], bytes = words(pixels);
+    // The lower byte of a sample with 16 bits, so that the nearest level with 8 bits is still v. The transparent color has v * 257, and no other pixel has.
+    const deep = (v, i, k, clear) => { const d = clear ? 0 : low && ((i * 7 + k * 31) * low % 257 - 128 || 1); return v * 257 + (v === 0 ? Math.abs(d) : v === 255 ? -Math.abs(d) : d); };
     for (const [left, top, right, down] of interlaced ? passes : [[0, 0, 1, 1]]) {
         const across = Math.ceil((w - left) / right), line = Math.ceil(across * samples * depth / 8);
         let above;
@@ -147,7 +161,7 @@ function rowsOf(pixels, w, h, [type, depth, how = {}], { interlaced, filter = ()
                 } else for (let k = 0; k < samples; k++) {
                     const v = bytes[i + (type === 4 && k ? 3 : k)];
                     if (depth === 8) row[x * samples + k] = v;
-                    else row[2 * (x * samples + k)] = row[2 * (x * samples + k) + 1] = v;
+                    else row.writeUInt16BE(how.key !== undefined ? deep(v, i / 4, k, pixels[i / 4] < 0x1000000) : deep(v, i / 4, k), 2 * (x * samples + k));
                 }
             }
             row[line - 1] |= rest & (1 << (-across * samples * depth & 7)) - 1;
@@ -165,12 +179,16 @@ function rowsOf(pixels, w, h, [type, depth, how = {}], { interlaced, filter = ()
 }
 
 /** A file for a movie of `movie.frames`, all as { x, y, w, h, pixels, time, gone, blend }, or for a single picture. `form` comes from formsOf(), and the others
- *  are { interlaced, filter, rest, level, cuts, before }: `cuts` are places at which the data goes on in another chunk, as shares of it, and `before` more chunks. */
-export function pngFile({ w, h, frames, plays = 0 }, form = [6, 8], { level = 1, cuts = [], before = [], profile, orientation = 1, ...how } = {}) {
+ *  are { interlaced, filter, rest, level, cuts, before }: `cuts` are places at which the data goes on in another chunk, as shares of it, and `before` and `after` more chunks. `low` chooses the lower
+ *  bytes of samples with 16 bits, and `exif` how the orientation is written, see exifOf(). */
+export function pngFile({ w, h, frames, plays = 0 }, form = [6, 8], { level = 1, cuts = [], before = [], after = [], profile, orientation = 1, exif, gamma, srgb, ...how } = {}) {
     const [type, depth, { palette, key } = {}] = form, chunks = [chunk("IHDR", Buffer.concat([u32(w, h), Buffer.of(depth, type, 0, 0, how.interlaced ? 1 : 0)]))];
     let order = 0;
     if (profile) chunks.push(chunk("iCCP", Buffer.concat([Buffer.from("p\0\0", "latin1"), deflateSync(profile)])));
-    if (orientation > 1) chunks.push(chunk("eXIf", Buffer.from(`4d4d002a0000000800010112000300000001000${orientation}000000000000`, "hex")));
+    if (gamma) chunks.push(chunk("gAMA", u32(gamma)));
+    if (srgb) chunks.push(chunk("sRGB", Buffer.of(1)));
+    const turn = orientation > 1 || exif ? [chunk("eXIf", exifOf(orientation, exif))] : [];
+    if (!exif?.last) chunks.push(...turn);
     chunks.push(...before.map(([name, data]) => chunk(name, data)));
     if (palette) {
         const colors = [...palette.keys()], alphas = colors.map(p => p >>> 24), last = alphas.findLastIndex(a => a < 255);
@@ -194,5 +212,5 @@ export function pngFile({ w, h, frames, plays = 0 }, form = [6, 8], { level = 1,
             chunks.push(i ? chunk("fdAT", Buffer.concat([u32(order++), part])) : chunk("IDAT", part));
         }
     });
-    return Buffer.concat([signature, ...chunks, chunk("IEND")]);
+    return Buffer.concat([signature, ...chunks, ...after.map(([name, data]) => chunk(name, data)), ...exif?.last ? turn : [], chunk("IEND")]);
 }

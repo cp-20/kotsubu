@@ -42,7 +42,7 @@ const fitsGif = ({ frames }) => frames.every((f, i) => {
     return colors.size < 257 && [...colors].every(p => p === 0 || p >= 0xff000000) && (f.blend || !i || !colors.has(0));
 });
 
-function gifFile({ w, h, frames, plays = 0 }, { interlaced, shared, version = "GIF89a", piece = 255, ...codes }) {
+function gifFile({ w, h, frames, plays = 0 }, { interlaced, shared, version = "GIF89a", piece = 255, notes, bare, ...codes }) {
     const parts = [Buffer.from(version), u16(w), u16(h)], all = frames.map(f => new Set(f.pixels.map(p => p < 0x1000000 ? 0 : p))), together = new Set(all.flatMap(set => [...set]));
     const tableOf = set => { const list = [...set], bits = Math.max(1, Math.ceil(Math.log2(list.length))); return { bits, places: new Map(list.map((p, i) => [p, i])), bytes: Array.from({ length: 1 << bits }, (_, i) => channels(list[i] ?? 0)).flat() }; };
     const common = shared && together.size < 257 ? tableOf(together) : undefined;
@@ -51,8 +51,10 @@ function gifFile({ w, h, frames, plays = 0 }, { interlaced, shared, version = "G
     frames.forEach((f, i) => {
         const { bits, places, bytes } = common ?? tableOf(all[i]), none = places.get(0), rows = interlaced ? [[0, 8], [4, 8], [2, 4], [1, 2]].flatMap(([y, step]) => { const all = []; for (; y < f.h; y += step) all.push(y); return all; }) : [...Array(f.h).keys()];
         const indices = rows.flatMap(y => Array.from(f.pixels.subarray(y * f.w, (y + 1) * f.w), p => places.get(p < 0x1000000 ? 0 : p))), size = Math.max(2, bits), data = lzw(indices, size, codes);
-        parts.push([33, 249, 4, (f.gone ?? 0) + 1 << 2 | (none !== undefined), ...u16(Math.round((f.time ?? 0) / 10)), none ?? 0, 0],
-            [44, ...u16(f.x), ...u16(f.y), ...u16(f.w), ...u16(f.h), (interlaced ? 64 : 0) | (common ? 0 : 128 | bits - 1)], common ? [] : bytes, [size]);
+        if (notes) parts.push([33, 254, 3, 1, 2, 3, 0], [33, 1, 12, ...Array(12).fill(i), 0]);
+        // A frame without a control stays, and has no time and no transparent color.
+        if (!bare || none !== undefined || f.gone || frames.length > 1) parts.push([33, 249, 4, (f.gone ?? 0) + 1 << 2 | (none !== undefined), ...u16(Math.round((f.time ?? 0) / 10)), none ?? 0, 0]);
+        parts.push([44, ...u16(f.x), ...u16(f.y), ...u16(f.w), ...u16(f.h), (interlaced ? 64 : 0) | (common ? 0 : 128 | bits - 1)], common ? [] : bytes, [size]);
         for (let at = 0; at < data.length; at += piece) { const part = data.slice(at, at + piece); parts.push([part.length], part); }
         parts.push([0]);
     });
@@ -95,7 +97,7 @@ function packBits(row) {
 }
 
 /** `rows` is the height of a strip, or with `tiled` the height of a tile that is as wide as `tiled` says. */
-function tiffFile({ w, h, frames: [{ pixels }] }, { big, rows = 7, tiled, packed = 1, deep, apart, predicted, orientation = 1 }) {
+export function tiffFile({ w, h, frames: [{ pixels }] }, { big, rows = 7, tiled, packed = 1, deep, apart, predicted, orientation = 1, photos }) {
     const opaque = pixels.every(p => p >= 0xff000000), samples = opaque ? 3 : 4, unit = deep ? 2 : 1, list = [], across = tiled || w, tall = tiled ? 16 * Math.ceil(rows / 16) : rows;
     for (const planes of apart ? Array.from({ length: samples }, (_, k) => [k]) : [[...Array(samples).keys()]])
         for (let top = 0; top < h; top += tall) for (let left = 0; left < w; left += across) {
@@ -109,11 +111,13 @@ function tiffFile({ w, h, frames: [{ pixels }] }, { big, rows = 7, tiled, packed
             }
             list.push(packed === 8 ? deflateSync(Buffer.concat(some), { level: 1 }) : Buffer.concat(some));
         }
+    // Each strip or tile can be a JPEG file instead.
+    if (photos) list.splice(0, Infinity, ...photos), packed = 7;
     const places = [];
     let end = 8;
     for (const part of list) places.push(end), end += part.length + (part.length & 1);
     // Tags: number, kind (3 for 16 bits, 4 for 32) and values
-    const tags = [[256, 4, w], [257, 4, h], [258, 3, ...Array(samples).fill(8 * unit)], [259, 3, packed], [262, 3, 2], ...tiled ? [] : [[273, 4, ...places]], [274, 3, orientation], [277, 3, samples],
+    const tags = [[256, 4, w], [257, 4, h], [258, 3, ...Array(samples).fill(8 * unit)], [259, 3, packed], [262, 3, photos ? 6 : 2], ...tiled ? [] : [[273, 4, ...places]], [274, 3, orientation], [277, 3, samples],
         ...tiled ? [] : [[278, 4, tall], [279, 4, ...list.map(p => p.length)]], [284, 3, apart ? 2 : 1], ...predicted && packed === 8 ? [[317, 3, 2]] : [],
         ...tiled ? [[322, 4, across], [323, 4, tall], [324, 4, ...places], [325, 4, ...list.map(p => p.length)]] : [], ...opaque ? [] : [[338, 3, 2]]];
     const number = (v, n) => { const b = Buffer.alloc(n); if (n === 2) big ? b.writeUInt16BE(v) : b.writeUInt16LE(v); else big ? b.writeUInt32BE(v) : b.writeUInt32LE(v); return b; };
@@ -134,26 +138,35 @@ function tiffFile({ w, h, frames: [{ pixels }] }, { big, rows = 7, tiled, packed
 export function sourceFor({ some, one, often, between }, moving) {
     const kind = one(moving ? ["png", "png", "gif", "gif", "webp"] : ["png", "png", "png", "gif", "bmp", "tiff", "webp"]), maybe = (value, percent = 40) => often(percent) ? value : undefined;
     const chosen = {
-        png: () => ({ form: some(12), interlaced: maybe(true, 25), filters: maybe(Array.from({ length: 1 + some(5) }, () => some(5)), 80), rest: maybe(255), cuts: maybe(Array.from({ length: 1 + some(4) }, () => one([0, 0, 0.001, some(1000) / 1000, 1]))), level: maybe(one([0, 6, 9]), 50), ...!moving && { orientation: maybe(1 + some(8), 12), profile: maybe(4 * some(40), 12) } }),
-        gif: () => ({ interlaced: maybe(true), shared: maybe(true, 60), clear: maybe(one([1, 2, 250, 1000])), late: maybe(true, 30), piece: maybe(one([1, 2, 254])) }),
+        png: () => ({ form: some(12), interlaced: maybe(true, 25), filters: maybe(Array.from({ length: 1 + some(5) }, () => some(5)), 80), rest: maybe(255), cuts: maybe(Array.from({ length: 1 + some(4) }, () => one([0, 0, 0.001, some(1000) / 1000, 1]))), level: maybe(one([0, 6, 9]), 50), ...!moving && { orientation: maybe(1 + some(8), 12), profile: maybe(often(10) ? 66000 + 4 * some(900) : 4 * some(40), 12), low: maybe(1 + some(250)), gamma: maybe(one([1000, 30000, 43181, 43182, 45455, 47847, 47848, 50000, 100000, 999, 10000000, 10000001]), 12), srgb: maybe(true, 15) } }),
+        gif: () => ({ interlaced: maybe(true), shared: maybe(true, 60), clear: maybe(one([1, 2, 250, 1000])), late: maybe(true, 30), piece: maybe(one([1, 2, 254])), notes: maybe(true, 20), bare: maybe(true, 20) }),
         bmp: () => ({ bits: one([1, 4, 8, 24, 32]), down: maybe(true) }),
         tiff: () => ({ big: maybe(true), rows: maybe(between(1, 40)), tiled: maybe(16 * between(1, 4)), packed: one([1, 8, 32773]), deep: maybe(true, 25), apart: maybe(true, 30), predicted: maybe(true), orientation: maybe(1 + some(8), 12) }),
         webp: () => ({ profile: maybe(4 * some(40), 12) }),
     }[kind]();
+    if (chosen.orientation && kind === "png") chosen.exif = maybe({ little: maybe(true), more: maybe(one([1, 40, 130])), gap: maybe(2 * some(9)), other: maybe(one(["long", "nine"]), 25), last: maybe(true, 25) }, 80);
     return { kind, ...Object.fromEntries(Object.entries(chosen).filter(([, v]) => v !== undefined)) };
 }
 
 /** The orientation in a file of this kind. A picture that doesn't fit into a format goes into a PNG file without it. */
-export const orientationOf = ({ kind, orientation = 1 }) => kind === "png" || kind === "tiff" ? orientation : 1;
+export const orientationOf = ({ kind, orientation = 1, exif }) => (kind === "png" || kind === "tiff") && !exif?.other ? orientation : 1;
 /** Whether the file has an RGB profile. One for gray samples would be another kind. */
 export const hasProfile = ({ kind, form = 0, profile }, pixels) => { const forms = formsOf(pixels); return profile !== undefined && (kind === "webp" || kind === "png" && (forms[form % forms.length][0] & 2) > 0); };
+
+/** The pixels that a PNG file with this gamma shows. It doesn't count next to an sRGB chunk or a profile, or close to the usual 1 / 2.2 (PNG, 13.13). With 16 bits, the nearest level comes from all of them. */
+export function lit(pixels, source) {
+    const { kind, gamma, srgb } = source;
+    if (kind !== "png" || !gamma || srgb || hasProfile(source, pixels) || gamma < 1000 || gamma > 1e7 || gamma >= 43182 && gamma <= 47847) return pixels;
+    const levels = Array.from({ length: 256 }, (_, v) => Math.floor(255 * (v / 255) ** (1 / (gamma * 2.2 / 1e5)) + 0.5));
+    return pixels.map(p => (p & 0xff000000 | levels[p & 255] | levels[p >>> 8 & 255] << 8 | levels[p >>> 16 & 255] << 16) >>> 0);
+}
 
 /** The simplest PNG file with the same orientation and profile, whose header says as much about alpha as that of this source. A filter for smaller pictures only knows the header. */
 export function plainOf({ frames: [{ pixels }] }, source) {
     const { kind, form = 0 } = source;
     const forms = formsOf(pixels), [type] = forms[form % forms.length], opaque = pixels.every(p => p >= 0xff000000);
     return { kind: "png", form: kind === "png" && opaque && type < 4 ? forms.findIndex(([type, depth]) => type === 2 && depth === 8) : 0,
-        orientation: orientationOf(source), profile: hasProfile(source, pixels) ? source.profile : undefined };
+        orientation: orientationOf(source), profile: hasProfile(source, pixels) ? source.profile : undefined, ...kind === "png" && { gamma: source.gamma, srgb: source.srgb } };
 }
 
 /** An RGB profile without tags, and with so many bytes behind its header */
@@ -164,12 +177,14 @@ export function profileOf(more) {
 }
 
 /** The file of a movie { w, h, frames, plays }. `engine` makes WebP files from PNG files. */
-export function fileOf(movie, { kind, form = 0, filters, profile, ...how }, engine) {
+export function fileOf(movie, { kind, form = 0, filters, profile, low, ...how }, engine) {
     const alone = movie.frames.length === 1, [first] = movie.frames, opaque = first.pixels.every(p => p >= 0xff000000);
     if (kind === "gif" && fitsGif(movie)) return gifFile(movie, how);
     if (kind === "bmp" && alone && opaque) return bmpFile(movie, how);
     if (kind === "tiff" && alone) return tiffFile(movie, how);
-    const forms = alone ? formsOf(first.pixels) : [[6, 8], [6, 16]];
-    const file = pngFile(movie, kind === "png" ? forms[form % forms.length] : [6, 8], { ...kind === "png" && { ...how, filter: filters && (y => filters[y % filters.length]) }, profile: hasProfile({ kind, form, profile }, first.pixels) ? profileOf(profile) : undefined });
+    let forms = alone ? formsOf(first.pixels) : [[6, 8], [6, 16]];
+    // A gamma also sees the lower bytes. So it only gets files that don't need any.
+    if (how.gamma && kind === "png") low = 0, forms = forms.map(one => one[2]?.close ? forms[0] : one);
+    const file = pngFile(movie, kind === "png" ? forms[form % forms.length] : [6, 8], { ...kind === "png" && { ...how, low, filter: filters && (y => filters[y % filters.length]) }, profile: hasProfile({ kind, form, profile }, first.pixels) ? profileOf(profile) : undefined });
     return kind === "webp" ? Buffer.from(engine.convert(file, { format: "webp", quality: 100 }).data) : file;
 }

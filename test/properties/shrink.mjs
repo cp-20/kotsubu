@@ -27,7 +27,7 @@ function* smaller(example) {
     if (w > 1) yield crop(example, 1, 0, w - 1, h), yield crop(example, 0, 0, w - 1, h);
     if (h > 1) yield crop(example, 0, 1, w, h - 1), yield crop(example, 0, 0, w, h - 1);
     if (source?.kind && Object.keys(source).length + (source.kind !== "png") > 1) {
-        yield { ...example, source: { kind: "png" } };
+        if (["png", "gif", "bmp", "tiff", "webp"].includes(source.kind)) yield { ...example, source: { kind: "png" } };
         for (const key of Object.keys(source)) if (key !== "kind") { const { [key]: _, ...rest } = source; yield { ...example, source: rest }; }
     }
     for (const [key, value] of Object.entries(options)) {
