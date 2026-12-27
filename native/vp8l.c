@@ -25,6 +25,9 @@ enum {
 	 * their table is short, and with more, it is a small part of the file. */
 	SHORT_TABLE = 4,
 	SMALL_TABLE = 12,
+	/* A file without its table is shorter by at most the table. So this is worth trying only if the table is
+	 * at least one of so many parts. */
+	TABLE_PART = 6,
 };
 
 int
@@ -1606,20 +1609,22 @@ PROMISE(
 }
 
 /* Write the indices in v->tokens. The result is an HTTP status, or 0. It is
- * 415 if the file takes more than `most` bytes. */
+ * 415 if the file takes more than `most` bytes. table: how many of them are
+ * in front of the indices. */
 static int
-write_indices(Vp8l *v, int w, int h, int bits, int row, size_t size, size_t most, Buffer *out)
+write_indices(Vp8l *v, int w, int h, int bits, int row, size_t size, size_t most, size_t *table, Buffer *out)
 PROMISE(
 	READY(v, (size_t) w * h, (size_t) w * h + SLACK / 4)
 	needs(VP8L_SIDES(w, h) && (size_t) w * h <= VP8L_AREA && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
-	needs(row >= 1 && row <= 8192 && (size_t) row <= size && size <= (size_t) w * h && object(out, sizeof(Buffer)) && BUFFER(out) && most <= 5 * (size_t) VP8L_AREA)
-	writes(whole(v->above), whole(v->left), heap, BUFFER_ALL(out))
+	needs(row >= 1 && row <= 8192 && (size_t) row <= size && size <= (size_t) w * h && object(out, sizeof(Buffer)) && BUFFER(out) && object(table, sizeof(size_t)) && most <= 5 * (size_t) VP8L_AREA)
+	writes(whole(v->above), whole(v->left), *table, heap, BUFFER_ALL(out))
 	frees(out->data)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
 	gives(returned ? out->size == before(out->size) : out->size - before(out->size) <= most)
 )
 {
 	const size_t start = out->size;
+	*table = 0;
 	/* A picture has colors, but a proof can't know this. */
 	if (!v->count)
 		return 415;
@@ -1638,6 +1643,7 @@ PROMISE(
 	put(&b, 0, 2);
 	spill(&b);
 	const size_t head = b.out - (out->data + start);
+	*table = head;
 	out->size = start + head;
 	const int status = vp8l_indices(v, size, row, bits == 8 ? h : 0, symbols, b, head, most, out);
 	if (status)
@@ -1662,11 +1668,12 @@ PROMISE(
 )
 {
 	const size_t n = (size_t) w * h, first = out->size;
+	size_t table;
 	uint8_t *const plane = scratch(v, n + SLACK);
 	if (!plane || !index_pixels(v, pixels, stride, w, h, plane))
 		return;
 	spread_indices(plane, n, v->tokens);
-	if (write_indices(v, w, h, 8, w, n, 4 * n + VP8L_MORE, out))
+	if (write_indices(v, w, h, 8, w, n, 4 * n + VP8L_MORE, &table, out))
 		return;
 	const size_t size = out->size - first;
 	const int shorter = size < first - start;
@@ -1694,19 +1701,19 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 		return 413;
 	if (VP8L_SEARCH) {
 		int per_index = 0, row = w;
-		size_t size = 0;
+		size_t size = 0, table = 0;
 		const int status = index_colors(v, pixels, stride, w, h, &per_index, &row, &size);
 		if (status)
 			return status;
 		if (!per_index)
 			return vp8l_any(v, pixels, stride, w, h, 0, out);
 		const size_t start = out->size;
-		const int written = write_indices(v, w, h, per_index, row, size, 4 * n + VP8L_MORE, out);
+		const int written = write_indices(v, w, h, per_index, row, size, 4 * n + VP8L_MORE, &table, out);
 		if (!written && per_index < 8 && v->count > 1 && n <= APART)
 			try_apart(v, pixels, stride, w, h, start, out);
 		/* If the table is a large part of the file, most colors are in few pixels. */
 		const size_t bytes = out->size - start, colors = v->count;
-		if (!written && colors > 16 && n <= APART && bytes >= SHORT_TABLE * colors && bytes < SMALL_TABLE * colors)
+		if (!written && colors > 16 && n <= APART && bytes >= SHORT_TABLE * colors && bytes < SMALL_TABLE * colors && bytes <= TABLE_PART * table)
 			vp8l_without_table(v, pixels, stride, w, h, start, out);
 		return written;
 	}
