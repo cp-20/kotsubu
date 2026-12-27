@@ -401,6 +401,7 @@ typedef struct {
 	int across, down, all;     /* tiles */
 	Tile *tiles;
 	int careful;               /* the whole picture has not more than CAREFUL pixels */
+	int moves;                 /* it is a frame of an animation */
 	int few;                   /* small, and with few new colors: don't write it as a photo */
 	int related;               /* does each tile have factors between its colors? */
 	int single;                /* the first tile gives the prediction for all */
@@ -3037,8 +3038,11 @@ PROMISE(
 {
 	if (!make_tables(v, n, n + 8))
 		return 413;
+	/* An animation has many frames, and most of their pixels are transparent. The careful search would
+	 * take a third of the time for a few percent of the bytes. */
+	const int careful = s->careful && !s->moves;
 	/* One group of codes needs no list. */
-	const uint32_t room = s->careful ? (uint32_t) s->h * s->across + 2 : 1;
+	const uint32_t room = careful ? (uint32_t) s->h * s->across + 2 : 1;
 	Drawing *const d = malloc(sizeof(Drawing));
 	Segment *const list = malloc(sizeof(Segment) * room);
 	Buffer items = { 0 };
@@ -3049,9 +3053,9 @@ PROMISE(
 		compare_pixels(v->tokens, n, 1, v->left);
 		start_drawing(d, 4 - opaque, 32 - cache_bits, room, s->w);
 		d->t.uses[ALPHAS + (predicted ? 0 : 255)] = opaque;
-		if (!s->careful)
+		if (!careful)
 			one_group(d, n);
-		if (find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, s->w, predicted, s->careful, &items))
+		if (find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, s->w, predicted, careful, &items))
 			status = write_drawing_tokens(d, list, (const Item *) items.data, items.size / sizeof(Item), s, predicted, opaque, cache_bits, n, out);
 	}
 	free(items.data);
@@ -4333,7 +4337,7 @@ PROMISE(
 
 /* The same for a part of the picture, to find out which way is better */
 static int
-try_part(Vp8l *v, const uint32_t *pixels, size_t reach, int stride, int w, int h, Choice c, int *way, Buffer *out)
+try_part(Vp8l *v, const uint32_t *pixels, size_t reach, int stride, int w, int h, int moves, Choice c, int *way, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
 	needs(PIXELS_OF(pixels, reach, stride, w, h, (size_t) w) && c.cache_bits >= 7 && c.cache_bits <= CACHE_BITS)
@@ -4367,6 +4371,7 @@ PROMISE(
 		}
 		if (photo_new(&s, some, n, part.w, part.w, rows, (size_t) w * h)) {
 			s.few = c.few;
+			s.moves = moves;
 			status = write_best(v, &s, n, c, way, out);
 		}
 	}
@@ -4478,7 +4483,7 @@ PROMISE(
 		int way = DRAWING;
 		if (c.way == TRY_STEADY ? n <= TINY : s->h <= 2 * TRIAL || n <= SMALL)
 			return write_best(v, s, n, c, &way, out);
-		const int status = try_part(v, s->pixels, s->reach, s->stride, s->w, s->h, c, &way, out);
+		const int status = try_part(v, s->pixels, s->reach, s->stride, s->w, s->h, s->moves, c, &way, out);
 		if (status == 413)
 			return status;
 		c.way = way;
@@ -4514,11 +4519,12 @@ PROMISE(
 }
 
 int
-vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
+vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int moves, Buffer *out)
 {
 	Photo s;
 	if (!photo_new(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h))
 		return 413;
+	s.moves = moves;
 	const int status = write_checked(v, &s, (size_t) w * h, choose_way(&s), out);
 	free(s.tiles);
 	return status;

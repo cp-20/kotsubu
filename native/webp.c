@@ -536,6 +536,9 @@ PROMISE(
 	return vp8l_colors(v, (const uint32_t *) bgra, stride / 4, w, h, search, out);
 }
 
+/* If a picture is known to be a drawing, `edges` says about how many pixels are not
+ * like the one to their left. The others are one of these. */
+enum { ANY_PICTURE = -1, ANY_FRAME = -2 };
 static int
 add_many_colors(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int edges, Buffer *out)
 PROMISE(
@@ -545,12 +548,11 @@ PROMISE(
 {
 	picture_facts(stride, w, h);
 	const uint32_t *const pixels = (const uint32_t *) bgra;
-	return edges < 0 ? vp8l_any(v, pixels, stride / 4, w, h, out) : vp8l_drawing(v, pixels, stride / 4, w, h, edges, out);
+	return edges < 0 ? vp8l_any(v, pixels, stride / 4, w, h, edges == ANY_FRAME, out) : vp8l_drawing(v, pixels, stride / 4, w, h, edges, out);
 }
 
 /* Append the payload of a lossless picture. If it's known to be a drawing, `edges` says about how many
  * pixels are not like the one to their left. */
-enum { ANY_PICTURE = -1 };
 static int
 add_payload(Vp8l *v, const uint8_t *bgra, int stride, int w, int h, int search, int edges, Buffer *out)
 PROMISE(
@@ -1582,7 +1584,7 @@ PROMISE(
 		if (!failed)
 			return 0;
 	}
-	return add_chunk(v, pixels, stride, w, h, 0, ANY_PICTURE, out);
+	return add_chunk(v, pixels, stride, w, h, 0, ANY_FRAME, out);
 }
 
 /* The encoder for lossless frames, and the place for its results */

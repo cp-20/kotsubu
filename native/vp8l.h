@@ -171,8 +171,8 @@ PROMISE(
 	gives(returned || VP8L_FITS(out, w, h))
 );
 
-/* The same for any number of colors */
-int vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Buffer *out)
+/* The same for any number of colors. With `moves`, it is one of many frames, so this takes less time. */
+int vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int moves, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))

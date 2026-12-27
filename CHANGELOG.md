@@ -107,6 +107,10 @@
   12 ms later after the last byte. The results are the same.
 - Animated WebP and PNG files only resize the columns that a frame changes, and
   not only the rows.
+- Lossless WebP animations take less time, with slightly larger files. Recordings of
+  screens take 32 % less time at a width of 360 pixels, and 14 % less at 1000, in the sum
+  of 50 and 38 of them (AMD EPYC). Their files are 4.3 % and 1.6 % larger. Of 2,744
+  animations made for it, none gets more than 3.6 % larger.
 - PNG files with many colors take less time, because up to four of their rows are
   restored together: photos 3 to 8 %, and some screenshots up to 18 %.
 - JPEG photos take 2 to 3 % less time on AMD servers, and some with many details

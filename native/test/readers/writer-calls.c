@@ -80,7 +80,7 @@ main(void)
 	buffer("vp8l_colors", vp8l_colors(v, pixel, 1, 1, 1, 0, &b), &b);
 	const uint32_t two[] = { 0, 0xffffffff };
 	buffer("vp8l_colors_search", vp8l_colors(v, two, 2, 2, 1, 1, &b), &b);
-	buffer("vp8l_any", vp8l_any(v, pixel, 1, 1, 1, &b), &b);
+	buffer("vp8l_any", vp8l_any(v, pixel, 1, 1, 1, 0, &b), &b);
 	vp8l_free(v);
 	free(b.data);
 

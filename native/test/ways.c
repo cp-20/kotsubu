@@ -64,7 +64,7 @@ best_way(const uint32_t *pixels, int w, int h)
 static void
 check_any(const char *name, const uint32_t *pixels, int w, int h)
 {
-	const size_t size = taken(vp8l_any(writer, pixels, w, w, h, &out)), best = best_way(pixels, w, h);
+	const size_t size = taken(vp8l_any(writer, pixels, w, w, h, 0, &out)), best = best_way(pixels, w, h);
 	check_choice(name, size, size < best ? size : best, 160);
 }
 

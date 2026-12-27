@@ -137,7 +137,7 @@ check_any(const char *name, const uint32_t *pixels, int w, int h)
 	int stride;
 	uint32_t *const in = spread(pixels, w, h, &stride);
 	const size_t before = start_output();
-	const int status = vp8l_any(encoder, in, stride, w, h, &out);
+	const int status = vp8l_any(encoder, in, stride, w, h, 0, &out);
 	free(in);
 	if (status) {
 		if (status != 415 || out.size != before)

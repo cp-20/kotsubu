@@ -1643,7 +1643,7 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 		if (status)
 			return status;
 		if (!per_index)
-			return vp8l_any(v, pixels, stride, w, h, out);
+			return vp8l_any(v, pixels, stride, w, h, 0, out);
 		const size_t start = out->size;
 		const int written = write_indices(v, w, h, per_index, row, size, 4 * n + VP8L_MORE, out);
 		if (!written && per_index < 8 && v->count > 1 && n <= APART)
