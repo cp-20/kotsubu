@@ -237,10 +237,12 @@ export function proven([path, result, formula, before], known, limit = LIMIT) {
     const about = conditionsOf(path).filter(x => variablesOf(x).isSubsetOf(variables));
     const differ = different(a, b);
     const alone = [And(about), differ], usual = [here, differ], plain = [here, a.ne(b)], exact = [path, result.ne(formula)];
+    // Most conditions of a long way are about other results, and the last one may be enough.
+    const last = [And(...conditionsOf(here).slice(-1)), a.ne(b)];
     // What is hard in the first way is often the same for many results. So this has as many steps as the others, when none
     // of them is easy.
     const asked = new Map();
-    for (const [steps, ways] of [[Math.min(SHORT_LIMIT, limit), [alone, usual]], [limit, [alone, usual, plain, exact]]]) {
+    for (const [steps, ways] of [[Math.min(SHORT_LIMIT, limit), [alone, usual, last]], [limit, [alone, usual, plain, exact]]]) {
         for (const [way, wrong] of ways) {
             const goal = renamed(normal(withoutFloats(And(...ranges, way, wrong))));
             if ((asked.get(goal) ?? 0) >= steps) continue;
@@ -332,11 +334,11 @@ export function provenInParts([path, result, formula], groups, known, limit = LI
 /** A statement with or without cuts */
 const isRight = ([path, result, formula, before, cuts], known, limit) => cuts ? provenInParts([path, result, formula], cuts, known, limit) : proven([path, result, formula, before], known, limit);
 
-/** Inputs for which the formula is wrong */
+/** Inputs for which the formula is wrong, or null if z3 doesn't find any */
 function exampleAgainst([path, result, formula]) {
     using solver = new Solver("QF_BV", LIMIT);
     solver.add(withoutFloats(And(path, result.ne(formula))));
-    if (solver.check() !== "sat") return "some input, which z3 did not find";
+    if (solver.check() !== "sat") return null;
     return [...variablesOf(result, formula)].map(x => [x.name, solver.value(x)]).filter(([, value]) => value.value).map(([name, value]) => `${name} = ${value.value}`).join(", ") || "zeros";
 }
 
@@ -614,7 +616,10 @@ function prove(module, name, f, values) {
         }
         if (machine?.assumptions.length) throw new Refused("only reals.mjs knows what the proof assumes");
         const statement = [machine ? machine.condition() : BoolVal(true), result, formula, machine ? [...machine.before] : [], cuts];
-        if (!isRight(statement, known)) throw new Refused(`result ${proof.length} is wrong for ${exampleAgainst(statement)}`);
+        if (!isRight(statement, known)) {
+            const example = exampleAgainst(statement);
+            throw new Refused(example === null ? `z3 didn't decide whether result ${proof.length} is right` : `result ${proof.length} is wrong for ${example}`);
+        }
         if (machine) {
             machine.claims.push([proof.length, result, formula]);
             if (result.parts.length) machine.before.push([variablesOf(result), result, anythingLike(result)]);
