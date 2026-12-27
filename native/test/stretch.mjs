@@ -67,6 +67,11 @@ export async function* stretches(v) {
         for (const [saver, [from]] of Object.entries(savers)) for (const [size, reduce] of reductions) for (const [to, quality] of [["rgba", 90], ["webp", 80]])
             yield { name: `${about}, ${saver}${size}`, from, to, options: { quality }, sizes, make: async n => ({ ...await save(saver, ...sides(n), paint(...sides(n), at)), width: reduce(sides(n)[0]) }) };
     }
+    // The writer looks for the steps of a slope of alpha again, but only in files with losses.
+    for (const [quantity, sides, sizes] of [shapes[0], ...movieShapes.slice(1)]) yield { name: `the ${quantity} with a slope of alpha`, from: "rgba", to: "webp", options: { quality: 80 }, sizes, make: n => {
+        const [width, height] = sides(n);
+        return { data: paint(width, height, (x, y) => (rgb(...[0, 8, 16].map(by => 96 + (mix(x, y) >> by & 63))) & 0xffffff00 | 1 + (x + 2 * y >> 2) % 254) >>> 0), raw: { width, height } };
+    } };
     // Only the number of colors changes.
     for (const [to, quality] of writers) for (const [small, large] of [[2, 16], [64, 256], [257, 4096], [16384, 65536]]) yield {
         name: "the colors", from: "rgba", to, options: { quality }, sizes: [small, large, large], make: colors => ({ data: paint(256, 256, (x, y) => color(x + 256 * y, colors)), raw: { width: 256, height: 256 } }),
