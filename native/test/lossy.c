@@ -106,11 +106,24 @@ alpha_at(const Source *p, int x, int y)
 	return p->opaque ? 255 : p->alpha[(y < 0 ? 0 : smaller(y, p->h - 1)) * p->w + (x < 0 ? 0 : smaller(x, p->w - 1))];
 }
 
-/* The sum for the 2 x 2 pixels of a color */
+/* Four pixels with this sum count like this. A single one that is opaque is enough for its color. */
+static int
+with_most(int sum, int most)
+{
+	return most * 51 / 32 > sum ? most * 51 / 32 : sum;
+}
+
+/* How much the 2 x 2 pixels of a color count */
 static int
 alpha_of_group(const Source *p, int x, int y)
 {
-	return alpha_at(p, 2 * x, 2 * y) + alpha_at(p, 2 * x + 1, 2 * y) + alpha_at(p, 2 * x, 2 * y + 1) + alpha_at(p, 2 * x + 1, 2 * y + 1);
+	int sum = 0, most = 0;
+	for (int k = 0; k < 4; k++) {
+		const int alpha = alpha_at(p, 2 * x + k % 2, 2 * y + k / 2);
+		sum += alpha;
+		most = alpha > most ? alpha : most;
+	}
+	return with_most(sum, most);
 }
 
 /* What libwebp adds to its brightness for each color, and the parts of blue, green and red in the luminance */
@@ -762,7 +775,7 @@ pixel_color(uint32_t pixel, int second)
 	return 128 + 224. / 255 * (second ? (-0.114 * b - 0.587 * g) / 1.402 + 0.5 * r : 0.5 * b - (0.587 * g + 0.299 * r) / 1.772);
 }
 
-/* The exact color of the 2 x 2 pixels with this one, or 0 if nobody sees them. Returns the sum of their alpha. */
+/* The exact color of the 2 x 2 pixels with this one, or 0 if nobody sees them. Returns how much they count. */
 static int
 own_color(const uint32_t *pixels, int w, int h, int x, int y, double out[2])
 {
@@ -770,7 +783,7 @@ own_color(const uint32_t *pixels, int w, int h, int x, int y, double out[2])
 		{ 0.5 * 224 / 255, -0.587 / 1.772 * 224 / 255, -0.299 / 1.772 * 224 / 255 },
 		{ -0.114 / 1.402 * 224 / 255, -0.587 / 1.402 * 224 / 255, 0.5 * 224 / 255 },
 	};
-	int shares = 0, alpha = 0;
+	int shares = 0, alpha = 0, most = 0;
 	out[0] = out[1] = 0;
 	for (int k = 0; k < 4; k++) {
 		const uint8_t *const p = (const uint8_t *) &pixels[smaller((y & ~1) + k / 2, h - 1) * w + smaller((x & ~1) + k % 2, w - 1)];
@@ -779,10 +792,11 @@ own_color(const uint32_t *pixels, int w, int h, int x, int y, double out[2])
 				out[c] += share_of(p[3]) * p[i] * weights[c][i];
 		shares += share_of(p[3]);
 		alpha += p[3];
+		most = p[3] > most ? p[3] : most;
 	}
 	for (int c = 0; c < 2; c++)
 		out[c] = shares ? 128 + out[c] / shares : 0;
-	return alpha;
+	return with_most(alpha, most);
 }
 
 /* The less somebody sees of the four pixels of a color, the nearer it is to the mean of the seen pixels around them that

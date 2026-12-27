@@ -841,8 +841,16 @@ PROMISE(
 	}
 }
 
-/* The four pixels of a group have less alpha than this together if its color depends on the others. The most is 1020. */
+/* The four pixels of a group have less alpha than this together if its color depends on the others. The most is 1020. A single
+ * pixel counts as if it had 51/32 of its alpha, so an opaque one is enough. */
 enum { FAINT = 400 };
+
+/* The alpha of groups in this sense: from the sums of two pixels and the larger of them, twice in lanes of 32 bits */
+INLINE vec
+alpha_of_groups(vec sums, vec largest)
+{
+	return wasm_i32x4_max(sums, wasm_u32x4_shr(wasm_i32x4_mul(largest, SPLAT32(51)), 5));
+}
 
 /* The colors and the alpha of 20 pixels in a row, as numbers of 16 bits. The last four are zero. */
 typedef struct {
@@ -1050,11 +1058,15 @@ PROMISE(
 {
 	for (int y = 0; y < 8; y++) {
 		const uint8_t *const row = p + 2 * y * stride;
-		vec two[4];
-		for (int i = 0; i < 4; i++)
-			two[i] = wasm_i32x4_add(wasm_u32x4_shr(wasm_v128_load(row + 16 * i), 24), wasm_u32x4_shr(wasm_v128_load(row + stride + 16 * i), 24));
-		own[y] = wasm_i16x8_narrow_i32x4(wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_narrow_i32x4(two[0], two[1])),
-			wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_narrow_i32x4(two[2], two[3])));
+		vec all[2];
+		for (int i = 0; i < 2; i++) {
+			const vec a = wasm_u32x4_shr(wasm_v128_load(row + 32 * i), 24), b = wasm_u32x4_shr(wasm_v128_load(row + 32 * i + 16), 24);
+			const vec c = wasm_u32x4_shr(wasm_v128_load(row + stride + 32 * i), 24), d = wasm_u32x4_shr(wasm_v128_load(row + stride + 32 * i + 16), 24);
+			const vec largest = wasm_i16x8_max(wasm_i16x8_narrow_i32x4(a, b), wasm_i16x8_narrow_i32x4(c, d));
+			all[i] = alpha_of_groups(wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_add(wasm_i16x8_narrow_i32x4(a, b), wasm_i16x8_narrow_i32x4(c, d))),
+				wasm_i32x4_max(wasm_v128_and(largest, SPLAT32(0xffff)), wasm_u32x4_shr(largest, 16)));
+		}
+		own[y] = wasm_i16x8_narrow_i32x4(all[0], all[1]);
 	}
 }
 
@@ -1172,7 +1184,8 @@ enum { SEEN = 8 };
 INLINE vec
 weights_of_seen(vec a, vec b)
 {
-	const vec two = wasm_i32x4_add(wasm_u32x4_shr(a, 24), wasm_u32x4_shr(b, 24)), alpha = wasm_i32x4_add(two, wasm_i32x4_shuffle(two, two, 1, 0, 3, 2));
+	const vec a_alpha = wasm_u32x4_shr(a, 24), b_alpha = wasm_u32x4_shr(b, 24), two = wasm_i32x4_add(a_alpha, b_alpha), larger = wasm_i32x4_max(a_alpha, b_alpha);
+	const vec alpha = alpha_of_groups(wasm_i32x4_add(two, wasm_i32x4_shuffle(two, two, 1, 0, 3, 2)), wasm_i32x4_max(larger, wasm_i32x4_shuffle(larger, larger, 1, 0, 3, 2)));
 	const vec part = wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_mul(alpha, alpha)), SPLATF(SEEN * (1.f / FAINT / FAINT + 9.f / 1530 / 1530)));
 	const vec weight = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(part, SPLATF(.5f)));
 	return wasm_v128_and(wasm_i32x4_min(wasm_i32x4_max(weight, SPLAT32(1)), SPLAT32(SEEN)), wasm_i32x4_ne(alpha, wasm_i32x4_splat(0)));
