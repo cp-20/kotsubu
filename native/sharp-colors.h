@@ -215,7 +215,7 @@ mix_tints(vec out[2], const Neighbours *own, const Neighbours *other)
 	out[1] = zip_high16(even, odd);
 }
 
-/* The same without the groups that nobody sees: these are zero in the mixture, and `parts` is how many of 16 parts the others have. */
+/* The same if groups have weights, and the colors in the mixture are times these. `parts` has the mixture of the weights. Groups that nobody sees have none. */
 INLINE vec
 without_hidden(vec mixture, vec parts)
 {

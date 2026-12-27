@@ -207,7 +207,7 @@ static int
 right_samples(const Source *p, int left, int top, double light[16][16], double doubt[16][16], uint8_t color[2][8][8])
 {
 	const int columns = (p->w + 1) / 2, rows = (p->h + 1) / 2;
-	int tints[2][10][10], seen[10][10], close = 0;
+	int tints[2][10][10], seen[10][10], weights[10][10], close = 0;
 	for (int y = 0; y < 8; y++)
 		for (int x = 0; x < 8; x++) {
 			double four[3], ignored[3];
@@ -226,6 +226,9 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			const int px = 2 * (column < 0 ? 0 : smaller(column, columns - 1)), py = 2 * (row < 0 ? 0 : smaller(row, rows - 1));
 			double plain[3] = { 0 }, by_light[3] = { 0 };
 			seen[y][x] = add_group(p, px, py, plain, by_light) > 0;
+			/* Faint groups get a part of the colors around them later, so they count less. */
+			const int alpha = alpha_of_group(p, px / 2, py / 2);
+			weights[y][x] = !alpha ? 0 : fmin(8, fmax(1, floor(8. * alpha * alpha * (1. / FAINT / FAINT + 9. / 1530 / 1530) + 0.5)));
 			for (int c = 0; c < 3; c++)
 				plain[c] = floor(plain[c] + 0.5);
 			const double *const four = farther_from_gray(plain, by_light);
@@ -246,10 +249,10 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			doubt[y][x] = 0;
 			const int i = x / 2 + 1, j = y / 2 + 1, beside = x & 1 ? i + 1 : i - 1, other = y & 1 ? j + 1 : j - 1;
 			/* Groups that nobody sees take no part. */
-			const int parts = 9 * seen[j][i] + 3 * seen[j][beside] + 3 * seen[other][i] + seen[other][beside];
+			const int w[4] = { 9 * weights[j][i], 3 * weights[j][beside], 3 * weights[other][i], weights[other][beside] }, parts = w[0] + w[1] + w[2] + w[3];
 			int other_tint = 0;
 			for (int c = 0; c < 2; c++) {
-				mixed[c] = trunc((9 * tints[c][j][i] + 3 * tints[c][j][beside] + 3 * tints[c][other][i] + tints[c][other][beside]) * 16.0 / (parts ? parts : 1)) / 16;
+				mixed[c] = trunc((w[0] * tints[c][j][i] + w[1] * tints[c][j][beside] + w[2] * tints[c][other][i] + w[3] * tints[c][other][beside]) * 16.0 / (parts ? parts : 1)) / 16;
 				const double own = (value[0] * TINTS[c][0] + value[1] * TINTS[c][1] + value[2] * TINTS[c][2]) / (1 << 15);
 				other_tint |= own - mixed[c] < -1 || own - mixed[c] >= 1;
 			}
@@ -538,7 +541,8 @@ check_macroblock(const Source *p, int column, int row, double light[16][16], Fou
 	}
 	for (int i = 0; i < 128; i++) {
 		const int y = i / 32 % 2 * 4 + i % 4, x = i / 16 % 2 * 4 + i / 4 % 4, got = ((uint8_t *) b.chroma)[i];
-		if (color[i / 64][y][x] && got != color[i / 64][y][x])
+		/* check_touching() has the faint ones. */
+		if (alpha_of_group(p, 8 * column + x, 8 * row + y) >= FAINT && got != color[i / 64][y][x])
 			fail("%d x %d pixels: the color at %d, %d is %d instead of %d", p->w, p->h, 8 * column + x, 8 * row + y, got, color[i / 64][y][x]);
 	}
 	return uneven;

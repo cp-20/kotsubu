@@ -1280,6 +1280,18 @@ opacity_of(const uint8_t *p, int stride)
 	return wasm_i32x4_all_true(wasm_i32x4_eq(wasm_u32x4_shr(all, 24), SPLAT32(255))) ? 2 : wasm_v128_any_true(wasm_u32x4_shr(any, 24));
 }
 
+/* How much the colors of two groups count in the mixture of a decoder, up to SEEN, each in two lanes. The rest gets the colors
+ * around it later, see mean_colors(). This takes 1530 for the alpha around, as at a straight edge. */
+enum { SEEN = 8 };
+INLINE vec
+weights_of_seen(vec a, vec b)
+{
+	const vec two = wasm_i32x4_add(wasm_u32x4_shr(a, 24), wasm_u32x4_shr(b, 24)), alpha = wasm_i32x4_add(two, wasm_i32x4_shuffle(two, two, 1, 0, 3, 2));
+	const vec part = wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_mul(alpha, alpha)), SPLATF(SEEN * (1.f / FAINT / FAINT + 9.f / 1530 / 1530)));
+	const vec weight = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(part, SPLATF(.5f)));
+	return wasm_v128_and(wasm_i32x4_min(wasm_i32x4_max(weight, SPLAT32(1)), SPLAT32(SEEN)), wasm_i32x4_ne(alpha, wasm_i32x4_splat(0)));
+}
+
 /* A row of ten groups from pixels that can be transparent. Groups that nobody sees are zero in all three. */
 /* Proof: any-loads */
 INLINE void
@@ -1303,19 +1315,20 @@ PROMISE(
 		wasm_v128_store(v, vs[0]);
 		wasm_v128_store64_lane(u + 6, us[1], 0);
 		wasm_v128_store64_lane(v + 6, vs[1], 0);
-		wasm_v128_store(seen, opacity ? SPLAT16(1) : zero);
-		wasm_v128_store32_lane(seen + 8, opacity ? SPLAT16(1) : zero, 0);
+		wasm_v128_store(seen, opacity ? SPLAT16(SEEN) : zero);
+		wasm_v128_store32_lane(seen + 8, opacity ? SPLAT16(SEEN) : zero, 0);
 		return;
 	}
 	for (int x = 0; x < 10; x += 2) {
 		vec some;
-		const Tints t = seen_tints_of(wasm_v128_load(row + 8 * x), wasm_v128_load(row + stride + 8 * x), &some, &SHADES);
+		const vec a = wasm_v128_load(row + 8 * x), b = wasm_v128_load(row + stride + 8 * x);
+		const Tints t = seen_tints_of(a, b, &some, &SHADES);
 		const vec us = wasm_v128_and(wasm_i32x4_sub(t.first, middle), some), vs = wasm_v128_and(wasm_i32x4_sub(t.second, middle), some);
 		/* Everything is there twice: the first group in lanes 0 and 1, the second one in 2 and 3. */
-		const vec colors = wasm_i16x8_narrow_i32x4(us, vs), ones = wasm_v128_and(some, SPLAT16(1));
+		const vec colors = wasm_i16x8_narrow_i32x4(us, vs), weights = weights_of_seen(a, b);
 		wasm_v128_store32_lane(u + x, wasm_i16x8_shuffle(colors, colors, 0, 2, 0, 2, 0, 2, 0, 2), 0);
 		wasm_v128_store32_lane(v + x, wasm_i16x8_shuffle(colors, colors, 4, 6, 4, 6, 4, 6, 4, 6), 0);
-		wasm_v128_store32_lane(seen + x, wasm_i16x8_shuffle(ones, ones, 0, 4, 0, 4, 0, 4, 0, 4), 0);
+		wasm_v128_store32_lane(seen + x, wasm_i16x8_shuffle(weights, weights, 0, 4, 0, 4, 0, 4, 0, 4), 0);
 	}
 }
 
@@ -1333,11 +1346,17 @@ PROMISE(
 		find_seen_row(u->of[y], v->of[y], seen->of[y], p + 2 * y * stride, stride);
 }
 
-/* Is there a group in this row that nobody sees? */
+/* Is there a group in this row that nobody sees, or a faint one? */
 INLINE int
 some_hidden(const Neighbours *seen)
 {
-	return !wasm_i8x16_all_true(wasm_i16x8_eq(wasm_v128_and(seen->left, seen->right), SPLAT16(1)));
+	return !wasm_i8x16_all_true(wasm_i16x8_eq(wasm_v128_and(seen->left, seen->right), SPLAT16(SEEN)));
+}
+
+INLINE Neighbours
+weighted(const Neighbours *color, const Neighbours *seen)
+{
+	return (Neighbours) { wasm_i16x8_mul(color->left, seen->left), wasm_i16x8_mul(color->own, seen->own), wasm_i16x8_mul(color->right, seen->right) };
 }
 
 /* The same as sharpen() for these. The rows are like those of clear_rows(). p is like above. */
@@ -1358,14 +1377,20 @@ PROMISE(
 		for (int k = 0; k < 2; k++) {
 			const Neighbours other_u = neighbours_of(u->of[y + 2 * k]), other_v = neighbours_of(v->of[y + 2 * k]), other_seen = neighbours_of(seen->of[y + 2 * k]);
 			vec mixed_u[2], mixed_v[2], parts[2];
-			mix_tints(mixed_u, &own_u, &other_u);
-			mix_tints(mixed_v, &own_v, &other_v);
 			if (some_hidden(&own_seen) || some_hidden(&other_seen)) {
+				const Neighbours u_own = weighted(&own_u, &own_seen), u_other = weighted(&other_u, &other_seen);
+				const Neighbours v_own = weighted(&own_v, &own_seen), v_other = weighted(&other_v, &other_seen);
+				mix_tints(mixed_u, &u_own, &u_other);
+				mix_tints(mixed_v, &v_own, &v_other);
 				mix_tints(parts, &own_seen, &other_seen);
 				for (int i = 0; i < 2; i++) {
 					mixed_u[i] = without_hidden(mixed_u[i], parts[i]);
 					mixed_v[i] = without_hidden(mixed_v[i], parts[i]);
 				}
+			}
+			else {
+				mix_tints(mixed_u, &own_u, &other_u);
+				mix_tints(mixed_v, &own_v, &other_v);
 			}
 			row[2 * y + k] = seen_row(p + (2 * y + k + 2) * stride + 8, mixed_u, mixed_v, &SHADES);
 		}
