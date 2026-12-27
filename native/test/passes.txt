@@ -156,7 +156,7 @@ deflate-blocks.c
     sort_byte 3: 0.5 result + 4096 frames + 65536
     sort_byte copy: 0.125 result + 1024 frames + 65536
     sort_few 1: 1024 frames + 65536
-    sort_few 2: 0.0009765625 result + 4096 frames + 65536
+    sort_few 2: 0.0625 result + 4096 frames + 65536
     sort_uses 1: 0.25 result + 4096 frames + 65536
     sort_uses 2: 65536
     write_block 1: 0.03125 result + 65536
@@ -214,7 +214,7 @@ deflate.c
     deflate_push: 0.25 result + 256 frames + 65536
     deflate_room copy: 1 result + 65536
     deflate_same_row copy: 2 result + 65536
-    deflate_start copy: 131072 frames + 262144
+    deflate_start copy: 8 result + 65536 frames + 262144
     end_results: 1 result + 65536
     expect 1: 0.125 result + 65536
     expect 2: 0.5 result + 65536
@@ -374,11 +374,11 @@ jpeg-coefficients.h
     few_table copy 2: 65536 ?
     few_table copy 3: 65536 ?
     fill_few: 65536 ?
-    large_values 1: 65536 ?
+    large_values 1: 65536
     large_values 2: 2 pixels + 65536
     read_few: 65536 ?
-    read_slots 1: 0.25 bytes + 65536
-    read_slots 2: 1 bytes + 262144
+    read_slots 1: 0.25 pixels + 65536
+    read_slots 2: 1 pixels + 65536
 jpeg-data.c
     keep_jpeg_profile: 65536
     keep_jpeg_profile copy: 65536
@@ -421,7 +421,7 @@ jpeg-lanes.h
     single_codes 3: 0.03125 pixels + 65536
     single_codes copy: 65536
     strange_changes: 65536
-    sum_changes: 0.015625 bytes + 65536
+    sum_changes: 0.03125 pixels + 65536
 jpeg-pixels.h
     color_row 1: 16 pixels + 262144
     color_row 2: 0.5 pixels + 65536
@@ -519,7 +519,7 @@ jpeg-reader.c
     lanes_follow: 65536
     lanes_tables: 65536
     large_blocks 1: 65536
-    large_blocks 2: 65536 ?
+    large_blocks 2: 65536
     largest_scale: 65536
     last_bits_matter: 65536
     list_bits: 16 bytes + 65536
@@ -588,7 +588,7 @@ jpeg-steps.h
     build_steps 1: 65536
     build_steps 2: 65536
     build_steps 3: 65536
-    code_entries: 65536
+    code_entries: 0.015625 pixels + 65536
     code_steps 1: 65536
     code_steps 2: 65536
     code_steps 3: 65536
@@ -656,12 +656,12 @@ jpeg-writer.c
     first_kinds: 1 result + 65536
     halved_rows: 0.25 result + 65536
     insert_symbol: 65536
-    last_ends: 65536
+    last_ends: 0.0625 result + 65536
     last_join: 0.25 result + 65536
     last_join copy 1: 0.5 result + 65536
-    last_join copy 2: 65536
-    last_kinds: 0.0625 result + 65536
-    last_tokens copy: 65536
+    last_join copy 2: 0.125 result + 65536
+    last_kinds: 0.25 result + 65536
+    last_tokens copy: 0.0625 result + 65536
     list_groups: 4 result + 65536
     list_low_levels: 0.25 result + 65536
     list_own: 1 result + 65536
@@ -671,7 +671,7 @@ jpeg-writer.c
     make_tokens: 65536
     mark_gaps: 1 result + 65536
     mark_large: 0.5 result + 65536
-    mean_tokens 1: 65536 ?
+    mean_tokens 1: 65536
     mean_tokens 2: 65536
     new_writer copy: 65536
     next_odd: 2 result + 65536
@@ -1226,7 +1226,7 @@ vp8/decoder.c
     show_macroblocks 1: 65536
     show_macroblocks 2: 65536
     small_modes_surely 1: 0.125 bytes + 65536
-    small_modes_surely 2: 0.25 bytes + 65536
+    small_modes_surely 2: 0.25 pixels + 65536
     start_neighbours: 65536
     vp8_more 1: 65536
     vp8_more 2: 65536
@@ -1452,8 +1452,8 @@ vp8l-any.c
     search_carefully copy 2: 1024 frames + 65536
     search_carefully copy 3: 1 result + 65536
     search_carefully copy 4: 65536
-    search_quickly copy 1: 65536 ?
-    search_quickly copy 2: 65536 ?
+    search_quickly copy 1: 0.125 result + 65536
+    search_quickly copy 2: 65536
     see_copy 1: 0.25 result + 65536
     see_copy 2: 16 result + 65536
     see_pixels: 4 result + 65536
@@ -1569,7 +1569,7 @@ vp8l-reader.c
 vp8l-symbols.c
     copy_part: 1 pixels + 65536
     enter_segment: 0.25 pixels + 65536
-    finish_segment: 256 frames + 65536
+    finish_segment: 0.03125 pixels + 65536
     join_distances: 65536
     join_others: 0.5 bytes + 65536
     join_places: 65536

@@ -11,20 +11,28 @@ const MOST_PIXELS = 6000000, MOST_SIDE = 16383, MOST_FRAMES = 1000, MOST_BYTES =
 
 // One of so many colors, or a transparent one
 const color = (i, colors) => (Math.imul(i % colors + 43, 0x9e3779b1) & 0xffffff00 | 255) >>> 0;
+const rgb = (...samples) => samples.reduce((sum, v) => sum * 256 + (v & 255), 0) * 256 + 255;
+const mix = (x, y) => { const t = Math.imul(Math.imul(x + 1, 0x9e3779b1) ^ Math.imul(y + 7, 0x85ebca6b), 0x2c1b3c6d); return (t ^ t >>> 15) >>> 0; };
 const fields = {
     ...Object.fromEntries([2, 23, 250, 256, 4096, 1 << 20].map(colors => [`${colors} colors`, (x, y) => color(x + 3 * y + (colors > 256 ? x * y : 0), colors)])),
     "a slope": (x, y) => ((x >> 2 & 255) << 24 | (y >> 2 & 255) << 16 | 128 << 8 | 255) >>> 0,
     holes: (x, y) => x % 5 && y % 7 ? color(x * y, 99) : 0,
+    // Such pictures have many coefficients that are 1 or -1, or colors whose differences repeat.
+    "lines on a slope": (x, y) => y % 32 === 17 ? color(0, 1) : rgb(x + 2 * y, x + y, y),
+    "a slope with noise": (x, y) => rgb(x, y, 101 + (mix(x, y) & 1)),
+    "a circle": (x, y, w, h) => { const t = Math.hypot(x - w * 0.4, y - h * 0.5) / w; return rgb(250 * t, 230 - 200 * t, 128 * t); },
+    letters: (x, y) => y % 14 < 9 && x % 9 < 7 && mix(mix(Math.floor(x / 9), Math.floor(y / 14)) % 30, y % 14 * 7 + x % 9) % 100 < 45 ? color(mix(Math.floor(x / 9), 0), 5) : color(5, 6),
 };
 function paint(w, h, field, i = 0) {
     const pixels = Buffer.alloc(4 * w * h);
-    for (let at = 0; at < w * h; at++) pixels.writeUInt32BE(field(at % w + i, Math.floor(at / w)), 4 * at);
+    for (let at = 0; at < w * h; at++) pixels.writeUInt32BE(field(at % w + i, Math.floor(at / w), w, h), 4 * at);
     return pixels;
 }
 
 const square = n => [Math.round(Math.sqrt(n)), Math.round(Math.sqrt(n))];
 const shapes = [["pixels", square, [1 << 16, 1 << 18, MOST_PIXELS]], ["width", n => [n, 1], [2048, 8192, MOST_SIDE]], ["height", n => [1, n], [2048, 8192, MOST_SIDE]]];
-const writers = [["webp", 80], ["webp", 100], ["png", 100], ["jpeg", 90], ["baseline-jpeg", 80]], movieWriters = writers.slice(0, 3);
+// The scans of a JPEG file depend on the quality, see choose_script() in jpeg-writer.c.
+const writers = [["webp", 80], ["webp", 100], ["png", 100], ...["jpeg", "baseline-jpeg"].flatMap(to => [80, 90, 100].map(quality => [to, quality]))], movieWriters = writers.slice(0, 3);
 const savers = {
     png: ["png", s => s.png()], palette: ["png", s => s.png({ palette: true })], gif: ["gif", s => s.gif()], lossless: ["webp", s => s.webp({ lossless: true })], lossy: ["webp", s => s.webp({ quality: 80 })],
     jpeg: ["jpeg", s => s.jpeg({ quality: 90, chromaSubsampling: "4:4:4" })], progressive: ["jpeg", s => s.jpeg({ quality: 80, progressive: true })], tiff: ["tiff", s => s.tiff({ compression: "lzw" })],
