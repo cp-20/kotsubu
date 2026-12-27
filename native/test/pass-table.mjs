@@ -21,7 +21,8 @@ export function parseTable(text) {
             bound[i] = +number;
         }
         if (open && bound.slice(0, -1).some(Boolean)) throw new Error("Only a constant bound can be open: " + line);
-        bounds.set(loop, Object.assign(bound, { open: !!open }));
+        if (open) bound.open = true;
+        bounds.set(loop, bound);
     }
     return bounds;
 }
@@ -70,9 +71,9 @@ export function boundFor(loop, runs, old) {
         }
         return best;
     };
-    // Two numbers always come closer than one. They are worth it if that halves the bound for one in a hundred conversions. Most are so small that
-    // only the start counts.
-    const [one, ...two] = each.map(guess), least = one.far - Math.log(2) * runs.length / 100;
+    // Two numbers always come closer than one. They are worth it if that halves the bound for one in a hundred conversions, and for at least
+    // one. Most are so small that only the start counts.
+    const [one, ...two] = each.map(guess), least = one.far - Math.log(2) * Math.max(1, runs.length / 100);
     const best = two.reduce((best, other) => other.far < Math.min(least, best.far) ? other : best, one);
     if (!(best.far < Infinity)) throw new Error("No bound fits " + loop);
     return best.bound;
