@@ -86,6 +86,7 @@ output_used(Output *o, size_t n)
 		p->size += now;
 		check_piece(p);
 	}
+	fits_memory(o->size, now);
 	o->size += now;
 	only_proof(o->left -= now;)
 	check_last(o, p);
@@ -128,7 +129,7 @@ output_write(Output *o, const void *data, size_t n)
 	for (size_t at = 0; at < n;)
 	LOOP(
 		writes(at, *o, heap)
-		keeps(at <= n && o->size == entered(o->size) + at)
+		keeps(at <= n && o->size == entered(o->size) + at && o->size >= entered(o->size))
 		keeps(o->seen == ((uint32_t) output_place - (uint32_t) entered(o->size) < at ? ((const uint8_t *) data)[(uint32_t) output_place - (uint32_t) entered(o->size)] : entered(o->seen)))
 		keeps((uint32_t) output_source - (uint32_t) entered(o->size) < at || o->source == entered(o->source))
 		lessens(n - at)
@@ -172,9 +173,9 @@ output_copy(Output *o, Place from, size_t n)
 	for (size_t pieces = UINT32_MAX / sizeof(Piece); n && pieces_left(pieces); pieces--)
 	LOOP(
 		writes(pieces, n, from, *o, heap)
-		keeps(n <= entered(n) && o->size == entered(o->size) + (entered(n) - n) && from.number == (uint32_t) (entered(from.number) + (entered(n) - n)))
+		keeps(n <= entered(n) && o->size == entered(o->size) + (entered(n) - n) && o->size >= entered(o->size) && from.number == (uint32_t) (entered(from.number) + (entered(n) - n)))
 		keeps((uint32_t) output_source - (uint32_t) entered(o->size) < entered(n) - n || o->source == entered(o->source))
-		keeps((uint32_t) output_place - (uint32_t) entered(o->size) >= entered(n) - n ? o->seen == entered(o->seen) : OUTPUT_WRAPS(entered(o->size), entered(n) - n) || output_source >= entered(o->size) || (uint32_t) output_source - (uint32_t) entered(o->size) < entered(n) - n ||
+		keeps((uint32_t) output_place - (uint32_t) entered(o->size) >= entered(n) - n ? o->seen == entered(o->seen) : output_source >= entered(o->size) || (uint32_t) output_source - (uint32_t) entered(o->size) < entered(n) - n ||
 			(uint32_t) output_source - entered(from.number) != (uint32_t) output_place - (uint32_t) entered(o->size) || o->seen == entered(o->source))
 		lessens(pieces)
 	)
@@ -195,6 +196,7 @@ output_take(Output *o, void *data, size_t n)
 	p->size = p->room = n;
 	check_piece(p);
 	append(o, p);
+	fits_memory(o->size, n);
 	o->size += n;
 	only_proof(output_notes(o, data, n);)
 	return 1;

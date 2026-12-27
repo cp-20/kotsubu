@@ -26,7 +26,7 @@ anything(output_place);
 /* Another one, for those that copy a part: it can be where the byte at output_place comes from. */
 anything(output_source);
 /* In gives(): n bytes from here are the next ones, and those before stay. */
-#define OUTPUT_GROWS(o, n) ((o)->size == before((o)->size) + (n))
+#define OUTPUT_GROWS(o, n) ((o)->size == before((o)->size) + (n) && (o)->size >= before((o)->size))
 #define OUTPUT_NEXT(o) ((uint32_t) output_place - (uint32_t) before((o)->size))
 /* The byte at output_source stays, unless it's one of the next n. */
 #define SOURCE_NEXT(o) ((uint32_t) output_source - (uint32_t) before((o)->size))
@@ -37,11 +37,12 @@ anything(output_source);
 #define OUTPUT_STAYS(o) (OUTPUT_GROWS(o, 0) && OUTPUT_KEEPS(o))
 /* It gets n bytes, about which this says nothing, and those before stay. */
 #define OUTPUT_MORE(o, n) (OUTPUT_GROWS(o, n) && (OUTPUT_NEXT(o) < (n) || (o)->seen == before((o)->seen)) && SOURCE_STAYS(o, n))
-/* With n more bytes, it would have more than the numbers of these places can say. No memory has room for that. */
-#define OUTPUT_WRAPS(size, n) ((uint32_t) ((size) + (n)) < (n))
+/* It has more bytes than before or entered, or as many, and those from then are still there. */
+#define OUTPUT_LONGER(o, then) ((o)->size >= then((o)->size) && ((uint32_t) output_place >= then((o)->size) || (o)->seen == then((o)->seen)) && \
+	((uint32_t) output_source >= then((o)->size) || (o)->source == then((o)->source)))
 /* It gets n bytes that it has from place `from` on. */
 #define OUTPUT_COPIES(o, from, n) (OUTPUT_GROWS(o, n) && SOURCE_STAYS(o, n) && \
-	(OUTPUT_NEXT(o) < (n) ? OUTPUT_WRAPS(before((o)->size), n) || output_source >= before((o)->size) || SOURCE_NEXT(o) < (n) || (uint32_t) output_source - (from) != OUTPUT_NEXT(o) || (o)->seen == before((o)->source) : \
+	(OUTPUT_NEXT(o) < (n) ? output_source >= before((o)->size) || SOURCE_NEXT(o) < (n) || (uint32_t) output_source - (from) != OUTPUT_NEXT(o) || (o)->seen == before((o)->source) : \
 		(o)->seen == before((o)->seen)))
 
 #ifdef CBMC
@@ -63,6 +64,15 @@ PROMISE(
 		o->source = data[source];
 }
 #endif
+
+/* In proofs: all bytes of an output are in memory at the same time, those that it has and n new ones. So their number has 32 bits.
+ * Each function calls this before it counts more bytes. Proof: trusted */
+static inline void
+fits_memory(size_t size, size_t n)
+PROMISE(needs(1) writes() gives((uint32_t) (size + n) >= size))
+{
+	(void) size, (void) n;
+}
 
 /* A byte of an output, maybe the next one to be written */
 typedef struct {
@@ -100,7 +110,7 @@ int output_copy(Output *o, Place from, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes(*o, heap)
-	gives(returned ? OUTPUT_COPIES(o, from.number, n) : heap_can_fail || OUTPUT_WRAPS(before(o->size), n) || from.number == 0 || from.number + (uint64_t) n > before(o->size))
+	gives(returned ? OUTPUT_COPIES(o, from.number, n) : heap_can_fail || from.number == 0 || from.number + (uint64_t) n > before(o->size))
 );
 /* Append data from malloc(), which now belongs to the output. */
 int output_take(Output *o, void *data, size_t n)
@@ -116,7 +126,7 @@ PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes(*o, heap)
 	gives(returned == NULL || object(returned, n))
-	gives(OUTPUT_GROWS(o, returned == NULL ? 0 : n - old))
+	gives(o->size == before(o->size) + (returned == NULL ? 0 : n - old))
 );
 /* The first n bytes, or NULL if they do not follow each other. */
 const uint8_t *output_start(const Output *o, size_t n)
