@@ -13,7 +13,8 @@
   SSIMULACRA2, photos need about 16 % fewer bytes at a width of 360 pixels, large
   photos 19 %, screenshots 8 % and drawings 5 %. Smooth areas show fewer squares.
   At quality 80, files are 3 to 8 % smaller than before and look better. At this
-  width, photos take about 0.2 ms longer.
+  width, photos take about 0.2 ms longer. With 1000 pixels, photos need 14 to 19 %
+  fewer bytes at the same quality, and take 0.3 ms longer.
 - Small lossy WebP files are another 1 % smaller at the same quality. This is for
   still pictures of 65 to 300 blocks of 16 × 16 pixels, such as 256 × 256 or
   320 × 240. Photos of this size take up to 0.1 ms longer.

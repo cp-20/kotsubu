@@ -201,12 +201,15 @@ anything(any_place);
  * their squares have it, too. */
 enum { COST_UNIT = 64 };
 
-/* How the modes are chosen. Animations have many frames, and take the modes with the smallest errors. Other pictures
- * also compare what some modes cost, and a small one takes little time even if it compares many. */
+/* How the modes are chosen. Animations have many frames, so they take the modes with the smallest errors, and so do
+ * large pictures. Others also compare what some modes cost, and a small one takes little time even if it compares many. */
 enum { BY_ERRORS, BY_COSTS, THOROUGH };
 /* In macroblocks. So many take about 0.1 ms longer like this. Wide photos with 360 pixels in a row have 345 or 391,
  * and some of them already need nearly the 10 ms that Cloudflare gives a conversion. */
 enum { SMALL_PICTURE = 300 };
+/* Comparing costs makes files about 2 % smaller at any size, but the time for it grows with the size. From about
+ * 450 x 450 pixels on, it takes more than 0.4 ms, and that is too much for 2 %. So larger pictures don't do it. */
+enum { LARGE_PICTURE = 800 };
 
 /* ---- Quantizers ---- */
 
@@ -2880,8 +2883,8 @@ begin_strip(const Picture *s, int row, Strip *out)
 {
 	const int rest = s->height - 16 * row;
 	const size_t columns = (s->width + 15) >> 4, at = columns * row;
-	const int small = ((s->width + 15) >> 4) * ((s->height + 15) >> 4) <= SMALL_PICTURE;
-	const int effort = s->moving ? BY_ERRORS : small ? THOROUGH : BY_COSTS;
+	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
+	const int effort = s->moving || macroblocks > LARGE_PICTURE ? BY_ERRORS : macroblocks <= SMALL_PICTURE ? THOROUGH : BY_COSTS;
 	*out = (Strip) { .complete = s->complete, .moving = s->moving, .effort = effort, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
 	if (s->unseen && (at > s->macroblocks || s->macroblocks - at < columns))
 		return 0;

@@ -43,6 +43,11 @@ draw(void)
 	const int shape = some(20);
 	p.w = 1 + some(shape < 2 ? 700 : 80);
 	p.h = 1 + some(shape == 2 ? 400 : 80);
+	/* The modes of a picture with more than 800 macroblocks are chosen in another way. */
+	if (shape == 3 && !some(5)) {
+		p.w = 420 + some(100);
+		p.h = 420 + some(100);
+	}
 	if (only_noise)
 		p.w = p.h = 96;
 	if (some(2))
