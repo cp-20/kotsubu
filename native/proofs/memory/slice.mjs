@@ -146,6 +146,9 @@ function objectOf(list) {
     return of[0].word === "&" ? objectOf(unwrapped(of.slice(1))) : of;
 }
 
+/** Where these words of a structure declare a member with this name, or -1 */
+const declaredIn = (body, name) => body.findIndex(({ word }, i) => word === name && /^[[;,:)]$/.test(body[i + 1]?.word));
+
 /** These words without what stands in square brackets */
 function withoutIndices(list) {
     let depth = 0;
@@ -376,7 +379,15 @@ export class Source {
     promise(name, word) { return this.#promised(name).filter(c => !word || c.word === word).map(c => plain(c.text)).join("\n"); }
 
     /** The names of what a function writes according to its promise. What a condition in front of that reads doesn't change, and neither does what a size depends on. */
-    writes(name) { return new Set(this.#promised(name).filter(c => c.word === "__CPROVER_assigns").flatMap(c => targets(c.text)).flatMap(target => [...this.#written([...words(target)])])); }
+    writes(name) {
+        const found = new Set(this.#promised(name).filter(c => c.word === "__CPROVER_assigns").flatMap(c => targets(c.text)).flatMap(target => [...this.#written([...words(target)])]));
+        // The members of a union have the same bytes.
+        for (const place of [...found]) {
+            const [of, member] = place.split(".");
+            if (member) for (const { body, union } of this.#structures()) if (union && declaredIn(body, member) >= 0) for (const { word } of body) if (isName(word)) found.add(`${of}.${word}`);
+        }
+        return found;
+    }
 
     /** What such a target is about. Only its first member has a name in it, but it can go on behind that: FIELDS(s, x, z) in lines.h also writes the members
      *  between x and z. The type of s isn't known here, so this looks into all structures with such members. */
@@ -384,16 +395,17 @@ export class Source {
         const kind = list[0].word.match(/^__CPROVER_object_(whole|from|upto)$/)?.[1];
         if (!kind) return places(joined(list));
         const [target, size = []] = split(list.slice(2, -1)), address = target[0].word === "&", inner = unwrapped(address ? target.slice(1) : target);
-        const own = places(joined(target)), all = places(joined(objectOf(inner))), last = lastMember(inner);
-        if (!last) return own;
-        const structures = this.#structures().map(body => body.slice(body.findIndex(({ word }, i) => word === last.member && /^[[;,:)]$/.test(body[i + 1]?.word)))).filter(rest => rest[0]?.word === last.member);
-        // whole(s->list) is all of s if the list is an array in it, and what the list points to otherwise.
-        if (kind !== "upto") return address || structures.some(rest => rest[1].word === "[") ? all : own;
-        if (!address) return own;
+        const own = places(joined(target)), last = lastMember(inner), from = name => !name ? [] : this.#structures().map(({ body }) => body.slice(declaredIn(body, name))).filter(rest => rest[0]?.word === name);
+        // The list of s->list + i is a part of s if it's an array, and somewhere else if it's a pointer.
+        const arrays = target.map((_, i) => target.slice(0, i + 1)).filter(list => from(lastMember(list)?.member).some(rest => rest[1].word === "["));
+        const all = new Set([inner, ...arrays].flatMap(list => [...places(joined(objectOf(list)))]));
+        if (kind !== "upto") return address && last || arrays.length ? all : own;
         const about = word => given(size, w => w === word), sizes = about("sizeof"), counts = name => sizes.some(list => list.some(({ word }) => word === name)), bare = list => joined(list).replace(/\buint32_t\b|[() ]/g, "");
         // In proofs, sizeof is a number of 32 bits, see wasm32.h.
         if (bare(size) === `sizeof${bare(inner)}`) return own;
-        const offsets = about("__builtin_offsetof").map(list => split(list)[1][0].word);
+        // Nobody knows whether so many bytes are still in the array.
+        if (!address || !last) return arrays.length ? all : own;
+        const structures = from(last.member), offsets = about("__builtin_offsetof").map(list => split(list)[1][0].word);
         if (!structures.length || !offsets.includes(last.member)) return all;
         // Without the size of the last member, it ends in front of that. Without a last member, it goes on up to the end.
         const end = offsets.find(name => name !== last.member) ?? (counts(last.member) ? last.member : ""), names = new Set(own);
@@ -408,7 +420,7 @@ export class Source {
         return found ? names : all;
     }
 
-    /** The words in the body of each structure and union */
+    /** The words in the body of each structure and union, and which of both it is */
     #structures() {
         return this.#bodies ??= (() => {
             const list = [...words(this.#text)], found = [], open = [];
@@ -416,7 +428,8 @@ export class Source {
                 if (word === "{") open.push(i);
                 if (word !== "}") continue;
                 const from = open.pop(), before = list.slice(Math.max(0, from - 12), from).map(w => w.word).join(" ");
-                if (/\b(struct|union)( __attribute__ \( \( .* \) \))?( \w+)?$/.test(before)) found.push(list.slice(from + 1, i));
+                const kind = before.match(/\b(struct|union)( __attribute__ \( \( .* \) \))?( \w+)?$/)?.[1];
+                if (kind) found.push({ body: list.slice(from + 1, i), union: kind === "union" });
             }
             return found;
         })();

@@ -1802,6 +1802,37 @@ PROMISE(needs(object(w, sizeof(*w)) && LIST_RIGHT(w->list)) writes(whole(&w->fir
 	w->list[0] = 4;
 }
 
+typedef struct {
+	int begin[2], list[64];
+	union {
+		int same, others[64];
+	};
+} WithLists;
+
+/* So many bytes are more than the first array has. Proof: any-tables */
+void
+bad_any_behind(WithLists *w, int n)
+PROMISE(needs(object(w, sizeof(*w)) && n == 3 * sizeof(int) && LIST_RIGHT(w->list)) writes(bytes(w->begin, n)) gives(LIST_RIGHT(w->list)))
+{
+	w->list[0] = 4;
+}
+
+/* This is also the first number of the list. Proof: any-tables */
+void
+bad_any_union(WithLists *w)
+PROMISE(needs(object(w, sizeof(*w)) && LIST_RIGHT(w->others)) writes(w->same) gives(LIST_RIGHT(w->others)))
+{
+	w->same = 4;
+}
+
+/* These bytes are only those of the first array. Proof: any-tables */
+void
+good_any_array(WithLists *w)
+PROMISE(needs(object(w, sizeof(*w)) && LIST_RIGHT(w->list)) writes(bytes(w->begin, sizeof(w->begin))) gives(LIST_RIGHT(w->list)))
+{
+	w->begin[1] = 4;
+}
+
 /* The first member is no part of the list. Proof: any-tables */
 void
 good_any_member(WithList *w)

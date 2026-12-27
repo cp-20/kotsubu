@@ -146,8 +146,8 @@ test("what a function writes doesn't include its conditions and sizes", () => {
 
 test("a function that writes several members of a structure writes those between the first and the last one, too", () => {
     const writes = target => {
-        const text = `# 1 "x.c"\nstruct t { int in[2], out; };\nstruct s { int a; struct t b; int *c, d[4]; char e; };\nvoid f(struct s *p, int *q, int n) __CPROVER_assigns(${target}) { }\n`;
-        return [...new Source(text).writes("f")].filter(name => /^[pq](\.[a-e]|$)/.test(name)).sort().join(" ");
+        const text = `# 1 "x.c"\nstruct t { int in[2], out; };\nstruct s { int a; struct t b; int *c, d[4]; char e; };\nstruct u { int g; union { int h; struct { int i, j; }; }; };\nvoid f(struct s *p, int *q, int n) __CPROVER_assigns(${target}) { }\n`;
+        return [...new Source(text).writes("f")].filter(name => /^[pq](\.[a-j]|$)/.test(name)).sort().join(" ");
     };
     // FIELDS(p, a, c) in lines.h, and similar forms
     const from = m => `__builtin_offsetof(__typeof__(*(p)), ${m})`, fields = (a, b) => `__CPROVER_object_upto(&(p)->${a}, ${from(b)} + sizeof((p)->${b}) - ${from(a)})`;
@@ -167,6 +167,18 @@ test("a function that writes several members of a structure writes those between
     assert.equal(writes("__CPROVER_object_whole(p->b.in)"), "p");
     assert.equal(writes("__CPROVER_object_from(&p->b)"), "p");
     assert.equal(writes("__CPROVER_object_whole(p->c)"), "p.c");
+    // It can be longer than the array.
+    assert.equal(writes("__CPROVER_object_upto(p->d, n)"), "p");
+    assert.equal(writes("__CPROVER_object_upto(p->d + 1, n)"), "p p.d");
+    assert.equal(writes("__CPROVER_object_upto(&p->d[1], n)"), "p p.d");
+    assert.equal(writes("__CPROVER_object_whole(&p->d[1])"), "p p.d");
+    assert.equal(writes("__CPROVER_object_upto(p->d, sizeof(p->d))"), "p.d");
+    assert.equal(writes("__CPROVER_object_upto(p->c, n), __CPROVER_object_upto(p->c + 1, n)"), "p.c");
+    assert.equal(writes("p->d[1]"), "p.d");
+    // The members of a union are in the same place.
+    assert.equal(writes("p->h"), "p.h p.i p.j");
+    assert.equal(writes("p->j"), "p.h p.i p.j");
+    assert.equal(writes("p->g"), "p.g");
     assert.equal(writes("__CPROVER_object_whole(q), __CPROVER_object_upto(q, n)"), "q");
 });
 
