@@ -3,6 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "lines.h"
 #include "vp8l-codes.h"
 
 /* ---- Tables ---- */
@@ -98,6 +99,10 @@ typedef struct {
 	uint32_t near[128];
 #ifdef CBMC
 	uint32_t gone;               /* so many pixels came before those in memory */
+	uint32_t w;                  /* the pixels of a row */
+	int shift;                   /* A tile has 1 << shift columns. */
+	uint32_t low, high;          /* the first row of the line of tiles, and the one behind it */
+	uint32_t row, y;             /* where the row of the next pixel begins, in bytes, and its number */
 #endif
 } Symbols;
 
@@ -156,6 +161,68 @@ anything(any_source);
 #define THESE_PLACES only_proof(, here, behind)
 #define BOTH_STAY(old, pixels, out, end, room) (STAYS_AT(old, pixels, here, out, end, room) && STAYS_AT(old, pixels, behind, out, end, room))
 
+/* ---- The tables of each tile, in promises ---- */
+
+#ifdef CBMC
+/* The line of tiles that is being read: where the tables of each tile begin, and the byte of the row where each segment
+ * begins. Behind the last one is the end of the row. */
+extern uint32_t tile_tables[1 << 12], segment_begins[(1 << 12) + 1];
+extern struct {
+	uint32_t w, each;            /* how many pixels a row has, and how many bytes a pixel */
+	int shift;                   /* A tile has 1 << shift columns. */
+	uint32_t columns;            /* so many of them are in the segments already, */
+	int count;                   /* and these are so many segments */
+	int single;                  /* One segment has all rows of the picture, and its length doesn't matter. */
+	uint32_t last_group;         /* No tables begin behind this. */
+} tiled;
+/* Any segment, and any column of the picture */
+anything(any_segment);
+anything(any_column);
+#define SEGMENT_BEGIN(k) segment_begins[(k) & 4095]
+#define SEGMENT_END(k) segment_begins[((k) & 4095) + 1]
+#define SEGMENT_PLACE(segments, k) ((k) < 0 || (k) >= tiled.count || (SEGMENT_BEGIN(k) < SEGMENT_END(k) && \
+	SEGMENT_END(k) <= tiled.each * tiled.columns && SEGMENT_BEGIN(k) % tiled.each == 0 && (segments)[k].group <= tiled.last_group && \
+	(tiled.single || (segments)[k].length == SEGMENT_END(k) - SEGMENT_BEGIN(k))))
+/* This segment has this column. */
+#define HAS_COLUMN(k, column) (tiled.each * (uint32_t) (column) >= SEGMENT_BEGIN(k) && tiled.each * (uint32_t) (column) < SEGMENT_END(k))
+/* So it leads to the tables of the tile there. */
+#define SEGMENT_TILES(segments, k, column) ((k) < 0 || (k) >= tiled.count || (column) < 0 || (uint32_t) (column) >= tiled.columns || \
+	!HAS_COLUMN(k, column) || (segments)[k].group == tile_tables[(uint32_t) (column) >> tiled.shift])
+#define ROW_NUMBERS (tiled.w >= 1 && tiled.w <= 1 << 14 && (tiled.each == 1 || tiled.each == 4) && tiled.shift >= 2 && tiled.shift <= 14 && \
+	(tiled.w - 1) >> tiled.shift < 1 << 12 && tiled.columns <= tiled.w && tiled.count >= 0 && tiled.count <= 1 << 12 && (!tiled.single || tiled.count == 1))
+/* The segments that are there follow each other, and each one leads to the tables of its tiles. */
+extern _Bool segments_say;
+#define SEGMENTS_SAY(segments) CLOSED(segments_say, segment_begins[0] == 0 && segment_begins[tiled.count & 8191] == tiled.each * tiled.columns && \
+	SEGMENT_PLACE(segments, any_segment) && SEGMENT_TILES(segments, any_segment, any_column))
+/* These are all segments of the row. */
+#define SEGMENTS_KNOWN(s, segments, style) (ROW_NUMBERS && tiled.columns == tiled.w && tiled.w == (s)->w && tiled.each == PIXEL_SIZE(style) && \
+	tiled.shift == (s)->shift && tiled.count == (s)->count && tiled.count >= 1 && (tiled.count > 1 || SEGMENT_END(0) == tiled.each * tiled.w) && \
+	tiled.last_group == (s)->last_group && SEGMENTS_SAY(segments))
+/* The next pixel is in the segment s->next or behind it, and `q` knows the row where that one begins. */
+#define SMALLER(a, b) ((a) < (b) ? (a) : (b))
+#define ROW_KNOWN(s, q, until, style) ((s)->count == 1 || ((q)->row % PIXEL_SIZE(style) == 0 && (q)->row <= (q)->out && \
+	(q)->row / PIXEL_SIZE(style) + (s)->gone == PRODUCT((q)->y, (s)->w) && (q)->y >= (s)->low && (q)->y < (s)->high && \
+	(q)->out - (q)->row >= SEGMENT_BEGIN((s)->next) && SMALLER((q)->stop, until) == SMALLER((q)->row + SEGMENT_END((s)->next), until)))
+/* All pixels up to the byte `until` belong to the line of tiles. */
+#define LINE_KNOWN(s, from, until, style) ((until) % PIXEL_SIZE(style) == 0 && (s)->low <= (s)->high && (s)->high <= 1 << 15 && (s)->gone <= 1 << 30 && PRODUCT((s)->low, (s)->w) <= (s)->gone + (from) / PIXEL_SIZE(style) && \
+	PRODUCT((s)->high, (s)->w) <= 1 << 30 && (s)->gone + (until) / PIXEL_SIZE(style) <= PRODUCT((s)->high, (s)->w))
+#define TILES_READ(s, segments, until, style) (SEGMENTS_KNOWN(s, segments, style) && ROW_KNOWN(s, s, until, style) && LINE_KNOWN(s, (s)->out, until, style))
+
+/* What is true for any segment is true for this one. The last one ends where the row does. */
+/* Proof: choose */
+static inline void
+segment_known(const Segment *segments, int k)
+PROMISE(
+	needs(ROW_NUMBERS && k >= 0 && k < tiled.count && object(segments, sizeof(Segment) * tiled.count))
+	needs(SEGMENTS_SAY(segments) && choose(any_segment, k))
+	writes()
+	gives(SEGMENT_PLACE(segments, k) && segment_begins[0] == 0 && (k < tiled.count - 1 || SEGMENT_END(k) == tiled.each * tiled.columns))
+)
+{
+	(void) segments, (void) k;
+}
+#endif
+
 /* In promises: pixels which don't all fit into the memory can have been moved. Then
  * the longest copy can still come from behind them. */
 #define PIXELS_ROOM(s) ((s)->lap && (s)->end < (s)->lap + 4 * LONGEST_COPY ? (s)->lap + 4 * LONGEST_COPY : (s)->end)
@@ -192,12 +259,15 @@ enum { FINISHED, OUT_OF_BITS, DAMAGED, UNUSUAL };
 	READS(needs, s, b, until, style, bits) \
 	needs(CACHED(style) ? object((b)->cache, 4 * CACHE_ENTRIES) : missing((b)->cache)) \
 	needs(STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out)) \
-	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->fresh COLOR_NOTE; CACHED(style): whole((b)->cache); 1: whole((b)->pixels)) \
+	/* The segments lead to the tables of the tile that has the next pixel. */ \
+	needs(TILES_READ(s, (b)->segments, until, style)) \
+	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->row, (s)->y, (s)->fresh COLOR_NOTE; CACHED(style): whole((b)->cache); 1: whole((b)->pixels)) \
 	gives(returned >= FINISHED && returned <= UNUSUAL && (returned != FINISHED || (s)->out >= (until))) \
 	gives(CACHED(style) || returned != UNUSUAL) \
 	gives(returned == DAMAGED || ((s)->out >= BYTES_KEPT(style, before((s)->out)) && (s)->out <= (s)->end && ((style) != COLORS_AND_CACHE || (s)->out % 4 == 0))) \
 	gives(returned != OUT_OF_BITS || (s)->at > (s)->limit) \
 	gives((s)->next >= 0 && (s)->next < (s)->count) \
+	gives(returned == DAMAGED || ROW_KNOWN(s, s, until, style)) \
 	/* No old pixel changes, and the new ones stay, too. */ \
 	gives(returned == DAMAGED || STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out)) \
 	gives(!(any_old >= 0 && (uint32_t) any_old < (s)->gone + before((s)->out) / PIXEL_SIZE(style)) || its_color == before(its_color)) \

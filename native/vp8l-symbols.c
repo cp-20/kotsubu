@@ -782,6 +782,7 @@ typedef struct {
 	uint32_t steps;
 #ifdef CBMC
 	uint32_t noted;              /* The proofs know the pixels in front of this byte, see its_color. */
+	uint32_t row, y;             /* like those of Symbols */
 	/* The proofs note the numbers of the last copy: how many pixels, which distance, how many bits both have, and the
 	 * entry of the codeword for the distance. */
 	struct {
@@ -836,14 +837,19 @@ group_at(const Symbols *s, const Segment *segments)
 	return group <= s->last_group ? group : 0;
 }
 
+/* In promises: where the tables of the segment are. The other case never happens. */
+#define GROUP_AT(s, segments) ((segments)[(s)->next].group <= (s)->last_group ? (segments)[(s)->next].group : 0)
 /* Find the segment of the next byte. Returns 0 if there are enough. */
-/* Proof: any-loads */
+/* Proof: closed-tables; separate */
 INLINE int
-enter_segment(Symbols *s, const Segment *segments, Place *l)
+enter_segment(Symbols *s, const Segment *segments, Place *l only_proof(, Style style))
 PROMISE(
 	needs(object(s, sizeof(Symbols)) && s->count >= 1 && s->count <= 1 << 12 && s->next >= 0 && s->next < s->count)
 	needs(object(segments, sizeof(Segment) * s->count) && object(l, sizeof(Place)) && l->stop <= l->until && l->steps >= 1 && l->tables <= s->last_group)
-	writes(s->next, l->stop, l->tables, l->steps)
+	needs(l->tables == GROUP_AT(s, segments) && style >= WHOLE_COLORS && style <= GREEN_AND_CACHE)
+	needs(SEGMENTS_KNOWN(s, segments, style) && ROW_KNOWN(s, l, l->until, style) && LINE_KNOWN(s, l->out, l->until, style) && l->until <= 1 << 28)
+	writes(s->next, l->stop, l->tables, l->steps, l->row, l->y)
+	gives(l->tables == GROUP_AT(s, segments) && ROW_KNOWN(s, l, l->until, style))
 	gives(s->next >= 0 && s->next < s->count && l->stop <= l->until && l->tables <= s->last_group && l->steps <= before(l->steps))
 	gives(!returned || (l->out < l->stop && l->steps >= 1))
 	gives(returned || l->out >= l->until || !l->steps)
@@ -851,15 +857,32 @@ PROMISE(
 {
 	while (l->out >= l->stop)
 	LOOP(
-		writes(s->next, l->stop, l->tables, l->steps)
+		writes(s->next, l->stop, l->tables, l->steps, l->row, l->y)
+		keeps(l->tables == GROUP_AT(s, segments) && ROW_KNOWN(s, l, l->until, style))
 		keeps(s->next >= 0 && s->next < s->count && l->steps >= 1 && l->steps <= entered(l->steps) && l->stop <= l->until && l->tables <= s->last_group)
 		lessens(l->steps)
 	)
 	{
 		if (l->out >= l->until || !--l->steps)
 			return 0;
-		if (++s->next == s->count)
+#ifdef CBMC
+		segment_known(segments, s->next);
+#endif
+		if (++s->next == s->count) {
 			s->next = 0;
+#ifdef CBMC
+			if (s->count > 1) {
+				l->row += tiled.each * tiled.w;
+				(void) product(1, s->w);
+				adds_up(l->y, 1, l->y + 1, s->w);
+				lines_apart(s->high, l->y + 1, s->w);
+				l->y++;
+			}
+#endif
+		}
+#ifdef CBMC
+		segment_known(segments, s->next);
+#endif
 		const uint32_t length = any_at(&segments[s->next]).length;
 		l->stop = length < l->until - l->stop ? l->stop + length : l->until;
 		l->tables = group_at(s, segments);
@@ -1320,8 +1343,38 @@ note_pixels(const Symbols *s, const Buffers *b, Place *l, Style style)
 		its_color = ONE_BYTE(style) ? b->pixels[place] : ((const AnyWord *) (b->pixels + 4 * place))->v;
 	l->noted = l->out;
 }
+
+/* The segment with column x leads to the tables of the tile there. */
+/* Proof: choose */
+static void
+column_known(const Symbols *s, const Segment *segments, uint32_t x, Style style)
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && s->count >= 1 && s->count <= 1 << 12 && s->next >= 0 && s->next < s->count && object(segments, sizeof(Segment) * s->count))
+	needs(x < 1 << 14 && x < s->w && SEGMENTS_KNOWN(s, segments, style) && HAS_COLUMN(s->next, x))
+	needs(choose(any_segment, s->next) && choose(any_column, x))
+	writes()
+	gives(GROUP_AT(s, segments) == tile_tables[x >> s->shift])
+)
+{
+	(void) s, (void) segments, (void) x, (void) style;
+}
+
+/* The next codeword is read with the tables of the tile that has the next pixel. */
+static void
+check_tables(const Symbols *s, const Buffers *b, const Place *l, Style style)
+{
+	const uint32_t pixel = s->gone + l->out / PIXEL_SIZE(style), y = line_of(pixel, s->w, s->low, s->high), x = pixel - PRODUCT(y, s->w);
+	segment_known(b->segments, s->next);
+	if (s->count > 1) {
+		lines_apart(y, l->y, s->w);
+		lines_apart(l->y, y, s->w);
+	}
+	column_known(s, b->segments, x, style);
+	__CPROVER_assert(y >= s->low && y < s->high && l->tables == tile_tables[x >> s->shift], "the tables belong to the tile of the pixel");
+}
 #else
 #define note_pixels(s, b, l, style) ((void) 0)
+#define check_tables(s, b, l, style) ((void) 0)
 #endif
 
 INLINE int
@@ -1334,6 +1387,8 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 	int status = FINISHED;
 #ifdef CBMC
 	place.noted = s->out;
+	place.row = s->row;
+	place.y = s->y;
 #endif
 	while (status == FINISHED)
 	LOOP(
@@ -1342,16 +1397,18 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 		keeps(status == DAMAGED || (place.out >= BYTES_KEPT(style, s->out) && place.out <= s->end + 28 && (style != COLORS_AND_CACHE || place.out % 4 == 0)))
 		keeps(status != FINISHED || (PLACE_RIGHT(&place, s, style) && place.until == until))
 		keeps(s->next >= 0 && s->next < s->count)
+		keeps(status == DAMAGED || (place.tables == GROUP_AT(s, own.segments) && ROW_KNOWN(s, &place, until, style)))
 		keeps(status == DAMAGED || (place.noted >= BYTES_KEPT(style, s->out) && BYTES_KEPT(style, place.noted) <= place.out && STAYS_KNOWN(s, own.pixels, style, place.noted, place.out)))
 		keeps(!(any_old >= 0 && (uint32_t) any_old < s->gone + s->out / PIXEL_SIZE(style)) || its_color == entered(its_color))
 		lessens(status != FINISHED ? 0 : style == COLORS_AND_CACHE ? s->end + 29 - place.out : place.steps)
 	)
 	{
 		note_pixels(s, b, l, style);
-		if (!enter_segment(s, b->segments, l)) {
+		if (!enter_segment(s, b->segments, l only_proof(, style))) {
 			status = l->steps ? FINISHED : DAMAGED;
 			break;
 		}
+		check_tables(s, b, l, style);
 		if (style == COLORS_AND_CACHE) {
 			if (l->at > s->limit) {
 				status = OUT_OF_BITS;
@@ -1377,6 +1434,10 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 	s->out = l->out;
 	s->stop = l->stop;
 	s->fresh = l->fresh;
+#ifdef CBMC
+	s->row = l->row;
+	s->y = l->y;
+#endif
 	return s->out > s->end ? DAMAGED : status;
 }
 
@@ -1393,12 +1454,14 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 	{ \
 		return read_symbols(s, b, until, style, LARGE_LOOK_UP(style)); \
 	}
+/* All of them. Proof: closed-tables; separate */
 LOOPS(whole_colors, WHOLE_COLORS)
 LOOPS(only_green, ONLY_GREEN)
 LOOPS(colors_and_cache, COLORS_AND_CACHE)
 LOOPS(green_and_cache, GREEN_AND_CACHE)
 #undef LOOPS
 
+/* Proof: closed-tables; separate */
 int
 read_loop(Symbols *s, const Buffers *b, uint32_t until, Style style, int bits)
 {

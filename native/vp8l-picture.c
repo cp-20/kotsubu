@@ -237,7 +237,7 @@ PROMISE(
 	gives(found_slot >= 0 && found_slot < p->groups.slots && returned == PRODUCT(found_slot, p->groups.slot_size))
 	gives(!SLOT_IS_ANY(p) || any_slot != found_slot || (p->groups.slot[any_slot].line == line && (tables_lost || its_group == GROUP_NUMBER(p->groups, i))))
 	gives(!SLOT_IS_ANY(p) || tables_lost || before(p->groups.slot[any_slot].line) != line || (p->groups.slot[any_slot].line == line && its_group == before(its_group)))
-	gives(its_slot == before(its_slot) && its_segment == before(its_segment) && its_number == before(its_number))
+	gives(its_slot == before(its_slot) && its_number == before(its_number))
 )
 {
 	const Groups *const g = &p->groups;
@@ -681,9 +681,49 @@ group_of(const Groups *g, uint32_t x, uint32_t y)
 {
 	if (!g->tiles)
 		return 0;
-	const uint32_t tile = (y >> g->shift) * g->across + (x >> g->shift);
+	const uint32_t tile = product(y >> g->shift, g->across) + (x >> g->shift);
 	return g->index[tile < g->tiles ? tile : 0];
 }
+
+#ifdef CBMC
+/* If so many rows have x pixels behind row y, they end with the picture or before. */
+static void
+rows_inside(uint32_t rows, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+PROMISE(
+	needs(w >= 1 && w <= VP8L_MOST_SIDE && h <= VP8L_MOST_SIDE && y <= h && x <= 1 << 30 && PRODUCT(y, w) + x <= PRODUCT(h, w))
+	needs(PRODUCT(rows, w) <= x && (rows <= 1 << 15 || x >= PRODUCT(1 << 15, w)))
+	writes()
+	gives(PRODUCT(y + rows, w) == PRODUCT(y, w) + PRODUCT(rows, w) && rows <= h && y + rows <= h)
+)
+{
+	(void) product(y, w);
+	(void) product(h, w);
+	adds_up(y, rows, y + rows, w);
+	if (rows > 1 << 15)
+		lines_apart(h, 1 << 15, w);
+	else {
+		lines_apart(h, rows, w);
+		if (y + rows <= 1 << 15)
+			lines_apart(h, y + rows, w);
+	}
+}
+
+/* The next codeword is read with the tables at this place. They are those of the group of the tile that has the next pixel, and that
+ * one is in the picture. */
+static void
+check_tile(const Vp8lPicture *p, uint32_t offset, uint32_t x, uint32_t y)
+PROMISE(
+	needs(object(p, sizeof(Vp8lPicture)) && PICTURE_SIDES(p) && TABLES_KNOWN(p) && x < (uint32_t) p->w && y < (uint32_t) p->h && PRODUCT(y, p->w) + x == p->done)
+	needs(p->groups.tiles == 0 || object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
+	needs(p->groups.tiles == 0 || PRODUCT(y >> p->groups.shift, p->groups.across) + (x >> p->groups.shift) < p->groups.tiles)
+	needs(p->groups.tiles ? offset == PRODUCT(found_slot, p->groups.slot_size) && \
+		SLOT_HAS(found_slot, GROUP_NUMBER(p->groups, p->groups.index[PRODUCT(y >> p->groups.shift, p->groups.across) + (x >> p->groups.shift)])) : offset == 0 && SLOT_HAS(0, 0))
+	writes()
+)
+{
+	(void) p, (void) offset, (void) x, (void) y;
+}
+#endif
 
 /* Read symbols until there are so many pixels. A copy can add more. This knows all
  * pictures, but it isn't fast. */
@@ -696,25 +736,39 @@ PROMISE(
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
 	writes(b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
-	gives(TABLE_STAYS(p) && (!returned || (PIXELS_STAY(p) && COLOR_SAME(p))))
+	gives(TABLE_STAYS(p) && (!returned || (PIXELS_STAY(p) && COLOR_SAME(p) && SINGLE_RIGHT(p))))
 	gives(!returned || (PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
 )
 {
 	const Groups *const g = &p->groups;
 	uint32_t *const pixels = (uint32_t *) p->pixels;
 	const uint32_t w = p->w;
-	uint32_t x = p->done % w, y = p->done / w;
+	uint32_t y = whole_lines(p->done, w);
+#ifdef CBMC
+	(void) product(0, w);
+	rows_inside(y, p->done, 0, w, p->h);
+#endif
+	uint32_t x = p->done - product(y, w);
 	while (p->done < until)
 	LOOP(
 		writes(x, y, b->at, p->at, p->done, whole(p->pixels), p->groups.next, whole(p->groups.tables), whole(p->groups.slot), whole(p->groups.group) TABLE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
-		keeps(TABLE_STAYS(p) && PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= entered(p->done) || its_color == entered(its_color)))
+		keeps(x < w && y <= (uint32_t) p->h && PRODUCT(y, w) + x == p->done)
+		keeps(TABLE_STAYS(p) && SINGLE_RIGHT(p) && PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= entered(p->done) || its_color == entered(its_color)))
 		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && p->done >= entered(p->done) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
 	{
 		if (too_far(b))
 			return 0;
+#ifdef CBMC
+		if (g->tiles)
+			inside(y >> g->shift, 1, LINES_OF_TILES(p), g->across);
+#endif
 		const uint32_t offset = g->tiles ? find_group(b, p, group_of(g, x, y), y >> g->shift) : line_start(0, g->slots, g->slot_size);
+#ifdef CBMC
+		(void) product(0, g->slot_size);
+		check_tile(p, offset, x, y);
+#endif
 		const uint16_t *const tables = (const uint16_t *) (g->tables + offset + g->loop_size);
 #define READ(code, room) read_symbol(b, tables + places[code], room)
 		const uint32_t at = p->at, left = p->all - p->done, room = p->room - at;
@@ -755,8 +809,12 @@ PROMISE(
 		p->done += count;
 		x += count;
 		if (x >= w) {
-			y += x / w;
-			x %= w;
+			const uint32_t rows = whole_lines(x, w);
+#ifdef CBMC
+			rows_inside(rows, x, y, w, p->h);
+#endif
+			y += rows;
+			x -= product(rows, w);
 		}
 	}
 	return 1;
@@ -773,7 +831,7 @@ PROMISE(
 	needs(p->style != SIMPLE && SLOTS_RIGHT(p) && p->groups.across >= 1 && p->groups.across <= 1 << 12)
 	needs(p->groups.tiles || !SLOT_IS_ANY(p) || SLOT_HAS(0, 0))
 	needs(p->cache_bits ? object(p->cache, 4 * CACHE_ENTRIES) : missing(p->cache))
-	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES; p->cache != NULL: whole(p->cache))
+	writes(bytes(&p->symbols, sizeof(Symbols)), pointer(p->segments), p->line, heap TABLE_NOTES TILE_NOTES; p->cache != NULL: whole(p->cache))
 	gives(returned ? object(p->segments, sizeof(Segment) * p->groups.across) : missing(p->segments))
 	gives(!returned || LOOP_NUMBERS(p))
 	/* Nobody has written to the cache. The color 0 belongs to the first place, unless no pixel can have it. */
@@ -810,13 +868,116 @@ PROMISE(
 	(void) product(0, g->slot_size);
 	p->segments[0] = (Segment) { 0 };
 	p->line = -1;
+#ifdef CBMC
+	(void) product(1, g->slot_size);
+	adds_up(g->slots - 1, 1, g->slots, g->slot_size);
+	s->w = p->w;
+	s->shift = TILE_SHIFT(p);
+	tile_tables[0] = segment_begins[0] = 0;
+	segment_begins[1] = PIXEL_SIZE(p->style) * p->w;
+	tiled = (__typeof__(tiled)) { .w = p->w, .each = PIXEL_SIZE(p->style), .shift = s->shift, .columns = p->w, .count = 1, .single = 1, .last_group = s->last_group };
+#endif
 	return 1;
 }
 
 /* This slot has the group with this number, and is kept for this line. */
 #define SLOT_IN_LINE(k, i) (!SLOT_IS_ANY(p) || tables_lost || any_slot != (k) || (its_group == GROUP_NUMBER(p->groups, i) && p->groups.slot[any_slot].line == (int) line))
+/* Two functions change the segments of a line. Everybody else only passes on what is true about them. This one puts an empty
+ * segment behind the others. */
+INLINE void
+begin_segment(Segment *segments, int count, uint32_t group only_proof(, uint32_t room))
+PROMISE(
+	needs(ROW_NUMBERS && count == tiled.count && (uint32_t) count < room && room <= 1 << 12 && object(segments, sizeof(Segment) * room) && SEGMENTS_SAY(segments))
+	writes(whole(segments) ALSO(segments_say))
+	gives(SEGMENTS_SAY(segments) && segments[count].length == 0 && segments[count].group == group)
+)
+{
+	segments[count] = (Segment) { 0, group };
+}
+
+#ifdef CBMC
+/* There is no segment yet. */
+static void
+no_segments(Segment *segments, uint32_t w, uint32_t each, int shift, uint32_t last_group, uint32_t room)
+PROMISE(
+	needs(w >= 1 && w <= 1 << 14 && (each == 1 || each == 4) && shift >= 2 && shift <= 14 && (w - 1) >> shift < 1 << 12 && room >= 1 && room <= 1 << 12)
+	needs(object(segments, sizeof(Segment) * room))
+	writes(whole(segment_begins), tiled ALSO(segments_say))
+	gives(ROW_NUMBERS && tiled.w == w && tiled.each == each && tiled.shift == shift && tiled.last_group == last_group && !tiled.single && !tiled.count && !tiled.columns)
+	gives(SEGMENTS_SAY(segments))
+)
+{
+	(void) segments, (void) room;
+	tiled = (__typeof__(tiled)) { .w = w, .each = each, .shift = shift, .last_group = last_group };
+	segment_begins[0] = 0;
+}
+#endif
+
+/* The last segment also gets the next tile, which has so many bytes of the row. */
+INLINE void
+widen_segment(Segment *segments, int last, uint32_t length only_proof(, uint32_t tile, uint32_t room))
+PROMISE(
+	needs(ROW_NUMBERS && !tiled.single && last >= 0 && (uint32_t) last < room && room <= 1 << 12 && object(segments, sizeof(Segment) * room) && SEGMENTS_SAY(segments))
+	needs(last == tiled.count ? segments[last].length == 0 && segments[last].group <= tiled.last_group : last == tiled.count - 1)
+	needs(tile < 1 << 12 && tiled.columns == tile << tiled.shift && tiled.columns < tiled.w)
+	needs(length == tiled.each * ((tiled.w - tiled.columns < 1u << tiled.shift ? tiled.w : tiled.columns + (1 << tiled.shift)) - tiled.columns))
+	writes(whole(segments), whole(tile_tables), whole(segment_begins), tiled.columns, tiled.count ALSO(segments_say))
+	gives(SEGMENTS_SAY(segments) && tiled.count == last + 1 && tiled.columns == before(tiled.columns) + length / tiled.each)
+	gives(segments[last].group == before(segments[last].group) && tile_tables[tile] == segments[last].group)
+	gives(any_tile < 0 || any_tile >= 1 << 12 || (uint32_t) any_tile == tile || tile_tables[any_tile] == before(tile_tables[any_tile & 4095]))
+)
+{
+	segments[last].length += length;
+#ifdef CBMC
+	tile_tables[tile] = segments[last].group;
+	tiled.count = last + 1;
+	tiled.columns += length / tiled.each;
+	segment_begins[last + 1] = tiled.each * tiled.columns;
+#endif
+}
+
+/* In promises: `tiled` is about this picture. */
+#define LINE_OF_PICTURE(p) (tiled.w == (uint32_t) (p)->w && tiled.each == PIXEL_SIZE((p)->style) && tiled.shift == (p)->groups.shift && !tiled.single && \
+	tiled.last_group == PRODUCT((p)->groups.slots, (p)->groups.slot_size) - (p)->groups.slot_size)
+/* So many segments have the first i tiles of this line. Each tile leads to the tables of its group, and none of these went to another group meanwhile. */
+#define TILES_DONE(p, line, i, n) (NEXT_RIGHT(p) && TABLE_STAYS(p) && ROW_NUMBERS && LINE_OF_PICTURE(p) && \
+	tiled.columns == ((i) < (p)->groups.across ? (i) << (p)->groups.shift : (uint32_t) (p)->w) && tiled.count == (n) && SEGMENTS_SAY((p)->segments) && \
+	(any_tile < 0 || (uint32_t) any_tile >= (i) || (TILE_AT(p, its_slot) && its_number == TILE_GROUP((p)->groups, line) && SLOT_IN_LINE(its_slot, its_number))) && \
+	(!(i) || (SEGMENT_AT(p, (n) - 1, found_slot) && SLOT_IN_LINE(found_slot, (p)->groups.index[FIRST_TILE((p)->groups, line) + (i) - 1]))))
+/* Put the next tile of a line into the segments, of which there are `count`. Returns how many there are then. */
+/* Proof: closed-tables; separate */
+INLINE int
+add_tile(Vp8lBits *b, Vp8lPicture *p, const uint16_t *tiles, Segment *segments, uint32_t i, uint32_t line, int count, uint32_t w, uint32_t each)
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && PICTURE_SIDES(p) && p->groups.tiles >= 1)
+	TABLES_RIGHT(needs, p, 1)
+	COLORS_RIGHT(needs, p, 1)
+	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles) && object(p->segments, sizeof(Segment) * p->groups.across))
+	needs(FIRST_TILE(p->groups, line) <= p->groups.tiles - p->groups.across && points(tiles, p->groups.index + FIRST_TILE(p->groups, line)))
+	needs(points(segments, p->segments) && w == (uint32_t) p->w && each == PIXEL_SIZE(p->style))
+	needs(p->style >= WHOLE_COLORS && i < p->groups.across && count >= (i > 0) && (uint32_t) count <= i && TILES_DONE(p, line, i, count))
+	writes(whole(p->segments), GROUP_CHANGES(b, p) TILE_NOTES)
+	gives(b->at == before(b->at) && (!before(tables_lost) || tables_lost) && returned >= 1 && (uint32_t) returned <= i + 1)
+	gives(TILES_DONE(p, line, i + 1, returned))
+)
+{
+	const Groups *const g = &p->groups;
+	const uint32_t start = i << g->shift, end = start + (1 << g->shift) < w ? start + (1 << g->shift) : w;
+	if (!i || tiles[i] != tiles[i - 1])
+		begin_segment(segments, count++, find_group(b, p, tiles[i], line) only_proof(, g->across));
+	widen_segment(segments, count - 1, each * (end - start) only_proof(, i, g->across));
+#ifdef CBMC
+	if (i == (uint32_t) any_tile) {
+		its_slot = found_slot;
+		its_number = GROUP_NUMBER(*g, tiles[i]);
+	}
+#endif
+	return count;
+}
+
 /* Find the segments of a line of tiles. All of its rows have the same ones. Returns how
  * many. */
+/* Proof: closed-tables; separate */
 static int
 find_segments(Vp8lBits *b, Vp8lPicture *p, uint32_t line)
 PROMISE(
@@ -825,48 +986,73 @@ PROMISE(
 	COLORS_RIGHT(needs, p, 1)
 	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
 	needs(object(p->segments, sizeof(Segment) * p->groups.across))
-	writes(whole(p->segments), GROUP_CHANGES(b, p))
-	gives(returned >= 1 && returned <= (int) p->groups.across && b->at == before(b->at) && NEXT_RIGHT(p))
-	gives(TABLE_STAYS(p) && (!before(tables_lost) || tables_lost))
-	/* None of the tables for this line went to another group meanwhile. */
-	gives(any_tile < 0 || any_tile >= (int) p->groups.across || (its_segment >= 0 && its_segment < returned &&
-		SEGMENT_AT(p, its_segment, its_slot) && SLOT_HAS(its_slot, its_number) && its_number == TILE_GROUP(p->groups, line)))
+	needs(line < LINES_OF_TILES(p) && p->style >= WHOLE_COLORS)
+	writes(whole(p->segments), GROUP_CHANGES(b, p) TILE_NOTES)
+	gives(returned >= 1 && returned <= (int) p->groups.across && b->at == before(b->at) && (!before(tables_lost) || tables_lost))
+	gives(TILES_DONE(p, line, p->groups.across, returned))
 )
 {
 	const Groups *const g = &p->groups;
-	const uint32_t first = line * g->across, across = g->across, w = p->w;
+	const uint32_t first = product(line, g->across), across = g->across, w = p->w;
+#ifdef CBMC
+	inside(line, 1, LINES_OF_TILES(p), across);
+	no_segments(p->segments, p->w, PIXEL_SIZE(p->style), g->shift, PRODUCT(g->slots, g->slot_size) - g->slot_size, across);
+#endif
 	const uint16_t *const tiles = g->index + (first <= g->tiles - across ? first : 0);
 	const uint32_t each = has_green(p) ? 1 : 4;
 	Segment *const segments = p->segments;
 	int count = 0;
 	for (uint32_t i = 0; i < across; i++)
 	LOOP(
-		writes(i, count, whole(segments), GROUP_CHANGES(b, p))
-		keeps(i <= across && count >= (i > 0) && (uint32_t) count <= i && b->at == entered(b->at) && NEXT_RIGHT(p))
-		keeps(TABLE_STAYS(p) && (!entered(tables_lost) || tables_lost))
-		keeps(any_tile < 0 || (uint32_t) any_tile >= i || (its_segment >= 0 && its_segment < count &&
-			SEGMENT_AT(p, its_segment, its_slot) && SLOT_IN_LINE(its_slot, tiles[any_tile]) && its_number == GROUP_NUMBER(*g, tiles[any_tile])))
-		/* The last segment */
-		keeps(!i || (SEGMENT_AT(p, count - 1, found_slot) && SLOT_IN_LINE(found_slot, tiles[i - 1])))
+		writes(i, count, whole(segments), GROUP_CHANGES(b, p) TILE_NOTES)
+		keeps(i <= across && count >= (i > 0) && (uint32_t) count <= i && b->at == entered(b->at) && (!entered(tables_lost) || tables_lost))
+		keeps(TILES_DONE(p, line, i, count))
 		lessens(across - i)
 	)
-	{
-		const uint32_t start = i << g->shift, end = start + (1 << g->shift) < w ? start + (1 << g->shift) : w;
-		if (!i || tiles[i] != tiles[i - 1])
-			segments[count++] = (Segment) { 0, find_group(b, p, tiles[i], line) };
-		segments[count - 1].length += each * (end - start);
-#ifdef CBMC
-		if (i == (uint32_t) any_tile) {
-			its_segment = count - 1;
-			its_slot = found_slot;
-			its_number = GROUP_NUMBER(*g, tiles[i]);
-		}
-#endif
-	}
+		count = add_tile(b, p, tiles, segments, i, line, count, w, each);
 	return count;
 }
 
+/* Find the segment that has the pixel x. */
+/* Proof: closed-tables; separate */
+INLINE void
+find_column(Symbols *s, const Segment *segments, uint32_t x, uint32_t each only_proof(, uint32_t y, Style style))
+PROMISE(
+	needs(object(s, sizeof(Symbols)) && s->count >= 1 && s->count <= 1 << 12 && object(segments, sizeof(Segment) * s->count) && style >= WHOLE_COLORS && style <= GREEN_AND_CACHE)
+	needs(SEGMENTS_KNOWN(s, segments, style) && x < s->w && each == PIXEL_SIZE(style) && each * x <= s->out && s->out <= 1 << 28)
+	writes(s->next, s->stop, s->row, s->y)
+	/* This is where the row begins and where the segment of the pixel ends. */
+	gives(s->y == y && s->row == s->out - each * x && s->next >= 0 && s->next < s->count)
+	gives(HAS_COLUMN(s->next, x) && (s->count == 1 || s->stop == s->row + SEGMENT_END(s->next)))
+)
+{
+	uint32_t stop = s->out - each * x + segments[0].length;
+	int next = 0;
+#ifdef CBMC
+	s->row = s->out - each * x;
+	s->y = y;
+	segment_known(segments, 0);
+#endif
+	while (stop <= s->out && next < s->count - 1)
+	LOOP(
+		writes(stop, next)
+		keeps(next >= 0 && next < s->count && SEGMENT_BEGIN(next) <= each * x && SEGMENT_BEGIN(next) < SEGMENT_END(next))
+		keeps(tiled.single || stop == s->row + SEGMENT_END(next))
+		keeps(next < s->count - 1 || SEGMENT_END(next) == each * tiled.w)
+		lessens(s->count - next)
+	)
+	{
+#ifdef CBMC
+		segment_known(segments, next + 1);
+#endif
+		stop += segments[++next].length;
+	}
+	s->stop = stop;
+	s->next = next;
+}
+
 /* Find the segments for a row, and the one that has the pixel x. */
+/* Proof: closed-tables; separate */
 static void
 enter_row(Vp8lBits *b, Vp8lPicture *p, uint32_t x, uint32_t y)
 PROMISE(
@@ -875,9 +1061,13 @@ PROMISE(
 	COLORS_RIGHT(needs, p, 1)
 	needs(object(p->groups.index, sizeof(uint16_t) * p->groups.tiles))
 	needs(object(p->segments, sizeof(Segment) * p->groups.across) && p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across)
-	writes(p->line, p->symbols.count, p->symbols.next, p->symbols.stop, whole(p->segments), GROUP_CHANGES(b, p))
-	gives(b->at == before(b->at) && NEXT_RIGHT(p))
+	needs(y < (uint32_t) p->h && x < (uint32_t) p->w && p->style >= WHOLE_COLORS && PIXEL_SIZE(p->style) * x <= p->symbols.out && p->symbols.out <= 1 << 28)
+	needs(p->symbols.last_group == PRODUCT(p->groups.slots, p->groups.slot_size) - p->groups.slot_size)
 	needs(SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p))
+	writes(p->line, p->symbols.count, p->symbols.next, p->symbols.stop, p->symbols.row, p->symbols.y, whole(p->segments), GROUP_CHANGES(b, p) TILE_NOTES)
+	gives(p->symbols.y == y && p->symbols.row == p->symbols.out - PIXEL_SIZE(p->style) * x)
+	gives(HAS_COLUMN(p->symbols.next, x) && (p->symbols.count == 1 || p->symbols.stop == p->symbols.row + SEGMENT_END(p->symbols.next)))
+	gives(b->at == before(b->at) && NEXT_RIGHT(p))
 	gives(p->symbols.count >= 1 && p->symbols.count <= (int) p->groups.across && p->symbols.next >= 0 && p->symbols.next < p->symbols.count)
 	gives(TABLE_STAYS(p) && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p) && (uint32_t) p->line == y >> p->groups.shift)
 )
@@ -887,14 +1077,11 @@ PROMISE(
 	if ((uint32_t) p->line != line) {
 		p->line = line;
 		s->count = find_segments(b, p, line);
+#ifdef CBMC
+		segment_known(p->segments, 0);
+#endif
 	}
-	uint32_t stop = s->out - each * x + p->segments[0].length;
-	int next = 0;
-	while (stop <= s->out && next < s->count - 1)
-	LOOP(writes(stop, next) keeps(next >= 0 && next < s->count) lessens(s->count - next))
-		stop += p->segments[++next].length;
-	s->stop = stop;
-	s->next = next;
+	find_column(s, p->segments, x, each only_proof(, y, p->style));
 }
 
 /* Continue with the simple function, which has other pixels. Its cache starts with the
@@ -940,18 +1127,21 @@ PROMISE(
 	GONE_RIGHT((p)->style, (p)->symbols.gone, (p)->symbols.lap, (p)->symbols.out))
 #define LOOP_KNOWN(p) STAYS_KNOWN(&(p)->symbols, (p)->pixels, (p)->style, (p)->symbols.out, (p)->symbols.out)
 
-/* In promises: the segment of each tile leads to the tables that were built for its group, with all of their bytes. */
+/* In promises: tile_tables[] leads to the tables that were built for the group of each tile, with all of their bytes. */
 #ifdef CBMC
 #define TILE_TABLES_RIGHT(p) (tables_lost || !SLOT_IS_ANY(p) || any_slot != ((p)->groups.tiles ? its_slot : 0) || \
 	((p)->groups.tiles && ((p)->line < 0 || any_tile < 0 || any_tile >= (int) (p)->groups.across)) || \
 	(its_group == ((p)->groups.tiles ? TILE_GROUP((p)->groups, (p)->line) : 0) && \
-		(p)->groups.tables[(p)->segments[(p)->groups.tiles ? its_segment : 0].group + any_byte] == its_byte))
+		(p)->groups.tables[tile_tables[(p)->groups.tiles ? any_tile : 0] + any_byte] == its_byte))
 /* This follows from what each function passes on. read_with_loop() calls it, because the loop reads the tables there. */
 void
 tile_tables_right(const Vp8lPicture *p)
 PROMISE(
-	needs(object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE)
-	PICTURE_RIGHT(needs, p, 1)
+	needs(object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE && p->h >= 1 && TABLES_KNOWN(p))
+	TABLES_THERE(needs, p, 1)
+	EXTRAS_RIGHT(needs, p, 1)
+	needs(p->groups.tiles || tile_tables[0] == 0)
+	needs(TABLES_FOUND(p) && NUMBER_RIGHT(p))
 	writes()
 	gives(TILE_TABLES_RIGHT(p))
 )
@@ -963,14 +1153,18 @@ PROMISE(
 #endif
 /* Let the loop read until the byte `goal`. Returns what it returns, but the bits at the end
  * of the data continue in the copy with zeros behind them. */
+/* Proof: closed-tables; separate */
 static int
 read_with_loop(Vp8lBits *b, Vp8lPicture *p, uint32_t goal)
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE)
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
+	needs(TILES_READ(&p->symbols, p->segments, goal, p->style))
 	needs(LOOP_STATE(p) && LOOP_KNOWN(p) && goal <= p->symbols.end && (p->style != COLORS_AND_CACHE || p->symbols.out % 4 == 0))
-	writes(b->at, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels) PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+	writes(b->at, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels) PIXEL_NOTE ALSO(segments_say); p->cache != NULL: whole(p->cache))
+	gives(SEGMENTS_KNOWN(&p->symbols, p->segments, p->style))
+	gives(p->symbols.w == before(p->symbols.w) && p->symbols.shift == before(p->symbols.shift))
 	gives(p->symbols.gone == before(p->symbols.gone) && p->symbols.lap == before(p->symbols.lap) && (returned == DAMAGED || LOOP_KNOWN(p)))
 	gives(any_old < 0 || (uint32_t) any_old >= p->symbols.gone + before(p->symbols.out) / PIXEL_SIZE(p->style) || its_color == before(its_color))
 	gives(returned != FINISHED || p->symbols.out >= goal)
@@ -1005,58 +1199,96 @@ PROMISE(
 	return status == OUT_OF_BITS ? DAMAGED : status;
 }
 
+/* Let the loop read the picture to the end of this line of tiles, or until there are so many pixels. Returns what it returns. */
+/* Proof: cases OPAQUE:1; separate; closed-tables */
+INLINE int
+read_part(Vp8lBits *b, Vp8lPicture *p, uint32_t until, uint32_t each, uint32_t w only_proof(, uint32_t first_row))
+PROMISE(
+	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE)
+	PICTURE_RIGHT(needs, p, 1)
+	COLORS_RIGHT(needs, p, 1)
+	needs(p->done < until && until <= p->all && each == PIXEL_SIZE(p->style) && w == (uint32_t) p->w)
+	/* This row and everything behind it is in memory. */
+	needs(first_row < 1 << 15 && PRODUCT(first_row, p->w) <= p->done && p->done - PRODUCT(first_row, p->w) <= p->at)
+	writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments) TILE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+	gives(TABLE_STAYS(p) && (returned == FINISHED || returned == DAMAGED || (returned == UNUSUAL && CACHED(p->style))))
+	gives(returned == DAMAGED || (PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= before(p->done) || its_color == before(its_color))))
+	gives(returned == DAMAGED || (SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
+	gives(returned == DAMAGED || (PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && LOOP_NUMBERS(p) && p->done >= before(p->done) && p->done - p->at == before(p->done) - before(p->at)))
+	gives(returned != FINISHED || p->done > before(p->done))
+)
+{
+	Symbols *const s = &p->symbols;
+	const Groups *const g = &p->groups;
+	const uint32_t start = each * p->at, left = p->all - p->done, room = p->room - p->at;
+	uint32_t count = until - p->done;
+	s->out = start;
+	s->end = start + each * (left < room ? left : room);
+	s->lap = p->done > p->at ? each * p->lap : 0;
+#ifdef CBMC
+	s->gone = GONE(p);
+	s->low = 0;
+	s->high = p->h;
+	(void) product(0, w);
+	(void) product(1, w);
+#endif
+	if (g->tiles) {
+		const uint32_t y = line_of(p->done, w only_proof(, first_row, p->h)), more = product(((y >> g->shift) + 1) << g->shift, w) - p->done;
+		count = more - 1 < count ? more : count;
+#ifdef CBMC
+		lines_apart(first_row, y, w);
+		s->low = y >> g->shift << g->shift;
+		s->high = s->low + (1 << g->shift);
+		(void) product(s->low, w);
+		lines_apart(s->low, y, w);
+		lines_apart(y, s->high, w);
+#endif
+		enter_row(b, p, p->done - product(y, w), y);
+	}
+	if (count > room)
+		return DAMAGED;
+	/* A single segment lasts until the end. */
+	const uint32_t goal = start + each * count;
+	if (s->count == 1)
+		s->stop = goal;
+	const int status = read_with_loop(b, p, goal);
+	if (status != DAMAGED) {
+		count = (s->out - start) / each;
+		p->at += count;
+		p->done += count;
+	}
+	return status;
+}
+
 /* Let a loop read the picture until there are so many pixels. */
-/* Proof: cases OPAQUE:1; separate */
+/* Proof: cases OPAQUE:1; separate; closed-tables */
 static int
-read_fast(Vp8lBits *b, Vp8lPicture *p, uint32_t until)
+read_fast(Vp8lBits *b, Vp8lPicture *p, uint32_t until only_proof(, uint32_t first_row))
 PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)) && p->style != SIMPLE)
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
 	needs(until <= p->all)
+	needs(first_row < 1 << 15 && PRODUCT(first_row, p->w) <= p->done && p->done - PRODUCT(first_row, p->w) <= p->at)
 	writes(b->at; PICTURE_CHANGES(p, 1))
-	gives(TABLE_STAYS(p) && (!returned || (PIXELS_STAY(p) && COLOR_SAME(p))))
+	gives(TABLE_STAYS(p) && (!returned || (PIXELS_STAY(p) && COLOR_SAME(p) && SINGLE_RIGHT(p))))
 	gives(!returned || p->style == SIMPLE || (SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))
 	gives(!returned || (PICTURE_STATE(p) && p->done >= until && p->done - p->at == before(p->done) - before(p->at)))
 )
 {
-	Symbols *const s = &p->symbols;
-	const Groups *const g = &p->groups;
 	const uint32_t each = has_green(p) ? 1 : 4, w = p->w;
 	while (p->done < until)
 	LOOP(
-		writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments) PIXEL_NOTE; p->cache != NULL: whole(p->cache))
+		writes(GROUP_CHANGES(b, p), p->at, p->done, p->line, bytes(&p->symbols, sizeof(Symbols)), whole(p->pixels), whole(p->segments) TILE_NOTES PIXEL_NOTE; p->cache != NULL: whole(p->cache))
 		keeps(PIXELS_STAY(p) && (any_old < 0 || (uint32_t) any_old >= entered(p->done) || its_color == entered(its_color)))
 		keeps(TABLE_STAYS(p) && SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p))
 		keeps(PROGRESS_RIGHT(p) && NEXT_RIGHT(p) && LOOP_NUMBERS(p) && p->done >= entered(p->done) && p->done - p->at == entered(p->done) - entered(p->at))
 		lessens(p->all - p->done)
 	)
 	{
-		const uint32_t start = each * p->at, left = p->all - p->done, room = p->room - p->at;
-		uint32_t count = until - p->done;
-		s->out = start;
-		s->end = start + each * (left < room ? left : room);
-		s->lap = p->done > p->at ? each * p->lap : 0;
-#ifdef CBMC
-		s->gone = GONE(p);
-#endif
-		if (g->tiles) {
-			const uint32_t y = p->done / w, more = (((y >> g->shift) + 1) << g->shift) * w - p->done;
-			count = more - 1 < count ? more : count;
-			enter_row(b, p, p->done - y * w, y);
-		}
-		if (count > room)
-			return 0;
-		/* A single segment lasts until the end. */
-		const uint32_t goal = start + each * count;
-		if (s->count == 1)
-			s->stop = goal;
-		const int status = read_with_loop(b, p, goal);
+		const int status = read_part(b, p, until, each, w only_proof(, first_row));
 		if (status == DAMAGED)
 			return 0;
-		count = (s->out - start) / each;
-		p->at += count;
-		p->done += count;
 		if (status == UNUSUAL) {
 			leave_loop(p);
 			return read_simple(b, p, until);
@@ -1099,6 +1331,7 @@ PROMISE(
 	move_to_front(p->pixels, (size_t) each * p->at, (size_t) each * p->lap THESE_PLACES only_proof(, PIXEL_BYTES(p) + BYTES_BEHIND));
 }
 
+/* Proof: closed-tables; separate */
 int
 read_picture_rows(Vp8lBits *b, Vp8lPicture *p, int y, int count)
 {
@@ -1107,7 +1340,7 @@ read_picture_rows(Vp8lBits *b, Vp8lPicture *p, int y, int count)
 	if (p->lap && p->at >= p->lap + LONGEST_COPY + (p->done - start))
 		start_lap(p, each);
 	const uint32_t until = start + product(count, w);
-	if (!(p->style == SIMPLE ? read_simple(b, p, until) : read_fast(b, p, until)))
+	if (!(p->style == SIMPLE ? read_simple(b, p, until) : read_fast(b, p, until only_proof(, y))))
 		return -1;
 	/* The loop can have been left. */
 	return (has_green(p) ? 1 : 4) * (p->at - (p->done - start));

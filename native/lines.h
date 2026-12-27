@@ -58,6 +58,64 @@ PROMISE(needs(1) writes() gives(PRODUCT(a, b) == PRODUCT(b, a)))
 	(void) a, (void) b;
 }
 
+/* Line b is somewhere behind line a, so it begins where that one ends, or later. */
+static inline void
+lines_apart(uint32_t a, uint32_t b, uint32_t size)
+PROMISE(
+	needs(a <= 1 << 15 && b <= 1 << 15 && size <= 1 << 15)
+	writes()
+	gives(a >= b || PRODUCT(a, size) + size <= PRODUCT(b, size))
+)
+{
+	(void) product(1, size);
+	(void) product(b, size);
+	if (a < b) {
+		adds_up(a, 1, a + 1, size);
+		adds_up(a + 1, b - a - 1, b, size);
+		(void) product(a, size);
+		(void) product(b - a - 1, size);
+	}
+}
+
+/* How many whole lines i entries have. The last fact is for large numbers. The option "products" would take z3, which needs
+ * hours for a division, but "cases" only defines the same name. */
+/* Proof: cases PRODUCTS:1 */
+static inline uint32_t
+whole_lines(uint32_t i, uint32_t size)
+PROMISE(
+	needs(size >= 1 && size <= 1 << 15 && i <= 1 << 30)
+	writes()
+	gives(PRODUCT(returned, size) <= i && i - PRODUCT(returned, size) < size)
+	gives(returned <= 1 << 15 || i >= PRODUCT(1 << 15, size))
+)
+{
+	return i / size;
+}
+
+/* The line that has entry i, if each one has so many of them. It is one of those from `first` up to `end`. */
+static inline uint32_t
+line_of(uint32_t i, uint32_t size only_proof(, uint32_t first, uint32_t end))
+PROMISE(
+	needs(size >= 1 && size <= 1 << 15 && i <= 1 << 30 && first <= 1 << 15 && end <= 1 << 15)
+	needs(PRODUCT(first, size) <= i && i < PRODUCT(end, size))
+	writes()
+	gives(returned >= first && returned < end)
+	gives(PRODUCT(returned, size) <= i && i - PRODUCT(returned, size) < size)
+)
+{
+	const uint32_t line = whole_lines(i, size);
+#ifdef CBMC
+	(void) product(end, size);
+	if (line > 1 << 15)
+		lines_apart(end, 1 << 15, size);
+	else {
+		lines_apart(line, first, size);
+		lines_apart(end, line, size);
+	}
+#endif
+	return line;
+}
+
 /* n lines from line i on are inside of `all` lines. This is for loops which
  * walk through lines: the next ones start where these end. Unless these are
  * the last ones, another line follows. */

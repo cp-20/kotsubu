@@ -1,5 +1,5 @@
 // Mistakes in the loops for lossless WebP pictures, see ../planted.mjs
-import { calls, gives, value } from "./reasons.mjs";
+import { calls, gives, keeps, value } from "./reasons.mjs";
 
 const symbols = "vp8l-symbols.c", picture = "vp8l-picture.c";
 export default [
@@ -23,8 +23,19 @@ export default [
     ["the pixels move back by one byte too much", picture, "move_to_front", "memmove(pixels, pixels + by, n);", "memmove(pixels, pixels + by - 1, n);"],
     ["only as many bytes move back as there are pixels", picture, "start_lap", "(size_t) each * p->at,", "(size_t) p->at,"],
     ["a lap is shorter than the largest distance", picture, "open_main_picture", "const uint32_t lap = 1 << 20,", "const uint32_t lap = 1 << 19,"],
-    ["the loop gets the lap in pixels", picture, "read_fast", "s->lap = p->done > p->at ? each * p->lap : 0;", "s->lap = p->done > p->at ? p->lap : 0;"],
+    ["the loop gets the lap in pixels", picture, "read_part", "s->lap = p->done > p->at ? each * p->lap : 0;", "s->lap = p->done > p->at ? p->lap : 0;"],
     ["the last lap is lost when the loop ends", picture, "leave_loop", "uint32_t i = p->at == p->done ? p->at : p->room;", "uint32_t i = p->at;"],
     ["the simple function takes sources from the place of the copy", picture, "read_simple", "at < distance ? at + (p->lap - distance)", "at < distance ? at + (p->lap - distance) + 1"],
     ["look-ups write too far behind the next pixel", symbols, "look_up_symbols", "\t\t\tstore32(to, value_); \\\n", "\t\t\tstore32(to + 256, value_); \\\n"],
+    // The tables of each tile
+    ["the next row begins with the second segment", symbols, "enter_segment", "\t\t\ts->next = 0;\n", "\t\t\ts->next = s->count > 1;\n"],
+    ["the next segment keeps the tables of the one before", symbols, "enter_segment", "\t\tl->tables = group_at(s, segments);\n", "", keeps],
+    ["segments end where the last one of the row does", symbols, "enter_segment", "l->stop + length : l->until;", "l->stop + 2 * length : l->until;", keeps],
+    ["a line of tiles ends one line too late", picture, "read_part", "product(((y >> g->shift) + 1) << g->shift, w)", "product(((y >> g->shift) + 2) << g->shift, w)"],
+    ["a line of tiles keeps the segments of the first one", picture, "enter_row", "if ((uint32_t) p->line != line) {", "if (p->line < 0) {"],
+    ["the first pixel is always in the first column", picture, "find_column", "s->out - each * x + segments[0].length", "s->out + segments[0].length"],
+    ["tiles share a segment if they have the group of the first tile", picture, "add_tile", "tiles[i] != tiles[i - 1]", "tiles[i] != tiles[0]"],
+    ["the last tile of a line is as wide as the others", picture, "add_tile", "< w ? start + (1 << g->shift) : w;", "< w ? start + (1 << g->shift) : start + (1 << g->shift);"],
+    ["the simple function takes the tile to the right", picture, "read_simple", "g->across) + (x >> g->shift);", "g->across) + (x >> g->shift) + 1;"],
+    ["a long copy ends in the next row", picture, "read_simple", "\t\t\ty += rows;\n", "\t\t\ty++;\n"],
 ];

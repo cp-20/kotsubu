@@ -182,6 +182,9 @@ A code has a length for each symbol, and everything else follows from these leng
   that give several symbols at once say the same as one look-up after the other. So
   does the table for near pixels, for each width.
 - **Copies.** A pixel that is still needed stays as it is when rows move in memory.
+- **Tiles.** Each tile of a picture can have other codes. The reader takes the tables of
+  the tile that the next pixel is in, wherever the last copy has ended
+  ([vp8l-symbols.h](../native/vp8l-symbols.h)).
 - **Opaque pictures.** [`readImageStream_opaque`](../native/proofs/Spec/Vp8lOpaque.lean)
   says from which codes it follows that all pixels are opaque. Otherwise the reader
   looks at the pixels.
