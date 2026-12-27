@@ -1,0 +1,323 @@
+# The proofs in detail
+
+[What is proven](correctness.md) · [Every SIMD function](simd.md) · [Contributing](../CONTRIBUTING.md#changes-to-proven-code)
+
+This page is for people who read or change the proofs. It says how they fit
+together, what each one covers, and where a mistake could still hide.
+
+## How they fit together
+
+A definition of a format reads a file bit by bit, and keeps lists of what it finds.
+Our readers take many bits at once, look them up in tables, and write into buffers.
+No prover can compare these two directly. So most readers have a small program in
+between, which does one thing after the other, but with places in memory like the
+reader.
+
+| Step | Tool | Where |
+| --- | --- | --- |
+| The program gives what the definition says | Lean | [Spec/](../native/proofs/Spec/) |
+| The program in C is the one in Lean | [lean.mjs](../native/proofs/memory/lean.mjs) translates it, and Lean compares both | `*Same.lean` and `*Followed.lean` in [Spec/](../native/proofs/Spec/) |
+| The reader always has the same numbers as the program in C | CBMC | [native/proofs/memory/](../native/proofs/memory/), next to the promises of the functions |
+| The compiled functions with SIMD give what a formula says | z3 | [formulas.mjs](../native/test/formulas.mjs) |
+
+CBMC follows one byte, one pixel or one entry of a table, which can be any. So what
+it proves is true for all of them. Only the steps of the program may change the
+program's numbers.
+
+The programs for deflate data and for the blocks of JPEG files have no translation.
+There, tests compare the version in C with the one in Lean:
+[deflate.mjs](../native/test/readers/deflate.mjs) and
+[squares.mjs](../native/test/readers/squares.mjs).
+
+A prover can't tell whether a statement says the right thing. For that, people have
+to read these files:
+
+| File | What it has |
+| --- | --- |
+| [Contract.lean](../native/proofs/Spec/Contract.lean), [Results.lean](../native/proofs/Spec/Results.lean) | What the package promises, and all rules for a right result |
+| [Spec/](../native/proofs/Spec/) | What is in a file of each format. [Strict.lean](../native/proofs/Spec/Strict.lean) has the rules for files that we write |
+| [Rules.lean](../native/proofs/Rules.lean), [Claims.lean](../native/proofs/Claims.lean) | The rules for sizes and memory, and what is claimed about them. The code for sizes is generated from these rules |
+| [Allocator.lean](../native/proofs/Allocator.lean) | What malloc does, as a program |
+| [contracts.h](../native/contracts.h) | The words for the promises of C functions |
+| [formulas.mjs](../native/test/formulas.mjs) | What the functions with SIMD have to compute |
+| [never.mjs](../native/test/never.mjs) | Ways through their code that no proof goes, and why |
+
+## Readers
+
+Every statement here is about files that the definition can read. **Open** means that
+no proof covers it, and only tests do. For most of the open points, we know a wrong
+version of the code that all proofs accept.
+
+Lossy files store a square of samples as numbers for waves. The code calls these numbers
+coefficients in JPEG files, and levels in WebP files.
+
+### GIF
+
+- Lean: [`fromFile`](../native/proofs/Spec/GifPlacesProof.lean) for the size, the
+  frames, the times and the plays, [`toScreen`](../native/proofs/Spec/GifPlacesProof.lean)
+  for the pixels, and [`statement`](../native/proofs/Spec/LzwPlaces.lean) for the
+  codes.
+- CBMC: [blocks](../native/proofs/memory/gif.h),
+  [codes](../native/proofs/memory/lzw.h) and
+  [pixels](../native/proofs/memory/gif-canvas.h). Each pixel that differs from the
+  frame before has a mark, and the writer relies on that. Other pixels can have
+  one, too.
+- A canvas for lossy animations has another number for each color. The proof only
+  knows that `video_color()` always gives the same number for the same color.
+- **Open:** the reader may say that a file is too large, without a reason.
+
+### BMP
+
+- Lean: [`complete`](../native/proofs/Spec/BmpSameRows.lean), for files up to 8 MiB
+  with sides up to 8,192 and 4,194,304 pixels. CBMC: the assertions in
+  [bitmap.h](../native/proofs/memory/bitmap.h). The reader has to accept each of
+  these files.
+- Pixels that no run has, and indices behind the end of the palette, are black. The
+  color behind a fully transparent pixel doesn't count.
+
+### PNG
+
+- **Chunks in front of the image data.** Lean:
+  [`info_statement`](../native/proofs/Spec/PngInfo.lean) and
+  [`learned_shows`](../native/proofs/Spec/PngInfoSame.lean). CBMC compares the
+  reader with [png-info.h](../native/proofs/memory/png-info.h), and proves which
+  chunks it refuses. An animation goes on to another reader.
+- **Compressed data.** The chunks give the stream of the definition, however the file
+  is cut ([`from_file`](../native/proofs/Spec/PngOffered.lean),
+  [`from_stream`](../native/proofs/Spec/PngInflated.lean)). CBMC proves that each
+  call of `zlib_read()` gets the next part or the same one again, and that the window
+  has the last 32 KiB.
+- **Rows.** [`complete`](../native/proofs/Spec/PngSame.lean): when the reader says
+  that it has all rows, each pixel was made once, from the right filter, bytes and
+  row above. The reader never waits for data that it has
+  ([`never_waits`](../native/proofs/Spec/PngReading.lean)). CBMC checks each step with
+  [png-says.h](../native/proofs/memory/png-says.h).
+- **Not a part of this:** the arithmetic of a row, which [z3](#arithmetic) looks at, and
+  a change of the size.
+- **Open:** the reader may refuse the image data, or a picture for its size, without a
+  reason. It may skip a color profile that counts. An sRGB chunk or a profile has to
+  switch off gamma, but nobody proves that this happens.
+
+### Deflate data
+
+- Lean: [`statement`](../native/proofs/Spec/DeflatePlaces.lean) and
+  [`calls_statement`](../native/proofs/Spec/StreamCalls.lean). CBMC:
+  [zlib-says.h](../native/zlib-says.h).
+- The caller has to keep the last 32 KiB of the output, or all of it if it's shorter,
+  and to give the same part of the data again until the reader asks for the next one.
+  The PNG reader is proven to do that. The TIFF reader isn't.
+- The proof looks at bytes below 2 GiB, in the data and in the output. It follows one
+  stream at a time. If two conversions take turns with unfinished streams, it says
+  nothing. Nobody looks at the checksum at the end.
+- **Open:** the reader may say that a table has no room. [enough.mjs](../native/test/enough.mjs)
+  calculates that there is room for all codes that the formats allow, but nothing
+  proves that the code only gives up when the room is really used.
+
+### JPEG
+
+These proofs are about baseline scans with 8 bits.
+
+- **Codes.** [`codes`](../native/proofs/Spec/JpegPlaces.lean): the next 16 bits are
+  enough to find each code. CBMC proves that every entry of [the
+  tables](../native/jpeg-bits.h) says the same, also one that passes several waves.
+- **Blocks.** [`squares`](../native/proofs/Spec/JpegPlaces.lean): a block ends at the
+  right bit, with the waves of the definition. CBMC compares [the
+  reader](../native/jpeg-reader.c) with
+  [jpeg-squares.h](../native/proofs/memory/jpeg-squares.h), for the full size, a half, a
+  quarter, an eighth, and for means alone.
+- **Bytes of a scan.** [`says_right`](../native/proofs/Spec/JpegScanSame.lean): the zero
+  behind each byte 255 is gone, and markers are found. CBMC and z3 compare this with
+  [both ways to copy the data](../native/proofs/memory/jpeg-scan.h).
+- **Open:**
+  - The first wave of a block is stored as the difference to the block before. It isn't
+    proven that the reader adds it to the right number.
+  - The table that gives each wave its place is only compared with itself.
+  - The list of restart markers may lose some of them.
+  - A segment has to begin without any bits that are left from before.
+  - The choice of the tables, the order of the blocks, progressive files, and what the
+    loops that read several places at once find.
+
+### Lossy WebP
+
+- **Header and modes.** [`headers_and_modes`](../native/proofs/Spec/Vp8HeadersAndModes.lean),
+  with [`header_same`](../native/proofs/Spec/Vp8SameHeader.lean),
+  [`follows_modes`](../native/proofs/Spec/Vp8SameModes.lean) and
+  [`follows_row`](../native/proofs/Spec/Vp8SameModeRows.lean) for the programs in C.
+- **Levels.** [`macroblocks_right`](../native/proofs/Spec/Vp8Places.lean) and
+  [`levelRows_right`](../native/proofs/Spec/Vp8LevelRows.lean), with
+  [`follows`](../native/proofs/Spec/Vp8Same.lean) and
+  [`follows_next`](../native/proofs/Spec/Vp8SameRows.lean). z3 proves the tables, from
+  `lossy_bool` to `lossy_token`. CBMC proves the loops around them, in `VP8_MEANS()`.
+- **Samples.** [`rows_right`](../native/proofs/Spec/Vp8DrawnFrom.lean): if all conditions
+  in `Shown` are true, each sample in a finished row is the one of the definition. The
+  definition draws a whole frame and smooths it afterwards. Our reader draws and smooths
+  a few rows at a time. [`smoothed_together`](../native/proofs/Spec/Vp8Smoothed.lean) and
+  [`sides_right`](../native/proofs/Spec/Vp8Sides.lean) say why that is the same.
+  [`some_run`](../native/proofs/Spec/Vp8DrawnSome.lean) shows that the conditions don't
+  contradict each other.
+- **The conditions.** z3 proves what the functions for drawing and smoothing do with
+  their arguments: `lossy_small`, `lossy_small_block`, `lossy_drawn`, `lossy_placed`.
+  CBMC looks at the arguments in [samples.c](../native/vp8/samples.c). If the filter is
+  on, inner edges are smoothed in a macroblock with small predictions or with levels.
+- **Open:**
+  - That each macroblock of a row is put into the picture exactly once.
+  - That the steps of a macroblock are those of its own segment, where it's passed on
+    from the modes to the levels.
+  - That nothing changes the results of the transforms between reading and drawing.
+  - That a row goes on with the state in which the last one in its partition stopped.
+
+### Lossless WebP
+
+A code has a length for each symbol, and everything else follows from these lengths.
+
+- **Codes.** [`always_agree`](../native/proofs/Spec/Codewords.lean): our calculation of the
+  codes is the one with trees in the definition. [`follows`](../native/proofs/Spec/Vp8lSame.lean):
+  the program that reads the lengths gets those of the definition.
+- **Tables.** CBMC proves for each complete code and any 15 bits that a finished table
+  leads to the right symbol and length ([vp8l-codes.h](../native/vp8l-codes.h)). Entries
+  that give several symbols at once say the same as one look-up after the other. So
+  does the table for near pixels, for each width.
+- **Copies.** A pixel that is still needed stays as it is when rows move in memory.
+- **Opaque pictures.** [`readImageStream_opaque`](../native/proofs/Spec/Vp8lOpaque.lean)
+  says from which codes it follows that all pixels are opaque. Otherwise the reader
+  looks at the pixels.
+- **Open:**
+  - The reader may refuse a valid code in the long form, and a table whose codes have
+    more than 8 bits. [enough.mjs](../native/test/enough.mjs) calculates that these have
+    enough room.
+  - Copies that overlap themselves, and the distance of a copy in the loop for many
+    colors.
+  - That a row of tiles never needs more tables than there are places, and that a code
+    is the same when it's read again.
+  - That the fast loops stop at a place in the color cache that nobody has written.
+  - That the loops put the pixels to the right places.
+
+## What only people can check
+
+No tool compares the statements of two provers. These links need a reader:
+
+- The macros around the calls in our readers say which step of the program a call
+  stands for, for example [png-rows.h](../native/proofs/memory/png-rows.h).
+- A promise in C, a formula and a condition in Lean mean the same, where one names the
+  other. For lossy WebP, that is the list in `Shown`.
+- A function in the proofs of CBMC is the one with the same name in those of z3. Their
+  arguments are the only link.
+- `put_smoothed()` does the same for all widths. z3 looks at rows that are 40 and 1234
+  bytes apart. For other widths, CBMC proves which rows it changes, but not which
+  columns.
+- The callers keep the bytes of a file as they are while it arrives in pieces.
+- Our tools: the translation of C to Lean, the calculation with unknown numbers, and the
+  search for all functions that need a proof.
+
+## Arithmetic
+
+[prove.mjs](../native/test/prove.mjs) executes a compiled function with unknown
+samples, and z3 compares each result with its formula. Each proof has a few sizes and
+settings. Together, those of a function have to go each way at each branch.
+
+| Format | What is proven | Largest error |
+| --- | --- | --- |
+| PNG | Reading: all five filters for every kind of pixel, palettes, transparent colors, 8 bits from 16. Writing: the filters, joining indices, checksums. Most tables for gamma are only tested | None |
+| JPEG | Reading: the full transform with all coefficients and steps, the reduced ones, larger colors, and the conversion to RGB. Coefficients that are too strong for the reduced ones take another way, which is only tested. Writing: the conversion to planes, the transform, and the levels for three examples of tables | Reduced transforms: less than 1 level away from the sum of cosines |
+| Lossy WebP | Reading: predictions, transforms, smoothing, the conversion to RGB. Writing: the conversion of opaque pixels, predictions, transforms, and the rounding of levels | To RGB: 0.54. From RGB: 0.51 |
+| Lossless WebP | Reading: all 14 predictions, indices that share a byte. Writing: the differences for predictions and between colors, and comparisons of pixels | None |
+| GIF | Drawing above a picture, and restoring what was there | None |
+| Resizing | Averages of areas and of 2 × 2 pixels, and sums with weights. The weights themselves are only tested | Opaque pixels, in the sizes that we looked at: 0.5001. One size, 509 rows for 8, has 1.85 |
+
+An error is the distance to the exact number, in levels of 255.
+
+[definitions.mjs](../native/test/definitions.mjs) compares some formulas with the
+definitions in Lean: predictions, transforms, smoothing, edges and neighbours of lossy
+WebP, predictions and color transform of lossless WebP, and the filters of PNG.
+[Terms.lean](../native/proofs/Spec/Terms.lean) turns these definitions into plain sums
+and shifts for that. The conversion of lossy WebP to RGB isn't among them.
+
+These checks look for mistakes in our tools:
+
+- [faults.mjs](../native/test/faults.mjs) has wrong code and wrong formulas, which have
+  to be refused.
+- [instructions.mjs](../native/test/instructions.mjs) compares each instruction with a
+  plain definition, [terms.mjs](../native/test/terms.mjs) each way to simplify a term,
+  and [ranges.mjs](../native/test/ranges.mjs) what is known about the range of small
+  numbers.
+- [replay.mjs](../native/test/replay.mjs) repeats runs in V8 with random samples. The
+  results and the memory have to be the same, except for the stack and for bytes that no
+  formula says anything about.
+
+## Memory safety
+
+- Sizes have 32 bits in these proofs, as in WebAssembly. So a product that wraps around
+  has its wrong value there, too.
+- CBMC unrolls loops with a fixed number of rounds. All others name a number that gets
+  smaller in each round and never falls below 0.
+- [unproven.txt](../native/proofs/memory/unproven.txt) has a line `trusted` for promises
+  without a proof, one for functions that only z3 looks at, and one for functions that
+  need more than their callers in other files can see. For the last ones, all functions
+  of their file prove that they leave it like this.
+- [The models](../native/proofs/memory/) of the C library and of the SIMD instructions
+  are plain C code. [simd.sh](../native/test/simd.sh) compares the instructions with the
+  real ones.
+- The sanitizers and CBMC see the C code next to each piece of assembly.
+  [twins.mjs](../native/test/twins.mjs) proves that both do the same.
+
+[planted.mjs](../native/proofs/memory/planted.mjs) puts mistakes into the code and into
+the programs. A refusal only counts if the same run accepts the right version.
+
+## Time
+
+[passes.mjs](../native/test/passes.mjs) counts the rounds of each loop in a special
+version of the module, so the result doesn't depend on the computer. Copying 16 bytes
+counts like a round. Loops with a fixed number of rounds don't count. The test fails if
+a loop has more rounds than [its limit](../native/test/passes.txt), or if it never runs
+and nobody has said why. In CI, it also converts the files that the C and format tests
+have made.
+
+A proof of these limits would need more: loops inside each other don't all reach their
+maximum together, so the product of their limits allows far more than any file can
+cause.
+
+[worst.mjs](../native/test/readers/worst.mjs) makes the slow files, one kind for each
+idea that we had.
+
+## Writers
+
+A writer collects values in a word of 64 bits, and moves complete bytes from there to
+the file. If a value had a bit above its length, it would change the next one.
+
+- Lean: [`Buffer.groups_bits`](../native/proofs/Spec/WriterBatch.lean) says that the file
+  has the bits of all values in their order, wherever bytes are moved, if no value has
+  such a bit.
+- CBMC proves that in the writers for DEFLATE and lossless WebP, no value has such a bit,
+  and that there is room for it ([clean.h](../native/proofs/memory/clean.h)).
+- DEFLATE has fast ways for four literals, up to three, pairs of them, and a match. CBMC
+  proves that each gives the same bits as [one code after the
+  other](../native/proofs/memory/fast.h).
+- For JPEG, adding a clean value works, and four at once are the same as one after the
+  other. The values of the functions with SIMD are clean.
+- **Open:**
+  - The rare values of JPEG files, and the way of all values through memory.
+  - The pixels of lossless WebP pictures with many colors, in
+    [vp8l-any.c](../native/vp8l-any.c). It is only proven that they stay in their memory.
+  - The numbers of codes for each length in lossless WebP, and the table of DEFLATE codes
+    that the fast ways use.
+  - A copy of 258 bytes needs a symbol of its own in DEFLATE. No proof asks for it.
+  - A block of DEFLATE data could lack some of its literals.
+
+Tests check the open points whenever a value is added: `native/test/run.sh` stops at each
+value with a bit above its length, and [writers.mjs](../native/test/readers/writers.mjs)
+compares tables, streams and some calls with Lean.
+
+### If you add a value to a file
+
+- `put()`, `add_bits()`, `append_code()` and `append_bits()` need a value below 2^n, and
+  room for n bits. If one of them is an argument, say in `needs()` how large it can be.
+- For a value from a table, `needs()` says that the whole table is right, for example with
+  `CODES_RIGHT` or `ENTRIES_RIGHT`. Read it with a small function like `code_at()`, which
+  has "Proof: choose". Whoever fills the table promises the same.
+- To add several codes at once, promise the same bits as one after the other, like
+  `deflate_four()`, and add a mistake to
+  [planted/writers.mjs](../native/proofs/memory/planted/writers.mjs).
+- Then run `prove.mjs --file FILE.c` and `planted.mjs FILE.c`.
+
+[The guide for contributors](../CONTRIBUTING.md#changes-to-proven-code) has the rules for
+all other changes.

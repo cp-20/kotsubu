@@ -4,22 +4,28 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-666 functions of Kotsubu use SIMD instructions.
+666 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 449 | Wrong pixels, or a file that nobody can read |
+| [Proven for all samples](#proven-for-all-samples) | 449 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 151 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 47 | A larger file, or more time |
+| [Only a choice](#only-a-choice) | 47 | A larger file, more time, or losses that aren't needed |
 
 The checks fail when a new function is in none of these groups.
 
-## Proven for all inputs
+## Proven for all samples
 
-The proofs execute the compiled code with unknown numbers. Each has the name of
-its formula in [formulas.mjs](../native/test/formulas.mjs), which also says what it
-takes for granted about the inputs, and which code makes sure of that.
+The proofs execute the compiled code with unknown samples. They show that each
+result equals a formula, or is as close to it as the formula says. This is true for
+all values of the samples, in the few sizes and settings that each proof looks at.
+Whether a formula is the right one for the format has to be checked by reading.
+
+Each proof has the name of its formula in
+[formulas.mjs](../native/test/formulas.mjs), which also says what it takes for
+granted about the inputs, and which code makes sure of that.
 
 | Functions | Formulas |
 | --- | --- |
@@ -99,7 +105,7 @@ which sanitizers can check.
 ## Only copies
 
 These copy bytes in the same order, or write a constant. The memory proofs show that
-they write only where they may, but not what. The tests would see a wrong byte.
+they write only where they may, but not what. Only tests compare the bytes.
 
 | Functions | Test |
 | --- | --- |
@@ -114,14 +120,14 @@ they write only where they may, but not what. The tests would see a wrong byte.
 
 ## Only a choice
 
-These choose one of several ways to write the same. Whatever they choose, the file is
-right.
+These choose one of several ways to write a picture. A bad choice costs bytes or time,
+or stores a drawing with losses that could have been stored without them. The code for
+each way has a proof or a test of its own.
 
-| Functions | What shows that any choice is right |
+| Functions | What checks each way |
 | --- | --- |
 | [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `best_known`, `add_found`, `scan` | They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are inside of the history. |
 | [png-writer.c](../native/png-writer.c): `pixel_bits`, `sum_of`, `plain_cost`, `best_filter` | Filters of rows. There is a proof for each of them, `png_filtered`. |
-|  | Predictions of pixels. There are proofs for each of them, `lossless_tile`. |
 | [vp8l-any.c](../native/vp8l-any.c): `number_of`, `long_number`, `find_near`, `find_candidates` | Where the same pixels may have been before. `look_up` and `equal_pixels` compare them. |
 | [vp8l-any.c](../native/vp8l-any.c): `cheapest_way`, `sum4`, `fill_costs`, `guessed_size`, `relate_colors` | What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`. |
 | [vp8/encoder.c](../native/vp8/encoder.c): `next_score`, `cost_of`, `modes_to_try`, `cost_of_large` | Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`. |

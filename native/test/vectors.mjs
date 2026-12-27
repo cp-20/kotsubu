@@ -98,8 +98,8 @@ const tested = {
   }],
 };
 
-// These choose how to write something. Any choice gives a right file, only a larger or a smaller one. For each group, what shows
-// that.
+// These choose how to write something. A bad choice costs bytes or time, or stores a drawing with losses that could have been
+// stored without them. For each group, what checks each way.
 const choices = [
   ['They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are '
     + 'inside of the history.', {
@@ -107,8 +107,6 @@ const choices = [
   }],
   ['Filters of rows. There is a proof for each of them, `png_filtered`.', {
     'png-writer.c': 'pixel_bits sum_of plain_cost best_filter',
-  }],
-  ['Predictions of pixels. There are proofs for each of them, `lossless_tile`.', {
   }],
   ['Where the same pixels may have been before. `look_up` and `equal_pixels` compare them.', {
     'vp8l-any.c': 'number_of long_number find_near find_candidates',
@@ -326,22 +324,28 @@ const text = `# What shows that the SIMD code is right
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-${count} functions of Kotsubu use SIMD instructions.
+${count} functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+For each one, this page says what shows that it's right.
 
 ${table(['Kind', 'Functions', 'What a mistake would do'], [
-    ['[Proven for all inputs](#proven-for-all-inputs)', done, 'Wrong pixels, or a file that nobody can read'],
+    ['[Proven for all samples](#proven-for-all-samples)', done, 'Wrong pixels, or a file that nobody can read'],
     ['[Compared with exact models](#compared-with-exact-models)', compared, 'The same'],
     ['[Only copies](#only-copies)', copied, 'The same'],
-    ['[Only a choice](#only-a-choice)', chosen, 'A larger file, or more time'],
+    ['[Only a choice](#only-a-choice)', chosen, 'A larger file, more time, or losses that aren\'t needed'],
   ])}
 
 The checks fail when a new function is in none of these groups.
 
-## Proven for all inputs
+## Proven for all samples
 
-The proofs execute the compiled code with unknown numbers. Each has the name of
-its formula in [formulas.mjs](../native/test/formulas.mjs), which also says what it
-takes for granted about the inputs, and which code makes sure of that.
+The proofs execute the compiled code with unknown samples. They show that each
+result equals a formula, or is as close to it as the formula says. This is true for
+all values of the samples, in the few sizes and settings that each proof looks at.
+Whether a formula is the right one for the format has to be checked by reading.
+
+Each proof has the name of its formula in
+[formulas.mjs](../native/test/formulas.mjs), which also says what it takes for
+granted about the inputs, and which code makes sure of that.
 
 ${table(['Functions', 'Formulas'], [...proven].filter(([, names]) => names.length).map(([file, names]) =>
     [`${link(file)}: ${code(names)}`, file === 'simd.h' ? 'most of them' : [...new Set(names.flatMap((x) => proofs.get(`${file} ${x}`)))].map((x) => `\`${x}\``).join(', ')]))}
@@ -357,16 +361,17 @@ ${table(['Functions', 'Test', 'What it compares with'], Object.entries(tested).m
 ## Only copies
 
 These copy bytes in the same order, or write a constant. The memory proofs show that
-they write only where they may, but not what. The tests would see a wrong byte.
+they write only where they may, but not what. Only tests compare the bytes.
 
 ${table(['Functions', 'Test'], Object.entries(copies).map(([test, lists]) => [rows(lists), `[${test}.c](../native/test/${test}.c)`]))}
 
 ## Only a choice
 
-These choose one of several ways to write the same. Whatever they choose, the file is
-right.
+These choose one of several ways to write a picture. A bad choice costs bytes or time,
+or stores a drawing with losses that could have been stored without them. The code for
+each way has a proof or a test of its own.
 
-${table(['Functions', 'What shows that any choice is right'], choices.map(([what, lists]) => [rows(lists), what]))}
+${table(['Functions', 'What checks each way'], choices.map(([what, lists]) => [rows(lists), what]))}
 `;
 
 if (process.argv[2] === '--write') writeFileSync(page, text);
