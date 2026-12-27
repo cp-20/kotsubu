@@ -25,12 +25,13 @@ declare -A sources=(
     [unseen]='unseen marks alpha-mask vp8/encoder vp8l vp8l-any vp8l-writer output'
     [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels vp8l-reader vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols alpha-reader'
     [codes]='' [vp8l-reader]='vp8l-codes vp8l-colors vp8l-predict vp8l-symbols'
+    [vp8l-transforms]='vp8l-colors vp8l-predict'
     [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
     [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
 )
 # These also run with -O3: with the assembly, or because the compiler treats floats in another way then.
 declare -A optimized=([zlib]=1 [jpeg]=1 [weights]=1)
-names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict ways lossy unseen vp8 webp vp8l-reader codes)
+names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict ways lossy unseen vp8 webp vp8l-reader vp8l-transforms codes)
 if [[ $# == 0 ]]; then
     bash ../scripts/each.sh test/run.sh "${names[@]}"
     exit

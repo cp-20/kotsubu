@@ -205,12 +205,43 @@ slanted(const uint8_t *p, size_t next)
 		wasm_v128_load32_lane(p + next, wasm_v128_load32_zero(p), 1), 2), 3);
 }
 
+/* NEARER without any difference, as in most of a screenshot. If the left pixel or the one above is the same as the corner,
+ * the prediction is the other one. Each pixel waits for the one before, and this way is much shorter. Returns 0,
+ * and changes nothing, if a pixel has another corner. */
+INLINE int
+copy_steps(uint8_t *p, size_t next, vec *left, vec *corner, vec over[4])
+{
+	vec v[4], l = *left, c = *corner, others = wasm_i32x4_const_splat(-1);
+	for (int i = 0; i < 4; i++) {
+		const vec above = wasm_i32x4_shuffle(over[i], l, 3, 4, 5, 6);
+		others = wasm_v128_and(others, wasm_v128_or(wasm_i32x4_eq(l, c), wasm_i32x4_eq(above, c)));
+		l = v[i] = wasm_v128_xor(wasm_v128_xor(l, c), above);
+		c = above;
+	}
+	if (!wasm_i32x4_all_true(others))
+		return 0;
+	over[0] = *left;
+	over[1] = v[0];
+	over[2] = v[1];
+	over[3] = v[2];
+	*left = l;
+	*corner = c;
+	transpose(v);
+	wasm_v128_store(p, v[0]);
+	wasm_v128_store(p + next, v[1]);
+	wasm_v128_store(p + 2 * next, v[2]);
+	wasm_v128_store(p + 3 * next, v[3]);
+	return 1;
+}
+
 /* Four steps for four rows. The last lane of over[i] has the pixel above the first
  * row for the step i. It becomes the one for the rows below these. */
 INLINE void
-four_steps(int mode, uint8_t *p, size_t next, vec *left, vec *corner, vec over[4], const int32_t turn[4][4])
+four_steps(int mode, uint8_t *p, size_t next, vec *left, vec *corner, vec over[4], const int32_t turn[4][4], int everybody)
 {
 	vec v[4] = { wasm_v128_load(p), wasm_v128_load(p + next), wasm_v128_load(p + 2 * next), wasm_v128_load(p + 3 * next) };
+	if (mode == NEARER && everybody && !wasm_v128_any_true(wasm_v128_or(wasm_v128_or(v[0], v[1]), wasm_v128_or(v[2], v[3]))) && copy_steps(p, next, left, corner, over))
+		return;
 	transpose(v);
 	for (int i = 0; i < 4; i++) {
 		const vec above = wasm_i32x4_shuffle(over[i], *left, 3, 4, 5, 6);
@@ -260,10 +291,10 @@ PROMISE(
 		const uint8_t *const up = p - stride;
 		vec over[4] = { wasm_v128_load32_splat(up), wasm_v128_load32_splat(up + 4),
 			wasm_v128_load32_splat(up + 8), wasm_v128_load32_splat(up + 12) };
-		four_steps(mode, p, next, &left, &corner, over, turns[first][TURN(i)]);
+		four_steps(mode, p, next, &left, &corner, over, turns[first][TURN(i)], !first && TURN(i) == EVERYBODY);
 		if (eight) {
 			const int k = late ? TURN(i - 1) : i > count ? END : i ? EVERYBODY : start;
-			four_steps(mode, p + 4 * next, next, &left2, &corner2, over, turns[0][k]);
+			four_steps(mode, p + 4 * next, next, &left2, &corner2, over, turns[0][k], k == EVERYBODY);
 		}
 #undef TURN
 	}
