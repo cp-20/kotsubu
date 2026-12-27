@@ -169,6 +169,7 @@ PROMISE(
 	gives(returned == NULL || (missing(returned->line) && missing(returned->marks) && missing(returned->canvas) && missing(returned->saved)))
 	gives(returned == NULL || (!returned->reserved && !returned->canvas_room && !returned->saved_room))
 	gives(returned == NULL || (returned->pixels == pixels && returned->kind == GIF_COLORS))
+	gives(returned != NULL || heap_can_fail)
 );
 void gif_free(Gif *g)
 PROMISE(
@@ -177,15 +178,15 @@ PROMISE(
 	frees(g != NULL: g, g->indices, g->line, g->marks, g->canvas, g->saved)
 );
 /* Allocate everything that any of its frames can need. One of them can restore
- * an earlier canvas if restores is set. Returns an HTTP status, or 0. Without
- * this call, memory is allocated when a frame needs it. */
+ * an earlier canvas if restores is set. Returns 0, or 413 if memory
+ * runs out. Without this call, memory is allocated when a frame needs it. */
 int gif_reserve(Gif *g, int restores)
 PROMISE(
 	GIF_NEEDS(g)
 	needs(GIF_SEEN(g) && g->pixels != GIF_VIDEO)
 	writes(GIF_BLOCKS(g) GIF_FOLLOWS)
 	GIF_GIVES(g)
-	gives(returned == 0 || returned == 413)
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	gives(returned || (g->canvas_room && GIF_SEEN(g)))
 );
 
@@ -196,8 +197,9 @@ typedef struct {
 } GifFrame;
 
 /* Draw the next frame to g->canvas. It must be complete. Returns an HTTP
- * status, or 0. It is GIF_OTHER if a pixel of a canvas for video becomes
- * transparent. Then the file has to be read again as GIF_BGRA. */
+ * status, or 0. It is 413 only if memory runs out, and GIF_OTHER if a pixel
+ * of a canvas for video becomes transparent. Then the file has to be read
+ * again as GIF_BGRA. */
 enum { GIF_OTHER = 415 };
 int gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 PROMISE(
@@ -206,7 +208,7 @@ PROMISE(
 	needs(GIF_NEXT(g, data, size) && GIF_SEEN(g))
 	GIF_GIVES(g)
 	gives(GIF_WALKED(data, size) && (returned || (GIF_NEXT(g, data, size) && GIF_ONE_MORE && GIF_TIMED(frame) && GIF_SEEN(g) && GIF_CHANGED(g, frame->changed))))
-	gives(!returned || returned == 413 || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO) || GIF_FAILS(g, data, size))
+	gives(!returned || (returned == 413 && heap_can_fail) || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO) || (returned == 422 && GIF_FAILS(g, data, size)))
 	writes(g->pixels, g->kind, g->header, g->disposal, g->written, g->empty, g->replaced, g->position, GIF_BLOCKS(g) GIF_VARIABLES)
 	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)), whole(g->indices), *frame)
 	writes(g->line != NULL: whole(g->line); g->marks != NULL: whole(g->marks); g->canvas != NULL: whole(g->canvas); g->saved != NULL: whole(g->saved))
@@ -223,7 +225,7 @@ PROMISE(
 	needs(GIF_NEXT(g, data, size))
 	writes(g->header, g->written, g->position, whole(g->indices) GIF_VARIABLES)
 	gives(GIF_STATE(g))
-	gives(GIF_WALKED(data, size) && (returned ? GIF_FAILS(g, data, size) : GIF_NEXT(g, data, size) && GIF_ONE_MORE && GIF_FIRST(g)))
+	gives(GIF_WALKED(data, size) && (returned ? returned == 422 && GIF_FAILS(g, data, size) : GIF_NEXT(g, data, size) && GIF_ONE_MORE && GIF_FIRST(g)))
 );
 /* The most colors that the canvas can have */
 unsigned gif_colors(const Gif *g)

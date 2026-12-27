@@ -4,7 +4,8 @@
 #include <string.h>
 #include "gif-planes.h"
 /* For the promises in codec.h */
-#define PALETTE_VARIABLES , PLANES_VARIABLES SCAN_VARIABLES
+#define PALETTE_VARIABLES , PLANES_VARIABLES SCAN_VARIABLES, refusals
+#define GIF_REFUSES(img, status) REFUSES(status)
 #include "bytes.h"
 #include "contracts.h"
 
@@ -12,7 +13,16 @@
 #ifdef CBMC
 #include "proofs/memory/gif.h"
 #define SCAN_VARIABLES , whole(&walk)
+/* Bits for who has refused a file with 413: the scan, or something in another file. scan_gif() promises why the scan
+ * does. Those in the other files have no such promise yet. */
+enum { SCAN_REFUSES = 1, OTHERS_REFUSE = 2 };
+static int refusals;
+/* In promises: a status is only 413 if a request for memory has failed, or if somebody has refused the file during
+ * this call. */
+#define REFUSES(status) ((status) != 413 ? refusals == before(refusals) : heap_can_fail || refusals != 0)
+#define refused(who, when) ((void) (refusals |= (when) ? (who) : 0))
 #else
+#define refused(who, when) ((void) 0)
 #define walk_file(data, size) ((void) 0)
 #define walk_scan(data, size) ((void) 0)
 #define walk_block(data, size) ((void) 0)
@@ -58,6 +68,11 @@ typedef struct {
 #define SCAN_FAILS(img, s) (SCAN_LOST || ((s)->trailer ? walk.images == 0 : walk.status == WALK_BLOCK && WALK_AT((img)->src, (img)->len, walk.at) == 0x2c && \
 	(WALK_TWO((img)->src, (img)->len, walk.at + 1) + WALK_TWO((img)->src, (img)->len, walk.at + 5) > (uint32_t) (img)->source_w || \
 	WALK_TWO((img)->src, (img)->len, walk.at + 3) + WALK_TWO((img)->src, (img)->len, walk.at + 7) > (uint32_t) (img)->source_h)))
+/* The reasons for 413 besides the size: so many frames, or all of them together. The last one is the image behind the
+ * complete frames. The sums have it already. docs/api.md has the same numbers. */
+#define FRAMES_TOO_MANY(img, s) ((s)->count >= MOST_FRAMES || ((s)->pictures ? \
+	(int) (s)->count >= MOST_FRAME_PIXELS / ((s)->sum.w * (s)->sum.h) || (int) (s)->count >= MOST_FRAME_RESULTS / ((img)->width * (img)->height) : \
+	(s)->sum.pixels > MOST_FRAME_PIXELS || (s)->sum.results > MOST_FRAME_RESULTS))
 /* Between two blocks, or parts of one */
 #define SCANNED(s) ((s)->pos == 0 ? !(s)->block && !(s)->count && !(s)->trailer : (s)->trailer ? SCAN_ENDED(s) : SCAN_STANDS(s))
 
@@ -144,7 +159,7 @@ PROMISE(
 	gives(s->trailer ? returned != -1 && SCAN_ENDED(s) : SCAN_STANDS(s))
 	gives(returned != -1 || (s->block && s->pos > before(s->pos)))
 	gives(returned != 0 || s->trailer || SCAN_SHORT(img, s))
-	gives(returned <= 0 || returned == 413 || SCAN_FAILS(img, s))
+	gives(returned <= 0 || (returned == 413 ? !s->trailer && FRAMES_TOO_MANY(img, s) : SCAN_FAILS(img, s)))
 )
 {
 	const uint8_t *const p = img->src;
@@ -201,6 +216,8 @@ PROMISE(
 	gives(SCANNED(s) && (s->pos == 0 || SCAN_OF(img, s)) && WALK_FILE(img->src, img->len))
 	gives(returned || img->transpose || (img->source_w == (int) WALK_TWO(img->src, img->len, 6) && img->source_h == (int) WALK_TWO(img->src, img->len, 8)))
 	gives(returned || s->trailer || SCAN_SHORT(img, s))
+	gives(returned != 413 || (s->pos == 0 ? SIZE_TOO_LARGE(img, (int) WALK_TWO(img->src, img->len, 6), (int) WALK_TWO(img->src, img->len, 8), MOST_PIXELS) :
+		FRAMES_TOO_MANY(img, s)))
 	gives(returned == 0 || returned == 413 || img->len < 13 || SCAN_FAILS(img, s) ||
 		WALK_TWO(img->src, img->len, 6) == 0 || WALK_TWO(img->src, img->len, 8) == 0)
 )
@@ -372,6 +389,7 @@ PROMISE(
 	needs(GIF_FILE(img) && object(frame, sizeof(GifFrame)) && d->index < d->scan.count)
 	writes(READS_FRAME(d), *frame)
 	gives(returned || (d->index == before(d->index) + 1 && IN_CANVAS(frame->changed, img->source_w, img->source_h)))
+	gives(returned != 413 || heap_can_fail)
 )
 {
 	const int w = img->source_w, h = img->source_h;
@@ -395,8 +413,9 @@ begin_movie(Image *img, GifProgress *d, const Settings *config)
 PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(object(config, sizeof(Settings)) && d->index > 0 && !d->begun)
-	writes(READS_FRAME(d), pointer(img->frame), d->video, d->begun)
+	writes(READS_FRAME(d), pointer(img->frame), d->video, d->begun, refusals)
 	gives(d->index == before(d->index) && (returned || d->begun) && missing(img->frame))
+	gives(REFUSES(returned))
 )
 {
 	const int w = img->source_w, h = img->source_h;
@@ -406,6 +425,7 @@ PROMISE(
 	if (g->kind != GIF_COLORS && !d->shrink && !d->video) {
 		d->planes = planes_new(w, h, img->width, img->height,
 			g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID);
+		refused(OTHERS_REFUSE, !d->planes);
 		d->video = d->planes != NULL;
 		if (d->video)
 			planes_slack(d->planes, vp8_step(config->quality));
@@ -414,6 +434,7 @@ PROMISE(
 	else if (!d->video && !d->shrink && (img->width != w || img->height != h)) {
 		Shrink *const s = shrink_new(w, h, img->width, img->height, gif_kernel(g->canvas, g->count) == KERNEL_GRID);
 		if (!s || new_frame(img)) {
+			refused(OTHERS_REFUSE, !s || !img->frame);
 			shrink_free(s);
 			status = 413;
 		}
@@ -425,6 +446,7 @@ PROMISE(
 	}
 	if (!status) {
 		d->movie = movie_new(img, config, 0);
+		refused(OTHERS_REFUSE, !d->movie);
 		d->begun = d->movie != NULL;
 		status = d->begun ? 0 : 413;
 	}
@@ -484,6 +506,7 @@ PROMISE(
 	needs(d->video)
 	writes(READS_FRAME(d) PALETTE_VARIABLES)
 	gives(d->index == before(d->index))
+	gives(REFUSES(returned))
 )
 {
 	open_progress(img, d);
@@ -493,6 +516,7 @@ PROMISE(
 	const Rect changed = planes_update(d->planes, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame->changed, g->marks);
 	const Vp8Planes canvas = planes_view(d->planes);
 	const int status = movie_add_planes(d->movie, img, frame->delay * 10, changed, &canvas, planes_marks(d->planes), frames_left(d));
+	refused(OTHERS_REFUSE, status == 413);
 	check_progress(img, d);
 	return status;
 }
@@ -502,8 +526,9 @@ send_pixels(Image *img, GifProgress *d, const GifFrame *frame)
 PROMISE(
 	ADDS_FRAME(img, d, frame)
 	needs(!d->video)
-	writes(READS_FRAME(d), pointer(img->frame))
+	writes(READS_FRAME(d), pointer(img->frame), refusals)
 	gives(d->index == before(d->index) && missing(img->frame))
+	gives(REFUSES(returned))
 )
 {
 	const unsigned duration = frame->delay * 10;
@@ -519,6 +544,7 @@ PROMISE(
 		const Rect changed = shrink_update(d->shrink, g->canvas, frame->changed, g->marks, d->frame);
 		img->frame = d->frame;
 		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, frames_left(d), (Rect) { 0 });
+		refused(OTHERS_REFUSE, status == 413);
 	}
 	else {
 		inside(0, frame->changed.y + frame->changed.h, img->source_h, words);
@@ -526,6 +552,7 @@ PROMISE(
 		/* Without a reduction, the result is the canvas itself. */
 		img->frame = g->canvas;
 		status = movie_add(d->movie, img, duration, changed, g->marks, frames_left(d), (Rect) { 0 });
+		refused(OTHERS_REFUSE, status == 413);
 	}
 	img->frame = NULL;
 	check_progress(img, d);
@@ -540,10 +567,11 @@ PROMISE(
 	needs(GIF_FILE(img) && object(config, sizeof(Settings)))
 	writes(NEW_FRAME(img, d))
 	gives(missing(img->frame))
+	gives(REFUSES(returned))
 )
 {
 	while (d->index < d->scan.count)
-	LOOP(writes(NEW_FRAME(img, d)) keeps(img->frame == NULL) lessens(d->scan.count - d->index))
+	LOOP(writes(NEW_FRAME(img, d)) keeps(img->frame == NULL && refusals == entered(refusals)) lessens(d->scan.count - d->index))
 	{
 		GifFrame frame;
 		int status = read_next(img, d, &frame);
@@ -561,11 +589,13 @@ static int
 finish_gif(const Image *img, GifProgress *d, Output *out)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(d, sizeof(GifProgress)) && object(out, sizeof(Output)))
-	writes(pointer(d->gif), pointer(d->shrink), pointer(d->frame), pointer(d->planes), pointer(d->movie), *out, heap SCAN_VARIABLES)
+	writes(pointer(d->gif), pointer(d->shrink), pointer(d->frame), pointer(d->planes), pointer(d->movie), *out, heap SCAN_VARIABLES, refusals)
+	gives(REFUSES(returned))
 )
 {
 	open_progress(img, d);
 	const int status = d->begun ? movie_finish(d->movie, d->scan.plays, out) : 422;
+	refused(OTHERS_REFUSE, status == 413);
 	check_progress(img, d);
 	return status;
 }
@@ -629,7 +659,8 @@ static int
 still_frame(Image *img)
 PROMISE(
 	needs(object(img, sizeof(Image)) && GIF_FILE(img) && SOURCE(img) && img->frame == NULL && img->filter == NULL && img->scratch == NULL)
-	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap)
+	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap, refusals)
+	gives(REFUSES(returned))
 	gives(ANY_FILTER(img->filter))
 	gives(img->scratch == NULL || object(img->scratch, 1))
 	gives(returned ? img->frame == NULL || object(img->frame, 1) : FRAME(img))
@@ -643,8 +674,10 @@ PROMISE(
 	int status = gif_read_rows(g, img->src, img->len);
 	if (!status && gif_colors(g) <= 32)
 		img->kernel = KERNEL_AREA;
-	if (!status)
+	if (!status) {
 		status = prepare(img, w, h, 1, 1);
+		refused(OTHERS_REFUSE, status == 413);
+	}
 	if (!status && img->filter && !(img->scratch = malloc(4 * product(ROWS, w))))
 		status = 413;
 	exchanged(w, h);
@@ -663,6 +696,7 @@ static int
 open_gif(Image *img, GifScan *scan)
 {
 	int status = scan_gif(img, scan);
+	refused(SCAN_REFUSES, status == 413);
 	return status || scan->trailer ? status : 422;
 }
 
@@ -684,7 +718,8 @@ GifSource *
 gif_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
 PROMISE(
 	needs(len <= 1 << 30 && object(src, len) && object(meta, 4 * sizeof(uint32_t)))
-	writes(bytes(meta, 4 * sizeof(uint32_t)), heap SCAN_VARIABLES)
+	writes(bytes(meta, 4 * sizeof(uint32_t)), heap SCAN_VARIABLES, refusals)
+	gives(returned != NULL || REFUSES(meta[0]))
 	gives(returned == NULL || (object(returned, sizeof(GifSource)) && returned->src == src && returned->len == len && !returned->index))
 	gives(returned == NULL || (GIF(returned->gif) && GIF_STATE(returned->gif) && HAS_COLORS(returned->gif)))
 )
@@ -724,6 +759,7 @@ PROMISE(
 	frees(s->gif->canvas, s->gif->saved)
 	gives(HAS_COLORS(s->gif))
 	gives(returned == NULL || returned == s->gif->canvas)
+	gives(returned != NULL || time[0] != 413 || heap_can_fail)
 	GIF_GIVES(s->gif)
 )
 {

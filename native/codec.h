@@ -80,14 +80,20 @@ typedef struct {
 	int lossless;                /* only for WebP: exactly the same pixels */
 } Settings;
 
-/* Check the size of the source, and choose that of the result. */
+/* In promises: why a picture with these sides gets 413. docs/api.md has the same numbers. Unless the source is
+ * too large, the size of the result is already there. */
+#define SIZE_TOO_LARGE(img, w, h, pixels) ((w) > MOST_SAMPLES || (h) > MOST_SAMPLES || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
+	(uint32_t) (img)->width * (uint32_t) (img)->height > (uint32_t) ((img)->lossless ? MOST_LOSSLESS : MOST_RESULT))
+/* Check the size of the source, and choose that of the result. Returns 0, 413 if one of them is too large, or 422 if a
+ * side has no pixels. */
 int dimensions_limit(Image *img, int w, int h, int pixels)
 PROMISE(
-	needs(object(img, sizeof(Image)))
+	needs(object(img, sizeof(Image)) && pixels >= 1)
 	writes(img->source_w, img->source_h, img->width, img->height, img->resized)
 	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
+	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, pixels))
 	gives(returned || (img->resized != 0) == (w != img->width || h != img->height))
 );
 int dimensions(Image *img, int w, int h)
@@ -97,6 +103,7 @@ PROMISE(
 	gives(returned || (w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && SIDES(img)))
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
+	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, MOST_PIXELS))
 );
 /* The pixels up to the last one of a picture whose rows are so many bytes apart */
 unsigned palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int count_clear)
@@ -180,6 +187,10 @@ PROMISE(
 #ifndef PALETTE_VARIABLES
 #define PALETTE_VARIABLES
 #endif
+/* Only gif.c knows why it returns 413. */
+#ifndef GIF_REFUSES
+#define GIF_REFUSES(img, status) 1
+#endif
 /* In promises: a file which nobody has read yet, and what reading it changes */
 #define NEW_FILE(img) needs(object(img, sizeof(Image)) && (img)->len <= 1 << 28 && object((img)->src, (img)->len)) \
 	needs((img)->frame == NULL && (img)->filter == NULL && (img)->scratch == NULL)
@@ -212,6 +223,7 @@ PROMISE(
 	writes(READS_FILE(img), img->frames, img->animated, *out, heap PALETTE_VARIABLES)
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
 	gives(returned || img->animated ? ANY_BLOCK(img->frame) : FRAME(img))
+	gives(GIF_REFUSES(img, returned))
 );
 /* Read a GIF file like a still picture, even if there are more frames. */
 int read_first_frame(Image *img)
@@ -220,6 +232,7 @@ PROMISE(
 	writes(READS_FILE(img), heap PALETTE_VARIABLES)
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
+	gives(GIF_REFUSES(img, returned))
 );
 /* What codec.c writes. Its status can also be 204, if the original is already at least as
  * small, and 409 for an animation which needs a different writer. */

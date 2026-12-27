@@ -139,7 +139,7 @@ PROMISE(
 	needs(!g->reserved)
 	writes(spot.now, g->reserved, g->canvas_room, pointer(g->line), pointer(g->marks), pointer(g->canvas), heap)
 	GIF_GIVES(g)
-	gives(returned == 0 || returned == 413)
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	gives(returned || g->canvas_room)
 	gives(returned || (spot.now == 0 && (spot.place >= g->count || PIXEL(g, g->canvas) == 0)))
 )
@@ -170,7 +170,7 @@ PROMISE(
 	writes(spot.kept, g->saved_room, g->stale, pointer(g->saved), heap)
 	GIF_GIVES(g)
 	gives(returned || (g->stale.start == 0 && g->stale.end == g->height && (!IN_VIEW(g) || spot.place >= g->count || PIXEL(g, g->saved) == spot.kept)))
-	gives(returned == 0 || returned == 413)
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	gives(returned || g->saved_room)
 )
 {
@@ -916,6 +916,7 @@ PROMISE(
 	writes(g->header, whole(palette), whole(&walk))
 	gives(WALK_FILE(data, size))
 	gives(GIF_HEADER(g, g->header))
+	gives(returned == 0 || returned == 422)
 	gives(returned || (NO_COLOR(g->header.control.transparent) && (WALK_LOST || walk.image.table <= GIF_LARGEST)))
 	gives(returned || WALK_LOST || WALK_EMPTY || g->header.pixels != 0)
 	gives(before(walk.status) != WALK_DAMAGED || WALK_LOST)
@@ -998,6 +999,7 @@ PROMISE(
 	needs(GIF_NEXT(g, data, size) && WALK_FILE(data, size)) \
 	gives(WALK_FILE(data, size)) \
 	writes(g->header, g->written, g->position, whole(g->indices), whole(palette), LZW_VARIABLES, whole(&walk), SEEN_INDEX) \
+	gives(returned == 0 || returned == 422) \
 	gives(returned || ANY_ENTRY) \
 	gives(returned || !FOLLOWED(g) || (HAS_COLOR(g) && FEW_BITS(g))) \
 	gives(returned || (NO_COLOR(g->header.control.transparent) && (WALK_LOST || walk.image.table <= GIF_LARGEST))) \
@@ -1381,7 +1383,7 @@ PROMISE(
 	writes(g->kind, g->canvas_room, g->saved_room, pointer(g->canvas), pointer(g->saved), heap)
 	frees(g->canvas, g->saved)
 	GIF_GIVES(g)
-	gives(returned == 0 || returned == 413)
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	gives(g->canvas_room && (g->saved_room == 0) == (before(g->saved_room) == 0))
 	gives(returned || (g->kind == GIF_WORDS && (!FOLLOWED(g) || (HAS_PIXELS(g) && spot.now == g->words[before(spot.now) & 255] && spot.kept == g->words[before(spot.kept) & 255]))))
 )
@@ -1437,7 +1439,7 @@ PROMISE(
 	GIF_NEEDS(g)
 	needs(IN_CANVAS(last, g->width, g->height) && ANY_ENTRY && NO_COLOR(g->header.control.transparent) && HAS_WORDS(g) && g->pixels == GIF_VIDEO)
 	writes(spot.here)
-	gives(returned == 0 || returned == 413 || returned == GIF_OTHER)
+	gives(returned == 0 || (returned == 413 && heap_can_fail) || returned == GIF_OTHER)
 	needs(!FOLLOWED(g) || (HAS_SCREEN(g, last) && HAS_COLOR(g) && g->written == g->header.pixels && FEW_BITS(g)))
 	writes(g->replaced, g->pixels, g->kind, g->canvas_room, g->saved_room, pointer(g->canvas), pointer(g->saved), heap, whole(palette), spot.now, spot.kept)
 	GIF_GIVES(g)
@@ -1491,7 +1493,7 @@ PROMISE(
 	needs(!FOLLOWED(g) || (HAS_SCREEN(g, last) && HAS_COLOR(g) && g->written == g->header.pixels && FEW_BITS(g)))
 	writes(g->replaced, g->pixels, g->kind, GIF_BLOCKS(g), whole(palette), spot.now, spot.kept, spot.here)
 	GIF_GIVES(g)
-	gives(returned == 0 || returned == 413 || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO))
+	gives(returned == 0 || (returned == 413 && heap_can_fail) || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO))
 	gives(returned || (NO_COLOR(g->header.control.transparent) && HAS_WORDS(g) && (!FOLLOWED(g) || CAN_DRAW(g, last))))
 	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)))
 	frees(g->canvas, g->saved)
@@ -1636,7 +1638,7 @@ PROMISE(
 	needs(!FOLLOWED(g) || (CAN_DRAW(g, last) && g->written == g->header.pixels)) \
 	writes(whole(&seen), whole(&spot)) \
 	GIF_GIVES(g) \
-	gives(returned == 0 || returned == 413) \
+	gives(returned == 0 || (returned == 413 && heap_can_fail)) \
 	gives(returned || (ALL_DRAWN && seen.read == before(seen.read) && GIF_TIMED(frame))) \
 	gives(returned || !FOLLOWED(g) || (HAS_SCREEN(g, g->header.rect) && CHANGE_MARKED(g, frame->changed))) \
 	writes(g->disposal, g->empty, g->stale, g->saved_room, pointer(g->saved), heap, *frame) \
@@ -1690,7 +1692,7 @@ PROMISE(
 	GIF_GIVES(g)
 	gives(before(walk.status) != WALK_DAMAGED || WALK_LOST)
 	gives(returned || (GIF_NEXT(g, data, size) && NO_COLOR(g->header.control.transparent) && HAS_WORDS(g)))
-	gives(!returned || returned == 413 || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO) || GIF_FAILS(g, data, size))
+	gives(!returned || (returned == 413 && heap_can_fail) || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO) || (returned == 422 && GIF_FAILS(g, data, size)))
 	gives(returned || (GIF_ONE_MORE && NEXT_TO_DRAW && (WALK_LOST || SAME_HEADER(g->header))))
 	gives(returned || !FOLLOWED(g) || (CAN_DRAW(g, last) && g->written == g->header.pixels))
 	writes(g->header, g->written, g->position, whole(g->indices), LZW_VARIABLES)
