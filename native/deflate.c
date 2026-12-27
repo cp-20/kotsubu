@@ -866,20 +866,20 @@ choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int uni
 	end_results(&r, d, r.done > stop ? r.done : stop);
 }
 
-#define CHOOSE PROMISE( \
+#define CHOOSES PROMISE( \
 	SEARCH_NEEDS(d, end) \
 	needs(stop > d->at && stop <= end && count < FOUND && d->block.count < SEQUENCES && FOUND_RIGHT(d->found, count)) \
 	writes(SEARCHED(d)) \
 	SEARCH_GIVES(d) \
 )
 /* Proof: any-loads */
-STEP void choose_1(Deflater *d, size_t count, size_t stop, size_t end) CHOOSE { choose_matches(d, count, stop, end, 1); }
+STEP void choose_1(Deflater *d, size_t count, size_t stop, size_t end) CHOOSES { choose_matches(d, count, stop, end, 1); }
 /* Proof: any-loads */
-STEP void choose_2(Deflater *d, size_t count, size_t stop, size_t end) CHOOSE { choose_matches(d, count, stop, end, 2); }
+STEP void choose_2(Deflater *d, size_t count, size_t stop, size_t end) CHOOSES { choose_matches(d, count, stop, end, 2); }
 /* Proof: any-loads */
-STEP void choose_3(Deflater *d, size_t count, size_t stop, size_t end) CHOOSE { choose_matches(d, count, stop, end, 3); }
+STEP void choose_3(Deflater *d, size_t count, size_t stop, size_t end) CHOOSES { choose_matches(d, count, stop, end, 3); }
 /* Proof: any-loads */
-STEP void choose_4(Deflater *d, size_t count, size_t stop, size_t end) CHOOSE { choose_matches(d, count, stop, end, 4); }
+STEP void choose_4(Deflater *d, size_t count, size_t stop, size_t end) CHOOSES { choose_matches(d, count, stop, end, 4); }
 
 /* ---- Interface ---- */
 
