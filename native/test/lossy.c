@@ -106,29 +106,25 @@ alpha_at(const Source *p, int x, int y)
 	return p->opaque ? 255 : p->alpha[(y < 0 ? 0 : smaller(y, p->h - 1)) * p->w + (x < 0 ? 0 : smaller(x, p->w - 1))];
 }
 
-/* Four pixels with this sum count like this. A single one that is opaque is enough for its color. */
+/* The largest alpha of the 2 x 2 pixels of a color */
 static int
-with_most(int sum, int most)
+most_of_group(const Source *p, int x, int y)
 {
-	return most * 51 / 32 > sum ? most * 51 / 32 : sum;
-}
-
-/* How much the 2 x 2 pixels of a color count. Behind the edges of the picture, the last color goes on. If only a part of these pixels
- * is in the picture, the last ones count again, but not `once`. */
-static int
-alpha_of_group(const Source *p, int x, int y, int once)
-{
-	int sum = 0, most = 0;
-	x = smaller(x, (p->w - 1) / 2);
-	y = smaller(y, (p->h - 1) / 2);
+	int most = 0;
 	for (int k = 0; k < 4; k++) {
 		const int alpha = alpha_at(p, 2 * x + k % 2, 2 * y + k / 2);
-		if (once && (2 * x + k % 2 >= p->w || 2 * y + k / 2 >= p->h))
-			continue;
-		sum += alpha;
 		most = alpha > most ? alpha : most;
 	}
-	return with_most(sum, most);
+	return most;
+}
+
+/* Of 4 x 4 pixels, the outer ones get 3 sixteenths of the color in the middle, or 1 at a corner, and the four inner ones get 9. Is there
+ * an outer one that shows more of it than each inner one? `most` is the alpha of these. */
+static int
+shows_more(int k, int alpha, int most)
+{
+	const int beside = k % 4 % 3 == 0, above = k / 4 % 3 == 0;
+	return (beside || above) && alpha * (beside && above ? 1 : 3) > 9 * most;
 }
 
 /* What libwebp adds to its brightness for each color, and the parts of blue, green and red in the luminance */
@@ -207,6 +203,32 @@ add_group(const Source *p, int x, int y, double plain[3], double light[3])
 	return all;
 }
 
+/* The same for the 4 x 4 pixels around a group, each by its alpha, if one that isn't its own shows more of its color. Otherwise,
+ * this returns 0. */
+static int
+add_around(const Source *p, int x, int y, double plain[3], double light[3])
+{
+	int sums[3] = { 0 }, squares[3] = { 0 }, all = 0, more = 0;
+	for (int k = 0; k < 16; k++) {
+		const int px = 2 * x + k % 4 - 1, py = 2 * y + k / 4 - 1;
+		if (p->opaque || px < 0 || py < 0 || px >= p->w || py >= p->h)
+			continue;
+		const int alpha = alpha_at(p, px, py);
+		more |= shows_more(k, alpha, most_of_group(p, x, y));
+		all += alpha;
+		for (int c = 0; c < 3; c++) {
+			const int value = channel_at(p, px, py, c);
+			sums[c] += alpha * value;
+			squares[c] += alpha * value * value;
+		}
+	}
+	for (int c = 0; c < 3 && more; c++) {
+		plain[c] = (int) ((float) (4 * sums[c]) / (float) all + 0.5f);
+		light[c] = floor(2 * sqrt((int) ((float) (4 * squares[c]) / (float) all)) + 0.5);
+	}
+	return more;
+}
+
 /* Of two such colors, the one that is farther from gray. If both are as far, it's the first. */
 static const double *
 farther_from_gray(const double plain[3], const double light[3])
@@ -245,8 +267,7 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			double plain[3] = { 0 }, by_light[3] = { 0 };
 			seen[y][x] = add_group(p, px, py, plain, by_light) > 0;
 			/* Faint groups get a part of the colors around them later, so they count less. */
-			const int alpha = alpha_of_group(p, px / 2, py / 2, 0);
-			weights[y][x] = !alpha ? 0 : fmin(8, fmax(1, floor(8. * alpha * alpha * (1. / FAINT / FAINT + 9. / 1530 / 1530) + 0.5)));
+			weights[y][x] = smaller(8, (3 * most_of_group(p, px / 2, py / 2) + 31) / 32);
 			for (int c = 0; c < 3; c++)
 				plain[c] = floor(plain[c] + 0.5);
 			const double *const four = farther_from_gray(plain, by_light);
@@ -296,6 +317,13 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			if (16 + 219 / 255. * gray < 0)
 				doubt[y][x] += 1;
 			light[y][x] = fmin(255, fmax(0, 16 + 219 / 255. * gray));
+		}
+	for (int y = 0; y < 8; y++)
+		for (int x = 0; x < 8; x++) {
+			double plain[3], by_light[3];
+			if (left / 2 + x < columns && top / 2 + y < rows && add_around(p, left / 2 + x, top / 2 + y, plain, by_light))
+				for (int c = 0; c < 2; c++)
+					color[c][y][x] = tint_of(uneven ? farther_from_gray(plain, by_light) : plain, c);
 		}
 	/* Behind the edges of the picture, the last color goes on, and not that of the last pixel. */
 	for (int i = 0; i < 64; i++) {
@@ -371,12 +399,12 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 			for (int x = 0; x < (p->w + 1) / 2; x++) {
 				const double want = p->planar ? p->planes[stride * rows + (i * rows / 2 + y) * stride / 2 + x] :
 					tints[y / 8 * (stride / 16) + x / 8][i][y % 8][x % 8];
-				/* The color of a faint group also depends on others: see check_touching(). */
-				if (want < 0 || (exact && (!want || alpha_of_group(p, x, y, 1) < FAINT)))
+				if (want < 0 || (exact && !want))
 					continue;
 				most = fmax(most, add_error(&errors[1][!fine], (i ? got->v : got->u)[y * got->u_stride + x] - want));
 			}
-	if (fine && most > 9)
+	/* The largest fine step is about 9. Rounding 16 waves with it rarely adds up to more than that in a single sample. */
+	if (fine && most > 10)
 		fail("%s: a sample is wrong by %.1f", name, most);
 	if (p->h % 16 == 0) {
 		const int half = (p->w + 1) / 2, last = p->h / 2 - 1;
@@ -581,8 +609,7 @@ check_macroblock(const Source *p, int column, int row, double light[16][16], Fou
 	}
 	for (int i = 0; i < 128; i++) {
 		const int y = i / 32 % 2 * 4 + i % 4, x = i / 16 % 2 * 4 + i / 4 % 4, got = ((uint8_t *) b.chroma)[i];
-		/* check_touching() has the faint ones. */
-		if (alpha_of_group(p, 8 * column + x, 8 * row + y, 1) >= FAINT && got != color[i / 64][y][x])
+		if (color[i / 64][y][x] && got != color[i / 64][y][x])
 			fail("%d x %d pixels: the color at %d, %d is %d instead of %d", p->w, p->h, 8 * column + x, 8 * row + y, got, color[i / 64][y][x]);
 	}
 	return uneven;
@@ -775,21 +802,21 @@ check_shares(int count)
 				for (int x = 0; x < 8; x++) {
 					const int at = 64 * c + 16 * (y / 4 * 2 + x / 4) + x % 4 * 4 + y % 4, got = ((uint8_t *) b.chroma)[at];
 					double sum = 0;
-					int shares = 0, visible = 0, alphas = 0;
+					int shares = 0, visible = 0, most = 0;
 					for (int k = 0; k < 4; k++) {
 						const uint8_t *const p = (const uint8_t *) (all + 16 * (2 * y + k / 2) + 2 * x + k % 2);
 						for (int i = 0; i < 3; i++)
 							sum += share_of(p[3]) * p[i] * color[c][i];
 						shares += share_of(p[3]);
 						visible += p[3] == 255;
-						alphas += p[3];
+						most = p[3] > most ? p[3] : most;
 					}
 					if (got < 16 || got > 240 || ((uint16_t *) b.wide_chroma)[at] != got)
 						fail("a color of %d, and also %d", got, ((uint16_t *) b.wide_chroma)[at]);
 					if (visible == 4 && got != ((uint8_t *) plain.chroma)[at])
 						fail("an opaque color is %d instead of %d", got, ((uint8_t *) plain.chroma)[at]);
 					/* check_touching() has the others. */
-					if (alphas >= FAINT && add_error(&error[1], got - 128 - sum / shares) > 0.51)
+					if (most >= FAINT && add_error(&error[1], got - 128 - sum / shares) > 0.51)
 						fail("a color of %d instead of %.3f", got, 128 + sum / shares);
 				}
 		}
@@ -804,7 +831,7 @@ pixel_color(uint32_t pixel, int second)
 	return 128 + 224. / 255 * (second ? (-0.114 * b - 0.587 * g) / 1.402 + 0.5 * r : 0.5 * b - (0.587 * g + 0.299 * r) / 1.772);
 }
 
-/* The exact color of the 2 x 2 pixels with this one, or 0 if nobody sees them. Returns how much they count. */
+/* The exact color of the 2 x 2 pixels with this one, or 0 if nobody sees them. Returns their largest alpha. */
 static int
 own_color(const uint32_t *pixels, int w, int h, int x, int y, double out[2])
 {
@@ -812,7 +839,7 @@ own_color(const uint32_t *pixels, int w, int h, int x, int y, double out[2])
 		{ 0.5 * 224 / 255, -0.587 / 1.772 * 224 / 255, -0.299 / 1.772 * 224 / 255 },
 		{ -0.114 / 1.402 * 224 / 255, -0.587 / 1.402 * 224 / 255, 0.5 * 224 / 255 },
 	};
-	int shares = 0, alpha = 0, most = 0;
+	int shares = 0, most = 0;
 	out[0] = out[1] = 0;
 	for (int k = 0; k < 4; k++) {
 		const uint8_t *const p = (const uint8_t *) &pixels[smaller((y & ~1) + k / 2, h - 1) * w + smaller((x & ~1) + k % 2, w - 1)];
@@ -820,18 +847,15 @@ own_color(const uint32_t *pixels, int w, int h, int x, int y, double out[2])
 			for (int i = 0; i < 3; i++)
 				out[c] += share_of(p[3]) * p[i] * weights[c][i];
 		shares += share_of(p[3]);
-		/* An odd edge has the same pixel twice, which counts once. */
-		if ((x & ~1) + k % 2 < w && (y & ~1) + k / 2 < h)
-			alpha += p[3];
 		most = p[3] > most ? p[3] : most;
 	}
 	for (int c = 0; c < 2; c++)
 		out[c] = shares ? 128 + out[c] / shares : 0;
-	return with_most(alpha, most);
+	return most;
 }
 
-/* The less somebody sees of the four pixels of a color, the nearer it is to the mean of the seen pixels around them that
- * it touches, weighted by their alpha. This is also so at the edges of macroblocks and of the picture. */
+/* If a pixel around the four pixels of a color shows more of it than they do, it is the mean of all 16, weighted by their alpha. This
+ * is also so at the edges of macroblocks and of the picture. */
 static void
 check_touching(int count)
 {
@@ -868,27 +892,28 @@ check_touching(int count)
 			}
 		for (int y = 0; y < (h + 1) / 2; y++)
 			for (int x = 0; x < (w + 1) / 2; x++) {
-				double own[2], sums[2] = { 0 }, ring = 0;
-				const int own_alpha = own_color(pixels, w, h, 2 * x, 2 * y, own);
+				double want[2], sums[2] = { 0 }, all = 0;
+				const int own_alpha = own_color(pixels, w, h, 2 * x, 2 * y, want);
+				int more = 0;
 				for (int k = 0; k < 16; k++) {
 					const int px = 2 * x + k % 4 - 1, py = 2 * y + k / 4 - 1;
-					if (px < 0 || py < 0 || px >= w || py >= h || (px / 2 == x && py / 2 == y))
+					if (px < 0 || py < 0 || px >= w || py >= h)
 						continue;
-					ring += alpha[py * w + px];
+					more |= shows_more(k, alpha[py * w + px], own_alpha);
+					all += alpha[py * w + px];
 					for (int c = 0; c < 2; c++)
 						sums[c] += alpha[py * w + px] * pixel_color(pixels[py * w + px], c);
 				}
-				if (!ring && !own_alpha)
+				if (!more && !own_alpha)
 					continue;
-				double share = ring ? 1 - own_alpha * own_alpha * (1. / FAINT / FAINT + 9 / ring / ring) : 0;
-				share = share < 0 ? 0 : share;
 				for (int c = 0; c < 2; c++) {
-					const double want = own[c] + share * (ring ? sums[c] / ring - own[c] : 0);
-					if (fabs(color[c][y][x] - want) > 1.05)
-						fail("%d x %d pixels: the color at %d, %d is %d instead of %.3f, with an alpha of %d", w, h, x, y, color[c][y][x], want, own_alpha);
+					if (more)
+						want[c] = sums[c] / all;
+					if (fabs(color[c][y][x] - want[c]) > 0.7)
+						fail("%d x %d pixels: the color at %d, %d is %d instead of %.3f, with an alpha of %d", w, h, x, y, color[c][y][x], want[c], own_alpha);
 				}
 				touching += !own_alpha;
-				faint += own_alpha && share > .1;
+				faint += own_alpha && more;
 			}
 	}
 	if (touching < 10 * count || faint < count)

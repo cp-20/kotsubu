@@ -192,6 +192,32 @@ seen_tints_of(vec a, vec b, vec *seen, const Shades *s)
 	return stronger_of(mean, tints_of_two(roots_of(light[0], light[2]), roots_of(light[1], light[1]), s));
 }
 
+/* The color of the 4 x 4 pixels from p on, where each one counts by its alpha, in all lanes: their mean, or the stronger color of
+ * both means. Somebody has to see one of them. */
+INLINE Tints
+tints_around(const uint8_t *p, int stride, const uint8_t *alpha, int across, int stronger, const Shades *s)
+{
+	const vec low = SPLAT32(0xff), zero = wasm_i32x4_splat(0);
+	vec light[3] = { zero, zero, zero }, plain[3] = { zero, zero, zero }, all = zero;
+	for (int y = 0; y < 4; y++) {
+		const vec pixels = wasm_v128_load(p + y * stride), part = wasm_u32x4_extend_low_u16x8(wasm_u16x8_extend_low_u8x16(wasm_v128_load32_zero(alpha + y * across)));
+		all = wasm_i32x4_add(all, part);
+		for (int i = 0; i < 3; i++) {
+			const vec x = wasm_v128_and(wasm_u32x4_shr(pixels, 8 * i), low), product = wasm_i32x4_mul(x, part);
+			plain[i] = wasm_i32x4_add(plain[i], product);
+			light[i] = wasm_i32x4_add(light[i], wasm_i32x4_mul(x, product));
+		}
+	}
+	all = wasm_i32x4_add(all, wasm_i32x4_shuffle(all, all, 2, 3, 0, 1));
+	all = wasm_i32x4_add(all, wasm_i32x4_shuffle(all, all, 1, 0, 3, 2));
+	for (int i = 0; i < 3; i++) {
+		plain[i] = four_times(wasm_i32x4_add(plain[i], wasm_i32x4_shuffle(plain[i], plain[i], 2, 3, 0, 1)), all, SPLATF(.5f));
+		light[i] = four_times(wasm_i32x4_add(light[i], wasm_i32x4_shuffle(light[i], light[i], 2, 3, 0, 1)), all, SPLATF(0.f));
+	}
+	const Tints mean = tints_of_two(wasm_i16x8_narrow_i32x4(plain[0], plain[2]), wasm_i16x8_narrow_i32x4(plain[1], plain[1]), s);
+	return stronger ? stronger_of(mean, tints_of_two(roots_of(light[0], light[2]), roots_of(light[1], light[1]), s)) : mean;
+}
+
 /* A row of eight groups of one color, less 128, with the ones to the left and to the right of each */
 typedef struct {
 	vec left, own, right;
