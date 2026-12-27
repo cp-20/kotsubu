@@ -19,7 +19,7 @@ export default [
     scan("one frame more than there are", "add_frames", "while (d->index < d->scan.count)", "while (d->index <= d->scan.count)"),
     scan("the movie never begins", "add_frames", "if (!status && !d->begun)", "if (!status && d->begun)"),
     scan("planes and pixels are exchanged", "add_frames", "status = d->video ? send_planes", "status = !d->video ? send_planes"),
-    scan("a careful attempt uses planes", "convert_gif", ".pixels = needs_pixels(img, config) }", ".pixels = 0 }", calls("add_frames")),
+    scan("a careful attempt uses planes", "convert_gif", ".pixels = needs_pixels(img, config) }", ".pixels = needs_pixels(img, config) && !img->careful }", calls("add_frames")),
     // Files that are right, but too large for this reader
     scan("a file can't have an image", "scan_header", "!acceptable_frames(s->count + 1, s->sum.pixels, s->sum.results))", "1)", value),
     scan("an animation can have one frame less", "scan_header", "!acceptable_frames(s->count + 1,", "!acceptable_frames(s->count + 2,", value),
