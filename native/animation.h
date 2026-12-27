@@ -28,7 +28,6 @@ typedef struct {
 	int is_png;
 	int w, h, frames;
 	unsigned plays;              /* 0 is for ever. */
-	uint32_t background;
 	int orientation;
 	Profile profile;
 	uint32_t *canvas;            /* after the last frame, in BGRA or RGBA */

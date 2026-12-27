@@ -164,7 +164,6 @@ webp_file(WebpFile *f, const uint8_t *data, size_t size)
 		else if (animated && c.name == ANIMATION && !controlled) {
 			if (c.data.size < 6)
 				return 422;
-			f->background = little32(data + c.data.at);
 			f->plays = little16(data + c.data.at + 4);
 			controlled = 1;
 		}

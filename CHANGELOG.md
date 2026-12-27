@@ -142,6 +142,9 @@
   early. The size of the original no longer stops a conversion, only the limits do. If the
   original is smaller, it takes as long as `convert` now: hardly longer at the default
   quality, and up to twice as long at 100, or more for a few files.
+- The background of an animated WebP result is always transparent. Browsers ignore this
+  color, but the first frame can be smaller than the canvas, and another viewer could
+  show the background color of the source around it.
 
 ## 0.3.0
 

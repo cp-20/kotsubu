@@ -492,7 +492,7 @@ PROMISE(
 		img->frame = NULL;
 	}
 	if (!status) {
-		d->movie = movie_new(img, config, 0);
+		d->movie = movie_new(img, config);
 		d->begun = d->movie != NULL;
 		status = d->begun ? 0 : 413;
 	}

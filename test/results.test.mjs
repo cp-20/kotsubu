@@ -97,13 +97,14 @@ test("both JPEG encoders composite on white and switch sampling at quality 90", 
     }
 });
 
-test("lossless WebP keeps every frame and passes on the background color", async () => {
-    const file = flat.animated(32, 18, 3), color = Buffer.from([37, 48, 59, 255]);
-    color.copy(file, file.indexOf("ANIM") + 8);
+// The first frame of a result can be smaller than the canvas. A viewer that begins with the background color would show it around that.
+test("lossless WebP keeps every frame, and its background is transparent", async () => {
+    const file = flat.animated(32, 18, 3);
+    Buffer.from([37, 48, 59, 255]).copy(file, file.indexOf("ANIM") + 8);
     const { data } = await full.convert(file, { quality: 100 });
     const output = Buffer.from(data);
     const start = output.indexOf("ANIM") + 8;
-    assert.deepEqual(output.subarray(start, start + 4), color);
+    assert.deepEqual(output.subarray(start, start + 4), Buffer.alloc(4));
     let count = 0;
     for (let i = 12; i < output.length;) {
         if (output.toString("ascii", i, i + 4) === "ANMF") {

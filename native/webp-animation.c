@@ -22,7 +22,6 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 	a->h = f->h;
 	a->frames = f->frames;
 	a->plays = f->plays;
-	a->background = f->background;
 	if (!acceptable(a->w, a->h, MOST_CANVAS))
 		return 413;
 	a->webp.again = most_again(product(a->h, a->w), a->frames < MOST_FRAMES ? a->frames : MOST_FRAMES);

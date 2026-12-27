@@ -30,7 +30,6 @@ typedef struct {
 	WebpPicture still;
 	Span profile, exif;         /* the first ones */
 	unsigned plays;              /* 0 is for ever. */
-	uint32_t background;
 	uint32_t next, end;          /* the chunks from the next frame on */
 #ifdef CBMC
 	/* Only for the proofs: the chunks in front of `next`, and how many frames there are in all chunks */

@@ -23,7 +23,7 @@ extern const size_t movie_bytes;
 /* In promises: the marks of a canvas, see marks.h, and the word behind them */
 #define CANVAS_MARKS(marks, w, h) (PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w)) + 2))
 
-Movie *movie_new(const Image *img, const Settings *config, uint32_t background)
+Movie *movie_new(const Image *img, const Settings *config)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && object(config, sizeof(Settings)))
 	writes(heap)

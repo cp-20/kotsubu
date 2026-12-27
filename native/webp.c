@@ -872,7 +872,6 @@ struct Movie {
 	int is_png, has_png;
 	PngMovie *png;
 	Settings config;
-	uint32_t background;
 	int brief;                   /* movie_remember() makes the copy in `before` */
 	size_t profile;              /* the bytes that the file needs for it later */
 	int frames;                  /* written or queued */
@@ -1772,7 +1771,7 @@ PROMISE(
 }
 
 Movie *
-movie_new(const Image *img, const Settings *config, uint32_t background)
+movie_new(const Image *img, const Settings *config)
 {
 	Movie *const m = calloc(1, sizeof(*m));
 	if (!m)
@@ -1781,7 +1780,6 @@ movie_new(const Image *img, const Settings *config, uint32_t background)
 	m->height = img->height;
 	m->careful = img->careful;
 	m->config = *config;
-	m->background = background;
 	m->is_png = img->target == PNG_OUT;
 	/* The cache is optional. */
 	const uint32_t slot = slot_bytes(m->width, m->height);
@@ -1885,7 +1883,9 @@ begin(Movie *m, const Image *img)
 		return 413;
 	put_file(head, HEADER);
 	put_extended(head + 12, ANIMATION_FLAG, w, h);
-	put32(put_head(head + 12 + 8 + VP8X_CHUNK_SIZE, "ANIM", ANIM_CHUNK_SIZE), m->background);
+	/* The background is transparent, also if that of the source has a color. Then a viewer that
+	 * starts with it shows the right canvas around a first frame which is smaller. */
+	put32(put_head(head + 12 + 8 + VP8X_CHUNK_SIZE, "ANIM", ANIM_CHUNK_SIZE), 0);
 	put16(head + HEADER - 2, 0);
 	m->head = head;
 	/* If there are only planes, no frame can be compared with the screen, or be without losses. */

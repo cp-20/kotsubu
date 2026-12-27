@@ -554,7 +554,7 @@ check_movie(int w, int h, int count)
 		fail("animation, %d x %d: status %d", w, h, status);
 		return;
 	}
-	if (a.w != w || a.h != h || a.frames != count || a.plays != info.loop_count || a.background != info.bgcolor ||
+	if (a.w != w || a.h != h || a.frames != count || a.plays != info.loop_count ||
 		a.orientation != (orientation ? orientation : 1) || (int) a.profile.size != profile ||
 		(profile && memcmp(a.profile.bytes, colors, profile)))
 		fail("animation, %d x %d: other properties", w, h);

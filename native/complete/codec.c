@@ -318,7 +318,7 @@ PROMISE(
 
 /* The frames are those of an animation, or whole pictures that sequence_add() gets. */
 static int
-sequence_open(Sequence *s, const Settings *config, const Animation *from, int w, int h, int frames, unsigned loops, uint32_t background, int orientation)
+sequence_open(Sequence *s, const Settings *config, const Animation *from, int w, int h, int frames, unsigned loops, int orientation)
 PROMISE(
 	needs(object(s, sizeof(Sequence)) && object(config, sizeof(Settings)))
 	needs(from == NULL || (ANIMATION(from) && ANIMATION_NEW(from) && from->w == w && from->h == h))
@@ -350,7 +350,7 @@ PROMISE(
 	s->w = w;
 	s->h = h;
 	s->loops = loops;
-	s->movie = movie_new(img, config, background);
+	s->movie = movie_new(img, config);
 	return s->movie ? 0 : 413;
 }
 
@@ -513,7 +513,7 @@ PROMISE(
 	Sequence s = { .img = *img };
 	/* It counts for the size of the result, but still belongs to the animation. */
 	s.img.profile = a->profile;
-	int status = sequence_open(&s, config, a, a->w, a->h, a->frames, a->plays, a->background, a->orientation);
+	int status = sequence_open(&s, config, a, a->w, a->h, a->frames, a->plays, a->orientation);
 	if (!status)
 		status = add_animation(&s, a);
 	if (!status)
@@ -683,7 +683,7 @@ PROMISE(writes(heap))
 	s->img = (Image) { .bound_w = x, .bound_h = y, .target = target, .careful = careful, .lossless = q == 100 && target == WEBP_OUT };
 	Settings config;
 	if (configuration(&config, q, s->img.lossless) ||
-		sequence_open(s, &config, NULL, w, h, n, loops, 0, orientation)) {
+		sequence_open(s, &config, NULL, w, h, n, loops, orientation)) {
 		sequence_free(s);
 		return NULL;
 	}

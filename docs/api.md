@@ -237,7 +237,8 @@ like all other samples. Some programs, such as sharp, take RGB without a profile
 light instead, which looks brighter.
 
 **Background.** Animations start with a transparent canvas. A WebP file can name a
-background color, but browsers ignore it, and Kotsubu doesn't draw it.
+background color, but browsers ignore it, and Kotsubu doesn't draw it. In results, it's
+always transparent.
 
 These kinds of files are not supported, among others:
 
