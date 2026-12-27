@@ -2140,6 +2140,20 @@ PROMISE(
 	return row[0] <= SUB && r->row >= r->stride && same_bytes(row, row - r->stride, r->stride);
 }
 
+/* Should the next row wait for others, because all of the next four may have the same filter? One of four
+ * takes far less time than one of two. There is room for them: the window isn't full, or what stays in it
+ * when it moves is only the history. */
+INLINE int
+waits_for_four(const PngReader *r)
+{
+	const uint8_t *const row = r->window + r->row;
+	const size_t stride = r->stride, have = r->out - r->row;
+	if (have >= 4 * stride || r->left < 4 * stride || (r->out >= r->end && 4 * stride > ZLIB_HISTORY))
+		return 0;
+	return (have <= stride || row[stride] == row[0]) && (have <= 2 * stride || row[2 * stride] == row[0]) &&
+		(have <= 3 * stride || row[3 * stride] == row[0]);
+}
+
 #ifdef CBMC
 /* Appending up to four rows to a batch consumes exactly that many
  * strides. For a large stride, even the batch just before crossing
@@ -2212,7 +2226,7 @@ PROMISE(
 			const int pairs = in_pairs(r);
 			if (r->again || (r->ring && r->waiting && r->newest + pairs >= PNG_ROWS - 1))
 				return RING_FULL;
-			if (pairs && r->out - r->row < 2 * r->stride)
+			if (pairs && (r->out - r->row < 2 * r->stride || waits_for_four(r)))
 				return 0;
 			rows = pairs && decode_four(r) ? 4 : decode_rows(r);
 			r->newest = next_place(r) + rows - 1;
