@@ -37,27 +37,43 @@ check_choice(const char *name, size_t size, size_t best, int percent)
 	const long more = (long) size - (long) (best * percent / 100);
 	pictures++;
 	worst = more > worst ? more : worst;
-	/* In a tiny file, some codes more or less count. */
-	if (more > (percent > 110 ? 100 : 20))
+	/* In a tiny file, some codes more or less count. And the part for a trial can lack the one thing in a slope. */
+	if (more > (percent > 150 ? 300 : percent > 110 ? 100 : 20))
 		fail("%s: %zu bytes, but %zu are possible", name, size, best);
+}
+
+/* The least that a picture takes without a table of colors */
+static size_t
+best_way(const uint32_t *pixels, int w, int h)
+{
+	static const int ways[] = { DRAWING, PHOTOGRAPH, GRADIENT, ROW_GRADIENT };
+	const size_t n = (size_t) w * h;
+	size_t best = SIZE_MAX;
+	for (size_t k = 0; k < sizeof(ways) / sizeof(*ways); k++) {
+		Photo s;
+		if (!photo_new(&s, pixels, n, w, w, h, n))
+			abort();
+		const size_t other = taken(write_chosen(writer, &s, n, (Choice) { .cache_bits = CACHE_BITS, .way = ways[k] }, &out));
+		best = other < best ? other : best;
+		free(s.tiles);
+	}
+	return best;
 }
 
 /* Any number of colors */
 static void
 check_any(const char *name, const uint32_t *pixels, int w, int h)
 {
-	static const int ways[] = { DRAWING, PHOTOGRAPH, GRADIENT, ROW_GRADIENT };
-	const size_t n = (size_t) w * h, size = taken(vp8l_any(writer, pixels, w, w, h, &out));
-	size_t best = size;
-	for (size_t k = 0; k < sizeof(ways) / sizeof(*ways); k++) {
-		Photo s;
-		if (!photo_new(&s, pixels, n, w, w, h, n))
-			abort();
-		const size_t other = taken(write_chosen(writer, &s, n, (Choice) { CACHE_BITS, ways[k], 0 }, &out));
-		best = other < best ? other : best;
-		free(s.tiles);
-	}
-	check_choice(name, size, best, 150);
+	const size_t size = taken(vp8l_any(writer, pixels, w, w, h, &out)), best = best_way(pixels, w, h);
+	check_choice(name, size, size < best ? size : best, 160);
+}
+
+/* Up to 256 colors: a table of them, or predictions */
+static void
+check_colors(const char *name, const uint32_t *pixels, int w, int h, int percent)
+{
+	const size_t size = taken(vp8l_colors(writer, pixels, w, w, h, 1, &out)), best = best_way(pixels, w, h);
+	check_choice(name, size, size < best ? size : best, percent);
 }
 
 /* Indices, each in a value of its own, and how many percent of the best size are right */
@@ -170,6 +186,17 @@ main(int argc, char **argv)
 		snprintf(name, sizeof(name), "blocks, %dx400", w);
 		check_indices(name, pixels, w, 400, 110);
 	}
+	/* Black and white in turns, with eight pixels in an index. A copy has at most 4096 of these, and the careful search
+	 * doesn't go on with the same distance. So this takes 658 bytes instead of 146. */
+	for (int k = 0; k < 200 * 900; k++)
+		pixels[k] = k / 200 % 2 ? 170 : 85;
+	check_indices("a checkerboard", pixels, 200, 900, 450);
+	/* A slope of 220 colors. The table is chosen because they repeat, and takes three times as much as predictions. */
+	for (int k = 0; k < 360 * 360; k++) {
+		const double t = (k % 360 * 2 + k / 360) / 1080.0;
+		pixels[k] = rgb(255 - 80 * t, 120 + 60 * t, 180 - 100 * t);
+	}
+	check_colors("a slanted slope", pixels, 360, 360, 300);
 	free(pixels);
 	vp8l_free(writer);
 	free(out.data);

@@ -1467,7 +1467,7 @@ vp8l-any.c
     survey_row: 0.015625 result + 65536
     survey_tile: 0.125 result + 65536
     try_near: 65536
-    try_rows: 65536
+    try_part: 65536
     write_any_values: 0.015625 result + 4096 frames + 65536
     write_drawing_tokens: 65536
     write_factors 1: 0.015625 result + 65536
