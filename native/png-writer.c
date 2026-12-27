@@ -12,9 +12,9 @@ enum { COLORS = 256, SLOTS = 1024, WIDEST = 8192 };
 enum { NONE, SUB, UP, AVERAGE, PAETH, FILTERS };
 
 /* How rows get their filters: some of them together the best one, or none. Or each one
- * gets the best one of its own. Or none has one, not even if it is a copy. Then the
- * compressor takes its time in small pictures. */
-enum Ways { IN_GROUPS, EACH_ROW, NO_FILTER, NOTHING };
+ * gets the best one of its own, with a patient or a quick search for copies. Or none has
+ * one, not even if it is a copy. Then the compressor takes its time in small pictures. */
+enum Ways { IN_GROUPS, EACH_ROW, EACH_QUICKLY, NO_FILTER, NOTHING };
 
 /* The colors, and where to find them */
 typedef struct {
@@ -697,7 +697,7 @@ PROMISE(
 			}
 			continue;
 		}
-		if (w->way == EACH_ROW)
+		if (w->way == EACH_ROW || w->way == EACH_QUICKLY)
 			w->filter = y + i ? choose_filter(row_above(w, y + i), w->stride, width, -1, 1) : SUB;
 		at[0] = y + i || !w->filter ? w->filter : SUB;
 		fill_filtered(w, y + i, at[0], at + 1);
@@ -779,7 +779,7 @@ PROMISE(
 	deflate_start(d, line, w->unit, crc, w->out);
 	if (limit)
 		deflate_measure(d, limit);
-	if (w->patient && (w->way != IN_GROUPS || w->kind == PALETTE))
+	if (w->patient && (w->way == EACH_ROW || w->way == NO_FILTER || w->kind == PALETTE))
 		deflate_patiently(d);
 	w->filter = NONE;
 	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
@@ -822,6 +822,8 @@ enum {
 	LEAST_SEEN = 50,               /* A few pixels don't tell much. */
 	BANDS = 8, BAND = 8,           /* parts of the picture for a trial, and their rows */
 	TALL = 256,                    /* rows: A trial takes little of the time. */
+	FEW_BANDS = 5, APART = 48,     /* A sample has a band for so many rows, but at least a few. */
+	PART = 192,                    /* pixels of a row in a sample */
 };
 
 /* What some rows tell */
@@ -943,6 +945,61 @@ PROMISE(
 	return none < some ? NO_FILTER : IN_GROUPS;
 }
 
+/* Copy one of the bands for a sample: a part of a few rows. */
+static void
+take_band(const Writer *w, int band, int bands, int width, int rows, uint8_t *to)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && band >= 0 && band < bands && bands <= BANDS)
+	needs(width >= 1 && width <= PART && width <= w->from.w && rows >= 1 && rows <= BAND && rows <= w->from.h)
+	needs(object(to, 4 * PART * rows))
+	writes(whole(to))
+)
+{
+	const int first = (2 * band + 1) * (w->from.h - rows) / (2 * bands);
+	const int left = (2 * band + 1) * (w->from.w - width) / (2 * bands);
+	for (int y = 0; y < rows; y++)
+	LOOP(writes(y, whole(to)) keeps(y >= 0 && y <= rows) lessens(rows - y))
+		memcpy(to + 4 * PART * y, w->from.pixels + row_offset(first + y, w->from.h, w->stride) + 4 * left, 4 * width);
+}
+
+/* Is the usual way much worse than another one? Compress a sample: bands from the whole
+ * height, and a part of their rows, further right in each one. All of them are one small
+ * picture. So it shows if pixels or differences repeat, which the estimate can't see: with a
+ * light gradient, each pixel is new, but the differences are the same again and again.
+ * A sample is wrong by some percent, so only a big difference counts.
+ * Proof: products; unwind try_sample.0:9 */
+static enum Ways
+try_sample(const Writer *w, enum Ways usual)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
+	needs(TARGET(w) && w->kind != PALETTE && (usual == NO_FILTER || usual == IN_GROUPS))
+	writes(*w->out, heap, ALL_OF(w->deflater))
+	gives(returned == NO_FILTER || returned == IN_GROUPS || returned == EACH_ROW || returned == EACH_QUICKLY)
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	uint8_t pixels[4 * PART * BAND * BANDS];
+	const int width = w->from.w < PART ? w->from.w : PART, rows = w->from.h < BAND ? w->from.h : BAND;
+	const int many = w->from.h / APART, bands = many < FEW_BANDS ? FEW_BANDS : many < BANDS ? many : BANDS;
+	for (int i = 0; i < bands; i++)
+		take_band(w, i, bands, width, rows, pixels + 4 * PART * rows * i);
+	Writer sample = *w;
+	sample.from.pixels = pixels;
+	sample.from.w = width;
+	sample.from.h = rows * bands;
+	sample.stride = 4 * PART;
+	sample.patient = 0;
+	measure_rows(&sample);
+	const size_t none = size_of(&sample, NO_FILTER), each = size_of(&sample, EACH_QUICKLY);
+	const enum Ways filtered = 2 * each < none ? EACH_ROW : EACH_QUICKLY;
+	if (usual == NO_FILTER)
+		return 6 * each < 5 * none ? filtered : NO_FILTER;
+	/* A filter for some rows can be a bad one, too. */
+	if (3 * each < 2 * none)
+		return 6 * each < 5 * size_of(&sample, IN_GROUPS) ? filtered : IN_GROUPS;
+	return 11 * none < 10 * each ? NO_FILTER : IN_GROUPS;
+}
+
 /* Choose the filters for a picture without a palette, and return the bytes if they were
  * measured. For a small picture, there is time to compare. */
 static size_t
@@ -978,11 +1035,15 @@ PROMISE(
 	}
 	if (area <= SMALL)
 		w->way = EACH_ROW;
-	else if (narrow || w->from.h < TALL)
-		w->way = rate < 1024 ? NO_FILTER : IN_GROUPS;
+	else if (rate >= 1100)
+		w->way = IN_GROUPS;
+	else if (!narrow && w->from.h >= TALL && rate >= 800)
+		w->way = try_bands(w);
 	else
-		w->way = rate < 800 ? NO_FILTER : rate < 1100 ? try_bands(w) : IN_GROUPS;
-	if (w->way == NO_FILTER)
+		w->way = try_sample(w, rate < 1024 ? NO_FILTER : IN_GROUPS);
+	/* If the estimate was for filters, it's mostly noise. There, the search takes long
+	 * and saves little. */
+	if (w->way == NO_FILTER && rate < 1024)
 		w->search = NO_FILTER;
 	return 0;
 }

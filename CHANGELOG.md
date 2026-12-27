@@ -37,6 +37,11 @@
   those from screenshots by 3 to 6 %. It depends on the picture whether its rows
   get filters, and small pictures get a more thorough search. This takes 0.1 to
   0.5 ms more in the mean. A few pictures get up to 14 % larger.
+- PNG files of patterns with a light gradient are much less often far too large.
+  Of 2,106 pictures made for it, 135 instead of 680 have more than 1.5 times the
+  bytes of the best way to write them. The worst still has 18 times as many. Of
+  the public pictures, two screenshots get 14 to 20 % smaller, and hardly any
+  other changes. Screenshots take up to 0.1 ms longer in the mean.
 - Larger lossless WebP pictures with up to 256 colors. Gray photos take 29% less
   space and less time. Drawings with a width of 700 to 1600 pixels take 16 to 19%
   less space, which takes 1 to 2 ms longer.

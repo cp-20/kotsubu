@@ -81,3 +81,16 @@ test("small PNG files get filters where these save most of the bytes", async () 
         assert(data.length < most, `${side} pixels: ${data.length} bytes`);
     }
 });
+
+test("larger PNG files aren't many times as large as with better filters", async () => {
+    // The same colors on a light gradient to the right or to the bottom. An estimate alone chose no filters, and then
+    // the files had three to thirteen times as many bytes.
+    for (const [w, h, right, down, most] of [[400, 120, 1, 0, 1000], [300, 200, 2, 0, 1300], [240, 240, 0, 1, 1400], [90, 360, 0, 1, 1600]]) {
+        const file = filtered(w, h, 3, 0, (_, at, y) => {
+            const x = Math.floor(at / 3), color = (x + (y >> 4)) % 16;
+            return color * [37, 53, 71][at % 3] % 90 + (right * x >> 2) + (down * y >> 2);
+        });
+        const { data } = await lite.convert(file, { format: "png" });
+        assert(data.length < most, `${w} x ${h} pixels: ${data.length} bytes`);
+    }
+});

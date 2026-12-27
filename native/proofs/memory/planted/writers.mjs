@@ -52,4 +52,7 @@ export default [
     ["the quick search of a block goes on behind it", "vp8l-any.c", "find_some_copies", "const size_t end = stop - i < CHUNK ? stop : i + CHUNK;", "const size_t end = i + CHUNK;", calls("find_copies")],
     ["the quick search of a block can stop where it began", "vp8l-any.c", "find_some_copies", "while (i < stop && room - all >= NEED)", "while (i < stop && room - all >= 2 * NEED)", value],
     ["a block without any effort is searched carefully", "vp8l-any.c", "find_cheapest_copies", "if (effort == QUICK) {", "if (effort == QUICK && !work->quick) {", calls("note_work")],
+    ["a sample whose last band starts behind the rows", "png-writer.c", "take_band", "(w->from.h - rows) / (2 * bands)", "w->from.h / (2 * bands)"],
+    ["a sample that takes pixels behind the end of a row", "png-writer.c", "take_band", "(w->from.w - width) / (2 * bands)", "w->from.w / (2 * bands)", "memcpy source region readable"],
+    ["a band more than a sample has room for", "png-writer.c", "try_sample", "i < bands; i++)\n\t\ttake_band", "i <= bands; i++)\n\t\ttake_band"],
 ];
