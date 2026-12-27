@@ -17,7 +17,7 @@ int
 read_jpeg(Image *img)
 {
 	JpegReader *const reader = jpeg_reader_new();
-	const int status = reader ? jpeg_reader_push(reader, img, 1) : 413;
+	const int status = reader ? jpeg_reader_read(reader, img) : 413;
 	jpeg_reader_free(reader);
 	return status;
 }

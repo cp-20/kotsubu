@@ -14,8 +14,6 @@ static int bitmap_status;
 #endif
 #include "bmp.h"
 #include "codec.h"
-/* In promises: this file only reads whole files, with new readers. */
-#define JPEG_FIRST 1
 #include "jpeg-reader.h"
 #include "png-chunks.h"
 #include "png-reader.h"
@@ -562,7 +560,7 @@ int
 read_jpeg(Image *img)
 {
 	JpegReader *const reader = jpeg_reader_new();
-	const int status = reader ? jpeg_reader_push(reader, img, 1) : 413;
+	const int status = reader ? jpeg_reader_read(reader, img) : 413;
 	jpeg_reader_free(reader);
 	return status;
 }

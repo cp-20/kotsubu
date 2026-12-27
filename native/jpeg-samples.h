@@ -23,8 +23,8 @@ jpeg_samples_tables(JpegReader *r, const uint8_t *file, size_t size)
 	)
 		status = read_segment(r, &tables);
 	/* The marker for the end can be missing. */
-	if ((status != PICTURE_ENDS && status != JPEG_MORE) || r->components)
-		return status > 0 && status != JPEG_MORE ? status : 422;
+	if ((status != PICTURE_ENDS && status != FILE_ENDS) || r->components)
+		return status > 0 ? status : 422;
 	/* Nothing else counts for the data. */
 	r->pos = 0;
 	r->interval = r->jfif = r->adobe = 0;
@@ -59,7 +59,7 @@ PROMISE(
 		choose_size(r, i, &any, unit, 0);
 	if (r->memory > SAMPLES_MEMORY)
 		r->memory = SAMPLES_MEMORY;
-	if (choose_band(r, 1) || (reads_bands(r) && r->most_kept > MOST_SAMPLES_SCANS) || allocate_rows(r))
+	if (choose_band(r) || (reads_bands(r) && r->most_kept > MOST_SAMPLES_SCANS) || allocate_rows(r))
 		return 413;
 	if (r->components > 2) {
 		r->wide_stride = 2 * r->out_w + 2 * SLACK;
@@ -96,7 +96,7 @@ PROMISE(
 		return 415;
 	Planned scan[MOST_SCANS];
 	const int count = look_ahead(r, scan, img->src, r->pos, img->len);
-	r->buffered = r->looked_ahead = 1;
+	r->buffered = 1;
 	r->most_kept = count < MOST_SCANS ? count : MOST_SCANS;
 	if (!r->progressive && !r->lossless)
 		add_typical_codes(r->codes);
@@ -117,18 +117,16 @@ PROMISE(
 	writes(TABLE_CHANGES, numbers.shared, numbers.last, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
 )
 {
-	int status = 0;
+	int status = read_one_of_scans(r, img);
 	while (!status)
 	LOOP(
 		writes(status, TABLE_CHANGES, numbers.shared, numbers.last, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
 		keeps((status || r->pos <= img->len) && COMPONENTS(r))
-		lessens(!status, 2 * (uint64_t) (img->len - r->pos) + !!r->scanning)
+		lessens(!status, img->len - r->pos)
 	)
-		if (r->scanning)
+		if ((status = read_segment(r, img)) == SCAN_STARTS && !(status = next_scan(r, img)))
 			status = read_one_of_scans(r, img);
-		else if ((status = read_segment(r, img)) == SCAN_STARTS)
-			status = next_scan(r, img);
-	return status == PICTURE_ENDS ? 0 : status == JPEG_MORE ? 422 : status;
+	return status == PICTURE_ENDS ? 0 : status > 0 ? status : 422;
 }
 
 int
@@ -145,10 +143,9 @@ jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, int ycc)
 	)
 		status = read_segment(r, &img);
 	if (status != SCAN_STARTS)
-		return status > 0 && status != JPEG_MORE ? status : 422;
+		return status > 0 ? status : 422;
 	if ((status = first_samples(r, &img)))
 		return status;
-	r->started = 1;
 	r->space = ycc ? YCC : RGB;
 	return read_samples(r, &img);
 }

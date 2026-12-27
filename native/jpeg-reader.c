@@ -4,9 +4,8 @@
 
 /* All readers share the tables, which are large but quick to build. */
 static Tables shared[4];
-/* The codes of each scan have a number: the last one, and those that the tables here and for the
- * lanes were made for */
-static struct { unsigned last, shared, lanes; } numbers;
+/* The codes of each scan have a number: the last one, and those that these tables were made for */
+static struct { unsigned last, shared; } numbers;
 /* Two more tables for the lanes. They are only there without values, in the
  * memory for slots. */
 static Few *lane_few;
@@ -2216,7 +2215,7 @@ lanes_tables(const Scan *s, int scale)
 PROMISE(
 	SCAN(s)
 	needs(lanes.parts == s->parts && LANE_LISTS && LANE_STEPS && LANE_CODES && (lanes.values || (lanes.room == MOST_NUMBERS && object(lane_few, 2 * sizeof(Few)))))
-	writes(bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)), numbers.lanes)
+	writes(bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)))
 	writes(whole(lane_part), whole(lane_tables), whole(lane_masks), whole(lane_single), whole(lane_lists), LANE_SEEN, whole(lane_steps); !lanes.values: whole(lane_few))
 )
 {
@@ -2229,7 +2228,7 @@ PROMISE(
 		lanes.dc[i] = p->dc;
 		lanes.ac[i] = p->ac;
 		lanes.tables[i] = p->slot;
-		if (numbers.lanes == s->tables || (i && p[-1].slot == p->slot))
+		if (i && p[-1].slot == p->slot)
 			continue;
 		SAYS_ONE();
 		if (lanes.values)
@@ -2247,7 +2246,6 @@ PROMISE(
 			few_first_bits(few->dc, dc);
 		}
 	}
-	numbers.lanes = s->tables;
 	lanes_ready();
 }
 
@@ -2344,7 +2342,7 @@ PROMISE(
 	s->pos = place_before(img->src, first, lanes.pos - !!lanes.over, lanes.filled - (bit >> 3), marker && !(bit & 7));
 	bits_start(b);
 	bits_fetch(b, img->src, &s->pos, img->len);
-	/* Only a part of the first byte is left. There may be no other one yet. */
+	/* Only a part of the first byte is left. There may be no other one. */
 	if (bit & 7 && b->end < INPUT_ROOM) {
 		b->bits = (uint64_t) b->bytes[INPUT_TOP + 7] << 56 << (bit & 7);
 		b->count = 8 - (bit & 7);
@@ -2482,10 +2480,10 @@ PROMISE(
 	gives(s->pos <= img->len)
 )
 {
-	const int status = at_marker(s, img);
-	if (!status)
-		s->pos--;
-	return status;
+	if (at_marker(s, img))
+		return 422;
+	s->pos--;
+	return 0;
 }
 
 /* Read one of several scans, up to row `end` of its MCUs. */
@@ -2495,7 +2493,7 @@ PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(r->room >= 1 && object(r->coefficients, r->room))
 	writes(TABLE_CHANGES, numbers.shared, SCAN_CHANGES(s), pointer(s->coefficients), s->room, whole(r->coefficients))
-	gives(returned == 422 || s->pos <= img->len)
+	gives(returned || s->pos <= img->len)
 )
 {
 	if (!scan_goes_on(r, s, img, end))
@@ -2511,7 +2509,7 @@ PROMISE(
 	{
 		const int status = read_scan_row(r, s, img);
 		if (status)
-			return status;
+			return 422;
 	}
 	return end < s->down ? 0 : scan_ends(s, img);
 }
@@ -2536,32 +2534,27 @@ typedef struct {
 #define LANES_IN(r, i, p) ((r)->lane_memory[i] != NULL && (r)->lane_size[i] >= LANES_NEED(i) && \
 	within((r)->lane_memory[i], (uint8_t *) (p), (r)->lane_memory[i] + ((r)->lane_size[i] - LANES_NEED(i))))
 
-/* Prepare them for the rest of a scan. Returns 0 if they don't help. */
+/* Prepare them for a scan that has just begun. Returns 0 if they have no memory. */
 static int
 lanes_begin(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
 PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(READER_LANES(r)) needs(object(a, sizeof(*a)))
 	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs) needs(s->y < s->down)
-	writes(*a, s->lanes, LANE_STATICS, pointer(lane_few), numbers.lanes; LANE_MEMORY(r))
+	writes(*a, LANE_STATICS, pointer(lane_few); LANE_MEMORY(r))
 	gives(!returned || (LANES_PLACED(r) && points(lane_codes, s->codes) && lanes.parts == s->parts && LANES_STATE(a, img)))
 )
 {
-	const int left = bits_left(&s->bits), unread = (left + 7) >> 3, scale = largest_scale(s);
-	if (left < 0 || s->bits.over || !lanes_help(s, img, img->len - s->pos))
-		return 0;
+	const int scale = largest_scale(s);
 	lanes_for(scale);
-	if (!lanes_place(r)) {
-		s->lanes = 0;
+	if (!lanes_place(r))
 		return 0;
-	}
 	lanes.last = last_index[scale];
 	lanes.parts = s->parts;
 	lane_codes = s->codes;
 	lanes_tables(s, scale);
-	lanes_start(place_before(img->src, r->first_data, s->pos, unread, 0), unread * 8 - left, img->len,
-		(s->across * (s->down - s->y) - s->x) * s->parts);
-	*a = (LanePlace) { .bit = unread * 8 - left, .behind = s->interval && s->left == s->interval };
+	lanes_start(s->pos, img->len, s->across * s->down * s->parts);
+	*a = (LanePlace) { .behind = !!s->interval };
 	return 1;
 }
 
@@ -2586,8 +2579,7 @@ PROMISE(
 	{
 		if (a->span >= lanes.spans) {
 			/* Data like noise takes longer this way. */
-			s->lanes = s->lane_loss < lane_limits.loss;
-			const uint32_t all = s->lanes ? lanes_next(img->src, img->len) : 0;
+			const uint32_t all = s->lane_loss < lane_limits.loss ? lanes_next(img->src, img->len) : 0;
 			if (!all) {
 				a->bit = lanes.start;
 				return 0;
@@ -2670,7 +2662,7 @@ PROMISE(
 	needs(READER_ROWS(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img))
 	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs)
 	needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room && !s->coding && s->y < s->down)
-	writes(LANE_STATICS, pointer(lane_few), numbers.lanes, SCAN_CHANGES(s), whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
+	writes(LANE_STATICS, pointer(lane_few), SCAN_CHANGES(s), whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
 	SCAN_STATE(s, img, gives)
 	gives(RESULT_STATE(r, img))
 )
@@ -2705,7 +2697,7 @@ PROMISE(
 	{
 		const int status = read_scan_row(r, s, img);
 		if (status)
-			return status;
+			return 422;
 		finish_until(r, img, s->y);
 	}
 	return scan_ends(s, img);
@@ -2725,7 +2717,7 @@ PROMISE(
 {
 	if (!scan_goes_on(r, s, img, s->down))
 		return 422;
-	/* All rows can already be there when more of the input arrives. */
+	/* The scan has just begun, and always has a row. */
 	if (s->lanes && !s->coding && s->y < s->down)
 		lane_rows(r, s, img);
 	if (numbers.shared != s->tables && !s->coding)
@@ -2824,7 +2816,7 @@ PROMISE(
 	{
 		const int status = read_kept(r, img, i, stop);
 		if (status)
-			return status == JPEG_MORE ? 422 : status;
+			return status;
 	}
 	return 0;
 }
@@ -3171,19 +3163,14 @@ read_application(JpegReader *r, int marker, const Image *img, size_t at, int n)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len))
 	needs(n >= 0 && n < 1 << 16 && at <= img->len && (size_t) n <= img->len - at)
-	writes(FIELDS(r, jfif, late_profiles))
+	writes(FIELDS(r, jfif, data))
 )
 {
 	const uint8_t *const data = img->src + at;
 	const int transform = marker == 0xee ? adobe_transform(data, n) : 0;
-	if (r->started) {
-		/* This only counts in front of another scan, see next_scan(). */
-		if (transform)
-			r->late_adobe = transform;
-		if (marker == 0xe2)
-			r->late_profiles += has_jpeg_profile(data, n);
+	/* Behind the first scan, look_ahead() has found what counts. */
+	if (r->scans)
 		return;
-	}
 	if (transform)
 		r->adobe = transform;
 	if (marker == 0xe0)
@@ -3250,7 +3237,7 @@ PROMISE(
 }
 
 /* Instead of a status: what comes next */
-enum { PICTURE_ENDS = -1, SCAN_STARTS = -2 };
+enum { PICTURE_ENDS = -1, SCAN_STARTS = -2, FILE_ENDS = -3 };
 
 /* Read everything up to the next marker, or a whole segment, unless that is the
  * header of a scan. */
@@ -3267,7 +3254,7 @@ PROMISE(
 	/* The first marker is for the start, and nothing is in front of it. */
 	if (!r->pos) {
 		if (size < 2)
-			return JPEG_MORE;
+			return FILE_ENDS;
 		r->pos = 2;
 		return img->src[0] == 0xff && img->src[1] == 0xd8 ? 0 : 422;
 	}
@@ -3276,7 +3263,7 @@ PROMISE(
 	const uint8_t *const p = img->src + r->pos;
 	const size_t left = size - r->pos;
 	if (left < 2)
-		return JPEG_MORE;
+		return FILE_ENDS;
 	const int marker = p[1], behind = r->behind_scan;
 	r->behind_scan = 0;
 	if (marker == 0xd9)
@@ -3287,12 +3274,12 @@ PROMISE(
 		return 0;
 	}
 	if (left < 4)
-		return JPEG_MORE;
+		return FILE_ENDS;
 	const int n = read16(p + 2) - 2;
 	if (n < 0)
 		return 422;
 	if (left - 4 < (size_t) n)
-		return JPEG_MORE;
+		return FILE_ENDS;
 	if (marker == 0xda)
 		return SCAN_STARTS;
 	const size_t at = r->pos + 4;
@@ -3500,18 +3487,16 @@ PROMISE(
 /* Lanes need large tables. They are no help if the blocks are so short that it's
  * easy to predict where they end. If they are very long, many have all of their
  * coefficients, which has no code, so lanes have to stop often. That only pays if
- * the usual way needs most of the values. left: the bytes that follow, if that's
- * the whole file */
+ * the usual way needs most of the values. left: the bytes that follow */
 static int
-worth_lanes(const JpegReader *r, const Scan *s, size_t left, int whole)
+worth_lanes(const JpegReader *r, const Scan *s, size_t left)
 PROMISE(needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && s->parts >= 0 && s->parts <= MOST_PARTS) writes())
 {
 	const uint32_t blocks = (uint32_t) s->across * (uint32_t) s->down * (uint32_t) s->parts;
 	const int scale = largest_scale(s), wide = scale >= 2;
-	int lanes = !r->buffered && !s->coding && blocks >= (uint32_t) lane_limits.blocks;
-	if (whole)
-		lanes &= (uint64_t) left * 8 >= (uint64_t) lane_limits.short_blocks[wide] * blocks &&
-			(scale != 2 || left <= (uint64_t) lane_limits.long_blocks * blocks);
+	int lanes = !r->buffered && !s->coding && blocks >= (uint32_t) lane_limits.blocks &&
+		(uint64_t) left * 8 >= (uint64_t) lane_limits.short_blocks[wide] * blocks &&
+		(scale != 2 || left <= (uint64_t) lane_limits.long_blocks * blocks);
 	for (int i = 0; i < s->parts; i++)
 	COUNTS(i, s->parts, lanes)
 		lanes &= s->part[i].slot < 2;
@@ -3550,7 +3535,7 @@ typedef struct {
 	int component, first, last, high;
 } Planned;
 
-/* Look at a complete file whose components can come in several scans. at: the marker
+/* Look at a file whose components can come in several scans. at: the marker
  * of the first one. This finds the scans and where they end, and what applications say
  * between them. Returns how many scans there are, but only the first MOST_SCANS are in the
  * list. */
@@ -3664,28 +3649,18 @@ PROMISE(needs(object(r, sizeof(*r)) && object(r->scan, sizeof(Scan))) writes())
 
 /* ---- The first scan ---- */
 
-/* What the components mean, with this transform of Adobe's programs. All programs
- * have these rules from libjpeg. */
+/* What the components mean. All programs have these rules from libjpeg. */
 static int
-space_with(const JpegReader *r, int adobe)
+space_of(const JpegReader *r)
 PROMISE(needs(object(r, sizeof(*r))) writes())
 {
 	const Component *const c = r->component;
+	const int adobe = r->adobe;
 	if (r->components == 4)
 		return adobe > 1 ? YCCK : CMYK;
 	if (r->components != 3 || r->jfif)
 		return YCC;
 	return adobe ? adobe == 1 ? RGB : YCC : r->lossless || (c[0].id == 'R' && c[1].id == 'G' && c[2].id == 'B') ? RGB : YCC;
-}
-
-/* Whether the segments behind the first scan, but in front of another one, say
- * something else about the colors. look_ahead() finds them early enough. */
-static int
-is_too_late(const JpegReader *r)
-PROMISE(needs(object(r, sizeof(*r))) writes())
-{
-	const int late = r->late_adobe;
-	return (late && (space_with(r, late) != (int) r->space || (r->components == 4 && !r->adobe))) || (r->late_profiles && !r->data.parts);
 }
 
 /* What is always true for a frame that read_frame_header() and dimensions_limit()
@@ -3765,10 +3740,9 @@ PROMISE(
 		r->behind = 1;
 }
 
-/* Bound the memory for the coefficients. If they don't fit, all scans have to be there
- * at once. */
+/* Bound the memory for the coefficients. If they don't fit, all scans are read side by side. */
 static int
-choose_band(JpegReader *r, int whole)
+choose_band(JpegReader *r)
 PROMISE(needs(object(r, sizeof(*r)) && COMPONENTS(r)) writes(r->band))
 {
 	size_t row = 0;
@@ -3782,8 +3756,6 @@ PROMISE(needs(object(r, sizeof(*r)) && COMPONENTS(r)) writes(r->band))
 	const int many = r->most_kept > MOST_SCANS;
 	const size_t memory = many && r->memory < FOR_MANY_SCANS ? FOR_MANY_SCANS : r->memory;
 	if (r->buffered && r->down * row > memory) {
-		if (!whole)
-			return JPEG_WHOLE;
 		if (many)
 			return 413;
 		r->band = row < memory / least ? memory / row : least;
@@ -3912,7 +3884,7 @@ PROMISE(
 /* Allocate what the first scan needs.
  * Proof: unwind start_picture.0:5 */
 static int
-start_picture(JpegReader *r, Image *img, int whole)
+start_picture(JpegReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
@@ -3923,7 +3895,7 @@ PROMISE(
 		r->components >= 1 && READER_ROWS(r) && NOTHING_KEPT(r) && NO_LANES(r) && READER_RESULT(r, img))
 )
 {
-	r->space = space_with(r, r->adobe);
+	r->space = space_of(r);
 	int status = keep_jpeg_profile(&r->data, img);
 	if (status)
 		return status;
@@ -3947,7 +3919,7 @@ PROMISE(
 	r->exact = img->target == WEBP_OUT ? img->lossless : img->target != JPEG_OUT && img->target != BASELINE_OUT;
 	for (int i = 0; i < r->components; i++)
 		choose_size(r, i, img, size, planes);
-	if ((status = choose_band(r, whole)))
+	if ((status = choose_band(r)))
 		return status;
 	status = planes ? start_planes(r, img, orientation) : start_pixels(r, img, orientation);
 	if (status || (status = allocate_rows(r)))
@@ -3988,18 +3960,17 @@ pass_header(JpegReader *r, int n)
 	if (r->scans == 1)
 		r->first_data = r->pos;
 	r->scan->pos = r->pos;
-	r->scanning = 1;
 }
 
 /* In promises: what this changes besides the reader and the picture */
-#define START_TABLES numbers.last, numbers.lanes, lanes.values, lanes.room
+#define START_TABLES numbers.last, lanes.values, lanes.room
 
 /* The lanes have their own memory. It's only there if they can be used. */
 static void
 allocate_lanes(JpegReader *r)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(r->scan, sizeof(Scan)) && NO_LANES(r))
-	writes(FIELDS(r, lane_memory, lane_size), r->scan->lanes, lanes.values, lanes.room, numbers.lanes, heap)
+	writes(FIELDS(r, lane_memory, lane_size), r->scan->lanes, lanes.values, lanes.room, heap)
 	gives(READER_LANES(r))
 )
 {
@@ -4016,12 +3987,11 @@ PROMISE(
 			r->lane_memory[i] = NULL;
 		}
 	r->scan->lanes = all;
-	numbers.lanes = 0;
 }
 
 /* Get ready for the first scan. */
 static int
-first_scan(JpegReader *r, Image *img, int whole)
+first_scan(JpegReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
@@ -4039,27 +4009,21 @@ PROMISE(
 	if (status)
 		return status;
 	r->buffered = r->progressive || p[0] < r->components;
-	r->looked_ahead = whole && r->buffered;
 	Planned scan[MOST_SCANS];
-	if (r->looked_ahead)
+	if (r->buffered)
 		r->most_kept = look_ahead(r, scan, img->src, r->pos, img->len);
-	if (r->arithmetic && !whole)
-		return JPEG_WHOLE;
-	if (!r->h) {
-		/* It should be behind the first scan. */
-		const size_t behind = skip_scan(img->src, r->pos + 4 + n, img->len);
-		return !whole ? JPEG_WHOLE : tells_height(r, img, behind) ? 415 : 422;
-	}
+	/* It should be behind the first scan. */
+	if (!r->h)
+		return tells_height(r, img, skip_scan(img->src, r->pos + 4 + n, img->len)) ? 415 : 422;
 	if (!r->progressive && !r->lossless)
 		add_typical_codes(r->codes);
-	if ((status = start_picture(r, img, whole)) || (status = start_scan(r, p, n)))
+	if ((status = start_picture(r, img)) || (status = start_scan(r, p, n)))
 		return status;
-	r->scan->lanes = worth_lanes(r, r->scan, img->len - r->pos, whole);
-	if (r->scan->lanes && lanes_help(r->scan, img, whole ? img->len - r->pos : SIZE_MAX))
-		allocate_lanes(r);
-	if (r->progressive && whole && r->most_kept <= MOST_SCANS)
+	if (r->progressive && r->most_kept <= MOST_SCANS)
 		plan_scans(r, scan, r->most_kept);
 	pass_header(r, n);
+	if (worth_lanes(r, r->scan, img->len - r->pos) && lanes_help(r->scan, img, img->len - r->pos))
+		allocate_lanes(r);
 	return reads_bands(r) ? start_kept(r) : 0;
 }
 
@@ -4113,14 +4077,14 @@ PROMISE(
 
 /* Read everything up to the first scan, and get ready for it. Proof: separate */
 static int
-read_headers(JpegReader *r, Image *img, int whole)
+read_headers(JpegReader *r, Image *img)
 PROMISE(
-	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_INPUT(r) && !r->started && READER_EMPTY(r))
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_INPUT(r) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
 	needs(PROFILE(img->profile))
 	writes(READER_BEGINS(r, img), START_TABLES, heap)
 	gives(PROFILE_THEN(img->profile))
-	gives(COMPONENTS(r) && !returned == !!r->started && (r->started ? READER_STARTED(r, img) : READER_EMPTY(r) && RESULT_EMPTY(img)))
+	gives(COMPONENTS(r) && (returned ? READER_EMPTY(r) && RESULT_EMPTY(img) : READER_STARTED(r, img)))
 )
 {
 	int status = 0;
@@ -4134,10 +4098,9 @@ PROMISE(
 	)
 		status = read_segment(r, img);
 	if (status != SCAN_STARTS)
-		return status == PICTURE_ENDS ? 422 : status;
-	if ((status = first_scan(r, img, whole)))
+		return status > 0 ? status : 422;
+	if ((status = first_scan(r, img)))
 		empty_again(r, img);
-	r->started = !status;
 	return status;
 }
 
@@ -4150,14 +4113,12 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len))
 	writes(r->pos, FIELDS(r, scans, skipping), ALL_SEEN(r), whole(r->scan), numbers.last)
-	gives(returned || (r->scanning == 1 && r->pos <= img->len && r->pos > before(r->pos)))
+	gives(returned || (r->pos <= img->len && r->pos > before(r->pos)))
 )
 {
 	const int n = segment_size(r, img);
 	if (!r->buffered || n < 0)
 		return 422;
-	if (!r->looked_ahead && is_too_late(r))
-		return JPEG_WHOLE;
 	const uint8_t *const p = img->src + r->pos + 4;
 	int status = scan_kind(r, r->scan, p, n);
 	if (status || (status = start_scan(r, p, n)))
@@ -4167,7 +4128,7 @@ PROMISE(
 }
 
 /* In promises: what reading such a scan changes */
-#define SCAN_DATA_CHANGES(r) r->pos, r->behind_scan, r->scanning, r->keeping, whole(r->scan), whole(r->input)
+#define SCAN_DATA_CHANGES(r) r->pos, r->behind_scan, r->keeping, whole(r->scan), whole(r->input)
 
 /* Read the data of one of several scans, keep it for later, or pass it. */
 static int
@@ -4176,18 +4137,17 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(img, sizeof(*img)) && object(img->src, img->len))
 	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r)) needs(READER_INPUT(r) && r->pos <= img->len)
 	writes(TABLE_CHANGES, numbers.shared, SCAN_DATA_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes))
-	gives(r->pos <= img->len && (returned || (r->pos >= before(r->pos) && !r->scanning)))
+	gives(r->pos <= img->len && (returned || r->pos >= before(r->pos)))
 )
 {
 	const unsigned k = r->scans - 1;
 	const int later = reads_bands(r);
-	int status;
-	if (later && !r->skipping && (status = k < MOST_SCANS ? keep_scan(r) : 413))
+	int status = later && !r->skipping ? keep_scan(r) : 0;
+	if (status)
 		return status;
 	if (later || r->skipping) {
 		const size_t end = k < MOST_SCANS ? r->ends_at[k] : 0;
 		r->pos = end >= r->pos && end <= img->len ? end : skip_scan(img->src, r->pos, img->len);
-		status = img->len - r->pos < 2 ? JPEG_MORE : 0;
 	}
 	else {
 		Scan *const s = r->scan;
@@ -4199,10 +4159,8 @@ PROMISE(
 			return 422;
 		r->pos = s->pos;
 	}
-	if (!status) {
-		r->scanning = 0;
+	if (!status)
 		r->behind_scan = 1;
-	}
 	return status;
 }
 
@@ -4215,7 +4173,7 @@ PROMISE(
 	needs(READER_INPUT(r) && r->pos <= img->len)
 	writes(JPEG_TABLES)
 	writes(SCAN_DATA_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
-	gives(r->pos <= img->len && (returned || (r->pos >= before(r->pos) && !r->scanning)))
+	gives(r->pos <= img->len && (returned || r->pos >= before(r->pos)))
 	gives(RESULT_STATE(r, img))
 )
 {
@@ -4229,33 +4187,31 @@ PROMISE(
 	if (s->pos > img->len || (!status && s->pos < r->pos))
 		return 422;
 	r->pos = s->pos;
-	if (!status) {
-		r->scanning = 0;
+	if (!status)
 		r->behind_scan = 1;
-	}
 	return status;
 }
 
-/* Read the data of a scan, or one of the segments in front of it.
+/* Read the next segment, and the data behind it if that's the header of a scan.
  * Proof: cases FOR_PLANES */
 INLINE int
-read_scan_or_segment(JpegReader *r, Image *img)
+read_next(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
 	needs(READER_INPUT(r) && r->pos <= img->len)
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
-	gives(returned || (r->pos <= img->len && (before(r->scanning) ? !r->scanning && r->pos >= before(r->pos) : r->pos > before(r->pos))))
+	gives(returned || (r->pos <= img->len && r->pos > before(r->pos)))
 	gives(COMPONENTS(r) && RESULT_STATE(r, img))
 )
 {
-	if (r->scanning)
-		return read_scan_data(r, img);
-	const int status = read_segment(r, img);
-	return status == SCAN_STARTS ? next_scan(r, img) : status;
+	int status = read_segment(r, img);
+	if (status == SCAN_STARTS && !(status = next_scan(r, img)))
+		status = read_scan_data(r, img);
+	return status;
 }
 
-/* Read up to the end of the picture, or as far as possible.
+/* Read the data of the first scan, and everything up to the end of the picture.
  * Proof: cases FOR_PLANES */
 static int
 read_parts(JpegReader *r, Image *img)
@@ -4267,14 +4223,14 @@ PROMISE(
 	gives(RESULT_STATE(r, img))
 )
 {
-	int status = 0;
+	int status = read_scan_data(r, img);
 	while (!status)
 	LOOP(
 		writes(status, JPEG_TABLES, PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 		keeps((status || r->pos <= img->len) && COMPONENTS(r) && RESULT_STATE(r, img))
-		lessens(!status, 2 * (uint64_t) (img->len - r->pos) + !!r->scanning)
+		lessens(!status, img->len - r->pos)
 	)
-		status = read_scan_or_segment(r, img);
+		status = read_next(r, img);
 	return status;
 }
 
@@ -4310,10 +4266,10 @@ PROMISE(
 	if (r->pos > img->len)
 		return 422;
 	const int status = read_parts(r, img);
-	return status == PICTURE_ENDS ? finish_scans(r, img) : status;
+	return status == PICTURE_ENDS ? finish_scans(r, img) : status > 0 ? status : 422;
 }
 
-/* Whether a complete file only seems to be damaged, because its first scan has another
+/* Whether a file only seems to be damaged, because its first scan has another
  * height than the frame says. */
 static int
 has_other_height(const JpegReader *r, const Image *img)
@@ -4349,58 +4305,22 @@ PROMISE(
 void
 check_told(const JpegReader *r, const Image *img)
 PROMISE(
-	needs(object(img, sizeof(Image)) && READER(r, img))
+	needs(object(r, sizeof(JpegReader)) && object(img, sizeof(Image)) && (HAS_RESULT(img) ? READER_STARTED(r, img) : RESULT_EMPTY(img)))
 	writes()
 )
 {
 	others_know(img);
 }
-
-/* Before the next call, the reader needs all that it knew after the last one, */
-static void
-reader_needs(const JpegReader *r, const Image *img)
-PROMISE(
-	needs(object(img, sizeof(Image)) && READER(r, img))
-	writes()
-)
-{
-	(void) r, (void) img;
-}
-
-/* and they only prove that these things are the same. Proof: cases FOR_PLANES */
-void
-check_kept(const JpegReader *r, const Image *last, const Image *img)
-PROMISE(
-	needs(object(last, sizeof(Image)) && READER(r, last))
-	needs(object(img, sizeof(Image)) && img->width == last->width && img->height == last->height && img->whole_colors == last->whole_colors)
-	needs((img->frame == NULL) == (last->frame == NULL) && (img->filter == NULL) == (last->filter == NULL))
-	needs(points(img->planes, last->planes))
-	needs(!r->started || img->planes != NULL ? missing(img->frame) : FRAME(img))
-	needs(!r->started || img->planes != NULL || img->filter == NULL ? missing(img->filter) : FILTER_OF(img) && img->filter->w == last->filter->w)
-	writes()
-)
-{
-	reader_needs(r, img);
-}
 #endif
 
 int
-jpeg_reader_push(JpegReader *r, Image *img, int whole)
+jpeg_reader_read(JpegReader *r, Image *img)
 {
-	int status = r->started ? 0 : read_headers(r, img, whole);
-	if (!status)
-		status = read_scans(r, img);
-	if (!whole)
+	int status = read_headers(r, img);
+	if (status)
 		return status;
-	if (status == JPEG_MORE)
-		status = 422;
-	return status == 422 && r->started && has_other_height(r, img) ? 415 : status;
-}
-
-int
-jpeg_reader_rows(const JpegReader *r)
-{
-	return r->rows;
+	status = read_scans(r, img);
+	return status == 422 && has_other_height(r, img) ? 415 : status;
 }
 
 JpegReader *

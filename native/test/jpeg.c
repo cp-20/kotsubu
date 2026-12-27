@@ -1,5 +1,5 @@
 /* jpeg-reader.c against libjpeg-turbo: random files with every feature that
- * the encoder has, some of them damaged, at once and as streams */
+ * the encoder has, some of them damaged */
 #include "check.h"
 
 /* New memory has something in it, which must not matter. */
@@ -703,7 +703,6 @@ typedef struct {
 typedef struct {
 	int status, incomplete;
 	int arithmetic, deep;          /* see JpegReader */
-	int late;                      /* a stream may give up, because it was too late */
 	uint8_t *data;
 	size_t size;
 } Result;
@@ -725,42 +724,28 @@ choose_limits(int lanes)
 
 /* memory: for coefficients, or 0 for the usual limit */
 static Result
-convert(const uint8_t *file, size_t size, Image img, int lanes, int stream, size_t memory)
+convert(const uint8_t *file, size_t size, Image img, int lanes, size_t memory)
 {
 	JpegReader *const r = jpeg_reader_new();
 	if (memory)
 		r->memory = memory;
 	choose_limits(lanes);
-	Result out = { .status = JPEG_MORE };
+	Result out = { 0 };
 	view.reader = r;
 	view.file = file;
 	view.size = size;
 	view.known = view.y = 0;
 	memset(view.rows, 0, sizeof(view.rows));
 	memset(view.shortened, 0, sizeof(view.shortened));
-	/* Some streams stop exactly where the picture ends. */
-	size_t end = some(2) ? size : 0;
-	while (end > 2 && !(file[end - 2] == 0xff && file[end - 1] == 0xd9))
-		end--;
-	end -= smaller(end, some(3));
-	for (size_t have = 0; out.status == JPEG_MORE;) {
-		/* The data moves when more arrives, and nothing is behind it. */
-		const size_t left = size - have;
-		size_t more = stream && left ? 1 + some(smaller(left, 5000)) : left;
-		if (stream && have < end && have + more > end)
-			more = end - have;
-		have += more;
-		free(img.src);
-		img.src = malloc(have);
-		memcpy(img.src, file, have);
-		img.len = have;
-		out.status = jpeg_reader_push(r, &img, have == size);
-	}
+	/* Nothing is behind the file in memory. */
+	img.src = malloc(size);
+	memcpy(img.src, file, size);
+	img.len = size;
+	out.status = jpeg_reader_read(r, &img);
 	in_bands += r->kept != NULL;
 	out.arithmetic = r->arithmetic;
-	out.deep = r->started && r->deep;
-	out.late = r->arithmetic || r->buffered;
-	sizes[r->started ? r->component[0].size : 0]++;
+	out.deep = r->scans && r->deep;
+	sizes[r->scans ? r->component[0].size : 0]++;
 	if (img.planes) {
 		by_planes++;
 		out.data = img.planes;
@@ -851,18 +836,18 @@ check_sample_rows(const char *name, const File *f, int valid)
 	jpeg_reader_free(r);
 }
 
-/* Whether a second conversion with the same limits and pieces gives the same bytes. Its memory
+/* Whether a second conversion with the same limits gives the same bytes. Its memory
  * had something else in it before. */
 static void
-check_leftovers(const char *name, const File *f, Image img, int lanes, int stream, size_t memory)
+check_leftovers(const char *name, const File *f, Image img, int lanes, size_t memory)
 {
 	const uint64_t before = seed;
-	const Result one = convert(f->data, f->size, img, lanes, stream, memory);
+	const Result one = convert(f->data, f->size, img, lanes, memory);
 	old_byte ^= 1 + some(255);
 	seed = before;
-	const Result two = convert(f->data, f->size, img, lanes, stream, memory);
+	const Result two = convert(f->data, f->size, img, lanes, memory);
 	if (one.status != two.status || (!one.status && (one.size != two.size || memcmp(one.data, two.data, one.size))))
-		fail("%s: something in the result was in the memory before (lanes %d, stream %d, memory %zu)", name, lanes, stream, memory);
+		fail("%s: something in the result was in the memory before (lanes %d, memory %zu)", name, lanes, memory);
 	accepted += !one.status;
 	free(one.data);
 	free(two.data);
@@ -876,8 +861,8 @@ check_damaged(const char *name, const File *f, Image img)
 	view.want = &none;
 	view.exact = view.deep = 0;
 	files++;
-	for (int way = 0; way < 3; way++)
-		check_leftovers(name, f, img, way > 0, way > 1, some(2) ? 1 + some(some(2) ? 1 << 20 : 1 << 14) : 0);
+	for (int lanes = 0; lanes < 2; lanes++)
+		check_leftovers(name, f, img, lanes, some(2) ? 1 + some(some(2) ? 1 << 20 : 1 << 14) : 0);
 	check_sample_rows(name, f, 0);
 }
 
@@ -904,7 +889,7 @@ check(const char *name, const File *f, int w, int h)
 	view.wrong = 0;
 	const Error before = errors;
 	keep_file(file, size);
-	const Result whole = convert(file, size, img, 0, 0, 0);
+	const Result whole = convert(file, size, img, 0, 0);
 	if (errors.count > before.count)
 		add_error(&file_errors, sqrt((errors.squares - before.squares) / (errors.count - before.count)));
 	files++;
@@ -924,14 +909,12 @@ check(const char *name, const File *f, int w, int h)
 	check_sample_rows(name, f, 1);
 	view.deep = 0;
 
-	/* With lanes, as a stream, and with less memory */
-	for (int way = 0; way < 3; way++) {
-		const Result other = convert(file, size, img, 1, way == 1, way == 2 ? 1 + some(some(2) ? 1 << 20 : 1 << 14) : 0);
-		const char *const how = way == 0 ? "with lanes" : way == 1 ? "as a stream" : "with less memory";
-		if (other.status) {
-			if (way != 1 || !whole.late || other.status != JPEG_WHOLE)
-				fail("%s: status %d %s", name, other.status, how);
-		}
+	/* With lanes, and with less memory */
+	for (int way = 0; way < 2; way++) {
+		const Result other = convert(file, size, img, 1, way ? 1 + some(some(2) ? 1 << 20 : 1 << 14) : 0);
+		const char *const how = way ? "with less memory" : "with lanes";
+		if (other.status)
+			fail("%s: status %d %s", name, other.status, how);
 		else if (!whole.status && (other.size != whole.size || memcmp(other.data, whole.data, whole.size)))
 			fail("%s: different %s", name, how);
 		free(other.data);
@@ -1913,32 +1896,28 @@ with(const File *f, size_t at, const void *p, size_t n)
 	return new;
 }
 
-/* Both files have to become the same picture, as a whole and as a stream. late: a
- * stream may give up, because it was too late. */
+/* Both files have to become the same picture. */
 static void
-expect_same(const char *name, File a, File b, int late)
+expect_same(const char *name, File a, File b)
 {
 	const File *const file[2] = { &a, &b };
-	Result result[3];
-	int sum[3];
+	Result result[2];
+	int sum[2];
 	view.want = &(Reference) { 0 };
 	view.exact = 0;
 	const int kind = some(3);
-	for (int i = 0; i < 3; i++) {
-		const File *const f = file[i == 2];
+	for (int i = 0; i < 2; i++) {
+		const File *const f = file[i];
 		const Image img = { .bound_w = f->w, .bound_h = f->h, .target = kind == 0 ? PNG_OUT : kind == 1 ? WEBP_OUT : JPEG_OUT };
 		profile_sum = 0;
-		result[i] = convert(f->data, f->size, img, 0, i == 1, 0);
+		result[i] = convert(f->data, f->size, img, 0, 0);
 		sum[i] = profile_sum;
 	}
-	if (result[0].status || result[2].status)
-		fail("%s: status %d and %d", name, result[0].status, result[2].status);
-	else if (result[0].size != result[2].size || memcmp(result[0].data, result[2].data, result[0].size) || sum[0] != sum[2])
+	if (result[0].status || result[1].status)
+		fail("%s: status %d and %d", name, result[0].status, result[1].status);
+	else if (result[0].size != result[1].size || memcmp(result[0].data, result[1].data, result[0].size) || sum[0] != sum[1])
 		fail("%s: another picture", name);
-	if (result[1].status ? !late || result[1].status != JPEG_WHOLE :
-		result[1].size != result[2].size || memcmp(result[1].data, result[2].data, result[1].size) || sum[1] != sum[2])
-		fail("%s: status %d and another picture as a stream", name, result[1].status);
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < 2; i++)
 		free(result[i].data);
 	free(a.data);
 	free(b.data);
@@ -1949,7 +1928,7 @@ expect_status(const char *name, File f, int status)
 {
 	view.want = &(Reference) { 0 };
 	view.exact = 0;
-	const Result r = convert(f.data, f.size, (Image) { .bound_w = f.w, .bound_h = f.h, .target = some(2) ? PNG_OUT : WEBP_OUT }, 0, 0, 0);
+	const Result r = convert(f.data, f.size, (Image) { .bound_w = f.w, .bound_h = f.h, .target = some(2) ? PNG_OUT : WEBP_OUT }, 0, 0);
 	if (r.status != status)
 		fail("%s: status %d, not %d", name, r.status, status);
 	free(r.data);
@@ -1989,20 +1968,20 @@ check_places(int channels, int progressive)
 		behind = skip_scan(f.data, behind + 2, f.size);
 	for (int transform = 0; transform < 4; transform++) {
 		const uint8_t *const p = adobe(transform, 0);
-		expect_same("a transform between scans", with(&f, last, p, 16), with(&f, first, p, 16), 1);
-		expect_same("a transform behind the last scan", with(&f, behind, p, 16), with(&f, 0, NULL, 0), 0);
-		expect_same("another name", with(&f, first, adobe(transform, 'X'), 16), with(&f, 0, NULL, 0), 0);
+		expect_same("a transform between scans", with(&f, last, p, 16), with(&f, first, p, 16));
+		expect_same("a transform behind the last scan", with(&f, behind, p, 16), with(&f, 0, NULL, 0));
+		expect_same("another name", with(&f, first, adobe(transform, 'X'), 16), with(&f, 0, NULL, 0));
 		const File other = with(&f, first, adobe(3 - transform, 0), 16);
-		expect_same("two transforms", with(&other, last + 16, adobe(transform, 0), 16), with(&f, first, adobe(transform, 0), 16), 1);
+		expect_same("two transforms", with(&other, last + 16, adobe(transform, 0), 16), with(&f, first, adobe(transform, 0), 16));
 		free(other.data);
 	}
-	expect_same("a large transform", with(&f, first, adobe(9, 0), 16), with(&f, first, adobe(1, 0), 16), 0);
-	expect_same("a profile between scans", with(&f, last, profile_part(1, 1), 21), with(&f, first, profile_part(1, 1), 21), 1);
-	expect_same("a profile behind the last scan", with(&f, behind, profile_part(1, 1), 21), with(&f, 0, NULL, 0), 0);
-	expect_same("a part of a profile between scans", with(&f, last, profile_part(1, 2), 21), with(&f, 0, NULL, 0), 1);
+	expect_same("a large transform", with(&f, first, adobe(9, 0), 16), with(&f, first, adobe(1, 0), 16));
+	expect_same("a profile between scans", with(&f, last, profile_part(1, 1), 21), with(&f, first, profile_part(1, 1), 21));
+	expect_same("a profile behind the last scan", with(&f, behind, profile_part(1, 1), 21), with(&f, 0, NULL, 0));
+	expect_same("a part of a profile between scans", with(&f, last, profile_part(1, 2), 21), with(&f, 0, NULL, 0));
 	const File one = with(&f, first, profile_part(1, 2), 21), two = with(&f, last, profile_part(1, 1), 21);
-	expect_same("another part between scans", with(&one, last + 21, profile_part(2, 2), 21), with(&f, 0, NULL, 0), 0);
-	expect_same("two profiles between scans", with(&two, last, profile_part(1, 1), 21), with(&f, 0, NULL, 0), 1);
+	expect_same("another part between scans", with(&one, last + 21, profile_part(2, 2), 21), with(&f, 0, NULL, 0));
+	expect_same("two profiles between scans", with(&two, last, profile_part(1, 1), 21), with(&f, 0, NULL, 0));
 	free(one.data);
 	free(two.data);
 	free(f.data);
@@ -2015,7 +1994,7 @@ check_heights(int channels, int scans, int progressive)
 	const File f = make_small(channels, scans, progressive);
 	const size_t frame = find_segment(&f, progressive ? 0xc2 : 0xc0, 0), behind = skip_scan(f.data, find_segment(&f, 0xda, 0) + 4, f.size);
 	const uint8_t lines[6] = { 0xff, 0xdc, 0, 4, 0, f.h };
-	expect_same("the same height again", with(&f, behind, lines, 6), with(&f, 0, NULL, 0), 0);
+	expect_same("the same height again", with(&f, behind, lines, 6), with(&f, 0, NULL, 0));
 	/* With each of these, the first scan is too long or too short, or seems to be right. */
 	static const int others[] = { 0, 1, 8, 9, 24, 25, 32, 33, 500, 8192 };
 	for (int i = 0; i < 10; i++) {
@@ -2042,7 +2021,7 @@ check_typical_codes(void)
 			memmove(new[i].data + at, new[i].data + at + n, new[i].size - at - n);
 			new[i].size -= n;
 		}
-	expect_same("typical codes", new[0], with(&f, 0, NULL, 0), 0);
+	expect_same("typical codes", new[0], with(&f, 0, NULL, 0));
 	expect_status("no codes in a progressive file", new[1], 422);
 	free(f.data);
 	free(progressive.data);
@@ -2093,7 +2072,7 @@ check_header_end(void)
  * zeros instead of zeros alone, also at the end of such a block. For a smaller
  * picture, not all of them are needed. LONG_RESTS: the blocks are almost empty, and
  * in front of restart markers there can be so many bytes without a meaning that
- * several parts of a stream have nothing else. */
+ * the input is filled several times with nothing else. */
 enum { FULL_BLOCKS, FAR_VALUES, LONG_RESTS, BLOCK_KINDS };
 
 static void
@@ -2210,12 +2189,10 @@ check_many_scans(void)
 		Reference want;
 		read_reference(&want, f.data, f.size);
 		view.want = &want;
-		for (int stream = 0; stream < 2; stream++) {
-			const Result out = convert(f.data, f.size, (Image) { .bound_w = 8, .bound_h = 8, .target = PNG_OUT }, 0, stream, 0);
-			if (out.status != (more ? 422 : 0))
-				fail("status %d for %d scans", out.status, 64 * 14 + more);
-			free(out.data);
-		}
+		const Result out = convert(f.data, f.size, (Image) { .bound_w = 8, .bound_h = 8, .target = PNG_OUT }, 0, 0);
+		if (out.status != (more ? 422 : 0))
+			fail("status %d for %d scans", out.status, 64 * 14 + more);
+		free(out.data);
 		drop_reference(&want);
 		free(f.data);
 	}
@@ -2249,7 +2226,7 @@ main(int argc, char **argv)
 		File other;
 		const File f = make_lossless(&other);
 		check("lossless with Huffman coding", &f, f.w, f.h);
-		expect_same("lossless with arithmetic coding", other, f, 1);
+		expect_same("lossless with arithmetic coding", other, f);
 	}
 	/* It's 0.29 if all fractions are as frequent. */
 	if (root_mean_square(&file_errors) > 0.33)

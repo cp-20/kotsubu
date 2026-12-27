@@ -159,7 +159,7 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 	memset(&seen, 0, sizeof(seen));
 	JpegReader *const r = jpeg_reader_new();
 	Evidence b = { 0 };
-	if (!r || jpeg_reader_push(r, &img, 1))
+	if (!r || jpeg_reader_read(r, &img))
 		return NULL;
 	put_number(&b, img.planes != NULL);
 	put_number(&b, r->component[0].size * r->component[0].h * SAMPLE_SPAN / (r->component[0].horizontal * r->most_h));

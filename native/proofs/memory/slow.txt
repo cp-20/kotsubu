@@ -112,7 +112,7 @@
 261 first_changes (jpeg-steps.h)
 260 read_all_parts (tiff-reader.c)
 258 says_round_at (proofs/memory/lane-squares.h) WIDE_TABLE=1
-253 jpeg_reader_push (jpeg-reader.c) FOR_PLANES=1 IS_STARTED=0
+253 jpeg_reader_read (jpeg-reader.c) FOR_PLANES=1
 252 one_code (jpeg-steps.h) WIDE_TABLE=1
 251 encode_webp (webp.c)
 249 read_pixels (png-reader.c)
@@ -161,7 +161,6 @@
 190 complete_rows (png-reader.c) PNG_IN_RING=1
 190 vp8l_alpha (vp8l.c) part 1 of 3
 189 show_macroblocks (vp8/samples.c)
-188 jpeg_reader_push (jpeg-reader.c) FOR_PLANES=1 IS_STARTED=1
 187 copy_near (zlib-reader.c)
 185 count_sizes (zlib-reader.c) FEW_SYMBOLS=0
 185 says_skip_entry (proofs/memory/jpeg-squares.h)
@@ -210,7 +209,6 @@
 157 whole_steps (jpeg-steps.h) WIDE_TABLE=1
 156 row_samples (tiff-reader.c)
 155 tiff_jpeg_start (tiff-jpeg.c) part 1 of 2
-154 jpeg_reader_push (jpeg-reader.c) FOR_PLANES=0 IS_STARTED=1
 153 lane_listed_again (jpeg-lanes.h) WIDE_TABLE=0
 153 read_header (gif-reader.c)
 152 write_as (vp8l-any.c)
@@ -228,7 +226,7 @@
 148 next_levels (alpha-reader.c) FOR_RAW=0
 148 sum_rows (planes.c)
 147 flow_push (complete/codec.c) part 4 of 4
-147 jpeg_reader_push (jpeg-reader.c) FOR_PLANES=0 IS_STARTED=0
+147 jpeg_reader_read (jpeg-reader.c) FOR_PLANES=0
 147 paint_area (svg/paint.c)
 147 predict_band (vp8l-any.c) part 2 of 2
 147 says_entry (proofs/memory/lane-squares.h) WIDE_TABLE=1 LANE_KIND=2
@@ -251,7 +249,7 @@
 138 few_state (jpeg-coefficients.h) STATE_NUMBER=3
 137 add_lines (alpha-mask.c)
 137 find_matches (vp8l.c)
-137 read_scan_or_segment (jpeg-reader.c) FOR_PLANES=1
+137 read_next (jpeg-reader.c) FOR_PLANES=1
 137 zlib_says_fast (zlib-says.h) FAST_WORDS=1
 136 code_lengths (deflate-blocks.c) FOR_DISTANCES=1 FOR_HEADER=0
 135 build_groups (vp8l-picture.c)
@@ -285,7 +283,7 @@
 125 push_png (complete/codec.c) PNG_STAGE=1 part 1 of 2
 125 take_rows (png-reader.c)
 124 build_table (vp8l-codes.c) part 3 of 3
-124 read_scan_or_segment (jpeg-reader.c) FOR_PLANES=0
+124 read_next (jpeg-reader.c) FOR_PLANES=0
 122 cuts_color (webp.c)
 122 store_fours (jpeg-reader.c)
 121 read_levels (vp8/levels.c) FOR_SEGMENT=0
@@ -413,7 +411,6 @@
 77 fine_row (jpeg-reader.c)
 77 finish_added_planes (webp.c)
 77 sequential_row (jpeg-reader.c)
-76 check_kept (jpeg-reader.c) FOR_PLANES=1
 76 draw (vp8/samples.c) part 2 of 8
 76 draw_next_frame (gif-reader.c)
 76 draw_outline (svg/draw.c)
@@ -645,7 +642,6 @@
 42 start_pixels (jpeg-reader.c)
 42 store_twice (zlib-reader.c)
 41 base_row (gif-reader.c)
-41 check_kept (jpeg-reader.c) FOR_PLANES=0
 41 put_old_header (tiff-jpeg.c)
 41 start_memory (tiff-reader.c)
 41 take_lines (strips.c)

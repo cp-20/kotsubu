@@ -1823,10 +1823,9 @@ PROMISE(FOR_LANE(i) needs(LANE_CODES && LANE_SLOTS) writes(lanes.values: whole(l
 
 /* ---- All together ---- */
 
-/* Start to read at this place of a file with `size` bytes. bits: how many of
- * the first byte belong to what was before. */
+/* Start to read at this place of a file with `size` bytes. */
 static void
-lanes_start(size_t pos, int bits, size_t size, uint32_t blocks)
+lanes_start(size_t pos, size_t size, uint32_t blocks)
 PROMISE(
 	needs(pos <= size && blocks >= 1)
 	writes(lanes.first, lanes.pos, lanes.start, lanes.filled, lanes.over, lanes.marks, lanes.restart, lanes.spans,
@@ -1835,8 +1834,7 @@ PROMISE(
 )
 {
 	lanes.first = lanes.pos = pos;
-	lanes.start = bits;
-	lanes.filled = lanes.over = lanes.marks = lanes.restart = lanes.spans = 0;
+	lanes.start = lanes.filled = lanes.over = lanes.marks = lanes.restart = lanes.spans = 0;
 	/* bits for a block, but rather too few */
 	lanes.density = (size - pos) * 6 / blocks | 1;
 	/* As long as this isn't sure, take less. */

@@ -1,4 +1,4 @@
-/* Decode JPEG files, at once or as they arrive. Those with Huffman coding, samples of eight
+/* Decode JPEG files. Those with Huffman coding, samples of eight
  * bits and usual sampling factors are fast. jpeg-rare.h has what others need. */
 #pragma once
 #include "codec.h"
@@ -9,8 +9,8 @@
 #include "planes.h"
 #endif
 
-/* Instead of a status: more of the file is necessary, or all of it at once */
-enum { JPEG_MORE = 100, JPEG_WHOLE = 101 };
+/* Instead of a status: the data of a scan ends too early. The callers of at_marker() and read_scan_row() turn it into 422. */
+enum { JPEG_MORE = 100 };
 
 /* In promises: what a reader changes in the picture when the first scan begins */
 #define PICTURE_BEGINS(img) (img)->transpose, (img)->source_w, (img)->source_h, FIELDS(img, resized, pad_y), (img)->profile, RESULT_START(img)
@@ -22,6 +22,9 @@ enum { JPEG_MORE = 100, JPEG_WHOLE = 101 };
 	needs(!(when) || ((img)->planes == NULL ? FRAME(img) : missing((img)->frame))) \
 	needs(!(when) || (img)->planes == NULL || missing((img)->filter)) \
 	needs(!(when) || (img)->planes != NULL || (img)->filter == NULL || FILTER_OF(img))
+
+/* It's there as soon as the first scan begins, and stays if something is wrong behind that. */
+#define HAS_RESULT(img) ((img)->frame != NULL || (img)->planes != NULL)
 
 /* ---- What a reader knows ---- */
 
@@ -133,9 +136,7 @@ typedef struct JpegReader {
 	int lines;                     /* rows of pixels in one of them */
 	int out_w, out_h;
 	int behind;                    /* a row needs samples from the next MCU */
-	int started;                   /* the first scan */
 	int buffered;                  /* there are several scans */
-	int looked_ahead;              /* look_ahead() has seen all of them */
 	int most_kept;                 /* room for so many, see below */
 	size_t memory;                 /* for coefficients */
 	uint8_t unused[MOST_SCANS];    /* progressive scans that change nothing */
@@ -150,12 +151,10 @@ typedef struct JpegReader {
 	int jfif;
 	int adobe;                     /* the transform of its programs, and 1 */
 	JpegData data;                 /* the orientation and the color profile */
-	int late_adobe;                /* the same behind the first scan */
-	unsigned late_profiles;
 	unsigned scans;
 	int behind_scan;               /* the last segment was one */
 	size_t first_data;             /* of the first scan */
-	int scanning, skipping;        /* the current scan */
+	int skipping;                  /* the current scan */
 	int keeping;                   /* so many are kept */
 	int base;                      /* the first row of MCUs in memory */
 
@@ -197,9 +196,7 @@ typedef struct JpegReader {
  * again before they rely on them. That takes next to no time, and it would be
  * much harder to prove what start_picture() calculates for each file. */
 
-/* Between two calls of the functions below, for the same picture */
-#define READER(r, img) (object(r, sizeof(JpegReader)) && COMPONENTS(r) && READER_INPUT(r) && \
-	((r)->started ? READER_STARTED(r, img) : READER_EMPTY(r) && RESULT_EMPTY(img)))
+/* From the first scan on */
 #define READER_STARTED(r, img) ((r)->components >= 1 && READER_ROWS(r) && READER_KEPT(r) && READER_LANES(r) && READER_RESULT(r, img))
 #define COMPONENTS(r) ((r)->components >= 0 && (r)->components <= 4)
 #define READER_INPUT(r) (object((r)->scan, sizeof(Scan)) && object((r)->codes, MOST_CODES * sizeof(Codes)) && object((r)->input, INPUT_ROOM))
@@ -254,7 +251,7 @@ typedef struct JpegReader {
 #define KEPT_START(r) FIELDS(r, kept, kept_input)
 /* and afterwards: the numbers of the reader, */
 #define PART_CHANGES(r) FIELDS(r, pos, base), whole((r)->codes), ALL_SEEN(r), whole((r)->scan), whole((r)->input)
-#define SEGMENT_CHANGES(r) FIELDS(r, quant_known, late_profiles), whole((r)->codes)
+#define SEGMENT_CHANGES(r) FIELDS(r, quant_known, data), whole((r)->codes)
 #define ALL_SEEN(r) SEEN(r, 0), SEEN(r, 1), SEEN(r, 2), SEEN(r, 3)
 #define SEEN(r, i) FIELDS(&(r)->component[i], quant, shift)
 /* and its memory. A loop accepts only one place behind each condition. */
@@ -289,66 +286,33 @@ typedef struct JpegReader {
 #define SAMPLES_BYTES(r) ((size_t) ((r)->components == 1 ? (r)->w : (r)->components == 2 ? 2 * (r)->w : (r)->components == 3 ? 3 * (r)->w : 4 * (r)->w))
 
 /* What the functions below need, change and give */
-#define NEW_READER(r) r == NULL || (object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && !r->started && READER_INPUT(r) && READER_EMPTY(r))
+#define NEW_READER(r) r == NULL || (object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && READER_INPUT(r) && READER_EMPTY(r))
 #define ANY_READER(r) (object(r, sizeof(JpegReader)) && OWNED(r->scan) && OWNED(r->codes) && OWNED(r->input) && READER_OWNED(r))
 #define READER_BLOCKS(r) r != NULL: r, r->scan, r->codes, r->input, r->coefficients, r->samples, r->kept, r->kept_codes, r->kept_input, \
 	r->lane_memory[0], r->lane_memory[1], r->lane_memory[2], r->wide, r->sums, r->pixels; \
 	r != NULL && PLANE_MEMORY(r->plane[0]); r != NULL && PLANE_MEMORY(r->plane[1]); r != NULL && PLANE_MEMORY(r->plane[2])
-/* Whether the header has been read. jpeg_reader_push() has a proof for each of both. */
-#ifndef IS_STARTED
-#define IS_STARTED (r->started != 0)
-#endif
-#define PUSH_NEEDS(r, img) \
-	needs(object(img, sizeof(Image)) && object(img->src, img->len) && READER(r, img)) \
-	needs((r->started != 0) == IS_STARTED) needs(IS_STARTED || PROFILE(img->profile))
-#define PUSH_CHANGES(r, img) PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r); !r->started: READER_BEGINS(r, img)
-#define PUSH_GIVES(r, img) \
-	gives(COMPONENTS(r) && (returned || r->started)) \
-	gives(before(r->started) ? r->started && RESULT_STATE(r, img) : r->started ? READER_STARTED(r, img) : READER_EMPTY(r) && RESULT_EMPTY(img)) \
-	gives(before(r->started) || PROFILE_THEN(img->profile))
+#define READER_NEEDS(r) object(r, sizeof(JpegReader)) && COMPONENTS(r) && READER_INPUT(r) && READER_EMPTY(r)
+#define READER_CHANGES(r, img) READER_BEGINS(r, img), FIELDS(r, row, first_row), whole(r->input)
+#define READER_GIVES(r, img) gives(COMPONENTS(r) && (HAS_RESULT(img) ? READER_STARTED(r, img) : returned && READER_EMPTY(r) && RESULT_EMPTY(img)))
 
 #else
-/* Other files only have a pointer, so nobody else can change a reader. But it relies on the picture.
- * Their proofs see a reader as something that knows this: between two calls, it has to stay the same.
- * jpeg-reader.c proves that this is enough, see check_told() and check_kept(). */
+/* Other files only have a pointer, so nobody else can change a reader. check_told() in jpeg-reader.c
+ * proves that they know nothing else about the result. */
 typedef struct JpegReader JpegReader;
 #ifdef CBMC
 struct JpegReader {
-	const uint8_t *frame, *planes;
-	const Filter *filter;
-	int width, height, whole_colors, filter_w;
+	int hidden;
 };
 #endif
-#define KNOWS_PICTURE(r, img) ((r)->frame == (img)->frame && (r)->planes == (img)->planes && (r)->filter == (img)->filter && \
-	(r)->width == (img)->width && (r)->height == (img)->height && (r)->whole_colors == (img)->whole_colors && \
-	((img)->filter == NULL || (r)->filter_w == (img)->filter->w))
-/* Before the first scan, the picture has nothing. Proofs can look at both cases one after the other,
- * and then JPEG_FIRST is just 1 or 0. */
-#ifdef JPEG_FIRST
-#define JPEG_WAS_FIRST JPEG_FIRST
-#else
-#define JPEG_FIRST (img->frame == NULL && img->planes == NULL)
-#define JPEG_WAS_FIRST (before(img->frame) == NULL && before(img->planes) == NULL)
-#endif
-
 #define NEW_READER(r) r == NULL ? missing(r) : JPEG_READER(r)
 #define ANY_READER(r) JPEG_READER(r)
 #define READER_BLOCKS(r) r
-#define PUSH_NEEDS(r, img) \
-	needs(object(img, sizeof(Image)) && object(img->src, img->len) && JPEG_READER(r)) \
-	needs(!JPEG_FIRST || (missing(img->frame) && missing(img->planes) && missing(img->filter))) \
-	JPEG_RESULT(needs, img, !JPEG_FIRST) \
-	needs(JPEG_FIRST || KNOWS_PICTURE(r, img)) \
-	needs(!JPEG_FIRST || PROFILE(img->profile))
-#define PUSH_CHANGES(r, img) *r; JPEG_FIRST: PICTURE_BEGINS(img); \
-	!JPEG_FIRST && IF_ANY(img->planes); !JPEG_FIRST && IF_ANY(img->frame); FILTER_PARTS(!JPEG_FIRST, img->filter)
-#define PUSH_GIVES(r, img) \
-	gives(!JPEG_WAS_FIRST || img->frame != NULL || img->planes != NULL || (missing(img->frame) && missing(img->planes) && missing(img->filter))) \
-	JPEG_RESULT(gives, img, JPEG_WAS_FIRST && (img->frame != NULL || img->planes != NULL)) \
-	gives(JPEG_WAS_FIRST || img->filter == NULL || FILTER_STATE(img->filter)) \
-	gives(returned || img->frame != NULL || img->planes != NULL) \
-	gives(KNOWS_PICTURE(r, img)) \
-	gives(!JPEG_WAS_FIRST || PROFILE_THEN(img->profile))
+#define READER_NEEDS(r) JPEG_READER(r)
+#define READER_CHANGES(r, img) *r, PICTURE_BEGINS(img)
+#define READER_GIVES(r, img) \
+	gives(HAS_RESULT(img) || (missing(img->frame) && missing(img->planes) && missing(img->filter))) \
+	JPEG_RESULT(gives, img, HAS_RESULT(img)) \
+	gives(returned || HAS_RESULT(img))
 #endif
 
 #define JPEG_READER(r) object(r, sizeof(JpegReader))
@@ -372,24 +336,19 @@ PROMISE(
 	frees(READER_BLOCKS(r))
 );
 
-/* Continue with what was added to img->src since the last time. It has to
- * start with the first marker. whole: there won't be more. Returns 0 once
- * the result is complete, JPEG_MORE if it isn't, 413 if it is too large, 415 for
- * files of a kind that nobody reads here, and 422 if something is wrong. For
- * JPEG_WHOLE, start again with another reader once the whole file is there.
- * Before the end of the file, a status only says that this can't go on.
- * Proof: cases FOR_PLANES IS_STARTED */
-int jpeg_reader_push(JpegReader *r, Image *img, int whole)
+/* Read a file with a new reader. Returns 0, 413 if it is too large, 415 for files of a kind that
+ * nobody reads here, and 422 if something is wrong.
+ * Proof: cases FOR_PLANES */
+int jpeg_reader_read(JpegReader *r, Image *img)
 PROMISE(
-	PUSH_NEEDS(r, img)
+	needs(READER_NEEDS(r))
+	needs(object(img, sizeof(Image)) && object(img->src, img->len) && PROFILE(img->profile))
+	needs(missing(img->frame) && missing(img->planes) && missing(img->filter))
 	writes(JPEG_TABLES)
-	writes(heap, PUSH_CHANGES(r, img))
-	PUSH_GIVES(r, img)
+	writes(READER_CHANGES(r, img), heap)
+	READER_GIVES(r, img)
+	gives(PROFILE_THEN(img->profile))
 );
-
-/* How many rows are complete */
-int jpeg_reader_rows(const JpegReader *r)
-PROMISE(needs(JPEG_READER(r)) writes());
 
 #ifdef KNOWS_JPEG_READER
 /* ---- Samples for TIFF files ----
@@ -407,10 +366,10 @@ PROMISE(
 );
 /* Get ready for JPEG data that is all there. ycc: whether three components are YCbCr, which become red, green
  * and blue. Then r->w, r->h and r->components tell what it has. The status is like that of
- * jpeg_reader_push(). */
+ * jpeg_reader_read(). */
 int jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, int ycc)
 PROMISE(
-	needs(object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && !r->started && READER_INPUT(r) && READER_EMPTY(r))
+	needs(object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && READER_INPUT(r) && READER_EMPTY(r))
 	needs(object(file, size))
 	writes(JPEG_TABLES)
 	writes(whole(r), whole(r->scan), whole(r->codes), whole(r->input), heap)
