@@ -381,6 +381,12 @@ left_out(int color, int quality)
 typedef struct {
 	int16_t factor[SQUARE], shift[SQUARE], none[SQUARE], weak[SQUARE];
 	int16_t eight[SQUARE];         /* times the step */
+	/* Only for brightness: squares with samples behind white and black. A strength times `scale`,
+	 * >> 15, is 16 times the wave, as T.81 has it. Each may lose half a step of the standard, here
+	 * 16 times `half`. `mean` is how far the first one may be off, times 16, and `rest` is the
+	 * sum of the squares of all that waves may lose beyond their halves, times 256. */
+	int16_t scale[SQUARE], half[SQUARE];
+	int mean, rest;
 } Division;
 
 /* The steps are in rows, those of the division in the order of the transform. */
@@ -389,8 +395,16 @@ prepare_division(Division *d, const uint8_t *steps, int color, int quality)
 PROMISE(
 	needs(object(d, sizeof(Division)) && object(steps, SQUARE) && (color == 0 || color == 1) && quality >= 1 && quality <= 100)
 	writes(*d)
+	gives(d->mean >= 0 && d->mean <= 11 * 128 && d->rest >= 0 && d->rest <= 1 << 23)
 )
 {
+	/* A square may get darker or brighter by the allowance, and beyond half steps it may lose 1.75
+	 * of it. Samples are up to 0.52 from the exact brightness. That counts twice for the losses,
+	 * because the waves of the picture differ by it, too. A decoder rounds by up to 0.5, and
+	 * strengths are precise to 0.3. The first wave is 8 times the mean. */
+	const double least = 0.175 * allowance(quality) - 2 * 0.52 - 0.5 - 0.3;
+	d->mean = (int) (128 * (0.1 * allowance(quality) - 0.52 - 0.5 - 0.3 / 8));
+	d->rest = (int) (256 * SQUARE * least * least);
 	const double extra = left_out(color, quality) / 100.;
 	for (int i = 0; i < SQUARE; i++)
 	COUNTS(i, SQUARE, *d)
@@ -405,11 +419,16 @@ PROMISE(
 		/* Fine waves need the most bits, and nobody sees them. Steps of 1 and 2 are for
 		 * pictures which should lose nothing. */
 		d->eight[i] = 8 * step;
-		const double own = 0.5 + 0.1 * (i / 8 + i % 8) / 14, may = (standard_step(color, place, quality) / 40. + extra) / step, most = may > 0.5 ? may : 0.5;
-		const double least = fine ? 0.5 : own < most ? own : most;
+		const int standard = standard_step(color, place, quality);
+		const double own = 0.5 + 0.1 * (i / 8 + i % 8) / 14, may = (standard / 40. + extra) / step, most = may > 0.5 ? may : 0.5;
+		const double low = fine ? 0.5 : own < most ? own : most;
 		/* More than a half never becomes 0, so each level that isn't left out has a code. */
-		d->none[i] = (int16_t) (least * (1 << more));
-		d->weak[i] = (int16_t) ((fine ? least : own + 0.12 < most ? own + 0.12 : most) * (1 << more));
+		d->none[i] = (int16_t) (low * (1 << more));
+		d->weak[i] = (int16_t) ((fine ? low : own + 0.12 < most ? own + 0.12 : most) * (1 << more));
+		if (color)
+			continue;
+		d->scale[i] = (int16_t) (16 * 32768 * step / whole + 0.5);
+		d->half[i] = (int16_t) (i ? 2 * standard / 5 : 0);
 	}
 }
 
@@ -803,6 +822,14 @@ waves_back(vec *v)
 	}
 }
 
+/* The sum of four numbers with 32 bits */
+INLINE int
+sum_of(vec v)
+{
+	v = wasm_i32x4_add(v, wasm_i64x2_shuffle(v, v, 1, 0));
+	return wasm_i32x4_extract_lane(v, 0) + wasm_i32x4_extract_lane(v, 1);
+}
+
 /* How far white and black samples go behind these if they become what the first levels stand
  * for: 0 to BEHIND for white, 0 to -BEHIND for black, and 0 for all others. Each of these
  * values is right, so it doesn't matter how precise they are. Returns whether there are others
@@ -826,6 +853,122 @@ values_behind(vec *x, const vec *strengths, const uint8_t *samples, size_t strid
 		any = wasm_v128_or(any, x[j]);
 	}
 	return wasm_v128_any_true(any);
+}
+
+/* The same with sums of 32 bits, so each number is rounded only once in both directions. Values are
+ * at most 0.5 off then. */
+INLINE void
+values_of(vec *v)
+{
+#define BOTH(a, b) NOW16(a, b, a, b, a, b, a, b)
+#define SUMS(pair, a, b) wasm_i32x4_dot_i16x8(pair, BOTH(a, b))
+	vec sums[SIDE][2];
+#pragma clang loop unroll(full)
+	for (int i = 0; i < 2; i++) {
+#define PAIR(a, b) (i ? wasm_i16x8_shuffle(v[a], v[b], 4, 12, 5, 13, 6, 14, 7, 15) : wasm_i16x8_shuffle(v[a], v[b], 0, 8, 1, 9, 2, 10, 3, 11))
+		const vec x04 = PAIR(0, 4), x26 = PAIR(2, 6), x13 = PAIR(1, 3), x57 = PAIR(5, 7), half = wasm_i32x4_const_splat(16384);
+		const vec a = wasm_i32x4_add(SUMS(x04, 11585, 11585), half), b = wasm_i32x4_add(SUMS(x04, 11585, -11585), half);
+		const vec c = SUMS(x26, 15137, 6270), d = SUMS(x26, 6270, -15137);
+		const vec e[4] = { wasm_i32x4_add(a, c), wasm_i32x4_add(b, d), wasm_i32x4_sub(b, d), wasm_i32x4_sub(a, c) };
+		const vec o[4] = {
+			wasm_i32x4_add(SUMS(x13, 16069, 13623), SUMS(x57, 9102, 3196)), wasm_i32x4_add(SUMS(x13, 13623, -3196), SUMS(x57, -16069, -9102)),
+			wasm_i32x4_add(SUMS(x13, 9102, -16069), SUMS(x57, 3196, 13623)), wasm_i32x4_add(SUMS(x13, 3196, -9102), SUMS(x57, 13623, -16069)),
+		};
+#pragma clang loop unroll(full)
+		for (int j = 0; j < 4; j++) {
+			sums[j][i] = wasm_i32x4_shr(wasm_i32x4_add(e[j], o[j]), 15);
+			sums[7 - j][i] = wasm_i32x4_shr(wasm_i32x4_sub(e[j], o[j]), 15);
+		}
+	}
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++)
+		v[j] = wasm_i16x8_narrow_i32x4(sums[j][0], sums[j][1]);
+}
+
+/* What eight waves lose beyond their halves, if they are `off` by so much, without a sign. No wave
+ * may lose more than it has. The squares of 64 such numbers have a sum with 31 bits. */
+INLINE vec
+losses(vec off, vec wave, const Division *d, int j)
+{
+	const vec may = wasm_u16x8_min(wasm_i16x8_abs(wave), load_now(d->half + SIDE * j));
+	return wasm_u16x8_min(wasm_u16x8_sub_sat(off, may), SAME16(4095));
+}
+
+INLINE vec
+add_squares(vec sum, vec v)
+{
+	return wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(v, v));
+}
+
+/* Does a square with these levels neither get too bright or dark, nor lose too much? A decoder shows
+ * 255 for each larger value, so any of these may take the place of a white sample, and it's the
+ * same for black. So a square is right if some values that look the same are near enough. */
+/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 square_stays.0:9 square_stays.2:9 square_stays.3:9 square_stays.4:9 values_of.0:3 values_of.1:5 values_of.2:9 to_bytes.0:5 store_levels.0:5 */
+STEP int
+square_stays(const vec *x, const vec *kept, const vec *strengths, const Division *d)
+PROMISE(
+	needs(object(x, sizeof(vec) * SIDE) && object(kept, sizeof(vec) * SIDE) && object(strengths, sizeof(vec) * SIDE) && object(d, sizeof(Division)))
+	writes()
+)
+{
+	/* First the values of the levels themselves. The waves say enough about them. A weak level may
+	 * still be left out, so the worse of both ways counts. */
+	vec wave[SIDE], off[SIDE], sum = wasm_i64x2_const_splat(0);
+	const vec none = sum;
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++) {
+		wave[j] = times(strengths[j], load_now(d->scale + SIDE * j));
+		off[j] = wasm_i16x8_shl(wasm_i16x8_mul(x[j], load_now(d->eight + SIDE * j)), 1);
+		const vec with = wasm_i16x8_abs(wasm_i16x8_sub_sat(wasm_v128_andnot(off[j], wasm_i16x8_eq(kept[j], none)), wave[j]));
+		const vec without = wasm_v128_and(wasm_i16x8_abs(wave[j]), wasm_i16x8_eq(kept[j], wasm_i64x2_const_splat(-1)));
+		sum = add_squares(sum, losses(wasm_u16x8_max(with, without), wave[j], d, j));
+	}
+	int mean = wasm_i16x8_extract_lane(wasm_i16x8_sub_sat(off[0], wave[0]), 0);
+	if (sum_of(sum) <= d->rest && abs(mean) <= d->mean)
+		return 1;
+	/* Only levels that the file gets count from here on. */
+	int8_t levels[SQUARE];
+	int16_t coded[SQUARE] = { -1 };
+	uint64_t ones, twos;
+	store_levels(levels, &ones, &twos, x, kept);
+	for (uint64_t left = ones & ~(uint64_t) 1; left; left &= left - 1)
+	LOOP(writes(left, ALL(coded)) lessens(left))
+		coded[PLACE[__builtin_ctzll(left)]] = -1;
+	vec y[SIDE];
+	sum = none;
+	for (int j = 0; j < SIDE; j++) {
+		off[j] = wasm_v128_and(off[j], wasm_v128_load(coded + SIDE * j));
+		y[j] = wasm_i16x8_shr(off[j], 1);
+		off[j] = wasm_i16x8_sub_sat(off[j], wave[j]);
+		sum = add_squares(sum, losses(wasm_i16x8_abs(off[j]), wave[j], d, j));
+	}
+	const int fits = sum_of(sum) <= d->rest;
+	/* Then those without what is behind white and black, or with only half a level of it. That part
+	 * is a sum of waves, too, see push_behind(). Values are eight times as large here. */
+	values_of(y);
+	transpose(y);
+	values_of(y);
+	for (int j = 0; j < SIDE; j++) {
+		const vec above = wasm_i16x8_min(wasm_i16x8_max(wasm_i16x8_sub(y[j], SAME16(8 * 127 + 4)), none), SAME16(8 * BEHIND));
+		const vec below = wasm_i16x8_max(wasm_i16x8_min(wasm_i16x8_add(y[j], SAME16(8 * 128 + 4)), none), SAME16(-8 * BEHIND));
+		y[j] = wasm_v128_or(above, below);
+	}
+	transform_down(y);
+	y[0] = wasm_i16x8_add(y[0], SAME16(16384));
+	transpose(y);
+	transform_across(y, 0, NULL, NULL);
+	sum = none;
+	for (int j = 0; j < SIDE; j++) {
+		y[j] = times(wasm_i16x8_shr(wasm_i16x8_add(y[j], SAME16(4)), 3), load_now(d->scale + SIDE * j));
+		sum = add_squares(sum, losses(wasm_i16x8_abs(wasm_i16x8_sub_sat(off[j], y[j])), wave[j], d, j));
+	}
+	if (sum_of(sum) > d->rest)
+		return 0;
+	/* If both ways don't lose too much, all values between them don't, either. So the mean may also
+	 * be between both. */
+	mean = wasm_i16x8_extract_lane(off[0], 0);
+	const int other = mean - wasm_i16x8_extract_lane(y[0], 0);
+	return abs(other) <= d->mean || (fits && (abs(mean) <= d->mean || (mean < 0) != (other < 0)));
 }
 
 /* Find new levels for a block with an edge. */
@@ -867,6 +1010,9 @@ PROMISE(
 	 * That is so for the mean of a block that is nearly black. The mean has its own place, so it
 	 * may be large. */
 	if (wasm_v128_any_true(wasm_v128_or(lost, wasm_i16x8_gt(most, SAME16(LARGE - 1)))))
+		return;
+	/* The same if the block gets too bright or dark, or loses too much. */
+	if (!square_stays(x, kept, strengths, d))
 		return;
 	wasm_v128_store16_lane(b->means + i, x[0], 0);
 	store_levels(b->levels + SQUARE * i, b->masks[0] + i, b->masks[1] + i, x, kept);

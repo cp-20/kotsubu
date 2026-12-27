@@ -707,6 +707,7 @@ jpeg-writer.c
     shorten_codes 2: 65536
     shorten_codes 3: 65536
     size_of: 65536
+    square_stays: 1 result + 65536
     start_scans copy: 65536
     use_code 1: 65536
     use_code 2: 65536

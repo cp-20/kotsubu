@@ -7,7 +7,7 @@
 #include <jpeglib.h>
 #include <setjmp.h>
 
-enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, RED, KINDS, EACH_WAVE };
+enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, RED, EDGES, KINDS, EACH_WAVE };
 
 /* The writer in other-cpu.c */
 int other_jpeg_write(const JpegSettings *s, uint8_t *pixels, Output *out);
@@ -29,6 +29,16 @@ value_at(enum Kind kind, int x, int y, int channel, unsigned base)
 	case RED: return channel == 2 ? some(256) : 128;
 	/* The largest strengths that are possible */
 	case WAVES: return cos((2 * (x & 7) + 1) * (base & 7) * M_PI / 16) * cos((2 * (y & 7) + 1) * (base >> 3 & 7) * M_PI / 16) >= 0 ? 255 : 0;
+	/* White or black with some gray, block by block. The levels of the first block would make it
+	 * too bright at quality 5 if all of its white samples went behind white. */
+	case EDGES: {
+		static const uint8_t FIRST[8] = { 0xfa, 0x79, 0x7e, 0xf6, 0x7f, 0x7e, 0xf6, 0xbb };
+		const unsigned block = ((x >> 3) * 73u + (y >> 3) * 179u + base) * 2654435761u >> 8;
+		const int across = (int) (block >> 1 & 7) - 4, down = (int) (block >> 4 & 7) - 4, from = (int) (block >> 7 & 31) - 16;
+		if ((x | y) < 8)
+			return FIRST[y] >> (7 - x) & 1 ? 255 : 124;
+		return (x & 7) * across + (y & 7) * down > from ? (block & 1 ? 255 : 0) : block >> 12 & 255;
+	}
 	/* All of them, block by block */
 	case EACH_WAVE: return value_at(WAVES, x, y, channel, (x >> 3 & 7) | (y >> 3 & 7) << 3) ^ (base & 1 ? 255 : 0);
 	default: return some(256);
@@ -344,14 +354,44 @@ wanted_strengths(const Plane *p, int left, int top, int bright, int quality, dou
  * the mean square, as a part of the limit. That is 1.75 allowances, less 1.54: a decoder rounds by up to 0.5, and samples are up to
  * 0.52 from the exact ones, which counts for the picture and for the error. */
 static double
-lost_too_much(const double *exact, const int16_t *levels, const uint16_t *steps, int color, int quality)
+lost_too_much(const double *exact, const double *strengths, int color, int quality)
 {
 	double sum = 0;
 	for (int k = 0; k < 64; k++) {
 		const double may = k ? fmin(fabs(exact[k]), standard_step(color, k, quality) / 2) : 0;
-		sum += pow(fmax(0, fabs(levels[k] * steps[k] - exact[k]) - may), 2);
+		sum += pow(fmax(0, fabs(strengths[k] - exact[k]) - may), 2);
 	}
 	return sqrt(sum / 64) / (1.75 * allowance(quality) - 1.54);
+}
+
+/* Is this square of brightness right, though some of its samples went behind white or black? What a
+ * decoder shows as white may stand for each value from 255 on, and black for each one up to 0. So
+ * some values between those of the levels and those without everything behind white and black have to
+ * be right: the mean isn't off by more than the allowance, and the waves don't lose too much. The
+ * writer takes at most 15 of what is behind, so these values count, too. */
+static int
+is_right_behind(const Plane *p, int left, int top, const int16_t *levels, const uint16_t *steps, int quality)
+{
+	double exact[64], strengths[64];
+	transform(p, left, top, exact);
+	int samples[64];
+	for (int part = 0; part <= 32; part++) {
+		/* 32 times each value, because planes have whole numbers. The transform takes 128 away. */
+		for (int i = 0; i < 64; i++) {
+			double value = 128;
+			for (int k = 0; k < 64; k++)
+				if (levels[k])
+					value += levels[k] * steps[k] * wave_at(k % 8, i % 8) * wave_at(k / 8, i / 8);
+			const double behind = value - fmin(255, fmax(0, value)), taken = part > 16 ? fmax(-15, fmin(15, behind)) : behind;
+			samples[i] = lround(32 * (value - taken * (part > 16 ? part - 16 : part) / 16 - 128)) + 128;
+		}
+		transform(&(Plane) { 8, 8, samples }, 0, 0, strengths);
+		for (int k = 0; k < 64; k++)
+			strengths[k] /= 32;
+		if (fabs(strengths[0] - exact[0]) <= 8 * (allowance(quality) - 1.02) && lost_too_much(exact, strengths, 0, quality) <= 1)
+			return 1;
+	}
+	return 0;
 }
 
 static const char *
@@ -365,11 +405,15 @@ check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i,
 		for (int x = 0; x < (int) info->width_in_blocks; x++) {
 			double exact[64];
 			if (!wanted_strengths(p, 8 * x, 8 * y, !i, quality, exact)) {
-				const double lost = lost_too_much(exact, row[x], steps, !!i, quality);
+				double strengths[64];
+				for (int k = 0; k < 64; k++)
+					strengths[k] = row[x][k] * steps[k];
+				const double lost = lost_too_much(exact, strengths, !!i, quality);
 				most_lost = fmax(most_lost, lost);
-				if (lost > 1)
-					return "waves that lost too much";
-			}
+				if (lost > 1 || fabs(strengths[0] - exact[0]) > 8 * (allowance(quality) - 1.02))
+					return "a square that lost too much";
+			} else if (!is_right_behind(p, 8 * x, 8 * y, row[x], steps, quality))
+				return "a square with samples behind white or black";
 			for (int k = 0; k < 64; k++) {
 				const double off = fabs(exact[k] - row[x][k] * steps[k]) - steps[k] / 2.;
 				/* Weak levels can be left out, but not the mean, and nothing with steps of 1 and 2. */
@@ -652,6 +696,9 @@ main(int argc, char **argv)
 	}
 	for (int quality = 60; quality < 100; quality += 5)
 		check(&(JpegSettings) { .width = 400, .height = 300, .quality = quality, .progressive = 1 }, RED, draw(400, 300, RED, 1));
+	/* Samples can go so far behind white and black that a block gets another mean. */
+	for (int quality = 1; quality <= 100; quality += quality < 10 ? 1 : 6)
+		check(&(JpegSettings) { .width = 256, .height = 256, .quality = quality }, EDGES, draw(256, 256, EDGES, 1));
 	for (int quality = 1; quality <= 100; quality++) {
 		const JpegSettings s = { .width = 128, .height = 128, .quality = quality };
 		check(&s, NOISE, draw_losing(&s));
