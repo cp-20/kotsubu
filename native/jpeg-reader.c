@@ -1272,33 +1272,39 @@ single_code(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends)
  * not zero. */
 INLINE uint64_t
 rough_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, int16_t *block)
-PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 {
-	const uint32_t *const table = b->ac;
-	const int unused = FOLLOWING(s->last);
+	const uint8_t *const to = BY_INDEX(b->to);
+	const int stop = s->last + 1;
 	const int16_t dc = *block;
 	uint64_t set = 0;
-	int left = FOLLOWING(s->first) + 1;
-	do
-	LOOP(
-		writes(left, set, *in, *ends, bytes(block, BLOCK_BYTES(b->scale)))
-		keeps(left >= 0 && left <= entered(left) && LOOKED(s->bits.bytes, in, PASSED_SINCE(left)))
-		lessens(left)
-	)
-	{
+	int k = s->first;
+	unsigned ended = 0;
+#define ROUGH_AT(k) *(int16_t *) ((uint8_t *) block + to[-(k)])
+	while (k < stop) {
 		refill(in);
-		uint32_t e = look32(table, AC_BITS, in);
-		if (STEP_OF(e) <= STEP_SLOW) {
-			if (STEP_OF(e) == STEP_SLOW)
-				e = slow_code(&s->codes[b->ac_codes], in->bits, s->low);
-			if (STEP_OF(e) == STEP_END) {
-				*ends = block_ends(in, e) - 1;
+		const uint64_t e = rough_steps[in->bits >> (64 - ROUGH_BITS)];
+		/* A block with its last coefficient has no code for its end. What follows
+		 * belongs to another block. */
+		if (__builtin_expect(!e || k + ROUGH_NEEDED(e) > stop, 0)) {
+			const uint32_t one = single_code(s, b, in, &ended);
+			if (!one)
 				break;
-			}
+			k -= STEP_OF(one);
+			ROUGH_AT(k - 1) = VALUE_OF(one);
+			set |= (uint64_t) (VALUE_OF(one) != 0) << ((k - 1) & 63);
+			continue;
 		}
-		left = take(in, e, left, block, b->scale, b->to);
-		set |= (uint64_t) (VALUE_OF(e) != 0) << (FOLLOWING(left) & 63);
-	} while (left > unused);
+		drop(in, e);
+		const int first = k + ROUGH_FIRST(e) - 1, second = k + ROUGH_SECOND(e) - 1;
+		const uint64_t any = (e >> 32 & 0xffff) != 0;
+		ROUGH_AT(second) = (int16_t) (e >> 48);
+		ROUGH_AT(first) = (int16_t) (e >> 32);
+		set |= any << (first & 63) | any << (second & 63);
+		k = second + 1;
+		if ((ended = ROUGH_ENDS(e)))
+			break;
+	}
+	*ends = ended - (ended != 0);
 	*block = dc;
 	return set;
 }
@@ -2079,8 +2085,12 @@ PROMISE(
 	}
 	if (needed & NEEDS_AC)
 		ac_table(t->ac, ac, low, progressive, high);
-	if (needed & NEEDS_AC && high)
-		fine_table(t->ac, blocks);
+	if (needed & NEEDS_AC && progressive) {
+		if (high)
+			fine_table(t->ac, blocks);
+		else
+			rough_table(t->ac, blocks);
+	}
 	if (needed & NEEDS_SKIP)
 		skip_table(t->skip, ac);
 }
