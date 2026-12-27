@@ -269,6 +269,22 @@ test("z3 gets a question again if it doesn't answer", cbmc, t => {
     assert.ok(existsSync(first));
 });
 
+test("z3 gets the halves of a question if it doesn't answer", cbmc, t => {
+    const prove = tree(t, next("z3")), path = process.env.PATH, real = spawnSync("sh", ["-c", "command -v cbmc"], { encoding: "utf8" }).stdout.trim(), log = join(prove.root, "asked");
+    // This CBMC never has an answer for more than one check, except for those in harness().
+    writeFileSync(join(prove.root, "cbmc"), `#!/bin/sh
+n=0; for x; do case $x in harness.*) n=-99 ;; --property) n=$((n + 1)) ;; esac; done
+case "$*" in *--z3*) echo $n >> "${log}"; [ $n -lt 2 ] || { echo "Running SMT2 QF"; exec sleep 600; } ;; esac
+exec "${real}" "$@"
+`, { mode: 0o755 });
+    process.env.PATH = `${prove.root}:${path}`;
+    t.after(() => { process.env.PATH = path; });
+    const { status, stdout } = prove("next", "", "", "--patience", "0.2");
+    assert.equal(status, 0, stdout);
+    const asked = readFileSync(log, "utf8").trim().split("\n").map(Number);
+    assert.ok(Math.max(...asked) > 3 && asked.includes(1), asked.join(" "));
+});
+
 test("a proof that takes more than half of its time doesn't go unnoticed, also if it's an earlier result", cbmc, t => {
     const prove = tree(t, next("no-tables")), slow = /^These took more than half of the 1800 s that a proof has: next \(\S+\) \(\d+ s\)$/m;
     assert.doesNotMatch(prove("next", "", "", "--again").stdout, slow);

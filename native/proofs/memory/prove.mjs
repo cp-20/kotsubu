@@ -13,8 +13,9 @@
 //                               how it can fail, e.g. --trace read_row.pointer_dereference.3 read_row
 //
 // --jobs N at the same time, --limit SECONDS (1800) and --memory GB for each proof (all that the
-// computer has, except for 2 GB), --patience SECONDS (60) until z3 gets the same question in another
-// way, --again for what is proven already, --lines N (30) of what is wrong. --also FOLDER (can be
+// computer has, except for 2 GB), --patience SECONDS (60) until z3 gets a question in another way (a
+// single check has eight times as long), --again for what is proven already, --lines N (30) of what is
+// wrong. --also FOLDER (can be
 // repeated) takes over what is proven in the build/native/memory of another checkout, if it is still
 // the same. planted.mjs uses --results FOLDER, which gets all new results, even of what is wrong, so
 // that they don't replace those of the right code.
@@ -528,9 +529,10 @@ function groups(checks, z3, part, parts) {
     return z3 || !mine.length ? mine : [mine.flat()];
 }
 
-/** z3 gets what is about calculations with pointers apart from what is about accesses. For read_prefix_code() (vp8l-codes.c), these two take 20 s, but
- *  more than 400 s together. This doesn't change what a part has, so older results still count. */
-const questions = group => [...Map.groupBy(group, check => check.match(/\.pointer_\w+/)?.[0]).values()];
+/** z3 gets what is about calculations with pointers apart from what is about accesses, and what the called functions need apart from the rest. For
+ *  read_prefix_code() (vp8l-codes.c), the first two take 20 s, but more than 400 s together. For deflate_push() (deflate.c), the other two take less than two
+ *  minutes, and more than 15 together. This doesn't change what a part has, so older results still count. */
+const questions = group => [...Map.groupBy(group, check => check.match(/\.(pointer_\w+|precondition|loop_decreases\.\d+)/)?.[0]).values()];
 
 /** Whether a function keeps its promise, what is wrong or how much was checked, the time and the memory in GB. "broken" means that nobody knows, because a
  *  program failed, and "large" that it needs more memory. */
@@ -641,23 +643,25 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
         if (done.code) return failed(done);
     }
     let plainly = false;
-    async function solve(...more) {
+    async function solve(more, together) {
         const until = performance.now() + limits.limit * 1000, left = () => (until - performance.now()) / 1000;
-        let last, sizes = extra["object-bits"] ?? ["8", "9", "10", "12"], patience = z3 ? Number(options.patience) : Infinity;
+        let last, late = 0, sizes = extra["object-bits"] ?? (z3 ? ["8", "10", "9", "12"] : ["8", "9", "10", "12"]);
         // Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
-        // Chance decides how long z3 takes, and another size is another chance: for one check in read_lengths() (vp8l-codes.c), it needs 7 s with 10 bits, but
-        // more than half an hour with 8. In read_first_lengths(), it's the other way round. So each size gets a minute, then two, and so on.
-        ask: for (; sizes.length; patience *= 2) for (const bits of sizes) {
+        // Another size is also another chance for z3. If it gets many checks together, it needs seconds or has no answer after many minutes: for one group in
+        // read_lengths() (vp8l-codes.c), it needs 3 s with 10 bits and more than 400 s with 8, and in read_first_lengths() it's the other way round. So after
+        // two sizes, such a group gets divided. For a single check, the size matters less, but some need six minutes with each one.
+        const patience = z3 ? Number(options.patience) * (together ? 1 : 8) : Infinity;
+        ask: while (sizes.length) for (const bits of sizes) {
             last = await run([...command.filter(x => !plainly || x !== "--arrays-uf-always"), ...plainly ? ["--refine-arrays"] : lazy, "--object-bits", bits, ...more], { ...limits, limit: left(), patience });
             peak = Math.max(peak, last.peak);
             if (last.text.includes("too many addressed objects")) sizes = sizes.filter(x => x !== bits);
-            else if (!last.late || left() <= 0) break ask;
+            else if (!last.late || left() <= 0 || (together && ++late === Math.min(2, sizes.length))) break ask;
         }
-        if (tables && !plainly && (last.large || last.text.includes("unexpected array expression"))) { plainly = true; return solve(...more); }
+        if (tables && !plainly && (last.large || last.text.includes("unexpected array expression"))) { plainly = true; return solve(more, together); }
         return last;
     }
     if (options.trace) {
-        const { text } = await solve("--property", options.trace, "--trace", "--trace-show-function-calls");
+        const { text } = await solve(["--property", options.trace, "--trace", "--trace-show-function-calls"]);
         return result(false, text.split("\n").filter(l => !/__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library/.test(l)).slice(-options.lines).join("\n"));
     }
     let asked = [[]];
@@ -670,8 +674,14 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
     }
     const found = [];
     let right = 0;
-    for (const group of asked) {
-        const done = await solve(...group.flatMap(check => ["--property", check])), { code, text } = done, [, count, all] = text.match(/^\*\* (\d+) of (\d+) failed/m) ?? [];
+    for (const todo = [...asked]; todo.length;) {
+        const group = todo.shift(), together = "z3" in extra && group.length > 1 && !group[0].startsWith("harness.");
+        const done = await solve(group.flatMap(check => ["--property", check]), together);
+        if (together && done.late) {
+            todo.unshift(group.slice(0, group.length >> 1), group.slice(group.length >> 1));
+            continue;
+        }
+        const { code, text } = done, [, count, all] = text.match(/^\*\* (\d+) of (\d+) failed/m) ?? [];
         const now = failures(text), good = text.match(/: SUCCESS$/gm)?.length ?? 0;
         // CBMC ends with 10 if any check fails. After most failures it doesn't know the result of some other checks.
         if (done.late || done.large || code !== (now.length ? 10 : 0) || now.length !== Number(count) || now.every(f => [end, some].includes(f.meaning)) && now.length + good !== Number(all)) return failed(done);

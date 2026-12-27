@@ -1052,7 +1052,8 @@ deflate_push(Deflater *d, size_t n, enum Rows kind)
 	while (d->at < end)
 	LOOP(
 		writes(literals, new_ones, d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found))
-		keeps(PLACED(d) && FITS(d) && !d->repeated && d->filled - d->at <= DEFLATE_ROOM)
+		keeps(PLACED(d) && !d->repeated && d->filled - d->at <= DEFLATE_ROOM)
+		keeps(FITS(d))
 		lessens(end - d->at)
 	) {
 		if (d->block.count >= SEQUENCES) {
