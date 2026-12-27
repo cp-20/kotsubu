@@ -453,11 +453,14 @@ async function testEncoders(count) {
     lines.push(await checkValid("files of sharp", await Promise.all(pictures().map(bySharp))));
     lines.push(await checkValid("files of ffmpeg", await each(pictures(), byFfmpeg)));
     // Our own results come from pictures without losses, and from photos, whose squares can stay as they are.
+    // Those with few pixels have a single scan, see oneScan() in Spec/Files.lean. So some pictures are larger.
+    const scansOf = ({ format, quality, w, h }) => format === "baseline-jpeg" || w * h <= (quality <= 80 ? 128 * 128 : 100 * 100) ? "baseline" : "progressive";
+    const large = () => many(Math.ceil(count / 8), () => drawing(between(129, 150), between(129, 150)));
     for (const [kind, make] of [["PNG files", image => image.png()], ["JPEG files", image => image.jpeg({ quality: 95 })]]) {
-        const sources = await Promise.all(pictures().map(({ w, h, rgb }) => make(sharp(rgb, { raw: { width: w, height: h, channels: 3 } })).toBuffer()));
-        const jobs = sources.flatMap((source, i) => ["jpeg", "baseline-jpeg"].map(format => ({ source, format, quality: [1, 30, 75, 90, 98, 100][i % 6] })));
-        const files = await each(jobs, async ({ source, ...options }) => Buffer.from((await convert(source, options)).data)), movies = await defined(files);
-        movies.forEach((movie, i) => check(photoOf(movie)?.[jobs[i].format === "jpeg" ? "progressive" : "baseline"], `our result is a ${jobs[i].format}`, files[i]));
+        const sources = await Promise.all([...pictures(), ...large()].map(async ({ w, h, rgb }) => ({ w, h, source: await make(sharp(rgb, { raw: { width: w, height: h, channels: 3 } })).toBuffer() })));
+        const jobs = sources.flatMap((source, i) => ["jpeg", "baseline-jpeg"].map(format => ({ ...source, format, quality: [1, 30, 75, 90, 98, 100][i % 6] })));
+        const files = await each(jobs, async ({ source, format, quality }) => Buffer.from((await convert(source, { format, quality })).data)), movies = await defined(files);
+        movies.forEach((movie, i) => check(photoOf(movie)?.[scansOf(jobs[i])], `our result is ${scansOf(jobs[i])}`, files[i]));
         lines.push(await checkValid(`own results from ${kind}`, files, { movies }));
     }
     return lines.join("\n");
