@@ -1419,8 +1419,51 @@ PROMISE(
 			insert(a, i, gap);
 }
 
-/* Sort the colors of a picture, and find the rank of each one. Returns 255
- * if all of them are opaque. */
+/* Begin with black, and go on with the nearest color that is left each time.
+ * Transparency counts less than the colors, since only few values of it are used. */
+static void
+chain_colors(uint32_t *colors, uint8_t *from, int count)
+{
+	uint32_t rest[LITERALS + 4], last = 0;
+	uint8_t places[LITERALS];
+	memcpy(rest, colors, sizeof(uint32_t) * count);
+	memcpy(places, from, count);
+	for (int done = 0; done < count; done++) {
+		const int left = count - done;
+		/* The lanes behind the end have the last color again. The first of two equal ones wins. */
+		rest[left] = rest[left + 1] = rest[left + 2] = rest[left - 1];
+		v128_t least = wasm_i32x4_splat(INT32_MAX), at = wasm_i32x4_const(0, 1, 2, 3);
+		for (int k = 0; k < left; k += 4) {
+			const v128_t far = wasm_i8x16_abs(wasm_i8x16_sub(wasm_v128_load(rest + k), wasm_i32x4_splat(last)));
+			const v128_t rgb = wasm_v128_and(far, wasm_i32x4_splat(0xffffff));
+			const v128_t sum = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(rgb));
+			const v128_t all = wasm_i32x4_add(wasm_i32x4_add(wasm_i32x4_shl(sum, 3), sum), wasm_u32x4_shr(far, 24));
+			least = wasm_i32x4_min(least, wasm_v128_or(wasm_i32x4_shl(all, 9), at));
+			at = wasm_i32x4_add(at, wasm_i32x4_splat(4));
+		}
+		least = wasm_i32x4_min(least, wasm_i32x4_shuffle(least, least, 2, 3, 0, 1));
+		least = wasm_i32x4_min(least, wasm_i32x4_shuffle(least, least, 1, 0, 3, 2));
+		const int best = wasm_i32x4_extract_lane(least, 0) & (LITERALS - 1);
+		colors[done] = last = rest[best];
+		from[done] = places[best];
+		rest[best] = rest[left - 1];
+		places[best] = places[left - 1];
+	}
+}
+
+/* How many bits a table of these colors takes */
+static size_t
+table_bits(const uint32_t *colors, int count)
+{
+	uint8_t room[COLORS_ROOM];
+	Bits b = { room, 0, 0 };
+	write_colors(&b, colors, count);
+	return 8 * (size_t) (b.out - room) + b.used;
+}
+
+/* Put the colors of a picture in an order with small differences, and find the
+ * rank of each one: sorted, or each one next to the nearest, whatever makes the
+ * table shorter. Returns 255 if all of them are opaque. */
 static uint32_t
 sort_colors(const Vp8l *v, uint32_t *colors, uint8_t *ranks)
 PROMISE(
@@ -1429,19 +1472,32 @@ PROMISE(
 )
 {
 	uint64_t order[LITERALS];
-	uint32_t opaque = 255;
+	uint32_t other[LITERALS], opaque = 255;
+	uint8_t from[LITERALS], places[LITERALS];
 	const int count = v->count;
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, whole(order))
 		order[i] = (uint64_t) v->colors[i] << 32 | i;
 	sort(order, count);
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, opaque, whole(colors), whole(ranks))
+	COUNTS(i, count, opaque, whole(colors), whole(from))
 	{
 		colors[i] = order[i] >> 32;
 		opaque &= colors[i] >> 24;
-		ranks[(uint32_t) order[i] % LITERALS] = i;
+		from[i] = (uint32_t) order[i] % LITERALS;
 	}
+	if (count > 2) {
+		memcpy(other, colors, sizeof(uint32_t) * count);
+		memcpy(places, from, count);
+		chain_colors(other, places, count);
+		if (table_bits(other, count) < table_bits(colors, count)) {
+			memcpy(colors, other, sizeof(uint32_t) * count);
+			memcpy(from, places, count);
+		}
+	}
+	for (int i = 0; i < count; i++)
+	COUNTS(i, count, whole(ranks))
+		ranks[from[i]] = i;
 	return opaque;
 }
 
