@@ -121,4 +121,7 @@ export async function warmUp(convert) {
     files.push([drawing, 128], [baseline, 180]);
     for (let i = 0; i < 3; i++) files.push([baseline, 60], [screen, 180]);
     for (const [file, width, format] of files) await convert(file, { width, quality: 80, format });
+    // Nearly every Worker reads the URL of its request. The first use of this class
+    // takes 0.2 ms, which belongs to the start and not to that request.
+    new URL("http://a/b").pathname;
 }

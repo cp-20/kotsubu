@@ -104,8 +104,8 @@
   AVIF files, it was another 100 MB, now 8 MB. This also happened after each
   picture that needed more than 32 MiB. Without `warmUp()`, the first conversion
   takes 0.2 to 0.4 ms less, too. A Worker with `kotsubu/lite` has 19 KB less to
-  load, of 517 KB with gzip. The first request of a Worker that uses `URL` takes up
-  to 0.1 ms longer: Kotsubu itself no longer uses that class at the start.
+  load, of 517 KB with gzip. After `warmUp()`, the first request that
+  uses `URL` takes about 0.1 ms less.
 - The first conversion after `warmUp()` takes 0.5 to 1 ms less for photos and for
   screenshots in WebP files, and more than 1 ms less for a photo that becomes a
   PNG file. Screenshots in PNG files take up to 0.2 ms longer, and drawings 0.2 to
