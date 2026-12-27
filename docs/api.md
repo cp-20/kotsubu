@@ -175,7 +175,7 @@ still compiles on its first use.
 | PNG | Yes | Yes | Includes palettes, color keys, alpha and grayscale. Raster output uses 8-bit channels. |
 | GIF | Yes | Yes | Composites subframes and handles disposal, timing and loop count. |
 | WebP | Yes | Yes | Still and animated. |
-| TIFF | Yes | Yes | Reads the first image directory only. |
+| TIFF | Yes | Yes | Reads only the first picture of a file. In a DNG file from a camera or phone, that is often a small preview. |
 | APNG | Yes | Yes | Identified as `png`. Multiple frames stay animated. |
 | BMP | Yes | Yes | Decoded to an 8-bit pixel buffer. |
 | SVG | Yes | Yes | Static content only. [See what is drawn](#svg). |
