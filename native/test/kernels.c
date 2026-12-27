@@ -1324,6 +1324,16 @@ jpeg_white(uint8_t *pixels, int n)
 	put_on_white(pixels, n);
 }
 
+/* The strengths of a block, before the division by its steps */
+PROVE void
+jpeg_strengths(const uint8_t *samples, int stride, int16_t *strengths)
+{
+	vec x[SIDE];
+	strengths_of(x, samples, stride);
+	for (int j = 0; j < SIDE; j++)
+		wasm_v128_store(strengths + SIDE * j, x[j]);
+}
+
 /* The levels of n blocks. In `exact` is what their bytes are made from, and behind that the
  * first quotients, which decide what is left out. */
 PROVE uint32_t

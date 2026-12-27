@@ -7,8 +7,10 @@ The writer leaves out small levels, and its steps aren't those of the standard. 
 a step of the standard, and the whole square 1.75 allowances more. This file calculates the worst square: each of
 its waves loses the most that the writer lets it lose, all of them together. It stays inside for every quality.
 
-What it doesn't say yet: that the levels of a real file keep these limits (`lost`). The writer calculates with
-16 bits, and the tests compare its results. Squares with samples behind white and black aren't here, either:
+native/test/readers/jpeg-limits.mjs compares all of these limits with those of the writer. The 0.3 for a strength has two
+parts: the transform is precise to 0.21 for all pixels (`jpeg_strengths` in native/test/formulas.mjs), and the division to
+0.09 for all strengths (jpeg-limits.c). Which levels stand alone is a part of `jpeg_levels` there. What isn't here: the step
+from these limits to the samples of a real picture. Squares with samples behind white and black aren't here, either:
 the writer looks at each of them. -/
 
 namespace Kotsubu.Spec.JpegLimits
@@ -35,12 +37,15 @@ def own (wave : Nat) : Rat := 1 / 2 + ((wave % 8 + wave / 8 : Nat) : Rat) / 140
 /-- But never more than this, so that a wave doesn't lose much more than half a step of the standard -/
 def most (extra : Rat) (step : Nat) (standard : Rat) : Rat := max (1 / 2) (((20 * standard).floor / 40 + extra) / step)
 
-/-- What a wave can lose beyond half a step of the standard. A level that stands alone is also left out if it's a bit
-    larger: `weak`. Steps of 1 and 2 are only rounded. A level is off by half a step at most if it isn't left out. A
+/-- Up to this part of a step, a level is really left out. One that stands alone can be a bit larger: `weak`. Steps of 1
+    and 2 are only rounded. -/
+def limit (step : Nat) (own most unit : Rat) (alone : Bool) : Rat :=
+  (if step < 3 then 1 / 2 else min (own + if alone then 12 / 100 else 0) most) + unit
+
+/-- What a wave can lose beyond half a step of the standard. A level is off by half a step at most if it isn't left out. A
     strength is precise to 0.3. A wave that loses less than its half can still be off by twice that. -/
 def lost (step : Nat) (own most unit half : Rat) (alone : Bool) : Rat :=
-  let limit : Rat := (if step < 3 then 1 / 2 else min (own + if alone then 12 / 100 else 0) most) + unit
-  max (6 / 10) (max (limit * step) (step / 2) + 3 / 10 - half)
+  max (6 / 10) (max (limit step own most unit alone * step) (step / 2) + 3 / 10 - half)
 
 /-- The place in a square of each level of the file -/
 def places : List Nat := [

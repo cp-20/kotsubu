@@ -29,6 +29,14 @@ There, tests compare the version in C with the one in Lean:
 [deflate.mjs](../native/test/readers/deflate.mjs) and
 [squares.mjs](../native/test/readers/squares.mjs).
 
+[JpegLimitsFit.lean](../native/proofs/Spec/JpegLimitsFit.lean) calculates what a square
+of a JPEG file loses at most, for every quality. For that, each wave has a limit.
+[jpeg-limits.mjs](../native/test/readers/jpeg-limits.mjs) compares these limits with those of
+the writer, and tries the division by the steps with all numbers that there are. How
+precise the transform before it is, is proven for all pixels (`jpeg_strengths` in
+[formulas.mjs](../native/test/formulas.mjs)). Nothing is proven yet about squares whose
+samples go behind white or black, and about those that the edge of the picture cuts.
+
 A prover can't tell whether a statement says the right thing. For that, people have
 to read these files:
 

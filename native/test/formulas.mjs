@@ -1146,18 +1146,37 @@ proof("MAKE_JPEG", [1, 2, 3, 4, 5, 8, 9, 17].map(n => [n]), function* jpeg_white
 const ZIGZAG = range(0, 15).flatMap(sum => range(0, 8).map(i => sum % 2 ? [sum - i, i] : [i, sum - i]).filter(at => at.every(x => 0 <= x && x < 8)));
 const WAVE_STEPS = { finest: () => 1, coarsest: () => 255, mixed: (u, v) => 2 + 3 * u + 5 * v };
 
+// T.81, A.3.3: the strengths of 64 waves, which the writer has these factors larger. native/proofs/Spec/JpegLimits.lean allows an
+// error of 0.3 for this and for the division, which readers/jpeg-limits.c tries with all numbers.
+const ACROSS = [32, 33.6683264, 24.4917396714, 33.6683264, 32, 33.6683264, 24.4917396714, 33.6683264];
+const DOWN = [1, 1.0195911582, 0.7653668647, 1.0814397330, 1, 1.0814397330, 0.7653668647, 1.0195911582];
+proof("MAKE_JPEG", [[0.21]], function* jpeg_strengths(execute, error) {
+    const wave = (k, i) => k ? cosine((2 * i + 1) * k, 16).div(2) : root(Fraction.of(1, 8)), places = pairs(range(0, 8), range(0, 8)), stride = 24;
+    const prepare = m => {
+        m.samples = many(8, y => samples(m, `s${y}_`, IN + stride * y, 8));
+        return [IN, stride, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const strengths = m.read(OUT, 64, 16);
+        for (const [i, [u, v]] of places.entries()) {
+            const size = Fraction.of(ACROSS[u]).mul(Fraction.of(DOWN[v]));
+            const exact = new Real(places.map(([x, y]) => [wave(u, x).mul(wave(v, y)).mul(size), whole(m.samples[y][x])]), i ? 0 : Fraction.of(-1024).mul(size));
+            yield new Near(strengths[i], exact, size.mul(Fraction.of(error)), { low: -32768, high: 32767 });
+        }
+    }
+});
+
 // T.81, A.3.3 and A.3.4: the strengths of 64 waves, divided by their steps. The division has two factors for each of them,
 // whose product is the nearest one that 16 bits allow. The code writes how large its waves are, times 32. The first quotients
 // decide which levels are left out: small ones, and those that aren't much larger and have only such small ones near them. A bit
 // in a mask says whether a level stays or is at least 2, and another one that one is large.
 proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], [2, "mixed"]], function* jpeg_levels(execute, n, steps) {
-    const stride = 24, across = [32, 33.6683264, 24.4917396714, 33.6683264, 32, 33.6683264, 24.4917396714, 33.6683264];
-    const down = [1, 1.0195911582, 0.7653668647, 1.0814397330, 1, 1.0814397330, 0.7653668647, 1.0195911582];
+    const stride = 24;
     const wave = (k, i) => k ? cosine((2 * i + 1) * k, 16).div(2) : root(Fraction.of(1, 8)), places = pairs(range(0, 8), range(0, 8));
     const waves = many(8, k => many(8, i => wave(k, i)));
     const prepare = m => {
         m.samples = many(n, i => many(8, y => samples(m, `s${i}_${y}_`, IN + 8 * i + stride * y, 8)));
-        const sizes = places.map(([u, v]) => across[u] * down[v] * WAVE_STEPS[steps](u, v));
+        const sizes = places.map(([u, v]) => ACROSS[u] * DOWN[v] * WAVE_STEPS[steps](u, v));
         m.more = sizes.map(size => Math.min(Math.floor(Math.log2(Math.floor(32767.5 / 32768 * size))), 14));
         const smallest = more => places.map(([u, v], i) => Math.floor((WAVE_STEPS[steps](u, v) < 3 ? 0.5 : 0.5 + 0.1 * (u + v) / 14 + more) * 2 ** m.more[i]));
         m.none = smallest(0);

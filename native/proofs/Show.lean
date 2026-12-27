@@ -6,6 +6,7 @@ import Spec.DeflatePlaces
 import Spec.LzwPlaces
 import Spec.Vp8Places
 import Spec.GifPlaces
+import Spec.JpegLimits
 
 /-! # What is in a file, as JSON
 
@@ -49,7 +50,11 @@ prints what a reader knows after each code of a JPEG square, for native/test/rea
     lake exe show --deflate FILE...
 
 prints what a decoder knows after each step of a zlib stream, and then its data, for
-native/test/readers/deflate.mjs. -/
+native/test/readers/deflate.mjs.
+
+    lake exe show --jpeg-limits
+
+prints what the waves of a square may lose in a JPEG file, for native/test/readers/jpeg-limits.mjs. -/
 
 open Kotsubu.Spec
 
@@ -266,7 +271,21 @@ partial def showSquare (file : File) : IO Unit := do
   go (Jpeg.Places.begin dc data (16 * (file.get! i).toNat - 2048) 0)
   IO.println ""
 
+/-- For each quality, for brightness and colors: what is left for the square and for its mean if the writer looks at them,
+    which knows each strength up to 0.3. Then for each wave its step,
+    and up to which part of it a level is left out, usually and if it stands alone -/
+def showLimits : IO Unit := do
+  for quality in List.range' 1 100 do
+    for color in [false, true] do
+      IO.println s!"{quality} {color.toNat} {64 * (JpegLimits.left quality - 3 / 10) ^ 2} {allowance quality - 1 / 2 - 52 / 100 - 3 / 80}"
+      for w in (JpegLimits.waves quality color).mergeSort (·.place ≤ ·.place) do
+        let limit := JpegLimits.limit w.step (JpegLimits.own w.place) (JpegLimits.most (JpegLimits.leftOut quality color) w.step w.standard)
+          (JpegLimits.unit w.place w.step)
+        IO.println s!"{w.place} {w.step} {limit false} {limit true} {JpegLimits.unit w.place w.step}"
+
 def main (words : List String) : IO Unit := do
+  if words = ["--jpeg-limits"] then
+    return ← showLimits
   if let "--deflate" :: names := words then
     return ← names.forM fun name => do showSteps (← IO.FS.readBinFile name)
   if let "--lzw" :: names := words then

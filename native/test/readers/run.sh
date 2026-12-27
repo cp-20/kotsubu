@@ -62,6 +62,11 @@ if [ "$name" = lzw ] || [ "$name" = gif ] || [ "$name" = vp8-levels ]; then
     emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test "native/test/readers/$name.c" \
         -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o "build/readers/$name.cjs"
 fi
+if [ "$name" = jpeg-limits ]; then
+    mkdir -p build/readers
+    emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative native/test/readers/jpeg-limits.c native/output.c \
+        -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o build/readers/jpeg-limits.cjs
+fi
 if [ "$name" = squares ]; then
     mkdir -p build/readers
     emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test native/test/readers/squares.c \
