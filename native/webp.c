@@ -2010,9 +2010,9 @@ far_tints(Tint a, Tint b, int step)
 	return abs(a.u - b.u) > step || abs(a.v - b.v) > step;
 }
 
-/* Can somebody see a difference between the colors of visible pixels? `step` is zero to compare all bytes. For planes, it's
- * PLANES, with the same rounding as for the colors of neighboring groups in the GIF reader. */
-enum { PLANES = -1 };
+/* Can somebody see a difference between the colors of visible pixels? `step` is zero to compare all bytes. For planes, whose
+ * bytes are colors of groups, it's IN_PLANES(step). */
+#define IN_PLANES(step) (-1 - (step))
 static inline int
 edge_change(const uint8_t *a, int distance, int n, int step)
 PROMISE(needs(n >= 1 && n <= 1 << 15 && distance >= n && distance <= 1 << 16 && object(a, distance + n)) writes())
@@ -2020,7 +2020,7 @@ PROMISE(needs(n >= 1 && n <= 1 << 15 && distance >= n && distance <= 1 << 16 && 
 	const uint8_t *const b = a + distance;
 	if (!step)
 		return memcmp(a, b, n);
-	if (step != PLANES) {
+	if (step > 0) {
 		if (!memcmp(a, b, n))
 			return 0;
 		for (int i = 0; i + 4 <= n; i += 4)
@@ -2031,7 +2031,7 @@ PROMISE(needs(n >= 1 && n <= 1 << 15 && distance >= n && distance <= 1 << 16 && 
 	}
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n)
-		if (((a[i] + 8) ^ (b[i] + 8)) >= 16)
+		if (abs(a[i] - b[i]) > IN_PLANES(step))
 			return 1;
 	return 0;
 }
@@ -2057,7 +2057,7 @@ PROMISE(
 	writes()
 )
 {
-	const int dx = step == PLANES ? 1 : 8, dy = step == PLANES ? 1 : 2, right = r.x + r.w, bottom = r.y + r.h;
+	const int dx = step < 0 ? 1 : 8, dy = step < 0 ? 1 : 2, right = r.x + r.w, bottom = r.y + r.h;
 	if (!r.x && !r.y && right == w && bottom == h)
 		return 0;
 	/* There can be half a pair at the end of a side. */
@@ -2079,7 +2079,7 @@ PROMISE(
 		{
 			const uint8_t *const row = p + row_offset(y, h, stride);
 			/* Most pairs of pixels are the same. */
-			const int before = r.x && (step == PLANES || !is_repeated(row + r.x - 8)), behind = right < w && (step == PLANES || !is_repeated(row + right - 8));
+			const int before = r.x && (step < 0 || !is_repeated(row + r.x - 8)), behind = right < w && (step < 0 || !is_repeated(row + right - 8));
 			if ((before && edge_change(row + r.x - dx, dx, dx, step)) || (behind && edge_change(row + right - dx, dx, dx, step)))
 				return 1;
 		}
@@ -3098,8 +3098,9 @@ PROMISE(
 	const Rect colors = { r.x / 2, r.y / 2, (r.w + 1) / 2, (r.h + 1) / 2 };
 	const int across = (w + 1) / 2, down = (h + 1) / 2;
 	planes_facts(planes->stride, w, h);
-	const int border = m->frames && (cuts_color(planes->u, planes->stride / 2, across, down, colors, PLANES) ||
-		cuts_color(planes->v, planes->stride / 2, across, down, colors, PLANES));
+	const int step = vp8_step(m->config.quality);
+	const int border = m->frames && (cuts_color(planes->u, planes->stride / 2, across, down, colors, IN_PLANES(step)) ||
+		cuts_color(planes->v, planes->stride / 2, across, down, colors, IN_PLANES(step)));
 	if (border)
 		r = m->hides ? with_border(r, w, h) : (Rect) { 0, 0, w, h };
 	p->q.rect = r;
