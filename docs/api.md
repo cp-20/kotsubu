@@ -231,6 +231,17 @@ pixels, we compared our files with those of mozjpeg at the same SSIMULACRA2 scor
 Q40 to Q94. In the median, ours were 5.6% smaller for photos, 4.4% for large photos,
 9.0% for screenshots, and 11.3% for drawings.
 
+At the same number, our files are larger than those of mozjpeg, and look better. At Q80,
+all files of a kind together are 10 to 18% larger, and score 2 to 6 points higher. So
+compare files at the same visual quality, and not at the same number. If you come from
+mozjpeg, you can use a lower number. These get the same score as its Q80:
+
+| Source | In the median | For 8 of 10 pictures |
+| --- | --- | --- |
+| Photos | Q75 | Q71 to Q79 |
+| Screenshots | Q67 | Q54 to Q74 |
+| Drawings | Q64 | Q40 to Q74 |
+
 **Color profiles.** RGB profiles up to 256 KiB from JPEG, PNG, WebP and TIFF files stay
 attached to WebP, JPEG and PNG results, except in APNG. A profile with a broken header
 is left out. Kotsubu never applies a profile to the pixels. It ignores those of other
