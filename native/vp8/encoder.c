@@ -2259,6 +2259,22 @@ PROMISE(
 	put_bits(h, 0, 1);                    /* do not keep probabilities */
 }
 
+/* The probability that is the nearest to the share of zeros. In a sample, the
+ * usual one counts as one more symbol, because something can be missing there
+ * just by chance. */
+static int
+nearest_probability(Tally c, int usual, int sampled)
+PROMISE(
+	needs(usual >= 0 && usual <= 255 && (sampled == 0 || sampled == 1))
+	writes()
+	gives(returned >= 1 && returned <= 255)
+)
+{
+	const uint64_t zeros = 256 * (uint64_t) c.zero + sampled * usual, all = (uint64_t) c.zero + c.one + sampled;
+	const uint64_t p = all ? (zeros + all / 2) / all : 1;
+	return p < 1 ? 1 : p < 255 ? (int) p : 255;
+}
+
 /* Choose the probabilities from the counts. Each picture of the batch repeats
  * the updates, and the counts are samples: only one of step symbols. */
 STEP void
@@ -2278,12 +2294,11 @@ PROMISE(
 		const Tally c = count[i];
 		const int update = updates[i];
 		int p = usual[i], use = 0;
-		const uint32_t total = c.zero + c.one;
-		if (total) {
-			const int next = c.one ? 255 - (int) (c.one * 255 / total & 255) : 255;
+		if (c.zero || c.one) {
+			const int next = nearest_probability(c, p, step > 1);
 			const int64_t gain = branch_cost(c, p) - branch_cost(c, next);
 			const int price = pictures * (vp8_bit_cost[255 - update] - vp8_bit_cost[update] + 8 * 256);
-			if (gain > price / step && next > 0) {
+			if (gain > price / step) {
 				use = 1;
 				p = next;
 			}
