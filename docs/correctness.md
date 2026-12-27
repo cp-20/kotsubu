@@ -75,9 +75,12 @@ rules](../native/proofs/Spec/Results.lean) count:
   checkerboards of one or two pixels, the differences can cancel in the means. So
   such a weak pattern can stay invisible, but no single pixel can be off by more.
   It's always the new picture that counts, so many small changes can't add up. What
-  the frame itself loses comes on top. If a GIF file is reduced as brightness and
-  colors, without RGB between, there are such limits for these samples, and each
-  color belongs to 2 × 2 pixels.
+  the frame itself loses comes on top. An opaque GIF file can become brightness and
+  colors at once, without RGB between. Then the brightness has the same three limits.
+  A color is only known as the mean of 2 × 2 pixels there, so it has the limits of
+  the means. If red and green pixels of the same brightness change places, these
+  samples stay the same. But a lossy frame can't show that change anyway, and all
+  frames that paint something in such an animation are lossy.
 
 Lean proves two facts about these rules, which show that they mean something. If a
 valid image and a supported conversion pass the size checks of the contract, only a

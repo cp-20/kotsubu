@@ -121,7 +121,7 @@ main(void)
 	TWO(i16x8_narrow_i32x4); TWO(u16x8_narrow_i32x4);
 	TWO(i32x4_add); TWO(i32x4_sub); TWO(i32x4_mul); TWO(i32x4_min); TWO(i32x4_max); TWO(u32x4_min); TWO(u32x4_max); ONE(i32x4_abs); TWO(i32x4_dot_i16x8);
 	SHIFT(i32x4_shl); SHIFT(i32x4_shr); SHIFT(u32x4_shr);
-	ONE(i32x4_extend_low_i16x8); ONE(i32x4_extend_high_i16x8); ONE(u32x4_extend_low_u16x8); ONE(u32x4_extend_high_u16x8); ONE(u32x4_extadd_pairwise_u16x8);
+	ONE(i32x4_extend_low_i16x8); ONE(i32x4_extend_high_i16x8); ONE(u32x4_extend_low_u16x8); ONE(u32x4_extend_high_u16x8); ONE(u32x4_extadd_pairwise_u16x8); ONE(i32x4_extadd_pairwise_i16x8);
 	TWO(u32x4_extmul_low_u16x8); TWO(u32x4_extmul_high_u16x8);
 	TWO(i64x2_add); TWO(i64x2_sub); TWO(u64x2_extmul_low_u32x4); TWO(u64x2_extmul_high_u32x4);
 	FLOAT(f32x4_add); FLOAT(f32x4_sub); FLOAT(f32x4_mul); FLOAT(f32x4_div); FLOAT(f32x4_min); FLOAT(f32x4_max); FLOAT(f32x4_pmin); FLOAT(f32x4_pmax);

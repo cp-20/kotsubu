@@ -398,11 +398,11 @@ distances(vec a, vec b)
 	return wasm_v128_or(wasm_u8x16_sub_sat(a, b), wasm_u8x16_sub_sat(b, a));
 }
 
-/* The sums of four bytes each */
+/* How much larger the sums of two neighbors are than those of the other bytes */
 INLINE vec
-fours(vec v)
+pairs_away(vec now, vec old)
 {
-	return wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(v));
+	return wasm_i16x8_sub(wasm_u16x8_extadd_pairwise_u8x16(now), wasm_u16x8_extadd_pairwise_u8x16(old));
 }
 
 /* Are the values of a block so close to the old ones that nobody sees a difference? */
@@ -414,10 +414,13 @@ looks_same(const Slack *s, vec light, vec old, vec colors, vec before)
 	const vec tint = wasm_u8x16_sub_sat(distances(now, then), wasm_v128_load8_splat(&s->color));
 	if (wasm_v128_any_true(wasm_v128_or(over, tint)))
 		return 0;
-	const vec zero = SPLAT32(0), four = wasm_i32x4_sub(fours(light), fours(old)), tints = wasm_i32x4_sub(fours(now), fours(then));
+	/* Two pixels of a row, and then with those of the other one */
+	const vec pairs = pairs_away(light, old), squares = wasm_i16x8_add(pairs, wasm_i64x2_shuffle(pairs, pairs, 1, 0));
+	const vec wide = wasm_i16x8_gt(wasm_i16x8_abs(squares), wasm_i16x8_splat(s->step / 2));
+	const vec zero = SPLAT32(0), four = wasm_i32x4_extadd_pairwise_i16x8(pairs), tints = wasm_i32x4_extadd_pairwise_i16x8(pairs_away(now, then));
 	const vec two = wasm_i32x4_add(wasm_i32x4_shuffle(four, tints, 0, 1, 4, 5), wasm_i32x4_shuffle(four, zero, 2, 3, 4, 4));
 	const vec sums = wasm_i32x4_add(two, wasm_i32x4_shuffle(two, zero, 1, 4, 4, 4));
-	return !wasm_v128_any_true(wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums)));
+	return !wasm_v128_any_true(wasm_v128_or(wide, wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums))));
 }
 
 /* Store the values of a block: two rows of brightness, and four values of U

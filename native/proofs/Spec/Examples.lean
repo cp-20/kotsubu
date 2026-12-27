@@ -926,6 +926,8 @@ def filmed (second : Step) (now : List (Grid UInt8) := brightness 128 136) (sour
   looks (fun x y => if x = 9 && y = 2 then 106 else 100) && !looks (fun x y => if x = 9 && y = 2 then 107 else 100) &&
   looks (fun x y => if x / 2 = 4 && y = 2 then 104 else 100) && !looks (fun x y => if x / 2 = 4 && y = 2 then 105 else 100) &&
   looks (fun x y => if (x + y) % 2 = 0 then 106 else 94) &&
+  -- Stripes of two columns can cancel in 8 × 2 pixels, but 2 × 2 of them can only be off by 3.
+  looks (fun x _ => if x / 2 % 2 = 0 then 103 else 97) && !looks (fun x _ => if x / 2 % 2 = 0 then 104 else 96) &&
   -- One level more everywhere, and a pale line in a column or a row
   !looks (fun _ _ => 101) && !looks (fun x _ => if x = 9 then 106 else 100) && !looks (fun _ y => if y = 2 then 102 else 100)
 -- A color can be off by 3, and four of them in a row by 3 together. There are fewer at the end of a row.

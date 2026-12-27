@@ -149,11 +149,13 @@ function leaveOut(frames, w, h) {
         return last.map(copied);
     });
 }
-// Of brightness and colors
+// Of brightness and colors. The brightness also has a limit for the sums of 2 × 2 pixels, and each color belongs to as many.
 function leaveVideo(videos, [w, h], quality) {
-    const step = parts._step(quality);
+    const step = parts._step(quality), across = 4 * Math.ceil(w / 8), down = h + 1 >> 1;
+    const squares = ({ data }) => ({ w: across, h: down, across: 4, down: 1, most: step / 2, sum: () => Infinity, data: Int32Array.from({ length: across * down }, (_, i) =>
+        [0, 1, 2, 3].reduce((sum, n) => sum + data[Math.min(2 * Math.floor(i / across) + (n >> 1), h - 1) * w + Math.min(2 * (i % across) + n % 2, w - 1)], 0)) });
     const rules = [{ across: 8, down: 2, most: step / 4, sum: () => step / 3 }, ...Array(2).fill({ across: 4, down: 1, most: step / 8, sum: n => n * step / 32, ends: true })];
-    return leaveOut(videos.map(planes => planes.map((p, i) => ({ ...p, ...rules[i] }))), w, h).map((all, k) => all.map((data, i) => ({ ...videos[k][i], data })));
+    return leaveOut(videos.map(planes => [...planes.map((p, i) => ({ ...p, ...rules[i] })), squares(planes[0])]), w, h).map((all, k) => videos[k].map((p, i) => ({ ...p, data: all[i] })));
 }
 // Of pixels: their brightness and colors with the coefficients of the code, their alpha, and the pixels themselves
 const VIDEO = [[2104, 4130, 802], [-1214, -2384, 3598], [3598, -3013, -585]], ONE = 8192;
@@ -178,14 +180,16 @@ function leavePixels(screens, quality) {
     return leaveOut(frames, w, h).map(all => ({ w, h, pixels: Buffer.from(Uint8Array.from({ length: 4 * w * h }, (_, i) => all[[7, 8, 9, 6][i % 4]][i >> 2])) }));
 }
 
+const staying = (screens, held) => screens.map((_, k) => screens[Math.min(k, held)]);
+
 // What this means for all screens and the frames of a result, for both kernels
-async function filmed(input, size, goal, to, quality) {
+async function filmed(input, size, goal, to, quality, held) {
     const screens = await shown(input), same = size[0] === goal[0] && size[1] === goal[1];
     if (goal[0] > size[0] || goal[1] > size[1] || screens.some(({ pixels }) => pixels.some((a, i) => i % 4 === 3 && a < 255))) return [];
     return ["average", "two"].map((kernel, two) => {
         const videos = screens.map(screen => video(screen, goal, two));
         const all = list(videos.map(planes => Buffer.concat([u32(1), ...planes.map(({ w, h, data }) => plane(data, w, h))])));
-        const left = leaveVideo(videos, goal, quality);
+        const left = held === undefined ? leaveVideo(videos, goal, quality) : staying(videos, held);
         return Buffer.concat([u32(8, 0, 1), list([]), same ? list([]) : list([reduction(kernel, size, goal, 254)]), all,
             list(to.map(({ place: [x, y, w, h], lossy }, i) => list(!lossy || !left[i] ? [] : left[i].map((plane, k) =>
                 k ? cut(plane, [x >> 1, y >> 1, w + 1 >> 1, h + 1 >> 1], 8) : cut(plane, [x, y, w, h], 16))))),
@@ -202,8 +206,8 @@ async function photo(input, { format, quality }, { width: w, height: h }, to) {
     return [Buffer.concat([all.subarray(4), ...last, list([])])];
 }
 
-// Everything between a source and its result, once for each kernel. leave() says for which pictures the screens of an animation stand.
-async function between({ input, size, turned, options, convert }, result, leave = leavePixels) {
+// Everything between a source and its result, once for each kernel. For a mistake, the screen `held` stays from there on.
+async function between({ input, size, turned, options, convert }, result, held) {
     const [w, h] = size;
     const goal = turned ? [result.height, result.width] : [result.width, result.height];
     // Pixels of a file without losses are in the file, so nothing has to say what they are.
@@ -223,11 +227,11 @@ async function between({ input, size, turned, options, convert }, result, leave 
     const aims = async pictures => list(pictures.length ? await Promise.all(to.map((frame, i) => targets(frame, pictures[i] ?? pictures[0]))) : []);
     const ways = [Buffer.concat([await aims(screens), list([])])];
     if (leaves) {
-        const left = leave(screens, quality);
+        const left = held === undefined ? leavePixels(screens, quality) : staying(screens, held);
         ways.push(Buffer.concat([await aims(left), all(left)]));
     }
     const some = reductions(size, goal, result.frames > 1).flatMap(weights => ways.map(way => Buffer.concat([u32(8, 0, 1), list(frames), weights, all(screens), way])));
-    return input[0] === 71 && leaves ? [...await filmed(input, size, goal, to, quality), ...some] : some;
+    return input[0] === 71 && leaves ? [...await filmed(input, size, goal, to, quality, held), ...some] : some;
 }
 
 /* ---- Random jobs ---- */
@@ -324,11 +328,11 @@ async function agree({ kind, m, options }, { input, turned }, result) {
 const checks = [], found = [];   // the name of a job, its text, and what should be wrong with it
 
 // Small animations of 500 ms for each screen, whose pixels at x,y are at(x, y, k)
-const small = (w, h, n, at, quality) => complete({ kind: "png", options: { format: "webp", quality }, m: { w, h, plays: 0, frames: Array.from({ length: n }, (_, k) =>
+const small = (w, h, n, at, quality, { kind = "png", width } = {}) => complete({ kind, options: { format: "webp", quality, width }, m: { w, h, plays: 0, frames: Array.from({ length: n }, (_, k) =>
     ({ x: 0, y: 0, w, h, delay: 1, unit: 2, gone: 0, blend: 0, pixels: Buffer.from(Array.from({ length: w * h }, (_, i) => at(i % w, Math.floor(i / w), k)).flat()) })) } });
 // Changes that everybody sees although the mean stays the same, after a white screen. Red and green of the same brightness change places,
 // and every other pixel can be faint, or they do so slowly. Or random colors of the same brightness change places in 2 × 2 pixels. In others, one pixel is
-// alone between transparent ones. The definition has to refuse a result that keeps the screen `held` from there on.
+// alone between transparent ones, or a gray area gets stripes. The definition has to refuse a result that keeps the screen `held` from there on.
 const swapped = alpha => (x, y, k) => !k ? [255, 255, 255, 255] : [...(x + k) % 2 ? [255, 0, 0] : [0, 130, 0], x % 2 ? alpha : 255];
 const slowly = (x, y, k) => {
     const t = Math.min(255, 4 * k - 4), green = Math.round(t * 2104 / 4130);
@@ -343,16 +347,18 @@ const exchanged = alphas => {
     return (x, y, k) => !k ? [255, 255, 255, 255] : [...colors[4 * (8 * (y >> 1) + (x >> 1)) % 32 + ((x & 1) + 2 * (y & 1) + k & 3)], alphas[(x + 2 * y) % alphas.length]];
 };
 const alone = color => (x, y, k) => x || y ? [0, 0, 0, 0] : [...k ? color : [100, 100, 100], 255];
+const striped = size => (x, y, k) => Array(4).fill(255).fill(!k ? 255 : k < 2 ? 128 : Math.floor(x / size) % 2 ? 135 : 121, 0, 3);
 const visible = [...[1, 16, 128, 255].flatMap(alpha => [80, 90, 99].map(quality => [`red and green with alpha ${alpha}`, 8, 3, 1, quality, swapped(alpha)])),
     ...[80, 90, 99].map(quality => ["red and green, slowly", 8, 65, 1, quality, slowly]),
     ...[[255], [255, 128, 1], [0, 255, 0, 0, 255]].flatMap(alphas => [50, 80, 90].map(quality => [`random colors with alpha ${alphas}`, 16, 3, 1, quality, exchanged(alphas)])),
-    ["a pixel alone", 8, 2, 0, 80, alone([100, 95, 124])], ["a pixel alone", 8, 2, 0, 50, alone([100, 92, 140])]];
-for (const [name, w, n, held, quality, at] of visible) {
-    const job = await small(w, 2, n, at, quality), old = await small(w, 2, n, (x, y, k) => at(x, y, Math.min(k, held)), quality);
+    ["a pixel alone", 8, 2, 0, 80, alone([100, 95, 124])], ["a pixel alone", 8, 2, 0, 50, alone([100, 92, 140])],
+    ...[2, 4].map(columns => [`gray stripes of ${columns} columns in a smaller GIF file`, 32, 3, 1, 80, striped(2 * columns), { kind: "gif", width: 16 }])];
+for (const [name, w, n, held, quality, at, way = {}] of visible) {
+    const h = way.width ? 8 : 2, job = await small(w, h, n, at, quality, way), old = await small(w, h, n, (x, y, k) => at(x, y, Math.min(k, held)), quality, way);
     const text = `${name}, Q${quality}`, mistake = "a visible change left out";
     checks.push({ name: write(job, job.result, await between(job, job.result)), text });
     // Every second way says that something is left out.
-    const ways = (await between(job, old.result, screens => screens.map((_, k) => screens[Math.min(k, held)]))).filter((_, i) => i % 2);
+    const ways = (await between(job, old.result, held)).filter((_, i) => i % 2 || way.kind === "gif" && i < 2);
     checks.push({ name: write(job, old.result, ways), text: `${text}, ${mistake}`, mistake, claim: "^(what an animation leaves out is too small to see(; |$))+$" });
 }
 // Nobody sees that these stripes get one level of blue. No frame has losses, and still the second one can leave that out.

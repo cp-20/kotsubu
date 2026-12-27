@@ -3519,11 +3519,16 @@ proof("GIF_PLANES", [[3, 0, 4, 0], [3, 2, 4, 0], [1, 0, 4, 23], [1, 0, 4, 4], [1
     for (const m of execute(prepare)) {
         const old = places.map(i => m.old[i]), away = offsets(m.values, old), light = away.slice(0, 16), [f0, f1, f2, f3] = inFours(m.values.slice(0, 16), old.slice(0, 16));
         const tints = [16, 20].map(at => many(4, i => i < colors ? away[at + i] : word(0)));
-        const same = And(allWithin(light, step >> 2), ...tints.map(list => allWithin(list, step >> 3)),
-            allWithin([f0.add(f2).add(f1.add(f3))], Math.floor(step / 3)), allWithin([16, 20].flatMap(at => inFours(...[m.values, old].map(list => many(4, i => i < colors ? list[at + i] : byte(0))))), Math.floor(colors * step / 32)));
+        const limits = [...light.map(x => within(x, -(step >> 2), step >> 2)), ...tints.flat().map(x => within(x, -(step >> 3), step >> 3)),
+            ...many(4, i => within(light[2 * i].add(light[2 * i + 1]).add(light[2 * i + 8].add(light[2 * i + 9])), -(step >> 1), step >> 1)),
+            allWithin([f0.add(f2).add(f1.add(f3))], Math.floor(step / 3)), allWithin([16, 20].flatMap(at => inFours(...[m.values, old].map(list => many(4, i => i < colors ? list[at + i] : byte(0))))), Math.floor(colors * step / 32))];
+        // A question for each limit, as in shrink_marks: if the block isn't new, it holds, and if it isn't old, one of them doesn't.
+        const after = m.read(OUT, 6 * quarter), inOne = list => Concat(list), its = inOne(places.map(i => after[i])), same = its.eq(inOne(old)), isTaken = its.eq(inOne(m.values));
+        for (const limit of limits) yield Or(isTaken, limit);
+        yield Or(same, Not(And(limits)));
         const now = [...m.old];
         zip(places, m.values, old).forEach(([place, x, before]) => now[place] = If(same, before, x));
-        yield* zip(m.read(OUT, 6 * quarter), now);
+        yield* zip(after, now);
         const changed = zip(m.values, old).map(([x, before]) => x.ne(before));
         const marks = many(8, i => Or(changed[i], changed[i + 8], changed[16 + (i >> 1)], changed[20 + (i >> 1)]));
         const different = zip(m.values, old).map(([x, before]) => roundedColor(x).ne(roundedColor(before)));

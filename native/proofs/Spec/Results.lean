@@ -216,7 +216,7 @@ def Image.alpha : Image → (x y : Nat) → Rat
 /-- How far what is on the screen may be from the new picture, so that a lossy animation can leave it
     there. These are levels of brightness and colors in the range of video. -/
 structure Slack where
-  /-- For the brightness of each pixel, and for both of its colors if it isn't in planes -/
+  /-- For the brightness of each pixel, and for both of its colors if they are known -/
   each : Rat
   /-- For the mean brightness of 8 × 2 pixels -/
   mean : Rat
@@ -257,10 +257,11 @@ def Picture.video (p : Picture) : List (Grid Rat) :=
   let all := p.map fun c => (if c.a = 0 then Light.solid 0 0 0 else .solid c.r.toNat c.g.toNat c.b.toNat).ycc.video
   [all.map (·.y), all.map (·.cb), all.map (·.cr)]
 
-/-- Does the `old` picture look like the one of `now`? If they have pixels, their alpha is the same. And each
-    pixel has limits for its brightness and for both colors, because in a mean, the change of one pixel could make up
-    for that of the next one. The means of 2 × 2 and of 8 × 2 pixels have smaller ones. The code compares them with coefficients of 13 bits, which changes a limit by less
-    than 1 / 50. -/
+/-- Does the `old` picture look like the one of `now`? Brightness and both colors have limits for each pixel,
+    because in a mean, the change of one pixel could make up for that of the next one. The means of 2 × 2
+    and of 8 × 2 pixels have smaller ones. In planes, each color is already such a mean of 2 × 2 pixels, and nobody
+    knows more about it. So it only has the limits for means. In pixels, alpha stays the same, too, and the code
+    has coefficients of 13 bits, which changes a limit by less than 1 / 50. -/
 def Reduced.looks (s : Slack) (now old : Reduced) : Bool :=
   match now, old with
   | .pixels p, .pixels q =>
@@ -269,7 +270,7 @@ def Reduced.looks (s : Slack) (now old : Reduced) : Bool :=
       c.near (s.each + 1 / 50) c' && c.pairs.near (s.color + 1 / 50) c'.pairs && c.level (mean + 1 / 50) c'
   | .planes y u v, .planes y' u' v' =>
     let numbers (g : Grid UInt8) : Grid Rat := g.map fun x => (x.toNat : Rat)
-    (numbers y).near s.each (numbers y') && (numbers y).level s.mean (numbers y') &&
+    (numbers y).near s.each (numbers y') && (numbers y).pairs.near s.color (numbers y').pairs && (numbers y).level s.mean (numbers y') &&
     [(u, u'), (v, v')].all fun (c, c') => (numbers c).near s.color (numbers c') && (numbers c).levelInRows s.colorMean (numbers c')
   | _, _ => false
 

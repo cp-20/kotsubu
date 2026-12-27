@@ -897,6 +897,12 @@ wasm_u32x4_extadd_pairwise_u16x8(v128_t a)
 }
 
 static inline v128_t
+wasm_i32x4_extadd_pairwise_i16x8(v128_t a)
+{
+	return EACH(4, w, (uint32_t) (a.h[2 * i] + a.h[2 * i + 1]));
+}
+
+static inline v128_t
 wasm_i64x2_add(v128_t a, v128_t b)
 {
 	return EACH(2, l, a.l[i] + b.l[i]);

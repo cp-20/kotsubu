@@ -369,6 +369,35 @@ with a bit above its length. It can't notice a value that is missing.
 [writers.mjs](../native/test/readers/writers.mjs) compares some tables, streams and calls
 with Lean.
 
+### What a lossy animation leaves out
+
+Below quality 100, an animated WebP file can keep what is on the screen, if [the
+rules](../native/proofs/Spec/Results.lean) say that it is close enough to the new
+picture. They limit each pixel, and the means of 2 × 2 and of 8 × 2 pixels, whose squares
+begin at even columns and rows. The judge and the tests check these rules. But they
+don't say that nobody sees a difference:
+
+- If the changes of neighbors in such a square are opposite, they cancel in its mean. So
+  a flat area can stay flat, although the new picture has a weak pattern there. That is
+  possible for stripes of one column or row, for checkerboards of single pixels, and for
+  stripes of two columns or rows that begin at an odd one. All others have a smaller limit.
+  This table has the largest contrasts that can get lost:
+
+  | Quality | These patterns: gray | Red, green, blue | Others: gray | Red, green, blue |
+  | ---: | ---: | --- | ---: | --- |
+  | 80 | 12 | 32, 26, 38 | 6 | 16, 6, 18 |
+  | 90 | 6 | 16, 12, 18 | 4 | 8, 4, 10 |
+  | 99 | 2 | 4, 2, 4 | 0 | 2, 0, 2 |
+
+- An opaque GIF file below quality 90 can become brightness and colors at once. Its samples
+  of brightness are whole numbers, so gray patterns can lose a contrast of up to 15 at
+  quality 80, and others up to 8.
+- In a mean, a pixel that is almost transparent counts as much as an opaque one. So its
+  change can hide the opposite change of an opaque pixel. In an example with rows of
+  alpha 255 and 1 at quality 80, the blue of the whole picture on black should get darker
+  by 9.5 of 255 levels, and it didn't change.
+- This is also possible if no frame has losses. What a lossy frame loses comes on top.
+
 ### If you add a value to a file
 
 - `put()`, `add_bits()`, `append_code()` and `append_bits()` need a value below 2^n, and

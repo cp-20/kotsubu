@@ -114,13 +114,17 @@ check_changes(const char *name, Rect r, const uint16_t *marks, const uint32_t *b
 static int
 looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)
 {
-	int sums[3] = { 0 }, columns = 0;
+	int sums[3] = { 0 }, pairs[4] = { 0 }, columns = 0;
 	for (int i = 0; i < 16; i++) {
 		const int at = smaller(y + i / 8, h - 1) * w + smaller(x + i % 8, w - 1), d = (int) (a[at] & 255) - (int) (b[at] & 255);
 		sums[0] += d;
+		pairs[i / 2 % 4] += d;
 		if (4 * abs(d) > step)
 			return 0;
 	}
+	for (int i = 0; i < 4; i++)
+		if (2 * abs(pairs[i]) > step)
+			return 0;
 	for (int i = x; i < x + 8 && i < w; i += 2, columns++)
 		for (int c = 1; c < 3; c++) {
 			const int at = y * w + i, d = (int) (a[at] >> 8 * c & 255) - (int) (b[at] >> 8 * c & 255);
