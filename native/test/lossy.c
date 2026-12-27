@@ -190,6 +190,16 @@ add_group(const Source *p, int x, int y, double plain[3], double light[3])
 	return all;
 }
 
+/* Of two such colors, the one that is farther from gray. If both are as far, it's the first. */
+static const double *
+farther_from_gray(const double plain[3], const double light[3])
+{
+	double far[2];
+	for (int i = 0; i < 2; i++)
+		far[i] = hypot(tint_of(i ? light : plain, 0) - 128, tint_of(i ? light : plain, 1) - 128);
+	return far[1] > far[0] ? light : plain;
+}
+
 /* The colors of a picture, and the brightness of each pixel before it's rounded, for a macroblock. A color that nobody
  * sees is zero, and their brightness has no meaning. Returns whether these aren't the usual samples, or -1 if that's too close
  * to say, because the encoder calculates with fewer digits. `doubt` has what that can change in the brightness. */
@@ -214,8 +224,11 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			/* Behind an edge, the last group goes on. */
 			const int column = left / 2 + x - 1, row = top / 2 + y - 1;
 			const int px = 2 * (column < 0 ? 0 : smaller(column, columns - 1)), py = 2 * (row < 0 ? 0 : smaller(row, rows - 1));
-			double ignored[3], four[3];
-			seen[y][x] = add_group(p, px, py, ignored, four) > 0;
+			double plain[3] = { 0 }, by_light[3] = { 0 };
+			seen[y][x] = add_group(p, px, py, plain, by_light) > 0;
+			for (int c = 0; c < 3; c++)
+				plain[c] = floor(plain[c] + 0.5);
+			const double *const four = farther_from_gray(plain, by_light);
 			for (int c = 0; c < 2; c++) {
 				tints[c][y][x] = seen[y][x] ? tint_of(four, c) - 128 : 0;
 				if (uneven && x > 0 && x < 9 && y > 0 && y < 9)

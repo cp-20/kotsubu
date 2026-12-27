@@ -557,6 +557,15 @@ lossy_tints(const vec *four, vec *out)
 	out[1] = t.second;
 }
 
+/* One of two colors for each of four groups */
+PROVE void
+lossy_stronger(const vec *colors, vec *out)
+{
+	const Tints t = stronger_of((Tints) { colors[0], colors[1] }, (Tints) { colors[2], colors[3] });
+	out[0] = t.first;
+	out[1] = t.second;
+}
+
 /* 16 pixels from ten groups in each of two rows */
 PROVE void
 lossy_mixed(const int16_t *own, const int16_t *other, vec *out)

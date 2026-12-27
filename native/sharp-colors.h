@@ -6,12 +6,16 @@
  * pixel can be the one with which the decoder shows the luminance of the source.
  *
  * Here, the light of a value is its square, which is close to what screens do. The color
- * of a group is the mean of its light. For the brightness, take the gray g and the
- * differences u and v that the decoder has at a pixel. It shows the colors g + a, g + b and
- * g + c, which are g plus sums of u and v. Their luminance is (g + m)^2 + p^2 + q^2 with
- * other sums m, p and q. So g = sqrt(luminance of the source - p^2 - q^2) - m. It can be darker
- * than black or brighter than white, if the format has room. A decoder cuts off colors that are,
- * and then the luminance isn't quite right. Making up for that would move g too far from the source.
+ * of a group is the plain mean of its pixels or the mean of their light, whichever has more
+ * color. Beside white, a thin line would get pale with the mean of light, because white has
+ * so much of it. On a dark ground, it would lose its color with the plain mean.
+ *
+ * For the brightness, take the gray g and the differences u and v that the decoder has at a
+ * pixel. It shows the colors g + a, g + b and g + c, which are g plus sums of u and v. Their
+ * luminance is (g + m)^2 + p^2 + q^2 with other sums m, p and q. So
+ * g = sqrt(luminance of the source - p^2 - q^2) - m. It can be darker than black or brighter
+ * than white, if the format has room. A decoder cuts off colors that are, and then the
+ * luminance isn't quite right. Making up for that would move g too far from the source.
  *
  * Pixels are in the order blue, green, red, alpha, and opaque unless a function says something else. Everything is inline, so that
  * the numbers of each writer become constants in its code. */
@@ -79,6 +83,13 @@ farther_beside(vec far, Seen a)
 	return farther_seen(far, a, (Seen) { wasm_i32x4_shuffle(a.tones, a.tones, 1, 0, 3, 2), wasm_i32x4_shuffle(a.seen, a.seen, 1, 0, 3, 2) });
 }
 
+/* The sums of two neighbours, for the lanes of 32 bits in two vectors */
+INLINE vec
+add_neighbours(vec a, vec b)
+{
+	return wasm_i16x8_add(wasm_i32x4_shuffle(a, b, 0, 2, 4, 6), wasm_i32x4_shuffle(a, b, 1, 3, 5, 7));
+}
+
 /* The sums of the squares for two groups, from two rows with two channels of four pixels */
 INLINE vec
 sum_squares(vec a, vec b)
@@ -116,18 +127,34 @@ tints_from(vec br, vec g, const Shades *s)
 	return (Tints) { weigh_shades(br, ga, s->first, 17), weigh_shades(br, ga, s->second, 17) };
 }
 
+/* The one of two colors with more color, so that is farther from gray, for each group. If both are as far, they are plain. */
+INLINE Tints
+stronger_of(Tints plain, Tints light)
+{
+	const vec middle = SPLAT16(128);
+	const vec a = wasm_i16x8_sub(wasm_v128_or(plain.first, wasm_i32x4_shl(plain.second, 16)), middle);
+	const vec b = wasm_i16x8_sub(wasm_v128_or(light.first, wasm_i32x4_shl(light.second, 16)), middle);
+	const vec light_wins = wasm_i32x4_lt(wasm_i32x4_dot_i16x8(a, a), wasm_i32x4_dot_i16x8(b, b));
+	return (Tints) { wasm_v128_bitselect(light.first, plain.first, light_wins), wasm_v128_bitselect(light.second, plain.second, light_wins) };
+}
+
 /* Those of four pixels in each of two rows from p, and of the same from q */
 INLINE Tints
 tints_of(const uint8_t *p, const uint8_t *q, int stride, const Shades *s)
 {
 	const vec even = SPLAT16(0xff), low = SPLAT32(0xff);
-	vec br[2], g[2];
+	vec br[2], g[2], br_light[2], g_light[2];
 	for (int i = 0; i < 2; i++) {
 		const vec a = wasm_v128_load(i ? q : p), b = wasm_v128_load((i ? q : p) + stride);
-		br[i] = sum_squares(wasm_v128_and(a, even), wasm_v128_and(b, even));
-		g[i] = sum_squares(wasm_v128_and(wasm_u32x4_shr(a, 8), low), wasm_v128_and(wasm_u32x4_shr(b, 8), low));
+		const vec a_br = wasm_v128_and(a, even), b_br = wasm_v128_and(b, even);
+		const vec a_g = wasm_v128_and(wasm_u32x4_shr(a, 8), low), b_g = wasm_v128_and(wasm_u32x4_shr(b, 8), low);
+		br[i] = wasm_i16x8_add(a_br, b_br);
+		g[i] = wasm_i16x8_add(a_g, b_g);
+		br_light[i] = sum_squares(a_br, b_br);
+		g_light[i] = sum_squares(a_g, b_g);
 	}
-	return tints_from(roots_of(br[0], br[1]), roots_of(g[0], g[1]), s);
+	const Tints plain = tints_from(add_neighbours(br[0], br[1]), add_neighbours(g[0], g[1]), s);
+	return stronger_of(plain, tints_from(roots_of(br_light[0], br_light[1]), roots_of(g_light[0], g_light[1]), s));
 }
 
 /* The mean of one channel, times 4, for groups of four numbers. The sums have each group twice. */
@@ -138,7 +165,14 @@ four_times(vec sum, vec shares, vec more)
 	return wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_div(wasm_f32x4_convert_i32x4(wasm_i32x4_shl(both, 2)), wasm_f32x4_convert_i32x4(shares)), more));
 }
 
-/* The same for two groups of pixels that can be transparent, each in two lanes. Each pixel counts by its opacity in 32 steps.
+/* The colors of two groups, each in two lanes, from four times their blue and red, and their green */
+INLINE Tints
+tints_of_two(vec blue_red, vec green, const Shades *s)
+{
+	return tints_from(zip_low16(blue_red, wasm_i64x2_shuffle(blue_red, blue_red, 1, 0)), wasm_u32x4_extend_low_u16x8(green), s);
+}
+
+/* The same as tints_of() for two groups of pixels that can be transparent, each in two lanes. Each pixel counts by its opacity in 32 steps.
  * If somebody sees through one of them, the color is the plain mean: in front of white, that's the right one, and in front of
  * black, the mean of light. Nobody knows what is behind the picture. `seen` gets ones for groups with a pixel that somebody
  * sees, and the others get zero. */
@@ -158,10 +192,9 @@ seen_tints_of(vec a, vec b, vec *seen, const Shades *s)
 		plain[i] = four_times(wasm_i32x4_add(x_part, y_part), all, SPLATF(.5f));
 	}
 	*seen = wasm_i32x4_ne(all, zero);
-	const vec which = wasm_i16x8_narrow_i32x4(translucent, translucent);
-	const vec blue_red = wasm_v128_bitselect(wasm_i16x8_narrow_i32x4(plain[0], plain[2]), roots_of(light[0], light[2]), wasm_i32x4_shuffle(which, which, 0, 1, 0, 1));
-	const vec green = wasm_v128_bitselect(wasm_i16x8_narrow_i32x4(plain[1], plain[1]), roots_of(light[1], light[1]), which);
-	return tints_from(zip_low16(blue_red, wasm_i64x2_shuffle(blue_red, blue_red, 1, 0)), wasm_u32x4_extend_low_u16x8(green), s);
+	const Tints mean = tints_of_two(wasm_i16x8_narrow_i32x4(plain[0], plain[2]), wasm_i16x8_narrow_i32x4(plain[1], plain[1]), s);
+	const Tints best = stronger_of(mean, tints_of_two(roots_of(light[0], light[2]), roots_of(light[1], light[1]), s));
+	return (Tints) { wasm_v128_bitselect(mean.first, best.first, translucent), wasm_v128_bitselect(mean.second, best.second, translucent) };
 }
 
 /* A row of eight groups of one color, less 128, with the ones to the left and to the right of each */

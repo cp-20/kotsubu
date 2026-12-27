@@ -2927,9 +2927,9 @@ proof("LOSSY", [[80, 0], [48, 1]],
         }
     });
 
-/* Sharp colors, see sharp-colors.h. In short: with the square of a value as its light, each group has the mean of its light, and
- * the brightness of a pixel is the one with which a decoder shows its luminance. lossy_squares() and lossy_tints() are about the first
- * part, with the roots between them, which test/lossy.c goes through one by one. The others are about the second part: what a
+/* Sharp colors, see sharp-colors.h. In short: with the square of a value as its light, each group has its plain mean or the mean of its
+ * light, whichever has more color, and the brightness of a pixel is the one with which a decoder shows its luminance. lossy_squares(),
+ * lossy_tints() and lossy_stronger() are about the first part, with the roots between them, which test/lossy.c goes through one by one. The others are about the second part: what a
  * decoder has at a pixel, whether that's another color, and then gray = sqrt(rest) - m. test/lossy.c compares all of it with plain code.
  * Any brightness gives a right file. */
 proof("LOSSY", [[]], function* lossy_squares(execute) {
@@ -2943,7 +2943,7 @@ proof("LOSSY", [[]], function* lossy_squares(execute) {
 });
 
 // Four times a channel is a whole number up to 1020 here. This proves it up to 1023.
-proof("LOSSY", [[]], relies("sharp-colors.h", "return tints_from(roots_of(br[0], br[1]), roots_of(g[0], g[1]), s);"), function* lossy_tints(execute) {
+proof("LOSSY", [[]], relies("sharp-colors.h", "return stronger_of(plain, tints_from(roots_of(br_light[0], br_light[1]), roots_of(g_light[0], g_light[1]), s));"), function* lossy_tints(execute) {
     const prepare = m => {
         [m.br, m.g] = [["br", 8], ["g", 4]].map(([name, count]) => many(count, i => ZeroExt(6, m.unknown(`${name}${i}`, 10))));
         m.write(IN, m.br, 16);
@@ -2955,6 +2955,22 @@ proof("LOSSY", [[]], relies("sharp-colors.h", "return tints_from(roots_of(br[0],
         for (const [plane, i] of pairs([0, 1], four)) {
             const [factors, start] = video(1 + plane), channels = [m.br[2 * i], m.g[i], m.br[2 * i + 1]];
             yield new Near(out[4 * plane + i], new Real(channels.map((x, c) => [factors[c].div(4), whole(x)]), start), 0.5081);
+        }
+    }
+});
+
+// The color of a group is always one of the two, and never less far from gray than the other one.
+proof("LOSSY", [[]], function* lossy_stronger(execute) {
+    const prepare = m => {
+        m.colors = many(4, k => many(4, i => ZeroExt(24, m.unknown(`color${k}_${i}`, 8))));
+        m.colors.forEach((values, k) => m.write(IN + 16 * k, values, 32));
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const out = m.read(OUT, 8, 32), square = x => x.sub(128).mul(x.sub(128));
+        for (const i of four) {
+            const [plain, light] = [0, 2].map(k => m.colors.slice(k, k + 2).map(values => values[i])), far = ([u, v]) => square(u).add(square(v));
+            for (const plane of [0, 1]) yield [out[4 * plane + i], If(far(plain).lt(far(light)), light[plane], plain[plane])];
         }
     }
 });

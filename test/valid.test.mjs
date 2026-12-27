@@ -563,7 +563,8 @@ test("an animation has at most 12 MiB with its color profile", async () => {
     }));
     const file = n => animated(256, 256, Array.from({ length: n }, (_, i) => i % 2 ? a : b));
     const [two, four] = await Promise.all([2, 4].map(async n => (await convert(file(n), bounds)).data.length));
-    const longest = file(2 + 2 * Math.floor((most - two) / (four - two)));
+    // What is left is less than another frame, and the profile is larger than one.
+    const longest = file(2 + Math.floor((most - two) / ((four - two) / 2)));
     const { data } = await convert(longest, bounds), color = profile(1 << 18);
     assert(data.length <= most && data.length + color.length > most);
     const more = Buffer.concat([longest.subarray(0, 30), riff("ICCP", color), longest.subarray(30)]);
