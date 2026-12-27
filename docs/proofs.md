@@ -443,12 +443,19 @@ the file. If a value had a bit above its length, it would change the next one.
   as many bytes as planned, or memory runs out. It takes as given that the plan was made for
   the same pixels, and what [output.h](../native/output.h) promises. This says nothing about
   what the bytes mean.
+- For lossless WebP, a [program that follows a reader](../native/proofs/memory/vp8l-steps.h)
+  gets the symbols that say which group of codes each tile has. CBMC proves that it finds
+  the same groups ([vp8l-groups.c](../native/vp8l-groups.c)). That the file has the bits of
+  these symbols isn't proven.
+- A table of colors in lossless WebP can change its order twice. CBMC proves that no color
+  gets lost, and that the number of each color is its place.
 - For JPEG, adding a clean value works, and four at once are the same as one after the
   other. The values of the functions with SIMD are clean.
 - **Open:**
   - The rare values of JPEG files, and the way of all values through memory.
   - The pixels of lossless WebP pictures with many colors, in
-    [vp8l-any.c](../native/vp8l-any.c). It is only proven that they stay in their memory.
+    [vp8l-any.c](../native/vp8l-any.c). Except for the groups, it is only
+    proven that they stay in their memory.
   - The list of a DEFLATE block says how many literals are in front of each match. With a
     wrong sum of these numbers, literals would be missing at its end.
   - DEFLATE has a table for pairs of literals. It is right when it is made, and the writer

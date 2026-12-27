@@ -87,6 +87,16 @@ INLINE uint64_t down(uint64_t x, uint64_t n) { return x >> (n & 63); }
 #define ENTRY_CHECK(entry, before) ((void) 0)
 #endif
 
+/* vp8l-groups.c proves more about some functions, with a program that follows a reader. */
+#ifdef GROUPS_SAYS
+#include "proofs/memory/vp8l-steps.h"
+#define GROUPS_MEANS(...) __VA_ARGS__
+#define GROUPS_ALSO(...) , __VA_ARGS__
+#else
+#define GROUPS_MEANS(...)
+#define GROUPS_ALSO(...)
+#endif
+
 /* Add an entry to the local variables of a loop. */
 #define APPEND(entry) (ENTRY_CHECK(entry, used), bits = down(bits, entry) | (entry), used += (entry) & 63)
 #define FLUSH() (put_eight(out, __builtin_rotateleft64(bits, used)), out += used >> 3, used &= 7)
@@ -2585,6 +2595,82 @@ PROMISE(
 /* What is too large isn't better than the simple way. */
 #define AT_MOST(out, n) ((out)->size - before((out)->size) <= 4 * (n) + VP8L_MORE)
 
+#ifdef GROUPS_SAYS
+/* This is true for any tile of a run that isn't done yet. */
+anything(any_tile);
+#define SAME_GROUP(tiles, t, distance) ((t) >= (distance) && (tiles)[t].group == (tiles)[(t) - (distance)].group)
+#define RUN_RIGHT(tiles, i, end, n, distance) whichever(any_tile, n, any_tile < (i) || any_tile >= (end) || SAME_GROUP(tiles, any_tile, distance))
+/* The picture with the groups has the number of a tile in green and red. The reader has done all tiles before i. */
+#define GROUP_COLOR(tile) ((uint32_t) (tile).group << 8)
+#define GROUPS_READ(i, n, across) (!steps.wrong && steps.part == STEP_GREEN && steps.cache_bits == 0 && steps.done == (uint32_t) (i) && \
+	steps.all == (uint32_t) (n) && steps.w == (uint32_t) (across))
+
+/* The same as steps_number(), since a promise can't call it */
+#define NUMBER_EXTRA(x) ((x) < 4 ? 0 : ((x) - 2) >> 1)
+#define NUMBER_READ(x, bits) (((x) < 4 ? (x) + 1 : ((2 + ((x) & 1)) << NUMBER_EXTRA(x)) + 1) + ((bits) & ((1u << NUMBER_EXTRA(x)) - 1)))
+
+/* Any tile of a run, and the one that it comes from
+ * Meaning: choose */
+static void
+copied_group(const Tile *tiles, int t, int i, int end, int n, int distance)
+PROMISE(
+	needs(TILES(tiles, n) && t >= i && t < end && end <= n && i >= 0 && distance >= 1)
+	GROUPS_MEANS(needs(RUN_RIGHT(tiles, i, end, n, distance) && choose(any_tile, t)))
+	writes()
+	GROUPS_MEANS(gives(SAME_GROUP(tiles, t, distance)))
+)
+{
+	(void) tiles, (void) t, (void) i, (void) end, (void) n, (void) distance;
+}
+
+/* What a reader does with the symbols of a single tile: green, red, blue and alpha */
+static void
+read_group(uint32_t symbol, uint32_t there)
+PROMISE(
+	needs(1)
+	writes(steps, steps_cache)
+	GROUPS_MEANS(
+		needs(!steps.wrong && steps.part == STEP_GREEN && steps.cache_bits == 0 && steps.done < steps.all && symbol < LITERALS && there == symbol << 8)
+		gives(!steps.wrong && steps.part == STEP_GREEN && steps.cache_bits == 0 && steps.done == before(steps.done) + 1 && steps.all == before(steps.all) && steps.w == before(steps.w))
+	)
+)
+{
+	steps_symbol(symbol, 0, 0, there, 0);
+	steps_symbol(0, 0, 0, there, 0);
+	steps_symbol(0, 0, 0, there, 0);
+	steps_symbol(0, 0, 0, there, 0);
+}
+
+/* And with those of a copy. The first distances of the format are the tile above and the left one. */
+static void
+read_groups(uint32_t symbol, uint32_t behind, int far, const Tile *tiles, int i, int run, int n, int across)
+PROMISE(
+	needs(TILES(tiles, n) && i >= 0 && run >= 1 && run <= n - i && across >= 1 && (far == 0 || far == 1))
+	writes(steps, steps_cache)
+	GROUPS_MEANS(
+		needs(GROUPS_READ(i, n, across) && symbol >= LITERALS && symbol < STEP_CACHED && NUMBER_READ(symbol - LITERALS, behind) == (uint32_t) run)
+		needs(i >= (far ? 1 : across) && RUN_RIGHT(tiles, i, i + run, n, far ? 1 : across))
+		gives(GROUPS_READ(i + run, n, across))
+	)
+)
+{
+	steps_symbol(symbol, 0, behind, 0, 0);
+	const uint32_t number = steps_number(far, 0);
+	steps_symbol(far, 0, 0, 0, number == 1 ? across : 1);
+	for (int k = 0; k < run; k++)
+	LOOP(
+		writes(k, steps, steps_cache)
+		keeps(k >= 0 && k <= run && !steps.wrong && steps.part == (k < run ? STEP_COPY : STEP_GREEN) && steps.cache_bits == 0 && steps.done == (uint32_t) (i + k) && steps.copied == (uint32_t) k)
+		keeps(steps.count == (uint32_t) run && steps.all == (uint32_t) n && steps.w == (uint32_t) across && steps.distance == (uint32_t) (far ? 1 : across))
+		lessens(run - k)
+	)
+	{
+		copied_group(tiles, i + k, i, i + run, n, far ? 1 : across);
+		steps_copy(GROUP_COLOR(tiles[steps.done - steps.distance]), GROUP_COLOR(tiles[steps.done]));
+	}
+}
+#endif
+
 /* The next tiles from i on that all have the group of their left neighbor, or of the one above. `end` is
  * where the last such run ends, so that no tile of it is compared again. */
 INLINE int
@@ -2593,6 +2679,7 @@ PROMISE(
 	needs(TILES(tiles, n) && i >= 0 && i < n && distance >= 1 && object(end, sizeof(int)) && *end >= 0 && *end <= n)
 	writes(*end)
 	gives(returned >= 0 && returned <= n - i && returned <= LENGTH_MAX && *end >= 0 && *end <= n)
+	GROUPS_MEANS(needs(RUN_RIGHT(tiles, i, *end, n, distance)) gives(RUN_RIGHT(tiles, i, *end, n, distance) && (returned == 0 || (i >= distance && returned <= *end - i))))
 )
 {
 	if (i < distance)
@@ -2601,7 +2688,7 @@ PROMISE(
 		*end = i;
 	if (*end == i)
 		while (*end < n && tiles[*end].group == tiles[*end - distance].group)
-		LOOP(writes(*end) keeps(*end >= i && *end <= n) lessens(n - *end))
+		LOOP(writes(*end) keeps(*end >= i && *end <= n) GROUPS_MEANS(keeps(RUN_RIGHT(tiles, i, *end, n, distance))) lessens(n - *end))
 			++*end;
 	return *end - i < LENGTH_MAX ? *end - i : LENGTH_MAX;
 }
@@ -2651,6 +2738,7 @@ PROMISE(
 	needs(TILES(tiles, n) && across >= 1 && BITS(b, IMAGE_ROOM(n)))
 	writes(*b, whole(b->out))
 	gives(WROTE(b, IMAGE_ROOM(n) - 8))
+	GROUPS_MEANS(writes(steps, steps_cache) gives(GROUPS_READ(n, n, across)))
 )
 {
 	uint32_t uses[GREENS] = { 0 }, fars[DISTANCES] = { 0 }, codes[SYMBOLS] = { 0 }, far_codes[SYMBOLS] = { 0 };
@@ -2667,26 +2755,31 @@ PROMISE(
 		PUT_ZERO(b);
 	spill(b);
 	Bits t = *b;
+	GROUPS_MEANS(steps_begin(0, across, n, 0);)
 	/* A copy takes up to 40 bits, but at least the place of eight tiles. */
 	for (int i = 0; i < n;)
 	LOOP(
-		writes(i, t, whole(ends), whole(b->out))
+		writes(i, t, whole(ends), whole(b->out) GROUPS_ALSO(steps, steps_cache))
 		keeps(i >= 0 && i <= n && ends[0] >= 0 && ends[0] <= n && ends[1] >= 0 && ends[1] <= n)
 		keeps(i >= 0 && i <= n && t.used <= 7 && GOT(t, b->out, 7 + 15 * (unsigned) i))
+		GROUPS_MEANS(keeps(GROUPS_READ(i, n, across) && RUN_RIGHT(tiles, i, ends[0], n, across) && RUN_RIGHT(tiles, i, ends[1], n, 1)))
 		lessens(n - i)
 	)
 	{
 		int far = 0;
 		unsigned more = 0;
 		const int run = run_of_groups(tiles, i, n, across, ends, &far);
-		const uint32_t code = code_at(codes, run ? LITERALS + prefix_of(run, &more) : tiles[i].group, SYMBOLS, 15);
+		const unsigned symbol = run ? LITERALS + prefix_of(run, &more) : tiles[i].group;
+		const uint32_t code = code_at(codes, symbol, SYMBOLS, 15);
 		remember(t.out, b->out);
 		put(&t, code & 0xffff, code >> 16 & 15);
 		if (run) {
-			const uint32_t distance = code_at(far_codes, far, SYMBOLS, 15);
-			put(&t, (run - 1) & ((1u << more) - 1), more);
+			const uint32_t distance = code_at(far_codes, far, SYMBOLS, 15), behind = (run - 1) & ((1u << more) - 1);
+			put(&t, behind, more);
 			put(&t, distance & 0xffff, distance >> 16 & 15);
+			GROUPS_MEANS(read_groups(symbol, behind, far, tiles, i, run, n, across);)
 		}
+		GROUPS_MEANS(else read_group(symbol, GROUP_COLOR(tiles[i]));)
 		spill(&t);
 		i += run ? run : 1;
 	}

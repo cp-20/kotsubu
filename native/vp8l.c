@@ -1383,82 +1383,124 @@ PROMISE(
 	return parse_pixels(v, pixels, n, p);
 }
 
-/* Move a[i] in front of the larger ones, in steps of `gap`. */
-INLINE void
-insert(uint64_t *a, int i, int gap)
-PROMISE(
-	needs(object(a, sizeof(*a) * ((size_t) i + 1)) && gap >= 1 && i >= gap && i < LITERALS)
-	writes(whole(a))
-)
-{
-	const uint64_t x = a[i];
-	for (; i >= gap && a[i - gap] > x; i -= gap)
-	LOOP(
-		writes(i, whole(a))
-		keeps(i >= 0 && i <= entered(i))
-		lessens(i)
-	)
-		a[i] = a[i - gap];
-	a[i] = x;
-}
+/* For the proof that no color gets lost while a table changes its order: this one had the number `color` at first. A
+ * table right for it has its value at each place with this number, and there is such a place. */
+#ifdef CBMC
+anything(any_color);
+#define ONE_COLOR , uint32_t value, int color
+#define THIS_COLOR , value, color
+#define COLOR_KEPT(n, number, color_at) (color < 0 || color >= LITERALS || (every(i_, LITERALS, i_ >= (n) || (number) != (uint32_t) color || (color_at) == value) && \
+	!every(i_, LITERALS, i_ >= (n) || (number) != (uint32_t) color)))
+#else
+#define ONE_COLOR
+#define THIS_COLOR
+#endif
+/* Both parts of a table that is divided: those in front are done, and the others are left. */
+#define NOT_LOST(done, number, color_at, left, number2, color2_at) (color < 0 || color >= LITERALS || \
+	(every(i_, LITERALS, i_ >= (done) || (number) != (uint32_t) color || (color_at) == value) && every(i_, LITERALS, i_ >= (left) || (number2) != (uint32_t) color || (color2_at) == value) && \
+	(!every(i_, LITERALS, i_ >= (done) || (number) != (uint32_t) color) || !every(i_, LITERALS, i_ >= (left) || (number2) != (uint32_t) color))))
+/* The same for numbers with 64 bits, which have the color above its number. x is at place `hole`. */
+#define ORDER_KEPT(a, n, hole, x) COLOR_KEPT(n, (uint8_t) (i_ == (hole) ? (x) : (a)[i_]), (i_ == (hole) ? (x) : (a)[i_]) >> 32)
 
 static const uint8_t gaps[] = { 57, 23, 10, 4, 1 };
 
+/* Move each number in front of the larger ones, in steps that get smaller.
+ * Proof: z3 */
 STEP void
-sort(uint64_t *a, int n)
+sort(uint64_t *a, int n ONE_COLOR)
 PROMISE(
-	needs(object(a, sizeof(*a) * n) && n >= 0 && n <= LITERALS)
+	needs(object(a, sizeof(*a) * LITERALS) && n >= 0 && n <= LITERALS && ORDER_KEPT(a, n, -1, 0))
 	writes(whole(a))
+	gives(ORDER_KEPT(a, n, -1, 0))
 )
 {
 	for (int g = 0; g < 5; g++)
-	COUNTS(g, 5, whole(a))
+	LOOP(writes(g, whole(a)) keeps(g >= 0 && g <= 5 && ORDER_KEPT(a, n, -1, 0)) lessens(5 - g))
 		for (int gap = gaps[g], i = gap; i < n; i++)
-		LOOP(
-			writes(i, whole(a))
-			keeps(i >= gap)
-			lessens(i < n ? n - i : 0)
-		)
-			insert(a, i, gap);
+		LOOP(writes(i, whole(a)) keeps(i >= gap && ORDER_KEPT(a, n, -1, 0)) lessens(i < n ? n - i : 0))
+		{
+			const uint64_t x = a[i];
+			int k = i;
+			for (; k >= gap && a[k - gap] > x; k -= gap)
+			LOOP(writes(k, whole(a)) keeps(k >= 0 && k <= i && ORDER_KEPT(a, n, k, x)) lessens(k))
+				a[k] = a[k - gap];
+			a[k] = x;
+		}
+}
+
+/* The nearest color to `last` of those that are left.
+ * Transparency counts less than the colors, since only few values of it are used. */
+INLINE int
+nearest_color(uint32_t *rest, int left, uint32_t last)
+PROMISE(
+	needs(object(rest, sizeof(uint32_t) * (LITERALS + 4)) && left >= 1 && left <= LITERALS)
+	writes(rest[left], rest[left + 1], rest[left + 2])
+	gives(returned >= 0 && returned < left)
+)
+{
+	/* The lanes behind the end have the last color again. The first of two equal ones wins. */
+	rest[left] = rest[left + 1] = rest[left + 2] = rest[left - 1];
+	v128_t least = wasm_i32x4_splat(INT32_MAX), at = wasm_i32x4_const(0, 1, 2, 3);
+	for (int k = 0; k < left; k += 4)
+	LOOP(writes(k, least, at) keeps(k >= 0 && k <= left + 3 && k % 4 == 0) lessens(left + 3 - k))
+	{
+		const v128_t far = wasm_i8x16_abs(wasm_i8x16_sub(wasm_v128_load(rest + k), wasm_i32x4_splat(last)));
+		const v128_t rgb = wasm_v128_and(far, wasm_i32x4_splat(0xffffff));
+		const v128_t sum = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(rgb));
+		const v128_t all = wasm_i32x4_add(wasm_i32x4_add(wasm_i32x4_shl(sum, 3), sum), wasm_u32x4_shr(far, 24));
+		least = wasm_i32x4_min(least, wasm_v128_or(wasm_i32x4_shl(all, 9), at));
+		at = wasm_i32x4_add(at, wasm_i32x4_splat(4));
+	}
+	least = wasm_i32x4_min(least, wasm_i32x4_shuffle(least, least, 2, 3, 0, 1));
+	least = wasm_i32x4_min(least, wasm_i32x4_shuffle(least, least, 1, 0, 3, 2));
+	/* It is one of those that are left, but a proof can't know this. */
+	const int found = wasm_i32x4_extract_lane(least, 0) & (LITERALS - 1);
+	return found < left ? found : left - 1;
+}
+
+/* Take the nearest color to `last` from those that are left, and put the last one of them in its place.
+ * Proof: z3 */
+INLINE void
+take_color(uint32_t *colors, uint8_t *from, int done, uint32_t *rest, uint8_t *places, int left, uint32_t last ONE_COLOR)
+PROMISE(
+	needs(object(colors, sizeof(uint32_t) * LITERALS) && object(from, LITERALS) && object(rest, sizeof(uint32_t) * (LITERALS + 4)) && object(places, LITERALS))
+	needs(done >= 0 && left >= 1 && left <= LITERALS - done && NOT_LOST(done, from[i_], colors[i_], left, places[i_], rest[i_]))
+	writes(whole(colors), whole(from), whole(rest), whole(places))
+	gives(NOT_LOST(done + 1, from[i_], colors[i_], left - 1, places[i_], rest[i_]))
+)
+{
+	const int best = nearest_color(rest, left, last);
+	colors[done] = rest[best];
+	from[done] = places[best];
+	rest[best] = rest[left - 1];
+	places[best] = places[left - 1];
 }
 
 /* Begin with black, and go on with the nearest color that is left each time.
- * Transparency counts less than the colors, since only few values of it are used. */
+ * Proof: z3 */
 static void
-chain_colors(uint32_t *colors, uint8_t *from, int count)
+chain_colors(uint32_t *colors, uint8_t *from, int count ONE_COLOR)
 PROMISE(
-	needs(count >= 1 && count <= LITERALS && object(colors, sizeof(uint32_t) * count) && object(from, count))
+	needs(count >= 1 && count <= LITERALS && object(colors, sizeof(uint32_t) * LITERALS) && object(from, LITERALS) && COLOR_KEPT(count, from[i_], colors[i_]))
 	writes(whole(colors), whole(from))
+	gives(COLOR_KEPT(count, from[i_], colors[i_]))
 )
 {
 	uint32_t rest[LITERALS + 4], last = 0;
 	uint8_t places[LITERALS];
-	memcpy(rest, colors, sizeof(uint32_t) * count);
-	memcpy(places, from, count);
+	/* All of them, since a fixed number of bytes is faster, and easier to prove. */
+	memcpy(rest, colors, sizeof(uint32_t) * LITERALS);
+	memcpy(places, from, LITERALS);
 	for (int done = 0; done < count; done++)
-	COUNTS(done, count, last, whole(rest), whole(places), whole(colors), whole(from))
+	LOOP(
+		writes(done, last, whole(rest), whole(places), whole(colors), whole(from))
+		keeps(done >= 0 && done <= count)
+		keeps(NOT_LOST(done, from[i_], colors[i_], count - done, places[i_], rest[i_]))
+		lessens(count - done)
+	)
 	{
-		const int left = count - done;
-		/* The lanes behind the end have the last color again. The first of two equal ones wins. */
-		rest[left] = rest[left + 1] = rest[left + 2] = rest[left - 1];
-		v128_t least = wasm_i32x4_splat(INT32_MAX), at = wasm_i32x4_const(0, 1, 2, 3);
-		for (int k = 0; k < left; k += 4)
-		LOOP(writes(k, least, at) keeps(k >= 0 && k <= left + 3 && k % 4 == 0) lessens(left + 3 - k))
-		{
-			const v128_t far = wasm_i8x16_abs(wasm_i8x16_sub(wasm_v128_load(rest + k), wasm_i32x4_splat(last)));
-			const v128_t rgb = wasm_v128_and(far, wasm_i32x4_splat(0xffffff));
-			const v128_t sum = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(rgb));
-			const v128_t all = wasm_i32x4_add(wasm_i32x4_add(wasm_i32x4_shl(sum, 3), sum), wasm_u32x4_shr(far, 24));
-			least = wasm_i32x4_min(least, wasm_v128_or(wasm_i32x4_shl(all, 9), at));
-			at = wasm_i32x4_add(at, wasm_i32x4_splat(4));
-		}
-		least = wasm_i32x4_min(least, wasm_i32x4_shuffle(least, least, 2, 3, 0, 1));
-		least = wasm_i32x4_min(least, wasm_i32x4_shuffle(least, least, 1, 0, 3, 2));
-		const int best = wasm_i32x4_extract_lane(least, 0) & (LITERALS - 1);
-		colors[done] = last = rest[best];
-		from[done] = places[best];
-		rest[best] = rest[left - 1];
-		places[best] = places[left - 1];
+		take_color(colors, from, done, rest, places, count - done, last THIS_COLOR);
+		last = colors[done];
 	}
 }
 
@@ -1473,43 +1515,106 @@ PROMISE(needs(object(colors, sizeof(*colors) * count) && count >= 0 && count <= 
 	return 8 * (size_t) (b.out - room) + b.used;
 }
 
-/* Put the colors of a picture in an order with small differences, and find the
- * rank of each one: sorted, or each one next to the nearest, whatever makes the
- * table shorter. Returns 255 if all of them are opaque. */
-static uint32_t
-sort_colors(const Vp8l *v, uint32_t *colors, uint8_t *ranks)
+/* The colors of a picture with their numbers, as sort() needs them
+ * Proof: z3 */
+INLINE void
+list_colors(const Vp8l *v, uint64_t *order ONE_COLOR)
 PROMISE(
-	needs(object(v, sizeof(Vp8l)) && object(colors, sizeof(*colors) * LITERALS) && object(ranks, LITERALS) && VP8L_COUNT(v))
-	writes(whole(colors), whole(ranks))
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && object(order, sizeof(*order) * LITERALS) && (color < 0 || (color < v->count && value == v->colors[color])))
+	writes(whole(order))
+	gives(ORDER_KEPT(order, v->count, -1, 0))
 )
 {
-	uint64_t order[LITERALS];
-	uint32_t other[LITERALS], opaque = 255;
-	uint8_t from[LITERALS], places[LITERALS];
 	const int count = v->count;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, whole(order))
+	LOOP(
+		writes(i, whole(order))
+		keeps(i >= 0 && i <= count && (color < 0 || color >= i || order[color] == ((uint64_t) value << 32 | (uint32_t) color)))
+		keeps(color < 0 || every(i_, LITERALS, i_ >= i || (uint8_t) order[i_] != color || order[i_] >> 32 == value))
+		lessens(count - i)
+	)
 		order[i] = (uint64_t) v->colors[i] << 32 | i;
-	sort(order, count);
+}
+
+/* Divide them into colors and numbers. Returns 255 if all of them are opaque.
+ * Proof: z3 */
+INLINE uint32_t
+divide_order(const uint64_t *order, int count, uint32_t *colors, uint8_t *from ONE_COLOR)
+PROMISE(
+	needs(count >= 0 && count <= LITERALS && object(order, sizeof(*order) * LITERALS) && object(colors, sizeof(*colors) * LITERALS) && object(from, LITERALS))
+	needs(ORDER_KEPT(order, count, -1, 0))
+	writes(whole(colors), whole(from))
+	gives(COLOR_KEPT(count, from[i_], colors[i_]))
+)
+{
+	uint32_t opaque = 255;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, opaque, whole(colors), whole(from))
+	LOOP(
+		writes(i, opaque, whole(colors), whole(from))
+		keeps(i >= 0 && i <= count && every(i_, LITERALS, i_ >= i || (colors[i_] == order[i_] >> 32 && from[i_] == (uint8_t) order[i_])))
+		lessens(count - i)
+	)
 	{
 		colors[i] = order[i] >> 32;
 		opaque &= colors[i] >> 24;
 		from[i] = (uint32_t) order[i] % LITERALS;
 	}
+	return opaque;
+}
+
+/* Find the place of each number.
+ * Proof: z3 */
+INLINE void
+rank_colors(const uint32_t *colors, const uint8_t *from, int count, uint8_t *ranks ONE_COLOR)
+PROMISE(
+	needs(count >= 0 && count <= LITERALS && object(colors, sizeof(*colors) * LITERALS) && object(from, LITERALS) && object(ranks, LITERALS))
+	needs(COLOR_KEPT(count, from[i_], colors[i_]))
+	writes(whole(ranks))
+	gives(color < 0 || color >= LITERALS || (ranks[color] < count && colors[ranks[color]] == value))
+)
+{
+	(void) colors;
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, whole(ranks))
+		keeps(i >= 0 && i <= count)
+		keeps(color < 0 || color >= LITERALS || every(i_, LITERALS, i_ >= i || from[i_] != color) || (ranks[color] < i && colors[ranks[color]] == value))
+		lessens(count - i)
+	)
+		ranks[from[i]] = i;
+}
+
+/* Put the colors of a picture in an order with small differences, and find the
+ * rank of each one: sorted, or each one next to the nearest, whatever makes the
+ * table shorter. Returns 255 if all of them are opaque.
+ * Proof: z3 */
+static uint32_t
+sort_colors(const Vp8l *v, uint32_t *colors, uint8_t *ranks)
+PROMISE(
+	needs(object(v, sizeof(Vp8l)) && object(colors, sizeof(*colors) * LITERALS) && object(ranks, LITERALS) && VP8L_COUNT(v))
+	writes(whole(colors), whole(ranks))
+	gives(whichever(any_color, v->count, ranks[any_color] < v->count && colors[ranks[any_color]] == v->colors[any_color]))
+)
+{
+	uint64_t order[LITERALS];
+	uint32_t other[LITERALS];
+	uint8_t from[LITERALS], places[LITERALS];
+	const int count = v->count;
+	only_proof(const int color = any_color < count ? any_color : -1;)
+	only_proof(const uint32_t value = color < 0 ? 0 : v->colors[color];)
+	list_colors(v, order THIS_COLOR);
+	sort(order, count THIS_COLOR);
+	const uint32_t opaque = divide_order(order, count, colors, from THIS_COLOR);
 	if (count > 2) {
-		memcpy(other, colors, sizeof(uint32_t) * count);
-		memcpy(places, from, count);
-		chain_colors(other, places, count);
+		memcpy(other, colors, sizeof(other));
+		memcpy(places, from, sizeof(places));
+		chain_colors(other, places, count THIS_COLOR);
 		if (table_bits(other, count) < table_bits(colors, count)) {
-			memcpy(colors, other, sizeof(uint32_t) * count);
-			memcpy(from, places, count);
+			memcpy(colors, other, sizeof(other));
+			memcpy(from, places, sizeof(places));
 		}
 	}
-	for (int i = 0; i < count; i++)
-	COUNTS(i, count, whole(ranks))
-		ranks[from[i]] = i;
+	rank_colors(colors, from, count, ranks THIS_COLOR);
 	return opaque;
 }
 
