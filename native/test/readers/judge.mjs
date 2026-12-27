@@ -87,7 +87,7 @@ const whole = (n, unit) => Math.ceil(n / unit) * unit;
 
 // The planes for which the levels of a frame stand, also where it only keeps what is on the screen. A JPEG file has a `quality`,
 // and a fourth plane: how far white and black samples are behind these.
-async function targets({ place: [left, top, w, h], lossy, quality, file }, screen) {
+async function targets({ place: [left, top, w, h], lossy, moving, quality, file }, screen) {
     if (!lossy || left + w > screen.w || top + h > screen.h) return list([]);
     const bgra = parts._malloc(4 * w * h), alpha = parts._malloc(w * h), own = quality ? undefined : (await shown(file))[0].pixels;
     for (let y = 0; y < h; y++)
@@ -97,7 +97,7 @@ async function targets({ place: [left, top, w, h], lossy, quality, file }, scree
             // What a frame only keeps is there, but nobody sees it.
             parts.HEAPU8[alpha + i] = own?.[4 * i + 3] === 0 ? 0 : a;
         }
-    const first = quality ? parts._jpeg_planes(bgra, w, h, quality) : parts._planes(bgra, alpha, w, h);
+    const first = quality ? parts._jpeg_planes(bgra, w, h, quality) : parts._planes(bgra, parts.HEAPU8.subarray(alpha, alpha + w * h).every(a => a === 255) ? 0 : alpha, w, h, +moving);
     // Colors have half the size, except in JPEG files with a high quality. A side has whole squares.
     const per = quality >= 90 ? 1 : 2, side = quality ? 8 : 16;
     const sizes = [[whole(w, side), whole(h, side)], ...Array(2).fill([whole(w, 8 * per) / per, whole(h, 8 * per) / per])];

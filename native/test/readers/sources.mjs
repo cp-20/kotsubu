@@ -164,22 +164,23 @@ const u24 = (...values) => Buffer.from(values.flatMap(n => [n & 255, n >> 8 & 25
 const container = (...chunks) => riff("RIFF", Buffer.concat([Buffer.from("WEBP"), ...chunks]));
 const header = (flags, w, h) => riff("VP8X", Buffer.concat([Buffer.from([flags, 0, 0, 0]), u24(w - 1, h - 1)]));
 
-// The frames of a WebP file: their places, whether they have losses, and a file for each one alone
+// The frames of a WebP file: their places, whether they belong to an animation and have losses, and a file for each one alone
 export function webpFrames(file, w, h) {
     const frames = [];
-    let place = [0, 0, w, h], alpha;
+    let place = [0, 0, w, h], moving = false, alpha;
     for (let at = 12, size; at < file.length; at += 8 + size + (size & 1)) {
         const name = file.toString("latin1", at, at + 4), data = file.subarray(at + 8, at + 8 + file.readUInt32LE(at + 4));
         size = data.length;
         if (name === "ANMF") {
             const [x, y, across, down] = [0, 3, 6, 9].map(i => data.readUIntLE(i, 3));
             place = [2 * x, 2 * y, across + 1, down + 1];
+            moving = true;
             size = 16;             // the picture inside comes next
         }
         if (name === "ALPH") alpha = data;
         if (name !== "VP8 " && name !== "VP8L") continue;
         const parts = alpha ? [header(16, place[2], place[3]), riff("ALPH", alpha)] : [];
-        frames.push({ place, lossy: name === "VP8 ", file: container(...parts, riff(name, data)) });
+        frames.push({ place, moving, lossy: name === "VP8 ", file: container(...parts, riff(name, data)) });
         alpha = undefined;
     }
     return frames;

@@ -46,9 +46,10 @@ step(int quality)
 	return vp8_step(quality);
 }
 
-/* The planes of a picture in complete macroblocks: brightness, then both colors */
+/* The planes of a picture in complete macroblocks: brightness, then both colors. Like for vp8_add(), alpha is NULL if
+ * all pixels are opaque, and frames of an animation are `moving`. */
 EMSCRIPTEN_KEEPALIVE uint8_t *
-planes(const uint8_t *bgra, const uint8_t *alpha, int w, int h)
+planes(const uint8_t *bgra, const uint8_t *alpha, int w, int h, int moving)
 {
 	/* Where each sample of a macroblock goes in its planes */
 	uint8_t bright[256], color[128], light[256], places[128];
@@ -65,13 +66,14 @@ planes(const uint8_t *bgra, const uint8_t *alpha, int w, int h)
 	uint8_t *const y = calloc(VP8_PLANES(w, h), 1), *const u = y + VP8_BRIGHTNESS(w, h), *const v = u + VP8_BRIGHTNESS(w, h) / 4;
 	if (!y)
 		abort();
-	const Picture s = { .bgra = bgra, .alpha = alpha, .stride = 4 * w, .width = w, .height = h, .bytes = (size_t) 4 * w * h, .alpha_bytes = (size_t) w * h };
+	const Picture s = { .bgra = bgra, .alpha = alpha, .moving = moving, .stride = 4 * w, .width = w, .height = h, .bytes = (size_t) 4 * w * h, .alpha_bytes = (size_t) w * h };
 	for (int row = 0; row < rows; row++) {
-		static Unseen unseen[COLUMNS];
+		Unseen unseen[COLUMNS] = { 0 };
 		Strip strip;
 		if (!strip_of(&s, row, &strip))
 			abort();
-		find_unseen(&strip, unseen);
+		if (alpha)
+			find_unseen(&strip, unseen);
 		for (int column = 0; column < columns; column++) {
 			load_pixels(&b, &strip, column, unseen[column] & UNSEEN_CLEAR);
 			for (int i = 0; i < 256; i++)
