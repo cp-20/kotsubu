@@ -56,7 +56,8 @@ def Emission.planned : Emission → Read File
     if images.isEmpty then return ByteArray.mk #[0] ++ plane
     let data := pack .webp (← imageBits .webp images)
     let flags ← byte data 0
-    rule "a compressed plane uses no filter or the chosen gradient" (flags = 1 || (search && flags = 13))
+    rule "a compressed plane uses no filter, or the left one or the gradient after a search"
+      (flags = 1 || (search && (flags = 5 || flags = 13)))
     rule "compression is smaller than the raw plane" (data.size < plane.size + 1)
     return data
   | .mask_write w h unseen images => do

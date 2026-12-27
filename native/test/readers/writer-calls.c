@@ -67,6 +67,15 @@ main(void)
 		abort();
 	uint8_t alpha[] = { 73 };
 	buffer("vp8l_alpha", vp8l_alpha(v, alpha, 1, 1, 0, &b), &b);
+	uint8_t flat[64], slope[64], steep[64];
+	for (int i = 0; i < 64; i++) {
+		flat[i] = 1;
+		slope[i] = 1 + i % 8 + i / 8;
+		steep[i] = 37 * (i + 1);
+	}
+	buffer("vp8l_alpha_flat", vp8l_alpha(v, flat, 8, 8, 0, &b), &b);
+	buffer("vp8l_alpha_slope", vp8l_alpha(v, slope, 8, 8, 1, &b), &b);
+	buffer("vp8l_alpha_steep", vp8l_alpha(v, steep, 64, 1, 1, &b), &b);
 	const uint32_t pixel[] = { 0 };
 	buffer("vp8l_colors", vp8l_colors(v, pixel, 1, 1, 1, 0, &b), &b);
 	const uint32_t two[] = { 0, 0xffffffff };

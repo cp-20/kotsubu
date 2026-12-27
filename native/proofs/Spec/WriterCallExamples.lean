@@ -58,6 +58,34 @@ def raw := Emission.vp8l_alpha 1 1 ⟨#[73]⟩ false []
 #guard !(call raw 2).accepts (reply 0 ⟨#[64, 73]⟩)
 #guard !(call raw 2).accepts (reply 413 .empty)
 
+-- Alpha that is a literal and a copy of 63 from the left, with each filter that the encoder can choose. Without one,
+-- all values are 1. With the left one, each value is one more than its left one and the one above. With the gradient,
+-- there is one row, and each value is 37 more than the last one. Only the first needs no search.
+def alphaImage (filter value : Nat) (lengths distances : List Bool) (far : Table) : Image :=
+  ⟨low 8 (1 + 4 * filter) ++ low 3 0 ++ lengths ++ low 12 0x111 ++ distances,
+    [⟨[(value, 1), (267, 1)], zero, zero, zero, far⟩],
+    code 0 value :: pixel.tail ++ [code 0 267 4 14, code 4 1]⟩
+-- The lengths of the code are 0, 1, 138 zeros, 127 zeros and 1.
+def afterOne := low 5 0 ++ low 3 0 ++ low 3 1 ++ low 3 2 ++ low 3 2 ++ low 4 1 ++ low 2 3 ++
+  low 2 1 ++ low 2 3 ++ low 8 254 ++ low 8 232 ++ low 2 3
+-- They are 37 zeros, 1, 138 zeros, 91 zeros and 1.
+def after37 := low 5 0 ++ low 3 0 ++ low 3 1 ++ low 3 0 ++ low 3 1 ++ low 4 1 ++ low 2 3 ++
+  low 8 53 ++ low 1 0 ++ low 8 255 ++ low 8 161 ++ low 1 0
+def near := low 12 19
+def bothNear : Table := [(0, 1), (1, 1)]
+def plane (f : Nat → Nat) : File := ⟨(Array.range 64).map (f · |>.toUInt8)⟩
+def flatAlpha (search : Bool) := Emission.vp8l_alpha 8 8 (plane fun _ => 1) search [alphaImage 0 1 afterOne near bothNear]
+def slopeAlpha (search : Bool) :=
+  Emission.vp8l_alpha 8 8 (plane fun i => 1 + i % 8 + i / 8) search [alphaImage 1 1 afterOne (low 4 9) [(1, 1)]]
+def steepAlpha (search : Bool) := Emission.vp8l_alpha 64 1 (plane fun i => 37 * (i + 1)) search [alphaImage 3 37 after37 near bothNear]
+def bytesOf (e : Emission) : File := e.planned.toOption.getD .empty
+#guard (call (flatAlpha false) 99).accepts (reply 0 (bytesOf (flatAlpha false)))
+#guard (call (slopeAlpha true) 99).accepts (reply 0 (bytesOf (slopeAlpha true)))
+#guard (call (steepAlpha true) 99).accepts (reply 0 (bytesOf (steepAlpha true)))
+#guard !(call (slopeAlpha false) 99).accepts (reply 0 (bytesOf (slopeAlpha true)))
+#guard !(call (steepAlpha false) 99).accepts (reply 0 (bytesOf (steepAlpha true)))
+#guard !(call (steepAlpha true) 99).accepts (reply 0 (bytesOf (slopeAlpha true)))
+
 -- A changed mask bit remains an error even if the emitted stream and
 -- the tables in the record agree perfectly with one another.
 def allHidden (v : UInt32) := Emission.mask_write 516 1 (Array.replicate 33 v) [palette, mask]
