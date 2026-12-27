@@ -261,13 +261,15 @@ proven:
   with many colors.
 - The fast ways to write several codes at once in a PNG file give the same bits as
   one code after the other.
+- They have the right code for each value. For each block of a PNG file, the writer has a
+  list of literals and matches, and adds all of them in their order.
 
 This is only tested:
 
 - JPEG and lossy WebP files, except for some steps and the arithmetic of their
   functions with SIMD.
-- That a writer leaves out no code, and that its table has the right code for each
-  value.
+- That this list is the whole picture, and that the other writers leave out no code and
+  have the right one for each value.
 - That a file has all the right parts in front of its pixels and behind them.
 
 For that, [a test](../native/test/readers/results.mjs) converts random pictures, and

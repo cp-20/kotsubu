@@ -41,6 +41,13 @@ anything(any_symbol);
 #define WIDTH_OF(code) ((unsigned) (code) & 63)
 #define TOP_RIGHT(code, most) (WIDTH_OF(code) <= (most) && !((code) & (~0ull >> WIDTH_OF(code) & ~63ull)))
 #define ENTRIES_RIGHT(table, n, most) whichever(any_symbol, n, TOP_RIGHT((table)[any_symbol], most))
+/* The table of lengths in RFC 1951 (3.2.5): how many extra bits this symbol has, and the first
+ * length for it, minus 3. Spec/WriterInputExamples.lean compares both with Deflate.lengthTable.
+ * Symbol 284 with 31 would be the length with a symbol of its own (Block.usedLength). */
+#define LENGTH_EXTRA(s) ((s) < 265 || (s) >= 285 ? 0 : ((s) - 261) / 4)
+#define LENGTH_FROM(s) ((s) < 265 ? (s) - 257 : (s) >= 285 ? 255 : (4 + ((s) - 265) % 4) << LENGTH_EXTRA(s))
+#define LENGTH_MEANS(s, x) ((s) >= 257 && (s) <= 285 && (x) >= LENGTH_FROM(s) && \
+	(x) < LENGTH_FROM(s) + (1 << LENGTH_EXTRA(s)) && ((s) != 284 || (x) != 255))
 /* The number of extra bits for this symbol of a distance. They are the top ones
  * of Sequence.more, and an entry has zeros at their places. */
 #define EXTRA_BITS(distance) ((distance) < 4 ? 0u : (unsigned) (distance) / 2 - 1)

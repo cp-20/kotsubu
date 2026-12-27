@@ -137,9 +137,105 @@ PROMISE(
 		order[place[size_of(uses[i])]++ & (room - 1)] = i;
 }
 
-/* In promises: how many codes there are with at most `limit` bits, up to seven. The proofs only need
- * this for the code of lengths, where each symbol of the list has to get a new length. */
-#define SHORT_CODES(counts, limit) (COUNT_THREE(counts, 1, limit) + COUNT_THREE(counts, 4, limit) + COUNT_IF(counts, 7, limit))
+/* In promises: how many codes there are with at most `some` bits. The two limits are two cases of the
+ * proofs, because sums of seven numbers are much easier for the solver than those of fifteen. */
+#ifndef FOR_LENGTHS
+#define FOR_LENGTHS (limit == 7)
+#endif
+#define THIS_LIMIT (FOR_LENGTHS ? 7 : WIDEST)
+#define SHORT_CODES(counts, some) (COUNT_THREE(counts, 1, some) + COUNT_THREE(counts, 4, some) + COUNT_IF(counts, 7, some))
+#define CODES_UP_TO(counts, some) (FOR_LENGTHS ? SHORT_CODES(counts, some) : COUNTS_UP_TO(counts, some))
+
+/* A sum up to `limit` is an argument only in the proofs. For a single length, it's easy to prove how it
+ * changes, see add_codes() in deflate-blocks.c. */
+#ifdef CBMC
+#define SUM , int limit, uint32_t sum
+#define SUM_UP_TO(some) , limit, COUNTS_UP_TO(counts, some)
+#else
+#define SUM
+#define SUM_UP_TO(some)
+#endif
+#ifndef THIS_LENGTH
+#define THIS_LENGTH length
+#endif
+
+/* So many codes have this length, and those up to a shorter one were counted before.
+ * Proof: z3; cases THIS_LENGTH:16 */
+INLINE void
+set_codes(uint32_t *counts, int length, uint32_t n SUM)
+PROMISE(
+	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && limit <= WIDEST && length == THIS_LENGTH && length >= 0 && length <= limit)
+	needs(COUNTS_UP_TO(counts, length - 1) == sum)
+	writes(whole(counts))
+	gives(!length || COUNTS_UP_TO(counts, length) == sum + n)
+)
+{
+	only_proof((void) limit, (void) sum;)
+	counts[length] = n;
+}
+
+/* Count n more codes with this length.
+ * Proof: z3; cases THIS_LENGTH:16 */
+INLINE void
+add_codes(uint32_t *counts, int length, int n SUM)
+PROMISE(
+	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && limit <= WIDEST && length == THIS_LENGTH && length >= 0 && length <= limit)
+	needs(COUNTS_UP_TO(counts, limit) == sum)
+	writes(whole(counts))
+	gives(!length || COUNTS_UP_TO(counts, limit) == sum + n)
+)
+{
+	only_proof((void) limit, (void) sum;)
+	counts[length] += n;
+}
+
+/* How many codes of n have each length, from the numbers of nodes that have so many others above them.
+ * Codes which would be longer than the limit get shorter.
+ * Proof: cases FOR_LENGTHS; unwind count_leaves.0:15 */
+INLINE void
+count_leaves(const uint32_t *inner, int n, int limit, uint32_t *counts)
+PROMISE(
+	needs(object(inner, sizeof(*inner) * (WIDEST + 1)) && object(counts, sizeof(*counts) * (WIDEST + 1)) && n >= 2 && n <= ALPHABET && limit == THIS_LIMIT)
+	writes(whole(counts))
+	gives(CODES_UP_TO(counts, limit) == n)
+)
+{
+	only_proof(__CPROVER_assert(limit == THIS_LIMIT, "it stays the same"); limit = THIS_LIMIT;)
+	/* Each node has two children. */
+	uint32_t left = n;
+	counts[0] = 0;
+	for (int i = 1; i < limit; i++) {
+		const uint32_t here = 2 * inner[i - 1] - inner[i];
+		set_codes(counts, i, here SUM_UP_TO(i - 1));
+		left -= here;
+	}
+	set_codes(counts, limit, left SUM_UP_TO(limit - 1));
+	/* Codes which were too long took too much space. Shorter ones give
+	 * some of theirs. There always is one with more than one bit then. */
+	uint32_t space = 0;
+	for (int i = 1; i <= limit; i++)
+	COUNTS(i, limit + 1, space)
+		space += counts[i] << (limit - i);
+	for (; space > 1u << limit; space--)
+	LOOP(
+		writes(space, whole(counts))
+		keeps(CODES_UP_TO(counts, limit) == n)
+		lessens(space)
+	)
+	{
+		int i = limit - 1;
+		while (i > 1 && !counts[i])
+		LOOP(
+			writes(i)
+			keeps(i >= 1 && i < limit)
+			lessens(i)
+		)
+			i--;
+		add_codes(counts, limit, -1 SUM_UP_TO(limit));
+		add_codes(counts, i, -1 SUM_UP_TO(limit));
+		add_codes(counts, i + 1, 2 SUM_UP_TO(limit));
+	}
+}
 
 /* Build the tree of the best code for two or more symbols, and count how many
  * codes there are with each length up to the limit. */
@@ -148,9 +244,9 @@ count_lengths(const uint16_t *order, int n, const uint32_t *uses, int room, int 
 PROMISE(
 	needs(IS_TABLE(room) && object(uses, sizeof(*uses) * room) && object(order, sizeof(*order) * room))
 	needs(n >= 2 && n <= room && n <= ALPHABET)
-	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && (limit == 7 || limit == WIDEST))
+	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && limit == THIS_LIMIT)
 	writes(whole(counts))
-	gives(limit > 7 || SHORT_CODES(counts, limit) == n)
+	gives(CODES_UP_TO(counts, limit) == n)
 )
 {
 	/* In a proof, all leaves can be used up before the nodes are. */
@@ -204,84 +300,74 @@ PROMISE(
 		depth[i] = d < limit ? d : limit;
 		inner[depth[i]]++;
 	}
-	/* Each node has two children. */
-	uint32_t left = n;
-	counts[0] = 0;
-	for (int i = 1; i < limit; i++)
-	LOOP(
-		writes(i, left, whole(counts))
-		keeps(i >= 1 && i <= limit && (limit > 7 || left + SHORT_CODES(counts, i - 1) == n))
-		lessens(limit - i)
-	)
-	{
-		counts[i] = 2 * inner[i - 1] - inner[i];
-		left -= counts[i];
-	}
-	counts[limit] = left;
-	/* Codes which were too long took too much space. Shorter ones give
-	 * some of theirs. There always is one with more than one bit then. */
-	uint32_t space = 0;
-	for (int i = 1; i <= limit; i++)
-	COUNTS(i, limit + 1, space)
-		space += counts[i] << (limit - i);
-	for (; space > 1u << limit; space--)
-	LOOP(
-		writes(space, whole(counts))
-		keeps(limit > 7 || SHORT_CODES(counts, limit) == n)
-		lessens(space)
-	)
-	{
-		int i = limit - 1;
-		while (i > 1 && !counts[i])
-		LOOP(
-			writes(i)
-			keeps(i >= 1 && i < limit)
-			lessens(i)
-		)
-			i--;
-		counts[limit]--;
-		counts[i]--;
-		counts[i + 1] += 2;
-	}
+	count_leaves(inner, n, limit, counts);
 }
 
 /* In the loops below: if this symbol was among the first i, it has its length. */
 #define GIVEN(i) whichever(any_place, n, lengths[any_place] <= limit || every(p_, FEWER, p_ >= (i) || order[p_] != any_place))
 
+/* In proofs, make_lengths() also says how often it has given a length, which can be any. */
+#ifdef CBMC
+anything(any_row);
+#define GIVEN_OUTPUT , uint32_t *given
+#define GIVEN_NOTE , &(uint32_t){ 0 }
+#else
+#define GIVEN_OUTPUT
+#define GIVEN_NOTE
+#endif
+/* None of these numbers is larger than n. This is true for each tree, but only tested. */
+#define THREE_AT_MOST(counts, i, n) (COUNT_IF(counts, i, limit) <= (uint32_t) (n) && COUNT_IF(counts, i + 1, limit) <= (uint32_t) (n) && \
+	COUNT_IF(counts, i + 2, limit) <= (uint32_t) (n))
+#define AT_MOST(counts, n) (THREE_AT_MOST(counts, 1, n) && THREE_AT_MOST(counts, 4, n) && THREE_AT_MOST(counts, 7, n) && \
+	THREE_AT_MOST(counts, 10, n) && THREE_AT_MOST(counts, 13, n))
+/* Rows are done from the longest length on: this one if it's longer than `length`. */
+#define ROW_DONE(length) whichever(any_row, limit + 1, any_row == 0 || !exact || *given == (any_row > (length) ? counts[any_row] : 0))
+
 /* Find the lengths of the codes for two or more symbols, and the number of
- * codes with each length. The result is the number of bits for all uses. */
+ * codes with each length. The result is the number of bits for all uses.
+ * Proof: cases FOR_LENGTHS */
 STEP size_t
-make_lengths(const uint32_t *uses, int n, int room, int limit, uint8_t *lengths, uint32_t *counts)
+make_lengths(const uint32_t *uses, int n, int room, int limit, uint8_t *lengths, uint32_t *counts GIVEN_OUTPUT)
 PROMISE(
 	needs(IS_TABLE(room) && object(uses, sizeof(*uses) * room) && object(lengths, room))
 	needs(n >= 2 && n <= room && n <= ALPHABET)
-	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && (limit == WIDEST || (limit == 7 && room == 32)))
-	writes(whole(lengths), whole(counts))
+	needs(object(counts, sizeof(*counts) * (WIDEST + 1)) && limit == THIS_LIMIT && (limit == WIDEST || room == 32) && object(given, 4))
+	writes(whole(lengths), whole(counts), *given)
 	gives(limit > 7 || n > FEWER || LENGTHS_KNOWN(lengths, n, limit))
+	/* The numbers are those of the lengths that were given: one for each symbol, and each length as
+	 * often as its number says. */
+	gives(CODES_UP_TO(counts, limit) == n)
+	gives(whichever(any_row, limit + 1, any_row == 0 || !AT_MOST(counts, n) || *given == counts[any_row]))
 )
 {
+	only_proof(__CPROVER_assert(limit == THIS_LIMIT, "it stays the same"); limit = THIS_LIMIT; *given = 0;)
 	uint16_t order[WIDE_SYMBOLS];
 	size_t bits = 0;
 	sort_uses(uses, n, order, room);
 	count_lengths(order, n, uses, room, limit, counts);
+	only_proof(const int exact = AT_MOST(counts, n);)
 	/* The lightest symbols get the longest codes. */
 	unsigned i = 0;
 	for (int length = limit; length > 0; length--)
 	LOOP(
-		writes(length, i, bits, whole(lengths))
-		keeps(length >= 0 && length <= limit && i <= n && (limit > 7 || i == n || i + SHORT_CODES(counts, length) == n))
+		writes(length, i, bits, whole(lengths), *given)
+		keeps(length >= 0 && length <= limit && i <= n && (exact || i == n || limit > 7 || i + SHORT_CODES(counts, length) == n))
+		keeps(!exact || i + CODES_UP_TO(counts, length) == n)
+		keeps(ROW_DONE(length))
 		keeps(limit > 7 || n > FEWER || GIVEN(i))
 		lessens(length)
 	)
 		for (const unsigned end = counts[length] < n - i ? i + counts[length] : n; i < end; i++)
 		LOOP(
-			writes(i, bits, whole(lengths))
-			keeps(i <= end && (limit > 7 || n > FEWER || GIVEN(i)))
+			writes(i, bits, whole(lengths), *given)
+			keeps(i >= entered(i) && i <= end && (limit > 7 || n > FEWER || GIVEN(i)))
+			keeps(*given == entered(*given) + (length == any_row ? i - entered(i) : 0))
 			lessens(end - i)
 		)
 		{
 			const unsigned k = order[i] & (room - 1);
 			lengths[k] = length;
+			only_proof(*given += lengths[k] == any_row;)
 			bits += (size_t) uses[k] * length;
 		}
 	return bits;
@@ -637,7 +723,7 @@ PROMISE(
 			some[m++] = uses[i];
 		}
 	if (m > 1) {
-		make_lengths(some, m, 32, 7, few, counts);
+		make_lengths(some, m, 32, 7, few, counts GIVEN_NOTE);
 		make_length_codes(used, m, few, counts, codes NUMBER_NOTE);
 		for (int i = 0; i < m; i++)
 		LOOP(writes(i, whole(bits)) keeps(i >= 0 && i <= m && LENGTHS_KNOWN(bits, 32, 7)) lessens(m - i))
@@ -759,7 +845,7 @@ write_any_code(Bits *b, const uint32_t *uses, int size, uint32_t *codes, int ent
 		some[0] = 0;
 		n = 2;
 	}
-	const size_t bits = make_lengths(some, n, WIDE_SYMBOLS, WIDEST, lengths, counts);
+	const size_t bits = make_lengths(some, n, WIDE_SYMBOLS, WIDEST, lengths, counts GIVEN_NOTE);
 	if (entries == LITERALS)
 		make_byte_codes(symbols, n, lengths, counts, codes NUMBER_NOTE);
 	else if (entries == SYMBOLS)

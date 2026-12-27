@@ -1,3 +1,4 @@
+#define FOLLOWS_BLOCKS
 #include "deflate-blocks.h"
 #include "checksums.h"
 #include "proofs/memory/writer.h"
@@ -545,7 +546,7 @@ number_at(const uint16_t *codes, const uint8_t *lengths, unsigned i, unsigned n)
 PROMISE(
 	needs(n <= SYMBOLS && i < n && object(codes, 2 * n) && object(lengths, n) && NUMBERS_RIGHT(codes, lengths, n) && choose(any_symbol, i))
 	writes()
-	gives(IN_BITS(returned, lengths[i] % (LIMIT + 1)))
+	gives(returned == codes[i] && IN_BITS(returned, lengths[i] % (LIMIT + 1)))
 )
 {
 	(void) lengths, (void) n;
@@ -584,11 +585,31 @@ PROMISE(
  * still a gap for those of a distance. */
 #define DISTANCES_RIGHT(c, l, n) whichever(any_symbol, n, !((l)->distances[any_symbol] % (LIMIT + 1)) || \
 	GAP_RIGHT((c)->distances[any_symbol], any_symbol))
+/* An entry has the codeword of its symbol, which codes_from() has numbered, and behind that the
+ * extra bits. This is about any symbol. For a length, it's also about any value of its extra bits:
+ * the entry for the length that a reader gets from both has them. */
+#define ENTRY_IS(entry, n, value) (WIDTH_OF(entry) == (n) && TOP_BITS(entry, n) == (value))
+#define WORD_LENGTH(lengths) ((lengths)[writer_symbol] % (LIMIT + 1))
+#define LITERALS_SAID(c, l, n) whichever(writer_symbol, n, ENTRY_IS((c)->literals[writer_symbol], WORD_LENGTH((l)->symbols), coded->word))
+#define LENGTHS_SAID(c, l, n) whichever(any_symbol, n, !LENGTH_MEANS(writer_symbol, any_symbol) || !WORD_LENGTH((l)->symbols) || \
+	ENTRY_IS((c)->lengths[any_symbol], WORD_LENGTH((l)->symbols) + LENGTH_EXTRA(writer_symbol), \
+	coded->word | (uint64_t) (any_symbol - LENGTH_FROM(writer_symbol)) << WORD_LENGTH((l)->symbols)))
+#define DISTANCES_SAID(c, l, n) whichever(writer_symbol, n, !WORD_LENGTH((l)->distances) || \
+	ENTRY_IS((c)->distances[writer_symbol], WORD_LENGTH((l)->distances) + EXTRA_BITS(writer_symbol), distant->word))
+/* The number in the order of the format */
+#define WORD_SAID(watch, lengths, n) whichever(writer_symbol, n, (watch)->seen && \
+	(watch)->word == NUMBER_REVERSE((watch)->first + (watch)->earlier, NUMBER_LENGTH(lengths)))
+/* Proof: no-tables */
 static void
-make_entries(Codes *c, const Lengths *l)
+make_entries(Codes *c, const Lengths *l NUMBER_PROOF(, NumberWatch *coded, NumberWatch *distant))
 PROMISE(
-	needs(object(c, sizeof(Codes)) && object(l, sizeof(Lengths)))
-	writes(whole(c))
+	needs(object(c, sizeof(Codes)) && object(l, sizeof(Lengths)) && object(coded, sizeof(*coded)) && object(distant, sizeof(*distant)))
+	writes(whole(c), *coded, *distant)
+	gives(WORD_SAID(coded, l->symbols, SYMBOLS) && WORD_SAID(distant, l->distances, DISTANCES))
+	gives(LITERALS_SAID(c, l, LITERALS))
+	gives(LENGTHS_SAID(c, l, LITERALS))
+	gives(DISTANCES_SAID(c, l, DISTANCES))
+	gives(whichever(writer_symbol, SYMBOLS, writer_symbol != STOP || (c->stop == coded->word && c->stop_length == WORD_LENGTH(l->symbols))))
 	gives(c->stop_length <= LIMIT && IN_BITS(c->stop, c->stop_length))
 	gives(ENTRIES_RIGHT(c->literals, LITERALS, LIMIT))
 	gives(ENTRIES_RIGHT(c->lengths, LITERALS, LIMIT + 5))
@@ -596,11 +617,12 @@ PROMISE(
 )
 {
 	uint16_t codes[SYMBOLS];
-	codes_from(l->symbols, SYMBOLS, codes NUMBER_NOTE);
+	codes_from(l->symbols, SYMBOLS, codes NUMBER_PROOF(, coded));
 	for (int i = 0; i < LITERALS; i++)
 	LOOP(
 		writes(i, bytes(c->literals, sizeof(c->literals)))
 		keeps(i >= 0 && i <= LITERALS && ENTRIES_RIGHT(c->literals, i, LIMIT))
+		keeps(LITERALS_SAID(c, l, i))
 		lessens(LITERALS - i)
 	) {
 		const int length = l->symbols[i] % (LIMIT + 1);
@@ -611,17 +633,19 @@ PROMISE(
 	LOOP(
 		writes(i, bytes(c->lengths, sizeof(c->lengths)))
 		keeps(i >= 0 && i <= LITERALS && ENTRIES_RIGHT(c->lengths, i, LIMIT + 5))
+		keeps(LENGTHS_SAID(c, l, i))
 		lessens(LITERALS - i)
 	) {
 		int more;
 		const int symbol = length_symbol(i, &more), length = l->symbols[symbol] % (LIMIT + 1);
 		c->lengths[i] = length ? CODE(number_at(codes, l->symbols, symbol, SYMBOLS) | (i & ((1 << more) - 1)) << length, length + more) : 0;
 	}
-	codes_from(l->distances, DISTANCES, codes NUMBER_NOTE);
+	codes_from(l->distances, DISTANCES, codes NUMBER_PROOF(, distant));
 	for (int i = 0; i < DISTANCES; i++)
 	LOOP(
 		writes(i, bytes(c->distances, sizeof(c->distances)))
 		keeps(i >= 0 && i <= DISTANCES && DISTANCES_RIGHT(c, l, i))
+		keeps(DISTANCES_SAID(c, l, i))
 		lessens(DISTANCES - i)
 	) {
 		const int length = l->distances[i] % (LIMIT + 1);
@@ -916,17 +940,31 @@ typedef struct {
 
 #define LITERAL(literals, i) entry_at(literals, i, LITERALS, LIMIT)
 
+/* Only in proofs, the functions that add codes also get the place of their literals or their match
+ * in the block. It comes from the same pointer. See proofs/memory/block.h. */
+#ifdef CBMC
+#define AND_PLACE , size_t place
+#define AT(p, start) p, (size_t) ((p) - (start))
+#define AT_NEXT(p, n) p, n
+#define AT_PLACE(p, start) p, place + (size_t) ((p) - (start))
+#else
+#define AND_PLACE
+#define AT(p, start) p
+#define AT_PLACE(p, start) p
+#endif
+
 /* Write four literals. Their codes are joined first, so only one step of four depends
  * on what came before. */
 INLINE uint8_t *
-append_four(uint8_t *to, const uint8_t *from, const uint64_t *literals, uint64_t *bits, unsigned *count)
+append_four(uint8_t *to, const uint8_t *from AND_PLACE, const uint64_t *literals, uint64_t *bits, unsigned *count)
 PROMISE(
 	needs(object(to, 32) && object(from, 4) && object(literals, 8 * LITERALS) && object(bits, 8) && object(count, 4) && *count <= 7)
-	needs(ENTRIES_RIGHT(literals, LITERALS, LIMIT))
-	writes(whole(to), *bits, *count)
-	gives(within(to, returned, to + 28) && *count <= 7)
+	needs(ENTRIES_RIGHT(literals, LITERALS, LIMIT) && NEXT_LITERALS(place, 4))
+	writes(whole(to), *bits, *count, written.literal)
+	gives(within(to, returned, to + 28) && *count <= 7 && written.literal == before(written.literal) + 4)
 )
 {
+	only_proof(written_literals(4);)
 	uint32_t x;
 	memcpy(&x, from, 4);
 	const uint64_t code1 = LITERAL(literals, x & 255), code2 = LITERAL(literals, x >> 8 & 255), code3 = LITERAL(literals, x >> 16 & 255), code4 = LITERAL(literals, x >> 24);
@@ -966,9 +1004,10 @@ INLINE uint8_t *
 append_pairs(uint8_t *to, uint64_t at, const uint64_t *pairs, uint64_t *bits, unsigned *count)
 PROMISE(
 	needs(object(to, 8) && object(pairs, 8 * PAIRS) && object(bits, 8) && object(count, 4) && *count <= 7)
-	needs(ENTRIES_RIGHT(pairs, PAIRS, 2 * LIMIT))
-	writes(whole(to), *bits, *count)
+	needs(ENTRIES_RIGHT(pairs, PAIRS, 2 * LIMIT) && NEXT_LITERALS(written.literal, 8))
+	writes(whole(to), *bits, *count, written.literal)
 	gives(*count <= 7 && (returned == NULL || within(to, returned, to + 7)))
+	gives(written.literal == before(written.literal) + (returned ? 8 : 0))
 )
 {
 	const uint64_t code1 = pair_at(pairs, at), code2 = pair_at(pairs, at >> 16), code3 = pair_at(pairs, at >> 32), code4 = pair_at(pairs, at >> 48);
@@ -976,6 +1015,7 @@ PROMISE(
 	if (length1 + length2 > MOST_BITS)
 		return NULL;
 	WORD_CHECK(*count + length1 + length2 <= 58, "room for four pairs at once");
+	only_proof(written_literals(8);)
 	const uint64_t first = code1 >> (code2 & 63) | code2, second = code3 >> (code4 & 63) | code4;
 	*bits = *bits >> (length1 + length2) | first >> (length2 & 63) | second;
 	*count += length1 + length2;
@@ -985,14 +1025,15 @@ PROMISE(
 
 /* Write up to three literals. */
 INLINE uint8_t *
-append_few(uint8_t *to, const uint8_t *from, size_t n, const uint64_t *literals, uint64_t *bits, unsigned *count)
+append_few(uint8_t *to, const uint8_t *from AND_PLACE, size_t n, const uint64_t *literals, uint64_t *bits, unsigned *count)
 PROMISE(
 	needs(n <= 3 && object(to, 24) && object(from, n) && object(literals, 8 * LITERALS) && object(bits, 8) && object(count, 4) && *count <= 7)
-	needs(ENTRIES_RIGHT(literals, LITERALS, LIMIT))
-	writes(whole(to), *bits, *count)
-	gives(within(to, returned, to + 21) && *count <= 7)
+	needs(ENTRIES_RIGHT(literals, LITERALS, LIMIT) && NEXT_LITERALS(place, n))
+	writes(whole(to), *bits, *count, written.literal)
+	gives(within(to, returned, to + 21) && *count <= 7 && written.literal == before(written.literal) + n)
 )
 {
+	only_proof(written_literals(n);)
 	switch (n) {
 	case 3: to = append_code(to, LITERAL(literals, *from++), bits, count); /* fall through */
 	case 2: to = append_code(to, LITERAL(literals, *from++), bits, count); /* fall through */
@@ -1009,14 +1050,15 @@ PROMISE(
 
 /* Write a match. */
 INLINE uint8_t *
-append_match(uint8_t *to, const Sequence *s, const Codes *c, uint64_t *bits, unsigned *count)
+append_match(uint8_t *to, const Sequence *s AND_PLACE, const Codes *c, uint64_t *bits, unsigned *count)
 PROMISE(
 	needs(object(to, 8) && object(s, sizeof(Sequence)) && object(c, sizeof(Codes)) && object(bits, 8) && object(count, 4) && *count <= 7)
-	needs(MATCH_RIGHT(*s, c))
-	writes(whole(to), *bits, *count)
-	gives(within(to, returned, to + 7) && *count <= 7)
+	needs(MATCH_RIGHT(*s, c) && NEXT_MATCH(place))
+	writes(whole(to), *bits, *count, written.sequence)
+	gives(within(to, returned, to + 7) && *count <= 7 && written.sequence == before(written.sequence) + 1)
 )
 {
+	only_proof(written_match();)
 	ADD_CODE(*bits, *count, c->lengths[s->length]);
 	const uint64_t distance = c->distances[s->distance % (DISTANCES + 2)] | (uint64_t) s->more << 32;
 	return append_code(to, distance, bits, count);
@@ -1032,11 +1074,11 @@ deflate_four(uint8_t *to, const uint8_t *from, const uint64_t *literals, uint64_
 PROMISE(
 	needs(object(to, 32) && object(from, 4) && object(literals, 8 * LITERALS) && object(bits, 8) && object(count, 4) && *count <= 7)
 	needs(FOUR_RIGHT(LITERAL_AT(0), LITERAL_AT(1), LITERAL_AT(2), LITERAL_AT(3), LIMIT))
-	writes(bytes(to, 32), *bits, *count)
+	writes(bytes(to, 32), *bits, *count, written.literal)
 	gives(FOUR_BITS_IN_ORDER(LITERAL_AT(0), LITERAL_AT(1), LITERAL_AT(2), LITERAL_AT(3)))
 )
 {
-	return append_four(to, from, literals, bits, count);
+	return append_four(to, AT_NEXT(from, written.literal), literals, bits, count);
 }
 
 #ifndef SHORT_COUNT
@@ -1048,11 +1090,11 @@ deflate_few(uint8_t *to, const uint8_t *from, size_t n, const uint64_t *literals
 PROMISE(
 	needs(n == SHORT_COUNT && n <= 3 && object(to, 24) && object(from, SHORT_COUNT) && object(literals, 8 * LITERALS))
 	needs(object(bits, 8) && object(count, 4) && *count <= 7 && FOUR_RIGHT(SHORT_AT(0), SHORT_AT(1), SHORT_AT(2), 0ull, LIMIT))
-	writes(bytes(to, 24), *bits, *count)
+	writes(bytes(to, 24), *bits, *count, written.literal)
 	gives(FOUR_BITS_IN_ORDER(SHORT_AT(0), SHORT_AT(1), SHORT_AT(2), 0ull))
 )
 {
-	return append_few(to, from, SHORT_COUNT, literals, bits, count);
+	return append_few(to, AT_NEXT(from, written.literal), SHORT_COUNT, literals, bits, count);
 }
 
 /* Proof: inline append_pairs pair_at */
@@ -1061,7 +1103,7 @@ deflate_pairs(uint8_t *to, uint64_t at, const uint64_t *pairs, uint64_t *bits, u
 PROMISE(
 	needs(object(to, 8) && object(pairs, 8 * PAIRS) && object(bits, 8) && object(count, 4) && *count <= 7)
 	needs(FOUR_RIGHT(PAIR_AT(0), PAIR_AT(1), PAIR_AT(2), PAIR_AT(3), 2 * LIMIT))
-	writes(bytes(to, 8), *bits, *count)
+	writes(bytes(to, 8), *bits, *count, written.literal)
 	gives(FOURTH_END(PAIR_AT(0), PAIR_AT(1), PAIR_AT(2), PAIR_AT(3)) - HELD_BITS > MOST_BITS ?
 		returned == NULL && *count == HELD_BITS && *bits == before(*bits) :
 		FOUR_BITS_IN_ORDER(PAIR_AT(0), PAIR_AT(1), PAIR_AT(2), PAIR_AT(3)))
@@ -1078,11 +1120,11 @@ deflate_match(uint8_t *to, const Sequence *s, const Codes *c, uint64_t *bits, un
 PROMISE(
 	needs(object(to, 8) && object(s, sizeof(Sequence)) && object(c, sizeof(Codes)) && object(bits, 8) && object(count, 4) && *count <= 7)
 	needs(MATCH_RIGHT(*s, c))
-	writes(bytes(to, 8), *bits, *count)
+	writes(bytes(to, 8), *bits, *count, written.sequence)
 	gives(MATCH_BITS_IN_ORDER)
 )
 {
-	return append_match(to, s, c, bits, count);
+	return append_match(to, AT_NEXT(s, written.sequence), c, bits, count);
 }
 #endif
 
@@ -1090,12 +1132,14 @@ PROMISE(
  * many it wrote.
  * Proof: values; bytewise; z3 */
 STEP size_t
-write_pairs(const uint8_t *from, size_t n, const Codes *c, const uint64_t *pairs, Bits *o)
+write_pairs(const uint8_t *from AND_PLACE, size_t n, const Codes *c, const uint64_t *pairs, Bits *o)
 PROMISE(
+	needs(NEXT_LITERALS(place, n) && place <= LITERAL_ROOM)
 	needs(n >= LONG_RUN && n <= LITERAL_ROOM && object(from, n) && object(c, sizeof(Codes)) && object(pairs, 8 * PAIRS))
 	needs(ENTRIES_RIGHT(c->literals, LITERALS, LIMIT) && ENTRIES_RIGHT(pairs, PAIRS, 2 * LIMIT))
 	needs(object(o, sizeof(Bits)) && BITS(o, PACKED + SPARE / 2))
-	writes(NEW_BITS(o))
+	writes(NEW_BITS(o), written.literal)
+	gives(written.literal == before(written.literal) + returned)
 	gives(returned <= n && o->count <= 7 && o->size <= PACKED + SPARE / 2 && (returned || before(o->size) >= PACKED))
 )
 {
@@ -1106,8 +1150,9 @@ PROMISE(
 	unsigned count = o->count;
 	for (; from <= last && to < full; from += 8)
 	LOOP(
-		writes(from, to, bits, count, whole(o->packed))
+		writes(from, to, bits, count, whole(o->packed), written.literal)
 		keeps(together(from, start) && moved(from, start) <= n && moved(from, start) % 8 == 0)
+		keeps(written.literal == place + moved(from, start))
 		keeps(from != start || to == entered(to))
 		keeps(count <= 7 && together(to, o->packed) && moved(to, o->packed) <= PACKED + SPARE / 2)
 		lessens(n - moved(from, start))
@@ -1131,8 +1176,8 @@ PROMISE(
 				continue;
 			}
 		}
-		to = append_four(to, from, c->literals, &bits, &count);
-		to = append_four(to, from + 4, c->literals, &bits, &count);
+		to = append_four(to, AT_PLACE(from, start), c->literals, &bits, &count);
+		to = append_four(to, AT_PLACE(from + 4, start), c->literals, &bits, &count);
 	}
 	o->size = to - o->packed;
 	o->bits = bits;
@@ -1163,7 +1208,9 @@ PROMISE(
 	needs(pairs == NULL || (object(pairs, 8 * PAIRS) && ENTRIES_RIGHT(pairs, PAIRS, 2 * LIMIT)))
 	needs(ENTRIES_RIGHT(c->literals, LITERALS, LIMIT) && MATCHES_RIGHT(b, c))
 	needs(p->literal <= b->literal_count && p->run <= b->literal_count - p->literal && p->sequence >= b->first && p->sequence <= b->count)
-	writes(*p, NEW_BITS(&b->bits))
+	needs(WRITTEN_UP_TO(p))
+	writes(*p, NEW_BITS(&b->bits), written)
+	gives(WRITTEN_UP_TO(p))
 	gives(p->literal <= b->literal_count && p->run <= b->literal_count - p->literal && p->sequence <= b->count)
 	gives(b->bits.count <= 7 && b->bits.size <= PACKED + SPARE / 2)
 	gives(p->sequence >= before(p->sequence) && p->literal >= before(p->literal))
@@ -1183,7 +1230,9 @@ PROMISE(
 	size_t run = p->run;
 	for (;;)
 	LOOP(
-		writes(to, from, s, bits, count, run, NEW_BITS(o))
+		writes(to, from, s, bits, count, run, NEW_BITS(o), written)
+		keeps(moved(from, b->literals) == written.literal && moved(s, b->list) == sizeof(Sequence) * written.sequence)
+		keeps(written.until == written.literal + run && written.sequence <= b->count)
 		keeps(together(from, b->literals) && moved(from, b->literals) + run <= b->literal_count)
 		keeps(moved(from, b->literals) >= p->literal)
 		keeps(together(s, b->list) && moved(s, b->list) % sizeof(Sequence) == 0 && moved(s, b->list) <= sizeof(Sequence) * b->count)
@@ -1200,7 +1249,7 @@ PROMISE(
 			o->size = to - o->packed;
 			o->bits = bits;
 			o->count = count;
-			const size_t n = write_pairs(from, run, c, pairs, o);
+			const size_t n = write_pairs(AT(from, b->literals), run, c, pairs, o);
 			to = o->packed + o->size;
 			bits = o->bits;
 			count = o->count;
@@ -1209,7 +1258,8 @@ PROMISE(
 		}
 		for (; run >= 4 && to < full; run -= 4, from += 4)
 		LOOP(
-			writes(run, from, to, bits, count, whole(o->packed))
+			writes(run, from, to, bits, count, whole(o->packed), written.literal)
+			keeps(moved(from, b->literals) == written.literal && written.until == written.literal + run)
 			keeps(together(from, b->literals) && moved(from, b->literals) + run <= b->literal_count)
 			keeps(moved(from, b->literals) >= p->literal && run <= entered(run))
 			keeps(run == entered(run) ? to == entered(to) && from == entered(from) : moved(from, b->literals) > p->literal)
@@ -1218,20 +1268,21 @@ PROMISE(
 		) {
 			remember(from, b->literals);
 			remember(to, o->packed);
-			to = append_four(to, from, c->literals, &bits, &count);
+			to = append_four(to, AT(from, b->literals), c->literals, &bits, &count);
 		}
 		remember(from, b->literals);
 		remember(to, o->packed);
 		if (to >= full)
 			break;
-		to = append_few(to, from, run, c->literals, &bits, &count);
+		to = append_few(to, AT(from, b->literals), run, c->literals, &bits, &count);
 		from += run;
 		run = 0;
 		if (s == end)
 			break;
 		match_known(b, c, s - b->list);
-		to = append_match(to, s, c, &bits, &count);
+		to = append_match(to, AT(s, b->list), c, &bits, &count);
 		s++;
+		only_proof(written_run(b);)
 		/* All of these together are as many as there are. */
 		const size_t next = s < end ? s->literals : b->run, left = last - from;
 		run = next < left ? next : left;
@@ -1332,14 +1383,30 @@ PROMISE(
 	(void) b, (void) lengths;
 }
 
+/* A block ends with this code, when all others are there. */
+INLINE void
+append_end(Bits *b, const Codes *c)
+PROMISE(
+	needs(object(b, sizeof(Bits)) && BITS(b, PACKED + SPARE - 8) && object(c, sizeof(Codes)) && c->stop_length <= LIMIT && IN_BITS(c->stop, c->stop_length))
+	needs(written.literal == written.until)
+	writes(NEW_BITS(b), written.ended)
+	gives(b->count <= 7 && b->size <= before(b->size) + 4 && written.ended)
+)
+{
+	only_proof(written_end();)
+	add_bits(b, c->stop, c->stop_length);
+}
+
 /* Proof: z3 */
 static int
 write_sequences(Block *b, const Lengths *l)
 PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && BITS(&b->bits, PACKED) && object(b->bits.to, sizeof(Output)) && object(l, sizeof(Lengths)))
 	needs(DISTANCES_CODED(b, l->distances))
-	writes(NEW_FILE(&b->bits))
+	writes(NEW_FILE(&b->bits), written)
 	gives(!returned || (b->bits.count <= 7 && b->bits.size <= PACKED + SPARE / 2 + 4))
+	/* All literals and matches, in their order, and then the end */
+	gives(!returned || (WRITTEN_ALL(b) && written.ended))
 )
 {
 #ifdef WRITER_SAYS
@@ -1348,7 +1415,7 @@ PROMISE(
 #endif
 	Bits *const to = &b->bits;
 	Codes codes;
-	make_entries(&codes, l);
+	make_entries(&codes, l NUMBER_PROOF(, &(NumberWatch){ 0 }, &(NumberWatch){ 0 }));
 	lengths_known(b, &codes);
 	distances_known(b, &codes, l);
 	uint64_t pairs[PAIRS];
@@ -1364,10 +1431,12 @@ PROMISE(
 		make_pairs(pairs, codes.literals);
 	const size_t first = b->first < b->count ? b->list[b->first].literals : b->run;
 	Progress p = { b->first_literal, b->first, first < literals ? first : literals };
+	only_proof(written_begin(b);)
 	write_some(b, &codes, many ? pairs : NULL, &p);
 	while (p.sequence < b->count || p.run)
 	LOOP(
-		writes(p, NEW_FILE(to))
+		writes(p, NEW_FILE(to), written)
+		keeps(WRITTEN_UP_TO(&p))
 		keeps(p.literal <= b->literal_count && p.run <= b->literal_count - p.literal && p.sequence >= b->first && p.sequence <= b->count)
 		keeps(to->count <= 7 && to->size <= PACKED + SPARE / 2)
 		lessens(b->count - p.sequence + b->literal_count - p.literal)
@@ -1376,7 +1445,7 @@ PROMISE(
 			return 0;
 		write_some(b, &codes, many ? pairs : NULL, &p);
 	}
-	add_bits(to, codes.stop, codes.stop_length);
+	append_end(to, &codes);
 	return 1;
 }
 

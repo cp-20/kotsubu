@@ -53,4 +53,11 @@ def copies : RunInput := ⟨[65, 66, 67, 68], 4, [⟨2, 0, 29, 0xfff80000⟩, �
     Block.usedLength l w && amount Deflate.lengthTable (l - 257) w = some (x + 3)
   | _ => false
 
+-- LENGTH_EXTRA and LENGTH_FROM in ../memory/clean.h, which the proof of length_symbol uses
+#guard (List.range 29).all fun i =>
+  let s := 257 + i
+  let extra := if s < 265 ∨ s ≥ 285 then 0 else (s - 261) / 4
+  let start := if s < 265 then s - 257 else if s ≥ 285 then 255 else (4 + (s - 265) % 4) * 2 ^ extra
+  Deflate.lengthTable[i]? = some (extra, start + 3)
+
 end Kotsubu.Spec.Writer.InputExamples

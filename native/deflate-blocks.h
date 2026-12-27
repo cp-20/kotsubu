@@ -84,6 +84,7 @@ PROMISE(
 	needs(x >= 0 && x < LITERALS && object(more, sizeof(int)))
 	writes(*more)
 	gives(returned > LITERALS && returned < LITERALS + 30 && *more >= 0 && *more <= 5)
+	gives(LENGTH_MEANS(returned, x) && *more == LENGTH_EXTRA(returned))
 );
 
 /* Add up to 32 bits. The first one is the lowest. */
@@ -131,6 +132,14 @@ PROMISE(
 	gives(b->counted == b->literal_count && b->listed == b->count && USES_KNOWN(b, b->count))
 );
 
+/* Only the proofs of deflate-blocks.c follow what is written. */
+#if defined(CBMC) && defined(FOLLOWS_BLOCKS)
+#include "proofs/memory/block.h"
+#define ALSO_WRITTEN , written
+#else
+#define ALSO_WRITTEN
+#endif
+
 /* Write everything that was found from `first` on, in the shortest kind of block. If there are matches,
  * `from` is the data for which it stands, or NULL if that is gone. Returns 0 if there is
  * no memory. */
@@ -139,7 +148,7 @@ PROMISE(
 	needs(object(b, sizeof(Block)) && COUNTED_BLOCK(b) && (last == 0 || last == 1) && n <= 1 << 28)
 	needs(BITS(&b->bits, PACKED / 2) && object(b->bits.to, sizeof(Output)))
 	needs(from == NULL || object(from, n))
-	writes(b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits))
+	writes(b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits) ALSO_WRITTEN)
 	gives(b->counted == b->literal_count && b->listed == b->count)
 	gives(!returned || FLUSHED(&b->bits))
 );

@@ -360,16 +360,26 @@ the file. If a value had a bit above its length, it would change the next one.
 - DEFLATE has fast ways for four literals, up to three, pairs of them, and a match. CBMC
   proves that each gives the same bits as [one code after the
   other](../native/proofs/memory/fast.h).
+- These ways get the codes from a table. CBMC proves that each entry has the code of its
+  symbol with the right extra bits, and that each length has the symbol of the format.
+- A [small program](../native/proofs/memory/block.h) goes through the list of a DEFLATE
+  block. CBMC proves that the writer adds the literals and matches of this list in their
+  order, and then the end.
+- CBMC proves that lossless WebP gives each length to as many symbols as its number says,
+  and that these numbers have the right sum.
 - For JPEG, adding a clean value works, and four at once are the same as one after the
   other. The values of the functions with SIMD are clean.
 - **Open:**
   - The rare values of JPEG files, and the way of all values through memory.
   - The pixels of lossless WebP pictures with many colors, in
     [vp8l-any.c](../native/vp8l-any.c). It is only proven that they stay in their memory.
-  - The numbers of codes for each length in lossless WebP, and the table of DEFLATE codes
-    that the fast ways use.
-  - A copy of 258 bytes needs a symbol of its own in DEFLATE. No proof asks for it.
-  - A block of DEFLATE data could lack some of its literals.
+  - The list of a DEFLATE block says how many literals are in front of each match. With a
+    wrong sum of these numbers, literals would be missing at its end.
+  - DEFLATE has a table for pairs of literals. It is right when it is made, and the writer
+    reads the right places of it. No proof says that it is still the one of this block.
+  - The search for the lengths of codes in lossless WebP. More than 24 symbols are sorted in
+    a fast way, which could lose one of them, and a number of codes could be larger than the
+    sum.
 
 Only tests look at the open points. `native/test/run.sh` stops when a writer adds a value
 with a bit above its length. It can't notice a value that is missing.

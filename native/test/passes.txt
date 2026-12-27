@@ -1594,14 +1594,13 @@ vp8l-writer.c
     compare_bytes copy: 65536
     compare_pixels: 2 result + 65536
     compare_pixels copy: 65536
+    count_leaves 1: 2048 frames + 65536
+    count_leaves 2: 65536
+    count_leaves 3: 65536
     count_lengths 1: 0.125 result + 16384 frames + 65536
     count_lengths 2: 0.125 result + 16384 frames + 65536
     count_lengths 3: 2 result + 16384 frames + 65536
     count_lengths 4: 0.0625 result + 16384 frames + 65536
-    count_lengths 5: 2048 frames + 65536
-    count_lengths 6: 2048 frames + 65536
-    count_lengths 7: 65536
-    count_lengths 8: 65536
     find_symbols 1: 0.0078125 result + 16384 frames + 65536
     find_symbols 2: 0.0625 result + 16384 frames + 65536
     long_run: 0.25 result + 1024 frames + 65536
