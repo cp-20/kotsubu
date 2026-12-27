@@ -19,7 +19,9 @@
 // wrong. --also FOLDER (can be
 // repeated) takes over what is proven in the build/native/memory of another checkout, if it is still
 // the same. planted.mjs uses --results FOLDER, which gets all new results, even of what is wrong, so
-// that they don't replace those of the right code.
+// that they don't replace those of the right code. It also uses --expect PATTERN: only look at the checks whose
+// failure has such a text, and stop at the first one that fails. To find a failure is much faster than to
+// prove everything else, but if there is none, this says nothing about the other checks.
 //
 // Each result comes with the seconds that it took, and with the memory if that was 1 GB or more. If
 // a proof needs almost as much as CI has, chance decides there. The same is true for more than half of
@@ -148,7 +150,7 @@ const views = new Map();
 const { values: options, positionals: names } = parseArgs({ allowPositionals: true, options: {
     file: { type: "string", multiple: true, default: [] }, shard: { type: "string", default: "1/1" }, missing: { type: "boolean" }, slow: { type: "boolean" }, write: { type: "boolean" }, trace: { type: "string" },
     again: { type: "boolean" }, also: { type: "string", multiple: true, default: [] }, jobs: { type: "string", default: String(availableParallelism()) }, limit: { type: "string", default: "1800" },
-    memory: { type: "string" }, patience: { type: "string", default: "60" }, lines: { type: "string", default: "30" }, results: { type: "string" },
+    memory: { type: "string" }, patience: { type: "string", default: "60" }, lines: { type: "string", default: "30" }, results: { type: "string" }, expect: { type: "string" },
 } });
 
 // The solver is 10% faster with large pages of memory.
@@ -478,6 +480,19 @@ const meanings = [
     [/^assuming __CPROVER_was_freed\(ptr\) requires .*/, "gone(p) needs p in frees()"],
 ];
 
+/** What it means that a check fails, and the same with its place */
+function inWords(what, file, line, own) {
+    const meaning = meanings.reduce((t, [from, to]) => t.replace(from, to), what).replaceAll("(signed long int)", "");
+    return { meaning, text: `${file ? `${file}:${line}: ` : own}${meaning}` };
+}
+
+/** All checks of a program, or only the one that --stop-on-fail has found, which has no name there. As in failures(), but the numbers of the lines are
+ *  behind the names of the functions there. */
+const listed = text => [...text.matchAll(/^(?:Property (\S+)|Violated property):\n {2}(.*)\n {2}(.*)\n(.*)$/gm)].map(([, check, place, what, condition]) => {
+    const path = place.match(/^file (\S+)/)?.[1] ?? "", line = place.match(/ line (\d+)/)?.[1], own = place.match(/ function (\w+)/)?.[1] ?? "", file = !path || path.startsWith("<") ? "" : relative(dirname(native), path);
+    return { check, condition, file, line, ...inWords(what, file, line, own.startsWith("__CPROVER") ? "" : `${own}(): `) };
+});
+
 /** The checks that failed according to the output of CBMC: their names, their places and what they mean */
 function failures(text) {
     const found = [];
@@ -486,8 +501,7 @@ function failures(text) {
         const [, path, name] = row.match(/^(.+) function (\w+)$/) ?? [], [, check, line, what] = row.match(/^\[(\S+)\] (?:line (\d+) )?(.*): FAILURE$/) ?? [];
         // Functions of the C library have no file, and nobody knows those that CBMC has for promises.
         if (path) [file, own] = path.startsWith("<") ? ["", name.startsWith("__CPROVER") ? "" : `${name}(): `] : [relative(dirname(native), path), ""];
-        const meaning = check && meanings.reduce((t, [from, to]) => t.replace(from, to), what).replaceAll("(signed long int)", "");
-        if (check) found.push({ check, file, line, meaning, text: `${file ? `${file}:${line}: ` : own}${meaning}` });
+        if (check) found.push({ check, file, line, ...inWords(what, file, line, own) });
     }
     // If something else is wrong, too, a gives() is often only a consequence.
     const last = f => f.check.includes(".postcondition.") ? 2 : f.file ? 0 : 1;
@@ -551,13 +565,13 @@ const questions = group => [...Map.groupBy(group, check => check.match(/\.(point
 
 /** Whether a function keeps its promise, what is wrong or how much was checked, the time and the memory in GB. "broken" means that nobody knows, because a
  *  program failed, and "large" that it needs more memory. */
-async function prove(proof, { limit = Number(options.limit), memory = most, ask } = {}) {
+async function prove(proof, { limit = Number(options.limit), memory = most, expect, ask } = {}) {
     const wrong = proof.unit.unchecked(proof.name) ?? await proof.unit.meddles(proof.name), folder = join(work, slug(proof.title));
-    return wrong ? { good: false, text: wrong, seconds: 0, peak: 0 } : alone(folder, () => proveIn(folder, proof, { folder, limit, memory }, ask));
+    return wrong ? { good: false, text: wrong, seconds: 0, peak: 0 } : alone(folder, () => proveIn(folder, proof, { folder, limit, memory }, ask, expect));
 }
 
-/** The same in a folder of its own. With `ask`, it only looks for an earlier result. */
-async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
+/** The same in a folder of its own. With `ask`, it only looks for an earlier result, and with `expect` for a failure like that. */
+async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, expect) {
     const start = performance.now(), extra = unit.options(name), given = parameters(unit.functions.get(name).type);
     let peak = 0;
     const result = (good, text, more) => ({ good, text, seconds: (performance.now() - start) / 1000, peak, ...more });
@@ -627,7 +641,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
 
     // The same words have the same proof. Comments and the numbers of lines don't matter.
     const key = createHash("sha256").update(JSON.stringify([edition, unit.path === faults && prover, await version("cbmc"), z3 && await version("z3"),
-        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...parts > 1 ? [part, parts, String(groups)] : []])).digest("hex"), kept = join(folder, "proven");
+        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...parts > 1 ? [part, parts, String(groups)] : [], ...expect ? [expect] : []])).digest("hex"), kept = join(folder, "proven");
     if (!options.again && !options.trace) for (const place of [kept, ...options.also.map(f => join(f, basename(folder), "proven"))].filter(existsSync)) {
         const before = readFileSync(place, "utf8"), [old, spent, verdict, ...lines] = before.split("\n"), [seconds, memory = 0] = spent.split(" ").map(Number);
         if (old !== key || !["proven", "refused"].includes(verdict)) continue;
@@ -682,6 +696,25 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
     if (options.trace) {
         const { text } = await solve(["--property", options.trace, "--trace", "--trace-show-function-calls"]);
         return result(false, text.split("\n").filter(l => !/__CPROVER_contracts|^$|^-+$|write_set|__car|^State.*library/.test(l)).slice(-options.lines).join("\n"));
+    }
+    if (expect) {
+        const { code, text } = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = listed(text);
+        if (code || !all.length) return failed({ text });
+        const like = all.filter(({ check, text }) => !check.startsWith("harness.") && new RegExp(expect).test(text)), names = like.map(({ check }) => check);
+        const todo = !names.length ? [] : "z3" in extra ? groups(names, true, 1, 1).flatMap(questions) : [names];
+        while (todo.length) {
+            const group = todo.shift(), together = "z3" in extra && group.length > 1, done = await solve(["--stop-on-fail", ...group.flatMap(check => ["--property", check])], together);
+            if (together && done.late) {
+                todo.unshift(group.slice(0, group.length >> 1), group.slice(group.length >> 1));
+                continue;
+            }
+            const [found] = listed(done.text.slice(done.text.lastIndexOf("\nViolated property:") + 1)), same = like.filter(({ check, text }) => group.includes(check) && text === found?.text);
+            // CBMC can write the condition in a simpler form here. Then it's one of the checks at this place.
+            const failing = same.find(({ condition }) => condition === found.condition) ?? same[0];
+            if (done.late || done.large || done.code !== (failing ? 10 : 0)) return failed(done);
+            if (failing) return { ...definite(false, `${failing.text}\nHow this can happen: node native/proofs/memory/prove.mjs --trace ${failing.check} ${name}`), wrong: [failing] };
+        }
+        return definite(true, `none of ${names.length} checks like that`);
     }
     let asked = [[]];
     if ("z3" in extra || parts > 1) {
@@ -743,7 +776,7 @@ async function oneMeaning(sets) {
 
 /** The proofs of these functions. With "cases" and "parts", one has several of them. */
 const proofs = jobs => jobs.flatMap(job => {
-    const { cases, parts: [count] = [1] } = job.unit.options(job.name), parts = options.trace ? 1 : Number(count);
+    const { cases, parts: [count] = [1] } = job.unit.options(job.name), parts = options.trace || options.expect && job.unit.path !== faults ? 1 : Number(count);
     return kinds(cases).flatMap(only => Array.from({ length: parts }, (_, i) =>
         ({ ...job, only, part: i + 1, parts, title: [job.title, only, parts > 1 ? `part ${i + 1} of ${parts}` : ""].filter(Boolean).join(" ") })));
 });
@@ -854,7 +887,8 @@ async function main() {
     for (let rest = chosen, jobs = Number(options.jobs); rest.length; jobs = Math.ceil(jobs / 2)) {
         const memory = jobs > 1 ? Math.min(most, room / jobs) : most, large = [];
         await pool(rest, async proof => {
-            const result = await prove(proof, { memory });
+            if (options.expect && broken.length) return;
+            const result = await prove(proof, { memory, expect: options.expect });
             if (result.large && memory < most) large.push(proof);
             else tell(proof, result);
         }, jobs);

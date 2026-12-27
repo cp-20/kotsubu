@@ -16,6 +16,8 @@
 // - All files of our tools, Node.js and z3
 //
 // never.mjs and the C code that some formulas rely on are looked at in each run.
+//
+// If UNTIL_REFUSED is a text, the run ends with the first refusal that has it. That is enough for a planted mistake, see planted.mjs.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join as path } from "node:path";
@@ -180,7 +182,7 @@ async function main([folder, ...names]) {
     useDirectory(directory = folder);
     checkSources();
     const before = new Proven(process.env.PROVEN), ways = [], runs = [], totals = new Map(), todo = [];
-    const refused = [];
+    const refused = [], enough = process.env.UNTIL_REFUSED;
     for (const proof of proofs) {
         const found = before.get(proof);
         if (found) ways.push(...found.ways);
@@ -204,6 +206,7 @@ async function main([folder, ...names]) {
             console.log(answer.refused);
             refused.push(answer.refused);
             total.refused++;
+            if (enough && answer.refused.includes(enough)) break;
         } else {
             before.add(todo[i], answer);
             total.results += answer.results;

@@ -152,26 +152,42 @@ jobs:
         with:
           path: build/native/memory/*/proven
           key: memory-${{ matrix.part }}-${{ github.sha }}-${{ github.run_attempt }}
+      # For the planted mistakes
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && github.event_name != 'pull_request' }}
+        with:
+          name: proven-${{ matrix.part }}
+          path: build/native/memory/*/proven
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
 
-  # The proofs have to refuse wrong versions of the code. This takes as long as the proofs, so in pull requests
+  # The proofs have to refuse wrong versions of the code. This takes hours of CPU time, so in pull requests
   # test-memory.sh only looks whether each mistake still has its place.
   planted:
     name: "Planted mistakes: ${{ matrix.part }}"
-    if: ${{ github.event_name != 'pull_request' }}
-    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name != 'pull_request' }}
+    needs: [build, memory]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6, programs, compiled-1/2, compiled-2/2]
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6, programs, compiled]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: ${{ matrix.part == 'programs' && 'cbmc lean' || startsWith(matrix.part, 'compiled') && 'emscripten z3' || 'cbmc z3' }}
+          tools: ${{ matrix.part == 'programs' && 'cbmc lean' || matrix.part == 'compiled' && 'emscripten z3' || 'cbmc z3' }}
+      # A refusal only counts if the right version is proven. The jobs above have just done that for this commit. What is missing here is proven again.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ contains(matrix.part, '/') }}
+        with:
+          pattern: proven-*
+          path: build/native/memory
+          merge-multiple: true
       - run: bash scripts/test-planted.sh ${{ matrix.part }}
 
   files:

@@ -73,8 +73,7 @@ it come from earlier jobs.
 Select jobs by name, for example `node scripts/test-ci.mjs module` runs
 `codecs` and `formats-1` through `formats-3` for the pictures, then `module`.
 The other choices are `package`, `simd`, `memory-1` through `memory-8`,
-`planted-1` through `planted-3`, `planted-programs`, `planted-compiled-1` and
-`planted-compiled-2`.
+`planted-1` through `planted-3` and `planted-programs`.
 `all` runs every job in turn, including all proofs without a cache. To use a
 build of the same commit from CI, add `--archive path/to/built.tar.zst`.
 
