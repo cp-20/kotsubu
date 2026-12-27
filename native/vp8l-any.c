@@ -169,7 +169,7 @@ typedef struct {
 /* In promises */
 #define TOKENS(t) (object(t, sizeof(Tokens)) && ((t)->each == 1 || (t)->each == 3 || (t)->each == 4) && (t)->shift >= 32 - CACHE_BITS && (t)->shift <= 25)
 /* n values with a few more behind them, and their masks */
-#define VALUES(values, n) (object(values, sizeof(uint32_t) * ((n) + 8)) && (n) >= 1 && (n) <= VP8L_AREA)
+#define HAS_VALUES(values, n) (object(values, sizeof(uint32_t) * ((n) + 8)) && (n) >= 1 && (n) <= VP8L_AREA)
 #define BOTH_MASKS(above, left, n) (object(above, MASK(n)) && object(left, MASK(n)))
 /* Room for the items of n pixels, and another copy. None has more items than
  * four for each of its pixels, if it has two or more. */
@@ -1370,7 +1370,7 @@ PROMISE(
 INLINE uint32_t
 look_up(const uint32_t *values, uint32_t *places, unsigned key, size_t at, size_t n)
 PROMISE(
-	needs(VALUES(values, n) && at < n && key < 1 << 16 && object(places, sizeof(uint32_t) * (key + 1)))
+	needs(HAS_VALUES(values, n) && at < n && key < 1 << 16 && object(places, sizeof(uint32_t) * (key + 1)))
 	writes(places[key])
 	gives(returned <= FAR && returned <= at)
 )
@@ -1481,7 +1481,7 @@ PROMISE(
 INLINE Copy
 longer_copy(const uint32_t *p, size_t i, size_t n, unsigned distance, int distance_bits, Copy best)
 PROMISE(
-	needs(VALUES(p, n) && i < n && distance >= 1 && distance <= i && distance <= FAR && distance_bits >= 3 && distance_bits <= 32)
+	needs(HAS_VALUES(p, n) && i < n && distance >= 1 && distance <= i && distance <= FAR && distance_bits >= 3 && distance_bits <= 32)
 	needs(best.length <= LENGTH_MAX && best.gain <= 6 * LENGTH_MAX && best.gain >= 0)
 	writes()
 	gives((returned.length == best.length && returned.distance == best.distance && returned.gain == best.gain) || \
@@ -1499,7 +1499,7 @@ PROMISE(
 INLINE Copy
 try_near(const uint32_t *p, size_t i, size_t n, unsigned w, Copy best)
 PROMISE(
-	needs(VALUES(p, n) && i < n && w > SLANTED && w <= 8192 && i > 2 * w + 2 && COPY(best, w) && best.gain >= 0)
+	needs(HAS_VALUES(p, n) && i < n && w > SLANTED && w <= 8192 && i > 2 * w + 2 && COPY(best, w) && best.gain >= 0)
 	writes()
 	gives(COPY(returned, w) && returned.gain >= 0)
 )
@@ -1518,7 +1518,7 @@ PROMISE(
 INLINE Copy
 find_copy(const uint32_t *p, const uint8_t *above, const uint8_t *left, uint32_t *places, uint32_t *longs, size_t i, size_t n, unsigned w, unsigned known, int predicted)
 PROMISE(
-	needs(VALUES(p, n) && BOTH_MASKS(above, left, n) && i < n && w >= 1 && w <= 8192)
+	needs(HAS_VALUES(p, n) && BOTH_MASKS(above, left, n) && i < n && w >= 1 && w <= 8192)
 	needs(object(places, sizeof(uint32_t) << PLACE_BITS) && (missing(longs) || object(longs, sizeof(uint32_t) << LONG_BITS)))
 	writes(bytes(places, sizeof(uint32_t) << PLACE_BITS); longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
 	gives(COPY(returned, w))
@@ -1569,7 +1569,7 @@ INLINE size_t
 find_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Tokens *t, uint32_t *places, uint32_t *longs,
 	Item *items, size_t *count, size_t i, size_t end, size_t n, unsigned w, int predicted, Spot *place, Segment *list, size_t before_items)
 PROMISE(
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
+	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
 	needs(TOKENS(t) && object(places, sizeof(uint32_t) << PLACE_BITS) && (missing(longs) || object(longs, sizeof(uint32_t) << LONG_BITS)))
 	needs(i < end && end <= n && object(items, ITEMS_ROOM(end - i)) && object(count, sizeof(size_t)) && PLACE(place, list))
 	writes(bytes(t->cache, sizeof(t->cache)), bytes(places, sizeof(uint32_t) << PLACE_BITS), PLACE_MOVES(place), whole(list), whole(items), *count; longs != NULL: bytes(longs, sizeof(uint32_t) << LONG_BITS))
@@ -1704,7 +1704,7 @@ STEP size_t
 find_some_copies(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, Item *items, size_t room,
 	size_t *count, size_t i, size_t stop, size_t n, int w, int predicted)
 PROMISE(
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX && stop <= n)
+	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX && stop <= n)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
 	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
@@ -1854,7 +1854,7 @@ word_at(const uint8_t *mask, size_t i)
 STEP size_t
 count_fresh(const uint32_t *values, const uint8_t *above, const uint8_t *left, size_t n, int cached, uint32_t *cache, uint8_t *known, uint32_t *uses)
 PROMISE(
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
+	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
 	needs(object(cache, sizeof(uint32_t) << CACHE_BITS) && object(uses, sizeof(uint32_t) * GUESSES))
 	needs(cached == 0 || (cached >= 7 && cached <= CACHE_BITS))
 	writes(bytes(cache, sizeof(uint32_t) << CACHE_BITS), whole(known), bytes(uses, sizeof(uint32_t) * GUESSES))
@@ -1997,7 +1997,7 @@ bits_for(size_t n)
 STEP void
 find_candidates(const uint32_t *values, const uint8_t *above, const uint8_t *left, uint32_t *places, uint32_t *candidate, size_t from, size_t to, size_t n)
 PROMISE(
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && from % WORD == 0 && from < to && to <= n && to - from <= BLOCK)
+	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && from % WORD == 0 && from < to && to <= n && to - from <= BLOCK)
 	needs(object(places, sizeof(uint32_t) << LAST_BITS) && object(candidate, sizeof(uint32_t) * (BLOCK + 4)))
 	writes(bytes(places, sizeof(uint32_t) << LAST_BITS), whole(candidate))
 )
@@ -2089,7 +2089,7 @@ cheapest_way(Ways *ways, const uint32_t *values, const uint8_t *above, const uin
 	size_t base, size_t start, size_t end, size_t n, unsigned w, int effort, unsigned *may_compare)
 PROMISE(
 	needs(object(may_compare, sizeof(unsigned)))
-	needs(object(ways, sizeof(Ways)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
+	needs(object(ways, sizeof(Ways)) && HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
 	needs(cached == 0 || (cached >= 7 && cached <= CACHE_BITS))
 	needs(base <= start && start < end && end <= n && end - base <= BLOCK && w >= 1 && w <= 8192)
 	writes(*may_compare, bytes(ways->cost, sizeof(ways->cost)), bytes(ways->step, sizeof(ways->step)), bytes(ways->longs, sizeof(ways->longs)))
@@ -2266,7 +2266,7 @@ STEP size_t
 add_route(const Ways *ways, unsigned steps, const uint32_t *values, const uint8_t *known, const Tokens *t, Spot *place, Segment *list,
 	Item *items, size_t count, size_t start, size_t n, unsigned w)
 PROMISE(
-	needs(object(ways, sizeof(Ways)) && steps >= 1 && steps <= BLOCK + 2 && VALUES(values, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192)
+	needs(object(ways, sizeof(Ways)) && steps >= 1 && steps <= BLOCK + 2 && HAS_VALUES(values, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192)
 	needs(TOKENS(t) && PLACE(place, list) && start < n)
 	needs(object(items, sizeof(Item) * (COPY_ITEMS * (size_t) steps + SLACK)))
 	writes(PLACE_MOVES(place), whole(list), whole(items))
@@ -2309,7 +2309,7 @@ PROMISE(
 STEP void
 search_quickly(Drawing *d, const uint32_t *values, const uint8_t *left, size_t i)
 PROMISE(
-	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && VALUES(values, i + 1) && object(left, MASK(i)))
+	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && HAS_VALUES(values, i + 1) && object(left, MASK(i)))
 	writes(bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)))
 )
 {
@@ -2371,7 +2371,7 @@ STEP size_t
 find_cheapest_copies(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, Drawing *d, Segment *list,
 	Item *items, size_t room, size_t *count, size_t i, size_t n, int w)
 PROMISE(
-	needs(object(ways, sizeof(Ways)) && object(work, sizeof(Work)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
+	needs(object(ways, sizeof(Ways)) && object(work, sizeof(Work)) && HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
 	writes(whole(ways), *work, bytes(d->t.cache, sizeof(d->t.cache)), bytes(d->t.uses, sizeof(d->t.uses)), bytes(d->places, sizeof(d->places)), bytes(d->longs, sizeof(d->longs)), PLACE_MOVES(&d->place), whole(list), whole(items), *count)
@@ -2437,7 +2437,7 @@ work_for(size_t n, size_t fresh)
 STEP int
 search_carefully(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, uint8_t *known, Drawing *d, size_t n)
 PROMISE(
-	needs(object(ways, sizeof(Ways)) && object(work, sizeof(Work)) && VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
+	needs(object(ways, sizeof(Ways)) && object(work, sizeof(Work)) && HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t))
 	writes(whole(ways), *work, whole(known), bytes(d->t.cache, sizeof(d->t.cache)))
 )
@@ -2468,7 +2468,7 @@ STEP size_t
 find_more_tokens(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, Drawing *d, Segment *list,
 	Buffer *items, size_t most, size_t *count, size_t i, size_t n, int w, int predicted)
 PROMISE(
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
+	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192 && i <= n + LENGTH_MAX)
 	needs(missing(ways) || (object(ways, sizeof(Ways)) && KNOWN_BITS(known, n)))
 	needs(object(work, sizeof(Work)))
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
@@ -2494,7 +2494,7 @@ PROMISE(
 static int
 find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, size_t n, int w, int predicted, int careful, Buffer *items)
 PROMISE(
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
+	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
 	needs(object(items, sizeof(Buffer)) && BUFFER(items))
 	writes(whole(d), whole(list), heap, BUFFER_ALL(items))
@@ -3172,7 +3172,7 @@ until_run(const uint8_t *above, const uint8_t *left, size_t i)
 STEP size_t
 find_runs(const uint32_t *values, const uint8_t *above, const uint8_t *left, Tokens *t, Item *items, size_t *count, size_t i, size_t end, size_t n)
 PROMISE(
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && TOKENS(t))
+	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && TOKENS(t))
 	needs(i < end && end <= n && object(items, ITEMS_ROOM(end - i)) && object(count, sizeof(size_t)))
 	writes(bytes(t->cache, sizeof(t->cache)), whole(items), *count)
 	gives(*count <= MOST_ITEMS(end - i) && returned >= end && returned <= end + LENGTH_MAX)
@@ -3289,7 +3289,7 @@ find_some_runs(const Photo *s, const uint32_t *values, const uint8_t *above, con
 	size_t *count, size_t *next, Line p, size_t n)
 PROMISE(
 	PHOTO(s)
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && n >= (size_t) s->w && TOKENS(t) && LINE(p, s, n))
+	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && n >= (size_t) s->w && TOKENS(t) && LINE(p, s, n))
 	needs(room <= MOST_BUFFER / sizeof(Item) && object(items, sizeof(Item) * room) && object(count, sizeof(size_t)) && *count <= room)
 	needs(object(next, sizeof(size_t)) && *next <= n + LENGTH_MAX)
 	writes(bytes(t->cache, sizeof(t->cache)), bytes(t->uses, sizeof(t->uses)), whole(items), *count, *next)
@@ -3371,7 +3371,7 @@ static int
 find_photo_tokens(const Photo *s, const uint32_t *values, uint8_t *above, uint8_t *left, int opaque, Calm *c, size_t n, Buffer *items)
 PROMISE(
 	PHOTO(s)
-	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && n >= (size_t) s->w && (opaque == 0 || opaque == 1))
+	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && n >= (size_t) s->w && (opaque == 0 || opaque == 1))
 	needs(object(c, sizeof(Calm)) && object(items, sizeof(Buffer)) && BUFFER(items))
 	writes(whole(above), whole(left), whole(c), heap, BUFFER_ALL(items))
 	frees(items->data)
@@ -4622,7 +4622,7 @@ PROMISE(
 static int
 needs_care(const uint32_t *values, size_t n, int w)
 PROMISE(
-	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && VALUES(values, n))
+	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && HAS_VALUES(values, n))
 	writes()
 )
 {

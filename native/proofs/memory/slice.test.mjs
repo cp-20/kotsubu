@@ -401,6 +401,22 @@ test("a result of an earlier run doesn't count if a part has other checks now", 
     assert.deepEqual([known(prove("next")), known(prove("next")), known(prove("next", "=== part - 1", "=== parts - part"))], [0, 2, 0]);
 });
 
+test("no macro has two meanings, also not together with an option", cbmc, t => {
+    const file = (text, option = "") => `${text}${option && `/* Proof: ${option} */\n`}int least(int n) PROMISE(needs(n >= LEAST) writes() gives(returned >= 2)) { return n; }\n`;
+    const twice = "#define LEAST 1\n#define LEAST 2\n", undone = "#define LEAST 1\n#undef LEAST\n#define LEAST 2\n", clash = "#define LEAST 2\n#define VALUES 7\n";
+    const refused = (text, option) => {
+        const { status, stdout, stderr } = tree(t, { "least.c": file(text, option) })("least");
+        assert.notEqual(status, 0, stdout);
+        assert.match(stdout + stderr, /"(LEAST|VALUES)" redefined/);
+    };
+    refused(twice);
+    refused(clash, "values");
+    for (const text of [undone, clash]) {
+        const { status, stdout, stderr } = tree(t, { "least.c": file(text) })("least");
+        assert.equal(status, 0, stdout + stderr);
+    }
+});
+
 test("a promise without a proof doesn't go unnoticed if nobody calls the function", cbmc, t => {
     const file = kind => ({ "idle.c": `int busy(void) PROMISE(needs(1) writes()) { return 1; }\n${kind}int idle(int n) PROMISE(needs(1) writes() gives(returned == n)) { return n; }\n` });
     const [hidden, open] = [tree(t, file("static "))("busy"), tree(t, file(""))("busy")];

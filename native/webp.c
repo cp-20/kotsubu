@@ -280,7 +280,7 @@ PROMISE(
 }
 
 /* What nobody sees of a picture, or NULL */
-#define HIDDEN(unseen, w, h) (missing(unseen) || object(unseen, sizeof(Unseen) * VP8_MACROBLOCKS(w, h)))
+#define UNSEEN_MAP(unseen, w, h) (missing(unseen) || object(unseen, sizeof(Unseen) * VP8_MACROBLOCKS(w, h)))
 
 /* Queue the colors of a picture, and copy its alpha. If `unseen` is there, all
  * pixels are opaque, but nobody sees these squares. */
@@ -290,7 +290,7 @@ PROMISE(
 	needs(object(l, sizeof(Lossy)) && l->room <= VP8L_AREA && VP8(l->vp8))
 	needs(growing(l->plane, l->room, l->room))
 	needs(PIXELS(bgra, stride, w, h))
-	needs(HIDDEN(unseen, w, h))
+	needs(UNSEEN_MAP(unseen, w, h))
 	writes(l->opaque, pointer(l->plane), l->room, whole(l->vp8), heap; IF_ANY(l->plane))
 	frees(l->plane)
 	gives(returned == 0 || returned == 413)
@@ -323,7 +323,7 @@ lossy_alpha(Lossy *l, const Unseen *unseen, uint8_t *visible, int w, int h, int 
 PROMISE(
 	needs(object(l, sizeof(Lossy)) && l->open && l->count < VP8_QUEUE && VP8L_SIDES(w, h))
 	LOSSY_STATE(needs, l)
-	needs(HIDDEN(unseen, w, h))
+	needs(UNSEEN_MAP(unseen, w, h))
 	needs(missing(visible) || object(visible, (size_t) w * h))
 	needs(unseen || visible || l->opaque || l->room >= (size_t) w * h)
 	writes(heap, l->count, l->ends, l->exact_ends, VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(visible); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
@@ -1621,7 +1621,7 @@ add_pixels(Movie *m, Queued q, const uint8_t *pixels, int stride, const Unseen *
 PROMISE(
 	LOSSY_OPEN(m)
 	needs(QUEUED(q) && (q.same != PICTURE || PIXELS(pixels, stride, q.rect.w, q.rect.h)))
-	needs(q.same != PICTURE || HIDDEN(hidden, q.rect.w, q.rect.h))
+	needs(q.same != PICTURE || UNSEEN_MAP(hidden, q.rect.w, q.rect.h))
 	needs(q.same != PICTURE || missing(visible) || object(visible, PRODUCT(q.rect.h, q.rect.w)))
 	writes(WRITES_FRAME(m), m->waiting, m->alone, bytes(m->queue, sizeof(m->queue)), WRITES_LOSSY(m); q.same == PICTURE && visible != NULL: whole(visible))
 	frees(FREES_LOSSY(m))
@@ -1678,7 +1678,7 @@ add_video(Movie *m, Queued q, const Vp8Planes *p, const Unseen *hidden)
 PROMISE(
 	LOSSY_OPEN(m)
 	needs(QUEUED(q) && (q.same != PICTURE || CANVAS_PLANES(p, q.rect.w, q.rect.h)))
-	needs(q.same != PICTURE || HIDDEN(hidden, q.rect.w, q.rect.h))
+	needs(q.same != PICTURE || UNSEEN_MAP(hidden, q.rect.w, q.rect.h))
 	writes(WRITES_FRAME(m), m->waiting, bytes(m->queue, sizeof(m->queue)), WRITES_LOSSY(m))
 	frees(FREES_LOSSY(m))
 	LOSSY_STAYS(m)

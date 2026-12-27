@@ -84,7 +84,7 @@ choose_from(const Document *d, Range value, const char *words, size_t n, int css
 	}
 	return 0;
 }
-#define choose(d, value, words, which) choose_from(d, value, words, sizeof(words) - 1, 1, which)
+#define choose_one(d, value, words, which) choose_from(d, value, words, sizeof(words) - 1, 1, which)
 
 /* The same for a list in which every second word means yes */
 static int
@@ -240,7 +240,7 @@ PROMISE(needs(TREE(d) && object(size, sizeof(*size))) writes(*size))
 	uint8_t which;
 	Length l;
 	/* Only smaller and larger take a step from the parent's size. */
-	if (choose(d, value, "xx-small x-small small medium large x-large xx-large smaller larger", &which))
+	if (choose_one(d, value, "xx-small x-small small medium large x-large xx-large smaller larger", &which))
 		*size = which < 7 ? initial_style.all.size * pow(1.2, which - 3) : which == 7 ? parent / 1.2 : parent * 1.2;
 	else if (set_length(d, value, parent, &l))
 		*size = l.relative ? l.value * parent : l.value;
@@ -348,7 +348,7 @@ set_display(const Document *d, Range value, uint8_t *hidden)
 PROMISE(needs(TREE(d) && object(hidden, sizeof(*hidden))) writes(*hidden))
 {
 	uint8_t which;
-	if (!choose(d, value, "none inline block inline-block list-item run-in compact marker contents flow-root flex inline-flex grid "
+	if (!choose_one(d, value, "none inline block inline-block list-item run-in compact marker contents flow-root flex inline-flex grid "
 		"inline-grid table inline-table table-row-group table-header-group table-footer-group table-row table-column-group "
 		"table-column table-cell table-caption", &which))
 		return 0;
@@ -384,7 +384,7 @@ PROMISE(needs(TREE(d) && object(shift, sizeof(*shift))) writes(*shift))
 {
 	Length l;
 	uint8_t which;
-	if (!choose(d, value, "baseline sub super", &which) && !set_length(d, value, size, &l))
+	if (!choose_one(d, value, "baseline sub super", &which) && !set_length(d, value, size, &l))
 		return 0;
 	*shift = value;
 	return 1;
@@ -403,7 +403,7 @@ PROMISE(needs(TREE(d) && object(lines, sizeof(*lines))) writes(*lines))
 	LOOP(writes(t.at, word, found, valid) keeps(READING(&t)) lessens(REST(&t)))
 	{
 		uint8_t which;
-		if (choose(d, word, "none blink underline overline line-through", &which)) {
+		if (choose_one(d, word, "none blink underline overline line-through", &which)) {
 			found |= which < 2 ? 0 : which == 2 ? UNDERLINE : which == 3 ? OVERLINE : LINE_THROUGH;
 			valid = 1;
 		}
@@ -575,9 +575,9 @@ PROMISE(
 	case A_FILL_OPACITY:
 		SET(all.fill_opacity, read_part(d, v, &s->all.fill_opacity));
 	case A_FILL_RULE:
-		SET(all.fill_even_odd, choose(d, v, "nonzero evenodd", &s->all.fill_even_odd));
+		SET(all.fill_even_odd, choose_one(d, v, "nonzero evenodd", &s->all.fill_even_odd));
 	case A_CLIP_RULE:
-		SET(all.clip_even_odd, choose(d, v, "nonzero evenodd", &s->all.clip_even_odd));
+		SET(all.clip_even_odd, choose_one(d, v, "nonzero evenodd", &s->all.clip_even_odd));
 	case A_STROKE:
 		SET(all.stroke, set_paint(d, v, &s->all.stroke));
 	case A_STROKE_OPACITY:
@@ -585,9 +585,9 @@ PROMISE(
 	case A_STROKE_WIDTH:
 		SET(all.width, set_length(d, v, size, &s->all.width));
 	case A_STROKE_LINECAP:
-		SET(all.cap, choose(d, v, "butt round square", &s->all.cap));
+		SET(all.cap, choose_one(d, v, "butt round square", &s->all.cap));
 	case A_STROKE_LINEJOIN:
-		SET(all.join, choose(d, v, "miter miter-clip round bevel", &s->all.join));
+		SET(all.join, choose_one(d, v, "miter miter-clip round bevel", &s->all.join));
 	case A_STROKE_MITERLIMIT:
 		SET(all.miter_limit, set_number(d, v, &s->all.miter_limit));
 	case A_STROKE_DASHARRAY:
@@ -616,17 +616,17 @@ PROMISE(
 	case A_IMAGE_RENDERING:
 		SET(all.sharp, decide(d, v, "auto optimizeSpeed optimizeQuality crisp-edges smooth pixelated high-quality", &s->all.sharp));
 	case A_COLOR_INTERPOLATION:
-		SET(all.linear, choose(d, v, "sRGB linearRGB", &s->all.linear));
+		SET(all.linear, choose_one(d, v, "sRGB linearRGB", &s->all.linear));
 	case A_COLOR_INTERPOLATION_FILTERS:
-		SET(all.linear_filter, choose(d, v, "sRGB linearRGB", &s->all.linear_filter));
+		SET(all.linear_filter, choose_one(d, v, "sRGB linearRGB", &s->all.linear_filter));
 	case A_LETTER_SPACING:
 		SET(all.letter_spacing, set_spacing(d, v, size, &s->all.letter_spacing));
 	case A_WORD_SPACING:
 		SET(all.word_spacing, set_spacing(d, v, size, &s->all.word_spacing));
 	case A_TEXT_ANCHOR:
-		SET(all.anchor, choose(d, v, "start middle end", &s->all.anchor));
+		SET(all.anchor, choose_one(d, v, "start middle end", &s->all.anchor));
 	case A_DOMINANT_BASELINE:
-		SET(all.baseline, choose(d, v, baselines, &s->all.baseline));
+		SET(all.baseline, choose_one(d, v, baselines, &s->all.baseline));
 	case A_WRITING_MODE:
 		SET(all.vertical, decide(d, v, "horizontal-tb tb lr-tb tb-rl lr vertical-rl rl vertical-lr rl-tb", &s->all.vertical));
 	case A_FONT_KERNING:
@@ -646,15 +646,15 @@ PROMISE(
 	case A_OVERFLOW:
 		SET(overflows, decide(d, v, "hidden visible scroll auto clip", &s->overflows));
 	case A_ISOLATION:
-		SET(isolated, choose(d, v, "auto isolate", &s->isolated));
+		SET(isolated, choose_one(d, v, "auto isolate", &s->isolated));
 	case A_MIX_BLEND_MODE:
-		SET(blend, choose(d, v, blend_modes, &s->blend));
+		SET(blend, choose_one(d, v, blend_modes, &s->blend));
 	case A_MASK_TYPE:
-		SET(by_alpha, choose(d, v, "luminance alpha", &s->by_alpha));
+		SET(by_alpha, choose_one(d, v, "luminance alpha", &s->by_alpha));
 	case A_TEXT_DECORATION:
 		SET(decoration, set_decoration(d, v, &s->decoration));
 	case A_ALIGNMENT_BASELINE:
-		SET(alignment, choose(d, v, alignments, &s->alignment));
+		SET(alignment, choose_one(d, v, alignments, &s->alignment));
 	case A_BASELINE_SHIFT:
 		SET(shift, set_shift(d, v, size, &s->shift));
 	case A_STOP_COLOR:

@@ -154,7 +154,7 @@ typedef struct {
 #define WALKED_SINCE(w) ((w)->step > entered((w)->step) || \
 	((w)->step == entered((w)->step) && (w)->lines == entered((w)->lines) && (w)->line >= entered((w)->line)))
 /* The kind of a line. After a move, a subpath starts with the next step. */
-#define WALKED(w, kind) ((kind) >= WALK_END && (kind) <= WALK_CLOSE && ((kind) != WALK_MOVE || (w)->line == (w)->lines))
+#define WALK_KIND(w, kind) ((kind) >= WALK_END && (kind) <= WALK_CLOSE && ((kind) != WALK_MOVE || (w)->line == (w)->lines))
 
 /* Returns the kind of the next line, and sets *to to its end. It is WALK_CURVE
  * if the line continues a curve, and WALK_CLOSE if it goes back to the start
@@ -163,7 +163,7 @@ int walk(Walk *w, Point *to)
 PROMISE(
 	needs(WALK(w) && object(to, sizeof(Point)))
 	writes(WALK_STATE(w), *to)
-	gives(WALKING(w) && WALKS_ON(w) && WALKED(w, returned))
+	gives(WALKING(w) && WALKS_ON(w) && WALK_KIND(w, returned))
 );
 
 double outline_length(const Outline *o, double precision, Work *left)

@@ -897,7 +897,7 @@ dash_along(Pen *pen, Walk *w, Dashes *d, int last, int goes_on)
 PROMISE(
 	needs(PEN(pen) && STROKE(pen->stroke) && WALK(w) && object(d, sizeof(Dashes)) && DASHES(d, pen->stroke))
 	writes(WALK_STATE(w), *d, PEN_STATE(pen), COVER_STATE(pen->cover))
-	gives(INSIDE(pen->cover) && WALKING(w) && WALKS_ON(w) && WALKED(w, returned) && DASHES(d, pen->stroke))
+	gives(INSIDE(pen->cover) && WALKING(w) && WALKS_ON(w) && WALK_KIND(w, returned) && DASHES(d, pen->stroke))
 )
 {
 	Point way = { 1, 0 };
@@ -934,7 +934,7 @@ dash_subpath(Pen *pen, Walk *w, double sum)
 PROMISE(
 	needs(PEN(pen) && STROKE(pen->stroke) && pen->stroke->count > 0 && WALK(w) && w->line == w->lines)
 	writes(WALK_STATE(w), PEN_STATE(pen), COVER_STATE(pen->cover))
-	gives(INSIDE(pen->cover) && WALKING(w) && WALKS_ON(w) && WALKED(w, returned))
+	gives(INSIDE(pen->cover) && WALKING(w) && WALKS_ON(w) && WALK_KIND(w, returned))
 )
 {
 	const int cap = pen->stroke->cap;
@@ -969,7 +969,7 @@ draw_subpath(Pen *pen, Walk *w)
 PROMISE(
 	needs(PEN(pen) && STROKE(pen->stroke) && WALK(w))
 	writes(WALK_STATE(w), PEN_STATE(pen), COVER_STATE(pen->cover))
-	gives(INSIDE(pen->cover) && WALKING(w) && WALKS_ON(w) && WALKED(w, returned))
+	gives(INSIDE(pen->cover) && WALKING(w) && WALKS_ON(w) && WALK_KIND(w, returned))
 )
 {
 	const Outline *o = w->outline;
@@ -1005,9 +1005,9 @@ PROMISE(
 static int
 draw_next(Pen *pen, Walk *w, int kind, double sum)
 PROMISE(
-	needs(PEN(pen) && STROKE(pen->stroke) && WALK(w) && WALKED(w, kind))
+	needs(PEN(pen) && STROKE(pen->stroke) && WALK(w) && WALK_KIND(w, kind))
 	writes(WALK_STATE(w), PEN_STATE(pen), COVER_STATE(pen->cover))
-	gives(INSIDE(pen->cover) && WALKING(w) && WALKS_ON(w) && WALKED(w, returned))
+	gives(INSIDE(pen->cover) && WALKING(w) && WALKS_ON(w) && WALK_KIND(w, returned))
 )
 {
 	const Outline *o = w->outline;
@@ -1051,7 +1051,7 @@ cover_stroke(Cover *c, const Outline *o, const Stroke *s, const Transform *m)
 	while (kind != WALK_END && c->spent < c->most)
 	LOOP(
 		writes(kind, WALK_STATE(&w), PEN_STATE(&pen), COVER_STATE(c))
-		keeps(INSIDE(c) && WALKING(&w) && WALKED(&w, kind))
+		keeps(INSIDE(c) && WALKING(&w) && WALK_KIND(&w, kind))
 		lessens(kind != WALK_END, WALK_LEFT(&w))
 	)
 		kind = draw_next(&pen, &w, kind, sum);

@@ -50,14 +50,14 @@ v128_t nondet_vector(void);
 
 /* One value for each of n parts, which can depend on i. A loop couldn't be
  * called from other loops that have promises. */
-#define PART(i_, part, value) { enum { i = i_ }; r_.part[i] = value; }
-#define PARTS_2(part, value) PART(0, part, value) PART(1, part, value)
-#define PARTS_4(part, value) PARTS_2(part, value) PART(2, part, value) PART(3, part, value)
+#define WASM_PART(i_, part, value) { enum { i = i_ }; r_.part[i] = value; }
+#define PARTS_2(part, value) WASM_PART(0, part, value) WASM_PART(1, part, value)
+#define PARTS_4(part, value) PARTS_2(part, value) WASM_PART(2, part, value) WASM_PART(3, part, value)
 #define PARTS_8(part, value) PARTS_4(part, value) \
-	PART(4, part, value) PART(5, part, value) PART(6, part, value) PART(7, part, value)
+	WASM_PART(4, part, value) WASM_PART(5, part, value) WASM_PART(6, part, value) WASM_PART(7, part, value)
 #define PARTS_16(part, value) PARTS_8(part, value) \
-	PART(8, part, value) PART(9, part, value) PART(10, part, value) PART(11, part, value) \
-	PART(12, part, value) PART(13, part, value) PART(14, part, value) PART(15, part, value)
+	WASM_PART(8, part, value) WASM_PART(9, part, value) WASM_PART(10, part, value) WASM_PART(11, part, value) \
+	WASM_PART(12, part, value) WASM_PART(13, part, value) WASM_PART(14, part, value) WASM_PART(15, part, value)
 #define EXACT(n, part, value) ({ v128_t r_; PARTS_##n(part, value) r_; })
 
 /* With "Proof: bytewise", each byte is read and written on its own. If a promise is about single
@@ -104,9 +104,9 @@ wasm_v128_any_true(v128_t v)
 }
 
 #if defined(CBMC) && !defined(VALUES)
-#define EACH(n, part, value) nondet_vector()
+#define WASM_EACH(n, part, value) nondet_vector()
 #else
-#define EACH EXACT
+#define WASM_EACH EXACT
 #endif
 
 static inline v128_t
@@ -257,25 +257,25 @@ wasm_i32x4_add(v128_t a, v128_t b)
 static inline v128_t
 wasm_i16x8_add(v128_t a, v128_t b)
 {
-	return EACH(8, h, (int16_t) (uint16_t) (a.h[i] + b.h[i]));
+	return WASM_EACH(8, h, (int16_t) (uint16_t) (a.h[i] + b.h[i]));
 }
 
 static inline v128_t
 wasm_i8x16_add(v128_t a, v128_t b)
 {
-	return EACH(16, b, (uint8_t) (a.b[i] + b.b[i]));
+	return WASM_EACH(16, b, (uint8_t) (a.b[i] + b.b[i]));
 }
 
 static inline v128_t
 wasm_u8x16_add_sat(v128_t a, v128_t b)
 {
-	return EACH(16, b, (uint8_t) (a.b[i] + b.b[i] < 255 ? a.b[i] + b.b[i] : 255));
+	return WASM_EACH(16, b, (uint8_t) (a.b[i] + b.b[i] < 255 ? a.b[i] + b.b[i] : 255));
 }
 
 static inline v128_t
 wasm_u8x16_sub_sat(v128_t a, v128_t b)
 {
-	return EACH(16, b, a.b[i] > b.b[i] ? a.b[i] - b.b[i] : 0);
+	return WASM_EACH(16, b, a.b[i] > b.b[i] ? a.b[i] - b.b[i] : 0);
 }
 
 /* The nearest number with a sign */
@@ -284,25 +284,25 @@ wasm_u8x16_sub_sat(v128_t a, v128_t b)
 static inline v128_t
 wasm_i8x16_add_sat(v128_t a, v128_t b)
 {
-	return EACH(16, b, (uint8_t) NEAREST((int8_t) a.b[i] + (int8_t) b.b[i], INT8_MIN, INT8_MAX));
+	return WASM_EACH(16, b, (uint8_t) NEAREST((int8_t) a.b[i] + (int8_t) b.b[i], INT8_MIN, INT8_MAX));
 }
 
 static inline v128_t
 wasm_i8x16_sub_sat(v128_t a, v128_t b)
 {
-	return EACH(16, b, (uint8_t) NEAREST((int8_t) a.b[i] - (int8_t) b.b[i], INT8_MIN, INT8_MAX));
+	return WASM_EACH(16, b, (uint8_t) NEAREST((int8_t) a.b[i] - (int8_t) b.b[i], INT8_MIN, INT8_MAX));
 }
 
 static inline v128_t
 wasm_i16x8_add_sat(v128_t a, v128_t b)
 {
-	return EACH(8, h, (int16_t) NEAREST(a.h[i] + b.h[i], INT16_MIN, INT16_MAX));
+	return WASM_EACH(8, h, (int16_t) NEAREST(a.h[i] + b.h[i], INT16_MIN, INT16_MAX));
 }
 
 static inline v128_t
 wasm_u16x8_add_sat(v128_t a, v128_t b)
 {
-	return EACH(8, h, ({
+	return WASM_EACH(8, h, ({
 		const uint32_t v = (uint16_t) a.h[i] + (uint32_t) (uint16_t) b.h[i];
 		(int16_t) (uint16_t) (v < 65535 ? v : 65535);
 	}));
@@ -311,38 +311,38 @@ wasm_u16x8_add_sat(v128_t a, v128_t b)
 static inline v128_t
 wasm_u8x16_shr(v128_t a, uint32_t bits)
 {
-	return EACH(16, b, (uint8_t) (a.b[i] >> (bits & 7)));
+	return WASM_EACH(16, b, (uint8_t) (a.b[i] >> (bits & 7)));
 }
 
 static inline v128_t
 wasm_u8x16_min(v128_t a, v128_t b)
 {
-	return EACH(16, b, a.b[i] < b.b[i] ? a.b[i] : b.b[i]);
+	return WASM_EACH(16, b, a.b[i] < b.b[i] ? a.b[i] : b.b[i]);
 }
 
 static inline v128_t
 wasm_u8x16_max(v128_t a, v128_t b)
 {
-	return EACH(16, b, a.b[i] > b.b[i] ? a.b[i] : b.b[i]);
+	return WASM_EACH(16, b, a.b[i] > b.b[i] ? a.b[i] : b.b[i]);
 }
 
 static inline v128_t
 wasm_i8x16_min(v128_t a, v128_t b)
 {
-	return EACH(16, b, (int8_t) a.b[i] < (int8_t) b.b[i] ? a.b[i] : b.b[i]);
+	return WASM_EACH(16, b, (int8_t) a.b[i] < (int8_t) b.b[i] ? a.b[i] : b.b[i]);
 }
 
 static inline v128_t
 wasm_i8x16_max(v128_t a, v128_t b)
 {
-	return EACH(16, b, (int8_t) a.b[i] > (int8_t) b.b[i] ? a.b[i] : b.b[i]);
+	return WASM_EACH(16, b, (int8_t) a.b[i] > (int8_t) b.b[i] ? a.b[i] : b.b[i]);
 }
 
 /* The product of numbers in units of 1/32768, rounded */
 static inline v128_t
 wasm_i16x8_q15mulr_sat(v128_t a, v128_t b)
 {
-	return EACH(8, h, ({
+	return WASM_EACH(8, h, ({
 		const int32_t v = (a.h[i] * b.h[i] + 0x4000) >> 15;
 		(int16_t) (v < INT16_MAX ? v : INT16_MAX);
 	}));
@@ -351,50 +351,50 @@ wasm_i16x8_q15mulr_sat(v128_t a, v128_t b)
 static inline v128_t
 wasm_i16x8_shl(v128_t a, uint32_t bits)
 {
-	return EACH(8, h, (int16_t) (uint16_t) ((uint16_t) a.h[i] << (bits & 15)));
+	return WASM_EACH(8, h, (int16_t) (uint16_t) ((uint16_t) a.h[i] << (bits & 15)));
 }
 
 static inline v128_t
 wasm_u16x8_shr(v128_t a, uint32_t bits)
 {
-	return EACH(8, h, (int16_t) ((uint16_t) a.h[i] >> (bits & 15)));
+	return WASM_EACH(8, h, (int16_t) ((uint16_t) a.h[i] >> (bits & 15)));
 }
 
 static inline v128_t
 wasm_u16x8_extmul_low_u8x16(v128_t a, v128_t b)
 {
-	return EACH(8, h, (int16_t) (uint16_t) (a.b[i] * b.b[i]));
+	return WASM_EACH(8, h, (int16_t) (uint16_t) (a.b[i] * b.b[i]));
 }
 
 static inline v128_t
 wasm_u16x8_extmul_high_u8x16(v128_t a, v128_t b)
 {
-	return EACH(8, h, (int16_t) (uint16_t) (a.b[i + 8] * b.b[i + 8]));
+	return WASM_EACH(8, h, (int16_t) (uint16_t) (a.b[i + 8] * b.b[i + 8]));
 }
 
 static inline v128_t
 wasm_u16x8_extend_low_u8x16(v128_t a)
 {
-	return EACH(8, h, a.b[i]);
+	return WASM_EACH(8, h, a.b[i]);
 }
 
 static inline v128_t
 wasm_u16x8_extend_high_u8x16(v128_t a)
 {
-	return EACH(8, h, a.b[i + 8]);
+	return WASM_EACH(8, h, a.b[i + 8]);
 }
 
 static inline v128_t
 wasm_u32x4_extend_low_u16x8(v128_t a)
 {
-	return EACH(4, w, (uint16_t) a.h[i]);
+	return WASM_EACH(4, w, (uint16_t) a.h[i]);
 }
 
 /* From numbers with a sign to smaller ones without */
 static inline v128_t
 wasm_u8x16_narrow_i16x8(v128_t a, v128_t b)
 {
-	return EACH(16, b, ({
+	return WASM_EACH(16, b, ({
 		const int v = i < 8 ? a.h[i & 7] : b.h[i & 7];
 		(uint8_t) (v < 0 ? 0 : v < 255 ? v : 255);
 	}));
@@ -403,7 +403,7 @@ wasm_u8x16_narrow_i16x8(v128_t a, v128_t b)
 static inline v128_t
 wasm_i16x8_narrow_i32x4(v128_t a, v128_t b)
 {
-	return EACH(8, h, ({
+	return WASM_EACH(8, h, ({
 		const int32_t v = (int32_t) (i < 4 ? a.w[i & 3] : b.w[i & 3]);
 		(int16_t) (v < INT16_MIN ? INT16_MIN : v < INT16_MAX ? v : INT16_MAX);
 	}));
@@ -412,7 +412,7 @@ wasm_i16x8_narrow_i32x4(v128_t a, v128_t b)
 static inline v128_t
 wasm_i8x16_shuffle_(v128_t a, v128_t b, const uint8_t from[16])
 {
-	return EACH(16, b, from[i] & 16 ? b.b[from[i] & 15] : a.b[from[i] & 15]);
+	return WASM_EACH(16, b, from[i] & 16 ? b.b[from[i] & 15] : a.b[from[i] & 15]);
 }
 #define wasm_i8x16_shuffle(a, b, ...) wasm_i8x16_shuffle_(a, b, (const uint8_t[16]) { __VA_ARGS__ })
 
@@ -438,79 +438,79 @@ wasm_f32x4_replace_lane(v128_t a, int i, float x)
 static inline v128_t
 wasm_i32x4_min(v128_t a, v128_t b)
 {
-	return EACH(4, w, (int32_t) a.w[i] < (int32_t) b.w[i] ? a.w[i] : b.w[i]);
+	return WASM_EACH(4, w, (int32_t) a.w[i] < (int32_t) b.w[i] ? a.w[i] : b.w[i]);
 }
 
 static inline v128_t
 wasm_u32x4_max(v128_t a, v128_t b)
 {
-	return EACH(4, w, a.w[i] > b.w[i] ? a.w[i] : b.w[i]);
+	return WASM_EACH(4, w, a.w[i] > b.w[i] ? a.w[i] : b.w[i]);
 }
 
 static inline v128_t
 wasm_u32x4_extmul_low_u16x8(v128_t a, v128_t b)
 {
-	return EACH(4, w, (uint32_t) (uint16_t) a.h[i] * (uint16_t) b.h[i]);
+	return WASM_EACH(4, w, (uint32_t) (uint16_t) a.h[i] * (uint16_t) b.h[i]);
 }
 
 static inline v128_t
 wasm_u32x4_extmul_high_u16x8(v128_t a, v128_t b)
 {
-	return EACH(4, w, (uint32_t) (uint16_t) a.h[i + 4] * (uint16_t) b.h[i + 4]);
+	return WASM_EACH(4, w, (uint32_t) (uint16_t) a.h[i + 4] * (uint16_t) b.h[i + 4]);
 }
 
 static inline v128_t
 wasm_u32x4_min(v128_t a, v128_t b)
 {
-	return EACH(4, w, a.w[i] < b.w[i] ? a.w[i] : b.w[i]);
+	return WASM_EACH(4, w, a.w[i] < b.w[i] ? a.w[i] : b.w[i]);
 }
 
 static inline v128_t
 wasm_i32x4_sub(v128_t a, v128_t b)
 {
-	return EACH(4, w, a.w[i] - b.w[i]);
+	return WASM_EACH(4, w, a.w[i] - b.w[i]);
 }
 
 static inline v128_t
 wasm_i32x4_abs(v128_t a)
 {
-	return EACH(4, w, a.w[i] >> 31 ? -a.w[i] : a.w[i]);
+	return WASM_EACH(4, w, a.w[i] >> 31 ? -a.w[i] : a.w[i]);
 }
 
 static inline v128_t
 wasm_i32x4_shl(v128_t a, uint32_t n)
 {
-	return EACH(4, w, a.w[i] << (n & 31));
+	return WASM_EACH(4, w, a.w[i] << (n & 31));
 }
 
 static inline v128_t
 wasm_f32x4_add(v128_t a, v128_t b)
 {
-	return EACH(4, f, a.f[i] + b.f[i]);
+	return WASM_EACH(4, f, a.f[i] + b.f[i]);
 }
 
 static inline v128_t
 wasm_f32x4_sub(v128_t a, v128_t b)
 {
-	return EACH(4, f, a.f[i] - b.f[i]);
+	return WASM_EACH(4, f, a.f[i] - b.f[i]);
 }
 
 static inline v128_t
 wasm_f32x4_abs(v128_t a)
 {
-	return EACH(4, w, a.w[i] & INT32_MAX);
+	return WASM_EACH(4, w, a.w[i] & INT32_MAX);
 }
 
 static inline v128_t
 wasm_f32x4_mul(v128_t a, v128_t b)
 {
-	return EACH(4, f, a.f[i] * b.f[i]);
+	return WASM_EACH(4, f, a.f[i] * b.f[i]);
 }
 
 static inline v128_t
 wasm_u32x4_shr(v128_t a, uint32_t n)
 {
-	return EACH(4, w, a.w[i] >> (n & 31));
+	return WASM_EACH(4, w, a.w[i] >> (n & 31));
 }
 
 static inline v128_t
@@ -555,38 +555,38 @@ wasm_f32x4_lt(v128_t a, v128_t b)
 static inline v128_t
 wasm_f32x4_min(v128_t a, v128_t b)
 {
-	return EACH(4, f, isnan(a.f[i]) || a.f[i] < b.f[i] ? a.f[i] : b.f[i]);
+	return WASM_EACH(4, f, isnan(a.f[i]) || a.f[i] < b.f[i] ? a.f[i] : b.f[i]);
 }
 
 static inline v128_t
 wasm_f32x4_max(v128_t a, v128_t b)
 {
-	return EACH(4, f, isnan(a.f[i]) || a.f[i] > b.f[i] ? a.f[i] : b.f[i]);
+	return WASM_EACH(4, f, isnan(a.f[i]) || a.f[i] > b.f[i] ? a.f[i] : b.f[i]);
 }
 
 /* These take a if one of them is no number. */
 static inline v128_t
 wasm_f32x4_pmin(v128_t a, v128_t b)
 {
-	return EACH(4, f, b.f[i] < a.f[i] ? b.f[i] : a.f[i]);
+	return WASM_EACH(4, f, b.f[i] < a.f[i] ? b.f[i] : a.f[i]);
 }
 
 static inline v128_t
 wasm_f32x4_pmax(v128_t a, v128_t b)
 {
-	return EACH(4, f, a.f[i] < b.f[i] ? b.f[i] : a.f[i]);
+	return WASM_EACH(4, f, a.f[i] < b.f[i] ? b.f[i] : a.f[i]);
 }
 
 static inline v128_t
 wasm_f32x4_convert_i32x4(v128_t a)
 {
-	return EACH(4, f, (float) (int32_t) a.w[i]);
+	return WASM_EACH(4, f, (float) (int32_t) a.w[i]);
 }
 
 static inline v128_t
 wasm_i32x4_trunc_sat_f32x4(v128_t a)
 {
-	return EACH(4, w, ({
+	return WASM_EACH(4, w, ({
 		const float v = a.f[i];
 		(uint32_t) (v > -2147483648.f ? v < 2147483648.f ? (int32_t) v : INT32_MAX : isnan(v) ? 0 : INT32_MIN);
 	}));
@@ -594,31 +594,31 @@ wasm_i32x4_trunc_sat_f32x4(v128_t a)
 
 /* ---- Comparisons ---- */
 
-#define COMPARE(name, n, part, holds, all) \
+#define WASM_COMPARE(name, n, part, holds, all) \
 static inline v128_t \
 name(v128_t a, v128_t b) \
 { \
 	return EXACT(n, part, holds ? all : 0); \
 }
-COMPARE(wasm_i8x16_eq, 16, b, a.b[i] == b.b[i], 255)
-COMPARE(wasm_i8x16_ne, 16, b, a.b[i] != b.b[i], 255)
-COMPARE(wasm_i8x16_gt, 16, b, (int8_t) a.b[i] > (int8_t) b.b[i], 255)
-COMPARE(wasm_i8x16_lt, 16, b, (int8_t) a.b[i] < (int8_t) b.b[i], 255)
-COMPARE(wasm_u8x16_gt, 16, b, a.b[i] > b.b[i], 255)
-COMPARE(wasm_u8x16_ge, 16, b, a.b[i] >= b.b[i], 255)
-COMPARE(wasm_i16x8_eq, 8, h, a.h[i] == b.h[i], -1)
-COMPARE(wasm_i16x8_ne, 8, h, a.h[i] != b.h[i], -1)
-COMPARE(wasm_i16x8_gt, 8, h, a.h[i] > b.h[i], -1)
-COMPARE(wasm_i16x8_ge, 8, h, a.h[i] >= b.h[i], -1)
-COMPARE(wasm_u16x8_ge, 8, h, (uint16_t) a.h[i] >= (uint16_t) b.h[i], -1)
-COMPARE(wasm_i16x8_le, 8, h, a.h[i] <= b.h[i], -1)
-COMPARE(wasm_i32x4_ne, 4, w, a.w[i] != b.w[i], UINT32_MAX)
-COMPARE(wasm_i32x4_lt, 4, w, (int32_t) a.w[i] < (int32_t) b.w[i], UINT32_MAX)
-COMPARE(wasm_i32x4_gt, 4, w, (int32_t) a.w[i] > (int32_t) b.w[i], UINT32_MAX)
-COMPARE(wasm_u32x4_gt, 4, w, a.w[i] > b.w[i], UINT32_MAX)
-COMPARE(wasm_u32x4_ge, 4, w, a.w[i] >= b.w[i], UINT32_MAX)
-COMPARE(wasm_i64x2_eq, 2, l, a.l[i] == b.l[i], UINT64_MAX)
-COMPARE(wasm_f64x2_lt, 2, l, a.d[i] < b.d[i], UINT64_MAX)
+WASM_COMPARE(wasm_i8x16_eq, 16, b, a.b[i] == b.b[i], 255)
+WASM_COMPARE(wasm_i8x16_ne, 16, b, a.b[i] != b.b[i], 255)
+WASM_COMPARE(wasm_i8x16_gt, 16, b, (int8_t) a.b[i] > (int8_t) b.b[i], 255)
+WASM_COMPARE(wasm_i8x16_lt, 16, b, (int8_t) a.b[i] < (int8_t) b.b[i], 255)
+WASM_COMPARE(wasm_u8x16_gt, 16, b, a.b[i] > b.b[i], 255)
+WASM_COMPARE(wasm_u8x16_ge, 16, b, a.b[i] >= b.b[i], 255)
+WASM_COMPARE(wasm_i16x8_eq, 8, h, a.h[i] == b.h[i], -1)
+WASM_COMPARE(wasm_i16x8_ne, 8, h, a.h[i] != b.h[i], -1)
+WASM_COMPARE(wasm_i16x8_gt, 8, h, a.h[i] > b.h[i], -1)
+WASM_COMPARE(wasm_i16x8_ge, 8, h, a.h[i] >= b.h[i], -1)
+WASM_COMPARE(wasm_u16x8_ge, 8, h, (uint16_t) a.h[i] >= (uint16_t) b.h[i], -1)
+WASM_COMPARE(wasm_i16x8_le, 8, h, a.h[i] <= b.h[i], -1)
+WASM_COMPARE(wasm_i32x4_ne, 4, w, a.w[i] != b.w[i], UINT32_MAX)
+WASM_COMPARE(wasm_i32x4_lt, 4, w, (int32_t) a.w[i] < (int32_t) b.w[i], UINT32_MAX)
+WASM_COMPARE(wasm_i32x4_gt, 4, w, (int32_t) a.w[i] > (int32_t) b.w[i], UINT32_MAX)
+WASM_COMPARE(wasm_u32x4_gt, 4, w, a.w[i] > b.w[i], UINT32_MAX)
+WASM_COMPARE(wasm_u32x4_ge, 4, w, a.w[i] >= b.w[i], UINT32_MAX)
+WASM_COMPARE(wasm_i64x2_eq, 2, l, a.l[i] == b.l[i], UINT64_MAX)
+WASM_COMPARE(wasm_f64x2_lt, 2, l, a.d[i] < b.d[i], UINT64_MAX)
 
 /* The highest bit of each part */
 static inline uint32_t
@@ -724,7 +724,7 @@ wasm_i16x8_shuffle_(v128_t a, v128_t b, const uint8_t from[8])
 static inline v128_t
 wasm_i8x16_swizzle(v128_t a, v128_t from)
 {
-	return EACH(16, b, from.b[i] < 16 ? a.b[from.b[i] & 15] : 0);
+	return WASM_EACH(16, b, from.b[i] < 16 ? a.b[from.b[i] & 15] : 0);
 }
 
 /* ---- Relaxed operations ----
@@ -739,7 +739,7 @@ wasm_i8x16_swizzle(v128_t a, v128_t from)
 static inline v128_t
 wasm_i16x8_relaxed_dot_i8x16_i7x16(v128_t a, v128_t b)
 {
-	return EACH(8, h, (int16_t) ((int8_t) a.b[2 * i] * b.b[2 * i] + (int8_t) a.b[2 * i + 1] * b.b[2 * i + 1]));
+	return WASM_EACH(8, h, (int16_t) ((int8_t) a.b[2 * i] * b.b[2 * i] + (int8_t) a.b[2 * i + 1] * b.b[2 * i + 1]));
 }
 
 /* ---- Calculations ---- */
@@ -747,37 +747,37 @@ wasm_i16x8_relaxed_dot_i8x16_i7x16(v128_t a, v128_t b)
 static inline v128_t
 wasm_i8x16_sub(v128_t a, v128_t b)
 {
-	return EACH(16, b, (uint8_t) (a.b[i] - b.b[i]));
+	return WASM_EACH(16, b, (uint8_t) (a.b[i] - b.b[i]));
 }
 
 static inline v128_t
 wasm_u16x8_sub_sat(v128_t a, v128_t b)
 {
-	return EACH(8, h, (int16_t) ((uint16_t) a.h[i] > (uint16_t) b.h[i] ? (uint16_t) a.h[i] - (uint16_t) b.h[i] : 0));
+	return WASM_EACH(8, h, (int16_t) ((uint16_t) a.h[i] > (uint16_t) b.h[i] ? (uint16_t) a.h[i] - (uint16_t) b.h[i] : 0));
 }
 
 static inline v128_t
 wasm_i8x16_shl(v128_t a, uint32_t bits)
 {
-	return EACH(16, b, (uint8_t) (a.b[i] << (bits & 7)));
+	return WASM_EACH(16, b, (uint8_t) (a.b[i] << (bits & 7)));
 }
 
 static inline v128_t
 wasm_i8x16_abs(v128_t a)
 {
-	return EACH(16, b, a.b[i] & 128 ? (uint8_t) -a.b[i] : a.b[i]);
+	return WASM_EACH(16, b, a.b[i] & 128 ? (uint8_t) -a.b[i] : a.b[i]);
 }
 
 static inline v128_t
 wasm_u8x16_avgr(v128_t a, v128_t b)
 {
-	return EACH(16, b, (uint8_t) ((a.b[i] + b.b[i] + 1) >> 1));
+	return WASM_EACH(16, b, (uint8_t) ((a.b[i] + b.b[i] + 1) >> 1));
 }
 
 static inline v128_t
 wasm_i8x16_narrow_i16x8(v128_t a, v128_t b)
 {
-	return EACH(16, b, ({
+	return WASM_EACH(16, b, ({
 		const int v = i < 8 ? a.h[i & 7] : b.h[i & 7];
 		(uint8_t) (v < -128 ? -128 : v < 127 ? v : 127);
 	}));
@@ -786,74 +786,74 @@ wasm_i8x16_narrow_i16x8(v128_t a, v128_t b)
 static inline v128_t
 wasm_i16x8_sub(v128_t a, v128_t b)
 {
-	return EACH(8, h, (int16_t) (uint16_t) (a.h[i] - b.h[i]));
+	return WASM_EACH(8, h, (int16_t) (uint16_t) (a.h[i] - b.h[i]));
 }
 
 static inline v128_t
 wasm_i16x8_mul(v128_t a, v128_t b)
 {
-	return EACH(8, h, (int16_t) (uint16_t) (a.h[i] * b.h[i]));
+	return WASM_EACH(8, h, (int16_t) (uint16_t) (a.h[i] * b.h[i]));
 }
 
 static inline v128_t
 wasm_i16x8_abs(v128_t a)
 {
-	return EACH(8, h, (int16_t) (uint16_t) (a.h[i] < 0 ? -a.h[i] : a.h[i]));
+	return WASM_EACH(8, h, (int16_t) (uint16_t) (a.h[i] < 0 ? -a.h[i] : a.h[i]));
 }
 
 static inline v128_t
 wasm_i16x8_min(v128_t a, v128_t b)
 {
-	return EACH(8, h, a.h[i] < b.h[i] ? a.h[i] : b.h[i]);
+	return WASM_EACH(8, h, a.h[i] < b.h[i] ? a.h[i] : b.h[i]);
 }
 
 static inline v128_t
 wasm_i16x8_max(v128_t a, v128_t b)
 {
-	return EACH(8, h, a.h[i] > b.h[i] ? a.h[i] : b.h[i]);
+	return WASM_EACH(8, h, a.h[i] > b.h[i] ? a.h[i] : b.h[i]);
 }
 
 static inline v128_t
 wasm_u16x8_min(v128_t a, v128_t b)
 {
-	return EACH(8, h, (uint16_t) a.h[i] < (uint16_t) b.h[i] ? a.h[i] : b.h[i]);
+	return WASM_EACH(8, h, (uint16_t) a.h[i] < (uint16_t) b.h[i] ? a.h[i] : b.h[i]);
 }
 
 static inline v128_t
 wasm_u16x8_max(v128_t a, v128_t b)
 {
-	return EACH(8, h, (uint16_t) a.h[i] > (uint16_t) b.h[i] ? a.h[i] : b.h[i]);
+	return WASM_EACH(8, h, (uint16_t) a.h[i] > (uint16_t) b.h[i] ? a.h[i] : b.h[i]);
 }
 
 static inline v128_t
 wasm_i16x8_shr(v128_t a, uint32_t bits)
 {
-	return EACH(8, h, (int16_t) (a.h[i] >> (bits & 15)));
+	return WASM_EACH(8, h, (int16_t) (a.h[i] >> (bits & 15)));
 }
 
 static inline v128_t
 wasm_i16x8_extend_low_i8x16(v128_t a)
 {
-	return EACH(8, h, (int8_t) a.b[i]);
+	return WASM_EACH(8, h, (int8_t) a.b[i]);
 }
 
 static inline v128_t
 wasm_i16x8_extend_high_i8x16(v128_t a)
 {
-	return EACH(8, h, (int8_t) a.b[i + 8]);
+	return WASM_EACH(8, h, (int8_t) a.b[i + 8]);
 }
 
 static inline v128_t
 wasm_u16x8_extadd_pairwise_u8x16(v128_t a)
 {
-	return EACH(8, h, (int16_t) (a.b[2 * i] + a.b[2 * i + 1]));
+	return WASM_EACH(8, h, (int16_t) (a.b[2 * i] + a.b[2 * i + 1]));
 }
 
 /* From numbers with a sign to smaller ones without */
 static inline v128_t
 wasm_u16x8_narrow_i32x4(v128_t a, v128_t b)
 {
-	return EACH(8, h, ({
+	return WASM_EACH(8, h, ({
 		const int32_t v = (int32_t) (i < 4 ? a.w[i & 3] : b.w[i & 3]);
 		(int16_t) (uint16_t) (v < 0 ? 0 : v < UINT16_MAX ? v : UINT16_MAX);
 	}));
@@ -863,109 +863,109 @@ wasm_u16x8_narrow_i32x4(v128_t a, v128_t b)
 static inline v128_t
 wasm_i32x4_dot_i16x8(v128_t a, v128_t b)
 {
-	return EACH(4, w, (uint32_t) (a.h[2 * i] * b.h[2 * i]) + (uint32_t) (a.h[2 * i + 1] * b.h[2 * i + 1]));
+	return WASM_EACH(4, w, (uint32_t) (a.h[2 * i] * b.h[2 * i]) + (uint32_t) (a.h[2 * i + 1] * b.h[2 * i + 1]));
 }
 
 static inline v128_t
 wasm_i32x4_mul(v128_t a, v128_t b)
 {
-	return EACH(4, w, a.w[i] * b.w[i]);
+	return WASM_EACH(4, w, a.w[i] * b.w[i]);
 }
 
 static inline v128_t
 wasm_i32x4_max(v128_t a, v128_t b)
 {
-	return EACH(4, w, (int32_t) a.w[i] > (int32_t) b.w[i] ? a.w[i] : b.w[i]);
+	return WASM_EACH(4, w, (int32_t) a.w[i] > (int32_t) b.w[i] ? a.w[i] : b.w[i]);
 }
 
 static inline v128_t
 wasm_i32x4_shr(v128_t a, uint32_t n)
 {
-	return EACH(4, w, (uint32_t) ((int32_t) a.w[i] >> (n & 31)));
+	return WASM_EACH(4, w, (uint32_t) ((int32_t) a.w[i] >> (n & 31)));
 }
 
 static inline v128_t
 wasm_i32x4_extend_low_i16x8(v128_t a)
 {
-	return EACH(4, w, (uint32_t) a.h[i]);
+	return WASM_EACH(4, w, (uint32_t) a.h[i]);
 }
 
 static inline v128_t
 wasm_i32x4_extend_high_i16x8(v128_t a)
 {
-	return EACH(4, w, (uint32_t) a.h[i + 4]);
+	return WASM_EACH(4, w, (uint32_t) a.h[i + 4]);
 }
 
 static inline v128_t
 wasm_u32x4_extend_high_u16x8(v128_t a)
 {
-	return EACH(4, w, (uint16_t) a.h[i + 4]);
+	return WASM_EACH(4, w, (uint16_t) a.h[i + 4]);
 }
 
 static inline v128_t
 wasm_u32x4_extadd_pairwise_u16x8(v128_t a)
 {
-	return EACH(4, w, (uint32_t) (uint16_t) a.h[2 * i] + (uint16_t) a.h[2 * i + 1]);
+	return WASM_EACH(4, w, (uint32_t) (uint16_t) a.h[2 * i] + (uint16_t) a.h[2 * i + 1]);
 }
 
 static inline v128_t
 wasm_i32x4_extadd_pairwise_i16x8(v128_t a)
 {
-	return EACH(4, w, (uint32_t) (a.h[2 * i] + a.h[2 * i + 1]));
+	return WASM_EACH(4, w, (uint32_t) (a.h[2 * i] + a.h[2 * i + 1]));
 }
 
 static inline v128_t
 wasm_i64x2_add(v128_t a, v128_t b)
 {
-	return EACH(2, l, a.l[i] + b.l[i]);
+	return WASM_EACH(2, l, a.l[i] + b.l[i]);
 }
 
 static inline v128_t
 wasm_i64x2_shl(v128_t a, uint32_t bits)
 {
-	return EACH(2, l, a.l[i] << (bits & 63));
+	return WASM_EACH(2, l, a.l[i] << (bits & 63));
 }
 
 static inline v128_t
 wasm_i64x2_sub(v128_t a, v128_t b)
 {
-	return EACH(2, l, a.l[i] - b.l[i]);
+	return WASM_EACH(2, l, a.l[i] - b.l[i]);
 }
 
 static inline v128_t
 wasm_u64x2_extmul_low_u32x4(v128_t a, v128_t b)
 {
-	return EACH(2, l, (uint64_t) a.w[i] * b.w[i]);
+	return WASM_EACH(2, l, (uint64_t) a.w[i] * b.w[i]);
 }
 
 static inline v128_t
 wasm_u64x2_extmul_high_u32x4(v128_t a, v128_t b)
 {
-	return EACH(2, l, (uint64_t) a.w[i + 2] * b.w[i + 2]);
+	return WASM_EACH(2, l, (uint64_t) a.w[i + 2] * b.w[i + 2]);
 }
 
 static inline v128_t
 wasm_f32x4_div(v128_t a, v128_t b)
 {
-	return EACH(4, f, a.f[i] / b.f[i]);
+	return WASM_EACH(4, f, a.f[i] / b.f[i]);
 }
 
 static inline v128_t
 wasm_f64x2_add(v128_t a, v128_t b)
 {
-	return EACH(2, d, a.d[i] + b.d[i]);
+	return WASM_EACH(2, d, a.d[i] + b.d[i]);
 }
 
 static inline v128_t
 wasm_f64x2_sub(v128_t a, v128_t b)
 {
-	return EACH(2, d, a.d[i] - b.d[i]);
+	return WASM_EACH(2, d, a.d[i] - b.d[i]);
 }
 
 static inline v128_t
 wasm_f64x2_mul(v128_t a, v128_t b)
 {
-	return EACH(2, d, a.d[i] * b.d[i]);
+	return WASM_EACH(2, d, a.d[i] * b.d[i]);
 }
 
 static inline v128_t
@@ -977,30 +977,30 @@ wasm_f64x2_convert_low_i32x4(v128_t a)
 static inline v128_t
 wasm_f64x2_div(v128_t a, v128_t b)
 {
-	return EACH(2, d, a.d[i] / b.d[i]);
+	return WASM_EACH(2, d, a.d[i] / b.d[i]);
 }
 
 /* These take a if one of them is no number. */
 static inline v128_t
 wasm_f64x2_pmin(v128_t a, v128_t b)
 {
-	return EACH(2, d, b.d[i] < a.d[i] ? b.d[i] : a.d[i]);
+	return WASM_EACH(2, d, b.d[i] < a.d[i] ? b.d[i] : a.d[i]);
 }
 
 static inline v128_t
 wasm_f64x2_pmax(v128_t a, v128_t b)
 {
-	return EACH(2, d, a.d[i] < b.d[i] ? b.d[i] : a.d[i]);
+	return WASM_EACH(2, d, a.d[i] < b.d[i] ? b.d[i] : a.d[i]);
 }
 
 static inline v128_t
 wasm_f64x2_floor(v128_t a)
 {
-	return EACH(2, d, floor(a.d[i]));
+	return WASM_EACH(2, d, floor(a.d[i]));
 }
 
 static inline v128_t
 wasm_f64x2_ceil(v128_t a)
 {
-	return EACH(2, d, ceil(a.d[i]));
+	return WASM_EACH(2, d, ceil(a.d[i]));
 }

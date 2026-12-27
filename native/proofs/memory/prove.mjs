@@ -257,10 +257,11 @@ class Unit {
         return [...new Set([...text.matchAll(/\b\w+_MEANS(?=\()/g)].map(([word]) => word))].filter(word => this.#meant.has(word)).sort().join(" ");
     }
 
-    /** The file as the compiler sees it with these macros */
+    /** The file as the compiler sees it with these macros. If a macro gets another meaning on the way, promises could say something else than they seem to.
+     *  So -Werror refuses it, unless there is an #undef in between. */
     preprocessed(macros = []) {
         const key = macros.join(" ");
-        if (!this.#sources.has(key)) this.#sources.set(key, this.#compiled([...compile, ...macros, "-E", this.path]).then(({ output }) => new Source(output)));
+        if (!this.#sources.has(key)) this.#sources.set(key, this.#compiled([...compile, ...macros, "-E", "-Werror", this.path]).then(({ output }) => new Source(output)));
         return this.#sources.get(key);
     }
 

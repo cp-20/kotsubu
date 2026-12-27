@@ -7,11 +7,11 @@ import { test } from "node:test";
 import { translated } from "./lean.mjs";
 
 /** The body of the function step() in Lean */
-function step(body) {
+function step(body, front = "") {
     const folder = mkdtempSync(join(tmpdir(), "kotsubu-")), source = join(folder, "step.c");
     try {
         writeFileSync(source, `#include <stdint.h>
-static struct { int a, b, at, where; uint32_t u; } said;
+${front}static struct { int a, b, at, where; uint32_t u; } said;
 void step(int n) { ${body} }
 `);
         const [, text] = translated({ source, target: "", space: "Test", what: "step.c", functions: /^step$/ });
@@ -46,3 +46,5 @@ test("nothing vanishes without a word", () => {
         "while (said.a < n) said.a++;", "n += 1; said.a = n;"])
         assert.throws(() => step(body), /unknown|an effect in the middle|nothing to assign|expression/, body);
 });
+
+test("no macro has two meanings", () => assert.throws(() => step("said.a = NOW;", "#define NOW 1\n#define NOW 2\n"), /"NOW" redefined/));
