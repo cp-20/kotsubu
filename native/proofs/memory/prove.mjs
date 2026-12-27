@@ -9,7 +9,10 @@
 //   prove.mjs --slow            after a complete run: write slow.txt, which knows these times
 //   prove.mjs --missing         look for macros that get two meanings with the options of any proof, and
 //                               compare the functions that no proof reaches with unproven.txt,
-//                               --write to change the list
+//                               --write to change the list. "only compiled" are those that the
+//                               proofs don't read, because of #if. A function without a PROMISE that a proof
+//                               reaches is a part of that proof. With NAME..., it tells which ones
+//                               these are.
 //   prove.mjs --trace PROPERTY NAME
 //                               how it can fail, e.g. --trace read_row.pointer_dereference.3 read_row
 //
@@ -249,6 +252,9 @@ function promiseAt({ file, line }) {
     return lines[end] === ");" ? lines.slice(0, end).join("\n") : "";
 }
 
+/** Whether a function of this file belongs to the program in `path`. The code in this folder is only for faults.c. */
+const ours = path => file => inside(resolve(file), native) && (dirname(path) === here || !inside(resolve(file), here));
+
 /** A C file with everything that it includes: its functions, and which of them call which */
 class Unit {
     functions = new Map(); promises = new Map(); about = new Map(); chosen = new Map(); calls = new Map(); pointers = new Set(); #meant = new Set(); #sources = new Map(); #options = new Map();
@@ -268,6 +274,15 @@ class Unit {
         return this.#sources.get(key);
     }
 
+    /** The functions of the compiled program that aren't there for the proofs, with their files. That program has assembly where proofs read C code. */
+    async unseen() {
+        const assembly = join(compiled, `${slug(this.title)}-assembly.h`);
+        writeFileSync(assembly, "#undef __has_feature\n#define __has_feature(x) 0\n");
+        const { output } = await this.#compiled([...compile.filter(x => x !== "-DCBMC"), "-include", assembly, "-E", this.path]);
+        // This #pragma changes no names.
+        return [...new Source(output.replace(/^#pragma STDC FP_CONTRACT .*/gm, "")).used(ours(this.path)).functions].map(([name, file]) => `${name} (${relative(native, resolve(file))})`);
+    }
+
     /** What is wrong with the file with these macros. Nothing of it is kept. */
     async clashes(macros) {
         const { code, text } = await run([...compile, ...macros, "-E", "-Werror", this.path, "-o", "/dev/null"]);
@@ -282,8 +297,7 @@ class Unit {
 
     /** Learn what is in the file, if it has any function that this test wants */
     async read(wanted = () => true) {
-        const ours = file => inside(resolve(file), native) && (dirname(this.path) === here || !inside(resolve(file), here));
-        const source = await this.preprocessed(), { functions, promised, idle } = source.used(ours), own = [...functions.keys()];
+        const source = await this.preprocessed(), { functions, promised, idle } = source.used(ours(this.path)), own = [...functions.keys()];
         if (idle.length) throw new Stop(`${this.title}: nobody calls ${idle.join(", ")}, so nothing proves the promise. Without "static", it gets a proof.`);
         // All functions of a file with a second program can be from other files.
         if (![...functions].some(([name, file]) => wanted(name, relative(native, resolve(file))) || wanted(name, this.title))) return this;
@@ -801,9 +815,9 @@ async function main() {
     const wanted = (name, file) => options.missing || options.slow || !names.length && !options.file.length || names.includes(name) || options.file.includes(file);
     units.push(...paths.map(path => new Unit(path)));
     // A file with such a macro can't be read. So these come first, and those with the options of a proof below.
-    if (options.missing) await oneMeaning([...units, new Unit(faults)].map(unit => ({ unit, macros: [] })));
+    if (options.missing && !names.length) await oneMeaning([...units, new Unit(faults)].map(unit => ({ unit, macros: [] })));
     await pool(units, unit => unit.read(wanted));
-    const test = await new Unit(faults).read(), all = new Map(), contained = new Set();
+    const test = await new Unit(faults).read(), all = new Map(), contained = new Map();
     // Nobody would prove these, but other proofs would rely on them.
     const lost = units.flatMap(u => [...u.promises].filter(([name, p]) => dirname(p.file) === here && !u.functions.has(name)).map(([name]) => name));
     if (lost.length) throw new Stop(`Promises in this folder have no proof: ${[...new Set(lost)].join(", ")}`);
@@ -819,7 +833,10 @@ async function main() {
     for (const unit of units) {
         for (const [name, place] of unit.functions) {
             if (!unit.promises.has(name)) continue;
-            if (!("trusted" in unit.options(name))) for (const f of unit.reached(name).contained) if (unit.functions.has(f)) contained.add(unit.functions.get(f).id);
+            if (!("trusted" in unit.options(name))) for (const f of unit.reached(name).contained) {
+                const id = unit.functions.get(f)?.id;
+                if (id) contained.set(id, (contained.get(id) ?? new Set()).add(name));
+            }
             // A function of a header is proven once, and once more where its promise says what the results are.
             const id = `${name} ${place.id} ${unit.means(name)}`;
             if (!all.has(id) || basename(unit.path, ".c") === basename(place.file).replace(/\.\w+$/, "")) all.set(id, { unit, name, place });
@@ -830,9 +847,27 @@ async function main() {
     const having = option => jobs.filter(j => option in j.unit.options(j.name)), trusted = having("trusted"), formula = having("formula");
     const checked = [...test.functions].filter(([, { file }]) => resolve(file) === faults).map(([n]) => n).filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
     if (options.missing) {
+        const read = new Set(units.flatMap(u => [...u.functions].map(([name, { file }]) => `${name} (${relative(native, file)})`))), unread = new Set((await pool(units, u => u.unseen())).flat()).difference(read);
+        if (names.length) {
+            const lines = new Set(), lost = [];
+            for (const name of names) {
+                const places = units.filter(u => u.functions.has(name)).map(u => u.functions.get(name));
+                const other = [...unread].filter(f => f.startsWith(`${name} (`));
+                if (!places.length && !other.length) throw new Stop(`There is no function ${name}()`);
+                lost.push(...other.map(f => `${f} is only compiled: the proofs read other code`));
+                for (const { file, id } of places) {
+                    const title = `${name} (${relative(native, file)})`, job = jobs.find(j => j.place.id === id);
+                    if (!job && !contained.has(id)) lost.push(`${title} has no proof`);
+                    else lines.add(job ? `${title} ${trusted.includes(job) ? "has a promise that is trusted" : "has a proof of its own"}` : `${title} is a part of the proofs of ${[...contained.get(id)].sort().join(" ")}`);
+                }
+            }
+            for (const line of lines) console.log(line);
+            if (lost.length) throw new Stop([...new Set(lost)].join("\n"));
+            return;
+        }
         await oneMeaning(proofs([...jobs.filter(j => !trusted.includes(j) && !formula.includes(j)), ...checked.map(name => ({ unit: test, name, title: name }))])
             .flatMap(({ unit, name, only }) => [macrosOf(unit, name, only), defined(only)].map(macros => ({ unit, macros }))));
-        const seen = new Set([...contained, ...jobs.map(j => j.place.id)]), promised = seen.size, lines = [];
+        const seen = new Set([...contained.keys(), ...jobs.map(j => j.place.id)]), promised = seen.size, lines = [];
         for (const unit of units) {
             const without = [...unit.functions].filter(([, place]) => !seen.has(place.id));
             for (const [, place] of without) seen.add(place.id);
@@ -845,7 +880,7 @@ async function main() {
             const same = units.filter(u => u !== unit && !u.says && u.promises.get(name)?.id === unit.promises.get(name).id), needs = await unit.needs(name);
             if ((await Promise.all(same.map(u => u.needs(name)))).some(n => n !== needs)) hidden.push(job);
         }
-        const now = [...lines, `trusted: ${listed(trusted)}`, `formulas.mjs: ${listed(formula)}`, `hidden: ${listed(hidden)}`].join("\n") + "\n", before = existsSync(list) ? readFileSync(list, "utf8") : "";
+        const now = [...lines, ...unread.size ? [`only compiled: ${[...unread].sort().join(" ")}`] : [], `trusted: ${listed(trusted)}`, `formulas.mjs: ${listed(formula)}`, `hidden: ${listed(hidden)}`].join("\n") + "\n", before = existsSync(list) ? readFileSync(list, "utf8") : "";
         console.log(`${jobs.length} functions with a promise, ${contained.size} inside of them, ${seen.size - promised} without a proof, ${trusted.length} promises are trusted, ${hidden.length} need more in their own file`);
         if (options.write) return writeFileSync(list, now);
         if (now === before) return;
