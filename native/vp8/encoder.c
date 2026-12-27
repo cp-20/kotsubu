@@ -174,7 +174,7 @@ enum { COST_UNIT = 64 };
 /* How the modes are chosen. Animations have many frames, and take the modes with the smallest errors. Other pictures
  * also compare what some modes cost, and a small one takes little time even if it compares many. */
 enum { BY_ERRORS, BY_COSTS, THOROUGH };
-enum { SMALL_PICTURE = 64 };     /* macroblocks */
+enum { SMALL_PICTURE = 400 };    /* macroblocks: 360 x 270 pixels take about 0.1 ms longer */
 
 /* ---- Quantizers ---- */
 
@@ -1434,7 +1434,7 @@ INLINE int
 modes_to_try(const Macroblock *m, const Matrix *q, unsigned error, int levels, int most)
 {
 	const unsigned level = 8 * (unsigned) wasm_i32x4_extract_lane(q->price, 0);
-	if (m->effort == BY_ERRORS || error * COST_UNIT <= level * (m->effort == THOROUGH ? 2 : levels))
+	if (m->effort == BY_ERRORS || error * COST_UNIT <= level * (m->effort == THOROUGH ? 4 : levels))
 		return 1;
 	return m->effort == THOROUGH ? most : 2;
 }
