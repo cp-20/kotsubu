@@ -234,8 +234,8 @@ PROMISE(
 	gives(returned ? out->size == before(out->size) : out->size - before(out->size) <= most)
 );
 
-/* Does a picture with a table of colors take less space with predictions? */
-int vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h)
+/* Does a picture with a table of colors take less space with predictions? It can be known to be gray. */
+int vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h, int gray)
 PROMISE(
 	needs(VP8L_PICTURE(pixels, stride, w, h))
 	writes(heap)

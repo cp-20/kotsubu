@@ -1639,6 +1639,7 @@ vp8l.c
     join_rows: 0.125 result + 65536
     mark_runs: 65536
     match_near: 65536 ?
+    only_gray: 256 frames + 65536
     pack_indices: 65536
     parse: 16 result + 16384 frames + 65536
     parse_groups: 65536

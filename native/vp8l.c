@@ -1251,6 +1251,21 @@ PROMISE(
 	}
 }
 
+/* Are all colors gray and opaque? */
+static int
+only_gray(const Vp8l *v)
+PROMISE(
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v))
+	writes()
+)
+{
+	uint32_t others = 0;
+	for (int i = 0; i < v->count; i++)
+	COUNTS(i, v->count, others)
+		others |= v->colors[i] ^ (0xff000000 | (v->colors[i] & 255) * 0x10101u);
+	return !others;
+}
+
 /* Find the indices of all pixels, and put them into v->tokens as green values.
  * There can be several in one, so `row` becomes the length of a row. The
  * result is an HTTP status, or 0. Zero `bits` per index ask for predictions. */
@@ -1276,7 +1291,7 @@ PROMISE(
 	if (!index_pixels(v, pixels, stride, w, h, plane))
 		return 415;
 	/* A small photo with few colors is smaller with a table of them. */
-	if (steady_slope(v, plane, w, h) || (v->count > 64 && n > 1024 && vp8l_is_photo(pixels, stride, w, h))) {
+	if (steady_slope(v, plane, w, h) || (v->count > 64 && n > 1024 && vp8l_is_photo(pixels, stride, w, h, only_gray(v)))) {
 		*bits = 0;
 		return 0;
 	}

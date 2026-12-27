@@ -197,6 +197,16 @@ main(int argc, char **argv)
 		pixels[k] = rgb(255 - 80 * t, 120 + 60 * t, 180 - 100 * t);
 	}
 	check_colors("a slanted slope", pixels, 360, 360, 300);
+	/* Gray photos with more or less noise. What is left of a prediction is all in one channel. */
+	for (int noise = 6; noise <= 30; noise += 4) {
+		for (int k = 0; k < 400 * 300; k++) {
+			const int x = k % 400, y = k / 400;
+			const double light = 128 + 50 * sin(x * 0.031 + y * 0.011) + 40 * cos(y * 0.043 - x * 0.007) + (int) (color(k) >> 8 & 255) * noise / 255.0 - noise / 2.0;
+			pixels[k] = rgb(light, light, light);
+		}
+		snprintf(name, sizeof(name), "gray, noise %d", noise);
+		check_colors(name, pixels, 400, 300, 110);
+	}
 	free(pixels);
 	vp8l_free(writer);
 	free(out.data);

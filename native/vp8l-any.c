@@ -3866,9 +3866,9 @@ PROMISE(
 
 /* About how many bits a photo takes for each 1024 pixels, from the first part
  * of the survey. 64 of them with an energy of e take 192 log2(1 + e / 96)
- * bits. */
+ * bits. If it's gray, all of this is in one channel: 64 log2(1 + 7 e / 64). */
 static size_t
-photo_bits(const Photo *s)
+photo_bits(const Photo *s, int gray)
 PROMISE(
 	needs(object(s, sizeof(Photo)) && SIZES_OF(s) && object(s->tiles, sizeof(Tile) * s->all))
 	writes()
@@ -3888,13 +3888,13 @@ PROMISE(
 		for (int tx = 0; tx < s->across; tx++)
 		COUNTS(tx, s->across, sum)
 		{
-			const unsigned x = 256 + s->tiles[first + tx].energy * 8 / 3, top = 31 - __builtin_clz(x);
+			const unsigned e = s->tiles[first + tx].energy, x = 256 + (gray ? 28 * e : e * 8 / 3), top = 31 - __builtin_clz(x);
 			/* a logarithm in steps of 1/256, linear between powers of two */
 			sum += (top - 8) * 256 + ((x << 8 >> top) - 256);
 		}
 		tiles += s->across;
 	}
-	return tiles ? sum * 12 / tiles : 0;
+	return tiles ? sum * (gray ? 4 : 12) / tiles : 0;
 }
 
 /* A photo before its survey. Returns 0 if memory runs out. */
@@ -4164,7 +4164,7 @@ PROMISE(
 )
 {
 	const Look l = look_at(s->pixels, s->reach, s->stride, s->w, s->h, 0);
-	const size_t n = (size_t) s->w * s->h, photo = photo_bits(s);
+	const size_t n = (size_t) s->w * s->h, photo = photo_bits(s, 0);
 	const size_t drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024ull / l.all : 0;
 	const int noisy = photo > 800;
 	/* In a small picture, the codes of a photo take much space. With few colors
@@ -4399,7 +4399,7 @@ vp8l_indices(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t
 
 /* Does a picture with a table of colors take less space with predictions? */
 int
-vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h)
+vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h, int gray)
 {
 	const size_t reach = VP8L_REACH(stride, w, h);
 	const Look l = look_at(pixels, reach, stride, w, h, 1);
@@ -4408,7 +4408,8 @@ vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h)
 	Photo s;
 	if (!photo_new(&s, pixels, reach, stride, w, h, (size_t) w * h))
 		return 0;
-	const size_t photo = photo_bits(&s);
+	/* Where little is left of a prediction, the estimate for colors is right for gray, too. */
+	const size_t colors = photo_bits(&s, 0), grays = gray ? photo_bits(&s, 1) : colors, photo = grays < colors ? grays : colors;
 	free(s.tiles);
 	/* An index takes about eight bits. */
 	return 8 * l.fresh * 1024ull / l.all > photo + photo / 8;

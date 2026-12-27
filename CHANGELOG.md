@@ -50,6 +50,8 @@
   encoder took them for a drawing or a photo: 59 KB instead of about 100 bytes. It now
   tries three ways for such pictures. All others stay as they are, and take the
   same time.
+- Lossless WebP pictures of gray photos with up to 256 colors are up to 28 % smaller
+  if they have much detail. The encoder took a table of their colors too often.
 - Lossless WebP animations whose large first frame repeats a pattern can be hundreds
   of times smaller. This frame is searched like a still picture then.
 - A drawing or screenshot as WebP loses nothing any more if that takes about as
