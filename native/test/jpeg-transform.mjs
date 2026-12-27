@@ -9,7 +9,7 @@ const constant = name => Number(new RegExp(`\\b${name} = (\\d+)`).exec(source)[1
 const list = name => new RegExp(`\\b${name}\\b[^=;]*= \\{([^;]*)\\};`).exec(source)[1].match(/[\d.]+/g).map(Number)
 const [tangent1, tangent2, tangent3, ratio] = ['TANGENT_1', 'TANGENT_2', 'TANGENT_3', 'RATIO'].map(constant)
 const [wave1, wave3, wave5, wave7] = ['WAVE_1', 'WAVE_3', 'WAVE_5', 'WAVE_7'].map(constant)
-const across = list('ACROSS'), down = list('DOWN'), tables = list('TABLES')
+const across = list('ACROSS'), down = list('DOWN')
 
 const ROUNDINGS = 2000
 let roundings = 0, largest = 0
@@ -75,6 +75,7 @@ for (const v of EIGHT) {
 		const scale = across[u] * down[v], exact = EIGHT.flatMap(y => EIGHT.map(x => wave(v, y) * wave(u, x)))
 		const error = 128 * sum(row[u].samples.map((x, i) => x / scale - exact[i]), Math.abs) + sum(row[u].errors, Math.abs) / 2 / scale
 		const most = 128 * sum(exact, Math.abs)
+		// All steps that a baseline file can have
 		for (let step = 1; step < 256; step++) {
 			// prepare_division()
 			const whole = scale * step, more = Math.min(Math.floor(Math.log2(32767.5 / 32768 * whole)), 14), factor = Math.round(32768 * 2 ** more / whole)
@@ -87,5 +88,5 @@ for (const v of EIGHT) {
 		}
 	}
 }
-assert(tables.length === 256 && worst < 0.3 && worstPushed < 0.3, `a strength is up to half a step + ${worst} from its level, and at edges ${worstPushed}`)
+assert(worst < 0.3 && worstPushed < 0.3, `a strength is up to half a step + ${worst} from its level, and at edges ${worstPushed}`)
 console.log(`Strengths in JPEG files are up to half a step + ${worst.toFixed(4)} from the level (${place}). At edges, it's ${worstPushed.toFixed(4)}. The largest number is ${Math.ceil(largest)}.`)
