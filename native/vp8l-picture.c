@@ -375,8 +375,8 @@ PROMISE(
 	Groups *const g = &p->groups;
 	const uint32_t codes = 2 * (CODES_ROOM + cached_colors(p));
 	/* Large tables only pay off with many pixels. */
-	if (style != SIMPLE && p->all / 8000 >= (uint32_t) g->count && (uint32_t) g->count <= GROUPS_ROOM / (codes + LOOP_TABLES_SIZE(style, LARGE_LOOK_UP(style))))
-		p->look_up = LARGE_LOOK_UP(style);
+	if (style != SIMPLE && p->all / 8000 >= (uint32_t) g->count && (uint32_t) g->count <= GROUPS_ROOM / (codes + LOOP_TABLES_SIZE(style, MOST_LOOP_BITS)))
+		p->look_up = MOST_LOOP_BITS;
 	else
 		p->look_up = 8;
 	p->style = style;

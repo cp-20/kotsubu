@@ -35,13 +35,12 @@ static const int rooms[CODES] = { GREEN_ROOM, COLOR_ROOM, COLOR_ROOM, COLOR_ROOM
 /* The tables of a group for a loop, in bytes. A single look-up knows 8 bits, or more in
  * a large picture. The one for distances always knows the same number. */
 enum { MOST_LOOP_BITS = 10, DISTANCE_BITS = 7 };
-#define LARGE_LOOK_UP(style) ((style) == COLORS_AND_CACHE ? 9 : MOST_LOOP_BITS)
 #define PAIRS_OF(style) (1u + 3 * ((style) == WHOLE_COLORS))
 #define LOOP_TABLES_SIZE(style, bits) (((style) == COLORS_AND_CACHE) * ((8u << (bits)) + (4u << DISTANCE_BITS)) + \
 	((style) != COLORS_AND_CACHE) * (5 * PAIRS_OF(style) << (bits)))
 /* In promises: the codes of a group, and what the loops know */
 #define CODES_RIGHT(codes) (CODE_RIGHT(&(codes)[0]) && CODE_RIGHT(&(codes)[1]) && CODE_RIGHT(&(codes)[2]) && CODE_RIGHT(&(codes)[3]) && CODE_RIGHT(&(codes)[4]))
-#define LOOP_RIGHT(style, bits) ((style) > SIMPLE && (style) <= GREEN_AND_CACHE && ((bits) == 8 || (bits) == LARGE_LOOK_UP(style)))
+#define LOOP_RIGHT(style, bits) ((style) > SIMPLE && (style) <= GREEN_AND_CACHE && ((bits) == 8 || (bits) == MOST_LOOP_BITS))
 
 /* ---- What the entries of the tables for the loops mean ---- */
 

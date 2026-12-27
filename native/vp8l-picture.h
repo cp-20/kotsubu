@@ -204,7 +204,7 @@ static _Bool any_facts[__CPROVER_constant_infinity_uint];
 /* All pixels stay in memory, or there is room for a lap and the longest copy. */
 #define PLACES_RIGHT(p) ((p)->lap ? (p)->lap == WHOLE_LAP && (p)->room <= 1 << 21 && (p)->lap + 4 * LONGEST_COPY <= (p)->room : (p)->room == (p)->all && (p)->all <= 1 << 26)
 #define PROGRESS_RIGHT(p) ((p)->done <= (p)->all && (p)->at <= (p)->room && ((p)->at == (p)->done || ((p)->lap && (p)->at >= LONGEST_COPY && (p)->at < (p)->done)))
-#define LOOK_UP_RIGHT(p) ((p)->style == SIMPLE || (p)->look_up == 8 || (p)->look_up == LARGE_LOOK_UP((p)->style))
+#define LOOK_UP_RIGHT(p) ((p)->style == SIMPLE || (p)->look_up == 8 || (p)->look_up == MOST_LOOP_BITS)
 #define STYLE_RIGHT(p) ((p)->style >= SIMPLE && (p)->style <= GREEN_AND_CACHE && LOOK_UP_RIGHT(p) && \
 	((p)->style == SIMPLE || (CACHED((p)->style) == ((p)->cache_bits > 0) && \
 		(p)->groups.loop_size == LOOP_TABLES_SIZE((p)->style, (p)->look_up))))

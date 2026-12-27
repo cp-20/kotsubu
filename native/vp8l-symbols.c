@@ -26,7 +26,7 @@ static const uint32_t distances[64] = { LENGTH_NUMBERS, TWO(11), TWO(12), TWO(13
 
 /* In promises: tables with entries for so many bits, and codes from build_first_table() */
 #define TABLE_BITS(bits) ((bits) == 8 || (bits) == MOST_LOOP_BITS)
-#define COLOR_TABLE_BITS(bits) ((bits) == 8 || (bits) == LARGE_LOOK_UP(COLORS_AND_CACHE))
+#define COLOR_TABLE_BITS(bits) ((bits) == 8 || (bits) == MOST_LOOP_BITS)
 
 /* What the entries mean. Only the proofs with LOOKS look at that, because it makes the others very large. */
 #ifdef LOOKS
@@ -223,7 +223,7 @@ PROMISE(
 static void
 join_places(uint8_t *table, const uint16_t *own, uint32_t bits)
 PROMISE(
-	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
+	needs(LOOK_BITS(MOST_LOOP_BITS))
 	needs(COLOR_TABLE_BITS(bits) && object(table, 4 << bits) && object(own, 2 << bits))
 	writes(bytes(table, 4 << bits))
 	gives(RIGHT_FROM(0, any_green, GREEN_RIGHT(own[any_green], own[SECOND_IN(any_green)], WORD(any_green), bits)))
@@ -262,7 +262,7 @@ PROMISE(
 static void
 join_others(uint8_t *table, const uint16_t *own, uint32_t bits, int shift, int last)
 PROMISE(
-	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
+	needs(LOOK_BITS(MOST_LOOP_BITS))
 	needs(COLOR_TABLE_BITS(bits) && (last ? shift == 24 : shift == 0 || shift == 16) && object(table, 4 << bits) && object(own, 2 << bits))
 	writes(bytes(table, 4 << bits))
 	gives(OTHER_JOINED(before))
@@ -339,7 +339,7 @@ PROMISE(
 static void
 build_greens(uint8_t *table, uint16_t *own, int bits, const PrefixCode codes[CODES] only_proof(, uint32_t group))
 PROMISE(
-	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
+	needs(LOOK_BITS(MOST_LOOP_BITS))
 	needs(COLOR_TABLE_BITS(bits) && object(table, 4 << bits) && object(own, 2 << MOST_LOOP_BITS))
 	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group))
 	writes(bytes(table, 4 << bits), whole(own) ITS)
@@ -362,7 +362,7 @@ PROMISE(
 static void
 build_others(uint8_t *table, uint16_t *own, int bits, const PrefixCode codes[CODES] only_proof(, uint32_t group))
 PROMISE(
-	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
+	needs(LOOK_BITS(MOST_LOOP_BITS))
 	needs(COLOR_TABLE_BITS(bits) && object(table, 4 << bits) && object(own, 2 << MOST_LOOP_BITS))
 	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group))
 	writes(bytes(table, 4 << bits), whole(own) ITS)
@@ -425,7 +425,7 @@ PROMISE(
 static void
 build_places(uint8_t *tables, int bits, const PrefixCode codes[CODES], const uint32_t *near only_proof(, uint32_t group, int w))
 PROMISE(
-	needs(LOOK_BITS(LARGE_LOOK_UP(COLORS_AND_CACHE)))
+	needs(LOOK_BITS(MOST_LOOP_BITS))
 	needs(COLOR_TABLE_BITS(bits) && object(tables, (8 << bits) + (4 << DISTANCE_BITS)))
 	needs(object(codes, CODES * sizeof(PrefixCode)) && CODES_RIGHT(codes) && ITS_CODES(codes, group) && object(near, 512) && w >= 1 && w <= 1 << 14 && NEAR_SAYS(near, 4u, w))
 	writes(bytes(tables, (8 << bits) + (4 << DISTANCE_BITS)) ITS ALSO(loop_says))
@@ -811,7 +811,7 @@ PROMISE(
 /* The next bits for COLORS_AND_CACHE: at least so many of l->bits are those of the file. */
 #define BITS_KNOWN(b, l, n) (tables_lost || LOW_BITS((l)->bits, FILE_BITS((b)->data, (l)->at), n))
 /* So many are there when a look-up starts, and behind three of them. */
-enum { BITS_FOR_ONE = 9, BITS_BEHIND_THREE = LOADED_BITS - 3 * 9 };
+enum { BITS_FOR_ONE = MOST_LOOP_BITS, BITS_BEHIND_THREE = LOADED_BITS - 3 * MOST_LOOP_BITS };
 #endif
 /* In promises: everything that the parts of a loop need, and what stays true */
 #define PLACE_NEEDS(s, b, l, style, bits) \
@@ -1539,7 +1539,7 @@ PROMISE(
 #define SKIP_BITS(n) if (!tables_lost) { \
 		bits_follow(data, DATA_SIZE(s), now, bits, known, n); \
 		now += (n); \
-		known -= 9; \
+		known -= MOST_LOOP_BITS; \
 	}
 #else
 #define SKIP_BITS(n)
@@ -1907,9 +1907,9 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 	} \
 	STEP int \
 	name##_large(Symbols *s, const Buffers *b, uint32_t until) \
-	LOOP_PROMISE(s, b, until, style, LARGE_LOOK_UP(style)) \
+	LOOP_PROMISE(s, b, until, style, MOST_LOOP_BITS) \
 	{ \
-		return read_symbols(s, b, until, style, LARGE_LOOK_UP(style)); \
+		return read_symbols(s, b, until, style, MOST_LOOP_BITS); \
 	}
 /* All of them. Proof: closed-tables; separate */
 LOOPS(whole_colors, WHOLE_COLORS)
