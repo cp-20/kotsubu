@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, globSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, globSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 
 const root = resolve(import.meta.dirname, "..");
 // In a folder without Git, such as a copy on another computer, everything that isn't built or downloaded
 const all = (() => {
     try {
-        return execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split("\n");
+        return execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: Infinity }).trim().split("\n");
     } catch {
-        const list = "find . -type f -not -path '*/node_modules/*' -not -path './build/*' -not -path './dist/*' -not -path './.git/*'";
-        return execFileSync("sh", ["-c", list], { cwd: root, encoding: "utf8" }).trim().split("\n").map(file => file.slice(2));
+        const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => relative(root, join(entry.parentPath, entry.name)));
+        return files.filter(file => !/^(?:build|dist|\.git)\/|(?:^|\/)node_modules\//.test(file));
     }
 })().filter(file => existsSync(join(root, file)));
 const files = all.filter(file => file.endsWith(".md"));
