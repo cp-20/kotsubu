@@ -114,12 +114,28 @@ function libjpegDistance(photo, planes, file) {
     return farthest;
 }
 
+// ffmpeg steps over the marker right behind a short scan, if there are no fill bytes. Then it looks for the next one in the
+// contents of this segment. Is there something that looks like one?
+function looksLikeMarker(file) {
+    const text = file.toString("latin1");
+    for (let at = 2, scan = false; ;) {
+        while (file[at + 1] === 255) at++;
+        const marker = file[at + 1];
+        if (at + 4 > file.length || marker === 0xd9) return false;
+        const end = at + 2 + file.readUInt16BE(at + 2);
+        if (scan && marker !== 0xda && /\xff[\xc0-\xfe]/.test(text.slice(at + 4, end))) return true;
+        scan = marker === 0xda;
+        at = scan ? end + text.slice(end).search(/\xff+[^\0\xd0-\xd7\xff]/) : end;
+        if (at < end) return false;
+    }
+}
+
 // Can ffmpeg read such a file? It keeps the products of levels and steps in 16 bits, and uses these for the next square. If a
 // component has the identifier 255, it takes this byte in the header of a scan for a marker. While it looks for the size, it
 // takes FF and one of the bytes C0 to C3 and F7 for the header of the picture, also inside of other segments.
 function forFfmpeg(file, photo) {
     const text = file.toString("latin1");
-    return photo.bits === 8 && photo.components.every(({ levels, steps }) => levels.every(square => square.every((level, i) => Math.abs(level * steps[i]) < 2 ** 15)))
+    return !looksLikeMarker(file) && photo.bits === 8 && photo.components.every(({ levels, steps }) => levels.every(square => square.every((level, i) => Math.abs(level * steps[i]) < 2 ** 15)))
         && !/\xff\xda\0.(?:[\1-\4]|[\2-\4]..|[\3\4].{4}|\4.{6})\xff/s.test(text) && text.match(/\xff[\xc0-\xc3\xf7]/g).length === 1;
 }
 
@@ -244,6 +260,7 @@ function oddFiles() {
         "the same for bits that no level has": byHand(2, [[dc, [zero]], [[1, 63, 0, 13], [end]], ...many(13, i => [[1, 63, 13 - i, 12 - i], [zeros, end]])]),
         "comments and segments of applications between scans": behind(progressive, 0xda, bytes(comment, jfif)),
         "tables and comments behind the last scan": behind(baseline, 0xda, bytes(comment, stepsSegment(0, steps[1]), empty)),
+        "a comment behind a scan ends like the marker of another segment": behind(progressive, 0xda, segment(0xfe, 255, 0xdb)),
         "other files behind EOI": bytes(baseline, baseline, Buffer.alloc(99)),
         "the height again behind the first scan": behind(extended, 0xda, segment(0xdc, 0, 24)),
         "typical codes aren't in the file": bytes(...typical.filter(part => part[1] !== 0xc4)),
