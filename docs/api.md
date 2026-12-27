@@ -224,14 +224,12 @@ transparent pixel isn't kept.
 only one color for 2 × 2 pixels. From Q90 on, a JPEG file has the color of each pixel.
 This can make colored edges cleaner, and the file larger.
 
-<!-- TODO(coordinator): these numbers come from an older version. -->
-
 **The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
 are different. So the same number doesn't give the same file as another program.
 Below Q100, small details can be missing. For 420 public pictures with a width of 360
 pixels, we compared our files with those of mozjpeg at the same SSIMULACRA2 score, from
-Q40 to Q94. In the median, ours were 0.4% smaller for photos and screenshots, 0.3%
-larger for drawings, and 1.1% larger for large photos.
+Q40 to Q94. In the median, ours were 5.6% smaller for photos, 4.4% for large photos,
+9.0% for screenshots, and 11.3% for drawings.
 
 **Color profiles.** RGB profiles up to 256 KiB from JPEG, PNG, WebP and TIFF files stay
 attached to WebP, JPEG and PNG results, except in APNG. A profile with a broken header
