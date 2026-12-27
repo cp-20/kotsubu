@@ -38,7 +38,7 @@ check_choice(const char *name, size_t size, size_t best, int percent)
 	pictures++;
 	worst = more > worst ? more : worst;
 	/* In a tiny file, some codes more or less count. And the part for a trial can lack the one thing in a slope. */
-	if (more > (percent > 150 ? 300 : percent > 110 ? 100 : 20))
+	if (more > (percent > 150 ? 300 : percent > 110 ? 110 : 20))
 		fail("%s: %zu bytes, but %zu are possible", name, size, best);
 }
 

@@ -219,7 +219,8 @@ PROMISE(
 /* ---- Tables of colors ---- */
 
 /* Complete the file of a picture with a table of colors. The last `front` bytes
- * are its head, and `head` has the bits behind them. The indices are the green
+ * are its head, and `head` has the bits behind them, up to whether there are
+ * groups of codes. The indices are the green
  * values in v->tokens, perhaps several in one, and v->above and v->left have
  * enough room. `symbols` are their numbers in the file. `h` is the number of
  * rows if each pixel has an index of its own, or else 0. Then a shorter file

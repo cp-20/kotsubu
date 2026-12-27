@@ -1634,8 +1634,8 @@ PROMISE(
 	for (int i = 0; i < LITERALS; i++)
 	COUNTS(i, LITERALS, whole(symbols))
 		symbols[i] = sorted_symbol(i, ranks, bits);
-	/* No other transform, no color cache and no groups of codes */
-	put(&b, 0, 3);
+	/* No other transform and no color cache */
+	put(&b, 0, 2);
 	spill(&b);
 	const size_t head = b.out - (out->data + start);
 	out->size = start + head;

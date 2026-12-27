@@ -1062,7 +1062,7 @@ write_size(Bits *b, int w, int h, int opaque)
 
 /* In promises: the room for an image with a value of up to 15 bits for each
  * tile, and what its writer needs behind it */
-#define IMAGE_ROOM(n) (CODE_ROOM + 32 + 2 * (size_t) (n))
+#define IMAGE_ROOM(n) (2 * CODE_ROOM + 32 + 2 * (size_t) (n))
 
 INLINE unsigned
 value_of(Tile tile, int groups)
@@ -1235,7 +1235,8 @@ PROMISE(
 /* In front of the items of a drawing with this many tiles, and of indices */
 #define DRAWING_HEAD(tiles) (HEAD_ROOM + 2 * IMAGE_ROOM(tiles) + FACTORS_ROOM(tiles) + SEVERAL * ITEM_CODES)
 #define INDEX_HEAD (HEAD_ROOM + 2 * CODE_ROOM)
-#define DIRECT_HEAD (HEAD_ROOM + 5 * CODE_ROOM)    /* the same without a table */
+#define DIRECT_HEAD (HEAD_ROOM + 5 * CODE_ROOM)    /* the same without a table, */
+#define GROUPS_HEAD(tiles) (HEAD_ROOM + IMAGE_ROOM(tiles) + SEVERAL * 2 * CODE_ROOM)    /* and behind the table with groups */
 
 /* The entries for bits without a code. The result is how many there are. */
 INLINE size_t
@@ -2566,6 +2567,64 @@ PROMISE(
 /* What is too large isn't better than the simple way. */
 #define AT_MOST(out, n) ((out)->size - before((out)->size) <= 4 * (n) + VP8L_MORE)
 
+/* The next tiles from i on that all have the group of their left neighbor, or of the one above */
+INLINE int
+same_groups(const Tile *tiles, int i, int n, int distance)
+{
+	int k = 0;
+	if (i < distance)
+		return 0;
+	while (i + k < n && k < LENGTH_MAX && tiles[i + k].group == tiles[i + k - distance].group)
+		k++;
+	return k;
+}
+
+/* An image with the group of each tile, of which so many are in a row. Mostly,
+ * neighbors have the same one, so runs of them are copies. */
+static void
+write_group_image(Bits *b, const Tile *tiles, int n, int across)
+{
+	enum { LEAST = 8 };        /* shorter runs take less space tile by tile */
+	uint32_t uses[GREENS] = { 0 }, fars[DISTANCES] = { 0 }, codes[SYMBOLS] = { 0 }, far_codes[SYMBOLS] = { 0 };
+	Bits t = { 0 };
+	put(b, 0, 1);              /* no cache */
+	spill(b);
+	/* First count the symbols, then write them. */
+	for (int pass = 0; pass < 2; pass++) {
+		for (int i = 0; i < n;) {
+			const int above = same_groups(tiles, i, n, across), left = same_groups(tiles, i, n, 1);
+			const int run = above >= left ? above : left, far = above >= left ? 0 : 1, copy = run >= LEAST;
+			unsigned more = 0;
+			const unsigned symbol = copy ? LITERALS + prefix_of(run, &more) : tiles[i].group;
+			i += copy ? run : 1;
+			if (!pass) {
+				uses[symbol]++;
+				fars[far] += copy;
+				continue;
+			}
+			put(&t, codes[symbol] & 0xffff, codes[symbol] >> 16 & 15);
+			spill(&t);
+			if (copy) {
+				put(&t, (run - 1) & ((1u << more) - 1), more);
+				put(&t, far_codes[far] & 0xffff, far_codes[far] >> 16 & 15);
+				spill(&t);
+			}
+		}
+		if (pass)
+			break;
+		write_token_code(b, uses, GREENS, codes);
+		put_zeros(b);
+		spill(b);
+		if (fars[0] + fars[1])
+			write_token_code(b, fars, DISTANCES, far_codes);
+		else
+			PUT_ZERO(b);
+		spill(b);
+		t = *b;
+	}
+	*b = t;
+}
+
 /* ---- Groups of codes for a drawing ---- */
 
 /* Text, icons and smooth areas use other colors and lengths. So the tiles of a
@@ -2609,6 +2668,24 @@ sum4(vec x)
 {
 	x = wasm_i32x4_add(x, swap_halves(x));
 	return (uint32_t) wasm_i32x4_extract_lane(x, 0) + wasm_i32x4_extract_lane(x, 1);
+}
+
+/* Fill the costs of the symbols of one code in a group. */
+INLINE void
+fill_code(const uint32_t *uses, int size, int group, uint64_t *costs)
+{
+	const vec none = wasm_i32x4_splat(0);
+	vec all = none;
+	for (int i = 0; i < size; i += 4)
+		all = wasm_i32x4_add(all, load(uses + i));
+	const vec top = wasm_i32x4_splat(bits_of(4 * sum4(all) + 4) + 127 * 16);
+	for (int i = 0; i < size; i += 4) {
+		/* The bits of a float are its logarithm, linear between powers of two. */
+		const vec x = wasm_f32x4_convert_i32x4(wasm_i32x4_add(wasm_i32x4_shl(load(uses + i), 2), wasm_i32x4_splat(1)));
+		const vec cost = wasm_i32x4_min(wasm_i32x4_sub(top, wasm_u32x4_shr(x, 19)), wasm_i32x4_splat(MOST_COST));
+		store(costs + i, wasm_v128_or(load(costs + i), wasm_i64x2_shl(wasm_i32x4_shuffle(cost, none, 0, 4, 1, 5), 16 * group)));
+		store(costs + i + 2, wasm_v128_or(load(costs + i + 2), wasm_i64x2_shl(wasm_i32x4_shuffle(cost, none, 2, 6, 3, 7), 16 * group)));
+	}
 }
 
 /* Fill the costs of all symbols in one group. */
@@ -2750,6 +2827,23 @@ PROMISE(
 }
 
 INLINE int64_t whole_part(double x) { return x > 0 && x < 1e12 ? (int64_t) x : 0; }
+
+/* The same as guessed_size() for one code */
+static uint64_t
+guessed_code(const uint32_t *uses, const uint32_t *more, int symbols)
+{
+	vec all = wasm_i32x4_splat(0), unused = all, bits = all;
+	for (int i = 0; i < symbols; i += 4) {
+		const vec x = more ? wasm_i32x4_add(load(uses + i), load(more + i)) : load(uses + i), f = wasm_f32x4_convert_i32x4(x);
+		all = wasm_i32x4_add(all, x);
+		unused = wasm_i32x4_sub(unused, wasm_i32x4_eq(x, wasm_i32x4_splat(0)));
+		/* x times its logarithm, as in fill_code() */
+		bits = wasm_f32x4_add(bits, wasm_f32x4_mul(f, wasm_f32x4_convert_i32x4(wasm_i32x4_sub(f, wasm_i32x4_splat(127 << 23)))));
+	}
+	const uint32_t uses_all = sum4(all), used = (uint32_t) symbols - sum4(unused);
+	const double logs = (double) wasm_f32x4_extract_lane(bits, 0) + wasm_f32x4_extract_lane(bits, 1) + wasm_f32x4_extract_lane(bits, 2) + wasm_f32x4_extract_lane(bits, 3);
+	return whole_part((double) uses_all * bits_of(uses_all) - logs / (1 << 19)) + (used > 2 ? CODE_COST + (int64_t) used * SYMBOL_COST : used ? 16 * 4 : 0);
+}
 
 /* About how many sixteenths of a bit the symbols of a group take, or those of
  * two together, with the lengths of their codes */
@@ -2960,7 +3054,7 @@ PROMISE(
 	if (groups > 1) {
 		put(&b, TILE_BITS - 2, 3);
 		spill(&b);
-		write_image(&b, s->tiles, s->all, 1);
+		write_group_image(&b, s->tiles, s->all, s->across);
 	}
 	spill(&b);
 	size_t bits = 0;
@@ -3723,7 +3817,7 @@ PROMISE(
 	if (s->count > 1) {
 		put(b, TILE_BITS - 2, 3);
 		spill(b);
-		write_image(b, s->tiles, s->all, 1);
+		write_group_image(b, s->tiles, s->all, s->across);
 	}
 	spill(b);
 	size_t bits = s->calm ? write_item_codes(b, c->t.uses, CACHE_BITS, c->table) : 0;
@@ -4532,12 +4626,13 @@ vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int moves, B
 
 /* ---- Tables of colors ---- */
 
-/* Write the codes for indices, whose symbols have another order in the file,
- * and fill the table for their items. The result is the number of all bits. */
+/* Write the codes for indices and distances. The symbols of the indices have
+ * another order in the file. Fill the table for them. The result is the number
+ * of their bits. */
 static size_t
-write_index_codes(Bits *b, const uint32_t *uses, const uint8_t *symbols, uint64_t *table)
+write_index_codes(Bits *b, const uint32_t *uses, const uint32_t *fars, const uint8_t *symbols, uint64_t *table)
 PROMISE(
-	needs(BITS(b, INDEX_HEAD) && object(uses, sizeof(uint32_t) * COUNTS_ALL) && object(symbols, LITERALS) && object(table, sizeof(uint64_t) * TABLE))
+	needs(BITS(b, INDEX_HEAD) && object(uses, sizeof(uint32_t) * GREENS) && object(fars, sizeof(uint32_t) * DISTANCES) && object(symbols, LITERALS) && object(table, sizeof(uint64_t) * TABLE))
 	writes(*b, whole(b->out), whole(table))
 	gives(WROTE(b, INDEX_HEAD - 8))
 )
@@ -4555,8 +4650,176 @@ PROMISE(
 	/* Red, blue and alpha are always 0. */
 	put_zeros(b);
 	spill(b);
-	bits += write_distances(b, uses + FARS, table + FARS);
-	return bits + fill_raw(uses, table);
+	return bits + write_distances(b, fars, table + FARS);
+}
+
+/* ---- Groups of codes for indices ---- */
+
+/* Indices use only two codes, so their groups have fewer symbols than those of
+ * a drawing. This is fast enough to look at all rows, and to move the tiles
+ * more often. */
+enum {
+	INDEX_SYMBOLS = GREENS + DISTANCES,
+	INDEX_ROOM = 512,          /* a power of two, so that a symbol is surely inside */
+	INDEX_ROUNDS = 5,
+	INDEX_TILES = 1 << 13,     /* more of them take too much memory */
+	SUMMED = 256,              /* so many costs surely fit into 16 bits */
+};
+typedef struct {
+	uint32_t uses[SEVERAL][INDEX_ROOM];
+	uint64_t costs[INDEX_ROOM];   /* 16 bits for each group */
+	uint64_t table[SEVERAL][TABLE];
+} IndexGroups;
+_Static_assert(SUMMED * MOST_COST <= 0xffff && GREENS % 4 == 0 && DISTANCES % 4 == 0, "");
+/* The symbols of a tile are next to each other. */
+typedef struct { uint32_t start, count; } Share;
+
+/* Sort the symbols of all items by their tiles, without the bits that have no code. */
+static void
+sort_symbols(const Item *items, size_t count, const Segment *list, size_t segments, Share *parts, int n, uint16_t *symbols)
+{
+	size_t i = 0;
+	for (size_t k = 0; k < segments; k++) {
+		const size_t end = end_of(list[k], count);
+		parts[tile_of(list[k], n)].count += end - i;
+		i = end;
+	}
+	uint32_t all = 0;
+	for (int k = 0; k < n; k++) {
+		const uint32_t more = parts[k].count;
+		parts[k] = (Share) { all, 0 };
+		all += more;
+	}
+	i = 0;
+	for (size_t k = 0; k < segments; k++) {
+		Share *const to = &parts[tile_of(list[k], n)];
+		const size_t end = end_of(list[k], count);
+		uint32_t at = to->start + to->count;
+		for (; i < end; i++) {
+			const unsigned x = items[i] / ITEM(1);
+			symbols[at] = x < GREENS ? x : x - (FARS - GREENS);
+			at += x < RAW;
+		}
+		to->count = at - to->start;
+	}
+}
+
+/* What the symbols of a tile cost with each group */
+INLINE Sum
+cost_of_tile(const uint64_t *costs, const uint16_t *symbols, uint32_t count)
+{
+	Sum all = { { 0 } };
+	for (uint32_t i = 0; i < count;) {
+		const uint32_t end = count - i < SUMMED ? count : i + SUMMED;
+		uint64_t sum = 0;
+		for (; i < end; i++)
+			sum += costs[symbols[i] % INDEX_ROOM];
+		all.cost[0] += sum & 0xffff, all.cost[1] += sum >> 16 & 0xffff, all.cost[2] += sum >> 32 & 0xffff, all.cost[3] += sum >> 48;
+	}
+	return all;
+}
+
+INLINE void
+count_symbols(uint32_t *uses, const uint16_t *symbols, uint32_t count, uint32_t by)
+{
+	for (uint32_t i = 0; i < count; i++)
+		uses[symbols[i] % INDEX_ROOM] += by;
+}
+
+/* About how many sixteenths of a bit the symbols of a group take, or those of two together, with their codes */
+static uint64_t
+index_size(const uint32_t *uses, const uint32_t *more)
+{
+	uint64_t size = 0;
+	for (int from = 0; from < INDEX_SYMBOLS; from = from ? INDEX_SYMBOLS : GREENS)
+		size += guessed_code(uses + from, more ? more + from : NULL, from ? DISTANCES : GREENS);
+	return size;
+}
+
+/* Join two groups while this saves something, as in join_groups(). */
+static int
+join_index_groups(uint32_t (*uses)[INDEX_ROOM], Tile *tiles, int n, int groups)
+{
+	uint8_t now[SEVERAL] = { 0, 1, 2, 3 };
+	while (groups > 1) {
+		uint64_t own[SEVERAL];
+		int64_t least = INT64_MAX;
+		int a = 0, b = 1;
+		for (int x = 0; x < groups; x++)
+			own[x] = index_size(uses[x], NULL);
+		for (int x = 0; x < groups; x++)
+			for (int y = x + 1; y < groups; y++) {
+				const int64_t loss = (int64_t) (index_size(uses[x], uses[y]) - own[x] - own[y]);
+				if (loss < least)
+					least = loss, a = x, b = y;
+			}
+		if (least > 0)
+			break;
+		groups--;
+		for (int k = 0; k < INDEX_SYMBOLS; k++) {
+			uses[a][k] += uses[b][k];
+			uses[b][k] = uses[groups][k];
+		}
+		for (int k = 0; k < SEVERAL; k++)
+			now[k] = now[k] == b ? a : now[k] == groups ? b : now[k];
+	}
+	for (int k = 0; k < n; k++)
+		tiles[k].group = now[tiles[k].group % SEVERAL];
+	return groups;
+}
+
+/* Give each tile of indices a group, and count the symbols of each one. The
+ * result is how many there are, or 1 if memory runs out. */
+static int
+group_indices(IndexGroups *g, const uint32_t *uses, const Item *items, size_t count, const Segment *list, size_t segments, Tile *tiles, int n)
+{
+	const int most = n / SEVERAL_TILES + 1, groups = most < SEVERAL ? most : SEVERAL;
+	uint16_t *const symbols = malloc(sizeof(uint16_t) * (count + 1));
+	Share *const parts = calloc(n, sizeof(Share));
+	Sum *const sums = malloc(sizeof(Sum) * n);
+	int left = 1;
+	if (!symbols || !parts || !sums)
+		goto end;
+	sort_symbols(items, count, list, segments, parts, n, symbols);
+	memset(g->costs, 0, sizeof(g->costs));
+	fill_code(uses, GREENS, 0, g->costs);
+	fill_code(uses + FARS, DISTANCES, 0, g->costs + GREENS);
+	for (int k = 0; k < n; k++)
+		sums[k] = (Sum) { { cost_of_tile(g->costs, symbols + parts[k].start, parts[k].count).cost[0], parts[k].count } };
+	first_groups(sums, tiles, n, groups);
+	memset(g->uses, 0, sizeof(g->uses));
+	for (int k = 0; k < n; k++)
+		count_symbols(g->uses[tiles[k].group % SEVERAL], symbols + parts[k].start, parts[k].count, 1);
+	for (int round = 0, moved = 1; round < INDEX_ROUNDS && moved; round++) {
+		memset(g->costs, 0, sizeof(g->costs));
+		for (int j = 0; j < groups; j++) {
+			fill_code(g->uses[j], GREENS, j, g->costs);
+			fill_code(g->uses[j] + GREENS, DISTANCES, j, g->costs + GREENS);
+		}
+		/* Go to the cheapest group. That of the last tile is a bit cheaper, since this makes the picture with the groups smaller. */
+		int last = -1;
+		moved = 0;
+		for (int k = 0; k < n; k++) {
+			const uint16_t *const from = symbols + parts[k].start;
+			const Sum sum = cost_of_tile(g->costs, from, parts[k].count);
+			const int before = tiles[k].group % SEVERAL;
+			int best = parts[k].count ? before : last < 0 ? 0 : last;
+			for (int j = 0; j < groups && parts[k].count; j++)
+				best = (int64_t) sum.cost[j] - (j == last ? 24 : 0) < (int64_t) sum.cost[best] - (best == last ? 24 : 0) ? j : best;
+			tiles[k].group = last = best;
+			if (best == before)
+				continue;
+			moved = 1;
+			count_symbols(g->uses[before], from, parts[k].count, -1u);
+			count_symbols(g->uses[best], from, parts[k].count, 1);
+		}
+	}
+	left = join_index_groups(g->uses, tiles, n, groups);
+end:
+	free(symbols);
+	free(parts);
+	free(sums);
+	return left;
 }
 
 /* The values of a color in a file, perhaps after the transform that subtracts
@@ -4657,6 +4920,39 @@ PROMISE(
 	memcpy(table, entries, sizeof(entries));
 }
 
+/* Several groups of codes can take the place of one, as the colors do in
+ * try_direct(). The result is how many the file has then. */
+static int
+try_groups(const uint32_t *uses, const uint8_t *symbols, const Item *items, size_t count, const Segment *list, size_t segments, Tile *tiles, int n, int across,
+	Bits head, size_t front, size_t start, Front *f, IndexGroups *g, Buffer *out)
+{
+	const int groups = group_indices(g, uses, items, count, list, segments, tiles, n);
+	if (groups == 1 || !buffer_reserve(out, f->size + front + GROUPS_HEAD(n)))
+		return 1;
+	uint8_t *const to = out->data + start + f->size;
+	memcpy(to, out->data + start, front);
+	Bits b = { to + front, head.bits, head.used };
+	put(&b, 1 | (TILE_BITS - 2) << 1, 4);
+	spill(&b);
+	write_group_image(&b, tiles, n, across);
+	spill(&b);
+	size_t bits = 0;
+	for (int k = 0; k < groups; k++) {
+		bits += write_index_codes(&b, g->uses[k], g->uses[k] + GREENS, symbols, g->table[k]);
+		/* These are the same for all. */
+		const size_t raw = fill_raw(uses, g->table[k]);
+		bits += k ? 0 : raw;
+	}
+	const size_t size = b.out - to;
+	/* What the one group has of its own is already in the file, so `rest` begins behind it. */
+	if (8 * size + b.used + bits >= 8 * f->size + f->rest.used + f->bits)
+		return 1;
+	memmove(out->data + start, to, size);
+	b.out = out->data + start + size;
+	*f = (Front) { size, bits, b };
+	return groups;
+}
+
 /* Is the careful search worth its time for these indices? In a pattern the quick
  * way finds the same copies, but the careful one comes back to each of its
  * pixels. And where there surely are too many new pixels, even counting them
@@ -4694,24 +4990,40 @@ PROMISE(
 		return 413;
 	compare_pixels(v->tokens, n, w, v->above);
 	compare_pixels(v->tokens, n, 1, v->left);
-	/* There is no cache, and the tokens of all tiles have the same codes. */
-	Segment none[1];
-	start_drawing(d, 1, 32 - CACHE_BITS, 1, w);
-	one_group(d, n);
-	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, none, n, w, 0, careful, &items) || !buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD))
+	/* There is no cache. The tiles of a tiny picture and of a very large one have the same codes. */
+	const int rows = n / w, across = (w + TILE - 1) / TILE, all_tiles = across * ((rows + TILE - 1) / TILE), several = all_tiles >= SEVERAL_TILES && all_tiles <= INDEX_TILES;
+	const uint32_t room = several ? (uint32_t) rows * across + 2 : 1;
+	Segment *const list = malloc(sizeof(Segment) * room);
+	Tile *const tiles = several ? malloc(sizeof(Tile) * all_tiles) : NULL;
+	IndexGroups *const g = several ? malloc(sizeof(IndexGroups)) : NULL;
+	int groups = 1;
+	if (!list)
+		goto end;
+	start_drawing(d, 1, 32 - CACHE_BITS, room, w);
+	if (!tiles || !g)
+		one_group(d, n);
+	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, w, 0, careful, &items) || !buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD))
 		goto end;
 	Bits b = { out->data + begun, head.bits, head.used };
-	Front f = { .bits = write_index_codes(&b, d->t.uses, symbols, d->table) };
+	put(&b, 0, 1);             /* no groups of codes */
+	Front f = { .bits = write_index_codes(&b, d->t.uses, d->t.uses + FARS, symbols, d->table) + fill_raw(d->t.uses, d->table) };
 	f.rest = b;
 	f.size = b.out - (out->data + start);
+	const Item *const from = (const Item *) items.data;
+	const size_t count = items.size / sizeof(Item);
+	if (tiles && g && !d->place.lost)
+		groups = try_groups(d->t.uses, symbols, from, count, list, d->place.count, tiles, all_tiles, across, head, front, start, &f, g, out);
 	/* Where a table doesn't fit, another way to write the picture can be better than its colors. */
 	status = 415;
 	if (f.bits > 8 * most || f.size + (b.used + f.bits + 7) / 8 > most)
 		goto end;
-	if (h) {
+	const size_t table_size = f.size, table_bits = f.bits;
+	if (h && buffer_reserve(out, front + f.size + 2 * DIRECT_HEAD)) {
 		try_direct(v, d->t.uses, w, h, 0, start, &f, d->table, out);
 		try_direct(v, d->t.uses, w, h, 1, start, &f, d->table, out);
 	}
+	if (f.size != table_size || f.bits != table_bits)
+		groups = 1;
 	const size_t size = f.size, bits = f.bits;
 	b = f.rest;
 	status = 413;
@@ -4719,7 +5031,8 @@ PROMISE(
 		goto end;
 	uint8_t *const to = out->data + start + size;
 	Top t = { to, b.used ? b.bits << (64 - b.used) : 0, b.used };
-	if (!write_items(&t, out->room - start - size, d->table, (const Item *) items.data, items.size / sizeof(Item)))
+	if (!(groups == 1 ? write_items(&t, out->room - start - size, d->table, from, count) :
+		write_segments(&t, out->room - start - size, g->table, from, count, list, d->place.count, tiles, all_tiles)))
 		goto end;
 	const size_t complete = t.out - to;
 	to[complete] &= (1 << t.used) - 1;
@@ -4731,6 +5044,9 @@ PROMISE(
 	status = 0;
 end:
 	free(items.data);
+	free(g);
+	free(tiles);
+	free(list);
 	free(d);
 	return status;
 }
