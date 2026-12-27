@@ -92,6 +92,33 @@ export function film({ some, one }, side, opaque, few) {
     return { w, h, frames, plays: some(4), shared: false, orientation: 1 };
 }
 
+// Noise in which a square in a corner changes, and a few pixels at the edges and corners of the canvas or of the last change. Code that
+// leaves out what stays the same can forget these, and noise takes so many bytes that most frames have losses. Some frames begin with
+// the picture before the last one, for code that compares with a wrong one.
+export function edges({ some, one }, few) {
+    const w = 36 + some(28), h = 36 + some(28), clear = few || some(3) ? 0 : some(12), color = () => few ? 80 + 6 * some(6) : 80 + some(90), noise = () => [color(), color(), color(), 255], frames = [];
+    let last = { x: some(w), y: some(h), a: 8, b: 8 };
+    for (let k = 0; k < 4; k++) {
+        const data = k ? Buffer.from(frames[k > 1 && some(2) ? k - 2 : k - 1].pixels) : Buffer.concat(many(w * h, i => Buffer.from(i % w < clear ? [0, 0, 0, 0] : noise())));
+        const fill = ({ x, y, a, b }, pixel) => { for (let j = y; j < y + b; j++) for (let i = x; i < x + a; i++) data.set(pixel(), 4 * (j * w + i)); };
+        const put = (x, y, a, b) => ({ x: Math.max(0, Math.min(x, w - 1)), y: Math.max(0, Math.min(y, h - 1)), a, b });
+        const inside = r => ({ ...r, a: Math.min(r.a, w - r.x), b: Math.min(r.b, h - r.y) });
+        if (k) {
+            const spots = many(1 + some(3), () => inside(put(one([0, 1, w - 1, w - 1, w - 2, last.x - 1, last.x, last.x + last.a - 1, last.x + last.a]),
+                one([0, 1, h - 1, h - 1, h - 2, last.y - 1, last.y, last.y + last.b - 1, last.y + last.b]), one([1, 1, 2, 3, w]), one([1, 1, 2, 3, h]))));
+            const square = inside(put(one([0, w - 24]), one([0, h - 24]), 8 + some(20), 8 + some(20)));
+            fill(square, noise);
+            for (const spot of spots) {
+                const pixel = !few && !some(6) ? [0, 0, 0, 0] : k % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255];
+                fill(spot, () => pixel);
+            }
+            last = one([square, ...spots]);
+        }
+        frames.push({ x: 0, y: 0, w, h, pixels: data, delay: 1, unit: 10, gone: 0, blend: 0 });
+    }
+    return { w, h, frames, plays: 0, shared: false, orientation: 1 };
+}
+
 // A profile for RGB without any tags
 function profile({ some }) {
     const data = Buffer.alloc(132 + 4 * some(30));

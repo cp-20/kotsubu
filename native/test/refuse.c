@@ -8,6 +8,7 @@
 #include <emscripten/emscripten.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int count, refused, optional, was_optional;
 
@@ -58,10 +59,17 @@ refuses(void)
 	return 1;
 }
 
+/* A new block has whatever was there before, which is often right by chance. With this, it never is. */
+static void *
+filled(void *block, size_t size)
+{
+	return block ? memset(block, 0x5a, size) : NULL;
+}
+
 void *
 refusing_malloc(size_t size)
 {
-	return refuses() ? NULL : malloc(size);
+	return refuses() ? NULL : filled(malloc(size), size);
 }
 
 void *
@@ -79,5 +87,5 @@ refusing_realloc(void *block, size_t size)
 void *
 refusing_aligned_alloc(size_t sides, size_t size)
 {
-	return refuses() ? NULL : aligned_alloc(sides, size);
+	return refuses() ? NULL : filled(aligned_alloc(sides, size), size);
 }

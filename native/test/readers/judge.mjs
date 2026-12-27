@@ -33,7 +33,7 @@ import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { instantiate } from "../../../dist/engine/instance.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import { gifOf, padded } from "../../../test/screens.mjs";
-import { bmpFile, chance, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
+import { bmpFile, chance, edges, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
@@ -303,6 +303,13 @@ function* tiny(random) {
         for (const kind of ["png", "gif"]) yield { ...one, kind, m: quiet(random, width, height, by), options };
     }
 }
+// Small changes at the edges, from pixels of a PNG or WebP file and from planes of a GIF file
+function* corners(random) {
+    for (let i = 0; i < 40; i++) {
+        const kind = ["png", "webp", "png", "gif"][i % 4];
+        yield { kind, m: edges(random, kind === "gif"), options: { format: "webp", quality: [80, 60, 89, 95, 100][i % 5] }, careful: i % 3 === 2 || i % 10 === 4, own: 100 };
+    }
+}
 async function complete({ kind, m, options, careful, own }) {
     const input = await files[kind](m, own), way = careful ? carefully : convert;
     return { input, size: [m.w, m.h], turned: m.orientation > 4, options, convert: way, result: await way(input, options) };
@@ -402,13 +409,13 @@ for (const [name, w, n, held, quality, at, way = {}] of visible) {
     const job = await small(16, 4, 2, (x, y, k) => { const by = x & 4 ? -k : k; return [128 - by, 128 + by * (x < 8 ? 4 : 3), 128, 255]; }, 80);
     checks.push({ name: write(job, job.result, await between(job, job.result)), text: "a change that is only left out in one half" });
 }
-const smallest = [...tiny(chance(seed))];
-for (let i = -smallest.length; i < count; i++) {
-    const job = i < 0 ? smallest.at(i) : describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${job.careful ? "carefully, " : ""}${JSON.stringify(job.options)}`;
+const first = [...tiny(chance(seed)), ...corners(chance(seed))];
+for (let i = -first.length; i < count; i++) {
+    const job = i < 0 ? first.at(i) : describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${job.careful ? "carefully, " : ""}${JSON.stringify(job.options)}`;
     const ways = await between(done, result);
     checks.push({ name: write(done, result, ways), text });
     if (!job.careful && !await agree(job, done, result)) found.push(`${checks.at(-1).name.slice(folder.length)} (${text}): metadata() or optimize() don't agree`);
-    // In so few pixels, a mistake can have no effect.
+    // In so few pixels, and in changes at the edges, a mistake can have no effect.
     if (i < 0) continue;
     const [mistake, [claim, change]] = one(Object.entries(mistakes)), other = change(job, result);
     if (!other) continue;
@@ -452,5 +459,5 @@ await Promise.all(Array.from({ length: Math.max(1, Number(process.env.CPUS) || a
     }
 }));
 for (const line of found.slice(0, 40)) console.log(line);
-console.log(`${smallest.length + count} results, ${right} of them are right. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
+console.log(`${first.length + count} results, ${right} of them are right. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
 process.exitCode = found.length ? 1 : 0;
