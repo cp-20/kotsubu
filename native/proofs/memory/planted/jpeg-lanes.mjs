@@ -1,5 +1,5 @@
 // Mistakes in the tables and loops that read several places of a JPEG scan at once, see ../planted.mjs
-const steps = "jpeg-steps.h", few = "jpeg-coefficients.h", lanes = "jpeg-lanes.h";
+const steps = "jpeg-steps.h", few = "jpeg-coefficients.h", lanes = "jpeg-lanes.h", reader = "jpeg-reader.c";
 export default [
     ["a value of the JPEG lanes is one place too far", steps, "copy_steps", "(i) + passed : -1)\n", "(i) + passed + 1 : -1)\n"],
     ["a lookup passes one coefficient too many", steps, "copy_steps", "passed_by(e, wide) + passed > MOST_PASSED ||", "passed_by(e, wide) + passed > MOST_PASSED + 1 ||"],
@@ -33,4 +33,11 @@ export default [
     ["the lanes forget all markers at the end of the scan", lanes, "end_data", "\tlanes.over = 1;\n}", "\tlanes.over = 1;\n\tlanes.marks = 0;\n}"],
     ["the marker at the end of the scan counts as read", lanes, "lanes_fetch", "\t\t\tpos = next;\n\t\t\tbreak;", "\t\t\tpos = next + 1;\n\t\t\tbreak;"],
     ["a marker is found, but not listed", lanes, "list_mark", "lanes.mark[lanes.marks++] = filled;", "if (lanes.marks)\n\t\tlanes.mark[lanes.marks++] = filled;"],
+    ["only the first part of a scan gets tables", reader, "part_tables", "if (i && p[-1].slot == p->slot)", "if (i)"],
+    ["a part reads with the codes of another one", reader, "part_tables", "\tlanes.ac[i] = p->ac;\n", "\tlanes.ac[i] = s->part[0].ac;\n"],
+    ["the second slot is filled with the tables of the first one's place", reader, "slot_steps", "ENTRIES(slot * 4 * TABLE)", "ENTRIES(0)"],
+    ["the changes are written over the tables", reader, "slot_changes", "(lane_steps + 8 * TABLE) + slot * TABLE", "(lane_steps + 7 * TABLE) + slot * TABLE"],
+    ["the single codes of both slots are in the same table", reader, "slot_singles", "single_codes(lane_single[slot],", "single_codes(lane_single[0],"],
+    ["each second block belongs to another part", lanes, "lanes_ready", "lane_part[n] = n % lanes.parts;", "lane_part[n] = (n ^ 1) % lanes.parts;"],
+    ["a round in the middle of a block has all coefficients left again", lanes, "lanes_ready", "from_low(kind ? PLAIN : PLAIN | LEFT_MASK)", "from_low(PLAIN | LEFT_MASK)"],
 ];

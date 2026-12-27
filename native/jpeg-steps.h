@@ -825,8 +825,8 @@ PROMISE(FOR_STEPS(sizeof(*t) * 16 * TABLE) TABLES_RIGHT(any, gives, t, dc, ac, 1
 STEP void
 first_changes(int16_t *t, const Codes *codes)
 PROMISE(
-	needs(object(t, sizeof(*t) * TABLE) && object(codes, sizeof(*codes)))
-	writes(bytes(t, sizeof(*t) * TABLE))
+	needs(object(t, sizeof(*t) * TABLE) && object(codes, sizeof(*codes)) && ONE_SAID)
+	writes(bytes(t, UNSEEN_SIZE(sizeof(*t) * TABLE)))
 	gives(CHANGE_RIGHT(any, t, codes))
 )
 {

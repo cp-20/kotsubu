@@ -181,7 +181,7 @@ static uint8_t lane_bytes[DATA_ROOM + 16] __attribute__((aligned(16)));
 /* All variables above, and what only the promises know */
 #define LANE_STATICS whole(&lanes), whole(lane_piece), whole(lane_x), whole(lane_before), whole(lane_was), whole(lane_least), whole(lane_to), \
 	whole(lane_room), whole(lane_clean), whole(lane_log), pointer(lane_lists), pointer(lane_slots), pointer(lane_steps), pointer(lane_codes), \
-	whole(lane_tables), whole(lane_masks), whole(lane_part), whole(lane_single), whole(lane_bytes), LANE_SEEN, SAID_ROUNDS, said_lane
+	whole(lane_tables), whole(lane_masks), whole(lane_part), whole(lane_single), whole(lane_bytes), LANE_SEEN, SAID_ROUNDS, SAID_TABLES, said_lane
 
 /* Where a lane is that reads one code after the other: its next bits, as many as there were from the bit `loaded` on, the
  * number of the first of them, and how many coefficients of the block are left */
@@ -203,6 +203,13 @@ typedef struct {
 #define SAYS_NOBODY() ((void) 0)
 #define SAYS_NOT_HERE() ((void) 0)
 #define SAYS_ROUND(...) ((void) 0)
+#define SAYS_UNSURE() ((void) 0)
+#define SAYS_BUILT(...) ((void) 0)
+#define SAYS_SINGLED(...) ((void) 0)
+#define KNOW_SLOT(...) ((void) 0)
+#define SAYS_UNBUILT(...) ((void) 0)
+#define SAYS_ONES(...) ((void) 0)
+#define SAYS_TABLES(...) ((void) 0)
 #endif
 
 /* A loop over the lanes. It's as fast as without one. */
@@ -2154,20 +2161,32 @@ PROMISE(
 	return all;
 }
 
-/* Prepare the tables for the parts of an MCU, whose codes and steps are given. */
+/* Prepare the tables for the parts of an MCU, whose codes and steps are given. Proof: open-steps */
 static void
 lanes_ready(void)
 PROMISE(
 	needs(lanes.parts >= 1 && lanes.parts <= MCU_BLOCKS && LANE_STEPS)
-	writes(whole(lane_part), whole(lane_tables), whole(lane_masks))
+	writes(whole(lane_part), whole(lane_tables), whole(lane_masks) ALSO(tables_say) ALSO(codes_say) ALSO(ready_say))
+	gives(BLOCKS_READY(LANES_WIDE))
 )
 {
 	for (int n = 0; n < 64; n++)
-	COUNTS(n, 64, whole(lane_part), whole(lane_tables), whole(lane_masks))
+	LOOP(
+		writes(n, whole(lane_part), whole(lane_tables), whole(lane_masks))
+		keeps(n >= 0 && n <= 64)
+		keeps(any_in_list < 0 || any_in_list >= n || lane_part[any_in_list] == any_in_list % lanes.parts)
+		keeps((any_mask & 63) >= n || MASK_RIGHT(any_mask, LANES_WIDE))
+		lessens(64 - n)
+	)
 	{
 		const int part = lane_part[n] = n % lanes.parts;
 		for (int kind = 0; kind < 4; kind++)
-		COUNTS(kind, 4, whole(lane_tables), whole(lane_masks))
+		LOOP(
+			writes(kind, whole(lane_tables), whole(lane_masks))
+			keeps(kind >= 0 && kind <= 4)
+			keeps((any_mask & 63) > n || ((any_mask & 63) == n && any_mask >> 6 >= kind) || MASK_RIGHT(any_mask, LANES_WIDE))
+			lessens(4 - kind)
+		)
 		{
 			lane_tables[kind * 64 + n] = (LaneTables) { (uint32_t) (uintptr_t) steps_of(part, kind), (uint32_t) (uintptr_t) steps_of(part, 1) };
 			lane_masks[kind * 64 + n] = lane_shifts() | from_low(kind ? PLAIN : PLAIN | LEFT_MASK);

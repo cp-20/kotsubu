@@ -2209,44 +2209,151 @@ lanes_help(const Scan *s, const Image *img, size_t size)
 		(!s->interval || (uint32_t) s->interval * (uint32_t) s->parts >= (uint32_t) lane_limits.interval);
 }
 
-/* Fill the tables of the lanes. */
+/* In promises: what filling the tables of the lanes needs and writes */
+#define FOR_TABLES(s) \
+	SCAN(s) \
+	needs(lanes.parts == (s)->parts && LANE_LISTS && LANE_STEPS && LANE_CODES && (lanes.values || (lanes.room == MOST_NUMBERS && object(lane_few, 2 * sizeof(Few))))) \
+	needs(ONE_LANES_WIDTH && (!said_sure || (PARTS_SHARE(s) && SLOT_CODES)))
+#define TABLES_FILLED bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)), whole(lane_single), whole(lane_lists), LANE_SEEN, whole(lane_steps), \
+	whole(said_built), whole(said_singled), whole(said_ones) ALSO(tables_say) ALSO(codes_say) ALSO(slots_say) ALSO(singled_say) ALSO(ready_say)
+/* Those of the first n parts are there. */
+#define TABLES_THERE(s, n) (!said_sure || (PARTS_LISTED(n) && PARTS_THERE(s, n) && SLOTS_BUILT(LANES_WIDE)))
+
+/* Fill the tables of a slot for blocks of 2 x 2 coefficients. Its codes have these numbers. */
+INLINE void
+slot_few(int slot, int first, int others)
+PROMISE(
+	needs(LANE_LISTS && LANE_CODES && lanes.room == MOST_NUMBERS && object(lane_few, 2 * sizeof(Few)))
+	needs(slot >= 0 && slot < 2 && first >= 0 && first < AC && others >= AC && others < MOST_CODES)
+	writes(whole(lane_few), whole(lane_lists), LANE_SEEN)
+)
+{
+	const Codes *const dc = &lane_codes[first], *const ac = &lane_codes[others];
+	Few *const few = &lane_few[slot];
+	SAYS_ONE();
+	few_steps(few->next, ac, lane_lists);
+	SAYS_ONE();
+	few_next_codes(few->code, ac);
+	few_first_bits(few->dc, dc);
+}
+
+/* In promises: a slot of the lanes, and the numbers of its codes. All tables that were there before stay right. */
+#define FOR_SLOT needs(LANE_STEPS && LANE_CODES && ONE_LANES_WIDTH && slot >= 0 && slot < 2 && ONE_SLOT(slot))
+#define FIRST_CODES(first) needs(first >= 0 && first < AC && (!said_sure || said_slot[slot].dc == first))
+#define OTHER_CODES(others) needs(others >= AC && others < MOST_CODES && (!said_sure || said_slot[slot].ac == others))
+
+/* What the lanes do with the next bits. Proof: any-tables; z3; separate; cases WIDE_TABLE SLOT_NUMBER */
+INLINE void
+slot_steps(int slot, int first, int others)
+PROMISE(
+	FOR_SLOT FIRST_CODES(first) OTHER_CODES(others)
+	needs(!said_sure || (SLOT_CODES && SLOTS_STEPPED(LANES_WIDE)))
+	writes(LANE_SEEN, whole(lane_steps), said_built[slot] ALSO(tables_say) ALSO(slots_say))
+	gives(said_built[slot] == 1 && (!said_sure || SLOTS_STEPPED(LANES_WIDE)))
+)
+{
+	KNOW_SLOT(slot);
+	const Codes *const dc = &lane_codes[first], *const ac = &lane_codes[others];
+	const int wide = !!lanes.values;
+	uint32_t *const steps = lane_steps + ENTRIES(slot * 4 * TABLE);
+	SAYS_ONE();
+	if (wide)
+		wide_steps(steps, dc, ac);
+	else
+		narrow_steps(steps, dc, ac);
+	SAYS_BUILT(slot);
+}
+
+/* The changes of first coefficients, which are behind the narrow tables. Proof: any-tables; z3; separate; cases SLOT_NUMBER */
+INLINE void
+slot_changes(int slot, int first)
+PROMISE(
+	FOR_SLOT FIRST_CODES(first)
+	needs(!lanes.values && (!said_sure || SLOTS_STEPPED(0)))
+	writes(whole(lane_steps), LANE_SEEN ALSO(tables_say) ALSO(slots_say))
+	gives(!said_sure || SLOTS_STEPPED(0))
+)
+{
+	KNOW_SLOT(slot);
+	SAYS_ONE();
+	first_changes((int16_t *) (lane_steps + 8 * TABLE) + slot * TABLE, &lane_codes[first]);
+}
+
+/* The codes that a lane reads alone. Proof: any-tables; z3; separate; cases SLOT_NUMBER */
+INLINE void
+slot_singles(int slot, int others)
+PROMISE(
+	FOR_SLOT OTHER_CODES(others)
+	needs(!said_sure || SLOTS_SINGLED)
+	writes(whole(lane_single), said_singled[slot] ALSO(codes_say) ALSO(singled_say))
+	gives(said_singled[slot] == 1 && (!said_sure || SLOTS_SINGLED))
+)
+{
+	KNOW_SLOT(slot);
+	single_codes(lane_single[slot], &lane_codes[others]);
+	SAYS_SINGLED(slot);
+}
+
+/* Fill the tables of a slot. Its codes have these numbers. Proof: closed-tables; separate; cases WIDE_TABLE */
+INLINE void
+slot_tables(int slot, int first, int others, int scale)
+PROMISE(
+	FOR_SLOT FIRST_CODES(first) OTHER_CODES(others)
+	needs(LANE_LISTS && (lanes.values || (lanes.room == MOST_NUMBERS && object(lane_few, 2 * sizeof(Few)))))
+	needs(!said_sure || (SLOT_CODES && SLOTS_BUILT(LANES_WIDE)))
+	writes(whole(lane_single), whole(lane_lists), LANE_SEEN, whole(lane_steps), said_built[slot], said_singled[slot] ALSO(tables_say) ALSO(codes_say) ALSO(slots_say) ALSO(singled_say);
+		!lanes.values: whole(lane_few))
+	gives(said_built[slot] == 1 && said_singled[slot] == 1 && (!said_sure || SLOTS_BUILT(LANES_WIDE)))
+)
+{
+	slot_steps(slot, first, others);
+	if (!lanes.values)
+		slot_changes(slot, first);
+	slot_singles(slot, others);
+	if (scale == 1 && !lanes.values)
+		slot_few(slot, first, others);
+}
+
+/* Fill the tables of the lanes for a part of an MCU. Parts with the same codes share them. Proof: closed-tables; separate; cases WIDE_TABLE */
+INLINE void
+part_tables(const Scan *s, int i, int scale)
+PROMISE(
+	FOR_TABLES(s)
+	needs(i >= 0 && i < s->parts && TABLES_THERE(s, i))
+	writes(TABLES_FILLED; !lanes.values: whole(lane_few))
+	gives(TABLES_THERE(s, i + 1))
+)
+{
+	const Part *const p = &s->part[i];
+	lanes.dc[i] = p->dc;
+	lanes.ac[i] = p->ac;
+	lanes.tables[i] = p->slot;
+	SAYS_ONES(i);
+	if (i && p[-1].slot == p->slot)
+		return;
+	slot_tables(p->slot & 1, p->dc, p->ac, scale);
+}
+
+/* Fill the tables of the lanes. Proof: closed-tables; separate; cases WIDE_TABLE */
 static void
 lanes_tables(const Scan *s, int scale)
 PROMISE(
-	SCAN(s)
-	needs(lanes.parts == s->parts && LANE_LISTS && LANE_STEPS && LANE_CODES && (lanes.values || (lanes.room == MOST_NUMBERS && object(lane_few, 2 * sizeof(Few)))))
-	writes(bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)))
-	writes(whole(lane_part), whole(lane_tables), whole(lane_masks), whole(lane_single), whole(lane_lists), LANE_SEEN, whole(lane_steps); !lanes.values: whole(lane_few))
+	FOR_TABLES(s)
+	writes(TABLES_FILLED, whole(lane_part), whole(lane_tables), whole(lane_masks); !lanes.values: whole(lane_few))
+	gives(!said_sure || (PARTS_THERE(s, s->parts) && SLOTS_BUILT(LANES_WIDE) && TABLES_KNOWN(LANES_WIDE) && CODES_KNOWN(LANES_WIDE)))
 )
 {
+	SAYS_UNBUILT(LANES_WIDE);
 	for (int i = 0; i < s->parts; i++)
-	COUNTS(i, s->parts, bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)),
-		whole(lane_single), whole(lane_lists), LANE_SEEN, whole(lane_steps); !lanes.values: whole(lane_few))
-	{
-		const Part *const p = &s->part[i];
-		const Codes *const dc = &lane_codes[p->dc], *const ac = &lane_codes[p->ac];
-		lanes.dc[i] = p->dc;
-		lanes.ac[i] = p->ac;
-		lanes.tables[i] = p->slot;
-		if (i && p[-1].slot == p->slot)
-			continue;
-		SAYS_ONE();
-		if (lanes.values)
-			wide_steps(steps_of(i, 0), dc, ac);
-		else {
-			narrow_steps(steps_of(i, 0), dc, ac);
-			first_changes(changes_of(i), dc);
-		}
-		single_codes(lane_single[p->slot & 1], ac);
-		if (scale == 1 && !lanes.values) {
-			Few *const few = &lane_few[p->slot & 1];
-			few_steps(few->next, ac, lane_lists);
-			SAYS_ONE();
-			few_next_codes(few->code, ac);
-			few_first_bits(few->dc, dc);
-		}
-	}
+	LOOP(
+		writes(i, TABLES_FILLED; !lanes.values: whole(lane_few))
+		keeps(i >= 0 && i <= s->parts)
+		keeps(TABLES_THERE(s, i))
+		lessens(s->parts - i)
+	)
+		part_tables(s, i, scale);
 	lanes_ready();
+	SAYS_TABLES(LANES_WIDE);
 }
 
 /* Where the blocks of a part are in n MCUs of a row, from the one at x on */
@@ -2534,7 +2641,7 @@ typedef struct {
 #define LANES_IN(r, i, p) ((r)->lane_memory[i] != NULL && (r)->lane_size[i] >= LANES_NEED(i) && \
 	within((r)->lane_memory[i], (uint8_t *) (p), (r)->lane_memory[i] + ((r)->lane_size[i] - LANES_NEED(i))))
 
-/* Prepare them for a scan that has just begun. Returns 0 if they have no memory. */
+/* Prepare them for a scan that has just begun. Returns 0 if they have no memory. Proof: closed-tables */
 static int
 lanes_begin(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
 PROMISE(
@@ -2552,6 +2659,7 @@ PROMISE(
 	lanes.last = last_index[scale];
 	lanes.parts = s->parts;
 	lane_codes = s->codes;
+	SAYS_UNSURE();
 	lanes_tables(s, scale);
 	lanes_start(s->pos, img->len, s->across * s->down * s->parts);
 	*a = (LanePlace) { .behind = !!s->interval };

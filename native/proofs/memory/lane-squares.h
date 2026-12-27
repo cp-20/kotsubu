@@ -993,3 +993,116 @@ PROMISE(writes(said_lane) gives(!LANE_FOLLOWED))
 #define SAYS_NOT_HERE() says_here(0)
 /* What the loops over rounds write, besides what is only written if there is such a lane */
 #define SAID_ROUNDS said_round, said_left, said_here, SAID_PLACE, said_word, said_look, whole(&said_old)
+
+/* ---- The tables of a scan ---- */
+
+/* Parts of an MCU with the same codes share a slot, which has their tables. The program knows which codes each slot is
+ * for, and whether its tables have been built. */
+anything(any_slot);
+anything(any_part);
+static struct { int dc, ac; } said_slot[2];
+static int said_built[2], said_singled[2];
+/* Whether all that is known about the scan, which has nothing to do with one of the numbers that can be any. Only then
+ * the lanes promise something about their tables. */
+static int said_sure;
+#define SAID_TABLES said_sure, whole(said_slot), whole(said_built), whole(said_singled), whole(said_ones) ALSO(tables_say) ALSO(codes_say) ALSO(slots_say) ALSO(singled_say) ALSO(ready_say)
+#define SLOT_DC(k) (&lane_codes[said_slot[(k) & 1].dc & (MOST_CODES - 1)])
+#define SLOT_AC(k) (&lane_codes[said_slot[(k) & 1].ac & (MOST_CODES - 1)])
+#define SLOT_STEPS(k, kind, wide) (lane_steps + ((((k) & 1) * 4 + (kind)) * TABLE << 2 * (wide)))
+#define SLOT_RIGHT(k, wide) (STARTS_RIGHT(any, SLOT_STEPS(k, 0, wide), SLOT_DC(k), SLOT_AC(k), wide) && OTHERS_RIGHT(any, SLOT_STEPS(k, 1, wide), SLOT_AC(k), wide) && \
+	RESTS_RIGHT(any, SLOT_STEPS(k, 2, wide), SLOT_AC(k), wide) && LATERS_RIGHT(any, SLOT_STEPS(k, 3, wide), SLOT_AC(k), wide))
+/* The codes of both slots are valid, and all tables that have been built are right. */
+#ifdef CLOSED_TABLES
+static _Bool slots_say, singled_say, valid_say, ready_say;
+#endif
+#define SLOT_CODES CLOSED(valid_say, whichever(any_slot, 2, CODES_READY(SLOT_DC(any_slot)) && CODES_READY(SLOT_AC(any_slot))))
+#define SLOTS_STEPPED(wide) CLOSED(slots_say, whichever(any_slot, 2, !said_built[any_slot & 1] || SLOT_RIGHT(any_slot, wide)))
+#define SLOTS_SINGLED CLOSED(singled_say, whichever(any_slot, 2, !said_singled[any_slot & 1] || SINGLE_RIGHT(lane_single[any_slot & 1], SLOT_AC(any_slot))))
+#define SLOTS_BUILT(wide) (SLOTS_STEPPED(wide) && SLOTS_SINGLED)
+/* Each part of the scan has the codes of its slot. */
+#define PART_SHARES(s, k) ((k) >= (s)->parts || ((s)->part[k].slot < 2 && said_slot[(s)->part[k].slot & 1].dc == (s)->part[k].dc && said_slot[(s)->part[k].slot & 1].ac == (s)->part[k].ac))
+#define PARTS_SHARE(s) (PART_SHARES(s, 0) && PART_SHARES(s, 1) && PART_SHARES(s, 2) && PART_SHARES(s, 3) && PART_SHARES(s, 4) && \
+	PART_SHARES(s, 5) && PART_SHARES(s, 6) && PART_SHARES(s, 7) && PART_SHARES(s, 8) && PART_SHARES(s, 9))
+/* The tables of the first n parts have been built. */
+#define PART_THERE(s, k, n) ((k) >= (n) || (said_built[(s)->part[k].slot & 1] && said_singled[(s)->part[k].slot & 1]))
+#define PARTS_THERE(s, n) (PART_THERE(s, 0, n) && PART_THERE(s, 1, n) && PART_THERE(s, 2, n) && PART_THERE(s, 3, n) && PART_THERE(s, 4, n) && \
+	PART_THERE(s, 5, n) && PART_THERE(s, 6, n) && PART_THERE(s, 7, n) && PART_THERE(s, 8, n) && PART_THERE(s, 9, n))
+/* The lanes know the codes and the slot of this part, and its tables have been built. */
+#define PART_LISTED(p) (lanes.tables[(p) & 15] < 2 && said_built[lanes.tables[(p) & 15] & 1] && said_singled[lanes.tables[(p) & 15] & 1] && lanes.dc[(p) & 15] == said_slot[lanes.tables[(p) & 15] & 1].dc && \
+	lanes.ac[(p) & 15] == said_slot[lanes.tables[(p) & 15] & 1].ac && lanes.dc[(p) & 15] < AC && lanes.ac[(p) & 15] >= AC && lanes.ac[(p) & 15] < MOST_CODES && said_ones[(p) & 15] == ONES_OF(PART_AC(p)))
+#define PARTS_LISTED(n) whichever(any_part, n, PART_LISTED(any_part))
+/* The blocks of an MCU follow each other, see lanes_ready(). */
+#define BLOCKS_LISTED whichever(any_in_list, 64, lane_part[any_in_list] == any_in_list % lanes.parts)
+#define BLOCKS_READY(wide) CLOSED(ready_say, BLOCKS_LISTED && MASK_RIGHT(any_mask, wide))
+
+/* Nothing is promised about the tables of this scan yet. */
+static void
+says_unsure(void)
+PROMISE(writes(said_sure) gives(!said_sure))
+{
+	said_sure = 0;
+}
+#define SAYS_UNSURE() says_unsure()
+/* Some proofs are easier for one slot at a time. */
+#ifdef SLOT_NUMBER
+#define ONE_SLOT(slot) ((slot) == SLOT_NUMBER)
+#define KNOW_SLOT(slot) ((slot) = SLOT_NUMBER)
+#else
+#define ONE_SLOT(slot) 1
+#define KNOW_SLOT(slot) ((void) 0)
+#endif
+/* These are the tables of a slot now. */
+static void
+says_built(int slot)
+PROMISE(needs(slot >= 0 && slot < 2) writes(said_built[slot] ALSO(slots_say)) gives(said_built[slot] == 1))
+{
+	said_built[slot] = 1;
+}
+static void
+says_singled(int slot)
+PROMISE(needs(slot >= 0 && slot < 2) writes(said_singled[slot] ALSO(singled_say)) gives(said_singled[slot] == 1))
+{
+	said_singled[slot] = 1;
+}
+#define SAYS_BUILT(slot) says_built(slot)
+#define SAYS_SINGLED(slot) says_singled(slot)
+/* Before the tables of a scan are built, no slot has any. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+static void
+says_unbuilt(int wide)
+PROMISE(
+	needs(LANE_CODES && ONE_WIDTH && (wide == 0 || wide == 1) && object(lane_steps, STEPS_BYTES(wide)))
+	writes(whole(said_built), whole(said_singled) ALSO(slots_say) ALSO(singled_say))
+	gives(!said_built[0] && !said_built[1] && !said_singled[0] && !said_singled[1] && SLOTS_BUILT(wide))
+)
+{
+	KNOW_WIDTH();
+	(void) wide;
+	said_built[0] = said_built[1] = said_singled[0] = said_singled[1] = 0;
+}
+/* How many ones the long codes of a part start with. Proof: any-tables */
+static void
+says_ones(int part)
+PROMISE(
+	needs(LANE_CODES && part >= 0 && part < 16)
+	writes(said_ones[part])
+	gives(said_ones[part] == ONES_OF(PART_AC(part)))
+)
+{
+	said_ones[part] = ONES_OF(PART_AC(part));
+}
+/* So the tables for each block are right. Proof: any-tables; choose; z3; separate; cases WIDE_TABLE */
+static void
+says_tables(int wide)
+PROMISE(
+	needs(ONE_WIDTH && (wide == 0 || wide == 1) && object(lane_steps, STEPS_BYTES(wide)) && LANE_CODES && lanes.parts >= 1 && lanes.parts <= MCU_BLOCKS)
+	needs(SLOT_CODES && SLOTS_BUILT(wide) && PARTS_LISTED(lanes.parts) && BLOCKS_READY(wide))
+	needs(choose(any_part, lane_part[any_in_list & 63]) && choose(any_slot, lanes.tables[lane_part[any_in_list & 63] & 15]))
+	writes()
+	gives(TABLES_KNOWN(wide) && CODES_KNOWN(wide))
+)
+{
+	(void) wide;
+}
+#define SAYS_UNBUILT(wide) says_unbuilt(wide)
+#define SAYS_ONES(part) says_ones(part)
+#define SAYS_TABLES(wide) if (said_sure) says_tables(wide)
