@@ -8,6 +8,7 @@ if [[ $part != programs && $part != compiled ]]; then
 fi
 if [[ -z $part || $part == programs ]]; then
     (cd native/proofs && lake build)
+    node native/proofs/memory/lean-compare.mjs
     node $planted --lean
 fi
 if [[ -z $part || $part == compiled ]]; then

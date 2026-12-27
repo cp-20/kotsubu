@@ -19,13 +19,13 @@ def filled (c : Nat → Nat) (most : Nat) : Nat → Nat
   | k + 1 => filled c most k + c (k + 1) * 2 ^ (most - (k + 1))
 
 /-- Another number at one place -/
-def put (c : Nat → Nat) (at' v : Nat) : Nat → Nat := fun j => if j = at' then v else c j
+def changed (c : Nat → Nat) (at' v : Nat) : Nat → Nat := fun j => if j = at' then v else c j
 
-theorem total_put {c : Nat → Nat} {j v k : Nat} (h : 1 ≤ j) : total (put c j v) k + (if j ≤ k then c j else 0) = total c k + (if j ≤ k then v else 0) := by
+theorem total_changed {c : Nat → Nat} {j v k : Nat} (h : 1 ≤ j) : total (changed c j v) k + (if j ≤ k then c j else 0) = total c k + (if j ≤ k then v else 0) := by
   induction k with
   | zero => simp [total, show ¬ j ≤ 0 by omega]
   | succ k ih =>
-    simp only [total, put] at ih ⊢
+    simp only [total, changed] at ih ⊢
     by_cases e : k + 1 = j
     · subst e
       simp only [show ¬ k + 1 ≤ k by omega, Nat.le_refl, ite_true, ite_false] at ih ⊢; omega
@@ -33,12 +33,12 @@ theorem total_put {c : Nat → Nat} {j v k : Nat} (h : 1 ≤ j) : total (put c j
       · simp only [e, l, show j ≤ k + 1 by omega, ite_true, ite_false] at ih ⊢; omega
       · simp only [e, l, show ¬ j ≤ k + 1 by omega, ite_false] at ih ⊢; omega
 
-theorem filled_put {c : Nat → Nat} {j v k most : Nat} (h : 1 ≤ j) :
-    filled (put c j v) most k + (if j ≤ k then c j * 2 ^ (most - j) else 0) = filled c most k + (if j ≤ k then v * 2 ^ (most - j) else 0) := by
+theorem filled_changed {c : Nat → Nat} {j v k most : Nat} (h : 1 ≤ j) :
+    filled (changed c j v) most k + (if j ≤ k then c j * 2 ^ (most - j) else 0) = filled c most k + (if j ≤ k then v * 2 ^ (most - j) else 0) := by
   induction k with
   | zero => simp [filled, show ¬ j ≤ 0 by omega]
   | succ k ih =>
-    simp only [filled, put] at ih ⊢
+    simp only [filled, changed] at ih ⊢
     by_cases e : k + 1 = j
     · subst e
       simp only [show ¬ k + 1 ≤ k by omega, Nat.le_refl, ite_true, ite_false] at ih ⊢; omega
@@ -88,31 +88,31 @@ structure Tree (inner : Nat → Nat) (most n : Nat) : Prop where
 /-- One code of the length i becomes a node, and one of the longest codes moves there. -/
 theorem shorten_one {c : Nat → Nat} {most n i : Nat} (hi : 1 ≤ i) (less : i < most) (some : 1 ≤ c i) (long : 1 ≤ c most)
     (sum : total c most = n) :
-    let a := put c most (c most - 1)
-    let b := put a i (a i - 1)
-    let d := put b (i + 1) (b (i + 1) + 2)
+    let a := changed c most (c most - 1)
+    let b := changed a i (a i - 1)
+    let d := changed b (i + 1) (b (i + 1) + 2)
     total d most = n ∧ filled d most most + 1 = filled c most most ∧ c most ≤ d most + 1 := by
   intro a b d
-  have ai : a i = c i := by simp [a, put, show ¬ i = most by omega]
-  have t1 := total_put (c := c) (j := most) (v := c most - 1) (k := most) (by omega)
-  have t2 := total_put (c := a) (j := i) (v := a i - 1) (k := most) hi
-  have t3 := total_put (c := b) (j := i + 1) (v := b (i + 1) + 2) (k := most) (by omega)
-  have f1 := filled_put (c := c) (j := most) (v := c most - 1) (k := most) (most := most) (by omega)
-  have f2 := filled_put (c := a) (j := i) (v := a i - 1) (k := most) (most := most) hi
-  have f3 := filled_put (c := b) (j := i + 1) (v := b (i + 1) + 2) (k := most) (most := most) (by omega)
+  have ai : a i = c i := by simp [a, changed, show ¬ i = most by omega]
+  have t1 := total_changed (c := c) (j := most) (v := c most - 1) (k := most) (by omega)
+  have t2 := total_changed (c := a) (j := i) (v := a i - 1) (k := most) hi
+  have t3 := total_changed (c := b) (j := i + 1) (v := b (i + 1) + 2) (k := most) (by omega)
+  have f1 := filled_changed (c := c) (j := most) (v := c most - 1) (k := most) (most := most) (by omega)
+  have f2 := filled_changed (c := a) (j := i) (v := a i - 1) (k := most) (most := most) hi
+  have f3 := filled_changed (c := b) (j := i + 1) (v := b (i + 1) + 2) (k := most) (most := most) (by omega)
   simp only [Nat.le_refl, show i ≤ most by omega, show i + 1 ≤ most by omega, ite_true] at t1 t2 t3 f1 f2 f3
   have w : 2 ^ (most - i) = 2 * 2 ^ (most - (i + 1)) := by
     rw [show most - i = (most - (i + 1)) + 1 by omega, Nat.pow_succ, Nat.mul_comm]
   obtain ⟨q, hq⟩ : ∃ q, c most = q + 1 := ⟨c most - 1, by omega⟩
   obtain ⟨r, hr⟩ : ∃ r, a i = r + 1 := ⟨a i - 1, by omega⟩
   refine ⟨?_, ?_, ?_⟩
-  · show total (put b (i + 1) (b (i + 1) + 2)) most = n
-    have : total b most = total (put a i (a i - 1)) most := rfl
-    have : total a most = total (put c most (c most - 1)) most := rfl
+  · show total (changed b (i + 1) (b (i + 1) + 2)) most = n
+    have : total b most = total (changed a i (a i - 1)) most := rfl
+    have : total a most = total (changed c most (c most - 1)) most := rfl
     omega
-  · show filled (put b (i + 1) (b (i + 1) + 2)) most most + 1 = _
-    have e1 : filled b most most = filled (put a i (a i - 1)) most most := rfl
-    have e2 : filled a most most = filled (put c most (c most - 1)) most most := rfl
+  · show filled (changed b (i + 1) (b (i + 1) + 2)) most most + 1 = _
+    have e1 : filled b most most = filled (changed a i (a i - 1)) most most := rfl
+    have e2 : filled a most most = filled (changed c most (c most - 1)) most most := rfl
     rw [hq, Nat.sub_self, Nat.pow_zero, Nat.mul_one, Nat.mul_one, Nat.add_sub_cancel] at f1
     rw [hr, Nat.add_sub_cancel, w, Nat.add_mul] at f2
     rw [Nat.add_mul] at f3
@@ -120,8 +120,8 @@ theorem shorten_one {c : Nat → Nat} {most n i : Nat} (hi : 1 ≤ i) (less : i 
     rw [hr, Nat.add_sub_cancel] at e1
     omega
   · by_cases e : most = i + 1
-    · subst e; simp [d, b, a, put]; omega
-    · simp [d, b, a, put, e, show ¬ most = i by omega]; omega
+    · subst e; simp [d, b, a, changed]; omega
+    · simp [d, b, a, changed, e, show ¬ most = i by omega]; omega
 
 namespace CountLeaves
 
@@ -174,19 +174,19 @@ theorem set_step {a s : State} {most n k fuel : Nat} (fine : Fine a most n) (h :
     · have := total_has (c := a.inner) (show 1 ≤ k by omega) (Nat.le_refl k); omega
   have hereIs : ((((2 * (s.inner (s.i - 1).toNat)) % 2 ^ 32) + (2 ^ 32 - (s.inner s.i.toNat))) % 2 ^ 32) = 2 * a.inner k - a.inner (k + 1) := by
     rw [i1, i2, inner]; omega
-  have e : (step1 fuel s).counts = put s.counts (k + 1) (2 * a.inner k - a.inner (k + 1)) := by
+  have e : (step1 fuel s).counts = changed s.counts (k + 1) (2 * a.inner k - a.inner (k + 1)) := by
     have h := hereIs
     rw [i2] at h
     funext j
-    simp only [step1, SetCodes.run, i2, h, put]
-  have t0 : total (step1 fuel s).counts k = total s.counts k := total_same fun j _ hj => by rw [e]; simp [put, show ¬ j = k + 1 by omega]
-  have f0 : filled (step1 fuel s).counts most k = filled s.counts most k := filled_same fun j _ hj => by rw [e]; simp [put, show ¬ j = k + 1 by omega]
-  have last : (step1 fuel s).counts (k + 1) = 2 * a.inner k - a.inner (k + 1) := by rw [e]; simp [put]
+    simp only [step1, SetCodes.run, i2, h, changed]
+  have t0 : total (step1 fuel s).counts k = total s.counts k := total_same fun j _ hj => by rw [e]; simp [changed, show ¬ j = k + 1 by omega]
+  have f0 : filled (step1 fuel s).counts most k = filled s.counts most k := filled_same fun j _ hj => by rw [e]; simp [changed, show ¬ j = k + 1 by omega]
+  have last : (step1 fuel s).counts (k + 1) = 2 * a.inner k - a.inner (k + 1) := by rw [e]; simp [changed]
   have sum' : total (step1 fuel s).counts (k + 1) + 2 * a.inner (k + 1) = total a.inner (k + 1) + 2 := by
     simp only [total, t0, last]; omega
   refine ⟨inner, limit, number, ?_, more, ?_, ?_, sum', ?_⟩
   · simp only [step1]; omega
-  · rw [e]; simpa [put] using zero
+  · rw [e]; simpa [changed] using zero
   · have : (step1 fuel s).left = (s.left + (2 ^ 32 - (2 * a.inner k - a.inner (k + 1)))) % 2 ^ 32 := by simp only [step1, hereIs]
     rw [this]
     simp only [total, t0, last] at sum' ⊢
@@ -261,8 +261,8 @@ theorem short_step {a s : State} {most n fuel : Nat} (limits : most = 7 ∨ most
   have big'' := total_has (c := s.counts) (show 1 ≤ i + 1 by omega) (show i + 1 ≤ most by omega)
   have one := shorten_one low high some (by omega) sum
   simp only at one
-  have counts : (step3 fuel s).counts = put (put (put s.counts most (s.counts most - 1)) i (put s.counts most (s.counts most - 1) i - 1)) (i + 1)
-      (put (put s.counts most (s.counts most - 1)) i (put s.counts most (s.counts most - 1) i - 1) (i + 1) + 2) := by
+  have counts : (step3 fuel s).counts = changed (changed (changed s.counts most (s.counts most - 1)) i (changed s.counts most (s.counts most - 1) i - 1)) (i + 1)
+      (changed (changed s.counts most (s.counts most - 1)) i (changed s.counts most (s.counts most - 1) i - 1) (i + 1) + 2) := by
     simp only [step3]
     rw [same, hi]
     have l : s.limit.toNat = most := by omega
@@ -271,7 +271,7 @@ theorem short_step {a s : State} {most n fuel : Nat} (limits : most = 7 ∨ most
     have m1 : ((-1 : Int) % 2 ^ 32).toNat = 2 ^ 32 - 1 := by decide
     have m2 : ((2 : Int) % 2 ^ 32).toNat = 2 := by decide
     funext j
-    simp only [AddCodes.run, l, i1, i2, m1, m2, put]
+    simp only [AddCodes.run, l, i1, i2, m1, m2, changed]
     by_cases e1 : j = i + 1
     · subst e1
       simp only [ite_true, show ¬ i + 1 = i by omega, ite_false]
@@ -288,7 +288,7 @@ theorem short_step {a s : State} {most n fuel : Nat} (limits : most = 7 ∨ most
     simp only [step3]; rw [same]; simp only; omega
   have lim : (step3 fuel s).limit = s.limit := by simp only [step3]; rw [same]
   refine ⟨⟨by rw [lim, limit], by rw [counts]; exact one.1, ?_, ?_, ?_, ?_⟩, ?_⟩
-  · rw [counts]; simp only [put, show ¬ 0 = i + 1 by omega, show ¬ 0 = i by omega, show ¬ 0 = most by omega, ite_false]; exact zero
+  · rw [counts]; simp only [changed, show ¬ 0 = i + 1 by omega, show ¬ 0 = i by omega, show ¬ 0 = most by omega, ite_false]; exact zero
   · rw [sp, counts]; omega
   · rw [sp]; omega
   · rw [sp, counts]; omega
@@ -323,22 +323,22 @@ theorem complete {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough 
   have ke : most = k + 1 := by omega
   have allK : total a.inner k + a.inner (k + 1) + 2 = n := by rw [ke] at all; exact all
   -- The longest one gets the rest.
-  have setLast : (SetCodes.run fuel { b.setCodes with counts := b.counts, length := b.limit, n := b.left }).counts = put b.counts most b.left := by
-    funext j; simp only [SetCodes.run, put, show b.limit.toNat = most by omega]
-  have s1 : total (put b.counts most b.left) most = n := by
-    have e : total (put b.counts most b.left) k = total b.counts k := total_same fun j _ hj => by simp [put, show ¬ j = most by omega]
+  have setLast : (SetCodes.run fuel { b.setCodes with counts := b.counts, length := b.limit, n := b.left }).counts = changed b.counts most b.left := by
+    funext j; simp only [SetCodes.run, changed, show b.limit.toNat = most by omega]
+  have s1 : total (changed b.counts most b.left) most = n := by
+    have e : total (changed b.counts most b.left) k = total b.counts k := total_same fun j _ hj => by simp [changed, show ¬ j = most by omega]
     rw [ke] at e ⊢
-    simp only [total, e]; simp only [put, ite_true]; omega
-  have f1 : filled (put b.counts most b.left) most most = 2 ^ most + a.inner most := by
-    have e : filled (put b.counts most b.left) most k = filled b.counts most k := filled_same fun j _ hj => by simp [put, show ¬ j = most by omega]
+    simp only [total, e]; simp only [changed, ite_true]; omega
+  have f1 : filled (changed b.counts most b.left) most most = 2 ^ most + a.inner most := by
+    have e : filled (changed b.counts most b.left) most k = filled b.counts most k := filled_same fun j _ hj => by simp [changed, show ¬ j = most by omega]
     have w : 2 ^ (most - k) = 2 := by rw [show most - k = 1 by omega]
     rw [w] at space
     rw [ke] at e space ⊢
-    simp only [filled, e, Nat.sub_self, Nat.pow_zero, Nat.mul_one]; simp only [put, ite_true]; omega
-  have z1 : put b.counts most b.left 0 = 0 := by simp only [put, show ¬ 0 = most by omega, ite_false]; exact zero
+    simp only [filled, e, Nat.sub_self, Nat.pow_zero, Nat.mul_one]; simp only [changed, ite_true]; omega
+  have z1 : changed b.counts most b.left 0 = 0 := by simp only [changed, show ¬ 0 = most by omega, ite_false]; exact zero
   -- Count how much place all of them take.
   have two := loop_keeps (more := more2) (step := step2 fuel)
-    (fun s => s.counts = put b.counts most b.left ∧ s.limit = most ∧ ∃ k : Nat, s.i = (k : Int) + 1 ∧ k ≤ most ∧ s.space = filled s.counts most k)
+    (fun s => s.counts = changed b.counts most b.left ∧ s.limit = most ∧ ∃ k : Nat, s.i = (k : Int) + 1 ∧ k ≤ most ∧ s.space = filled s.counts most k)
     (fun s => (s.limit + 1 - s.i).toNat) (by
       rintro s ⟨c, l, k, hi, hk, sp⟩ m
       simp only [more2, decide_eq_true_eq] at m
@@ -383,7 +383,7 @@ theorem complete {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough 
       exact ⟨this.1, by omega⟩) fuel c
     ⟨lc, by rw [cc]; exact s1, by rw [cc]; exact z1, sp, by rw [sp, cc]; omega, by
       rw [sp, cc, f1]
-      have : put b.counts k' b.left k' = b.left := by simp [put]
+      have : changed b.counts k' b.left k' = b.left := by simp [changed]
       rw [this]; rw [ke] at *; omega⟩ (by
       have := total_has (c := a.inner) (show 1 ≤ k' by omega) (Nat.le_refl k')
       rw [sp, cc, f1]; omega)

@@ -10,6 +10,9 @@ def loop {σ : Type} : Nat → (σ → Bool) → (σ → σ) → σ → σ
   | 0, _, _, s => s
   | n + 1, more, step, s => if more s then loop n more step (step s) else s
 
+/-- The value of a variable that has none yet. Nothing can be proven about it. -/
+opaque unknown {α : Type} [Inhabited α] (name : String) : α
+
 /-- What each step keeps is true at the end, and there is nothing more to do, if a number gets smaller each time. -/
 theorem loop_keeps {σ : Type} {more : σ → Bool} {step : σ → σ} (I : σ → Prop) (left : σ → Nat)
     (each : ∀ s, I s → more s = true → I (step s) ∧ left (step s) < left s) :

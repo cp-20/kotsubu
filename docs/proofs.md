@@ -435,6 +435,14 @@ the file. If a value had a bit above its length, it would change the next one.
   up to 1,304 symbols, each symbol gets a length, the numbers of codes are those of these
   lengths, and the code is complete. It takes as given that all uses together fit into 32
   bits. A picture has at most 2^26 pixels.
+- The lengths of a code are written as runs, up to the last symbol that is used. Lean proves
+  [`says`](../native/proofs/Spec/WriterRuns.lean): a reader that expands these runs gets
+  the length of each of these symbols. The bits of the runs are open.
+- The simplest way for lossless WebP, which never fails for its size, plans the size of its
+  file first. Lean proves [`exact`](../native/proofs/Spec/WriterPlain.lean): it writes exactly
+  as many bytes as planned, or memory runs out. It takes as given that the plan was made for
+  the same pixels, and what [output.h](../native/output.h) promises. This says nothing about
+  what the bytes mean.
 - For JPEG, adding a clean value works, and four at once are the same as one after the
   other. The values of the functions with SIMD are clean.
 - **Open:**

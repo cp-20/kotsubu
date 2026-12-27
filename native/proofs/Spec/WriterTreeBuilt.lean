@@ -299,8 +299,9 @@ theorem deeper {s : State} {parent : Nat → Nat} {most n k fuel : Nat} (limits 
     · rw [← q]; simp only [ite_true]; omega
     · simp only [q, Ne.symm q, ite_false]; omega
 
-/-- **For any uses, the numbers are those of a complete code with one codeword for each symbol.** -/
-theorem complete {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough : 2000 ≤ fuel) : Complete (run fuel a).counts most n := by
+theorem complete_from {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough : 2000 ≤ fuel) (leaves0 : a.leaves = unknown "count_lengths.leaves")
+    (nodes0 : a.nodes = unknown "count_lengths.nodes") (parent0 : a.parent = unknown "count_lengths.parent") (depth0 : a.depth = unknown "count_lengths.depth") :
+    Complete (run fuel a).counts most n := by
   obtain ⟨lim, num, limits, two, many, fits, rooms, inside, order, weight⟩ := fine
   -- The leaves are the uses in their order.
   have one := loop_keeps (more := more1) (step := step1 fuel)
@@ -320,7 +321,7 @@ theorem complete {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough 
       · subst q; simp only [ite_true]
       · simp only [q, ite_false]; exact h j (by omega)) fuel { a with inner := fun _ => 0, root := a.n - 2, i := 0 }
     ⟨0, rfl, by omega, rfl, fun j hj => by omega⟩ (by (try simp only); omega)
-  simp only [run]
+  simp only [run, ← leaves0, ← nodes0, ← parent0, ← depth0]
   generalize loop fuel more1 (step1 fuel) _ = b at one ⊢
   obtain ⟨⟨k, hi, hk, same, leaves⟩, stop⟩ := one
   have bn : b.n = a.n := by rw [same]
@@ -416,6 +417,11 @@ theorem complete {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough 
   subst hd
   subst hc
   exact done
+
+/-- **For any uses, the numbers are those of a complete code with one codeword for each symbol.** -/
+theorem complete {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough : 2000 ≤ fuel) : Complete (run fuel a).counts most n :=
+  complete_from (a := { a with leaves := unknown "count_lengths.leaves", nodes := unknown "count_lengths.nodes", parent := unknown "count_lengths.parent", depth := unknown "count_lengths.depth" })
+    ⟨fine.limit, fine.number, fine.limits, fine.two, fine.many, fine.fits, fine.rooms, fine.inside, fine.order, fine.weight⟩ enough rfl rfl rfl rfl
 
 end CountLengths
 

@@ -6,7 +6,8 @@ import Spec.WriterTreeBuilt
 at most 1304 symbols, each symbol gets a length from 1 to the limit, the numbers that it returns are exactly how many
 symbols have each length, and the lengths are those of a complete code.
 
-So no symbol gets lost, no matter how many there are, and no number is larger than their sum. -/
+So no symbol gets lost, no matter how many there are, and no number is larger than their sum. And the result is the number of
+bits for all uses, modulo 2 ^ 32. -/
 
 namespace Kotsubu.Spec.Writer.Followed
 
@@ -90,11 +91,13 @@ structure Fine (s : State) (most n : Nat) : Prop where
   fits : n ≤ 2 ^ most
   rooms : s.room = 32 ∨ s.room = 2048
   inside : (n : Int) ≤ s.room
-  small : ∀ i, s.uses i < 2 ^ 32
+  small : ∀ i < n, s.uses i < 2 ^ 32
   weight : sumTo s.uses n < 2 ^ 32 - 1
 
 /-- The first `done` symbols of the list have their lengths. Those longer than `length` are complete. -/
-structure Giving (s : State) (order counts : Nat → Nat) (most n length done : Nat) : Prop where
+structure Giving (s : State) (uses order counts : Nat → Nat) (most n length done : Nat) : Prop where
+  sUses : s.uses = uses
+  bits : s.bits = sumTo (fun p => uses (order p) * s.lengths (order p)) done % 2 ^ 32
   sOrder : s.order = order
   sCounts : s.counts = counts
   sNumber : s.n = n
@@ -108,7 +111,9 @@ structure Giving (s : State) (order counts : Nat → Nat) (most n length done : 
   short : ∀ x, 1 ≤ x → x ≤ length → tally (fun p => s.lengths (order p)) x done = 0
 
 /-- The same while symbols of this length get it -/
-structure Within (s : State) (order counts : Nat → Nat) (most n length done : Nat) : Prop where
+structure Within (s : State) (uses order counts : Nat → Nat) (most n length done : Nat) : Prop where
+  sUses : s.uses = uses
+  bits : s.bits = sumTo (fun p => uses (order p) * s.lengths (order p)) done % 2 ^ 32
   sOrder : s.order = order
   sCounts : s.counts = counts
   sNumber : s.n = n
@@ -120,16 +125,18 @@ structure Within (s : State) (order counts : Nat → Nat) (most n length done : 
   long : ∀ x, length < x → x ≤ most → tally (fun p => s.lengths (order p)) x done = counts x
   short : ∀ x, 1 ≤ x → x < length → tally (fun p => s.lengths (order p)) x done = 0
 
-/-- **Each symbol has a length, the numbers are those of the lengths, and they make a complete code.** -/
+/-- **Each symbol has a length, the numbers are those of the lengths, and they make a complete code.** The result is what all
+uses take with it. -/
 theorem made {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough : 2000 ≤ fuel) :
     (∀ v < n, 1 ≤ (run fuel a).lengths v ∧ (run fuel a).lengths v ≤ most) ∧
     (∀ x, 1 ≤ x → x ≤ most → tally (run fuel a).lengths x n = (run fuel a).counts x) ∧
-    Complete (run fuel a).counts most n := by
+    Complete (run fuel a).counts most n ∧
+    (run fuel a).result = sumTo (fun v => a.uses v * (run fuel a).lengths v) n % 2 ^ 32 := by
   obtain ⟨lim, num, limits, two, many, fits, rooms, inside, small, weight⟩ := fine
   have an : a.n.toNat = n := by omega
   simp only [run]
-  have has := SortUses.sorts (a := { a.sortUses with uses := a.uses, n := a.n, order := a.order, room := a.room })
-    ⟨rooms, by (try simp only); omega, by (try simp only); omega, by (try simp only); omega, small⟩ fuel enough
+  have has := SortUses.sorts (a := { a.sortUses with uses := a.uses, n := a.n, order := unknown "make_lengths.order", room := a.room })
+    ⟨rooms, by (try simp only); omega, by (try simp only); omega, by (try simp only); omega, by (try simp only); rw [an]; exact small⟩ fuel enough
   generalize SortUses.run fuel _ = b at has ⊢
   simp only [an] at has
   have complete := CountLengths.complete (a := { a.countLengths with order := b.order, n := a.n, uses := a.uses, room := a.room, limit := a.limit, counts := a.counts })
@@ -139,11 +146,11 @@ theorem made {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough : 20
     have := CountLeaves.total_small (f := c.counts) hk
     have := complete.sum; omega
   have loop1 := loop_keeps (more := more1) (step := step1 fuel)
-    (fun s => ∃ k : Nat, s.length = k ∧ k ≤ most ∧ Giving s b.order c.counts most n k (n - total c.counts k)) (fun s => s.length.toNat) (by
+    (fun s => ∃ k : Nat, s.length = k ∧ k ≤ most ∧ Giving s a.uses b.order c.counts most n k (n - total c.counts k)) (fun s => s.length.toNat) (by
       rintro s ⟨k, hk, km, g⟩ m
       simp only [more1, decide_eq_true_eq] at m
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
-      obtain ⟨so, sc, sn, sr, si, now, low, range, long, short⟩ := g
+      obtain ⟨su, sb, so, sc, sn, sr, si, now, low, range, long, short⟩ := g
       have t := bound (k + 1) km
       simp only [total] at t
       have stop : ((if (decide ((s.counts s.length.toNat) < (((s.n % 2 ^ 32).toNat + (2 ^ 32 - s.i)) % 2 ^ 32))) then ((s.i + (s.counts s.length.toNat)) % 2 ^ 32) else (s.n % 2 ^ 32).toNat) : Nat)
@@ -154,12 +161,12 @@ theorem made {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough : 20
         · simp only [q, decide_true, ite_true]; omega
         · simp only [q, decide_false, Bool.false_eq_true, ite_false]; omega
       have loop2 := loop_keeps (more := more2) (step := step2 fuel)
-        (fun t => t.«end» = n - total c.counts k ∧ t.length = s.length ∧ ∃ d : Nat, d ≤ c.counts (k + 1) ∧ Within t b.order c.counts most n (k + 1) (n - total c.counts (k + 1) + d) ∧
+        (fun t => t.«end» = n - total c.counts k ∧ t.length = s.length ∧ ∃ d : Nat, d ≤ c.counts (k + 1) ∧ Within t a.uses b.order c.counts most n (k + 1) (n - total c.counts (k + 1) + d) ∧
           tally (fun p => t.lengths (b.order p)) (k + 1) (n - total c.counts (k + 1) + d) = d) (fun t => t.«end» - t.i) (by
           rintro t ⟨te, tl, d, hd, g, here⟩ m
-          obtain ⟨so, sc, sn, sr, si, now, low, range, long, short⟩ := g
+          obtain ⟨su, sb, so, sc, sn, sr, si, now, low, range, long, short⟩ := g
           simp only [more2, decide_eq_true_eq] at m
-          simp only [total] at now low range long short here ⊢
+          simp only [total] at now low range long short here sb ⊢
           have o := has.2 (n - (total c.counts k + c.counts (k + 1)) + d) (by omega)
           have at' : ((Int.bmod (((((((t.order t.i) : Nat) : Int) % 2 ^ 32).toNat &&& ((t.room - 1) % 2 ^ 32).toNat) : Nat) : Int) (2 ^ 32)) % 2 ^ 32).toNat = b.order (n - (total c.counts k + c.counts (k + 1)) + d) := by
             have m := masked_int (x := b.order (n - (total c.counts k + c.counts (k + 1)) + d)) sr (by omega)
@@ -180,10 +187,17 @@ theorem made {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough : 20
           have same : ∀ x, tally (fun p => (step2 fuel t).lengths (b.order p)) x (n - (total c.counts k + c.counts (k + 1)) + d) =
               tally (fun p => t.lengths (b.order p)) x (n - (total c.counts k + c.counts (k + 1)) + d) := fun x => tally_same other
           have last : (step2 fuel t).lengths (b.order (n - (total c.counts k + c.counts (k + 1)) + d)) = k + 1 := by rw [new]; simp
+          have more' : (step2 fuel t).bits = sumTo (fun p => a.uses (b.order p) * (step2 fuel t).lengths (b.order p)) (n - (total c.counts k + c.counts (k + 1)) + d + 1) % 2 ^ 32 := by
+            have wide : (t.length % 2 ^ 32).toNat = k + 1 := by rcases limits with rfl | rfl <;> omega
+            have now' : (step2 fuel t).bits = (t.bits + (a.uses (b.order (n - (total c.counts k + c.counts (k + 1)) + d)) * (k + 1)) % 2 ^ 32) % 2 ^ 32 := by
+              simp only [step2, at', wide, su]
+            simp only [sumTo]
+            rw [now', sb, last, sumTo_same (f := fun p => a.uses (b.order p) * (step2 fuel t).lengths (b.order p)) (g := fun p => a.uses (b.order p) * t.lengths (b.order p)) fun p hp => by simp only [other p hp]]
+            exact (Nat.add_mod _ _ _).symm
           have up : (step2 fuel t).i = (t.i + 1) % 2 ^ 32 := rfl
           have stays : (step2 fuel t).«end» = t.«end» := rfl
           have next : n - (total c.counts k + c.counts (k + 1)) + (d + 1) = n - (total c.counts k + c.counts (k + 1)) + d + 1 := rfl
-          refine ⟨⟨te, tl, d + 1, by omega, ⟨so, sc, sn, sr, si, by rw [up]; omega, by omega, ?_, ?_, ?_⟩, ?_⟩, by rw [up, stays]; omega⟩
+          refine ⟨⟨te, tl, d + 1, by omega, ⟨su, by rw [next]; exact more', so, sc, sn, sr, si, by rw [up]; omega, by omega, ?_, ?_, ?_⟩, ?_⟩, by rw [up, stays]; omega⟩
           · intro p hp
             by_cases q : p = n - (total c.counts k + c.counts (k + 1)) + d
             · rw [q, last]; omega
@@ -194,34 +208,34 @@ theorem made {a : State} {most n fuel : Nat} (fine : Fine a most n) (enough : 20
             rw [next]; simp only [tally, same, last, show ¬ k + 1 = x by omega, ite_false, Nat.add_zero]; exact short x h1 h2
           · rw [next]; simp only [tally, same, last, ite_true]; omega) fuel
         { s with «end» := n - total c.counts k }
-        ⟨rfl, rfl, 0, Nat.zero_le _, ⟨so, sc, sn, sr, si, now, low, range, fun x h1 h2 => long x (by omega) h2, fun x h1 h2 => short x h1 (by omega)⟩, short (k + 1) (by omega) (by omega)⟩
+        ⟨rfl, rfl, 0, Nat.zero_le _, ⟨su, sb, so, sc, sn, sr, si, now, low, range, fun x h1 h2 => long x (by omega) h2, fun x h1 h2 => short x h1 (by omega)⟩, short (k + 1) (by omega) (by omega)⟩
         (by (try simp only); omega)
       simp only [step1, stop]
       generalize loop fuel more2 (step2 fuel) _ = t at loop2 ⊢
       obtain ⟨⟨te, tl, d, hd, g, here⟩, stopT⟩ := loop2
-      obtain ⟨so, sc, sn, sr, si, now', low', range', long', short'⟩ := g
+      obtain ⟨su, sb', so, sc, sn, sr, si, now', low', range', long', short'⟩ := g
       simp only [more2, decide_eq_false_iff_not] at stopT
-      simp only [total] at now' low' range' long' short' here
+      simp only [total] at now' low' range' long' short' here sb'
       have de : d = c.counts (k + 1) := by omega
       subst de
       have at' : n - (total c.counts k + c.counts (k + 1)) + c.counts (k + 1) = n - total c.counts k := by omega
-      rw [at'] at now' low' range' long' short' here
-      refine ⟨⟨k, by (try simp only); omega, by omega, ⟨so, sc, sn, sr, si, now', low', range', ?_, fun x h1 h2 => short' x h1 (by omega)⟩⟩, by (try simp only); omega⟩
+      rw [at'] at now' low' range' long' short' here sb'
+      refine ⟨⟨k, by (try simp only); omega, by omega, ⟨su, sb', so, sc, sn, sr, si, now', low', range', ?_, fun x h1 h2 => short' x h1 (by omega)⟩⟩, by (try simp only); omega⟩
       intro x h1 h2
       by_cases q : x = k + 1
       · rw [q]; exact here
       · exact long' x (by omega) h2) fuel
     { a with bits := 0, sortUses := b, order := b.order, countLengths := c, counts := c.counts, i := 0, length := a.limit }
-    ⟨most, lim, Nat.le_refl _, ⟨rfl, rfl, num, rooms, inside, by have := complete.sum; (try simp only); omega, by omega, fun p hp => by have := complete.sum; omega,
+    ⟨most, lim, Nat.le_refl _, ⟨rfl, by have := complete.sum; rw [show n - total c.counts most = 0 by omega]; rfl, rfl, rfl, num, rooms, inside, by have := complete.sum; (try simp only); omega, by omega, fun p hp => by have := complete.sum; omega,
       fun x h1 h2 => by omega, fun x h1 h2 => by have := complete.sum; rw [show n - total c.counts most = 0 by omega]; rfl⟩⟩ (by (try simp only); omega)
   generalize loop fuel more1 (step1 fuel) _ = d at loop1 ⊢
   obtain ⟨⟨k, hk, km, g⟩, stop⟩ := loop1
   simp only [more1, decide_eq_false_iff_not] at stop
   have ke : k = 0 := by omega
   subst ke
-  obtain ⟨-, sc, -, -, -, -, -, range, long, -⟩ := g
-  simp only [total, Nat.sub_zero] at range long
-  refine ⟨?_, ?_, by rw [sc]; exact complete⟩
+  obtain ⟨-, sb, -, sc, -, -, -, -, -, range, long, -⟩ := g
+  simp only [total, Nat.sub_zero] at range long sb
+  refine ⟨?_, ?_, by rw [sc]; exact complete, by (try simp only); rw [sb, sumTo_order (f := fun v => a.uses v * d.lengths v) has]⟩
   · intro v hv
     obtain ⟨p, hp, e⟩ := has.1 v hv
     have := range p hp

@@ -1,4 +1,4 @@
-import Spec.WriterLengthsFollowed
+import Spec.WriterFollowed
 
 /-! # The sort for the lengths of codes loses no symbol
 
@@ -118,7 +118,7 @@ structure Fine (s : State) : Prop where
   two : 2 ≤ s.n
   fits : s.n ≤ s.room
   most : s.n ≤ 1304
-  uses : ∀ i, s.uses i < 2 ^ 32
+  uses : ∀ i < s.n.toNat, s.uses i < 2 ^ 32
 
 /-- The first loop counts. -/
 structure Counted (a s : State) : Prop where
@@ -194,7 +194,7 @@ theorem all_places : ∀ {n : Nat} (f : Nat → Nat), (∀ j < n, f j < n) → (
 
 theorem has_of_given {a s : State} (fine : Fine a) (g : Given a s) (done : s.i = s.n) : Has s.order a.n.toNat := by
   obtain ⟨⟨u, n, r⟩, _, _, _, order⟩ := g
-  have small : ∀ j < s.n.toNat, (fun j => sizeOf (s.uses j)) j < 512 := fun j _ => sizeOf_small (u ▸ fine.uses j)
+  have small : ∀ j < s.n.toNat, (fun j => sizeOf (s.uses j)) j < 512 := fun j hj => sizeOf_small (u ▸ fine.uses j (by omega))
   have inside : ∀ j < s.n.toNat, slot (fun j => sizeOf (s.uses j)) s.n.toNat j < s.n.toNat := by
     intro j hj
     have a := slot_inside (z := fun j => sizeOf (s.uses j)) hj
@@ -282,7 +282,7 @@ theorem few {a : State} (fine : Fine a) (small : a.n ≤ 24) (fuel : Nat) (enoug
 theorem many {a : State} (fine : Fine a) (large : ¬ a.n ≤ 24) (fuel : Nat) (enough : 2000 ≤ fuel) : Has (run fuel a).order a.n.toNat := by
   have fine' := fine
   obtain ⟨rooms, two, fits, most, uses⟩ := fine
-  have small : ∀ i, sizeOf (a.uses i) < 512 := fun i => sizeOf_small (uses i)
+  have small : ∀ i < a.n.toNat, sizeOf (a.uses i) < 512 := fun i hi => sizeOf_small (uses i hi)
   simp only [run, large, decide_false, Bool.false_eq_true, ite_false]
   -- Count.
   have one := loop_keeps (Counted a) (fun s => (s.n - s.i).toNat) (more := more3) (step := step3 fuel) (by
@@ -291,7 +291,7 @@ theorem many {a : State} (fine : Fine a) (large : ¬ a.n ≤ 24) (fuel : Nat) (e
       simp only [more3, decide_eq_true_eq] at m
       simp only [step3]
       have up : (s.i + 1).toNat = s.i.toNat + 1 := by omega
-      have sz : sizeOf (s.uses s.i.toNat) < 512 := by rw [same.1]; exact small _
+      have sz : sizeOf (s.uses s.i.toNat) < 512 := by rw [same.1]; exact small _ (by have := same.2.1; omega)
       refine ⟨⟨same, by (try simp only); omega, by (try simp only); omega, ?_, ?_⟩, by (try simp only); omega⟩
       · intro x
         have b := tally_bound (fun j => sizeOf (s.uses j)) x s.i.toNat
