@@ -20,7 +20,8 @@ typedef struct {
 } Shrink;
 
 /* What the proofs have to know about it. Its buffers belong to it. */
-#define SHRINK(s) (object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && SHRINK_MARKS(s) && \
+#define SHRINK(s) (SHRINK_TABLES(s) && SHRINK_MARKS(s))
+#define SHRINK_TABLES(s) (object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && \
 	((s)->half ? (s)->rows == NULL && (s)->columns == NULL && (s)->sums == NULL : \
 		SHRINK_ROWS(s) && SHRINK_COLUMNS(s) && SHRINK_SUMS(s)))
 #define SHRINK_SIZES(s) ((s)->out_w >= 1 && (s)->out_w <= (s)->w && (s)->w <= MOST_SAMPLES && \
@@ -63,6 +64,17 @@ PROMISE(
 	frees(s != NULL: s, s->rows, s->columns, s->sums, s->marks)
 );
 
+/* In promises: outside of the rectangle, the new canvas is the same as the last one. Inside of it, the last one
+ * gets the new pixel, which has a mark if it's another one. */
+#if defined(CBMC) && defined(FOLLOWS_MARKS)
+#define CANVAS_KEEPS(canvas, w, h, r) (!PIXEL_IN(((Rect) { 0, 0, w, h })) || PIXEL_IN(r) || PIXEL_OF(canvas, w) == last_pixel)
+#define CHANGE_KNOWN(canvas, last, marks, w, h, r) (!PIXEL_IN(((Rect) { 0, 0, w, h })) || (PIXEL_OF(last, w) == PIXEL_OF(canvas, w) && \
+	(PIXEL_OF(canvas, w) == last_pixel || (PIXEL_IN(r) && PIXEL_MARKED(marks, w)))))
+#else
+#define CANVAS_KEEPS(canvas, w, h, r) 1
+#define CHANGE_KNOWN(canvas, last, marks, w, h, r) 1
+#endif
+
 /* Update canvas for the pixels of src which changed: only those with marks in
  * this rectangle. Returns the rectangle that is different now, which is empty
  * if there is no difference. s->marks has the marks in its rows. */
@@ -71,8 +83,10 @@ PROMISE(
 	needs(SHRINK(s) && SHRINK_SOURCE(s, src) && IN_CANVAS(changed, s->w, s->h))
 	needs(PRODUCT(s->h, MARK_WORDS(s->w)) <= 1 << 23 && object(marks, 2 * PRODUCT(s->h, MARK_WORDS(s->w))))
 	needs(PRODUCT(s->out_w, s->out_h) <= 1 << 26 && object(canvas, 4 * PRODUCT(s->out_w, s->out_h)))
-	writes(whole(canvas), whole(s->marks); IF_ANY(s->sums))
+	needs(PIXEL_IS_OLD(canvas, s->out_w, s->out_h))
+	writes(whole(canvas), whole(s->marks) MARK_VARIABLES; IF_ANY(s->sums))
 	gives(IN_CANVAS(returned, s->out_w, s->out_h))
+	gives(CHANGE_HAS_MARK(canvas, s->marks, s->out_w, s->out_h))
 );
 /* The same without marks for a source of the same size, with any alpha. Transparent pixels become zero. */
 Rect copy_update(const uint8_t *src, int w, Rect changed, uint8_t *canvas)
@@ -81,6 +95,17 @@ PROMISE(
 	needs(object(src, 4 * PRODUCT(changed.y + changed.h, w)) && object(canvas, 4 * PRODUCT(changed.y + changed.h, w)))
 	writes(whole(canvas))
 	gives(IN_CANVAS(returned, w, changed.y + changed.h))
+);
+/* Mark in the rows of this rectangle, which has all changes, what differs from the last canvas. Then that is the same
+ * as the new one. */
+void mark_changes(const uint8_t *canvas, int w, int h, Rect changed, uint8_t *last, uint16_t *marks)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && IN_CANVAS(changed, w, h) && PRODUCT(h, w) <= 1 << 26)
+	needs(object(canvas, 4 * PRODUCT(h, w)) && object(last, 4 * PRODUCT(h, w)))
+	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w))))
+	needs(PIXEL_IS_OLD(last, w, h) && CANVAS_KEEPS(canvas, w, h, changed))
+	writes(whole(last), whole(marks) MARK_VARIABLES)
+	gives(CHANGE_KNOWN(canvas, last, marks, w, h, changed))
 );
 /* Update what is on the screen from a canvas with h rows, which has changed only in this rectangle, and
  * mark in its rows what changed on the screen. A change that nobody sees with this step of waves is left out.
@@ -96,6 +121,6 @@ PROMISE(
 	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w))))
 	needs(missing(differs) || object(differs, 2 * PRODUCT(h, MARK_WORDS(w))))
 	needs(object(clear, sizeof(*clear)))
-	writes(whole(screen), whole(marks), *clear)
+	writes(whole(screen), whole(marks), *clear MARK_VARIABLES)
 	gives(IN_CANVAS(returned, w, h) && (*clear == 0 || *clear == 1))
 );

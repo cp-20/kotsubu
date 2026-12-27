@@ -82,6 +82,14 @@ PROMISE(
 	writes()
 );
 
+/* Go back to a place that output_end() returned, when there was already a piece, and to the size
+ * at that time. What was written since then is gone, with its pieces, and so are places behind this one. */
+void output_cut(Output *o, Place end, size_t size)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes(*o, heap)
+);
+
 /* For writers that do not know how much comes next: the room at the end, and
  * then how much of it was used. */
 uint8_t *output_space(Output *o, size_t least, size_t *room)

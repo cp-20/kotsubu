@@ -868,7 +868,7 @@ typedef struct {
 
 struct Movie {
 	int width, height, careful;  /* as in the Image */
-	/* For this format, only `png` and the output are used. It is there since the first frame. */
+	/* For this format, only `png`, the output, `screen` and `seen` are used. It is there since the first frame. */
 	int is_png, has_png;
 	PngMovie *png;
 	Settings config;
@@ -899,7 +899,8 @@ struct Movie {
 	int shows;
 	uint8_t *visible;
 	/* What is on the screen: the last pictures without changes that nobody sees, and marks for what a
-	 * frame changes there, see marks.h. Without this memory, a lossy frame has the exact picture. */
+	 * frame changes there, see marks.h. Without this memory, a lossy frame has the exact picture. For a PNG
+	 * file, this is the last canvas, if its source has no marks. */
 	int leaves;
 	uint32_t *screen;
 	uint16_t *seen;
@@ -1033,14 +1034,6 @@ PROMISE(
 }
 
 /* ---- Lossy frames which keep a part of the screen ---- */
-
-/* The marks of 16 pixels from column x on. Those behind the last column of the
- * picture are unknown. */
-INLINE unsigned
-marks_from(const uint16_t *row, int x)
-{
-	return (row[x >> 4] | (x & 15 ? (uint32_t) row[(x >> 4) + 1] << 16 : 0)) >> (x & 15) & 0xffff;
-}
 
 /* The alpha of 16 pixels of a frame that covers the last one: 255 for those that are opaque and
  * not in one of the four hidden squares. Returns the bits of the opaque ones. */
@@ -2889,11 +2882,48 @@ PROMISE(
 	check_movie(m);
 }
 
-/* Add a frame to an animated PNG file. */
-static int
-add_png(Movie *m, const Image *img, unsigned duration, Rect r)
+/* The marks of a frame for a PNG file, if the source has none. NULL if they are unknown. The last canvas
+ * is only there if there was memory for it when the first frame came. A careful attempt doesn't try, since
+ * the plans in proofs/Rules.lean have no room for it. */
+static const uint16_t *
+png_marks(Movie *m, const Image *img, Rect r)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && IN_CANVAS(r, img->width, img->height))
+	writes(whole(m), heap)
+	gives(returned == NULL || CANVAS_MARKS(returned, img->width, img->height))
+)
+{
+	const int w = img->width, h = img->height;
+	const uint16_t *marks = NULL;
+	open_movie(m);
+	const uint32_t size = picture_size(w, h), words = product(h, MARK_WORDS(w));
+	exchanged(w, h);
+	if (!m->has_png && !m->careful && w == m->width && h == m->height && !m->leaves) {
+		m->screen = malloc(size);
+		m->seen = m->screen ? malloc(2 * words + 2) : NULL;
+		if (m->seen) {
+			memcpy(m->screen, img->frame, size);
+			m->leaves = 1;
+		}
+		else {
+			free(m->screen);
+			m->screen = NULL;
+		}
+	}
+	else if (m->leaves && w == m->width && h == m->height) {
+		mark_changes(img->frame, w, h, r, (uint8_t *) m->screen, m->seen);
+		marks = m->seen;
+	}
+	check_movie(m);
+	return marks;
+}
+
+/* Add a frame to an animated PNG file. */
+static int
+add_png(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && IN_CANVAS(r, img->width, img->height))
+	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), heap)
 )
 {
@@ -2905,7 +2935,7 @@ PROMISE(
 		m->png = png_movie_new(&canvas);
 		m->has_png = m->png != NULL;
 	}
-	const int good = m->has_png && png_movie_add(m->png, &canvas, duration, r, &m->out);
+	const int good = m->has_png && png_movie_add(m->png, &canvas, duration, r, marks, &m->out);
 	/* Leave the memory for the next frame. */
 	if (good && m->careful)
 		png_movie_trim(m->png);
@@ -3030,7 +3060,7 @@ int
 movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks, Rect squares)
 {
 	if (m->is_png)
-		return add_png(m, img, duration, r);
+		return add_png(m, img, duration, r, marks ? marks : png_marks(m, img, r));
 	const int status = prepare_frame(m, img);
 	exchanged(img->width, img->height);
 	if (status || !m->leaves)

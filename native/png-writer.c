@@ -1,3 +1,8 @@
+#ifdef CBMC
+/* The column behind the pointers of store_changed() that the proofs follow */
+static int shown;
+#define PNG_VARIABLES , shown
+#endif
 #include "png-writer.h"
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +33,7 @@ typedef struct {
 	size_t stride;                 /* bytes from one row of pixels to the next */
 	Output *out;
 	size_t most;                   /* bytes in the file */
+	size_t enough;                 /* size_of() can stop if there are more bytes than this. 0: never */
 	Deflater *deflater;
 	Palette *palette;              /* only for pictures */
 	int kind, depth, unit;         /* bits in a channel or index, and bytes in a pixel */
@@ -778,6 +784,8 @@ PROMISE(
 	deflate_start(d, line, w->unit, crc, w->out);
 	if (limit)
 		deflate_measure(d, limit);
+	if (limit == SIZE_MAX && w->enough)
+		deflate_give_up(d, w->enough);
 	if (w->patient && (w->way == EACH_ROW || w->way == NO_FILTER || w->kind == PALETTE))
 		deflate_patiently(d);
 	w->filter = NONE;
@@ -918,7 +926,7 @@ PROMISE(
 	return rate < 4096 ? rate : 4096;
 }
 
-/* The bytes of the pixels, if they are written in this way */
+/* The bytes of the pixels, if they are written in this way. SIZE_MAX if there are more than `enough`. */
 static size_t
 size_of(Writer *w, enum Ways way)
 PROMISE(
@@ -1313,7 +1321,7 @@ enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
 /* and what is true between two calls. say is needs or gives. */
 #define MOVIE_STATE(say, m) \
 	say(SIDES(&(m)->canvas) && (m)->writer.stride == 4 * (size_t) (m)->canvas.w) \
-	say(((m)->frames == 0 || KIND(&(m)->writer)) && (m)->writer.kind != PALETTE) \
+	say((m)->frames == 0 || ((m)->writer.kind == RGBA && (m)->writer.depth == 8)) say((m)->writer.kind != PALETTE) \
 	say((m)->plan == NULL || object((m)->plan, PLAN)) \
 	say((m)->writer.deflater == NULL || object((m)->writer.deflater, sizeof(Deflater))) \
 	say((m)->writer.deflater == NULL || BUFFERS((m)->writer.deflater))
@@ -1392,9 +1400,10 @@ PROMISE(
 	return m->plan != NULL;
 }
 
-/* Where a frame is and how long it stays */
+/* Where a frame is and how long it stays. If it is only `over` the last one, that shows through its
+ * transparent pixels. */
 static int
-write_control(PngMovie *m, unsigned duration, Rect r)
+write_control(PngMovie *m, unsigned duration, Rect r, int over)
 PROMISE(
 	needs(object(m, sizeof(PngMovie)) && object(m->writer.out, sizeof(Output)))
 	writes(m->number, *m->writer.out, heap)
@@ -1406,9 +1415,9 @@ PROMISE(
 	LOOP(writes(unit) keeps(unit <= 1000) lessens(unit))
 		unit /= 10;
 	const unsigned time = ((uint64_t) duration * unit + 500) / 1000;
-	/* The last two bytes are zeros. The frame replaces all pixels of its rectangle,
-	 * also with transparent ones, and stays for the next one. */
-	uint8_t data[FRAME] = { [20] = time >> 8, time, unit >> 8, unit };
+	/* The frame stays for the next one. Usually it replaces all pixels of its rectangle, also with
+	 * transparent ones. */
+	uint8_t data[FRAME] = { [20] = time >> 8, time, unit >> 8, unit, 0, over };
 	put_big32(data, m->number++);
 	put_big32(data + 4, r.w);
 	put_big32(data + 8, r.h);
@@ -1417,26 +1426,11 @@ PROMISE(
 	return write_chunk(FCTL, data, FRAME, m->writer.out);
 }
 
+/* Begin with a frame, and with the chunk for its pixels. From now on, these are the picture of the writer. */
 static int
-add_frame(PngMovie *m, unsigned duration, Rect r)
-PROMISE(
-	needs(object(m, sizeof(PngMovie)) && MOVIE(m) && (m->frames == 0 || KIND(&m->writer)) && m->writer.kind != PALETTE)
-	needs(TARGET(&m->writer) && (m->plan == NULL || object(m->plan, PLAN)))
-	needs(PROFILE_OF(&m->writer.from) && m->writer.from.w == m->canvas.w)
-	needs(IN_CANVAS(r, m->canvas.w, m->canvas.h))
-	writes(m->writer.kind, m->writer.depth, m->writer.order, m->writer.unit, m->writer.row, m->writer.from, m->number, m->frames, pointer(m->plan), NEW_DATA(&m->writer))
-	gives(SAME_BUFFERS(m->writer.deflater) && (m->frames == 0 || KIND(&m->writer)) && m->writer.kind != PALETTE)
-	gives(before(m->frames) ? points(m->plan, before(m->plan)) : m->plan == NULL || object(m->plan, PLAN))
-)
+start_frame(PngMovie *m, unsigned duration, Rect r, int over, Chunk *c)
 {
 	Writer *const w = &m->writer;
-	/* The first frame is the whole canvas. One that changes nothing still needs a pixel. */
-	if (!m->frames)
-		r = (Rect) { 0, 0, m->canvas.w, m->canvas.h };
-	else if (rect_empty(r))
-		r = (Rect) { 0, 0, 1, 1 };
-	if ((!m->frames && !start_movie(m)) || !write_control(m, duration, r))
-		return 0;
 	/* The last row ends before the canvas does. */
 	const uint32_t rows = m->canvas.h, first = line_start(r.y, rows, w->stride);
 	inside(r.y, r.h - 1, rows, w->stride);
@@ -1446,17 +1440,40 @@ PROMISE(
 	w->from.w = r.w;
 	w->from.h = r.h;
 	measure_rows(w);
-	w->way = IN_GROUPS;
-	Chunk c;
-	if (!start_chunk(&c, m->frames ? FDAT : IDAT, w->out))
+	if (!write_control(m, duration, r, over) || !start_chunk(c, m->frames ? FDAT : IDAT, w->out))
 		return 0;
 	if (m->frames++) {
 		uint8_t number[4];
 		put_big32(number, m->number++);
 		if (!output_write(w->out, number, 4))
 			return 0;
-		c.crc = crc_of(c.crc, number, 4);
+		c->crc = crc_of(c->crc, number, 4);
 	}
+	return 1;
+}
+
+static int
+add_frame(PngMovie *m, unsigned duration, Rect r)
+PROMISE(
+	needs(object(m, sizeof(PngMovie)) && MOVIE(m) && (m->frames == 0 || (m->writer.kind == RGBA && m->writer.depth == 8)) && m->writer.kind != PALETTE)
+	needs(TARGET(&m->writer) && (m->plan == NULL || object(m->plan, PLAN)))
+	needs(PROFILE_OF(&m->writer.from) && m->writer.from.w == m->canvas.w)
+	needs(IN_CANVAS(r, m->canvas.w, m->canvas.h))
+	writes(m->writer.kind, m->writer.depth, m->writer.order, m->writer.unit, m->writer.row, m->writer.from, m->number, m->frames, pointer(m->plan), NEW_DATA(&m->writer))
+	gives(SAME_BUFFERS(m->writer.deflater) && (m->frames == 0 || (m->writer.kind == RGBA && m->writer.depth == 8)) && m->writer.kind != PALETTE)
+	gives(before(m->frames) ? points(m->plan, before(m->plan)) : m->plan == NULL || object(m->plan, PLAN))
+)
+{
+	Writer *const w = &m->writer;
+	/* The first frame is the whole canvas. One that changes nothing still needs a pixel. */
+	if (!m->frames)
+		r = (Rect) { 0, 0, m->canvas.w, m->canvas.h };
+	else if (rect_empty(r))
+		r = (Rect) { 0, 0, 1, 1 };
+	Chunk c;
+	if ((!m->frames && !start_movie(m)) || !start_frame(m, duration, r, 0, &c))
+		return 0;
+	w->way = IN_GROUPS;
 	if (r.w == 1 && r.h == 1) {
 		/* All filters tie on the first pixel. This also covers a frame
 		 * which only extends the duration of the one before. */
@@ -1470,8 +1487,269 @@ PROMISE(
 	return write_data(w, c, r.w * r.h <= SMALL) && w->out->size <= w->most;
 }
 
+/* ---- Only what changed ---- */
+
+/* A frame can also lie over the last one: with the new pixels where a mark is, and transparent ones where
+ * nothing changed. That is much smaller if something moves in front of a picture. But where the picture is
+ * a simple pattern, the gaps can take more than the pattern. So this is a second way, for which there is
+ * no guess: if it isn't certain that it is smaller, it is as if it had never been there. */
+
+typedef struct {
+	const uint16_t *marks;         /* from the first row of the frame on */
+	int words;                     /* in a row */
+	int left;                      /* the first column of the frame */
+} Changes;
+#define CHANGES(c, w) ((c)->left >= 0 && (c)->left <= WIDEST - (w)->from.w && \
+	(c)->words >= MARK_WORDS((c)->left + (w)->from.w) && (c)->words <= MARK_WORDS(WIDEST) && PRODUCT((w)->from.h, (c)->words) <= 1 << 23 && \
+	object((c)->marks, 2 * PRODUCT((w)->from.h, (c)->words) + 2))
+
+/* What such a row has to be: the proofs follow the pixel in any column. */
+anything(any_column);
+#ifdef CBMC
+/* The four bytes in the file are the pixel, and it is opaque. Or they are zeros. */
+#define SHOWS(to, from, i) ((to)[4 * (i)] == (from)[4 * (i) + 2] && (to)[4 * (i) + 1] == (from)[4 * (i) + 1] && (to)[4 * (i) + 2] == (from)[4 * (i)] && \
+	(to)[4 * (i) + 3] == 255 && (from)[4 * (i) + 3] == 255)
+#define EMPTY(to, i) ((to)[4 * (i)] == 0 && (to)[4 * (i) + 1] == 0 && (to)[4 * (i) + 2] == 0 && (to)[4 * (i) + 3] == 0)
+#define ONLY_CHANGES(to, from, i, mark) ((mark) ? SHOWS(to, from, i) : EMPTY(to, i))
+#endif
+
+/* Store 16 pixels, but zeros for those without a mark. Returns 0 if one with a mark isn't opaque, so it can't
+ * hide the old one. Proof: values */
+INLINE int
+store_changed(uint8_t *to, const uint8_t *from, unsigned marks)
+PROMISE(
+	needs(object(to, 64) && object(from, 64))
+	writes(bytes(to, 64))
+	gives(!returned || shown < 0 || shown >= 16 || ONLY_CHANGES(to, from, shown, marks >> shown & 1))
+)
+{
+	const vec bits[4] = { wasm_i32x4_const(1, 2, 4, 8), wasm_i32x4_const(16, 32, 64, 128), wasm_i32x4_const(256, 512, 1024, 2048), wasm_i32x4_const(4096, 8192, 16384, 32768) };
+	const vec here = wasm_i32x4_splat(marks);
+	vec common = SPLAT32(-1);
+#define STORE_FOUR(i) do { \
+	const vec none = wasm_i32x4_eq(wasm_v128_and(here, bits[i]), SPLAT32(0)), p = wasm_v128_load(from + 16 * (i)); \
+	common = wasm_v128_and(common, wasm_v128_or(p, none)); \
+	wasm_v128_store(to + 16 * (i), wasm_v128_andnot(wasm_i8x16_shuffle(p, p, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15), none)); \
+} while (0)
+	STORE_FOUR(0);
+	STORE_FOUR(1);
+	STORE_FOUR(2);
+	STORE_FOUR(3);
+#undef STORE_FOUR
+	return wasm_i32x4_all_true(wasm_u32x4_gt(common, SPLAT32(0xfeffffff)));
+}
+
+/* A row with only the changed pixels, behind its filter. Returns 0 if one of them isn't opaque. Proof: z3; separate */
+STEP int
+fill_changes(const Writer *w, const Changes *c, int y, uint8_t *to)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->unit == 4 && y >= 0 && y < w->from.h)
+	needs(object(c, sizeof(Changes)) && CHANGES(c, w) && object(to, w->row + 1))
+	writes(bytes(to, w->row + 1), shown)
+	gives(!returned || to[0] == NONE)
+	gives(!returned || any_column < 0 || any_column >= w->from.w || ONLY_CHANGES(to + 1, w->from.pixels + PRODUCT(y, (uint32_t) w->stride), any_column,
+		(c->marks + PRODUCT(y, c->words))[(c->left + any_column) >> 4] >> ((c->left + any_column) & 15) & 1))
+)
+{
+	const int width = w->from.w;
+	const uint8_t *const from = w->from.pixels + row_offset(y, w->from.h, w->stride);
+	const uint16_t *const marks = c->marks + line_start(y, w->from.h, c->words);
+	*to++ = NONE;
+	int x = 0;
+	for (; x + 16 <= width; x += 16)
+	LOOP(
+		writes(x, whole(to) only_proof(, shown))
+		keeps(x >= 0 && x <= width && x % 16 == 0 && to[-1] == NONE)
+		keeps(any_column < 0 || any_column >= x || ONLY_CHANGES(to, from, any_column, marks[(c->left + any_column) >> 4] >> ((c->left + any_column) & 15) & 1))
+		lessens(width - x)
+	) {
+		const unsigned some = marks_from(marks, c->left + x);
+		only_proof(shown = any_column < 0 || any_column >= width ? -1 : any_column - x;)
+		if (!some)
+			memset(to + 4 * x, 0, 64);
+		else if (!store_changed(to + 4 * x, from + 4 * x, some))
+			return 0;
+	}
+	if (x == width)
+		return 1;
+	uint8_t last[64] = { 0 }, result[64];
+	memcpy(last, from + 4 * x, 4 * (width - x));
+	only_proof(shown = any_column < 0 || any_column >= width ? -1 : any_column - x;)
+	const int good = store_changed(result, last, marks_from(marks, c->left + x) & ((1 << (width - x)) - 1));
+	memcpy(to + 4 * x, result, 4 * (width - x));
+	return good;
+}
+
+/* The same for some rows */
+static int
+fill_group(const Writer *w, const Changes *c, int y, int n, uint8_t *to)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->unit == 4)
+	needs(n >= 1 && n <= GROUP && y >= 0 && y < w->from.h && n <= w->from.h - y)
+	needs(object(c, sizeof(Changes)) && CHANGES(c, w) && object(to, n * (w->row + 1)))
+	writes(whole(to), shown)
+)
+{
+	for (int i = 0; i < n; i++)
+	LOOP(writes(i, whole(to) only_proof(, shown)) keeps(i >= 0 && i <= n) lessens(n - i))
+		if (!fill_changes(w, c, y + i, to + i * (w->row + 1)))
+			return 0;
+	return 1;
+}
+
+/* Write them, and compress them. Returns 0 if the file gets too large, or if fill_changes() does. */
+static int
+push_changes(const Writer *w, const Changes *c, int y, int n)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->unit == 4 && TARGET(w))
+	needs(n >= 1 && n <= GROUP && y >= 0 && y < w->from.h && n <= w->from.h - y && (n == 1 || n * (w->row + 1) <= FAST))
+	needs(object(c, sizeof(Changes)) && CHANGES(c, w))
+	needs(READY(w->deflater) && FITS(w->deflater) && points(w->deflater->block.bits.to, w->out))
+	writes(*w->out, NEW_ROWS(w->deflater), shown)
+	gives(!returned || (READY(w->deflater) && FITS(w->deflater)))
+)
+{
+	const size_t size = n * (w->row + 1);
+	return fill_group(w, c, y, n, deflate_room(w->deflater, size)) && deflate_push(w->deflater, size, PLAIN) && w->out->size <= w->most;
+}
+
+/* Compress a frame that has only the changed pixels. Proof: z3 */
+static int
+compress_changes(const Writer *w, const Changes *c, uint32_t crc)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->unit == 4 && TARGET(w))
+	needs(object(c, sizeof(Changes)) && CHANGES(c, w))
+	writes(*w->out, heap, ALL_OF(w->deflater), shown)
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	Deflater *const d = w->deflater;
+	const size_t line = w->row + 1;
+	const int height = w->from.h, fast = FAST / line, group = fast < 1 ? 1 : fast < GROUP ? fast : GROUP;
+	deflate_start(d, line, w->unit, crc, w->out);
+	for (int y = 0, n; y < height; y += n)
+	LOOP(
+		writes(y, n, *w->out, NEW_ROWS(d) only_proof(, shown))
+		keeps(y >= 0 && y <= height && READY(d) && FITS(d))
+		lessens(height - y)
+	) {
+		n = group < height - y ? group : height - y;
+		if (!push_changes(w, c, y, n))
+			return 0;
+	}
+	return deflate_end(d);
+}
+
+/* Is it certain that all pixels of the rectangle take more bytes than this? */
+static int
+takes_more(Writer *w, size_t bytes)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->kind != PALETTE && TARGET(w))
+	writes(w->enough, NEW_DATA(w))
+	gives(SAME_BUFFERS(w->deflater))
+)
+{
+	const int small = w->from.w * w->from.h <= SMALL;
+	/* These sizes are without the start and the checksum of a stream. */
+	w->enough = bytes - 6;
+	const int more = size_of(w, small ? EACH_ROW : IN_GROUPS) == SIZE_MAX && (!small || size_of(w, NO_FILTER) == SIZE_MAX);
+	w->enough = 0;
+	return more;
+}
+
+enum { LEAST_AREA = 64, LOOKED = 12, EDGE = 8 };
+
+/* The second way takes time. So it has to look good in some rows. Where nothing has changed, two
+ * neighbors of different colors are an edge that is gone. But both ends of the changed pixels are new
+ * ones, and in the middle of a color that costs even more. An edge is worth as much as so many
+ * changed pixels. */
+static int
+worth_trying(const PngPicture *canvas, Rect r, const uint16_t *marks)
+PROMISE(
+	needs(PNG_PICTURE(canvas) && object(canvas->pixels, 4 * PRODUCT(canvas->h, canvas->w)) && IN_CANVAS(r, canvas->w, canvas->h))
+	needs(PNG_MARKS(marks, canvas->w, canvas->h))
+	writes()
+)
+{
+	const int words = MARK_WORDS(canvas->w), step = (r.h + LOOKED - 1) / LOOKED, end = r.x + r.w;
+	if (r.w * r.h < LEAST_AREA)
+		return 0;
+	int score = 0;
+	(void) picture_size(canvas->w, canvas->h);
+	exchanged(canvas->w, canvas->h);
+/* A pixel counts this much at most. */
+#define MOST_SCORE (2 * EDGE + 1)
+	for (int y = r.y + step / 2; y < r.y + r.h; y += step)
+	LOOP(
+		writes(y, score)
+		keeps(y >= r.y && y < r.y + r.h + step && score <= MOST_SCORE * WIDEST * (y - r.y) && score >= -MOST_SCORE * WIDEST * (y - r.y))
+		lessens(r.y + r.h - y + step)
+	) {
+		const uint8_t *const row = canvas->pixels + 4 * (size_t) line_start(y, canvas->h, canvas->w);
+		const uint16_t *const line = marks + line_start(y, canvas->h, words);
+		uint32_t last = pixel_at(row, r.x);
+		int before = line[r.x >> 4] >> (r.x & 15) & 1;
+		for (int x = r.x + 1; x < end; x++)
+		LOOP(
+			writes(x, last, before, score)
+			keeps(x > r.x && x <= end && (before == 0 || before == 1))
+			keeps(score <= entered(score) + MOST_SCORE * (x - r.x) && score >= entered(score) - MOST_SCORE * (x - r.x))
+			lessens(end - x)
+		) {
+			const uint32_t here = pixel_at(row, x);
+			const int changed = line[x >> 4] >> (x & 15) & 1;
+			if (changed != before)
+				score -= EDGE * (1 + (here == last));
+			else if (!changed)
+				score += EDGE * (here != last);
+			score -= changed;
+			last = here;
+			before = changed;
+		}
+	}
+#undef MOST_SCORE
+	return score > 0;
+}
+
+/* Returns 0 if the other way is better. Then only the picture of the writer isn't as before. */
+static int
+add_changes(PngMovie *m, unsigned duration, Rect r, const uint16_t *marks)
+PROMISE(
+	needs(object(m, sizeof(PngMovie)) && MOVIE(m) && m->frames > 0 && KIND(&m->writer) && m->writer.kind == RGBA && TARGET(&m->writer))
+	needs(m->writer.from.w == m->canvas.w && IN_CANVAS(r, m->canvas.w, m->canvas.h) && r.w >= 1 && r.h >= 1)
+	needs(PNG_MARKS(marks, m->canvas.w, m->canvas.h))
+	writes(m->writer.order, m->writer.unit, m->writer.row, pointer(m->writer.from.pixels), m->writer.from.w, m->writer.from.h)
+	writes(m->writer.enough, m->number, m->frames, NEW_DATA(&m->writer), shown)
+	gives(SAME_BUFFERS(m->writer.deflater))
+	gives(returned || (m->number == before(m->number) && m->frames == before(m->frames)))
+)
+{
+	Writer *const w = &m->writer;
+	const Place end = output_end(w->out);
+	const size_t size = w->out->size;
+	const uint32_t number = m->number;
+	const unsigned frames = m->frames;
+	const int words = MARK_WORDS(m->canvas.w);
+	inside(r.y, r.h, m->canvas.h, words);
+	const Changes changes = { marks + line_start(r.y, m->canvas.h, words), words, r.x };
+	Chunk c;
+	if (start_frame(m, duration, r, 1, &c)) {
+		const size_t start = w->out->size;
+		if (compress_changes(w, &changes, c.crc)) {
+			const size_t bytes = w->out->size - start;
+			c.crc = deflate_crc(w->deflater);
+			if (finish_chunk(&c, w->out) && w->out->size <= w->most && takes_more(w, bytes))
+				return 1;
+		}
+	}
+	output_cut(w->out, end, size);
+	m->number = number;
+	m->frames = frames;
+	return 0;
+}
+
 int
-png_movie_add(PngMovie *m, const PngPicture *canvas, unsigned duration, Rect r, Output *out)
+png_movie_add(PngMovie *m, const PngPicture *canvas, unsigned duration, Rect r, const uint16_t *marks, Output *out)
 {
 	open_state(m);
 	Writer *const w = &m->writer;
@@ -1481,7 +1759,11 @@ png_movie_add(PngMovie *m, const PngPicture *canvas, unsigned duration, Rect r, 
 	if (good) {
 		m->canvas = w->from = *canvas;
 		w->out = out;
-		good = add_frame(m, duration, r);
+		good = m->frames && marks && !rect_empty(r) && worth_trying(canvas, r, marks) && add_changes(m, duration, r, marks);
+		if (!good) {
+			w->from = *canvas;
+			good = add_frame(m, duration, r);
+		}
 	}
 	check_state(m);
 	return good;

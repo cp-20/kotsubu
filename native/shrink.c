@@ -1,3 +1,4 @@
+#define FOLLOWS_MARKS
 #include "shrink.h"
 #include <stdlib.h>
 #include <string.h>
@@ -134,19 +135,41 @@ copy_update(const uint8_t *src, int w, Rect r, uint8_t *canvas)
 
 /* ---- Marks ---- */
 
+/* In promises: a pixel of this row has still its old color, or it has a mark. */
+#define ROW_MARKED(row, marks, end) (lane < 0 || lane >= (end) || (row)[lane] == last_pixel || HAS_MARK(marks, lane))
 /* The promise of a function which writes row y of a canvas from pixel x to
  * `end`, and marks what changed. x is a multiple of four. */
 #define MARKS_ROW(dst, x, end, marks) \
 	needs((x) >= 0 && (x) % 4 == 0 && (x) <= (end) && (end) <= MOST_SAMPLES && object(dst, 4 * (end)) && object(marks, 2 * MARK_WORDS(end))) \
-	writes(whole(dst), whole(marks))
+	needs(ROW_MARKED(dst, marks, end)) \
+	writes(bytes(dst, 4 * (end)), bytes(marks, 2 * MARK_WORDS(end))) \
+	gives(ROW_MARKED(dst, marks, end))
 
-/* Store four pixels from column x on. */
+/* Store four pixels from column x on. Proof: values */
 INLINE void
 put_marked(uint32_t *dst, vec pixels, uint16_t *marks, int x)
+PROMISE(
+	needs(x >= 0 && x % 4 == 0 && x < MOST_SAMPLES && object(dst, 16) && object(marks, 2 * ((x >> 4) + 1)))
+	needs(lane < x || lane >= x + 4 || dst[lane - x] == last_pixel || HAS_MARK(marks, lane))
+	writes(bytes(dst, 16), marks[x >> 4])
+	gives(lane < x || lane >= x + 4 || dst[lane - x] == last_pixel || HAS_MARK(marks, lane))
+	/* No mark gets lost. */
+	gives((marks[x >> 4] & before(marks[x >> 4])) == before(marks[x >> 4]))
+)
 {
+	/* CBMC takes the bytes of an unknown vector and its words for different numbers. */
+	only_proof(pixels = EXACT(4, w, pixels.w[i]);)
 	const vec equal = wasm_i32x4_eq(pixels, wasm_v128_load(dst));
 	wasm_v128_store(dst, pixels);
 	marks[x >> 4] |= (wasm_i32x4_bitmask(equal) ^ 15) << (x & 12);
+}
+
+/* Store one pixel. */
+INLINE void
+put_pixel(uint32_t *row, uint32_t pixel, uint16_t *marks, int x)
+{
+	marks[x >> 4] |= (row[x] != pixel) << (x & 15);
+	row[x] = pixel;
 }
 
 /* The last pixels of a row, up to `end` */
@@ -154,12 +177,70 @@ static void
 put_last(uint32_t *row, vec pixels, uint16_t *marks, int x, int end)
 PROMISE(MARKS_ROW(row, x, end, marks) needs(x < end && end - x < 4))
 {
-	uint32_t old[4] = { 0 }, new[4] = { 0 };
+	uint32_t new[4];
 	wasm_v128_store(new, pixels);
-	memset(new + (end - x), 0, 4 * (4 - (end - x)));
-	memcpy(old, row + x, 4 * (end - x));
-	put_marked(old, wasm_v128_load(new), marks, x);
-	memcpy(row + x, old, 4 * (end - x));
+	for (int i = 0; i < end - x; i++)
+	LOOP(writes(i, whole(row), whole(marks)) keeps(i >= 0 && i <= end - x && ROW_MARKED(row, marks, end)) lessens(end - x - i))
+		put_pixel(row, new[i], marks, x + i);
+}
+
+/* Mark which of four pixels from column x on differ, and copy them. Proof: values */
+INLINE void
+mark_four(const uint32_t *new, uint32_t *old, uint16_t *marks, int x)
+PROMISE(
+	needs(x >= 0 && x % 4 == 0 && x < MOST_SAMPLES && object(new, 16) && object(old, 16) && object(marks, 2 * ((x >> 4) + 1)))
+	needs(lane < x || lane >= x + 4 || old[lane - x] == last_pixel)
+	writes(bytes(old, 16), marks[x >> 4])
+	gives(lane < x || lane >= x + 4 || (old[lane - x] == new[lane - x] && (new[lane - x] == last_pixel || HAS_MARK(marks, lane))))
+	gives((marks[x >> 4] & before(marks[x >> 4])) == before(marks[x >> 4]))
+)
+{
+	const vec pixels = wasm_v128_load(new), equal = wasm_i32x4_eq(pixels, wasm_v128_load(old));
+	wasm_v128_store(old, pixels);
+	marks[x >> 4] |= (wasm_i32x4_bitmask(equal) ^ 15) << (x & 12);
+}
+
+/* Mark what differs from the last row between these columns, and copy it. Four pixels at once can begin before
+ * them, where nothing has changed. Proof: z3 */
+static void
+mark_row(const uint32_t *new, uint32_t *old, uint16_t *marks, int start, int end)
+PROMISE(
+	needs(start >= 0 && start <= end && end <= MOST_SAMPLES && object(new, 4 * end) && object(old, 4 * end) && object(marks, 2 * MARK_WORDS(end)))
+	needs(lane < 0 || lane >= end || (old[lane] == last_pixel && (lane >= start || new[lane] == last_pixel)))
+	writes(bytes(old, 4 * end), bytes(marks, 2 * MARK_WORDS(end)))
+	gives(lane < 0 || lane >= end || (old[lane] == new[lane] && (new[lane] == last_pixel || HAS_MARK(marks, lane))))
+)
+{
+	int x = start & ~3;
+#define UP_TO(x) (ROW_MARKED(old, marks, end) && (lane < 0 || lane >= end || old[lane] == (lane < (x) ? new[lane] : last_pixel)))
+	for (; x + 4 <= end; x += 4)
+	LOOP(writes(x, whole(old), whole(marks)) keeps(x >= 0 && x % 4 == 0 && x <= end && UP_TO(x)) lessens(end - x))
+		mark_four(new + x, old + x, marks, x);
+	for (; x < end; x++)
+	LOOP(writes(x, whole(old), whole(marks)) keeps(x >= 0 && x <= end && UP_TO(x)) lessens(end - x))
+		put_pixel(old, new[x], marks, x);
+#undef UP_TO
+}
+
+void
+mark_changes(const uint8_t *canvas, int w, int h, Rect r, uint8_t *last, uint16_t *marks)
+{
+	const uint32_t *const from = (const uint32_t *) canvas;
+	uint32_t *const to = (uint32_t *) last;
+	const int words = MARK_WORDS(w), end = r.x + r.w;
+	for (int y = r.y; y < r.y + r.h; y++)
+	LOOP(
+		writes(y, whole(last), whole(marks) marks_say(, lane))
+		keeps(y >= r.y && y <= r.y + r.h)
+		keeps(any_row < y ? CHANGE_KNOWN(canvas, last, marks, w, h, r) : PIXEL_IS_OLD(last, w, h))
+		lessens(r.y + r.h - y)
+	)
+	{
+		const uint32_t row = line_start(y, h, w), first = line_start(y, h, words);
+		marks_say(lane = y == any_row ? any_column : -1; other_rows(y, any_row, h, w); other_rows(y, any_row, h, words);)
+		memset(marks + first, 0, 2 * words);
+		mark_row(from + row, to + row, marks + first, r.x, end);
+	}
 }
 
 /* The brightness or a color in the range of video, for four differences of pixels. These have 16 bits,
@@ -593,7 +674,7 @@ half4(const uint32_t *a, const uint32_t *b, const HalfConstants *k)
 	return wasm_v128_or(even, wasm_i16x8_shl(odd, 8));
 }
 
-/* From two rows of w pixels */
+/* From two rows of w pixels. Proof: z3 */
 static void
 halve_canvas_row(const uint32_t *rows, int w, uint32_t *dst, int x, int end, uint16_t *marks)
 PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w && object(rows, 8 * w)))
@@ -607,7 +688,11 @@ PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w &&
 	};
 	const uint32_t *const a = rows, *const b = rows + w;
 	for (; x + 4 <= end; x += 4)
-	LOOP(writes(x, whole(dst), whole(marks)) keeps(x >= entered(x) && x % 4 == 0 && x <= end) lessens(end - x))
+	LOOP(
+		writes(x, whole(dst), whole(marks))
+		keeps(x >= entered(x) && x % 4 == 0 && x <= end && ROW_MARKED(dst, marks, end))
+		lessens(end - x)
+	)
 		put_marked(dst + x, half4(a + 2 * x, b + 2 * x, &k), marks, x);
 	if (x < end) {
 		uint32_t top[8] = { 0 }, bottom[8] = { 0 };
@@ -700,7 +785,23 @@ clean(vec pixels)
 	return wasm_v128_andnot(pixels, wasm_i32x4_eq(wasm_u32x4_shr(pixels, 24), zero));
 }
 
-/* Reduce the columns of the sums, of rows whose weights have the sum `down`. */
+/* The next four pixels */
+INLINE vec
+average_four(const int16_t *sums, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, const AreaConstants *k)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 25 && object(table, sizeof(Pair) * all))
+	needs(PLACED(table, all, w, 8) && pairs >= 1 && pairs <= MOST_PAIRS && 4 * (uint32_t) pairs <= all)
+	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, 4 * pairs, table, all) && object(k, sizeof(*k)))
+	writes(pointer(*at))
+	gives(points(*at, before(*at) + 4 * pairs))
+)
+{
+	const vec v0 = canvas_column(sums, w, table, all, at, pairs, k), v1 = canvas_column(sums, w, table, all, at, pairs, k);
+	const vec v2 = canvas_column(sums, w, table, all, at, pairs, k), v3 = canvas_column(sums, w, table, all, at, pairs, k);
+	return clean(wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(v0, v1), wasm_i16x8_narrow_i32x4(v2, v3)));
+}
+
+/* Reduce the columns of the sums, of rows whose weights have the sum `down`. Proof: z3; separate */
 static void
 average_canvas_row(const Shrink *s, int down, uint32_t *dst, int x, int end, uint16_t *marks)
 PROMISE(
@@ -729,15 +830,14 @@ PROMISE(
 	for (; x + 4 <= end; x += 4)
 	LOOP(
 		writes(x, pair, whole(dst), whole(marks))
+		keeps(ROW_MARKED(dst, marks, end))
 		keeps(x >= entered(x) && x % 4 == 0 && x <= end && WALKED(pair, sizeof(Pair) * PRODUCT(x, pairs)))
 		lessens(end - x)
 	)
 	{
 		inside(x, 4, columns, pairs);
 		AGAIN(pair);
-		const vec v0 = COLUMN, v1 = COLUMN, v2 = COLUMN, v3 = COLUMN;
-		const vec low = wasm_i16x8_narrow_i32x4(v0, v1), high = wasm_i16x8_narrow_i32x4(v2, v3);
-		put_marked(dst + x, clean(wasm_u8x16_narrow_i16x8(low, high)), marks, x);
+		put_marked(dst + x, average_four(sums, s->w, table, all, &pair, pairs, &k), marks, x);
 	}
 	if (x < end) {
 		uint32_t new[4] = { 0 };
@@ -841,22 +941,24 @@ shrink_free(Shrink *s)
 
 /* Reduce the parts of a new row which are above words with marks. */
 static void
-update_row(const Shrink *s, const uint32_t *pixels, int y, const uint16_t *marks, Words words, uint32_t *row)
+update_row(const Shrink *s, const uint32_t *pixels, int y, const uint16_t *marks, Words words, uint32_t *row, uint16_t *changed)
 PROMISE(
-	needs(SHRINK(s))
+	needs(SHRINK_TABLES(s) && object(changed, 2 * MARK_WORDS(s->out_w)))
 	needs(SHRINK_SOURCE(s, pixels))
 	needs(y >= 0 && y < s->out_h && object(row, 4 * s->out_w))
 	needs(words.start >= 0 && words.start <= words.end && words.end <= MARK_WORDS(s->w) && object(marks, 2 * MARK_WORDS(MOST_SAMPLES)))
-	writes(whole(row), whole(s->marks); IF_ANY(s->sums))
+	needs(lane < 0 || lane >= s->out_w || row[lane] == last_pixel)
+	writes(bytes(row, 4 * s->out_w), bytes(changed, 2 * MARK_WORDS(s->out_w)); IF_ANY(s->sums))
+	gives(ROW_MARKED(row, changed, s->out_w))
 )
 {
 	const int w = s->w, h = s->h, out_w = s->out_w;
-	uint16_t *const changed = s->marks + line_start(y, s->out_h, MARK_WORDS(out_w));
 	int done = 0;
 	exchanged(w, h);
 	for (Words r = { .end = words.start }; (r = marked_words(marks, r.end, words.end)).start < r.end;)
 	LOOP(
-		writes(r, done, whole(row), whole(s->marks); IF_ANY(s->sums))
+		writes(r, done, whole(row), whole(changed); IF_ANY(s->sums))
+		keeps(lane < 0 || lane >= out_w || row[lane] == last_pixel || (lane < done && HAS_MARK(changed, lane)))
 		keeps(r.end >= 0 && r.end <= words.end && done >= 0 && done <= out_w && (done % 4 == 0 || done == out_w))
 		lessens(words.end - r.end)
 	)
@@ -875,6 +977,26 @@ PROMISE(
 	}
 }
 
+/* The same for the marks of some rows below it, which are `source` words apart */
+static void
+update_below(const Shrink *s, const uint32_t *pixels, int y, const uint16_t *marks, int source, int count, Words words, uint32_t *row, uint16_t *changed)
+PROMISE(
+	needs(SHRINK_TABLES(s) && object(changed, 2 * MARK_WORDS(s->out_w)))
+	needs(SHRINK_SOURCE(s, pixels))
+	needs(y >= 0 && y < s->out_h && object(row, 4 * s->out_w))
+	needs(source == MARK_WORDS(s->w) && count >= 1 && count <= MOST_SAMPLES)
+	needs(words.start >= 0 && words.start <= words.end && words.end <= source)
+	needs(PRODUCT(count - 1, source) <= 1 << 23 && object(marks, 2 * (PRODUCT(count - 1, source) + words.end)))
+	needs(lane < 0 || lane >= s->out_w || row[lane] == last_pixel)
+	writes(bytes(row, 4 * s->out_w), bytes(changed, 2 * MARK_WORDS(s->out_w)), word; IF_ANY(s->sums))
+	gives(ROW_MARKED(row, changed, s->out_w))
+)
+{
+	uint16_t line[MARK_WORDS(MOST_SAMPLES)];
+	join_marks(marks, source, count, words, line);
+	update_row(s, pixels, y, line, words, row, changed);
+}
+
 Rect
 shrink_update(const Shrink *s, const uint8_t *src, Rect r, const uint16_t *marks, uint8_t *canvas)
 {
@@ -890,18 +1012,23 @@ shrink_update(const Shrink *s, const uint8_t *src, Rect r, const uint16_t *marks
 	exchanged(out_w, out_h);
 	(void) product(1, source);
 	for (int y = rows.start; y < rows.end; y++)
-	COUNTS(y, rows.end, whole(canvas), whole(s->marks); IF_ANY(s->sums))
+	LOOP(
+		writes(y, whole(canvas), whole(s->marks) marks_say(, lane, word); IF_ANY(s->sums))
+		keeps(y >= rows.start && y <= rows.end)
+		keeps(any_row >= rows.start && any_row < y ? CHANGE_HAS_MARK(canvas, s->marks, out_w, out_h) : PIXEL_IS_OLD(canvas, out_w, out_h))
+		lessens(rows.end - y)
+	)
 	{
+		marks_say(lane = y == any_row ? any_column : -1; other_rows(y, any_row, out_h, out_w); other_rows(y, any_row, out_h, stride);)
 		const Window below = samples_above(y, y + 1, out_h, h);
 		const int top = larger(below.start, r.y), bottom = between(0, below.end, r.y + r.h), count = bottom - top;
-		memset(s->marks + line_start(y, out_h, stride), 0, 2 * stride);
+		uint16_t *const changed = s->marks + line_start(y, out_h, stride);
+		memset(changed, 0, 2 * stride);
 		if (count <= 0)
 			continue;
-		uint16_t line[MARK_WORDS(MOST_SAMPLES)];
 		const uint32_t from = lines_start(top, count, h, source);
 		adds_up(count - 1, 1, count, source);
-		join_marks(marks + from, source, count, words, line);
-		update_row(s, pixels, y, line, words, out + line_start(y, out_h, out_w));
+		update_below(s, pixels, y, marks + from, source, count, words, out + line_start(y, out_h, out_w), changed);
 	}
 	inside(rows.end, out_h - rows.end, out_h, stride);
 	return marked_rect(s->marks, stride, (Rect) { 0, rows.start, out_w, rows.end - rows.start });

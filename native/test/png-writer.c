@@ -19,7 +19,7 @@ __asan_default_options(void)
 }
 #endif
 
-static long files, kinds[7], profiles, written, raw, movies, frames;
+static long files, kinds[7], profiles, written, raw, movies, frames, over;
 
 /* ---- Checksums ---- */
 
@@ -306,7 +306,7 @@ typedef struct {
 
 /* Undo the filters of 32-bit pixels, and put them on a canvas. */
 static void
-put_frame(const uint8_t *data, size_t size, Rect r, uint32_t *canvas, int w)
+put_frame(const uint8_t *data, size_t size, Rect r, int over, uint32_t *canvas, int w)
 {
 	const size_t row = 4 * (size_t) r.w + 1, all = row * r.h;
 	uint8_t *const bytes = calloc(1, all + row), *const rows = bytes + row;
@@ -325,7 +325,10 @@ put_frame(const uint8_t *data, size_t size, Rect r, uint32_t *canvas, int w)
 		}
 		for (int x = 0; x < r.w; x++) {
 			const uint8_t *const p = here + 4 * x;
-			canvas[(size_t) (r.y + y) * w + r.x + x] = p[2] | p[1] << 8 | p[0] << 16 | (uint32_t) p[3] << 24;
+			if (over && p[3] != 255 && (p[0] | p[1] | p[2] | p[3]))
+				fail("a pixel that is neither opaque nor empty lies over another one");
+			if (!over || p[3])
+				canvas[(size_t) (r.y + y) * w + r.x + x] = p[2] | p[1] << 8 | p[0] << 16 | (uint32_t) p[3] << 24;
 		}
 	}
 	free(bytes);
@@ -335,7 +338,7 @@ static void
 check_movie_file(const uint8_t *data, size_t size, const PngPicture *p, const Expected *e, int n, unsigned loops)
 {
 	uint32_t *const canvas = calloc(p->w * p->h, 4), number = 0;
-	int frame = -1, place = 0;
+	int frame = -1, place = 0, front = 0;
 	Rect r = { 0 };
 	size_t at = 8, from = 0;
 	for (size_t length; (length = chunk_size(data, size, at)); at += length, place++) {
@@ -352,8 +355,10 @@ check_movie_file(const uint8_t *data, size_t size, const PngPicture *p, const Ex
 			r = (Rect) { big32(d + 12), big32(d + 16), big32(d + 4), big32(d + 8) };
 			const Rect whole = { 0, 0, p->w, p->h }, one = { 0, 0, 1, 1 };
 			const Rect right = !frame ? whole : rect_empty(want->rect) ? one : want->rect;
-			if (frame >= n || length != 38 || big32(d) != number++ || memcmp(&r, &right, sizeof(r)) || d[24] || d[25])
+			if (frame >= n || length != 38 || big32(d) != number++ || memcmp(&r, &right, sizeof(r)) || d[24] || d[25] > (frame > 0))
 				fail("frame %d has a wrong header", frame);
+			front = d[25];
+			over += front;
 			const double time = 1000. * (d[20] << 8 | d[21]) / (d[22] << 8 | d[23]), unit = 1000. / (d[22] << 8 | d[23]);
 			if (time - want->duration > unit / 2 || want->duration - time > unit / 2 || (want->duration <= 65535 && time != want->duration))
 				fail("frame %d takes %.1f ms instead of %u", frame, time, want->duration);
@@ -363,7 +368,7 @@ check_movie_file(const uint8_t *data, size_t size, const PngPicture *p, const Ex
 			const int more = type == FDAT ? 4 : 0;
 			if (!frame != !more || (more && big32(d) != number++))
 				fail("wrong data for frame %d", frame);
-			put_frame(d + more, length - 12 - more, r, canvas, p->w);
+			put_frame(d + more, length - 12 - more, r, front, canvas, p->w);
 			if (memcmp(canvas, e[frame].canvas, (size_t) p->w * p->h * 4))
 				fail("frame %d has other pixels", frame);
 			const size_t most = ((size_t) r.w * 4 + 1) * r.h;
@@ -378,14 +383,34 @@ check_movie_file(const uint8_t *data, size_t size, const PngPicture *p, const Ex
 	free(canvas);
 }
 
+/* Mark what changed, and some other pixels. There are no marks outside of the rectangle, and nobody knows
+ * the bits behind the last column. */
+static uint16_t *
+draw_marks(const uint32_t *canvas, const uint32_t *old, int w, int h, Rect r)
+{
+	const int words = MARK_WORDS(w), more = some(3) ? 0 : 1 + some(20);
+	uint16_t *const marks = calloc(words * h + 1, 2);
+	for (int y = r.y; y < r.y + r.h; y++) {
+		for (int x = r.x; x < r.x + r.w; x++)
+			if (canvas[y * w + x] != old[y * w + x] || (more && !some(more)))
+				marks[y * words + x / 16] |= 1 << x % 16;
+		if (w % 16)
+			marks[y * words + words - 1] |= some(65536) << w % 16;
+	}
+	marks[words * h] = some(65536);
+	return marks;
+}
+
 static void
 check_movie(void)
 {
 	const int w = 1 + some(some(3) ? 40 : 300), h = 1 + some(some(3) ? 40 : 200), n = 2 + some(6);
 	const unsigned loops = some(3) ? some(5) : some(2) ? 0x7fffffff : UINT32_MAX - some(3);
 	uint32_t *const canvas = calloc(w * h, 4), palette[256];
+	/* In a busy picture, a frame with few changes often lies over the last one. */
+	const int busy = some(2);
 	for (int i = 0; i < 256; i++)
-		palette[i] = any_color();
+		palette[i] = any_color() | (busy ? 0xffu << 24 : 0);
 	const PngPicture p = { .pixels = (uint8_t *) canvas, .w = w, .h = h };
 	Expected all[8];
 	Output out = { 0 };
@@ -394,20 +419,28 @@ check_movie(void)
 		fail("no memory for an animation");
 	for (int i = 0; i < n; i++) {
 		Rect r = { 0 };
-		if (some(5)) {
+		if (busy && (!i || some(2)))
+			r = (Rect) { 0, 0, w, h };
+		else if (some(5)) {
 			r.x = some(w), r.y = some(h);
 			r.w = 1 + some(w - r.x), r.h = 1 + some(h - r.y);
 		}
-		const int kind = some(9);
+		const int kind = busy && some(4) ? 0 : some(9), rare = busy ? i ? 2 + some(60) : 1 : some(2) ? 1 : 2 + some(60), solid = some(9);
+		uint32_t *const old = malloc(4 * w * h);
+		memcpy(old, canvas, 4 * w * h);
 		for (int y = r.y; y < r.y + r.h; y++)
 			for (int x = r.x; x < r.x + r.w; x++) {
 				uint32_t *const q = canvas + y * w + x;
-				*q = draw_pixel(kind, x, y, x ? q[-1] : 0, y ? q[-w] : 0, palette, 20);
+				if (!some(rare))
+					*q = draw_pixel(kind, x, y, x ? q[-1] : 0, y ? q[-w] : 0, palette, 20) | (solid ? 0xffu << 24 : 0);
 			}
+		uint16_t *const marks = some(5) ? draw_marks(canvas, old, w, h, r) : NULL;
 		all[i] = (Expected) { r, some(3) ? some(1000) : some(2) ? some(65536) : some(1 << 24), malloc(4 * w * h) };
 		memcpy(all[i].canvas, canvas, 4 * w * h);
-		if (!png_movie_add(m, &p, all[i].duration, r, &out))
+		if (!png_movie_add(m, &p, all[i].duration, r, marks, &out))
 			fail("no memory for a frame");
+		free(old);
+		free(marks);
 	}
 	if (!png_movie_finish(m, loops, &out))
 		fail("no memory for the end");
@@ -440,7 +473,7 @@ check_limit(void)
 	do
 		for (int i = 0; i < SIDE * SIDE; i++)
 			canvas[i] = any_color();
-	while (png_movie_add(m, &p, 10, (Rect) { 0, 0, SIDE, SIDE }, &out) && ++n < 9);
+	while (png_movie_add(m, &p, 10, (Rect) { 0, 0, SIDE, SIDE }, NULL, &out) && ++n < 9);
 	if (n != 2 || out.size > MOST_MOVIE + (1 << 18))
 		fail("%d frames with noise have %zu bytes", n, out.size);
 	png_movie_free(m);
@@ -460,6 +493,6 @@ main(int argc, char **argv)
 	}
 	printf("png-writer: %ld files (%ld gray, %ld RGB, %ld palette, %ld gray with alpha, %ld RGBA, %ld with a profile), %.1f %% of the pixels\n",
 		files, kinds[0], kinds[2], kinds[3], kinds[4], kinds[6], profiles, 100. * written / raw);
-	printf("png-writer: %ld animations with %ld frames\n", movies, frames);
+	printf("png-writer: %ld animations with %ld frames, %ld of them over the last one\n", movies, frames, over);
 	return finish();
 }

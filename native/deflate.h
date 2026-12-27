@@ -96,7 +96,7 @@ typedef struct {
 	(d)->begun, (d)->copied, (d)->patient, (d)->found_some, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
 	(d)->block.first_literal, (d)->block.first, \
 	(d)->block.counted, (d)->block.listed, (d)->block.sampled, (d)->block.uses, whole((d)->tables), NEW_BITS(&(d)->block.bits), \
-	(d)->block.bits.crc, (d)->block.bits.measures, (d)->block.bits.measured, pointer((d)->block.bits.to)
+	(d)->block.bits.crc, (d)->block.bits.measures, (d)->block.bits.measured, (d)->block.bits.left, pointer((d)->block.bits.to)
 #define NEW_ROWS(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->up, (d)->first_end, (d)->begun, (d)->kind, (d)->copied, (d)->found_some, (d)->adler, \
 	(d)->costs, NEW_BLOCK(d), whole((d)->tables), whole((d)->found), whole((d)->window)
 /* For callers that do a lot with it: everything changes, but the buffers stay where they
@@ -155,6 +155,11 @@ PROMISE(needs(object(d, sizeof(Deflater))) writes(d->patient));
  * if it has at most this many bytes. Zero always writes. */
 void deflate_measure(Deflater *d, size_t limit)
 PROMISE(needs(object(d, sizeof(Deflater))) writes(d->block.bits.measures));
+/* After deflate_measure() with SIZE_MAX: stop as soon as it is certain that there will be more than
+ * `most` bytes, without the few around them. The function that notices it returns 0. This is only right
+ * without deflate_patiently(), which can divide a block into several ones with better codes. */
+void deflate_give_up(Deflater *d, size_t most)
+PROMISE(needs(object(d, sizeof(Deflater)) && most <= 1 << 28) writes(d->block.bits.left));
 int deflate_written(const Deflater *d)
 PROMISE(needs(object(d, sizeof(Deflater))) writes());
 /* The bytes, without the few around them */

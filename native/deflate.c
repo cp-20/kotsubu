@@ -933,7 +933,7 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	d->block.bits.crc = crc;
 	d->block.bits.measures = 0;
 	d->patient = 0;
-	d->block.bits.measured = 0;
+	d->block.bits.measured = d->block.bits.left = 0;
 	d->block.bits.to = out;
 	/* The kind of compression, and a checksum for it */
 	d->block.bits.packed[0] = 0x78;
@@ -943,6 +943,31 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 		__CPROVER_assert(d->block.bits.size == 2 && !d->block.bits.count && d->block.bits.packed[0] == 120 &&
 			d->block.bits.packed[1] == 94 && d->block.bits.to == out, "the two bytes of the zlib header");
 	)
+}
+
+/* The bits that the unfinished block takes at least for what was found so far. It can also become
+ * one with the bytes as they are. */
+static size_t
+least_so_far(const Deflater *d)
+PROMISE(needs(object(d, sizeof(Deflater)) && BLOCK(&d->block) && d->at <= WINDOW && d->block_at <= d->at) writes())
+{
+	const Block *const b = &d->block;
+	uint32_t literals[LITERALS] = { 0 };
+	if (b->sampled)
+		count_bytes(literals, b->literals, b->literal_count, 1);
+	const size_t bits = least_bits(b, b->sampled ? literals : b->uses.literals);
+	const size_t stored = d->block_at >= d->oldest ? 8 * (d->at - d->block_at) : b->count ? SIZE_MAX : 8 * b->literal_count;
+	return bits < stored ? bits : stored;
+}
+
+/* It is certain that the data takes more bits than are left. */
+static int
+takes_too_much(const Deflater *d)
+PROMISE(needs(object(d, sizeof(Deflater)) && BLOCK(&d->block) && d->at <= WINDOW && d->block_at <= d->at) writes())
+{
+	const size_t left = d->block.bits.left;
+	/* First look at the sample. */
+	return left && least_bits(&d->block, d->block.uses.literals) >= left && least_so_far(d) >= left;
 }
 
 /* The size of a block with matches is only an estimate while they are chosen. So the
@@ -960,6 +985,13 @@ PROMISE(
 	const int there = d->block_at >= d->oldest;
 	const uint8_t *const from = there ? d->window + d->block_at : NULL;
 	const size_t n = there ? d->at - d->block_at : 0;
+	if (d->block.bits.left) {
+		count_uses(&d->block);
+		const size_t least = least_so_far(d);
+		if (least >= d->block.bits.left)
+			return 0;
+		d->block.bits.left -= least;
+	}
 	if (!(d->patient ? write_parts(&d->block, from, n, last) : write_block(&d->block, from, n, last)))
 		return 0;
 	if (last)
@@ -1087,7 +1119,7 @@ deflate_push(Deflater *d, size_t n, enum Rows kind)
 	d->found_some = 4 * (n - new_ones) > n;
 	d->up = d->row;
 	count_uses(&d->block);
-	return 1;
+	return !takes_too_much(d);
 }
 
 /* Proof: z3 */
@@ -1270,6 +1302,12 @@ void
 deflate_measure(Deflater *d, size_t limit)
 {
 	d->block.bits.measures = limit;
+}
+
+void
+deflate_give_up(Deflater *d, size_t most)
+{
+	d->block.bits.left = 8 * most + 1;
 }
 
 int

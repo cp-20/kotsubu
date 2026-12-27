@@ -101,6 +101,17 @@ export async function* stretches(v) {
             return { data: gifFile({ w, h, plays: 0, shared: true, frames: parts.map((part, i) => ({ ...part, pixels: pixels(i), delay: 2, unit: 100, gone: 0, blend: 0 })) }), parts, width: reduce(w) };
         },
     };
+    // Some pixels change all over the picture, and change back. An animated PNG file stores just those. If the picture is regular without them, it tries that and goes back, see
+    // add_changes() in png-writer.c.
+    const patterns = { noise: (x, y) => color(mix(x, y), 250), letters: fields.letters, "a pattern": (x, y) => color(x + 3 * y, 23) };
+    for (const [pattern, at] of Object.entries(patterns)) for (const [quantity, sides, sizes, frames = () => 3] of [...movieShapes, ["frames", () => [61, 64], [20, 80, MOST_FRAMES], n => n]])
+        for (const [from, make] of [["gif", gifFile], ["png", pngFile]]) for (const [size, reduce] of reductions.slice(0, 2)) yield {
+            name: `the ${quantity} with some changes of ${pattern}${size}`, from, to: "png", options: { quality: 100 }, sizes, make: n => {
+                const [w, h] = sides(n), parts = many(frames(n), () => ({ x: 0, y: 0, w, h }));
+                const pixels = i => paint(w, h, (x, y) => i % 2 && mix(x + 5 * i, y) % 10 === 0 ? color(mix(x, y) + i, 250) : at(x, y));
+                return { data: make({ w, h, plays: 0, shared: true, frames: parts.map((part, i) => ({ ...part, pixels: pixels(i), delay: 2, unit: 100, gone: 0, blend: 0 })) }), parts, width: reduce(w) };
+            },
+        };
     // Files of all kinds
     const [stills, movies] = await addNoise(() => v, []);
     for (const kind of [...stills, ...movies]) for (const [quantity, sides, sizes] of movieShapes) {

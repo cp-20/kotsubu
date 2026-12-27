@@ -61,10 +61,13 @@ const tested = {
     'checksums.c': 'crc_of',
     'deflate-blocks.c': 'make_header',
     'deflate.c': 'look_at search choose_matches',
-    'png-writer.c': 'fill_rows',
+    'png-writer.c': 'fill_rows store_changed',
   }],
   samples: ['The exact samples and colors, calculated one after the other', {
     'tiff-samples.c': 'real_levels narrow_reals shorten_reals',
+  }],
+  shrink: ['The pixels that differ, one after the other', {
+    'shrink.c': 'mark_four',
   }],
   svg: ['The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character '
     + 'after the other', {
@@ -104,6 +107,9 @@ const choices = [
   ['They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are '
     + 'inside of the history.', {
     'deflate.c': 'costs_around most_common costs_for gains_of limited slots_of remember_place best_known add_found scan',
+  }],
+  ['The fewest bits for some symbols in any code. If this were too high, a frame of an animation could get larger.', {
+    'deflate-blocks.c': 'logs_of entropy_of',
   }],
   ['Filters of rows. There is a proof for each of them, `png_filtered`.', {
     'png-writer.c': 'pixel_bits sum_of plain_cost best_filter',

@@ -4,15 +4,15 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-687 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+691 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all samples](#proven-for-all-samples) | 466 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 155 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 157 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 47 | A larger file, more time, or losses that aren't needed |
+| [Only a choice](#only-a-choice) | 49 | A larger file, more time, or losses that aren't needed |
 
 The checks fail when a new function is in none of these groups.
 
@@ -45,12 +45,12 @@ granted about the inputs, and which code makes sure of that.
 | [jpeg-steps.h](../native/jpeg-steps.h): `entry_of`, `fill_steps`, `copy_steps` | `jpeg_filled`, `jpeg_steps` |
 | [jpeg-writer.c](../native/jpeg-writer.c): `load_now`, `all_ones`, `whole_row`, `add_neighbours`, `halved_rows`, `transform_down`, `divided`, `transform_across`, `transpose`, `columns_of`, `levels_of`, `strengths_of`, `quarter_of`, `to_bytes`, `store_levels`, `find_levels`, `mark_large`, `reach`, `find_fourth`, `are_ends`, `first_kinds`, `last_kinds`, `mean_kinds`, `store_pairs`, `mean_tokens` | `jpeg_samples`, `jpeg_halves`, `jpeg_levels`, `jpeg_large`, `jpeg_fourth`, `jpeg_first`, `jpeg_last`, `jpeg_means` |
 | [lanczos.c](../native/lanczos.c): `repeat_weights` | `resize_repeated` |
-| [marks.c](../native/marks.c): `join_vectors`, `join_marks` | `marks_join` |
+| [marks.c](../native/marks.c): `join_eight` | `marks_join` |
 | [planes.c](../native/planes.c): `sum_rows`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
 | [png-reader.c](../native/png-reader.c): `put_4`, `put_16`, `load_pixel`, `paeth`, `guess_from`, `wide_order`, `any_raw`, `predicts_above`, `copy_pixels`, `pair_up`, `copy_pair`, `undo_two_rows`, `step_down`, `next_pixels`, `copy_below`, `climb`, `four_steps`, `undo_four_rows`, `chain_up`, `chained_row`, `unfiltered_row`, `row_below`, `put_sums`, `sum_up`, `row_behind`, `predict_pixels`, `samples_below`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_16`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_four`, `hide_colors`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
 | [png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `measure_rows`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `fill_filtered`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | `png_plain`, `png_filtered`, `png_packed` |
 | [resize.c](../native/resize.c): `column`, `column_in_order`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `dot_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `note_changes`, `dot_rows_2`, `dot_rows_4`, `dot_rows_6`, `dot_rows_8` | `resize_finish`, `resize_areas`, `resize_half`, `resize_add`, `resize_dots`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_place` |
-| [shrink.c](../native/shrink.c): `no_changes`, `seen_color`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `video_of`, `sum_lanes`, `common_bits`, `all_opaque`, `compare_pixels`, `pixels_look_same`, `means_of`, `most_green`, `is_far`, `nobody_sees`, `tints_of`, `other_tints`, `load_groups`, `store_groups`, `other_pixels`, `clear_pairs`, `update_group`, `update_two`, `last_unmarked`, `update_rows`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_unmarked`, `shrink_add` |
+| [shrink.c](../native/shrink.c): `no_changes`, `seen_color`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `video_of`, `sum_lanes`, `common_bits`, `all_opaque`, `compare_pixels`, `pixels_look_same`, `means_of`, `most_green`, `is_far`, `nobody_sees`, `tints_of`, `other_tints`, `load_groups`, `store_groups`, `other_pixels`, `clear_pairs`, `update_group`, `update_two`, `last_unmarked`, `update_rows`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_four`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_unmarked`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
 | [strips.c](../native/strips.c): `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `pack_four`, `pack_rows`, `pack_if_opaque`, `packed_colors`, `times_opaque`, `packed_columns`, `wide_sums`, `wide_columns`, `wide_strip`, `wide_clear_strip`, `join_lines`, `opaque_pixels`, `opaque_strip`, `clear_strip`, `same_sixteen`, `compare_rows`, `start_sums` | `resize_widen`, `resize_blocks`, `resize_pack`, `resize_packed`, `resize_wide`, `resize_sum`, `resize_copy`, `resize_same`, `resize_differ`, `resize_start` |
 | [svg/effects.c](../native/svg/effects.c): `two_pixels`, `three_times`, `sum_across`, `keep_row`, `halve_rows`, `double_rows`, `weigh_rows`, `spread_row`, `join_four`, `alphas_of`, `join_pixel`, `join_row` | `svg_across`, `svg_down`, `svg_spread`, `svg_joined` |
@@ -92,8 +92,9 @@ which sanitizers can check.
 | [unseen.c](../native/unseen.c): `values_from`, `seen_bits`, `unseen_row`<br>[marks.c](../native/marks.c): `add_squares`, `four_from`, `all_of`, `add_colors`<br>[alpha-mask.c](../native/alpha-mask.c): `find_changes` | [unseen.c](../native/test/unseen.c) | Plain code for each square, and the alpha that the decoder of libwebp reads |
 | [vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `add_shares`, `colors_of`, `clear_rows`, `weights_of`, `pairs_of`, `add_products`, `mean_of`, `mean_colors`, `store_clear_light`, `store_clear_colors`, `color_at`, `fill_means`, `seen_in_row`, `fill_touching`, `import_clear`, `forward_block`, `compare_modes`, `choose_mode`, `code_block`, `code_split`, `keep_split`, `code_averages`, `code_large`, `try_colors`, `code_chroma`, `put_submodes`, `put_blocks`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren't opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch |
 | [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[deflate-parts.c](../native/deflate-parts.c): `log_products`, `sum_of_lanes`, `bits_for`<br>[deflate-paths.c](../native/deflate-paths.c): `same_16`, `same_length`, `options_at`, `choose_steps`<br>[png-writer.c](../native/png-writer.c): `find_colors`, `find_indices`, `same_row` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
-| [checksums.c](../native/checksums.c): `crc_of`<br>[deflate-blocks.c](../native/deflate-blocks.c): `make_header`<br>[deflate.c](../native/deflate.c): `look_at`, `search`, `choose_matches`<br>[png-writer.c](../native/png-writer.c): `fill_rows` | [png-writer.c](../native/test/png-writer.c) | The pixels that libpng reads, and the checksums of zlib-ng |
+| [checksums.c](../native/checksums.c): `crc_of`<br>[deflate-blocks.c](../native/deflate-blocks.c): `make_header`<br>[deflate.c](../native/deflate.c): `look_at`, `search`, `choose_matches`<br>[png-writer.c](../native/png-writer.c): `fill_rows`, `store_changed` | [png-writer.c](../native/test/png-writer.c) | The pixels that libpng reads, and the checksums of zlib-ng |
 | [tiff-samples.c](../native/tiff-samples.c): `real_levels`, `narrow_reals`, `shorten_reals` | [samples.c](../native/test/samples.c) | The exact samples and colors, calculated one after the other |
+| [shrink.c](../native/shrink.c): `mark_four` | [shrink.c](../native/test/shrink.c) | The pixels that differ, one after the other |
 | [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
 | [tiff-lzw.c](../native/tiff-lzw.c): `put_string`, `read_batches`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/tokens.h](../native/vp8/tokens.h): `level_tables`, `read_quickly` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
@@ -128,6 +129,7 @@ each way has a proof or a test of its own.
 | Functions | What checks each way |
 | --- | --- |
 | [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `best_known`, `add_found`, `scan` | They suggest places where the same bytes may have been before. `better_match` compares them, and the memory proofs know that they are inside of the history. |
+| [deflate-blocks.c](../native/deflate-blocks.c): `logs_of`, `entropy_of` | The fewest bits for some symbols in any code. If this were too high, a frame of an animation could get larger. |
 | [png-writer.c](../native/png-writer.c): `pixel_bits`, `sum_of`, `plain_cost`, `best_filter` | Filters of rows. There is a proof for each of them, `png_filtered`. |
 | [vp8l-any.c](../native/vp8l-any.c): `number_of`, `long_number`, `find_near`, `find_candidates` | Where the same pixels may have been before. `look_up` and `equal_pixels` compare them. |
 | [vp8l-any.c](../native/vp8l-any.c): `cheapest_way`, `sum4`, `fill_costs`, `guessed_size`, `relate_colors` | What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`. |

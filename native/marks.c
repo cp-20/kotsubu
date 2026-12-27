@@ -1,22 +1,32 @@
+#define FOLLOWS_MARKS
 #include "marks.h"
 #include <string.h>
 #include "simd.h"
 
-INLINE vec
-join_vectors(const uint16_t *marks, int stride, int rows)
+/* The bit of the pixel in `word`, if it is one of the first `rows` rows */
+#define JOINED_WORD(rows, all, value) (joined < 0 || joined >= (rows) || word < 0 || word >= 8 || PRODUCT(joined, stride) > PRODUCT((all) - 1, stride) || \
+	(marks[PRODUCT(joined, stride) + (uint32_t) word] & ~(value)) == 0)
+
+/* Join eight words of each row. Proof: values */
+INLINE void
+join_eight(const uint16_t *marks, int stride, int rows, uint16_t *out)
 PROMISE(
 	needs(stride >= 0 && stride <= MARK_WORDS(MOST_SAMPLES) && rows >= 1 && rows <= MOST_SAMPLES)
-	needs(PRODUCT(rows - 1, stride) <= 1 << 23 && object(marks, 2 * PRODUCT(rows - 1, stride) + 16))
-	writes()
+	needs(PRODUCT(rows - 1, stride) <= 1 << 23 && object(marks, 2 * PRODUCT(rows - 1, stride) + 16) && object(out, 16))
+	writes(bytes(out, 16))
+	gives(JOINED_WORD(rows, rows, out[word]))
 )
 {
 	vec v = wasm_v128_load(marks);
+	(void) product(0, stride);
 	for (int y = 1; y < rows; y++)
-	COUNTS(y, rows, v)
+	LOOP(writes(y, v) keeps(y >= 1 && y <= rows && JOINED_WORD(y, rows, v.h[word])) lessens(rows - y))
 		v = wasm_v128_or(v, wasm_v128_load(marks + row_offset(y, rows, stride)));
-	return v;
+	only_proof(v = EXACT(8, h, v.h[i]);)
+	wasm_v128_store(out, v);
 }
 
+/* Proof: z3 */
 void
 join_marks(const uint16_t *marks, int stride, int rows, Words words, uint16_t *out)
 {
@@ -24,19 +34,34 @@ join_marks(const uint16_t *marks, int stride, int rows, Words words, uint16_t *o
 	int i = words.start;
 	const int last = words.end - EIGHT;
 	for (; i < last; i += EIGHT)
-	LOOP(writes(i, bytes(out, 2 * words.end)) keeps(i >= words.start && i <= words.end) lessens(words.end - i))
-		wasm_v128_store(out + i, join_vectors(marks + i, stride, rows));
+	LOOP(
+		writes(i, bytes(out, 2 * words.end) marks_say(, word))
+		keeps(i >= words.start && i <= words.end && JOINED(marks, stride, rows, words.start, i, out))
+		lessens(words.end - i)
+	) {
+		marks_say(word = (any_column >> 4) - i;)
+		join_eight(marks + i, stride, rows, out + i);
+	}
 	if (last >= words.start) {
 		/* Some of these can be known already. */
-		wasm_v128_store(out + last, join_vectors(marks + last, stride, rows));
+		marks_say(word = (any_column >> 4) - last;)
+		join_eight(marks + last, stride, rows, out + last);
 		return;
 	}
 	for (; i < words.end; i++)
-	COUNTS(i, words.end, bytes(out, 2 * words.end))
-	{
+	LOOP(
+		writes(i, bytes(out, 2 * words.end))
+		keeps(i >= words.start && i <= words.end && JOINED(marks, stride, rows, words.start, i, out))
+		lessens(words.end - i)
+	) {
 		unsigned all = 0;
 		for (int y = 0; y < rows; y++)
-		COUNTS(y, rows, all)
+		LOOP(
+			writes(y, all)
+			keeps(y >= 0 && y <= rows && all <= 0xffff)
+			keeps(joined < 0 || joined >= y || PRODUCT(joined, stride) > PRODUCT(rows - 1, stride) || (marks[PRODUCT(joined, stride) + (uint32_t) i] & ~all) == 0)
+			lessens(rows - y)
+		)
 			all |= marks[row_offset(y, rows, stride) + i];
 		out[i] = all;
 	}
@@ -49,6 +74,7 @@ PROMISE(
 	needs(words.start == words.end || object(row, 2 * words.end))
 	writes()
 	gives(!returned || words.start < words.end)
+	gives(returned || NO_MARK(row, words.start, words.end))
 )
 {
 	return marked_words(row, words.start, words.end).start < words.end;
@@ -60,14 +86,15 @@ marked_columns(const uint16_t *row, Words words)
 PROMISE(
 	needs(words.start >= 0 && words.start < words.end && words.end <= MARK_WORDS(MOST_SAMPLES) && object(row, 2 * words.end))
 	writes()
+	gives(any_column < 16 * words.start || any_column >= 16 * words.end || !HAS_MARK(row, any_column) || (any_column >= returned.start && any_column < returned.end))
 )
 {
 	int first = words.start, last = words.end - 1;
 	while (first < last && !row[first])
-	COUNTS(first, last)
+	LOOP(writes(first) keeps(first >= words.start && first <= last && NO_MARK(row, words.start, first)) lessens(last - first))
 		first++;
 	while (last > first && !row[last])
-	LOOP(writes(last) keeps(last >= first && last < words.end) lessens(last))
+	LOOP(writes(last) keeps(last >= first && last < words.end && NO_MARK(row, last + 1, words.end)) lessens(last))
 		last--;
 	return (Words) { 16 * first + __builtin_ctz(row[first] | 1 << 16), 16 * last + 32 - __builtin_clz(row[last] | 1) };
 }
@@ -78,22 +105,34 @@ marked_rect(const uint16_t *marks, int stride, Rect r)
 	const Words words = words_of(r.x, r.x + r.w);
 	const int end = r.y + r.h;
 	int top = r.y, bottom = end;
+/* The row of the pixel has no mark among these. */
+#define UNMARKED(from, to) (any_row < (from) || any_row >= (to) || PRODUCT(any_row, stride) > PRODUCT(end, stride) - stride || \
+		NO_MARK(marks + PRODUCT(any_row, stride), words.start, words.end))
+	marks_say(if (any_row >= r.y && any_row < end) (void) line_start(any_row, end, stride);)
 	while (top < bottom && !is_marked(marks + line_start(top, end, stride), words))
-	COUNTS(top, bottom)
+	LOOP(writes(top) keeps(top >= r.y && top <= bottom && UNMARKED(r.y, top)) lessens(bottom - top))
 		top++;
 	while (top < bottom && !is_marked(marks + line_start(bottom - 1, end, stride), words))
-	LOOP(writes(bottom) keeps(bottom >= top && bottom <= end) lessens(bottom))
+	LOOP(writes(bottom) keeps(bottom >= top && bottom <= end && UNMARKED(bottom, end)) lessens(bottom))
 		bottom--;
 	if (top >= bottom || words.start >= words.end)
 		return (Rect) { 0 };
 	const int rows = bottom - top;
 	uint16_t all[MARK_WORDS(MOST_SAMPLES)];
 	inside(rows - 1, 1, rows, stride);
+	marks_say(
+		joined = any_row >= top && any_row < bottom ? any_row - top : -1;
+		if (joined >= 0) {
+			(void) row_offset(joined, rows, stride);
+			adds_up(top, joined, any_row, stride);
+		}
+	)
 	join_marks(marks + lines_start(top, rows, end, stride), stride, rows, words, all);
 	const Words columns = marked_columns(all, words);
 	/* The marks are inside of r. But the proofs don't know what they are. */
 	const int left = between(r.x, columns.start, r.x + r.w);
 	return (Rect) { left, top, between(left, columns.end, r.x + r.w) - left, rows };
+#undef UNMARKED
 }
 
 /* ---- Squares without marks ---- */
@@ -223,7 +262,7 @@ PROMISE(
 	needs(r.w >= 1 && r.h >= 1 && r.x >= 0 && r.y >= 0 && r.x <= w - r.w && r.y <= h - r.h && r.w <= w && r.h <= h)
 	needs(CHANGE_MAP(marks, w, h, changed, reach))
 	needs(row >= 0 && row < MARK_WORDS(r.h) && SQUARES(out))
-	writes(*out)
+	writes(*out JOIN_VARIABLES)
 )
 {
 	const int stride = MARK_WORDS(w), columns = MARK_WORDS(r.w);
@@ -231,7 +270,7 @@ PROMISE(
 	uint16_t line[WORDS + 16] = { 0 };
 	memset(out->light + 1, 0, 2 * columns);
 	for (int k = 0; k < 4; k++)
-	COUNTS(k, 4, whole(line), *out)
+	COUNTS(k, 4, whole(line), *out JOIN_VARIABLES)
 	{
 		const int y = r.y + 16 * row + 4 * k;
 		const int top = y - reach > changed.y ? y - reach : changed.y;
@@ -262,7 +301,7 @@ unseen_marks(const uint16_t *marks, int w, int h, Rect r, Rect changed, int reac
 	memset(&three[0], 0xff, sizeof(Squares));
 	find_squares(marks, w, h, r, changed, reach, 0, &three[1]);
 	for (int row = 0; row < rows; row++)
-	LOOP(writes(row, number, whole(three), whole(out)) keeps(row >= 0 && row <= rows && number >= 0 && number <= row << 13) lessens(rows - row))
+	LOOP(writes(row, number, whole(three), whole(out) JOIN_VARIABLES) keeps(row >= 0 && row <= rows && number >= 0 && number <= row << 13) lessens(rows - row))
 	{
 		Squares *const above = &three[row % 3], *const here = &three[(row + 1) % 3], *const below = &three[(row + 2) % 3];
 		if (row + 1 < rows)

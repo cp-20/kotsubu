@@ -216,6 +216,39 @@ output_end(const Output *o)
 	return (Place) { p, p ? p->size : 0 };
 }
 
+/* Free the piece behind this one. Returns whether there was one. */
+static int
+drop_next(Piece *last)
+PROMISE(
+	needs(PIECE(last))
+	writes(pointer(last->next), heap)
+	gives(!returned || heap_now < before(heap_now))
+)
+{
+	Piece *const p = piece_at(last->next);
+	if (!p)
+		return 0;
+	last->next = p->next;
+	free(p->block);
+	free(p);
+	return 1;
+}
+
+void
+output_cut(Output *o, Place end, size_t size)
+{
+	Piece *const last = piece_at(end.piece);
+	if (!last || end.at > last->size)
+		return;
+	while (drop_next(last))
+	LOOP(writes(pointer(last->next), heap) lessens(heap_now))
+		;
+	last->size = end.at;
+	check_piece(last);
+	o->last = last;
+	o->size = size;
+}
+
 void
 output_rewind(Output *o)
 {

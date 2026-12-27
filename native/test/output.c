@@ -11,7 +11,7 @@ static struct {
 	size_t at;
 } known[PLACES];                   /* earlier ends of the output */
 static int places;
-static long steps, copies;
+static long steps, copies, cuts;
 
 static size_t
 some_size(void)
@@ -93,7 +93,7 @@ replace(Output *o)
 static int
 step(Output *o)
 {
-	const int kind = some(9);
+	const int kind = some(10);
 	const size_t n = kind ? some_size() : smaller(some_size(), MOST_ADDED);
 	uint8_t *const data = malloc(n);
 	int done = 1;
@@ -134,6 +134,23 @@ step(Output *o)
 		(some(2) ? output_clear : output_rewind)(o);
 		size = places = 0;
 		break;
+	case 8:
+		/* Go back to one of the places. Those behind it are gone. */
+		if (places) {
+			const int i = some(places);
+			const Place back = known[i].place;
+			size = known[i].at;
+			output_cut(o, back, size);
+			int left = 0;
+			for (int k = 0; k < places; k++)
+				if (known[k].at < size || k == i)
+					known[left++] = known[k];
+			places = left;
+			if (o->size != size || o->last != back.piece || o->last->next)
+				fail("%zu bytes after going back to %zu", o->size, size);
+			cuts++;
+		}
+		break;
 	default:
 		if (o->first && places < PLACES) {
 			known[places].place = output_end(o);
@@ -157,6 +174,6 @@ main(int argc, char **argv)
 		compare(&o);
 		output_clear(&o);
 	}
-	printf("output: %ld steps, %ld copies\n", steps, copies);
+	printf("output: %ld steps, %ld copies, %ld times back\n", steps, copies, cuts);
 	return finish();
 }

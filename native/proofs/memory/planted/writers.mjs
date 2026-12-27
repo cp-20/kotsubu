@@ -78,4 +78,16 @@ export default [
     ["a band more than a sample has room for", "png-writer.c", "try_sample", "i < bands; i++)\n\t\ttake_band", "i <= bands; i++)\n\t\ttake_band"],
     ["a segment has more of a profile than the plan for memory has room for", "jpeg-writer.c", "write_profile", "i < parts - 1 ? MOST :", "i < parts - 1 ? MOST + 1 :", calls("begin_segment")],
     ["the place for a whole animation isn't one that the plan knows", "webp.c", "place_output", "output_room(&m->out, most, USUAL_ROOM, &room)", "output_space(&m->out, most, &room)", calls("output_space")],
+    // Every changed pixel has a mark, and a frame over the last one shows just those.
+    ["the last of four pixels gets no mark", "shrink.c", "put_marked", "wasm_v128_store(dst, pixels);\n\tmarks[x >> 4] |= (wasm_i32x4_bitmask(equal) ^ 15)", "wasm_v128_store(dst, pixels);\n\tmarks[x >> 4] |= ((wasm_i32x4_bitmask(equal) ^ 15) & 7)", value],
+    ["the marks of four pixels belong to the first four of their word", "shrink.c", "mark_four", "wasm_v128_store(old, pixels);\n\tmarks[x >> 4] |= (wasm_i32x4_bitmask(equal) ^ 15) << (x & 12)", "wasm_v128_store(old, pixels);\n\tmarks[x >> 4] |= wasm_i32x4_bitmask(equal) ^ 15", value],
+    ["the last pixels of a row get no marks", "shrink.c", "mark_row", "for (; x < end; x++)", "for (; x + 1 < end; x++)", value],
+    ["the pixels of a row at the right edge get no marks", "shrink.c", "mark_changes", "mark_row(from + row, to + row, marks + first, r.x, end)", "mark_row(from + row, to + row, marks + first, r.x, end - 1)", value],
+    ["the last mark is behind the rectangle", "marks.c", "marked_columns", "16 * last + 32 - __builtin_clz", "16 * last + 31 - __builtin_clz", value],
+    ["the last row with marks is behind the rectangle", "marks.c", "marked_rect", "r.x + r.w) - left, rows };", "r.x + r.w) - left, rows - (rows > 1) };", value],
+    ["words of the last row aren't joined", "marks.c", "join_eight", "for (int y = 1; y < rows; y++)\n\tLOOP(writes(y, v)", "for (int y = 1; y < rows - 1; y++)\n\tLOOP(writes(y, v)", value],
+    ["a pixel that is almost opaque hides the old one", "png-writer.c", "store_changed", "SPLAT32(0xfeffffff)", "SPLAT32(0xfdffffff)", value],
+    ["a pixel that didn't change stays in the frame", "png-writer.c", "store_changed", "11, 14, 13, 12, 15), none)", "11, 14, 13, 12, 15), wasm_v128_and(none, SPLAT32(0xffffff)))", value],
+    ["blue comes before red", "png-writer.c", "store_changed", "p, p, 2, 1, 0, 3,", "p, p, 0, 1, 2, 3,", value],
+    ["the last pixels of a row take the marks of the first ones", "png-writer.c", "fill_changes", "marks_from(marks, c->left + x) & ((1", "marks_from(marks, c->left) & ((1", value],
 ];

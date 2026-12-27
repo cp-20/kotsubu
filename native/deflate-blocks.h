@@ -43,6 +43,7 @@ typedef struct {
 	Output *to;
 	size_t measures;               /* Count only (SIZE_MAX) or write if at most this many bytes. Zero always writes. */
 	size_t measured;
+	size_t left;                   /* Give up if there are so many bits or more, see deflate_give_up(). 0: never */
 } Bits;
 
 typedef struct {
@@ -75,7 +76,7 @@ typedef struct {
 	whichever(any_symbol, DISTANCES + 2, (b)->uses.distances[any_symbol] <= (n)))
 #define BITS(b, most) (object((b)->packed, PACKED + SPARE) && (b)->count <= 7 && (b)->size <= (most))
 #define NEW_BITS(b) (b)->size, (b)->bits, (b)->count, whole((b)->packed)
-#define NEW_FILE(b) NEW_BITS(b), (b)->measures, (b)->measured, (b)->crc, *(b)->to, heap
+#define NEW_FILE(b) NEW_BITS(b), (b)->measures, (b)->measured, (b)->left, (b)->crc, *(b)->to, heap
 #define FLUSHED(b) ((b)->count <= 7 && (b)->size <= PACKED / 2)
 
 /* The symbol for a length minus SHORTEST, and how many extra bits it has */
@@ -131,6 +132,11 @@ PROMISE(
 	writes(b->uses, b->sampled, b->counted, b->listed)
 	gives(b->counted == b->literal_count && b->listed == b->count && USES_KNOWN(b, b->count))
 );
+
+/* Everything in `uses` takes so many bits or more, whatever codes the block gets. The literals
+ * can be others than those in `uses`, which are only a sample in photos. */
+size_t least_bits(const Block *b, const uint32_t *literals)
+PROMISE(needs(object(b, sizeof(Block)) && (points(literals, b->uses.literals) || object(literals, 4 * LITERALS))) writes());
 
 /* Only the proofs of deflate-blocks.c follow what is written. */
 #if defined(CBMC) && defined(FOLLOWS_BLOCKS)

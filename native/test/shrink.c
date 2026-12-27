@@ -296,6 +296,11 @@ check(int w, int h, int out_w, int out_h, int grid)
 		const Rect marked = mark_update((const uint8_t *) src, some(2) ? changes : NULL, w, h, r, 0, (uint8_t *) copied, noted, &clear);
 		if (memcmp(copied, src, 4 * pixels) || !same_rect(marked, mark_seen(want, last, src, w, h)) || !same_marks(noted, want, w, h, r))
 			fail("%s: wrong marks for a copy", name);
+		memcpy(copied, last, 4 * pixels);
+		memset(noted, 0xff, 2 * MARK_WORDS(w) * h);
+		mark_changes((const uint8_t *) src, w, h, r, (uint8_t *) copied, noted);
+		if (memcmp(copied, src, 4 * pixels) || !marks_right(noted, src, last, w, r))
+			fail("%s: wrong marks for what differs", name);
 
 		memcpy(last, kept, 4 * pixels);
 		for (size_t i = 0; i < pixels; i++)

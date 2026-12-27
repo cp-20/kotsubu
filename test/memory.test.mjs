@@ -117,7 +117,8 @@ for (const [kind, w, h, ...results] of large) for (const options of results) tes
     const file = source(kind, w, h), careful = { ...options, careful: 1 };
     const v = create(), found = run(v, kind, file, w, h, careful);
     assert(!found.status, `status ${found.status}`);
-    if (/profile/i.test(kind)) assert(["ICCP", "iCCP", "ICC_PROFILE"].some(name => Buffer.from(found.data).includes(name)), "no profile");
+    // Animated PNG files have none, see docs/api.md.
+    if (/profile/i.test(kind) && !(found.frames > 1 && options.format === "png")) assert(["ICCP", "iCCP", "ICC_PROFILE"].some(name => Buffer.from(found.data).includes(name)), "no profile");
     const stages = plansFor(kind, file.length, w, h, options, found), needs = max(...stages.map(plan => plan.needs));
     t.diagnostic(`plan ${(needs / 1e6).toFixed(1)} MB, used ${(v._heap_end() / 1e6).toFixed(1)} MB`);
     assert(needs <= whole, `The plan needs ${needs} bytes.`);

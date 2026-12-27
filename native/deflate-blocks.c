@@ -865,6 +865,54 @@ count_uses(Block *b)
 	b->listed = b->count;
 }
 
+/* 256 * log2(x), or less, but not by 24 */
+INLINE vec
+logs_of(vec x)
+{
+	/* The exponent of a float and the first bits behind it are a line from one power of two to the
+	 * next. The logarithm is above it by up to 0.0861. */
+	return wasm_i32x4_sub(wasm_i32x4_shr(wasm_f32x4_convert_i32x4(x), 15), SPLAT32(127 << 8));
+}
+
+/* No code for these symbols takes fewer bits: their entropy. `all` is how many there are, also
+ * others that share the code. */
+static uint32_t
+entropy_of(const uint32_t *uses, int n, uint32_t all)
+PROMISE(needs(n >= 0 && n <= LITERALS && n % 4 == 0 && object(uses, 4 * n)) writes())
+{
+	const vec most = wasm_i32x4_sub(logs_of(wasm_i32x4_splat(all)), SPLAT32(24));
+	vec sum = SPLAT32(0);
+	for (int i = 0; i < n; i += 4)
+	LOOP(writes(i, sum) keeps(i >= 0 && i <= n && i % 4 == 0) lessens(n - i)) {
+		const vec u = wasm_v128_load(uses + i);
+		sum = wasm_i32x4_add(sum, wasm_i32x4_mul(u, wasm_i32x4_max(wasm_i32x4_sub(most, logs_of(u)), SPLAT32(0))));
+	}
+	sum = wasm_i32x4_add(sum, wasm_i32x4_shuffle(sum, sum, 2, 3, 0, 1));
+	sum = wasm_i32x4_add(sum, wasm_i32x4_shuffle(sum, sum, 1, 0, 3, 2));
+	const uint32_t bits = (uint32_t) wasm_i32x4_extract_lane(sum, 0) / 256;
+	return bits;
+}
+
+size_t
+least_bits(const Block *b, const uint32_t *literals)
+{
+	const Uses *const u = &b->uses;
+	uint32_t lengths[32] = { 0 };
+	size_t more = 0;
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, more, whole(lengths)) {
+		int extra;
+		lengths[(length_symbol(i, &extra) - LITERALS) & 31] += u->lengths[i];
+		more += extra * u->lengths[i];
+	}
+	for (int i = 0; i < DISTANCES; i++) COUNTS(i, DISTANCES, more)
+		more += distance_bits(i) * u->distances[i];
+	/* No code is shorter than one bit either. */
+	const uint32_t all = b->counted + b->listed, known = b->listed;
+	const uint32_t first = entropy_of(literals, LITERALS, all) + entropy_of(lengths, 32, all);
+	const uint32_t second = entropy_of(u->distances, DISTANCES + 2, known);
+	return more + (first > all ? first : all) + (second > known ? second : known);
+}
+
 /* ---- Blocks ---- */
 
 /* How many bits a block has with these codes, without its start */

@@ -5,11 +5,67 @@
 #include "contracts.h"
 #include "lanczos.h"
 #include "lines.h"
+#include "mark-words.h"
 #include "rect.h"
 #include "unseen.h"
 
-/* The words of a row of w pixels */
-#define MARK_WORDS(w) (((w) + 15) >> 4)
+/* Every pixel that changed needs a mark, since writers can leave out all others. So the proofs of the
+ * functions that make marks or look for them follow one pixel. It can be any one, so what is true for it is
+ * true for all. Other proofs see nothing of it. */
+#if defined(CBMC) && defined(FOLLOWS_MARKS)
+anything(any_row);
+anything(any_column);
+extern const uint32_t last_pixel;    /* what it was before: any color */
+#define PIXEL_IN(r) (any_column >= (r).x && any_column < (r).x + (r).w && any_row >= (r).y && any_row < (r).y + (r).h)
+#define HAS_MARK(line, column) ((line)[(column) >> 4] >> ((column) & 15) & 1)
+#define PIXEL_OF(canvas, w) ((const uint32_t *) (canvas))[PRODUCT(any_row, w) + (uint32_t) any_column]
+#define PIXEL_MARKED(marks, w) HAS_MARK((marks) + PRODUCT(any_row, MARK_WORDS(w)), any_column)
+/* The canvas has the old pixel, and then it's still the same or it has a mark. */
+#define PIXEL_IS_OLD(canvas, w, h) (!PIXEL_IN(((Rect) { 0, 0, w, h })) || PIXEL_OF(canvas, w) == last_pixel)
+#define CHANGE_HAS_MARK(canvas, marks, w, h) (!PIXEL_IN(((Rect) { 0, 0, w, h })) || PIXEL_OF(canvas, w) == last_pixel || PIXEL_MARKED(marks, w))
+/* The rectangle has the mark, if there is one. */
+#define MARK_INSIDE(marks, stride, all, r) (!PIXEL_IN(all) || !HAS_MARK((marks) + PRODUCT(any_row, stride), any_column) || PIXEL_IN(r))
+/* The word of the pixel is not among those from `start` to `end`, or it is zero. */
+#define NO_MARK(row, start, end) (any_column < 0 || any_column >> 4 < (start) || any_column >> 4 >= (end) || (row)[any_column >> 4] == 0)
+/* join_marks() keeps the marks of row `joined`, which can be any one. */
+static int __attribute__((unused)) joined, word;     /* `word` is that of the pixel behind the pointers of join_eight() */
+#define JOINED(marks, stride, rows, start, end, out) (joined < 0 || joined >= (rows) || PRODUCT(joined, stride) > PRODUCT((rows) - 1, stride) || \
+	any_column < 0 || any_column >> 4 < (start) || any_column >> 4 >= (end) || \
+	((marks)[PRODUCT(joined, stride) + (uint32_t) (any_column >> 4)] & ~(out)[any_column >> 4]) == 0)
+#define marks_say(...) __VA_ARGS__
+/* The column of that pixel in the row that a function works on, or -1 if it is in another one */
+static int __attribute__((unused)) lane;
+#define MARK_VARIABLES , lane, joined, word
+#define MARKED_VARIABLES joined, word
+#define JOIN_VARIABLES , word
+/* Rows of a canvas are apart. */
+static inline void
+other_rows(int y, int other, int all, int size)
+PROMISE(
+	needs(y >= 0 && y < all && all <= MOST_SAMPLES && size >= 1 && size <= MOST_SAMPLES)
+	writes()
+	gives(other < 0 || other >= all || PRODUCT(other, size) <= PRODUCT(all, size) - size)
+	gives(other < 0 || other >= y || PRODUCT(other, size) + size <= PRODUCT(y, size))
+	gives(other <= y || other >= all || PRODUCT(y, size) + size <= PRODUCT(other, size))
+)
+{
+	if (other >= 0 && other < all) {
+		(void) line_start(other, all, size);
+		lines_apart(other, y, size);
+		lines_apart(y, other, size);
+	}
+}
+#else
+#define PIXEL_IS_OLD(canvas, w, h) 1
+#define CHANGE_HAS_MARK(canvas, marks, w, h) 1
+#define MARK_INSIDE(marks, stride, all, r) 1
+#define NO_MARK(row, start, end) 1
+#define JOINED(marks, stride, rows, start, end, out) 1
+#define marks_say(...)
+#define MARK_VARIABLES
+#define MARKED_VARIABLES
+#define JOIN_VARIABLES
+#endif
 
 /* Words that follow each other */
 typedef struct {
@@ -30,10 +86,11 @@ PROMISE(
 	needs(start >= 0 && start <= 1 << 16 && end >= 0 && end <= 1 << 16 && (start >= end || object(row, 2 * end)))
 	writes()
 	gives(returned.start >= start && returned.start <= returned.end && (returned.end <= end || returned.start == returned.end))
+	gives(NO_MARK(row, start, returned.start < returned.end ? returned.start : end))
 )
 {
 	while (start < end && !row[start])
-	COUNTS(start, end)
+	LOOP(writes(start) keeps(start >= entered(start) && start <= end && NO_MARK(row, entered(start), start)) lessens(end - start))
 		start++;
 	int behind = start;
 	while (behind < end && row[behind])
@@ -48,7 +105,8 @@ PROMISE(
 	needs(stride >= 0 && stride <= MARK_WORDS(MOST_SAMPLES) && rows >= 1 && rows <= MOST_SAMPLES)
 	needs(words.start >= 0 && words.start <= words.end && words.end <= MARK_WORDS(MOST_SAMPLES))
 	needs(PRODUCT(rows - 1, stride) <= 1 << 23 && object(marks, 2 * (PRODUCT(rows - 1, stride) + words.end)) && object(out, 2 * words.end))
-	writes(bytes(out, 2 * words.end))
+	writes(bytes(out, 2 * words.end) JOIN_VARIABLES)
+	gives(JOINED(marks, stride, rows, words.start, words.end, out))
 );
 /* The smallest rectangle with all marks of a picture whose rows have this many
  * words. There are none in the words around r which are not in r. */
@@ -57,9 +115,10 @@ PROMISE(
 	needs(stride >= 1 && stride <= MARK_WORDS(MOST_SAMPLES) && r.x >= 0 && r.y >= 0 && r.w >= 0 && r.h >= 0)
 	needs(r.x <= 16 * stride - r.w && r.y <= MOST_SAMPLES - r.h && r.w <= 16 * stride && r.h <= MOST_SAMPLES)
 	needs(PRODUCT(r.y + r.h, stride) <= 1 << 23 && object(marks, 2 * PRODUCT(r.y + r.h, stride)))
-	writes()
+	writes(MARKED_VARIABLES)
 	gives(returned.x >= 0 && returned.y >= 0 && returned.w >= 0 && returned.h >= 0)
 	gives(returned.x <= r.x + r.w - returned.w && returned.y <= r.y + r.h - returned.h)
+	gives(MARK_INSIDE(marks, stride, r, returned))
 );
 
 /* The samples of a side of `to` which are at least partly above those from
@@ -91,5 +150,5 @@ PROMISE(
 	needs(r.w >= 1 && r.h >= 1 && r.x >= 0 && r.y >= 0 && r.x <= w - r.w && r.y <= h - r.h && r.w <= w && r.h <= h)
 	needs(CHANGE_MAP(marks, w, h, changed, reach))
 	needs(PRODUCT(MARK_WORDS(r.h), MARK_WORDS(r.w)) <= 1 << 18 && UNSEEN_OF(out, r.w, r.h))
-	writes(whole(out))
+	writes(whole(out) JOIN_VARIABLES)
 );
