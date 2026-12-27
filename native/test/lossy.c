@@ -1,7 +1,7 @@
 /* vp8/encoder.c against the decoder of libwebp. Each block is predicted from
  * the ones before it, so any difference between both goes on to the lowest row.
- * There, the pixels have to be the same. The others have to be near the source
- * with fine quantizers. */
+ * There, the pixels have to be the same. The others can only be as far from the
+ * source as rounding with their quantizers allows. */
 #include <webp/decode.h>
 #include "../vp8/encoder.c"
 #include "check.h"
@@ -357,8 +357,60 @@ load_still(Blocks *b, const Source *p, int column, int row)
 	load_pixels(b, &strip, column, (least < 255 ? UNSEEN_CLEAR : 0) | (most ? 0 : UNSEEN_LIGHT));
 }
 
+/* How far a wave with this step can be from the source, as webpPrecision in Lossy.lean says: `part` of a step, and a bit for the numbers
+ * of the encoder */
+static double
+wave_error(double part, int step)
+{
+	return part * step + 0.55 * step * step / (1 << 14) + 0.62;
+}
+
+/* The largest error of a sample that rounding can lead to, and of the root of the sum of the squares in 4 x 4 of them */
+typedef struct {
+	double sample, block;
+} Worst;
+
+/* All waves of a block have their largest error here, with the sign that adds up in one of its samples. */
+static Worst
+worst_errors(const Vp8Tuning *t, int color)
+{
+	static const double at[2][4] = { { 1, 1.30657, 1, 0.5412 }, { 1, 0.5412, 1, 1.30657 } };    /* a wave in the first or the second sample */
+	const int ac = vp8_ac_steps[t->step], place = clamp(t->step + t->second, 0, 127), second = vp8_ac_steps[place] * 155 / 100;
+	const int dc = vp8_dc_steps[clamp(t->step + (color ? t->chroma_mean : t->mean), 0, color ? 117 : 127)];
+	/* The mean of a block can also come from 16 waves of means. */
+	const double means = (wave_error(0.55, 2 * vp8_dc_steps[place]) + 15 * wave_error(0.55, second < 8 ? 8 : second)) / 8 + 0.5;
+	const double own = wave_error(0.55, dc), mean = color ? own : fmax(own, means);
+	/* A quotient can be wrong by step / 2^14 of it, and the difference of two blocks is 4 * 255 at most. Then samples are
+	 * rounded, here and in the decoder. */
+	const double rest = 1020. * (color ? ac > dc ? ac : dc : fmax(ac, fmax(second, 2 * vp8_dc_steps[place]))) / (1 << 14), rounded = 1.1;
+	Worst w = { 0, 0 };
+	for (int i = 0; i < 4; i++) {
+		double sum = 0, squares = 0;
+		for (int k = 0; k < 16; k++) {
+			const int waves = k % 4 + k / 4;
+			const double error = !k ? mean : wave_error(color ? 0.55 : 0.55 + 0.08 * (waves - 1), ac);
+			sum += at[i % 2][k % 4] * at[i / 2][k / 4] / 8 * error;
+			squares += error * error / 4;
+		}
+		w = (Worst) { fmax(w.sample, sum + rest + rounded), sqrt(squares) + rest + 4 * rounded };
+	}
+	return w;
+}
+
+/* Add the error of a sample, and compare it with the largest one that can be. */
 static void
-compare(const char *name, const Source *p, const uint8_t *payload, size_t size, int fine)
+judge_sample(const char *name, Error *all, double *squares, double error, Worst worst)
+{
+	add_error(all, error);
+	*squares += error * error;
+	if (fabs(error) > worst.sample)
+		fail("%s: a sample is wrong by %.1f, but rounding can only change it by %.1f", name, fabs(error), worst.sample);
+	else if (*squares > worst.block * worst.block)
+		fail("%s: a block is wrong by %.1f, but rounding can only change it by %.1f", name, sqrt(*squares), worst.block);
+}
+
+static void
+compare(const char *name, const Source *p, const uint8_t *payload, size_t size, int fine, const Vp8Tuning *tuning)
 {
 	uint8_t *const file = calloc(1, size + 21);
 	memcpy(file, "RIFF\0\0\0\0WEBPVP8 ", 16);
@@ -381,38 +433,37 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	const int exact = !p->planar;
 	double (*const light)[16][16] = malloc(exact ? sizeof(*light) * (stride / 16) * (rows / 16) : 1);
 	uint8_t (*const tints)[2][8][8] = malloc(exact ? sizeof(*tints) * (stride / 16) * (rows / 16) : 1);
-	double ignored[16][16];
+	double (*const doubt)[16][16] = malloc(exact ? sizeof(*doubt) * (stride / 16) * (rows / 16) : 1);
+	double *const squares = calloc(stride / 4 * (rows / 4) * 2, sizeof(double));
+	const Worst bright = worst_errors(tuning, 0), colored = worst_errors(tuning, 1);
+	uint8_t *const close = calloc(stride / 16, rows / 16);
 	for (int i = 0; exact && i < stride / 16 * (rows / 16); i++) {
 		const int column = i % (stride / 16), row = i / (stride / 16);
 		Blocks b;
 		if (!p->opaque)
 			load_still(&b, p, column, row);
-		right_samples(p, 16 * column, 16 * row, light[i], ignored, tints[i], p->opaque ? NULL : (const uint8_t *) b.chroma);
+		close[i] = right_samples(p, 16 * column, 16 * row, light[i], doubt[i], tints[i], p->opaque ? NULL : (const uint8_t *) b.chroma) < 0;
 	}
-	double most = 0;
 	for (int y = 0; y < p->h; y++)
 		for (int x = 0; x < p->w; x++) {
 			if (!p->planar && !p->opaque && !p->alpha[y * p->w + x])
 				continue;
-			double want;
-			if (p->planar)
-				want = p->planes[y * stride + x];
-			else
-				want = light[y / 16 * (stride / 16) + x / 16][y % 16][x % 16];
-			most = fmax(most, add_error(&errors[0][!fine], got->y[y * got->y_stride + x] - want));
+			const int at = y / 16 * (stride / 16) + x / 16;
+			if (close[at])
+				continue;
+			const double want = p->planar ? p->planes[y * stride + x] : light[at][y % 16][x % 16], unsure = p->planar ? 0 : doubt[at][y % 16][x % 16];
+			judge_sample(name, &errors[0][!fine], &squares[y / 4 * (stride / 4) + x / 4], got->y[y * got->y_stride + x] - want, (Worst) { bright.sample + unsure, bright.block + 4 * unsure });
 		}
 	for (int i = 0; i < 2; i++)
 		for (int y = 0; y < (p->h + 1) / 2; y++)
 			for (int x = 0; x < (p->w + 1) / 2; x++) {
 				const double want = p->planar ? p->planes[stride * rows + (i * rows / 2 + y) * stride / 2 + x] :
 					tints[y / 8 * (stride / 16) + x / 8][i][y % 8][x % 8];
-				if (want < 0 || (exact && !want))
+				if (want < 0 || (exact && (!want || close[y / 8 * (stride / 16) + x / 8])))
 					continue;
-				most = fmax(most, add_error(&errors[1][!fine], (i ? got->v : got->u)[y * got->u_stride + x] - want));
+				double *const sum = &squares[stride / 4 * (rows / 4) + i * (stride / 8) * (rows / 8) + y / 4 * (stride / 8) + x / 4];
+				judge_sample(name, &errors[1][!fine], sum, (i ? got->v : got->u)[y * got->u_stride + x] - want, colored);
 			}
-	/* The largest fine step is about 9. Rounding 16 waves with it rarely adds up to more than that in a single sample. */
-	if (fine && most > 10)
-		fail("%s: a sample is wrong by %.1f", name, most);
 	if (p->h % 16 == 0) {
 		const int half = (p->w + 1) / 2, last = p->h / 2 - 1;
 		if (memcmp(got->y + (p->h - 1) * got->y_stride, p->lowest->y, p->w) || memcmp(got->u + last * got->u_stride, p->lowest->u, half) ||
@@ -423,6 +474,9 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	free(file);
 	free(light);
 	free(tints);
+	free(doubt);
+	free(squares);
+	free(close);
 }
 
 static uint8_t *
@@ -523,7 +577,7 @@ check(int round)
 			char name[100];
 			snprintf(name, sizeof(name), "round %d, picture %d of %d, %dx%d%s, step %d", round, i, count, list[i].w, list[i].h,
 				list[i].planar ? ", planes" : list[i].opaque ? "" : ", alpha", t.step);
-			compare(name, &list[i], payload, size, fine);
+			compare(name, &list[i], payload, size, fine, &v->tuning);
 			free(payload);
 			drop(&list[i]);
 		}
@@ -1026,7 +1080,7 @@ check_early(void)
 			output_clear(&out);
 			char name[60];
 			snprintf(name, sizeof(name), "picture %d of %d, %s", i, count, kind & 1 ? "several runs" : "one run");
-			compare(name, &list[i], payload, size, 0);
+			compare(name, &list[i], payload, size, 0, &v->tuning);
 			free(payload);
 			drop(&list[i]);
 		}
