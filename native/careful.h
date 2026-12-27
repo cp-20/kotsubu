@@ -11,7 +11,7 @@
 
 /* This attempt fails for another reason, but a careful one can work. */
 void need_care(void)
-PROMISE(needs(1) writes(CARE_VARIABLES));
+PROMISE(needs(1) writes(CARE_VARIABLES) gives(care_is_needed));
 
 /* The blocks that are requested between optional_requests(1) and optional_requests(0) are
  * optional: the code goes on if there is no memory for them. All of them are free again at

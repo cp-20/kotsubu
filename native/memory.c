@@ -14,6 +14,7 @@ void
 need_care(void)
 {
 	refused = 1;
+	only_proof(__CPROVER_assume(care_is_needed);)
 }
 
 /* The linker replaces emscripten_resize_heap() with this. */

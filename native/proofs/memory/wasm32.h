@@ -27,6 +27,10 @@ extern uint64_t heap_now, heap_most;
 extern int heap_can_fail;
 #define heap_result(p) ((p) ? (void) 0 : __CPROVER_assume(heap_can_fail))
 
+/* The same for need_care(): nobody writes this, and it's only 1 if a careful attempt was asked for. So
+ * gives(returned != 413 || care_is_needed) means that 413 only comes after that call. */
+extern int care_is_needed;
+
 static inline void
 more_heap(uint64_t size)
 {
