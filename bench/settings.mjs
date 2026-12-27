@@ -8,7 +8,7 @@ export function scope(args = process.argv) {
     if (!Number.isSafeInteger(every) || every < 1) throw new Error("--every needs a positive integer");
     const chosen = groups.flatMap(g => pictures.filter(p => p.group === g.id).filter((_, i) => smoke ? i === 0 : i % every === 0));
     return { complete: !smoke && every === 1, chosen, smoke,
-        root: resolve("bench/local", smoke ? "smoke" : every > 1 ? "every" + every : "run") };
+        root: resolve("bench/local", (args.includes("--more") ? "more-" : "") + (smoke ? "smoke" : every > 1 ? "every" + every : "run")) };
 }
 
 // What the pictures become. The first one is for all of them and for all engines, the others show

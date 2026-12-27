@@ -1,4 +1,4 @@
-// node bench/fetch.mjs [--smoke | --every=N]: get the pictures that are missing in bench/local/pictures
+// node bench/fetch.mjs [--more] [--smoke | --every=N]: get the pictures that are missing in bench/local/pictures
 //
 // All of them have about 270 MB. The run that the options stand for may need less.
 import { createHash } from "node:crypto";
@@ -8,7 +8,8 @@ import sharp from "sharp";
 import { folder, pictures } from "./pictures.mjs";
 import { scope } from "./settings.mjs";
 
-const right = (p, data) => createHash("sha256").update(data).digest("hex") === p.sha256;
+// One website stores the same JPEG picture in two ways, and which one comes depends on the server.
+const right = (p, data) => [p.sha256, p.other].includes(createHash("sha256").update(data).digest("hex"));
 
 async function download(p) {
     for (let attempt = 0; ; attempt++) {

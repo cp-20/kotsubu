@@ -16,7 +16,7 @@ import { folder } from "./pictures.mjs";
 import { scope } from "./settings.mjs";
 
 // The other groups have the same still pictures in other formats, or animations.
-export const still = ["photos", "large", "screens", "drawings"];
+export const still = ["photos", "large", "screens", "drawings", "phone", "web", "products", "faces", "scans", "phones", "comics", "pixels", "charts", "banners", "stickers"];
 export const qualities = { webp: [35, 50, 65, 80, 90, 95], jpeg: [40, 55, 70, 80, 88, 94] };
 export const side = 360;
 

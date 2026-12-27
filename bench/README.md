@@ -85,6 +85,23 @@ repository, and nobody has removed any because of its result.
 | Animations | 80 GIF files, mostly recordings of a screen | Documentation of seven projects on GitHub |
 | Photos in WebP, photos in AVIF, screenshots in WebP | 60 files each | Every second picture of the groups above, written by sharp |
 
+### More kinds of pictures
+
+All 120 photos above have 1024 pixels on the longer side and no EXIF data, and no
+screenshot is from a phone. [more.json](more.json) has 200 other files for that:
+original photos of phones and cameras, photos and logos from websites, food products,
+faces, scans, screenshots of phones, prints, pixel art, charts, maps, banners, and small
+animations. They come from other sources. The number of each kind was fixed before any of
+them was converted, and nobody has exchanged one because of its result.
+
+With `--more`, the scripts take these pictures instead of the first ones. The published
+page doesn't have them.
+
+```sh
+node bench/fetch.mjs --more
+node bench/quality.mjs --more --every=8
+```
+
 ## Method
 
 1. [measure.mjs](measure.mjs) bundles [one small Worker](worker.mjs) with each

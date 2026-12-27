@@ -1,10 +1,25 @@
-// The pictures of the benchmark: 500 public files, and some of them again in other formats.
+// The pictures of the benchmark: 500 public files, and some of them again in other formats. With --more, there are 200 others
+// instead: kinds that are rare or missing among the first ones, from other sources.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-export const folder = fileURLToPath(new URL("local/pictures/", import.meta.url));
+const more = process.argv.includes("--more");
+export const folder = fileURLToPath(new URL(more ? "local/more-pictures/" : "local/pictures/", import.meta.url));
 
-export const groups = [
+export const groups = more ? [
+    { id: "phone", name: "Original photos", note: "JPEG from phones and cameras, 8 megapixels or more" },
+    { id: "web", name: "Photos from websites", note: "JPEG, compressed before" },
+    { id: "products", name: "Food products", note: "JPEG" },
+    { id: "faces", name: "Faces", note: "JPEG" },
+    { id: "scans", name: "Scans", note: "JPEG, sheets with plants and labels" },
+    { id: "phones", name: "Screenshots of phones", note: "PNG and JPEG" },
+    { id: "comics", name: "Prints and drawings", note: "JPEG" },
+    { id: "pixels", name: "Pixel art", note: "PNG" },
+    { id: "charts", name: "Charts and maps", note: "PNG" },
+    { id: "banners", name: "Banners", note: "PNG, JPEG and WebP" },
+    { id: "stickers", name: "Icons and logos", note: "PNG, 32 to 512 pixels" },
+    { id: "small", name: "Small animations", note: "GIF and WebP" },
+] : [
     { id: "photos", name: "Photos", note: "JPEG, about 0.8 megapixels" },
     { id: "large", name: "Large photos", note: "JPEG, about 9 megapixels" },
     { id: "photos-webp", name: "Photos in WebP", note: "about 0.8 megapixels", of: "photos", kind: "webp", options: { quality: 80 } },
@@ -15,7 +30,7 @@ export const groups = [
     { id: "recordings", name: "Animations", note: "GIF, mostly recordings of a screen" },
 ];
 
-const list = JSON.parse(readFileSync(new URL("pictures.json", import.meta.url)));
+const list = JSON.parse(readFileSync(new URL(more ? "more.json" : "pictures.json", import.meta.url)));
 const withFile = p => ({ ...p, group: p.id.split("/")[0], file: `${p.id}.${p.kind === "jpeg" ? "jpg" : p.kind}` });
 
 // Every second picture of a group also exists in another format. fetch.mjs makes these files.
