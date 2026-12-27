@@ -85,6 +85,9 @@ typedef struct {
 #define SIZE_TOO_LARGE(img, w, h, pixels) ((w) > MOST_SAMPLES || (h) > MOST_SAMPLES || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
 	RESULT_TOO_LARGE(img))
 #define RESULT_TOO_LARGE(img) ((uint32_t) (img)->width * (uint32_t) (img)->height > (uint32_t) ((img)->lossless ? MOST_LOSSLESS : MOST_RESULT))
+/* A result is never larger than its source. So a source with fewer pixels than any limit never gets 413. */
+#define SOURCE_TOO_LARGE(w, h, pixels) ((w) > MOST_SAMPLES || (h) > MOST_SAMPLES || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
+	(uint32_t) (w) * (uint32_t) (h) > MOST_LOSSLESS)
 /* Check the size of the source, and choose that of the result. Returns 0, 413 if one of them is too large, or 422 if a
  * side has no pixels. */
 int dimensions_limit(Image *img, int w, int h, int pixels)
@@ -95,6 +98,7 @@ PROMISE(
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, pixels))
+	gives(returned != 413 || SOURCE_TOO_LARGE(w, h, pixels))
 	gives(returned || (img->resized != 0) == (w != img->width || h != img->height))
 	gives(returned || (img->width <= w && img->height <= h))
 );
@@ -106,6 +110,7 @@ PROMISE(
 	gives(returned || (img->source_w == (img->transpose ? h : w) && img->source_h == (img->transpose ? w : h)))
 	gives(returned == 0 || returned == 413 || w < 1 || h < 1)
 	gives(returned != 413 || SIZE_TOO_LARGE(img, w, h, MOST_PIXELS))
+	gives(returned != 413 || SOURCE_TOO_LARGE(w, h, MOST_PIXELS))
 	gives(returned || (img->width <= w && img->height <= h))
 );
 /* The pixels up to the last one of a picture whose rows are so many bytes apart */
