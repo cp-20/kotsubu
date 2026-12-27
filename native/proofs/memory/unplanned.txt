@@ -18,7 +18,7 @@ svg/sheet.c: open_sheet
 svg/svg.c: open_drawing
 svg/text.c: open_words
 vp8/encoder.c: vp8_new
-vp8l-any.c: choose_groups find_drawing_tokens photo_begin try_part write_drawing write_drawing_tokens write_photo_as write_with_care
+vp8l-any.c: choose_groups find_drawing_tokens group_indices photo_begin try_part write_drawing write_drawing_tokens write_photo_as write_with_care
 vp8l-picture.c: open_cache open_main_picture read_groups read_small_picture reserve_tables start_loop
 vp8l-reader.c: keep_factors keep_table vp8l_open
 vp8l.c: buffer_reserve make_tables scratch vp8l_new
