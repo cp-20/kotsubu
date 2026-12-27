@@ -45,12 +45,12 @@ else
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30)
 fi
 # The versions for tests use the JavaScript of Emscripten. That is asynchronous, so the
-# module of the package needs none of it, see src/engine/raster.mjs.
+# module of the package needs none of it, see src/engine/instance.mjs.
 if [[ ${SANITIZE:-}${COUNT:-} ]]; then
-    output=(-sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32
+    output=(-DEMSCRIPTEN_JAVASCRIPT -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32
         -sINCOMING_MODULE_JS_API=instantiateWasm,printErr,print -o "$out/raster.mjs")
 else
-    output=(-DOWN_GROWTH "$here/grow.c" -o "$out/raster.wasm")
+    output=("$here/grow.c" -o "$out/raster.wasm")
 fi
 simd=(-msimd128 -mrelaxed-simd)
 # Two headers with the same name for different things: promises would say something else, depending on the order.

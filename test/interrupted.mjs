@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { Script } from "node:vm";
 import { createAPI } from "../dist/api.mjs";
-import { raster } from "../dist/engine/raster.mjs";
+import { instantiate } from "../dist/engine/instance.mjs";
 import { png, stream } from "./inputs.mjs";
 
 // A Worker request ends at its CPU limit without an exception, and the
@@ -33,7 +33,7 @@ const wasm = new WebAssembly.Module(readFileSync(new URL("../dist/wasm/raster.wa
 const state = { instances: 0, endless: undefined };
 const { convert, optimize } = createAPI({
     core() {
-        const v = raster(wasm);
+        const v = instantiate(wasm);
         while (state.endless === "core");
         const run = v._proxy_convert;
         v._proxy_convert = (...args) => {

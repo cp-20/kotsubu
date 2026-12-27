@@ -17,12 +17,9 @@ patch -s -f -F 0 "$tmp/read.c" < "$here/complete/avif-alpha.patch"
 patch -s -f -F 0 "$tmp/read.c" < "$here/complete/avif-track.patch"
 emcc -Oz -DNDEBUG -flto -msimd128 -I"$prefix/include" -L"$prefix/lib" \
     -I"$root/avif/include" -DAVIF_CODEC_AOM=1 -DAVIF_CODEC_AOM_DECODE=1 -DAVIF_CODEC_AOM_ENCODE=1 \
-    "$here"/{memory,complete/avif}.c "$tmp"/{codec_aom,read}.c -lavif -laom --no-entry \
+    "$here"/{memory,grow,complete/{outside,avif}}.c "$tmp"/{codec_aom,read}.c -lavif -laom --no-entry \
     -Wl,--wrap=emscripten_resize_heap \
-    -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web -sDYNAMIC_EXECUTION=0 \
-    -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=8388608 \
+    -sSTANDALONE_WASM -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=8388608 \
     -sMAXIMUM_MEMORY=67108864 -sSTACK_SIZE=2097152 -sABORTING_MALLOC=0 \
-    -sMALLOC=emmalloc -sEXPORTED_FUNCTIONS=_malloc,_free \
-    -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \
-    -sINCOMING_MODULE_JS_API=instantiateWasm,printErr,print -o "$out/avif.mjs"
-wc -c "$out"/avif.{wasm,mjs}
+    -sMALLOC=emmalloc -sEXPORTED_FUNCTIONS=_malloc,_free -o "$out/avif.wasm"
+wc -c "$out/avif.wasm"

@@ -1,5 +1,6 @@
 // All bytes are generated here. Tests need no network or native codec.
 import { deflateSync, crc32 } from "node:zlib";
+import { colors, depth, fromStream, heif, rotated, size } from "../native/test/readers/writers/heif.mjs";
 
 function u32(n) {
     const bytes = Buffer.alloc(4);
@@ -334,3 +335,10 @@ export function countFrames(w, h, W, H, frames) {
         return [source + count(w, h, (right - left) * (bottom - top)), result + count(W, H, above(left, right, w, W) * above(top, bottom, h, H))];
     }, [0, 0]);
 }
+
+// One solid red 64 × 40 frame that is rotated, encoded by x265 with ctu=32 and info=0.
+const hevc = Buffer.from("AAAAAUABDAH//wFgAAADAJAAAAMAAAMAHpWYCQAAAAFCAQEBYAAAAwCQAAADAAADAB6gIIKWWVmuTK8BaAgAAAMACAAAAwAIQAAAAAFEAcFz0IkAAAEoAa8TgPUko//klR/9heeHrue/cVVuyskdcXA=", "base64");
+const { data, decoder } = fromStream(hevc, 1, 8);
+export const heic = heif([{ type: "hvc1", data, properties: [
+    size(64, 40), depth(3, 8), colors(1, 13, 6, false), decoder, rotated(1),
+] }], "heic");

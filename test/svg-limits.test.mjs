@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { convert, KotsubuError } from "kotsubu";
 import { convertSvg, DRAW } from "../dist/engine/core.mjs";
-import { raster } from "../dist/engine/raster.mjs";
+import { instantiate } from "../dist/engine/instance.mjs";
 import { flat } from "./inputs.mjs";
 import { contentOf, repeated } from "./svg-prices.mjs";
 
@@ -84,7 +84,7 @@ const top = (() => {
 
 // How many bytes of the stack it takes to draw a file
 function stackFor(content) {
-    const v = raster(wasm);
+    const v = instantiate(wasm);
     v.HEAPU8.fill(0xa5, top - size, top);
     const { status } = convertSvg(v, file(content, area), { width: 0, height: 0, quality: 80, format: "png" }, DRAW);
     assert(!status || status === 413, `${status}`);

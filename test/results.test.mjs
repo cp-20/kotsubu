@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as full from "kotsubu";
 import * as lite from "kotsubu/lite";
-import { colors, depth, fromStream, heif, rotated, size } from "../native/test/readers/writers/heif.mjs";
-import { flat, movie, png, svg } from "./inputs.mjs";
+import { flat, heic, movie, png, svg } from "./inputs.mjs";
 import { source } from "./memory-cases.mjs";
 import { pngScreens } from "./screens.mjs";
 
@@ -60,15 +59,9 @@ test("the three functions agree on bounds, frames, media types and the shortest 
 });
 
 test("the full entry reads the rotated primary HEIC image and lite refuses it", async () => {
-    // One solid red 64 × 40 frame, encoded by x265 with ctu=32 and info=0.
-    const hevc = Buffer.from("AAAAAUABDAH//wFgAAADAJAAAAMAAAMAHpWYCQAAAAFCAQEBYAAAAwCQAAADAAADAB6gIIKWWVmuTK8BaAgAAAMACAAAAwAIQAAAAAFEAcFz0IkAAAEoAa8TgPUko//klR/9heeHrue/cVVuyskdcXA=", "base64");
-    const { data, decoder } = fromStream(hevc, 1, 8);
-    const file = heif([{ type: "hvc1", data, properties: [
-        size(64, 40), depth(3, 8), colors(1, 13, 6, false), decoder, rotated(1),
-    ] }], "heic");
-    await check(full, file, "heic", 40, 64, 1);
+    await check(full, heic, "heic", 40, 64, 1);
     for (const call of [lite.convert, lite.optimize, lite.metadata])
-        await assert.rejects(call(file), { code: "UNSUPPORTED_FORMAT" });
+        await assert.rejects(call(heic), { code: "UNSUPPORTED_FORMAT" });
 });
 
 test("all actions return independent bytes that survive other calls", async () => {

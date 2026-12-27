@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { createAPI } from "../dist/api.mjs";
-import { raster } from "../dist/engine/raster.mjs";
+import { instantiate } from "../dist/engine/instance.mjs";
 import { animated, apng, chunk, png, tiff } from "./inputs.mjs";
 
 const module = new WebAssembly.Module(readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url)));
@@ -12,7 +12,7 @@ const module = new WebAssembly.Module(readFileSync(new URL("../dist/wasm/raster.
 function fresh() {
     const { convert } = createAPI({ core: () => {
         convert.loads++;
-        return convert.instance = raster(module);
+        return convert.instance = instantiate(module);
     } });
     return Object.assign(convert, { loads: 0 });
 }

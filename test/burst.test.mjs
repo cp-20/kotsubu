@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { bundle, worker } from "../scripts/workerd.mjs";
-import { flat, png } from "./inputs.mjs";
+import { flat, heic, png } from "./inputs.mjs";
 
 const source = entry => `import { convert } from "./dist/${entry}.mjs";
 let instances = 0;
@@ -16,21 +16,22 @@ WebAssembly.Instance = new Proxy(WebAssembly.Instance, { construct(create, value
 } });
 export default { async fetch(request) {
     const file = new Uint8Array(await request.arrayBuffer()), count = Number(new URL(request.url).pathname.slice(1));
-    const results = await Promise.all(Array.from({ length: count }, () => convert(file, { quality: 100 })));
+    const options = JSON.parse(request.headers.get("options"));
+    const results = await Promise.all(Array.from({ length: count }, () => convert(file, options)));
     return Response.json({ instances, sizes: results.map(({ width, height, frames }) => [width, height, frames].join()) });
 } };`;
 
 const small = png(40, 30, true), large = flat.movie(2000, 1200, 3);
 
-for (const entry of ["lite-worker", "worker"]) test(`calls at the same time share one instance of the common module in ${entry}.mjs`, async t => {
+for (const entry of ["lite-worker", "worker"]) test(`calls at the same time share one instance of each module in ${entry}.mjs`, async t => {
     const folder = mkdtempSync(join(tmpdir(), "kotsubu-burst-"));
     t.after(() => rmSync(folder, { recursive: true, force: true }));
     cpSync(fileURLToPath(new URL("../dist", import.meta.url)), join(folder, "dist"), { recursive: true });
     writeFileSync(join(folder, "index.mjs"), source(entry));
     const app = worker(bundle(folder));
     t.after(() => app.dispose());
-    async function run(count, body, size) {
-        const response = await app.dispatchFetch("http://localhost/" + count, { method: "POST", body });
+    async function run(count, body, size, options = { quality: 100 }) {
+        const response = await app.dispatchFetch("http://localhost/" + count, { method: "POST", body, headers: { options: JSON.stringify(options) } });
         const { instances, sizes } = await response.json();
         assert.deepEqual(sizes, Array(count).fill(size));
         return instances;
@@ -41,4 +42,7 @@ for (const entry of ["lite-worker", "worker"]) test(`calls at the same time shar
     // This one needs more than 32 MiB, so its instance doesn't stay.
     assert.equal(await run(1, large, "2000,1200,3"), 1);
     assert.equal(await run(12, small, "40,30,1"), 2, "after a large picture");
+    if (entry !== "worker") return;
+    assert.equal(await run(12, small, "40,30,1", { format: "avif" }), 3, "to AVIF");
+    assert.equal(await run(12, heic, "40,64,1"), 4, "from HEIC");
 });

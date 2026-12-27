@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
-import { raster } from "../dist/engine/raster.mjs";
+import { instantiate } from "../dist/engine/instance.mjs";
 import { animation, CLEAN, convertSvg, DRAW } from "../src/engine/core.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
 import { addNoise, anySize, exact, large, plansFor, run, source } from "./memory-cases.mjs";
@@ -49,7 +49,7 @@ function limited(bytes) {
         for (let at = first, rest = pages; at < last; at++, rest >>= 7) binary[at] = rest & 127 | (at < last - 1 ? 128 : 0);
         smaller.set(pages, new WebAssembly.Module(binary));
     }
-    return () => raster(smaller.get(pages));
+    return () => instantiate(smaller.get(pages));
 }
 
 test("the documentation has the limits of the plans", () => {
@@ -321,7 +321,7 @@ test("calls in any order do no harm", async () => {
 // Most memory is not set to zero before its use. Without this, a picture could
 // show parts of another one.
 test("a result does not depend on what was in the memory before", async () => {
-    const used = createAPI({ async core() {
+    const used = createAPI({ core() {
         const v = create(), size = 12 << 20, at = v._malloc(size);
         v.HEAPU8.fill(0xa7, at, at + size);
         v._free(at);

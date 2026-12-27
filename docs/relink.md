@@ -22,7 +22,7 @@ module in a writable copy of the package. Save a backup first if needed.
 ```sh
 bash native/complete/heic-deps.sh
 bash native/complete/heic-link.sh
-cp new/heic.wasm new/heic.mjs ../wasm/
+cp new/heic.wasm ../wasm/
 ```
 
 Edited trees stay in place. But if you change `heic.patch`, the script unpacks both

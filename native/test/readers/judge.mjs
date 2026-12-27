@@ -22,14 +22,13 @@
 // The definition also has to notice mistakes. So the result for another picture or for other options has
 // to be wrong for the first ones.
 import { execFile } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { convert as attempt } from "../../../dist/engine/core.mjs";
-import { codec } from "../../../dist/engine/node.mjs";
-import { raster } from "../../../dist/engine/raster.mjs";
+import { instantiate } from "../../../dist/engine/instance.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import { bmpFile, chance, film, gifFile, jpegFile, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
@@ -37,7 +36,7 @@ const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
 const parts = await (await import(join(folder, "parts.mjs"))).default();
 const random = chance(seed), { some, one } = random;
-const engine = await codec("raster", raster)();
+const engine = instantiate(new WebAssembly.Module(readFileSync(new URL("../../../dist/wasm/raster.wasm", import.meta.url))));
 
 // What the second attempt gives if the first one needs too much memory
 function carefully(input, { format, quality, width = 0, height = 0 }) {

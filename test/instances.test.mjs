@@ -2,23 +2,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
+import { instantiate } from "../dist/engine/instance.mjs";
+import { jumps } from "../dist/engine/jumps.mjs";
+import { modules } from "../dist/engine/modules.mjs";
 import { codec } from "../dist/engine/node.mjs";
-import { instantiate, modules } from "../dist/engine/modules.mjs";
-import { raster } from "../dist/engine/raster.mjs";
-import avifFactory from "../dist/wasm/avif.mjs";
 import { flat, png } from "./inputs.mjs";
 
 const MiB = 2 ** 20, small = png(40, 30, true), large = png(1200, 1200, true), larger = flat.movie(2000, 1200, 3);
-const avif = () => codec("avif", wasm => instantiate(avifFactory, wasm));
+const avif = () => codec("avif", wasm => instantiate(wasm, jumps));
 
 // Convert these one after another. Returns the instances of the common module, and which one each conversion had.
 async function convertAll(...conversions) {
-    const load = codec("raster", raster), made = [], had = [];
-    const api = createAPI({ avif: avif(), core: async () => {
-        const v = await load();
-        if (v) made.push(v);
-        return v;
-    } });
+    const made = [], had = [];
+    const api = createAPI({ avif: avif(), core: codec("raster", wasm => {
+        made.push(instantiate(wasm));
+        return made.at(-1);
+    }) });
     for (const [file, options] of conversions) {
         await api.convert(file, options);
         had.push(made.length - 1);
@@ -40,7 +39,7 @@ test("an instance with more than 32 MiB doesn't stay", async () => {
 });
 
 test("the module for AVIF doesn't work next to a large instance", async () => {
-    const { data } = await createAPI({ core: codec("raster", raster), avif: avif() }).convert(small, { format: "avif" });
+    const { data } = await createAPI({ core: codec("raster"), avif: avif() }).convert(small, { format: "avif" });
     // To write a file and to read one
     for (const next of [[small, { format: "avif" }], [data]]) {
         const { made, had } = await convertAll([large, { quality: 100 }], next, [small]);
@@ -54,7 +53,7 @@ test("the module for AVIF doesn't work next to a large instance", async () => {
 test("all instances together never have more memory than these sums", async () => {
     const most = { core: 64, avif: 64, heic: 48 }, sums = { "one conversion": 0, "with AVIF": 0, "with HEIC": 0, "nobody works": 0 };
     let refuse, pool;
-    const make = async () => {
+    const make = () => {
         if (refuse) throw new Error("nothing waits");
         return { HEAPU8: { byteLength: 3 * MiB }, _exhausted: () => 0 };
     };

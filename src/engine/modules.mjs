@@ -1,15 +1,3 @@
-export function instantiate(create, wasm) {
-    return create({
-        instantiateWasm(imports, receive) {
-            const instance = new WebAssembly.Instance(wasm, imports);
-            receive(instance, wasm);
-            return instance.exports;
-        },
-        print() {},
-        printErr() {},
-    });
-}
-
 // Keep the common module warm, and let go of a large memory after use. Wasm
 // linear memory never shrinks while its instance is live. A new instance costs
 // more than what it needs itself: 20 MiB of new pages take 9 ms.
@@ -54,18 +42,17 @@ export function modules(factories) {
         // anything, nor keep them.
         async use(names, work, refused) {
             const found = {};
-            // Worker requests never wait for another request that might
-            // hit its CPU limit. In Node.js one caller installs an instance
-            // for all who waited. Check again after each round of loads.
+            // In Workers, a factory makes an instance at once, so no request waits
+            // for another one that might hit its CPU limit. In Node.js, all wait
+            // while a module compiles. A promise only tells when to ask again,
+            // and its value doesn't count.
             do {
                 if (running) reset();
                 for (const name of names) {
                     if (!active[name]) {
-                        // Only wait for a promise. The common module comes at once in
-                        // Workers, before another request can look for it.
-                        let loaded = factories[name]();
-                        if (typeof loaded?.then === "function") loaded = await loaded;
-                        if (loaded) active[name] ??= loaded;
+                        const made = factories[name]();
+                        if (made instanceof Promise) await made;
+                        else active[name] = made;
                     }
                     found[name] = active[name];
                 }

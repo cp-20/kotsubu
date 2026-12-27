@@ -1,5 +1,5 @@
-/* How the memory of raster.wasm grows. The other modules, and the versions for
- * tests, leave this to the JavaScript of Emscripten. */
+/* How the memory of our modules grows. The versions for tests leave this to the
+ * JavaScript of Emscripten. */
 #include "grow.h"
 
 enum { PAGE = 65536 };

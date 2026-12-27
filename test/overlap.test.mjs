@@ -4,7 +4,7 @@ import { convert, metadata, optimize } from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { createAPI } from "../dist/api.mjs";
 import { codec } from "../dist/engine/node.mjs";
-import { raster } from "../dist/engine/raster.mjs";
+import { instantiate } from "../dist/engine/instance.mjs";
 import { movie, png, stream } from "./inputs.mjs";
 import { source } from "./memory-cases.mjs";
 
@@ -15,7 +15,7 @@ test("many calls can start together before the first module has loaded", async (
     let loads = 0;
     const api = createAPI({ core: codec("raster", wasm => {
         loads++;
-        return raster(wasm);
+        return instantiate(wasm);
     }) });
     const requests = Array.from({ length: 96 }, (_, i) => {
         const name = ["convert", "optimize", "metadata"][i % 3];
@@ -50,7 +50,7 @@ test("an exhausted instance cannot come back from another pending load", async (
     // Make only the first instance refuse the block for this image.
     let instances = 0, reused = false;
     const api = createAPI({ core: codec("raster", wasm => {
-        const v = raster(wasm);
+        const v = instantiate(wasm);
         if (++instances === 1) {
             const allocate = v._malloc;
             let refused = false;
@@ -75,9 +75,9 @@ test("module failures have a stable error and the next call can load a new insta
         const cause = new Error(stage);
         let instances = 0;
         const api = createAPI({ core: codec("raster", wasm => {
-            if (++instances !== 1) return raster(wasm);
+            if (++instances !== 1) return instantiate(wasm);
             if (stage === "load") throw cause;
-            const v = raster(wasm);
+            const v = instantiate(wasm);
             v._proxy_convert = () => { throw cause; };
             return v;
         }) });
@@ -111,7 +111,7 @@ test("a suspended or disconnected stream never blocks later requests", async () 
     let instances = 0;
     const api = createAPI({ core: codec("raster", wasm => {
         instances++;
-        return raster(wasm);
+        return instantiate(wasm);
     }) });
     const expected = await api.optimize(image, bounds);
     const slow = pause(api), other = pause(api);
