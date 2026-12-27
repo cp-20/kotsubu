@@ -880,7 +880,7 @@ struct Movie {
 	uint8_t *head;
 	Output out;
 	Payload payloads[MOST_FRAMES];
-	size_t most;                 /* the sum of largest_frame() for those that are written */
+	uint64_t most;               /* the sum of largest_frame() for those that are written. 2^30 pixels already need more than 32 bits. */
 	/* If the frames are lossless: the last canvas, and the encoder */
 	int remembers;
 	uint32_t *before;
