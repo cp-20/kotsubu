@@ -24,6 +24,8 @@ export function chance(seed) {
     return {
         some, one: list => list[some(list.length)], between: (from, to) => from + some(to - from + 1), often: percent => some(1000) < 10 * percent,
         noise: n => Buffer.from(many(n, () => some(256))),
+        // Go on with the numbers of another seed. So an example of a writer with numbers of its own can come again.
+        again: next => { seed = next; },
     };
 }
 
