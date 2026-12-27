@@ -50,6 +50,14 @@ def check (chunks : List Nat) : Option String := broken Webp.strict (riff chunks
 #guard check (chunk "VP8L" (changed 4 [0] half)) = some "alpha_is_used is right"
 #guard check (chunk "VP8L" (changed 4 [0x10] white)) = some "alpha_is_used is right"
 #guard check (chunk "VP8L" (half ++ [0])) = some "nothing follows the last pixel"
+-- Transparent black pixels. In the first one, the normal code for green has only symbol 0. In the second one, the code for the
+-- lengths has only the length 1. Our reader sees the same picture if the length of this one symbol is 2, but the RFC asks for 1.
+def single : List Nat := [0x2f, 0, 0, 0, 0x10, 0x10, 0x40, 0x82, 0xa0, 0x88, 0x08]
+def singleLength : List Nat := [0x2f, 0, 0, 0, 0x10, 0, 0, 0x12, 0x44, 0x44, 0]
+#guard check (chunk "VP8L" single) = none
+#guard check (chunk "VP8L" singleLength) = none
+#guard [changed 7 [0x90] single, changed 7 [0x14] singleLength].all fun picture => (readWebp (riff (chunk "VP8L" picture))).isOk &&
+  check (chunk "VP8L" picture) = some "a code with a single symbol gives it the length 1"
 #guard check (chunk "VP8L" half (behind := 1)) = some "the byte behind an odd size is 0"
 #guard broken Webp.strict (riff (chunk "VP8L" white ++ [0, 0]) (missing := 2)) = some "the header has the size of the file"
 #guard check (chunk "VP8L" half ++ chunk "XYZ " [1, 2]) = some "a longer file has VP8X with 10 bytes"

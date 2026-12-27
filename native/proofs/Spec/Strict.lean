@@ -11,12 +11,71 @@ namespace Kotsubu.Spec
 
 /- ---- WebP (RFC 9649) ---- -/
 
+namespace Vp8l
+
+/-- "When coding a single leaf node using the normal code length code, all but one code length are zeros, and the
+    single leaf node value is marked with the length of 1 -- even when no bits are consumed when that single leaf
+    node tree is used" (3.7.2.1). Our reader takes any other length for the same, as all do (`codeOf`). -/
+def marksSingle (lengths : List Nat) : Bool :=
+  match lengths.filter (· ≠ 0) with
+  | [length] => length = 1
+  | _ => true
+
+/-- The lengths from which readNormalCode makes a code: those for the code of the lengths, and then all others -/
+def readNormalLengths (size : Nat) : Bits (List Nat × List Nat) := do
+  let numCodeLengths := 4 + (← readBits 4)
+  let codeLengthCodeLengths ← (kCodeLengthCodeOrder.take numCodeLengths).mapM fun s => return (s, ← readBits 3)
+  let maxSymbol ← if (← readBits 1) = 0 then pure size else
+    let lengthNBits := 2 + 2 * (← readBits 3)
+    pure (2 + (← readBits lengthNBits))
+  let lengths := (List.range 19).map fun s => (codeLengthCodeLengths.lookup s).getD 0
+  return (lengths, ← readLengths (← codeOf lengths) maxSymbol size 8)
+
+/-- Check the lengths of the code at bit i, and find the end of the code. -/
+def strictCode (f : File) (size i : Nat) : Read Nat := do
+  if (← lowBit f i) = 0 then
+    let ((ofLengths, ofSymbols), _) ← readNormalLengths size f (i + 1)
+    rule "a code with a single symbol gives it the length 1" (marksSingle ofLengths && marksSingle ofSymbols)
+  return (← readCode size f i).2
+
+/-- The same for the five codes of a group -/
+def strictGroup (f : File) (cacheBits i : Nat) : Read Nat :=
+  [256 + 24 + cacheSize cacheBits, 256, 256, 256, 40].foldlM (fun i size => strictCode f size i) i
+
+/-- The same for the only group of an image that belongs to a transform or says which groups there are -/
+def strictEntropyCodedImage (f : File) (i : Nat) : Read Unit := do
+  let (cacheBits, i) ← readCacheInfo f i
+  let _ ← strictGroup f cacheBits i
+
+/-- The same for all codes of a picture. Each step has a transform, as in readTransforms, or the end of them. -/
+def strictCodes (f : File) (h : Nat) : (steps w i : Nat) → Read Unit
+  | 0, _, _ => return ()
+  | steps + 1, w, i => do
+    if (← lowBit f i) = 0 then
+      let (cacheBits, i) ← readCacheInfo f (i + 1)
+      let (metaPrefix, next) ← readMetaPrefix w h f i
+      let mut next := next
+      let mut groups := 1
+      if let some (_, metaPrefixCodes) := metaPrefix then
+        strictEntropyCodedImage f (i + 4)
+        groups := metaPrefixCodes.values.foldl max 0 + 1
+      for _ in [:groups] do next ← strictGroup f cacheBits next
+    else
+      let type ← lowBits f (i + 1) 2
+      -- In front of the image are the bits for the size of its squares, or for the number of its colors.
+      if type ≠ 2 then strictEntropyCodedImage f (i + 3 + if type = 3 then 8 else 3)
+      let ((_, inner), next) ← readTransform w h type f (i + 3)
+      strictCodes f h steps inner next
+
+end Vp8l
+
 namespace Webp
 
 /-- Lossless pictures: the header says whether there is alpha, and nothing follows the last
-    pixel (3.4). -/
+    pixel (3.4). The header has 40 bits. -/
 def strictVp8l (f : File) : Read Unit := do
   let (p, stop) ← Vp8l.readImage f 0
+  Vp8l.strictCodes f p.h 5 p.w 40
   rule "alpha_is_used is right" ((← lowBit f 36) = if p.values.any (·.a ≠ 255) then 1 else 0)
   rule "nothing follows the last pixel" (f.size = (stop + 7) / 8)
 
@@ -35,7 +94,9 @@ def strictAlpha (w h : Nat) (f : File) : Read Unit := do
   let head ← byte f 0
   -- After the other kind of preprocessing, a decoder may smooth it.
   rule "reserved bits are 0, and alpha is as it was" (head / 16 = 0)
-  let stop ← if head % 4 = 0 then pure (8 * (1 + w * h)) else do pure (← Vp8l.readImageStream w h f 8).2
+  let stop ← if head % 4 = 0 then pure (8 * (1 + w * h)) else do
+    Vp8l.strictCodes f h 5 w 8
+    pure (← Vp8l.readImageStream w h f 8).2
   rule "nothing follows the last pixel" (f.size = (stop + 7) / 8)
 
 /-- The chunks of a picture. Only a lossy one has a chunk for alpha. -/
