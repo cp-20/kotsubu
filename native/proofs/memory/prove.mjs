@@ -7,7 +7,8 @@
 //                               several computers. If they all have the same --also, only the
 //                               time of what isn't proven there counts.
 //   prove.mjs --slow            after a complete run: write slow.txt, which knows these times
-//   prove.mjs --missing         compare the functions that no proof reaches with unproven.txt,
+//   prove.mjs --missing         look for macros that get two meanings with the options of any proof, and
+//                               compare the functions that no proof reaches with unproven.txt,
 //                               --write to change the list
 //   prove.mjs --trace PROPERTY NAME
 //                               how it can fail, e.g. --trace read_row.pointer_dereference.3 read_row
@@ -265,9 +266,15 @@ class Unit {
         return this.#sources.get(key);
     }
 
+    /** What is wrong with the file with these macros. Nothing of it is kept. */
+    async clashes(macros) {
+        const { code, text } = await run([...compile, ...macros, "-E", "-Werror", this.path, "-o", "/dev/null"]);
+        return !code ? [] : errors(text).length ? errors(text) : [`${this.title}: ${text.slice(-500)}`];
+    }
+
     async #compiled(command) {
         const result = await run(command), { code, text } = result;
-        if (code) throw new Stop(`${this.title}: ${text.split("\n").filter(l => /\berror\b/.test(l)).slice(0, 5).join("\n") || text.slice(-500) || "it doesn't compile"}`);
+        if (code) throw new Stop(`${this.title}: ${errors(text).slice(0, 5).join("\n") || text.slice(-500) || "it doesn't compile"}`);
         return result;
     }
 
@@ -573,7 +580,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
     // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
     // First harness() asks whether any result is of each kind that the promise tells apart, and then whether the function gets to such an end.
     // choose() is only about the numbers in the own promise.
-    const macros = [...defined([only, ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].join(" ")), ..."choose" in extra ? unit.chosen.get(name).map(n => `-DCHOSEN_${n}=~,`) : []];
+    const macros = macrosOf(unit, name, only);
     const source = await unit.preprocessed(macros), ends = source.ends(name), call = `${name}(${given.map(p => p.name).join(", ")})`, reach = what => `__CPROVER_assert(0, "${what}")`;
     const lines = [...given.map(p => p.text), ...ends.length ? [`__typeof__(${call}) returned`, ...ends.map(e => `if (${e}) ${reach(some)}`), `returned = ${call}`, ...ends.map(e => `if (${e}) ${reach(end)}`)] : [call, reach(end)]];
     const harness = `void harness(void)\n{\n${lines.map(l => `\t${l};\n`).join("")}}\n`;
@@ -717,6 +724,22 @@ const kinds = (cases = []) => cases.reduce((before, c) => {
     return before.flatMap(b => Array.from({ length: Number(count) }, (_, i) => `${b} ${x}=${count - 1 - i}`.trim()));
 }, [""]);
 const defined = kind => kind.split(" ").filter(Boolean).map(x => "-D" + x);
+/** What the compiler complains about, if it does */
+const errors = text => text.split("\n").filter(l => /\berror\b/.test(l) && !l.includes("warnings being treated")).sort().filter((l, i, all) => l !== all[i - 1]);
+/** The macros for a proof with these cases */
+const macrosOf = (unit, name, only) => {
+    const extra = unit.options(name);
+    return [...defined([only, ...switches.filter(x => x in extra).map(x => x.toUpperCase().replaceAll("-", "_"))].join(" ")), ..."choose" in extra ? unit.chosen.get(name).map(n => `-DCHOSEN_${n}=~,`) : []];
+};
+
+/** Stop with all macros that get another meaning, in any of these files with these macros. */
+async function oneMeaning(sets) {
+    const found = new Map();
+    await pool([...new Map(sets.map(s => [[s.unit.path, ...s.macros].join(" "), s])).values()], async ({ unit, macros }) => {
+        for (const line of await unit.clashes(macros)) found.set(line, [...found.get(line) ?? [], [unit.title, ...macros].join(" ")]);
+    });
+    if (found.size) throw new Stop([...found].map(([line, where]) => `${line}\n    in ${where.sort().slice(0, 3).join(", ")}${where.length > 3 ? ` and ${where.length - 3} more` : ""}`).sort().join("\n"));
+}
 
 /** The proofs of these functions. With "cases" and "parts", one has several of them. */
 const proofs = jobs => jobs.flatMap(job => {
@@ -744,6 +767,8 @@ async function main() {
     const paths = [".", "svg", "vp8", "complete"].flatMap(folder => readdirSync(join(native, folder)).filter(f => f.endsWith(".c")).sort().map(f => join(native, folder, f)));
     const wanted = (name, file) => options.missing || options.slow || !names.length && !options.file.length || names.includes(name) || options.file.includes(file);
     units.push(...paths.map(path => new Unit(path)));
+    // A file with such a macro can't be read. So these come first, and those with the options of a proof below.
+    if (options.missing) await oneMeaning([...units, new Unit(faults)].map(unit => ({ unit, macros: [] })));
     await pool(units, unit => unit.read(wanted));
     const test = await new Unit(faults).read(), all = new Map(), contained = new Set();
     // Nobody would prove these, but other proofs would rely on them.
@@ -770,7 +795,10 @@ async function main() {
     // Several files can have a function with the same name.
     const jobs = [...all.values()].map(job => ({ ...job, file: relative(native, job.unit.means(job.name) ? job.unit.path : job.place.file) })).map(job => ({ ...job, title: `${job.name} (${job.file})` }));
     const having = option => jobs.filter(j => option in j.unit.options(j.name)), trusted = having("trusted"), formula = having("formula");
+    const checked = [...test.functions].filter(([, { file }]) => resolve(file) === faults).map(([n]) => n).filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
     if (options.missing) {
+        await oneMeaning(proofs([...jobs.filter(j => !trusted.includes(j) && !formula.includes(j)), ...checked.map(name => ({ unit: test, name, title: name }))])
+            .flatMap(({ unit, name, only }) => [macrosOf(unit, name, only), defined(only)].map(macros => ({ unit, macros }))));
         const seen = new Set([...contained, ...jobs.map(j => j.place.id)]), promised = seen.size, lines = [];
         for (const unit of units) {
             const without = [...unit.functions].filter(([, place]) => !seen.has(place.id));
@@ -805,10 +833,9 @@ async function main() {
     chosen = share(chosen, part, parts, known);
     if (!chosen.length) throw new Stop("Nothing to prove");
     if (!options.trace) {
-        const own = [...test.functions].filter(([, { file }]) => resolve(file) === faults).map(([n]) => n).filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
-        if (!own.length) throw new Stop("faults.c: nothing is there");
-        const results = await pool(proofs(own.map(name => ({ unit: test, name, title: name }))), async proof => ({ ...proof, ...await prove(proof, { limit: 120 }) }));
-        for (const name of own) {
+        if (!checked.length) throw new Stop("faults.c: nothing is there");
+        const results = await pool(proofs(checked.map(name => ({ unit: test, name, title: name }))), async proof => ({ ...proof, ...await prove(proof, { limit: 120 }) }));
+        for (const name of checked) {
             const cases = results.filter(r => r.name === name);
             if (cases.some(r => r.broken) || cases.every(r => r.good) === name.startsWith("bad_")) throw new Stop(`The prover is wrong about ${name} in faults.c: ${cases.map(r => r.text).join("\n")}`);
         }

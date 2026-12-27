@@ -417,6 +417,16 @@ test("no macro has two meanings, also not together with an option", cbmc, t => {
     }
 });
 
+test("macros with two meanings are all found before any proof", cbmc, t => {
+    const file = (name, option, macros) => `${macros}/* Proof: ${option} */\nint ${name}(int n) PROMISE(needs(n >= 2) writes() gives(returned >= 2)) { return n; }\n`;
+    const twice = "#define LEAST 1\n#define LEAST 2\n", missing = files => { const { status, stdout, stderr } = tree(t, files)("--missing"); return status ? stdout + stderr : ""; };
+    const plainly = missing({ "one.c": file("one", "values", twice), "two.c": file("two", "values", twice.replaceAll("LEAST", "MOST")) });
+    assert.match(plainly, /one\.c:3: error: "LEAST" redefined[^]*two\.c:3: error: "MOST" redefined/);
+    const options = missing({ "one.c": file("one", "values", "#define VALUES 7\n"), "two.c": file("two", "cases WIDE:3", "#define WIDE 7\n"), "three.c": file("three", "separate", "#define VALUES 7\n") });
+    assert.match(options, /one\.c:2: error: "VALUES" redefined[^]*\n    in one\.c -DVALUES[^]*two\.c:2: error: "WIDE" redefined[^]*\n    in two\.c -DWIDE=0, two\.c -DWIDE=1, two\.c -DWIDE=2/);
+    assert.doesNotMatch(options, /three\.c/);
+});
+
 test("a promise without a proof doesn't go unnoticed if nobody calls the function", cbmc, t => {
     const file = kind => ({ "idle.c": `int busy(void) PROMISE(needs(1) writes()) { return 1; }\n${kind}int idle(int n) PROMISE(needs(1) writes() gives(returned == n)) { return n; }\n` });
     const [hidden, open] = [tree(t, file("static "))("busy"), tree(t, file(""))("busy")];
