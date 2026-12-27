@@ -286,12 +286,21 @@ PROMISE(
 	STILL_READ(img)
 	gives(missing(img->scratch))
 );
-/* and for a PNG file, which never becomes planes */
+/* and for a PNG file, which never becomes planes. Only codecs.c knows what png-reader.c has said. */
+#ifndef PNG_SAID
+#define PNG_SAID(status) 1
+#endif
+/* A PNG file with sides and pixels up to these never gets 413 because of its size. All other limits are above this one. */
+#define PNG_SIDE(d, i) (16777216u * (d)[i] + 65536u * (d)[(i) + 1] + 256u * (d)[(i) + 2] + (d)[(i) + 3])
+#define PNG_TOO_MANY(img) ((img)->len < 24 || PNG_SIDE((img)->src, 16) > 8192 || PNG_SIDE((img)->src, 20) > 8192 || \
+	PNG_SIDE((img)->src, 16) * PNG_SIDE((img)->src, 20) > MOST_RARE_PIXELS)
 int read_png(Image *img)
 PROMISE(
 	NEW_FILE(img)
-	needs(PROFILE(img->profile))
-	writes(READS_FILE(img), img->transpose, img->profile, heap)
+	needs(PROFILE(img->profile) && UPRIGHT(img))
+	writes(READS_FILE(img), img->transpose, img->profile, heap STILL_VARIABLES)
+	gives(returned == 0 || PNG_SAID(returned) || (returned == 413 && heap_can_fail))
+	gives(returned != 413 || heap_can_fail || PNG_TOO_MANY(img))
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter) && PROFILE_THEN(img->profile))
 );

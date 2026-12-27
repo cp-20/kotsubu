@@ -109,7 +109,8 @@ coefficients in JPEG files, and levels in WebP files.
   [`from_stream`](../native/proofs/Spec/PngInflated.lean)). CBMC proves that each
   call of `zlib_read()` gets the next part or the same one again, and that the window
   has the last 32 KiB.
-- **Color profiles.** Once the reader looks at a profile, it has the bytes of the stream,
+- **Color profiles.** The reader looks at the profile of each file that has one. Only gray
+  files without a gamma don't need it. Then it has the bytes of the stream,
   and decides as the definition does whether the profile counts
   ([`profile_kept`](../native/proofs/Spec/PngProfileSame.lean)).
 - **Rows.** [`complete`](../native/proofs/Spec/PngSame.lean): when the reader says
@@ -131,8 +132,13 @@ coefficients in JPEG files, and levels in WebP files.
   gammas 1/2.2 and 1.0, and for the smallest and the largest one that the reader uses. With an
   sRGB chunk, the reader ignores the gamma.
 - **Not a part of this:** a change of the size.
-- **Open:** the reader may refuse the image data, or a picture for its size, without a
-  reason. It may skip a color profile that counts.
+- **Refused files.** CBMC proves that the reader only refuses a file for one of these
+  reasons: a chunk in front of the image data has a mistake, or the file is an animation.
+  The picture or the result is above the [limits](api.md#resource-bounds), or a request for
+  memory fails. A chunk has more than 8 MiB. The decompressor finds a mistake or an end
+  before the last row. The file ends before its last chunk, or other chunks begin before the
+  image data is complete. While a file still arrives, an orientation behind the image data
+  is refused, too.
 
 ### Deflate data
 
@@ -145,9 +151,12 @@ coefficients in JPEG files, and levels in WebP files.
 - The proof looks at bytes below 2 GiB, in the data and in the output. It follows one
   stream at a time. If two conversions take turns with unfinished streams, it says
   nothing. Nobody looks at the checksum at the end.
-- **Open:** the reader may say that a table has no room. [enough.mjs](../native/test/enough.mjs)
-  calculates that there is room for all codes that the formats allow, but nothing
-  proves that the code only gives up when the room is really used.
+- The reader refuses a right stream only if a table needs more entries than it has room
+  for. Each table for long codewords has as many bits as its longest one needs, and
+  [enough.mjs](../native/test/enough.mjs) calculates that no code of the format has too
+  many of them. So this never happens, but no proof joins these two parts.
+- At the end, the caller learns how many bytes are left behind the last block. That is the
+  number of the definition.
 
 ### JPEG
 

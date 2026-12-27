@@ -5,12 +5,15 @@
 
 #ifdef CBMC
 /* The last status from bmp.c. There the proofs show that it reads each valid file within its limits, so read_bmp()
- * promises that it adds no reasons of its own. */
-static int bitmap_status;
-#define STILL_VARIABLES , bitmap_status
+ * promises that it adds no reasons of its own. The same for png-reader.c. */
+static int bitmap_status, png_status;
+#define STILL_VARIABLES , bitmap_status, png_status
+#define PNG_SAID(status) ((status) == png_status)
+#define png_says(status) ((void) (png_status = (status)))
 #define bitmap_says(status) ((void) (bitmap_status = (status)))
 #else
 #define bitmap_says(status) ((void) 0)
+#define png_says(status) ((void) 0)
 #endif
 #include "bmp.h"
 #include "codec.h"
@@ -569,7 +572,11 @@ int
 read_png(Image *img)
 {
 	PngReader *const reader = png_reader_new();
-	const int status = reader ? png_reader_push(reader, img, 1) : 413;
+	int status = 413;
+	if (reader) {
+		status = png_reader_push(reader, img, 1);
+		png_says(status);
+	}
 	png_reader_free(reader);
 	return status;
 }

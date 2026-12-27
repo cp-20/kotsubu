@@ -392,6 +392,8 @@ anything(away_n);
 	ITS_PLACE(name, name##_end[(BITS) + (bits)], (BITS) + (bits)) == PART_END(name, BITS, i, length))
 #define PART_ENOUGH(name, BITS, i, length, bits) ((bits) == MAX_BITS - (BITS) || \
 	ITS_PLACE(name, name##_end[(BITS) + (bits)], (BITS) + (bits)) >= PART_END(name, BITS, i, length))
+/* No smaller one is enough, so enough.mjs knows how much room all parts need. Its longest codeword has all these bits. */
+#define PART_LEAST(name, BITS, i, length, bits) ((unsigned) (bits) == (unsigned) (length) - (BITS) || !PART_ENOUGH(name, BITS, i, length, (bits) - 1))
 /* The last part is inside of the table. */
 #define PART_INSIDE(name, BITS, p) ((p)->prefix == (unsigned) NO_PREFIX || ((p)->prefix < 1u << (BITS) && (p)->bits >= 1 && (p)->bits <= MAX_BITS - (BITS) && \
 	(p)->start <= name##_size && (p)->start + (1u << (p)->bits) <= name##_size))

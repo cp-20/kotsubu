@@ -7,9 +7,11 @@
 
 typedef struct {
 	size_t name;                   /* the first zero of the chunk, or 80 or its end */
+	size_t begins;                 /* the first byte of the stream in the chunk, or 0 */
 	size_t had;                    /* so many bytes are decompressed */
 	uint8_t value;                 /* number any_profile_byte of them */
 	int calls;                     /* of the decompressor */
+	_Bool enough, looked;          /* Its first call has given all bytes that we asked for or that there are, and is_profile() has seen them. */
 	_Bool counts, large;           /* Is it a profile for these samples, and is it larger than a result can keep? */
 	_Bool whole;                   /* The stream is complete, and has as many bytes as the profile says. */
 	_Bool saved, fits;             /* It went to save_profile(), which keeps it. */
@@ -25,8 +27,13 @@ typedef struct {
 	((rgb) ? PROFILE_LETTERS((start) + 16, 'R', 'G', 'B', ' ') : PROFILE_LETTERS((start) + 16, 'G', 'R', 'A', 'Y')) && \
 	PROFILE_LETTERS((start) + 36, 'a', 'c', 's', 'p') && PNG_NUMBER(start, 128) <= (PNG_NUMBER(start, 0) - 132) / 12)
 
-/* The gamma counts unless there is a profile for these samples, and the result has that if it can. */
+/* The gamma counts unless there is a profile for these samples, and the result has that if it can. No profile is skipped:
+ * everything that has a stream is decompressed, except for gray samples without a gamma, and then up to its end if it
+ * can be of use. */
 #define PROFILE_TOLD(gives, status, img, type, gamma, before) \
+	gives((status) || !profile_says.begins || (!((type) & 2) && !before(*(gamma))) || profile_says.calls >= 1) \
+	gives((status) || !profile_says.calls || profile_says.looked == profile_says.enough) \
+	gives((status) || !profile_says.counts || !((type) & 2) || profile_says.large || profile_says.calls == 2) \
 	gives((status) || *(gamma) == (profile_says.counts && (!((type) & 2) || profile_says.large || profile_says.whole) ? 0 : before(*(gamma)))) \
 	gives((status) || profile_says.saved == (profile_says.counts && ((type) & 2) && !profile_says.large && profile_says.whole)) \
 	gives((status) || before((img)->profile.size) || (img)->profile.size == (profile_says.saved && profile_says.fits ? profile_says.had : 0)) \
@@ -49,6 +56,8 @@ typedef struct {
 	if (PROFILE_BYTE >= had_ && PROFILE_BYTE < *pos_) \
 		profile_says.value = win_[PROFILE_BYTE]; \
 	profile_says.whole = profile_says.calls && result_ == ZLIB_END && *pos_ == PNG_NUMBER(start, 0); \
+	if (!profile_says.calls) \
+		profile_says.enough = result_ == ZLIB_FULL || result_ == ZLIB_END; \
 	profile_says.had = *pos_; \
 	profile_says.calls++; \
 	result_; \
@@ -60,6 +69,7 @@ typedef struct {
 	__CPROVER_assert(kind_ == type && from_ == start && count_ == profile_says.had && profile_says.calls == 1, "look at the start of the profile"); \
 	const int is_ = is_profile(kind_, from_, count_); \
 	__CPROVER_assert(!is_ == !png_info_profile(kind_ & 2 ? 1 : 0, from_, count_), "the decision of the definition"); \
+	profile_says.looked = 1; \
 	profile_says.counts = is_ != 0; \
 	profile_says.large = PNG_NUMBER(from_, 0) > MOST_PROFILE; \
 	is_; \
@@ -73,4 +83,16 @@ typedef struct {
 	profile_says.saved = 1; \
 	profile_says.fits = FITS_PROFILE(p_, n_); \
 	save_profile(img_, p_, n_); \
+})
+/* In start(): the chunk that read_info() has found */
+#define PNG_ASK_PROFILE(image, kind, bytes_, length, output) ({ \
+	Image *const img_ = (image); \
+	const uint8_t *const p_ = (bytes_); \
+	const size_t n_ = (length); \
+	const int kind_ = (kind); \
+	int *const gamma_ = (output); \
+	__CPROVER_assert(!asked && img_ == img && kind_ == r->type && p_ == img->src + r->profile && n_ == r->profile_size && gamma_ == &r->gamma, \
+		"the profile of this picture"); \
+	asked = 1; \
+	png_read_profile(img_, kind_, p_, n_, gamma_); \
 })

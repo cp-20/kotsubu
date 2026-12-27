@@ -96,6 +96,7 @@ anything(size_k);
 #define ZLIB_FOLLOWED
 #define ZLIB_BEGINS(z) 1
 #define ZLIB_FOLLOWS(z, part, buffer, done, result) 1
+#define ZLIB_LEFT(z, left) 1
 #ifdef CBMC
 static _Bool small_say;            /* see CLOSED in contracts.h */
 #endif
@@ -107,6 +108,7 @@ PROMISE(
 	writes(ZLIB_POINTERS)
 	writes(ZLIB_FOLLOWED)
 	gives(returned == NULL || (ZLIB_READER(returned) && returned->waits && !returned->told.arrived && !returned->told.written && ZLIB_BEGINS(returned)))
+	gives(returned != NULL || heap_can_fail)
 	gives(heap_now == before(heap_now) + (returned ? sizeof(ZlibReader) + ZLIB_KEPT + ZLIB_STEP : 0))
 );
 void zlib_free(ZlibReader *z)
@@ -159,4 +161,4 @@ PROMISE(
 /* The number of input bytes behind the last block, after ZLIB_END. Four of
  * them should be a checksum. */
 size_t zlib_left(const ZlibReader *z)
-PROMISE(needs(ZLIB_READER(z)) writes());
+PROMISE(needs(ZLIB_READER(z)) writes() gives(ZLIB_LEFT(z, returned)));

@@ -493,6 +493,7 @@ typedef struct {
 		r->value = r->window[PNG_SOUGHT(r)]; \
 	__CPROVER_assert(png_says_may_receive(r->said, r->out - had_), "no more than the rows need, and a few bytes"); \
 	r->said = png_says_receive(r->said, r->out - had_); \
+	r->broken = result_ == ZLIB_ERROR || (result_ == ZLIB_END && r->out < r->row + r->left); \
 	result_; \
 })
 

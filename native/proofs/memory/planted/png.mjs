@@ -29,6 +29,17 @@ export default [
     ["the name of a profile can have 80 bytes", file, "profile_data", "at == 80 || at + 2", "at + 2"],
     ["the table of a profile counts without its header", file, "is_profile", "<= (size - 132) / 12;", "<= size / 12;"],
 
+    // Valid files that are refused, or whose profile is skipped, and incomplete ones that are not
+    ["long color profiles are skipped", file, "png_read_profile", "if (!at || (!(type & RGB) && !*gamma))", "if (!at || n > 4096 || (!(type & RGB) && !*gamma))"],
+    ["profiles above 64 KB only switch off the gamma", file, "png_read_profile", "size > MOST_PROFILE)\n\t\t\t*gamma = 0;", "size > 65536)\n\t\t\t*gamma = 0;"],
+    ["nobody reads the profile in a long chunk", file, "start", "if (!status && r->profile_size)", "if (!status && r->profile_size && r->profile_size < 4096)"],
+    ["pictures with more than 1000 pixels are only for small results", file, "plan_image", "r->w * r->h > MOST_PIXELS &&", "r->w * r->h > 1000 &&"],
+    ["wide rows are too large", file, "start_rows", "|| (r->interlaced && !r->canvas)) {", "|| (r->interlaced && !r->canvas) || r->full_w > 5000) {"],
+    ["parts of the image data have at most 64 KB", file, "read_image_data", "if (n > CHUNK_LIMIT)\n", "if (n > CHUNK_LIMIT || (type == IDAT && n > 65536))\n"],
+    ["a file without its last rows is complete", file, "read_image_data", "if (type != IDAT && r->left >= r->stride)\n", "if (type != IDAT && r->left >= r->stride && r->interlaced)\n"],
+    ["long image data can't fill the window", file, "read_pixels", "if (result == ZLIB_ERROR ||", "if (result == ZLIB_ERROR || (result == ZLIB_FULL && size > 4096) ||"],
+    ["files above 1 MB are too large", "codecs.c", "read_png", "\tif (reader) {\n\t\tstatus = png_reader_push(", "\tif (reader && img->len <= 1 << 20) {\n\t\tstatus = png_reader_push("],
+
     // A row, and its pixels
     ["Paeth prefers the pixel above if it's a tie", file, "guess_from", "wasm_v128_andnot(low, below), wasm_v128_andnot(high, above)", "wasm_v128_andnot(high, below), wasm_v128_andnot(low, above)"],
     ["the average is rounded up", file, "guess_from", "wasm_u16x8_shr(wasm_i16x8_add(left, up), 1)", "wasm_u8x16_avgr(left, up)"],

@@ -30,4 +30,8 @@ export default [
     ["the start of a part is read twice", "zlib-reader.c", "read_stream", "z->at -= z->seam;", "z->at -= z->seam - (z->at > z->seam);"],
     ["a symbol that isn't complete counts", "zlib-reader.c", "read_carefully", "if (z->at + (z->used > 0) <= z->end && (ok", "if (z->at <= z->end && (ok"],
     ["the wrong symbol", "zlib-reader.c", "place_symbol", "symbol[next[sizes[k] & MAX_BITS]++ & (SORTED - 1)] = k;", "symbol[next[sizes[k] & MAX_BITS]++ & (SORTED - 1)] = k / 2 * 2;"],
+    ["a second table with two entries is full", "zlib-reader.c", "distance_enter", "if (name##_size + (1u << bits) > ROOM) { \\\n", "if (name##_size + (1u << bits) > 1) { \\\n"],
+    ["second tables have twice as many entries as they need", "zlib-reader.c", "distance_part_bits", "\treturn bits; \\\n", "\treturn bits < MAX_BITS - BITS ? bits + 1 : bits; \\\n"],
+    ["second tables begin behind those of the code before", "zlib-reader.c", "own_tables", "\tlitlen_size = distance_size = 0;\n", "\tlitlen_size = 0;\n"],
+    ["nothing is left behind the last block", "zlib-reader.c", "zlib_left", "\treturn (z->place == ZLIB_START_KEPT ? z->size + z->seam : z->end) - z->at;\n", "\treturn 0;\n"],
 ];

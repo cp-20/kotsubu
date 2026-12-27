@@ -40,6 +40,18 @@ static const uint8_t passes[LAST_PASS + 1][4] = {
 };
 
 #ifdef CBMC
+/* The status at the last chunk that read_image_data() looks at, if it doesn't stop because a ring is full. Behind a
+ * complete part of the image data, or another chunk without a mistake, it goes on. */
+#define PNG_DATA_STATUS(r, src, len, whole) ((r)->pos + 12 > (len) ? PNG_CUT(whole) : PNG_STATUS_AT(r, (src) + (r)->pos, (len) - (r)->pos - 8, whole))
+#define PNG_CUT(whole) ((whole) ? 422 : PNG_MORE)
+#define PNG_STATUS_AT(r, chunk, have, whole) (PNG_NUMBER(chunk, 0) > CHUNK_LIMIT ? 422 : \
+	PNG_NUMBER(chunk, 4) == IDAT && ((r)->broken || (r)->fed > (have) || (r)->fed > PNG_NUMBER(chunk, 0)) ? 422 : \
+	PNG_NUMBER(chunk, 0) > (have) - 4 ? PNG_CUT(whole) : \
+	PNG_NUMBER(chunk, 4) == IDAT ? -1 : (r)->left >= (r)->stride ? 422 : PNG_NUMBER(chunk, 4) == IEND ? 0 : \
+	PNG_NUMBER(chunk, 4) == EXIF && !(r)->orientation && !(whole) ? 415 : -1)
+/* Without a mistake in the file, only a lack of memory or a limit leads to an error, in front of the image data and there. */
+#define PNG_START_STATUS(r, img, status) ((status) == (r)->answer || (!(r)->answer && (status) == 413 && (heap_can_fail || PNG_TOO_LARGE(r, img))))
+#define PNG_READ_STATUS(r, img, whole, status) ((status) == PNG_DATA_STATUS(r, (img)->src, (img)->len, whole) || ((status) == 413 && heap_can_fail))
 #include "proofs/memory/png-rows.h"
 
 void
@@ -2286,7 +2298,9 @@ PROMISE(
 	needs(PNG_PLACES(r))
 	needs(r->fed <= size && size <= ZLIB_MOST && object(data, size))
 	needs(r->left < r->stride || PNG_IN_PART(r, size))
-	writes(r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
+	needs(!r->broken)
+	writes(r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
+	gives((returned == 422) == (r->broken != 0))
 	gives(PNG_FILLED(r) && PNG_GOES_ON(r, before))
 	gives(PNG_STREAM(r) && PNG_IDLE(r, before))
 	gives(returned || PNG_AWAIT(r))
@@ -2300,8 +2314,8 @@ PROMISE(
 {
 	for (;;)
 	LOOP(
-		writes(r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
-		keeps(PNG_FILLED(r) && r->fed <= size && PNG_GOES_ON(r, entered))
+		writes(r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
+		keeps(!r->broken && PNG_FILLED(r) && r->fed <= size && PNG_GOES_ON(r, entered))
 		keeps(PNG_STREAM(r) && PNG_IDLE(r, entered))
 		keeps(r->fed == entered(r->fed) || r->fed == size)
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
@@ -2365,6 +2379,7 @@ PROMISE(
 	needs(PNG_BARE(r))
 	writes(r->w, r->h, r->depth, r->type, r->interlaced, r->alpha, r->entries, bytes(r->table, sizeof(r->table)), r->knows)
 	gives(returned ? NO_COLORS(r) : PNG_HEADER(r))
+	gives(returned || ((uint32_t) r->w == PNG_NUMBER(data, 0) && (uint32_t) r->h == PNG_NUMBER(data, 4)))
 	gives(returned == HEADER_STATUS(data, n) && (returned || (PNG_KNOWN(r) && r->knows.at == 33)))
 )
 {
@@ -2552,7 +2567,7 @@ png_read_profile(Image *img, int type, const uint8_t *data, size_t n, int *gamma
 	profile_says = (PngProfileSays) { 0 };
 #endif
 	const size_t at = profile_data(data, n);
-	only_proof(__CPROVER_assert(at == png_info_compressed(data, n, profile_says.name), "the stream begins where the definition says");)
+	only_proof(profile_says.begins = at; __CPROVER_assert(at == png_info_compressed(data, n, profile_says.name), "the stream begins where the definition says");)
 	if (!at || (!(type & RGB) && !*gamma))
 		return 0;
 	const uint8_t *const part = data + at;
@@ -2596,6 +2611,7 @@ PROMISE(
 	needs(INFO(r) && PNG_INFO(r) && PNG_TOLD(r) && n <= CHUNK_LIMIT && object(chunk, n + EMPTY_CHUNK))
 	writes(PNG_INFO_CHANGES(r))
 	gives(PNG_HEADER(r) && PNG_PROFILE(r, returned ? r->pos : r->pos + 8 + n))
+	gives(r->w == before(r->w) && r->h == before(r->h))
 	gives(returned == CHUNK_STATUS(chunk, n) && PNG_KNOWN(r) && r->knows.at == (returned ? r->pos : r->pos + EMPTY_CHUNK + n))
 )
 {
@@ -2629,6 +2645,8 @@ PROMISE(
 	return 0;
 }
 
+/* In promises: a new reader has the sides from the first chunk of this file. */
+#define HAS_SIDES(r, src, len) ((len) >= 24 && (uint32_t) (r)->w == PNG_SIDE(src, 16) && (uint32_t) (r)->h == PNG_SIDE(src, 20))
 /* Returns 0 once image data follows which this can read. */
 static int
 read_info(PngReader *r, const uint8_t *src, size_t len, int whole)
@@ -2640,12 +2658,15 @@ PROMISE(
 	gives(PNG_INFO(r) && (returned || (r->pos > 8 && r->pos < len && (r->type != PALETTE || r->entries))))
 	gives(returned || (r->pos + 12 <= len && PNG_IS_DATA(src + r->pos)))
 	gives(returned == r->answer)
+	gives(before(r->pos) != 8 || r->pos == 8 || HAS_SIDES(r, src, len))
+	gives(returned != 413 || (len >= 24 && (PNG_SIDE(src, 16) > 8192 || PNG_SIDE(src, 20) > 8192)))
 )
 {
 	while (r->pos + EMPTY_CHUNK <= len)
 	LOOP(
 		writes(r->pos, PNG_INFO_CHANGES(r), r->answer)
 		keeps(PNG_INFO(r) && PNG_TOLD(r))
+		keeps(entered(r->pos) != 8 || r->pos == 8 || HAS_SIDES(r, src, len))
 		lessens(len - r->pos)
 	)
 	{
@@ -2806,10 +2827,10 @@ start_rows(PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_KEY(r) && r->full_w == r->w)
 	needs(r->h >= 1 && r->h <= 8192 && r->full_h == r->h && r->row == 0 && r->out == 0 && r->y == 0 && r->ring == (r->resizing || r->interlaced))
-	needs(NO_ROWS(r) && (!r->gamma || r->gamma >= 1000))
+	needs(NO_ROWS(r) && !r->broken && (!r->gamma || r->gamma >= 1000))
 	writes(r->w, r->h, r->stride, PNG_BEGINS(r), PNG_SHARED, heap)
-	gives(r->row == 0 && r->out == 0 && r->y == 0 && (!returned || NO_ROWS(r)))
-	gives(returned == 0 || returned == 413)
+	gives(r->row == 0 && r->out == 0 && r->y == 0 && !r->broken && (!returned || NO_ROWS(r)))
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	gives(returned || r->left >= r->stride)
 	gives(r->w >= 1 && r->w <= 8192 && r->h >= 1 && r->h <= 8192)
 	gives(returned || (r->pixels != NULL && PNG_PLACES(r)))
@@ -2893,14 +2914,16 @@ static int
 plan_image(PngReader *r, Image *img)
 PROMISE(
 	needs(INFO(r) && (r->type != PALETTE || r->entries))
-	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
+	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len) && !img->pad_x && !img->pad_y)
 	writes(PNG_PLAN(r, img))
-	gives(returned == 0 || returned == 413)
+	gives(returned == 0 || (returned == 413 && PNG_TOO_LARGE(r, img) && (uint32_t) r->w * (uint32_t) r->h > MOST_RARE_PIXELS))
 	/* With an sRGB chunk, the gamma chunk does not count. */
 	gives(returned || r->gamma == (before(r->known) ? 0 : before(r->gamma)))
 	gives(returned || (PNG_ROW(r) && PNG_KEY(r) && SIDES(img) &&
 		(!r->resizing || img->width != r->w || img->height != r->h || r->orientation > 1)))
-	gives(returned || (r->full_w == r->w && r->full_h == r->h && r->ring == (r->resizing || r->interlaced)))
+	gives(r->full_w == r->w && r->full_h == r->h)
+	gives(returned || PNG_SIZES(r, img))
+	gives(returned || (r->ring == (r->resizing || r->interlaced)))
 	gives(returned || PNG_READY(r))
 	gives(!r->gamma || r->gamma >= 1000)
 )
@@ -2934,10 +2957,11 @@ PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->full_h >= 1 && r->full_h <= 8192)
 	needs(object(img, sizeof(Image)) && IMAGE_EMPTY(img) && SIDES(img))
 	needs(img->width != r->full_w || img->height != r->full_h || r->orientation > 1)
+	needs(PNG_SIZES(r, img))
 	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), heap)
 	gives(returned ? points(img->frame, NULL) : FRAME(img))
 	gives(!returned || points(img->filter, NULL))
-	gives(returned == 0 || returned == 413)
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	PNG_FILTER(gives, img->filter, !returned)
 	gives(returned || (img->filter->w == r->full_w && PRODUCT(img->filter->out_w, img->filter->out_h) == RESULT_PIXELS(img)))
 )
@@ -2954,6 +2978,7 @@ PROMISE(
 #ifdef CBMC
 #undef prepare
 #define read_info(...) PNG_READ_INFO(__VA_ARGS__)
+#define png_read_profile(...) PNG_ASK_PROFILE(__VA_ARGS__)
 #define plan_image(...) PNG_IMAGE_STEP(plan_image, __VA_ARGS__)
 #define start_rows(...) PNG_READER_STEP(start_rows, __VA_ARGS__)
 #define start_filter(...) PNG_IMAGE_STEP(start_filter, __VA_ARGS__)
@@ -2964,8 +2989,8 @@ start(PngReader *r, Image *img, int whole)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_NOTHING(r) && PNG_TOLD(r))
 	needs(object(img, sizeof(Image)) && IMAGE_EMPTY(img) && img->len <= 1 << 28 && object(img->src, img->len))
-	needs(PROFILE(img->profile))
-	writes(r->pos, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), PNG_SHARED, img->kernel, pointer(img->frame), pointer(img->filter), heap PROFILE_SAYS)
+	needs(PROFILE(img->profile) && !img->pad_x && !img->pad_y)
+	writes(r->pos, r->answer, PNG_INFO_CHANGES(r), img->profile, PNG_PLAN(r, img), PNG_BEGINS(r), PNG_SHARED, img->kernel, pointer(img->frame), pointer(img->filter), heap PROFILE_SAYS)
 	gives(r->pos <= 1 << 28 && (returned ? PNG_NOTHING(r) && points(img->frame, NULL) && points(img->filter, NULL) : r->pixels != NULL))
 	gives(returned || (r->y == 0 && r->pos + 12 <= img->len && PNG_IS_DATA(img->src + r->pos)))
 	gives(returned != PNG_MORE || PNG_TOLD(r))
@@ -2973,12 +2998,18 @@ PROMISE(
 	PNG_STARTED(gives, r, !returned)
 	PNG_RESULT(gives, r, img, !returned)
 	gives(returned || PNG_ALL_FED(r))
+	gives(PNG_START_STATUS(r, img, returned))
+	gives(before(r->pos) != 8 || returned != 413 || heap_can_fail || PNG_TOO_MANY(img))
 )
 {
+#ifdef CBMC
+	int asked = 0;
+#endif
 	/* Each part returns 0 if the next one can follow. */
 	int status = read_info(r, img->src, img->len, whole);
 	if (!status && r->profile_size)
 		status = png_read_profile(img, r->type, img->src + r->profile, r->profile_size, &r->gamma);
+	only_proof(__CPROVER_assert(asked == (!r->answer && r->profile_size), "no profile is skipped");)
 	if (!status)
 		status = plan_image(r, img);
 	if (!status)
@@ -2995,6 +3026,7 @@ PROMISE(
 #undef start_filter
 #undef start_rows
 #undef plan_image
+#undef png_read_profile
 #undef read_info
 #define read_pixels(...) PNG_DATA(__VA_ARGS__)
 #endif
@@ -3008,7 +3040,10 @@ PROMISE(
 	needs(PNG_PLACES(r))
 	needs(r->pos <= 1 << 28 && len <= 1 << 28 && object(src, len))
 	needs(r->left < r->stride || PNG_OFFERED(r, src, len))
-	writes(r->pos, r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
+	needs(!r->broken)
+	writes(r->pos, r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
+	gives(returned == RING_FULL || returned == PNG_DATA_STATUS(r, src, len, whole))
+	gives(returned == 422 || !r->broken)
 	gives(PNG_FILLED(r))
 	gives(PNG_STREAM(r) && PNG_IDLE(r, before))
 	gives(ZLIB_STATE(r->z) && PNG_WRITTEN(r))
@@ -3021,7 +3056,8 @@ PROMISE(
 {
 	while (r->pos + EMPTY_CHUNK <= len)
 	LOOP(
-		writes(r->pos, r->fed, PNG_CHANGES(r); IF_ANY(r->lines))
+		writes(r->pos, r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
+		keeps(!r->broken)
 		keeps(r->pos <= 1 << 28 && PNG_GOES_ON(r, entered))
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
 		keeps(PNG_FILLED(r))
@@ -3272,7 +3308,7 @@ PROMISE(
 
 /* What the functions for the rows in the ring need, and what they change */
 #define PNG_FEEDS(r, f, frame, src, len) \
-	needs(object(r, sizeof(PngReader)) && r->pixels != NULL) \
+	needs(object(r, sizeof(PngReader)) && r->pixels != NULL && !r->broken) \
 	PNG_STARTED(needs, r, 1) \
 	needs(r->pos <= 1 << 28 && len <= 1 << 28 && object(src, len)) \
 	needs(r->ring && PNG_PLACES(r)) \
@@ -3280,7 +3316,7 @@ PROMISE(
 	needs(r->resizing || (f == NULL && frame == NULL)) \
 	PNG_FILTER(needs, f, r->resizing) \
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
-#define PNG_FED(r) r->pos, r->fed, PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas)
+#define PNG_FED(r) r->pos, r->fed, r->broken, PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas)
 
 #ifdef CBMC
 #define read_image_data(...) PNG_READ_DATA(1, src, len, __VA_ARGS__)
@@ -3299,6 +3335,7 @@ PROMISE(
 	gives(returned != RING_FULL || (!r->waiting && !r->again && PNG_OFFERED(r, src, len)))
 	gives(returned != PNG_MORE || PNG_ALL_FED(r))
 	gives(returned || r->left < r->stride)
+	gives(returned == RING_FULL ? !r->broken : returned == PNG_DATA_STATUS(r, src, len, whole))
 )
 {
 #ifdef CBMC
@@ -3340,6 +3377,7 @@ PROMISE(
 	needs(!r->resizing == !RESIZES)
 	writes(PNG_FED(r); IF_ANY(frame); FILTER_PARTS(1, f))
 	gives(r->pos <= 1 << 28 && returned != RING_FULL)
+	gives(returned == PNG_DATA_STATUS(r, src, len, whole))
 	gives(returned || r->left < r->stride)
 	gives(returned != PNG_MORE || PNG_ALL_FED(r))
 	PNG_STATE(gives, r, 1)
@@ -3351,6 +3389,7 @@ PROMISE(
 	LOOP(
 		writes(status, PNG_FED(r); RESIZER_CHANGES(f, frame))
 		keeps(r->pos <= 1 << 28)
+		keeps(status == RING_FULL ? !r->broken : status == PNG_DATA_STATUS(r, src, len, whole))
 		keeps(status || r->left < r->stride)
 		keeps(status == RING_FULL ? r->left < r->stride || PNG_OFFERED(r, src, len) : status != PNG_MORE || PNG_ALL_FED(r))
 		PNG_STATE(keeps, r, 1)
@@ -3403,8 +3442,10 @@ finish_canvas(PngReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && object(img, sizeof(Image)) && r->full_w >= 1 && r->full_w <= 8192 && PNG_PIXELS(r))
 	needs(r->full_h >= 1 && r->full_h <= 8192 && PNG_ALL_ROWS(r, r->last) && SIDES(img) && IMAGE_EMPTY(img))
+	needs(PNG_SIZES(r, img))
 	writes(pointer(r->pixels), pointer(img->scratch), pointer(img->frame), pointer(img->filter), img->width, img->height, img->kernel, heap)
-	gives(returned != PNG_MORE && points(r->pixels, NULL))
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
+	gives(points(r->pixels, NULL))
 	PNG_FINISHED(gives, r, img, returned, 1)
 	gives(img->scratch == NULL || points(img->scratch, before(r->pixels)))
 	gives(img->scratch != NULL || points(img->frame, before(r->pixels)))
@@ -3433,13 +3474,14 @@ PROMISE(
 	PNG_STARTED(needs, r, 1)
 	PNG_RESULT(needs, r, img, 1)
 	needs(PNG_ALL_FED(r))
-	writes(r->pos, r->fed, PNG_CHANGES(r), PNG_PASS_CHANGES(r), heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
+	writes(r->pos, r->fed, r->broken, PNG_CHANGES(r), PNG_PASS_CHANGES(r), heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
 		FILTER_PARTS(1, img->filter); !r->resizing: PNG_ENDS(r, img))
 	gives(r->pos <= 1 << 28)
 	PNG_STATE(gives, r, 1)
 	gives(!r->resizing || FILTER_STATE(img->filter))
 	PNG_KEPT(gives, r, img, !r->resizing)
 	gives(r->pixels != NULL ? returned || r->resizing : returned != PNG_MORE)
+	gives(PNG_READ_STATUS(r, img, whole, returned))
 	gives(returned || r->left < r->stride)
 	gives(returned != PNG_MORE || PNG_ALL_FED(r))
 	PNG_FINISHED(gives, r, img, returned, r->pixels == NULL)
