@@ -1685,7 +1685,7 @@ webp-choice.c
     guess_lossy: 65536
     guess_sizes copy: 65536
     places_bits: 65536
-    rows_alike: 1 result + 65536
+    rows_alike: 2 result + 65536
     rows_repeat: 65536
     survey_row: 4 result + 65536
     survey_rows: 0.5 result + 65536

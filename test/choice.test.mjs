@@ -82,10 +82,11 @@ const patterns = {
     "rows that repeat": (x, y, p) => rgb(color(x + 5000 * (y % p))),
     "noisy rows": (x, y, p) => y % p ? [128, 128, 128, 255] : rgb(color(x + 5000 * y)),
 };
-for (const [w, h] of [[300, 300], [500, 500], [800, 700]]) {
+// In the last size, the calm rows of a short period are just those that the guess compares.
+for (const [w, h, longest = 64] of [[300, 300], [500, 500], [800, 700], [768, 768, 3]]) {
     test(`${w} x ${h}: patterns with any period take about as few bytes as the smaller of both files`, async () => {
         const periods = [2, 3, 5, 8, 17, 32, 64];
-        for (const [name, at] of Object.entries(patterns)) for (const [i, p] of periods.entries()) {
+        for (const [name, at] of Object.entries(patterns)) for (const [i, p] of periods.entries()) if (p <= longest) {
             const file = picture(w, h, (x, y) => at(x, y, p, periods[(i + 3) % periods.length]));
             // A file from a JPEG picture always has losses.
             const [chosen, exact, lossy] = await Promise.all([encode(file, 90), encode(file, 100), sharp(file).jpeg({ quality: 100, chromaSubsampling: "4:4:4" }).toBuffer().then(jpeg => encode(jpeg, 90))]);

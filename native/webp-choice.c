@@ -30,7 +30,7 @@ enum {
 /* With copies, a file without losses can have less than a byte for so many pixels. A lossy one doesn't get there. */
 #define TINY 200
 /* Without a photo, a lossless file has less than a byte for so many pixels. */
-#define PHOTO_AREA 4
+#define PHOTO_AREA 6
 /* Rows are compared with those up to so many rows above. */
 #define APART 64
 
@@ -247,12 +247,13 @@ PROMISE(
 	}
 }
 
-/* What the survey says about all of these pixels: the bits for each one, too */
+/* What the survey says about all of these pixels: the bits for each one, too. `once` becomes those for each one
+ * if the rest repeats what it saw. */
 static float
-guess_lossless(Guess *g, const Survey *s, int area, uint32_t *new)
+guess_lossless(Guess *g, const Survey *s, int area, uint32_t *new, float *once)
 PROMISE(
-	needs(object(g, sizeof(Guess)) && object(s, sizeof(Survey)) && object(new, 4))
-	writes(*g, *new)
+	needs(object(g, sizeof(Guess)) && object(s, sizeof(Survey)) && object(new, 4) && object(once, 4))
+	writes(*g, *new, *once)
 )
 {
 	const uint32_t (*const next)[KINDS] = s->next;
@@ -260,14 +261,16 @@ PROMISE(
 	const float kinds = code_bits(next[LEFT], KINDS) + code_bits(next[ABOVE], KINDS) + code_bits(next[KNOWN], KINDS) + code_bits(next[NEW], KINDS);
 	const float differences = code_bits(s->differences[0], 256) + code_bits(s->differences[1], 256) + code_bits(s->differences[2], 256) + code_bits(s->differences[3], 256);
 	const float colors = code_bits(s->colors[0], 256) + code_bits(s->colors[1], 256) + code_bits(s->colors[2], 256) + code_bits(s->colors[3], 256);
-	const float bits = (kinds + code_bits(s->places, 256) + (differences < colors ? differences : colors)) / s->pixels;
+	const float values = differences < colors ? differences : colors, bits = (kinds + code_bits(s->places, 256) + values) / s->pixels;
+	const float copied = values / s->pixels + 1.0f / 8;
+	*once = copied < bits ? copied : bits;
 	g->lossless = bits / 8 * area + SOME_BYTES;
 	/* If nearly all pixels are parts of copies, the rest of the picture has no new ones. */
 	const int copies = s->copied / COPIES > *new;
-	const float once = SOME_BYTES + 3.0f * *new + s->pixels / 64;
-	if (copies && once < g->lossless)
-		g->lossless = once;
+	if (copies)
+		g->lossless = *once / 8 * s->pixels + SOME_BYTES;
 	g->repeats = copies || *new < s->pixels / FEW_NEW;
+	g->huge = area >= VERY_LARGE && !copies;
 	g->calm = *new < s->pixels / CALM;
 	g->transparent = s->opaque >> 24 != 255;
 	g->hidden = s->hidden != 0;
@@ -290,23 +293,26 @@ PROMISE(
 	return 1;
 }
 
-/* How many rows it takes until they repeat, or 0. This looks at two rows, which can't be like the one above:
- * empty ones say nothing. */
+/* How many rows it takes until they repeat, or 0. This looks at two rows and the ones above, which can't be
+ * alike: empty rows say nothing. And between noisy rows there can be calm ones that are all the same. */
 static int
 rows_repeat(const uint32_t *pixels, int w, int h)
 PROMISE(
-	needs(w >= 1 && w <= 8192 && h >= 4 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
+	needs(w >= 1 && w <= 8192 && h >= 16 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
 	writes()
 	gives(returned >= 0 && returned <= APART)
 )
 {
 	const int last = h - 1, other = last - h / 4;
 	const uint32_t size = product(h, w), one = line_start(last, h, w), two = line_start(other, h, w);
-	if (rows_alike(pixels, size, one, line_start(last - 1, h, w), w) || rows_alike(pixels, size, two, line_start(other - 1, h, w), w))
+	const uint32_t above_one = line_start(last - 1, h, w), above_two = line_start(other - 1, h, w);
+	if (rows_alike(pixels, size, one, above_one, w) || rows_alike(pixels, size, two, above_two, w))
 		return 0;
 	for (int n = 2; n <= APART && n <= h / 2; n++)
 	LOOP(writes(n) keeps(n >= 2 && n <= APART + 1) lessens(APART + 1 - n))
-		if (rows_alike(pixels, size, one, line_start(last - n, h, w), w) && rows_alike(pixels, size, two, line_start(other - n, h, w), w))
+		if (rows_alike(pixels, size, one, line_start(last - n, h, w), w) && rows_alike(pixels, size, two, line_start(other - n, h, w), w)
+			&& rows_alike(pixels, size, above_one, line_start(last - n - 1, h, w), w)
+			&& rows_alike(pixels, size, above_two, line_start(other - n - 1, h, w), w))
 			return n;
 	return 0;
 }
@@ -469,17 +475,20 @@ guess_sizes(Guess *g, const uint32_t *pixels, int w, int h, int step)
 	const int area = product(h, w), wide = area / LEAST, all = wide <= 1 ? 1 : wide < h / ROWS ? wide : h / ROWS + 1;
 	const int few = area / LOOK > 8 * all ? area / LOOK : 8 * all, squares = area < 2 * LEAST ? 8 : area < 32 * LEAST ? 32 : 64;
 	uint32_t new;
-	*g = (Guess) { .large = area >= LARGE, .huge = area >= VERY_LARGE, .area = area };
+	float once;
+	*g = (Guess) { .large = area >= LARGE, .area = area };
 	/* First a few rows, which are enough for photos. */
 	if (few <= h / 2) {
 		survey_rows(&s, pixels, w, h, few);
-		const float bits = guess_lossless(g, &s, area, &new);
+		const float bits = guess_lossless(g, &s, area, &new, &once);
 		const int apart = new + s.copied > s.pixels / 4 ? rows_repeat(pixels, w, h) : 0;
 		if (apart) {
-			const float once = bits / 8 * (w * apart) + SOME_BYTES;
-			g->lossless = once < g->lossless ? once : g->lossless;
+			/* The rows until then can have copies, too. */
+			const float rows = once / 8 * (w * apart) + SOME_BYTES;
+			g->lossless = rows < g->lossless ? rows : g->lossless;
 			g->lossy = guess_lossy(pixels, w, h, step, squares);
 			g->repeats = 1;
+			g->huge = 0;
 			return;
 		}
 		const int colorful = new > s.pixels / 4 && s.copied <= new / 2;
@@ -491,5 +500,5 @@ guess_sizes(Guess *g, const uint32_t *pixels, int w, int h, int step)
 	} else
 		g->lossy = guess_lossy(pixels, w, h, step, squares);
 	survey_rows(&s, pixels, w, h, all);
-	(void) guess_lossless(g, &s, area, &new);
+	(void) guess_lossless(g, &s, area, &new, &once);
 }

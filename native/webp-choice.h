@@ -12,7 +12,7 @@ typedef struct {
 	int transparent;             /* is any of the pixels that it looked at? */
 	int hidden;                  /* Has a transparent one a color? Then the numbers aren't right. */
 	int large;                   /* so a lossy file after a lossless one would take too long */
-	int huge;                    /* so writing both files would, in any order */
+	int huge;                    /* so writing both files would, in any order, except for copies, which are rare */
 	int area;                    /* pixels */
 	int few;                     /* few colors: whole parts often repeat, which the guess doesn't see */
 } Guess;
