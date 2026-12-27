@@ -57,11 +57,11 @@ const kinds = {
     },
     // Like a photo without waves: each pixel is close to the one on its left and the one above. Some areas are calm.
     walk({ some, one }, w) {
-        const step = one([2, 4, 8, 20]), calm = one([0, 0, 1, 2]), above = Array.from({ length: w }, () => [128, 128, 128]);
+        const step = one([2, 4, 8, 20]), calm = one([0, 0, 1, 2]), still = one([0, 0, 4, 8]), above = Array.from({ length: w }, () => [128, 128, 128]);
         let left;
         return (x, y) => {
             const from = x ? left.map((v, i) => v + above[x][i] >> 1) : above[0];
-            left = above[x] = calm && (x >> 5) + (y >> 5) * 3 & calm ? from : from.map(v => clamp(v + some(2 * step + 1) - step));
+            left = above[x] = still && y % still === 0 && x || calm && (x >> 5) + (y >> 5) * 3 & calm ? from : from.map(v => clamp(v + some(2 * step + 1) - step));
             return word(...left);
         };
     },

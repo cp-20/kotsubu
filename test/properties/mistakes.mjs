@@ -10,7 +10,7 @@ export default [
     ["cache: runs in a gradient with a small cache", any, "find_runs", "else if (d->t.shift == 32 - CACHE_BITS && all > 7 * i / 8)", "else if (all > 7 * i / 8)"],
     ["groups: after such runs, tiles still have groups", any, "find_runs", "\t\t\td->place.lost = 1;\n\t\t}\n\t\telse\n", "\t\t}\n\t\telse\n"],
     ["joined: also with a long code for alpha 0", any, "", "t->joined = (opaque & 63) <= MOST_BITS - 45;", "t->joined = 1;"],
-    ["alpha filter: without matches, the head names the other one", few, "", "return add_plane(v, plane, w, n, HORIZONTAL, most, out);", "return add_plane(v, plane, w, n, GRADIENT, most, out);"],
+    ["alpha filter: without matches, the head names the other one", few, "", "return filter == HORIZONTAL ? add_plane(v, plane, w, n, filter, most, out) : 0;", "return filter == HORIZONTAL ? add_plane(v, plane, w, n, GRADIENT, most, out) : 0;"],
     ["plain: the head says opaque if no bit is missing in all pixels", few, "vp8l_plan_plain", "put(&b, opaque != 255, 4);", "put(&b, !opaque, 4);"],
     ["groups: a gradient gets the alpha of a drawing", any, "", "g->uses[k][ALPHAS + (predicted ? 0 : 255)] = 1;", "g->uses[k][ALPHAS + 255] = 1;"],
     ["hidden: a table also clears pixels with alpha 1", few, "vp8l_new", "v->clear_below = 1u << 24;", "v->clear_below = 1u << 25;"],

@@ -1,0 +1,21 @@
+# Properties
+
+These tests make thousands of pictures, files and options, and check sentences that have to be true for each of
+them. `npm test` tries about 9,000 examples. A longer search with other examples is
+`node test/properties/run.mjs --seconds 1800 --seed N`.
+
+**To add a property,** write an entry in [properties.mjs](properties.mjs). `make(random)` returns an example
+`{ w, h, frames, source, options }` from random numbers: [`picture`](pictures.mjs) draws pixels that aim at borders, and
+[`sourceFor`](files.mjs) chooses a form of file. `holds(example, engine)` converts it, and throws an error if the sentence is
+wrong. `weight` tells how often it gets a turn; let slow ones have few. Then give it a number of examples in
+[properties.test.mjs](../properties.test.mjs). Try it with `run.mjs --only NAME`, and also with a mistake that it should
+find. A failure is made as small as possible and printed as a line for [examples.mjs](examples.mjs), where it stays as a test.
+Before you blame the code, look whether [the documentation](../../docs/api.md) promises what the sentence says.
+
+**What it finds:** `planted.mjs` plants known mistakes in the C code and searches for each of them. On 2026-12-28,
+one minute on one CPU found 397 of 544 (73 %), half of those within half a second. This was one search with one seed, and
+before large files were added and the weights changed. Most of the others need damaged files, very large ones, or show only
+in the memory.
+
+`sizes.mjs OLD NEW` looks for results that got larger, with pictures and with [animations that change their
+character](turns.mjs) in the middle.

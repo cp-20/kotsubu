@@ -51,9 +51,11 @@ function gifFile({ w, h, frames, plays = 0 }, { interlaced, shared, version = "G
     frames.forEach((f, i) => {
         const { bits, places, bytes } = common ?? tableOf(all[i]), none = places.get(0), rows = interlaced ? [[0, 8], [4, 8], [2, 4], [1, 2]].flatMap(([y, step]) => { const all = []; for (; y < f.h; y += step) all.push(y); return all; }) : [...Array(f.h).keys()];
         const indices = rows.flatMap(y => Array.from(f.pixels.subarray(y * f.w, (y + 1) * f.w), p => places.get(p < 0x1000000 ? 0 : p))), size = Math.max(2, bits), data = lzw(indices, size, codes);
-        if (notes) parts.push([33, 254, 3, 1, 2, 3, 0], [33, 1, 12, ...Array(12).fill(i), 0]);
+        if (notes) parts.push([33, 254, 3, 1, 2, 3, 0]);
         // A frame without a control stays, and has no time and no transparent color.
         if (!bare || none !== undefined || f.gone || frames.length > 1) parts.push([33, 249, 4, (f.gone ?? 0) + 1 << 2 | (none !== undefined), ...u16(Math.round((f.time ?? 0) / 10)), none ?? 0, 0]);
+        // A control still counts if something else is between it and its frame.
+        if (notes) parts.push([33, 254, 2, i, 0, 0]);
         parts.push([44, ...u16(f.x), ...u16(f.y), ...u16(f.w), ...u16(f.h), (interlaced ? 64 : 0) | (common ? 0 : 128 | bits - 1)], common ? [] : bytes, [size]);
         for (let at = 0; at < data.length; at += piece) { const part = data.slice(at, at + piece); parts.push([part.length], part); }
         parts.push([0]);

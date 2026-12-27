@@ -5,6 +5,7 @@ import sharp from "sharp";
 import { apart, fixedFile, fixedPicture, progression, random as jpegChance, randomFile, together } from "../../native/test/readers/writers/jpeg.mjs";
 import { filled, frame, random as vp8Chance, randomFrame, webp, write } from "../../native/test/readers/writers/vp8.mjs";
 import { fileOf, hasProfile, tiffFile, lit, orientationOf, plainOf, profileOf, sourceFor } from "./files.mjs";
+import { largeFile, squares } from "./large.mjs";
 import { placeIn, picture, seen, sizeFor, turned } from "./pictures.mjs";
 import { exifOf, readPng, screensOf } from "./png.mjs";
 import { canvas, grounds, scenes } from "./turns.mjs";
@@ -74,7 +75,7 @@ function shown(result, { w, h, frames, plays }, format) {
 export const properties = {
     /** A picture without losses is exactly the same, from any file, and the file keeps all rules. Also with a lower quality, if the file has no losses. */
     exact: {
-        weight: 10,
+        weight: 20,
         make(random) {
             const { one, often, some } = random, example = still(random, picture(random, often(1) ? { most: 5e5, kind: one(["walk", "walk", "runs", "flat", "mixed", "photo"]) } : { most: often(4) ? 40000 : often(30) ? 6000 : 1200 }));
             return { ...example, options: { ...one([{ quality: 100 }, { quality: 100 }, { quality: 100 }, { format: "png" }, { quality: one([90, 80, 60, 1 + some(99)]) }]), ...often(8) && { careful: 1 } } };
@@ -163,7 +164,7 @@ export const properties = {
     coded: {
         weight: 1,
         make(random) {
-            const { one, often, some, between } = random, levels = often(30), large = often(levels ? 4 : 30), size = large ? [between(260, 420), between(260, 420)] : [between(1, 90), between(1, 90)], [w, h] = size;
+            const { one, often, some, between } = random, levels = often(30), large = often(levels ? 25 : 15), size = large ? [between(260, 420), between(260, 420)] : [between(1, 90), between(1, 90)], [w, h] = size;
             const example = still(random, picture(random, { size, opaque: true, kind: one(["photo", "walk", "noise", "mixed", "text", "gradient"]) }));
             const source = !levels ? { kind: "jpeg", quality: one([30, 75, 90, 97]), chromaSubsampling: one(["4:4:4", "4:2:0"]), gray: often(15) } : { kind: "levels", factors: one([[1, 1], [2, 2], [2, 1], [1, 2]]), interval: one([0, 1, 7, 64, 100]), number: some(2 ** 32) };
             return { ...example, source, options: { ...one([{ quality: 100 }, { format: "png" }, { quality: 80 }, { format: "jpeg", quality: 85 }]), ...often(65) && { width: Math.max(1, one([w >> 1, w >> 2, w >> 3, 1 + some(w)])) } } };
@@ -172,8 +173,8 @@ export const properties = {
             let files;
             if (source.kind === "levels") {
                 jpegChance.again(source.number);
-                const all = fixedPicture([source.factors, [1, 1], [1, 1]], { w, h });
-                files = [[0, together, 0], [0, together, source.interval], [0, apart(3), source.interval], [2, progression, source.interval]].map(how => fixedFile(all, ...how));
+                const all = w * h < 1e4 ? fixedPicture([source.factors, [1, 1], [1, 1]], { w, h }) : largeLevels[source.factors] ??= fixedPicture([source.factors, [1, 1], [1, 1]], { w: 344, h: 296 });
+                files = [[0, together, 0], [0, together, source.interval], ...w * h < 1e4 ? [[0, apart(3), source.interval], [2, progression, source.interval]] : []].map(how => fixedFile(all, ...how));
             } else {
                 const { kind, gray, ...how } = source, raw = sharp(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength), { raw: { width: w, height: h, channels: 4 } }).removeAlpha();
                 const code = more => (gray ? raw.clone().toColourspace("b-w") : raw.clone()).jpeg({ ...how, ...more }).toBuffer();
@@ -207,6 +208,35 @@ export const properties = {
             if (others.some(c => c.across > first.across || c.down > first.down)) return;
             // Other programs don't know all of these files, and make progressive ones smoother if something is missing.
             if (want.bits === 8 && want.components.length !== 4 && (!want.progressive || isComplete(file, want.components.length))) await alike(file, options, engine, !full, true, 6);
+        },
+    },
+    /** Large files inside the limits of docs/api.md are never refused, and a result of a few pixels has the right colors. These take long, so there are few of them. */
+    large: {
+        weight: 0.03,
+        make(random) {
+            const { one, some, often, between } = random, kind = one(["png", "gif", "bmp", "webp", "webp"]), bits = one([1, 8, 24]);
+            // The limits of docs/api.md. A BMP file with 24 bits is at the limit for bytes before, and WebP files are also results of ours.
+            const most = { png: 12e6, gif: 12e6, bmp: bits === 24 ? 2.7e6 : 4194304, webp: 2.4e6 }[kind];
+            const w = one([8192, between(1500, 8192), between(700, 3000)]), h = Math.min(8192, Math.floor((often(30) ? most : between(1e6, Math.min(most, 3e6))) / w));
+            return { w, h, frames: [], source: { kind, number: some(2 ** 24), side: one([w, w >> 1, 100, 16]), bits }, options: { ...one([{ quality: 100 }, { format: "png" }]), width: between(8, 60) } };
+        },
+        async holds(example, engine) {
+            const { w, h, source: { kind, number, side, bits }, options } = example, colors = [0xff000000 + number, 0xffffffff - number], lossless = kind === "webp";
+            // A lossless WebP file gets some noise, or it would only be a few copies.
+            const pixels = squares(w, h, side, colors, lossless ? number : undefined), files = [];
+            if (lossless) {
+                // The same pixels from two writers
+                const raw = sharp(Buffer.from(pixels.buffer), { raw: { width: w, height: h, channels: 4 } });
+                files.push(await raw.webp({ lossless: true, effort: 0 }).toBuffer(), engine.convert(largeFile("png", 24, w, h, pixels, colors), { quality: 100 }).data);
+            } else files.push(largeFile(kind, bits, w, h, pixels, colors));
+            const [first, second] = files.map(file => engine.convert(file, options)), found = read(first.data, options.format).frames[0].pixels;
+            if (second) same(read(second.data, options.format).frames[0].pixels, found, first.width, "the same pixels from another writer");
+            // The mean color stays, up to the rounding and a few rings around edges.
+            insist(found.every(p => p >= 0xff000000), "an opaque picture stays opaque");
+            for (const k of [0, 8, 16]) {
+                const mean = list => { let sum = 0; for (let i = 0; i < list.length; i++) sum += list[i] >>> k & 255; return sum / list.length; }, now = mean(found), before = mean(pixels);
+                insist(Math.abs(now - before) < 3 + Math.abs((colors[0] >>> k & 255) - (colors[1] >>> k & 255)) / 12, `the mean of channel ${k / 8} is ${now.toFixed(1)} instead of ${before.toFixed(1)}`);
+            }
         },
     },
     /** A result with losses is still the same picture, and another reader takes it without a complaint. */
@@ -264,6 +294,8 @@ export const properties = {
 };
 
 const cut = (all, size) => Array.from({ length: all.length / size }, (_, i) => all.subarray(i * size, (i + 1) * size));
+/** Making the levels of a large picture takes long, so there is only one for each choice of factors. */
+const largeLevels = {};
 const light = p => 0.3 * (p & 255) + 0.59 * (p >>> 8 & 255) + 0.11 * (p >>> 16 & 255);
 
 /** Whether the scans of a progressive JPEG file have all bits of all levels */

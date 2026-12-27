@@ -9,7 +9,7 @@ import { exampleOf, kindOf, lineOf, shrink } from "./shrink.mjs";
 
 /** Examples until the time is over: { made, failed: [{ name, number, why, line }], times } */
 export async function search({ seconds = 60, seed = 1, from = 0, count = Infinity, only, dist, first } = {}) {
-    const engine = await engineOf(dist), names = Object.entries(properties).filter(([name]) => !only || name === only).flatMap(([name, { weight }]) => Array(weight).fill(name));
+    const engine = await engineOf(dist), names = Object.entries(properties).filter(([name]) => !only || name === only).flatMap(([name, { weight }]) => Array(Math.max(1, Math.round(weight * (only ? 1 : 50)))).fill(name));
     const end = Date.now() + 1000 * seconds, failed = [], times = {}, tried = new Set();
     let number = from;
     for (const [name, example] of from || only && !examples.some(([n]) => n === only) ? [] : examples) {
