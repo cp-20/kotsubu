@@ -87,7 +87,7 @@ typedef Tally Branches[4 * 8 * 3][11];
 typedef uint16_t Counts[BYTES][32];
 enum {
 	NODES = 4 * 8 * 3 * 11,
-	HEADER_ENTRIES = 9 * NODES + 128,
+	HEADER_ENTRIES = MOST_ENTRIES,
 	COLUMNS = 16384 / 16,        /* of macroblocks in the widest picture */
 };
 typedef struct {
@@ -157,6 +157,9 @@ struct Vp8 {
 	uint8_t head[SINGLE_BYTES(HEADER_ENTRIES)];
 	size_t head_size;
 	int tables;                  /* how many are in use */
+	/* Each choice of probabilities gets a number. These are the last one, that of `head`, that of the table any_table,
+	 * and that at the start of the modes of any_picture. */
+	only_proof(struct { unsigned last, head, vectors, modes; } said;)
 
 	/* vp8_new() doesn't clear these. */
 	Above above;
@@ -166,6 +169,33 @@ struct Vp8 {
 const size_t vp8_bytes = sizeof(Vp8);
 #endif
 #define ENCODER(v) object(v, sizeof(Vp8))
+
+/* The coefficients of a picture need the probabilities that its own header has. The proof of this follows any one
+ * picture, any table and any partition. */
+anything(any_picture);
+anything(any_table);
+anything(any_place);
+#define ONE_OF(i, n) ((i) >= 0 && (i) < (n) ? (i) : 0)
+#define ANY_FRAME(v) ((v)->frames[ONE_OF(any_picture, QUEUE)])
+#define ANY_PART(v) ((v)->list[ONE_OF(any_place, PARTITIONS)])
+#define TABLE_OF(v, i) ((v)->frames[i].table & (TABLES - 1))
+#define PARTS_OF(v, i) (1 << ((v)->frames[i].part_bits & 3))
+/* any_place isn't one of the partitions with the coefficients of picture i. */
+#define FIRST_FITS(v, i) ((v)->frames[i].first >= 0 && (v)->frames[i].first <= MAX_PARTS * (QUEUE - 1))
+#define END_OF(v, i) ((int64_t) (v)->frames[i].first + PARTS_OF(v, i))
+#define ELSEWHERE(v, i) (any_place < (v)->frames[i].first || any_place >= END_OF(v, i))
+/* Such a partition has the table of the picture, and its rows. */
+#define BELONGS(v, i) (ANY_PART(v).table == TABLE_OF(v, i) && ANY_PART(v).runs.at == (v)->frames[i].runs.at && ANY_PART(v).runs.number == (v)->frames[i].runs.number)
+#define PART_STAYS(v, was) (any_place != ONE_OF(any_place, PARTITIONS) || (ANY_PART(v).table == was(ANY_PART(v).table) && ANY_PART(v).runs.at == was(ANY_PART(v).runs.at) && ANY_PART(v).runs.number == was(ANY_PART(v).runs.number)))
+/* No two pictures share a partition. */
+#define APART(v, count) every(other, QUEUE, other >= (count) || (FIRST_FITS(v, other) && (any_picture < 0 || any_picture >= (count) || other == any_picture || \
+	(other < any_picture ? END_OF(v, other) <= ANY_FRAME(v).first : (v)->frames[other].first >= END_OF(v, ONE_OF(any_picture, QUEUE))))))
+/* any_place isn't one of the partitions with coefficients at all. */
+#define BEHIND_PARTS(v) (any_place >= (v)->parts || (v)->parts > MAX_PARTS * QUEUE)
+#define OF_TABLE(v, table, count) (any_picture >= 0 && any_picture < (count) && TABLE_OF(v, ONE_OF(any_picture, QUEUE)) == (table))
+#define WRITES_HEAD(v) (v)->prefix, (v)->head_size, (v)->head_bits, bytes((v)->head, sizeof((v)->head)), whole(&header), (v)->said.head
+#define WRITES_TABLE(v) WRITES_HEAD(v), bytes((v)->vectors, sizeof((v)->vectors)), whole(counts), whole(branches), whole(probs), (v)->said.last, (v)->said.vectors
+#define LIST_OF(v) bytes((v)->list, sizeof((v)->list))
 
 /* Estimated costs have this unit for a squared error of 1 in a sample. Coefficients have two fractional bits, and
  * their squares have it, too. */
@@ -2379,6 +2409,9 @@ PROMISE(
 	needs(ENCODER(v) && count >= 0 && count <= QUEUE)
 	writes(bytes(v->frames, sizeof(v->frames)), v->parts)
 	gives(v->parts >= 0 && v->parts <= MAX_PARTS * count)
+	gives(APART(v, count))
+	gives(any_picture < 0 || any_picture >= count || END_OF(v, ONE_OF(any_picture, QUEUE)) <= v->parts)
+	gives(ANY_FRAME(v).table == before(ANY_FRAME(v).table) && ANY_FRAME(v).part_bits == before(ANY_FRAME(v).part_bits))
 )
 {
 	int parts = 0;
@@ -2386,6 +2419,8 @@ PROMISE(
 	LOOP(
 		writes(i, parts, bytes(v->frames, sizeof(v->frames)))
 		keeps(i >= 0 && i <= count && parts >= 0 && parts <= MAX_PARTS * i)
+		keeps(APART(v, i) && every(other, QUEUE, other >= i || END_OF(v, other) <= parts))
+		keeps(ANY_FRAME(v).table == entered(ANY_FRAME(v).table) && ANY_FRAME(v).part_bits == entered(ANY_FRAME(v).part_bits))
 		lessens(count - i)
 	)
 	{
@@ -2400,7 +2435,8 @@ static void
 code_head(Vp8 *v, int bits)
 PROMISE(
 	needs(ENCODER(v) && bits >= 0 && bits <= 3)
-	writes(whole(v), whole(&header))
+	writes(WRITES_HEAD(v))
+	gives(v->said.head == v->said.last && v->head_bits == bits)
 )
 {
 	const int at = clamp(header.parts, 0, HEADER_ENTRIES - 2);
@@ -2408,6 +2444,7 @@ PROMISE(
 	header.entry[at + 1] = entry_of(128, bits & 1);
 	v->head_size = code_single(&v->prefix, header.entry, clamp(header.n, 0, HEADER_ENTRIES), v->head);
 	v->head_bits = bits;
+	only_proof(v->said.head = v->said.last;)
 }
 
 /* The number of the table for a picture */
@@ -2425,15 +2462,21 @@ PROMISE(
 	needs(ENCODER(v) && count >= 1 && count <= QUEUE)
 	writes(bytes(v->frames, sizeof(v->frames)), v->tables)
 	gives(v->tables >= 1 && v->tables <= TABLES)
+	gives(any_picture < 0 || any_picture >= count || (ANY_FRAME(v).table >= 0 && ANY_FRAME(v).table < v->tables))
 )
 {
 	/* The first table is for all pictures with fewer coefficients, if there are any. */
 	int tables = 0;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, tables)
+	LOOP(writes(i, tables) keeps(i >= 0 && i <= count && (tables == 0 || tables == 1)) keeps(tables == 1 || any_picture < 0 || any_picture >= i || ANY_FRAME(v).symbols >= OWN_TABLE) lessens(count - i))
 		tables |= v->frames[i].symbols < OWN_TABLE;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, tables, bytes(v->frames, sizeof(v->frames)))
+	LOOP(
+		writes(i, tables, bytes(v->frames, sizeof(v->frames)))
+		keeps(i >= 0 && i <= count && tables >= 0 && tables <= TABLES)
+		keeps(any_picture < 0 || any_picture >= i || (ANY_FRAME(v).table >= 0 && ANY_FRAME(v).table < (tables ? tables : 1)))
+		lessens(count - i)
+	)
 	{
 		Frame *const f = &v->frames[i];
 		f->table = f->symbols >= OWN_TABLE && tables < TABLES ? tables++ : 0;
@@ -2447,7 +2490,9 @@ static void
 make_table(Vp8 *v, int table, int count)
 PROMISE(
 	needs(ENCODER(v) && table >= 0 && table < TABLES && count >= 1 && count <= QUEUE)
-	writes(whole(v), whole(counts), whole(branches), whole(probs), whole(&header))
+	writes(WRITES_TABLE(v))
+	gives(v->said.head == v->said.last)
+	gives(any_table == table ? v->said.vectors == v->said.last : v->said.vectors == before(v->said.vectors))
 )
 {
 	size_t at = 0, symbols = 0;
@@ -2472,9 +2517,11 @@ PROMISE(
 	header.n = 0;
 	write_settings(v, &header);
 	write_probabilities(&header, probs, branches, step, pictures ? pictures : 1);
+	only_proof(v->said.last++;)
 	put_bits(&header, 1, 1);
 	put_bits(&header, v->skip, 8);
 	token_vectors(v->vectors[table], probs);
+	only_proof(if (table == any_table) v->said.vectors = v->said.last;)
 	code_head(v, part_bits(v, first));
 }
 
@@ -2483,7 +2530,10 @@ static void
 begin_batch(Vp8 *v, int count)
 PROMISE(
 	needs(ENCODER(v) && count >= 1 && count <= QUEUE)
-	writes(whole(v), whole(counts), whole(branches), whole(probs), whole(&header))
+	writes(bytes(v->frames, sizeof(v->frames)), v->skip, v->tables, v->begun, WRITES_TABLE(v))
+	gives(v->tables >= 1 && v->tables <= TABLES)
+	gives(any_picture < 0 || any_picture >= count || (ANY_FRAME(v).table >= 0 && ANY_FRAME(v).table < v->tables))
+	gives(v->said.head == v->said.last && (any_table != 0 || v->said.vectors == v->said.last))
 )
 {
 	uint64_t macroblocks = 0, skipped = 0;
@@ -2516,7 +2566,8 @@ static int
 begin_tokens(Vp8 *v, int picture)
 PROMISE(
 	needs(ENCODER(v) && picture >= 0 && picture < QUEUE)
-	writes(whole(v), heap)
+	writes(LIST_OF(v), heap)
+	gives(!FIRST_FITS(v, picture) || !ELSEWHERE(v, picture) || PART_STAYS(v, before))
 )
 {
 	const Frame *const f = &v->frames[picture];
@@ -2526,7 +2577,12 @@ PROMISE(
 	COUNTS(row, f->rows, whole(symbols))
 		symbols[row & (parts - 1)] += run_at(f->runs, row).symbols;
 	for (int k = 0; k < parts; k++)
-	COUNTS(k, parts, whole(v), heap)
+	LOOP(
+		writes(k, LIST_OF(v), heap)
+		keeps(k >= 0 && k <= parts)
+		keeps(!FIRST_FITS(v, picture) || !ELSEWHERE(v, picture) || PART_STAYS(v, entered))
+		lessens(parts - k)
+	)
 		if (!begin_partition(&v->list[token_part(v, picture, k)], symbols[k] + LANE_BYTES + 1))
 			return 0;
 	return 1;
@@ -2537,13 +2593,20 @@ static void
 hand_over(Vp8 *v, int picture, uint32_t from, uint32_t to, int open)
 PROMISE(
 	needs(ENCODER(v) && picture >= 0 && picture < QUEUE)
-	writes(whole(v))
+	writes(LIST_OF(v))
+	gives(!FIRST_FITS(v, picture) || (ELSEWHERE(v, picture) ? PART_STAYS(v, before) : BELONGS(v, picture)))
 )
 {
 	const Place runs = v->frames[picture].runs;
 	const int bits = part_bits(v, picture);
 	for (int k = 0; k < 1 << bits; k++)
-	COUNTS(k, 1 << bits, whole(v))
+	LOOP(
+		writes(k, LIST_OF(v))
+		keeps(k >= 0 && k <= 1 << bits)
+		keeps(!FIRST_FITS(v, picture) || !ELSEWHERE(v, picture) || PART_STAYS(v, entered))
+		keeps(!FIRST_FITS(v, picture) || ELSEWHERE(v, picture) || any_place - v->frames[picture].first >= k || BELONGS(v, picture))
+		lessens((1 << bits) - k)
+	)
 	{
 		Partition *const p = &v->list[token_part(v, picture, k)];
 		const uint32_t first = from + k;
@@ -2562,7 +2625,10 @@ static int
 begin_modes(Vp8 *v, int picture)
 PROMISE(
 	needs(ENCODER(v) && picture >= 0 && picture < QUEUE)
-	writes(whole(v), heap)
+	writes(LIST_OF(v), v->said.modes, heap)
+	gives(BEHIND_PARTS(v) || PART_STAYS(v, before))
+	gives(v->said.modes == before(v->said.modes) || picture == any_picture)
+	gives(!returned || picture != any_picture || v->said.modes == v->said.head)
 )
 {
 	const Run modes = v->frames[picture].modes;
@@ -2574,6 +2640,39 @@ PROMISE(
 	bytes->size = head;
 	check_piece(bytes);
 	v->list[mode_part(v, picture)] = (Partition) { .now = modes, .modes = 1, .bytes = bytes, .coder = v->prefix, .next = -1 };
+	only_proof(if (picture == any_picture) v->said.modes = v->said.head;)
+	return 1;
+}
+
+/* Begin the modes of those pictures with this table that have so many bits for the number of their partitions. */
+static int
+begin_modes_with(Vp8 *v, int table, int bits, int count)
+PROMISE(
+	needs(ENCODER(v) && bits >= 0 && bits <= 3 && count >= 0 && count <= QUEUE)
+	writes(LIST_OF(v), WRITES_HEAD(v), v->said.modes, heap)
+	gives(BEHIND_PARTS(v) || PART_STAYS(v, before))
+	gives(before(v->said.head) != v->said.last || v->said.head == v->said.last)
+	gives(OF_TABLE(v, table, count) && (ANY_FRAME(v).part_bits & 3) == bits ?
+		!returned || before(v->said.head) != v->said.last || v->said.modes == v->said.last : v->said.modes == before(v->said.modes))
+)
+{
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, LIST_OF(v), WRITES_HEAD(v), v->said.modes, heap)
+		keeps(i >= 0 && i <= count && (BEHIND_PARTS(v) || PART_STAYS(v, entered)))
+		keeps(entered(v->said.head) != v->said.last || v->said.head == v->said.last)
+		keeps(OF_TABLE(v, table, count) && (ANY_FRAME(v).part_bits & 3) == bits ?
+			entered(v->said.head) != v->said.last || any_picture >= i || v->said.modes == v->said.last : v->said.modes == entered(v->said.modes))
+		lessens(count - i)
+	)
+	{
+		if (table_of(v, i) != table || part_bits(v, i) != bits)
+			continue;
+		if (v->head_bits != bits)
+			code_head(v, bits);
+		if (!begin_modes(v, i))
+			return 0;
+	}
 	return 1;
 }
 
@@ -2582,23 +2681,26 @@ static int
 begin_modes_of(Vp8 *v, int table, int count)
 PROMISE(
 	needs(ENCODER(v) && count >= 0 && count <= QUEUE)
-	writes(whole(v), whole(&header), heap)
+	writes(LIST_OF(v), WRITES_HEAD(v), v->said.modes, heap)
+	gives(BEHIND_PARTS(v) || PART_STAYS(v, before))
+	gives(before(v->said.head) != v->said.last || v->said.head == v->said.last)
+	gives(OF_TABLE(v, table, count) ?
+		!returned || before(v->said.head) != v->said.last || v->said.modes == v->said.last : v->said.modes == before(v->said.modes))
 )
 {
 	/* The start is there for some of them. */
 	const int there = v->head_bits & 3;
 	for (int k = 0; k < 4; k++)
-	COUNTS(k, 4, whole(v), whole(&header), heap)
-		for (int i = 0; i < count; i++)
-		COUNTS(i, count, whole(v), whole(&header), heap)
-		{
-			if (table_of(v, i) != table || part_bits(v, i) != (there + k) % 4)
-				continue;
-			if (v->head_bits != (there + k) % 4)
-				code_head(v, (there + k) % 4);
-			if (!begin_modes(v, i))
-				return 0;
-		}
+	LOOP(
+		writes(k, LIST_OF(v), WRITES_HEAD(v), v->said.modes, heap)
+		keeps(k >= 0 && k <= 4 && (BEHIND_PARTS(v) || PART_STAYS(v, entered)))
+		keeps(entered(v->said.head) != v->said.last || v->said.head == v->said.last)
+		keeps(OF_TABLE(v, table, count) ? entered(v->said.head) != v->said.last || (((ANY_FRAME(v).part_bits & 3) - there) & 3) >= k || v->said.modes == v->said.last :
+			v->said.modes == entered(v->said.modes))
+		lessens(4 - k)
+	)
+		if (!begin_modes_with(v, table, (there + k) % 4, count))
+			return 0;
 	return 1;
 }
 
@@ -2607,12 +2709,22 @@ static int
 begin_all_modes(Vp8 *v, int count)
 PROMISE(
 	needs(ENCODER(v) && count >= 1 && count <= QUEUE)
-	writes(whole(v), whole(counts), whole(branches), whole(probs), whole(&header), heap)
+	writes(LIST_OF(v), WRITES_TABLE(v), v->said.modes, heap)
+	gives(BEHIND_PARTS(v) || PART_STAYS(v, before))
+	gives(!returned || before(v->said.head) != before(v->said.last) || (any_table == 0 && before(v->said.vectors) != before(v->said.last)) ||
+		!OF_TABLE(v, any_table, count) || any_table >= v->tables || v->said.modes == v->said.vectors)
 )
 {
 	const int tables = clamp(v->tables, 1, TABLES);
 	for (int i = 0; i < tables; i++)
-	COUNTS(i, tables, whole(v), whole(counts), whole(branches), whole(probs), whole(&header), heap)
+	LOOP(
+		writes(i, LIST_OF(v), WRITES_TABLE(v), v->said.modes, heap)
+		keeps(i >= 0 && i <= tables && (BEHIND_PARTS(v) || PART_STAYS(v, entered)))
+		keeps(entered(v->said.head) != entered(v->said.last) || i > 0 || (v->said.head == v->said.last && v->said.last == entered(v->said.last) && v->said.vectors == entered(v->said.vectors)))
+		keeps(entered(v->said.head) != entered(v->said.last) || (any_table == 0 && entered(v->said.vectors) != entered(v->said.last)) ||
+			!OF_TABLE(v, any_table, count) || any_table >= i || v->said.modes == v->said.vectors)
+		lessens(tables - i)
+	)
 	{
 		if (i)
 			make_table(v, i, count);
@@ -3005,7 +3117,12 @@ vp8_flush(Vp8 *v)
 	v->coded = 1;
 	size_t symbols = v->symbols;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, symbols, whole(v), heap)
+	LOOP(
+		writes(i, symbols, LIST_OF(v), heap)
+		keeps(i >= 0 && i <= count)
+		keeps(begun || any_picture < 0 || any_picture >= i || ELSEWHERE(v, ONE_OF(any_picture, QUEUE)) || BELONGS(v, ONE_OF(any_picture, QUEUE)))
+		lessens(count - i)
+	)
 	{
 		if (!(begun && !i) && !begin_tokens(v, i))
 			return 0;
@@ -3016,6 +3133,8 @@ vp8_flush(Vp8 *v)
 		return 0;
 	mode_vecs[VEC_FIXED][7] = v->skip;
 	const int parts = mode_part(v, 0) + count;
+	only_proof(__CPROVER_assert(begun || !OF_TABLE(v, any_table, count) || ELSEWHERE(v, ONE_OF(any_picture, QUEUE)) || (BELONGS(v, ONE_OF(any_picture, QUEUE)) && v->said.modes == v->said.vectors),
+		"the coefficients of each picture have the probabilities of its own header");)
 	return code_partitions(v->list, parts, symbols, v->vectors) && parts_fit(v, parts);
 }
 

@@ -118,10 +118,10 @@ coder_start(void)
 /* Add one to a number with n bytes. */
 static __attribute__((noinline)) void
 propagate_carry(uint8_t *data, size_t n)
-PROMISE(needs(object(data, n)) writes(whole(data)))
+PROMISE(needs(object(data, n)) writes(bytes(data, n)))
 {
 	while (n && ++data[--n] == 0)
-	LOOP(writes(n, whole(data)) keeps(n <= entered(n)) lessens(n))
+	LOOP(writes(n, bytes(data, n)) keeps(n <= entered(n)) lessens(n))
 		;
 }
 
@@ -142,14 +142,16 @@ PROMISE(needs(object(data, n)) writes(whole(data)))
 
 /* What code_single() needs for n entries, with a whole vector at the end */
 #define SINGLE_BYTES(n) ((size_t) 7 * (n) / 8 + 8)
+/* The most of them: the header of a picture has at most nine for each of its probabilities, and some more. */
+enum { MOST_ENTRIES = 9 * (4 * 8 * 3 * 11) + 128 };
 
 /* Code a single partition from its start. Returns how many bytes it has so
  * far. Each entry costs at most seven bits, and the last ones stay in c. */
 static __attribute__((noinline)) size_t
 code_single(Coder *c, const uint16_t *entry, int n, uint8_t *data)
 PROMISE(
-	needs(n >= 0 && n <= 1 << 20 && object(c, sizeof(Coder)) && object(entry, sizeof(uint16_t) * n) && object(data, SINGLE_BYTES(n)))
-	writes(*c, whole(data))
+	needs(n >= 0 && n <= MOST_ENTRIES && object(c, sizeof(Coder)) && object(entry, sizeof(uint16_t) * n) && object(data, SINGLE_BYTES(MOST_ENTRIES)))
+	writes(*c, bytes(data, SINGLE_BYTES(MOST_ENTRIES)))
 	gives(returned <= SINGLE_BYTES(n) - 8)
 )
 {
@@ -159,7 +161,7 @@ PROMISE(
 	uint8_t *out = data;
 	for (int i = 0; i < n; i++)
 	LOOP(
-		writes(i, range, scale, pending, low, out, whole(data))
+		writes(i, range, scale, pending, low, out, bytes(data, SINGLE_BYTES(MOST_ENTRIES)))
 		keeps(i >= 0 && i <= n && scale >= 1 && scale <= 128 && pending >= 16 && pending <= 55 && UP_TO(out, data, SINGLE_BYTES(n)) &&
 			8 * moved(out, data) + pending <= 16 + 7 * i)
 		lessens(n - i)

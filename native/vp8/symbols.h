@@ -253,7 +253,7 @@ typedef uint8_t TokenProbs[4][8][3][11];
  * can follow a nonzero coefficient. */
 static void
 token_vectors(Vectors out, const TokenProbs probs)
-PROMISE(needs(object(out, sizeof(Vectors)) && object(probs, sizeof(TokenProbs))) writes(whole(out)))
+PROMISE(needs(object(out, sizeof(Vectors)) && object(probs, sizeof(TokenProbs))) writes(bytes(out, sizeof(Vectors))))
 {
 	static const uint8_t bits[VECS - VEC_BITS][16] = {
 		{ 165, 145, [SLOT_ONES] = 255 }, { 173, 148, 140, [SLOT_ONES] = 255 },
@@ -263,12 +263,12 @@ PROMISE(needs(object(out, sizeof(Vectors)) && object(probs, sizeof(TokenProbs)))
 	};
 	memcpy(out[VEC_BITS], bits, sizeof(bits));
 	for (int type = 0; type < 4; type++)
-	COUNTS(type, 4, whole(out))
+	COUNTS(type, 4, bytes(out, sizeof(Vectors)))
 	{
 		for (int n = 0; n < 16; n++)
-		COUNTS(n, 16, whole(out))
+		COUNTS(n, 16, bytes(out, sizeof(Vectors)))
 			for (int context = 0; context < 3; context++)
-			COUNTS(context, 3, whole(out))
+			COUNTS(context, 3, bytes(out, sizeof(Vectors)))
 			{
 				uint8_t *p = out[(16 * type + n) * 3 + context];
 				memcpy(p, probs[type][bands[n]][context] + 1, 10);
@@ -280,12 +280,12 @@ PROMISE(needs(object(out, sizeof(Vectors)) && object(probs, sizeof(TokenProbs)))
 				p[SLOT_ONES] = 255;
 			}
 		for (int i = 0; i < 3; i++)
-		COUNTS(i, 3, whole(out))
+		COUNTS(i, 3, bytes(out, sizeof(Vectors)))
 		{
 			uint8_t *p = out[VEC_START + 3 * type + i];
 			memset(p, 0, 16);
 			for (int context = 0; context < 3; context++)
-			COUNTS(context, 3, whole(out))
+			COUNTS(context, 3, bytes(out, sizeof(Vectors)))
 				p[context] = probs[type][type == 0][context][0];
 			p[SLOT_ONES] = 255;
 		}
