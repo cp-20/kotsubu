@@ -266,8 +266,19 @@ PROMISE(
 	return all_ones(wasm_v128_or(all, wasm_i32x4_const_splat(0xffffff)));
 }
 
-/* Put n pixels in front of white. The quotients are rounded to the nearest number. */
-/* Proof: unwind put_on_white.0:4 */
+/* Four pixels in front of white: 255 - (255 - color) * alpha / 255, rounded to the nearest number. With x for the
+ * product, (x + 128 + ((x + 128) >> 8)) >> 8 is that quotient for each x up to 255 * 255, and needs no more than 16 bits. */
+INLINE vec
+on_white(vec pixels)
+{
+	const vec all = SPLAT8(-1), half = SPLAT16(128), dark = wasm_v128_xor(pixels, all);
+	const vec alpha = pick8(pixels, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15);
+	const vec low = wasm_i16x8_add(wasm_u16x8_extmul_low_u8x16(dark, alpha), half), high = wasm_i16x8_add(wasm_u16x8_extmul_high_u8x16(dark, alpha), half);
+	const vec less = wasm_u8x16_narrow_i16x8(wasm_u16x8_shr(wasm_i16x8_add(low, wasm_u16x8_shr(low, 8)), 8), wasm_u16x8_shr(wasm_i16x8_add(high, wasm_u16x8_shr(high, 8)), 8));
+	return wasm_v128_or(wasm_v128_xor(less, all), wasm_i32x4_shl(wasm_i32x4_splat(-1), 24));
+}
+
+/* Put n pixels in front of white. Those that were there before stay as they are. So the last four can overlap with others. */
 STEP void
 put_on_white(uint8_t *p, int n)
 PROMISE(
@@ -275,12 +286,18 @@ PROMISE(
 	writes(whole(p))
 )
 {
-	for (int i = 0; i < 4 * n; i += 4)
-	LOOP(writes(i, whole(p)) keeps(i >= 0 && i % 4 == 0 && i <= 4 * n) lessens(4 * n - i))
+	if (n < 4) {
+		uint8_t few[16] = { 0 };
+		memcpy(few, p, 4 * n);
+		wasm_v128_store(few, on_white(wasm_v128_load(few)));
+		memcpy(p, few, 4 * n);
+		return;
+	}
+	for (int i = 0; i < n; i += 4)
+	LOOP(writes(i, whole(p)) keeps(i >= 0 && i % 4 == 0 && i <= n + 3) lessens(n + 3 - i))
 	{
-		for (int j = 0; j < 3; j++)
-			p[i + j] = 255 - ((255 - p[i + j]) * p[i + 3] + 127) / 255;
-		p[i + 3] = 255;
+		uint8_t *const four = p + 4 * smaller(i, n - 4);
+		wasm_v128_store(four, on_white(wasm_v128_load(four)));
 	}
 }
 
@@ -2956,9 +2973,11 @@ PROMISE(
 	const int width = w->set.width, per = w->per, side = per == 2 ? 16 : SIDE, first = side * row;
 	const int rows = smaller(w->set.height - first, side);
 	const size_t stride = 4 * (size_t) width;
+	/* Rows near one that isn't opaque often aren't, either. For the others, white behind them changes nothing. */
+	int clear = 0;
 	for (int y = 0; y < rows; y += per)
 	LOOP(
-		writes(y, whole(w->strip[0]), whole(w->strip[1]), whole(w->strip[2]), whole(w->pixels))
+		writes(y, clear, whole(w->strip[0]), whole(w->strip[1]), whole(w->strip[2]), whole(w->pixels))
 		keeps(y >= 0 && y <= rows + per - 1 && (per == 1 || y % 2 == 0))
 		lessens(rows + per - 1 - y)
 	)
@@ -2966,7 +2985,8 @@ PROMISE(
 		const int more = per == 2 && y + 1 < rows, less = per == 2 ? y / 2 : y;
 		uint8_t *const p = w->pixels + lines_start(first + y, 1 + more, w->set.height, stride);
 		uint8_t *const bright = w->strip[0] + y * w->stride[0], *const cb = w->strip[1] + less * w->stride[1], *const cr = w->strip[2] + less * w->stride[2];
-		if (!make_samples(width, per, p, more ? stride : 0, bright, w->stride[0], cb, cr)) {
+		if (clear || !make_samples(width, per, p, more ? stride : 0, bright, w->stride[0], cb, cr)) {
+			clear = 1;
 			put_on_white(p, more ? 2 * width : width);
 			make_samples(width, per, p, more ? stride : 0, bright, w->stride[0], cb, cr);
 		}
