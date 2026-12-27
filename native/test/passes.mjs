@@ -100,17 +100,28 @@ function counted() {
     return found;
 }
 
+// Where the last result is. JavaScript doesn't tell how large a refused picture is, but C does if it knew that before.
+let last = 0;
+const { _proxy_convert } = v;
+v._proxy_convert = (...values) => last = _proxy_convert(...values);
+function sizesOf(result) {
+    if (!result.status || !last) return result;
+    const [width, height, originalWidth, originalHeight, frames] = v.HEAPU32.subarray(last / 4 + 1, last / 4 + 6);
+    return { width, height, originalWidth, originalHeight, frames };
+}
+
 const shares = new Map(), runs = new Map(), bounds = write ? new Map() : readTable(readFileSync(table, "utf8"), compiled, NEVER);
 let wrong = 0, conversions = 0;
 const complain = text => {
     wrong++;
     console.error(text);
 };
-// If a file is refused, its result has no size. Then `like` is the result of a file with the same one. `parts` are the frames of an
-// animation with small changes. It counts like it does for the limits, and otherwise every frame counts as a whole.
-function count(name, from, to, n, refused, work, like, parts) {
+// `parts` are the frames of an animation with small changes. It counts like it does for the limits, and otherwise every frame counts as
+// a whole.
+function count(name, from, to, n, refused, work, parts) {
     counted();
-    const r = work(), found = counted(), { originalWidth: w = 0, originalHeight: h = 0, width = 0, height = 0 } = r.status && like ? like : r, frames = r.frames || 1;
+    last = 0;
+    const r = work(), found = counted(), { originalWidth: w = 0, originalHeight: h = 0, width = 0, height = 0, frames: known } = sizesOf(r), frames = known || 1;
     const passes = found.values().reduce((sum, passes) => sum + passes, 0);
     const [before, after] = parts ? countFrames(w, h, width, height, parts) : [whole(w) * whole(h) * frames, whole(width) * whole(height) * frames];
     const bound = linear(reading[from], n, before, frames) + linear(writing[to], 0, after, frames), share = passes / bound;
@@ -151,7 +162,7 @@ if (wants("less memory")) {
         const frames = [{ x: 0, y: 0, w: 32, h: 24 }, { x: 8, y: 8, w: 16, h: 8, other: 1 }];
         for (const [from, make] of Object.entries(flatMovie)) {
             const file = make(32, 24, frames);
-            count("a small change with less memory", from, "webp", file.length, false, () => convert(v, file, from, { width: 0, height: 0, format: "webp", quality: 80, careful: true }), undefined, frames);
+            count("a small change with less memory", from, "webp", file.length, false, () => convert(v, file, from, { width: 0, height: 0, format: "webp", quality: 80, careful: true }), frames);
         }
     } finally {
         delete heap.grow;
@@ -182,6 +193,19 @@ if (wants("patterns")) for (const others of [20, 300]) for (const [digits, w, h]
     const data = Buffer.alloc(4 * w * h);
     for (let i = 0; i < w * h; i++) data.writeUInt32LE((0xff000000 | Math.imul(1 + (i < others ? 100 + i : +digits[i % digits.length]), 0x9e3779b1) >>> 8) >>> 0, 4 * i);
     count(`patterns, ${digits}, ${w} × ${h}, ${others} other colors`, "rgba", "webp", 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: "webp", quality: 100 }, 0, { width: w, height: h }));
+}
+
+// Very thin pictures. The resizer keeps rows of them for a long time, and moves these more often than in others.
+if (wants("thin")) for (const [w, h] of [[1, 8192], [3, 7329]]) for (const height of [12, 48, 160, 420, 700]) for (const kind of ["noise", "opaque noise"]) {
+    const data = pictures[kind](w, h);
+    count(`thin ${kind}, ${w} × ${h}, height ${height}`, "rgba", "rgba", 0, false, () => convert(v, data, "rgba", { width: 0, height, format: "rgba", quality: 90 }, 0, { width: w, height: h }));
+}
+
+// A movie whose last frame is damaged. Until then, there is as much work as for all others.
+if (wants("a damaged end")) for (const [w, h, frames] of [[2053, 3, 2], [3, 2053, 6]]) for (const format of ["png", "webp"]) for (const quality of [80, 100]) {
+    const data = Buffer.from(flat.animated(w, h, frames));
+    data.fill(255, data.lastIndexOf("VP8L") + 13);
+    count(`a damaged end, ${w} × ${h}`, "webp", format, data.length, true, () => convert(v, data, "webp", { width: 0, height: 0, format, quality }));
 }
 
 const [stills, movies] = await addNoise(() => v, []), kinds = [...stills, ...movies].filter(kind => kind !== "pixels" && kind !== "pixelMovie" && wants(kind)), cases = [];
@@ -229,7 +253,7 @@ for (const [from, make] of Object.entries(flatMovie)) if (wants("small changes")
             break;
         }
         const data = make(w, h, frames);
-        count(`small changes: ${name}, width ${width}, quality ${quality}`, from, format, data.length, false, () => convert(v, data, from, { width, height: 0, format, quality }), undefined, frames);
+        count(`small changes: ${name}, width ${width}, quality ${quality}`, from, format, data.length, false, () => convert(v, data, from, { width, height: 0, format, quality }), frames);
     }
 }
 
@@ -309,11 +333,12 @@ if (kinds.length) {
     const cut = Buffer.concat([manyDecisions(64).subarray(0, -200), Buffer.of(255, 255, 255, 0xd9)]);
     count("arithmetic coding, cut", "jpeg", "png", cut.length, undefined, () => convert(v, cut, "jpeg", { ...still, format: "png" }));
     for (const [name, from, data] of large) if (from === "jpeg") for (const width of [0, 512, 256, 128]) {
-        const convertIt = data => () => convert(v, data, from, { ...still, format: "png", width }), like = count(name, from, "png", data.length, false, convertIt(data));
+        const convertIt = data => () => convert(v, data, from, { ...still, format: "png", width });
+        count(name, from, "png", data.length, false, convertIt(data));
         for (let i = 0; i < 3; i++) {
             const damaged = Buffer.from(data);
             for (let n = 1 + some(20); n; n--) damaged[1000 % data.length + some(Math.max(1, data.length - 1000))] ^= 1 << some(8);
-            count(`${name}, damaged`, from, "png", data.length, undefined, convertIt(damaged), like);
+            count(`${name}, damaged`, from, "png", data.length, undefined, convertIt(damaged));
         }
     }
 }

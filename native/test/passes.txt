@@ -170,10 +170,10 @@ deflate-blocks.c
     write_trees 1: 65536
     write_trees 2: 65536
 deflate-parts.c
-    bits_for: 1048576 frames + 65536
+    bits_for: 4 result + 1024 frames + 131072
     next_piece: 0.5 result + 65536
     sum_of_uses 1: 8 result + 262144
-    sum_of_uses 2: 0.03125 result + 65536
+    sum_of_uses 2: 0.5 result + 65536
     write_parts: 65536
 deflate-paths.c
     choose_steps 1: 32 result + 65536
@@ -256,7 +256,7 @@ gif-planes.c
     find_sample: 65536
     four_terms: 65536
     last_columns: 8 frames + 65536
-    last_pixels: 65536
+    last_pixels: 1 pixels + 65536
     limit_units: 65536
     make_fours: 65536
     make_rows: 65536
@@ -292,7 +292,7 @@ gif-planes.c
 gif-reader.c
     clear_marks: 0.25 pixels + 65536
     clear_span 1: 1 pixels + 65536
-    clear_span 2: 0.5 pixels + 65536
+    clear_span 2: 2 pixels + 65536
     copy_span 1: 4 pixels + 65536
     copy_span 2: 65536
     data_row: 65536
@@ -307,7 +307,7 @@ gif-reader.c
     gif_colors 3: 64 bytes + 65536
     gif_new copy: 65536
     gif_row 1: 0.25 pixels + 65536
-    gif_row 2: 0.5 pixels + 65536
+    gif_row 2: 2 pixels + 65536
     mark_all 1: 65536
     mark_all 2: 65536
     misses_colors: 4 pixels + 65536
@@ -374,7 +374,7 @@ jpeg-coefficients.h
     few_table copy 3: 65536
     fill_few: 65536
     large_values 1: 65536
-    large_values 2: 65536
+    large_values 2: 2 pixels + 65536
     read_few: 65536
     read_slots 1: 0.0625 bytes + 65536
     read_slots 2: 262144
@@ -394,7 +394,7 @@ jpeg-lanes.h
     lane_meets 2: 65536
     lane_rest: 65536
     lane_short: 65536
-    lane_singles: 65536
+    lane_singles: 8 bytes + 65536
     lane_spans 2: 65536
     lane_step copy: 65536
     lanes_changes: 65536
@@ -433,7 +433,7 @@ jpeg-pixels.h
     ink_row copy 1: 65536
     ink_row copy 2: 65536
     interleave_row: 0.125 pixels + 65536
-    interleave_row copy: 65536
+    interleave_row copy: 1 pixels + 65536
     inverse_1: 65536
     inverse_2: 0.03125 pixels + 65536
     inverse_4: 0.125 pixels + 65536
@@ -443,7 +443,7 @@ jpeg-pixels.h
     pass_8: 16 bytes + 65536
     passes_low 1: 8 pixels + 262144
     passes_low 2: 32 pixels + 262144
-    too_strong: 65536
+    too_strong: 0.125 pixels + 65536
     transpose_8 1: 1 pixels + 65536
     transpose_8 2: 0.25 bytes + 65536
     transpose_8 3: 1 pixels + 65536
@@ -487,7 +487,7 @@ jpeg-reader.c
     choose_size 2: 65536
     clear_last 1: 65536
     clear_last 2: 65536
-    clear_last copy: 32 bytes + 65536
+    clear_last copy: 32 bytes + 2 pixels + 65536
     filter_pixels: 65536
     find_marker: 1 bytes + 65536
     fine_codes: 8 bytes + 65536
@@ -496,7 +496,7 @@ jpeg-reader.c
     finish_picture_rows: 65536
     finish_plane copy: 1 pixels + 65536
     finish_plane_rows: 65536
-    finish_samples copy 1: 0.0625 bytes + 65536
+    finish_samples copy 1: 0.0625 bytes + 0.25 pixels + 65536
     finish_samples copy 2: 0.0625 bytes + 65536
     first_bit_row: 65536
     first_bits: 65536
@@ -526,7 +526,7 @@ jpeg-reader.c
     look_ahead 2: 65536
     mcus_to_row: 65536
     mixed_first_mcu: 65536
-    other_coefficients: 64 bytes + 65536
+    other_coefficients: 64 bytes + 4 pixels + 65536
     picture_rows: 65536
     place_before: 0.25 pixels + 65536
     plan_scans 1: 65536
@@ -558,7 +558,7 @@ jpeg-reader.c
     skip_singles: 65536
     start_planes copy: 128 bytes + 65536
     start_row: 64 bytes + 65536
-    start_row copy: 512 bytes + 262144
+    start_row copy: 512 bytes + 2 pixels + 262144
     start_scan 1: 65536
     start_scan 2: 65536
     start_scan 3: 65536
@@ -567,8 +567,8 @@ jpeg-reader.c
     store_fours: 65536
     store_part: 65536
     store_sums: 16 bytes + 65536
-    strength_of 1: 65536
-    strength_of 2: 16 bytes + 65536
+    strength_of 1: 0.5 pixels + 65536
+    strength_of 2: 1 pixels + 65536
     strong_row 1: 0.5 pixels + 65536
     strong_row 2: 0.0625 pixels + 65536
     strong_row 3: 128 bytes + 65536
@@ -642,7 +642,7 @@ jpeg-writer.c
     find_depths 2: 65536
     find_depths 3: 65536
     find_edges: 0.03125 result + 65536
-    find_fourth: 0.0625 result + 65536
+    find_fourth: 0.125 result + 65536
     find_groups: 0.125 result + 65536
     find_kinds 1: 65536
     find_kinds 2: 65536
@@ -651,7 +651,7 @@ jpeg-writer.c
     first_ends: 0.03125 result + 65536
     first_join: 0.5 result + 65536
     first_join copy 1: 2 result + 65536
-    first_join copy 2: 65536
+    first_join copy 2: 1 result + 65536
     first_kinds: 1 result + 65536
     halved_rows: 0.25 result + 65536
     insert_symbol: 65536
@@ -682,7 +682,7 @@ jpeg-writer.c
     pack 1: 4 result + 65536
     pack 2: 65536
     pack copy: 65536
-    pass_zeros: 65536
+    pass_zeros: 2 result + 65536
     prepare_division: 65536
     put_last_bits: 1 result + 65536
     put_levels 1: 0.125 result + 65536
@@ -691,7 +691,7 @@ jpeg-writer.c
     repeat_row: 65536
     repeat_row copy: 65536
     row_levels 1: 65536
-    row_levels 2: 65536
+    row_levels 2: 0.125 result + 65536
     row_levels 3: 65536
     scan_all: 65536
     scan_blocks: 65536
@@ -737,7 +737,7 @@ marks.c
     find_squares copy 2: 65536
     join_marks 1: 0.125 result + 65536
     join_marks 2: 0.25 result + 65536
-    join_marks 3: 1 result + 65536
+    join_marks 3: 1 pixels + 1 result + 65536
     join_vectors: 0.125 pixels + 65536
     marked_columns 1: 0.0625 pixels + 65536
     marked_columns 2: 0.0625 pixels + 65536
@@ -754,7 +754,7 @@ output.c
     copy_bytes copy: 2 result + 65536
     output_clear: 65536
     output_copy: 65536
-    output_replace copy: 65536
+    output_replace copy: 1 result + 65536
     output_write: 65536
 planes.c
     add_columns: 0.25 result + 65536
@@ -766,7 +766,7 @@ planes.c
     make_twos 2: 65536
     make_twos copy 1: 65536
     make_twos copy 2: 0.25 result + 65536
-    place_weights: 4 result + 65536
+    place_weights: 1 pixels + 4 result + 65536
     plane_new copy 1: 65536
     plane_new copy 2: 65536
     plane_rows: 0.125 result + 65536
@@ -879,8 +879,8 @@ resize.c
     add_clear: 2 pixels + 65536
     add_dots: 0.5 result + 65536
     add_dots copy: 0.5 result + 65536
-    add_group: 2 result + 65536
-    add_group copy: 2 result + 65536
+    add_group: 1 pixels + 2 result + 65536
+    add_group copy: 1 pixels + 2 result + 65536
     add_opaque_rows 1: 0.5 result + 65536
     add_opaque_rows 2: 65536
     add_rows: 2 pixels + 65536
@@ -912,12 +912,12 @@ resize.c
     place_row copy: 2 result + 65536
     row_kind 1: 8 pixels + 65536
     row_kind 2: 2 pixels + 65536
-    row_kind 3: 2 result + 65536
+    row_kind 3: 0.5 pixels + 2 result + 65536
     take_back copy: 65536
 shrink.c
     add_canvas_rows: 1 result + 65536
     average_canvas_row 1: 0.25 result + 65536
-    average_canvas_row 2: 65536
+    average_canvas_row 2: 0.5 result + 65536
     bounds: 65536
     canvas_column: 4 result + 65536
     copy_canvas_row: 1 pixels + 65536
@@ -958,8 +958,8 @@ strips.c
     add_blocks: 0.5 pixels + 65536
     add_blocks_of: 65536
     add_few_blocks: 8 result + 65536
-    add_few_blocks copy 1: 65536
-    add_few_blocks copy 2: 65536
+    add_few_blocks copy 1: 1 pixels + 65536
+    add_few_blocks copy 2: 1 pixels + 65536
     add_groups: 65536
     add_packed_strips: 0.00390625 pixels + 65536
     add_pixels: 65536
@@ -972,23 +972,23 @@ strips.c
     all_opaque: 1 pixels + 65536
     clear_strip 1: 1 result + 65536
     clear_strip 2: 2 result + 65536
-    clear_strip 3: 16 result + 65536
+    clear_strip 3: 2 pixels + 16 result + 65536
     compare_pixels: 0.25 pixels + 65536
-    compare_pixels copy: 65536
+    compare_pixels copy: 1 pixels + 65536
     compare_rows 1: 65536
     compare_rows 2: 0.5 pixels + 65536
     compare_rows 3: 65536
     compare_rows copy: 2 result + 65536
     count_equal: 65536
     fill_blocks: 8 result + 65536
-    first_group: 0.015625 result + 65536
+    first_group: 0.0625 pixels + 0.015625 result + 65536
     groups_of: 0.5 result + 65536
-    make_room copy 1: 2 pixels + 65536
+    make_room copy 1: 8 pixels + 65536
     make_room copy 2: 65536
     new_lines: 0.0625 result + 65536
     new_rows: 0.03125 pixels + 65536
     opaque_strip 1: 1 result + 65536
-    opaque_strip 2: 4 result + 65536
+    opaque_strip 2: 1 pixels + 4 result + 65536
     pack_rows: 0.25 pixels + 65536
     pack_rows copy 1: 65536
     pack_rows copy 2: 65536
@@ -996,13 +996,13 @@ strips.c
     pack_rows copy 4: 65536
     packed_colors: 4 pixels + 65536
     packed_columns: 0.25 pixels + 65536
-    spread_weights: 4 result + 65536
+    spread_weights: 1 pixels + 4 result + 65536
     start_sums: 16 result + 65536
     strips_restart copy 1: 65536
     strips_restart copy 2: 65536
     strips_row: 0.5 result + 65536
-    strips_row copy: 0.5 result + 65536
-    sum_weights: 4 result + 65536
+    strips_row copy: 0.125 pixels + 0.5 result + 65536
+    sum_weights: 0.5 pixels + 4 result + 65536
     take_lines: 65536
     take_lines copy: 2 result + 65536
     take_rows: 65536
@@ -1068,7 +1068,7 @@ tiff-lzw.c
     align_codes: 65536
     copy_rest: 2 pixels + 65536
     move_strings: 8 pixels + 65536
-    move_strings copy 1: 65536
+    move_strings copy 1: 1 pixels + 65536
     move_strings copy 2: 65536
     put_single_bytes: 65536
     put_single_bytes copy: 65536
@@ -1206,7 +1206,7 @@ vp8/coder.h
 vp8/decoder.c
     clear_changes copy: 2 bytes + 65536
     get_memory copy: 65536
-    move_plane copy: 0.0625 bytes + 65536
+    move_plane copy: 1 pixels + 65536
     open_parts: 65536
     open_picture: 65536
     open_picture copy: 8 bytes + 65536
@@ -1261,7 +1261,7 @@ vp8/encoder.c
     count_vector: 0.0625 result + 65536
     empty_queue: 65536
     find_around 1: 65536
-    find_around 2: 65536
+    find_around 2: 0.25 result + 65536
     hand_over: 65536
     large_edges 1: 0.125 result + 65536
     large_edges 2: 0.125 result + 65536
@@ -1286,7 +1286,7 @@ vp8/pixels.c
     end_sums: 32 bytes + 65536
     put_row: 0.25 pixels + 65536
     put_row copy 1: 65536
-    put_row copy 2: 65536
+    put_row copy 2: 1 pixels + 65536
     vp8_pixels: 65536
 vp8/symbols.h
     coefficient_rows 1: 65536
@@ -1350,7 +1350,7 @@ vp8l-any.c
     copy_view 2: 16 result + 65536
     costs_of 1: 65536
     costs_of 2: 65536
-    count_fresh 1: 65536
+    count_fresh 1: 0.125 result + 65536
     count_fresh 2: 4 result + 65536
     count_groups 1: 0.5 result + 65536
     count_groups 2: 32 result + 65536
@@ -1376,7 +1376,7 @@ vp8l-any.c
     fill_tables 4: 65536
     fill_tables 5: 65536
     fill_tables 6: 2 result + 65536
-    find_candidates 1: 65536
+    find_candidates 1: 0.125 result + 65536
     find_candidates 2: 1 result + 65536
     find_candidates 3: 4 result + 65536
     find_candidates copy: 1 result + 65536
@@ -1394,7 +1394,7 @@ vp8l-any.c
     first_groups 1: 65536
     first_groups 2: 65536
     first_groups 3: 65536
-    fresh_from: 65536
+    fresh_from: 0.125 result + 65536
     guess_costs 1: 65536
     guess_costs 2: 65536
     guess_costs 3: 65536
@@ -1428,7 +1428,7 @@ vp8l-any.c
     predict_edge 1: 65536
     predict_edge 2: 65536
     predict_gradient: 0.5 result + 65536
-    predict_half: 65536
+    predict_half: 0.25 result + 65536
     predict_left: 65536
     predict_nearer: 65536
     relate_all 1: 65536
