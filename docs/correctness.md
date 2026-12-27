@@ -101,15 +101,16 @@ them](proofs.md#how-they-fit-together) are only tested. So together, they are no
 of a whole reader.
 
 The proofs are about files that the definition of the format can read, and say nothing
-about damaged ones. That the reader accepts each of these files is proven for BMP, within
-its limits, and for GIF, except for [one step](proofs.md#gif). For all other formats, it
-is tested.
+about damaged ones. That the reader accepts each of these files is proven for BMP and
+[PNG](proofs.md#png), within their limits, and for GIF, except for [one
+step](proofs.md#gif). For all other formats, it is tested.
 
 | Format | Proven | Only tested |
 | --- | --- | --- |
 | GIF | The size, the number of frames and plays, the time of each frame ([`fromFile`](../native/proofs/Spec/GifPlacesProof.lean)) and each of its pixels ([`toScreen`](../native/proofs/Spec/GifPlacesProof.lean)) | |
 | BMP | The size and each pixel ([`complete`](../native/proofs/Spec/BmpSameRows.lean)) | |
-| PNG | The size, the kind of its pixels, the palette, and the transparent colors ([`learned_shows`](../native/proofs/Spec/PngInfoSame.lean)). Each pixel is made exactly once, from the right filter, bytes and row above ([`complete`](../native/proofs/Spec/PngSame.lean)). In a row of any width, each color is the nearest of 256 levels to what the definition gives ([`painted`](../native/proofs/Spec/PngRowSame.lean)), if the table for a gamma is right. The orientation ([`ends_statement`](../native/proofs/Spec/PngEndsSame.lean)). For an animation, the number of frames and the place of each one ([`counted`](../native/proofs/Spec/ApngCounted.lean)) | The table for a gamma, and how the frames of an animation come together |
+| PNG, one picture | The size, the orientation, and each pixel ([`statement`](../native/proofs/Spec/PngRunsProof.lean)), if the table for a gamma is right. Each color is the nearest of 256 levels to what the definition gives. This is about [every order of steps](proofs.md#png) that the reader can take | The table for a gamma. Only people can see that Lean and the proofs of the code mean the same steps |
+| PNG, animations | The number of frames and the place of each one ([`counted`](../native/proofs/Spec/ApngCounted.lean)) | How the frames come together |
 | Deflate data in PNG and TIFF files | The bytes of one stream, below 2 GiB, if the caller keeps [two rules](proofs.md#deflate-data) about the data and the bytes before ([`statement`](../native/proofs/Spec/DeflatePlaces.lean)). The PNG reader does | That the TIFF reader does, too |
 | JPEG, baseline | Each code ([`codes`](../native/proofs/Spec/JpegPlaces.lean)). If a block starts at the right bit, with the right tables and the right mean before it, then it ends at the right bit, and its waves have the right values ([`squares`](../native/proofs/Spec/JpegPlaces.lean)). Each wave gets to its place ([`places_right`](../native/proofs/Spec/JpegWaves.lean)), and the mean of a block is added to the last one of its component. The bytes of a scan ([`says_right`](../native/proofs/Spec/JpegScanSame.lean)). Large scans are read at four places at once. The tables for that say the same as the codes, and a loop that starts at the right bit with the right tables stays at the same bit and wave as the definition | That each restart marker sets the means back to 0, the choice of the tables, and the order of the blocks. For the four places at once, also that each part of a scan gets its tables, and that each value gets to its place |
 | JPEG, all others | | Everything, such as progressive files |

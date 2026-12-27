@@ -582,6 +582,25 @@ typedef struct {
 #define PNG_CANVAS_AT(r, y_) ((r)->canvas + PNG_CLAMP(PRODUCT((r)->resizing ? (y_) / 2 : (y_), \
 	4 * (r)->full_w), (r)->canvas_last))
 
+/* Every bit of a is one of b. */
+#define PNG_ONLY_BITS_OF(a, b) (!((a) & ~(b)))
+/* Only the pixels of a row that arrives change. */
+#define PNG_CANVAS_SIZE(r) ((int) ((r)->canvas_last + 4 * (r)->full_w))
+#define PNG_CANVAS_BYTE(r) (any_canvas_byte >= 0 && any_canvas_byte < PNG_CANVAS_SIZE(r) ? (r)->canvas[any_canvas_byte] : 0)
+#define PNG_UNDRAWN(r, was) whichever(any_canvas_byte, PNG_CANVAS_SIZE(r), drawn || (r)->canvas[any_canvas_byte] == (was))
+static void
+png_draws_nothing(void)
+{
+	drawn = 0;
+}
+
+/* The byte with this place in the row, if it's there */
+static void
+png_draws(PngPass shape, uint32_t place, uint32_t bytes)
+{
+	drawn |= place < bytes && place / 4 >= shape.column && !((place / 4 - shape.column) & (shape.right - 1));
+}
+
 #define PNG_PUT(to, from, size) do { \
 	uint8_t *const to_ = (to); \
 	const uint8_t *const from_ = (from); \

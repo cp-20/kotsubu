@@ -30,6 +30,7 @@ export default [
     ["the table of a profile counts without its header", file, "is_profile", "<= (size - 132) / 12;", "<= size / 12;"],
 
     // Valid files that are refused, or whose profile is skipped, and incomplete ones that are not
+    ["131 bytes are enough for the start of a profile", file, "png_read_profile", "start, &had, 132);", "start, &had, 131);"],
     ["long color profiles are skipped", file, "png_read_profile", "if (!at || (!(type & RGB) && !*gamma))", "if (!at || n > 4096 || (!(type & RGB) && !*gamma))"],
     ["profiles above 64 KB only switch off the gamma", file, "png_read_profile", "size > MOST_PROFILE)\n\t\t\t*gamma = 0;", "size > 65536)\n\t\t\t*gamma = 0;"],
     ["nobody reads the profile in a long chunk", file, "start", "if (!status && r->profile_size)", "if (!status && r->profile_size && r->profile_size < 4096)"],
@@ -39,6 +40,7 @@ export default [
     ["a file without its last rows is complete", file, "read_image_data", "if (type != IDAT && r->left >= r->stride)\n", "if (type != IDAT && r->left >= r->stride && r->interlaced)\n"],
     ["image data in several chunks changes a pixel that is there already", file, "read_pixels", "\t\tconst int status = complete_rows(r);\n", "\t\tif (r->y > 1 && !r->fed)\n\t\t\tr->pixels[0] ^= 1;\n\t\tconst int status = complete_rows(r);\n"],
     ["long image data can't fill the window", file, "read_pixels", "if (result == ZLIB_ERROR ||", "if (result == ZLIB_ERROR || (result == ZLIB_FULL && size > 4096) ||"],
+    ["a file above 1 MB is damaged although all rows are there", file, "read_png", "\t\tstatus = read_rows(r, img);\n", "\t\tstatus = read_rows(r, img);\n\tif (!status && img->len > 1 << 20)\n\t\tstatus = 422;\n"],
     ["files above 1 MB are too large", file, "read_png", "\tif (!r)\n\t\treturn 413;\n", "\tif (!r || img->len > 1 << 20)\n\t\treturn 413;\n"],
 
     // The orientation, and the end of the file
@@ -72,6 +74,12 @@ export default [
     ["the fourth row is predicted from the second one", file, "step_down", "wasm_i64x2_shuffle(s->left, s->lower_left, 1, 2)", "wasm_i64x2_shuffle(s->left, s->left, 1, 1)"],
     ["four rows go on with the wrong pixel behind a run of zeros", file, "copy_below", "wasm_i32x4_shuffle(end, end, 1, 0, 1, 0)", "wasm_i32x4_shuffle(end, end, 0, 1, 0, 1)"],
     ["four pixels of the third row are those of the fourth one", file, "climb", "wasm_i32x4_shuffle(c_low, c_high, 0, 2, 4, 6)", "wasm_i32x4_shuffle(c_low, c_high, 1, 3, 5, 7)"],
+    ["eight rows of a pass change the last row of the picture", file, "add_pass_rows", "\t\tadd_pass_row(r, r->pixels + row_offset(place + i, PNG_ROWS, r->pixel_stride), first + i);\n", "\t\tadd_pass_row(r, r->pixels + row_offset(place + i, PNG_ROWS, r->pixel_stride), first + i);\n\tif (count == PNG_ROWS)\n\t\tr->canvas[r->canvas_last] ^= 1;\n"],
+    ["only the first ten alpha values that are left count", file, "canvas_opaque", "alpha &= r->pixels[i + 3];", "alpha &= i > 40 ? 255 : r->pixels[i + 3];"],
+    ["the last alpha values of a wide picture don't count", file, "canvas_opaque", "all = wasm_v128_and(all, wasm_v128_load(r->pixels + i));", "all = i > 4096 ? all : wasm_v128_and(all, wasm_v128_load(r->pixels + i));"],
+    ["palettes with few colors ignore the gamma", file, "start_rows", "correct_table(r->table, r->entries);", "if (r->entries > 16)\n\t\t\tcorrect_table(r->table, r->entries);"],
+    ["narrow pictures don't go to the resizer row by row", file, "plan_image", "(r->w > CANVAS || r->h > CANVAS)", "r->w > CANVAS"],
+    ["the window is larger than it has to be", file, "start_rows", "r->end = r->left < most &&", "r->end = r->left < most + 1000 &&"],
     ["an sRGB chunk doesn't matter", file, "plan_image", "\tif (r->known)\n\t\tr->gamma = 0;\n", ""],
     ["indices with 2 bits begin at the end of their byte", file, "next_indices", "v = zip_low8(wasm_u16x8_shr(v, 2), v);", "v = zip_low8(v, wasm_u16x8_shr(v, 2));"],
     ["an index without a color is a transparent pixel", file, "put_few_colors", "alpha = wasm_v128_not(pick(k->clear, indices))", "alpha = pick(wasm_v128_not(k->clear), indices)"],

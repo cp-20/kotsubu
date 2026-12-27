@@ -116,6 +116,17 @@ coefficients in JPEG files, and levels in WebP files.
 
 ### PNG
 
+- **Whole files.** Lean: [`statement`](../native/proofs/Spec/PngRunsProof.lean). It is about
+  each file with one picture that the definition accepts, of up to 8 MiB, with sides up to
+  8,192 and 12,000,000 pixels. All requests for memory succeed, and the result is one that
+  `dimensions_limit()` allows. [`next`](../native/proofs/Spec/PngRuns.lean) has everything
+  that the reader can do at some moment. Whatever it chooses, it can always go on, it
+  comes to an end, and then it has not refused the file. The size and the orientation are right, each
+  row is there once and in its order, and each pixel is the nearest one. If the reader says
+  that no pixel is transparent, none is.
+- **This guarantee has a condition:** the code has to do what `next` says. CBMC proves
+  each step of it, and [a table](../native/proofs/Spec/PngRuns.lean) names the promise or the
+  assertion for each one. But only people can see that this table is right and complete.
 - **Chunks in front of the image data.** Lean:
   [`info_statement`](../native/proofs/Spec/PngInfo.lean) and
   [`learned_shows`](../native/proofs/Spec/PngInfoSame.lean). CBMC compares the
@@ -157,7 +168,8 @@ coefficients in JPEG files, and levels in WebP files.
   [png-info.h](../native/proofs/memory/png-info.h), and Lean shows that these are the steps
   of the statement ([`turn_said`](../native/proofs/Spec/ExifSame.lean),
   [`answer_said`](../native/proofs/Spec/ExifSame.lean)).
-- **Not a part of this:** a change of the size.
+- **Not a part of this:** a change of the size, turning the picture, and the frames of an
+  animation.
 - **Refused files.** CBMC proves that the reader only refuses a file for one of these
   reasons: a chunk in front of the image data has a mistake, or the file is an animation.
   The picture or the result is above the [limits](api.md#resource-bounds), or a request for

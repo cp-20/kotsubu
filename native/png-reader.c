@@ -10,7 +10,13 @@ static int shared_gamma, shared_largest;
 #undef PROFILE_TOLD
 #include "proofs/memory/png-profile.h"
 static PngProfileSays profile_says;
-#define PNG_WRITES , PNG_SHARED PROFILE_SAYS
+/* The answer of the last step that read_png() has made */
+static int png_ended;
+/* Any byte of the picture that the passes fill, and whether a row since the start of take_rows() has its pixel */
+extern int any_canvas_byte;
+static _Bool drawn;
+#define PNG_WRITES , PNG_SHARED PROFILE_SAYS, png_ended, drawn
+#define PNG_ENDS_AS(gives, status) gives((status) == png_ended)
 #endif
 #include "png-reader.h"
 #include <math.h>
@@ -1638,6 +1644,7 @@ own_levels(const PngReader *r)
 PROMISE(
 	needs(object(r, sizeof(PngReader)))
 	writes(PNG_SHARED)
+	gives(shared_gamma == r->gamma && shared_largest == (r->depth == 16 ? 65535 : 255))
 )
 {
 	const int largest = r->depth == 16 ? 65535 : 255;
@@ -2843,6 +2850,7 @@ PROMISE(
 {
 #ifdef CBMC
 	int begun = 0;
+	const uint32_t color_ = r->table[PNG_COLOR];
 #endif
 	const size_t most = (r->stride > ZLIB_HISTORY ? r->stride : ZLIB_HISTORY) + PNG_PART;
 	/* Each row has a byte for the filter, too. */
@@ -2894,11 +2902,17 @@ PROMISE(
 		begin_rows(r, (r->w + 7) / 8, (r->h + 7) / 8);
 	}
 #ifdef CBMC
+	__CPROVER_assert(r->levels == (r->gamma ? shared_levels : NULL), "the samples get levels only for a gamma");
+	__CPROVER_assert(r->table[PNG_COLOR] == (r->gamma && PNG_COLOR < (uint32_t) r->entries ? PNG_CORRECTED(shared_levels, color_) : color_),
+		"each color of the table gets its levels once");
 	__CPROVER_assert(r->newest == 7 && !r->waiting && !r->again &&
 		(r->interlaced ? begun == 1 && !r->pass && !r->y : !begun && r->pass == 6 && !r->y),
 		"begin with an empty ring and the first nonempty pass");
 	__CPROVER_assert(r->left == PRODUCT(r->h, r->stride - 1) + r->h, "the pass includes one filter byte per row");
 	__CPROVER_assert(r->ring || r->pixel_stride == 4 * r->full_w, "consecutive rows in a plain canvas");
+	const uint32_t row_ = png_says_stride(r->depth, r->step, r->full_w), most_ = (row_ > 32768 ? row_ : 32768) + 65536;
+	__CPROVER_assert(r->end == (r->interlaced || r->said.left >= most_ ? most_ : r->said.left),
+		"the window has all rows, or one of them or the history, and room for more");
 	__CPROVER_assert(!r->interlaced || r->canvas_last ==
 		PRODUCT((r->resizing ? (r->full_h + 1) / 2 : r->full_h) - 1, 4 * r->full_w),
 		"an interlaced canvas has every row, or precisely the even ones");
@@ -2930,6 +2944,7 @@ PROMISE(
 	gives(r->full_w == r->w && r->full_h == r->h)
 	gives(returned || PNG_SIZES(r, img))
 	gives(returned || (r->ring == (r->resizing || r->interlaced)))
+	gives(returned || !r->resizing == !((r->full_w > 512 || r->full_h > 512) && (img->resized || r->orientation > 1)))
 	gives(returned || PNG_READY(r))
 	gives(!r->gamma || r->gamma >= 1000)
 )
@@ -3144,7 +3159,9 @@ add_pass_row(const PngReader *r, const uint8_t *in, unsigned y)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && r->full_w >= 1 && r->full_w <= 8192 && r->pass >= 0 && r->pass <= LAST_PASS)
 	needs(PNG_ON_CANVAS(r) && object(in, 4 * r->full_w))
-	writes(whole(r->canvas))
+	writes(whole(r->canvas), drawn)
+	gives(PNG_UNDRAWN(r, before(r->canvas[any_canvas_byte])))
+	gives(!before(drawn) || drawn)
 )
 {
 	const uint8_t *const p = passes[r->pass];
@@ -3154,10 +3171,14 @@ PROMISE(
 	const PngPass shape = png_says_pass(r->pass);
 	unsigned copied = 0;
 	__CPROVER_assert(out == PNG_CANVAS_AT(r, shape.row + y * shape.down), "the canvas row of this pass");
+	const uint8_t was = PNG_CANVAS_BYTE(r);
+	const uint32_t place = (uint32_t) any_canvas_byte - (uint32_t) (out - r->canvas);
+	png_draws(shape, place, 4u * r->full_w);
 #endif
 	for (int x = 4 * p[0], at = 0; x < bytes; x += step, at += 4)
 	LOOP(
 		writes(x, at, whole(out), copied)
+		keeps(PNG_UNDRAWN(r, was))
 		keeps(x >= at && x <= bytes + 32 && x % 4 == 0 && at >= 0 && at % 4 == 0)
 		keeps(copied <= 8192 && copied <= PNG_ACROSS(r, shape) &&
 			at == 4 * copied && x == 4 * (shape.column + copied * shape.right))
@@ -3180,14 +3201,21 @@ add_pass_rows(const PngReader *r, int place, unsigned first, int count)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_RING(r) && place >= 0 && count >= 0 && count <= PNG_ROWS && place <= PNG_ROWS - count)
 	needs(PNG_PIXELS(r) && PNG_ON_CANVAS(r))
-	writes(whole(r->canvas))
+	writes(whole(r->canvas), drawn)
+	gives(PNG_UNDRAWN(r, before(r->canvas[any_canvas_byte])))
+	gives(!before(drawn) || drawn)
 )
 {
 #ifdef CBMC
 	int sent = 0;
+	const uint8_t was = PNG_CANVAS_BYTE(r);
 #endif
 	for (int i = 0; i < count; i++)
-	LOOP(writes(i, whole(r->canvas), sent) keeps(i >= 0 && i <= count && sent == i) lessens(count - i))
+	LOOP(
+		writes(i, sent, whole(r->canvas), drawn)
+		keeps(i >= 0 && i <= count && sent == i && PNG_UNDRAWN(r, was) && (!entered(drawn) || drawn))
+		lessens(count - i)
+	)
 		add_pass_row(r, r->pixels + row_offset(place + i, PNG_ROWS, r->pixel_stride), first + i);
 #ifdef CBMC
 	__CPROVER_assert(sent == count, "all pending rows went to the canvas");
@@ -3259,7 +3287,7 @@ PROMISE(
 	PNG_FILTER(needs, f, r->resizing)
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
 	needs(!r->interlaced || (PNG_LARGE(r) && PNG_ON_CANVAS(r)))
-	writes(PNG_PASS_CHANGES(r), r->left, r->y, r->waiting, r->again; IF_ANY(r->lines); r->interlaced: whole(r->canvas); IF_ANY(frame); FILTER_PARTS(1, f))
+	writes(PNG_PASS_CHANGES(r), drawn, r->left, r->y, r->waiting, r->again; IF_ANY(r->lines); r->interlaced: whole(r->canvas); IF_ANY(frame); FILTER_PARTS(1, f))
 	gives(PNG_FILLED(r) && PNG_STAYS(r, before))
 	gives(PNG_ROW(r) && r->pass >= before(r->pass) && r->pass <= LAST_PASS)
 	gives(r->pass > before(r->pass) || r->left == before(r->left))
@@ -3274,6 +3302,8 @@ PROMISE(
 #ifdef CBMC
 	const int finished = !r->left;
 	int emitted = 0, batches = 0, advanced = 0, last = 0;
+	const uint8_t was = r->interlaced ? PNG_CANVAS_BYTE(r) : 0;
+	png_draws_nothing();
 	__CPROVER_assert(count == r->waiting && again == r->again && place + count == r->newest + 1 &&
 		first == r->y - r->waiting, "the ring holds the consecutive pending slots");
 #endif
@@ -3305,6 +3335,7 @@ PROMISE(
 #ifdef CBMC
 	__CPROVER_assert(batches == 1 && advanced == finished && emitted == (last && r->resizing && r->full_h % 2),
 		"consume the batch, advance at pass end, and supply an unpaired row exactly once");
+	__CPROVER_assert(PNG_UNDRAWN(r, was), "the other pixels of the canvas stay");
 #endif
 }
 #ifdef CBMC
@@ -3324,7 +3355,7 @@ PROMISE(
 	needs(r->resizing || (f == NULL && frame == NULL)) \
 	PNG_FILTER(needs, f, r->resizing) \
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
-#define PNG_FED(r) r->pos, r->fed, r->broken, PNG_CHANGES(r), PNG_PASS_CHANGES(r); IF_ANY(r->lines); IF_ANY(r->canvas)
+#define PNG_FED(r) r->pos, r->fed, r->broken, PNG_CHANGES(r), PNG_PASS_CHANGES(r), drawn; IF_ANY(r->lines); IF_ANY(r->canvas)
 
 #ifdef CBMC
 #define read_image_data(...) PNG_READ_DATA(1, src, len, __VA_ARGS__)
@@ -3417,6 +3448,7 @@ canvas_opaque(const PngReader *r, size_t size)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && size % 4 == 0 && size <= 1 << 28 && object(r->pixels, size))
 	writes()
+	gives(!returned || whichever(any_canvas_byte, (int) size, any_canvas_byte % 4 != 3 || r->pixels[any_canvas_byte] == 255))
 )
 {
 	vec all = wasm_i32x4_splat(-1);
@@ -3425,14 +3457,17 @@ PROMISE(
 	LOOP(
 		writes(i, all)
 		keeps(i <= size && i % 16 == 0)
+		keeps(whichever(any_canvas_byte, (int) i, PNG_ONLY_BITS_OF(((const uint8_t *) &all)[any_canvas_byte % 16], r->pixels[any_canvas_byte])))
 		lessens(size - i)
 	)
 		all = wasm_v128_and(all, wasm_v128_load(r->pixels + i));
 	int alpha = 255;
+	only_proof(const int from = (int) i;)
 	for (; i < size; i += 4)
 	LOOP(
 		writes(i, alpha)
-		keeps(i <= size && i % 4 == 0)
+		keeps(i <= size && i % 4 == 0 && i >= (size_t) from && alpha >= 0 && alpha <= 255)
+		keeps(whichever(any_canvas_byte, (int) i, any_canvas_byte < from || any_canvas_byte % 4 != 3 || PNG_ONLY_BITS_OF(alpha, r->pixels[any_canvas_byte])))
 		lessens(size - i)
 	)
 		alpha &= r->pixels[i + 3];
@@ -3460,6 +3495,10 @@ PROMISE(
 	const size_t size = picture_size(r->full_w, r->full_h);
 	/* Opaque pictures often have an alpha channel. */
 	const int alpha = r->alpha && !canvas_opaque(r, size);
+#ifdef CBMC
+	__CPROVER_assert(alpha || !r->alpha || whichever(any_canvas_byte, (int) size, any_canvas_byte % 4 != 3 || r->pixels[any_canvas_byte] == 255),
+		"only pictures without a transparent pixel are opaque");
+#endif
 	img->scratch = r->pixels;
 	r->pixels = NULL;
 	return from_pixels(img, r->full_w, r->full_h, r->orientation ? r->orientation : 1, alpha) ? 413 : 0;
@@ -3480,7 +3519,7 @@ PROMISE(
 	PNG_STARTED(needs, r, 1)
 	PNG_RESULT(needs, r, img, 1)
 	needs(PNG_FRESH(r))
-	writes(r->pos, r->fed, r->broken, PNG_CHANGES(r), PNG_PASS_CHANGES(r), heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
+	writes(r->pos, r->fed, r->broken, PNG_CHANGES(r), PNG_PASS_CHANGES(r), drawn, heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
 		FILTER_PARTS(1, img->filter); !r->resizing: PNG_ENDS(r, img))
 	gives(!r->resizing || FILTER_STATE(img->filter))
 	PNG_KEPT(gives, r, img, !r->resizing)
@@ -3513,13 +3552,14 @@ PROMISE(
 #undef finish_canvas
 #undef read_image_data
 #undef read_ring
-#define read_rows(...) PNG_IMAGE_STEP(read_rows, __VA_ARGS__)
-#define start(...) PNG_IMAGE_STEP(start, __VA_ARGS__)
+#define read_rows(...) (png_ended = PNG_IMAGE_STEP(read_rows, __VA_ARGS__))
+#define start(...) (png_ended = PNG_IMAGE_STEP(start, __VA_ARGS__))
 #endif
 
 int
 read_png(Image *img)
 {
+	only_proof(png_ended = 413;)
 	PngReader *const r = reader_new();
 	if (!r)
 		return 413;

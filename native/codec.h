@@ -292,6 +292,7 @@ PROMISE(
 /* and for a PNG file, which never becomes planes. */
 #ifndef PNG_WRITES
 #define PNG_WRITES
+#define PNG_ENDS_AS(gives, status)
 #endif
 /* A PNG file with sides and pixels up to these never gets 413 because of its size. All other limits are above this one. */
 #define PNG_SIDE(d, i) (16777216u * (d)[i] + 65536u * (d)[(i) + 1] + 256u * (d)[(i) + 2] + (d)[(i) + 3])
@@ -303,6 +304,7 @@ PROMISE(
 	needs(PROFILE(img->profile) && UPRIGHT(img))
 	writes(READS_FILE(img), img->transpose, img->profile, heap PNG_WRITES)
 	gives(returned != 413 || heap_can_fail || PNG_TOO_MANY(img))
+	PNG_ENDS_AS(gives, returned)
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter) && PROFILE_THEN(img->profile))
 );

@@ -511,7 +511,8 @@ variable {depth step interlaced direct ring : Int}
 
 theorem begins {any : Any} {s : State} (wide : w ≤ 8192) (high : h ≤ 8192) (some : 0 < w ∧ 0 < h) (kind : Kind depth step bits) :
     ∃ m, Machine.Run w h bits (decide (ring = 0)) (decide (direct ≠ 0)) (passes (decide (interlaced ≠ 0))) [] m ∧
-      Agree w h bits (decide (interlaced ≠ 0)) [] (pngSaysStart any s w h depth step interlaced) m := by
+      Agree w h bits (decide (interlaced ≠ 0)) [] (pngSaysStart any s w h depth step interlaced) m ∧
+      m.out = [] ∧ passes (decide (interlaced ≠ 0)) = m.pass :: m.later := by
   have deep := kind.small
   have start (p : Pass) (later : List Pass) (all : passes (decide (interlaced ≠ 0)) = p :: later) (first : p.row = 0 ∧ p.column = 0)
       (steps : 0 < p.right ∧ 0 < p.down) (i : Nat) (few : i ≤ 6)
@@ -519,11 +520,12 @@ theorem begins {any : Any} {s : State} (wide : w ≤ 8192) (high : h ≤ 8192) (
       (numbers : pngSaysStart any s w h depth step interlaced =
         ⟨i, lines w h p * stride w bits p, stride w bits p, 0, 0, 0, 0, 7, 0, 0⟩) :
       ∃ m, Machine.Run w h bits (decide (ring = 0)) (decide (direct ≠ 0)) (passes (decide (interlaced ≠ 0))) [] m ∧
-        Agree w h bits (decide (interlaced ≠ 0)) [] (pngSaysStart any s w h depth step interlaced) m := by
+        Agree w h bits (decide (interlaced ≠ 0)) [] (pngSaysStart any s w h depth step interlaced) m ∧
+        m.out = [] ∧ passes (decide (interlaced ≠ 0)) = m.pass :: m.later := by
     have columns : 0 < across w p := by unfold across; rw [first.2]; exact Nat.div_pos (by omega) steps.1
     have rows : 0 < down h p := by unfold down; rw [first.1]; exact Nat.div_pos (by omega) steps.2
     have some : 0 < lines w h p := by unfold lines; rw [ite_eq_right (by omega)]; exact rows
-    refine ⟨_, .begin .empty (fun _ => .empty) all some, ?_⟩
+    refine ⟨_, .begin .empty (fun _ => .empty) all some, ?_, rfl, all⟩
     rw [numbers]
     exact { left := rfl, stride := rfl, narrow := across_le wide p steps.1, tall := by change p.row < p.down; rw [first.1]; exact steps.2, row := rfl, out := rfl, inside := Nat.le_refl _,
             gone := Nat.le_refl _, data := rfl, y := rfl, newest := rfl, waiting := rfl, again := rfl, pass := few,
@@ -550,6 +552,64 @@ theorem begins {any : Any} {s : State} (wide : w ≤ 8192) (high : h ≤ 8192) (
     change PngSteps.mk _ ((((down h ⟨0, 0, 8, 8⟩ * ((stride w bits ⟨0, 0, 8, 8⟩ + _) % _)) % _) + _) % _) (stride w bits ⟨0, 0, 8, 8⟩) _ _ _ _ _ _ _ = _
     rw [whole low (Machine.stride_pos ..) (stride_small deep narrow), rows]
 
+/-- Going on to the next pass is a step of the machine, or none if that pass has no pixels. -/
+theorem goes_on {any : Any} {s : State} {parts : Parts} {now : PngSteps} {m : Machine} (wide : w ≤ 8192) (high : h ≤ 8192)
+    (kind : Kind depth step bits) (places : interlaced ≠ 0 → ring ≠ 0)
+    (run : Machine.Run w h bits (decide (ring = 0)) (decide (direct ≠ 0)) (passes (decide (interlaced ≠ 0))) parts m)
+    (agree : Agree w h bits (decide (interlaced ≠ 0)) parts now m) (may : pngSaysMayNext any s now interlaced ≠ 0) :
+    ∃ m', Machine.Run w h bits (decide (ring = 0)) (decide (direct ≠ 0)) (passes (decide (interlaced ≠ 0))) parts m' ∧
+      Agree w h bits (decide (interlaced ≠ 0)) parts (pngSaysNext any s now w h depth step) m' ∧
+      (m' = m ∧ m.left = 0 ∧ m.ring.waiting = 0 ∧ m.ring.again = 0 ∨
+        ∃ later, m' = m.next w h bits (shape (pngSaysPass any s (now.pass + 1))) later) := by
+  have deep := kind.small
+  obtain ⟨lace, over, empty, none, more⟩ := may_next may
+  have mode : decide (interlaced ≠ 0) = true := by simp [lace]
+  rw [mode] at run agree ⊢
+  have number : (now.pass + 1) % 2 ^ 32 = now.pass + 1 := by omega
+  obtain ⟨skipped, order, without⟩ := agree.later
+  rw [passes_from (any := any) (s := s) (show now.pass + 1 < 7 by omega)] at order
+  obtain ⟨down', right, low, short⟩ := shape_inside (any := any) (s := s) (show now.pass + 1 < 7 by omega)
+  generalize shapeEq : pngSaysPass any s (now.pass + 1) = q at order down' right low short
+  have columns : pngSaysCount any s w q.column q.right = across w (shape q) := count wide right short
+  have rows : pngSaysCount any s h q.row q.down = down h (shape q) := count high down' low
+  have narrow : across w (shape q) ≤ 8192 := across_le wide _ (Nat.lt_of_le_of_lt (Nat.zero_le _) right)
+  have few : down h (shape q) ≤ 8192 := across_le high ⟨q.column, q.row, q.right, q.down⟩ (Nat.lt_of_le_of_lt (Nat.zero_le _) down')
+  simp only [pngSaysNext, number, shapeEq, columns, rows, Bool.or_eq_true, Bool.not_eq_true', bne_eq_false_iff_eq]
+  split
+  · next zero =>
+    have nothing : lines w h (shape q) = 0 := by
+      unfold lines; split
+      · rfl
+      · rcases zero with zero | zero
+        · contradiction
+        · exact zero
+    refine ⟨m, run, { agree with pass := by change now.pass + 1 ≤ 6; omega, later := ⟨skipped ++ [shape q], ?_, ?_⟩ },
+      .inl ⟨rfl, by rw [← agree.left]; exact over, by rw [← agree.waiting]; exact empty, by rw [← agree.again]; exact none⟩⟩
+    · rw [order]; simp
+    · intro p hp
+      rcases List.mem_append.mp hp with old | new
+      · exact without p old
+      · rw [List.mem_singleton.mp new]; exact nothing
+  · next both =>
+    have rows' : lines w h (shape q) = down h (shape q) := by unfold lines; rw [ite_eq_right (by omega)]
+    have zero : m.left = 0 := by rw [← agree.left]; exact over
+    refine ⟨_, .next skipped run (by simp [places lace]) zero ⟨by rw [← agree.waiting]; exact empty, by rw [← agree.again]; exact none⟩
+      order without (by omega), ?_, .inr ⟨_, rfl⟩⟩
+    have size := width (any := any) (s := s) kind narrow
+    change pngSaysStride any s depth step (across w (shape q)) = stride w bits (shape q) at size
+    have cost := whole few (Machine.stride_pos w bits (shape q)) (stride_small deep narrow)
+    rw [size, cost]
+    exact { left := by change _ = lines w h (shape q) * _; rw [rows'], stride := rfl, narrow := narrow, tall := down', row := agree.row,
+            out := agree.out, inside := agree.inside, gone := agree.gone, data := agree.data, y := rfl, newest := agree.newest,
+            waiting := empty, again := none, pass := by change now.pass + 1 ≤ 6; omega,
+            later := ⟨[], rfl, by simp⟩,
+            budget := by
+              have budget := agree.budget
+              rw [order, used_none without, zero] at budget
+              change _ + _ + _ + (lines w h (shape q) * stride w bits (shape q) + used w h bits ((passes true).drop (now.pass + 1 + 1))) ≤ _ at budget
+              change now.gone + now.row + lines w h (shape q) * stride w bits (shape q) + used w h bits ((passes true).drop (now.pass + 1 + 1)) ≤ _
+              omega }
+
 theorem follows_bounded {s : State} {parts : Parts} {now : PngSteps} (wide : w ≤ 8192) (high : h ≤ 8192) (some : 0 < w ∧ 0 < h)
     (kind : Kind depth step bits) (places : interlaced ≠ 0 → ring ≠ 0)
     (does : Does s w h depth step interlaced direct ring parts now) :
@@ -558,7 +618,7 @@ theorem follows_bounded {s : State} {parts : Parts} {now : PngSteps} (wide : w �
   have deep := kind.small
   induction does with
   | start any =>
-    obtain ⟨m, run, agree⟩ := begins wide high some kind
+    obtain ⟨m, run, agree, _⟩ := begins wide high some kind
     exact ⟨m, run, agree, by simp⟩
   | receive any part does may ih =>
     obtain ⟨m, run, agree, before⟩ := ih
@@ -593,54 +653,10 @@ theorem follows_bounded {s : State} {parts : Parts} {now : PngSteps} (wide : w �
   | take any does has ih =>
     obtain ⟨m, run, agree, before⟩ := ih
     exact ⟨_, .take run (by simp [has]), { agree with waiting := rfl, again := rfl }, before⟩
-  | @next parts now any does may ih =>
+  | next any does may ih =>
     obtain ⟨m, run, agree, before⟩ := ih
-    obtain ⟨lace, over, empty, none, more⟩ := may_next may
-    have mode : decide (interlaced ≠ 0) = true := by simp [lace]
-    rw [mode] at run agree ⊢
-    have number : (now.pass + 1) % 2 ^ 32 = now.pass + 1 := by omega
-    obtain ⟨skipped, order, without⟩ := agree.later
-    rw [passes_from (any := any) (s := s) (show now.pass + 1 < 7 by omega)] at order
-    obtain ⟨down', right, low, short⟩ := shape_inside (any := any) (s := s) (show now.pass + 1 < 7 by omega)
-    generalize shapeEq : pngSaysPass any s (now.pass + 1) = q at order down' right low short
-    have columns : pngSaysCount any s w q.column q.right = across w (shape q) := count wide right short
-    have rows : pngSaysCount any s h q.row q.down = down h (shape q) := count high down' low
-    have narrow : across w (shape q) ≤ 8192 := across_le wide _ (Nat.lt_of_le_of_lt (Nat.zero_le _) right)
-    have few : down h (shape q) ≤ 8192 := across_le high ⟨q.column, q.row, q.right, q.down⟩ (Nat.lt_of_le_of_lt (Nat.zero_le _) down')
-    simp only [pngSaysNext, number, shapeEq, columns, rows, Bool.or_eq_true, Bool.not_eq_true', bne_eq_false_iff_eq]
-    split
-    · next zero =>
-      have nothing : lines w h (shape q) = 0 := by
-        unfold lines; split
-        · rfl
-        · rcases zero with zero | zero
-          · contradiction
-          · exact zero
-      refine ⟨m, run, { agree with pass := by change now.pass + 1 ≤ 6; omega, later := ⟨skipped ++ [shape q], ?_, ?_⟩ }, before⟩
-      · rw [order]; simp
-      · intro p hp
-        rcases List.mem_append.mp hp with old | new
-        · exact without p old
-        · rw [List.mem_singleton.mp new]; exact nothing
-    · next both =>
-      have rows' : lines w h (shape q) = down h (shape q) := by unfold lines; rw [ite_eq_right (by omega)]
-      have zero : m.left = 0 := by rw [← agree.left]; exact over
-      refine ⟨_, .next skipped run (by simp [places lace]) zero ⟨by rw [← agree.waiting]; exact empty, by rw [← agree.again]; exact none⟩
-        order without (by omega), ?_, before⟩
-      have size := width (any := any) (s := s) kind narrow
-      change pngSaysStride any s depth step (across w (shape q)) = stride w bits (shape q) at size
-      have cost := whole few (Machine.stride_pos w bits (shape q)) (stride_small deep narrow)
-      rw [size, cost]
-      exact { left := by change _ = lines w h (shape q) * _; rw [rows'], stride := rfl, narrow := narrow, tall := down', row := agree.row,
-              out := agree.out, inside := agree.inside, gone := agree.gone, data := agree.data, y := rfl, newest := agree.newest,
-              waiting := empty, again := none, pass := by change now.pass + 1 ≤ 6; omega,
-              later := ⟨[], rfl, by simp⟩,
-              budget := by
-                have budget := agree.budget
-                rw [order, used_none without, zero] at budget
-                change _ + _ + _ + (lines w h (shape q) * stride w bits (shape q) + used w h bits ((passes true).drop (now.pass + 1 + 1))) ≤ _ at budget
-                change now.gone + now.row + lines w h (shape q) * stride w bits (shape q) + used w h bits ((passes true).drop (now.pass + 1 + 1)) ≤ _
-                omega }
+    obtain ⟨_, run', agree', _⟩ := goes_on wide high kind places run agree may
+    exact ⟨_, run', agree', before⟩
 
 /-- For all that the C program can do there is a run of the machine with the same numbers. -/
 theorem follows {s : State} {parts : Parts} {now : PngSteps} (wide : w ≤ 8192) (high : h ≤ 8192) (some : 0 < w ∧ 0 < h)

@@ -47,7 +47,8 @@ typedef struct {
 	size_t *const pos_ = (done); \
 	const size_t n_ = (length), end_ = (stop); \
 	__CPROVER_assert(z_ == z && in_ == data + at && n_ == n && pos_ == &had && *pos_ == profile_says.had && \
-		(!profile_says.calls || (profile_says.calls == 1 && end_ == PNG_NUMBER(start, 0) + 1)), "give the whole stream"); \
+		profile_says.calls <= 1 && end_ == (profile_says.calls ? (size_t) PNG_NUMBER(start, 0) + 1 : 132), \
+		"give the whole stream, and ask for the header and the number of parts, or for one byte more than the profile has"); \
 	__CPROVER_assert(ZLIB_DUTY(z_, n_, *pos_) && z_->told.arrived == (profile_says.calls ? n_ : 0) && z_->told.written == *pos_, \
 		"the first call begins with the stream, and the next one goes on"); \
 	__CPROVER_assert(PROFILE_BYTE >= *pos_ || win_[PROFILE_BYTE] == profile_says.value, "the bytes in front are still there"); \
