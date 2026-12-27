@@ -393,12 +393,13 @@ export class Source {
      *  between x and z. The type of s isn't known here, so this looks into all structures with such members. */
     #written(list) {
         const kind = list[0].word.match(/^__CPROVER_object_(whole|from|upto)$/)?.[1];
-        if (!kind) return places(joined(list));
+        // What an index depends on is only read.
+        if (!kind) return places(joined(withoutIndices(list)));
         const [target, size = []] = split(list.slice(2, -1)), address = target[0].word === "&", inner = unwrapped(address ? target.slice(1) : target);
-        const own = places(joined(target)), last = lastMember(inner), from = name => !name ? [] : this.#structures().map(({ body }) => body.slice(declaredIn(body, name))).filter(rest => rest[0]?.word === name);
+        const own = places(joined(withoutIndices(target))), last = lastMember(inner), from = name => !name ? [] : this.#structures().map(({ body }) => body.slice(declaredIn(body, name))).filter(rest => rest[0]?.word === name);
         // The list of s->list + i is a part of s if it's an array, and somewhere else if it's a pointer.
         const arrays = target.map((_, i) => target.slice(0, i + 1)).filter(list => from(lastMember(list)?.member).some(rest => rest[1].word === "["));
-        const all = new Set([inner, ...arrays].flatMap(list => [...places(joined(objectOf(list)))]));
+        const all = new Set([inner, ...arrays].flatMap(list => [...places(joined(withoutIndices(objectOf(list))))]));
         if (kind !== "upto") return address && last || arrays.length ? all : own;
         const about = word => given(size, w => w === word), sizes = about("sizeof"), counts = name => sizes.some(list => list.some(({ word }) => word === name)), bare = list => joined(list).replace(/\buint32_t\b|[() ]/g, "");
         // In proofs, sizeof is a number of 32 bits, see wasm32.h.

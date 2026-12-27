@@ -175,6 +175,8 @@ test("a function that writes several members of a structure writes those between
     assert.equal(writes("__CPROVER_object_upto(p->d, sizeof(p->d))"), "p.d");
     assert.equal(writes("__CPROVER_object_upto(p->c, n), __CPROVER_object_upto(p->c + 1, n)"), "p.c");
     assert.equal(writes("p->d[1]"), "p.d");
+    assert.equal(writes("p->d[q[n]], p->c[p->a]"), "p.c p.d");
+    assert.equal(writes("__CPROVER_object_upto(&p->c[p->a], n)"), "p.c");
     // The members of a union are in the same place.
     assert.equal(writes("p->h"), "p.h p.i p.j");
     assert.equal(writes("p->j"), "p.h p.i p.j");
