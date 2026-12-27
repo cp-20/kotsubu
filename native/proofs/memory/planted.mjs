@@ -88,7 +88,11 @@ function textsOf(folder, name, texts = new Map()) {
 
 /** The same with Lean. The mistake has to be in this proof, and not in the translation. */
 async function definitions(folder, names, mistake) {
-    const cwd = join(folder, "native/proofs"), written = await run("node", [join(cwd, "memory/lean.mjs"), "--write"]);
+    const cwd = join(folder, "native/proofs"), modules = names.flatMap(name => [...textsOf(cwd, name).keys()]);
+    // CBMC takes some seconds to read the C code of each program, so this leaves out those that no proof here is about.
+    const followed = [...new Set(modules.filter(name => /^Spec\.\w+Followed$/.test(name)).map(name => name.slice(5)))];
+    if (!followed.length) return { text: `No program is a part of ${names.join(", ")}.` };
+    const written = await run("node", [join(cwd, "memory/lean.mjs"), "--write", ...followed]);
     if (!written.good) return { text: written.text };
     const all = [names, ...["lean-toolchain", "lakefile.toml"].map(file => readFileSync(join(cwd, file), "utf8")), ...names.flatMap(name => [...textsOf(cwd, name)])];
     const before = join(known, createHash("sha256").update(JSON.stringify(all)).digest("hex"));

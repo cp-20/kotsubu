@@ -1,6 +1,6 @@
 // Writes the programs that follow a reader (vp8.h, gif.h, lzw.h) as definitions in Lean, so that Lean can prove that they are the programs
 // of the definitions in ../Spec.
-//     node native/proofs/memory/lean.mjs [--write]    without --write, the files have to be up to date
+//     node native/proofs/memory/lean.mjs [--write] [NAME...]    only these files, such as BmpFollowed. Without --write, they have to be up to date.
 //
 // CBMC reads the C code, so both see the same types, conversions and macros. This file only prints its tree:
 // - An unsigned number is a Nat, and every sum, difference, product and shift to the left is modulo a power of two.
@@ -21,7 +21,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const here = import.meta.dirname, native = resolve(here, "../..");
-const { values: options } = parseArgs({ options: { write: { type: "boolean" } } });
+const { values: options, positionals: names } = parseArgs({ allowPositionals: true, options: { write: { type: "boolean" } } });
 
 // Several C files can have the same header, and need other functions of it.
 const programs = [
@@ -397,7 +397,9 @@ export function translated(program) {
 
 if (process.argv[1] === import.meta.filename) {
     let old = false;
-    for (const program of programs) {
+    const unknown = names.find(name => !programs.some(({ target }) => target === `${name}.lean`));
+    if (unknown) throw new Error(`No program has the name ${unknown}.`);
+    for (const program of programs.filter(({ target }) => !names.length || names.some(name => target === `${name}.lean`))) {
         const [target, text] = translated(program), file = join(native, "proofs/Spec", target);
         if (options.write) writeFileSync(file, text);
         else if (!existsSync(file) || readFileSync(file, "utf8") !== text) {
