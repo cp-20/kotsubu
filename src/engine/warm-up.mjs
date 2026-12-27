@@ -1,43 +1,37 @@
 // V8 compiles a Wasm function when it first runs, and optimizes it once it
 // has run for a while. So these pictures have to reach the code of common
 // conversions, and they have to be large enough for the inner loops. All of
-// them are made here. Our own encoders write the files that are read again.
+// them are made here, most of them by the conversions themselves.
 //
 // They should leave little garbage. V8 collects it after about 1 MB, and the
 // request in which that happens has to wait. In Workers, whole numbers from 2^30
 // on and fractions need memory of their own while V8 hasn't optimized a loop.
 
-// 264 × 64 pixels like a photo: smooth areas, edges and texture. Each pixel is
-// one number with 8 bits for each color, and no sum exceeds them.
-function photoPixels() {
-    const pixels = new Uint32Array(264 * 64), across = new Uint32Array(264);
-    const wave = (n, colors) => Math.round(50 + 50 * Math.sin(n / 40)) * colors;
-    for (let x = 0; x < 264; x++) across[x] = wave(x, 0x10100) + wave(x + 90, 1);
-    for (let y = 0, i = 0, random = 1; y < 64; y++) {
-        const down = wave(y, 0x101) + wave(y + 60, 0x10000);
-        for (let x = 0; x < 264; x++) {
-            // A shift register, whose numbers stay below 2^30
-            random = random >> 1 ^ -(random & 1) & 0x20000029;
-            const shape = (x & 96) === 96 && y & 32 ? 0x203040 : 0;
-            pixels[i++] = across[x] + down + (random >>> 8 & 0x0f0f0f) ^ shape;
-        }
+// A JPEG file whose blocks are noise, so that nobody has to encode it. With its
+// codes, any bits mean something, as long as the last bit of each byte is 0:
+// then no byte is 255, which would begin a marker.
+function photo(width, height) {
+    const file = new Uint8Array(200 + width * height / 6);
+    // How many codes there are for each length, and what they mean
+    const codes = (kind, counts, symbols) => [kind, 0, ...counts, ...Array(15 - counts.length).fill(0), ...symbols];
+    const tables = [
+        // The number of bits of the first level of a block
+        ...codes(0, [3, 1, 1, 1, 1, 1, 1], [0, 2, 3, 1, 4, 5, 6, 7, 8]),
+        // For the others, 16 times the zeros in front of it, and its number of bits. 0 ends a block.
+        ...codes(16, [2, 3, 1, 1, 1, 1, 1], [1, 2, 0, 17, 3, 33, 18, 49, 4, 65]),
+    ];
+    const head = [
+        255, 216, 255, 219, 0, 67, 0, ...Array(64).fill(6),
+        255, 192, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 34, 0, 2, 17, 0, 3, 17, 0,
+        255, 196, 0, 2 + tables.length, ...tables, 255, 218, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0,
+    ];
+    file.set(head);
+    for (let i = head.length, random = 1; i < file.length - 2; i++) {
+        // A shift register, whose numbers stay below 2^30
+        for (let k = 0; k < 7; k++) random = random >> 1 ^ -(random & 1) & 0x20000029;
+        file[i] = random & 254;
     }
-    return pixels;
-}
-
-// A BMP file that repeats these pixels, which takes less time than making more
-function photo(width, height, pixels) {
-    const file = new Uint8Array(56 + 4 * width * height), header = new DataView(file.buffer);
-    header.setUint16(0, 0x424d);
-    for (const [at, value] of [[2, file.length], [10, 56], [14, 40], [18, width], [22, height], [26, 0x200001]])
-        header.setUint32(at, value, true);
-    const target = new Uint32Array(file.buffer, 56);
-    for (let y = 0; y < 64; y++) {
-        const row = pixels.subarray(264 * y, 264 * y + Math.min(264, width));
-        for (let x = 0; x < width; x += 264) target.set(row, width * y + x);
-    }
-    for (let y = 64; y < height; y += 64)
-        target.copyWithin(width * y, 0, width * Math.min(64, height - y));
+    file.set([255, 217], file.length - 2);
     return file;
 }
 
@@ -90,35 +84,27 @@ function animation(clear) {
 }
 
 export async function warmUp(convert) {
-    const make = async (input, options) => (await convert(input, options)).data;
-    const pixels = photoPixels(), large = photo(528, 352, pixels), small = photo(224, 168, pixels);
-    const baseline = await make(large, { format: "baseline-jpeg" });
-    const drawing = shapes(240, 240, ""), paper = `<path fill="#fff" d="M-48 0h144v48H-48z"/>`;
-    const screen = await make(shapes(528, 264, paper), { format: "png" });
-    // The logo has few enough colors for a PNG palette and, at the
-    // default quality, for a lossless WebP file with a palette too.
-    const icon = await make(logo, { width: 224, format: "png" });
-    const files = [
-        // Progressive JPEG, and a photo as a PNG file
-        [await make(large, { format: "jpeg" }), 180, "png"],
-        // JPEG at a half and at an eighth of its size, which most photos need
-        [baseline, 180], [baseline, 60],
-        // Lossy WebP
-        [await make(large, { quality: 80 }), 180],
-        // PNG with noise, and with the areas and lines of a screenshot
-        [await make(small, { format: "png" }), 90],
-        [screen, 180],
-        // Lossless WebP: many colors, and the palette of an icon
-        [await make(shapes(128, 128, paper), { quality: 100 }), 90],
-        [await make(icon), 90],
-        [drawing, 128],
-        // GIF, whose frames change everything or leave most of it as it is
-        [animation(false), 56], [animation(true), 56],
-    ];
-    // Each way once is enough. The request that starts a Worker comes right after this, while other
-    // threads still optimize the functions that ran for a while. Repeating the most common ways would
-    // delay that request by more than it gains.
-    for (const [file, width, format] of files) await convert(file, { width, quality: 80, format });
+    const make = async (input, width, format, quality = 80) => (await convert(input, { width, format, quality })).data;
+    const large = photo(528, 352), drawing = shapes(240, 240, ""), paper = `<path fill="#fff" d="M-48 0h144v48H-48z"/>`;
+    // The request that starts a Worker comes right after this. So what most requests need comes first, and a few
+    // times: other threads optimize it then, while the rest runs here. Repeating it at the end would only delay the
+    // request. This is a photo that gets smaller, and an SVG file.
+    for (let i = 0; i < 3; i++) await make(large, 180);
+    for (let i = 0; i < 2; i++) await make(drawing, 128);
+    // Each result here is also the input of another conversion. PNG with the areas and lines of a screenshot
+    await make(await make(shapes(528, 264, paper), undefined, "png"), 180);
+    // JPEG at an eighth of its size, which small pictures of large photos need
+    await make(large, 60);
+    // The palette of an icon as a PNG and as a lossless WebP file. The logo has few enough colors for both.
+    await make(await make(await make(logo, 112, "png"), 112), 90);
+    // Progressive JPEG, lossy WebP, PNG with noise, and lossless WebP with many colors
+    await make(await make(large, 360, "jpeg"), 60);
+    await make(await make(large, 360), 60);
+    await make(await make(large, 90, "png"), 60, "png");
+    await make(await make(shapes(128, 128, paper), undefined, "webp", 100), 48);
+    // GIF, whose frames change everything or leave most of it as it is
+    await make(animation(false), 56);
+    await make(animation(true), 56);
     // Nearly every Worker reads the URL of its request. The first use of this class
     // takes 0.2 ms, which belongs to the start and not to that request.
     new URL("http://a/b").pathname;

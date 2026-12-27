@@ -134,7 +134,7 @@
 - The first conversion after `warmUp()` takes 0.5 to 1 ms less for photos and for
   screenshots in WebP files, and more than 1 ms less for a photo that becomes a
   PNG file. Screenshots in PNG files take up to 0.2 ms longer, and drawings 0.2 to
-  0.3 ms. The start of a Worker takes 5 to 7 % longer. `warmUp()` also leaves
+  0.3 ms. The start of a Worker takes less time, too. `warmUp()` also leaves
   little garbage, so none of the first requests has to wait until V8 collects it.
 - Animations and very large pictures that need more than 16 MiB take 6 to 10 ms
   less, except for the first one. Kotsubu now keeps up to 32 MiB for the next
