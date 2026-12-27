@@ -588,6 +588,7 @@ PROMISE(
 		needs(SCAN_KNOWN(SCAN_FILLED == filled) && LANES_SAID)
 		writes(said_scan.at, said_scan.first, said_scan.marks, said_scan.marked, said_scan.status ALSO(lanes_say))
 		gives(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at == next + 1 && said_scan.status == SCAN_READING))
+		gives(lanes.marks == before(lanes.marks) + 1 && SCAN_KNOWN(said_scan.marks == before(said_scan.marks) + 1))
 		gives(LANES_SAID)
 		gives(before(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG)
 	)
@@ -656,7 +657,8 @@ PROMISE(
 }
 
 /* Fetch more of the data, until there are this many bytes, or up to a marker
- * that isn't a restart marker. Meaning: closed-tables */
+ * that isn't a restart marker. Each restart marker that it passes gets into the
+ * list, and none leaves it here. Meaning: closed-tables */
 STEP void
 lanes_fetch(const uint8_t *data, size_t size, uint32_t enough)
 PROMISE(
@@ -671,6 +673,7 @@ PROMISE(
 		gives(SCAN_HOLDS(lane_bytes, DATA_ROOM - lanes.filled, DATA_ROOM, 0, 0xff) && SCAN_MARKS(lanes.marks, lanes.mark, lanes.filled) && SCAN_IN_ORDER(lanes.marks, lanes.mark, lanes.filled))
 		gives(before(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG)
 		gives(SCAN_KNOWN(said_scan.passed - lanes.filled == before(said_scan.passed) - before(lanes.filled)))
+		gives(SCAN_KNOWN(lanes.marks - before(lanes.marks) == said_scan.marks - before(said_scan.marks)))
 		gives(lanes.over || lanes.filled > enough || lanes.marks >= lane_limits.marks || SCAN_ONLY_FF(data, lanes.pos, size))
 	)
 )
@@ -686,6 +689,7 @@ PROMISE(
 		SCAN_MEANS(
 			keeps(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at == pos && said_scan.status == (lanes.over ? SCAN_OVER : SCAN_READING)) && SCAN_OUT(out) && LANES_SAID)
 			keeps(entered(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG)
+			keeps(SCAN_KNOWN(lanes.marks - entered(lanes.marks) == said_scan.marks - entered(said_scan.marks)))
 		)
 		lessens(size - pos)
 	)

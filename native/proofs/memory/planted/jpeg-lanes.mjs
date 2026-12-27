@@ -30,4 +30,6 @@ export default [
     ["single codes are read from bits that aren't there", lanes, "lane_single_code", "s->bit - s->loaded > 57 - SINGLE_BITS - MOST_AC", "s->bit - s->loaded > 57 - SINGLE_BITS"],
     ["a round is repeated from its end on", lanes, "lane_repeats", "lane_full(i, lane_before[i], 0)", "lane_full(i, lane_x[i], 0)"],
     ["a round goes on behind a block with all coefficients", lanes, "narrow_turn", "\t\tif (!open)\n\t\t\tbreak;\n", ""],
+    ["the lanes forget all markers at the end of the scan", lanes, "lanes_fetch", "\tend_fetching(pos, out);", "\tif (lanes.over)\n\t\tlanes.marks = 0;\n\tend_fetching(pos, out);"],
+    ["a marker is found, but not listed", lanes, "list_mark", "lanes.mark[lanes.marks++] = filled;", "if (lanes.marks)\n\t\tlanes.mark[lanes.marks++] = filled;"],
 ];
