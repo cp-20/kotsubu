@@ -1356,6 +1356,8 @@ vp8l-any.c
     classify 2: 0.015625 result + 65536
     classify 3: 512 frames + 65536
     classify 4: 0.015625 result + 65536
+    clear_uses: 65536
+    clear_uses copy: 1024 frames + 65536
     copy_columns 1: 0.25 result + 65536
     copy_columns 2: 4 result + 65536
     copy_line copy: 0.25 result + 65536
@@ -1373,9 +1375,12 @@ vp8l-any.c
     count_noisy 1: 65536
     count_noisy 2: 65536
     count_noisy 3: 0.015625 result + 65536
-    count_noisy copy: 0.125 result + 1024 frames + 65536
-    count_tile 1: 0.5 result + 65536
-    count_tile 2: 0.5 result + 65536
+    count_noisy 4: 65536
+    count_noisy 5: 65536
+    count_rows: 0.5 result + 65536
+    count_step: 65536
+    count_tile 1: 4 result + 65536
+    count_tile 2: 4 result + 65536
     effort_for: 65536
     equal_pixels: 128 result + 65536
     fill_costs 1: 0.03125 result + 65536
@@ -1386,8 +1391,8 @@ vp8l-any.c
     fill_tables 1: 1024 frames + 65536
     fill_tables 2: 65536
     fill_tables 3: 4096 frames + 65536
-    fill_tables 4: 65536 ?
-    fill_tables 5: 65536 ?
+    fill_tables 4: 65536
+    fill_tables 5: 65536
     fill_tables 6: 2 result + 65536
     find_candidates 1: 0.125 result + 65536
     find_candidates 2: 1 result + 65536
@@ -1433,10 +1438,17 @@ vp8l-any.c
     look_at 2: 4 result + 65536
     move_tiles 1: 0.03125 result + 65536
     move_tiles 2: 0.25 result + 65536
+    note_range 1: 0.5 result + 65536
+    note_range 2: 1 result + 65536
+    note_range 3: 1 result + 65536
     photo_bits 1: 65536
     photo_bits 2: 0.015625 result + 65536
     predict_above: 0.0625 result + 65536
     predict_all: 65536
+    predict_and_count 1: 65536
+    predict_and_count 2: 65536
+    predict_and_count 3: 0.03125 result + 65536
+    predict_and_count 4: 65536
     predict_average: 0.5 result + 65536
     predict_band 1: 0.03125 result + 65536
     predict_band 2: 0.015625 result + 65536
@@ -1470,7 +1482,7 @@ vp8l-any.c
     survey_tile: 0.125 result + 65536
     try_near: 65536
     try_part: 65536
-    write_any_values: 0.015625 result + 4096 frames + 65536
+    weigh_uses: 0.015625 result + 4096 frames + 65536
     write_drawing_tokens: 65536
     write_factors 1: 0.015625 result + 65536
     write_factors 2: 0.015625 result + 65536
@@ -1597,7 +1609,7 @@ vp8l-writer.c
     compare_pixels: 2 result + 65536
     compare_pixels copy: 65536
     count_leaves 1: 2048 frames + 65536
-    count_leaves 2: 65536
+    count_leaves 2: 512 frames + 65536
     count_leaves 3: 65536
     count_lengths 1: 0.125 result + 16384 frames + 65536
     count_lengths 2: 0.125 result + 16384 frames + 65536

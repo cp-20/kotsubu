@@ -326,6 +326,18 @@ wasm_u8x16_max(v128_t a, v128_t b)
 	return EACH(16, b, a.b[i] > b.b[i] ? a.b[i] : b.b[i]);
 }
 
+static inline v128_t
+wasm_i8x16_min(v128_t a, v128_t b)
+{
+	return EACH(16, b, (int8_t) a.b[i] < (int8_t) b.b[i] ? a.b[i] : b.b[i]);
+}
+
+static inline v128_t
+wasm_i8x16_max(v128_t a, v128_t b)
+{
+	return EACH(16, b, (int8_t) a.b[i] > (int8_t) b.b[i] ? a.b[i] : b.b[i]);
+}
+
 /* The product of numbers in units of 1/32768, rounded */
 static inline v128_t
 wasm_i16x8_q15mulr_sat(v128_t a, v128_t b)

@@ -26,9 +26,11 @@ enum {
 	NOISY = 4,                 /* groups of noisy tiles, behind that of the calm ones, */
 	GROUP = 150,               /* and how many tiles are worth the codes of another one */
 	/* Every 2nd row of a tile tells how to write it, or every 5th one of a large
-	 * picture, and every 8th one which values to expect. */
+	 * picture. How often to expect each value is counted in every 8th one, or in
+	 * so many that there are enough pixels, if its values are kept. */
 	SAMPLE = 4,                /* a part of the rows of tiles tells which way is better */
 	COUNT_STEP = 8,
+	COUNTED = 1 << 13,
 	/* In a result with up to so many pixels, everything is tried that makes
 	 * the file smaller. In larger ones this would take too long. */
 	CAREFUL = 400 * 400,
@@ -1162,31 +1164,26 @@ PROMISE(
 		entries[i] = entry(codes[i]);
 }
 
-/* Write a code of bytes, or for green, and fill its entries. If there are only
- * uses for some rows, every value gets a code if `all` is set. The result is the
+/* Write a code of bytes, or for green, and fill its entries. The result is the
  * number of bits for all uses. */
-enum { PRIOR = 4 };
 INLINE size_t
-write_any_values(Bits *b, uint32_t *uses, int size, int all, uint64_t *entries)
+write_any_values(Bits *b, uint32_t *uses, int size, uint64_t *entries)
 {
 	uint32_t codes[SYMBOLS] = { 0 };
-	for (int i = 0; all && i < LITERALS; i++)
-	COUNTS(i, LITERALS, bytes(uses, sizeof(*uses) * size))
-		uses[i] = uses[i] * PRIOR + 1;
 	const size_t bits = size == LITERALS ? write_byte_code(b, uses, codes) : write_token_code(b, uses, size, codes);
 	fill_entries(codes, LITERALS, entries);
 	return bits;
 }
 
 static size_t
-write_values(Bits *b, uint32_t *uses, int all, uint64_t *entries)
+write_values(Bits *b, uint32_t *uses, uint64_t *entries)
 PROMISE(
 	needs(BITS(b, CODE_ROOM) && object(uses, sizeof(*uses) * LITERALS) && object(entries, sizeof(*entries) * LITERALS))
 	writes(*b, whole(b->out), bytes(uses, sizeof(*uses) * LITERALS), bytes(entries, sizeof(*entries) * LITERALS))
 	gives(WROTE(b, CODE_ROOM - 8))
 )
 {
-	return write_any_values(b, uses, LITERALS, all, entries);
+	return write_any_values(b, uses, LITERALS, entries);
 }
 
 static size_t
@@ -1197,7 +1194,7 @@ PROMISE(
 	gives(WROTE(b, CODE_ROOM - 8))
 )
 {
-	return write_any_values(b, uses, GREENS, 1, entries);
+	return write_any_values(b, uses, GREENS, entries);
 }
 
 /* The same for the distances */
@@ -1268,17 +1265,16 @@ PROMISE(
 )
 {
 	size_t bits = write_wide_entries(b, uses, GREENS + (1 << cache_bits), table);
-	bits += write_values(b, uses + REDS, 0, table + REDS);
-	bits += write_values(b, uses + BLUES, 0, table + BLUES);
-	bits += write_values(b, uses + ALPHAS, 0, table + ALPHAS);
+	bits += write_values(b, uses + REDS, table + REDS);
+	bits += write_values(b, uses + BLUES, table + BLUES);
+	bits += write_values(b, uses + ALPHAS, table + ALPHAS);
 	bits += write_distances(b, uses + FARS, table + FARS);
 	return bits + fill_raw(uses, table);
 }
 
 #define NOISY_CODES (4 * CODE_ROOM + 16)
 
-/* Write the codes for a noisy group. The result is about PRIOR times the bits
- * for its uses. */
+/* Write the codes for a noisy group. The result is the number of bits for its uses. */
 static size_t
 write_noisy_codes(Bits *b, Noisy *t, int transparent)
 PROMISE(
@@ -1288,9 +1284,9 @@ PROMISE(
 )
 {
 	size_t bits = write_greens(b, t->uses[0], t->green);
-	bits += write_values(b, t->uses[1], 1, t->red);
-	bits += write_values(b, t->uses[2], 1, t->blue);
-	bits += write_values(b, t->uses[3], transparent, t->alpha);
+	bits += write_values(b, t->uses[1], t->red);
+	bits += write_values(b, t->uses[2], t->blue);
+	bits += write_values(b, t->uses[3], t->alpha);
 	PUT_ZERO(b);               /* no distances */
 	spill(b);
 	t->transparent = transparent;
@@ -3362,23 +3358,21 @@ PROMISE(
 	return opaque;
 }
 
-/* Predict a photo, and find the tokens of its calm tiles. The result is 0,
- * 413, or NOT_OPAQUE if it should be opaque. */
+/* Find the tokens of the calm tiles of a photo that is already predicted. The
+ * result is 0 or 413. */
 static int
-find_photo_tokens(const Photo *s, uint32_t *values, uint8_t *above, uint8_t *left, int opaque, Calm *c, size_t n, Buffer *items)
+find_photo_tokens(const Photo *s, const uint32_t *values, uint8_t *above, uint8_t *left, int opaque, Calm *c, size_t n, Buffer *items)
 PROMISE(
 	PHOTO(s)
 	needs(VALUES(values, n) && BOTH_MASKS(above, left, n) && n >= (size_t) s->w && (opaque == 0 || opaque == 1))
 	needs(object(c, sizeof(Calm)) && object(items, sizeof(Buffer)) && BUFFER(items))
-	writes(whole(values), whole(above), whole(left), whole(c), heap, BUFFER_ALL(items))
+	writes(whole(above), whole(left), whole(c), heap, BUFFER_ALL(items))
 	frees(items->data)
-	gives(BUFFER_THEN(items) && items->size % sizeof(Item) == 0 && (returned == 0 || returned == 413 || returned == NOT_OPAQUE))
+	gives(BUFFER_THEN(items) && items->size % sizeof(Item) == 0 && (returned == 0 || returned == 413))
 	gives(returned || items->room - items->size >= SLACK * sizeof(Item))
 )
 {
 	items->size = 0;
-	if (!predict_all(s, values, n) && opaque)
-		return NOT_OPAQUE;
 	compare_pixels(values, n, s->w, above);
 	compare_pixels(values, n, 1, left);
 	memset(&c->t, 0, sizeof(c->t));
@@ -3405,21 +3399,200 @@ PROMISE(
 /* There are tables for this many groups, also if all tiles are calm. */
 #define NOISY_COUNT(s) ((s)->count > (s)->calm ? (s)->count - (s)->calm : 1)
 
-/* Count the values of the noisy tiles in some rows. The result is how many
- * pixels each of these stands for, times 256. */
+STEP void
+clear_uses(Noisy *tables, int count)
+PROMISE(
+	needs(count >= 1 && count <= NOISY && object(tables, sizeof(Noisy) * count))
+	writes(whole(tables))
+)
+{
+	for (int k = 0; k < count; k++)
+	COUNTS(k, count, whole(tables))
+		memset(tables[k].uses, 0, sizeof(tables[k].uses));
+}
+
+/* Find the least and the greatest value of each color in a tile. */
+STEP void
+note_range(const uint32_t *p, int w, int rows, int cols, vec *low, vec *high)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && rows >= 1 && rows <= TILE && cols >= 1 && cols <= TILE && cols <= w)
+	needs(object(p, sizeof(uint32_t) * ((rows - 1) * (size_t) w + cols)) && object(low, 16) && object(high, 16))
+	writes(*low, *high)
+)
+{
+	vec least = *low, most = *high;
+	for (int y = 0; y < rows; y++)
+	COUNTS(y, rows, least, most)
+	{
+		const uint32_t *const row = p + y * (size_t) w;
+		int x = 0;
+		if (cols == TILE) {
+			const vec a = load(row), b = load(row + 4), c = load(row + 8), d = load(row + 12);
+			least = wasm_i8x16_min(wasm_i8x16_min(wasm_i8x16_min(wasm_i8x16_min(least, a), b), c), d);
+			most = wasm_i8x16_max(wasm_i8x16_max(wasm_i8x16_max(wasm_i8x16_max(most, a), b), c), d);
+			continue;
+		}
+		for (; x + 4 <= cols; x += 4)
+		LOOP(writes(x, least, most) keeps(x >= 0 && x <= cols) lessens(cols - x))
+		{
+			const vec now = load(row + x);
+			least = wasm_i8x16_min(least, now);
+			most = wasm_i8x16_max(most, now);
+		}
+		for (; x < cols; x++)
+		LOOP(writes(x, least, most) keeps(x >= 0 && x <= cols) lessens(cols - x))
+		{
+			const vec now = wasm_i32x4_splat(row[x]);
+			least = wasm_i8x16_min(least, now);
+			most = wasm_i8x16_max(most, now);
+		}
+	}
+	*low = least;
+	*high = most;
+}
+
+/* Turn the uses in some rows into a guess for all rows. Only values from low to
+ * high are there. Each of them gets a code, and what was rarely seen is probably
+ * about as frequent as its neighbors. A use counts as WEIGHT. */
+enum { WEIGHT = 8 };
+static void
+weigh_uses(uint32_t *uses, int low, int high)
+PROMISE(
+	needs(object(uses, sizeof(uint32_t) * LITERALS))
+	writes(whole(uses))
+)
+{
+	uint32_t old[LITERALS];
+	memcpy(old, uses, sizeof(old));
+	for (int i = 0; i < LITERALS; i++)
+	COUNTS(i, LITERALS, whole(uses))
+	{
+		const int value = (int8_t) i;
+		const uint32_t now = old[i], beside = old[(i + 1) & 255] + old[(i - 1) & 255];
+		uses[i] = value < low || value > high ? 0 : 1 + (now < 16 ? 4 * now + 2 * beside : WEIGHT * now);
+	}
+}
+
+STEP void
+weigh_group(uint32_t (*uses)[GREENS], int transparent, vec low, vec high)
+PROMISE(
+	needs(object(uses, sizeof(Uses)))
+	writes(bytes(uses, sizeof(Uses)))
+)
+{
+	int8_t least[16], most[16];
+	/* four pixels, then two, then one */
+	low = wasm_i8x16_min(low, wasm_i32x4_shuffle(low, low, 2, 3, 0, 1));
+	high = wasm_i8x16_max(high, wasm_i32x4_shuffle(high, high, 2, 3, 0, 1));
+	store(least, wasm_i8x16_min(low, wasm_i32x4_shuffle(low, low, 1, 0, 3, 2)));
+	store(most, wasm_i8x16_max(high, wasm_i32x4_shuffle(high, high, 1, 0, 3, 2)));
+	weigh_uses(uses[0], least[1], most[1]);
+	weigh_uses(uses[1], least[2], most[2]);
+	weigh_uses(uses[2], least[0], most[0]);
+	if (transparent)
+		weigh_uses(uses[3], least[3], most[3]);
+}
+
+/* One of how many rows of each tile is counted, so that there are at least
+ * COUNTED pixels if possible? */
+INLINE int
+count_step(size_t n)
+{
+	int step = TILE;
+	while (step > 1 && n < (size_t) step * COUNTED)
+	LOOP(writes(step) keeps(step >= 1 && step <= TILE) lessens(step))
+		step /= 2;
+	return step;
+}
+
+/* Count the values of a tile in one of `step` rows. */
+STEP void
+count_rows(const uint32_t *p, int w, int rows, int cols, int first, int step, int transparent, uint32_t (*uses)[GREENS])
+PROMISE(
+	needs(w >= 1 && w <= 8192 && rows >= 1 && rows <= TILE && cols >= 1 && cols <= TILE && cols <= w)
+	needs(first >= 0 && first < rows && step >= 1 && step <= TILE)
+	needs(object(p, sizeof(uint32_t) * ((rows - 1) * (size_t) w + cols)) && object(uses, sizeof(Uses)))
+	writes(bytes(uses, sizeof(Uses)))
+)
+{
+	for (int y = first; y < rows; y += step)
+	LOOP(
+		writes(y, bytes(uses, sizeof(Uses)))
+		keeps(y >= first && y < rows + step)
+		lessens(rows + step - y)
+	)
+		count_tile(p + y * (size_t) w, cols, transparent, uses);
+}
+
+/* Predict all pixels, and count the values of the noisy tiles in some rows. The
+ * result is whether the pixels are opaque. */
+static int
+predict_and_count(const Photo *s, uint32_t *to, size_t n, int transparent, Noisy *tables, int count, int step)
+PROMISE(
+	PHOTO(s)
+	needs(n >= (size_t) s->w && n <= VP8L_AREA && object(to, sizeof(uint32_t) * n))
+	needs((s->calm == 0 || s->calm == 1) && count >= 1 && count <= NOISY && object(tables, sizeof(Noisy) * count))
+	needs(step >= 1 && step <= TILE)
+	writes(whole(to), whole(tables))
+	gives(returned == 0 || returned == 1)
+)
+{
+	const int w = s->w;
+	vec low[NOISY], high[NOISY];
+	int opaque = 1;
+	size_t row = 0;
+	clear_uses(tables, count);
+	for (int k = 0; k < NOISY; k++)
+	COUNTS(k, NOISY, whole(low), whole(high))
+		low[k] = high[k] = SPLAT32(0);
+	for (int ty = 0, first = 0; ROWS_OF_TILES(ty, first); ty++, first += s->across)
+	LOOP(
+		writes(ty, first, row, opaque, whole(to), whole(tables), whole(low), whole(high))
+		keeps(ty >= 0 && ty <= s->down && first >= 0 && first <= s->all && row <= n && (opaque == 0 || opaque == 1))
+		lessens(s->down - ty)
+	)
+	{
+		const int rows = rows_at(s, ty);
+		const size_t size = rows * (size_t) w;
+		if (size > n - row)
+			break;
+		uint32_t *const band = to + row;
+		opaque &= predict_band(s, ty, first, rows, band);
+		for (int tx = 0; tx < s->across; tx++)
+		COUNTS(tx, s->across, whole(tables), whole(low), whole(high))
+		{
+			const unsigned group = s->tiles[first + tx].group - s->calm;
+			const int x = tx * TILE, cols = w - x < TILE ? w - x : TILE;
+			if (group >= (unsigned) count)
+				continue;
+			note_range(band + x, w, rows, cols, &low[group], &high[group]);
+			/* A JPEG file has its edges in the same row of all blocks. */
+			const int start = (tx * 5 + ty * 3) % step;
+			count_rows(band + x, w, rows, cols, start < rows ? start : 0, step, transparent, tables[group].uses);
+		}
+		row += size;
+	}
+	for (int k = 0; k < count; k++)
+	COUNTS(k, count, whole(tables))
+		weigh_group(tables[k].uses, transparent, low[k], high[k]);
+	return opaque;
+}
+
+/* The same for a picture whose values aren't kept, because it's too large. The
+ * other rows can have any value. */
 STEP unsigned
 count_noisy(const Photo *s, int transparent, Noisy *tables, int count)
 PROMISE(
 	PHOTO(s)
 	needs((s->calm == 0 || s->calm == 1) && count >= 1 && count <= NOISY && object(tables, sizeof(Noisy) * count))
+	needs(transparent == 0 || transparent == 1)
 	writes(whole(tables))
+	gives(returned >= 1)
 )
 {
 	uint32_t copy[VIEW_SIZE], tile[TILE * TILE];
 	size_t all = 0, counted = 0;
-	for (int k = 0; k < count; k++)
-	COUNTS(k, count, whole(tables))
-		memset(tables[k].uses, 0, sizeof(tables[k].uses));
+	clear_uses(tables, count);
 	for (int ty = 0, first = 0; ROWS_OF_TILES(ty, first); ty++, first += s->across)
 	LOOP(
 		writes(ty, first, all, counted, whole(copy), whole(tile), whole(tables))
@@ -3444,12 +3617,21 @@ PROMISE(
 			all += v.rows;
 			counted += rows;
 		}
-	return counted ? all * 256 / counted : 256;
+	for (int k = 0; k < count; k++)
+	COUNTS(k, count, whole(tables))
+		for (int color = 0; color < 3 + transparent; color++)
+		COUNTS(color, 3 + transparent, whole(tables))
+			for (int i = 0; i < LITERALS; i++)
+			COUNTS(i, LITERALS, whole(tables))
+				tables[k].uses[color][i] = tables[k].uses[color][i] * WEIGHT + 2;
+	const unsigned weight = counted ? all * 256 / counted : 256;
+	return weight ? weight : 256;
 }
 
-/* Are nearly all values of a group small enough for its table of all? */
+/* Are nearly all values of a group small enough for its table of all? There have
+ * to be more than `least` uses. */
 static int
-is_small(const uint32_t (*uses)[GREENS])
+is_small(const uint32_t (*uses)[GREENS], uint32_t least)
 PROMISE(
 	needs(object(uses, sizeof(Uses)))
 	writes()
@@ -3465,7 +3647,7 @@ PROMISE(
 	for (int i = -8; i < 8; i++)
 	COUNTS(i, 8, red, blue)
 		red += uses[1][i & 255], blue += uses[2][i & 255];
-	return all > 1024 && (all - green) + (all - red) + (all - blue) < all / 4;
+	return all > least && (all - green) + (all - red) + (all - blue) < all / 4;
 }
 
 #define PHOTO_HEAD(tiles) (HEAD_ROOM + 2 * IMAGE_ROOM(tiles) + FACTORS_ROOM(tiles) + ITEM_CODES + NOISY * NOISY_CODES)
@@ -3477,7 +3659,7 @@ static size_t
 write_photo_head(Bits *b, const Photo *s, int opaque, Calm *c, Noisy *tables, unsigned weight)
 PROMISE(
 	needs(object(s, sizeof(Photo)) && SIZES_OF(s) && GROUPS(s) && object(s->tiles, sizeof(Tile) * s->all))
-	needs(BITS(b, PHOTO_HEAD(s->all)) && b->used == 0)
+	needs(BITS(b, PHOTO_HEAD(s->all)) && b->used == 0 && weight >= 1)
 	needs(s->calm ? object(c, sizeof(Calm)) : missing(c))
 	needs(object(tables, sizeof(Noisy) * NOISY_COUNT(s)))
 	writes(*b, whole(b->out), whole(tables); c != NULL: whole(c))
@@ -3518,8 +3700,8 @@ PROMISE(
 	)
 	{
 		remember(b->out, start);
-		tables[k].small = is_small(tables[k].uses);
-		bits += write_noisy_codes(b, tables + k, !opaque) / PRIOR * weight / 256;
+		tables[k].small = is_small(tables[k].uses, 8192 * 256 * WEIGHT / weight);
+		bits += write_noisy_codes(b, tables + k, !opaque) / WEIGHT * weight / 256;
 		fill_tables(tables + k);
 	}
 	return bits;
@@ -3538,8 +3720,8 @@ typedef struct {
  * each part of it */
 #define ROW_ROOM(s) (2 * NOISY_ROOM((s)->w) + WRITE_ROOM)
 
-/* Write the rows of a photo, as long as there surely is room. The values of one
- * with calm tiles are known, others are predicted here in bands. The result is
+/* Write the rows of a photo, as long as there surely is room. If its values
+ * aren't kept, they are predicted here again, in bands. The result is
  * 0, NO_ROOM, NOT_OPAQUE, or an HTTP status.
  * Proof: parts 2 */
 static int
@@ -3548,10 +3730,10 @@ write_photo_rows(const Photo *s, int opaque, const uint32_t *values, uint32_t *b
 PROMISE(
 	PHOTO(s)
 	needs(GROUPS(s) && n >= (size_t) s->w && n <= VP8L_AREA)
-	needs(s->calm ? object(values, sizeof(uint32_t) * n) : missing(values))
+	needs((values != NULL || !s->calm) && (values != NULL ? object(values, sizeof(uint32_t) * n) : missing(values)))
 	needs(s->calm ? object(table, sizeof(uint64_t) * TABLE) : missing(table))
 	needs(count <= MOST_BUFFER / sizeof(Item) && (s->calm ? object(items, sizeof(Item) * (count + 4)) : missing(items)))
-	needs(s->calm ? missing(band) : object(band, sizeof(uint32_t) * (TILE * (size_t) s->w)))
+	needs(values != NULL ? missing(band) : object(band, sizeof(uint32_t) * (TILE * (size_t) s->w)))
 	needs(object(tables, sizeof(Noisy) * NOISY_COUNT(s)))
 	needs(room >= 8 && room <= MOST_BUFFER && object(out, room) && object(g, sizeof(Progress)) && PROGRESS(g, s, n, count, room))
 	writes(whole(out), *g; band != NULL: whole(band))
@@ -3575,14 +3757,14 @@ PROMISE(
 			status = 415;
 		else if (room - now.size < ROW_ROOM(s))
 			status = NO_ROOM;
-		else if (!s->calm && ty != predicted) {
+		else if (!values && ty != predicted) {
 			predicted = ty;
 			if (!predict_band(s, ty, now.p.first, rows_at(s, ty), band) && opaque)
 				status = NOT_OPAQUE;
 		}
 		if (status)
 			break;
-		const uint32_t *const line = s->calm ? values + row : band + now.p.y % TILE * (size_t) w;
+		const uint32_t *const line = values ? values + row : band + now.p.y % TILE * (size_t) w;
 		const Tile *const tiles = s->tiles + now.p.first;
 		while (now.i >= row && now.i < stop)
 		LOOP(
@@ -3625,11 +3807,11 @@ write_photo_file(const Photo *s, int opaque, const uint32_t *values, uint32_t *b
 PROMISE(
 	PHOTO(s)
 	needs(GROUPS(s) && n >= (size_t) s->w && n <= VP8L_AREA)
-	needs(s->calm ? object(values, sizeof(uint32_t) * n) : missing(values))
+	needs((values != NULL || !s->calm) && (values != NULL ? object(values, sizeof(uint32_t) * n) : missing(values)))
 	needs(s->calm ? object(c, sizeof(Calm)) : missing(c))
 	needs(count <= MOST_BUFFER / sizeof(Item) && (s->calm ? object(items, sizeof(Item) * (count + 4)) : missing(items)))
-	needs(s->calm ? missing(band) : object(band, sizeof(uint32_t) * (TILE * (size_t) s->w)))
-	needs(object(tables, sizeof(Noisy) * NOISY_COUNT(s)))
+	needs(values != NULL ? missing(band) : object(band, sizeof(uint32_t) * (TILE * (size_t) s->w)))
+	needs(object(tables, sizeof(Noisy) * NOISY_COUNT(s)) && weight >= 1)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
 	writes(heap, whole(tables), *out; band != NULL: whole(band); c != NULL: whole(c); out->data != NULL: whole(out->data))
 	frees(out->data)
@@ -3684,18 +3866,23 @@ PROMISE(
 	gives(((returned == 413 || returned == 415 || returned == NOT_OPAQUE) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	if (s->calm && !make_tables(v, n, n + 8))
+	/* The values of a large picture are only kept if copies need them: the
+	 * way to the memory and back takes too long. */
+	const int kept = s->calm || s->careful, count = NOISY_COUNT(s), step = count_step(n);
+	if (kept && !make_tables(v, n, n + 8))
 		return 413;
-	Noisy *const tables = malloc(sizeof(Noisy) * NOISY_COUNT(s));
+	Noisy *const tables = malloc(sizeof(Noisy) * count);
 	Calm *const c = s->calm ? malloc(sizeof(Calm)) : NULL;
-	uint32_t *const band = s->calm ? NULL : malloc(sizeof(uint32_t) * (TILE * (size_t) s->w));
+	uint32_t *const band = kept ? NULL : malloc(sizeof(uint32_t) * (TILE * (size_t) s->w));
 	Buffer items = { 0 };
-	int status = tables && (s->calm ? c != NULL : band != NULL) ? 0 : 413;
+	int status = tables && (c || !s->calm) && (band || kept) ? 0 : 413;
+	if (!status && kept && !predict_and_count(s, v->tokens, n, !opaque, tables, count, step) && opaque)
+		status = NOT_OPAQUE;
 	if (!status && s->calm)
 		status = find_photo_tokens(s, v->tokens, v->above, v->left, opaque, c, n, &items);
 	if (!status) {
-		const unsigned weight = count_noisy(s, !opaque, tables, NOISY_COUNT(s));
-		status = write_photo_file(s, opaque, s->calm ? v->tokens : NULL, band, c, (const Item *) items.data, items.size / sizeof(Item),
+		const unsigned weight = kept ? 256u * step : count_noisy(s, !opaque, tables, count);
+		status = write_photo_file(s, opaque, kept ? v->tokens : NULL, band, c, (const Item *) items.data, items.size / sizeof(Item),
 			tables, weight, n, out);
 	}
 	free(items.data);

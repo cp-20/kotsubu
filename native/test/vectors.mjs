@@ -40,7 +40,7 @@ const tested = {
   lossless: ['The pixels that the decoder of libwebp reads', {
     'vp8l.c': 'match_near index_row',
     'vp8l-writer.c': 'find_symbols',
-    'vp8l-any.c': 'survey_row none write_joined find_copy look_up',
+    'vp8l-any.c': 'survey_row none write_joined find_copy look_up note_range weigh_group predict_and_count',
   }],
   unseen: ['Plain code for each square, and the alpha that the decoder of libwebp reads', {
     'unseen.c': 'values_from seen_bits unseen_row',

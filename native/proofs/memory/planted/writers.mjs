@@ -56,6 +56,8 @@ export default [
     ["the third way is compared with the first one", "vp8l-any.c", "write_steady", "if (keep_smaller(out, start, best, failed, third) || close)", "if (keep_smaller(out, start, one, failed, third) || close)", calls("keep_smaller")],
     ["a part of a picture can have more rows than all of it", "vp8l-any.c", "part_for", "const int rows = h < TILE ? h : TILE, bands", "const int rows = TILE, bands", value],
     ["a part of a picture can begin at its last pixel", "vp8l-any.c", "try_part", "if (from <= reach - part.w)", "if (from <= reach)", calls("copy_line")],
+    ["the range of a narrow tile is that of a whole one", "vp8l-any.c", "predict_and_count", "note_range(band + x, w, rows, cols,", "note_range(band + x, w, rows, TILE,", calls("note_range")],
+    ["a low row of tiles is counted from behind its last row", "vp8l-any.c", "predict_and_count", "start < rows ? start : 0", "start", calls("count_rows")],
     ["a probability can be 0", "vp8/encoder.c", "nearest_probability", "return p < 1 ? 1 : p < 255", "return p < 255", value],
     ["the look at a first frame takes bytes for pixels", "webp.c", "add_lossless", "vp8l_repeats((const uint32_t *) pixels, stride / 4, w, h)", "vp8l_repeats((const uint32_t *) pixels, stride, w, h)", calls("vp8l_repeats")],
     ["a sample whose last band starts behind the rows", "png-writer.c", "take_band", "(w->from.h - rows) / (2 * bands)", "w->from.h / (2 * bands)"],
