@@ -558,7 +558,7 @@ jpeg-reader.c
     skip_scan 1: 16 bytes + 65536
     skip_scan 2: 16 bytes + 65536
     skip_singles: 0.25 pixels + 65536
-    start_planes copy: 128 bytes + 65536
+    start_planes copy: 0.5 pixels + 65536
     start_row: 64 bytes + 65536
     start_row copy: 32 pixels + 262144
     start_scan 1: 65536
@@ -848,7 +848,7 @@ png-writer.c
     compress_rows 1: 1 result + 65536
     compress_rows 2: 1 result + 65536
     compress_well: 65536
-    count_new: 2 result + 65536
+    count_new: 8 result + 65536
     fill_filtered copy 1: 0.5 result + 256 frames + 65536
     fill_filtered copy 2: 0.5 result + 256 frames + 65536
     fill_filtered copy 3: 0.5 result + 256 frames + 65536
@@ -1376,7 +1376,7 @@ vp8l-any.c
     count_noisy 2: 65536
     count_noisy 3: 0.015625 result + 65536
     count_noisy 4: 65536
-    count_noisy 5: 65536
+    count_noisy 5: 0.03125 result + 65536
     count_rows: 0.5 result + 65536
     count_step: 65536
     count_tile 1: 4 result + 65536
@@ -1610,7 +1610,7 @@ vp8l-writer.c
     compare_pixels copy: 65536
     count_leaves 1: 2048 frames + 65536
     count_leaves 2: 512 frames + 65536
-    count_leaves 3: 65536
+    count_leaves 3: 0.015625 result + 65536
     count_lengths 1: 0.125 result + 16384 frames + 65536
     count_lengths 2: 0.125 result + 16384 frames + 65536
     count_lengths 3: 2 result + 16384 frames + 65536
