@@ -38,6 +38,8 @@ const movies = {
     "a PNG file with delays between two numbers": [three([[1, 3], [1, 3], [1, 3]], 2), 2, [333, 334, 333]],
     "a PNG file with frames that have no delay, or a delay with a zero": [three([[0, 0], [1, 0], [0, 100]], 0), 0, [0, 10, 0]],
     "a PNG file with a very long and a very short delay": [three([[65535, 1], [65535, 65535], [1, 65535]], 1), 1, [0xffffff, 1000, 0]],
+    // In milliseconds, this is the first number with more than 16 bits.
+    "a PNG file with a delay of 65,536 ms": [three([[8192, 125], [1, 10], [1, 10]], 1), 1, [65536, 100, 100]],
     "a WebP file without delays": [flat.animated(60, 40, 3, 0), 0, [0, 0, 0]],
     "a WebP file with the longest delays": [flat.animated(60, 40, 3, 0xffffff), 0, [0xffffff, 0xffffff, 0xffffff]],
 };

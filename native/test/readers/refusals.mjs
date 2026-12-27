@@ -48,6 +48,21 @@ files.push(["late", gifOf(20, 17, colors, [1, 2, 3, 4].map(k => ({ x: 0, y: 0, w
     const frames = [0, 1, 2].map(k => { const pixels = Buffer.from(first); for (const at of [0, w * h - 1]) pixels.fill(80 * k, 4 * at, 4 * at + 3); return { x: 0, y: 0, w, h, pixels, delay: 1, unit: 10, gone: 0, blend: 0 }; });
     files.push(["same", pngFile({ w, h, frames, plays: 0 }), true]);
 }
+// A frame with more than 2^19 visible pixels is coded alone, and stored with all of its pixels if there is no memory for that. The second one
+// has much more detail, so the encoder needs new memory for it. A part in the middle stays, where some pixels are half transparent, but none next to a change. If they
+// were painted twice, they would be less transparent.
+{
+    const w = 760, h = 760, frames = [0, 1].map(k => {
+        const pixels = Buffer.alloc(4 * w * h);
+        for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+            const far = Math.max(Math.abs(x - 380), Math.abs(y - 380)), stays = far < 60, inside = far < 40;
+            const more = k && !stays ? random.some(80) : 0;
+            pixels.set([(x >> 2) + more, (y >> 2) + more, stays ? 90 : 60 + 90 * k + more, inside && x % 4 === 0 && y % 4 === 0 ? 128 : 255], i);
+        }
+        return { x: 0, y: 0, w, h, pixels, delay: 1, unit: 10, gone: 0, blend: 0 };
+    });
+    files.push(["alone", pngFile({ w, h, frames, plays: 0 }), true]);
+}
 
 /* ---- Conversions ---- */
 
@@ -82,6 +97,8 @@ for (const [kind, input, moving] of files) {
     if (wanted.length && !wanted.includes(kind)) continue;
     const formats = [["webp", 80], ["webp", 95], ["webp", 100], ["png", 90], ...moving ? [] : [["jpeg", 80], ["baseline-jpeg", 95]]];
     for (const [format, quality] of formats) for (const width of [undefined, 19]) {
+        // This takes long, and the other conversions have nothing that's alone.
+        if (kind === "alone" && (quality !== 80 || width)) continue;
         const options = { format, quality, ...width && { width } }, name = `${kind}, ${JSON.stringify(options)}`, seen = new Set();
         const usual = await attempt(input, options), careful = await attempt(input, options, -1);
         if (usual.code || careful.code || careful.instances.length !== 2) { found.push(`${name}: ${usual.code ?? careful.code ?? "one attempt is enough without any memory"}`); continue; }
