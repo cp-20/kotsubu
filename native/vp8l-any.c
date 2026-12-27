@@ -1810,6 +1810,16 @@ enum {
 	/* and the whole search is worth less and less, until it isn't at all. */
 	MANY_FRESH = 30000,
 	TOO_MANY_FRESH = 40000,
+	/* The rest of a conversion takes longer with more pixels, and with more of those
+	 * new ones: they are edges, which somebody has to draw, and tokens to write. In a
+	 * large picture, the search only gets what the rest leaves of the 10 ms that Workers
+	 * have. This is in the same unit, about 0.3 ms for a million on an EPYC 9V74. */
+	LARGE_PICTURE = 250000,    /* pixels. Smaller pictures have enough time. */
+	WORK_FOR_ALL = 8000000,
+	PIXEL_WORK = 3,
+	FRESH_WORK = 600,
+	/* From here on even the quick search is too slow for them, so then a smaller file is worth more. */
+	TOO_MUCH_WORK = 11000000,
 	NEAR_LENGTHS = 128,        /* there is a table for the costs of shorter ones */
 	BEGINS = 1 << 30,          /* a run begins at this pixel */
 	STEP_BITS = 20,            /* in `step`: a distance, then the length minus 1 */
@@ -2457,7 +2467,12 @@ work_for(size_t n, size_t fresh)
 	const size_t most = n < WORK / WORK_EACH ? n * WORK_EACH : WORK, flat = n * INDEX_HALVES / 2;
 	if (most <= flat || fresh >= TOO_MANY_FRESH)
 		return 0;
-	const unsigned work = most - flat;
+	unsigned work = most - flat;
+	const size_t others = n * PIXEL_WORK + fresh * FRESH_WORK;
+	if (n > LARGE_PICTURE && others < TOO_MUCH_WORK) {
+		const unsigned rest = others < WORK_FOR_ALL ? WORK_FOR_ALL - others : 0;
+		work = work < rest ? work : rest;
+	}
 	return fresh <= MANY_FRESH ? work : work / (TOO_MANY_FRESH - MANY_FRESH) * (TOO_MANY_FRESH - fresh);
 }
 

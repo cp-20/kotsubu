@@ -65,8 +65,9 @@
   them could be such lines. No public picture changes. Photos take up to 0.03 ms
   longer in the mean.
 - Larger lossless WebP pictures with up to 256 colors. Gray photos take 29% less
-  space and less time. Drawings with a width of 700 to 1600 pixels take 16 to 19%
-  less space, which takes 1 to 2 ms longer.
+  space and less time. Drawings with a width of 1000 pixels take 18 % less space in the
+  mean, and with all changes together 0.2 ms longer (AMD EPYC). The more pixels and edges
+  a large picture has, the less time the search gets, because Workers have only 10 ms.
 - Lossless WebP pictures of smooth gradients can be hundreds of times smaller. When
   their colors repeat, for example because they are wider than 384 pixels, the
   encoder took them for a drawing or a photo: 59 KB instead of about 100 bytes. It now
