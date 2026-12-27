@@ -32,6 +32,12 @@ async function get(p) {
 
 const { chosen } = scope();
 const downloads = pictures.filter(p => !p.from && chosen.some(c => c === p || c.from === p.file)), made = chosen.filter(p => p.from);
+// Some websites refuse the machines of GitHub, for example. The other pictures still come.
+const missing = [];
 for (const queue of [downloads, made])
-    await Promise.all(Array.from({ length: 6 }, async () => { while (queue.length) await get(queue.shift()); }));
-console.log(chosen.length, "pictures are in", folder);
+    await Promise.all(Array.from({ length: 6 }, async () => { while (queue.length) { const p = queue.shift(); await get(p).catch(error => missing.push(`${p.id}: ${error.message}`)); } }));
+console.log(chosen.filter(p => existsSync(join(folder, p.file))).length, "of", chosen.length, "pictures are in", folder);
+if (missing.length) {
+    console.error(`Missing:\n${missing.join("\n")}`);
+    process.exitCode = 1;
+}
