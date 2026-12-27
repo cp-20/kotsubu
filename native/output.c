@@ -2,8 +2,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { USUAL = 1 << 16 };
-
 Piece *
 new_piece(size_t room)
 {
@@ -72,7 +70,7 @@ output_room(Output *o, size_t least, size_t usual, size_t *room)
 uint8_t *
 output_space(Output *o, size_t least, size_t *room)
 {
-	return output_room(o, least, USUAL, room);
+	return output_room(o, least, USUAL_ROOM, room);
 }
 
 void

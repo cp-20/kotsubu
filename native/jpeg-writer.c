@@ -2683,7 +2683,7 @@ PROMISE(
 static uint8_t *
 begin_segment(Output *out, int marker, int size)
 PROMISE(
-	needs(object(out, sizeof(Output)) && size >= 0 && size <= 65533)
+	needs(object(out, sizeof(Output)) && size >= 0 && size <= MOST_ADDED - 4)
 	writes(*out, heap)
 	gives(returned == NULL || object(returned, size))
 )
@@ -2699,7 +2699,7 @@ PROMISE(
 }
 
 /* ICC.1, B.4: a profile may need several segments, which are numbered from 1 on. */
-enum { NAME = 12, MOST = 65533 - NAME - 2 };
+enum { NAME = 12, MOST = MOST_ADDED - 4 - NAME - 2 };
 _Static_assert(255 * MOST == MOST_JPEG_PROFILE, "segments have numbers with one byte");
 static int
 write_profile(Output *out, const uint8_t *profile, size_t size)

@@ -19,6 +19,11 @@ EM_JS(void, report_optional, (int now), {
 		Module["onOptional"](now);
 });
 
+EM_JS(void, report_writing, (void), {
+	if (Module["onWriting"])
+		Module["onWriting"]();
+});
+
 void
 __sanitizer_malloc_hook(void *block, size_t size)
 {
@@ -35,4 +40,10 @@ void
 optional_requests(int now)
 {
 	report_optional(now);
+}
+
+void
+writing_starts(void)
+{
+	report_writing();
 }

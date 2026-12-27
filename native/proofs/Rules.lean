@@ -473,8 +473,10 @@ def readApng (n w h outW outH : α) : Stage α :=
 /-- What reading leaves: the frame, and a profile -/
 def result (outW outH : α) : List (Blocks α) := [⟨1, frame outW outH + 64⟩, ⟨1, num mostProfile⟩]
 
-/-- output.c adds pieces of this size. -/
-def pieces (bytes : α) : List (Blocks α) := [⟨bytes / 65536 + 2, 65556⟩]
+/-- output.c adds pieces of up to this size: a Piece, and MOST_ADDED bytes for a whole segment
+    of a JPEG file. Usually there are 65536 bytes behind it. webp.c compares this with the code. -/
+def mostPiece := 20 + (2 + 65535)
+def pieces (bytes : α) : List (Blocks α) := [⟨bytes / 65536 + 2, num mostPiece⟩]
 
 /-- No WebP file that is written in the simple way is larger, nor any PNG file, both with a
     color profile. -/
@@ -511,7 +513,7 @@ def writeJpeg (outW outH bytes : α) : Stage α :=
       ⟨3, 8 * (rowOfBlocks outW + 1)⟩,                      -- masks
       ⟨1, 2 * (rowOfBlocks outW + 8)⟩,                      -- means
       ⟨1, 9568⟩, ⟨1, 23000⟩, ⟨1, 18700⟩,                    -- tokens, list and scan
-      ⟨bytes / 65000 + 8, 65556⟩], []⟩]⟩
+      ⟨bytes / 65000 + 8, num mostPiece⟩], []⟩]⟩
 
 /-- RGBA pixels for another module: output_take() -/
 def writePixels (outW outH : α) : Stage α := ⟨result outW outH, [⟨[⟨1, 100⟩], []⟩]⟩
@@ -523,7 +525,7 @@ def writePixels (outW outH : α) : Stage α := ⟨result outW outH, [⟨[⟨1, 1
     file, png_movie_new() needs less than that encoder. -/
 def movie (outW outH : α) : List (Blocks α) :=
   [⟨1, frame outW outH⟩, ⟨1, 18000⟩, ⟨1, pick (frame outW outH) 131072 131072 0⟩,
-   ⟨1, 26000⟩, ⟨1, num mostMovie + 88⟩, ⟨1, 65556⟩]
+   ⟨1, 26000⟩, ⟨1, num mostMovie + 88⟩, ⟨1, num mostPiece⟩]
 
 /-- gif_new() and gif_reserve(): the canvas and a row of it, a bit for each of its pixels,
     and a copy of the canvas -/

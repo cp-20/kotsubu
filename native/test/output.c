@@ -49,7 +49,7 @@ static int
 write_in_place(Output *o)
 {
 	size_t room;
-	const size_t least = some_size();
+	const size_t least = smaller(some_size(), MOST_ADDED);
 	uint8_t *const p = some(2) ? output_space(o, least, &room) : output_room(o, least, 1 + some(70000), &room);
 	if (!p || room < least)
 		return 0;
@@ -93,10 +93,11 @@ replace(Output *o)
 static int
 step(Output *o)
 {
-	const size_t n = some_size();
+	const int kind = some(9);
+	const size_t n = kind ? some_size() : smaller(some_size(), MOST_ADDED);
 	uint8_t *const data = malloc(n);
 	int done = 1;
-	switch (some(9)) {
+	switch (kind) {
 	case 0: {
 		uint8_t *const p = output_add(o, n);
 		if (p)

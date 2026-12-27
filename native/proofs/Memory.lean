@@ -96,7 +96,7 @@ theorem alone_fits (parts : List (Part Nat)) : Stage.needs ⟨[], parts⟩ ≤ m
 /-- The numbers behind the names -/
 theorem limits_are : mostFile = 8388608 ∧ mostProfile = 262144 ∧ mostPixels = 12000000 ∧ mostRarePixels = 2097152 ∧
     mostCanvas = 6000000 ∧ mostResult = 6000000 ∧ mostJpegFile = 38000000 ∧
-    mostMovie = 12582912 := by decide
+    mostMovie = 12582912 ∧ mostPiece = 65557 := by decide
 
 /- ---- Tables of the resizers ---- -/
 
@@ -744,13 +744,13 @@ theorem write_webp (result : outW * outH ≤ mostResult) (small : bytes ≤ rawF
 theorem write_png (result : outW * outH ≤ mostResult) (small : bytes ≤ rawFile outW outH) :
     Writes outW outH bytes (writePng outW outH bytes) := by
   refine write_good (large := 1272000) (sum := 33300000) ?_ ?_ ?_ ?_
-  · simp only [pieces, deflater, largest_cons, largest_append, largest_nil, literal, and_true]
+  · simp only [pieces, deflater, largest_cons, largest_append, largest_nil, limits_are, literal, number, and_true]
     omega
-  · simp only [pieces, deflater, rawFile, cost_append, cost_cons, cost_nil, limits_are, literal] at *
+  · simp only [pieces, deflater, rawFile, cost_append, cost_cons, cost_nil, limits_are, literal, number] at *
     omega
   · simp only [frame, limits_are, literal] at *
     omega
-  · simp only [pieces, deflater, cost_append, cost_cons, cost_nil, literal]
+  · simp only [pieces, deflater, cost_append, cost_cons, cost_nil, limits_are, literal, number]
     omega
 
 theorem cost_has {b : Blocks Nat} : ∀ {blocks : List (Blocks Nat)}, b ∈ blocks → b.number * b.size ≤ cost blocks
@@ -784,14 +784,16 @@ theorem write_jpeg (width : aSide outW) (height : aSide outH) (area : outW * out
   unfold writeJpeg
   generalize larger (frame outW outH + 64) (planes outW outH) = left at *
   generalize rowOfBlocks outW = row at *
-  have room : bytes ≤ (bytes / 65000 + 8) * 65556 := by omega
+  have room : bytes ≤ (bytes / 65000 + 8) * mostPiece := by
+    simp only [limits_are]
+    omega
   refine write_behind (large := 397696) (sum := 40600000) all ?_ ?_ (by omega) ?_
-  · simp only [largest_cons, largest_append, largest_nil, literal, and_true]
+  · simp only [largest_cons, largest_append, largest_nil, limits_are, literal, number, and_true]
     omega
-  · simp only [cost_cons, cost_nil, literal]
+  · simp only [cost_cons, cost_nil, limits_are, literal, number]
     omega
-  · refine Nat.le_trans (Nat.le_trans room (cost_has (b := ⟨bytes / 65000 + 8, 65556⟩) ?_)) (Nat.le_add_right _ _)
-    simp only [List.mem_cons, true_or, or_true]
+  · refine Nat.le_trans (Nat.le_trans room (cost_has (b := ⟨bytes / 65000 + 8, mostPiece⟩) ?_)) (Nat.le_add_right _ _)
+    simp only [number, List.mem_cons, true_or, or_true]
 
 theorem write_pixels (result : outW * outH ≤ mostResult) : Writes outW outH 0 (writePixels outW outH) := by
   refine write_good (large := 100) (sum := 140) (by decide) (by decide) ?_ (Nat.zero_le _)

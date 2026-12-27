@@ -20,6 +20,7 @@ enum {
 	LEAST_FRAME = 14,
 	MOST_MOVIE = 12582912,
 	PLAIN_HEAD = 33,
+	MOST_PIECE = 65557,
 };
 
 static inline int

@@ -194,8 +194,8 @@ a plan of all blocks that a conversion needs. This is proven:
 The first two are about models. Tests check that the code follows them: [one
 test](../test/memory.test.mjs) makes the same random calls to the real malloc and to
 the model, and converts large pictures with only as much memory as the plan
-says. [Another one](../native/test/memory.mjs) compares the requests of random
-conversions with their plans.
+says. [Another one](../native/test/memory.mjs) compares each request of random
+conversions with the plan for its stage: reading or writing.
 
 The file of an animation can have 12 MiB. It is proven when this is always enough, if
 each frame counts as a whole picture ([`Movies`](../native/proofs/Claims.lean)). The

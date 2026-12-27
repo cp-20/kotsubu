@@ -793,6 +793,7 @@ encode_webp(const Settings *config, Image *img, Output *out)
 		return status;
 	/* A few pictures take too many bits, or more memory than there is. The simple way always
 	 * fits: its file has four bytes for each pixel, and PLAIN_HEAD more, at most. */
+	writing_starts();
 	const int w = img->width, h = img->height;
 	Plain p;
 	(void) picture_size(w, h);
@@ -859,6 +860,7 @@ enum {
 };
 _Static_assert(FRAME_HEADER == FRAME_HEAD, "check least_file");
 _Static_assert(PLAIN_HEAD == VP8L_MORE, "check largest_frame");
+_Static_assert(sizeof(void *) != 4 || (MOST_PIECE == sizeof(Piece) + MOST_ADDED && MOST_ADDED >= USUAL_ROOM), "check the plans for writing");
 
 typedef struct {
 	int w, h, frame;
@@ -1815,7 +1817,7 @@ PROMISE(
 )
 {
 	size_t most = m->careful ? MOST_MOVIE : HEADER, room;
-	while (!output_space(&m->out, most, &room) && most > HEADER)
+	while (!output_room(&m->out, most, USUAL_ROOM, &room) && most > HEADER)
 	LOOP(writes(most, room, m->out, heap) keeps(most <= MOST_MOVIE) lessens(most))
 		most /= 2;
 }

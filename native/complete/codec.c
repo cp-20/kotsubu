@@ -8,6 +8,7 @@
 #include "../animation.h"
 #include "../areas.h"
 #include "../bytes.h"
+#include "../careful.h"
 #include "../codec.h"
 #include "../jpeg-reader.h"
 #include "../jpeg-writer.h"
@@ -176,6 +177,9 @@ PROMISE(
 )
 {
 	free_source(img);
+	/* encode_webp() can have to make a frame from planes first. */
+	if (img->target != WEBP_OUT)
+		writing_starts();
 	/* The readers make planes only for the formats that take them. */
 	if (!img->frame && (!img->planes || img->target == PNG_OUT || img->target == RGBA_OUT))
 		return 500;

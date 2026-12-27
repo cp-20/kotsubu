@@ -19,6 +19,10 @@ PROMISE(needs(1) writes(CARE_VARIABLES));
  * know them. */
 #ifdef RECORD_REQUESTS
 void optional_requests(int now);
+/* The careful attempt has read a still picture, and nothing is left but its frame or its planes, and a profile. The plan for
+ * reading ends here, and the one for writing starts. */
+void writing_starts(void);
 #else
 #define optional_requests(now) ((void) 0)
+#define writing_starts() ((void) 0)
 #endif

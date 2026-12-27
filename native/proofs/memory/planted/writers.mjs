@@ -69,4 +69,6 @@ export default [
     ["the numbers of codes aren't those of the lengths", "vp8l-writer.c", "make_lengths", "\t}\n\treturn bits;\n}\n\n#if defined(CBMC)", "\t}\n\tif (limit > 7)\n\t\tcounts[1] ^= 1;\n\treturn bits;\n}\n\n#if defined(CBMC)", value],
     ["the longest codes are one fewer than their number says", "vp8l-writer.c", "make_lengths", "const unsigned end = counts[length] < n - i ? i + counts[length] : n;", "const unsigned end = counts[length] < n - i ? i + counts[length] - (length == limit && counts[length]) : n;", value],
     ["a band more than a sample has room for", "png-writer.c", "try_sample", "i < bands; i++)\n\t\ttake_band", "i <= bands; i++)\n\t\ttake_band"],
+    ["a segment has more of a profile than the plan for memory has room for", "jpeg-writer.c", "write_profile", "i < parts - 1 ? MOST :", "i < parts - 1 ? MOST + 1 :", calls("begin_segment")],
+    ["the place for a whole animation isn't one that the plan knows", "webp.c", "place_output", "output_room(&m->out, most, USUAL_ROOM, &room)", "output_space(&m->out, most, &room)", calls("output_space")],
 ];

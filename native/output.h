@@ -25,13 +25,17 @@ typedef struct {
 	size_t at;
 } Place;
 
+/* A new piece usually has room for USUAL_ROOM bytes. The most that a writer adds at once is a segment of a JPEG file: two
+ * bytes for its marker, and up to 65,535 that begin with this number. The plans for memory have pieces of this size: MOST_PIECE. */
+enum { USUAL_ROOM = 1 << 16, MOST_ADDED = 2 + 65535 };
+
 /* All of these return NULL or 0 if memory runs out. An output starts with
  * zeros. What they return stays valid until output_clear(). */
 
 /* Append n bytes next to each other, for the caller to write. */
 uint8_t *output_add(Output *o, size_t n)
 PROMISE(
-	needs(object(o, sizeof(Output)))
+	needs(object(o, sizeof(Output)) && n <= MOST_ADDED)
 	writes(*o, heap)
 	gives(returned == NULL || object(returned, n))
 );
@@ -82,7 +86,7 @@ PROMISE(
  * then how much of it was used. */
 uint8_t *output_space(Output *o, size_t least, size_t *room)
 PROMISE(
-	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)))
+	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)) && least <= MOST_ADDED)
 	writes(*o, *room, heap)
 	gives(missing(returned) || (object(returned, *room) && *room >= least))
 );
@@ -92,9 +96,9 @@ PROMISE(
 	writes(*o)
 );
 
-/* ---- For temporary data ---- */
+/* ---- For other sizes ---- */
 
-/* The same as output_space(), but the usual room of a new piece is another one. */
+/* The same as output_space(), but it can be more, and the usual room of a new piece is another one. The plan has to know such a piece. */
 uint8_t *output_room(Output *o, size_t least, size_t usual, size_t *room)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)))

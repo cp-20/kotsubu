@@ -13,8 +13,8 @@ import { addNoise, large, plansFor, run, source } from "../../test/memory-cases.
 const [file, rounds = 300, first = 1, ...wanted] = process.argv.slice(2);
 const { default: create } = await import(pathToFileURL(file));
 const wasm = new WebAssembly.Module(readFileSync(file.replace(/mjs$/, "wasm")));
-// In their order: a block and its size, a block that is free again, or whether the
-// following blocks are optional
+// In their order: a block and its size, a block that is free again, whether the
+// following blocks are optional, or that a still picture is complete and will be written
 let events = [];
 const v = await create({
     instantiateWasm(imports, receive) {
@@ -25,6 +25,7 @@ const v = await create({
     onRequest: (block, size) => events.push({ block, size }),
     onFree: block => events.push({ block }),
     onOptional: now => events.push({ optional: !!now }),
+    onWriting: () => events.push({ writing: true }),
     print: line => console.log(line),
     printErr: line => console.log(line),
 });
@@ -36,14 +37,12 @@ function list(blocks) {
     return found.map(([size, n]) => n > 1 ? `${n} × ${size}` : size).join(", ") || "none";
 }
 
-// The first event that a stage has no room for, or the number of events, and the largest
-// share of the plan that was needed before. This counts like Moment.next in
+// The largest share of its plan that a stage needs. This counts like Moment.next in
 // proofs/Claims.lean: a block counts until it is free and all newer ones are free too.
-function check(from, { most, largest }) {
+function check(stage, events, { most, largest }) {
     const counted = [], used = new Map();
     let sum = 0, optional = 0, share = 0;
-    for (let i = from; i < events.length; i++) {
-        const { block, size, optional: now } = events[i];
+    for (const { block, size, optional: now } of events) {
         if (now !== undefined) {
             assert(now || !counted.slice(optional).some(b => !b.free), "An optional block is still in use.");
             optional = now ? counted.length : 0;
@@ -54,8 +53,8 @@ function check(from, { most, largest }) {
         } else {
             sum += size + 40;
             if (!optional) {
-                if (sum > most || size > largest)
-                    return [i, share, `${size} bytes when these count: ${list(counted)}. The plan has ${most}, and up to ${largest} for a block.`];
+                assert(sum <= most && size <= largest,
+                    `${stage}: ${size} bytes when these count: ${list(counted)}. The plan has ${most}, and up to ${largest} for a block.`);
                 share = Math.max(share, sum / most);
             }
             const b = { size };
@@ -63,34 +62,26 @@ function check(from, { most, largest }) {
             used.set(block, b);
         }
     }
-    return [events.length, share];
+    return share;
 }
 
-// The moments when no more blocks are in use than a stage can start with
-function starts({ leftNumber, leftBytes }) {
-    const used = new Map(), found = [];
-    let bytes = 0;
-    events.forEach(({ block, size }, i) => {
-        if (size !== undefined) used.set(block, size), bytes += size;
-        else if (used.has(block)) bytes -= used.get(block), used.delete(block);
-        if (used.size <= leftNumber && bytes <= leftBytes) found.push(i + 1);
-    });
-    assert.equal(used.size, 0, `${used.size} blocks with ${bytes} bytes are still in use.`);
-    return found;
+// The blocks that are in use after these events
+function left(events) {
+    const used = new Map();
+    for (const { block, size } of events) size === undefined ? used.delete(block) : used.set(block, size);
+    return [used.size, [...used.values()].reduce((sum, size) => sum + size, 0)];
 }
 
-// Reading ends and writing starts at one of these moments.
+// An animation has a single plan, also if each of its pictures is written for another module. A still picture has a plan for each stage,
+// and the code says when the second one starts: writing_starts() in careful.h. So no request can hide behind the larger plan of the other stage.
 function compare(stages) {
-    const [end, share, problem] = check(0, stages[0]);
-    const moments = starts(stages.at(-1));
-    if (stages.length === 1) return assert(!problem, problem), share;
-    let last = problem;
-    for (const moment of moments.filter(i => i <= end).reverse().slice(0, 200)) {
-        const [, other, wrong] = check(moment, stages[1]);
-        if (!wrong) return Math.max(share, other);
-        last = `${problem ?? "reading is fine"}, then ${wrong}`;
-    }
-    assert.fail(last);
+    const all = events.filter(({ writing }) => !writing), marks = events.flatMap(({ writing }, i) => writing ? [i] : []);
+    assert.deepEqual(left(all), [0, 0], "Some blocks are still in use.");
+    if (stages.length === 1) return check("reading and writing", all, stages[0]);
+    assert.equal(marks.length, 1, "It isn't clear where writing starts.");
+    const [reading, writing] = [events.slice(0, marks[0]), events.slice(marks[0] + 1)], [{ leftNumber, leftBytes }, found] = [stages[1], left(reading)];
+    assert(found[0] <= leftNumber && found[1] <= leftBytes, `Writing starts with ${found[1]} bytes in ${found[0]} blocks. The plan has ${leftBytes} in ${leftNumber}.`);
+    return Math.max(check("reading", reading, stages[0]), check("writing", writing, stages[1]));
 }
 
 /* ---- Conversions ---- */

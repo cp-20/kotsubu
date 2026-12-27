@@ -58,7 +58,7 @@ def header : String :=
   s!"\tMOST_WHOLE_PIXELS = {mostWholePixels},\n\tMOST_CANVAS = {mostCanvas},\n" ++
   s!"\tMOST_RESULT = {mostResult},\n\tMOST_LOSSLESS = {mostLossless},\n\tMOST_FRAMES = {mostFrames},\n\tMOST_FRAME_PIXELS = {mostFramePixels},\n\tMOST_FRAME_RESULTS = {mostFrameResults},\n" ++
   s!"\tFRAME_HEADER = {frameHeader},\n\tLEAST_FRAME = {leastFrame},\n" ++
-  s!"\tMOST_MOVIE = {mostMovie},\n\tPLAIN_HEAD = {plainHead},\n};\n" ++
+  s!"\tMOST_MOVIE = {mostMovie},\n\tPLAIN_HEAD = {plainHead},\n\tMOST_PIECE = {mostPiece},\n};\n" ++
   "\nstatic inline int\nlarger(int a, int b)\n{\n\treturn a > b ? a : b;\n}\n" ++
   function "acceptable" ["w", "h", "pixels"] (acceptable w h (name "pixels")) ++
   function "count_pixels" ["sum", "canvas", "part", "most"] (addFrame (name "sum") (name "canvas") (name "part") (name "most")) ++
