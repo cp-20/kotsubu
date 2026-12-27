@@ -113,6 +113,7 @@ codecs.c
     take_webp: 65536
 complete/codec.c
     add_animation: 65536
+    clear_colors: 8 pixels + 65536
     save_profile copy: 65536
     swap_rb: 8 pixels + 65536
 deflate-blocks.c

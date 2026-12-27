@@ -4226,8 +4226,10 @@ proof("CANVAS", [[0, 0, 9, 1], [1, 0, 6, 2], [2, 1, 3, 2], [0, 1, 4, 1], [0, 0, 
     };
     for (const m of execute(prepare)) {
         const places = pairs(range(y, y + rows), range(x, x + columns)).map(([k, i]) => k * w + i);
-        yield* m.read(OUT, w * h, 32).map((result, i) => [result, places.includes(i) ? m.now[i] : m.old[i]]);
-        yield* surrounding(m.read(LAST, 4, 32), places.map(i => [i % w, Math.floor(i / w), m.now[i].ne(m.old[i])]));
+        // Transparent pixels lose their colors.
+        const now = m.now.map(x => If(UGT(x, 0xffffff), x, 0));
+        yield* m.read(OUT, w * h, 32).map((result, i) => [result, places.includes(i) ? now[i] : m.old[i]]);
+        yield* surrounding(m.read(LAST, 4, 32), places.map(i => [i % w, Math.floor(i / w), now[i].ne(m.old[i])]));
     }
 });
 

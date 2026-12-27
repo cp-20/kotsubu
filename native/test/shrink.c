@@ -222,7 +222,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * MARK_WORDS(w) * h), *const want = malloc(2 * MARK_WORDS(w) * h);
 	uint16_t *const changes = malloc(2 * MARK_WORDS(w) * h);
 	/* What the screen of an animation shows if it leaves small changes out */
-	uint32_t *const kept = calloc(pixels, 4);
+	uint32_t *const kept = calloc(pixels, 4), *const hidden = malloc(4 * pixels);
 	const int noise = some(3) ? 0 : 1 + some(12), step = 4 + some(some(2) ? 30 : 281);
 	memset(all, 0xff, 2 * MARK_WORDS(w) * h);
 	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
@@ -264,7 +264,10 @@ check(int w, int h, int out_w, int out_h, int grid)
 		compare(name, canvas, src, w, h, out_w, out_h, grid);
 
 		memcpy(copied, copy, 4 * pixels);
-		const Rect other = copy_update((const uint8_t *) src, w, r, (uint8_t *) copy);
+		/* Colors that nobody sees don't matter. */
+		for (size_t i = 0; i < pixels; i++)
+			hidden[i] = src[i] ? src[i] : (uint32_t) some(some(4) ? 1 : 1 << 24);
+		const Rect other = copy_update((const uint8_t *) hidden, w, r, (uint8_t *) copy);
 		if (memcmp(copy, src, 4 * pixels) || !same_rect(other, difference(copy, copied, w, h)))
 			fail("%s: wrong copy", name);
 		memset(noted, 0xff, 2 * MARK_WORDS(w) * h);
@@ -291,6 +294,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 	free(want);
 	free(changes);
 	free(kept);
+	free(hidden);
 	free(canvas);
 	free(before);
 	free(whole);

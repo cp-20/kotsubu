@@ -502,7 +502,7 @@ export const exact = [
     ["frames", 1200, 1000, { width: 1000, quality: 100 }, 24.3, 16.3],
     ["frames", 1200, 1000, { width: 700, format: "png" }, 20.2, 8.2],
     ["storm", 800, 800, { width: 600 }, 30.1, 27],
-    ["storm", 800, 800, { quality: 100 }, 39.7, 34.9],
+    ["storm", 800, 800, { quality: 100 }, 39.7, 32.2],
     ["storm", 800, 800, { format: "png" }, 28, 21.2],
     ["pngMovie", 1200, 1000, { width: 1000 }, 30.5, 23.6],
     ["pngMovie", 1200, 1000, { format: "png" }, 31.9, 19.9],

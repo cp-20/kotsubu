@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { convert } from "../../../dist/lite-node.mjs";
 import { bySharp, fromPlanes, levels, oursMoving } from "./programs.mjs";
-import { chance, gifFile, many, pngFile, webpFrames } from "./sources.mjs";
+import { chance, gifFile, many, pngFile, webpFile, webpFrames } from "./sources.mjs";
 
 // Changing only the RGB of transparent pixels must not turn a drawing into a photo.
 // The thin blue and yellow stripes would share their colors in a lossy picture.
@@ -86,6 +86,48 @@ for (const colors of [0, 1, 63, 64]) for (const hidden of [false, true]) {
     assert(exact.every(f => !f.lossy));
     some.forEach((f, k) => assert(f.file.length <= exact[k].file.length, `${colors} colors, frame ${k}: ${f.file.length} bytes, but ${exact[k].file.length} without losses`));
 }
+
+// An animation has the same file whatever is under its transparent pixels, also if that changes from frame to frame: for APNG and
+// WebP sources, frames that replace the last one or are drawn above it, results of the same size and smaller or turned ones.
+async function sameMovie(name, w, h, count, colorAt, { width = w, orientation = 1, qualities = [50, 80, 90, 99] } = {}) {
+    for (const blend of [0, 1]) {
+        const all = many(4, hidden => many(count, k => {
+            const pixels = Buffer.alloc(4 * w * h), { noise } = chance(hidden === 1 ? 17 : 17 + k);
+            for (let i = 0; i < w * h; i++) {
+                const color = colorAt(i % w, Math.floor(i / w), k);
+                if (color) pixels.set(color, 4 * i);
+                // The first hidden colors stay the same, the others are different ones in each frame or only in the last one.
+                else if (hidden && (hidden < 3 || k === count - 1)) pixels.set(noise(3), 4 * i);
+            }
+            return { w, h, x: 0, y: 0, pixels, delay: 1, unit: 10, gone: 0, blend };
+        }));
+        const asWebp = async frames => webpFile({ w, h, plays: 1, frames: await Promise.all(frames.map(async f => ({ ...f, file: Buffer.from((await convert(pngFile({ w, h, frames: [f] }), { quality: 100 })).data) }))) });
+        const kinds = { APNG: all.map(frames => pngFile({ w, h, frames, plays: 1, orientation })), ...orientation === 1 && { WebP: await Promise.all(all.map(asWebp)) } };
+        for (const [kind, files] of Object.entries(kinds)) {
+            assert.equal(new Set(files.map(file => file.toString("latin1"))).size, 4, `${name}: the ${kind} sources should have different hidden colors`);
+            for (const quality of qualities) {
+                const [clean, ...others] = await Promise.all(files.map(async file => (await convert(file, { quality, width })).data));
+                for (const data of others) assert.deepEqual(data, clean, `${name}, ${kind}, blend ${blend}, ${width} px, Q${quality}: colors of transparent pixels change the animation`);
+            }
+        }
+    }
+}
+// A drawing with some translucent edges moves by a column.
+const moving = (w, h, colors) => (x, y, k) => {
+    const left = x - k - (w >> 2), top = y - (h >> 2), c = (left + 5 * top) % colors;
+    return left >= 0 && left < w >> 1 && top >= 0 && top < h >> 1 && [37 * c & 255, c & 1 ? 33 + 40 * (c >> 8) : 227 - c & 255, 101 * c & 255, left && top ? 255 : 128];
+};
+for (const [w, h] of [[31, 25], [96, 64]]) for (const colors of [2, 80, 1000]) {
+    await sameMovie(`${colors} colors`, w, h, 3, moving(w, h, colors));
+    await sameMovie(`${colors} colors, smaller`, w, h, 3, moving(w, h, colors), { width: w >> 1 });
+    await sameMovie(`${colors} colors, turned`, w, h, 3, moving(w, h, colors), { width: h, orientation: 6, qualities: [80, 90] });
+}
+// Every other column is transparent, and nothing changes. A lossy second frame would change all of the thin stripes.
+await sameMovie("stripes", 16, 16, 2, (x, y) => x & 1 && (y & 1 ? [245, 227, 27, 255] : [4, 33, 246, 255]));
+await sameMovie("many colors in stripes", 16, 16, 2, (x, y) => {
+    const c = (x + 5 * y) % 64;
+    return x & 1 && (c & 1 ? [3 + c, 33, 246, 255] : [245, 227 - c, 27, 255]);
+});
 
 // With more than 32 colors, runs of equal pixels can decide how to
 // shrink a drawing. A different filter can then change the palette.

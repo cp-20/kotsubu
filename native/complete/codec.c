@@ -352,15 +352,29 @@ PROMISE(
 	return s->movie ? 0 : 413;
 }
 
+/* Remove the colors of transparent pixels, which nobody sees, in the rows of this part. */
+static void
+clear_colors(uint32_t *canvas, int w, int h, Rect part)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && PRODUCT(h, w) <= 1 << 26 && object(canvas, 4 * PRODUCT(h, w)) && IN_CANVAS(part, w, h))
+	writes(whole(canvas))
+)
+{
+	const uint32_t start = lines_start(part.y, part.h, h, w), end = start + product(part.h, w);
+	for (uint32_t i = start; i < end; i++)
+	LOOP(writes(i, whole(canvas)) keeps(i >= start && i <= end) lessens(end - i))
+		canvas[i] = canvas[i] >> 24 ? canvas[i] : 0;
+}
+
 /* Add the next canvas. Only pixels in this part can have changed. lossy is the place
  * of a frame that had losses, or empty. */
 static int
-sequence_add(Sequence *s, const uint8_t *bgra, int duration, Rect part, Rect lossy)
+sequence_add(Sequence *s, uint8_t *bgra, int duration, Rect part, Rect lossy)
 PROMISE(
 	needs(object(s, sizeof(Sequence)))
 	SEQUENCE(needs, s, 1)
 	needs(object(bgra, 4 * PRODUCT(s->w, s->h)) && IN_CANVAS(part, s->w, s->h) && IN_CANVAS(lossy, s->w, s->h))
-	writes(SEQUENCE_CHANGES(s))
+	writes(whole(bgra), SEQUENCE_CHANGES(s))
 	gives(SEQUENCE_STATE(s))
 )
 {
@@ -374,6 +388,11 @@ PROMISE(
 	if (s->index == 1)
 		part = (Rect) { 0, 0, s->w, s->h };
 	inside(part.y, part.h, s->h, s->w);
+	/* The others remove these colors anyway. */
+	if (img->filter && !img->resized) {
+		exchanged(s->w, s->h);
+		clear_colors((uint32_t *) bgra, s->w, s->h, part);
+	}
 	const Rect changed = img->filter ? resize_update(img->filter, bgra, part, img->frame)
 		: copy_update(bgra, img->width, part, img->frame);
 	/* Nothing is left of its squares if the pixels get resized or turned. */
@@ -474,7 +493,7 @@ PROMISE(
 		const Rect old = a->gone ? a->last : (Rect) { 0 };
 		status = animation_next(a, &duration);
 		if (!status)
-			status = sequence_add(s, (const uint8_t *) a->canvas, duration, rect_join(old, a->last), a->webp.lossy ? a->last : (Rect) { 0 });
+			status = sequence_add(s, (uint8_t *) a->canvas, duration, rect_join(old, a->last), a->webp.lossy ? a->last : (Rect) { 0 });
 	}
 	return status;
 }

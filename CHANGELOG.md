@@ -63,6 +63,8 @@
   Animated WebP files need 15 % fewer, PNG files 5 %, and emoji 3 %. At quality 90,
   GIF recordings are 20 % smaller. They take 8 % longer in the median of 44, and
   5 % longer in the sum.
+- Colors that nobody sees, below transparent pixels, no longer change what an
+  animation becomes. Before, they could make its file larger, or make it flicker.
 - In lossy animations, the rectangle of a frame now gets larger where its edges
   would cut colors, but only as far as needed. Before, such a frame stored the
   whole picture.

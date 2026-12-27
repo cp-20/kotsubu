@@ -73,7 +73,7 @@ PROMISE(
 	writes(whole(canvas), whole(s->marks); IF_ANY(s->sums))
 	gives(IN_CANVAS(returned, s->out_w, s->out_h))
 );
-/* The same without marks for a source of the same size, with any alpha. */
+/* The same without marks for a source of the same size, with any alpha. Transparent pixels become zero. */
 Rect copy_update(const uint8_t *src, int w, Rect changed, uint8_t *canvas)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && IN_CANVAS(changed, w, MOST_SAMPLES) && PRODUCT(changed.y + changed.h, w) <= 1 << 26)

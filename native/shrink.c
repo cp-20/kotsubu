@@ -31,6 +31,13 @@ no_changes(void)
 	return (Changes) { wasm_i32x4_splat(-1), wasm_i32x4_splat(0), -1, 0 };
 }
 
+/* Zero for transparent pixels */
+INLINE vec
+seen_color(vec pixels)
+{
+	return wasm_v128_and(pixels, wasm_u32x4_gt(pixels, SPLAT32(0xffffff)));
+}
+
 /* Store four pixels. same becomes zero in lanes which changed. */
 INLINE vec
 put(uint32_t *dst, vec pixels, vec x, vec same, Changes *c)
@@ -86,6 +93,7 @@ PROMISE(
 
 /* ---- Same size ---- */
 
+/* Nobody sees the colors of transparent pixels, but they would count as changes, and take room in the result. */
 static void
 copy_canvas_row(const uint32_t *src, uint32_t *dst, int x, int end, int y, Changes *c)
 PROMISE(WRITES_ROW(dst, x, end, y, c) needs(object(src, 4 * end)))
@@ -95,14 +103,14 @@ PROMISE(WRITES_ROW(dst, x, end, y, c) needs(object(src, 4 * end)))
 	for (; x + 4 <= end; x += 4)
 	COUNTS(x, end, at, same, c->first, c->last, whole(dst))
 	{
-		same = put(dst + x, wasm_v128_load(src + x), at, same, c);
+		same = put(dst + x, seen_color(wasm_v128_load(src + x)), at, same, c);
 		at = wasm_i32x4_add(at, four);
 	}
 	if (x < end) {
 		uint32_t new[4] = { 0 }, old[4] = { 0 };
 		memcpy(new, src + x, 4 * (end - x));
 		memcpy(old, dst + x, 4 * (end - x));
-		same = put(old, wasm_v128_load(new), at, same, c);
+		same = put(old, seen_color(wasm_v128_load(new)), at, same, c);
 		memcpy(dst + x, old, 4 * (end - x));
 	}
 	end_row(c, same, y);
@@ -152,13 +160,6 @@ PROMISE(MARKS_ROW(row, x, end, marks) needs(x < end && end - x < 4))
 	memcpy(old, row + x, 4 * (end - x));
 	put_marked(old, wasm_v128_load(new), marks, x);
 	memcpy(row + x, old, 4 * (end - x));
-}
-
-/* Zero for transparent pixels */
-INLINE vec
-seen_color(vec pixels)
-{
-	return wasm_v128_and(pixels, wasm_u32x4_gt(pixels, SPLAT32(0xffffff)));
 }
 
 /* The brightness or a color in the range of video, for four differences of pixels. These have 16 bits,
