@@ -132,10 +132,11 @@ function looksLikeMarker(file) {
 
 // Can ffmpeg read such a file? It keeps the products of levels and steps in 16 bits, and uses these for the next square. If a
 // component has the identifier 255, it takes this byte in the header of a scan for a marker. While it looks for the size, it
-// takes FF and one of the bytes C0 to C3 and F7 for the header of the picture, also inside of other segments.
+// takes FF and one of the bytes C0 to C3 and F7 for the header of the picture, also inside of other segments. It refuses a
+// file with more than four squares of 8 × 8 pixels for each byte, which a picture with nothing on it can have.
 function forFfmpeg(file, photo) {
     const text = file.toString("latin1");
-    return !looksLikeMarker(file) && photo.bits === 8 && photo.components.every(({ levels, steps }) => levels.every(square => square.every((level, i) => Math.abs(level * steps[i]) < 2 ** 15)))
+    return Math.ceil(photo.w / 8) * Math.ceil(photo.h / 8) <= 4 * file.length && !looksLikeMarker(file) && photo.bits === 8 && photo.components.every(({ levels, steps }) => levels.every(square => square.every((level, i) => Math.abs(level * steps[i]) < 2 ** 15)))
         && !/\xff\xda\0.(?:[\1-\4]|[\2-\4]..|[\3\4].{4}|\4.{6})\xff/s.test(text) && text.match(/\xff[\xc0-\xc3\xf7]/g).length === 1;
 }
 
@@ -480,6 +481,8 @@ async function testEncoders(count) {
         movies.forEach((movie, i) => check(photoOf(movie)?.[scansOf(jobs[i])], `our result is ${scansOf(jobs[i])}`, files[i]));
         lines.push(await checkValid(`own results from ${kind}`, files, { movies }));
     }
+    const white = await sharp({ create: { width: 1200, height: 800, channels: 3, background: "white" } }).png().toBuffer();
+    lines.push(await checkValid("large white pictures", await each(["jpeg", "baseline-jpeg"], async format => Buffer.from((await convert(white, { format, quality: 80 })).data))));
     return lines.join("\n");
 }
 
