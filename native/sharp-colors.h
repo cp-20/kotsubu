@@ -173,17 +173,13 @@ tints_of_two(vec blue_red, vec green, const Shades *s)
 }
 
 /* The same as tints_of() for two groups of pixels that can be transparent, each in two lanes. Each pixel counts by its opacity in 32 steps.
- * If somebody sees through one of them, the color is the plain mean: in front of white, that's the right one, and in front of
- * black, the mean of light. Nobody knows what is behind the picture. `seen` gets ones for groups with a pixel that somebody
- * sees, and the others get zero. */
+ * `seen` gets ones for groups with a pixel that somebody sees, and the others get zero. */
 INLINE Tints
 seen_tints_of(vec a, vec b, vec *seen, const Shades *s)
 {
 	const vec low = SPLAT32(0xff), some = SPLAT32(7), zero = wasm_i32x4_splat(0), a_alpha = wasm_u32x4_shr(a, 24), b_alpha = wasm_u32x4_shr(b, 24);
 	const vec a_share = wasm_u32x4_shr(wasm_i32x4_add(a_alpha, some), 3), b_share = wasm_u32x4_shr(wasm_i32x4_add(b_alpha, some), 3);
 	const vec shares = wasm_i32x4_add(a_share, b_share), all = wasm_i32x4_add(shares, wasm_i32x4_shuffle(shares, shares, 1, 0, 3, 2));
-	const vec middle = wasm_v128_or(wasm_v128_andnot(wasm_i32x4_ne(a_alpha, zero), wasm_i32x4_eq(a_alpha, low)), wasm_v128_andnot(wasm_i32x4_ne(b_alpha, zero), wasm_i32x4_eq(b_alpha, low)));
-	const vec translucent = wasm_v128_or(middle, wasm_i32x4_shuffle(middle, middle, 1, 0, 3, 2));
 	vec light[3], plain[3];
 	for (int i = 0; i < 3; i++) {
 		const vec x = wasm_v128_and(wasm_u32x4_shr(a, 8 * i), low), y = wasm_v128_and(wasm_u32x4_shr(b, 8 * i), low);
@@ -193,8 +189,7 @@ seen_tints_of(vec a, vec b, vec *seen, const Shades *s)
 	}
 	*seen = wasm_i32x4_ne(all, zero);
 	const Tints mean = tints_of_two(wasm_i16x8_narrow_i32x4(plain[0], plain[2]), wasm_i16x8_narrow_i32x4(plain[1], plain[1]), s);
-	const Tints best = stronger_of(mean, tints_of_two(roots_of(light[0], light[2]), roots_of(light[1], light[1]), s));
-	return (Tints) { wasm_v128_bitselect(mean.first, best.first, translucent), wasm_v128_bitselect(mean.second, best.second, translucent) };
+	return stronger_of(mean, tints_of_two(roots_of(light[0], light[2]), roots_of(light[1], light[1]), s));
 }
 
 /* A row of eight groups of one color, less 128, with the ones to the left and to the right of each */

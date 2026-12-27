@@ -168,14 +168,13 @@ tint_of(const double four[3], int second)
 	return floor(sum / (1 << 17));
 }
 
-/* Four times the mean of a channel in a group, or in its light, but not if somebody sees through a pixel. Each one counts by its opacity. Returns 0 if nobody sees the group. */
+/* Four times the mean of a channel in a group, or in its light. Each one counts by its opacity. Returns 0 if nobody sees the group. */
 static int
 add_group(const Source *p, int x, int y, double plain[3], double light[3])
 {
-	int sums[3] = { 0 }, squares[3] = { 0 }, all = 0, translucent = 0;
+	int sums[3] = { 0 }, squares[3] = { 0 }, all = 0;
 	for (int k = 0; k < 4; k++) {
 		const int alpha = alpha_at(p, x + k % 2, y + k / 2), share = share_of(alpha);
-		translucent |= alpha > 0 && alpha < 255;
 		all += share;
 		for (int c = 0; c < 3; c++) {
 			const int value = channel_at(p, x + k % 2, y + k / 2, c);
@@ -185,7 +184,7 @@ add_group(const Source *p, int x, int y, double plain[3], double light[3])
 	}
 	for (int c = 0; c < 3 && all; c++) {
 		plain[c] = 4. * sums[c] / all;
-		light[c] = floor(translucent ? plain[c] + 0.5 : 2 * sqrt((int) ((float) (4 * squares[c]) / all)) + 0.5);
+		light[c] = floor(2 * sqrt((int) ((float) (4 * squares[c]) / all)) + 0.5);
 	}
 	return all;
 }
