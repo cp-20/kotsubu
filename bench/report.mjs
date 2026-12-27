@@ -119,9 +119,9 @@ export function prepare(run, cloud, stages, quality) {
 }
 
 /** What the READMEs say about the results. report.test.mjs looks for these sentences. */
-export function sentences({ groups, engines, lite, cloud, quality }) {
+export function sentences({ groups, engines, cloud, quality }) {
     const [photos, screens, drawings] = ["photos", "screens", "drawings"].map(id => groups.find(g => g.id === id));
-    const ms = n => n.toFixed(n < 9.95 ? 1 : 0), here = n => ms(n / (cloud?.factor ?? 1)), share = g => Math.round(100 * g.fast.kotsubu) + "%", mib = bytes => (bytes / 1024 ** 2).toFixed(2), other = engines.other.name;
+    const ms = n => n.toFixed(n < 9.95 ? 1 : 0), here = n => ms(n / (cloud?.factor ?? 1)), share = g => Math.round(100 * g.fast.kotsubu) + "%", other = engines.other.name;
     // The smallest and the largest median of all groups and both metrics. "Smaller" is only right if all of them are.
     const ends = f => { const all = quality.groups.flatMap(g => g[f]).filter(Boolean).map(q => 100 * q[1]); return [Math.max(...all), Math.min(...all)]; };
     const less = (f, to) => [...new Set(ends(f).map(v => Math.round(-v)))].join(to) + "%", change = f => ends(f).reverse().map(v => signed(v) + "%");
@@ -130,7 +130,6 @@ export function sentences({ groups, engines, lite, cloud, quality }) {
             `A photo of about 0.8 megapixels takes ${here(photos.ms.kotsubu)} ms of CPU in local workerd, and ${here(photos.ms.other)} ms with ${other}.`,
             ...cloud ? [`Cloudflare takes about ${cloud.factor} times as long, so ${ms(photos.ms.kotsubu)} ms for this photo.`] : [],
             `${share(photos)} of these photos, ${share(screens)} of the screenshots and ${share(drawings)} of the drawings stay within 10 ms`,
-            `about **${mib(lite)} MiB** with \`kotsubu/lite\` and **${mib(engines.kotsubu.bundle)} MiB** with \`kotsubu\``,
             ...quality ? [quality.fewer ? `At the same quality, WebP files are typically ${less("webp", " to ")} smaller than those of ${other}, JPEG files ${less("jpeg", " to ")}, and PNG files ${less("png", " to ")}.`
                 : `At the same quality, the typical size compared with ${other} is ${change("webp").join(" to ")} for WebP, ${change("jpeg").join(" to ")} for JPEG, and ${change("png").join(" to ")} for PNG.`] : [],
         ],
@@ -138,7 +137,6 @@ export function sentences({ groups, engines, lite, cloud, quality }) {
             `約80万画素の写真のCPU時間は、ローカルのworkerdで${here(photos.ms.kotsubu)}ms、${other}では${here(photos.ms.other)}msです。`,
             ...cloud ? [`Cloudflareでは約${cloud.factor}倍かかるので、この写真は${ms(photos.ms.kotsubu)}msになります。`] : [],
             `10ms以内に収まるのは、この写真の${share(photos)}、スクリーンショットの${share(screens)}、SVGの図形の${share(drawings)}です。`,
-            `\`kotsubu/lite\` が約${mib(lite)}MiB、\`kotsubu\` が約${mib(engines.kotsubu.bundle)}MiB`,
             ...quality ? [quality.fewer ? `同じ画質で比べると、${other}よりWebPは${less("webp", "〜")}、JPEGは${less("jpeg", "〜")}、PNGは${less("png", "〜")}小さくなります (画像の種類ごとの中央値)。`
                 : `同じ画質で比べたときの${other}とのサイズの差は、WebPが${change("webp").join("〜")}、JPEGが${change("jpeg").join("〜")}、PNGが${change("png").join("〜")}です (画像の種類ごとの中央値)。`] : [],
         ],

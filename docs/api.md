@@ -32,22 +32,22 @@ There is no URL fetch or base64 decoding. Convert a `Blob` with `blob.stream()`.
 Views respect their byte offsets. Keep the input unchanged until the promise
 settles. Shared memory is unsupported.
 
-The input limit is `MAX_INPUT_BYTES` (8,388,608 bytes). An empty image is an
-error. Streams are consumed once. A stream that exceeds the limit or emits
-an invalid chunk is cancelled and its reader is released. Errors from the
-transport propagate to the caller.
+The input limit is `MAX_INPUT_BYTES` (8,388,608 bytes), and 1,048,576 bytes for
+SVG files. An empty image is an error. Streams are consumed once. A stream that
+exceeds the limit or emits an invalid chunk is cancelled and its reader is
+released. Errors from the transport propagate to the caller.
 
 In a Worker, pass `request.body`, or the body of a response or an R2 object, as
-it is. Kotsubu reads such streams in large pieces. This takes about as much CPU
-time as `await request.arrayBuffer()` for small files, and 3 to 8% less for the
-conversion of files with 2 MB and more. It also stops at the limit, without
-the rest of a file that is too large. A stream that went through a
-`TransformStream` can have small pieces, which take longer.
+it is. Kotsubu reads such streams in large pieces. In our measurements, this took
+about as much CPU time as `await request.arrayBuffer()`, or a little less for
+large files. It also stops when a file is too large, without waiting for the rest.
+A stream that went through a `TransformStream` can have small pieces, which take
+longer.
 
 ### Options
 
 All options are optional. Unknown keys and invalid numbers cause
-`INVALID_OPTIONS`. Options are flat objects.
+`INVALID_OPTIONS`.
 
 | Field | Accepted values | Default |
 | --- | --- | --- |
@@ -56,11 +56,12 @@ All options are optional. Unknown keys and invalid numbers cause
 | `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"` | `"webp"` |
 | `quality` | Integer from 1 to 100. Applies to WebP, JPEG and AVIF. | `90` |
 
-Kotsubu fits inside the box, keeps the aspect ratio and rounds the shorter
-dimension down to a whole pixel, with a minimum of one pixel. Either bound
-can be omitted. Raster images never grow in dimensions. An SVG with only a
+The result fits inside the box and keeps the aspect ratio. One side fills the box,
+and the other one is rounded down to a whole pixel, with a minimum of one pixel.
+Either bound can be omitted. Raster images never grow. An SVG with only a
 `viewBox` and no explicit size can render above its intrinsic size. There
-is no crop option.
+is no crop option. The bounds don't apply if `optimize` returns the original or a
+vector.
 
 - `metadata` accepts only `width` and `height`.
 - `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
@@ -70,8 +71,8 @@ is no crop option.
 
 ## convert(input, options?)
 
-Returns a `Promise<EncodedImage>`. Success always means a new encoding in the
-requested format. This can increase file size.
+Returns a `Promise<EncodedImage>` with a new file in the requested format. It can be
+larger than the source.
 
 | Field | Meaning |
 | --- | --- |
@@ -88,8 +89,8 @@ subsequent calls.
 ## optimize(input, options?)
 
 Returns a `Promise<OptimizedImage>` with the smallest of the original, the
-specified encoding and, for SVG sources, a compact vector. It does not search all
-possible encoders or quality levels. The original wins ties.
+specified encoding and, for SVG sources, a compact vector. It makes one encoding,
+with your options, and doesn't search for better ones. The original wins ties.
 
 The result never has more bytes than the input, with one exception. The original
 of an SVG file only counts if it has nothing that Kotsubu would remove, such as
@@ -112,17 +113,16 @@ Narrow on `action` before reading dimensions.
 
 | Action | What happened |
 | --- | --- |
-| `"encoded"` | An encoding beat the original. Dimensions and frame count are available. |
-| `"original"` | Kotsubu copied the input, including any embedded metadata. |
-| `"svg"` | A compact SVG beat the original. The vector can keep its intrinsic dimensions. |
+| `"encoded"` | You get the new encoding. Dimensions and frame count are available. |
+| `"original"` | You get a copy of the input, including any embedded metadata. |
+| `"svg"` | You get a compact SVG. It can keep its intrinsic dimensions. |
 
-The original also comes back if it is [too large to
-convert](#resource-bounds), or if the requested format cannot hold its
-animation. A GIF encoder may stop early once the remaining frame headers
-alone make a smaller output impossible. So a returned original need not have
-been fully decoded. Other unsupported files raise errors, and so do damaged ones
-that cannot be read. But such a file also comes back if Kotsubu first sees that it
-is too large, or that it looks like an animation.
+The original also comes back if it has [too many pixels](#resource-bounds) to
+convert, or if the requested format cannot hold its animation. An input above the
+limit for bytes is still an error. So are most unsupported files, and damaged ones
+that cannot be read. But a returned original can be damaged or unsupported, too:
+Kotsubu stops reading as soon as it knows that the file is too large, or that a
+WebP file made from a GIF animation can't get smaller.
 
 ## metadata(input, bounds?)
 
@@ -138,17 +138,18 @@ const info = await metadata(input, { width: 96 });
 console.log(info.originalWidth, info.width, info.frames);
 ```
 
-This reads the whole file, like a conversion to a tiny picture. So it also
-works if a raster result with these bounds would be too large. If you plan to
-convert, use the dimensions that `convert` already returns. Do not use
-`metadata` as an inexpensive check on unbounded uploads.
+This takes about as long as a conversion to a tiny picture, because it reads the
+whole file to check it and to count its frames. An SVG file is measured, and not
+drawn. So `metadata` also works if a raster result with these bounds would be too
+large. If you plan to convert, use the dimensions that `convert` already returns.
 
 ## warmUp()
 
 Returns a `Promise<void>` after converting a few pictures that it makes itself.
 V8 compiles each Wasm function when it runs for the first time, and optimizes
 it after a while. Without this call, the first requests of every new isolate
-pay for that. In a Worker, call it once in the global scope.
+pay for that. With it, they pay for less, because the common functions are already
+compiled. In a Worker, call it once in the global scope.
 
 ```ts
 import { convert, warmUp } from "kotsubu/lite";
@@ -160,7 +161,8 @@ The global scope runs before the first request. Its time counts towards the
 [startup limit](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time)
 of a Worker, not towards the CPU limit of a request. That limit is one
 second. The pictures cover JPEG, PNG, WebP, GIF and SVG input with WebP output,
-and JPEG and PNG output. TIFF, AVIF and HEIC still compile on their first use.
+and JPEG and PNG output. The code for other formats, such as TIFF, AVIF and HEIC,
+still compiles on its first use.
 
 
 ## Formats
@@ -178,52 +180,61 @@ and JPEG and PNG output. TIFF, AVIF and HEIC still compile on their first use.
 | AVIF | — | Yes | Still images and sequences within the decoder limits. |
 | HEIC | — | Yes | Primary HEVC image only. No HEIC encoder. |
 
-WebP is the default animation target. PNG uses APNG for a sequence. The full
-entry can also encode AVIF sequences. JPEG cannot hold an animation, so
-`convert` reports an error. Timing is kept in whole milliseconds. A frame
-lasts at most 4.6 hours, and at least one millisecond in AVIF. PNG stores
-delays above 65 seconds less precisely. WebP repeats an animation at most
-65,535 times. JPEG output is progressive unless you request
-`"baseline-jpeg"`. Both variants report `"jpeg"` and composite alpha on white.
+**Animations.** WebP is the default for them. PNG results are APNG files then, and
+the full entry can also write AVIF sequences. JPEG cannot hold an animation, so
+`convert` reports an error. The result has all frames. Their times are rounded to
+whole milliseconds, without adding up the errors. A frame lasts at most 4 hours and
+39 minutes, and at least one millisecond in AVIF. PNG rounds times above 65 seconds
+to 10 ms or more. WebP plays an animation at most 65,535 times, or forever.
 
-WebP at Q100 uses VP8L for every frame. Below that, a still picture also becomes
-VP8L if that takes about as few bytes, which is usual for drawings. If the
-encoder has made both files, it takes VP8L if that is at most 1.05 times as
-large as VP8. For a large picture it usually makes only one of them, and an
-estimate decides which one. So a few files are more than 10 % larger than the
-other kind would be. At Q90–99, some low-color animations use VP8L too.
-Everything else uses VP8 with the requested quality. A frame of an animation also
-becomes VP8L if it's smaller like that, and any picture if there is too little
-memory for VP8. PNG ignores `quality`. JPEG at Q100 remains lossy. Decoding,
-orientation, color handling, 8-bit normalization and resampling occur before
-encoding. A lossless encoder preserves its input pixels. It does not guarantee
-byte-for-byte reproduction of the source or hidden RGB beneath zero alpha.
+<!-- TODO(coordinator): small JPEG files with one scan. -->
 
-VP8, and JPEG below Q90, store one color for 2 × 2 pixels, next to the brightness of
-each one. Pixels in a WebP file count for it by their opacity. From Q90 on, a
-JPEG file has the color of each pixel. So it is about a fifth larger there than at
-Q89, and colored edges are cleaner.
+**JPEG.** `"baseline-jpeg"` always gives a baseline file, which the simplest decoders
+can read. With `"jpeg"`, files are progressive, which is usually smaller. Both report
+`"jpeg"`, and put transparent pictures on white. JPEG always has losses, also at Q100.
 
-The quality of a JPEG file has the meaning that libjpeg gave it, but the tables for
-its steps are our own. Small details that need many bits and are hardly seen can be
-missing below Q100. Next to white and black, a file can stand for samples a bit
-beyond these. Decoders show them as white and black, so that text has no shadows.
-With 420 public pictures at a width of 360 pixels, files of the same quality by
-SSIMULACRA2 have about the size of those from mozjpeg: 0.4 % less for photos and
-screenshots, 0.3 % more for drawings and 1.1 % more for large photos (medians).
-Both were measured from Q40 to Q94.
+**PNG** has no losses, and ignores `quality`.
 
-A WebP file can name a background color for its animation. Kotsubu passes it on, but
-this is no promise: animations start with a transparent canvas, as in browsers,
-which ignore this color.
+**WebP** has two ways to store a picture: without losses, and with losses, which is
+usually smaller for photos.
 
-RGB color profiles up to 256 KiB from JPEG, PNG, WebP and TIFF files stay
-attached to WebP, JPEG and PNG results, except in APNG. Kotsubu never applies
-a profile to the pixels. It ignores those of other formats.
+- At Q100, a file has exactly the pixels of the resized picture, in each frame.
+- For a still picture below Q100, Kotsubu prefers a lossless file if it takes about as
+  few bytes as a lossy one, which is usual for drawings. It often estimates the sizes
+  instead of making both files. So the other kind would sometimes be smaller. If you
+  need a lossless file, use Q100.
+- An animation below Q100 can have both kinds of frames. Small differences to the frame
+  before can be left out, also if a frame itself is stored without losses.
+- If there is too little memory for a lossy file, it can also become lossless.
 
-These kinds of files are not supported:
+"Without losses" is about the resized pixels with 8 bits for each channel. Resizing
+and a change of the format before that can still lose details. The color of a fully
+transparent pixel isn't kept.
 
-- JPEG with two components or without its height in the header.
+**Colors.** Lossy WebP, and JPEG below Q90, store the brightness of each pixel, but
+only one color for 2 × 2 pixels. From Q90 on, a JPEG file has the color of each pixel.
+So colored edges are cleaner, and the file is larger than at Q89.
+
+<!-- TODO(coordinator): these numbers come from an older version. -->
+
+**The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
+are different. So the same number doesn't give the same file as another program.
+Below Q100, small details can be missing. For 420 public pictures with a width of 360
+pixels, we compared our files with those of mozjpeg at the same SSIMULACRA2 score, from
+Q40 to Q94. In the median, ours were 0.4% smaller for photos and screenshots, 0.3%
+larger for drawings, and 1.1% larger for large photos.
+
+**Color profiles.** RGB profiles up to 256 KiB from JPEG, PNG, WebP and TIFF files stay
+attached to WebP, JPEG and PNG results, except in APNG. A profile with a broken header
+is left out. Kotsubu never applies a profile to the pixels. It ignores those of other
+formats.
+
+**Background.** Animations start with a transparent canvas. A WebP file can name a
+background color, but browsers ignore it, and Kotsubu doesn't draw it.
+
+These kinds of files are not supported, among others:
+
+- JPEG with two components, with more than four, or without its height in the header.
 - GIF without an image.
 - TIFF with signed numbers, with integers of 12, 14, 24 or 32 bits, with
   floating-point numbers of 16 or 64 bits, or with ZSTD, LZMA, LERC or JBIG
@@ -239,13 +250,15 @@ gradients, patterns, clips, masks, markers, filters, style sheets, and PNG, JPEG
 GIF and WebP files that are embedded as data URLs.
 
 - All text gets the same built-in font, Abel. If a visible text has a letter
-  that this font doesn't have, only the vector is available.
+  that this font doesn't have, `convert` fails with `UNSUPPORTED_FORMAT`, and
+  `optimize` can only return a vector.
 - Nothing is loaded from other files. Scripts, animations of the drawing,
   `foreignObject` and SVG files inside of SVG files are left out, also in an
   optimized SVG.
 - An animated GIF, PNG or WebP file that is embedded keeps all of its frames in an
   optimized SVG, so it can still move in a browser. Pixels show its first frame.
-  Without a `format`, `optimize()` may choose pixels, which don't move.
+  `optimize()` may choose pixels, which don't move, unless you ask for
+  `format: "svg"`.
 
 A kept or optimized SVG remains a document. **Never use Kotsubu as a sanitizer or
 insert returned markup into a page.** Prefer forced raster output for
@@ -253,13 +266,18 @@ untrusted uploads.
 
 ### Resource bounds
 
-A file can have 8 MiB, and each side of an image 8192 pixels. The number of
-pixels, or the size of the canvas of an animation, decides what converts. Every
-valid file does up to the first number. Up to the second one, it depends on how
-much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
-[See how we know](correctness.md#memory), and what the limit of 64 MiB is about.
+A file can have 8 MiB, and each side of an image 8192 pixels. The table is about the
+number of pixels in the source. For an animation, that is the size of its canvas.
 
-| Source | Always converts up to | Can convert up to |
+- Up to the first number, there is always enough memory. A valid file should convert if
+  it also keeps to the limits below the table, and to those of the
+  [result](#limits-for-results).
+- Up to the second number, it depends on how much memory the image needs.
+- Above that, you get `LIMIT_EXCEEDED`.
+
+[Read how we know](correctness.md#memory) that the memory is enough.
+
+| Source | Enough memory up to | Can convert up to |
 | --- | --- | --- |
 | JPEG | 52,428,800 | 52,428,800 |
 | JPEG with more than 128 scans | 2,097,152 | 52,428,800 |
@@ -273,28 +291,33 @@ much memory the image needs. Larger ones raise `LIMIT_EXCEEDED`.
 | AVIF and HEIC | 1,000,000 | 4,194,304 |
 | SVG | No guarantee | A result of 2,097,152 |
 
+For AVIF and HEIC, the first number comes from measurements and not from a proof. An APNG
+file with a single frame counts as a PNG file, unless it has another picture for
+programs that don't know APNG.
+
 - PNG and TIFF files with more than 12,000,000 pixels need sides up to 4096 and a
-  result with sides up to 1024. They cannot be rotated, and PNG files cannot be
-  interlaced.
-- The guarantee for TIFF is for up to 65,536 strips or tiles which don't share
-  their data. Files where they do are refused if the compressed sizes of all strips or tiles
-  add up to more than 1 MiB and four times the size of the file. Shared JPEG tables with more
-  than 4,096 bytes count for each strip or tile. Each one can have 2,097,152 pixels, sides up to 8192 and 16 bytes
-  per pixel. It isn't for JPEG data with separate strips or tiles for each
-  sample.
-- The guarantee for lossless WebP, also as a frame or as alpha, depends on how many groups of
-  prefix codes a picture has. Up to 320 different groups are always fine. With more, count the
-  different groups in each row of tiles. No row can have more than 320, and all rows of all such
-  pictures in the file together can have up to 4096, and one more for each 1024 pixels. For that,
-  each frame has as many pixels as the whole canvas, even if it is smaller or packs several pixels
-  into one, but all together no more than 67,108,864. A still picture is a single frame. TIFF
-  files with WebP data have the same limit for all of their strips or tiles together. The encoder
-  of libwebp stays far below that.
-- The guarantee for AVIF and HEIC is for sides up to 4096.
+  result with sides up to 1024. Their orientation has to be the normal one, without a
+  rotation or reflection, and PNG files cannot be interlaced.
+- The first number for TIFF is for files with up to 65,536 strips or tiles. Each one can
+  have 2,097,152 pixels, sides up to 8192 and 16 bytes per pixel. JPEG data with
+  separate strips or tiles for each sample isn't included. If strips or tiles share
+  their data, their compressed sizes are added up. More than 1 MiB plus four times the
+  size of the file is refused. Shared JPEG tables with more than 4,096 bytes count for
+  each strip or tile.
+- Lossless WebP files can have different tables for different parts of a picture,
+  called groups of prefix codes. Up to 320 different groups in a picture are always fine.
+  If a picture has more, count the different groups in each row of its tiles. No row can
+  have more than 320. All rows of all such pictures in the file together can have 4096, and
+  one more for each 1024 pixels. For that, multiply the size of the canvas with the number
+  of frames, but take at most 67,108,864 pixels. TIFF files with WebP data have the
+  same limit for all of their strips or tiles together.
+- The first number for AVIF and HEIC is for sides up to 4096.
 - SVG files can have 1 MiB. Each group with an effect and each filter needs as much
-  memory as the part of the picture that it covers. If there is not enough, only
-  the vector is available. The same is true for files that would take longer than
-  about five seconds to draw. Ordinary files need at most about 1 % of that.
+  memory as the part of the picture that it covers. Drawing also has a limit for the
+  work, which most files stay far below. A file that needs more fails with
+  `LIMIT_EXCEEDED`, but `optimize` can still return a vector.
+
+### Limits for results
 
 A result has limits too. Use `width` and `height` to stay below them.
 
@@ -302,26 +325,28 @@ A result has limits too. Use `width` and `height` to stay below them.
 | --- | --- |
 | WebP, JPEG, PNG | 6,000,000 |
 | WebP at Q100 | 2,400,000 |
-| AVIF | 1,200,000, with both sides rounded up to multiples of 64. An animation always converts up to 512 × 512. |
+| AVIF | 1,200,000, with both sides rounded up to multiples of 64. For an animation, there is always enough memory up to 512 × 512. |
 
-An animation can have 1000 frames. The first one counts with all pixels of the
-picture. Each later one counts with the rectangle that it changes, plus a
-sixteenth of the whole picture. All of them together can have 67,108,864 pixels
-before and 16,777,216 after resizing.
+An animation can have 1000 frames. All of them together can have 67,108,864 pixels
+before and 16,777,216 after resizing. They count like this:
 
-If the last frame is taken away again before the next one is shown, the
-rectangle is the smallest one around both. No frame counts more than the whole
-picture. For an AVIF source or result, every frame counts as a whole picture.
+- The first frame counts with all pixels of the picture.
+- Each later one counts with its rectangle, plus a sixteenth of the whole picture.
+  This is the rectangle that the file gives for the frame, even if fewer pixels
+  change.
+- If the frame before is taken away again, the rectangle is the smallest one around
+  both.
+- No frame counts more than the whole picture. For an AVIF source or result, each one
+  counts as a whole picture.
 
-The result of an animation can have 12 MiB. That is always enough for a WebP
-file with 3,000,000 pixels in all of its frames together, if each of them counts
-as a whole picture.
+The result of an animation can have 12 MiB. A larger one raises `LIMIT_EXCEEDED`.
+For WebP, 12 MiB are always enough if all frames together have at most 3,000,000
+pixels, where each frame counts as a whole picture.
 
-These limits protect individual processing paths. They are not a limit on
-RSS or a guarantee that several large conversions can run concurrently.
-A large image can also take more CPU time than a Worker has. An encoder can
-produce a file larger than the input limit. Check the size before feeding an
-output back to the library.
+These limits are for one conversion. They say nothing about the memory of the whole
+process, or about several large conversions at the same time. A large image can also
+take more CPU time than a Worker has. A result can be larger than the limit for
+inputs, so check its size before you convert it again.
 
 ## Errors
 
@@ -341,11 +366,12 @@ Network and stream failures can throw the original transport error.
 A decoder may reject a variant before it can diagnose a specific resource
 limit. Do not retry unknown input indefinitely.
 
-If a file is damaged, you get an error or a picture that can look wrong. Nothing
-of another picture is ever in it. Kotsubu does not look for damage that it can
-read past, such as a wrong checksum in a PNG file, because this would make all
-other files slower. If files can break on their way to you, compare a checksum
-of the whole file first.
+If a file is damaged, you get an error or a picture that can look wrong, and
+`optimize` can also return it as it is. [Tests](../test/leftovers.test.mjs) check that
+nothing of an earlier picture gets into the result. Kotsubu does not look for damage
+that it can read past, such as a wrong checksum in a PNG file, because this would
+take time for all other files, too. If files can break on their way to you, compare a
+checksum of the whole file first.
 
 ## Execution model
 
@@ -357,12 +383,13 @@ uses one thread. For a busy Node.js process, consider a bounded worker-thread
 pool and measure its total memory.
 
 Cloudflare can stop a request that exceeds its CPU limit in the middle of a
-conversion. The isolate then serves other requests. Their conversions get a
+conversion. If the isolate then serves other requests, their conversions get a
 new instance, so they do not depend on what the stopped one left in memory.
 
 A conversion that runs out of memory starts again in a new instance, in a way
-that needs less of it. This only happens to large images that are hard to
-compress. It takes longer, and WebP files become larger.
+that needs less of it. This takes longer, and WebP files can become larger. It
+mostly happens to large images that are hard to compress. If the memory isn't enough
+for that either, you get `LIMIT_EXCEEDED`.
 
 A conversion starts when all bytes of a stream are there, and the result is
 complete when you get it. While a stream is slow, other requests can use the

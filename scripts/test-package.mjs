@@ -55,6 +55,10 @@ try {
         assert.equal((await convert(read("input.png"), { format: "avif" })).format, "avif");
     `]);
 
+    // What both READMEs say about the size of a Worker, for each entry
+    const sizes = [["README.md", /about \*\*([\d.]+) MiB\*\* with `kotsubu\/lite` and\s+\*\*([\d.]+) MiB\*\* with `kotsubu`/], ["README.ja.md", /`kotsubu\/lite` が約([\d.]+)MiB、`kotsubu` が約([\d.]+)MiB/]]
+        .map(([file, text]) => [file, readFileSync(file, "utf8").match(text) ?? assert.fail(file + " doesn't give the sizes of a Worker")]);
+
     for (const lite of [true, false]) {
         const source = readFileSync("examples/worker/src/index.ts", "utf8");
         writeFileSync(join(cwd, "index.ts"), lite ? source : source.replace("kotsubu/lite", "kotsubu"));
@@ -62,6 +66,10 @@ try {
         assert.equal(build.parts.length, lite ? 2 : 4);
         assert(build.bytes < (lite ? 2 : 7) * 1024 ** 2, "Uncompressed Worker bundle grew too large");
         assert(build.gzip < (lite ? 1 : 3) * 1024 ** 2, "Compressed Worker bundle grew too large");
+        for (const [file, said] of sizes) {
+            const mib = build.bytes / 1024 ** 2;
+            assert(Math.abs(said[lite ? 1 : 2] - mib) < 0.1, `${file} says ${said[lite ? 1 : 2]} MiB for the ${lite ? "lite" : "full"} entry. It has ${mib.toFixed(2)}.`);
+        }
         assert(!readFileSync(build.modules[0].path, "utf8").includes("node:fs"));
         console.log((lite ? "lite" : "full") + ": " + build.bytes + " bytes, " + build.gzip + " gzip");
         const app = worker(build);

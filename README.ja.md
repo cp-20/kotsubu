@@ -23,17 +23,17 @@ await writeFile("thumbnail.webp", image.data);
 console.log(image.width, image.height, image.frames);
 ```
 
-この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はQ90のWebPです。`quality: 100` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
+この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はQ90のWebPです。Q100未満のWebPでは細部が失われることがあり、アニメーションでは小さな変化が省かれることもあります。`quality: 100` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
 
-`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**です。
+`kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**で、SVGだけは1MiBです。
 
 ## 目的に合う関数を選ぶ
 
 | 目的 | 関数 | 結果 |
 | --- | --- | --- |
 | 形式や寸法の上限を指定する | `convert(input, options)` | 元より大きくなっても指定形式に変換。変換できない場合はエラー |
-| 転送量を抑える | `optimize(input, options)` | 元の画像を含む候補から最小のものを選択。同じサイズなら原本を優先 |
-| 変換前後の寸法を調べる | `metadata(input, bounds)` | 寸法とフレーム数。形式によっては実際の変換と同程度の処理が必要 |
+| 転送量を抑える | `optimize(input, options)` | 原本、変換したもの、軽量化したSVG (SVGの場合) から最小のものを選択。同じサイズなら原本を優先 |
+| 変換前後の寸法を調べる | `metadata(input, bounds)` | 寸法とフレーム数。ごく小さい画像への変換と同じくらいの時間がかかる |
 
 ```js
 import { readFile } from "node:fs/promises";
@@ -55,7 +55,7 @@ Wranglerは `workerd` 向けのエントリーポイントを選び、コンパ�
 ```ts
 import { convert, warmUp } from "kotsubu/lite";
 
-// 最初のリクエストが来る前に、コーデックのコンパイルを済ませる
+// 小さい画像をいくつか変換して、よく使うコードを先にコンパイルしておく
 await warmUp();
 
 export default {
@@ -70,30 +70,37 @@ export default {
 };
 ```
 
-[Workerの実装例](examples/worker)にはエラー処理も含めています。`request.body` をそのまま渡すのが、大きなファイルでは最も速い方法です。`arrayBuffer()` で読む必要はありません。ファイル全体を受信してから、リクエストを処理するスレッドで変換します。大きな画像や長いアニメーションでは、[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。本番で扱う画像でも測定してください。
+[Workerの実装例](examples/worker)にはエラー処理も含めています。`request.body` はそのまま渡せます。`arrayBuffer()` で読む必要はありません。ファイル全体を受信してから、リクエストを処理するスレッドで変換します。大きな画像や長いアニメーションでは、[CPU時間の上限](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)の10msを超えることがあります。本番で扱う画像でも測定してください。
 
 ## 読み込む機能を選ぶ
 
-| インポート | 読み込み | 書き出し |
+| インポート | 読み込み | 書き出し (`convert` と `optimize`) |
 | --- | --- | --- |
-| `kotsubu/lite` | JPEG、PNG、APNG、GIF、WebP、TIFF、BMP、SVG | WebP、JPEG、PNG、軽量化したSVG |
+| `kotsubu/lite` | JPEG、PNG、APNG、GIF、WebP、TIFF、BMP、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる |
 | `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF |
 
 どちらもアニメーションのGIF、PNG、WebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 
-Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.10MiB、`kotsubu` が約3.33MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
+Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.3MiB、`kotsubu` が約3.5MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
 
-規格どおりのファイルは、[仕様に書いた大きさ](docs/api.md#resource-bounds)までなら必ず変換できます。たとえばJPEGの写真は約5,000万画素までです。メモリが足りること、どんなファイルを読んでもデータの範囲の外に触れないこと、SIMDの計算の多くが形式の定義と一致することは、計算機で検査した証明で確かめています。どの形式の何を証明し、何をテストで確かめたかは、[こちら](docs/correctness.md) (英語) にあります。
+## 珍しいファイルや壊れたファイル
+
+- 規格どおりのファイルは、[仕様に書いた大きさ](docs/api.md#resource-bounds)までなら変換できることを目指しています。たとえばJPEGの写真なら、約5,000万画素からサムネイルを作れます。変換できないものがあれば、[お知らせください](https://github.com/cp-20/kotsubu/issues)。
+- 壊れたファイルは、エラーになるか、正しくない絵になります。その場合も、KotsubuのCのコードがメモリの範囲の外を読み書きすることはありません。
+
+2つ目の点と、変換に必要なメモリ、ファイルを読む処理の多くの部分には、計算機で検査した証明があります。変換全体の証明はありません。AVIFとHEICを扱うライブラリにも、証明はありません。何を証明し、何をテストだけで確かめたかは、[こちら](docs/correctness.md) (英語) にあります。
 
 ## 性能
 
 [![Kotsubuとwasm-image-optimizationのCPU時間](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-点の1つずつが、公開されている画像を360×360ピクセル以内のWebPに変換したときの、CloudflareでのCPU時間の見積もりです。約80万画素の写真のCPU時間は、ローカルのworkerdで3.0ms、wasm-image-optimization 2.0.15では40msです。Cloudflareでは約1.88倍かかるので、この写真は5.7msになります。この速さで10ms以内に収まるのは、この写真の93%、スクリーンショットの94%、SVGの図形の97%です。10msは、Workers Freeが1リクエストに許すCPU時間です。画素数の多い写真、AVIF、長いアニメーションは、これを超えます。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+<!-- TODO(coordinator): ここの数字はすべて0.3.0のベンチマークのもの -->
 
-[ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の時間を、サイズ、画質、メモリ使用量と一緒に見られます。手元の画像にかかる時間の見積もりもできます。[自分で測ることもできます](bench/README.md)。
+ここの数字はバージョン0.3.0のものです。点の1つずつが、公開されている画像を360×360ピクセル以内、Q80のWebPに変換したときの、CloudflareでのCPU時間の見積もりです。約80万画素の写真のCPU時間は、ローカルのworkerdで3.0ms、wasm-image-optimization 2.0.15では40msです。Cloudflareでは約1.88倍かかるので、この写真は5.7msになります。この速さで10ms以内に収まるのは、この写真の93%、スクリーンショットの94%、SVGの図形の97%です。10msは、Workers Freeが1リクエストに許すCPU時間です。画素数の多い写真、AVIF、長いアニメーションは、これを超えます。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+
+[ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の時間、サイズ、画質と、種類ごとのメモリ使用量を見られます。手元の写真やスクリーンショットにかかる時間の見積もりもできます。[自分で測ることもできます](bench/README.md)。
 
 ## ライセンス
 

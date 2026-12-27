@@ -11,7 +11,7 @@ includes the compiled modules and has no runtime npm dependencies.
 npm install kotsubu
 ```
 
-For an offline install, download the compiled `.tgz` from
+To install it without a network later, download the compiled `.tgz` from
 [GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)
 and pass the local file to `npm install`.
 
@@ -30,20 +30,22 @@ console.log(image.width, image.height, image.frames);
 
 This fits the image inside 128 × 128 without cropping or enlarging the
 raster. An animated GIF stays animated. The default is WebP at quality 90.
-Use `quality: 100` for lossless WebP encoding of the **resized pixels**.
+Below 100, a WebP file can lose small details, and an animation can leave out small
+changes. Use `quality: 100` for lossless WebP encoding of the **resized pixels**.
 Resizing still discards detail.
 
 Both `kotsubu/lite` and `kotsubu` export the same functions. The full entry
 adds AVIF and HEIC. Both accept a `Uint8Array`, `ArrayBuffer`,
-Node.js `Buffer` or a readable stream of byte chunks, up to **8 MiB**.
+Node.js `Buffer` or a readable stream of byte chunks, up to **8 MiB**, or 1 MiB
+for SVG files.
 
 ## Choose the result you need
 
 | Function | Use it when | Result |
 | --- | --- | --- |
-| `convert(input, options)` | You need a specific format and bounds. | Encoded bytes or an error, even if the output would be larger. |
-| `optimize(input, options)` | You want to minimize transferred bytes. | The smallest accepted candidate. The original wins ties. |
-| `metadata(input, bounds)` | You need source and fitted dimensions. | Dimensions and frame count. Some formats require a full conversion. |
+| `convert(input, options)` | You need a specific format and bounds. | A new file in this format, even if it is larger than the source, or an error. |
+| `optimize(input, options)` | You want to minimize transferred bytes. | The smallest of the original, a new encoding and, for SVG, a compact vector. The original wins ties. |
+| `metadata(input, bounds)` | You need source and fitted dimensions. | Dimensions and frame count. This takes as long as a conversion to a tiny picture. |
 
 ```js
 import { readFile } from "node:fs/promises";
@@ -71,7 +73,7 @@ network fetch for codecs or external image service is required.
 ```ts
 import { convert, warmUp } from "kotsubu/lite";
 
-// Compile the codecs before the first request has to wait for them.
+// Convert some small pictures first, so that common code is already compiled.
 await warmUp();
 
 export default {
@@ -87,41 +89,53 @@ export default {
 ```
 
 The [complete Worker example](https://github.com/cp-20/kotsubu/tree/main/examples/worker)
-also maps decoder errors to HTTP responses. `request.body` is also the
-fastest way for large files, so there is no need for `arrayBuffer()`. The
-conversion starts when the whole file is there, and runs on the request thread. Large images and long
-animations can exceed a [10 ms CPU budget](https://developers.cloudflare.com/workers/platform/limits/#cpu-time).
+also maps decoder errors to HTTP responses. You can pass `request.body` as it is, so
+there is no need for `arrayBuffer()`. The conversion starts when the whole file is
+there, and runs on the request thread. Large images and long animations can exceed a
+[10 ms CPU budget](https://developers.cloudflare.com/workers/platform/limits/#cpu-time).
 Measure your traffic before relying on a per-request limit.
 
 ## Choose an entry point
 
-| Import | Reads | Writes |
+| Import | Reads | Writes, with `convert` or `optimize` |
 | --- | --- | --- |
-| `kotsubu/lite` | JPEG, PNG, APNG, GIF, WebP, TIFF, BMP, SVG | WebP, JPEG, PNG, compact SVG |
+| `kotsubu/lite` | JPEG, PNG, APNG, GIF, WebP, TIFF, BMP, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller |
 | `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF |
 
 Both entries support animated GIF, PNG and WebP input. Format support has
 limits. For example, a multi-frame image cannot be converted to a still JPEG.
 The full build includes the extra modules in a Worker even if a request never
-uses them. The example Worker bundles about **1.10 MiB** with `kotsubu/lite` and **3.33 MiB** with `kotsubu` (uncompressed, minified). Check your app with
+uses them. The example Worker has about **1.3 MiB** with `kotsubu/lite` and
+**3.5 MiB** with `kotsubu` (uncompressed, minified). Check your app with
 `wrangler deploy --dry-run` and compare [Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
 
 Use ESM with Node.js 22.19+ or a module Worker bundled by Wrangler.
 See the [API reference](https://github.com/cp-20/kotsubu/blob/main/docs/api.md)
 for error codes, format details, stream behavior and resource limits.
 
-Every valid file up to the [documented sizes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds)
-converts, such as a JPEG photo with 50 million pixels. Computer-checked proofs
-show that the memory is enough, that no file can make a reader touch anything
-outside of its data, and that much of the SIMD code computes what the formats
-prescribe. [Read what is proven, for which formats, and what is tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
+## Unusual and damaged files
+
+Images from strangers can be rare, very large or broken. Kotsubu is made for that:
+
+- Every valid file up to the [documented sizes](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds)
+  should convert, for example a JPEG photo with 50 million pixels to a thumbnail. If one
+  doesn't, please [tell us](https://github.com/cp-20/kotsubu/issues).
+- A damaged file gives an error, or a picture that can look wrong. It can't make our C
+  code read or write outside of its memory.
+
+Computers check proofs for the second point, for the memory that a conversion needs, and
+for many steps of our readers. No proof covers a whole conversion, and there is none for
+the libraries that read and write AVIF and HEIC. [Read what is proven, and what is only
+tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
 ## Performance
 
 [![CPU time of public pictures with Kotsubu and wasm-image-optimization](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-Each dot is a public picture that becomes a WebP of at most 360 × 360 pixels,
-and its CPU time on Cloudflare by our estimate.
+<!-- TODO(coordinator): all numbers here come from the benchmark of version 0.3.0. -->
+
+These numbers are for version 0.3.0. Each dot is a public picture that becomes a WebP
+of at most 360 × 360 pixels at quality 80, and its CPU time on Cloudflare by our estimate.
 A photo of about 0.8 megapixels takes 3.0 ms of CPU in local workerd, and
 40 ms with wasm-image-optimization 2.0.15. Cloudflare takes about 1.88 times
 as long, so 5.7 ms for this photo. At that speed, 93% of these photos, 94% of
@@ -130,8 +144,9 @@ Free for a request. Photos with many megapixels, AVIF files and long animations
 need more. [Read what fits, and how the rest can run in a Durable Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md),
 which has more time on the free plan, too.
 
-[The benchmark](https://cp-20.github.io/kotsubu/) shows every picture, with the
-size, the quality and the memory, and estimates the time for your own ones.
+[The benchmark](https://cp-20.github.io/kotsubu/) shows the time, the size and the
+quality for every picture, and the memory for each group. It also estimates the time
+for your own photos and screenshots.
 You can [run it yourself](https://github.com/cp-20/kotsubu/blob/main/bench/README.md).
 
 ## License

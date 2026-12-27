@@ -24,7 +24,9 @@ A larger result, or another format, takes longer. [The
 page](https://cp-20.github.io/kotsubu/) estimates the time for a picture of
 yours.
 
-**This is an estimate.** Local workerd converted all pictures on a server with an
+<!-- TODO(coordinator): all times on this page are those of version 0.3.0. -->
+
+**This is an estimate,** for version 0.3.0 at quality 80. Local workerd converted all pictures on a server with an
 AMD EPYC 9V74. There, 85% stay within 10 ms. We sent some of the faster ones to
 Cloudflare, too. For 11 of them we have at least three times, and Cloudflare
 took 1.88 times as long, mostly between 1.43 and 2.31. The table has the
@@ -109,11 +111,10 @@ We can't prove that it is impossible. For a problem like this, nobody knows how
 to show that no program at all can be faster than a certain time. This is what
 we know:
 
-**Nothing can be skipped.** A result has to be [right for every valid
-file](correctness.md). So a program has to look at each part of a file that can
-change the result. That is nearly everything, but not all: Kotsubu leaves out
-the scans of a progressive JPEG file and the frequencies that the requested size
-doesn't need.
+**Little can be skipped.** To get the [right result](correctness.md#a-correct-result),
+a program has to look at each part of a file that can change it. That is nearly
+everything, but not all: Kotsubu leaves out the scans of a progressive JPEG file and
+the frequencies that the requested size doesn't need.
 
 **Codes come one after another.** Where a code starts is only known when the one
 before it has been read. In a lossy WebP file, even the meaning of the next bit
