@@ -1261,7 +1261,13 @@ PROMISE(
 )
 {
 	const int count = m->waiting;
-	int status = m->lossy.open && m->lossy.count && !vp8_flush(m->lossy.vp8) ? 413 : 0;
+	int status = 0;
+	if (m->lossy.open && m->lossy.count && !vp8_flush(m->lossy.vp8)) {
+		/* Besides a lack of memory, a part of a picture can be too long for the format. The
+		 * pixels are gone. In a careful attempt, no picture waits, so it has them. */
+		need_care();
+		status = 413;
+	}
 	for (int i = 0, picture = 0; i < count && !status; i++)
 	LOOP(
 		writes(i, picture, status, WRITES_FRAME(m); m->lossy.open: whole(m->lossy.vp8))
