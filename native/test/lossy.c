@@ -484,7 +484,7 @@ check_touching(int count)
 				}
 				if (!ring && !own_alpha)
 					continue;
-				double share = p.moving ? !own_alpha : ring ? 1 - own_alpha * own_alpha * (1. / FAINT / FAINT + 9 / ring / ring) : 0;
+				double share = ring ? 1 - own_alpha * own_alpha * (1. / FAINT / FAINT + 9 / ring / ring) : 0;
 				share = share < 0 ? 0 : share;
 				for (int c = 0; c < 2; c++) {
 					const double want = own[c] + share * (ring ? sums[c] / ring - own[c] : 0);
@@ -504,30 +504,30 @@ static void
 check_faint(void)
 {
 	enum { SIZE = 32 };
-	for (int alpha = 0; alpha <= 3; alpha++)
+	for (int alpha = 0; alpha <= 7; alpha++)
 		for (int edge = 0; edge < 4; edge++) {
 			uint32_t pixels[SIZE * SIZE];
 			uint8_t plane[SIZE * SIZE];
 			for (int i = 0; i < SIZE * SIZE; i++) {
 				const int at = edge & 1 ? i / SIZE : i % SIZE, middle = edge & 2 ? 16 : 10;
-				pixels[i] = at < middle ? 0xffffff00 : (uint32_t) alpha << 24;
+				pixels[i] = at < middle ? 0xffffff00 : (uint32_t) (alpha & 3) << 24;
 				plane[i] = pixels[i] >> 24;
 			}
 			const Picture p = { .bgra = (const uint8_t *) pixels, .alpha = plane, .stride = 4 * SIZE, .width = SIZE, .height = SIZE,
-				.bytes = sizeof(pixels), .alpha_bytes = sizeof(plane) };
+				.bytes = sizeof(pixels), .alpha_bytes = sizeof(plane), .moving = alpha > 3 };
 			double yellow[2];
 			own_color(pixels, SIZE, SIZE, 0, 0, yellow);
 			Strip strip;
 			strip_of(&p, edge == 3, &strip);
 			Blocks b;
-			load_pixels(&b, &strip, edge == 2, UNSEEN_CLEAR | (edge & 2 && !alpha ? UNSEEN_LIGHT : 0));
+			load_pixels(&b, &strip, edge == 2, UNSEEN_CLEAR | (edge & 2 && !(alpha & 3) ? UNSEEN_LIGHT : 0));
 			/* The first sample behind the last yellow one */
 			const int at = edge & 2 ? 0 : 5;
 			for (int c = 0; c < 2; c++) {
 				const int across = edge & 1 ? 0 : at, down = edge & 1 ? at : 0;
 				const int got = ((uint8_t *) b.chroma)[64 * c + 16 * (down / 4 * 2 + across / 4) + across % 4 * 4 + down % 4];
 				if (fabs(got - yellow[c]) * 3 / 16 > 1)
-					fail("black with an alpha of %d beside yellow has the color %d instead of %.1f, edge %d", alpha, got, yellow[c], edge);
+					fail("black with an alpha of %d beside yellow has the color %d instead of %.1f, edge %d%s", alpha & 3, got, yellow[c], edge, alpha > 3 ? ", in a frame" : "");
 			}
 		}
 }

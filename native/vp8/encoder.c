@@ -1007,38 +1007,23 @@ seen_in_column(const uint8_t *p, int stride)
 	return seen;
 }
 
-/* The sums of alpha for the 2 x 2 pixels of each sample. The last row and column of the picture go on. A frame of an
- * animation can keep pixels that aren't transparent, and samples have to stay the same: there, only those without a color
- * have none. */
-static void
-sums_of_alpha(vec own[8], const Strip *s, int left, const vec color[8])
+/* The sums of alpha for the 2 x 2 pixels of each sample. p has all pixels of the macroblock. A frame of an animation can keep
+ * some that it doesn't show. They have alpha here, but not in the plane of the frame. */
+STEP void
+sums_of_alpha(vec own[8], const uint8_t *p, int stride)
 PROMISE(
-	needs(STRIP(s) && !s->y && s->alpha != NULL && left >= 0 && left < s->width)
-	needs(object(own, 8 * sizeof(vec)) && object(color, 8 * sizeof(vec)))
+	needs(stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64) && object(own, 8 * sizeof(vec)))
 	writes(whole(own))
 )
 {
-	const uint8_t *const alpha = s->alpha + s->above * s->width + left;
-	const int w = s->width - left, h = s->height;
-	if (s->moving)
-		for (int y = 0; y < 8; y++)
-			own[y] = wasm_v128_andnot(SPLAT16(4 * 255), wasm_i16x8_eq(wasm_u16x8_extend_low_u8x16(color[y]), SPLAT16(0)));
-	else if (w >= 16 && h == 16)
-		for (int y = 0; y < 8; y++)
-			own[y] = wasm_i16x8_add(wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_load(alpha + 2 * y * s->width)),
-				wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_load(alpha + (2 * y + 1) * s->width)));
-	else
-		for (int y = 0; y < 8; y++) {
-			uint16_t sums[8];
-			for (int x = 0; x < 8; x++) {
-				sums[x] = 0;
-				for (int k = 0; k < 4; k++) {
-					const int column = 2 * x + k % 2, row = 2 * y + k / 2;
-					sums[x] += alpha[(row < h ? row : h - 1) * s->width + (column < w ? column : w - 1)];
-				}
-			}
-			own[y] = wasm_v128_load(sums);
-		}
+	for (int y = 0; y < 8; y++) {
+		const uint8_t *const row = p + 2 * y * stride;
+		vec two[4];
+		for (int i = 0; i < 4; i++)
+			two[i] = wasm_i32x4_add(wasm_u32x4_shr(wasm_v128_load(row + 16 * i), 24), wasm_u32x4_shr(wasm_v128_load(row + stride + 16 * i), 24));
+		own[y] = wasm_i16x8_narrow_i32x4(wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_narrow_i32x4(two[0], two[1])),
+			wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_narrow_i32x4(two[2], two[3])));
+	}
 }
 
 /* Give the faint samples of a macroblock their share of the colors that they touch. alpha begins with the
@@ -1069,19 +1054,17 @@ PROMISE(
 }
 
 /* Transparent and faint samples of the colors get into all pixels that they touch. Give them a color that is right for
- * those which somebody sees. The macroblock begins at this column. */
+ * those which somebody sees. The macroblock begins at this column. `sums` has the alpha for each sample. */
 static void
-fill_touching(const Strip *s, int left, vec color[8])
+fill_touching(const Strip *s, int left, const vec sums[8], vec color[8])
 PROMISE(
 	needs(STRIP(s) && !s->y && s->alpha != NULL && left >= 0 && left < s->width)
-	needs(object(color, 8 * sizeof(vec)))
+	needs(object(sums, 8 * sizeof(vec)) && object(color, 8 * sizeof(vec)))
 	writes(whole(color), whole(&around))
 )
 {
 	const vec zero = wasm_i32x4_splat(0);
-	vec sums[8];
 	unsigned faint[8], first = 0, last = 0, any = 0;
-	sums_of_alpha(sums, s, left, color);
 	for (int y = 0; y < 8; y++) {
 		faint[y] = wasm_i16x8_bitmask(wasm_u16x8_lt(sums[y], SPLAT16(FAINT)));
 		first |= (faint[y] & 1) << y;
@@ -1122,15 +1105,16 @@ PROMISE(
 INLINE void
 import_clear(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left, int transparent)
 {
-	vec row[16], color[8];
+	vec row[16], color[8], sums[8];
 	if (!transparent) {
+		sums_of_alpha(sums, p, stride);
 		clear_rows(p, stride, row, color);
 		store_clear_light(b, row);
 	}
 	else
 		for (int y = 0; y < 8; y++)
-			color[y] = wasm_i32x4_splat(0);
-	fill_touching(s, left, color);
+			sums[y] = color[y] = wasm_i32x4_splat(0);
+	fill_touching(s, left, sums, color);
 	store_clear_colors(b, color);
 }
 
