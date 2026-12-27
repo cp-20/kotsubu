@@ -49,19 +49,30 @@ marks_right(const uint16_t *marks, const uint32_t *a, const uint32_t *b, int w, 
 /* The code's coefficients for the brightness and the two colors. 8192 is one. */
 static const int video[3][3] = { { 802, 4130, 2104 }, { 3598, -2384, -1214 }, { -585, -3013, 3598 } };
 
-/* U and V, rounded to 16 levels, and the alpha of the 2 × 2 pixels around x,y. The last column and row go on. */
-static void
-rounded_color(const uint32_t *a, int w, int h, int x, int y, int out[3])
+static int
+middle(int a, int b)
 {
-	int sum[4] = { 0 };
-	for (int i = 0; i < 4; i++) {
-		const uint32_t p = a[smaller((y & ~1) + i / 2, h - 1) * w + smaller((x & ~1) + i % 2, w - 1)];
-		for (int c = 0; c < 4 && p >> 24; c++)
-			sum[c] += p >> 8 * c & 255;
-	}
-	for (int k = 0; k < 2; k++)
-		out[k] = (int) floor((video[k + 1][0] * sum[0] + video[k + 1][1] * sum[1] + video[k + 1][2] * sum[2]) / 32768.0 / 16 + 0.5);
-	out[2] = sum[3];
+	return (a + b + 1) / 2;
+}
+
+/* The mean of the 2 × 2 pixels around x,y. The last column and row go on. */
+static void
+mean_at(const uint32_t *a, int w, int h, int x, int y, int mean[4])
+{
+	const int left = smaller(x & ~1, w - 1), right = smaller(x | 1, w - 1), top = (y & ~1) * w, bottom = smaller(y | 1, h - 1) * w;
+	for (int c = 0; c < 4; c++)
+		mean[c] = middle(middle(a[top + left] >> 8 * c & 255, a[bottom + left] >> 8 * c & 255), middle(a[top + right] >> 8 * c & 255, a[bottom + right] >> 8 * c & 255));
+}
+
+/* Its tint: how far blue and red are from green, as one of 16 levels, and half of the alpha */
+static void
+tint_at(const uint32_t *a, int w, int h, int x, int y, int out[3])
+{
+	int mean[4];
+	mean_at(a, w, h, x, y, mean);
+	out[0] = smaller(255, middle(mean[0], 255 - mean[1]) + 8) / 16;
+	out[1] = smaller(255, middle(mean[2], 255 - mean[1]) + 8) / 16;
+	out[2] = middle(mean[3], 255);
 }
 
 /* The marks for a new screen: pixels that differ, and those next to a group whose color changes visibly.
@@ -76,8 +87,8 @@ mark_seen(uint16_t *marks, const uint32_t *old, const uint32_t *now, int w, int 
 		int a[3], b[3];
 		if (column < 0 || column >= w || row < 0 || row >= h)
 			continue;
-		rounded_color(old, w, h, column, row, a);
-		rounded_color(now, w, h, column, row, b);
+		tint_at(old, w, h, column, row, a);
+		tint_at(now, w, h, column, row, b);
 		if (old[y * w + x] == now[y * w + x] && !memcmp(a, b, sizeof(a)))
 			continue;
 		marks[y * MARK_WORDS(w) + (x >> 4)] |= 1 << (x & 15);
@@ -94,13 +105,23 @@ same_marks(const uint16_t *marked, const uint16_t *want, int w, int h, Rect r)
 	return !memcmp(marked + top * words, want + top * words, 2 * words * (bottom - top));
 }
 
-/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slackOf() in Results.lean.
- * Behind the last column and row, these go on. */
+/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slackOf() in Results.lean. There is
+ * one more limit for the green of the means of 2 × 2 pixels, and for its sum. Behind the last column and row, these go on. */
 static int
 looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)
 {
 	const int colors = smaller(4, (w - x + 1) / 2), one = 8192;
-	int light = 0, tint[2][4] = { { 0 } };
+	int light = 0, tint[2][4] = { { 0 } }, green = 0;
+	for (int i = 0; i < 4; i++) {
+		int p[4], q[4];
+		mean_at(a, w, h, x + 2 * i, y, p);
+		mean_at(b, w, h, x + 2 * i, y, q);
+		if (abs(p[1] - q[1]) > step / 3 / 3 + 1)
+			return 0;
+		green += p[1] - q[1];
+	}
+	if (abs(green) > step / 3 / 3 + 1)
+		return 0;
 	for (int i = 0; i < 16; i++) {
 		const int at = smaller(y + i / 8, h - 1) * w + smaller(x + i % 8, w - 1);
 		const uint32_t p = a[at] >> 24 ? a[at] : 0, q = b[at] >> 24 ? b[at] : 0;

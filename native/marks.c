@@ -54,6 +54,24 @@ PROMISE(
 	return marked_words(row, words.start, words.end).start < words.end;
 }
 
+/* The columns from the first mark to the last one in these words of a row. If there are none, they can be any. */
+static Words
+marked_columns(const uint16_t *row, Words words)
+PROMISE(
+	needs(words.start >= 0 && words.start < words.end && words.end <= MARK_WORDS(MOST_SAMPLES) && object(row, 2 * words.end))
+	writes()
+)
+{
+	int first = words.start, last = words.end - 1;
+	while (first < last && !row[first])
+	COUNTS(first, last)
+		first++;
+	while (last > first && !row[last])
+	LOOP(writes(last) keeps(last >= first && last < words.end) lessens(last))
+		last--;
+	return (Words) { 16 * first + __builtin_ctz(row[first] | 1 << 16), 16 * last + 32 - __builtin_clz(row[last] | 1) };
+}
+
 Rect
 marked_rect(const uint16_t *marks, int stride, Rect r)
 {
@@ -66,30 +84,16 @@ marked_rect(const uint16_t *marks, int stride, Rect r)
 	while (top < bottom && !is_marked(marks + line_start(bottom - 1, end, stride), words))
 	LOOP(writes(bottom) keeps(bottom >= top && bottom <= end) lessens(bottom))
 		bottom--;
-	if (top >= bottom)
+	if (top >= bottom || words.start >= words.end)
 		return (Rect) { 0 };
-	int left = 16 * words.end, right = 0;
-	for (int y = top; y < bottom; y++)
-	COUNTS(y, bottom, left, right)
-	{
-		/* The words between the first and the last marks don't matter. */
-		const uint16_t *const row = marks + line_start(y, end, stride);
-		for (int i = words.start; i < words.end && 16 * i < left; i++)
-		COUNTS(i, words.end, left)
-			if (row[i]) {
-				const int x = 16 * i + __builtin_ctz(row[i]);
-				left = x < left ? x : left;
-			}
-		for (int i = words.end - 1; i >= words.start && 16 * (i + 1) > right; i--)
-		LOOP(writes(i, right) keeps(i >= words.start - 1 && i < words.end) lessens(i - words.start + 1))
-			if (row[i]) {
-				const int x = 16 * i + 32 - __builtin_clz(row[i]);
-				right = x > right ? x : right;
-			}
-	}
+	const int rows = bottom - top;
+	uint16_t all[MARK_WORDS(MOST_SAMPLES)];
+	inside(rows - 1, 1, rows, stride);
+	join_marks(marks + lines_start(top, rows, end, stride), stride, rows, words, all);
+	const Words columns = marked_columns(all, words);
 	/* The marks are inside of r. But the proofs don't know what they are. */
-	left = between(r.x, left, r.x + r.w);
-	return (Rect) { left, top, between(left, right, r.x + r.w) - left, bottom - top };
+	const int left = between(r.x, columns.start, r.x + r.w);
+	return (Rect) { left, top, between(left, columns.end, r.x + r.w) - left, rows };
 }
 
 /* ---- Squares without marks ---- */

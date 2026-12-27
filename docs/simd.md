@@ -4,14 +4,14 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-654 functions of Kotsubu use SIMD instructions.
+666 functions of Kotsubu use SIMD instructions.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all inputs](#proven-for-all-inputs) | 438 | Wrong pixels, or a file that nobody can read |
+| [Proven for all inputs](#proven-for-all-inputs) | 447 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 153 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 44 | A larger file, or more time |
+| [Only a choice](#only-a-choice) | 47 | A larger file, or more time |
 
 The checks fail when a new function is in none of these groups.
 
@@ -43,7 +43,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `guess_from`, `any_raw`, `predicts_above`, `undo_two_rows`, `step_down`, `undo_four_rows`, `chained_row`, `unfiltered_row`, `direct_row`, `predict_pixels`, `sample_row`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
 | [png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `measure_rows`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `fill_filtered`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | `png_plain`, `png_filtered`, `png_packed` |
 | [resize.c](../native/resize.c): `column`, `column_in_order`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `dot_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `note_changes`, `dot_rows_2`, `dot_rows_4`, `dot_rows_6`, `dot_rows_8` | `resize_finish`, `resize_areas`, `resize_half`, `resize_add`, `resize_dots`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_place` |
-| [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `seen_color`, `video_of`, `sum_lanes`, `is_beyond`, `inside_colors`, `share_colors`, `shared_alpha`, `pixels_look_same`, `update_group`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_add` |
+| [shrink.c](../native/shrink.c): `no_changes`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `seen_color`, `video_of`, `sum_lanes`, `is_beyond`, `inside_colors`, `share_colors`, `pixels_look_same`, `means_of`, `most_green`, `is_far`, `tints_of`, `other_tints`, `load_groups`, `store_groups`, `other_pixels`, `update_group`, `update_two`, `last_unmarked`, `update_rows`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_unmarked`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
 | [strips.c](../native/strips.c): `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `pack_four`, `pack_rows`, `pack_if_opaque`, `packed_colors`, `times_opaque`, `packed_columns`, `wide_sums`, `wide_columns`, `wide_strip`, `wide_clear_strip`, `join_lines`, `opaque_pixels`, `opaque_strip`, `clear_strip`, `same_sixteen`, `compare_rows`, `start_sums` | `resize_widen`, `resize_blocks`, `resize_pack`, `resize_packed`, `resize_wide`, `resize_sum`, `resize_copy`, `resize_same`, `resize_differ`, `resize_start` |
 | [svg/effects.c](../native/svg/effects.c): `two_pixels`, `three_times`, `sum_across`, `keep_row`, `halve_rows`, `double_rows`, `weigh_rows`, `spread_row`, `join_four`, `alphas_of`, `join_pixel`, `join_row` | `svg_across`, `svg_down`, `svg_spread`, `svg_joined` |
@@ -66,7 +66,7 @@ takes for granted about the inputs, and which code makes sure of that.
 | [vp8l-symbols.c](../native/vp8l-symbols.c): `load_vector`, `store_vector`, `repeat_part`, `changes`, `color_changes` | `lossless_repeated`, `lossless_changes` |
 | [vp8l-writer.c](../native/vp8l-writer.c): `compare_bytes`, `compare_pixels` | `lossless_mask` |
 | [vp8l.c](../native/vp8l.c): `equal_bytes`, `join_indices`, `spread_indices` | `lossless_length`, `lossless_join`, `lossless_spread` |
-| [webp.c](../native/webp.c): `is_opaque`, `copy_alpha`, `visible_alpha`, `marked_pixels`, `marks_of`, `edges_of`, `copy_changed` | `webp_opaque`, `webp_alpha`, `webp_visible`, `webp_changed` |
+| [webp.c](../native/webp.c): `is_opaque`, `copy_alpha`, `visible_alpha`, `load_word`, `store_marked`, `copy_changed` | `webp_opaque`, `webp_alpha`, `webp_visible`, `webp_changed` |
 
 ## Compared with exact models
 
@@ -126,3 +126,4 @@ right.
 | [vp8l-any.c](../native/vp8l-any.c): `cheapest_way`, `sum4`, `fill_costs`, `guessed_size`, `relate_colors` | What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`. |
 | [vp8/encoder.c](../native/vp8/encoder.c): `next_score`, `cost_of`, `modes_to_try`, `cost_of_large` | Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`. |
 | [webp-choice.c](../native/webp-choice.c): `weights`, `sum_of_four`, `code_bits`, `is_like_left`, `survey_row`, `level_bits`, `square_bits`, `fill_square`, `square_seen`, `part`, `light`, `red_or_blue`, `green`, `light_bits`, `place_bits`, `places_bits`, `guess_lossy` | Whether a lossless or a lossy file is smaller. `encode_webp` writes one of them. |
+| [webp.c](../native/webp.c): `unlike`, `edges_of`, `row_work` | Whether a frame may be smaller without losses. It is stored in both ways then, and there are proofs for each of them. |

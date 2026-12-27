@@ -48,8 +48,8 @@
   and the changes above, recordings of screens need 39 % fewer bytes than in 0.3.0
   at the same quality by SSIMULACRA2, in the median of 30 at a width of 360 pixels.
   Animated WebP files need 15 % fewer, PNG files 5 %, and emoji 3 %. At quality 90,
-  GIF recordings are 20 % smaller. They take 15 % longer in the median of 44, and
-  1 % longer in the sum.
+  GIF recordings are 20 % smaller. They take 8 % longer in the median of 44, and
+  5 % longer in the sum.
 - In lossy animations, the rectangle of a frame now gets larger where its edges
   would cut colors, but only as far as needed. Before, such a frame stored the
   whole picture.

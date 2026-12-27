@@ -214,7 +214,6 @@ deflate.c
     deflate_room copy: 1 result + 65536
     deflate_same_row copy: 0.5 result + 65536
     deflate_start copy: 131072 frames + 262144
-    follow_path: 16 result + 65536
     end_results: 0.25 result + 65536
     expect 1: 0.125 result + 65536
     expect 2: 0.125 result + 65536
@@ -223,6 +222,7 @@ deflate.c
     expect_rows 1: 0.03125 result + 2048 frames + 65536
     expect_rows 2: 128 frames + 65536
     extend_match: 8 result + 65536
+    follow_path: 16 result + 65536
     most_common 1: 16 result + 65536
     most_common 2: 0.0625 result + 65536
     scan: 1 result + 65536
@@ -739,11 +739,10 @@ marks.c
     join_marks 2: 0.25 result + 65536
     join_marks 3: 1 result + 65536
     join_vectors: 0.125 pixels + 65536
+    marked_columns 1: 0.0625 pixels + 65536
+    marked_columns 2: 0.0625 pixels + 65536
     marked_rect 1: 0.25 pixels + 65536
     marked_rect 2: 65536
-    marked_rect 3: 0.25 pixels + 65536
-    marked_rect 4: 1 result + 65536
-    marked_rect 5: 1 result + 65536
     unseen_marks 1: 65536
     unseen_marks 2: 65536
     unseen_marks copy 1: 256 frames + 65536
@@ -929,13 +928,15 @@ shrink.c
     halve_canvas_row: 4096 frames + 65536
     halve_canvas_row copy 1: 65536
     halve_canvas_row copy 2: 65536
-    mark_update 1: 0.5 result + 65536
-    mark_update 2: 0.5 result + 65536
+    last_unmarked 1: 0.03125 result + 65536
+    last_unmarked 2: 0.0625 result + 65536
+    mark_update: 0.5 result + 65536
     mark_update copy 1: 65536
     mark_update copy 2: 65536
     mark_update copy 3: 65536
     mark_update copy 4: 0.25 result + 65536
-    mark_update copy 5: 65536
+    mark_update copy 5: 0.25 result + 65536
+    mark_update copy 6: 65536
     put_last copy 1: 65536
     put_last copy 2: 65536
     put_last copy 3: 65536
@@ -949,6 +950,8 @@ shrink.c
     update_rest 2: 1 result + 65536
     update_rest copy: 4 result + 65536
     update_row: 0.125 result + 65536
+    update_rows 1: 0.125 result + 65536
+    update_rows 2: 0.25 result + 65536
 slack.h
     slack_of: 65536
 strips.c
@@ -1686,7 +1689,6 @@ webp.c
     copy_area copy: 1 result + 65536
     copy_changed 1: 1 result + 65536
     copy_changed 2: 1 result + 65536
-    copy_changed copy: 4 result + 65536
     copy_rect: 0.125 result + 65536
     copy_rect copy: 1 result + 65536
     cuts_color 1: 65536
@@ -1706,6 +1708,7 @@ webp.c
     is_opaque 3: 2 result + 65536
     keep_unchanged copy: 65536
     leave_frame copy: 65536
+    load_word copy: 0.25 result + 65536
     mixed_edge 1: 128 frames + 65536
     mixed_edge 2: 128 frames + 65536
     movie_new copy: 65536
@@ -1716,6 +1719,7 @@ webp.c
     planes_to_frame 2: 65536
     remember_screen copy 1: 1 result + 65536
     remember_screen copy 2: 1 result + 65536
+    row_work: 0.5 result + 65536
     same_area: 65536
     same_area copy: 65536
     same_copy copy: 65536
@@ -1723,6 +1727,7 @@ webp.c
     same_tint 2: 0.25 result + 65536
     uncut: 8192 frames + 65536
     visible_area: 65536
+    work_of: 0.25 result + 65536
     write_copy copy: 65536
 zlib-reader.c
     build_tokens 1: 4 bytes + 65536

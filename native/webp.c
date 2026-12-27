@@ -869,7 +869,7 @@ struct Movie {
 	uint32_t *pixels;
 	/* The pixels that all frames together may still have more than they count for the limits */
 	int spare;
-	int rate;                    /* the bytes that such frames needed for 256 units of work, see copy_changed() */
+	int rate;                    /* the bytes that such frames needed for 256 units of work, see row_work() */
 	unsigned lost;               /* the last pictures that were larger like that */
 	/* Recent rectangles, with their hidden squares behind them. Later
 	 * frames often repeat one of them. */
@@ -1975,6 +1975,16 @@ PROMISE(needs(n >= 1 && n <= 1 << 15 && distance >= n && distance <= 1 << 16 && 
 	return 0;
 }
 
+/* Is a pair of pixels like the next one? */
+static inline int
+is_repeated(const uint8_t *pair)
+PROMISE(needs(object(pair, 16)) writes())
+{
+	uint64_t both[2];
+	memcpy(both, pair, 16);
+	return both[0] == both[1];
+}
+
 /* At a cut, the decoder repeats the last color instead of taking the one
  * across the cut. Is there a difference, even at a corner? Columns here
  * are bytes: one per color in a plane, eight per pair of BGRA pixels. */
@@ -2007,7 +2017,9 @@ PROMISE(
 		COUNTS(y, end)
 		{
 			const uint8_t *const row = p + row_offset(y, h, stride);
-			if ((r.x && edge_change(row + r.x - dx, dx, dx, step)) || (right < w && edge_change(row + right - dx, dx, dx, step)))
+			/* Most pairs of pixels are the same. */
+			const int before = r.x && (step == PLANES || !is_repeated(row + r.x - 8)), behind = right < w && (step == PLANES || !is_repeated(row + right - 8));
+			if ((before && edge_change(row + r.x - dx, dx, dx, step)) || (behind && edge_change(row + right - dx, dx, dx, step)))
 				return 1;
 		}
 	}
@@ -2265,91 +2277,184 @@ PROMISE(
 	return (Rect) { x, y, ((r.x + r.w + 15) & ~15) - x, r.y + r.h - y };
 }
 
-/* Four pixels, or zero for those without a mark or without alpha. fine stays if those with a mark are opaque. */
-INLINE vec
-marked_pixels(const uint32_t *pixels, unsigned marks, vec *fine)
-{
-	const vec bits = wasm_i32x4_const(1, 2, 4, 8);
-	const vec has = wasm_i32x4_eq(wasm_v128_and(wasm_i32x4_splat(marks), bits), bits);
-	const vec four = wasm_v128_and(wasm_v128_load(pixels), has);
-	*fine = wasm_v128_and(*fine, wasm_i32x4_eq(has, wasm_u32x4_gt(four, SPLAT32(0xfeffffff))));
-	return wasm_v128_and(four, wasm_u32x4_gt(four, SPLAT32(0xffffff)));
-}
-
-/* A bit for each of 16 pixels */
+/* A bit for each of 16 pixels that isn't like the one in `b` */
 INLINE unsigned
-marks_of(vec a, vec b, vec c, vec d)
+unlike(const vec a[4], const vec b[4])
 {
-	return wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(a, b), wasm_i16x8_narrow_i32x4(c, d)));
+	return wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(wasm_i32x4_ne(a[0], b[0]), wasm_i32x4_ne(a[1], b[1])),
+		wasm_i16x8_narrow_i32x4(wasm_i32x4_ne(a[2], b[2]), wasm_i32x4_ne(a[3], b[3]))));
 }
 
-/* Which pixels are not like the one to their left? */
-INLINE vec
-edges_of(vec left, vec pixels)
+/* Which of 16 pixels aren't like the one to their left? `last` ends with the one before them. */
+INLINE unsigned
+edges_of(vec last, const vec p[4])
 {
-	return wasm_i32x4_ne(pixels, wasm_i32x4_shuffle(left, pixels, 3, 4, 5, 6));
+	const vec left[4] = { wasm_i32x4_shuffle(last, p[0], 3, 4, 5, 6), wasm_i32x4_shuffle(p[0], p[1], 3, 4, 5, 6),
+		wasm_i32x4_shuffle(p[1], p[2], 3, 4, 5, 6), wasm_i32x4_shuffle(p[2], p[3], 3, 4, 5, 6) };
+	return unlike(p, left);
 }
 
-/* Copy the pixels of a part that have marks, or all of them if there are none. The others get
- * transparent, and so does what is above `first`, whose marks are unknown. Returns how much work it is to store
- * them: one for each pixel that isn't like the one to its left, and five if it isn't like the one above either.
- * It's -1 if that is more than `most`, or if a pixel with a mark isn't opaque. */
+/* In promises: a word of marks for a row of w pixels */
+#define WORD_OF(word, w) ((w) >= 1 && (w) <= MOST_SAMPLES && (word) >= 0 && (word) < MARK_WORDS(w))
+
+/* The 16 pixels of a word. There are zeros behind the end of the row. */
+INLINE void
+load_word(const uint32_t *row, int w, int word, vec out[4])
+PROMISE(
+	needs(WORD_OF(word, w) && object(row, 4 * w) && object(out, 4 * sizeof(vec)))
+	writes(whole(out))
+)
+{
+	uint32_t some[16] = { 0 };
+	const int n = w - 16 * word;
+	if (n < 16)
+		memcpy(some, row + 16 * word, 4 * (n & 15));
+	const uint32_t *const from = n < 16 ? some : row + 16 * word;
+	for (int i = 0; i < 4; i++)
+		out[i] = wasm_v128_load(from + 4 * i);
+}
+
+/* The marks in a word. Without `line`, all pixels of the row have them. */
+static inline unsigned
+marks_in(const uint16_t *line, int w, int word)
+PROMISE(
+	needs(WORD_OF(word, w) && (missing(line) || object(line, 2 * MARK_WORDS(w))))
+	writes()
+	gives(returned <= 0xffff)
+)
+{
+	const int n = w - 16 * word;
+	return (line ? line[word] : 0xffff) & (n < 16 ? (1u << n) - 1 : 0xffff);
+}
+
+/* How much work it is to store the pixels with marks of a row, if the others are transparent: one for each pixel that
+ * isn't like the one to its left, and five if it isn't like the one above either. If `above` is 1, the row above comes
+ * first in `rows` and `lines`. Otherwise, nothing is above. */
 STEP int
-copy_changed(const uint32_t *frame, int w, int h, Rect r, int first, const uint16_t *marks, int most, uint32_t *out)
+row_work(const uint32_t *rows, const uint16_t *lines, int above, int w, int start, int end)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && start >= 0 && start <= end && end <= MARK_WORDS(w))
+	needs((above == 0 || above == 1) && object(rows, 4 * (above + 1) * w) && (missing(lines) || object(lines, 2 * (above + 1) * MARK_WORDS(w))))
+	writes()
+	gives(returned >= 0 && returned <= 80 * (end - start))
+)
+{
+	const uint32_t *const row = rows + above * w;
+	const uint16_t *const line = lines ? lines + above * MARK_WORDS(w) : NULL;
+	unsigned before = 0;                 /* the marks of the last word */
+	vec last = SPLAT32(0);
+	int work = 0;
+	for (int word = start; word < end; word++)
+	LOOP(writes(word, work, before, last) keeps(word >= start && word <= end && work >= 0 && work <= 80 * (word - start) && before <= 0xffff) lessens(end - word))
+	{
+		const unsigned marks = marks_in(line, w, word), left = (marks << 1 | before >> 15) & 0xffff;
+		before = marks;
+		if (!(marks | left))
+			continue;
+		vec p[4], q[4];
+		load_word(row, w, word, p);
+		load_word(rows, w, word, q);
+		const unsigned upper = above ? marks_in(lines, w, word) : 0;
+		const unsigned edges = (marks ^ left) | (marks & edges_of(last, p));
+		work += __builtin_popcount(edges) + 4 * __builtin_popcount(edges & ((marks ^ upper) | (marks & unlike(p, q))));
+		last = p[3];
+	}
+	return work;
+}
+
+/* The same for all rows of a part, from `first` on. Every fourth row stands for the others in a large one. Returns
+ * -1 if it's more than `most`. */
+static int
+work_of(const uint32_t *frame, int w, int h, Rect r, int first, const uint16_t *marks, int most)
+PROMISE(
+	needs(CANVAS(frame, w, h) && MARKED_PART(r, w, h) && (missing(marks) || MARKED(marks, w, h)) && first >= r.y && first <= r.y + 1)
+	needs(most >= 0 && most <= MOST_WORK)
+	writes()
+	gives(returned >= -1 && returned <= most)
+)
+{
+	const int words = MARK_WORDS(w), start = r.x >> 4, end = start + (r.w >> 4), step = r.h >= 32 ? 4 : 1;
+	int work = 0;
+	/* The first row costs more than others, so it doesn't stand for them. */
+	for (int y = first + (step > 1); y < r.y + r.h; y += step)
+	LOOP(writes(y, work) keeps(y >= first && y <= r.y + r.h + 4 && work >= 0 && work <= most / step) lessens(r.y + r.h + 4 - y))
+	{
+		const int above = y > first;
+		const uint32_t *const rows = frame + lines_start(y - above, above + 1, h, w);
+		work += row_work(rows, marks ? marks + lines_start(y - above, above + 1, h, words) : NULL, above, w, start, end);
+		if (work > most / step)
+			return -1;
+	}
+	return step * work;
+}
+
+/* Store 16 pixels, but zeros for those without a mark and those with less alpha than in `least`. The bits that the
+ * others have in common stay in `common`. */
+INLINE void
+store_marked(uint32_t *out, const vec p[4], unsigned marks, vec least, vec *common)
+PROMISE(
+	needs(object(out, 64) && object(p, 4 * sizeof(vec)) && object(common, sizeof(vec)))
+	writes(whole(out), *common)
+)
+{
+	const vec bits[4] = { wasm_i32x4_const(1, 2, 4, 8), wasm_i32x4_const(16, 32, 64, 128), wasm_i32x4_const(256, 512, 1024, 2048), wasm_i32x4_const(4096, 8192, 16384, 32768) };
+	for (int i = 0; i < 4; i++) {
+		const vec none = wasm_i32x4_eq(wasm_v128_and(wasm_i32x4_splat(marks), bits[i]), SPLAT32(0));
+		*common = wasm_v128_and(*common, wasm_v128_or(p[i], none));
+		wasm_v128_store(out + 4 * i, wasm_v128_andnot(wasm_v128_and(p[i], wasm_u32x4_gt(p[i], least)), none));
+	}
+}
+
+/* Copy the pixels of a part that have marks, or all of them if there are none. The others get transparent, and so does
+ * what is above `first`, whose marks are unknown. Returns 0 if a pixel with a mark isn't opaque. */
+STEP int
+copy_changed(const uint32_t *frame, int w, int h, Rect r, int first, const uint16_t *marks, uint32_t *out)
 PROMISE(
 	needs(CANVAS(frame, w, h) && MARKED_PART(r, w, h) && (missing(marks) || MARKED(marks, w, h)))
+	needs(PRODUCT(r.h, r.w) <= MOST_EXACT && object(out, 4 * PRODUCT(r.h, r.w)))
+	writes(whole(out))
+)
+{
+	const int words = MARK_WORDS(w), start = r.x >> 4, end = start + (r.w >> 4);
+	const vec least = marks ? SPLAT32(0) : SPLAT32(0xffffff); /* Transparent pixels have no color. */
+	for (int y = 0; y < r.h; y++)
+	LOOP(writes(y, whole(out)) keeps(y >= 0 && y <= r.h) lessens(r.h - y))
+	{
+		const uint32_t *const row = frame + line_start(r.y + y, h, w);
+		const uint16_t *const line = marks ? marks + line_start(r.y + y, h, words) : NULL;
+		uint32_t *const to = out + line_start(y, r.h, r.w);
+		vec common = SPLAT32(-1);        /* the bits that all pixels with a mark have */
+		for (int word = start; word < end; word++)
+		LOOP(writes(word, common, whole(out)) keeps(word >= start && word <= end) lessens(end - word))
+		{
+			uint32_t *const now = to + 16 * (word - start);
+			const unsigned some = r.y + y < first ? 0 : marks_in(line, w, word);
+			if (!some) {
+				memset(now, 0, 64);
+				continue;
+			}
+			vec p[4];
+			load_word(row, w, word, p);
+			store_marked(now, p, some, least, &common);
+		}
+		if (marks && !wasm_i32x4_all_true(wasm_u32x4_gt(common, SPLAT32(0xfeffffff))))
+			return 0;
+	}
+	return 1;
+}
+
+/* Copy a part if it isn't more than `most` work to store it. Returns the work, or else -1. */
+static int
+take_part(const uint32_t *frame, int w, int h, Rect r, int first, const uint16_t *marks, int most, uint32_t *out)
+PROMISE(
+	needs(CANVAS(frame, w, h) && MARKED_PART(r, w, h) && (missing(marks) || MARKED(marks, w, h)) && first >= r.y && first <= r.y + 1)
 	needs(most >= 0 && most <= MOST_WORK && PRODUCT(r.h, r.w) <= MOST_EXACT && object(out, 4 * PRODUCT(r.h, r.w)))
 	writes(whole(out))
 	gives(returned >= -1 && returned <= most)
 )
 {
-	static const uint32_t nothing[16];
-	const int words = MARK_WORDS(w), start = r.x >> 4, end = start + (r.w >> 4);
-	int work = 0;
-	for (int y = 0; y < r.h; y++)
-	LOOP(writes(y, work, whole(out)) keeps(y >= 0 && y <= r.h && work >= 0 && work <= most) lessens(r.h - y))
-	{
-		const uint32_t *const row = frame + line_start(r.y + y, h, w);
-		const uint16_t *const line = marks ? marks + line_start(r.y + y, h, words) : NULL;
-		uint32_t *const to = out + line_start(y, r.h, r.w);
-		const uint32_t *const upper = y ? out + line_start(y - 1, r.h, r.w) : NULL;
-		vec last = SPLAT32(0), fine = SPLAT32(-1);
-		for (int word = start; word < end; word++)
-		LOOP(
-			writes(word, work, last, fine, whole(out))
-			keeps(word >= start && word <= end && work >= entered(work) && work <= entered(work) + 80 * (word - start))
-			lessens(end - word)
-		)
-		{
-			const int n = w - 16 * word < 16 ? w - 16 * word : 16;
-			const unsigned bits = r.y + y < first ? 0 : (line ? line[word] : 0xffff) & ((1u << n) - 1);
-			uint32_t *const now = to + 16 * (word - start), some[16] = { 0 };
-			if (!bits) {
-				memset(now, 0, 64);
-				work += wasm_i32x4_extract_lane(last, 3) != 0;
-				last = SPLAT32(0);
-				continue;
-			}
-			if (n < 16)
-				memcpy(some, row + 16 * word, 4 * (n & 15));
-			const uint32_t *const from = n < 16 ? some : row + 16 * word;
-			const vec a = marked_pixels(from, bits, &fine), b = marked_pixels(from + 4, bits >> 4, &fine);
-			const vec c = marked_pixels(from + 8, bits >> 8, &fine), d = marked_pixels(from + 12, bits >> 12, &fine);
-			const uint32_t *const above = y ? upper + 16 * (word - start) : nothing;
-			const unsigned edges = marks_of(edges_of(last, a), edges_of(a, b), edges_of(b, c), edges_of(c, d));
-			const unsigned other = marks_of(wasm_i32x4_ne(a, wasm_v128_load(above)), wasm_i32x4_ne(b, wasm_v128_load(above + 4)),
-				wasm_i32x4_ne(c, wasm_v128_load(above + 8)), wasm_i32x4_ne(d, wasm_v128_load(above + 12)));
-			work += __builtin_popcount(edges) + 4 * __builtin_popcount(edges & other);
-			wasm_v128_store(now, a);
-			wasm_v128_store(now + 4, b);
-			wasm_v128_store(now + 8, c);
-			wasm_v128_store(now + 12, d);
-			last = d;
-		}
-		if (work > most || (marks && !wasm_i32x4_all_true(fine)))
-			return -1;
-	}
-	return work;
+	const int work = work_of(frame, w, h, r, first, marks, most);
+	return work >= 0 && copy_changed(frame, w, h, r, first, marks, out) ? work : -1;
 }
 
 /* A lossy frame has whole squares of 4 × 4 pixels. If only a few pixels change, these alone often need
@@ -2384,11 +2489,11 @@ PROMISE(
 	picture_facts(4 * w, w, h);
 	const int few = !marks && palette_count((const uint8_t *) frame, w, h, 4 * w, 64, 0) <= 64;
 	const int most = few ? MOST_WORK : between(0, 256 * lossy / m->rate, MOST_WORK);
-	int blends = marks != NULL, work = copy_changed(frame, w, h, r, changed.y, marks, most, m->pixels);
+	int blends = marks != NULL, work = take_part(frame, w, h, r, changed.y, marks, most, m->pixels);
 	/* Transparent pixels can't change what is on the screen. But the whole rectangle can replace it. */
 	if (work < 0 && blends && clear) {
 		blends = 0;
-		work = copy_changed(frame, w, h, r, r.y, NULL, most, m->pixels);
+		work = take_part(frame, w, h, r, r.y, NULL, most, m->pixels);
 	}
 	m->lost += m->lost < MOST_LOST;
 	if (work < 0) {

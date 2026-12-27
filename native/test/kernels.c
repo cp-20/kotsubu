@@ -670,7 +670,7 @@ webp_visible(uint8_t *out, const uint32_t *pixels, int hidden)
 PROVE int
 webp_changed(const uint32_t *frame, int w, int h, int x, int y, int columns, int rows, int first, const uint16_t *marks, uint32_t *out)
 {
-	return copy_changed(frame, w, h, (Rect) { x, y, columns, rows }, first, marks, INT32_MAX, out);
+	return copy_changed(frame, w, h, (Rect) { x, y, columns, rows }, first, marks, out);
 }
 
 #elif defined(GIF_ROWS)
@@ -1202,6 +1202,12 @@ PROVE void
 shrink_copy(const uint8_t *src, uint8_t *canvas, int w, int x, int y, int columns, int rows, Rect *changed)
 {
 	*changed = copy_update(src, w, (Rect) { x, y, columns, rows }, canvas);
+}
+
+PROVE int
+shrink_unmarked(const uint16_t *marks, int w, int rows, int word)
+{
+	return last_unmarked(marks, w, rows, word);
 }
 
 PROVE int

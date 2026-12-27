@@ -28,7 +28,7 @@ export const NEVER = [
     ["direct_row", "false: (i32.lt_s (local.get *) (local.get *))", SPAN],
     ["copy_changed", "true: (i32.le_s (local.tee * (i32.load offset=12 *", PART],
     ["mark_update", "true: (i32.le_s (local.get *) (i32.const 0))", "A canvas has at least one word of marks in each row."],
-    ["copy_changed", "false: (i32.gt_s (local.tee * (i32.shr_s (local.tee * (i32.load offset=8 *", PART],
+    ["copy_changed", "false: (i32.gt_s (local.tee * (i32.shr_s (local.get *) (i32.const 4))) (i32.const 0))", PART],
     ["chained_row", "true: (i32.le_s (local.get *) (local.get *))", SPAN],
     ["paeth_rows average_rows", "true: (i32.le_s (local.tee * (block * (result i32) *) (local.get *))", SPAN],
     ["sample_row", "true: (i32.ne (local.get *) (i32.const 1))", "A step has at least one byte."],

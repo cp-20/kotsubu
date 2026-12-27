@@ -124,6 +124,9 @@ const choices = [
     'webp-choice.c': 'weights sum_of_four code_bits is_like_left survey_row level_bits square_bits fill_square square_seen part light red_or_blue '
       + 'green light_bits place_bits places_bits guess_lossy',
   }],
+  ['Whether a frame may be smaller without losses. It is stored in both ways then, and there are proofs for each of them.', {
+    'webp.c': 'unlike edges_of row_work',
+  }],
 ];
 
 // These copy bytes in the same order, or write a constant. The memory proofs know that they write only where they may. The tests
