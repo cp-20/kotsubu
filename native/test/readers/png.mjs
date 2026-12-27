@@ -432,6 +432,14 @@ async function testColors() {
     add("dark samples with 16 bits, gAMA 100000", 0, 16, [odd], { most: 512, ...linear });
     for (const n of [0, 1, 999, 1000, 20000, 43181, 43182, 45455, 47847, 47848, 65000, 1e7, 1e7 + 1, 2 ** 31 - 1, 2 ** 31, 2 ** 32 - 1]) add(`gAMA ${n}`, 2, 8, [gamma(n)], look(n));
     for (const n of [43181, 43182, 47727, 47728, 47847, 47848]) add(`gAMA ${n} with 16 bits`, 2, 16, [gamma(n)], look(n));
+    // Every sample there is, for the usual gamma, a linear one, and both ends of what we use. The proofs take the reader's
+    // table of levels as given, so this has to tell apart all of its entries: none is too close to the middle of two levels.
+    for (const depth of [8, 16]) for (const n of [45455, 100000, 1000, 1e7]) {
+        const c = { name: `all samples with ${depth} bits, gAMA ${n}`, ...picture({ w: 256, h: 2 ** (depth - 8), n: 1, values: many(2 ** depth, i => i) }, depth, 0, { front: [gamma(n)], ...look(n) }), readers: [] };
+        const closest = Math.min(...c.want.steps[0].light.map(([gray]) => Math.abs(gray % 1 - 0.5)));
+        check(closest > 2 * (nearest - 0.5), `${c.name}: ${closest} is too close to tell which level is right`);
+        cases.push(c);
+    }
     for (const size of [0, 3, 5]) add(`gAMA with ${size} bytes`, 2, 8, [["gAMA", bytes(0, 1, 134, 160, 0).subarray(0, size)]]);
 
     // Without gAMA, sRGB changes nothing. A usual gAMA chunk doesn't, either.

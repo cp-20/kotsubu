@@ -19,7 +19,7 @@ This page tells what you can expect from it, and what that is based on.
 
 | Question | Proven | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 451 of the 669 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 466 of the 684 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends | The compiled module, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
@@ -109,7 +109,7 @@ is tested.
 | --- | --- | --- |
 | GIF | The size, the number of frames and plays, the time of each frame ([`fromFile`](../native/proofs/Spec/GifPlacesProof.lean)) and each of its pixels ([`toScreen`](../native/proofs/Spec/GifPlacesProof.lean)) | |
 | BMP | The size and each pixel ([`complete`](../native/proofs/Spec/BmpSameRows.lean)) | |
-| PNG | The size, the kind of its pixels, the palette, and the transparent colors ([`learned_shows`](../native/proofs/Spec/PngInfoSame.lean)). Each pixel is made exactly once, from the right filter, bytes and row above ([`complete`](../native/proofs/Spec/PngSame.lean)). For an animation, the number of frames and the place of each one ([`counted`](../native/proofs/Spec/ApngCounted.lean)) | That no color profile is skipped, that sRGB switches off gamma, the orientation, and how the frames of an animation come together |
+| PNG | The size, the kind of its pixels, the palette, and the transparent colors ([`learned_shows`](../native/proofs/Spec/PngInfoSame.lean)). Each pixel is made exactly once, from the right filter, bytes and row above ([`complete`](../native/proofs/Spec/PngSame.lean)). In a row of any width, each color is the nearest of 256 levels to what the definition gives ([`painted`](../native/proofs/Spec/PngRowSame.lean)), if the table for a gamma is right. For an animation, the number of frames and the place of each one ([`counted`](../native/proofs/Spec/ApngCounted.lean)) | That no color profile is skipped, the table for a gamma, the orientation, and how the frames of an animation come together |
 | Deflate data in PNG and TIFF files | The bytes of one stream, below 2 GiB, if the caller keeps [two rules](proofs.md#deflate-data) about the data and the bytes before ([`statement`](../native/proofs/Spec/DeflatePlaces.lean)). The PNG reader does | That the TIFF reader does, too |
 | JPEG, baseline | Each code ([`codes`](../native/proofs/Spec/JpegPlaces.lean)). If a block starts at the right bit, with the right tables and the right mean before it, then it ends at the right bit, and its waves have the right values ([`squares`](../native/proofs/Spec/JpegPlaces.lean)). Each wave gets to its place ([`places_right`](../native/proofs/Spec/JpegWaves.lean)), and the mean of a block is added to the last one of its component. The bytes of a scan ([`says_right`](../native/proofs/Spec/JpegScanSame.lean)). Large scans are read at four places at once. The tables for that say the same as the codes, and a loop that starts at the right bit with the right tables stays at the same bit and wave as the definition | That each restart marker sets the means back to 0, the choice of the tables, and the order of the blocks. For the four places at once, also that each part of a scan gets its tables, and that each value gets to its place |
 | JPEG, all others | | Everything, such as progressive files |
@@ -121,7 +121,7 @@ is tested.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 451 of these 669
+and another order of steps than the specification. For 466 of these 684
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.

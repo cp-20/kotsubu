@@ -5,6 +5,7 @@
  * place. */
 #pragma once
 #include "png-progress.h"
+#include "png-row.h"
 
 /* The first and last passes need not both have pixels. */
 #define PNG_COUNT(total, first, step) (((total) + (step) - 1 - (first)) / (step))
@@ -78,84 +79,89 @@
 #define PNG_LOOK(p) ({ \
 	const uint8_t *const p_ = (p); \
 	if (together(p_, above)) { \
-		__CPROVER_assert(ahead <= bytes && p_ == above + ahead && ahead >= stored, "the next unread pixel above"); \
-		ahead += 4; \
+		__CPROVER_assert(pair->ahead <= bytes && p_ == above + pair->ahead && pair->ahead >= pair->stored, "the next unread pixel above"); \
+		pair->ahead += 4; \
 	} \
 	load_pixel(p_); \
 })
 #define PNG_STORE_PAIR(dst, v, lane) do { \
 	uint8_t *const dest_ = (dst); \
 	const int part_ = (lane); \
-	__CPROVER_assert(ahead == stored + 8 && (second_out ? dest_ == b + stored && part_ == 3 : \
-		dest_ == a + stored && part_ == 0), "read ahead before the two stores"); \
+	__CPROVER_assert(pair->ahead == pair->stored + 8 && (pair->second_out ? dest_ == b + pair->stored && part_ == 3 : \
+		dest_ == a + pair->stored && part_ == 0), "read ahead before the two stores"); \
 	wasm_v128_store32_lane(dest_, (v), part_); \
-	if (second_out) stored += 4; \
-	second_out = !second_out; \
+	if (pair->second_out) pair->stored += 4; \
+	pair->second_out = !pair->second_out; \
 } while (0)
 /* 16 pixels that are the same as those above. The second output can be the row
  * above itself. Then its copy changes nothing, so the last pixel that both rows
  * have now can still be read there. */
-#define PNG_LOOK_AHEAD(l, c, up, k, two) ({ \
+#define PNG_LOOK_AHEAD(l, c, up, k, two, probe_) ({ \
 	const uint8_t *const up_ = (up); \
-	__CPROVER_assert(up_ == above + ahead && ahead + 64 <= bytes, "the next unread pixels above"); \
-	predicts_above((l), (c), up_, (k), (two)); \
+	__CPROVER_assert(up_ == above + pair->ahead && pair->ahead + 64 <= bytes, "the next unread pixels above"); \
+	predicts_above((l), (c), up_, (k), (two), (probe_)); \
 })
-#define PNG_COPY_PAIR(dst, src, n) do { \
+#define PNG_COPY_PAIR(dst, src, at) do { \
 	uint8_t *const dest_ = (dst); \
 	const uint8_t *const from_ = (src); \
-	__CPROVER_assert((n) == 64 && ahead == stored + 4 && from_ == above + stored && dest_ == (second_out ? b : a) + stored, \
+	__CPROVER_assert(pair->ahead == pair->stored + 4 && from_ == above + pair->stored && dest_ == (pair->second_out ? b : a) + pair->stored, \
 		"copy the next pixels above to both rows"); \
-	memmove(dest_, from_, 64); \
-	if (second_out) { \
-		stored += 64; \
-		copied = ahead = stored; \
+	copy_pixels(dest_, from_, (at)); \
+	if (pair->second_out) { \
+		pair->stored += 64; \
+		pair->copied = pair->ahead = pair->stored; \
 	} \
-	second_out = !second_out; \
+	pair->second_out = !pair->second_out; \
 } while (0)
 #define PNG_LOOK_BACK(p, v, lane) ({ \
 	const uint8_t *const last_ = (p); \
-	__CPROVER_assert(!together(last_, above) || (copied == stored && last_ == above + stored - 4), "the last pixel of a copy"); \
+	__CPROVER_assert(!together(last_, above) || (pair->copied == pair->stored && last_ == above + pair->stored - 4), "the last pixel of a copy"); \
 	wasm_v128_load32_lane(last_, (v), (lane)); \
 })
 
 /* The same for four rows, of which each one but the first can be the row above. So its pixels
  * have to be read before anything is stored at their places, and each row gets all of its
- * pixels in order. `next` is the row whose turn it is, if several stores follow each other. */
-typedef struct { int seen, stored[4], next; } PngStairs;
+ * pixels in order. */
 #define PNG_CLAMPED(n, most) ((n) < 0 ? 0 : (n) > (most) ? (most) : (n))
-#define PNG_STAIRS(x, bytes) (stairs.seen == PNG_CLAMPED(x, bytes) && stairs.stored[0] == PNG_CLAMPED(x, bytes) && \
-	stairs.stored[1] == PNG_CLAMPED((x) - 4, bytes) && stairs.stored[2] == PNG_CLAMPED((x) - 8, bytes) && \
-	stairs.stored[3] == PNG_CLAMPED((x) - 12, bytes) && !stairs.next)
+#define PNG_STAIRS(x, bytes) (stairs->seen == PNG_CLAMPED(x, bytes) && stairs->stored[0] == PNG_CLAMPED(x, bytes) && \
+	stairs->stored[1] == PNG_CLAMPED((x) - 4, bytes) && stairs->stored[2] == PNG_CLAMPED((x) - 8, bytes) && \
+	stairs->stored[3] == PNG_CLAMPED((x) - 12, bytes) && !stairs->next)
 #define PNG_STAIR(k) ((k) == 0 ? a : (k) == 1 ? b : (k) == 2 ? c : d)
 #define PNG_SEE(load, p, n) ({ \
 	const uint8_t *const p_ = (p); \
 	if (together(p_, above)) { \
-		__CPROVER_assert(p_ == above + stairs.seen && stairs.seen + (n) <= bytes, "the next unread pixels above"); \
-		stairs.seen += (n); \
+		__CPROVER_assert(p_ == above + stairs->seen && stairs->seen + (n) <= bytes, "the next unread pixels above"); \
+		stairs->seen += (n); \
 	} \
 	load(p_); \
 })
-#define PNG_SEE_AHEAD(l, corner_, up, k, two) ({ \
+#define PNG_SEE_WITH(p, lane) ({ \
+	const uint8_t *const p_ = (p); \
+	__CPROVER_assert(p_ == above + stairs->seen && stairs->seen + 16 <= bytes, "the next unread pixels above"); \
+	stairs->seen += 16; \
+	png_load(p_, (lane)); \
+})
+#define PNG_SEE_AHEAD(l, corner_, up, k, two, probe_) ({ \
 	const uint8_t *const up_ = (up); \
-	__CPROVER_assert(up_ == above + stairs.seen && stairs.seen + 64 <= bytes, "the next unread pixels above"); \
-	predicts_above((l), (corner_), up_, (k), (two)); \
+	__CPROVER_assert(up_ == above + stairs->seen && stairs->seen + 64 <= bytes, "the next unread pixels above"); \
+	predicts_above((l), (corner_), up_, (k), (two), (probe_)); \
 })
 #define PNG_PUT_NEXT(k, dest, n) do { \
-	__CPROVER_assert((dest) == PNG_STAIR(k) + stairs.stored[k] && stairs.stored[k] + (n) <= stairs.seen, \
+	__CPROVER_assert((dest) == PNG_STAIR(k) + stairs->stored[k] && stairs->stored[k] + (n) <= stairs->seen, \
 		"the next pixels of this row, and nothing above is still needed there"); \
-	stairs.stored[k] += (n); \
+	stairs->stored[k] += (n); \
 } while (0)
 #define PNG_PUT_PIXEL(dest, v, lane) do { \
 	uint8_t *const dest_ = (dest); \
 	PNG_PUT_NEXT(lane, dest_, 4); \
-	wasm_v128_store32_lane(dest_, (v), lane); \
+	png_put_pixel(dest_, (v), (lane), png_size(4)); \
 } while (0)
-/* Four pixels for each row, one row after the other */
-#define PNG_PUT_FOURS(dest, v) do { \
+/* Four or 16 pixels for each row, one row after the other */
+#define PNG_PUT_FOURS(call, n, dest, ...) do { \
 	uint8_t *const dest_ = (dest); \
-	PNG_PUT_NEXT(stairs.next, dest_, 16); \
-	stairs.next = (stairs.next + 1) % 4; \
-	wasm_v128_store(dest_, (v)); \
+	PNG_PUT_NEXT(stairs->next, dest_, n); \
+	stairs->next = (stairs->next + 1) % 4; \
+	call(dest_, __VA_ARGS__); \
 } while (0)
 #define PNG_UNDO_FOUR(expected_, reader, data, up, p, q, s, t, k) do { \
 	const PngReader *const r_ = (reader); \
@@ -199,7 +205,7 @@ typedef struct { int seen, stored[4], next; } PngStairs;
 	((k) % 16 / 4 * (step_) + ((k) % 4 == 3 ? (step_) - 1 : 2 - (k) % 4)) && \
 	(uint16_t) (opaque_).h[(k) % 16 / 2] == ((step_) == 3 && (k) % 4 >= 2 ? 0xff00 : 0))
 #define PNG_READY_LANE(r, k) PNG_LANE((r)->order, (r)->opaque, (r)->step, k)
-#define PNG_READY(r) (!(r)->direct || whichever(png_component, 4 * (r)->full_w, PNG_READY_LANE(r, png_component)))
+#define PNG_READY(r) ((!(r)->direct || PNG_LANES(r)) && ((r)->entries || PNG_SAMPLE_LANES(r)))
 #define PNG_PLAIN(r, in_, out_, n) whichever(png_component, 4 * (r)->w, png_component >= (n) || \
 	!PNG_READY_LANE(r, png_component) || PNG_PLAIN_VALUE((r)->step, in_, out_, png_component))
 
@@ -236,6 +242,8 @@ typedef struct {
 		(result_)->first == PNG_GET(r, PNG_PIXEL_AT(r, NEXT_PLACE(r)))) && \
 	((n) == 1 || (result_)->second == PNG_GET(r, PNG_PIXEL_AT(r, NEXT_PLACE(r) + 1))))
 
+/* The cases of a proof leave out the calls that they can't reach. */
+#define PNG_ONLY(c) do { __CPROVER_assert(c, "the case for this call"); __CPROVER_assume(c); } while (0)
 #define PNG_DIRECT_ARGS(reader, data, up, dest) \
 	const PngReader *const r_ = (reader); \
 	const uint8_t *const p_ = (data), *const up_ = (up); \
@@ -246,6 +254,7 @@ typedef struct {
 	PNG_DIRECT_ARGS(reader, data, up, dest); \
 	const int k_ = (kind); \
 	__CPROVER_assert(k_ == raw[0], "the filter just before this payload"); \
+	PNG_ONLY(PNG_IS_DIRECT && !PNG_OTHER_WAY); \
 	direct_row(r_, p_, up_, dst_, k_); \
 	PNG_MADE(1, dst_, dst_); \
 } while (0)
@@ -254,44 +263,64 @@ typedef struct {
 	uint8_t *const b_ = (other); \
 	__CPROVER_assert(b_ == PNG_PIXEL_AT(r, slot + 1) && raw[0] >= 3 && raw[r->stride] == raw[0] && \
 		(raw[0] == 4) == (paeth_), "two successive rows with the same filter"); \
+	PNG_ONLY(PNG_IS_DIRECT && PNG_OTHER_WAY); \
 	call(r_, p_, up_, dst_, b_); \
 	PNG_MADE(2, dst_, b_); \
 } while (0)
-#define PNG_SAMPLE(reader, data, kind) do { \
+#define PNG_PAINT(reader, data, dest, kind) do { \
 	const PngReader *const r_ = (reader); \
 	const uint8_t *const p_ = (data); \
+	uint8_t *const dst_ = (dest); \
 	const int k_ = (kind); \
-	__CPROVER_assert(r_ == r && !r->direct && !sampled && p_ == raw + 1 && k_ == raw[0], \
-		"one filter and the payload just behind it"); \
-	sample_row(r_, p_, k_); \
-	sampled = 1; \
-} while (0)
-#define PNG_COLORS(call, which, reader, dest) do { \
-	const PngReader *const r_ = (reader); \
-	uint8_t *const dst_ = (dest); \
-	__CPROVER_assert(r_ == r && dst_ == target && sampled && !made.rows && (which), \
-		"convert this reader's samples to pixels in the chosen slot"); \
-	call(r_, dst_); \
+	__CPROVER_assert(r_ == r && !r->direct && !made.rows && p_ == raw + 1 && k_ == raw[0] && dst_ == target, \
+		"one filter and the payload just behind it, for the chosen slot"); \
+	PNG_ONLY(!PNG_IS_DIRECT); \
+	paint_row(r_, p_, dst_, k_); \
 	PNG_MADE(1, dst_, dst_); \
-} while (0)
-#define PNG_CORRECT(call, deep_, reader, dest) do { \
-	const PngReader *const r_ = (reader); \
-	uint8_t *const dst_ = (dest); \
-	__CPROVER_assert(r_ == r && dst_ == target && made.rows == 1 && !made.corrected && !made.keyed && \
-		(deep_) == (r->depth == 16), "adjust the colors of that slot before testing the key"); \
-	call(r_, dst_); \
-	made.first = PNG_GET(r, dst_); \
-	made.corrected = 1; \
+	/* It has proven that. */ \
+	made.corrected = !r->entries && r->levels; \
+	made.keyed = !!r->keyed; \
 } while (0)
 #define PNG_HIDE(reader, dest) do { \
+	PNG_ONLY(PNG_IS_DIRECT); \
 	const PngReader *const r_ = (reader); \
 	uint8_t *const dst_ = (dest); \
 	__CPROVER_assert(r_ == r && made.keyed < made.rows && dst_ == PNG_PIXEL_AT(r, slot + made.keyed), \
 		"apply the key once in each decoded slot"); \
-	hide_key(r_, dst_); \
+	hide_colors(r_, dst_); \
 	if (made.keyed) made.second = PNG_GET(r, dst_); \
 	else made.first = PNG_GET(r, dst_); \
 	made.keyed++; \
+} while (0)
+/* The steps of paint_row(), each once and in this order */
+#define PNG_SAMPLE(reader, data, kind) do { \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (data); \
+	const int k_ = (kind); \
+	__CPROVER_assert(r_ == r && !sampled && p_ == in && k_ == filter, "restore this row with its filter"); \
+	sample_row(r_, p_, k_, &sample); \
+	sampled = 1; \
+} while (0)
+#define PNG_PIXELS_STEP(ready, reader, dest, text) \
+	const PngReader *const r_ = (reader); \
+	uint8_t *const dst_ = (dest); \
+	__CPROVER_assert(r_ == r && dst_ == out && (ready), text)
+#define PNG_COLORS(call, which, reader, dest) do { \
+	PNG_ONLY(which); \
+	PNG_PIXELS_STEP(sampled && !painted, reader, dest, "convert this reader's samples to pixels in the chosen slot"); \
+	call(r_, dst_); \
+	painted = 1; \
+} while (0)
+#define PNG_CORRECT(call, deep_, reader, dest) do { \
+	PNG_ONLY(!PNG_HAS_TABLE); \
+	PNG_PIXELS_STEP(painted && !adjusted && !hidden && (deep_) == (r->depth == 16), reader, dest, "adjust the colors of that slot before testing the key"); \
+	call(r_, dst_); \
+	adjusted = 1; \
+} while (0)
+#define PNG_HIDE_SAMPLES(reader, dest) do { \
+	PNG_PIXELS_STEP(painted && !hidden, reader, dest, "apply the key once"); \
+	hide_samples(r_, dst_); \
+	hidden = 1; \
 } while (0)
 
 /* The last kernel whose destination includes png_held. At the end
@@ -329,6 +358,12 @@ typedef struct {
  * component png_component there, PNG_LAST_STORE says nothing about the value. */
 #define PNG_NOTE(k) do { if (PNG_TOUCHES(r, slot + (k))) PNG_REMEMBER(slot + (k), \
 	png_held < (int) (r)->last + 4 * (r)->full_w ? (r)->pixels[png_held] : 0); } while (0)
+#define PNG_NOTE_LAST() do { \
+	if (PNG_TOUCHES(r, slot + 3)) PNG_NOTE(3); \
+	else if (PNG_TOUCHES(r, slot + 2)) PNG_NOTE(2); \
+	else if (PNG_TOUCHES(r, slot + 1)) PNG_NOTE(1); \
+	else PNG_NOTE(0); \
+} while (0)
 /* The cases of the proof leave out the calls that they can't reach. */
 #define PNG_FOUR(call, paeth_, reader, data, up, first_, second_, third_, last_) do { \
 	const PngReader *const r_ = (reader); \
@@ -343,22 +378,19 @@ typedef struct {
 	__CPROVER_assert(!!PNG_IS_PAETH == (paeth_), "the case for this filter"); \
 	if (!!PNG_IS_PAETH == (paeth_)) { \
 		call(r_, p_, up_, a_, b_, c_, d_); \
-		if (PNG_TOUCHES(r, slot + 3)) PNG_NOTE(3); \
-		else if (PNG_TOUCHES(r, slot + 2)) PNG_NOTE(2); \
-		else if (PNG_TOUCHES(r, slot + 1)) PNG_NOTE(1); \
-		else PNG_NOTE(0); \
+		PNG_NOTE_LAST(); \
 		restored = 4; \
 	} \
 } while (0)
-#define PNG_HIDE_NEXT(reader, dest) do { \
+#define PNG_HIDE_FOUR(reader, first_, second_, third_, last_) do { \
 	const PngReader *const r_ = (reader); \
-	uint8_t *const dst_ = (dest); \
-	__CPROVER_assert(r_ == r && hidden < restored && dst_ == PNG_PIXEL_AT(r, slot + hidden), "apply the key once in each slot"); \
+	uint8_t *const a_ = (first_), *const b_ = (second_), *const c_ = (third_), *const d_ = (last_); \
+	__CPROVER_assert(r_ == r && restored == 4 && !hidden && a_ == a && b_ == b && c_ == c && d_ == d, "apply the key once in each slot"); \
 	__CPROVER_assert(PNG_HAS_KEY, "the case with a key"); \
 	if (PNG_HAS_KEY) { \
-		hide_key(r_, dst_); \
-		PNG_NOTE(hidden); \
-		hidden++; \
+		hide_rows(r_, a_, b_, c_, d_); \
+		PNG_NOTE_LAST(); \
+		hidden = 4; \
 	} \
 } while (0)
 #define PNG_FOUR_STORED(r, b, done, old) ( \

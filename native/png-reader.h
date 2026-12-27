@@ -99,8 +99,8 @@ typedef struct PngReader {
 /* The table for a gamma has a level for each sample. */
 #define PNG_LEVELS(r) ((r)->levels == NULL || object((r)->levels, PNG_LEVEL_COUNT(r)))
 #define PNG_LEVEL_COUNT(r) ((r)->depth == 16 ? 65536 : 256)
-/* A key has the size of a pixel. */
-#define PNG_KEY(r) (!(r)->keyed || (!(r)->entries && (r)->step <= 6))
+/* A key has the size of a pixel, and pixels with alpha have none. */
+#define PNG_KEY(r) (!(r)->keyed || (!(r)->entries && (r)->type != 4 && (r)->type != 6 && (r)->step <= 6))
 #define PNG_PIXELS(r) ((r)->last <= 1 << 28 && object((r)->pixels, (r)->last + 4 * (r)->full_w + PNG_SLACK))
 
 /* Before the first image data there is nothing but what the chunks say. The

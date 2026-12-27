@@ -105,7 +105,14 @@ png_reader_rows(const PngReader *r)
 /* In promises: a row in the canvas or in the ring, and the one above the next
  * row, which is zero at first */
 #define A_ROW(r, p) within((r)->pixels, p, (r)->pixels + (r)->last)
+#ifndef PNG_HAS_ABOVE
+#define PNG_HAS_ABOVE (r->y)
 #define ROW_ABOVE(r, p) ((r)->y ? A_ROW(r, p) : object(p, 4 * (r)->w + SLACK))
+#elif PNG_HAS_ABOVE
+#define ROW_ABOVE(r, p) ((r)->y && A_ROW(r, p))
+#else
+#define ROW_ABOVE(r, p) (!(r)->y && object(p, 4 * (r)->w + SLACK))
+#endif
 /* What the functions for rows of RGB or RGBA need, with the size of these rows.
  * The kernels read some bytes behind them, too. */
 #define DIRECT(r, rows, size, above) (object(r, sizeof(PngReader)) && PNG_ROW(r) && (r)->direct && \
@@ -116,11 +123,116 @@ png_reader_rows(const PngReader *r)
 #define PNG_DEST(r, p) bytes(p, 4 * (r)->w + SLACK)
 #define PNG_DEST_SAMPLES(r) bytes(PNG_LINE(r, (r)->newest + 1), (r)->stride + SLACK)
 
+#ifndef CBMC
+#define PNG_LANE_OF
+#define PNG_PUTS
+#define PNG_SIZE_OF
+#define PNG_PUT_AT(place, size)
+#define PNG_WATCHING
+#define PNG_PAIRING
+#define PNG_STAIRCASE
+#define PNG_AT(p)
+#define PNG_PROBE
+#endif
+/* A proof only has to know two of the bytes that a vector gets: this one, and the one a pixel to its left. */
+#ifdef CBMC
+/* Proof: values; bytewise */
+static vec
+png_load(const uint8_t *p, int lane)
+PROMISE(
+	needs(object(p, 16))
+	writes()
+	gives(lane < 0 || lane >= 16 || PNG_B(returned, lane) == p[lane])
+	gives(lane < 4 || lane >= 20 || PNG_B(returned, lane - 4) == p[lane - 4])
+)
+{
+	return wasm_v128_load(p);
+}
+#define LOAD_WITH(p, lane) png_load(p, lane)
+#define PNG_ABOVE_WITH(p, lane) PNG_SEE_WITH(p, lane)
+#else
+#define LOAD_WITH(p, lane) wasm_v128_load(p)
+#define PNG_ABOVE_WITH(p, lane) wasm_v128_load(p)
+#endif
+
+/* Store four or 16 pixels. In a proof, a store with a constant size is one of single bytes, and that takes
+ * far too much memory in the loops. png_size() gives the same size, but CBMC doesn't see a constant. It would see
+ * one in `returned == n`. */
+#ifdef CBMC
+static int
+png_size(int n)
+PROMISE(needs(1) writes() gives(returned >= n && returned <= n))
+{
+	return n;
+}
+#endif
+
+/* Proof: values; bytewise */
+INLINE void
+put_4(uint8_t *out, vec pixels PNG_PUTS)
+PROMISE(
+	needs(size == 16 && object(out, 16))
+	writes(bytes(out, size))
+	gives(lane < 0 || lane >= 16 || out[lane] == PNG_B(pixels, lane))
+	gives(lane < 4 || lane >= 20 || out[lane - 4] == PNG_B(pixels, lane - 4))
+)
+{
+	wasm_v128_store(out, pixels);
+}
+
+/* Proof: values; bytewise */
+INLINE void
+put_16(uint8_t *out, vec a, vec b, vec c, vec d PNG_PUTS)
+PROMISE(
+	needs(size == 64 && object(out, 64))
+	writes(bytes(out, size))
+	gives(lane < 0 || lane >= 64 || out[lane] == PNG_B_OF_4(a, b, c, d, lane))
+	gives(lane < 4 || lane >= 68 || out[lane - 4] == PNG_B_OF_4(a, b, c, d, lane - 4))
+)
+{
+	wasm_v128_store(out, a);
+	wasm_v128_store(out + 16, b);
+	wasm_v128_store(out + 32, c);
+	wasm_v128_store(out + 48, d);
+}
+
 INLINE vec
 load_pixel(const uint8_t *p)
 {
 	return wasm_v128_load32_zero(p);
 }
+#ifdef CBMC
+/* Proof: values; bytewise */
+static vec
+png_load_pixel(const uint8_t *p)
+PROMISE(
+	needs(object(p, 4))
+	writes()
+	gives(returned.b[0] == p[0] && returned.b[1] == p[1] && returned.b[2] == p[2] && returned.b[3] == p[3])
+)
+{
+	return load_pixel(p);
+}
+
+/* Proof: values; bytewise */
+static void
+png_put_pixel(uint8_t *out, vec pixels, int lane, int size)
+PROMISE(
+	needs(size == 4 && object(out, 4) && lane >= 0 && lane < 4)
+	writes(bytes(out, size))
+	gives(out[PNG_COLUMN] == PNG_B(pixels, 4 * lane + PNG_COLUMN))
+)
+{
+	if (lane == 0)
+		wasm_v128_store32_lane(out, pixels, 0);
+	else if (lane == 1)
+		wasm_v128_store32_lane(out, pixels, 1);
+	else if (lane == 2)
+		wasm_v128_store32_lane(out, pixels, 2);
+	else
+		wasm_v128_store32_lane(out, pixels, 3);
+}
+#endif
 
 /* The predictor is what is nearest to left + up - corner. That is the corner
  * if it lies in the middle third of the range between the other two. If not,
@@ -137,21 +249,35 @@ paeth(vec left, vec up, vec corner)
 	return wasm_v128_or(end, wasm_v128_and(corner, wasm_v128_and(above, below)));
 }
 
-/* What these filters add to a pixel */
+/* What these filters add to a pixel. Proof: values */
 INLINE vec
-guess_from(const int filter, vec left, vec up, vec corner)
+guess_from(const int filter, vec left, vec up, vec corner PNG_LANE_OF)
+PROMISE(
+	needs(filter == SUB || filter == AVERAGE || filter == PAETH)
+	writes()
+	gives(PNG_GUESSED(lane & 7) && PNG_GUESSED((lane & 7) ^ 4))
+	gives(!PNG_BYTES_IN(left) || !PNG_BYTES_IN(up) || !PNG_BYTES_IN(corner) || PNG_BYTES_IN(returned))
+)
 {
 	return filter == PAETH ? paeth(left, up, corner) : filter == AVERAGE ? wasm_u16x8_shr(wasm_i16x8_add(left, up), 1) : left;
 }
 
 /* From two RGB or RGBA pixels at bytes 0 and 4 to 16-bit BGRA. For RGB, the
  * alpha is garbage until the end. */
-#define WIDE KEPT8(2, -1, 1, -1, 0, -1, 3, -1, 6, -1, 5, -1, 4, -1, 7, -1)
-
-/* Which bits occur in the next 16 differences of RGB or RGBA pixels? */
 INLINE vec
-any_raw(const uint8_t *p, const int step)
-PROMISE(needs((step == 3 || step == 4) && object(p, 16 * step)) writes())
+wide_order(void)
+{
+	return KEPT8(2, -1, 1, -1, 0, -1, 3, -1, 6, -1, 5, -1, 4, -1, 7, -1);
+}
+
+/* Which bits occur in the next 16 differences of RGB or RGBA pixels? Proof: values; bytewise */
+INLINE vec
+any_raw(const uint8_t *p, const int step PNG_PROBE)
+PROMISE(
+	needs((step == 3 || step == 4) && object(p, 16 * step))
+	writes()
+	gives(probe < 0 || probe >= 16 * step || !(p[probe] & ~PNG_B(returned, probe % 16)))
+)
 {
 	const vec a = wasm_v128_or(wasm_v128_load(p), wasm_v128_load(p + 16)), b = wasm_v128_load(p + 32);
 	return wasm_v128_or(a, step == 4 ? wasm_v128_or(b, wasm_v128_load(p + 48)) : b);
@@ -159,16 +285,23 @@ PROMISE(needs((step == 3 || step == 4) && object(p, 16 * step)) writes())
 
 /* Once left equals corner, Paeth predicts the pixel above, so a run of
  * zeros copies that row. Average does too when the color stays the same
- * in the upper row and at the start of both rows. */
+ * in the upper row and at the start of both rows. Proof: values; bytewise */
 INLINE int
-predicts_above(vec left, vec corner, const uint8_t *above, int filter, int both)
-PROMISE(needs(object(above, 64)) writes())
+predicts_above(const vec *left, const vec *corner, const uint8_t *above, int filter, int both PNG_PROBE)
+PROMISE(
+	needs(object(left, sizeof(vec)) && object(corner, sizeof(vec)) && object(above, 64) && probe >= -(1 << 20))
+	writes()
+	gives(!returned || (PNG_LOW(*left) == PNG_LOW(*corner) && PNG_HIGH(*left) == PNG_HIGH(*corner)))
+	/* Without Paeth, all pixels above are the same as these: here that is about the first one, this one and the one in front of it. */
+	gives(!returned || filter == PAETH || !PNG_IS_BYTE(PNG_LOW(*left)) || (above[PNG_COLUMN] == PNG_LOW(*left) && PNG_SAME_THERE(probe) && PNG_SAME_THERE(probe - 4)))
+	gives(!returned || filter == PAETH || !both || !PNG_IS_BYTE(PNG_LOW(*left)) || !PNG_IS_BYTE(PNG_HIGH(*left)) || PNG_LOW(*left) == PNG_HIGH(*left))
+)
 {
-	if (wasm_v128_any_true(wasm_v128_xor(left, corner)))
+	if (wasm_v128_any_true(wasm_v128_xor(*left, *corner)))
 		return 0;
 	if (filter == PAETH)
 		return 1;
-	const vec p = wasm_u8x16_narrow_i16x8(left, left);
+	const vec p = wasm_u8x16_narrow_i16x8(*left, *left);
 	const vec pixel = wasm_i32x4_shuffle(p, p, 0, 0, 0, 0);
 	if (both && wasm_v128_any_true(wasm_v128_xor(p, pixel)))
 		return 0;
@@ -179,77 +312,156 @@ PROMISE(needs(object(above, 64)) writes())
 	return !wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)));
 }
 
-#define TWO_ROWS(r, row, above, a, b) PROMISE( \
-	needs(DIRECT(r, row, 2 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b)) \
+/* Copy 16 pixels, also to the same place. */
+INLINE void
+copy_pixels(uint8_t *out, const uint8_t *from PNG_LANE_OF)
+{
+	const vec a = LOAD_WITH(from, lane), b = LOAD_WITH(from + 16, lane - 16);
+	const vec c = LOAD_WITH(from + 32, lane - 32), d = LOAD_WITH(from + 48, lane - 48);
+	put_16(out, a, b, c, d PNG_PUT_AT(lane, 64));
+}
+
+/* The row is right if the lanes for its pixels are, and if the rows stand apart as they have to. */
+#define RESTORED_ROW(r, apart, filter, row, up, corner, out) gives(!PNG_LANES(r) || !(apart) || whichever(png_component, 4 * (r)->w, \
+	PNG_RESTORES_PIXEL(filter, (r)->step, row, up, corner, out, png_component)))
+/* The new rows can't overlap. Only the last one can take the place of the row above. */
+#define TWO_APART(r, above, a, b) (PNG_STAND_APART(r, above, a) && PNG_STAND_APART(r, a, b) && ((above) == (b) || PNG_STAND_APART(r, above, b)))
+#define TWO_ROWS(r, row, above, a, b, filter) PROMISE( \
+	needs(DIRECT(r, row, 2 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b) && ((filter) == PAETH || (filter) == AVERAGE)) \
 	writes(bytes(a, 4 * r->w), bytes(b, 4 * r->w)) \
+	RESTORED_ROW(r, TWO_APART(r, above, a, b), filter, row, before((above)[png_component]), before((above)[PNG_BEHIND(png_component)]), a) \
+	RESTORED_ROW(r, TWO_APART(r, above, a, b), filter, row + r->stride, a[png_component], a[PNG_BEHIND(png_component)], b) \
 )
 
+/* Four pixels of RGB or RGBA in another order */
+#define NEXT_FOUR(in, order) pick(wasm_v128_load(in), order)
+#ifdef CBMC
+/* Proof: values; bytewise */
+static vec
+png_next_four(const uint8_t *in, const vec *order, int step)
+PROMISE(
+	needs(object(in, 16) && object(order, sizeof(vec)) && (step == 3 || step == 4))
+	writes()
+	gives(PNG_ORDERED(0) && PNG_ORDERED(1) && PNG_ORDERED(2) && PNG_ORDERED(3))
+)
+{
+	return NEXT_FOUR(in, *order);
+}
+#undef NEXT_FOUR
+#define NEXT_FOUR(in, order) png_next_four(in, &(order), r->step)
+#endif
+
 /* Undo Paeth or the average in two rows at the same time. The first one is a pixel
- * ahead, so its last result is already above the next pixel of the second one. */
+ * ahead, so its last result is already above the next pixel of the second one. This is for the pixels from byte x
+ * up to `end`. `left` has the last pixel of each row, and `corner` what is above them, with those of the first row in
+ * the low half. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
 #ifdef CBMC
 #define load_pixel(...) PNG_LOOK(__VA_ARGS__)
 #define wasm_v128_store32_lane(...) PNG_STORE_PAIR(__VA_ARGS__)
 #define wasm_v128_load32_lane(...) PNG_LOOK_BACK(__VA_ARGS__)
 #define predicts_above(...) PNG_LOOK_AHEAD(__VA_ARGS__)
-#define memmove(...) PNG_COPY_PAIR(__VA_ARGS__)
+#define copy_pixels(...) PNG_COPY_PAIR(__VA_ARGS__)
 #endif
 INLINE void
-undo_two_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, const int filter)
-TWO_ROWS(r, row, above, a, b)
-{
-	const int step = r->step, bytes = 4 * r->w;
-	const uint8_t *in = row, *second = row + r->stride;
-	const vec wide = WIDE, opaque = r->opaque;
-#ifdef CBMC
-	int ahead = 0, stored = 0, second_out = 0, copied = 0;
-#endif
-	/* The low half belongs to the first row. */
-	vec corner = wasm_u16x8_extend_low_u8x16(load_pixel(above));
-	vec left = wasm_i8x16_add(filter == PAETH ? corner : wasm_u16x8_shr(corner, 1), pick(load_pixel(in), wide));
-#define TWO_PIXELS() LOOP( \
-	writes(x, in, second, corner, left, bytes(a, bytes), bytes(b, bytes), ahead, stored, second_out, copied) \
-	keeps(x >= entered(x) && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
-	keeps(together(second, row) && moved(second, row) == r->stride + moved(in, row)) \
-	keeps(stored == x && ahead == x + 4 && !second_out) \
-	lessens(bytes - x) \
+pair_up(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, const int filter, vec *left, vec *corner, int x, const int end PNG_PAIRING)
+PROMISE(
+	needs(DIRECT(r, row, 2 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b) && (filter == PAETH || filter == AVERAGE))
+	needs(object(left, sizeof(vec)) && object(corner, sizeof(vec)) && object(pair, sizeof(PngPair)))
+	needs(x >= 0 && x < end && x % 4 == 0 && end <= 4 * r->w && end % 4 == 0)
+	needs(PNG_PAIR_LOOKS(r, pair, row, TWO_APART(r, above, a, b)) && PNG_PAIR_IS(pair, filter, above, a, b, x, *left, *corner))
+	writes(whole(left), whole(corner), PNG_PAIR_CHANGES(pair), bytes(a + x, end - x), bytes(b + x, end - x))
+	gives(PNG_PAIR_IS(pair, filter, above, a, b, end, *left, *corner))
 )
-	for (int x = 0; x < bytes;)
-	TWO_PIXELS()
+{
+	const int step = r->step;
+	only_proof(const int bytes = 4 * r->w;)
+	const uint8_t *in = row + step * (x / 4), *second = in + r->stride;
+	const vec wide = wide_order(), opaque = r->opaque;
+	only_proof(const int start = x;)
+	for (; x < end; x += 4)
+	LOOP(
+		writes(x, in, second, whole(left), whole(corner), PNG_PAIR_CHANGES(pair), bytes(a + start, end - start), bytes(b + start, end - start))
+		keeps(x >= start && x <= end && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
+		keeps(PNG_PAIR_IS(pair, filter, above, a, b, x, *left, *corner))
+		keeps(together(second, row) && moved(second, row) == r->stride + moved(in, row))
+		lessens(end - x)
+	)
 	{
 		remember(in, row);
 		remember(second, row);
-		if (step == 4 && x + 64 < bytes && predicts_above(left, corner, above + x + 4, filter, 1) &&
-			!wasm_v128_any_true(wasm_v128_or(any_raw(in + 4, 4), any_raw(second, 4)))) {
-			/* The ring can reuse the upper row for b. */
-			memmove(a + x, above + x, 64);
-			memmove(b + x, above + x, 64);
-			in += 64;
-			second += 64;
+		in += step;
+		const vec raw = pick(wasm_v128_load32_lane(second, load_pixel(in), 1), wide);
+		second += step;
+		const vec up = low_halves(wasm_u16x8_extend_low_u8x16(load_pixel(above + x + 4)), *left);
+		const vec next = wasm_i8x16_add(raw, guess_from(filter, *left, up, *corner PNG_AT(PNG_COLUMN)));
+		const vec done = wasm_v128_or(wasm_u8x16_narrow_i16x8(*left, next), opaque);
+		wasm_v128_store32_lane(a + x, done, 0);
+		only_proof(PNG_NOTE_BYTES(pair->first, a, x, 4);)
+		wasm_v128_store32_lane(b + x, done, 3);
+		only_proof(PNG_NOTE_BELOW(pair->other, pair->first, b, x, 4);)
+		*corner = up;
+		*left = next;
+	}
+}
+
+/* Are the next 16 pixels of both rows the same as those above? Then copy them. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
+INLINE int
+copy_pair(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, const int filter, vec *left, vec *corner, const int x PNG_PAIRING)
+PROMISE(
+	needs(DIRECT(r, row, 2 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b) && (filter == PAETH || filter == AVERAGE))
+	needs(object(left, sizeof(vec)) && object(corner, sizeof(vec)) && object(pair, sizeof(PngPair)))
+	needs(r->step == 4 && x >= 0 && x % 4 == 0 && x < 4 * r->w - 64)
+	needs(PNG_PAIR_LOOKS(r, pair, row, TWO_APART(r, above, a, b)) && PNG_PAIR_IS(pair, filter, above, a, b, x, *left, *corner))
+	writes(whole(left), whole(corner), PNG_PAIR_CHANGES(pair), bytes(a, 4 * r->w), bytes(b, 4 * r->w))
+	gives(PNG_PAIR_IS(pair, filter, above, a, b, returned ? x + 64 : x, *left, *corner))
+)
+{
+	only_proof(const int bytes = 4 * r->w;)
+	const uint8_t *const in = row + x, *const second = in + r->stride;
+	if (!predicts_above(left, corner, above + x + 4, filter, 1 PNG_AT(pair->first.k - x - 4)) ||
+		wasm_v128_any_true(wasm_v128_or(any_raw(in + 4, 4 PNG_AT(PNG_RAW_FROM(pair->first, 4, x + 4))), any_raw(second, 4 PNG_AT(PNG_RAW_FROM(pair->first, 4, x))))))
+		return 0;
+	/* The ring can reuse the upper row for b. */
+	copy_pixels(a + x, above + x PNG_AT(pair->first.k - x));
+	only_proof(PNG_NOTE_BYTES(pair->first, a, x, 64);)
+	copy_pixels(b + x, above + x PNG_AT(pair->first.k - x));
+	only_proof(PNG_NOTE_BELOW(pair->other, pair->first, b, x, 64);)
+	const uint8_t *const next = above + x + 64;
+	*left = *corner = wasm_u16x8_extend_low_u8x16(wasm_v128_load32_lane(next - 4, load_pixel(next), 1));
+	return 1;
+}
+
+/* All pixels of two rows. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
+INLINE void
+undo_two_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, const int filter)
+TWO_ROWS(r, row, above, a, b, filter)
+{
+	const int bytes = 4 * r->w;
+	const vec wide = wide_order();
+#ifdef CBMC
+	PngPair both = { .first = PNG_WATCH_PIXEL(r, TWO_APART(r, above, a, b), row, above) }, *const pair = &both;
+	both.other = PNG_WATCH_PIXEL(r, both.first.k >= 0, row + r->stride, above);
+#endif
+	vec corner = wasm_u16x8_extend_low_u8x16(load_pixel(above));
+	vec left = wasm_i8x16_add(filter == PAETH ? corner : wasm_u16x8_shr(corner, 1), pick(load_pixel(row), wide));
+	for (int x = 0; x < bytes;)
+	LOOP(
+		writes(x, corner, left, PNG_PAIR_CHANGES(pair), bytes(a, bytes), bytes(b, bytes))
+		keeps(x >= 0 && x <= bytes && x % 4 == 0)
+		keeps(PNG_PAIR_IS(pair, filter, above, a, b, x, left, corner))
+		lessens(bytes - x)
+	)
+	{
+		if (r->step == 4 && x + 64 < bytes && copy_pair(r, row, above, a, b, filter, &left, &corner, x PNG_AT(pair)))
 			x += 64;
-			left = corner = wasm_u16x8_extend_low_u8x16(wasm_v128_load32_lane(above + x - 4, load_pixel(above + x), 1));
-			continue;
-		}
-		const int end = step == 4 && x + 64 < bytes ? x + 64 : bytes;
-		for (; x < end; x += 4)
-		TWO_PIXELS()
-		{
-			remember(in, row);
-			remember(second, row);
-			in += step;
-			const vec raw = pick(wasm_v128_load32_lane(second, load_pixel(in), 1), wide);
-			second += step;
-			const vec up = low_halves(wasm_u16x8_extend_low_u8x16(load_pixel(above + x + 4)), left);
-			const vec next = wasm_i8x16_add(raw, guess_from(filter, left, up, corner));
-			const vec done = wasm_v128_or(wasm_u8x16_narrow_i16x8(left, next), opaque);
-			wasm_v128_store32_lane(a + x, done, 0);
-			wasm_v128_store32_lane(b + x, done, 3);
-			corner = up;
-			left = next;
+		else {
+			const int next = r->step == 4 && x + 64 < bytes ? x + 64 : bytes;
+			pair_up(r, row, above, a, b, filter, &left, &corner, x, next PNG_AT(pair));
+			x = next;
 		}
 	}
-#undef TWO_PIXELS
 #ifdef CBMC
-	__CPROVER_assert(stored == bytes && !second_out, "both direct rows were written");
+	__CPROVER_assert(pair->stored == bytes && !pair->second_out, "both direct rows were written");
 #endif
 }
 #ifdef CBMC
@@ -257,15 +469,16 @@ TWO_ROWS(r, row, above, a, b)
 #undef wasm_v128_store32_lane
 #undef wasm_v128_load32_lane
 #undef predicts_above
-#undef memmove
+#undef copy_pixels
 #endif
 
 #ifdef CBMC
 #define undo_two_rows(...) PNG_UNDO(4, __VA_ARGS__)
 #endif
+/* Proof: cases PNG_HAS_ABOVE; separate; no-tables */
 STEP void
 paeth_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b)
-TWO_ROWS(r, row, above, a, b)
+TWO_ROWS(r, row, above, a, b, PAETH)
 {
 	undo_two_rows(r, row, above, a, b, PAETH);
 }
@@ -274,9 +487,10 @@ TWO_ROWS(r, row, above, a, b)
 #undef undo_two_rows
 #define undo_two_rows(...) PNG_UNDO(3, __VA_ARGS__)
 #endif
+/* Proof: cases PNG_HAS_ABOVE; separate; no-tables */
 STEP void
 average_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b)
-TWO_ROWS(r, row, above, a, b)
+TWO_ROWS(r, row, above, a, b, AVERAGE)
 {
 	undo_two_rows(r, row, above, a, b, AVERAGE);
 }
@@ -288,128 +502,277 @@ TWO_ROWS(r, row, above, a, b)
  * the low halves. Each row is a pixel ahead of the next one, so every pixel above is ready. */
 typedef struct { vec left, corner, lower_left, lower_corner; } Stairs;
 
-/* The next pixel of each row. That of the first one is below the low or the high half of `above`. */
+/* What the loops for four rows need of the reader. They would read it again for each step otherwise: the compiler
+ * doesn't know that no pixel is a part of the reader. */
+typedef struct { int step, bytes; size_t down; vec order, opaque; } Fixed;
+
+/* The next pixel of each row. That of the first one is below the low or the high half of `above`. Proof: values */
 INLINE void
 step_down(Stairs *s, vec raw, vec lower_raw, vec above, const int high, const int filter)
+PROMISE(
+	needs(object(s, sizeof(Stairs)) && (filter == PAETH || filter == AVERAGE))
+	writes(whole(s))
+	gives(PNG_STEPPED(s->left, s->corner, 0, raw, before(s->left), before(s->corner), above.h[(high ? 4 : 0) + PNG_COLUMN]))
+	gives(PNG_STEPPED(s->left, s->corner, 4, raw, before(s->left), before(s->corner), before(s->left).h[PNG_COLUMN]))
+	gives(PNG_STEPPED(s->lower_left, s->lower_corner, 0, lower_raw, before(s->lower_left), before(s->lower_corner), before(s->left).h[4 + PNG_COLUMN]))
+	gives(PNG_STEPPED(s->lower_left, s->lower_corner, 4, lower_raw, before(s->lower_left), before(s->lower_corner), before(s->lower_left).h[PNG_COLUMN]))
+)
 {
 	const vec up = high ? wasm_i64x2_shuffle(above, s->left, 1, 2) : low_halves(above, s->left);
 	const vec lower_up = wasm_i64x2_shuffle(s->left, s->lower_left, 1, 2);
-	s->left = wasm_i8x16_add(raw, guess_from(filter, s->left, up, s->corner));
-	s->lower_left = wasm_i8x16_add(lower_raw, guess_from(filter, s->lower_left, lower_up, s->lower_corner));
+	s->left = wasm_i8x16_add(raw, guess_from(filter, s->left, up, s->corner PNG_AT(PNG_COLUMN)));
+	s->lower_left = wasm_i8x16_add(lower_raw, guess_from(filter, s->lower_left, lower_up, s->lower_corner PNG_AT(PNG_COLUMN)));
 	s->corner = up;
 	s->lower_corner = lower_up;
 }
 
-/* Store the pixels of two rows, the first of which are in the lanes 0 and 2. */
-#define STORE_FOURS(a, b, first, rest) \
-	wasm_v128_store(a, wasm_v128_or(wasm_i32x4_shuffle(first, rest, 0, 2, 4, 6), opaque)); \
-	wasm_v128_store(b, wasm_v128_or(wasm_i32x4_shuffle(first, rest, 1, 3, 5, 7), opaque))
-
-#define FOUR_ROWS(r, row, above, a, b, c, d) PROMISE( \
+/* The new rows can't overlap. Each but the first can take the place of the row above. */
+#define FOUR_APART(r, above, a, b, c, d) (TWO_APART(r, above, a, b) && TWO_APART(r, above, a, c) && TWO_APART(r, above, a, d) && \
+	PNG_STAND_APART(r, b, c) && PNG_STAND_APART(r, b, d) && PNG_STAND_APART(r, c, d))
+#define FOUR_ROWS(r, row, above, a, b, c, d, filter) PROMISE( \
 	needs(DIRECT(r, row, 4 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b) && A_ROW(r, c) && A_ROW(r, d)) \
-	writes(bytes(a, 4 * r->w), bytes(b, 4 * r->w), bytes(c, 4 * r->w), bytes(d, 4 * r->w)) \
+	needs((filter) == PAETH || (filter) == AVERAGE) \
+	writes(whole(r->pixels)) \
+	gives(PNG_FOUR_CHANGE(r, before)) \
+	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), filter, row, before((above)[png_component]), before((above)[PNG_BEHIND(png_component)]), a) \
+	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), filter, row + r->stride, a[png_component], a[PNG_BEHIND(png_component)], b) \
+	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), filter, row + 2 * r->stride, b[png_component], b[PNG_BEHIND(png_component)], c) \
+	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), filter, row + 3 * r->stride, c[png_component], c[PNG_BEHIND(png_component)], d) \
 )
 
 #ifdef CBMC
-#define load_pixel(...) PNG_SEE(load_pixel, __VA_ARGS__, 4)
+#define load_pixel(...) PNG_SEE(png_load_pixel, __VA_ARGS__, 4)
 #define wasm_v128_load(...) PNG_SEE(wasm_v128_load, __VA_ARGS__, 16)
-#define wasm_v128_store(...) PNG_PUT_FOURS(__VA_ARGS__)
+#define put_4(...) PNG_PUT_FOURS(put_4, 16, __VA_ARGS__)
+#define put_16(...) PNG_PUT_FOURS(put_16, 64, __VA_ARGS__)
 #define wasm_v128_store32_lane(...) PNG_PUT_PIXEL(__VA_ARGS__)
 #define predicts_above(...) PNG_SEE_AHEAD(__VA_ARGS__)
 #endif
 /* Undo Paeth or the average in four rows at the same time. Here, x is the place in the first
- * row. At the start and the end, some of the others have no pixel. */
+ * row, and the others are a pixel behind the one above them. The next functions are the ways to
+ * go on from there. */
+#define ON_THE_STAIRS(more) \
+	needs(DIRECT(r, row, 4 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b) && A_ROW(r, c) && A_ROW(r, d)) \
+	needs((filter == PAETH || filter == AVERAGE) && object(s, sizeof(Stairs)) && object(stairs, sizeof(PngStairs))) \
+	needs(object(fixed, sizeof(Fixed)) && PNG_FIXED(r, fixed)) \
+	needs(x >= 0 && x % 4 == 0 && (more)) \
+	needs(PNG_STAIRS_LOOK(r, stairs, row, FOUR_APART(r, above, a, b, c, d)) && PNG_ON_STAIRS(stairs, *s, filter, above, x, 4 * r->w)) \
+	writes(whole(s), PNG_STAIRS_CHANGE(stairs), whole(r->pixels)) \
+	gives(PNG_FOUR_CHANGE(r, before))
+
+/* One pixel of each row that has one. That is for the start and the end. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
+INLINE void
+next_pixels(const PngReader *r, const Fixed *fixed, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, const int filter, Stairs *s, const int x PNG_STAIRCASE)
+PROMISE(
+	ON_THE_STAIRS(x < 4 * r->w + 12)
+	needs(PNG_BEFORE_ROWS(*s, x))
+	gives(PNG_BEFORE_ROWS(*s, x + 4))
+	gives(PNG_ON_STAIRS(stairs, *s, filter, above, x + 4, 4 * r->w))
+)
+{
+	(void) r;
+	const int step = fixed->step, bytes = fixed->bytes;
+	/* From a pixel to the one that is next in the row below it */
+	const size_t down = fixed->down;
+	const uint8_t *const in = row + step * (x / 4);
+	const vec none = wasm_i32x4_splat(0), wide = wide_order(), opaque = fixed->opaque;
+#define PIXEL(k) (x >= 4 * (k) && x < bytes + 4 * (k) ? load_pixel(in + (k) * down) : none)
+	const vec raw = zip_low32(PIXEL(0), PIXEL(1)), lower_raw = zip_low32(PIXEL(2), PIXEL(3));
+#undef PIXEL
+	const vec up = x < bytes ? load_pixel(above + x) : none;
+	step_down(s, pick(raw, wide), pick(lower_raw, wide), wasm_u16x8_extend_low_u8x16(up), 0, filter);
+	const vec done = wasm_v128_or(wasm_u8x16_narrow_i16x8(s->left, s->lower_left), opaque);
+	if (x < bytes)
+		wasm_v128_store32_lane(a + x, done, 0);
+	if (x >= 4 && x < bytes + 4)
+		wasm_v128_store32_lane(b + x - 4, done, 1);
+	if (x >= 8 && x < bytes + 8)
+		wasm_v128_store32_lane(c + x - 8, done, 2);
+	if (x >= 12)
+		wasm_v128_store32_lane(d + x - 12, done, 3);
+	only_proof(PNG_NOTE_STAIRS(stairs->steps, x, 4);)
+}
+
+/* Are the next 16 pixels of each row the same as those above? Then copy them. Returns the next place. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
+INLINE int
+copy_below(const PngReader *r, const Fixed *fixed, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, const int filter, Stairs *s, const int x PNG_STAIRCASE)
+PROMISE(
+	ON_THE_STAIRS(x >= 12 && x <= 4 * r->w - 64)
+	gives(returned >= x && returned <= 4 * r->w && returned % 4 == 0)
+	gives(PNG_ON_STAIRS(stairs, *s, filter, above, returned, 4 * r->w))
+)
+{
+	(void) r;
+	const int step = fixed->step;
+	only_proof(const int bytes = 4 * r->w;)
+	const size_t down = fixed->down;
+	const uint8_t *const in = row + step * (x / 4);
+	const vec opaque = fixed->opaque, left = s->left, corner = s->corner, lower_left = s->lower_left, lower_corner = s->lower_corner;
+	if (!predicts_above(&left, &corner, above + x, filter, 1 PNG_AT(stairs->steps[0].k - x)) ||
+		!predicts_above(&lower_left, &lower_corner, above + x, filter, 1 PNG_AT(stairs->steps[0].k - x)) ||
+		wasm_v128_any_true(wasm_v128_or(
+			wasm_v128_or(any_raw(in, step PNG_AT(PNG_RAW_FROM(stairs->steps[0], step, moved(in, row)))),
+				any_raw(in + down, step PNG_AT(PNG_RAW_FROM(stairs->steps[0], step, moved(in, row) - step)))),
+			wasm_v128_or(any_raw(in + 2 * down, step PNG_AT(PNG_RAW_FROM(stairs->steps[0], step, moved(in, row) - 2 * step))),
+				any_raw(in + 3 * down, step PNG_AT(PNG_RAW_FROM(stairs->steps[0], step, moved(in, row) - 3 * step)))))))
+		return x;
+	/* The last pixel of each row, and that of the first row at the end. The first three
+	 * are the same as above them, so they are also the next ones of the rows below. */
+	const vec last = wasm_v128_or(wasm_u8x16_narrow_i16x8(left, lower_left), opaque);
+	const vec before = wasm_i32x4_shuffle(last, last, 3, 2, 1, 0);
+#define ABOVE(i) wasm_v128_or(PNG_ABOVE_WITH(above + x + 16 * (i), stairs->steps[0].k - x - 16 * (i)), opaque)
+	const vec first = ABOVE(0), second = ABOVE(1), third = ABOVE(2), end = ABOVE(3);
+#undef ABOVE
+	put_16(a + x, first, second, third, end PNG_PUT_AT(stairs->steps[0].k - x, 64));
+#define PUT_LATER(row, n, one, two, three, four) \
+	put_16(row + x - 4 * (n), wasm_i32x4_shuffle(before, first, one, two, three, four), wasm_i32x4_shuffle(first, second, one, two, three, four), \
+		wasm_i32x4_shuffle(second, third, one, two, three, four), wasm_i32x4_shuffle(third, end, one, two, three, four) \
+		PNG_PUT_AT(stairs->steps[0].k - x + 4 * (n), 64))
+	PUT_LATER(b, 1, 3, 4, 5, 6);
+	PUT_LATER(c, 2, 2, 3, 4, 5);
+	PUT_LATER(d, 3, 1, 2, 3, 4);
+#undef PUT_LATER
+	only_proof(PNG_NOTE_STAIRS(stairs->steps, x, 64);)
+	s->left = s->corner = wasm_u16x8_extend_low_u8x16(wasm_i32x4_shuffle(end, end, 3, 2, 3, 2));
+	s->lower_left = s->lower_corner = wasm_u16x8_extend_low_u8x16(wasm_i32x4_shuffle(end, end, 1, 0, 1, 0));
+	return x + 64;
+}
+
+/* The next four pixels of four rows, only in vectors. From what each row has in the file, and what is above the first one.
+ * Proof: values */
+INLINE void
+climb(Stairs *s, const vec *in, const vec up, const int filter, const vec *opaque, vec *out)
+PROMISE(
+	needs(object(s, sizeof(Stairs)) && object(in, 4 * sizeof(vec)) && object(out, 4 * sizeof(vec)) && object(opaque, sizeof(vec)) && (filter == PAETH || filter == AVERAGE))
+	needs(PNG_IS_BYTE(PNG_LOW(s->left)) && PNG_IS_BYTE(PNG_HIGH(s->left)) && PNG_IS_BYTE(PNG_LOW(s->lower_left)) && PNG_IS_BYTE(PNG_HIGH(s->lower_left)))
+	needs(PNG_IS_BYTE(PNG_LOW(s->corner)) && PNG_IS_BYTE(PNG_HIGH(s->corner)) && PNG_IS_BYTE(PNG_LOW(s->lower_corner)) && PNG_IS_BYTE(PNG_HIGH(s->lower_corner)))
+	writes(whole(s), bytes(out, 4 * sizeof(vec)))
+	gives(PNG_CLIMBS(0, PNG_LOW, left, corner, PNG_LOW(before(s->left)), PNG_LOW(before(s->corner)), PNG_B4(up, 0, PNG_COLUMN), PNG_B4(up, 4, PNG_COLUMN), PNG_B4(up, 8, PNG_COLUMN), PNG_B4(up, 12, PNG_COLUMN)))
+	gives(PNG_CLIMBS(1, PNG_HIGH, left, corner, PNG_HIGH(before(s->left)), PNG_HIGH(before(s->corner)), PNG_LOW(before(s->left)), PNG_CLIMBED(0, 0), PNG_CLIMBED(0, 1), PNG_CLIMBED(0, 2)))
+	gives(PNG_CLIMBS(2, PNG_LOW, lower_left, lower_corner, PNG_LOW(before(s->lower_left)), PNG_LOW(before(s->lower_corner)), PNG_HIGH(before(s->left)), PNG_CLIMBED(1, 0), PNG_CLIMBED(1, 1), PNG_CLIMBED(1, 2)))
+	gives(PNG_CLIMBS(3, PNG_HIGH, lower_left, lower_corner, PNG_HIGH(before(s->lower_left)), PNG_HIGH(before(s->lower_corner)), PNG_LOW(before(s->lower_left)), PNG_CLIMBED(2, 0), PNG_CLIMBED(2, 1), PNG_CLIMBED(2, 2)))
+)
+{
+	const vec raw = zip_low32(in[0], in[1]), more = zip_high32(in[0], in[1]);
+	const vec lower_raw = zip_low32(in[2], in[3]), lower_more = zip_high32(in[2], in[3]);
+	const vec up_low = wasm_u16x8_extend_low_u8x16(up), up_high = wasm_u16x8_extend_high_u8x16(up);
+	step_down(s, wasm_u16x8_extend_low_u8x16(raw), wasm_u16x8_extend_low_u8x16(lower_raw), up_low, 0, filter);
+	const Stairs one = *s;
+	step_down(s, wasm_u16x8_extend_high_u8x16(raw), wasm_u16x8_extend_high_u8x16(lower_raw), up_low, 1, filter);
+	const Stairs two = *s;
+	step_down(s, wasm_u16x8_extend_low_u8x16(more), wasm_u16x8_extend_low_u8x16(lower_more), up_high, 0, filter);
+	const Stairs three = *s;
+	step_down(s, wasm_u16x8_extend_high_u8x16(more), wasm_u16x8_extend_high_u8x16(lower_more), up_high, 1, filter);
+	const vec a_low = wasm_u8x16_narrow_i16x8(one.left, two.left), a_high = wasm_u8x16_narrow_i16x8(three.left, s->left);
+	const vec c_low = wasm_u8x16_narrow_i16x8(one.lower_left, two.lower_left), c_high = wasm_u8x16_narrow_i16x8(three.lower_left, s->lower_left);
+	out[0] = wasm_v128_or(wasm_i32x4_shuffle(a_low, a_high, 0, 2, 4, 6), *opaque);
+	out[1] = wasm_v128_or(wasm_i32x4_shuffle(a_low, a_high, 1, 3, 5, 7), *opaque);
+	out[2] = wasm_v128_or(wasm_i32x4_shuffle(c_low, c_high, 0, 2, 4, 6), *opaque);
+	out[3] = wasm_v128_or(wasm_i32x4_shuffle(c_low, c_high, 1, 3, 5, 7), *opaque);
+}
+
+/* Four pixels of each row. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
+INLINE void
+four_steps(const PngReader *r, const Fixed *fixed, const uint8_t *in, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, const int filter, Stairs *s, const int x PNG_STAIRCASE)
+PROMISE(
+	ON_THE_STAIRS(x >= 12 && x <= 4 * r->w - 16)
+	needs(together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
+	gives(PNG_ON_STAIRS(stairs, *s, filter, above, x + 16, 4 * r->w))
+)
+{
+	only_proof(const int bytes = 4 * r->w;)
+	(void) r, (void) row;
+	remember(in, row);
+	const size_t down = fixed->down;
+	const vec raw[4] = { NEXT_FOUR(in, fixed->order), NEXT_FOUR(in + down, fixed->order), NEXT_FOUR(in + 2 * down, fixed->order), NEXT_FOUR(in + 3 * down, fixed->order) };
+	vec out[4];
+	climb(s, raw, PNG_ABOVE_WITH(above + x, stairs->steps[0].k - x), filter, &fixed->opaque, out);
+	put_4(a + x, out[0] PNG_PUT_AT(stairs->steps[0].k - x, 16));
+	put_4(b + x - 4, out[1] PNG_PUT_AT(stairs->steps[0].k - x + 4, 16));
+	put_4(c + x - 8, out[2] PNG_PUT_AT(stairs->steps[0].k - x + 8, 16));
+	put_4(d + x - 12, out[3] PNG_PUT_AT(stairs->steps[0].k - x + 12, 16));
+	only_proof(PNG_NOTE_STAIRS(stairs->steps, x, 16);)
+}
+
+/* As many pixels of each row as possible, up to `end`. Returns the next place. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
+INLINE int
+next_fours(const PngReader *r, const Fixed *fixed, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, const int filter, Stairs *s, int x, const int end PNG_STAIRCASE)
+PROMISE(
+	ON_THE_STAIRS(x >= 12 && end >= 16 && end <= 4 * r->w && x <= end - 16)
+	gives(returned > x && returned <= end && returned % 4 == 0 && returned + 16 > end)
+	gives(PNG_ON_STAIRS(stairs, *s, filter, above, returned, 4 * r->w))
+)
+{
+	only_proof(const int start = x, bytes = 4 * r->w;)
+	const int step = fixed->step;
+	const uint8_t *in = row + step * (x / 4);
+	for (; x + 16 <= end; x += 16, in += 4 * step)
+	LOOP(
+		writes(x, in, whole(s), PNG_STAIRS_CHANGE(stairs), whole(r->pixels))
+		keeps(PNG_FOUR_CHANGE(r, entered))
+		keeps(x >= start && x <= end && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
+		keeps(PNG_ON_STAIRS(stairs, *s, filter, above, x, bytes))
+		lessens(end - x)
+	)
+	{
+		remember(in, row);
+		four_steps(r, fixed, in, row, above, a, b, c, d, filter, s, x PNG_AT(stairs));
+	}
+	return x;
+}
+
+/* The next pixels of four rows: one, four or more. Returns the next place. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
+INLINE int
+go_down(const PngReader *r, const Fixed *fixed, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, const int filter, Stairs *s, const int x PNG_STAIRCASE)
+PROMISE(
+	ON_THE_STAIRS(x < 4 * r->w + 12)
+	needs(PNG_BEFORE_ROWS(*s, x))
+	gives(returned > x && returned <= 4 * r->w + 12 && returned % 4 == 0)
+	gives(PNG_BEFORE_OTHERS(*s, returned))
+	gives(PNG_ON_STAIRS(stairs, *s, filter, above, returned, 4 * r->w))
+)
+{
+	const int bytes = fixed->bytes;
+	if (x < 12 || x + 16 > bytes) {
+		next_pixels(r, fixed, row, above, a, b, c, d, filter, s, x PNG_AT(stairs));
+		return x + 4;
+	}
+	if (x + 64 <= bytes) {
+		const int next = copy_below(r, fixed, row, above, a, b, c, d, filter, s, x PNG_AT(stairs));
+		if (next > x)
+			return next;
+	}
+	return next_fours(r, fixed, row, above, a, b, c, d, filter, s, x, x + 64 < bytes ? x + 64 : bytes PNG_AT(stairs));
+}
+
+/* All pixels of four rows. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
 INLINE void
 undo_four_rows(const PngReader *r, const uint8_t *row, const uint8_t *above,
 	uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, const int filter)
-FOUR_ROWS(r, row, above, a, b, c, d)
+FOUR_ROWS(r, row, above, a, b, c, d, filter)
 {
-	const int step = r->step, bytes = 4 * r->w;
-	/* From a pixel to the one that is next in the row below it */
-	const size_t down = r->stride - step;
-	const vec none = wasm_i32x4_splat(0), wide = WIDE, order = r->order, opaque = r->opaque;
-	const uint8_t *in = row;
+	const int bytes = 4 * r->w;
+	const Fixed fixed = { r->step, bytes, r->stride - r->step, r->order, r->opaque };
+	const vec none = wasm_i32x4_splat(0);
 	Stairs s = { none, none, none, none };
 #ifdef CBMC
-	PngStairs stairs = { 0 };
+	PngStairs all = { 0 }, *const stairs = &all;
+	all.steps[0] = PNG_WATCH_PIXEL(r, FOUR_APART(r, above, a, b, c, d), row, above);
+	all.steps[1] = PNG_WATCH_PIXEL(r, all.steps[0].k >= 0, row + r->stride, above);
+	all.steps[2] = PNG_WATCH_PIXEL(r, all.steps[0].k >= 0, row + 2 * r->stride, above);
+	all.steps[3] = PNG_WATCH_PIXEL(r, all.steps[0].k >= 0, row + 3 * r->stride, above);
 #endif
-#define STAIRS() LOOP( \
-	writes(x, in, whole(&s), whole(&stairs), bytes(a, bytes), bytes(b, bytes), bytes(c, bytes), bytes(d, bytes)) \
-	keeps(x >= entered(x) && x <= bytes + 12 && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
-	keeps(PNG_STAIRS(x, bytes)) \
-	lessens(bytes + 12 - x) \
-)
 	for (int x = 0; x < bytes + 12;)
-	STAIRS()
+	LOOP(
+		writes(x, whole(&s), PNG_STAIRS_CHANGE(stairs), whole(r->pixels))
+		keeps(PNG_FOUR_CHANGE(r, entered))
+		keeps(x >= 0 && x <= bytes + 12 && x % 4 == 0 && PNG_BEFORE_ROWS(s, x))
+		keeps(PNG_ON_STAIRS(stairs, s, filter, above, x, bytes))
+		lessens(bytes + 12 - x)
+	)
 	{
-		remember(in, row);
-		if (x < 12 || x + 16 > bytes) {
-#define PIXEL(k) (x >= 4 * (k) && x < bytes + 4 * (k) ? load_pixel(in + (k) * down) : none)
-			const vec raw = zip_low32(PIXEL(0), PIXEL(1)), lower_raw = zip_low32(PIXEL(2), PIXEL(3));
-#undef PIXEL
-			const vec up = x < bytes ? load_pixel(above + x) : none;
-			step_down(&s, pick(raw, wide), pick(lower_raw, wide), wasm_u16x8_extend_low_u8x16(up), 0, filter);
-			const vec done = wasm_v128_or(wasm_u8x16_narrow_i16x8(s.left, s.lower_left), opaque);
-			if (x < bytes)
-				wasm_v128_store32_lane(a + x, done, 0);
-			if (x >= 4 && x < bytes + 4)
-				wasm_v128_store32_lane(b + x - 4, done, 1);
-			if (x >= 8 && x < bytes + 8)
-				wasm_v128_store32_lane(c + x - 8, done, 2);
-			if (x >= 12)
-				wasm_v128_store32_lane(d + x - 12, done, 3);
-			x += 4;
-			in += step;
-			continue;
-		}
-		if (x + 64 <= bytes && predicts_above(s.left, s.corner, above + x, filter, 1) &&
-			predicts_above(s.lower_left, s.lower_corner, above + x, filter, 1) &&
-			!wasm_v128_any_true(wasm_v128_or(wasm_v128_or(any_raw(in, step), any_raw(in + down, step)),
-				wasm_v128_or(any_raw(in + 2 * down, step), any_raw(in + 3 * down, step))))) {
-			/* The last pixel of each row, and that of the first row at the end. The first three
-			 * are the same as above them, so they are also the next ones of the rows below. */
-			const vec last = wasm_v128_or(wasm_u8x16_narrow_i16x8(s.left, s.lower_left), opaque);
-			const vec before = wasm_i32x4_shuffle(last, last, 3, 2, 1, 0);
-#define COPY_FOURS(i, from, to) \
-			const vec to = wasm_v128_or(wasm_v128_load(above + x + 16 * (i)), opaque); \
-			wasm_v128_store(a + x + 16 * (i), to); \
-			wasm_v128_store(b + x + 16 * (i) - 4, wasm_i32x4_shuffle(from, to, 3, 4, 5, 6)); \
-			wasm_v128_store(c + x + 16 * (i) - 8, wasm_i32x4_shuffle(from, to, 2, 3, 4, 5)); \
-			wasm_v128_store(d + x + 16 * (i) - 12, wasm_i32x4_shuffle(from, to, 1, 2, 3, 4))
-			COPY_FOURS(0, before, first);
-			COPY_FOURS(1, first, second);
-			COPY_FOURS(2, second, third);
-			COPY_FOURS(3, third, end);
-#undef COPY_FOURS
-			in += 16 * step;
-			x += 64;
-			s.left = s.corner = wasm_u16x8_extend_low_u8x16(wasm_i32x4_shuffle(end, end, 3, 2, 3, 2));
-			s.lower_left = s.lower_corner = wasm_u16x8_extend_low_u8x16(wasm_i32x4_shuffle(end, end, 1, 0, 1, 0));
-			continue;
-		}
-		const int end = x + 64 < bytes ? x + 64 : bytes;
-		for (; x + 16 <= end; x += 16, in += 4 * step)
-		STAIRS()
-		{
-			remember(in, row);
-			const vec first = pick(wasm_v128_load(in), order), second = pick(wasm_v128_load(in + down), order);
-			const vec third = pick(wasm_v128_load(in + 2 * down), order), last = pick(wasm_v128_load(in + 3 * down), order);
-			const vec raw = zip_low32(first, second), more = zip_high32(first, second);
-			const vec lower_raw = zip_low32(third, last), lower_more = zip_high32(third, last);
-			const vec up = wasm_v128_load(above + x), up_low = wasm_u16x8_extend_low_u8x16(up), up_high = wasm_u16x8_extend_high_u8x16(up);
-			step_down(&s, wasm_u16x8_extend_low_u8x16(raw), wasm_u16x8_extend_low_u8x16(lower_raw), up_low, 0, filter);
-			const Stairs one = s;
-			step_down(&s, wasm_u16x8_extend_high_u8x16(raw), wasm_u16x8_extend_high_u8x16(lower_raw), up_low, 1, filter);
-			const Stairs two = s;
-			step_down(&s, wasm_u16x8_extend_low_u8x16(more), wasm_u16x8_extend_low_u8x16(lower_more), up_high, 0, filter);
-			const Stairs three = s;
-			step_down(&s, wasm_u16x8_extend_high_u8x16(more), wasm_u16x8_extend_high_u8x16(lower_more), up_high, 1, filter);
-			STORE_FOURS(a + x, b + x - 4, wasm_u8x16_narrow_i16x8(one.left, two.left), wasm_u8x16_narrow_i16x8(three.left, s.left));
-			STORE_FOURS(c + x - 8, d + x - 12, wasm_u8x16_narrow_i16x8(one.lower_left, two.lower_left),
-				wasm_u8x16_narrow_i16x8(three.lower_left, s.lower_left));
-		}
+		x = go_down(r, &fixed, row, above, a, b, c, d, filter, &s, x PNG_AT(stairs));
 	}
-#undef STAIRS
 #ifdef CBMC
 	__CPROVER_assert(PNG_STAIRS(bytes + 12, bytes), "all four rows were written");
 #endif
@@ -417,16 +780,17 @@ FOUR_ROWS(r, row, above, a, b, c, d)
 #ifdef CBMC
 #undef load_pixel
 #undef wasm_v128_load
-#undef wasm_v128_store
+#undef put_4
+#undef put_16
 #undef wasm_v128_store32_lane
 #undef predicts_above
 #define undo_four_rows(...) PNG_UNDO_FOUR(4, __VA_ARGS__)
 #endif
-#undef STORE_FOURS
 
+/* Proof: cases PNG_HAS_ABOVE; separate; no-tables */
 STEP void
 four_paeth_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
-FOUR_ROWS(r, row, above, a, b, c, d)
+FOUR_ROWS(r, row, above, a, b, c, d, PAETH)
 {
 	undo_four_rows(r, row, above, a, b, c, d, PAETH);
 }
@@ -435,9 +799,10 @@ FOUR_ROWS(r, row, above, a, b, c, d)
 #undef undo_four_rows
 #define undo_four_rows(...) PNG_UNDO_FOUR(3, __VA_ARGS__)
 #endif
+/* Proof: cases PNG_HAS_ABOVE; separate; no-tables */
 STEP void
 four_average_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
-FOUR_ROWS(r, row, above, a, b, c, d)
+FOUR_ROWS(r, row, above, a, b, c, d, AVERAGE)
 {
 	undo_four_rows(r, row, above, a, b, c, d, AVERAGE);
 }
@@ -445,45 +810,71 @@ FOUR_ROWS(r, row, above, a, b, c, d)
 #undef undo_four_rows
 #endif
 
+/* Undo Paeth or the average from byte x up to `end`. `left` is the pixel in front of that, and `corner` the one above it.
+ * Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
+INLINE void
+chain_up(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *out, const int filter, vec *left, vec *corner, int x, const int end PNG_WATCHING)
+PROMISE(
+	needs(DIRECT(r, row, r->stride, above) && A_ROW(r, out) && (filter == PAETH || filter == AVERAGE))
+	needs(object(left, sizeof(vec)) && object(corner, sizeof(vec)) && object(watch, sizeof(PngWatch)) && PNG_LOOKS_AT(r, *watch, row))
+	needs(x >= 0 && x < end && x % 4 == 0 && end <= 4 * r->w && end % 4 == 0 && (watch->k < 0 || PNG_OVER(r, above, out)))
+	needs(PNG_WATCHED(*watch, filter, out, x) && PNG_HAS_PIXEL(*watch, x, *left, *corner) && PNG_STILL_ABOVE(*watch, above, x))
+	writes(whole(left), whole(corner), watch->left, watch->made, bytes(out + x, end - x))
+	gives(PNG_WATCHED(*watch, filter, out, end) && PNG_HAS_PIXEL(*watch, end, *left, *corner) && PNG_STILL_ABOVE(*watch, above, end))
+)
+{
+	const int step = r->step;
+	const uint8_t *in = row + step * (x / 4);
+	const vec wide = wide_order(), opaque = r->opaque;
+	only_proof(const int start = x;)
+	for (; x < end; x += 4, in += step)
+	LOOP(
+		writes(x, in, whole(left), whole(corner), watch->left, watch->made, bytes(out + start, end - start))
+		keeps(PNG_WATCHED(*watch, filter, out, x) && PNG_HAS_PIXEL(*watch, x, *left, *corner) && PNG_STILL_ABOVE(*watch, above, x))
+		keeps(x >= start && x <= end && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
+		lessens(end - x)
+	)
+	{
+		remember(in, row);
+		const vec up = wasm_u16x8_extend_low_u8x16(load_pixel(above + x));
+		*left = wasm_i8x16_add(pick(load_pixel(in), wide), guess_from(filter, *left, up, *corner PNG_AT(PNG_COLUMN)));
+		*corner = up;
+		wasm_v128_store32_lane(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(*left, *left), opaque), 0);
+		only_proof(PNG_NOTE_BYTES(*watch, out, x, 4);)
+	}
+}
+
+/* Undo Paeth or the average in one row. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
 STEP void
 chained_row(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *out, int filter)
 PROMISE(
-	needs(DIRECT(r, row, r->stride, above) && A_ROW(r, out))
+	needs(DIRECT(r, row, r->stride, above) && A_ROW(r, out) && (filter == PAETH || filter == AVERAGE))
 	writes(bytes(out, 4 * r->w))
+	RESTORED_ROW(r, PNG_OVER(r, above, out), filter, row, before(above[png_component]), before(above[PNG_BEHIND(png_component)]), out)
 )
 {
-	const int step = r->step, bytes = 4 * r->w;
-	const uint8_t *in = row;
-	const vec wide = WIDE, opaque = r->opaque;
+	const int bytes = 4 * r->w;
 	vec left = wasm_i32x4_splat(0), corner = left;
-#define ONE_PIXEL() LOOP( \
-	writes(x, in, left, corner, bytes(out, bytes)) \
-	keeps(x >= entered(x) && x <= bytes && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
-	lessens(bytes - x) \
-)
+	only_proof(PngWatch watch = PNG_WATCH_PIXEL(r, PNG_OVER(r, above, out), row, above);)
 	for (int x = 0; x < bytes;)
-	ONE_PIXEL()
+	LOOP(
+		writes(x, left, corner, watch.left, watch.made, bytes(out, bytes))
+		keeps(PNG_WATCHED(watch, filter, out, x) && PNG_HAS_PIXEL(watch, x, left, corner) && PNG_STILL_ABOVE(watch, above, x))
+		keeps(x >= 0 && x <= bytes && x % 4 == 0)
+		lessens(bytes - x)
+	)
 	{
-		remember(in, row);
-		if (step == 4 && x + 64 <= bytes && predicts_above(left, corner, above + x, filter, 0) && !wasm_v128_any_true(any_raw(in, 4))) {
-			memmove(out + x, above + x, 64);
-			in += 64;
-			x += 64;
-			left = corner = wasm_u16x8_extend_low_u8x16(load_pixel(above + x - 4));
-			continue;
+		const int next = r->step == 4 && x + 64 <= bytes ? x + 64 : bytes;
+		if (r->step == 4 && x + 64 <= bytes && predicts_above(&left, &corner, above + x, filter, 0 PNG_AT(watch.k - x)) &&
+			!wasm_v128_any_true(any_raw(row + x, 4 PNG_AT(PNG_RAW_FROM(watch, 4, x))))) {
+			copy_pixels(out + x, above + x PNG_AT(watch.k - x));
+			only_proof(PNG_NOTE_BYTES(watch, out, x, 64);)
+			left = corner = wasm_u16x8_extend_low_u8x16(load_pixel(above + next - 4));
 		}
-		const int end = step == 4 && x + 64 < bytes ? x + 64 : bytes;
-		for (; x < end; x += 4, in += step)
-		ONE_PIXEL()
-		{
-			remember(in, row);
-			const vec up = wasm_u16x8_extend_low_u8x16(load_pixel(above + x));
-			left = wasm_i8x16_add(pick(load_pixel(in), wide), guess_from(filter, left, up, corner));
-			corner = up;
-			wasm_v128_store32_lane(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(left, left), opaque), 0);
-		}
+		else
+			chain_up(r, row, above, out, filter, &left, &corner, x, next PNG_AT(&watch));
+		x = next;
 	}
-#undef ONE_PIXEL
 }
 
 /* The four pixels of an unfiltered row. */
@@ -535,73 +926,144 @@ PROMISE(
 #undef plain_four
 #undef PLAIN_FOUR
 
+/* A row that was predicted from the one above. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
+INLINE void
+row_below(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *out)
+PROMISE(
+	needs(DIRECT(r, row, r->stride, above) && A_ROW(r, out))
+	writes(PNG_DEST(r, out))
+	RESTORED_ROW(r, PNG_OVER(r, above, out), UP, row, before(above[png_component]), before(above[PNG_BEHIND(png_component)]), out)
+)
+{
+	const int step = 4 * r->step, bytes = 4 * r->w;
+	const vec order = r->order, opaque = r->opaque;
+	const uint8_t *in = row;
+#ifdef CBMC
+	PngWatch watch = PNG_WATCH_PIXEL(r, PNG_OVER(r, above, out), row, above);
+#endif
+	for (int x = 0; x < bytes; x += 16, in += step)
+	LOOP(
+		writes(x, in, watch.left, watch.made, PNG_DEST(r, out))
+		keeps(PNG_WATCHED(watch, UP, out, x) && PNG_STILL_ABOVE(watch, above, x))
+		keeps(x >= 0 && x <= bytes + 12 && x % 16 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
+		lessens(bytes + 12 - x)
+	)
+	{
+		remember(in, row);
+		put_4(out + x, wasm_v128_or(opaque, wasm_i8x16_add(LOAD_WITH(above + x, watch.k - x), NEXT_FOUR(in, order))) PNG_PUT_AT(watch.k - x, 16));
+		only_proof(PNG_NOTE_BYTES(watch, out, x, 16);)
+	}
+}
+
+/* Four pixels, each of which is the difference to the one before. `left` has the last one of the previous four, in
+ * all lanes. Returns the same for these. Proof: values; bytewise */
+INLINE vec
+put_sums(uint8_t *out, const uint8_t *in, vec left, const vec *order, const vec *opaque PNG_PUTS)
+PROMISE(
+	needs(size == 16 && object(out, 16) && object(in, 16) && object(order, sizeof(vec)) && object(opaque, sizeof(vec)) && (lane == 3 || lane == 4))
+	writes(bytes(out, size))
+	gives(PNG_SAME_FOURS(returned))
+	gives(PNG_SUMS(lane, PNG_SUM_AT(lane, 0), PNG_SUM_AT(lane, 1), PNG_SUM_AT(lane, 2), PNG_SUM_AT(lane, 3)))
+)
+{
+	const vec zero = wasm_i32x4_splat(0);
+	vec v = pick(wasm_v128_load(in), *order);
+	v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 4, 5, 6));
+	v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 1, 4, 5));
+	v = wasm_i8x16_add(v, left);
+	wasm_v128_store(out, wasm_v128_or(v, *opaque));
+	return wasm_i32x4_shuffle(v, v, 3, 3, 3, 3);
+}
+
+/* The pixels of such a row from byte x on, up to the vector that reaches `end`. Returns where the next one begins.
+ * Proof: values; separate; no-tables */
+INLINE int
+sum_up(const PngReader *r, const uint8_t *row, uint8_t *out, vec *left, int x, const int end PNG_WATCHING)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->direct && object(row, r->stride + SLACK) && object(out, 4 * r->w + SLACK))
+	needs(object(left, sizeof(vec)) && object(watch, sizeof(PngWatch)) && PNG_LOOKS_AT(r, *watch, row))
+	needs(x >= 0 && x < end && x % 16 == 0 && end <= 4 * r->w && (end == 4 * r->w || end % 16 == 0))
+	needs(PNG_WATCHED(*watch, SUB, out, x) && PNG_FOUR_TIMES(*watch, *left, x))
+	writes(whole(left), watch->left, watch->made, bytes(out + x, 4 * r->w + SLACK - x))
+	gives(returned > x && returned >= end && returned < end + 16 && returned % 16 == 0)
+	gives(PNG_WATCHED(*watch, SUB, out, returned) && PNG_FOUR_TIMES(*watch, *left, returned))
+)
+{
+	const int step = 4 * r->step;
+	const vec order = r->order, opaque = r->opaque;
+	const uint8_t *in = row + r->step * (x / 4);
+	only_proof(const int start = x;)
+	for (; x < end; x += 16, in += step)
+	LOOP(
+		writes(x, in, whole(left), watch->left, watch->made, bytes(out + start, 4 * r->w + SLACK - start))
+		keeps(x >= start && x < end + 16 && x % 16 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
+		keeps(PNG_WATCHED(*watch, SUB, out, x) && PNG_FOUR_TIMES(*watch, *left, x))
+		lessens(end + 16 - x)
+	)
+	{
+		remember(in, row);
+		*left = put_sums(out + x, in, *left, &order, &opaque PNG_PUT_AT(r->step, 16));
+		only_proof(PNG_NOTE_BYTES(*watch, out, x, 16);)
+	}
+	return x;
+}
+
+/* A row whose pixels were predicted from those to the left. Proof: values; separate; no-tables */
+INLINE void
+row_behind(const PngReader *r, const uint8_t *row, uint8_t *out)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->direct && object(row, r->stride + SLACK) && object(out, 4 * r->w + SLACK))
+	writes(PNG_DEST(r, out))
+	RESTORED_ROW(r, 1, SUB, row, 0, 0, out)
+)
+{
+	const int bytes = 4 * r->w;
+	only_proof(PngWatch watch = PNG_WATCH_PIXEL(r, 1, row, out);)
+	/* The last pixel, four times */
+	vec left = wasm_i32x4_splat(0);
+	for (int x = 0; x < bytes;)
+	LOOP(
+		writes(x, left, watch.left, watch.made, PNG_DEST(r, out))
+		keeps(PNG_WATCHED(watch, SUB, out, x) && PNG_FOUR_TIMES(watch, left, x))
+		keeps(x >= 0 && x <= bytes + 12 && x % 16 == 0)
+		lessens(bytes + 12 - x)
+	)
+	{
+		const int next = r->step == 4 && x + 64 <= bytes ? x + 64 : bytes;
+		if (r->step == 4 && x + 64 <= bytes && !wasm_v128_any_true(any_raw(row + x, 4 PNG_AT(PNG_RAW_FROM(watch, 4, x))))) {
+			put_16(out + x, left, left, left, left PNG_PUT_AT(watch.k - x, 64));
+			only_proof(PNG_NOTE_BYTES(watch, out, x, 64);)
+			x = next;
+		}
+		else
+			x = sum_up(r, row, out, &left, x, next PNG_AT(&watch));
+	}
+}
+
 #ifdef CBMC
 #define chained_row(...) PNG_CHAIN(__VA_ARGS__)
 #endif
-/* Undo the filter of a row of 8-bit RGB or RGBA, straight to BGRA. Proof: separate */
+/* Undo the filter of a row of 8-bit RGB or RGBA, straight to BGRA. Proof: cases PNG_HAS_ABOVE; separate; no-tables */
 STEP void
 direct_row(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *out, int filter)
 PROMISE(
 	needs(DIRECT(r, row, r->stride, above) && A_ROW(r, out))
 	writes(PNG_DEST(r, out))
 	gives(filter != NONE || PNG_PLAIN(r, row, out, 4 * r->w))
+	RESTORED_ROW(r, filter >= 0 && filter <= PAETH && PNG_OVER(r, above, out), filter, row, before(above[png_component]),
+		before(above[PNG_BEHIND(png_component)]), out)
 )
 {
-	const int step = 4 * r->step, bytes = 4 * r->w;
-	const vec order = r->order, opaque = r->opaque;
-	const uint8_t *in = row;
-/* A pass for four pixels */
-#define FOURS(...) LOOP( \
-	writes(x, in, ##__VA_ARGS__, PNG_DEST(r, out)) \
-	keeps(x >= entered(x) && x <= bytes + 12 && x % 16 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4)) \
-	lessens(bytes + 12 - x) \
-)
-	if (filter == UP) {
-		for (int x = 0; x < bytes; x += 16, in += step)
-		FOURS()
-		{
-			remember(in, row);
-			wasm_v128_store(out + x, wasm_v128_or(opaque, wasm_i8x16_add(wasm_v128_load(above + x),
-				pick(wasm_v128_load(in), order))));
-		}
-	}
+	if (filter == UP)
+		row_below(r, row, above, out);
 	else if (filter == NONE)
 		unfiltered_row(r, row, out);
-	else if (filter == SUB) {
-		const vec zero = wasm_i32x4_splat(0);
-		vec left = zero;
-		for (int x = 0; x < bytes;)
-		FOURS(left)
-		{
-			remember(in, row);
-			if (step == 16 && x + 64 <= bytes && !wasm_v128_any_true(any_raw(in, 4))) {
-				wasm_v128_store(out + x, left);
-				wasm_v128_store(out + x + 16, left);
-				wasm_v128_store(out + x + 32, left);
-				wasm_v128_store(out + x + 48, left);
-				in += 64;
-				x += 64;
-				continue;
-			}
-			const int end = step == 16 && x + 64 < bytes ? x + 64 : bytes;
-			for (; x < end; x += 16, in += step)
-			FOURS(left)
-			{
-				remember(in, row);
-				vec v = pick(wasm_v128_load(in), order);
-				v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 4, 5, 6));
-				v = wasm_i8x16_add(v, wasm_i32x4_shuffle(zero, v, 0, 1, 4, 5));
-				v = wasm_i8x16_add(v, left);
-				left = wasm_i32x4_shuffle(v, v, 3, 3, 3, 3);
-				wasm_v128_store(out + x, wasm_v128_or(v, opaque));
-			}
-		}
-	}
+	else if (filter == SUB)
+		row_behind(r, row, out);
 	else if (filter == PAETH)
 		chained_row(r, row, above, out, PAETH);
 	else
 		chained_row(r, row, above, out, AVERAGE);
-#undef FOURS
 }
 #ifdef CBMC
 #undef chained_row
@@ -619,11 +1081,22 @@ samples(const PngReader *r, unsigned place)
  * behind them, too. */
 #define SAMPLED(r) (object(r, sizeof(PngReader)) && PNG_ROW(r) && !(r)->direct && object((r)->lines, 2 * ((r)->stride + SLACK)))
 
+/* The first n bytes of the restored row are right. */
+#define RESTORED(r, filter, in, n) whichever(any_png_place, (int) (n), \
+	PNG_RESTORES(filter, (r)->step, in, PNG_LINE(r, (r)->newest), PNG_LINE(r, (r)->newest + 1), any_png_place))
+/* The same for any byte of the whole row, with its values in w. A caller needs far less memory for that than for RESTORED. */
+#define SEEN_RESTORED(r, filter, in, w) ((w).step == (r)->step && !(w).full && (any_png_place < 0 || any_png_place >= (int) (r)->stride - 1 ? (w).k == -1 : \
+	(w).k == any_png_place && (w).raw == (in)[any_png_place] && (w).up == PNG_LINE(r, (r)->newest)[any_png_place] && \
+	(w).corner == PNG_LEFT(PNG_LINE(r, (r)->newest), (r)->step, any_png_place)) && \
+	PNG_WATCHED(w, filter, PNG_LINE(r, (r)->newest + 1), (int) (r)->stride - 1))
+
+/* Proof: separate */
 INLINE void
 predict(const PngReader *r, const uint8_t *in, int filter)
 PROMISE(
-	needs(SAMPLED(r) && object(in, r->stride + SLACK))
+	needs(SAMPLED(r) && r->step == 1 && (filter == SUB || filter == AVERAGE || filter == PAETH) && object(in, r->stride + SLACK))
 	writes(PNG_DEST_SAMPLES(r))
+	gives(RESTORED(r, filter, in, r->stride - 1))
 )
 {
 	const uint8_t *const above = samples(r, r->newest);
@@ -631,44 +1104,41 @@ PROMISE(
 #ifdef CBMC
 	PNG_SAMPLED_LINES();
 #endif
-	const int step = r->step, n = r->stride - 1;
-	/* The bytes at the same place of each pixel form a chain. */
-	for (int i = 0; i < step; i++)
+	const int n = r->stride - 1;
+	only_proof(PngWatch watch = PNG_WATCH(any_png_place, n, 1, in, above);)
+	int a = 0, c = 0;
+	for (int x = 0; x < n; x++)
 	LOOP(
-		writes(i, PNG_DEST_SAMPLES(r))
-		keeps(i >= 0 && i <= step)
-		lessens(step - i)
+		writes(x, a, c, watch.left, watch.made, PNG_DEST_SAMPLES(r))
+		keeps(x >= 0 && x <= n && a >= 0 && a < 256 && c >= 0 && c < 256)
+		keeps(PNG_WATCHED(watch, filter, out, x) && (x != watch.k || (a == watch.left && c == watch.corner)))
+		lessens(n - x)
 	)
 	{
-		int a = 0, c = 0;
-		for (int x = i; x < n; x += step)
-		LOOP(
-			writes(x, a, c, PNG_DEST_SAMPLES(r))
-			keeps(x >= i && x < n + step && a >= 0 && a < 256 && c >= 0 && c < 256)
-			lessens(n + step - x)
-		)
-		{
-			const int b = above[x];
-			int guess = a;
-			if (filter == AVERAGE)
-				guess = (a + b) >> 1;
-			else if (filter == PAETH) {
-				const int low = a < b ? a : b, high = a < b ? b : a, t = 3 * c - a - b;
-				guess = t <= low ? high : c;
-				guess = t >= high ? low : guess;
-			}
-			out[x] = a = (in[x] + guess) & 255;
-			c = b;
+		const int b = above[x];
+		only_proof(const uint32_t next = png_row_restored(filter, in[x], a, b, c);)
+		int guess = a;
+		if (filter == AVERAGE)
+			guess = (a + b) >> 1;
+		else if (filter == PAETH) {
+			const int low = a < b ? a : b, high = a < b ? b : a, t = 3 * c - a - b;
+			guess = t <= low ? high : c;
+			guess = t >= high ? low : guess;
 		}
+		out[x] = a = (in[x] + guess) & 255;
+		only_proof(__CPROVER_assert((uint32_t) a == next, "the byte of the definition");)
+		only_proof(PNG_NOTE_BYTE(watch, x, a);)
+		c = b;
 	}
 }
 
-/* The same for pixels with 2 to 8 bytes, all of which are done together */
+/* The same for pixels with 2 to 8 bytes, all of which are done together. Proof: values; separate; no-tables */
 INLINE void
 predict_pixels(const PngReader *r, const uint8_t *in, int filter)
 PROMISE(
-	needs(SAMPLED(r) && r->step >= 2 && object(in, r->stride + SLACK))
+	needs(SAMPLED(r) && r->step >= 2 && (filter == SUB || filter == AVERAGE || filter == PAETH) && object(in, r->stride + SLACK))
 	writes(PNG_DEST_SAMPLES(r))
+	gives(RESTORED(r, filter, in, r->stride - 1))
 )
 {
 	const uint8_t *const above = samples(r, r->newest);
@@ -678,17 +1148,21 @@ PROMISE(
 #endif
 	const int step = r->step, n = r->stride - 1;
 	vec left = wasm_i32x4_splat(0), corner = left;
+	only_proof(PngWatch watch = PNG_WATCH(any_png_place, n, step, in, above);)
 	for (int x = 0; x < n; x += step)
 	LOOP(
-		writes(x, left, corner, PNG_DEST_SAMPLES(r))
-		keeps(x >= 0 && x < n + step)
+		writes(x, left, corner, watch.left, watch.made, PNG_DEST_SAMPLES(r))
+		keeps(x >= 0 && x < n + step && PNG_WATCHED(watch, filter, out, x))
+		keeps(watch.k < x || watch.k >= x + step || (PNG_H(left, watch.k - x) == watch.left && PNG_H(corner, watch.k - x) == watch.corner))
+		keeps(PNG_BYTES_IN(left) && PNG_BYTES_IN(corner))
 		lessens(n + step - x)
 	)
 	{
 		const vec up = wasm_u16x8_load8x8(above + x);
-		left = wasm_i8x16_add(wasm_u16x8_load8x8(in + x), guess_from(filter, left, up, corner));
+		left = wasm_i8x16_add(wasm_u16x8_load8x8(in + x), guess_from(filter, left, up, corner PNG_AT(watch.k - x)));
 		corner = up;
 		wasm_v128_store64_lane(out + x, wasm_u8x16_narrow_i16x8(left, left), 0);
+		only_proof(PNG_NOTE_BYTES(watch, out, x, step);)
 	}
 }
 
@@ -696,12 +1170,13 @@ PROMISE(
 #define predict(...) PNG_PREDICT(predict, 0, __VA_ARGS__)
 #define predict_pixels(...) PNG_PREDICT(predict_pixels, 1, __VA_ARGS__)
 #endif
-/* Undo the filter of a row of any samples. */
-STEP void
-sample_row(const PngReader *r, const uint8_t *in, int filter)
+/* Samples that were predicted from those above. Proof: values; separate; no-tables */
+INLINE void
+samples_below(const PngReader *r, const uint8_t *in)
 PROMISE(
 	needs(SAMPLED(r) && object(in, r->stride + SLACK))
 	writes(PNG_DEST_SAMPLES(r))
+	gives(RESTORED(r, UP, in, r->stride - 1))
 )
 {
 	const uint8_t *const above = samples(r, r->newest);
@@ -710,16 +1185,36 @@ PROMISE(
 	PNG_SAMPLED_LINES();
 #endif
 	const int n = r->stride - 1;
+	only_proof(PngWatch watch = PNG_WATCH(any_png_place, n, r->step, in, above);)
+	for (int x = 0; x < n; x += 16)
+	LOOP(
+		writes(x, watch.left, watch.made, PNG_DEST_SAMPLES(r))
+		keeps(x >= 0 && x < n + 16 && PNG_WATCHED(watch, UP, out, x))
+		lessens(n + 16 - x)
+	)
+	{
+		put_4(out + x, wasm_i8x16_add(LOAD_WITH(in + x, watch.k - x), LOAD_WITH(above + x, watch.k - x)) PNG_PUT_AT(watch.k - x, 16));
+		only_proof(PNG_NOTE_BYTES(watch, out, x, 16);)
+	}
+}
+
+#ifdef CBMC
+#define predict(...) PNG_PREDICT(predict, 0, __VA_ARGS__)
+#define predict_pixels(...) PNG_PREDICT(predict_pixels, 1, __VA_ARGS__)
+#endif
+/* Undo the filter of a row of any samples. Proof: separate */
+STEP void
+sample_row(const PngReader *r, const uint8_t *in, int filter PNG_WATCHING)
+PROMISE(
+	needs(SAMPLED(r) && object(in, r->stride + SLACK) && object(watch, sizeof(PngWatch)))
+	writes(PNG_DEST_SAMPLES(r), *watch)
+	gives(filter < 0 || filter > PAETH || SEEN_RESTORED(r, filter, in, *watch))
+)
+{
 	if (filter == NONE)
-		memcpy(out, in, n);
+		memcpy(samples(r, r->newest + 1), in, r->stride - 1);
 	else if (filter == UP)
-		for (int x = 0; x < n; x += 16)
-		LOOP(
-			writes(x, PNG_DEST_SAMPLES(r))
-			keeps(x >= 0 && x < n + 16)
-			lessens(n + 16 - x)
-		)
-			wasm_v128_store(out + x, wasm_i8x16_add(wasm_v128_load(in + x), wasm_v128_load(above + x)));
+		samples_below(r, in);
 	else if (r->step > 1) {
 		if (filter == SUB)
 			predict_pixels(r, in, SUB);
@@ -734,6 +1229,13 @@ PROMISE(
 		predict(r, in, AVERAGE);
 	else
 		predict(r, in, PAETH);
+#ifdef CBMC
+	*watch = PNG_WATCH(any_png_place, (int) r->stride - 1, r->step, in, PNG_LINE(r, r->newest));
+	if (watch->k >= 0) {
+		watch->made = PNG_LINE(r, r->newest + 1)[watch->k];
+		watch->left = PNG_LEFT(PNG_LINE(r, r->newest + 1), r->step, watch->k);
+	}
+#endif
 }
 #ifdef CBMC
 #undef predict_pixels
@@ -746,9 +1248,14 @@ PROMISE(
 /* In promises: how many pixels are in n bytes */
 #define PIXELS_IN(depth, n) ((depth) == 1 ? 8 * (n) : (depth) == 2 ? 4 * (n) : (depth) == 4 ? 2 * (n) : (n))
 
-/* 16 indices with this depth, the first of which are in the upper bits of a byte */
+/* 16 indices with this depth, the first of which are in the upper bits of a byte. Proof: values */
 INLINE vec
 next_indices(const uint8_t *p, const int depth)
+PROMISE(
+	needs((depth == 1 || depth == 2 || depth == 4 || depth == 8) && object(p, depth == 8 ? 16 : 8))
+	writes()
+	gives(PNG_B(returned, PNG_NEXT) == PNG_INDEX(depth, p, PNG_NEXT))
+)
 {
 	if (depth == 8)
 		return wasm_v128_load(p);
@@ -767,19 +1274,31 @@ typedef struct {
 } FewColors;
 
 /* Indices without a color are opaque and black. put_few_colors() picks 0 for them, so the
- * last vector has the opposite of alpha. */
-INLINE FewColors
-few_colors(const uint32_t *table)
+ * last vector has the opposite of alpha. Proof: values */
+INLINE void
+few_colors(FewColors *k, const uint32_t *table)
+PROMISE(
+	needs(object(k, sizeof(FewColors)) && object(table, 64))
+	writes(whole(k))
+	gives(every(i, 16, PNG_FEW(k, i) == PNG_PART_OF_COLOR(PNG_CHANNEL, table[i])))
+)
 {
 	const vec order = wasm_i8x16_const(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15);
 	const vec a = pick(wasm_v128_load(table), order), b = pick(wasm_v128_load(table + 4), order);
 	const vec c = pick(wasm_v128_load(table + 8), order), d = pick(wasm_v128_load(table + 12), order);
 	const vec low = zip_low32(a, b), high = zip_high32(a, b), low2 = zip_low32(c, d), high2 = zip_high32(c, d);
-	return (FewColors) { low_halves(low, low2), high_halves(low, low2), low_halves(high, high2), wasm_v128_not(high_halves(high, high2)) };
+	*k = (FewColors) { low_halves(low, low2), high_halves(low, low2), low_halves(high, high2), wasm_v128_not(high_halves(high, high2)) };
 }
 
+/* Proof: values */
 INLINE void
 put_few_colors(uint8_t *out, vec indices, const FewColors *k)
+PROMISE(
+	needs(object(out, 64) && object(k, sizeof(FewColors)))
+	writes(bytes(out, 64))
+	gives(PNG_B(indices, PNG_NEXT) < 16 ? out[4 * PNG_NEXT + PNG_CHANNEL] == PNG_FEW(k, PNG_B(indices, PNG_NEXT) & 15) :
+		PNG_B(indices, PNG_NEXT) < 128 || out[4 * PNG_NEXT + PNG_CHANNEL] == PNG_PART_OF_COLOR(PNG_CHANNEL, 0xff000000))
+)
 {
 	const vec blue = pick(k->blue, indices), green = pick(k->green, indices);
 	const vec red = pick(k->red, indices), alpha = wasm_v128_not(pick(k->clear, indices));
@@ -802,60 +1321,113 @@ four_colors(uint64_t indices, const int i, const uint32_t *table)
 #undef COLOR
 }
 
-/* The colors of 16 bytes, one after the other */
+/* The colors of 16 bytes, one after the other. Proof: values */
 INLINE void
-put_colors(uint8_t *out, vec indices, const uint32_t *table)
+put_colors(uint8_t *out, const vec *indices, const uint32_t *table)
+PROMISE(
+	needs(object(out, 64) && object(indices, sizeof(vec)) && object(table, 1024))
+	writes(bytes(out, 64))
+	gives(out[4 * PNG_NEXT + PNG_CHANNEL] == PNG_PART_OF_COLOR(PNG_CHANNEL, table[indices->b[PNG_NEXT]]))
+)
 {
-	const uint64_t first = wasm_i64x2_extract_lane(indices, 0), second = wasm_i64x2_extract_lane(indices, 1);
+	const uint64_t first = wasm_i64x2_extract_lane(*indices, 0), second = wasm_i64x2_extract_lane(*indices, 1);
 	wasm_v128_store(out, four_colors(first, 0, table));
 	wasm_v128_store(out + 16, four_colors(first, 4, table));
 	wasm_v128_store(out + 32, four_colors(second, 0, table));
 	wasm_v128_store(out + 48, four_colors(second, 4, table));
 }
 
-/* What table_row() needs */
+/* The colors of the next 16 indices. If `skip` is set, all of them can be the same one, which is often there many times.
+ * Proof: values; separate; no-tables */
+INLINE void
+look_up_16(const PngReader *r, uint8_t *out, const uint8_t *in, const int depth, const int few, const FewColors *colors, const int skip PNG_SIZE_OF)
+PROMISE(
+	needs(size == 64 && object(r, sizeof(PngReader)) && object(out, 64) && object(in, depth == 8 ? 16 : 8) && object(colors, sizeof(FewColors)))
+	needs((depth == 1 || depth == 2 || depth == 4 || depth == 8) && depth == r->depth && few == (depth < 8 || r->entries <= 16))
+	needs(every(i, 16, PNG_FEW(colors, i) == PNG_PART_OF_COLOR(PNG_CHANNEL, r->table[i])))
+	writes(bytes(out, size))
+	gives(out[4 * PNG_NEXT + PNG_CHANNEL] == PNG_PART_OF_COLOR(PNG_CHANNEL, PNG_FOUND(r, PNG_INDEX(depth, in, PNG_NEXT))))
+)
+{
+	const vec indices = next_indices(in, depth);
+	if (few)
+		/* Indices behind these tables become negative. */
+		put_few_colors(out, depth == 8 ? wasm_v128_or(indices, wasm_i8x16_gt(indices, wasm_i8x16_const_splat(15))) : indices, colors);
+	else if (skip && wasm_i8x16_all_true(wasm_i8x16_eq(indices, wasm_i8x16_splat(in[0])))) {
+		const vec color = wasm_v128_load32_splat(r->table + in[0]);
+		wasm_v128_store(out, color);
+		wasm_v128_store(out + 16, color);
+		wasm_v128_store(out + 32, color);
+		wasm_v128_store(out + 48, color);
+	}
+	else
+		put_colors(out, &indices, r->table);
+}
+
+/* What table_row() needs, and what it gives. A small table for 8 bits has no colors for some bytes. */
 #define LOOKED_UP(r, out) \
 	needs(SAMPLED(r) && r->entries && PNG_PIXELS(r) && A_ROW(r, out)) \
-	writes(bytes(out, 4 * (r)->w))
+	writes(bytes(out, 4 * (r)->w)) \
+	gives(whichever(png_component, 4 * (r)->w, (out)[png_component] == PNG_LOOKED_UP(r, PNG_LINE(r, (r)->newest + 1))))
 
-/* 16 pixels at a time. Nothing may follow the last ones.
- *
- * Proof: any-loads */
+#ifndef PNG_WHOLE_16
+#define PNG_WHOLE_16 (x + 16 <= r->w)
+#endif
+/* The 16 pixels from x on. If not all of them are in the row, they go to `rest`. Proof: cases PNG_WHOLE_16; separate; no-tables */
+INLINE void
+look_up_at(const PngReader *r, uint8_t *out, uint8_t *rest, const uint8_t *in, const int depth, const int few, const FewColors *colors, const int x, const int w PNG_SIZE_OF)
+PROMISE(
+	needs(size == 64 && object(r, sizeof(PngReader)) && PNG_ROW(r) && object(rest, 64) && object(in, depth == 8 ? 16 : 8) && object(colors, sizeof(FewColors)))
+	needs(w == r->w && x >= 0 && x < r->w && x % 16 == 0 && (x + 16 <= r->w) == !!PNG_WHOLE_16 && object(out, 4 * r->w))
+	needs((depth == 1 || depth == 2 || depth == 4 || depth == 8) && depth == r->depth && few == (depth < 8 || r->entries <= 16))
+	needs(every(i, 16, PNG_FEW(colors, i) == PNG_PART_OF_COLOR(PNG_CHANNEL, r->table[i])))
+	writes(PNG_WHOLE_16: bytes(out + 4 * x, size); !PNG_WHOLE_16: whole(rest))
+	gives((PNG_WHOLE_16 ? out + 4 * x : rest)[4 * PNG_NEXT + PNG_CHANNEL] == PNG_PART_OF_COLOR(PNG_CHANNEL, PNG_FOUND(r, PNG_INDEX(depth, in, PNG_NEXT))))
+)
+{
+	const int all = x + 16 <= w;
+	look_up_16(r, all ? out + 4 * x : rest, in, depth, few, colors, all PNG_AT(size));
+}
+
+/* The last pixels of a row, less than 16 */
+INLINE void
+put_rest(uint8_t *out, const uint8_t *rest, int n PNG_LANE_OF)
+PROMISE(
+	needs(n >= 0 && n <= 60 && object(rest, 64) && object(out, n) && lane >= 0 && lane < 64)
+	writes(bytes(out, n))
+	gives(lane >= n || out[lane] == rest[lane])
+)
+{
+	memcpy(out, rest, n);
+}
+
+/* 16 pixels at a time. Nothing may follow the last ones. Proof: values; separate; no-tables */
 INLINE void
 look_up_row(const PngReader *r, uint8_t *out, const int depth, const int few)
 PROMISE(
 	LOOKED_UP(r, out)
-	needs(depth == r->depth)
+	needs(depth == r->depth && few == (depth < 8 || r->entries <= 16))
 )
 {
 	const uint8_t *const in = samples(r, r->newest + 1);
-	const FewColors colors = few_colors(r->table);
+	FewColors colors;
+	few_colors(&colors, r->table);
 	const int w = r->w, most = w & ~15;
 	uint8_t rest[64];
+#ifdef CBMC
+	const int pixel = png_component >= 0 && png_component < 4 * w ? png_component / 4 : -1;
+	const uint32_t index = pixel < 0 ? 0 : png_row_index(depth, in[png_row_place(depth, pixel)], pixel);
+	const uint8_t right = PNG_PART_OF_COLOR(PNG_CHANNEL, PNG_FOUND(r, index));
+#endif
 	for (int x = 0, at = 0; x < w; x += 16, at += 2 * depth)
 	LOOP(
 		writes(x, at, whole(rest), bytes(out, 4 * r->w))
+		keeps(pixel < 0 || pixel >= x || (pixel < most ? out[png_component] : rest[png_component & 63]) == right)
 		keeps(x >= 0 && x <= w + 15 && x % 16 == 0 && at == (depth == 8 ? x : depth == 4 ? x / 2 : depth == 2 ? x / 4 : x / 8))
 		lessens(w + 15 - x)
 	)
-	{
-		uint8_t *const to = x < most ? out + 4 * x : rest;
-		const vec indices = next_indices(in + at, depth);
-		if (few)
-			/* Indices behind these tables become negative. */
-			put_few_colors(to, depth == 8 ? wasm_v128_or(indices, wasm_i8x16_gt(indices, wasm_i8x16_const_splat(15))) : indices, &colors);
-		else if (x < most && wasm_i8x16_all_true(wasm_i8x16_eq(indices, wasm_i8x16_splat(in[at])))) {
-			/* The same color is often there many times. */
-			const vec color = wasm_v128_load32_splat(r->table + in[at]);
-			wasm_v128_store(to, color);
-			wasm_v128_store(to + 16, color);
-			wasm_v128_store(to + 32, color);
-			wasm_v128_store(to + 48, color);
-		}
-		else
-			put_colors(to, indices, r->table);
-	}
-	memcpy(out + 4 * most, rest, 4 * (w - most));
+		look_up_at(r, out, rest, in + at, depth, few, &colors, x, w PNG_AT(png_size(64)));
+	put_rest(out + 4 * most, rest, 4 * (w - most) PNG_AT(png_component & 63));
 }
 
 #ifdef CBMC
@@ -880,19 +1452,27 @@ PROMISE(LOOKED_UP(r, out))
 #undef look_up_row
 #endif
 
+/* Proof: values; separate; no-tables */
 STEP void
 sample_pixels(const PngReader *r, uint8_t *out)
 PROMISE(
-	needs(SAMPLED(r) && !r->entries && PNG_PIXELS(r) && A_ROW(r, out))
+	needs(SAMPLED(r) && !r->entries && r->depth == 8 && PNG_PIXELS(r) && A_ROW(r, out))
 	writes(PNG_DEST(r, out))
+	gives(!PNG_SAMPLE_LANES(r) || whichever(png_component, 4 * r->w, out[png_component] ==
+		(PNG_NO_ALPHA(r) ? 255 : PNG_LINE(r, r->newest + 1)[PNG_SAMPLE_AT(r, png_component)])))
 )
 {
 	const uint8_t *const line = samples(r, r->newest + 1), *in = line;
 	const int step = 2 * r->step, bytes = 4 * r->w;
 	const vec order = r->order, opaque = r->opaque;
+#ifdef CBMC
+	const int k = png_component < bytes && PNG_SAMPLE_LANES(r) ? png_component : -1;
+	const uint8_t right = k < 0 ? 0 : PNG_NO_ALPHA(r) ? 255 : line[PNG_STEPS(r, k / 4) + png_row_which(r->type, k & 3)];
+#endif
 	for (int x = 0; x < bytes; x += 8, in += step)
 	LOOP(
 		writes(x, in, PNG_DEST(r, out))
+		keeps(k < 0 || k >= x || out[k] == right)
 		keeps(x >= 0 && x <= bytes + 4 && x % 8 == 0 && together(in, line) && moved(in, line) == PNG_STEPS(r, x / 4))
 		lessens(bytes + 4 - x)
 	)
@@ -904,30 +1484,41 @@ PROMISE(
 
 /* The nearest levels for 16-bit samples: v / 257 rounded. With v = 257 * a + b, where
  * a is the upper byte, this is one more than a if b > 128, and one less if b < -128.
- * The upper half of all samples never has the former, and the other half never the latter. */
+ * The upper half of all samples never has the former, and the other half never the latter. Proof: values */
 INLINE vec
 nearest_levels(vec v)
+PROMISE(
+	writes()
+	gives(PNG_H(returned, png_component & 7) == PNG_NEAREST_LEVEL((uint16_t) PNG_H(v, png_component & 7)))
+)
 {
 	const vec rest = wasm_i16x8_sub(v, wasm_u16x8_shr(v, 8));
 	return wasm_u16x8_shr(wasm_i16x8_add(rest, wasm_i16x8_sub(wasm_i16x8_splat(127), wasm_i16x8_shr(v, 15))), 8);
 }
 
-/* Samples with 16 bits */
+/* Samples with 16 bits. Proof: values; separate; no-tables */
 STEP void
 deep_pixels(const PngReader *r, uint8_t *out)
 PROMISE(
-	needs(SAMPLED(r) && !r->entries && PNG_PIXELS(r) && A_ROW(r, out))
+	needs(SAMPLED(r) && !r->entries && r->depth == 16 && PNG_PIXELS(r) && A_ROW(r, out))
 	writes(PNG_DEST(r, out))
+	gives(!PNG_SAMPLE_LANES(r) || whichever(png_component, 4 * r->w, out[png_component] ==
+		(PNG_NO_ALPHA(r) ? 255 : PNG_NEAREST_LEVEL(PNG_DEEP(PNG_LINE(r, r->newest + 1), PNG_SAMPLE_AT(r, png_component))))))
 )
 {
 	const uint8_t *const line = samples(r, r->newest + 1);
 	const int step = 2 * r->step, bytes = 4 * r->w;
 	const vec order = r->order, opaque = r->opaque;
+#ifdef CBMC
+	const int k = png_component < bytes && PNG_SAMPLE_LANES(r) ? png_component : -1;
+	const uint8_t right = k < 0 ? 0 : PNG_NO_ALPHA(r) ? 255 : png_row_level(16, PNG_DEEP(line, PNG_STEPS(r, k / 4) + 2 * png_row_which(r->type, k & 3)));
+#endif
 	/* Four pixels at a time. The last two can be too far behind the row to read them. Then they
 	 * are the first two again. */
 	for (int x = 0, at = 0; x < bytes; x += 16, at += 2 * step)
 	LOOP(
 		writes(x, at, PNG_DEST(r, out))
+		keeps(k < 0 || k >= x || out[k] == right)
 		keeps(x >= 0 && x <= bytes + 12 && x % 16 == 0 && at == PNG_STEPS(r, x / 4))
 		lessens(bytes + 12 - x)
 	)
@@ -935,7 +1526,7 @@ PROMISE(
 		const uint8_t *const in = line + at, *const next = x + 8 < bytes ? in + step : in;
 		const vec a = nearest_levels(pick(wasm_v128_load(in), order));
 		const vec b = nearest_levels(pick(wasm_v128_load(next), order));
-		wasm_v128_store(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(a, b), opaque));
+		put_4(out + x, wasm_v128_or(wasm_u8x16_narrow_i16x8(a, b), opaque) PNG_PUT_AT(k < 0 ? -1 : k - x, 16));
 	}
 }
 
@@ -977,19 +1568,25 @@ corrected(const uint8_t *levels, uint32_t p)
 	return (p & 0xff000000) | levels[p >> 16 & 255] << 16 | levels[p >> 8 & 255] << 8 | levels[p & 255];
 }
 
-/* Correct a row of pixels. */
+/* Correct a row of pixels. Proof: separate */
 STEP void
 correct_row(const PngReader *r, uint8_t *row)
 PROMISE(
 	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->depth <= 8 && PNG_LEVELS(r) && r->levels != NULL && PNG_PIXELS(r) && A_ROW(r, row))
 	writes(bytes(row, 4 * r->w))
+	gives(whichever(png_component, 4 * r->w, row[png_component] == (PNG_CHANNEL == 3 ? before(row[png_component]) : r->levels[before(row[png_component])])))
 )
 {
 	const uint8_t *const levels = r->levels;
 	const int bytes = 4 * r->w;
+#ifdef CBMC
+	const int k = png_component < bytes ? png_component : -1;
+	const uint8_t old = k < 0 ? 0 : row[k], right = PNG_CHANNEL == 3 ? old : levels[old];
+#endif
 	for (int x = 0; x < bytes; x += 4)
 	LOOP(
 		writes(x, bytes(row, bytes))
+		keeps(k < 0 || row[k] == (k < x ? right : old))
 		keeps(x >= 0 && x <= bytes && x % 4 == 0)
 		lessens(bytes - x)
 	)
@@ -1001,20 +1598,27 @@ PROMISE(
 	}
 }
 
-/* Samples with 16 bits. deep_pixels() has made the pixels, whose alpha is right. */
+/* Samples with 16 bits. deep_pixels() has made the pixels, whose alpha is right. Proof: separate */
 STEP void
 correct_deep_row(const PngReader *r, uint8_t *out)
 PROMISE(
 	needs(SAMPLED(r) && !r->entries && r->depth == 16)
 	needs(PNG_LEVELS(r) && r->levels != NULL && PNG_PIXELS(r) && A_ROW(r, out))
 	writes(bytes(out, 4 * r->w))
+	gives(whichever(png_component, 4 * r->w, out[png_component] == (PNG_CHANNEL == 3 ? before(out[png_component]) :
+		r->levels[PNG_DEEP(PNG_LINE(r, r->newest + 1), PNG_SAMPLE_AT(r, png_component))])))
 )
 {
 	const uint8_t *const levels = r->levels, *const in = samples(r, r->newest + 1);
 	const int step = r->step, bytes = 4 * r->w, next = r->type & RGB ? 2 : 0;
+#ifdef CBMC
+	const int k = png_component < bytes ? png_component : -1;
+	const uint8_t old = k < 0 ? 0 : out[k], right = k < 0 ? 0 : PNG_CHANNEL == 3 ? old : levels[PNG_DEEP(in, PNG_SAMPLE_AT(r, k))];
+#endif
 	for (int x = 0, at = 0; x < bytes; x += 4, at += step)
 	LOOP(
 		writes(x, at, bytes(out, bytes))
+		keeps(k < 0 || out[k] == (k < x ? right : old))
 		keeps(x >= 0 && x <= bytes && x % 4 == 0 && at == PNG_STEPS(r, x / 4))
 		lessens(bytes - x)
 	)
@@ -1043,17 +1647,23 @@ PROMISE(
 	gamma_levels(shared_levels, largest, 100000 / (r->gamma * 2.2));
 }
 
-/* Correct the colors of the pixels in the table. */
+/* Correct the colors of the pixels in the table. Proof: tables */
 static void
-correct_table(PngReader *r)
+correct_table(uint32_t *table, int entries)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_ROW(r))
-	writes(bytes(r->table, sizeof(r->table)))
+	needs(object(table, 256 * sizeof(uint32_t)) && entries >= 0 && entries <= 256)
+	writes(bytes(table, 256 * sizeof(uint32_t)))
+	gives(table[PNG_COLOR] == (PNG_COLOR < (uint32_t) entries ? PNG_CORRECTED(shared_levels, before(table[PNG_COLOR])) : before(table[PNG_COLOR])))
 )
 {
-	for (int i = 0; i < r->entries; i++)
-	COUNTS(i, r->entries, bytes(r->table, sizeof(r->table)))
-		r->table[i] = corrected(shared_levels, r->table[i]);
+	only_proof(const uint32_t old = table[PNG_COLOR], right = PNG_CORRECTED(shared_levels, old);)
+	for (int i = 0; i < entries; i++)
+	LOOP(
+		writes(i, whole(table))
+		keeps(i >= 0 && i <= entries && table[PNG_COLOR] == (PNG_COLOR < (uint32_t) i ? right : old))
+		lessens(entries - i)
+	)
+		table[i] = corrected(shared_levels, table[i]);
 }
 
 /* ---- Rows ---- */
@@ -1067,37 +1677,74 @@ first_bytes(const uint8_t *p, int n)
 	return v << (64 - 8 * n);
 }
 
-/* Pixels with the samples of the key are transparent. */
-STEP void
-hide_key(const PngReader *r, uint8_t *row)
+/* Hide those of four BGRA pixels that have these colors. The key has them behind a zero. Proof: values; bytewise */
+INLINE void
+hide_four(uint8_t *p, const vec *key PNG_PROBE PNG_PUTS)
 PROMISE(
-	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && !r->entries && r->step <= 6 && PNG_PIXELS(r) && A_ROW(r, row))
-	needs(r->direct || object(r->lines, 2 * (r->stride + SLACK)))
-	writes(PNG_DEST(r, row))
+	needs(object(p, 16) && object(key, sizeof(vec)) && lane >= -(1 << 20) && probe >= -(1 << 20))
+	needs(key->w[0] == key->w[1] && key->w[0] == key->w[2] && key->w[0] == key->w[3] && !key->b[0])
+	needs(size == 16)
+	writes(bytes(p, size))
+	PNG_FOUR_HIDDEN(gives, lane, before)
+	PNG_FOUR_HIDDEN(gives, probe, before)
 )
 {
-	const int step = r->step, bytes = 4 * r->w;
-	if (r->direct) {
-		/* Some pixels behind the row can belong to the next one, where this
-		 * happens again. */
-		const vec key = wasm_i32x4_splat((uint32_t) r->key[0] << 24 | r->key[1] << 16 | r->key[2] << 8);
-		for (int x = 0; x < bytes; x += 16)
-		LOOP(
-			writes(x, PNG_DEST(r, row))
-			keeps(x >= 0 && x <= bytes + 12 && x % 16 == 0)
-			lessens(bytes + 12 - x)
-		)
-		{
-			const vec v = wasm_v128_load(row + x), same = wasm_i32x4_eq(wasm_i32x4_shl(v, 8), key);
-			wasm_v128_store(row + x, wasm_v128_andnot(v, wasm_i32x4_shl(same, 24)));
-		}
-		return;
-	}
+	const vec v = wasm_v128_load(p), same = wasm_i32x4_eq(wasm_i32x4_shl(v, 8), *key);
+	wasm_v128_store(p, wasm_v128_andnot(v, wasm_i32x4_shl(same, 24)));
+}
+
+/* Pixels with the samples of the key are transparent. This is for a direct row. Some behind the row can belong to the next one, where this happens again.
+ * Proof: values; separate; no-tables */
+STEP void
+hide_colors(const PngReader *r, uint8_t *row)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->direct && PNG_PIXELS(r) && A_ROW(r, row))
+	writes(PNG_DEST(r, row))
+	PNG_HIDES(gives, r, row, 4 * r->w, 0, 1, before)
+	PNG_HIDES(gives, r, row, SLACK, 4u * r->w, 0, before)
+	/* The last one of those is to the left of a byte that stays. */
+	gives(png_component < SLACK || png_component >= SLACK + 4 || PNG_CHANNEL == 3 ||
+		row[4u * r->w + png_component - 4] == before(row[4u * r->w + png_component - 4]))
+)
+{
+	const int bytes = 4 * r->w;
+	const vec key = wasm_i32x4_splat((uint32_t) r->key[0] << 24 | r->key[1] << 16 | r->key[2] << 8);
+#ifdef CBMC
+	PngHidden mine = PNG_HIDDEN(row, bytes, 0), next = PNG_HIDDEN(row, SLACK, bytes);
+	const int last = png_component >= SLACK && png_component < SLACK + 4 && PNG_CHANNEL != 3 ? bytes + png_component - 4 : -1;
+	const uint8_t old = last < 0 ? 0 : row[last];
+#endif
+	for (int x = 0; x < bytes; x += 16)
+	LOOP(
+		writes(x, PNG_DEST(r, row))
+		keeps(PNG_HIDING(r, mine, row, x) && PNG_HIDING(r, next, row, x) && (last < 0 || row[last] == old))
+		keeps(x >= 0 && x <= bytes + 12 && x % 16 == 0)
+		lessens(bytes + 12 - x)
+	)
+		hide_four(row + x, &key PNG_AT((last < 0 ? next.k : last + 4) - x) PNG_PUT_AT(mine.k - x, 16));
+}
+
+/* The same for pixels that come from samples. Proof: values; separate; no-tables */
+STEP void
+hide_samples(const PngReader *r, uint8_t *row)
+PROMISE(
+	needs(SAMPLED(r) && !r->entries && r->step <= 6 && PNG_PIXELS(r) && A_ROW(r, row))
+	writes(bytes(row, 4 * r->w))
+	gives(whichever(png_component, 4 * r->w, row[png_component] == (PNG_CHANNEL == 3 &&
+		PNG_HAS_SAMPLES(r, PNG_LINE(r, r->newest + 1) + PNG_STEPS(r, png_component / 4)) ? 0 : before(row[png_component]))))
+)
+{
 	const uint8_t *const line = samples(r, r->newest + 1);
+	const int step = r->step, bytes = 4 * r->w;
 	const uint64_t key = first_bytes(r->key, step);
+#ifdef CBMC
+	const int k = png_component < bytes ? png_component : -1;
+	const uint8_t old = k < 0 ? 0 : row[k], right = PNG_CHANNEL == 3 && k >= 0 && PNG_HAS_SAMPLES(r, line + PNG_STEPS(r, k / 4)) ? 0 : old;
+#endif
 	for (int x = 0, at = 0; x < bytes; x += 4, at += step)
 	LOOP(
-		writes(x, at, PNG_DEST(r, row))
+		writes(x, at, bytes(row, bytes))
+		keeps(k < 0 || row[k] == (k < x ? right : old))
 		keeps(x >= 0 && x <= bytes && x % 4 == 0 && at == PNG_STEPS(r, x / 4))
 		lessens(bytes - x)
 	)
@@ -1122,6 +1769,51 @@ PROMISE(
 }
 
 #define NEXT_PLACE(r) ((r)->waiting ? (r)->newest + 1 : (r)->direct ? !(r)->newest : ~(r)->newest & 1)
+#ifdef CBMC
+/* Facts for the next proof: a later row begins at least one row behind. */
+static void
+png_in_order(uint32_t a, uint32_t b, uint32_t size)
+PROMISE(
+	needs(a <= 1 << 14 && b <= 1 << 14 && size <= 1 << 16)
+	writes()
+	gives(a > b || (PRODUCT(a, size) <= PRODUCT(b, size) && PRODUCT(b, size) <= 1u << 30))
+	gives(a >= b || PRODUCT(a, size) + size <= PRODUCT(b, size))
+	gives(a + 1 != b || PRODUCT(a, size) + size == PRODUCT(b, size))
+)
+{
+	if (a > b)
+		return;
+	product(a, size);
+	product(b, size);
+	product(b - a, size);
+	adds_up(a, b - a, b, size);
+}
+
+/* The next places are apart as the filters need it, if they are in the ring, or if the picture still has so many rows:
+ * PngStore.lean says that. This function does nothing. */
+static void
+png_places_apart(const PngReader *r)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && r->w >= 1 && r->w <= r->full_w && PNG_PLACES(r) && PNG_PIXELS(r) && object(r->zeros, 4 * r->full_w + SLACK))
+	writes()
+	gives(!PNG_HAVE_PLACE(r, 1) || PNG_STAND_APART(r, PNG_ABOVE(r), PNG_NEXT_ROW(r, 0)))
+	gives(!PNG_HAVE_PLACE(r, 2) || PNG_NEXT_APART(r, PNG_NEXT_ROW(r, 0), PNG_NEXT_ROW(r, 1)))
+	gives(r->w < 4 || !PNG_HAVE_PLACE(r, 4) || PNG_FOUR_NEXT_APART(r))
+)
+{
+	if (!PNG_HAVE_PLACE(r, 1))
+		return;
+	const uint32_t size = r->pixel_stride, last = r->ring ? PNG_ROWS - 1 : r->full_h - 1, above = r->newest, next = NEXT_PLACE(r);
+	png_in_order(above, last, size);
+	for (uint32_t i = 0; i < 4; i++) {
+		png_in_order(next + i, last, size);
+		png_in_order(next + i, above, size);
+		png_in_order(above, next + i, size);
+		png_in_order(next + i, next + i + 1, size);
+	}
+}
+#endif
+
 /* The place of the next row. The ring can begin again if nothing waits. But the last row has
  * to stay, and the next one gets the other place for samples. */
 INLINE unsigned
@@ -1138,30 +1830,90 @@ in_pairs(const PngReader *r)
 }
 
 #ifdef CBMC
+#define sample_row(...) PNG_SAMPLE(__VA_ARGS__)
+#define table_row(...) PNG_COLORS(table_row, PNG_HAS_TABLE, __VA_ARGS__)
+#define deep_pixels(...) PNG_COLORS(deep_pixels, !PNG_HAS_TABLE && r->depth == 16, __VA_ARGS__)
+#define sample_pixels(...) PNG_COLORS(sample_pixels, !PNG_HAS_TABLE && r->depth != 16, __VA_ARGS__)
+#define correct_row(...) PNG_CORRECT(correct_row, 0, __VA_ARGS__)
+#define correct_deep_row(...) PNG_CORRECT(correct_deep_row, 1, __VA_ARGS__)
+#define hide_samples(...) PNG_HIDE_SAMPLES(__VA_ARGS__)
+#ifndef PNG_HAS_TABLE
+#define PNG_HAS_TABLE (r->entries)
+#endif
+#endif
+/* The next row of samples, and its pixels. Proof: cases PNG_HAS_TABLE; values; separate */
+INLINE void
+paint_row(const PngReader *r, const uint8_t *in, uint8_t *out, const int filter)
+PROMISE(
+	needs(SAMPLED(r) && PNG_KEY(r) && PNG_LEVELS(r) && PNG_PIXELS(r) && A_ROW(r, out) && object(in, r->stride + SLACK))
+	needs(!r->entries == !PNG_HAS_TABLE)
+	writes(PNG_DEST(r, out), PNG_DEST_SAMPLES(r))
+)
+{
+#ifdef CBMC
+	int sampled = 0, painted = 0, adjusted = 0, hidden = 0;
+	PngWatch sample = { 0 };
+	const int k = png_component >= 0 && png_component < 4 * r->w ? png_component : -1;
+#endif
+	sample_row(r, in, filter);
+	if (r->entries)
+		table_row(r, out);
+	else if (r->depth == 16) {
+		deep_pixels(r, out);
+		if (r->levels)
+			correct_deep_row(r, out);
+	}
+	else {
+		sample_pixels(r, out);
+		if (r->levels)
+			correct_row(r, out);
+	}
+	if (r->keyed)
+		hide_samples(r, out);
+#ifdef CBMC
+	__CPROVER_assert(sampled && painted && adjusted == (!r->entries && r->levels) && hidden == !!r->keyed, "one row of samples became pixels, with any color correction and key");
+	if (filter >= 0 && filter <= PAETH)
+		__CPROVER_assert(SEEN_RESTORED(r, filter, in, sample), "the samples come from the file, and from those to their left and above");
+	if (k >= 0 && (r->entries || PNG_SAMPLE_LANES(r)))
+		__CPROVER_assert(out[k] == PNG_PAINTED(r, PNG_LINE(r, r->newest + 1)), "a color comes from its sample, or from the palette");
+#endif
+}
+#ifdef CBMC
+#undef hide_samples
+#undef correct_deep_row
+#undef correct_row
+#undef sample_pixels
+#undef deep_pixels
+#undef table_row
+#undef sample_row
+#endif
+
+#ifdef CBMC
 #define direct_row(...) PNG_ONE(__VA_ARGS__)
 #define average_rows(...) PNG_TWO(average_rows, 0, __VA_ARGS__)
 #define paeth_rows(...) PNG_TWO(paeth_rows, 1, __VA_ARGS__)
-#define sample_row(...) PNG_SAMPLE(__VA_ARGS__)
-#define table_row(...) PNG_COLORS(table_row, r->entries, __VA_ARGS__)
-#define deep_pixels(...) PNG_COLORS(deep_pixels, !r->entries && r->depth == 16, __VA_ARGS__)
-#define sample_pixels(...) PNG_COLORS(sample_pixels, !r->entries && r->depth != 16, __VA_ARGS__)
-#define correct_row(...) PNG_CORRECT(correct_row, 0, __VA_ARGS__)
-#define correct_deep_row(...) PNG_CORRECT(correct_deep_row, 1, __VA_ARGS__)
-#define hide_key(...) PNG_HIDE(__VA_ARGS__)
+#define hide_colors(...) PNG_HIDE(__VA_ARGS__)
+#define paint_row(...) PNG_PAINT(__VA_ARGS__)
 /* Only direct rows can come in pairs. So a proof about others has nothing to say about pairs. */
 #ifndef PNG_IS_DIRECT
 #define PNG_IS_DIRECT (r->direct)
 #define PNG_DECODED (r->direct ? returned : 1)
-#elif PNG_IS_DIRECT
-#define PNG_DECODED returned
+#elif PNG_IS_DIRECT && PNG_OTHER_WAY
+#define PNG_DECODED 2
 #else
 #define PNG_DECODED 1
+#endif
+/* The other way is a pair of direct rows, or a palette for a row of samples. */
+#define PNG_IS_PAIR(r) ((r)->window[(r)->row] >= AVERAGE && (r)->left >= 2 * (r)->stride && (r)->out - (r)->row >= 2 * (r)->stride && \
+	!((r)->ring && NEXT_PLACE(r) == PNG_ROWS - 1) && (r)->window[(r)->row + (r)->stride] == (r)->window[(r)->row])
+#ifndef PNG_OTHER_WAY
+#define PNG_OTHER_WAY (r->direct ? PNG_IS_PAIR(r) : r->entries != 0)
 #endif
 #else
 #define PNG_OBSERVER
 #endif
 /* Decode the next row, or two of them at the same time. Returns how many. Unknown
- * filters are the same as one of the others. Proof: cases PNG_IS_DIRECT */
+ * filters are the same as one of the others. Proof: cases PNG_IS_DIRECT PNG_OTHER_WAY PNG_HAS_ABOVE; values; separate; no-tables */
 STEP int
 decode_rows(const PngReader *r PNG_OBSERVER)
 PROMISE(
@@ -1169,10 +1921,11 @@ PROMISE(
 	needs(r->left >= r->stride && r->out - r->row >= r->stride)
 	needs(PNG_PLACES(r) && PNG_ROOM_FOR(r, PNG_BATCH_SIZE(r)))
 	needs(!PNG_PARTIAL(r))
-	needs(!r->direct == !PNG_IS_DIRECT)
+	needs(!r->direct == !PNG_IS_DIRECT && !r->y == !PNG_HAS_ABOVE)
+	needs(PNG_IS_DIRECT ? PNG_IS_PAIR(r) == !!PNG_OTHER_WAY : !r->entries == !PNG_OTHER_WAY)
 	needs(object(restored, sizeof(PngRestored)))
 	writes(*restored, whole(r->pixels); r->lines != NULL: PNG_DEST_SAMPLES(r))
-	gives(PNG_IS_DIRECT || returned == 1)
+	gives(returned == PNG_DECODED)
 	gives(PNG_ROOM_FOR(r, PNG_DECODED))
 	gives(PNG_RESTORED(r, restored, PNG_DECODED, before))
 	gives(PNG_PRESERVES(r, returned, before))
@@ -1187,7 +1940,8 @@ PROMISE(
 	const unsigned slot = png_next_slot(r);
 	uint8_t *const target = PNG_PIXEL_AT(r, slot);
 	PngRestored made = { .calls = restored->calls };
-	int sampled = 0;
+	png_places_apart(r);
+	PNG_NOTE_PLACE(PNG_ABOVE(r));
 #endif
 	const uint8_t *const row = r->window + r->row, *const in = row + 1;
 	const int filter = row[0];
@@ -1206,53 +1960,60 @@ PROMISE(
 		}
 		else
 			direct_row(r, in, above, out, filter);
-	}
-	else {
-		sample_row(r, in, filter);
-		if (r->entries)
-			table_row(r, out);
-		else if (r->depth == 16) {
-			deep_pixels(r, out);
-			if (r->levels)
-				correct_deep_row(r, out);
-		}
-		else {
-			sample_pixels(r, out);
-			if (r->levels)
-				correct_row(r, out);
+		if (r->keyed) {
+			hide_colors(r, out);
+			if (rows > 1)
+				hide_colors(r, pixel_row(r, place + 1));
 		}
 	}
-	if (r->keyed) {
-		hide_key(r, out);
-		if (rows > 1)
-			hide_key(r, pixel_row(r, place + 1));
-	}
+	else
+		paint_row(r, in, out, filter);
 #ifdef CBMC
-	__CPROVER_assert(made.rows == rows && sampled == !r->direct &&
+	__CPROVER_assert(made.rows == rows &&
 		made.corrected == (!r->direct && !r->entries && r->levels) && made.keyed == (r->keyed ? rows : 0),
 		"each decoded slot received its pixels and any color correction and key");
 	*restored = made;
+	/* A row comes from its bytes and the one above. */
+	if (PNG_IS_DIRECT && k >= 0 && filter <= PAETH && PNG_LANES(r) && PNG_HAVE_PLACE(r, rows)) {
+		PNG_CHECK_ROW(0, out, up, corner);
+		if (rows > 1)
+			PNG_CHECK_BELOW(1, PNG_PIXEL_AT(r, place + 1), out);
+	}
 #endif
 	return rows;
 }
 #undef PNG_OBSERVER
 #ifdef CBMC
-#undef hide_key
-#undef correct_deep_row
-#undef correct_row
-#undef sample_pixels
-#undef deep_pixels
-#undef table_row
-#undef sample_row
+#undef paint_row
+#undef hide_colors
 #undef paeth_rows
 #undef average_rows
 #undef direct_row
 #endif
 
+/* The same key for four rows. What hide_colors() does behind a row happens again in the next one. Proof: values; separate; no-tables */
+INLINE void
+hide_rows(const PngReader *r, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && r->direct && PNG_PIXELS(r) && A_ROW(r, a) && A_ROW(r, b) && A_ROW(r, c) && A_ROW(r, d))
+	writes(whole(r->pixels))
+	gives(PNG_KEEPS_BYTE(r->pixels, r->last + 4 * r->full_w, PNG_IN_DEST(r, a) || PNG_IN_DEST(r, b) || PNG_IN_DEST(r, c) || PNG_IN_DEST(r, d), before))
+	PNG_HIDDEN_ROW(r, a, before)
+	PNG_HIDDEN_ROW(r, b, before)
+	PNG_HIDDEN_ROW(r, c, before)
+	PNG_HIDDEN_ROW(r, d, before)
+)
+{
+	hide_colors(r, a);
+	hide_colors(r, b);
+	hide_colors(r, c);
+	hide_colors(r, d);
+}
+
 #ifdef CBMC
 #define four_average_rows(...) PNG_FOUR(four_average_rows, 0, __VA_ARGS__)
 #define four_paeth_rows(...) PNG_FOUR(four_paeth_rows, 1, __VA_ARGS__)
-#define hide_key(...) PNG_HIDE_NEXT(__VA_ARGS__)
+#define hide_rows(...) PNG_HIDE_FOUR(__VA_ARGS__)
 #ifndef PNG_IS_PAETH
 #define PNG_IS_PAETH (r->window[r->row] == PAETH)
 #endif
@@ -1263,8 +2024,9 @@ PROMISE(
 #define PNG_BATCH
 #endif
 /* Decode the next four rows at the same time, if all of them are there and have the same filter.
- * It has to be Paeth or the average, and they need places next to each other.
- * Proof: cases PNG_IS_PAETH PNG_HAS_KEY; no-tables; separate */
+ * It has to be Paeth or the average, and they need places next to each other. Three pixels or less are too few to
+ * start with, and hide_colors() would change more than one of the next rows.
+ * Proof: cases PNG_IS_PAETH PNG_HAS_KEY PNG_HAS_ABOVE; no-tables; values; separate */
 STEP int
 decode_four(const PngReader *r PNG_BATCH)
 PROMISE(
@@ -1272,7 +2034,7 @@ PROMISE(
 	needs(object(r->zeros, 4 * r->full_w + SLACK))
 	needs(r->direct && r->left >= r->stride && r->out - r->row >= r->stride && r->window[r->row] >= AVERAGE)
 	needs(!r->again && object(batch, sizeof(PngBatch)))
-	needs((r->window[r->row] == PAETH) == !!PNG_IS_PAETH && !r->keyed == !PNG_HAS_KEY)
+	needs((r->window[r->row] == PAETH) == !!PNG_IS_PAETH && !r->keyed == !PNG_HAS_KEY && !r->y == !PNG_HAS_ABOVE)
 	writes(*batch, whole(r->pixels))
 	gives(!returned || (r->left >= 4 * r->stride && r->out - r->row >= 4 * r->stride && PNG_ROOM_FOR_FOUR(r) && r->window[r->row] >= AVERAGE))
 	gives(PNG_FOUR_STORED(r, batch, returned, before))
@@ -1281,7 +2043,7 @@ PROMISE(
 	const uint8_t *const row = r->window + r->row, *const in = row + 1;
 	const size_t stride = r->stride;
 	const unsigned place = next_place(r);
-	if (r->left < 4 * stride || r->out - r->row < 4 * stride || (r->ring && place > PNG_ROWS - 4) ||
+	if (r->w < 4 || r->left < 4 * stride || r->out - r->row < 4 * stride || (r->ring && place > PNG_ROWS - 4) ||
 		row[stride] != row[0] || row[2 * stride] != row[0] || row[3 * stride] != row[0])
 		return 0;
 	const uint8_t *const above = r->y ? pixel_row(r, r->newest) : r->zeros;
@@ -1290,26 +2052,31 @@ PROMISE(
 #ifdef CBMC
 	const unsigned slot = png_next_slot(r);
 	int restored = 0, hidden = 0;
+	png_places_apart(r);
+	const int filter = row[0];
+	PNG_NOTE_PLACE(above);
 #endif
 	if (row[0] == PAETH)
 		four_paeth_rows(r, in, above, a, b, c, d);
 	else
 		four_average_rows(r, in, above, a, b, c, d);
-	if (r->keyed) {
-		hide_key(r, a);
-		hide_key(r, b);
-		hide_key(r, c);
-		hide_key(r, d);
-	}
+	if (r->keyed)
+		hide_rows(r, a, b, c, d);
 #ifdef CBMC
 	__CPROVER_assert(restored == 4 && hidden == (r->keyed ? 4 : 0), "each of the four rows received its pixels and the key");
+	if (k >= 0 && filter <= PAETH && PNG_LANES(r) && PNG_HAVE_PLACE(r, 4)) {
+		PNG_CHECK_ROW(0, a, up, corner);
+		PNG_CHECK_BELOW(1, b, a);
+		PNG_CHECK_BELOW(2, c, b);
+		PNG_CHECK_BELOW(3, d, c);
+	}
 #endif
 	return 1;
 }
 #ifdef CBMC
 #undef four_average_rows
 #undef four_paeth_rows
-#undef hide_key
+#undef hide_rows
 #endif
 
 /* Are these 64 bytes different? Proof: values; bytewise */
@@ -1510,7 +2277,7 @@ PROMISE(
 #endif
 
 /* Read image data, whose first r->fed bytes are done. Returns 0 if it needs more
- * of it, or has all rows. */
+ * of it, or has all rows. Proof: no-tables */
 static int
 read_pixels(PngReader *r, const uint8_t *data, size_t size)
 PROMISE(
@@ -2070,7 +2837,7 @@ PROMISE(
 	}
 	if (r->gamma) {
 		own_levels(r);
-		correct_table(r);
+		correct_table(r->table, r->entries);
 		r->levels = shared_levels;
 	}
 	r->z = zlib_new();
@@ -2129,6 +2896,8 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && img->len <= 1 << 28 && object(img->src, img->len))
 	writes(PNG_PLAN(r, img))
 	gives(returned == 0 || returned == 413)
+	/* With an sRGB chunk, the gamma chunk does not count. */
+	gives(returned || r->gamma == (before(r->known) ? 0 : before(r->gamma)))
 	gives(returned || (PNG_ROW(r) && PNG_KEY(r) && SIDES(img) &&
 		(!r->resizing || img->width != r->w || img->height != r->h || r->orientation > 1)))
 	gives(returned || (r->full_w == r->w && r->full_h == r->h && r->ring == (r->resizing || r->interlaced)))

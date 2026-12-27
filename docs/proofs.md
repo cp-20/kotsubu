@@ -117,11 +117,22 @@ coefficients in JPEG files, and levels in WebP files.
   row above. The reader never waits for data that it has
   ([`never_waits`](../native/proofs/Spec/PngReading.lean)). CBMC checks each step with
   [png-says.h](../native/proofs/memory/png-says.h).
-- **Not a part of this:** the arithmetic of a row, which [z3](#arithmetic) looks at, and
-  a change of the size.
+- **The pixels of a row.** CBMC proves for each loop over a row that any byte of its
+  result is what [png-row.h](../native/proofs/memory/png-row.h) says: the byte in the
+  file, and what the filter gives for the ones to the left, above, and above to the
+  left. That includes the ways that restore two or four rows at once, or copy the row
+  above. For any color of a pixel, it proves which sample or which entry of the palette
+  that is. Lean: these formulas are those of the definition
+  ([`restored_byte`](../native/proofs/Spec/PngRowSame.lean),
+  [`painted`](../native/proofs/Spec/PngRowSame.lean),
+  [`looked_up`](../native/proofs/Spec/PngRowSame.lean)).
+- **The table for a gamma** is taken as given. The reader calculates it with `pow()`.
+  [A test](../native/test/readers/png.mjs) compares all entries with the definition for the
+  gammas 1/2.2 and 1.0, and for the smallest and the largest one that the reader uses. With an
+  sRGB chunk, the reader ignores the gamma.
+- **Not a part of this:** a change of the size.
 - **Open:** the reader may refuse the image data, or a picture for its size, without a
-  reason. It may skip a color profile that counts. An sRGB chunk or a profile has to
-  switch off gamma, but nobody proves that this happens.
+  reason. It may skip a color profile that counts.
 
 ### Deflate data
 

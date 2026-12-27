@@ -23,7 +23,7 @@ const SIDES = "Blocks with 2 or 3 pixels in a row, and opaque ones with 4, have 
 const SQUARES = "Blocks have 1, 4, 16 or 64 coefficients, and there is at least one. The compiler has ways for all other numbers.";
 const REST = "The compiler takes two of the last ones at a time, and there are at most three.";
 export const NEVER = [
-    ["direct_row sample_row hide_key place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
+    ["direct_row sample_row hide_colors hide_samples place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
     ["paeth_rows average_rows chained_row direct_row table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
     ["direct_row", "false: (i32.lt_s (local.get *) (local.get *))", SPAN],
     ["copy_changed", "true: (i32.le_s (local.tee * (i32.load offset=12 *", PART],
@@ -32,7 +32,7 @@ export const NEVER = [
     ["chained_row", "true: (i32.le_s (local.get *) (local.get *))", SPAN],
     ["paeth_rows average_rows", "true: (i32.le_s (local.tee * (block * (result i32) *) (local.get *))", SPAN],
     ["sample_row", "true: (i32.ne (local.get *) (i32.const 1))", "A step has at least one byte."],
-    ["hide_key", "true: (i32.lt_u (i32.add (local.get *) (i32.const 3)) *", "Samples and pixels are in different buffers."],
+    ["hide_samples", "true: (i32.lt_u (i32.add (local.get *) (i32.const 3)) *", "Samples and pixels are in different buffers."],
     ["complete_rows", "true: (i32.load offset=24 *", "An interlaced picture decodes equal rows like all others."],
     ["decode_rows", "true: (i32.lt_u (i32.sub (i32.load offset=1232 *", PAIR],
     ["decode_rows", "true: (i32.eq (local.get *) (i32.const 7))", PAIR],

@@ -4,12 +4,12 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-669 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+684 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all samples](#proven-for-all-samples) | 451 | Wrong pixels, or a file that nobody can read |
+| [Proven for all samples](#proven-for-all-samples) | 466 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 152 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 47 | A larger file, more time, or losses that aren't needed |
@@ -47,7 +47,7 @@ granted about the inputs, and which code makes sure of that.
 | [lanczos.c](../native/lanczos.c): `repeat_weights` | `resize_repeated` |
 | [marks.c](../native/marks.c): `join_vectors`, `join_marks` | `marks_join` |
 | [planes.c](../native/planes.c): `sum_rows`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |
-| [png-reader.c](../native/png-reader.c): `load_pixel`, `paeth`, `guess_from`, `any_raw`, `predicts_above`, `undo_two_rows`, `step_down`, `undo_four_rows`, `chained_row`, `unfiltered_row`, `direct_row`, `predict_pixels`, `sample_row`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_row`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_key`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
+| [png-reader.c](../native/png-reader.c): `put_4`, `put_16`, `load_pixel`, `paeth`, `guess_from`, `wide_order`, `any_raw`, `predicts_above`, `copy_pixels`, `pair_up`, `copy_pair`, `undo_two_rows`, `step_down`, `next_pixels`, `copy_below`, `climb`, `four_steps`, `undo_four_rows`, `chain_up`, `chained_row`, `unfiltered_row`, `row_below`, `put_sums`, `sum_up`, `row_behind`, `predict_pixels`, `samples_below`, `next_indices`, `few_colors`, `put_few_colors`, `four_colors`, `put_colors`, `look_up_16`, `sample_pixels`, `nearest_levels`, `deep_pixels`, `hide_four`, `hide_colors`, `differ`, `describe_rows`, `canvas_opaque` | `png_rows`, `png_alpha` |
 | [png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `measure_rows`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `fill_filtered`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | `png_plain`, `png_filtered`, `png_packed` |
 | [resize.c](../native/resize.c): `column`, `column_in_order`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `dot_rows`, `add_clear`, `row_kind`, `finished_pixel`, `finish_columns`, `note_changes`, `dot_rows_2`, `dot_rows_4`, `dot_rows_6`, `dot_rows_8` | `resize_finish`, `resize_areas`, `resize_half`, `resize_add`, `resize_dots`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_place` |
 | [shrink.c](../native/shrink.c): `no_changes`, `seen_color`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `video_of`, `sum_lanes`, `common_bits`, `all_opaque`, `compare_pixels`, `pixels_look_same`, `means_of`, `most_green`, `is_far`, `nobody_sees`, `tints_of`, `other_tints`, `load_groups`, `store_groups`, `other_pixels`, `clear_pairs`, `update_group`, `update_two`, `last_unmarked`, `update_rows`, `half4`, `add_canvas_rows`, `canvas_column`, `clean`, `average_canvas_row` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_unmarked`, `shrink_add` |
