@@ -196,6 +196,12 @@ up to Q80 only those with more than 16,384 (128 × 128). That is usually smaller
 scan is smaller, so these are baseline files, too. Both report `"jpeg"`, and put
 transparent pictures on white. JPEG always has losses, also at Q100.
 
+With `"jpeg"`, a picture without any color becomes a grayscale JPEG file if that is
+shorter. It shows exactly the same, but some programs treat such files in another way:
+Pillow opens them in mode `L` instead of `RGB`, and getRGB() of Java's ImageIO returns
+pixels that are too bright, an old bug of Java. If this could be a problem, use
+`"baseline-jpeg"`, whose files always have three components.
+
 **PNG** has no losses, and ignores `quality`.
 
 **WebP** has two ways to store a picture: without losses, and with losses, which is

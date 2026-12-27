@@ -128,7 +128,7 @@ def oneSquare (dc : Int) : JpegPlan := {
   settings := { w := 1, h := 1, quality := 100, progressive := false }
   scans := [⟨.everything, 0, 0, 63, 0⟩]
   levels := [#[(Array.replicate 64 0).set! 0 dc]]
-  gray := true }
+  gray := true, bare := true }
 
 def flat : Scan := { dc0 := zero, ac0 := zero, raw := [11 * 128, 0], tokens := [code 0 0, code 2 0] }
 

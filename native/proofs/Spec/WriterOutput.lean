@@ -32,7 +32,7 @@ def Emission.check (file : File) : Emission → Read Unit
   | .vp8l_colors p _ images | .vp8l_any p images | .vp8l_write_plain p _ images =>
     checkPixels p images file
   | .jpeg_write s _ q scans | .jpeg_write_planes s _ q scans =>
-    checkScans (s.plan q.levels) scans file
+    checkScans (s.plan q.levels q.gray) scans file
 
 def Call.enough (c : Call) (planned : File) : Bool := c.prior.size + planned.size ≤ c.capacity
 

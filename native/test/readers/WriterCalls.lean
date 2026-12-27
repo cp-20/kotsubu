@@ -53,7 +53,17 @@ private def wideScans : List Scan :=
     ends 8 57, ends 7 29, ends 7 29, ends 8 57, { ends 8 57 with raw := [128 * 2 ^ 23 + 57] }]
 private def widePixels : ByteArray := ByteArray.mk ((List.replicate (2501 * 8) [(128 : UInt8), 128, 128, 255]).flatten.toArray)
 private def wideJpeg := Emission.jpeg_write wide widePixels ⟨widePixels, wide.steps 0, wide.steps 1,
-  [313, 157, 157].map fun n => Array.replicate n (Array.replicate 64 0)⟩ wideScans
+  [313, 157, 157].map fun n => Array.replicate n (Array.replicate 64 0), false⟩ wideScans
+
+-- Gray pictures only have brightness. With a color profile, they have colors, too.
+private def profiled (s : JpegSettings) : JpegSettings := { s with profile := ⟨#[7]⟩ }
+private def grayScans : List Scan :=
+  [{ dc0 := zero, raw := List.replicate 313 0, tokens := List.replicate 313 (code 0 0) },
+    ends 8 57, ends 8 57, { ends 8 57 with raw := [128 * 2 ^ 23 + 57] }]
+private def again (e : Emission) (settings : JpegSettings → JpegSettings) (gray : Bool) (scans : List Scan → List Scan) : Emission :=
+  match e with
+  | .jpeg_write s source q all => .jpeg_write (settings s) source { q with gray } (scans all)
+  | _ => e
 
 private def cases : List (String × Emission) := [
   ("deflate", compressed),
@@ -66,8 +76,10 @@ private def cases : List (String × Emission) := [
   ("vp8l_colors_search", .vp8l_colors twoPixels true [apart]),
   ("vp8l_any", .vp8l_any blackPixel [cache]),
   ("vp8l_write_plain", .vp8l_write_plain blackPixel plain [predictions, residuals]),
-  ("jpeg_write", jpeg), ("jpeg_write_planes", photo), ("jpeg_write_coarse", coarseJpeg),
-  ("jpeg_write_wide", wideJpeg)]
+  ("jpeg_write", jpeg), ("jpeg_write_planes", photo), ("jpeg_write_coarse", again coarseJpeg profiled false id),
+  ("jpeg_write_wide", again wideJpeg profiled false id),
+  ("jpeg_write_gray", again coarseJpeg id true fun _ => [flat]),
+  ("jpeg_write_gray_wide", again wideJpeg id true fun _ => grayScans)]
 
 def main : IO Unit := do
   let input ← IO.getStdin

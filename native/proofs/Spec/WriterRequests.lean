@@ -85,9 +85,11 @@ structure Quantized where
   brightness : Array Nat
   chroma : Array Nat
   levels : Levels
+  /-- Does the file leave the colors out? -/
+  gray : Bool := false
 
 def Quantized.agrees (q : Quantized) (s : JpegSettings) (data : File) : Bool :=
-  q.input.data = data.data && q.brightness = s.steps 0 && q.chroma = s.steps 1
+  q.input.data = data.data && q.brightness = s.steps 0 && q.chroma = s.steps 1 && (!q.gray || s.mayBeGray q.levels)
 
 def JpegSettings.planeBytes (s : JpegSettings) : Nat :=
   let full := ((s.w + 15) / 16 * 16) * ((s.h + 15) / 16 * 16)

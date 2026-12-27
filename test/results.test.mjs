@@ -90,7 +90,12 @@ test("both JPEG encoders composite on white and switch sampling at quality 90", 
             const result = await full.convert(flat.png(side, side), { format, quality });
             const frame = result.data.findIndex((c, i, bytes) => bytes[i - 1] === 255 && (c === 0xc0 || c === 0xc2));
             assert.equal(result.data[frame], marker);
-            assert.equal(result.data[frame + 10], quality < 90 ? 0x22 : 0x11);
+            // Without colors there is nothing to reduce, see gray-jpeg.test.mjs.
+            assert.equal(result.data[frame + 10], format === "jpeg" || quality >= 90 ? 0x11 : 0x22);
+            const { data: colored } = await full.convert(png(side, side), { format, quality });
+            const other = colored.findIndex((c, i, bytes) => bytes[i - 1] === 255 && (c === 0xc0 || c === 0xc2));
+            assert.equal(colored[other], marker);
+            assert.equal(colored[other + 10], quality < 90 ? 0x22 : 0x11);
             const { data } = await full.convert(result.data, { format: "png" });
             const [pixels] = pngScreens(data);
             assert(pixels.every(x => x >= 254));

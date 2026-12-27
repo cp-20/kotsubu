@@ -101,7 +101,7 @@ def gray : Scan := {
 def grayBytes := ((settings.plan levels).file [gray]).toOption.getD .empty
 def bgra : File := ⟨#[128, 128, 128, 255]⟩
 def planes : File := ⟨Array.replicate (3 * 16 * 16) 128⟩
-def quantized (data : File) : Quantized := ⟨data, settings.steps 0, settings.steps 1, levels⟩
+def quantized (data : File) : Quantized := ⟨data, settings.steps 0, settings.steps 1, levels, false⟩
 def jpeg := Emission.jpeg_write settings bgra (quantized bgra) [gray]
 def photo := Emission.jpeg_write_planes settings planes (quantized planes) [gray]
 #guard grayBytes.size = 230
@@ -134,11 +134,19 @@ def coarse : JpegSettings := { settings with quality := 80, progressive := true 
 def coarseScan : Scan := { gray with
   raw := (List.replicate 4 [11 * 128, 0]).flatten ++ (List.replicate 2 [267 * 128, 256 * 128]).flatten
   tokens := (List.replicate 4 [code 0 0, code 2 0]).flatten ++ (List.replicate 2 [code 1 0, code 3 0]).flatten }
-def coarseJpeg := Emission.jpeg_write coarse bgra ⟨bgra, coarse.steps 0, coarse.steps 1, levels⟩ [coarseScan]
+def coarseJpeg := Emission.jpeg_write coarse bgra ⟨bgra, coarse.steps 0, coarse.steps 1, levels, false⟩ [coarseScan]
 def coarseBytes := ((coarse.plan levels).file [coarseScan]).toOption.getD .empty
 #guard (call coarseJpeg coarseBytes.size).accepts (reply 1 coarseBytes)
 -- The first step, behind both markers, the JFIF header and the head of its segment
 #guard !(call coarseJpeg coarseBytes.size).accepts (reply 1 ⟨coarseBytes.data.set! 25 16⟩)
+-- The same picture with brightness only. That needs a file that may be progressive, no profile, and no level of a color.
+def onlyBright (s : JpegSettings) (levels : Levels := levels) := Emission.jpeg_write s bgra ⟨bgra, s.steps 0, s.steps 1, levels, true⟩ [flat]
+def brightBytes := ((coarse.plan levels true).file [flat]).toOption.getD .empty
+#guard 0 < brightBytes.size && brightBytes.size + 65 < coarseBytes.size
+#guard (call (onlyBright coarse) brightBytes.size).accepts (reply 1 brightBytes)
+#guard !(call (onlyBright { coarse with progressive := false }) brightBytes.size).accepts (reply 1 brightBytes)
+#guard !(call (onlyBright { coarse with profile := ⟨#[7]⟩ }) brightBytes.size).accepts (reply 1 brightBytes)
+#guard !(call (onlyBright coarse [levels[0]!, levels[1]!, #[(Array.replicate 64 0).set! 9 1]]) brightBytes.size).accepts (reply 1 brightBytes)
 #guard [(128, 128, 80), (113, 145, 80), (100, 100, 81), (73, 137, 81)].map (fun (w, h, quality) => ({ coarse with w, h, quality }.script).length) = [1, 6, 1, 6]
 
 end Kotsubu.Spec.Writer.CallExamples

@@ -87,9 +87,9 @@ def Emission.planned : Emission → Read File
     return data
   | .jpeg_write s source q scans => do
     rule "the original BGRA bytes and steps" (source.size = 4 * s.w * s.h && q.agrees s source)
-    (s.plan q.levels).file scans
+    (s.plan q.levels q.gray).file scans
   | .jpeg_write_planes s source q scans => do
     rule "the original padded planes and steps" (source.size = s.planeBytes && q.agrees s source)
-    (s.plan q.levels).file scans
+    (s.plan q.levels q.gray).file scans
 
 end Kotsubu.Spec.Writer

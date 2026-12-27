@@ -320,6 +320,10 @@ async function complete({ kind, m, options, careful, own }) {
 // Another job, whose result isn't right for the first one, and a claim that says so. There is none if the
 // first one has nothing to change.
 const still = "each sample is right|the frames have the pixels of the file|the result has weighted means of the pixels|the levels|each level is right|its planes|a lossless result|what stays|a frame hides|a lossy result keeps alpha";
+/** Is this JPEG file progressive? The segment with its size says so. */
+function progressive(file) {
+    for (let at = 2; ; at += 2 + file.readUInt16BE(at + 2)) if (file[at + 1] === 0xc0 || file[at + 1] === 0xc2) return file[at + 1] === 0xc2;
+}
 const painted = (job, change) => ({ ...job, m: { ...job.m, frames: job.m.frames.map(f => ({ ...f, pixels: change(Buffer.from(f.pixels)) })) } });
 const moving = (job, change) => job.m.frames.length > 1 && { ...job, m: { ...job.m, ...change(job.m) } };
 const mistakes = {
@@ -332,7 +336,7 @@ const mistakes = {
     "another orientation": [still + "|the size is right", job => ["png", "photo", "rare"].includes(job.kind) && { ...job, m: { ...job.m, orientation: job.m.orientation % 8 + 1 } }],
     "a smaller size": ["the size is right", (job, { width }) => width > 1 && { ...job, options: { ...job.options, width: width - 1 } }],
     "another quality": ["the steps are those of the quality", job => job.options.quality < 80 && { ...job, options: { ...job.options, quality: job.options.quality + 10 } }],
-    "another format": ["the format is the one that was asked for", job => ({ ...job, options: { ...job.options, format:
+    "another format": ["the format is the one that was asked for|only files for new programs have no colors", job => ({ ...job, options: { ...job.options, format:
         { webp: "png", png: "webp", jpeg: "baseline-jpeg", "baseline-jpeg": "jpeg" }[job.options.format] } })],
 };
 
@@ -421,6 +425,8 @@ for (let i = -first.length; i < count; i++) {
     if (!other) continue;
     const wrong = await complete(other);
     if (Buffer.from(wrong.result.data).equals(result.data)) continue;
+    // With few pixels, a "jpeg" file has a single scan, too. So a baseline one is also right, and only differs if the other one has no colors.
+    if (mistake === "another format" && job.options.format === "jpeg" && !progressive(Buffer.from(result.data))) continue;
     // Without losses, the quality only says what an animation may leave out, and a better one leaves out less.
     if (mistake === "another quality" && wrong.result.format === "webp" && webpFrames(Buffer.from(wrong.result.data), wrong.result.width, wrong.result.height).every(frame => !frame.lossy)) continue;
     checks.push({ name: write(done, wrong.result, [...await between(done, wrong.result), ...await between(wrong, wrong.result)]), text: `${text}, ${mistake}`, mistake, claim });

@@ -7,7 +7,7 @@
 #include <jpeglib.h>
 #include <setjmp.h>
 
-enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, RED, EDGES, KINDS, EACH_WAVE };
+enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, RED, EDGES, GRAY, NEARLY_GRAY, FEW_COLORS, KINDS, EACH_WAVE };
 
 /* The writer in other-cpu.c */
 int other_jpeg_write(const JpegSettings *s, uint8_t *pixels, Output *out);
@@ -27,6 +27,11 @@ value_at(enum Kind kind, int x, int y, int channel, unsigned base)
 	case SPARSE: return some(300) ? base >> 8 * channel : some(256);
 	/* Strong levels in one color and weak ones in the other, so one code for both is too long */
 	case RED: return channel == 2 ? some(256) : 128;
+	/* Noise without colors, with colors that are hardly different from gray, and with one in a thousand pixels */
+	case GRAY: case NEARLY_GRAY: case FEW_COLORS: {
+		const unsigned number = (x * 7919u + y * 104729u + base) * 2654435761u >> 7, gray = 1 + number % 254;
+		return kind == NEARLY_GRAY ? gray + some(3) - 1 : kind == FEW_COLORS && number % 1009 == 0 ? 127 * channel : gray;
+	}
 	/* The largest strengths that are possible */
 	case WAVES: return cos((2 * (x & 7) + 1) * (base & 7) * M_PI / 16) * cos((2 * (y & 7) + 1) * (base >> 3 & 7) * M_PI / 16) >= 0 ? 255 : 0;
 	/* White or black with some gray, block by block. The levels of the first block would make it
@@ -80,6 +85,15 @@ find_plane(const JpegSettings *s, int component, int *stride, int *rows)
 	return component ? w * h + (component - 1) * (size_t) *stride * *rows : 0;
 }
 
+/* The same for a plane */
+static uint8_t
+sample_at(enum Kind kind, int x, int y, int component, unsigned base)
+{
+	if (component && kind >= GRAY && kind <= FEW_COLORS)
+		return kind == NEARLY_GRAY ? 127 + some(3) : kind == FEW_COLORS && !some(1000) ? some(256) : 128;
+	return value_at(kind, x, y, component, base);
+}
+
 /* The last column and row of the picture go on up to the end of the blocks. */
 static Source
 draw_planes(const JpegSettings *s, enum Kind kind)
@@ -93,7 +107,7 @@ draw_planes(const JpegSettings *s, enum Kind kind)
 		const int per = c && s->quality < 90 ? 2 : 1, w = (s->width + per - 1) / per, h = (s->height + per - 1) / per;
 		for (int y = 0; y < rows; y++)
 			for (int x = 0; x < stride; x++)
-				plane[y * stride + x] = y < h && x < w ? value_at(kind, x, y, c, base) : plane[smaller(y, h - 1) * stride + smaller(x, w - 1)];
+				plane[y * stride + x] = y < h && x < w ? sample_at(kind, x, y, c, base) : plane[smaller(y, h - 1) * stride + smaller(x, w - 1)];
 	}
 	return (Source) { size, planes, 1 };
 }
@@ -394,15 +408,20 @@ is_right_behind(const Plane *p, int left, int top, const int16_t *levels, const 
 	return 0;
 }
 
+/* Without an array, the file doesn't have this component, which is as if it had no levels. */
 static const char *
 check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i, const Plane *p, const uint16_t *steps, int quality, Error *e)
 {
 	const jpeg_component_info *const info = &c->comp_info[i];
-	if (memcmp(info->quant_table->quantval, steps, 64 * sizeof(*steps)))
+	if (array && memcmp(info->quant_table->quantval, steps, 64 * sizeof(*steps)))
 		return "the steps";
-	for (int y = 0; y < (int) info->height_in_blocks; y++) {
-		const JBLOCKROW row = c->mem->access_virt_barray((j_common_ptr) c, array, y, 1, FALSE)[0];
-		for (int x = 0; x < (int) info->width_in_blocks; x++) {
+	static JBLOCK nothing[8192 / 8];
+	const int per = i && quality < 90 ? 16 : 8, across = (c->image_width + per - 1) / per, down = (c->image_height + per - 1) / per;
+	if (array && (across != (int) info->width_in_blocks || down != (int) info->height_in_blocks))
+		return "the number of blocks";
+	for (int y = 0; y < down; y++) {
+		const JBLOCKROW row = array ? c->mem->access_virt_barray((j_common_ptr) c, array, y, 1, FALSE)[0] : nothing;
+		for (int x = 0; x < across; x++) {
 			double exact[64];
 			if (!wanted_strengths(p, 8 * x, 8 * y, !i, quality, exact)) {
 				double strengths[64];
@@ -448,6 +467,8 @@ frame_marker(const uint8_t *file)
 	return file[at + 1];
 }
 
+static long gray_files;
+
 /* Returns what is wrong with a file, or NULL. */
 static const char *
 check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source *source)
@@ -468,15 +489,18 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source
 		jpeg_save_markers(&c, JPEG_APP0 + 2, 0xffff);
 		jpeg_mem_src(&c, file, size);
 		jpeg_read_header(&c, TRUE);
-		if ((int) c.image_width != s->width || (int) c.image_height != s->height || c.num_components != 3 ||
-			c.jpeg_color_space != JCS_YCbCr || c.data_precision != 8 || !c.saw_JFIF_marker || c.arith_code)
+		/* Only brightness is enough for a picture without colors, but not in a baseline file, and not with a color profile. */
+		const int gray = c.num_components == 1, components = gray ? 1 : 3;
+		gray_files += gray;
+		if ((int) c.image_width != s->width || (int) c.image_height != s->height || (gray ? !s->progressive || s->profile_size : c.num_components != 3) ||
+			c.jpeg_color_space != (gray ? JCS_GRAYSCALE : JCS_YCbCr) || c.data_precision != 8 || !c.saw_JFIF_marker || c.arith_code)
 			wrong = "the kind of file";
 		/* Small files have a single scan. */
 		const int single = !s->progressive || s->width * s->height <= (s->quality <= 80 ? 16384 : 10000);
 		if (frame_marker(file) != (single ? 0xc0 : 0xc2))
 			wrong = "the process";
-		for (int i = 0; i < 3 && !wrong; i++)
-			if (c.comp_info[i].h_samp_factor != (i ? 1 : per) || c.comp_info[i].v_samp_factor != (i ? 1 : per))
+		for (int i = 0; i < components && !wrong; i++)
+			if (c.comp_info[i].h_samp_factor != (i || gray ? 1 : per) || c.comp_info[i].v_samp_factor != (i || gray ? 1 : per))
 				wrong = "the size of the colors";
 		JOCTET *profile = NULL;
 		unsigned length = 0;
@@ -489,7 +513,7 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source
 		usual_steps(s->quality, steps);
 		for (int i = 0; i < 3 && !wrong; i++) {
 			planes[i] = make_plane(s, source, i);
-			wrong = check_component(&c, arrays[i], i, &planes[i], steps[i > 0], s->quality, &strengths[s->quality >= 90]);
+			wrong = check_component(&c, i < components ? arrays[i] : NULL, i, &planes[i], steps[i > 0], s->quality, &strengths[s->quality >= 90]);
 		}
 		jpeg_finish_decompress(&c);
 	}
@@ -574,7 +598,7 @@ usual_script(const uint8_t *file, size_t size, const Script *script, int one_for
 	jvirt_barray_ptr *const levels = jpeg_read_coefficients(&from);
 	jpeg_copy_critical_parameters(&from, &to);
 	to.optimize_coding = TRUE;
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < from.num_components; i++) {
 		to.comp_info[i].dc_tbl_no = i && !one_for_means;
 		to.comp_info[i].ac_tbl_no = i && !one_for_others;
 	}
@@ -711,6 +735,15 @@ main(int argc, char **argv)
 		const JpegSettings s = { .width = SIDES[i & 3][0], .height = SIDES[i & 3][1], .quality = i & 2 ? 81 : 80, .progressive = 1 };
 		check(&s, i & 4 ? NOISE : DRAWING, draw(s.width, s.height, i & 4 ? NOISE : DRAWING, 1));
 	}
+	/* Files with brightness only are shorter for all pictures without colors, also at the last size with a single scan. */
+	for (int i = 0; i < 400; i++) {
+		const int n = i % 100, is_large = i / 100 % 2;
+		const JpegSettings s = { .width = is_large ? 137 + n : 1 + n, .height = is_large ? 131 - n / 3 : 1 + n * 7 % 90, .quality = 1 + i * 37 % 100, .progressive = 1 };
+		const long before = gray_files;
+		check(&s, GRAY, i & 1 ? draw_planes(&s, GRAY) : draw(s.width, s.height, GRAY, 1));
+		if (gray_files == before)
+			fail("%d x %d, quality %d: a picture without colors has some in its file", s.width, s.height, s.quality);
+	}
 	/* More than 2^16 tokens of a kind */
 	for (int progressive = 0; progressive < 2; progressive++)
 		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));
@@ -740,6 +773,7 @@ main(int argc, char **argv)
 		most_lost);
 	printf("%ld scans have one code for the means of brightness and colors, %ld one for the other levels, and %ld one from an earlier scan.\n",
 		shared_means, shared_others, kept_codes);
+	printf("%ld files have only brightness.\n", gray_files);
 	if (count >= 1000 && (!shared_means || !shared_others || !kept_codes))
 		fail("some ways to save codes don't occur");
 	if (samples[0].most > 0.52 || samples[1].most > 1.02)

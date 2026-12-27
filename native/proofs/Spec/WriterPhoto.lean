@@ -7,7 +7,8 @@ The settings precede the call. The selected script, quantization steps,
 sampling, profile and scan selectors do not come from the file. Keep the
 quantizer's output separately so the scan writer cannot change a level.
 The small one-component examples exercise the same checks without APP0.
-The two actual entry points always plan three components. -/
+The two actual entry points plan three components, or only brightness if
+the colors have no levels. -/
 
 namespace Kotsubu.Spec.Writer
 
@@ -72,9 +73,18 @@ structure JpegPlan where
   scans : List ScanPlan
   levels : Levels
   gray : Bool := false
+  /-- Only in examples: the file has no APP0. -/
+  bare : Bool := false
 
-def JpegSettings.plan (a : JpegSettings) (levels : Levels) : JpegPlan :=
-  { settings := a, scans := a.script, levels }
+/-- Decoders show a file with brightness only like one whose colors have no levels. A baseline file
+    always has colors, and so has one with a profile. -/
+def JpegSettings.mayBeGray (a : JpegSettings) (levels : Levels) : Bool :=
+  a.progressive && a.profile.size = 0 && (levels.drop 1).all fun squares => squares.all fun square => square.all (· = 0)
+
+/-- Such a file has the same scans, without those of the colors. -/
+def JpegSettings.plan (a : JpegSettings) (levels : Levels) (gray : Bool := false) : JpegPlan :=
+  if gray then { settings := a, scans := a.script.filter (·.component = 0), levels := levels.take 1, gray }
+  else { settings := a, scans := a.script, levels }
 
 def JpegPlan.progressive (p : JpegPlan) : Bool := p.scans.all (·.mode ≠ .everything)
 
@@ -98,7 +108,7 @@ def JpegPlan.headers (p : JpegPlan) : List Header :=
   let channels := if p.gray then [1, 1, 17, 0] else [3, 1, if a.quality < 90 then 34 else 17, 0, 2, 17, 1, 3, 17, 1]
   let dimension (n : Nat) := [(n / 256).toUInt8, n.toUInt8]
   let frame := [8] ++ dimension a.h ++ dimension a.w ++ channels.map Nat.toUInt8
-  (if p.gray then [] else [jfif]) ++ profiles a.profile ++ [(0xdb, dqt), (if p.progressive then 0xc2 else 0xc0, frame)]
+  (if p.bare then [] else [jfif]) ++ profiles a.profile ++ [(0xdb, dqt), (if p.progressive then 0xc2 else 0xc0, frame)]
 
 def JpegPlan.agrees (p : JpegPlan) (photo : Photo) : Bool :=
   let a := p.settings

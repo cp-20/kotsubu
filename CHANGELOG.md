@@ -24,6 +24,11 @@
 - JPEG files with up to 10,000 pixels are baseline instead of progressive, and with
   up to 16,384 at a quality of 80 or less. At quality 80, this makes them 9 to 11 %
   smaller at 32 × 32 pixels and 4 to 6 % at 64 × 64, with the same pixels.
+- With `format: "jpeg"`, pictures without any color become grayscale JPEG files if that
+  is shorter. They show exactly the same. Gray photos take 5 % less space with a width
+  of 128 pixels and 2 % with 360, and gray drawings and screenshots 10 to 18 % in the
+  mean. Files of `"baseline-jpeg"` always have three components, for programs that
+  [treat grayscale files in another way](docs/api.md#formats).
 - More animations convert. A frame that only changes a small rectangle no longer
   counts as a whole picture for the
   [limits](docs/api.md#resource-bounds). Of 80 public recordings of screens, 64

@@ -1093,7 +1093,7 @@ typedef struct {
 	int low;                       /* this many last bits come later */
 } Plan;
 
-enum { MOST_SCANS = 9 };
+enum { MOST_SCANS = 10, GRAY = MOST_SCANS - 1 };
 #define PLAN(p) ((p)->type >= MEANS && (p)->type <= EVERYTHING && (p)->component >= 0 && (p)->component < COMPONENTS && \
 	(p)->from >= 0 && (p)->from <= (p)->to && (p)->to < SQUARE && (p)->low >= 0 && (p)->low <= 2 && \
 	(((p)->type != FIRST && (p)->type != LAST) || (p)->from >= 1) && ((p)->type != LAST || (p)->low <= 1))
@@ -1103,6 +1103,7 @@ typedef struct {
 	Output tokens;
 	int before[COMPONENTS];        /* the last means */
 	int run;                       /* blocks that ended without a token for it */
+	int colored;                   /* only in the place GRAY: the file needs colors, see is_gray_smaller() */
 } Scan;
 
 static Meaning
@@ -2943,7 +2944,7 @@ PROMISE(
 /* Everything in front of the first scan */
 /* Proof: unwind write_header.0:65 write_header.1:3 */
 static int
-write_header(Output *out, const JpegSettings *set, const uint8_t steps[2][SQUARE], int progressive)
+write_header(Output *out, const JpegSettings *set, const uint8_t steps[2][SQUARE], int progressive, int gray)
 PROMISE(
 	needs(object(out, sizeof(Output)) && object(set, sizeof(JpegSettings)) && JPEG_SETTINGS(set) && object(steps, 2 * SQUARE))
 	needs(set->profile_size == 0 || object(set->profile, set->profile_size))
@@ -2962,20 +2963,20 @@ PROMISE(
 	memcpy(p, JFIF, sizeof(JFIF));
 	if (!write_profile(out, set->profile, set->profile_size))
 		return 0;
-	if (!(p = begin_segment(out, 0xdb, 2 * (SQUARE + 1))))
+	if (!(p = begin_segment(out, 0xdb, (2 - gray) * (SQUARE + 1))))
 		return 0;
-	for (int t = 0; t < 2; t++) {
+	for (int t = 0; t < 2 - gray; t++) {
 		*p++ = t;
 		for (int k = 0; k < SQUARE; k++)
 			*p++ = steps[t][PLACE[k] % 8 * 8 + PLACE[k] / 8];
 	}
-	if (!(p = begin_segment(out, progressive ? 0xc2 : 0xc0, 6 + 3 * COMPONENTS)))
+	if (!(p = begin_segment(out, progressive ? 0xc2 : 0xc0, 6 + 3 * (gray ? 1 : COMPONENTS))))
 		return 0;
-	const int per = set->quality < WHOLE_COLORS ? 2 : 1;
+	const int per = !gray && set->quality < WHOLE_COLORS ? 2 : 1;
 	const uint8_t frame[6 + 3 * COMPONENTS] = {
-		8, set->height >> 8, set->height, set->width >> 8, set->width, COMPONENTS, 1, per << 4 | per, 0, 2, 0x11, 1, 3, 0x11, 1,
+		8, set->height >> 8, set->height, set->width >> 8, set->width, gray ? 1 : COMPONENTS, 1, per << 4 | per, 0, 2, 0x11, 1, 3, 0x11, 1,
 	};
-	memcpy(p, frame, sizeof(frame));
+	memcpy(p, frame, gray ? 9 : sizeof(frame));
 	return 1;
 }
 
@@ -2983,7 +2984,7 @@ PROMISE(
  * one for a scan with all components. */
 /* Proof: unwind write_scan_header.0:5 write_scan_header.1:5 write_scan_header.2:4 */
 static int
-write_scan_header(Output *out, const Plan *plan, const Table *t)
+write_scan_header(Output *out, const Plan *plan, const Table *t, int gray)
 PROMISE(
 	needs(object(out, sizeof(Output)) && object(plan, sizeof(Plan)) && PLAN(plan) && TABLE(t))
 	writes(*out, heap)
@@ -3005,7 +3006,7 @@ PROMISE(
 		memcpy(p + LONGEST, codes[c].symbol, codes[c].symbols);
 		p += LONGEST + codes[c].symbols;
 	}
-	const int components = all ? COMPONENTS : 1;
+	const int components = all && !gray ? COMPONENTS : 1;
 	if (!(p = begin_segment(out, 0xda, 4 + 2 * components)))
 		return 0;
 	*p++ = components;
@@ -3320,6 +3321,11 @@ PROMISE(
 typedef struct {
 	vec nibble, low, middle, high, ones, more_ones;
 } MeanTables;
+#define MEAN_TABLES { \
+		SPLAT16(15), KEPT8(0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4), KEPT8(0, 5, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8), \
+		KEPT8(0, 9, 10, 10, 11, 11, 11, 11, 0, 0, 0, 0, 0, 0, 0, 0), \
+		KEPT8(0, 1, 3, 7, 15, 31, 63, 127, -1, -1, -1, -1, 0, 0, 0, 0), KEPT8(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 0, 0, 0, 0), \
+	}
 INLINE vec
 mean_kinds(vec change, const MeanTables *k)
 {
@@ -3362,11 +3368,7 @@ PROMISE(
 	gives(returned >= 1 && returned <= 2 * TOKENS)
 )
 {
-	const MeanTables k = {
-		SPLAT16(15), KEPT8(0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4), KEPT8(0, 5, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8),
-		KEPT8(0, 9, 10, 10, 11, 11, 11, 11, 0, 0, 0, 0, 0, 0, 0, 0),
-		KEPT8(0, 1, 3, 7, 15, 31, 63, 127, -1, -1, -1, -1, 0, 0, 0, 0), KEPT8(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 7, 0, 0, 0, 0),
-	};
+	const MeanTables k = MEAN_TABLES;
 	const vec set = wasm_i16x8_const_splat(-32768);
 	const int16_t *y = w->blocks.means + w->per * from, *cb = w->blocks.means + first_block(w, 1) + from, *cr = cb + w->mcus;
 	uint16_t *t = w->tokens;
@@ -3597,6 +3599,84 @@ SCANS(w, s, p, g, row >= 0 && row <= w->rows)
 	return p->type == FIRST || p->type == LAST ? scan_alone(w, s, p, row, g) : scan_together(w, s, p, g);
 }
 
+/* Whether a color has a level in this row of MCUs. All of its samples are 128 otherwise. */
+static int
+has_colors(const Writer *w)
+PROMISE(
+	needs(WRITER(w) && BUFFERS(w))
+	writes()
+)
+{
+	const int first = first_block(w, 1), n = 2 * w->mcus;
+	const uint64_t *const ones = w->blocks.masks[0] + first;
+	const int16_t *const means = w->blocks.means + first;
+	uint64_t some = 0;
+	for (int i = 0; i < n; i++)
+	LOOP(writes(i, some) keeps(i >= 0 && i <= n) lessens(n - i))
+		some |= ones[i] | (uint16_t) means[i];
+	return some != 0;
+}
+
+/* The tokens for the means of n blocks from the first one on, in a file with brightness only. There is room for 7 more. */
+static int
+gray_means(const Writer *w, Scan *s, int first, int n)
+{
+	const MeanTables k = MEAN_TABLES;
+	const int16_t *const means = w->blocks.means + first;
+	vec last = wasm_i16x8_splat(s->before[0]);
+	for (int i = 0; i < n; i += 8)
+	LOOP(writes(i, last, whole(w->tokens)) keeps(i >= 0 && i <= n + 7) lessens(n + 8 - i))
+	{
+		const vec now = wasm_v128_load(means + i);
+		wasm_v128_store(w->tokens + i, mean_kinds(wasm_i16x8_sub(now, wasm_i16x8_shuffle(last, now, 7, 8, 9, 10, 11, 12, 13, 14)), &k));
+		last = now;
+	}
+	s->before[0] = means[n - 1];
+	return n;
+}
+
+/* The same with all of their levels */
+static int
+gray_levels(const Writer *w, Scan *s, int first, int n)
+{
+	uint16_t *t = w->tokens;
+	for (int i = first; i < first + n; i++)
+	LOOP(writes(i, t, s->before[0], whole(w->tokens)) keeps(i >= first && i <= first + n) lessens(first + n - i))
+	{
+		const int mean = w->blocks.means[i];
+		t = put_level(t, MEAN, 4, mean - s->before[0], LESS_PLAIN);
+		t += put_levels(t, &w->blocks, i, 0);
+		s->before[0] = mean;
+	}
+	return (int) (t - w->tokens);
+}
+
+/* The scan of means or of everything in a file with brightness only, whose blocks come row by row */
+/* Proof: unwind scan_gray.0:3 */
+static int
+scan_gray(const Writer *w, Scan *s, const Plan *p, int row, const Goal *g)
+SCANS(w, s, p, g, (p->type == MEANS || p->type == EVERYTHING) && row >= 0 && row <= w->rows)
+{
+	/* The tokens of this many blocks fit into w->tokens. */
+	const int chunk = p->type == MEANS ? 1024 : 30, down = row < w->rows ? rows_in(w, row) : 0;
+	for (int y = 0; y < down; y++) {
+		const int first = y ? 2 * w->mcus : 0;
+		for (int at = 0; at < w->across; at += chunk)
+		LOOP(
+			writes(at, SCAN_STATE(w, s), GOAL_STATE(g))
+			keeps(at >= 0 && at <= w->across + chunk - 1 && GOAL_STAYS(g))
+			lessens(w->across + chunk - at)
+		)
+		{
+			const int n = smaller(w->across - at, chunk);
+			const int count = p->type == MEANS ? gray_means(w, s, first + at, n) : gray_levels(w, s, first + at, n);
+			if (!use_tokens(s, p->type, w->tokens, count, g))
+				return 0;
+		}
+	}
+	return 1;
+}
+
 #define SCAN_BUFFER(w) object((w)->scan, MOST_SCANS * sizeof(Scan))
 
 static void
@@ -3657,6 +3737,12 @@ PROMISE(
 			make_levels(w, row);
 		if (!scan_all(w, row, &goal))
 			return 0;
+		Scan *const gray = &w->scan[GRAY];
+		const Plan first = plan_of(w->script, 0);
+		if (row < w->rows && !gray->colored && (gray->colored = !w->set.progressive || w->set.profile_size || has_colors(w)))
+			output_clear(&gray->tokens);
+		if (!gray->colored && !scan_gray(w, gray, &first, row, &goal))
+			return 0;
 	}
 	return 1;
 }
@@ -3687,7 +3773,7 @@ PROMISE(
 
 /* Make the tokens of a scan again, and write them. */
 static int
-write_again(const Writer *w, Scan *s, const Plan *p, BitWriter *bits, const uint64_t *codes)
+write_again(const Writer *w, Scan *s, const Plan *p, BitWriter *bits, const uint64_t *codes, int gray)
 PROMISE(
 	needs(WRITER(w) && object(s, sizeof(Scan)) && object(p, sizeof(Plan)) && PLAN(p))
 	needs(BUFFERS(w))
@@ -3709,14 +3795,14 @@ PROMISE(
 	{
 		if (row < w->rows)
 			make_levels(w, row);
-		if (!scan_row(w, s, p, row, &goal))
+		if (!(gray && (p->type == MEANS || p->type == EVERYTHING) ? scan_gray(w, s, p, row, &goal) : scan_row(w, s, p, row, &goal)))
 			return 0;
 	}
 	return 1;
 }
 
 static int
-write_scan(const Writer *w, Scan *s, const Plan *p, int kept, const Table *t, Output *out)
+write_scan(const Writer *w, Scan *s, const Plan *p, int kept, const Table *t, Output *out, int gray)
 PROMISE(
 	needs(WRITER(w) && object(s, sizeof(Scan)) && object(p, sizeof(Plan)) && PLAN(p) && TABLE(t) && object(out, sizeof(Output)))
 	needs(BUFFERS(w))
@@ -3725,8 +3811,8 @@ PROMISE(
 )
 {
 	BitWriter writer = { .out = out };
-	return write_scan_header(out, p, t) &&
-		(kept ? write_kept(&s->tokens, p->type, &writer, t->bits) : write_again(w, s, p, &writer, t->bits)) && end_bits(&writer);
+	return write_scan_header(out, p, t, gray) &&
+		(kept ? write_kept(&s->tokens, p->type, &writer, t->bits) : write_again(w, s, p, &writer, t->bits, gray)) && end_bits(&writer);
 }
 
 /* If a scan of one color is followed by the same one of the other color, both can have one
@@ -3876,6 +3962,27 @@ PROMISE(
 	return NULL;
 }
 
+/* Is a file with brightness only right, and shorter? Decoders show it exactly like one whose colors have no levels. Its
+ * blocks have another order, which can take more bits for means. A baseline file always has colors, since some old programs
+ * treat gray files in another way. So has one with a profile, which is for the colors of the source. */
+static int
+is_gray_smaller(const Writer *w)
+{
+	if (w->scan[GRAY].colored)
+		return 0;
+	const int type = plan_of(w->script, 0).type;
+	Table all, one;
+	find_codes(&all, w->scan[0].counts, type);
+	find_codes(&one, w->scan[GRAY].counts, type);
+	/* The steps of the colors, their places in the frame and in this scan, and their own scans */
+	int less = SQUARE + 1 + 6 + 4;
+	for (int i = 0; i < SCANS_OF[w->script]; i++)
+		less += plan_of(w->script, i).component ? 11 : 0;
+	/* A byte 255 takes two (T.81, B.1.1.5), and nobody knows yet how many there are: about one in 256. */
+	const uint64_t size = size_of(&one, w->scan[GRAY].counts);
+	return size + size / 256 <= size_of(&all, w->scan[0].counts) + 8 * less;
+}
+
 static int
 write_file(const Writer *w, Output *out)
 PROMISE(
@@ -3893,9 +4000,10 @@ PROMISE(
 		start_scans(w->scan);
 		make_tokens(w, 0);
 	}
-	if (!write_header(out, &w->set, (const uint8_t (*)[SQUARE]) w->steps, w->script != AT_ONCE_ALL))
-		return 0;
 	Table t = { 0 };
+	const int gray = is_gray_smaller(w);
+	if (!write_header(out, &w->set, (const uint8_t (*)[SQUARE]) w->steps, w->script != AT_ONCE_ALL, gray))
+		return 0;
 	int shared = 0;
 	for (int i = 0; i < SCANS_OF[w->script]; i++)
 	LOOP(
@@ -3905,14 +4013,17 @@ PROMISE(
 	)
 	{
 		const Plan plan = plan_of(w->script, i);
+		if (gray && plan.component)
+			continue;
+		Scan *const s = &w->scan[gray && i == 0 ? GRAY : i];
 		if (shared) {
 			memset(t.codes, 0, sizeof(t.codes));
 			shared = 0;
 		} else {
-			find_codes(&t, w->scan[i].counts, plan.type);
+			find_codes(&t, s->counts, plan.type);
 			shared = share_code(w, i, &t);
 		}
-		if (!write_scan(w, &w->scan[i], &plan, kept, &t, out))
+		if (!write_scan(w, s, &plan, kept, &t, out, gray))
 			return 0;
 	}
 	uint8_t *const p = output_add(out, 2);
