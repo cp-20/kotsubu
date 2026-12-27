@@ -1033,7 +1033,7 @@ PROMISE(
 	return !(left_of(lane_x[i]) & OPEN);
 }
 
-/* Repeat the round of the first lane of `full`. Returns the others. Proof: any-tables; z3; separate; cases WIDE_TABLE */
+/* Repeat the round of the first lane of `full`. Returns the others. Proof: any-tables; z3; separate; cases WIDE_TABLE; parts 3 */
 INLINE uint32_t
 lane_repeats(uint32_t full)
 PROMISE(

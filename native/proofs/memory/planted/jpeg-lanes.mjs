@@ -40,4 +40,6 @@ export default [
     ["the single codes of both slots are in the same table", reader, "slot_singles", "single_codes(lane_single[slot],", "single_codes(lane_single[0],"],
     ["each second block belongs to another part", lanes, "lanes_ready", "lane_part[n] = n % lanes.parts;", "lane_part[n] = (n ^ 1) % lanes.parts;"],
     ["a round in the middle of a block has all coefficients left again", lanes, "lanes_ready", "from_low(kind ? PLAIN : PLAIN | LEFT_MASK)", "from_low(PLAIN | LEFT_MASK)"],
+    ["a block begins one bit behind the end of the one before it", lanes, "lane_listed", "\tSAYS_NEXT_ROUND(i,", "\tif (!kind_of(lane_x[i]))\n\t\tlane_x[i] -= at_place(1);\n\tSAYS_NEXT_ROUND(i,"],
+    ["a block behind one with all coefficients begins one bit too late", lanes, "lane_listed_again", "\tSAYS_REPEATED(i,", "\tif (!kind_of(x))\n\t\tx -= at_place(1);\n\tSAYS_REPEATED(i,"],
 ];

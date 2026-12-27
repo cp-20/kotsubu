@@ -686,14 +686,31 @@ PROMISE(writes(said.status, said.at, said.k, said.window) gives(SAID_IS_OLD))
 #define LANE_WENT(...) NEEDS_OPEN_STEPS
 #endif
 
-/* The program starts again with each block, also if the one before it was wrong. x: the lane with the bits of `mask`
+/* The lane is still in its block, where the program is, */
+#define LANE_ON(x, block, ones, wide) (X_BLOCK(x, wide) == (block) && LANE_BEGINS(x, block, ones, wide))
+/* or at the start of the next one, and the program is at the end of this one. */
+#ifdef SEES_STEPS
+#define LANE_OVER(x, block, wide) (X_BLOCK(x, wide) == (block) + 1 && X_KIND(x, wide) == 0 && SAID_STATUS && KNOWN(said.status == SQUARE_COMPLETE && LANE_INSIDE && X_PLACE(x, wide) == said.at + 8))
+#else
+#define LANE_OVER(...) NEEDS_OPEN_STEPS
+#endif
+
+/* Where a round of this block has led: to one of both, also in the middle of the block */
+#ifdef SEES_STEPS
+#define LANE_LEFT_AT(x, block, ones, wide) (LANE_OVER(x, block, wide) || ((X_KIND(x, wide) != 0 || X_BLOCK(x, wide) == (block)) && SAID_STATUS && KNOWN(LANE_STATE(x, 0, block, 3, ones, wide))))
+#else
+#define LANE_LEFT_AT(...) NEEDS_OPEN_STEPS
+#endif
+
+/* The program starts again with each block, also if the one before it was wrong. But a lane only comes to
+ * the next one where the program has ended this one. x: the lane with the bits of `mask`
  * Proof: open-steps; z3; separate; cases WIDE_TABLE */
 static void
 says_next_round(uint64_t x, uint64_t mask, int block, int ones, int next, int wide)
 PROMISE(
 	needs(ONE_WIDTH && (wide == 0 || wide == 1) && block >= 0 && block < 63)
 	needs(X_KIND(x, wide) == 0 ? X_BLOCK(x, wide) == block || X_BLOCK(x, wide) == block + 1 : LANE_ANY(x, 0, block, 3, ones, wide) && X_LEFT(x, wide) >= 64)
-	needs(X_KIND(x, wide) == 0 || (SAID_STATUS && KNOWN(LANE_STATE(x, 0, block, 3, ones, wide))))
+	needs(LANE_LEFT_AT(x, block, ones, wide))
 	needs(mask == ((wide) ? ((uint64_t) 1 << WIDE_PLACE) - ((uint64_t) 1 << WIDE_ROOM) | (PLAIN | (X_KIND(x, wide) ? 0 : LEFT_MASK)) >> AT_LEFT : (uint64_t) ((1 << AT_LEFT) - 1) | PLAIN | (X_KIND(x, wide) ? 0 : LEFT_MASK)))
 	needs(next == ones || X_KIND(x, wide) == 0)
 	writes(said.status, said.at, said.window, said.k, said_from)
@@ -745,14 +762,6 @@ PROMISE(writes(said_here) gives(said_here == here))
 #else
 #define SINGLE_RIGHT(...) NEEDS_OPEN_STEPS
 #endif
-/* The lane is still in its block, where the program is, */
-#define LANE_ON(x, block, ones, wide) (X_BLOCK(x, wide) == (block) && LANE_BEGINS(x, block, ones, wide))
-/* or at the start of the next one, and the program is at the end of this one. */
-#ifdef SEES_STEPS
-#define LANE_OVER(x, block, wide) (X_BLOCK(x, wide) == (block) + 1 && X_KIND(x, wide) == 0 && SAID_STATUS && KNOWN(said.status == SQUARE_COMPLETE && LANE_INSIDE && X_PLACE(x, wide) == said.at + 8))
-#else
-#define LANE_OVER(...) NEEDS_OPEN_STEPS
-#endif
 /* The highest n bits are those that come next in the program. */
 #define HAS_NEXT_BITS(bits, n) (!(((bits) ^ said.window) >> 1 >> (63 - (n))))
 /* All lanes have the same kind of tables. */
@@ -792,7 +801,8 @@ PROMISE(
 }
 /* The block that a round began in, and what is true when it's over, also if it was repeated */
 #ifdef SEES_STEPS
-#define LANE_WAS(before, x, wide) (X_KIND(x, wide) == 0 ? X_BLOCK(x, wide) == X_BLOCK(before, wide) || X_BLOCK(x, wide) == X_BLOCK(before, wide) + 1 : LANE_WENT(before, x, wide) && X_LEFT(x, wide) >= 64)
+#define LANE_WAS(before, x, wide) (LANE_LEFT_AT(x, X_BLOCK(before, wide), X_ONES(before, wide), wide) && \
+	(X_KIND(x, wide) == 0 ? X_BLOCK(x, wide) == X_BLOCK(before, wide) || X_BLOCK(x, wide) == X_BLOCK(before, wide) + 1 : LANE_WENT(before, x, wide) && X_LEFT(x, wide) >= 64))
 #else
 #define LANE_WAS(...) NEEDS_OPEN_STEPS
 #endif
