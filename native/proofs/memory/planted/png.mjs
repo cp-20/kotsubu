@@ -77,7 +77,7 @@ export const programs = [
     ["a transparent level doesn't matter", program, "Spec.PngInfoSame", "png_info_level(now.depth, data[1]) ?", "256u ?"],
     ["profiles with a longer table than they say", program, "Spec.PngProfileSame", "parts <= (size - 132) / 12", "parts <= size / 12"],
     ["a name with 80 bytes", program, "Spec.PngProfileSame", "name && name < 80 &&", "name && name <= 80 &&"],
-    ["Paeth takes the byte above if both are as near", rows, "Spec.PngRowSame", "PNG_APART(up, corner) <= PNG_APART(left, corner) &&", "PNG_APART(up, corner) < PNG_APART(left, corner) &&"],
+    ["Paeth takes the corner if the byte above is as near", rows, "Spec.PngRowSame", "PNG_APART(left, corner) <= PNG_APART((left) + (up), 2 * (corner)) ?", "PNG_APART(left, corner) < PNG_APART((left) + (up), 2 * (corner)) ?"],
     ["the average of two bytes is rounded up", rows, "Spec.PngRowSame", "((int) (left) + (int) (up)) / 2", "((int) (left) + (int) (up) + 1) / 2"],
     ["the first of four pixels is in the lowest bits", rows, "Spec.PngRowSame", "(byte) >> (6 - (x) % 4 * 2)", "(byte) >> ((x) % 4 * 2)"],
     ["red and blue are exchanged", rows, "Spec.PngRowSame", "(type) & 2 ? 2 - (channel)", "(type) & 2 ? (channel)"],
