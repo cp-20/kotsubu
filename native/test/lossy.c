@@ -92,12 +92,12 @@ share_of(int alpha)
 }
 
 /* The mean of up to four pixels, which share a color, or a negative number if
- * none of them is visible */
+ * they are so faint that their color also depends on others: see check_touching() */
 static double
 color_of(const Source *p, int x, int y, const double factor[3])
 {
 	double sum = 0;
-	int all = 0;
+	int all = 0, alpha = 0;
 	for (int v = 0; v < 2; v++)
 		for (int u = 0; u < 2; u++) {
 			const int at = smaller(2 * y + v, p->h - 1) * p->w + smaller(2 * x + u, p->w - 1);
@@ -105,8 +105,9 @@ color_of(const Source *p, int x, int y, const double factor[3])
 			for (int c = 0; c < 3; c++)
 				sum += share * p->pixels[4 * at + c] * factor[c];
 			all += share;
+			alpha += p->opaque ? 255 : p->alpha[at];
 		}
-	return all ? 128 + sum / all : -1;
+	return alpha >= FAINT ? 128 + sum / all : -1;
 }
 
 static void
@@ -391,19 +392,21 @@ check_shares(int count)
 				for (int x = 0; x < 8; x++) {
 					const int at = 64 * c + 16 * (y / 4 * 2 + x / 4) + x % 4 * 4 + y % 4, got = ((uint8_t *) b.chroma)[at];
 					double sum = 0;
-					int shares = 0, visible = 0;
+					int shares = 0, visible = 0, alphas = 0;
 					for (int k = 0; k < 4; k++) {
 						const uint8_t *const p = (const uint8_t *) (all + 16 * (2 * y + k / 2) + 2 * x + k % 2);
 						for (int i = 0; i < 3; i++)
 							sum += share_of(p[3]) * p[i] * color[c][i];
 						shares += share_of(p[3]);
 						visible += p[3] == 255;
+						alphas += p[3];
 					}
 					if (got < 16 || got > 240 || ((uint16_t *) b.wide_chroma)[at] != got)
 						fail("a color of %d, and also %d", got, ((uint16_t *) b.wide_chroma)[at]);
 					if (visible == 4 && got != ((uint8_t *) plain.chroma)[at])
 						fail("an opaque color is %d instead of %d", got, ((uint8_t *) plain.chroma)[at]);
-					if (shares && add_error(&error[1], got - 128 - sum / shares) > 0.51)
+					/* check_touching() has the others. */
+					if (alphas >= FAINT && add_error(&error[1], got - 128 - sum / shares) > 0.51)
 						fail("a color of %d instead of %.3f", got, 128 + sum / shares);
 				}
 		}
@@ -411,24 +414,47 @@ check_shares(int count)
 	printf("lossy: errors with transparency up to %.3f and %.3f\n", error[0].most, error[1].most);
 }
 
-/* A transparent sample of the colors is the mean of the seen pixels that it touches, weighted by their alpha. This
- * is also so at the edges of macroblocks and of the picture. */
+/* The exact color of the 2 x 2 pixels with this one, or 0 if nobody sees them. Returns the sum of their alpha. */
+static int
+own_color(const uint32_t *pixels, int w, int h, int x, int y, double out[2])
+{
+	static const double weights[2][3] = {        /* for blue, green and red */
+		{ 0.5 * 224 / 255, -0.587 / 1.772 * 224 / 255, -0.299 / 1.772 * 224 / 255 },
+		{ -0.114 / 1.402 * 224 / 255, -0.587 / 1.402 * 224 / 255, 0.5 * 224 / 255 },
+	};
+	int shares = 0, alpha = 0;
+	out[0] = out[1] = 0;
+	for (int k = 0; k < 4; k++) {
+		const uint8_t *const p = (const uint8_t *) &pixels[smaller((y & ~1) + k / 2, h - 1) * w + smaller((x & ~1) + k % 2, w - 1)];
+		for (int c = 0; c < 2; c++)
+			for (int i = 0; i < 3; i++)
+				out[c] += share_of(p[3]) * p[i] * weights[c][i];
+		shares += share_of(p[3]);
+		alpha += p[3];
+	}
+	for (int c = 0; c < 2; c++)
+		out[c] = shares ? 128 + out[c] / shares : 0;
+	return alpha;
+}
+
+/* The less somebody sees of the four pixels of a color, the nearer it is to the mean of the seen pixels around them that
+ * it touches, weighted by their alpha. This is also so at the edges of macroblocks and of the picture. */
 static void
 check_touching(int count)
 {
 	enum { MOST = 56 };
 	static uint32_t pixels[MOST * MOST];
 	static uint8_t alpha[MOST * MOST], color[2][MOST / 2 + 8][MOST / 2 + 8];
-	long touching = 0;
+	long touching = 0, faint = 0;
 	for (int round = 0; round < count; round++) {
-		const int w = 1 + some(MOST), h = 1 + some(MOST), much = 2 + some(some(2) ? 200 : 6);
+		const int w = 1 + some(MOST), h = 1 + some(MOST), much = 2 + some(some(2) ? 200 : 6), low = round % 5 ? 255 : 1 + some(80);
 		for (int i = 0; i < w * h; i++) {
 			const int block = i % w / 5 + i / w / 5;
-			pixels[i] = some(much) || (round & 1 && block % 3) ? some(1 << 24) : some(1 << 24) | (1 + some(255)) << 24;
+			pixels[i] = some(much) || (round & 1 && block % 3) ? some(1 << 24) : some(1 << 24) | (1 + some(some(3) ? low : 255)) << 24;
 			/* A frame can also keep pixels that aren't transparent. */
 			alpha[i] = round % 3 || some(4) ? pixels[i] >> 24 : 0;
 		}
-		const Picture p = { .bgra = (const uint8_t *) pixels, .alpha = alpha, .stride = 4 * w, .width = w, .height = h, .bytes = 4 * w * h, .alpha_bytes = w * h };
+		const Picture p = { .bgra = (const uint8_t *) pixels, .alpha = alpha, .stride = 4 * w, .width = w, .height = h, .bytes = 4 * w * h, .alpha_bytes = w * h, .moving = round % 3 == 0 };
 		for (int row = 0; 16 * row < h; row++)
 			for (int column = 0; 16 * column < w; column++) {
 				Strip strip;
@@ -444,26 +470,66 @@ check_touching(int count)
 			}
 		for (int y = 0; y < (h + 1) / 2; y++)
 			for (int x = 0; x < (w + 1) / 2; x++) {
-				int any = 0, sums[2] = { 0 }, all = 0;
-				for (int k = 0; k < 4; k++)
-					any |= pixels[smaller(2 * y + k / 2, h - 1) * w + smaller(2 * x + k % 2, w - 1)] >> 24;
-				for (int k = 0; k < 16 && !any; k++) {
+				double own[2], sums[2] = { 0 }, ring = 0;
+				const int own_alpha = own_color(pixels, w, h, 2 * x, 2 * y, own);
+				for (int k = 0; k < 16; k++) {
 					const int px = 2 * x + k % 4 - 1, py = 2 * y + k / 4 - 1;
-					if (px < 0 || py < 0 || px >= w || py >= h)
+					if (px < 0 || py < 0 || px >= w || py >= h || (px / 2 == x && py / 2 == y))
 						continue;
-					const int weight = alpha[py * w + px];
-					all += weight;
+					double beside[2];
+					own_color(pixels, w, h, px, py, beside);
+					ring += alpha[py * w + px];
 					for (int c = 0; c < 2; c++)
-						sums[c] += weight * color[c][py / 2][px / 2];
+						sums[c] += alpha[py * w + px] * beside[c];
 				}
-				for (int c = 0; c < 2 && all; c++)
-					if (2 * abs(color[c][y][x] * all - sums[c]) > all)
-						fail("%d x %d pixels: the hidden color at %d, %d is %d instead of %.3f", w, h, x, y, color[c][y][x], (double) sums[c] / all);
-				touching += all > 0;
+				if (!ring && !own_alpha)
+					continue;
+				double share = p.moving ? !own_alpha : ring ? 1 - own_alpha * own_alpha * (1. / FAINT / FAINT + 9 / ring / ring) : 0;
+				share = share < 0 ? 0 : share;
+				for (int c = 0; c < 2; c++) {
+					const double want = own[c] + share * (ring ? sums[c] / ring - own[c] : 0);
+					if (fabs(color[c][y][x] - want) > 1.05)
+						fail("%d x %d pixels: the color at %d, %d is %d instead of %.3f, with an alpha of %d", w, h, x, y, color[c][y][x], want, own_alpha);
+				}
+				touching += !own_alpha;
+				faint += own_alpha && share > .1;
 			}
 	}
-	if (touching < 10 * count)
+	if (touching < 10 * count || faint < count)
 		fail("nothing touches");
+}
+
+/* Black pixels that nobody can see, right beside yellow ones. A decoder mixes both colors for the yellow pixels. */
+static void
+check_faint(void)
+{
+	enum { SIZE = 32 };
+	for (int alpha = 0; alpha <= 3; alpha++)
+		for (int edge = 0; edge < 4; edge++) {
+			uint32_t pixels[SIZE * SIZE];
+			uint8_t plane[SIZE * SIZE];
+			for (int i = 0; i < SIZE * SIZE; i++) {
+				const int at = edge & 1 ? i / SIZE : i % SIZE, middle = edge & 2 ? 16 : 10;
+				pixels[i] = at < middle ? 0xffffff00 : (uint32_t) alpha << 24;
+				plane[i] = pixels[i] >> 24;
+			}
+			const Picture p = { .bgra = (const uint8_t *) pixels, .alpha = plane, .stride = 4 * SIZE, .width = SIZE, .height = SIZE,
+				.bytes = sizeof(pixels), .alpha_bytes = sizeof(plane) };
+			double yellow[2];
+			own_color(pixels, SIZE, SIZE, 0, 0, yellow);
+			Strip strip;
+			strip_of(&p, edge == 3, &strip);
+			Blocks b;
+			load_pixels(&b, &strip, edge == 2, UNSEEN_CLEAR | (edge & 2 && !alpha ? UNSEEN_LIGHT : 0));
+			/* The first sample behind the last yellow one */
+			const int at = edge & 2 ? 0 : 5;
+			for (int c = 0; c < 2; c++) {
+				const int across = edge & 1 ? 0 : at, down = edge & 1 ? at : 0;
+				const int got = ((uint8_t *) b.chroma)[64 * c + 16 * (down / 4 * 2 + across / 4) + across % 4 * 4 + down % 4];
+				if (fabs(got - yellow[c]) * 3 / 16 > 1)
+					fail("black with an alpha of %d beside yellow has the color %d instead of %.1f, edge %d", alpha, got, yellow[c], edge);
+			}
+		}
 }
 
 /* The format has 19 bits for the size of the modes. Even with the least likely
@@ -663,6 +729,7 @@ main(int argc, char **argv)
 	check_colors();
 	check_shares(10 * n);
 	check_touching(10 * n);
+	check_faint();
 	check_means();
 	check_modes();
 	check_early();
