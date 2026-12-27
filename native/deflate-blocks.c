@@ -816,6 +816,25 @@ step_for(size_t n, int most)
 	return n < MANY ? 1 : most;
 }
 
+/* How many bits all literals and lengths take together, with their own code */
+uint32_t
+symbols_size(const uint32_t *literals, const uint32_t *matches)
+{
+	uint32_t symbols[SYMBOLS] = { 0 }, sum = 0;
+	uint8_t lengths[SYMBOLS];
+	int more;
+	memcpy(symbols, literals, LITERALS * sizeof(*symbols));
+	symbols[STOP] = 1;
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(symbols), sum, more) {
+		symbols[length_symbol(i, &more)] += matches[i];
+		sum += more * matches[i];
+	}
+	code_lengths(symbols, USED_SYMBOLS, LIMIT, lengths);
+	for (int i = 0; i < USED_SYMBOLS; i++) COUNTS(i, USED_SYMBOLS, sum)
+		sum += symbols[i] * lengths[i];
+	return sum;
+}
+
 void
 count_bytes(uint32_t *uses, const uint8_t *p, size_t n, int most)
 {

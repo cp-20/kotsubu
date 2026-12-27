@@ -39,6 +39,8 @@ typedef struct {
 	vec by_first, by_second;
 	vec lengths;                   /* for matches of 1 to 16 bytes */
 	uint8_t distances[16];         /* by the highest bit of the distance - 1 */
+	/* What each length costs, in quarters of a bit. Those around them are never cheap. */
+	uint8_t by_length[VECTOR + LITERALS + VECTOR];
 } Costs;
 
 typedef struct {
@@ -60,6 +62,7 @@ typedef struct {
 	size_t filled, at;             /* The window up to `at` was searched. */
 	size_t oldest;                 /* where the data in the window starts */
 	size_t block_at;               /* where that of the block starts, or 0 if this has left the window */
+	size_t priced;                 /* costs.by_length is from so many matches. */
 	size_t row, row_at;            /* bytes in a row, and where this one starts */
 	size_t up;                     /* the distance to the pixels above */
 	size_t first_end;              /* of the first row, until it is done */

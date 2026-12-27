@@ -187,6 +187,31 @@ PROMISE(needs(object(c, sizeof(Costs)) && object(u, sizeof(Uses))) writes(*c))
 	c->lengths = wasm_v128_load(lengths);
 }
 
+/* What each length costs, in quarters of a bit */
+static void
+price_lengths(uint8_t *to, const uint32_t *now, const uint32_t *before)
+PROMISE(needs(object(to, VECTOR + LITERALS + VECTOR) && object(now, 4 * LITERALS) && object(before, 4 * LITERALS)) writes(whole(to)))
+{
+	uint32_t uses[32] = { 0 }, all = 1;
+	int more;
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(uses), all, more) {
+		const uint32_t n = 16 * now[i] + before[i];
+		uses[(length_symbol(i, &more) - LITERALS - 1) % 32] += n;
+		all += n;
+	}
+	const int most = log_of(all);
+	uint8_t costs[32];
+	for (int i = 0; i < 32; i++) COUNTS(i, 32, whole(costs))
+		costs[i] = between(4, most - log_of(uses[i] + 1), 44);
+	memset(to, 255, VECTOR + LITERALS + VECTOR);
+	for (int i = 0; i < LITERALS; i++) COUNTS(i, LITERALS, whole(to), more)
+		to[VECTOR + i] = costs[(length_symbol(i, &more) - LITERALS - 1) % 32] + 4 * more;
+}
+
+/* Does the writer move the ends of matches between these rows? With indices, that saves most. With
+ * other pixels, it takes too long for what it saves, except in small pictures. */
+#define USES_ENDS(d) ((d)->patient && (d)->found_some && (d)->unit == 1)
+
 /* The same for these new rows. */
 STEP void
 set_costs(Deflater *d, const uint8_t *rows, size_t n, int other)
@@ -213,6 +238,11 @@ PROMISE(
 	if (filtered)
 		expect_new(assumed.literals, new, sum);
 	costs_for(&d->costs, &assumed);
+	const size_t count = d->block.count;
+	if (USES_ENDS(d) && (count < d->priced || count > d->priced + d->priced / 2 + 16)) {
+		price_lengths(d->costs.by_length, now + LITERALS, before + LITERALS);
+		d->priced = count;
+	}
 }
 
 /* ---- Matches ---- */
@@ -432,6 +462,69 @@ PROMISE(
 	return (Joined) { j.count + 1, j.more + part, j.between + j.literals, s.literals };
 }
 
+/* How many bytes in front of this place, up to `most`, are the same as those by the distance before them */
+INLINE size_t
+same_in_front(const uint8_t *window, size_t at, size_t distance, size_t most)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && at <= WINDOW && distance <= at && most <= at - distance)
+	writes()
+	gives(returned <= most)
+)
+{
+	const uint8_t *const p = window + at;
+	size_t n = 0;
+	for (; n + VECTOR <= most; n += VECTOR)
+	LOOP(writes(n) keeps(n <= most) lessens(most - n)) {
+		const uint8_t *const from = p - n - VECTOR;
+		const uint32_t other = 0xffff & ~wasm_i8x16_bitmask(wasm_i8x16_eq(wasm_v128_load(from), wasm_v128_load(from - distance)));
+		if (other)
+			return n + __builtin_clz(other) - 16;
+	}
+	for (; n < most && *(p - n - 1) == *(p - n - 1 - distance); n++)
+	LOOP(writes(n) keeps(n <= most) lessens(most - n));
+	return n;
+}
+
+/* Two matches that follow each other can share their bytes in another way, and keep their distances.
+ * The second one, which begins at this place, takes some bytes from the end of the other. Common
+ * lengths cost least, and so does the longest one. Both lengths are without SHORTEST. */
+static size_t
+bytes_to_take(const uint8_t *by_length, size_t first, size_t second, const uint8_t *window, size_t oldest, size_t at, size_t distance)
+PROMISE(
+	needs(object(by_length, VECTOR + LITERALS + VECTOR) && object(window, WINDOW + BEHIND) && first <= LONGEST - SHORTEST && second <= LONGEST - SHORTEST)
+	needs(oldest <= WINDOW && at <= WINDOW && distance >= 1 && distance <= HISTORY)
+	writes()
+	gives(returned <= first && returned <= LONGEST - SHORTEST - second)
+)
+{
+	const uint8_t *const costs = by_length + VECTOR;
+	size_t most = first < LONGEST - SHORTEST - second ? first : LONGEST - SHORTEST - second;
+	if (at <= oldest + distance)
+		return 0;
+	most = most < at - oldest - distance ? most : at - oldest - distance;
+	most = same_in_front(window, at, distance, most);
+	int least = costs[first] + costs[second];
+	size_t taken = 0;
+	for (size_t k = 1; k <= most; k += VECTOR)
+	LOOP(writes(k, least, taken) keeps(k >= 1 && k <= most + VECTOR && taken <= most) lessens(most + VECTOR - k)) {
+		/* 16 ways at once. Those behind the last one don't count. */
+		const vec shorter = wasm_v128_load(costs + first - k - (VECTOR - 1)), longer = wasm_v128_load(costs + second + k);
+		const vec sums = wasm_u8x16_add_sat(longer, wasm_i8x16_shuffle(shorter, shorter, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0));
+		uint32_t cheaper = wasm_i8x16_bitmask(wasm_u8x16_lt(sums, wasm_i8x16_splat(least)));
+		if (most - k < VECTOR - 1)
+			cheaper &= (2u << (most - k)) - 1;
+		for (; cheaper; cheaper &= cheaper - 1)
+		LOOP(writes(cheaper, least, taken) keeps(taken <= most) lessens(cheaper)) {
+			const size_t way = k + __builtin_ctz(cheaper);
+			if (costs[first - way] + costs[second + way] < least) {
+				least = costs[first - way] + costs[second + way];
+				taken = way;
+			}
+		}
+	}
+	return taken;
+}
+
 /* The matches before the place `at` were chosen when nobody knew the next one. If its distance
  * is right for them and the literals between them as well, a longer match can start there.
  * Then fewer distances and literals have to be written. Only the last `count` matches, `room`
@@ -479,6 +572,71 @@ PROMISE(
 	/* No caller has to know this. */
 	only_proof(__CPROVER_assert(COPIES(window, at - best.more, at, distance), "all of this is a copy");)
 	return best;
+}
+
+/* The distance of a match in the list */
+INLINE size_t
+distance_of(Sequence s)
+{
+	const unsigned more = s.distance < 4 ? 0 : s.distance / 2 - 1;
+	return more ? ((2 + (s.distance & 1)) << more) + (s.more >> (32 - more)) + 1 : (size_t) s.distance + 1;
+}
+
+/* The lowest bits of a distance's other bits are free. They keep how many bytes a match took, until the block ends. */
+enum { TAKEN = 255 };
+
+/* Look at the new matches again, from the last one to the first. */
+static void
+move_ends(Deflater *d)
+{
+	Block *const b = &d->block;
+	size_t end = d->at - b->run;
+	for (size_t i = b->count; i > b->listed + 1; i--)
+	LOOP(writes(i, end, whole(b->list)) lessens(i)) {
+		Sequence *const s = &b->list[i - 1], *const last = s - 1;
+		const size_t length = SHORTEST + s->length;
+		if (end < d->oldest + length)
+			return;
+		size_t start = end - length;
+		if (!s->literals && last->length && s->length < LONGEST - SHORTEST) {
+			const size_t distance = distance_of(*s);
+			if (start > d->oldest + distance && d->window[start - 1] == d->window[start - 1 - distance]) {
+				const size_t taken = bytes_to_take(d->costs.by_length, last->length, s->length, d->window, d->oldest, start, distance);
+				last->length -= taken;
+				s->length += taken;
+				s->more |= taken;
+				start -= taken;
+			}
+		}
+		end = start - s->literals;
+	}
+}
+
+/* The prices were those of the matches before. If the moves didn't help in the end, take them back. */
+static void
+check_ends(Block *b)
+{
+	uint32_t now[LITERALS] = { 0 }, before[LITERALS] = { 0 };
+	unsigned any = 0;
+	for (size_t i = 0; i < b->count; i++) LOOP(writes(i, any) lessens(b->count - i))
+		any |= b->list[i].more & TAKEN;
+	if (!any)
+		return;
+	count_uses(b);
+	for (size_t i = 0; i < b->count; i++) LOOP(writes(i, whole(now), whole(before)) lessens(b->count - i)) {
+		const unsigned next = i + 1 < b->count ? b->list[i + 1].more & TAKEN : 0;
+		now[b->list[i].length]++;
+		before[(uint8_t) (b->list[i].length - (b->list[i].more & TAKEN) + next)]++;
+	}
+	const int back = symbols_size(b->uses.literals, before) <= symbols_size(b->uses.literals, now);
+	for (size_t i = 0; i < b->count; i++) LOOP(writes(i, whole(b->list)) lessens(b->count - i)) {
+		const unsigned next = i + 1 < b->count ? b->list[i + 1].more & TAKEN : 0;
+		if (back)
+			b->list[i].length += next - (b->list[i].more & TAKEN);
+		b->list[i].more &= ~TAKEN;
+	}
+	if (back)
+		memcpy(b->uses.lengths, before, sizeof(before));
 }
 
 /* What stays the same during a search */
@@ -1092,6 +1250,7 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	d->block.bits.crc = crc;
 	d->block.bits.measures = 0;
 	d->patient = 0;
+	d->priced = SIZE_MAX;
 	d->block.bits.measured = d->block.bits.left = 0;
 	d->block.bits.to = out;
 	/* The kind of compression, and a checksum for it */
@@ -1144,6 +1303,8 @@ PROMISE(
 	const int there = d->block_at >= d->oldest;
 	const uint8_t *const from = there ? d->window + d->block_at : NULL;
 	const size_t n = there ? d->at - d->block_at : 0;
+	if (d->patient)
+		check_ends(&d->block);
 	if (d->block.bits.left) {
 		count_uses(&d->block);
 		const size_t least = least_so_far(d);
@@ -1277,6 +1438,8 @@ deflate_push(Deflater *d, size_t n, enum Rows kind)
 		d->copied = 8 * (n - new_ones) > n * (d->copied ? 4 : 5);
 	d->found_some = 4 * (n - new_ones) > n;
 	d->up = d->row;
+	if (USES_ENDS(d))
+		move_ends(d);
 	count_uses(&d->block);
 	return !takes_too_much(d);
 }
@@ -1410,9 +1573,13 @@ PROMISE(
 		put_step(b, s, j, any_at(&data[i]));
 		i += step_length(&s);
 		d->filled = d->at = d->row_at = BEGIN + (i < n ? i : n);
-		if (b->count >= SEQUENCES || b->literal_count >= LITERAL_ROOM)
+		if (b->count >= SEQUENCES || b->literal_count >= LITERAL_ROOM) {
+			move_ends(d);
 			good = end_block(d, 0);
+		}
 	}
+	if (good)
+		move_ends(d);
 	return good && deflate_end(d);
 }
 
@@ -1446,6 +1613,8 @@ deflate_small(Deflater *d, size_t n)
 	Uses uses;
 	find_path(p, data, n, d->unit, d->row, &uses);
 	costs_for(&d->costs, &uses);
+	static const uint32_t nothing[LITERALS];
+	price_lengths(d->costs.by_length, uses.lengths, nothing);
 	d->adler = adler_of(d->adler, data, n);
 	d->patient = 1;
 	int good = follow_path(d, p, n);

@@ -7,7 +7,7 @@
 #include "../png-writer.c"
 #include "check.h"
 
-static long hits, copies, costs, steps_seen, longer, joins, tails;
+static long hits, copies, costs, steps_seen, longer, joins, tails, moved_ends, new_lists;
 
 /* A few words in any order, so each has many places before with other bytes behind it */
 static void
@@ -690,6 +690,108 @@ check_joined(Deflater *d)
 	joins += j.count;
 }
 
+/* What this list of matches and literals stands for, compared with the window */
+static void
+check_list(const Deflater *d, size_t start, const char *when)
+{
+	const Block *const b = &d->block;
+	size_t at = start, literal = 0;
+	for (size_t i = 0; i <= b->count; i++) {
+		const size_t run = i < b->count ? b->list[i].literals : b->run;
+		if (memcmp(d->window + at, b->literals + literal, run))
+			fail("%s: other literals", when);
+		literal += run;
+		at += run;
+		if (i == b->count)
+			break;
+		const size_t length = SHORTEST + b->list[i].length, distance = distance_of(b->list[i]);
+		if (distance > at - start || plain_same(d->window + at, distance, length) < length)
+			fail("%s: match %zu isn't a copy", when, i);
+		at += length;
+	}
+	if (at != d->at || literal != b->literal_count)
+		fail("%s: %zu bytes instead of %zu", when, at - start, d->at - start);
+}
+
+/* Which bytes does a match take from the one before? Try each number of them. Then do so for a whole
+ * list, and take it back or not. The bytes have to stay the same. */
+static void
+check_moves(Deflater *d)
+{
+	uint32_t uses[LITERALS], others[LITERALS];
+	const int rare = some(3), values = 1 + some(3);
+	for (int i = 0; i < LITERALS; i++)
+		uses[i] = some(1 + rare) ? 0 : some(50), others[i] = some(2) ? 0 : some(500);
+	price_lengths(d->costs.by_length, uses, others);
+	const uint8_t *const costs = d->costs.by_length + VECTOR;
+	uint8_t *const w = d->window;
+	Block *const b = &d->block;
+	clear_block(b);
+	d->oldest = BEGIN;
+	const int many = 2 + some(60);
+	size_t at = BEGIN;
+	for (int k = 0; k < many; k++) {
+		const int run = k && some(3) ? 0 : 1 + some(6);
+		for (int i = 0; i < run; i++)
+			b->literals[b->literal_count++] = w[at++] = some(values);
+		const size_t distance = 1 + some(some(2) && at - BEGIN > 8 ? 8 : at - BEGIN), length = SHORTEST + some(some(3) ? 12 : LONGEST - SHORTEST + 1);
+		for (size_t i = 0; i < length; i++)
+			w[at + i] = w[at + i - distance];
+		b->count = add_match(b->list, b->count, run, length, distance);
+		at += length;
+	}
+	for (int i = 0; i < 2 * VECTOR; i++)
+		w[at + i] = some(values);
+	d->at = at;
+	check_list(d, BEGIN, "a list");
+	size_t end = at;
+	for (size_t i = b->count; i > 1; i--) {
+		const Sequence s = b->list[i - 1];
+		const size_t start = end - s.length - SHORTEST, distance = distance_of(s);
+		if (!s.literals) {
+			const int first = b->list[i - 2].length, second = s.length;
+			int least = costs[first] + costs[second], best = 0;
+			for (int k = 1; k <= first && second + k <= LONGEST - SHORTEST && start - k >= BEGIN + distance && w[start - k] == w[start - k - distance]; k++)
+				if (costs[first - k] + costs[second + k] < least) {
+					least = costs[first - k] + costs[second + k];
+					best = k;
+				}
+			const int taken = bytes_to_take(d->costs.by_length, first, second, w, BEGIN, start, distance);
+			if (taken != best)
+				fail("bytes_to_take: %d instead of %d", taken, best);
+			moved_ends += taken != 0;
+		}
+		end = start - s.literals;
+	}
+	b->listed = some(4) ? 0 : some(b->count);
+	const size_t listed = b->listed;
+	b->listed = 0;
+	const size_t all = b->count;
+	b->count = listed;
+	count_uses(b);
+	b->count = all;
+	uint8_t lengths[200];
+	for (size_t i = 0; i < b->count; i++)
+		lengths[i] = b->list[i].length;
+	move_ends(d);
+	check_list(d, BEGIN, "move_ends");
+	check_ends(b);
+	check_list(d, BEGIN, "check_ends");
+	count_uses(b);
+	Uses right = { 0 };
+	int same = 1;
+	for (size_t i = 0; i < b->count; i++) {
+		right.lengths[b->list[i].length]++;
+		same &= lengths[i] == b->list[i].length;
+		if (b->list[i].more & TAKEN)
+			fail("check_ends: a mark is still there");
+	}
+	new_lists += !same;
+	if (memcmp(right.lengths, b->uses.lengths, sizeof(right.lengths)))
+		fail("check_ends: wrong uses");
+	clear_block(b);
+}
+
 /* ---- Paths and parts ---- */
 
 static uint32_t
@@ -864,6 +966,7 @@ main(int argc, char **argv)
 		for (int k = 0; k < 10; k++) {
 			check_beyond(d);
 			check_joined(d);
+			check_moves(d);
 		}
 		check_bits();
 		for (int k = 0; k < 10; k++) {
@@ -872,9 +975,9 @@ main(int argc, char **argv)
 		}
 		check_pairs();
 	}
-	printf("png-models: %ld costs, %ld matches in tables, %ld places from the fast search, %ld steps, %ld longer and %ld joined matches, %ld longer options\n", costs, hits, copies, steps_seen,
-		longer, joins, tails);
-	if (!longer || !joins || !tails)
+	printf("png-models: %ld costs, %ld matches in tables, %ld places from the fast search, %ld steps, %ld longer and %ld joined matches, %ld longer options, %ld moved ends in %ld lists\n", costs, hits, copies, steps_seen,
+		longer, joins, tails, moved_ends, new_lists);
+	if (!longer || !joins || !tails || !moved_ends || !new_lists)
 		fail("the rare matches never came");
 	deflate_free(d);
 	free(tables);

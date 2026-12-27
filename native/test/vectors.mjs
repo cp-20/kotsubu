@@ -55,6 +55,7 @@ const tested = {
   'png-models': ['Plain models of these functions', {
     'deflate-blocks.c': 'write_pairs',
     'deflate-parts.c': 'log_products sum_of_lanes bits_for',
+    'deflate.c': 'same_in_front bytes_to_take',
     'deflate-paths.c': 'same_16 same_length options_at longer_option choose_steps',
     'png-writer.c': 'find_colors find_indices same_row',
   }],

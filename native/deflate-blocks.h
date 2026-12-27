@@ -125,6 +125,13 @@ PROMISE(
 	writes(bytes(uses, LITERALS * 4))
 );
 
+/* How many bits all literals and lengths take together, with their own code. The `matches` are counted by their length. */
+uint32_t symbols_size(const uint32_t *literals, const uint32_t *matches)
+PROMISE(
+	needs(object(literals, 4 * LITERALS) && object(matches, 4 * LITERALS))
+	writes()
+);
+
 /* Count what was found since the last time. */
 void count_uses(Block *b)
 PROMISE(
