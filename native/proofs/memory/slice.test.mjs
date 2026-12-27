@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Source, places, plain, separated } from "./slice.mjs";
+import { Source, apart, places, plain, separated, withoutResults } from "./slice.mjs";
 
 const file = `# 1 "a.h" 1
 typedef unsigned int uint;
@@ -133,6 +133,34 @@ test("each condition of a promise gets a clause of its own", () => {
     // Everything keeps its line, and the other clauses stay as they are.
     assert.equal(separated('# 7 "x.c"\nint f(int a) __CPROVER_requires(a &&\n b) __CPROVER_assigns(x && y: z)\n{ y; }').replace(/ +/g, " "),
         '# 7 "x.c"\nint f(int a) \n# 7 "x.c"\n__CPROVER_requires(a)\n# 8 "x.c"\n__CPROVER_requires(b)\n# 8 "x.c"\n __CPROVER_assigns(x && y: z)\n{ y; }');
+});
+
+test("a caller can do without a result", () => {
+    assert.equal(withoutResults("int f(void) __CPROVER_requires(hidden) __CPROVER_ensures(a) __CPROVER_ensures(b && hidden);", "hidden"), "int f(void) __CPROVER_requires(hidden) __CPROVER_ensures(a) ;");
+});
+
+test("what a function writes doesn't include its conditions and sizes", () => {
+    const text = '# 1 "x.c"\nstruct s { int a, b; };\nvoid f(struct s *p, int *q, int n, int m) __CPROVER_assigns(p->a, *q; m: __CPROVER_object_upto(q + 1, n * f(2, 3)), __CPROVER_object_whole(p)) { }\n';
+    assert.deepEqual([...new Source(text).writes("f")].sort(), ["__CPROVER_object_whole", "p", "p.a", "q"]);
+});
+
+test("a fact is about what its pointers lead to", () => {
+    const declared = '# 1 "x.c"\nint a[4], b, c, d; _Bool __CPROVER_uninterpreted_x(const int *, int, int *p); _Bool __CPROVER_uninterpreted_y(int);\n';
+    const source = text => new Source(`${declared}void f(void) __CPROVER_requires(${text}) { }\n`), about = text => [...source(text).unknown("f", source("1"))].sort();
+    assert.deepEqual(about("__CPROVER_uninterpreted_x(a + c, b, &d) && __CPROVER_uninterpreted_y(b)"), ["a", "c", "d"]);
+    assert.deepEqual(about("__CPROVER_uninterpreted_x(&a[b], b, 0)"), ["a"]);
+    // Nobody knows which argument is which.
+    assert.deepEqual(about("__CPROVER_uninterpreted_x(a, b)"), ["a", "b"]);
+});
+
+test("everything that a loop writes gets a condition of its own", () => {
+    assert.equal(apart('# 7 "x.c"\nfor (;;) __CPROVER_assigns(i, j; x ? y : z:\n# 7 "x.c"\n a[f(1, 2)],\n b; x: c; d) i++;').replace(/ +/g, ""),
+        '#7"x.c"\nfor(;;)__CPROVER_assigns(i;j;x?y:z:a[f(1,2)];x?y:z:b;x:c;d)\n#8"x.c"\ni++;');
+    const same = "for (;;) __CPROVER_assigns(i, j) __CPROVER_loop_invariant(i ? j : 0) i++;";
+    assert.equal(apart(same), same);
+    // The list of a function is long enough.
+    const text = 'int a, b, c;\nvoid f(void) __CPROVER_assigns(c: a, b)\n{ for (;;) __CPROVER_assigns(c: a, b) a = b = 0; }\n';
+    assert.deepEqual([...plain(new Source(`# 1 "x.c"\n${text}`).slice("f")).matchAll(/assigns ?\((.*?)\)/g)].map(m => m[1].replace(/ /g, "")), ["c:a,b", "c:a;c:b"]);
 });
 
 test("lines with # that change everything behind them aren't allowed", () => {

@@ -112,6 +112,41 @@ function given(list, is) {
     });
 }
 
+/** The arguments in such a list */
+function split(list) {
+    const all = [[]];
+    let depth = 0;
+    for (const next of list) {
+        depth += opens(next.word) - closes(next.word);
+        if (next.word === "," && !depth) all.push([]);
+        else all.at(-1).push(next);
+    }
+    return all;
+}
+
+/** What such a target is about: only p for __CPROVER_object_upto(p, size) */
+function withoutSize(target) {
+    const list = [...words(target)];
+    if (list[0].word !== "__CPROVER_object_upto") return joined(list);
+    let depth = 0;
+    const end = list.findIndex(({ word }) => {
+        depth += opens(word) - closes(word);
+        return word === "," && depth === 1;
+    });
+    return joined(list.slice(2, end));
+}
+
+/** These words without what stands in square brackets */
+function withoutIndices(list) {
+    let depth = 0;
+    return list.filter(({ word }) => {
+        if (word === "[") depth++;
+        if (word !== "]") return !depth;
+        depth--;
+        return false;
+    });
+}
+
 /** Whether these words before a "{" say that it begins the body of a type: struct, union or enum, maybe with an attribute and a tag */
 function beginsType(list) {
     for (let i = list.length - 1, level = 0; i >= 0; i--) {
@@ -211,6 +246,9 @@ export function separated(text) {
     return separate.get(text);
 }
 
+/** This text without the results that mention this word. A caller can do without them: then it knows less about what it calls. */
+export const withoutResults = (text, name) => replaced(text, (word, clause) => word === "__CPROVER_ensures" && clause.includes(name) ? "" : clause);
+
 /** This text with something else for each clause */
 function replaced(text, change) {
     let out = "", from = 0;
@@ -221,20 +259,35 @@ function replaced(text, change) {
     return out + text.slice(from);
 }
 
+/** This text with a condition of its own for everything that a loop writes: "x: a; x: b" for "x: a, b". CBMC makes a list with an element for each condition,
+ *  and then it adds each target. What has no room isn't in the list, so the proof would fail. */
+export function apart(text) {
+    return replaced(text, (word, clause, { last }) => {
+        const list = word === "__CPROVER_assigns" ? conditional(clause) : [];
+        if (list.every(({ condition }) => !condition)) return clause;
+        return `${word}(${list.map(({ condition, target }) => condition ? `${plain(condition)}: ${plain(target)}` : plain(target)).join("; ")})\n# ${last.line} "${last.file}"\n`;
+    });
+}
+
 /** What a function writes according to such a clause, without the conditions: __CPROVER_assigns(condition: a, b; c) */
-function targets(clause) {
+const targets = clause => conditional(clause).map(({ target }) => target);
+
+/** The same with the conditions */
+function conditional(clause) {
     const found = [];
-    let depth = 0, choices = 0, from = 0;
+    let depth = 0, choices = 0, from = 0, condition = "";
     for (const { word, at } of words(clause)) {
         if (closes(word)) depth--;
         const ends = depth === 0 && word === ")" || depth === 1 && (word === "," || word === ";");
-        if (ends) found.push(clause.slice(from, at).trim());
+        if (ends) found.push({ condition, target: clause.slice(from, at).trim() });
+        if (depth === 1 && word === ":" && !choices) condition = clause.slice(from, at).trim();
+        if (depth === 1 && word === ";") condition = "";
         if (ends || !depth && word === "(" || depth === 1 && word === ":" && !choices) from = at + 1;
         if (depth === 1 && word === "?") choices++;
         if (depth === 1 && word === ":" && choices) choices--;
         if (opens(word)) depth++;
     }
-    return found.filter(Boolean);
+    return found.filter(({ target }) => target);
 }
 
 /** A preprocessed file */
@@ -277,8 +330,8 @@ export class Source {
      *  original file, for messages, and `change` gets its text with the names in it. */
     slice(code, promises = new Set(), { body = ";", change = text => text } = {}) {
         return [...this.#needed(mentioned(code), promises)].sort(([a], [b]) => a - b).map(([i, last]) => {
-            const { start, end, line, file, names } = this.#parts[i];
-            return change(`# ${line} "${file}"\n${this.#text.slice(start, last)}${last < end ? body : ""}\n`, names);
+            const { start, head, end, line, file, names } = this.#parts[i];
+            return change(`# ${line} "${file}"\n${this.#text.slice(start, Math.min(head, last))}${apart(this.#text.slice(head, last))}${last < end ? body : ""}\n`, names);
         }).join("");
     }
 
@@ -312,6 +365,9 @@ export class Source {
     /** What this promise says, or only its clauses that begin with this word */
     promise(name, word) { return this.#promised(name).filter(c => !word || c.word === word).map(c => plain(c.text)).join("\n"); }
 
+    /** The names of what a function writes according to its promise. What a condition in front of that reads doesn't change, and neither does what a size depends on. */
+    writes(name) { return places(this.#promised(name).filter(c => c.word === "__CPROVER_assigns").flatMap(c => targets(c.text)).map(withoutSize).join(" ; ")); }
+
     /** How many places a function writes according to its promise */
     written(name) { return this.#promised(name).filter(c => c.word === "__CPROVER_assigns").reduce((sum, c) => sum + targets(c.text).length, 0); }
 
@@ -323,10 +379,21 @@ export class Source {
     /** What each closed fact is about, see fact_about() in zlib-codes.h */
     facts() { return new Map(given([...words(this.#text)], word => word === "fact_about").map(list => [list[0].word, places(joined(list.slice(2)))])); }
 
-    /** What the facts in a promise are about that only have a name here, and not in the same file with other options */
+    /** What the facts in a promise are about that only have a name here, and not in the same file with other options. That is what their pointers lead to. Other
+     *  arguments and indices only choose a fact: after another number is in them, it's another one. */
     unknown(name, other) {
-        const known = other.promise(name);
-        return places(given([...words(this.promise(name))], word => word.startsWith("__CPROVER_uninterpreted_") && !known.includes(word)).map(joined).join(" ; "));
+        const known = other.promise(name), list = [...words(this.promise(name))];
+        const facts = new Set(list.map(({ word }) => word).filter(word => word.startsWith("__CPROVER_uninterpreted_") && !known.includes(word)));
+        return places([...facts].flatMap(fact => {
+            const pointers = this.#pointers(fact);
+            return given(list, word => word === fact).flatMap(all => split(all).filter((_, i, { length }) => pointers.length !== length || pointers[i]));
+        }).map(argument => joined(withoutIndices(argument))).join(" ; "));
+    }
+
+    /** Whether each argument of a function that only has a declaration is a pointer */
+    #pointers(name) {
+        const part = this.#parts[this.#places.get(name)?.[0]];
+        return part ? given([...words(this.#text.slice(part.start, part.end))], word => word === name).slice(0, 1).flatMap(split).map(list => list.some(({ word }) => word === "*" || word === "[")) : [];
     }
 
     /** Conditions about the returned value that have to be possible, so that each part of the promise says something: another value than 0 for "returned == 0 || a",

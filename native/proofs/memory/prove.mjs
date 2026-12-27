@@ -60,6 +60,9 @@
 // - "any-tables" is for functions that only pass on that the tables for codes are right (see jpeg-codes.h), and change none of them.
 // - "closed-tables" hides what the tables of zlib-reader.c contain: promises only have the names of such facts (see
 //   zlib-codes.h). "closed-input" hides the bytes that it reads (see zlib-says.h).
+// - "any-tails" is the same for functions that only read the tables for fewer bits (see lane-tables.h).
+// - "open-steps" is for functions whose promises say what the tables of the JPEG lanes contain (see lane-tables.h).
+// - "own-tables" is for functions that fill all of the memory which they get for a table (see jpeg-steps.h).
 // - "cases X" makes two proofs, with the macro X as 1 and as 0, "cases X:3" also one with 2, and
 //   "cases X Y" one for each combination. That is much faster if promises tell kinds of data
 //   apart. X stands for a condition that doesn't change during the function, and all parts of
@@ -102,10 +105,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { Source, mentioned, places, plain, separated } from "./slice.mjs";
+import { Source, mentioned, places, plain, separated, withoutResults } from "./slice.mjs";
 
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
-const end = "the end is within reach", some = "some result is of this kind", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
+const hidden = "only_with_open_steps", end = "the end is within reach", some = "some result is of this kind", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
 const compile = ["goto-cc", "-DCBMC", "-DNDEBUG", "-std=gnu11", "-include", join(here, "wasm32.h"), ...[here, native,
     ...["avif/prefix/include", "font"].map(f => join(build, f))].flatMap(f => ["-I", f])];
 // What has to be true about all code. goto-instrument adds this before the promises. What they read
@@ -125,7 +128,7 @@ const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null
 const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
-const switches = ["values", "any-loads", "bytewise", "products", "choose", "known-bytes", "any-tables", "closed-tables", "closed-input"];
+const switches = ["values", "any-loads", "bytewise", "products", "choose", "known-bytes", "any-tables", "closed-tables", "closed-input", "any-tails", "own-tables", "open-steps"];
 const known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "z3", "no-tables", "tables", "flat-tables", "formula", "meddles", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
@@ -486,10 +489,11 @@ function failures(text) {
 // A structure has its members: "said" and "said.bit" have something in common.
 const both = (all, x) => [...all].some(y => x === y || y.startsWith(`${x}.`) || x.startsWith(`${y}.`));
 
-/** What is wrong with a proof with "any-tables". Its facts about tables only depend on addresses, so they would stay true after a change. */
+/** What is wrong with a proof with "any-tables" or "any-tails". Its facts about tables only depend on addresses, so they would stay true after a change. */
 async function badlyKnown(unit, name, callees) {
-    const [open, any] = await Promise.all([[], ["-DANY_TABLES"]].map(m => unit.preprocessed(m)));
-    const wrong = [name, ...callees].filter(f => [...places(any.promise(f, "__CPROVER_assigns"))].some(x => both(any.unknown(f, open), x)));
+    const macros = ["any-tables", "any-tails"].filter(o => o in unit.options(name)).map(o => `-D${o.toUpperCase().replace("-", "_")}`);
+    const [open, any] = await Promise.all([[], macros].map(m => unit.preprocessed(m)));
+    const wrong = [name, ...callees].filter(f => [...any.writes(f)].some(x => both(any.unknown(f, open), x)));
     return wrong.map(f => `${f}() changes something that a fact about any table is about`).join("\n");
 }
 
@@ -497,10 +501,10 @@ async function badlyKnown(unit, name, callees) {
  *  HIDDEN(). And such a function needs ALSO() for each closed fact about something that it changes. */
 async function badlyClosed(unit, name, callees) {
     const [open, closed, facts] = await Promise.all([[], ["-DCLOSED_TABLES"], ["-DCLOSED_TABLES", "-DNAME_FACTS"]].map(m => unit.preprocessed(m)));
-    const found = [], changes = (source, f) => places(source.promise(f, "__CPROVER_assigns")), about = facts.facts();
+    const found = [], about = facts.facts();
     if (!about.size) return "Nothing is closed in this file.";
     if ("closed-input" in unit.options(name)) {
-        const changing = [name, ...callees].filter(f => [...changes(open, f)].some(x => /^(z\.kept|kept|part|in|input)$/.test(x)));
+        const changing = [name, ...callees].filter(f => [...open.writes(f)].some(x => /^(z\.kept|kept|part|in|input)$/.test(x)));
         if (changing.length) return `${changing.map(f => `${f}()`).join(", ")} can change the input`;
     }
     if (!("closed-tables" in unit.options(name))) return "";
@@ -508,7 +512,7 @@ async function badlyClosed(unit, name, callees) {
     // The address of the reader says nothing about what it contains.
     seen.delete("z");
     for (const f of callees) {
-        const all = changes(open, f), listed = changes(closed, f);
+        const all = open.writes(f), listed = closed.writes(f);
         for (const x of all) if (!listed.has(x) && both(seen, x)) found.push(`${f}() changes ${x}, which is hidden`);
         for (const [fact, what] of about)
             if (seen.has(fact) && !listed.has(fact) && [...all].some(x => !["z", "said"].includes(x) && both(what, x))) found.push(`${f}() can change ${fact}`);
@@ -559,7 +563,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
     // CBMC would take the same value after each call. That is a contradiction if they differ, and then everything is true.
     if (pointers.length) return result(false, `writes() needs pointer(p) for each pointer p: ${pointers.join(", ")}`);
 
-    const changed = "any-tables" in extra && await badlyKnown(unit, name, callees), open = ("closed-tables" in extra || "closed-input" in extra) && await badlyClosed(unit, name, callees);
+    const changed = ("any-tables" in extra || "any-tails" in extra) && await badlyKnown(unit, name, callees), open = ("closed-tables" in extra || "closed-input" in extra) && await badlyClosed(unit, name, callees);
     if (changed || open) return result(false, changed || open);
 
     // The compiler only gets the function and what it needs. Of the functions that it calls, that is the promise.
@@ -577,8 +581,12 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask) {
     const promises = new Set([...unit.promises.keys()].filter(f => f !== name && !extra.inline?.includes(f)));
     const form = "separate" in extra ? separated : text => text;
     const checked = new Set((await Promise.all(callees.map(async f => await unit.checks(f, source.promise(f)) ? [f] : []))).flat());
-    const needed = source.slice(harness, promises, { change: (text, names) => [...names].some(n => checked.has(n)) ? withoutThem(form(text)) : form(text) });
+    const needed = source.slice(harness, promises, { change: (whole, names) => {
+        const text = [...names].some(n => promises.has(n)) ? withoutResults(whole, hidden) : whole;
+        return [...names].some(n => checked.has(n)) ? withoutThem(form(text)) : form(text);
+    } });
     const files = [["program.i", `${needed}# 1 "harness.c"\n${harness}`]], mentions = mentioned(files[0][1]);
+    if (files[0][1].replace(`extern const int ${hidden};`, "").includes(hidden)) return result(false, 'Its promises say what tables contain. So it needs the option "open-steps", or "any-tables" if it only passes that on.');
     for (const { path, source } of libraries) {
         const needed = [...mentions].filter(f => source.functions.has(f)).join(" ");
         if (needed && basename(path) !== basename(unit.path)) files.push([`library-${basename(path, ".c")}.i`, source.slice(needed, new Set(), { change: form })]);

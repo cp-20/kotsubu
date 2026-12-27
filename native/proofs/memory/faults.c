@@ -1577,6 +1577,24 @@ PNG_SLIDE(p, n, by)
 	memmove(p, p + by, n);
 }
 
+/* ---- Conditions in lists of changes ---- */
+
+static int one_of[6];
+/* One condition decides about all that this loop writes, also about its own number. */
+void
+good_condition(int n, int all)
+PROMISE(needs(n >= 0) writes(all: one_of))
+{
+	for (int i = 0; i < n; i++)
+	LOOP(
+		writes(i; all: one_of[0], one_of[1], one_of[2], one_of[3], one_of[4], one_of[5])
+		keeps(i >= 0 && i <= n)
+		lessens(n - i)
+	)
+		if (all)
+			one_of[i % 6] = i;
+}
+
 /* ---- Closed facts ---- */
 
 static int half, held[64];
@@ -1599,6 +1617,23 @@ PROMISE(needs(i >= 0 && i < 63 && HELD_RIGHT) writes(half HIDDEN(held) ALSO(held
 {
 	good_holding(i);
 	good_holding(i + 1);
+}
+
+/* What decides whether a function changes something stays the same. */
+void
+good_counting(void)
+PROMISE(writes(held[0] == 1: half))
+{
+	if (held[0] == 1)
+		half = 1;
+}
+
+/* Proof: closed-tables */
+void
+good_closed_condition(void)
+PROMISE(needs(HELD_RIGHT) writes(half) gives(HELD_RIGHT))
+{
+	good_counting();
 }
 
 void
@@ -1627,6 +1662,83 @@ PROMISE(needs(i >= 0 && i < 64 && held[0] == 1) writes(half HIDDEN(held)) gives(
 	return held[0];
 }
 
+/* ---- What only some proofs see ---- */
+
+/* With "open-steps", promises say what tables contain. For others, that is only this name. */
+#ifdef OPEN_STEPS
+#define THREES(list) ((list)[0] == 3 && (list)[1] == 3)
+#else
+extern const int only_with_open_steps;
+#define THREES(list) only_with_open_steps
+#endif
+
+/* Proof: open-steps */
+void
+good_threes(int *list)
+PROMISE(needs(object(list, 2 * sizeof(int))) writes(whole(list)) gives(THREES(list)))
+{
+	list[0] = list[1] = 3;
+}
+
+/* A caller doesn't have to know it. */
+void
+good_less_known(int *list)
+PROMISE(needs(object(list, 2 * sizeof(int))) writes(whole(list)))
+{
+	good_threes(list);
+}
+
+/* Then it can't promise it, either. */
+void
+bad_less_known(int *list)
+PROMISE(needs(object(list, 2 * sizeof(int))) writes(whole(list)) gives(list[0] == 3))
+{
+	good_threes(list);
+}
+
+/* This isn't a promise which this proof can see. */
+void
+bad_unseen(int *list)
+PROMISE(needs(object(list, 2 * sizeof(int))) writes(whole(list)) gives(THREES(list)))
+{
+	list[0] = list[1] = 4;
+}
+
+/* With "own-tables", a function that fills a table promises that this is all of its object. */
+#ifdef OWN_TABLES
+#define FILLED(list) whole(list)
+#define OWN_LIST(list) (__CPROVER_POINTER_OFFSET(list) == 0 && __CPROVER_OBJECT_SIZE(list) == 2 * sizeof(int))
+#else
+#define FILLED(list) bytes(list, 2 * sizeof(int))
+#define OWN_LIST(list) 1
+#endif
+
+/* Proof: own-tables */
+void
+good_own_table(int *list)
+PROMISE(needs(object(list, 2 * sizeof(int)) && OWN_LIST(list)) writes(FILLED(list)))
+{
+	list[0] = list[1] = 3;
+}
+
+/* So nobody can take it for a part of a larger one. Proof: own-tables */
+int
+bad_own_table(int *list)
+PROMISE(needs(object(list, 4 * sizeof(int)) && list[2] == 1) writes(whole(list)) gives(returned == 1))
+{
+	good_own_table(list);
+	return list[2];
+}
+
+/* Without the option, it can. */
+int
+good_part_of_table(int *list)
+PROMISE(needs(object(list, 4 * sizeof(int)) && list[2] == 1) writes(whole(list)) gives(returned == 1))
+{
+	good_own_table(list);
+	return list[2];
+}
+
 /* ---- Facts about any table ---- */
 
 #ifdef ANY_TABLES
@@ -1642,6 +1754,32 @@ good_any_list(const int *list, int i)
 PROMISE(needs(object(list, 64 * sizeof(int)) && i >= 0 && i < 64 && LIST_RIGHT(list)) writes() gives(LIST_RIGHT(list)))
 {
 	return list[i];
+}
+
+static int chosen_list, lists[2][64];
+/* The same fact about the same address, only that this has another name now. Proof: any-tables */
+void
+good_any_choice(int i)
+PROMISE(needs(i >= 0 && i < 2 && LIST_RIGHT(lists[i])) writes(chosen_list) gives(LIST_RIGHT(lists[chosen_list & 1])))
+{
+	chosen_list = i;
+}
+
+/* This isn't about the same address. Proof: any-tables */
+void
+bad_any_choice(int i)
+PROMISE(needs(i >= 0 && i < 2 && LIST_RIGHT(lists[i])) writes(chosen_list) gives(LIST_RIGHT(lists[chosen_list & 1])))
+{
+	chosen_list = 1 - i;
+}
+
+/* The fact would only depend on the address, which is still the same.
+ * Proof: any-tables */
+void
+bad_any_choice_changed(int i)
+PROMISE(needs(i >= 0 && i < 2 && LIST_RIGHT(lists[i])) writes(lists[i][0]) gives(LIST_RIGHT(lists[i])))
+{
+	lists[i][0] = 4;
 }
 
 /* The fact would only depend on the address, which is still the same.
