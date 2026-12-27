@@ -83,7 +83,8 @@ typedef struct {
 /* In promises: why a picture with these sides gets 413. docs/api.md has the same numbers. Unless the source is
  * too large, the size of the result is already there. */
 #define SIZE_TOO_LARGE(img, w, h, pixels) ((w) > MOST_SAMPLES || (h) > MOST_SAMPLES || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (pixels) || \
-	(uint32_t) (img)->width * (uint32_t) (img)->height > (uint32_t) ((img)->lossless ? MOST_LOSSLESS : MOST_RESULT))
+	RESULT_TOO_LARGE(img))
+#define RESULT_TOO_LARGE(img) ((uint32_t) (img)->width * (uint32_t) (img)->height > (uint32_t) ((img)->lossless ? MOST_LOSSLESS : MOST_RESULT))
 /* Check the size of the source, and choose that of the result. Returns 0, 413 if one of them is too large, or 422 if a
  * side has no pixels. */
 int dimensions_limit(Image *img, int w, int h, int pixels)
@@ -248,6 +249,10 @@ PROMISE(
 /* What codec.c writes. Its status can also be 204, if the original is already at least as
  * small, and 409 for an animation which needs a different writer. */
 enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
+/* What codecs.c changes in its own proofs */
+#ifndef STILL_VARIABLES
+#define STILL_VARIABLES
+#endif
 /* In promises: what reading a whole picture changes, and what it has then. There is a frame, or
  * planes instead of it. After a failure, there can be any part of them. For some readers, all
  * numbers about the size are one thing. */
@@ -262,11 +267,11 @@ enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
 	NEW_FILE(img) \
 	needs((img)->planes == NULL && ((img)->target != WEBP_OUT || !(img)->whole_colors)) \
 	needs(PROFILE((img)->profile)) \
-	writes(STILL_CHANGES(img), heap) \
+	writes(STILL_CHANGES(img), heap STILL_VARIABLES) \
 	STILL_READ(img) \
 	gives(ANY_BLOCK((img)->scratch))
 /* Read a file of any other kind. 416 means that it is an animation. */
-int decode_still(Image *img) PROMISE(READS_STILL(img));
+int decode_still(Image *img) PROMISE(READS_STILL(img) needs(UPRIGHT(img)));
 int decode_tiff(Image *img) PROMISE(READS_STILL(img));
 /* The same for a JPEG file */
 int read_jpeg(Image *img)
@@ -308,5 +313,5 @@ PROMISE(
 	gives(returned || before(img->profile.size) || img->profile.size == (FITS_PROFILE(profile, length) ? length : 0))
 	gives(returned || before(img->profile.size) || (uint32_t) any_profile_byte >= img->profile.size ||
 		img->profile.bytes[any_profile_byte] == profile[any_profile_byte])
-	gives(returned == 0 || returned == 413)
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
 );

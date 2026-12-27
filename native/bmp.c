@@ -368,6 +368,7 @@ PROMISE(
 	needs(object(b, sizeof(Bitmap)) && b->w >= 1 && b->w <= 8192 && count >= b->w && count <= MOST_BITMAP)
 	needs(object(data, length) && object(pixels, sizeof(uint32_t) * count))
 	writes(whole(pixels))
+	gives(returned == 0 || returned == 422)
 )
 {
 	const int four = b->depth == 4;

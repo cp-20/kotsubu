@@ -3,6 +3,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef CBMC
+/* The last status from bmp.c. There the proofs show that it reads each valid file within its limits, so read_bmp()
+ * promises that it adds no reasons of its own. */
+static int bitmap_status;
+#define STILL_VARIABLES , bitmap_status
+#define bitmap_says(status) ((void) (bitmap_status = (status)))
+#else
+#define bitmap_says(status) ((void) 0)
+#endif
 #include "bmp.h"
 #include "codec.h"
 /* In promises: this file only reads whole files, with new readers. */
@@ -527,13 +536,16 @@ static int
 read_bmp(Image *img)
 PROMISE(
 	NEW_FILE(img)
-	writes(READS_FILE(img), img->general, heap)
+	needs(UPRIGHT(img))
+	writes(READS_FILE(img), img->general, heap, bitmap_status)
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))
+	gives(returned == 0 || returned == bitmap_status || (returned == 413 && (heap_can_fail || RESULT_TOO_LARGE(img))))
 )
 {
 	Bitmap b;
 	int status = read_bitmap(&b, img->src, img->len);
+	bitmap_says(status);
 	if (!status)
 		status = dimensions(img, b.w, b.h);
 	if (status)
@@ -542,6 +554,7 @@ PROMISE(
 	if (!(img->scratch = malloc(bitmap_size(&b))))
 		return 413;
 	status = read_bitmap_pixels(&b, img->src, img->len, (uint32_t *) img->scratch);
+	bitmap_says(status);
 	return status ? status : from_pixels(img, b.w, b.h, 1, b.fields[3].most > 0);
 }
 

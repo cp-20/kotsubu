@@ -95,7 +95,8 @@ coefficients in JPEG files, and levels in WebP files.
 - Lean: [`complete`](../native/proofs/Spec/BmpSameRows.lean), for files up to 8 MiB
   with sides up to 8,192 and 4,194,304 pixels. CBMC: the assertions in
   [bitmap.h](../native/proofs/memory/bitmap.h). The reader has to accept each of
-  these files.
+  these files. Then `read_bmp()` in [codecs.c](../native/codecs.c) can only fail because
+  of a lack of memory or the size of the result.
 - Pixels that no run has, and indices behind the end of the palette, are black. The
   color behind a fully transparent pixel doesn't count.
 
