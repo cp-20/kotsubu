@@ -1029,6 +1029,7 @@ PROMISE(
 
 /* Transparent and faint samples of the colors get into all pixels that they touch. Give them the mean of these pixels, or the
  * stronger one of both means. p and alpha begin with the pixel above and to the left of the macroblock. `last` is like in surrounded(). */
+/* Proof: unwind load_around.0:4 tints_around.0:4 tints_around.1:5 tints_around.2:4 */
 STEP void
 fill_means(const uint8_t *p, int stride, const uint8_t *alpha, const uint8_t *last, int across, const vec most[8], vec color[8], int stronger)
 PROMISE(
@@ -1038,13 +1039,16 @@ PROMISE(
 	writes(whole(color))
 )
 {
-	for (int y = 0; y < 8; y++) {
+	for (int y = 0; y < 8; y++)
+	COUNTS(y, 8, whole(color))
+	{
 		if (!wasm_v128_any_true(wasm_i16x8_lt(most[y], SPLAT16(FAINT))))
 			continue;
 		uint8_t *const out = (uint8_t *) &color[y];
 		const uint8_t *const pixels = p + 2 * y * stride, *const shown = alpha + 2 * y * across;
 		const unsigned some = wasm_i16x8_bitmask(surrounded(most[y], shown, last ? last + 2 * y * across : NULL, across));
 		for (int x = 0; x < 8 && some >> x; x++)
+		COUNTS(x, 8, whole(color))
 			if (some >> x & 1) {
 				const Tints t = tints_around(pixels + 8 * x, stride, shown + 2 * x, across, stronger, &SHADES);
 				out[x] = wasm_i32x4_extract_lane(t.first, 0);
@@ -1506,6 +1510,7 @@ place_of_color(int x, int y)
 
 /* Only so many columns and rows of the colors are in the picture. Behind them, the last color goes on. That of the last pixels
  * alone can be quite another one, because the last color can also have others in it. */
+/* Proof: unwind widen_colors.0:9 */
 static void
 repeat_colors(Blocks *b, int columns, int rows)
 PROMISE(
