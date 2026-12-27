@@ -376,6 +376,13 @@ lossless_length(const uint8_t *plane, int i, int j, unsigned most)
 	return equal_bytes(plane, i, j, most);
 }
 
+/* A row of alpha as differences to the gradient, or to the left */
+PROVE void
+lossless_filtered(const uint8_t *row, const uint8_t *above, int w, uint8_t *out, int horizontal)
+{
+	filter_row(row, above, w, out, horizontal);
+}
+
 PROVE size_t
 lossless_join(const uint8_t *in, int w, int h, int bits, uint8_t *out)
 {

@@ -6,7 +6,7 @@
 
 static Vp8l *encoder;
 static Buffer out;
-static long colors, planes, raw_planes, filtered_planes, refused, plain, most_extra, any, larger, direct, apart;
+static long colors, planes, raw_planes, filtered_planes, refused, plain, most_extra, any, larger, direct, apart, shorter, kept;
 
 static void
 put32(uint8_t *p, uint32_t v)
@@ -197,6 +197,32 @@ background(int w, int h, size_t *size)
 	return file;
 }
 
+/* Does a file with this ALPH chunk have the same alpha? */
+static void
+check_plane(const char *name, const uint8_t *data, size_t length, const uint8_t *plane, int w, int h)
+{
+	const size_t n = (size_t) w * h;
+	size_t size;
+	uint8_t *const lossy = background(w, h, &size), *const file = malloc(64 + length + size);
+	uint8_t head[10] = { 16 };
+	head[4] = w - 1;
+	head[5] = (w - 1) >> 8;
+	head[7] = h - 1;
+	head[8] = (h - 1) >> 8;
+	uint8_t *end = chunk(file + 12, "VP8X", head, 10);
+	end = chunk(end, "ALPH", data, length);
+	memcpy(end, lossy + 12, size - 12);
+	uint8_t *const back = decode(file, end + size - 12, w, h);
+	size_t same = 0;
+	while (back && same < n && back[4 * same + 3] == plane[same])
+		same++;
+	if (same < n)
+		fail("%s: %s", name, back ? "different alpha" : "not decodable");
+	WebPFree(back);
+	WebPFree(lossy);
+	free(file);
+}
+
 static size_t
 check_alpha(const char *name, const uint8_t *plane, int w, int h, int search)
 {
@@ -216,27 +242,71 @@ check_alpha(const char *name, const uint8_t *plane, int w, int h, int search)
 	filtered_planes += data[0] >> 2 != 0;
 	if (out.size - before > n + 1)
 		fail("%s: larger than the plane", name);
-
-	size_t size;
-	uint8_t *const lossy = background(w, h, &size), *const file = malloc(64 + out.size + size);
-	uint8_t head[10] = { 16 };
-	head[4] = w - 1;
-	head[5] = (w - 1) >> 8;
-	head[7] = h - 1;
-	head[8] = (h - 1) >> 8;
-	uint8_t *end = chunk(file + 12, "VP8X", head, 10);
-	end = chunk(end, "ALPH", data, out.size - before);
-	memcpy(end, lossy + 12, size - 12);
-	uint8_t *const back = decode(file, end + size - 12, w, h);
-	size_t same = 0;
-	while (back && same < n && back[4 * same + 3] == plane[same])
-		same++;
-	if (same < n)
-		fail("%s: %s", name, back ? "different alpha" : "not decodable");
-	WebPFree(back);
-	WebPFree(lossy);
-	free(file);
+	check_plane(name, data, out.size - before, plane, w, h);
 	return out.size - before;
+}
+
+/* The second way for alpha, which may only replace a payload by a shorter one.
+ * Returns how many bytes less there are. */
+static size_t
+check_again(const char *name, const uint8_t *plane, int w, int h)
+{
+	const size_t n = (size_t) w * h;
+	uint8_t *const in = malloc(n), *const differences = malloc(n);
+	memcpy(in, plane, n);
+	Buffer alone = { 0 };
+	if (vp8l_alpha(encoder, in, w, h, 1, &alone))
+		fail("%s: no first alpha", name);
+	const size_t first = alone.size;
+	uint8_t *const before = malloc(first);
+	memcpy(before, alone.data, first);
+	/* The plane has differences after the first try, so the other one does nothing. */
+	for (int i = 0; i < 2; i++) {
+		const size_t last = alone.size;
+		memcpy(differences, in, n);
+		vp8l_alpha_again(encoder, in, w, h, &alone);
+		if (alone.size > last || (i && alone.size < last))
+			fail("%s: %zu bytes of alpha instead of %zu, try %d", name, alone.size, last, i + 1);
+		if (i && memcmp(in, differences, n))
+			fail("%s: the differences have a filter again", name);
+	}
+	const size_t less = first - alone.size;
+	if (less ? alone.data[0] != (1 | 3 << 2) : memcmp(alone.data, before, first) != 0)
+		fail("%s: another start of the alpha", name);
+	shorter += less > 0;
+	kept += !less;
+	check_plane(name, alone.data, alone.size, plane, w, h);
+	vp8l_trim(encoder);
+	free(alone.data);
+	free(before);
+	free(differences);
+	free(in);
+	return less;
+}
+
+/* Each value is the sum of one for its column and one for its row, and one of
+ * `rare` is another one. The gradient continues all others. */
+static void
+check_sums(void)
+{
+	/* With few tokens, with more than those for a group of pixels, and with too many. Then without anything to find. */
+	static const struct { int w, h, rare, wins; } examples[] = {
+		{ 40, 30, 1000, 1 }, { 300, 200, 50, 1 }, { 1024, 1024, 12, 1 }, { 1600, 1500, 3, 0 }, { 900, 700, 1, 0 },
+	};
+	for (int i = 0; i < (int) (sizeof(examples) / sizeof(*examples)); i++) {
+		const int w = examples[i].w, h = examples[i].h, rare = examples[i].rare;
+		uint8_t *const plane = malloc((size_t) w * h), columns[1600];
+		for (int x = 0; x < w; x++)
+			columns[x] = 100 * some(2);
+		for (int y = 0; y < h; y++)
+			for (int x = 0, row = 100 * some(2); x < w; x++)
+				plane[y * w + x] = rare == 1 ? 255 * some(2) : columns[x] + row + (some(rare) ? 0 : 50);
+		char name[60];
+		snprintf(name, sizeof(name), "alpha from sums, %dx%d, %d", w, h, rare);
+		if ((check_again(name, plane, w, h) > 0) != examples[i].wins)
+			fail("%s: the second way is%s shorter", name, examples[i].wins ? "n't" : "");
+		free(plane);
+	}
 }
 
 /* The alpha plane in a lossy picture. The steps of the slanted gradients
@@ -270,6 +340,7 @@ check_alpha_gradients(int count)
 		const size_t size = check_alpha(name, plane, w, h, 1);
 		if (s.most && size > (size_t) s.most)
 			fail("%s: %zu bytes for repeating errors", name, size);
+		check_again(name, plane, w, h);
 		free(plane);
 	}
 }
@@ -836,6 +907,7 @@ main(int argc, char **argv)
 			for (int k = 0; k < w * h; k++)
 				plane[k] = pixels[k];
 			check_alpha(name, plane, w, h, search);
+			check_again(name, plane, w, h);
 			free(plane);
 		}
 		else
@@ -864,6 +936,7 @@ main(int argc, char **argv)
 	check_patterns();
 	check_gradients(n / 20);
 	check_alpha_gradients(n / 100);
+	check_sums();
 	check_single_pixels();
 	check_hidden(n / 5);
 	check_many_pictures();
@@ -872,7 +945,7 @@ main(int argc, char **argv)
 	free(out.data);
 	if (!direct || !apart)
 		fail("%ld files with colors instead of a table, and %ld with a byte for each index", direct, apart);
-	printf("lossless: %ld pictures (%ld without their table, %ld with a byte for each index), %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",
-		colors, direct, apart, refused, any, larger, planes, raw_planes, filtered_planes, plain, most_extra);
+	printf("lossless: %ld pictures (%ld without their table, %ld with a byte for each index), %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered, %ld shorter with another try, %ld not), %ld in the simple way with up to %ld bytes more than the pixels\n",
+		colors, direct, apart, refused, any, larger, planes, raw_planes, filtered_planes, shorter, kept, plain, most_extra);
 	return finish();
 }

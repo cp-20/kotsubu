@@ -1432,6 +1432,20 @@ proof("LOSSLESS", [[1, 5], [3, 16], [20, 17], [1, 40], [4, 48]], function* lossl
     for (const m of execute(prepare)) yield [m.returned, equalOnes(m.bytes, distance, most)];
 });
 
+// An alpha value without its prediction: left + above - corner within a byte, or the left one. The first one of a row has the one above
+// it instead, and in the first row, everything has the left one. Nothing predicts the very first one, which stays as it is.
+proof("LOSSLESS", pairs([[0], [1]], pairs([[0], [1]], [[1], [2], [16], [17], [18], [33], [35]]).map(x => x.flat())).map(x => x.flat()), function* lossless_filtered(execute, horizontal, first, w) {
+    const prepare = m => {
+        m.row = samples(m, "x", IN, w);
+        m.above = first ? [] : samples(m, "above", ABOVE, w);
+        return [IN, first ? 0 : ABOVE, w, OUT, horizontal];
+    };
+    for (const m of execute(prepare)) {
+        const { row, above } = m, guess = x => x === 0 ? above[0] : first || horizontal ? row[x - 1] : pixel(whole(row[x - 1]).add(whole(above[x])).sub(whole(above[x - 1])));
+        for (const [i, result] of m.read(OUT + first, w - first).entries()) yield [result, row[first + i].sub(guess(first + i))];
+    }
+});
+
 // Two neighbours in one byte, the left one in the lower bits. All of them have so few bits. An odd row ends with a single
 // one.
 proof("LOSSLESS", [...pairs([[1, 3], [2, 2], [15, 2], [16, 1], [18, 2], [33, 1]], [1, 2, 4]).map(x => x.flat()), [34, 1, 4], [49, 1, 2], [50, 1, 1]],

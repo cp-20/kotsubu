@@ -1660,7 +1660,8 @@ vp8l.c
     count_rows: 65536
     equal_bytes: 2 result + 65536
     filter_gradient: 65536
-    filter_row: 4 result + 65536
+    filter_row 1: 0.125 result + 65536
+    filter_row 2: 4 result + 65536
     find_color: 4 result + 65536
     find_matches: 2 result + 65536
     find_matches copy: 65536
@@ -1672,7 +1673,7 @@ vp8l.c
     join_indices 2: 0.5 result + 65536
     join_rows: 0.125 result + 65536
     mark_runs: 65536
-    match_near: 65536
+    match_near: 0.5 result + 65536
     only_gray: 256 frames + 65536
     pack_indices: 65536
     parse: 16 result + 16384 frames + 65536
@@ -1685,6 +1686,7 @@ vp8l.c
     sorted_symbol: 0.25 result + 1024 frames + 65536
     spread_indices: 1 result + 65536
     try_apart copy: 65536
+    vp8l_alpha_again copy: 0.125 result + 65536
     vp8l_new copy: 0.125 result + 65536
     vp8l_plan_plain copy 1: 1024 frames + 65536
     vp8l_plan_plain copy 2: 512 frames + 65536

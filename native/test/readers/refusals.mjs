@@ -63,8 +63,21 @@ files.push(["late", gifOf(20, 17, colors, [1, 2, 3, 4].map(k => ({ x: 0, y: 0, w
     });
     files.push(["alone", pngFile({ w, h, frames, plays: 0 }), true]);
 }
+// Each alpha value is one for its column and one for its row, so the second way to write it is shorter. The colors have noise, which is for VP8.
+{
+    const w = 48, h = 48, sums = Array.from({ length: w + h }, () => 100 * random.some(2)), noise = () => random.some(9);
+    const pixels = Buffer.from(Array.from({ length: w * h }, (_, i) => { const x = i % w, y = (i - x) / w; return [2 * x + noise(), 2 * y + noise(), x + y + noise(), 20 + sums[x] + sums[w + y]]; }).flat());
+    files.push(["sums", pngFile({ w, h, frames: [{ x: 0, y: 0, w, h, pixels, delay: 1, unit: 10, gone: 0, blend: 0 }], plays: 0 }), false]);
+}
 
 /* ---- Conversions ---- */
+
+/** The alpha of a lossy WebP file as it is in its chunk */
+function alphaOf(file) {
+    for (let at = 12; at < file.length; at += 8 + file.readUInt32LE(at + 4) + (file[at + 4] & 1)) {
+        if (file.toString("latin1", at, at + 4) === "ALPH") return file.toString("hex", at + 8, at + 8 + file.readUInt32LE(at + 4));
+    }
+}
 
 // The result, or the code of an error, and the instances that it took. `refused` has the request that fails in each of them.
 async function attempt(input, options, ...refused) {
@@ -117,12 +130,24 @@ for (const [kind, input, moving] of files) {
             else if (lossy ? !pixels.every((_, i) => i % 4 !== 3 || same(i)) || distance(exact.pixels, pixels) > most : !pixels.every((_, i) => same(i)))
                 found.push(`${name}: ${about}: another picture${lossy ? `, ${distance(exact.pixels, pixels).toFixed(2)} from the source instead of ${most.toFixed(2)}` : ""}`);
         }
+        const alphas = new Map();
         await check(usual, "no failure");
         await check(careful, "no memory in the first attempt");
         for (let k = 1; k <= usual.instances[0]._requests(); k++, counts.first++) {
             const result = await attempt(input, options, k), about = `without block ${k} of the first attempt`;
             if (result.code) found.push(`${name}: ${about}: ${result.code} ${result.cause ?? ""}`);
             else await check(result, about);
+            if (!result.code && result.instances.length === 1) {
+                const alpha = alphaOf(Buffer.from(result.data));
+                alphas.set(alpha, [...alphas.get(alpha) ?? [], k]);
+            }
+        }
+        // Without any of the blocks for the second way, the alpha of the first one stays: always the same bytes, without a filter. Other failures
+        // can lead to a lossless file, which has none.
+        if (kind === "sums" && format === "webp" && quality === 80 && !width) {
+            const second = alphaOf(Buffer.from(usual.data)), others = [...alphas].filter(([alpha]) => alpha && alpha !== second), [[first, blocks] = []] = others;
+            if (others.length !== 1 || !first?.startsWith("01") || !second?.startsWith("0d") || second.length >= first.length || blocks.length < 2)
+                found.push(`${name}: the alpha is ${others.map(([alpha, blocks]) => `${alpha?.slice(0, 20)}… without block ${blocks.join(", ")}`).join(" and ")}, and usually ${second?.slice(0, 20)}…`);
         }
         for (let k = 1; k <= careful.instances[1]._requests(); k++, counts.careful++) {
             const result = await attempt(input, options, -1, k), about = `without block ${k} of the careful attempt`, optional = result.instances[1]._refused_optional();

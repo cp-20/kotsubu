@@ -332,6 +332,16 @@ for (const [w, h, dx, dy, step] of kinds.length ? [[256, 256, 1, 1, 2], [640, 48
     count(`a slope of alpha, ${w} × ${h}`, "png", "webp", data.length, false, () => convert(v, data, "png", still));
 }
 
+// Alpha as the sum of a value for the column and one for the row, but `rare` pixels aren't. The encoder tries a second way for it. In the
+// second and the third picture, that takes more tokens than there are pixels in a group, and more than there is room for.
+for (const [w, h, rare] of kinds.length ? [[320, 200, 50], [1024, 1024, 12], [1400, 1000, 3]] : []) {
+    const { some, noise } = chance(3), sums = many(w + h, () => 100 * some(2));
+    const pixels = Buffer.from(noise(4 * w * h).map((x, i) => i % 4 < 3 ? 96 + x % 16 : 1 + sums[(i >> 2) % w] + sums[w + Math.floor((i >> 2) / w)] + (x % rare ? 0 : 50)));
+    const data = await sharp(pixels, { raw: { width: w, height: h, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
+    count(`sums as alpha, ${w} × ${h}`, "png", "webp", data.length, false, () => convert(v, data, "png", still));
+    if (counts.found.has("vp8l.c vp8l_alpha_again copy") !== rare > 3) complain(`sums as alpha, ${w} × ${h}: the second way is${rare > 3 ? "n't" : ""} shorter`);
+}
+
 // The first frame has so many symbols that most of its rows are coded before the second one is there. That one is small, and
 // little is left of the first one, because the encoder doesn't collect more frames otherwise.
 if (kinds.length) {

@@ -54,6 +54,7 @@ typedef struct {
 	 * the picture, a color, and its index. */
 	uint32_t picture;
 	int count;
+	int intact;               /* is the last alpha plane as it was? */
 	uint32_t clear_below;     /* map smaller BGRA words to transparent black, */
 	uint32_t hidden;          /* and these are the bits that any of them had */
 	uint32_t colors[VP8L_COLORS];
@@ -137,6 +138,19 @@ PROMISE(
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413))
+);
+/* If the plane is as it was after that, look for copies behind another filter, and
+ * replace the payload in `out`, which is alone there, if this is shorter. It
+ * stays as it is in any other case, also if there isn't enough memory. */
+void vp8l_alpha_again(Vp8l *v, uint8_t *plane, int w, int h, Buffer *out)
+PROMISE(
+	VP8L_NEEDS(v)
+	needs(object(out, sizeof(Buffer)) && BUFFER(out))
+	needs(object(plane, (size_t) w * h) && VP8L_SIDES(w, h))
+	writes(whole(plane), heap, VP8L_ALL(v); BUFFER_ALL(out))
+	frees(v->tokens, v->scratch, v->above, v->left, out->data)
+	VP8L_GIVES(v)
+	gives(BUFFER_THEN(out) && out->size <= before(out->size))
 );
 /* With a search or without one, which are two cases in the proof of vp8l_colors() */
 #ifndef VP8L_SEARCH
