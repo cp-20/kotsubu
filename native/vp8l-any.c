@@ -3067,6 +3067,9 @@ PROMISE(
 /* How many rows a row of tiles has */
 INLINE int rows_at(const Photo *s, int ty) { return s->h - ty * TILE < TILE ? s->h - ty * TILE : TILE; }
 
+/* Any pixel of the first row */
+anything(any_first);
+
 /* The first row is predicted from the left, the first pixel of the others from
  * above. The result is whether the pixels of the first row are opaque. */
 static int
@@ -3076,15 +3079,18 @@ PROMISE(
 	needs(ty >= 0 && ty < s->down && rows >= 1 && rows <= TILE && object(to, sizeof(uint32_t) * (rows * (size_t) s->w)))
 	writes(whole(to))
 	gives(returned == 0 || returned == 1)
+	gives(!returned || ty || whichever(any_first, s->w, s->pixels[any_first] >> 24 == 255))
 )
 {
 	const uint32_t *const p = s->pixels;
 	const int w = s->w;
-	int opaque = 1;
+	/* No tile has the first row, so all of its pixels count here. */
+	int opaque = ty || p[0] >> 24 == 255;
 	for (int x = 1; !ty && x < w; x++)
 	LOOP(
 		writes(x, opaque, whole(to))
 		keeps(x >= 1 && x <= w && (opaque == 0 || opaque == 1))
+		keeps(!opaque || whichever(any_first, x, p[any_first] >> 24 == 255))
 		lessens(w - x)
 	)
 	{

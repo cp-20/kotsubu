@@ -259,6 +259,20 @@ check_alpha_gradients(int count)
 }
 
 /* Pictures with runs, repeated rows, gradients and noise */
+/* Make all pixels opaque but one. Its place is one that an encoder could forget, or any. Random pictures almost never have only one.
+ * Returns the place. */
+enum { PLACES = 12 };
+static int
+one_pixel(uint32_t *pixels, int w, int h, int i)
+{
+	const int n = w * h, places[PLACES] = { 0, 1, w - 1, w, 2 * w - 1, 15 * w + 15, 16 * w, 16 * w + 16, n - w, n - 1, some(n), some(n) };
+	const int place = places[i] < n ? places[i] : n - 1;
+	for (int k = 0; k < n; k++)
+		pixels[k] |= 0xff000000;
+	pixels[place] = i % 3 ? some(255) << 24 | 0x123456 : 0;
+	return place;
+}
+
 static void
 draw(uint32_t *pixels, int w, int h, int alpha)
 {
@@ -463,6 +477,8 @@ check_gradients(int count)
 			}
 		char name[60];
 		snprintf(name, sizeof(name), "gradient %d, %dx%d", i, w, h);
+		if (i >= EXAMPLES && !some(3))
+			one_pixel(pixels, w, h, some(PLACES));
 		const size_t size = i == 5 || i == 6 ? check_colors(name, pixels, w, h, 1) : check_any(name, pixels, w, h);
 		if (i < EXAMPLES && size > (size_t) examples[i].most)
 			fail("%s: %zu bytes for repeating errors", name, size);
@@ -667,6 +683,30 @@ check_large(int n)
 	}
 }
 
+/* A single pixel that isn't opaque in some opaque pictures, at each of these places */
+static void
+check_single_pixels(void)
+{
+	static const int sizes[][2] = { { 17, 17 }, { 256, 128 }, { 512, 64 }, { 45, 70 } };
+	for (int k = 0; k < 4; k++) {
+		const int w = sizes[k][0], h = sizes[k][1], n = w * h;
+		uint32_t *const pixels = malloc(4 * (size_t) n);
+		/* One color, more colors than a table has, a gradient, and noise */
+		for (int kind = 0; kind < 4; kind++)
+			for (int i = 0; i < PLACES; i++) {
+				for (int j = 0; j < n; j++)
+					pixels[j] = 0xff000000 | (kind == 0 ? 0 : kind == 1 ? j % 512 : kind == 2 ? (j % w * 255 / w) * 0x010101 : some(1 << 24));
+				const int place = one_pixel(pixels, w, h, i);
+				char name[100];
+				snprintf(name, sizeof(name), "pixel %d of %dx%d isn't opaque, kind %d", place, w, h, kind);
+				check_any(name, pixels, w, h);
+				check_colors(name, pixels, w, h, i % 2);
+				check_plain(name, pixels, w, h);
+			}
+		free(pixels);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -690,6 +730,13 @@ main(int argc, char **argv)
 			check_colors(name, pixels, w, h, search);
 		check_any(name, pixels, w, h);
 		check_plain(name, pixels, w, h);
+		if (!some(4)) {
+			snprintf(name, sizeof(name), "picture %d, %dx%d, one pixel isn't opaque%s", i, w, h, search ? ", search" : "");
+			one_pixel(pixels, w, h, some(PLACES));
+			check_colors(name, pixels, w, h, search);
+			check_any(name, pixels, w, h);
+			check_plain(name, pixels, w, h);
+		}
 		free(pixels);
 	}
 	check_long_codes();
@@ -705,6 +752,7 @@ main(int argc, char **argv)
 	check_patterns();
 	check_gradients(n / 20);
 	check_alpha_gradients(n / 100);
+	check_single_pixels();
 	vp8l_free(encoder);
 	free(out.data);
 	if (!direct || !apart)
