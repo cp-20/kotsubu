@@ -60,13 +60,13 @@ def There (r : Runs) (codes : Nat → Nat) (n : Nat) (v : Nat → Bool) (j : Nat
     Holds v (placeOf r codes n j + wordBits r codes j) (moreBits (r.symbol j)) (r.extra j)
 
 /-- **All runs are written, one behind the other.** -/
-theorem runs_written {a : State} {start : Pointer} {n m fuel : Nat} {v : Nat → Bool} (before : Wrote start a.memory a.t n v) (used : a.t.used ≤ 45) (begin : a.i = 0)
-    (number : a.r.n = m) (known : ∀ j < m, Fits (a.r.symbol j) (a.r.extra j)) (short : ∀ s ≤ 18, a.codes s >>> 16 ≤ 7 ∧ a.codes s &&& 65535 < 2 ^ (a.codes s >>> 16))
+theorem runs_written {a : State} {start : Pointer} {n m fuel : Nat} {v : Nat → Bool} (before : Wrote start a.memory a.t n v) (used : a.t.used ≤ 60) (begin : a.i = 0)
+    (number : a.r.n = m) (known : ∀ j < m, Fits (a.r.symbol j) (a.r.extra j)) (short : ∀ j < m, a.codes (a.r.symbol j) >>> 16 ≤ 7 ∧ a.codes (a.r.symbol j) &&& 65535 < 2 ^ (a.codes (a.r.symbol j) >>> 16))
     (enough : m ≤ fuel) :
     ∃ v', Wrote start (loop fuel more6 (step6 fuel) a).memory (loop fuel more6 (step6 fuel) a).t (placeOf a.r a.codes n m) v' ∧
-      (loop fuel more6 (step6 fuel) a).t.used ≤ 45 ∧ (∀ i < n, v' i = v i) ∧ ∀ j < m, There a.r a.codes n v' j := by
+      (loop fuel more6 (step6 fuel) a).t.used ≤ 60 ∧ (∀ i < n, v' i = v i) ∧ ∀ j < m, There a.r a.codes n v' j := by
   have all := loop_keeps (more := more6) (step := step6 fuel)
-    (fun s => s.r = a.r ∧ s.codes = a.codes ∧ s.t.used ≤ 45 ∧ ∃ k : Nat, s.i = k ∧ k ≤ m ∧ ∃ v', Wrote start s.memory s.t (placeOf a.r a.codes n k) v' ∧
+    (fun s => s.r = a.r ∧ s.codes = a.codes ∧ s.t.used ≤ 60 ∧ ∃ k : Nat, s.i = k ∧ k ≤ m ∧ ∃ v', Wrote start s.memory s.t (placeOf a.r a.codes n k) v' ∧
       (∀ i < n, v' i = v i) ∧ ∀ j < k, There a.r a.codes n v' j) (fun s => (s.r.n - s.i).toNat) (by
     rintro s ⟨r, codes, used, k, now, low, w, wrote, old, runs⟩ go
     simp only [more6, decide_eq_true_eq, r] at go
@@ -79,7 +79,7 @@ theorem runs_written {a : State} {start : Pointer} {n m fuel : Nat} {v : Nat →
     have extra : lengthExtra[a.r.symbol k]! = moreBits (a.r.symbol k) := (by decide : ∀ x ≤ 18, lengthExtra[x]! = moreBits x) _ small
     have value : a.r.extra k < 2 ^ moreBits (a.r.symbol k) := fits_bits fits
     have most : moreBits (a.r.symbol k) ≤ 7 := (by decide : ∀ x ≤ 18, moreBits x ≤ 7) _ small
-    obtain ⟨c1, c2⟩ := short _ small
+    obtain ⟨c1, c2⟩ := short k lt
     have clear := wrote.spill (by omega)
     have waits : (spill s.memory s.t).2.used ≤ 7 := by
       show s.t.used &&& 7 ≤ 7; exact Nat.and_le_right
