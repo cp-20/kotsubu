@@ -151,7 +151,7 @@ make_plane(const JpegSettings *s, const Source *source, int component)
 	const int w = s->width, h = s->height, halved = s->quality < 90, per = halved && component ? 2 : 1;
 	Error *const e = &samples[per == 2];
 	static const int WEIGHTS[3][3] = { { 3735, 19235, 9798 }, { 16384, -10855, -5529 }, { -2664, -13720, 16384 } };
-	const int half = per == 2, across = (w + 8 * per - 1) / (8 * per) * 8, rows = (h + per - 1) / per;
+	const int half = per == 2, across = (w + 8 * per - 1) / (8 * per) * 8, rows = (h + per - 1) / per, columns = (w + per - 1) / per;
 	Plane p = { across, (rows + 7) / 8 * 8, NULL };
 	const size_t start = source->is_planes ? find_plane(s, component, &p.w, &p.h) : 0;
 	p.samples = malloc((size_t) p.w * p.h * sizeof(int));
@@ -164,7 +164,8 @@ make_plane(const JpegSettings *s, const Source *source, int component)
 		for (int x = 0; x < p.w; x++) {
 			int sum[3] = { 0 };
 			for (int i = 0; i < per * per; i++) {
-				const int from_x = smaller(per * x + i % per, w - 1), from_y = smaller(per * smaller(y, rows - 1) + i / per, h - 1);
+				/* The last sample goes on, and not the last pixel. */
+				const int from_x = smaller(per * smaller(x, columns - 1) + i % per, w - 1), from_y = smaller(per * smaller(y, rows - 1) + i / per, h - 1);
 				const uint8_t *const at = pixels + ((size_t) from_y * w + from_x) * 4;
 				for (int c = 0; c < 3; c++)
 					sum[c] += lround((at[c] * at[3] + 255. * (255 - at[3])) / 255);
@@ -699,6 +700,32 @@ check(const JpegSettings *s, enum Kind kind, Source source)
 	free(source.data);
 }
 
+/* Pixels of two colors that are equally bright, and gray together. If they share their color, the file is that of a gray
+ * picture, at each side and for each number of pixels behind the last whole square. */
+static void
+check_pairs(int w, int h, int down, int quality)
+{
+	/* Blue comes first. */
+	static const uint8_t COLORS[3][3] = { { 12, 149, 131 }, { 244, 107, 125 }, { 128, 128, 128 } };
+	const JpegSettings s = { .width = w, .height = h, .quality = quality, .progressive = 1 };
+	uint8_t *files[2];
+	size_t sizes[2] = { 0 };
+	for (int gray = 0; gray < 2; gray++) {
+		Source source = { (size_t) w * h * 4, malloc((size_t) w * h * 4), 0 };
+		for (int i = 0; i < w * h; i++) {
+			const int at = down ? i / w : i % w, is_single = at == (down ? h : w) - 1 && at % 2 == 0;
+			for (int c = 0; c < 4; c++)
+				source.data[4 * i + c] = c == 3 ? 255 : COLORS[gray || is_single ? 2 : at % 2][c];
+		}
+		files[gray] = write_copy(&s, &source, 0, &sizes[gray]);
+		free(source.data);
+	}
+	if (!files[0] || !files[1] || sizes[0] != sizes[1] || memcmp(files[0], files[1], sizes[0]))
+		fail("%d x %d, quality %d: two colors that are gray together don't become gray", w, h, quality);
+	free(files[0]);
+	free(files[1]);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -739,6 +766,11 @@ main(int argc, char **argv)
 		if (gray_files == before)
 			fail("%d x %d, quality %d: a picture without colors has some in its file", s.width, s.height, s.quality);
 	}
+	for (int n = 1; n <= 40; n++)
+		for (int quality = 1; quality < 90; quality += 8) {
+			check_pairs(n, 16, 0, quality);
+			check_pairs(16, n, 1, quality);
+		}
 	/* More than 2^16 tokens of a kind */
 	for (int progressive = 0; progressive < 2; progressive++)
 		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));

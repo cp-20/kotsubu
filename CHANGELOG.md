@@ -152,6 +152,9 @@
 
 ### Fixed
 
+- JPEG files with a quality below 90 could have wrong colors at the right edge if the last
+  two columns of pixels have very different ones. This was so for even widths that aren't
+  multiples of 16, and mostly at low qualities.
 - SVG gradients whose stops are extremely close, such as 0 and 1e-37, could have a
   wrong color or no color at all at the first of them. They have a sharp edge now.
 - SVG text with a `textLength` was too long if `dx` or `dy` moved letters inside of it.

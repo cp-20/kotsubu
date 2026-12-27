@@ -30,11 +30,11 @@ def seen (p : Picture) : Grid (Option Wanted) :=
     if c.a = 0 then none else some { color := .solid c.r.toNat c.g.toNat c.b.toNat, share := (c.a.toNat + 7) / 8 }
 
 /-- What a JPEG file has to keep of these pixels. JPEG has no alpha, so the picture is in
-    front of white, with 8 bits again. A square at an edge can have samples outside of the
-    picture. There the last column goes on. -/
+    front of white, with 8 bits again. If `per` × `per` pixels share a value, the last group can
+    have some outside of the picture. There the last column and row go on. -/
 def printedOn (p : Picture) (per : Nat) : Grid (Option Wanted) :=
   let white : Grid Light := p.map fun c => (c.light.over (.solid 255 255 255)).color.light
-  .make ((p.w + 8 * per - 1) / (8 * per) * (8 * per)) ((p.h + per - 1) / per * per) fun x y => some { color := white.nearest x y }
+  .make ((p.w + per - 1) / per * per) ((p.h + per - 1) / per * per) fun x y => some { color := white.nearest x y }
 
 /-- The pixels for which each value of a plane stands: `per` × `per` of them, without those that
     don't matter -/
@@ -164,8 +164,8 @@ def Photo.colored (p : Photo) (job : Job) : Photo :=
   | _, _ => p
 
 /-- JPEG: are planes and levels right for this picture? If its colors have half the size, each
-    value stands for 2 × 2 pixels. In whole squares, the last row of a plane goes on. The fourth
-    plane says how far white and black samples are behind these. -/
+    value stands for 2 × 2 pixels. In whole squares, the last row and column of a plane go on: the
+    values, and not the pixels. The fourth plane says how far white and black samples are behind these. -/
 def Photo.holds (p : Photo) (want : Reduced) (targets : List (Grid UInt8)) : Claims :=
   let per := p.across
   let (targets, behind) := (targets.take 3, targets.drop 3)
@@ -173,7 +173,7 @@ def Photo.holds (p : Photo) (want : Reduced) (targets : List (Grid UInt8)) : Cla
    | .pixels want =>
      let plane (per : Nat) : Grid (List Wanted) :=
        let all := groups (printedOn want per) per
-       .make all.w ((all.h + 7) / 8 * 8) all.nearest
+       .make ((all.w + 7) / 8 * 8) ((all.h + 7) / 8 * 8) all.nearest
      ("its planes stand for the pixels", match targets with
        | [y, cb, cr] => stands y (plane 1) (·.ycc.y) &&
          stands cb (plane per) (·.ycc.cb) && stands cr (plane per) (·.ycc.cr)

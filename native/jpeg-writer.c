@@ -3112,8 +3112,17 @@ first_block(const Writer *w, int component)
 	return component ? (w->per == 2 ? component + 3 : component) * w->mcus : 0;
 }
 
+/* The first n of 8 samples stay, and the last one of these goes on. */
+INLINE void
+go_on(uint8_t *samples, int n)
+{
+	const uint64_t stay = ~(uint64_t) 0 >> (64 - 8 * n), last = samples[n - 1] * 0x0101010101010101u;
+	store64(samples, (load64(samples) & stay) | (last & ~stay));
+}
+
 /* One or two rows of pixels to samples. The last 16 columns may be incomplete.
- * Then the last one goes on. */
+ * Then the last sample goes on. For a color, that is the one of the last two columns
+ * together: the last column alone can have quite another one. */
 /* Proof: unwind make_samples.0:17 make_samples.1:3 */
 static int
 make_samples(int width, int per, const uint8_t *p, size_t stride, uint8_t *y, size_t y_stride, uint8_t *cb, uint8_t *cr)
@@ -3134,9 +3143,12 @@ PROMISE(
 	for (int i = 0; i < per; i++)
 		for (int x = 0; x < 16; x++)
 			memcpy(edge[i] + 4 * x, p + (i ? stride : 0) + 4 * (16 * whole + (x < rest ? x : rest - 1)), 4);
-	const int less = halved ? 8 * whole : 16 * whole;
-	return (halved ? halved_rows(edge[0], sizeof(edge[0]), 1, y + 16 * whole, y_stride, cb + less, cr + less)
-		: whole_row(edge[0], 1, y + 16 * whole, cb + less, cr + less)) & opaque;
+	if (!halved)
+		return whole_row(edge[0], 1, y + 16 * whole, cb + 16 * whole, cr + 16 * whole) & opaque;
+	opaque &= halved_rows(edge[0], sizeof(edge[0]), 1, y + 16 * whole, y_stride, cb + 8 * whole, cr + 8 * whole);
+	go_on(cb + 8 * whole, (rest + 1) / 2);
+	go_on(cr + 8 * whole, (rest + 1) / 2);
+	return opaque;
 }
 
 /* Repeat the last one of these rows up to row `all`. */
