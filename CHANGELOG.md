@@ -19,6 +19,11 @@
   width of 360 pixels, and 7 to 10 % at 1000. At the default quality of 90, files
   have about the same size as before and look better. Text and lines on white have
   less noise around them.
+- JPEG files have new quantization tables, and get another 5 to 7 % smaller at the same
+  quality by SSIMULACRA2, from quality 75 on and at all sizes. At the same number,
+  photos with a width of 360 pixels are 4 to 7 % smaller and look the same. With 1000
+  pixels they are about 10 % smaller, and their score is up to 1.5 points lower. Drawings
+  and screenshots with a quality of 60 to 80 are up to 3 % larger and look better.
 - Progressive JPEG files are read faster. Photos of 1 to 6 megapixels take about 9 % less
   time to become WebP files with a width of 360 pixels.
 - Small JPEG files need fewer tables, with the same pixels. At quality 80, those of

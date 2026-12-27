@@ -365,14 +365,14 @@ allowance(int quality)
 }
 
 /* So much more than half a step of the standard may be left out, in hundredths. Then no square loses
- * more than 1.75 allowances beyond such halves. These lines are just below the most that the worst
- * square allows for each quality. The narrowest places are 95, 79, 4 and 3. */
+ * more than 1.75 allowances beyond such halves. These are just below the most that the worst
+ * square allows for each quality. The narrowest places are 96, 6 and 3. */
 static int
 left_out(int color, int quality)
 {
 	if (color)
-		return quality < WHOLE_COLORS ? 1600 : quality < 95 ? 75 + 27 * (95 - quality) : 75;
-	return quality < 70 ? smaller(530 + 25 * (70 - quality), 1370) : 530;
+		return quality < WHOLE_COLORS ? 1600 : quality < 95 ? 65 + 28 * (95 - quality) : 65;
+	return 860;
 }
 
 /* Division by the steps: level = (strength * factor >> 15) * shift >> 15, both rounded.
@@ -2817,43 +2817,37 @@ PROMISE(
 	return ESCAPE_END(!w->count || ESCAPE_LAST(w->out, &last, 1));
 }
 
-/* The steps of quality 50, in rows: for brightness and for colors, first the rough ones and
- * then those from WHOLE_COLORS on. See find_steps(). The format leaves them to the writer. */
-static const uint8_t TABLES[2][2][SQUARE] = { {
+/* Our steps for libjpeg's 100 percent (quality 50), in rows: for brightness and for colors of half the
+ * size, both times 4, and for colors of the full size, times 2. Those are at most 214, so that all
+ * steps of quality 100 are 1. The format leaves them to the writer.
+ * Compared to the standard, the mean and the short waves of brightness are finer, and the long waves
+ * are coarser. The logarithm of a step is a polynomial of how short the wave is and of how much both
+ * directions differ. */
+static const uint8_t STEPS[3][SQUARE] = {
 	{
-		14, 13, 13, 16, 22, 34, 49, 70, 13, 14, 16, 22, 29, 40, 49, 62,
-		14, 16, 20, 26, 38, 55, 76, 98, 15, 22, 26, 33, 47, 69, 89, 111,
-		21, 27, 37, 48, 62, 88, 111, 136, 30, 35, 54, 64, 82, 107, 138, 169,
-		49, 50, 79, 91, 111, 140, 174, 182, 73, 71, 111, 125, 149, 172, 183, 181,
-	}, {
-		12, 12, 14, 21, 36, 44, 54, 66, 12, 14, 16, 30, 42, 45, 52, 62,
-		14, 16, 26, 40, 47, 56, 68, 83, 21, 30, 40, 45, 52, 62, 74, 89,
-		36, 42, 47, 52, 60, 69, 82, 98, 44, 45, 56, 62, 69, 80, 93, 111,
-		54, 52, 68, 74, 82, 93, 108, 114, 66, 62, 83, 89, 98, 111, 114, 114,
+		49, 59, 76, 98, 121, 141, 153, 151, 59, 72, 89, 109, 130, 147, 156, 151,
+		76, 89, 106, 125, 144, 159, 166, 159, 98, 109, 125, 143, 161, 175, 180, 173,
+		121, 130, 144, 161, 178, 191, 197, 189, 141, 147, 159, 175, 191, 205, 212, 206,
+		153, 156, 166, 180, 197, 212, 221, 219, 151, 151, 159, 173, 189, 206, 219, 222,
 	},
-}, {
 	{
-		16, 14, 13, 15, 21, 30, 40, 55, 14, 14, 16, 21, 25, 33, 38, 45,
-		14, 15, 19, 23, 31, 42, 55, 65, 15, 21, 23, 28, 36, 49, 60, 68,
-		20, 24, 31, 37, 44, 59, 68, 76, 26, 29, 42, 46, 55, 66, 77, 85,
-		40, 39, 57, 61, 68, 78, 88, 82, 57, 52, 74, 76, 83, 88, 83, 72,
-	}, {
-		22, 22, 25, 37, 64, 78, 96, 118, 22, 25, 30, 55, 75, 81, 94, 111,
-		25, 30, 47, 71, 84, 101, 123, 149, 37, 55, 71, 81, 94, 110, 132, 160,
-		64, 75, 84, 94, 106, 125, 146, 176, 78, 81, 101, 110, 125, 142, 167, 198,
-		96, 94, 123, 132, 146, 167, 193, 205, 118, 111, 149, 160, 176, 198, 205, 205,
+		45, 54, 72, 91, 111, 135, 163, 199, 54, 71, 89, 108, 127, 148, 172, 204,
+		72, 89, 107, 123, 139, 156, 177, 205, 91, 108, 123, 136, 149, 163, 180, 203,
+		111, 127, 139, 149, 158, 168, 182, 202, 135, 148, 156, 163, 168, 175, 186, 204,
+		163, 172, 177, 180, 182, 186, 195, 212, 199, 204, 205, 203, 202, 204, 212, 230,
 	},
-} };
+	{
+		36, 70, 97, 122, 141, 158, 173, 194, 70, 95, 117, 133, 145, 156, 169, 192,
+		97, 117, 131, 139, 146, 155, 171, 203, 122, 133, 139, 143, 148, 159, 184, 214,
+		141, 145, 146, 148, 156, 175, 214, 214, 158, 156, 155, 159, 175, 211, 214, 214,
+		173, 169, 171, 184, 214, 214, 214, 214, 194, 192, 203, 214, 214, 214, 214, 214,
+	},
+};
 
-/* Between these two qualities, the table for brightness goes over to the finer one. */
-enum { ROUGH = 70, BETWEEN = WHOLE_COLORS - ROUGH };
-_Static_assert(BETWEEN == 20, "find_steps() divides by 100 * 100 * 20, and by 240 for 5 % at the most");
-
-/* libjpeg's meaning of a quality, which most programs share. Baseline files have 8 bits
- * for a step. The higher the quality, the better people see the short waves of brightness,
- * so their steps get finer. All steps of brightness are up to 5 % coarser on the way,
- * because files would be larger otherwise. The mean of a block is the first wave. With steps
- * of more than 152, below quality 5, blocks would get much brighter or darker.
+/* libjpeg's meaning of a quality, which most programs share. There are up to 3 percent more,
+ * because the steps of high qualities would be needlessly fine otherwise. With whole colors, those of
+ * brightness are a bit finer. Baseline files have 8 bits for a step. The mean of a block is the first
+ * wave. With steps of more than 152, below quality 5, blocks would get much brighter or darker.
  *
  * No step is far above that of the standard: by 5 allowances at most, and by 1.5 for colors with
  * the full size. With larger steps, less could be left out, see left_out(). From 6.4 or 2 on, a
@@ -2866,15 +2860,14 @@ PROMISE(
 	writes(bytes(steps, SQUARE))
 )
 {
-	const uint8_t *const rough = TABLES[0][!!color], *const fine = TABLES[1][!!color];
-	const int percent = quality < 50 ? 5000 / quality : 200 - 2 * quality;
-	const int part = quality >= WHOLE_COLORS ? BETWEEN : color || quality <= ROUGH ? 0 : quality - ROUGH, rest = BETWEEN - part;
-	const int size = 100 + (part * part * rest + 120) / 240;
+	const int whole = quality >= WHOLE_COLORS, percent = quality < 50 ? 5000 / quality : 200 - 2 * quality;
+	const uint8_t *const table = STEPS[color ? 1 + whole : 0];
+	const int size = !whole ? 10 * percent + 30 : color ? 20 * percent + 28 : 9 * percent + 16;
 	for (int i = 0; i < SQUARE; i++)
 	COUNTS(i, SQUARE, bytes(steps, SQUARE))
 	{
-		const int step = ((rough[i] * rest + fine[i] * part) * size * percent + 100000) / 200000;
-		const int most = (standard_step(!!color, i, quality) + (color && quality >= WHOLE_COLORS ? 3 : 10) * allowance(quality)) / 20;
+		const int step = (table[i] * size + 2000) / 4000;
+		const int most = (standard_step(!!color, i, quality) + (color && whole ? 3 : 10) * allowance(quality)) / 20;
 		steps[i] = step < 1 ? 1 : smaller(smaller(step, most), i ? 255 : 152);
 	}
 }

@@ -165,36 +165,29 @@ def webpPrecision : Precision :=
 
 /- ---- JPEG ---- -/
 
-/-! The steps of quality 50, in rows. The format leaves them to the encoder. Of all that we compared, these give the smallest
-    files that look equally good. A color stands for 2 × 2 pixels below quality 90, and needs other steps there. -/
+/-! The steps for libjpeg's 100 percent, in rows. The format leaves them to the encoder. Of all that we compared, these give the
+    smallest files that look equally good. A color stands for 2 × 2 pixels below quality 90, and needs other steps there. -/
 
-/-- Brightness up to quality 70 -/
+/-- Brightness, times 4 -/
 def brightnessTable : Array Nat := #[
-  14, 13, 13, 16, 22, 34, 49, 70, 13, 14, 16, 22, 29, 40, 49, 62,
-  14, 16, 20, 26, 38, 55, 76, 98, 15, 22, 26, 33, 47, 69, 89, 111,
-  21, 27, 37, 48, 62, 88, 111, 136, 30, 35, 54, 64, 82, 107, 138, 169,
-  49, 50, 79, 91, 111, 140, 174, 182, 73, 71, 111, 125, 149, 172, 183, 181]
+  49, 59, 76, 98, 121, 141, 153, 151, 59, 72, 89, 109, 130, 147, 156, 151,
+  76, 89, 106, 125, 144, 159, 166, 159, 98, 109, 125, 143, 161, 175, 180, 173,
+  121, 130, 144, 161, 178, 191, 197, 189, 141, 147, 159, 175, 191, 205, 212, 206,
+  153, 156, 166, 180, 197, 212, 221, 219, 151, 151, 159, 173, 189, 206, 219, 222]
 
-/-- Halved colors, below quality 90 -/
+/-- Halved colors, below quality 90, times 4 -/
 def colorTable : Array Nat := #[
-  12, 12, 14, 21, 36, 44, 54, 66, 12, 14, 16, 30, 42, 45, 52, 62,
-  14, 16, 26, 40, 47, 56, 68, 83, 21, 30, 40, 45, 52, 62, 74, 89,
-  36, 42, 47, 52, 60, 69, 82, 98, 44, 45, 56, 62, 69, 80, 93, 111,
-  54, 52, 68, 74, 82, 93, 108, 114, 66, 62, 83, 89, 98, 111, 114, 114]
+  45, 54, 72, 91, 111, 135, 163, 199, 54, 71, 89, 108, 127, 148, 172, 204,
+  72, 89, 107, 123, 139, 156, 177, 205, 91, 108, 123, 136, 149, 163, 180, 203,
+  111, 127, 139, 149, 158, 168, 182, 202, 135, 148, 156, 163, 168, 175, 186, 204,
+  163, 172, 177, 180, 182, 186, 195, 212, 199, 204, 205, 203, 202, 204, 212, 230]
 
-/-- Brightness from quality 90 on -/
-def fineBrightnessTable : Array Nat := #[
-  16, 14, 13, 15, 21, 30, 40, 55, 14, 14, 16, 21, 25, 33, 38, 45,
-  14, 15, 19, 23, 31, 42, 55, 65, 15, 21, 23, 28, 36, 49, 60, 68,
-  20, 24, 31, 37, 44, 59, 68, 76, 26, 29, 42, 46, 55, 66, 77, 85,
-  40, 39, 57, 61, 68, 78, 88, 82, 57, 52, 74, 76, 83, 88, 83, 72]
-
-/-- Colors of the full size, from quality 90 on -/
+/-- Colors of the full size, from quality 90 on, times 2. All steps of quality 100 are 1. -/
 def wholeColorTable : Array Nat := #[
-  22, 22, 25, 37, 64, 78, 96, 118, 22, 25, 30, 55, 75, 81, 94, 111,
-  25, 30, 47, 71, 84, 101, 123, 149, 37, 55, 71, 81, 94, 110, 132, 160,
-  64, 75, 84, 94, 106, 125, 146, 176, 78, 81, 101, 110, 125, 142, 167, 198,
-  96, 94, 123, 132, 146, 167, 193, 205, 118, 111, 149, 160, 176, 198, 205, 205]
+  36, 70, 97, 122, 141, 158, 173, 194, 70, 95, 117, 133, 145, 156, 169, 192,
+  97, 117, 131, 139, 146, 155, 171, 203, 122, 133, 139, 143, 148, 159, 184, 214,
+  141, 145, 146, 148, 156, 175, 214, 214, 158, 156, 155, 159, 175, 211, 214, 214,
+  173, 169, 171, 184, 214, 214, 214, 214, 194, 192, 203, 214, 214, 214, 214, 214]
 
 /-- The steps of quality 50 in the standard (T.81, tables K.1 and K.2) -/
 def standardTable (color : Bool) : Array Nat := if color then #[
@@ -217,21 +210,19 @@ def standardSteps (quality : Nat) (color : Bool) : Array Rat :=
 def allowance (quality : Nat) : Rat := max (3 / 2) (1 + (100 - quality) / 10)
 
 /-- The steps for a quality: these tables times 50 / quality, or 2 - quality / 50 from 50 on. This is
-    libjpeg's rule. The higher the quality, the better people see the short waves of brightness. So from
-    70 to 90 its table goes over to the finer one, in equal parts. Files would get larger by that, so
-    the steps are also up to 5 % coarser on the way there. The first step is that of the mean, and at
-    most 152: with half of it, a square gets 9.5 levels brighter or darker, and quality 4 allows 10.6.
+    libjpeg's rule. There are up to 3 percent more, because the steps of high qualities would be needlessly
+    fine otherwise. From 90 on, those of brightness are a bit finer. The first step is that of the mean,
+    and at most 152: with half of it, a square gets 9.5 levels brighter or darker, and quality 4 allows 10.6.
     None is far above that of the standard: by 5 allowances at most, and by 1.5 for colors of the full
     size. So a square doesn't lose too much, even if each wave is off by half a step. -/
 def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
   let percent := if quality < 50 then 5000 / quality else 200 - 2 * quality
-  let (rough, fine) := if color then (colorTable, wholeColorTable) else (brightnessTable, fineBrightnessTable)
-  let part := if quality ≥ 90 then 20 else if color then 0 else quality - 70
-  let size := 100 + (part ^ 2 * (20 - part) + 120) / 240
+  let (table, size) := if quality < 90 then (if color then colorTable else brightnessTable, 10 * percent + 30)
+    else if color then (wholeColorTable, 20 * percent + 28) else (brightnessTable, 9 * percent + 16)
   let above := (if color && quality ≥ 90 then 3 / 2 else 5) * allowance quality
-  ((rough.zip fine).zip (standardSteps quality color)).mapIdx fun wave ((rough, fine), standard) =>
+  (table.zip (standardSteps quality color)).mapIdx fun wave (step, standard) =>
     let most := min (standard + above).floor.toNat (if wave = 0 then 152 else 255)
-    max 1 (min most (((rough * (20 - part) + fine * part) * size * percent + 100000) / 200000))
+    max 1 (min most ((step * size + 2000) / 4000))
 
 /-- The nearest level is at most half of a step away. A lonely small level needs many bits and is
     hardly seen, so it may be left out: then the strength is up to 3 / 4 of a step from 0. That is
