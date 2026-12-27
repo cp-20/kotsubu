@@ -1022,7 +1022,7 @@ SEARCH
 	}
 }
 
-/* Proof: z3 */
+/* Proof: z3; parts 2 */
 int
 deflate_push(Deflater *d, size_t n, enum Rows kind)
 {

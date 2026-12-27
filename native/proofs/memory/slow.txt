@@ -5,7 +5,6 @@
 903 copy_above (alpha-mask.c)
 837 says_next (proofs/memory/jpeg-squares.h)
 666 read_picture_rows (vp8l-picture.c)
-601 deflate_push (deflate.c)
 547 read_with (zlib-reader.c) part 1 of 3
 523 bits_fetch (jpeg-scan.c)
 496 write_drawing_tokens (vp8l-any.c)
@@ -28,6 +27,7 @@
 321 add_planes (webp.c) part 1 of 2
 317 read_across (tiff-reader.c)
 313 read_fast (vp8l-picture.c) OPAQUE=0
+297 deflate_push (deflate.c) part 1 of 2
 292 complete (vp8l-codes.c)
 292 vp8l_open (vp8l-reader.c)
 291 read_webp_rows (codecs.c) FOR_FILTER=1
@@ -68,6 +68,7 @@
 217 png_reader_push (png-reader.c) PNG_FIRST=1
 217 put_smoothed (vp8/smooth.h) part 3 of 3
 217 read_chances (vp8/decoder.c)
+215 deflate_push (deflate.c) part 2 of 2
 214 go_on (zlib-reader.c) STATE_KIND=0
 214 read_quickly (vp8/levels.c)
 214 webp_rows (webp-reader.c) FOR_KIND=3
