@@ -1,4 +1,3 @@
-alpha-reader.c: alpha_open reserve_levels
 apng.c: apng_open still_file
 codecs.c: new_frame prepare_planes read_bmp read_part
 complete/avif.c: av_open av_writer open_reader
@@ -25,12 +24,10 @@ svg/picture.c: load_picture open_pictures
 svg/sheet.c: open_sheet
 svg/svg.c: open_drawing
 svg/text.c: open_words
-vp8/decoder.c: get_memory
 vp8/encoder.c: vp8_new
 vp8l-any.c: choose_groups find_drawing_tokens photo_begin try_part write_drawing write_drawing_tokens write_photo_as write_with_care
 vp8l-picture.c: open_cache open_main_picture read_groups read_small_picture reserve_tables start_loop
 vp8l-reader.c: keep_factors keep_table vp8l_open
 vp8l.c: buffer_reserve make_tables scratch vp8l_new
 webp-animation.c: webp_open
-webp-reader.c: start_lossy
 webp.c: begin keep_unchanged lossy_add movie_new movie_remember planes_to_frame png_marks remember_screen

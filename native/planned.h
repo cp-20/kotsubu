@@ -3,6 +3,7 @@
  *	p = malloc(planned(4 * w, PLAN_LAST(w)));
  *	z = calloc(1, planned_constant(sizeof(*z), PLAN_ZLIB));
  *	table = calloc(planned_each(product(PADDED(n), pairs), sizeof(Pair), PLAN_AREA_PAIRS(n, from / n)));
+ *	levels = aligned_alloc(16, planned_aligned(n, PLAN_LEVELS(n)));
  *	cache = try_malloc(n);
  *
  * The compiler sees nothing but the sizes. proofs/memory/ proves that they aren't larger than their entries, which are in
@@ -13,11 +14,16 @@
 #include "contracts.h"
 #include "plan.h"
 
+/* A multiple of 16 as the address of a block can need so many bytes more, see Enough in proofs/Claims.lean. That isn't proven for higher
+ * powers of two. */
+enum { PLAN_ALIGNED = 8 };
+
 #ifdef CBMC
 #define PLAN_HAS_ROOM(...) __CPROVER_assert(__VA_ARGS__, "the plan has room for this request")
 #define planned(size, entry) ({ const size_t size_ = (size); PLAN_HAS_ROOM(size_ <= (entry)); size_; })
 #define planned_each(count, size, entry) ({ const size_t count_ = (count); PLAN_HAS_ROOM((uint64_t) count_ * (size) <= (entry)); count_; }), (size)
 #define planned_constant(size, entry) (size)
+#define planned_aligned(size, entry) ({ const size_t size_ = (size); PLAN_HAS_ROOM((uint64_t) size_ + PLAN_ALIGNED <= (entry)); size_; })
 #else
 #ifdef RECORD_REQUESTS
 /* The next block has the name of this entry. */
@@ -31,6 +37,7 @@ void name_request(const char *entry);
 #define planned_constant(size, entry) ({ \
 	_Static_assert(sizeof(void *) != 4 || (size) <= (entry), "The plan has no room for this request."); \
 	NAMED_REQUEST(#entry, (size)); })
+#define planned_aligned(size, entry) NAMED_REQUEST("aligned " #entry, (size))
 /* For what the code can do without: a failure is no reason for 413, and the proofs have to show that it isn't one.
  * test/refuse.c has functions of its own for them. */
 #ifdef try_malloc

@@ -3,6 +3,7 @@ import { calls, request } from "./reasons.mjs";
 
 export default [
     ["a row of tiles asks for a gigabyte more", "tiff-reader.c", "start_memory", "malloc(planned(4 * (TIFF_WIDTH(t) + 16),", "malloc(planned(4 * (TIFF_WIDTH(t) + 16) + (1 << 30),", request],
+    ["the changes of a row leave no room for their alignment", "vp8/decoder.c", "get_memory", "planned_aligned(d->across * sizeof(*d->changes),", "planned_aligned(d->across * sizeof(*d->changes) + 8,", request],
     ["the packed rows have one pixel more than the plan has room for", "strips.c", "allocate_source", "planned(STRIPS_PACKED(w),", "planned(STRIPS_PACKED(w) + 12,", request],
     ["eight long rows of a TIFF file are decompressed at a time", "tiff-reader.c", "start_memory", "fitting < 1 ? 1 : fitting < most ? fitting : most,", "fitting < 1 ? 1 : most,", calls("start_plane_rows")],
 ];

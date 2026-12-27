@@ -12,7 +12,9 @@ for (const file of ["", "svg/", "vp8/", "complete/"].flatMap(folder => globSync(
     for (const { index, 0: { length } } of text.matchAll(/\b(?:try_)?(?:malloc|calloc|realloc|aligned_alloc)\(/g)) {
         let end = index + length, depth = 1;
         for (; depth; end++) depth += (text[end] === "(") - (text[end] === ")");
-        if (/\bplanned(?:_each|_constant)?\(/.test(text.slice(index, end))) planned++;
+        // The proofs know what an alignment of 16 costs, but not a higher one.
+        const request = text.slice(index, end), aligned = request.startsWith("aligned_alloc(");
+        if (aligned ? /^\w+\(16, planned_aligned\(/.test(request) : /\bplanned(?:_each|_constant)?\(/.test(request)) planned++;
         else without.add([...text.slice(0, index).matchAll(/^(?!PROMISE)(\w+)\(/gm)].at(-1)[1]);
     }
     if (without.size) rows.push(`${file}: ${[...without].sort().join(" ")}`);

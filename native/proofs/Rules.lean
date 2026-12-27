@@ -398,12 +398,26 @@ def lossless (w h : α) : List (Blocks α) :=
    ⟨1, 4 * lastPixels w h + 64⟩,                            -- open_main_picture()
    ⟨1, 2 * w + 8⟩, ⟨1, 68 * w + 1300⟩]                      -- segments: start_loop(), and rows
 
-/-- A lossy one. Its transparency can be coded like a lossless picture. -/
+namespace Plan
+/-- alpha_open(), with this many rows of levels -/
+@[plan_entries] def alpha : α := named "ALPHA" 100
+@[plan_entries] def alphaLevels (rows w : α) : α := named "ALPHA_LEVELS" (rows * w)
+/-- start_lossy() -/
+@[plan_entries] def lossyRows (w : α) : α := named "LOSSY_ROWS" (100 * w)
+/-- get_memory() in vp8/decoder.c, for so many macroblocks in a row: what is above, and the changes of a row -/
+@[plan_entries] def lossyAbove (across : α) : α := named "LOSSY_ABOVE" (64 * across + 64)
+@[plan_entries] def lossyChanges (across : α) : α := named "LOSSY_CHANGES" (816 * across + 8)
+/-- Rows of macroblocks in all planes, and one more row -/
+@[plan_entries] def lossyPlanes (rows stride : α) : α := named "LOSSY_PLANES" (24 * (rows * stride) + stride)
+/-- For the levels -/
+@[plan_entries] def lossyTables : α := named "LOSSY_TABLES" 362504
+end Plan
+
+/-- A lossy one. Its transparency can be coded like a lossless picture. The decoder keeps 6 rows of
+    macroblocks. Only the first attempt can need more, which reads planes: webp_read_planes(). -/
 def lossy (w : α) : List (Blocks α) :=
-  [⟨1, 100⟩, ⟨1, 41 * w⟩, ⟨1, 100 * w⟩,                     -- alpha_open(), and rows: read_lossy()
-   ⟨1, 4 * w + 130⟩, ⟨1, 52 * w + 832⟩,                     -- what is above, and changes of a row: vp8_open()
-   ⟨1, 362496⟩,                                             -- tables for the levels
-   ⟨1, 145 * (w + 142)⟩]                                    -- 96 rows of each plane, and one more
+  [⟨1, Plan.alpha⟩, ⟨1, Plan.alphaLevels 41 w⟩, ⟨1, Plan.lossyRows w⟩, ⟨1, Plan.lossyAbove ((w + 15) / 16)⟩,
+   ⟨1, Plan.lossyChanges ((w + 15) / 16)⟩, ⟨1, Plan.lossyTables⟩, ⟨1, Plan.lossyPlanes 6 (w + 142)⟩]
 
 /-- read_webp(). This is also for an animated file with a single frame. -/
 def readWebp (n w h outW outH : α) : Stage α :=

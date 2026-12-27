@@ -95,6 +95,7 @@
 #include "webp-reader.h"
 #include <stdlib.h>
 #include <string.h>
+#include "planned.h"
 #include "planes.h"
 #include "vp8/encoder.h"
 
@@ -179,7 +180,7 @@ start_lossy(WebpReader *r, const WebpPicture *p, uint32_t *again)
 	r->alpha = ALPHA_PICTURE(p) ? alpha_open(r->file + p->alpha.at, p->alpha.size, r->w, r->h, WEBP_MOST_ROWS, again, &status) : NULL;
 	if (status)
 		return status;
-	r->rows = malloc((size_t) WEBP_MOST_ROWS * r->stride);
+	r->rows = malloc(planned((size_t) WEBP_MOST_ROWS * r->stride, PLAN_LOSSY_ROWS(r->w)));
 	status = r->rows ? vp8_open(&r->lossy, r->file + p->data.at, p->data.size, r->w, r->h, VP8_PIXELS_KEEP) : 413;
 	if (status) {
 		if (HAS_ALPHA(r))

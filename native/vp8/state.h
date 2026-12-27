@@ -40,7 +40,7 @@ enum { FIRST_BRIGHTNESS = 1, FIRST_COLOR = 17, BLOCKS = 25 };
  * the file, and then changes of the samples. All are zero again when the
  * macroblock was drawn. */
 typedef struct {
-	_Alignas(32) int16_t second[1][16];
+	_Alignas(16) int16_t second[1][16];
 	int16_t y[16][16], color[8][16];
 	int parts;                   /* which parts get some: brightness has bit 0, and colors have bit 1 */
 } Changes;

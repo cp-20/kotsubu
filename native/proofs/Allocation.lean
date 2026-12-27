@@ -784,28 +784,30 @@ theorem start_le (known : Known align) (address : Nat) : start align address ≤
   rcases known with rfl | rfl <;> simp only [start, roundUp] <;> omega
 
 /-- If a block has no place, all free regions are too small for it. -/
-theorem none_fits (fine : Fine h) (room4 : room % 4 = 0) (missed : ∀ g ∈ tried h 8 room, g.fits = false)
-    (last : (searched h 8 room).searchLast 8 room = none) :
-    ∀ place size turn, (place, ⟨size, .free turn⟩) ∈ placed h.first (searched h 8 room).regions → size ≤ room + 8 := by
+theorem none_fits (fine : Fine h) (known : Known align) (room4 : room % 4 = 0) (missed : ∀ g ∈ tried h align room, g.fits = false)
+    (last : (searched h align room).searchLast align room = none) :
+    ∀ place size turn, (place, ⟨size, .free turn⟩) ∈ placed h.first (searched h align room).regions → size ≤ room + align := by
   intro place size turn inside
-  have sound := (searched_same fine 8 room).1.fine
+  have sound := (searched_same fine align room).1.fine
   have ⟨place4, _, size4, size16, _⟩ := sound_placed sound.sound sound.four inside
   simp only at size4 size16
   refine Nat.le_of_not_lt fun large => ?_
-  have fit : ∀ p s, p % 4 = 0 → room + 12 ≤ s → fits 8 room p s = true := fun p s p4 h => by
-    have := (start_facts (.inl rfl) p4).2.1
+  have align4 : align % 4 = 0 := by rcases known with rfl | rfl <;> rfl
+  have few : 8 ≤ align := by rcases known with rfl | rfl <;> decide
+  have fit : ∀ p s, p % 4 = 0 → room + align + 4 ≤ s → fits align room p s = true := fun p s p4 h => by
+    have := (start_facts known p4).2.1
     simp only [fits, decide_eq_true_eq]
     omega
-  have g_in := (mem_gaps (align := 8) (room := room)).mpr ⟨place, size, turn, inside, rfl⟩
-  have g_in : _ ∈ (searched h 8 room).lists 8 room := mem_lists.mpr g_in
-  have sorted := lists_sorted (searched h 8 room) 8 room
+  have g_in := (mem_gaps (align := align) (room := room)).mpr ⟨place, size, turn, inside, rfl⟩
+  have g_in : _ ∈ (searched h align room).lists align room := mem_lists.mpr g_in
+  have sorted := lists_sorted (searched h align room) align room
   -- The last list
   simp only [Heap.searchLast, Option.map_eq_none_iff, List.find?_eq_none, Bool.not_eq_true] at last
   simp only [lastList] at last
   split at last
   · rename_i l found
     obtain ⟨before, same⟩ := List.getLast?_eq_some_iff.mp found
-    have l_in : l ∈ (searched h 8 room).lists 8 room := by rw [same]; exact List.mem_append_right _ (List.mem_cons_self ..)
+    have l_in : l ∈ (searched h align room).lists align room := by rw [same]; exact List.mem_append_right _ (List.mem_cons_self ..)
     have list_ne : listOf (size - 8) ≠ l.list := fun e => by
       have := last _ (List.mem_filter.mpr ⟨g_in, by simp only [e, decide_true]⟩)
       simp only [fit place size place4 (by omega)] at this
@@ -826,13 +828,13 @@ theorem none_fits (fine : Fine h) (room4 : room % 4 = 0) (missed : ∀ g ∈ tri
     rw [searched_keys] at k
     obtain ⟨l', m, e⟩ := List.mem_map.mp k
     simp only [key, Prod.mk.injEq] at e
-    have ⟨y, y_in, y_list⟩ := heads_cover ((h.lists 8 room).filter (listOf room ≤ ·.list)) l'
+    have ⟨y, y_in, y_list⟩ := heads_cover ((h.lists align room).filter (listOf room ≤ ·.list)) l'
       (List.mem_filter.mpr ⟨mem_lists.mpr m, by simp only [decide_eq_true_eq]; omega⟩)
     have y_miss := missed y y_in
     obtain ⟨p, s, t, at_, rfl⟩ := mem_gaps.mp (mem_lists.mp (List.mem_filter.mp (heads_subset _ _ y_in)).1)
     have ⟨p4, _, s4, _, _⟩ := sound_placed fine.sound fine.four at_
     simp only at y_miss y_list s4
-    have : room < s - 8 := Nat.lt_of_not_le fun le => by have := list_mono le; omega
+    have : size - 8 < s - 8 := Nat.lt_of_not_le fun le => by have := list_mono le; omega
     rw [fit p s p4 (by omega)] at y_miss
     cases y_miss
   · rename_i found
@@ -1056,7 +1058,7 @@ theorem find_facts (fine : Fine h) (known : Known align) (room4 : room % 4 = 0) 
     (∃ target h', h.find align room = (some target, h') ∧ Same h h' ∧ Place h' align room target ∧
       (h'.finish = h.finish ∨ ∃ most, h'.finish ≤ h.first + load h.next most 0 h.regions + room + 87)) ∨
     (∃ h', h.find align room = (none, h') ∧ Same h h' ∧ h'.finish = h.finish ∧
-      (align = 8 → memory < h.first + load h.next (room + 8) 0 h.regions + room + 71)) := by
+      memory < h.first + load h.next (room + align) 0 h.regions + room + align + 71) := by
   have ⟨answer, result, place, missed⟩ := search_facts h align room
   have ⟨same, finish⟩ := searched_same fine align room
   cases answer with
@@ -1109,9 +1111,8 @@ theorem find_facts (fine : Fine h) (known : Known align) (room4 : room % 4 = 0) 
           exact place_of _ (mem_lists.mp (last_list_subset (List.mem_of_find?_eq_some found))) (List.find?_some found)
         | none =>
           refine .inr ⟨_, by simp only [Heap.find, result, last, larger, again], same, finish, ?_⟩
-          rintro rfl
-          have fit := none_fits fine room4 (missed rfl) again
-          have long := extent (run := 0) (most := room + 8) same.fine.sound (fun r m free => by
+          have fit := none_fits fine known room4 (missed rfl) again
+          have long := extent (run := 0) (most := room + align) same.fine.sound (fun r m free => by
             obtain ⟨a, b, regions⟩ := List.append_of_mem m
             rcases r with ⟨size, _ | t | held⟩ <;> simp [isFree] at free
             refine fit (h.first + total a) size t ?_
@@ -1119,7 +1120,9 @@ theorem find_facts (fine : Fine h) (known : Known align) (room4 : room % 4 = 0) 
             exact List.mem_append_right _ (List.mem_cons_self ..)) ⟨fun h => (by cases h), fun _ => rfl⟩
           rw [same.loads, same.next] at long
           rw [grown] at larger
-          simp only [Nat.lt_irrefl, ite_false, Nat.add_zero, Heap.claim] at larger
+          have extra : (if 8 < align then align else 0) ≤ align := by split <;> omega
+          generalize (if 8 < align then align else 0) = more at larger extra
+          simp only [Heap.claim] at larger
           split at larger
           · rename_i full
             rw [same.fine.limit] at full
@@ -1213,7 +1216,7 @@ theorem request_facts (fine : Fine h) (known : Known align) (bytes : Nat) :
       Found h' address ⟨h.next, bytes⟩ ∧ ∀ place r, (place, r) ∈ placed h.first h.regions → r.block.isSome →
         ∃ r', (place, r') ∈ placed h'.first h'.regions ∧ r'.block = r.block) ∨
     (∃ h', h.request align bytes = (none, h') ∧ Same h h' ∧ h'.finish = h.finish ∧
-      (align = 8 → memory < h.first + load h.next (payload bytes + 8) 0 h.regions + payload bytes + 71)) := by
+      memory < h.first + load h.next (payload bytes + align) 0 h.regions + payload bytes + align + 71) := by
   have ⟨p4, _, _, tight⟩ := payload_facts bytes
   have max_is : max align 8 = align := by rcases known with rfl | rfl <;> rfl
   rcases find_facts fine known p4 with ⟨target, h1, result, same, ⟨size, turn, inside, fit⟩, finish⟩ |
@@ -1545,7 +1548,7 @@ theorem reallocate_facts (fine : Fine h) (target bytes : Nat) :
     (∃ address h', h.reallocate target bytes = (some address, h') ∧ Added h h' ⟨h.next, bytes⟩ ∧ Short h h' bytes ∧
       Found h' address ⟨h.next, bytes⟩) ∨
     (∃ h', h.reallocate target bytes = (none, h') ∧ Same h h' ∧ h'.finish = h.finish ∧
-      (h.has target = true → memory < h.first + load h.next (payload bytes + 8) 0 h.regions + payload bytes + 71)) := by
+      (h.has target = true → memory < h.first + load h.next (payload bytes + 8) 0 h.regions + payload bytes + 8 + 71)) := by
   cases has : h.has target with
   | false =>
     exact .inr ⟨h, by simp only [Heap.reallocate, has, Bool.not_false, ite_true], Same.refl fine, rfl, fun h => (by cases h)⟩
@@ -1593,7 +1596,7 @@ theorem reallocate_facts (fine : Fine h) (target bytes : Nat) :
           simp only [Short, finish']
           exact short
         · exact .inr ⟨h1, by simp only [Heap.reallocate, has, first, second, result, Bool.not_true, Bool.false_eq_true, ite_false],
-            same, finish, fun _ => why rfl⟩
+            same, finish, fun _ => why⟩
 
 /- ---- Any call ---- -/
 
@@ -1980,7 +1983,7 @@ theorem needs_is (stage : Stage Nat) : stage.needs = firstAddress + 128 + bytesO
     numberOf stage.left * (stage.largest + 56) + stage.most := rfl
 
 theorem enough_facts (fits : stage.needs ≤ memory) : Enough stage := by
-  intro start calls bytes begins now room large
+  intro start calls bytes begins now
   obtain ⟨⟨m0, calls0, new, same⟩, count, sum⟩ := begins
   have ⟨counts0, _, _, first0⟩ := new_facts new
   have ⟨counts1, first1⟩ := counts_after counts0 calls0
@@ -2020,35 +2023,39 @@ theorem enough_facts (fits : stage.needs ≤ memory) : Enough stage := by
       have := Nat.mul_le_mul_right (40 + most) count
       simp only [load]
       omega
-  have fail : ¬ memory < now.heap.first + load now.heap.next (payload bytes + 8) 0 now.heap.regions + payload bytes + 71 := by
-    have loads : load now.heap.next (payload bytes + 8) 0 now.heap.regions ≤
-        load start.heap.next (payload bytes + 8) 0 start.heap.regions + below now.heap.next now.counted :=
-      counts.loads now.heap.next (payload bytes + 8) counts.later
-    have := held (payload bytes + 8)
+  have fail (align) (known : Known align) (room : now.sum + bytes + 32 + align ≤ stage.most) (large : bytes + align ≤ stage.largest + 8) :
+      ¬ memory < now.heap.first + load now.heap.next (payload bytes + align) 0 now.heap.regions + payload bytes + align + 71 := by
+    have few : 8 ≤ align ∧ align ≤ 16 := by rcases known with rfl | rfl <;> decide
+    have loads : load now.heap.next (payload bytes + align) 0 now.heap.regions ≤
+        load start.heap.next (payload bytes + align) 0 start.heap.regions + below now.heap.next now.counted :=
+      counts.loads now.heap.next (payload bytes + align) counts.later
+    have := held (payload bytes + align)
     have := below_le now.heap.next now.counted
     have ⟨_, _, _, tight⟩ := payload_facts bytes
-    have := Nat.mul_le_mul_left (numberOf stage.left) (show 40 + (payload bytes + 8) ≤ stage.largest + 56 by omega)
+    have := Nat.mul_le_mul_left (numberOf stage.left) (show 40 + (payload bytes + align) ≤ stage.largest + 56 by omega)
     rw [needs_is] at fits
     have : now.heap.first = start.heap.first := first
     have : now.sum = sumOf now.counted := rfl
     omega
-  constructor
-  · rcases request_facts counts.fine (.inl rfl) bytes with ⟨_, _, run, _⟩ | ⟨_, run, _, _, why⟩
-    · rw [show now.heap.request 8 bytes = _ from run]
+  have gets (align) (known : Known align) (room : now.sum + bytes + 32 + align ≤ stage.most) (large : bytes + align ≤ stage.largest + 8) :
+      (now.heap.request align bytes).1 ≠ Option.none := by
+    rcases request_facts counts.fine known bytes with ⟨_, _, run, _⟩ | ⟨_, run, _, _, why⟩
+    · rw [show now.heap.request align bytes = _ from run]
       exact fun h => by cases h
-    · exact absurd (why rfl) fail
+    · exact absurd why (fail align known room large)
+  refine ⟨fun room large => ⟨gets 8 (.inl rfl) (by omega) (by omega), ?_⟩, fun room large => gets 16 (.inr rfl) (by omega) (by omega)⟩
   · intro address has
     rcases reallocate_facts counts.fine address bytes with ⟨_, _, run, _⟩ | ⟨_, run, _, _, why⟩
     · rw [show now.heap.reallocate address bytes = _ from run]
       exact fun h => by cases h
-    · exact absurd (why has) fail
+    · exact absurd (why has) (fail 8 (.inl rfl) (by omega) (by omega))
 
 theorem not_any : ¬ Enough ⟨[], [⟨[⟨1, memory⟩], []⟩]⟩ := by
   intro enough
   have new : New ⟨fresh 0 memory, []⟩ := ⟨0, rfl, Nat.zero_le _, rfl⟩
   have fine := (new_facts new).1.fine
-  have ⟨answer, _⟩ := enough ⟨fresh 0 memory, []⟩ [] memory
-    ⟨⟨_, [], new, rfl⟩, Nat.zero_le _, Nat.zero_le _⟩ (Nat.le_of_eq (by rfl)) (Nat.le_of_eq (by rfl))
+  have ⟨answer, _⟩ := (enough ⟨fresh 0 memory, []⟩ [] memory
+    ⟨⟨_, [], new, rfl⟩, Nat.zero_le _, Nat.zero_le _⟩).1 (Nat.le_of_eq (by rfl)) (Nat.le_of_eq (by rfl))
   rcases request_facts fine (.inl rfl) memory with ⟨_, h', _, added, _, ⟨_, part, at_, owner⟩, _⟩ | ⟨_, run, _⟩
   · obtain ⟨a, b, regions, _⟩ := split_at at_
     have sound := added.fine.sound

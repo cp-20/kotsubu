@@ -311,13 +311,15 @@ def Starts (stage : Stage Nat) (m : Moment) : Prop :=
 /-- The memory is enough for a stage: whatever the code did since it started, a request
     gets its memory if the plan has room for it. This means that the sum with this request
     isn't larger than the most that counts in the plan, and that the plan has a block of
-    this size or a larger one. -/
+    this size or a larger one. For an address that is a multiple of 16, both need 8 bytes
+    more: planned_aligned() in planned.h has them. -/
 def Enough (stage : Stage Nat) : Prop :=
   ∀ (start : Moment) (calls : List Call) (bytes : Nat), Starts stage start →
     let now := start.after calls
-    now.sum + bytes + 40 ≤ stage.most → bytes ≤ stage.largest →
-    (now.heap.request 8 bytes).1 ≠ none ∧
-    ∀ address, now.heap.has address → (now.heap.reallocate address bytes).1 ≠ none
+    (now.sum + bytes + 40 ≤ stage.most → bytes ≤ stage.largest →
+      (now.heap.request 8 bytes).1 ≠ none ∧
+      ∀ address, now.heap.has address → (now.heap.reallocate address bytes).1 ≠ none) ∧
+    (now.sum + bytes + 48 ≤ stage.most → bytes + 8 ≤ stage.largest → (now.heap.request 16 bytes).1 ≠ none)
 
 /-- The memory is enough for reading a file and resizing its picture. This starts in a new
     instance. The plan isn't empty: it has room for the file and the result at least. -/

@@ -1,6 +1,7 @@
 #include "alpha-reader.h"
 #include <stdlib.h>
 #include <string.h>
+#include "planned.h"
 #include "simd.h"
 
 /* Room for so many rows. The first one is above the picture, and has zeros. */
@@ -13,7 +14,7 @@ PROMISE(
 	gives(returned == NULL || object(returned, PRODUCT(room, w)))
 )
 {
-	uint8_t *const levels = malloc(product(room, w));
+	uint8_t *const levels = malloc(planned(product(room, w), PLAN_ALPHA_LEVELS(room, w)));
 	inside(0, 1, room, w);
 	(void) product(1, w);
 	if (levels)
@@ -31,7 +32,7 @@ alpha_open(const uint8_t *data, size_t size, int w, int h, int most_rows, uint32
 	const int method = size ? *data & 3 : 2;
 	if (method > 1 || (method == 0 && size - 1 < product(h, w)))
 		return NULL;
-	AlphaReader *const a = calloc(1, sizeof(*a));
+	AlphaReader *const a = calloc(1, planned_constant(sizeof(*a), PLAN_ALPHA));
 	const int room = most_rows + VP8L_MOST_ROWS;
 	uint8_t *const levels = reserve_levels(room, w);
 	*status = 413;

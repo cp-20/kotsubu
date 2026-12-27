@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../bytes.h"
+#include "../planned.h"
 #include "draw.h"
 #include "smooth.h"
 #include "tables.h"
@@ -692,7 +693,7 @@ PROMISE(
 static void
 read_levels(Vp8Reader *d, int x, int large, int segment, Bools *b, Changes *c)
 PROMISE(
-	needs(VP8_READER_WITHOUT_CHANGES(d) && MACROBLOCK_IN(d, b, x) && object(c, sizeof(*c)) && (uintptr_t) c % 32 == 0)
+	needs(VP8_READER_WITHOUT_CHANGES(d) && MACROBLOCK_IN(d, b, x) && object(c, sizeof(*c)) && (uintptr_t) c % 16 == 0)
 	needs(large >= 0 && large <= 1 && segment >= 0 && segment <= 3 && segment == KNOWN_SEGMENT(segment))
 	writes(READING(b), VP8_ALL_OF(c), d->left.full, whole(d->above))
 	gives(PARTITION(b))
@@ -1079,14 +1080,14 @@ PROMISE(
 )
 {
 	const int stride = d->rows.stride;
-	d->above = VP8_ALLOC(0, calloc(d->across + 1, sizeof(*d->above)));
-	d->changes = VP8_ALLOC(1, aligned_alloc(32, d->across * sizeof(*d->changes)));
-	d->planes = VP8_ALLOC(2, malloc(planes_size(d->room, stride)));
+	d->above = VP8_ALLOC(0, calloc(planned_each(d->across + 1, sizeof(*d->above), PLAN_LOSSY_ABOVE(d->across))));
+	d->changes = VP8_ALLOC(1, aligned_alloc(16, planned_aligned(d->across * sizeof(*d->changes), PLAN_LOSSY_CHANGES(d->across))));
+	d->planes = VP8_ALLOC(2, malloc(planned(planes_size(d->room, stride), PLAN_LOSSY_PLANES(d->room, stride))));
 	if (!d->above || !d->changes || !d->planes)
 		return 0;
 	if (d->bytes < FEW_BYTES)
 		return 1;
-	d->tables = VP8_ALLOC(3, aligned_alloc(16, KINDS * sizeof(*d->tables)));
+	d->tables = VP8_ALLOC(3, aligned_alloc(16, planned_aligned(KINDS * sizeof(*d->tables), PLAN_LOSSY_TABLES)));
 	return d->tables != NULL;
 }
 

@@ -15,17 +15,18 @@ const { default: create } = await import(pathToFileURL(file));
 const wasm = new WebAssembly.Module(readFileSync(file.replace(/mjs$/, "wasm")));
 // In their order: a block, its size and the name of its entry in the plan (see planned.h), a block that is free again, whether the
 // following blocks are optional, or that a still picture is complete and will be written
-let events = [], entry;
+let events = [], entry, aligned;
 const v = await create({
     instantiateWasm(imports, receive) {
         const instance = new WebAssembly.Instance(wasm, imports);
         receive(instance, wasm);
         return instance.exports;
     },
-    onName: text => entry = text.match(/^PLAN_(\w+)/)[1],
+    onName: text => [, aligned, entry] = text.match(/^(aligned )?PLAN_(\w+)/),
     onRequest(block, size) {
-        events.push({ block, size, entry });
-        entry = undefined;
+        // PLAN_ALIGNED in planned.h
+        events.push({ block, size, entry, more: aligned ? 8 : 0 });
+        aligned = entry = undefined;
     },
     onFree: block => events.push({ block }),
     onOptional: now => events.push({ optional: !!now }),
@@ -46,7 +47,7 @@ function list(blocks) {
 function check(stage, events, { most, largest }) {
     const counted = [], used = new Map();
     let sum = 0, optional = 0, share = 0;
-    for (const { block, size, optional: now } of events) {
+    for (const { block, size, more, optional: now } of events) {
         if (now !== undefined) {
             assert(now || !counted.slice(optional).some(b => !b.free), "An optional block is still in use.");
             optional = now ? counted.length : 0;
@@ -57,7 +58,7 @@ function check(stage, events, { most, largest }) {
         } else {
             sum += size + 40;
             if (!optional) {
-                assert(sum <= most && size <= largest,
+                assert(sum + more <= most && size + more <= largest,
                     `${stage}: ${size} bytes when these count: ${list(counted)}. The plan has ${most}, and up to ${largest} for a block.`);
                 share = Math.max(share, sum / most);
             }
@@ -79,7 +80,7 @@ function checkEntries(stage, events, { entries }) {
         const sum = f => old.reduce((sum, g) => sum + g[f], 0);
         groups.push({ names: all, number: sum("number") + number, bytes: sum("bytes") + number * size, largest: Math.max(size, ...old.map(g => g.largest)), blocks: [] });
     }
-    for (const { block, size, entry, optional } of events) {
+    for (const { block, size, entry, more, optional } of events) {
         if (optional !== undefined) continue;
         if (size === undefined) {
             const g = used.get(block);
@@ -90,7 +91,7 @@ function checkEntries(stage, events, { entries }) {
             g.blocks.push({ block, size });
             used.set(block, g);
             const bytes = g.blocks.reduce((sum, b) => sum + b.size, 0);
-            assert(size <= g.largest && g.blocks.length <= g.number && bytes <= g.bytes, `${stage}: ${entry} has ${list(g.blocks)}. The plan has ${g.number} of up to ${g.largest} bytes, and ${g.bytes} together.`);
+            assert(size + more <= g.largest && g.blocks.length <= g.number && bytes <= g.bytes, `${stage}: ${entry} has ${list(g.blocks)}. The plan has ${g.number} of up to ${g.largest} bytes, and ${g.bytes} together.`);
             named.add(entry);
         }
     }
