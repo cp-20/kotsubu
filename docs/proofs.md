@@ -17,6 +17,7 @@ other, but with places in memory like the reader.
 | The program gives what the definition says | Lean | [Spec/](../native/proofs/Spec/) |
 | The program in C is the one in Lean | [lean.mjs](../native/proofs/memory/lean.mjs) translates it, and Lean compares both | `*Same.lean` and `*Followed.lean` in [Spec/](../native/proofs/Spec/) |
 | The reader has the same numbers as the program in C, at each step that we compare | CBMC | [native/proofs/memory/](../native/proofs/memory/), next to the promises of the functions |
+| A function with loops and tables, but without SIMD, does what a theorem says | [lean.mjs](../native/proofs/memory/lean.mjs) translates the function itself, and Lean proves the theorem | [WriterMade.lean](../native/proofs/Spec/WriterMade.lean) |
 | The compiled functions with SIMD give what a formula says | z3 | [formulas.mjs](../native/test/formulas.mjs) |
 
 CBMC follows one byte, one pixel or one entry of a table, which can be any. So what
@@ -429,8 +430,11 @@ the file. If a value had a bit above its length, it would change the next one.
 - A [small program](../native/proofs/memory/block.h) goes through the list of a DEFLATE
   block. CBMC proves that the writer adds the literals and matches of this list in their
   order, and then the end.
-- CBMC proves that lossless WebP gives each length to as many symbols as its number says,
-  and that these numbers have the right sum.
+- Lossless WebP: Lean proves [`made`](../native/proofs/Spec/WriterMade.lean) for the
+  search for the lengths of codes, on a translation of the C code itself. For any uses of
+  up to 1,304 symbols, each symbol gets a length, the numbers of codes are those of these
+  lengths, and the code is complete. It takes as given that all uses together fit into 32
+  bits. A picture has at most 2^26 pixels.
 - For JPEG, adding a clean value works, and four at once are the same as one after the
   other. The values of the functions with SIMD are clean.
 - **Open:**
@@ -441,9 +445,7 @@ the file. If a value had a bit above its length, it would change the next one.
     wrong sum of these numbers, literals would be missing at its end.
   - DEFLATE has a table for pairs of literals. It is right when it is made, and the writer
     reads the right places of it. No proof says that it is still the one of this block.
-  - The search for the lengths of codes in lossless WebP. More than 24 symbols are sorted in
-    a fast way, which could lose one of them, and a number of codes could be larger than the
-    sum.
+  - How lossless WebP writes the lengths of codes into the file.
 
 Only tests look at the open points. `native/test/run.sh` stops when a writer adds a value
 with a bit above its length. It can't notice a value that is missing.

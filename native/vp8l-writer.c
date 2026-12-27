@@ -315,7 +315,7 @@ anything(any_row);
 #define GIVEN_OUTPUT
 #define GIVEN_NOTE
 #endif
-/* None of these numbers is larger than n. This is true for each tree, but only tested. */
+/* None of these numbers is larger than n. CBMC can't know this. Lean proves it for each tree (proofs/Spec/WriterMade.lean). */
 #define THREE_AT_MOST(counts, i, n) (COUNT_IF(counts, i, limit) <= (uint32_t) (n) && COUNT_IF(counts, i + 1, limit) <= (uint32_t) (n) && \
 	COUNT_IF(counts, i + 2, limit) <= (uint32_t) (n))
 #define AT_MOST(counts, n) (THREE_AT_MOST(counts, 1, n) && THREE_AT_MOST(counts, 4, n) && THREE_AT_MOST(counts, 7, n) && \
