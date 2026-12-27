@@ -109,6 +109,11 @@
 
 - SVG gradients whose stops are extremely close, such as 0 and 1e-37, could have a
   wrong color or no color at all at the first of them. They have a sharp edge now.
+- TIFF files with inks or L\*a\*b\* colors that are multiplied by their opacity had wrong
+  colors: black with half opacity was nearly white.
+- TIFF files with the old kind of JPEG data (compression 6) could be distorted if
+  their tiles are wider than the picture. Several columns of tiles were refused.
+  They convert now.
 
 ## 0.3.0
 

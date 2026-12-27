@@ -2,9 +2,9 @@
 // format. But native/test/tiff.c compares random files of all kinds with libtiff. Here, the files come from the encoders
 // of libvips and ffmpeg, and go through the whole package.
 import sharp from "sharp";
-import { bySharp, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights } from "./programs.mjs";
+import { bySharp, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights, ours } from "./programs.mjs";
 import { chance, many, pixels } from "./sources.mjs";
-import { extra, fax, lightness, oldLossless, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
+import { closeLevels, extra, fax, lightness, oldLossless, opacity, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
 
 const random = chance(59), { some, one, often, between, noise } = random;
 
@@ -109,4 +109,15 @@ const old = [1, 3].flatMap(n => [false, true].flatMap(complete => [0, between(1,
 await compare("lossless JPEG files in TIFF 6.0", old, { libtiff: () => programs.libtiff(old.map(({ modern }) => modern)) });
 const inks = [null, false, true].flatMap(separate => many(8, i => ranges(random, true, 16, separate, false, i % 2)));
 await compare("16-bit CMYK files", inks);
+const tiles = [1, 3].flatMap(n => [0, between(1, 7)].flatMap(shift => many(14, i => oldLossless(random, n, i % 7 + 1, shift, false, true))));
+await compare("lossless JPEG files with tiles", tiles, { libtiff: () => programs.libtiff(tiles.map(({ modern }) => modern)) });
+const opacities = ["white", "black", "rgb", "inks", "lab", "lightness"].flatMap(kind => (kind === "lightness" ? [8] : [8, 16]).flatMap(bits =>
+    [false, true].flatMap(associated => [...many(4, i => opacity(random, kind, bits, associated, !!(i & 1), i >> 1)),
+        // JPEG data has up to four samples for each pixel.
+        ...bits === 8 && kind !== "inks" ? [opacity(random, kind, bits, associated, false, 0, true)] : []])));
+// The definition of L*a*b* leaves the light of a screen open. So its files have to show the same as those with other opacity.
+const same = (await ours(opacities.map(({ straight }) => straight))).map(({ pixels }) => lights(pixels));
+await compare("files with each kind of opacity", opacities.map((file, i) => file.kind.startsWith("lab") ? { ...file, known: same[i] } : file));
+const steps = [[8, false], [16, false], [8, true]].flatMap(options => many(8, () => closeLevels(random, ...options)));
+await compare("files with close levels of black and white", steps);
 finish();

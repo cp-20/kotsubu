@@ -929,7 +929,7 @@ PROMISE(
 	int status = 415;
 	if (!parts_fit(t))
 		return 413;
-	if (t->compression == TIFF_OLD_JPEG) {
+	if (t->compression == TIFF_OLD_JPEG && !tiff_old_tiles(t)) {
 		size_t size;
 		if ((status = tiff_join_old_jpeg(t, &file, &size)))
 			return status;

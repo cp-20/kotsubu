@@ -180,6 +180,12 @@ const tiffs = {
         const file = flat.jpeg(w, h), scan = file.indexOf(Buffer.from([255, 0xda])), start = scan + 2 + file.readUInt16BE(scan + 2);
         return strip(w, h, 6, file, { 262: 6, 273: 8 + start, 277: 3, 279: file.length - start, 513: 8, 514: start });
     },
+    // The second one, with a tile that has only the scan. It becomes a file of its own if it is wider than the picture.
+    tiffOldTile(w, h) {
+        const file = flat.jpeg(...tiles(w, h)), after = (marker, from = 0) => file.indexOf(Buffer.from([255, marker]), from) + 5;
+        const dc = after(0xc4), scan = after(0xda) - 5, start = scan + 2 + file.readUInt16BE(scan + 2), three = at => Array(3).fill(8 + at);
+        return tile(w, h, 6, file, { 258: 8, 262: 6, 277: 3, 324: 8 + start, 325: file.length - start, 512: 1, 519: three(after(0xdb)), 520: three(dc), 521: three(after(0xc4, dc)) });
+    },
     tiffLuv(w, h) {
         const row = [];
         for (let left = w; left; left -= min(left, 127)) row.push(...left > 1 ? [min(left, 127) + 126, 0] : [1, 0]);
@@ -264,6 +270,7 @@ const stills = {
     tiffRgb: [tiffs.tiffRgb, tiffRows(3, 3)],
     tiffJpeg: [flat.tiffJpeg, tiffWhole(4, 4)],
     tiffOld: [tiffs.tiffOld, plans.readTiffJpeg],
+    tiffOldTile: [tiffs.tiffOldTile, (n, w, ...sizes) => (w % 16 ? tiffWhole(4, 3, tiles) : plans.readTiffJpeg)(n, w, ...sizes)],
     tiffLuv: [tiffs.tiffLuv, tiffRows(0, 3)],
     fullStrip: [fullTiffs.fullStrip, tiffRows(0, 4)],
     growingStrips: [fullTiffs.growingStrips, tiffRows(0, 4)],
@@ -408,6 +415,7 @@ export const large = [
     ["tiffJpeg", 1448, 1448, { width: 1447 }, { width: 1447, format: "jpeg" }],
     ["tiffRgb", 1448, 1448, { width: 1447 }],
     ["tiffOld", 1448, 1448, { width: 1447 }],
+    ["tiffOldTile", 1447, 1447, { width: 1446 }],
     ["tiffLuv", 1448, 1448, { width: 1447 }],
     ["fullStrip", 1448, 1448, { width: 1447 }],
     ["growingStrips", 1448, 1448, { width: 1447 }],

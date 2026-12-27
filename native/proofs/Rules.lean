@@ -424,7 +424,7 @@ def tiffDecoders (n w h depth : α) : List (List (Blocks α)) :=
    -- JPEG data by jpeg-reader.c: tiff_jpeg_part()
    [⟨5, 2000⟩, ⟨1, n + 200⟩, ⟨1, 31000⟩, ⟨2, 4 * (w + 40)⟩, ⟨1, 4 * (w * h)⟩, ⟨8, 0⟩, ⟨1, 4194304⟩,
      ⟨4, 96 * (s + 96) + 2 * ((s / 8 + 35) * (s / 8 + 97))⟩, ⟨128, 31000⟩],
-   -- The same by rows: tiff_jpeg_start(). Old files are joined before.
+   -- The same by rows: tiff_jpeg_start(). Old files are joined before, or it makes one from each tile.
    [⟨1, n + 134000⟩] ++ jpegSamples w,
    -- WebP: read_webp_part()
    tiffCopy n ++ [⟨1, 4 * w + 5000⟩] ++ lossless w h ++ lossy w]

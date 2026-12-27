@@ -91,7 +91,7 @@ tiff_integer(const Tiff *t, TiffValues v, uint32_t i)
 	return n < UINT32_MAX ? n : UINT32_MAX;
 }
 
-float
+double
 tiff_real(const Tiff *t, TiffValues v, uint32_t i)
 {
 	const uint8_t *const p = t->file + v.at + (i << v.shift);
@@ -482,9 +482,9 @@ tiff_usual_ycc(const Tiff *t)
 	static const float luma[3] = { 0.299f, 0.587f, 0.114f }, limits[6] = { 0, 255, 128, 255, 128, 255 };
 	int same = 1;
 	for (int i = 0; i < 3 && t->luma.count >= 3; i++)
-		same &= tiff_real(t, t->luma, i) == luma[i];
+		same &= (float) tiff_real(t, t->luma, i) == luma[i];
 	for (int i = 0; i < 6 && t->black_white.count >= 6; i++)
-		same &= tiff_real(t, t->black_white, i) == limits[i];
+		same &= (float) tiff_real(t, t->black_white, i) == limits[i];
 	return same;
 }
 

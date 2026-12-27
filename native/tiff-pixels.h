@@ -14,10 +14,11 @@ struct TiffPixels {
 	int across, down;              /* Y'CbCr: the pixels of a unit */
 	union {
 		uint32_t palette[256];     /* TIFF_GRAY: with the samples of colors only */
-		struct { float black[4], scale[4]; } range; /* from samples to light in RGB and CMYK */
+		struct { double black[4], scale[4]; } range; /* from samples to light in RGB and CMYK */
 	};
 	uint8_t palette_scale;         /* from a palette sample to 0..255 for opacity */
 	uint8_t associated, ranged;
+	uint8_t early;                 /* associated samples that aren't proportional to light: undo the opacity in them */
 	uint8_t few[48];               /* the first 16 colors: blue, green, red */
 	/* TIFF_YCC: 65536 times what the samples add to the colors. The brightness has a half more, because
 	 * colors are rounded down at the end. */
@@ -31,6 +32,7 @@ struct TiffPixels {
 #define PIXELS(p) (object(p, sizeof(TiffPixels)) && PIXELS_KIND(p) && PIXELS_UNITS(p))
 #define PIXELS_KIND(p) ((p)->colors <= TIFF_LAB && (p)->alpha >= 0 && (p)->alpha < (p)->step && (p)->step >= 1 && (p)->step <= 65535 && \
 	(p)->step >= ((p)->colors == TIFF_GRAY || (p)->colors == TIFF_PALETTE ? 1 : (p)->colors == TIFF_CMYK ? 4 : 3) + ((p)->alpha != 0) && \
+	(!(p)->early || (p)->alpha != 0) && \
 	(!(p)->wide || (p)->colors == TIFF_LAB || (p)->colors == TIFF_CMYK || ((p)->colors == TIFF_RGB && (p)->ranged)))
 #define PIXELS_UNITS(p) (SHARES((p)->across) && SHARES((p)->down))
 /* and a row of samples */

@@ -1,0 +1,17 @@
+// Mistakes in the colors of TIFF files, and in the JPEG files that old tiles become: see ../planted.mjs. Which colors are right isn't
+// proven: native/test/samples.c and tiff.c compare them.
+import { calls, gives } from "./reasons.mjs";
+
+const pixels = (what, name, from, to, ...reason) => [what, "tiff-pixels.c", name, from, to, ...reason];
+const jpeg = (what, name, from, to, ...reason) => [what, "tiff-jpeg.c", name, from, to, ...reason];
+
+export default [
+    pixels("samples without an opacity are divided by it", "tiff_pixels_start", "p->early = p->associated && p->alpha && (", "p->early = p->associated && ("),
+    pixels("inks are divided by an opacity of 0", "associated_row", "		if (a)\n			associated_pixel", "		if (1)\n			associated_pixel", calls("associated_pixel")),
+    jpeg("a tile can have any width", "join_old_tile", "if (t->part_w > 8192 || t->part_h > 8192 ||", "if (t->part_h > 8192 ||", calls("put_old_file")),
+    jpeg("a tile begins behind its place", "join_old_tile", ".front = size, .at = at };", ".front = size, .at = at + 1 };", calls("put_old_file")),
+    jpeg("only a part of the pieces is there", "put_old_file", "return data ? data : t->file + p->at;", "return data ? data : t->file + p->at + 1;"),
+    jpeg("a tile without a file seems to have one", "join_old_tile", "	*file = NULL;\n", "", gives),
+    jpeg("a damaged tile keeps the file that is gone", "join_old_tile", "&p, NULL);\n", "&p, NULL);\n	*file = w.out;\n", gives),
+    jpeg("old data without a single byte is joined", "measure_pieces", "413 : p->size ? 0 : 422;", "413 : 0;", gives),
+];

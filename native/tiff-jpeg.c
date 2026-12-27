@@ -10,22 +10,24 @@ struct TiffJpeg {
 	JpegReader *reader;            /* of the current one, or NULL */
 	const uint8_t *data;           /* it with its size */
 	size_t size;
+	uint8_t *owned;                /* an old tile as a JPEG file, or NULL */
 	int next, rows;                /* those of the data, which can have fewer than the part */
 	size_t bytes;                  /* of each */
 };
 /* In promises: the reader is behind its start, or there is none, and then all rows are empty. */
 #define TIFF_JPEG(j) (object(j, sizeof(TiffJpeg)) && TIFF_JPEG_STAYS(j))
-#define TIFF_JPEG_STAYS(j) ((j)->reader == NULL ? (j)->next >= 0 && (j)->rows == 0 : (j)->next >= 0 && (j)->rows <= MOST_SAMPLES && \
-	object((j)->reader, sizeof(JpegReader)) && READER_INPUT((j)->reader) && SAMPLES_READY((j)->reader) && (j)->bytes == SAMPLES_BYTES((j)->reader))
+#define TIFF_JPEG_STAYS(j) (OWNED((j)->owned) && ((j)->reader == NULL ? (j)->next >= 0 && (j)->rows == 0 : (j)->next >= 0 && (j)->rows <= MOST_SAMPLES && \
+	object((j)->reader, sizeof(JpegReader)) && READER_INPUT((j)->reader) && SAMPLES_READY((j)->reader) && (j)->bytes == SAMPLES_BYTES((j)->reader)))
 #define TIFF_JPEG_DATA(j) ((j)->reader == NULL || object((j)->data, (j)->size))
 /* What changes with a row, and what goes away */
 #define TIFF_JPEG_CHANGES(j) whole(j); (j)->reader != NULL: FIELDS((j)->reader, base, filled), whole((j)->reader->coefficients), whole((j)->reader->samples); \
 	(j)->reader != NULL && (j)->reader->kept != NULL: whole((j)->reader->kept), whole((j)->reader->kept_input); \
 	(j)->reader != NULL && (j)->reader->wide != NULL: whole((j)->reader->wide), whole((j)->reader->sums), whole((j)->reader->pixels)
-#define TIFF_JPEG_FREES(j) (j)->reader != NULL: (j)->reader, (j)->reader->scan, (j)->reader->codes, (j)->reader->input, \
+#define TIFF_JPEG_FREES(j) (j)->owned; TIFF_JPEG_READER(j)
+#define TIFF_JPEG_READER(j) (j)->reader != NULL: (j)->reader, (j)->reader->scan, (j)->reader->codes, (j)->reader->input, \
 	(j)->reader->coefficients, (j)->reader->samples, (j)->reader->kept, (j)->reader->kept_codes, (j)->reader->kept_input, \
 	(j)->reader->wide, (j)->reader->sums, (j)->reader->pixels
-#define TIFF_JPEG_MEMORY(j) j != NULL: j; j != NULL && TIFF_JPEG_FREES(j)
+#define TIFF_JPEG_MEMORY(j) j != NULL: j, j->owned; j != NULL && TIFF_JPEG_READER(j)
 #include "tiff-jpeg.h"
 #include "tiff-rows.h"
 
@@ -515,13 +517,13 @@ typedef struct {
 /* In promises */
 #define PIECES(p, t) ((p)->at <= (t)->size && (p)->front <= (t)->size - (p)->at && (p)->size <= MOST_FILE && (p)->front <= (p)->size)
 
-/* Find out how large they are together. The first part ends where a strip begins. */
+/* Find out how large they are together, which is at least one byte. The first part ends where a strip begins. */
 static int
 measure_pieces(const Tiff *t, Pieces *p)
 PROMISE(
 	needs(TIFF_FILE(t) && TIFF(t) && object(p, sizeof(Pieces)))
 	writes(*p)
-	gives(returned || PIECES(p, t))
+	gives(returned || (PIECES(p, t) && p->size >= 1))
 )
 {
 	*p = (Pieces) { 0 };
@@ -549,13 +551,13 @@ PROMISE(
 			return 413;
 	}
 	p->size = p->front + strips;
-	return p->size > MOST_FILE ? 413 : 0;
+	return p->size > MOST_FILE ? 413 : p->size ? 0 : 422;
 }
 
 static void
 join_pieces(const Tiff *t, const Pieces *p, uint8_t *out)
 PROMISE(
-	needs(TIFF_FILE(t) && TIFF(t) && object(p, sizeof(Pieces)) && PIECES(p, t) && object(out, p->size + 1))
+	needs(TIFF_FILE(t) && TIFF(t) && object(p, sizeof(Pieces)) && PIECES(p, t) && object(out, p->size))
 	writes(whole(out))
 )
 {
@@ -666,15 +668,28 @@ PROMISE(
 	return 0;
 }
 
+/* In promises: the pieces after joining them, or NULL if the first one has everything */
+#define JOINED_PIECES(p, data) growing(data, data != NULL, (p)->size)
+#define SINGLE_PIECE(p, data) (data != NULL || (p)->size == (p)->front)
+
+static const uint8_t *
+pieces_start(const Tiff *t, const Pieces *p, const uint8_t *data)
+{
+	return data ? data : t->file + p->at;
+}
+
 /* The scan can start in any piece. There are markers between the strips. */
 static void
-put_old_scan(Writer *w, const Tiff *t, const Pieces *p, const uint8_t *data, size_t start)
+put_old_scan(Writer *w, const Tiff *t, const Pieces *p, const uint8_t *joined, size_t start)
 PROMISE(
-	needs(WRITER(w) && TIFF_FILE(t) && TIFF(t) && object(p, sizeof(Pieces)) && PIECES(p, t) && start <= p->size && object(data, p->size + 1))
+	needs(WRITER(w) && TIFF_FILE(t) && TIFF(t) && object(p, sizeof(Pieces)) && PIECES(p, t) && start <= p->size)
+	needs(JOINED_PIECES(p, joined))
+	needs(SINGLE_PIECE(p, joined))
 	writes(WRITES(w))
 	gives(w->at <= w->room)
 )
 {
+	const uint8_t *const data = pieces_start(t, p, joined);
 	if (p->front > start)
 		write_bytes(w, data + start, p->front - start);
 	size_t from = p->front, to;
@@ -704,14 +719,17 @@ PROMISE(
 
 /* Write the file from the pieces. */
 static int
-put_old_file(Writer *w, const Tiff *t, const Pieces *p, const uint8_t *data)
+put_old_file(Writer *w, const Tiff *t, const Pieces *p, const uint8_t *joined)
 PROMISE(
 	needs(WRITER(w) && TIFF_FILE(t) && TIFF(t) && t->compression == TIFF_OLD_JPEG)
-	needs(object(p, sizeof(Pieces)) && PIECES(p, t) && object(data, p->size + 1))
+	needs(object(p, sizeof(Pieces)) && PIECES(p, t))
+	needs(JOINED_PIECES(p, joined))
+	needs(SINGLE_PIECE(p, joined))
 	writes(WRITES(w))
 	gives(w->at <= w->room && (returned || w->at >= 1))
 )
 {
+	const uint8_t *const data = pieces_start(t, p, joined);
 	put_jpeg_start(w, t, t->orientation, t->colors == TIFF_YCC && tiff_usual_ycc(t) ? FROM_YCC : NO_TRANSFORM);
 	uint8_t scan[SCAN_SIZE(MOST_COMPONENTS)];
 	Header h = { 0 };
@@ -725,6 +743,9 @@ PROMISE(
 		memcpy(scan, data + h.scan.at, h.scan.size);
 	}
 	else {
+		/* A single frame can't leave out what is outside of the picture. */
+		if (t->part_w != t->w)
+			return 415;
 		const int status = put_old_header(w, t, scan);
 		if (status)
 			return status;
@@ -740,7 +761,7 @@ PROMISE(
 	if (interval)
 		put_restart_interval(w, interval);
 	write_bytes(w, scan, SCAN_SIZE(t->samples));
-	put_old_scan(w, t, p, data, h.end);
+	put_old_scan(w, t, p, joined, h.end);
 	put_marker(w, EOI);
 	return w->full || !w->at ? 422 : 0;
 }
@@ -756,7 +777,7 @@ tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size)
 		return status;
 	const size_t room = START_ROOM + TABLES_ROOM + 64 + p.size + 2 * (size_t) t->places.count;
 	Writer w = { .out = malloc(room), .room = room };
-	uint8_t *const data = malloc(p.size + 1);
+	uint8_t *const data = malloc(p.size);
 	if (w.out && data) {
 		join_pieces(t, &p, data);
 		status = put_old_file(&w, t, &p, data);
@@ -778,6 +799,46 @@ tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size)
 	return 0;
 }
 
+int
+tiff_old_tiles(const Tiff *t)
+{
+	return t->compression == TIFF_OLD_JPEG && !t->planar && t->part_w != t->w && !(t->stream.count && tiff_integer(t, t->stream, 0));
+}
+
+/* Make a JPEG file from a tile, whose data is a scan. It has all of the tile's pixels, also those outside of the picture. */
+static int
+join_old_tile(const Tiff *t, size_t at, size_t size, uint8_t **file, size_t *length)
+PROMISE(
+	needs(TIFF_FILE(t) && TIFF(t) && t->compression == TIFF_OLD_JPEG && at <= t->size && size <= t->size - at)
+	needs(object(file, sizeof(*file)) && object(length, sizeof(*length)))
+	writes(pointer(*file), *length, heap)
+	gives(returned || (*length >= 1 && *length <= 1 << 30))
+	gives(growing(*file, !returned, *length))
+)
+{
+	*file = NULL;
+	if (t->part_w > 8192 || t->part_h > 8192 || size > MOST_FILE)
+		return 413;
+	Tiff tile = *t;
+	tile.w = t->part_w;
+	tile.h = t->part_h;
+	tile.columns = tile.rows = tile.orientation = 1;
+	tile.places.count = 0;
+	few_samples(tile.w, tiff_step(t));
+	const Pieces p = { .size = size, .front = size, .at = at };
+	Writer w = { .room = START_ROOM + TABLES_ROOM + 64 + size };
+	if (!(w.out = malloc(w.room)))
+		return 413;
+	const int status = put_old_file(&w, &tile, &p, NULL);
+	if (status) {
+		free(w.out);
+		return status;
+	}
+	*file = w.out;
+	*length = w.at;
+	return 0;
+}
+
 /* ---- Rows of samples ---- */
 
 TiffJpeg *
@@ -789,8 +850,10 @@ tiff_jpeg_new(void)
 void
 tiff_jpeg_free(TiffJpeg *j)
 {
-	if (j)
+	if (j) {
 		jpeg_reader_free(j->reader);
+		free(j->owned);
+	}
 	free(j);
 }
 
@@ -798,12 +861,19 @@ int
 tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
 {
 	jpeg_reader_free(j->reader);
+	free(j->owned);
 	*j = (TiffJpeg) { 0 };
+	const uint8_t *data = t->joined ? t->joined : t->file + at;
+	size_t all = t->joined ? t->joined_size : size;
+	if (t->compression == TIFF_OLD_JPEG && !t->joined) {
+		const int status = join_old_tile(t, at, size, &j->owned, &all);
+		if (status)
+			return status;
+		data = j->owned;
+	}
 	JpegReader *const r = jpeg_reader_new();
 	if (!r)
 		return 413;
-	const uint8_t *const data = t->joined ? t->joined : t->file + at;
-	const size_t all = t->joined ? t->joined_size : size;
 	int status = t->tables.count && t->compression == TIFF_JPEG ? jpeg_samples_tables(r, t->file + t->tables.at, t->tables.count) : 0;
 	if (!status)
 		status = jpeg_samples_start(r, data, all, t->jpeg_ycc);
@@ -813,7 +883,7 @@ tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
 	if (status)
 		jpeg_reader_free(r);
 	else
-		*j = (TiffJpeg) { .reader = r, .data = data, .size = all, .rows = r->h, .bytes = SAMPLES_BYTES(r) };
+		*j = (TiffJpeg) { .reader = r, .data = data, .size = all, .owned = j->owned, .rows = r->h, .bytes = SAMPLES_BYTES(r) };
 	return status;
 }
 

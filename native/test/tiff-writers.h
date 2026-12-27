@@ -202,6 +202,7 @@ typedef struct {
 	int w, h, samples, across, down, quality;
 	int strip_h;                   /* 0 for a single strip */
 	enum { OLD_TABLES, OLD_WHOLE, OLD_HEADER, OLD_STRIP } way;
+	int tile_w, tile_h, restart;   /* or tiles, which begin with their own scan. restart: the units between markers in them */
 	int coefficients, listed;      /* Do the tags have their usual values? */
 } OldJpeg;
 
@@ -251,20 +252,45 @@ find_segment(const File *f, int marker, int behind)
 	return 0;
 }
 
+/* How many tiles are next to each other? */
+static int
+old_columns(const OldJpeg *o)
+{
+	return o->tile_w ? (o->w + o->tile_w - 1) / o->tile_w : 1;
+}
+
+/* A tile as a JPEG file. What is outside of the picture has other colors. */
+static File
+old_jpeg_tile(const OldJpeg *o, const uint8_t *pixels, int i)
+{
+	const int n = o->samples, left = i % old_columns(o) * o->tile_w, top = i / old_columns(o) * o->tile_h;
+	uint8_t *const part = malloc((size_t) o->tile_w * o->tile_h * n);
+	for (int k = 0; k < o->tile_w * o->tile_h * n; k++) {
+		const int x = left + k / n % o->tile_w, y = top + k / n / o->tile_w;
+		const uint8_t v = pixels[((size_t) smaller(y, o->h - 1) * o->w + smaller(x, o->w - 1)) * n + k % n];
+		part[k] = x < o->w && y < o->h ? v : 255 - v;
+	}
+	OldJpeg tile = *o;
+	tile.w = o->tile_w;
+	const File f = old_jpeg_rows(&tile, part, o->tile_h, o->restart);
+	free(part);
+	return f;
+}
+
 static File
 write_old_jpeg(const OldJpeg *o, const uint8_t *pixels)
 {
 	enum { DQT = 0xdb, DHT = 0xc4, SOS = 0xda };
 	File f = { 0 };
 	append(&f, (const uint8_t[8]) { 0 }, 8);
-	const int unit_w = 8 * o->across, step = o->strip_h ? o->strip_h : o->h, count = (o->h + step - 1) / step;
+	const int unit_w = 8 * o->across, step = o->tile_w ? o->tile_h : o->strip_h ? o->strip_h : o->h, count = (o->h + step - 1) / step * old_columns(o);
 	uint32_t *const places = calloc(count, 4), *const sizes = calloc(count, 4);
 	uint32_t tables[3][3] = { { 0 } }, stream = 0, stream_size = 0;
 	const int interval = count > 1 ? (o->w + unit_w - 1) / unit_w * (step / (8 * o->down)) : 0;
 	const int whole = o->way == OLD_WHOLE;
 	for (int i = 0; i < count; i++) {
 		const int rows = i < count - 1 ? step : o->h - i * step;
-		File part = whole ? (File) { 0 } : old_jpeg_rows(o, pixels + (size_t) i * step * o->w * o->samples, rows, 0);
+		File part = whole ? (File) { 0 } : o->tile_w ? old_jpeg_tile(o, pixels, i) : old_jpeg_rows(o, pixels + (size_t) i * step * o->w * o->samples, rows, 0);
 		if (whole) {
 			/* All strips are in one JPEG file with markers between them. */
 			if (!i) {
@@ -318,11 +344,11 @@ write_old_jpeg(const OldJpeg *o, const uint8_t *pixels)
 		append(&f, part.data + (complete ? 0 : scan), sizes[i]);
 		free(part.data);
 	}
-	const uint16_t bits[3] = { 8, 8, 8 }, compression = 6, colors = o->samples == 3 ? 6 : 1, samples = o->samples, planar = 1, process = 1;
+	const uint16_t bits[3] = { 8, 8, 8 }, compression = 6, colors = o->samples == 3 ? 6 : 1, samples = o->samples, planar = 1, process = 1, restart = o->restart;
 	const uint16_t shared[2] = { o->across, o->down };
-	const uint32_t w = o->w, h = o->h, strip = step, luma[6] = { 2125, 10000, 7154, 10000, 721, 10000 };
+	const uint32_t w = o->w, h = o->h, strip = step, tile_w = o->tile_w, luma[6] = { 2125, 10000, 7154, 10000, 721, 10000 };
 	const uint32_t usual[6] = { 299, 1000, 587, 1000, 114, 1000 };
-	Tag tags[20];
+	Tag tags[21];
 	int n = 0;
 #define TAG(...) tags[n++] = (Tag) { __VA_ARGS__ }
 	TAG(256, 4, 1, &w);
@@ -330,17 +356,28 @@ write_old_jpeg(const OldJpeg *o, const uint8_t *pixels)
 	TAG(258, 3, samples, bits);
 	TAG(259, 3, 1, &compression);
 	TAG(262, 3, 1, &colors);
-	TAG(273, 4, count, places);
+	if (!tile_w)
+		TAG(273, 4, count, places);
 	TAG(277, 3, 1, &samples);
-	TAG(278, 4, 1, &strip);
-	TAG(279, 4, count, sizes);
+	if (!tile_w) {
+		TAG(278, 4, 1, &strip);
+		TAG(279, 4, count, sizes);
+	}
 	TAG(284, 3, 1, &planar);
+	if (tile_w) {
+		TAG(322, 4, 1, &tile_w);
+		TAG(323, 4, 1, &strip);
+		TAG(324, 4, count, places);
+		TAG(325, 4, count, sizes);
+	}
 	if (o->way == OLD_TABLES)
 		TAG(512, 3, 1, &process);
 	if (stream) {
 		TAG(513, 4, 1, &stream);
 		TAG(514, 4, 1, &stream_size);
 	}
+	if (restart)
+		TAG(515, 3, 1, &restart);
 	if (o->way == OLD_TABLES) {
 		TAG(519, 4, samples, tables[0]);
 		TAG(520, 4, samples, tables[1]);

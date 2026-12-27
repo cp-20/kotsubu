@@ -6,6 +6,11 @@
 
 typedef struct TiffJpeg TiffJpeg;
 
+/* Is this old data with tiles that don't fit into one JPEG file, because they are wider than the picture or
+ * next to each other? Then tiff_jpeg_start() makes one from each. */
+int tiff_old_tiles(const Tiff *t)
+PROMISE(needs(TIFF_FILE(t) && TIFF_VALUES(t, t->stream)) writes());
+
 /* Files from before 1995 have parts of a JPEG file in different places. Make one from them,
  * which must be freed. t gets a single strip. */
 int tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size)
@@ -55,10 +60,10 @@ PROMISE(writes(heap) gives(returned == NULL || TIFF_JPEG(returned)));
 void tiff_jpeg_free(TiffJpeg *j)
 PROMISE(needs(j == NULL || TIFF_JPEG(j)) writes(heap; j != NULL: whole(j)) frees(TIFF_JPEG_MEMORY(j)));
 /* Start with a part that has so many rows. Its data is at this place in the file, except if there is
- * a file that was joined. Returns 0, 413, 415 or 422. Proof: parts 2 */
+ * a file that was joined. An old tile gets a file of its own. Returns 0, 413, 415 or 422. Proof: parts 2 */
 int tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
 PROMISE(
-	needs(TIFF_JPEG(j) && TIFF_FILE(t) && TIFF_VALUES(t, t->tables) && at <= t->size && size <= t->size - at)
+	needs(TIFF_JPEG(j) && TIFF_FILE(t) && TIFF(t) && at <= t->size && size <= t->size - at)
 	needs(TIFF_JOINED(t))
 	writes(whole(j), heap)
 	frees(TIFF_JPEG_FREES(j))

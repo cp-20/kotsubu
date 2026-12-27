@@ -10,18 +10,85 @@ static const char *
 describe(const Tiff *t)
 {
 	static char text[200];
-	snprintf(text, sizeof(text), "%d pixels, colors %d, %d of %d samples with %d bits, predictor %d, big %d, inverted %d, alpha %d", t->part_w, t->colors,
-		t->channels, t->samples, t->bits, t->predictor, t->big, t->inverted, t->alpha);
+	snprintf(text, sizeof(text), "%d pixels, colors %d, %d of %d samples with %d bits, predictor %d, big %d, inverted %d, alpha %d, %u levels", t->part_w, t->colors,
+		t->channels, t->samples, t->bits, t->predictor, t->big, t->inverted, t->alpha, t->black_white.count);
 	return text;
 }
 
-/* A kind of picture without shared colors, with the colors of a palette in its file */
-static Tiff
-random_kind(const uint8_t *file, size_t size)
+/* Where the file has the colors of a palette, black and white, the weights of red, green and blue, and the white point */
+enum { LEVELS = 2 * 3 * 256, LUMA = LEVELS + 8 * 8, WHITE = LUMA + 3 * 8, FILE_SIZE = WHITE + 2 * 8 };
+/* The same numbers without the file */
+static double levels[8], luma[3], white[2];
+
+static void
+write_number(const Tiff *t, uint8_t *p, uint32_t v)
 {
-	static const enum TiffColors colors[5] = { TIFF_GRAY, TIFF_RGB, TIFF_PALETTE, TIFF_CMYK, TIFF_LAB };
-	static const int channels[5] = { 1, 3, 1, 4, 3 };
-	const int kind = some(5);
+	for (int i = 0; i < 4; i++)
+		p[i] = v >> 8 * (t->big ? 3 - i : i);
+}
+
+/* A fraction, or its nearest double */
+static double
+write_fraction(const Tiff *t, uint8_t *p, int type, uint32_t over, uint32_t under)
+{
+	const double v = over / (double) under;
+	uint64_t bits;
+	memcpy(&bits, &v, 8);
+	write_number(t, p, type == 5 ? over : t->big ? bits >> 32 : bits);
+	write_number(t, p + 4, type == 5 ? under : t->big ? bits : bits >> 32);
+	return v;
+}
+
+/* Fractions as black and white for each color. They can be less than one level apart, and white can be below black. */
+static void
+random_levels(Tiff *t, uint8_t *file)
+{
+	const int ink = t->colors == TIFF_CMYK, pairs = ink ? some(2) ? 4 : 1 : 3, narrow = some(4);
+	const uint32_t most = t->real ? 1 : (1u << t->bits) - 1, under = 1 + some(UINT32_MAX / (most + 1) - 1);
+	const int type = some(3) ? 5 : 12;
+	t->black_white = (TiffValues) { .at = LEVELS, .count = 2 * pairs, .type = type, .shift = 3 };
+	for (int i = 0; i < pairs; i++) {
+		uint32_t level[2] = { some(most * under), some(most * under) };
+		if (i == narrow || (pairs == 1 && !narrow))
+			level[0] = (level[1] = (some(most) + 1) * under - some(2)) - 1 - some(2);
+		else if (t->colors == TIFF_YCC) {
+			/* Not so narrow that a sum depends on how far the largest numbers go */
+			level[0] = some(under * 100);
+			level[1] = level[0] + under * 100;
+		}
+		const int turned = some(4) == 0;
+		for (int k = 0; k < 2; k++)
+			levels[2 * i + k] = write_fraction(t, file + LEVELS + 16 * i + 8 * k, type, level[k ^ turned], under);
+	}
+}
+
+/* The weights of the colors in the brightness, and the white of L*a*b*. Both are usually missing. */
+static void
+random_weights(Tiff *t, uint8_t *file)
+{
+	static const double usual[3] = { 0.299, 0.587, 0.114 }, paper[2] = { 96.4250 / (96.4250 + 100 + 82.4680), 100 / (96.4250 + 100 + 82.4680) };
+	const int own = some(2), red = 100 + some(300), blue = 50 + some(200);
+	memcpy(luma, usual, sizeof(luma));
+	memcpy(white, paper, sizeof(white));
+	if (own && t->colors == TIFF_YCC) {
+		t->luma = (TiffValues) { .at = LUMA, .count = 3, .type = 5, .shift = 3 };
+		for (int i = 0; i < 3; i++)
+			luma[i] = write_fraction(t, file + LUMA + 8 * i, 5, i == 0 ? red : i == 2 ? blue : 1000 - red - blue, 1000);
+	}
+	if (own && t->colors == TIFF_LAB) {
+		t->white = (TiffValues) { .at = WHITE, .count = 2, .type = 5, .shift = 3 };
+		for (int i = 0; i < 2; i++)
+			white[i] = write_fraction(t, file + WHITE + 8 * i, 5, 3000 + some(1000), 10000);
+	}
+}
+
+/* A kind of picture without shared colors. Its file has what random_levels() and a palette need. */
+static Tiff
+random_kind(uint8_t *file, size_t size)
+{
+	static const enum TiffColors colors[7] = { TIFF_GRAY, TIFF_RGB, TIFF_PALETTE, TIFF_CMYK, TIFF_LAB, TIFF_LIGHTNESS, TIFF_YCC };
+	static const int channels[7] = { 1, 3, 1, 4, 3, 1, 3 };
+	const int kind = some(7);
 	Tiff t = { .file = file, .size = size, .big = some(2), .colors = colors[kind], .channels = channels[kind], .compression = TIFF_LZW };
 	t.part_w = 1 + some(some(4) ? 70 : 700);
 	t.bits = 1 << some(6);
@@ -31,6 +98,8 @@ random_kind(const uint8_t *file, size_t size)
 		t.bits = 16;
 	else if (kind == 2 && t.bits > 8)
 		t.bits = 8;
+	else if (kind > 4)
+		t.bits = 8;
 	t.real = t.bits == 32;
 	t.predictor = !some(3) ? 1 : t.real && some(2) ? 3 : 2;
 	t.inverted = kind == 0 && some(2);
@@ -39,6 +108,9 @@ random_kind(const uint8_t *file, size_t size)
 	t.alpha = more ? some(3) : TIFF_OPAQUE;
 	t.skip = t.alpha ? some(more) : 0;
 	t.palette = (TiffValues) { .count = 3 << (t.bits < 8 ? t.bits : 8), .type = 3, .shift = 1 };
+	if ((kind == 1 || kind == 3 || kind == 6) && some(2))
+		random_levels(&t, file);
+	random_weights(&t, file);
 	t.w = t.part_w;
 	t.across_y = t.down_y = 1;
 	if (tiff_measure(&t))
@@ -101,21 +173,116 @@ is_level(const Tiff *t, uint32_t v, int level)
 
 /* ---- Pixels ---- */
 
-static uint16_t
-sample_word(const uint8_t *s, int i)
+/* Do the samples keep all of their 16 bits? */
+static int
+is_wide(const Tiff *t)
 {
-	uint16_t word;
-	memcpy(&word, s + 2 * i, 2);
+	return t->bits == 16 && (t->colors == TIFF_LAB || t->colors == TIFF_CMYK || t->black_white.count);
+}
+
+static double
+sample(const Tiff *t, const uint8_t *s, int i)
+{
+	uint16_t word = s[i];
+	if (is_wide(t))
+		memcpy(&word, s + 2 * i, 2);
+	if (t->colors == TIFF_LAB && (i == 1 || i == 2))
+		return is_wide(t) ? (int16_t) word : (int8_t) word;
 	return word;
 }
 
-/* The color of a pixel: red, green, blue and alpha */
-static void
-exact_color(const Tiff *t, const uint8_t *s, int color[4])
+static double
+clamp(double v, double low, double high)
 {
-	const int count = 1 << (t->bits < 8 ? t->bits : 8);
-	const int inks = t->colors == TIFF_CMYK && t->bits == 16;
-	for (int k = 0; k < 3; k++)
+	return fmin(fmax(v, low), high);
+}
+
+/* Number i of the levels, for samples from 0 to 255 or 65535 */
+static double
+exact_level(const Tiff *t, int i)
+{
+	return is_wide(t) ? levels[i] : levels[i] * 255 / (t->real ? 1 : (1 << t->bits) - 1);
+}
+
+/* How far a sample is from the first to the second level of its color. Inks have no ink first. */
+static double
+part_of_range(const Tiff *t, double v, int k)
+{
+	if (!t->black_white.count)
+		return v / (is_wide(t) ? 65535 : 255);
+	const int first = t->black_white.count == 2 ? 0 : 2 * k;
+	const double from = exact_level(t, first), to = exact_level(t, first + 1);
+	return clamp((v - from) / (to - from), 0, 1);
+}
+
+/* Section 21 */
+static void
+exact_ycc(const Tiff *t, const uint8_t *s, double color[4])
+{
+	static const double usual[6] = { 0, 255, 128, 255, 128, 255 };
+	double part[3];
+	for (int i = 0; i < 3; i++) {
+		const double from = t->black_white.count ? exact_level(t, 2 * i) : usual[2 * i];
+		const double to = t->black_white.count ? exact_level(t, 2 * i + 1) : usual[2 * i + 1];
+		part[i] = (s[i] - from) * (i ? 127 : 255) / (to - from);
+	}
+	const double red = part[0] + (2 - 2 * luma[0]) * part[2], blue = part[0] + (2 - 2 * luma[2]) * part[1];
+	color[0] = clamp(red, 0, 255);
+	color[1] = clamp((part[0] - luma[0] * red - luma[2] * blue) / luma[1], 0, 255);
+	color[2] = clamp(blue, 0, 255);
+}
+
+/* The light of a screen, from 0 to 100, as levels like those of libtiff. The table there and here has steps. */
+static double
+screen(double light, double change)
+{
+	return 255 * pow((clamp(light + change, 1, 100) - 1) / 99, 1 / 2.4);
+}
+
+/* Section 23. The result is one color of the screen from 0 to 100. */
+static double
+exact_lab(double l, double a, double b, int k)
+{
+	static const double matrix[3][3] = { { 3.2410, -1.5374, -0.4986 }, { -0.9692, 1.8760, 0.0416 }, { 0.0556, -0.2040, 1.0570 } };
+	const double whole[3] = { 100 * white[0] / white[1], 100, 100 * (1 - white[0] - white[1]) / white[1] };
+	const double y = l < 8.856 ? l * 100 / 903.292 : 100 * pow((l + 16) / 116, 3), root = l < 8.856 ? 7.787 * y / 100 + 16 / 116. : (l + 16) / 116;
+	const double roots[3] = { root + a / 500, root, root - b / 200 };
+	double sum = 0;
+	for (int i = 0; i < 3; i++) {
+		const double v = roots[i];
+		sum += matrix[k][i] * (i == 1 ? y : v < 0.2069 ? whole[i] * (v - 0.13793) / 7.787 : whole[i] * v * v * v);
+	}
+	return sum;
+}
+
+static double
+exact_lightness(double l)
+{
+	const double y = l <= 8 ? l / 903.3 : pow((l + 16) / 116, 3);
+	return 255 * (y <= 0.0031308 ? 12.92 * y : 1.055 * pow(y, 1 / 2.4) - 0.055);
+}
+
+/* The color of a pixel: red, green, blue and alpha. off: how far it can be from that. Section 18: associated samples are
+ * multiplied by the opacity, whatever they mean. If they are proportional to light, the order doesn't matter,
+ * and the opacity goes out of the rounded colors. This is also so if 0 is white: other programs agree on that. */
+static void
+exact_color(const Tiff *t, const uint8_t *s, double color[4], double off[4])
+{
+	const int count = 1 << (t->bits < 8 ? t->bits : 8), at = t->channels + t->skip;
+	const double most = is_wide(t) ? 65535 : 255, scale = t->colors == TIFF_PALETTE ? 255 / (count - 1) : 1;
+	const double a = t->alpha ? sample(t, s, at) * scale / most : 1;
+	const int associated = t->alpha == TIFF_ASSOCIATED && a > 0;
+	const int linear = t->colors != TIFF_CMYK && t->colors != TIFF_LAB && t->colors != TIFF_LIGHTNESS;
+	const double times = associated && !linear ? 1 / a : 1;
+	double v[4] = { 0 };
+	for (int k = 0; k < t->channels; k++) {
+		const double full = t->colors == TIFF_RGB || t->colors == TIFF_CMYK ? part_of_range(t, sample(t, s, k), k) : sample(t, s, k) / most;
+		v[k] = clamp(full * times, -1, 1);
+	}
+	if (t->colors == TIFF_YCC)
+		exact_ycc(t, s, color);
+	for (int k = 0; k < 3; k++) {
+		off[k] = 0.501;
 		switch (t->colors) {
 		case TIFF_GRAY:
 			color[k] = t->inverted ? 255 - s[0] : s[0];
@@ -124,18 +291,35 @@ exact_color(const Tiff *t, const uint8_t *s, int color[4])
 			color[k] = s[0] >= count ? 0 : lround(number(t, t->file + 2 * (k * count + s[0]), 2) * 255. / 65535);
 			break;
 		case TIFF_CMYK:
-			color[k] = inks ? lround(255. * (1 - sample_word(s, k) / 65535.) * (1 - sample_word(s, 3) / 65535.)) :
-				lround((255 - s[k]) * (255 - s[3]) / 255.);
+			color[k] = 255 * (1 - v[k]) * (1 - v[3]);
 			break;
-		default:
-			color[k] = s[k];
+		case TIFF_LIGHTNESS:
+			color[k] = exact_lightness(100 / 255. * (associated ? lround(fmin(255. * s[0] / s[at], 255)) : s[0]));
+			break;
+		case TIFF_LAB: {
+			/* 127 and 255 are the largest numbers for 8 bits, or 256 times as much. */
+			const double unit = is_wide(t) ? 65535 / 256. : 255;
+			const double light = exact_lab(100 * v[0], clamp(unit * v[1], -128, 128), clamp(unit * v[2], -128, 128), k);
+			const double low = screen(light, -0.08), high = screen(light, 0.08);
+			color[k] = (low + high) / 2;
+			off[k] = (high - low) / 2 + 0.6;
+			break;
 		}
-	const int scale = t->colors == TIFF_PALETTE ? 255 / (count - 1) : 1;
-	const int at = t->channels + t->skip;
-	const int a = color[3] = !t->alpha ? 255 : inks ? lround(sample_word(s, at) / 257.) : s[at] * scale;
-	if (t->alpha == TIFF_ASSOCIATED && a)
-		for (int k = 0; k < 3; k++)
-			color[k] = fmin(lround(color[k] * 255. / a), 255);
+		case TIFF_RGB:
+			color[k] = 255 * v[k];
+			break;
+		case TIFF_YCC:
+			break;
+		}
+		if (associated && linear) {
+			const int exact = !t->black_white.count && t->colors != TIFF_YCC;
+			const double seen = fmax(lround(255 * a), 1);
+			color[k] = fmin((exact ? lround(color[k]) : color[k]) * 255 / seen, 255);
+			off[k] = exact ? 0.501 : 0.501 + 0.501 * 255 / seen;
+		}
+	}
+	color[3] = 255 * a;
+	off[3] = 0.501;
 }
 
 static void
@@ -147,12 +331,16 @@ check_pixels(const Tiff *t, const uint8_t *samples)
 		fail("no colors for %s", describe(t));
 	tiff_pixels(p, samples, out, t->part_w);
 	for (int x = 0; x < t->part_w; x++) {
-		int color[4];
-		const int bytes = t->colors == TIFF_CMYK && t->bits == 16 ? 2 : 1;
-		exact_color(t, samples + bytes * t->samples * x, color);
+		double c[4], off[4];
 		const uint8_t *const o = out + 4 * x;
-		if (o[2] != color[0] || o[1] != color[1] || o[0] != color[2] || o[3] != color[3]) {
-			fail("%d %d %d %d instead of %d %d %d %d at %d: %s", o[2], o[1], o[0], o[3], color[0], color[1], color[2], color[3], x, describe(t));
+		exact_color(t, samples + (is_wide(t) ? 2 : 1) * t->samples * x, c, off);
+		const int seen[4] = { o[2], o[1], o[0], o[3] };
+		int bad = fabs(seen[3] - c[3]) > off[3];
+		/* What color a pixel would have that nobody sees doesn't matter. */
+		for (int k = 0; k < 3 && seen[3]; k++)
+			bad |= fabs(seen[k] - c[k]) > off[k];
+		if (bad) {
+			fail("%d %d %d %d instead of %.3f %.3f %.3f %.3f at %d: %s", seen[0], seen[1], seen[2], seen[3], c[0], c[1], c[2], c[3], x, describe(t));
 			break;
 		}
 	}
@@ -191,7 +379,7 @@ check_row(const Tiff *t)
 	fill(t, raw, row + TIFF_SLACK);
 	exact_numbers(t, raw, v, count);
 	const uint8_t *const samples = tiff_samples(t, raw, line);
-	const int wide = (t->colors == TIFF_LAB || t->colors == TIFF_CMYK) && t->bits == 16;
+	const int wide = is_wide(t);
 	for (int i = 0; i < count; i++) {
 		uint16_t word = samples[i];
 		if (wide)
@@ -201,9 +389,7 @@ check_row(const Tiff *t)
 			break;
 		}
 	}
-	/* tiff.c checks the colors of L*a*b*, which don't have any vectors. */
-	if (t->colors != TIFF_LAB)
-		check_pixels(t, samples);
+	check_pixels(t, samples);
 	rows_read++;
 	free(v);
 	free(line);
@@ -214,15 +400,14 @@ int
 main(int argc, char **argv)
 {
 	const int count = rounds(argc, argv, 60000);
-	enum { COLORS = 2 * 3 * 256 };
-	uint8_t *const file = malloc(COLORS);
+	uint8_t *const file = malloc(FILE_SIZE);
 	for (int i = 0; i < count; i++) {
 		const int small = !some(4);
-		for (int k = 0; k < COLORS; k++)
+		for (int k = 0; k < FILE_SIZE; k++)
 			file[k] = some(256);
-		const Tiff t = random_kind(file, COLORS);
+		const Tiff t = random_kind(file, FILE_SIZE);
 		/* A very dark palette */
-		for (int k = !t.big; small && k < COLORS; k += 2)
+		for (int k = !t.big; small && k < LEVELS; k += 2)
 			file[k] = 0;
 		check_row(&t);
 	}

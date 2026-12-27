@@ -332,12 +332,12 @@ gif.c
     scan_data: 65536
     scan_gif: 65536
 jpeg-bits.h
-    ac_entries 1: 4 bytes + 65536
-    ac_entries 2: 8 bytes + 65536
+    ac_entries 1: 4 bytes + 32 pixels + 65536
+    ac_entries 2: 8 bytes + 4 pixels + 65536
     ac_entries 3: 512 bytes + 65536
     ac_table 1: 1024 bytes + 65536
     ac_table 2: 0.25 bytes + 65536
-    ac_table 3: 2 bytes + 65536
+    ac_table 3: 2 bytes + 8 pixels + 65536
     behind_fill: 65536
     bits_fetch: 1 bytes + 65536
     dc_table 1: 0.125 bytes + 65536
@@ -469,8 +469,8 @@ jpeg-rare.h
     plain_row 2: 0.25 pixels + 65536
 jpeg-reader.c
     add_bits: 0.25 pixels + 65536
-    add_bits_known 1: 8 bytes + 65536
-    add_bits_known 2: 8 bytes + 65536
+    add_bits_known 1: 8 bytes + 2 pixels + 65536
+    add_bits_known 2: 8 bytes + 2 pixels + 65536
     add_component 1: 65536
     add_component 2: 65536
     add_up 1: 65536
@@ -1044,7 +1044,7 @@ tiff-jpeg.c
     put_old_file copy: 65536
     put_old_header: 65536
     put_old_scan: 65536
-    put_old_table: 65536
+    put_old_table: 1 pixels + 65536
     put_old_tables: 65536
     put_part: 65536
     put_shared_tables: 4 pixels + 65536
@@ -1079,6 +1079,10 @@ tiff-lzw.c
     read_single_codes 2: 32 pixels + 65536
     tiff_lzw_read: 4 pixels + 65536
 tiff-pixels.c
+    associated_lightness_row: 4 pixels + 65536
+    associated_pixel: 16 pixels + 262144
+    associated_row 1: 4 pixels + 65536
+    associated_row 2: 16 pixels + 262144
     cmyk_row: 1 pixels + 65536
     few_colors_row: 0.015625 pixels + 65536
     gray_row 1: 0.25 pixels + 65536

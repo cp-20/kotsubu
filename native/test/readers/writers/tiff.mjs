@@ -39,34 +39,37 @@ export function tiff(chunks, tags, big, prefix = Buffer.alloc(0), suffix = Buffe
 
 // Section 22, JPEGProc 14. Each difference with k significant bits has k ones and a zero before it.
 // With the complete stream the strip starts after SOS. Without it, the tables are separate and
-// each strip begins a new restart interval (T.81 H.1.1).
-export function oldLossless({ some, between }, n, predictor, shift, complete) {
+// each strip begins a new restart interval (T.81 H.1.1). So does each tile, which has all of its pixels (section 15).
+export function oldLossless({ some, between }, n, predictor, shift, complete, tiled = false) {
     const w = between(6, 27), h = between(8, 23), big = some(2), orientation = between(1, 8), rows = between(1, 5);
-    const names = n === 1 ? [1] : [82, 71, 66], repeat = v => names.map(() => v);
-    const values = many(w * h * n, i => i ? some(256 >> shift) : 0); // With no shift the first byte needs stuffing.
-    const strips = many(Math.ceil(h / rows), r => {
-        const start = r * rows * w * n, end = Math.min(start + rows * w * n, values.length);
+    const names = n === 1 ? [1] : [82, 71, 66], repeat = v => names.map(() => v), tileW = 16 * between(1, 2), line = tiled ? Math.ceil(w / tileW) * tileW : w;
+    const values = many(line * 32 * n, i => i ? some(256 >> shift) : 0); // With no shift the first byte needs stuffing.
+    const scan = (left, top, w, h) => {
         let bits = "";
-        for (let i = start; i < end; i++) {
-            const a = values[i - n], b = values[i - n * w], c = values[i - n * w - n], first = i % (w * n) < n;
-            const expected = i < start + w * n ? first ? 128 >> shift : a : first ? b :
+        for (let i = 0; i < w * h * n; i++) {
+            const x = Math.floor(i / n) % w, y = Math.floor(i / n / w), at = ((top + y) * line + left + x) * n + i % n;
+            const a = values[at - n], b = values[at - n * line], c = values[at - n * line - n];
+            const expected = !y ? x ? a : 128 >> shift : !x ? b :
                 [0, a, b, c, a + b - c, a + ((b - c) >> 1), b + ((a - c) >> 1), (a + b) >> 1][predictor];
-            const d = values[i] - expected, k = 32 - Math.clz32(Math.abs(d));
+            const d = values[at] - expected, k = 32 - Math.clz32(Math.abs(d));
             bits += "1".repeat(k) + "0" + (k ? (d < 0 ? d + (1 << k) - 1 : d).toString(2).padStart(k, "0") : "");
         }
         return Buffer.from(many(Math.ceil(bits.length / 8), i => parseInt(bits.slice(i * 8, i * 8 + 8).padEnd(8, "1"), 2))
             .flatMap(v => v === 255 ? [v, 0] : [v]));
-    });
+    };
+    const strips = many(Math.ceil(h / rows), i => scan(0, i * rows, w, Math.min(rows, h - i * rows)));
     const table = bytes(many(16, i => +(i < 10)), many(10, i => i)), interval = rows * w;
     const head = bytes(255, 216, segment(196, 0, table), segment(195, 8, 0, h, 0, w, n, names.flatMap(id => [id, 17, 0])),
         segment(221, interval >> 8, interval & 255), segment(218, n, names.flatMap(id => [id, 0]), predictor, 0, shift));
-    const scan = bytes(strips.flatMap((s, i) => i ? [255, 208 + (i - 1) % 8, s] : [s])), tail = bytes(255, 217), jpeg = bytes(head, scan, tail);
+    const all = bytes(strips.flatMap((s, i) => i ? [255, 208 + (i - 1) % 8, s] : [s])), tail = bytes(255, 217), jpeg = bytes(head, all, tail);
     const tags = { 256: w, 257: h, 258: repeat(8), 262: n === 1 ? 1 : 2, 274: orientation, 277: n, 278: h, 284: 1 };
     const old = { ...tags, 259: 6, 512: 14, 515: interval, 517: repeat(predictor), ...shift && { 518: repeat(shift) }, 520: repeat(complete ? 15 : 8) };
-    const file = complete ? tiff([scan], { ...old, 513: 8, 514: jpeg.length }, big, head, tail) : tiff(strips, { ...old, 278: rows }, big, table);
-    const known = many(w * h, i => [...[0, 1, 2].map(j => values[n * i + (n === 1 ? 0 : j)] << shift), 255]);
+    const tiles = tiled && many(Math.ceil(h / 16) * line / tileW, i => scan(i * tileW % line, Math.floor(i * tileW / line) * 16, tileW, 16));
+    const file = complete ? tiff([all], { ...old, 513: 8, 514: jpeg.length }, big, head, tail) :
+        tiled ? tiff(tiles, { ...old, 278: h, 322: tileW, 323: 16, 515: tileW * 16 }, big, table) : tiff(strips, { ...old, 278: rows }, big, table);
+    const known = many(w * h, i => [...[0, 1, 2].map(j => values[n * (Math.floor(i / w) * line + i % w) + (n === 1 ? 0 : j)] << shift), 255]);
     return { file, modern: tiff([jpeg], { ...tags, 259: 7 }, big), w, h, known, orientation, format: "tiff",
-        kind: `old lossless JPEG, ${n} channels, predictor ${predictor}, shift ${shift}, complete ${complete}` };
+        kind: `old lossless JPEG, ${w} × ${h} with ${n} channels, predictor ${predictor}, shift ${shift}, complete ${complete}, ${tiled ? `tiles with ${tileW} columns` : "strips"}` };
 }
 
 // TIFF 6.0 section 11 and table 4 of T.4. Each strip has a pair of identical rows.
@@ -192,17 +195,56 @@ export function ycc({ between, some }, luma, video, jpeg, values = many(4, () =>
     return { ...picture, known, kind: `YCbCr with weights ${luma}, video ${video}, JPEG ${jpeg}` };
 }
 
-// Section 23 permits just L* for monochrome images. A neutral sRGB color has the same relative luminance in each channel.
+// Section 23: the light of L* for a neutral color, from 0 to 1. A neutral sRGB color has the same relative luminance in each channel.
+function neutral(l) {
+    const y = l <= 8 ? l / 903.3 : ((l + 16) / 116) ** 3;
+    return y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055;
+}
+
+// Section 23 permits just L* for monochrome images.
 export function lightness({ some }, alpha, planar, jpeg) {
     const values = [[0], [255], [some(21)], [32 + some(201)]];
     if (alpha) for (const pixel of values) pixel.push(1 + some(255));
     const { pixels, ...picture } = squares(values, { 262: 8, ...alpha ? { 338: 2 } : {} }, jpeg, some(2), 8, planar);
     const known = pixels.map(([l, a = 255]) => {
-        const light = l * 100 / 255, y = light <= 8 ? light / 903.3 : ((light + 16) / 116) ** 3;
-        const v = y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055;
+        const v = neutral(l * 100 / 255);
         return [v * a, v * a, v * a, a];
     });
     return { ...picture, known, kind: `L* only, alpha ${alpha}, planar ${planar}, JPEG ${jpeg}` };
+}
+
+// Section 18: samples of any kind can be multiplied by the opacity, and then they have to say the same as those which aren't.
+// `straight` is the same picture with samples that aren't multiplied. Its colors are only known without L*a*b*.
+export function opacity({ some, between }, colors, bits, associated, planar, skip, jpeg = false) {
+    const high = 2 ** bits - 1, part = [3, 5, 15][some(3)], most = high / part, half = (high - 1) / 2;
+    const [photo, channels] = { white: [0, 1], black: [1, 1], rgb: [2, 3], inks: [5, 4], lab: [8, 3], lightness: [8, 1] }[colors];
+    const light = i => colors === "lab" && i % channels ? between(-Math.floor(half / part), Math.floor(half / part)) : some(most + 1);
+    // All products are whole numbers.
+    const values = many(4, i => ({ v: many(channels, j => part * light(j)), a: i ? Math.ceil(part / 3) + some(part - Math.ceil(part / 3) + 1) : part - 1 }));
+    // Where 0 is white, other programs agree that the light was multiplied, and not the darkness.
+    const times = (v, a) => colors === "white" ? high - (high - v) * a / part : v * a / part;
+    const samples = multiplied => values.map(({ v, a }) => [...v.map(v => (multiplied ? times(v, a) : v) & high), ...many(skip, () => some(high + 1)), a * most]);
+    const fields = kind => ({ 262: photo, 338: [...Array(skip).fill(0), kind] }), big = some(2);
+    const { pixels, ...picture } = squares(samples(associated), fields(associated ? 1 : 2), jpeg, big, bits, planar);
+    const known = pixels.map((_, i) => {
+        const { v, a } = values[2 * (i >> 7) + (i >> 3 & 1)], [r, g = r, b = r, k = 0] = v.map(v => v / high), opaque = 255 * a / part;
+        const rgb = { white: () => Array(3).fill(1 - r), inks: () => [r, g, b].map(ink => (1 - ink) * (1 - k)), lightness: () => Array(3).fill(neutral(100 * r)) }[colors]?.() ?? [r, g, b];
+        return [...rgb.map(v => v * opaque), opaque];
+    });
+    // Gray and RGB lose bits before the opacity goes.
+    const loses = associated && bits > 8 && ["white", "black", "rgb"].includes(colors);
+    return { ...picture, known, straight: squares(samples(false), fields(2), jpeg, big, bits, planar).file, ...loses && { most: 2.1 },
+        kind: `${colors} with ${bits} bits, ${associated ? "associated" : "straight"} opacity behind ${skip} others, planar ${planar}, JPEG ${jpeg}` };
+}
+
+// Sections 20 and 21: the levels of black and white are fractions, and can be less than one sample apart.
+export function closeLevels({ some, between }, bits, ycc) {
+    const under = bits === 8 ? 1e7 : 65000, one = 1 << (bits - 8), middle = one * between(20, 235), before = between(1, 9), behind = between(1, 9);
+    const pair = [middle * under - before, under, middle * under + behind, under];
+    const values = [middle, middle - 1, middle + 1, middle].map(v => ycc ? [v, 128, 128] : [v, v, v]);
+    const { pixels, ...picture } = squares(values, { 262: ycc ? 6 : 2, ...ycc && { 530: [1, 1] }, 532: ycc ? [...pair, 128, 1, 255, 1, 128, 1, 255, 1] : [...pair, ...pair, ...pair] }, false, some(2), bits);
+    const known = pixels.map(([v]) => [...Array(3).fill(v < middle ? 0 : v > middle ? 255 : 255 * before / (before + behind)), 255]);
+    return { ...picture, known, kind: `${ycc ? "YCbCr" : "RGB"} with ${bits} bits, black at ${pair.slice(0, 2).join("/")} and white at ${pair.slice(2).join("/")}` };
 }
 
 // Section 21: the two chrominance planes have fewer rows or columns, but as many strips or tiles as Y.

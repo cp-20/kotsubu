@@ -210,7 +210,7 @@ if (wants("a damaged end")) for (const [w, h, frames] of [[2053, 3, 2], [3, 2053
 
 const [stills, movies] = await addNoise(() => v, []), kinds = [...stills, ...movies].filter(kind => kind !== "pixels" && kind !== "pixelMovie" && wants(kind)), cases = [];
 // Each frame needs a new row and column, and colors with half the resolution need two pixels.
-const least = { growing: [15, 6], tiffOld: [2, 2] };
+const least = { growing: [15, 6], tiffOld: [2, 2], tiffOldTile: [2, 2] };
 for (let i = 0; i < rounds && kinds.length; i++) {
     const kind = kinds[i % kinds.length], moving = movies.includes(kind), [leastW, leastH] = least[kind] ?? [1, 1];
     // Sides of all magnitudes

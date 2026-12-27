@@ -912,28 +912,41 @@ damage(File *f)
 		f->data[some(2) ? some(f->size) : some(smaller(f->size, 500))] = some(256);
 }
 
-/* libtiff does not read these gray pictures. Compare with the JPEG samples after
- * quantization, including the last partial block. Each strip starts on a block row. */
-static Picture
-gray_jpeg(const OldJpeg *o, const uint8_t *pixels)
+/* Read a JPEG file into the picture, whose sides it can exceed. */
+static void
+read_old_part(const File *f, Picture *p, int left, int top)
 {
-	File f = old_jpeg_rows(o, pixels, o->h, 0);
 	struct jpeg_decompress_struct c;
 	struct jpeg_error_mgr errors;
 	c.err = jpeg_std_error(&errors);
 	jpeg_create_decompress(&c);
-	jpeg_mem_src(&c, f.data, f.size);
+	jpeg_mem_src(&c, f->data, f->size);
 	jpeg_read_header(&c, TRUE);
 	c.out_color_space = JCS_EXT_BGRA;
 	jpeg_start_decompress(&c);
-	Picture p = { .w = o->w, .h = o->h, .pixels = malloc(4 * o->w * o->h) };
-	while (c.output_scanline < c.output_height) {
-		JSAMPROW row = p.pixels + 4 * o->w * c.output_scanline;
-		jpeg_read_scanlines(&c, &row, 1);
+	uint8_t *const row = malloc(4 * c.output_width);
+	for (int y = top; c.output_scanline < c.output_height; y++) {
+		jpeg_read_scanlines(&c, (JSAMPROW[1]) { row }, 1);
+		if (y < p->h)
+			memcpy(p->pixels + 4 * (y * p->w + left), row, 4 * smaller(c.output_width, p->w - left));
 	}
+	free(row);
 	jpeg_finish_decompress(&c);
 	jpeg_destroy_decompress(&c);
-	free(f.data);
+}
+
+/* libtiff does not read these gray pictures. Compare them and tiles with the JPEG samples after
+ * quantization, including the last partial block. Each strip starts on a block row. */
+static Picture
+old_reference(const OldJpeg *o, const uint8_t *pixels)
+{
+	Picture p = { .w = o->w, .h = o->h, .pixels = malloc(4 * o->w * o->h) };
+	const int count = o->tile_w ? old_columns(o) * ((o->h + o->tile_h - 1) / o->tile_h) : 1;
+	for (int i = 0; i < count; i++) {
+		File f = o->tile_w ? old_jpeg_tile(o, pixels, i) : old_jpeg_rows(o, pixels, o->h, 0);
+		read_old_part(&f, &p, i % old_columns(o) * o->tile_w, i / old_columns(o) * o->tile_h);
+		free(f.data);
+	}
 	return p;
 }
 
@@ -947,7 +960,14 @@ check_old_jpeg(void)
 		o.across = 1 + some(2);
 		o.down = o.across == 2 ? 1 + some(2) : 1;
 	}
-	if (o.way != OLD_STRIP && some(3))
+	if (!some(3)) {
+		o.way = OLD_TABLES;
+		o.coefficients = 0;
+		o.tile_w = 16 * (1 + some(some(2) ? 3 : 14));
+		o.tile_h = 16 * (1 + some(4));
+		o.restart = some(2) ? 0 : 1 + some(20);
+	}
+	else if (o.way != OLD_STRIP && some(3))
 		o.strip_h = 8 * o.down * (1 + some(6));
 	uint8_t *const pixels = malloc((size_t) o.w * o.h * o.samples);
 	const float slope[3] = { some(100) / 200.f, some(100) / 400.f, some(100) / 400.f };
@@ -956,10 +976,10 @@ check_old_jpeg(void)
 		pixels[i] = 128 + 60 * sinf((k ? x + y : x - y) * slope[k] / 8);
 	}
 	File f = write_old_jpeg(&o, pixels);
-	Picture here = ours(&f), there = o.samples == 1 ? gray_jpeg(&o, pixels) : reference(&f);
-	char name[200];
-	snprintf(name, sizeof(name), "old JPEG file %dx%d samples %d shared %dx%d quality %d strip %d way %d coefficients %d", o.w, o.h, o.samples,
-		o.across, o.down, o.quality, o.strip_h, o.way, o.coefficients);
+	Picture here = ours(&f), there = o.samples == 1 || o.tile_w ? old_reference(&o, pixels) : reference(&f);
+	char name[240];
+	snprintf(name, sizeof(name), "old JPEG file %dx%d samples %d shared %dx%d quality %d strip %d tiles %dx%d restart %d way %d coefficients %d", o.w, o.h, o.samples,
+		o.across, o.down, o.quality, o.strip_h, o.tile_w, o.tile_h, o.restart, o.way, o.coefficients);
 	if (there.status)
 		fail("%d of the library, and %d here for this %s", there.status, here.status, name);
 	else if (here.status)

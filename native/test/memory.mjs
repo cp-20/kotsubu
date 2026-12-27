@@ -97,7 +97,7 @@ function compare(stages) {
 
 const [stills, movies] = await addNoise(() => v, []);
 // Each frame needs a new row and column, and colors with half the resolution need two pixels.
-const least = { growing: [15, 6], tiffOld: [2, 2] };
+const least = { growing: [15, 6], tiffOld: [2, 2], tiffOldTile: [2, 2] };
 
 function randomCases(rounds, seed) {
     const random = n => Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);

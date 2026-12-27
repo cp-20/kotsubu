@@ -253,6 +253,16 @@ export function sharedTables(tiles, size, rows = 16) {
         [324, ...many(tiles, i => 8 + i * tile.length)], [325, ...Array(tiles).fill(tile.length)], [347, tables]]);
 }
 
+// The same with the old kind of JPEG data. All tiles share their data, and each color has large tables of its own.
+export function oldTiles(tiles) {
+    const codes = (few, count) => Buffer.from([...Array(8).fill(0), few, count - few, ...Array(6).fill(0), ...many(count, i => i)]);
+    const kinds = [Buffer.alloc(64, 1), codes(12, 12), codes(255, 256)], data = [Buffer.alloc(32)], places = [];
+    let next = 8 + data[0].length;
+    for (const table of kinds) places.push(many(3, i => next + i * table.length)), data.push(table, table, table), next += 3 * table.length;
+    return tiffFile(Buffer.concat(data), [[256, 32], [257, 8 * tiles], [258, 8, 8, 8], [259, 6], [262, 6], [277, 3], [322, 16], [323, 16],
+        [324, ...Array(tiles).fill(8)], [325, ...Array(tiles).fill(32)], [512, 1], ...places.map((list, i) => [519 + i, ...list]), [530, 1, 1]]);
+}
+
 // A black gray picture of whole blocks with a restart marker behind each of them
 export function restarts(side) {
     const count = (side / 8) ** 2, sides = [side >> 8, side & 255, side >> 8, side & 255], one = kind => segment(0xc4, kind, 1, ...Array(15).fill(0), 0);
@@ -422,6 +432,7 @@ export function worstFiles(largest = false) {
         "tiff: tiles that are WebP files with many groups": [() => tilesWithGroups(3), limit],
         "tiff: tiles that share tables": [() => sharedTables(1000, 3500)],
         "tiff: tiles that share large tables": [() => sharedTables(1000, 200000), limit],
+        "tiff: tiles with old JPEG data that share tables": [() => oldTiles(1000)],
         "tiff: small tiles with JPEG data": [() => noise(size(512, 2048), 1).tiff({ compression: "jpeg", quality: 50, tile: true, tileWidth: 16, tileHeight: 16 }).toBuffer()],
         "jpeg: a scan for each bit": [() => manyScans(...size([1448, 1448], [8000, 6500]), 63 * 14 + 1), "read", size(whole, { width: 2000 })],
         "jpeg: scans without end": [() => manyScans(1448, 1448, 20000), "DECODE_FAILED", whole],

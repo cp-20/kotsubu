@@ -67,16 +67,23 @@ between(float v, float low, float high)
 	return v > low ? v < high ? v : high : low;
 }
 
+/* The same for numbers from tags, which can be anything. */
+static double
+clipped(double v, double low, double high)
+{
+	return v > low ? v < high ? v : high : low;
+}
+
 /* 65536 times a number. The sum of three of them fits, whatever is in the tags. */
 static int
-fixed(float v)
+fixed(double v)
 {
-	return (int) (between(v, -8192, 8192) * 65536);
+	return (int) (clipped(v, -8192, 8192) * 65536);
 }
 
 /* The tag says which samples are black and white, or how far the colors reach. */
-static float
-stretched(int v, float black, float white, float range)
+static double
+stretched(int v, double black, double white, double range)
 {
 	return (v - black) * range / (white != black ? white - black : 1);
 }
@@ -88,12 +95,12 @@ start_range(TiffPixels *p, const Tiff *t)
 {
 	const TiffValues range = t->black_white;
 	const int ink = t->colors == TIFF_CMYK, channels = ink ? 4 : 3;
-	const float unit = t->bits < 8 ? 255 / ((1 << t->bits) - 1) : t->real ? 255 : 1;
+	const int unit = t->bits < 8 ? 255 / ((1 << t->bits) - 1) : t->real ? 255 : 1;
 	for (int k = 0; k < channels; k++)
 	COUNTS(k, channels, whole(p))
 	{
 		const unsigned first = range.count >= 2u * channels ? 2 * k : 0;
-		const float black = unit * tiff_real(t, range, first + ink), white = unit * tiff_real(t, range, first + !ink);
+		const double black = unit * tiff_real(t, range, first + ink), white = unit * tiff_real(t, range, first + !ink);
 		p->range.black[k] = black;
 		p->range.scale[k] = white != black ? 1 / (white - black) : 0;
 	}
@@ -101,9 +108,9 @@ start_range(TiffPixels *p, const Tiff *t)
 
 /* Can this be a level in a file? */
 static int
-usual(float v)
+usual(double v)
 {
-	return v > -1e9f && v < 1e9f;
+	return v > -1e9 && v < 1e9;
 }
 
 /* Section 21 of TIFF 6.0 */
@@ -114,7 +121,8 @@ PROMISE(
 	writes(whole(p))
 )
 {
-	float luma[3] = { 0.299f, 0.587f, 0.114f }, limits[6] = { 0, 255, 128, 255, 128, 255 };
+	float luma[3] = { 0.299f, 0.587f, 0.114f };
+	double limits[6] = { 0, 255, 128, 255, 128, 255 };
 	if (t->luma.count >= 3)
 		for (int i = 0; i < 3; i++)
 		COUNTS(i, 3, whole(luma))
@@ -137,8 +145,8 @@ PROMISE(
 	for (int i = 0; i < 256; i++)
 	COUNTS(i, 256, whole(p))
 	{
-		const float cb = stretched(i, limits[2], limits[3], 127), cr = stretched(i, limits[4], limits[5], 127);
-		p->brightness[i] = fixed(stretched(i, limits[0], limits[1], 255) + 0.5f);
+		const double cb = stretched(i, limits[2], limits[3], 127), cr = stretched(i, limits[4], limits[5], 127);
+		p->brightness[i] = fixed(stretched(i, limits[0], limits[1], 255) + 0.5);
 		p->red[i] = fixed(to_red * cr);
 		p->blue[i] = fixed(to_blue * cb);
 		p->green_r[i] = fixed(-green_r * cr);
@@ -197,6 +205,8 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 	const int alpha = t->channels + (t->planar ? 0 : t->skip);
 	p->alpha = t->alpha && alpha < p->step ? alpha : 0;
 	p->associated = t->alpha == TIFF_ASSOCIATED;
+	/* Where 0 is white, other programs agree that the light was multiplied, and not the darkness. */
+	p->early = p->associated && p->alpha && (t->colors == TIFF_CMYK || t->colors == TIFF_LAB || t->colors == TIFF_LIGHTNESS);
 	p->wide = TIFF_WIDE(t);
 	p->across = t->across_y;
 	p->down = t->down_y;
@@ -213,17 +223,17 @@ put_pixel(uint8_t *out, unsigned r, unsigned g, unsigned b)
 	memcpy(out, &v, 4);
 }
 
-static float
+static double
 light(const TiffPixels *p, int i, int v)
 {
-	return between((v - p->range.black[i]) * p->range.scale[i], 0, 1);
+	return clipped((v - p->range.black[i]) * p->range.scale[i], 0, 1);
 }
 
 static void
 ranged_pixel(const TiffPixels *p, uint8_t *out, int a, int b, int c, int k)
 {
-	const float white = p->colors == TIFF_CMYK ? 255 * light(p, 3, k) : 255;
-	put_pixel(out, white * light(p, 0, a) + 0.5f, white * light(p, 1, b) + 0.5f, white * light(p, 2, c) + 0.5f);
+	const double white = p->colors == TIFF_CMYK ? 255 * light(p, 3, k) : 255;
+	put_pixel(out, white * light(p, 0, a) + 0.5, white * light(p, 1, b) + 0.5, white * light(p, 2, c) + 0.5);
 }
 
 /* A level from 65536 times its value */
@@ -465,6 +475,78 @@ PROMISE(needs(ROW(p, in, row, count) && p->step >= 3 && (p->colors != TIFF_CMYK 
 	}
 }
 
+/* L* that was multiplied by the opacity */
+static void
+associated_lightness_row(const TiffPixels *p, const uint8_t *in, uint8_t *out, int count)
+PROMISE(needs(ROW(p, in, out, count) && p->alpha && !p->wide) writes(whole(out)))
+{
+	const int step = p->step;
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(out))
+	{
+		const uint8_t *const s = in + line_start(x, count, step);
+		const unsigned v = s[0], a = s[p->alpha];
+		memcpy(out + 4 * x, p->palette + (v < a ? (v * 255 + a / 2) / a : 255), 4);
+		out[4 * x + 3] = a;
+	}
+}
+
+/* Inks and L*a*b* whose samples v were multiplied by the opacity a. It uses all bits of both. */
+static void
+associated_pixel(const TiffPixels *p, uint8_t *out, const int v[4], int a)
+PROMISE(
+	needs(object(p, sizeof(TiffPixels)) && object(out, 4) && object(v, 4 * sizeof(int)) && a >= 1 && a <= (p->wide ? 65535 : 255))
+	writes(bytes(out, 4))
+)
+{
+	const double high = p->wide ? 65535 : 255;
+	if (p->colors == TIFF_LAB) {
+		const double light = p->wide ? 1 : 257, color = p->wide ? 1 : 256;
+		lab_pixel(p, out, clipped(light * v[0] * high / a, 0, 65535), clipped(color * v[1] * high / a, INT16_MIN, INT16_MAX),
+			clipped(color * v[2] * high / a, INT16_MIN, INT16_MAX));
+		return;
+	}
+	double left[4];
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, whole(left))
+	{
+		const double ink = p->ranged ? high * (1 - light(p, i, v[i])) : v[i];
+		left[i] = ink < a ? a - ink : 0;
+	}
+	/* Round once, after both the colored ink and black have absorbed light. */
+	const double black = 255 * left[3], all = (double) a * a;
+	put_pixel(out, black * left[0] / all + 0.5, black * left[1] / all + 0.5, black * left[2] / all + 0.5);
+}
+
+static void
+associated_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
+PROMISE(needs(ROW(p, in, row, count) && p->alpha && p->step >= 4) writes(whole(row)))
+{
+	const int step = p->step, wide = p->wide, lab = p->colors == TIFF_LAB;
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(row))
+	{
+		const size_t at = line_start(x, count, step);
+		uint16_t v[4], a;
+		if (wide) {
+			memcpy(v, in + 2 * at, 8);
+			memcpy(&a, in + 2 * (at + p->alpha), 2);
+		} else {
+			for (int i = 0; i < 4; i++)
+			COUNTS(i, 4, whole(v))
+				v[i] = in[at + i];
+			a = in[at + p->alpha];
+		}
+		uint8_t *const out = row + 4 * x;
+		const int red = !lab ? v[1] : wide ? (int16_t) v[1] : (int8_t) v[1], yellow = !lab ? v[2] : wide ? (int16_t) v[2] : (int8_t) v[2];
+		if (a)
+			associated_pixel(p, out, (const int[4]) { v[0], red, yellow, v[3] }, a);
+		else
+			put_pixel(out, 0, 0, 0);
+		out[3] = wide ? (a + 128) / 257 : a;
+	}
+}
+
 /* The colors of transparent pixels are multiplied by their alpha. Undo that. */
 static void
 separate_alpha(uint8_t *row, int count)
@@ -492,17 +574,21 @@ tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count
 		gray_row(p, samples, out, count);
 	else if (p->colors == TIFF_PALETTE && p->step == 1 && p->palette_scale > 1)
 		few_colors_row(p, samples, out, count);
+	else if (p->colors == TIFF_PALETTE && p->early)
+		associated_lightness_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY || p->colors == TIFF_PALETTE)
 		palette_row(p, samples, out, count);
 	else if (p->colors == TIFF_YCC)
 		ycc_row(p, samples, out, count);
+	else if (p->early)
+		associated_row(p, samples, out, count);
 	else if (p->colors == TIFF_CMYK && p->step == 4 && !p->ranged && !p->wide) {
 		few_samples(count, 4);
 		cmyk_row(samples, out, count);
 	}
 	else
 		other_row(p, samples, out, count);
-	if (p->associated)
+	if (p->associated && !p->early)
 		separate_alpha(out, count);
 }
 
