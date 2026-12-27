@@ -494,14 +494,14 @@ PROMISE(
 	{
 		const vec both = wasm_v128_load(weights + k), one = wasm_i32x4_shuffle(both, both, 1, 1, 1, 1), two = wasm_i32x4_shuffle(both, both, 3, 3, 3, 3);
 		const vec first = wasm_v128_load(p + 24 * k), second = wasm_v128_load(p + 24 * k + 16), third = wasm_v128_load(p + 24 * k + 32);
-#define ADD(sum, half, bytes, weight) sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(wasm_u16x8_extend_##half##_u8x16(bytes), weight))
-		ADD(blue, low, first, one);
-		ADD(green, high, first, one);
-		ADD(red, low, second, one);
+#define ADD(sum, extend, bytes, weight) sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(extend(bytes), weight))
+		ADD(blue, wasm_u16x8_extend_low_u8x16, first, one);
+		ADD(green, wasm_u16x8_extend_high_u8x16, first, one);
+		ADD(red, wasm_u16x8_extend_low_u8x16, second, one);
 		SUMS_IN_ORDER(red, green, blue);
-		ADD(blue, high, second, two);
-		ADD(green, low, third, two);
-		ADD(red, high, third, two);
+		ADD(blue, wasm_u16x8_extend_high_u8x16, second, two);
+		ADD(green, wasm_u16x8_extend_low_u8x16, third, two);
+		ADD(red, wasm_u16x8_extend_high_u8x16, third, two);
 #undef ADD
 		SUMS_IN_ORDER(red, green, blue);
 	}

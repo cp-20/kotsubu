@@ -300,6 +300,12 @@ wasm_i16x8_add_sat(v128_t a, v128_t b)
 }
 
 static inline v128_t
+wasm_i16x8_sub_sat(v128_t a, v128_t b)
+{
+	return WASM_EACH(8, h, (int16_t) NEAREST(a.h[i] - b.h[i], INT16_MIN, INT16_MAX));
+}
+
+static inline v128_t
 wasm_u16x8_add_sat(v128_t a, v128_t b)
 {
 	return WASM_EACH(8, h, ({
