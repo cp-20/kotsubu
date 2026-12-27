@@ -245,6 +245,7 @@ usual_steps(int quality, uint16_t steps[2][64])
 		unsigned table[64];
 		for (int k = 0; k < 64; k++)
 			table[k] = (unsigned) floor(((1 - part) * TABLES[0][i][k] + part * TABLES[1][i][k]) * coarser * jpeg_quality_scaling(quality) / 100 + 0.5 + 1e-9);
+		table[0] = smaller(table[0], 152);
 		jpeg_add_quant_table(&c, i, table, 100, TRUE);
 		memcpy(steps[i], c.quant_tbl_ptrs[i]->quantval, 64 * sizeof(uint16_t));
 	}

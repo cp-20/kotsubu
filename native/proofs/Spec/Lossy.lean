@@ -199,14 +199,15 @@ def wholeColorTable : Array Nat := #[
 /-- The steps for a quality: these tables times 50 / quality, or 2 - quality / 50 from 50 on. This is
     libjpeg's rule. The higher the quality, the better people see the short waves of brightness. So from
     70 to 90 its table goes over to the finer one, in equal parts. Files would get larger by that, so
-    the steps are also up to 5 % coarser on the way there. -/
+    the steps are also up to 5 % coarser on the way there. The first step is that of the mean, and at
+    most 152: with half of it, a square gets 9.5 levels brighter or darker, and quality 4 allows 10.6. -/
 def jpegSteps (quality : Nat) (color : Bool) : Array Nat :=
   let percent := if quality < 50 then 5000 / quality else 200 - 2 * quality
   let (rough, fine) := if color then (colorTable, wholeColorTable) else (brightnessTable, fineBrightnessTable)
   let part := if quality ≥ 90 then 20 else if color then 0 else quality - 70
   let size := 100 + (part ^ 2 * (20 - part) + 120) / 240
-  (rough.zip fine).map fun (rough, fine) =>
-    max 1 (min 255 (((rough * (20 - part) + fine * part) * size * percent + 100000) / 200000))
+  (rough.zip fine).mapIdx fun wave (rough, fine) =>
+    max 1 (min (if wave = 0 then 152 else 255) (((rough * (20 - part) + fine * part) * size * percent + 100000) / 200000))
 
 /-- The nearest level is at most half of a step away. A lonely small level needs many bits and is
     hardly seen, so it may be left out: then the strength is up to 3 / 4 of a step from 0. That is

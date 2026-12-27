@@ -2660,7 +2660,9 @@ _Static_assert(BETWEEN == 20, "find_steps() divides by 100 * 100 * 20, and by 24
 /* libjpeg's meaning of a quality, which most programs share. Baseline files have 8 bits
  * for a step. The higher the quality, the better people see the short waves of brightness,
  * so their steps get finer. All steps of brightness are up to 5 % coarser on the way,
- * because files would be larger otherwise. proofs/Spec/Lossy.lean has the same formula. */
+ * because files would be larger otherwise. The mean of a block is the first wave. With steps
+ * of more than 152, below quality 5, blocks would get much brighter or darker.
+ * proofs/Spec/Lossy.lean has the same formula. */
 static void
 find_steps(uint8_t *steps, int color, int quality)
 PROMISE(
@@ -2676,7 +2678,7 @@ PROMISE(
 	COUNTS(i, SQUARE, bytes(steps, SQUARE))
 	{
 		const int step = ((rough[i] * rest + fine[i] * part) * size * percent + 100000) / 200000;
-		steps[i] = step < 1 ? 1 : step > 255 ? 255 : step;
+		steps[i] = step < 1 ? 1 : smaller(step, i ? 255 : 152);
 	}
 }
 
