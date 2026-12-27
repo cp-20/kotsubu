@@ -7,6 +7,9 @@
 #include <stdint.h>
 #include "contracts.h"
 #include "rect.h"
+#ifdef CBMC
+#include "proofs/memory/webp-walk.h"
+#endif
 
 /* The data of a chunk in the file. `at` is 0 if there is no such chunk. */
 typedef struct {
@@ -29,6 +32,11 @@ typedef struct {
 	unsigned plays;              /* 0 is for ever. */
 	uint32_t background;
 	uint32_t next, end;          /* the chunks from the next frame on */
+#ifdef CBMC
+	/* Only for the proofs: the chunks in front of `next`, and how many frames there are in all chunks */
+	WebpWalk walk;
+	uint32_t all;
+#endif
 } WebpFile;
 
 typedef struct {
@@ -43,7 +51,11 @@ typedef struct {
 #define PICTURE(p, length) (INSIDE((p).data, length) && INSIDE((p).alpha, length) && (p).data.size >= 5 && \
 	(p).w >= 1 && (p).w <= 1 << 14 && (p).h >= 1 && (p).h <= 1 << 14)
 #define CHUNKS(f) ((f)->end <= 1 << 28 && (f)->next <= (f)->end && INSIDE((f)->profile, (f)->end) && INSIDE((f)->exif, (f)->end) && \
-	(f)->w >= 1 && (f)->w <= 1 << 24 && (f)->h >= 1 && (f)->h <= 1 << 24 && (f)->frames >= 0 && ((f)->frames || PICTURE((f)->still, (f)->end)))
+	(f)->w >= 1 && (f)->w <= 1 << 24 && (f)->h >= 1 && (f)->h <= 1 << 24 && (f)->frames >= 0 && ((f)->frames || PICTURE((f)->still, (f)->end)) && CHUNKS_WALKED(f))
+/* `next` is where the walk is. */
+#define CHUNKS_WALKED(f) ((f)->walk.end == (f)->end && ((f)->walk.ended || (f)->walk.at == (f)->next))
+/* The next frame is the first one. */
+#define FIRST_FRAME(f) (!(f)->walk.ended && !(f)->walk.frames && (f)->all == (uint32_t) (f)->frames)
 
 /* Look for the chunks in a file. This and the next one return 0, or 422 if the
  * file is damaged. */
@@ -52,14 +64,17 @@ PROMISE(
 	needs(size <= 1 << 28 && object(data, size) && object(f, sizeof(*f)))
 	writes(*f)
 	gives(returned || (CHUNKS(f) && f->end <= size && (f->frames || (f->still.w == f->w && f->still.h == f->h))))
+	gives(returned || !f->frames || FIRST_FRAME(f))
 );
 
 /* Look for the next frame of an animation. */
 int webp_frame(WebpFile *f, const uint8_t *data, WebpFrame *frame)
 PROMISE(
 	needs(object(f, sizeof(*f)) && CHUNKS(f) && object(data, f->end) && object(frame, sizeof(*frame)))
-	writes(f->next, *frame)
-	gives(f->next <= f->end)
+	writes(f->next, f->walk, *frame)
+	gives(f->next <= f->end && CHUNKS_WALKED(f))
+	/* It is the next one of the walk. */
+	gives(returned || before(f->walk.ended) || (!f->walk.ended && f->walk.frames == before(f->walk.frames) + 1))
 	gives(returned || (PICTURE(frame->picture, f->end) && frame->place.x >= 0 && frame->place.y >= 0 && \
 		frame->place.w >= 1 && frame->place.w <= f->w - frame->place.x && frame->place.h >= 1 && frame->place.h <= f->h - frame->place.y))
 	gives(returned || (frame->picture.w == frame->place.w && frame->picture.h == frame->place.h))

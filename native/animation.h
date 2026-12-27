@@ -9,6 +9,9 @@
 #include "profile.h"
 #include "rect.h"
 #include "webp-file.h"
+#ifdef CBMC
+#include "proofs/memory/apng-walk.h"
+#endif
 
 enum {
 	KEPT = 5,
@@ -46,6 +49,10 @@ typedef struct {
 		size_t front;            /* the size of these chunks */
 		size_t at;               /* the next chunk */
 		int64_t late;            /* the time shown so far is this much too short */
+#ifdef CBMC
+		/* Only for the proofs: the chunks in front of `at` */
+		ApngWalk walk;
+#endif
 	} png;
 } Animation;
 
@@ -59,16 +66,24 @@ typedef struct {
 #define ANIMATION_STATE(a) (IN_CANVAS((a)->last, (a)->w, (a)->h) && (a)->index >= 0 && (a)->index <= (a)->frames && \
 	((a)->is_png ? APNG_STATE(a) : WEBP_STATE(a)))
 #define APNG_STATE(a) ((a)->size >= APNG_START && (a)->size <= MOST_FILE && (a)->png.at <= (a)->size && (a)->png.front <= (a)->size && \
-	(a)->png.late >= -TICKS / 2 && (a)->png.late < TICKS / 2)
+	(a)->png.late >= -TICKS / 2 && (a)->png.late < TICKS / 2 && APNG_WALKED(a))
+/* `at` is where the walk is. */
+#define APNG_WALKED(a) ((a)->png.walk.ended || (a)->png.walk.at == (a)->png.at)
+/* Nobody has read a frame yet. A PNG file is damaged if its chunks end in front of all image data. */
+#define ANIMATION_NEW(a) ((a)->is_png ? APNG_NEW(a) : WEBP_NEW(a))
+#define APNG_NEW(a) ((a)->png.walk.ended || !(a)->png.walk.frames)
+#define WEBP_NEW(a) (FIRST_FRAME(&(a)->webp.file) && (a)->frames == (a)->webp.file.frames)
 #define WEBP_STATE(a) (CHUNKS(&(a)->webp.file) && (a)->webp.file.end <= (a)->size && (a)->webp.file.w == (a)->w && (a)->webp.file.h == (a)->h)
-#define ANIMATION_CHANGES(a) (a)->index, (a)->gone, (a)->last, (a)->webp, (a)->png.at, (a)->png.late, whole((a)->canvas); IF_ANY((a)->below)
+#define ANIMATION_CHANGES(a) (a)->index, (a)->gone, (a)->last, (a)->webp, (a)->png.at, (a)->png.walk, (a)->png.late, whole((a)->canvas); IF_ANY((a)->below)
 /* What opening one gives, and what closing it needs */
 #define ANIMATION_OPENED(a, file, length) \
 	gives(points((a)->data, file) && (a)->size == (length)) \
 	gives(returned ? missing((a)->canvas) : ANIMATION_CANVAS(a)) \
 	gives(ANIMATION_BELOW(a)) \
-	gives(returned || ANIMATION_STATE(a)) \
+	gives(returned || (ANIMATION_STATE(a) && ANIMATION_NEW(a))) \
 	gives(PROFILE((a)->profile))
+/* The only other reason for 413 */
+#define CANVAS_TOO_LARGE(w, h, most) ((w) > 8192 || (h) > 8192 || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (most))
 #define ANIMATION_BLOCKS(a) (ANY_BLOCK((a)->canvas) && ANY_BLOCK((a)->below) && PROFILE((a)->profile))
 
 /* These return 0 or a status. Call animation_close() in any case. The profile is a copy
@@ -78,6 +93,7 @@ PROMISE(
 	needs(object(a, sizeof(Animation)) && size <= 1 << 28 && object(data, size))
 	writes(*a, heap)
 	ANIMATION_OPENED(a, data, size)
+	gives(returned != 413 || heap_can_fail || CANVAS_TOO_LARGE(a->w, a->h, MOST_CANVAS))
 );
 int apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 PROMISE(
@@ -95,19 +111,22 @@ PROMISE(
 int apng_next(Animation *a, int *duration)
 PROMISE(
 	needs(ANIMATION(a) && a->is_png && object(duration, sizeof(int)))
-	writes(a->index, a->last, a->gone, a->png.at, a->png.late, *duration, whole(a->canvas), heap; IF_ANY(a->below))
+	writes(a->index, a->last, a->gone, a->png.at, a->png.walk, a->png.late, *duration, whole(a->canvas), heap; IF_ANY(a->below))
 	gives(ANIMATION_STATE(a))
 );
-/* Add all frames to a sum, as far as the file has headers for them. */
+/* Add all frames to a sum, as far as the file has headers for them. The proofs show that each frame counts once, with the
+ * place and the end that the file says. The rest is proven in Lean, see proofs/Spec/WebpCounted.lean and ApngCounted.lean. */
 void webp_count(const Animation *a, FrameSum *sum)
 PROMISE(
 	needs(ANIMATION(a) && !a->is_png && FRAME_SUM(sum) && sum->w == a->w && sum->h == a->h)
+	needs(ANIMATION_NEW(a) && NO_FRAMES(sum))
 	writes(sum->pixels, sum->results, sum->gone, sum->last)
 	gives(SUM_RIGHT(sum))
 );
 void apng_count(const Animation *a, FrameSum *sum)
 PROMISE(
 	needs(ANIMATION(a) && a->is_png && FRAME_SUM(sum) && sum->w == a->w && sum->h == a->h)
+	needs(ANIMATION_NEW(a) && NO_FRAMES(sum))
 	writes(sum->pixels, sum->results, sum->gone, sum->last)
 	gives(SUM_RIGHT(sum))
 );

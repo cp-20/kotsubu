@@ -20,7 +20,7 @@ enum { KEEP, BACKGROUND, PREVIOUS };
 /* What a proof has to know about the file, and about the canvas with the
  * rectangle of the last frame */
 #define SOURCE(a) (object(a, sizeof(Animation)) && (a)->size >= 8 && (a)->size <= MOST_FILE && object((a)->data, (a)->size) && \
-	(a)->png.at <= (a)->size && (a)->png.front <= (a)->size)
+	(a)->png.at <= (a)->size && (a)->png.front <= (a)->size && APNG_WALKED(a))
 #define CANVAS(a) (object(a, sizeof(Animation)) && ANIMATION_CANVAS(a) && IN_CANVAS((a)->last, (a)->w, (a)->h))
 #define FITS(a, r) IN_CANVAS(r, (a)->w, (a)->h)
 
@@ -31,17 +31,26 @@ typedef struct {
 	size_t at;                   /* of its data */
 } Chunk;
 
+/* In promises: the walk of the proofs goes on with this chunk, unless it has already been at the end. */
+#define STAYS_ENDED(a) (!before((a)->png.walk.ended) || (a)->png.walk.ended)
+#define PASSES(a, c) ((c)->type == IEND ? (a)->png.walk.ended : !(a)->png.walk.ended && \
+	(a)->png.walk.frames == before((a)->png.walk.frames) + ((c)->type == FCTL ? 1u : 0u) && \
+	(a)->png.walk.frame == ((c)->type == FCTL ? (c)->at - 8 : before((a)->png.walk.frame)) && \
+	(a)->png.walk.control == ((c)->type == ACTL ? (c)->at - 8 : before((a)->png.walk.control)))
+
 /* Read the next chunk. Returns whether there is one. */
 static int
 next_chunk(Animation *a, Chunk *c)
 PROMISE(
 	needs(SOURCE(a) && object(c, sizeof(Chunk)))
-	writes(a->png.at, *c)
-	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size)
+	writes(a->png.at, a->png.walk, *c)
+	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size && APNG_WALKED(a))
+	gives(STAYS_ENDED(a) && (!returned || before(a->png.walk.ended) || PASSES(a, c)))
 	gives(!returned || (c->at == before(a->png.at) + 8 && c->at <= a->size && c->n <= a->size - c->at && a->png.at == c->at + c->n + 4))
 )
 {
 	const size_t at = a->png.at, size = chunk_size(a->data, a->size, at);
+	only_proof(a->png.walk = apng_says_chunk(a->png.walk, a->data, a->size);)
 	if (!size)
 		return 0;
 	*c = (Chunk) { chunk_type(a->data + at), size - EMPTY_CHUNK, at + 8 };
@@ -52,8 +61,9 @@ PROMISE(
 static int
 read_control(Animation *a, const Chunk *c)
 PROMISE(
-	needs(SOURCE(a) && object(c, sizeof(Chunk)) && c->at <= a->size && c->n <= a->size - c->at)
+	needs(SOURCE(a) && object(c, sizeof(Chunk)) && c->at >= 8 && c->at <= a->size && c->n <= a->size - c->at)
 	writes(a->frames, a->plays)
+	gives(!returned || a->frames >= 1)
 )
 {
 	const uint32_t frames = c->n == 8 ? big32(a->data + c->at) : 0;
@@ -62,6 +72,7 @@ PROMISE(
 	/* No limit is as high as this. */
 	a->frames = frames < 1 << 30 ? frames : 1 << 30;
 	a->plays = big32(a->data + c->at + 4);
+	only_proof(__CPROVER_assert(apng_says_frames(a->data, c->at - 8, a->frames), "the file has so many frames");)
 	return 1;
 }
 
@@ -71,8 +82,9 @@ static int
 read_start(Animation *a, uint32_t *w, uint32_t *h)
 PROMISE(
 	needs(SOURCE(a) && object(w, sizeof(*w)) && object(h, sizeof(*h)))
-	writes(a->png.at, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays, *w, *h)
+	writes(a->png.at, a->png.walk, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays, *w, *h)
 	gives(!returned || (a->size >= HEADER && a->png.at <= a->size && a->png.front <= a->size && a->frames >= 1))
+	gives(!returned || (APNG_WALKED(a) && APNG_NEW(a)))
 )
 {
 	Chunk c;
@@ -80,22 +92,32 @@ PROMISE(
 	a->png.at = 8;
 	a->png.front = 0;
 	a->frames = 0;
+	/* Where the walk of the proofs was in front of the first frame, and the chunk that a->frames comes from */
+	only_proof(ApngWalk first = apng_says_begin();)
+	only_proof(uint32_t said = 0;)
+	only_proof(a->png.walk = first;)
 	if (!next_chunk(a, &c) || c.type != IHDR || c.n != 13)
 		return 0;
 	*w = big32(a->data + c.at);
 	*h = big32(a->data + c.at + 4);
+	only_proof(__CPROVER_assert(apng_says_canvas(a->data, *w, *h), "the canvas has the right size");)
 	for (;;)
 	LOOP(
-		writes(c, control, a->png.at, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays)
+		writes(c, control, first, said, a->png.at, a->png.walk, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays)
 		keeps(a->png.at >= HEADER && a->png.at <= a->size && control <= a->size && a->png.front <= a->png.at)
+		keeps(APNG_WALKED(a) && a->frames >= 0)
+		keeps(control ? first.ended || (!first.frames && first.at == control) : APNG_NEW(a))
+		keeps(a->png.walk.ended || said == a->png.walk.control)
 		lessens(a->size - a->png.at)
 	)
 	{
 		const size_t at = a->png.at;
+		only_proof(const ApngWalk here = a->png.walk;)
 		if (!next_chunk(a, &c))
 			return 0;
 		if (c.type == ACTL && !read_control(a, &c))
 			return 0;
+		only_proof(said = c.type == ACTL ? c.at - 8 : said;)
 		int i = 0;
 		while (i < KEPT && kinds[i] != c.type)
 		COUNTS(i, KEPT)
@@ -104,11 +126,15 @@ PROMISE(
 			a->png.kept[i] = at;
 			a->png.front += a->png.at - at;
 		}
-		if (c.type == FCTL && !control)
+		if (c.type == FCTL && !control) {
 			control = at;
+			only_proof(first = here;)
+		}
 		/* If there is no control, this is a still picture and not a frame. */
 		if (c.type == IDAT) {
 			a->png.at = control ? control : at;
+			only_proof(__CPROVER_assert(a->png.walk.ended || said == a->png.walk.control, "the number of frames is that of the last acTL chunk");)
+			only_proof(a->png.walk = control ? first : here;)
 			return a->frames > 0;
 		}
 	}
@@ -122,24 +148,26 @@ static size_t
 data_size(Animation *a)
 PROMISE(
 	needs(SOURCE(a))
-	writes(a->png.at)
-	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size && returned <= a->size)
+	writes(a->png.at, a->png.walk)
+	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size && returned <= a->size && APNG_WALKED(a))
 )
 {
 	size_t size = 0;
 	for (;;)
 	LOOP(
-		writes(size, a->png.at)
-		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size && size <= a->png.at)
+		writes(size, a->png.at, a->png.walk)
+		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size && size <= a->png.at && APNG_WALKED(a))
 		lessens(a->size - a->png.at)
 	)
 	{
 		const size_t at = a->png.at;
+		only_proof(const ApngWalk here = a->png.walk;)
 		Chunk c;
 		if (!next_chunk(a, &c))
 			return 0;
 		if (c.type == FCTL || c.type == IEND) {
 			a->png.at = at;
+			only_proof(a->png.walk = here;)
 			return size;
 		}
 		if (c.type == FDAT) {
@@ -346,6 +374,7 @@ apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 		return 413;
 	a->w = w;
 	a->h = h;
+	only_proof(__CPROVER_assert((uint32_t) a->w == w && (uint32_t) a->h == h, "the canvas has the right size");)
 	const int orientation = png_orientation(data, size), status = read_profile(a);
 	a->orientation = orientation ? orientation : 1;
 	if (status)
@@ -472,17 +501,24 @@ static int
 read_frame(Animation *a, Frame *f)
 PROMISE(
 	needs(SOURCE(a) && object(f, sizeof(Frame)) && a->w >= 1 && a->h >= 1)
-	writes(a->png.at, *f)
-	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size)
+	writes(a->png.at, a->png.walk, *f)
+	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size && APNG_WALKED(a))
+	/* It is the next one of the walk. */
+	gives(STAYS_ENDED(a))
+	gives(!returned || before(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frames == before(a->png.walk.frames) + 1))
 	gives(!returned || (FITS(a, f->rect) && f->rect.w >= 1 && f->rect.h >= 1 && f->ticks >= 0 && f->ticks < 1ll << 51))
 )
 {
 	Chunk c = { 0 };
 	while (c.type != FCTL)
 	LOOP(
-		writes(c, a->png.at)
-		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size)
+		writes(c, a->png.at, a->png.walk)
+		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size && APNG_WALKED(a))
 		keeps(c.type != FCTL || (c.at <= a->size && c.n <= a->size - c.at))
+		keeps(!entered(a->png.walk.ended) || a->png.walk.ended)
+		keeps(c.type != FCTL || a->png.at == c.at + c.n + 4)
+		keeps(entered(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frames == entered(a->png.walk.frames) + (c.type == FCTL ? 1u : 0u) && \
+			(c.type != FCTL || (c.at >= 8 && a->png.walk.frame == c.at - 8))))
 		lessens(a->size - a->png.at)
 	)
 		if (!next_chunk(a, &c) || c.type == IEND)
@@ -492,6 +528,7 @@ PROMISE(
 	const uint8_t *const p = a->data + c.at;
 	const uint32_t w = big32(p + 4), h = big32(p + 8), x = big32(p + 12), y = big32(p + 16), across = a->w, down = a->h;
 	const unsigned time = big16(p + 20), unit = big16(p + 22);
+	only_proof(__CPROVER_assert(a->png.walk.ended || (a->png.walk.frame == c.at - 8 && apng_says_counts(p - 8, x, y, w, h, p[24])), "this is what the file says about the frame");)
 	if (!w || w > across || x > across - w || !h || h > down || y > down - h)
 		return 0;
 	f->rect = (Rect) { x, y, w, h };
@@ -500,6 +537,7 @@ PROMISE(
 	/* The unit is a part of a second. */
 	const int parts = unit ? unit : 100;
 	f->ticks = (2000LL * TICKS * time + parts) / (2 * parts);
+	only_proof(__CPROVER_assert(SAME_PLACE(f->rect, ((Rect) { x, y, w, h })) && f->gone == p[24], "the frame has the right place and the right end");)
 	return 1;
 }
 
@@ -539,15 +577,32 @@ apng_next(Animation *a, int *duration)
 	return status;
 }
 
+#ifdef CBMC
+/* count_frame() for the frame that comes next in this file */
+static void
+count_apng(FrameSum *s, Rect r, int gone, const FrameSum *counted, int images, const Animation *a, const Frame *f)
+{
+	__CPROVER_assert(a->png.walk.ended || a->png.walk.frames == (uint32_t) images + 1, "each frame counts once");
+	__CPROVER_assert(SAME_SUM(*s, *counted), "nobody else has changed the sum");
+	__CPROVER_assert(SAME_PLACE(r, f->rect) && gone == f->gone, "it counts with its own place and end");
+	count_frame(s, r, gone);
+}
+#define count_frame(s, r, gone) (count_apng(s, r, gone, &counted, images, &file, &f), counted = *(s), images++)
+#endif
+
 void
 apng_count(const Animation *a, FrameSum *sum)
 {
 	Animation file = *a;
 	Frame f;
+	/* The sum after the frames so far, and how many they are */
+	only_proof(FrameSum counted = *sum;)
+	only_proof(int images = 0;)
 	for (int i = 0; i < a->frames && i < MOST_FRAMES; i++)
 	LOOP(
-		writes(i, f, file.png.at, sum->pixels, sum->results, sum->gone, sum->last)
-		keeps(i >= 0 && i <= MOST_FRAMES && SUM_RIGHT(sum) && file.png.at <= file.size)
+		writes(i, f, file.png.at, file.png.walk, sum->pixels, sum->results, sum->gone, sum->last, counted, images)
+		keeps(i >= 0 && i <= MOST_FRAMES && i <= a->frames && SUM_RIGHT(sum) && file.png.at <= file.size && APNG_WALKED(&file))
+		keeps((file.png.walk.ended ? a->png.walk.ended : file.png.walk.frames == (uint32_t) i) && images == i && SAME_SUM(*sum, counted))
 		lessens(MOST_FRAMES - i)
 	)
 	{
@@ -555,4 +610,5 @@ apng_count(const Animation *a, FrameSum *sum)
 			return;
 		count_frame(sum, f.rect, f.gone);
 	}
+	only_proof(__CPROVER_assert(images == a->frames || images == MOST_FRAMES, "all frames count");)
 }

@@ -25,6 +25,12 @@ typedef struct {
 /* In promises: this is the last frame. */
 #define FRAME_LAST(s, r, gone_) ((s).last.x == (r).x && (s).last.y == (r).y && (s).last.w == (r).w && (s).last.h == (r).h && (s).gone == (gone_))
 
+/* In promises: two sums of the same frames, and one that has no frame yet */
+#define SAME_SUM(a, b) ((a).w == (b).w && (a).h == (b).h && (a).out_w == (b).out_w && (a).out_h == (b).out_h && \
+	(a).pixels == (b).pixels && (a).results == (b).results && FRAME_LAST(a, (b).last, (b).gone))
+#define NO_FRAMES(s) (!(s)->pixels && !(s)->results)
+#define SAME_PLACE(a, b) ((a).x == (b).x && (a).y == (b).y && (a).w == (b).w && (a).h == (b).h)
+
 /* Add a frame. Its place is r, and gone says whether it's taken away before the next one is drawn. lean.mjs translates this
  * function, and native/proofs/Spec/FrameSums.lean proves that the sums are those of the definition. */
 static inline void

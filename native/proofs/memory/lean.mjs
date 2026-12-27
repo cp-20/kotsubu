@@ -39,6 +39,8 @@ const programs = [
     { source: "vp8l-codes.h", knows: "KNOWS_CODES", uses: ["says_begin", "says_number"], target: "Vp8lFollowed.lean", space: "Kotsubu.Spec.Vp8l.Followed", what: "vp8l-lengths.h", functions: /^says_(length|start|begin|number)$/ },
     { source: "jpeg-scan.c", target: "JpegScanFollowed.lean", space: "Kotsubu.Spec.Jpeg.ScanFollowed", what: "jpeg-scan.h", functions: /^jpeg_says_(run|end|segment)$/ },
     { source: "proofs/memory/jpeg-waves.h", knows: "KNOWS_WAVES", uses: ["jpeg_says_level", "jpeg_says_place"], target: "JpegWavesFollowed.lean", space: "Kotsubu.Spec.Jpeg.WavesFollowed", what: "jpeg-waves.h", functions: /^jpeg_says_(level|place)$/ },
+    { source: "webp-file.c", target: "WebpFollowed.lean", space: "Kotsubu.Spec.Webp.Followed", what: "webp-walk.h", functions: /^webp_says_/ },
+    { source: "apng.c", target: "ApngFollowed.lean", space: "Kotsubu.Spec.Png.FramesFollowed", what: "apng-walk.h", functions: /^apng_says_/ },
     { source: "bmp.c", target: "BmpFollowed.lean", space: "Kotsubu.Spec.Bmp.Followed", what: "bitmap.h", functions: /^bitmap_says_/ },
 ];
 

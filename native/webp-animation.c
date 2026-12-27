@@ -162,15 +162,32 @@ webp_next(Animation *a, int *duration)
 	return status;
 }
 
+#ifdef CBMC
+/* count_frame() for the frame that comes next in this file */
+static void
+count_webp(FrameSum *s, Rect r, int gone, const FrameSum *counted, int images, const WebpFile *f, const WebpFrame *frame)
+{
+	__CPROVER_assert(f->walk.frames == (uint32_t) images + 1, "each frame counts once");
+	__CPROVER_assert(SAME_SUM(*s, *counted), "nobody else has changed the sum");
+	__CPROVER_assert(SAME_PLACE(r, frame->place) && gone == frame->gone, "it counts with its own place and end");
+	count_frame(s, r, gone);
+}
+#define count_frame(s, r, gone) (count_webp(s, r, gone, &counted, images, &file, &f), counted = *(s), images++)
+#endif
+
 void
 webp_count(const Animation *a, FrameSum *sum)
 {
 	WebpFile file = a->webp.file;
 	WebpFrame f;
+	/* The sum after the frames so far, and how many they are */
+	only_proof(FrameSum counted = *sum;)
+	only_proof(int images = 0;)
 	for (int i = 0; i < a->frames && i < MOST_FRAMES; i++)
 	LOOP(
-		writes(i, f, file.next, sum->pixels, sum->results, sum->gone, sum->last)
-		keeps(i >= 0 && i <= MOST_FRAMES && SUM_RIGHT(sum) && file.next <= file.end)
+		writes(i, f, file.next, file.walk, sum->pixels, sum->results, sum->gone, sum->last, counted, images)
+		keeps(i >= 0 && i <= MOST_FRAMES && i <= a->frames && SUM_RIGHT(sum) && file.next <= file.end)
+		keeps(CHUNKS_WALKED(&file) && !file.walk.ended && file.walk.frames == (uint32_t) i && images == i && SAME_SUM(*sum, counted))
 		lessens(MOST_FRAMES - i)
 	)
 	{
@@ -178,4 +195,5 @@ webp_count(const Animation *a, FrameSum *sum)
 			return;
 		count_frame(sum, f.place, f.gone);
 	}
+	only_proof(__CPROVER_assert((uint32_t) images == file.all || images == MOST_FRAMES, "all frames count");)
 }

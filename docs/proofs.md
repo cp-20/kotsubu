@@ -84,9 +84,6 @@ coefficients in JPEG files, and levels in WebP files.
   or if one of these is above the [limits](api.md#resource-bounds): the sides, the pixels
   of the canvas or the result, the number of frames, or the pixels of all frames
   together. An image without pixels counts like one with a single pixel.
-- Other readers of animations add up the pixels with the [same
-  code](../native/frame-sum.h). For them, nothing proves that each frame counts once
-  and with its own place.
 - **Open:** the writer of an animation may say that its file is too large, without a
   reason.
 
@@ -244,6 +241,21 @@ A code has a length for each symbol, and everything else follows from these leng
   - That the fast loops stop at a place in the color cache that nobody has written.
   - The reader may refuse a table whose codes have more than 8 bits.
     [enough.mjs](../native/test/enough.mjs) calculates that these have enough room.
+
+### Animated WebP and PNG files
+
+- Lean: `counted` for [WebP](../native/proofs/Spec/WebpCounted.lean) and
+  [PNG](../native/proofs/Spec/ApngCounted.lean). The canvas has the right size, the
+  number of frames is right, and each frame has the right place. Each one counts once
+  for the [limits](api.md#resource-bounds), with the [same
+  code](../native/frame-sum.h) as in a GIF file. So no file is refused for the pixels
+  of its frames if they are within the limits.
+- CBMC: the steps from chunk to chunk, in
+  [webp-walk.h](../native/proofs/memory/webp-walk.h) and
+  [apng-walk.h](../native/proofs/memory/apng-walk.h).
+- **Open:** the reader may call a frame damaged without a reason. Then the whole
+  conversion fails. The time of a frame, and what drawing it does to the canvas, are
+  only tested.
 
 ## What only people can check
 

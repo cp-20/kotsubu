@@ -9,7 +9,7 @@ code in native/frame-sum.h. `next` says that a step of it is a step of the defin
 lead to the sums of the definition.
 
 This is true for any reader that calls it once for each frame, with the right place and the right end. GifCounted.lean has
-that for GIF files. -/
+that for GIF files, WebpCounted.lean for WebP, and ApngCounted.lean for PNG. -/
 
 namespace Kotsubu.Spec.Frames
 
@@ -228,5 +228,41 @@ theorem next (any : Followed.Any) (t : Followed.State) {w h outW outH : Nat} {su
     unfold source counted
     omega
   omega
+
+/- ---- The first frames of an animation ---- -/
+
+/-- The sum is right for the first n frames. -/
+def After (m : Movie) (outW outH n : Nat) (sum : FrameSum) : Prop :=
+  Right m.w m.h outW outH sum (lastOf none (m.steps.take n))
+    ((parts m.w m.h none (m.steps.take n)).map (source m.w m.h)).sum
+    ((parts m.w m.h none (m.steps.take n)).map (result m.w m.h outW outH)).sum
+
+theorem after_start (m : Movie) (outW outH : Nat) : After m outW outH 0 (start m.w m.h outW outH) := right_start _ _ _ _
+
+theorem after_next (any : Followed.Any) (t : Followed.State) {m : Movie} {outW outH n : Nat} {sum : FrameSum} {s : Step} {gone : Int}
+    (sizes : Sizes m.w m.h outW outH) (now : After m outW outH n sum) (get : m.steps[n]? = some s) (inside : Inside m.w m.h s.place)
+    (ends : gone = 0 ↔ s.after = .keep) : After m outW outH (n + 1) (countFrame any t sum (rectOf s.place) gone) := by
+  have more : m.steps.take (n + 1) = m.steps.take n ++ [s] := by rw [List.take_add_one, get]; rfl
+  have last : lastOf none (m.steps.take n ++ [s]) = some s := by simp [lastOf]
+  unfold After at now ⊢
+  rw [more, last, parts_append]
+  simp only [parts, List.map_append, List.sum_append, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero]
+  exact next any t sizes now inside ends
+
+/-- It never has more than the definition, and the same with all frames. So nobody refuses an animation because of its frames
+    that the definition allows. -/
+theorem after_all {m : Movie} {outW outH n : Nat} {sum : FrameSum} (some : m.steps ≠ []) (now : After m outW outH n sum) :
+    sum.pixels ≤ m.pixels ∧ sum.results ≤ m.pixelsIn outW outH ∧
+    (n = m.steps.length → sum.pixels = (min (2 ^ 26 + 1) m.pixels : Nat) ∧ sum.results = (min (2 ^ 24 + 1) (m.pixelsIn outW outH) : Nat)) := by
+  refine ⟨?_, ?_, fun all => ?_⟩
+  · rw [now.pixels, pixels_eq m some, ← List.take_append_drop n m.steps, parts_append]
+    simp only [List.take_append_drop, List.map_append, List.sum_append]
+    omega
+  · rw [now.results, pixelsIn_eq m outW outH some, ← List.take_append_drop n m.steps, parts_append]
+    simp only [List.take_append_drop, List.map_append, List.sum_append]
+    omega
+  · unfold After at now
+    rw [all, List.take_length] at now
+    exact ⟨by rw [now.pixels, pixels_eq m some], by rw [now.results, pixelsIn_eq m outW outH some]⟩
 
 end Kotsubu.Spec.Frames

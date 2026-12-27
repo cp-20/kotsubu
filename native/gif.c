@@ -83,8 +83,6 @@ typedef struct {
 	(s)->sum.pixels > MOST_FRAME_PIXELS || (s)->sum.results > MOST_FRAME_RESULTS))
 /* The sum has exactly the images that the walk has seen, each one with the place and the end that the file says. Lean proves
  * the rest: Counted in proofs/Spec/GifCounted.lean. */
-#define SAME_SUM(a, b) ((a).w == (b).w && (a).h == (b).h && (a).out_w == (b).out_w && (a).out_h == (b).out_h && \
-	(a).pixels == (b).pixels && (a).results == (b).results && FRAME_LAST(a, (b).last, (b).gone))
 #define SCAN_COUNTED(s, more) (SCAN_LOST || (SAME_SUM((s)->sum, counted.sum) && counted.images == walk.images + (more)))
 /* The scan and the walk also know the same about what happens to the next frame. In front of the data of an extension,
  * the scan hasn't read yet what this one says about it. */

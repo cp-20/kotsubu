@@ -16,6 +16,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import bmp from "./planted/bmp.mjs";
 import deflate from "./planted/deflate.mjs";
+import frames, { programs as framePrograms } from "./planted/frames.mjs";
 import gif, { programs as gifPrograms } from "./planted/gif.mjs";
 import lanes from "./planted/jpeg-lanes.mjs";
 import jpegPrograms from "./planted/jpeg-programs.mjs";
@@ -36,7 +37,7 @@ const { values: { lean, places, shard, jobs, also }, positionals: words } = pars
     lean: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...writers, ...deflate, ...bmp, ...gif, ...png, ...modes, ...levels, ...drawing, ...scan, ...lanes, ...squares, ...pixels, ...tiff], programs = [...vp8Programs, ...jpegPrograms, ...pngPrograms, ...gifPrograms], known = join(build, "planted");
+const inCode = [...writers, ...deflate, ...bmp, ...gif, ...frames, ...png, ...modes, ...levels, ...drawing, ...scan, ...lanes, ...squares, ...pixels, ...tiff], programs = [...vp8Programs, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
 // How many GB there are for all proofs together, as in prove.mjs
 const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2);
 

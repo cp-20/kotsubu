@@ -298,7 +298,7 @@ static int
 few_frames(const Animation *a, int w, int h, int frames, const Image *img)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && object(img, sizeof(Image)) && SIDES(img))
-	needs(a == NULL || (ANIMATION(a) && a->w == w && a->h == h))
+	needs(a == NULL || (ANIMATION(a) && ANIMATION_NEW(a) && a->w == w && a->h == h))
 	writes()
 	gives(!returned || (frames >= 1 && frames <= MOST_FRAMES))
 )
@@ -319,7 +319,7 @@ static int
 sequence_open(Sequence *s, const Settings *config, const Animation *from, int w, int h, int frames, unsigned loops, uint32_t background, int orientation)
 PROMISE(
 	needs(object(s, sizeof(Sequence)) && object(config, sizeof(Settings)))
-	needs(from == NULL || (ANIMATION(from) && from->w == w && from->h == h))
+	needs(from == NULL || (ANIMATION(from) && ANIMATION_NEW(from) && from->w == w && from->h == h))
 	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->index == 0)
 	writes(s->w, s->h, s->loops, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
 	gives(returned || (s->w == w && s->h == h && s->img.frames == frames))
@@ -501,7 +501,7 @@ PROMISE(
 static int
 all_frames(Animation *a, Image *img, const Settings *config, Output *out)
 PROMISE(
-	needs(ANIMATION(a))
+	needs(ANIMATION(a) && ANIMATION_NEW(a))
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img))
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
 	writes(img->width, img->height, img->source_w, img->source_h, img->frames, img->general, img->animated, *out, heap, ANIMATION_CHANGES(a))
