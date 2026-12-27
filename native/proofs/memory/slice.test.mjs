@@ -443,7 +443,7 @@ int outer(int n) PROMISE(needs(1) writes() gives(returned <= 3)) { return inner(
     assert.equal(all.status, 1);
     assert.match(all.text, /now without a proof: parts\.c: alone$/m);
     assert.doesNotMatch(all.text, /without a proof: parts\.c: (least|inner|outer)/);
-    assert.deepEqual(missing({ "parts.c": code }, "least", "outer"), { status: 0, text: "least (parts.c) is a part of the proofs of outer\nouter (parts.c) has a proof of its own\n" });
+    assert.deepEqual(missing({ "parts.c": code }, "least", "outer"), { status: 0, text: "least (parts.c) is a part of the proofs of outer\nouter (parts.c) has its own promise\n" });
     assert.match(missing({ "parts.c": code }, "alone").text, /^alone \(parts\.c\) has no proof$/m);
     const hidden = missing({ "parts.c": `#ifdef CBMC\n#define fast(n) (n)\n#else\nstatic int fast(int n) { return n; }\n#endif\nint slow(int n) PROMISE(needs(1) writes()) { return fast(n); }\n` });
     assert.equal(hidden.status, 1);

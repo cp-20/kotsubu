@@ -858,7 +858,7 @@ async function main() {
                 for (const { file, id } of places) {
                     const title = `${name} (${relative(native, file)})`, job = jobs.find(j => j.place.id === id);
                     if (!job && !contained.has(id)) lost.push(`${title} has no proof`);
-                    else lines.add(job ? `${title} ${trusted.includes(job) ? "has a promise that is trusted" : "has a proof of its own"}` : `${title} is a part of the proofs of ${[...contained.get(id)].sort().join(" ")}`);
+                    else lines.add(job ? `${title} ${trusted.includes(job) ? "has a promise that is trusted" : "has its own promise"}` : `${title} is a part of the proofs of ${[...contained.get(id)].sort().join(" ")}`);
                 }
             }
             for (const line of lines) console.log(line);
