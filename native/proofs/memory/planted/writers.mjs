@@ -54,6 +54,8 @@ export default [
     ["the quick search of a block can stop where it began", "vp8l-any.c", "find_some_copies", "while (i < stop && room - all >= NEED)", "while (i < stop && room - all >= 2 * NEED)", value],
     ["what follows a run is looked up behind its block", "vp8l-any.c", "cheapest_way", "if (run >= JOIN_RUN && at + run < m) {", "if (run >= JOIN_RUN) {", "pointer outside object bounds"],
     ["a block without any effort is searched carefully", "vp8l-any.c", "find_cheapest_copies", "if (effort == QUICK) {", "if (effort == QUICK && !work->quick) {", calls("note_work")],
+    ["the encoder keeps the colors of old pictures when their numbers begin again", "vp8l.c", "vp8l_colors", "\t\tmemset(v->slots, 0, sizeof(v->slots));\n", "", /(parse|index)_colors\(\) is called, but this needs\(\) isn't true/],
+    ["a copy with the largest length has none", "vp8l-any.c", "add_route", "to = add_copy(to, 1 + (end - last - 1) % LENGTH_MAX,", "to = add_copy(to, (end - last) % LENGTH_MAX,", keeps],
     ["the look at steady differences goes on behind the last row", "vp8l-any.c", "is_steady", "y < h && at <= reach - w &&", "y < h &&", value],
     ["the third way is compared with the first one", "vp8l-any.c", "write_steady", "if (keep_smaller(out, start, best, failed, third) || close)", "if (keep_smaller(out, start, one, failed, third) || close)", calls("keep_smaller")],
     ["a part of a picture can have more rows than all of it", "vp8l-any.c", "part_for", "const int rows = h < TILE ? h : TILE, bands", "const int rows = TILE, bands", value],

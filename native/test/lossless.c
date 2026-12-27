@@ -40,6 +40,22 @@ decode(uint8_t *file, const uint8_t *end, int w, int h)
 	return pixels;
 }
 
+/* What stays of a pixel. One encoder doesn't keep the colors that nobody sees. */
+static uint32_t
+visible(uint32_t color)
+{
+	return color >> 24 || !encoder->clear_below ? color : 0;
+}
+
+static int
+same_pixels(const uint8_t *back, const uint32_t *pixels, size_t n)
+{
+	size_t i = 0;
+	for (uint32_t x; i < n && (memcpy(&x, back + 4 * i, 4), visible(x) == visible(pixels[i])); i++)
+		;
+	return i == n;
+}
+
 static void
 check_payload(const char *name, const uint8_t *data, size_t size, const uint32_t *pixels, int w, int h)
 {
@@ -50,7 +66,7 @@ check_payload(const char *name, const uint8_t *data, size_t size, const uint32_t
 	const uint8_t *const end = chunk(file + 12, "VP8L", data, size);
 	uint8_t *const back = decode(file, end, w, h);
 	WebPBitstreamFeatures features;
-	if (!back || memcmp(back, pixels, 4 * (size_t) w * h))
+	if (!back || !same_pixels(back, pixels, (size_t) w * h))
 		fail("%s: %s", name, back ? "different pixels" : "not decodable");
 	else if (WebPGetFeatures(file, end - file, &features) != VP8_STATUS_OK || features.has_alpha != transparent)
 		fail("%s: wrong alpha flag", name);
@@ -143,10 +159,10 @@ check_colors(const char *name, const uint32_t *pixels, int w, int h, int search)
 	int count = 0;
 	for (int i = 0; i < w * h; i++) {
 		int k = 0;
-		while (k < count && seen[k] != pixels[i])
+		while (k < count && seen[k] != visible(pixels[i]))
 			k++;
 		if (k == count && count < 257)
-			seen[count++] = pixels[i];
+			seen[count++] = visible(pixels[i]);
 	}
 	const size_t before = start_output();
 	const int status = vp8l_colors(encoder, in, stride, w, h, search, &out);
@@ -707,6 +723,102 @@ check_single_pixels(void)
 	}
 }
 
+/* An encoder that doesn't keep the colors of transparent pixels. All others stay, even if one can hardly see them. */
+static void
+check_hidden(int count)
+{
+	static const uint8_t alphas[] = { 0, 0, 1, 2, 254, 255, 255, 255 };
+	uint32_t pixels[60 * 60], palette[300];
+	Vp8l *const usual = encoder;
+	encoder = vp8l_new(1);
+	for (int k = 0; k < count; k++) {
+		const int w = 1 + some(60), h = 1 + some(60), n = 1 + some(some(2) ? 12 : 300);
+		for (int i = 0; i < n; i++)
+			palette[i] = some(1 << 24) | (uint32_t) alphas[some(8)] << 24;
+		for (int i = 0; i < w * h; i++) {
+			pixels[i] = palette[some(n)];
+			if (!(pixels[i] >> 24) && some(2))
+				pixels[i] = some(1 << 24);
+		}
+		check_colors("hidden colors", pixels, w, h, k % 2);
+	}
+	vp8l_free(encoder);
+	encoder = usual;
+}
+
+/* Two pictures get the same number, because the encoder counts from 1 again after 2^24 of them. The second one
+ * must not find the colors of the first one. */
+static void
+check_many_pictures(void)
+{
+	enum { SIDE = 40 };
+	uint32_t pixels[SIDE * SIDE];
+	Vp8l *const usual = encoder;
+	for (int search = 0; search < 2; search++) {
+		encoder = vp8l_new(0);
+		for (int k = 0; k < 2; k++) {
+			for (int i = 0; i < SIDE * SIDE; i++)
+				pixels[i] = 0xff000000 | (k ? 199 - i % 150 : i % 200) * 0x030507;
+			check_colors("after 2^24 pictures", pixels, SIDE, SIDE, search);
+			encoder->picture = 0xffffff;
+		}
+		vp8l_free(encoder);
+	}
+	encoder = usual;
+}
+
+/* Photos where each channel makes random steps from pixel to pixel */
+static void
+check_walks(void)
+{
+	enum { W = 640, H = 640 };
+	uint32_t *const pixels = malloc(4 * W * H);
+	/* Every eighth row has no steps. The estimate of the size only looks at some rows, so the file needs more
+	 * room than planned, and the writer goes on in a larger buffer. */
+	int c[4] = { 128, 128, 128, 255 };
+	for (int i = 0; i < W * H; i++) {
+		for (int k = 0; k < 3 && i / W % 8; k++)
+			c[k] = abs(c[k] + (int) some(41) - 20) % 256;
+		pixels[i] = 0xff000000 | c[0] | c[1] << 8 | c[2] << 16;
+	}
+	/* With the memory of an earlier picture, there would be enough room. */
+	free(out.data);
+	out = (Buffer) { 0 };
+	check_any("a photo with calm rows", pixels, W, H);
+	/* One pixel isn't opaque, in a row that the look at the picture leaves out. So the writer only finds it later, and has to
+	 * begin again. At first the left half has a single color. The last picture has no calm tiles, which is another way. */
+	for (int k = 0; k < 3; k++) {
+		for (int i = 0; i < W * H; i++) {
+			for (int j = 0; j < 3; j++)
+				c[j] = abs(c[j] + (int) some(41) - 20) % 256;
+			pixels[i] = 0xff000000 | (k < 2 && i % W < W / 2 ? 0x336699 : c[0] | c[1] << 8 | c[2] << 16);
+		}
+		pixels[(16 * 5 + 3) * W + (k ? W / 2 + 151 : 101)] = 0x64336699;
+		check_any("a photo with a pixel that isn't opaque", pixels, W, H);
+	}
+	/* The colors of a pixel are near its left one, and far from the one above. Alpha has a large step, except for eight pixels
+	 * in one of eight rows. Only there, the colors have larger steps. When the encoder counts how frequent each step is, it
+	 * leaves out these rows. So it gives them long codes, and one of these pixels takes more than the 51 bits that the writer
+	 * can add at once. The sides fit to the tiles: what fills one at the edge has no steps. */
+	int now[3] = { 0 }, from = 0;
+	uint32_t alpha = 0;
+	for (int i = 0; i < W * H; i++) {
+		const int x = i % W, y = i / W;
+		from = x ? from : 8 + 4 * (int) some(W / 4 - 8);
+		const int rare = y % 8 == 4 && x >= from && x < from + 8;
+		alpha += rare ? 0 : 20 + some(216);
+		for (int k = 0; k < 3; k++) {
+			const int step = k == 1 ? rare ? 28 + (int) some(4) : 1 + (int) some(20) : rare ? 12 + (int) some(4) : 1 + (int) some(8);
+			now[k] += now[k] > 12 || (now[k] >= -12 && some(2)) ? -step : step;
+		}
+		/* green, and what blue and red have more */
+		const uint32_t far = y % 2 * 128, green = 64 + far + now[1];
+		pixels[i] = alpha << 24 | ((green + far + now[2]) & 255) << 16 | (green & 255) << 8 | ((green + far + now[0]) & 255);
+	}
+	check_any("a photo with rare steps", pixels, W, H);
+	free(pixels);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -753,6 +865,9 @@ main(int argc, char **argv)
 	check_gradients(n / 20);
 	check_alpha_gradients(n / 100);
 	check_single_pixels();
+	check_hidden(n / 5);
+	check_many_pictures();
+	check_walks();
 	vp8l_free(encoder);
 	free(out.data);
 	if (!direct || !apart)

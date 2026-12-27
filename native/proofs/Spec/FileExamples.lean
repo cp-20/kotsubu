@@ -50,6 +50,8 @@ def check (chunks : List Nat) : Option String := broken Webp.strict (riff chunks
 #guard check (chunk "VP8L" (changed 4 [0] half)) = some "alpha_is_used is right"
 #guard check (chunk "VP8L" (changed 4 [0x10] white)) = some "alpha_is_used is right"
 #guard check (chunk "VP8L" (half ++ [0])) = some "nothing follows the last pixel"
+-- This one is valid, but we don't write it.
+#guard check (chunk "VP8L" (changed 12 [0x84] half)) = some "our own promise: the bits behind the last pixel are 0"
 -- Transparent black pixels. In the first one, the normal code for green has only symbol 0. In the second one, the code for the
 -- lengths has only the length 1. Our reader sees the same picture if the length of this one symbol is 2, but the RFC asks for 1.
 def single : List Nat := [0x2f, 0, 0, 0, 0x10, 0x10, 0x40, 0x82, 0xa0, 0x88, 0x08]

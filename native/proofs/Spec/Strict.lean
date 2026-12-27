@@ -72,12 +72,16 @@ end Vp8l
 namespace Webp
 
 /-- Lossless pictures: the header says whether there is alpha, and nothing follows the last
-    pixel (3.4). The header has 40 bits. -/
+    pixel (3.4). The header has 40 bits.
+    The last rule is only a promise of ours, here and for alpha. RFC 9649 doesn't say what the bits behind the last
+    pixel are, no decoder looks at them, and files of others with ones there are valid. With zeros, our files don't
+    depend on anything that isn't in the picture. -/
 def strictVp8l (f : File) : Read Unit := do
   let (p, stop) ← Vp8l.readImage f 0
   Vp8l.strictCodes f p.h 5 p.w 40
   rule "alpha_is_used is right" ((← lowBit f 36) = if p.values.any (·.a ≠ 255) then 1 else 0)
   rule "nothing follows the last pixel" (f.size = (stop + 7) / 8)
+  rule "our own promise: the bits behind the last pixel are 0" ((← lowBits f stop (8 * f.size - stop)) = 0)
 
 /-- Lossy ones (RFC 6386, 9.1 and 9.2): no field asks for something that a WebP file can't
     have. -/
@@ -98,6 +102,7 @@ def strictAlpha (w h : Nat) (f : File) : Read Unit := do
     Vp8l.strictCodes f h 5 w 8
     pure (← Vp8l.readImageStream w h f 8).2
   rule "nothing follows the last pixel" (f.size = (stop + 7) / 8)
+  rule "our own promise: the bits behind the last pixel are 0" ((← lowBits f stop (8 * f.size - stop)) = 0)
 
 /-- The chunks of a picture. Only a lossy one has a chunk for alpha. -/
 def strictPicture (w h : Nat) : List Chunk → Read Unit
