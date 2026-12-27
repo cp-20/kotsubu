@@ -19,6 +19,10 @@ enum {
 	 * are more pixels, their tokens are found twice. */
 	GROUP = 1 << 18,
 	APART = 1 << 16,           /* pixels: a second search in such a picture is worth its time */
+	/* Bytes of a file for each color: with fewer, the colors are so even that
+	 * their table is short, and with more, it is a small part of the file. */
+	SHORT_TABLE = 4,
+	SMALL_TABLE = 12,
 };
 
 int
@@ -1597,6 +1601,10 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 		const int written = write_indices(v, w, h, per_index, row, size, 4 * n + VP8L_MORE, out);
 		if (!written && per_index < 8 && v->count > 1 && n <= APART)
 			try_apart(v, pixels, stride, w, h, start, out);
+		/* If the table is a large part of the file, most colors are in few pixels. */
+		const size_t bytes = out->size - start, colors = v->count;
+		if (!written && colors > 16 && n <= APART && bytes >= SHORT_TABLE * colors && bytes < SMALL_TABLE * colors)
+			vp8l_without_table(v, pixels, stride, w, h, start, out);
 		return written;
 	}
 	const int status = parse_colors(v, pixels, stride, w, h, &p);

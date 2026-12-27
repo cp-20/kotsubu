@@ -192,6 +192,19 @@ PROMISE(
 	gives(returned || VP8L_FITS(out, w, h))
 );
 
+/* The file that begins at `start` has a table of colors. Keep one without it, but with a cache of the last
+ * colors, if that is shorter. If memory runs out, the file stays. */
+void vp8l_without_table(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, size_t start, Buffer *out)
+PROMISE(
+	VP8L_NEEDS(v)
+	needs(object(out, sizeof(Buffer)) && BUFFER(out) && start <= out->size)
+	needs(VP8L_PICTURE(pixels, stride, w, h))
+	writes(heap, VP8L_ALL(v); BUFFER_ALL(out))
+	frees(v->tokens, v->scratch, v->above, v->left, out->data)
+	VP8L_GIVES(v)
+	gives(BUFFER_THEN(out) && out->size >= start && out->size <= before(out->size))
+);
+
 /* What the simple way writes for a picture. It has at most four bytes per
  * pixel, and VP8L_MORE more. */
 typedef struct {

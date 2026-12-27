@@ -2183,7 +2183,7 @@ PROMISE(
 		if (run >= 2)
 			COPY_TO(run, any_at(&cost_of[a >= l ? FARS : FARS + 1]), a >= l ? w : 1);
 		const unsigned most = n - i < LENGTH_MAX ? n - i : LENGTH_MAX;
-		if (!cached && run >= JOIN_RUN && at + run < m) {
+		if (run >= JOIN_RUN && at + run < m) {
 			const uint32_t distance = any_at(&candidate[at + run]) & (BEGINS - 1);
 			if (distance > 1 && distance != w && distance <= i) {
 				const int known_end = distance == joined && at + run < joined_end;
@@ -4758,4 +4758,16 @@ vp8l_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int edge
 	const int status = write_drawing(v, &s, (size_t) w * h, cache_for(edges), 0, out);
 	free(s.tiles);
 	return status;
+}
+
+void
+vp8l_without_table(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, size_t start, Buffer *out)
+{
+	Photo s;
+	if (!photo_begin(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h))
+		return;
+	const size_t one = out->size - start;
+	const int status = write_drawing(v, &s, (size_t) w * h, cache_for(v->count), 0, out);
+	free(s.tiles);
+	keep_smaller(out, start, one, 0, status);
 }
