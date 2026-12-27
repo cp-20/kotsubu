@@ -103,8 +103,11 @@ async function readStream(stream) {
         checkLength(used);
         const data = bytes.subarray(0, used);
         if (!direct || bytes.length > START) return data;
+        const own = data.slice();
+        // The next stream may be of somebody else, and its code can look into this buffer.
+        bytes.fill(0);
         spare = bytes;
-        return data.slice();
+        return own;
     } catch (error) {
         // A tee may not settle cancellation until its other branch finishes.
         reader.cancel(error).catch(() => {});

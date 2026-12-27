@@ -5,9 +5,11 @@ import { readInput } from "./dist/engine/input.mjs";
 const type = "bytes", PART = 7000, pause = ms => new Promise(f => setTimeout(f, ms));
 let reads = 0;
 const { readAtLeast } = ReadableStreamBYOBReader.prototype;
-ReadableStreamBYOBReader.prototype.readAtLeast = function (...all) {
+ReadableStreamBYOBReader.prototype.readAtLeast = function (count, buffer) {
     reads++;
-    return readAtLeast.apply(this, all);
+    // A stream that somebody made can look into the buffer, so nothing of another file may be there.
+    if (buffer.some(value => value)) throw new Error("The buffer isn't empty.");
+    return readAtLeast.call(this, count, buffer);
 };
 
 // Gives a part of the file each time that somebody asks.
