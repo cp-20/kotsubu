@@ -115,11 +115,9 @@ export async function warmUp(convert) {
         // GIF, whose frames change everything or leave most of it as it is
         [animation(false), 56], [animation(true), 56],
     ];
-    // V8 only optimizes a function after it has run for a while. For the code
-    // that takes the most time in common requests, one run isn't enough: that
-    // for JPEG files, for opaque pictures that get smaller, and for SVG files.
-    files.push([drawing, 128], [baseline, 180]);
-    for (let i = 0; i < 3; i++) files.push([baseline, 60], [screen, 180]);
+    // Each way once is enough. The request that starts a Worker comes right after this, while other
+    // threads still optimize the functions that ran for a while. Repeating the most common ways would
+    // delay that request by more than it gains.
     for (const [file, width, format] of files) await convert(file, { width, quality: 80, format });
     // Nearly every Worker reads the URL of its request. The first use of this class
     // takes 0.2 ms, which belongs to the start and not to that request.
