@@ -761,7 +761,7 @@ PROMISE(
 }
 
 /* If there are pixels, `guess` is about them, and `file` can be their lossless file already. If the guess says
- * that it may pay, this makes one. The result is the lossless file if that isn't much larger than the lossy one.
+ * that it may pay, this makes one. The result is the lossless file if that isn't larger than the lossy one.
  * If this fails for a lack of memory, the frame or the planes are often still there. Proof: parts 3 */
 static int
 encode_lossy(int quality, Image *img, const Guess *guess, Buffer *file, Output *out)

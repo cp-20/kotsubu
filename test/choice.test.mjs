@@ -1,4 +1,4 @@
-// A still WebP file has losses, or none if that takes about as few bytes. The writer guesses from some rows which one it has to write.
+// A still WebP file has losses, or none if that takes as few bytes. The writer guesses from some rows which one it has to write.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
@@ -38,7 +38,7 @@ const noise = () => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0) >>> 24;
 const tile = Array.from({ length: 256 }, () => 100 + 4 * (noise() >> 4));
 const wave = (x, y) => 128 + 60 * Math.sin(x / 23) * Math.cos(y / 31);
 
-// Sizes with every row in the guess, with some of them, and those that are too large for a lossy file after a lossless one, or for both in any order
+// Sizes with every row in the guess, with some of them, and those where a second file takes long
 for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]]) {
     test(`${w} x ${h}: drawings lose nothing, photos and gradients do`, async () => {
         const cases = {
@@ -62,6 +62,23 @@ for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]])
         }
     });
 }
+
+test("small pictures with tiles or noise don't take more bytes than without losses", async () => {
+    // Gradients can: the guess doesn't know how short they get without losses.
+    const random = n => ((noise() << 8 | noise()) * n) >>> 16, kinds = { lossless: 0, lossy: 0 };
+    for (let i = 0; i < 400; i++) {
+        const w = 1 + random(64), h = 1 + random(Math.floor(2048 / w)), few = 1 + random(12), size = 2 + random(9), soft = 1 + random(30), tiles = i % 3 > 0;
+        const colors = Array.from({ length: few }, () => [noise(), noise(), noise(), i % 4 === 0 ? noise() || 1 : 255]);
+        const file = picture(w, h, (x, y) => tiles ? colors[(Math.floor(x / size) * 3 + Math.floor(y / size) * 5) % few] : colors[0].map((c, k) => k < 3 ? Math.min(255, c + random(soft)) : c));
+        const exact = await encode(file, 100);
+        for (const quality of [70, 85, 95]) {
+            const chosen = await encode(file, quality), most = tiles ? exact.length : 1.05 * exact.length;
+            assert.ok(chosen.length <= most, `${w} x ${h}, picture ${i}, quality ${quality}: ${chosen.length} bytes, and ${exact.length} without losses`);
+            kinds[kind(chosen)]++;
+        }
+    }
+    assert.ok(kinds.lossless > 50 && kinds.lossy > 50, JSON.stringify(kinds));
+});
 
 test("large and transparent drawings lose nothing", async () => {
     // Thin rings with six colors. The lossy file is nearly all alpha, which the guess leaves out. It has 30 times as many bytes.

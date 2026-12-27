@@ -9,9 +9,12 @@
 enum {
 	LOOK = 4096,                 /* A first look at so many pixels is enough for most photos, */
 	LEAST = 8192, ROWS = 32,     /* and at so many pixels and rows for all others. */
-	LARGE = 250000,              /* For more pixels, a lossless file is enough if a guess wasn't very wrong, */
-	VERY_LARGE = 500000,         /* and for even more, a lossy one is, too. */
-	SOME_BYTES = 100,            /* in each lossless file, for its codes */
+	TINY = 2048,                 /* For so few pixels, both guesses are rough, and a second file takes little time. */
+	LARGE = 250000,
+	VERY_LARGE = 500000,         /* For more pixels, no lossless file follows a lossy one, */
+	LARGEST = 1000000,           /* and for even more, no lossy one follows a lossless one, if no guess was very wrong. */
+	SOME_BYTES = 100,            /* in each lossless file, for its codes, */
+	FEWER_BYTES = 50,            /* and so many fewer if the picture is tiny */
 	LOSSY_BYTES = 150,           /* in each lossy file */
 };
 /* What the levels of a lossy file take, compared with level_bits() */
@@ -28,9 +31,11 @@ enum {
 /* The guess for a lossless file knows little about copies. So then it can be so many times too large. */
 #define PATTERN 4
 /* With copies, a file without losses can have less than a byte for so many pixels. A lossy one doesn't get there. */
-#define TINY 200
+#define THIN 200
 /* Without a photo, a lossless file has less than a byte for so many pixels. */
 #define PHOTO_AREA 6
+/* If alpha takes one of so many bytes in a lossless file, it also takes many in a lossy one. */
+#define SOME_ALPHA 100
 /* Rows are compared with those up to so many rows above. */
 #define APART 64
 
@@ -50,22 +55,30 @@ lossless_first(const Guess *g)
 		return 1;
 	/* The guess for a lossy file leaves out its alpha. */
 	if (g->repeats)
-		return (g->large && g->transparent) || g->lossless < 2 * g->lossy || g->lossless < (float) (g->area / TINY);
+		return (g->large && g->transparent) || g->lossless < 2 * g->lossy || g->lossless < (float) (g->area / THIN);
 	return g->lossless < 0.6f * g->lossy;
 }
 
 int
 lossless_enough(const Guess *g, size_t lossless)
 {
-	/* The guess for a lossy file is about right without photos in the picture. */
+	if (only_alpha(g) || (g->area > LARGEST && lossless < (size_t) g->area / PHOTO_AREA))
+		return 1;
+	/* The guess for a lossy file leaves out its alpha. In a drawing, that is much of it, and a second large file takes long. */
+	if (g->large && g->repeats && g->alpha > g->lossless / SOME_ALPHA)
+		return 1;
+	/* Otherwise it is about right without photos in the picture. */
 	const int sure = g->few || g->repeats || g->transparent;
-	return (g->large && !g->few && lossless < (size_t) g->area / PHOTO_AREA) || only_alpha(g) || lossless < (sure ? 0.9f : 0.5f) * g->lossy;
+	return lossless < (g->area <= TINY ? 0.7f : sure ? 0.9f : 0.5f) * g->lossy;
 }
 
 int
 lossless_pays(const Guess *g, size_t lossy)
 {
-	return !g->huge && (g->lossless < 1.1f * lossy || (g->repeats && g->lossless < (float) PATTERN * lossy));
+	if (g->area <= TINY)
+		return g->lossless - FEWER_BYTES < lossy;
+	/* With a higher guess, the lossless file is rarely smaller, and not by enough for the time it takes. */
+	return !g->huge && g->lossless < (g->repeats ? PATTERN : 1.1f) * lossy;
 }
 
 /* ---- The lossless file ---- */
@@ -259,12 +272,14 @@ PROMISE(
 	const uint32_t (*const next)[KINDS] = s->next;
 	*new = next[LEFT][NEW] + next[ABOVE][NEW] + next[KNOWN][NEW] + next[NEW][NEW];
 	const float kinds = code_bits(next[LEFT], KINDS) + code_bits(next[ABOVE], KINDS) + code_bits(next[KNOWN], KINDS) + code_bits(next[NEW], KINDS);
-	const float differences = code_bits(s->differences[0], 256) + code_bits(s->differences[1], 256) + code_bits(s->differences[2], 256) + code_bits(s->differences[3], 256);
-	const float colors = code_bits(s->colors[0], 256) + code_bits(s->colors[1], 256) + code_bits(s->colors[2], 256) + code_bits(s->colors[3], 256);
+	const float alpha_differences = code_bits(s->differences[3], 256), alphas = code_bits(s->colors[3], 256);
+	const float differences = code_bits(s->differences[0], 256) + code_bits(s->differences[1], 256) + code_bits(s->differences[2], 256) + alpha_differences;
+	const float colors = code_bits(s->colors[0], 256) + code_bits(s->colors[1], 256) + code_bits(s->colors[2], 256) + alphas;
 	const float values = differences < colors ? differences : colors, bits = (kinds + code_bits(s->places, 256) + values) / s->pixels;
 	const float copied = values / s->pixels + 1.0f / 8;
 	*once = copied < bits ? copied : bits;
 	g->lossless = bits / 8 * area + SOME_BYTES;
+	g->alpha = (differences < colors ? alpha_differences : alphas) / s->pixels / 8 * area;
 	/* If nearly all pixels are parts of copies, the rest of the picture has no new ones. */
 	const int copies = s->copied / COPIES > *new;
 	if (copies)

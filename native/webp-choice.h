@@ -6,13 +6,14 @@
 #include "lines.h"
 
 typedef struct {
-	float lossless, lossy;       /* bytes */
+	float lossless, lossy;       /* bytes, the lossy ones without alpha */
+	float alpha;                 /* what new values of alpha take in the lossless file */
 	int repeats;                 /* almost no pixel has a new color, or nearly all are parts of copies */
 	int calm;                    /* fewer than one of 50 pixels have a new color */
 	int transparent;             /* is any of the pixels that it looked at? */
 	int hidden;                  /* Has a transparent one a color? Then the numbers aren't right. */
-	int large;                   /* so a lossy file after a lossless one would take too long */
-	int huge;                    /* so writing both files would, in any order, except for copies, which are rare */
+	int large;                   /* so a second file takes long */
+	int huge;                    /* so a lossless file after a lossy one would take too long, except for copies, which are rare */
 	int area;                    /* pixels */
 	int few;                     /* few colors: whole parts often repeat, which the guess doesn't see */
 } Guess;
@@ -34,9 +35,9 @@ PROMISE(needs(object(g, sizeof(Guess))) writes());
 int lossless_pays(const Guess *g, size_t lossy)
 PROMISE(needs(object(g, sizeof(Guess))) writes());
 
-/* If there are both, the lossless file is chosen if it is at most 1.05 times as large as the lossy one. */
+/* If there are both, the smaller one is chosen, and the lossless one if they are the same. */
 static inline int
 lossless_wins(size_t lossless, size_t lossy)
 {
-	return lossless <= lossy + lossy / 20;
+	return lossless <= lossy;
 }
