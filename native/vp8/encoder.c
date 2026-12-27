@@ -1090,26 +1090,33 @@ PROMISE(
 	}
 }
 
-/* The same for the macroblock that begins at this column */
+/* The same for the macroblock that begins at this column. Behind the edge of the picture, the last pixels go on in `sums`. */
 static void
-fill_touching(const Strip *s, int left, const vec sums[8], vec color[8])
+fill_touching(const Strip *s, int left, vec sums[8], vec color[8])
 PROMISE(
 	needs(STRIP(s) && !s->y && s->alpha != NULL && left >= 0 && left < s->width)
 	needs(object(sums, 8 * sizeof(vec)) && object(color, 8 * sizeof(vec)))
-	writes(whole(color), whole(&around))
+	writes(whole(color), whole(sums), whole(&around))
 )
 {
+	const int inside = s->above && s->below && s->height == 16 && left && left + 19 <= s->width;
+	if (!inside) {
+		/* A group with an odd edge has the same pixels twice there. They only count once. */
+		vec once[8];
+		copy_touching(s, left);
+		sums_of_alpha(once, (const uint8_t *) &around.pixels[1][1], sizeof(around.pixels[0]));
+		for (int y = 0; y < 8; y++)
+			sums[y] = wasm_v128_bitselect(sums[y], once[y], wasm_i16x8_eq(once[y], wasm_i32x4_splat(0)));
+	}
 	vec faint = wasm_i32x4_splat(0);
 	for (int y = 0; y < 8; y++)
 		faint = wasm_v128_or(faint, wasm_u16x8_lt(sums[y], SPLAT16(FAINT)));
 	if (!wasm_v128_any_true(faint))
 		return;
-	if (s->above && s->below && s->height == 16 && left && left + 19 <= s->width)
+	if (inside)
 		fill_means(s->bgra + (s->above - 1) * s->stride + 4 * (left - 1), s->stride, s->alpha + (s->above - 1) * s->width + left - 1, s->width, sums, color);
-	else {
-		copy_touching(s, left);
+	else
 		fill_means((const uint8_t *) around.pixels, sizeof(around.pixels[0]), around.alpha[0], sizeof(around.alpha[0]), sums, color);
-	}
 }
 
 /* Copy the pixels of a macroblock, and two more on all sides. Behind the edges of the picture, the last pixel goes on.

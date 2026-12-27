@@ -113,13 +113,16 @@ with_most(int sum, int most)
 	return most * 51 / 32 > sum ? most * 51 / 32 : sum;
 }
 
-/* How much the 2 x 2 pixels of a color count */
+/* How much the 2 x 2 pixels of a color count. Behind the edge of the picture, the last ones go on, but not `once`: then only
+ * those that there are count, unless there are none. */
 static int
-alpha_of_group(const Source *p, int x, int y)
+alpha_of_group(const Source *p, int x, int y, int once)
 {
 	int sum = 0, most = 0;
 	for (int k = 0; k < 4; k++) {
 		const int alpha = alpha_at(p, 2 * x + k % 2, 2 * y + k / 2);
+		if (once && 2 * x < p->w && 2 * y < p->h && (2 * x + k % 2 >= p->w || 2 * y + k / 2 >= p->h))
+			continue;
 		sum += alpha;
 		most = alpha > most ? alpha : most;
 	}
@@ -239,7 +242,7 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			double plain[3] = { 0 }, by_light[3] = { 0 };
 			seen[y][x] = add_group(p, px, py, plain, by_light) > 0;
 			/* Faint groups get a part of the colors around them later, so they count less. */
-			const int alpha = alpha_of_group(p, px / 2, py / 2);
+			const int alpha = alpha_of_group(p, px / 2, py / 2, 0);
 			weights[y][x] = !alpha ? 0 : fmin(8, fmax(1, floor(8. * alpha * alpha * (1. / FAINT / FAINT + 9. / 1530 / 1530) + 0.5)));
 			for (int c = 0; c < 3; c++)
 				plain[c] = floor(plain[c] + 0.5);
@@ -334,7 +337,7 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 				const double want = p->planar ? p->planes[stride * rows + (i * rows / 2 + y) * stride / 2 + x] :
 					tints[y / 8 * (stride / 16) + x / 8][i][y % 8][x % 8];
 				/* The color of a faint group also depends on others: see check_touching(). */
-				if (want < 0 || (exact && (!want || alpha_of_group(p, x, y) < FAINT)))
+				if (want < 0 || (exact && (!want || alpha_of_group(p, x, y, 1) < FAINT)))
 					continue;
 				most = fmax(most, add_error(&errors[1][!fine], (i ? got->v : got->u)[y * got->u_stride + x] - want));
 			}
@@ -553,7 +556,7 @@ check_macroblock(const Source *p, int column, int row, double light[16][16], Fou
 	for (int i = 0; i < 128; i++) {
 		const int y = i / 32 % 2 * 4 + i % 4, x = i / 16 % 2 * 4 + i / 4 % 4, got = ((uint8_t *) b.chroma)[i];
 		/* check_touching() has the faint ones. */
-		if (alpha_of_group(p, 8 * column + x, 8 * row + y) >= FAINT && got != color[i / 64][y][x])
+		if (alpha_of_group(p, 8 * column + x, 8 * row + y, 1) >= FAINT && got != color[i / 64][y][x])
 			fail("%d x %d pixels: the color at %d, %d is %d instead of %d", p->w, p->h, 8 * column + x, 8 * row + y, got, color[i / 64][y][x]);
 	}
 	return uneven;
@@ -790,7 +793,9 @@ own_color(const uint32_t *pixels, int w, int h, int x, int y, double out[2])
 			for (int i = 0; i < 3; i++)
 				out[c] += share_of(p[3]) * p[i] * weights[c][i];
 		shares += share_of(p[3]);
-		alpha += p[3];
+		/* An odd edge has the same pixel twice, which counts once. */
+		if ((x & ~1) + k % 2 < w && (y & ~1) + k / 2 < h)
+			alpha += p[3];
 		most = p[3] > most ? p[3] : most;
 	}
 	for (int c = 0; c < 2; c++)
