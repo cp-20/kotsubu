@@ -111,7 +111,7 @@ anything(any_next);
 
 /* In writes(): what find_color() changes, and as its last part, the same for
  * scratch() with everything in this memory */
-#define FOUND(v) (v)->count, bytes((v)->colors, sizeof((v)->colors)), bytes((v)->slots, sizeof((v)->slots))
+#define FOUND(v) (v)->count, (v)->hidden, bytes((v)->colors, sizeof((v)->colors)), bytes((v)->slots, sizeof((v)->slots))
 #define SCRATCH(v) pointer((v)->scratch), (v)->scratch_room; (v)->scratch != NULL: whole((v)->scratch)
 
 /* In promises: this picture has a color already, or no slot has its number. */
@@ -138,8 +138,10 @@ PROMISE(
 	gives(VP8L_COUNT(v) && v->count >= 1 && returned >= -1 && returned < LITERALS)
 )
 {
-	if (color < v->clear_below)
+	if (color < v->clear_below) {
+		v->hidden |= color;
 		color = 0;
+	}
 	const uint64_t key = (uint64_t) v->picture << 32 | color;
 	int again = 0;             /* did it go on with the first slot? */
 	for (uint32_t i = color * 0x9e3779b1u >> 22;;)

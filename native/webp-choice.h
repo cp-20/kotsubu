@@ -9,6 +9,7 @@ typedef struct {
 	float lossless, lossy;       /* bytes */
 	int repeats;                 /* almost no pixel has a new color */
 	int transparent;             /* is any of the pixels that it looked at? */
+	int hidden;                  /* Has a transparent one a color? Then the numbers aren't right. */
 	int large;                   /* so writing both files would take too long */
 	int few;                     /* few colors: whole parts often repeat, which the guess doesn't see */
 } Guess;

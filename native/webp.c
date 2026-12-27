@@ -619,9 +619,27 @@ PROMISE(
 	: !__CPROVER_was_freed(before((b)->data)) && (b)->room == before((b)->room) && points((b)->data, before((b)->data))) && \
 	(b)->size <= (b)->room && (b)->room <= MOST_BUFFER)
 
-/* The whole lossless file, or nothing if there is not enough memory */
-static void
-make_lossless(const Image *img, Buffer *file)
+/* Nobody sees the colors of transparent pixels, but they change what the encoder does. Give them 0.
+ * Returns whether any had another one. */
+static int
+clear_colors(uint32_t *pixels, uint32_t n)
+PROMISE(needs(n >= 1 && n <= 1 << 26 && object(pixels, 4 * n)) writes(whole(pixels)))
+{
+	uint32_t all = 0;
+	for (uint32_t i = 0; i < n; i++)
+	COUNTS(i, n, all, whole(pixels))
+	{
+		const uint32_t hidden = pixels[i] >> 24 ? 0 : pixels[i];
+		all |= hidden;
+		pixels[i] ^= hidden;
+	}
+	return all != 0;
+}
+
+/* The whole lossless file, or nothing if there is not enough memory. Returns whether colors that nobody
+ * sees may have changed it. */
+static int
+lossless_file(const Image *img, Buffer *file)
 PROMISE(
 	needs(object(img, sizeof(Image)) && FRAME(img) && object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
 	writes(*file, heap)
@@ -637,13 +655,34 @@ PROMISE(
 		b.size = 12;
 		status = add_chunk(v, img->frame, 4 * w, w, h, 1, ANY_PICTURE, &b);
 	}
+	/* With so many colors, it may not have seen all of them. */
+	const int hidden = v && (v->hidden || v->count == VP8L_COLORS);
 	vp8l_free(v);
 	if (status) {
 		free(b.data);
-		return;
+		return 0;
 	}
 	put_file(b.data, b.size);
 	*file = b;
+	return hidden;
+}
+
+/* The same, but without the influence of these colors, unless they have to stay. Resizing removes them. */
+static void
+make_lossless(Image *img, Buffer *file)
+PROMISE(
+	needs(object(img, sizeof(Image)) && FRAME(img) && object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
+	writes(*file, whole(img->frame), heap)
+	gives(BUFFER(file))
+)
+{
+	const int hidden = lossless_file(img, file);
+	exchanged(img->width, img->height);
+	if (hidden && !img->lossless && !img->resized && clear_colors((uint32_t *) img->frame, product(img->height, img->width))) {
+		free(file->data);
+		*file = (Buffer) { 0 };
+		(void) lossless_file(img, file);
+	}
 }
 
 /* Append this file. The buffer is empty then. */
@@ -668,7 +707,7 @@ try_lossless(Image *img, const Guess *guess, size_t lossy, Buffer *file)
 PROMISE(
 	needs(object(img, sizeof(Image)) && FRAME(img) && img->planes == NULL && object(guess, sizeof(Guess)))
 	needs(object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
-	writes(pointer(img->frame), pointer(img->planes), *file, heap)
+	writes(whole(img->frame), pointer(img->frame), pointer(img->planes), *file, heap)
 	frees(img->frame)
 	gives(gone(before(img->frame)) && missing(img->frame) && missing(img->planes) && BUFFER(file))
 )
@@ -687,7 +726,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
 	needs(RESULT(img))
 	needs(object(guess, sizeof(Guess)) && object(file, sizeof(Buffer)) && BUFFER(file))
-	writes(pointer(img->frame), pointer(img->planes), *file, *out, heap)
+	writes(pointer(img->frame), pointer(img->planes), *file, *out, heap; IF_ANY(img->frame))
 	frees(img->frame, img->planes, file->data)
 	gives(used_up(img->frame) && used_up(img->planes))
 	gives(BUFFER_AFTER(file))
@@ -734,8 +773,10 @@ encode_webp(const Settings *config, Image *img, Output *out)
 			Vp8Tuning tuning;
 			vp8_tuning(&tuning, config->quality);
 			exchanged(img->width, img->height);
-			(void) picture_size(img->width, img->height);
+			const uint32_t pixels = product(img->height, img->width);
 			guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
+			if (guess.hidden && clear_colors((uint32_t *) img->frame, pixels))
+				guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
 			if (config->quality >= 90 && !lossless_first(&guess))
 				guess.few = !!small_palette(img);
 		}

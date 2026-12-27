@@ -38,6 +38,34 @@ async function drawing(count, quality) {
 }
 for (const count of [1, 3]) for (const quality of [90, 99, 100]) await drawing(count, quality);
 
+// A still picture has the same file whatever is under its transparent pixels: the choice between both kinds
+// of files, and each of them, only depend on what somebody sees. Hidden colors can be anywhere, or only in
+// the last row, which the choice leaves out in larger pictures.
+async function sameFile(name, w, h, color) {
+    const files = many(4, hidden => {
+        const pixels = Buffer.alloc(4 * w * h), { noise } = chance(17);
+        for (let y = 0; y < h; y++)
+            for (let x = 0; x < w; x++) {
+                const shown = color(x, y), i = 4 * (y * w + x);
+                if (shown) pixels.set(shown, i);
+                else if (hidden && (hidden < 3 || y === h - 1)) pixels.set(hidden === 2 ? [200, 100, 50] : noise(3), i);
+            }
+        return pngFile({ w, h, frames: [{ w, h, pixels }] });
+    });
+    for (const quality of [50, 80, 89, 90, 99]) {
+        const [clean, ...others] = await Promise.all(files.map(async file => (await convert(file, { quality })).data));
+        for (const data of others) assert.deepEqual(data, clean, `${name}, ${w} x ${h}, Q${quality}: colors of transparent pixels change the file`);
+    }
+}
+for (const [w, h] of [[31, 25], [128, 128]]) for (const colors of [2, 64, 80, 1000]) for (const soft of [false, true])
+    await sameFile(`${colors} colors, soft edges ${soft}`, w, h, (x, y) => {
+        const left = x - (w >> 2), top = y - (h >> 2), c = (left + 5 * top) % colors;
+        return left >= 0 && left < w >> 1 && top >= 0 && top < h >> 1 &&
+            [37 * c & 255, c & 1 ? 33 + 40 * (c >> 8) : 227 - c & 255, 101 * c & 255, soft && !(left && top) ? 128 : 255];
+    });
+// Flat squares with too many colors for a table
+await sameFile("squares", 320, 320, (x, y) => y >= 20 && y <= 230 && [7 * (x >> 3) & 255, y >> 3, (x >> 3) * (y >> 3) & 255, 255]);
+
 // Each frame has the smaller one of both ways, whatever the first one looks like. It can be blank, or have
 // a pixel with alpha 1, or so many colors that a table for them has no place for transparency.
 for (const colors of [0, 1, 63, 64]) for (const hidden of [false, true]) {

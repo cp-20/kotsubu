@@ -62,6 +62,7 @@ enum { LEFT, ABOVE, KNOWN, NEW, KINDS };
 
 typedef struct {
 	uint32_t pixels, opaque;     /* how many, and all of them together */
+	uint32_t hidden;             /* the bits in the colors of transparent ones */
 	uint32_t next[KINDS][KINDS]; /* kinds, for each one before */
 	uint32_t places[256];        /* in the cache */
 	uint32_t differences[4][256], colors[4][256]; /* new ones, with a prediction and without */
@@ -129,6 +130,13 @@ PROMISE(needs(object(counts, 4 * 256 * sizeof(uint32_t))) writes(whole(counts)))
 	counts[3][((color >> 24) - (from >> 24)) & 255]++;
 }
 
+/* The color of a transparent pixel, which nobody sees */
+static inline uint32_t
+hidden_color(uint32_t pixel)
+{
+	return pixel >> 24 ? 0 : pixel;
+}
+
 /* Returns its kind. */
 static inline unsigned
 survey_pixel(Survey *s, unsigned before, uint32_t now, uint32_t left, uint32_t above, uint32_t corner)
@@ -146,6 +154,7 @@ PROMISE(needs(object(s, sizeof(Survey)) && before < KINDS) writes(*s) gives(retu
 		s->cache[place] = now;
 	}
 	s->opaque &= now;
+	s->hidden |= hidden_color(now) | hidden_color(above) | hidden_color(corner);
 	s->next[before][kind]++;
 	return kind;
 }
@@ -217,6 +226,7 @@ PROMISE(
 	g->lossless = bits / 8 * area + SOME_BYTES;
 	g->repeats = *new < s->pixels / 100;
 	g->transparent = s->opaque >> 24 != 255;
+	g->hidden = s->hidden != 0;
 	return bits;
 }
 
