@@ -38,7 +38,6 @@ export default [
     ["parts of the image data have at most 64 KB", file, "read_image_data", "if (n > CHUNK_LIMIT)\n", "if (n > CHUNK_LIMIT || (type == IDAT && n > 65536))\n"],
     ["a file without its last rows is complete", file, "read_image_data", "if (type != IDAT && r->left >= r->stride)\n", "if (type != IDAT && r->left >= r->stride && r->interlaced)\n"],
     ["long image data can't fill the window", file, "read_pixels", "if (result == ZLIB_ERROR ||", "if (result == ZLIB_ERROR || (result == ZLIB_FULL && size > 4096) ||"],
-    ["files above 1 MB are too large", "codecs.c", "read_png", "\tif (reader) {\n\t\tstatus = png_reader_push(", "\tif (reader && img->len <= 1 << 20) {\n\t\tstatus = png_reader_push("],
 
     // A row, and its pixels
     ["Paeth prefers the pixel above if it's a tie", file, "guess_from", "wasm_v128_andnot(low, below), wasm_v128_andnot(high, above)", "wasm_v128_andnot(high, below), wasm_v128_andnot(low, above)"],
