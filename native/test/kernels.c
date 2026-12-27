@@ -93,6 +93,10 @@ png_rows(const uint8_t *header, const uint8_t *palette, int colors, const uint8_
 		return status;
 	Filter filter = { .w = r.w };
 	img.filter = &filter;
+	/* The passes of an interlaced picture are smaller than itself. */
+	r.full_w *= 2;
+	r.full_h *= 2;
+	r.full_stride *= 2;
 	r.fed = 1;
 	r.y = y;
 	if (y) {
@@ -120,6 +124,8 @@ png_alpha(const uint8_t *header, uint8_t *pixels)
 	Image img = { 0 };
 	const int status = reader(&r, &img, header, NULL, 0, NULL, 0, NULL);
 	r.pixels = pixels;
+	/* The last pass of an interlaced picture only has every other row. */
+	r.h /= 2;
 	return status ? -status : finish_canvas(&r, &img) != 0;
 }
 
@@ -285,16 +291,19 @@ jpeg_code_length(const uint16_t *limits, uint32_t next)
 
 static Codes both_codes[2];
 
-/* The changes of first coefficients by the sums in n + 16 numbers. The codes are the second ones of a file. */
+/* The changes of first coefficients by the sums in n + 16 numbers. All codes are the second ones of a file, but only the last
+ * two of three components have codes. */
 PROVE void
 jpeg_changes(uint64_t *numbers, int n, const uint8_t *counts, const uint8_t *symbols, int16_t *out)
 {
 	memcpy(both_codes[1].counts + 1, counts, 16);
 	memcpy(both_codes[1].symbols, symbols, 16);
 	codes_ready(&both_codes[1]);
-	memset(lane_part, 0, sizeof(lane_part));
+	for (int i = 0; i < MCU_BLOCKS; i++)
+		lane_part[i] = i == 5 ? 2 : i == 1 || i == 2;
 	lanes.values = SLOT;
-	lanes.dc[0] = 1;
+	lanes.dc[0] = 0;
+	lanes.dc[1] = lanes.dc[2] = 1;
 	lane_codes = both_codes;
 	lane_lists = numbers;
 	sum_changes(0, n, out);
@@ -758,13 +767,13 @@ gif_same(const uint32_t *known, int transparent, const uint32_t *colors)
 #elif defined(GIF_PLANES)
 #include "../gif-planes.c"
 
-/* The sums of a line, whose rows of the source have these weights. The canvas has 32 rows. */
+/* The sums of the last of two lines, whose rows of the source have these weights. The canvas has 32 rows. */
 PROVE void
 planes_rows(const uint8_t *canvas, const RowPair *rows, const Below *below, int16_t *sums, int w, int indexed, int start, int end)
 {
-	const Planes p = { .w = w, .h = 32, .lines = 1, .row_pairs = below->pairs, .below = (Below *) below, .rows = (RowPair *) rows, .sums = sums };
+	const Planes p = { .w = w, .h = 32, .lines = 2, .row_pairs = below->pairs, .below = (Below *) below, .rows = (RowPair *) rows, .sums = sums };
 	const Canvas source = { canvas, indexed };
-	sum_columns(&p, 0, take_pairs(&p, 0), &source, (Window) { start, end });
+	sum_columns(&p, 1, take_pairs(&p, 1), &source, (Window) { start, end });
 }
 
 static Planes
@@ -777,11 +786,12 @@ planes_of(uint8_t *y, uint16_t *marks, int w, int h, int blocks)
 /* No difference is small enough for this, not even none. */
 static const Slack nothing_fits = { .sums = { -1, -1, -1, -1 }, .outside = { [0 ... 15] = 255 }, .each = 255, .color = 255 };
 
-/* The first line of a picture from these sums. All blocks get their new values, or some may stay if these are the same. */
+/* The blocks behind `from` in the last of two lines, from these sums. All of them get their new values, or some may stay if these
+ * are the same. */
 PROVE void
-planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8_t *y, uint16_t *marks, int w, int blocks, int terms, int across, int stay, Columns kind)
+planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8_t *y, uint16_t *marks, int w, int from, int blocks, int terms, int across, int stay, Columns kind)
 {
-	Planes p = planes_of(y, marks, w, 2, blocks);
+	Planes p = planes_of(y, marks, w, 4, blocks);
 	if (stay)
 		planes_slack(&p, 0);
 	else
@@ -793,13 +803,13 @@ planes_columns(const int16_t *sums, const Term *units, const Below *below, uint8
 	p.below = (Below *) below;
 	p.sums = (int16_t *) sums;
 	if (kind == HALVED)
-		reduce_halves(&p, 0, 0, blocks);
+		reduce_halves(&p, 1, from, blocks);
 	else if (kind == BY_FOUR)
-		reduce_fours(&p, 0, 0, blocks);
+		reduce_fours(&p, 1, from, blocks);
 	else if (terms == 1)
-		reduce_near_columns(&p, 0, 0, blocks);
+		reduce_near_columns(&p, 1, from, blocks);
 	else
-		reduce_far_columns(&p, 0, 0, blocks);
+		reduce_far_columns(&p, 1, from, blocks);
 }
 
 /* Both rows of the brightness of a block, then U and V. The last block has this many colors in a row. Returns
@@ -817,7 +827,7 @@ planes_put(const uint8_t *values, uint8_t *y, int blocks, int block, int colors,
 PROVE void
 planes_spread(uint16_t *marks, int out_w, int lines, int first, int end)
 {
-	const Planes p = { .w = out_w, .h = 2 * lines, .out_w = out_w, .out_h = 2 * lines, .lines = lines, .marks = marks };
+	const Planes p = { .w = 2 * out_w + 5, .h = 4 * lines + 1, .out_w = out_w, .out_h = 2 * lines, .lines = lines, .marks = marks };
 	spread_colors(&p, first, end);
 }
 
@@ -1112,14 +1122,14 @@ resize_differ(const uint8_t *above, const uint8_t *rows, size_t stride, int n, i
 	compare_rows(above, rows, stride, n, w, differ);
 }
 
-/* total and sum are those of the weights of rows and columns. points: a new pixel
- * takes a few points of the source instead of a whole area. */
+/* Some pixels of a row. total and sum are those of the weights of rows and columns. points: a new
+ * pixel takes a few points of the source instead of a whole area. */
 PROVE void
-resize_finish(int16_t *sums, Pair *pairs, int each, int total, int sum, int points, uint8_t *line, int n, int clear)
+resize_finish(int16_t *sums, Pair *pairs, int each, int total, int sum, int points, uint8_t *line, int from, int end, int out_w, int clear)
 {
 	const Areas area = { .src = sum, .dst = 1, .whole = 1, .most = COLUMNS_MOST };
 	const Areas point = { .src = COLUMNS_MOST, .dst = 1, .points = 1, .whole = sum, .most = COLUMNS_MOST };
-	const Filter f = { .sums = sums, .columns = pairs, .column_pairs = each, .total = total, .line = line, .out_w = n, .below = { 0, n },
+	const Filter f = { .sums = sums, .columns = pairs, .column_pairs = each, .total = total, .line = line, .out_w = out_w, .below = { from, end },
 		.x = points ? point : area };
 	(clear ? finish_clear : finish_opaque)(&f);
 }
@@ -1258,9 +1268,9 @@ shrink_add(const uint32_t *a, int next, const int16_t *weight, int16_t *sums, in
 
 /* across and down are the sums of the weights of columns and rows. */
 PROVE void
-shrink_finish(int16_t *sums, Pair *pairs, int each, int across, int down, uint32_t *dst, int x, int end, uint16_t *marks)
+shrink_finish(int16_t *sums, Pair *pairs, int each, int across, int down, uint32_t *dst, int x, int end, int out_w, uint16_t *marks)
 {
-	const Shrink s = { .sums = sums, .columns = pairs, .column_pairs = each, .across = across, .out_w = end };
+	const Shrink s = { .sums = sums, .columns = pairs, .column_pairs = each, .across = across, .out_w = out_w };
 	average_canvas_row(&s, down, dst, x, end, marks);
 }
 

@@ -8,5 +8,9 @@ export const calls = name => `${name}() is called, but this needs() isn't true`;
 export const writes = /changes, but it isn't in writes\(\)|writes\(\) doesn't have everything/;
 /** What the proofs of the compiled code say, see ../../../test/prove.mjs */
 export const wrong = "is wrong for", silent = "nothing says what";
+/** The same for a rounded result, whose proof adds up all errors instead of looking for an example */
+export const inexact = "can be wrong by";
+/** The same if the result depends on something that the proof hasn't given to the function */
+export const elsewhere = "which is no input";
 /** Any promise that isn't kept, for mistakes without a reason in the list */
 export const some = / this gives\(\)|this needs\(\)|this (?:keeps|promise)|Check ensures clause of contract|:\d+: /;

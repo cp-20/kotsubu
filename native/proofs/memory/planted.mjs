@@ -15,6 +15,7 @@ import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import bmp from "./planted/bmp.mjs";
+import compiledOnes from "./planted/compiled.mjs";
 import deflate from "./planted/deflate.mjs";
 import frames, { programs as framePrograms } from "./planted/frames.mjs";
 import gif, { programs as gifPrograms } from "./planted/gif.mjs";
@@ -40,7 +41,7 @@ const { values: { lean, compiled, places, shard, jobs, also }, positionals: word
 } });
 const inCode = [...writers, ...deflate, ...bmp, ...gif, ...frames, ...png, ...modes, ...levels, ...drawing, ...scan, ...lanes, ...squares, ...pixels, ...tiff], programs = [...vp8Programs, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
 // Those for prove.sh
-const inCompiled = [...vp8Compiled];
+const inCompiled = [...vp8Compiled, ...compiledOnes];
 // How many GB there are for all proofs together, as in prove.mjs
 const room = Math.max(1, Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 30) - 2);
 

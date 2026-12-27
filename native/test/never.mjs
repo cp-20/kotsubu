@@ -107,7 +107,7 @@ export const NEVER = [
     ["strong_row jpeg_strength", "*: (i32.eq*", SQUARES],
     ["strong_row jpeg_strength", "*: (i32.ne *", SQUARES],
     ["strong_row", "*(i32.const 0))", SQUARES],
-    ["reduce_near_columns reduce_fours reduce_halves reduce_far_columns", "false: (i32.gt_s (local.get *) (i32.const 0))", "Nobody asks for no blocks."],
+    ["reduce_near_columns reduce_fours reduce_halves reduce_far_columns", "false: (i32.lt_s (local.get *) (local.get *))", "Nobody asks for no blocks."],
     ["spread_colors", "true: (i32.ge_s (local.get *) (local.get *))", "Nobody asks for no rows."],
     ["spread_colors", "false: (i32.gt_s (local.get *) (i32.const 0))", "A row has at least one word of marks."],
     ["reduce_far_columns", "*(i32.eq (local.get *) (i32.const 1)))", "reduce_near_columns is for a single term."],

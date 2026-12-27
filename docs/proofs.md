@@ -348,6 +348,10 @@ These checks look for mistakes in our tools:
 - [replay.mjs](../native/test/replay.mjs) repeats runs in V8 with random samples. The
   results and the memory have to be the same, except for the stack and for bytes that no
   formula says anything about.
+- z3 can't see that the code takes one value for another if both are the same in the proof,
+  like a width that is also the distance between rows. So the proofs give them different
+  numbers, and have to refuse [code that mixes them
+  up](../native/proofs/memory/planted/compiled.mjs).
 
 ## Memory safety
 
