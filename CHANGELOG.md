@@ -45,6 +45,11 @@
 - Larger lossless WebP pictures with up to 256 colors. Gray photos take 29% less
   space and less time. Drawings with a width of 700 to 1600 pixels take 16 to 19%
   less space, which takes 1 to 2 ms longer.
+- Lossless WebP pictures of smooth gradients can be hundreds of times smaller. When
+  their colors repeat, for example because they are wider than 384 pixels, the
+  encoder took them for a drawing or a photo: 59 KB instead of about 100 bytes. It now
+  tries three ways for such pictures. All others stay as they are, and take the
+  same time.
 - A drawing or screenshot as WebP loses nothing any more if that takes about as
   few bytes, at each quality and with any number of colors. Before, that needed
   at most 64 colors and quality 90, also if it took many more bytes.

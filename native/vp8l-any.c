@@ -3768,15 +3768,18 @@ PROMISE(
 /* ---- The choice ---- */
 
 /* Pixels of some rows which differ from the left one and the one above, how
- * many of them would be in a cache, and how many end eight pixels that were
- * there before */
+ * many of them would be in a cache, and how many end four runs of equal pixels
+ * that were there before, with the same colors and lengths. A few pixels alone
+ * are no sign of a pattern: most smooth edges of a shape are the same, but the
+ * space between them isn't. */
 typedef struct {
 	size_t all, fresh, known, again;
 } Look;
-enum { LOOKS = 32, SEEN_BITS = 12 };    /* rows, or a few more */
+enum { LOOKS = 32, SEEN_BITS = 12, RUNS = 4 };    /* rows, or a few more */
 
+/* Without `runs`, nothing is said about them, which takes less time. */
 STEP Look
-look_at(const uint32_t *pixels, size_t reach, int stride, int w, int h)
+look_at(const uint32_t *pixels, size_t reach, int stride, int w, int h, int runs)
 PROMISE(
 	needs(PIXELS_OF(pixels, reach, stride, w, h, (size_t) w))
 	writes()
@@ -3794,24 +3797,71 @@ PROMISE(
 	)
 	{
 		const uint32_t *const p = pixels + at, *const up = p - stride;
-		uint32_t left = p[0];
+		uint32_t left = p[0], length = 0;
 		for (int x = 1; x < w; x++)
-		LOOP(writes(x, left, last, l.fresh, l.known, l.again, whole(cache), whole(seen)) keeps(x >= 1 && x <= w) lessens(w - x))
+		LOOP(writes(x, left, length, last, l.fresh, l.known, l.again, whole(cache), whole(seen)) keeps(x >= 1 && x <= w) lessens(w - x))
 		{
 			const uint32_t now = p[x], place = cache_entry(now, 32 - CACHE_BITS);
 			const unsigned fresh = (now != left) & (now != up[x]);
 			l.fresh += fresh;
 			l.known += fresh & (cache[place] == now);
-			/* A number for the last eight pixels: each step shifts it by four bits. */
-			last = last * (0x9e3779b1u << 4) + now * 0x1e35a7bdu;
-			l.again += fresh & (seen[last >> (32 - SEEN_BITS)] == last);
-			seen[last >> (32 - SEEN_BITS)] = last;
+			if (runs) {
+				/* A number for the last runs: each one shifts it. */
+				const uint32_t next = last * (0x9e3779b1u << 32 / RUNS) + (now + length * 0x85ebca6bu) * 0x1e35a7bdu;
+				last = now != left ? next : last;
+				length = now != left ? 0 : length + 1;
+				const uint32_t slot = (last ^ last >> 15) * 0x2c1b3c6du >> (32 - SEEN_BITS);
+				l.again += fresh & (seen[slot] == last);
+				seen[slot] = last;
+			}
 			cache[place] = now;
 			left = now;
 		}
 		l.all += w - 1;
 	}
 	return l;
+}
+
+/* The difference of each channel */
+INLINE uint32_t
+step_from(uint32_t a, uint32_t b)
+{
+	const uint32_t high = (a | 0x00ff00ff) - (b & 0xff00ff00), low = (a | 0xff00ff00) - (b & 0x00ff00ff);
+	return (high & 0xff00ff00) | (low & 0x00ff00ff);
+}
+
+/* Do nearly all pixels differ from their left ones by a few values? Then what is
+ * left of a prediction repeats, however many colors there are. `fresh` is from
+ * look_at(). In a photo, the first of its rows say no. */
+STEP int
+is_steady(const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t fresh)
+PROMISE(
+	needs(PIXELS_OF(pixels, reach, stride, w, h, (size_t) w))
+	writes()
+)
+{
+	uint32_t cache[1 << CACHE_BITS] = { 0 };
+	const int step = h / LOOKS + 1;
+	size_t at = stride, others = 0;
+	for (int y = 1; y < h && at <= reach - w && others * 16 < fresh; y += step, at += (size_t) step * stride)
+	LOOP(
+		writes(y, at, others, whole(cache))
+		keeps(y >= 1 && y <= h + step && at >= (size_t) stride && at <= reach + (size_t) step * stride)
+		lessens(h + step - y)
+	)
+	{
+		const uint32_t *const p = pixels + at, *const up = p - stride;
+		uint32_t left = 0;
+		for (int x = 1; x < w; x++)
+		LOOP(writes(x, left, others, whole(cache)) keeps(x >= 1 && x <= w) lessens(w - x))
+		{
+			const uint32_t now = step_from(p[x], p[x - 1]), place = cache_entry(now, 32 - CACHE_BITS);
+			others += (now != left) & (now != step_from(up[x], up[x - 1])) & (cache[place] != now);
+			cache[place] = now;
+			left = now;
+		}
+	}
+	return others * 16 < fresh;
 }
 
 /* About how many bits a photo takes for each 1024 pixels, from the first part
@@ -3953,17 +4003,81 @@ PROMISE(
 	memcpy(to, from, sizeof(uint32_t) * w);
 }
 
-enum { DRAWING, PHOTOGRAPH, TRY_BOTH, GRADIENT, ROW_GRADIENT };
+/* Write it with one prediction for all pixels, from the left. */
+static int
+write_from_left(Vp8l *v, Photo *s, size_t n, int cache_bits, Buffer *out)
+PROMISE(
+	VP8L_NEEDS(v)
+	PHOTO(s)
+	needs(n >= (size_t) s->w && n <= VP8L_AREA && cache_bits >= 7 && cache_bits <= CACHE_BITS)
+	needs(object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(heap, s->single, s->related, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	frees(v->tokens, v->scratch, v->above, v->left, out->data)
+	VP8L_GIVES(v)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size))
+	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
+)
+{
+	s->single = 1;
+	s->related = 0;
+	s->tiles[0] = (Tile) { .mode = 0 };
+	return write_drawing(v, s, n, cache_bits, 1, out);
+}
+
+enum { DRAWING, PHOTOGRAPH, TRY_BOTH, GRADIENT, ROW_GRADIENT, TRY_STEADY };
 typedef struct { int cache_bits, way, few; } Choice;
+
+/* Write a picture in the ways that find copies: of the pixels, or of what two
+ * kinds of predictions leave. Keep the smallest one. If these were only some of
+ * the rows, `way` is the best one for all. */
+static int
+write_steady(Vp8l *v, Photo *s, size_t n, int cache_bits, int *way, Buffer *out)
+PROMISE(
+	VP8L_NEEDS(v)
+	PHOTO(s)
+	needs(n >= (size_t) s->w && n <= VP8L_AREA && cache_bits >= 7 && cache_bits <= CACHE_BITS && object(way, sizeof(int)))
+	needs(object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(heap, *way, s->opaque, s->calm, s->single, s->related, whole(s->tiles), VP8L_ALL(v); BUFFER_ALL(out))
+	frees(v->tokens, v->scratch, v->above, v->left, out->data)
+	VP8L_GIVES(v)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size))
+	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
+)
+{
+	const size_t start = out->size;
+	const int first = write_drawing(v, s, n, cache_bits, 0, out);
+	const size_t drawing = out->size - start;
+	const int second = write_gradient(v, s, n, cache_bits, out);
+	*way = keep_smaller(out, start, drawing, first, second) ? GRADIENT : DRAWING;
+	const size_t best = out->size - start;
+	const int failed = first && second, third = write_from_left(v, s, n, cache_bits, out);
+	if (keep_smaller(out, start, best, failed, third))
+		*way = ROW_GRADIENT;
+	/* Some of the rows don't show how much a drawing can copy from the others. */
+	if (!first && drawing - drawing / 5 < out->size - start)
+		*way = DRAWING;
+	return failed && third ? third : 0;
+}
+
+INLINE int
+write_best(Vp8l *v, Photo *s, size_t n, Choice c, int *way, Buffer *out)
+{
+	if (c.way == TRY_STEADY)
+		return write_steady(v, s, n, c.cache_bits, way, out);
+	int photo = 0;
+	const int status = write_smaller(v, s, n, c.cache_bits, &photo, out);
+	*way = photo ? PHOTOGRAPH : DRAWING;
+	return status;
+}
 
 /* The same for some of the rows, to find out which way is better */
 static int
-try_both(Vp8l *v, const uint32_t *pixels, size_t reach, int stride, int w, int h, Choice c, int *is_photo, Buffer *out)
+try_rows(Vp8l *v, const uint32_t *pixels, size_t reach, int stride, int w, int h, Choice c, int *way, Buffer *out)
 PROMISE(
 	VP8L_NEEDS(v)
 	needs(PIXELS_OF(pixels, reach, stride, w, h, (size_t) w) && h >= TILE && c.cache_bits >= 7 && c.cache_bits <= CACHE_BITS)
-	needs(object(is_photo, sizeof(int)) && object(out, sizeof(Buffer)) && BUFFER(out))
-	writes(heap, *is_photo, VP8L_ALL(v); BUFFER_ALL(out))
+	needs(object(way, sizeof(int)) && object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(heap, *way, VP8L_ALL(v); BUFFER_ALL(out))
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size == before(out->size) && (returned == 0 || returned == 413 || returned == 415))
@@ -3989,7 +4103,7 @@ PROMISE(
 		}
 		if (photo_new(&s, some, n, w, w, TRIAL, (size_t) w * h)) {
 			s.few = c.few;
-			status = write_smaller(v, &s, n, c.cache_bits, is_photo, out);
+			status = write_best(v, &s, n, c, way, out);
 		}
 	}
 	free(s.tiles);
@@ -4015,7 +4129,7 @@ PROMISE(
 	gives(returned.cache_bits >= 7 && returned.cache_bits <= CACHE_BITS)
 )
 {
-	const Look l = look_at(s->pixels, s->reach, s->stride, s->w, s->h);
+	const Look l = look_at(s->pixels, s->reach, s->stride, s->w, s->h, 0);
 	const size_t n = (size_t) s->w * s->h, photo = photo_bits(s);
 	const size_t drawing = l.all ? (9 * l.fresh + 9 * (l.fresh - l.known)) * 1024ull / l.all : 0;
 	const int noisy = photo > 800;
@@ -4023,6 +4137,12 @@ PROMISE(
 	 * or few new pixels, what is left of a prediction repeats often, unless
 	 * factors between the colors change it. */
 	const int few = n <= SMALL && (l.known * 10 >= l.fresh * 3 || l.fresh * 4 < l.all);
+	/* Where the errors of a prediction repeat, they can take nearly nothing, or
+	 * as much as in a photo. No estimate here knows, so try it. With few colors
+	 * there are also few differences between them. That's no sign. */
+	if (n > VP8L_COLORS && l.fresh * 64 > l.all && l.known * 32 <= l.fresh * NEARLY_ALL
+		&& is_steady(s->pixels, s->reach, s->stride, s->w, s->h, l.fresh))
+		return (Choice) { CACHE_BITS, TRY_STEADY, few };
 	/* Many new colors, yet very little left after prediction. Even when
 	 * rounding leaves a pattern instead of zeros, the errors repeat. On
 	 * a steady slope, the differences along whole rows repeat too. */
@@ -4041,7 +4161,8 @@ PROMISE(
 	const int cache_bits = cache_for(l.fresh * (s->h / LOOKS + 1));
 	/* There are few colors, so rounding makes many of the differences equal.
 	 * But copies of the pixels themselves are better for a pattern. */
-	if (noisy && l.known * 32 > l.fresh * NEARLY_ALL && l.fresh * 8 > l.all && l.again * 2 < l.fresh)
+	if (noisy && l.known * 32 > l.fresh * NEARLY_ALL && l.fresh * 8 > l.all
+		&& look_at(s->pixels, s->reach, s->stride, s->w, s->h, 1).again * 2 < l.fresh)
 		return (Choice) { cache_bits, GRADIENT, few };
 	/* The estimate for a photo is too low if most tiles are calm. */
 	if (noisy && (drawing > 2 * photo || (n > SMALL && drawing * 2 > photo * 3 && l.known * 5 < l.fresh * 3)))
@@ -4064,16 +4185,14 @@ PROMISE(
 	gives(((returned == 413 || returned == 415) && out->size == before(out->size)) || (!returned && AT_MOST(out, n)))
 )
 {
-	if (c.way == GRADIENT)
+	/* write_predicted() would do the same with one more call, but its proof needs too much memory here. */
+	if (c.way == GRADIENT || (c.way == PHOTOGRAPH && s->few))
 		return write_gradient(v, s, n, c.cache_bits, out);
 	if (c.way == PHOTOGRAPH)
-		return write_predicted(v, s, n, c.cache_bits, out);
-	const int predicted = c.way == ROW_GRADIENT;
-	if (predicted) {
-		s->single = 1;
-		s->tiles[0] = (Tile) { .mode = 0 };   /* predict from the left */
-	}
-	return write_drawing(v, s, n, c.cache_bits, predicted, out);
+		return write_photo(v, s, n, out);
+	if (c.way == ROW_GRADIENT)
+		return write_from_left(v, s, n, c.cache_bits, out);
+	return write_drawing(v, s, n, c.cache_bits, 0, out);
 }
 
 static int
@@ -4091,14 +4210,16 @@ PROMISE(
 )
 {
 	s->few = c.few;
-	if (c.way == TRY_BOTH) {
-		int photo = 0;
-		if (s->h <= 2 * TRIAL || n <= SMALL)
-			return write_smaller(v, s, n, c.cache_bits, &photo, out);
-		const int status = try_both(v, s->pixels, s->reach, s->stride, s->w, s->h, c, &photo, out);
+	if (c.way == TRY_BOTH || c.way == TRY_STEADY) {
+		/* For a low picture, a trial takes longer than writing it in all ways. */
+		const int steady = c.way == TRY_STEADY, ways = 2 + steady;
+		int way = DRAWING;
+		if (s->h * (ways - 1) <= ways * TRIAL || n <= (steady ? TINY : SMALL))
+			return write_best(v, s, n, c, &way, out);
+		const int status = try_rows(v, s->pixels, s->reach, s->stride, s->w, s->h, c, &way, out);
 		if (status == 413)
 			return status;
-		c.way = photo ? PHOTOGRAPH : DRAWING;
+		c.way = way;
 	}
 	return write_as(v, s, n, c, out);
 }
@@ -4170,8 +4291,33 @@ PROMISE(
 	return bits + fill_raw(uses, table);
 }
 
-int
-vp8l_indices(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t most, Buffer *out)
+/* Is the careful search worth its time for these indices? In a pattern the quick
+ * way finds the same copies, but the careful one comes back to each of its
+ * pixels. And where there surely are too many new pixels, even counting them
+ * takes long. */
+static int
+needs_care(const uint32_t *values, size_t n, int w)
+PROMISE(
+	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && VALUES(values, n))
+	writes()
+)
+{
+	const Look l = look_at(values, n, w, w, n / w < 8192 ? n / w : 8192, 1);
+	return l.again * 10 <= l.fresh * 7 && (uint64_t) l.fresh * n <= (uint64_t) 2 * TOO_MANY_FRESH * l.all;
+}
+
+/* Write indices with the careful search or the quick one. */
+static int
+write_with_care(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t most, int careful, Buffer *out)
+PROMISE(
+	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && PENDING(&head, 7) && most <= 5 * (size_t) VP8L_AREA)
+	needs(object(v, sizeof(Vp8l)) && object(v->tokens, sizeof(uint32_t) * (n + 8)) && object(v->above, MASK(n)) && object(v->left, MASK(n)))
+	needs(object(symbols, LITERALS) && object(out, sizeof(Buffer)) && BUFFER(out))
+	writes(whole(v->above), whole(v->left), heap, BUFFER_ALL(out))
+	frees(out->data)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
+	gives(returned ? out->size == before(out->size) : out->size - before(out->size) <= most)
+)
 {
 	const size_t start = out->size;
 	Drawing *const d = malloc(sizeof(Drawing));
@@ -4181,12 +4327,6 @@ vp8l_indices(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t
 		return 413;
 	compare_pixels(v->tokens, n, w, v->above);
 	compare_pixels(v->tokens, n, 1, v->left);
-	/* In a pattern, the quick way finds the same copies as the careful one, but
-	 * that comes back to each of its pixels. */
-	const Look l = look_at(v->tokens, n, w, w, n / w < 8192 ? n / w : 8192);
-	const int pattern = l.again * 10 > l.fresh * (l.fresh * 10 > l.all ? 7 : 9);
-	/* Where there surely are too many new pixels, even counting them takes long. */
-	const int careful = !pattern && (uint64_t) l.fresh * n <= (uint64_t) 2 * TOO_MANY_FRESH * l.all;
 	/* There is no cache, and the tokens of all tiles have the same codes. */
 	Segment none[1];
 	start_drawing(d, 1, 32 - CACHE_BITS, 1, w);
@@ -4219,12 +4359,18 @@ end:
 	return status;
 }
 
+int
+vp8l_indices(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t most, Buffer *out)
+{
+	return write_with_care(v, n, w, symbols, head, most, needs_care(v->tokens, n, w), out);
+}
+
 /* Does a picture with a table of colors take less space with predictions? */
 int
 vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h)
 {
 	const size_t reach = VP8L_REACH(stride, w, h);
-	const Look l = look_at(pixels, reach, stride, w, h);
+	const Look l = look_at(pixels, reach, stride, w, h, 1);
 	if (!l.all || l.fresh * 8 < l.all || l.again * 2 >= l.fresh)
 		return 0;
 	Photo s;

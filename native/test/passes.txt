@@ -1411,6 +1411,8 @@ vp8l-any.c
     is_small 1: 1024 frames + 65536
     is_small 2: 65536
     is_small 3: 65536
+    is_steady 1: 64 frames + 65536
+    is_steady 2: 2 result + 65536
     join_groups 1: 65536
     join_groups 2: 65536
     join_groups 3: 65536
@@ -1422,8 +1424,8 @@ vp8l-any.c
     less_green_all: 0.25 result + 65536
     less_green_row 1: 2 result + 65536
     less_green_row 2: 0.5 result + 65536
-    look_at 1: 65536
-    look_at 2: 2 result + 65536
+    look_at 1: 256 frames + 65536
+    look_at 2: 4 result + 65536
     move_tiles 1: 0.03125 result + 65536
     move_tiles 2: 0.25 result + 65536
     photo_bits 1: 65536
@@ -1461,8 +1463,8 @@ vp8l-any.c
     survey: 65536
     survey_row: 0.015625 result + 65536
     survey_tile: 0.125 result + 65536
-    try_both: 65536
     try_near: 65536
+    try_rows: 65536
     write_any_values: 0.015625 result + 4096 frames + 65536
     write_drawing_tokens: 65536
     write_factors 1: 0.015625 result + 65536

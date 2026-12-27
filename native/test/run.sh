@@ -11,8 +11,8 @@ source "$(dirname "$0")/../complete/env.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
-# The files that each one needs. codes.c, effects.c, jpeg.c, lossy.c, vp8.c, vp8l-reader.c and zlib.c include
-# their subject.
+# The files that each one needs. codes.c, effects.c, jpeg.c, lossy.c, vp8.c, vp8l-reader.c, ways.c and zlib.c
+# include their subject.
 declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values checksums exif png-chunks'
@@ -21,7 +21,7 @@ declare -A sources=(
     [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [gif-planes]='gif-planes gif-reader areas lanczos marks' [jpeg]='planes lanczos jpeg-data jpeg-wide'
     [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks deflate-parts deflate-paths output png-chunks png-writer'
     [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
-    [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [lossy]='output unseen' [vp8]=''
+    [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [ways]='vp8l vp8l-writer output' [lossy]='output unseen' [vp8]=''
     [unseen]='unseen marks alpha-mask vp8/encoder vp8l vp8l-any vp8l-writer output'
     [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels vp8l-reader vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols alpha-reader'
     [codes]='' [vp8l-reader]='vp8l-codes vp8l-colors vp8l-predict vp8l-symbols'
@@ -30,7 +30,7 @@ declare -A sources=(
 )
 # These also run with -O3: with the assembly, or because the compiler treats floats in another way then.
 declare -A optimized=([zlib]=1 [jpeg]=1 [weights]=1)
-names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict lossy unseen vp8 webp vp8l-reader codes)
+names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict ways lossy unseen vp8 webp vp8l-reader codes)
 if [[ $# == 0 ]]; then
     bash ../scripts/each.sh test/run.sh "${names[@]}"
     exit
