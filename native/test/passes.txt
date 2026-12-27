@@ -1021,7 +1021,7 @@ tiff-fax.c
     change_behind: 1 pixels + 65536
     paint_black copy: 65536 ?
     put_code 1: 65536
-    put_code 2: 65536
+    put_code 2: 262144
     put_codes 1: 65536
     put_codes 2: 65536
     put_codes 3: 65536
