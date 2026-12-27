@@ -9,7 +9,7 @@
 enum {
 	LOOK = 4096,                 /* A first look at so many pixels is enough for most photos, */
 	LEAST = 8192, ROWS = 32,     /* and at so many pixels and rows for all others. */
-	LARGE = 250000,              /* For more pixels, a lossless file is enough, */
+	LARGE = 250000,              /* For more pixels, a lossless file is enough if a guess wasn't very wrong, */
 	VERY_LARGE = 500000,         /* and for even more, a lossy one is, too. */
 	SOME_BYTES = 100,            /* in each lossless file, for its codes */
 	LOSSY_BYTES = 150,           /* in each lossy file */
@@ -19,9 +19,20 @@ enum {
 /* A photo takes so many bits for each pixel, or so many times the bytes of a lossy file. */
 #define PHOTO_BITS 6
 #define PHOTO 3
-/* The guess for a lossless file doesn't know that patterns can repeat. So it can be so many times too
- * large if at most one of a hundred pixels has a new color. */
+/* A picture repeats if fewer than one of so many pixels have a new color, or if so many times as many
+ * pixels as those are parts of copies. */
+#define FEW_NEW 100
+/* Next to alpha, new colors don't count if fewer than one of so many pixels have one. */
+#define CALM 50
+#define COPIES 16
+/* The guess for a lossless file knows little about copies. So then it can be so many times too large. */
 #define PATTERN 4
+/* With copies, a file without losses can have less than a byte for so many pixels. A lossy one doesn't get there. */
+#define TINY 200
+/* Without a photo, a lossless file has less than a byte for so many pixels. */
+#define PHOTO_AREA 4
+/* Rows are compared with those up to so many rows above. */
+#define APART 64
 
 /* A shape with a single color, for example. Then a lossy file is little more than the alpha, which
  * has no losses there either. So a lossless one has about the same size, or less. */
@@ -29,7 +40,7 @@ static int
 only_alpha(const Guess *g)
 PROMISE(needs(object(g, sizeof(Guess))) writes())
 {
-	return g->transparent && g->repeats && g->lossy < 2 * LOSSY_BYTES;
+	return g->transparent && (g->repeats || g->calm) && g->lossy < 2 * LOSSY_BYTES;
 }
 
 int
@@ -39,7 +50,7 @@ lossless_first(const Guess *g)
 		return 1;
 	/* The guess for a lossy file leaves out its alpha. */
 	if (g->repeats)
-		return (g->large && g->transparent) || g->lossless < (float) PATTERN * g->lossy;
+		return (g->large && g->transparent) || g->lossless < 2 * g->lossy || g->lossless < (float) (g->area / TINY);
 	return g->lossless < 0.6f * g->lossy;
 }
 
@@ -48,7 +59,7 @@ lossless_enough(const Guess *g, size_t lossless)
 {
 	/* The guess for a lossy file is about right without photos in the picture. */
 	const int sure = g->few || g->repeats || g->transparent;
-	return (g->large && !g->few) || only_alpha(g) || lossless < (sure ? 0.9f : 0.5f) * g->lossy;
+	return (g->large && !g->few && lossless < (size_t) g->area / PHOTO_AREA) || only_alpha(g) || lossless < (sure ? 0.9f : 0.5f) * g->lossy;
 }
 
 int
@@ -61,14 +72,18 @@ lossless_pays(const Guess *g, size_t lossy)
 
 /* What a pixel is like: the one to its left, the one above, one in the cache, or nothing yet */
 enum { LEFT, ABOVE, KNOWN, NEW, KINDS };
+enum { SEEN_BITS = 12 };
 
 typedef struct {
 	uint32_t pixels, opaque;     /* how many, and all of them together */
 	uint32_t hidden;             /* the bits in the colors of transparent ones */
+	uint32_t copied;             /* how many end 32 pixels that were there before, and aren't like a neighbor */
 	uint32_t next[KINDS][KINDS]; /* kinds, for each one before */
 	uint32_t places[256];        /* in the cache */
 	uint32_t differences[4][256], colors[4][256]; /* new ones, with a prediction and without */
 	uint32_t cache[256];
+	uint32_t last;               /* a number for the last 32 pixels, without most of those in runs */
+	uint32_t seen[1 << SEEN_BITS]; /* such numbers from before */
 } Survey;
 
 /* x * log2(x), nearly, up to 1 << 26 */
@@ -148,6 +163,16 @@ PROMISE(needs(object(s, sizeof(Survey)) && before < KINDS) writes(*s) gives(retu
 	unsigned kind = LEFT;
 	if (now != left)
 		kind = now == above ? ABOVE : s->cache[place] == now ? KNOWN : NEW;
+	/* Each step shifts the number by a bit. The end of 32 pixels that were there before is a part of a copy, which
+	 * takes nearly nothing. In a gradient with few colors, eight pixels are often like others by chance. */
+	s->last = s->last * (0x9e3779b1u << 1) + now * 0x1e35a7bdu;
+	uint32_t *const seen = &s->seen[s->last >> (32 - SEEN_BITS)];
+	if (kind >= KNOWN && *seen == s->last) {
+		s->copied++;
+		if (kind == NEW)
+			kind = LEFT;
+	}
+	*seen = s->last;
 	if (kind == KNOWN)
 		s->places[place]++;
 	if (kind == NEW) {
@@ -192,6 +217,15 @@ PROMISE(
 	s->pixels += w;
 }
 
+/* Which one of so many rows to look at. If it were always the same one, all of them could be alike in a
+ * pattern. Multiples of the golden ratio are spread evenly. */
+static inline int
+row_of(unsigned band, int rows)
+PROMISE(needs(rows >= 1 && rows <= 1 << 16) writes() gives(returned >= 0 && returned < rows))
+{
+	return ((band + 1) * 0x9e3779b1u >> 16) * (unsigned) rows >> 16;
+}
+
 /* One of so many rows */
 static void
 survey_rows(Survey *s, const uint32_t *pixels, int w, int h, int every)
@@ -201,9 +235,11 @@ PROMISE(
 	writes(*s)
 )
 {
-	for (int y = every / 2; y < h; y += every)
-	LOOP(writes(y, whole(s)) keeps(y >= 0 && y <= h + every) lessens(h + every - y))
+	unsigned band = 0;
+	for (int top = 0; top < h; top += every, band++)
+	LOOP(writes(top, band, whole(s)) keeps(top >= 0 && top <= h + every) lessens(h + every - top))
 	{
+		const int wanted = top + row_of(band, every), y = wanted < h ? wanted : h - 1;
 		(void) product(y, w);
 		if (y)
 			inside(y - 1, 1, h, w);
@@ -226,10 +262,53 @@ PROMISE(
 	const float colors = code_bits(s->colors[0], 256) + code_bits(s->colors[1], 256) + code_bits(s->colors[2], 256) + code_bits(s->colors[3], 256);
 	const float bits = (kinds + code_bits(s->places, 256) + (differences < colors ? differences : colors)) / s->pixels;
 	g->lossless = bits / 8 * area + SOME_BYTES;
-	g->repeats = *new < s->pixels / 100;
+	/* If nearly all pixels are parts of copies, the rest of the picture has no new ones. */
+	const int copies = s->copied / COPIES > *new;
+	const float once = SOME_BYTES + 3.0f * *new + s->pixels / 64;
+	if (copies && once < g->lossless)
+		g->lossless = once;
+	g->repeats = copies || *new < s->pixels / FEW_NEW;
+	g->calm = *new < s->pixels / CALM;
 	g->transparent = s->opaque >> 24 != 255;
 	g->hidden = s->hidden != 0;
 	return bits;
+}
+
+/* Are the w pixels from `one` on like those from `other` on? */
+static int
+rows_alike(const uint32_t *pixels, uint32_t size, uint32_t one, uint32_t other, int w)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && size <= 1 << 26 && object(pixels, 4 * size))
+	needs((uint32_t) w <= size && one <= size - w && other <= size - w)
+	writes()
+)
+{
+	for (int x = 0; x < w; x++)
+	COUNTS(x, w)
+		if (pixels[one + x] != pixels[other + x])
+			return 0;
+	return 1;
+}
+
+/* How many rows it takes until they repeat, or 0. This looks at two rows, which can't be like the one above:
+ * empty ones say nothing. */
+static int
+rows_repeat(const uint32_t *pixels, int w, int h)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && h >= 4 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
+	writes()
+	gives(returned >= 0 && returned <= APART)
+)
+{
+	const int last = h - 1, other = last - h / 4;
+	const uint32_t size = product(h, w), one = line_start(last, h, w), two = line_start(other, h, w);
+	if (rows_alike(pixels, size, one, line_start(last - 1, h, w), w) || rows_alike(pixels, size, two, line_start(other - 1, h, w), w))
+		return 0;
+	for (int n = 2; n <= APART && n <= h / 2; n++)
+	LOOP(writes(n) keeps(n >= 2 && n <= APART + 1) lessens(APART + 1 - n))
+		if (rows_alike(pixels, size, one, line_start(last - n, h, w), w) && rows_alike(pixels, size, two, line_start(other - n, h, w), w))
+			return n;
+	return 0;
 }
 
 /* ---- The lossy file ---- */
@@ -366,9 +445,11 @@ PROMISE(
 	const v128_t per_step = wasm_f32x4_splat(1 / (3.08f * (step + 4)));
 	v128_t sum = wasm_i32x4_splat(0);
 	int rows = 0;
-	for (int y = every / 2; w >= 8 && y <= h - 8; y += every)
-	LOOP(writes(y, sum, rows) keeps(y >= 0 && y <= h + every && rows >= 0 && rows <= y) lessens(h + every - y))
+	unsigned band = 0;
+	for (int top = 0; w >= 8 && top <= h - 8; top += every, band++)
+	LOOP(writes(top, band, sum, rows) keeps(top >= 0 && top <= h + every && rows >= 0 && rows <= top) lessens(h + every - top))
 	{
+		const int wanted = top + row_of(band, every - 7), y = wanted <= h - 8 ? wanted : h - 8;
 		sum = wasm_f32x4_add(sum, places_bits(pixels, product(h, w), lines_start(y, 8, h, w), w, per_step));
 		rows++;
 	}
@@ -388,12 +469,20 @@ guess_sizes(Guess *g, const uint32_t *pixels, int w, int h, int step)
 	const int area = product(h, w), wide = area / LEAST, all = wide <= 1 ? 1 : wide < h / ROWS ? wide : h / ROWS + 1;
 	const int few = area / LOOK > 8 * all ? area / LOOK : 8 * all, squares = area < 2 * LEAST ? 8 : area < 32 * LEAST ? 32 : 64;
 	uint32_t new;
-	*g = (Guess) { .large = area >= LARGE, .huge = area >= VERY_LARGE };
+	*g = (Guess) { .large = area >= LARGE, .huge = area >= VERY_LARGE, .area = area };
 	/* First a few rows, which are enough for photos. */
 	if (few <= h / 2) {
 		survey_rows(&s, pixels, w, h, few);
 		const float bits = guess_lossless(g, &s, area, &new);
-		const int colorful = new > s.pixels / 4;
+		const int apart = new + s.copied > s.pixels / 4 ? rows_repeat(pixels, w, h) : 0;
+		if (apart) {
+			const float once = bits / 8 * (w * apart) + SOME_BYTES;
+			g->lossless = once < g->lossless ? once : g->lossless;
+			g->lossy = guess_lossy(pixels, w, h, step, squares);
+			g->repeats = 1;
+			return;
+		}
+		const int colorful = new > s.pixels / 4 && s.copied <= new / 2;
 		if (colorful && bits > PHOTO_BITS)
 			return;
 		g->lossy = guess_lossy(pixels, w, h, step, squares);

@@ -42,8 +42,7 @@ for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]])
         const cases = {
             "a drawing": ["lossless", (x, y) => shade(x, y)], "a transparent drawing": ["lossless", (x, y) => shade(x, y, true)],
             "a pattern": ["lossless", (x, y) => (x + y) % 4 < 2 ? [200, 30, 30, 255] : [30, 30, 200, 255]],
-            // Nothing next to a pixel is like it, but the tiles repeat. The guess doesn't see that. But with
-            // at most 64 colors, there is always a lossless file from quality 90 on.
+            // Nothing next to a pixel is like it, but the tiles repeat.
             "tiles": ["lossless", (x, y) => [...Array(3).fill(tile[y % 16 * 16 + x % 16]), 255]],
             "a photo": ["lossy", (x, y) => [0, 40, 80].map(k => wave(x + k, y) + noise() / 12).concat(255)],
             // It has fewer than 64 colors. They made it lossless once, with 25 times as many bytes.
@@ -51,7 +50,7 @@ for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]])
         };
         for (const [name, [wanted, color]] of Object.entries(cases)) {
             const file = picture(w, h, color), exact = await encode(file, 100);
-            for (const quality of name === "tiles" ? [90, 99] : [75, 90]) {
+            for (const quality of [75, 90, 99]) {
                 const chosen = await encode(file, quality);
                 assert.equal(kind(chosen), wanted, `${name}, quality ${quality}`);
                 assert.ok(chosen.length <= exact.length, `${name}, quality ${quality}: ${chosen.length} bytes, and ${exact.length} without losses`);
@@ -70,6 +69,37 @@ test("large and transparent drawings lose nothing", async () => {
         return alpha ? [40 * part, 200 - 30 * part, 90 + 20 * part, alpha] : [0, 0, 0, 0];
     });
     assert.equal(kind(await encode(file, 80)), "lossless");
+});
+
+// Each row of the guess could be one of the calm ones, or none of them. And nothing next to a pixel says that all of them repeat.
+const color = i => Math.imul(i + 43, 0x9e3779b1) >>> 8, rgb = c => [c >> 16, c >> 8 & 255, c & 255, 255], gray = i => rgb(0x808080 + (color(i) & 0x070707));
+const patterns = {
+    "tiles": (x, y, p, q) => rgb(color(x % p + 64 * (y % q))),
+    "soft tiles": (x, y, p) => gray(x % p + 64 * (y % p)),
+    "calm rows": (x, y, p) => y % p ? gray(x + 5000 * y) : [128, 128, 128, 255],
+    "calm last rows": (x, y, p) => (y + 1) % p ? gray(x + 5000 * y) : [128, 128, 128, 255],
+    "calm columns": (x, y, p) => x % p ? gray(x + 5000 * y) : [128, 128, 128, 255],
+    "rows that repeat": (x, y, p) => rgb(color(x + 5000 * (y % p))),
+    "noisy rows": (x, y, p) => y % p ? [128, 128, 128, 255] : rgb(color(x + 5000 * y)),
+};
+for (const [w, h] of [[300, 300], [500, 500], [800, 700]]) {
+    test(`${w} x ${h}: patterns with any period take about as few bytes as the smaller of both files`, async () => {
+        const periods = [2, 3, 5, 8, 17, 32, 64];
+        for (const [name, at] of Object.entries(patterns)) for (const [i, p] of periods.entries()) {
+            const file = picture(w, h, (x, y) => at(x, y, p, periods[(i + 3) % periods.length]));
+            // A file from a JPEG picture always has losses.
+            const [chosen, exact, lossy] = await Promise.all([encode(file, 90), encode(file, 100), sharp(file).jpeg({ quality: 100, chromaSubsampling: "4:4:4" }).toBuffer().then(jpeg => encode(jpeg, 90))]);
+            assert.equal(kind(lossy), "lossy");
+            const best = Math.min(exact.length, lossy.length);
+            assert.ok(chosen.length <= 1.5 * best + 2000, `${name}, period ${p}: ${chosen.length} bytes, ${exact.length} without losses, ${lossy.length} with them`);
+        }
+    });
+}
+
+test("known: one noisy row in 64 takes 11 times as many bytes as it could", async () => {
+    // The guess for a lossy file sees none of these rows. Of those in `patterns` above, in more sizes, this is the worst.
+    const file = picture(1100, 800, (x, y) => patterns["noisy rows"](x, y, 64)), [chosen, exact] = await Promise.all([encode(file, 90), encode(file, 100)]);
+    assert.ok(chosen.length <= 12 * exact.length, `${chosen.length} bytes, and ${exact.length} without losses`);
 });
 
 /** Without the colors that nobody sees */

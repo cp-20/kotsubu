@@ -7,11 +7,13 @@
 
 typedef struct {
 	float lossless, lossy;       /* bytes */
-	int repeats;                 /* almost no pixel has a new color */
+	int repeats;                 /* almost no pixel has a new color, or nearly all are parts of copies */
+	int calm;                    /* fewer than one of 50 pixels have a new color */
 	int transparent;             /* is any of the pixels that it looked at? */
 	int hidden;                  /* Has a transparent one a color? Then the numbers aren't right. */
 	int large;                   /* so a lossy file after a lossless one would take too long */
 	int huge;                    /* so writing both files would, in any order */
+	int area;                    /* pixels */
 	int few;                     /* few colors: whole parts often repeat, which the guess doesn't see */
 } Guess;
 
