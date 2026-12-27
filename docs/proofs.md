@@ -80,16 +80,15 @@ coefficients in JPEG files, and levels in WebP files.
   one, too.
 - A canvas for lossy animations has another number for each color. The proof only
   knows that `video_color()` always gives the same number for the same color.
-- The reader refuses a file with at least one image only in these cases: a request
-  for memory fails, or the sides, the pixels of the canvas or the result, the
-  number of frames, or the pixels of all frames together are above the
-  [limits](api.md#resource-bounds). An image without pixels counts like one with a
-  single pixel.
+- The reader refuses a file with at least one image only if a request for memory fails,
+  or if one of these is above the [limits](api.md#resource-bounds): the sides, the pixels
+  of the canvas or the result, the number of frames, or the pixels of all frames
+  together. An image without pixels counts like one with a single pixel.
 - Other readers of animations add up the pixels with the [same
   code](../native/frame-sum.h). For them, nothing proves that each frame counts once
   and with its own place.
-- **Open:** why the writer of an animation says that a file is too large. For a still
-  picture, and for animations in other formats, that is proven for the reader.
+- **Open:** the writer of an animation may say that its file is too large, without a
+  reason.
 
 ### BMP
 
@@ -163,8 +162,7 @@ These proofs are about baseline scans with 8 bits.
   [both ways to copy the data](../native/proofs/memory/jpeg-scan.h).
 - **Open:**
   - The list of restart markers may lose some of them.
-  - It isn't proven that blocks follow each other in the right order, and that a restart
-    marker sets the numbers for the first waves back to 0.
+  - A restart marker has to set the numbers for the first waves back to 0.
   - A segment has to begin without any bits that are left from before.
   - The choice of the tables, the order of the blocks, progressive files, and what the
     loops that read several places at once find.
@@ -220,8 +218,7 @@ A code has a length for each symbol, and everything else follows from these leng
 - **Copies.** A pixel that is still needed stays as it is when rows move in memory. Each
   function that copies gives every pixel the color that the distance leads to, also if
   the copy has just written that one itself. In the loops, the distance and the extra bits
-  of the length are those behind the codeword. The proofs refuse [mistakes in this
-  code](../native/proofs/memory/planted/vp8l-pixels.mjs).
+  of the length are those behind the codeword.
 - **Tiles.** Each tile of a picture can have other codes. The reader takes the tables of
   the tile that the next pixel is in, wherever the last copy has ended
   ([vp8l-symbols.h](../native/vp8l-symbols.h)).
@@ -322,14 +319,13 @@ and nobody has said why. In CI, it also converts the files that the C and format
 have made.
 
 A loop can grow with something that its limit lacks, and still stay below it for all of
-these files. [Other inputs](../native/test/stretch.mjs) show this. In each group of them,
-only one thing changes: the pixels, the width, the height, the colors, the frames, or the
-bytes of the file. The test converts two sizes, follows the line through both numbers of
-rounds to the largest size that a file can have, and compares that with the limit, too.
-It misses a loop that is small at both sizes and then grows faster than this line. A
-question mark in the table means that no such input reaches the loop, so nobody knows
-whether its constant limit is enough for larger files. Small changes of an animation count
-with the squares of 16 × 16 pixels that they touch.
+these files. So [other inputs](../native/test/stretch.mjs) come in two sizes, and only one
+thing changes between them: the pixels, the width, the height, the colors, the frames, or
+the bytes of the file. The test draws a line through both numbers of rounds, up to the
+largest size that a file can have, and compares its end with the limit. It misses a loop
+that only grows faster than this line for larger files. A question mark in the table means
+that no such input reaches the loop, so its limit may be too small for larger files.
+Small changes of an animation count with the squares of 16 × 16 pixels that they touch.
 
 A proof of these limits would need more: loops inside each other don't all reach their
 maximum together, so the product of their limits allows far more than any file can
@@ -373,30 +369,33 @@ with Lean.
 
 Below quality 100, an animated WebP file can keep what is on the screen, if [the
 rules](../native/proofs/Spec/Results.lean) say that it is close enough to the new
-picture. They limit each pixel, and the means of 2 × 2 and of 8 × 2 pixels, whose squares
-begin at even columns and rows. The judge and the tests check these rules. But they
-don't say that nobody sees a difference:
+picture. They limit the brightness and both colors of each pixel, and more strictly their
+means in 2 × 2 and in 8 × 2 pixels. The squares of 2 × 2 begin at even columns and rows.
+The judge and the tests check these rules. But they don't say that nobody sees a
+difference, even if no frame has losses:
 
-- If the changes of neighbors in such a square are opposite, they cancel in its mean. So
-  a flat area can stay flat, although the new picture has a weak pattern there. That is
-  possible for stripes of one column or row, for checkerboards of single pixels, and for
-  stripes of two columns or rows that begin at an odd one. All others have a smaller limit.
-  This table has the largest contrasts that can get lost:
+- If the pixels of a square change in opposite directions, its mean changes less, or not
+  at all. So a flat area can stay flat, although the new picture has a weak pattern there.
+  This table has two examples, with the largest contrast that our encoder leaves out:
 
-  | Quality | These patterns: gray | Red, green, blue | Others: gray | Red, green, blue |
+  | Quality | Single pixels that alternate: gray | Red, green, blue | Stripes of two columns, from an even one: gray | Red, green, blue |
   | ---: | ---: | --- | ---: | --- |
   | 80 | 12 | 32, 26, 38 | 6 | 16, 6, 18 |
   | 90 | 6 | 16, 12, 18 | 4 | 8, 4, 10 |
   | 99 | 2 | 4, 2, 4 | 0 | 2, 0, 2 |
 
-- An opaque GIF file below quality 90 can become brightness and colors at once. Its samples
-  of brightness are whole numbers, so gray patterns can lose a contrast of up to 15 at
-  quality 80, and others up to 8.
-- In a mean, a pixel that is almost transparent counts as much as an opaque one. So its
-  change can hide the opposite change of an opaque pixel. In an example with rows of
-  alpha 255 and 1 at quality 80, the blue of the whole picture on black should get darker
-  by 9.5 of 255 levels, and it didn't change.
-- This is also possible if no frame has losses. What a lossy frame loses comes on top.
+  No pattern can lose more than the first example, except in the GIF files of the next
+  point. Others can lose as much blue, also if each square has three pixels of one color
+  and one of the other.
+- An opaque GIF file below quality 90 can become brightness and colors at once, without RGB
+  between. Its brightness has the same three limits. A color is already the mean of 2 × 2
+  pixels there, so it has those for means. At quality 80, a gray pattern can lose a
+  contrast of 15. In our tests, it was at most 8 if each square of 2 × 2 had a single color.
+  If red and green pixels of the same brightness change places, these samples stay the
+  same. But a lossy frame can't show that change anyway.
+- In a mean, a pixel that is almost transparent counts as much as an opaque one, and can
+  hide its change. In an example at quality 80, with rows of alpha 255 and 1 on black, the
+  whole picture should lose 9.5 levels of blue, and it didn't change.
 
 ### If you add a value to a file
 

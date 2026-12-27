@@ -68,19 +68,13 @@ rules](../native/proofs/Spec/Results.lean) count:
   off. They don't say directly how far a single pixel may be off, or what people
   notice.
 - **Animated WebP below Q100** can keep pixels of the frame before, if they have
-  the same alpha. The rules compare them with the new picture: the brightness and
-  both colors of each visible pixel, and the means of each 2 × 2 and each 8 × 2
-  pixels, which have smaller limits. At Q90, red, green and blue may be off by at
-  most 9, 8 and 11 of 255, and at Q80 by 17, 14 and 19. In fine stripes and
-  checkerboards of one or two pixels, the differences can cancel in the means. So
-  such a weak pattern can stay invisible, but no single pixel can be off by more.
-  It's always the new picture that counts, so many small changes can't add up. What
-  the frame itself loses comes on top. An opaque GIF file can become brightness and
-  colors at once, without RGB between. Then the brightness has the same three limits.
-  A color is only known as the mean of 2 × 2 pixels there, so it has the limits of
-  the means. If red and green pixels of the same brightness change places, these
-  samples stay the same. But a lossy frame can't show that change anyway, and all
-  frames that paint something in such an animation are lossy.
+  the same alpha and are close enough to the new picture. At Q90, red, green and
+  blue may be off by at most 9, 8 and 11 of 255, and at Q80 by 17, 14 and 19. Some
+  opaque GIF files have limits for brightness and colors instead. The means of a
+  few pixels have smaller limits, but [a weak fine pattern can still get
+  lost](proofs.md#what-a-lossy-animation-leaves-out). It's always the new picture
+  that counts, so many small changes can't add up. What a lossy frame loses comes
+  on top.
 
 Lean proves two facts about these rules, which show that they mean something. If a
 valid image and a supported conversion pass the size checks of the contract, only a
@@ -101,18 +95,15 @@ options.
 
 ### Reading files
 
-This table names steps of our readers, and what is proven about each of them. Some of
-these proofs take the result of another step for granted. So together, they are no
-proof of a whole reader.
+This table names steps of our readers, and links to what Lean says about them. Some of
+these proofs take the result of another step for granted, and [some links between
+them](proofs.md#how-they-fit-together) are only tested. So together, they are no proof
+of a whole reader.
 
-The proofs are about files that the definition of the format can read, and say
-nothing about damaged ones. That the reader accepts each of these files is proven
-only for BMP, within its limits. For GIF, it is proven except for [one
-step](proofs.md#gif). For all other formats, it is tested.
-
-The links lead to the statements in Lean. For deflate data and the blocks of JPEG
-files, [only tests compare them with the
-model](proofs.md#how-they-fit-together) that the proofs of the C code use.
+The proofs are about files that the definition of the format can read, and say nothing
+about damaged ones. That the reader accepts each of these files is proven for BMP, within
+its limits, and for GIF, except for [one step](proofs.md#gif). For all other formats, it
+is tested.
 
 | Format | Proven | Only tested |
 | --- | --- | --- |
@@ -206,10 +197,10 @@ the model, and converts large pictures with only as much memory as the plan
 says. [Another one](../native/test/memory.mjs) compares the requests of random
 conversions with their plans.
 
-The file of an animation can have 12 MiB, and it is proven when this is always enough
-([`Movies`](../native/proofs/Claims.lean)). That proof counts each frame as a whole
-picture. The [limits for the work](api.md#limits-for-results) can count less for a
-frame. So an animation can stay within them, and its file can still be too large.
+The file of an animation can have 12 MiB. It is proven when this is always enough, if
+each frame counts as a whole picture ([`Movies`](../native/proofs/Claims.lean)). The
+[limits for the work](api.md#limits-for-results) can count less for a frame. So an
+animation within them can still have a file that is too large.
 
 A conversion first takes the fastest way, which can need more than the plan. If
 that fails, Kotsubu starts again in a new instance, in the way that the plan is
@@ -235,9 +226,8 @@ slow: it counts the rounds of each loop, and compares them with [a
 table](../native/test/passes.txt) of limits. They grow with the bytes of the file,
 the pixels of the source and the result, and the number of frames.
 
-These are the slowest files that we found for each format. Others can be slower.
-The times are measurements, in CPU time on one core of a server. A Worker can take
-longer.
+These are the slowest files that we found for each format. Others can be slower. The
+times are CPU time on one core of a server, and a Worker can take longer.
 
 <!-- TODO(coordinator): measure these times again with the last benchmark. -->
 
@@ -280,13 +270,11 @@ This is only tested:
   value.
 - That a file has all the right parts in front of its pixels and behind them.
 
-For that, two tests convert random pictures. [One](../native/test/readers/results.mjs)
-checks the structure of JPEG, PNG and WebP files by [strict
-rules](../native/proofs/Spec/Strict.lean), which have more in them than most readers
-need. For example, the data of a lossless WebP picture has to end in the byte with its
-last pixel. This test doesn't look at the source. [The
-other](../native/test/readers/judge.mjs) compares results with their sources, by the
-rules for [a correct result](#a-correct-result).
+For that, [a test](../native/test/readers/results.mjs) converts random pictures, and
+checks the structure of the JPEG, PNG and WebP files by [strict
+rules](../native/proofs/Spec/Strict.lean). For example, the data of a lossless WebP
+picture has to end in the byte with its last pixel. Another test compares results with
+their sources, by [the rules above](#a-correct-result).
 
 ## Tests
 
