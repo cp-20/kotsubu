@@ -1148,8 +1148,8 @@ static const uint8_t hold[16] = {
 static int
 start_frame(Movie *m, Queued q, size_t size, Payload *p)
 PROMISE(
-	needs(object(m, sizeof(Movie)) && object(p, sizeof(Payload)) && QUEUED(q))
-	writes(m->most, m->out, *p, heap)
+	needs(WRITER(m) && object(p, sizeof(Payload)) && QUEUED(q))
+	writes(m->most, m->out, *p, whole(m->head), heap)
 )
 {
 	uint8_t head[FRAME_HEAD];
@@ -1161,6 +1161,10 @@ PROMISE(
 			need_care();
 		return 413;
 	}
+	/* The canvas is transparent around the first frame. Some programs only see that if the file
+	 * says so. Its place is only known here, because it can be smaller without losses. */
+	if (m->out.size == HEADER && (q.rect.w < m->width || q.rect.h < m->height))
+		m->head[20] |= ALPHA_FLAG;
 	put_frame(head, q, size);
 	if (!output_write(&m->out, head, FRAME_HEAD))
 		return 413;
@@ -2702,11 +2706,7 @@ PROMISE(
 		}
 	}
 	p->q.rect = r;
-	/* The canvas is transparent around the first frame. Some programs only
-	 * see that if the file says so. */
-	if (first && (r.w < w || r.h < h))
-		m->head[20] |= ALPHA_FLAG;
-	else if (!first && m->config.lossless) {
+	if (!first && m->config.lossless) {
 		if (m->remembers && blend_delta((const uint32_t *) img->frame, m->before, w, h, r, img->resized))
 			p->from = DIFFERENCE;
 	}
