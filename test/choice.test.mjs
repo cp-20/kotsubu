@@ -29,6 +29,8 @@ const pixels = file => sharp(file).ensureAlpha().raw().toBuffer();
 const shade = (x, y, alpha) => {
     const k = (Math.floor(x / 40) * 7 + Math.floor(y / 40) * 13) % 11, far = Math.hypot(x % 40 - 20, y % 40 - 20), inside = Math.max(0, Math.min(1, 16 - far));
     const disc = [20 * k, 230 - 17 * k, 60 + 9 * k];
+    // Below Q100, transparent pixels lose their colors. Without any, all files are about the same pixels.
+    if (alpha && Math.round(255 * inside) === 0) return [0, 0, 0, 0];
     return alpha ? [...disc, Math.round(255 * inside)] : [...disc.map(c => Math.round(c * inside + 245 * (1 - inside))), 255];
 };
 let seed = 5;

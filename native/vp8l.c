@@ -18,6 +18,7 @@ enum {
 	/* The tokens for this many pixels of an alpha plane are kept. If there
 	 * are more pixels, their tokens are found twice. */
 	GROUP = 1 << 18,
+	APART = 1 << 16,           /* pixels: a second search in such a picture is worth its time */
 };
 
 int
@@ -1416,6 +1417,27 @@ PROMISE(
 	return x % LITERALS;
 }
 
+/* Repeat the last color until each index of the table is a byte. The result is
+ * the number of colors. */
+STEP int
+repeat_last(uint32_t *colors, int count)
+PROMISE(
+	needs(object(colors, sizeof(*colors) * LITERALS) && count >= 0 && count <= LITERALS)
+	writes(whole(colors))
+	gives(returned == (count < COLORS_MIN ? COLORS_MIN : count))
+)
+{
+	const uint32_t last = colors[count ? count - 1 : 0];
+	for (; count < COLORS_MIN; count++)
+	LOOP(
+		writes(count, whole(colors))
+		keeps(count >= entered(count) && (count <= COLORS_MIN || count == entered(count)))
+		lessens(LITERALS - count)
+	)
+		colors[count] = last;
+	return count;
+}
+
 /* A file begins with its size and a table of colors. */
 static void
 write_table_head(Bits *b, int w, int h, int opaque, const uint32_t *colors, int count)
@@ -1454,14 +1476,7 @@ PROMISE(
 	uint32_t colors[LITERALS], sorted_uses[GREENS] = { 0 }, sorted_codes[SYMBOLS] = { 0 };
 	uint8_t ranks[LITERALS];
 	const uint32_t opaque = sort_colors(v, colors, ranks);
-	int count = v->count;
-	for (const uint32_t last = colors[count ? count - 1 : 0]; count < COLORS_MIN; count++)
-	LOOP(
-		writes(count, whole(colors))
-		keeps(count >= 0 && (count <= COLORS_MIN || count == v->count))
-		lessens(LITERALS - count)
-	)
-		colors[count] = last;
+	const int count = repeat_last(colors, v->count);
 	for (int i = 0; i < GREENS; i++)
 	COUNTS(i, GREENS, whole(sorted_uses))
 		if (uses[i])
@@ -1484,20 +1499,20 @@ PROMISE(
 }
 
 /* Write the indices in v->tokens. The result is an HTTP status, or 0. It is
- * 415 if they and their table take more space than the simple way may. */
+ * 415 if the file takes more than `most` bytes. */
 static int
-write_indices(Vp8l *v, int w, int h, int bits, int row, size_t size, Buffer *out)
+write_indices(Vp8l *v, int w, int h, int bits, int row, size_t size, size_t most, Buffer *out)
 PROMISE(
 	READY(v, (size_t) w * h, (size_t) w * h + SLACK / 4)
 	needs(VP8L_SIDES(w, h) && (size_t) w * h <= VP8L_AREA && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
-	needs(row >= 1 && row <= 8192 && (size_t) row <= size && size <= (size_t) w * h && object(out, sizeof(Buffer)) && BUFFER(out))
+	needs(row >= 1 && row <= 8192 && (size_t) row <= size && size <= (size_t) w * h && object(out, sizeof(Buffer)) && BUFFER(out) && most <= 5 * (size_t) VP8L_AREA)
 	writes(whole(v->above), whole(v->left), heap, BUFFER_ALL(out))
 	frees(out->data)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
-	gives(returned ? out->size == before(out->size) : VP8L_FITS(out, w, h))
+	gives(returned ? out->size == before(out->size) : out->size - before(out->size) <= most)
 )
 {
-	const size_t start = out->size, most = 4 * ((size_t) w * h) + VP8L_MORE;
+	const size_t start = out->size;
 	/* A picture has colors, but a proof can't know this. */
 	if (!v->count)
 		return 415;
@@ -1508,7 +1523,7 @@ PROMISE(
 	uint8_t ranks[LITERALS] = { 0 }, symbols[LITERALS];
 	const uint32_t opaque = sort_colors(v, colors, ranks);
 	Bits b = { out->data + start, 0, 0 };
-	write_table_head(&b, w, h, opaque == 255, colors, v->count);
+	write_table_head(&b, w, h, opaque == 255, colors, bits == 8 ? repeat_last(colors, v->count) : v->count);
 	for (int i = 0; i < LITERALS; i++)
 	COUNTS(i, LITERALS, whole(symbols))
 		symbols[i] = sorted_symbol(i, ranks, bits);
@@ -1516,13 +1531,41 @@ PROMISE(
 	put(&b, 0, 3);
 	spill(&b);
 	const size_t head = b.out - (out->data + start);
-	if (head > most)
-		return 415;
 	out->size = start + head;
-	const int status = vp8l_indices(v, size, row, symbols, b, most - head, out);
+	const int status = vp8l_indices(v, size, row, bits == 8 ? h : 0, symbols, b, head, most, out);
 	if (status)
 		out->size = start;
 	return status;
+}
+
+/* Several indices in a byte can hide that pixels are the same as others. So give
+ * each pixel an index of its own, and keep the file for these if it is shorter
+ * than the one that begins at `start`. If memory runs out, that one stays. */
+static void
+try_apart(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, size_t start, Buffer *out)
+PROMISE(
+	READY(v, (size_t) w * h, (size_t) w * h + SLACK / 4)
+	needs(COLORS_KNOWN(v) && VP8L_SCRATCH(v))
+	needs(ROWS(pixels, stride, w, h) && VP8L_SIDES(w, h) && (size_t) w * h <= VP8L_AREA)
+	needs(object(out, sizeof(Buffer)) && BUFFER(out) && start <= out->size && out->size - start <= 5 * (size_t) VP8L_AREA)
+	writes(FOUND(v), whole(v->tokens), whole(v->above), whole(v->left), heap, SCRATCH(v); BUFFER_ALL(out))
+	frees(v->scratch, out->data)
+	gives(VP8L_SCRATCH_THEN(v) && VP8L_COUNT(v))
+	gives(BUFFER_THEN(out) && out->size >= start && out->size <= before(out->size))
+)
+{
+	const size_t n = (size_t) w * h, first = out->size;
+	uint8_t *const plane = scratch(v, n + SLACK);
+	if (!plane || !index_pixels(v, pixels, stride, w, h, plane))
+		return;
+	spread_indices(plane, n, v->tokens);
+	if (write_indices(v, w, h, 8, w, n, 4 * n + VP8L_MORE, out))
+		return;
+	const size_t size = out->size - first;
+	const int shorter = size < first - start;
+	if (shorter)
+		memmove(out->data + start, out->data + first, size);
+	out->size = shorter ? start + size : first;
 }
 
 int
@@ -1548,7 +1591,13 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 		const int status = index_colors(v, pixels, stride, w, h, &per_index, &row, &size);
 		if (status)
 			return status;
-		return per_index ? write_indices(v, w, h, per_index, row, size, out) : vp8l_any(v, pixels, stride, w, h, out);
+		if (!per_index)
+			return vp8l_any(v, pixels, stride, w, h, out);
+		const size_t start = out->size;
+		const int written = write_indices(v, w, h, per_index, row, size, 4 * n + VP8L_MORE, out);
+		if (!written && per_index < 8 && v->count > 1 && n <= APART)
+			try_apart(v, pixels, stride, w, h, start, out);
+		return written;
 	}
 	const int status = parse_colors(v, pixels, stride, w, h, &p);
 	if (status)

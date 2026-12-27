@@ -1480,9 +1480,14 @@ vp8l-any.c
     survey: 65536
     survey_row: 0.015625 result + 65536
     survey_tile: 0.125 result + 65536
+    try_direct: 65536
+    try_direct copy 1: 65536
+    try_direct copy 2: 65536
     try_near: 65536
     try_part: 65536
     weigh_uses: 0.015625 result + 4096 frames + 65536
+    write_direct_codes 1: 65536
+    write_direct_codes 2: 65536
     write_drawing_tokens: 65536
     write_factors 1: 0.015625 result + 65536
     write_factors 2: 0.015625 result + 65536
@@ -1656,12 +1661,14 @@ vp8l.c
     pack_indices: 65536
     parse: 16 result + 16384 frames + 65536
     parse_groups: 65536
+    repeat_last: 65536
     sort 1: 65536
     sort 2: 8192 frames + 65536
     sort_colors 1: 1024 frames + 65536
     sort_colors 2: 1024 frames + 65536
     sorted_symbol: 0.25 result + 1024 frames + 65536
     spread_indices: 1 result + 65536
+    try_apart copy: 65536
     vp8l_new copy: 0.125 result + 65536
     vp8l_plan_plain copy 1: 1024 frames + 65536
     vp8l_plan_plain copy 2: 512 frames + 65536
@@ -1677,9 +1684,8 @@ vp8l.c
     write_row: 65536
     write_rows: 65536
     write_searched: 2 result + 65536
-    write_start 1: 65536
+    write_start 1: 2048 frames + 65536
     write_start 2: 2048 frames + 65536
-    write_start 3: 2048 frames + 65536
     write_tokens: 16 result + 16384 frames + 65536
 webp-animation.c
     clear_place: 65536 ?

@@ -6,7 +6,7 @@
 
 static Vp8l *encoder;
 static Buffer out;
-static long colors, planes, raw_planes, filtered_planes, refused, plain, most_extra, any, larger;
+static long colors, planes, raw_planes, filtered_planes, refused, plain, most_extra, any, larger, direct, apart;
 
 static void
 put32(uint8_t *p, uint32_t v)
@@ -161,6 +161,13 @@ check_colors(const char *name, const uint32_t *pixels, int w, int h, int search)
 	colors++;
 	check_size(name, out.size - before, w, h);
 	check_payload(name, out.data + before, out.size - before, pixels, w, h);
+	/* Behind the size: is there a table first, and has it more colors than the picture, so that no indices share a byte? */
+	const uint8_t *const head = out.data + before + 5;
+	const int table = (head[0] & 7) == 7, entries = (head[0] >> 3 | (head[1] & 7) << 5) + 1;
+	if (!search && !table)
+		fail("%s: no table of colors", name);
+	direct += count > 1 && !table && (head[0] == 0 || (head[0] & 63) == 5);
+	apart += search && table && count <= 16 && entries > 16;
 	return out.size - before;
 }
 
@@ -523,6 +530,30 @@ draw_rings(int side, int colors)
 	return pixels;
 }
 
+/* Icons with few colors, and the most bytes that they may take: gray
+ * noise, and rings. Most of them don't need a table of their colors,
+ * or need one without several indices in a byte. */
+static void
+check_icons(void)
+{
+	static const struct { char kind; int side, colors, most; } examples[] = {
+		{ 'n', 2, 2, 17 }, { 'n', 5, 25, 54 }, { 'n', 16, 40, 224 }, { 'n', 16, 12, 164 }, { 'n', 24, 200, 680 }, { 'n', 128, 3, 3380 },
+		{ 'r', 24, 12, 160 }, { 'r', 48, 9, 298 }, { 'r', 96, 5, 573 }, { 'r', 96, 3, 448 }, { 'r', 256, 9, 2220 }, { 'r', 257, 9, 2180 },
+	};
+	for (size_t i = 0; i < sizeof(examples) / sizeof(*examples); i++) {
+		const int side = examples[i].side, count = examples[i].colors;
+		uint32_t *const pixels = draw_rings(side, count);
+		for (int k = 0; examples[i].kind == 'n' && k < side * side; k++)
+			pixels[k] = 0xff000000 | ((k < count ? k : some(count)) * 255 / (count - 1)) * 0x10101;
+		char name[60];
+		snprintf(name, sizeof(name), "icon %zu", i);
+		const size_t size = check_colors(name, pixels, side, side, 1);
+		if (size > (size_t) examples[i].most)
+			fail("%s: %zu bytes, and %d are enough", name, size, examples[i].most);
+		free(pixels);
+	}
+}
+
 /* A larger drawing must not take many more bytes for each pixel. Its work has a
  * limit, but that is no limit for its size: with one for 160,000 indices, these
  * took 14 to 18 % more bytes with 4 % more pixels. Several indices share one
@@ -668,6 +699,7 @@ main(int argc, char **argv)
 	check_photos(n / 20 + 10);
 	check_large(n / 100 + 5);
 	check_drawings();
+	check_icons();
 	check_steps();
 	check_tiles();
 	check_patterns();
@@ -675,7 +707,9 @@ main(int argc, char **argv)
 	check_alpha_gradients(n / 100);
 	vp8l_free(encoder);
 	free(out.data);
-	printf("lossless: %ld pictures, %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",
-		colors, refused, any, larger, planes, raw_planes, filtered_planes, plain, most_extra);
+	if (!direct || !apart)
+		fail("%ld files with colors instead of a table, and %ld with a byte for each index", direct, apart);
+	printf("lossless: %ld pictures (%ld without their table, %ld with a byte for each index), %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered), %ld in the simple way with up to %ld bytes more than the pixels\n",
+		colors, direct, apart, refused, any, larger, planes, raw_planes, filtered_planes, plain, most_extra);
 	return finish();
 }

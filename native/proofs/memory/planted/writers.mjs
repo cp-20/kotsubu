@@ -1,5 +1,5 @@
 // Mistakes in the writers, and in the programs that follow them, with the reason why a proof has to refuse each one: see ../planted.mjs
-import { calls, keeps, value } from "./reasons.mjs";
+import { calls, keeps, some, value } from "./reasons.mjs";
 
 export default [
     ["the codes of bytes come from the symbols instead of their lengths", "vp8l-writer.c", "make_byte_codes", "number_codes(symbols, n, lengths, WIDEST, counts, codes, LITERALS", "number_codes(symbols, n, (const uint8_t *) symbols, WIDEST, counts, codes, LITERALS", "number the table of the caller"],
@@ -55,6 +55,8 @@ export default [
     ["the look at steady differences goes on behind the last row", "vp8l-any.c", "is_steady", "y < h && at <= reach - w &&", "y < h &&", value],
     ["the third way is compared with the first one", "vp8l-any.c", "write_steady", "if (keep_smaller(out, start, best, failed, third) || close)", "if (keep_smaller(out, start, one, failed, third) || close)", calls("keep_smaller")],
     ["a part of a picture can have more rows than all of it", "vp8l-any.c", "part_for", "const int rows = h < TILE ? h : TILE, bands", "const int rows = TILE, bands", value],
+    ["there is no room to try the colors of indices twice", "vp8l-any.c", "write_with_care", "!buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD)", "!buffer_reserve(out, INDEX_HEAD + DIRECT_HEAD)", calls("try_direct")],
+    ["the second file of a picture moves with the bytes in front of it", "vp8l.c", "try_apart", "memmove(out->data + start, out->data + first, size);", "memmove(out->data + start, out->data + first, out->size);", some],
     ["a part of a picture can begin at its last pixel", "vp8l-any.c", "try_part", "if (from <= reach - part.w)", "if (from <= reach)", calls("copy_line")],
     ["the range of a narrow tile is that of a whole one", "vp8l-any.c", "predict_and_count", "note_range(band + x, w, rows, cols,", "note_range(band + x, w, rows, TILE,", calls("note_range")],
     ["a low row of tiles is counted from behind its last row", "vp8l-any.c", "predict_and_count", "start < rows ? start : 0", "start", calls("count_rows")],

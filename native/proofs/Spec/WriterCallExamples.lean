@@ -39,6 +39,19 @@ def picture := Emission.vp8l_any blackPixel [black]
 #guard !(call (.vp8l_any { blackPixel with bgra := #[1] } [black]) 8).accepts (reply 0 blackFile)
 #guard !(call (.vp8l_any { blackPixel with w := 2 } [black]) 8).accepts (reply 0 blackFile)
 
+-- A transparent pixel next to a white one, without a table of colors. Red and blue are zero
+-- without their green, so only green and alpha have two values. This needs a search.
+def twoPixels : Pixels := ⟨2, 1, 2, #[0, 0xffffffff]⟩
+def apart : Image :=
+  let both := low 12 (1 + 2 + 16 * 255)
+  ⟨low 8 47 ++ low 14 1 ++ low 14 0 ++ low 4 1 ++ low 3 5 ++ low 3 0 ++ both ++ low 4 1 ++ low 4 1 ++ both ++ low 4 1,
+    [⟨[(0, 1), (255, 1)], zero, zero, [(0, 1), (255, 1)], zero⟩],
+    pixel ++ [code 0 255, code 1 0, code 2 0, code 3 255]⟩
+def apartFile : File := (Emission.vp8l_colors twoPixels true [apart]).planned.toOption.getD .empty
+#guard (call (.vp8l_colors twoPixels true [apart]) 99).accepts (reply 0 apartFile)
+#guard !(call (.vp8l_colors twoPixels false [apart]) 99).accepts (reply 0 apartFile)
+#guard !(call (.vp8l_colors { twoPixels with bgra := #[0, 0xfffffffe] } true [apart]) 99).accepts (reply 0 apartFile)
+
 def raw := Emission.vp8l_alpha 1 1 ⟨#[73]⟩ false []
 #guard (call raw 2).accepts (reply 0 ⟨#[0, 73]⟩)
 #guard !(call raw 2).accepts (reply 0 ⟨#[0, 74]⟩)

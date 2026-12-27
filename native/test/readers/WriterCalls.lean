@@ -48,6 +48,7 @@ private def cases : List (String × Emission) := [
   ("mask_write", .mask_write 516 1 (Array.replicate 33 10) [palette, alternate]),
   ("vp8l_alpha", raw),
   ("vp8l_colors", .vp8l_colors blackPixel false colors),
+  ("vp8l_colors_search", .vp8l_colors twoPixels true [apart]),
   ("vp8l_any", .vp8l_any blackPixel [cache]),
   ("vp8l_write_plain", .vp8l_write_plain blackPixel plain [predictions, residuals]),
   ("jpeg_write", jpeg), ("jpeg_write_planes", photo), ("jpeg_write_coarse", coarseJpeg)]

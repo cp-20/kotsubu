@@ -1233,6 +1233,7 @@ PROMISE(
 /* In front of the items of a drawing with this many tiles, and of indices */
 #define DRAWING_HEAD(tiles) (HEAD_ROOM + 2 * IMAGE_ROOM(tiles) + FACTORS_ROOM(tiles) + SEVERAL * ITEM_CODES)
 #define INDEX_HEAD (HEAD_ROOM + 2 * CODE_ROOM)
+#define DIRECT_HEAD (HEAD_ROOM + 5 * CODE_ROOM)    /* the same without a table */
 
 /* The entries for bits without a code. The result is how many there are. */
 INLINE size_t
@@ -4510,6 +4511,104 @@ PROMISE(
 	return bits + fill_raw(uses, table);
 }
 
+/* The values of a color in a file, perhaps after the transform that subtracts
+ * its green from red and blue */
+INLINE uint32_t
+color_values(uint32_t color, int less)
+{
+	const uint32_t green = color >> 8 & 255;
+	return less ? (color & 0xff00ff00) | (((color >> 16) - green) & 255) << 16 | ((color - green) & 255) : color;
+}
+
+/* Write the codes for the colors of the indices, and fill the entries for their
+ * literals and for lengths. The result is the number of all their bits, or
+ * SIZE_MAX if the codes of a color are too long for an entry. */
+static size_t
+write_direct_codes(Bits *b, const Vp8l *v, const uint32_t *uses, int less, uint64_t *entries)
+PROMISE(
+	needs(BITS(b, 4 * CODE_ROOM) && object(v, sizeof(Vp8l)) && VP8L_COUNT(v))
+	needs(object(uses, sizeof(uint32_t) * GREENS) && object(entries, sizeof(uint64_t) * GREENS))
+	writes(*b, whole(b->out), whole(entries))
+	gives(WROTE(b, 4 * CODE_ROOM - 8))
+)
+{
+	Uses counts = { { 0 } };
+	uint64_t red[LITERALS], blue[LITERALS], alpha[LITERALS];
+	uint32_t codes[SYMBOLS] = { 0 };
+	for (int i = 0; i < v->count; i++)
+	COUNTS(i, v->count, whole(counts))
+	{
+		const uint32_t x = color_values(v->colors[i], less);
+		counts[0][x >> 8 & 255] += uses[i];
+		counts[1][x >> 16 & 255] += uses[i];
+		counts[2][x & 255] += uses[i];
+		counts[3][x >> 24] += uses[i];
+	}
+	memcpy(counts[0] + LITERALS, uses + LITERALS, sizeof(uint32_t) * (GREENS - LITERALS));
+	size_t bits = write_token_code(b, counts[0], GREENS, codes);
+	fill_entries(codes + LITERALS, GREENS - LITERALS, entries + LITERALS);
+	bits += write_values(b, counts[1], red);
+	bits += write_values(b, counts[2], blue);
+	bits += write_values(b, counts[3], alpha);
+	unsigned longest = 0;
+	for (int i = 0; i < v->count; i++)
+	COUNTS(i, v->count, longest, bytes(entries, sizeof(uint64_t) * LITERALS))
+	{
+		if (!uses[i])
+			continue;
+		const uint32_t x = color_values(v->colors[i], less);
+		const uint64_t first = join(entry(codes[x >> 8 & 255]), red[x >> 16 & 255]), second = join(blue[x & 255], alpha[x >> 24]);
+		const unsigned length = (first & 63) + (second & 63);
+		longest = length > longest ? length : longest;
+		entries[i] = join(first, second);
+	}
+	return longest <= MOST_BITS ? bits : SIZE_MAX;
+}
+
+/* What is in front of the items: its bytes and the bits behind them. `bits` is
+ * what the items take. */
+typedef struct {
+	size_t size, bits;
+	Bits rest;
+} Front;
+
+/* The colors can also take the place of their indices. These are equal for
+ * the same pixels, so there is no need for another search. In a picture with
+ * few pixels, the codes for colors take less space than the table. If the file
+ * gets shorter, change its front, which begins at `start`, and the entries. */
+static void
+try_direct(const Vp8l *v, const uint32_t *uses, int w, int h, int less, size_t start, Front *f, uint64_t *table, Buffer *out)
+PROMISE(
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && VP8L_SIDES(w, h))
+	needs(object(uses, sizeof(uint32_t) * COUNTS_ALL) && object(table, sizeof(uint64_t) * TABLE))
+	needs(object(out, sizeof(Buffer)) && BUFFER(out) && object(f, sizeof(Front)) && PENDING(&f->rest, 7))
+	needs(start <= out->room && f->size <= out->room - start && DIRECT_HEAD <= out->room - start - f->size)
+	writes(*f, whole(table), whole(out->data))
+	gives(PENDING(&f->rest, 7) && (f->size <= before(f->size) || f->size <= DIRECT_HEAD))
+)
+{
+	uint8_t *const to = out->data + start + f->size;
+	uint64_t entries[GREENS];
+	uint32_t opaque = 255;
+	for (int i = 0; i < v->count; i++)
+	COUNTS(i, v->count, opaque)
+		opaque &= v->colors[i] >> 24;
+	Bits b = { to, 0, 0 };
+	write_size(&b, w, h, opaque == 255);
+	/* Perhaps the transform for green. No other one, no cache, and no groups of codes. */
+	if (less)
+		put(&b, 1 | 2 << 1, 3);
+	put(&b, 0, 3);
+	spill(&b);
+	const size_t literals = write_direct_codes(&b, v, uses, less, entries);
+	const size_t bits = literals + write_distances(&b, uses + FARS, table + FARS) + fill_raw(uses, table), size = b.out - to;
+	if (literals == SIZE_MAX || 8 * size + b.used + bits >= 8 * f->size + f->rest.used + f->bits)
+		return;
+	*f = (Front) { size, bits, b };
+	memmove(out->data + start, to, size);
+	memcpy(table, entries, sizeof(entries));
+}
+
 /* Is the careful search worth its time for these indices? In a pattern the quick
  * way finds the same copies, but the careful one comes back to each of its
  * pixels. And where there surely are too many new pixels, even counting them
@@ -4527,18 +4626,19 @@ PROMISE(
 
 /* Write indices with the careful search or the quick one. */
 static int
-write_with_care(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t most, int careful, Buffer *out)
+write_with_care(Vp8l *v, size_t n, int w, int h, const uint8_t *symbols, Bits head, size_t front, size_t most, int careful, Buffer *out)
 PROMISE(
-	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && PENDING(&head, 7) && most <= 5 * (size_t) VP8L_AREA)
-	needs(object(v, sizeof(Vp8l)) && object(v->tokens, sizeof(uint32_t) * (n + 8)) && object(v->above, MASK(n)) && object(v->left, MASK(n)))
-	needs(object(symbols, LITERALS) && object(out, sizeof(Buffer)) && BUFFER(out))
+	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && h >= 0 && h <= 8192 && PENDING(&head, 7) && most <= 5 * (size_t) VP8L_AREA)
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && object(v->tokens, sizeof(uint32_t) * (n + 8)) && object(v->above, MASK(n)) && object(v->left, MASK(n)))
+	needs(object(symbols, LITERALS) && object(out, sizeof(Buffer)) && BUFFER(out) && front <= out->size)
 	writes(whole(v->above), whole(v->left), heap, BUFFER_ALL(out))
 	frees(out->data)
-	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
-	gives(returned ? out->size == before(out->size) : out->size - before(out->size) <= most)
+	gives(BUFFER_THEN(out) && out->size >= before(out->size) - front && (returned == 0 || returned == 413 || returned == 415))
+	gives(returned ? out->size == before(out->size) : out->size - (before(out->size) - front) <= most)
 )
 {
-	const size_t start = out->size;
+	/* What the file has already, and where it begins */
+	const size_t begun = out->size, start = begun - front;
 	Drawing *const d = malloc(sizeof(Drawing));
 	Buffer items = { 0 };
 	int status = 413;
@@ -4550,13 +4650,22 @@ PROMISE(
 	Segment none[1];
 	start_drawing(d, 1, 32 - CACHE_BITS, 1, w);
 	one_group(d, n);
-	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, none, n, w, 0, careful, &items) || !buffer_reserve(out, INDEX_HEAD))
+	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, none, n, w, 0, careful, &items) || !buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD))
 		goto end;
-	Bits b = { out->data + start, head.bits, head.used };
-	const size_t bits = write_index_codes(&b, d->t.uses, symbols, d->table), size = b.out - (out->data + start);
+	Bits b = { out->data + begun, head.bits, head.used };
+	Front f = { .bits = write_index_codes(&b, d->t.uses, symbols, d->table) };
+	f.rest = b;
+	f.size = b.out - (out->data + start);
+	/* Where a table doesn't fit, another way to write the picture can be better than its colors. */
 	status = 415;
-	if (bits > 8 * most || size + (b.used + bits + 7) / 8 > most)
+	if (f.bits > 8 * most || f.size + (b.used + f.bits + 7) / 8 > most)
 		goto end;
+	if (h) {
+		try_direct(v, d->t.uses, w, h, 0, start, &f, d->table, out);
+		try_direct(v, d->t.uses, w, h, 1, start, &f, d->table, out);
+	}
+	const size_t size = f.size, bits = f.bits;
+	b = f.rest;
 	status = 413;
 	if (!buffer_reserve(out, size + bits / 8 + WRITE_ROOM + 8))
 		goto end;
@@ -4579,9 +4688,9 @@ end:
 }
 
 int
-vp8l_indices(Vp8l *v, size_t n, int w, const uint8_t *symbols, Bits head, size_t most, Buffer *out)
+vp8l_indices(Vp8l *v, size_t n, int w, int h, const uint8_t *symbols, Bits head, size_t front, size_t most, Buffer *out)
 {
-	return write_with_care(v, n, w, symbols, head, most, needs_care(v->tokens, n, w), out);
+	return write_with_care(v, n, w, h, symbols, head, front, most, needs_care(v->tokens, n, w), out);
 }
 
 /* Does a picture with a table of colors take less space with predictions? */

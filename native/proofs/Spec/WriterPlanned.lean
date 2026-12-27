@@ -66,9 +66,9 @@ def Emission.planned : Emission → Read File
     rule "the complete mask fits MASK_BYTES" (data.size ≤ 160 + (h + 15) / 16 * (12 * ((w + 15) / 16) + 32))
     return data
   | .vp8l_any p images => plannedPicture p images
-  | .vp8l_colors p _ images => do
+  | .vp8l_colors p search images => do
     let data ← plannedPicture p images
-    rule "vp8l_colors writes a palette" ((← lowBits data 40 3) = 7)
+    rule "without a search, vp8l_colors writes a palette" (search || (← lowBits data 40 3) = 7)
     return data
   | .vp8l_write_plain p plan images => do
     let data ← plannedPicture p images
