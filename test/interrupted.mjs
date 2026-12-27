@@ -5,8 +5,7 @@ import { readFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { Script } from "node:vm";
 import { createAPI } from "../dist/api.mjs";
-import { instantiate } from "../dist/engine/modules.mjs";
-import rasterFactory from "../dist/wasm/raster.mjs";
+import { raster } from "../dist/engine/raster.mjs";
 import { png, stream } from "./inputs.mjs";
 
 // A Worker request ends at its CPU limit without an exception, and the
@@ -30,11 +29,11 @@ function interrupt(start) {
 }
 
 // The lite entry for Workers, with functions that never return on demand.
-const raster = new WebAssembly.Module(readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url)));
+const wasm = new WebAssembly.Module(readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url)));
 const state = { instances: 0, endless: undefined };
 const { convert, optimize } = createAPI({
-    async core() {
-        const v = await instantiate(rasterFactory, raster);
+    core() {
+        const v = raster(wasm);
         while (state.endless === "core");
         const run = v._proxy_convert;
         v._proxy_convert = (...args) => {

@@ -6,14 +6,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
-import { instantiate } from "../dist/engine/modules.mjs";
+import { raster } from "../dist/engine/raster.mjs";
 import { animation, CLEAN, convertSvg, DRAW } from "../src/engine/core.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
 import { addNoise, anySize, exact, large, plansFor, run, source } from "./memory-cases.mjs";
 import * as plans from "./memory-plans.mjs";
 
 const { max } = Math, page = 65536, whole = 64 << 20;
-const glue = readFileSync(new URL("../dist/wasm/raster.mjs", import.meta.url), "utf8");
 const wasm = readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url));
 
 // The number at a position, and what follows it
@@ -42,18 +41,15 @@ const [initial, first, last] = (() => {
 
 // The common module, but with less memory
 const smaller = new Map();
-async function limited(bytes) {
+function limited(bytes) {
     const pages = Math.ceil(bytes / page);
     if (!smaller.has(pages)) {
         const binary = Buffer.from(wasm);
         binary[initial] = Math.min(binary[initial], pages);
         for (let at = first, rest = pages; at < last; at++, rest >>= 7) binary[at] = rest & 127 | (at < last - 1 ? 128 : 0);
-        assert(glue.includes(String(whole)));
-        const text = glue.replaceAll(String(whole), String(pages * page));
-        const { default: create } = await import("data:text/javascript," + encodeURIComponent(text));
-        smaller.set(pages, [create, new WebAssembly.Module(binary)]);
+        smaller.set(pages, new WebAssembly.Module(binary));
     }
-    return () => instantiate(...smaller.get(pages));
+    return () => raster(smaller.get(pages));
 }
 
 test("the documentation has the limits of the plans", () => {
@@ -63,7 +59,7 @@ test("the documentation has the limits of the plans", () => {
 });
 
 test("the heap starts where the plans assume", async () => {
-    const v = await (await limited(whole))(), start = v._heap_end() - 48;
+    const v = limited(whole)(), start = v._heap_end() - 48;
     assert(start <= plans.firstAddress && start % 16 === 0, `The heap starts at ${start}.`);
     // Nothing is in there yet.
     assert.equal(v._malloc(1), start + 24);
@@ -71,10 +67,10 @@ test("the heap starts where the plans assume", async () => {
 
 // native/proofs/Trial.lean has the same calls for its model of the allocator.
 test("malloc, memalign, realloc and free do what the proofs assume", async () => {
-    const { filler, room, sums } = plans.trial, limit = 4 << 20, create = await limited(limit);
+    const { filler, room, sums } = plans.trial, limit = 4 << 20, create = limited(limit);
     // The first block is so large that the others have the same room as in the model. All
     // addresses count from there.
-    const at = (await create())._malloc(1), size = limit - room - 4 - at, base = limit - room, v = await create();
+    const at = create()._malloc(1), size = limit - room - 4 - at, base = limit - room, v = create();
     assert(size > filler);
     assert.equal(v._malloc(size), at);
     let seed = 1, sum = 0, refused = 0;
@@ -109,7 +105,7 @@ test("malloc, memalign, realloc and free do what the proofs assume", async () =>
 
 /* ---- Conversions ---- */
 
-const create = await limited(whole);
+const create = limited(whole);
 const unlimited = createAPI({ core: create });
 await addNoise(create);
 
@@ -119,7 +115,7 @@ const pixels = async file => Buffer.from((await unlimited.convert(file, { format
 // The careful attempt works with exactly the memory of the plan. The first one may need more.
 for (const [kind, w, h, ...results] of large) for (const options of results) test(name(kind, w, h, options), async t => {
     const file = source(kind, w, h), careful = { ...options, careful: 1 };
-    const v = await create(), found = run(v, kind, file, w, h, careful);
+    const v = create(), found = run(v, kind, file, w, h, careful);
     assert(!found.status, `status ${found.status}`);
     if (/profile/i.test(kind)) assert(["ICCP", "iCCP", "ICC_PROFILE"].some(name => Buffer.from(found.data).includes(name)), "no profile");
     const stages = plansFor(kind, file.length, w, h, options, found), needs = max(...stages.map(plan => plan.needs));
@@ -127,12 +123,12 @@ for (const [kind, w, h, ...results] of large) for (const options of results) tes
     assert(needs <= whole, `The plan needs ${needs} bytes.`);
     // Animations have optional blocks, which are not in the plan.
     if (stages.length > 1) assert(v._heap_end() <= needs, `It needs ${v._heap_end()} bytes instead of ${needs}.`);
-    const smaller = await limited(needs), same = run(await smaller(), kind, file, w, h, careful);
+    const smaller = limited(needs), same = run(smaller(), kind, file, w, h, careful);
     assert(!same.status, `status ${same.status}`);
     assert.deepEqual([same.width, same.height, same.frames], [found.width, found.height, found.frames]);
     if (kind.startsWith("pixel") || options.format === "avif") return;
     // Both attempts together, and what the first one finds if it has enough memory
-    const instances = [], api = createAPI({ core: async () => (instances.push(await smaller()), instances.at(-1)) });
+    const instances = [], api = createAPI({ core: () => (instances.push(smaller()), instances.at(-1)) });
     const [result, best] = [await api.convert(file, options), await unlimited.convert(file, options)];
     // The simple way has other bytes, but the same pixels if none are lost.
     if (!instances.some(v => v._exhausted())) assert(Buffer.from(best.data).equals(result.data));
@@ -145,7 +141,7 @@ for (const [kind, w, h, ...results] of large) for (const options of results) tes
 for (const [kind, w, h, options, ...megabytes] of exact) test(`${name(kind, w, h, options)} needs ${megabytes[0]} MB`, async () => {
     const file = source(kind, w, h), peaks = [];
     for (const careful of [1, 0]) {
-        const v = await create(), start = v._heap_end(), { status } = run(v, kind, file, w, h, { ...options, careful });
+        const v = create(), start = v._heap_end(), { status } = run(v, kind, file, w, h, { ...options, careful });
         assert(!status, `status ${status}`);
         peaks.push((v._heap_end() - start) / 1e6);
     }
@@ -170,7 +166,7 @@ function frameSizes(file, webp) {
 
 // See Movies in native/proofs/Claims.lean. Lossy frames of the first attempt can be larger.
 test("no frame is larger than the proofs say", async () => {
-    const v = await create();
+    const v = create();
     let seed = 1;
     const some = n => Math.floor((seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32);
     const color = { smooth: () => some(256), hard: () => 255 * some(2) };
@@ -194,7 +190,7 @@ test("no frame is larger than the proofs say", async () => {
 // Growing takes time.
 test("the memory doesn't have to grow for small pictures", async () => {
     for (const kind of ["png", "noise", "jpeg", "progressive", "grain", "webp", "lossy", "gif"]) for (const width of [320, 160]) {
-        const v = await create(), size = v.HEAPU8.length;
+        const v = create(), size = v.HEAPU8.length;
         run(v, kind, source(kind, 320, 240), 320, 240, { width });
         assert.equal(v.HEAPU8.length, size, `${kind} to ${width} pixels needs ${v._heap_end()} bytes`);
     }
@@ -203,14 +199,14 @@ test("the memory doesn't have to grow for small pictures", async () => {
 // A library that doesn't check whether it got its memory writes to address 0,
 // and WebAssembly doesn't stop that. Without this, a picture could be damaged.
 test("a conversion fails if there is not enough memory, at any moment", async () => {
-    const create = await limited(whole), fewest = Math.ceil((await create())._malloc(1) / page);
+    const create = limited(whole), fewest = Math.ceil(create()._malloc(1) / page);
     for (const [kind, w, h, options] of [["noise", 400, 400, {}], ["png", 700, 500, { width: 600 }], ["interlaced", 400, 300, { width: 200 }],
         ["jpeg", 700, 500, { width: 600 }], ["rare", 400, 400, {}], ["webp", 700, 500, { width: 600 }], ["gif", 700, 500, {}], ["tiffJpeg", 300, 300, {}]]) {
         const input = kind === "noise" ? png(w, h, true) : flat[kind](w, h), lossless = { ...options, quality: 100 };
         const right = await pixels((await unlimited.convert(input, lossless)).data);
         let refused = 0;
         for (let pages = fewest, enough = 0; enough < 3; pages++) {
-            const api = createAPI({ core: await limited(pages * page) }), text = `${kind} with ${pages} pages`;
+            const api = createAPI({ core: limited(pages * page) }), text = `${kind} with ${pages} pages`;
             const result = await api.convert(input, lossless).catch(error => error);
             if (result.data) assert(Buffer.from(await pixels(result.data)).equals(right), text);
             else assert.deepEqual([result.code, result.cause], ["LIMIT_EXCEEDED", undefined], text);
@@ -235,7 +231,7 @@ function nothingLeft(v) {
 
 // An instance converts many pictures. What one of them leaves is missing for all others.
 test("a conversion leaves nothing in the memory", async () => {
-    const v = await create(), check = nothingLeft(v), [w, h] = [61, 43];
+    const v = create(), check = nothingLeft(v), [w, h] = [61, 43];
     const inside = (type, file) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
         <image width="${w}" height="${h}" href="data:image/${type};base64,${Buffer.from(file).toString("base64")}"/></svg>`);
     for (const kind of anySize) {
@@ -259,7 +255,7 @@ test("a conversion leaves nothing in the memory", async () => {
 // The proofs of codec.c allow all calls in any order until a handle is given back. Here they
 // come at random: too early, too late, twice, for no bytes, or with numbers that make no sense.
 test("calls in any order do no harm", async () => {
-    const v = await create(), check = nothingLeft(v), [w, h] = [61, 43], size = 4 * w * h;
+    const v = create(), check = nothingLeft(v), [w, h] = [61, 43], size = 4 * w * h;
     let seed = 7, results = 0;
     const some = n => (seed = seed * 48271 % 2147483647) % n, one = (...all) => all[some(all.length)];
     const odd = () => one(-1, 0, 1, 7, 8193, 2 ** 31 - 1, -(2 ** 31));
@@ -326,7 +322,7 @@ test("calls in any order do no harm", async () => {
 // show parts of another one.
 test("a result does not depend on what was in the memory before", async () => {
     const used = createAPI({ async core() {
-        const v = await create(), size = 12 << 20, at = v._malloc(size);
+        const v = create(), size = 12 << 20, at = v._malloc(size);
         v.HEAPU8.fill(0xa7, at, at + size);
         v._free(at);
         return v;

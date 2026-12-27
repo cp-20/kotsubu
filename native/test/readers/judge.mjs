@@ -29,8 +29,8 @@ import { promisify } from "node:util";
 import sharp from "sharp";
 import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { codec } from "../../../dist/engine/node.mjs";
+import { raster } from "../../../dist/engine/raster.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
-import raster from "../../../dist/wasm/raster.mjs";
 import { bmpFile, chance, film, gifFile, jpegFile, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);

@@ -1,0 +1,44 @@
+// How many instances many calls at the same time make in workerd. Node.js can't show this, because its entry waits for a file first.
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { bundle, worker } from "../scripts/workerd.mjs";
+import { flat, png } from "./inputs.mjs";
+
+const source = entry => `import { convert } from "./dist/${entry}.mjs";
+let instances = 0;
+WebAssembly.Instance = new Proxy(WebAssembly.Instance, { construct(create, values) {
+    instances++;
+    return new create(...values);
+} });
+export default { async fetch(request) {
+    const file = new Uint8Array(await request.arrayBuffer()), count = Number(new URL(request.url).pathname.slice(1));
+    const results = await Promise.all(Array.from({ length: count }, () => convert(file, { quality: 100 })));
+    return Response.json({ instances, sizes: results.map(({ width, height, frames }) => [width, height, frames].join()) });
+} };`;
+
+const small = png(40, 30, true), large = flat.movie(2000, 1200, 3);
+
+for (const entry of ["lite-worker", "worker"]) test(`calls at the same time share one instance of the common module in ${entry}.mjs`, async t => {
+    const folder = mkdtempSync(join(tmpdir(), "kotsubu-burst-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    cpSync(fileURLToPath(new URL("../dist", import.meta.url)), join(folder, "dist"), { recursive: true });
+    writeFileSync(join(folder, "index.mjs"), source(entry));
+    const app = worker(bundle(folder));
+    t.after(() => app.dispose());
+    async function run(count, body, size) {
+        const response = await app.dispatchFetch("http://localhost/" + count, { method: "POST", body });
+        const { instances, sizes } = await response.json();
+        assert.deepEqual(sizes, Array(count).fill(size));
+        return instances;
+    }
+    assert.equal(await run(12, small, "40,30,1"), 1, "the first calls");
+    const requests = await Promise.all(Array.from({ length: 8 }, () => run(3, small, "40,30,1")));
+    assert.deepEqual(requests, Array(8).fill(1), "more requests");
+    // This one needs more than 32 MiB, so its instance doesn't stay.
+    assert.equal(await run(1, large, "2000,1200,3"), 1);
+    assert.equal(await run(12, small, "40,30,1"), 2, "after a large picture");
+});

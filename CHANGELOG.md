@@ -89,6 +89,13 @@
   become exactly half as wide 7 to 10 %.
 - Screenshots as PNG and lossless WebP: reducing them takes less time, with the
   same results. Most of their rows repeat the one above, at least in large parts.
+- Conversions that start together in a Worker share one instance of the common
+  module. When none was ready, each made its own: with 12 of them, 38 MB of memory
+  were reserved, now 3 MB, and they take 2 to 3 ms less in all. This also happened
+  after each picture that needed more than 32 MiB. AVIF and HEIC files still do
+  this with their own modules. Without `warmUp()`, the first conversion takes 0.2 to
+  0.4 ms less, too. With it, that takes up to 0.1 ms longer. A Worker with
+  `kotsubu/lite` has 19 KB less to load, of 517 KB with gzip.
 - The first conversion after `warmUp()` takes 0.5 to 1 ms less for photos and for
   screenshots in WebP files, and more than 1 ms less for a photo that becomes a
   PNG file. Screenshots in PNG files take up to 0.2 ms longer, and drawings 0.2 to

@@ -61,7 +61,10 @@ export function modules(factories) {
                 if (running) reset();
                 for (const name of names) {
                     if (!active[name]) {
-                        const loaded = await factories[name]();
+                        // Only wait for a promise. The common module comes at once in
+                        // Workers, before another request can look for it.
+                        let loaded = factories[name]();
+                        if (typeof loaded?.then === "function") loaded = await loaded;
                         if (loaded) active[name] ??= loaded;
                     }
                     found[name] = active[name];

@@ -3,17 +3,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
 import { codec } from "../dist/engine/node.mjs";
-import { modules } from "../dist/engine/modules.mjs";
+import { instantiate, modules } from "../dist/engine/modules.mjs";
+import { raster } from "../dist/engine/raster.mjs";
 import avifFactory from "../dist/wasm/avif.mjs";
-import rasterFactory from "../dist/wasm/raster.mjs";
 import { flat, png } from "./inputs.mjs";
 
 const MiB = 2 ** 20, small = png(40, 30, true), large = png(1200, 1200, true), larger = flat.movie(2000, 1200, 3);
+const avif = () => codec("avif", wasm => instantiate(avifFactory, wasm));
 
 // Convert these one after another. Returns the instances of the common module, and which one each conversion had.
 async function convertAll(...conversions) {
-    const load = codec("raster", rasterFactory), made = [], had = [];
-    const api = createAPI({ avif: codec("avif", avifFactory), core: async () => {
+    const load = codec("raster", raster), made = [], had = [];
+    const api = createAPI({ avif: avif(), core: async () => {
         const v = await load();
         if (v) made.push(v);
         return v;
@@ -39,7 +40,7 @@ test("an instance with more than 32 MiB doesn't stay", async () => {
 });
 
 test("the module for AVIF doesn't work next to a large instance", async () => {
-    const { data } = await createAPI({ core: codec("raster", rasterFactory), avif: codec("avif", avifFactory) }).convert(small, { format: "avif" });
+    const { data } = await createAPI({ core: codec("raster", raster), avif: avif() }).convert(small, { format: "avif" });
     // To write a file and to read one
     for (const next of [[small, { format: "avif" }], [data]]) {
         const { made, had } = await convertAll([large, { quality: 100 }], next, [small]);

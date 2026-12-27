@@ -1,7 +1,7 @@
 // node bench/stages.mjs [--smoke | --every=N]: which part of a conversion takes the time
 //
 // V8's profiler looks 10,000 times a second which function runs. The build writes their names into
-// raster.mjs.symbols, and a function belongs to the file in native/ that defines it. Writes
+// raster.wasm.symbols, and a function belongs to the file in native/ that defines it. Writes
 // stages.json next to the other results, with the share of each stage.
 import { globSync, readFileSync, writeFileSync } from "node:fs";
 import { Session } from "node:inspector/promises";
@@ -33,7 +33,7 @@ export function stageOf(root = "native") {
 
 if (import.meta.main) {
     const { chosen, root } = scope(), stage = stageOf(), result = {}, unknown = new Map(), missed = [], { format, quality, width } = settings[0], session = new Session();
-    const names = readFileSync("build/wasm/raster.mjs.symbols", "utf8").trim().split("\n").map(line => line.replace(/^\d+:/, ""));
+    const names = readFileSync("build/wasm/raster.wasm.symbols", "utf8").trim().split("\n").map(line => line.replace(/^\d+:/, ""));
     let ours;
     session.connect();
     await session.post("Profiler.enable");

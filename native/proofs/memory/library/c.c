@@ -123,16 +123,25 @@ memchr(const void *start, int c, __SIZE_TYPE__ n)
 	return NULL;
 }
 
-/* From here on: what memory.c uses of Emscripten. Neither of them reads or writes memory that
- * our code can see. */
-int nondet_int(void);
+/* From here on: what memory.c and grow.c use of Emscripten and of the compiler. None of them reads
+ * or writes memory that our code can see. */
+size_t nondet_size(void);
 void *nondet_pointer(void);
 
-int
-__real_emscripten_resize_heap(size_t size)
+/* In pages of 64 KB */
+size_t
+__builtin_wasm_memory_size(int memory)
 {
-	(void) size;
-	return nondet_int();
+	(void) memory;
+	return nondet_size();
+}
+
+size_t
+__builtin_wasm_memory_grow(int memory, size_t pages)
+{
+	(void) memory;
+	(void) pages;
+	return nondet_size();
 }
 
 /* The end of the memory */

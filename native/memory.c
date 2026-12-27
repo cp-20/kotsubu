@@ -8,6 +8,7 @@
 static int refused;
 #define CARE_VARIABLES refused
 #include "careful.h"
+#include "grow.h"
 
 void
 need_care(void)
@@ -16,13 +17,11 @@ need_care(void)
 }
 
 /* The linker replaces emscripten_resize_heap() with this. */
-int __real_emscripten_resize_heap(size_t size);
-
 int
 __wrap_emscripten_resize_heap(size_t size)
 PROMISE(needs(1) writes(refused))
 {
-	const int grown = __real_emscripten_resize_heap(size);
+	const int grown = grow_memory(size);
 	refused |= !grown;
 	return grown;
 }

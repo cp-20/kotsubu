@@ -393,6 +393,10 @@ Cloudflare can stop a request that exceeds its CPU limit in the middle of a
 conversion. If the isolate then serves other requests, their conversions get a
 new instance, so they do not depend on what the stopped one left in memory.
 
+In Workers, conversions that start at the same time share one instance of the
+common module. The modules for AVIF and HEIC load asynchronously. The first
+conversions that need one of them and start together can each make their own.
+
 A conversion that runs out of memory starts again in a new instance, in a way
 that needs less of it. This takes longer, and WebP files can become larger. It
 mostly happens to large images that are hard to compress. If the memory isn't enough

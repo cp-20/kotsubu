@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Link raster.wasm: the codec adapters, the readers, the SVG renderer, the
-# resizers and the WebP encoders. raster.mjs.symbols has the names of the
+# resizers and the WebP encoders. raster.wasm.symbols has the names of the
 # functions, for bench/stages.mjs. With SANITIZE=1, make a version for
 # native/test/{module,memory}.mjs which stops at wrong accesses and at undefined
 # behavior in our files, and reports all requests for memory. With COUNT=1, it's
@@ -40,9 +40,17 @@ else
     # The data and the stack take 1.2 MB of the memory. Pictures up to about 320 x 240
     # need less than the rest, so it doesn't have to grow for them.
     mode=(-O3 -flto)
-    settings=(-sMALLOC=none -sENVIRONMENT=web -sFILESYSTEM=0
+    settings=(-sMALLOC=none -sSTANDALONE_WASM -sFILESYSTEM=0
         -sSTACK_SIZE=524288 -sINITIAL_MEMORY=3145728 -sMAXIMUM_MEMORY=67108864 --emit-symbol-map
         -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30)
+fi
+# The versions for tests use the JavaScript of Emscripten. That is asynchronous, so the
+# module of the package needs none of it, see src/engine/raster.mjs.
+if [[ ${SANITIZE:-}${COUNT:-} ]]; then
+    output=(-sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32
+        -sINCOMING_MODULE_JS_API=instantiateWasm,printErr,print -o "$out/raster.mjs")
+else
+    output=(-DOWN_GROWTH "$here/grow.c" -o "$out/raster.wasm")
 fi
 simd=(-msimd128 -mrelaxed-simd)
 # Two headers with the same name for different things: promises would say something else, depending on the order.
@@ -57,11 +65,9 @@ emcc "${mode[@]}" "${settings[@]}" -DNDEBUG "${simd[@]}" "${names[@]}" --no-entr
     "$here"/{alpha-mask,alpha-reader,apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,deflate-parts,deflate-paths,exif,gif,gif-planes,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,marks,memory,output,planes,png-chunks,png-reader,png-writer,resize,shrink,strips,tiff-fax,tiff-jpeg,tiff-log,tiff-lzw,tiff-pixels,tiff-reader,tiff-rows,tiff-samples,tiff-tags,unseen,vp8l,vp8l-any,vp8l-codes,vp8l-colors,vp8l-picture,vp8l-predict,vp8l-reader,vp8l-symbols,vp8l-writer,webp,webp-animation,webp-choice,webp-file,webp-reader,zlib-reader}.c \
     "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/codec.c "${memory[@]}" \
     -Wl,--wrap=emscripten_resize_heap \
-    -sMODULARIZE=1 -sEXPORT_ES6=1 -sDYNAMIC_EXECUTION=0 -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 \
-    -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU32 \
-    -sINCOMING_MODULE_JS_API=instantiateWasm,printErr,print -o "$out/raster.mjs"
+    -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign "${output[@]}"
 if [[ ! ${SANITIZE:-}${COUNT:-} ]]; then
     "$emscripten/../bin/wasm-dis" "$out/raster.wasm" -o "$tmp/raster.wat"
-    node "$here/test/relaxed.mjs" "$tmp/raster.wat" "$out/raster.mjs.symbols"
+    node "$here/test/relaxed.mjs" "$tmp/raster.wat" "$out/raster.wasm.symbols"
 fi
-wc -c "$out"/raster.{wasm,mjs}
+wc -c "$out/raster.wasm"

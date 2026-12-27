@@ -1,8 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { instantiate } from "./modules.mjs";
 
 // Reuse compiled modules even if we release the instance and its linear memory.
-export function codec(name, factory) {
+export function codec(name, create) {
     const url = new URL("../wasm/" + name + ".wasm", import.meta.url);
     let compiled, pending;
     async function load() {
@@ -14,7 +13,7 @@ export function codec(name, factory) {
             compiled = undefined;
             throw error;
         }
-        return instantiate(factory, wasm);
+        return create(wasm);
     }
     return async () => {
         // Only the first caller can put a new instance in the pool. The

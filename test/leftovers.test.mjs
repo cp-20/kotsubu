@@ -4,16 +4,15 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { createAPI } from "../dist/api.mjs";
-import { instantiate } from "../dist/engine/modules.mjs";
-import rasterFactory from "../dist/wasm/raster.mjs";
+import { raster } from "../dist/engine/raster.mjs";
 import { animated, apng, chunk, png, tiff } from "./inputs.mjs";
 
 const module = new WebAssembly.Module(readFileSync(new URL("../dist/wasm/raster.wasm", import.meta.url)));
 // `loads` counts the instances. Don't keep the old ones: a large one has many megabytes.
 function fresh() {
-    const { convert } = createAPI({ core: async () => {
+    const { convert } = createAPI({ core: () => {
         convert.loads++;
-        return convert.instance = await instantiate(rasterFactory, module);
+        return convert.instance = raster(module);
     } });
     return Object.assign(convert, { loads: 0 });
 }
