@@ -196,6 +196,8 @@ function* pngCases() {
             const isUsed = type === RGB || type === RGBA || [[GRAY, 2], [GRAY, 16], [GRAY_ALPHA, 16]].some(x => x[0] === type && x[1] === depth);
             yield* (isUsed ? all : []).map(filter => [type, depth, 1, [filter], ""]);
             yield* (isUsed ? [UP, PAETH] : [NONE]).map(filter => [type, depth, 0, [filter], ""]);
+            // The samples of rows with odd numbers are at another place.
+            if (isUsed && (depth !== 8)) yield* [SUB, AVERAGE].map(filter => [type, depth, 2, [filter], ""]);
             // The results of a row are what is above the next one.
             yield [type, depth, 1, [NONE, UP], ""];
             if (!(type & GRAY_ALPHA)) yield [type, depth, 1, [NONE], "hidden"];
@@ -260,8 +262,10 @@ function pngWidths(type, depth, filters, special) {
     const count = filters.length, isPalette = type === PALETTE;
     if (special === "one span") return [16 + count - 1, 16 + count];
     if (special === "two spans") return [32 + count];
-    if (special === "hidden" && depth === 8 && type === RGB) return count > 2 ? [2] : count > 1 ? [1, 5] : [1, 2, 4, 5, 17];
+    if (special === "hidden" && depth === 8 && type === RGB) return count > 2 ? [2, 5] : count > 1 ? [1, 5] : [1, 2, 4, 5, 17];
     if (special === "wide") return [513];
+    // Rows with four pixels and more go four at a time, if they are there, and if the ring has room for them.
+    if (special === "half" || special === "resized" && type === RGBA) return [2, 4];
     // The data of rows is compared in groups of 64 and of four bytes.
     if (special === "resized" && type === GRAY && depth === 8) return [2, 7, 66];
     // Each hidden pixel has several ways through the code.

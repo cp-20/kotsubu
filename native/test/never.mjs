@@ -23,21 +23,21 @@ const SIDES = "Blocks with 2 or 3 pixels in a row, and opaque ones with 4, have 
 const SQUARES = "Blocks have 1, 4, 16 or 64 coefficients, and there is at least one. The compiler has ways for all other numbers.";
 const REST = "The compiler takes two of the last ones at a time, and there are at most three.";
 export const NEVER = [
-    ["direct_row sample_row hide_colors hide_samples place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
-    ["paeth_rows average_rows chained_row direct_row table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
-    ["direct_row", "false: (i32.lt_s (local.get *) (local.get *))", SPAN],
+    ["direct_row sample_row hide_samples place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
+    ["paeth_rows average_rows chained_row hide_colors table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
+    ["direct_row", "true: (i32.ge_u (local.get *) (local.tee * (select *", SPAN],
     ["copy_changed", "true: (i32.le_s (local.tee * (i32.load offset=12 *", PART],
     ["mark_update", "true: (i32.le_s (local.get *) (i32.const 0))", "A canvas has at least one word of marks in each row."],
     ["copy_changed", "false: (i32.gt_s (local.tee * (i32.shr_s (local.get *) (i32.const 4))) (i32.const 0))", PART],
-    ["chained_row", "true: (i32.le_s (local.get *) (local.get *))", SPAN],
-    ["paeth_rows average_rows", "true: (i32.le_s (local.tee * (block * (result i32) *) (local.get *))", SPAN],
-    ["sample_row", "true: (i32.ne (local.get *) (i32.const 1))", "A step has at least one byte."],
+    ["chained_row", "true: (i32.ge_u (local.get *) (local.get *))", SPAN],
+    ["paeth_rows average_rows", "false: (i32.gt_u (local.tee * (select (select *", SPAN],
     ["hide_samples", "true: (i32.lt_u (i32.add (local.get *) (i32.const 3)) *", "Samples and pixels are in different buffers."],
     ["complete_rows", "true: (i32.load offset=24 *", "An interlaced picture decodes equal rows like all others."],
     ["decode_rows", "true: (i32.lt_u (i32.sub (i32.load offset=1232 *", PAIR],
     ["decode_rows", "true: (i32.eq (local.get *) (i32.const 7))", PAIR],
     ["decode_four", "false: (i32.load offset=1108 (local.get *))", "Only rows of 8-bit RGB and RGBA go together."],
     ["four_paeth_rows four_average_rows", "false: (i32.ge_s (local.tee * (i32.load offset=8 (local.get *))) (i32.const -2))", PIXEL],
+    ["four_paeth_rows four_average_rows", "true: (i32.gt_u (local.get *) (local.tee * (select *", "The loop for four pixels at a time only follows when there are four more of them."],
     ["four_paeth_rows four_average_rows", "true: (i32.lt_s (local.get *) (i32.const 0))", "The place in the first row starts at 0, and only grows."],
     ["repeats", "true: (i32.eq * (i32.const 8192))", "Nobody can look at 8192 equal rows here."],
     ["repeats", "true: (i32.ge_u (local.get *) (local.get *))", PIXEL],
@@ -173,7 +173,7 @@ export const TESTED = [
         "true: (i32.eqz (local.get $))",
     ]],
     ["png_rows", REFUSED, [
-        "false: (i32.eqz (local.tee $ (call $reader (local.get $) (i32.add (local.get $) (i32.const 156)) (local.get $) (local.*",
+        "false: (i32.eqz (local.tee $ (call $reader (local.get $) (i32.add (local.get $) (i32.const 160)) (local.get $) (local.*",
     ]],
     ["plan_image", PICTURES, [
         "true: (i32.load offset=44 (local.get $))",
