@@ -47,11 +47,14 @@ export function pixels({ some, one }, w, h, { simple, opaque } = {}) {
     return all;
 }
 
+// The size of a random picture: sides up to this number, or a given width and height
+const sizeOf = (some, side) => Array.isArray(side) ? side : [1 + some(side), 1 + some(side)];
+
 // A picture or an animation: its size, how often it plays, and its frames. Each of these has a place, pixels, a delay as
 // a fraction of a second, what happens to it afterwards (0 it stays, 1 it goes, 2 what was there before comes back), and
 // whether it hides everything behind it (blend = 0). The first one covers everything. With `even`, all places are even.
 export function movie(random, count, { side = 48, even, ...rest } = {}) {
-    const { some, one } = random, w = 1 + some(side), h = 1 + some(side), frames = [];
+    const { some, one } = random, [w, h] = sizeOf(some, side), frames = [];
     while (frames.length < count) {
         const [x, y] = [w, h].map(side => frames.length ? some(side) & (even ? ~1 : ~0) : 0);
         const [across, down] = frames.length ? [1 + some(w - x), 1 + some(h - y)] : [w, h];
@@ -71,9 +74,10 @@ export function recording({ some }, side) {
 // An animation with noise, like a film, in which much looks the same. A square moves, or everything gets brighter, slowly or at
 // once. Some columns can be transparent. If it has to have `few` colors, a frame has fewer than 256, as a GIF file needs.
 export function film({ some, one }, side, opaque, few) {
+    const [most] = [side].flat();
     // In a part of some films, red and green pixels of the same brightness change places, and every other one can be faint.
-    const faint = !opaque && !few && !some(3) && { alpha: one([1, 16, 128, 255]), x: some(side >> 1), y: some(side >> 1), across: 8 + some(24), down: 2 + some(12) };
-    const w = 1 + some(side), h = 1 + some(side), noise = 1 + some(6), slope = one([0, 0, 1, 2, 9]), square = 1 + some(12), clear = opaque || some(2) ? 0 : some(w), frames = [];
+    const faint = !opaque && !few && !some(3) && { alpha: one([1, 16, 128, 255]), x: some(most >> 1), y: some(most >> 1), across: 8 + some(24), down: 2 + some(12) };
+    const [w, h] = sizeOf(some, side), noise = 1 + some(6), slope = one([0, 0, 1, 2, 9]), square = 1 + some(12), clear = opaque || some(2) ? 0 : some(w), frames = [];
     for (let k = 0; k < 3 + some(5); k++) {
         const data = Buffer.alloc(4 * w * h, 255), still = k && some(3) ? frames[k - 1].pixels : undefined;
         for (let y = 0, at = 0; y < h; y++) for (let x = 0; x < w; x++, at += 4) {

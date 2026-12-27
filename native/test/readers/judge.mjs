@@ -1,5 +1,6 @@
 // Are the results of the built package right? For random pictures and options, native/proofs/Judge.lean
 // looks at all claims of native/proofs/Spec/Results.lean: node judge.mjs [COUNT [SEED]]
+// First come results with all sides from 1 to 5, in all formats.
 //
 // The definition asks for the pictures and weights between a source and its result. They come from here:
 //   - The weights are those that judge.c gets from the package's own code, for each kernel.
@@ -11,8 +12,9 @@
 //     this for lossy WebP files which become new ones.
 //   - Opaque GIF animations become brightness and colors at once, without any pixels between. Then these
 //     are the smaller pictures, and judge-gif.c makes them.
-//   - A lossy animation can leave out what nobody sees. The rule for that is here once more, so the pictures
-//     for which its screens stand are known, too.
+//   - A lossy animation can leave out what nobody sees, also if all of its frames are stored without
+//     losses. The rule for that is here once more, so the pictures for which its screens stand are
+//     known, too.
 //   - The source can have losses, too. Then a conversion to PNG shows the pixels of its frames.
 // Nobody has to believe in them. If any of them make all claims true, the result is right.
 //
@@ -275,6 +277,31 @@ function describe() {
     if (!some(3)) options.height = 1 + some(60);
     return { kind, m, options, careful, own: kind === "photo" ? encoding() : kind === "rare" ? unusual() : one([100, 1 + some(99)]) };
 }
+// An animation of single colors for by × by pixels each. The last one changes by a single level, which nobody sees. So a lossy
+// result stores all of its frames without losses, and leaves this out.
+function quiet({ some }, w, h, by) {
+    const colors = Array.from({ length: w * h }, () => [40 + some(170), 40 + some(170), 40 + some(170)]), frames = [0, 1, 1].map(more => {
+        const at = i => Math.floor(i / by), pixels = Buffer.from(Array.from({ length: w * h * by * by }, (_, i) => {
+            const place = at(Math.floor(i / (w * by))) * w + at(i % (w * by)), [r, g, b] = colors[place];
+            return [r, g, place === w * h - 1 ? b + more : b, 255];
+        }).flat());
+        return { x: 0, y: 0, w: w * by, h: h * by, pixels, delay: 10, unit: 100, gone: 0, blend: 0 };
+    });
+    return { w: w * by, h: h * by, frames, plays: 1, shared: false, orientation: 1 };
+}
+// Still pictures and animations that become as small as possible: each side has 1 to 5 pixels.
+function* tiny(random) {
+    const { some } = random;
+    for (let width = 1; width <= 5; width++) for (let height = 1; height <= 5; height++) for (const format of ["webp", "png", "jpeg", "baseline-jpeg"]) {
+        const by = 1 + some(9), side = [width * by, height * by], options = { format, quality: 80, width, height }, one = { careful: false, own: 100 };
+        yield { ...one, kind: "png", m: { ...movie(random, 1, { side }), orientation: 1 }, options };
+        if (format.endsWith("jpeg")) continue;
+        yield { ...one, kind: "png", m: film(random, side, false, false), options };
+        yield { ...one, kind: "gif", m: film(random, side, false, true), options };
+        yield { ...one, kind: "recording", m: film(random, side, true, true), options };
+        for (const kind of ["png", "gif"]) yield { ...one, kind, m: quiet(random, width, height, by), options };
+    }
+}
 async function complete({ kind, m, options, careful, own }) {
     const input = await files[kind](m, own), way = careful ? carefully : convert;
     return { input, size: [m.w, m.h], turned: m.orientation > 4, options, convert: way, result: await way(input, options) };
@@ -373,11 +400,14 @@ for (const [name, w, n, held, quality, at, way = {}] of visible) {
     const job = await small(16, 4, 2, (x, y, k) => { const by = x & 4 ? -k : k; return [128 - by, 128 + by * (x < 8 ? 4 : 3), 128, 255]; }, 80);
     checks.push({ name: write(job, job.result, await between(job, job.result)), text: "a change that is only left out in one half" });
 }
-for (let i = 0; i < count; i++) {
-    const job = describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${job.careful ? "carefully, " : ""}${JSON.stringify(job.options)}`;
+const smallest = [...tiny(chance(seed))];
+for (let i = -smallest.length; i < count; i++) {
+    const job = i < 0 ? smallest.at(i) : describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${job.careful ? "carefully, " : ""}${JSON.stringify(job.options)}`;
     const ways = await between(done, result);
     checks.push({ name: write(done, result, ways), text });
     if (!job.careful && !await agree(job, done, result)) found.push(`${checks.at(-1).name.slice(folder.length)} (${text}): metadata() or optimize() don't agree`);
+    // In so few pixels, a mistake can have no effect.
+    if (i < 0) continue;
     const [mistake, [claim, change]] = one(Object.entries(mistakes)), other = change(job, result);
     if (!other) continue;
     const wrong = await complete(other);
@@ -406,5 +436,5 @@ await Promise.all(Array.from({ length: Math.max(1, Number(process.env.CPUS) || a
     }
 }));
 for (const line of found.slice(0, 40)) console.log(line);
-console.log(`${count} results, ${right} of them are right. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
+console.log(`${smallest.length + count} results, ${right} of them are right. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
 process.exitCode = found.length ? 1 : 0;
