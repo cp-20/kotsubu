@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-703 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+706 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all samples](#proven-for-all-samples) | 471 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 163 | The same |
+| [Proven for all samples](#proven-for-all-samples) | 473 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 164 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 50 | A larger file, more time, or losses that aren't needed |
 
@@ -54,7 +54,7 @@ granted about the inputs, and which code makes sure of that.
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
 | [strips.c](../native/strips.c): `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `pack_four`, `pack_rows`, `pack_if_opaque`, `packed_colors`, `times_opaque`, `packed_columns`, `wide_sums`, `wide_columns`, `wide_strip`, `wide_clear_strip`, `join_lines`, `opaque_pixels`, `opaque_strip`, `clear_strip`, `same_sixteen`, `compare_rows`, `start_sums` | `resize_widen`, `resize_blocks`, `resize_pack`, `resize_packed`, `resize_wide`, `resize_sum`, `resize_copy`, `resize_same`, `resize_differ`, `resize_start` |
 | [svg/effects.c](../native/svg/effects.c): `two_pixels`, `three_times`, `sum_across`, `keep_row`, `halve_rows`, `double_rows`, `weigh_rows`, `spread_row`, `join_four`, `alphas_of`, `join_pixel`, `join_row` | `svg_across`, `svg_down`, `svg_spread`, `svg_joined` |
-| [svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `add_over`, `levels`, `paint_four`, `paint_rest`, `paint_row`, `next_change`, `last_change`, `clip_run`, `divide`, `make_straight`, `make_multiplied` | `svg_row`, `svg_over`, `svg_clipped`, `svg_multiplied`, `svg_change`, `svg_straight` |
+| [svg/paint.c](../native/svg/paint.c): `fade_four`, `over_four`, `add_over`, `levels`, `paint_four`, `paint_rest`, `paint_same`, `paint_row`, `next_change`, `last_change`, `clip_run`, `divide`, `translucent`, `make_straight`, `make_multiplied` | `svg_row`, `svg_over`, `svg_clipped`, `svg_multiplied`, `svg_change`, `svg_straight` |
 | [tiff-lzw.c](../native/tiff-lzw.c): `next_codes`, `entries_of` | `tiff_codes` |
 | [tiff-pixels.c](../native/tiff-pixels.c): `rgb_row`, `gray_row`, `few_colors_row`, `cmyk_row` | `tiff_row` |
 | [tiff-reader.c](../native/tiff-reader.c): `join_vectors` | `tiff_planes` |
@@ -88,7 +88,7 @@ which sanitizers can check.
 | [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
 | [jpeg-bits.h](../native/jpeg-bits.h): `copy_input`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`<br>[jpeg-steps.h](../native/jpeg-steps.h): `fill_table`, `no_first` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
 | [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `find_edges`, `waves_back`, `sum_of`, `values_behind`, `values_of`, `losses`, `add_squares`, `square_stays`, `push_behind`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
-| [vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy`, `look_up`, `note_range`, `weigh_group`, `predict_and_count` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads |
+| [changes.h](../native/changes.h): `changes`<br>[vp8l.c](../native/vp8l.c): `match_near`, `index_row`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy`, `look_up`, `note_range`, `weigh_group`, `predict_and_count` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other |
 | [unseen.c](../native/unseen.c): `values_from`, `seen_bits`, `unseen_row`<br>[marks.c](../native/marks.c): `add_squares`, `four_from`, `all_of`, `add_colors`<br>[alpha-mask.c](../native/alpha-mask.c): `find_changes` | [unseen.c](../native/test/unseen.c) | Plain code for each square, and the alpha that the decoder of libwebp reads |
 | [vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `add_shares`, `colors_of`, `clear_rows`, `weights_of`, `pairs_of`, `add_products`, `mean_of`, `mean_colors`, `store_clear_light`, `store_clear_colors`, `color_at`, `fill_means`, `seen_in_row`, `fill_touching`, `import_clear`, `forward_block`, `compare_modes`, `choose_mode`, `code_block`, `code_split`, `keep_split`, `code_averages`, `code_large`, `try_colors`, `code_chroma`, `put_submodes`, `put_blocks`, `code_macroblock` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren't opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch |
 | [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[deflate-parts.c](../native/deflate-parts.c): `log_products`, `sum_of_lanes`, `bits_for`<br>[deflate-paths.c](../native/deflate-paths.c): `same_16`, `same_length`, `options_at`, `longer_option`, `choose_steps`<br>[png-writer.c](../native/png-writer.c): `find_colors`, `find_indices`, `same_row` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |

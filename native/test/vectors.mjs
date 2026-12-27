@@ -37,7 +37,8 @@ const tested = {
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
     'jpeg-writer.c': 'keep_large find_edges waves_back sum_of values_behind values_of losses add_squares square_stays push_behind find_groups list_groups list_low_levels list_own find_kinds add_reversed',
   }],
-  lossless: ['The pixels that the decoder of libwebp reads', {
+  lossless: ['The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other', {
+    'changes.h': 'changes',
     'vp8l.c': 'match_near index_row',
     'vp8l-writer.c': 'find_symbols',
     'vp8l-any.c': 'survey_row none write_joined find_copy look_up note_range weigh_group predict_and_count',

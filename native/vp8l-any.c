@@ -13,6 +13,7 @@
 #include "vp8l.h"
 #include <stdlib.h>
 #include <string.h>
+#include "changes.h"
 #include "simd.h"
 #include "vp8l-writer.h"
 
@@ -4015,26 +4016,37 @@ PROMISE(
 	)
 	{
 		const uint32_t *const p = pixels + at, *const up = p - stride;
-		uint32_t left = p[0], length = 0;
-		for (int x = 1; x < w; x++)
-		LOOP(writes(x, left, length, last, l.fresh, l.known, l.again, whole(cache), whole(seen)) keeps(x >= 1 && x <= w) lessens(w - x))
-		{
-			const uint32_t now = p[x], place = cache_entry(now, 32 - CACHE_BITS);
-			const unsigned fresh = (now != left) & (now != up[x]);
-			l.fresh += fresh;
-			l.known += fresh & (cache[place] == now);
-			if (runs) {
-				/* A number for the last runs: each one shifts it. */
-				const uint32_t next = last * (0x9e3779b1u << 32 / RUNS) + (now + length * 0x85ebca6bu) * 0x1e35a7bdu;
-				last = now != left ? next : last;
-				length = now != left ? 0 : length + 1;
-				const uint32_t slot = (last ^ last >> 15) * 0x2c1b3c6du >> (32 - SEEN_BITS);
-				l.again += fresh & (seen[slot] == last);
-				seen[slot] = last;
+		int from = 0;          /* where the last run began */
+		if (w > 1 && p[1] == p[0])
+			cache[cache_entry(p[0], 32 - CACHE_BITS)] = p[0];
+		for (int x = 1; x < w; x += 16)
+		LOOP(
+			writes(x, from, last, l.fresh, l.known, l.again, whole(cache), whole(seen))
+			keeps(x >= 1 && x <= w + 15 && from >= 0 && from < x && from < w)
+			lessens(w + 15 - x)
+		)
+			for (uint32_t others = last_changes(p + x, p[x - 1], w - x); others; others &= others - 1)
+			LOOP(
+				writes(others, from, last, l.fresh, l.known, l.again, whole(cache), whole(seen))
+				keeps(others >> 16 == 0 && (w - x >= 16 || others >> (w - x) == 0) && from >= 0 && from < w)
+				lessens(others)
+			)
+			{
+				const int at = x + __builtin_ctz(others);
+				const uint32_t now = p[at], place = cache_entry(now, 32 - CACHE_BITS);
+				const unsigned fresh = now != up[at];
+				l.fresh += fresh;
+				l.known += fresh & (cache[place] == now);
+				cache[place] = now;
+				if (runs) {
+					/* A number for the last runs: each one shifts it. */
+					last = last * (0x9e3779b1u << 32 / RUNS) + (now + (uint32_t) (at - from - 1) * 0x85ebca6bu) * 0x1e35a7bdu;
+					const uint32_t slot = (last ^ last >> 15) * 0x2c1b3c6du >> (32 - SEEN_BITS);
+					l.again += fresh & (seen[slot] == last);
+					seen[slot] = last;
+				}
+				from = at;
 			}
-			cache[place] = now;
-			left = now;
-		}
 		l.all += w - 1;
 	}
 	return l;

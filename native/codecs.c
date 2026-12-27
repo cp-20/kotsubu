@@ -13,6 +13,7 @@ static int bitmap_status;
 #define bitmap_says(status) ((void) 0)
 #endif
 #include "bmp.h"
+#include "changes.h"
 #include "codec.h"
 #include "jpeg-reader.h"
 #include "planned.h"
@@ -62,35 +63,39 @@ palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int
 		lessens(h - y)
 	)
 	{
-		const uint8_t *p = bgra + row_offset(y, h, stride);
-		WALKS(p);
-		for (int x = 0; x < w; x++, p += 4)
+		const uint32_t *const row = (const uint32_t *) (bgra + row_offset(y, h, stride));
+		for (int x = 0; x < w; x += 16)
 		LOOP(
-			writes(x, p, last, count, zero, whole(colors))
-			keeps(x >= 0 && x <= w && WALKED(p, 4 * x) && PLACES_TAKEN(colors, count))
-			lessens(w - x)
+			writes(x, last, count, zero, whole(colors))
+			keeps(x >= 0 && x <= w + 15 && x % 16 == 0 && PLACES_TAKEN(colors, count))
+			lessens(w + 15 - x)
 		)
-		{
-			uint32_t pixel;
-			AGAIN(p);
-			memcpy(&pixel, p, 4);
-			if (!(pixel >> 24)) {
-				zero = count_clear;
-				continue;
+			/* Nothing is known about the first pixel, so it isn't like the one before it. */
+			for (uint32_t others = last_changes(row + x, x ? row[x - 1] : ~row[0], w - x); others; others &= others - 1)
+			LOOP(
+				writes(others, last, count, zero, whole(colors))
+				keeps(others >> 16 == 0 && (w - x >= 16 || others >> (w - x) == 0) && PLACES_TAKEN(colors, count))
+				lessens(others)
+			)
+			{
+				const uint32_t pixel = row[x + __builtin_ctz(others)];
+				if (!(pixel >> 24)) {
+					zero = count_clear;
+					continue;
+				}
+				if (pixel == last)
+					continue;
+				last = pixel;
+				unsigned pos = (pixel * 2654435761u) >> 23;
+				while (colors[pos] && colors[pos] != pixel)
+				LOOP(writes(pos) keeps(pos <= 512 + count) lessens(512 + count - pos))
+					pos++;
+				if (!colors[pos]) {
+					if (++count > limit || count == 256)
+						return count;
+					colors[pos] = pixel;
+				}
 			}
-			if (pixel == last)
-				continue;
-			last = pixel;
-			unsigned pos = (pixel * 2654435761u) >> 23;
-			while (colors[pos] && colors[pos] != pixel)
-			LOOP(writes(pos) keeps(pos <= 512 + count) lessens(512 + count - pos))
-				pos++;
-			if (!colors[pos]) {
-				if (++count > limit || count == 256)
-					return count;
-				colors[pos] = pixel;
-			}
-		}
 	}
 	return count + zero;
 }

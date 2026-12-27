@@ -1,6 +1,7 @@
 #include "vp8l.h"
 #include <stdlib.h>
 #include <string.h>
+#include "changes.h"
 #include "simd.h"
 #include "vp8l-writer.h"
 
@@ -1110,48 +1111,55 @@ PROMISE(
 }
 
 /* Replace the pixels of a row by the indices of their colors. It begins and
- * ends with the last color and its index. Returns 0 for one color too many. */
+ * ends with the last color and its index, and can write behind the row. Returns 0 for one color too many. */
 INLINE int
 index_row(Vp8l *v, const uint32_t *pixels, int w, uint8_t *plane, uint32_t *last, int *index)
 PROMISE(
 	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1 && w >= 1 && w <= 8192)
-	needs(object(pixels, sizeof(*pixels) * w) && object(plane, w) && object(last, sizeof(*last)) && object(index, sizeof(*index)))
+	needs(object(pixels, sizeof(*pixels) * w) && object(plane, w + SLACK) && object(last, sizeof(*last)) && object(index, sizeof(*index)))
 	writes(FOUND(v), whole(plane), *last, *index)
 	gives(VP8L_COUNT(v) && v->count >= 1)
 )
 {
-	for (int x = 0; x < w;)
+	int x = 0;
+	for (; x + 16 <= w; x += 16)
 	LOOP(
 		writes(x, FOUND(v), whole(plane), *last, *index)
 		keeps(x >= 0 && x <= w && VP8L_COUNT(v) && v->count >= 1)
 		lessens(w - x)
 	)
 	{
-		if (x + 16 <= w) {
-			const vec color = wasm_i32x4_splat(*last);
-#define OTHER(i) wasm_v128_xor(wasm_v128_load(pixels + x + (i)), color)
-			if (!wasm_v128_any_true(wasm_v128_or(wasm_v128_or(OTHER(0), OTHER(4)), wasm_v128_or(OTHER(8), OTHER(12))))) {
-				wasm_v128_store(plane + x, wasm_i8x16_splat(*index));
-				x += 16;
-				continue;
-			}
-#undef OTHER
-		}
-		for (const int end = x + 16 < w ? x + 16 : w; x < end; x++)
+		wasm_v128_store(plane + x, wasm_i8x16_splat(*index));
+		/* Each new color goes on up to the next one. */
+		for (uint32_t others = changes(pixels + x, *last); others; others &= others - 1)
 		LOOP(
-			writes(x, FOUND(v), whole(plane), *last, *index)
-			keeps(x >= entered(x) && x <= end && VP8L_COUNT(v) && v->count >= 1)
-			lessens(end - x)
+			writes(others, FOUND(v), whole(plane), *last, *index)
+			keeps(others >> 16 == 0 && VP8L_COUNT(v) && v->count >= 1)
+			lessens(others)
 		)
 		{
-			if (pixels[x] != *last) {
-				*last = pixels[x];
-				*index = find_color(v, *last);
-				if (*index < 0)
-					return 0;
-			}
-			plane[x] = *index;
+			const int at = x + __builtin_ctz(others);
+			*last = pixels[at];
+			*index = find_color(v, *last);
+			if (*index < 0)
+				return 0;
+			wasm_v128_store(plane + at, wasm_i8x16_splat(*index));
 		}
+	}
+	for (; x < w; x++)
+	LOOP(
+		writes(x, FOUND(v), whole(plane), *last, *index)
+		keeps(x >= entered(x) && x <= w && VP8L_COUNT(v) && v->count >= 1)
+		lessens(w - x)
+	)
+	{
+		if (pixels[x] != *last) {
+			*last = pixels[x];
+			*index = find_color(v, *last);
+			if (*index < 0)
+				return 0;
+		}
+		plane[x] = *index;
 	}
 	return 1;
 }
@@ -1160,7 +1168,7 @@ PROMISE(
 STEP int
 index_pixels(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, uint8_t *plane)
 PROMISE(
-	needs(object(v, sizeof(Vp8l)) && object(plane, (size_t) w * h) && VP8L_COUNT(v) && COLORS_KNOWN(v))
+	needs(object(v, sizeof(Vp8l)) && object(plane, (size_t) w * h + SLACK) && VP8L_COUNT(v) && COLORS_KNOWN(v))
 	needs(ROWS(pixels, stride, w, h))
 	writes(FOUND(v), whole(plane))
 	gives(VP8L_COUNT(v) && v->count >= 1)

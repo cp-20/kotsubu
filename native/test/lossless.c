@@ -1,12 +1,13 @@
 /* The writers of lossless pictures against the decoder of libwebp */
 #include <webp/decode.h>
 #include <webp/encode.h>
+#include "../changes.h"
 #include "../vp8l.h"
 #include "check.h"
 
 static Vp8l *encoder;
 static Buffer out;
-static long colors, planes, raw_planes, filtered_planes, refused, plain, most_extra, any, larger, direct, apart, shorter, kept;
+static long colors, planes, raw_planes, filtered_planes, refused, plain, most_extra, any, larger, direct, apart, shorter, stayed;
 
 static void
 put32(uint8_t *p, uint32_t v)
@@ -274,7 +275,7 @@ check_again(const char *name, const uint8_t *plane, int w, int h)
 	if (less ? alone.data[0] != (1 | 3 << 2) : memcmp(alone.data, before, first) != 0)
 		fail("%s: another start of the alpha", name);
 	shorter += less > 0;
-	kept += !less;
+	stayed += !less;
 	check_plane(name, alone.data, alone.size, plane, w, h);
 	vp8l_trim(encoder);
 	free(alone.data);
@@ -890,11 +891,33 @@ check_walks(void)
 	free(pixels);
 }
 
+/* Where the color changes in a row, one pixel after the other */
+static void
+color_changes(void)
+{
+	uint32_t row[40];
+	const int count = 1 + (int) some(16), often = (int[]) { 1, 2, 10 }[some(3)];
+	uint32_t last = some(3), before = last, exact = 0;
+	for (int i = 0; i < 40; i++)
+		/* Every bit of a color counts. */
+		row[i] = some(often) ? i ? row[i - 1] : last : last ^ 1u << some(32);
+	for (int i = 0; i < count; i++) {
+		exact |= (uint32_t) (row[i] != before) << i;
+		before = row[i];
+	}
+	/* Behind the row, there can be anything. */
+	const uint32_t found = last_changes(row, last, count);
+	if (found != exact)
+		fail("changes in %d pixels: %x, not %x", count, found, exact);
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 3000);
 	encoder = vp8l_new(0);
+	for (int i = 0; i < 20 * n; i++)
+		color_changes();
 	for (int i = 0; i < n; i++) {
 		const int large = !some(20), w = 1 + some(large ? 700 : 40), h = 1 + some(large ? 90 : 40);
 		const int alpha = some(2), search = some(2);
@@ -946,6 +969,6 @@ main(int argc, char **argv)
 	if (!direct || !apart)
 		fail("%ld files with colors instead of a table, and %ld with a byte for each index", direct, apart);
 	printf("lossless: %ld pictures (%ld without their table, %ld with a byte for each index), %ld with too many colors, %ld with any number of colors, %ld larger than in the simple way, %ld alpha planes (%ld raw, %ld filtered, %ld shorter with another try, %ld not), %ld in the simple way with up to %ld bytes more than the pixels\n",
-		colors, direct, apart, refused, any, larger, planes, raw_planes, filtered_planes, shorter, kept, plain, most_extra);
+		colors, direct, apart, refused, any, larger, planes, raw_planes, filtered_planes, shorter, stayed, plain, most_extra);
 	return finish();
 }

@@ -187,6 +187,35 @@ PROMISE(
 	memset(cells, 0, size);
 }
 
+/* Go on to the next 16 pixels where the outline crosses the row. All before them are like the last one, which is empty or
+ * has a single opaque color. Returns where that is, or less than 16 pixels before the end. */
+static inline int
+paint_same(const Run *r, uint32_t *to, const uint32_t *cells, int x, int count)
+PROMISE(
+	needs(object(r, sizeof(Run)) && x >= 0 && x <= count && count <= MOST_SIDE && PIXELS(to, count) && PIXELS(cells, count))
+	writes(bytes(to, sizeof(uint32_t) * count))
+	gives(returned >= x && returned <= count)
+)
+{
+	for (; x + 16 <= count; x += 16)
+	LOOP(writes(x, whole(to)) keeps(x >= entered(x) && x <= count) lessens(count - x))
+	{
+		const v128_t first = wasm_v128_or(wasm_v128_load(cells + x), wasm_v128_load(cells + x + 4));
+		const v128_t second = wasm_v128_or(wasm_v128_load(cells + x + 8), wasm_v128_load(cells + x + 12));
+		if (wasm_v128_any_true(wasm_v128_or(first, second)))
+			break;
+		if (!r->alpha)
+			continue;
+		wasm_v128_store(to + x, r->last);
+		wasm_v128_store(to + x + 4, r->last);
+		wasm_v128_store(to + x + 8, r->last);
+		wasm_v128_store(to + x + 12, r->last);
+	}
+	return x;
+}
+
+enum { WIDE = 48 };              /* pixels: from here on, a row can have a long part without a change */
+
 /* Paint a row of pixels, and clear its cells. */
 static inline void
 paint_row(uint32_t *to, const uint32_t *from, uint32_t color, uint32_t *cells, int count, int even_odd)
@@ -198,6 +227,16 @@ PROMISE(
 	const v128_t four = wasm_i32x4_splat((int) color);
 	Run r = { wasm_i32x4_const_splat(0), wasm_i32x4_const_splat(0), 0 };
 	int x = 0;
+	/* Letters are narrow, and have nothing to skip. */
+	while (count >= WIDE && x + 16 <= count)
+	LOOP(writes(x, r, whole(to), whole(cells)) keeps(x >= 0 && x <= count) lessens(count - x))
+	{
+		if (!r.alpha || (!from && r.alpha == 255))
+			x = paint_same(&r, to, cells, x, count);
+		for (const int end = x + 16; end <= count && x < end; x += 4)
+		LOOP(writes(x, r, whole(to), whole(cells)) keeps(x >= entered(x) && x <= end) lessens(end - x))
+			paint_four(&r, to + x, from ? from + x : NULL, four, cells + x, even_odd);
+	}
 	for (; x + 4 <= count; x += 4)
 	LOOP(writes(x, r, whole(to), whole(cells)) keeps(x >= 0 && x <= count) lessens(count - x))
 		paint_four(&r, to + x, from ? from + x : NULL, four, cells + x, even_odd);
@@ -1193,28 +1232,40 @@ divide(uint32_t pixel, uint32_t alpha)
 	return ((uint32_t) wasm_i32x4_extract_lane(color, 0) & 0xffffff) | alpha << 24;
 }
 
+/* For each of four pixels: 0 if it is opaque or empty, or any other number up to 254 */
+static inline v128_t
+translucent(const uint32_t *pixels)
+{
+	const v128_t next = wasm_i32x4_add(wasm_v128_load(pixels), wasm_i32x4_const_splat(1 << 24));
+	return wasm_u32x4_shr(wasm_v128_and(next, wasm_i32x4_const_splat((int) (254u << 24))), 24);
+}
+
 void
 make_straight(uint32_t *pixels, size_t count)
 {
 	size_t i = 0;
-	while (i < count)
-	COUNTS(i, count, whole(pixels))
+	for (; i + 16 <= count; i += 16)
+	LOOP(writes(i, whole(pixels)) keeps(i <= count) lessens(count - i))
 	{
 		/* Most pixels are opaque or empty. */
-		for (; i + 4 <= count; i += 4)
-		LOOP(writes(i) keeps(i >= entered(i) && i <= count) lessens(count - i))
+		const v128_t a = translucent(pixels + i), b = translucent(pixels + i + 4), c = translucent(pixels + i + 8), d = translucent(pixels + i + 12);
+		if (!wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d))))
+			continue;
+		/* These numbers are from 0 to 254, and the lowest bit is 0. */
+		const v128_t all = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(a, b), wasm_i16x8_narrow_i32x4(c, d));
+		for (uint32_t left = (uint32_t) wasm_i8x16_bitmask(wasm_i8x16_ne(all, wasm_i32x4_const_splat(0))); left; left &= left - 1)
+		LOOP(writes(left, whole(pixels)) keeps(left >> 16 == 0) lessens(left))
 		{
-			const v128_t next = wasm_i32x4_add(wasm_v128_load(pixels + i), wasm_i32x4_const_splat(1 << 24));
-			if (wasm_v128_any_true(wasm_v128_and(next, wasm_i32x4_const_splat((int) (254u << 24)))))
-				break;
+			uint32_t *const p = pixels + i + __builtin_ctz(left);
+			*p = divide(*p, *p >> 24);
 		}
-		for (size_t end = i + 4 < count ? i + 4 : count; i < end; i++)
-		LOOP(writes(i, whole(pixels)) keeps(i >= entered(i) && i <= end) lessens(end - i))
-		{
-			const uint32_t alpha = pixels[i] >> 24;
-			if (alpha && alpha < 255)
-				pixels[i] = divide(pixels[i], alpha);
-		}
+	}
+	for (; i < count; i++)
+	LOOP(writes(i, whole(pixels)) keeps(i <= count) lessens(count - i))
+	{
+		const uint32_t alpha = pixels[i] >> 24;
+		if (alpha && alpha < 255)
+			pixels[i] = divide(pixels[i], alpha);
 	}
 }
 

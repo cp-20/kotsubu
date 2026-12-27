@@ -1,6 +1,7 @@
 /* The colors of gradients, pictures and filters of SVG against their
  * definitions in floating point. The code uses vectors with four floats. Its
- * steps in whole numbers have proofs, see formulas.mjs. */
+ * steps in whole numbers have proofs, see formulas.mjs, but only for short rows.
+ * So longer ones are compared with one pixel after the other here. */
 #include "../svg/paint.c"
 #include "../svg/effects.h"
 #include "check.h"
@@ -644,6 +645,77 @@ pictures(int n)
 	report("pictures", &error);
 }
 
+/* How much of a pixel is covered, as one of 255, for the sum of its cells: in eighths, which look good enough */
+static uint32_t
+coverage_of(uint32_t sum, int even_odd)
+{
+	double area = fabs((int32_t) sum / (double) FULL);
+	if (even_odd) {
+		area = fmod(area, 2);
+		area = area > 1 ? 2 - area : area;
+	}
+	return (uint32_t) floor(floor((area < 1 ? area : 1) * 8 + 0.5) * 255 / 8 + 0.5);
+}
+
+/* Rows of shapes, one pixel after the other. Most of their pixels are like the one on the left. */
+static void
+rows(int n)
+{
+	enum { LONGEST = 100, BEHIND = 4 };
+	uint32_t to[LONGEST + BEHIND], from[LONGEST], cells[LONGEST + BEHIND], exact[LONGEST + BEHIND];
+	for (int i = 0; i < 100 * n; i++) {
+		const int count = (int) some(LONGEST + 1), even_odd = (int) some(2), picture = !some(3), often = (int[]) { 1, 3, 20, 60 }[some(4)];
+		const uint32_t color = some(2) ? some_pixel() | 255u << 24 : some_pixel();
+		uint32_t sum = 0;
+		for (int x = 0; x < count; x++) {
+			/* An outline goes around something once, or more often, or only touches a pixel. */
+			const uint32_t next = some(often) ? sum : some(2) ? FULL * (some(5) - 2) : some(4 * FULL) - 2 * FULL;
+			cells[x] = next - sum;
+			sum = next;
+			from[x] = some_pixel();
+			const uint32_t under = some_pixel();
+			to[x] = under;
+			exact[x] = over(under, fade(picture ? from[x] : color, coverage_of(sum, even_odd)));
+		}
+		for (int x = count; x < count + BEHIND; x++)
+			to[x] = exact[x] = cells[x] = 12345;
+		paint_row(to, picture ? from : NULL, color, cells, count, even_odd);
+		for (int x = 0; x < count + BEHIND; x++) {
+			if (to[x] != exact[x])
+				fail("pixel %d of %d: %08x, not %08x", x, count, to[x], exact[x]);
+			if (cells[x] != (x < count ? 0 : 12345))
+				fail("cell %d of %d isn't cleared", x, count);
+		}
+	}
+}
+
+/* Straight colors, one pixel after the other */
+static void
+straight_rows(int n)
+{
+	enum { LONGEST = 80, BEHIND = 4 };
+	uint32_t pixels[LONGEST + BEHIND], old[LONGEST + BEHIND];
+	for (int i = 0; i < 100 * n; i++) {
+		const int count = (int) some(LONGEST + 1), often = (int[]) { 1, 5, 40 }[some(3)];
+		for (int x = 0; x < LONGEST + BEHIND; x++) {
+			old[x] = some(often) ? (some(2) ? 0 : 255u << 24 | some(1 << 24)) : some_pixel();
+			pixels[x] = old[x];
+		}
+		make_straight(pixels, (size_t) count);
+		for (int x = 0; x < LONGEST + BEHIND; x++) {
+			const uint32_t alpha = old[x] >> 24;
+			uint32_t exact = old[x];
+			if (x < count && alpha && alpha < 255) {
+				exact = alpha << 24;
+				for (int c = 0; c < 24; c += 8)
+					exact |= (uint32_t) ((old[x] >> c & 255) * (255.f / (float) alpha) + 0.5f) << c;
+			}
+			if (pixels[x] != exact)
+				fail("pixel %d of %d: %08x is %08x, not %08x", x, count, old[x], pixels[x], exact);
+		}
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -656,5 +728,7 @@ main(int argc, char **argv)
 	lights(n);
 	gradients(4 * n);
 	pictures(n);
+	rows(n);
+	straight_rows(n);
 	return finish();
 }
