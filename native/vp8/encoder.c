@@ -104,11 +104,10 @@ static int ready;                /* the tables are complete */
 /* The macroblock that is being coded. At a constant address, most of its parts need no
  * check of their bounds. */
 static Macroblock current __attribute__((aligned(16)));
-/* The colors of a macroblock, with those right around it: the first ones are above and to the left. There is zero
- * where nobody sees anything, or where nobody needs to know it. For a macroblock at the edge of the picture, the
- * alpha of its pixels and of those right around it, with zero behind the edge */
+/* For a macroblock at the edge of the picture: its pixels and those right around it, and their alpha, which is zero
+ * behind the edge. Only the first 18 pixels of a row count. */
 static struct {
-	uint8_t u[10][16], v[10][16];
+	uint32_t pixels[18][20];
 	uint8_t alpha[18][32];
 } around __attribute__((aligned(16)));
 
@@ -845,81 +844,83 @@ PROMISE(
 /* The four pixels of a group have less alpha than this together if its color depends on the others. The most is 1020. */
 enum { FAINT = 400 };
 
-/* How much three groups of 2 x 2 pixels count for each of eight samples in the group between them: with
- * their alpha in one row of the 4 x 4 pixels around it. The row begins one pixel before the first group. */
+/* The colors and the alpha of 20 pixels in a row, as numbers of 16 bits. The last four are zero. */
 typedef struct {
-	vec left, middle, right;     /* 16 bits */
-} Weights;
+	vec u[3], v[3], alpha[3];
+} Touching;
 
-INLINE Weights
-weights_of(const uint8_t *row)
+INLINE Touching
+touching_pixels(const uint8_t *p, const uint8_t *alpha)
 {
-	const vec a = wasm_v128_load(row), b = wasm_v128_load(row + 2), low = SPLAT16(0xff);
-	return (Weights) { wasm_v128_and(a, low), wasm_i16x8_add(wasm_u16x8_shr(a, 8), wasm_v128_and(b, low)), wasm_u16x8_shr(b, 8) };
+	const vec zero = wasm_i32x4_splat(0), opaque = PAIR16(0, 255), a = wasm_v128_load(alpha);
+	vec u[6], v[6];
+	for (int i = 0; i < 5; i++) {
+		const vec pixels = wasm_v128_load(p + 16 * i), br = wasm_v128_and(pixels, SPLAT16(0xff)), ga = wasm_v128_or(wasm_u16x8_shr(pixels, 8), opaque);
+		u[i] = weigh_shades(br, ga, SHADES.first, 15);
+		v[i] = weigh_shades(br, ga, SHADES.second, 15);
+	}
+	u[5] = v[5] = zero;
+	Touching t = { .alpha = { wasm_u16x8_extend_low_u8x16(a), wasm_u16x8_extend_high_u8x16(a), wasm_u16x8_extend_low_u8x16(wasm_v128_load32_zero(alpha + 16)) } };
+	for (int i = 0; i < 3; i++) {
+		t.u[i] = wasm_i16x8_narrow_i32x4(u[2 * i], u[2 * i + 1]);
+		t.v[i] = wasm_i16x8_narrow_i32x4(v[2 * i], v[2 * i + 1]);
+	}
+	return t;
 }
 
-/* Two weights for each of eight samples */
-typedef struct {
-	vec low, high;
-} Pairs;
-
-INLINE Pairs
-pairs_of(vec a, vec b)
-{
-	return (Pairs) { zip_low16(a, b), zip_high16(a, b) };
-}
-
-/* Add the products with two colors for each sample. */
+/* Add the products with the alpha for each sample: for the four pixels of the row that its color gets into, or without the
+ * two in the middle, which are its own. */
 INLINE void
-add_products(vec sum[2], const Pairs *weights, vec colors)
+add_touching(vec sum[2], const vec values[3], const vec alpha[3], int own)
 {
-	sum[0] = wasm_i32x4_add(sum[0], wasm_i32x4_dot_i16x8(weights->low, wasm_u16x8_extend_low_u8x16(colors)));
-	sum[1] = wasm_i32x4_add(sum[1], wasm_i32x4_dot_i16x8(weights->high, wasm_u16x8_extend_high_u8x16(colors)));
+	const vec even = SPLAT32(0xffff);
+	vec left[3], right[3];
+	for (int i = 0; i < 3; i++) {
+		left[i] = wasm_i32x4_dot_i16x8(values[i], own ? wasm_v128_and(alpha[i], even) : alpha[i]);
+		right[i] = own ? wasm_i32x4_dot_i16x8(values[i], wasm_v128_andnot(alpha[i], even)) : left[i];
+	}
+	for (int i = 0; i < 2; i++)
+		sum[i] = wasm_i32x4_add(sum[i], wasm_i32x4_add(left[i], wasm_i32x4_shuffle(right[i], right[i + 1], 1, 2, 3, 4)));
 }
 
-/* What the samples of a component become: `share` of the mean of what they touch, and the rest of their own value.
- * c has the values above, beside and below them, from the group to the left of the first sample on. The weights are
- * those above, beside, below, and to the right in both of these. */
+/* What the samples of a component become: `share` of the mean of these pixels, and the rest of their own value */
 INLINE vec
-mean_of(const vec c[3], const Pairs weights[4], const vec part[2], const vec share[2])
+mean_of(const vec sum[2], vec own, const vec part[2], const vec share[2])
 {
-	vec sum[2] = { wasm_i32x4_splat(0), wasm_i32x4_splat(0) };
-	add_products(sum, &weights[0], wasm_i8x16_shuffle(c[0], c[0], 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8));
-	add_products(sum, &weights[1], wasm_i8x16_shuffle(c[1], c[1], 0, 2, 1, 3, 2, 4, 3, 5, 4, 6, 5, 7, 6, 8, 7, 9));
-	add_products(sum, &weights[2], wasm_i8x16_shuffle(c[2], c[2], 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8));
-	add_products(sum, &weights[3], wasm_i8x16_shuffle(c[0], c[2], 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23, 8, 24, 9, 25));
-	const vec own = wasm_i8x16_shuffle(c[1], wasm_i32x4_splat(0), 1, 16, 2, 16, 3, 16, 4, 16, 5, 16, 6, 16, 7, 16, 8, 16);
+	vec to[2];
 	for (int i = 0; i < 2; i++) {
 		const vec old = wasm_f32x4_convert_i32x4(i ? wasm_u32x4_extend_high_u16x8(own) : wasm_u32x4_extend_low_u16x8(own));
 		const vec mean = wasm_f32x4_mul(wasm_f32x4_convert_i32x4(sum[i]), part[i]);
-		sum[i] = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_add(old, wasm_f32x4_mul(wasm_f32x4_sub(mean, old), share[i])), SPLATF(.5f)));
+		to[i] = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_add(old, wasm_f32x4_mul(wasm_f32x4_sub(mean, old), share[i])), SPLATF(.5f)));
 	}
-	return wasm_i16x8_narrow_i32x4(sum[0], sum[1]);
+	return wasm_i16x8_narrow_i32x4(to[0], to[1]);
 }
 
 /* A sample of the colors gets into the 4 x 4 pixels around it. The less somebody sees of its own four, the more it has
  * to be right for the other ones. So it gets a share of the mean of their colors, weighted by alpha. If nobody sees its
  * own pixels, this is all of it, or zero if nobody sees any of them. It is none from FAINT on, or if the others don't have
  * more. In between, it has no steps, and is close to the share with which the squares of all visible errors are smallest.
- * `alpha` has the sums for the own pixels. The weights add up to 3060 at most. Both rows of the group itself are in `own`. */
+ * `alpha` has the sums for the own pixels. Those of the others are 3060 at most. rows has the pixels above, the own two, and
+ * those below. */
 INLINE vec
-mean_colors(const Weights *up, const Weights *own, const Weights *down, vec alpha, const vec u[3], const vec v[3])
+mean_colors(const Touching rows[4], vec alpha, vec color)
 {
-	const vec all = wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_add(up->left, up->middle), wasm_i16x8_add(up->right, own->left)),
-		wasm_i16x8_add(wasm_i16x8_add(own->right, down->left), wasm_i16x8_add(down->middle, down->right)));
-	const vec least = wasm_u16x8_max(all, SPLAT16(1)), one = SPLATF(1.f), limit = SPLATF(1.f / FAINT / FAINT);
-	const vec part[2] = { wasm_f32x4_div(one, wasm_f32x4_convert_i32x4(wasm_u32x4_extend_low_u16x8(least))),
-		wasm_f32x4_div(one, wasm_f32x4_convert_i32x4(wasm_u32x4_extend_high_u16x8(least))) };
-	vec share[2];
+	const vec zero = wasm_i32x4_splat(0), ones[3] = { SPLAT16(1), SPLAT16(1), SPLAT16(1) }, one = SPLATF(1.f), limit = SPLATF(1.f / FAINT / FAINT);
+	vec u[2] = { zero, zero }, v[2] = { zero, zero }, all[2] = { zero, zero }, part[2], share[2];
+	for (int i = 0; i < 4; i++) {
+		const int own = i == 1 || i == 2;
+		add_touching(u, rows[i].u, rows[i].alpha, own);
+		add_touching(v, rows[i].v, rows[i].alpha, own);
+		add_touching(all, ones, rows[i].alpha, own);
+	}
 	for (int i = 0; i < 2; i++) {
 		/* The mean of 12 pixels against that of 4 */
 		const vec a = wasm_f32x4_convert_i32x4(i ? wasm_u32x4_extend_high_u16x8(alpha) : wasm_u32x4_extend_low_u16x8(alpha));
+		part[i] = wasm_f32x4_div(one, wasm_f32x4_convert_i32x4(wasm_i32x4_max(all[i], SPLAT32(1))));
 		const vec rest = wasm_f32x4_mul(wasm_f32x4_mul(a, a), wasm_f32x4_add(limit, wasm_f32x4_mul(wasm_f32x4_mul(part[i], part[i]), SPLATF(9.f))));
-		share[i] = wasm_f32x4_pmax(wasm_i32x4_splat(0), wasm_f32x4_sub(one, rest));
+		share[i] = wasm_f32x4_pmax(zero, wasm_f32x4_sub(one, rest));
 	}
-	const Pairs weights[4] = { pairs_of(up->left, up->middle), pairs_of(own->left, own->right), pairs_of(down->left, down->middle),
-		pairs_of(up->right, down->right) };
-	return wasm_u8x16_narrow_i16x8(mean_of(u, weights, part, share), mean_of(v, weights, part, share));
+	return wasm_u8x16_narrow_i16x8(mean_of(u, wasm_u16x8_extend_low_u8x16(color), part, share), mean_of(v, wasm_u16x8_extend_high_u8x16(color), part, share));
 }
 
 /* The blocks of brightness of such a macroblock. All zeros take the mean of their quarter, or of the
@@ -1017,107 +1018,25 @@ typedef struct {
 	(s)->stride >= 4 * (s)->width && object((s)->bgra, (s)->stride * (STRIP_ROWS(s) - 1) + 4 * (s)->width) && \
 	((s)->alpha == NULL || object((s)->alpha, (s)->width * STRIP_ROWS(s)))))
 
-/* The color of the 2 x 2 pixels with this one: U, and V in the next byte. The last row and column of the picture
- * go on. y counts from the first row of the strip, and can be in those above and below. */
-static unsigned
-color_at(const Strip *s, int x, int y)
-PROMISE(needs(STRIP(s) && !s->y && x >= 0 && x < s->width && y >= -s->above && y < s->height + s->below) writes())
-{
-	const vec zero = wasm_i32x4_splat(0);
-	const int left = x & ~1, first = s->above + (y & ~1), second = first + 1 < STRIP_ROWS(s) ? first + 1 : first;
-	const uint8_t *const a = s->bgra + first * s->stride + 4 * left, *const b = s->bgra + second * s->stride + 4 * left;
-	const int bytes = left + 1 < s->width ? 8 : 4;
-	Shares sum = { zero, zero };
-	vec ignored;
-	add_shares(&sum, bytes == 8 ? wasm_v128_load64_lane(b, wasm_v128_load64_zero(a), 1) :
-		wasm_i32x4_shuffle(wasm_v128_load32_zero(a), wasm_v128_load32_zero(b), 0, 0, 4, 4), &ignored);
-	sum.br = wasm_i16x8_add(sum.br, swap_halves(sum.br));
-	sum.ga = wasm_i16x8_add(sum.ga, swap_halves(sum.ga));
-	const Colors c = colors_of(add_neighbours(sum.br, sum.br), add_neighbours(sum.ga, sum.ga));
-	return (uint32_t) wasm_i32x4_extract_lane(c.u, 0) | (uint32_t) wasm_i32x4_extract_lane(c.v, 0) << 8;
-}
-
-/* Copy the alpha of a macroblock at the edge of the picture, and of the pixels right around it. */
+/* Copy the pixels of a macroblock at the edge of the picture and of those right around it, and their alpha. */
 static void
-copy_alpha_around(const Strip *s, int left)
+copy_touching(const Strip *s, int left)
 PROMISE(
 	needs(STRIP(s) && !s->y && s->alpha != NULL && left >= 0 && left < s->width)
 	writes(whole(&around))
 )
 {
 	const int start = left ? left - 1 : 0, skipped = left ? 0 : 1, n = s->width - start < 18 - skipped ? s->width - start : 18 - skipped;
-	memset(around.alpha, 0, sizeof(around.alpha));
+	memset(&around, 0, sizeof(around));
 	for (int i = 0; i < 18; i++)
 	COUNTS(i, 18, whole(&around))
 	{
 		const int row = s->above + i - 1;
-		if (row >= 0 && row < STRIP_ROWS(s))
+		if (row >= 0 && row < STRIP_ROWS(s)) {
 			memcpy(around.alpha[i] + skipped, s->alpha + row * s->width + start, n & 31);
-	}
-}
-
-/* Put the color of a pixel into the ones around the macroblock. */
-static void
-put_around(const Strip *s, int x, int y, int column, int row)
-PROMISE(
-	needs(STRIP(s) && !s->y && column >= 0 && column < 10 && row >= 0 && row < 10)
-	writes(whole(&around))
-)
-{
-	if (x < 0 || x >= s->width || y < -s->above || y >= s->height + s->below)
-		return;
-	const unsigned c = color_at(s, x, y);
-	around.u[row][column] = c;
-	around.v[row][column] = c >> 8;
-}
-
-/* What to find on each side of a macroblock: above, below, to the left, and to the right */
-typedef struct {
-	unsigned groups[4];          /* a bit for each 2 x 2 pixels whose color is needed. Above and below, the first ones are to the left. */
-	unsigned seen[4];            /* two bits for each of them: whether somebody sees the two pixels next to the macroblock */
-} Sides;
-
-/* Find the colors around a macroblock. */
-static void
-find_around(const Strip *s, int left, const Sides *n)
-PROMISE(
-	needs(STRIP(s) && !s->y && left >= 0 && left < s->width && object(n, sizeof(Sides)))
-	writes(whole(&around))
-)
-{
-	for (int side = 0; side < 4; side++)
-	COUNTS(side, 4, whole(&around))
-	{
-		const unsigned seen = n->seen[side];
-		for (unsigned groups = n->groups[side] & 0x3ff; groups; groups &= groups - 1)
-		LOOP(writes(groups, whole(&around)) keeps(groups <= 0x3ff) lessens(groups))
-		{
-			const int i = __builtin_ctz(groups) % 10, two = seen >> 2 * i & 3, at = 2 * i + (two & 1 ? 0 : 1);
-			if (two && side < 2)
-				put_around(s, left - 2 + at, side ? 16 : -1, i, 9 * side);
-			else if (two)
-				put_around(s, left + (side == 3 ? 16 : -1), at, side == 3 ? 9 : 0, 1 + i % 8);
+			memcpy(around.pixels[i] + skipped, s->bgra + row * s->stride + 4 * start, 4 * (n & 31));
 		}
 	}
-}
-
-/* Which pixels in the row above or below a macroblock have alpha. The first one is to the left of it, and
- * belongs to a group with one before, so its bit is the second one. */
-INLINE unsigned
-seen_in_row(const uint8_t *row)
-{
-	const unsigned most = wasm_i8x16_bitmask(wasm_i8x16_eq(wasm_v128_load(row), wasm_i32x4_splat(0))) ^ 0xffff;
-	return (most | (row[16] ? 1 << 16 : 0) | (row[17] ? 1 << 17 : 0)) << 1;
-}
-
-/* The same for the 16 pixels beside it */
-INLINE unsigned
-seen_in_column(const uint8_t *p, int stride)
-{
-	unsigned seen = 0;
-	for (int y = 0; y < 16; y++)
-		seen |= (p[y * stride] ? 1u : 0) << y;
-	return seen;
 }
 
 /* The sums of alpha for the 2 x 2 pixels of each sample. p has all pixels of the macroblock. A frame of an animation can keep
@@ -1139,35 +1058,27 @@ PROMISE(
 	}
 }
 
-/* Give the faint samples of a macroblock their share of the colors that they touch. alpha begins with the
- * pixel above and to the left. The colors are also in `around`, with those of its neighbours. */
+/* Transparent and faint samples of the colors get into all pixels that they touch. Give them a share of the colors of those
+ * which somebody sees. p and alpha begin with the pixel above and to the left of the macroblock. `sums` has the alpha for each sample. */
 STEP void
-fill_means(const uint8_t *alpha, int stride, const vec sums[8], vec color[8])
+fill_means(const uint8_t *p, int stride, const uint8_t *alpha, int across, const vec sums[8], vec color[8])
 PROMISE(
-	needs(stride >= 18 && stride <= VP8_SIDE && object(alpha, 17 * stride + 18) && object(sums, 8 * sizeof(vec)) && object(color, 8 * sizeof(vec)))
+	needs(stride >= 0 && stride <= 1 << 16 && object(p, 17 * stride + 80) && across >= 18 && across <= VP8_SIDE && object(alpha, 17 * across + 20))
+	needs(object(sums, 8 * sizeof(vec)) && object(color, 8 * sizeof(vec)))
 	writes(whole(color))
 )
 {
-	const vec zero = wasm_i32x4_splat(0);
-	Weights up = weights_of(alpha), first = weights_of(alpha + stride);
-	vec u[3] = { zero, wasm_v128_load(around.u[0]), wasm_v128_load(around.u[1]) };
-	vec v[3] = { zero, wasm_v128_load(around.v[0]), wasm_v128_load(around.v[1]) };
 	for (int y = 0; y < 8; y++) {
-		const uint8_t *const row = alpha + (2 * y + 2) * stride;
-		const Weights second = weights_of(row), down = weights_of(row + stride);
-		u[0] = u[1], u[1] = u[2], u[2] = wasm_v128_load(around.u[y + 2]);
-		v[0] = v[1], v[1] = v[2], v[2] = wasm_v128_load(around.v[y + 2]);
-		if (wasm_v128_any_true(wasm_u16x8_lt(sums[y], SPLAT16(FAINT)))) {
-			const Weights own = { wasm_i16x8_add(first.left, second.left), zero, wasm_i16x8_add(first.right, second.right) };
-			color[y] = mean_colors(&up, &own, &down, sums[y], u, v);
-		}
-		up = second;
-		first = down;
+		if (!wasm_v128_any_true(wasm_u16x8_lt(sums[y], SPLAT16(FAINT))))
+			continue;
+		Touching rows[4];
+		for (int i = 0; i < 4; i++)
+			rows[i] = touching_pixels(p + (2 * y + i) * stride, alpha + (2 * y + i) * across);
+		color[y] = mean_colors(rows, sums[y], color[y]);
 	}
 }
 
-/* Transparent and faint samples of the colors get into all pixels that they touch. Give them a color that is right for
- * those which somebody sees. The macroblock begins at this column. `sums` has the alpha for each sample. */
+/* The same for the macroblock that begins at this column */
 static void
 fill_touching(const Strip *s, int left, const vec sums[8], vec color[8])
 PROMISE(
@@ -1176,42 +1087,17 @@ PROMISE(
 	writes(whole(color), whole(&around))
 )
 {
-	const vec zero = wasm_i32x4_splat(0);
-	unsigned faint[8], first = 0, last = 0, any = 0;
-	for (int y = 0; y < 8; y++) {
-		faint[y] = wasm_i16x8_bitmask(wasm_u16x8_lt(sums[y], SPLAT16(FAINT)));
-		first |= (faint[y] & 1) << y;
-		last |= (faint[y] >> 7 & 1) << y;
-		any |= faint[y];
-	}
-	if (!any)
+	vec faint = wasm_i32x4_splat(0);
+	for (int y = 0; y < 8; y++)
+		faint = wasm_v128_or(faint, wasm_u16x8_lt(sums[y], SPLAT16(FAINT)));
+	if (!wasm_v128_any_true(faint))
 		return;
-	const uint8_t *alpha = around.alpha[0];
-	int stride = 32;
-	if (s->above && s->below && s->height == 16 && left && left + 17 <= s->width) {
-		stride = s->width;
-		alpha = s->alpha + (s->above - 1) * stride + left - 1;
+	if (s->above && s->below && s->height == 16 && left && left + 19 <= s->width)
+		fill_means(s->bgra + (s->above - 1) * s->stride + 4 * (left - 1), s->stride, s->alpha + (s->above - 1) * s->width + left - 1, s->width, sums, color);
+	else {
+		copy_touching(s, left);
+		fill_means((const uint8_t *) around.pixels, sizeof(around.pixels[0]), around.alpha[0], sizeof(around.alpha[0]), sums, color);
 	}
-	else
-		copy_alpha_around(s, left);
-	/* Each sample at an edge can touch three groups in the next row or column. */
-	const unsigned up = faint[0], down = faint[7];
-	const Sides sides = {
-		.groups = { up | up << 1 | up << 2, down | down << 1 | down << 2, (first | first << 1 | first >> 1) & 0xff, (last | last << 1 | last >> 1) & 0xff },
-		.seen = { up ? seen_in_row(alpha) : 0, down ? seen_in_row(alpha + 17 * stride) : 0,
-			first ? seen_in_column(alpha + stride, stride) : 0, last ? seen_in_column(alpha + stride + 17, stride) : 0 },
-	};
-	/* The rows begin with a value from another macroblock, and also end with one. */
-	for (int y = 0; y < 8; y++) {
-		wasm_v128_store(around.u[1 + y], wasm_i8x16_shuffle(color[y], zero, 16, 0, 1, 2, 3, 4, 5, 6, 7, 16, 16, 16, 16, 16, 16, 16));
-		wasm_v128_store(around.v[1 + y], wasm_i8x16_shuffle(color[y], zero, 16, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16, 16, 16, 16, 16, 16));
-	}
-	wasm_v128_store(around.u[0], zero);
-	wasm_v128_store(around.v[0], zero);
-	wasm_v128_store(around.u[9], zero);
-	wasm_v128_store(around.v[9], zero);
-	find_around(s, left, &sides);
-	fill_means(alpha, stride, sums, color);
 }
 
 /* Copy the pixels of a macroblock, and two more on all sides. Behind the edges of the picture, the last pixel goes on.

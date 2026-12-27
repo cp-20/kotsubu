@@ -755,6 +755,13 @@ check_shares(int count)
 	printf("lossy: errors with transparency up to %.3f and %.3f\n", error[0].most, error[1].most);
 }
 
+static double
+pixel_color(uint32_t pixel, int second)
+{
+	const double b = pixel & 255, g = pixel >> 8 & 255, r = pixel >> 16 & 255;
+	return 128 + 224. / 255 * (second ? (-0.114 * b - 0.587 * g) / 1.402 + 0.5 * r : 0.5 * b - (0.587 * g + 0.299 * r) / 1.772);
+}
+
 /* The exact color of the 2 x 2 pixels with this one, or 0 if nobody sees them. Returns the sum of their alpha. */
 static int
 own_color(const uint32_t *pixels, int w, int h, int x, int y, double out[2])
@@ -822,11 +829,9 @@ check_touching(int count)
 					const int px = 2 * x + k % 4 - 1, py = 2 * y + k / 4 - 1;
 					if (px < 0 || py < 0 || px >= w || py >= h || (px / 2 == x && py / 2 == y))
 						continue;
-					double beside[2];
-					own_color(pixels, w, h, px, py, beside);
 					ring += alpha[py * w + px];
 					for (int c = 0; c < 2; c++)
-						sums[c] += alpha[py * w + px] * beside[c];
+						sums[c] += alpha[py * w + px] * pixel_color(pixels[py * w + px], c);
 				}
 				if (!ring && !own_alpha)
 					continue;
