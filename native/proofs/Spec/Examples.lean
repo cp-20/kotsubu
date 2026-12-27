@@ -1113,6 +1113,21 @@ def recolored (wrong : Bool) : List String :=
       reduced := [.planes gray8 gray8 gray8], targets := [[gray8, gray8, gray8, plain 16 8 0]] }
 #guard recolored false = [] && recolored true = ["each level is right"]
 
+/-- The same photo becomes a file with brightness only. In its second square, both colors are `color`. -/
+def grayed (color : UInt8) (job : Job := { webp 100 with format := .jpeg }) (profile : Option File := none) : List String :=
+  let gray8 : Grid UInt8 := plain 16 8 128
+  let half : Grid UInt8 := .make 16 8 fun x _ => if x < 8 then 128 else color
+  let only (steps : Array Nat) : Photo := { w := 16, h := 8, space := .gray, baseline := true
+                                            components := [{ across := 1, down := 1, steps, squares := plain 2 1 (.replicate 64 0) }] }
+  let same (n : Nat) : List Weights := (List.range n).map fun i => ⟨i, [2 ^ 14]⟩
+  faults job { still (.photo (only (.replicate 64 1))) .jpeg with profile } { still (.photo (only (jpegSteps job.quality false))) with profile }
+    { parts := [{ samples := plain 16 8 128 }], reductions := [{ kernel := .lanczos, across := same 16, down := same 8 }]
+      reduced := [.planes gray8 half half], targets := [[gray8, half, half, plain 16 8 0]] }
+#guard grayed 128 = []
+-- With a color in half of it, the levels of a color can't be missing, also if nobody sees one that is so weak.
+#guard "each level is right" ∈ grayed 130 && "each level is right" ∈ grayed 127
+#guard grayed 128 { webp 100 with format := .baseline } = ["only files for new programs have no colors"]
+
 -- Behind a transparent pixel, there is exactly white. A gray one with alpha 128 is 154.75 in
 -- front of it, which becomes 155 before anything else.
 #guard printedAs 100 (pixel 0 0) #[1016] (0, 0) [plain 8 8 255, plain 8 8 128, plain 8 8 128] = []

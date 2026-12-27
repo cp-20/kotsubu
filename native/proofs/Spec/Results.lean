@@ -150,6 +150,19 @@ def pushed (plane behind : Grid UInt8) (x y : Nat) : Rat :=
   let more : Rat := (behind.at x y).toNat
   if value = 255 then value + more else if value = 0 then value - more else value
 
+/-- A JPEG file can have only brightness. Decoders show it exactly like a file whose colors have no levels at all, because
+    both colors are then 128 everywhere. So it's allowed if a file with these levels is right, and it's judged like
+    that file. If every fourth pixel has a color, the brightness has twice as many samples in each direction. -/
+def Photo.colored (p : Photo) (job : Job) : Photo :=
+  match p.space, p.components with
+  | .gray, [y] =>
+    let per := if job.halvesColors then 2 else 1
+    let squares (n : Nat) := (n + 8 * per - 1) / (8 * per)
+    let color : Component := { across := 1, down := 1, steps := jpegSteps job.quality true
+                               squares := .make (squares p.w) (squares p.h) fun _ _ => .replicate 64 0 }
+    { p with space := .ycc, components := [{ y with across := per, down := per }, color, color] }
+  | _, _ => p
+
 /-- JPEG: are planes and levels right for this picture? If its colors have half the size, each
     value stands for 2 × 2 pixels. In whole squares, the last row of a plane goes on. The fourth
     plane says how far white and black samples are behind these. -/
@@ -322,7 +335,7 @@ def Step.claims (s : Step) (t : Trusted) (job : Job) (moving : Bool) (last now :
     [none, ("a lossless result has the colors of the planes",
       p.both (fun light c => light = c.light) pixels && pixels.develops (videoSamples y u v false) shown videoShade)]
   | .video v, want => alpha :: v.claims moving want keeps targets
-  | .photo p, want => p.holds want targets
+  | .photo p, want => (p.colored job).holds want targets
 
 /-- The brightness and colors of all pixels that a frame without losses paints, and what it
     paints for them -/
@@ -411,9 +424,12 @@ def Image.claims (image : Image) (job : Job) : Claims :=
         !v.simple && v.sharpness = 0 && every (·.smoothing = filterOf job.quality))]
   | .photo p =>
     let per := if job.halvesColors then 2 else 1
-    [("a photo has brightness and two colors with 8 bits", p.bits = 8 && p.space = .ycc),
-     ("its colors have the right size", p.components.map (fun c => (c.across, c.down)) = [(per, per), (1, 1), (1, 1)]),
-     ("the steps are those of the quality", p.components.map (·.steps) =
+    let gray := p.space = .gray
+    [("a photo has brightness and two colors with 8 bits", p.bits = 8 && (p.space = .ycc || gray)),
+     ("only files for new programs have no colors", !gray || job.format = .jpeg),
+     ("its colors have the right size", p.components.map (fun c => (c.across, c.down)) =
+        if gray then [(1, 1)] else [(per, per), (1, 1), (1, 1)]),
+     ("the steps are those of the quality", (p.colored job).components.map (·.steps) =
         [jpegSteps job.quality false, jpegSteps job.quality true, jpegSteps job.quality true])]
 
 /-- Does a file keep all rules of its format, also those that our readers don't need? -/
@@ -440,6 +456,10 @@ def formClaims (t : Trusted) (job : Job) (target : Movie) (r : Result) : Claims 
    ("each frame has a time for such a file", !moving || (target.steps.zip times).all fun (s, ms) =>
       s.time = (ms : Rat) && ms ≤ mostTime && job.format.time ms = ms),
    ("it plays as often as such a file can say", !moving || target.plays.all (· ≤ job.format.mostPlays times.sum)),
+   -- The profile of a source is for its colors, so it would be wrong for a file without any.
+   ("a photo with a color profile has colors", target.profile.isNone || target.steps.all fun s => match s.image with
+      | .photo p => p.space ≠ .gray
+      | _ => true),
    ("a color profile comes from a file that can have one", target.profile.isNone || from' (carries · job.format moving))] ++
   target.steps.flatMap (·.image.claims job)
 
