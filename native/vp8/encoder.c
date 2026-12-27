@@ -1265,21 +1265,43 @@ weighted(const Neighbours *color, const Neighbours *seen)
 	return (Neighbours) { wasm_i16x8_mul(color->left, seen->left), wasm_i16x8_mul(color->own, seen->own), wasm_i16x8_mul(color->right, seen->right) };
 }
 
-/* The same as sharpen() for these. The rows are like those of clear_rows(). p is like above. */
-/* Proof: any-loads */
-STEP void
-sharp_rows(vec row[16], vec color[8], const uint8_t *p, int stride, const Groups *u, const Groups *v, const Groups *seen)
-PROMISE(
-	needs(object(row, 16 * sizeof(vec)) && object(color, 8 * sizeof(vec)) && stride >= 0 && stride <= 1 << 16 && object(p, 19 * stride + 80))
-	needs(object(u, sizeof(Groups)) && object(v, sizeof(Groups)) && object(seen, sizeof(Groups)))
-	writes(whole(row), whole(color))
-)
+/* The colors of a macroblock from those of its groups. Those that nobody sees are zero. */
+INLINE void
+colors_of_groups(vec color[8], const Groups *u, const Groups *v, const Groups *seen)
 {
 	const vec middle = SPLAT16(128);
 	for (int y = 0; y < 8; y++) {
+		const vec none = wasm_i16x8_eq(wasm_v128_load(seen->of[y + 1] + 1), SPLAT16(0));
+		color[y] = wasm_v128_andnot(wasm_u8x16_narrow_i16x8(wasm_i16x8_add(wasm_v128_load(u->of[y + 1] + 1), middle),
+			wasm_i16x8_add(wasm_v128_load(v->of[y + 1] + 1), middle)), wasm_i8x16_narrow_i16x8(none, none));
+	}
+}
+
+/* The other way around, when all of them are what a decoder gets */
+INLINE void
+groups_of_colors(Groups *u, Groups *v, Groups *seen, const vec color[8])
+{
+	const vec middle = SPLAT16(128);
+	for (int y = 0; y < 8; y++) {
+		wasm_v128_store(u->of[y + 1] + 1, wasm_i16x8_sub(wasm_u16x8_extend_low_u8x16(color[y]), middle));
+		wasm_v128_store(v->of[y + 1] + 1, wasm_i16x8_sub(wasm_u16x8_extend_high_u8x16(color[y]), middle));
+		wasm_v128_store(seen->of[y + 1] + 1, SPLAT16(SEEN));
+	}
+}
+
+/* The brightness with which a decoder shows the luminance of each pixel next to these colors. The rows are like those of
+ * clear_rows(). p is like above. */
+/* Proof: any-loads */
+STEP void
+sharp_rows(vec row[16], const uint8_t *p, int stride, const Groups *u, const Groups *v, const Groups *seen)
+PROMISE(
+	needs(object(row, 16 * sizeof(vec)) && stride >= 0 && stride <= 1 << 16 && object(p, 19 * stride + 80))
+	needs(object(u, sizeof(Groups)) && object(v, sizeof(Groups)) && object(seen, sizeof(Groups)))
+	writes(whole(row))
+)
+{
+	for (int y = 0; y < 8; y++) {
 		const Neighbours own_u = neighbours_of(u->of[y + 1]), own_v = neighbours_of(v->of[y + 1]), own_seen = neighbours_of(seen->of[y + 1]);
-		const vec none = wasm_i16x8_eq(own_seen.own, SPLAT16(0));
-		color[y] = wasm_v128_andnot(wasm_u8x16_narrow_i16x8(wasm_i16x8_add(own_u.own, middle), wasm_i16x8_add(own_v.own, middle)), wasm_i8x16_narrow_i16x8(none, none));
 		for (int k = 0; k < 2; k++) {
 			const Neighbours other_u = neighbours_of(u->of[y + 2 * k]), other_v = neighbours_of(v->of[y + 2 * k]), other_seen = neighbours_of(seen->of[y + 2 * k]);
 			vec mixed_u[2], mixed_v[2], parts[2];
@@ -1303,13 +1325,25 @@ PROMISE(
 	}
 }
 
-/* Sharpen a macroblock of a still picture with transparent parts, if its colors are uneven. What nobody sees takes no part in
- * that. Otherwise, the rows stay as they are, and this returns 0. */
+/* Behind the edges of the picture, the last groups go on. */
+INLINE void
+repeat_seen(Groups *u, Groups *v, Groups *seen, const Inside *in)
+{
+	repeat_groups(u, in);
+	repeat_groups(v, in);
+	repeat_groups(seen, in);
+}
+
+/* Sharpen a macroblock of a still picture with transparent parts, if its colors are uneven. This also does what fill_touching() does,
+ * because the brightness depends on the colors in the end. `sums` is NULL if the macroblock is opaque. For the groups around it,
+ * this only guesses these colors, and leaves out what nobody sees. If the colors aren't uneven, the rows stay as they are, and this
+ * returns 0. */
 static int
-sharpen_seen(vec row[16], vec color[8], const Strip *s, int left, int uneven)
+sharpen_seen(vec row[16], vec color[8], const Strip *s, int left, int uneven, vec sums[8])
 PROMISE(
 	needs(object(row, 16 * sizeof(vec)) && object(color, 8 * sizeof(vec)) && STRIP(s) && !s->y && left >= 0 && left % 16 == 0 && left < s->width)
-	writes(whole(row), whole(color))
+	needs(s->alpha != NULL && (sums == NULL || object(sums, 8 * sizeof(vec))))
+	writes(whole(row), whole(color), whole(&around); sums != NULL: whole(sums))
 )
 {
 	const int whole = left && left <= s->width - 18 && s->height == 16 && s->above == 2 && s->below == 2;
@@ -1327,12 +1361,16 @@ PROMISE(
 		return 0;
 	Groups u, v, seen;
 	find_seen_groups(&u, &v, &seen, p, stride);
-	if (!whole) {
-		repeat_groups(&u, &in);
-		repeat_groups(&v, &in);
-		repeat_groups(&seen, &in);
+	if (!whole)
+		repeat_seen(&u, &v, &seen, &in);
+	colors_of_groups(color, &u, &v, &seen);
+	if (sums) {
+		fill_touching(s, left, sums, color);
+		groups_of_colors(&u, &v, &seen, color);
+		if (!whole)
+			repeat_seen(&u, &v, &seen, &in);
 	}
-	sharp_rows(row, color, p, stride, &u, &v, &seen);
+	sharp_rows(row, p, stride, &u, &v, &seen);
 	return 1;
 }
 
@@ -1341,17 +1379,18 @@ INLINE void
 import_clear(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left, int transparent)
 {
 	vec row[16], color[8], sums[8];
+	int filled = 0;
 	if (!transparent) {
 		sums_of_alpha(sums, p, stride);
 		clear_rows(p, stride, row, color);
-		if (!s->moving)
-			sharpen_seen(row, color, s, left, uneven_groups(color, 1));
+		filled = !s->moving && sharpen_seen(row, color, s, left, uneven_groups(color, 1), sums);
 		store_clear_light(b, row);
 	}
 	else
 		for (int y = 0; y < 8; y++)
 			sums[y] = color[y] = wasm_i32x4_splat(0);
-	fill_touching(s, left, sums, color);
+	if (!filled)
+		fill_touching(s, left, sums, color);
 	store_clear_colors(b, color);
 }
 
@@ -1533,7 +1572,7 @@ PROMISE(
 	if (!(unseen & UNSEEN_CLEAR) || !s->alpha) {
 		const int uneven = import_sharp(b, from, stride, s, 16 * column);
 		vec row[16], color[8];
-		if (uneven && sharpen_seen(row, color, s, 16 * column, uneven > 1)) {
+		if (uneven && sharpen_seen(row, color, s, 16 * column, uneven > 1, NULL)) {
 			store_light(b, row);
 			store_colors(b, color);
 		}

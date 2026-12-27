@@ -217,9 +217,10 @@ farther_from_gray(const double plain[3], const double light[3])
 
 /* The colors of a picture, and the brightness of each pixel before it's rounded, for a macroblock. A color that nobody
  * sees is zero, and their brightness has no meaning. Returns whether these aren't the usual samples, or -1 if that's too close
- * to say, because the encoder calculates with fewer digits. `doubt` has what that can change in the brightness. */
+ * to say, because the encoder calculates with fewer digits. `shown` can have the colors of the macroblock that a decoder gets, in the
+ * order of its blocks. The brightness depends on these. `doubt` has what that can change in the brightness. */
 static int
-right_samples(const Source *p, int left, int top, double light[16][16], double doubt[16][16], uint8_t color[2][8][8])
+right_samples(const Source *p, int left, int top, double light[16][16], double doubt[16][16], uint8_t color[2][8][8], const uint8_t *shown)
 {
 	const int columns = (p->w + 1) / 2, rows = (p->h + 1) / 2;
 	int tints[2][10][10], seen[10][10], weights[10][10], close = 0;
@@ -251,6 +252,11 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 				tints[c][y][x] = seen[y][x] ? tint_of(four, c) - 128 : 0;
 				if (uneven && x > 0 && x < 9 && y > 0 && y < 9)
 					color[c][y - 1][x - 1] = seen[y][x] ? tints[c][y][x] + 128 : 0;
+			}
+			const int i = (px - left) / 2, j = (py - top) / 2;
+			for (int c = 0; c < 2 && shown && px >= left && i < 8 && py >= top && j < 8; c++) {
+				tints[c][y][x] = shown[64 * c + 16 * (j / 4 * 2 + i / 4) + i % 4 * 4 + j % 4] - 128;
+				weights[y][x] = 8;
 			}
 		}
 	for (int y = 0; y < 16; y++)
@@ -292,6 +298,22 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 	return close ? -1 : uneven;
 }
 
+/* A macroblock of a still picture, as the encoder loads it */
+static void
+load_still(Blocks *b, const Source *p, int column, int row)
+{
+	const Picture picture = { .bgra = p->pixels, .alpha = p->opaque ? NULL : p->alpha, .alpha_bytes = p->w * p->h, .stride = 4 * p->w, .width = p->w, .height = p->h, .bytes = 4 * p->w * p->h };
+	Strip strip;
+	strip_of(&picture, row, &strip);
+	int least = 255, most = 0;
+	for (int i = 0; i < 256; i++) {
+		const int alpha = alpha_at(p, 16 * column + i % 16, 16 * row + i / 16);
+		least = smaller(least, alpha);
+		most = most > alpha ? most : alpha;
+	}
+	load_pixels(b, &strip, column, (least < 255 ? UNSEEN_CLEAR : 0) | (most ? 0 : UNSEEN_LIGHT));
+}
+
 static void
 compare(const char *name, const Source *p, const uint8_t *payload, size_t size, int fine)
 {
@@ -317,8 +339,13 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	double (*const light)[16][16] = malloc(exact ? sizeof(*light) * (stride / 16) * (rows / 16) : 1);
 	uint8_t (*const tints)[2][8][8] = malloc(exact ? sizeof(*tints) * (stride / 16) * (rows / 16) : 1);
 	double ignored[16][16];
-	for (int i = 0; exact && i < stride / 16 * (rows / 16); i++)
-		right_samples(p, i % (stride / 16) * 16, i / (stride / 16) * 16, light[i], ignored, tints[i]);
+	for (int i = 0; exact && i < stride / 16 * (rows / 16); i++) {
+		const int column = i % (stride / 16), row = i / (stride / 16);
+		Blocks b;
+		if (!p->opaque)
+			load_still(&b, p, column, row);
+		right_samples(p, 16 * column, 16 * row, light[i], ignored, tints[i], p->opaque ? NULL : (const uint8_t *) b.chroma);
+	}
 	double most = 0;
 	for (int y = 0; y < p->h; y++)
 		for (int x = 0; x < p->w; x++) {
@@ -525,20 +552,11 @@ typedef struct {
 static int
 check_macroblock(const Source *p, int column, int row, double light[16][16], Found *found)
 {
-	const Picture picture = { .bgra = p->pixels, .alpha = p->opaque ? NULL : p->alpha, .alpha_bytes = p->w * p->h, .stride = 4 * p->w, .width = p->w, .height = p->h, .bytes = 4 * p->w * p->h };
-	Strip strip;
 	Blocks b;
 	double doubt[16][16];
 	uint8_t color[2][8][8];
-	strip_of(&picture, row, &strip);
-	int least = 255, most = 0;
-	for (int i = 0; i < 256; i++) {
-		const int alpha = alpha_at(p, 16 * column + i % 16, 16 * row + i / 16);
-		least = smaller(least, alpha);
-		most = most > alpha ? most : alpha;
-	}
-	load_pixels(&b, &strip, column, (least < 255 ? UNSEEN_CLEAR : 0) | (most ? 0 : UNSEEN_LIGHT));
-	const int uneven = right_samples(p, 16 * column, 16 * row, light, doubt, color);
+	load_still(&b, p, column, row);
+	const int uneven = right_samples(p, 16 * column, 16 * row, light, doubt, color, p->opaque ? NULL : (const uint8_t *) b.chroma);
 	if (uneven < 0)
 		return uneven;
 	found->sharp[p->opaque] += uneven;
@@ -592,16 +610,17 @@ check_sharp(int count)
 				double light[16][16];
 				if (check_macroblock(&p, column, row, light, &found) < 0)
 					continue;
-				/* A pixel with only its own color in all groups around its own */
+				/* A pixel with only its own color in all groups around its own. Faint ones of these also depend on the pixels beside them. */
+				const int beside = p.opaque ? 2 : 3, across = 2 * beside + 2;
 				for (int i = 0; i < 256; i++) {
 					const int x = 16 * column + i % 16, y = 16 * row + i / 16;
 					if (x >= p.w || y >= p.h || !alpha_at(&p, x, y))
 						continue;
 					const int px = x / 2 * 2, py = y / 2 * 2;
 					int same = 1;
-					for (int k = 0; k < 36 && same; k++)
+					for (int k = 0; k < across * across && same; k++)
 						for (int c = 0; c < 3; c++)
-							same &= channel_at(&p, px + k % 6 - 2, py + k / 6 - 2, c) == channel_at(&p, x, y, c);
+							same &= channel_at(&p, px + k % across - beside, py + k / across - beside, c) == channel_at(&p, x, y, c);
 					if (!same)
 						continue;
 					double usual = 16;
