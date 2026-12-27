@@ -3086,7 +3086,9 @@ PROMISE(
 		if (n > CHUNK_LIMIT)
 			return 422;
 		if (type == IDAT) {
-			r->z->follows = n + EMPTY_CHUNK <= have && chunk_type(chunk + n + EMPTY_CHUNK) == IDAT;
+			/* An empty chunk doesn't count: it wouldn't make the reader go on with the bytes that wait. */
+			const uint8_t *const next = chunk + n + EMPTY_CHUNK;
+			r->z->follows = n + EMPTY_CHUNK < have && chunk_type(next) == IDAT && big32(next);
 			const int status = read_pixels(r, chunk + 8, size);
 			if (status)
 				return status;
