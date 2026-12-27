@@ -1325,15 +1325,6 @@ PROMISE(
 	}
 }
 
-/* Behind the edges of the picture, the last groups go on. */
-INLINE void
-repeat_seen(Groups *u, Groups *v, Groups *seen, const Inside *in)
-{
-	repeat_groups(u, in);
-	repeat_groups(v, in);
-	repeat_groups(seen, in);
-}
-
 /* Sharpen a macroblock of a still picture with transparent parts, if its colors are uneven. This also does what fill_touching() does,
  * because the brightness depends on the colors in the end. `sums` is NULL if the macroblock is opaque. For the groups around it,
  * this only guesses these colors, and leaves out what nobody sees. If the colors aren't uneven, the rows stay as they are, and this
@@ -1361,14 +1352,15 @@ PROMISE(
 		return 0;
 	Groups u, v, seen;
 	find_seen_groups(&u, &v, &seen, p, stride);
-	if (!whole)
-		repeat_seen(&u, &v, &seen, &in);
 	colors_of_groups(color, &u, &v, &seen);
 	if (sums) {
 		fill_touching(s, left, sums, color);
 		groups_of_colors(&u, &v, &seen, color);
-		if (!whole)
-			repeat_seen(&u, &v, &seen, &in);
+	}
+	if (!whole) {
+		repeat_groups(&u, &in);
+		repeat_groups(&v, &in);
+		repeat_groups(&seen, &in);
 	}
 	sharp_rows(row, p, stride, &u, &v, &seen);
 	return 1;
@@ -1552,6 +1544,35 @@ import_sharp(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left)
 	return 0;
 }
 
+/* Where the color of a group is in a macroblock */
+INLINE int
+place_of_color(int x, int y)
+{
+	return y / 4 * 32 + x / 4 * 16 + x % 4 * 4 + y % 4;
+}
+
+/* Only so many columns and rows of the colors are in the picture. Behind them, the last color goes on. That of the last pixels
+ * alone can be quite another one, because the last color can also have others in it. */
+static void
+repeat_colors(Blocks *b, int columns, int rows)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && columns >= 1 && columns <= 8 && rows >= 1 && rows <= 8)
+	writes(*b)
+)
+{
+	uint8_t *const u = (uint8_t *) b->chroma, *const v = u + 64;
+	for (int y = 0; y < 8; y++)
+	COUNTS(y, 8, *b)
+		for (int x = y < rows ? columns : 0; x < 8; x++)
+		COUNTS(x, 8, *b)
+		{
+			const int to = place_of_color(x, y), from = place_of_color(x < columns ? x : columns - 1, y < rows ? y : rows - 1);
+			u[to] = u[from];
+			v[to] = v[from];
+		}
+	widen_colors(b);
+}
+
 /* Load a macroblock from pixels. */
 static void
 load_pixels(Blocks *b, const Strip *s, int column, Unseen unseen)
@@ -1580,6 +1601,8 @@ PROMISE(
 	else
 		/* A frame of an animation can have other pixels there, which it only keeps. */
 		import_clear(b, from, stride, s, 16 * column, !s->moving && (unseen & UNSEEN_LIGHT) == UNSEEN_LIGHT);
+	if (w < 15 || h < 15)
+		repeat_colors(b, (w + 1) / 2, (h + 1) / 2);
 }
 
 /* ---- Macroblocks ---- */

@@ -20,10 +20,10 @@ structure Wanted where
   deriving DecidableEq
 
 /-- What a lossy WebP file has to keep of every pixel, in whole macroblocks of 16 × 16.
-    Behind the edges, the last row and column go on. Nobody sees the color of a transparent
-    pixel, so there is nothing to keep. A translucent one counts by its alpha, in 32 steps:
-    without that, a pixel that nobody notices would change the color of an opaque one next to
-    it, because 2 × 2 pixels share their color. -/
+    Behind the edges, the last row and column go on. That is for the brightness: see `coloring` for
+    the colors. Nobody sees the color of a transparent pixel, so there is nothing to keep. A
+    translucent one counts by its alpha, in 32 steps: without that, a pixel that nobody notices
+    would change the color of an opaque one next to it, because 2 × 2 pixels share their color. -/
 def seen (p : Picture) : Grid (Option Wanted) :=
   .make ((p.w + 15) / 16 * 16) ((p.h + 15) / 16 * 16) fun x y =>
     let c := p.nearest x y
@@ -41,6 +41,13 @@ def printedOn (p : Picture) (per : Nat) : Grid (Option Wanted) :=
 def groups (pixels : Grid (Option Wanted)) (per : Nat) : Grid (List Wanted) :=
   .make (pixels.w / per) (pixels.h / per) fun x y =>
     (List.range (per * per)).filterMap fun i => pixels.at (per * x + i % per) (per * y + i / per)
+
+/-- The pixels for which each color of a lossy WebP file stands. In whole macroblocks, the last colors go
+    on, and not the last pixels: the last color can have others in it, too. -/
+def coloring (p : Picture) : Grid (List Wanted) :=
+  let pixels := seen p
+  let all := groups (.make ((p.w + 1) / 2 * 2) ((p.h + 1) / 2 * 2) pixels.at) 2
+  .make (pixels.w / 2) (pixels.h / 2) all.nearest
 
 /-- Does this plane stand for these pixels? Each value is the mean of its group, up to
     rounding. The conversion has coefficients with 15 or 16 bits, which changes the last step
@@ -127,7 +134,7 @@ def Video.claims (v : Video) (moving : Bool) (want : Reduced) (keeps : Nat → N
      let painted : Picture := .make p.w p.h fun x y => if keeps x y then default else p.at x y
      ("its planes stand for the pixels", match targets with
        | [y, cb, cr] =>
-         let colors := groups (seen p) 2
+         let colors := coloring p
          stands y (groups (seen painted) 1) (·.ycc.video.y) && stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) &&
          blends cb cr colors painted
        | _ => false)

@@ -662,6 +662,10 @@ def noticed (blue : UInt8) : Bool :=
   stands (plain 1 1 blue) (plain 1 1 ((groups (seen p) 2).at 0 0)) (·.ycc.video.cb)
 #guard noticed 95 && !noticed 90 && !noticed 165
 
+-- Behind a picture with a red and a blue column, their common color goes on, and not blue.
+#guard let colors := coloring (.make 2 2 fun x _ => if x = 0 then ⟨255, 0, 0, 255⟩ else ⟨0, 0, 255, 255⟩)
+  colors.w = 8 && (colors.at 0 0).length = 4 && colors.values.all (· = colors.at 0 0)
+
 /-- A macroblock that only shows a quarter. The colors of the others get into the pixels at its edge. -/
 def corner (hidden : UInt8) : List String :=
   let p : Picture := .make 16 16 fun x y => if x < 8 && y < 8 then gray 130 else default
@@ -680,7 +684,7 @@ def mixed (right first second : UInt8 × UInt8) (far : UInt8 × UInt8 := (0,255)
     if y = 0 && x < 2 then (if x = 0 then (90,240) else (240,110))
     else if y < 2 && x = 2 then right else if y = 1 && x < 2 then (if x = 0 then first else second) else far
   let (cb, cr) := (uv.map Prod.fst, uv.map Prod.snd)
-  let colors := groups (seen p) 2
+  let colors := coloring p
   stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) && blends cb cr colors p
 -- Two of three pixels are red for the first one, and two are blue for the second one.
 #guard mixed (240,110) (140,197) (190,153) && mixed (240,110) (140,197) (190,153) (128,128)

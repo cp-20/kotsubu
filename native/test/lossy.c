@@ -295,6 +295,12 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 				doubt[y][x] += 1;
 			light[y][x] = fmin(255, fmax(0, 16 + 219 / 255. * gray));
 		}
+	/* Behind the edges of the picture, the last color goes on, and not that of the last pixel. */
+	for (int i = 0; i < 64; i++) {
+		const int x = smaller(i % 8, columns - left / 2 - 1), y = smaller(i / 8, rows - top / 2 - 1);
+		for (int c = 0; c < 2; c++)
+			color[c][i / 8][i % 8] = color[c][y][x];
+	}
 	return close ? -1 : uneven;
 }
 
