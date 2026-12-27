@@ -531,10 +531,10 @@ BLOCKS
 	return 114 + 96 * matches + 40 * sum_of(wasm_u32x4_extadd_pairwise_u16x8(changed));
 }
 
-/* The row with the best filter, which it returns */
+/* The row with each filter. It returns the best one. */
 STEP int
-best_filter(const uint8_t *above, size_t stride, int blocks, uint32_t *cost)
-PROMISE(BLOCKS_NEEDS needs(object(cost, 4)) writes(*cost) gives(returned >= SUB && returned < FILTERS))
+best_filter(const uint8_t *above, size_t stride, int blocks, uint32_t *costs)
+PROMISE(BLOCKS_NEEDS needs(object(costs, 4 * FILTERS)) writes(whole(costs)) gives(returned >= SUB && returned < FILTERS))
 {
 	/* log2(1 + x) in eighths of a bit, for 0 to 15, and what the higher bits add */
 	const vec small = KEPT8(0, 8, 13, 16, 19, 21, 22, 24, 25, 27, 28, 29, 30, 30, 31, 32);
@@ -576,13 +576,11 @@ PROMISE(BLOCKS_NEEDS needs(object(cost, 4)) writes(*cost) gives(returned >= SUB 
 		}
 	}
 	int best = SUB;
-	*cost = UINT32_MAX;
 	uint32_t least = UINT32_MAX;
 	for (int j = SUB; j < FILTERS; j++)
-	LOOP(writes(j, best, least, *cost) keeps(j >= SUB && j <= FILTERS && best >= SUB && best < FILTERS) lessens(FILTERS - j)) {
-		const uint32_t all = 978 + 116 * runs[j] + sum_of(sums[j]) + 30 * sum_of(wasm_u32x4_extadd_pairwise_u16x8(counts[j]));
+	LOOP(writes(j, best, least, whole(costs)) keeps(j >= SUB && j <= FILTERS && best >= SUB && best < FILTERS) lessens(FILTERS - j)) {
+		costs[j] = 978 + 116 * runs[j] + sum_of(sums[j]) + 30 * sum_of(wasm_u32x4_extadd_pairwise_u16x8(counts[j]));
 		if (sum_of(sums[j]) < least) {
-			*cost = all;
 			least = sum_of(sums[j]);
 			best = j;
 		}
@@ -590,8 +588,9 @@ PROMISE(BLOCKS_NEEDS needs(object(cost, 4)) writes(*cost) gives(returned >= SUB 
 	return best;
 }
 
-/* In a narrow row, all pixels count. A wide one has enough of them in whole blocks. */
-enum { NARROW = 8 * BLOCK };
+/* In a narrow row, all pixels count. A wide one has enough of them in whole blocks. A row
+ * that costs less than BLANK as it is needs no filter. */
+enum { NARROW = 8 * BLOCK, BLANK = 800 };
 
 /* Which filter is the best one for rows like the one below this? With `always`, it has to be
  * one of them. */
@@ -618,15 +617,15 @@ PROMISE(
 		width = full;
 	}
 	const int blocks = (width - 1) / BLOCK;
-	uint32_t cost;
+	uint32_t costs[FILTERS];
 	if (always)
-		return best_filter(above, stride, blocks, &cost);
+		return best_filter(above, stride, blocks, costs);
 	const uint32_t plain = plain_cost(above, stride, blocks);
-	if (plain < 800)
+	if (plain < BLANK)
 		return NONE;
-	const int best = best_filter(above, stride, blocks, &cost);
+	const int best = best_filter(above, stride, blocks, costs);
 	/* Every change of the way costs something as well. */
-	return cost < plain / 16 * (previous < 0 ? 16 : previous ? 19 : 13) ? best : NONE;
+	return costs[best] < plain / 16 * (previous < 0 ? 16 : previous ? 19 : 13) ? best : NONE;
 }
 
 /* ---- Rows ---- */
@@ -818,6 +817,7 @@ enum {
 	ICON = 1 << 10, TINY = 1 << 12, /* pixels: Try everything, or almost. */
 	SMALL = 1 << 14,               /* pixels: Each row gets its own filter. */
 	LOOKS = 32,                    /* rows that tell about the others */
+	FEW_LOOKS = 8,                 /* and some at other distances, to notice what those can't see */
 	PAIR_BITS = 12,
 	LEAST_SEEN = 50,               /* A few pixels don't tell much. */
 	BANDS = 8, BAND = 8,           /* parts of the picture for a trial, and their rows */
@@ -830,6 +830,7 @@ enum {
 typedef struct {
 	uint64_t plain, filtered;      /* about how much they take, see plain_cost() */
 	uint32_t new_ones, known;      /* pixels unlike their neighbours, and those of them with a pair that was there before */
+	uint64_t own, other;           /* rows with their best way, and with that of the row before */
 } Impression;
 
 /* Count pixels that differ from the one on the left and the one above. After a filter, all
@@ -857,34 +858,58 @@ PROMISE(
 	}
 }
 
+/* The i-th of n places below `room`, at distances that are never the same. With equal ones, all
+ * places can be on the lines of a table, or none. */
+INLINE int
+place_of(int i, int n, int room)
+PROMISE(
+	needs(n >= 1 && n <= LOOKS && i >= 0 && i < n && room >= 1 && room <= WIDEST)
+	writes()
+	gives(returned >= 0 && returned < room)
+)
+{
+	const int behind = (633 * i + 512) & 1023; /* The golden ratio never comes close to a period. */
+	const int place = ((i << 10) + behind) * room / (n << 10);
+	return place < room ? place : room - 1;
+}
+
 /* How much smaller are filtered rows? The result is 1024 if both ways are about equal, and
  * more if filters are better. The numbers were fitted to the real sizes of 480 pictures in
- * three sizes. */
+ * three sizes. The usual LOOKS rows have equal distances, and fewer have others. `mixed` says
+ * whether some of them need another way than the ones before, like lines on a gradient. */
 static uint32_t
-rate_filters(const Writer *w)
+rate_filters(const Writer *w, int looks, int *mixed)
 PROMISE(
-	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->from.w > BLOCK && w->from.h >= 2)
-	writes()
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->from.w > BLOCK && w->from.h >= 2 && looks >= 1 && looks <= LOOKS && object(mixed, sizeof(int)))
+	writes(*mixed)
 	gives(returned <= 4096)
 )
 {
 	uint32_t pairs[1 << PAIR_BITS] = { 0 };
 	Impression seen = { 0 };
-	const int width = w->from.w, height = w->from.h, rows = height - 1 < LOOKS ? height - 1 : LOOKS;
+	const int width = w->from.w, height = w->from.h, rows = height - 1 < looks ? height - 1 : looks;
+	int before = -1;
 	for (int i = 0; i < rows; i++)
 	LOOP(
-		writes(i, seen, whole(pairs))
+		writes(i, seen, whole(pairs), before)
 		keeps(i >= 0 && i <= rows && seen.plain <= (uint64_t) i << 32 && seen.filtered <= (uint64_t) i << 32)
+		keeps(before >= -1 && before < FILTERS && seen.own <= (uint64_t) i << 32 && seen.other <= (uint64_t) i << 32)
 		lessens(rows - i)
 	) {
-		const int y = 1 + (2 * i + 1) * (height - 1) / (2 * rows);
+		const int even = (2 * i + 1) * (height - 1) / (2 * rows), y = 1 + (looks == LOOKS ? even : place_of(i, rows, height - 1));
 		const uint8_t *const above = row_above(w, y < height ? y : height - 1);
-		uint32_t cost;
-		best_filter(above, w->stride, (width - 1) / BLOCK, &cost);
-		seen.filtered += cost;
-		seen.plain += plain_cost(above, w->stride, (width - 1) / BLOCK);
+		uint32_t costs[FILTERS];
+		const int best = best_filter(above, w->stride, (width - 1) / BLOCK, costs);
+		costs[NONE] = plain_cost(above, w->stride, (width - 1) / BLOCK);
+		seen.filtered += costs[best];
+		seen.plain += costs[NONE];
+		const int own = costs[NONE] < BLANK || costs[NONE] < costs[best] ? NONE : best;
+		seen.own += costs[own];
+		seen.other += costs[before < 0 ? own : before];
+		before = own;
 		count_new(&seen, pairs, above, w->stride, width);
 	}
+	*mixed = 4 * seen.other > 5 * seen.own;
 	/* Gray has so few colors that this says nothing. */
 	const uint32_t known = w->kind == GRAY ? 0 : 1024 * (uint64_t) seen.known / ((uint64_t) seen.new_ones + LEAST_SEEN);
 	/* 1.05, and up to 0.48 more */
@@ -947,15 +972,15 @@ PROMISE(
 
 /* Copy one of the bands for a sample: a part of a few rows. */
 static void
-take_band(const Writer *w, int band, int bands, int width, int rows, uint8_t *to)
+take_band(const Writer *w, int band, int bands, int width, int rows, int even, uint8_t *to)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && band >= 0 && band < bands && bands <= BANDS)
-	needs(width >= 1 && width <= PART && width <= w->from.w && rows >= 1 && rows <= BAND && rows <= w->from.h)
+	needs(width >= 1 && width <= PART && width <= w->from.w && rows >= 1 && rows <= BAND && bands * rows <= w->from.h)
 	needs(object(to, 4 * PART * rows))
 	writes(whole(to))
 )
 {
-	const int first = (2 * band + 1) * (w->from.h - rows) / (2 * bands);
+	const int first = even ? (2 * band + 1) * (w->from.h - rows) / (2 * bands) : rows * band + place_of(band, bands, w->from.h - bands * rows + 1);
 	const int left = (2 * band + 1) * (w->from.w - width) / (2 * bands);
 	for (int y = 0; y < rows; y++)
 	LOOP(writes(y, whole(to)) keeps(y >= 0 && y <= rows) lessens(rows - y))
@@ -967,12 +992,13 @@ PROMISE(
  * picture. So it shows if pixels or differences repeat, which the estimate can't see: with a
  * light gradient, each pixel is new, but the differences are the same again and again.
  * A sample is wrong by some percent, so only a big difference counts.
+ * If there is doubt, the bands have unequal distances, and both ways with filters can win.
  * Proof: products; unwind try_sample.0:9 */
 static enum Ways
-try_sample(const Writer *w, enum Ways usual)
+try_sample(const Writer *w, enum Ways usual, int doubt)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
-	needs(TARGET(w) && w->kind != PALETTE && (usual == NO_FILTER || usual == IN_GROUPS))
+	needs(TARGET(w) && w->kind != PALETTE && usual >= IN_GROUPS && usual <= NO_FILTER)
 	writes(*w->out, heap, ALL_OF(w->deflater))
 	gives(returned == NO_FILTER || returned == IN_GROUPS || returned == EACH_ROW || returned == EACH_QUICKLY)
 	gives(SAME_BUFFERS(w->deflater))
@@ -980,9 +1006,10 @@ PROMISE(
 {
 	uint8_t pixels[4 * PART * BAND * BANDS];
 	const int width = w->from.w < PART ? w->from.w : PART, rows = w->from.h < BAND ? w->from.h : BAND;
-	const int many = w->from.h / APART, bands = many < FEW_BANDS ? FEW_BANDS : many < BANDS ? many : BANDS;
+	const int many = w->from.h / APART, most = w->from.h / rows, few = most < FEW_BANDS ? most : FEW_BANDS;
+	const int bands = many < few ? few : many < BANDS ? many : BANDS;
 	for (int i = 0; i < bands; i++)
-		take_band(w, i, bands, width, rows, pixels + 4 * PART * rows * i);
+		take_band(w, i, bands, width, rows, !doubt, pixels + 4 * PART * rows * i);
 	Writer sample = *w;
 	sample.from.pixels = pixels;
 	sample.from.w = width;
@@ -992,12 +1019,17 @@ PROMISE(
 	measure_rows(&sample);
 	const size_t none = size_of(&sample, NO_FILTER), each = size_of(&sample, EACH_QUICKLY);
 	const enum Ways filtered = 2 * each < none ? EACH_ROW : EACH_QUICKLY;
-	if (usual == NO_FILTER)
+	if (usual == NO_FILTER && !doubt)
 		return 6 * each < 5 * none ? filtered : NO_FILTER;
 	/* A filter for some rows can be a bad one, too. */
-	if (3 * each < 2 * none)
+	if (!doubt && 3 * each < 2 * none)
 		return 6 * each < 5 * size_of(&sample, IN_GROUPS) ? filtered : IN_GROUPS;
-	return 11 * none < 10 * each ? NO_FILTER : IN_GROUPS;
+	/* In a sample, they easily get the right one by chance. If they don't in the picture, it
+	 * has up to fifty times as many bytes. */
+	const size_t some = doubt ? size_of(&sample, IN_GROUPS) : each, least = some < each ? some : each;
+	if (3 * least < 2 * none)
+		return each < 2 * some ? filtered : IN_GROUPS;
+	return 11 * none < 10 * least ? NO_FILTER : usual;
 }
 
 /* Choose the filters for a picture without a palette, and return the bytes if they were
@@ -1013,7 +1045,8 @@ PROMISE(
 {
 	const int area = w->from.w * w->from.h;
 	const int narrow = w->from.w <= BLOCK || w->from.h == 1;
-	const uint32_t rate = narrow || area <= TINY ? 1024 : rate_filters(w);
+	int mixed;
+	const uint32_t rate = narrow || area <= TINY ? 1024 : rate_filters(w, LOOKS, &mixed);
 	w->least = 0;
 	w->search = NOTHING;
 	if (area <= SMALL && rate < 1208) {
@@ -1040,7 +1073,13 @@ PROMISE(
 	else if (!narrow && w->from.h >= TALL && rate >= 800)
 		w->way = try_bands(w);
 	else
-		w->way = try_sample(w, rate < 1024 ? NO_FILTER : IN_GROUPS);
+		w->way = try_sample(w, rate < 1024 ? NO_FILTER : IN_GROUPS, 0);
+	if (area > SMALL && !narrow) {
+		/* Rows at other distances shouldn't tell anything else. */
+		const uint32_t again = rate_filters(w, FEW_LOOKS, &mixed);
+		if (mixed || 2 * again > 3 * rate || 2 * rate > 3 * again)
+			w->way = try_sample(w, w->way, 1);
+	}
 	/* If the estimate was for filters, it's mostly noise. There, the search takes long
 	 * and saves little. */
 	if (w->way == NO_FILTER && rate < 1024)

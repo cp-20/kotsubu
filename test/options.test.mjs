@@ -82,6 +82,55 @@ test("small PNG files get filters where these save most of the bytes", async () 
     }
 });
 
+test("lines in equal distances don't decide alone about the filters of a PNG file", async () => {
+    // Some rows tell about all of them. When these had equal distances, all of them could be on the lines of a picture, and then it got no filters,
+    // or a filter for each row instead of one for eight. So the place of the first line mattered: up to 17 times as many bytes. Samples decide
+    // about a picture in doubt. They aren't always right, but they are for these distances.
+    const wrong = [], width = 160, colors = [[220, 64, 76], [19, 236, 172]];
+    for (const distance of [4, 5, 8, 9, 12, 15, 16, 20, 21, 24, 28, 32, 33, 40, 48, 63]) {
+        const height = 32 * distance + 1, first = 1 + Math.floor((height - 1) / 64), sizes = [];
+        for (const line of [first, first + (distance >> 1)]) {
+            const file = filtered(width, height, 3, 0, (_, at, y) => {
+                const x = Math.floor(at / 3);
+                return (y - line) % distance ? [x + 2 * y, x + y, y][at % 3] : colors[x % 2][at % 3];
+            });
+            sizes.push((await lite.convert(file, { format: "png" })).data.length);
+        }
+        if (sizes[0] > 1.1 * sizes[1]) wrong.push(`a line every ${distance} rows: ${sizes[0]} instead of ${sizes[1]} bytes`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
+test("the worst known PNG files don't get worse", async () => {
+    // The estimate and the samples are wrong about these. With one filter for eight rows, or with none, they would have as many bytes as in the fifth
+    // column. Nobody wants the factors behind that: if a change makes one of them smaller, lower it here, too.
+    const gradients = { panel: (x, y) => [x + 2 * y, x + y, y], plane: (x, y) => [x, y, 77], linear: (x, y) => [x + 57 * y, 3 * x + y, 4 * x + 2 * y] };
+    const lines = {
+        dashes: x => [24, 16, 8].map(shift => Math.imul(x % 17 + 43, 0x9e3779b1) >>> shift),
+        alternating: x => x % 2 ? [19, 236, 172] : [220, 64, 76],
+        black: () => [0, 0, 0],
+    };
+    const wrong = [];
+    for (const [distance, height, line, gradient, best, most] of [
+        [16, 200, "black", "panel", 1547, 44],
+        [4, 129, "dashes", "plane", 1077, 44],
+        [4, 129, "dashes", "linear", 1269, 41],
+        [2, 258, "alternating", "panel", 3971, 25],
+        [2, 258, "alternating", "linear", 4123, 24],
+        [4, 129, "alternating", "linear", 1230, 22],
+        [2, 258, "dashes", "linear", 5896, 18],
+        [12, 385, "dashes", "panel", 3184, 17],
+    ]) {
+        const first = (1 + Math.floor((height - 1) / 64)) % distance, file = filtered(512, height, 3, 0, (_, at, y) => {
+            const x = Math.floor(at / 3);
+            return (y % distance === first ? lines[line](x) : gradients[gradient](x, y))[at % 3] & 255;
+        });
+        const size = (await lite.convert(file, { format: "png" })).data.length;
+        if (size > most * best) wrong.push(`${line} every ${distance} rows on ${gradient}: ${size} bytes, ${(size / best).toFixed(1)} times as many as needed`);
+    }
+    assert.deepEqual(wrong, []);
+});
+
 test("larger PNG files aren't many times as large as with better filters", async () => {
     // The same colors on a light gradient to the right or to the bottom. An estimate alone chose no filters, and then
     // the files had three to thirteen times as many bytes.

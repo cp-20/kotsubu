@@ -42,6 +42,10 @@
   bytes of the best way to write them. The worst still has 18 times as many. Of
   the public pictures, two screenshots get 14 to 20 % smaller, and hardly any
   other changes. Screenshots take up to 0.1 ms longer in the mean.
+- PNG files with lines at equal distances on a gradient are less often far too
+  large. The rows that tell about the filters had equal distances, too, so all of
+  them could be such lines. No public picture changes. Photos take up to 0.03 ms
+  longer in the mean.
 - Larger lossless WebP pictures with up to 256 colors. Gray photos take 29% less
   space and less time. Drawings with a width of 700 to 1600 pixels take 16 to 19%
   less space, which takes 1 to 2 ms longer.

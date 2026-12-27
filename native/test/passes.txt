@@ -214,7 +214,7 @@ deflate.c
     deflate_push: 0.25 result + 256 frames + 65536
     deflate_room copy: 1 result + 65536
     deflate_same_row copy: 2 result + 65536
-    deflate_start copy: 8 result + 65536 frames + 262144
+    deflate_start copy: 8 result + 131072 frames + 393216
     end_results: 1 result + 65536
     expect 1: 0.125 result + 65536
     expect 2: 0.5 result + 65536
@@ -871,7 +871,7 @@ png-writer.c
     same_row 1: 0.25 result + 65536
     same_row 2: 4 result + 65536
     take_band: 65536
-    take_band copy: 65536
+    take_band copy: 131072
     write_control: 65536 ?
     write_palette: 65536
     write_profile: 65536 ?

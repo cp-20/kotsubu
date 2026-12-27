@@ -486,7 +486,7 @@ check_choice(const uint8_t *above, size_t stride, int width)
 	if (plain_cost(above, stride, blocks) != plain)
 		fail("plain_cost: another cost of %d pixels", width);
 	int best = SUB;
-	uint32_t least = UINT32_MAX, cost = 0, found;
+	uint32_t least = UINT32_MAX, cost = 0, found[FILTERS];
 	for (int filter = SUB; filter < FILTERS; filter++) {
 		uint32_t sum = 0, count = 0, runs = 0;
 		int zero = 0;
@@ -507,9 +507,9 @@ check_choice(const uint8_t *above, size_t stride, int width)
 			cost = 978 + 116 * runs + sum + 30 * count;
 		}
 	}
-	const int choice = best_filter(above, stride, blocks, &found);
-	if (choice != best || found != cost)
-		fail("best_filter: %d for %u instead of %d for %u", choice, found, best, cost);
+	const int choice = best_filter(above, stride, blocks, found);
+	if (choice != best || found[best] != cost)
+		fail("best_filter: %d for %u instead of %d for %u", choice, found[choice], best, cost);
 }
 
 /* All pixels of a narrow row count, and the last one as often as whole blocks need. */
@@ -523,8 +523,8 @@ check_narrow(const uint8_t *above, size_t stride, int width)
 		full[0][i] = above[from];
 		full[1][i] = above[stride + from];
 	}
-	uint32_t cost;
-	const int best = best_filter(full[0], sizeof(full[0]), blocks, &cost);
+	uint32_t costs[FILTERS];
+	const int best = best_filter(full[0], sizeof(full[0]), blocks, costs);
 	if (choose_filter(above, stride, width, -1, 1) != best)
 		fail("choose_filter: another filter for %d pixels", width);
 	const int choice = choose_filter(above, stride, width, -1, 0);
