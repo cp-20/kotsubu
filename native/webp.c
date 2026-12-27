@@ -1876,9 +1876,10 @@ begin(Movie *m, const Image *img)
 	put32(put_head(head + 12 + 8 + VP8X_CHUNK_SIZE, "ANIM", ANIM_CHUNK_SIZE), m->background);
 	put16(head + HEADER - 2, 0);
 	m->head = head;
-	if (img->frame && !m->config.lossless && !m->careful && !m->leaves)
-		remember_screen(m);
-	if (!m->config.lossless && !m->careful) {
+	/* If there are only planes, no frame can be compared with the screen, or be without losses. */
+	if (img->frame && !m->config.lossless && !m->careful) {
+		if (!m->leaves)
+			remember_screen(m);
 		const int most = 16 * MARK_WORDS(w) * h;
 		m->room = most < MOST_EXACT ? most : MOST_EXACT;
 		m->pixels = malloc(4 * m->room);

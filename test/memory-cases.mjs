@@ -493,6 +493,7 @@ export const exact = [
     ["tiffLuv", 1200, 1000, { width: 1100 }, 4.4, 10.3],
     ["pixels", 1200, 1000, { width: 1100, format: "rgba" }, 8.9, 8.9],
     ["slides", 1200, 1000, {}, 19.1, 13.6],
+    ["slides", 1200, 1000, { width: 1000, quality: 80 }, 22.5, 4.4],
     ["slides", 1200, 1000, { width: 1000, quality: 100 }, 29.2, 16.7],
     ["slides", 1200, 1000, { width: 700, format: "png" }, 21, 8.5],
     ["restored", 1200, 1000, { width: 1000 }, 27.3, 15.5],

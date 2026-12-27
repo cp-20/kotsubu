@@ -1098,7 +1098,9 @@ PROMISE(
 	gives(SAME_BUFFERS(w->deflater))
 )
 {
-	if (w->patient && w->search != NOTHING && (w->row + 1) * w->from.h <= SMALL_ROOM) {
+	/* In less than six bytes, no match saves anything, and the search would need more than a megabyte. */
+	const size_t size = (w->row + 1) * w->from.h;
+	if (w->patient && w->search != NOTHING && size >= 6 && size <= SMALL_ROOM) {
 		const enum Ways usual = w->way;
 		w->way = w->search;
 		if (!compress_well(w, crc, w->least))
