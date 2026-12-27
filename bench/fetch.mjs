@@ -3,13 +3,16 @@
 // All of them have about 270 MB. The run that the options stand for may need less.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { folder, pictures } from "./pictures.mjs";
 import { scope } from "./settings.mjs";
 
-// One website stores the same JPEG picture in two ways, and which one comes depends on the server.
-const right = (p, data) => [p.sha256, p.other].includes(createHash("sha256").update(data).digest("hex"));
+// Node.js only waits 250 ms for a connection. That isn't enough for a server at the other end of the world.
+setDefaultAutoSelectFamilyAttemptTimeout(5000);
+
+const right = (p, data) => createHash("sha256").update(data).digest("hex") === p.sha256;
 
 async function download(p) {
     for (let attempt = 0; ; attempt++) {
