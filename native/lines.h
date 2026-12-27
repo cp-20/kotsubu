@@ -58,6 +58,41 @@ PROMISE(needs(1) writes() gives(PRODUCT(a, b) == PRODUCT(b, a)))
 	(void) a, (void) b;
 }
 
+/* No table is larger. The second line is for the weights of a side with 8192 samples, see strips.c. Proof: products */
+static inline void
+below_limit(uint32_t a, uint32_t b)
+PROMISE(
+	needs(a <= 1 << 14 && b <= 1 << 15)
+	writes()
+	gives(b > 1 << 14 || PRODUCT(a, b) <= 1 << 28)
+	gives(a > 8192 + 15 || b > 3 * 8192 + 16 || PRODUCT(a, b) < 1 << 28)
+)
+{
+	(void) a, (void) b;
+}
+
+/* A product isn't larger if both numbers aren't. */
+static inline void
+grows(uint32_t a, uint32_t b, uint32_t most_a, uint32_t most_b)
+PROMISE(
+	needs(a <= most_a && most_a <= 1 << 14 && b <= most_b && most_b <= 1 << 15)
+	writes()
+	gives(PRODUCT(a, b) <= PRODUCT(most_a, most_b))
+	gives(most_b > 1 << 14 || PRODUCT(most_a, most_b) <= 1 << 28)
+	gives(most_a > 8192 + 15 || most_b > 3 * 8192 + 16 || PRODUCT(most_a, most_b) < 1 << 28)
+)
+{
+	below_limit(most_a, most_b);
+	adds_up(a, most_a - a, most_a, b);
+	exchanged(most_a, b);
+	adds_up(b, most_b - b, most_b, most_a);
+	exchanged(most_a, most_b);
+	(void) product(a, b);
+	(void) product(most_a - a, b);
+	(void) product(b, most_a);
+	(void) product(most_b - b, most_a);
+}
+
 /* Line b is somewhere behind line a, so it begins where that one ends, or later. */
 static inline void
 lines_apart(uint32_t a, uint32_t b, uint32_t size)

@@ -394,19 +394,20 @@ PROMISE(
 	writes(t->pairs, t->single, pointer(t->windows), pointer(t->weights), heap)
 	gives(returned ? TWOS_TABLES(*t, all) && STARTS_INSIDE(t->windows, all, a->from) : OWNED(t->windows) && OWNED(t->weights))
 	gives(!returned || (heap_grew(TWOS_BYTES(*t, all)) && heap_peak(TWOS_BYTES(*t, all) + ALONE_BYTES(*t, a->to))))
+	gives(!returned || 2 * t->pairs <= a->from + 1)
 )
 {
 	Pair *table;
 	const int pairs = t->single = lanczos_table(a, &table), n = a->to;
 	if (!table)
 		return 0;
-	Window *const windows = t->windows = calloc(all, sizeof(*windows));
+	Window *const windows = t->windows = calloc(planned_each(all, sizeof(*windows), PLAN_WINDOWS(all)));
 	int most = 1, first = 0;
 	if (windows)
 		for (int i = 0; i < n;)
 		LOOP(
 			writes(i, most, first, whole(windows))
-			keeps(i >= 0 && i <= n && first >= 0 && first < a->from && most >= 1 && most <= MOST_SAMPLES && STARTS_INSIDE(windows, all, a->from))
+			keeps(i >= 0 && i <= n && first >= 0 && first < a->from && most >= 1 && most <= a->from && STARTS_INSIDE(windows, all, a->from))
 			lessens(n - i)
 		)
 		{
@@ -418,8 +419,10 @@ PROMISE(
 			most = length > most ? length : most;
 			i += count;
 		}
-	const int room = t->pairs = (most + 1) / 2;
-	Two *const weights = t->weights = calloc(product(all, room), sizeof(*weights));
+	/* There are never more than the limit: see Weights in proofs/Claims.lean. Memory relies on this line. */
+	const int found = (most + 1) / 2, limit = PLAN_TWOS_EACH(a->whole), room = t->pairs = found < limit ? found : limit;
+	grows(all, room, all, limit);
+	Two *const weights = t->weights = calloc(planned_each(product(all, room), sizeof(*weights), PLAN_TWOS(all, limit)));
 	if (windows && weights)
 		for (int i = 0; i < n; i++)
 		COUNTS(i, n, whole(weights))
@@ -441,15 +444,15 @@ PROMISE(
 	needs(object(t, sizeof(*t)) && NO_TWOS(*t) && all >= 1 && all <= MOST_SAMPLES / 2 && object(from, sizeof(*from)) && TWOS_TABLES(*from, all))
 	writes(t->pairs, t->single, pointer(t->windows), pointer(t->weights), heap)
 	gives(returned ? TWOS_TABLES(*t, all) && t->single == 0 : OWNED(t->windows) && OWNED(t->weights))
-	gives(!returned || any_entry >= all || t->windows[any_entry].start == from->windows[any_entry].start)
+	gives(!returned || (t->pairs == from->pairs && (any_entry >= all || t->windows[any_entry].start == from->windows[any_entry].start)))
 	gives(!returned || (heap_grew(TWOS_BYTES(*t, all)) && heap_peak(TWOS_BYTES(*t, all))))
 )
 {
 	const uint32_t weights = sizeof(Two) * product(all, from->pairs);
 	t->pairs = from->pairs;
 	t->single = 0;
-	Window *const windows = t->windows = malloc(sizeof(Window) * all);
-	t->weights = malloc(weights);
+	Window *const windows = t->windows = malloc(planned(sizeof(Window) * all, PLAN_WINDOWS(all)));
+	t->weights = malloc(planned(weights, PLAN_TWOS(all, from->pairs)));
 	if (!windows || !t->weights)
 		return 0;
 	for (int i = 0; i < all; i++)
@@ -498,7 +501,7 @@ prepare_tables(Plane *p, const Lanczos *across, const Lanczos *down, int mirror,
 Plane *
 plane_new(Side x, Side y, int orientation, int half, enum Range range, const Plane *like, uint8_t *out, int stride)
 {
-	Plane *const p = calloc(1, sizeof(*p));
+	Plane *const p = calloc(1, planned_constant(sizeof(*p), PLAN_PLANE));
 	if (!p)
 		return NULL;
 	/* Orientations 2, 3, 7 and 8 mirror rows, and 3, 4, 6 and 7 columns. */
@@ -509,8 +512,8 @@ plane_new(Side x, Side y, int orientation, int half, enum Range range, const Pla
 	*p = (Plane) { .x = x, .y = y, .from = x.from, .w = across.to, .h = down.to, .half = half, .mirror = mirror, .flip = flip,
 		.turn = orientation >= 5, .range = range, .out = out, .stride = stride };
 	p->copy = !mirror && across.step == 1 && down.step == 1 && !down.first && x.from == p->w && y.from == p->h;
-	const int ready = p->copy ? !p->turn || (p->lines = calloc(8, ROUND_UP(p->w, 8))) :
-		prepare_tables(p, &across, &down, mirror, like) && (p->sums = calloc(SUMS_BYTES(p), 1));
+	const int ready = p->copy ? !p->turn || (p->lines = calloc(planned_each(8, ROUND_UP(p->w, 8), PLAN_PLANE_LINES(p->w)))) :
+		prepare_tables(p, &across, &down, mirror, like) && (p->sums = calloc(planned_each(SUMS_BYTES(p), 1, PLAN_PLANE_SUMS(p->from))));
 	if (!ready) {
 		plane_free(p);
 		return NULL;

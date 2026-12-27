@@ -3,6 +3,7 @@
 #include "contracts.h"
 #include "lanczos.h"
 #include "lines.h"
+#include "planned.h"
 
 /* All source samples which are completely below a new one have the same
  * weight. Those at both ends can have less, and only these are rounded. A mean
@@ -58,7 +59,7 @@ int areas_table(const Areas *a, Pair **out)
 PROMISE(
 	needs(object(a, sizeof(*a)) && AREAS(*a) && object(out, sizeof(*out)))
 	writes(pointer(*out), heap)
-	gives(returned >= 0 && returned <= MOST_PAIRS)
+	gives(returned >= 0 && returned <= MOST_PAIRS && returned <= PLAN_AREA_EACH(a->src / a->dst))
 	gives(returned ? PAIR_TABLE(*out, a->dst, returned) : *out == NULL && heap_can_fail)
 	gives(returned == 0 || (heap_grew(TABLE_BYTES(a->dst, returned)) && heap_peak(TABLE_BYTES(a->dst, returned))))
 );

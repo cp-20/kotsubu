@@ -128,6 +128,9 @@ main(int argc, char **argv)
 	for (int from = 1; from <= 64; from++)
 		for (int to = 1; to <= from; to++)
 			check_lanczos(lanczos_axis(from, to, from, to, 0, ONE), from, 1, 0, 1);
+	/* Colors with half the size have up to twice as many old samples for a new one as their sides say. */
+	for (int to = 1; to <= 64; to++)
+		check_lanczos(lanczos_axis(MOST_SAMPLES / 2, (to + 1) / 2, 2 * MOST_SAMPLES, 2 * to, 0, ONE), MOST_SAMPLES / 2, 1, 0, 0);
 	for (int i = 0; i < n; i++) {
 		const int from = 1 + some(i % 100 ? 60 : MOST_SAMPLES), to = 1 + some(some(4) ? from : (from + 9) / 10);
 		check_areas(from, to, some(2), (int[]) { ONE, 257, 254 }[some(3)]);

@@ -5,6 +5,7 @@
 #undef realloc
 #undef aligned_alloc
 #include "../careful.h"
+#include "../planned.h"
 #include <emscripten/emscripten.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -28,7 +29,7 @@ requests(void)
 	return count;
 }
 
-/* Can the code go on without the block that it didn't get? See careful.h. */
+/* Can the code go on without the block that it didn't get? See careful.h, and try_malloc() in planned.h. */
 EMSCRIPTEN_KEEPALIVE
 int
 refused_optional(void)
@@ -42,18 +43,24 @@ optional_requests(int now)
 	optional = now;
 }
 
-/* Only record.c needs to know that. */
+/* Only record.c needs to know these. */
 void
 writing_starts(void)
 {
 }
 
+void
+name_request(const char *entry)
+{
+	(void) entry;
+}
+
 static int
-refuses(void)
+refuses(int can_go_on)
 {
 	if (++count != refused && refused != -1)
 		return 0;
-	was_optional = optional;
+	was_optional = can_go_on;
 	/* The same is known after the memory couldn't grow. */
 	need_care();
 	return 1;
@@ -69,23 +76,35 @@ filled(void *block, size_t size)
 void *
 refusing_malloc(size_t size)
 {
-	return refuses() ? NULL : filled(malloc(size), size);
+	return refuses(optional) ? NULL : filled(malloc(size), size);
 }
 
 void *
 refusing_calloc(size_t n, size_t size)
 {
-	return refuses() ? NULL : calloc(n, size);
+	return refuses(optional) ? NULL : calloc(n, size);
 }
 
 void *
 refusing_realloc(void *block, size_t size)
 {
-	return refuses() ? NULL : realloc(block, size);
+	return refuses(optional) ? NULL : realloc(block, size);
 }
 
 void *
 refusing_aligned_alloc(size_t sides, size_t size)
 {
-	return refuses() ? NULL : filled(aligned_alloc(sides, size), size);
+	return refuses(optional) ? NULL : filled(aligned_alloc(sides, size), size);
+}
+
+void *
+refusing_try_malloc(size_t size)
+{
+	return refuses(1) ? NULL : filled(malloc(size), size);
+}
+
+void *
+refusing_try_calloc(size_t n, size_t size)
+{
+	return refuses(1) ? NULL : calloc(n, size);
 }

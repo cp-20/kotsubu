@@ -13,16 +13,20 @@ import { addNoise, large, plansFor, run, source } from "../../test/memory-cases.
 const [file, rounds = 300, first = 1, ...wanted] = process.argv.slice(2);
 const { default: create } = await import(pathToFileURL(file));
 const wasm = new WebAssembly.Module(readFileSync(file.replace(/mjs$/, "wasm")));
-// In their order: a block and its size, a block that is free again, whether the
+// In their order: a block, its size and the name of its entry in the plan (see planned.h), a block that is free again, whether the
 // following blocks are optional, or that a still picture is complete and will be written
-let events = [];
+let events = [], entry;
 const v = await create({
     instantiateWasm(imports, receive) {
         const instance = new WebAssembly.Instance(wasm, imports);
         receive(instance, wasm);
         return instance.exports;
     },
-    onRequest: (block, size) => events.push({ block, size }),
+    onName: text => entry = text.match(/^PLAN_(\w+)/)[1],
+    onRequest(block, size) {
+        events.push({ block, size, entry });
+        entry = undefined;
+    },
     onFree: block => events.push({ block }),
     onOptional: now => events.push({ optional: !!now }),
     onWriting: () => events.push({ writing: true }),
@@ -65,6 +69,33 @@ function check(stage, events, { most, largest }) {
     return share;
 }
 
+// Compare the blocks of each entry: not more of them, no larger ones, and not more bytes together than the plan has for this name.
+// Entries that share a name count together, because nobody knows which one a block belongs to.
+function checkEntries(stage, events, { entries }) {
+    const groups = [], used = new Map();
+    for (const [names, number, size] of entries) {
+        const all = new Set(names.split(" ")), old = groups.filter(g => [...all].some(name => g.names.has(name)));
+        for (const g of old) groups.splice(groups.indexOf(g), 1), g.names.forEach(name => all.add(name));
+        const sum = f => old.reduce((sum, g) => sum + g[f], 0);
+        groups.push({ names: all, number: sum("number") + number, bytes: sum("bytes") + number * size, largest: Math.max(size, ...old.map(g => g.largest)), blocks: [] });
+    }
+    for (const { block, size, entry, optional } of events) {
+        if (optional !== undefined) continue;
+        if (size === undefined) {
+            const g = used.get(block);
+            if (g) g.blocks.splice(g.blocks.findIndex(b => b.block === block), 1), used.delete(block);
+        } else if (entry) {
+            const g = groups.find(({ names }) => names.has(entry));
+            assert(g, `${stage}: The plan has no ${entry}, for ${size} bytes.`);
+            g.blocks.push({ block, size });
+            used.set(block, g);
+            const bytes = g.blocks.reduce((sum, b) => sum + b.size, 0);
+            assert(size <= g.largest && g.blocks.length <= g.number && bytes <= g.bytes, `${stage}: ${entry} has ${list(g.blocks)}. The plan has ${g.number} of up to ${g.largest} bytes, and ${g.bytes} together.`);
+            named.add(entry);
+        }
+    }
+}
+
 // The blocks that are in use after these events
 function left(events) {
     const used = new Map();
@@ -77,10 +108,12 @@ function left(events) {
 function compare(stages) {
     const all = events.filter(({ writing }) => !writing), marks = events.flatMap(({ writing }, i) => writing ? [i] : []);
     assert.deepEqual(left(all), [0, 0], "Some blocks are still in use.");
-    if (stages.length === 1) return check("reading and writing", all, stages[0]);
+    if (stages.length === 1) return checkEntries("reading and writing", all, stages[0]), check("reading and writing", all, stages[0]);
     assert.equal(marks.length, 1, "It isn't clear where writing starts.");
     const [reading, writing] = [events.slice(0, marks[0]), events.slice(marks[0] + 1)], [{ leftNumber, leftBytes }, found] = [stages[1], left(reading)];
     assert(found[0] <= leftNumber && found[1] <= leftBytes, `Writing starts with ${found[1]} bytes in ${found[0]} blocks. The plan has ${leftBytes} in ${leftNumber}.`);
+    checkEntries("reading", reading, stages[0]);
+    checkEntries("writing", writing, stages[1]);
     return Math.max(check("reading", reading, stages[0]), check("writing", writing, stages[1]));
 }
 
@@ -113,7 +146,7 @@ function largest(part) {
 
 const cases = rounds === "large" ? largest(first) : randomCases(+rounds, +first);
 await addNoise(() => v, cases);
-const shares = {};
+const shares = {}, named = new Set();
 for (const [kind, w, h, options] of cases) {
     const name = `${kind}, ${w} × ${h}, ${JSON.stringify(options)}`, input = source(kind, w, h);
     events = [];
@@ -128,3 +161,4 @@ for (const [kind, w, h, options] of cases) {
     }
 }
 console.log(`memory: ${cases.length} conversions, the largest share of a plan: ${Object.entries(shares).map(([kind, x]) => `${kind} ${Math.round(100 * x)} %`).join(", ")}`);
+console.log(`memory: entries with a name: ${[...named].sort().join(" ")}`);

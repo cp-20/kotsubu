@@ -1,4 +1,5 @@
 import Std
+import Names
 
 /- Rules that become code.
 
@@ -18,6 +19,8 @@ class Number (α : Type) [Add α] [Sub α] [Mul α] [Div α] where
   pick (a b x y : α) : α
   /-- 1 if a ≤ b holds for each of these pairs, else 0 -/
   all : List (α × α) → α
+  /-- x, which is an entry of a plan with this name, or with one of several. The value is the same. -/
+  named : String → α → α
 
 open Number
 
@@ -158,6 +161,12 @@ def largestFrame (w h : α) : α := 4 * w * h + 128
    requests each block. native/test/memory.mjs compares the plans with the requests
    of real conversions.
 
+   Most entries have a name. Write.lean makes a macro of each one for native/plan.h, and
+   the code names it at its request: malloc(planned(size, PLAN_LINE(w))). The proofs in
+   proofs/memory/ show that the size isn't larger, for the numbers that the function knows,
+   and memory.mjs compares the blocks with each name for those of the whole file. An entry
+   with several names has room for any of them.
+
    The plans are for the careful attempt: if a conversion fails because the memory
    ran out, it starts again in a new instance, with the ways that need the least
    memory. -/
@@ -225,37 +234,60 @@ def enough (leftNumber leftBytes largest most : α) : α :=
 def Stage.needs (stage : Stage α) : α :=
   enough (numberOf stage.left) (bytesOf stage.left) stage.largest stage.most
 
+/-- Several blocks with one name, which have this size together -/
+@[plan_entries] def several (number : α) (name : String) (all : α) : List (Blocks α) := [⟨number, named name 0⟩, ⟨1, named name all⟩]
+
 /- ---- Resizers ---- -/
 
 def frame (outW outH : α) : α := 4 * (outW * outH)
 
+/-- How many pairs of weights a new column or row has at most, if it takes the average of
+    areas, or with Lanczos. Then two new ones, which have a table together, need the old ones
+    of 7 instead of 6. From one new one to the next, there are so many whole old ones.
+    `Weights` in Claims.lean says why this is enough. -/
+@[plan_entries] def areaEach (whole : α) : α := whole + 2
+@[plan_entries] def lanczosEach (whole : α) : α := 3 * whole + 4
+def twosEach (whole : α) : α := (7 * whole + 11) / 2
+
+namespace Plan
+@[plan_entries] def filter : α := named "FILTER" 300
+@[plan_entries] def line (outW : α) : α := named "LINE" (4 * (outW + 15))
+@[plan_entries] def areaPairs (new whole : α) : α := named "AREA_PAIRS" (8 * ((new + 3) * areaEach whole))
+@[plan_entries] def lanczosPairs (new whole : α) : α := named "LANCZOS_PAIRS AREA_PAIRS" (8 * ((new + 3) * lanczosEach whole))
+/-- Up to 512 bytes for each group: strips_new() -/
+@[plan_entries] def values (outW h outH : α) : α := named "VALUES" (16 * ((outW + 15) * (3 * (h / outH) + 16)))
+@[plan_entries] def begins (outW h outH : α) : α := named "BEGIN" ((outW + 15) * (3 * (h / outH) + 16) / 4)
+@[plan_entries] def strip (outW : α) : α := named "STRIP" (outW + 15)
+@[plan_entries] def partials (h outH : α) : α := named "PARTIAL" (12 * (h / outH) + 18)
+@[plan_entries] def lanes (h outH : α) : α := named "LANES" (24 * (h / outH) + 128)
+@[plan_entries] def last (w : α) : α := named "LAST" (4 * w)
+@[plan_entries] def held (w : α) : α := named "HELD" (16 * w)
+@[plan_entries] def differ (w : α) : α := named "DIFFER" (w + 15)
+@[plan_entries] def packed (w : α) : α := named "PACKED" (12 * (w + 3))
+@[plan_entries] def wide (w : α) : α := named "WIDE SUMS" (32 * (w + 3))
+/-- Or a row that waits for the next one, if the result has half the size: allocate() in resize.c -/
+@[plan_entries] def sums (w outW : α) : α := named "SUMS HELD" (8 * (w + 2 * (w / outW) + 8))
+/-- A bit for each new pixel: shrink_new() -/
+@[plan_entries] def marks (outW outH : α) : α := named "MARKS" (2 * ((outW + 15) / 16 * outH) + 2)
+end Plan
+
 /-- resize_new() for a still picture. A new column or row has at most three pairs of
     weights for each old one that it covers, and four more. -/
 def resizer (w h outW outH : α) : List (Blocks α) :=
-  [⟨2, 300⟩,                                                -- the Filter and the Strips
-   ⟨1, 4 * (outW + 15)⟩,                                    -- line
-   ⟨1, 8 * ((outW + 3) * (3 * (w / outW) + 4))⟩,            -- columns
-   ⟨1, 8 * ((outH + 3) * (3 * (h / outH) + 4))⟩,            -- rows
-   ⟨1, 16 * ((outW + 15) * (3 * (h / outH) + 16))⟩,         -- values: up to 512 bytes for a group
-   ⟨1, (outW + 15) * (3 * (h / outH) + 16) / 4⟩,            -- begin
-   ⟨1, outW + 15⟩,                                          -- strip
-   ⟨1, 12 * (h / outH) + 18⟩,                               -- partial
-   ⟨1, 24 * (h / outH) + 128⟩,                              -- lanes
-   ⟨1, 4 * w⟩,                                              -- last
-   ⟨1, 16 * w⟩,                                             -- held
-   ⟨1, w + 15⟩,                                             -- differ
-   ⟨1, 12 * (w + 3)⟩,                                       -- packed
-   ⟨1, 32 * (w + 3)⟩]                                       -- wide, or sums
+  [⟨2, Plan.filter⟩, ⟨1, Plan.line outW⟩, ⟨1, Plan.lanczosPairs outW (w / outW)⟩, ⟨1, Plan.lanczosPairs outH (h / outH)⟩,
+   ⟨1, Plan.values outW h outH⟩, ⟨1, Plan.begins outW h outH⟩, ⟨1, Plan.strip outW⟩, ⟨1, Plan.partials h outH⟩,
+   ⟨1, Plan.lanes h outH⟩, ⟨1, Plan.last w⟩, ⟨1, Plan.held w⟩, ⟨1, Plan.differ w⟩, ⟨1, Plan.packed w⟩, ⟨1, Plan.wide w⟩]
 
 /-- resize_new() and shrink_new() for animations. They take the average of areas. -/
 def areas (w h outW outH : α) : List (Blocks α) :=
-  [⟨1, 300⟩,                                                -- the Filter or Shrink
-   ⟨1, 4 * (outW + 15)⟩,                                    -- line
-   ⟨1, 8 * ((outW + 3) * (w / outW + 2))⟩,                  -- columns
-   ⟨1, 8 * ((outH + 3) * (h / outH + 2))⟩,                  -- rows
-   ⟨1, 8 * (w + 2 * (w / outW) + 8)⟩]                       -- sums
+  [⟨1, Plan.filter⟩, ⟨1, Plan.line outW⟩, ⟨1, Plan.areaPairs outW (w / outW)⟩, ⟨1, Plan.areaPairs outH (h / outH)⟩, ⟨1, Plan.sums w outW⟩]
 
 /- ---- Reading ---- -/
+
+namespace Plan
+/-- zlib_new(): the ZlibReader, and the end of the last piece of the file -/
+@[plan_entries] def zlib : α := named "ZLIB" 800
+end Plan
 
 /-- save_profile() copies a profile that was joined or decompressed before. -/
 def profiles : List (Blocks α) := [⟨2, num mostProfile + 400⟩]
@@ -265,7 +297,7 @@ def profiles : List (Blocks α) := [⟨2, num mostProfile + 400⟩]
     a second block for the end of the last piece of the file. -/
 def pngReader (w streams : α) : List (Blocks α) :=
   [⟨1, 1500⟩,                                               -- a PngReader
-   ⟨2 * streams, 800⟩,                                      -- zlib_new()
+   ⟨2 * streams, Plan.zlib⟩,
    ⟨1, 65536 + larger (8 * w + 1) 32768 + 400⟩,             -- window: start_rows()
    ⟨1, 4 * w + 16⟩,                                         -- zeros
    ⟨1, 2 * (8 * w + 17)⟩]                                   -- lines
@@ -292,18 +324,27 @@ def readInterlacedPng (n w h outW outH : α) : Stage α :=
     size, except for JPEG files of high quality. -/
 def planes (outW outH : α) : α := 3 * ((outW + 15) * (outH + 15))
 
+namespace Plan
+@[plan_entries] def plane : α := named "PLANE" 300
+@[plan_entries] def planeLines (w : α) : α := named "PLANE_LINES" (8 * (w + 7))
+/-- Tables for so many times two new columns or rows: make_twos(), copy_twos() -/
+@[plan_entries] def windows (all : α) : α := named "WINDOWS" (8 * all)
+@[plan_entries] def twos (all each : α) : α := named "TWOS" (8 * (all * each))
+@[plan_entries] def planeSums (w : α) : α := named "PLANE_SUMS" (16 * w + 150)
+end Plan
+
 /-- plane_new() for a component. The colors can have twice as many old rows for a new
-    one. Two new ones, which have a table together, need the old ones of 7 instead of 6. -/
+    one, but only half as many new ones then. The tables of weights for single columns and rows
+    are free again before the last ones come. -/
 def planeTables (w h outW outH : α) : List (Blocks α) :=
-  [⟨3, 300⟩,                                                -- the Plane
-   ⟨3, 8 * (outW + 7)⟩,                                     -- lines
-   ⟨3, 8 * ((outH + 3) * (6 * (h / outH) + 10))⟩,           -- table: make_twos() for rows
-   ⟨3, 4 * (outH + 1)⟩,                                     -- windows
-   ⟨3, 2 * ((outH + 3) * (7 * (h / outH) + 11))⟩,           -- weights
-   ⟨3, 8 * ((outW + 3) * (6 * (w / outW) + 10))⟩,           -- table: make_twos() for columns
-   ⟨3, 4 * (outW + 7)⟩,                                     -- windows
-   ⟨3, 2 * ((outW + 15) * (7 * (w / outW) + 11))⟩,          -- weights
-   ⟨3, 16 * w + 150⟩]                                       -- sums
+  [⟨3, Plan.plane⟩, ⟨3, Plan.planeLines outW⟩,
+   ⟨3, named "LANCZOS_PAIRS" (8 * ((outH + 3) * (6 * (h / outH) + 10)))⟩, -- make_twos() for rows
+   ⟨3, Plan.windows ((outH + 7) / 2)⟩,
+   ⟨3, named "TWOS" (2 * ((outH + 3) * (7 * (h / outH) + 11)))⟩,
+   ⟨3, named "LANCZOS_PAIRS" (8 * ((outW + 3) * (6 * (w / outW) + 10)))⟩, -- make_twos() for columns
+   ⟨3, Plan.windows ((outW + 7) / 2)⟩,
+   ⟨3, named "TWOS" (2 * ((outW + 15) * (7 * (w / outW) + 11)))⟩,
+   ⟨3, Plan.planeSums w⟩]
 
 /-- jpeg-reader.c, with so many bytes for coefficients, and memory for scans that it keeps. For
     a lossy WebP or JPEG file, the result is in planes. For a WebP file these can become a
@@ -330,10 +371,14 @@ def readJpeg (n w h outW outH : α) : Stage α :=
     there. These are those of the largest picture, for any sampling factors. -/
 def readRareJpeg (n w h outW outH : α) : Stage α := readJpegWith 22400000 [] n w h outW outH
 
+namespace Plan
+@[plan_entries] def tiffJpeg : α := named "TIFF_JPEG" 4500
+end Plan
+
 /-- jpeg-reader.c for the rows of samples of a TIFF file: jpeg_samples_start(). There are up to
     five readers for one component each, or a single one for up to four together. -/
 def jpegSamples (w : α) : List (Blocks α) :=
-  [⟨20, 4500⟩, ⟨5, 21504⟩,                                  -- tiff_jpeg_new() and jpeg_reader_new()
+  [⟨20, Plan.tiffJpeg⟩, ⟨5, 21504⟩,                         -- tiff_jpeg_new() and jpeg_reader_new()
    ⟨5, 1048576⟩, ⟨1, 272 * (w + 88)⟩,                       -- coefficients, at least those of a row of MCUs: allocate_rows()
    ⟨5, 18 * (w + 120)⟩, ⟨1, 264 * (w + 120)⟩,               -- samples: allocate_rows()
    ⟨1, 6 * (w + 32)⟩, ⟨1, 4 * (w + 32)⟩, ⟨1, 4 * w⟩,        -- wide, sums and pixels: start_samples()
@@ -397,59 +442,87 @@ def readPixels (w h outW outH : α) : Stage α :=
    for each sample. There can be five samples, which can have parts of their own. If the
    file has its bits in the other order, a copy of each part has them in the right one. -/
 
+namespace Plan
+/-- read_all_parts(): the Reader, and what turns samples into pixels -/
+@[plan_entries] def tiffReader : α := named "TIFF_READER" 13000
+@[plan_entries] def tiffRows : α := named "TIFF_ROWS" 1000
+@[plan_entries] def tiffPixar : α := named "TIFF_PIXAR" 4096
+/-- start_canvas(): so many pixels, and what the conversion can write behind them -/
+@[plan_entries] def tiffPixels (pixels : α) : α := named "TIFF_PIXELS" (4 * pixels + 64)
+/-- new_buffers() in tiff-rows.c, for rows with so many bytes, or samples if there are more of them -/
+@[plan_entries] def tiffDecoded (row : α) : α := named "TIFF_DECODED" (65536 + larger row 65536 + 500)
+@[plan_entries] def tiffLine (row : α) : α := named "TIFF_LINE" (5 * row + 500)
+@[plan_entries] def tiffTurned (size : α) : α := named "TIFF_TURNED" (size + 400)
+/-- start_memory() -/
+@[plan_entries] def tiffJoined (row : α) : α := named "TIFF_JOINED" (2 * row + 64)
+@[plan_entries] def tiffTiles (w : α) : α := named "TIFF_TILES" (4 * w + 64)
+@[plan_entries] def tiffLog : α := named "TIFF_LOG" 40000
+/-- tiff_fax_new() -/
+@[plan_entries] def tiffFax : α := named "TIFF_FAX" 1200
+@[plan_entries] def faxCodes : α := named "FAX_CODES" 40000
+@[plan_entries] def faxPlaces (w : α) : α := named "FAX_PLACES" (8 * w + 40)
+/-- tiff_lzw_new(): its output has all bytes of a part, or the strings of a full table, which can
+    be anywhere in the last 8,390,656 bytes, and rows behind them. -/
+@[plan_entries] def lzw : α := named "LZW" 100
+@[plan_entries] def lzwStrings : α := named "LZW_STRINGS" 18000
+@[plan_entries] def lzwOutput (all row : α) : α :=
+  let some := all + 800
+  let most := 8661792 + 2 * larger row 65536
+  named "LZW_OUTPUT" (pick some most some most)
+/-- A file from the strips or tiles of JPEG data, whose parts have so many bytes together -/
+@[plan_entries] def tiffFile (parts : α) : α := named "TIFF_FILE" (parts + 134000)
+/-- The pieces of old JPEG data can overlap, but they aren't larger than the largest file. -/
+@[plan_entries] def tiffPieces : α := named "TIFF_PIECES" (num mostFile)
+end Plan
+
 /-- Rows before and after each step -/
 def tiffLines (w depth : α) : List (Blocks α) :=
-  [⟨5, 65536 + larger (depth * w) 65536 + 4 * w + 500⟩,     -- rows: tiff_rows_open()
-   ⟨1, 5 * (depth * w) + 500⟩,                              -- line: tiff_rows_open()
-   ⟨1, 2 * (depth * w) + 64⟩,                               -- joined
-   ⟨1, 4 * w + 64⟩]                                         -- tile_row
+  [⟨5, Plan.tiffDecoded (depth * w)⟩] ++ several 4 "TIFF_LINE" (5 * (depth * w) + 2500) ++
+  [⟨1, Plan.tiffJoined (depth * w)⟩, ⟨1, Plan.tiffTiles w⟩, ⟨1, Plan.tiffRows⟩, ⟨1, Plan.tiffPixar⟩]
 
-def tiffCopy (n : α) : List (Blocks α) := [⟨4, 0⟩, ⟨1, n + 400⟩] -- turned: tiff_rows_open()
+def tiffCopy (n : α) : List (Blocks α) := several 4 "TIFF_TURNED" (n + 400)
 
 /-- A file needs only one of these decoders. -/
 def tiffDecoders (n w h depth : α) : List (List (Blocks α)) :=
   let s := larger w h
-  let all := depth * (w * h) + 3000
-  -- The strings of a full LZW table can be anywhere in the last 8,390,656 bytes.
-  let most := 8661504 + 2 * larger (depth * w) 65536
-  [-- Deflate: zlib_new(). Fax data, logarithms and others need less.
-   tiffCopy n ++ [⟨10, 1200⟩, ⟨5, 40000⟩, ⟨10, 4 * w + 20⟩],
-   -- LZW: tiff_lzw_new()
-   tiffCopy n ++ [⟨1, 18000⟩, ⟨1, pick all most all most⟩],
+  [-- Deflate, fax data and logarithms. Others need less.
+   tiffCopy n ++ [⟨10, named "TIFF_FAX ZLIB" 1200⟩, ⟨5, named "FAX_CODES TIFF_LOG" 40000⟩, ⟨5, Plan.faxPlaces w⟩],
+   -- LZW
+   tiffCopy n ++ [⟨1, Plan.lzw⟩, ⟨1, Plan.lzwStrings⟩, ⟨1, Plan.lzwOutput (depth * (w * h)) (depth * w)⟩],
    -- JPEG data by jpeg-reader.c: tiff_jpeg_part()
-   [⟨5, 2000⟩, ⟨1, n + 200⟩, ⟨1, 31000⟩, ⟨2, 4 * (w + 40)⟩, ⟨1, 4 * (w * h)⟩, ⟨8, 0⟩, ⟨1, 4194304⟩,
+   [⟨5, Plan.tiffJpeg⟩, ⟨1, Plan.tiffFile n⟩, ⟨1, 31000⟩, ⟨2, 4 * (w + 40)⟩, ⟨1, 4 * (w * h)⟩, ⟨8, 0⟩, ⟨1, 4194304⟩,
      ⟨4, 96 * (s + 96) + 2 * ((s / 8 + 35) * (s / 8 + 97))⟩, ⟨128, 31000⟩],
    -- The same by rows: tiff_jpeg_start(). Old files are joined before, or it makes one from each tile.
-   [⟨1, n + 134000⟩] ++ jpegSamples w,
+   [⟨1, Plan.tiffFile n⟩] ++ jpegSamples w,
    -- WebP: read_webp_part()
    tiffCopy n ++ [⟨1, 4 * w + 5000⟩] ++ lossless w h ++ lossy w]
 
 /-- LZW data where samples have their own parts, with a table and an output each -/
 def tiffPlanes (n w h depth : α) : List (Blocks α) :=
-  tiffCopy n ++ [⟨5, 18000⟩, ⟨4, 0⟩, ⟨1, depth * (w * h) + 3000⟩]
+  tiffCopy n ++ [⟨5, Plan.lzw⟩, ⟨5, Plan.lzwStrings⟩] ++ several 4 "LZW_OUTPUT" (depth * (w * h) + 4000)
 
 /-- Strips whose rows go to the resizer, a few at a time -/
 def readTiffRows (n w h outW outH depth : α) (decoder : List (Blocks α)) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨1, 13000⟩] ++            -- the Reader: read_all_parts()
-      resizer w h outW outH ++ [⟨1, frame outW outH + 64⟩, ⟨1, 32 * w + 64⟩], -- prepare(), and scratch: start_canvas()
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨2, Plan.tiffReader⟩] ++
+      resizer w h outW outH ++ [⟨1, named "TIFF_PIXELS" (frame outW outH + 64)⟩, ⟨1, Plan.tiffPixels (8 * w)⟩], -- prepare()
     tiffLines w depth ++ decoder⟩]⟩
 
 /-- For tiles and rare colors, all pixels decide how to resize them. Tiles can be wider
     than the picture. -/
 def readTiffWhole (n w h outW outH partW depth : α) (decoder : List (Blocks α)) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨1, 13000⟩, ⟨1, 4 * (w * h) + 64⟩], -- scratch: start_canvas()
+  ⟨[], [⟨[⟨1, n⟩] ++ profiles ++ [⟨2, Plan.tiffReader⟩, ⟨1, Plan.tiffPixels (w * h)⟩],
       tiffLines partW depth ++ decoder⟩,
     ⟨resizer w h outW outH ++ [⟨1, frame outW outH⟩], []⟩]⟩ -- from_pixels()
 
 /-- The strips of JPEG data are joined to a file for jpeg-reader.c. If they are of the old
     kind, their pieces come from anywhere: tiff_join_old_jpeg(). -/
 def readTiffJpeg (n w h outW outH : α) : Stage α :=
-  ⟨[], ⟨[⟨1, n⟩, ⟨1, n + 134000⟩], [⟨1, n + 1⟩]⟩ :: (readJpeg 0 w h outW outH).parts⟩
+  ⟨[], ⟨[⟨1, n⟩, ⟨1, Plan.tiffFile (num mostFile)⟩], [⟨1, Plan.tiffPieces⟩]⟩ :: (readJpeg 0 w h outW outH).parts⟩
 
 /-- apng_open(): the profile and its ZlibReader in png_read_profile(), the canvas,
     and what is below a frame that goes away -/
 def apng (w h : α) : List (Blocks α) :=
-  [⟨1, 2000⟩] ++ profiles ++ [⟨2, 800⟩, ⟨2, 4 * (w * h)⟩]
+  [⟨1, 2000⟩] ++ profiles ++ [⟨2, Plan.zlib⟩, ⟨2, 4 * (w * h)⟩]
 
 /-- A frame of an animated PNG file: a file for a still picture with the data of the
     frame, and its pixels. The promise of still_file() in apng.c bounds its size.
@@ -535,7 +608,7 @@ def eachFrame (outW outH : α) : List (Blocks α) := [⟨1, frame outW outH⟩] 
     lossless encoder. -/
 def gifMovie (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ gif w h ++ areas w h outW outH ++
-    [⟨1, 2 * ((outW + 15) / 16 * outH) + 2⟩] ++ movie outW outH ++ eachFrame outW outH, []⟩]⟩
+    [⟨1, Plan.marks outW outH⟩] ++ movie outW outH ++ eachFrame outW outH, []⟩]⟩
 
 /-- webp_open(): the profile and the canvas -/
 def webp (w h : α) : List (Blocks α) :=

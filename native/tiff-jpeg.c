@@ -305,7 +305,7 @@ same_header(const uint8_t *a, const Header *ha, const uint8_t *b, const Header *
 /* How much memory a file with all strips needs, or 0 if this doesn't work */
 static size_t
 strips_room(const Tiff *t)
-PROMISE(needs(TIFF_FILE(t) && TIFF(t)) writes() gives(returned <= 1 << 29))
+PROMISE(needs(TIFF_FILE(t) && TIFF(t)) writes() gives(returned <= t->size + START_ROOM + 2 * 8192))
 {
 	size_t used = t->tables.count;
 	for (int i = 0; i < t->rows; i++)
@@ -439,7 +439,7 @@ tiff_jpeg_picture(Image *img, const Tiff *t)
 	const size_t room = t->columns > 1 || t->part_w != t->w ? 0 : strips_room(t);
 	if (!room)
 		return 415;
-	Writer w = { .out = malloc(room), .room = room };
+	Writer w = { .out = malloc(planned(room, PLAN_TIFF_FILE(t->size))), .room = room };
 	if (!w.out)
 		return 413;
 	int status = join_strips(t, &w);
@@ -486,7 +486,7 @@ tiff_jpeg_part(const Image *img, const Tiff *t, uint32_t part, int rows, uint8_t
 		size > t->size - t->tables.count)
 		return 415;
 	const size_t room = START_ROOM + t->tables.count + size;
-	Writer w = { .out = malloc(room), .room = room };
+	Writer w = { .out = malloc(planned(room, PLAN_TIFF_FILE(t->size))), .room = room };
 	if (!w.out)
 		return 413;
 	int status = put_part(t, at, size, rows, &w);
@@ -772,15 +772,17 @@ PROMISE(
 int
 tiff_join_old_jpeg(Tiff *t, uint8_t **file, size_t *size)
 {
-	if (t->planar || t->columns > 1)
+	/* Each strip has at least one of up to 8192 rows, and all samples are together here. So a list with more than
+	 * 65536 entries, see docs/api.md, isn't one of a picture. */
+	if (t->planar || t->columns > 1 || t->places.count > 65536)
 		return 415;
 	Pieces p;
 	int status = measure_pieces(t, &p);
 	if (status)
 		return status;
 	const size_t room = START_ROOM + TABLES_ROOM + 64 + p.size + 2 * (size_t) t->places.count;
-	Writer w = { .out = malloc(room), .room = room };
-	uint8_t *const data = malloc(p.size);
+	Writer w = { .out = malloc(planned(room, PLAN_TIFF_FILE(MOST_FILE))), .room = room };
+	uint8_t *const data = malloc(planned(p.size, PLAN_TIFF_PIECES));
 	if (w.out && data) {
 		join_pieces(t, &p, data);
 		status = put_old_file(&w, t, &p, data);
@@ -830,7 +832,7 @@ PROMISE(
 	few_samples(tile.w, tiff_step(t));
 	const Pieces p = { .size = size, .front = size, .at = at };
 	Writer w = { .room = START_ROOM + TABLES_ROOM + 64 + size };
-	if (!(w.out = malloc(w.room)))
+	if (!(w.out = malloc(planned(w.room, PLAN_TIFF_FILE(t->size)))))
 		return 413;
 	const int status = put_old_file(&w, &tile, &p, NULL);
 	if (status) {
@@ -847,7 +849,7 @@ PROMISE(
 TiffJpeg *
 tiff_jpeg_new(void)
 {
-	return calloc(1, sizeof(TiffJpeg));
+	return calloc(1, planned_constant(sizeof(TiffJpeg), PLAN_TIFF_JPEG));
 }
 
 void

@@ -7,6 +7,7 @@ here=native/proofs/memory
 if [[ "$*" != *--shard* || "$*" == *"--shard 1/"* ]]; then
     node --test "$here"/{slice,lean}.test.mjs
     node "$here/prove.mjs" --missing
+    node "$here/requests.mjs"
     node "$here/planted.mjs" --places
     node "$here/lean.mjs"
 fi

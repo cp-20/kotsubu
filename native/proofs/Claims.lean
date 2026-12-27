@@ -27,6 +27,7 @@ instance : Number Nat where
   larger := max
   pick a b x y := if a ≤ b then x else y
   all := ordered
+  named _ x := x
 
 /- ---- Requests ---- -/
 
@@ -136,6 +137,7 @@ instance : Number Checked where
   pick a b x y := ⟨if a.value ≤ b.value then x.value else y.value,
     a.ok ∧ b.ok ∧ (a.value ≤ b.value → x.ok) ∧ (b.value < a.value → y.ok)⟩
   all := Checked.ordered
+  named _ x := x
 
 /-- An argument, which is an int that isn't negative -/
 def int (n : Nat) : Checked := ⟨n, n < 2 ^ 31⟩
@@ -394,6 +396,40 @@ structure Memories : Prop where
       have a place. -/
   notAny : ¬ Enough ⟨[], [⟨[⟨1, memory⟩], []⟩]⟩
 
+/- ---- Weights ---- -/
+
+/- The tables of weights have the same number of pairs for each new column or row: the most
+   that one of them needs. lanczos.c, areas.c and planes.c also make sure that these are no
+   more than the plans have room for. These claims say that this limit is never passed, so
+   that no weight is lost. A new sample is as long as num / den old ones, and num / den
+   rounded down is what the rules get. native/test/weights.c compares the tables themselves
+   with exact weights. -/
+
+structure Weights : Prop where
+  /-- areas_window() in areas.c has at most so many old samples for a new one. A pair has at
+      least one of them. -/
+  areas : ∀ i old new : Nat, 0 < new → ((i + 1) * old + new - 1) / new - i * old / new ≤ areaEach (old / new)
+  /-- The kernel of lanczos_window() reaches three new samples to both sides of its center.
+      All places are multiples of 1 / unit here. The code calculates them with doubles, so
+      each end can be wrong, by less than 3 / den. The real error is below 2 ^ -30, and den
+      is below 2 ^ 20. There can be up to two more old samples: one at the start so that it's
+      even, or one at each end of the picture where a block lacks a part. -/
+  lanczos : ∀ (num den unit : Nat) (center radius wrong first last : Int) (more : Nat), 0 < unit → den ≤ num → 0 < den →
+    radius * den = 3 * num * unit → wrong * den < 3 * unit →
+    center - radius - wrong ≤ unit * first → unit * last ≤ center + radius + wrong → more ≤ 2 →
+    (last - first + 1 + more + 1) / 2 ≤ (lanczosEach (num / den) : Nat)
+  /-- Two new samples with a table together. The second one is a step behind the first one. -/
+  twos : ∀ (num den unit : Nat) (center radius step wrong first last : Int) (more : Nat), 0 < unit → den ≤ num → 0 < den →
+    radius * den = 3 * num * unit → step * den = num * unit → wrong * den < 3 * unit →
+    center - radius - wrong ≤ unit * first → unit * last ≤ center + step + radius + wrong → more ≤ 2 →
+    (last - first + 1 + more + 1) / 2 ≤ (twosEach (num / den) : Nat)
+  /-- The kernel isn't shorter if the new samples are smaller than the old ones. That happens
+      for colors. -/
+  short : ∀ (unit : Nat) (center step wrong first last : Int), 0 < unit → 0 ≤ step → step ≤ unit → 2 * wrong < unit →
+    center - 3 * unit - wrong ≤ unit * first →
+    (unit * last ≤ center + 3 * unit + wrong → (last - first + 1 + 1 + 1) / 2 ≤ (lanczosEach 0 : Nat)) ∧
+    (unit * last ≤ center + step + 3 * unit + wrong → (last - first + 1 + 1 + 1) / 2 ≤ (twosEach 0 : Nat))
+
 /- ---- The size of an animation ---- -/
 
 /- An animation that has more than 12 MiB ends with status 413: see start_frame() in webp.c,
@@ -508,6 +544,7 @@ structure All : Prop where
   exact : Exact
   allocation : Allocation
   memories : Memories
+  weights : Weights
   movies : Movies
   smaller : Smaller
   dictionary : Dictionary

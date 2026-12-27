@@ -1698,6 +1698,7 @@ PROMISE(
 	gives(returned ? STRIPS_SIZES(s) && STRIPS_COLUMNS(s) && PAIR_TABLE(s->rows, s->out_h, s->row_pairs) : OWNED(s->columns) && OWNED(s->rows))
 	gives(returned || heap_can_fail)
 	gives(!returned || (heap_grew(STRIPS_TABLE_BYTES(s)) && heap_peak(STRIPS_TABLE_BYTES(s))))
+	gives(!returned || s->row_pairs <= PLAN_LANCZOS_EACH(s->h / s->out_h))
 )
 {
 	Pair *columns, *rows;
@@ -1716,10 +1717,22 @@ PROMISE(
 	return columns && rows;
 }
 
+/* What the plan for groups counts with. Proof: products */
+static inline void
+many_groups(uint32_t strips, uint32_t room)
+PROMISE(
+	needs(strips <= 1 << 10 && room <= 1 << 12)
+	writes()
+	gives(PRODUCT(STRIP * strips, 2 * room) == 2 * STRIP * PRODUCT(strips, room))
+)
+{
+	(void) strips, (void) room;
+}
+
 static int
 allocate_groups(Strips *s)
 PROMISE(
-	needs(STRIPS_SELF(s))
+	needs(STRIPS_SELF(s) && s->row_pairs <= PLAN_LANCZOS_EACH(s->h / s->out_h))
 	writes(pointer(s->strip), pointer(s->values), pointer(s->begin), pointer(s->partial), pointer(s->lanes), heap)
 	gives(returned ? STRIPS_GROUPS(s) && object(s->partial, 2 * (2 * s->row_pairs + 1)) && object(s->lanes, 16 * s->room)
 		: OWNED(s->strip) && OWNED(s->values) && OWNED(s->begin) && OWNED(s->partial) && OWNED(s->lanes))
@@ -1728,11 +1741,14 @@ PROMISE(
 )
 {
 	const uint32_t groups = places(s->count, s->room);
-	s->strip = malloc(sizeof(*s->strip) * s->count);
-	s->values = malloc(sizeof(*s->values) * GROUP_NUMBERS(s->alpha) * groups);
-	s->begin = malloc(sizeof(*s->begin) * 4 * groups);
-	s->partial = malloc(sizeof(*s->partial) * (2 * s->row_pairs + 1));
-	s->lanes = malloc(sizeof(*s->lanes) * 8 * s->room);
+	const int h = s->h, out_w = s->out_w, out_h = s->out_h;
+	grows(STRIP * s->count, 2 * s->room, out_w + STRIP - 1, 3 * (h / out_h) + 16);
+	many_groups(s->count, s->room);
+	s->strip = malloc(planned(sizeof(*s->strip) * s->count, PLAN_STRIP(out_w)));
+	s->values = malloc(planned(sizeof(*s->values) * GROUP_NUMBERS(s->alpha) * groups, PLAN_VALUES(out_w, h, out_h)));
+	s->begin = malloc(planned(sizeof(*s->begin) * 4 * groups, PLAN_BEGIN(out_w, h, out_h)));
+	s->partial = malloc(planned(sizeof(*s->partial) * (2 * s->row_pairs + 1), PLAN_PARTIAL(h, out_h)));
+	s->lanes = malloc(planned(sizeof(*s->lanes) * 8 * s->room, PLAN_LANES(h, out_h)));
 	return s->strip && s->values && s->begin && s->partial && s->lanes;
 }
 
@@ -1748,20 +1764,20 @@ PROMISE(
 )
 {
 	const int w = s->w;
-	if (!(s->last = malloc(4 * w)))
+	if (!(s->last = malloc(planned(4 * w, PLAN_LAST(w)))))
 		return 0;
 	if (s->block.w > 1)
-		return !!(s->wide = malloc(5 * BLOCK_ROW(s)));
-	s->held = malloc(4 * 4 * w);
-	s->differ = malloc(sizeof(*s->differ) * STRIPS_CHUNKS(w));
-	s->packed = malloc(STRIPS_PACKED(w));
-	return s->held && s->differ && s->packed && (!s->alpha || (s->wide = malloc(STRIPS_WIDE(w))));
+		return !!(s->wide = malloc(planned(5 * BLOCK_ROW(s), PLAN_WIDE(w))));
+	s->held = malloc(planned(4 * 4 * w, PLAN_HELD(w)));
+	s->differ = malloc(planned(sizeof(*s->differ) * STRIPS_CHUNKS(w), PLAN_DIFFER(w)));
+	s->packed = malloc(planned(STRIPS_PACKED(w), PLAN_PACKED(w)));
+	return s->held && s->differ && s->packed && (!s->alpha || (s->wide = malloc(planned(STRIPS_WIDE(w), PLAN_WIDE(w)))));
 }
 
 Strips *
 strips_new(int w, int h, int out_w, int out_h, int alpha, int pad_x, int pad_y)
 {
-	Strips *const s = calloc(1, sizeof(*s));
+	Strips *const s = calloc(1, planned_constant(sizeof(*s), PLAN_FILTER));
 	if (!s)
 		return NULL;
 	*s = (Strips) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .alpha = !!alpha };

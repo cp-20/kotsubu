@@ -7,6 +7,7 @@ theorem Kotsubu.proven : Claims.All where
   exact := Proofs.exact
   allocation := Proofs.allocation
   memories := Proofs.memories
+  weights := Proofs.weights
   movies := Proofs.movies
   smaller := Proofs.smaller
   dictionary := Proofs.dictionary

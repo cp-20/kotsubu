@@ -55,7 +55,7 @@ typedef struct {
 #define SMALL_PLANES(c, t) (points((c)->file, (t)->file) && (c)->size == (t)->size && missing((c)->joined) && !(c)->joined_size && \
 	TIFF(c) && !TIFF_SHARED(c) && (c)->compression == (t)->compression && (t)->compression != TIFF_PIXAR && \
 	(t)->planar && (t)->colors == TIFF_YCC && (t)->samples == 3 && (t)->bits == 8 && \
-	SHARES((t)->sub_x) && SHARES((t)->sub_y) && (c)->line > (TIFF_WIDTH(t) - 1) / (t)->sub_x)
+	SHARES((t)->sub_x) && SHARES((t)->sub_y) && (c)->line > (TIFF_WIDTH(t) - 1) / (t)->sub_x && (c)->row_bytes <= (t)->row_bytes)
 #define CHROMA(r) (!(r)->chroma || (object((r)->chroma, sizeof(Tiff)) && SMALL_PLANES((r)->chroma, (r)->t)))
 #define with_buffers(so, r, t) \
 	so(PLANE_ROWS(r)) \
@@ -670,7 +670,8 @@ start_plane_rows(Reader *r, int planes, int batch)
 PROMISE(
 	needs(object(r, sizeof(Reader)) && TIFF_FILE(r->t) && TIFF(r->t) && r->planes == NULL && r->plane_count == 0)
 	needs(CHROMA(r))
-	needs(planes >= 1 && planes <= TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH)
+	needs(planes >= 1 && planes <= TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH && BATCH_FITS(r->t, batch))
+	needs(!r->chroma || BATCH_FITS(r->chroma, batch))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(pointer(r->planes), r->plane_count, heap)
 	gives(r->plane_count >= 0 && r->plane_count <= planes && (returned || r->plane_count == planes))
@@ -679,7 +680,7 @@ PROMISE(
 {
 	const Tiff *const t = r->t;
 	size_t turned = 0;
-	if (!(r->planes = malloc(TIFF_MOST_USED * sizeof(TiffRows))))
+	if (!(r->planes = malloc(planned_constant(TIFF_MOST_USED * sizeof(TiffRows), PLAN_TIFF_ROWS))))
 		return 413;
 	for (int i = 0; i < planes; i++)
 	LOOP(
@@ -724,12 +725,12 @@ PROMISE(
 	const int status = start_plane_rows(r, planes, batch);
 	if (status)
 		return status;
-	if (t->planar && !(r->joined = malloc((r->pixels->wide ? 2 : 1) * (size_t) product(TIFF_WIDTH(t), planes) + TIFF_SLACK)))
+	if (t->planar && !(r->joined = malloc(planned((r->pixels->wide ? 2 : 1) * (size_t) product(TIFF_WIDTH(t), planes) + TIFF_SLACK, PLAN_TIFF_JOINED(PRODUCT(TIFF_WIDTH(t), planes))))))
 		return 413;
-	if (t->columns > 1 && !(r->tile_row = malloc(4 * (TIFF_WIDTH(t) + 16))))
+	if (t->columns > 1 && !(r->tile_row = malloc(planned(4 * (TIFF_WIDTH(t) + 16), PLAN_TIFF_TILES(t->part_w)))))
 		return 413;
 	if (t->compression == TIFF_PIXAR) {
-		if (!(r->pixar = malloc(2048 * sizeof(uint16_t))))
+		if (!(r->pixar = malloc(planned_constant(2048 * sizeof(uint16_t), PLAN_TIFF_PIXAR))))
 			return 413;
 		tiff_pixar_table(t, r->pixar);
 	}
@@ -787,11 +788,12 @@ PROMISE(
 			rows = t->part_h;
 	}
 	const uint32_t pixels = product(rows, t->w);
+	grows(rows <= t->h ? rows : t->h, t->w, t->h, t->w);
 	if (!r->whole && pixels > MOST_BAND)
 		return 413;
 	/* The conversion writes behind the last row. */
 	r->room = rows;
-	r->out = img->scratch = malloc(4 * ((size_t) pixels + 16));
+	r->out = img->scratch = malloc(planned(4 * ((size_t) pixels + 16), PLAN_TIFF_PIXELS(!r->whole && t->columns == 1 ? BATCH * t->w : PRODUCT(t->h, t->w))));
 	return r->out ? 0 : 413;
 }
 
@@ -860,10 +862,10 @@ PROMISE(
 	Tiff chroma;
 	if (t->sub_x && small_planes(&chroma, t))
 		return 415;
-	Reader *const r = malloc(sizeof(Reader));
+	Reader *const r = malloc(planned_constant(sizeof(Reader), PLAN_TIFF_READER));
 	if (!r)
 		return 413;
-	*r = (Reader) { .t = t, .chroma = t->sub_x ? &chroma : NULL, .pixels = malloc(sizeof(TiffPixels)), .again = most_again(product(t->h, t->w), 1) };
+	*r = (Reader) { .t = t, .chroma = t->sub_x ? &chroma : NULL, .pixels = malloc(planned_constant(sizeof(TiffPixels), PLAN_TIFF_READER)), .again = most_again(product(t->h, t->w), 1) };
 	int status = r->pixels ? tiff_pixels_start(r->pixels, t) : 413;
 	(void) product(TIFF_WIDTH(t), t->planar ? tiff_used(t) : 1);
 	if (!status && !(status = start_canvas(r, img)) && !(status = start_memory(r)))

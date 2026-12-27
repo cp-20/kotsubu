@@ -26,7 +26,9 @@ all_free(void)
 
 #if defined(PNG) || defined(RESIZE) || defined(CANVAS)
 #define malloc(size) allotted(size)
-#define calloc(n, size) memset(allotted((n) * (size)), 0, (n) * (size))
+/* planned_each() in planned.h gives both arguments. */
+#define ALLOTTED_ZEROS(n, size) memset(allotted((n) * (size)), 0, (n) * (size))
+#define calloc(...) ALLOTTED_ZEROS(__VA_ARGS__)
 #define free(p) ((void) (p))
 #endif
 

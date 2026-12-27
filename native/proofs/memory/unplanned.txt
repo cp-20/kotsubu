@@ -1,0 +1,36 @@
+alpha-reader.c: alpha_open reserve_levels
+apng.c: apng_open still_file
+codecs.c: new_frame prepare_planes read_bmp read_part
+complete/avif.c: av_open av_writer open_reader
+complete/codec.c: movie_open save_profile sequence_new
+deflate.c: deflate_new deflate_small
+gif-planes.c: planes_new
+gif-reader.c: gif_new reserve_canvas reserve_saved use_words
+gif.c: gif_open still_frame
+jpeg-data.c: keep_jpeg_profile
+jpeg-reader.c: allocate_lanes allocate_rows jpeg_reader_new start_kept start_pixels
+jpeg-samples.h: start_samples
+jpeg-writer.c: new_writer place_samples
+output.c: new_piece
+png-reader.c: png_read_profile reader_new start_rows
+png-writer.c: png_movie_new png_write
+svg/document.c: find_names make_room read_tree write_document
+svg/effects.c: blur_step join_pixels light_pixels
+svg/filter.c: open_filter plan_filter
+svg/ink.c: open_shades read_stops
+svg/marker.c: draw_markers
+svg/outline.c: grow_outline
+svg/paint.c: open_brush open_canvas
+svg/picture.c: load_picture open_pictures
+svg/sheet.c: open_sheet
+svg/svg.c: open_drawing
+svg/text.c: open_words
+vp8/decoder.c: get_memory
+vp8/encoder.c: vp8_new
+vp8l-any.c: choose_groups find_drawing_tokens photo_begin try_part write_drawing write_drawing_tokens write_photo_as write_with_care
+vp8l-picture.c: open_cache open_main_picture read_groups read_small_picture reserve_tables start_loop
+vp8l-reader.c: keep_factors keep_table vp8l_open
+vp8l.c: buffer_reserve make_tables scratch vp8l_new
+webp-animation.c: webp_open
+webp-reader.c: start_lossy
+webp.c: begin keep_unchanged lossy_add movie_new movie_remember planes_to_frame png_marks remember_screen

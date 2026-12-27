@@ -82,4 +82,6 @@ counted_calloc(LoopCount *here, size_t n, size_t size)
 	count_copied(here, n * size);
 	return calloc(n, size);
 }
-#define calloc(n, size) counted_calloc(COUNT_COPY((n) * (size)), n, size)
+/* planned_each() gives both arguments, so they are counted after that. */
+#define COUNTED_CALLOC(n, size) counted_calloc(COUNT_COPY((n) * (size)), n, size)
+#define calloc(...) COUNTED_CALLOC(__VA_ARGS__)

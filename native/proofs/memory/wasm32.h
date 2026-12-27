@@ -63,6 +63,29 @@ counted_calloc(size_t count, size_t size)
 	return p;
 }
 
+/* An optional request can fail at any time, also if none of the others can. So its failure is no reason for 413. */
+static inline void *
+counted_try_malloc(size_t size)
+{
+	void *p = malloc(size);
+	if (p) {
+		more_heap(size);
+		heap_now += size;
+	}
+	return p;
+}
+
+static inline void *
+counted_try_calloc(size_t count, size_t size)
+{
+	void *p = (uint64_t) count * size <= UINT32_MAX ? calloc(count, size) : NULL;
+	if (p) {
+		more_heap((uint64_t) count * size);
+		heap_now += (uint64_t) count * size;
+	}
+	return p;
+}
+
 /* The alignment only matters for speed. */
 static inline void *
 counted_aligned_alloc(size_t alignment, size_t size)
@@ -93,7 +116,10 @@ counted_realloc(void *old, size_t size)
 	return p;
 }
 #define malloc(size) counted_malloc(size)
-#define calloc(count, size) counted_calloc(count, size)
+#define try_malloc(size) counted_try_malloc(size)
+/* planned_each() gives both arguments. */
+#define calloc(...) counted_calloc(__VA_ARGS__)
+#define try_calloc(...) counted_try_calloc(__VA_ARGS__)
 #define aligned_alloc(alignment, size) counted_aligned_alloc(alignment, size)
 #define free(p) counted_free(p)
 #define realloc(p, size) counted_realloc(p, size)

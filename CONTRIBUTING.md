@@ -207,6 +207,14 @@ samples miss a mistake that needs a rare combination of them.
   proof tells whether the sum still fits, and `test/memory.test.mjs` whether
   the plan is true. `native/test/memory.mjs` tells which requests are not in the
   plan, and which blocks counted at that moment.
+- A request names the entry of the plan that has room for it, for example
+  `malloc(planned(4 * w, PLAN_LAST(w)))`. [planned.h](native/planned.h) has the
+  macros, and `Write.lean` generates the entries in `plan.h`. The memory proof of
+  the function shows that the size isn't larger, and `native/test/memory.mjs`
+  compares the blocks of each name with the plan. The functions that don't do that
+  yet are in [unplanned.txt](native/proofs/memory/unplanned.txt).
+- `try_malloc()` is for a block that the code can do without. If this
+  is a reason for status 413, the proof fails.
 
 Computers check the proofs. They can't tell whether a claim says what it should.
 So a review of such a change has to read `Rules.lean`, `Claims.lean` and

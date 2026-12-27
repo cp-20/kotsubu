@@ -225,8 +225,8 @@ enum { HEAD, BLOCK, STORED, CODES, DONE };     /* ZlibReader.state */
 ZlibReader *
 zlib_new(void)
 {
-	ZlibReader *z = malloc(sizeof(*z));
-	uint8_t *const kept = malloc(ZLIB_KEPT + ZLIB_STEP);
+	ZlibReader *z = malloc(planned_constant(sizeof(*z), PLAN_ZLIB));
+	uint8_t *const kept = malloc(planned_constant(ZLIB_KEPT + ZLIB_STEP, PLAN_ZLIB));
 	if (!z || !kept) {
 		free(z);
 		free(kept);

@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "contracts.h"
+#include "planned.h"
 #include "lines.h"
 
 enum FaxKind {

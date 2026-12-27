@@ -15,6 +15,7 @@
 #include "contracts.h"
 #include "lanczos.h"
 #include "lines.h"
+#include "planned.h"
 
 /* Large reductions have two steps: first the average of blocks of the source, and then
  * Lanczos, which still reduces these to half their size or less. So the result is
@@ -63,6 +64,18 @@ PROMISE(
 	return b;
 }
 
+/* A step has at most as many whole blocks as it has whole samples. */
+static inline void
+fewer_blocks(uint32_t samples, uint32_t to, uint32_t pad, uint32_t block)
+PROMISE(
+	needs(samples >= 1 && samples <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES && block >= 1 && block <= MOST_BLOCK && pad <= 7)
+	writes()
+	gives((8 * samples - pad) / (8 * to * block) <= samples / to)
+)
+{
+	(void) samples, (void) to, (void) pad, (void) block;
+}
+
 /* Lanczos for blocks, whose weights have the sum `one`. `pad` eighths of the last pixel are behind the picture. */
 static inline Lanczos
 blocks_axis(int samples, int to, int pad, int block, int one)
@@ -72,9 +85,11 @@ PROMISE(
 	gives(AXIS(returned) && returned.to == to && returned.period <= 8 * to * block && returned.shift <= 8 * samples)
 	gives(returned.from <= samples && (block == 1 ? returned.from == samples : returned.from <= MOST_SAMPLES / 2 && 2 * returned.from <= samples + 2))
 	gives(returned.from * block >= samples && returned.from * block < samples + 2 * block)
+	gives(returned.whole <= samples / to)
 )
 {
 	const int blocks = block_count(samples, block);
+	fewer_blocks(samples, to, pad, block);
 	Lanczos a = lanczos_axis(blocks, to, 8 * samples - pad, 8 * to * block, 0, one);
 	/* All blocks but the first and the last one have their middle at 0, 1, 2, ... */
 	a.lack = (double) block_out(samples, block, blocks) / block;

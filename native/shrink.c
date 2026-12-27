@@ -898,12 +898,13 @@ shrink_new(int w, int h, int out_w, int out_h, int grid)
 	/* This is true for all canvases that the reader accepts, as in resize_new(). */
 	if (!resizable(w, h, out_w, out_h, 1, 0, 0))
 		return NULL;
-	Shrink *const s = calloc(1, sizeof(*s));
+	Shrink *const s = calloc(1, planned_constant(sizeof(*s), PLAN_FILTER));
 	if (!s)
 		return NULL;
 	*s = (Shrink) { .w = w, .h = h, .out_w = out_w, .out_h = out_h,
 		.half = w == 2 * out_w && h == 2 * out_h };
-	s->marks = calloc(product(out_h, MARK_WORDS(out_w)) + 1, sizeof(*s->marks));
+	exchanged(out_h, MARK_WORDS(out_w));
+	s->marks = calloc(planned_each(product(out_h, MARK_WORDS(out_w)) + 1, sizeof(*s->marks), PLAN_MARKS(out_w, out_h)));
 	if (!s->marks) {
 		shrink_free(s);
 		return NULL;
@@ -918,7 +919,7 @@ shrink_new(int w, int h, int out_w, int out_h, int grid)
 	s->rows = rows;
 	s->column_pairs = areas_table(&x, &columns);
 	s->columns = columns;
-	s->sums = calloc(4 * w + 32, sizeof(*s->sums));
+	s->sums = calloc(planned_each(4 * w + 32, sizeof(*s->sums), PLAN_SUMS(w, out_w)));
 	if (!s->rows || !s->columns || !s->sums) {
 		shrink_free(s);
 		return NULL;

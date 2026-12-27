@@ -1284,7 +1284,7 @@ PROMISE(
 	f->column_pairs = areas_table(&f->x, &columns);
 	f->columns = columns;
 	/* Columns can use pixels behind the last one, with the weight zero. */
-	f->sums = calloc(PADDED(w) + 2 * f->column_pairs, 4 * sizeof(*f->sums));
+	f->sums = calloc(planned_each(PADDED(w) + 2 * f->column_pairs, 4 * sizeof(*f->sums), PLAN_SUMS(w, out_w)));
 	if (!f->columns || !f->sums)
 		return 0;
 	place_pairs(columns, product(PADDED(out_w), f->column_pairs), w, 4 * sizeof(*f->sums));
@@ -1307,11 +1307,11 @@ PROMISE(
 	f->way = WAY_COPY;
 	if (w == out_w && h == out_h && !pad_x && !pad_y)
 		return 1;
-	if (!(f->line = malloc(STRIPS_LINE(out_w))))
+	if (!(f->line = malloc(planned(STRIPS_LINE(out_w), PLAN_LINE(out_w)))))
 		return 0;
 	if (kernel != KERNEL_LANCZOS && w == 2 * out_w && h == 2 * out_h) {
 		f->way = WAY_HALF;
-		return !!(f->held = malloc(4 * w));
+		return !!(f->held = malloc(planned(4 * w, PLAN_HELD(w))));
 	}
 	if (kernel == KERNEL_GRID || (kernel == KERNEL_AREA && areas_fit(h, out_h)))
 		return allocate_areas(f, kernel == KERNEL_GRID);
@@ -1327,7 +1327,7 @@ resize_new(int w, int h, int out_w, int out_h, int orientation, int alpha, int p
 	 * needs memory for a few rows only, whatever the number of pixels. */
 	if (!resizable(w, h, out_w, out_h, orientation, pad_x, pad_y))
 		return NULL;
-	Filter *const f = calloc(1, sizeof(*f));
+	Filter *const f = calloc(1, planned_constant(sizeof(*f), PLAN_FILTER));
 	if (!f)
 		return NULL;
 	*f = (Filter) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .orientation = orientation, .alpha = !!alpha,

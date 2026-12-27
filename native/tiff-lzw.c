@@ -56,10 +56,10 @@ TiffLzw *
 tiff_lzw_new(size_t total, size_t most)
 {
 	const size_t enough = LZW_KEPT + 2 * most + REACH + 2 * LONGEST;
-	TiffLzw *const z = malloc(sizeof(TiffLzw));
+	TiffLzw *const z = malloc(planned_constant(sizeof(TiffLzw), PLAN_LZW));
 	const size_t room = LZW_FRONT + (total < enough ? total : enough);
-	uint8_t *const out = malloc(room + LZW_SLACK);
-	uint32_t *const string = malloc(sizeof(uint32_t) * LZW_STRINGS);
+	uint8_t *const out = malloc(planned(room + LZW_SLACK, PLAN_LZW_OUTPUT(total, most)));
+	uint32_t *const string = malloc(planned_constant(sizeof(uint32_t) * LZW_STRINGS, PLAN_LZW_STRINGS));
 	if (!z || !out || !string) {
 		free(z);
 		free(out);

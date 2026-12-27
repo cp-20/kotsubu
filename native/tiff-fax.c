@@ -88,14 +88,14 @@ PROMISE(needs(object(c, sizeof(FaxCodes))) writes(*c))
 TiffFax *
 tiff_fax_new(enum FaxKind kind, int w)
 {
-	TiffFax *const z = calloc(1, sizeof(TiffFax));
+	TiffFax *const z = calloc(1, planned_constant(sizeof(TiffFax), PLAN_TIFF_FAX));
 	if (!z)
 		return NULL;
 	z->kind = kind;
 	z->w = w;
 	/* One more place than pixels, and the width behind them */
-	z->places = calloc(FAX_PLACES(w), sizeof(int));
-	z->codes = malloc(sizeof(FaxCodes));
+	z->places = calloc(planned_each(FAX_PLACES(w), sizeof(int), PLAN_FAX_PLACES(w)));
+	z->codes = malloc(planned_constant(sizeof(FaxCodes), PLAN_FAX_CODES));
 	if (!z->places || !z->codes) {
 		free(z->places);
 		free(z->codes);

@@ -1,5 +1,6 @@
 /* The rows of strips or tiles, which are compressed on their own */
 #pragma once
+#include "planned.h"
 #include "tiff-fax.h"
 #include "tiff-jpeg.h"
 #include "tiff-log.h"
@@ -9,6 +10,8 @@
 #include "zlib-reader.h"
 
 enum { TIFF_MOST_BATCH = 8 };
+/* Several rows at a time are few bytes. */
+#define BATCH_FITS(t, batch) ((batch) == 1 || (t)->row_bytes * (batch) <= 65536)
 
 /* The rows of all samples, or of one sample if each has its own strips or tiles. These have to be
  * read one after the other. */
@@ -67,7 +70,7 @@ PROMISE(
  * Returns 0 if there isn't enough. Then nothing has to be closed. */
 int tiff_rows_open(TiffRows *r, const Tiff *t, int plane, int batch)
 PROMISE(
-	needs(object(r, sizeof(TiffRows)) && TIFF_FILE(t) && TIFF(t) && plane >= 0 && plane < TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH)
+	needs(object(r, sizeof(TiffRows)) && TIFF_FILE(t) && TIFF(t) && plane >= 0 && plane < TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH && BATCH_FITS(t, batch))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(*r, heap)
 	gives(points(r->t, t))

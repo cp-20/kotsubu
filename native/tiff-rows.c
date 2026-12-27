@@ -193,7 +193,7 @@ PROMISE(
 	if (fax_kind(t) >= 0)
 		return !!(r->fax = tiff_fax_new(fax_kind(t), t->part_w));
 	if (TIFF_IS_LOG(t)) {
-		if (!(r->log = malloc(sizeof(TiffLog))))
+		if (!(r->log = malloc(planned_constant(sizeof(TiffLog), PLAN_TIFF_LOG))))
 			return 0;
 		tiff_log_start(r->log, TIFF_LOG_KIND(t));
 	}
@@ -205,7 +205,7 @@ static int
 new_buffers(TiffRows *r, int plane, int batch)
 PROMISE(
 	needs(object(r, sizeof(TiffRows)) && TIFF_FILE(r->t) && TIFF(r->t))
-	needs(plane >= 0 && plane < TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH)
+	needs(plane >= 0 && plane < TIFF_MOST_USED && batch >= 1 && batch <= TIFF_MOST_BATCH && BATCH_FITS(r->t, batch))
 	needs(missing(r->turned) && missing(r->rows) && missing(r->line) && r->most_data == 0)
 	writes(r->all, r->most, r->end, r->most_data, pointer(r->turned), pointer(r->rows), pointer(r->line), heap)
 	with_space(gives_good, r, r->t)
@@ -222,15 +222,15 @@ PROMISE(
 		/* Data without compression can go on up to the end of the file. */
 		if (t->compression == TIFF_PLAIN && r->most_data > r->all)
 			r->most_data = r->all;
-		good = !!(r->turned = malloc(r->most_data + TIFF_SLACK));
+		good = !!(r->turned = malloc(planned(r->most_data + TIFF_SLACK, PLAN_TIFF_TURNED(t->size))));
 	}
 	if (IS_DEFLATE(t)) {
 		const size_t window = (r->most > ZLIB_HISTORY ? r->most : ZLIB_HISTORY) + WINDOW;
 		r->end = r->all < window ? r->all : window;
 	}
 	if (t->compression != TIFF_LZW)
-		good &= !!(r->rows = malloc(r->end + ZLIB_SLACK + TIFF_SLACK));
-	return good & !!(r->line = malloc(TIFF_LINE_ROOM(t)));
+		good &= !!(r->rows = malloc(planned(r->end + ZLIB_SLACK + TIFF_SLACK, PLAN_TIFF_DECODED(t->row_bytes))));
+	return good & !!(r->line = malloc(planned(TIFF_LINE_ROOM(t), PLAN_TIFF_LINE(PLAN_LARGER(t->row_bytes, t->line)))));
 }
 
 static void

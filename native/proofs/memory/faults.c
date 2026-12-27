@@ -161,6 +161,48 @@ PROMISE(needs(n >= 8 && n <= 16) writes(heap) gives(returned != 413 || heap_can_
 	return status;
 }
 
+/* Whoever can do without a block has no reason for 413 if there is none. */
+int
+bad_optional(int n)
+PROMISE(needs(n >= 8 && n <= 16) writes(heap) gives(returned != 413 || heap_can_fail))
+{
+	void *const p = try_malloc(n);
+	free(p);
+	return p ? 0 : 413;
+}
+
+int
+good_optional(int n)
+PROMISE(needs(n >= 8 && n <= 16) writes(heap) gives(returned != 413 || heap_can_fail))
+{
+	void *const cache = try_malloc(n), *const p = malloc(n);
+	free(cache);
+	free(p);
+	return p ? 0 : 413;
+}
+
+/* A promise that doesn't say why it fails makes all requests of a function optional for its callers. */
+int
+good_attempt(int n)
+PROMISE(needs(n >= 8 && n <= 16) writes(heap))
+{
+	return good_refusal(n);
+}
+
+int
+good_without_attempt(int n)
+PROMISE(needs(n >= 8 && n <= 16) writes(heap) gives(returned != 413 || heap_can_fail))
+{
+	return good_attempt(n) ? good_refusal(n) : 0;
+}
+
+int
+bad_attempt(int n)
+PROMISE(needs(n >= 8 && n <= 16) writes(heap) gives(returned != 413 || heap_can_fail))
+{
+	return good_attempt(n);
+}
+
 /* It can have any value, not only the one at the start. */
 int
 bad_state(void)

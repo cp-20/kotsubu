@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "contracts.h"
+#include "planned.h"
 
 enum {
 	ZLIB_HISTORY = 32768,      /* how far back a match can start */

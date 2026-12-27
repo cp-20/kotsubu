@@ -50,13 +50,29 @@ lanczos(vec x, const Constants *k)
 #undef ADD
 }
 
-Lanczos
-lanczos_axis(int from, int to, int num, int den, double before, int one)
+/* All but the complete source samples in a step */
+static Lanczos
+axis_without_whole(int from, int to, int num, int den, double before, int one)
+PROMISE(
+	needs(from >= 1 && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES && num >= 1 && den >= 1)
+	writes()
+	gives(AXIS(returned) && returned.from == from && returned.to == to && returned.period <= den && returned.shift <= num && returned.whole == 0)
+)
 {
 	const double step = (double) num / den;
 	const int divisor = common_divisor(num, den);
 	return (Lanczos) { .from = from, .to = to, .one = one, .step = step, .first = (.5 - before) * step - .5,
 		.scale = step > 1 ? step : 1, .period = den / divisor, .shift = num / divisor };
+}
+
+/* Proof: z3 */
+Lanczos
+lanczos_axis(int from, int to, int num, int den, double before, int one)
+{
+	Lanczos a = axis_without_whole(from, to, num, den, before, one);
+	const int whole = num / den, half = from / 2;
+	a.whole = whole < half ? whole : half;
+	return a;
 }
 
 enum { VALUES = 128 };              /* of the kernel, which are kept at a time */
@@ -229,8 +245,10 @@ lanczos_table(const Lanczos *a, Pair **out)
 	}
 	most = wasm_f64x2_pmax(most, high_halves(most, most));
 	const Window all = limited_window(0, wasm_f64x2_extract_lane(most, 0), a->from, a->from);
-	const int pairs = (all.end + 1) / 2;
-	Pair *const table = calloc(product(PADDED(a->to), pairs), sizeof(Pair));
+	/* There are never more than the limit: see Weights in proofs/Claims.lean. Memory relies on this line. */
+	const int found = (all.end + 1) / 2, limit = PLAN_LANCZOS_EACH(a->whole), pairs = found < limit ? found : limit;
+	grows(PADDED(a->to), pairs, a->to + 3, limit);
+	Pair *const table = calloc(planned_each(product(PADDED(a->to), pairs), sizeof(Pair), PLAN_LANCZOS_PAIRS(a->to, a->whole)));
 	*out = table;
 	if (!table)
 		return 0;

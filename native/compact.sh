@@ -58,7 +58,7 @@ simd=(-msimd128 -mrelaxed-simd)
 names=(-Werror=macro-redefined)
 if [[ ${REFUSE:-} ]]; then
     memory+=("$here/test/refuse.c")
-    names+=(-DRECORD_REQUESTS -D{malloc=refusing_malloc,calloc=refusing_calloc,realloc=refusing_realloc,aligned_alloc=refusing_aligned_alloc})
+    names+=(-DRECORD_REQUESTS -D{malloc=refusing_malloc,calloc=refusing_calloc,realloc=refusing_realloc,aligned_alloc=refusing_aligned_alloc,try_malloc=refusing_try_malloc,try_calloc=refusing_try_calloc})
 fi
 # Most of the work for an SVG file is in the others.
 cold=()

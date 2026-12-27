@@ -145,7 +145,11 @@ areas_table(const Areas *a, Pair **out)
 		if (n > most)
 			most = n;
 	}
-	Pair *const table = calloc(product(PADDED(a->dst), most), sizeof(Pair));
+	/* There are never more: see Weights in proofs/Claims.lean. Memory relies on this line. */
+	const int limit = PLAN_AREA_EACH(a->src / a->dst);
+	most = most < limit ? most : limit;
+	grows(PADDED(a->dst), most, a->dst + 3, limit);
+	Pair *const table = calloc(planned_each(product(PADDED(a->dst), most), sizeof(Pair), PLAN_AREA_PAIRS(a->dst, a->src / a->dst)));
 	*out = table;
 	if (!table)
 		return 0;

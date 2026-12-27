@@ -6,6 +6,7 @@
 #include "contracts.h"
 #include "lanczos.h"
 #include "lines.h"
+#include "planned.h"
 
 /* A direction: the pixels of the picture before and after the reduction. The
  * plane has `samples` of the source for each `per` pixels, and `from` of them
@@ -61,7 +62,7 @@ typedef struct {
 /* What the proofs have to know about a plane. This stays the same: */
 #define PLANE_SIZES(p) ((p)->from >= 1 && (p)->from <= MOST_SAMPLES && (p)->w >= 1 && (p)->w <= MOST_SAMPLES && \
 	(p)->h >= 1 && (p)->h <= MOST_SAMPLES && (p)->y.from >= 1 && (p)->y.from <= MOST_SAMPLES && \
-	((p)->copy ? (p)->w == (p)->from && (p)->h == (p)->y.from : TWOS_SIZES((p)->down) && TWOS_SIZES((p)->across)) && \
+	((p)->copy ? (p)->w == (p)->from && (p)->h == (p)->y.from : TWOS_SIZES((p)->down) && TWOS_SIZES((p)->across) && 2 * (p)->across.pairs <= (p)->from + 1) && \
 	(p)->stride >= ROUND_UP(PLANE_W(p), PLANE_BLOCK(p)) && (p)->stride <= 1 << 14)
 #define TWOS_SIZES(t) ((t).pairs >= 1 && (t).pairs <= MOST_PAIRS)
 #define ROUND_UP(n, multiple) (((n) + (multiple) - 1) & -(multiple))

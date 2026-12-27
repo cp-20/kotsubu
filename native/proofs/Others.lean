@@ -1,9 +1,80 @@
 import Memory
 
-/- Proofs of the claims about the size of an animation, about the smaller file, and
+/- Proofs of the claims about weights, about the size of an animation, about the smaller file, and
    about the dictionary of a GIF file -/
 namespace Kotsubu.Proofs
 open Rules Claims Number
+
+/- ---- Weights ---- -/
+
+/-- Fewer than so many old samples fit between two places whose distance is times * num / den. -/
+theorem between_places {num den unit times : Nat} {low high wrong first last : Int} (one : 0 < unit) (some : 0 < den)
+    (distance : (high - low) * den = times * (num * unit)) (few : 2 * (wrong * den) < times * unit)
+    (start : low - wrong ≤ unit * first) (stop : unit * last ≤ high + wrong) :
+    last - first < times * ((num / den : Nat) + 1) := by
+  have near : num + 1 ≤ den * (num / den + 1) := Nat.lt_mul_div_succ num some
+  generalize num / den = whole at *
+  have near : (num : Int) + 1 ≤ den * (whole + 1) := by exact_mod_cast near
+  have den0 : (0 : Int) < den := by exact_mod_cast some
+  have unit0 : (0 : Int) < unit := by exact_mod_cast one
+  have inside : unit * (last - first) ≤ (high - low) + 2 * wrong := by rw [Int.mul_sub]; omega
+  have inside := Int.mul_le_mul_of_nonneg_right inside (Int.le_of_lt den0)
+  rw [Int.add_mul, distance, Int.mul_assoc 2] at inside
+  have less : unit * (last - first) * den < times * unit * (num + 1) := by
+    have : (times : Int) * unit * (num + 1) = times * (num * unit) + times * unit := by
+      rw [Int.mul_add, Int.mul_one, Int.mul_assoc, Int.mul_comm (unit : Int) num]
+    omega
+  have more := Int.mul_le_mul_of_nonneg_left near (Int.mul_nonneg (Int.natCast_nonneg times) (Int.le_of_lt unit0))
+  have less := Int.lt_of_lt_of_le less more
+  have order : (times : Int) * unit * (den * (whole + 1)) = unit * den * (times * (whole + 1)) := by ac_rfl
+  have same : (unit : Int) * (last - first) * den = unit * den * (last - first) := by ac_rfl
+  rw [order, same] at less
+  exact Int.lt_of_mul_lt_mul_left less (Int.le_of_lt (Int.mul_pos unit0 den0))
+
+theorem area_window (i old new : Nat) (some : 0 < new) :
+    ((i + 1) * old + new - 1) / new - i * old / new ≤ old / new + 2 := by
+  have low := Nat.div_add_mod (i * old) new
+  have lowRest := Nat.mod_lt (i * old) some
+  have step := Nat.div_add_mod old new
+  have stepRest := Nat.mod_lt old some
+  have high : (i + 1) * old + new - 1 < new * (i * old / new + old / new + 3) := by
+    rw [Nat.mul_add, Nat.mul_add, Nat.add_mul, Nat.one_mul]
+    omega
+  have less := Nat.div_lt_of_lt_mul high
+  clear high step low lowRest stepRest
+  generalize i * old / new = a at *
+  generalize old / new = b at *
+  generalize ((i + 1) * old + new - 1) / new = c at *
+  omega
+
+theorem weights : Weights where
+  areas i old new some := area_window i old new some
+  lanczos num den unit center radius wrong first last more one _ some size few start stop extra := by
+    rw [Int.mul_assoc] at size
+    have := between_places (num := num) (times := 6) one some (by rw [show center + radius - (center - radius) = 2 * radius by omega, Int.mul_assoc]; omega)
+      (by omega) start stop
+    show _ ≤ ((3 * (num / den) + 4 : Nat) : Int)
+    generalize num / den = whole at *
+    omega
+  twos num den unit center radius step wrong first last more one _ some size next few start stop extra := by
+    rw [Int.mul_assoc] at size
+    have := between_places (num := num) (times := 7) one some
+      (by rw [show center + step + radius - (center - radius) = 2 * radius + step by omega, Int.add_mul, Int.mul_assoc]; omega)
+      (by omega) start stop
+    show _ ≤ (((7 * (num / den) + 11) / 2 : Nat) : Int)
+    generalize num / den = whole at *
+    omega
+  short unit center step wrong first last one _ less few start := by
+    have unit0 : (0 : Int) < unit := by exact_mod_cast one
+    refine ⟨fun stop => ?_, fun stop => ?_⟩
+    · have : unit * (last - first) < unit * 7 := by rw [Int.mul_sub]; omega
+      have := Int.lt_of_mul_lt_mul_left this (Int.le_of_lt unit0)
+      show _ ≤ ((3 * 0 + 4 : Nat) : Int)
+      omega
+    · have : unit * (last - first) < unit * 8 := by rw [Int.mul_sub]; omega
+      have := Int.lt_of_mul_lt_mul_left this (Int.le_of_lt unit0)
+      show _ ≤ (((7 * 0 + 11) / 2 : Nat) : Int)
+      omega
 
 /- ---- The size of an animation ---- -/
 

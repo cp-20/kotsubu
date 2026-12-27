@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "contracts.h"
 #include "lines.h"
+#include "planned.h"
 
 enum {
 	MOST_SAMPLES = 8192,       /* on a side of a picture */
@@ -49,11 +50,12 @@ typedef struct {
 	double scale;              /* source samples per new one, but at least one */
 	double lack;               /* The first and the last sample are blocks that lack this part, see block_out(). */
 	int period, shift;         /* new samples until the weights repeat, and the source samples below them */
+	int whole;                 /* complete source samples in a step, or half of all of them if those are fewer */
 } Lanczos;
 
 /* What the proofs have to know about it */
 #define AXIS(a) ((a).from >= 1 && (a).from <= MOST_SAMPLES && (a).to >= 1 && (a).to <= MOST_SAMPLES && \
-	(a).period >= 1 && (a).shift >= 0 && (a).lack >= 0 && (a).lack < 1)
+	(a).period >= 1 && (a).shift >= 0 && (a).lack >= 0 && (a).lack < 1 && (a).whole >= 0 && (a).whole <= (a).from / 2)
 
 /* Samples from start on. The one at the end isn't one of them. */
 typedef struct {
@@ -72,7 +74,7 @@ Lanczos lanczos_axis(int from, int to, int num, int den, double before, int one)
 PROMISE(
 	needs(from >= 1 && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES && num >= 1 && den >= 1)
 	writes()
-	gives(AXIS(returned) && returned.from == from && returned.to == to && returned.period <= den && returned.shift <= num)
+	gives(AXIS(returned) && returned.from == from && returned.to == to && returned.period <= den && returned.shift <= num && returned.whole <= num / den)
 );
 
 /* Where the middle of new sample i is in the source */
@@ -196,7 +198,7 @@ int lanczos_table(const Lanczos *a, Pair **out)
 PROMISE(
 	needs(object(a, sizeof(*a)) && AXIS(*a) && object(out, sizeof(*out)))
 	writes(pointer(*out), heap)
-	gives(returned >= 0 && returned <= MOST_PAIRS)
+	gives(returned >= 0 && returned <= MOST_PAIRS && returned <= PLAN_LANCZOS_EACH(a->whole))
 	gives(returned ? PAIR_TABLE(*out, a->to, returned) : *out == NULL && heap_can_fail)
 	gives(returned == 0 || (heap_grew(TABLE_BYTES(a->to, returned)) && heap_peak(TABLE_BYTES(a->to, returned))))
 	gives(2 * returned <= a->from + 1)

@@ -64,6 +64,7 @@ theorem Accepted.turned (a : Accepted n w h outW outH pixels most) : Accepted n 
 theorem literal (n : Nat) : (@OfNat.ofNat Nat n ⟨num n⟩) = @OfNat.ofNat Nat n (instOfNatNat n) := (rfl)
 theorem number (n : Nat) : (num n : Nat) = n := (rfl)
 theorem maximum (a b : Nat) : larger a b = max a b := (rfl)
+@[plan_entries] theorem same (name : String) (x : Nat) : named name x = x := (rfl)
 theorem choice (a b x y : Nat) : pick a b x y = if a ≤ b then x else y := (rfl)
 
 /- ---- Sums ---- -/
@@ -130,7 +131,7 @@ theorem tables_most (a : Accepted n w h outW outH pixels most) (x : w / outW ≤
   have := Nat.mul_div_le w outW
   have := Nat.mul_div_le h outH
   have := rows_below a
-  simp only [resizer, cost_cons, cost_nil, literal, expand_strips]
+  simp only [resizer, cost_cons, cost_nil, literal, expand_strips, plan_entries]
   simp only [expand]
   omega
 
@@ -183,7 +184,7 @@ theorem areas_most (a : Accepted n w h outW outH pixels most) : cost (areas w h 
   have (a b : Nat) : (a + 3) * (b + 2) = a * b + 2 * a + 3 * b + 6 := by
     rw [Nat.add_mul, Nat.mul_add, Nat.mul_comm a 2]
     omega
-  simp only [areas, cost_cons, cost_nil, literal, this]
+  simp only [areas, cost_cons, cost_nil, literal, this, plan_entries]
   omega
 
 /-- The tables are smaller if the result isn't. -/
@@ -209,12 +210,12 @@ theorem areas_or_half (a : Accepted n w h outW outH pixels most) :
   have (a b : Nat) : (a + 3) * (b + 2) = a * b + 2 * a + 3 * b + 6 := by
     rw [Nat.add_mul, Nat.mul_add, Nat.mul_comm a 2]
     omega
-  simp only [areas, cost_cons, cost_nil, literal, this]
+  simp only [areas, cost_cons, cost_nil, literal, this, plan_entries]
   omega
 
 /-- The tables for brightness and colors -/
 theorem plane_tables (a : Accepted n w h outW outH pixels most) (x : w / outW ≤ j) (y : h / outH ≤ k) :
-    cost (planeTables w h outW outH) ≤ 3445962 + 342 * outW + 318 * outH + 1062 * j + 558 * k := by
+    cost (planeTables w h outW outH) ≤ 3446034 + 342 * outW + 318 * outH + 1062 * j + 558 * k := by
   have ⟨_, _⟩ := a.width
   have ⟨_, _⟩ := a.height
   have := Nat.mul_div_le w outW
@@ -228,11 +229,11 @@ theorem plane_tables (a : Accepted n w h outW outH pixels most) (x : w / outW �
   have across (a b : Nat) : (a + 15) * (7 * b + 11) = 7 * (a * b) + 11 * a + 105 * b + 165 := by
     rw [Nat.add_mul, Nat.mul_add, Nat.mul_left_comm, Nat.mul_comm a 11]
     omega
-  simp only [planeTables, cost_cons, cost_nil, literal, rows, down outH, across outW]
+  simp only [planeTables, cost_cons, cost_nil, literal, rows, down outH, across outW, plan_entries]
   omega
 
 theorem planes_tables (a : Accepted n w h outW outH pixels most) (x : w / outW ≤ k) (y : h / outH ≤ k) :
-    cost (planeTables w h outW outH) ≤ 3445962 + 342 * outW + 318 * outH + 1620 * k :=
+    cost (planeTables w h outW outH) ≤ 3446034 + 342 * outW + 318 * outH + 1620 * k :=
   Nat.le_trans (plane_tables a x y) (by omega)
 
 /- ---- What decoders need ---- -/
@@ -266,22 +267,22 @@ theorem lossless_most (s : Sides w h pixels) :
     cost (lossless w h) ≤ 4 * min pixels 1196032 + 5 * ((pixels + 49161) / 4) + 5715000 := by
   have ⟨_, _, area⟩ := s
   have := sides_most s 3
-  simp only [lossless, lastPixels, cost_cons, cost_nil, literal, choice]
+  simp only [lossless, lastPixels, cost_cons, cost_nil, literal, choice, plan_entries]
   generalize (w + 3) * (h + 3) = more at *
   generalize w * h = p at *
   split <;> omega
 
 theorem lossy_most (width : w ≤ 8192) : cost (lossy w) ≤ 3191200 := by
-  simp only [lossy, cost_cons, cost_nil, literal]
+  simp only [lossy, cost_cons, cost_nil, literal, plan_entries]
   omega
 
 theorem sample_rows_most (width : w ≤ 8192) : cost (jpegSamples w) ≤ 15600000 := by
-  simp only [jpegSamples, cost_cons, cost_nil, literal]
+  simp only [jpegSamples, cost_cons, cost_nil, literal, plan_entries]
   omega
 
 /-- The reader for a frame of an animated PNG file -/
 theorem reader_most (width : w ≤ 8192) : cost (pngReader w 1) ≤ 375000 := by
-  simp only [pngReader, cost_cons, cost_nil, literal, maximum]
+  simp only [pngReader, cost_cons, cost_nil, literal, maximum, plan_entries]
   omega
 
 theorem smaller_most (a b : Nat) : (if a ≤ b then a else b) ≤ b := by
@@ -301,27 +302,27 @@ theorem tiff_decoder (file : n ≤ mostFile) (s : Sides w h mostRarePixels) (dee
   refine ⟨?_, fun decoder is => ?_, ?_⟩
   · clear samples all
     have : larger (depth * w) 65536 ≤ 131072 := Nat.max_le.mpr ⟨row, by decide⟩
-    simp only [tiffLines, cost_cons, cost_nil, literal]
+    simp only [tiffLines, cost_append, cost_cons, cost_nil, literal, plan_entries]
     omega
   · simp only [tiffDecoders, List.mem_cons, List.not_mem_nil, or_false] at is
     rcases is with rfl | rfl | rfl | rfl | rfl
-    · simp only [tiffCopy, cost_append, cost_cons, cost_nil, literal]
+    · simp only [tiffCopy, cost_append, cost_cons, cost_nil, literal, plan_entries]
       omega
-    · simp only [tiffCopy, cost_append, cost_cons, cost_nil]
+    · simp only [tiffCopy, cost_append, cost_cons, cost_nil, plan_entries]
       simp only [choice]
       simp only [literal]
-      have := smaller_most (depth * (w * h) + 3000) (8661504 + 2 * larger (depth * w) 65536)
+      have := smaller_most (depth * (w * h) + 800) (8661792 + 2 * larger (depth * w) 65536)
       have : larger (depth * w) 65536 ≤ 131072 := Nat.max_le.mpr ⟨row, by decide⟩
       omega
-    · simp only [cost_cons, cost_nil, literal, maximum]
+    · simp only [cost_cons, cost_nil, literal, maximum, plan_entries]
       omega
     · rw [cost_append]
-      simp only [cost_cons, cost_nil]
+      simp only [cost_cons, cost_nil, plan_entries]
       clear samples all row
       omega
-    · simp only [tiffCopy, cost_append, cost_cons, cost_nil, literal]
+    · simp only [tiffCopy, cost_append, cost_cons, cost_nil, literal, plan_entries]
       omega
-  · simp only [tiffPlanes, tiffCopy, cost_append, cost_cons, cost_nil, literal]
+  · simp only [tiffPlanes, tiffCopy, cost_append, cost_cons, cost_nil, literal, plan_entries]
     omega
 
 /- ---- Reading ---- -/
@@ -342,7 +343,7 @@ theorem Good.reads {r : Request} (good : Good source r.outW r.outH stage) : Read
 macro "sums" : tactic => `(tactic| simp only [readPng, readInterlacedPng, pngRing, readJpeg, readRareJpeg, readJpegWith, readWebp, readGif, readBmp,
   readPixels, readTiffRows, readTiffWhole, readTiffJpeg, readApng, apngMovie, apngPictures, gifMovie, webpMovie, pixelMovie,
   gifPictures, webpPictures, eachPicture, profiles, pngReader, apng, pngFrame, openGif, gif, webp, movie, eachFrame, deflater, pieces,
-  rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum] at *)
+  rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum, plan_entries] at *)
 
 section
 variable {n w h outW outH pixels : Nat}
@@ -502,7 +503,7 @@ theorem rare_sizes (a : Accepted n w h outW outH mostRarePixels mostResult) :
   have down (k : Nat) (_ : 0 < k) (_ : k ≤ outH) : h / outH ≤ h / k := Nat.div_le_div_left ‹_› ‹_›
   have most (k : Nat) (_ : 0 < k) (_ : k ≤ outH) : max w h / outH ≤ max w h / k := Nat.div_le_div_left ‹_› ‹_›
   simp only [limits_are] at result
-  simp only [resizer, planeTables, planes, frame, cost_cons, cost_nil, literal, expand_strips, rows, lower outH, wider outW, blocks]
+  simp only [resizer, planeTables, planes, frame, cost_cons, cost_nil, literal, expand_strips, rows, lower outH, wider outW, blocks, plan_entries]
   simp only [expand]
   rcases Nat.lt_or_ge outW 8 with thin | wide <;> rcases Nat.lt_or_ge outH 8 with flat | high
   · have := Nat.mul_le_mul (show outW ≤ 7 by omega) (show outH ≤ 7 by omega)
@@ -739,18 +740,18 @@ theorem write_webp (result : outW * outH ≤ mostResult) (small : bytes ≤ rawF
     Writes outW outH bytes (writeWebp outW outH bytes) := by
   refine write_good (large := 262244) (sum := 31000000) ?_ ?_ ?_ ?_ <;>
     simp only [pieces, rawFile, largest_cons, largest_append, largest_nil, cost_append, cost_cons, cost_nil, frame,
-      limits_are, literal, number, and_true] at * <;> omega
+      limits_are, literal, number, and_true, plan_entries] at * <;> omega
 
 theorem write_png (result : outW * outH ≤ mostResult) (small : bytes ≤ rawFile outW outH) :
     Writes outW outH bytes (writePng outW outH bytes) := by
   refine write_good (large := 1272000) (sum := 33300000) ?_ ?_ ?_ ?_
-  · simp only [pieces, deflater, largest_cons, largest_append, largest_nil, limits_are, literal, number, and_true]
+  · simp only [pieces, deflater, largest_cons, largest_append, largest_nil, limits_are, literal, number, and_true, plan_entries]
     omega
-  · simp only [pieces, deflater, rawFile, cost_append, cost_cons, cost_nil, limits_are, literal, number] at *
+  · simp only [pieces, deflater, rawFile, cost_append, cost_cons, cost_nil, limits_are, literal, number, plan_entries] at *
     omega
   · simp only [frame, limits_are, literal] at *
     omega
-  · simp only [pieces, deflater, cost_append, cost_cons, cost_nil, limits_are, literal, number]
+  · simp only [pieces, deflater, cost_append, cost_cons, cost_nil, limits_are, literal, number, plan_entries]
     omega
 
 theorem cost_has {b : Blocks Nat} : ∀ {blocks : List (Blocks Nat)}, b ∈ blocks → b.number * b.size ≤ cost blocks
@@ -788,9 +789,9 @@ theorem write_jpeg (width : aSide outW) (height : aSide outH) (area : outW * out
     simp only [limits_are]
     omega
   refine write_behind (large := 397696) (sum := 40600000) all ?_ ?_ (by omega) ?_
-  · simp only [largest_cons, largest_append, largest_nil, limits_are, literal, number, and_true]
+  · simp only [largest_cons, largest_append, largest_nil, limits_are, literal, number, and_true, plan_entries]
     omega
-  · simp only [cost_cons, cost_nil, limits_are, literal, number]
+  · simp only [cost_cons, cost_nil, limits_are, literal, number, plan_entries]
     omega
   · refine Nat.le_trans (Nat.le_trans room (cost_has (b := ⟨bytes / 65000 + 8, mostPiece⟩) ?_)) (Nat.le_add_right _ _)
     simp only [number, List.mem_cons, true_or, or_true]
