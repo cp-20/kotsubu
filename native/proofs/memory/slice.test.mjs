@@ -269,6 +269,17 @@ test("z3 gets a question again if it doesn't answer", cbmc, t => {
     assert.ok(existsSync(first));
 });
 
+test("a proof that takes more than half of its time doesn't go unnoticed, also if it's an earlier result", cbmc, t => {
+    const prove = tree(t, next("no-tables")), slow = /^These took more than half of the 1800 s that a proof has: next \(\S+\) \(\d+ s\)$/m;
+    assert.doesNotMatch(prove("next", "", "", "--again").stdout, slow);
+    for (const time of ["\\d+ s", "as before"]) {
+        const { status, stdout } = prove("next", "0.5 * Number(options.limit)", "0", ...time === "as before" ? [] : ["--again"]);
+        assert.equal(status, 0, stdout);
+        assert.match(stdout, new RegExp(`^proven next .*\\(${time}\\)$`, "m"));
+        assert.match(stdout, slow);
+    }
+});
+
 test("a result of an earlier run doesn't count if a part has other checks now", cbmc, t => {
     const prove = tree(t, next("z3; parts 2")), known = ({ status, stdout }) => {
         assert.equal(status, 0, stdout);

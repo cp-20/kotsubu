@@ -20,7 +20,9 @@
 // that they don't replace those of the right code.
 //
 // Each result comes with the seconds that it took, and with the memory if that was 1 GB or more. If
-// a proof needs almost as much as CI has, chance decides there. So the last line names those.
+// a proof needs almost as much as CI has, chance decides there. The same is true for more than half of
+// the time that one has, because the solvers can take several times as long the next time. So the last
+// lines name those, also if they were proven before.
 //
 // Each function gets any arguments which it accepts according to its PROMISE in the source, and
 // static variables have any value. The proof covers every read and write of the code, integer
@@ -782,9 +784,10 @@ async function main() {
             if (cases.some(r => r.broken) || cases.every(r => r.good) === name.startsWith("bad_")) throw new Stop(`The prover is wrong about ${name} in faults.c: ${cases.map(r => r.text).join("\n")}`);
         }
     }
-    const broken = [], close = [], tell = (proof, { good, text, seconds, peak, known, wrong = [] }) => {
+    const broken = [], close = [], long = [], tell = (proof, { good, text, seconds, peak, known, wrong = [] }) => {
         const time = (known ? "as before" : `${seconds.toFixed()} s`) + (peak >= 1 ? `, ${peak.toFixed(1)} GB` : "");
         if (peak > 0.9 * CI_MEMORY) close.push(proof.title);
+        if (seconds > 0.5 * Number(options.limit)) long.push(`${proof.title} (${seconds.toFixed()} s)`);
         console.log(good ? `proven ${proof.title}: ${text} (${time})` : `FAILED ${proof.title} (${time})\n${text.replace(/^/gm, "    ")}`);
         if (good) return;
         broken.push(proof.title);
@@ -803,6 +806,11 @@ async function main() {
     }
     console.log(`${chosen.length - broken.length} of ${chosen.length} functions keep their promises${broken.length ? `. There is no proof for ${broken.join(", ")}` : ""}`);
     if (close.length) console.log(`CI has ${CI_MEMORY} GB for a proof. That is not enough for these, or only just: ${close.join(", ")}`);
+    if (long.length) {
+        const warning = `These took more than half of the ${options.limit} s that a proof has: ${long.join(", ")}`;
+        console.log(warning);
+        if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Slow proofs::${warning}`);
+    }
     if (broken.length) process.exitCode = 1;
 }
 
