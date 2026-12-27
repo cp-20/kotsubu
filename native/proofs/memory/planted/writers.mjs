@@ -101,4 +101,7 @@ export default [
     ["a pixel that didn't change stays in the frame", "png-writer.c", "store_changed", "11, 14, 13, 12, 15), none)", "11, 14, 13, 12, 15), wasm_v128_and(none, SPLAT32(0xffffff)))", value],
     ["blue comes before red", "png-writer.c", "store_changed", "p, p, 2, 1, 0, 3,", "p, p, 0, 1, 2, 3,", value],
     ["the last pixels of a row take the marks of the first ones", "png-writer.c", "fill_changes", "marks_from(marks, c->left + x) & ((1", "marks_from(marks, c->left) & ((1", value],
+    ["only the first piece of some data is written", "output.c", "output_write", "(const uint8_t *) data + at, n - at)", "(const uint8_t *) data, n - at)", keeps],
+    ["a copy leaves out the first byte of each further piece", "output.c", "copy_part", "(Place) { p->next, 0", "(Place) { p->next, 1", value],
+    ["what is written doesn't count", "output.c", "output_used", "	o->size += now;\n", "", value],
 ];

@@ -5,14 +5,14 @@
 Piece *
 new_piece(size_t room)
 {
-	Piece *const p = room <= UINT32_MAX - sizeof(*p) ? malloc(sizeof(*p) + room) : NULL;
+	Piece *const p = room <= LARGEST_PIECE ? malloc(sizeof(*p) + room) : NULL;
 	if (p)
 		*p = (Piece) { .data = (uint8_t *) (p + 1), .room = room };
 	return p;
 }
 
 void
-copy_bytes(uint8_t *to, const uint8_t *from, size_t n)
+copy_bytes(uint8_t *to, const uint8_t *from, size_t n only_proof(, uint32_t i))
 {
 	memcpy(to, from, n);
 }
@@ -23,6 +23,7 @@ static void
 append(Output *o, Piece *p)
 {
 	Piece *const last = piece_at(o->last);
+	only_proof(o->left = p->room - p->size;)
 	if (last) {
 		p->next = last->next;
 		last->next = p;
@@ -38,10 +39,11 @@ last_piece(Output *o, size_t least, size_t usual)
 PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes(*o, heap)
-	gives(returned == NULL || (PIECE(returned) && returned->room - returned->size >= least))
+	gives(returned == NULL || (PIECE(returned) && returned->room - returned->size >= least && returned->room - returned->size == o->left))
+	gives(OUTPUT_STAYS(o) && (returned != NULL || heap_can_fail || (least > usual ? least : usual) > LARGEST_PIECE))
 )
 {
-	Piece *const last = piece_at(o->last);
+	Piece *const last = last_at(o);
 	if (last && last->room - last->size >= least)
 		return last;
 	Piece *const left = last ? piece_at(last->next) : NULL;
@@ -49,6 +51,8 @@ PROMISE(
 		left->size = 0;
 		check_piece(left);
 		o->last = left;
+		only_proof(o->left = left->room;)
+		check_last(o, left);
 		return left;
 	}
 	Piece *const p = new_piece(least > usual ? least : usual);
@@ -76,13 +80,15 @@ output_space(Output *o, size_t least, size_t *room)
 void
 output_used(Output *o, size_t n)
 {
-	Piece *const p = piece_at(o->last);
+	Piece *const p = last_at(o);
 	const size_t most = p ? p->room - p->size : 0, now = n < most ? n : most;
 	if (p) {
 		p->size += now;
 		check_piece(p);
 	}
 	o->size += now;
+	only_proof(o->left -= now;)
+	check_last(o, p);
 }
 
 uint8_t *
@@ -102,7 +108,7 @@ write_part(Output *o, const uint8_t *data, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)) && n > 0 && object(data, n))
 	writes(*o, heap)
-	gives(returned <= n)
+	gives(returned <= n && (returned || heap_can_fail) && OUTPUT_GETS(o, data, returned))
 )
 {
 	size_t room;
@@ -110,7 +116,11 @@ PROMISE(
 	if (!p)
 		return 0;
 	const size_t now = n < room ? n : room;
-	copy_bytes(p, data, now);
+	only_proof(const uint32_t next = (uint32_t) output_place - (uint32_t) o->size;)
+	copy_bytes(p, data, now only_proof(, next));
+	only_proof(o->seen = next < now ? p[next] : o->seen;)
+	only_proof(const uint32_t source = (uint32_t) output_source - (uint32_t) o->size;)
+	only_proof(o->source = source < now ? p[source] : o->source;)
 	output_used(o, now);
 	return now;
 }
@@ -119,7 +129,13 @@ int
 output_write(Output *o, const void *data, size_t n)
 {
 	for (size_t at = 0; at < n;)
-	LOOP(writes(at, *o, heap) keeps(at <= n) lessens(n - at))
+	LOOP(
+		writes(at, *o, heap)
+		keeps(at <= n && o->size == entered(o->size) + at)
+		keeps(o->seen == ((uint32_t) output_place - (uint32_t) entered(o->size) < at ? ((const uint8_t *) data)[(uint32_t) output_place - (uint32_t) entered(o->size)] : entered(o->seen)))
+		keeps((uint32_t) output_source - (uint32_t) entered(o->size) < at || o->source == entered(o->source))
+		lessens(n - at)
+	)
 	{
 		const size_t now = write_part(o, (const uint8_t *) data + at, n - at);
 		if (!now)
@@ -136,15 +152,19 @@ copy_part(Output *o, Place *from, size_t *n)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(from, sizeof(Place)) && object(n, sizeof(size_t)))
 	writes(*o, *from, *n, heap)
+	/* The next piece is copied from its first byte on. */
+	gives(!returned || from->at == 0)
+	gives(returned || heap_can_fail || before(from->number) == 0 || before(from->number) >= before(o->size))
+	gives(!returned || (*n <= before(*n) && OUTPUT_COPIES(o, before(from->number), before(*n) - *n) && from->number == (uint32_t) (before(from->number) + (before(*n) - *n))))
 )
 {
-	const Piece *const p = piece_at(from->piece);
+	const Piece *const p = source_at(o, from);
 	if (!p || from->at > p->size)
 		return 0;
 	const size_t here = p->size - from->at, now = *n < here ? *n : here;
 	if (!output_write(o, p->data + from->at, now))
 		return 0;
-	*from = (Place) { p->next, 0 };
+	*from = (Place) { p->next, 0 only_proof(, from->number + now) };
 	*n -= now;
 	return 1;
 }
@@ -152,9 +172,15 @@ PROMISE(
 int
 output_copy(Output *o, Place from, size_t n)
 {
-	/* Pieces can be empty, but the memory has no room for more than these. */
-	for (size_t pieces = UINT32_MAX / sizeof(Piece); n && pieces; pieces--)
-	LOOP(writes(pieces, n, from, *o, heap) lessens(pieces))
+	for (size_t pieces = UINT32_MAX / sizeof(Piece); n && pieces_left(pieces); pieces--)
+	LOOP(
+		writes(pieces, n, from, *o, heap)
+		keeps(n <= entered(n) && o->size == entered(o->size) + (entered(n) - n) && from.number == (uint32_t) (entered(from.number) + (entered(n) - n)))
+		keeps((uint32_t) output_source - (uint32_t) entered(o->size) < entered(n) - n || o->source == entered(o->source))
+		keeps((uint32_t) output_place - (uint32_t) entered(o->size) >= entered(n) - n ? o->seen == entered(o->seen) : OUTPUT_WRAPS(entered(o->size), entered(n) - n) || output_source >= entered(o->size) || (uint32_t) output_source - (uint32_t) entered(o->size) < entered(n) - n ||
+			(uint32_t) output_source - entered(from.number) != (uint32_t) output_place - (uint32_t) entered(o->size) || o->seen == entered(o->source))
+		lessens(pieces)
+	)
 		if (!copy_part(o, &from, &n))
 			return 0;
 	return !n;
@@ -173,6 +199,8 @@ output_take(Output *o, void *data, size_t n)
 	check_piece(p);
 	append(o, p);
 	o->size += n;
+	only_proof(o->seen = (uint32_t) output_place - (uint32_t) (o->size - n) < n ? ((const uint8_t *) data)[(uint32_t) output_place - (uint32_t) (o->size - n)] : o->seen;)
+	only_proof(o->source = (uint32_t) output_source - (uint32_t) (o->size - n) < n ? ((const uint8_t *) data)[(uint32_t) output_source - (uint32_t) (o->size - n)] : o->source;)
 	return 1;
 }
 
@@ -197,6 +225,7 @@ output_replace(Output *o, size_t old, size_t n)
 		first->room -= old;
 	}
 	check_piece(first);
+	only_proof(o->left = o->first == o->last ? first->room - first->size : o->left;)
 	o->first = p;
 	o->size += n - old;
 	return p->data;
@@ -213,7 +242,7 @@ Place
 output_end(const Output *o)
 {
 	const Piece *const p = piece_at(o->last);
-	return (Place) { p, p ? p->size : 0 };
+	return (Place) { p, p ? p->size : 0 only_proof(, o->size) };
 }
 
 /* Free the piece behind this one. Returns whether there was one. */
@@ -258,6 +287,8 @@ output_rewind(Output *o)
 		check_piece(p);
 	}
 	*o = (Output) { .first = p, .last = p };
+	only_proof(o->left = p ? p->room : 0;)
+	check_last(o, p);
 }
 
 /* Free the first piece. Returns whether there was one. */

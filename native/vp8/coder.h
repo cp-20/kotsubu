@@ -547,7 +547,7 @@ PROMISE(
 	Piece *const more = room > old->room ? new_piece(room) : NULL;
 	if (!more || room - old->size < LANE_BYTES)
 		return NULL;
-	copy_bytes(more->data, old->data, old->size);
+	copy_bytes(more->data, old->data, old->size only_proof(, 0));
 	more->size = old->size;
 	check_piece(more);
 	free(old);

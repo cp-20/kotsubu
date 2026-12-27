@@ -2505,7 +2505,7 @@ PROMISE(
 	Piece *const bytes = new_piece(head + modes.symbols + LANE_BYTES + 1);
 	if (!bytes || bytes->room < head)
 		return 0;
-	copy_bytes(bytes->data, v->head, head);
+	copy_bytes(bytes->data, v->head, head only_proof(, 0));
 	bytes->size = head;
 	check_piece(bytes);
 	v->list[mode_part(v, picture)] = (Partition) { .now = modes, .modes = 1, .bytes = bytes, .coder = v->prefix, .next = -1 };

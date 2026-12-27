@@ -17,17 +17,45 @@ typedef struct Piece {
 typedef struct {
 	Piece *first, *last;
 	size_t size;                 /* of all pieces */
+	/* What the proofs follow: the room at the end of the last piece, and the bytes at output_place and output_source. */
+	only_proof(uint32_t left; uint8_t seen, source;)
 } Output;
+
+/* Any place in an output. A proof only looks at the byte there, so what it proves is true for all of them. */
+anything(output_place);
+/* Another one, for those that copy a part: it can be where the byte at output_place comes from. */
+anything(output_source);
+/* In gives(): n bytes from here are the next ones, and those before stay. */
+#define OUTPUT_GROWS(o, n) ((o)->size == before((o)->size) + (n))
+#define OUTPUT_NEXT(o) ((uint32_t) output_place - (uint32_t) before((o)->size))
+/* The byte at output_source stays, unless it's one of the next n. */
+#define SOURCE_NEXT(o) ((uint32_t) output_source - (uint32_t) before((o)->size))
+#define SOURCE_STAYS(o, n) (SOURCE_NEXT(o) < (n) || (o)->source == before((o)->source))
+#define OUTPUT_GETS(o, data, n) (OUTPUT_GROWS(o, n) && (o)->seen == (OUTPUT_NEXT(o) < (n) ? ((const uint8_t *) (data))[OUTPUT_NEXT(o)] : before((o)->seen)) && SOURCE_STAYS(o, n))
+/* Those before stay, and the caller writes what is new. */
+#define OUTPUT_KEEPS(o) ((o)->seen == before((o)->seen) && (o)->source == before((o)->source))
+#define OUTPUT_STAYS(o) (OUTPUT_GROWS(o, 0) && OUTPUT_KEEPS(o))
+/* It gets n bytes, about which this says nothing, and those before stay. */
+#define OUTPUT_MORE(o, n) (OUTPUT_GROWS(o, n) && (OUTPUT_NEXT(o) < (n) || (o)->seen == before((o)->seen)) && SOURCE_STAYS(o, n))
+/* With n more bytes, it would have more than the numbers of these places can say. No memory has room for that. */
+#define OUTPUT_WRAPS(size, n) ((uint32_t) ((size) + (n)) < (n))
+/* It gets n bytes that it has from place `from` on. */
+#define OUTPUT_COPIES(o, from, n) (OUTPUT_GROWS(o, n) && SOURCE_STAYS(o, n) && \
+	(OUTPUT_NEXT(o) < (n) ? OUTPUT_WRAPS(before((o)->size), n) || output_source >= before((o)->size) || SOURCE_NEXT(o) < (n) || (uint32_t) output_source - (from) != OUTPUT_NEXT(o) || (o)->seen == before((o)->source) : \
+		(o)->seen == before((o)->seen)))
 
 /* A byte of an output, maybe the next one to be written */
 typedef struct {
 	const Piece *piece;
 	size_t at;
+	only_proof(uint32_t number;)         /* the bytes in front of it, in all pieces */
 } Place;
 
 /* A new piece usually has room for USUAL_ROOM bytes. The most that a writer adds at once is a segment of a JPEG file: two
  * bytes for its marker, and up to 65,535 that begin with this number. The plans for memory have pieces of this size: MOST_PIECE. */
 enum { USUAL_ROOM = 1 << 16, MOST_ADDED = 2 + 65535 };
+/* The most bytes for which there can be a piece */
+#define LARGEST_PIECE (UINT32_MAX - sizeof(Piece))
 
 /* All of these return NULL or 0 if memory runs out. An output starts with
  * zeros. What they return stays valid until output_clear(). */
@@ -38,17 +66,21 @@ PROMISE(
 	needs(object(o, sizeof(Output)) && n <= MOST_ADDED)
 	writes(*o, heap)
 	gives(returned == NULL || object(returned, n))
+	gives(OUTPUT_GROWS(o, returned == NULL ? 0 : n) && OUTPUT_KEEPS(o))
+	gives(returned != NULL || heap_can_fail)
 );
 int output_write(Output *o, const void *data, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(data, n))
 	writes(*o, heap)
+	gives(returned ? OUTPUT_GETS(o, data, n) : heap_can_fail)
 );
 /* Append a copy of n bytes which it already has. */
 int output_copy(Output *o, Place from, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes(*o, heap)
+	gives(returned ? OUTPUT_COPIES(o, from.number, n) : heap_can_fail || OUTPUT_WRAPS(before(o->size), n) || from.number == 0 || from.number + (uint64_t) n > before(o->size))
 );
 /* Append data from malloc(), which now belongs to the output. */
 int output_take(Output *o, void *data, size_t n)
@@ -56,6 +88,7 @@ PROMISE(
 	needs(object(o, sizeof(Output)) && object(data, n) && __CPROVER_is_freeable(data))
 	writes(*o, heap)
 	frees(data)
+	gives(returned ? OUTPUT_GETS(o, data, n) : heap_can_fail)
 );
 /* Replace the first bytes of the first piece. The caller writes the new ones. */
 uint8_t *output_replace(Output *o, size_t old, size_t n)
@@ -63,6 +96,7 @@ PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes(*o, heap)
 	gives(returned == NULL || object(returned, n))
+	gives(OUTPUT_GROWS(o, returned == NULL ? 0 : n - old))
 );
 /* The first n bytes, or NULL if they do not follow each other. */
 const uint8_t *output_start(const Output *o, size_t n)
@@ -80,6 +114,7 @@ Place output_end(const Output *o)
 PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes()
+	gives(returned.number == (uint32_t) o->size)
 );
 
 /* Go back to a place that output_end() returned, when there was already a piece, and to the size
@@ -96,12 +131,14 @@ uint8_t *output_space(Output *o, size_t least, size_t *room)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)) && least <= MOST_ADDED)
 	writes(*o, *room, heap)
-	gives(missing(returned) || (object(returned, *room) && *room >= least))
+	gives(missing(returned) || (object(returned, *room) && *room >= least && o->left == *room))
+	gives(OUTPUT_STAYS(o) && (returned != NULL || heap_can_fail))
 );
 void output_used(Output *o, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes(*o)
+	gives(OUTPUT_GROWS(o, n < before(o->left) ? n : before(o->left)) && OUTPUT_KEEPS(o))
 );
 
 /* ---- For other sizes ---- */
@@ -111,7 +148,8 @@ uint8_t *output_room(Output *o, size_t least, size_t usual, size_t *room)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)))
 	writes(*o, *room, heap)
-	gives(returned == NULL || (*room >= least && object(returned, *room)))
+	gives(returned == NULL || (*room >= least && object(returned, *room) && o->left == *room))
+	gives(OUTPUT_STAYS(o) && (returned != NULL || heap_can_fail || (least > usual ? least : usual) > LARGEST_PIECE))
 );
 /* Begin again, and use the same pieces. Until then, they stay behind the last one. */
 void output_rewind(Output *o)
@@ -141,6 +179,53 @@ PROMISE(
 	return (Piece *) p;
 }
 
+/* The piece of a place that output_end() has given. What is written stays there, so this piece has the byte at output_source if that is in it.
+ * There is one, unless the place is at the end, or was at the start of an empty output. Proof: trusted */
+static inline const Piece *
+source_at(const Output *o, const Place *from)
+PROMISE(
+	needs(object(o, sizeof(Output)) && object(from, sizeof(Place)))
+	writes()
+	gives(returned == NULL || (PIECE(returned) && from->at <= returned->size))
+	gives(returned != NULL || from->number == 0 || from->number >= o->size)
+	gives(returned == NULL || from->at > returned->size || output_source >= o->size || (uint32_t) output_source - from->number >= returned->size - from->at ||
+		returned->data[from->at + ((uint32_t) output_source - from->number)] == o->source)
+)
+{
+	return from->piece;
+}
+
+/* Pieces can be empty, but the memory has no room for so many. Proof: trusted */
+static inline int
+pieces_left(size_t pieces)
+PROMISE(needs(1) writes() gives(returned == 1 && pieces > 0))
+{
+	return pieces > 0;
+}
+
+/* The last piece, which has as much room as the last function that changed it has left. Each one ends with
+ * check_last(). Proof: trusted */
+static inline Piece *
+last_at(const Output *o)
+PROMISE(
+	needs(object(o, sizeof(Output)))
+	writes()
+	gives(returned == NULL ? o->left == 0 : PIECE(returned) && returned->room - returned->size == o->left)
+)
+{
+	return o->last;
+}
+
+static inline void
+check_last(const Output *o, const Piece *p)
+PROMISE(
+	needs(object(o, sizeof(Output)) && (p == NULL ? o->left == 0 : PIECE(p) && p->room - p->size == o->left))
+	writes()
+)
+{
+	(void) o, (void) p;
+}
+
 /* Everything that changes a piece calls this afterwards. It does nothing, but
  * proofs check here that PIECE() is still true. */
 static inline void
@@ -150,16 +235,18 @@ PROMISE(needs(PIECE(p)) writes())
 	(void) p;
 }
 
-/* An empty piece, for which free() is enough */
+/* An empty piece, for which free() is enough. No memory has room for more than LARGEST_PIECE. */
 Piece *new_piece(size_t room)
 PROMISE(
 	needs(1)
 	writes(heap)
+	gives(returned != NULL || heap_can_fail || room > LARGEST_PIECE)
 	gives(returned == NULL || (PIECE(returned) && returned->room == room && returned->size == 0))
 );
-/* Copies next to calls that return new memory would take the prover very long. */
-void copy_bytes(uint8_t *to, const uint8_t *from, size_t n)
+/* Copies next to calls that return new memory would take the prover very long. It only looks at byte i. */
+void copy_bytes(uint8_t *to, const uint8_t *from, size_t n only_proof(, uint32_t i))
 PROMISE(
 	needs(object(to, n) && object(from, n))
 	writes(whole(to))
+	gives(i >= n || to[i] == from[i])
 );
