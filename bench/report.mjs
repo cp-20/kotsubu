@@ -71,7 +71,7 @@ export function prepare(run, cloud, stages, quality) {
     const engines = ["kotsubu", "other"], factor = cloud?.factor ?? 1, main = run.results[run.settings[0].id];
     const list = pictures.filter(p => main[p.id]).map(p => ({
         id: p.id, group: p.group, title: p.title, author: p.author, license: credit(p.license), page: page(p),
-        kind: p.kind, width: p.width, height: p.height, frames: p.frames ?? 1, bytes: p.bytes ?? run.sizes[p.id], cloud: cloud?.times[p.id],
+        kind: p.kind, width: p.width, height: p.height, frames: p.frames ?? 1, bytes: p.bytes ?? run.sizes[p.id],
         // [milliseconds, bytes, similarity, what differs], or why there is no result
         results: Object.fromEntries(engines.filter(e => main[p.id][e]).map(e => [e, Array.isArray(main[p.id][e]) ? [round(main[p.id][e][0] * factor), ...main[p.id][e].slice(1)] : main[p.id][e]])),
     }));

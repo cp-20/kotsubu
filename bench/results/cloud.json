@@ -1,20 +1,18 @@
 {
-  "date": "2026-12-26",
-  "factor": 1.88,
-  "low": 1.43,
-  "high": 2.31,
+  "date": "2026-12-28",
+  "factor": 2.3,
+  "low": 2.1,
+  "high": 2.6,
   "start": 109,
   "times": {
-    "recordings/021": 5.25,
-    "recordings/000": 3,
-    "screens-webp/086": 4,
-    "drawings/061": 3.33,
-    "photos/076": 2.75,
-    "large/022": 4,
-    "screens/001": 4.33,
-    "recordings/070": 3,
-    "photos/096": 4.33,
-    "screens-webp/040": 4.33,
-    "large/052": 5.6
+    "photos/014": 5.25,
+    "screens/005": 4.25,
+    "recordings/014": 5.5,
+    "phones/005": 5.75,
+    "large/052": 6.25,
+    "screens/021": 5.75,
+    "photos/001": 5.25,
+    "stickers/014": 5.67,
+    "drawings/012": 5.67
   }
 }
