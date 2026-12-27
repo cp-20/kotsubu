@@ -181,7 +181,7 @@ test("dots don't cover each other, and the ticks of an axis are round", () => {
 
 test("every file of the native code belongs to a stage", () => {
     const stage = stageOf();
-    for (const [name, wanted] of Object.entries({ png_reader_push: "read", vp8_more: "read", put_pixels: "read", resize_rows: "reduce", vp8_add: "write" })) assert.equal(stage(name), wanted, name);
+    for (const [name, wanted] of Object.entries({ png_places_apart: "read", vp8_more: "read", put_pixels: "read", resize_rows: "reduce", vp8_add: "write" })) assert.equal(stage(name), wanted, name);
     // Macros make these names.
     for (const [name, wanted] of Object.entries({ colors_and_cache_large: "read", plain_with_green: "read", add_columns_6: "reduce", compare_bytes: "write" })) assert.equal(stage(name), wanted, name);
     // Their callers say what these are for.
