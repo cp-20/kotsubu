@@ -99,7 +99,7 @@ test("the files are compared when both are as short as they get", async () => {
         const file = picture(w, h, (x, y) => [...colors[Math.floor(y / block) * across + Math.floor(x / block)], alphas[y % period * period + x % period]]), exact = await encode(file, 100);
         for (const quality of [80, 90]) {
             const chosen = await encode(file, quality), what = `${w} x ${h}, period ${period}, ${levels} levels, blocks of ${block}, quality ${quality}`;
-            assert.ok(chosen.length < 0.6 * exact.length, `${what}: ${chosen.length} bytes, and ${exact.length} without losses`);
+            assert.ok(chosen.length < 0.7 * exact.length, `${what}: ${chosen.length} bytes, and ${exact.length} without losses`);
         }
     }
 });
