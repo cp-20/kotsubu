@@ -151,7 +151,8 @@ PROMISE(
  * are UINT32_MAX, like all numbers which are too large. */
 uint32_t tiff_integer(const Tiff *t, TiffValues v, uint32_t i)
 PROMISE(needs(TIFF_FILE(t) && TIFF_VALUES(t, v) && i < v.count) writes());
-/* The nearest double, because the difference of two of them can be small. */
+/* The nearest double, because the difference of two of them can be small. Only different fractions with
+ * denominators of several millions can become the same. */
 double tiff_real(const Tiff *t, TiffValues v, uint32_t i)
 PROMISE(needs(TIFF_FILE(t) && TIFF_VALUES(t, v) && i < v.count) writes());
 

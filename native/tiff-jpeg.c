@@ -16,8 +16,11 @@ struct TiffJpeg {
 };
 /* In promises: the reader is behind its start, or there is none, and then all rows are empty. */
 #define TIFF_JPEG(j) (object(j, sizeof(TiffJpeg)) && TIFF_JPEG_STAYS(j))
-#define TIFF_JPEG_STAYS(j) (OWNED((j)->owned) && ((j)->reader == NULL ? (j)->next >= 0 && (j)->rows == 0 : (j)->next >= 0 && (j)->rows <= MOST_SAMPLES && \
-	object((j)->reader, sizeof(JpegReader)) && READER_INPUT((j)->reader) && SAMPLES_READY((j)->reader) && (j)->bytes == SAMPLES_BYTES((j)->reader)))
+#define TIFF_JPEG_STAYS(j) (OWNED((j)->owned) && TIFF_JPEG_READY(j))
+#define TIFF_JPEG_READY(j) ((j)->reader == NULL ? (j)->next >= 0 && (j)->rows == 0 : (j)->next >= 0 && (j)->rows <= MOST_SAMPLES && \
+	object((j)->reader, sizeof(JpegReader)) && READER_INPUT((j)->reader) && SAMPLES_READY((j)->reader) && (j)->bytes == SAMPLES_BYTES((j)->reader))
+/* For the next row. This doesn't mention the block of an old tile, because the data is in there, and object() means different ones. */
+#define TIFF_JPEG_ROWS(j) (object(j, sizeof(TiffJpeg)) && TIFF_JPEG_READY(j))
 #define TIFF_JPEG_DATA(j) ((j)->reader == NULL || object((j)->data, (j)->size))
 /* What changes with a row, and what goes away */
 #define TIFF_JPEG_CHANGES(j) whole(j); (j)->reader != NULL: FIELDS((j)->reader, base, filled), whole((j)->reader->coefficients), whole((j)->reader->samples); \

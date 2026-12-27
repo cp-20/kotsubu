@@ -49,6 +49,7 @@ PROMISE(
 /* In promises, only tiff-jpeg.c knows what it has. Its data has to stay where it is. */
 #ifndef TIFF_JPEG
 #define TIFF_JPEG(j) object(j, 1)
+#define TIFF_JPEG_ROWS(j) object(j, 1)
 #define TIFF_JPEG_DATA(j) 1
 #define TIFF_JPEG_STAYS(j) 1
 #define TIFF_JPEG_CHANGES(j) whole(j)
@@ -72,6 +73,6 @@ PROMISE(
 /* Decode the next row. Returns 0 if the data is damaged. */
 int tiff_jpeg_row(TiffJpeg *j, const Tiff *t, uint8_t *out)
 PROMISE(
-	needs(TIFF_JPEG(j) && TIFF_JPEG_DATA(j) && object(t, sizeof(Tiff)) && t->row_bytes <= 2 * TIFF_MOST_ROW && object(out, t->row_bytes))
+	needs(TIFF_JPEG_ROWS(j) && TIFF_JPEG_DATA(j) && object(t, sizeof(Tiff)) && t->row_bytes <= 2 * TIFF_MOST_ROW && object(out, t->row_bytes))
 	writes(TIFF_JPEG_CHANGES(j)) writes(whole(out))
 );

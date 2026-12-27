@@ -17,12 +17,15 @@ struct TiffPixels {
 		struct { double black[4], scale[4]; } range; /* from samples to light in RGB and CMYK */
 	};
 	uint8_t palette_scale;         /* from a palette sample to 0..255 for opacity */
-	uint8_t associated, ranged;
-	uint8_t early;                 /* associated samples that aren't proportional to light: undo the opacity in them */
+	uint8_t associated, ranged, lightness;
+	uint8_t early;                 /* undo the opacity before the conversion to RGB with 8 bits, see tiff_pixels_start() */
 	uint8_t few[48];               /* the first 16 colors: blue, green, red */
-	/* TIFF_YCC: 65536 times what the samples add to the colors. The brightness has a half more, because
-	 * colors are rounded down at the end. */
-	int brightness[256], red[256], blue[256], green_r[256], green_b[256];
+	union {
+		uint16_t map[3][256];      /* TIFF_PALETTE: red, green and blue with all bits */
+		/* TIFF_YCC: 65536 times what the samples add to the colors. The brightness has a half more, because
+		 * colors are rounded down at the end. */
+		struct { int brightness[256], red[256], blue[256], green_r[256], green_b[256]; };
+	};
 	/* TIFF_LAB */
 	float white_x, white_z;
 	uint8_t curve[LAST_LEVEL + 1];

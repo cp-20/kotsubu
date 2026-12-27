@@ -263,8 +263,8 @@ exact_lightness(double l)
 }
 
 /* The color of a pixel: red, green, blue and alpha. off: how far it can be from that. Section 18: associated samples are
- * multiplied by the opacity, whatever they mean. If they are proportional to light, the order doesn't matter,
- * and the opacity goes out of the rounded colors. This is also so if 0 is white: other programs agree on that. */
+ * multiplied by the opacity, whatever they mean. The colors of a palette are, too. If samples are proportional to light,
+ * the order doesn't matter, and the opacity goes out of the rounded colors. This is also so if 0 is white: other programs agree on that. */
 static void
 exact_color(const Tiff *t, const uint8_t *s, double color[4], double off[4])
 {
@@ -272,7 +272,7 @@ exact_color(const Tiff *t, const uint8_t *s, double color[4], double off[4])
 	const double most = is_wide(t) ? 65535 : 255, scale = t->colors == TIFF_PALETTE ? 255 / (count - 1) : 1;
 	const double a = t->alpha ? sample(t, s, at) * scale / most : 1;
 	const int associated = t->alpha == TIFF_ASSOCIATED && a > 0;
-	const int linear = t->colors != TIFF_CMYK && t->colors != TIFF_LAB && t->colors != TIFF_LIGHTNESS;
+	const int linear = t->colors == TIFF_GRAY || t->colors == TIFF_RGB || t->colors == TIFF_YCC;
 	const double times = associated && !linear ? 1 / a : 1;
 	double v[4] = { 0 };
 	for (int k = 0; k < t->channels; k++) {
@@ -288,7 +288,7 @@ exact_color(const Tiff *t, const uint8_t *s, double color[4], double off[4])
 			color[k] = t->inverted ? 255 - s[0] : s[0];
 			break;
 		case TIFF_PALETTE:
-			color[k] = s[0] >= count ? 0 : lround(number(t, t->file + 2 * (k * count + s[0]), 2) * 255. / 65535);
+			color[k] = s[0] >= count ? 0 : fmin(number(t, t->file + 2 * (k * count + s[0]), 2) * 255. / 65535 * times, 255);
 			break;
 		case TIFF_CMYK:
 			color[k] = 255 * (1 - v[k]) * (1 - v[3]);

@@ -6,7 +6,7 @@ const pixels = (what, name, from, to, ...reason) => [what, "tiff-pixels.c", name
 const jpeg = (what, name, from, to, ...reason) => [what, "tiff-jpeg.c", name, from, to, ...reason];
 
 export default [
-    pixels("samples without an opacity are divided by it", "tiff_pixels_start", "p->early = p->associated && p->alpha && (", "p->early = p->associated && ("),
+    pixels("samples without an opacity are divided by it", "tiff_pixels_start", "p->early = p->associated && p->alpha && ", "p->early = p->associated && "),
     pixels("inks are divided by an opacity of 0", "associated_row", "		if (a)\n			associated_pixel", "		if (1)\n			associated_pixel", calls("associated_pixel")),
     jpeg("a tile can have any width", "join_old_tile", "if (t->part_w > 8192 || t->part_h > 8192 ||", "if (t->part_h > 8192 ||", calls("put_old_file")),
     jpeg("a tile begins behind its place", "join_old_tile", ".front = size, .at = at };", ".front = size, .at = at + 1 };", calls("put_old_file")),

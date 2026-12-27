@@ -46,7 +46,10 @@ PROMISE(
 		return 422;
 	for (int i = 0; i < 256; i++)
 	COUNTS(i, 256, whole(p))
+	{
 		p->palette[i] = 0xff000000;
+		p->map[0][i] = p->map[1][i] = p->map[2][i] = 0;
+	}
 	for (uint32_t i = 0; i < count; i++)
 	COUNTS(i, count, whole(p))
 		for (int k = 0; k < 3; k++)
@@ -54,6 +57,7 @@ PROMISE(
 		{
 			const uint16_t v = tiff_integer(t, t->palette, k * count + i);
 			p->palette[i] |= ((v + 128) / 257) << (16 - 8 * k);
+			p->map[k][i] = v;
 		}
 	for (int i = 0; i < 48; i++)
 	COUNTS(i, 48, whole(p))
@@ -205,11 +209,13 @@ tiff_pixels_start(TiffPixels *p, const Tiff *t)
 	const int alpha = t->channels + (t->planar ? 0 : t->skip);
 	p->alpha = t->alpha && alpha < p->step ? alpha : 0;
 	p->associated = t->alpha == TIFF_ASSOCIATED;
-	/* Where 0 is white, other programs agree that the light was multiplied, and not the darkness. */
-	p->early = p->associated && p->alpha && (t->colors == TIFF_CMYK || t->colors == TIFF_LAB || t->colors == TIFF_LIGHTNESS);
+	/* These samples aren't proportional to light, and the colors of a palette have 16 bits. Where 0 is white, other
+	 * programs agree that the light was multiplied, and not the darkness. */
+	p->early = p->associated && p->alpha && t->colors != TIFF_GRAY && t->colors != TIFF_RGB && t->colors != TIFF_YCC;
 	p->wide = TIFF_WIDE(t);
 	p->across = t->across_y;
 	p->down = t->down_y;
+	p->lightness = t->colors == TIFF_LIGHTNESS;
 	p->palette_scale = t->colors == TIFF_PALETTE ? 255 / ((1 << t->bits) - 1) : 1;
 	return status;
 }
@@ -491,6 +497,28 @@ PROMISE(needs(ROW(p, in, out, count) && p->alpha && !p->wide) writes(whole(out))
 	}
 }
 
+/* Colors of a palette that were multiplied by the opacity */
+static void
+associated_palette_row(const TiffPixels *p, const uint8_t *in, uint8_t *row, int count)
+PROMISE(needs(ROW(p, in, row, count) && p->alpha && !p->wide) writes(whole(row)))
+{
+	const int step = p->step;
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(row))
+	{
+		const uint8_t *const s = in + line_start(x, count, step);
+		uint8_t *const out = row + 4 * x;
+		out[3] = s[p->alpha] * p->palette_scale;
+		const unsigned a = 257 * out[3];
+		for (int k = 0; k < 3; k++)
+		COUNTS(k, 3, whole(row))
+		{
+			const unsigned v = p->map[k][s[0]];
+			out[2 - k] = v < a ? (v * 255 + a / 2) / a : 255;
+		}
+	}
+}
+
 /* Inks and L*a*b* whose samples v were multiplied by the opacity a. It uses all bits of both. */
 static void
 associated_pixel(const TiffPixels *p, uint8_t *out, const int v[4], int a)
@@ -574,8 +602,10 @@ tiff_pixels(const TiffPixels *p, const uint8_t *samples, uint8_t *out, int count
 		gray_row(p, samples, out, count);
 	else if (p->colors == TIFF_PALETTE && p->step == 1 && p->palette_scale > 1)
 		few_colors_row(p, samples, out, count);
-	else if (p->colors == TIFF_PALETTE && p->early)
+	else if (p->colors == TIFF_PALETTE && p->early && p->lightness)
 		associated_lightness_row(p, samples, out, count);
+	else if (p->colors == TIFF_PALETTE && p->early)
+		associated_palette_row(p, samples, out, count);
 	else if (p->colors == TIFF_GRAY || p->colors == TIFF_PALETTE)
 		palette_row(p, samples, out, count);
 	else if (p->colors == TIFF_YCC)

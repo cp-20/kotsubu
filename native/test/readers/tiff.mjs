@@ -4,7 +4,7 @@
 import sharp from "sharp";
 import { bySharp, check, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights, ours } from "./programs.mjs";
 import { chance, many, pixels } from "./sources.mjs";
-import { closeLevels, extra, fax, layout, lightness, oldLossless, opacity, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
+import { closeLevels, extra, fadedPalette, fax, layout, lightness, oldLossless, opacity, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
 
 const random = chance(59), { some, one, often, between, noise } = random;
 
@@ -92,6 +92,7 @@ const limits = [false, true].flatMap(ink => (ink ? [8] : [8, 16]).flatMap(bits =
 await compare("files with ranges for RGB and CMYK", limits);
 const maps = [4, 8].flatMap(bits => [false, true].flatMap(big => [128, 255, 256, 65535].map(high => palette(random, bits, big, high))));
 await compare("palettes with 16-bit colors", maps);
+await compare("palettes with associated opacity", [4, 8].flatMap(bits => many(8, i => fadedPalette(random, bits, i % 2 === 1))));
 const planar = [[2, 1], [2, 2], [4, 1], [4, 2], [4, 4]].flatMap(([across, down]) => many(8, i => {
     const { planes, ...file } = yccPlanes(random, across, down, i & 1, i >> 1 & 1, i + 1);
     const known = fromPlanes(planes, file.w, file.h, { across, down, matrix: 6 }, { black: 0, white: 255, none: 128, step: 1 });

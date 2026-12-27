@@ -65,9 +65,11 @@ export function oldLossless({ some, between }, n, predictor, shift, complete, ti
     const all = bytes(strips.flatMap((s, i) => i ? [255, 208 + (i - 1) % 8, s] : [s])), tail = bytes(255, 217), jpeg = bytes(head, all, tail);
     const tags = { 256: w, 257: h, 258: repeat(8), 262: n === 1 ? 1 : 2, 274: orientation, 277: n, 278: h, 284: 1 };
     const old = { ...tags, 259: 6, 512: 14, 515: interval, 517: repeat(predictor), ...shift && { 518: repeat(shift) }, 520: repeat(complete ? 15 : 8) };
-    const tiles = tiled && many(Math.ceil(h / 16) * line / tileW, i => scan(i * tileW % line, Math.floor(i * tileW / line) * 16, tileW, 16));
+    // There can be more restarts inside of each tile.
+    const each = [1, 2, 8, 16][some(4)], tiles = tiled && many(Math.ceil(h / 16) * line / tileW, i => bytes(many(16 / each, k =>
+        [...k ? [255, 208 + (k - 1) % 8] : [], scan(i * tileW % line, Math.floor(i * tileW / line) * 16 + k * each, tileW, each)]).flat()));
     const file = complete ? tiff([all], { ...old, 513: 8, 514: jpeg.length }, big, head, tail) :
-        tiled ? tiff(tiles, { ...old, 278: h, 322: tileW, 323: 16, 515: tileW * 16 }, big, table) : tiff(strips, { ...old, 278: rows }, big, table);
+        tiled ? tiff(tiles, { ...old, 278: h, 322: tileW, 323: 16, 515: tileW * each }, big, table) : tiff(strips, { ...old, 278: rows }, big, table);
     const known = many(w * h, i => [...[0, 1, 2].map(j => values[n * (Math.floor(i / w) * line + i % w) + (n === 1 ? 0 : j)] << shift), 255]);
     return { file, modern: tiff([jpeg], { ...tags, 259: 7 }, big), w, h, known, orientation, format: "tiff",
         kind: `old lossless JPEG, ${w} × ${h} with ${n} channels, predictor ${predictor}, shift ${shift}, complete ${complete}, ${tiled ? `tiles with ${tileW} columns` : "strips"}` };
@@ -214,6 +216,16 @@ export function lightness({ some }, alpha, planar, jpeg) {
     return { ...picture, known, kind: `L* only, alpha ${alpha}, planar ${planar}, JPEG ${jpeg}` };
 }
 
+// The same with colors that were multiplied by the opacity of their pixels (section 18). All of their bits count.
+export function fadedPalette({ some, between }, bits, planar) {
+    const w = 16, h = 16, count = 1 << bits, scale = 255 / (count - 1), values = many(w * h, i => i % count), alpha = many(count, () => between(1, count - 1));
+    const colors = many(3 * count, i => Math.round(some(65536) * alpha[i % count] * scale / 255)), pack = v => Buffer.from(bits === 8 ? v : parts(v, 2).map(([a, b]) => a << 4 | b));
+    const planes = planar ? [values, values.map(v => alpha[v])] : [values.flatMap(v => [v, alpha[v]])];
+    const file = tiff(planes.map(pack), { 256: w, 257: h, 258: [bits, bits], 259: 1, 262: 3, 277: 2, 278: h, 284: planar ? 2 : 1, 320: colors, 338: 1 }, some(2));
+    const known = values.map(v => [...many(3, i => colors[i * count + v] / 257), alpha[v] * scale]);
+    return { file, known, w, h, format: "tiff", kind: `${count} colors with associated opacity, planar ${planar}` };
+}
+
 // Section 18: samples of any kind can be multiplied by the opacity, and then they have to say the same as those which aren't.
 // `straight` is the same picture with samples that aren't multiplied. Its colors are only known without L*a*b*.
 export function opacity({ some, between }, colors, bits, associated, planar, skip, jpeg = false) {
@@ -253,6 +265,14 @@ const packBits = data => Buffer.concat(parts([...data], 100).map(bytes => bytes.
 
 const turnedBits = many(256, i => parseInt(i.toString(2).padStart(8, "0").split("").reverse().join(""), 2));
 
+// Any row of single bits as runs of one or no pixels (T.4 and T.6). Group 4 has such pairs, too, and they end at the end of the row.
+const runs = (row, end) => row.map((v, i) => (v ? "00110101010" : "000111") + (v || i === row.length - 1 && !end ? "" : "0000110111"));
+const faxed = (rows, compression) => {
+    const text = compression === 2 ? rows.map(row => runs(row).join("")).map(s => s.padEnd(Math.ceil(s.length / 8) * 8, "0")).join("") :
+        compression === 3 ? rows.map(row => "000000000001" + runs(row).join("")).join("") : rows.map(row => runs(row, true).map(s => "001" + s).join("")).join("") + "000000000001".repeat(2);
+    return Buffer.from(text.match(/.{1,8}/g).map(s => parseInt(s.padEnd(8, "0"), 2)));
+};
+
 // How rows can be in a file, and any samples with any meaning. Both have nothing to do with each other: `plain` has the same samples in
 // a single strip without compression, and shows the same.
 export function layout({ some, between, one, often }) {
@@ -280,18 +300,20 @@ export function layout({ some, between, one, often }) {
     const write = ({ tileW, rows, planar, compression, predictor, big, turned, orientation }) => {
         const all = [], width = tileW || w;
         for (const plane of planar ? many(n, k => k) : [-1]) for (let y = 0; y < h; y += rows) for (let x = 0; x < w; x += width) {
-            const lines = many(tileW ? rows : Math.min(rows, h - y), j => {
+            const single = [], lines = many(tileW ? rows : Math.min(rows, h - y), j => {
                 // What is outside of the picture has other samples.
                 const pixels = many(width, i => x + i < w && y + j < h ? values[(y + j) * w + x + i] : Array(n).fill(most));
-                return pack(planar ? pixels.map(pixel => pixel[plane]) : pixels.flat(), planar ? 1 : n, big, predictor);
+                const row = planar ? pixels.map(pixel => pixel[plane]) : pixels.flat();
+                single.push(row);
+                return pack(row, planar ? 1 : n, big, predictor);
             });
             // Each row begins with a new code of PackBits.
-            const data = compression === 32773 ? Buffer.concat(lines.map(packBits)) : Buffer.concat(lines), packed = { 5: lzw, 8: deflateSync }[compression]?.(data) ?? data;
+            const data = compression === 32773 ? Buffer.concat(lines.map(packBits)) : Buffer.concat(lines), packed = compression > 1 && compression < 5 ? faxed(single, compression) : { 5: lzw, 8: deflateSync }[compression]?.(data) ?? data;
             all.push(turned ? packed.map(v => turnedBits[v]) : packed);
         }
         return tiff(all, { ...tags, 259: compression, 274: orientation, 284: planar ? 2 : 1, 317: predictor, ...turned && { 266: 2 }, ...tileW ? { 322: tileW, 323: rows } : { 278: rows } }, big);
     };
-    const compression = one([1, 5, 8, 32773]), tileW = often(50) && 16 * between(1, 4), planar = n > 1 && often(50);
+    const planar = n > 1 && often(50), tileW = often(50) && 16 * between(1, 4), compression = one([1, 5, 8, 32773, ...bits === 1 && (planar || n === 1) ? [2, 3, 4] : []]);
     const way = { tileW, rows: tileW ? 16 * between(1, 3) : between(1, h), planar, compression, predictor: compression === 5 || compression === 8 ? one([1, 2, real ? 3 : 2]) : 1,
         big: some(2) === 1, turned: often(20), orientation: often(30) ? between(2, 8) : 1 };
     return { file: write(way), plain: write({ rows: h, compression: 1, predictor: 1, orientation: 1 }), w, h, orientation: way.orientation, format: "tiff",
