@@ -141,7 +141,33 @@ test("a caller can do without a result", () => {
 
 test("what a function writes doesn't include its conditions and sizes", () => {
     const text = '# 1 "x.c"\nstruct s { int a, b; };\nvoid f(struct s *p, int *q, int n, int m) __CPROVER_assigns(p->a, *q; m: __CPROVER_object_upto(q + 1, n * f(2, 3)), __CPROVER_object_whole(p)) { }\n';
-    assert.deepEqual([...new Source(text).writes("f")].sort(), ["__CPROVER_object_whole", "p", "p.a", "q"]);
+    assert.deepEqual([...new Source(text).writes("f")].sort(), ["p", "p.a", "q"]);
+});
+
+test("a function that writes several members of a structure writes those between the first and the last one, too", () => {
+    const writes = target => {
+        const text = `# 1 "x.c"\nstruct t { int in[2], out; };\nstruct s { int a; struct t b; int *c, d[4]; char e; };\nvoid f(struct s *p, int *q, int n) __CPROVER_assigns(${target}) { }\n`;
+        return [...new Source(text).writes("f")].filter(name => /^[pq](\.[a-e]|$)/.test(name)).sort().join(" ");
+    };
+    // FIELDS(p, a, c) in lines.h, and similar forms
+    const from = m => `__builtin_offsetof(__typeof__(*(p)), ${m})`, fields = (a, b) => `__CPROVER_object_upto(&(p)->${a}, ${from(b)} + sizeof((p)->${b}) - ${from(a)})`;
+    assert.equal(writes(fields("a", "c")), "p.a p.b p.c");
+    assert.equal(writes(fields("b", "b")), "p.b");
+    assert.equal(writes(fields("a", "b.in")), "p.a p.b");
+    assert.equal(writes(fields("b", "b.in")), "p.b");
+    assert.equal(writes(`__CPROVER_object_upto(&p->b, ${from("d")} - ${from("b")})`), "p.b p.c");
+    assert.equal(writes(`__CPROVER_object_upto(&p->c, sizeof(struct s) - ${from("c")})`), "p.c p.d p.e");
+    assert.equal(writes("__CPROVER_object_upto(&(p->c), sizeof(p->c))"), "p.c");
+    assert.equal(writes("__CPROVER_object_upto(&(p->c), ((uint32_t) sizeof(p->c)))"), "p.c");
+    assert.equal(writes("__CPROVER_object_upto(&(p->c), 2 * sizeof(p->c))"), "p");
+    // Nobody knows how far this goes.
+    assert.equal(writes("__CPROVER_object_upto(&p->b, n)"), "p");
+    // An array in a structure is a part of it, but a pointer leads to something else.
+    assert.equal(writes("__CPROVER_object_whole(p->d)"), "p");
+    assert.equal(writes("__CPROVER_object_whole(p->b.in)"), "p");
+    assert.equal(writes("__CPROVER_object_from(&p->b)"), "p");
+    assert.equal(writes("__CPROVER_object_whole(p->c)"), "p.c");
+    assert.equal(writes("__CPROVER_object_whole(q), __CPROVER_object_upto(q, n)"), "q");
 });
 
 test("a fact is about what its pointers lead to", () => {

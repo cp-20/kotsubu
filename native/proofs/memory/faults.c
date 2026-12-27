@@ -1782,6 +1782,34 @@ PROMISE(needs(i >= 0 && i < 2 && LIST_RIGHT(lists[i])) writes(lists[i][0]) gives
 	lists[i][0] = 4;
 }
 
+typedef struct {
+	int first, list[64], last;
+} WithList;
+
+/* The list is between the first and the last member that this writes. Proof: any-tables */
+void
+bad_any_member(WithList *w)
+PROMISE(needs(object(w, sizeof(*w)) && LIST_RIGHT(w->list)) writes(FIELDS(w, first, last)) gives(LIST_RIGHT(w->list)))
+{
+	w->list[0] = 4;
+}
+
+/* The list is a part of the structure, so whole() means all of that. Proof: any-tables */
+void
+bad_any_whole(WithList *w)
+PROMISE(needs(object(w, sizeof(*w)) && LIST_RIGHT(w->list)) writes(whole(&w->first)) gives(LIST_RIGHT(w->list)))
+{
+	w->list[0] = 4;
+}
+
+/* The first member is no part of the list. Proof: any-tables */
+void
+good_any_member(WithList *w)
+PROMISE(needs(object(w, sizeof(*w)) && LIST_RIGHT(w->list)) writes(FIELDS(w, first, first)) gives(LIST_RIGHT(w->list)))
+{
+	w->first = 4;
+}
+
 /* The fact would only depend on the address, which is still the same.
  * Proof: any-tables */
 void

@@ -124,16 +124,26 @@ function split(list) {
     return all;
 }
 
-/** What such a target is about: only p for __CPROVER_object_upto(p, size) */
-function withoutSize(target) {
-    const list = [...words(target)];
-    if (list[0].word !== "__CPROVER_object_upto") return joined(list);
+/** These words without brackets around all of them */
+function unwrapped(list) {
     let depth = 0;
-    const end = list.findIndex(({ word }) => {
-        depth += opens(word) - closes(word);
-        return word === "," && depth === 1;
-    });
-    return joined(list.slice(2, end));
+    return list[0]?.word === "(" && list.findIndex(({ word }) => !(depth += opens(word) - closes(word))) === list.length - 1 ? unwrapped(list.slice(1, -1)) : list;
+}
+
+/** These words without the last member, and that member: (s)->bits and at for (s)->bits.at. It's null if they end with something else. */
+function lastMember(list) {
+    const dot = list.length - 2, member = list.at(-1)?.word;
+    if (dot < 1 || !isName(member)) return null;
+    if (list[dot].word === ".") return { of: list.slice(0, dot), member, pointer: false };
+    return list[dot].word === ">" && list[dot - 1].word === "-" ? { of: list.slice(0, dot - 1), member, pointer: true } : null;
+}
+
+/** The whole object that such a place is in: s for s->bits.at and for (&s->bits)->at */
+function objectOf(list) {
+    const last = lastMember(list), of = last && unwrapped(last.of);
+    if (!last) return list;
+    if (!last.pointer) return objectOf(of);
+    return of[0].word === "&" ? objectOf(unwrapped(of.slice(1))) : of;
 }
 
 /** These words without what stands in square brackets */
@@ -292,7 +302,7 @@ function conditional(clause) {
 
 /** A preprocessed file */
 export class Source {
-    #text; #parts; #places = new Map(); #mentions = new Map();
+    #text; #parts; #places = new Map(); #mentions = new Map(); #bodies = null;
     /** The functions which have their code here, each with its place, and the numbers from anything(), see contracts.h */
     functions = new Map(); anything = [];
     constructor(text) {
@@ -366,7 +376,51 @@ export class Source {
     promise(name, word) { return this.#promised(name).filter(c => !word || c.word === word).map(c => plain(c.text)).join("\n"); }
 
     /** The names of what a function writes according to its promise. What a condition in front of that reads doesn't change, and neither does what a size depends on. */
-    writes(name) { return places(this.#promised(name).filter(c => c.word === "__CPROVER_assigns").flatMap(c => targets(c.text)).map(withoutSize).join(" ; ")); }
+    writes(name) { return new Set(this.#promised(name).filter(c => c.word === "__CPROVER_assigns").flatMap(c => targets(c.text)).flatMap(target => [...this.#written([...words(target)])])); }
+
+    /** What such a target is about. Only its first member has a name in it, but it can go on behind that: FIELDS(s, x, z) in lines.h also writes the members
+     *  between x and z. The type of s isn't known here, so this looks into all structures with such members. */
+    #written(list) {
+        const kind = list[0].word.match(/^__CPROVER_object_(whole|from|upto)$/)?.[1];
+        if (!kind) return places(joined(list));
+        const [target, size = []] = split(list.slice(2, -1)), address = target[0].word === "&", inner = unwrapped(address ? target.slice(1) : target);
+        const own = places(joined(target)), all = places(joined(objectOf(inner))), last = lastMember(inner);
+        if (!last) return own;
+        const structures = this.#structures().map(body => body.slice(body.findIndex(({ word }, i) => word === last.member && /^[[;,:)]$/.test(body[i + 1]?.word)))).filter(rest => rest[0]?.word === last.member);
+        // whole(s->list) is all of s if the list is an array in it, and what the list points to otherwise.
+        if (kind !== "upto") return address || structures.some(rest => rest[1].word === "[") ? all : own;
+        if (!address) return own;
+        const about = word => given(size, w => w === word), sizes = about("sizeof"), counts = name => sizes.some(list => list.some(({ word }) => word === name)), bare = list => joined(list).replace(/\buint32_t\b|[() ]/g, "");
+        // In proofs, sizeof is a number of 32 bits, see wasm32.h.
+        if (bare(size) === `sizeof${bare(inner)}`) return own;
+        const offsets = about("__builtin_offsetof").map(list => split(list)[1][0].word);
+        if (!structures.length || !offsets.includes(last.member)) return all;
+        // Without the size of the last member, it ends in front of that. Without a last member, it goes on up to the end.
+        const end = offsets.find(name => name !== last.member) ?? (counts(last.member) ? last.member : ""), names = new Set(own);
+        let found = false;
+        for (const rest of structures) {
+            const at = end ? rest.findIndex(({ word }, i) => word === end && /^[[;,:)]$/.test(rest[i + 1]?.word)) : rest.length;
+            // This structure has no such end, so it's another one.
+            if (at < 0) continue;
+            found = true;
+            for (const { word } of rest.slice(0, at + counts(end))) if (isName(word)) for (const place of places(`${joined(last.of)} ${last.pointer ? "->" : "."} ${word}`)) names.add(place);
+        }
+        return found ? names : all;
+    }
+
+    /** The words in the body of each structure and union */
+    #structures() {
+        return this.#bodies ??= (() => {
+            const list = [...words(this.#text)], found = [], open = [];
+            for (const [i, { word }] of list.entries()) {
+                if (word === "{") open.push(i);
+                if (word !== "}") continue;
+                const from = open.pop(), before = list.slice(Math.max(0, from - 12), from).map(w => w.word).join(" ");
+                if (/\b(struct|union)( __attribute__ \( \( .* \) \))?( \w+)?$/.test(before)) found.push(list.slice(from + 1, i));
+            }
+            return found;
+        })();
+    }
 
     /** How many places a function writes according to its promise */
     written(name) { return this.#promised(name).filter(c => c.word === "__CPROVER_assigns").reduce((sum, c) => sum + targets(c.text).length, 0); }
