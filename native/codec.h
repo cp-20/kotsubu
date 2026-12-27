@@ -9,6 +9,9 @@
 #include "output.h"
 #include "profile.h"
 #include "resize.h"
+#ifdef CBMC
+#include "proofs/memory/webp-written.h"
+#endif
 
 typedef struct {
 	uint8_t *src;                /* the file, which belongs to the picture */
@@ -303,11 +306,24 @@ PROMISE(
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter) && PROFILE_THEN(img->profile))
 );
+/* In promises: the file has this profile now. That is what `Profiled` in proofs/Spec/WebpProfile.lean asks for, for the byte at output_place: it is one of
+ * the first chunk, of the profile, or one from further ahead in the old file, whose place has to be output_source then. A file without the
+ * first chunk (VP8X), which only stills can be, gets one, and 18 more bytes. The promise says nothing about that. */
+#define PROFILE_ROOM(p) (8 + (p)->size + ((p)->size & 1))
+#define WITH_PROFILE(o, p, w, h) ( \
+	(uint32_t) output_place == 20 ? output_source != 20 || before((o)->size) <= 20 || (o)->seen == (before((o)->source) | 32) : \
+	(uint32_t) output_place < 30 ? (o)->seen == WEBP_CANVAS((uint32_t) output_place, (uint32_t) (o)->size, 0u, (uint32_t) (w), (uint32_t) (h)) : \
+	(uint32_t) output_place < 38 ? (o)->seen == WEBP_PROFILE((uint32_t) output_place - 30, (uint32_t) (p)->size) : \
+	(uint32_t) output_place - 38 < (p)->size ? (o)->seen == (p)->bytes[(uint32_t) output_place - 38] : \
+	(uint32_t) output_place < 30 + PROFILE_ROOM(p) ? (o)->seen == 0 : \
+	(uint32_t) output_source < 30 || (uint32_t) output_place - PROFILE_ROOM(p) != (uint32_t) output_source || (o)->seen == before((o)->source))
 /* Insert a profile into a WebP file. */
 int add_rgb_profile(const Profile *profile, int w, int h, Output *file)
 PROMISE(
 	needs(object(profile, sizeof(Profile)) && profile->size > 0 && PROFILE(*profile) && object(file, sizeof(Output)))
 	writes(*file, heap)
+	gives(returned || file->size == before(file->size) + PROFILE_ROOM(profile) + 18 ||
+		(file->size == before(file->size) + PROFILE_ROOM(profile) && WITH_PROFILE(file, profile, w, h)))
 );
 /* In promises: is this a profile that a result can have? See fitsProfile in Spec/Files.lean. */
 #define PROFILE_NUMBER(p, i) ((uint32_t) (p)[i] << 24 | (uint32_t) (p)[(i) + 1] << 16 | (uint32_t) (p)[(i) + 2] << 8 | (p)[(i) + 3])

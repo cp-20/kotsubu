@@ -40,6 +40,10 @@ anything(output_source);
 /* It has more bytes than before or entered, or as many, and those from then are still there. */
 #define OUTPUT_LONGER(o, then) ((o)->size >= then((o)->size) && ((uint32_t) output_place >= then((o)->size) || (o)->seen == then((o)->seen)) && \
 	((uint32_t) output_source >= then((o)->size) || (o)->source == then((o)->source)))
+/* The same, and what is known about a place behind the end stays, too. */
+#define OUTPUT_ADDED(o, then) ((o)->size >= then((o)->size) && \
+	((uint32_t) output_place - (uint32_t) then((o)->size) < (uint32_t) ((o)->size - then((o)->size)) || (o)->seen == then((o)->seen)) && \
+	((uint32_t) output_source - (uint32_t) then((o)->size) < (uint32_t) ((o)->size - then((o)->size)) || (o)->source == then((o)->source)))
 /* It gets n bytes that it has from place `from` on. */
 #define OUTPUT_COPIES(o, from, n) (OUTPUT_GROWS(o, n) && SOURCE_STAYS(o, n) && \
 	(OUTPUT_NEXT(o) < (n) ? output_source >= before((o)->size) || SOURCE_NEXT(o) < (n) || (uint32_t) output_source - (from) != OUTPUT_NEXT(o) || (o)->seen == before((o)->source) : \
@@ -62,6 +66,19 @@ PROMISE(
 		o->seen = data[place];
 	if (source < n)
 		o->source = data[source];
+}
+
+/* The first n bytes are those at `data`: for who has written into the memory of output_replace(). */
+static inline void
+output_begins(Output *o, const uint8_t *data, size_t n)
+PROMISE(
+	needs(object(o, sizeof(Output)) && object(data, n))
+	writes(o->seen)
+	gives(o->seen == ((uint32_t) output_place < n ? data[(uint32_t) output_place] : before(o->seen)))
+)
+{
+	if ((uint32_t) output_place < n)
+		o->seen = data[(uint32_t) output_place];
 }
 #endif
 
@@ -120,13 +137,15 @@ PROMISE(
 	frees(data)
 	gives(returned ? OUTPUT_GETS(o, data, n) : heap_can_fail)
 );
-/* Replace the first bytes of the first piece. The caller writes the new ones. */
+/* Replace the first bytes of the first piece. The caller writes the new ones. Those behind them stay, but have other places now. */
 uint8_t *output_replace(Output *o, size_t old, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes(*o, heap)
 	gives(returned == NULL || object(returned, n))
 	gives(o->size == before(o->size) + (returned == NULL ? 0 : n - old))
+	gives(returned == NULL ? OUTPUT_KEEPS(o) : (uint32_t) output_place < n || (uint32_t) output_source < old ||
+		(uint32_t) output_place - n != (uint32_t) output_source - old || o->seen == before(o->source))
 );
 /* The first n bytes, or NULL if they do not follow each other. */
 const uint8_t *output_start(const Output *o, size_t n)
@@ -134,6 +153,7 @@ PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes()
 	gives(returned == NULL || object(returned, n))
+	gives(returned == NULL || (uint32_t) output_source >= n || (uint32_t) output_source >= o->size || returned[(uint32_t) output_source] == o->source)
 );
 void output_clear(Output *o)
 PROMISE(

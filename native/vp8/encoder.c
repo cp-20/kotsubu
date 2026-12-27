@@ -3170,6 +3170,7 @@ write_part_of(Partition *p, Output *out)
 PROMISE(
 	needs(object(p, sizeof(Partition)) && object(out, sizeof(Output)))
 	writes(whole(p), *out, heap)
+	gives(!returned || OUTPUT_LONGER(out, before))
 )
 {
 	const Piece *const bytes = piece_at(p->bytes);
@@ -3184,6 +3185,7 @@ write_size(const Partition *p, Output *out)
 PROMISE(
 	needs(object(p, sizeof(Partition)) && object(out, sizeof(Output)))
 	writes(*out, heap)
+	gives(!returned || OUTPUT_LONGER(out, before))
 )
 {
 	const size_t n = part_size(p);
@@ -3201,10 +3203,10 @@ vp8_write(Vp8 *v, int index, Output *out)
 		f->width, f->width >> 8, f->height, f->height >> 8 };
 	int done = output_write(out, head, sizeof(head)) && write_part_of(&v->list[mode_part(v, index)], out);
 	for (int k = 0; done && k < parts - 1; k++)
-	COUNTS(k, parts, done, *out, heap)
+	LOOP(writes(k, done, *out, heap) keeps(k >= 0 && k <= parts) keeps(!done || OUTPUT_LONGER(out, entered)) lessens(parts - k))
 		done = write_size(&v->list[token_part(v, index, k)], out);
 	for (int k = 0; done && k < parts; k++)
-	COUNTS(k, parts, done, whole(v), *out, heap)
+	LOOP(writes(k, done, whole(v), *out, heap) keeps(k >= 0 && k <= parts) keeps(!done || OUTPUT_LONGER(out, entered)) lessens(parts - k))
 		done = write_part_of(&v->list[token_part(v, index, k)], out);
 	return done;
 }

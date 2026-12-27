@@ -31,6 +31,7 @@ import vp8Compiled from "./planted/vp8-compiled.mjs";
 import drawing from "./planted/vp8-drawing.mjs";
 import levels from "./planted/vp8-levels.mjs";
 import modes from "./planted/vp8-modes.mjs";
+import movie from "./planted/movie.mjs";
 import vp8Programs from "./planted/vp8-programs.mjs";
 import pixels from "./planted/vp8l-pixels.mjs";
 import vp8lPrograms from "./planted/vp8l-programs.mjs";
@@ -41,7 +42,7 @@ const { values: { lean, compiled, places, shard, jobs, also }, positionals: word
     lean: { type: "boolean" }, compiled: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...writers, ...deflate, ...bmp, ...gif, ...frames, ...png, ...modes, ...levels, ...drawing, ...scan, ...lanes, ...squares, ...pixels, ...tiff, ...requests], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
+const inCode = [...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...modes, ...levels, ...drawing, ...scan, ...lanes, ...squares, ...pixels, ...tiff, ...requests], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
 // Those for prove.sh
 const inCompiled = [...vp8Compiled, ...compiledOnes];
 // How many GB there are for all proofs together, as in prove.mjs

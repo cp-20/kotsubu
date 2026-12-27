@@ -152,4 +152,5 @@ int vp8_write(Vp8 *v, int index, Output *out)
 PROMISE(
 	needs(VP8(v) && object(out, sizeof(Output)))
 	writes(whole(v), *out, heap)
+	gives(!returned || OUTPUT_LONGER(out, before))
 );

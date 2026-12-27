@@ -226,13 +226,16 @@ output_replace(Output *o, size_t old, size_t n)
 	only_proof(o->left = o->first == o->last ? first->room - first->size : o->left;)
 	o->first = p;
 	o->size += n - old;
+	/* What was behind the old bytes follows the new ones. */
+	only_proof(if ((uint32_t) output_source >= old && (uint32_t) output_place - n == (uint32_t) output_source - old) o->seen = o->source;)
 	return p->data;
 }
 
 const uint8_t *
 output_start(const Output *o, size_t n)
 {
-	const Piece *const p = piece_at(o->first);
+	const Place start = { .piece = o->first };
+	const Piece *const p = source_at(o, &start);
 	return p && p->size >= n ? p->data : NULL;
 }
 

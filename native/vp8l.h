@@ -168,7 +168,7 @@ PROMISE(
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
-	gives(returned || VP8L_FITS(out, w, h))
+	gives(returned == 413 || (returned ? out->size == before(out->size) : VP8L_FITS(out, w, h)))
 );
 
 /* The same for any number of colors. With `moves`, it is one of many frames, so this takes less time. */
@@ -181,7 +181,7 @@ PROMISE(
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
-	gives(returned || VP8L_FITS(out, w, h))
+	gives(returned == 413 || (returned ? out->size == before(out->size) : VP8L_FITS(out, w, h)))
 );
 
 /* Do many pixels begin something that was there before? Then a search takes less time than none, and the file can
@@ -203,7 +203,7 @@ PROMISE(
 	frees(v->tokens, v->scratch, v->above, v->left, out->data)
 	VP8L_GIVES(v)
 	gives(BUFFER_THEN(out) && out->size >= before(out->size) && (returned == 0 || returned == 413 || returned == 415))
-	gives(returned || VP8L_FITS(out, w, h))
+	gives(returned == 413 || (returned ? out->size == before(out->size) : VP8L_FITS(out, w, h)))
 );
 
 /* The file that begins at `start` has a table of colors. Keep one without it, but with a cache of the last
@@ -247,5 +247,5 @@ int vp8l_write_plain(const Plain *p, const uint32_t *pixels, int stride, int w, 
 PROMISE(
 	needs(object(p, sizeof(Plain)) && object(out, sizeof(Output)) && VP8L_PICTURE(pixels, stride, w, h) && PLAIN(p))
 	writes(*out, heap)
-	gives(!returned || out->size == before(out->size) + p->size)
+	gives(!returned || OUTPUT_MORE(out, p->size))
 );

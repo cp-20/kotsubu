@@ -2049,7 +2049,7 @@ PROMISE(
 	needs(object(pixels, sizeof(*pixels) * (at + w)) && w >= 1 && w <= stride && stride <= 8192)
 	needs(at <= VP8L_AREA && (at == 0 || at >= stride))
 	writes(*out, *b, heap)
-	gives(PENDING(b, 7))
+	gives(PENDING(b, 7) && OUTPUT_ADDED(out, before))
 )
 {
 	/* The last bits of a piece stay unused. */
@@ -2057,7 +2057,7 @@ PROMISE(
 	for (int x = 0; x < w;)
 	LOOP(
 		writes(x, *out, *b, heap)
-		keeps(x >= 0 && x <= w && PENDING(b, 7))
+		keeps(x >= 0 && x <= w && PENDING(b, 7) && OUTPUT_ADDED(out, entered))
 		lessens(w - x)
 	)
 	{
@@ -2066,7 +2066,11 @@ PROMISE(
 		if (!b->out)
 			return 0;
 		const int end = w - x < PIECE ? w : x + PIECE;
-		output_used(out, write_pixels(b, p, pixels, at, stride, x, end));
+		const uint8_t *const start = b->out;
+		const size_t n = write_pixels(b, p, pixels, at, stride, x, end);
+		output_used(out, n);
+		only_proof(output_notes(out, start, n);)
+		(void) start; /* only for the proof */
 		x = end;
 	}
 	return 1;
@@ -2079,13 +2083,13 @@ PROMISE(
 	needs(object(out, sizeof(Output)) && object(b, sizeof(Bits)) && object(p, sizeof(Plain)) && PENDING(b, 7) && PLAIN(p))
 	needs(REACHING(pixels, reach, stride, w))
 	writes(*out, *b, heap)
-	gives(PENDING(b, 7))
+	gives(PENDING(b, 7) && OUTPUT_ADDED(out, before))
 )
 {
 	for (size_t at = 0; at <= reach - w; at += stride)
 	LOOP(
 		writes(at, *out, *b, heap)
-		keeps(at <= reach - w + stride && (at == 0 || at >= stride) && PENDING(b, 7))
+		keeps(at <= reach - w + stride && (at == 0 || at >= stride) && PENDING(b, 7) && OUTPUT_ADDED(out, entered))
 		lessens(reach - w + stride - at)
 	)
 		if (!write_row(out, b, p, pixels, at, stride, w))
