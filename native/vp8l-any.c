@@ -2567,16 +2567,19 @@ PROMISE(
 /* What is too large isn't better than the simple way. */
 #define AT_MOST(out, n) ((out)->size - before((out)->size) <= 4 * (n) + VP8L_MORE)
 
-/* The next tiles from i on that all have the group of their left neighbor, or of the one above */
+/* The next tiles from i on that all have the group of their left neighbor, or of the one above. `end` is
+ * where the last such run ends, so that no tile of it is compared again. */
 INLINE int
-same_groups(const Tile *tiles, int i, int n, int distance)
+same_groups(const Tile *tiles, int i, int n, int distance, int *end)
 {
-	int k = 0;
 	if (i < distance)
 		return 0;
-	while (i + k < n && k < LENGTH_MAX && tiles[i + k].group == tiles[i + k - distance].group)
-		k++;
-	return k;
+	if (*end < i)
+		*end = i;
+	if (*end == i)
+		while (*end < n && tiles[*end].group == tiles[*end - distance].group)
+			++*end;
+	return *end - i < LENGTH_MAX ? *end - i : LENGTH_MAX;
 }
 
 /* An image with the group of each tile, of which so many are in a row. Mostly,
@@ -2591,8 +2594,9 @@ write_group_image(Bits *b, const Tile *tiles, int n, int across)
 	spill(b);
 	/* First count the symbols, then write them. */
 	for (int pass = 0; pass < 2; pass++) {
+		int ends[2] = { 0 };
 		for (int i = 0; i < n;) {
-			const int above = same_groups(tiles, i, n, across), left = same_groups(tiles, i, n, 1);
+			const int above = same_groups(tiles, i, n, across, &ends[0]), left = same_groups(tiles, i, n, 1, &ends[1]);
 			const int run = above >= left ? above : left, far = above >= left ? 0 : 1, copy = run >= LEAST;
 			unsigned more = 0;
 			const unsigned symbol = copy ? LITERALS + prefix_of(run, &more) : tiles[i].group;
@@ -4953,24 +4957,30 @@ try_groups(const uint32_t *uses, const uint8_t *symbols, const Item *items, size
 	return groups;
 }
 
-/* Is the careful search worth its time for these indices? In a pattern the quick
- * way finds the same copies, but the careful one comes back to each of its
- * pixels. And where there surely are too many new pixels, even counting them
- * takes long. */
+enum {
+	WITH_CARE = 1, WITH_GROUPS = 2,
+	FRESH_IN_GROUPS = 1 << 17, /* with more new pixels, groups of codes take too long for what they save */
+};
+
+/* What is worth its time for these indices? In a pattern the quick search finds
+ * the same copies as the careful one, which comes back to each of its pixels.
+ * And where there surely are too many new pixels, even counting them takes
+ * long. */
 static int
-needs_care(const uint32_t *values, size_t n, int w)
+worth_trying(const uint32_t *values, size_t n, int w)
 PROMISE(
 	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && HAS_VALUES(values, n))
 	writes()
 )
 {
 	const Look l = look_at(values, n, w, w, n / w < 8192 ? n / w : 8192, 1);
-	return l.again * 10 <= l.fresh * 7 && (uint64_t) l.fresh * n <= (uint64_t) 2 * TOO_MANY_FRESH * l.all;
+	const uint64_t fresh = (uint64_t) l.fresh * n;
+	return (l.again * 10 <= l.fresh * 7 && fresh <= (uint64_t) 2 * TOO_MANY_FRESH * l.all ? WITH_CARE : 0) | (fresh <= (uint64_t) FRESH_IN_GROUPS * l.all ? WITH_GROUPS : 0);
 }
 
 /* Write indices with the careful search or the quick one. */
 static int
-write_with_care(Vp8l *v, size_t n, int w, int h, const uint8_t *symbols, Bits head, size_t front, size_t most, int careful, Buffer *out)
+write_with_care(Vp8l *v, size_t n, int w, int h, const uint8_t *symbols, Bits head, size_t front, size_t most, int ways, Buffer *out)
 PROMISE(
 	needs(n >= 1 && n <= VP8L_AREA && w >= 1 && w <= 8192 && (size_t) w <= n && h >= 0 && h <= 8192 && PENDING(&head, 7) && most <= 5 * (size_t) VP8L_AREA)
 	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && object(v->tokens, sizeof(uint32_t) * (n + 8)) && object(v->above, MASK(n)) && object(v->left, MASK(n)))
@@ -4991,7 +5001,7 @@ PROMISE(
 	compare_pixels(v->tokens, n, w, v->above);
 	compare_pixels(v->tokens, n, 1, v->left);
 	/* There is no cache. The tiles of a tiny picture and of a very large one have the same codes. */
-	const int rows = n / w, across = (w + TILE - 1) / TILE, all_tiles = across * ((rows + TILE - 1) / TILE), several = all_tiles >= SEVERAL_TILES && all_tiles <= INDEX_TILES;
+	const int rows = n / w, across = (w + TILE - 1) / TILE, all_tiles = across * ((rows + TILE - 1) / TILE), several = ways & WITH_GROUPS && all_tiles >= SEVERAL_TILES && all_tiles <= INDEX_TILES;
 	const uint32_t room = several ? (uint32_t) rows * across + 2 : 1;
 	Segment *const list = malloc(sizeof(Segment) * room);
 	Tile *const tiles = several ? malloc(sizeof(Tile) * all_tiles) : NULL;
@@ -5002,7 +5012,7 @@ PROMISE(
 	start_drawing(d, 1, 32 - CACHE_BITS, room, w);
 	if (!tiles || !g)
 		one_group(d, n);
-	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, w, 0, careful, &items) || !buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD))
+	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, w, 0, ways & WITH_CARE, &items) || !buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD))
 		goto end;
 	Bits b = { out->data + begun, head.bits, head.used };
 	put(&b, 0, 1);             /* no groups of codes */
@@ -5054,7 +5064,7 @@ end:
 int
 vp8l_indices(Vp8l *v, size_t n, int w, int h, const uint8_t *symbols, Bits head, size_t front, size_t most, Buffer *out)
 {
-	return write_with_care(v, n, w, h, symbols, head, front, most, needs_care(v->tokens, n, w), out);
+	return write_with_care(v, n, w, h, symbols, head, front, most, worth_trying(v->tokens, n, w), out);
 }
 
 /* Does a picture with a table of colors take less space with predictions? */

@@ -93,7 +93,7 @@ check_indices(const char *name, const uint32_t *indices, int w, int h, int perce
 		if (!buffer_reserve(&out, 64))
 			abort();
 		const Bits head = { out.data, 0, 0 };
-		sizes[k] = taken(k < 2 ? write_with_care(writer, n, w, 0, symbols, head, 0, most, k, &out) : vp8l_indices(writer, n, w, 0, symbols, head, 0, most, &out));
+		sizes[k] = taken(k < 2 ? write_with_care(writer, n, w, 0, symbols, head, 0, most, k | WITH_GROUPS, &out) : vp8l_indices(writer, n, w, 0, symbols, head, 0, most, &out));
 	}
 	check_choice(name, sizes[2], sizes[0] < sizes[1] ? sizes[0] : sizes[1], percent);
 }
