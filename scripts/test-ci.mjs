@@ -1,6 +1,6 @@
 // Check HEAD before pushing. Each job gets a fresh checkout, HOME and
 // toolchain. Only the build and the pictures pass between jobs, as in CI.
-// node scripts/test-ci.mjs [--archive built.tar.zst] [package|codecs|simd|formats-1|module|memory-1|planted-1|planted-programs|planted-compiled|...|all]
+// node scripts/test-ci.mjs [--archive built.tar.zst] [package|codecs|simd|formats-1|module|memory-1|planted-1|planted-programs|planted-compiled-1|...|all]
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,7 +30,7 @@ jobs.module = ["emscripten lean", "bash scripts/ci-files.sh module"];
 for (let i = 1; i <= 8; i++) jobs["memory-" + i] = ["cbmc z3", "bash scripts/test-memory.sh --shard " + i + "/8"];
 for (let i = 1; i <= 3; i++) jobs["planted-" + i] = ["cbmc z3", "bash scripts/test-planted.sh " + i + "/3"];
 jobs["planted-programs"] = ["cbmc lean", "bash scripts/test-planted.sh programs"];
-jobs["planted-compiled"] = ["emscripten z3", "bash scripts/test-planted.sh compiled"];
+for (let i = 1; i <= 2; i++) jobs["planted-compiled-" + i] = ["emscripten z3", "bash scripts/test-planted.sh compiled-" + i + "/2"];
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { archive: { type: "string" } } });
 const names = new Set(!positionals.length ? ["package"] : positionals.length === 1 && positionals[0] === "all" ? Object.keys(jobs) : positionals);
