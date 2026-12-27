@@ -9,6 +9,8 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
     const engine = existsSync(join(folder, "engine")) ? join(folder, "engine") : resolve(import.meta.dirname, "../../src/engine");
     const [{ convert }, { instantiate }] = await Promise.all(["core", "instance"].map(name => import(pathToFileURL(join(engine, name + ".mjs")))));
     let report = [], count = 0, v;
+    // Some conversions of before: { file, options, data, turn }
+    const kept = [];
     async function start() {
         if (!script) return instantiate(wasm);
         const { default: create } = await import(pathToFileURL(script));
@@ -20,7 +22,8 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
     v = await start();
     return {
         /** { data, width, height, frames, kind }, or an error with its status. The next conversions use the same memory, as in the package. */
-        convert(file, { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = {}) {
+        convert(file, options = {}) {
+            const { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = options;
             count++;
             if (!v) throw new Error("the module has stopped");
             let result;
@@ -30,7 +33,15 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
             }
             if (report.length) throw new Error(`the module says: ${report[0]}`);
             if (result.status) throw new Error(`status ${result.status}`);
+            if (count % 16 === 0) kept.push({ file, options, data: result.data, turn: count }), kept.length > 32 && kept.shift();
             return result;
+        },
+        /** Do an old conversion again, after others have used the same memory. It has to give the same bytes: nothing of another picture may be left. */
+        repeat(number) {
+            const old = kept[number % kept.length];
+            if (!old) return;
+            const { data } = this.convert(old.file, old.options);
+            if (!Buffer.from(data).equals(old.data)) throw new Error(`conversion ${old.turn} gives other bytes after others: ${data.length} instead of ${old.data.length}, with ${JSON.stringify(old.options)} for ${Buffer.from(old.file).toString("base64").slice(0, 2000)}`);
         },
         /** After an exception, or something that the sanitizers have said, begin again. */
         async again() { if (!v || report.length) report = [], v = await start(); },

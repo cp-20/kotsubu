@@ -21,6 +21,11 @@ export async function search({ seconds = 60, seed = 1, from = 0, count = Infinit
         const fails = async example => { try { await holds(example, engine); } catch (error) { await engine.again(); return error.message || String(error); } };
         const example = make(random), why = await fails(example), time = times[name] ??= { count: 0, ms: 0 };
         time.count++, time.ms += performance.now() - begin;
+        if (number % 8 === 0 && !why) try { engine.repeat(random.some(1000)); } catch (error) {
+            // This needs the examples before, so nothing can make it smaller.
+            failed.push({ name: "again", number, why: error.message });
+            if (first) return { made: number - from + 1, failed, times, engine };
+        }
         if (!why) continue;
         // One example for each kind of failure is enough.
         const kind = name + kindOf(why);
