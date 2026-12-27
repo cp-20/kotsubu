@@ -4191,7 +4191,7 @@ PROMISE(
 		for (int x = 1; x < w; x += 16)
 		LOOP(
 			writes(x, from, last, l.fresh, l.known, l.again, whole(cache), whole(seen))
-			keeps(x >= 1 && x <= w + 15 && from >= 0 && from < x && from < w)
+			keeps(x >= 1 && x <= w + 15 && from >= 0 && from < w)
 			lessens(w + 15 - x)
 		)
 			for (uint32_t others = last_changes(p + x, p[x - 1], w - x); others; others &= others - 1)
