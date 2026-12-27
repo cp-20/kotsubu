@@ -1652,6 +1652,47 @@ PROMISE(needs(i >= 0 && i < 64 && HELD_RIGHT) writes(half HIDDEN(held) ALSO(held
 	good_spoiling(i);
 }
 
+/* A change by the function itself is as bad as one by another. Proof: closed-tables */
+void
+bad_closed_itself(int i)
+PROMISE(needs(i >= 0 && i < 64 && HELD_RIGHT) writes(whole(held)) gives(HELD_RIGHT))
+{
+	held[i] = 4;
+}
+
+/* The same through a pointer. Proof: closed-tables */
+void
+bad_closed_pointer(int i)
+PROMISE(needs(i >= 0 && i < 64 && HELD_RIGHT) writes(whole(held)) gives(HELD_RIGHT))
+{
+	int *const all = held, *const one = &all[i];
+	*one = 4;
+}
+
+INLINE void
+set_four(int *list, int i)
+{
+	int *const all = list;
+	all[i] = 4;
+}
+
+/* The same by a function without a promise. Proof: closed-tables */
+void
+bad_closed_inside(int i)
+PROMISE(needs(i >= 0 && i < 64 && HELD_RIGHT) writes(whole(held)) gives(HELD_RIGHT))
+{
+	set_four(held, i);
+}
+
+/* These changes have nothing to do with the list. Proof: closed-tables */
+void
+good_closed_itself(int i)
+PROMISE(needs(i >= 0 && i < 64 && HELD_RIGHT) writes(half, whole(held)) gives(HELD_RIGHT))
+{
+	const int *const one = &held[i];
+	half = *one;
+}
+
 /* It would still have the number from before.
  * Proof: closed-tables */
 int

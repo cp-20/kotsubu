@@ -444,6 +444,124 @@ export class Source {
         return (this.#places.get(name) ?? []).map(i => this.#parts[i]).map(p => replaced(this.#text.slice(p.head, p.end), (word, clause) => word === "__CPROVER_assigns" ? "" : clause)).join(" ");
     }
 
+    /** What the code of a function changes itself, and the functions without a promise that it calls. What those with a promise change isn't in this. */
+    changed(name, promised) {
+        const { own, through } = this.#changed(name, promised, []);
+        // Constants of an enum can be in the arguments of a function that nobody knows.
+        return new Set([...own, ...through].filter(place => !(this.#places.get(place) ?? [-1]).every(i => /^\s*(typedef\s+)?enum\b/.test(this.#text.slice(this.#parts[i]?.start, this.#parts[i]?.end)))));
+    }
+
+    /** The names of the parameters of a function */
+    #parameters(name) {
+        const part = this.#parts[(this.#places.get(name) ?? []).find(i => this.#parts[i].head < this.#parts[i].end)];
+        return part ? given([...words(this.#text.slice(part.start, part.head))], word => word === name).slice(0, 1).flatMap(split).map(list => withoutIndices(list).findLast(({ word }) => isName(word))?.word) : null;
+    }
+
+    /** The same, apart: what it assigns by its own name, and what it writes through a pointer or into an array. A local pointer stands for all that it was
+     *  ever set to. */
+    #changed(name, promised, callers) {
+        const list = [...words(this.body(name))], at = i => list[i]?.word ?? "", isWord = i => /^\w/.test(at(i)), own = new Set(), through = new Set(), leading = new Set(), pointers = new Map();
+        const back = i => { let depth = 0; do depth += closes(at(i)) - opens(at(i)); while (depth && i-- > 0); return i; }, on = i => { let depth = 0; do depth += opens(at(i)) - closes(at(i)); while (depth && ++i < list.length); return i; };
+        // Where the expression begins that ends here, and where the one ends that begins here: a->b[i].c or (*p)[1]
+        const first = i => {
+            for (;;) {
+                while (closes(at(i))) i = back(i) - 1;
+                if (!isWord(i)) return i + 1;
+                if (at(i - 1) === ".") i -= 2;
+                else if (at(i - 1) === ">" && at(i - 2) === "-") i -= 3;
+                else return i;
+            }
+        }, last = i => {
+            if (opens(at(i))) i = on(i);
+            for (;;) {
+                if (at(i + 1) === "[") i = on(i + 1);
+                else if (at(i + 1) === ".") i += 2;
+                else if (at(i + 1) === "-" && at(i + 2) === ">") i += 3;
+                else return i;
+            }
+        };
+        const about = (from, to) => places(joined(withoutIndices(list.slice(from, to))));
+        // Whether this is in a declaration, like *q in "int *p = a, *q = b". No other statement begins with two words, or with a word and "*".
+        const declares = i => {
+            while (i > 0 && !/^[;{(}]$/.test(at(i - 1))) i = closes(at(i - 1)) ? back(i - 1) : i - 1;
+            return isWord(i) && !/^(return|else|do|case|goto)$/.test(at(i)) && (isWord(i + 1) || at(i + 1) === "*");
+        };
+        const change = (from, to) => {
+            let stars = from;
+            while (at(stars - 1) === "*") stars--;
+            // It doesn't write to what p leads to.
+            const ends = list.slice(from, to).flatMap(({ word }, i) => word === "[" || word === "-" && at(from + i + 1) === ">" ? [from + i] : []);
+            if (stars < from && !declares(stars) || list.slice(from, to).some(({ word }) => word === "*")) ends.push(to);
+            for (const place of about(from, to)) (ends.length ? through : own).add(place);
+            // It goes through the pointers in front of each "->" and "[", and those behind "*".
+            for (const end of ends) for (const place of about(from, end)) leading.add(place);
+            return ends.includes(to);
+        };
+        for (let i = 0; i < list.length; i++) {
+            const two = at(i) + (list[i + 1]?.at === list[i].at + 1 ? at(i + 1) : ""), three = two + (list[i + 2]?.at === list[i].at + 2 ? at(i + 2) : "");
+            if (two === "++" || two === "--") {
+                if (isWord(i - 1) && !keywords.has(at(i - 1)) || closes(at(i - 1)) && at(i - 1) !== "}") change(first(i - 1), i);
+                else {
+                    let from = i + 2;
+                    while (at(from) === "*") from++;
+                    change(from, last(from) + 1);
+                }
+                i++;
+            } else if (/^[<>]{2}=$/.test(three) || /^[-+*\/%&|^]=$/.test(two) || at(i) === "=" && two !== "==" && !/^[=!<>]$/.test(list[i - 1]?.at === list[i].at - 1 ? at(i - 1) : "")) {
+                const from = first(i - 1), begin = /^[<>]{2}=$/.test(three) ? i + 3 : at(i) === "=" ? i + 1 : i + 2;
+                // { .member = ... }
+                if (at(from - 1) === "." || at(from) === ".") { i = begin - 1; continue; }
+                const star = change(from, i);
+                let end = begin;
+                for (; end < list.length && at(end) !== ";" && at(end) !== "," && !closes(at(end)); end++) if (opens(at(end))) end = on(end);
+                if (at(i) === "=" && !star) for (const to of about(from, i)) {
+                    // With p = &place, p->x is a member of the place itself. With p = q or p = &q[i], it's one of what q leads to.
+                    const from = [...about(begin, end)], itself = at(begin) === "&" && list.slice(begin + 1, end).every(({ word }) => isName(word) || word === "." || word === "(" || word === ")");
+                    pointers.set(to, [...pointers.get(to) ?? [], ...from.map(name => ({ name, itself }))]);
+                }
+                i = begin - 1;
+            } else if (at(i + 1) === "(" && isName(at(i)) && !promised(at(i)) && !/^__(CPROVER_|builtin_(?!mem))/.test(at(i))) {
+                // Without its code, a function can write to all that its arguments lead to. Those for copies only write to the first one.
+                const all = split(list.slice(i + 2, on(i + 1))).map(list => [...places(joined(withoutIndices(list)))]), callee = at(i);
+                // Nobody knows which function s->run() is.
+                const parameters = [".", ">"].includes(at(i - 1)) || callers.includes(callee) ? null : this.#parameters(callee);
+                if (/^(__builtin_)?mem(cpy|move|set)$/.test(callee) || !parameters) for (const place of (/mem(cpy|move|set)$/.test(callee) ? all.slice(0, 1) : all).flat()) { through.add(place); leading.add(place); }
+                else {
+                    const inside = this.#changed(callee, promised, [...callers, name]);
+                    for (const place of inside.through) {
+                        const [of, member] = place.split("."), i = parameters.indexOf(of);
+                        // A place with a member already stays as it is.
+                        if (i >= 0) for (const to of all[i] ?? []) {
+                            const next = member && !to.includes(".") ? `${to}.${member}` : to;
+                            through.add(next);
+                            if (next === to || inside.leading.has(place)) leading.add(next);
+                        }
+                    }
+                    for (const place of [...inside.own, ...inside.through]) if (!parameters.includes(place.split(".")[0]) && this.#places.has(place.split(".")[0])) own.add(place);
+                }
+            }
+        }
+        // What a pointer leads to can be what another one leads to.
+        for (let known = -1; known !== through.size + leading.size;) {
+            known = through.size + leading.size;
+            for (const place of [...through]) {
+                const [of, member] = place.split(".");
+                if (leading.has(place)) for (const { name, itself } of pointers.get(place) ?? []) {
+                    through.add(name);
+                    if (!itself) leading.add(name);
+                }
+                // A structure with a copy of p->x in it doesn't lead to that before somebody uses the copy.
+                if (member && (leading.has(of) || leading.has(place))) for (const { name, itself } of pointers.get(of) ?? []) {
+                    const next = name.includes(".") ? name : `${name}.${member}`;
+                    through.add(next);
+                    if (leading.has(place) || next === name && !itself) leading.add(next);
+                    if (leading.has(of) && !itself) leading.add(name);
+                }
+            }
+        }
+        return { own, through, leading };
+    }
+
     /** What each closed fact is about, see fact_about() in zlib-codes.h */
     facts() { return new Map(given([...words(this.#text)], word => word === "fact_about").map(list => [list[0].word, places(joined(list.slice(2)))])); }
 

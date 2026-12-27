@@ -511,6 +511,9 @@ async function badlyClosed(unit, name, callees) {
     const seen = places([closed.body(name), ...[name, ...callees].map(f => ["requires", "ensures"].map(c => closed.promise(f, `__CPROVER_${c}`)).join(" "))].join(" "));
     // The address of the reader says nothing about what it contains.
     seen.delete("z");
+    // CBMC only refuses it if the function changes something in HIDDEN() itself. Other changes would leave the fact as it was.
+    const itself = closed.changed(name, x => callees.includes(x));
+    for (const [fact, what] of about) if (seen.has(fact)) for (const x of itself) if (both(what, x)) found.push(`${name}() changes ${x} itself, which ${fact} is about`);
     for (const f of callees) {
         const all = open.writes(f), listed = closed.writes(f);
         for (const x of all) if (!listed.has(x) && both(seen, x)) found.push(`${f}() changes ${x}, which is hidden`);

@@ -184,6 +184,35 @@ test("a function that writes several members of a structure writes those between
     assert.equal(writes("__CPROVER_object_whole(q), __CPROVER_object_upto(q, n)"), "q");
 });
 
+test("a function changes what it assigns itself, also through local pointers and by functions without a promise", () => {
+    const changed = code => [...new Source(`# 1 "x.c"\nstruct s { int a, b[4]; struct s *c; };\nint x, y[4];\nvoid g(int *);\nvoid h(int *);\nint k(const struct s *p, int n) { n++; return p->a + n; }\nvoid l(int n, struct s *to) { to->a = n; x = 1; }\nvoid m(struct s *q) { l(1, q); }\nvoid f(struct s *p, struct s *q, int i) { ${code} }\n`).changed("f", name => name === "g")].filter(n => !["i", "n", "t", "r", "own"].includes(n)).sort().join(" ");
+    assert.equal(changed("x = y[i]; if (x == 1 || x <= 2 || x != 3) return;"), "x");
+    assert.equal(changed("p->a = 1; q->b[p->a]++; --p->c->a; p->b[1] <<= 2;"), "p.a p.b p.c q.b");
+    assert.equal(changed("struct s *t = q->c; t->a = 1;"), "q.c t.a");
+    assert.equal(changed("int *n = &p->a; *n = 1; int *t = p->b; const int *r = &q->a;"), "p.a");
+    assert.equal(changed("g(&p->a); h(&q->a); h(y);"), "q.a y");
+    // k() only reads. l() writes to its second argument and to x, and m() does that, too.
+    assert.equal(changed("k(p, y[0]);"), "");
+    assert.equal(changed("l(q->a, p);"), "p.a x");
+    assert.equal(changed("m(p->c);"), "p.c x");
+    assert.equal(changed("memcpy(p->b, q->b, 16); __builtin_expect(i, 0);"), "p.b");
+    assert.equal(changed("p->run(q); q = 0;"), "q");
+    assert.equal(changed("struct s own = *p, *const t = &own; t->c->a = 1;"), "own.c p.c t.c");
+    assert.equal(changed("struct s *t = p; t->a = 1; struct s *r = t; r->c = 0;"), "p.a p.c r.c t.a t.c");
+    assert.equal(changed("struct s own = { .c = q->c }, *const t = &own; t->a = 1;"), "own.a t.a");
+    assert.equal(changed("struct s own = { .c = q->c }, *const t = &own; t->c->a = 1;"), "own.c q.c t.c");
+    assert.equal(changed("struct s *t = p->c, *r = &t[i]; r->a = 1;"), "p.c r.a t.a");
+    assert.equal(changed("int *const n = y, *const r = &n[i]; *r = 1;"), "y");
+    assert.equal(changed("int *n = &p->c->a; n[1] = 0;"), "p.c");
+    assert.equal(changed("struct s *t; t = q; { struct s *r = t + 1; ++r->a; }"), "q.a r.a t.a");
+    assert.equal(changed("for (int *n = y, *r = q->b; i; i--) *r = 0; else *n = 1;"), "q.b y");
+    assert.equal(changed("const int n = 1, *t = y; if (i) *p->b = 1;"), "p.b");
+    // This changes a number, and not what it was made of.
+    assert.equal(changed("p->a = x; p->a += y[0];"), "p.a");
+    assert.equal(changed("*p = (struct s) { .a = q->a, .c = q };"), "p");
+    assert.equal(changed("(*p).a = 2; (p + i)->c = 0; ++*y;"), "p y");
+});
+
 test("a fact is about what its pointers lead to", () => {
     const declared = '# 1 "x.c"\nint a[4], b, c, d; _Bool __CPROVER_uninterpreted_x(const int *, int, int *p); _Bool __CPROVER_uninterpreted_y(int);\n';
     const source = text => new Source(`${declared}void f(void) __CPROVER_requires(${text}) { }\n`), about = text => [...source(text).unknown("f", source("1"))].sort();
