@@ -370,11 +370,13 @@ filter_rows(uint8_t *p, int h, int bytes, int step, int any)
 	const int new = any && !some(3) ? 2 + some(9) : 1;
 	/* Often the same filter for most rows */
 	const int usual = some(7);
+	/* Or only the two that wait for the pixel to the left, for the loops that take four rows */
+	const int chains = !some(4);
 	for (int y = 0; y < h; y++) {
 		uint8_t *const row = p + y * bytes;
 		uint8_t *const to = out + y * (bytes + 1);
 		const int again = y && some(new);
-		to[0] = again ? to[-bytes - 1] : usual < 5 && some(12) ? usual : (int) some(5);
+		to[0] = again ? to[-bytes - 1] : chains ? 3 + (int) some(2) : usual < 5 && some(12) ? usual : (int) some(5);
 		for (int x = 0; x < bytes; x++) {
 			const int left = x >= step ? row[x - step] : 0, above = y ? row[x - bytes] : 0;
 			const uint8_t guess = predict(to[0], left, above, x >= step && y ? row[x - step - bytes] : 0);
@@ -703,14 +705,16 @@ check_gammas_in_turn(void)
 }
 
 /* Long runs of zeros, with changes on either side of a group of 16.
- * Check single rows and pairs, also when the ring wraps around. */
+ * Check single rows, pairs and four, also when the ring wraps around. The last time, some rows have Paeth, and
+ * the others the average. */
 static void
 check_flat_rows(void)
 {
 	enum { WIDE = 65, HIGH = 17, ROW = 4 * WIDE + 1 };
-	for (int filter = 1; filter <= 4; filter++) {
+	for (int kind = 1; kind <= 5; kind++) {
 		uint8_t rows[HIGH][ROW] = { 0 };
 		for (int y = 0; y < HIGH; y++) {
+			const int filter = kind < 5 ? kind : 3 + (y % 3 == 1);
 			rows[y][0] = y ? filter : 1;
 			for (int c = 0; c < 4; c++) {
 				const int value = 55 * c + 23;

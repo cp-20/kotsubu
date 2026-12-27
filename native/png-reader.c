@@ -37,7 +37,7 @@ enum {
 };
 
 enum { GRAY = 0, RGB = 2, PALETTE = 3, GRAY_ALPHA = 4, RGBA = 6 };
-enum { NONE, SUB, UP, AVERAGE, PAETH };
+enum { NONE, SUB, UP, AVERAGE, PAETH, MIXED };
 
 /* The seven passes of an interlaced picture: the first column and row, and how far it is to
  * the next ones. The last pass has all odd rows. For other pictures, all rows belong to it. */
@@ -511,12 +511,22 @@ TWO_ROWS(r, row, above, a, b, AVERAGE)
 typedef struct { vec left, corner, lower_left, lower_corner; } Stairs;
 
 /* What the loops for four rows need of the reader. They would read it again for each step otherwise: the compiler
- * doesn't know that no pixel is a part of the reader. */
-typedef struct { int step, bytes; size_t down; vec order, opaque; } Fixed;
+ * doesn't know that no pixel is a part of the reader. If some rows have Paeth and others the average, the lanes of
+ * the former are set in `paeth`, for the first two rows and for the others. */
+typedef struct { int step, bytes; size_t down; vec order, opaque, paeth[2]; } Fixed;
+
+/* What the filters of two rows add to a pixel */
+INLINE vec
+guess_rows(const int filter, vec left, vec up, vec corner, vec has_paeth PNG_LANE_OF)
+{
+	if (filter != MIXED)
+		return guess_from(filter, left, up, corner PNG_AT(lane));
+	return choose16(paeth(left, up, corner), wasm_u16x8_shr(wasm_i16x8_add(left, up), 1), has_paeth);
+}
 
 /* The next pixel of each row. That of the first one is below the low or the high half of `above`. Proof: values */
 INLINE void
-step_down(Stairs *s, vec raw, vec lower_raw, vec above, const int high, const int filter)
+step_down(Stairs *s, vec raw, vec lower_raw, vec above, const int high, const int filter, const Fixed *fixed)
 PROMISE(
 	needs(object(s, sizeof(Stairs)) && (filter == PAETH || filter == AVERAGE))
 	writes(whole(s))
@@ -528,8 +538,8 @@ PROMISE(
 {
 	const vec up = high ? wasm_i64x2_shuffle(above, s->left, 1, 2) : low_halves(above, s->left);
 	const vec lower_up = wasm_i64x2_shuffle(s->left, s->lower_left, 1, 2);
-	s->left = wasm_i8x16_add(raw, guess_from(filter, s->left, up, s->corner PNG_AT(PNG_COLUMN)));
-	s->lower_left = wasm_i8x16_add(lower_raw, guess_from(filter, s->lower_left, lower_up, s->lower_corner PNG_AT(PNG_COLUMN)));
+	s->left = wasm_i8x16_add(raw, guess_rows(filter, s->left, up, s->corner, fixed->paeth[0] PNG_AT(PNG_COLUMN)));
+	s->lower_left = wasm_i8x16_add(lower_raw, guess_rows(filter, s->lower_left, lower_up, s->lower_corner, fixed->paeth[1] PNG_AT(PNG_COLUMN)));
 	s->corner = up;
 	s->lower_corner = lower_up;
 }
@@ -588,7 +598,7 @@ PROMISE(
 	const vec raw = zip_low32(PIXEL(0), PIXEL(1)), lower_raw = zip_low32(PIXEL(2), PIXEL(3));
 #undef PIXEL
 	const vec up = x < bytes ? load_pixel(above + x) : none;
-	step_down(s, pick(raw, wide), pick(lower_raw, wide), wasm_u16x8_extend_low_u8x16(up), 0, filter);
+	step_down(s, pick(raw, wide), pick(lower_raw, wide), wasm_u16x8_extend_low_u8x16(up), 0, filter, fixed);
 	const vec done = wasm_v128_or(wasm_u8x16_narrow_i16x8(s->left, s->lower_left), opaque);
 	if (x < bytes)
 		wasm_v128_store32_lane(a + x, done, 0);
@@ -649,9 +659,9 @@ PROMISE(
 /* The next four pixels of four rows, only in vectors. From what each row has in the file, and what is above the first one.
  * Proof: values */
 INLINE void
-climb(Stairs *s, const vec *in, const vec up, const int filter, const vec *opaque, vec *out)
+climb(Stairs *s, const vec *in, const vec up, const int filter, const Fixed *fixed, vec *out)
 PROMISE(
-	needs(object(s, sizeof(Stairs)) && object(in, 4 * sizeof(vec)) && object(out, 4 * sizeof(vec)) && object(opaque, sizeof(vec)) && (filter == PAETH || filter == AVERAGE))
+	needs(object(s, sizeof(Stairs)) && object(in, 4 * sizeof(vec)) && object(out, 4 * sizeof(vec)) && object(fixed, sizeof(Fixed)) && (filter == PAETH || filter == AVERAGE))
 	needs(PNG_IS_BYTE(PNG_LOW(s->left)) && PNG_IS_BYTE(PNG_HIGH(s->left)) && PNG_IS_BYTE(PNG_LOW(s->lower_left)) && PNG_IS_BYTE(PNG_HIGH(s->lower_left)))
 	needs(PNG_IS_BYTE(PNG_LOW(s->corner)) && PNG_IS_BYTE(PNG_HIGH(s->corner)) && PNG_IS_BYTE(PNG_LOW(s->lower_corner)) && PNG_IS_BYTE(PNG_HIGH(s->lower_corner)))
 	writes(whole(s), bytes(out, 4 * sizeof(vec)))
@@ -664,19 +674,19 @@ PROMISE(
 	const vec raw = zip_low32(in[0], in[1]), more = zip_high32(in[0], in[1]);
 	const vec lower_raw = zip_low32(in[2], in[3]), lower_more = zip_high32(in[2], in[3]);
 	const vec up_low = wasm_u16x8_extend_low_u8x16(up), up_high = wasm_u16x8_extend_high_u8x16(up);
-	step_down(s, wasm_u16x8_extend_low_u8x16(raw), wasm_u16x8_extend_low_u8x16(lower_raw), up_low, 0, filter);
+	step_down(s, wasm_u16x8_extend_low_u8x16(raw), wasm_u16x8_extend_low_u8x16(lower_raw), up_low, 0, filter, fixed);
 	const Stairs one = *s;
-	step_down(s, wasm_u16x8_extend_high_u8x16(raw), wasm_u16x8_extend_high_u8x16(lower_raw), up_low, 1, filter);
+	step_down(s, wasm_u16x8_extend_high_u8x16(raw), wasm_u16x8_extend_high_u8x16(lower_raw), up_low, 1, filter, fixed);
 	const Stairs two = *s;
-	step_down(s, wasm_u16x8_extend_low_u8x16(more), wasm_u16x8_extend_low_u8x16(lower_more), up_high, 0, filter);
+	step_down(s, wasm_u16x8_extend_low_u8x16(more), wasm_u16x8_extend_low_u8x16(lower_more), up_high, 0, filter, fixed);
 	const Stairs three = *s;
-	step_down(s, wasm_u16x8_extend_high_u8x16(more), wasm_u16x8_extend_high_u8x16(lower_more), up_high, 1, filter);
+	step_down(s, wasm_u16x8_extend_high_u8x16(more), wasm_u16x8_extend_high_u8x16(lower_more), up_high, 1, filter, fixed);
 	const vec a_low = wasm_u8x16_narrow_i16x8(one.left, two.left), a_high = wasm_u8x16_narrow_i16x8(three.left, s->left);
 	const vec c_low = wasm_u8x16_narrow_i16x8(one.lower_left, two.lower_left), c_high = wasm_u8x16_narrow_i16x8(three.lower_left, s->lower_left);
-	out[0] = wasm_v128_or(wasm_i32x4_shuffle(a_low, a_high, 0, 2, 4, 6), *opaque);
-	out[1] = wasm_v128_or(wasm_i32x4_shuffle(a_low, a_high, 1, 3, 5, 7), *opaque);
-	out[2] = wasm_v128_or(wasm_i32x4_shuffle(c_low, c_high, 0, 2, 4, 6), *opaque);
-	out[3] = wasm_v128_or(wasm_i32x4_shuffle(c_low, c_high, 1, 3, 5, 7), *opaque);
+	out[0] = wasm_v128_or(wasm_i32x4_shuffle(a_low, a_high, 0, 2, 4, 6), fixed->opaque);
+	out[1] = wasm_v128_or(wasm_i32x4_shuffle(a_low, a_high, 1, 3, 5, 7), fixed->opaque);
+	out[2] = wasm_v128_or(wasm_i32x4_shuffle(c_low, c_high, 0, 2, 4, 6), fixed->opaque);
+	out[3] = wasm_v128_or(wasm_i32x4_shuffle(c_low, c_high, 1, 3, 5, 7), fixed->opaque);
 }
 
 /* Four pixels of each row. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
@@ -694,7 +704,7 @@ PROMISE(
 	const size_t down = fixed->down;
 	const vec raw[4] = { NEXT_FOUR(in, fixed->order), NEXT_FOUR(in + down, fixed->order), NEXT_FOUR(in + 2 * down, fixed->order), NEXT_FOUR(in + 3 * down, fixed->order) };
 	vec out[4];
-	climb(s, raw, PNG_ABOVE_WITH(above + x, stairs->steps[0].k - x), filter, &fixed->opaque, out);
+	climb(s, raw, PNG_ABOVE_WITH(above + x, stairs->steps[0].k - x), filter, fixed, out);
 	put_4(a + x, out[0] PNG_PUT_AT(stairs->steps[0].k - x, 16));
 	put_4(b + x - 4, out[1] PNG_PUT_AT(stairs->steps[0].k - x + 4, 16));
 	put_4(c + x - 8, out[2] PNG_PUT_AT(stairs->steps[0].k - x + 8, 16));
@@ -760,7 +770,15 @@ undo_four_rows(const PngReader *r, const uint8_t *row, const uint8_t *above,
 FOUR_ROWS(r, row, above, a, b, c, d, filter)
 {
 	const int bytes = 4 * r->w;
-	const Fixed fixed = { r->step, bytes, r->stride - r->step, r->order, r->opaque };
+	Fixed fixed = { .step = r->step, .bytes = bytes, .down = r->stride - r->step, .order = r->order, .opaque = r->opaque };
+	if (filter == MIXED) {
+		/* The filter is in front of each row. */
+		const uint8_t *const kind = row - 1;
+#define PAETH_LANES(k) wasm_i16x8_splat(-(kind[(k) * r->stride] == PAETH))
+		fixed.paeth[0] = low_halves(PAETH_LANES(0), PAETH_LANES(1));
+		fixed.paeth[1] = low_halves(PAETH_LANES(2), PAETH_LANES(3));
+#undef PAETH_LANES
+	}
 	const vec none = wasm_i32x4_splat(0);
 	Stairs s = { none, none, none, none };
 #ifdef CBMC
@@ -817,6 +835,13 @@ FOUR_ROWS(r, row, above, a, b, c, d, AVERAGE)
 #ifdef CBMC
 #undef undo_four_rows
 #endif
+
+/* The same if some rows have Paeth, and the others the average */
+STEP void
+four_mixed_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
+{
+	undo_four_rows(r, row, above, a, b, c, d, MIXED);
+}
 
 /* Undo Paeth or the average from byte x up to `end`. `left` is the pixel in front of that, and `corner` the one above it.
  * Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
@@ -2053,7 +2078,7 @@ PROMISE(
 	const size_t stride = r->stride;
 	const unsigned place = next_place(r);
 	if (r->w < 4 || r->left < 4 * stride || r->out - r->row < 4 * stride || (r->ring && place > PNG_ROWS - 4) ||
-		row[stride] != row[0] || row[2 * stride] != row[0] || row[3 * stride] != row[0])
+		row[stride] < AVERAGE || row[2 * stride] < AVERAGE || row[3 * stride] < AVERAGE)
 		return 0;
 	const uint8_t *const above = r->y ? pixel_row(r, r->newest) : r->zeros;
 	uint8_t *const a = pixel_row(r, place), *const b = pixel_row(r, place + 1);
@@ -2065,7 +2090,9 @@ PROMISE(
 	const int filter = row[0];
 	PNG_NOTE_PLACE(above);
 #endif
-	if (row[0] == PAETH)
+	if (row[stride] != row[0] || row[2 * stride] != row[0] || row[3 * stride] != row[0])
+		four_mixed_rows(r, in, above, a, b, c, d);
+	else if (row[0] == PAETH)
 		four_paeth_rows(r, in, above, a, b, c, d);
 	else
 		four_average_rows(r, in, above, a, b, c, d);
@@ -2147,9 +2174,8 @@ PROMISE(
 	return row[0] <= SUB && r->row >= r->stride && same_bytes(row, row - r->stride, r->stride);
 }
 
-/* Should the next row wait for others, because all of the next four may have the same filter? One of four
- * takes far less time than one of two. There is room for them: the window isn't full, or what stays in it
- * when it moves is only the history. Proof: any-loads */
+/* Should the next row wait for the three behind it, because one of four takes far less time than a single one?
+ * There is room for them: the window isn't full, or what stays in it when it moves is only the history. Proof: any-loads */
 INLINE int
 waits_for_four(const PngReader *r)
 PROMISE(
@@ -2163,8 +2189,9 @@ PROMISE(
 	const size_t stride = r->stride, have = r->out - r->row;
 	if (have >= 4 * stride || r->left < 4 * stride || (r->out >= r->end && 4 * stride > ZLIB_HISTORY))
 		return 0;
-	return (have <= stride || any_at(row + stride) == row[0]) && (have <= 2 * stride || any_at(row + 2 * stride) == row[0]) &&
-		(have <= 3 * stride || any_at(row + 3 * stride) == row[0]);
+	/* Those that are already there have the average or Paeth, too. */
+	return (have <= stride || any_at(row + stride) >= AVERAGE) && (have <= 2 * stride || any_at(row + 2 * stride) >= AVERAGE) &&
+		(have <= 3 * stride || any_at(row + 3 * stride) >= AVERAGE);
 }
 
 #ifdef CBMC
@@ -2237,7 +2264,8 @@ PROMISE(
 			r->again++;
 		else {
 			const int pairs = in_pairs(r);
-			if (r->again || (r->ring && r->waiting && r->newest + pairs >= PNG_ROWS - 1))
+			const int more = !pairs ? 0 : r->w >= 4 && r->left >= 4 * r->stride ? 3 : 1;
+			if (r->again || (r->ring && r->waiting && r->newest + more >= PNG_ROWS - 1))
 				return RING_FULL;
 			if (pairs && (r->out - r->row < 2 * r->stride || waits_for_four(r)))
 				return 0;
