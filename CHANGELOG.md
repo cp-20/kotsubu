@@ -19,6 +19,8 @@
   width of 360 pixels, and 7 to 10 % at 1000. At the default quality of 90, files
   have about the same size as before and look better. Text and lines on white have
   less noise around them.
+- Progressive JPEG files are read faster. Photos of 1 to 6 megapixels take about 6 % less
+  time to become WebP files with a width of 360 pixels.
 - Small JPEG files need fewer tables, with the same pixels. At quality 80, those of
   64 × 64 pixels are 3 to 5 % smaller, and drawings with a width of 360 pixels 2 %.
 - JPEG files with up to 10,000 pixels are baseline instead of progressive, and with

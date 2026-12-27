@@ -710,10 +710,11 @@ typedef struct {
 static long files, accepted, arithmetic, deep, by_planes, in_bands, sample_files, sizes[9];
 
 /* The result of a valid file has to be the same for any limits of the lanes, and
- * without them. */
+ * without them. The same goes for the tables with several codes of progressive files. */
 static void
 choose_limits(int lanes)
 {
+	table_limits = !lanes ? (TableLimits) { .fine = INT32_MAX } : (TableLimits) { .fine = some(4) ? 0 : some(300) };
 	lane_limits = !lanes ? (LaneLimits) { .blocks = INT32_MAX } : (LaneLimits) {
 		.blocks = some(300), .bytes = some(300), .interval = some(20), .short_blocks = { some(32), some(32) }, .long_blocks = some(4) ? 1 << 20 : 1 + some(60), .loss = some(4) ? 1 << 30 : some(1000000),
 		.least = LANES + some(200), .share = 4 + some(200), .first = 1 + some(500), .most = 1 + some(some(2) ? LANE_BYTES : 500),
