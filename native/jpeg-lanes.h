@@ -174,6 +174,15 @@ static uint8_t lane_bytes[DATA_ROOM + 16] __attribute__((aligned(16)));
  * A lane writes only from here on, up to LIST_ROOM numbers. */
 #define LANE_FITS(i) (lane_to[i] <= lanes.room - LIST_ROOM)
 #define LANES_FIT (LANE_FITS(0) && LANE_FITS(1) && LANE_FITS(2) && LANE_FITS(3))
+/* Any number in the lists, whether it's outside of the room for a lane that writes from `to` on, and of
+ * those for all lanes. Then a round doesn't change it. */
+#define ANY_NUMBER ((uint32_t) any_number < lanes.room ? (uint32_t) any_number : 0)
+#define THE_NUMBER lane_lists[ANY_NUMBER]
+#define OUTSIDE(to) (ANY_NUMBER - (to) >= LIST_ROOM)
+#define OUTSIDE_ALL (OUTSIDE(lane_to[0]) && OUTSIDE(lane_to[1]) && OUTSIDE(lane_to[2]) && OUTSIDE(lane_to[3]))
+#define STAYS_OUTSIDE(to) (!OUTSIDE(to) || THE_NUMBER == before(THE_NUMBER))
+#define STAYS_OUTSIDE_ALL (!OUTSIDE_ALL || THE_NUMBER == before(THE_NUMBER))
+#define STAYED_OUTSIDE_ALL (!OUTSIDE_ALL || THE_NUMBER == entered(THE_NUMBER))
 #define LANE_NUMBERS (lanes.parts >= 1 && lanes.parts <= MCU_BLOCKS && lanes.density >= 1 && lanes.marks <= MOST_MARKS && \
 	lanes.filled <= DATA_ROOM - DATA_MARGIN)
 /* Each lane has its own part of the lists. One that rests only writes behind all of them. So no lane
@@ -194,6 +203,20 @@ static uint8_t lane_bytes[DATA_ROOM + 16] __attribute__((aligned(16)));
 #define LANE_NEAR(i, more) (lane_room[i] == LIST_FULL(i) && (LANE_RESTS(i) || (PIECE_FITS(i, more) && OWN_PIECE(i).list <= lane_to[i] && lane_to[i] <= LIST_FULL(i) + (more))))
 #define OTHERS_OWN(i) (LANE_ROOMS && lanes.pieces >= LANES && lanes.pieces <= MOST_PIECES && ((i) == 0 || LANE_OWNS(0)) && ((i) == 1 || LANE_OWNS(1)) && ((i) == 2 || LANE_OWNS(2)) && ((i) == 3 || LANE_OWNS(3)))
 #define LANES_OWN OTHERS_OWN(NONE)
+/* What a lane has found stays: what is in front of its room, before and after. Nobody writes into the parts of others. */
+#define IN_PART(i) (ANY_NUMBER >= LIST_FROM(i) && ANY_NUMBER < LIST_FROM((i) + 1))
+/* Only this can change it. */
+#define STAYS_UNLESS(...) ((__VA_ARGS__) || THE_NUMBER == before(THE_NUMBER))
+#define LANE_FOUND_STAYS(i) (!IN_PART(i) || ANY_NUMBER >= before(lane_to[i]) || ANY_NUMBER >= lane_to[i] || THE_NUMBER == before(THE_NUMBER))
+#define FOUND_STAYS (LANE_FOUND_STAYS(0) && LANE_FOUND_STAYS(1) && LANE_FOUND_STAYS(2) && LANE_FOUND_STAYS(3))
+/* In a loop over the lanes with an event: lanes that still have one have only gone on. */
+#define FOUND_YET(i, events) (!IN_PART(i) || ANY_NUMBER >= entered(lane_to[i]) || (!((events) >> (i) & 1) && ANY_NUMBER >= lane_to[i]) || THE_NUMBER == entered(THE_NUMBER))
+#define ALL_FOUND_YET(events) (FOUND_YET(0, events) && FOUND_YET(1, events) && FOUND_YET(2, events) && FOUND_YET(3, events))
+/* Lane i has the event, and the others stay where they are. */
+#define ROOM_STAYS(i, k) ((i) == (k) || lane_to[k] == before(lane_to[k]))
+#define ROOMS_STAY(i) (ROOM_STAYS(i, 0) && ROOM_STAYS(i, 1) && ROOM_STAYS(i, 2) && ROOM_STAYS(i, 3))
+#define ROOM_YET(events, k) (!((events) >> (k) & 1) || lane_to[k] == entered(lane_to[k]))
+#define ROOMS_YET(events) (ROOM_YET(events, 0) && ROOM_YET(events, 1) && ROOM_YET(events, 2) && ROOM_YET(events, 3))
 /* The bytes of all tables */
 #define STEPS_BYTES(wide) ((sizeof(uint32_t) * 8 * TABLE << 2 * (wide)) + ((wide) ? 0 : sizeof(int16_t) * 2 * TABLE))
 /* All variables above, and what only the promises know */
@@ -815,10 +838,11 @@ large_value(uint8_t *at, uint32_t number, int value)
 static int
 lane_step(uint64_t *lane, int part, uint32_t to)
 PROMISE(
-	needs(object(lane, sizeof(*lane)) && LANE_CODES && LANE_LISTS && LANE_SLOTS && (to == (uint32_t) NONE || lanes.values) && ONE_LANES_WIDTH)
+	needs(object(lane, sizeof(*lane)) && LANE_CODES && LANE_LISTS && LANE_SLOTS && (to == (uint32_t) NONE || (lanes.values && to <= lanes.room - LIST_ROOM)) && ONE_LANES_WIDTH)
 	needs(!said_here || (BLOCK_KNOWN && said_part == (part & 15) && said_x == *lane && X_BLOCK(*lane, LANES_WIDE) == said_block && PART_KNOWN(LANES_WIDE) && PLACE_KNOWN(LANES_WIDE)))
 	writes(*lane; to != (uint32_t) NONE: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, said.first, said_x ALSO(place_say))
 	gives(!said_here || !returned || (said_x == *lane && PLACE_KNOWN(LANES_WIDE)))
+	gives(STAYS_UNLESS(ANY_NUMBER - to < 64))
 )
 {
 	const Codes *const ac = ac_of(part);
@@ -927,8 +951,9 @@ PROMISE(
 INLINE void
 lane_value(uint32_t number, uint32_t left, uint32_t passed, uint64_t bits, int size)
 PROMISE(
-	needs(lanes.values && LANE_LISTS && LANE_SLOTS && passed >= 1 && passed <= left && left <= 64 && size >= 0 && size <= 15)
+	needs(lanes.values && LANE_LISTS && LANE_SLOTS && passed >= 1 && passed <= left && left <= 64 && size >= 0 && size <= 15 && number < lanes.room)
 	writes(whole(lane_lists), whole(lane_slots))
+	gives(ANY_NUMBER == number || THE_NUMBER == before(THE_NUMBER))
 )
 {
 	/* The ones that it passes are zero. */
@@ -946,13 +971,14 @@ PROMISE(
 INLINE int
 lane_single_code(Singles *s, int part, int table, uint32_t number, int wide)
 PROMISE(
-	needs(object(s, sizeof(*s)) && ONE_WIDTH && wide == !!lanes.values && LANE_LISTS && LANE_SLOTS && s->left >= 1 && s->left <= 64)
+	needs(object(s, sizeof(*s)) && ONE_WIDTH && wide == !!lanes.values && LANE_LISTS && LANE_SLOTS && s->left >= 1 && s->left <= 64 && number < lanes.room)
 	needs(table == (lanes.tables[part & 15] & 1))
 	needs(!said_here || (LANE_CODES && said_part == (part & 15) && SINGLES_ARE(*s) && PART_KNOWN(wide) && SINGLES_AHEAD(wide)))
 	writes(*s; wide: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, whole(&said_singles) ALSO(place_say) ALSO(singles_say))
 	gives(returned == 0 || returned == 1)
 	gives(returned ? s->left < before(s->left) : s->left == before(s->left))
 	gives(!said_here || (SINGLES_ARE(*s) && SINGLES_AHEAD(wide)))
+	gives(ANY_NUMBER == number || THE_NUMBER == before(THE_NUMBER))
 )
 {
 	const uint16_t *const single = lane_single[table];
@@ -978,10 +1004,11 @@ PROMISE(
 INLINE uint64_t
 lane_singles(uint32_t to, uint64_t x, int wide)
 PROMISE(
-	needs(ONE_WIDTH && wide == !!lanes.values && LANE_LISTS && LANE_SLOTS)
+	needs(ONE_WIDTH && wide == !!lanes.values && LANE_LISTS && LANE_SLOTS && to <= lanes.room - LIST_ROOM)
 	needs(!said_here || (LANE_CODES && BLOCK_KNOWN && said_x == x && PART_KNOWN(wide) && PLACE_KNOWN(wide)))
 	writes(wide: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, said_x, whole(&said_singles) ALSO(place_say) ALSO(singles_say) ALSO(fits_say))
 	gives(!said_here || (said_x == returned && PLACE_KNOWN(wide)))
+	gives(STAYS_OUTSIDE(to))
 )
 {
 	if (kind_of(x) != 1 || left_of(x) < 64)
@@ -994,6 +1021,7 @@ PROMISE(
 	LOOP(
 		writes(more, s; wide: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, whole(&said_singles) ALSO(place_say) ALSO(singles_say))
 		keeps((more == 0 || more == 1) && s.left <= open)
+		keeps(!OUTSIDE(to) || THE_NUMBER == entered(THE_NUMBER))
 		keeps(!said_here || (SINGLES_ARE(s) && SINGLES_AHEAD(wide)))
 		lessens(s.left + more)
 	)
@@ -1015,6 +1043,7 @@ PROMISE(
 	writes(lanes.lost; wide: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, said.first, said_x, whole(&said_singles) ALSO(place_say) ALSO(singles_say) ALSO(fits_say))
 	gives(lanes.lost == before(lanes.lost) || lanes.lost == (before(lanes.lost) | 1u << i))
 	gives(!said_here || (lanes.lost >> i & 1) || (said_x == returned && X_BLOCK(returned, wide) != said_block && PLACE_KNOWN(wide)))
+	gives(STAYS_OUTSIDE(lane_to[i]))
 )
 {
 	const uint32_t block = block_of(x);
@@ -1023,6 +1052,7 @@ PROMISE(
 	LOOP(
 		writes(codes, x, lanes.lost; wide: whole(lane_lists); wide: whole(lane_slots); said_here: SAID_STEPS, said.first, said_x, whole(&said_singles) ALSO(place_say) ALSO(singles_say) ALSO(fits_say))
 		keeps(codes >= 0 && codes <= 3 * 64 && lanes.lost == entered(lanes.lost))
+		keeps(!OUTSIDE(lane_to[i]) || THE_NUMBER == entered(THE_NUMBER))
 		keeps(!said_here || (said_x == x && PLACE_KNOWN(wide)))
 		lessens(3 * 64 - codes)
 	)
@@ -1060,6 +1090,7 @@ PROMISE(
 	writes(lanes.lost, said_here, SAID_PLACE HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say); lanes.values: whole(lane_lists), whole(lane_slots); LANE_FOLLOWED: SAID_STEPS, said.first)
 	gives(returned == (full & (full - 1)))
 	gives(!LANE_FOLLOWED || (returned >> IS_FOLLOWED & 1 ? ROUND_LOOKED(LANES_WIDE) : ROUND_REPEATED(LANES_WIDE)))
+	gives(STAYS_OUTSIDE(lane_to[__builtin_ctz(full)]))
 )
 {
 	const int i = __builtin_ctz(full);
@@ -1079,6 +1110,7 @@ PROMISE(
 	writes(said_round HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say), whole(lane_lists), whole(lane_log); i == said_lane: SAID_STEPS, said_from)
 	gives(FOLLOWED(i + 1, LANE_LOST(IS_FOLLOWED) || ROUND_BEGINS(LANES_WIDE), ROUND_REPEATED(LANES_WIDE)))
 	gives(!LANE_FOLLOWED || said_round == round + (i >= said_lane))
+	gives(STAYS_OUTSIDE(lane_to[i]))
 )
 {
 	known(int, wide, LANES_WIDE);
@@ -1091,7 +1123,7 @@ PROMISE(
 	*number_at(lane_to[i] + index_of(x)) = listed(x);
 }
 
-/* Finish the round where a turn has stopped. Proof: closed-tables */
+/* Finish the round where a turn has stopped. Proof: closed-tables; separate */
 STEP void
 lanes_full(int round)
 PROMISE(
@@ -1100,6 +1132,7 @@ PROMISE(
 	writes(lanes.lost, lanes.repeated, said_round, said_here, SAID_PLACE HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say), whole(lane_log), whole(lane_lists);
 		lanes.values: whole(lane_slots); LANE_FOLLOWED: SAID_STEPS, said.first, said_from)
 	gives(!LANE_FOLLOWED || (said_round == round + 1 && (LANE_LOST(IS_FOLLOWED) || ROUND_BEGINS(LANES_WIDE))))
+	gives(STAYS_OUTSIDE_ALL)
 )
 {
 	lanes.repeated++;
@@ -1109,12 +1142,12 @@ PROMISE(
 	while (full)
 	LOOP(
 		writes(full, lanes.lost, said_here, SAID_PLACE HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say); lanes.values: whole(lane_lists); lanes.values: whole(lane_slots); LANE_FOLLOWED: SAID_STEPS, said.first)
-		keeps(full < 1 << LANES)
+		keeps(full < 1 << LANES && STAYED_OUTSIDE_ALL)
 		keeps(!LANE_FOLLOWED || (full >> IS_FOLLOWED & 1 ? ROUND_LOOKED(LANES_WIDE) : ROUND_REPEATED(LANES_WIDE)))
 		lessens(full)
 	)
 		full = lane_repeats(full);
-	EACH_LANE_KEEPS(FOLLOWED(i, (LANE_LOST(IS_FOLLOWED) || ROUND_BEGINS(LANES_WIDE)) && said_round == round + 1, ROUND_REPEATED(LANES_WIDE) && said_round == round),
+	EACH_LANE_KEEPS(STAYED_OUTSIDE_ALL && FOLLOWED(i, (LANE_LOST(IS_FOLLOWED) || ROUND_BEGINS(LANES_WIDE)) && said_round == round + 1, ROUND_REPEATED(LANES_WIDE) && said_round == round),
 		said_round HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say) ALSO(repeated_say), whole(lane_log), whole(lane_lists); LANE_FOLLOWED: SAID_STEPS, said_from)
 		lane_listed_again(i, round);
 }
@@ -1210,6 +1243,7 @@ PROMISE(
 	writes(said_round HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say), whole(lane_lists); wide: whole(lane_log); i == said_lane: said.status, said.at, said.window, said.k, said_from)
 	gives(FOLLOWED(i + 1, ROUND_BEGINS(wide), ROUND_LOOKED(wide)))
 	gives(!LANE_FOLLOWED || said_round == round + (i >= said_lane))
+	gives(STAYS_OUTSIDE(lane_to[i]))
 )
 {
 	KNOW_WIDTH();
@@ -1228,7 +1262,7 @@ lanes_rounds(int round, int wide)
 	LOOP(
 		writes(round, said_round, said_left HIDDEN(whole(lane_x), whole(lane_before), whole(&said_old)) ALSO(begins_say) ALSO(ends_say), whole(lane_lists);
 			wide: whole(lane_log); wide: whole(lane_slots); LANE_FOLLOWED: SAID_LOOKS, SAID_LOOKED, said_from)
-		keeps(round >= entered(round) && round <= ROUNDS)
+		keeps(round >= entered(round) && round <= ROUNDS && STAYED_OUTSIDE_ALL)
 		keeps(!LANE_FOLLOWED || (ROUND_BEGINS(wide) && said_round == round))
 		lessens(ROUNDS - round)
 	)
@@ -1239,7 +1273,7 @@ lanes_rounds(int round, int wide)
 			open &= lane_round(i, wide);
 		if (!open)
 			break;
-		EACH_LANE_KEEPS(FOLLOWED(i, ROUND_BEGINS(wide) && said_round == round + 1, ROUND_LOOKED(wide) && said_round == round && said_left >= (int) OPEN),
+		EACH_LANE_KEEPS(STAYED_OUTSIDE_ALL && FOLLOWED(i, ROUND_BEGINS(wide) && said_round == round + 1, ROUND_LOOKED(wide) && said_round == round && said_left >= (int) OPEN),
 			said_round HIDDEN(whole(lane_x)) ALSO(begins_say) ALSO(ends_say), whole(lane_lists); wide: whole(lane_log); LANE_FOLLOWED: said.status, said.at, said.window, said.k, said_from)
 			lane_listed(i, round, wide);
 	}
@@ -1400,10 +1434,10 @@ wide_rounds(int round)
 	needs(!LANE_FOLLOWED || (TABLES_KNOWN(wide) && ROUND_BEGINS(wide) && said_round == round)) \
 	writes(said_round, said_left HIDDEN(whole(lane_x), whole(lane_before), whole(&said_old)) ALSO(begins_say) ALSO(ends_say), whole(lane_log), whole(lane_lists); \
 		lanes.values: whole(lane_slots); LANE_FOLLOWED: SAID_LOOKS, SAID_LOOKED, said_from) \
-	gives(returned >= round && returned <= ROUNDS) \
+	gives(returned >= round && returned <= ROUNDS && STAYS_OUTSIDE_ALL) \
 	gives(!LANE_FOLLOWED || (said_round == returned && (returned == ROUNDS ? ROUND_BEGINS(wide) : ROUND_LOOKED(wide))))
 
-/* Proof: closed-tables */
+/* Proof: closed-tables; separate; no-tables */
 STEP int
 narrow_turn(int round)
 PROMISE(FOR_TURN(0) needs(!lanes.values))
@@ -1411,7 +1445,7 @@ PROMISE(FOR_TURN(0) needs(!lanes.values))
 	return narrow_rounds(round);
 }
 
-/* The same with wide tables. Then the values go to the slots. Proof: closed-tables */
+/* The same with wide tables. Then the values go to the slots. Proof: closed-tables; separate; no-tables */
 STEP int
 wide_turn(int round)
 PROMISE(FOR_TURN(1) needs(lanes.values))
@@ -1439,6 +1473,7 @@ odd_value(uint32_t slot, int i, uint64_t x, uint32_t least)
 PROMISE(
 	needs(i >= 0 && i < LANES && lanes.values && LANES_FIT && LANE_LISTS && LANE_SLOTS && slot == ODD_SLOT(i))
 	writes(whole(lane_lists), whole(lane_slots))
+	gives(STAYS_OUTSIDE(lane_to[i]))
 )
 {
 	uint8_t *const at = lane_slots + slot + (x & IN_SLOT);
@@ -1467,13 +1502,14 @@ lanes_odd_values(int rounds)
 PROMISE(
 	needs(rounds >= 0 && rounds <= ROUNDS && lanes.values && LANES_FIT && LANE_LISTS && LANE_SLOTS)
 	writes(lanes.odd, whole(lane_lists), whole(lane_slots))
+	gives(STAYS_OUTSIDE_ALL)
 )
 {
 	const uint32_t least = FOLLOWING(lanes.last & 63) + 63;
 	for (int round = 0; round < rounds; round += 16)
 	LOOP(
 		writes(round, lanes.odd, whole(lane_lists), whole(lane_slots))
-		keeps(round >= 0 && round <= ROUNDS && !(round & 15))
+		keeps(round >= 0 && round <= ROUNDS && !(round & 15) && STAYED_OUTSIDE_ALL)
 		lessens(ROUNDS - round)
 	)
 	{
@@ -1485,7 +1521,7 @@ PROMISE(
 			odd &= (1ull << (rounds - round) * LANES) - 1;
 		lanes.odd += __builtin_popcountll(odd);
 		for (; odd; odd &= odd - 1)
-		LOOP(writes(odd, whole(lane_lists), whole(lane_slots)) keeps(1) lessens(odd))
+		LOOP(writes(odd, whole(lane_lists), whole(lane_slots)) keeps(STAYED_OUTSIDE_ALL) lessens(odd))
 		{
 			const int k = __builtin_ctzll(odd);
 			odd_value(ODD_SLOT(k % LANES), k % LANES, log[k], least);
@@ -1541,10 +1577,12 @@ PROMISE(
 	needs(lanes.room >= LEAST_NUMBERS && LANES_FIT && LANES_OWN)
 	writes(whole(lane_x), whole(lane_was), whole(lane_to))
 	gives(LANES_FIT && LANES_OWN)
+	gives(lane_to[0] >= before(lane_to[0]) && lane_to[1] >= before(lane_to[1]) && lane_to[2] >= before(lane_to[2]) && lane_to[3] >= before(lane_to[3]))
 )
 {
 	uint32_t events = lanes.lost;
-	EACH_LANE_KEEPS(LANES_OWN, events, whole(lane_x), whole(lane_was), whole(lane_to))
+	EACH_LANE_KEEPS(LANES_OWN && lane_to[0] >= entered(lane_to[0]) && lane_to[1] >= entered(lane_to[1]) && lane_to[2] >= entered(lane_to[2]) && lane_to[3] >= entered(lane_to[3]),
+		events, whole(lane_x), whole(lane_was), whole(lane_to))
 	{
 		const uint64_t x = lane_x[i];
 		const uint32_t block = block_of(x), to = lane_to[i];
@@ -1576,9 +1614,11 @@ PROMISE(
 	needs((i) >= 0 && (i) < LANES && LANE_NUMBERS && LANE_LISTS && LANES_FIT && OTHERS_OWN(i) && lane_room[i] == LIST_FULL(i)) \
 	writes(LANE_PIECES) \
 	gives(LANE_NUMBERS && LANES_FIT && OTHERS_OWN(i)) \
-	gives((lanes.active | 1u << (i)) == (before(lanes.active) | 1u << (i)))
+	gives((lanes.active | 1u << (i)) == (before(lanes.active) | 1u << (i)) && ROOMS_STAY(i))
 /* So many blocks can be too many while an event is looked at. */
 #define MORE_BLOCKS 70
+/* The list of its new piece begins behind that of the old one. */
+#define BEHIND_IT(i) (OWN_PIECE(i).list > before(OWN_PIECE(i).list) && OWN_PIECE(i).list - before(OWN_PIECE(i).list) > before(OWN_PIECE(i).n))
 
 /* Go on with the last block of the list, where x is. */
 INLINE void
@@ -1610,6 +1650,7 @@ PROMISE(
 	needs(lane_room[i] == LIST_FULL(i) && lanes.piece[k].n == 0 && lanes.piece[k].list >= LIST_FROM(i) && lanes.piece[k].list <= LIST_FULL(i))
 	writes(lanes.active, lane_piece[i], lane_x[i], lane_was[i], lane_to[i], lane_least[i], lane_clean[i], lanes.piece[k].mark, lanes.piece[k].stop, whole(lane_lists))
 	gives(LANES_FIT && LANE_OWNS(i) && lane_piece[i] == k && lanes.active == (before(lanes.active) | 1u << i))
+	gives(lane_to[i] == lanes.piece[k].list && STAYS_UNLESS(ANY_NUMBER == lane_to[i]))
 )
 {
 	LanePiece *const a = lanes_piece(k);
@@ -1636,10 +1677,10 @@ lane_rests(int i)
 }
 
 /* This lane is done. It can take the second half of what another one still has
- * in front of it. Proof: separate; parts 2 */
+ * in front of it. Proof: no-tables */
 static void
 lane_done(int i)
-PROMISE(FOR_LANE(i) needs(PIECE_FITS(i, MORE_BLOCKS)) gives(LANE_OWNS(i) && (!LANE_ACTIVE(i) || lane_piece[i] != before(lane_piece[i]))))
+PROMISE(FOR_LANE(i) needs(PIECE_FITS(i, MORE_BLOCKS)) gives(LANE_OWNS(i) && (!LANE_ACTIVE(i) || (lane_piece[i] != before(lane_piece[i]) && BEHIND_IT(i)))) gives(STAYS_UNLESS(ANY_NUMBER == lane_to[i])))
 {
 	lanes.active &= ~(1u << i);
 	int from = NONE;
@@ -1676,7 +1717,7 @@ PROMISE(FOR_LANE(i) needs(PIECE_FITS(i, MORE_BLOCKS)) gives(LANE_OWNS(i) && (!LA
 	lane_begins(i, k);
 }
 
-/* Go on behind the next restart marker. The list has only whole MCUs. Proof: separate; parts 2 */
+/* Go on behind the next restart marker. The list has only whole MCUs. Proof: no-tables */
 static void
 lane_marker(int i, uint64_t sum)
 PROMISE(
@@ -1684,6 +1725,9 @@ PROMISE(
 	needs(PIECE_FITS(i, MORE_BLOCKS))
 	gives(LANE_ACTIVE(i) && lane_piece[i] == before(lane_piece[i]) ? LANE_NEAR(i, MORE_BLOCKS) : LANE_OWNS(i))
 	gives(before(OWN_PIECE(i).n) != 0 || LANE_OWNS(i))
+	gives(STAYS_UNLESS(ANY_NUMBER == lane_to[i]))
+	gives(!LANE_ACTIVE(i) || lane_piece[i] == before(lane_piece[i]) || BEHIND_IT(i))
+	gives(!LANE_ACTIVE(i) || lane_piece[i] != before(lane_piece[i]) || lane_to[i] == before(OWN_PIECE(i).list) + before(OWN_PIECE(i).n))
 )
 {
 	LanePiece *const a = piece_of(i);
@@ -1699,10 +1743,10 @@ PROMISE(
 }
 
 /* There is no block at this bit. Either the lane has started with a wrong
- * guess, or the data is damaged. Proof: separate; parts 3 */
+ * guess, or the data is damaged. Proof: no-tables */
 static void
 lane_lost(int i, uint32_t bit, int at_marker)
-PROMISE(FOR_LANE(i) needs(PIECE_FITS(i, MORE_BLOCKS)) gives(LANE_OWNS(i)))
+PROMISE(FOR_LANE(i) needs(PIECE_FITS(i, MORE_BLOCKS)) gives(LANE_OWNS(i) && STAYS_UNLESS(ANY_NUMBER == lane_to[i])))
 {
 	LanePiece *const a = piece_of(i);
 	if (a->sure || a->found || bit + 64 > lanes.filled * 8) {
@@ -1729,7 +1773,7 @@ PROMISE(needs(lanes.parts >= 1 && lanes.parts <= MCU_BLOCKS) writes())
 /* Whether a lane has come to a block of the next piece. Proof: separate; parts 3 */
 static void
 lane_meets(int i)
-PROMISE(FOR_LANE(i) needs(LANE_OWNS(i) && PIECE_FITS(i, MORE_BLOCKS)) gives(LANE_OWNS(i)))
+PROMISE(FOR_LANE(i) needs(LANE_OWNS(i) && PIECE_FITS(i, MORE_BLOCKS)) gives(LANE_OWNS(i) && STAYS_UNLESS(ANY_NUMBER == lane_to[i])))
 {
 	LanePiece *const a = piece_of(i), *const b = lanes_piece(a->next);
 	uint32_t seen = a->seen, other = a->other;
@@ -1760,7 +1804,7 @@ PROMISE(FOR_LANE(i) needs(LANE_OWNS(i) && PIECE_FITS(i, MORE_BLOCKS)) gives(LANE
 /* The block at this bit goes on behind the next marker or the data. Proof: separate; parts 2 */
 static void
 lane_beyond(int i, uint32_t bit)
-PROMISE(FOR_LANE(i) needs(PIECE_FITS(i, MORE_BLOCKS)) gives(LANE_OWNS(i)))
+PROMISE(FOR_LANE(i) needs(PIECE_FITS(i, MORE_BLOCKS)) gives(LANE_OWNS(i) && STAYS_UNLESS(ANY_NUMBER == lane_to[i])))
 {
 	if (piece_of(i)->stop == lanes.filled * 8)
 		lane_done(i);
@@ -1791,8 +1835,10 @@ lane_continues(int i, uint64_t x, uint32_t bit, uint32_t next)
 PROMISE(
 	FOR_LANE(i)
 	needs(LANE_CODES && LANE_SLOTS && PIECE_FITS(i, MORE_BLOCKS - 1) && X_BLOCK(x, LANES_WIDE) <= OWN_PIECE(i).n)
+	needs(lane_to[i] <= OWN_PIECE(i).list + OWN_PIECE(i).n - X_BLOCK(x, LANES_WIDE))
 	writes(lanes.values: whole(lane_slots))
-	gives(returned ? LANE_NEAR(i, MORE_BLOCKS) && LANE_ACTIVE(i) && lane_piece[i] == before(lane_piece[i]) : LANE_OWNS(i))
+	gives(returned ? LANE_NEAR(i, MORE_BLOCKS) && LANE_ACTIVE(i) && lane_piece[i] == before(lane_piece[i]) && lane_to[i] >= before(lane_to[i]) : LANE_OWNS(i))
+	gives(STAYS_UNLESS((!returned && ANY_NUMBER == lane_to[i]) || (ANY_NUMBER >= before(lane_to[i]) && ANY_NUMBER <= before(OWN_PIECE(i).list) + before(OWN_PIECE(i).n) + 64)))
 )
 {
 	LanePiece *const a = piece_of(i);
@@ -1821,10 +1867,10 @@ PROMISE(
 }
 
 /* Something is special about the last turn of this lane: a marker, the start of
- * the next piece, an unknown code, no room, or wrong data. Proof: separate; parts 12 */
+ * the next piece, an unknown code, no room, or wrong data. Proof: separate; no-tables; parts 12 */
 STEP void
 lane_event(int i)
-PROMISE(FOR_LANE(i) needs(LANE_CODES && LANE_SLOTS && LANE_OWNS(i) && LANE_ACTIVE(i)) writes(lanes.values: whole(lane_slots)) gives(LANE_OWNS(i)))
+PROMISE(FOR_LANE(i) needs(LANE_CODES && LANE_SLOTS && LANE_OWNS(i) && LANE_ACTIVE(i)) writes(lanes.values: whole(lane_slots)) gives(LANE_OWNS(i) && STAYS_UNLESS(ANY_NUMBER == lane_to[i] || ANY_NUMBER - before(lane_to[i]) < 128)))
 {
 	LanePiece *const a = piece_of(i);
 	const uint32_t zero = lane_to[i] - a->list, last = block_of(lane_x[i]);
@@ -2077,7 +2123,7 @@ PROMISE(
 #define BEGUN(k) (i > (k) ? LANE_OWNS(k) : LANE_NEW(k))
 
 /* Give each lane a piece of the data with so many bytes. They start behind a
- * restart marker if there is one near. Proof: separate */
+ * restart marker if there is one near. Proof: separate; no-tables */
 INLINE void
 lanes_split(uint32_t each)
 PROMISE(
@@ -2124,13 +2170,14 @@ PROMISE(
 	needs(LANES_FIT && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && !LANE_FOLLOWED)
 	writes(ROUNDS_WRITE; lanes.values: whole(lane_slots))
 	gives(returned >= 0 && returned <= ROUNDS)
+	gives(STAYS_OUTSIDE_ALL)
 )
 {
 	int round = 0;
 	while (round < ROUNDS && !lanes.lost)
 	LOOP(
 		writes(round, ROUNDS_WRITE; lanes.values: whole(lane_slots))
-		keeps(round >= 0 && round <= ROUNDS)
+		keeps(round >= 0 && round <= ROUNDS && STAYED_OUTSIDE_ALL)
 		lessens(ROUNDS - round)
 	)
 	{
@@ -2147,7 +2194,7 @@ lanes_turn(void)
 PROMISE(
 	needs(LANE_NUMBERS && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && LANES_FIT && LANES_OWN && !LANE_FOLLOWED)
 	writes(LANES_TURN; lanes.values: whole(lane_slots))
-	gives(LANE_NUMBERS && LANES_FIT && LANES_OWN)
+	gives(LANE_NUMBERS && LANES_FIT && LANES_OWN && FOUND_STAYS)
 )
 {
 	lanes.lost = 0;
@@ -2161,6 +2208,7 @@ PROMISE(
 	LOOP(
 		writes(events, LANE_PIECES; lanes.values: whole(lane_slots))
 		keeps(events < 1 << LANES && !(events & ~lanes.active) && LANE_NUMBERS && LANES_FIT && LANES_OWN)
+		keeps(ALL_FOUND_YET(events) && ROOMS_YET(events))
 		lessens(events)
 	)
 		lane_event(__builtin_ctz(events));

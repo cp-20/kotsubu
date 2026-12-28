@@ -45,4 +45,8 @@ export default [
     ["the last two lanes write into the same list", lanes, "lanes_split", ".list = list_start(i), .met", ".list = list_start(i - i / 3), .met"],
     ["the second piece of a lane can go beyond its list", lanes, "lane_done", "+ 4 * ROUNDS > list_start(i) + lanes_list())", "+ 4 * ROUNDS > list_start(i + 1) + lanes_list())"],
     ["a lane has room up to the end of all lists", lanes, "lane_event", "block_of(lane_x[i]) > lane_room[i])", "block_of(lane_x[i]) > lanes.room)"],
+    ["the second piece of a lane begins on a block of the first one", lanes, "lane_done", "piece_of(i)->n + 1 + MCU_BLOCKS;", "piece_of(i)->n;"],
+    ["a number of a lane goes one place too far to the front", lanes, "lane_listed", "index_of(lane_x[i])] = listed", "index_of(lane_x[i]) - 1] = listed"],
+    ["a lane goes back to blocks that it has passed", lanes, "lanes_check", "room_at(to + passed)", "room_at(to - passed)"],
+    ["the block in front of one with a large value is marked", lanes, "odd_value", "lane_to[i] + BLOCK_OF(low), value)", "lane_to[i] + BLOCK_OF(low) - 1, value)"],
 ];

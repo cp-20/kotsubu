@@ -619,6 +619,7 @@ static int said_lane, said_ones[16];
 
 anything(any_in_list);
 anything(any_mask);
+anything(any_number);
 #define PARTS_RIGHT(wide) whichever(any_in_list, 64, PART_RIGHT(lane_part[any_in_list], wide))
 /* What is right for the part of any block is right for that of this one. Proof: any-tables; choose; z3; separate; cases WIDE_TABLE */
 static void
