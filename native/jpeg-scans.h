@@ -7,18 +7,54 @@
 /* Making a table takes longer than it saves for less blocks than this. Then it stays empty, and
  * each code is read on its own. The test has small files, so it takes other numbers. */
 typedef struct {
-	int fine, rough;
+	int first, fine, rough;
 } TableLimits;
 #ifndef LANE_LIMITS
-static const TableLimits table_limits = { .fine = 1000, .rough = 4000 };
+static const TableLimits table_limits = { .first = 4000, .fine = 1000, .rough = 4000 };
 #else
 static TableLimits table_limits;
 #endif
 
-/* The memory for them. There is one for each number of bits, one behind the other. That for n bits
- * begins at 1 << n. */
+/* The memory for them. No scan needs more than one kind. */
 enum { MOST_STEPS = 1 << 11 };
-static uint64_t scan_steps[2][MOST_STEPS];
+static union {
+	/* There is one for each number of bits, one behind the other. That for n bits begins at 1 << n. */
+	uint64_t steps[2][MOST_STEPS];
+	uint32_t pairs[4][1 << AC_BITS];
+} scan_tables;
+#define scan_steps scan_tables.steps
+
+/* Two first coefficients at once, or 0 if they don't fit into the bits of a look-up:
+ * bit 0: how many bits to drop
+ * bit 8: twelve bits for the second difference
+ * bit 20: and for the first one */
+#define PAIR_FIRST(e) ((int32_t) (e) >> 20)
+#define PAIR_SECOND(e) ((int32_t) ((e) << 12) >> 20)
+
+/* values: the table with one of them for each entry. low: their scale there. blocks: how many the
+ * scan has */
+STEP void
+pair_table(uint32_t *t, const uint32_t *values, int low, uint32_t blocks)
+{
+	memset(t, 0, sizeof(*t) << AC_BITS);
+	if (blocks < (uint32_t) table_limits.first)
+		return;
+	/* An entry of `values` is there for all bits that can follow its code. */
+	for (int at = 0, step; at < 1 << AC_BITS; at += step) {
+		const uint32_t e = values[at];
+		const int n = e & 63, rest = AC_BITS - n;
+		step = 1;
+		if (STEP_OF(e) == STEP_SLOW || rest <= 0)
+			continue;
+		step = 1 << rest;
+		const uint32_t first = (uint32_t) (VALUE_OF(e) >> low) << 20 | n;
+		for (int i = 0; i < step; i++) {
+			const uint32_t second = values[i << n];
+			if (STEP_OF(second) != STEP_SLOW && (int) (second & 63) <= rest)
+				t[at + i] = first + (second & 63) + ((uint32_t) (VALUE_OF(second) >> low) << 20 >> 12);
+		}
+	}
+}
 
 enum {
 	FINE_BITS = 10,                /* for a look-up */

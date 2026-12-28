@@ -15,7 +15,7 @@ static uint8_t bit_list[256][8];
 
 /* In promises: what changes with the tables and what they are used for. All of these, for the header */
 #define TABLE_CHANGES whole(shared), whole(short_skips), whole(scan_steps), SAID_VARIABLES
-#define JPEG_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list)
+#define JPEG_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list), scan_tables
 #if defined(CBMC) || defined(JPEG_SAYS)
 #include "proofs/memory/jpeg-squares.h"
 #define SAID_VARIABLES said
@@ -1036,6 +1036,21 @@ PROMISE(
 	return change;
 }
 
+/* The next two of them. pairs: the table for that */
+INLINE void
+first_two(const uint8_t *input, Cursor *in, const uint32_t *pairs, const uint32_t *values, const uint16_t *table, const Codes *codes, int low, int16_t *out)
+{
+	const uint32_t e = look32(pairs, AC_BITS, in);
+	if (__builtin_expect(!e, 0)) {
+		out[0] = first(input, in, values, table, codes, low);
+		out[1] = first(input, in, values, table, codes, low);
+		return;
+	}
+	out[0] = PAIR_FIRST(e) * (1 << low);
+	out[1] = PAIR_SECOND(e) * (1 << low);
+	drop(in, e);
+}
+
 /* In promises: an MCU of first coefficients. There is enough input for many. */
 #define IN_FIRSTS(s, in, out) \
 	needs(object(s, sizeof(*(s))) && SCAN_FITS(s)) SCAN_INPUT(s) \
@@ -1062,13 +1077,17 @@ PROMISE(
 	const int parts = s->parts;
 	/* This is enough for five codes from the tables. */
 	refill(in);
-	for (int i = 0; i < lumas; i++)
-	PARTS_READ(i, 0, lumas, input, in, 1, whole(out))
+	int i = 0;
+	for (; i < lumas - 1; i += 2)
+		first_two(input, in, scan_tables.pairs[0], shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low, out + i);
+	if (i < lumas)
 		out[i] = first(input, in, shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low);
 	if (parts > 5)
 		refill(in);
-	for (int i = lumas; i < parts; i++)
-	PARTS_READ(i, lumas, parts, input, in, 1, whole(out))
+	const uint32_t *const pairs = scan_tables.pairs[s->part[parts - 1].slot & 3];
+	for (i = lumas; i < parts - 1; i += 2)
+		first_two(input, in, pairs, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low, out + i);
+	if (i < parts)
 		out[i] = first(input, in, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low);
 }
 
@@ -2161,8 +2180,10 @@ PROMISE(
 	if (needed & NEEDS_DC) {
 		dc_table(t->dc, dc);
 		/* A scan with nothing else has room for a table with values. */
-		if (progressive)
+		if (progressive) {
 			ac_table(t->ac, dc, low, 0, 0);
+			pair_table(scan_tables.pairs[t - shared], t->ac, low, blocks);
+		}
 	}
 	if (needed & NEEDS_AC)
 		ac_table(t->ac, ac, low, progressive, high);
@@ -3142,14 +3163,15 @@ skip_scan(const uint8_t *data, size_t pos, size_t size)
 PROMISE(needs(object(data, size) && pos <= size) writes() gives(returned >= pos && returned <= size))
 {
 	const vec ones = SPLAT8(-1);
+	/* Where there is 0xff and no zero behind it. A zero there belongs to the data. */
+#define MARKS_AT(p) wasm_v128_andnot(wasm_i8x16_eq(wasm_v128_load(p), ones), wasm_i8x16_eq(wasm_v128_load((p) + 1), wasm_i8x16_const_splat(0)))
 	while (pos < size)
 	LOOP(writes(pos) keeps(pos >= entered(pos) && pos <= size) lessens(size - pos))
 	{
 		while (size - pos > 64)
 		LOOP(writes(pos) keeps(pos >= entered(pos) && pos < size) lessens(size - pos))
 		{
-			const vec a = wasm_i8x16_eq(wasm_v128_load(data + pos), ones), b = wasm_i8x16_eq(wasm_v128_load(data + pos + 16), ones);
-			const vec c = wasm_i8x16_eq(wasm_v128_load(data + pos + 32), ones), d = wasm_i8x16_eq(wasm_v128_load(data + pos + 48), ones);
+			const vec a = MARKS_AT(data + pos), b = MARKS_AT(data + pos + 16), c = MARKS_AT(data + pos + 32), d = MARKS_AT(data + pos + 48);
 			if (wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)))) {
 				const uint64_t found = wasm_i8x16_bitmask(a) | wasm_i8x16_bitmask(b) << 16 |
 					(uint64_t) (wasm_i8x16_bitmask(c) | wasm_i8x16_bitmask(d) << 16) << 32;
@@ -3158,6 +3180,7 @@ PROMISE(needs(object(data, size) && pos <= size) writes() gives(returned >= pos 
 			}
 			pos += 64;
 		}
+#undef MARKS_AT
 		if (data[pos] != 0xff)
 			pos++;
 		else if (pos + 1 == size)
@@ -3856,7 +3879,8 @@ PROMISE(
 			if (r->component[i].id == p[1])
 				component = i;
 		scan[n - 1] = (Planned) { component, p[3], p[4] & 63, p[5] >> 4 };
-		r->ends_at[n - 1] = skip_scan(file, at, size);
+		/* The next marker is there, so the loop doesn't pass this data again. */
+		at = r->ends_at[n - 1] = skip_scan(file, at, size);
 	}
 	/* Behind the first scan, a profile only counts if it is in a single segment. */
 	if (in_front == 1 && !r->data.parts && size - profile > 4) {
