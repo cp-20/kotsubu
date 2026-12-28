@@ -2549,14 +2549,14 @@ PROMISE(
 
 /* The most work for a picture of indices */
 INLINE unsigned
-work_for(size_t n, size_t fresh)
+work_for(size_t n, size_t fresh, enum Effort effort)
 {
 	const size_t most = n < WORK / WORK_EACH ? n * WORK_EACH : WORK, flat = n * INDEX_HALVES / 2;
 	if (most <= flat || fresh >= TOO_MANY_FRESH)
 		return 0;
 	unsigned work = most - flat;
 	const size_t others = n * PIXEL_WORK + fresh * FRESH_WORK;
-	if (n > LARGE_PICTURE && others < TOO_MUCH_WORK) {
+	if (effort != EFFORT_SMALL && n > LARGE_PICTURE && others < TOO_MUCH_WORK) {
 		const unsigned rest = others < WORK_FOR_ALL ? WORK_FOR_ALL - others : 0;
 		work = work < rest ? work : rest;
 	}
@@ -2584,7 +2584,7 @@ PROMISE(
 	memset(ways->longs, 0, sizeof(ways->longs));
 	*work = (Work) {
 		/* With a cache, the picture isn't large. */
-		.left_over = d->t.each == 1 ? work_for(n, fresh) : COMPARED * (unsigned) (n < CAREFUL ? n : CAREFUL),
+		.left_over = d->t.each == 1 ? work_for(n, fresh, effort) : COMPARED * (unsigned) (n < CAREFUL ? n : CAREFUL),
 		.most = n <= FEW_INDICES && fresh <= FEW_FRESH ? ALL_PLACES : LONG_PLACES, .fresh = fresh,
 		.outside = effort == EFFORT_FAST && d->t.each == 1,
 		/* This is about what drawings take. The first blocks soon outweigh it. */

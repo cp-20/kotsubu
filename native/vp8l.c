@@ -2015,11 +2015,12 @@ vp8l_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int searc
 			return vp8l_any(v, pixels, stride, w, h, 0, out);
 		const size_t start = out->size;
 		const int written = write_indices(v, w, h, per_index, row, size, 4 * n + VP8L_MORE, &table, out);
-		if (!written && per_index < 8 && v->count > 1 && n <= APART)
+		const size_t apart = v->effort == EFFORT_SMALL ? 4 * APART : APART;
+		if (!written && per_index < 8 && v->count > 1 && n <= apart)
 			try_apart(v, pixels, stride, w, h, start, out);
 		/* If the table is a large part of the file, most colors are in few pixels. */
 		const size_t bytes = out->size - start, colors = v->count;
-		if (!written && colors > 16 && n <= APART && bytes >= SHORT_TABLE * colors && bytes < SMALL_TABLE * colors && bytes <= TABLE_PART * table)
+		if (!written && colors > 16 && n <= apart && bytes >= SHORT_TABLE * colors && bytes < SMALL_TABLE * colors && bytes <= TABLE_PART * table)
 			vp8l_without_table(v, pixels, stride, w, h, start, out);
 		return written;
 	}
