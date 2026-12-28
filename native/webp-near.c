@@ -14,16 +14,22 @@ enum {
 	CALM_FAR = 2,                /* the same for one that is also anywhere else, such as in a gradient */
 	COMMON = 256,                /* a color with more pixels stays */
 	DRIFT = 1,                   /* levels that the mean of 8 x 8 pixels may change. Below Q100, a lossy file may change it by 1.5. */
-	POWER = 500,                 /* the largest sum of the squares of all changes in 8 x 8 pixels, for edges with many colors */
+	POWER = 500,                 /* the largest sum of the squares of all changes in 8 x 8 pixels, for any quality: see most_power() */
+	STEPS = 2,                   /* looks at colors for each pixel, at most: then a picture has too many near ones, or the same places */
 	CELLS = 4096
 };
+
+/* The test counts the looks. */
+#ifndef LOOK
+#define LOOK()
+#endif
 
 typedef struct {
 	uint32_t color, to;
 	uint32_t count;              /* pixels */
 	uint16_t next[2];            /* in the lists of its cells, or first of its count, plus 1 */
 	uint8_t calm;                /* Has it a pixel that isn't at an edge? */
-	uint8_t square;              /* of the largest change of a channel, as one sees it */
+	uint8_t square;              /* of the largest change of a channel, as one sees it, rounded up */
 } Shade;
 
 typedef struct {
@@ -33,15 +39,24 @@ typedef struct {
 	uint16_t cells[2][CELLS];    /* those that stay, by what they show in front of black: large cells and small ones */
 	uint16_t counts[COMMON + 1]; /* the others by their number of pixels */
 	int count;
+	int steps;                   /* that are left. Without a limit, 25600 pixels could take 7 ms. */
 } Shades;
+
+INLINE unsigned
+first_place(uint32_t color)
+{
+	return (color * 2654435761u) >> 18;
+}
 
 /* The place of this color, or of nothing if it's new */
 INLINE unsigned
 place_of(const Shades *s, uint32_t color)
 {
-	unsigned at = (color * 2654435761u) >> 18;
-	while (s->places[at] && s->shades[s->places[at] - 1].color != color)
+	unsigned at = first_place(color);
+	while (s->places[at] && s->shades[s->places[at] - 1].color != color) {
+		LOOK();
 		at = (at + 1) % PLACES;
+	}
 	return at;
 }
 
@@ -56,11 +71,15 @@ edges_of(vec c, vec left, vec right, vec above, vec below)
 	return wasm_i32x4_bitmask(wasm_i32x4_ne(wasm_u8x16_ge(most, wasm_i8x16_splat(EDGE)), wasm_i32x4_splat(0)));
 }
 
-/* Count n pixels of one color. Returns its shade, or NULL if there are too many. */
+/* Returns the shade of this color, or NULL if there are too many or it took too many steps. */
 static Shade *
 count_color(Shades *s, uint32_t color)
 {
 	const unsigned at = place_of(s, color);
+	/* change_rows() goes the same ways again, and no others. */
+	s->steps -= (at - first_place(color)) % PLACES;
+	if (s->steps < 0)
+		return NULL;
 	if (!s->places[at]) {
 		if (s->count == MOST_SHADES)
 			return NULL;
@@ -70,7 +89,7 @@ count_color(Shades *s, uint32_t color)
 	return &s->shades[s->places[at] - 1];
 }
 
-/* Returns 0 if there are too many colors. */
+/* Returns 0 if there are too many colors, or no steps left. */
 static int
 count_row(Shades *s, const uint32_t *row, const uint32_t *above, const uint32_t *below, int w)
 {
@@ -116,11 +135,12 @@ sums_of(uint32_t c)
 	return wasm_i32x4_make((int) (c & 255) * a, (int) (c >> 8 & 255) * a, (int) (c >> 16 & 255) * a, 0);
 }
 
-/* The cell for these three numbers. Colors of other cells may be there, too. */
+/* The cell for these three numbers and an alpha, because only colors with the same one are compared. Colors of other cells may be
+ * there, too. */
 INLINE unsigned
-cell_of(int calm, unsigned blue, unsigned green, unsigned red)
+cell_of(int calm, unsigned blue, unsigned green, unsigned red, unsigned alpha)
 {
-	return calm ? ((blue | green << 6 | red << 12) * 2654435761u) >> 20 : (blue & 15) | (green & 15) << 4 | (red & 15) << 8;
+	return (calm ? ((blue | green << 6 | red << 12) * 2654435761u) >> 20 : (blue & 15) | (green & 15) << 4 | (red & 15) << 8) ^ (alpha * 2654435761u) >> 20;
 }
 
 /* The logarithm of the side of a cell: more than twice the limit, so that near colors are in two cells for each channel */
@@ -135,15 +155,15 @@ keep_shade(Shades *s, int i)
 {
 	for (int calm = 0; calm < 2; calm++) {
 		const vec at = wasm_u32x4_shr(s->sums[i], side_of(calm));
-		uint16_t *const cell = &s->cells[calm][cell_of(calm, wasm_i32x4_extract_lane(at, 0), wasm_i32x4_extract_lane(at, 1), wasm_i32x4_extract_lane(at, 2))];
+		uint16_t *const cell = &s->cells[calm][cell_of(calm, wasm_i32x4_extract_lane(at, 0), wasm_i32x4_extract_lane(at, 1), wasm_i32x4_extract_lane(at, 2), s->shades[i].color >> 24)];
 		s->shades[i].next[calm] = *cell;
 		*cell = i + 1;
 	}
 }
 
-/* The color that is nearest to this one, or itself. Returns how far it is, in 1/255 levels. */
+/* The color that is nearest to this one, or itself. Returns how far it is, in 1/255 levels. If no steps are left after that, it may not be the nearest. */
 static int
-nearest(const Shades *s, int i, int calm, uint32_t *to)
+nearest(Shades *s, int i, int calm, uint32_t *to)
 {
 	_Static_assert(255 * 2 * CALM_FAR < 1 << 10 && 255 * 2 * FAR < 1 << 12, "cells are large enough");
 	const vec sums = s->sums[i], place = wasm_u32x4_shr(sums, side_of(calm) - 1);
@@ -152,10 +172,12 @@ nearest(const Shades *s, int i, int calm, uint32_t *to)
 	const unsigned blue[2] = { wasm_i32x4_extract_lane(here, 0), wasm_i32x4_extract_lane(other, 0) }, green[2] = { wasm_i32x4_extract_lane(here, 1), wasm_i32x4_extract_lane(other, 1) },
 		red[2] = { wasm_i32x4_extract_lane(here, 2), wasm_i32x4_extract_lane(other, 2) };
 	const uint32_t color = s->shades[i].color;
-	int best = 255 * (calm ? CALM_FAR : FAR) + 1;
+	int best = 255 * (calm ? CALM_FAR : FAR) + 1, left = s->steps;
 	*to = color;
 	for (int n = 0; n < 8; n++)
-		for (int k = s->cells[calm][cell_of(calm, blue[n & 1], green[n >> 1 & 1], red[n >> 2])]; k; k = s->shades[k - 1].next[calm]) {
+		for (int k = s->cells[calm][cell_of(calm, blue[n & 1], green[n >> 1 & 1], red[n >> 2], color >> 24)]; k && left > 0; k = s->shades[k - 1].next[calm]) {
+			LOOK();
+			left--;
 			/* With the same opacity, the differences are the same in front of black and of white. */
 			const vec most = wasm_i32x4_abs(wasm_i32x4_sub(sums, s->sums[k - 1]));
 			if (wasm_v128_any_true(wasm_i32x4_ge(most, wasm_i32x4_splat(best))) || (s->shades[k - 1].color ^ color) >> 24)
@@ -164,11 +186,12 @@ nearest(const Shades *s, int i, int calm, uint32_t *to)
 			best = wasm_i32x4_extract_lane(wasm_i32x4_max(half, wasm_i32x4_shuffle(half, half, 1, 0, 3, 2)), 0);
 			*to = s->shades[k - 1].color;
 		}
+	s->steps = left;
 	return best;
 }
 
 /* The more pixels a color has, the sooner it may stay. For the others, the sums become what changes. Returns how many
- * these are. */
+ * these are, or 0 if it would take too long. */
 static int
 merge_shades(Shades *s)
 {
@@ -187,8 +210,10 @@ merge_shades(Shades *s)
 		for (int k = s->counts[n], next; k; k = next) {
 			Shade *const shade = &s->shades[k - 1];
 			next = shade->next[0];
-			const int far = (nearest(s, k - 1, shade->calm, &shade->to) + 127) / 255;
+			const int far = (nearest(s, k - 1, shade->calm, &shade->to) + 254) / 255;
 			shade->square = far * far;
+			if (s->steps <= 0)
+				return 0;
 			if (shade->to == shade->color)
 				keep_shade(s, k - 1);
 			else {
@@ -199,6 +224,37 @@ merge_shades(Shades *s)
 	return merged;
 }
 
+/* How much brighter or darker a lossy file may make a square, in levels: the allowance of Lossy.lean, without the error
+ * that our reduction and the way to brightness and colors have anyway */
+INLINE double
+free_allowance(int quality)
+{
+	return (quality > 95 ? 1.5 : 11 - 0.1 * quality) - 0.52;
+}
+
+/* The largest sum of the squares of all changes in a square with n pixels of the picture. By rule 2 of Loss.lean, a lossy
+ * file may have the square of 8 + (1.75 allowances - 1) * sqrt(n). A square at the right or lower end can have only 1. */
+static uint32_t
+most_power(int quality, int n)
+{
+	const double side = 8 + (1.75 * free_allowance(quality) - 0.61) * __builtin_sqrt(n), most = side * side;
+	return most < POWER ? (uint32_t) most : POWER;
+}
+
+/* The same for the whole picture. By rule 3, this is the square of the allowance for each pixel, less for transparent ones. The
+ * room for other errors is that the rule also allows what the rounding of JPEG files loses. */
+static int64_t
+most_in_all(const Shades *s, int quality)
+{
+	const double each = free_allowance(quality) + 0.52;
+	double seen = 0;
+	for (int i = 0; i < s->count; i++) {
+		const double alpha = s->shades[i].color >> 24;
+		seen += s->shades[i].count * (alpha * alpha);
+	}
+	return (int64_t) (each * each * seen / (255 * 255));
+}
+
 /* Is the mean of these changes in a square more than a level? */
 INLINE int
 drifts(vec changes)
@@ -207,11 +263,13 @@ drifts(vec changes)
 }
 
 /* Change the pixels in some rows of squares of 8 x 8, except for squares that would become lighter or darker, or get
- * another tint, or would change in too many places. Their pixels come back from `old`. Returns whether any pixel may be different. */
+ * another tint, or would change too much, also as a part of the picture: `left` is what may still change there. Their pixels
+ * come back from `old`. Returns whether any pixel may be different. */
 static int
-change_rows(const Shades *s, uint32_t *pixels, int w, int rows, uint32_t *old, vec *drift, uint32_t *power)
+change_rows(const Shades *s, uint32_t *pixels, int w, int rows, int quality, uint32_t *old, vec *drift, uint32_t *power, int64_t *left)
 {
 	const int across = (w + 7) >> 3;
+	const uint32_t most = most_power(quality, 8 * rows), last_most = most_power(quality, (w - 8 * (across - 1)) * rows);
 	int changed = 0;
 	memcpy(old, pixels, 4 * (size_t) w * rows);
 	memset(drift, 0, across * sizeof(vec));
@@ -233,17 +291,24 @@ change_rows(const Shades *s, uint32_t *pixels, int w, int rows, uint32_t *old, v
 			}
 		}
 	}
-	for (int i = 0; changed && i < across; i++)
-		for (int y = 0; (power[i] > POWER || drifts(drift[i])) && y < rows; y++)
+	for (int i = 0; changed && i < across; i++) {
+		if (power[i] <= (i + 1 < across ? most : last_most) && power[i] <= *left && !drifts(drift[i])) {
+			*left -= power[i];
+			continue;
+		}
+		for (int y = 0; y < rows; y++)
 			memcpy(pixels + y * w + 8 * i, old + y * w + 8 * i, 4 * (w - 8 * i < 8 ? w - 8 * i : 8));
+	}
 	return changed;
 }
 
 int
-simplify_colors(uint32_t *pixels, int w, int h)
+simplify_colors(uint32_t *pixels, int w, int h, int quality)
 {
 	Shades *const s = try_calloc(1, planned_first(sizeof(Shades)));
 	int few = s != NULL, changed = 0;
+	if (s)
+		s->steps = STEPS * w * h;
 	for (int y = 0; few && y < h; y++) {
 		const uint32_t *const row = pixels + line_start(y, h, w);
 		few = count_row(s, row, y ? row - w : row, y + 1 < h ? row + w : row, w);
@@ -253,8 +318,9 @@ simplify_colors(uint32_t *pixels, int w, int h)
 		const int across = (w + 7) >> 3;
 		vec *const drift = try_malloc(planned_first(across * (sizeof(vec) + sizeof(uint32_t)) + 8 * 4 * (size_t) w));
 		uint32_t *const power = (uint32_t *) (drift + across);
+		int64_t left = most_in_all(s, quality);
 		for (int y = 0; drift && y < h; y += 8)
-			changed |= change_rows(s, pixels + line_start(y, h, w), w, h - y < 8 ? h - y : 8, power + across, drift, power);
+			changed |= change_rows(s, pixels + line_start(y, h, w), w, h - y < 8 ? h - y : 8, quality, power + across, drift, power, &left);
 		free(drift);
 	}
 	free(s);

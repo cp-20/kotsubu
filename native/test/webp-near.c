@@ -1,12 +1,17 @@
 /* The simpler colors of nearly lossless WebP files, against what docs and webp-near.h promise: which pixels may
  * change, how far, and to what. */
+static long looks;
+#define LOOK() looks++
 #include "../webp-near.c"
 #include "check.h"
 
 /* A color with more pixels than STAYS never changes. Others may move by FARTHEST levels, or by CALM if a pixel isn't at an edge. */
-enum { STAYS = 256, MOST_POWER = 500, FARTHEST = 6, CALM = 2, STEEP = 16, MOST = 8192, SIDE = 160 };
+enum { STAYS = 256, MOST_CHANGES = 500, FARTHEST = 6, CALM = 2, STEEP = 16, MOST = 8192, MOST_LOOKS = 4, SIDE = 160 };
 
-static long squares[2];            /* that stay as they are, because of their mean or only of their changes */
+static long stopped;               /* pictures that would take too long */
+static long squares[3];            /* that stay as they are, because of their mean, only of their changes, or only as the picture ends there */
+static double most_looks;          /* at colors, for each pixel */
+static long whole;                 /* the same because of all changes together, which have a limit for the picture */
 
 typedef struct { uint32_t from, to; int i; } Pixel;
 typedef struct { uint32_t color; int count, calm; } Kept;
@@ -66,9 +71,20 @@ at_edge(const uint32_t *p, int w, int h, int i)
 }
 
 /* Areas with smooth edges, gradients, noise of few levels, and holes. Or small rectangles of similar colors. */
+static void draw_ends(uint32_t *p, int w, int h);
+static void draw_many(uint32_t *p, int w, int h, int way);
+
 static void
 draw(uint32_t *p, int w, int h, int way)
 {
+	if (way == 12) {
+		draw_ends(p, w, h);
+		return;
+	}
+	if (way > 12) {
+		draw_many(p, w, h, way);
+		return;
+	}
 	uint32_t areas[6];
 	for (int i = 0; i < 6; i++)
 		areas[i] = some(1 << 24) | (way & 1 ? (uint32_t) (some(3) ? 255 : some(256)) << 24 : 0xff000000);
@@ -92,6 +108,76 @@ draw(uint32_t *p, int w, int h, int way)
 			for (int j = x; j < right; j++)
 				p[k * w + j] = color;
 	}
+}
+
+/* Pictures that would take long: many colors that are near each other and only differ in their opacity (13), or almost not at all (14), and
+ * many whose first place is the same (15). Or faint ones, where all colors look almost like the most frequent one (16). */
+static void
+draw_many(uint32_t *p, int w, int h, int way)
+{
+	const int levels = 8 + some(57), contrast = 1 + some(16), kinds = 1000 + some(7500), rare = some(2), alpha = 1 + some(60), away = 4 + some(30);
+	uint32_t back = 1;               /* times 2654435761 is 1 */
+	for (int i = 0; i < 5; i++)
+		back *= 2 - 2654435761u * back;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			const int k = rare ? some(levels) : (x / 8 + 15 * (y / 8)) % levels;
+			p[y * w + x] = way == 16 ? (uint32_t) alpha << 24 | (x % 8 ? (200 + away + some(3)) << 16 | (200 + away + some(3)) << 8 | (200 + away + some(3)) : 200 * 0x10101) : way == 15 ? ((uint32_t) (123 << 18) | some(kinds)) * back : way == 14 ? 0xff000000 | (100 + some(16)) << 16 | (100 + some(20)) << 8 | (100 + some(26))
+				: (uint32_t) (1 + some(255)) << 24 | (k >> 4 & 3) * contrast << 16 | (k >> 2 & 3) * contrast << 8 | (k & 3) * contrast;
+		}
+}
+
+/* One color, and near ones between dark lines in the last columns and rows, where squares have fewer than 64 pixels.
+ * Most of them, or all, differ in the same direction. */
+static void
+draw_ends(uint32_t *p, int w, int h)
+{
+	const int base = 40 + some(170), near = some(2) ? 6 : 1 + some(6), way = some(2) ? 1 : -1, right = w - 1 - (w - 1) % 8, below = h - 1 - (h - 1) % 8, all = some(3), first = some(2);
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			const int end = x >= right || y >= below, line = x >= right ? w - 1 - x : h - 1 - y, by = all || some(8) ? way * near : 0, c = base + by;
+			p[y * w + x] = !end ? 0xff000000 | base * 0x10101 : (line + first) % 2 ? 0xff000000 : 0xff000000 | (some(4) && !all ? c * 0x10101 : c * 0x10001 | (base + by / 2) << 8);
+		}
+}
+
+/* What the definition of a lossy result (Loss.lean) says, for the brightness and both colors of what one sees: rule 1 about the mean of a
+ * square, rule 2 about its detail, and rule 3 about the whole picture. All of them are a bit stricter here: errors behind the end of the picture are 0,
+ * and what the rounding of JPEG files loses doesn't count. This doesn't use any number of webp-near.c. */
+static void
+check_definition(const uint32_t *old, const uint32_t *new, int w, int h, int quality, int way)
+{
+	static const double parts[3][3] = { { .114, .587, .299 }, { .5, -.331264, -.168736 }, { -.081312, -.418688, .5 } };
+	const double allowance = fmax(1.5, 1 + (100 - quality) / 10.);
+	double all[3] = { 0 }, seen = 0;
+	for (int top = 0; top < h; top += 8)
+		for (int left = 0; left < w; left += 8) {
+			double sum[3] = { 0 }, power[3] = { 0 };
+			int n = 0;
+			for (int y = top; y < smaller(h, top + 8); y++)
+				for (int x = left; x < smaller(w, left + 8); x++, n++) {
+					const uint32_t a = old[y * w + x], b = new[y * w + x];
+					const double alpha = channel(a, 3) / 255.;
+					seen += alpha * alpha;
+					for (int k = 0; k < 3; k++) {
+						double error = 0;
+						for (int c = 0; c < 3; c++)
+							error += parts[k][c] * alpha * (channel(b, c) - channel(a, c));
+						sum[k] += error;
+						power[k] += error * error;
+					}
+				}
+			const double side = 8 + (1.75 * allowance - 1) * sqrt(n);
+			for (int k = 0; k < 3; k++) {
+				all[k] += power[k];
+				if (fabs(sum[k]) > 64 * allowance)
+					fail("%d x %d, Q%d, way %d: the mean of the square at %d, %d", w, h, quality, way, left, top);
+				if (power[k] > side * side)
+					fail("%d x %d, Q%d, way %d: the detail of the square at %d, %d with %d pixels: %.0f of %.0f", w, h, quality, way, left, top, n, power[k], side * side);
+			}
+		}
+	for (int k = 0; k < 3; k++)
+		if (all[k] > allowance * allowance * seen)
+			fail("%d x %d, Q%d, way %d: all changes together", w, h, quality, way);
 }
 
 /* The change of a square of 8 x 8 pixels: the largest sum of all channels, in front of black or white, in 1/255 levels */
@@ -119,7 +205,7 @@ changes(const Pixel *all, int w, int h, int left, int top)
 	int sum = 0;
 	for (int y = top; y < smaller(h, top + 8); y++)
 		for (int x = left; x < smaller(w, left + 8); x++) {
-			const int far = lround(distance(all[y * w + x].from, all[y * w + x].to) / 255.);
+			const int far = (distance(all[y * w + x].from, all[y * w + x].to) + 254) / 255;
 			sum += far * far;
 		}
 	return sum;
@@ -131,18 +217,28 @@ new_colors(Pixel *would, const uint32_t *old, int w, int h)
 {
 	Shades *const s = calloc(1, sizeof(Shades));
 	int few = 1;
+	s->steps = STEPS * w * h;
 	for (int y = 0; few && y < h; y++)
 		few = count_row(s, old + y * w, old + (y ? y - 1 : y) * w, old + (y + 1 < h ? y + 1 : y) * w, w);
-	if (few)
-		merge_shades(s);
+	const int all = few && (merge_shades(s) || s->steps > 0);
+	stopped += s->steps <= 0;
+	few = few || s->steps < 0 ? 1 : 0;
 	for (int i = 0; i < w * h; i++)
-		would[i] = (Pixel) { old[i], few ? s->shades[s->places[place_of(s, old[i])] - 1].to : old[i], i };
+		would[i] = (Pixel) { old[i], all ? s->shades[s->places[place_of(s, old[i])] - 1].to : old[i], i };
 	free(s);
-	return few;
+	return all ? 1 : few ? -1 : 0;
+}
+
+/* The most changes in a square with n pixels, or in the whole picture for each one that is opaque. The room for other errors in a square is .52 for each pixel. */
+static double
+most_changes(int n, int quality)
+{
+	const double allowance = fmax(1.5, 1 + (100 - quality) / 10.);
+	return n ? fmin(MOST_CHANGES, pow(8 + (1.75 * allowance - 1.52) * sqrt(n), 2)) : allowance * allowance;
 }
 
 static void
-check(int w, int h, int way)
+check(int w, int h, int way, int quality)
 {
 	const int n = w * h;
 	uint32_t *const old = malloc(4 * n), *const new = malloc(4 * n), *const colors = malloc(4 * n);
@@ -152,13 +248,30 @@ check(int w, int h, int way)
 	draw(old, w, h, way);
 	memcpy(new, old, 4 * n);
 	memcpy(colors, old, 4 * n);
-	const int changed = simplify_colors(new, w, h), few = new_colors(would, old, w, h);
+	looks = 0;
+	const int changed = simplify_colors(new, w, h, quality);
+	/* Twice the looks at places, and those at near colors */
+	most_looks = fmax(most_looks, looks / (double) n);
+	if (looks > MOST_LOOKS * (long) n + 2 * MOST)
+		fail("%d x %d, way %d: %.1f looks for each pixel", w, h, way, looks / (double) n);
+	const int few = new_colors(would, old, w, h);
+	check_definition(old, new, w, h, quality, way);
+	double seen = 0;
+	for (int i = 0; i < n; i++)
+		seen += channel(old[i], 3) * channel(old[i], 3);
+	double left = most_changes(0, quality) * seen / 65025;
+	if (fabs(left - round(left)) < 1e-7)
+		goto done; /* it depends on how numbers are rounded */
 	/* The new pixels: those colors, except for squares that would change too much */
 	for (int y = 0; y < h; y += 8)
 		for (int x = 0; x < w; x += 8) {
-			const int light = drift(would, w, h, x, y) > 64 * 255, stays = light || changes(would, w, h, x, y) > MOST_POWER;
+			const int light = drift(would, w, h, x, y) > 64 * 255, power = changes(would, w, h, x, y), pixels = smaller(w - x, 8) * smaller(h - y, 8);
+			const int large = power > most_changes(pixels, quality), stays = light || large || power > left;
+			left -= stays ? 0 : power;
 			squares[0] += light;
-			squares[1] += stays && !light;
+			squares[1] += large && !light;
+			squares[2] += large && !light && power <= most_changes(64, quality);
+			whole += stays && !light && !large;
 			for (int j = y; j < smaller(h, y + 8); j++)
 				for (int i = x; i < smaller(w, x + 8); i++) {
 					const Pixel p = would[j * w + i];
@@ -174,7 +287,7 @@ check(int w, int h, int way)
 	qsort(colors, n, 4, by_number);
 	for (int i = 0; i < n; i++)
 		kinds += !i || colors[i] != colors[i - 1];
-	if (few != (kinds <= MOST))
+	if (few >= 0 && few != (kinds <= MOST))
 		fail("%d x %d, way %d: %d colors", w, h, way, kinds);
 	for (int i = 0, end; i < n; i = end) {
 		const uint32_t from = all[i].from, to = all[i].to;
@@ -193,12 +306,13 @@ check(int w, int h, int way)
 			fail("%d x %d, way %d: the new color %08x", w, h, way, to);
 	}
 	/* A rare color only stays if there is no similar one with more pixels. */
-	for (int k = 0; k < 40 && stay && few; k++) {
+	for (int k = 0; k < 40 && stay && few > 0; k++) {
 		const Kept a = kept[some(stay)];
 		for (int j = 0; j < stay && a.count <= STAYS; j++)
 			if (kept[j].count > a.count && kept[j].color >> 24 == a.color >> 24 && a.color >> 24 && distance(kept[j].color, a.color) <= 255 * (a.calm ? CALM : FARTHEST))
 				fail("%d x %d, way %d: %08x stays next to %08x", w, h, way, a.color, kept[j].color);
 	}
+done:
 	free(would);
 	free(kept);
 	free(all);
@@ -211,13 +325,30 @@ int
 main(int argc, char **argv)
 {
 	for (int round = rounds(argc, argv, 3000); round > 0; round--)
-		check(1 + some(some(4) ? 24 : SIDE), 1 + some(some(4) ? 24 : SIDE), some(4) ? some(8) : 9);
+		check(1 + some(some(4) ? 24 : SIDE), 1 + some(some(4) ? 24 : SIDE), some(4) ? some(8) : 9, some(3) ? 80 + some(20) : some(100));
 	for (int i = 0; i < 20; i++)
-		check(40 + i, 20, 10 + i % 2);
+		check(40 + i, 20, 10 + i % 2, 90);
+	/* The picture may end anywhere within a square: all widths and heights of the last ones */
+	for (int i = 0; i < 64 * 16; i++)
+		check(25 + i % 8 + 8 * some(16), 17 + i / 8 % 8 + 8 * some(12), 12, some(3) ? 90 + some(10) : 70 + some(20));
+	for (int i = 0; i < 60; i++)
+		check(100 + some(100), 60 + some(60), 13 + i % 3, 90);
+	for (int i = 0; i < 200; i++)
+		check(8 + some(60), 1 + some(40), 16, 80 + some(20));
 	/* About as many colors as fit, and more */
 	for (int h = 50; h <= 54; h++)
-		check(SIDE, h, 8);
-	if (!squares[0] || !squares[1])
-		fail("%ld and %ld squares stay as they are", squares[0], squares[1]);
+		check(SIDE, h, 8, 90);
+	/* 288 may not change here, only 227: all pixels of the last column are 6 levels above the next color. */
+	uint32_t last[17 * 8];
+	for (int i = 0; i < 17 * 8; i++)
+		last[i] = 0xff000000 | (i % 17 == 16 ? 126 : i % 17 == 15 ? 0 : 120) * 0x10101;
+	simplify_colors(last, 17, 8, 90);
+	for (int i = 16; i < 17 * 8; i += 17)
+		if (last[i] != 0xff7e7e7e)
+			fail("the last column of 17 x 8 pixels becomes %08x", last[i]);
+	if (!stopped)
+		fail("No picture takes too long");
+	if (!squares[0] || !squares[1] || !squares[2] || !whole)
+		fail("%ld, %ld and %ld squares stay as they are, and %ld because of the whole picture", squares[0], squares[1], squares[2], whole);
 	return finish();
 }

@@ -150,22 +150,30 @@ function shown(result, { w, h, frames, plays }, format) {
     return found;
 }
 
-/** Rare colors may become similar ones of the same picture. Alpha stays, no pixel moves by more than 6 levels as one sees it, and no square of 8 x 8 by more than one on average. */
-function fewerColors(found, pixels, w) {
-    const colors = new Set(pixels), sums = new Map();
+/** Rare colors may become similar ones of the same picture. Alpha stays, no pixel moves by more than 6 levels as one sees it, and no square of 8 x 8 by more than
+ *  one on average. The squares of all changes stay below rule 2 of native/proofs/Spec/Loss.lean, which allows less in squares where the picture ends. */
+function fewerColors(found, pixels, w, quality = 90) {
+    const colors = new Set(pixels), sums = new Map(), h = pixels.length / w, allowance = Math.max(1.5, 1 + (100 - quality) / 10);
     insist(found.length === pixels.length, `${found.length} pixels instead of ${pixels.length}`);
     pixels.forEach((p, i) => {
         const q = found[i], place = `the pixel (${i % w}, ${Math.floor(i / w)}) is ${(q >>> 0).toString(16)} instead of ${(p >>> 0).toString(16)}`, square = (i % w >> 3) + (w + 7 >> 3) * (Math.floor(i / w) >> 3);
         if (p === q) return;
         insist(p >>> 24 === q >>> 24 && colors.has(q), `fewer colors: ${place}`);
-        if (!sums.has(square)) sums.set(square, [0, 0, 0]);
+        if (!sums.has(square)) sums.set(square, [0, 0, 0, 0]);
+        let far = 0;
         for (let k = 0; k < 3; k++) {
             const by = ((q >>> 8 * k & 255) - (p >>> 8 * k & 255)) * (p >>> 24);
             insist(Math.abs(by) <= 6 * 255, `too far: ${place}`);
             sums.get(square)[k] += by;
+            far = Math.max(far, Math.abs(by) / 255);
         }
+        sums.get(square)[3] += far * far;
     });
-    for (const [square, sum] of sums) insist(sum.every(v => Math.abs(v) <= 64 * 255), `the mean of square ${square} moves by ${sum.map(v => (v / 64 / 255).toFixed(2))} levels`);
+    for (const [square, [...sum]] of sums) {
+        const power = sum.pop(), across = w + 7 >> 3, n = Math.min(8, w - square % across * 8) * Math.min(8, h - Math.floor(square / across) * 8), most = (8 + (1.75 * allowance - 1) * Math.sqrt(n)) ** 2;
+        insist(sum.every(v => Math.abs(v) <= 64 * 255), `the mean of square ${square} moves by ${sum.map(v => (v / 64 / 255).toFixed(2))} levels`);
+        insist(power <= most, `the changes of square ${square} with ${n} pixels are ${power.toFixed(0)}, and ${most.toFixed(0)} are allowed`);
+    }
 }
 
 export const properties = {
@@ -181,7 +189,7 @@ export const properties = {
             const found = shown(engine.convert(fileOf(example, source, engine), options), { ...example, w, h }, options.format), [picture] = found.frames;
             if (hasProfile(source, example.frames[0].pixels) && !options.format?.includes("jpeg")) insist(found.profile && profileOf(source.profile).equals(found.profile), "the color profile stays");
             if (!picture.lossy && isExact(options)) same(seen(picture.pixels), seen(pixels), w, "without losses");
-            else if (!picture.lossy) fewerColors(seen(picture.pixels), seen(pixels), w);
+            else if (!picture.lossy) fewerColors(seen(picture.pixels), seen(pixels), w, options.quality);
             else {
                 insist(!isExact(options), "the best quality has no losses");
                 // Alpha never has losses.
@@ -464,7 +472,7 @@ export const properties = {
         async holds(example, engine) {
             const { w, frames: [{ pixels }], options } = example, result = engine.convert(fileOf(example, plain, engine), options), { data } = result, jpeg = options.format?.includes("jpeg"), found = await other(data);
             // A file with fewer colors has rules of its own. They count what one sees, so the color of a faint pixel may change a lot.
-            if (!jpeg && !shown(result, example, options.format).frames[0].lossy) return fewerColors(seen(found), seen(pixels), w);
+            if (!jpeg && !shown(result, example, options.format).frames[0].lossy) return fewerColors(seen(found), seen(pixels), w, options.quality);
             let off = 0, rough = 0;
             const over = (p, i) => { const a = p >>> 24; return jpeg ? ((p >>> 8 * i & 255) * a + 255 * (255 - a)) / 255 : p >>> 8 * i & 255; }, bright = p => 0.3 * over(p, 0) + 0.59 * over(p, 1) + 0.11 * over(p, 2);
             pixels.forEach((p, i) => {

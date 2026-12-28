@@ -301,6 +301,30 @@ for (const [name, w, n, held, quality, at, way = {}] of visible) {
     const job = await small(16, 4, 2, (x, y, k) => { const by = x & 4 ? -k : k; return [128 - by, 128 + by * (x < 8 ? 4 : 3), 128, 255]; }, 80);
     checks.push({ name: write(job, job.result, await between(job, job.result)), text: "a change that is only left out in one half" });
 }
+// Drawings that end anywhere within a square of 8 × 8, at the right or below. Every other line there is black, and the others are a bit lighter than the most
+// frequent gray of the picture. As a lossless file with fewer colors, they must not all become this gray: the fewer pixels a square has, the less may change.
+// If only one line is in the last squares, it has no waves whose loss would be allowed anyway.
+{
+    const grays = [0, 32, 64, 90, 154, 188, 220, 250];
+    let lossless = 0;
+    for (const quality of [90, 95]) for (let more = 1; more < 8; more++) for (const below of [false, true]) for (const by of [1, 2]) {
+        const { some } = chance(by), cells = many(64, () => some(4) ? 120 : grays[some(8)]), [w, h] = below ? [16, 32 + more] : [32 + more, 16];
+        const at = (x, y) => {
+            const left = below ? h - 1 - y : w - 1 - x, base = cells[(y >> 2) % 8 * 8 + (x >> 2) % 8];
+            return Array(4).fill(255).fill(left < more + more % 2 ? left % 2 ? 0 : 126 : base !== 120 && some(100) < 30 ? Math.min(255, Math.max(0, base + some(11) - 5)) : base, 0, 3);
+        };
+        const job = await small(w, h, 1, at, quality);
+        lossless += Buffer.from(job.result.data).includes("VP8L");
+        checks.push({ name: write(job, job.result, await between(job, job.result)), text: `a drawing of ${w} × ${h} pixels that ends within a square, Q${quality}` });
+    }
+    if (lossless < 28) throw new Error(`Only ${lossless} of 56 drawings are lossless files`);
+}
+// Most pixels are nearly transparent, and look almost like the most frequent color. If all of them became this color, each would change by less than a
+// level, but that would be much of the little that one sees of them.
+for (const quality of [90, 95]) for (const alpha of [8, 16, 32]) for (const [w, h] of [[16, 8], [19, 13]]) {
+    const { some } = chance(7), job = await small(w, h, 1, x => [...x % 8 ? many(3, () => 219 + some(3)) : [206, 206, 206], alpha], quality);
+    checks.push({ name: write(job, job.result, await between(job, job.result)), text: `a faint picture of ${w} × ${h} pixels with alpha ${alpha}, Q${quality}` });
+}
 const first = [...tiny(chance(seed)), ...corners(chance(seed))];
 for (let i = -first.length; i < count; i++) {
     const job = i < 0 ? first.at(i) : describe(), { result, ...done } = await complete(job), text = `${job.kind}, ${job.careful ? "carefully, " : ""}${JSON.stringify(job.options)}`;
