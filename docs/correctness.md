@@ -266,13 +266,16 @@ proven:
   one code after the other.
 - They have the right code for each value. For each block of a PNG file, the writer has a
   list of literals and matches, and adds all of them in their order.
+- If a match in a PNG file replaces the ones before it, or takes bytes from the one before
+  it, these bytes are the same as those at its distance.
 
 This is only tested:
 
 - JPEG and lossy WebP files, except for some steps and the arithmetic of their
   functions with SIMD.
-- That this list is the whole picture, and that the other writers leave out no code and
-  have the right one for each value.
+- That all other matches stand for the right bytes, and that this list is the whole
+  picture.
+- That the other writers leave out no code and have the right one for each value.
 - That a file has all the right parts in front of its pixels and behind them.
 
 For that, [a test](../native/test/readers/results.mjs) converts random pictures, and

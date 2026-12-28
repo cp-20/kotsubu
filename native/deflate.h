@@ -89,19 +89,21 @@ typedef struct {
 	(d)->row_at <= (d)->at && (d)->at - (d)->row_at < (d)->row && (d)->block_at <= (d)->at && (d)->up >= 1 && \
 	(!(d)->repeated || (d)->block.listed < (d)->block.count) && \
 	(d)->block.literal_count <= LITERAL_ROOM - ((d)->filled - (d)->at))
-#define WRITER(d) (COUNTED_BLOCK(&(d)->block) && FROM_START(d) && BITS(&(d)->block.bits, PACKED / 2) && object((d)->block.bits.to, sizeof(Output)))
+#define WRITER(d) (COUNTED_OPEN(&(d)->block) && UNMARKED(d) && FROM_START(d) && BITS(&(d)->block.bits, PACKED / 2) && object((d)->block.bits.to, sizeof(Output)))
+/* Only a patient writer moves ends, which leaves marks in the list. */
+#define UNMARKED(d) ((d)->patient || SEQUENCES_RIGHT((d)->block.list, (d)->block.count))
 /* Only write_parts() begins to write somewhere else. */
 #define FROM_START(d) ((d)->block.first == 0 && (d)->block.first_literal == 0)
 #define NEW_RESULTS(d) (d)->block.literal_count, (d)->block.count, (d)->block.run, whole((d)->block.literals), whole((d)->block.list)
 #define NEW_BLOCK(d) NEW_RESULTS(d), (d)->block.uses, (d)->block.sampled, (d)->block.counted, (d)->block.listed, \
 	(d)->block.first, (d)->block.first_literal, (d)->before, (d)->repeated, (d)->block_at, NEW_FILE(&(d)->block.bits)
 #define NEW_START(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->block_at, (d)->row, (d)->up, (d)->unit, (d)->first_end, \
-	(d)->begun, (d)->copied, (d)->patient, (d)->found_some, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
+	(d)->begun, (d)->copied, (d)->patient, (d)->found_some, (d)->priced, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
 	(d)->block.first_literal, (d)->block.first, \
 	(d)->block.counted, (d)->block.listed, (d)->block.sampled, (d)->block.uses, whole((d)->tables), NEW_BITS(&(d)->block.bits), \
 	(d)->block.bits.crc, (d)->block.bits.measures, (d)->block.bits.measured, (d)->block.bits.left, pointer((d)->block.bits.to)
 #define NEW_ROWS(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->up, (d)->first_end, (d)->begun, (d)->kind, (d)->copied, (d)->found_some, (d)->adler, \
-	(d)->costs, NEW_BLOCK(d), whole((d)->tables), whole((d)->found), whole((d)->window)
+	(d)->costs, (d)->priced, NEW_BLOCK(d), whole((d)->tables), whole((d)->found), whole((d)->window)
 /* For callers that do a lot with it: everything changes, but the buffers stay where they
  * are. */
 #define ALL_OF(d) whole(d), whole((d)->window), whole((d)->tables), whole((d)->found), \
@@ -118,7 +120,7 @@ typedef struct {
 #define FITS(d) ((d)->block.literal_count <= LITERAL_ROOM && (d)->block.count <= SEQUENCES + MORE_SEQUENCES && \
 	(d)->block.run <= (d)->block.literal_count && (d)->block.counted <= (d)->block.literal_count && \
 	(d)->block.listed <= (d)->block.count && FROM_START(d) && FLUSHED(&(d)->block.bits) && \
-	SEQUENCES_RIGHT((d)->block.list, (d)->block.count) && USES_KNOWN(&(d)->block, (d)->block.listed))
+	SEQUENCES_MARKED((d)->block.list, (d)->block.count) && UNMARKED(d) && USES_KNOWN(&(d)->block, (d)->block.listed))
 
 #define NOTHING_YET(d) ((d)->at == BEGIN && (d)->block.literal_count == 0 && (d)->block.count == 0 && (d)->block.run == 0)
 

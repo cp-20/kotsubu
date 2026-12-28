@@ -137,8 +137,8 @@ deflate-blocks.c
     count_bytes 2: 1 result + 65536
     count_uses: 8 result + 65536
     deflate_pixel: 65536
-    entropy_of: 1 result + 256 frames + 65536
-    least_bits 1: 4 result + 1024 frames + 65536
+    entropy_of: 4 result + 65536
+    least_bits 1: 16 result + 65536
     least_bits 2: 1 result + 256 frames + 65536
     make_entries 1: 0.03125 result + 2048 frames + 65536
     make_entries 2: 0.03125 result + 2048 frames + 65536
@@ -162,6 +162,8 @@ deflate-blocks.c
     sort_few 2: 0.0625 result + 4096 frames + 65536
     sort_uses 1: 0.25 result + 4096 frames + 65536
     sort_uses 2: 65536
+    symbols_size 1: 65536
+    symbols_size 2: 0.0009765625 result + 65536
     write_block 1: 0.03125 result + 65536
     write_block 2: 0.125 result + 1024 frames + 65536
     write_block 3: 0.0625 result + 4096 frames + 65536
@@ -208,6 +210,11 @@ deflate.c
     add_match: 0.0625 result + 65536
     add_pixels: 0.5 result + 65536
     best_known: 8 result + 65536
+    bytes_to_take 1: 0.125 result + 65536
+    bytes_to_take 2: 0.00390625 result + 65536
+    check_ends 1: 1 result + 65536
+    check_ends 2: 0.25 result + 65536
+    check_ends 3: 0.25 result + 65536
     choose_matches: 4 result + 65536
     copy_literals: 2 result + 65536
     costs_around: 4 result + 65536
@@ -225,12 +232,18 @@ deflate.c
     expect_new 1: 16 result + 65536
     expect_new 2: 16 result + 65536
     expect_rows 1: 0.03125 result + 2048 frames + 65536
-    expect_rows 2: 128 frames + 65536
+    expect_rows 2: 512 frames + 65536
     extend_match: 8 result + 65536
     follow_path: 16 result + 65536
     joined: 1 result + 65536
     most_common 1: 16 result + 65536
     most_common 2: 1 result + 65536
+    move_from: 0.25 result + 65536
+    price_lengths 1: 0.125 result + 65536
+    price_lengths 2: 65536
+    price_lengths 3: 0.125 result + 65536
+    same_in_front 1: 0.015625 result + 65536
+    same_in_front 2: 0.125 result + 65536
     scan: 1 result + 65536
     search 1: 8 result + 1048576
     search 2: 0.5 result + 65536

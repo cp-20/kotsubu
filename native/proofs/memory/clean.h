@@ -54,5 +54,7 @@ anything(any_symbol);
 #define GAP_RIGHT(entry, distance) (TOP_RIGHT(entry, 15 + EXTRA_BITS(distance)) && \
 	WIDTH_OF(entry) >= EXTRA_BITS(distance) && !((entry) & ~(~0ull >> EXTRA_BITS(distance))))
 #define SEQUENCE_RIGHT(s) ((s).distance < DISTANCES && !((s).more & (~0u >> EXTRA_BITS((s).distance))))
+/* The same while the lowest bits can have a mark: TAKEN in deflate.c. It's gone when the block is written. */
+#define SEQUENCE_MARKED(s) ((s).distance < DISTANCES && !((s).more & (~0u >> EXTRA_BITS((s).distance)) & ~255u))
 /* An arbitrary one of the sequences in a block */
 anything(any_sequence);

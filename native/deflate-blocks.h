@@ -62,15 +62,19 @@ typedef struct {
 
 /* In promises: the blocks of memory, and what is always true about them. There is room
  * for more until the bits are flushed. */
-#define BLOCK(b) (object((b)->literals, LITERAL_ROOM + VECTOR) && object((b)->list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && \
+#define BLOCK(b) (OPEN_BLOCK(b) && SEQUENCES_RIGHT((b)->list, (b)->count))
+/* This is enough until the block is written. */
+#define OPEN_BLOCK(b) (object((b)->literals, LITERAL_ROOM + VECTOR) && object((b)->list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && \
 	(b)->literal_count <= LITERAL_ROOM && (b)->count <= SEQUENCES + MORE_SEQUENCES && \
 	(b)->first_literal <= (b)->literal_count && (b)->first <= (b)->count && (b)->run <= (b)->literal_count && \
-	(b)->counted <= (b)->literal_count && (b)->listed <= (b)->count && SEQUENCES_RIGHT((b)->list, (b)->count))
+	(b)->counted <= (b)->literal_count && (b)->listed <= (b)->count && SEQUENCES_MARKED((b)->list, (b)->count))
 /* Each distance is one of the format. */
 #define SEQUENCES_RIGHT(list, n) whichever(any_sequence, n, SEQUENCE_RIGHT((list)[any_sequence]))
+#define SEQUENCES_MARKED(list, n) whichever(any_sequence, n, SEQUENCE_MARKED((list)[any_sequence]))
 /* The same with what is known about the numbers of uses: the symbols of the first distances were
  * counted. So their numbers can't be 0, and none is larger than n. */
 #define COUNTED_BLOCK(b) (BLOCK(b) && USES_KNOWN(b, (b)->listed))
+#define COUNTED_OPEN(b) (OPEN_BLOCK(b) && USES_KNOWN(b, (b)->listed))
 #define USES_KNOWN(b, n) (whichever(any_sequence, (b)->count, any_sequence < (b)->first || any_sequence >= (n) || \
 	(b)->uses.distances[(b)->list[any_sequence].distance]) && \
 	whichever(any_symbol, DISTANCES + 2, (b)->uses.distances[any_symbol] <= (n)))
@@ -135,7 +139,7 @@ PROMISE(
 /* Count what was found since the last time. */
 void count_uses(Block *b)
 PROMISE(
-	needs(object(b, sizeof(Block)) && COUNTED_BLOCK(b))
+	needs(object(b, sizeof(Block)) && COUNTED_OPEN(b))
 	writes(b->uses, b->sampled, b->counted, b->listed)
 	gives(b->counted == b->literal_count && b->listed == b->count && USES_KNOWN(b, b->count))
 );
