@@ -161,14 +161,15 @@ function fewerColors(found, pixels, w, quality = 90) {
         if (p === q) return;
         insist(p >>> 24 === q >>> 24 && colors.has(q), `fewer colors: ${place}`);
         if (!sums.has(square)) sums.set(square, [0, 0, 0, 0]);
-        let far = 0;
-        for (let k = 0; k < 3; k++) {
+        const changes = [0, 1, 2].map(k => {
             const by = ((q >>> 8 * k & 255) - (p >>> 8 * k & 255)) * (p >>> 24);
             insist(Math.abs(by) <= 6 * 255, `too far: ${place}`);
             sums.get(square)[k] += by;
-            far = Math.max(far, Math.abs(by) / 255);
-        }
-        sums.get(square)[3] += far * far;
+            return by / 255;
+        });
+        // The rule is about brightness and both differences of color. The largest channel would be far more for most colors.
+        const [r, g, b] = changes, y = 0.299 * r + 0.587 * g + 0.114 * b;
+        sums.get(square)[3] += Math.max(Math.abs(y), Math.abs(b - y) / 1.772, Math.abs(r - y) / 1.402) ** 2;
     });
     for (const [square, [...sum]] of sums) {
         const power = sum.pop(), across = w + 7 >> 3, n = Math.min(8, w - square % across * 8) * Math.min(8, h - Math.floor(square / across) * 8), most = (8 + (1.75 * allowance - 1) * Math.sqrt(n)) ** 2;
