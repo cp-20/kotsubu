@@ -357,6 +357,11 @@ No tool compares the statements of two provers. These links need a reader:
   program at each step (`follow_codeword()` in
   [vp8l-follow.h](../native/proofs/memory/vp8l-follow.h), `step` in
   [Vp8lSteps.lean](../native/proofs/Spec/Vp8lSteps.lean)).
+- Three C functions write a lossless WebP file with a table of colors, one after the other:
+  `write_index_head()` in [vp8l.c](../native/vp8l.c), and `write_index_start()` and
+  `write_last_items()` in [vp8l-any.c](../native/vp8l-any.c). The theorem `table_file` takes
+  as given that each of them gets what the one before has written, and that these bytes stay
+  the same when the file moves in memory. `write_indices()` and `write_with_care()` do that.
 - The program there reads the codewords in `codewords[]` of
   [vp8l-codes.h](../native/vp8l-codes.h). One proof says that the lengths of these codes
   are those of the definition, and another one that the tables follow from the lengths. No

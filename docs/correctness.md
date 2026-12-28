@@ -269,6 +269,21 @@ proven:
 - If a match in a PNG file replaces the ones before it, or takes bytes from the one before
   it, these bytes are the same as those at its distance.
 
+How much of a lossless WebP file is proven depends on the ways of writing that it has. We
+counted this for the public pictures of the benchmarks at the default quality:
+
+| Files with lossless WebP | At most 360 px | At most 1000 px |
+| --- | --- | --- |
+| All of them | 196 | 216 |
+| Proven to the end, from the pixels to the bytes | 0 (0 %) | 0 (0 %) |
+| Proven from the list of indices and copies to the bytes | 61 (31 %) | 42 (19 %) |
+
+For the files in the last line, a reader gets back the indices and copies that the writer
+had in its list, with the right colors. That this list stands for the picture is only
+tested. For all others, tests are everything. There is one way of writing for which
+everything is proven, but only pictures that fit in no other way need it. No file here did.
+[More about these proofs](proofs.md#writers)
+
 This is only tested:
 
 - JPEG and lossy WebP files, except for some steps and the arithmetic of their
