@@ -2,7 +2,7 @@ import { KotsubuError, codecError } from "./errors.mjs";
 import { readInput } from "./engine/input.mjs";
 import { modules } from "./engine/modules.mjs";
 import { createOptimizer } from "./engine/optimizer.mjs";
-import { choices, chosen } from "./engine/options.mjs";
+import { choices, chosen, fits } from "./engine/options.mjs";
 import { identify, mime } from "./engine/policy.mjs";
 import { warmUp } from "./engine/warm-up.mjs";
 
@@ -34,6 +34,8 @@ function options(input = {}, operation) {
     const ways = chosen(input);
     if (ways < 0)
         invalid("Expected one of these values: " + Object.entries(choices).map(([name, all]) => name + " " + all.join(", ")).join("; ") + ".");
+    if (!fits(format, input.lossless))
+        invalid(`The option lossless: ${input.lossless} makes no sense for ${format}.`);
     return { width: width ?? 0, height: height ?? 0, format, quality, ways };
 }
 

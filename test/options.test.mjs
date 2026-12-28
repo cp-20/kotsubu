@@ -110,18 +110,27 @@ test("lossless decides about WebP files, whatever the quality is", async () => {
         assert(coded(await run("near")).every(name => name === "VP8L"));
         assert.equal(coded(await run(false))[0], "VP8 ");
     }
-    // Other formats don't care.
-    for (const format of ["jpeg", "png"]) {
-        const files = await Promise.all(["auto", true, "near", false].map(lossless => full.convert(noise, { format, lossless })));
-        for (const { data } of files) assert.deepEqual(data, files[0].data);
+});
+
+test("only WebP has a choice about lossless files, and PNG always is one", async () => {
+    const file = png(), body = stream(file);
+    assert.deepEqual((await full.convert(file, { format: "png", lossless: true })).data, (await full.convert(file, { format: "png" })).data);
+    for (const format of ["png", "jpeg", "baseline-jpeg", "avif", "svg"]) for (const lossless of [true, "near", false]) {
+        if (format === "png" && lossless === true) continue;
+        await assert.rejects(full.optimize(body, { format, lossless }), invalid);
+        if (format !== "svg") await assert.rejects(full.convert(body, { format, lossless }), invalid);
     }
+    assert(!body.locked);
+    // The other options are only wishes.
+    for (const options of [{ effort: "fast" }, { colors: "fine" }, { lossless: "auto" }]) for (const format of ["png", "jpeg", "avif"])
+        assert.equal((await full.convert(file, { format, ...options })).format, format);
 });
 
 test("all options work together", async () => {
     const photo = (await full.convert(png(73, 47, true), { format: "jpeg" })).data;
     for (const file of [photo, png(40, 31, true), movie(), svg]) for (const format of ["webp", "jpeg", "baseline-jpeg", "png"]) {
         if (format.endsWith("jpeg") && file !== photo && file !== svg) continue;
-        for (const effort of ["fast", "balanced", "small"]) for (const colors of ["auto", "simple", "fine"]) for (const lossless of ["auto", true, "near", false])
+        for (const effort of ["fast", "balanced", "small"]) for (const colors of ["auto", "simple", "fine"]) for (const lossless of format === "webp" ? ["auto", true, "near", false] : ["auto"])
             for (const [quality, width] of [[30, 24], [89, 40], [90, 24], [100, 40]]) {
                 const options = { format, quality, width, effort, colors, lossless }, result = await full.convert(file, options);
                 assert(result.width <= width, JSON.stringify(options));

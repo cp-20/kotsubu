@@ -20,7 +20,11 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
     effort?: "fast" | "balanced" | "small";
     /** Thin colored lines and edges against time and bytes. Default "auto": this follows from the format and the quality. */
     colors?: "auto" | "simple" | "fine";
-    /** Only for WebP. true: exactly the same pixels. "near": tiny changes for fewer bytes. false: no lossless pictures, only frames of an animation if they are smaller. Default "auto": the smaller kind, and exact pixels at quality 100. */
+    /**
+     * For WebP. true: exactly the same pixels. "near": tiny changes for fewer bytes. false: a still picture never becomes a lossless file.
+     * Frames of an animation can still be lossless if that makes them smaller. Default "auto": the smaller kind, and exact pixels at quality 100.
+     * PNG also takes true, because it never has losses. All other combinations are INVALID_OPTIONS.
+     */
     lossless?: "auto" | "near" | boolean;
 }
 export interface OptimizeOptions extends Omit<ConvertOptions, "format"> {

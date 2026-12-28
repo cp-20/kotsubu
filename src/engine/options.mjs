@@ -6,6 +6,11 @@ export const choices = {
     lossless: ["auto", true, "near", false],
 };
 
+// Exact pixels are a promise, so formats refuse the values that they can't keep or that make no sense there. Only WebP has
+// all of them. For AVIF, quality 100 is the way to exact pixels. The other options are wishes, which all formats take.
+const exact = { webp: choices.lossless, png: ["auto", true] };
+export const fits = (format, lossless = "auto") => (exact[format] ?? ["auto"]).includes(lossless);
+
 // One number for all of them, which the C functions take together with the format. It's 0 without any options.
 export function chosen(values) {
     let all = 0, shift = 4;
