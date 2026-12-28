@@ -57,32 +57,37 @@ source with their times in whole milliseconds, and the color profile if [the API
 says so](api.md#formats). For its pixels, [these
 rules](../native/proofs/Spec/Results.lean) count:
 
-<!-- TODO(coordinator): the definition of a right lossy result will change, with the way colors are reduced. -->
+<!-- TODO(coordinator): the rules for lossy animations will change. Those for still pictures are version 1 of the new definition. -->
 
 - **Smaller pictures** are weighted means of the source. The rules say which
   weights are right, and limit the rounding error.
 - **PNG, and WebP at Q100,** have exactly these pixels. The color of a fully
   transparent pixel doesn't count.
-- **JPEG and lossy WebP** store waves instead of pixels, each as a multiple of a
-  step. The quality gives the steps, and the rules limit how far each wave may be
-  off. They don't say directly how far a single pixel may be off, or what people
-  notice.
-- **Animated WebP below Q100** can keep pixels of the frame before, if they have
-  the same alpha and are close enough to the new picture. At Q90, red, green and
-  blue may be off by at most 9, 8 and 11 of 255, and at Q80 by 17, 14 and 19. Some
-  opaque GIF files have limits for brightness and colors instead. The means of a
-  few pixels have smaller limits, but [a weak fine pattern can still get
-  lost](proofs.md#what-a-lossy-animation-leaves-out). It's always the new picture
-  that counts, so many small changes can't add up. What a lossy frame loses comes
-  on top.
+- **JPEG, and still WebP below Q100,** differ from these pixels. [A
+  definition](../native/proofs/Spec/Loss.lean) limits the average error and the lost
+  detail in each block of 8 × 8 values, and the error of the whole picture. At Q80,
+  the average may be off by 3 of 255 levels, and at Q90 by 2. **A single pixel can be
+  off by much more, and thin colored stripes can become a single color.** The
+  definition doesn't ask how a file was made. This is version 1, from December 2026.
+  We test our files with it, and have no proof that all of them keep it.
+- **Animated WebP below Q100** has other rules. Its frames store waves instead of
+  pixels, each as a multiple of a step. The quality gives the steps, and the rules
+  limit how far each wave may be off. A frame can also keep pixels of the frame
+  before, if they have the same alpha and are close enough to the new picture. At
+  Q90, red, green and blue may be off by at most 9, 8 and 11 of 255, and at Q80 by
+  17, 14 and 19. Some opaque GIF files have limits for brightness and colors
+  instead. The means of a few pixels have smaller limits, but [a weak fine pattern
+  can still get lost](proofs.md#what-a-lossy-animation-leaves-out). It's always the
+  new picture that counts, so many small changes can't add up. What a lossy frame
+  loses comes on top.
 
 Lean proves two facts about these rules, which show that they mean something. If a
 valid image and a supported conversion pass the size checks of the contract, only a
 right result keeps it, and no error does
 ([`always`](../native/proofs/Spec/Contract.lean)). [Some conversions within the
 documented limits don't pass them](proofs.md#where-an-error-keeps-the-contract). And
-the limits for the waves of a square also limit the sum of its squared errors
-([`Piece.loss_le`](../native/proofs/Spec/Meaning.lean)). Both are about the rules,
+in animations, the limits for the waves of a square also limit the sum of its squared
+errors ([`Piece.loss_le`](../native/proofs/Spec/Meaning.lean)). Both are about the rules,
 and not about our code. [Examples](../native/proofs/Spec/Examples.lean) show
 wrong results that the rules refuse.
 

@@ -19,7 +19,7 @@ if [[ $1 == --shard ]]; then
         [[ -f $file ]] || continue
         name=${file##*/}
         name=${name%.mjs}
-        case $name in chromium | libjpeg | libwebp | programs | sources) continue ;; esac
+        case $name in chromium | libjpeg | libwebp | loss | programs | sources) continue ;; esac
         if (( index % count == part - 1 )); then tests+=("$name"); fi
         (( ++index ))
     done
@@ -46,7 +46,7 @@ library() { # LIBRARY -lNAME...
 if [ "$name" = judge ]; then
     mkdir -p build/readers/judge
     emcc -std=gnu11 -O2 -Wall -Wextra -Werror -msimd128 -mrelaxed-simd \
-        native/test/readers/judge{,-gif,-jpeg,-photo,-video}.c native/{alpha-reader,areas,exif,gif-planes,gif-reader,jpeg-data,jpeg-wide,lanczos,marks,output,planes,resize,strips,unseen,webp-file}.c \
+        native/test/readers/judge{,-gif,-photo}.c native/{alpha-reader,areas,exif,gif-planes,gif-reader,jpeg-data,jpeg-wide,lanczos,marks,output,planes,resize,strips,unseen,webp-file}.c \
         native/vp8l-{codes,colors,picture,predict,reader,symbols}.c native/vp8/{decoder,pixels}.c \
         -sALLOW_MEMORY_GROWTH=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node -sEXPORTED_FUNCTIONS=_malloc,_free \
         -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32 --emit-symbol-map -o build/readers/judge/parts.mjs

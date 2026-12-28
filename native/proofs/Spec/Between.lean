@@ -1,4 +1,5 @@
 import Spec.Limits
+import Spec.LossFiles
 
 /-! # From a source to smaller pictures
 
@@ -55,6 +56,8 @@ structure Between where
   /-- Of a lossy animation that leaves small changes out: the pictures for which its screens stand.
       Without them, these are the reduced ones. -/
   shown : List Reduced := []
+  /-- Of a still picture with losses: how to compare it with the reduced one (Loss.lean) -/
+  losses : List Loss.Choice := []
 
 /- ---- What the file shows ---- -/
 
@@ -184,14 +187,6 @@ def Kernel.fits (k : Kernel) (source : Movie) (shown : List Picture) (rows : Nat
   | [_] => k = .lanczos || (k = .average && few)
   | _ => k = if !few || (source.kind = .gif && shown.head?.any (hasRuns · 40)) then .two else .average
 
-/-- One direction of a plane. In the plane of a color, a value often stands for 2 × 2 pixels
-    of the result, so the last ones can lie across an edge. A mirrored picture starts with
-    the last pixels. -/
-def planeAxis (per : Nat) (mirrored : Bool) (samples : Nat) (extent : Rat) (out : Nat) : Axis :=
-  let pixels := (out + per - 1) / per
-  let step := per * extent / out
-  { samples, step, pixels, first := if mirrored then extent - pixels * step else 0 }
-
 /- ---- The reduced pictures ---- -/
 
 /-- Is this a screen with the size of the result? Without a reduction, all pixels stay the
@@ -227,8 +222,6 @@ def reduces (r : Option Reduction) (sides : Nat × Nat) (orientation : Nat) (scr
 def reducesToVideo (r : Option Reduction) (sides : Nat × Nat) (orientation : Nat) (screen : Picture) (y u v : Grid UInt8) : Bool :=
   let light := screen.map Color.light
   let means := turned orientation (match r with | some r => r.means (light.blocks sides plainMean) | none => light)
-  -- Lanczos has negative weights, too, but nothing is brighter than white or darker than black.
-  let means := means.map fun c => Light.solid (clamp 0 255 c.r) (clamp 0 255 c.g) (clamp 0 255 c.b)
   let flat := turned orientation (match r with | some r => r.flat (screen.blocks sides oneValue) | none => screen.map some)
   let right (per : Nat) (channel : Light → Rat) (plane : Grid UInt8) : Bool :=
     let group (x y : Nat) : List (Nat × Nat) := (List.range (per * per)).map fun i => (per * x + i % per, per * y + i / per)
@@ -243,45 +236,6 @@ def reducesToVideo (r : Option Reduction) (sides : Nat × Nat) (orientation : Na
     plane.calm one
   screen.values.all (·.a = 255) && right 1 (·.ycc.video.y) y && right 2 (·.ycc.video.cb) u && right 2 (·.ycc.video.cr) v
 
-/-- A plane of a photo, on a scale up to 255, and how many of its columns and rows belong to the
-    picture. The last ones may only have a part of it. -/
-structure Original where
-  samples : Grid Rat
-  extent : Rat × Rat
-
-/-- The planes of brightness and colors in a file. Pictures have none if they need more than
-    that: alpha, black for a printer, or something behind their edges. -/
-def Movie.planes (m : Movie) (parts : List Part) : List Original :=
-  match m.steps with
-  | [{ image := .photo p, .. }] =>
-    if p.space != .gray && p.space != .ycc then [] else
-      (p.components.zip parts).zipIdx.map fun ((c, part), i) =>
-        ⟨part.samples.map fun (sample : Nat) => p.level sample (i > 0), p.extent c.across c.down part.n⟩
-  | [{ image := .video v, .. }] =>
-    if v.alpha.isSome || (v.w, v.h) ≠ (m.w, m.h) then [] else
-      [⟨v.y.exact, (v.w, v.h)⟩, ⟨v.u.exact, (v.w / 2, v.h / 2)⟩, ⟨v.v.exact, (v.w / 2, v.h / 2)⟩]
-  | _ => []
-
-/-- How many steps such a plane has for brightness, or for colors. JPEG uses all values of a
-    byte, and WebP only a part of them. -/
-def steps (k : Kind) (color : Bool) : Rat := if k != .webp then 255 else if color then 224 else 219
-
-/-- A value of such a plane, in the range of the result. The brightness of WebP goes from 16
-    on, and colors are around 128. -/
-def ranged (source result : Kind) (color : Bool) (v : Rat) : Rat :=
-  let start (k : Kind) : Rat := if color then 128 else if k = .webp then 16 else 0
-  let same := start result + (v - start source) * steps result color / steps source color
-  -- There is nothing brighter than white, or darker than black.
-  if result = .webp && source != .webp && !color then clamp 16 235 same else clamp 0 255 same
-
-/-- The same as `reduces` for a plane of a photo. Between both directions, the sums are
-    rounded down to 1 / 64 of a level. The positive weights of a new value add up to 1.29 times
-    their whole sum, or less. So the last step changes from 1 / 2 to 0.525 at most. What is
-    flat stays flat. -/
-def reducesPlane (r : Reduction) (range : Rat → Rat) (orientation : Nat) (samples : Grid Rat) (small : Grid UInt8) : Bool :=
-  small.both (fun value mean => distance value.toNat (range mean) ≤ 0.525) (turned orientation (r.means samples)) &&
-  small.calm (turned orientation (r.flat (samples.map some)))
-
 /-- Are there enough samples for so many pixels? A photo without a reduction keeps all of
     its details. -/
 def enough (n : Nat) (extent : Rat × Rat) (columns rows : Rat) : Bool :=
@@ -292,32 +246,8 @@ private def kernel := "the kernel fits to the file"
 private def weights := "the weights are those of the kernel"
 private def mean := "the result has weighted means of the pixels"
 
-/-- Is this the picture of a photo or a still WebP file whose planes were reduced directly? -/
-def planeClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) (y u v : Grid UInt8) : Claims :=
-  let o := source.orientation
-  let (columns, rows) := if o < 5 then (outW, outH) else (outH, outW)
-  -- Each plane of the file, how it was reduced, and what became of it: a value for each
-  -- pixel, or for `per` × `per` of them
-  let originals := source.planes b.parts
-  let half := if job.halvesColors then 2 else 1
-  let planes := (originals.zip b.reductions).zip ([y, u, v].zip [1, half, half]) |>.zipIdx
-  [("only lossy WebP and JPEG files take the planes of a photo", job.lossy && job.format != .avif),
-   ("only brightness and colors are reduced on their own", !originals.isEmpty),
-   ("the planes have the right sizes", y.w = outW && y.h = outH &&
-      [u, v].all fun c => c.w = (outW + half - 1) / half && c.h = (outH + half - 1) / half),
-   ("a gray photo has no colors", originals.length = 3 || [u, v].all fun c => c.values.all (· = 128)),
-   (detail, planes.all fun (((plane, _), _, per), i) =>
-      enough ((b.parts[i]?.map (·.n)).getD 8) plane.extent (columns / per) (rows / per)),
-   (kernel, b.reductions.all fun r => r.kernel.fits source [] rows),
-   (weights, b.reductions.length = originals.length && planes.all fun (((plane, r), _, per), i) =>
-      r.right (planeAxis per ([2, 3, 7, 8].contains o) plane.samples.w plane.extent.1 columns)
-        (planeAxis per ([3, 4, 6, 7].contains o) plane.samples.h plane.extent.2 rows)
-        (steps job.format.kind (i > 0) / steps source.kind (i > 0))),
-   (mean, planes.all fun (((plane, r), small, _), i) =>
-      reducesPlane r (ranged source.kind job.format.kind (i > 0)) o plane.samples small)]
-
-/-- Do the reduced pictures come from the pixels of all frames? -/
-def pixelClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
+/-- Do all reduced pictures come from the pixels that the file shows? -/
+def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
   let o := source.orientation
   -- The size of the result before it gets turned
   let (columns, rows) := if o < 5 then (outW, outH) else (outH, outW)
@@ -346,11 +276,5 @@ def pixelClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : C
       match small with
       | .pixels p => p.w = outW && p.h = outH && reduces b.reductions.head? sides o screen p
       | .planes y u v => y.w = outW && y.h = outH && reducesToVideo b.reductions.head? sides o screen y u v)]
-
-/-- Do all reduced pictures belong to what the file shows? -/
-def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between) : Claims :=
-  match b.frames, b.reduced with
-  | [], [.planes y u v] => planeClaims job source outW outH b y u v
-  | _, _ => pixelClaims job source outW outH b
 
 end Kotsubu.Spec

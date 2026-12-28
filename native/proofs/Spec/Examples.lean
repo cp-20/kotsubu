@@ -520,19 +520,18 @@ def step (blue : UInt8) : List String :=
 def withoutBit (step : Nat) (refined : Bool) : List String :=
   let c := { component 1 step 1 with refined := (Array.replicate 64 false).set! 1 refined }
   let q := plain 2 2 (gray 128)
-  let y := plain 16 16 (126 : UInt8)
   let video : Video := {
     w := 2, h := 2, y := plain 2 2 126, u := plain 1 1 128, v := plain 1 1 128, alpha := none, simple := false, sharpness := 0
     macroblocks := plain 1 1 {
       steps := stepsOf 80, smoothing := filterOf 80, second := some (.replicate 16 0)
       predictions := .replicate 16 (.replicate 16 126) ++ .replicate 8 (.replicate 16 128), levels := .replicate 24 (.replicate 16 0) } }
   faults { webp 80 with width := some 2 } (still (.photo (grayPhoto c)) .jpeg) (still (.video video))
-    { frames [q] [q] with n := 2, parts := [{ n := 2, coarse := true, samples := plain 2 2 128 }], targets := [[y, plain 8 8 128, plain 8 8 128]] }
+    { frames [q] [q] with n := 2, parts := [{ n := 2, coarse := true, samples := plain 2 2 128 }], losses := [{ ways := plain 1 1 .own }] }
 #guard withoutBit 11 true = []
 #guard withoutBit 12 true ≠ []
 #guard withoutBit 11 false ≠ []
 
-/- ---- The planes of a photo ---- -/
+/- ---- Scans ---- -/
 
 /-- Which JPEG files a result can be, with 16384, 16385, 10000 and 10001 pixels: baseline with one scan (1), with two (2), or
     progressive (4). A small file has one scan, up to quality 80 also a bit larger ones. -/
@@ -546,58 +545,6 @@ def scansOf (format : Format) (quality : Nat) : List Nat :=
 #guard scansOf .jpeg 80 = [1, 4, 1, 1] && scansOf .jpeg 81 = [4, 4, 1, 4] && scansOf .jpeg 100 = [4, 4, 1, 4]
 #guard scansOf .baseline 80 = [1, 1, 1, 1] && scansOf .baseline 81 = [1, 1, 1, 1] && scansOf .png 80 = [0, 0, 0, 0]
 
-/-- 4 × 2 pixels whose planes are reduced on their own, by half, and turned. The weights for
-    columns have these sums. -/
-def planesOf (orientation : Nat) (y u : List Nat) (format : Format := .webp) (source : Kind := .jpeg) (quality := 80)
-    (sums : List Nat := [2 ^ 14, 2 ^ 14, 2 ^ 14]) : List String :=
-  -- Brightness goes from 0 to 210 in steps of 30, and one color from 28 to 228.
-  let brightness : Grid UInt8 := .make 4 2 fun x y => .ofNat (30 * (4 * y + x))
-  let color : Grid UInt8 := .make 4 2 fun x _ => .ofNat (28 + 200 * x / 3)
-  let c (samples : Grid UInt8) : Component :=
-    -- One square with a level for each pattern makes any samples, at least almost.
-    { across := 1, down := 1, steps := .replicate 64 1
-      squares := plain 1 1 (.ofFn fun k : Fin 64 =>
-        (dot cosines[k.val]! (.ofFn fun i : Fin 64 => (samples.nearest (i % 8) (i / 8)).toNat - 128) + 1 / 2).floor) }
-  let photo : Photo := { w := 4, h := 2, space := .ycc, components := [c brightness, c color, c (plain 4 2 128)] }
-  -- The colors of a WebP file already have half the size.
-  let video : Video := { w := 4, h := 2, y := brightness, u := .make 2 1 fun x _ => color.at (3 * x) 0, v := plain 2 1 128
-                         alpha := none, macroblocks := plain 1 1 default, simple := false, sharpness := 0 }
-  let (w, h) := if orientation < 5 then (2, 1) else (1, 2)
-  let job : Job := { webp quality with width := some w, format }
-  let half := if job.halvesColors then 2 else 1
-  let small : List (Grid UInt8) := [.make w h fun i j => .ofNat y[j * w + i]!,
-    .make (2 / half) 1 fun i _ => .ofNat u[i]!, plain (2 / half) 1 128]
-  let movie := { still (if source = .webp then .video video else .photo photo) source with orientation }
-  let parts : List Part := if source = .webp then [] else [brightness, color, plain 4 2 128].map fun plane => { samples := plane.map (·.toNat) }
-  let axis (per : Nat) (mirrored : Bool) (samples pixels : Nat) := planeAxis per mirrored samples samples pixels
-  let reductions := ((movie.planes parts).zip ([1, half, half].zip sums)).map fun (plane, per, sum) =>
-    { kernel := .lanczos
-      across := rounded .lanczos (axis per ([2, 3, 7, 8].contains orientation) plane.samples.w 2) sum
-      down := rounded .lanczos (axis per ([3, 4, 6, 7].contains orientation) plane.samples.h 1) (2 ^ 14) : Reduction }
-  let b : Between := { parts, reductions, reduced := [.planes small[0]! small[1]! small[2]!] }
-  let claims := (if source = .webp then [] else photo.claims job.lossy b) ++ reductionClaims job movie w h b
-  names claims
-
--- The first two columns are darker, and the second row is brighter by 120.
-#guard planesOf 1 [81, 131] [128] = []
-#guard planesOf 2 [131, 81] [128] = []
-#guard planesOf 1 [131, 81] [128] = ["the result has weighted means of the pixels"]
-#guard planesOf 6 [81, 131] [128] = []
-#guard planesOf 8 [131, 81] [128] = []
--- The range of brightness only changes if the formats differ.
-#guard planesOf 1 [76, 134] [128] .jpeg .jpeg = []
-#guard planesOf 1 [76, 134] [128] .webp .webp = []
-#guard planesOf 1 [70, 137] [128] .jpeg .webp = []
-#guard planesOf 1 [76, 134] [128] .jpeg .webp = ["the result has weighted means of the pixels"]
--- With the smaller range of WebP, sums can be smaller, too. 219 of 255 parts are 14071.
-#guard planesOf 1 [81, 131] [128] (sums := [14071, 14392, 14392]) = []
-#guard planesOf 1 [81, 131] [128] (sums := [14070, 14392, 14392]) = ["the weights are those of the kernel"]
-#guard planesOf 1 [76, 134] [128] .jpeg .jpeg (sums := [14071, 14392, 14392]) = ["the weights are those of the kernel"]
--- JPEG files of high quality have colors at full size. This WebP file has two values for them.
-#guard planesOf 1 [70, 137] [14, 242] .jpeg .webp 95 = []
--- AVIF files have other numbers for brightness and colors.
-#guard planesOf 1 [76, 134] [128] .avif .jpeg = ["only lossy WebP and JPEG files take the planes of a photo"]
-
 /- ---- Lossy WebP ---- -/
 
 /-- A macroblock whose samples are what these numbers say, without any pattern -/
@@ -607,7 +554,7 @@ def flat (quality : Nat) (y u v : Nat) : Macroblock :=
     predictions := .replicate 16 (square y) ++ .replicate 4 (square u) ++ .replicate 4 (square v)
     levels := .replicate 24 (.replicate 16 0) }
 
-/-- A picture that becomes these macroblocks, which show `shown` -/
+/-- What is wrong with these macroblocks as a frame that stands for a picture, and shows `shown` -/
 def coded (quality : Nat) (p : Picture) (blocks : List Macroblock) (targets : List (Grid UInt8)) (shown : List (Grid UInt8) := targets) :
     List String :=
   let part (plane : Grid UInt8) (w h : Nat) : Grid UInt8 := .make w h plane.at
@@ -616,7 +563,8 @@ def coded (quality : Nat) (p : Picture) (blocks : List Macroblock) (targets : Li
     u := part shown[1]! ((p.w + 1) / 2) ((p.h + 1) / 2), v := part shown[2]! ((p.w + 1) / 2) ((p.h + 1) / 2)
     alpha := if p.values.all (·.a = 255) then none else some (p.map (·.a))
     macroblocks := .make blocks.length 1 fun x _ => blocks[x]!, simple := false, sharpness := 0 }
-  faults (webp quality) (picture p) (still (.video video)) { frames [p] [p] with targets := [targets] }
+  let step := { frame p with image := .video video }
+  names (stepClaims other (webp quality) false [step] [.pixels p] [targets] (.pixels (plain p.w p.h default)) ++ step.image.claims (webp quality) true)
 
 def planes (y u v : UInt8) (blocks : Nat := 1) : List (Grid UInt8) :=
   [plain (16 * blocks) 16 y, plain (8 * blocks) 8 u, plain (8 * blocks) 8 v]
@@ -1027,17 +975,6 @@ def leaves (count : Nat) (level light : UInt8) (says : Option UInt8 := some 128)
       { frames := [screen, screen], reduced := [small, small] }
   twice 3 = [] && twice 4 = ["the same brightness and colors always become the same color"]
 
--- With Lanczos, the first pixel would be darker than black. It has the brightness of black.
-#guard
-  let wide := row [gray 0, gray 0, gray 255, gray 0]
-  let small := row [gray 0, gray 143, gray 87]
-  let reduced (first : UInt8) : Reduced :=
-    .planes (.make 3 1 fun x _ => [first, 139, 91][x]!) (plain 2 1 128) (plain 2 1 128)
-  let shown (first : UInt8) (black : Color) := faults { webp 99 with width := some 3 } (picture wide)
-    (picture (.make 3 1 fun x _ => if x = 0 then black else small.at x 0))
-    { frames := [wide], reductions := weights .lanczos wide small, reduced := [reduced first] }
-  shown 16 (gray 0) = [] && shown 14 (gray 0) = ["the result has weighted means of the pixels"]
-
 /-- Are these the brightness and the first color of a screen with 4 × 2 pixels? Its other color is 128. -/
 def video (screen : Picture) (y u : List UInt8) (r : Option Reduction := none) : Bool :=
   reducesToVideo r (1, 1) 1 screen (.make (y.length / 2) 2 fun x j => y[y.length / 2 * j + x]!) (.make u.length 1 fun x _ => u[x]!) (plain u.length 1 128)
@@ -1065,100 +1002,8 @@ def odd : Reduced := .planes (plain 5 3 128) (plain 3 2 128) (plain 3 2 128)
   let other : Reduced := .planes (plain 5 3 128) (.make 3 2 fun x y => if x = 1 && y = 1 then 129 else 128) (plain 3 2 128)
   odd.same other 1 2 && odd.same other 2 1 && !odd.same other 2 2 && !odd.same other 3 2 && odd.same other 4 2
 
-/- ---- JPEG ---- -/
+/- ---- The steps of a JPEG file ---- -/
 
-/-- A picture that becomes a JPEG file with these levels in the first column of its brightness, and
-    only mean colors. `targets` are the planes for which they stand, and `behind` is how far white and
-    black go behind these. -/
-def printedAs (quality : Nat) (p : Picture) (brightness : Array Int) (colors : Int × Int) (targets : List (Grid UInt8))
-    (behind : UInt8 := 0) : List String :=
-  let n := if quality < 90 then 2 else 1
-  let component (factor : Nat) (color : Bool) (level : Array Int) : Component :=
-    { across := factor, down := factor, steps := jpegSteps quality color
-      squares := plain 1 1 (.ofFn fun k : Fin 64 => if k.val % 8 = 0 then level.getD (k.val / 8) 0 else 0) }
-  let photo : Photo := { w := p.w, h := p.h, space := .ycc, baseline := true, components :=
-    [component n false brightness, component 1 true #[colors.1], component 1 true #[colors.2]] }
-  faults { webp quality with format := .baseline } (picture p) (still (.photo photo)) { frames [p] [p] with targets := [targets ++ [targets.head!.map fun _ => behind]] }
-
-/-- The nearest levels for the first column of patterns in a square -/
-def columnOf (quality : Nat) (color : Bool) (plane : Grid UInt8) : Array Int := .ofFn fun k : Fin 8 =>
-  let square : Array Rat := .ofFn fun i : Fin 64 => (plane.at (i.val % 8) (i.val / 8)).toNat - 128
-  (strength cosines[8 * k.val]! square / (jpegSteps quality color)[8 * k.val]! + 1 / 2).floor
-/-- The nearest level of the mean, if all samples have this value -/
-def meanOf (quality : Nat) (color : Bool) (value : UInt8) : Int := (columnOf quality color (plain 8 8 value))[0]!
-
-/-- Red above blue. A plane of colors with half the size has one row of means here. -/
-def redBlue (color2 color3 : Nat) : List String :=
-  let p : Picture := .make 1 2 fun _ y => if y = 0 then ⟨255, 0, 0, 255⟩ else ⟨0, 0, 255, 255⟩
-  let colors (first rest : UInt8) : Grid UInt8 := .make 8 8 fun _ y => if y = 0 then first else rest
-  let light : Grid UInt8 := .make 8 8 fun _ y => if y = 0 then 76 else 29
-  printedAs 50 p (columnOf 50 false light) (meanOf 50 true 170, meanOf 50 true 181) [light, colors 170 (.ofNat color2), colors 181 (.ofNat color3)]
-
-#guard redBlue 170 181 = []
--- The last row of colors goes on, not the last row of pixels.
-#guard redBlue 255 107 = ["its planes stand for the pixels", "each level is right"]
-
--- The blue of this color is 128.17, so half of it isn't 127, also if a program rounds twice.
-def bluish (u : UInt8) : List String :=
-  printedAs 89 (pixel 0 |>.map fun _ => ⟨254, 255, 255, 255⟩) #[meanOf 89 false 255] (meanOf 89 true u, 0) [plain 8 8 255, plain 8 8 u, plain 8 8 128]
-#guard bluish 128 = [] && bluish 127 = ["its planes stand for the pixels"] && bluish 129 = ["its planes stand for the pixels"]
-
-/-- A gray photo with two squares, which becomes a JPEG file with three planes. In the second
-    square, the levels of both colors are the lowest ones, or there are none. -/
-def recolored (wrong : Bool) : List String :=
-  let gray8 : Grid UInt8 := plain 16 8 128
-  let two (wrong : Bool) : Component := { across := 1, down := 1, steps := .replicate 64 1
-                                          squares := .make 2 1 fun x _ => (Array.replicate 64 0).set! 0 (if wrong && x = 1 then -1024 else 0) }
-  let source : Photo := { w := 16, h := 8, space := .gray, components := [two false] }
-  let target : Photo := { w := 16, h := 8, space := .ycc, baseline := true, components := [two false, two wrong, two wrong] }
-  let same (n : Nat) : List Weights := (List.range n).map fun i => ⟨i, [2 ^ 14]⟩
-  faults { webp 100 with format := .baseline } (still (.photo source) .jpeg) (still (.photo target))
-    { parts := [{ samples := plain 16 8 128 }], reductions := [{ kernel := .lanczos, across := same 16, down := same 8 }]
-      reduced := [.planes gray8 gray8 gray8], targets := [[gray8, gray8, gray8, plain 16 8 0]] }
-#guard recolored false = [] && recolored true = ["each level is right"]
-
-/-- The same photo becomes a file with brightness only. In its second square, both colors are `color`. -/
-def grayed (color : UInt8) (job : Job := { webp 100 with format := .jpeg }) (profile : Option File := none) : List String :=
-  let gray8 : Grid UInt8 := plain 16 8 128
-  let half : Grid UInt8 := .make 16 8 fun x _ => if x < 8 then 128 else color
-  let only (steps : Array Nat) : Photo := { w := 16, h := 8, space := .gray, baseline := true
-                                            components := [{ across := 1, down := 1, steps, squares := plain 2 1 (.replicate 64 0) }] }
-  let same (n : Nat) : List Weights := (List.range n).map fun i => ⟨i, [2 ^ 14]⟩
-  faults job { still (.photo (only (.replicate 64 1))) .jpeg with profile } { still (.photo (only (jpegSteps job.quality false))) with profile }
-    { parts := [{ samples := plain 16 8 128 }], reductions := [{ kernel := .lanczos, across := same 16, down := same 8 }]
-      reduced := [.planes gray8 half half], targets := [[gray8, half, half, plain 16 8 0]] }
-#guard grayed 128 = []
--- With a color in half of it, the levels of a color can't be missing, also if nobody sees one that is so weak.
-#guard "each level is right" ∈ grayed 130 && "each level is right" ∈ grayed 127
-#guard grayed 128 { webp 100 with format := .baseline } = ["only files for new programs have no colors"]
-
--- Behind a transparent pixel, there is exactly white. A gray one with alpha 128 is 154.75 in
--- front of it, which becomes 155 before anything else.
-#guard printedAs 100 (pixel 0 0) #[1016] (0, 0) [plain 8 8 255, plain 8 8 128, plain 8 8 128] = []
-#guard printedAs 100 (pixel 0 0) #[1008] (-8, -8) [plain 8 8 254, plain 8 8 127, plain 8 8 127] = ["its planes stand for the pixels"]
-#guard printedAs 100 (pixel 55 128) #[216] (0, 0) [plain 8 8 155, plain 8 8 128, plain 8 8 128] = []
-#guard printedAs 100 (pixel 55 128) #[208] (0, 0) [plain 8 8 154, plain 8 8 128, plain 8 8 128] = ["its planes stand for the pixels"]
-#guard printedAs 89 (pixel 0 0) #[meanOf 89 false 255] (0, 0) [plain 8 8 255, plain 8 8 128, plain 8 8 128] = []
-#guard printedAs 89 (pixel 0 0) #[meanOf 89 false 255] (meanOf 89 true 127, meanOf 89 true 127) [plain 8 8 255, plain 8 8 127, plain 8 8 127] = ["its planes stand for the pixels"]
-
-/-- A gray square with wave 4 from top to bottom, which has the strength `eighths` / 8. Each sample changes
-    it by 1 / 8. The levels of all other waves are 0, and this one has `level`. -/
-def ripple (quality eighths : Nat) (level : Int) : List String :=
-  let light : Grid UInt8 := .make 8 8 fun x y =>
-    -- Two rows with different signs follow each other, so the mean stays the same.
-    let more := eighths / 64 + if 8 * (y / 2) + x < eighths % 64 / 2 then 1 else 0
-    .ofNat (if y % 4 = 0 || y % 4 = 3 then 128 + more else 128 - more)
-  printedAs quality (light.map (gray ·)) (#[0, 0, 0, 0].push level) (0, 0) [light, plain 8 8 128, plain 8 8 128]
-/-- The largest even number of eighths of a strength which is not above this one -/
-def eighthsOf (strength : Rat) : Nat := (4 * strength).floor.toNat * 2
--- A level can be left out if the strength is at most 3 / 4 of a step, and 0.3 for the precision of transforms.
-#guard
-  let step := (jpegSteps 50 false)[32]!
-  let most := eighthsOf (3 / 4 * step + 0.3)
-  ripple 50 most 0 = [] && ripple 50 (most + 2) 0 = ["each level is right"] &&
-  -- All others are the nearest ones: from half of a step on, and up to one and a half.
-  ripple 50 (eighthsOf (step / 2 - 0.3) + 2) 1 = [] && ripple 50 (eighthsOf (step / 2 - 0.3) - 2) 1 = ["each level is right"] &&
-  ripple 50 (eighthsOf (3 / 2 * step + 0.3)) 1 = [] && ripple 50 (eighthsOf (3 / 2 * step + 0.3) + 2) 1 = ["each level is right"]
 -- With steps of 1 and 2, nothing is left out.
 #guard [0, 1].map (fun level => [1, 2, 3].map fun step => jpegPrecision.below { pattern := #[], step, level, waves := 1 }) =
   [[0.8, 1.3, 2.55], [0.8, 1.3, 1.8]]
@@ -1167,35 +1012,57 @@ def eighthsOf (strength : Rat) : Nat := (4 * strength).floor.toNat * 2
 #guard [false, true].all fun color => (List.range 99).all fun n =>
   let steps := (jpegSteps (n + 1) color).zip (jpegSteps (n + 2) color)
   (color && n + 1 = 89) || steps.all fun (now, next) => next ≤ now
--- A mean is never left out. This one has a strength between a half and 3 / 4 of its step.
-#guard
-  let step := (jpegSteps 50 false)[0]!
-  let value := 128 + step / 16 + 1
-  let strength : Rat := 8 * (value - 128 : Nat)
-  step / 2 + 0.3 < strength && strength ≤ 3 / 4 * step + 0.3 &&
-  [0, 1].map (fun level => printedAs 50 (pixel (.ofNat value)) #[level] (0, 0) [plain 8 8 (.ofNat value), plain 8 8 128, plain 8 8 128]) =
-    [["each level is right"], []]
+/- ---- Still pictures with losses ---- -/
 
-/-- A square with one gray, whose file stands for samples which are `behind` away from it, and `more` further away -/
-def beyond (value behind : UInt8) (more : Int := 0) : List String :=
-  -- The strength of the mean is 8 times as large as a sample.
-  let away := 8 * (behind.toNat + more)
-  let strength : Int := 8 * (value.toNat - 128) + if value < 128 then -away else away
-  let step : Int := (jpegSteps 50 false)[0]!
-  printedAs 50 (pixel value) #[(2 * strength + step) / (2 * step)] (0, 0) [plain 8 8 value, plain 8 8 128, plain 8 8 128] behind
--- White can be whiter, and black blacker, but only up to this distance.
-#guard [0, 255].all fun value => beyond value 0 = [] && beyond value (.ofNat mostBehind) = [] &&
-  beyond value (.ofNat (mostBehind + 1)) = ["samples are only a bit behind white and black"] &&
-  -- The levels have to stand for exactly these samples.
-  beyond value 0 4 = ["each level is right"] && beyond value (.ofNat mostBehind) (-4) = ["each level is right"]
--- All other samples stay as they are.
-#guard [1, 128, 254].all fun value => beyond value 8 (-8) = [] && beyond value 8 = ["each level is right"]
+-- LossExamples.lean has the rules for the errors. These are about the files.
 
--- The brightness of this color is 127.499, but a wave between 127 and 128 comes from nowhere.
-def solid : Picture := plain 8 8 ⟨111, 136, 127, 255⟩
-def waving : Grid UInt8 := .make 8 8 fun _ y => if y % 4 = 0 || y % 4 = 3 then 127 else 128
-#guard printedAs 100 solid #[-8] (0, -96) [plain 8 8 127, plain 8 8 128, plain 8 8 116] = []
-#guard printedAs 100 solid #[-4, 0, 0, 0, -4] (0, -96) [waving, plain 8 8 128, plain 8 8 116] = ["its planes stand for the pixels"]
+/-- A picture that becomes this one, if each pixel is compared on its own -/
+def lossy (job : Job) (p : Picture) (image : Image) (way : Loss.Way := .own) : List String :=
+  faults job (picture p) (still image) { frames [p] [p] with losses := [{ ways := plain ((p.w + 15) / 16) ((p.h + 15) / 16) way }] }
+
+/-- A JPEG file whose squares of 8 × 8 samples have a single value: brightness, and two colors if there are any. A color
+    can belong to `across` × `down` pixels. -/
+def jpeg (w h : Nat) (planes : List (List Nat)) (across down : Nat := 1) : Image :=
+  let component (i : Nat) (means : List Nat) : Component :=
+    { across := if i = 0 then across else 1, down := if i = 0 then down else 1, steps := .replicate 64 1
+      squares := .make means.length 1 fun x _ => (Array.replicate 64 0).set! 0 (8 * ((means[x]! : Int) - 128)) }
+  .photo { w, h, space := if planes.length = 1 then .gray else .ycc, baseline := true, components := planes.zipIdx.map fun (means, i) => component i means }
+
+def tooFar := "the errors are small enough for this quality"
+-- At quality 90, each square can be 2 levels brighter or darker.
+#guard [128, 130].all fun y => lossy { webp 90 with format := .baseline } (plain 16 8 (gray 128)) (jpeg 16 8 [[128, y], [128, 128], [128, 128]]) = []
+#guard [125, 131].all fun y => lossy { webp 90 with format := .baseline } (plain 16 8 (gray 128)) (jpeg 16 8 [[128, y], [128, 128], [128, 128]]) = [tooFar]
+-- It doesn't matter which steps a file has.
+#guard lossy { webp 1 with format := .baseline } (plain 8 8 (gray 128)) (jpeg 8 8 [[128], [128], [128]]) = []
+-- A gray file is like one whose colors are 128. Only new programs have to read it.
+#guard lossy { webp 90 with format := .jpeg } (plain 8 8 (gray 128)) (jpeg 8 8 [[128]]) = []
+#guard lossy { webp 90 with format := .jpeg } (plain 8 8 ⟨148, 118, 128, 255⟩) (jpeg 8 8 [[128]]) = [tooFar]
+#guard lossy { webp 90 with format := .baseline } (plain 8 8 (gray 128)) (jpeg 8 8 [[128]]) = ["only files for new programs have no colors"]
+-- 2 × 2 pixels can share a color. For all other shapes, nothing says how to compare it.
+#guard lossy { webp 90 with format := .baseline } (plain 8 8 (gray 128)) (jpeg 8 8 [[128], [128], [128]] 2 1) = [tooFar]
+#guard lossy { webp 90 with format := .baseline } (plain 8 8 (gray 128)) (jpeg 8 8 [[128], [128], [128]] 1 1) .mean = [tooFar]
+-- Behind a transparent pixel, there is exactly white. A gray one with alpha 128 is 154.75 in front of it, which becomes 155 before anything else.
+#guard [(gray 0 0, 255), (gray 0 0, 253), (gray 55 128, 155)].all fun (c, y) => lossy { webp 90 with format := .baseline } (plain 8 8 c) (jpeg 8 8 [[y], [128], [128]]) = []
+#guard [(gray 0 0, 252), (gray 55 128, 152), (gray 55 128, 158)].all fun (c, y) => lossy { webp 90 with format := .baseline } (plain 8 8 c) (jpeg 8 8 [[y], [128], [128]]) = [tooFar]
+
+/-- A WebP file with losses, whose samples are the same everywhere -/
+def samples (w h : Nat) (y : UInt8) (alpha : Option UInt8 := none) : Image :=
+  .video { w, h, y := plain w h y, u := plain ((w + 1) / 2) ((h + 1) / 2) 128, v := plain ((w + 1) / 2) ((h + 1) / 2) 128, alpha := alpha.map (plain w h)
+           macroblocks := plain ((w + 15) / 16) ((h + 15) / 16) (flat 1 128 128 128), simple := true, sharpness := 7 }
+-- Gray 128 is 125.9 in the range of video. At quality 80, it can be 3 levels off, or 2.6 of these. The rest of the file is free.
+#guard [124, 126, 128].all fun y => lossy (webp 80) (plain 9 9 (gray 128)) (samples 9 9 y) = [] && lossy (webp 80) (plain 9 9 (gray 128)) (samples 9 9 y) .mean = []
+#guard [123, 129].all fun y => lossy (webp 80) (plain 16 16 (gray 128)) (samples 16 16 y) = [tooFar]
+-- Alpha is exact, also if nobody sees that it isn't.
+#guard lossy (webp 80) (plain 9 9 (gray 128 128)) (samples 9 9 126 (some 128)) = []
+#guard lossy (webp 80) (plain 9 9 (gray 128 128)) (samples 9 9 126 (some 127)) = ["a lossy result keeps alpha"]
+#guard lossy (webp 80) (plain 9 9 (gray 128 254)) (samples 9 9 126) = ["a lossy result keeps alpha"]
+-- A file without losses has to keep the same rules below quality 100, and is exact from there on.
+#guard [128, 131].all fun v => lossy (webp 80) (plain 16 16 (gray 128)) (.pixels ((plain 16 16 (gray v)).map Color.light)) = []
+#guard lossy (webp 80) (plain 16 16 (gray 128)) (.pixels ((plain 16 16 (gray 132)).map Color.light)) = [tooFar]
+#guard faults (webp 100) (picture (pixel 128)) (picture (pixel 129)) (frames [pixel 128] [pixel 128]) = ["a lossless result has exactly the reduced pixels"]
+#guard lossy (webp 100) (pixel 128) (samples 1 1 126) ≠ []
+-- Somebody has to say how to compare them.
+#guard faults (webp 80) (picture (pixel 128)) (picture (pixel 128)) (frames [pixel 128] [pixel 128]) = ["a lossy picture has a smaller one, and a way to compare both"]
 
 /- ---- AVIF ---- -/
 

@@ -1,3 +1,4 @@
+import Std.Data.HashMap
 import Spec.Contract
 
 /-! # Is a result right?
@@ -14,7 +15,13 @@ A JOB is a file with five lines:
 
 The result is right if one of these ways makes all claims true. Otherwise, this prints the
 false claims for the way that has the fewest. A test makes the files
-(native/test/readers/judge.mjs). -/
+(native/test/readers/judge.mjs).
+
+    lake exe judge --values FILE...
+
+writes FILE.values for each of these JPEG and WebP files. It has a number for the kind (0: without losses, 1: WebP, 2: JPEG),
+whether 2 × 2 pixels share a color, the width and the height, each with 4 bytes, and then the samples of brightness, blue and
+red. So whoever looks for a way to compare a file with its source gets the same values as this program. -/
 
 open Kotsubu.Spec
 
@@ -76,10 +83,52 @@ def weights (f : File) : Input Weights := do return { first := ← number f, val
 def reduced (f : File) : Input Reduced := do
   if (← number f) = 1 then return .planes (← plane f) (← plane f) (← plane f) else return .pixels (← picture f)
 
-/-- Everything in the order of `Between` -/
-def evidence (f : File) : Input Between := do
-  let yes := choice f [false, true]
+/-- How to compare a file with losses with its source (`Loss.Choice`). All values that differ from those of the file are
+    multiples of 2^-16. -/
+structure Found where
+  tie : Loss.Tie
+  ways : Grid Loss.Way
+  /-- Compare the color of each pixel, also if the file shares them -/
+  apart : Bool
+  /-- The plane, the place in it and the value -/
+  changes : List (Nat × Nat × Rat)
+  /-- The plane, the column and the row of a square, and its errors behind the edge -/
+  behind : List ((Nat × Nat × Nat) × Array Rat)
+
+def fraction (f : File) : Input Rat := do return mkRat (← weight f) (2 ^ 16)
+
+def found (f : File) : Input Found := do
+  let tie ← choice f [.stronger, .mean, .light]
+  let (w, h) := (← number f, ← number f)
+  let ways ← block f (w * h)
   return {
+    tie, ways := .make w h fun x y => match ways.get! (y * w + x) with | 0 => .own | 1 => .mean | _ => .strong
+    apart := ← choice f [false, true]
+    changes := ← several f do return (← number f, ← number f, ← fraction f)
+    behind := ← several f do return ((← number f, ← number f, ← number f), (← several f (fraction f)).toArray) }
+
+/-- The same for this file. A sample of a JPEG file may only stand for others because it was cut off. In all other files, other
+    values may show the same screen. -/
+def Found.choice (found : Found) (file : Image) : Loss.Choice :=
+  let change (v : Loss.Values) : Loss.Values :=
+    let all : Std.HashMap (Nat × Nat) Rat := .ofList (found.changes.map fun (plane, i, value) => ((plane, i), value))
+    let at' (plane i : Nat) (old : Rat) : Rat := (all[(plane, i)]?).getD old
+    { v with
+      y := .make v.y.w v.y.h fun x y => at' 0 (y * v.y.w + x) (v.y.at x y)
+      tints := .make v.tints.w v.tints.h fun x y =>
+        let (i, (blue, red)) := (y * v.tints.w + x, v.tints.at x y)
+        (at' 1 i blue, at' 2 i red) }
+  let apart (v : Loss.Values) := if found.apart then v.apart else v
+  let jpeg := match file with | .photo _ => true | _ => false
+  let behind : Std.HashMap (Nat × Nat × Nat) (Array Rat) := .ofList found.behind
+  { ways := found.ways, tie := found.tie, behind := fun plane x y => (behind[(plane, x, y)]?).getD #[]
+    meant := if jpeg then file.values.map change else none
+    taken := if jpeg then file.values.map (apart ∘ change) else file.values.map (change ∘ apart) }
+
+/-- Everything in the order of `Between` -/
+def evidence (f : File) : Input (Between × List Found) := do
+  let yes := choice f [false, true]
+  let between : Between := {
     n := ← number f
     parts := ← several f do return { n := ← number f, coarse := ← yes, smooth := ← yes, samples := ← samples f }
     smooth := ← yes
@@ -89,6 +138,7 @@ def evidence (f : File) : Input Between := do
     reduced := ← several f (reduced f)
     targets := ← several f (several f (plane f))
     shown := ← several f (reduced f) }
+  return (between, ← several f (found f))
 
 /-- The pixels of a picture that has them without losses -/
 def pixels : Step → Option Picture
@@ -97,11 +147,12 @@ def pixels : Step → Option Picture
 
 /-- What the files say themselves doesn't have to be in the evidence: frames of the source
     with exact pixels, and the smaller pictures if all frames of the result have these -/
-def complete (b : Between) (source target : Movie) : Between :=
+def complete (b : Between) (found : List Found) (source target : Movie) : Between :=
   let own := source.steps.map pixels
   let blank (w h : Nat) : Picture := .make w h fun _ _ => default
   let shown := (target.steps.mapM pixels).map fun frames => screens target.steps frames (blank target.w target.h)
   { b with
+    losses := (found.zip target.steps).map fun (found, step) => found.choice step.image
     frames := if b.frames.isEmpty && own.any (·.isNone) then [] else
       own.zipIdx.map fun (frame, i) => frame.getD (b.frames.getD i (blank 0 0))
     reduced := if b.reduced.isEmpty then (shown.getD []).map .pixels else b.reduced }
@@ -138,16 +189,36 @@ def judge (source result : File) (ways : List File) (options answer : String) : 
   let after ← ({ file := result } : Request).source nobody
   let mut best : Option (List String) := none
   for way in ways do
-    let (b, rest) ← (evidence way).run 0
+    let ((b, found), rest) ← (evidence way).run 0
     rule "everything in the evidence is used" (rest = way.size)
-    let wrong := ((claims nobody job before after (complete b before after) r).filter fun (_, holds) => !holds).map (·.1)
+    let wrong := ((claims nobody job before after (complete b found before after) r).filter fun (_, holds) => !holds).map (·.1)
     if wrong.isEmpty then return []
     if best.all (wrong.length < ·.length) then best := some wrong
   match best with
   | some wrong => return wrong
   | none => throw (.damaged "there is at least one way")
 
+/-- The samples of a file for its .values -/
+def samplesOf (file : File) : Read File := do
+  let movie ← ({ file } : Request).source nobody
+  let some step := movie.steps.head? | .error (.damaged "there is a picture")
+  let bytes (all : List (Grid UInt8)) : File := all.foldl (fun out plane => out ++ .mk plane.values) .empty
+  let head (all : List Nat) : File := .mk (all.flatMap fun n => (List.range 4).map fun i => .ofNat (n / 256 ^ i)).toArray
+  let whole (g : Grid Rat) : Grid UInt8 := g.map fun x => .ofNat x.floor.toNat
+  match step.image with
+  | .pixels p => return head [0, 0, p.w, p.h]
+  | .video v => return head [1, 1, v.w, v.h] ++ bytes [v.y, v.u, v.v]
+  | .photo p =>
+    let some values := p.values | .error (.undefined "a JPEG file with other colors")
+    return head [2, if values.shared then 1 else 0, p.w, p.h] ++ bytes [whole values.y, whole (values.tints.map (·.1)), whole (values.tints.map (·.2))]
+
 def main (jobs : List String) : IO UInt32 := do
+  if let "--values" :: files := jobs then
+    for name in files do
+      match samplesOf (← IO.FS.readBinFile name) with
+      | .ok samples => IO.FS.writeBinFile (name ++ ".values") samples
+      | .error fault => throw (IO.userError s!"{name}: {reprStr fault}")
+    return 0
   let mut wrong := 0
   for job in jobs do
     let [source, result, between, options, answer] := (← IO.FS.readFile job).trimAscii.toString.splitOn "\n"

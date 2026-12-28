@@ -66,7 +66,7 @@ structure Wrote (t : Trusted) (job : Job) (target : Movie) (b : Between) (r : Re
   times : target.steps.map (·.time) = ms.map fun n => (job.format.time n : Rat)
   plays : target.plays = plays.map (min (job.format.mostPlays (ms.map job.format.time).sum))
   profile : target.profile = profile
-  quality : ∀ s ∈ target.steps, All (s.image.claims job)
+  quality : ∀ s ∈ target.steps, All (s.image.claims job true)
   colors : alike ((target.steps.zip (shown b)).flatMap fun (s, now) => s.paints now) = true
   steps : All (stepClaims t job true target.steps (shown b) b.targets (blank r))
 
@@ -254,6 +254,7 @@ theorem movie_right (kind : job.format = .webp ∨ job.format = .png) (read : jo
     subst colors
     exact wrote.colors
   · rw [wrote.moves.1] at steps
+    simp only [Bool.true_or] at steps
     exact wrote.steps claim steps
 end
 

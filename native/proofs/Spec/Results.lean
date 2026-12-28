@@ -4,9 +4,10 @@ import Spec.Strict
 
 /-! # From smaller pictures to a result
 
-A lossless result has exactly the reduced pictures. JPEG and lossy WebP files have levels
-instead, and each of them has to be right (Lossy.lean). A frame of an animation may leave
-out what stays the same, and in a lossy file also changes that are too small to see. -/
+A lossless result has exactly the reduced pictures. A still picture with losses may have errors, and
+Loss.lean says how large they can be. In a lossy animation, each level of a frame has to be right
+(Lossy.lean). A frame may leave out what stays the same, and in a lossy file also changes that are
+too small to see. -/
 
 namespace Kotsubu.Spec
 
@@ -28,13 +29,6 @@ def seen (p : Picture) : Grid (Option Wanted) :=
   .make ((p.w + 15) / 16 * 16) ((p.h + 15) / 16 * 16) fun x y =>
     let c := p.nearest x y
     if c.a = 0 then none else some { color := .solid c.r.toNat c.g.toNat c.b.toNat, share := (c.a.toNat + 7) / 8 }
-
-/-- What a JPEG file has to keep of these pixels. JPEG has no alpha, so the picture is in
-    front of white, with 8 bits again. If `per` × `per` pixels share a value, the last group can
-    have some outside of the picture. There the last column and row go on. -/
-def printedOn (p : Picture) (per : Nat) : Grid (Option Wanted) :=
-  let white : Grid Light := p.map fun c => (c.light.over (.solid 255 255 255)).color.light
-  .make ((p.w + per - 1) / per * per) ((p.h + per - 1) / per * per) fun x y => some { color := white.nearest x y }
 
 /-- The pixels for which each value of a plane stands: `per` × `per` of them, without those that
     don't matter -/
@@ -147,53 +141,6 @@ def Video.claims (v : Video) (moving : Bool) (want : Reduced) (keeps : Nat → N
       let m := v.macroblocks.at column row
       (m.pieces column row).all (if moving || nothing column row then levelsSeen targets hidesSample
         else levelsRight webpPrecision targets))]
-
-/- ---- JPEG ---- -/
-
-/-- The brightness for which the levels of a JPEG file stand. Only white and black samples can be
-    different from those of the picture: `behind` says how much whiter or blacker they are. -/
-def pushed (plane behind : Grid UInt8) (x y : Nat) : Rat :=
-  let value : Rat := (plane.at x y).toNat
-  let more : Rat := (behind.at x y).toNat
-  if value = 255 then value + more else if value = 0 then value - more else value
-
-/-- A JPEG file can have only brightness. Decoders show it exactly like a file whose colors have no levels at all, because
-    both colors are then 128 everywhere. So it's allowed if a file with these levels is right, and it's judged like
-    that file. If every fourth pixel has a color, the brightness has twice as many samples in each direction. -/
-def Photo.colored (p : Photo) (job : Job) : Photo :=
-  match p.space, p.components with
-  | .gray, [y] =>
-    let per := if job.halvesColors then 2 else 1
-    let squares (n : Nat) := (n + 8 * per - 1) / (8 * per)
-    let color : Component := { across := 1, down := 1, steps := jpegSteps job.quality true
-                               squares := .make (squares p.w) (squares p.h) fun _ _ => .replicate 64 0 }
-    { p with space := .ycc, components := [{ y with across := per, down := per }, color, color] }
-  | _, _ => p
-
-/-- JPEG: are planes and levels right for this picture? If its colors have half the size, each
-    value stands for 2 × 2 pixels. In whole squares, the last row and column of a plane go on: the
-    values, and not the pixels. The fourth plane says how far white and black samples are behind these. -/
-def Photo.holds (p : Photo) (want : Reduced) (targets : List (Grid UInt8)) : Claims :=
-  let per := p.across
-  let (targets, behind) := (targets.take 3, targets.drop 3)
-  [match want with
-   | .pixels want =>
-     let plane (per : Nat) : Grid (List Wanted) :=
-       let all := groups (printedOn want per) per
-       .make ((all.w + 7) / 8 * 8) ((all.h + 7) / 8 * 8) all.nearest
-     ("its planes stand for the pixels", match targets with
-       | [y, cb, cr] => stands y (plane 1) (·.ycc.y) &&
-         stands cb (plane per) (·.ycc.cb) && stands cr (plane per) (·.ycc.cr)
-       | _ => false)
-   | .planes y cb cr => ("its planes are the reduced ones", areWhole targets [y, cb, cr] [8, 8, 8]),
-   ("samples are only a bit behind white and black", match targets, behind with
-     | y :: _, [behind] => (y.w, y.h) = (behind.w, behind.h) && behind.values.all (·.toNat ≤ mostBehind)
-     | _, _ => false),
-   ("each level is right", match targets, behind with
-     | y :: _, [behind] => p.pieces.all fun piece =>
-       if piece.plane = 0 then piece.x + piece.side ≤ y.w && piece.y + piece.side ≤ y.h && piece.right jpegPrecision (pushed y behind)
-       else levelsRight jpegPrecision targets piece
-     | _, _ => false)]
 
 /- ---- The steps of a result ---- -/
 
@@ -342,7 +289,20 @@ def Step.claims (s : Step) (t : Trusted) (job : Job) (moving : Bool) (last now :
     [none, ("a lossless result has the colors of the planes",
       p.both (fun light c => light = c.light) pixels && pixels.develops (videoSamples y u v false) shown videoShade)]
   | .video v, want => alpha :: v.claims moving want keeps targets
-  | .photo p, want => (p.colored job).holds want targets
+  | .photo _, _ => [("no frame is a photo", false)]
+
+/-- Is a still picture with losses right? Its errors are small enough for the quality, whoever has written the file and
+    however it stores the picture. A file without losses can be the smaller one, and has to keep the same rules. JPEG has
+    no alpha, so there the picture is in front of white. -/
+def Image.lossy (image : Image) (quality : Nat) (b : Between) : Claims :=
+  match b.reduced, b.losses with
+  | [.pixels want], [choice] =>
+    [("a lossy result keeps alpha", match image with
+       | .photo _ => true
+       | image => everywhere want.w want.h fun x y => image.alpha x y = (want.at x y).a.toNat),
+     ("the errors are small enough for this quality", image.right quality want choice),
+     ("only animations have planes", b.targets.isEmpty)]
+  | _, _ => [("a lossy picture has a smaller one, and a way to compare both", false)]
 
 /-- The brightness and colors of all pixels that a frame without losses paints, and what it
     paints for them -/
@@ -419,25 +379,20 @@ def Format.mostPlays (f : Format) (time : Nat) : Nat :=
   | .avif => min (2 ^ 31 - 1) ((2 ^ 64 - 2) / max 1 time)
   | _ => 2 ^ 31 - 1
 
-/-- What the quality says about a lossy picture -/
-def Image.claims (image : Image) (job : Job) : Claims :=
+/-- What the options say about a lossy picture. For the frames of animations, the quality also says how a file is made. -/
+def Image.claims (image : Image) (job : Job) (moving : Bool) : Claims :=
   match image with
   | .pixels _ => []
   | .video v =>
     let every (right : Macroblock → Bool) : Bool := v.macroblocks.values.all right
     [("only lower qualities have losses", job.lossy),
-     ("the steps are those of the quality", every (·.steps = stepsOf job.quality)),
+     ("the steps are those of the quality", !moving || every (·.steps = stepsOf job.quality)),
      ("the edges are smoothed as usual for these steps",
-        !v.simple && v.sharpness = 0 && every (·.smoothing = filterOf job.quality))]
+        !moving || !v.simple && v.sharpness = 0 && every (·.smoothing = filterOf job.quality))]
   | .photo p =>
-    let per := if job.halvesColors then 2 else 1
     let gray := p.space = .gray
     [("a photo has brightness and two colors with 8 bits", p.bits = 8 && (p.space = .ycc || gray)),
-     ("only files for new programs have no colors", !gray || job.format = .jpeg),
-     ("its colors have the right size", p.components.map (fun c => (c.across, c.down)) =
-        if gray then [(1, 1)] else [(per, per), (1, 1), (1, 1)]),
-     ("the steps are those of the quality", (p.colored job).components.map (·.steps) =
-        [jpegSteps job.quality false, jpegSteps job.quality true, jpegSteps job.quality true])]
+     ("only files for new programs have no colors", !gray || job.format = .jpeg)]
 
 /-- Does a file keep all rules of its format, also those that our readers don't need? -/
 def Format.strict (format : Format) (t : Trusted) (f : File) : Bool :=
@@ -468,7 +423,7 @@ def formClaims (t : Trusted) (job : Job) (target : Movie) (r : Result) : Claims 
       | .photo p => p.space ≠ .gray
       | _ => true),
    ("a color profile comes from a file that can have one", target.profile.isNone || from' (carries · job.format moving))] ++
-  target.steps.flatMap (·.image.claims job)
+  target.steps.flatMap (·.image.claims job moving)
 
 /-- What it needs besides the right pixels, if there is a source -/
 def fileClaims (job : Job) (source target : Movie) (r : Result) : Claims :=
@@ -499,6 +454,8 @@ def claims (t : Trusted) (job : Job) (source target : Movie) (b : Between) (r : 
   -- different ones of them, transparent pixels could give a texture to something flat.
   [("the same brightness and colors always become the same color",
       alike ((target.steps.zip shown).flatMap fun (s, now) => s.paints now))] ++
-  stepClaims t job target.animated target.steps shown b.targets blank
+  match target.animated || !job.lossy || job.format = .avif, target.steps with
+  | false, [s] => s.image.lossy job.quality b
+  | _, steps => stepClaims t job target.animated steps shown b.targets blank
 
 end Kotsubu.Spec

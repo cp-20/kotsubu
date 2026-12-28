@@ -1,5 +1,5 @@
 /* What the reader of JPEG files has between a file and its result, for judge.mjs: its samples, and
- * the pixels or smaller planes that come from them. This runs the reader's own code and looks at some
+ * the pixels that come from them. This runs the reader's own code and looks at some
  * of its calls. */
 #include <emscripten.h>
 #include "../../jpeg-pixels.h"
@@ -131,37 +131,17 @@ put_axis(Evidence *b, Lanczos axis)
 	free(table);
 }
 
-/* From judge-jpeg.c */
-void plane_behind(const uint8_t *plane, int stride, int across, int down, int quality, uint8_t *behind);
-
-/* How far a JPEG file goes behind white and black, as one more plane */
-static void
-put_behind(Evidence *b, const uint8_t *planes, int w, int h, int quality)
-{
-	const int across = (w + 7) & ~7, down = (h + 7) & ~7;
-	uint8_t *const behind = malloc((size_t) across * down);
-	plane_behind(planes, (w + 15) & ~15, across, down, quality, behind);
-	put_number(b, across);
-	put_number(b, down);
-	put(b, behind, (size_t) across * down);
-	free(behind);
-}
-
-/* Everything between a file and a result of this size: how many samples there are, all of them, the pixels, the
- * weights, and the smaller picture. The first number says whether these are planes. Then the planes for which the
- * levels of the result stand follow, because they are the same, but not if it is `exact` and has none. Returns NULL
- * if the reader refuses the file. */
+/* Everything between a file and a result of this size without losses: how many samples there are, all of them, the pixels,
+ * the weights, and the smaller picture. Returns NULL if the reader refuses the file. */
 EMSCRIPTEN_KEEPALIVE uint8_t *
-photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
+photo(uint8_t *file, int size, int w, int h, int png)
 {
-	Image img = { .src = file, .len = size, .bound_w = w, .bound_h = h, .target = target,
-		.lossless = quality == 100 && target == WEBP_OUT, .whole_colors = quality >= 90 && target != WEBP_OUT };
+	Image img = { .src = file, .len = size, .bound_w = w, .bound_h = h, .target = png ? PNG_OUT : WEBP_OUT, .lossless = !png };
 	memset(&seen, 0, sizeof(seen));
 	JpegReader *const r = jpeg_reader_new();
 	Evidence b = { 0 };
 	if (!r || jpeg_reader_read(r, &img))
 		return NULL;
-	put_number(&b, img.planes != NULL);
 	put_number(&b, r->component[0].size * r->component[0].h * SAMPLE_SPAN / (r->component[0].horizontal * r->most_h));
 	put_number(&b, r->components);
 	for (int i = 0; i < r->components; i++) {
@@ -175,39 +155,21 @@ photo(uint8_t *file, int size, int target, int quality, int w, int h, int exact)
 			put(&b, (const uint8_t[]) { seen.samples[i][k], seen.samples[i][k] >> 8 }, 2);
 	}
 	put_number(&b, 1);
-	if (img.planes) {
-		put_number(&b, 0);
-		put_number(&b, r->components);
-		for (int i = 0; i < r->components; i++)
-			put_reduction(&b, r->plane[i]);
-		put_number(&b, 1);
-		put_number(&b, 1);
-		put_planes(&b, img.planes, w, h, img.whole_colors, 1, 1);
-		put_number(&b, 1);
-		put_number(&b, exact ? 0 : target == WEBP_OUT ? 3 : 4);
-		if (!exact)
-			put_planes(&b, img.planes, w, h, img.whole_colors, target == WEBP_OUT ? 16 : 8, 8);
-		if (!exact && target != WEBP_OUT)
-			put_behind(&b, img.planes, w, h, quality);
+	put_number(&b, 1);
+	put_picture(&b, img.filter ? seen.pixels : img.frame, r->out_w, r->out_h);
+	const int across = img.transpose ? h : w, down = img.transpose ? w : h, smaller = r->out_w != across || r->out_h != down || img.pad_x || img.pad_y;
+	put_number(&b, smaller);
+	if (smaller) {
+		put_number(&b, LANCZOS);
+		const PixelBlock block = resize_block(r->out_w, r->out_h, across, down);
+		put_axis(&b, blocks_axis(r->out_w, across, img.pad_x, block.w, LANCZOS_ONE));
+		put_axis(&b, blocks_axis(r->out_h, down, img.pad_y, block.h, LANCZOS_ONE));
 	}
-	else {
-		put_number(&b, 1);
-		put_picture(&b, img.filter ? seen.pixels : img.frame, r->out_w, r->out_h);
-		const int across = img.transpose ? h : w, down = img.transpose ? w : h, smaller = r->out_w != across || r->out_h != down || img.pad_x || img.pad_y;
-		put_number(&b, smaller);
-		if (smaller) {
-			put_number(&b, LANCZOS);
-			const PixelBlock block = resize_block(r->out_w, r->out_h, across, down);
-			put_axis(&b, blocks_axis(r->out_w, across, img.pad_x, block.w, LANCZOS_ONE));
-			put_axis(&b, blocks_axis(r->out_h, down, img.pad_y, block.h, LANCZOS_ONE));
-		}
-		put_number(&b, 1);
-		put_number(&b, 0);
-		put_picture(&b, img.frame, w, h);
-	}
+	put_number(&b, 1);
+	put_number(&b, 0);
+	put_picture(&b, img.frame, w, h);
 	resize_free(img.filter);
 	free(img.frame);
-	free(img.planes);
 	jpeg_reader_free(r);
 	for (int i = 0; i < 4; i++)
 		free(seen.samples[i]);
