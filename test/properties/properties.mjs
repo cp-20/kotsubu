@@ -81,6 +81,28 @@ function jumping({ some, one, often, between }, twice) {
     return { w, h, frames, plays: some(3) };
 }
 
+/** A colorful ground, which makes the first frame of a reduced GIF file smaller with losses, and an area in it that changes by a few levels in each frame. From quality 90 on, the first frames are pixels then, and the
+ *  later ones planes. What the first ones leave out because nobody sees it has to count for the others. */
+function drifting({ some, one, often, between }) {
+    const [w, h] = [between(24, 70), between(20, 50)], count = between(6, 10), across = between(4, w >> 1), down = between(4, h >> 1), x0 = some(w - across), y0 = some(h - down), grain = some(2 ** 30), waves = often(60), tint = one([[1, 1, 1], [1, 1, 1], [1, 0, 0], [0, 0, 1], [1, -1, 0]]), slow = often(80) && one([1, 1, 2, 3]),
+        // Where neighbors change in opposite ways, or only some pixels change, the mean of a block stays, so more can be left out.
+        turn = one([() => 1, x => x >> 1 & 1 ? -1 : 1, (x, y) => (x >> 1) + (y >> 1) & 1 ? -1 : 1, (x, y) => (x >> 1) % 5 || (y >> 1) % 2 ? 0 : 1]);
+    let far = 0;
+    const frames = Array.from({ length: count }, (_, k) => {
+        if (k) far += slow || one([1, 1, 1, 0, -1]) * between(1, 4);
+        const pixels = Uint32Array.from({ length: w * h }, (_, i) => {
+            const x = i % w, y = Math.floor(i / w), noise = Math.imul(i + grain, 2654435761) >>> 0, v = 128 + 50 * Math.sin(x / 5) + 40 * Math.sin(y / 4) & 0xfc;
+            const color = x >= x0 && x < x0 + across && y >= y0 && y < y0 + down ? tint.map(c => 120 + c * far * turn(x, y)) : waves ? [v, 255 - v, 90 + (noise >>> 30)] : [37, 91, 151].map(c => noise % 150 * c & 255);
+            return 0xff000000 + (color[0] << 16) + (color[1] << 8) + color[2];
+        });
+        return { x: 0, y: 0, w, h, pixels, time: 10 * between(2, 9), gone: 0, blend: false };
+    });
+    return { w, h, frames, plays: some(3) };
+}
+
+/** Can the frames of a GIF file become brightness and colors at once? See choose_way() in gif.c. */
+const mayBePlanes = ({ quality = 90, colors = "auto" }, small) => colors !== "fine" && (quality < 90 || small && (quality < 95 || colors === "simple" && quality < 100));
+
 /** Two scenes of turns.mjs in turns, in a small picture and with a few or many frames */
 function turning({ some, one, often, between }, most) {
     const [w, h] = [between(17, 90), between(9, 60)], c = canvas(some, one(Object.values(grounds(some))), w, Math.max(1, Math.min(h, Math.floor(most / w)))), all = Object.values(scenes), pair = [one(all), one(all)], turns = [between(1, 5), between(1, 5)], frames = [];
@@ -416,7 +438,11 @@ export const properties = {
     film: {
         weight: 8,
         make(random) {
-            const { one, often, some } = random, half = often(8), example = half || often(45) ? jumping(random, half) : often(30) ? turning(random, 3000) : movie(random, often(10) ? 8000 : 1500), { w, h } = example;
+            const { one, often, some, between } = random, half = often(8), example = half || often(45) ? jumping(random, half) : often(30) ? turning(random, 3000) : movie(random, often(10) ? 8000 : 1500), { w, h } = example;
+            if (often(25)) {
+                const film = drifting(random), simple = often(20);
+                return { ...film, source: { kind: "gif", shared: often(75) }, options: { quality: simple ? between(90, 99) : between(90, 94), ...simple && { colors: "simple" }, ...one([{ width: film.w >> 1 }, { width: between(film.w >> 2, film.w - 1) }]) } };
+            }
             // Half the size of a GIF file has a way of its own.
             if (half) return { ...example, source: { ...sourceFor(random, true), kind: "gif" }, options: { quality: one([90, 80, 80, 50]), width: w >> 1 } };
             return { ...example, source: often(20) ? { kind: "lossy", quality: one([90, 60]) } : sourceFor(random, true), options: { quality: one([95, 90, 80, 50, 10]), ...often(35) && one([{ width: Math.max(1, w >> 1) }, { width: 1 + some(w) }, { height: 1 + some(h) }]) } };
@@ -432,8 +458,7 @@ export const properties = {
             if (source.kind !== "lossy") {
                 const seen = means => nobodySees(stored, wanted, w, h, stepOf(options.quality), means);
                 try { seen(false); } catch (error) {
-                    // An opaque GIF file can become brightness and colors at once, unless frames can be without losses.
-                    if (source.kind !== "gif" || options.quality >= 90 || wanted.some(screen => screen.some(p => p < 0xff000000))) throw error;
+                    if (source.kind !== "gif" || !mayBePlanes(options, small) || wanted.some(screen => screen.some(p => p < 0xff000000))) throw error;
                     seen(true);
                 }
                 // As long as all frames have losses, a color stays where nothing changes close to it, and is there again if everything is as it was two frames before. A frame without losses doesn't mix colors, so it can change them.

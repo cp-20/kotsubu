@@ -151,6 +151,9 @@ PROMISE(
 	writes(whole(p->y), whole(p->marks), PLANES_VARIABLES; IF_ANY(p->sums))
 	gives(IN_CANVAS(returned, p->out_w, p->out_h))
 );
+/* After an update of everything: where the screen still shows other colors than those that are wanted, because nobody sees the difference, the
+ * planes have what it shows. So later changes are compared with that. Both are opaque BGRA pixels of the new size. */
+void planes_show(Planes *p, const uint32_t *shown, const uint32_t *wanted);
 static inline Vp8Planes
 planes_view(const Planes *p)
 {

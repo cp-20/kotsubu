@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { chosen } from "../../src/engine/options.mjs";
 
 export async function engineOf(folder = resolve(import.meta.dirname, "../../dist")) {
     const script = [join(folder, "raster.mjs"), join(folder, "wasm/raster.mjs")].find(existsSync), wasm = new WebAssembly.Module(readFileSync(script?.replace(/mjs$/, "wasm") ?? join(folder, "wasm/raster.wasm")));
@@ -27,7 +28,7 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
             count++;
             if (!v) throw new Error("the module has stopped");
             let result;
-            try { result = convert(v, file, "", { format, quality, width, height, careful }); } catch (error) {
+            try { result = convert(v, file, "", { format, quality, width, height, careful, ways: chosen(options) }); } catch (error) {
                 v = undefined; // nobody uses an instance after an exception
                 throw new Error(`the module stops: ${report.find(line => /ERROR|error/.test(line)) ?? error.message}`);
             }

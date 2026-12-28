@@ -210,6 +210,34 @@ test("colors decides whether later frames of a reduced GIF file can be lossless"
     assert.equal(await last({ width: 240, quality: 90, colors: "simple" }, many), "simple");
 });
 
+test("a reduced GIF file shows slow changes as well as if all of its frames were pixels", async () => {
+    // Noise in waves, and next to it gray stripes or squares that move away from the gray in small steps. Nobody sees the first steps, so frames leave them out.
+    // The frames after them can become brightness and colors at once. When these forgot what was left out before, twice as much was missing.
+    const w = 160, h = 96, waves = Array.from({ length: 200 }, (_, i) => [i + 20, 255 - i, i * 7 % 200]), grays = Array.from({ length: 41 }, (_, i) => [100 + i, 100 + i, 100 + i]), all = [...waves, ...grays];
+    const stripes = x => x & 2 ? 1 : -1, squares = (x, y) => x + y & 2 ? 1 : -1;
+    const worst = [];
+    for (const [quality, colors, turn, far] of [[91, "auto", stripes, [0, 1, 4, 7, 8, 9]], [91, "auto", stripes, [0, 2, 4, 6, 8, 10]], [90, "auto", stripes, [0, 1, 4, 7, 9, 9, 9, 9]], [94, "auto", stripes, [0, 2, 4, 5, 7, 9, 11, 12]],
+        [90, "auto", squares, [0, 3, 4, 6, 8, 8, 9]], [90, "simple", stripes, [0, 1, 4, 7, 8, 9]], [95, "simple", stripes, [0, 1, 3, 4, 5, 6, 7]], [99, "simple", squares, [0, 1, 2, 3, 4, 5, 6]]]) for (const own of [false, true]) {
+        const frames = far.map((v, k) => ({ x: 0, y: 0, w, h, gone: 1, delay: 5, ...own && k === 2 && { colors: all }, indices: Uint8Array.from({ length: w * h }, (_, i) => {
+            const x = i % w, y = Math.floor(i / w);
+            return x < 80 ? 60 + 59 * Math.sin(x / 9) + (Math.imul(i, 0x9e3779b1) >>> 0) % 80 : 220 + turn(x, y) * v;
+        }) }));
+        const file = gifOf(w, h, all, frames), screens = async options => sharp((await full.convert(file, { width: 80, ...options })).data, { animated: true }).removeAlpha().raw().toBuffer();
+        const [right, fine, ours] = await Promise.all([{ quality: 100 }, { quality, colors: "fine" }, { quality, colors }].map(screens));
+        assert.equal(ours.length, right.length);
+        // How far are the pixels of each frame from the right ones at most, on the left and on the right?
+        const most = screen => {
+            const found = new Uint8Array(2 * far.length);
+            screen.forEach((v, i) => { const n = Math.floor(i / 3), part = 2 * Math.floor(n / 3840) + (n % 80 >= 44 ? 1 : 0); found[part] = Math.max(found[part], Math.abs(v - right[i])); });
+            return [...found];
+        };
+        const [a, b] = [ours, fine].map(most);
+        // Both ways can leave out a change of up to five levels, but not at the same time.
+        a.forEach((v, i) => v > Math.max(5, b[i] + 1) && worst.push(`quality ${quality}, ${colors}${own ? ", own colors" : ""}: ${v} instead of ${b[i]} levels off in frame ${i >> 1}`));
+    }
+    assert.deepEqual(worst, []);
+});
+
 test("small PNG files get filters where these save most of the bytes", async () => {
     // 16 colors that repeat in each row, and get brighter to the bottom and maybe to the right. After a filter, most rows are the
     // same. An estimate from some of the rows said the opposite, and then the files had two to nine times as many bytes.

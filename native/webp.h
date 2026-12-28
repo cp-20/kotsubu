@@ -73,6 +73,8 @@ PROMISE(
 /* Write the frames that wait. losses tells whether the first one has losses, and the later ones would be about as small if they had
  * them, too. */
 int movie_losses(Movie *m, int *losses);
+/* What the last frame leaves on the screen, or NULL if that is always its picture. Small changes that nobody sees can stay out of a frame. */
+const uint32_t *movie_screen(const Movie *m);
 /* Zero loops are for ever. */
 int movie_finish(Movie *m, unsigned loops, Output *out)
 PROMISE(

@@ -624,9 +624,7 @@ change_to_planes(Image *img, GifProgress *d, const Settings *config)
 	if (!gif_to_video(d->gif))
 		return 500;
 	shrink_free(d->shrink);
-	free(d->frame);
 	d->shrink = NULL;
-	d->frame = NULL;
 	d->pixels = 0;
 	const Gif *const g = d->gif;
 	d->planes = planes_new(w, h, img->width, img->height, indices_have_runs(g));
@@ -640,6 +638,11 @@ change_to_planes(Image *img, GifProgress *d, const Settings *config)
 	planes_slack(d->planes, vp8_step(config->quality));
 	(void) planes_update(d->planes, g->canvas, g->words, (Rect) { 0, 0, w, h }, marks);
 	free(marks);
+	const uint32_t *const shown = movie_screen(d->movie);
+	if (shown)
+		planes_show(d->planes, shown, (const uint32_t *) d->frame);
+	free(d->frame);
+	d->frame = NULL;
 	return 0;
 }
 

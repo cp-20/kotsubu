@@ -3,6 +3,7 @@
 #include <string.h>
 #include "areas.h"
 #include "geometry.h"
+#include "gif-reader.h"
 #include "marks.h"
 #include "planned.h"
 #include "simd.h"
@@ -1087,6 +1088,35 @@ planes_slack(Planes *p, int step)
 {
 	p->slack = slack_of(step, 4);
 	p->partial = slack_of(step, (p->out_w % PLANES_BLOCK + 1) / 2);
+}
+
+void
+planes_show(Planes *p, const uint32_t *shown, const uint32_t *wanted)
+{
+	const int w = p->out_w, h = p->out_h, half = p->stride / 2;
+	for (int y = 0; y < h; y += 2) {
+		const uint32_t row = product(y, w), below = y + 1 < h ? row + w : row;
+		uint8_t *const light = p->y + product(y, p->stride), *const u = p->y + 4 * p->quarter + product(y / 2, half);
+		for (int x = 0; x < w; x += 2) {
+			const int right = x + 1 < w ? x + 1 : x;
+			const uint32_t at[4] = { row + x, row + right, below + x, below + right };
+			unsigned differs = 0, sums[2] = { 0 };
+			for (int i = 0; i < 4; i++)
+				differs |= shown[at[i]] ^ wanted[at[i]];
+			if (!differs)
+				continue;
+			uint8_t *const next = below > row ? light + p->stride : light, *const place[4] = { light + x, light + right, next + x, next + right };
+			for (int i = 0; i < 4; i++) {
+				const uint32_t word = video_color(shown[at[i]]);
+				if (shown[at[i]] != wanted[at[i]])
+					*place[i] = 16 + (((word >> 26) << 6 | (word >> 10 & 63)) + 8) / 16;
+				sums[0] += word >> 16 & 1023;
+				sums[1] += word & 1023;
+			}
+			u[x / 2] = 16 + (sums[0] + 8) / 16;
+			u[p->quarter + x / 2] = 16 + (sums[1] + 8) / 16;
+		}
+	}
 }
 
 void

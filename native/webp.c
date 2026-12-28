@@ -3956,6 +3956,12 @@ movie_finish(Movie *m, unsigned loops, Output *out)
 	return m->is_png ? finish_png(m, loops, out) : finish_webp(m, loops, out);
 }
 
+const uint32_t *
+movie_screen(const Movie *m)
+{
+	return m->leaves ? m->screen : NULL;
+}
+
 int
 movie_losses(Movie *m, int *losses)
 {
