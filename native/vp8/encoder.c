@@ -692,45 +692,6 @@ import_pixels(Blocks *b, const uint8_t *p, int stride, int comparison)
 	return uneven == 2 ? wasm_v128_any_true(wasm_i16x8_gt(far_in_groups(p, stride), SPLAT16(UNEVEN))) : uneven & 1;
 }
 
-/* Which groups of the 10 x 10 around a macroblock belong to the picture: the first and the last column and row.
- * The others have the color of the nearest one, as in a decoder. */
-typedef struct {
-	int left, right, top, bottom;
-} Inside;
-#define INSIDE(i) (object(i, sizeof(Inside)) && (i)->left >= 0 && (i)->left <= 1 && (i)->right >= 1 && (i)->right <= 9 && \
-	(i)->top >= 0 && (i)->top <= 1 && (i)->bottom >= 1 && (i)->bottom <= 9)
-
-/* The colors of these 10 x 10 groups, less 128 */
-typedef struct {
-	int16_t of[10][16] __attribute__((aligned(16)));
-} Groups;
-
-/* Give the groups outside of the picture the color of the nearest one. */
-static void
-repeat_groups(Groups *g, const Inside *in)
-PROMISE(
-	needs(object(g, sizeof(Groups)) && INSIDE(in))
-	writes(*g)
-)
-{
-	for (int y = 0; y < 10; y++)
-	COUNTS(y, 10, *g)
-		for (int x = 0; x < 10; x++)
-		COUNTS(x, 10, *g)
-		{
-			const int row = y < in->top ? in->top : y > in->bottom ? in->bottom : y;
-			const int column = x < in->left ? in->left : x > in->right ? in->right : x;
-			g->of[y][x] = g->of[row][column];
-		}
-}
-
-/* A row of the macroblock with its neighbours */
-INLINE Neighbours
-neighbours_of(const int16_t *row)
-{
-	return (Neighbours) { wasm_v128_load(row), wasm_v128_load(row + 1), wasm_v128_load(row + 2) };
-}
-
 /* The colors of a macroblock and of the groups around it. p is two pixels above and to the left
  * of the macroblock, and has two more on all sides. */
 /* Proof: any-loads */

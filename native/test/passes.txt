@@ -658,6 +658,7 @@ jpeg-writer.c
     add_reversed 2: 0.125 result + 65536
     all_tokens: 0.125 result + 65536
     are_coarse: 65536
+    are_opaque: 0.5 result + 65536
     block_with: 0.25 result + 65536
     blocks_of: 0.125 result + 65536
     count 1: 4 result + 65536
@@ -687,6 +688,10 @@ jpeg-writer.c
     first_join copy 2: 1 result + 65536
     first_kinds: 1 result + 65536
     halved_rows: 0.25 result + 65536
+    has_mixed_groups 1: 0.125 result + 65536
+    has_mixed_groups 2: 0.0625 result + 65536
+    has_mixed_groups_at_edge 1: 0.25 result + 65536
+    has_mixed_groups_at_edge 2: 8 result + 65536
     insert_symbol: 65536
     last_ends: 0.0625 result + 65536
     last_join: 0.25 result + 65536
@@ -730,6 +735,13 @@ jpeg-writer.c
     scan_blocks: 65536
     scan_together: 65536
     share_code: 65536
+    sharpen_edge 1: 0.5 result + 65536
+    sharpen_edge 2: 8 result + 65536
+    sharpen_strip 1: 0.015625 result + 65536
+    sharpen_strip 2: 65536
+    sharpen_strip copy 1: 65536
+    sharpen_strip copy 2: 65536
+    sharpen_strip copy 3: 65536
     shorten_codes 1: 65536
     shorten_codes 2: 65536
     shorten_codes 3: 65536
@@ -957,6 +969,9 @@ resize.c
     row_kind 2: 4 pixels + 65536 frames + 65536
     row_kind 3: 0.5 pixels + 2 result + 65536
     take_back copy: 65536 ?
+sharp-colors.h
+    repeat_groups 1: 0.5 result + 65536
+    repeat_groups 2: 4 result + 65536
 shrink.c
     add_canvas_rows: 1 pixels + 65536
     average_canvas_row 1: 0.125 pixels + 65536

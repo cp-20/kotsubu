@@ -284,10 +284,49 @@ tints_around(const uint8_t *p, int stride, const uint8_t *alpha, int across, int
 	return stronger ? stronger_of(mean, strong, rough_strength(mean, strong), &tied) : in_levels(mean);
 }
 
+/* Which groups of the 10 x 10 around a square of 16 x 16 pixels belong to the picture: the first and the last column and row.
+ * The others have the color of the nearest one, as in a decoder. */
+typedef struct {
+	int left, right, top, bottom;
+} Inside;
+#define INSIDE(i) (object(i, sizeof(Inside)) && (i)->left >= 0 && (i)->left <= 1 && (i)->right >= 1 && (i)->right <= 9 && \
+	(i)->top >= 0 && (i)->top <= 1 && (i)->bottom >= 1 && (i)->bottom <= 9)
+
+/* The colors of these 10 x 10 groups, less 128 */
+typedef struct {
+	int16_t of[10][16] __attribute__((aligned(16)));
+} Groups;
+
+/* Give the groups outside of the picture the color of the nearest one. */
+static void
+repeat_groups(Groups *g, const Inside *in)
+PROMISE(
+	needs(object(g, sizeof(Groups)) && INSIDE(in))
+	writes(*g)
+)
+{
+	for (int y = 0; y < 10; y++)
+	COUNTS(y, 10, *g)
+		for (int x = 0; x < 10; x++)
+		COUNTS(x, 10, *g)
+		{
+			const int row = y < in->top ? in->top : y > in->bottom ? in->bottom : y;
+			const int column = x < in->left ? in->left : x > in->right ? in->right : x;
+			g->of[y][x] = g->of[row][column];
+		}
+}
+
 /* A row of eight groups of one color, less 128, with the ones to the left and to the right of each */
 typedef struct {
 	vec left, own, right;
 } Neighbours;
+
+/* From ten of them */
+INLINE Neighbours
+neighbours_of(const int16_t *row)
+{
+	return (Neighbours) { wasm_v128_load(row), wasm_v128_load(row + 1), wasm_v128_load(row + 2) };
+}
 
 /* What a decoder has at 16 pixels of a row, times 16: 9 parts of the own group, 3 of the one beside, 3 of the one
  * above or below, and 1 of the one between these two */
@@ -367,17 +406,28 @@ right_light(vec pixels, vec uv, const Shades *s)
 	return wasm_v128_bitselect(brightness_of(gray, s), usual, other);
 }
 
-/* A row of 16 pixels */
-INLINE vec
-right_row(const uint8_t *p, const vec u[2], const vec v[2], const Shades *s)
-PROMISE(needs(object(p, 64) && object(u, 2 * sizeof(vec)) && object(v, 2 * sizeof(vec)) && object(s, sizeof(Shades))) writes())
+/* A row of 16 pixels. Numbers can be behind white and black. */
+INLINE void
+right_light_of_row(vec out[2], const uint8_t *p, const vec u[2], const vec v[2], const Shades *s)
+PROMISE(needs(object(out, 2 * sizeof(vec)) && object(p, 64) && object(u, 2 * sizeof(vec)) && object(v, 2 * sizeof(vec)) && object(s, sizeof(Shades))) writes(out[0], out[1]))
 {
 	vec light[4];
 	for (int i = 0; i < 4; i++) {
 		const vec uv = i & 1 ? zip_high16(u[i / 2], v[i / 2]) : zip_low16(u[i / 2], v[i / 2]);
 		light[i] = right_light(wasm_v128_load(p + 16 * i), uv, s);
 	}
-	return wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(light[0], light[1]), wasm_i16x8_narrow_i32x4(light[2], light[3]));
+	out[0] = wasm_i16x8_narrow_i32x4(light[0], light[1]);
+	out[1] = wasm_i16x8_narrow_i32x4(light[2], light[3]);
+}
+
+/* The same as bytes */
+INLINE vec
+right_row(const uint8_t *p, const vec u[2], const vec v[2], const Shades *s)
+PROMISE(needs(object(p, 64) && object(u, 2 * sizeof(vec)) && object(v, 2 * sizeof(vec)) && object(s, sizeof(Shades))) writes())
+{
+	vec light[2];
+	right_light_of_row(light, p, u, v, s);
+	return wasm_u8x16_narrow_i16x8(light[0], light[1]);
 }
 
 /* The same for pixels that can be transparent. Those that nobody sees get zero, and the others at least 1. Translucent ones get

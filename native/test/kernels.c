@@ -1411,6 +1411,37 @@ jpeg_halves(const uint8_t *pixels, int stride, int n, uint8_t *y, int y_stride, 
 	return halved_rows(pixels, stride, n, y, y_stride, cb, cr);
 }
 
+/* As lossy_tints(), lossy_other_tint(), lossy_rest() and lossy_brightness() */
+PROVE void
+jpeg_tints(const vec *four, vec *out)
+{
+	const Tints t = in_levels(tints_from(four[0], four[1], &SHADES));
+	out[0] = t.first;
+	out[1] = t.second;
+}
+
+PROVE void
+jpeg_other_tint(const uint8_t *pixels, const vec *uv, vec *out)
+{
+	const vec x = wasm_v128_load(pixels);
+	*out = other_tint(wasm_v128_and(x, SPLAT16(0xff)), wasm_u16x8_shr(x, 8), *uv, &SHADES);
+}
+
+PROVE void
+jpeg_rest(const uint8_t *pixels, const vec *uv, vec *out)
+{
+	const vec x = wasm_v128_load(pixels);
+	const Shown shown = shown_with(luminance_of(wasm_v128_and(x, SPLAT16(0xff)), wasm_v128_and(wasm_u32x4_shr(x, 8), SPLAT32(0xff))), *uv, &SHADES);
+	out[0] = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(shown.rest, SPLATF(32.f)));
+	out[1] = wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_mul(shown.m, SPLATF(256.f)));
+}
+
+PROVE void
+jpeg_brightness(const vec *gray, vec *out)
+{
+	*out = brightness_of(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(*gray), SPLATF(1.f / 256)), &SHADES);
+}
+
 PROVE void
 jpeg_white(uint8_t *pixels, int n)
 {

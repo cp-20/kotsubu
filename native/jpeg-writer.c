@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lines.h"
+#include "sharp-colors.h"
 #include "simd.h"
 #include "proofs/memory/clean.h"
 #include "proofs/memory/writer.h"
@@ -176,31 +177,22 @@ PROMISE(
 	return all_ones(all);
 }
 
-/* Weights for blue and red, and for green and alpha, times 2^15. Those for
- * brightness have the sum 2^15, and those for a color 0. Opaque pixels have
- * alpha 255. Its weight rounds the sum, and for colors it also adds 128:
- * 255 * 16512 = 128.4961 * 2^15. */
-#define TWO16(a, b) NOW16(a, b, a, b, a, b, a, b)
-#define BRIGHT_EVEN TWO16(3735, 9798)
-#define BRIGHT_ODD TWO16(19235, 64)
-#define BLUE_EVEN TWO16(16384, -5529)
-#define BLUE_ODD TWO16(-10855, 16512)
-#define RED_EVEN TWO16(-2664, 16384)
-#define RED_ODD TWO16(-13720, 16512)
+/* The numbers of JFIF for colors with half the size, see sharp-colors.h. The weights for
+ * brightness have the sum 2^15, and those for a color 0. */
+static const Shades SHADES = {
+	.bright = { PAIRS(3735, 9798), PAIRS(19235, 64) },
+	.first = { PAIRS(16384, -5529), PAIRS(-10855, 16512) },
+	.second = { PAIRS(-2664, 16384), PAIRS(-13720, 16512) },
+	.m = PAIRS(-4022, -7129), .p = PAIRS(17672, 9110), .q = FOURS(0.81028f),
+	.scale = FOURS(1.f), .start = FOURS(.5f),
+};
 
 /* The sum of the products with these weights for each pixel. The even bytes are
  * blue and red, and the odd ones green and alpha. */
 #define WEIGHED(even, odd, even_weights, odd_weights, shift) \
 	wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_dot_i16x8(even, even_weights), wasm_i32x4_dot_i16x8(odd, odd_weights)), shift)
 
-/* The sums of two neighbours, for the lanes of 32 bits in two vectors */
-INLINE vec
-add_neighbours(vec a, vec b)
-{
-	return wasm_i16x8_add(wasm_i32x4_shuffle(a, b, 0, 2, 4, 6), wasm_i32x4_shuffle(a, b, 1, 3, 5, 7));
-}
-
-/* The same for two rows, whose colors become one row with half the size */
+/* The same for two rows, whose colors become one row with half the size. A color is the plain mean of its four pixels. */
 /* Proof: any-loads; unwind halved_rows.0:3 halved_rows.1:3 halved_rows.2:3 */
 STEP int
 halved_rows(const uint8_t *p, size_t stride, int n, uint8_t *y, size_t y_stride, uint8_t *cb, uint8_t *cr)
@@ -210,7 +202,7 @@ PROMISE(
 	writes(whole(y), whole(cb), whole(cr))
 )
 {
-	const vec low_bytes = SAME16(255), bright_even = BRIGHT_EVEN, bright_odd = BRIGHT_ODD;
+	const vec low_bytes = SAME16(255), bright_even = load_now(SHADES.bright[0]), bright_odd = load_now(SHADES.bright[1]);
 	vec all = wasm_i32x4_const_splat(-1);
 	WALKS(p);
 	for (int i = 0; i < 16 * n; i += 16, p += 64)
@@ -255,9 +247,9 @@ PROMISE(
 			vec four_even = add_neighbours(even[0], even[1]), four_odd = add_neighbours(odd[0], odd[1]);
 			IN_ORDER(four_even);
 			IN_ORDER(four_odd);
-			blue[j] = WEIGHED(four_even, four_odd, BLUE_EVEN, BLUE_ODD, 17);
+			blue[j] = WEIGHED(four_even, four_odd, load_now(SHADES.first[0]), load_now(SHADES.first[1]), 17);
 			IN_ORDER(blue[j]);
-			red[j] = WEIGHED(four_even, four_odd, RED_EVEN, RED_ODD, 17);
+			red[j] = WEIGHED(four_even, four_odd, load_now(SHADES.second[0]), load_now(SHADES.second[1]), 17);
 			IN_ORDER(red[j]);
 		}
 		wasm_v128_store(y + i, wasm_u8x16_narrow_i16x8(bright[0][0], bright[0][1]));
@@ -1014,27 +1006,12 @@ PROMISE(
 	return abs(other) <= d->mean || (fits && (abs(mean) <= d->mean || (mean < 0) != (other < 0)));
 }
 
-/* Find new levels for a block with an edge. */
-/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 push_behind.0:9 push_behind.1:9 values_behind.0:9 values_behind.1:9 waves_back.0:5 strengths_behind.0:9 to_bytes.0:5 store_levels.0:5 columns_of.0:9 */
-STEP void
-push_behind(const Blocks *b, int i, const uint8_t *samples, size_t stride, const Division *d)
-PROMISE(
-	needs(object(b, sizeof(Blocks)) && COUNT(b) && i >= 0 && i < b->count && stride <= MOST_SIDE)
-	needs(LEVELS(b) && MASK(b, 0) && MASK(b, 1) && MEANS(b) && object(samples, 7 * stride + SIDE) && object(d, sizeof(Division)))
-	writes(whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means))
-)
+/* The levels of a block whose white and black samples are behind these by an eighth of x, if they fit and the block is right. wanted:
+ * the strengths that it should have */
+INLINE int
+pushed_levels(vec *x, vec *kept, const vec *strengths, const vec *wanted, const Division *d)
 {
-	/* Without any wave, there is nothing that could end at an edge. */
-	if (!b->masks[0][i])
-		return;
-	vec strengths[SIDE], x[SIDE], kept[SIDE];
-	strengths_of(strengths, samples, stride);
-	if (!values_behind(x, strengths, samples, stride, d))
-		return;
 	/* The strengths of a sum are the sums of the strengths. */
-#pragma clang loop unroll(full)
-	for (int j = 0; j < SIDE; j++)
-		x[j] = wasm_i16x8_shl(x[j], 3);
 	strengths_behind(x);
 	vec most = wasm_i64x2_const_splat(0), lost = most;
 #pragma clang loop unroll(full)
@@ -1048,10 +1025,55 @@ PROMISE(
 	 * That is so for the mean of a block that is nearly black. The mean has its own place, so it
 	 * may be large. */
 	if (wasm_v128_any_true(wasm_v128_or(lost, wasm_i16x8_gt(most, SAME16(LARGE - 1)))))
-		return;
+		return 0;
 	/* The same if the block gets too bright or dark, or loses too much. */
-	if (!square_stays(x, kept, strengths, d))
+	return square_stays(x, kept, wanted, d);
+}
+
+/* Find new levels for a block with an edge. beyond: how far some samples should be behind white and black, or NULL */
+/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 push_behind.0:9 push_behind.1:9 push_behind.2:9 push_behind.3:9 push_behind.4:9 pushed_levels.0:9 values_behind.0:9 values_behind.1:9 waves_back.0:5 strengths_behind.0:9 to_bytes.0:5 store_levels.0:5 columns_of.0:9 */
+STEP void
+push_behind(const Blocks *b, int i, const uint8_t *samples, const int8_t *beyond, size_t stride, const Division *d)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && i >= 0 && i < b->count && stride <= MOST_SIDE)
+	needs(LEVELS(b) && MASK(b, 0) && MASK(b, 1) && MEANS(b) && object(samples, 7 * stride + SIDE) && object(d, sizeof(Division)))
+	needs(beyond == NULL || object(beyond, 7 * stride + SIDE))
+	writes(whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means))
+)
+{
+	/* Without any wave, there is nothing that could end at an edge. */
+	if (!b->masks[0][i])
 		return;
+	vec strengths[SIDE], x[SIDE], kept[SIDE];
+	strengths_of(strengths, samples, stride);
+	int right = 0;
+	if (beyond) {
+		/* Samples that should be behind white or black go there, or farther if the first levels do. */
+		vec far[SIDE], wanted[SIDE];
+#pragma clang loop unroll(full)
+		for (int j = 0; j < SIDE; j++) {
+			far[j] = wasm_i16x8_extend_low_i8x16(wasm_v128_load64_zero(beyond + stride * j));
+			wanted[j] = wasm_i16x8_shl(far[j], 3);
+		}
+		strengths_behind(wanted);
+#pragma clang loop unroll(full)
+		for (int j = 0; j < SIDE; j++)
+			wanted[j] = wasm_i16x8_add_sat(strengths[j], wanted[j]);
+		values_behind(x, wanted, samples, stride, d);
+#pragma clang loop unroll(full)
+		for (int j = 0; j < SIDE; j++)
+			x[j] = wasm_i16x8_shl(wasm_v128_bitselect(far[j], x[j], wasm_i16x8_eq(x[j], wasm_i64x2_const_splat(0))), 3);
+		right = pushed_levels(x, kept, strengths, wanted, d);
+	}
+	if (!right) {
+		if (!values_behind(x, strengths, samples, stride, d))
+			return;
+#pragma clang loop unroll(full)
+		for (int j = 0; j < SIDE; j++)
+			x[j] = wasm_i16x8_shl(x[j], 3);
+		if (!pushed_levels(x, kept, strengths, strengths, d))
+			return;
+	}
 	wasm_v128_store16_lane(b->means + i, x[0], 0);
 	store_levels(b->levels + SQUARE * i, b->masks[0] + i, b->masks[1] + i, x, kept);
 }
@@ -3124,6 +3146,11 @@ typedef struct {
 	(w)->stride[0] == ROUND16((w)->set.width) && (w)->stride[1] == LESS(w) && (w)->stride[2] == LESS(w))
 #define LESS(w) (size_t) ((w)->per == 2 ? ROUND16((w)->set.width) / 2 : ROUND16((w)->set.width))
 #define WRITER(w) (object(w, sizeof(Writer)) && SIZES(w))
+/* The rows of brightness. If colors have half the size, those of the samples are followed by as many that say how far each of these should be
+ * behind white or black, and a last one that says for each square of 16 x 16 pixels whether there are any such samples. */
+#define LIGHT_ROWS(w) (SIDE + ((w)->per == 2) * (3 * SIDE + 1))
+#define BEYOND(w) ((int8_t *) (w)->strip[0] + 16 * (w)->stride[0])
+#define ANY_BEYOND(w) ((w)->strip[0] + 32 * (w)->stride[0])
 /* What it owns: */
 #define BUFFERS(w) (LEVELS(&(w)->blocks) && MASK(&(w)->blocks, 0) && MASK(&(w)->blocks, 1) && MASK(&(w)->blocks, 2) && \
 	MEANS(&(w)->blocks) && LARGE_ONES(&(w)->blocks) && object((w)->tokens, 4 * TOKENS) && object((w)->list, sizeof(List)))
@@ -3136,7 +3163,7 @@ typedef struct {
 	object((w)->pixels, PRODUCT((w)->set.height, 4 * (w)->set.width)) && STRIPS(w))
 #define STARTS(w) ((w)->start[0] == 0 && (w)->start[1] == LARGE_PLANE(w) && (w)->start[2] == LARGE_PLANE(w) + SMALL_PLANE(w) && \
 	LARGE_PLANE(w) <= 1 << 26 && SMALL_PLANE(w) <= 1 << 26)
-#define STRIPS(w) (object((w)->strip[0], SIDE * (w)->per * (w)->stride[0]) && \
+#define STRIPS(w) (object((w)->strip[0], LIGHT_ROWS(w) * (w)->stride[0]) && \
 	object((w)->strip[1], SIDE * (w)->stride[1]) && object((w)->strip[2], SIDE * (w)->stride[2]))
 /* The same without what belongs to the caller */
 #define OWN_SAMPLES(w) ((w)->planes ? (w)->strip[0] == NULL && (w)->strip[1] == NULL && (w)->strip[2] == NULL && STARTS(w) : STRIPS(w))
@@ -3200,6 +3227,313 @@ PROMISE(
 		memcpy(samples + y * stride, samples + (ready - 1) * stride, stride);
 }
 
+/* Squares of 16 x 16 pixels in which neighbouring colors are very different get other samples: another
+ * color for each group, and the brightness with which a decoder shows the luminance of each pixel. See
+ * sharp-colors.h. */
+
+/* Which squares of 16 x 16 pixels are worth it? Those with a group of 2 x 2 pixels in which blue or red differ by much more or less than
+ * green. Such a group shares a color that none of its pixels has. Where a line between two colors goes between groups, each has its own
+ * color, and files would only get larger.
+ *
+ * In columns 0, 1, 8 and 9 of a square, pixels are compared with the ones below them, and in rows 0, 4, 8 and 12 with the ones
+ * beside them. Every line that is long enough for eyes to follow it crosses some of these. */
+
+/* Half of these differences between two pixels can be up to this. */
+enum { UNEVEN_HALF = 28 };
+
+/* Half of how much more blue and red have than green, plus 128, for eight pixels */
+INLINE vec
+halves_of(vec a, vec b)
+{
+	const vec low = SPLAT16(0xff);
+	const vec br = wasm_u8x16_narrow_i16x8(wasm_v128_and(a, low), wasm_v128_and(b, low));
+	const vec ga = wasm_u8x16_narrow_i16x8(wasm_u16x8_shr(a, 8), wasm_u16x8_shr(b, 8));
+	const vec g = wasm_i8x16_shuffle(ga, ga, 0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14);
+	return wasm_u8x16_avgr(br, wasm_v128_not(g));
+}
+
+/* The largest differences up to now, also with those between two others */
+INLINE vec
+farther_halves(vec far, vec a, vec b)
+{
+	return wasm_u8x16_max(far, wasm_v128_or(wasm_u8x16_sub_sat(a, b), wasm_u8x16_sub_sat(b, a)));
+}
+
+/* A square can end sooner at the bottom edge of the picture. */
+/* Proof: any-loads */
+STEP int
+has_mixed_groups(const uint8_t *p, size_t stride, int rows)
+PROMISE(
+	needs(rows >= 1 && rows <= 16 && stride >= 64 && stride <= 4 * MOST_SIDE && object(p, stride * (rows - 1) + 64))
+	writes()
+)
+{
+	vec far = wasm_i32x4_splat(0);
+	for (int y = 0; y < rows; y += 2)
+	LOOP(writes(y, far) keeps(y >= 0 && y % 2 == 0 && y <= rows + 1) lessens(rows + 1 - y))
+	{
+		/* Four pixels of a row, and those below them */
+		const uint8_t *const a = p + y * stride, *const b = y + 1 < rows ? a + stride : a;
+		const vec now = halves_of(wasm_v128_load64_lane(a + 32, wasm_v128_load64_zero(a), 1), wasm_v128_load64_lane(b + 32, wasm_v128_load64_zero(b), 1));
+		far = farther_halves(far, now, wasm_i64x2_shuffle(now, now, 1, 0));
+	}
+	for (int y = 0; y < rows; y += 4)
+	LOOP(writes(y, far) keeps(y >= 0 && y % 4 == 0 && y <= rows + 3) lessens(rows + 3 - y))
+	{
+		const uint8_t *const row = p + y * stride;
+		const vec a = wasm_v128_load(row), b = wasm_v128_load(row + 16), c = wasm_v128_load(row + 32), d = wasm_v128_load(row + 48);
+		far = farther_halves(far, halves_of(wasm_i32x4_shuffle(a, b, 0, 2, 4, 6), wasm_i32x4_shuffle(c, d, 0, 2, 4, 6)),
+			halves_of(wasm_i32x4_shuffle(a, b, 1, 3, 5, 7), wasm_i32x4_shuffle(c, d, 1, 3, 5, 7)));
+	}
+	return wasm_v128_any_true(wasm_u8x16_gt(far, wasm_i8x16_splat(UNEVEN_HALF)));
+}
+
+/* The same for the last square of a row, which can have fewer columns. The last one goes on. */
+static int
+has_mixed_groups_at_edge(const uint8_t *p, size_t stride, int columns, int rows)
+PROMISE(
+	needs(columns >= 1 && columns <= 16 && rows >= 1 && rows <= 16 && stride <= 4 * MOST_SIDE && object(p, stride * (rows - 1) + 4 * columns))
+	writes()
+)
+{
+	uint32_t copy[16][16] __attribute__((aligned(16)));
+	for (int y = 0; y < rows; y++)
+	COUNTS(y, rows, copy)
+		for (int x = 0; x < 16; x++)
+		COUNTS(x, 16, copy)
+			memcpy(&copy[y][x], p + y * stride + 4 * (x < columns ? x : columns - 1), 4);
+	return has_mixed_groups((const uint8_t *) copy, sizeof(copy[0]), rows);
+}
+
+/* Only strong differences are worth the time in large pictures: more than STRONG_COLORS levels between the colors of two groups in a
+ * square. These colors are known already, so it takes less time to find them. */
+enum { STRONG_COLORS = 48 };
+
+/* Two times eight bytes, each with its halves (0), quarters (1) or single bytes (2) in the place of the ones beside them */
+#define SWAPPED(v, i) ((i) == 0 ? wasm_i16x8_shuffle(v, v, 2, 3, 0, 1, 6, 7, 4, 5) : (i) == 1 ? wasm_i16x8_shuffle(v, v, 1, 0, 3, 2, 5, 4, 7, 6) : \
+	wasm_i8x16_shuffle(v, v, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14))
+
+/* Do two neighbouring groups of a square have such colors? */
+/* Proof: any-loads; unwind has_strong_colors.0:9 has_strong_colors.1:9 */
+STEP int
+has_strong_colors(const uint8_t *cb, const uint8_t *cr, size_t stride)
+PROMISE(
+	needs(stride >= 8 && stride <= MOST_SIDE && object(cb, 7 * stride + 8) && object(cr, 7 * stride + 8))
+	writes()
+)
+{
+	const vec limit = wasm_i8x16_splat(STRONG_COLORS);
+	vec rows[SIDE], low = wasm_i32x4_splat(-1), high = wasm_i32x4_splat(0), far = high;
+	for (int y = 0; y < SIDE; y++) {
+		rows[y] = wasm_v128_load64_lane(cr + y * stride, wasm_v128_load64_zero(cb + y * stride), 1);
+		low = wasm_u8x16_min(low, rows[y]);
+		high = wasm_u8x16_max(high, rows[y]);
+	}
+	/* If all colors are near each other, those of neighbours are, too. */
+	low = wasm_u8x16_min(low, SWAPPED(low, 0));
+	low = wasm_u8x16_min(low, SWAPPED(low, 1));
+	low = wasm_u8x16_min(low, SWAPPED(low, 2));
+	high = wasm_u8x16_max(high, SWAPPED(high, 0));
+	high = wasm_u8x16_max(high, SWAPPED(high, 1));
+	high = wasm_u8x16_max(high, SWAPPED(high, 2));
+	if (!wasm_v128_any_true(wasm_u8x16_gt(wasm_u8x16_sub_sat(high, low), limit)))
+		return 0;
+	for (int y = 0; y < SIDE; y++) {
+		far = farther_halves(far, rows[y], wasm_i8x16_shuffle(rows[y], rows[y], 0, 0, 1, 2, 3, 4, 5, 6, 8, 8, 9, 10, 11, 12, 13, 14));
+		far = farther_halves(far, rows[y], rows[y ? y - 1 : 0]);
+	}
+	return wasm_v128_any_true(wasm_u8x16_gt(far, limit));
+}
+
+/* The colors of a square and around it. p is two pixels above and to the left of the square, and has two
+ * more on all sides. Returns 0 if rounding could decide which color a group gets. Then the square keeps the usual ones. */
+/* Proof: any-loads */
+STEP int
+find_tints(Groups *u, Groups *v, const uint8_t *p, size_t stride)
+PROMISE(
+	needs(object(u, sizeof(Groups)) && object(v, sizeof(Groups)) && stride <= 4 * MOST_SIDE && object(p, 19 * stride + 80))
+	writes(*u, *v)
+)
+{
+	const vec middle = SPLAT16(128);
+	vec tied = wasm_i32x4_splat(0);
+	for (int y = 0; y < 10; y += 2) {
+		const uint8_t *const from[2] = { p + 2 * y * stride, p + (2 * y + 2) * stride };
+		for (int k = 0; k < 2; k++) {
+			const Tints a = tints_of(from[k], from[k] + 16, stride, &tied, &SHADES), b = tints_of(from[k] + 32, from[k] + 48, stride, &tied, &SHADES);
+			wasm_v128_store(u->of[y + k], wasm_i16x8_sub(wasm_i16x8_narrow_i32x4(a.first, b.first), middle));
+			wasm_v128_store(v->of[y + k], wasm_i16x8_sub(wasm_i16x8_narrow_i32x4(a.second, b.second), middle));
+		}
+		/* The last two groups of both rows */
+		const Tints last = tints_of(from[0] + 64, from[1] + 64, stride, &tied, &SHADES);
+		const vec c = wasm_i16x8_sub(wasm_i16x8_narrow_i32x4(last.first, last.second), middle);
+		wasm_v128_store32_lane(u->of[y] + 8, c, 0);
+		wasm_v128_store32_lane(u->of[y + 1] + 8, c, 1);
+		wasm_v128_store32_lane(v->of[y] + 8, c, 2);
+		wasm_v128_store32_lane(v->of[y + 1] + 8, c, 3);
+	}
+	return !wasm_v128_any_true(tied);
+}
+
+/* What the functions below need. left is the first column of a square, and top its first row. */
+#define SQUARE_AT(w, left) (WRITER(w) && (w)->per == 2 && (left) >= 0 && (left) % 16 == 0 && (left) < (w)->set.width)
+#define TOP_AT(w, top) ((top) >= 0 && (top) % 16 == 0 && (top) < (w)->set.height)
+#define PIXELS(w) object((w)->pixels, PRODUCT((w)->set.height, 4 * (w)->set.width))
+
+/* How far 16 numbers are behind white or black. strengths_behind() has no room for more than BEHIND, and that is enough: levels
+ * would have to be off by as much before a decoder shows something else. */
+INLINE vec
+beyond_bytes(vec a, vec b, vec bytes)
+{
+	const vec more = wasm_i8x16_narrow_i16x8(wasm_i16x8_sub(a, wasm_u16x8_extend_low_u8x16(bytes)), wasm_i16x8_sub(b, wasm_u16x8_extend_high_u8x16(bytes)));
+	return wasm_i8x16_max(wasm_i8x16_min(more, SPLAT8(BEHIND)), SPLAT8(-BEHIND));
+}
+
+/* The samples of a square with these colors */
+/* Proof: any-loads */
+STEP void
+sharpen(const Writer *w, int left, const uint8_t *p, size_t stride, const Groups *u, const Groups *v)
+PROMISE(
+	needs(SQUARE_AT(w, left) && stride <= 4 * MOST_SIDE && object(p, 15 * stride + 64) && object(u, sizeof(Groups)) && object(v, sizeof(Groups)))
+	needs(STRIPS(w))
+	writes(whole(w->strip[0]), whole(w->strip[1]), whole(w->strip[2]))
+)
+{
+	const vec middle = SPLAT16(128);
+	vec any = wasm_i32x4_splat(0);
+	for (int y = 0; y < SIDE; y++) {
+		const Neighbours own_u = neighbours_of(u->of[y + 1]), own_v = neighbours_of(v->of[y + 1]);
+		const vec c = wasm_u8x16_narrow_i16x8(wasm_i16x8_add(own_u.own, middle), wasm_i16x8_add(own_v.own, middle));
+		wasm_v128_store64_lane(w->strip[1] + y * w->stride[1] + left / 2, c, 0);
+		wasm_v128_store64_lane(w->strip[2] + y * w->stride[2] + left / 2, c, 1);
+		for (int k = 0; k < 2; k++) {
+			const Neighbours other_u = neighbours_of(u->of[y + 2 * k]), other_v = neighbours_of(v->of[y + 2 * k]);
+			vec mixed_u[2], mixed_v[2];
+			mix_tints(mixed_u, &own_u, &other_u);
+			mix_tints(mixed_v, &own_v, &other_v);
+			vec light[2];
+			right_light_of_row(light, p + (2 * y + k) * stride, mixed_u, mixed_v, &SHADES);
+			const vec row = wasm_u8x16_narrow_i16x8(light[0], light[1]), more = beyond_bytes(light[0], light[1], row);
+			const size_t at = (2 * y + k) * w->stride[0] + left;
+			wasm_v128_store(w->strip[0] + at, row);
+			wasm_v128_store(BEYOND(w) + at, more);
+			any = wasm_v128_or(any, more);
+		}
+	}
+	ANY_BEYOND(w)[left / 16] = wasm_v128_any_true(any);
+}
+
+/* The same for a square at an edge of the picture. It needs a copy, because there are no pixels behind the edge. */
+static void
+sharpen_edge(const Writer *w, int top, int left)
+PROMISE(
+	needs(SQUARE_AT(w, left) && TOP_AT(w, top))
+	needs(STRIPS(w) && PIXELS(w))
+	writes(whole(w->strip[0]), whole(w->strip[1]), whole(w->strip[2]))
+)
+{
+	const int columns = w->set.width, rows = w->set.height;
+	uint32_t copy[20][20] __attribute__((aligned(16)));
+	for (int y = 0; y < 20; y++)
+	COUNTS(y, 20, whole(copy))
+	{
+		const int from = top + y - 2;
+		const uint8_t *const row = w->pixels + line_start(from < 0 ? 0 : smaller(from, rows - 1), rows, 4 * columns);
+		for (int x = 0; x < 20; x++)
+		COUNTS(x, 20, whole(copy))
+		{
+			const int at = left + x - 2;
+			memcpy(&copy[y][x], row + 4 * (at < 0 ? 0 : smaller(at, columns - 1)), 4);
+		}
+	}
+	const Inside in = { .left = !left, .top = !top, .right = smaller((columns - 1 - left) / 2 + 1, 9), .bottom = smaller((rows - 1 - top) / 2 + 1, 9) };
+	Groups u, v;
+	if (!find_tints(&u, &v, (const uint8_t *) copy, sizeof(copy[0])))
+		return;
+	repeat_groups(&u, &in);
+	repeat_groups(&v, &in);
+	sharpen(w, left, (const uint8_t *) &copy[2][2], sizeof(copy[0]), &u, &v);
+}
+
+static int
+are_opaque(const uint8_t *p, int n)
+PROMISE(needs(n >= 1 && n <= 2 * MOST_SIDE && object(p, 4 * n)) writes())
+{
+	int all = 255;
+	for (int i = 0; i < n; i++)
+	COUNTS(i, n, all)
+		all &= p[4 * i + 3];
+	return all == 255;
+}
+
+/* The first entry of up to 20 lines from line i on. lines_start() tells a proof less about so many. */
+/* Proof: products */
+static inline uint32_t
+some_lines(uint32_t i, uint32_t n, uint32_t all, uint32_t size)
+PROMISE(
+	needs(all <= MOST_SIDE && n >= 1 && n <= 20 && n <= all && i <= all - n && size <= 4 * MOST_SIDE)
+	writes()
+	gives(n * size <= PRODUCT(all, size) && returned <= PRODUCT(all, size) - n * size)
+)
+{
+	return lines_start(i, n, all, size);
+}
+
+/* Sharpen the squares of a row of MCUs for which it is worth it. Before, they have the usual samples, and all
+ * rows of colors, also those behind the picture. */
+static void
+sharpen_strip(const Writer *w, int top)
+PROMISE(
+	needs(WRITER(w) && w->per == 2 && TOP_AT(w, top))
+	needs(STRIPS(w) && PIXELS(w))
+	writes(whole(w->strip[0]), whole(w->strip[1]), whole(w->strip[2]), whole(w->pixels))
+)
+{
+	const int width = w->set.width, height = w->set.height, rows = smaller(height - top, 16), next = smaller(height - top - rows, 2);
+	const size_t stride = 4 * (size_t) width;
+	if (next) {
+		/* The colors around a square also come from the pixels below it. */
+		uint8_t *const below = w->pixels + lines_start(top + rows, next, height, stride);
+		if (!are_opaque(below, next * width))
+			put_on_white(below, next * width);
+	}
+	memset(ANY_BEYOND(w), 0, (width + 15) / 16);
+	const uint8_t *const first = w->pixels + some_lines(top, rows, height, stride);
+	const int large = (size_t) width * height > LARGE_JPEG;
+	Groups u, v;
+	int sharp = 0;
+	for (int left = 0; left < width; left += 16)
+	LOOP(
+		writes(left, sharp, u, v, whole(w->strip[0]), whole(w->strip[1]), whole(w->strip[2]))
+		keeps(left >= 0 && left % 16 == 0 && left <= width + 15)
+		lessens(width + 16 - left)
+	)
+	{
+		sharp = (!large || has_strong_colors(w->strip[1] + left / 2, w->strip[2] + left / 2, w->stride[1])) &&
+			(left + 16 <= width ? has_mixed_groups(first + 4 * left, stride, rows) : has_mixed_groups_at_edge(first + 4 * left, stride, width - left, rows));
+		if (!sharp)
+			continue;
+		if (!top || !left || left + 18 > width || top + 18 > height) {
+			sharpen_edge(w, top, left);
+			continue;
+		}
+		const uint8_t *const p = w->pixels + some_lines(top - 2, 20, height, stride) + 4 * (left - 2);
+		if (find_tints(&u, &v, p, stride))
+			sharpen(w, left, p + 2 * stride + 8, stride, &u, &v);
+	}
+	/* Behind the right edge, the last column goes on. */
+	if (sharp && width % 16)
+		for (int y = 0; y < rows; y++)
+		COUNTS(y, rows, whole(w->strip[0]))
+		{
+			uint8_t *const end = w->strip[0] + y * w->stride[0] + width, *const beyond = end + 16 * w->stride[0];
+			memset(end, end[-1], 16 - width % 16);
+			memset(beyond, beyond[-1], 16 - width % 16);
+		}
+	/* fill_strip() does the same for the last row of samples. */
+	repeat_row(w->strip[0] + 16 * w->stride[0], w->stride[0], rows, 16);
+}
+
 /* From pixels to the samples for a row of MCUs. All rows of a component that
  * belong to the picture come from pixels, and the last one goes on. */
 static void
@@ -3232,9 +3566,11 @@ PROMISE(
 		}
 	}
 	const int less = per == 2 ? (rows + 1) / 2 : rows;
-	repeat_row(w->strip[0], w->stride[0], per * less, side);
 	repeat_row(w->strip[1], w->stride[1], less, SIDE);
 	repeat_row(w->strip[2], w->stride[2], less, SIDE);
+	if (per == 2)
+		sharpen_strip(w, first);
+	repeat_row(w->strip[0], w->stride[0], rows, side);
 }
 
 /* The samples of a component for row y of its blocks in a row of MCUs */
@@ -3286,13 +3622,14 @@ PROMISE(
 }
 
 /* The levels of a row of n blocks. If some may go behind white and black, there are samples
- * for an even number of them. */
+ * for an even number of them. beyond and any_beyond: see LIGHT_ROWS, or NULL */
 static void
-row_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d, int behind)
+row_levels(const Blocks *b, int from, int n, const uint8_t *samples, const int8_t *beyond, const uint8_t *any_beyond, size_t stride, const Division *d, int behind)
 PROMISE(
 	needs(object(b, sizeof(Blocks)) && COUNT(b) && n >= 1 && n <= MOST_SIDE / SIDE && from >= 0 && from <= b->count - n && stride <= MOST_SIDE)
 	needs(LEVELS(b) && MASK(b, 0) && MASK(b, 1) && MEANS(b) && LARGE_ONES(b))
 	needs(object(samples, 7 * stride + SIDE * (behind ? (n + 1) & ~1 : n)) && object(d, sizeof(Division)))
+	needs(any_beyond == NULL || object(any_beyond, (n + 1) / 2) && object(beyond, 7 * stride + SIDE * n))
 	writes(whole(b->levels), whole(b->masks[0]), whole(b->masks[1]), whole(b->means), whole(b->large))
 )
 {
@@ -3321,7 +3658,7 @@ PROMISE(
 		)
 		{
 			const int i = at + now - 1 - __builtin_ctz(edges);
-			push_behind(b, from + i, samples + SIDE * i, stride, d);
+			push_behind(b, from + i, samples + SIDE * i, any_beyond && any_beyond[i / 2] ? beyond + SIDE * i : NULL, stride, d);
 		}
 	}
 }
@@ -3330,7 +3667,7 @@ PROMISE(
  * have no bytes otherwise. */
 #define ROW_STATE(w) whole((w)->blocks.levels), whole((w)->blocks.masks[0]), whole((w)->blocks.masks[1]), whole((w)->blocks.masks[2]), \
 	whole((w)->blocks.means), whole((w)->blocks.large)
-#define PIXEL_STATE(w) bytes((w)->strip[0], ((w)->planes == NULL) * SIDE * (w)->per * (w)->stride[0]), \
+#define PIXEL_STATE(w) bytes((w)->strip[0], ((w)->planes == NULL) * LIGHT_ROWS(w) * (w)->stride[0]), \
 	bytes((w)->strip[1], ((w)->planes == NULL) * SIDE * (w)->stride[1]), bytes((w)->strip[2], ((w)->planes == NULL) * SIDE * (w)->stride[2]), \
 	bytes((w)->pixels, ((w)->planes == NULL) * PRODUCT((w)->set.height, 4 * (w)->set.width))
 
@@ -3347,10 +3684,12 @@ PROMISE(
 	const Blocks *const b = &w->blocks;
 	if (!w->planes)
 		fill_strip(w, row);
+	const int sharp = !w->planes && w->per == 2;
 	for (int y = 0; y < rows_in(w, row); y++)
-		row_levels(b, y ? 2 * w->mcus : 0, w->across, samples_of(w, row, 0, y), w->stride[0], &w->division[0], w->behind);
+		row_levels(b, y ? 2 * w->mcus : 0, w->across, samples_of(w, row, 0, y), sharp ? BEYOND(w) + SIDE * y * w->stride[0] : NULL, sharp ? ANY_BEYOND(w) : NULL,
+			w->stride[0], &w->division[0], w->behind);
 	for (int c = 1; c < COMPONENTS; c++)
-		row_levels(b, first_block(w, c), w->mcus, samples_of(w, row, c, 0), w->stride[c], &w->division[1], 0);
+		row_levels(b, first_block(w, c), w->mcus, samples_of(w, row, c, 0), NULL, NULL, w->stride[c], &w->division[1], 0);
 	if (w->script == FINEST)
 		find_fourth(b);
 	fill_blocks(w, row);
@@ -3938,7 +4277,7 @@ place_samples(Writer *w)
 		w->start[2] = w->start[1] + product(LESS_ROWS(w), less);
 		return;
 	}
-	w->strip[0] = malloc(SIDE * w->per * across);
+	w->strip[0] = malloc(LIGHT_ROWS(w) * across);
 	w->strip[1] = malloc(SIDE * less);
 	w->strip[2] = malloc(SIDE * less);
 }

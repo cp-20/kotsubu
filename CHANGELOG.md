@@ -24,6 +24,11 @@
   360 pixels, opaque screenshots need 5 % fewer bytes and opaque drawings 2 %
   (medians). With transparent parts, both need 1 to 2 % fewer at quality 80. At
   the same setting, files have about the same size. This takes about 0.1 ms.
+- The same goes for JPEG files below quality 90, unless they are made from JPEG or
+  WebP files. At quality 80 and the same quality by SSIMULACRA2, drawings and
+  screenshots need 5 % fewer bytes on average, and half of them at least 1 to 2 %. At
+  the same setting, files keep their size. This takes up to 0.1 ms, and 0.13 ms at a
+  width of 1000 pixels.
 - JPEG files have better quality for their size: at the same quality by
   SSIMULACRA2, photos, screenshots and drawings need 8 to 9 % fewer bytes at a
   width of 360 pixels, and 7 to 10 % at 1000. At the default quality of 90, files

@@ -46,8 +46,28 @@ other_dot(v128_t a, v128_t b)
 #define jpeg_write_planes other_jpeg_write_planes
 #include "../jpeg-writer.c"
 #include "jpeg-behind.h"
-void
-jpeg_behind(const uint8_t *samples, int quality, int8_t *behind)
+int
+jpeg_behind(const uint8_t *samples, const int8_t *beyond, int quality, int8_t *behind)
 {
-	block_behind(samples, SIDE, quality, behind);
+	return block_behind(samples, beyond, SIDE, quality, behind);
+}
+
+/* All samples of these pixels, in planes with complete MCUs, and how far each one of brightness should be behind white or black */
+void
+jpeg_samples(const JpegSettings *s, uint8_t *pixels, uint8_t *const planes[COMPONENTS], int8_t *beyond)
+{
+	Writer *const w = new_writer(s, pixels, NULL);
+	if (!w)
+		return;
+	for (int row = 0; row < w->rows; row++) {
+		fill_strip(w, row);
+		for (int c = 0; c < COMPONENTS; c++) {
+			const size_t size = SIDE * (c ? 1 : w->per) * w->stride[c];
+			memcpy(planes[c] + row * size, w->strip[c], size);
+			if (!c && beyond && w->per == 2)
+				for (size_t i = 0; i < size; i++)
+					beyond[row * size + i] = ANY_BEYOND(w)[i % w->stride[0] / 16] ? BEYOND(w)[i] : 0;
+		}
+	}
+	drop_writer(w);
 }

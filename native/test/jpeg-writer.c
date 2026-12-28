@@ -7,11 +7,14 @@
 #include <jpeglib.h>
 #include <setjmp.h>
 
-enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, RED, EDGES, GRAY, NEARLY_GRAY, FEW_COLORS, KINDS, EACH_WAVE };
+enum Kind { FLAT, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, SPARSE, WAVES, RED, EDGES, GRAY, NEARLY_GRAY, FEW_COLORS, PATCHES, STRIPES, KINDS, EACH_WAVE };
 
 /* The writer in other-cpu.c */
 int other_jpeg_write(const JpegSettings *s, uint8_t *pixels, Output *out);
 int other_jpeg_write_planes(const JpegSettings *s, const uint8_t *planes, Output *out);
+
+/* The samples of the writer for a copy of the pixels, see other-cpu.c, too */
+void jpeg_samples(const JpegSettings *s, uint8_t *pixels, uint8_t *const planes[3], int8_t *beyond);
 
 static long pictures, large_levels;
 static Error samples[2], strengths[2];     /* for colors with the full size, and with half of it */
@@ -31,6 +34,28 @@ value_at(enum Kind kind, int x, int y, int channel, unsigned base)
 	case GRAY: case NEARLY_GRAY: case FEW_COLORS: {
 		const unsigned number = (x * 7919u + y * 104729u + base) * 2654435761u >> 7, gray = 1 + number % 254;
 		return kind == NEARLY_GRAY ? gray + some(3) - 1 : kind == FEW_COLORS && number % 1009 == 0 ? 127 * channel : gray;
+	}
+	/* Lines of two to four colors, which are often dark or strong */
+	case STRIPES: {
+		static const uint8_t LEVELS[] = { 0, 255, 9, 176 };
+		const unsigned line = (base & 1 ? x : y) % (2 + base / 2 % 3);
+		return LEVELS[(base * (6 * line + 2 * channel + 3) >> 9) % 4];
+	}
+	/* Small areas of a few colors: any, pure, dark or gray ones, such with differences that just count
+	 * as large, or some that are almost white */
+	case PATCHES: {
+		const unsigned size = 1 + (base >> 3) % 6, area = x / size * 7 + y / size * 13, number = (area * area + (base >> 6 & 255)) / 11 % 5;
+		const unsigned any = (base | 1) * (3 * number + channel + 1) * 2654435761u >> 24, same = (base | 1) * (number + 1) * 2654435761u >> 24;
+		switch (base % 8) {
+		case 0: return 255 * (any & 1);
+		case 1: return any % 40;
+		case 2: return 128 + any % 24;
+		case 3: return channel ? 128 : 128 + 47 * (same % 3 > 0) + same % 3;
+		case 4: return 128 + (1 - channel) * (int) (same % 49);
+		case 5: return number < 2 ? 239 + (any & 1) : any;
+		case 6: return number < 2 ? 255 : any;
+		default: return any;
+		}
 	}
 	/* The largest strengths that are possible */
 	case WAVES: return cos((2 * (x & 7) + 1) * (base & 7) * M_PI / 16) * cos((2 * (y & 7) + 1) * (base >> 3 & 7) * M_PI / 16) >= 0 ? 255 : 0;
@@ -118,6 +143,7 @@ draw_planes(const JpegSettings *s, enum Kind kind)
 typedef struct {
 	int w, h;
 	int *samples;
+	int8_t *beyond;     /* how far each of these should be behind white (above 0) or black (below 0), or NULL */
 } Plane;
 
 /* Like the writer: a * b / 2^15, rounded */
@@ -144,15 +170,18 @@ weigh(const int sum[3], const int weights[3], int middle, int shift)
 	return smaller(v, 255);
 }
 
+/* Of blue, green and red, times 2^15 */
+static const int WEIGHTS[3][3] = { { 3735, 19235, 9798 }, { 16384, -10855, -5529 }, { -2664, -13720, 16384 } };
+
+/* From pixels, these are the usual samples: colors are plain means. */
 static Plane
 make_plane(const JpegSettings *s, const Source *source, int component)
 {
 	const uint8_t *const pixels = source->data;
 	const int w = s->width, h = s->height, halved = s->quality < 90, per = halved && component ? 2 : 1;
 	Error *const e = &samples[per == 2];
-	static const int WEIGHTS[3][3] = { { 3735, 19235, 9798 }, { 16384, -10855, -5529 }, { -2664, -13720, 16384 } };
 	const int half = per == 2, across = (w + 8 * per - 1) / (8 * per) * 8, rows = (h + per - 1) / per, columns = (w + per - 1) / per;
-	Plane p = { across, (rows + 7) / 8 * 8, NULL };
+	Plane p = { across, (rows + 7) / 8 * 8, NULL, NULL };
 	const size_t start = source->is_planes ? find_plane(s, component, &p.w, &p.h) : 0;
 	p.samples = malloc((size_t) p.w * p.h * sizeof(int));
 	if (source->is_planes) {
@@ -190,6 +219,299 @@ wave_at(int k, int x)
 		for (int i = 0; i < 64; i++)
 			wave[i / 8][i % 8] = (i / 8 ? 0.5 : sqrt(0.125)) * cos((2 * (i % 8) + 1) * (i / 8) * M_PI / 16);
 	return wave[k][x];
+}
+
+/* ---- Colors for 2 x 2 pixels, one pixel after the other ---- */
+
+static long sharp_squares, usual_squares, large_squares, tied_squares, close_squares, flat_pixels, beyond_samples, beyond_blocks, beyond_kept;
+static Error lights;
+
+/* Zeros for one of the large buffers below. It is the same one for each picture, because the memory would be full of gaps otherwise. */
+static void *
+room_for(int which, size_t size)
+{
+	static void *rooms[7];
+	static size_t sizes[7];
+	if (size > sizes[which]) {
+		free(rooms[which]);
+		rooms[which] = malloc(size);
+		sizes[which] = size;
+	}
+	return memset(rooms[which], 0, size);
+}
+
+/* Opaque pixels. Behind an edge, the last one goes on. */
+typedef struct {
+	int w, h;
+	uint8_t *pixels;
+} Opaque;
+
+static Opaque
+put_on_white(const JpegSettings *s, const Source *source)
+{
+	Opaque o = { s->width, s->height, room_for(0, source->size) };
+	for (size_t i = 0; i < source->size; i++)
+		o.pixels[i] = lround((source->data[i] * source->data[i | 3] + 255. * (255 - source->data[i | 3])) / 255);
+	return o;
+}
+
+/* Blue, green or red */
+static int
+channel_at(const Opaque *o, int x, int y, int c)
+{
+	return o->pixels[4 * ((y < 0 ? 0 : smaller(y, o->h - 1)) * o->w + (x < 0 ? 0 : smaller(x, o->w - 1))) + c];
+}
+
+/* What a decoder adds to the brightness for each color, and the parts of blue, green and red in the luminance */
+static const double SHOWN[3][2] = { { 1.772, 0 }, { -0.344136, -0.714136 }, { 0, 1.402 } }, PARTS[3] = { 9 / 128., 92 / 128., 27 / 128. };
+
+/* Have two neighbouring groups of a square very different colors? This only matters in large pictures. */
+static int
+has_strong_groups(const Plane usual[2], int left, int top)
+{
+	for (int c = 0; c < 2; c++)
+		for (int y = top / 2; y < smaller(top / 2 + 8, usual[c].h); y++)
+			for (int x = left / 2; x < smaller(left / 2 + 8, usual[c].w); x++) {
+				const int *const p = usual[c].samples + y * usual[c].w + x;
+				if ((x % 8 && abs(p[0] - p[-1]) > 48) || (y % 8 && abs(p[0] - p[-usual[c].w]) > 48))
+					return 1;
+			}
+	return 0;
+}
+
+/* Has some group of 2 x 2 pixels in a square very different colors? Pixels in columns 0, 1, 8 and 9 are compared with those below them,
+ * and pixels in rows 0, 4, 8 and 12 with those on their right. Behind an edge of the picture, the last pixel goes on. */
+static int
+has_mixed_group(const Opaque *o, int left, int top)
+{
+	for (int y = top; y < smaller(top + 16, o->h); y += 2)
+		for (int x = left; x < left + 16; x++)
+			for (int down = 0; down < 2; down++) {
+				if (down ? x % 8 > 1 : x % 2 || y % 4)
+					continue;
+				/* Half of how much more blue or red there is than green */
+				for (int c = 0; c < 3; c += 2)
+					if (abs((channel_at(o, x, y, c) - channel_at(o, x, y, 1) + 256) / 2 -
+						(channel_at(o, x + !down, y + down, c) - channel_at(o, x + !down, y + down, 1) + 256) / 2) > 28)
+						return 1;
+			}
+	return 0;
+}
+
+/* The pixels of a group: how much of each channel they have together (by_light: twice the root of the sum of its squares). Behind an edge, the
+ * last pixels go on. */
+static void
+sums_of(const Opaque *o, int column, int row, int by_light, double sums[3])
+{
+	for (int c = 0; c < 3; c++) {
+		sums[c] = 0;
+		for (int k = 0; k < 4; k++)
+			sums[c] += pow(channel_at(o, 2 * column + k % 2, 2 * row + k / 2, c), 1 + by_light);
+		if (by_light)
+			sums[c] = 2 * sqrt(sums[c]);
+	}
+}
+
+/* Its color from its plain mean or from the mean of its light, in eighths of a level, with half a level to round */
+static int
+eighths_of(const Opaque *o, int column, int row, const int weights[3], int by_light)
+{
+	double sums[3], sum = 4 * 255 * 16512;
+	sums_of(o, column, row, by_light, sums);
+	for (int c = 0; c < 3; c++)
+		sum += weights[c] * floor(sums[c] + 0.5);
+	return floor(sum / (1 << 14));
+}
+
+/* The squares of how far both of these are from gray, times 16 */
+static void
+find_strength(const Opaque *o, int column, int row, double far[2])
+{
+	for (int by_light = 0; by_light < 2; by_light++) {
+		double sums[3];
+		sums_of(o, column, row, by_light, sums);
+		const double gray = 0.114 * sums[0] + 0.587 * sums[1] + 0.299 * sums[2];
+		far[by_light] = pow((sums[0] - gray) / 1.772, 2) + pow((sums[2] - gray) / 1.402, 2);
+	}
+}
+
+/* The one of both with more color, so that is farther from gray, less 128 */
+static int
+tint_of(const Opaque *o, int column, int row, const int weights[3])
+{
+	double far[2];
+	find_strength(o, column, row, far);
+	return (eighths_of(o, column, row, weights, far[1] > far[0]) >> 3) - 128;
+}
+
+/* Is one of the groups in and around a square about as far from gray by both means, so that rounding could decide, but with different colors? Then
+ * the square keeps the usual samples. close: the writer's floats have 24 digits, so it could also see the opposite. */
+static int
+has_ties(const Opaque *o, int left, int top, int *close)
+{
+	int tied = 0;
+	*close = 0;
+	for (int i = 0; i < 100; i++) {
+		const int x = left / 2 + i % 10 - 1, y = top / 2 + i / 10 - 1;
+		double far[2];
+		find_strength(o, x, y, far);
+		const double apart = hypot(eighths_of(o, x, y, WEIGHTS[1], 0) - eighths_of(o, x, y, WEIGHTS[1], 1), eighths_of(o, x, y, WEIGHTS[2], 0) - eighths_of(o, x, y, WEIGHTS[2], 1));
+		const double difference = fabs(far[1] - far[0]), doubt = 4 * 0.02 * sqrt(2 * (far[0] + far[1])), least = 2e-6 * (far[0] + far[1]);
+		*close |= apart > 0 && difference < least;
+		if (apart <= 8 * 6)
+			continue;
+		tied |= difference <= doubt;
+		*close |= fabs(difference - doubt) < least;
+	}
+	return tied;
+}
+
+/* These colors for all groups */
+static Plane
+find_tints(const Opaque *o, int c)
+{
+	Plane p = { (o->w + 1) / 2, (o->h + 1) / 2, NULL, NULL };
+	p.samples = room_for(c, sizeof(int) * p.w * p.h);
+	for (int i = 0; i < p.w * p.h; i++)
+		p.samples[i] = tint_of(o, i % p.w, i / p.w, WEIGHTS[c]);
+	return p;
+}
+
+static int
+tint_at(const Plane *p, int x, int y)
+{
+	return p->samples[(y < 0 ? 0 : smaller(y, p->h - 1)) * p->w + (x < 0 ? 0 : smaller(x, p->w - 1))];
+}
+
+/* Do all pixels of the groups around this one have its color? */
+static int
+is_flat(const Opaque *o, int x, int y)
+{
+	for (int k = 0; k < 36; k++)
+		for (int c = 0; c < 3; c++)
+			if (channel_at(o, (x & ~1) + k % 6 - 2, (y & ~1) + k / 6 - 2, c) != channel_at(o, x, y, c))
+				return 0;
+	return 1;
+}
+
+/* The brightness with which a smooth decoder shows the luminance of a pixel. more is added below the root. */
+static double
+light_of(const Opaque *o, const Plane tints[2], int x, int y, double usual, double more)
+{
+	const int i = x / 2, j = y / 2, beside = x & 1 ? i + 1 : i - 1, other = y & 1 ? j + 1 : j - 1;
+	double mixed[2], m = 0, squares = 0, luminance = 0;
+	int other_tint = 0;
+	for (int c = 0; c < 2; c++) {
+		const int *const k = WEIGHTS[c + 1];
+		const Plane *const t = &tints[c];
+		mixed[c] = (9 * tint_at(t, i, j) + 3 * tint_at(t, beside, j) + 3 * tint_at(t, i, other) + tint_at(t, beside, other)) / 16.;
+		const double own = ((double) channel_at(o, x, y, 0) * k[0] + channel_at(o, x, y, 1) * k[1] + channel_at(o, x, y, 2) * k[2]) / (1 << 15);
+		other_tint |= own - mixed[c] < -1 || own - mixed[c] >= 1;
+	}
+	if (!other_tint)
+		return usual;
+	for (int c = 0; c < 3; c++) {
+		const double added = SHOWN[c][0] * mixed[0] + SHOWN[c][1] * mixed[1];
+		luminance += PARTS[c] * channel_at(o, x, y, c) * channel_at(o, x, y, c);
+		m += PARTS[c] * added;
+		squares += PARTS[c] * added * added;
+	}
+	/* The mean of (gray + added)^2 is (gray + m)^2 + squares - m^2. */
+	return fmin(270, fmax(-15, sqrt(fmax(0, luminance - squares + m * m + more)) - m));
+}
+
+/* Compare the writer's samples with these, and take them over. Before, planes have the usual samples. */
+static const char *
+use_samples(const JpegSettings *s, const Source *source, Plane *planes)
+{
+	const Opaque o = put_on_white(s, source);
+	const int w = (s->width + 15) / 16 * 16, h = (s->height + 15) / 16 * 16;
+	const Plane tints[2] = { find_tints(&o, 1), find_tints(&o, 2) };
+	uint8_t *const copy = malloc(source->size), *const got[3] = { room_for(3, w * h), room_for(4, w * h / 4), room_for(5, w * h / 4) };
+	memcpy(copy, source->data, source->size);
+	int8_t *const beyond = room_for(6, w * h);
+	jpeg_samples(s, copy, got, beyond);
+	planes[0].beyond = malloc((size_t) planes[0].w * planes[0].h);
+	const char *wrong = NULL;
+	int *const usual[3] = { planes[0].samples, planes[1].samples, planes[2].samples };
+	const Plane colors[2] = { planes[1], planes[2] };
+	const int large = s->width * s->height > LARGE_JPEG;
+	for (int c = 0; c < 3; c++)
+		planes[c].samples = malloc((size_t) planes[c].w * planes[c].h * sizeof(int));
+	for (int i = 0; i < w / 16 * (h / 16); i++) {
+		const int left = i % (w / 16) * 16, top = i / (w / 16) * 16;
+		const int mixed = (!large || has_strong_groups(colors, left, top)) && has_mixed_group(&o, left, top);
+		int close = 0;
+		const int uneven = mixed && !has_ties(&o, left, top, &close);
+		tied_squares += mixed && !uneven;
+		close_squares += close;
+		large_squares += uneven && large;
+		sharp_squares += uneven;
+		usual_squares += !uneven;
+		for (int c = 0; c < 3; c++)
+			for (int y = c ? top / 2 : top; y < smaller(planes[c].h, c ? top / 2 + 8 : top + 16); y++)
+				for (int x = c ? left / 2 : left; x < smaller(planes[c].w, c ? left / 2 + 8 : left + 16); x++) {
+					const int at = y * planes[c].w + x, sample = got[c][y * (c ? w / 2 : w) + x];
+					const int px = smaller(x, s->width - 1), py = smaller(y, s->height - 1);
+					planes[c].samples[at] = sample;
+					if (!c)
+						planes[0].beyond[at] = beyond[y * w + x];
+					if (close)
+						continue;
+					if (!uneven ? sample != usual[c][at] : c && sample != tint_at(&tints[c - 1], x, y) + 128)
+						wrong = "a sample";
+					if (!uneven || c)
+						continue;
+					if (is_flat(&o, px, py)) {
+						flat_pixels++;
+						if (sample != usual[0][at])
+							wrong = "the brightness of a flat area";
+					}
+					/* The writer has whole weights for what it subtracts from the luminance. That changes it by at most 0.33,
+					 * which matters where almost nothing is left, and floats by less than 0.02. */
+					const double want = light_of(&o, tints, px, py, usual[0][at], 0);
+					const double least = light_of(&o, tints, px, py, usual[0][at], -0.35), most = light_of(&o, tints, px, py, usual[0][at], 0.35);
+					/* Where it is behind white or black, the sample is white or black, and the rest is beside it. */
+					const double all = sample + beyond[y * w + x];
+					if (beyond[y * w + x] && sample != (beyond[y * w + x] > 0 ? 255 : 0))
+						wrong = "a sample behind white or black";
+					beyond_samples += beyond[y * w + x] != 0;
+					/* Rounding goes towards 0, also behind black. */
+					const int black = all <= 0 && most < 0;
+					if (want != usual[0][at] && !black)
+						add_error(&lights, all - want);
+					if (all < least - (least != usual[0][at]) * 0.51 || all > most + (most != usual[0][at]) * (black ? 1.51 : 0.51))
+						wrong = "a sharp sample";
+				}
+	}
+	for (int c = 0; c < 3; c++)
+		free(usual[c]);
+	free(copy);
+	return wrong;
+}
+
+/* A picture with two very different colors, one above or on the left of the other: along the border, all samples are the same. So they don't depend
+ * on where squares begin, and on whether the last ones are complete. */
+static void
+check_lines(void)
+{
+	static const uint8_t COLORS[][2][4] = { { { 96, 220, 0, 255 }, { 160, 32, 0, 255 } }, { { 32, 32, 224, 255 }, { 16, 16, 16, 255 } }, { { 255, 255, 255, 255 }, { 255, 0, 0, 255 } } };
+	static uint8_t pixels[48 * 48 * 4], planes[3][48 * 48];
+	for (int i = 0; i < 16 * 16 * 2; i++) {
+		const int w = 33 + i % 16, h = 33 + i / 16 % 16, down = i / 256;
+		for (int border = 1; border < (down ? h : w); border++) {
+			for (int k = 0; k < w * h; k++)
+				memcpy(pixels + 4 * k, COLORS[border % 3][(down ? k / w : k % w) >= border], 4);
+			jpeg_samples(&(JpegSettings) { .width = w, .height = h, .quality = 80, .progressive = 1 }, pixels, (uint8_t *[]) { planes[0], planes[1], planes[2] }, NULL);
+			int wrong = 0;
+			for (int c = 0; c < 3; c++)
+				for (int y = 0; y < (c ? (h + 1) / 2 : h); y++)
+					for (int x = 0; x < (c ? (w + 1) / 2 : w); x++)
+						wrong += planes[c][y * (c ? 24 : 48) + x] != planes[c][down ? y * (c ? 24 : 48) : x];
+			if (wrong)
+				fail("%d x %d pixels with another color from %s %d on: samples change along the border", w, h, down ? "row" : "column", border);
+		}
+	}
 }
 
 /* The strength of all 64 waves (T.81, A.3.3) */
@@ -329,25 +651,29 @@ draw_losing(const JpegSettings *s)
 }
 
 /* White and black samples can go behind these. Which values did the writer take? See jpeg-behind.h. */
-void jpeg_behind(const uint8_t *samples, int quality, int8_t *behind);
+int jpeg_behind(const uint8_t *samples, const int8_t *beyond, int quality, int8_t *behind);
 static long pushed_blocks, dropped_levels;
 static double most_lost;
 
-/* The strengths for which the levels of this block stand. Returns whether samples went behind white or black. */
+/* The strengths for which the levels of this block stand. Returns whether samples went behind white or black, and 2 if they went as far as they should. */
 static int
 wanted_strengths(const Plane *p, int left, int top, int bright, int quality, double *out)
 {
 	transform(p, left, top, out);
 	uint8_t samples[64];
-	int8_t behind[64];
-	int edges = 0;
+	int8_t behind[64], beyond[64];
+	int edges = 0, far = 0;
 	for (int i = 0; i < 64; i++) {
 		samples[i] = p->samples[(top + i / 8) * p->w + left + i % 8];
 		edges += samples[i] == 0 || samples[i] == 255;
+		beyond[i] = bright && p->beyond ? p->beyond[(top + i / 8) * p->w + left + i % 8] : 0;
+		far |= beyond[i];
 	}
 	if (!bright || !edges)
 		return 0;
-	jpeg_behind(samples, quality, behind);
+	const int is_far = jpeg_behind(samples, far ? beyond : NULL, quality, behind);
+	beyond_blocks += far != 0;
+	beyond_kept += is_far;
 	int other[64], any = 0;
 	for (int i = 0; i < 64; i++) {
 		any |= behind[i];
@@ -356,8 +682,8 @@ wanted_strengths(const Plane *p, int left, int top, int bright, int quality, dou
 		other[i] = samples[i] + behind[i];
 	}
 	pushed_blocks += any != 0;
-	transform(&(Plane) { 8, 8, other }, 0, 0, out);
-	return any != 0;
+	transform(&(Plane) { 8, 8, other, NULL }, 0, 0, out);
+	return is_far ? 2 : any != 0;
 }
 
 /* A wave may lose half a step of the standard, but not more than it has. What do the waves of this square lose beyond that? The root of
@@ -378,13 +704,18 @@ lost_too_much(const double *exact, const double *strengths, int color, int quali
  * decoder shows as white may stand for each value from 255 on, and black for each one up to 0. So
  * some values between those of the levels and those without everything behind white and black have to
  * be right: the mean isn't off by more than the allowance, and the waves don't lose too much. The
- * writer takes at most 15 of what is behind, so these values count, too. */
+ * writer takes at most 15 of what is behind, so these values count, too. If samples went as far as they
+ * should, these are the right values. A decoder can't show how far white and black are behind these. */
 static int
-is_right_behind(const Plane *p, int left, int top, const int16_t *levels, const uint16_t *steps, int quality)
+is_right_behind(const Plane *p, int left, int top, int is_far, const int16_t *levels, const uint16_t *steps, int quality)
 {
 	double exact[64], strengths[64];
-	transform(p, left, top, exact);
-	int samples[64];
+	int samples[64], right[64];
+	for (int i = 0; i < 64; i++) {
+		const int at = (top + i / 8) * p->w + left + i % 8;
+		right[i] = p->samples[at] + (is_far ? p->beyond[at] : 0);
+	}
+	transform(&(Plane) { 8, 8, right, NULL }, 0, 0, exact);
 	for (int part = 0; part <= 32; part++) {
 		/* 32 times each value, because planes have whole numbers. The transform takes 128 away. */
 		for (int i = 0; i < 64; i++) {
@@ -392,10 +723,11 @@ is_right_behind(const Plane *p, int left, int top, const int16_t *levels, const 
 			for (int k = 0; k < 64; k++)
 				if (levels[k])
 					value += levels[k] * steps[k] * wave_at(k % 8, i % 8) * wave_at(k / 8, i / 8);
-			const double behind = value - fmin(255, fmax(0, value)), taken = part > 16 ? fmax(-15, fmin(15, behind)) : behind;
+			const double shown = value >= 255 ? fmax(255, right[i]) : value <= 0 ? fmin(0, right[i]) : value;
+			const double behind = value - shown, taken = part > 16 ? fmax(-15, fmin(15, behind)) : behind;
 			samples[i] = lround(32 * (value - taken * (part > 16 ? part - 16 : part) / 16 - 128)) + 128;
 		}
-		transform(&(Plane) { 8, 8, samples }, 0, 0, strengths);
+		transform(&(Plane) { 8, 8, samples, NULL }, 0, 0, strengths);
 		for (int k = 0; k < 64; k++)
 			strengths[k] /= 32;
 		if (fabs(strengths[0] - exact[0]) <= 8 * (allowance(quality) - 1.02) && lost_too_much(exact, strengths, 0, quality) <= 1)
@@ -419,7 +751,8 @@ check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i,
 		const JBLOCKROW row = array ? c->mem->access_virt_barray((j_common_ptr) c, array, y, 1, FALSE)[0] : nothing;
 		for (int x = 0; x < across; x++) {
 			double exact[64];
-			if (!wanted_strengths(p, 8 * x, 8 * y, !i, quality, exact)) {
+			const int behind = wanted_strengths(p, 8 * x, 8 * y, !i, quality, exact);
+			if (!behind) {
 				double strengths[64];
 				for (int k = 0; k < 64; k++)
 					strengths[k] = row[x][k] * steps[k];
@@ -427,7 +760,7 @@ check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i,
 				most_lost = fmax(most_lost, lost);
 				if (lost > 1 || fabs(strengths[0] - exact[0]) > 8 * (allowance(quality) - 1.02))
 					return "a square that lost too much";
-			} else if (!is_right_behind(p, 8 * x, 8 * y, row[x], steps, quality))
+			} else if (!is_right_behind(p, 8 * x, 8 * y, behind == 2, row[x], steps, quality))
 				return "a square with samples behind white or black";
 			for (int k = 0; k < 64; k++) {
 				const double off = fabs(exact[k] - row[x][k] * steps[k]) - steps[k] / 2.;
@@ -507,14 +840,19 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source
 		jvirt_barray_ptr *const arrays = jpeg_read_coefficients(&c);
 		uint16_t steps[2][64];
 		usual_steps(s->quality, steps);
-		for (int i = 0; i < 3 && !wrong; i++) {
+		for (int i = 0; i < 3; i++)
 			planes[i] = make_plane(s, source, i);
+		if (!wrong && !source->is_planes && s->quality < 90)
+			wrong = use_samples(s, source, planes);
+		for (int i = 0; i < 3 && !wrong; i++) {
 			wrong = check_component(&c, i < components ? arrays[i] : NULL, i, &planes[i], steps[i > 0], s->quality, &strengths[s->quality >= 90]);
 		}
 		jpeg_finish_decompress(&c);
 	}
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < 3; i++) {
 		free(planes[i].samples);
+		free(planes[i].beyond);
+	}
 	jpeg_destroy_decompress(&c);
 	return wrong;
 }
@@ -700,13 +1038,13 @@ check(const JpegSettings *s, enum Kind kind, Source source)
 	free(source.data);
 }
 
-/* Pixels of two colors that are equally bright, and gray together. If they share their color, the file is that of a gray
+/* Pixels of two colors that are equally bright, and gray together. They aren't different enough to keep more color. If they share it, the file is that of a gray
  * picture, at each side and for each number of pixels behind the last whole square. */
 static void
 check_pairs(int w, int h, int down, int quality)
 {
 	/* Blue comes first. */
-	static const uint8_t COLORS[3][3] = { { 12, 149, 131 }, { 244, 107, 125 }, { 128, 128, 128 } };
+	static const uint8_t COLORS[3][3] = { { 111, 131, 129 }, { 145, 125, 127 }, { 128, 128, 128 } };
 	const JpegSettings s = { .width = w, .height = h, .quality = quality, .progressive = 1 };
 	uint8_t *files[2];
 	size_t sizes[2] = { 0 };
@@ -726,6 +1064,15 @@ check_pairs(int w, int h, int down, int quality)
 	free(files[1]);
 }
 
+/* The sanitizer keeps freed memory for a while, to notice if somebody still uses it. Its usual 256 MB, with so many sizes, would need more than
+ * the 2 GB that a module can have. */
+const char *__asan_default_options(void);
+const char *
+__asan_default_options(void)
+{
+	return "quarantine_size_mb=32";
+}
+
 int
 main(int argc, char **argv)
 {
@@ -742,6 +1089,8 @@ main(int argc, char **argv)
 		const JpegSettings s = { .width = 128, .height = 128, .quality = QUALITIES[i / 4], .progressive = i & 1 };
 		check(&s, EACH_WAVE, i & 2 ? draw_planes(&s, EACH_WAVE) : draw(s.width, s.height, EACH_WAVE, 1));
 	}
+	for (int i = 0; i < 32; i++)
+		check(&(JpegSettings) { .width = 90 + i, .height = 70 + i, .quality = 40 + i, .progressive = 1 }, PATCHES, draw(90 + i, 70 + i, PATCHES, i & 1));
 	for (int quality = 60; quality < 100; quality += 5)
 		check(&(JpegSettings) { .width = 400, .height = 300, .quality = quality, .progressive = 1 }, RED, draw(400, 300, RED, 1));
 	/* Samples can go so far behind white and black that a block gets another mean. */
@@ -771,9 +1120,15 @@ main(int argc, char **argv)
 			check_pairs(n, 16, 0, quality);
 			check_pairs(16, n, 1, quality);
 		}
+	/* Large ones */
+	for (int i = 0; i < 2 * KINDS; i++) {
+		const JpegSettings s = { .width = i & 1 ? 641 : 330, .height = i & 1 ? 325 : 640, .quality = 20 + 4 * i % 69, .progressive = 1 };
+		check(&s, i / 2, draw(s.width, s.height, i / 2, i % 3));
+	}
 	/* More than 2^16 tokens of a kind */
 	for (int progressive = 0; progressive < 2; progressive++)
 		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));
+	check_lines();
 	/* All sizes up to some MCUs, and random ones */
 	for (int i = 0; i < count; i++) {
 		const int shape = some(40), quality = some(4) ? 1 + some(100) : 86 + some(15);
@@ -803,6 +1158,12 @@ main(int argc, char **argv)
 	printf("%ld files have only brightness.\n", gray_files);
 	if (count >= 1000 && (!shared_means || !shared_others || !kept_codes))
 		fail("some ways to save codes don't occur");
+	printf("%ld squares have sharper colors, whose brightness is up to %.4f from the exact one, and %ld the usual ones. %ld pixels of the first are in flat areas.\n",
+		sharp_squares, lights.most, usual_squares, flat_pixels);
+	printf("%ld of their samples should be behind white or black, in %ld squares of 8 x 8. %ld of these got there.\n", beyond_samples, beyond_blocks, beyond_kept);
+	printf("%ld squares keep the usual colors because rounding could decide which mean is stronger. In %ld, nobody can say what the writer sees.\n", tied_squares, close_squares);
+	if (count >= 1000 && (sharp_squares < count || usual_squares < count || large_squares < 1000 || !tied_squares || close_squares > sharp_squares / 100 || flat_pixels < count || beyond_kept < count))
+		fail("some kinds of squares don't occur");
 	if (samples[0].most > 0.52 || samples[1].most > 1.02)
 		fail("the samples aren't exact enough");
 	return finish();

@@ -34,8 +34,8 @@ const tested = {
     'jpeg-reader.c': 'skip_scan list_zeros',
     'jpeg-steps.h': 'fill_table no_first',
   }],
-  'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
-    'jpeg-writer.c': 'keep_large gray_means find_edges waves_back sum_of values_behind add_squares file_waves waves_behind square_stays push_behind find_groups list_groups list_low_levels list_own find_kinds add_reversed',
+  'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads. For uneven colors, a plain model of `sharp-colors.h`', {
+    'jpeg-writer.c': 'find_tints sharpen halves_of farther_halves has_mixed_groups has_strong_colors beyond_bytes pushed_levels keep_large gray_means find_edges waves_back sum_of values_behind add_squares file_waves waves_behind square_stays push_behind find_groups list_groups list_low_levels list_own find_kinds add_reversed',
   }],
   lossless: ['The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other', {
     'changes.h': 'changes',
@@ -49,7 +49,7 @@ const tested = {
     'alpha-mask.c': 'find_changes',
   }],
   lossy: ['The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren\'t opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch. For uneven colors, a plain model of `sharp-colors.h`, and there all sums of squares and all flat colors', {
-    'sharp-colors.h': 'tones_of_pixels farther seen_tones farther_seen farther_beside exact_roots rounded roots_of strength_of tints_of four_times tints_of_two seen_tints_of tints_around without_hidden right_light right_row seen_row',
+    'sharp-colors.h': 'tones_of_pixels farther seen_tones farther_seen farther_beside exact_roots rounded roots_of strength_of tints_of four_times tints_of_two seen_tints_of tints_around without_hidden right_light right_light_of_row right_row seen_row',
     'vp8/coder.h': 'code_single prepare_entries code_step merge_pairs code_unit advance_slowly write_units expand',
     'vp8/encoder.c': 'sum_quarters sum_lanes quarter_means add_shares colors_of clear_rows most_beside load_around surrounded most_alpha weights_of_seen weighted store_clear_light store_clear_colors fill_means fill_touching import_clear forward_block compare_modes choose_mode code_block code_split keep_split code_averages code_large try_colors code_chroma put_submodes put_blocks code_macroblock find_groups sharpen uneven_seen opaque_around opacity_of find_seen_row some_hidden colors_of_groups groups_of_colors sharp_rows sharpen_seen load_pixels tones_at tones_beside far_across import_pixels single_color far_in_groups differs_along far_along uneven_edges',
   }],

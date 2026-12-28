@@ -9,6 +9,7 @@
 #include "output.h"
 
 /* From this quality on, colors have the full size, and below half of it. */
+enum { LARGE_JPEG = 800 * 256 };  /* pixels: with more, only strong differences of colors are looked for */
 enum { WHOLE_COLORS = 90, MOST_JPEG_SIDE = 8192, MOST_JPEG_PROFILE = 255 * 65519 };
 
 typedef struct {

@@ -81,7 +81,7 @@ const LOOP = 0, FEW_BYTES = 2, SIZE = 24;
 function names() {
     const memory = new DataView(v.HEAPU8.buffer), text = at => Buffer.from(v.HEAPU8.subarray(at, v.HEAPU8.indexOf(0, at))).toString(), list = [], places = new Map();
     for (let at = v._loop_counts(); at < v._loop_counts_end(); at += SIZE) {
-        const [from, where, line, kind] = [0, 4, 8, 12].map(i => memory.getUint32(at + i, true)), file = text(from).replace(/.*\/native\//, "").replace(/^native\//, "");
+        const [from, where, line, kind] = [0, 4, 8, 12].map(i => memory.getUint32(at + i, true)), file = text(from).replace(/.*\/native\//, "").replace(/^native\//, "").replace(/^vp8\/\.\.\//, "");
         if (kind > FEW_BYTES) throw new Error(`Unknown loop counter kind ${kind} in ${file} at line ${line}`);
         // An SVG file pays for its work, see svg/work.h.
         if (kind === FEW_BYTES || file.startsWith("svg/")) continue;
