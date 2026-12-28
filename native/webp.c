@@ -700,7 +700,8 @@ PROMISE(needs(n >= 1 && n <= 1 << 26 && object(pixels, 4 * n)) writes(whole(pixe
 }
 
 /* The whole lossless file, or nothing if there is not enough memory. Returns whether colors that nobody
- * sees may have changed it. */
+ * sees may have changed it.
+ * Proof: no-tables */
 static int
 lossless_file(const Image *img, Buffer *file)
 PROMISE(
@@ -782,7 +783,7 @@ PROMISE(
 
 /* If there are pixels, `guess` is about them, and `file` can be their lossless file already. If the guess says
  * that it may pay, this makes one. The result is the lossless file if that isn't larger than the lossy one.
- * If this fails for a lack of memory, the frame or the planes are often still there. Proof: parts 3 */
+ * If this fails for a lack of memory, the frame or the planes are often still there. Proof: parts 12; no-tables */
 static int
 encode_lossy(int quality, Image *img, const Guess *guess, Buffer *file, Output *out)
 PROMISE(
