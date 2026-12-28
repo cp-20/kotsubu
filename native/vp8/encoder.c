@@ -301,6 +301,7 @@ vp8_tuning(Vp8Tuning *t, int quality)
 		.mode_weight = 75, .chroma_weight = 85,
 		.submode_weight = 0.025f, .split_penalty = 800 / 256.f,
 		.symbols = 1 << 20,
+		.allowed = quality > 93 ? 0 : 1 + (100 - quality) / 10.f,
 	};
 }
 
@@ -516,10 +517,10 @@ static const Shades SHADES = {
 	.scale = FOURS(219.f / 255), .start = FOURS(16.5f),
 };
 
-/* Do the colors of two neighbouring groups differ by more than `limit`? A decoder mixes these. Zero stands for a group that nobody
- * sees. */
-INLINE int
-uneven_groups(const vec color[8], int clear, int limit)
+/* How far the colors of neighbouring groups are apart, because a decoder mixes these. The largest number counts. Zero stands for a
+ * group that nobody sees. */
+INLINE vec
+compare_groups(const vec color[8], int clear)
 {
 	const vec zero = wasm_i32x4_splat(0);
 	vec apart = zero;
@@ -533,6 +534,12 @@ uneven_groups(const vec color[8], int clear, int limit)
 		}
 		apart = wasm_u8x16_max(apart, wasm_u8x16_max(beside, down));
 	}
+	return apart;
+}
+
+INLINE int
+above(vec apart, int limit)
+{
 	return wasm_v128_any_true(wasm_u8x16_gt(apart, wasm_i8x16_splat(limit)));
 }
 
@@ -631,16 +638,17 @@ import_opaque(Blocks *b, const uint8_t *p, int stride, int comparison)
 	store_colors(b, color);
 	if (comparison == NOT_COMPARED)
 		return 0;
+	const vec apart = compare_groups(color, 0);
 	if (comparison == ONLY_GROUPS)
-		return uneven_groups(color, 0, STRONG_GROUPS);
+		return above(apart, STRONG_GROUPS);
 	/* If all colors of the macroblock are near each other, those of neighbours are, too. */
 	const vec middle = wasm_i16x8_max(high, wasm_i32x4_shuffle(high, high, 1, 0, 3, 2)), least = wasm_i16x8_min(low, wasm_i32x4_shuffle(low, low, 1, 0, 3, 2));
 	const vec most = wasm_i16x8_max(middle, wasm_i32x4_shuffle(middle, middle, 2, 3, 0, 1)), all = wasm_i16x8_min(least, wasm_i32x4_shuffle(least, least, 2, 3, 0, 1));
-	return uneven_groups(color, 0, UNEVEN_GROUPS) | 2 * wasm_v128_any_true(wasm_i16x8_gt(wasm_i16x8_sub(most, all), SPLAT16(UNEVEN)));
+	return above(apart, UNEVEN_GROUPS) | 4 * above(apart, STRONG_GROUPS) | 2 * wasm_v128_any_true(wasm_i16x8_gt(wasm_i16x8_sub(most, all), SPLAT16(UNEVEN)));
 }
 
 /* Bit 0 of the result: the colors of its groups are uneven. Bit 1: those of single pixels could be, because they aren't all near
- * each other. */
+ * each other. Bit 2: those of groups are even very different. */
 STEP int
 import_rows(Blocks *b, const uint8_t *p, int stride)
 PROMISE(
@@ -674,7 +682,8 @@ PROMISE(
 }
 
 /* The samples of a macroblock from opaque pixels. The color of a group is the plain mean of its four pixels.
- * Returns whether some of these colors are so different that sharpen() is worth it. */
+ * Returns whether some of these colors are so different that sharpen() is worth it. Bit 2 says that they are even very different, but this isn't
+ * known for large pictures. */
 INLINE int
 import_pixels(Blocks *b, const uint8_t *p, int stride, int comparison)
 {
@@ -689,7 +698,7 @@ import_pixels(Blocks *b, const uint8_t *p, int stride, int comparison)
 	if (comparison == ONLY_GROUPS)
 		return import_large(b, p, stride);
 	const int uneven = import_rows(b, p, stride);
-	return uneven == 2 ? wasm_v128_any_true(wasm_i16x8_gt(far_in_groups(p, stride), SPLAT16(UNEVEN))) : uneven & 1;
+	return uneven == 2 ? wasm_v128_any_true(wasm_i16x8_gt(far_in_groups(p, stride), SPLAT16(UNEVEN))) : uneven & 5;
 }
 
 /* Which groups of the 10 x 10 around a macroblock belong to the picture: the first and the last column and row.
@@ -761,8 +770,156 @@ PROMISE(
 	return wasm_v128_any_true(tied);
 }
 
-/* The samples of a macroblock from opaque pixels again, with these colors, and with the brightness with which a decoder shows
- * the luminance of each pixel */
+/* How far the colors of the groups of a macroblock should move */
+typedef struct {
+	vec u[8], v[8];
+} Moves;
+
+/* The sums of the squares of blue, green and red in each group: from two rows of eight pixels, each channel in a vector */
+INLINE void
+add_squares_of(vec sum[3], const vec c[3])
+{
+	for (int i = 0; i < 3; i++)
+		sum[i] = wasm_i32x4_add(sum[i], wasm_i32x4_dot_i16x8(c[i], c[i]));
+}
+
+/* Eight pixels: blue, green and red */
+INLINE void
+load_channels(vec c[3], const uint8_t *p)
+{
+	const vec a = wasm_v128_load(p), b = wasm_v128_load(p + 16), low = SPLAT32(0xff);
+	for (int i = 0; i < 3; i++)
+		c[i] = wasm_i16x8_narrow_i32x4(wasm_v128_and(wasm_u32x4_shr(a, 8 * i), low), wasm_v128_and(wasm_u32x4_shr(b, 8 * i), low));
+}
+
+/* How far four colors should move, from how much light is missing in blue, green and red. This is less than all of it, because the
+ * brightness moves, too. */
+INLINE vec
+move_for(const vec missing[3], float blue, float green, float red)
+{
+	const vec sum = wasm_f32x4_add(wasm_f32x4_add(wasm_f32x4_mul(missing[0], wasm_f32x4_splat(blue)), wasm_f32x4_mul(missing[1], wasm_f32x4_splat(green))), wasm_f32x4_mul(missing[2], wasm_f32x4_splat(red)));
+	/* These are less than 256. rounded() is for numbers that aren't negative. */
+	return wasm_i32x4_sub(rounded(wasm_f32x4_add(sum, SPLATF(256.f))), SPLAT32(256));
+}
+
+/* The brightness of a macroblock with these colors around each pixel. With `moves`, also how far its colors should move, so that a decoder
+ * shows as much light of each channel in each group as the source has. */
+INLINE void
+find_light(vec row[16], const uint8_t *p, int stride, const Groups *u, const Groups *v, Moves *moves)
+{
+	for (int y = 0; y < 8; y++) {
+		const Neighbours own_u = neighbours_of(u->of[y + 1]), own_v = neighbours_of(v->of[y + 1]);
+		const vec zero = wasm_i32x4_splat(0);
+		vec is[2][3] = { { zero, zero, zero }, { zero, zero, zero } }, was[2][3] = { { zero, zero, zero }, { zero, zero, zero } };
+		for (int k = 0; k < 2; k++) {
+			const uint8_t *const from = p + (2 * y + k) * stride;
+			const Neighbours other_u = neighbours_of(u->of[y + 2 * k]), other_v = neighbours_of(v->of[y + 2 * k]);
+			vec mixed_u[2], mixed_v[2];
+			mix_tints(mixed_u, &own_u, &other_u);
+			mix_tints(mixed_v, &own_v, &other_v);
+			const vec light = row[2 * y + k] = right_row(from, mixed_u, mixed_v, &SHADES);
+			for (int i = 0; i < 2 && moves; i++) {
+				vec source[3], shown[3];
+				load_channels(source, from + 32 * i);
+				shown_with_colors(shown, i ? wasm_u16x8_extend_high_u8x16(light) : wasm_u16x8_extend_low_u8x16(light), mixed_u[i], mixed_v[i]);
+				add_squares_of(was[i], source);
+				add_squares_of(is[i], shown);
+			}
+		}
+		if (!moves)
+			continue;
+		vec move[2][2];
+		for (int i = 0; i < 2; i++) {
+			vec missing[3];
+			for (int c = 0; c < 3; c++)
+				missing[c] = wasm_f32x4_sub(wasm_f32x4_sqrt(wasm_f32x4_convert_i32x4(was[i][c])), wasm_f32x4_sqrt(wasm_f32x4_convert_i32x4(is[i][c])));
+			/* Seven tenths of the usual factors, and the root of a sum of four squares is twice that of their mean. */
+			move[0][i] = move_for(missing, .35f / 255 * 112.f, .35f / 255 * -74.203f, .35f / 255 * -37.797f);
+			move[1][i] = move_for(missing, .35f / 255 * -18.214f, .35f / 255 * -93.786f, .35f / 255 * 112.f);
+		}
+		moves->u[y] = wasm_i16x8_narrow_i32x4(move[0][0], move[0][1]);
+		moves->v[y] = wasm_i16x8_narrow_i32x4(move[1][0], move[1][1]);
+	}
+}
+
+/* No color moves by more than 4, the mean of all 64 not by more than `most`, and the root of their mean square is at most `root`. What is
+ * beyond that makes all of them smaller, so that flat areas stay as they are. Returns 0 if nothing moves. */
+INLINE int
+limit_moves(vec move[8], float most, float root)
+{
+	vec sum = wasm_i32x4_splat(0), squares = sum;
+	for (int y = 0; y < 8; y++) {
+		move[y] = wasm_i16x8_max(SPLAT16(-4), wasm_i16x8_min(SPLAT16(4), move[y]));
+		sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(move[y], SPLAT16(1)));
+		squares = wasm_i32x4_add(squares, wasm_i32x4_dot_i16x8(move[y], move[y]));
+	}
+	const vec both = wasm_i32x4_add(wasm_i32x4_shuffle(sum, squares, 0, 1, 4, 5), wasm_i32x4_shuffle(sum, squares, 2, 3, 6, 7));
+	const float mean = __builtin_fabsf((float) (wasm_i32x4_extract_lane(both, 0) + wasm_i32x4_extract_lane(both, 1)));
+	const float square = wasm_i32x4_extract_lane(both, 2) + wasm_i32x4_extract_lane(both, 3);
+	float part = 1;
+	if (mean > 64 * most)
+		part = 64 * most / mean;
+	if (square * part * part > 64 * root * root)
+		part = 8 * root / __builtin_sqrtf(square);
+	const vec factor = wasm_i16x8_splat((int) (128 * part));
+	/* If the mean is too large, fractions are cut off: rounded, many moves of 1 would stay as they are, and so would the mean. */
+	const vec half = wasm_i16x8_splat(mean > 64 * most ? 0 : 64);
+	for (int y = 0; y < 8 && part < 1; y++) {
+		const vec sign = wasm_i16x8_shr(move[y], 15), less = wasm_i16x8_shr(wasm_i16x8_add(wasm_i16x8_mul(wasm_i16x8_abs(move[y]), factor), half), 7);
+		move[y] = wasm_i16x8_sub(wasm_v128_xor(less, sign), sign);
+	}
+	return square > 0;
+}
+
+/* Move the colors of the groups in a macroblock. Those in the quarters with ones in `keep` stay. */
+INLINE void
+move_colors(Groups *to, const Groups *from, const vec move[8], vec keep, const Inside *in)
+{
+	const vec halves[2] = { wasm_i32x4_shuffle(keep, keep, 0, 0, 1, 1), wasm_i32x4_shuffle(keep, keep, 2, 2, 3, 3) };
+	*to = *from;
+	for (int y = 0; y < 8; y++) {
+		const vec moved = wasm_i16x8_add(wasm_v128_load(from->of[y + 1] + 1), wasm_v128_andnot(move[y], halves[y / 4]));
+		wasm_v128_store(to->of[y + 1] + 1, wasm_i16x8_max(SPLAT16(-127), wasm_i16x8_min(SPLAT16(127), moved)));
+	}
+	if (in)
+		repeat_groups(to, in);
+}
+
+/* In which quarters of a macroblock does the brightness move too much? By its mean, or by the mean square */
+INLINE vec
+moved_light(const vec a[16], const vec b[16], float most, float square)
+{
+	vec out[2];
+	for (int half = 0; half < 2; half++) {
+		vec sum = wasm_i32x4_splat(0), squares = sum;
+		for (int y = 8 * half; y < 8 * half + 8; y++) {
+			const vec low = wasm_i16x8_sub(wasm_u16x8_extend_low_u8x16(a[y]), wasm_u16x8_extend_low_u8x16(b[y]));
+			const vec high = wasm_i16x8_sub(wasm_u16x8_extend_high_u8x16(a[y]), wasm_u16x8_extend_high_u8x16(b[y]));
+			const vec m = wasm_i32x4_dot_i16x8(low, SPLAT16(1)), n = wasm_i32x4_dot_i16x8(high, SPLAT16(1));
+			sum = wasm_i32x4_add(sum, wasm_i32x4_add(wasm_i32x4_shuffle(m, n, 0, 1, 4, 5), wasm_i32x4_shuffle(m, n, 2, 3, 6, 7)));
+			const vec l = wasm_i32x4_dot_i16x8(low, low), h = wasm_i32x4_dot_i16x8(high, high);
+			squares = wasm_i32x4_add(squares, wasm_i32x4_add(wasm_i32x4_shuffle(l, h, 0, 1, 4, 5), wasm_i32x4_shuffle(l, h, 2, 3, 6, 7)));
+		}
+		/* The left quarter is in lanes 0 and 1, and the right one in 2 and 3. */
+		sum = wasm_i32x4_add(sum, wasm_i32x4_shuffle(sum, sum, 1, 0, 3, 2));
+		squares = wasm_i32x4_add(squares, wasm_i32x4_shuffle(squares, squares, 1, 0, 3, 2));
+		out[half] = wasm_v128_or(wasm_i32x4_gt(wasm_i32x4_abs(sum), wasm_i32x4_splat((int) (64 * most))), wasm_i32x4_gt(squares, wasm_i32x4_splat((int) (64 * square))));
+	}
+	return wasm_i32x4_shuffle(out[0], out[1], 0, 2, 4, 6);
+}
+
+INLINE void
+store_sharp(Blocks *b, const vec row[16], const Groups *u, const Groups *v)
+{
+	const vec middle = SPLAT16(128);
+	vec color[8];
+	for (int y = 0; y < 8; y++)
+		color[y] = wasm_u8x16_narrow_i16x8(wasm_i16x8_add(wasm_v128_load(u->of[y + 1] + 1), middle), wasm_i16x8_add(wasm_v128_load(v->of[y + 1] + 1), middle));
+	store_light(b, row);
+	store_colors(b, color);
+}
+
+/* The samples of a macroblock with uneven colors. p is its first pixel. */
 /* Proof: any-loads */
 STEP void
 sharpen(Blocks *b, const uint8_t *p, int stride, const Groups *u, const Groups *v)
@@ -772,21 +929,43 @@ PROMISE(
 	writes(*b)
 )
 {
-	const vec middle = SPLAT16(128);
-	vec row[16], color[8];
-	for (int y = 0; y < 8; y++) {
-		const Neighbours own_u = neighbours_of(u->of[y + 1]), own_v = neighbours_of(v->of[y + 1]);
-		color[y] = wasm_u8x16_narrow_i16x8(wasm_i16x8_add(own_u.own, middle), wasm_i16x8_add(own_v.own, middle));
-		for (int k = 0; k < 2; k++) {
-			const Neighbours other_u = neighbours_of(u->of[y + 2 * k]), other_v = neighbours_of(v->of[y + 2 * k]);
-			vec mixed_u[2], mixed_v[2];
-			mix_tints(mixed_u, &own_u, &other_u);
-			mix_tints(mixed_v, &own_v, &other_v);
-			row[2 * y + k] = right_row(p + (2 * y + k) * stride, mixed_u, mixed_v, &SHADES);
+	vec row[16];
+	find_light(row, p, stride, u, v, NULL);
+	store_sharp(b, row, u, v);
+}
+
+/* The same if some of them are very different. A decoder mixes them, and cuts off what is brighter than white or darker than black. So
+ * the light of the groups isn't that of the source, and this moves their colors a bit. `allowed` is how much the mean of 8 x 8 samples may
+ * be wrong at this quality, in levels. The colors and the brightness together don't take more than about half of that. */
+/* Proof: any-loads */
+STEP void
+sharpen_strong(Blocks *b, const uint8_t *p, int stride, const Groups *u, const Groups *v, const Inside *in, float allowed)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
+	needs(object(u, sizeof(Groups)) && object(v, sizeof(Groups)))
+	writes(*b)
+)
+{
+	const float color = 224.f / 255 * allowed, light = 219.f / 255 * allowed;
+	vec row[16], other[16], keep = wasm_i32x4_splat(0);
+	Moves moves;
+	Groups new_u, new_v;
+	find_light(row, p, stride, u, v, &moves);
+	const int any = limit_moves(moves.u, .4f * color, .75f * color) | limit_moves(moves.v, .4f * color, .75f * color);
+	for (int i = 0; i < 2 && any; i++) {
+		move_colors(&new_u, u, moves.u, keep, in);
+		move_colors(&new_v, v, moves.v, keep, in);
+		find_light(other, p, stride, &new_u, &new_v, NULL);
+		const vec moved = moved_light(row, other, .5f * light, 1.5625f * light * light);
+		if (!wasm_v128_any_true(moved)) {
+			store_sharp(b, other, &new_u, &new_v);
+			return;
 		}
+		keep = moved;
+		if (wasm_i32x4_all_true(moved))
+			break;
 	}
-	store_light(b, row);
-	store_colors(b, color);
+	store_sharp(b, row, u, v);
 }
 
 /* The colors of a macroblock from planes */
@@ -1083,6 +1262,7 @@ typedef struct {
 	int effort;
 	int stride, width, height;
 	int above, below;            /* so many more rows of pixels before and behind these are there: up to 2 */
+	float allowed;               /* how much the mean of 8 x 8 samples may be wrong, in levels, or 0 if colors shouldn't move */
 } Strip;
 
 INLINE int
@@ -1467,7 +1647,7 @@ import_clear(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left, 
 		const int comparison = comparison_for(s);
 		if (comparison != NOT_COMPARED)
 			filled = sharpen_seen(row, color, s, left,
-				uneven_groups(color, 1, comparison == ONLY_GROUPS ? STRONG_GROUPS : UNEVEN_GROUPS), most);
+				above(compare_groups(color, 1), comparison == ONLY_GROUPS ? STRONG_GROUPS : UNEVEN_GROUPS), most);
 		store_clear_light(b, row);
 	}
 	else
@@ -1601,7 +1781,7 @@ PROMISE(
 
 /* Sharpen a macroblock at an edge of the picture. It needs a copy, because there are no pixels behind the edge. */
 static void
-sharpen_edge(Blocks *b, const Strip *s, int left)
+sharpen_edge(Blocks *b, const Strip *s, int left, int strong)
 PROMISE(
 	needs(object(b, sizeof(Blocks)) && STRIP(s) && !s->y && left >= 0 && left % 16 == 0 && left < s->width)
 	writes(*b)
@@ -1614,7 +1794,10 @@ PROMISE(
 		return;
 	repeat_groups(&u, &in);
 	repeat_groups(&v, &in);
-	sharpen(b, (const uint8_t *) (copy + 42), 80, &u, &v);
+	if (strong)
+		sharpen_strong(b, (const uint8_t *) (copy + 42), 80, &u, &v, &in, s->allowed);
+	else
+		sharpen(b, (const uint8_t *) (copy + 42), 80, &u, &v);
 }
 
 /* Are all pixels of a macroblock and the two around it on each side opaque? At the edges of the picture, this can say no. */
@@ -1650,16 +1833,19 @@ import_sharp(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left)
 		return 1 + !!uneven;
 	if (!uneven && !uneven_edges(s, left))
 		return 0;
-	const int whole = left && left + 18 <= s->width && s->height == 16 && s->above == 2 && s->below == 2;
+	const int whole = left && left + 18 <= s->width && s->height == 16 && s->above == 2 && s->below == 2, strong = uneven & 4 && s->allowed > 0;
 	if (!whole) {
-		sharpen_edge(b, s, left);
+		sharpen_edge(b, s, left, strong);
 		return 0;
 	}
 	Groups u, v;
 	const uint8_t *const from = s->bgra + 4 * (left - 2);
 	if (find_groups(&u, &v, from, s->stride))
 		return 0;
-	sharpen(b, from + 2 * s->stride + 8, s->stride, &u, &v);
+	if (strong)
+		sharpen_strong(b, from + 2 * s->stride + 8, s->stride, &u, &v, NULL, s->allowed);
+	else
+		sharpen(b, from + 2 * s->stride + 8, s->stride, &u, &v);
 	return 0;
 }
 
@@ -3553,6 +3739,7 @@ PROMISE(
 	Unseen unseen[COLUMNS];
 	if (!strip_of(s, row, &strip))
 		return 0;
+	strip.allowed = v->tuning.allowed;
 	if (strip.alpha) {
 		find_unseen(&strip, unseen);
 		strip.unseen = unseen;

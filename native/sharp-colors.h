@@ -367,6 +367,21 @@ right_light(vec pixels, vec uv, const Shades *s)
 	return wasm_v128_bitselect(brightness_of(gray, s), usual, other);
 }
 
+/* What a decoder shows for eight pixels with this brightness and these colors, which are less 128 and times 16: blue, green and red */
+INLINE void
+shown_with_colors(vec out[3], vec light, vec u, vec v)
+{
+	/* In eighths of a level. 9539 is 8 / 32 * 255 / 219 * 2^15, and the others are half of what libwebp adds for a level of these colors. */
+	const vec gray = wasm_i16x8_add(wasm_i16x8_q15mulr_sat(wasm_i16x8_shl(wasm_i16x8_sub(light, SPLAT16(16)), 5), SPLAT16(9539)), SPLAT16(4));
+	const vec more[3] = {
+		wasm_i16x8_add(u, wasm_i16x8_q15mulr_sat(u, SPLAT16(282))),
+		wasm_i16x8_add(wasm_i16x8_q15mulr_sat(u, SPLAT16(-6418)), wasm_i16x8_q15mulr_sat(v, SPLAT16(-13319))),
+		wasm_i16x8_q15mulr_sat(v, SPLAT16(26149)),
+	};
+	for (int i = 0; i < 3; i++)
+		out[i] = wasm_i16x8_max(SPLAT16(0), wasm_i16x8_min(SPLAT16(255), wasm_i16x8_shr(wasm_i16x8_add(gray, more[i]), 3)));
+}
+
 /* A row of 16 pixels */
 INLINE vec
 right_row(const uint8_t *p, const vec u[2], const vec v[2], const Shades *s)
