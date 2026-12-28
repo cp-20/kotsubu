@@ -715,14 +715,14 @@ PROMISE(
 	vp8l_free(v);
 	if (status) {
 		free(b.data);
-		return 0;
+		return hidden;
 	}
 	put_file(b.data, b.size);
 	*file = b;
 	return hidden;
 }
 
-/* The same, but without the influence of these colors, unless they have to stay. Resizing removes them. */
+/* The same, but without the influence of these colors, unless they have to stay. */
 static void
 make_lossless(Image *img, Buffer *file)
 PROMISE(
@@ -733,7 +733,7 @@ PROMISE(
 {
 	const int hidden = lossless_file(img, file);
 	exchanged(img->width, img->height);
-	if (hidden && !img->lossless && !img->resized && clear_colors((uint32_t *) img->frame, product(img->height, img->width))) {
+	if (hidden && !img->lossless && clear_colors((uint32_t *) img->frame, product(img->height, img->width))) {
 		free(file->data);
 		*file = (Buffer) { 0 };
 		(void) lossless_file(img, file);
