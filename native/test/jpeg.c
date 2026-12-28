@@ -1754,6 +1754,51 @@ check_row(const char *name, const int16_t *levels, const uint16_t *steps, int n,
 		printf("samples of transforms: up to %.3f, %.3f, %.3f and %.3f wrong\n", errors[0].most, errors[1].most, errors[2].most, errors[3].most);
 }
 
+/* Steps of 16 bits at all four sizes, and a block with one among ordinary blocks. */
+static void
+check_wide_steps(void)
+{
+	static const uint16_t values[] = { 256, 32767, 32768, 65535 };
+	static int16_t levels[64 * 8];
+	uint16_t steps[64];
+	for (int n = 1; n <= 8; n *= 2) for (int s = 0; s < 4; s++) {
+		for (int i = 0; i < 64; i++)
+			steps[i] = values[s];
+		const int positions[] = { 0, n == 1 ? 0 : 1, n * n - 1 };
+		for (int p = 0; p < 3; p++) {
+			if (p && positions[p] == positions[p - 1])
+				continue;
+			for (int level = -2; level <= 2; level++) {
+				if (!level)
+					continue;
+				memset(levels, 0, sizeof(levels));
+				for (int b = 0; b < 8; b++)
+					levels[n * n * b + positions[p]] = level;
+				check_row("steps of 16 bits", levels, steps, n, 8);
+			}
+		}
+	}
+	for (int n = 1; n <= 8; n *= 2) for (int s = 0; s < 4; s++) {
+		const int positions[] = { 0, n == 1 ? 0 : 1, n * n - 1 };
+		for (int p = 0; p < 3; p++) {
+			if (p && positions[p] == positions[p - 1])
+				continue;
+			for (int i = 0; i < 64; i++)
+				steps[i] = 1 + (i * 3 + 2) % 7;
+			steps[positions[p]] = values[s];
+			for (int level = -1; level <= 1; level += 2) {
+				memset(levels, 0, sizeof(levels));
+				for (int b = 0; b < 8; b++) {
+					levels[n * n * b] = 2;
+					if (b == 3)
+						levels[n * n * b + positions[p]] += level;
+				}
+				check_row("a wide step between ordinary ones", levels, steps, n, 8);
+			}
+		}
+	}
+}
+
 /* Blocks from pictures, and with levels and steps which no picture has. Those next
  * to what the usual transforms can do are the most difficult ones. */
 static void
@@ -2203,6 +2248,7 @@ int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 3000);
+	check_wide_steps();
 	check_transforms(20 * n);
 	check_large_sums();
 	check_segments();
