@@ -210,10 +210,21 @@ add_pixel(Item *to, uint32_t value, uint32_t *cache, int shift, int each)
 	return to + (known ? 1 : each);
 }
 
+#ifdef GROUPS_SAYS
+#include "proofs/memory/vp8l-items.h"
+#endif
+
 /* Add a length or the code of a distance: a prefix, and the up to 18 bits
  * after it. */
 INLINE Item *
 add_number(Item *to, unsigned x, unsigned first)
+GROUPS_MEANS(PROMISE(
+	needs(object(to, 4 * sizeof(Item)) && x >= 1 && x <= 1 << 20 && (first == LITERALS || first == FARS))
+	writes(bytes(to, 4 * sizeof(Item)))
+	gives(returned == before(to) + NUMBER_ITEMS(x))
+	gives(before(to)[0] == ITEM(NUMBER_ITEM(x, first, 0)) && (NUMBER_ITEMS(x) < 2 || before(to)[1] == ITEM(NUMBER_ITEM(x, first, 1))))
+	gives((NUMBER_ITEMS(x) < 3 || before(to)[2] == ITEM(NUMBER_ITEM(x, first, 2))) && (NUMBER_ITEMS(x) < 4 || before(to)[3] == ITEM(NUMBER_ITEM(x, first, 3))))
+))
 {
 	if (--x < 2) {
 		*to++ = ITEM(first + x);

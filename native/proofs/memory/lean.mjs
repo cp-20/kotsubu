@@ -56,8 +56,9 @@ const programs = [
     { source: "proofs/memory/webp-written.h", knows: "KNOWS_WRITTEN", uses: ["webp_writes_canvas", "webp_writes_profile", "webp_writes_plays", "webp_writes_frame"], target: "WebpWrittenFollowed.lean", space: "Kotsubu.Spec.Webp.WrittenFollowed", what: "webp-written.h", functions: /^webp_writes_/ },
     { source: "apng.c", target: "ApngFollowed.lean", space: "Kotsubu.Spec.Png.FramesFollowed", what: "apng-walk.h", functions: /^apng_says_/ },
     { source: "proofs/memory/vp8l-steps.h", uses: "all", target: "Vp8lStepsFollowed.lean", space: "Kotsubu.Spec.Vp8l.StepsFollowed", what: "vp8l-steps.h", functions: /^steps_/ },
-    { source: "vp8l.c vp8l-writer.c", whole: true, given: ["output_write", "output_space", "output_used"], target: "WriterFollowed.lean", space: "Kotsubu.Spec.Writer.Followed", what: "native/vp8l.c and native/vp8l-writer.c",
-        functions: /^(make_lengths|vp8l_(plan|write)_plain)$/ },
+    { source: "vp8l.c vp8l-writer.c vp8l-any.c", whole: true, given: ["output_write", "output_space", "output_used"], target: "WriterFollowed.lean", space: "Kotsubu.Spec.Writer.Followed", what: "native/vp8l.c, native/vp8l-writer.c and native/vp8l-any.c",
+        functions: /^(make_lengths|vp8l_(plan|write)_plain|write_items|fill_raw|write_index_codes|write_table_head)$/ },
+    { source: "vp8l-any.c", knows: "GROUPS_SAYS", uses: ["items_say_count", "items_say_number"], target: "WriterItemsFollowed.lean", space: "Kotsubu.Spec.Writer.ItemsFollowed", what: "vp8l-items.h", functions: /^items_say_(count|number)$/ },
     { source: "bmp.c", target: "BmpFollowed.lean", space: "Kotsubu.Spec.Bmp.Followed", what: "bitmap.h", functions: /^bitmap_says_/ },
 ];
 
@@ -89,16 +90,34 @@ const operations = { shl: (a, b) => a << b, lshr: (a, b) => a >> b, "+": (a, b) 
 const camel = name => name.replace(/_+(\w)/g, (_, c) => c.toUpperCase()).replace(/^(at|by|do|end|from|fun|have|if|in|let|match|opaque|open|section|show|then|variable|where|with)$/, "«$1»"), title = name => camel(name).replace(/^./, c => c.toUpperCase());
 const indented = text => text.split("\n").map(l => "  " + l).join("\n");
 
-/** The symbols of several files. A function with its code counts more than its declaration. */
-export function joined(all) {
-    const symbols = {};
-    for (const some of all) for (const [name, x] of Object.entries(some)) if (!(symbols[name]?.value?.id === "code" && x.value?.id !== "code")) symbols[name] = x;
+/** The symbols of several files. A function with its code counts more than its declaration. Two files can have different static functions or
+ *  variables of the same name: those of a later file get its name, too. No type can be another one there. */
+export function joined(all, files = []) {
+    const symbols = {}, hasValue = x => !x?.isType && ["code", "array", "struct", "constant"].includes(x?.value?.id), place = x => `${x.location.file}:${x.location.line}`;
+    const membersOf = x => (x.type?.namedSub?.components?.sub ?? []).map(c => [c.namedSub.name.id, c.namedSub.type.id, c.namedSub.type.namedSub?.width?.id ?? c.namedSub.type.namedSub?.identifier?.id ?? ""].join(" ")).join("\n");
+    all.forEach((some, i) => {
+        const clash = Object.keys(some).filter(name => !name.includes("::") && hasValue(symbols[name]) && hasValue(some[name]) && place(symbols[name]) !== place(some[name]));
+        const other = files[i]?.split("/").pop().replace(/\W/g, "_"), names = new Map(clash.map(name => [name, `${name}_in_${other}`]));
+        const renamed = id => { const [first, ...rest] = id.split("::"); return names.has(first) ? [names.get(first), ...rest].join("::") : id; };
+        const walk = x => {
+            if (!x || typeof x !== "object") return;
+            if (x.namedSub?.identifier && names.has(x.namedSub.identifier.id.split("::")[0])) x.namedSub.identifier.id = renamed(x.namedSub.identifier.id);
+            if (x.namedSub?.["#identifier"]) x.namedSub["#identifier"].id = renamed(x.namedSub["#identifier"].id);
+            Object.values(x).forEach(walk);
+        };
+        if (names.size) walk(some);
+        for (const [name, x] of Object.entries(some)) {
+            if (x.isType && symbols[name]?.isType && membersOf(x) && membersOf(symbols[name]) && membersOf(x) !== membersOf(symbols[name])) throw new Error(`two files have a different type ${name}`);
+            const own = renamed(name);
+            if (!(symbols[own]?.value?.id === "code" && x.value?.id !== "code")) symbols[own] = x;
+        }
+    });
     return symbols;
 }
 
 /** The name of the Lean file for a program, and its text */
 export function translated(program) {
-    const { source, target, space, what, functions, whole = false, given = [], memberArrays = whole } = program, symbols = program.symbols ?? joined(source.split(" ").map(s => symbolsOf(s, program))), used = { State: new Map(), Any: new Map() }, tables = new Map(), constants = new Map(), records = new Map(), names = new Map(), done = new Map();
+    const { source, target, space, what, functions, whole = false, given = [], memberArrays = whole } = program, symbols = program.symbols ?? joined(source.split(" ").map(s => symbolsOf(s, program)), source.split(" ").map(s => s.replace(/\.c$/, ""))), used = { State: new Map(), Any: new Map() }, tables = new Map(), constants = new Map(), records = new Map(), names = new Map(), done = new Map();
     const fail = (x, why) => { throw new Error(`${source}: ${why}: ${JSON.stringify(x).slice(0, 400)}`); };
     const follow = type => {
         while (/^(struct|union|c_enum)_tag$|^symbol_type$/.test(type.id)) type = symbols[nameOf(type)].type;
@@ -151,6 +170,7 @@ export function translated(program) {
     let blocks = 0, scope = { memory: false, given: false, depth: 0, breaks: [] }; // what the current function uses, and the loops around this place
     const memory = () => { scope.memory = true; return current ? "s.memory" : "memory"; };
     const some = (x, is) => !!x && typeof x === "object" && (is(x) || (x.sub ?? []).some(y => some(y, is)));
+    const uncast = x => { while (x.id === "typecast" && isPointed(x)) x = x.sub[0]; return x; };
     /** A pointer without its casts. They can hide what it points to (void, a vector), but not make other numbers of it. */
     const bare = x => {
         let inner = x;
@@ -164,6 +184,12 @@ export function translated(program) {
     const alike = (a, b) => (a = follow(a), b = follow(b), a.id === b.id && (["signedbv", "unsignedbv"].includes(a.id) ? width(a) === width(b) : a.id === "array" ? alike(a.sub[0], b.sub[0]) && !!a.namedSub.size?.id && !!b.namedSub.size?.id && constant(a.namedSub.size) === constant(b.namedSub.size) : a === b || a.id === "bool" || a.id === "c_bool"));
     /** What is read or written behind a pointer has to be what is there, also behind (void *) or a vector */
     const direct = p => alike(follow(typeOf(p)).sub[0], follow(typeOf(bare(p))).sub[0]) ? p : fail(p, "other numbers behind a pointer");
+    /** *(const T *) ((const uint8_t *) p + n) for a pointer p to T: p, and the number of bytes n */
+    const byBytes = x => {
+        const sum = x.id === "typecast" && isPointed(x) && x.sub[0].id === "+" ? x.sub[0] : null, start = sum?.sub.find(isPointed);
+        if (start?.id !== "typecast" || follow(follow(typeOf(start)).sub[0]).id !== "unsignedbv" || width(follow(follow(typeOf(start)).sub[0])) !== 8 || sum.sub.length !== 2) return null;
+        return kindOf(start.sub[0]) === "array" && bare(start.sub[0]).id === "symbol" && alike(follow(typeOf(x)).sub[0], follow(typeOf(start.sub[0])).sub[0]) ? [start.sub[0], sum.sub.find(y => y !== start)] : null;
+    };
     const isNull = x => {
         while (x.id === "typecast" && follow(typeOf(x)).id === "pointer") x = x.sub[0];
         return x.id === "constant" && (x.namedSub.value.id === "NULL" || /^0+$/.test(x.namedSub.value.id));
@@ -171,14 +197,14 @@ export function translated(program) {
     const isPointed = x => !!x?.namedSub?.type && follow(typeOf(x)).id === "pointer";
     /** How a parameter is there in Lean: as a place if its function looks in front of it, or takes a difference. */
     const kindOfParameter = (body, name, pure = false) => {
-        const isIt = x => isPointed(x) && (bare(x).id === "symbol" ? nameOf(bare(x)) === name : bare(x).id === "+" && bare(x).sub.some(isIt));
-        if (some(body, x => x.id === "-" && x.sub.some(isIt))) return "pointer";
+        const isIt = x => isPointed(x) && (x = uncast(x), x.id === "symbol" ? nameOf(x) === name : x.id === "+" && x.sub.some(isIt));
+        if (some(body, x => x.id === "-" && x.sub.some(isIt) || whole && isEffect(x, "function_call") && nameOf(x.sub[0]) === "memcpy" && isIt(x.sub[1].sub[0]))) return "pointer";
         // The others begin where their promise says object(). Then no number of a place is negative.
         return some(body, x => x.id === "+" && isIt(x) && x.sub.some(y => !isIt(y) && some(y, z => z.id === "unary-" || pure && z.id === "-" && isSigned(typeOf(z))))) ? "view" : "array";
     };
     /** Whether a function uses a signed number as a place behind this parameter, or gives it to another one that could */
     const signedPlaces = (body, name) => {
-        const isIt = x => isPointed(x) && (bare(x).id === "symbol" ? nameOf(bare(x)) === name : bare(x).id === "+" && bare(x).sub.some(isIt));
+        const isIt = x => isPointed(x) && (x = uncast(x), x.id === "symbol" ? nameOf(x) === name : x.id === "+" && x.sub.some(isIt));
         const signed = y => {
             while (y.id === "typecast" && isSigned(typeOf(y)) && isSigned(follow(typeOf(y.sub[0])))) y = y.sub[0];
             const n = constant(y);
@@ -193,15 +219,26 @@ export function translated(program) {
         for (const [, name] of texts.get(file).matchAll(/^\s*#\s*include "([^"]+)"/gm)) read(resolve(file, "..", name));
     };
     if (whole) for (const file of source.split(" ")) read(resolve(native, file));
-    // CBMC reads the code for another target. simd.h asks for it, but the functions in it are in `vectors`.
-    for (const [file, text] of texts) {
+    // CBMC reads the code for another target. simd.h asks for it, but the functions in it are in `vectors`. This looks at each function
+    // that is translated, and at everything outside of functions, such as macros.
+    const sameThere = (file, text) => {
         const other = /\b(__has_feature|__wasm\w*|SIZE_MAX|U?LONG_MAX|long)\b/.exec(text.replace(/\/\*[^]*?\*\//g, "").replace(/\blong\s+long\b/g, ""));
         if (other && !file.endsWith("/simd.h")) throw new Error(`${file}: ${other[0]} isn't the same in WebAssembly`);
-    }
+    };
+    for (const [file, text] of texts) sameThere(file, text.replace(/^\{\n[^]*?^\}/gm, ""));
+    const looked = symbol => {
+        const file = resolve(symbol.location.file), lines = texts.get(file)?.split("\n").slice(symbol.location.line - 1);
+        if (!lines) return fail(symbol.location, "a function from an unknown file");
+        const end = lines.findIndex(l => l === "}" || /^INLINE .*\{ .* \}$/.test(l));
+        sameThere(file, lines.slice(0, end + 1 || undefined).join("\n"));
+        return symbol;
+    };
     const ours = (name, symbol) => symbol?.location?.file?.endsWith("/simd.h") ? fail(symbol.location, `${name}() isn't the one for WebAssembly`) : symbol;
     /** Whether a function has a promise. Then its own proof shows that it never looks in front of an array. */
     const promised = name => {
-        return [...texts.values()].some(text => new RegExp(`\\b${name}\\([^;{}]*\\)\\s*(/\\*[^]*?\\*/\\s*)*PROMISE\\(`).test(text));
+        const [plain, other] = name.split("_in_"), own = other || Object.keys(symbols).some(n => n.startsWith(`${name}_in_`)); // two functions have this name
+        const where = own ? [texts.get(resolve(symbols[name].location.file)) ?? ""] : [...texts.values()];
+        return where.some(text => new RegExp(`\\b${own ? plain : name}\\([^;{}]*\\)\\s*(/\\*[^]*?\\*/\\s*)*PROMISE\\(`).test(text));
     };
     /** A pointer to the first number of a whole array or variable. Nothing is in front of it. */
     const isStart = v => (v = bare(v), isNull(v) || v.id === "symbol" || v.id === "address_of" && (v.sub[0].id === "symbol" || v.sub[0].id === "index" && v.sub[0].sub[0].id === "symbol" && constant(v.sub[0].sub[1]) === 0n));
@@ -299,6 +336,8 @@ export function translated(program) {
         case "symbol": return variable(x);
         case "member": return `${value(a)}.${camel(x.namedSub.component_name.id)}`;
         case "dereference": {
+            const [numbers, offset] = whole && byBytes(a) || [];
+            if (numbers) return `(atByte ${bytes(type)} ${arrayText(numbers)} ${natural(offset)})`;
             direct(a);
             if (!isMemory(typeOf(a))) return value(a);
             if (whole && kindOf(a) !== "array") {
@@ -322,7 +361,10 @@ export function translated(program) {
         case "if": return `((if ${value(a)} then ${value(b)} else ${value(c)}) : ${leanType(type.id === "struct" ? typeOf(x) : type)})`;
         case "=": return `(${value(a)} == ${value(b)})`;
         case "notequal": return `(${value(a)} != ${value(b)})`;
-        case "<": case ">": case "<=": case ">=": return `(decide (${value(a)} ${{ "<=": "≤", ">=": "≥" }[x.id] ?? x.id} ${value(b)}))`;
+        case "<": case ">": case "<=": case ">=":
+            // CBMC proves that both are places in the same array.
+            if (isPointed(a)) return `(decide (${placeOf(a, "pointer")}.place ${{ "<=": "≤", ">=": "≥" }[x.id] ?? x.id} ${placeOf(b, "pointer")}.place))`;
+            return `(decide (${value(a)} ${{ "<=": "≤", ">=": "≥" }[x.id] ?? x.id} ${value(b)}))`;
         case "and": return all("&&");
         case "or": return all("||");
         case "not": return `(!${value(a)})`;
@@ -341,11 +383,13 @@ export function translated(program) {
         case "bitand": case "bitor": case "bitxor": return signed ? converted(unsigned(x, width(type)), type, x) : all({ bitand: "&&&", bitor: "|||", bitxor: "^^^" }[x.id]);
         case "bitnot": return signed ? fail(x, "bits of a signed number") : `(${size} - 1 - ${value(a)})`;
         case "side_effect": if (whole && isEffect(x, "function_call") && nameOf(x.sub[0]) in vectors) return vectors[nameOf(x.sub[0])](...x.sub[1].sub);
-            if (isEffect(x, "function_call")) return called(x, false);
+            if (isEffect(x, "function_call") && nameOf(x.sub[0]) !== "__builtin_expect") return called(x, false);
         // The value of x++ from before
         }
         if (x.id === "before") return x.name;
-        if (whole && x.id === "count_leading_zeros") return `(${width(typeOf(a)) - 1} - Nat.log2 ${value(a)} : Int)`;
+        if (whole && x.id === "rol") return `(rolled ${width(type)} ${value(a)} ${value(b)})`;
+        if (whole && isEffect(x, "function_call") && nameOf(x.sub[0]) === "__builtin_expect") return value(x.sub[1].sub[0]);
+        if (x.id === "count_leading_zeros") return `(${width(typeOf(a)) - 1} - Nat.log2 ${value(a)} : Int)`;
         if (whole && x.id === "count_trailing_zeros") return `(trailingZeros ${width(typeOf(a))} ${value(a)} : Int)`;
         return fail(x, "unknown expression");
     };
@@ -454,14 +498,24 @@ export function translated(program) {
         if (deep && all.some(a => a.places.includes("memory"))) fail(x, "an array in the memory for a function that changes the memory");
     };
     /** What a call changes in the caller: for each such argument, its name and how to give it the value from `field` */
+    /** The array that a pointer to numbers points into, and the place there */
+    const region = v => {
+        v = bare(v);
+        if (v.id === "symbol") return kindOf(v) === "array" ? [v, "0"] : null;
+        if (v.id === "address_of" && v.sub[0].id === "index") return kindOf(v) === "array" ? [v.sub[0].sub[0], natural(v.sub[0].sub[1])] : null;
+        const inner = v.id === "+" && region(v.sub.find(isPointed)), more = inner && v.sub.filter(y => !isPointed(y));
+        return inner ? [inner[0], more.length === 1 ? inner[1] === "0" ? natural(more[0]) : `(${inner[1]} + ${natural(more[0])})` : fail(v, "unknown place")] : null;
+    };
+    /** Some numbers of an array get other values, or all from this place on. The others stay. */
+    const partly = ([root, from], count, text) => update(root, `fun «array index» => if ${from} ≤ «array index»${count === null ? "" : ` ∧ «array index» < ${from} + ${count}`} then ${text} else ${arrayValue(root)} «array index»`);
     const comesBack = (parameters, kindsOf, values, field) => parameters.flatMap((p, i) => {
         const v = bare(values[i]);
         if (follow(typeOf(p)).id !== "pointer" || isConstant(follow(typeOf(p)).sub[0]) || isMemory(typeOf(p)) && kindsOf[i] !== "array") return [];
         const from = `${field}.${camel(p.namedSub["#base_name"].id)}`;
         if (!isMemory(typeOf(p))) return [update(structureOf(v), from)];
-        if (v.id !== "address_of") return v.id === "symbol" && kindOf(v) === "array" ? [update(v, from)] : fail(v, "unknown place");
-        if (v.sub[0].id !== "index") return [update(v.sub[0], `(${from} 0)`)];
-        return constant(v.sub[0].sub[1]) === 0n && kindOf(v) === "array" ? [update(v.sub[0].sub[0], from)] : fail(v, "unknown place");
+        if (v.id === "address_of" && v.sub[0].id !== "index") return [update(v.sub[0], `(${from} 0)`)];
+        const part = region(v) ?? fail(v, "unknown place");
+        return [part[1] === "0" ? update(part[0], from) : partly(part, null, `${from} («array index» - ${part[1]})`)];
     });
     const rootsOf = (name, parameters, values) => [name, ...parameters.flatMap((p, i) => follow(typeOf(p)).id === "pointer" && !isConstant(follow(typeOf(p)).sub[0]) ? [pathOf(values[i])] : [])];
     const setMemory = text => { memory(); touched.add("memory"); return current ? `let s := { s with memory := ${text} }` : `let memory := ${text}`; };
@@ -514,9 +568,17 @@ export function translated(program) {
     /** memset() of an array to zeros, and memcpy() of a whole array or of the bytes of a number */
     const copy = x => {
         const [to, from] = x.sub[1].sub.map(v => isPointed(v) ? bare(v) : v), size = Number(constant(x.sub[1].sub[2]) ?? -1n), first = v => v.id === "address_of" && v.sub[0].id === "index" && constant(v.sub[0].sub[1]) === 0n ? v.sub[0].sub[0] : null, a = first(to);
+        const each = v => bytes(follow(typeOf(v)).sub[0]), into = !a || a && bytes(typeOf(a)) !== size ? isPointed(to) && !(to.id === "address_of" && to.sub[0].id !== "index") && region(to) : null;
+        if (into && size > 0 && size % each(to) === 0 && nameOf(x.sub[0]) === "memset" && constant(from) === 0n) return [partly(into, size / each(to), `(${zeros(follow(typeOf(to)).sub[0])})`)];
+        if (into && size > 0 && size % each(to) === 0 && nameOf(x.sub[0]) === "memcpy" && isPointed(from) && kindOf(from) === "array" && alike(follow(typeOf(to)).sub[0], follow(typeOf(from)).sub[0]))
+            return [partly(into, size / each(to), `${arrayText(from)} («array index» - ${into[1]})`)];
         if (nameOf(x.sub[0]) === "memset") return a && constant(from) === 0n && bytes(typeOf(a)) === size ? [update(a, zeros(typeOf(a)))] : fail(x, "unknown memset()");
         if (from.id === "address_of" && !first(from) && kindOf(to) === "pointer" && follow(typeOf(from.sub[0])).id === "unsignedbv" && bytes(typeOf(from.sub[0])) === size)
             return [setMemory(`${placeOf(to, "pointer")}.store ${memory()} ${size} ${value(from.sub[0])}`)];
+        if (to.id === "address_of" && !first(to) && follow(typeOf(to.sub[0])).id === "unsignedbv" && bytes(typeOf(to.sub[0])) === size && kindOf(from) === "array" && from.id !== "address_of") {
+            const each = bytes(follow(typeOf(from)).sub[0]);
+            return [update(to.sub[0], `partsOf ${8 * each} ${size / each} ${arrayText(from)}`)];
+        }
         const b = first(from);
         if (!a || !b || bytes(typeOf(a)) !== size || bytes(typeOf(b)) !== size || leanType(typeOf(a)) !== leanType(typeOf(b)) || bytes(typeOf(a).sub[0]) !== bytes(typeOf(b).sub[0])) return fail(x, "unknown memcpy()");
         return [update(a, arrayValue(b))];
@@ -685,6 +747,7 @@ export function translated(program) {
             if (whole && e.id === "comma") return run([...steps(e), ...rest], end);
             if (e.id === "typecast" || e.id === "symbol") return hasEffect(e) ? fail(x, "unknown effect") : run(rest, end); // (void) x
             if (current && isEffect(e, "function_call") && (isWhole(nameOf(e.sub[0])) || isGiven(e))) return `${effects(e)[0].join("\n")}\n${run(rest, end)}`;
+            if (current && isEffect(e, "statement_expression")) return run([e.sub[0], ...rest], end); // ({ … }) whose value nobody uses
             if (whole && isCopy(e)) return `${copy(e).join("\n")}\n${run(rest, end)}`;
             if (whole && isEffect(e, "function_call") && isChanger(nameOf(e.sub[0]))) return `${changer(e).join("\n")}\n${run(rest, end)}`;
             if (isEffect(e, "function_call")) {
@@ -769,6 +832,7 @@ export function translated(program) {
         if (wholes.has(name)) return;
         const symbol = ours(name, symbols[name]), caller = [current, used.State, loops, scope, written, views, touched];
         if (symbol?.value?.id !== "code") throw new Error(`${source}: there is no function ${name}`);
+        if (whole) looked(symbol);
         loops = { count: 0, texts: [] };
         scope = { memory: false, given: false, depth: 0, breaks: [] };
         written = null;
@@ -807,6 +871,7 @@ export function translated(program) {
         current = null;
         scope = { memory: false, given: false, depth: 0, breaks: [] };
         if (symbol?.value?.id !== "code") throw new Error(`${source}: there is no function ${name}`);
+        if (whole) looked(symbol);
         const result = symbol.type.namedSub.return_type, changes = result.id === "empty", own = [], ways = [];
         done.set(name, { changes, kept: [] });
         for (const p of symbol.type.namedSub.parameters.sub ?? []) {
@@ -850,7 +915,7 @@ export function translated(program) {
     const all = [...tables.values(), ...records.values(), ...constants.values(), ...whole ? [] : [structure("State"), structure("Any")], ...[...givens.values()].map(([gave]) => gave),
         ...givens.size ? [`/-- The functions that are only here with their types -/\nstructure Given where\n${[...givens.values()].map(([, type]) => type).join("\n")}`] : [], ...[...done.values()].map(d => d.text), ...[...wholes.values()].flatMap(w => w.texts)];
     return [target, [
-        ...whole ? ["import Spec.Loop", .../\b(View|Pointer|Memory|Four|trailingZeros)\b/.test(all.join("\n")) ? ["import Spec.Pointers"] : [], ""] : [], `/-! # What ${whole ? what : join("native/proofs/memory", what)} does`, "", `native/proofs/memory/lean.mjs has written this file from the C code, and explains it there. Don't change it by hand. -/`, "",
+        ...whole ? ["import Spec.Loop", .../\b(View|Pointer|Memory|Four|trailingZeros|rolled|atByte|partsOf)\b/.test(all.join("\n")) ? ["import Spec.Pointers"] : [], ""] : [], `/-! # What ${whole ? what : join("native/proofs/memory", what)} does`, "", `native/proofs/memory/lean.mjs has written this file from the C code, and explains it there. Don't change it by hand. -/`, "",
         "set_option linter.unusedVariables false", "", `namespace ${space}`, "",
         ...all.flatMap(t => [t, ""]), `end ${space}`, ""].join("\n")];
 }

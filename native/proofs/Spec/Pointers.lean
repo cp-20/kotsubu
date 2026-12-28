@@ -1,3 +1,5 @@
+import Spec.Loop
+
 /-! # Pointers and vectors of C functions
 
 What lean.mjs makes of pointers that are more than the name of an array. The proofs of the same functions with CBMC show that
@@ -63,5 +65,16 @@ end Four
 
 /-- The number of zeros below the lowest one of so many bits. In C, x isn't 0. -/
 def trailingZeros (bits x : Nat) : Nat := Nat.log2 (x &&& (2 ^ bits - x))
+
+/-- A number with so many bits whose upper n bits became the lowest ones -/
+def rolled (bits x n : Nat) : Nat := (x <<< n) % 2 ^ bits ||| x >>> (bits - n)
+
+/-- Some numbers of an array as one, as memcpy() makes it. The first one is the lowest part. -/
+def partsOf (bits : Nat) : (count : Nat) → (Nat → Nat) → Nat
+  | 0, _ => 0
+  | count + 1, a => a 0 % 2 ^ bits + 2 ^ bits * partsOf bits count (fun i => a (i + 1))
+
+/-- The number that begins with byte n of an array, if one does -/
+def atByte (size : Nat) (a : Nat → Nat) (n : Nat) : Nat := if n % size = 0 then a (n / size) else unknown "a number between two others"
 
 end Kotsubu.Spec
