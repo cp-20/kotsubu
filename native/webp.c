@@ -1967,8 +1967,8 @@ enum { MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, WHOLE_WORK = 1 << 26, L
 #define VISIBLE_SIZE(m) PRODUCT((m)->height, (m)->width)
 #define MOVIE_STATE(say, m) say(growing((m)->head, (m)->begun, HEADER)) \
 	say(!(m)->begun || (HEAD_RIGHT(m) && HEAD_FLAGS(m))) \
-	say((m)->begun ? FRAMES_RIGHT(m) && NUMBERS_RIGHT(m) && ((m)->calls.inside || CALL_DONE(m)) : (m)->is_png || (m)->out.size == 0) \
-	say(ONE_OR_NONE((m)->calls.inside)) \
+	say((m)->begun ? FRAMES_RIGHT(m) && NUMBERS_RIGHT(m) && (running || CALL_DONE(m)) : (m)->is_png || (m)->out.size == 0) \
+	say(!!(m)->calls.inside == running) \
 	say(growing((m)->before, (m)->remembers, 4 * PRODUCT((m)->height, (m)->width))) \
 	say(growing((m)->vp8l, (m)->codes, sizeof(Vp8l))) VP8L_STATE(say, (m)->codes, (m)->vp8l) \
 	say(BUFFER(&(m)->coded)) LOSSY_STATE(say, &(m)->lossy) \
@@ -1981,46 +1981,43 @@ enum { MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, WHOLE_WORK = 1 << 26, L
 	say(growing((m)->saved, (m)->slots, PRODUCT((m)->slots, SLOT_BYTES((m)->width, (m)->height)))) \
 	say(growing((m)->png, (m)->has_png, png_movie_bytes))
 
+/* For open_movie() and check_movie(): is one of the calls that ask for a frame running? The functions in such a call have to know that it is, from their
+ * own needs(). All others begin and end between two calls. */
+enum { BETWEEN_CALLS, IN_CALL };
+
 /* Nobody else can see what is in a movie, so callers have no promise about it.
  * Each function that they call has two parts. First, this one tells the proof
  * what the last call has left behind. In the end, check_movie() proves the
  * same again, if the call changed anything.
+ * That includes that no call is running between two calls: whoever says so has to end like that, too.
  * Proof: trusted */
 static inline void
-open_movie(Movie *m)
+open_movie(int running, Movie *m)
 PROMISE(
-	needs(object(m, sizeof(Movie)))
+	needs(object(m, sizeof(Movie)) && (running == BETWEEN_CALLS || (running == IN_CALL && m->calls.inside)))
 	writes(pointer(m->head), pointer(m->before), pointer(m->vp8l), pointer(m->coded.data), pointer(m->lossy.vp8), pointer(m->lossy.vp8l),
 		pointer(m->lossy.plane), pointer(m->lossy.alpha.data), pointer(m->hidden), pointer(m->visible), pointer(m->screen), pointer(m->seen), pointer(m->pixels), pointer(m->lossy.exact.data), pointer(m->saved), pointer(m->png))
 	gives(MOVIE_SIZES(m))
 	MOVIE_STATE(gives, m)
 )
 {
-	(void) m;
+	(void) running, (void) m;
 }
 
 static inline void
-check_movie(const Movie *m)
+check_movie(int running, const Movie *m)
 PROMISE(
-	needs(object(m, sizeof(Movie)))
+	needs(object(m, sizeof(Movie)) && (running == BETWEEN_CALLS || (running == IN_CALL && m->calls.inside)))
 	needs(MOVIE_SIZES(m))
 	MOVIE_STATE(needs, m)
 	writes()
 )
 {
-	(void) m;
+	(void) running, (void) m;
 }
 
 #ifdef CBMC
-/* Only for proofs: a call begins, and it asks for a frame with this time. Only call_begins() and call_ends() change m->calls.inside, and each call
- * that begins also ends. So this is 0 between two calls. Proof: trusted */
-static inline void
-between_calls(const Movie *m)
-PROMISE(needs(object(m, sizeof(Movie))) writes() gives(!m->calls.inside))
-{
-	(void) m;
-}
-
+/* Only for proofs: a call begins, and it asks for a frame with this time. The same function has to end it. */
 static inline void
 call_begins(Movie *m, unsigned duration)
 PROMISE(
@@ -2080,7 +2077,7 @@ movie_new(const Image *img, const Settings *config)
 	if (slots)
 		m->saved = malloc(slot_start(slots - 1, slots, slot) + slot);
 	m->slots = m->saved ? slots : 0;
-	check_movie(m);
+	check_movie(BETWEEN_CALLS, m);
 	return m;
 }
 
@@ -2089,7 +2086,7 @@ movie_free(Movie *m)
 {
 	if (!m)
 		return;
-	open_movie(m);
+	open_movie(BETWEEN_CALLS, m);
 	png_movie_free(m->png);
 	if (m->lossy.open)
 		lossy_close(&m->lossy);
@@ -2205,7 +2202,7 @@ movie_remember(Movie *m, const Image *img)
 	m->brief = m->careful;
 	if (!m->brief || !m->frames || !m->config.lossless)
 		return 1;
-	open_movie(m);
+	open_movie(BETWEEN_CALLS, m);
 	if (img->width == m->width && img->height == m->height) {
 		const uint32_t size = picture_size(m->width, m->height);
 		exchanged(m->width, m->height);
@@ -2215,7 +2212,7 @@ movie_remember(Movie *m, const Image *img)
 		if (m->remembers)
 			memcpy(m->before, img->frame, size);
 	}
-	check_movie(m);
+	check_movie(BETWEEN_CALLS, m);
 	return m->remembers;
 }
 
@@ -2231,8 +2228,7 @@ PROMISE(
 	gives(returned || (STARTED(m, img) && m->frames >= 0 && m->waiting >= 0 && m->waiting <= VP8_QUEUE && !m->calls.inside && NUMBERS_RIGHT(m) && CALL_DONE(m)))
 )
 {
-	open_movie(m);
-	only_proof(between_calls(m);)
+	open_movie(BETWEEN_CALLS, m);
 	int status = 0;
 	if (m->is_png || img->width != m->width || img->height != m->height)
 		status = 500;
@@ -2241,7 +2237,7 @@ PROMISE(
 	else if (!m->begun)
 		status = begin(m, img);
 	m->profile = img->profile.size ? chunk_size(img->profile.size) : 0;
-	check_movie(m);
+	check_movie(BETWEEN_CALLS, m);
 	return status;
 }
 
@@ -3035,7 +3031,7 @@ pick_pixels(Movie *m, const Image *img, const uint16_t *marks, Rect squares, Pic
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)))
 	needs(IN_CANVAS(squares, img->width, img->height))
-	needs(STARTED(m, img) && PART_OF(p->q.rect, img->width, img->height))
+	needs(STARTED(m, img) && m->calls.inside && PART_OF(p->q.rect, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), p->q.rect, p->q.blend, p->q.same, p->from, p->hides, p->exact, p->clear, heap)
 	gives(STARTED(m, img) && PICKED(m, p))
@@ -3046,7 +3042,7 @@ PROMISE(
 	const int w = img->width, h = img->height, first = !m->frames;
 	const Rect changed = p->q.rect;
 	Rect r = changed;
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	exchanged(w, h);
 	p->from = ALL_PIXELS;
 	p->hides = 0;
@@ -3107,7 +3103,7 @@ PROMISE(
 	const Shown s = { .areas = { { pixels, stride, 4 * r.w, r.h } } };
 	/* An earlier frame with the same pixels could have losses. */
 	p->q.same = p->exact ? PICTURE : find_repeated(m, &s, r);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 }
 
 /* In promises: what the functions that write a frame, or queue it, have in common */
@@ -3125,7 +3121,7 @@ PROMISE(
 	gives(returned || OWES_NOTHING(m))
 )
 {
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	int stride;
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
 	const int status = add_lossless(m, m->vp8l, p->q, pixels, stride);
@@ -3133,7 +3129,7 @@ PROMISE(
 		m->whole_bytes = m->coded.size;
 		m->whole_area = product(p->q.rect.h, p->q.rect.w);
 	}
-	check_movie(m);
+	check_movie(IN_CALL, m);
 	return status;
 }
 
@@ -3169,9 +3165,9 @@ PROMISE(
 {
 	(void) img;
 	(void) p;
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	const int status = open_encoders(m);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 	return status;
 }
 
@@ -3184,11 +3180,11 @@ PROMISE(
 	gives(returned >= 0 && (returned || OWES_NOTHING(m)))
 )
 {
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	int stride;
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
 	const int status = add_behind_queue(m, p->q, pixels, stride);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 	return status;
 }
 
@@ -3201,11 +3197,11 @@ PROMISE(
 	gives(returned == TOO_LARGE ? m->waiting == 0 && OWES(m, p->q) : returned || OWES_NOTHING(m))
 )
 {
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	int stride;
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
 	const int status = add_pixels(m, p->q, pixels, stride, p->hides ? m->hidden : NULL, p->from == VISIBLE_ONLY ? m->visible : NULL);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 	return status;
 }
 
@@ -3218,7 +3214,7 @@ PROMISE(
 	gives(returned || OWES_NOTHING(m))
 )
 {
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	close_encoders(m);
 	int stride;
 	const uint8_t *const pixels = picked_pixels(m, img, p, &stride);
@@ -3226,7 +3222,7 @@ PROMISE(
 	Queued q = p->q;
 	q.blend &= p->from != VISIBLE_ONLY;
 	const int status = q.same == PICTURE ? add_plain(m, q, pixels, stride) : repeat_frame(m, q, m->frames);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 	return status;
 }
 
@@ -3272,7 +3268,7 @@ PROMISE(
 {
 	const int w = img->width, h = img->height;
 	const Rect r = p->q.rect;
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	exchanged(w, h);
 	(void) product(h, w);
 	if (m->remembers && !m->brief && changed)
@@ -3291,7 +3287,7 @@ PROMISE(
 		m->coded = (Buffer) { 0 };
 	}
 	leave_frame(m, p);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 }
 
 /* The marks of a frame for a PNG file, if the source has none. NULL if they are unknown. The last canvas
@@ -3308,7 +3304,7 @@ PROMISE(
 {
 	const int w = img->width, h = img->height;
 	const uint16_t *marks = NULL;
-	open_movie(m);
+	open_movie(BETWEEN_CALLS, m);
 	const uint32_t size = picture_size(w, h), words = product(h, MARK_WORDS(w));
 	exchanged(w, h);
 	if (!m->has_png && !m->careful && w == m->width && h == m->height && !m->leaves) {
@@ -3327,7 +3323,7 @@ PROMISE(
 		mark_changes(img->frame, w, h, r, (uint8_t *) m->screen, m->seen);
 		marks = m->seen;
 	}
-	check_movie(m);
+	check_movie(BETWEEN_CALLS, m);
 	return marks;
 }
 
@@ -3342,7 +3338,7 @@ PROMISE(
 {
 	const PngPicture canvas = { .pixels = img->frame, .w = img->width, .h = img->height };
 	exchanged(img->width, img->height);
-	open_movie(m);
+	open_movie(BETWEEN_CALLS, m);
 	if (!m->has_png) {
 		place_output(m);
 		m->png = png_movie_new(&canvas);
@@ -3352,7 +3348,7 @@ PROMISE(
 	/* Leave the memory for the next frame. */
 	if (good && m->careful)
 		png_movie_trim(m->png);
-	check_movie(m);
+	check_movie(BETWEEN_CALLS, m);
 	return good ? 0 : 413;
 }
 
@@ -3363,7 +3359,7 @@ PROMISE(
 	writes(whole(m), *out, heap)
 )
 {
-	open_movie(m);
+	open_movie(BETWEEN_CALLS, m);
 	/* Without a frame, there is nothing to show. */
 	const int status = !m->has_png ? 422 : png_movie_finish(m->png, loops, &m->out) ? 0 : 413;
 	if (!status) {
@@ -3373,7 +3369,7 @@ PROMISE(
 		m->png = NULL;
 		m->has_png = 0;
 	}
-	check_movie(m);
+	check_movie(BETWEEN_CALLS, m);
 	return status;
 }
 
@@ -3388,11 +3384,11 @@ PROMISE(
 	gives(STARTED(m, img) && m->hides == before(m->hides) && m->calls.inside && OWES_NOTHING(m))
 )
 {
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	exchanged(m->width, m->height);
 	if (m->lossy.open && m->lossy.count && m->waiting && m->room)
 		code_exact(m, (const uint32_t *) img->frame, changed, marks, clear);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 }
 
 /* Write a large picture in the smaller way. The next one needs its memory. */
@@ -3405,11 +3401,11 @@ PROMISE(
 )
 {
 	(void) img; /* only for the promise */
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	m->alone = 0;
 	/* The queue only has this frame, which isn't one of m->frames yet. */
 	const int status = flush(m, m->frames);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 	return status;
 }
 
@@ -3420,11 +3416,12 @@ PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && STARTED(m, img))
 	needs(IN_CANVAS(r, img->width, img->height) && IN_CANVAS(squares, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
-	needs(m->calls.inside && OWES_TIME(m, duration))
+	needs(!m->calls.inside && NUMBERS_RIGHT(m) && CALL_DONE(m) && m->waiting >= 0 && m->waiting <= VP8_QUEUE && m->frames >= 0)
 	writes(whole(m), heap)
 	gives(!m->calls.inside && CALL_DONE(m))
 )
 {
+	only_proof(call_begins(m, duration);)
 	Picked p = unchanged(duration);
 	const int changed = !rect_empty(r);
 	if (changed) {
@@ -3459,10 +3456,10 @@ PROMISE(
 	gives(STARTED(m, img) && IN_CANVAS(returned, img->width, img->height))
 	gives(object(m->screen, 4 * PRODUCT(img->height, img->width)))
 	gives(CANVAS_MARKS(m->seen, img->width, img->height))
-	gives(CALL_STAYS(m) && m->frames == before(m->frames))
+	gives(CALL_STAYS(m) && m->frames == before(m->frames) && NUMBERS_RIGHT(m))
 )
 {
-	open_movie(m);
+	open_movie(BETWEEN_CALLS, m);
 	const int w = m->width, h = m->height;
 	exchanged(w, h);
 	(void) product(h, w);
@@ -3471,7 +3468,7 @@ PROMISE(
 	int clear;
 	r = mark_update(img->frame, marks, w, h, r, m->step, (uint8_t *) m->screen, m->seen, &clear);
 	m->solid = m->frames ? m->solid && !clear : is_opaque((const uint8_t *) m->screen, 4 * w, w, h);
-	check_movie(m);
+	check_movie(BETWEEN_CALLS, m);
 	return r;
 }
 
@@ -3482,7 +3479,6 @@ movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t 
 		return add_png(m, img, duration, r, marks ? marks : png_marks(m, img, r));
 	const int status = prepare_frame(m, img);
 	exchanged(img->width, img->height);
-	only_proof(if (!status) call_begins(m, duration);)
 	if (status || !m->leaves)
 		return status ? status : add_picture(m, img, duration, r, marks, squares);
 	r = update_screen(m, img, r, marks);
@@ -3534,7 +3530,7 @@ static void
 pick_planes(Movie *m, const Image *img, const Vp8Planes *planes, const uint16_t *marks, Picked *p)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && object(p, sizeof(Picked)))
-	needs(STARTED(m, img) && PART_OF(p->q.rect, img->width, img->height))
+	needs(STARTED(m, img) && m->calls.inside && PART_OF(p->q.rect, img->width, img->height))
 	needs(CANVAS_PLANES(planes, img->width, img->height))
 	needs(CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), p->q.rect, p->q.blend, p->q.same, p->from, p->hides, heap)
@@ -3544,7 +3540,7 @@ PROMISE(
 {
 	const int w = img->width, h = img->height;
 	const Rect changed = p->q.rect;
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	Rect r = whole_pairs(changed, w, h, 0);
 	p->from = ALL_PIXELS;
 	p->hides = 0;
@@ -3569,7 +3565,7 @@ PROMISE(
 	const int half = part.stride / 2, columns = (r.w + 1) / 2, rows = (r.h + 1) / 2;
 	const Shown s = { .areas = { { part.y, part.stride, r.w, r.h }, { part.u, half, columns, rows }, { part.v, half, columns, rows } } };
 	p->q.same = find_repeated(m, &s, r);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 }
 
 /* Proof: parts 2 */
@@ -3585,7 +3581,7 @@ PROMISE(
 	gives(returned || (OWES_NOTHING(m) && NOT_ALONE(m)))
 )
 {
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	int status = open_encoders(m);
 	if (!status) {
 		const Vp8Planes part = part_of_planes(planes, p->q.rect, m->width, m->height);
@@ -3597,7 +3593,7 @@ PROMISE(
 		need_care();
 		status = 413;
 	}
-	check_movie(m);
+	check_movie(IN_CALL, m);
 	return status;
 }
 
@@ -3611,9 +3607,9 @@ PROMISE(
 	gives(CALL_DONE(m))
 )
 {
-	open_movie(m);
+	open_movie(IN_CALL, m);
 	leave_frame(m, p);
-	check_movie(m);
+	check_movie(IN_CALL, m);
 }
 
 int
@@ -3635,6 +3631,7 @@ movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect r, const Vp
 	only_proof(m->file.broken |= status != 0;)
 	finish_added_planes(m, img, &p);
 	only_proof(call_ends(m);)
+	only_proof(__CPROVER_assert(!m->calls.inside, "each call ends");)
 	return status;
 }
 
@@ -3652,8 +3649,7 @@ PROMISE(
 	gives(returned || !COMPLETE(&m->file) || (m->file.written == m->calls.count && (any_frame < 0 || any_frame >= m->calls.count || m->file.duration == m->calls.asked)))
 )
 {
-	open_movie(m);
-	only_proof(between_calls(m);)
+	open_movie(BETWEEN_CALLS, m);
 	const int status = m->begun ? flush(m, m->frames - m->waiting) : 422;
 	if (!status) {
 		put32(m->head + 4, m->out.size - 8);
@@ -3666,7 +3662,7 @@ PROMISE(
 		m->head = NULL;
 		m->begun = 0;
 	}
-	check_movie(m);
+	check_movie(BETWEEN_CALLS, m);
 	return status;
 }
 
