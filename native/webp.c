@@ -670,8 +670,8 @@ PROMISE(
 /* A buffer without any memory */
 #define NO_BUFFER(b) (missing((b)->data) && (b)->size == 0 && (b)->room == 0)
 /* In gives(): it is empty, new, or as before */
-#define BUFFER_AFTER(b) (((b)->room == 0 ? missing((b)->data) : before((b)->room) == 0 ? object((b)->data, (b)->room) \
-	: !__CPROVER_was_freed(before((b)->data)) && (b)->room == before((b)->room) && points((b)->data, before((b)->data))) && \
+#define BUFFER_AFTER(b) (((b)->room == 0 ? missing((b)->data) : __CPROVER_was_freed(before((b)->data)) ? object((b)->data, (b)->room) \
+	: (b)->room == before((b)->room) && points((b)->data, before((b)->data))) && \
 	(b)->size <= (b)->room && (b)->room <= MOST_BUFFER)
 
 /* Nobody sees the colors of transparent pixels, but they change what the encoder does. Give them 0.
@@ -763,11 +763,12 @@ PROMISE(
 static void
 try_lossless(Image *img, const Guess *guess, int quality, size_t lossy, Buffer *file)
 PROMISE(
-	needs(object(img, sizeof(Image)) && FRAME(img) && img->planes == NULL && object(guess, sizeof(Guess)))
-	needs(object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
+	needs(object(img, sizeof(Image)) && FRAME(img) && img->planes == NULL && object(guess, sizeof(Guess)) && quality >= 1 && quality <= 100)
+	needs(object(file, sizeof(Buffer)) && BUFFER(file))
 	writes(whole(img->frame), pointer(img->frame), pointer(img->planes), *file, heap)
-	frees(img->frame)
-	gives(gone(before(img->frame)) && missing(img->frame) && missing(img->planes) && BUFFER(file))
+	frees(img->frame, file->data)
+	gives(gone(before(img->frame)) && missing(img->frame) && missing(img->planes))
+	gives(BUFFER_AFTER(file))
 )
 {
 	if (!file->data && lossless_pays(guess, lossy))
@@ -790,7 +791,8 @@ PROMISE(
 static int
 encode_lossy(const Settings *config, Image *img, const Guess *guess, Buffer *file, Output *out)
 PROMISE(
-	needs(object(config, sizeof(Settings)) && object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
+	needs(object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100)
+	needs(object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
 	needs(RESULT(img))
 	needs(object(guess, sizeof(Guess)) && object(file, sizeof(Buffer)) && BUFFER(file))
 	writes(pointer(img->frame), pointer(img->planes), *file, *out, heap; IF_ANY(img->frame))
@@ -1297,7 +1299,7 @@ static const uint8_t hold[16] = {
 /* In promises: what each function needs that writes to the output, and what
  * changes then */
 #define WRITER(m) (object(m, sizeof(Movie)) && (m)->frames >= 0 && (m)->frames <= MOST_FRAMES && object((m)->head, HEADER) && FRAMES_RIGHT(m))
-#define WRITES_FRAME(m) (m)->most, (m)->out, (m)->file, bytes((m)->payloads, sizeof((m)->payloads)), bytes((m)->head + 20, 1), heap
+#define WRITES_FRAME(m) (m)->most, (m)->first, (m)->later, (m)->spared, (m)->out, (m)->file, bytes((m)->payloads, sizeof((m)->payloads)), bytes((m)->head + 20, 1), heap
 #define QUEUED(q) VP8L_SIDES((q).rect.w, (q).rect.h)
 
 /* In promises: all frames in this output are complete. The first one follows the head, each other one the end of the one before, and nothing
@@ -2766,6 +2768,9 @@ PROMISE(
 #define MARKED_PART(r, w, h) ((r).x >= 0 && (r).x < (w) && (r).x % 16 == 0 && (r).w >= 16 && (r).w % 16 == 0 && \
 	(r).w <= 16 * MARK_WORDS(w) - (r).x && (r).y >= 0 && (r).h >= 1 && (r).h <= (h) && (r).y <= (h) - (r).h)
 
+/* How many pixels marked_part() has */
+#define MARKED_AREA(r) PRODUCT((r).h + ((r).y & 1), (((r).x + (r).w + 15) & ~15) - ((r).x & ~15))
+
 /* The words with marks for a rectangle. Its rows begin with an even one, as those of a frame. */
 static Rect
 marked_part(Rect r, int w, int h)
@@ -2773,7 +2778,7 @@ PROMISE(
 	needs(VP8L_SIDES(w, h) && PART_OF(r, w, h))
 	writes()
 	gives(MARKED_PART(returned, w, h) && returned.y == (r.y & ~1) && returned.h == r.h + (r.y & 1))
-	gives(returned.x <= r.x && returned.x + returned.w >= r.x + r.w)
+	gives(returned.x <= r.x && returned.x + returned.w >= r.x + r.w && returned.x == (r.x & ~15) && returned.w == ((r.x + r.w + 15) & ~15) - (r.x & ~15))
 )
 {
 	const int x = r.x & ~15, y = r.y & ~1;
@@ -3010,13 +3015,13 @@ code_exact(Movie *m, const uint32_t *frame, Rect changed, const uint16_t *marks,
 PROMISE(
 	needs(object(m, sizeof(Movie)) && m->lossy.open && object(q, sizeof(Queued)) && SLOTS_OF(m) && m->room >= 1 && ROOM(m))
 	VP8L_NEEDS(m->lossy.vp8l)
-	needs(BUFFER(&m->lossy.exact) && CANVAS(frame, m->width, m->height) && PART_OF(changed, m->width, m->height))
+	needs(BUFFER(&m->lossy.exact) && CANVAS(frame, m->width, m->height) && PART_OF(changed, m->width, m->height) && MARKED_AREA(changed) <= (uint32_t) m->room)
 	needs(missing(marks) || MARKED(marks, m->width, m->height))
 	writes(heap, m->rate, q->exact, q->blends, q->chunk, q->chunk_size, m->lossy.exact, whole(m->pixels), VP8L_ALL(m->lossy.vp8l); IF_ANY(m->lossy.exact.data))
 	frees(m->lossy.vp8l->tokens, m->lossy.vp8l->scratch, m->lossy.vp8l->above, m->lossy.vp8l->left, m->lossy.exact.data)
 	VP8L_GIVES(m->lossy.vp8l)
 	gives(BUFFER_THEN(&m->lossy.exact) && m->rate >= LEAST_RATE && m->rate <= 256)
-	gives(returned == 0 || (returned == q->chunk_size && q->chunk + q->chunk_size == m->lossy.exact.size))
+	gives(returned == 0 || (returned == q->chunk_size && q->chunk + q->chunk_size == m->lossy.exact.size && (!q->blends || marks != NULL)))
 )
 {
 	Lossy *const l = &m->lossy;
@@ -3257,7 +3262,7 @@ static int
 start_lossy(Movie *m, const Image *img, const Picked *p)
 PROMISE(
 	ADDS_PICKED(m, img, p)
-	gives(m->config.lossless == before(m->config.lossless))
+	gives(m->config.lossless == before(m->config.lossless) && m->careful == before(m->careful) && m->hides == before(m->hides))
 	gives(returned >= 0 && (returned || m->lossy.open))
 	gives(CALL_STAYS(m) && m->frames == before(m->frames) && (!m->careful || m->waiting == 0))
 )
@@ -3475,7 +3480,11 @@ PROMISE(
 /* Is there a chance for a frame without losses? If this was in vain several times, only try every fourth picture. */
 static int
 exact_fits(const Movie *m, Rect changed)
-PROMISE(needs(object(m, sizeof(Movie)) && PART_OF(changed, m->width, m->height)) writes())
+PROMISE(
+	needs(object(m, sizeof(Movie)) && VP8L_SIDES(m->width, m->height) && PART_OF(changed, m->width, m->height))
+	writes()
+	gives(!returned || (m->lossy.open && m->room != 0 && MARKED_AREA(changed) <= (uint32_t) m->room))
+)
 {
 	const Rect r = marked_part(changed, m->width, m->height);
 	return m->lossy.open && m->room && product(r.h, r.w) <= (uint32_t) m->room && (m->lost < MOST_LOST || !m->frames || m->lost % 4 == 3);
@@ -3522,16 +3531,17 @@ PROMISE(
 		/* Most symbols need a little more than 3 / 8 of a byte. How many bytes a frame needs without losses for
 		 * its work depends on the pictures, so the last ones tell. Patterns with few colors can need far less. */
 		const size_t guess = alpha_size(l, l->count - 1) + 40 + l->symbols / 8 * 3;
-		Queued *const q = &m->queue[m->waiting - 1];
+		Queued q = m->queue[m->waiting - 1];
 		/* It may be there already. */
-		const size_t size = q->chunk_size || guess <= m->refused ? q->chunk_size : code_exact(m, (const uint32_t *) img->frame, changed, marks, clear, guess, q);
+		const size_t size = q.chunk_size || guess <= m->refused ? q.chunk_size : code_exact(m, (const uint32_t *) img->frame, changed, marks, clear, guess, &q);
 		learn_sizes(m, size, guess);
 		if (size) {
 			forget_recent(m);
 			/* What comes next needs to know what is on the screen. But regular patterns have many symbols with less than half a bit, so this is
 			 * only sure if it even wins with one bit for each. */
-			q->sure = size <= alpha_size(l, l->count - 1) + 40 + l->symbols / 8;
-			way = !q->sure ? UNKNOWN_WAY : q->blends ? EXACT_MARKS : EXACT_PART;
+			q.sure = size <= alpha_size(l, l->count - 1) + 40 + l->symbols / 8;
+			way = !q.sure ? UNKNOWN_WAY : q.blends && marks ? EXACT_MARKS : EXACT_PART;
+			m->queue[m->waiting - 1] = q;
 		}
 	} else if (m->lost >= MOST_LOST)
 		m->lost++;
@@ -3558,18 +3568,19 @@ PROMISE(
 static int
 add_only_exact(Movie *m, const Image *img, Rect changed, const uint16_t *marks, Picked *p, int *way)
 PROMISE(
-	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)) && object(way, sizeof(int)) && *way == UNKNOWN_WAY)
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)) && object(way, sizeof(int)) && *way == UNKNOWN_WAY && !m->careful && !m->config.lossless)
 	needs(STARTED(m, img) && PICKED(m, p) && m->calls.inside && OWES(m, p->q) && PART_OF(changed, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), *p, *way, heap)
-	gives(STARTED(m, img) && PICKED(m, p) && m->hides == before(m->hides) && m->calls.inside)
-	gives(returned || (*way == UNKNOWN_WAY ? OWES(m, p->q) : OWES_NOTHING(m) && A_WAY(*way, marks)))
+	gives(STARTED(m, img) && PICKED(m, p) && m->hides == before(m->hides) && m->calls.inside && m->config.lossless == before(m->config.lossless))
+	gives(A_WAY(*way, marks) && (returned || (*way == UNKNOWN_WAY ? OWES(m, p->q) : OWES_NOTHING(m))))
 )
 {
 	/* If there is no memory for the encoders, add_picked_lossy() finds another way. */
 	if (start_lossy(m, img, p))
 		return 0;
 	open_movie(IN_CALL, m);
+	exchanged(m->width, m->height);
 	int status = 0;
 	const Rect r = p->q.rect;
 	const size_t area = p->hides ? visible_area(m->hidden, r.w, r.h) : product(r.h, r.w);

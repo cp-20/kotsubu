@@ -170,7 +170,7 @@ PROMISE(
 	needs(img->target == WEBP_OUT ? !img->whole_colors : PLANES_FIT(img, config))
 	needs(PROFILE(img->profile))
 	needs(object(out, sizeof(Output)))
-	writes(pointer(img->src), pointer(img->scratch), pointer(img->filter), pointer(img->frame), pointer(img->planes), *config, *out, heap;
+	writes(pointer(img->src), pointer(img->scratch), pointer(img->filter), pointer(img->frame), pointer(img->planes), img->effort, *config, *out, heap;
 		IF_ANY(img->frame))
 	frees(img->src, img->scratch, img->frame, img->planes; FILTER_MEMORY(img->filter))
 	gives(missing(img->src) && missing(img->scratch) && missing(img->filter))
