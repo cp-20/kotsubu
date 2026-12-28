@@ -10,6 +10,9 @@ import { join } from "node:path";
 
 /** Files with exactly these ways are proven. The first way of a list names the function that writes the file. */
 const proven = [["the simple way"]];
+/** For still pictures with these ways, Lean proves the part from the list of indices and copies to the bytes, and that a reader gets the
+ *  indices and their colors back from them. That the list stands for the pixels isn't proven. The frames of an animation can come from another function. */
+const inPart = [["a table of up to 16 colors"], ["a table of more colors"], ["a table of up to 16 colors", "copies"], ["a table of more colors", "copies"]];
 
 const order = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
@@ -109,13 +112,13 @@ export function waysOf({ transforms, cacheBits, groups, copies, cached }) {
     return [first, ...is.includes("factors") ? ["factors between colors"] : [], ...copies ? ["copies"] : [], ...cacheBits && cached ? ["the cache"] : [], ...groups > 1 ? ["groups of codes"] : []];
 }
 
-/** The data of all VP8L chunks of a file, also inside of frames */
-function chunks(file, from = 12, to = file.length) {
+/** The data of all VP8L chunks of a file, also inside of frames. Those have `frame`. */
+function chunks(file, from = 12, to = file.length, frame = false) {
     const found = [];
     for (let i = from; i + 8 <= to;) {
         const name = file.toString("latin1", i, i + 4), size = file.readUInt32LE(i + 4);
-        if (name === "VP8L") found.push(file.subarray(i + 8, i + 8 + size));
-        if (name === "ANMF") found.push(...chunks(file, i + 24, i + 8 + size));
+        if (name === "VP8L") found.push({ data: file.subarray(i + 8, i + 8 + size), frame });
+        if (name === "ANMF") found.push(...chunks(file, i + 24, i + 8 + size, true));
         i += 8 + size + size % 2;
     }
     return found;
@@ -125,22 +128,23 @@ if (process.argv[1] === import.meta.filename) {
     const files = process.argv.slice(2).flatMap(path => statSync(path).isDirectory() ? readdirSync(path, { recursive: true }).map(name => join(path, name)) : [path]).filter(name => name.endsWith(".webp"));
     if (!files.length) { console.log("No WebP files. Say in which folders they are."); process.exit(1); }
     let longer = 0;
-    const kinds = new Map(), sum = { files: 0, pictures: 0, bytes: 0, proven: 0, provenBytes: 0 };
+    const kinds = new Map(), sum = { files: 0, pictures: 0, bytes: 0, proven: 0, provenBytes: 0, part: 0, partBytes: 0 }, among = (lists, ways) => lists.some(list => list.join() === ways.join());
     for (const name of files) {
         const parts = chunks(readFileSync(name));
         if (!parts.length) continue;
-        let whole = true;
-        for (const data of parts) {
-            const read = readWays(data), ways = waysOf(read), right = proven.some(list => list.join() === ways.join()), kind = ways.join(", "), k = kinds.get(kind) ?? { pictures: 0, bytes: 0, right };
+        let whole = true, most = true;
+        for (const { data, frame } of parts) {
+            const read = readWays(data), ways = waysOf(read), right = among(proven, ways), part = right || !frame && among(inPart, ways), kind = `${ways.join(", ")}${frame ? " (a frame)" : ""}`, k = kinds.get(kind) ?? { pictures: 0, bytes: 0, says: right ? "proven" : part ? "in part" : "" };
             if (read.bytes !== data.length) longer++;
             k.pictures++, k.bytes += data.length, kinds.set(kind, k);
-            sum.pictures++, sum.bytes += data.length, sum.provenBytes += right ? data.length : 0;
-            whole &&= right;
+            sum.pictures++, sum.bytes += data.length, sum.provenBytes += right ? data.length : 0, sum.partBytes += part ? data.length : 0;
+            whole &&= right, most &&= part;
         }
-        sum.files++, sum.proven += whole;
+        sum.files++, sum.proven += whole, sum.part += most;
     }
     const percent = (a, b) => b ? `${(100 * a / b).toFixed(1)} %` : "-";
-    for (const [kind, { pictures, bytes, right }] of [...kinds].sort((a, b) => b[1].pictures - a[1].pictures)) console.log(`${String(pictures).padStart(6)} pictures ${percent(pictures, sum.pictures).padStart(7)}  ${percent(bytes, sum.bytes).padStart(7)} of the bytes  ${right ? "proven  " : "        "}${kind}`);
+    for (const [kind, { pictures, bytes, says }] of [...kinds].sort((a, b) => b[1].pictures - a[1].pictures)) console.log(`${String(pictures).padStart(6)} pictures ${percent(pictures, sum.pictures).padStart(7)}  ${percent(bytes, sum.bytes).padStart(7)} of the bytes  ${says.padEnd(9)}${kind}`);
     console.log(`${sum.proven} of ${sum.files} files with lossless WebP (${percent(sum.proven, sum.files)}) only have ways with a proof, and ${percent(sum.provenBytes, sum.bytes)} of the bytes of their pictures`);
+    console.log(`${sum.part} of them (${percent(sum.part, sum.files)}) have a proof at least for the part behind the list of indices and copies, and ${percent(sum.partBytes, sum.bytes)} of the bytes`);
     if (longer) console.log(`${longer} pictures don't end with their last pixel, so this program or their writer is wrong`);
 }

@@ -138,6 +138,48 @@ theorem sumTo_behind (f : Nat → Nat) (n : Nat) : ∀ m, sumTo f (n + m) = sumT
   | zero => rfl
   | succ m ih => show sumTo f (n + m) + f (n + m) = sumTo f n + (sumTo (fun j => f (n + j)) m + f (n + m)); rw [ih]; omega
 
+/-! ## What the search for copies promises
+
+CBMC can only look at one item and at the next one. So its promise is about any item that a token begins at. -/
+
+/-- One step of `Goes`: a token begins at item i and pixel p, and the next one at item j and pixel q. -/
+def Step (item value : Nat → Nat) (w i p j q : Nat) : Prop :=
+  (item i = value p ∧ value p < 256 ∧ j = i + 1 ∧ q = p + 1) ∨
+    ∃ length code, (1 ≤ length ∧ length ≤ 4096) ∧ (1 ≤ code ∧ code ≤ 2 ^ 20) ∧ (∀ k < countOf length, item (i + k) = itemOf length 256 k) ∧ (∀ k < countOf code, item (i + countOf length + k) = itemOf code 2072 k) ∧
+      Vp8l.distanceOf w code ≤ p ∧ (∀ k < length, value (p + k) = value (p + k - Vp8l.distanceOf w code)) ∧ j = i + countOf length + countOf code ∧ q = p + length
+
+theorem Step.goes {item value : Nat → Nat} {w i p j q : Nat} (step : Step item value w i p j q) (before : Goes item value w i p) : Goes item value w j q := by
+  rcases step with ⟨is, small, e, e'⟩ | ⟨length, code, long, far, says, says', inside, same, e, e'⟩
+  · rw [e, e']; exact .one before is small
+  · rw [e, e']; exact .copy before long far says says' inside same
+
+theorem Step.more {item value : Nat → Nat} {w i p j q : Nat} (step : Step item value w i p j q) : i < j := by
+  rcases step with ⟨_, _, e, _⟩ | ⟨length, code, long, _, _, _, _, _, e, _⟩
+  · omega
+  · have : countOf length = 1 + (followBits (length - 1) + 5) / 6 := by
+      have := count_is ⟨⟩ ⟨⟩ (y := length - 1) (by omega)
+      rwa [show length - 1 + 1 = length by omega] at this
+    omega
+
+/-- **If each token leads to the next one, or to the end, all of them lead to the last pixel.** -/
+theorem goes_of_steps {item value : Nat → Nat} {w n all : Nat} {start : Nat → Prop} {pixel : Nat → Nat} (some : 0 < n) (first : start 0 ∧ pixel 0 = 0)
+    (steps : ∀ i < n, start i → ∃ j q, Step item value w i (pixel i) j q ∧ ((j = n ∧ q = all) ∨ (j < n ∧ start j ∧ pixel j = q))) : Goes item value w n all := by
+  have go : ∀ left i, n - i ≤ left → i < n → start i → Goes item value w i (pixel i) → Goes item value w n all := by
+    intro left
+    induction left with
+    | zero => intro i h l; omega
+    | succ left ih =>
+      intro i h l s before
+      obtain ⟨j, q, step, next⟩ := steps i l s
+      have more := step.more
+      rcases next with ⟨rfl, rfl⟩ | ⟨l', s', rfl⟩
+      · exact step.goes before
+      · exact ih j (by omega) l' s' (step.goes before)
+  exact go n 0 (by omega) some first.1 (by rw [first.2]; exact .start)
+
+/-- If two calls count one part behind the other, all of it is counted. -/
+theorem times_parts (key : Nat → Nat) (n m j : Nat) : timesOf key (n + m) j = timesOf key n j + timesOf (fun i => key (n + i)) m j := sumTo_behind _ n m
+
 /-- **The three functions write a file with the given picture**, or the last one says that there is no room. -/
 theorem table_file {a : WriteIndexHead.State} {c : WriteIndexStart.State} {e : WriteLastItems.State} {start start' start'' out : Pointer} {w h n stride fuel : Nat} {v : Nat → Bool} {item value pixels : Nat → Nat} (enough : 2000 ≤ fuel)
     -- write_index_head() gets a table of n colors, and the new place of each one.
