@@ -141,6 +141,10 @@ typedef struct {
  * cells. The pixels are those of `from`, or have a single color. */
 static inline void
 paint_four(Run *r, uint32_t *to, const uint32_t *from, v128_t color, uint32_t *cells, int even_odd)
+PROMISE(
+	needs(object(r, sizeof(Run)) && PIXELS(to, 4) && PIXELS(cells, 4) && (from == NULL || PIXELS(from, 4)))
+	writes(*r, bytes(to, 4 * sizeof(uint32_t)), bytes(cells, 4 * sizeof(uint32_t)))
+)
 {
 	const v128_t none = wasm_i32x4_const_splat(0);
 	v128_t sums = wasm_v128_load(cells), pixels = r->last;
@@ -234,7 +238,7 @@ PROMISE(
 		if (!r.alpha || (!from && r.alpha == 255))
 			x = paint_same(&r, to, cells, x, count);
 		for (const int end = x + 16; end <= count && x < end; x += 4)
-		LOOP(writes(x, r, whole(to), whole(cells)) keeps(x >= entered(x) && x <= end) lessens(end - x))
+		LOOP(writes(x, r, whole(to), whole(cells)) keeps(x >= entered(x) && x <= end && (end - x) % 4 == 0) lessens(end - x))
 			paint_four(&r, to + x, from ? from + x : NULL, four, cells + x, even_odd);
 	}
 	for (; x + 4 <= count; x += 4)
