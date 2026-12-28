@@ -16,7 +16,7 @@
 //
 // terms.mjs checks this file with random terms and numbers.
 import * as z3 from "./z3.mjs";
-import { Fraction, floorDiv, squareRoot } from "./fraction.mjs";
+import { Fraction, divisor, floorDiv, squareRoot } from "./fraction.mjs";
 import { most, span } from "./symbolic.mjs";
 
 const { Op } = z3, { min, max } = Fraction;
@@ -529,7 +529,7 @@ export class Meaning {
         for (const [share, unknown] of this.shares) {
             if (factor.eq(share.factor) && (limit === null ? share.sure : limit.eq(share.limit))
                 && above.difference(this.of(share.above.term))?.isZero && below.difference(this.of(share.below.term))?.isZero) {
-                const error = Fraction.of(5 * share.limit, 1 << 24).add(power(-100));
+                const error = share.limit.mul(Fraction.of(5, 1 << 24)).add(power(-100));
                 return (above.range()[1].gt(0) ? unknown : new Sum()).add(between(error.neg(), error));
             }
         }
@@ -618,13 +618,13 @@ export class Weighted extends Plain {
     }
 }
 
-/** factor * above / below, for two weighted sums, after limiting that to the range from 0 to `limit`. below has to be
- * positive. */
+/** factor * above / below, for two weighted sums, after limiting that to the range from 0 to `limit`, which can be a
+ * fraction. below has to be positive. */
 export class Share {
     sure = false;
 
     constructor(factor, above, below, limit) {
-        Object.assign(this, { factor, above, below, limit });
+        Object.assign(this, { factor, above, below, limit: Fraction.of(limit) });
     }
 
     things() {
@@ -654,10 +654,9 @@ export class Share {
         const pairs = this.above.parts.map((part, i) => [part, this.below.parts[i]]);
         if (this.above.parts.length !== this.below.parts.length || !pairs.every(([a, b]) => a[0] === b[0])) return [z3.BoolVal(false)];
         // Smaller factors are simpler for the solver.
-        let shared = this.factor;
-        while (this.factor % shared || this.limit % shared) shared--;
-        const wide = (x, factor) => factor > shared ? z3.SignExt(32, x).mul(factor / shared) : z3.SignExt(32, x);
-        return pairs.flatMap(([[weight, above], [, below]]) => [weight.ge(0), z3.And(above.ge(0), below.ge(0), wide(above, this.factor).le(wide(below, this.limit)))]);
+        const [mine, other] = [BigInt(this.factor) * this.limit.below, this.limit.above], shared = divisor(mine, other);
+        const wide = (x, factor) => factor > 1n ? z3.SignExt(32, x).mul(factor) : z3.SignExt(32, x);
+        return pairs.flatMap(([[weight, above], [, below]]) => [weight.ge(0), z3.And(above.ge(0), below.ge(0), wide(above, mine / shared).le(wide(below, other / shared)))]);
     }
 }
 

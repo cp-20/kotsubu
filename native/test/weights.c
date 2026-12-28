@@ -120,9 +120,31 @@ check_areas(int from, int to, int grid, int most)
 	free(table);
 }
 
+/* Rows with translucent pixels can add 1 too much to alpha. All of them together may add at most 3/8 for each weight:
+ * then alpha is less than 255.5 and never becomes 256, see resize_finish in formulas.mjs. This looks at all heights
+ * that resize.c reduces like this. Rows have at least the weight 3, except for both ends of a new one. */
+static void
+check_alpha(void)
+{
+	enum { CLEAR_MOST = 254 };
+	for (int from = 2; from <= MOST_SAMPLES; from++)
+		for (int to = 1; to < from; to++)
+			for (int grid = 0; grid < 2; grid++) {
+				if (!grid && !areas_fit(from, to))
+					continue;
+				const Areas axis = areas_axis(from, to, grid, CLEAR_MOST);
+				/* Each of both ends can be rounded by half. */
+				const int least = axis.points ? axis.whole / 2 : axis.whole, sum = axis.points ? 2 * axis.whole : axis.whole * from / to - 1;
+				const int most_rows = 2 + sum / least;
+				if (least < 3 || 3 * (long) sum < 8 * (long) most_rows || (axis.points ? sum : axis.whole * from / to) > CLEAR_MOST)
+					fail("%d rows to %d: alpha can be rounded to 256", from, to);
+			}
+}
+
 int
 main(int argc, char **argv)
 {
+	check_alpha();
 	const int n = rounds(argc, argv, 5000);
 	/* For some sizes, such as 27 to 23, a kernel ends exactly at a sample. All calculations have to agree about that. */
 	for (int from = 1; from <= 64; from++)

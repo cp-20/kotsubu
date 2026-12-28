@@ -4,7 +4,8 @@ const LARGE = 1n << 256n;
 
 const abs = x => x < 0n ? -x : x;
 
-function divisor(a, b) {
+/** The largest common divisor */
+export function divisor(a, b) {
     while (b) [a, b] = [b, a % b];
     return a;
 }

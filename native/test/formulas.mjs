@@ -3744,7 +3744,7 @@ function* marks_join(execute, rows, stride, start, end) {
  * alpha. Pixels without any alpha have no color. Results are the nearest numbers, except that floats can be wrong by some
  * millionths, which only matters between two of them. */
 
-const TOP = 1 << 15, OPAQUE_MOST = 257, LANCZOS_ONE = 1 << 14;
+const TOP = 1 << 15, OPAQUE_MOST = 257, CLEAR_MOST = 254, LANCZOS_ONE = 1 << 14;
 
 /** Statements about the three colors of a pixel: means whose weights are alphas, all of them as Weighted. The first one is
  * only about its alpha. */
@@ -3846,19 +3846,27 @@ proof("RESIZE", [2, 4, 6, 8].flatMap(n => [[n, n, 0], [n, n, 1], [n, n - 1, 0]])
     }
 });
 
-/** What a product of a color and an alpha adds with this weight, about 1 / 255 of it */
-function addedBy(product, weight) {
-    const factor = Math.floor((Math.floor(weight * 65536 / 255) + 1) / 2);
-    return low16(SignExt(16, product.xor(TOP)).mul(factor).add(1 << 14).shr(15)).add(factor);
-}
+/** What a product of a color and an alpha adds with this weight, about 1 / 255 of it. The code multiplies numbers with signs. */
+const factorOf = weight => Math.floor((Math.floor(weight * 65536 / 255) + 1) / 2), lessTop = product => SignExt(16, product.xor(TOP));
+const addedFor = (scaled, factor) => low16(scaled.add(1 << 14).shr(15)).add(factor);
+const addedBy = (product, weight) => addedFor(lessTop(product).mul(factorOf(weight)), factorOf(weight));
 
 // A row with colors times alpha, and alpha itself times 255, all divided by 255. One weight at a time. The errors are why the
-// weights have a sum of 254 at most: with 254 rows, sums are up to 254 * 256.5 < 65536. A color never adds more than alpha.
+// weights have a sum of 254 at most: with 254 rows, sums are up to 254 * 256.5 < 65536. A color never adds more than alpha,
+// and alpha at most 1 more than 255 times the weight.
 proof("RESIZE", pairs(range(1, 255, 32), [0, 1]), function* resize_add_clear(execute, least, start) {
-    for (const [weight, w] of [...least === 1 ? [[1, 8]] : [], ...range(least, Math.min(least + 32, 255)).map(weight => [weight, 4])]) {
-        // A product that is larger by one never adds less. So no product of an alpha with a color adds more than the one with 255.
-        const product = BitVec("product", 16);
-        yield [oneIf(Or(product.eq(65535), ULE(addedBy(product, weight), addedBy(product.add(1), weight)))), 1];
+    const weights = range(least, Math.min(least + 32, 255));
+    // A product that is larger by one never adds less: before the multiplication, it is larger by one, then by the factor, and
+    // rounding keeps the order. So no product of an alpha with a color adds more than the one with 255.
+    const product = BitVec("product", 16), any = BitVec("any", 32);
+    yield Or(product.eq(65535), lessTop(product.add(1)).eq(lessTop(product).add(1)));
+    for (const weight of weights) {
+        const factor = factorOf(weight);
+        yield any.add(1).mul(factor).eq(any.mul(factor).add(factor));
+        yield Or(Not(within(any, -TOP * factor, (TOP - 2) * factor)), ULE(addedFor(any, factor), addedFor(any.add(factor), factor)));
+        yield ULE(addedBy(BitVecVal(255 * 255, 16), weight), 255 * weight + 1);
+    }
+    for (const [weight, w] of [...least === 1 ? [[1, 8]] : [], ...weights.map(weight => [weight, 4])]) {
         const prepare = m => {
             m.row = samples(m, "x", IN + 80, 4 * w);
             m.write(ABOVE, [weight], 16);
@@ -3983,9 +3991,13 @@ const namedValues = (name, values) => Object.fromEntries(values.map((value, i) =
 // is at most 255 times their weights if all of them were opaque. If a new pixel only takes some points of the source, the code
 // gets the sum of weights in another way. In rows with transparent pixels, no sum of colors is larger than that of alpha:
 // resize_add_clear shows it for translucent pixels, and all others add at most 255 times a weight where alpha adds just that.
+// Each translucent row can add 1 too much to alpha, and nothing is clipped. From 255.5 on, alpha would become 256, which has no
+// place in its byte. check_alpha() in weights.c shows for all heights that there are not so many rows.
+const MOST_ALPHA = Fraction.of(255.375);
 proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat()),
     relies("resize.c", "COLUMNS_MOST = 1 << 14, OPAQUE_MOST = 257, CLEAR_MOST = 254"),
     relies("test/weights.c", "if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))"),
+    relies("test/weights.c", "3 * (long) sum < 8 * (long) most_rows"),
     relies("test/weights.c", "if ((p[k].weight[0] || p[k].weight[1]) && p[k].offset != p->offset + 2 * k)"),
     function* resize_finish(execute, clear, each, points) {
         const w = 12;
@@ -3998,13 +4010,13 @@ proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat())
                 m.write(IN, m.sums.map(x => x.xor(TOP)), 16);
                 m.down = ZeroExt(23, m.unknown("down", 9));
                 m.across = Sum(m.weights);
-                m.assumed = [within(m.down, 1, OPAQUE_MOST), within(m.across, 1, 1 << 14)];
-                m.assumed.push(...m.sums.map((x, i) => whole(x).le(clear && i % 4 < 3 ? whole(m.sums[i | 3]) : m.down.mul(255))));
+                m.assumed = [within(m.down, 1, clear ? CLEAR_MOST : OPAQUE_MOST), within(m.across, 1, 1 << 14)];
+                m.assumed.push(...m.sums.map((x, i) => !clear ? whole(x).le(m.down.mul(255)) : i % 4 < 3 ? whole(x).le(whole(m.sums[i | 3])) : whole(x).mul(8).le(m.down.mul(8 * MOST_ALPHA.toNumber()))));
                 m.choose = () => {
                     // There are other ways if four new pixels are all transparent. With one weight, that says little about the next ones.
-                    const down = random.between(1, 257), total = random.between(1, 1 << 14), hidden = clear ? random.one([0, 50, 80, 100]) : 0, only = random.often(hidden) && random.between(0, 2 * each - 1);
+                    const down = random.between(1, clear ? CLEAR_MOST : OPAQUE_MOST), total = random.between(1, 1 << 14), hidden = clear ? random.one([0, 50, 80, 100]) : 0, only = random.often(hidden) && random.between(0, 2 * each - 1);
                     const sums = many(2 * each + w, () => {
-                        const some = most => random.one([0, most, random.between(0, most)]), alpha = random.often(hidden) ? 0 : random.often(50) ? 255 * down : some(255 * down);
+                        const some = most => random.one([0, most, random.between(0, most)]), alpha = random.often(hidden) ? 0 : random.often(50) ? 255 * down : some(Number(MOST_ALPHA.mul(down).floor()));
                         return [...many(3, () => some(clear ? alpha : 255 * down)), clear ? alpha : some(255 * down)];
                     });
                     return { down, ...namedValues("w", only === false ? someWeights(2 * each, total) : many(2 * each, i => i === only ? total : 0)), ...namedValues("sum", sums.flat()) };
@@ -4015,7 +4027,7 @@ proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat())
                 for (const [x, places] of [...m.table.entries()].slice(start, end)) {
                     const out = m.read(OUT + 4 * x, 4), sums = many(4, c => new Weighted(places.map(([weight, at]) => [weight, whole(m.sums[4 * at + c])]), 1 << 14));
                     const all = new Weighted(places.map(([weight]) => [weight, m.down]), 1 << 14);
-                    const means = zip(out, sums).map(([x, total]) => new Near(x, new Real([[1, new Share(1, total, all, 255)]]), CLOSE));
+                    const means = zip(out, sums).map(([x, total]) => new Near(x, new Real([[1, new Share(1, total, all, clear ? MOST_ALPHA : 255)]]), CLOSE));
                     if (clear) yield* meanColor(out, means[3], sums.slice(0, 3), sums[3]);
                     else yield* [...means.slice(0, 3), [out[3], 255]];
                 }

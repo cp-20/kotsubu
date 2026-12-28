@@ -293,10 +293,33 @@ check_translucent_column(int clear)
 	free(out);
 }
 
+/* Opaque white pixels next to translucent ones. Each row can add 1 too much to alpha, and nothing is clipped.
+ * With many rows for a new one, their weights are the smallest. */
+static void
+check_opaque_beside(int h, int out_h, enum Kernel kernel)
+{
+	enum { W = 8, OUT_W = 2 };
+	uint32_t *const src = malloc(4 * W * h), *const out = malloc(4 * OUT_W * out_h);
+	for (int i = 0; i < W * h; i++)
+		src[i] = i % W < W / 2 ? 0xffffffff : 0x80ffffff;
+	Filter *const f = resize_new(W, h, OUT_W, out_h, 1, 1, 0, 0, kernel);
+	resize_frame(f, (const uint8_t *) src, (uint8_t *) out);
+	for (int y = 0; y < out_h; y++)
+		if (out[OUT_W * y] != 0xffffffff)
+			fail("%d rows to %d: opaque white is %08x in row %d", h, out_h, out[OUT_W * y], y);
+	resize_free(f);
+	free(src);
+	free(out);
+}
+
 int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 1500);
+	for (int out_h = 1; out_h <= 40; out_h++)
+		for (int rows = 1; rows <= 64; rows++)
+			for (int grid = 0; grid < 2; grid++)
+				check_opaque_beside(rows * out_h - (rows > 1 ? some(out_h) : 0), out_h, grid ? KERNEL_GRID : KERNEL_AREA);
 	for (int i = 0; i < 20; i++)
 		check_translucent_column(i % 4 != 0);
 	check(211, 35, 81, 15, 1, 0, 0, KERNEL_LANCZOS, SPARSE);
