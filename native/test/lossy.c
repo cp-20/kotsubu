@@ -435,10 +435,12 @@ typedef struct {
 	double sample, block;
 } Worst;
 
-/* All waves of a block have their largest error here, with the sign that adds up in one of its samples. */
+/* All waves of a block have their largest error here, with the sign that adds up in one of its samples. EFFORT_SMALL gives stronger waves
+ * of brightness no level, and even more of them in a large picture. */
 static Worst
-worst_errors(const Vp8Tuning *t, int color)
+worst_errors(const Vp8Tuning *t, int color, int large)
 {
+	const double least = t->effort != EFFORT_SMALL ? 0.55 : large ? 0.6 : 0.565;
 	static const double at[2][4] = { { 1, 1.30657, 1, 0.5412 }, { 1, 0.5412, 1, 1.30657 } };    /* a wave in the first or the second sample */
 	const int ac = vp8_ac_steps[t->step], place = clamp(t->step + t->second, 0, 127), second = vp8_ac_steps[place] * 155 / 100;
 	const int dc = vp8_dc_steps[clamp(t->step + (color ? t->chroma_mean : t->mean), 0, color ? 117 : 127)];
@@ -453,7 +455,7 @@ worst_errors(const Vp8Tuning *t, int color)
 		double sum = 0, squares = 0;
 		for (int k = 0; k < 16; k++) {
 			const int waves = k % 4 + k / 4;
-			const double error = !k ? mean : wave_error(color ? 0.55 : 0.55 + 0.08 * (waves - 1), ac);
+			const double error = !k ? mean : wave_error(color ? 0.55 : least + 0.08 * (waves - 1), ac);
 			sum += at[i % 2][k % 4] * at[i / 2][k / 4] / 8 * error;
 			squares += error * error / 4;
 		}
@@ -500,7 +502,8 @@ compare(const char *name, const Source *p, const uint8_t *payload, size_t size, 
 	uint8_t (*const tints)[2][8][8] = malloc(exact ? sizeof(*tints) * (stride / 16) * (rows / 16) : 1);
 	double (*const doubt)[16][16] = malloc(exact ? sizeof(*doubt) * (stride / 16) * (rows / 16) : 1);
 	double *const squares = calloc(stride / 4 * (rows / 4) * 2, sizeof(double));
-	const Worst bright = worst_errors(tuning, 0), colored = worst_errors(tuning, 1);
+	const int large = stride / 16 * (rows / 16) > LARGE_PICTURE;
+	const Worst bright = worst_errors(tuning, 0, large), colored = worst_errors(tuning, 1, large);
 	uint8_t *const close = calloc(stride / 16, rows / 16);
 	for (int i = 0; exact && i < stride / 16 * (rows / 16); i++) {
 		const int column = i % (stride / 16), row = i / (stride / 16);

@@ -184,6 +184,35 @@ test("a fast reduction looks the same", async () => {
     }
 });
 
+test("lossy WebP files with effort: \"small\" are smaller at the same quality", async () => {
+    // Rings, cells, lines and bricks. A better search for modes alone once made these files larger, because it only improved their look
+    const w = 240, h = 180, ease = t => t * t * (3 - 2 * t);
+    const noise = (x, y, k) => (Math.imul(Math.imul(x, 0x9e3779b1) ^ Math.imul(y, 0x85ebca6b) ^ Math.imul(k, 0xc2b2ae35), 0x27d4eb2f) >>> 0) / 2 ** 32;
+    const smooth = (x, y, size, k) => {
+        const i = Math.floor(x / size), j = Math.floor(y / size), a = ease(x / size - i), b = ease(y / size - j);
+        return (noise(i, j, k) * (1 - a) + noise(i + 1, j, k) * a) * (1 - b) + (noise(i, j + 1, k) * (1 - a) + noise(i + 1, j + 1, k) * a) * b;
+    };
+    const kinds = [
+        (x, y, s) => 128 + 90 * Math.sin(Math.hypot(x - 100, y - 80 * s) / 3),
+        (x, y, s) => [1, 2, 3].reduce((sum, k) => sum + (smooth(x, y, 40 / k, k + 9 * s) > 0.5 ? 50 : -50) / k, 128),
+        (x, y, s) => { const turn = 3 * smooth(x, y, 90, s); return 128 + 70 * Math.sin((x * Math.cos(turn) + y * Math.sin(turn)) / 2.5); },
+        (x, y, s) => y % 16 < 2 || (x + (y >> 4) * 13 * s) % 32 < 2 ? 60 : 160 + 40 * smooth(x, y, 6, s),
+    ];
+    const bytes = { balanced: 0, small: 0 };
+    for (const light of kinds) for (const seed of [1, 2, 3]) {
+        const data = Buffer.alloc(3 * w * h);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++)
+            data[3 * (y * w + x) + c] = Math.max(0, Math.min(255, light(x, y, seed) + 30 * (smooth(x, y, 60, 30 + c) - 0.5)));
+        const file = await sharp(data, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+        for (const effort in bytes) {
+            const result = Buffer.from((await full.convert(file, { format: "webp", quality: 80, effort })).data);
+            assert.equal(result.toString("latin1", 12, 16), "VP8 ");
+            bytes[effort] += result.length;
+        }
+    }
+    assert(bytes.small < bytes.balanced, JSON.stringify(bytes));
+});
+
 test("colors decides whether later frames of a reduced GIF file can be lossless", async () => {
     // Waves with noise in 200 colors, and next to them a gray area with red squares, one more in each frame
     const w = 480, h = 320, colors = Array.from({ length: 200 }, (_, i) => [i + 20, 255 - i, i * 7 % 200]).concat([[255, 0, 0], [90, 90, 90]]);

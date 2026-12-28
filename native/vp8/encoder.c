@@ -3723,6 +3723,23 @@ PROMISE(
 	return (Run *) p;
 }
 
+/* Better modes make a picture better, but hardly smaller. EFFORT_SMALL has to make files smaller that look like the usual ones,
+ * so its waves need to be a bit stronger for a level. The difference is larger where the usual modes are those with the smallest errors.
+ * With these numbers, public pictures had about the same SSIMULACRA2 as usual at each quality. set_least() rounds to whole numbers, so
+ * 0.045 and 0.048 are the same at Q80 and Q90. */
+static void
+need_stronger_waves(Vp8 *v, const Picture *s)
+PROMISE(needs(ENCODER(v) && PICTURE(s)) writes(v->settings))
+{
+	const Vp8Tuning *const t = &v->tuning;
+	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
+	const float more = s->moving || macroblocks > LARGE_PICTURE ? 0.05f : 0.015f;
+	Settings *const to = &v->settings;
+	set_least(&to->small, vp8_ac_steps[clamp(t->step, 0, 127)], 4, t->least + more, t->least_slope);
+	to->large.least[0] = to->small.least[0];
+	to->large.least[1] = to->small.least[1];
+}
+
 static int
 add_picture(Vp8 *v, const Picture *s)
 PROMISE(
@@ -3742,6 +3759,8 @@ PROMISE(
 		return 0;
 	f->modes.start = output_end(&v->modes);
 	clear_edges(&v->above, columns);
+	if (v->tuning.effort == EFFORT_SMALL)
+		need_stronger_waves(v, s);
 	for (int row = 0; row < rows; row++)
 	COUNTS(row, rows, whole(runs), whole(v), whole(&current), whole(&around), whole(counts), whole(branches), whole(probs),
 		whole(&header), whole(&lanes), heap)
