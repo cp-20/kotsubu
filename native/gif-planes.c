@@ -1094,19 +1094,28 @@ void
 planes_show(Planes *p, const uint32_t *shown, const uint32_t *wanted)
 {
 	const int w = p->out_w, h = p->out_h, half = p->stride / 2;
-	for (int y = 0; y < h; y += 2) {
-		const uint32_t row = product(y, w), below = y + 1 < h ? row + w : row;
-		uint8_t *const light = p->y + product(y, p->stride), *const u = p->y + 4 * p->quarter + product(y / 2, half);
-		for (int x = 0; x < w; x += 2) {
+	for (int y = 0; y < h; y += 2)
+	LOOP(writes(y, whole(p->y)) keeps(y >= 0 && y <= h + 1 && y % 2 == 0) lessens(h + 1 - y))
+	{
+		const uint32_t row = line_start(y, h, w), below = y + 1 < h ? row + w : row, at_line = line_start(y / 2, p->lines, half);
+		uint8_t *const light = p->y + 4 * at_line, *const u = p->y + 4 * p->quarter + at_line;
+		if (y + 1 < h)
+			inside(y, 2, h, w);
+		for (int x = 0; x < w; x += 2)
+		LOOP(writes(x, whole(p->y)) keeps(x >= 0 && x <= w + 1 && x % 2 == 0) lessens(w + 1 - x))
+		{
 			const int right = x + 1 < w ? x + 1 : x;
 			const uint32_t at[4] = { row + x, row + right, below + x, below + right };
 			unsigned differs = 0, sums[2] = { 0 };
 			for (int i = 0; i < 4; i++)
+			COUNTS(i, 4, differs)
 				differs |= shown[at[i]] ^ wanted[at[i]];
 			if (!differs)
 				continue;
 			uint8_t *const next = below > row ? light + p->stride : light, *const place[4] = { light + x, light + right, next + x, next + right };
-			for (int i = 0; i < 4; i++) {
+			for (int i = 0; i < 4; i++)
+			COUNTS(i, 4, whole(sums), whole(p->y))
+			{
 				const uint32_t word = video_color(shown[at[i]]);
 				if (shown[at[i]] != wanted[at[i]])
 					*place[i] = 16 + (((word >> 26) << 6 | (word >> 10 & 63)) + 8) / 16;

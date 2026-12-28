@@ -72,9 +72,19 @@ PROMISE(
 );
 /* Write the frames that wait. losses tells whether the first one has losses, and the later ones would be about as small if they had
  * them, too. */
-int movie_losses(Movie *m, int *losses);
-/* What the last frame leaves on the screen, or NULL if that is always its picture. Small changes that nobody sees can stay out of a frame. */
-const uint32_t *movie_screen(const Movie *m);
+int movie_losses(Movie *m, int *losses)
+PROMISE(
+	needs(MOVIE(m) && object(losses, sizeof(int)))
+	writes(whole(m), *losses, heap)
+);
+/* What the last frame leaves on the screen, or NULL if that is always its picture, or if this one has another size. Small changes that
+ * nobody sees can stay out of a frame. It belongs to the movie, and is only right until the next call. */
+const uint32_t *movie_screen(Movie *m, const Image *img)
+PROMISE(
+	needs(MOVIE(m) && object(img, sizeof(Image)) && SIDES(img))
+	writes(whole(m))
+	gives(returned == NULL || object(returned, 4 * PRODUCT(img->height, img->width)))
+);
 /* Zero loops are for ever. */
 int movie_finish(Movie *m, unsigned loops, Output *out)
 PROMISE(

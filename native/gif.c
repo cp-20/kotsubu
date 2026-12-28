@@ -392,14 +392,17 @@ typedef struct {
 #define PROGRESS(say, img, d) \
 	say(missing((d)->gif) || (GIF((d)->gif) && (d)->gif->width == (img)->source_w && (d)->gif->height == (img)->source_h)) GIF_THEN(say, (d)->gif) \
 	say(missing((d)->shrink) || SHRINK_THEN((d)->shrink, (img)->source_w, (img)->source_h, img)) \
-	say((d)->shrink != NULL ? SHRUNK((d)->frame, img) : missing((d)->frame)) \
+	say((d)->shrink != NULL ? SHRUNK((d)->frame, img) : ANY_BLOCK((d)->frame)) \
 	say((d)->video ? PLANES_THEN((d)->planes, (img)->source_w, (img)->source_h, img) : missing((d)->planes)) PLANES_REST(say, (d)->planes) \
 	say((d)->begun ? MOVIE((d)->movie) : missing((d)->movie)) \
 	say(SCAN(&(d)->scan) && SCANNED(&(d)->scan) && ((d)->scan.pos == 0 ? (d)->gif == NULL : SCAN_OF(img, &(d)->scan))) \
 	say((d)->gif != NULL || ((d)->index == 0 && (d)->shrink == NULL && !(d)->video && !(d)->begun)) \
 	say((d)->index == 0 || (d)->gif->canvas_room) \
-	say(!(d)->video || (d)->shrink == NULL) \
-	say(!(d)->begun || (d)->video || (d)->shrink != NULL || ((img)->width == (img)->source_w && (img)->height == (img)->source_h))
+	say((d)->gif == NULL || (d)->gif->pixels != GIF_SHARED || ((d)->pixels && !(img)->careful && !SAME_SIZE(img))) \
+	say(!(d)->video || ((d)->shrink == NULL && !(d)->pixels)) \
+	say(!(d)->begun || (d)->video || (d)->shrink != NULL || SAME_SIZE(img) || (!(d)->pixels && (d)->gif->kind != GIF_COLORS))
+/* The last line has nothing for the other size only if change_to_planes() has failed. */
+#define SAME_SIZE(img) ((img)->width == (img)->source_w && (img)->height == (img)->source_h)
 
 /* Loops and other callers can't say all of this. The functions that work on an
  * animation have two parts. First, this one tells the proof what the last call
@@ -453,7 +456,7 @@ PROMISE(
 
 /* In promises: what a new frame changes */
 #define READS_FRAME(d) (d)->index, pointer((d)->gif), pointer((d)->shrink), pointer((d)->frame), pointer((d)->planes), pointer((d)->movie), heap SCAN_VARIABLES
-#define NEW_FRAME(img, d) (d)->grid, (d)->video, (d)->begun, pointer((img)->frame), READS_FRAME(d) PALETTE_VARIABLES
+#define NEW_FRAME(img, d) (d)->grid, (d)->pixels, (d)->video, (d)->begun, pointer((img)->frame), READS_FRAME(d) PALETTE_VARIABLES
 
 /* Each step for a new frame begins like the last one ended. */
 #define NEEDS_PIXELS(img, d) (!(img)->careful || (d)->pixels)
@@ -631,10 +634,18 @@ PROMISE(
 /* Marks for all pixels, or NULL */
 static uint16_t *
 all_marked(int w, int h)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
+	writes(heap)
+	gives(returned == NULL ? heap_can_fail : object(returned, 2 * PRODUCT(h, MARK_WORDS(w)) + 16))
+)
 {
-	const int words = MARK_WORDS(w);
-	uint16_t *const marks = malloc(planned_first(2 * product(h, words) + 16));
-	for (int i = 1; marks && i <= h * words; i++)
+	const int words = MARK_WORDS(w), all = product(h, words);
+	uint16_t *const marks = malloc(planned_first(2 * all + 16));
+	if (!marks)
+		return NULL;
+	for (int i = 1; i <= all; i++)
+	COUNTS(i, all + 1, whole(marks))
 		marks[i - 1] = i % words ? 0xffff : (2u << ((w - 1) & 15)) - 1;
 	return marks;
 }
@@ -642,41 +653,61 @@ all_marked(int w, int h)
 /* Go on with planes. The movie already has the frames before. */
 static int
 change_to_planes(Image *img, GifProgress *d, const Settings *config)
+PROMISE(
+	PROGRESS_NEEDS(img, d)
+	needs(object(config, sizeof(Settings)) && d->index > 0 && d->begun)
+	writes(NEW_FRAME(img, d))
+	gives(d->index == before(d->index) && d->begun && missing(img->frame) && NEEDS_PIXELS(img, d))
+	gives(refusals == before(refusals) && (returned != 413 || heap_can_fail))
+)
 {
 	const int w = img->source_w, h = img->source_h;
-	if (!gif_to_video(d->gif))
-		return 500;
-	shrink_free(d->shrink);
-	d->shrink = NULL;
-	d->pixels = 0;
-	const Gif *const g = d->gif;
-	d->planes = planes_new(w, h, img->width, img->height, d->grid);
-	d->video = d->planes != NULL;
-	/* All of the canvas is new for them, and not only what the last frame has changed. */
-	uint16_t *const marks = all_marked(w, h);
-	if (!d->planes || !marks) {
-		free(marks);
-		return 413;
+	uint16_t *marks = NULL;
+	open_progress(img, d);
+	int status = gif_to_video(d->gif) ? 0 : 500;
+	if (!status) {
+		shrink_free(d->shrink);
+		d->shrink = NULL;
+		d->pixels = 0;
+		d->planes = planes_new(w, h, img->width, img->height, d->grid);
+		d->video = d->planes != NULL;
+		/* All of the canvas is new for them, and not only what the last frame has changed. */
+		marks = all_marked(w, h);
+		status = d->planes && marks ? 0 : 413;
 	}
-	planes_slack(d->planes, vp8_step(config->quality));
-	(void) planes_update(d->planes, g->canvas, g->words, (Rect) { 0, 0, w, h }, marks);
+	if (!status) {
+		(void) product(h, w);
+		exchanged(img->width, img->height);
+		planes_slack(d->planes, vp8_step(config->quality));
+		(void) planes_update(d->planes, d->gif->canvas, d->gif->words, (Rect) { 0, 0, w, h }, marks);
+		const uint32_t *const shown = movie_screen(d->movie, img);
+		if (shown)
+			planes_show(d->planes, shown, (const uint32_t *) d->frame);
+		free(d->frame);
+		d->frame = NULL;
+	}
 	free(marks);
-	const uint32_t *const shown = movie_screen(d->movie);
-	if (shown)
-		planes_show(d->planes, shown, (const uint32_t *) d->frame);
-	free(d->frame);
-	d->frame = NULL;
-	return 0;
+	check_progress(img, d);
+	return status;
 }
 
 /* Do planes take about as few bytes for the frames so far? To know that, these have to be in the file, so this only asks if there can
  * be planes. */
 static int
-ask_movie(Image *img, GifProgress *d, const Settings *config)
+ask_movie(const Image *img, GifProgress *d, int *losses)
+PROMISE(
+	PROGRESS_NEEDS(img, d)
+	needs(object(losses, sizeof(int)) && d->index > 0 && d->begun)
+	writes(READS_FRAME(d), *losses, refusals)
+	gives(d->index == before(d->index))
+	gives(REFUSES(returned))
+)
 {
-	int losses = 0;
-	const int status = d->gif->kind == GIF_INDICES ? movie_losses(d->movie, &losses) : 0;
-	return !status && losses ? change_to_planes(img, d, config) : status;
+	open_progress(img, d);
+	const int status = d->gif->kind == GIF_INDICES ? movie_losses(d->movie, losses) : 0;
+	refused(MOVIE_REFUSES, status == 413);
+	check_progress(img, d);
+	return status;
 }
 
 /* Add all frames. */
@@ -691,7 +722,7 @@ PROMISE(
 )
 {
 	while (d->index < d->scan.count)
-	LOOP(writes(NEW_FRAME(img, d)) keeps(img->frame == NULL && refusals == entered(refusals)) lessens(d->scan.count - d->index))
+	LOOP(writes(NEW_FRAME(img, d)) keeps(img->frame == NULL && NEEDS_PIXELS(img, d) && refusals == entered(refusals)) lessens(d->scan.count - d->index))
 	{
 		GifFrame frame;
 		int status = read_next(img, d, &frame);
@@ -699,8 +730,11 @@ PROMISE(
 			status = begin_movie(img, d, config);
 		if (!status)
 			status = d->video ? send_planes(img, d, &frame) : send_pixels(img, d, &frame);
+		int losses = 0;
 		if (!status && d->index == d->asks && d->index < d->scan.count)
-			status = ask_movie(img, d, config);
+			status = ask_movie(img, d, &losses);
+		if (!status && losses)
+			status = change_to_planes(img, d, config);
 		if (status)
 			return status;
 	}

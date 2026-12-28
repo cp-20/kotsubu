@@ -153,7 +153,13 @@ PROMISE(
 );
 /* After an update of everything: where the screen still shows other colors than those that are wanted, because nobody sees the difference, the
  * planes have what it shows. So later changes are compared with that. Both are opaque BGRA pixels of the new size. */
-void planes_show(Planes *p, const uint32_t *shown, const uint32_t *wanted);
+void planes_show(Planes *p, const uint32_t *shown, const uint32_t *wanted)
+PROMISE(
+	needs(PLANES_OF(p))
+	needs(PLANES_OUT(p))
+	needs(PRODUCT(p->out_h, p->out_w) <= 1 << 26 && object(shown, 4 * PRODUCT(p->out_h, p->out_w)) && object(wanted, 4 * PRODUCT(p->out_h, p->out_w)))
+	writes(whole(p->y))
+);
 static inline Vp8Planes
 planes_view(const Planes *p)
 {

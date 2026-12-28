@@ -3993,16 +3993,21 @@ movie_finish(Movie *m, unsigned loops, Output *out)
 }
 
 const uint32_t *
-movie_screen(const Movie *m)
+movie_screen(Movie *m, const Image *img)
 {
-	return m->leaves ? m->screen : NULL;
+	open_movie(BETWEEN_CALLS, m);
+	const uint32_t *const screen = m->leaves && m->width == img->width && m->height == img->height ? m->screen : NULL;
+	check_movie(BETWEEN_CALLS, m);
+	return screen;
 }
 
 int
 movie_losses(Movie *m, int *losses)
 {
-	const int status = m->lossy.open ? flush(m, m->frames - m->waiting) : 0;
+	open_movie(BETWEEN_CALLS, m);
+	const int status = m->begun && m->lossy.open ? flush(m, m->frames - m->waiting) : 0;
 	/* These are guesses, and planes need a little more than them. */
 	*losses = m->lossy.open && !status && m->first && (m->spared <= m->later / 16 || m->spared <= m->first / 10);
+	check_movie(BETWEEN_CALLS, m);
 	return status;
 }
