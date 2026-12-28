@@ -1751,6 +1751,7 @@ webp.c
     copy_rect copy: 1 result + 65536
     cuts_color 1: 0.5 result + 65536
     cuts_color 2: 1 result + 65536
+    cuts_groups: 1 result + 128 frames + 65536
     edge_change 1: 8192 frames + 65536
     edge_change 2: 0.5 result + 256 frames + 65536
     edge_change copy 1: 0.0625 result + 65536
@@ -1769,8 +1770,6 @@ webp.c
     keep_unchanged copy: 0.00390625 result + 65536
     leave_frame copy: 65536
     load_word copy: 1 result + 65536
-    mixed_edge 1: 128 frames + 65536
-    mixed_edge 2: 0.125 result + 65536
     movie_new copy: 65536
     movie_remember copy: 65536 ?
     pick_planes copy: 0.00390625 result + 65536
@@ -1784,8 +1783,6 @@ webp.c
     same_area: 0.25 result + 65536
     same_area copy: 2 result + 1024 frames + 65536
     same_copy copy: 65536
-    same_tint 1: 0.0625 result + 65536
-    same_tint 2: 0.25 result + 65536
     uncut: 8192 frames + 65536
     visible_area: 65536
     work_of: 0.25 result + 65536

@@ -2390,66 +2390,106 @@ PROMISE(
 	return 0;
 }
 
-/* Do the visible pixels of a rectangle have about the same color? */
-#define TINTS(low, high) ((low).u >= -256 && (low).u <= 256 && (low).v >= -256 && (low).v <= 256 && \
-	(high).u >= -256 && (high).u <= 256 && (high).v >= -256 && (high).v <= 256)
-static int
-same_tint(const uint8_t *p, int w, int h, Rect r, int step)
+/* The colors of the visible pixels between two corners, each as much as it's seen, and the sum of their alpha. What is
+ * outside of the canvas doesn't count. */
+#define TINT_SUMS(s, most) ((s).alpha >= 0 && (s).alpha <= (most) * 255 && abs((s).u) <= 256 * (s).alpha && abs((s).v) <= 256 * (s).alpha)
+typedef struct {
+	int u, v, alpha;
+} TintSum;
+static TintSum
+sum_tints(const uint8_t *p, int w, int h, int left, int top, int right, int bottom)
 PROMISE(
-	needs(CANVAS(p, w, h) && PART_OF(r, w, h) && step >= 0 && step <= 1000)
+	needs(CANVAS(p, w, h) && left >= -1 && left < w && top >= -1 && top < h)
+	needs(right >= left && right <= left + 4 && bottom >= top && bottom <= top + 4)
 	writes()
+	gives(TINT_SUMS(returned, 16))
 )
 {
-	Tint low = { 256, 256 }, high = { -256, -256 };
-	for (int y = r.y; y < r.y + r.h; y++)
-	LOOP(writes(y, low, high) keeps(y >= r.y && y <= r.y + r.h && TINTS(low, high)) lessens(r.y + r.h - y))
-	{
+	TintSum sum = { 0, 0, 0 };
+	for (int y = larger(0, top); y < bottom && y < h; y++) {
 		const uint8_t *const row = p + 4 * line_start(y, h, w);
-		for (int x = r.x; x < r.x + r.w; x++)
-		LOOP(writes(x, low, high) keeps(x >= r.x && x <= r.x + r.w && TINTS(low, high)) lessens(r.x + r.w - x))
-		{
-			if (!row[4 * x + 3])
+		for (int x = larger(0, left); x < right && x < w; x++) {
+			const int alpha = row[4 * x + 3];
+			if (!alpha)
 				continue;
 			const Tint t = tint_of(row + 4 * x);
-			low = (Tint) { t.u < low.u ? t.u : low.u, t.v < low.v ? t.v : low.v };
-			high = (Tint) { larger(t.u, high.u), larger(t.v, high.v) };
-			if (far_tints(low, high, step))
-				return 0;
+			sum = (TintSum) { sum.u + alpha * t.u, sum.v + alpha * t.v, sum.alpha + alpha };
 		}
 	}
-	return 1;
+	return sum;
 }
 
-/* An empty group along a cut can borrow a different color from its
- * neighbors on either side, even when the pixels agree across the cut.
- * A row or column of empty groups alone lends no color across it, and nobody sees which one of
- * the visible pixels around it lends its color if these are all about the same. */
+static inline TintSum
+both_sums(TintSum a, TintSum b)
+{
+	return (TintSum) { a.u + b.u, a.v + b.v, a.alpha + b.alpha };
+}
+
+static inline int
+far_sums(TintSum a, TintSum b, int step)
+PROMISE(needs(TINT_SUMS(a, 32) && TINT_SUMS(b, 32) && step >= 0 && step <= 1000) writes())
+{
+	return a.alpha && b.alpha && far_tints((Tint) { a.u / a.alpha, a.v / a.alpha }, (Tint) { b.u / b.alpha, b.v / b.alpha }, step);
+}
+
+/* Is some pixel of a small rectangle visible? */
+static inline int
+some_visible(const uint8_t *p, int stride, int w, int h)
+PROMISE(needs(PIXELS(p, stride, w, h) && w <= 6 && h <= 6) writes())
+{
+	unsigned alpha = 0;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+			alpha |= p[y * stride + 4 * x + 3];
+	return alpha != 0;
+}
+
+/* A cut through the canvas goes between two groups, the first one at x,y. If one of them has a transparent pixel: does
+ * a decoder mix other colors at the cut? It takes the last color again instead of the next one. And an empty group has
+ * the color of the pixels around it, which are only those on its side then. */
 static int
-mixed_edge(const uint8_t *p, int w, int h, Rect r, int step)
+parts_groups(const uint8_t *p, int w, int h, int x, int y, int across, int step)
 PROMISE(
-	needs(CANVAS(p, w, h) && PART_OF(r, w, h) && step >= 0 && step <= 1000)
+	needs(CANVAS(p, w, h) && ONE_OR_NONE(across) && step >= 0 && step <= 1000)
+	needs(x >= 0 && x < (across ? w - 2 : w) && y >= 0 && y < (across ? h : h - 2))
 	writes()
 )
 {
-	const int left = larger(0, r.x - 2), top = larger(0, r.y - 2);
-	const Rect around = { left, top, between(1, r.x + r.w + 2, w) - left, between(1, r.y + r.h + 2, h) - top };
-	unsigned kinds = 0;
-	for (int y = 0; y < r.h; y += 2)
-	COUNTS(y, r.h + 1, kinds)
-	{
-		const uint8_t *const a = p + 4 * (line_start(r.y + y, h, w) + r.x);
-		const uint8_t *const b = y + 1 < r.h ? p + 4 * (line_start(r.y + y + 1, h, w) + r.x) : a;
-		for (int x = 0; x < r.w; x += 2)
-		COUNTS(x, r.w + 1, kinds)
-		{
-			unsigned alpha = a[4 * x + 3] | b[4 * x + 3];
-			if (x + 1 < r.w)
-				alpha |= a[4 * x + 7] | b[4 * x + 7];
-			kinds |= alpha ? 1 : 2;
-			if (kinds == 3)
-				return !step || !same_tint(p, w, h, around, step);
-		}
+	const int left = larger(0, x - 1), top = larger(0, y - 1), right = between(1, x + (across ? 5 : 3), w), bottom = between(1, y + (across ? 3 : 5), h);
+	if (!some_visible(p + 4 * (line_start(top, h, w) + left), 4 * w, right - left, bottom - top) ||
+		is_opaque(p + 4 * (line_start(y, h, w) + x), 4 * w, between(1, across ? 4 : 2, w - x), between(1, across ? 2 : 4, h - y)))
+		return 0;
+	const int cx = across ? x + 2 : x, cy = across ? y : y + 2;
+	TintSum first = sum_tints(p, w, h, x, y, x + 2, y + 2), second = sum_tints(p, w, h, cx, cy, cx + 2, cy + 2);
+	TintSum whole_first = first, whole_second = second;
+	if (!first.alpha) {
+		first = sum_tints(p, w, h, x - 1, y - 1, across ? cx : x + 3, across ? y + 3 : cy);
+		whole_first = both_sums(first, across ? sum_tints(p, w, h, cx, y - 1, cx + 1, y + 3) : sum_tints(p, w, h, x - 1, cy, x + 3, cy + 1));
 	}
+	if (!second.alpha) {
+		second = across ? sum_tints(p, w, h, cx, y - 1, cx + 3, y + 3) : sum_tints(p, w, h, x - 1, cy, x + 3, cy + 3);
+		whole_second = both_sums(second, across ? sum_tints(p, w, h, cx - 1, y - 1, cx, y + 3) : sum_tints(p, w, h, x - 1, cy - 1, x + 3, cy));
+	}
+	return far_sums(whole_first, whole_second, step) || far_sums(whole_first, first, step) || far_sums(whole_second, second, step);
+}
+
+/* Does an edge of a rectangle cut colors of groups with transparent pixels? The groups beyond its corners count as well. */
+enum { LEFT, RIGHT, TOP, BOTTOM };
+static int
+cuts_groups(const uint8_t *p, int w, int h, Rect r, int side, int step)
+PROMISE(
+	needs(CANVAS(p, w, h) && EVEN_PART(r, w, h) && step >= 0 && step <= 1000 && side >= LEFT && side <= BOTTOM)
+	needs(side == LEFT ? r.x > 0 : side == RIGHT ? r.x + r.w < w : side == TOP ? r.y > 0 : r.y + r.h < h)
+	needs(side == RIGHT ? r.w % 2 == 0 : side != BOTTOM || r.h % 2 == 0)
+	writes()
+)
+{
+	const int across = side <= RIGHT, cut = side == LEFT ? r.x : side == RIGHT ? r.x + r.w : side == TOP ? r.y : r.y + r.h;
+	const int start = larger(0, (across ? r.y : r.x) - 2), end = across ? between(1, r.y + r.h + 2, h) : between(1, r.x + r.w + 2, w);
+	for (int i = start; i < end; i += 2)
+	COUNTS(i, end + 1)
+		if (parts_groups(p, w, h, across ? cut - 2 : i, across ? i : cut - 2, across, step))
+			return 1;
 	return 0;
 }
 
@@ -2468,14 +2508,11 @@ PROMISE(
 		return 1;
 	const int right = r.x + r.w, bottom = r.y + r.h;
 	return clear && (
-		(r.x && mixed_edge(p, w, h, (Rect) { r.x, r.y, 2, r.h }, step)) ||
-		(right < w && mixed_edge(p, w, h, (Rect) { right - 2, r.y, 2, r.h }, step)) ||
-		(r.y && mixed_edge(p, w, h, (Rect) { r.x, r.y, r.w, 2 }, step)) ||
-		(bottom < h && mixed_edge(p, w, h, (Rect) { r.x, bottom - 2, r.w, 2 }, step)));
+		(r.x && cuts_groups(p, w, h, r, LEFT, step)) || (right < w && cuts_groups(p, w, h, r, RIGHT, step)) ||
+		(r.y && cuts_groups(p, w, h, r, TOP, step)) || (bottom < h && cuts_groups(p, w, h, r, BOTTOM, step)));
 }
 
 /* Does the edge of a rectangle on this side cut colors that belong together? */
-enum { LEFT, RIGHT, TOP, BOTTOM };
 static int
 side_cuts(const uint8_t *p, int w, int h, Rect r, int side, int step)
 PROMISE(
@@ -2493,9 +2530,7 @@ PROMISE(
 	const uint8_t *const part = p + 4 * part_start(across ? (Rect) { 0, y, w, rows } : (Rect) { x, 0, columns, h }, w, h);
 	if (cuts_color(part, 4 * w, across ? 4 * w : 4 * columns, across ? rows : h, bytes, step))
 		return 1;
-	return mixed_edge(p, w, h, side == LEFT ? (Rect) { r.x, r.y, between(1, 2, r.w), r.h }
-		: side == RIGHT ? (Rect) { larger(r.x, right - 2), r.y, between(1, 2, r.w), r.h }
-		: side == TOP ? (Rect) { r.x, r.y, r.w, between(1, 2, r.h) } : (Rect) { r.x, larger(r.y, bottom - 2), r.w, between(1, 2, r.h) }, step);
+	return cuts_groups(p, w, h, r, side, step);
 }
 
 /* Does this edge go through the squares of a lossy source? Their corner is that of `squares`, if it isn't empty. Only the
