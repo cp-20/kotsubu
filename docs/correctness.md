@@ -74,7 +74,8 @@ rules](../native/proofs/Spec/Results.lean) count:
   WebP files store brightness and colors. If such a source gets smaller, the result
   may follow [a smaller picture made from these
   planes](../native/proofs/Spec/LossPlanes.lean) instead of its pixels. Next to strong
-  colors, the two are different.
+  colors, the two are different. With `colors: "fine"`, photos with many samples beyond
+  what a pixel can be follow their pixels.
 - **Each screen of an animated WebP file below Q100** has to be right like a still
   picture. Pixels that are exactly right can't make it fail. It only counts what one
   sees, and not how the file is cut into frames. So a frame can also leave out a

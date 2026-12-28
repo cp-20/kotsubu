@@ -537,8 +537,10 @@ PROMISE(
 	const int w = img->width, h = img->height;
 	/* At its full size, a picture gets to a JPEG file faster through pixels. */
 	const int jpeg = (img->target == JPEG_OUT || img->target == BASELINE_OUT) && img->resized;
-	if ((jpeg || (img->target == WEBP_OUT && !img->lossless)) && !img->careful && whole && !only.picture.lossless && !only.picture.translucent)
+	if ((jpeg || (img->target == WEBP_OUT && !img->lossless)) && !img->careful && !(img->only_pixels && img->resized) && whole && !only.picture.lossless && !only.picture.translucent) {
+		img->mixed = img->resized;
 		return read_webp_planes(img, &only.picture, w, h, orientation, jpeg);
+	}
 	status = read_webp_pixels(img, &only, f.w, f.h, orientation, only.picture.translucent || !whole);
 	if (status != NOT_OPAQUE)
 		return status;

@@ -616,6 +616,36 @@ PROMISE(
 
 /* ---- Files ---- */
 
+/* c * part / 256, for values from -128 to 127 */
+#define PART(c, part) wasm_i16x8_q15mulr_sat(wasm_i16x8_shl(c, 7), wasm_i16x8_splat(part))
+
+/* Whether more than 4 % of the planes are colors that no pixel can have, by more than 2 levels.
+ * Then the pixels of the file were cut off at 0 or 255 in many places, which its planes don't
+ * know. Some of the rows are enough. */
+static int
+has_strong_colors(const Image *img)
+PROMISE(needs(object(img, sizeof(Image)) && PLANES(img)) writes() gives(returned == 0 || returned == 1))
+{
+	/* WebP files have 219 / 255 of the range of JPEG files for brightness, and 224 / 255 for colors. */
+	const int webp = img->target == WEBP_OUT, whole = img->whole_colors;
+	const int w = (img->width + 15) & ~15, h = (img->height + 15) & ~15, across = whole ? w : w / 2, down = whole ? h : h / 2, step = whole ? 4 : 2;
+	const uint8_t *const light = img->planes, *const blue = light + w * h, *const red = blue + across * down;
+	const v128_t least = wasm_i16x8_splat(webp ? 14 : -2), most = wasm_i16x8_splat(webp ? 237 : 257), middle = wasm_i16x8_const_splat(128);
+	int found = 0;
+	for (int y = 0; y < down; y += step)
+		for (int x = 0; x < across; x += 8) {
+			const v128_t b = wasm_i16x8_sub(wasm_u16x8_load8x8(blue + y * across + x), middle);
+			const v128_t r = wasm_i16x8_sub(wasm_u16x8_load8x8(red + y * across + x), middle);
+			/* With colors of half the size, every second pixel */
+			const v128_t l = whole ? wasm_u16x8_load8x8(light + y * w + x) : wasm_v128_and(wasm_v128_load(light + 2 * (y * w + x)), wasm_i16x8_const_splat(255));
+			const v128_t first = wasm_i16x8_add(l, PART(r, webp ? 351 : 359)), third = wasm_i16x8_add(l, PART(b, webp ? 444 : 454));
+			const v128_t second = wasm_i16x8_sub(l, wasm_i16x8_add(PART(b, webp ? 86 : 88), PART(r, webp ? 179 : 183)));
+			const v128_t low = wasm_i16x8_min(wasm_i16x8_min(first, second), third), high = wasm_i16x8_max(wasm_i16x8_max(first, second), third);
+			found += __builtin_popcount(wasm_i16x8_bitmask(wasm_v128_or(wasm_i16x8_lt(low, least), wasm_i16x8_gt(high, most))));
+		}
+	return 25 * found > across * (down / step);
+}
+
 /* Read a still picture, or write an animation. Then `animated` is set. */
 static int
 read_file(Image *img, const Settings *config, Output *out)
@@ -624,7 +654,7 @@ PROMISE(
 	needs(UPRIGHT(img))
 	needs(img->profile.bytes == NULL && img->profile.size == 0 && (img->target != WEBP_OUT || !img->whole_colors))
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
-	writes(STILL_CHANGES(img), img->frames, img->animated, *out, heap)
+	writes(STILL_CHANGES(img), img->frames, img->animated, img->only_pixels, *out, heap)
 	gives(ANY_BLOCK(img->scratch))
 	gives(ANY_FILTER(img->filter))
 	gives(returned || img->animated ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))
@@ -641,6 +671,12 @@ PROMISE(
 		status = decode_tiff(img);
 	else
 		status = decode_still(img);
+	/* This is rare: 2 to 8 of 120 photos. So all others don't have to pay for pixels. */
+	if (!status && config->colors == COLORS_FINE && img->mixed && img->planes && !img->careful && has_strong_colors(img)) {
+		begin_again(img);
+		img->only_pixels = 1;
+		return decode_still(img);
+	}
 	if (status != 416)
 		return status;
 	begin_again(img);

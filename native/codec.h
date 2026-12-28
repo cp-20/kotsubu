@@ -29,6 +29,7 @@ typedef struct {
 	int careful;
 	enum Effort effort;          /* what the caller wants for a still WebP picture */
 	int resized;
+	int mixed;                   /* planes: whether a color comes from several ones of the file */
 	int width;
 	int height;
 	unsigned pad_x;
@@ -40,6 +41,9 @@ typedef struct {
 	 * them. Colors have half the size, unless this is for a JPEG file with fine ones. */
 	uint8_t *planes;
 	int whole_colors;
+	/* Where colors are mixed, mix those of pixels, and not the planes of a file: the two are
+	 * different next to strong colors. */
+	int only_pixels;
 	uint8_t *scratch;
 	Filter *filter;
 	Profile profile;

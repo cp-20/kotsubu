@@ -239,6 +239,18 @@ test("lossy WebP files with effort: \"small\" are smaller at the same quality", 
     assert(bytes.small < bytes.balanced, JSON.stringify(bytes));
 });
 
+test("fine colors come from the pixels of a photo with many strong colors", async () => {
+    // Two kinds of red without any order. After losses, many samples are beyond what a pixel can be. 160 columns need all samples of the file
+    const w = 240, h = 160, source = Uint8Array.from({ length: 3 * w * h }, (_, i) => i % 3 ? 0 : Math.imul(i / 3 + 1, 0x9e3779b1) >>> 15 & 1 ? 255 : 120);
+    for (const kind of ["jpeg", "webp"]) {
+        const file = await sharp(source, { raw: { width: w, height: h, channels: 3 } })[kind]({ quality: 40 }).toBuffer(), exact = await pixels((await full.convert(file, { format: "png", width: 160 })).data);
+        for (const format of ["webp", "jpeg"]) {
+            const [usual, fine] = await Promise.all(["simple", "fine"].map(async colors => (await pixels((await full.convert(file, { format, quality: 90, width: 160, colors, ...(format === "webp" && { lossless: false }) })).data)).reduce((sum, v, i) => sum + Math.abs(v - exact[i]), 0) / exact.length));
+            assert(fine < .7 * usual, `${kind} to ${format}: ${fine} and ${usual} levels`);
+        }
+    }
+});
+
 test("colors decides whether later frames of a reduced GIF file can be lossless", async () => {
     // Waves with noise in 200 colors, and next to them a gray area with red squares, one more in each frame
     const w = 480, h = 320, colors = Array.from({ length: 200 }, (_, i) => [i + 20, 255 - i, i * 7 % 200]).concat([[255, 0, 0], [90, 90, 90]]);

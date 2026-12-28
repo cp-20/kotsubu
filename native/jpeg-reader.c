@@ -4064,6 +4064,14 @@ PROMISE(
 		(is_enough(r->w, c->h, most, img->width, r->most_h, half) && is_enough(r->h, c->v, most, img->height, r->most_v, half)));
 }
 
+/* Whether a color of the result comes from several ones of the file, if both are planes */
+INLINE int
+mixes_colors(const JpegReader *r, const Image *img)
+{
+	const Component *const c = &r->component[1];
+	return r->components > 1 && (img->resized || (!img->whole_colors && (2 * c->h > r->most_h || 2 * c->v > r->most_v)));
+}
+
 /* Choose the size of the blocks of component i. size: of those of the first one.
  * planes: whether the result has planes. What this gives isn't known in
  * the proofs, see SIZES. */
@@ -4292,7 +4300,9 @@ PROMISE(
 		return 422;
 	const int size = r->lossless ? 1 : jpeg_scale(r->w, r->h, img->width, img->height);
 	/* Does a photo stay one? */
-	const int planes = !r->deep && r->space == YCC && (img->target == WEBP_OUT ? !img->lossless : img->target == JPEG_OUT || img->target == BASELINE_OUT);
+	const int mixed = mixes_colors(r, img);
+	const int planes = !r->deep && r->space == YCC && !(img->only_pixels && mixed) && (img->target == WEBP_OUT ? !img->lossless : img->target == JPEG_OUT || img->target == BASELINE_OUT);
+	img->mixed = planes && mixed;
 	const int all = r->lossless ? 8 : size, unit = r->lossless ? 1 : 8;
 	r->out_w = reduced(r->w, all);
 	r->out_h = reduced(r->h, all);
