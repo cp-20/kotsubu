@@ -100,6 +100,29 @@ function drifting({ some, one, often, between }) {
     return { w, h, frames, plays: some(3) };
 }
 
+/** Noise, flat screens, and columns, rows and dots that repeat after 2 to 8 pixels, on the full screen or a part. A reduction has two filters, one of them for pictures with many equal neighbors, and only patterns that
+ *  repeat look very different with the other one. The first frame decides for all. In the other films, all frames have about as many equal neighbors as the first one, so nobody sees whether a later frame decides again. */
+function patterned({ some, one, often, between }) {
+    const [w, h] = [between(24, 70), between(20, 50)], grain = some(2 ** 30), palette = Array.from({ length: 60 }, () => 0xff000000 + some(2 ** 24)), strong = [0xff000000, 0xffffffff, 0xff808080];
+    const noise = (x, y) => palette[(Math.imul(y * w + x + grain, 2654435761) >>> 0) % palette.length], styles = {
+        noise: () => noise,
+        flat: () => { const color = one(often(70) ? strong : palette); return () => color; },
+        pattern() {
+            const [a, b] = often(60) ? one([[0xff000000, 0xffffffff], [0xffffffff, 0xff000000]]) : [one(palette), one(palette)], period = between(2, 8), on = often(60) ? 1 : between(1, period - 1), at = some(period), kind = one(["columns", "rows", "dots"]);
+            return (x, y) => (kind === "rows" || (x + at) % period < on) && (kind === "columns" || (y + at) % period < on) ? b : a;
+        },
+    };
+    let last;
+    const frames = Array.from({ length: between(4, 9) }, (_, k) => {
+        const part = k && often(30), [x0, y0] = part ? [some(w), some(h)] : [0, 0], [across, down] = part ? [between(1, w - x0), between(1, h - y0)] : [w, h];
+        const color = styles[k ? one(["noise", "flat", "flat", "pattern", "pattern", "pattern"]) : often(75) ? "noise" : one(["flat", "pattern"])](), before = last, same = k && often(20);
+        const pixels = Uint32Array.from({ length: w * h }, (_, i) => { const x = i % w, y = Math.floor(i / w); return same || x < x0 || y < y0 || x >= x0 + across || y >= y0 + down ? before[i] : color(x, y); });
+        last = pixels;
+        return { x: 0, y: 0, w, h, pixels, time: 10 * between(2, 9), gone: 0, blend: false };
+    });
+    return { w, h, frames, plays: some(3) };
+}
+
 /** Can the frames of a GIF file become brightness and colors at once? See choose_way() in gif.c. */
 const mayBePlanes = ({ quality = 90, colors = "auto" }, small) => colors !== "fine" && (quality < 90 || small && (quality < 95 || colors === "simple" && quality < 100));
 
@@ -460,9 +483,9 @@ export const properties = {
         weight: 8,
         make(random) {
             const { one, often, some, between } = random, half = often(8), example = half || often(45) ? jumping(random, half) : often(30) ? turning(random, 3000) : movie(random, often(10) ? 8000 : 1500), { w, h } = example;
-            if (often(25)) {
-                const film = drifting(random), simple = often(20);
-                return { ...film, source: { kind: "gif", shared: often(75) }, options: { quality: simple ? between(90, 99) : between(90, 94), ...simple && { colors: "simple" }, ...one([{ width: film.w >> 1 }, { width: between(film.w >> 2, film.w - 1) }]) } };
+            if (often(35)) {
+                const film = (often(60) ? drifting : patterned)(random), simple = often(20);
+                return { ...film, source: { kind: "gif", shared: often(75) }, options: { quality: simple ? between(90, 99) : between(90, 94), ...simple && { colors: "simple" }, ...one([{ width: film.w >> 1 }, { width: between(film.w >> 3, film.w >> 1) }, { width: between(film.w >> 2, film.w - 1) }]) } };
             }
             // Half the size of a GIF file has a way of its own.
             if (half) return { ...example, source: { ...sourceFor(random, true), kind: "gif" }, options: { quality: one([90, 80, 80, 50]), width: w >> 1 } };

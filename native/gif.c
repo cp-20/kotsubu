@@ -344,6 +344,7 @@ typedef struct {
 	Gif *gif;
 	unsigned index;            /* of the next frame */
 	Shrink *shrink;
+	int grid;                  /* does the first frame have runs? Then all of them take the filter for grids, see gif_kernel(). */
 	unsigned asks;             /* So many frames decide whether the others become planes. 0: none do. */
 	int video;                 /* are there planes instead of it? All frames are opaque. */
 	Planes *planes;
@@ -430,7 +431,7 @@ PROMISE(
 
 /* In promises: what a new frame changes */
 #define READS_FRAME(d) (d)->index, pointer((d)->gif), pointer((d)->shrink), pointer((d)->frame), pointer((d)->planes), pointer((d)->movie), heap SCAN_VARIABLES
-#define NEW_FRAME(img, d) (d)->video, (d)->begun, pointer((img)->frame), READS_FRAME(d) PALETTE_VARIABLES
+#define NEW_FRAME(img, d) (d)->grid, (d)->video, (d)->begun, pointer((img)->frame), READS_FRAME(d) PALETTE_VARIABLES
 
 /* Each step for a new frame begins like the last one ended. */
 #define NEEDS_PIXELS(img, d) (!(img)->careful || (d)->pixels)
@@ -470,7 +471,7 @@ begin_movie(Image *img, GifProgress *d, const Settings *config)
 PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(object(config, sizeof(Settings)) && d->index > 0 && !d->begun)
-	writes(READS_FRAME(d), pointer(img->frame), d->video, d->begun)
+	writes(READS_FRAME(d), pointer(img->frame), d->grid, d->video, d->begun)
 	gives(d->index == before(d->index) && (returned || d->begun) && missing(img->frame))
 	gives(returned != 413 || heap_can_fail)
 )
@@ -479,17 +480,17 @@ PROMISE(
 	int status = 0;
 	open_progress(img, d);
 	const Gif *const g = d->gif;
+	if (!d->shrink && (img->width != w || img->height != h))
+		d->grid = g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID;
 	if (g->kind != GIF_COLORS && !d->pixels && !d->shrink && !d->video) {
-		d->planes = planes_new(w, h, img->width, img->height,
-			g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID);
+		d->planes = planes_new(w, h, img->width, img->height, d->grid);
 		d->video = d->planes != NULL;
 		if (d->video)
 			planes_slack(d->planes, vp8_step(config->quality));
 		status = d->video ? 0 : 413;
 	}
 	else if (!d->video && !d->shrink && (img->width != w || img->height != h)) {
-		Shrink *const s = shrink_new(w, h, img->width, img->height,
-			g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID);
+		Shrink *const s = shrink_new(w, h, img->width, img->height, d->grid);
 		if (!s || new_frame(img)) {
 			shrink_free(s);
 			status = 413;
@@ -627,7 +628,7 @@ change_to_planes(Image *img, GifProgress *d, const Settings *config)
 	d->shrink = NULL;
 	d->pixels = 0;
 	const Gif *const g = d->gif;
-	d->planes = planes_new(w, h, img->width, img->height, indices_have_runs(g));
+	d->planes = planes_new(w, h, img->width, img->height, d->grid);
 	d->video = d->planes != NULL;
 	/* All of the canvas is new for them, and not only what the last frame has changed. */
 	uint16_t *const marks = all_marked(w, h);
