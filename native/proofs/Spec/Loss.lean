@@ -1,0 +1,295 @@
+import Spec.Colors
+import Spec.Lossy
+
+/-! # When is a lossy picture right?
+
+**Version 1, December 2026.** When this changes, the version gets a new number, and a line here says what has
+changed and why.
+
+A lossy picture has errors. This file says how large they may be. It compares what a file shows with its
+source at the same size, and knows nothing about the program that made the file. The brightness and the two
+colors are compared in squares of 8 × 8 values:
+
+1. The mean of a square stays right, up to the `allowance`: 3 levels at quality 80, and 2 at 90.
+2. Its detail stays, except for what the usual rounding of JPEG files can lose, and 1.75 allowances.
+3. The whole picture has a limit for the sum of all squared errors.
+
+Often, 2 × 2 pixels share a color. There are two ways to choose it (`Way`), and each part of 16 × 16 pixels
+may follow another one. A file is right if somebody can name a choice for which all rules hold. So `Choice`
+is what a program has to find, and this file only checks it. Whoever finds it doesn't have to be trusted.
+
+Square roots are irrational. `root` rounds them down to 60 bits behind the point, like the cosines in Lossy.lean. -/
+
+namespace Kotsubu.Spec.Loss
+
+/- ---- Numbers ---- -/
+
+/-- The largest whole number whose square is at most n -/
+def natRoot (n : Nat) : Nat :=
+  (List.range (n.log2 / 2 + 1)).foldr (init := 0) fun bit root =>
+    if (root + 2 ^ bit) ^ 2 ≤ n then root + 2 ^ bit else root
+
+/-- The largest multiple of 2^-60 whose square is at most x, and 0 if x is less than that -/
+def root (x : Rat) : Rat := mkRat (natRoot (x * 2 ^ 120).floor.toNat) (2 ^ 60)
+
+#guard [0, 1, 2, 3, 4, 99, 100, 101].map natRoot = [0, 1, 1, 1, 2, 9, 10, 10]
+#guard root (9 / 4) = 3 / 2 && root (-1) = 0 && root 2 ^ 2 ≤ 2 && 2 < (root 2 + 1 / 2 ^ 60) ^ 2
+
+/-- The sum of these values -/
+def sum (values : Array Rat) : Rat := values.foldl (· + ·) 0
+
+/-- How much of the light each color has (ITU-R BT.709) -/
+def lightOf (r g b : Rat) : Rat := 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+/- ---- What a file shows ---- -/
+
+/-- Blue and red compared to the brightness, as numbers around 128 -/
+abbrev Tint := Rat × Rat
+
+/-- The values for which a file stands: brightness for each pixel, and a color either for each pixel or for each
+    2 × 2 of them. At the right and at the bottom, a group can have fewer pixels. -/
+structure Values where
+  y : Grid Rat
+  shared : Bool
+  tints : Grid Tint
+
+/-- The mixture of colors that each pixel shows. If 2 × 2 pixels share one, a pixel takes 3 / 4 of the nearest color
+    and 1 / 4 of the next one, in both directions. Behind the edge, the last one is repeated. -/
+def mixed (w h : Nat) (tints : Grid Tint) : Grid Tint :=
+  let blue := tints.map (·.1)
+  let red := tints.map (·.2)
+  .make w h fun x y => (blue.sample 2 2 true x y, red.sample 2 2 true x y)
+
+def Values.each (v : Values) : Grid Tint := if v.shared then mixed v.y.w v.y.h v.tints else v.tints
+
+/-- The exact color of each pixel on the screen. It's only cut off below 0 and above 255, and not rounded. -/
+def Values.screen (v : Values) : Grid Light :=
+  let each := v.each
+  .make v.y.w v.y.h fun x y => let (cb, cr) := each.at x y; Ycc.light ⟨v.y.at x y, cb, cr⟩
+
+/-- A sample of a JPEG file was cut off below 0 and above 255. So 255 may stand for each larger value, and 0 for each
+    smaller one: the file can't tell. -/
+def meant (jpeg : Bool) (sample value : Rat) : Bool :=
+  sample = value || jpeg && (sample = 255 && 255 ≤ value || sample = 0 && value ≤ 0)
+
+/-- May the samples of a file stand for these values? -/
+def Values.means (file values : Values) (jpeg : Bool) : Bool :=
+  file.shared = values.shared && file.y.both (meant jpeg) values.y &&
+  file.tints.both (fun a b => meant jpeg a.1 b.1 && meant jpeg a.2 b.2) values.tints
+
+/- ---- The source ---- -/
+
+/-- One of the 16 parts of its color that a pixel gets from a group of 2 × 2, for each of them (`mixed`) -/
+def partsAt (across down x y : Nat) : List (Nat × Nat) :=
+  let near (n i : Nat) := (enlarged n 2 true i).map (·.1)
+  match near across x, near down y with
+  | [i, i'], [j, j'] => List.replicate 9 (i, j) ++ List.replicate 3 (i', j) ++ List.replicate 3 (i, j') ++ [(i', j')]
+  | _, _ => []
+
+/-- How to compare the colors of a part of the picture -/
+inductive Way where
+  /-- Each pixel with its own color -/
+  | own
+  /-- A shared color with the mean of its pixels -/
+  | mean
+  /-- A shared color with the stronger one of two means: that of the pixels, and that of their light. Then the
+      brightness of each pixel makes up for it, so that the light of the source stays. -/
+  | strong
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Both means can be about as strong. Then one of these rules decides, for the whole picture. -/
+inductive Tie where
+  | stronger | mean | light
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The square of the distance from gray -/
+def strengthOf (t : Tint) : Rat := (t.1 - 128) ^ 2 + (t.2 - 128) ^ 2
+
+/-- Do two distances differ by at most 2 levels? These are their squares. -/
+def about (a b : Rat) : Bool :=
+  let (low, high) := (min a b, max a b)
+  let more := high - low - 4
+  more ≤ 0 || more ^ 2 ≤ 16 * low
+
+#guard about (10 ^ 2) (12 ^ 2) && about (12 ^ 2) (10 ^ 2) && !about (10 ^ 2) (12.1 ^ 2) && about 0 4 && !about 0 4.1
+
+def Tie.choose (tie : Tie) (mean light : Tint) : Tint :=
+  let stronger := if strengthOf light < strengthOf mean then mean else light
+  if about (strengthOf mean) (strengthOf light) then
+    match tie with | .stronger => stronger | .mean => mean | .light => light
+  else stronger
+
+/-- All that the source says about the values of a file -/
+structure Reference where
+  y : Grid Rat
+  own : Grid Tint
+  /-- How much one sees of each pixel, from 0 to 1 -/
+  seen : Grid Rat
+  mean : Grid Tint
+  strong : Grid Tint
+  /-- The brightness for `strong` -/
+  lit : Grid Rat
+  /-- The most that one sees of a shared color in any pixel. A pixel shows 9 / 16 of its own one, and that counts as all of it. -/
+  part : Grid Rat
+
+/-- A WebP file has brightness from 0 to 255 for 16 to 235, so it can go beyond black and white up to here. -/
+def darkest : Rat := -16 * 255 / 219
+def brightest : Rat := 239 * 255 / 219
+
+def referenceOf (source : Picture) (tie : Tie) : Reference :=
+  let (w, h) := (source.w, source.h)
+  let (across, down) := ((w + 1) / 2, (h + 1) / 2)
+  let levels : Grid (Rat × Rat × Rat) := source.map fun c => (c.r.toNat, c.g.toNat, c.b.toNat)
+  let ycc : Grid Ycc := levels.map fun (r, g, b) => (Light.solid r g b).ycc
+  let own := ycc.map fun c => (c.cb, c.cr)
+  let seen : Grid Rat := source.map fun c => (c.a.toNat : Rat) / 255
+  -- What each pixel shows of its groups
+  let shares : Array ((Nat × Nat) × Rat) := (Array.range (w * h)).flatMap fun i =>
+    let o := seen.at (i % w) (i / w)
+    if o = 0 then #[] else
+      let parts := partsAt across down (i % w) (i / w)
+      (parts.eraseDups.map fun group => (group, o * min 1 ((parts.count group : Rat) / 9))).toArray
+  let part : Grid Rat :=
+    let most := shares.foldl (init := Array.replicate (across * down) (0 : Rat)) fun all ((i, j), share) =>
+      all.modify (j * across + i) (max share)
+    .make across down fun i j => most.getD (j * across + i) 0
+  let means : Grid (Tint × Tint) := .make across down fun i j =>
+    -- The pixels of the group, or all in the 4 × 4 around it, if some of these show more of its color
+    let around (far : Nat) := (List.range' (2 * j - far) (2 * j + 2 + far - (2 * j - far))).flatMap fun y =>
+      (List.range' (2 * i - far) (2 * i + 2 + far - (2 * i - far))).filterMap fun x =>
+        if x < w && y < h && seen.at x y ≠ 0 then some (levels.at x y, seen.at x y) else none
+    let group := around 0
+    let most := group.foldl (fun m p => max m p.2) 0
+    let pixels := if group.isEmpty || most < part.at i j then around 1 else group
+    let all := total (pixels.map (·.2))
+    if all = 0 then ((128, 128), (128, 128)) else
+      let mean (f : Rat → Rat) (g : Rat → Rat) : Tint :=
+        let of (channel : Rat × Rat × Rat → Rat) := g (total (pixels.map fun (p, o) => o * f (channel p)) / all)
+        let c := (Light.solid (of (·.1)) (of (·.2.1)) (of (·.2.2))).ycc
+        (c.cb, c.cr)
+      (mean id id, mean (· ^ 2) root)
+  let strong := means.map fun (mean, light) => tie.choose mean light
+  let each := mixed w h strong
+  let lit : Grid Rat := .make w h fun x y =>
+    let (R, G, B) := levels.at x y
+    let (cb, cr) := each.at x y
+    let r := 1.402 * (cr - 128)
+    let b := 1.772 * (cb - 128)
+    let g := -(0.299 * r + 0.114 * b) / 0.587
+    let m := lightOf r g b
+    clamp darkest brightest (root (lightOf (R ^ 2) (G ^ 2) (B ^ 2) + m ^ 2 - lightOf (r ^ 2) (g ^ 2) (b ^ 2)) - m)
+  { y := ycc.map (·.y), own, seen, mean := means.map (·.1), strong, lit, part }
+
+/- ---- Squares ---- -/
+
+/-- Both sides of a plane: what the source wants there, what the file has, and how much each value counts -/
+structure Plane where
+  color : Bool
+  want : Grid Rat
+  got : Grid Rat
+  seen : Grid Rat
+
+/-- What the errors of a square say: do rules 1 and 2 hold? And both sides of rule 3 for this square. -/
+structure Verdict where
+  mean : Bool
+  detail : Bool
+  lost : Rat
+  allowed : Rat
+
+/-- How strong the 64 waves are in a square of 8 × 8 values (T.81, A.3.3) -/
+def wavesOf (values : Array Rat) : Array Rat := cosines.map fun pattern => sum (pattern.zipWith (· * ·) values)
+
+/-- The square whose first value is in column x and row y. Behind the edge of the picture, an error may be anything that
+    makes the square right: `behind` says what. There, the last row and column of the source go on.
+
+    Rounding to a multiple of a step moves a wave by half a step at most, and never by more than its strength if it
+    vanishes. This is free (`rounding`), but not for the mean.
+
+    Rule 2 is about lost ≤ (8 + k √m)², where m values are in the picture and k is 1.75 allowances - 1. For a whole
+    square, these are 1.75 allowances for each value. Without the root, it's the same as below. -/
+def Plane.square (p : Plane) (quality x y : Nat) (behind : Array Rat) : Verdict :=
+  let inside (i : Nat) : Bool := x + i % 8 < p.want.w && y + i / 8 < p.want.h
+  let place := Array.range 64
+  let seen := place.map fun i => p.seen.nearest (x + i % 8) (y + i / 8)
+  let errors := place.map fun i =>
+    if inside i then seen[i]! * (p.got.at (x + i % 8) (y + i / 8) - p.want.at (x + i % 8) (y + i / 8)) else behind.getD i 0
+  let a := allowance quality
+  let wanted := wavesOf (place.map fun i => seen[i]! * (p.want.nearest (x + i % 8) (y + i / 8) - 128))
+  let steps := standardSteps quality p.color
+  let rounding := place.map fun k => if k = 0 then 0 else min (distance wanted[k]! 0) (steps[k]! / 2)
+  let lost := sum ((wavesOf errors).zipWith (fun d l => max 0 (distance d 0 - l) ^ 2) rounding)
+  let values := place.filter inside
+  let m : Rat := values.size
+  let k := 7 / 4 * a - 1
+  let more := lost - 64 - k ^ 2 * m
+  let n := sum (values.map fun i => seen[i]! ^ 2)
+  let v := sum (rounding.map (· ^ 2))
+  { mean := distance (sum errors) 0 ≤ 64 * a
+    detail := more ≤ 0 || more ^ 2 ≤ 256 * k ^ 2 * m
+    lost := sum (values.map fun i => errors[i]! ^ 2)
+    allowed := v + 2 * a * root (v * n) + a ^ 2 * n }
+
+/- ---- The whole picture ---- -/
+
+/-- What somebody has to find, so that one sees that a file is right -/
+structure Choice where
+  /-- For each part of 16 × 16 pixels -/
+  ways : Grid Way
+  tie : Tie := .stronger
+  /-- What the samples of a JPEG file stand for, if some of them were cut off. Otherwise, these are its own values. -/
+  meant : Option Values := none
+  /-- Other values that show the same screen -/
+  taken : Option Values := none
+  /-- The errors behind the edge of the picture, for the square of plane 0, 1 or 2 which begins in this column and row -/
+  behind : Nat → Nat → Nat → Array Rat := fun _ _ _ => #[]
+
+/-- What all white pixels of the source have in common, if they are stored brighter than 255. Nobody sees it, so it's no error.
+    `low` is the same for black ones below 0. -/
+def common (r : Reference) (y : Grid Rat) (low : Bool) : Rat :=
+  let beyond := (r.y.values.zip (y.values.zip r.seen.values)).filterMap fun (want, got, seen) =>
+    if seen = 0 then none else if low then (if want = 0 then some (max 0 (-got)) else none)
+    else if want = 255 then some (max 0 (got - 255)) else none
+  beyond.foldl min (beyond.getD 0 0)
+
+/-- The three planes for a way: brightness, blue and red -/
+def planesFor (r : Reference) (v : Values) (way : Way) : List Plane :=
+  let (white, black) := (common r v.y false, common r v.y true)
+  let bright := match way with | .strong => r.lit | _ => r.y
+  let want : Grid Rat := .make bright.w bright.h fun i j =>
+    let (value, first) := (bright.at i j, r.y.at i j)
+    if first = 255 && 255 ≤ value then max value (255 + white) else if first = 0 && value ≤ 0 then min value (-black) else value
+  let (wanted, got, seen) := match way with
+    | .own => (r.own, v.each, r.seen)
+    | .mean => (r.mean, v.tints, r.part)
+    | .strong => (r.strong, v.tints, r.part)
+  [{ color := false, want, got := v.y, seen := r.seen }, { color := true, want := wanted.map (·.1), got := got.map (·.1), seen },
+   { color := true, want := wanted.map (·.2), got := got.map (·.2), seen }]
+
+/-- **Is a file with these values right for this source?** It is, if there is a choice for which this is true. -/
+def right (source : Picture) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) : Bool :=
+  let (w, h) := (source.w, source.h)
+  let across := (w + 15) / 16
+  let r := referenceOf source choice.tie
+  let meant := choice.meant.getD file
+  let taken := choice.taken.getD meant
+  let sizes (v : Values) : Bool := (v.y.w, v.y.h) = (w, h) &&
+    (v.tints.w, v.tints.h) = if v.shared then ((w + 1) / 2, (h + 1) / 2) else (w, h)
+  let all := [Way.own, .mean, .strong].map fun way => (way, planesFor r taken way)
+  let verdicts : List (Nat × Verdict) := (List.range (across * ((h + 15) / 16))).flatMap fun part =>
+    let (column, row) := (part % across, part / across)
+    let way := choice.ways.at column row
+    ((all.lookup way).getD []).zipIdx.flatMap fun (plane, i) =>
+      -- A shared color has one square for the 16 × 16 pixels, and all others have four.
+      let side := if plane.want.w = w && plane.want.h = h then 2 else 1
+      (List.range (side * side)).filterMap fun k =>
+        let (x, y) := (8 * (side * column + k % side), 8 * (side * row + k / side))
+        if x < plane.want.w && y < plane.want.h then some (i, plane.square quality x y (choice.behind i x y)) else none
+  sizes file && sizes meant && sizes taken && file.means meant jpeg &&
+  taken.screen.both (fun a b => a = b) meant.screen &&
+  (taken.shared || choice.ways.values.all (· = .own)) &&
+  verdicts.all (fun (_, v) => v.mean && v.detail) &&
+  (List.range 3).all fun i =>
+    let plane := verdicts.filter (·.1 = i)
+    total (plane.map (·.2.lost)) ≤ total (plane.map (·.2.allowed))
+
+end Kotsubu.Spec.Loss
