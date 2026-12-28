@@ -4392,8 +4392,9 @@ proof("RESIZE", [...range(1, 15).map(each => [1, each, 1, 1]), ...range(4, 14).m
         }
     });
 
-// Sums of lines from resize_packed() and resize_wide() for 16 new pixels
-proof("RESIZE", pairs([0, 1], [1, 2]), function* resize_sum(execute, alpha, groups) {
+// Sums of lines from resize_packed() and resize_wide() for 16 new pixels. In a picture with alpha, any four of them can be all
+// transparent, which makes 16 ways.
+proof("RESIZE", [...pairs([0], [1, 2]), ...inParts(4, pairs([1], [1, 2]))], function* resize_sum(execute, alpha, groups) {
     const prepare = m => {
         const weights = many(4 * groups, i => m.unknown(`w${i}`, 16));
         m.weights = weights.map(signed);

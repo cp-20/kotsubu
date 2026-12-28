@@ -218,6 +218,14 @@ function conditionsOf(path) {
     return path.kind === Op.AND ? path.parts.flatMap(conditionsOf) : [path];
 }
 
+const PRODUCTS = cache();
+
+/** Whether there is a product in a condition. Such ones are hard, and keep the solver busy even if it doesn't need them. */
+function hasProduct(condition) {
+    if (!PRODUCTS.has(condition)) PRODUCTS.set(condition, partsOf(condition).some(part => part.kind === Op.BMUL));
+    return PRODUCTS.get(condition);
+}
+
 // Goals without any solution that took many steps. All threads share them.
 const HARD = new Set(), others = new BroadcastChannel("hard goals");
 others.unref();
@@ -253,12 +261,14 @@ export function proven([path, result, formula, before], known, limit = LIMIT) {
     const alone = [And(about), differ], usual = [here, differ], plain = [here, a.ne(b)], exact = [path, result.ne(formula)];
     // Most conditions of a long way are about other results, and the last one may be enough.
     const last = [And(...conditionsOf(here).slice(-1)), a.ne(b)];
-    // Others are right without any condition, but a long one would keep the solver busy.
-    const always = [BoolVal(true), a.ne(b)], simple = follows(here, a.ne(b));
+    // With products in the conditions, first try what the proof assumes about its inputs, no condition at all, and numbers
+    // instead of the products. Each question changes how long z3 takes for the next ones, so others don't get these.
+    const isHard = conditionsOf(here).some(hasProduct), light = about.filter(x => !hasProduct(x));
+    const first = light.length < about.length ? [[And(light), differ]] : [], more = isHard ? [[BoolVal(true), a.ne(b)], follows(here, a.ne(b))] : [];
     // What is hard in the first way is often the same for many results. So this has as many steps as the others, when none
     // of them is easy.
     const asked = new Map();
-    for (const [steps, ways] of [[Math.min(SHORT_LIMIT, limit), [alone, always, simple, usual, last]], [limit, [alone, usual, plain, exact]]]) {
+    for (const [steps, ways] of [[Math.min(SHORT_LIMIT, limit), [...first, alone, ...more, usual, last]], [limit, [alone, usual, plain, exact]]]) {
         for (const [way, wrong] of ways) {
             const goal = renamed(normal(withoutFloats(And(...ranges, way, wrong))));
             if ((asked.get(goal) ?? 0) >= steps) continue;
@@ -440,6 +450,7 @@ export function rehearse(machine, count = 4) {
     const variables = variablesOf(path, ...inputs, ...returned);
     if (machine.assumptions.length && !machine.choose) throw new Refused("nobody says which numbers are examples");
     if (!variables.size) count = 1;
+    machine.inputs = variables;
     machine.rehearsals = (machine.choose ? examplesFor(machine, variables, count) : inputsFor(path, variables, count)).map(values => {
         const after = bytesOf(results, values);
         return { values, after: new Map(addresses.map((address, i) => [address, after[i]])), returned: numbers(returned, values)[0] ?? null };
@@ -550,9 +561,29 @@ function* statements(results) {
     for (const x of results) yield isTerm(x) ? [x, BoolVal(true)] : x instanceof Near ? [x, null] : [x[0], term(x[1], x[0].size), x[2]];
 }
 
+/** The values of all rehearsals, and some more that the proof has chosen: four of them can have the same sign by chance. */
+function examplesOf(machine) {
+    if (!machine.examples) {
+        machine.examples = machine.rehearsals.map(({ values }) => values);
+        const isRight = values => machine.assumptions.every(x => x.holds(numbers(x.terms(), values))) && isMet(machine.condition(), values);
+        for (let i = 0; machine.choose && i < 300 && machine.examples.length < 16; i++) {
+            const chosen = machine.choose(), values = new Map([...machine.inputs].map(x => [x, BitVecVal(chosen[x.name] ?? random.bits(x.size), x.size)]));
+            if (isRight(values)) machine.examples.push(values);
+        }
+    }
+    return machine.examples;
+}
+
 /** How far a result can be from a real number */
 function checkNear(near, machine, known) {
-    const certain = claim => proven([machine.condition(), claim, BoolVal(true), []], known);
+    // A single example against a claim is enough. The solver could need long to find one. Many results have the same claims.
+    const isWrong = claim => examplesOf(machine).some(values => isFalse(simplify(substitute(claim, values))));
+    const certain = claim => {
+        if (machine.refuted.has(claim)) return false;
+        if (!isWrong(claim) && proven([machine.condition(), claim, BoolVal(true), []], known)) return true;
+        machine.refuted.add(claim);
+        return false;
+    };
     let most;
     // The solver only has to look at this if it's true for some numbers.
     const isNothing = ({ values }) => {
@@ -616,7 +647,7 @@ function prove(module, name, f, values) {
         unfinished.add(group);
         for (const machine of run(module, name, prepare, decisions => new Recorder(module, decisions))) {
             if (values.part && way++ % values.part[1] !== values.part[0]) continue; // Another part of this case proves it.
-            Object.assign(machine, { before: [], meanings: null, claims: [] });
+            Object.assign(machine, { before: [], meanings: null, claims: [], refuted: new Set() });
             if (machine.returned !== null) machine.returned = term(machine.returned, 32);
             checkReads(machine);
             rehearse(machine);
