@@ -608,6 +608,7 @@ check(int round)
 {
 	Vp8Tuning t;
 	vp8_tuning(&t, some(101));
+	t.effort = some(3);
 	const int fine = some(4);
 	if (fine)
 		t.step = some(6);

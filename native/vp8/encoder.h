@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../lines.h"
+#include "../options.h"
 #include "../output.h"
 #include "../unseen.h"
 
@@ -27,6 +28,9 @@ typedef struct {
 	float submode_weight, split_penalty;
 	int parts;                 /* token partitions, 0 to choose */
 	int symbols;               /* a large picture is coded in runs of these */
+	/* EFFORT_FAST always takes the modes with the smallest errors, EFFORT_SMALL always those that cost the least. Otherwise it
+	 * depends on the size of a picture. */
+	enum Effort effort;
 } Vp8Tuning;
 
 enum { VP8_QUEUE = 32, VP8_SIDE = 16383 };

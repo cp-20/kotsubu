@@ -178,9 +178,9 @@ typedef struct {
 
 /* Returns an HTTP status, or 0. */
 static int
-lossy_open(Lossy *l, int quality)
+lossy_open(Lossy *l, const Settings *config)
 PROMISE(
-	needs(object(l, sizeof(Lossy)))
+	needs(object(l, sizeof(Lossy)) && object(config, sizeof(Settings)))
 	writes(*l, heap)
 	gives(returned == 0 || returned == 413)
 	gives(l->open == !returned && LOSSY_COUNT(l) && l->count == 0)
@@ -192,7 +192,8 @@ PROMISE(
 )
 {
 	Vp8Tuning tuning;
-	vp8_tuning(&tuning, quality);
+	vp8_tuning(&tuning, config->quality);
+	tuning.effort = config->effort;
 	Vp8 *const vp8 = vp8_new(&tuning);
 	Vp8l *const vp8l = vp8 ? vp8l_new(0) : NULL;
 	*l = (Lossy) { 0 };
@@ -775,9 +776,9 @@ PROMISE(
  * that it may pay, this makes one. The result is the lossless file if that isn't larger than the lossy one.
  * If this fails for a lack of memory, the frame or the planes are often still there. Proof: parts 12; no-tables */
 static int
-encode_lossy(int quality, Image *img, const Guess *guess, Buffer *file, Output *out)
+encode_lossy(const Settings *config, Image *img, const Guess *guess, Buffer *file, Output *out)
 PROMISE(
-	needs(object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
+	needs(object(config, sizeof(Settings)) && object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
 	needs(RESULT(img))
 	needs(object(guess, sizeof(Guess)) && object(file, sizeof(Buffer)) && BUFFER(file))
 	writes(pointer(img->frame), pointer(img->planes), *file, *out, heap; IF_ANY(img->frame))
@@ -790,7 +791,7 @@ PROMISE(
 	(void) picture_size(w, h);
 	planes_as_products(w, h);
 	Lossy l;
-	int status = lossy_open(&l, quality);
+	int status = lossy_open(&l, config);
 	if (!status)
 		status = !img->planes ? lossy_add(&l, img->frame, 4 * w, w, h, NULL, 0)
 			: vp8_add_planes(l.vp8, img->planes, w, h) ? 0 : 413;
@@ -841,7 +842,7 @@ encode_webp(const Settings *config, Image *img, Output *out)
 		if (exact || (!img->planes && !never && lossless_first(&guess)))
 			make_lossless(img, &file);
 		if (!exact && !(file.size && lossless_enough(&guess, file.size)))
-			status = encode_lossy(config->quality, img, &guess, &file, out);
+			status = encode_lossy(config, img, &guess, &file, out);
 		/* It is also good if there was not enough memory for the lossy one. */
 		if (status == 413 && file.size)
 			status = take_file(&file, out);
@@ -3037,7 +3038,7 @@ PROMISE(needs(object(m, sizeof(Movie)) && SLOTS_OF(m)) writes(bytes(m->recent, s
 static int
 open_encoders(Movie *m)
 {
-	return m->lossy.open ? 0 : lossy_open(&m->lossy, m->config.quality);
+	return m->lossy.open ? 0 : lossy_open(&m->lossy, &m->config);
 }
 
 static void

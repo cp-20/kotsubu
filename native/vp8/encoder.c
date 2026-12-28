@@ -205,8 +205,10 @@ anything(any_place);
 enum { COST_UNIT = 64 };
 
 /* How the modes are chosen. Animations have many frames, so they take the modes with the smallest errors, and so do
- * large pictures. Others also compare what some modes cost, and a small one takes little time even if it compares many. */
-enum { BY_ERRORS, BY_COSTS, THOROUGH };
+ * large pictures. Others also compare what some modes cost, and a small one takes little time even if it compares many. Only
+ * EFFORT_SMALL compares the costs of a single mode and of one for each block in every macroblock, not just where the errors are near
+ * each other. */
+enum { BY_ERRORS, BY_COSTS, THOROUGH, ALL_COSTS };
 /* In macroblocks. So many take about 0.1 ms longer like this. Wide photos with 360 pixels in a row have 345 or 391,
  * and some of them already need nearly the 10 ms that Cloudflare gives a conversion. */
 enum { SMALL_PICTURE = 300 };
@@ -1042,6 +1044,7 @@ typedef struct {
 	const uint8_t *y, *u, *v;    /* instead of the pixels */
 	int complete;                /* the planes consist of whole macroblocks */
 	int moving;                  /* a frame of an animation */
+	enum Effort effort;
 	const Unseen *unseen;        /* for each macroblock, or NULL */
 	size_t macroblocks;          /* how many of these there are */
 	int stride, width, height;
@@ -1067,6 +1070,7 @@ typedef struct {
 	int complete;                /* the planes have all values of the last macroblock */
 	int moving;
 	int effort;
+	int large;                   /* more macroblocks than LARGE_PICTURE */
 	int stride, width, height;
 	int above, below;            /* so many more rows of pixels before and behind these are there: up to 2 */
 } Strip;
@@ -1074,7 +1078,7 @@ typedef struct {
 INLINE int
 comparison_for(const Strip *s)
 {
-	return s->moving ? NOT_COMPARED : s->effort == BY_ERRORS ? ONLY_GROUPS : ALL_COMPARED;
+	return s->moving ? NOT_COMPARED : s->large ? ONLY_GROUPS : ALL_COMPARED;
 }
 #define STRIP_ROWS(s) ((s)->above + (s)->height + (s)->below)
 #define STRIP_PLANES(s, rows, columns) ((s)->stride % 16 == 0 && object((s)->y, (s)->stride * ((rows) - 1) + (columns)) && \
@@ -2048,9 +2052,9 @@ INLINE int
 modes_to_try(const Macroblock *m, const Matrix *q, unsigned error, int levels, int most)
 {
 	const unsigned level = 8 * (unsigned) wasm_i32x4_extract_lane(q->price, 0);
-	if (m->effort == BY_ERRORS || error * COST_UNIT <= level * (m->effort == THOROUGH ? 4 : levels))
+	if (m->effort == BY_ERRORS || error * COST_UNIT <= level * (m->effort >= THOROUGH ? 4 : levels))
 		return 1;
-	return m->effort == THOROUGH ? most : 2;
+	return m->effort >= THOROUGH ? most : 2;
 }
 
 /* The coefficients of a block with this prediction */
@@ -2704,10 +2708,10 @@ PROMISE(
 		quiet = (int) ((unsigned) score - v->large_score[mode]) < v->quiet;
 		const int limit = (int) ((unsigned) score - v->penalty);
 		Split s;
-		const int by_errors = m->effort == BY_ERRORS;
-		divided = limit > 0 && code_split(m, &s, by_errors ? (unsigned) limit : 2u * limit);
+		const int by_errors = m->effort == BY_ERRORS, all = m->effort == ALL_COSTS;
+		divided = all ? !quiet && code_split(m, &s, ~0u) : limit > 0 && code_split(m, &s, by_errors ? (unsigned) limit : 2u * limit);
 		/* Far from the limit, the errors are enough to decide. Near it, the costs do. */
-		const int certain = divided && (by_errors || s.score < (unsigned) (limit - limit / 4));
+		const int certain = divided && !all && (by_errors || s.score < (unsigned) (limit - limit / 4));
 		const int near = divided && !certain;
 		if (near) {
 			transform_large(m, mode);
@@ -3599,8 +3603,9 @@ begin_strip(const Picture *s, int row, Strip *out)
 	const int rest = s->height - 16 * row;
 	const size_t columns = (s->width + 15) >> 4, at = columns * row;
 	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
-	const int effort = s->moving || macroblocks > LARGE_PICTURE ? BY_ERRORS : macroblocks <= SMALL_PICTURE ? THOROUGH : BY_COSTS;
-	*out = (Strip) { .complete = s->complete, .moving = s->moving, .effort = effort, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
+	const int large = macroblocks > LARGE_PICTURE, wanted = s->effort;
+	const int effort = wanted == EFFORT_SMALL ? ALL_COSTS : wanted == EFFORT_FAST || s->moving || large ? BY_ERRORS : macroblocks <= SMALL_PICTURE ? THOROUGH : BY_COSTS;
+	*out = (Strip) { .large = large, .complete = s->complete, .moving = s->moving, .effort = effort, .stride = s->stride, .width = s->width, .height = rest < 16 ? rest : 16 };
 	if (s->unseen && (at > s->macroblocks || s->macroblocks - at < columns))
 		return 0;
 	if (s->unseen)
@@ -3764,7 +3769,7 @@ PROMISE(
 int
 vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const uint8_t *alpha, int moving)
 {
-	const Picture s = { .bgra = bgra, .alpha = alpha, .moving = moving, .stride = stride, .width = width, .height = height,
+	const Picture s = { .effort = v->tuning.effort, .bgra = bgra, .alpha = alpha, .moving = moving, .stride = stride, .width = width, .height = height,
 		.bytes = (size_t) stride * (height - 1) + 4 * width, .alpha_bytes = (size_t) width * height };
 	return add_picture(v, &s);
 }
@@ -3772,7 +3777,7 @@ vp8_add(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const ui
 int
 vp8_add_visible(Vp8 *v, const uint8_t *bgra, int stride, int width, int height, const Unseen *unseen)
 {
-	const Picture s = { .bgra = bgra, .unseen = unseen, .macroblocks = VP8_MACROBLOCKS(width, height), .moving = 1,
+	const Picture s = { .effort = v->tuning.effort, .bgra = bgra, .unseen = unseen, .macroblocks = VP8_MACROBLOCKS(width, height), .moving = 1,
 		.stride = stride, .width = width, .height = height, .bytes = (size_t) stride * (height - 1) + 4 * width };
 	return add_picture(v, &s);
 }
@@ -3781,7 +3786,7 @@ int
 vp8_add_planes(Vp8 *v, const uint8_t *planes, int width, int height)
 {
 	const size_t bytes = (size_t) vp8_stride(width) * vp8_rows(height);
-	const Picture s = { .y = planes, .u = planes + bytes, .v = planes + bytes + bytes / 4, .complete = 1,
+	const Picture s = { .effort = v->tuning.effort, .y = planes, .u = planes + bytes, .v = planes + bytes + bytes / 4, .complete = 1,
 		.stride = vp8_stride(width), .width = width, .height = height, .bytes = bytes, .colors = bytes / 4 };
 	return add_picture(v, &s);
 }
@@ -3789,7 +3794,7 @@ vp8_add_planes(Vp8 *v, const uint8_t *planes, int width, int height)
 int
 vp8_add_visible_planes(Vp8 *v, const Vp8Planes *p, int width, int height, const Unseen *unseen)
 {
-	const Picture s = { .y = p->y, .u = p->u, .v = p->v, .unseen = unseen, .macroblocks = VP8_MACROBLOCKS(width, height),
+	const Picture s = { .effort = v->tuning.effort, .y = p->y, .u = p->u, .v = p->v, .unseen = unseen, .macroblocks = VP8_MACROBLOCKS(width, height),
 		.moving = 1, .stride = p->stride, .width = width, .height = height,
 		.bytes = (size_t) p->stride * (height - 1) + width, .colors = VP8_COLORS(p->stride, width, height) };
 	return add_picture(v, &s);
