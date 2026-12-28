@@ -36,7 +36,7 @@ typedef struct {
 	uint8_t *frame;
 	/* Instead of the frame: brightness, then both colors. Each plane has complete
 	 * blocks of 16 × 16 pixels, as vp8_add_planes() and jpeg_write_planes() take
-	 * them. Colors have half the size, except for JPEG files of high quality. */
+	 * them. Colors have half the size, unless this is for a JPEG file with fine ones. */
 	uint8_t *planes;
 	int whole_colors;
 	uint8_t *scratch;
@@ -88,10 +88,11 @@ typedef struct {
 } Settings;
 /* Whether thin colored lines and edges matter more than time and bytes. From this quality on, they do, unless the caller says something else. */
 enum { FINE_QUALITY = 90 };
+#define WANTS_FINE(quality, colors) ((colors) == COLORS_FINE || ((colors) == COLORS_AUTO && (quality) >= FINE_QUALITY))
 static inline int
 wants_fine(int quality, enum Fineness colors)
 {
-	return colors == COLORS_FINE || (colors == COLORS_AUTO && quality >= FINE_QUALITY);
+	return WANTS_FINE(quality, colors);
 }
 /* Whether a WebP file has to be lossless */
 static inline int

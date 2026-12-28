@@ -132,12 +132,12 @@ PROMISE(
 	(void) w, (void) h;
 }
 
-/* In promises: the planes for a JPEG file of this quality */
-#define PLANES_FIT(img, quality) ((img)->planes == NULL || !(img)->whole_colors == ((quality) < WHOLE_COLORS))
+/* In promises: the planes for a JPEG file with these settings */
+#define PLANES_FIT(img, config) ((img)->planes == NULL || !(img)->whole_colors == !WANTS_FINE((config)->quality, (config)->colors))
 static int
 write_jpeg(const Image *img, const Settings *config, Output *out)
 PROMISE(
-	needs(object(img, sizeof(Image)) && object(config, sizeof(Settings)) && RESULT(img) && config->quality >= 1 && config->quality <= 100 && PLANES_FIT(img, config->quality))
+	needs(object(img, sizeof(Image)) && object(config, sizeof(Settings)) && RESULT(img) && config->quality >= 1 && config->quality <= 100 && PLANES_FIT(img, config))
 	needs(PROFILE(img->profile))
 	needs(object(out, sizeof(Output)))
 	writes(*out, heap; IF_ANY(img->frame))
@@ -146,7 +146,7 @@ PROMISE(
 	const int w = img->width, h = img->height;
 	const JpegSettings settings = {
 		.width = w, .height = h, .quality = config->quality,
-		.halved = config->quality < WHOLE_COLORS, .effort = config->effort,
+		.halved = !WANTS_FINE(config->quality, config->colors), .effort = config->effort,
 		.progressive = img->target == JPEG_OUT, .careful = img->careful,
 		.profile = img->profile.bytes, .profile_size = img->profile.size,
 	};
@@ -167,7 +167,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100)
 	needs(SOURCE_BLOCKS(img))
 	needs(ANY_RESULT(img))
-	needs(img->target == WEBP_OUT ? !img->whole_colors : PLANES_FIT(img, config->quality))
+	needs(img->target == WEBP_OUT ? !img->whole_colors : PLANES_FIT(img, config))
 	needs(PROFILE(img->profile))
 	needs(object(out, sizeof(Output)))
 	writes(pointer(img->src), pointer(img->scratch), pointer(img->filter), pointer(img->frame), pointer(img->planes), *config, *out, heap;
@@ -625,7 +625,7 @@ PROMISE(
 	const int target = FORMAT_IN(ways);
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
 		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .general = !!rw, .careful = careful,
-		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = quality >= WHOLE_COLORS && target != WEBP_OUT };
+		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
 	int status = configuration(&config, quality, ways, img.lossless);

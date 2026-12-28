@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import sharp from "sharp";
 import * as full from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { flat, heic, movie, png, svg } from "./inputs.mjs";
@@ -100,6 +101,21 @@ test("both JPEG encoders composite on white and switch sampling at quality 90", 
             const [pixels] = pngScreens(data);
             assert(pixels.every(x => x >= 254));
         }
+    }
+});
+
+test("the caller can choose the size of the colors in JPEG files at each quality", async () => {
+    const photo = (await full.convert(png(160, 120, true), { format: "jpeg", quality: 95 })).data;
+    // From pixels, and from planes of a photo with the same size and with half of it
+    for (const [file, width] of [[png(160, 120, true)], [photo], [photo, 80], [svg]]) for (const format of ["jpeg", "baseline-jpeg"]) for (const quality of [30, 89, 90, 100]) {
+        const run = async colors => {
+            const data = Buffer.from((await full.convert(file, { format, quality, width, colors })).data), { chromaSubsampling } = await sharp(data).metadata();
+            return [data, chromaSubsampling];
+        };
+        const [[usual], [simple, halved], [fine, whole]] = await Promise.all(["auto", "simple", "fine"].map(run)), what = `${format}, quality ${quality}, width ${width}`;
+        assert.deepEqual([halved, whole], ["4:2:0", "4:4:4"], what);
+        assert.deepEqual(usual, quality < 90 ? simple : fine, what);
+        if (file !== svg) assert(simple.length < fine.length, what);
     }
 });
 
