@@ -1,6 +1,6 @@
 /* jpeg-writer.c: libjpeg reads the files. Then each level has to be the right
  * one for the exact transform of samples that stand for the pixels, as
- * proofs/Spec/Results.lean and Lossy.lean say. */
+ * proofs/Spec/Lossy.lean says. */
 #include "../jpeg-writer.h"
 #include "check.h"
 #define JPEG_INTERNALS

@@ -563,35 +563,32 @@ with Lean.
 
 ### What a lossy animation leaves out
 
-Below quality 100, an animated WebP file can keep what is on the screen, if [the
-rules](../native/proofs/Spec/Results.lean) say that it is close enough to the new
-picture. They limit the brightness and both colors of each pixel, and more strictly their
-means in 2 × 2 and in 8 × 2 pixels. The squares of 2 × 2 begin at even columns and rows.
-The judge and the tests check these rules. But they don't say that nobody sees a
-difference, even if no frame has losses:
+Below quality 100, an animated WebP file can keep what is on the screen, although the
+new picture is a bit different. [The definition](../native/proofs/Spec/Loss.lean) allows
+that if the screen is still close enough to the new picture (`rightScreen`). It has the
+limits of a still picture. They don't say that nobody sees a difference:
 
-- If the pixels of a square change in opposite directions, its mean changes less, or not
-  at all. So a flat area can stay flat, although the new picture has a weak pattern there.
-  This table has two examples, with the largest contrast that our encoder leaves out:
+- **Small rests of the last screen can stay.** At quality 80, a patch of 4 × 4 pixels
+  can be 28 levels too blue on average, if half of its pixels are exact. Thin letters can be
+  16 levels too blue.
+- **Something can look uneven,** if a part of it is exact and the rest shares colors.
 
-  | Quality | Single pixels that alternate: gray | Red, green, blue | Stripes of two columns, from an even one: gray | Red, green, blue |
-  | ---: | ---: | --- | ---: | --- |
-  | 80 | 12 | 32, 26, 38 | 6 | 16, 6, 18 |
-  | 90 | 6 | 16, 12, 18 | 4 | 8, 4, 10 |
-  | 99 | 2 | 4, 2, 4 | 0 | 2, 0, 2 |
+The encoder has stricter limits for what it leaves out: for the brightness and both colors
+of each pixel, and for their means in 2 × 2 and in 8 × 2 pixels
+([slack.h](../native/slack.h)). The squares of 2 × 2 begin at even columns and rows. If the
+pixels of a square change in opposite directions, its mean changes less, or not at all. So
+a flat area can stay flat, although the new picture has a weak pattern there. This table
+has two examples, with the largest contrast that our encoder leaves out:
 
-  No pattern can lose more than the first example, except in the GIF files of the next
-  point. Others can lose as much blue, also if each square has three pixels of one color
-  and one of the other.
-- An opaque GIF file below quality 90 can become brightness and colors at once, without RGB
-  between. Its brightness has the same three limits. A color is already the mean of 2 × 2
-  pixels there, so it has those for means. At quality 80, a gray pattern can lose a
-  contrast of 15. In our tests, it was at most 8 if each square of 2 × 2 had a single color.
-  If red and green pixels of the same brightness change places, these samples stay the
-  same. But a lossy frame can't show that change anyway.
-- In a mean, a pixel that is almost transparent counts as much as an opaque one, and can
-  hide its change. In an example at quality 80, with rows of alpha 255 and 1 on black, the
-  whole picture should lose 9.5 levels of blue, and it didn't change.
+| Quality | Single pixels that alternate: gray | Red, green, blue | Stripes of two columns, from an even one: gray | Red, green, blue |
+| ---: | ---: | --- | ---: | --- |
+| 80 | 12 | 32, 26, 38 | 6 | 16, 6, 18 |
+| 90 | 6 | 16, 12, 18 | 4 | 8, 4, 10 |
+| 99 | 2 | 4, 2, 4 | 0 | 2, 0, 2 |
+
+No pattern can lose more than the first example, except in the opaque GIF files below
+quality 90 that become brightness and colors at once, without RGB between. There, a color is
+already the mean of 2 × 2 pixels. At quality 80, a gray pattern can lose a contrast of 15.
 
 ### If you add a value to a file
 

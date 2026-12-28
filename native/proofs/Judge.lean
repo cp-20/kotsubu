@@ -21,7 +21,8 @@ false claims for the way that has the fewest. A test makes the files
 
 writes FILE.values for each of these JPEG and WebP files. It has a number for the kind (0: without losses, 1: WebP, 2: JPEG),
 whether 2 × 2 pixels share a color, the width and the height, each with 4 bytes, and then the samples of brightness, blue and
-red. So whoever looks for a way to compare a file with its source gets the same values as this program. -/
+red. For an animation (3), the number of screens is in the second place, and red, green and blue of each pixel follow for
+all of them, as multiples of 2^-16. So whoever looks for a way to compare a file with its source gets the same values as this program. -/
 
 open Kotsubu.Spec
 
@@ -68,8 +69,6 @@ def picture (f : File) : Input Picture := do
   let all ← values f (4 * w) h
   return .make w h fun x y => ⟨all.at (4 * x) y, all.at (4 * x + 1) y, all.at (4 * x + 2) y, all.at (4 * x + 3) y⟩
 
-def plane (f : File) : Input (Grid UInt8) := do values f (← number f) (← number f)
-
 /-- A list, whose length comes first -/
 def several (f : File) (one : Input α) : Input (List α) := do (List.range (← number f)).mapM fun _ => one
 
@@ -80,10 +79,7 @@ def weight (f : File) : Input Int := do
 
 def weights (f : File) : Input Weights := do return { first := ← number f, values := ← several f (weight f) }
 
-def reduced (f : File) : Input Reduced := do
-  if (← number f) = 1 then return .planes (← plane f) (← plane f) (← plane f) else return .pixels (← picture f)
-
-/-- How to compare a file with losses with its source (`Loss.Choice`). All values that differ from those of the file are
+/-- How to compare a file with losses with its source (`Loss.Choice`), or a screen of an animation. All values that differ from those of the file are
     multiples of 2^-16. -/
 structure Found where
   tie : Loss.Tie
@@ -125,6 +121,11 @@ def Found.choice (found : Found) (file : Image) : Loss.Choice :=
     meant := if jpeg then file.values.map change else none
     taken := if jpeg then file.values.map (apart ∘ change) else file.values.map (change ∘ apart) }
 
+/-- The same for a screen. This program doesn't look for a still picture that shows the same. -/
+def Found.screen (found : Found) : Loss.ScreenChoice :=
+  let behind : Std.HashMap (Nat × Nat × Nat) (Array Rat) := .ofList found.behind
+  .shown { ways := found.ways, tie := found.tie, behind := fun plane x y => (behind[(plane, x, y)]?).getD #[] }
+
 /-- Everything in the order of `Between` -/
 def evidence (f : File) : Input (Between × List Found) := do
   let yes := choice f [false, true]
@@ -135,9 +136,7 @@ def evidence (f : File) : Input (Between × List Found) := do
     frames := ← several f (picture f)
     reductions := ← several f do
       return { kernel := ← choice f [.average, .lanczos, .two], across := ← several f (weights f), down := ← several f (weights f) }
-    reduced := ← several f (reduced f)
-    targets := ← several f (several f (plane f))
-    shown := ← several f (reduced f) }
+    reduced := ← several f (picture f) }
   return (between, ← several f (found f))
 
 /-- The pixels of a picture that has them without losses -/
@@ -152,10 +151,11 @@ def complete (b : Between) (found : List Found) (source target : Movie) : Betwee
   let blank (w h : Nat) : Picture := .make w h fun _ _ => default
   let shown := (target.steps.mapM pixels).map fun frames => screens target.steps frames (blank target.w target.h)
   { b with
-    losses := (found.zip target.steps).map fun (found, step) => found.choice step.image
+    losses := if target.animated then [] else (found.zip target.steps).map fun (found, step) => found.choice step.image
+    screens := if target.animated then found.map (·.screen) else []
     frames := if b.frames.isEmpty && own.any (·.isNone) then [] else
       own.zipIdx.map fun (frame, i) => frame.getD (b.frames.getD i (blank 0 0))
-    reduced := if b.reduced.isEmpty then (shown.getD []).map .pixels else b.reduced }
+    reduced := if b.reduced.isEmpty then shown.getD [] else b.reduced }
 
 /- ---- Jobs ---- -/
 
@@ -201,10 +201,15 @@ def judge (source result : File) (ways : List File) (options answer : String) : 
 /-- The samples of a file for its .values -/
 def samplesOf (file : File) : Read File := do
   let movie ← ({ file } : Request).source nobody
-  let some step := movie.steps.head? | .error (.damaged "there is a picture")
   let bytes (all : List (Grid UInt8)) : File := all.foldl (fun out plane => out ++ .mk plane.values) .empty
   let head (all : List Nat) : File := .mk (all.flatMap fun n => (List.range 4).map fun i => .ofNat (n / 256 ^ i)).toArray
   let whole (g : Grid Rat) : Grid UInt8 := g.map fun x => .ofNat x.floor.toNat
+  if movie.animated then
+    let screens := shownScreens movie.steps (.make movie.w movie.h fun _ _ => some (.solid 0 0 0, 0))
+    let numbers (x : Rat) : List UInt8 := let n := (x * 2 ^ 16 + 1 / 2).floor.toNat; (List.range 4).map fun i => .ofNat (n / 256 ^ i)
+    let pixel : Seen → List UInt8 | some (c, _) => numbers c.r ++ numbers c.g ++ numbers c.b | none => .replicate 12 0
+    return screens.foldl (init := head [3, screens.length, movie.w, movie.h]) fun out screen => out ++ .mk (screen.values.flatMap fun seen => (pixel seen).toArray)
+  let some step := movie.steps.head? | .error (.damaged "there is a picture")
   match step.image with
   | .pixels p => return head [0, 0, p.w, p.h]
   | .video v => return head [1, 1, v.w, v.h] ++ bytes [v.y, v.u, v.v]

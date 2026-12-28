@@ -6,14 +6,8 @@
 //   - The weights are those that judge.c gets from the package's own code, for each kernel.
 //   - Results without losses show what the smaller pictures are. For others, the same conversion with
 //     quality 100 shows them.
-//   - loss.mjs looks for a way to compare a still picture with losses with its source.
-//   - judge.c also makes the planes of the frames of a lossy animation with the encoder's own code.
+//   - loss.mjs looks for a way to compare a picture with losses with its source, and each screen of an animation.
 //   - judge-photo.c runs the reader for JPEG files and takes everything from there.
-//   - Opaque GIF animations become brightness and colors at once, without any pixels between. Then these
-//     are the smaller pictures, and judge-gif.c makes them.
-//   - A lossy animation can leave out what nobody sees, also if all of its frames are stored without
-//     losses. The rule for that is here once more, so the pictures for which its screens stand are
-//     known, too.
 //   - The source can have losses, too. Then a conversion to PNG shows the pixels of its frames.
 // Nobody has to believe in them. If any of them make all claims true, the result is right.
 //
@@ -33,7 +27,7 @@ import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { instantiate } from "../../../dist/engine/instance.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import { gifOf, padded } from "../../../test/screens.mjs";
-import { compare, valuesOf } from "./loss.mjs";
+import { compare, compareScreen, valuesOf } from "./loss.mjs";
 import { bmpFile, chance, edges, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
@@ -54,7 +48,6 @@ function carefully(input, { format, quality, width = 0, height = 0 }) {
 const u32 = (...values) => Buffer.from(Int32Array.from(values).buffer);
 const list = all => Buffer.concat([u32(all.length), ...all]);
 const picture = ({ w, h, pixels }) => Buffer.concat([u32(w, h), pixels]);
-const plane = (data, w, h) => Buffer.concat([u32(w, h), data]);
 const shown = async file => readPng(Buffer.from((await convert(file, { format: "png" })).data));
 
 // A block from judge.h
@@ -87,120 +80,9 @@ function reductions([w, h], [outW, outH], moving) {
     return kinds.map(([kernel, rows]) => list([reduction(kernel, [w, h], [outW, outH], rows)]));
 }
 
-const whole = (n, unit) => Math.ceil(n / unit) * unit;
-
-// The planes for which the levels of a frame stand, also where it only keeps what is on the screen
-async function targets({ place: [left, top, w, h], lossy, moving, file }, screen) {
-    if (!lossy || left + w > screen.w || top + h > screen.h) return list([]);
-    const bgra = parts._malloc(4 * w * h), alpha = parts._malloc(w * h), own = (await shown(file))[0].pixels;
-    for (let y = 0; y < h; y++)
-        for (let x = 0; x < w; x++) {
-            const i = w * y + x, [r, g, b, a] = screen.pixels.subarray(4 * ((top + y) * screen.w + left + x));
-            parts.HEAPU8.set([b, g, r, a], bgra + 4 * i);
-            // What a frame only keeps is there, but nobody sees it.
-            parts.HEAPU8[alpha + i] = own[4 * i + 3] === 0 ? 0 : a;
-        }
-    const first = parts._planes(bgra, parts.HEAPU8.subarray(alpha, alpha + w * h).every(a => a === 255) ? 0 : alpha, w, h, +moving);
-    // Colors have half the size. A side has whole squares.
-    const sizes = [[whole(w, 16), whole(h, 16)], ...Array(2).fill([whole(w, 16) / 2, whole(h, 16) / 2])];
-    let at = first;
-    const all = list(sizes.map(([w, h]) => plane(Buffer.from(parts.HEAPU8.slice(at, at += w * h)), w, h)));
-    [first, bgra, alpha].forEach(block => parts._free(block));
-    return all;
-}
-
-// The brightness and colors that the package makes of an opaque screen at once
-function video({ w, h, pixels }, [outW, outH], two) {
-    const bgra = parts._malloc(4 * w * h), half = [outW + 1 >> 1, outH + 1 >> 1];
-    for (let i = 0; i < pixels.length; i += 4) parts.HEAPU8.set([pixels[i + 2], pixels[i + 1], pixels[i], pixels[i + 3]], bgra + i);
-    const first = parts._video_planes(bgra, w, h, outW, outH, two);
-    let at = first;
-    const all = [[outW, outH], half, half].map(([w, h]) => ({ w, h, data: Buffer.from(parts.HEAPU8.slice(at, at += w * h)) }));
-    [bgra, first].forEach(block => parts._free(block));
-    return all;
-}
-// A part of a plane in whole squares: the last column and row go on.
-function cut({ w, data }, [left, top, across, down], side) {
-    const size = [whole(across, side), whole(down, side)], out = Buffer.alloc(size[0] * size[1]);
-    for (let y = 0; y < size[1]; y++)
-        for (let x = 0; x < size[0]; x++) out[size[0] * y + x] = data[w * (top + Math.min(y, down - 1)) + left + Math.min(x, across - 1)];
-    return plane(out, ...size);
-}
-
-/* ---- What a lossy animation leaves out ---- */
-
-// Each frame is a list of planes { w, h, data, across, down, most, sum, ends }: groups with these sides, where a single value may
-// differ by so much, and all n of them together by sum(n). Behind the end of a row, the last value goes on, or the group `ends`. A block of 8 × 2 pixels keeps its last values if that is so for all of its groups.
-const copied = data => Object.getPrototypeOf(Uint8Array.prototype).slice.call(data);   // Buffer.slice() isn't a copy
-function leaveOut(frames, w, h) {
-    const last = frames[0].map(p => copied(p.data).fill(0));
-    return frames.map(planes => {
-        for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 8) {
-            const groups = planes.map(p => {
-                const left = x * p.across >> 3, top = y * p.down >> 1, all = [];
-                for (let k = 0; k < p.across * p.down; k++) if (!p.ends || left + k < p.w) all.push(Math.min(top + Math.floor(k / p.across), p.h - 1) * p.w + Math.min(left + k % p.across, p.w - 1));
-                return all;
-            });
-            const same = planes.every((p, i) => {
-                const off = groups[i].map(at => p.data[at] - last[i][at]);
-                return off.every(v => Math.abs(v) <= p.most) && Math.abs(off.reduce((a, b) => a + b, 0)) <= p.sum(off.length);
-            });
-            if (!same) planes.forEach((p, i) => groups[i].forEach(at => last[i][at] = p.data[at]));
-        }
-        return last.map(copied);
-    });
-}
-// Of brightness and colors. The brightness also has a limit for the sums of 2 × 2 pixels, and each color belongs to as many.
-function leaveVideo(videos, [w, h], quality) {
-    const step = parts._step(quality), across = 4 * Math.ceil(w / 8), down = h + 1 >> 1;
-    const squares = ({ data }) => ({ w: across, h: down, across: 4, down: 1, most: step / 2, sum: () => Infinity, data: Int32Array.from({ length: across * down }, (_, i) =>
-        [0, 1, 2, 3].reduce((sum, n) => sum + data[Math.min(2 * Math.floor(i / across) + (n >> 1), h - 1) * w + Math.min(2 * (i % across) + n % 2, w - 1)], 0)) });
-    const rules = [{ across: 8, down: 2, most: step / 4, sum: () => step / 3 }, ...Array(2).fill({ across: 4, down: 1, most: step / 8, sum: n => n * step / 32, ends: true })];
-    return leaveOut(videos.map(planes => [...planes.map((p, i) => ({ ...p, ...rules[i] })), squares(planes[0])]), w, h).map((all, k) => videos[k].map((p, i) => ({ ...p, data: all[i] })));
-}
-// Of pixels: their brightness and colors with the coefficients of the code, their alpha, and the pixels themselves
-const VIDEO = [[2104, 4130, 802], [-1214, -2384, 3598], [3598, -3013, -585]], ONE = 8192;
-function leavePixels(screens, quality) {
-    const { w, h } = screens[0], step = parts._step(quality), part = Math.floor, free = { across: 8, down: 2, most: Infinity, sum: () => Infinity };
-    const frames = screens.map(({ pixels }) => {
-        const video = (k, x, y) => {
-            const at = 4 * (Math.min(y, h - 1) * w + Math.min(x, w - 1));
-            return pixels[at + 3] ? VIDEO[k].reduce((sum, n, c) => sum + n * pixels[at + c], 0) : 0;
-        };
-        // The code never leaves out a change if the green of a mean of 2 × 2 pixels, or of four of them together, differs by more
-        // than this. These means are rounded up twice. Behind the last column and row, the last pixels go on.
-        const middle = (a, b) => a + b + 1 >> 1, green = (x, y) => { const at = 4 * (Math.min(y, h - 1) * w + Math.min(x, w - 1)); return pixels[at + 3] && pixels[at + 1]; };
-        const means = { w: 4 * Math.ceil(w / 8), h: h + 1 >> 1, across: 4, down: 1, most: part(part(step / 3) / 3) + 1, sum: () => part(part(step / 3) / 3) + 1 };
-        const greens = Int32Array.from({ length: means.w * means.h }, (_, i) => { const x = 2 * (i % means.w), y = 2 * part(i / means.w); return middle(middle(green(x, y), green(x, y + 1)), middle(green(x + 1, y), green(x + 1, y + 1))); });
-        const sums = [part(step / 3), step / 2, step / 2];
-        return [...sums.map((most, k) => ({ w, h, across: 8, down: 2, most: part(step / 4) * ONE, sum: () => most * ONE, data: Int32Array.from({ length: w * h }, (_, i) => video(k, i % w, part(i / w))) })),
-            // The same limit for each 2 × 2 pixels. Their sums are also there behind an odd side.
-            ...[0, 1, 2].map(k => ({ ...means, most: step / 2 * ONE, sum: () => Infinity, data: Int32Array.from({ length: means.w * means.h }, (_, i) => [0, 1, 2, 3].reduce((all, n) => all + video(k, 2 * (i % means.w) + n % 2, 2 * part(i / means.w) + (n >> 1)), 0)) })),
-            ...[3, 0, 1, 2].map(c => ({ ...free, ...c === 3 && { most: 0 }, w, h, data: Int32Array.from({ length: w * h }, (_, i) => pixels[4 * i + 3] && pixels[4 * i + c]) })), { ...means, data: greens }];
-    });
-    return leaveOut(frames, w, h).map(all => ({ w, h, pixels: Buffer.from(Uint8Array.from({ length: 4 * w * h }, (_, i) => all[[7, 8, 9, 6][i % 4]][i >> 2])) }));
-}
-
-const staying = (screens, held) => screens.map((_, k) => screens[Math.min(k, held)]);
-
-// What this means for all screens and the frames of a result, for both kernels
-async function filmed(input, size, goal, to, quality, held) {
-    const screens = await shown(input), same = size[0] === goal[0] && size[1] === goal[1];
-    if (goal[0] > size[0] || goal[1] > size[1] || screens.some(({ pixels }) => pixels.some((a, i) => i % 4 === 3 && a < 255))) return [];
-    return ["average", "two"].map((kernel, two) => {
-        const videos = screens.map(screen => video(screen, goal, two));
-        const all = list(videos.map(planes => Buffer.concat([u32(1), ...planes.map(({ w, h, data }) => plane(data, w, h))])));
-        const left = held === undefined ? leaveVideo(videos, goal, quality) : staying(videos, held);
-        return Buffer.concat([u32(8, 0, 1), list([]), same ? list([]) : list([reduction(kernel, size, goal, 254)]), all,
-            list(to.map(({ place: [x, y, w, h], lossy }, i) => list(!lossy || !left[i] ? [] : left[i].map((plane, k) =>
-                k ? cut(plane, [x >> 1, y >> 1, w + 1 >> 1, h + 1 >> 1], 8) : cut(plane, [x, y, w, h], 16))))),
-            list(left.map(planes => Buffer.concat([u32(1), ...planes.map(({ w, h, data }) => plane(data, w, h))]))), list([])]);
-    });
-}
-
 const jpegs = ["jpeg", "baseline-jpeg"];
 /** A way for a still picture with losses. What is missing is how to compare it with `want`, the smaller picture. */
-const compared = (before, want, format) => ({ before: Buffer.concat([before, list([]), list([])]), want: jpegs.includes(format) ? onWhite(want) : want });
+const compared = (before, want, format) => ({ before, want: jpegs.includes(format) ? onWhite(want) : want });
 /** JPEG has no alpha. */
 const onWhite = ({ w, h, pixels }) => ({ w, h, pixels: pixels.map((v, i) => i % 4 === 3 ? 255 : Math.round((v * pixels[i | 3] + 255 * (255 - pixels[i | 3])) / 255)) });
 
@@ -209,35 +91,25 @@ function photo(input, { format }, { width: w, height: h }, lossy) {
     // For results with losses, these are the pixels of one without any.
     const all = look(input, (file, size) => parts._photo(file, size, w, h, format === "png"));
     if (!all) throw new Error("The reader refuses a photo.");
-    return [lossy ? compared(all, { w, h, pixels: all.subarray(-4 * w * h) }, format) : Buffer.concat([all, list([]), list([]), list([])])];
+    return [lossy ? compared(all, { w, h, pixels: all.subarray(-4 * w * h) }, format) : Buffer.concat([all, list([])])];
 }
 
-// Everything between a source and its result, once for each kernel. For a mistake, the screen `held` stays from there on.
-async function between({ input, size, turned, options, convert }, result, held) {
+// Everything between a source and its result, once for each kernel
+async function between({ input, size, turned, options }, result) {
     const [w, h] = size;
     const goal = turned ? [result.height, result.width] : [result.width, result.height];
     // Pixels of a file without losses are in the file, so nothing has to say what they are.
     const from = input[0] === 82 ? webpFrames(input, w, h) : [];
-    const to = result.format === "webp" ? webpFrames(Buffer.from(result.data), result.width, result.height) : [];
     // A wrong result can be larger than its source. The reader never has to make such a picture.
     const larger = goal[0] > w || goal[1] > h, own = turned ? { width: h, height: w } : { width: w, height: h };
     const { quality = 80, format } = options, still = result.frames === 1, lossy = jpegs.includes(format) || format === "webp" && quality < 100;
     if (input[0] === 255) return photo(input, options, larger ? own : result, lossy);
     const frames = from.some(frame => frame.lossy) ? await Promise.all(from.map(async ({ file, lossy }) => lossy ? picture((await shown(file))[0]) : u32(0, 0))) : [];
-    // An animation can leave something out, also if no frame has losses.
-    const leaves = lossy && !still, screens = lossy ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
-    const all = pictures => list(pictures.map(screen => Buffer.concat([u32(0), picture(screen)])));
-    const aims = async pictures => list(pictures.length ? await Promise.all(to.map((frame, i) => targets(frame, pictures[i] ?? pictures[0]))) : []);
-    const ways = lossy && still ? [] : [Buffer.concat([await aims(screens), list([]), list([])])];
-    if (leaves) {
-        const left = held === undefined ? leavePixels(screens, quality) : staying(screens, held);
-        ways.push(Buffer.concat([await aims(left), all(left), list([])]));
-    }
-    const some = reductions(size, goal, result.frames > 1).flatMap(weights => {
-        const before = Buffer.concat([u32(8, 0, 1), list(frames), weights, all(screens)]);
-        return lossy && still ? [compared(before, screens[0], format)] : ways.map(way => Buffer.concat([before, way]));
+    const screens = lossy ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
+    return reductions(size, goal, !still).map(weights => {
+        const before = Buffer.concat([u32(8, 0, 1), list(frames), weights, list(screens.map(picture))]);
+        return !lossy ? Buffer.concat([before, list([])]) : still ? compared(before, screens[0], format) : { before, screens };
     });
-    return input[0] === 71 && leaves ? [...await filmed(input, size, goal, to, quality, held), ...some] : some;
 }
 
 /* ---- Random jobs ---- */
@@ -322,7 +194,7 @@ async function complete({ kind, m, options, careful, own }) {
 
 // Another job, whose result isn't right for the first one, and a claim that says so. There is none if the
 // first one has nothing to change.
-const still = "each sample is right|the frames have the pixels of the file|the result has weighted means of the pixels|the levels|each level is right|its planes|the errors are small enough|a lossy picture has|a lossless result|what stays|a frame hides|a lossy result keeps alpha";
+const still = "each sample is right|the frames have the pixels of the file|the result has weighted means of the pixels|the errors are small enough|a lossy picture has|a lossless result|what stays|a frame hides|a lossy result keeps alpha";
 /** Is this JPEG file progressive? The segment with its size says so. */
 function progressive(file) {
     for (let at = 2; ; at += 2 + file.readUInt16BE(at + 2)) if (file[at + 1] === 0xc0 || file[at + 1] === 0xc2) return file[at + 1] === 0xc2;
@@ -338,8 +210,8 @@ const mistakes = {
     "no profile": ["it keeps the color profile", job => job.m.profile && { ...job, m: { ...job.m, profile: undefined } }],
     "another orientation": [still + "|the size is right", job => ["png", "photo", "rare"].includes(job.kind) && { ...job, m: { ...job.m, orientation: job.m.orientation % 8 + 1 } }],
     "a smaller size": ["the size is right", (job, { width }) => width > 1 && { ...job, options: { ...job.options, width: width - 1 } }],
-    // The frames of an animation have the steps of their quality. A still picture may always be better.
-    "another quality": ["the steps are those of the quality", job => job.m.frames.length > 1 && job.options.quality < 80 && { ...job, options: { ...job.options, quality: job.options.quality + 10 } }],
+    // Each screen counts. Nothing is behind the last one.
+    "a darker last screen": [still, job => job.options.quality >= 60 && moving(job, ({ frames }) => ({ frames: frames.map((f, i) => i < frames.length - 1 ? f : { ...f, pixels: Buffer.from(f.pixels.map((v, i) => i % 4 < 3 ? v >> 2 : v)) }) }))],
     "another format": ["the format is the one that was asked for|only files for new programs have no colors", job => ({ ...job, options: { ...job.options, format:
         { webp: "png", png: "webp", jpeg: "baseline-jpeg", "baseline-jpeg": "jpeg" }[job.options.format] } })],
 };
@@ -360,7 +232,7 @@ function write({ input, options: { format, quality, width = 0, height = 0 } }, r
     const name = join(folder, "jobs", String(next++));
     writeFileSync(`${name}.source`, input);
     writeFileSync(`${name}.result`, result.data);
-    ways.forEach((way, i) => way.want ? open.push({ name: `${name}.${i}`, result: `${name}.result`, quality: quality ?? 80, ...way }) : writeFileSync(`${name}.${i}`, way));
+    ways.forEach((way, i) => way.before ? open.push({ name: `${name}.${i}`, result: `${name}.result`, quality: quality ?? 80, ...way }) : writeFileSync(`${name}.${i}`, way));
     writeFileSync(name, [`${name}.source`, `${name}.result`, ways.map((_, i) => `${name}.${i}`).join(" "), [format, quality, width, height].join(" "),
         [result.format, result.contentType, result.width, result.height, result.frames].join(" ")].join("\n"));
     return name;
@@ -382,6 +254,7 @@ const small = (w, h, n, at, quality, { kind = "png", width } = {}) => complete({
 // Changes that everybody sees although the mean stays the same, after another screen. Red and green of the same brightness change places,
 // and every other pixel can be faint, or they do so slowly. Or random colors of the same brightness change places in 2 × 2 pixels. In others, one pixel is
 // alone between transparent ones, or a gray area gets stripes. The definition has to refuse a result that keeps the screen `held` from there on.
+// It allows some of them, as in a still picture: opaque colors that change places in 2 × 2 pixels, because these can share a color, and a single pixel.
 const swapped = alpha => (x, y, k) => !k ? [255, 255, 255, 255] : [...(x + k) % 2 ? [255, 0, 0] : [0, 130, 0], x % 2 ? alpha : 255];
 const slowly = (x, y, k) => {
     const t = Math.min(255, 4 * k - 4), green = Math.round(t * 2104 / 4130);
@@ -400,16 +273,15 @@ const alone = color => (x, y, k) => x || y ? [0, 0, 0, 0] : [...k ? color : [100
 const striped = size => (x, y, k) => Array(4).fill(255).fill(!k ? 200 + x + 3 * y : k < 2 ? 128 : Math.floor(x / size) % 2 ? 135 : 121, 0, 3);
 const visible = [...[1, 16, 128, 255].flatMap(alpha => [80, 90, 99].map(quality => [`red and green with alpha ${alpha}`, 8, 3, 1, quality, swapped(alpha)])),
     ...[80, 90, 99].map(quality => ["red and green, slowly", 8, 65, 1, quality, slowly]),
-    ...[[255], [255, 128, 1], [0, 255, 0, 0, 255]].flatMap(alphas => [50, 80, 90].map(quality => [`random colors with alpha ${alphas}`, 16, 3, 1, quality, exchanged(alphas)])),
-    ["a pixel alone", 8, 2, 0, 80, alone([100, 95, 124])], ["a pixel alone", 8, 2, 0, 50, alone([100, 92, 140])],
+    ...[[255], [255, 128, 1], [0, 255, 0, 0, 255]].flatMap(alphas => [50, 80, 90].map(quality => [`random colors with alpha ${alphas}`, 16, 3, 1, quality, exchanged(alphas), { allowed: alphas.length === 1 }])),
+    ["a pixel alone", 8, 2, 0, 80, alone([100, 95, 124]), { allowed: true }], ["a pixel alone", 8, 2, 0, 50, alone([100, 92, 140]), { allowed: true }],
     ...[2, 4].map(columns => [`gray stripes of ${columns} columns in a smaller GIF file`, 32, 3, 1, 80, striped(2 * columns), { kind: "gif", width: 16 }])];
 for (const [name, w, n, held, quality, at, way = {}] of visible) {
     const h = way.width ? 8 : 2, job = await small(w, h, n, at, quality, way), old = await small(w, h, n, (x, y, k) => at(x, y, Math.min(k, held)), quality, way);
     const text = `${name}, Q${quality}`, mistake = "a visible change left out";
     checks.push({ name: write(job, job.result, await between(job, job.result)), text });
-    // Every second way says that something is left out.
-    const ways = (await between(job, old.result, held)).filter((_, i) => i % 2 || way.kind === "gif" && i < 2);
-    checks.push({ name: write(job, old.result, ways), text: `${text}, ${mistake}`, mistake, claim: "^(what an animation leaves out is too small to see(; |$))+$" });
+    if (way.allowed) continue;
+    checks.push({ name: write(job, old.result, await between(job, old.result)), text: `${text}, ${mistake}`, mistake, claim: "^(the errors are small enough for this quality(; |$))+$" });
 }
 // Nobody sees that these stripes get one level of blue. No frame has losses, and still the second one can leave that out.
 {
@@ -437,8 +309,6 @@ for (let i = -first.length; i < count; i++) {
     if (Buffer.from(wrong.result.data).equals(result.data)) continue;
     // With few pixels, a "jpeg" file has a single scan, too. So a baseline one is also right, and only differs if the other one has no colors.
     if (mistake === "another format" && job.options.format === "jpeg" && !progressive(Buffer.from(result.data))) continue;
-    // Without losses, the quality only says what an animation may leave out, and a better one leaves out less.
-    if (mistake === "another quality" && wrong.result.format === "webp" && webpFrames(Buffer.from(wrong.result.data), wrong.result.width, wrong.result.height).every(frame => !frame.lossy)) continue;
     checks.push({ name: write(done, wrong.result, [...await between(done, wrong.result), ...await between(wrong, wrong.result)]), text: `${text}, ${mistake}`, mistake, claim });
 }
 
@@ -463,8 +333,14 @@ async function each(all, n, work) {
     await Promise.all(Array.from({ length: cpus }, async () => { while (at < all.length) await work(all.slice(at, at += n)); }));
 }
 await each([...new Set(open.map(way => way.result))], 40, files => run(program, ["--values", ...files]));
-for (const { name, result, quality, before, want } of open) {
+for (const { name, result, quality, before, want, screens } of open) {
     const file = valuesOf(readFileSync(`${result}.values`));
+    if (screens) {
+        // A mistake can have another size, or other frames.
+        const fits = file.screens?.length === screens.length && screens.every(({ w, h }) => w === file.w && h === file.h);
+        writeFileSync(name, Buffer.concat([before, list(fits ? screens.map((screen, i) => compareScreen(screen, file.screens[i], quality).choice) : [])]));
+        continue;
+    }
     if (!file.kind) ({ pixels: file.pixels } = (await shown(readFileSync(result)))[0]);
     // A mistake can have another size.
     const found = file.w === want.w && file.h === want.h && compare(want, file, quality);

@@ -1,6 +1,9 @@
 import Spec.Colors
 
-/-! # What a lossy file has to keep
+/-! # How our writers choose the levels of a lossy file
+
+**No result has to keep these rules.** Loss.lean says when a lossy picture is right, whoever has written it. This file is about our own
+writers, and the proofs about them use it. Loss.lean only takes `allowance`, `standardSteps` and `cosines` from here.
 
 JPEG and lossy WebP do the same. They cut brightness and colors into small
 squares, and predict each one, from its neighbours or as a middle gray. What the
@@ -9,9 +12,8 @@ lengths, each with a number for its strength. A file only has room for whole
 multiples of a step for each pattern: its *level*. The quality chooses these
 steps, and larger ones make smaller files.
 
-Rounding strengths to whole steps is what saves bytes. So this is what makes a
-lossy result right: **no strength in the file is further from the exact one than a
-part of a step.** A JPEG level has to be the nearest one, up to the precision of a
+Rounding strengths to whole steps is what saves bytes. **No strength in our files is further from the
+exact one than a part of a step.** A JPEG level is the nearest one, up to the precision of a
 transform, or 0 if the strength is less than 3 / 4 of a step. In
 WebP files, a level is right if it's not further away than 0.55 steps, and never further from
 zero than the nearest one. Short waves of brightness are hard to see and cost many bits. So the
@@ -21,7 +23,7 @@ long and easy to see, and the errors of colors cost more quality than their bits
 
 So these rules say how much a square of samples can lose at most. If two levels are both near
 enough, they don't say which one is better. A picture also loses something before that,
-when it becomes brightness and colors (Results.lean), and a decoder of WebP smooths the edges
+when it becomes brightness and colors, and a decoder of WebP smooths the edges
 of squares. Spec/Meaning.lean says what the distances mean for samples. -/
 
 namespace Kotsubu.Spec

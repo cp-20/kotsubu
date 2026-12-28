@@ -3,6 +3,7 @@
  * of its calls. */
 #include <emscripten.h>
 #include "../../jpeg-pixels.h"
+#include "../../planes.h"
 #include "../../resize.h"
 #include "judge.h"
 
@@ -166,7 +167,6 @@ photo(uint8_t *file, int size, int w, int h, int png)
 		put_axis(&b, blocks_axis(r->out_h, down, img.pad_y, block.h, LANCZOS_ONE));
 	}
 	put_number(&b, 1);
-	put_number(&b, 0);
 	put_picture(&b, img.frame, w, h);
 	resize_free(img.filter);
 	free(img.frame);

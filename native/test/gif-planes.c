@@ -124,7 +124,7 @@ check_changes(const char *name, Rect r, const uint16_t *marks, const uint32_t *b
 		fail("%s: wrong rectangle for the changes", name);
 }
 
-/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slackOf() in Results.lean. */
+/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slack_of() in slack.h. */
 static int
 looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)
 {

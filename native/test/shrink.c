@@ -117,7 +117,7 @@ same_marks(const uint16_t *marked, const uint16_t *want, int w, int h, Rect r)
 	return !memcmp(marked + top * words, want + top * words, 2 * words * (bottom - top));
 }
 
-/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slackOf() in Results.lean. There is
+/* Do 8 × 2 pixels look the same in both pictures? The numbers are those of slack_of() in slack.h. There is
  * one more limit for the green of the means of 2 × 2 pixels, and for its sum. Behind the last column and row, these go on. */
 static int
 looks(const uint32_t *a, const uint32_t *b, int w, int h, int x, int y, int step)

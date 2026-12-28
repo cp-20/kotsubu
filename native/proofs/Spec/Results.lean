@@ -1,332 +1,74 @@
 import Spec.Between
-import Spec.Pieces
 import Spec.Strict
 
 /-! # From smaller pictures to a result
 
-A lossless result has exactly the reduced pictures. A still picture with losses may have errors, and
-Loss.lean says how large they can be. In a lossy animation, each level of a frame has to be right
-(Lossy.lean). A frame may leave out what stays the same, and in a lossy file also changes that are
-too small to see. -/
+A lossless result has exactly the reduced pictures. A frame may leave out what stays the same. A picture
+with losses may have errors, and Loss.lean says how large they can be. In a lossy animation, that is so for each
+screen, and it doesn't matter how the file was cut into frames. -/
 
 namespace Kotsubu.Spec
 
-/- ---- What a lossy file has to keep ---- -/
+/- ---- The steps of a result without losses ---- -/
 
-/-- A color that a lossy file has to keep, and how much it counts for a value that several
-    pixels share -/
-structure Wanted where
-  color : Light
-  share : Nat := 1
-  deriving DecidableEq
-
-/-- What a lossy WebP file has to keep of every pixel, in whole macroblocks of 16 × 16.
-    Behind the edges, the last row and column go on. That is for the brightness: see `coloring` for
-    the colors. Nobody sees the color of a transparent pixel, so there is nothing to keep. A
-    translucent one counts by its alpha, in 32 steps: without that, a pixel that nobody notices
-    would change the color of an opaque one next to it, because 2 × 2 pixels share their color. -/
-def seen (p : Picture) : Grid (Option Wanted) :=
-  .make ((p.w + 15) / 16 * 16) ((p.h + 15) / 16 * 16) fun x y =>
-    let c := p.nearest x y
-    if c.a = 0 then none else some { color := .solid c.r.toNat c.g.toNat c.b.toNat, share := (c.a.toNat + 7) / 8 }
-
-/-- The pixels for which each value of a plane stands: `per` × `per` of them, without those that
-    don't matter -/
-def groups (pixels : Grid (Option Wanted)) (per : Nat) : Grid (List Wanted) :=
-  .make (pixels.w / per) (pixels.h / per) fun x y =>
-    (List.range (per * per)).filterMap fun i => pixels.at (per * x + i % per) (per * y + i / per)
-
-/-- The pixels for which each color of a lossy WebP file stands. In whole macroblocks, the last colors go
-    on, and not the last pixels: the last color can have others in it, too. -/
-def coloring (p : Picture) : Grid (List Wanted) :=
-  let pixels := seen p
-  let all := groups (.make ((p.w + 1) / 2 * 2) ((p.h + 1) / 2 * 2) pixels.at) 2
-  .make (pixels.w / 2) (pixels.h / 2) all.nearest
-
-/-- Does this plane stand for these pixels? Each value is the mean of its group, up to
-    rounding. The conversion has coefficients with 15 or 16 bits, which changes the last step
-    from 1 / 2 to 0.52 at most. Two groups side by side with the same pixels have the same
-    value. -/
-def stands (plane : Grid UInt8) (groups : Grid (List Wanted)) (channel : Light → Rat) : Bool :=
-  plane.both (fun value group =>
-    let all := (group.map (·.share)).sum
-    let mean := total (group.map fun want => channel want.color * want.share) / all
-    group.isEmpty || distance value.toNat mean ≤ 0.52) groups &&
-  plane.calm (groups.map fun group => if group.isEmpty then none else some group)
-
-/-- Where no pixel counts, a sample of the colors is free. But when a decoder changes colors smoothly, each sample
-    gets into the 4 × 4 pixels around it. If somebody sees any of these, it is the mean of their colors, up to
-    rounding, and each pixel counts by its alpha. So a pixel that nobody notices can't bring its color to others.
-    `painted` has all pixels that somebody sees, and nothing else. Samples behind the picture don't matter. -/
-def blends (cb cr : Grid UInt8) (groups : Grid (List Wanted)) (painted : Picture) : Bool :=
-  everywhere ((painted.w + 1) / 2) ((painted.h + 1) / 2) fun x y =>
-    let around : List (Nat × Nat × Int) := (List.range 16).filterMap fun i =>
-      -- The square begins one pixel above the 2 × 2 pixels of the sample, and to the left of them.
-      let (column, row) := (2 * x + i % 4, 2 * y + i / 4)
-      if column = 0 || row = 0 then none else some (column - 1, row - 1, (painted.at (column - 1) (row - 1)).a.toNat)
-    let isMean (plane : Grid UInt8) : Bool :=
-      let own : Int := (plane.at x y).toNat
-      let apart := around.map fun (column, row, alpha) => alpha * ((plane.at (column / 2) (row / 2)).toNat - own)
-      2 * apart.sum.natAbs ≤ (around.map (·.2.2)).sum
-    !(groups.at x y).isEmpty || (isMean cb && isMean cr)
-
-/-- Are all levels of a square right for this plane of the source, which has all of its values? -/
-def levelsRight (precision : Precision) (planes : List (Grid UInt8)) (piece : Piece) : Bool :=
-  match planes[piece.plane]? with
-  | some plane => piece.x + piece.side ≤ plane.w && piece.y + piece.side ≤ plane.h &&
-    piece.right precision fun x y => (plane.at x y).toNat
-  | none => false
-
-/-- Whole squares of a plane: the last column and row go on. -/
-def whole (side : Nat) (plane : Grid UInt8) : Grid UInt8 :=
-  .make ((plane.w + side - 1) / side * side) ((plane.h + side - 1) / side * side) plane.nearest
-
-/-- Are these the same planes, in whole squares with these sides? -/
-def areWhole (targets planes : List (Grid UInt8)) (sides : List Nat) : Bool :=
-  targets.length = 3 && (targets.zip (planes.zip sides)).all fun (target, plane, side) => target.both (· == ·) (whole side plane)
-
-/- ---- WebP ---- -/
-
-/-- Does nobody see what this pattern does? A pattern belongs to the samples where it isn't zero.
-    For most of them, that is a square of 4 × 4 samples. Only the patterns of the second transform
-    belong to all 16 × 16 pixels of a macroblock. -/
-def Piece.unseen (p : Piece) (hides : Nat → Nat → Bool) (t : Term) : Bool :=
-  (List.range (p.side * p.side)).all fun i => t.pattern[i]?.getD 0 = 0 || hides (p.x + i % p.side) (p.y + i / p.side)
-
-/-- Are the levels of a square right, if they are left out for what nobody sees? A
-    pattern that nobody sees has level 0. All others have the same precision as if everything was
-    seen, also if only one of their samples is.
-
-    This is about the samples before a decoder smooths the edges between squares. There, it mixes
-    samples from both sides, so those that nobody sees can change up to three seen ones next to
-    them. It only does this where the two sides hardly differ. One application across one edge changes
-    each 8-bit sample by at most 1 / 4 of the inner edge limit plus 1 / 2, or 27 / 64 of the
-    macroblock edge limit plus 1 (`subblockFilter_bounded` and `mbFilter_bounded` in Vp8Filter.lean).
-    These bounds exclude subsequent passes and color enlargement. They depend on the quality and not on
-    what is on the other side, so they are the same between two seen squares. -/
-def levelsSeen (planes : List (Grid UInt8)) (hides : (plane x y : Nat) → Bool) (piece : Piece) : Bool :=
-  let (unseen, others) := piece.terms.partition (piece.unseen (hides piece.plane))
-  unseen.all (·.level = 0) && levelsRight webpPrecision planes { piece with terms := others }
-
-/-- Lossy WebP: are planes and levels right for this picture? Nobody sees transparent pixels, and those
-    which a frame only `keeps`. But the colors stand for the pixels that it keeps as well, because the
-    seen pixels next to them have to be right. The brightness of kept pixels gets nowhere else, so it
-    is free. All that nobody sees is left out in the frames of a `moving` picture. In a still one, that
-    is so for macroblocks without any seen pixel, and in all others each level is right. -/
-def Video.claims (v : Video) (moving : Bool) (want : Reduced) (keeps : Nat → Nat → Bool) (targets : List (Grid UInt8)) : Claims :=
-  let hides (x y : Nat) : Bool := keeps x y || match want with | .pixels p => (p.at x y).a = 0 | .planes .. => false
-  -- Behind the edges, the last row and column go on. A sample of a color stands for 2 × 2 pixels, and
-  -- those around these get a part of it if colors change smoothly (`enlarged` in Colors.lean).
-  let hidden (x y : Nat) : Bool := hides (min x (v.w - 1)) (min y (v.h - 1))
-  let nothing (column row : Nat) : Bool := (List.range 256).all fun i => hidden (16 * column + i % 16) (16 * row + i / 16)
-  let hidesSample (plane x y : Nat) : Bool :=
-    -- Nothing gets a part of what is behind the edges.
-    if plane = 0 then x ≥ v.w || y ≥ v.h || hidden x y else
-      x ≥ v.u.w || y ≥ v.u.h || (List.range 16).all fun i => hidden (2 * x + i % 4 - 1) (2 * y + i / 4 - 1)
-  [match want with
-   | .pixels p =>
-     let painted : Picture := .make p.w p.h fun x y => if keeps x y then default else p.at x y
-     ("its planes stand for the pixels", match targets with
-       | [y, cb, cr] =>
-         let colors := coloring p
-         stands y (groups (seen painted) 1) (·.ycc.video.y) && stands cb colors (·.ycc.video.cb) && stands cr colors (·.ycc.video.cr) &&
-         blends cb cr colors painted
-       | _ => false)
-   | .planes y cb cr => ("its planes are the reduced ones", match targets with
-     | [light, u, v] =>
-       let light := Grid.make light.w light.h fun i j => if hidden i j then y.nearest i j else light.at i j
-       areWhole [light, u, v] [y, cb, cr] [16, 8, 8]
-     | _ => false),
-   ("each level is right", (List.range v.macroblocks.h).all fun row => (List.range v.macroblocks.w).all fun column =>
-      let m := v.macroblocks.at column row
-      (m.pieces column row).all (if moving || nothing column row then levelsSeen targets hidesSample
-        else levelsRight webpPrecision targets))]
-
-/- ---- The steps of a result ---- -/
-
-/-- A part of a plane or picture -/
+/-- A part of a picture -/
 def Grid.cut [Inhabited α] (g : Grid α) (r : Rect) : Grid α := .make r.w r.h fun x y => g.at (r.x + x) (r.y + y)
-
-/-- A part of a reduced picture. In a smaller part of planes, a color stands for 2 × 2 pixels. -/
-def Reduced.cut (p : Reduced) (r : Rect) : Reduced :=
-  match p with
-  | .pixels p => .pixels (p.cut r)
-  | .planes y cb cr =>
-    let half : Rect := ⟨r.x / 2, r.y / 2, (r.w + 1) / 2, (r.h + 1) / 2⟩
-    if (r.w, r.h) = (y.w, y.h) then p else .planes (y.cut r) (cb.cut half) (cr.cut half)
-
-/-- Does this part begin with whole colors? If it ends in the middle of one, the other pixels of
-    this color stay on the screen, so it's the same as before. -/
-def Reduced.aligned (p : Reduced) (r : Rect) : Bool :=
-  match p with
-  | .pixels _ => true
-  | .planes .. => r.x % 2 = 0 && r.y % 2 = 0
-
-/-- Is this pixel the same in both pictures? -/
-def Reduced.same (p q : Reduced) (x y : Nat) : Bool :=
-  match p, q with
-  | .pixels p, .pixels q => (p.at x y).same (q.at x y)
-  | .planes light cb cr, .planes light' cb' cr' => light.at x y = light'.at x y &&
-    cb.at (x / 2) (y / 2) = cb'.at (x / 2) (y / 2) && cr.at (x / 2) (y / 2) = cr'.at (x / 2) (y / 2)
-  | _, _ => false
-
-/-- The alpha of a pixel. Planes are opaque. -/
-def Reduced.alpha : Reduced → (x y : Nat) → Rat
-  | .pixels p, x, y => (p.at x y).a.toNat
-  | .planes .., _, _ => 255
 
 def Image.alpha : Image → (x y : Nat) → Rat
   | .pixels p, x, y => (p.at x y).a
   | .video v, x, y => match v.alpha with | some alpha => (alpha.at x y).toNat | none => 255
   | .photo _, _, _ => 255
 
-/-- How far what is on the screen may be from the new picture, so that a lossy animation can leave it
-    there. These are levels of brightness and colors in the range of video. -/
-structure Slack where
-  /-- For the brightness of each pixel, and for both of its colors if they are known -/
-  each : Rat
-  /-- For the mean brightness of 8 × 2 pixels -/
-  mean : Rat
-  /-- For the mean of 2 × 2 pixels, or a color in planes, which belongs to as many -/
-  color : Rat
-  /-- For the mean color of 8 × 2 pixels -/
-  colorMean : Rat
-
-/-- All of it comes from the step for waves of brightness, so it's less than what this quality loses
-    anyway. Noise, and what an earlier encoder has left, are waves around the same mean. A shadow, a
-    slow fade or an area with a new color change the mean, and people see that much sooner. -/
-def slackOf (quality : Nat) : Slack :=
-  let step : Rat := (stepsOf quality).waves
-  { each := step / 4, mean := step / 48, color := step / 8, colorMean := step / 32 }
-
-/-- Is each value close to the new one? -/
-def Grid.near (most : Rat) (now old : Grid Rat) : Bool := now.both (fun a b => distance a b ≤ most) old
-
-/-- Is the mean of each 8 × 2 values close to the new one? The last column and row go on. -/
-def Grid.level (most : Rat) (now old : Grid Rat) : Bool :=
-  let sum (g : Grid Rat) (i j : Nat) : Rat := total ((List.range 16).map fun k => g.nearest (8 * i + k % 8) (2 * j + k / 8))
-  everywhere ((now.w + 7) / 8) ((now.h + 1) / 2) fun i j => distance (sum now i j) (sum old i j) ≤ 16 * most
-
-/-- The means of 2 × 2 values. The last column and row go on. -/
-def Grid.pairs (g : Grid Rat) : Grid Rat := .make ((g.w + 1) / 2) ((g.h + 1) / 2) fun x y =>
-  total ((List.range 4).map fun k => g.nearest (2 * x + k % 2) (2 * y + k / 2)) / 4
-
-/-- Is the mean of four values in a row close to the new one? At the end of a row, there can be fewer. -/
-def Grid.levelInRows (most : Rat) (now old : Grid Rat) : Bool :=
-  everywhere ((now.w + 3) / 4) now.h fun i y =>
-    let places := (List.range' (4 * i) 4).filter (· < now.w)
-    let sum (g : Grid Rat) : Rat := total (places.map fun x => g.at x y)
-    distance (sum now) (sum old) ≤ places.length * most
-
-/-- The brightness and both colors of each pixel. Nobody sees the color of a transparent one, so it counts as
-    black. -/
-def Picture.video (p : Picture) : List (Grid Rat) :=
-  let all := p.map fun c => (if c.a = 0 then Light.solid 0 0 0 else .solid c.r.toNat c.g.toNat c.b.toNat).ycc.video
-  [all.map (·.y), all.map (·.cb), all.map (·.cr)]
-
-/-- Does the `old` picture look like the one of `now`? Brightness and both colors have limits for each pixel,
-    because in a mean, the change of one pixel could make up for that of the next one. The means of 2 × 2
-    and of 8 × 2 pixels have smaller ones. In planes, each color is already such a mean of 2 × 2 pixels, and nobody
-    knows more about it. So it only has the limits for means. In pixels, alpha stays the same, too, and the code
-    has coefficients of 13 bits, which changes a limit by less than 1 / 50. -/
-def Reduced.looks (s : Slack) (now old : Reduced) : Bool :=
-  match now, old with
-  | .pixels p, .pixels q =>
-    p.both (fun a b => a.a = b.a) q &&
-    ((p.video.zip q.video).zip [s.mean, s.colorMean, s.colorMean]).all fun ((c, c'), mean) =>
-      c.near (s.each + 1 / 50) c' && c.pairs.near (s.color + 1 / 50) c'.pairs && c.level (mean + 1 / 50) c'
-  | .planes y u v, .planes y' u' v' =>
-    let numbers (g : Grid UInt8) : Grid Rat := g.map fun x => (x.toNat : Rat)
-    (numbers y).near s.each (numbers y') && (numbers y).pairs.near s.color (numbers y').pairs && (numbers y).level s.mean (numbers y') &&
-    [(u, u'), (v, v')].all fun (c, c') => (numbers c).near s.color (numbers c') && (numbers c).levelInRows s.colorMean (numbers c')
-  | _, _ => false
-
-/-- May the screens stand for the pictures `shown`? Each one looks like the new picture of its own time.
-    So it doesn't matter how long something stays, and small changes don't add up. A pixel only has its
-    new value, or the one that it had before. -/
-def shownClaims (s : Slack) : (now shown : List Reduced) → (last : Reduced) → Claims
-  | [], [], _ => []
-  | p :: now, q :: shown, last =>
-    let (w, h) := match p with | .pixels p => (p.w, p.h) | .planes y .. => (y.w, y.h)
-    [("what an animation leaves out is too small to see", p.looks s q),
-     ("a pixel is the new one or the one before", everywhere w h fun x y => q.same p x y || q.same last x y)] ++
-    shownClaims s now shown q
-  | _, _, _ => [("there is a screen for each picture", false)]
-
-/-- Does this step of a result change its screen so that it stands for the picture `now`? It
-    `keeps` what is there with transparent pixels in front of it. This and all outside of its
-    place stands for the `last` picture, which is the same there. Everything else is in the file,
-    exactly or as well as the quality allows, and hides what was there before.
-
-    A lossy result may still store a picture without losses, because this often takes fewer
-    bytes for drawings. If the writer has made both files of a still picture, it takes the
-    lossless one if that is at most 1.05 times as large as the other one. If only planes were
-    reduced, a picture without losses has their colors.
-
-    This is about the samples in the file. A color belongs to 2 × 2 pixels, and most programs
-    smooth it, but only within a frame. So along its sides, they mix a pixel with a quarter
-    less of the color behind the side than in a frame that goes on there. -/
-def Step.claims (s : Step) (t : Trusted) (job : Job) (moving : Bool) (last now : Reduced) (targets : List (Grid UInt8)) : Claims :=
+/-- Does this step of a result change its screen from the `last` picture to the one of `now`? It `keeps` what is there with
+    transparent pixels in front of it. This and all outside of its place is the same in both pictures. Everything else is in
+    the file, and hides what was there before. An AVIF file can have losses, and another program says if they are fine. -/
+def Step.claims (s : Step) (t : Trusted) (job : Job) (last now : Picture) : Claims :=
   let place := s.place
   let want := now.cut place
   let keeps (x y : Nat) : Bool := s.front && s.image.alpha x y = 0
   let others (right : Nat → Nat → Bool) : Bool := everywhere place.w place.h fun x y => keeps x y || right x y
-  let (w, h) := match now with | .pixels p => (p.w, p.h) | .planes y .. => (y.w, y.h)
-  [("a frame begins with whole colors", now.aligned place),
-   ("what stays on the screen doesn't change in the source", everywhere w h fun x y =>
-      (place.has x y && !keeps (x - place.x) (y - place.y)) || last.same now x y),
+  [("what stays on the screen doesn't change in the source", everywhere now.w now.h fun x y =>
+      (place.has x y && !keeps (x - place.x) (y - place.y)) || (last.at x y).same (now.at x y)),
    ("a frame hides what it changes", others fun x y => !s.front || s.image.alpha x y = 255)] ++
-  let alpha := ("a lossy result keeps alpha", others fun x y => s.image.alpha x y = want.alpha x y)
-  let none := ("only lossy results have planes", targets.isEmpty)
-  match s.image, want with
-  | .pixels p, .pixels want =>
+  match s.image with
+  | .pixels p =>
     if job.format = .avif && job.lossy then
-      [none, alpha, ("the loss is fine for this quality", t.close job.quality want (p.map Light.color))]
-    else [none, ("a lossless result has exactly the reduced pixels", others fun x y => p.at x y = (want.at x y).light)]
-  | .pixels p, .planes y u v =>
-    let pixels : Picture := p.map Light.color
-    let shown : Grid UInt8 := .make place.w place.h fun x y => if keeps x y then 0 else 255
-    [none, ("a lossless result has the colors of the planes",
-      p.both (fun light c => light = c.light) pixels && pixels.develops (videoSamples y u v false) shown videoShade)]
-  | .video v, want => alpha :: v.claims moving want keeps targets
-  | .photo _, _ => [("no frame is a photo", false)]
+      [("a lossy result keeps alpha", others fun x y => s.image.alpha x y = (want.at x y).a.toNat),
+       ("the loss is fine for this quality", t.close job.quality want (p.map Light.color))]
+    else [("a lossless result has exactly the reduced pixels", others fun x y => p.at x y = (want.at x y).light)]
+  | _ => [("only a lossy result has frames with losses", false)]
+
+/-- The same for all steps -/
+def stepClaims (t : Trusted) (job : Job) : List Step → List Picture → (last : Picture) → Claims
+  | [], [], _ => []
+  | s :: steps, now :: others, last => s.claims t job last now ++ stepClaims t job steps others now
+  | _, _, _ => [("the result has all frames", false)]
+
+/- ---- Results with losses ---- -/
 
 /-- Is a still picture with losses right? Its errors are small enough for the quality, whoever has written the file and
     however it stores the picture. A file without losses can be the smaller one, and has to keep the same rules. JPEG has
     no alpha, so there the picture is in front of white. -/
 def Image.lossy (image : Image) (quality : Nat) (b : Between) : Claims :=
   match b.reduced, b.losses with
-  | [.pixels want], [choice] =>
+  | [want], [choice] =>
     [("a lossy result keeps alpha", match image with
        | .photo _ => true
        | image => everywhere want.w want.h fun x y => image.alpha x y = (want.at x y).a.toNat),
-     ("the errors are small enough for this quality", image.right quality want choice),
-     ("only animations have planes", b.targets.isEmpty)]
+     ("the errors are small enough for this quality", image.right quality want choice)]
   | _, _ => [("a lossy picture has a smaller one, and a way to compare both", false)]
 
-/-- The brightness and colors of all pixels that a frame without losses paints, and what it
-    paints for them -/
-def Step.paints (s : Step) (now : Reduced) : List ((UInt8 × UInt8 × UInt8) × Color) :=
-  match s.image, now.cut s.place with
-  | .pixels p, .planes y u v => (List.range (p.w * p.h)).filterMap fun i =>
-    let (x, j) := (i % p.w, i / p.w)
-    let color := (p.at x j).color
-    if s.front && color.a = 0 then none else some ((y.at x j, u.at (x / 2) (j / 2), v.at (x / 2) (j / 2)), color)
-  | _, _ => []
-
-/-- Does the same key always have the same value? -/
-def alike [BEq α] [Hashable α] [BEq β] (pairs : List (α × β)) : Bool :=
-  let values : Std.HashMap α β := .ofList pairs
-  pairs.all fun (key, value) => values[key]? == some value
-
-#guard alike [(1, 'a'), (2, 'a'), (1, 'a')] && !alike [(1, 'a'), (2, 'a'), (1, 'b')]
-
-/-- The same for all steps -/
-def stepClaims (t : Trusted) (job : Job) (moving : Bool) : List Step → List Reduced → List (List (Grid UInt8)) → (last : Reduced) → Claims
-  | [], [], targets, _ => [("there are planes for the frames only", targets.isEmpty)]
-  | s :: steps, now :: others, targets, last =>
-    s.claims t job moving last now (targets.headD []) ++ stepClaims t job moving steps others targets.tail now
-  | _, _, _, _ => [("the result has all frames", false)]
+/-- Is each screen of an animation with losses right? A frame without losses can be a part of it, or all of them. Their pixels have
+    to keep the same rules. So a file can also leave out changes that are too small to see. -/
+def screenClaims (quality : Nat) : List (Grid Seen) → List Picture → List Loss.ScreenChoice → Claims
+  | [], [], [] => []
+  | screen :: screens, want :: others, choice :: choices =>
+    [("each pixel shows a single frame", screen.values.all (·.isSome)),
+     ("a lossy result keeps alpha", screen.both (fun (seen : Seen) (c : Color) => seen.any fun (_, a) => a = (c.a.toNat : Rat)) want),
+     ("the errors are small enough for this quality",
+        Loss.rightScreen want quality (screen.map fun seen => (seen.map (·.1)).getD (.solid 0 0 0)) choice)] ++
+    screenClaims quality screens others choices
+  | _, _, _ => [("a lossy animation has a picture for each screen, and a way to compare both", false)]
 
 /- ---- Everything else in a result ---- -/
 
@@ -379,16 +121,11 @@ def Format.mostPlays (f : Format) (time : Nat) : Nat :=
   | .avif => min (2 ^ 31 - 1) ((2 ^ 64 - 2) / max 1 time)
   | _ => 2 ^ 31 - 1
 
-/-- What the options say about a lossy picture. For the frames of animations, the quality also says how a file is made. -/
-def Image.claims (image : Image) (job : Job) (moving : Bool) : Claims :=
+/-- What the options say about the kind of a picture -/
+def Image.claims (image : Image) (job : Job) : Claims :=
   match image with
   | .pixels _ => []
-  | .video v =>
-    let every (right : Macroblock → Bool) : Bool := v.macroblocks.values.all right
-    [("only lower qualities have losses", job.lossy),
-     ("the steps are those of the quality", !moving || every (·.steps = stepsOf job.quality)),
-     ("the edges are smoothed as usual for these steps",
-        !moving || !v.simple && v.sharpness = 0 && every (·.smoothing = filterOf job.quality))]
+  | .video _ => [("only lower qualities have losses", job.lossy)]
   | .photo p =>
     let gray := p.space = .gray
     [("a photo has brightness and two colors with 8 bits", p.bits = 8 && (p.space = .ycc || gray)),
@@ -423,7 +160,7 @@ def formClaims (t : Trusted) (job : Job) (target : Movie) (r : Result) : Claims 
       | .photo p => p.space ≠ .gray
       | _ => true),
    ("a color profile comes from a file that can have one", target.profile.isNone || from' (carries · job.format moving))] ++
-  target.steps.flatMap (·.image.claims job moving)
+  target.steps.flatMap (·.image.claims job)
 
 /-- What it needs besides the right pixels, if there is a source -/
 def fileClaims (job : Job) (source target : Movie) (r : Result) : Claims :=
@@ -440,22 +177,15 @@ def fileClaims (job : Job) (source target : Movie) (r : Result) : Claims :=
 
 /-- All that has to be true for a result, and for the pictures between both files -/
 def claims (t : Trusted) (job : Job) (source target : Movie) (b : Between) (r : Result) : Claims :=
-  let blank : Reduced := .pixels (.make r.w r.h fun _ _ => default)
-  let shown := if b.shown.isEmpty then b.reduced else b.shown
   formClaims t job target r ++ fileClaims job source target r ++
   (match source.steps with
     | [{ image := .photo p, .. }] => p.claims job.lossy b
     | _ => [("only photos have samples", b.parts.isEmpty)]) ++
   reductionClaims job source r.w r.h b ++
-  (if b.shown.isEmpty then [] else
-    ("only lossy WebP animations leave changes out", target.animated && job.format = .webp && job.lossy) ::
-    shownClaims (slackOf job.quality) b.reduced b.shown blank) ++
-  -- Often, several colors have the same brightness and colors. If frames without losses had
-  -- different ones of them, transparent pixels could give a texture to something flat.
-  [("the same brightness and colors always become the same color",
-      alike ((target.steps.zip shown).flatMap fun (s, now) => s.paints now))] ++
-  match target.animated || !job.lossy || job.format = .avif, target.steps with
-  | false, [s] => s.image.lossy job.quality b
-  | _, steps => stepClaims t job target.animated steps shown b.targets blank
+  if job.lossy && job.format ≠ .avif then
+    match target.animated, target.steps with
+    | false, [s] => s.image.lossy job.quality b
+    | _, steps => screenClaims job.quality (shownScreens steps (.make r.w r.h fun _ _ => some (.solid 0 0 0, 0))) b.reduced b.screens
+  else stepClaims t job target.steps b.reduced (.make r.w r.h fun _ _ => default)
 
 end Kotsubu.Spec

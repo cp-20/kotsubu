@@ -510,7 +510,7 @@ function noOldColors(shown, screen, w, h, most, k) {
 }
 
 /** What a frame of a lossy animation leaves out looks like what has been there since a frame painted it. A quarter of the step for waves may be missing in the brightness and in both colors of a pixel,
- *  and half as much in the means of 2 × 2 pixels (slackOf() in native/proofs/Spec/Results.lean). With `means`, only these have colors: each pixel shows
+ *  and half as much in the means of 2 × 2 pixels (slack_of() in native/slack.h). With `means`, only these have colors: each pixel shows
  *  the one that its 2 × 2 pixels had when a frame painted it. */
 function nobodySees(stored, wanted, w, h, step, means) {
     const last = wanted[0].slice(), offs = (now, old) => video.map(weight => weight.reduce((sum, v, b) => sum + v * ((now >>> 8 * b & 255) - (old >>> 8 * b & 255)), 0));

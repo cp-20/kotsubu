@@ -69,22 +69,22 @@ function reference({ w, h, pixels }) {
 
 /* ---- Squares ---- */
 
-/** A plane of the source with what the file has for it. from, to: what each of its values may stand for */
-const plane = (w, h, seen, color, want, { value, from = value, to = value }) => ({ w, h, seen, color, want, value, from, to });
+/** A plane of the source with what the file has for it. from, to: what each of its values may stand for. uneven: squared errors that it has besides */
+const plane = (w, h, seen, color, want, { value, from = value, to = value, uneven }) => ({ w, h, seen, color, want, value, from, to, uneven });
 
 const errors = floats(64), low = floats(64), high = floats(64), waves = floats(64), wanted = floats(64), closer = floats(64);
 const TRIES = 60, ENOUGH = 0.9999;   // The exact judge has no room for rounding.
 /** The errors of a square, chosen so that rules 1 and 2 hold, if that is possible. need: how much of the limits of these rules it takes. lost and
  * allowed: both sides of rule 3 */
-function square({ w, h, seen, color, want, value, from, to }, x0, y0, quality) {
+function square({ w, h, seen, color, want, value, from, to, uneven }, x0, y0, quality) {
     const a = allowance(quality), at = i => Math.min(h - 1, y0 + (i >> 3)) * w + Math.min(w - 1, x0 + (i & 7)), inside = i => x0 + (i & 7) < w && y0 + (i >> 3) < h, steps = halfSteps(quality, color);
-    let free = false, n = 0, m = 0, some = false;
+    let free = false, n = 0, m = 0, some = false, besides = 0;
     for (let i = 0; i < 64; i++) {
         const k = at(i), o = seen[k];
         wanted[i] = o * (want[k] - 128);
         if (inside(i)) {
             [low[i], high[i], errors[i]] = o ? [o * (from[k] - want[k]), o * (to[k] - want[k]), o * (within(want[k], from[k], to[k]) - want[k])] : [0, 0, 0];
-            free ||= low[i] < high[i]; n += o * o; m++;
+            free ||= low[i] < high[i]; n += o * o; m++; besides += uneven?.[k] ?? 0;
         } else { [low[i], high[i], errors[i]] = [-1000, 1000, 0]; free = true; }
         some ||= errors[i] !== 0;
     }
@@ -92,8 +92,8 @@ function square({ w, h, seen, color, want, value, from, to }, x0, y0, quality) {
     const rounding = Float64Array.from(wanted, (v, k) => k && Math.min(Math.abs(v), steps[k])), v = sum(64, k => rounding[k] ** 2), most = 8 + (1.75 * a - 1) * Math.sqrt(m), allowed = (Math.sqrt(v) + a * Math.sqrt(n)) ** 2;
     const judged = () => {
         transform(errors, waves);
-        const mean = Math.abs(waves[0]) / 8 / a, left = Math.sqrt(sum(64, k => Math.max(0, Math.abs(waves[k]) - rounding[k]) ** 2));
-        return { need: Math.max(mean, left / most), errors: errors.slice(), lost: sum(64, i => inside(i) ? errors[i] ** 2 : 0), allowed };
+        const mean = Math.abs(waves[0]) / 8 / a, left = Math.sqrt(sum(64, k => Math.max(0, Math.abs(waves[k]) - rounding[k]) ** 2) + besides);
+        return { need: Math.max(mean, left / most), errors: errors.slice(), lost: sum(64, i => inside(i) ? errors[i] ** 2 : 0) + besides, allowed };
     };
     let best = judged();
     // Take away what is too much for the rounding, and then what no value can stand for, and so on.
@@ -114,7 +114,12 @@ const list = all => Buffer.concat([u32(all.length), ...all]);
 
 /** The values of a file as `judge --values` writes them: what each sample may stand for */
 export function valuesOf(bytes) {
-    const [kind, shared, w, h] = new Int32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + 16)), n = w * h, size = shared ? (w + 1 >> 1) * (h + 1 >> 1) : n;
+    const [kind, shared, w, h] = new Int32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + 16)), n = w * h;
+    if (kind === 3) {
+        const all = new Int32Array(bytes.buffer.slice(bytes.byteOffset + 16, bytes.byteOffset + bytes.length));
+        return { kind, w, h, screens: Array.from({ length: shared }, (_, i) => Float64Array.from(all.subarray(3 * n * i, 3 * n * (i + 1)), v => v / ONE)) };
+    }
+    const size = shared ? (w + 1 >> 1) * (h + 1 >> 1) : n;
     if (!kind) return { kind, w, h };
     const planes = [[16, n], [16 + n, size], [16 + n + size, size]].map(([at, size], k) => {
         const samples = bytes.subarray(at, at + size), jpeg = kind === 2, value = Float64Array.from(samples, v => jpeg ? v : k ? 128 + (v - 128) * 255 / 224 : (v - 16) * 255 / 219);
@@ -126,7 +131,7 @@ export function valuesOf(bytes) {
 /** A way to compare a file with its source, as Judge.lean reads it, and how much of its limits the file needs. If none is found, this is the best of all.
  * source: { w, h, pixels } with 4 bytes for each pixel. In front of white if the file is a JPEG file. file: from valuesOf(), and the pixels of a file without losses */
 export function compare(source, file, quality) {
-    const { w, h, across, down, groups, seen, part, y, own, mean, strong } = reference(source), parts = (w + 15 >> 4) * (h + 15 >> 4), columns = w + 15 >> 4;
+    const { w, h, across, down, groups, seen, part, y, own, mean, strong } = reference(source);
     const pixels = (value, k) => plane(w, h, seen, k > 0, k ? own[k - 1] : y, value);
     /** Brightness that is stored behind white or black. What all white pixels have in common is no error. */
     const beyond = (want, value) => {
@@ -151,6 +156,39 @@ export function compare(source, file, quality) {
         const screen = Array.from(value, (v, i) => away(i).map(a => within(v + a, 0, 255)));
         tries.push({ tie: 0, apart: 1, ways: [[Float64Array.from(screen, c => bright(...c)), ...[0, 1].map(k => Float64Array.from(screen, c => tint(...c)[k]))].map((value, k) => pixels({ value }, k))] });
     }
+    return choose(tries, w, h, quality);
+}
+
+/** The same for a screen of an animation (`shownPlanes` in Loss.lean). screen: red, green and blue of each pixel, not rounded */
+export function compareScreen(source, screen, quality) {
+    const { w, h, across, down, groups, seen, part, y, own, mean, strong } = reference(source), n = w * h;
+    const split = colors => { const planes = [0, 1, 2].map(() => floats(n)); for (let i = 0; i < n; i++) { const c = colors(i); planes[0][i] = bright(...c); [planes[1][i], planes[2][i]] = tint(...c); } return planes; };
+    const now = split(i => screen.subarray(3 * i, 3 * i + 3)), exact = Uint8Array.from({ length: n }, (_, i) => [0, 1, 2].every(k => screen[3 * i + k] === source.pixels[4 * i + k]));
+    const first = now.map((value, k) => plane(w, h, seen, k > 0, k ? own[k - 1] : y, { value }));
+    const shared = (light, tints) => {
+        const each = mixed(tints, groups), still = split(i => apart(each[0][i], each[1][i]).map(v => within(light[i] + v, 0, 255)));
+        return still.map((want, k) => {
+            if (!k) return plane(w, h, seen, false, want, { value: want.map((v, i) => exact[i] ? v : now[0][i]) });
+            const [reference, value, uneven] = [0, 1, 2].map(() => floats(across * down));
+            for (let at = 0; at < across * down; at++) {
+                const x = 2 * (at % across), y = 2 * Math.floor(at / across), all = [];
+                for (let j = y; j < Math.min(h, y + 2); j++) for (let i = x; i < Math.min(w, x + 2); i++) if (seen[j * w + i]) all.push(j * w + i);
+                const others = all.filter(i => !exact[i]), weight = list => list.reduce((sum, i) => sum + seen[i], 0), of = (list, f) => list.reduce((sum, i) => sum + seen[i] * f(i), 0), error = i => now[k][i] - want[i];
+                reference[at] = value[at] = all.length ? of(all, i => want[i]) / weight(all) : 128;
+                if (!others.length) continue;
+                const together = of(all, error) / weight(all);
+                value[at] += together;
+                uneven[at] = part[at] ** 2 * Math.max(0, of(others, i => error(i) ** 2) / weight(all) - together ** 2);
+            }
+            return plane(across, down, part, true, reference, { value, uneven });
+        });
+    };
+    return choose(strong.map(({ tie, planes, lit }) => ({ tie, ways: [first, shared(y, mean), shared(lit, planes)] })), w, h, quality);
+}
+
+/** The best one of these tries, with a way for each part */
+function choose(tries, w, h, quality) {
+    const parts = (w + 15 >> 4) * (h + 15 >> 4), columns = w + 15 >> 4;
     let best;
     for (const { tie, apart = 0, ways } of tries) {
         const chosen = Array.from({ length: parts }, (_, at) => ways.map((planes, way) => {

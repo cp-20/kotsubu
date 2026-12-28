@@ -71,7 +71,7 @@ def red : Picture := .make 1 1 fun _ _ => ⟨255, 0, 0, 255⟩
 def hole : Picture := .make 1 1 fun _ _ => default
 
 /-- The list between both files: what each frame of the source has, and what each screen shows -/
-def between (second : Picture) : Between := { frames := [red, second], reduced := [.pixels red, .pixels red] }
+def between (second : Picture) : Between := { frames := [red, second], reduced := [red, red] }
 
 def resultOf (f : Format) (file : File) : Result := { file, format := f.kind.name, contentType := f.kind.type, w := 1, h := 1, frames := 2 }
 
@@ -82,10 +82,9 @@ macro "example_right" source:ident target:ident b:term : term => `(
     { size := by native_decide, frames := by native_decide, format := by native_decide, type := by native_decide }
     { sound := by native_decide, kind := by native_decide, parts := rfl, reduced := by native_decide, times := by native_decide,
       plays := by native_decide, profile := by native_decide }
-    (.inl rfl)
     { strict := by native_decide, small := by native_decide, sound := by native_decide, fits := by native_decide, size := by native_decide,
       moves := by native_decide, keeps := by native_decide, times := by native_decide, plays := by native_decide, profile := by native_decide,
-      quality := by native_decide, colors := by native_decide, steps := by native_decide })
+      quality := by native_decide, exact := fun _ => by native_decide, close := fun lossy => absurd lossy.1 (by native_decide) })
 
 def webpJob : Job := { file := gif, format := .webp, quality := 100 }
 theorem gifReads : (webpJob.source nobody).toOption.isSome = true := by native_decide

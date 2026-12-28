@@ -3,8 +3,8 @@
 #include <stdint.h>
 #include "contracts.h"
 
-/* How far values on the screen may be from the new ones, as in slackOf() of Results.lean. With zeros,
- * only equal values stay. */
+/* How far values on the screen may be from the new ones. All of it comes from
+ * the step for waves of brightness, so it's less than what this quality loses anyway. With zeros, only equal values stay. */
 typedef struct {
 	/* For the sum of 8 × 2 values of brightness, and at the end for those of four values of U and V.
 	 * The second one is no limit. */

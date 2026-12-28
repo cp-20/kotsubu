@@ -14,12 +14,6 @@ namespace Kotsubu.Spec.MovieRight
 /-- All of these are true. -/
 def All (claims : Claims) : Prop := ∀ claim ∈ claims, claim.2 = true
 
-/-- The empty screen in front of the first step -/
-def blank (r : Result) : Reduced := .pixels (.make r.w r.h fun _ _ => default)
-
-/-- The pictures for which the screens stand -/
-def shown (b : Between) : List Reduced := if b.shown.isEmpty then b.reduced else b.shown
-
 /-- The milliseconds of each step, before a format rounds them -/
 def millis (source : Movie) : List Nat :=
   (source.ends.zip (0 :: source.ends)).map fun (stop, start) => min mostTime (stop - start)
@@ -49,9 +43,8 @@ structure Handed (t : Trusted) (job : Job) (source : Movie) (b : Between) (r : R
   plays : plays = source.plays
   profile : profile = job.profile source
 
-/-- What the screens show of a lossy WebP file. In all others, they show the reduced pictures. -/
-def Showed (job : Job) (b : Between) (r : Result) : Prop :=
-  b.shown = [] ∨ (job.format = .webp ∧ job.lossy = true ∧ All (shownClaims (slackOf job.quality) b.reduced b.shown (blank r)))
+/-- Do the rules for losses hold for this job? A PNG file has none, and another program looks at those of AVIF files. -/
+def Lossy (job : Job) : Prop := job.lossy = true ∧ job.format ≠ .avif
 
 /-- What the writer has made: a file whose steps bring each screen in front of a viewer -/
 structure Wrote (t : Trusted) (job : Job) (target : Movie) (b : Between) (r : Result) (ms : List Nat) (plays : Option Nat)
@@ -66,9 +59,9 @@ structure Wrote (t : Trusted) (job : Job) (target : Movie) (b : Between) (r : Re
   times : target.steps.map (·.time) = ms.map fun n => (job.format.time n : Rat)
   plays : target.plays = plays.map (min (job.format.mostPlays (ms.map job.format.time).sum))
   profile : target.profile = profile
-  quality : ∀ s ∈ target.steps, All (s.image.claims job true)
-  colors : alike ((target.steps.zip (shown b)).flatMap fun (s, now) => s.paints now) = true
-  steps : All (stepClaims t job true target.steps (shown b) b.targets (blank r))
+  quality : ∀ s ∈ target.steps, All (s.image.claims job)
+  exact : ¬ Lossy job → All (stepClaims t job target.steps b.reduced (.make r.w r.h fun _ _ => default))
+  close : Lossy job → All (screenClaims job.quality (shownScreens target.steps (.make r.w r.h fun _ _ => some (.solid 0 0 0, 0))) b.reduced b.screens)
 
 /- ---- The numbers of steps and their times ---- -/
 
@@ -224,14 +217,14 @@ theorem file_right (many : 2 ≤ source.steps.length) (checked : Checked job sou
     for the same pictures. -/
 theorem movie_right (kind : job.format = .webp ∨ job.format = .png) (read : job.source t = .ok source) (many : 2 ≤ source.steps.length)
     (written : ({ file := r.file } : Request).source t = .ok target) (checked : Checked job source) (told : Told job source r)
-    (handed : Handed t job source b r ms plays profile) (showed : Showed job b r) (wrote : Wrote t job target b r ms plays profile) :
+    (handed : Handed t job source b r ms plays profile) (wrote : Wrote t job target b r ms plays profile) :
     Correct t job r := by
   refine ⟨target, written, ?_⟩
   rw [read]
   refine ⟨b, ?_⟩
   intro claim mem
   simp only [claims, List.mem_append] at mem
-  rcases mem with (((((form | file) | photo) | reduce) | left) | colors) | steps
+  rcases mem with (((form | file) | photo) | reduce) | steps
   · exact form_right kind many checked told handed wrote claim form
   · exact file_right many checked told handed wrote claim file
   · split at photo
@@ -242,20 +235,17 @@ theorem movie_right (kind : job.format = .webp ∨ job.format = .png) (read : jo
       subst photo
       simp only [handed.parts, List.isEmpty_nil]
   · exact handed.reduced claim reduce
-  · rcases showed with none' | ⟨webp, lossy, right⟩
-    · rw [none'] at left
-      simp at left
-    · split at left
-      · simp at left
-      · rcases List.mem_cons.mp left with rfl | more
-        · simp only [wrote.moves.1, webp, lossy, decide_true, Bool.and_self]
-        · exact right claim more
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at colors
-    subst colors
-    exact wrote.colors
-  · rw [wrote.moves.1] at steps
-    simp only [Bool.true_or] at steps
-    exact wrote.steps claim steps
+  · split at steps
+    · rename_i lossy
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at lossy
+      split at steps
+      · rename_i still _
+        rw [wrote.moves.1] at still
+        exact absurd still (by decide)
+      · exact wrote.close lossy claim steps
+    · rename_i exact'
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at exact'
+      exact wrote.exact exact' claim steps
 end
 
 end Kotsubu.Spec.MovieRight

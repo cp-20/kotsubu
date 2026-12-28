@@ -10,10 +10,10 @@ them have whole numbers, like those in a program:
    has *samples* of its planes before that. The *screens* follow from the frames: what
    somebody sees after each step of an animation.
 2. *reduced*: every screen in the size of the result, and the weights for that.
-3. *targets*: for lossy results, the brightness and colors of these.
 
-This file says when the first two belong to the source, and Results.lean when the result
-belongs to the last two. Each condition is a claim with a name, so a test can say what is
+For a result with losses, somebody also has to say how to compare it with these.
+This file says when the pictures belong to the source, and Results.lean when the result
+belongs to them. Each condition is a claim with a name, so a test can say what is
 wrong. Nobody has to believe in the pictures between: if any of them make all claims true,
 the result is right. -/
 
@@ -32,17 +32,11 @@ structure Part where
   /-- Does it change smoothly where the picture has more pixels? -/
   smooth : Bool := true
 
-/-- A picture in the size of the result: pixels, or brightness and colors as the format of
-    the result has them -/
-inductive Reduced where
-  | pixels (p : Picture)
-  | planes (y u v : Grid UInt8)
-
 structure Between where
   /-- Of a photo: a picture with n × n samples for each square, and its planes -/
   n : Nat := 8
   parts : List Part := []
-  /-- Of lossy WebP pictures: do their colors change smoothly? -/
+  /-- Of lossy WebP pictures in the source: do their colors change smoothly? -/
   smooth : Bool := true
   /-- The pixels of each picture in the file. There are none if the planes of a photo are
       reduced directly. -/
@@ -50,14 +44,12 @@ structure Between where
   /-- The weights for smaller pictures. All screens have the same. There are none if the
       size stays the same, and one for each plane of a photo that is reduced directly. -/
   reductions : List Reduction := []
-  reduced : List Reduced := []
-  /-- For each frame of a lossy result, the planes for which its levels stand -/
-  targets : List (List (Grid UInt8)) := []
-  /-- Of a lossy animation that leaves small changes out: the pictures for which its screens stand.
-      Without them, these are the reduced ones. -/
-  shown : List Reduced := []
+  /-- Every screen in the size of the result -/
+  reduced : List Picture := []
   /-- Of a still picture with losses: how to compare it with the reduced one (Loss.lean) -/
   losses : List Loss.Choice := []
+  /-- Of an animation with losses: how to compare each of its screens with the reduced one -/
+  screens : List Loss.ScreenChoice := []
 
 /- ---- What the file shows ---- -/
 
@@ -212,30 +204,6 @@ def reduces (r : Option Reduction) (sides : Nat × Nat) (orientation : Nat) (scr
     small.both (fun c color => color.all fun (color : Color) => color.a < 255 || c = color) (turned orientation flat) &&
     small.calm (turned orientation alike)
 
-/-- The same for the brightness and colors of a video, if a program calculates them from an opaque
-    screen at once. A color stands for 2 × 2 new pixels, and behind the edges the last ones go on.
-
-    With whole pixels between, a value can be almost 1 from the exact one, because it's rounded
-    twice. So this is enough here, too. Where all pixels have one color, it's the nearest value,
-    but the numbers for this color can be rounded to 1 / 4 of a level before. What is flat stays
-    flat. -/
-def reducesToVideo (r : Option Reduction) (sides : Nat × Nat) (orientation : Nat) (screen : Picture) (y u v : Grid UInt8) : Bool :=
-  let light := screen.map Color.light
-  let means := turned orientation (match r with | some r => r.means (light.blocks sides plainMean) | none => light)
-  let flat := turned orientation (match r with | some r => r.flat (screen.blocks sides oneValue) | none => screen.map some)
-  let right (per : Nat) (channel : Light → Rat) (plane : Grid UInt8) : Bool :=
-    let group (x y : Nat) : List (Nat × Nat) := (List.range (per * per)).map fun i => (per * x + i % per, per * y + i / per)
-    let one : Grid (Option Color) := .make plane.w plane.h fun x y =>
-      let first := flat.nearest (per * x) (per * y)
-      if (group x y).all fun (i, j) => flat.nearest i j == first then first else none
-    (plane.w, plane.h) = ((means.w + per - 1) / per, (means.h + per - 1) / per) &&
-    everywhere plane.w plane.h (fun x y =>
-      let exact := total ((group x y).map fun (i, j) => channel (means.nearest i j)) / (per * per : Nat)
-      let error := distance (plane.at x y).toNat exact
-      if (one.at x y).isSome then error ≤ 0.63 else error < 1) &&
-    plane.calm one
-  screen.values.all (·.a = 255) && right 1 (·.ycc.video.y) y && right 2 (·.ycc.video.cb) u && right 2 (·.ycc.video.cr) v
-
 /-- Are there enough samples for so many pixels? A photo without a reduction keeps all of
     its details. -/
 def enough (n : Nat) (extent : Rat × Rat) (columns rows : Rat) : Bool :=
@@ -270,11 +238,7 @@ def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between)
    (kernel, b.reductions.all fun r => r.kernel.fits source shown rows),
    (weights, if extent = ((columns, rows) : Rat × Rat) then b.reductions.isEmpty else
       b.reductions.length = 1 && b.reductions.all (·.right x y)),
-   ("only lossy WebP files have brightness and colors at once", (job.lossy && job.format = .webp) ||
-      b.reduced.all fun small => match small with | .pixels _ => true | .planes .. => false),
    (mean, b.reduced.length = shown.length && (shown.zip b.reduced).all fun (screen, small) =>
-      match small with
-      | .pixels p => p.w = outW && p.h = outH && reduces b.reductions.head? sides o screen p
-      | .planes y u v => y.w = outW && y.h = outH && reducesToVideo b.reductions.head? sides o screen y u v)]
+      small.w = outW && small.h = outH && reduces b.reductions.head? sides o screen small)]
 
 end Kotsubu.Spec
