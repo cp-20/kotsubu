@@ -371,14 +371,18 @@ PROMISE(
 		adds_up(count - 1, 1, count, stride);
 		(void) product(count, stride);
 		(void) product(1, stride);
+		stays_there(count - 1);
 		resize_rows(img->filter, rows, stride, count, img->frame);
 	}
 	else {
 		exchanged(img->width, img->height);
 		for (int i = 0; i < count; i++)
 		COUNTS(i, count, whole(img->frame))
+		{
+			stays_there(i);
 			copy_webp_row((uint32_t *) img->frame + line_start(t->y + i, img->height, img->width),
 				(const uint32_t *) (rows + line_start(i, count, stride)), img->width, t->opaque);
+		}
 	}
 	t->y += count;
 }
@@ -425,6 +429,7 @@ PROMISE(
 		lessens(count - i)
 	)
 	{
+		stays_there(i);
 		memcpy(t->row + t->part.x, rows + line_start(i, count, stride), 4 * t->part.w);
 		take_canvas_row(t, 1);
 	}
@@ -522,19 +527,49 @@ PROMISE(
 	return !result && to.look && to.all >> 24 != 255 ? NOT_OPAQUE : result;
 }
 
+/* Proof: products */
+static inline void
+even_product(uint32_t a, uint32_t b)
+PROMISE(needs(a % 2 == 0) writes() gives(PRODUCT(a, b) % 2 == 0))
+{
+	(void) a, (void) b;
+}
+
+/* A plane of complete blocks has all rows, and an even number of samples. */
+static inline void
+planes_hold(int h, int w, int stride)
+PROMISE(
+	needs(h >= 1 && h <= MOST_SAMPLES && w >= 1 && w <= MOST_SAMPLES && stride >= 0 && stride <= 1 << 14)
+	writes()
+	gives(PRODUCT((h + 15) & ~15, stride) <= 1 << 28 && PRODUCT(h, stride) <= PRODUCT((h + 15) & ~15, stride) && PRODUCT((h + 15) & ~15, stride) % 2 == 0)
+	gives(PRODUCT(h, 4 * w) == 4 * PRODUCT(w, h))
+)
+{
+	grows(h, stride, (h + 15) & ~15, stride);
+	even_product((h + 15) & ~15, stride);
+	(void) picture_size(w, h);
+	(void) product(1, 4 * w);
+	adds_up(h - 1, 1, h, 4 * w);
+}
+
 /* Reduce brightness and colors of an opaque lossy picture apart from each other. */
 static int
 read_webp_planes(Image *img, const WebpPicture *p, int w, int h, int orientation, int jpeg)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && w == img->width && h == img->height && img->planes == NULL && img->frame == NULL)
-	needs(img->len <= 1 << 28 && object(img->src, img->len) && PICTURE(*p, img->len) && orientation >= 1 && orientation <= 8)
+	needs(img->len <= 1 << 28 && object(img->src, img->len) && object(p, sizeof(*p)) && PICTURE(*p, img->len) && orientation >= 1 && orientation <= 8)
+	needs(p->w <= MOST_SAMPLES && p->h <= MOST_SAMPLES)
 	writes(img->width, img->height, img->whole_colors, pointer(img->planes), pointer(img->frame), heap)
+	gives(img->whole_colors == before(img->whole_colors))
+	gives(returned ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))
+	gives(returned ? ANY_BLOCK(img->frame) : img->planes != NULL ? missing(img->frame) : FRAME(img))
 )
 {
 	/* For JPEG files with a color for 2 × 2 pixels, the writer has to see the pixels: see sharp-colors.h. */
 	const int pixels = jpeg && !img->whole_colors;
 	img->whole_colors |= pixels;
 	int status = prepare_planes(img, orientation);
+	only_proof(planes_hold(img->height, img->width, (img->width + 15) & ~15);)
 	if (!status)
 		status = webp_read_planes(img->src, p, w, h, orientation, !jpeg ? FOR_WEBP : pixels ? FOR_PIXELS : FOR_JPEG, kernel_lobes(img->kernel), img->planes);
 	if (pixels) {
@@ -554,7 +589,8 @@ PROMISE(
 	needs(img->target != WEBP_OUT || !img->whole_colors)
 	needs(img->len <= 1 << 28 && object(img->src, img->len))
 	needs(PROFILE(img->profile))
-	writes(img->source_w, img->source_h, img->resized, img->transpose, img->again, img->profile, img->width, img->height, heap)
+	writes(img->source_w, img->source_h, img->resized, img->mixed, img->whole_colors, img->transpose, img->again, img->profile, img->width, img->height, heap)
+	gives(img->whole_colors == before(img->whole_colors))
 	writes(pointer(img->frame), pointer(img->filter), pointer(img->planes))
 	STILL_READ(img)
 )
@@ -611,7 +647,7 @@ static int
 read_bmp(Image *img)
 PROMISE(
 	NEW_FILE(img)
-	needs(UPRIGHT(img))
+	needs(UNPADDED(img))
 	writes(READS_FILE(img), img->general, heap, bitmap_status)
 	gives(returned ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(ANY_BLOCK(img->scratch) && ANY_FILTER(img->filter))

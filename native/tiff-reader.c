@@ -367,6 +367,7 @@ PROMISE(
 		lessens(count - i)
 	)
 	{
+		stays_there(i);
 		take_webp_row(plane_at(r, 0), t, rows + line_start(i, count, stride));
 		convert_rows(r, 1, r->x, r->y);
 		r->y++;

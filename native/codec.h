@@ -265,7 +265,8 @@ PROMISE(
 	writes(*config)
 );
 /* In promises: no reader has said yet that a picture is turned, or that its last column and row are incomplete. */
-#define UPRIGHT(img) (!(img)->transpose && !(img)->pad_x && !(img)->pad_y)
+#define UPRIGHT(img) (!(img)->transpose && UNPADDED(img))
+#define UNPADDED(img) (!(img)->pad_x && !(img)->pad_y)
 /* Convert an animation, or read the only frame like a still picture. */
 int convert_gif(Image *img, const Settings *config, Output *out)
 PROMISE(
@@ -297,7 +298,7 @@ enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
 /* In promises: what reading a whole picture changes, and what it has then. There is a frame, or
  * planes instead of it. After a failure, there can be any part of them. For some readers, all
  * numbers about the size are one thing. */
-#define STILL_CHANGES(img) READS_FILE(img), bytes(&(img)->resized, offsetof(Image, kernel) - offsetof(Image, resized)), \
+#define STILL_CHANGES(img) READS_FILE(img), FIELDS(img, width, pad_y), \
 	pointer((img)->planes), (img)->transpose, (img)->general, (img)->again, (img)->profile
 #define STILL_READ(img) \
 	gives(ANY_FILTER((img)->filter)) \
@@ -312,7 +313,13 @@ enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
 	STILL_READ(img) \
 	gives(ANY_BLOCK((img)->scratch))
 /* Read a file of any other kind. 416 means that it is an animation. */
-int decode_still(Image *img) PROMISE(READS_STILL(img) needs(UPRIGHT(img)));
+int decode_still(Image *img)
+PROMISE(
+	READS_STILL(img)
+	needs(UNPADDED(img))
+	writes(img->mixed, img->whole_colors)
+	gives(img->whole_colors == before(img->whole_colors) && (img->mixed == before(img->mixed) || UNPADDED(img)))
+);
 int decode_tiff(Image *img) PROMISE(READS_STILL(img));
 /* The same for a JPEG file */
 int read_jpeg(Image *img)
@@ -335,7 +342,7 @@ PROMISE(
 int read_png(Image *img)
 PROMISE(
 	NEW_FILE(img)
-	needs(PROFILE(img->profile) && UPRIGHT(img))
+	needs(PROFILE(img->profile) && UNPADDED(img))
 	writes(READS_FILE(img), img->transpose, img->profile, heap PNG_WRITES)
 	gives(returned != 413 || heap_can_fail || PNG_TOO_MANY(img))
 	PNG_ENDS_AS(gives, returned)

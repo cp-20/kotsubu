@@ -287,12 +287,14 @@ typedef struct {
 /* In promises: what it has from sequence_open() on. Only the numbers of a filter change. */
 #define SHRINK_OF(s) (SHRINK((s)->shrink) && (s)->shrink->w == (s)->w && (s)->shrink->h == (s)->h && \
 	(s)->shrink->out_w == (s)->img.width && (s)->shrink->out_h == (s)->img.height)
+/* Any reduction that somebody can free, or none */
+#define ANY_SHRINK(p) ((p) == NULL || (object(p, sizeof(Shrink)) && SHRINK_OWNED(p)))
 /* In frees(): the blocks of a reduction, if there is one */
 #define SHRINK_MEMORY(p) (p) != NULL: (p), (p)->rows, (p)->columns, (p)->sums, (p)->marks
 #define SEQUENCE(needs, s, when) \
 	needs(!(when) || (FRAME(&(s)->img) && (s)->w >= 1 && (s)->w <= MOST_SAMPLES && (s)->h >= 1 && (s)->h <= MOST_SAMPLES && PRODUCT((s)->w, (s)->h) <= 1 << 26)) \
 	needs(!(when) || ((s)->img.filter == NULL ? (s)->shrink != NULL || ((s)->w == (s)->img.width && (s)->h == (s)->img.height) : \
-		FILTER_OF(&(s)->img) && FILTER_SIDES_OF(&(s)->img) && (s)->img.filter->w == (s)->w && (s)->img.filter->h == (s)->h)) \
+		FILTER_OF(&(s)->img) && (s)->img.filter->repeats == NULL && FILTER_SIDES_OF(&(s)->img) && (s)->img.filter->w == (s)->w && (s)->img.filter->h == (s)->h)) \
 	needs(!(when) || (s)->shrink == NULL || SHRINK_OF(s)) \
 	needs(!(when) || MOVIE((s)->movie)) \
 	needs(!(when) || ((s)->index >= 0 && (s)->index <= (s)->img.frames && (s)->img.frames <= MOST_FRAMES))
@@ -302,7 +304,7 @@ typedef struct {
 /* and what it can have at any time */
 #define SEQUENCE_BLOCKS(needs, s) \
 	needs(ANY_FILTER((s)->img.filter)) \
-	needs((s)->shrink == NULL || (object((s)->shrink, sizeof(Shrink)) && SHRINK_OWNED((s)->shrink))) \
+	needs(ANY_SHRINK((s)->shrink)) \
 	needs(RESULT_BLOCKS(&(s)->img)) \
 	needs((s)->movie == NULL || MOVIE((s)->movie))
 
@@ -498,10 +500,28 @@ first_frame(Animation *a, Image *img)
 	return from_pixels(img, a->w, a->h, a->orientation, 1);
 }
 
+/* Its proofs are for one of both after the other, see "cases" in prove.mjs. */
+#ifdef FOR_MARKS
+#define HAS_MARKS(marked) FOR_MARKS
+#else
+#define HAS_MARKS(marked) (marked)
+#endif
 /* Reduce only what has marks, or everything that a frame covers. The first way doesn't know pixels that are neither opaque nor transparent.
- * There is only memory for one of them. */
+ * There is only memory for one of them.
+ * Proof: cases FOR_MARKS; separate; parts 3 */
 static int
 reduce_marks(Sequence *s, const Animation *a, int marked)
+PROMISE(
+	needs(object(s, sizeof(Sequence)) && object(a, sizeof(Animation)) && SIDES(&s->img) && !marked == !HAS_MARKS(marked))
+	needs(ANY_FILTER(s->img.filter) && ANY_SHRINK(s->shrink))
+	writes(pointer(s->img.filter), pointer(s->shrink), heap)
+	frees(SHRINK_MEMORY(s->shrink); FILTER_MEMORY(s->img.filter))
+	gives(HAS_MARKS(marked) ? missing(s->img.filter) : missing(s->shrink))
+	gives(!HAS_MARKS(marked) || (returned ? missing(s->shrink) : SHRINK(s->shrink) && s->shrink->w == a->w && s->shrink->h == a->h &&
+		s->shrink->out_w == s->img.width && s->shrink->out_h == s->img.height))
+	gives(HAS_MARKS(marked) || (returned ? missing(s->img.filter) : FILTER(s->img.filter) && s->img.filter->w == a->w && s->img.filter->h == a->h &&
+		s->img.filter->out_w == s->img.width && s->img.filter->out_h == s->img.height && s->img.filter->orientation == 1 && missing(s->img.filter->repeats)))
+)
 {
 	Image *const img = &s->img;
 	resize_free(img->filter);
@@ -675,10 +695,11 @@ static int
 read_file(Image *img, const Settings *config, Output *out)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
-	needs(UPRIGHT(img))
+	needs(UPRIGHT(img) && !img->mixed)
 	needs(img->profile.bytes == NULL && img->profile.size == 0 && (img->target != WEBP_OUT || !img->whole_colors))
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
-	writes(STILL_CHANGES(img), img->frames, img->animated, img->only_pixels, *out, heap)
+	writes(STILL_CHANGES(img), img->frames, img->animated, img->mixed, img->whole_colors, img->only_pixels, *out, heap)
+	gives(img->whole_colors == before(img->whole_colors))
 	gives(ANY_BLOCK(img->scratch))
 	gives(ANY_FILTER(img->filter))
 	gives(returned || img->animated ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))
@@ -891,7 +912,8 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
 	needs(UPRIGHT(img))
 	needs(img->profile.bytes == NULL && img->profile.size == 0 && img->target == RGBA_OUT && !img->animated)
-	writes(STILL_CHANGES(img), img->frames, img->animated, heap)
+	writes(STILL_CHANGES(img), img->frames, img->animated, img->mixed, img->whole_colors, heap)
+	gives(img->whole_colors == before(img->whole_colors))
 	gives(ANY_BLOCK(img->scratch))
 	gives(ANY_FILTER(img->filter))
 	gives(returned ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))

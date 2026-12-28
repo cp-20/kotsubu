@@ -13,7 +13,7 @@
 enum { JPEG_MORE = 100 };
 
 /* In promises: what a reader changes in the picture when the first scan begins */
-#define PICTURE_BEGINS(img) (img)->transpose, (img)->source_w, (img)->source_h, FIELDS(img, resized, pad_y), (img)->profile, RESULT_START(img)
+#define PICTURE_BEGINS(img) (img)->transpose, (img)->source_w, (img)->source_h, (img)->resized, FIELDS(img, width, pad_y), (img)->profile, RESULT_START(img)
 #define RESULT_START(img) pointer((img)->frame), pointer((img)->planes), pointer((img)->filter)
 
 /* What the picture has from the first scan on: a frame, or planes instead of it */
