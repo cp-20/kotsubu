@@ -735,6 +735,8 @@ PROMISE(
 
 /* A few rows at once are in the fastest memory. */
 enum { FAST = 16384 };
+/* So many pixels without a palette: more blocks save 0.3 % at most, and take 2 % of the time. */
+enum { LARGE = 200000 };
 
 /* The compressor gets all rows of a small picture at once, and takes its time.
  * With a limit, see deflate_measure(). */
@@ -787,7 +789,7 @@ PROMISE(
 	if (limit == SIZE_MAX && w->enough)
 		deflate_give_up(d, w->enough);
 	if (w->patient && (w->way == EACH_ROW || w->way == NO_FILTER || w->kind == PALETTE))
-		deflate_patiently(d);
+		deflate_patiently(d, w->kind != PALETTE && width * height > LARGE ? SEARCHING : PATIENT);
 	w->filter = NONE;
 	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
 	LOOP(
@@ -828,8 +830,8 @@ enum {
 	FEW_LOOKS = 8,                 /* and some at other distances, to notice what those can't see */
 	PAIR_BITS = 12,
 	LEAST_SEEN = 50,               /* A few pixels don't tell much. */
-	BANDS = 8, BAND = 8,           /* parts of the picture for a trial, and their rows */
-	TALL = 256,                    /* rows: A trial takes little of the time. */
+	BANDS = 8, BAND = 8,           /* parts of the picture in a sample, and their rows */
+	TALL = 256,                    /* rows: The estimate for no filters has to be clearer, because that search takes longer. */
 	FEW_BANDS = 5, APART = 48,     /* A sample has a band for so many rows, but at least a few. */
 	PART = 192,                    /* pixels of a row in a sample */
 };
@@ -941,43 +943,6 @@ PROMISE(
 	return compress_rows(w, 0, SIZE_MAX) ? deflate_measured(w->deflater) : SIZE_MAX;
 }
 
-/* The same for some rows */
-static size_t
-size_of_band(const Writer *w, int first, int rows, enum Ways way)
-PROMISE(
-	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
-	needs(TARGET(w) && w->kind != PALETTE && first >= 0 && rows >= 1 && rows <= w->from.h && first <= w->from.h - rows)
-	writes(*w->out, heap, ALL_OF(w->deflater))
-	gives(SAME_BUFFERS(w->deflater))
-)
-{
-	Writer band = *w;
-	inside(first, rows - 1, w->from.h - 1, w->stride);
-	band.from.pixels += row_offset(first, w->from.h, w->stride);
-	band.from.h = rows;
-	return size_of(&band, way);
-}
-
-/* Try both ways with some bands of the picture. Proof: unwind try_bands.0:9 */
-static enum Ways
-try_bands(const Writer *w)
-PROMISE(
-	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
-	needs(TARGET(w) && w->kind != PALETTE && w->from.h >= TALL)
-	writes(*w->out, heap, ALL_OF(w->deflater))
-	gives(returned == NO_FILTER || returned == IN_GROUPS)
-	gives(SAME_BUFFERS(w->deflater))
-)
-{
-	size_t none = 0, some = 0;
-	for (int i = 0; i < BANDS; i++) {
-		const int first = (2 * i + 1) * (w->from.h - BAND) / (2 * BANDS);
-		none += size_of_band(w, first, BAND, NO_FILTER);
-		some += size_of_band(w, first, BAND, IN_GROUPS);
-	}
-	return none < some ? NO_FILTER : IN_GROUPS;
-}
-
 /* Copy one of the bands for a sample: a part of a few rows. */
 static void
 take_band(const Writer *w, int band, int bands, int width, int rows, int even, uint8_t *to)
@@ -1078,10 +1043,8 @@ PROMISE(
 		w->way = EACH_ROW;
 	else if (rate >= 1100)
 		w->way = IN_GROUPS;
-	else if (!narrow && w->from.h >= TALL && rate >= 800)
-		w->way = try_bands(w);
 	else
-		w->way = try_sample(w, rate < 1024 ? NO_FILTER : IN_GROUPS, 0);
+		w->way = try_sample(w, rate < (w->from.h >= TALL ? 900 : 1024) ? NO_FILTER : IN_GROUPS, 0);
 	if (area > SMALL && !narrow) {
 		/* Rows at other distances shouldn't tell anything else. */
 		const uint32_t again = rate_filters(w, FEW_LOOKS, &mixed);
@@ -1167,7 +1130,7 @@ PROMISE(
 		return 0;
 	c.crc = crc_of(c.crc, start, 5);
 	deflate_start(d, DEFLATE_ROOM, 1, c.crc, w->out);
-	deflate_patiently(d);
+	deflate_patiently(d, PATIENT);
 	const size_t size = w->from.profile_size;
 	for (size_t i = 0, n; i < size; i += n)
 	LOOP(writes(i, n, *w->out, NEW_ROWS(d)) keeps(i <= size && READY(d) && FITS(d)) lessens(size - i)) {

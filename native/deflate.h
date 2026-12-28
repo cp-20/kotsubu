@@ -11,6 +11,8 @@ enum { DEFLATE_ROOM = 8192 * 4 + 1 };
 /* What rows are like: pixels as they are, which often appear again, or what a
  * filter leaves of them, which is mostly new. */
 enum Rows { PLAIN, FILTERED };
+/* Look a bit further for matches, and also end blocks where that makes the data shorter */
+enum Patience { HURRIED, SEARCHING, PATIENT };
 
 enum {
 	/* How far back matches can start */
@@ -70,7 +72,7 @@ typedef struct {
 	int begun;
 	enum Rows kind;                /* of the last rows */
 	int copied;                    /* A good part of the last rows was a copy. */
-	int patient;                   /* see deflate_patiently() */
+	enum Patience patient;         /* see deflate_patiently() */
 	int found_some;                /* At least a quarter of the last rows was a copy. */
 	int repeated;                  /* The last match is a whole row that was there before. */
 	uint32_t adler;
@@ -206,9 +208,8 @@ PROMISE(
 	gives(ROWS_RIGHT(d) && AT_START(d))
 );
 
-/* Right after the start: look a bit further for matches, and end blocks where that makes the
- * data shorter. This does little for photos after a filter. */
-void deflate_patiently(Deflater *d)
+/* Right after the start. This does little for photos after a filter. */
+void deflate_patiently(Deflater *d, enum Patience patience)
 PROMISE(needs(object(d, sizeof(Deflater))) writes(d->patient));
 /* Right after the start: only measure (SIZE_MAX), or write a single block
  * if it has at most this many bytes. Zero always writes. */
@@ -216,7 +217,7 @@ void deflate_measure(Deflater *d, size_t limit)
 PROMISE(needs(object(d, sizeof(Deflater))) writes(d->block.bits.measures));
 /* After deflate_measure() with SIZE_MAX: stop as soon as it is certain that there will be more than
  * `most` bytes, without the few around them. The function that notices it returns 0. This is only right
- * without deflate_patiently(), which can divide a block into several ones with better codes. */
+ * without PATIENT, which can divide a block into several ones with better codes. */
 void deflate_give_up(Deflater *d, size_t most)
 PROMISE(needs(object(d, sizeof(Deflater)) && most <= 1 << 28) writes(d->block.bits.left));
 int deflate_written(const Deflater *d)

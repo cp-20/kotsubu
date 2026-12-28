@@ -1702,7 +1702,7 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	d->block.bits.bits = d->block.bits.count = 0;
 	d->block.bits.crc = crc;
 	d->block.bits.measures = 0;
-	d->patient = 0;
+	d->patient = HURRIED;
 	d->priced = SIZE_MAX;
 	d->block.bits.measured = d->block.bits.left = 0;
 	d->block.bits.to = out;
@@ -1776,7 +1776,7 @@ PROMISE(
 			seen_at(d->window, d->base, d->oldest, d->filled, (size_t) any_byte - d->base);
 		__CPROVER_assert(!from || (n == end - d->start && LITERALS_ARE(from, 0, n, d->start)), "the window has the same bytes");
 	)
-	if (!(d->patient ? write_parts(&d->block, from, n, last) : write_block(&d->block, from, n, last)))
+	if (!(d->patient == PATIENT ? write_parts(&d->block, from, n, last) : write_block(&d->block, from, n, last)))
 		return 0;
 	only_proof(d->start = d->base + d->at;)
 	if (last)
@@ -2361,7 +2361,7 @@ PROMISE(
 	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && n >= 1 && n <= SMALL_ROOM && object(p, sizeof(Paths)) && PATHS(p))
 	needs(d->unit >= 1 && d->unit <= 4 && d->row >= 1 && d->row <= DEFLATE_ROOM && PICTURE_IS(d, n))
 	writes(d->patient, d->adler, d->costs, bytes_from(d->window + BEGIN + n), NEW_PATHS(p))
-	gives(PICTURE_IS(d, n) && STEPS_RIGHT(p->steps, d->window + BEGIN, n) && d->patient == 1)
+	gives(PICTURE_IS(d, n) && STEPS_RIGHT(p->steps, d->window + BEGIN, n) && d->patient == PATIENT)
 )
 {
 	const uint8_t *const data = d->window + BEGIN;
@@ -2372,7 +2372,7 @@ PROMISE(
 	static const uint32_t nothing[LITERALS];
 	price_lengths(d->costs.by_length, uses.lengths, nothing);
 	d->adler = adler_of(d->adler, data, n);
-	d->patient = 1;
+	d->patient = PATIENT;
 }
 
 /* Compress them in this way. Returns 0 if there is no memory. Proof: z3 */
@@ -2409,9 +2409,9 @@ deflate_small(Deflater *d, size_t n)
 }
 
 void
-deflate_patiently(Deflater *d)
+deflate_patiently(Deflater *d, enum Patience patience)
 {
-	d->patient = 1;
+	d->patient = patience;
 }
 
 void

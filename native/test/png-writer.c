@@ -19,7 +19,7 @@ __asan_default_options(void)
 }
 #endif
 
-static long files, kinds[7], profiles, written, raw, movies, frames, over;
+static long files, kinds[7], huge_ones, profiles, written, raw, movies, frames, over;
 
 /* ---- Checksums ---- */
 
@@ -259,10 +259,12 @@ restrict_colors(uint32_t *pixels, size_t n, int how)
 static void
 check_picture(void)
 {
-	const int large = !some(20), wide = !some(40), high = !wide && !some(40);
-	const int w = wide ? 8192 - some(9) : 1 + some(high ? 9 : large ? 500 : 70);
-	const int h = high ? 8192 - some(9) : 1 + some(wide ? 9 : large ? 500 : 50);
+	/* Huge pictures get another search and fewer blocks, see LARGE in png-writer.c. */
+	const int large = !some(20), huge = !some(80), wide = !some(40), high = !wide && !some(40);
+	const int w = huge ? 450 + some(300) : wide ? 8192 - some(9) : 1 + some(high ? 9 : large ? 500 : 70);
+	const int h = huge ? 450 + some(300) : high ? 8192 - some(9) : 1 + some(wide ? 9 : large ? 500 : 50);
 	const size_t n = (size_t) w * h;
+	huge_ones += huge;
 	uint32_t palette[256], *const pixels = malloc(4 * n);
 	const int colors = 1 + some(some(2) ? 256 : 20);
 	for (int i = 0; i < 256; i++)
@@ -491,8 +493,8 @@ main(int argc, char **argv)
 		check_picture();
 		check_movie();
 	}
-	printf("png-writer: %ld files (%ld gray, %ld RGB, %ld palette, %ld gray with alpha, %ld RGBA, %ld with a profile), %.1f %% of the pixels\n",
-		files, kinds[0], kinds[2], kinds[3], kinds[4], kinds[6], profiles, 100. * written / raw);
+	printf("png-writer: %ld files (%ld gray, %ld RGB, %ld palette, %ld gray with alpha, %ld RGBA, %ld with a profile, %ld huge), %.1f %% of the pixels\n",
+		files, kinds[0], kinds[2], kinds[3], kinds[4], kinds[6], profiles, huge_ones, 100. * written / raw);
 	printf("png-writer: %ld animations with %ld frames, %ld of them over the last one\n", movies, frames, over);
 	return finish();
 }
