@@ -565,6 +565,12 @@ wasm_f32x4_lt(v128_t a, v128_t b)
 }
 
 static inline v128_t
+wasm_f32x4_le(v128_t a, v128_t b)
+{
+	return EXACT(4, w, a.f[i] <= b.f[i] ? UINT32_MAX : 0);
+}
+
+static inline v128_t
 wasm_f32x4_min(v128_t a, v128_t b)
 {
 	return WASM_EACH(4, f, isnan(a.f[i]) || a.f[i] < b.f[i] ? a.f[i] : b.f[i]);
