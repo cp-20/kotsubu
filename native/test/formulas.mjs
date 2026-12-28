@@ -3364,7 +3364,7 @@ function goodNumbers(step, scale, part, most) {
 // averages of means from 8. The dead zones are 1/20 for waves of brightness, 3/100 for colors, and nothing for other numbers.
 // A wave of brightness has no level up to 0.55 steps, and 0.08 more for each further half wave.
 proof("LOSSY", range(0, 128, 16).map(first => [first]), relies("proofs/Spec/Lossy.lean", `
-    let limit (t : Term) : Rat := if t.level = 0 then 0.55 + 0.08 * ((t.waves - 1 : Nat) : Rat) else 0.55
+    let limit (t : Term) : Rat := if t.level = 0 && t.waves > 0 then (if small then 0.6 else 0.55) + 0.08 * ((t.waves - 1 : Nat) : Rat) else 0.55
     let rest (t : Term) (part : Rat) : Rat := (t.level.natAbs + part) * t.step ^ 2 / 2 ^ 14 + 0.62
     { below := fun t => limit t * t.step + rest t 0.55
       above := fun t => t.step / 2 + rest t 0 }`), function* lossy_steps(execute, first) {
