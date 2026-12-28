@@ -399,3 +399,21 @@ test("the effort changes how long lossless WebP files of drawings are, but no pi
         if (w > 500) assert(fast.length > usual.length, lengths);
     }
 });
+
+test("results with any options do not depend on what was converted before", async () => {
+    const photo = Buffer.from((await full.convert(png(73, 47, true), { format: "jpeg" })).data);
+    const files = [png(73, 47, true), photo, movie(), svg];
+    const jobs = [];
+    for (const file of files) for (const [format, effort, colors, lossless] of [
+        ["webp", "fast", "simple", "auto"], ["webp", "small", "fine", true], ["webp", "balanced", "auto", false],
+        ["jpeg", "fast", "fine", "auto"], ["png", "small", "simple", "auto"],
+    ]) {
+        if (format === "jpeg" && file === files[2]) continue;
+        jobs.push({ file, options: { format, quality: 80, width: 40, effort, colors, lossless } });
+    }
+    const forward = [];
+    for (const job of jobs) forward.push(Buffer.from((await full.convert(job.file, job.options)).data));
+    const backward = [];
+    for (let i = jobs.length - 1; i >= 0; i--) backward[i] = Buffer.from((await full.convert(jobs[i].file, jobs[i].options)).data);
+    forward.forEach((bytes, i) => assert.deepEqual(backward[i], bytes, `${i}: ${JSON.stringify(jobs[i].options)}`));
+});
