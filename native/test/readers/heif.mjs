@@ -217,7 +217,7 @@ async function sequences(count) {
 /* ---- Our own files ---- */
 
 // Do AVIF results show the same as the lossless WebP results of the same conversions? Lossy ones only have the same alpha, and
-// about the same colors. libheif reads stills, and ffmpeg animations.
+// about the same colors. The two reduce animations in other ways, which can round a mean to the next level. libheif reads stills, and ffmpeg animations.
 async function results(count) {
     const files = await each(many(count, i => i), async i => {
         const source = pngFile(movie(random, often(50) ? 1 : between(2, 5))), options = often(50) ? { width: between(1, 40) } : {}, quality = often(50) ? 100 : between(1, 99);
@@ -225,16 +225,16 @@ async function results(count) {
         // Some sequences have a display matrix on both the color and alpha tracks.
         const orientation = webp.frames > 1 && i < count / 2 ? i % 8 + 1 : 1;
         const file = orientation === 1 ? Buffer.from(avif.data) : orientTracks(avif.data, orientation);
-        return { file, webp: Buffer.from(webp.data), frames: webp.frames, quality, orientation };
+        return { file, webp: Buffer.from(webp.data), frames: webp.frames, quality, orientation, most: webp.frames > 1 && options.width ? 1 : 0 };
     });
     const all = files.map(({ file }) => file), moving = files.filter(({ frames }) => frames > 1), movies = (await ffmpegMovies(moving.map(({ file }) => file), "mov")).values();
     const [known, still, again] = await Promise.all([bySharp(files.map(({ webp }) => webp)), bySharp(all, { animated: false }), oursMoving(all)]);
-    for (const [i, { file, quality, frames, orientation }] of files.entries()) {
+    for (const [i, { file, quality, frames, orientation, most }] of files.entries()) {
         // A picture of an AVIF file takes some time.
         const { w, h, plays } = known[i], times = known[i].times.map(time => Math.max(1, time)), programs = frames > 1 ? { ffmpeg: movies.next().value } : { libheif: still[i] };
         const screens = orientation === 1 ? known[i].screens : known[i].screens.map(screen => Buffer.from(turned(parts([...screen], 4), w, h, orientation).flat()));
         for (const [name, found] of Object.entries({ ...programs, "our package": again[i] })) {
-            const same = found?.screens?.length === frames && screens.every((screen, n) => quality === 100 ? alike([screen], [found.screens[n]]) : screen.every((v, j) => j % 4 < 3 || v === found.screens[n][j]));
+            const same = found?.screens?.length === frames && screens.every((screen, n) => quality === 100 && !most ? alike([screen], [found.screens[n]]) : screen.every((v, j) => (j % 4 < 3 ? quality < 100 || screen[j | 3] <= most : 0) || Math.abs(v - found.screens[n][j]) <= most));
             check(same, `${name} shows something else for a result with ${frames} pictures, quality ${quality} and orientation ${orientation}: ${found?.error ?? ""}`, file);
             if (frames > 1) check(String(found?.times) === String(times), `${name} shows a result at other times: ${found?.times}, not ${times}`, file);
         }
