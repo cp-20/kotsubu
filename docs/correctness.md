@@ -59,8 +59,9 @@ rules](../native/proofs/Spec/Results.lean) count:
 
 - **Smaller pictures** are weighted means of the source. The rules say which
   weights are right, and limit the rounding error. With `effort: "fast"`, most
-  pictures get a shorter filter than these rules say. Tests compare its weights
-  with a formula.
+  pictures get a shorter filter than these rules say, and some JPEG photos are
+  made from 6 × 6 samples of each block instead of 8 × 8. Tests compare both with
+  formulas.
 - **PNG, and WebP at Q100,** have exactly these pixels. The color of a fully
   transparent pixel doesn't count.
 - **JPEG, and WebP below Q100,** differ from these pixels. [A

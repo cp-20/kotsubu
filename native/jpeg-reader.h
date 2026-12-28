@@ -40,8 +40,9 @@ enum {
  * name all of it at once, see FIELDS. */
 typedef struct {
 	int id, h, v, table;           /* sampling factors, and which quantization */
-	int size;                      /* of a block in samples */
-	int scale;                     /* the binary logarithm of that */
+	int size;                      /* of a block in samples: 1, 2, 4, 6 or 8 */
+	int scale;                     /* 1 << scale coefficients across and down are read for that */
+	int folds;                     /* see inverse_6() */
 	int across, down;              /* blocks with a part of the picture */
 	int width, height;             /* samples with a part of the picture */
 	int stride;                    /* blocks from a row to the next */

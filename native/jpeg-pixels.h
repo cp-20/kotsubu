@@ -19,7 +19,7 @@ enum { MOST_BLOCKS = 1 << 14, LONGEST_ROW = 1 << 18 };
 
 /* ---- Inverse transforms ----
  *
- * A block becomes n x n samples for n = 1, 2, 4 or 8. For less than 8, only
+ * A block becomes n x n samples for n = 1, 2, 4, 6 or 8. For less than 8, only
  * the n x n lowest frequencies are used. Together with the later reduction
  * this is closer to a reduction of the whole picture than averages of its
  * samples, and the other coefficients need not be decoded.
@@ -36,8 +36,9 @@ enum { MOST_BLOCKS = 1 << 14, LONGEST_ROW = 1 << 18 };
  * which come from samples of eight bits are at most 3705 there, and 3667 in a whole
  * block of 4 x 4, before they are rounded to steps: for all signs that 16 strengths can
  * have, their sum is largest if each sample is 128 or -128. With 1 or 2 samples in a
- * row, only the sum of all strengths has to fit into 16 bits. */
-#define MOST_STRENGTH(n) ((n) < 4 ? 32763 : 3800)
+ * row, only the sum of all strengths has to fit into 16 bits. With 6, this is for a whole
+ * block, except for its last row. Those 56 strengths are at most sqrt(56) * 1024 = 7663. */
+#define MOST_STRENGTH(n) ((n) < 4 ? 32763 : (n) == 6 ? 8000 : 3800)
 
 /* Add up the strengths of a row, for two columns at a time. Steps have less than 16
  * bits, see inverse_row(). Levels have at most 12 bits in valid files, so the sums
@@ -198,6 +199,106 @@ PROMISE(
 		17072 * ((uint64_t) wasm_u32x4_extract_lane(most, 2) + wasm_u32x4_extract_lane(most, 3));
 	return bound > 81800000 || wasm_i16x8_bitmask(wasm_v128_or(q0, q1));
 }
+
+/* ---- Six samples ----
+ *
+ * If the reduction needs five samples of a block or a few less, six are enough. The two
+ * highest frequencies are left out then. That is hardly visible, except at exactly five:
+ * for pixels which are 8 / 5 samples apart, wave 6 looks like wave 4 with the opposite sign,
+ * and like some of waves 2 and 0 at the ends of a block. So 0.267, 0.1 and 0.063 of it are
+ * taken from them. These parts bring rows of photos closest to a reduction with all
+ * frequencies. */
+
+/* Where to do that */
+enum { FOLD_ACROSS = 1, FOLD_DOWN = 2 };
+/* What it adds to the first three samples and, in reverse order, to the others, times 1 << 15 */
+enum { SIX_0 = -17344, SIX_1 = 14579, SIX_2 = -5993 };
+
+/* Twice the transform of six values, and of a seventh one if that folds. No sum on the way
+ * is more than twice as large as all values together. */
+INLINE void
+pass_6(vec *v, int fold)
+{
+	/* x * sqrt(2) */
+#define ROOT(x) ({ const vec x_ = x; wasm_i16x8_add(x_, times(x_, SPLAT16(13573))); })
+	/* sqrt(3) and sqrt(2) * (sqrt(3) - 1) / 2 */
+	const vec a = ROOT(v[0]), b = wasm_i16x8_add(v[2], times(v[2], SPLAT16(23988))), c = v[4], sum = wasm_i16x8_add(a, c);
+	vec even[3] = { wasm_i16x8_add(sum, b), wasm_i16x8_sub(a, wasm_i16x8_add(c, c)), wasm_i16x8_sub(sum, b) };
+	const vec z = times(wasm_i16x8_add(v[1], v[5]), SPLAT16(16962));
+	const vec odd[3] = {
+		wasm_i16x8_add(z, ROOT(wasm_i16x8_add(v[1], v[3]))),
+		ROOT(wasm_i16x8_sub(wasm_i16x8_sub(v[1], v[3]), v[5])),
+		wasm_i16x8_add(z, ROOT(wasm_i16x8_sub(v[5], v[3]))),
+	};
+#undef ROOT
+	if (fold) {
+		even[0] = wasm_i16x8_add(even[0], times(v[6], SPLAT16(SIX_0)));
+		even[1] = wasm_i16x8_add(even[1], times(v[6], SPLAT16(SIX_1)));
+		even[2] = wasm_i16x8_add(even[2], times(v[6], SPLAT16(SIX_2)));
+	}
+	for (int i = 0; i < 3; i++)
+	COUNTS(i, 3, whole(v))
+	{
+		v[i] = wasm_i16x8_add(even[i], odd[i]);
+		v[5 - i] = wasm_i16x8_sub(even[i], odd[i]);
+	}
+}
+
+/* Rows of eight columns to columns 0 to 6 of six rows. The last two rows can be anything. */
+INLINE void
+transpose_6(vec *v)
+{
+	const vec a = zip_low16(v[0], v[1]), b = zip_low16(v[2], v[3]), c = zip_low16(v[4], v[5]);
+	const vec d = zip_high16(v[0], v[1]), e = zip_high16(v[2], v[3]), f = zip_high16(v[4], v[5]);
+	const vec ab = zip_low32(a, b), cc = zip_low32(c, c), more = zip_high32(a, b), last = zip_high32(c, c);
+	const vec de = zip_low32(d, e), ff = zip_low32(f, f);
+	v[0] = low_halves(ab, cc);
+	v[1] = high_halves(ab, cc);
+	v[2] = low_halves(more, last);
+	v[3] = high_halves(more, last);
+	v[4] = low_halves(de, ff);
+	v[5] = high_halves(de, ff);
+	v[6] = low_halves(zip_high32(d, e), zip_high32(f, f));
+}
+
+/* Returns whether some blocks can be too strong, like the others. The blocks have all 64
+ * coefficients. This rounds more often than the others, so a sample can be up to 1.25 levels away.
+ * This writes two more columns behind the last block. */
+STEP int
+inverse_6(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, size_t stride, int folds)
+PROMISE(
+	needs(blocks >= 0 && blocks <= MOST_BLOCKS && stride <= LONGEST_ROW && object(quant, 128))
+	needs(object(in, 64 * sizeof(*in) * blocks) && object(out, 5 * stride + 6 * blocks + 2))
+	writes(whole(out))
+)
+{
+	vec most = wasm_i64x2_const_splat(0);
+	for (int x = 0; x < blocks; x++)
+	COUNTS(x, blocks, most, whole(out))
+	{
+		vec v[7], sum = wasm_i64x2_const_splat(0);
+		for (int i = 0; i < 7; i++)
+		COUNTS(i, 7, sum, whole(v))
+		{
+			const vec levels = wasm_v128_load(in + 64 * x + 8 * i), steps = wasm_v128_load(quant + 8 * i);
+			WATCH(sum, levels, steps);
+			v[i] = wasm_i16x8_mul(levels, steps);
+		}
+		sum = wasm_i32x4_add(sum, high_halves(sum, sum));
+		most = wasm_u32x4_max(most, wasm_i32x4_add(sum, wasm_i32x4_shuffle(sum, sum, 1, 0, 3, 2)));
+		pass_6(v, folds & FOLD_ACROSS);
+		transpose_6(v);
+		/* Both passes give 16 times the samples. 6 * sqrt(2) is about half of that. */
+		v[0] = wasm_i16x8_add(v[0], SPLAT16(6));
+		pass_6(v, folds & FOLD_DOWN);
+		for (int i = 0; i < 6; i += 2)
+		COUNTS(i, 6, whole(out))
+			store_rows(out + 6 * x + i * stride, stride, samples(wasm_i16x8_shr(v[i], 4), wasm_i16x8_shr(v[i + 1], 4)));
+	}
+	return wasm_v128_any_true(wasm_u32x4_gt(most, wasm_i32x4_const_splat(MOST_STRENGTH(6))));
+}
+
+/* ---- Eight samples ---- */
 
 /* The usual transform by Loeffler, Ligtenberg and Moschytz, written as sums
  * of products: with the same constants and shifts, the result is the same as

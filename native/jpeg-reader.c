@@ -1659,7 +1659,7 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 /* A component: its rows of blocks are in the memory for coefficients, and those
  * of samples in the other one. */
 #define COMPONENT(r, c) ( \
-	((c).scale >= 0) & ((c).scale <= 3) & ((c).h >= 1) & ((c).h <= 4) & ((c).v >= 1) & ((c).v <= 4) & \
+	((c).scale >= 0) & ((c).scale <= 3) & ((c).size >= 1) & ((c).size <= 1 << ((c).scale & 3)) & ((c).h >= 1) & ((c).h <= 4) & ((c).v >= 1) & ((c).v <= 4) & \
 	((c).across >= 1) & ((c).across <= (c).stride) & ((c).stride <= MOST_STRIDE) & !((c).stride & 7) & ((c).down <= MOST_STRIDE) & \
 	(ROW_BYTES((c).stride, (c).scale & 3) <= (c).row_bytes) & ((c).row_bytes <= (r)->room) & \
 	((c).width >= 1) & ((uint32_t) (c).width <= SAMPLES_ACROSS(c)) & ((c).height >= 1) & ((c).height <= MOST_SAMPLES) & \
@@ -1744,6 +1744,51 @@ PROMISE(
 	return wasm_u32x4_extract_lane(sum, 0) + wasm_u32x4_extract_lane(sum, 1);
 }
 
+/* Wave u of a block with six samples, at sample x. If that folds, wave 6 is a part of others. */
+static double
+wave_6(int u, int x, int folds)
+PROMISE(needs(u >= 0 && u < 8 && x >= 0 && x < 6) writes())
+{
+	static const double waves[6][3] = {
+		{ 1.4142135623730951, 1.4142135623730951, 1.4142135623730951 }, { 1.9318516525781366, 1.4142135623730951, 0.5176380902050415 },
+		{ 1.7320508075688772, 0, -1.7320508075688772 }, { 1.4142135623730951, -1.4142135623730951, -1.4142135623730951 },
+		{ 1, -2, 1 }, { 0.5176380902050415, -1.4142135623730951, 1.9318516525781366 },
+	};
+	/* the same as SIX_0 to SIX_2 */
+	static const double six[3] = { -0.5293005351863927, 0.444904545570495, -0.18289037367261726 };
+	const int near = x < 3 ? x : 5 - x;
+	if (u < 6)
+		return x > near && u & 1 ? -waves[u][near] : waves[u][near];
+	return u == 6 && folds ? six[near] : 0;
+}
+
+/* The six by six samples of a block with levels and steps of any size */
+static void
+strong_6(const int16_t *levels, const int16_t *quant, uint8_t *out, size_t stride, int folds)
+PROMISE(
+	needs(object(levels, 128) && object(quant, 128) && stride <= LONGEST_ROW && object(out, 5 * stride + 6))
+	writes(whole(out))
+)
+{
+	for (int x = 0; x < 6; x++)
+	COUNTS(x, 6, whole(out))
+	{
+		double column[8] = { 0 };
+		for (int i = 0; i < 64; i++)
+		COUNTS(i, 64, whole(column))
+			column[i % 8] += (double) levels[i] * (uint16_t) quant[i] * wave_6(i / 8, x, folds & FOLD_ACROSS);
+		for (int y = 0; y < 6; y++)
+		COUNTS(y, 6, whole(out))
+		{
+			double v = 128.5;
+			for (int k = 0; k < 8; k++)
+			COUNTS(k, 8, v)
+				v += column[k] * wave_6(k, y, folds & FOLD_DOWN) / 16;
+			out[y * stride + x] = !(v > 0) ? 0 : v > 255 ? 255 : (int) v;
+		}
+	}
+}
+
 /* Blocks which are too strong for the usual transforms. No picture has them. But
  * inverse_row() only knows a limit for all blocks of a row together, so this looks for
  * them. */
@@ -1768,6 +1813,10 @@ PROMISE(
 		const int16_t *const levels = (const int16_t *) row + (x << (2 * c->scale));
 		if (strength_of(levels, steps, n) <= MOST_STRENGTH(n))
 			continue;
+		if (c->size == 6) {
+			strong_6(levels, c->quant, out + 6 * x, c->sample_stride, c->folds);
+			continue;
+		}
 		wide_samples(levels, steps, n, n, 255, square);
 		/* Columns and rows are exchanged in both. */
 		for (int i = 0; i < n * n; i++)
@@ -1801,11 +1850,15 @@ PROMISE(
 		break;
 	default:
 		vec most = wasm_i64x2_const_splat(0);
-		/* inverse_8() needs steps with a sign. */
+		/* These need steps with a sign. */
 		int negative = 0;
 		for (int i = 0; i < 64; i++)
 		COUNTS(i, 64, negative)
 			negative |= c->quant[i];
+		if (c->size == 6) {
+			strong = inverse_6(in, c->quant, c->across, out, c->sample_stride, c->folds) | (negative < 0);
+			break;
+		}
 		for (int x = 0; x < c->across; x++)
 		COUNTS(x, c->across, most, whole(out))
 			inverse_8(in + 64 * x, c->quant, out + 8 * x, c->sample_stride, &most);
@@ -1831,7 +1884,7 @@ PROMISE(
 	COUNTS(y, c->v, whole(r->samples))
 	{
 		const uint8_t *const in = r->coefficients + row_at(r->room, c->begin, c->row_bytes, above + y);
-		uint8_t *const out = sample_rows(r, c, at + (y << c->scale), c->scale);
+		uint8_t *const out = sample_rows(r, c, at + y * c->size, c->scale);
 		if (r->deep)
 			deep_row(c, r->lossless, largest_sample(r), in, out);
 		else
@@ -2063,7 +2116,7 @@ finish_plane(JpegReader *r, int i, Plane *p, int row)
 PROMISE(FOR_PLANE(r, i, p) needs(row >= 0 && row < r->down))
 {
 	const Component *const c = &r->component[i];
-	const int lines = c->v << c->scale, from = row * lines, to = from + lines < c->height ? from + lines : c->height;
+	const int lines = c->v * c->size, from = row * lines, to = from + lines < c->height ? from + lines : c->height;
 	const int next = plane_next(p), room = c->room;
 	int top = r->first_row[i];
 	/* None of this ever happens. */
@@ -2117,7 +2170,7 @@ PROMISE(
 		finish_plane_rows(r, 1, r->plane[1], stop);
 		finish_plane_rows(r, 2, r->plane[2], stop);
 	}
-	const int rows = stop * (luma->v << luma->scale);
+	const int rows = stop * (luma->v * luma->size);
 	r->rows = rows < luma->height ? rows : luma->height;
 	r->row = stop;
 }
@@ -3969,6 +4022,48 @@ PROMISE(needs(a >= 0 && a <= 1 << 20 && b >= 1 && b <= 64) writes() gives(return
 	return (a + b - 1) / b;
 }
 
+/* The last samples of odd sizes are mixed with what is behind the picture. That matters most for small ones. */
+INLINE int
+small_and_odd(int w, int h)
+{
+	return w * h <= 512 * 512 && (w | h) & 1;
+}
+
+/* Whether a side that has `own` of `from` pixels, but only `hundredths` / 100 of 8 samples, has at least one for each of `to` pixels */
+INLINE int
+is_enough(int from, int own, int hundredths, int to, int most, int half)
+{
+	return (int64_t) from * own * hundredths << half >= 800ll * to * most;
+}
+
+/* Whether 8 samples of a side become exactly 5, except for a part of the last one */
+INLINE int
+becomes_five(int from, int own, int to, int most, int half)
+{
+	const int64_t more = 8ll * to * most - (5ll * from * own << half), one = 8 * most;
+	return more < one && more > -one;
+}
+
+/* Whether 6 x 6 samples of a block are enough for a plane that would get 8 x 8. half: whether it has half as many columns
+ * and rows as the result. The picture loses a bit then, so this is only for effort: "fast". Brightness keeps
+ * the long filter then, see start_plane(). Its loss grows fast with more than 4.85 samples for each 8, except at
+ * exactly 5, see inverse_6(). Colors hardly lose anything. */
+static int
+six_for(JpegReader *r, int i, const Image *img, int half)
+PROMISE(
+	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && object(img, sizeof(*img)) && SIDES(img))
+	writes(r->component[i].folds)
+	gives(returned == 0 || returned == 1)
+)
+{
+	Component *const c = &r->component[i];
+	const int across = becomes_five(r->w, c->h, img->width, r->most_h, half), down = becomes_five(r->h, c->v, img->height, r->most_v, half);
+	const int most = i ? 600 : 485;
+	c->folds = across * FOLD_ACROSS | down * FOLD_DOWN;
+	return !small_and_odd(r->w, r->h) && ((across && down) ||
+		(is_enough(r->w, c->h, most, img->width, r->most_h, half) && is_enough(r->h, c->v, most, img->height, r->most_v, half)));
+}
+
 /* Choose the size of the blocks of component i. size: of those of the first one.
  * planes: whether the result has planes. What this gives isn't known in
  * the proofs, see SIZES. */
@@ -4006,12 +4101,12 @@ PROMISE(
 			lessens(8 - samples)
 		)
 			samples *= 2;
-	c->size = samples;
 	c->scale = __builtin_ctz(samples);
+	c->size = planes && samples == 8 && img->kernel == KERNEL_SHORT && six_for(r, i, img, i && half) ? 6 : samples;
 	c->across = divide_up(r->w * h, across);
 	c->down = divide_up(r->h * v, down);
-	c->width = divide_up(r->w * h * samples, across);
-	c->height = divide_up(r->h * v * samples, down);
+	c->width = divide_up(r->w * h * c->size, across);
+	c->height = divide_up(r->h * v * c->size, down);
 	/* A.1.1 allows e.g. two samples for three pixels. All factors divide 12,
 	 * and when producing pixels, samples is a multiple of size. */
 	c->horizontal = SAMPLE_SPAN * h * samples / (r->most_h * size);
@@ -4064,15 +4159,17 @@ PROMISE(
 )
 {
 	Component *const c = &r->component[i];
-	const int half = i > 0 && !img->whole_colors, lines = c->v << (c->scale & 3);
-	const Side x = { r->w, w, c->h << (c->scale & 3), 8 * r->most_h, c->width }, y = { r->h, h, lines, 8 * r->most_v, c->height };
+	const int half = i > 0 && !img->whole_colors, lines = c->v * c->size;
+	const Side x = { r->w, w, c->h * c->size, 8 * r->most_h, c->width }, y = { r->h, h, lines, 8 * r->most_v, c->height };
 	const int stride = vp8_stride(img->width) >> half, rows = vp8_rows(img->height) >> half;
 	const enum Range range = img->target != WEBP_OUT ? JPEG_RANGE : i ? WEBP_COLORS : WEBP_BRIGHTNESS;
 	r->plane[i] = NULL;
+	/* Six samples of brightness and the short filter would lose too much together. */
+	const int lobes = kernel_lobes(!i && c->size == 6 ? KERNEL_LANCZOS : img->kernel);
 	/* All of this is always true. */
 	if (!SIDE(x) || !SIDE(y) || product(rows, stride) > planes_bytes(img) - at)
 		return 422;
-	Plane *const p = r->plane[i] = plane_new(x, y, orientation, half, range, kernel_lobes(img->kernel), i == 2 ? r->plane[1] : NULL, img->planes + at, stride);
+	Plane *const p = r->plane[i] = plane_new(x, y, orientation, half, range, lobes, i == 2 ? r->plane[1] : NULL, img->planes + at, stride);
 	if (!p)
 		return 413;
 	/* With some more room than necessary, moving the rows is rare. */
@@ -4154,8 +4251,9 @@ PROMISE(
 		c->begin = room;
 		room += (size_t) r->band * c->v * c->row_bytes;
 		c->sample_begin = samples;
-		c->sample_stride = ((size_t) c->stride * c->size + SLACK) << (r->deep & 1);
-		samples += ((size_t) c->room + 1) * c->sample_stride;
+		c->sample_stride = (((size_t) c->stride << c->scale) + SLACK) << (r->deep & 1);
+		/* sample_rows() looks for 8 rows if there are 6. */
+		samples += ((size_t) c->room + 1 + (1 << c->scale) - c->size) * c->sample_stride;
 	}
 	/* Vectors at multiples of 16 are never in two lines of the cache. */
 	r->room = room;
@@ -4655,9 +4753,7 @@ int
 jpeg_scale(int w, int h, int out_w, int out_h)
 {
 	const int least = least_samples(w, h, out_w, out_h);
-	/* The last samples of odd sizes are mixed with what is behind the
-	 * picture. That matters most for small ones. */
-	if (least >= 4 && w * h <= 512 * 512 && (w | h) & 1)
+	if (least >= 4 && small_and_odd(w, h))
 		return 8;
 	return next_samples(least);
 }
