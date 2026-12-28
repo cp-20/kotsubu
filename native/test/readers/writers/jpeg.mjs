@@ -419,7 +419,7 @@ export function fixedPicture(factors, { bits = 8, names = [1, 2, 3, 4, 5], w = 4
 
 // This picture with these scans: [components, first, last, high, low]
 export function fixedFile({ picture, steps }, process, scans, interval = 0) {
-    return bytes([255, 0xd8], interval ? intervalSegment(interval) : [], ...steps.map((list, i) => stepsSegment(i, list)), frameHeader(picture, process),
+    return bytes([255, 0xd8], interval ? intervalSegment(interval) : [], ...steps.map((list, i) => stepsSegment(i, list, list.some(step => step > 255))), frameHeader(picture, process),
         ...scans.map(([parts, first, last, high, low]) => writeScan(picture, { parts, first, last, high, low }, { interval, numbers: 2 })), [255, 0xd9]);
 }
 

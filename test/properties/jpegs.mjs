@@ -2,6 +2,21 @@
 import { readFileSync } from "node:fs";
 import { bytes, segment } from "../../native/test/readers/writers/jpeg.mjs";
 
+/** The samples of a block of n x n, whose levels and steps are in rows (T.81 A.3.3 and A.3.4). */
+export function plainSamples(levels, steps, n, bits = 8) {
+    const out = new Uint16Array(n * n), middle = 2 ** (bits - 1), most = 2 ** bits - 1;
+    const wave = (at, k) => Math.cos((2 * (at % n) + 1) * k * Math.PI / (2 * n)) * (k ? 1 : Math.SQRT1_2) / 2;
+    for (let y = 0; y < n; y++)
+        for (let x = 0; x < n; x++) {
+            let sum = 0;
+            for (let v = 0; v < n; v++)
+                for (let u = 0; u < n; u++)
+                    sum += levels[8 * v + u] * steps[8 * v + u] * wave(x, u) * wave(y, v);
+            out[n * y + x] = Math.min(most, Math.max(0, Math.floor(middle + sum + 0.5)));
+        }
+    return out;
+}
+
 // Table D.3 is the one of our reader. The tests of C code compare it with that of libjpeg.
 const rates = [...readFileSync(new URL("../../native/jpeg-rare.h", import.meta.url), "utf8").matchAll(/\{ (0x[0-9a-f]{4}), (\d+), (\d+) \}/g)].map(all => all.slice(1).map(Number));
 
