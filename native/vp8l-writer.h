@@ -7,6 +7,7 @@
 #include "contracts.h"
 #include "proofs/memory/clean.h"
 #include "simd.h"
+#include "changes.h"
 #include "vp8l.h"
 
 enum {
@@ -168,17 +169,33 @@ PROMISE(
  * the last one. */
 #define MASK(n) ((n) / 8 + LENGTH_MAX / 8 + 16)
 
+/* For vp8l-table.c: the bit of element i, */
+#define MASK_BIT(mask, i) ((mask)[(i) / 8] >> (i) % 8 & 1)
+/* whether it equals the one d before it, */
+#define SAME_AS(p, d, i) ((i) >= (d) && (p)[i] == (p)[(i) >= (d) ? (i) - (d) : 0])
+/* and what a mask says about any one of n elements. The first bit behind them isn't set, so each run ends there. */
+#ifdef COLORS_SAYS
+anything(any_pixel);
+#define IS_PIXEL(n) (any_pixel >= 0 && (size_t) any_pixel < (n))
+/* All bits of a run are set. So it doesn't go on behind an end without a bit. */
+#define RUN_SAYS(mask, i, length, bit, known) (!(known) || (bit) < (i) || (bit) >= (i) + (length) || MASK_BIT(mask, bit))
+#define MASK_SAYS(mask, p, n, d) ((!IS_PIXEL(n) || MASK_BIT(mask, (size_t) any_pixel) == SAME_AS(p, d, (size_t) any_pixel)) && !MASK_BIT(mask, n))
+#endif
+
 /* Set a bit for each of n elements which equals the one d before it. The mask
- * is followed by zeros. */
+ * is followed by zeros. Meaning: values */
 void compare_bytes(const uint8_t *p, size_t n, size_t d, uint8_t *mask)
 PROMISE(
 	needs(object(p, sizeof(*p) * n) && object(mask, MASK(n)) && d >= 1 && d <= n && n <= VP8L_AREA)
 	writes(whole(mask))
+	COLORS_MEANS(gives(MASK_SAYS(mask, p, n, d)))
 );
+/* The same for pixels. Meaning: values */
 void compare_pixels(const uint32_t *p, size_t n, size_t d, uint8_t *mask)
 PROMISE(
 	needs(object(p, sizeof(*p) * n) && object(mask, MASK(n)) && d >= 1 && d <= n && n <= VP8L_AREA)
 	writes(whole(mask))
+	COLORS_MEANS(gives(MASK_SAYS(mask, p, n, d)))
 );
 
 /* The number of bits which are set from bit i. There may be more if the
@@ -193,11 +210,12 @@ run_at(const uint8_t *mask, size_t i)
 }
 
 /* The same without an end, up to LENGTH_MAX */
-unsigned long_run(const uint8_t *mask, size_t i)
+unsigned long_run(const uint8_t *mask, size_t i COLORS_MEANS(, size_t end))
 PROMISE(
 	needs(object(mask, MASK(i)) && i < VP8L_AREA)
 	writes()
 	gives(returned <= LENGTH_MAX)
+	COLORS_MEANS(gives(RUN_SAYS(mask, i, returned, (size_t) any_pixel, any_pixel >= 0) && RUN_SAYS(mask, i, returned, end, 1)))
 );
 
 /* Make sure that there are masks for n pixels, and this many tokens. Returns 0

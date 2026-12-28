@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "changes.h"
+#include "lines.h"
 #include "simd.h"
 #include "vp8l-writer.h"
 
@@ -117,6 +118,28 @@ anything(any_next);
 #define NEXT_RIGHT(tokens, n) whichever(any_next, n, TOKEN_RIGHT((tokens)[any_next]))
 /* The token of a distance follows that of its length, so there is none behind the last one. */
 #define NO_LENGTH_LAST(tokens, n) ((n) == 0 || SYMBOL_OF((tokens)[(n) - 1]) < LITERALS)
+/* For vp8l-table.c: any token, and the pixels from which on it and the next one stand for some */
+#ifdef COLORS_SAYS
+anything(any_spot);
+static size_t spot_begin, spot_end;
+/* any symbol, and how many tokens have it */
+anything(any_symbol);
+static uint32_t symbol_uses;
+#define SPOTS , spot_begin, spot_end, symbol_uses
+#define NO_USES(uses) (any_symbol < 0 || any_symbol >= GREENS || (uses)[any_symbol] == 0)
+#define USES_SAY(uses, count) (symbol_uses <= (count) && (any_symbol < 0 || any_symbol >= GREENS || (uses)[any_symbol] == symbol_uses))
+/* The token of a copy, as parse() makes it */
+#define COPY_BITS(length) (30 - __builtin_clz((length) - 1))
+#define COPY_TOKEN(length, left) ((LITERALS + 2 * COPY_BITS(length) + (((length) - 1) >> COPY_BITS(length))) | (COPY_BITS(length) + 1) << TOKEN_MORE | \
+	((((length) - 1) & ((1u << COPY_BITS(length)) - 1)) | (unsigned) (left) << COPY_BITS(length)) << TOKEN_BITS)
+#define COPIES(token, pixels, n, w) (spot_end > spot_begin + 2 && spot_end - spot_begin <= LENGTH_MAX && \
+	(((token) == COPY_TOKEN((unsigned) (spot_end - spot_begin), 0) && COPIED(pixels, w)) || ((token) == COPY_TOKEN((unsigned) (spot_end - spot_begin), 1) && COPIED(pixels, 1))))
+#define COPIED(pixels, d) (any_pixel < 0 || (size_t) any_pixel < spot_begin || (size_t) any_pixel >= spot_end || SAME_AS(pixels, d, (size_t) any_pixel))
+/* The first one begins with the first pixel, the last one ends behind the last pixel, and each one is the index of a new pixel, or a copy. */
+#define SPOT_SAYS(v, pixels, n, w, count, at) (any_spot < 0 || (size_t) any_spot >= (count) || (spot_begin < spot_end && spot_end <= (at) && (at) <= (n) && \
+	(any_spot != 0 || spot_begin == 0) && ((size_t) any_spot + 1 != (count) || spot_end == (at)) && \
+	((spot_end == spot_begin + 1 && (v)->tokens[any_spot] < LITERALS && INDEX_RIGHT(v, (int) (v)->tokens[any_spot], (pixels)[spot_begin])) || COPIES((v)->tokens[any_spot], pixels, n, w))))
+#endif
 #define READY(v, n, tokens) needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v)) needs(MASKED(v, n)) needs(TOKENS(v, tokens))
 
 /* In writes(): what find_color() changes, and as its last part, the same for
@@ -127,13 +150,25 @@ anything(any_next);
 /* In promises: this picture has a color already, or no slot has its number. */
 #define COLORS_KNOWN(v) ((v)->count >= 1 || whichever(any_slot, VP8L_SLOTS, (v)->slots[any_slot] >> 40 != (v)->picture))
 
-/* Proof: choose */
+/* For vp8l-table.c: a slot of this picture has a color and its index, */
+#define SLOT_RIGHT(v, slot) ((slot) >> 40 != (v)->picture || ((int) ((slot) & 255) < (v)->count && (v)->colors[(slot) & 255] == (uint32_t) ((slot) >> 8)))
+/* as all slots do, */
+#define SLOTS_RIGHT(v) whichever(any_slot, VP8L_SLOTS, SLOT_RIGHT(v, (v)->slots[any_slot]))
+/* and this is the index of a pixel. */
+#define INDEX_RIGHT(v, index, pixel) ((index) >= 0 && (index) < (v)->count && (v)->colors[(index) & 255] == ((pixel) < (v)->clear_below ? 0 : (pixel)))
+/* The color with this index is still there, if it isn't -1. */
+#define INDEX_KEPT(v, index) ((index) < 0 || ((index) < (v)->count && (v)->colors[(index) & 255] == before((v)->colors[(index) & 255])))
+
+/* Proof: choose
+ * Meaning: choose */
 INLINE uint64_t
 slot_at(const Vp8l *v, uint32_t i)
 PROMISE(
 	needs(object(v, sizeof(Vp8l)) && i < VP8L_SLOTS && COLORS_KNOWN(v) && choose(any_slot, i))
+	COLORS_MEANS(needs(VP8L_COUNT(v) && SLOTS_RIGHT(v)))
 	writes()
 	gives(v->count >= 1 || returned >> 40 != v->picture)
+	COLORS_MEANS(gives(SLOT_RIGHT(v, returned)))
 )
 {
 	return v->slots[i];
@@ -141,11 +176,13 @@ PROMISE(
 
 /* The index of a color in this picture. Returns -1 for one too many. */
 INLINE int
-find_color(Vp8l *v, uint32_t color)
+find_color(Vp8l *v, uint32_t color COLORS_MEANS(, int kept, int also_kept, int third_kept))
 PROMISE(
 	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && COLORS_KNOWN(v))
+	COLORS_MEANS(needs(SLOTS_RIGHT(v) && kept < v->count && also_kept < v->count && third_kept < v->count))
 	writes(FOUND(v))
 	gives(VP8L_COUNT(v) && v->count >= 1 && returned >= -1 && returned < LITERALS)
+	COLORS_MEANS(gives(SLOTS_RIGHT(v)) gives(returned < 0 || INDEX_RIGHT(v, returned, color)) gives(INDEX_KEPT(v, kept) && INDEX_KEPT(v, also_kept) && INDEX_KEPT(v, third_kept)))
 )
 {
 	if (color < v->clear_below) {
@@ -180,37 +217,53 @@ PROMISE(
 	}
 }
 
+/* The number of bits which are set from bit i, up to LENGTH_MAX */
+INLINE unsigned
+mask_run(const uint8_t *mask, size_t i COLORS_MEANS(, size_t end))
+PROMISE(
+	needs(object(mask, MASK(i)) && i < VP8L_AREA)
+	writes()
+	gives(returned <= LENGTH_MAX)
+	COLORS_MEANS(gives(RUN_SAYS(mask, i, returned, (size_t) any_pixel, any_pixel >= 0) && RUN_SAYS(mask, i, returned, end, 1)))
+)
+{
+	const unsigned n = run_at(mask, i);
+	return __builtin_expect(n > 56, 0) ? long_run(mask, i COLORS_MEANS(, end)) : n;
+}
+
 /* Find the tokens for a part of a plane, or of pixels if it is NULL. */
 INLINE int
-parse(Vp8l *v, const uint8_t *plane, const uint32_t *pixels, size_t from, size_t to, Parsed *result)
+parse(Vp8l *v, const uint8_t *plane, const uint32_t *pixels, size_t from, size_t to, Parsed *result COLORS_MEANS(, int w))
 {
 	const uint8_t *const above = v->above, *const left = v->left;
 	uint32_t *token = v->tokens;
 	uint32_t *const uses = result->uses;
 	size_t more = 0;
+	COLORS_MEANS(symbol_uses = 0;)
 	for (size_t i = from; i < to;)
 	LOOP(
-		writes(i, token, more, whole(v->tokens), bytes(result->uses, sizeof(result->uses)), FOUND(v))
+		writes(i, token, more, whole(v->tokens), bytes(result->uses, sizeof(result->uses)) COLORS_MEANS(SPOTS), FOUND(v))
 		keeps(i >= from && i <= to + LENGTH_MAX && VP8L_COUNT(v) && (plane || COLORS_KNOWN(v)))
 		keeps(together(token, v->tokens) && moved(token, v->tokens) <= sizeof(uint32_t) * ((i < to ? i : to) - from))
 		keeps(moved(token, v->tokens) % sizeof(*token) == 0 && TOKENS_RIGHT(v->tokens, moved(token, v->tokens) / sizeof(*token)))
+		COLORS_MEANS(keeps(plane || (SLOTS_RIGHT(v) && i <= to && SPOT_SAYS(v, pixels, to, w, moved(token, v->tokens) / sizeof(*token), i) && (token != v->tokens || i == from) && USES_SAY(result->uses, moved(token, v->tokens) / sizeof(*token)))))
 		lessens(to + LENGTH_MAX - i)
 	)
 	{
 		remember(token, v->tokens);
-		unsigned a = run_at(above, i), b = run_at(left, i);
-		if (__builtin_expect(a > 56, 0))
-			a = long_run(above, i);
-		if (__builtin_expect(b > 56, 0))
-			b = long_run(left, i);
+		COLORS_MEANS(const int spot = token - v->tokens == any_spot, kept = any_spot >= 0 && token - v->tokens > any_spot && v->tokens[any_spot] < LITERALS ? (int) v->tokens[any_spot] : -1;)
+		COLORS_MEANS(if (spot) spot_begin = i;)
+		const unsigned a = mask_run(above, i COLORS_MEANS(, to)), b = mask_run(left, i COLORS_MEANS(, to));
 		const unsigned length = a > b ? a : b;
 		if (length < 3) {
-			const int symbol = plane ? plane[i] : find_color(v, pixels[i]);
+			const int symbol = plane ? plane[i] : find_color(v, pixels[i] COLORS_MEANS(, kept, -1, -1));
 			if (!plane && symbol < 0)
 				return 415;
 			uses[symbol]++;
 			*token++ = symbol;
 			i++;
+			COLORS_MEANS(symbol_uses += symbol == any_symbol;)
+			COLORS_MEANS(if (spot) spot_end = i;)
 			continue;
 		}
 		/* The prefix has the position of the first bit, and the second. */
@@ -221,6 +274,8 @@ parse(Vp8l *v, const uint8_t *plane, const uint32_t *pixels, size_t from, size_t
 		*token++ = symbol | (bits + 1) << TOKEN_MORE | rest << TOKEN_BITS;
 		more += bits + 1;
 		i += length;
+		COLORS_MEANS(symbol_uses += (int) symbol == any_symbol;)
+		COLORS_MEANS(if (spot) spot_end = i;)
 	}
 	result->tokens = token - v->tokens;
 	result->more += more;
@@ -232,24 +287,27 @@ parse_plane(Vp8l *v, const uint8_t *plane, size_t from, size_t to, Parsed *resul
 PROMISE(
 	READY(v, to, to - from)
 	needs(object(plane, to) && object(result, sizeof(Parsed)) && from < to && to <= VP8L_AREA)
-	writes(whole(v->tokens), FOUND(v), *result)
+	writes(whole(v->tokens), FOUND(v), *result COLORS_MEANS(SPOTS))
 	gives(returned == 0 && result->tokens <= to - from && VP8L_COUNT(v) && TOKENS_RIGHT(v->tokens, result->tokens))
 )
 {
-	return parse(v, plane, NULL, from, to, result);
+	return parse(v, plane, NULL, from, to, result COLORS_MEANS(, 1));
 }
 
+/* Meaning: z3 */
 static __attribute__((noinline)) int
-parse_pixels(Vp8l *v, const uint32_t *pixels, size_t n, Parsed *result)
+parse_pixels(Vp8l *v, const uint32_t *pixels, size_t n, Parsed *result COLORS_MEANS(, int w))
 PROMISE(
 	READY(v, n, n)
 	needs(COLORS_KNOWN(v) && object(pixels, sizeof(uint32_t) * n) && object(result, sizeof(Parsed)) && n >= 1 && n <= VP8L_AREA)
-	writes(whole(v->tokens), FOUND(v), *result)
+	COLORS_MEANS(needs(SLOTS_RIGHT(v) && w >= 1 && w <= n && MASK_SAYS(v->above, pixels, n, (size_t) w) && MASK_SAYS(v->left, pixels, n, (size_t) 1) && NO_USES(result->uses)))
+	writes(whole(v->tokens), FOUND(v), *result COLORS_MEANS(SPOTS))
 	gives(VP8L_COUNT(v) && ((returned == 0 && result->tokens <= n) || returned == 415))
 	gives(returned || TOKENS_RIGHT(v->tokens, result->tokens))
+	COLORS_MEANS(gives(returned || (SPOT_SAYS(v, pixels, n, w, result->tokens, n) && USES_SAY(result->uses, result->tokens))))
 )
 {
-	return parse(v, NULL, pixels, 0, n, result);
+	return parse(v, NULL, pixels, 0, n, result COLORS_MEANS(, w));
 }
 
 /* ---- Search ---- */
@@ -403,9 +461,9 @@ PROMISE(
 		Match m = { run_at(above, i), 1 };
 		unsigned other = run_at(left, i);
 		if (m.length > 56)
-			m.length = long_run(above, i);
+			m.length = long_run(above, i COLORS_MEANS(, n));
 		if (other > 56)
-			other = long_run(left, i);
+			other = long_run(left, i COLORS_MEANS(, n));
 		if (other > m.length)
 			m = (Match) { other, 2 };
 		/* There is no memory behind the plane, so its last bytes only
@@ -1113,52 +1171,88 @@ PROMISE(
 	return copy;
 }
 
+/* Replace 16 pixels by the indices of their colors. They begin and end with the last
+ * color and its index. The next 16 bytes can change, too. Returns 0 for one color
+ * too many. Meaning: values; bytewise */
+INLINE int
+index_sixteen(Vp8l *v, const uint32_t *pixels, uint8_t *plane, uint32_t *last, int *index COLORS_MEANS(, int spot, int kept, int also_kept))
+PROMISE(
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1)
+	needs(object(pixels, sizeof(*pixels) * 16) && object(plane, SLACK) && object(last, sizeof(*last)) && object(index, sizeof(*index)))
+	COLORS_MEANS(needs(SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last) && kept < v->count && also_kept < v->count))
+	writes(FOUND(v), bytes(plane, SLACK), *last, *index)
+	gives(VP8L_COUNT(v) && v->count >= 1)
+	/* The pixel at `spot` gets the right index, and two others from before stay right. */
+	COLORS_MEANS(gives(!returned || (SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last))) gives(!returned || (INDEX_KEPT(v, kept) && INDEX_KEPT(v, also_kept))))
+	COLORS_MEANS(gives(!returned || spot < 0 || spot >= 16 || INDEX_RIGHT(v, plane[spot], pixels[spot])))
+)
+{
+	COLORS_MEANS(int done = 0;)     /* how many of the pixels are behind the last new color, or are it */
+	wasm_v128_store(plane, wasm_i8x16_splat(*index));
+	/* Each new color goes on up to the next one. */
+	for (uint32_t others = changes(pixels, *last COLORS_MEANS(, spot)) COLORS_MEANS(, all = others); others; others &= others - 1)
+	LOOP(
+		writes(others, FOUND(v), bytes(plane, SLACK), *last, *index COLORS_MEANS(, done))
+		keeps(others >> 16 == 0 && VP8L_COUNT(v) && v->count >= 1)
+		COLORS_MEANS(keeps(SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last)))
+		COLORS_MEANS(keeps(kept < 0 || (kept < v->count && v->colors[kept & 255] == entered(v->colors[kept & 255]))))
+		COLORS_MEANS(keeps(also_kept < 0 || (also_kept < v->count && v->colors[also_kept & 255] == entered(v->colors[also_kept & 255]))))
+		COLORS_MEANS(keeps(done >= 0 && done <= 16 && others == all >> done << done))
+		COLORS_MEANS(keeps(spot < 0 || spot >= 16 || UP_TO(spot, others) || INDEX_RIGHT(v, plane[spot], pixels[spot])))
+		lessens(others)
+	)
+	{
+		const int at = __builtin_ctz(others);
+		*last = pixels[at];
+		*index = find_color(v, *last COLORS_MEANS(, kept, also_kept, spot >= 0 && spot < at ? plane[spot] : -1));
+		if (*index < 0)
+			return 0;
+		wasm_v128_store(plane + at, wasm_i8x16_splat(*index));
+		COLORS_MEANS(done = at + 1;)
+	}
+	return 1;
+}
+
 /* Replace the pixels of a row by the indices of their colors. It begins and
  * ends with the last color and its index, and can write behind the row. Returns 0 for one color too many. */
 INLINE int
-index_row(Vp8l *v, const uint32_t *pixels, int w, uint8_t *plane, uint32_t *last, int *index)
+index_row(Vp8l *v, const uint32_t *pixels, int w, uint8_t *plane, uint32_t *last, int *index COLORS_MEANS(, int spot, int kept))
 PROMISE(
 	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1 && w >= 1 && w <= 8192)
 	needs(object(pixels, sizeof(*pixels) * w) && object(plane, w + SLACK) && object(last, sizeof(*last)) && object(index, sizeof(*index)))
-	writes(FOUND(v), whole(plane), *last, *index)
+	COLORS_MEANS(needs(SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last) && kept < v->count))
+	writes(FOUND(v), bytes(plane, w + SLACK), *last, *index)
 	gives(VP8L_COUNT(v) && v->count >= 1)
+	/* The pixel at `spot` gets the right index, and `kept` stays right for one before the row. */
+	COLORS_MEANS(gives(!returned || (SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last))) gives(!returned || INDEX_KEPT(v, kept)))
+	COLORS_MEANS(gives(!returned || spot < 0 || spot >= w || INDEX_RIGHT(v, plane[spot], pixels[spot])))
 )
 {
 	int x = 0;
 	for (; x + 16 <= w; x += 16)
 	LOOP(
-		writes(x, FOUND(v), whole(plane), *last, *index)
+		writes(x, FOUND(v), bytes(plane, w + SLACK), *last, *index)
 		keeps(x >= 0 && x <= w && VP8L_COUNT(v) && v->count >= 1)
+		COLORS_MEANS(keeps(SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last)) keeps(kept < 0 || (kept < v->count && v->colors[kept & 255] == entered(v->colors[kept & 255]))))
+		COLORS_MEANS(keeps(spot < 0 || spot >= x || INDEX_RIGHT(v, plane[spot], pixels[spot])))
 		lessens(w - x)
 	)
 	{
-		wasm_v128_store(plane + x, wasm_i8x16_splat(*index));
-		/* Each new color goes on up to the next one. */
-		for (uint32_t others = changes(pixels + x, *last); others; others &= others - 1)
-		LOOP(
-			writes(others, FOUND(v), whole(plane), *last, *index)
-			keeps(others >> 16 == 0 && VP8L_COUNT(v) && v->count >= 1)
-			lessens(others)
-		)
-		{
-			const int at = x + __builtin_ctz(others);
-			*last = pixels[at];
-			*index = find_color(v, *last);
-			if (*index < 0)
-				return 0;
-			wasm_v128_store(plane + at, wasm_i8x16_splat(*index));
-		}
+		if (!index_sixteen(v, pixels + x, plane + x, last, index COLORS_MEANS(, spot >= x && spot < x + 16 ? spot - x : -1, kept, spot >= 0 && spot < x ? plane[spot] : -1)))
+			return 0;
 	}
 	for (; x < w; x++)
 	LOOP(
-		writes(x, FOUND(v), whole(plane), *last, *index)
+		writes(x, FOUND(v), bytes(plane, w + SLACK), *last, *index)
 		keeps(x >= entered(x) && x <= w && VP8L_COUNT(v) && v->count >= 1)
+		COLORS_MEANS(keeps(SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last)) keeps(kept < 0 || (kept < v->count && v->colors[kept & 255] == entered(v->colors[kept & 255]))))
+		COLORS_MEANS(keeps(spot < 0 || spot >= x || INDEX_RIGHT(v, plane[spot], pixels[spot])))
 		lessens(w - x)
 	)
 	{
 		if (pixels[x] != *last) {
 			*last = pixels[x];
-			*index = find_color(v, *last);
+			*index = find_color(v, *last COLORS_MEANS(, kept, spot >= 0 && spot < x ? plane[spot] : -1, -1));
 			if (*index < 0)
 				return 0;
 		}
@@ -1167,27 +1261,48 @@ PROMISE(
 	return 1;
 }
 
-/* The same for all pixels */
+#ifdef COLORS_SAYS
+anything(any_row);
+anything(any_column);
+#endif
+/* The same for all pixels. In vp8l-table.c, this is about the one in any row and any column. */
 STEP int
 index_pixels(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, uint8_t *plane)
 PROMISE(
 	needs(object(v, sizeof(Vp8l)) && object(plane, (size_t) w * h + SLACK) && VP8L_COUNT(v) && COLORS_KNOWN(v))
+	COLORS_MEANS(needs(SLOTS_RIGHT(v)))
 	needs(ROWS(pixels, stride, w, h))
 	writes(FOUND(v), whole(plane))
 	gives(VP8L_COUNT(v) && v->count >= 1)
+	COLORS_MEANS(gives(!returned || any_row < 0 || any_row >= h || any_column < 0 || any_column >= w ||
+		INDEX_RIGHT(v, plane[PRODUCT(any_row, w) + any_column], pixels[PRODUCT(any_row, stride) + any_column])))
 )
 {
 	uint32_t last = pixels[0];
-	int index = find_color(v, last);
+	int index = find_color(v, last COLORS_MEANS(, -1, -1, -1));
+	if (index < 0)
+		return 0;
 	const size_t n = (size_t) w * h, end = VP8L_REACH(stride, w, h) - w;
-	for (size_t from = 0, to = 0; from <= end && to <= n - w; from += stride, to += w)
+	COLORS_MEANS(int y = 0; const int inside = any_row >= 0 && any_row < h && any_column >= 0 && any_column < w;)
+	COLORS_MEANS(const size_t here = inside ? PRODUCT(any_row, w) + any_column : 0, there = inside ? PRODUCT(any_row, stride) + any_column : 0;)
+	COLORS_MEANS((void) product(0, w); (void) product(0, stride); (void) product(1, w); (void) product(1, stride); (void) product(h, w); (void) product(h - 1, stride);)
+	COLORS_MEANS(is_product(w, h, n); exchanged(w, h); is_product(h - 1, stride, ((size_t) h - 1) * stride); adds_up(h - 1, 1, h, w);)
+	COLORS_MEANS(const int row = inside ? any_row : 0; (void) product(row, w); (void) product(row, stride); lines_apart(row, h - 1, w); lines_apart(row, h - 1, stride);)
+	for (size_t from = 0, to = 0; from <= end && to <= n - w; from += stride, to += w COLORS_MEANS(, y++))
 	LOOP(
-		writes(from, to, last, index, FOUND(v), whole(plane))
+		writes(from, to, last, index, FOUND(v), whole(plane) COLORS_MEANS(, y))
 		keeps(from <= end + stride && to <= n && VP8L_COUNT(v) && v->count >= 1)
+		COLORS_MEANS(keeps(y >= 0 && y <= h && from == PRODUCT(y, stride) && to == PRODUCT(y, w)))
+		COLORS_MEANS(keeps(SLOTS_RIGHT(v) && INDEX_RIGHT(v, index, last)) keeps(!inside || any_row >= y || INDEX_RIGHT(v, plane[here], pixels[there])))
 		lessens(n - to)
 	)
-		if (!index_row(v, pixels + from, w, plane + to, &last, &index))
+	{
+		COLORS_MEANS(adds_up(y, 1, y + 1, stride); adds_up(y, 1, y + 1, w); lines_apart(row, y, w); lines_apart(y, h - 1, stride); (void) product(y, w); (void) product(y, stride);)
+		if (!index_row(v, pixels + from, w, plane + to, &last, &index COLORS_MEANS(, inside && any_row == y ? any_column : -1, inside && any_row < y ? plane[here] : -1)))
 			return 0;
+	}
+	/* The loop doesn't end before the last row. */
+	COLORS_MEANS(lines_apart(y, h - 1, stride); lines_apart(y, h - 1, w);)
 	return 1;
 }
 
@@ -1366,11 +1481,13 @@ PROMISE(
 	needs(COLORS_KNOWN(v) && VP8L_SCRATCH(v))
 	needs(ROWS(pixels, stride, w, h))
 	needs(object(p, sizeof(Parsed)))
-	writes(FOUND(v), whole(v->tokens), whole(v->above), whole(v->left), *p, heap, SCRATCH(v))
+	COLORS_MEANS(needs(SLOTS_RIGHT(v) && NO_USES(p->uses)))
+	writes(FOUND(v), whole(v->tokens), whole(v->above), whole(v->left), *p COLORS_MEANS(SPOTS), heap, SCRATCH(v))
 	frees(v->scratch)
 	gives(VP8L_SCRATCH_THEN(v))
 	gives(VP8L_COUNT(v) && (returned == 0 || returned == 413 || returned == 415))
 	gives(returned || (p->tokens <= (size_t) w * h && TOKENS_RIGHT(v->tokens, p->tokens)))
+	COLORS_MEANS(gives(returned || stride != w || (SPOT_SAYS(v, pixels, (size_t) w * h, w, p->tokens, (size_t) w * h) && USES_SAY(p->uses, p->tokens))))
 )
 {
 	const size_t n = (size_t) w * h;
@@ -1380,7 +1497,7 @@ PROMISE(
 		return 413;
 	compare_pixels(pixels, n, w, v->above);
 	compare_pixels(pixels, n, 1, v->left);
-	return parse_pixels(v, pixels, n, p);
+	return parse_pixels(v, pixels, n, p COLORS_MEANS(, w));
 }
 
 /* For the proof that no color gets lost while a table changes its order: this one had the number `color` at first. A
@@ -1650,6 +1767,8 @@ PROMISE(
 	needs(object(colors, sizeof(*colors) * LITERALS) && count >= 0 && count <= LITERALS)
 	writes(whole(colors))
 	gives(returned == (count < COLORS_MIN ? COLORS_MIN : count))
+	/* The others stay. */
+	COLORS_MEANS(gives(any_color < 0 || any_color >= count || colors[any_color & 255] == before(colors[any_color & 255])))
 )
 {
 	const uint32_t last = colors[count ? count - 1 : 0];
@@ -1657,6 +1776,7 @@ PROMISE(
 	LOOP(
 		writes(count, whole(colors))
 		keeps(count >= entered(count) && (count <= COLORS_MIN || count == entered(count)))
+		COLORS_MEANS(keeps(any_color < 0 || any_color >= entered(count) || colors[any_color & 255] == entered(colors[any_color & 255])))
 		lessens(LITERALS - count)
 	)
 		colors[count] = last;
@@ -1704,31 +1824,26 @@ PROMISE(
 	spill(b);
 }
 
-/* Write everything before the tokens, and find the codes for these. The result
- * is the bits of all codes. */
+/* All of a file with a table of colors in front of its tokens, and the codes for
+ * these. An index is the first use of its color, but the codes in the file are in
+ * the order of the table. Copies are only from the row above or from the left. The
+ * result is the bits of all codes. */
 static size_t
-write_start(Bits *b, const Vp8l *v, int w, int h, int bits, const uint32_t *uses, uint32_t *codes)
+write_token_head(Bits *b, int w, int h, int opaque, const uint32_t *colors, int count, const uint8_t *ranks, int bits, const uint32_t *uses, uint32_t *codes)
 PROMISE(
-	needs(BITS(b, HEAD) && PENDING(b, 7))
-	needs(object(v, sizeof(Vp8l)) && object(uses, sizeof(*uses) * GREENS) && VP8L_COUNT(v))
+	needs(BITS(b, HEAD) && PENDING(b, 7) && VP8L_SIDES(w, h) && object(colors, sizeof(*colors) * count) && count >= 1 && count <= LITERALS)
+	needs(object(ranks, LITERALS) && object(uses, sizeof(*uses) * GREENS) && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
 	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
-	needs(VP8L_SIDES(w, h) && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
 	writes(*b, whole(b->out), whole(codes))
 	gives(WROTE(b, HEAD - 8) && CODES_RIGHT(codes, SYMBOLS, 15))
 )
 {
-	/* Colors in order have small differences. The tokens keep the indices
-	 * by the first use. Only their codes are different ones. */
-	uint32_t colors[LITERALS], sorted_uses[GREENS] = { 0 }, sorted_codes[SYMBOLS] = { 0 };
-	uint8_t ranks[LITERALS];
-	const uint32_t opaque = sort_colors(v, 0, colors, ranks);
-	const int count = repeat_last(colors, v->count);
+	uint32_t sorted_uses[GREENS] = { 0 }, sorted_codes[SYMBOLS] = { 0 };
 	for (int i = 0; i < GREENS; i++)
 	COUNTS(i, GREENS, whole(sorted_uses))
 		if (uses[i])
 			sorted_uses[sorted_symbol(i, ranks, bits)] = uses[i];
-
-	write_table_head(b, w, h, opaque == 255, colors, count);
+	write_table_head(b, w, h, opaque, colors, count);
 	/* No other transform, no color cache and no groups of codes. */
 	put(b, 0, 3);
 	const size_t size = write_token_code(b, sorted_uses, GREENS, sorted_codes);
@@ -1742,6 +1857,27 @@ PROMISE(
 		if (uses[i])
 			codes[i] = code_at(sorted_codes, sorted_symbol(i, ranks, bits), SYMBOLS, 15);
 	return size;
+}
+
+/* The same for a picture whose colors aren't sorted yet */
+static size_t
+write_start(Bits *b, const Vp8l *v, int w, int h, int bits, const uint32_t *uses, uint32_t *codes)
+PROMISE(
+	needs(BITS(b, HEAD) && PENDING(b, 7))
+	needs(object(v, sizeof(Vp8l)) && object(uses, sizeof(*uses) * GREENS) && VP8L_COUNT(v))
+	needs(object(codes, sizeof(*codes) * SYMBOLS) && CODES_RIGHT(codes, SYMBOLS, 15))
+	needs(VP8L_SIDES(w, h) && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
+	writes(*b, whole(b->out), whole(codes))
+	gives(WROTE(b, HEAD - 8) && CODES_RIGHT(codes, SYMBOLS, 15))
+)
+{
+	/* Colors in order have small differences. The tokens keep the indices
+	 * by the first use. Only their codes are different ones. */
+	uint32_t colors[LITERALS];
+	uint8_t ranks[LITERALS];
+	const uint32_t opaque = sort_colors(v, 0, colors, ranks);
+	const int count = repeat_last(colors, v->count);
+	return write_token_head(b, w, h, opaque == 255, colors, count, ranks, bits, uses, codes);
 }
 
 /* Write the indices in v->tokens. The result is an HTTP status, or 0. It is

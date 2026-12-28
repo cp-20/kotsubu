@@ -58,6 +58,14 @@ PROMISE(needs(1) writes() gives(PRODUCT(a, b) == PRODUCT(b, a)))
 	(void) a, (void) b;
 }
 
+/* This is what the compiler multiplies. Proof: products */
+static inline void
+is_product(uint32_t a, uint32_t b, size_t real)
+PROMISE(needs(a <= 1 << 13 && b <= 1 << 13 && real == (size_t) a * b) writes() gives(PRODUCT(a, b) == real))
+{
+	(void) a, (void) b, (void) real;
+}
+
 /* No table is larger. The second line is for the weights of a side with 8192 samples, see strips.c. Proof: products */
 static inline void
 below_limit(uint32_t a, uint32_t b)

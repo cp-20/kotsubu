@@ -903,6 +903,7 @@ distance_code(size_t distance, size_t w)
 
 /* ---- Masks of equal pixels ---- */
 
+#define LARGER(a, b) ((a) > (b) ? (a) : (b))
 #define COMPARISON(name, type, EQUAL16) \
 void \
 name(const type *p, size_t n, size_t d, uint8_t *mask) \
@@ -913,6 +914,8 @@ name(const type *p, size_t n, size_t d, uint8_t *mask) \
 	LOOP( \
 		writes(i, whole(mask)) \
 		keeps(i % 16 == 0 && i >= begin && i <= VP8L_AREA + 16) \
+		COLORS_MEANS(keeps(i <= LARGER(begin, end))) \
+		COLORS_MEANS(keeps(!IS_PIXEL(n) || (size_t) any_pixel >= i || MASK_BIT(mask, (size_t) any_pixel) == ((size_t) any_pixel >= begin && SAME_AS(p, d, (size_t) any_pixel)))) \
 		lessens(VP8L_AREA + 16 - i) \
 	) \
 	{ \
@@ -921,10 +924,22 @@ name(const type *p, size_t n, size_t d, uint8_t *mask) \
 	} \
 	memset(mask + (begin > end ? begin : end) / 8, 0, 10); \
 	for (size_t i = d; i < begin && i < n; i++) \
-	LOOP(writes(i, whole(mask)) keeps(i >= d && i <= n) lessens(n - i)) \
+	LOOP( \
+		writes(i, whole(mask)) \
+		keeps(i >= d && i <= n) \
+		COLORS_MEANS(keeps(i <= begin && !MASK_BIT(mask, n))) \
+		COLORS_MEANS(keeps(!IS_PIXEL(n) || MASK_BIT(mask, (size_t) any_pixel) == (((size_t) any_pixel < i || ((size_t) any_pixel >= begin && (size_t) any_pixel < end)) && SAME_AS(p, d, (size_t) any_pixel)))) \
+		lessens(n - i) \
+	) \
 		mask[i / 8] |= (p[i] == p[i - d]) << i % 8; \
 	for (size_t i = begin > end ? begin : end; i < n; i++) \
-	LOOP(writes(i, whole(mask)) keeps(i >= begin && i <= n + 16) lessens(n + 16 - i)) \
+	LOOP( \
+		writes(i, whole(mask)) \
+		keeps(i >= begin && i <= n + 16) \
+		COLORS_MEANS(keeps(i >= LARGER(begin, end) && (i <= n || i == begin)) keeps(!MASK_BIT(mask, n))) \
+		COLORS_MEANS(keeps(!IS_PIXEL(n) || MASK_BIT(mask, (size_t) any_pixel) == ((size_t) any_pixel < i && SAME_AS(p, d, (size_t) any_pixel)))) \
+		lessens(n + 16 - i) \
+	) \
 		mask[i / 8] |= (p[i] == p[i - d]) << i % 8; \
 }
 
@@ -938,13 +953,14 @@ COMPARISON(compare_bytes, uint8_t, EQUAL_BYTES)
 COMPARISON(compare_pixels, uint32_t, EQUAL_PIXELS)
 
 unsigned
-long_run(const uint8_t *mask, size_t i)
+long_run(const uint8_t *mask, size_t i COLORS_MEANS(, size_t end))
 {
 	unsigned n = 0;
 	for (unsigned more = 64; more > 56 && n < LENGTH_MAX; n += more)
 	LOOP(
 		writes(n, more)
 		keeps(n <= LENGTH_MAX + 64 && more <= 64)
+		COLORS_MEANS(keeps(RUN_SAYS(mask, i, n, (size_t) any_pixel, any_pixel >= 0) && RUN_SAYS(mask, i, n, end, 1)))
 		lessens(more > 56 ? LENGTH_MAX + 65 - n : 0)
 	)
 		more = run_at(mask, i + n);

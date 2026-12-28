@@ -1193,7 +1193,11 @@ INLINE size_t
 write_any_values(Bits *b, uint32_t *uses, int size, uint64_t *entries)
 {
 	uint32_t codes[SYMBOLS] = { 0 };
-	const size_t bits = size == LITERALS ? write_byte_code(b, uses, codes) : write_token_code(b, uses, size, codes);
+	size_t bits;
+	if (size == LITERALS)
+		bits = write_byte_code(b, uses, codes);
+	else
+		bits = write_token_code(b, uses, size, codes);
 	fill_entries(codes, LITERALS, entries);
 	return bits;
 }

@@ -9,11 +9,11 @@ set_option linter.unusedVariables false
 
 namespace Kotsubu.Spec.Writer.Followed
 
-def channelShift : Array Nat := #[8, 16, 0, 24]
-
 def lengthOrder : Array Nat := #[17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 
 def lengthExtra : Array Nat := #[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+def channelShift : Array Nat := #[8, 16, 0, 24]
 
 structure Bits where
   out : Pointer
@@ -80,6 +80,14 @@ def sizeOf (uses : Nat) : Nat :=
   let zeros : Int := (31 - Nat.log2 (uses ||| 1) : Int)
   ((((31 - zeros) * 2 ^ 4) % 2 ^ 32).toNat ||| ((((uses <<< zeros.toNat) % 2 ^ 32) >>> 27) &&& 15))
 
+/-- token_at() -/
+def tokenAt (token : Nat → Nat) (tokens : Nat → Nat) (n : Nat) : Nat :=
+  (token 0)
+
+/-- code_at() -/
+def codeAt (codes : Nat → Nat) (symbol : Nat) (size : Nat) (most : Nat) : Nat :=
+  (codes symbol)
+
 /-- put() -/
 def put (b : Bits) (x : Nat) (n : Nat) : Bits :=
   let b := { b with bits := (b.bits ||| ((x <<< b.used) % 2 ^ 64)) }
@@ -107,13 +115,30 @@ def ordered (x : Nat) (length : Nat) : Nat :=
 def lengthAt (lengths : Nat → Nat) (i : Int) (n : Int) : Nat :=
   (lengths i.toNat)
 
-/-- code_at() -/
-def codeAt (codes : Nat → Nat) (symbol : Nat) (size : Nat) (most : Nat) : Nat :=
-  (codes symbol)
-
 /-- extra_at() -/
 def extraAt (r : Runs) (i : Int) : Nat :=
   (r.extra i.toNat)
+
+/-- entry() -/
+def entry (code : Nat) : Nat :=
+  let length : Nat := ((code >>> 16) &&& 15)
+  ((if (length != 0) then ((((code &&& 65535) <<< ((64 + (2 ^ 32 - length)) % 2 ^ 32)) % 2 ^ 64) ||| length) else 0) : Nat)
+
+/-- put_zeros() -/
+def putZeros (b : Bits) : Bits :=
+  let b := (put b 1 4)
+  let b := (put b 1 4)
+  let b := (put b 1 4)
+  b
+
+/-- put_near_codes() -/
+def putNearCodes (memory : Memory) (b : Bits) : Memory × Bits :=
+  let b := (putZeros b)
+  let b := (put b 19 12)
+  let after := spill memory b
+  let memory := after.1
+  let b := after.2
+  (memory, b)
 
 /-- subtract() -/
 def subtract (a : Nat) (b : Nat) : Nat :=
@@ -132,13 +157,6 @@ def lessNear (p : View) (stride : Int) (x : Int) (y : Int) : Nat :=
   let near : Nat := ((if ((!(x != 0)) && (!(y != 0))) then 4278190080 else ((if (!(y != 0)) then left else ((if (!(x != 0)) then above else (((((left ^^^ above) >>> 1) &&& 2139062143) + (left &&& above)) % 2 ^ 32)) : Nat)) : Nat)) : Nat)
   (subtract (lessGreen (p.get 0)) near)
 
-/-- put_zeros() -/
-def putZeros (b : Bits) : Bits :=
-  let b := (put b 1 4)
-  let b := (put b 1 4)
-  let b := (put b 1 4)
-  b
-
 /-- at_offset() -/
 def atOffset (table : Nat → Nat) (offset : Nat) : Nat :=
   (atByte 8 table offset)
@@ -146,11 +164,6 @@ def atOffset (table : Nat → Nat) (offset : Nat) : Nat :=
 /-- down() -/
 def down (x : Nat) (n : Nat) : Nat :=
   (x >>> (n &&& 63))
-
-/-- entry() -/
-def entry (code : Nat) : Nat :=
-  let length : Nat := ((code >>> 16) &&& 15)
-  ((if (length != 0) then ((((code &&& 65535) <<< ((64 + (2 ^ 32 - length)) % 2 ^ 32)) % 2 ^ 64) ||| length) else 0) : Nat)
 
 /-! count_items() -/
 
@@ -537,6 +550,52 @@ def run (fuel : Nat) (s : State) : State :=
   { s with result := s.bits }
 
 end MakeLengths
+
+/-! write_tokens() -/
+
+namespace WriteTokens
+
+structure State where
+  b : Bits
+  tokens : Nat → Nat
+  n : Nat
+  codes : Nat → Nat
+  out : Pointer
+  bits : Nat
+  used : Nat
+  i : Nat
+  token : Nat
+  code : Nat
+  x : Nat
+  memory : Memory
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  (decide (s.i < s.n))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with token := (tokenAt (fun «array index» => s.tokens (s.i + «array index»)) s.tokens s.n) }
+  let s := { s with code := (codeAt s.codes (s.token &&& 511) 512 15) }
+  let s := { s with x := ((s.code &&& 65535) ||| (((s.token >>> 13) <<< (s.code >>> 16)) % 2 ^ 32)) }
+  let s := { s with bits := (s.bits ||| ((s.x <<< s.used) % 2 ^ 64)) }
+  let s := { s with used := ((s.used + (((s.code >>> 16) + ((s.token >>> 9) &&& 15)) % 2 ^ 32)) % 2 ^ 32) }
+  let s := { s with memory := s.out.store s.memory 8 s.bits }
+  let s := { s with out := (s.out.move (((s.used / 8) : Nat) : Int)) }
+  let s := { s with bits := (s.bits >>> (s.used &&& 56)) }
+  let s := { s with used := (s.used &&& 7) }
+  let s := { s with i := ((s.i + 1) % 2 ^ 32) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with out := s.b.out }
+  let s := { s with bits := s.b.bits }
+  let s := { s with used := s.b.used }
+  let s := { s with i := 0 }
+  let s := loop fuel more1 (step1 fuel) s
+  let s := { s with b := ({ out := s.out, bits := s.bits, used := s.used } : Bits) }
+  s
+
+end WriteTokens
 
 /-! find_symbols() -/
 
@@ -1111,6 +1170,85 @@ def run (fuel : Nat) (s : State) : State :=
 
 end WriteAnyCode
 
+/-! write_wide_code() -/
+
+namespace WriteWideCode
+
+structure State where
+  b : Bits
+  uses : Nat → Nat
+  size : Int
+  codes : Nat → Nat
+  result : Nat
+  writeAnyCode : WriteAnyCode.State
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with writeAnyCode := WriteAnyCode.run fuel { s.writeAnyCode with b := s.b, uses := s.uses, size := s.size, codes := s.codes, entries := 2048, memory := s.memory } }
+  let s := { s with memory := s.writeAnyCode.memory }
+  let s := { s with b := s.writeAnyCode.b }
+  let s := { s with codes := s.writeAnyCode.codes }
+  { s with result := s.writeAnyCode.result }
+
+end WriteWideCode
+
+/-! fill_entries() -/
+
+namespace FillEntries
+
+structure State where
+  codes : Nat → Nat
+  n : Int
+  entries : Nat → Nat
+  i : Int
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  (decide (s.i < s.n))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with entries := fun «array index» => if «array index» = s.i.toNat then (entry (s.codes s.i.toNat)) else s.entries «array index» }
+  let s := { s with i := (s.i + 1) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with i := 0 }
+  let s := loop fuel more1 (step1 fuel) s
+  s
+
+end FillEntries
+
+/-! write_wide_entries() -/
+
+namespace WriteWideEntries
+
+structure State where
+  b : Bits
+  uses : Nat → Nat
+  size : Int
+  entries : Nat → Nat
+  codes : (Nat → Nat)
+  bits : Nat
+  writeWideCode : WriteWideCode.State
+  fillEntries : FillEntries.State
+  result : Nat
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with codes := fun _ => 0 }
+  let s := { s with writeWideCode := WriteWideCode.run fuel { s.writeWideCode with b := s.b, uses := s.uses, size := s.size, codes := s.codes, memory := s.memory } }
+  let s := { s with memory := s.writeWideCode.memory }
+  let s := { s with b := s.writeWideCode.b }
+  let s := { s with codes := s.writeWideCode.codes }
+  let s := { s with bits := s.writeWideCode.result }
+  let s := { s with fillEntries := FillEntries.run fuel { s.fillEntries with codes := s.codes, n := 1304, entries := s.entries } }
+  let s := { s with entries := s.fillEntries.entries }
+  { s with result := s.bits }
+
+end WriteWideEntries
+
 /-! write_byte_code() -/
 
 namespace WriteByteCode
@@ -1132,6 +1270,206 @@ def run (fuel : Nat) (s : State) : State :=
   { s with result := s.writeAnyCode.result }
 
 end WriteByteCode
+
+/-! write_token_code() -/
+
+namespace WriteTokenCode
+
+structure State where
+  b : Bits
+  uses : Nat → Nat
+  size : Int
+  codes : Nat → Nat
+  result : Nat
+  writeAnyCode : WriteAnyCode.State
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with writeAnyCode := WriteAnyCode.run fuel { s.writeAnyCode with b := s.b, uses := s.uses, size := s.size, codes := s.codes, entries := 512, memory := s.memory } }
+  let s := { s with memory := s.writeAnyCode.memory }
+  let s := { s with b := s.writeAnyCode.b }
+  let s := { s with codes := s.writeAnyCode.codes }
+  { s with result := s.writeAnyCode.result }
+
+end WriteTokenCode
+
+/-! write_any_values() -/
+
+namespace WriteAnyValues
+
+structure State where
+  b : Bits
+  uses : Nat → Nat
+  size : Int
+  entries : Nat → Nat
+  codes : (Nat → Nat)
+  bits : Nat
+  writeByteCode : WriteByteCode.State
+  writeTokenCode : WriteTokenCode.State
+  fillEntries : FillEntries.State
+  result : Nat
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with codes := fun _ => 0 }
+  let s := { s with bits := unknown "write_any_values.bits" }
+  let s := if (s.size == 256) then
+      let s := { s with writeByteCode := WriteByteCode.run fuel { s.writeByteCode with b := s.b, uses := s.uses, codes := s.codes, memory := s.memory } }
+      let s := { s with memory := s.writeByteCode.memory }
+      let s := { s with b := s.writeByteCode.b }
+      let s := { s with codes := s.writeByteCode.codes }
+      let s := { s with bits := s.writeByteCode.result }
+      s
+    else
+      let s := { s with writeTokenCode := WriteTokenCode.run fuel { s.writeTokenCode with b := s.b, uses := s.uses, size := s.size, codes := s.codes, memory := s.memory } }
+      let s := { s with memory := s.writeTokenCode.memory }
+      let s := { s with b := s.writeTokenCode.b }
+      let s := { s with codes := s.writeTokenCode.codes }
+      let s := { s with bits := s.writeTokenCode.result }
+      s
+  let s := { s with fillEntries := FillEntries.run fuel { s.fillEntries with codes := s.codes, n := 256, entries := s.entries } }
+  let s := { s with entries := s.fillEntries.entries }
+  { s with result := s.bits }
+
+end WriteAnyValues
+
+/-! write_values() -/
+
+namespace WriteValues
+
+structure State where
+  b : Bits
+  uses : Nat → Nat
+  entries : Nat → Nat
+  result : Nat
+  writeAnyValues : WriteAnyValues.State
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with writeAnyValues := WriteAnyValues.run fuel { s.writeAnyValues with b := s.b, uses := s.uses, size := 256, entries := s.entries, memory := s.memory } }
+  let s := { s with memory := s.writeAnyValues.memory }
+  let s := { s with b := s.writeAnyValues.b }
+  let s := { s with uses := s.writeAnyValues.uses }
+  let s := { s with entries := s.writeAnyValues.entries }
+  { s with result := s.writeAnyValues.result }
+
+end WriteValues
+
+/-! write_distances() -/
+
+namespace WriteDistances
+
+structure State where
+  b : Bits
+  uses : Nat → Nat
+  entries : Nat → Nat
+  codes : (Nat → Nat)
+  bits : Nat
+  writeTokenCode : WriteTokenCode.State
+  fillEntries : FillEntries.State
+  result : Nat
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with codes := fun _ => 0 }
+  let s := { s with writeTokenCode := WriteTokenCode.run fuel { s.writeTokenCode with b := s.b, uses := s.uses, size := 40, codes := s.codes, memory := s.memory } }
+  let s := { s with memory := s.writeTokenCode.memory }
+  let s := { s with b := s.writeTokenCode.b }
+  let s := { s with codes := s.writeTokenCode.codes }
+  let s := { s with bits := s.writeTokenCode.result }
+  let s := { s with fillEntries := FillEntries.run fuel { s.fillEntries with codes := s.codes, n := 40, entries := s.entries } }
+  let s := { s with entries := s.fillEntries.entries }
+  { s with result := s.bits }
+
+end WriteDistances
+
+/-! fill_raw() -/
+
+namespace FillRaw
+
+structure State where
+  uses : Nat → Nat
+  table : Nat → Nat
+  bits : Nat
+  x : Nat
+  n : Nat
+  result : Nat
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  (decide (s.x < 128))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with n := ((31 - (31 - Nat.log2 s.x : Int)) % 2 ^ 32).toNat }
+  let s := { s with table := fun «array index» => if «array index» = ((2112 + s.x) % 2 ^ 32) then (entry (((s.n <<< 16) % 2 ^ 32) ||| ((s.x + (2 ^ 32 - ((1 <<< s.n) % 2 ^ 32))) % 2 ^ 32))) else s.table «array index» }
+  let s := { s with bits := ((s.bits + (((s.uses ((2112 + s.x) % 2 ^ 32)) * s.n) % 2 ^ 32)) % 2 ^ 32) }
+  let s := { s with x := ((s.x + 1) % 2 ^ 32) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with bits := 0 }
+  let s := { s with x := 1 }
+  let s := loop fuel more1 (step1 fuel) s
+  { s with result := s.bits }
+
+end FillRaw
+
+/-! write_item_codes() -/
+
+namespace WriteItemCodes
+
+structure State where
+  b : Bits
+  uses : Nat → Nat
+  cacheBits : Int
+  table : Nat → Nat
+  bits : Nat
+  writeWideEntries : WriteWideEntries.State
+  writeValues : WriteValues.State
+  writeDistances : WriteDistances.State
+  result : Nat
+  fillRaw : FillRaw.State
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with writeWideEntries := WriteWideEntries.run fuel { s.writeWideEntries with b := s.b, uses := s.uses, size := (280 + ((1 : Int) * 2 ^ s.cacheBits.toNat)), entries := s.table, memory := s.memory } }
+  let s := { s with memory := s.writeWideEntries.memory }
+  let s := { s with b := s.writeWideEntries.b }
+  let s := { s with table := s.writeWideEntries.entries }
+  let s := { s with bits := s.writeWideEntries.result }
+  let s := { s with writeValues := WriteValues.run fuel { s.writeValues with b := s.b, uses := (fun «array index» => s.uses (1304 + «array index»)), entries := (fun «array index» => s.table (1304 + «array index»)), memory := s.memory } }
+  let s := { s with memory := s.writeValues.memory }
+  let s := { s with b := s.writeValues.b }
+  let s := { s with uses := fun «array index» => if 1304 ≤ «array index» then s.writeValues.uses («array index» - 1304) else s.uses «array index» }
+  let s := { s with table := fun «array index» => if 1304 ≤ «array index» then s.writeValues.entries («array index» - 1304) else s.table «array index» }
+  let s := { s with bits := ((s.bits + s.writeValues.result) % 2 ^ 32) }
+  let s := { s with writeValues := WriteValues.run fuel { s.writeValues with b := s.b, uses := (fun «array index» => s.uses (1560 + «array index»)), entries := (fun «array index» => s.table (1560 + «array index»)), memory := s.memory } }
+  let s := { s with memory := s.writeValues.memory }
+  let s := { s with b := s.writeValues.b }
+  let s := { s with uses := fun «array index» => if 1560 ≤ «array index» then s.writeValues.uses («array index» - 1560) else s.uses «array index» }
+  let s := { s with table := fun «array index» => if 1560 ≤ «array index» then s.writeValues.entries («array index» - 1560) else s.table «array index» }
+  let s := { s with bits := ((s.bits + s.writeValues.result) % 2 ^ 32) }
+  let s := { s with writeValues := WriteValues.run fuel { s.writeValues with b := s.b, uses := (fun «array index» => s.uses (1816 + «array index»)), entries := (fun «array index» => s.table (1816 + «array index»)), memory := s.memory } }
+  let s := { s with memory := s.writeValues.memory }
+  let s := { s with b := s.writeValues.b }
+  let s := { s with uses := fun «array index» => if 1816 ≤ «array index» then s.writeValues.uses («array index» - 1816) else s.uses «array index» }
+  let s := { s with table := fun «array index» => if 1816 ≤ «array index» then s.writeValues.entries («array index» - 1816) else s.table «array index» }
+  let s := { s with bits := ((s.bits + s.writeValues.result) % 2 ^ 32) }
+  let s := { s with writeDistances := WriteDistances.run fuel { s.writeDistances with b := s.b, uses := (fun «array index» => s.uses (2072 + «array index»)), entries := (fun «array index» => s.table (2072 + «array index»)), memory := s.memory } }
+  let s := { s with memory := s.writeDistances.memory }
+  let s := { s with b := s.writeDistances.b }
+  let s := { s with table := fun «array index» => if 2072 ≤ «array index» then s.writeDistances.entries («array index» - 2072) else s.table «array index» }
+  let s := { s with bits := ((s.bits + s.writeDistances.result) % 2 ^ 32) }
+  let s := { s with fillRaw := FillRaw.run fuel { s.fillRaw with uses := s.uses, table := s.table } }
+  let s := { s with table := s.fillRaw.table }
+  { s with result := ((s.bits + s.fillRaw.result) % 2 ^ 32) }
+
+end WriteItemCodes
 
 /-! write_color_codes() -/
 
@@ -1351,6 +1689,81 @@ def run (fuel : Nat) (s : State) : State :=
   s
 
 end WriteIndexHead
+
+/-! write_token_head() -/
+
+namespace WriteTokenHead
+
+structure State where
+  b : Bits
+  w : Int
+  h : Int
+  «opaque» : Int
+  colors : Nat → Nat
+  count : Int
+  ranks : Nat → Nat
+  bits : Int
+  uses : Nat → Nat
+  codes : Nat → Nat
+  sortedUses : (Nat → Nat)
+  sortedCodes : (Nat → Nat)
+  i : Int
+  sortedSymbol : SortedSymbol.State
+  writeTableHead : WriteTableHead.State
+  size : Nat
+  writeTokenCode : WriteTokenCode.State
+  result : Nat
+  memory : Memory
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  (decide (s.i < 280))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := if ((s.uses s.i.toNat) != 0) then
+      let s := { s with sortedSymbol := SortedSymbol.run fuel { s.sortedSymbol with symbol := (s.i % 2 ^ 32).toNat, ranks := s.ranks, bits := s.bits } }
+      let s := { s with sortedUses := fun «array index» => if «array index» = s.sortedSymbol.result then (s.uses s.i.toNat) else s.sortedUses «array index» }
+      s
+    else
+      s
+  let s := { s with i := (s.i + 1) }
+  s
+
+def more2 (s : State) : Bool :=
+  (decide (s.i < 280))
+
+def step2 (fuel : Nat) (s : State) : State :=
+  let s := if ((s.uses s.i.toNat) != 0) then
+      let s := { s with sortedSymbol := SortedSymbol.run fuel { s.sortedSymbol with symbol := (s.i % 2 ^ 32).toNat, ranks := s.ranks, bits := s.bits } }
+      let s := { s with codes := fun «array index» => if «array index» = s.i.toNat then (codeAt s.sortedCodes s.sortedSymbol.result 512 15) else s.codes «array index» }
+      s
+    else
+      s
+  let s := { s with i := (s.i + 1) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with sortedUses := fun _ => 0 }
+  let s := { s with sortedCodes := fun _ => 0 }
+  let s := { s with i := 0 }
+  let s := loop fuel more1 (step1 fuel) s
+  let s := { s with writeTableHead := WriteTableHead.run fuel { s.writeTableHead with b := s.b, w := s.w, h := s.h, «opaque» := s.«opaque», colors := s.colors, count := s.count, memory := s.memory } }
+  let s := { s with memory := s.writeTableHead.memory }
+  let s := { s with b := s.writeTableHead.b }
+  let s := { s with b := (put s.b 0 3) }
+  let s := { s with writeTokenCode := WriteTokenCode.run fuel { s.writeTokenCode with b := s.b, uses := s.sortedUses, size := 280, codes := s.sortedCodes, memory := s.memory } }
+  let s := { s with memory := s.writeTokenCode.memory }
+  let s := { s with b := s.writeTokenCode.b }
+  let s := { s with sortedCodes := s.writeTokenCode.codes }
+  let s := { s with size := s.writeTokenCode.result }
+  let after := putNearCodes s.memory s.b
+  let s := { s with memory := after.1 }
+  let s := { s with b := after.2 }
+  let s := { s with i := 0 }
+  let s := loop fuel more2 (step2 fuel) s
+  { s with result := s.size }
+
+end WriteTokenHead
 
 /-! count_row() -/
 
@@ -1978,84 +2391,6 @@ def run (fuel : Nat) (s : State) : State :=
 
 end WriteLastItems
 
-/-! write_token_code() -/
-
-namespace WriteTokenCode
-
-structure State where
-  b : Bits
-  uses : Nat → Nat
-  size : Int
-  codes : Nat → Nat
-  result : Nat
-  writeAnyCode : WriteAnyCode.State
-  memory : Memory
-  deriving Inhabited
-
-def run (fuel : Nat) (s : State) : State :=
-  let s := { s with writeAnyCode := WriteAnyCode.run fuel { s.writeAnyCode with b := s.b, uses := s.uses, size := s.size, codes := s.codes, entries := 512, memory := s.memory } }
-  let s := { s with memory := s.writeAnyCode.memory }
-  let s := { s with b := s.writeAnyCode.b }
-  let s := { s with codes := s.writeAnyCode.codes }
-  { s with result := s.writeAnyCode.result }
-
-end WriteTokenCode
-
-/-! fill_entries() -/
-
-namespace FillEntries
-
-structure State where
-  codes : Nat → Nat
-  n : Int
-  entries : Nat → Nat
-  i : Int
-  deriving Inhabited
-
-def more1 (s : State) : Bool :=
-  (decide (s.i < s.n))
-
-def step1 (fuel : Nat) (s : State) : State :=
-  let s := { s with entries := fun «array index» => if «array index» = s.i.toNat then (entry (s.codes s.i.toNat)) else s.entries «array index» }
-  let s := { s with i := (s.i + 1) }
-  s
-
-def run (fuel : Nat) (s : State) : State :=
-  let s := { s with i := 0 }
-  let s := loop fuel more1 (step1 fuel) s
-  s
-
-end FillEntries
-
-/-! write_distances() -/
-
-namespace WriteDistances
-
-structure State where
-  b : Bits
-  uses : Nat → Nat
-  entries : Nat → Nat
-  codes : (Nat → Nat)
-  bits : Nat
-  writeTokenCode : WriteTokenCode.State
-  fillEntries : FillEntries.State
-  result : Nat
-  memory : Memory
-  deriving Inhabited
-
-def run (fuel : Nat) (s : State) : State :=
-  let s := { s with codes := fun _ => 0 }
-  let s := { s with writeTokenCode := WriteTokenCode.run fuel { s.writeTokenCode with b := s.b, uses := s.uses, size := 40, codes := s.codes, memory := s.memory } }
-  let s := { s with memory := s.writeTokenCode.memory }
-  let s := { s with b := s.writeTokenCode.b }
-  let s := { s with codes := s.writeTokenCode.codes }
-  let s := { s with bits := s.writeTokenCode.result }
-  let s := { s with fillEntries := FillEntries.run fuel { s.fillEntries with codes := s.codes, n := 40, entries := s.entries } }
-  let s := { s with entries := s.fillEntries.entries }
-  { s with result := s.bits }
-
-end WriteDistances
-
 /-! write_index_codes() -/
 
 namespace WriteIndexCodes
@@ -2119,37 +2454,6 @@ def run (fuel : Nat) (s : State) : State :=
   { s with result := ((s.bits + s.writeDistances.result) % 2 ^ 32) }
 
 end WriteIndexCodes
-
-/-! fill_raw() -/
-
-namespace FillRaw
-
-structure State where
-  uses : Nat → Nat
-  table : Nat → Nat
-  bits : Nat
-  x : Nat
-  n : Nat
-  result : Nat
-  deriving Inhabited
-
-def more1 (s : State) : Bool :=
-  (decide (s.x < 128))
-
-def step1 (fuel : Nat) (s : State) : State :=
-  let s := { s with n := ((31 - (31 - Nat.log2 s.x : Int)) % 2 ^ 32).toNat }
-  let s := { s with table := fun «array index» => if «array index» = ((2112 + s.x) % 2 ^ 32) then (entry (((s.n <<< 16) % 2 ^ 32) ||| ((s.x + (2 ^ 32 - ((1 <<< s.n) % 2 ^ 32))) % 2 ^ 32))) else s.table «array index» }
-  let s := { s with bits := ((s.bits + (((s.uses ((2112 + s.x) % 2 ^ 32)) * s.n) % 2 ^ 32)) % 2 ^ 32) }
-  let s := { s with x := ((s.x + 1) % 2 ^ 32) }
-  s
-
-def run (fuel : Nat) (s : State) : State :=
-  let s := { s with bits := 0 }
-  let s := { s with x := 1 }
-  let s := loop fuel more1 (step1 fuel) s
-  { s with result := s.bits }
-
-end FillRaw
 
 /-! write_index_start() -/
 
