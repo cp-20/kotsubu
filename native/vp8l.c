@@ -81,13 +81,36 @@ vp8l_free(Vp8l *v)
 	free(v);
 }
 
+/* For vp8l-table.c: any place in a picture */
+#ifdef COLORS_SAYS
+anything(any_row);
+anything(any_column);
+#define IS_PLACE(w, h) (any_row >= 0 && any_row < (h) && any_column >= 0 && any_column < (w))
+/* It is number `here` of the n pixels without what is between the rows, and `there` with that. A loop over the rows counts y. */
+#define ROWS_BEGIN(stride, w, h, n) \
+	int y = 0; \
+	const int inside = IS_PLACE(w, h), row = inside ? any_row : 0; \
+	const size_t here = inside ? PRODUCT(any_row, w) + any_column : 0, there = inside ? PRODUCT(any_row, stride) + any_column : 0; \
+	(void) product(0, w); (void) product(0, stride); (void) product(1, w); (void) product(1, stride); (void) product(h, w); (void) product((h) - 1, stride); \
+	is_product(w, h, n); exchanged(w, h); is_product((h) - 1, stride, ((size_t) (h) - 1) * (stride)); adds_up((h) - 1, 1, h, w); \
+	(void) product(row, w); (void) product(row, stride); lines_apart(row, (h) - 1, w); lines_apart(row, (h) - 1, stride);
+#define ROWS_NEXT(stride, w, h) \
+	adds_up(y, 1, y + 1, stride); adds_up(y, 1, y + 1, w); lines_apart(row, y, w); lines_apart(y, (h) - 1, stride); (void) product(y, w); (void) product(y, stride);
+/* The loop doesn't end before the last row. */
+#define ROWS_END(stride, w, h) lines_apart(y, (h) - 1, stride); lines_apart(y, (h) - 1, w);
+#define ROWS_THERE(stride, w, h, from, to) (y >= 0 && y <= (h) && (from) == PRODUCT(y, stride) && (to) == PRODUCT(y, w))
+/* It is the same in both. */
+#define SAME_PLACE(copy, pixels, stride, w, h) (!IS_PLACE(w, h) || (copy)[PRODUCT(any_row, w) + any_column] == (pixels)[PRODUCT(any_row, stride) + any_column])
+#endif
+
 /* The copies whose size isn't constant. Next to calls that return new memory,
  * a proof about them would take very long. */
 INLINE void
 copy_data(void *to, const void *from, size_t n)
 PROMISE(
 	needs(object(to, n) && object(from, n))
-	writes(whole(to))
+	writes(bytes(to, n))
+	COLORS_MEANS(gives(any_column < 0 || (size_t) any_column >= n / 4 || ((const uint32_t *) to)[any_column] == ((const uint32_t *) from)[any_column]))
 )
 {
 	memcpy(to, from, n);
@@ -1141,17 +1164,24 @@ join_rows(const uint32_t *pixels, int stride, int w, int h, uint32_t *copy)
 PROMISE(
 	needs(object(copy, sizeof(*copy) * ((size_t) w * h)) && ROWS(pixels, stride, w, h))
 	writes(whole(copy))
+	COLORS_MEANS(gives(SAME_PLACE(copy, pixels, stride, w, h)))
 )
 {
 	const size_t n = (size_t) w * h, last = VP8L_REACH(stride, w, h) - w;
+	COLORS_MEANS(ROWS_BEGIN(stride, w, h, n))
 	/* All rows are within n pixels, but a proof can't know this. */
-	for (size_t from = 0, to = 0; from <= last && to <= n - w; from += stride, to += w)
+	for (size_t from = 0, to = 0; from <= last && to <= n - w; from += stride, to += w COLORS_MEANS(, y++))
 	LOOP(
-		writes(from, to, whole(copy))
+		writes(from, to, whole(copy) COLORS_MEANS(, y))
 		keeps(from <= last + stride && to <= n)
+		COLORS_MEANS(keeps(ROWS_THERE(stride, w, h, from, to)) keeps(!inside || any_row >= y || copy[here] == pixels[there]))
 		lessens(n - to)
 	)
+	{
+		COLORS_MEANS(ROWS_NEXT(stride, w, h))
 		copy_data(copy + to, pixels + from, w * sizeof(*copy));
+	}
+	COLORS_MEANS(ROWS_END(stride, w, h))
 }
 
 static const uint32_t *
@@ -1163,6 +1193,7 @@ PROMISE(
 	frees(v->scratch)
 	gives(VP8L_SCRATCH_THEN(v))
 	gives(points(returned, (uint32_t *) v->scratch) && (returned == NULL || v->scratch_room >= sizeof(uint32_t) * ((size_t) w * h)))
+	COLORS_MEANS(gives(returned == NULL || SAME_PLACE((const uint32_t *) v->scratch, pixels, stride, w, h)))
 )
 {
 	uint32_t *const copy = scratch(v, sizeof(*copy) * ((size_t) w * h));
@@ -1261,10 +1292,6 @@ PROMISE(
 	return 1;
 }
 
-#ifdef COLORS_SAYS
-anything(any_row);
-anything(any_column);
-#endif
 /* The same for all pixels. In vp8l-table.c, this is about the one in any row and any column. */
 STEP int
 index_pixels(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, uint8_t *plane)
@@ -1274,7 +1301,7 @@ PROMISE(
 	needs(ROWS(pixels, stride, w, h))
 	writes(FOUND(v), whole(plane))
 	gives(VP8L_COUNT(v) && v->count >= 1)
-	COLORS_MEANS(gives(!returned || any_row < 0 || any_row >= h || any_column < 0 || any_column >= w ||
+	COLORS_MEANS(gives(!returned || !IS_PLACE(w, h) ||
 		INDEX_RIGHT(v, plane[PRODUCT(any_row, w) + any_column], pixels[PRODUCT(any_row, stride) + any_column])))
 )
 {
@@ -1283,26 +1310,21 @@ PROMISE(
 	if (index < 0)
 		return 0;
 	const size_t n = (size_t) w * h, end = VP8L_REACH(stride, w, h) - w;
-	COLORS_MEANS(int y = 0; const int inside = any_row >= 0 && any_row < h && any_column >= 0 && any_column < w;)
-	COLORS_MEANS(const size_t here = inside ? PRODUCT(any_row, w) + any_column : 0, there = inside ? PRODUCT(any_row, stride) + any_column : 0;)
-	COLORS_MEANS((void) product(0, w); (void) product(0, stride); (void) product(1, w); (void) product(1, stride); (void) product(h, w); (void) product(h - 1, stride);)
-	COLORS_MEANS(is_product(w, h, n); exchanged(w, h); is_product(h - 1, stride, ((size_t) h - 1) * stride); adds_up(h - 1, 1, h, w);)
-	COLORS_MEANS(const int row = inside ? any_row : 0; (void) product(row, w); (void) product(row, stride); lines_apart(row, h - 1, w); lines_apart(row, h - 1, stride);)
+	COLORS_MEANS(ROWS_BEGIN(stride, w, h, n))
 	for (size_t from = 0, to = 0; from <= end && to <= n - w; from += stride, to += w COLORS_MEANS(, y++))
 	LOOP(
 		writes(from, to, last, index, FOUND(v), whole(plane) COLORS_MEANS(, y))
 		keeps(from <= end + stride && to <= n && VP8L_COUNT(v) && v->count >= 1)
-		COLORS_MEANS(keeps(y >= 0 && y <= h && from == PRODUCT(y, stride) && to == PRODUCT(y, w)))
+		COLORS_MEANS(keeps(ROWS_THERE(stride, w, h, from, to)))
 		COLORS_MEANS(keeps(SLOTS_RIGHT(v) && INDEX_RIGHT(v, index, last)) keeps(!inside || any_row >= y || INDEX_RIGHT(v, plane[here], pixels[there])))
 		lessens(n - to)
 	)
 	{
-		COLORS_MEANS(adds_up(y, 1, y + 1, stride); adds_up(y, 1, y + 1, w); lines_apart(row, y, w); lines_apart(y, h - 1, stride); (void) product(y, w); (void) product(y, stride);)
+		COLORS_MEANS(ROWS_NEXT(stride, w, h))
 		if (!index_row(v, pixels + from, w, plane + to, &last, &index COLORS_MEANS(, inside && any_row == y ? any_column : -1, inside && any_row < y ? plane[here] : -1)))
 			return 0;
 	}
-	/* The loop doesn't end before the last row. */
-	COLORS_MEANS(lines_apart(y, h - 1, stride); lines_apart(y, h - 1, w);)
+	COLORS_MEANS(ROWS_END(stride, w, h))
 	return 1;
 }
 
@@ -1473,7 +1495,29 @@ PROMISE(
 	return 0;
 }
 
-/* Find the tokens of a picture in one pass. */
+/* Find the tokens of a picture in one pass. Nothing is between its rows. */
+INLINE int
+parse_packed(Vp8l *v, const uint32_t *pixels, int w, int h, Parsed *p)
+PROMISE(
+	READY(v, (size_t) w * h, (size_t) w * h)
+	needs(COLORS_KNOWN(v))
+	needs(VP8L_SIDES(w, h) && (size_t) w * h <= VP8L_AREA && object(pixels, sizeof(uint32_t) * ((size_t) w * h)))
+	needs(object(p, sizeof(Parsed)))
+	COLORS_MEANS(needs(SLOTS_RIGHT(v) && NO_USES(p->uses)))
+	writes(FOUND(v), whole(v->tokens), whole(v->above), whole(v->left), *p COLORS_MEANS(SPOTS))
+	gives(VP8L_COUNT(v) && (returned == 0 || returned == 415))
+	gives(returned || (p->tokens <= (size_t) w * h && TOKENS_RIGHT(v->tokens, p->tokens)))
+	COLORS_MEANS(gives(returned || (SPOT_SAYS(v, pixels, (size_t) w * h, w, p->tokens, (size_t) w * h) && USES_SAY(p->uses, p->tokens))))
+)
+{
+	const size_t n = (size_t) w * h;
+	compare_pixels(pixels, n, w, v->above);
+	compare_pixels(pixels, n, 1, v->left);
+	return parse_pixels(v, pixels, n, p COLORS_MEANS(, w));
+}
+
+/* The same, also with something between the rows. The tokens are about the copy then. A promise with both cases takes too
+ * much memory for a proof, so only remove_padding() and parse_packed() say that. */
 static int
 parse_colors(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, Parsed *p)
 PROMISE(
@@ -1490,14 +1534,9 @@ PROMISE(
 	COLORS_MEANS(gives(returned || stride != w || (SPOT_SAYS(v, pixels, (size_t) w * h, w, p->tokens, (size_t) w * h) && USES_SAY(p->uses, p->tokens))))
 )
 {
-	const size_t n = (size_t) w * h;
 	if (stride != w)
 		pixels = remove_padding(v, pixels, stride, w, h);
-	if (!pixels)
-		return 413;
-	compare_pixels(pixels, n, w, v->above);
-	compare_pixels(pixels, n, 1, v->left);
-	return parse_pixels(v, pixels, n, p COLORS_MEANS(, w));
+	return pixels ? parse_packed(v, pixels, w, h, p) : 413;
 }
 
 /* For the proof that no color gets lost while a table changes its order: this one had the number `color` at first. A

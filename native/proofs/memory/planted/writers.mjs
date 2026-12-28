@@ -71,6 +71,7 @@ export default [
     ["each pixel is the same as itself", "vp8l-writer.c", "compare_pixels", "EQUAL16(p + i, p + i - d)", "EQUAL16(p + i, p + i)", keeps],
     ["a long run goes on behind its end", "vp8l-writer.c", "long_run", "more = run_at(mask, i + n);", "more = run_at(mask, i);", keeps],
     ["a copy from the left takes the pixels above", "vp8l.c", "parse_pixels", "(unsigned) (b > a) << bits", "(unsigned) (a > b) << bits", keeps],
+    ["a picture loses its place without what is between its rows", "vp8l.c", "join_rows", "copy_data(copy + to, pixels + from,", "copy_data(copy + to, pixels + to,", keeps],
     ["a color gets the number of its place", "vp8l.c", "rank_colors", "ranks[from[i]] = i;", "ranks[i] = from[i];", keeps],
     ["there is no room to try the colors of indices twice", "vp8l-any.c", "write_with_care", "!buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD)", "!buffer_reserve(out, INDEX_HEAD + DIRECT_HEAD)", calls("try_direct")],
     ["the second file of a picture moves with the bytes in front of it", "vp8l.c", "try_apart", "memmove(out->data + start, out->data + first, size);", "memmove(out->data + start, out->data + first, out->size);", some],

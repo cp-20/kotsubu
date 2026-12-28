@@ -46,7 +46,7 @@ theorem frame_lossless {a : WriteTokenHead.State} {start start' out : Pointer} {
     (batches : Batches tokens (WriteTokenHead.run fuel a).codes fuel memory' { (WriteTokenHead.run fuel a).b with out := out } count last final) (some : 0 < count)
     (counted : ∀ t < count, a.uses (symbolOf (tokens t)) ≠ 0)
     -- What the tokens and the colors mean
-    (found : Found tokens first (fun i => if i < size then old i else 2 ^ 32) pixel w count (w * h)) (order : ∀ i < size, a.ranks i < n ∧ a.colors (a.ranks i) = old i) (most : size ≤ 256)
+    (found : Found tokens first (fun i => if i < size then old i else 2 ^ 32) pixel w count (w * h)) (order : ∀ i < size, a.ranks i < n ∧ a.colors (a.ranks i) = old i)
     (hint : a.opaque ≠ 0 ↔ ∀ r < h, ∀ x < w, pixel (r * w + x) >>> 24 = 255) (words' : ∀ j, pixel j < 2 ^ 32) :
     Holding (pictureOf pixel w w h) (fileOf (fun i => last start'.block (start'.place + (i : Int))) (sizeFrom start' final)) := by
   obtain ⟨length, value, left, near, says, names, bytes, colors⟩ := found.near sizes.1
