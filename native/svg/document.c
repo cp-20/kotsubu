@@ -35,6 +35,7 @@ find_name(const Name *names, int count, const char *text, size_t length)
 		const size_t n = names[i].length, most = length < n ? length : n;
 		size_t k = 0;
 		while (k < most && text[k] == names[i].text[k])
+		COUNTS(k, most)
 			k++;
 		const int order = k < most ? (int) (unsigned char) text[k] - (int) (unsigned char) names[i].text[k] : 0;
 		if (!order && length == n)

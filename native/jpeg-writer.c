@@ -323,7 +323,9 @@ PROMISE(
 			/* Nothing at all in front of it, or only opaque pixels */
 			vec some = wasm_i64x2_const_splat(0), all = wasm_i64x2_const_splat(-1);
 #pragma clang loop unroll(full)
-			for (int k = 0; k < 4; k++) {
+			for (int k = 0; k < 4; k++)
+			COUNTS(k, 4, some, all)
+			{
 				const vec v = wasm_v128_load(p + 4 * i + 16 * k);
 				some = wasm_v128_or(some, v);
 				all = wasm_v128_and(all, v);
@@ -331,6 +333,7 @@ PROMISE(
 			if (!wasm_v128_any_true(some)) {
 #pragma clang loop unroll(full)
 				for (int k = 0; k < 4; k++)
+				COUNTS(k, 4, whole(p))
 					wasm_v128_store(p + 4 * i + 16 * k, wasm_i64x2_const_splat(-1));
 				continue;
 			}
@@ -338,7 +341,9 @@ PROMISE(
 				continue;
 		}
 #pragma clang loop unroll(full)
-		for (int k = 0; k < 16; k += 4) {
+		for (int k = 0; k < 16; k += 4)
+		LOOP(writes(k, whole(p)) keeps(k >= 0 && k % 4 == 0 && k <= 16) lessens(16 - k))
+		{
 			uint8_t *const four = p + 4 * smaller(i + k, n - 4);
 			wasm_v128_store(four, on_white(wasm_v128_load(four)));
 		}

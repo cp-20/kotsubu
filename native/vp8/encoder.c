@@ -336,6 +336,7 @@ PROMISE(needs(object(s, sizeof(Settings))) writes(*s))
 			const int32_t *const score = s->submode_score[above][left];
 			int least = score[0];
 			for (int mode = 1; mode < SUBMODES; mode++)
+			COUNTS(mode, SUBMODES, least)
 				least = score[mode] < least ? score[mode] : least;
 			s->least_submode[above][left] = least;
 		}

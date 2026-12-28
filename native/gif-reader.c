@@ -1375,7 +1375,9 @@ PROMISE(
 	return same_colors(g) && !misses_colors(g);
 }
 
-/* The words of these indices */
+/* In promises: the word at spot.place is there, if it is one of the first n. */
+#define WORDS_UP_TO(n) (spot.place >= (n) || out[spot.place] == words[indices[spot.place]])
+/* The words of these indices. Proof: values; separate */
 static void
 write_words(const uint32_t words[COLORS], const uint8_t *indices, uint32_t *out, uint32_t count)
 PROMISE(
@@ -1386,17 +1388,20 @@ PROMISE(
 {
 	uint32_t i = 0;
 	for (; i + GROUP <= count; i += GROUP)
-	LOOP(writes(i, whole(out)) keeps(i <= count && (spot.place >= i || out[spot.place] == words[indices[spot.place]])) lessens(count - i))
+	LOOP(writes(i, whole(out)) keeps(i <= count && WORDS_UP_TO(i)) lessens(count - i))
 	{
 		const uint8_t *const from = indices + i;
 		/* Much of a recording has a single color. */
 		if (wasm_i8x16_all_true(wasm_i8x16_eq(wasm_v128_load(from), wasm_i8x16_splat(*from)))) {
 			const vec word = wasm_v128_load32_splat(words + *from);
 			for (int k = 0; k < GROUP; k += 4)
+			LOOP(writes(k, whole(out)) keeps(k >= 0 && k % 4 == 0 && k <= GROUP && WORDS_UP_TO(i + k)) lessens(GROUP - k))
 				wasm_v128_store(out + i + k, word);
 			continue;
 		}
-		for (int k = 0; k < GROUP; k += 4) {
+		for (int k = 0; k < GROUP; k += 4)
+		LOOP(writes(k, whole(out)) keeps(k >= 0 && k % 4 == 0 && k <= GROUP && WORDS_UP_TO(i + k)) lessens(GROUP - k))
+		{
 			vec v = wasm_v128_load32_zero(words + from[k]);
 			v = wasm_v128_load32_lane(words + from[k + 1], v, 1);
 			v = wasm_v128_load32_lane(words + from[k + 2], v, 2);
@@ -1404,7 +1409,7 @@ PROMISE(
 		}
 	}
 	for (; i < count; i++)
-	LOOP(writes(i, whole(out)) keeps(i <= count && (spot.place >= i || out[spot.place] == words[indices[spot.place]])) lessens(count - i))
+	LOOP(writes(i, whole(out)) keeps(i <= count && WORDS_UP_TO(i)) lessens(count - i))
 		out[i] = words[indices[i]];
 }
 
