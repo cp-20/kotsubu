@@ -30,7 +30,7 @@ async function example(i) {
         return { from: "gif", options: { format: "webp", quality: 80 }, input };
     }
     const moving = !some(3);
-    const options = { format: one(["webp", "webp", "png", ...moving ? [] : ["jpeg", "baseline-jpeg"]]), quality: one([1 + some(100), 80, 90, 100]) };
+    const options = { format: one(["webp", "webp", "png", ...moving ? [] : ["jpeg", "baseline-jpeg"]]), quality: one([1 + some(100), 80, 90, 100]), effort: one(["balanced", "fast", "small"]) };
     if (!some(3)) options.width = 1 + some(40);
     let input = pngFile(movie(random, moving ? 2 + some(5) : 1)), from = "png";
     // GIF files have a way of their own.

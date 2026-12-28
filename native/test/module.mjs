@@ -39,16 +39,17 @@ function run(name, work) {
 
 /* ---- Stills ---- */
 
-const all = { width: 0, height: 0 };
-// The third one says whether to use as little memory as possible.
+const all = { width: 0, height: 0 }, FAST = 1 << 4, SMALL = 2 << 4;
+// The third one says whether to use as little memory as possible, and the fourth one has the options of native/options.h.
 const targets = [["webp", 60], ["webp", 90], ["webp", 100], ["webp", 90, true], ["webp", 100, true],
-    ["jpeg", 60], ["jpeg", 95], ["baseline-jpeg", 75], ["png", 90]];
+    ["jpeg", 60], ["jpeg", 95], ["baseline-jpeg", 75], ["png", 90],
+    ["png", 90, false, FAST], ["png", 90, false, SMALL]];
 const readers = { interlaced: "png", jpeg: "jpeg", progressive: "jpeg", rare: "jpeg", gif: "gif", webp: "webp",
     tiff: "tiff", tiffJpeg: "tiff", tiffWebp: "tiff" };
 for (let w = 1; w <= most; w++) for (let h = 1; h <= most; h++) {
-    for (const noise of [false, true]) for (const [format, quality, careful] of targets) {
-        const name = `${w} × ${h}, noise: ${noise}, to ${format} ${quality}, careful: ${!!careful}`;
-        const out = run(name, () => convert(v, png(w, h, noise), "png", { ...all, format, quality, careful }));
+    for (const noise of [false, true]) for (const [format, quality, careful, ways] of targets) {
+        const name = `${w} × ${h}, noise: ${noise}, to ${format} ${quality}, careful: ${!!careful}, ways: ${ways}`;
+        const out = run(name, () => convert(v, png(w, h, noise), "png", { ...all, format, quality, careful, ways }));
         const again = run(name + ", read it", () => convert(v, out.data, out.kind, { ...all, format: "png", quality: 90 }));
         assert.deepEqual([out.width, out.height, again.width, again.height], [w, h, w, h], name);
     }

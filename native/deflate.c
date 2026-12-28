@@ -211,7 +211,7 @@ PROMISE(needs(object(to, VECTOR + LITERALS + VECTOR) && object(now, 4 * LITERALS
 
 /* Does the writer move the ends of matches between these rows? With indices, that saves most. With
  * other pixels, it takes too long for what it saves, except in small pictures. */
-#define USES_ENDS(d) ((d)->patient && (d)->found_some && (d)->unit == 1)
+#define USES_ENDS(d) ((d)->patient && !(d)->quick && (d)->found_some && (d)->unit == 1)
 
 /* The same for these new rows. */
 STEP void
@@ -1248,7 +1248,7 @@ PROMISE(
 	size_t distance = (at - t->one[s->one]) & 0xffff;
 	if (distance - 1 < reach)
 		best = better_match(best, window, at, here, distance, most, gains, distances);
-	uint32_t hits = wasm_i8x16_bitmask(wasm_i16x8_eq(wasm_v128_load(t->hashes[s->series]), wasm_i16x8_splat(s->hash))) & 0x5555;
+	uint32_t hits = wasm_i8x16_bitmask(wasm_i16x8_eq(wasm_v128_load(t->hashes[s->series]), wasm_i16x8_splat(s->hash))) & t->compared;
 	for (; hits; hits &= hits - 1)
 	LOOP(
 		writes(hits, distance, best)
@@ -1676,6 +1676,9 @@ deflate_free(Deflater *d)
 {
 	if (!d)
 		return;
+	if (d->paths)
+		free_paths(d->paths);
+	free(d->paths);
 	free(d->window);
 	free(d->tables);
 	free(d->found);
@@ -1699,10 +1702,14 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	clear_block(&d->block);
 	/* No place is as old as this one. */
 	memset(d->tables, 0, sizeof(Tables));
+	d->tables->compared = 0x5555;
 	d->block.bits.bits = d->block.bits.count = 0;
 	d->block.bits.crc = crc;
 	d->block.bits.measures = 0;
 	d->patient = HURRIED;
+	d->quick = d->few = 0;
+	d->turn = 1;
+	d->thorough = d->started = 0;
 	d->priced = SIZE_MAX;
 	d->block.bits.measured = d->block.bits.left = 0;
 	d->block.bits.to = out;
@@ -1805,10 +1812,31 @@ PROMISE(
 	memmove(window + VECTOR, window + VECTOR + MOVE, filled - MOVE - VECTOR);
 }
 
+static int take_path(Deflater *d);
+/* Tell the usual search about the rows that had a path, as far as a match can go back. */
+static void
+note_rows(Deflater *d)
+{
+	const ptrdiff_t at = d->at, oldest = d->oldest, row = d->row, unit = d->unit;
+	const ptrdiff_t from = at - HISTORY < oldest ? oldest : at - HISTORY;
+	/* The oldest one first, because the newest place is the best one. This row can start before the window does. */
+	for (ptrdiff_t start = at - (at - from + row - 1) / row * row; start < at; start += row)
+		for (ptrdiff_t i = start + 1; i < start + row; i += unit)
+			if (i >= from) {
+				const Slots s = slots_of(d->window + i, wasm_v128_load(d->window + i), unit);
+				remember_place(d->tables, &s, i);
+			}
+}
+
+/* So many bytes have a path of their own. */
+enum { PIECE = 32768, FIRST_PIECE = 8192, MOST_SEARCHED = 75000 };
+
 /* Proof: z3 */
 uint8_t *
 deflate_room(Deflater *d, size_t n)
 {
+	if (d->at < d->filled && d->thorough && (d->filled + n > WINDOW || d->filled - d->at + n > PIECE + DEFLATE_ROOM))
+		d->thorough = take_path(d) ? d->thorough : -1;
 	if (d->filled + n > WINDOW) {
 		move_window(d->window, d->filled LISTED(d->base, d->oldest, d->up == d->row ? 0 : d->row - 1));
 		only_proof(d->base += MOVE;)
@@ -1988,12 +2016,41 @@ typedef struct {
 	size_t from, before;
 } Fresh;
 
+enum { ONE_OF = 4, LEAST_COPIED = 5 };
+
+/* search_photo() with less time: where a row repeats little, most of those after it do, too. They only get a search
+ * in one of ONE_OF groups of rows, to notice if this changes. Little is less than one of LEAST_COPIED bytes. */
+static int
+search_some(Deflater *d, size_t end)
+PROMISE(
+	SEARCH_NEEDS(d, end)
+	needs(UNMARKED(d) && FROM_START(d) && BITS(&d->block.bits, PACKED / 2) && object(d->block.bits.to, sizeof(Output)) && USES_KNOWN(&d->block, d->block.listed))
+	needs(FOLLOWED(d) && UNMOVED(d) && !d->repeated)
+	writes(d->turn, d->few, d->at, d->row_at, NEW_BLOCK(d), whole(d->tables), whole(d->found))
+	gives(!returned || (PLACED(d) && FITS(d) && d->at > before(d->at) && !d->repeated))
+)
+{
+	if (d->few && d->turn++ % ONE_OF) {
+		add_literals(d, end - d->at);
+		while (d->at >= d->row_at + d->row)
+		LOOP(writes(d->row_at) keeps(d->row_at <= d->at) lessens(d->at - d->row_at))
+			d->row_at += d->row;
+		return 1;
+	}
+	const size_t at = d->at, literals = d->block.literal_count;
+	if (!search_photo(d, end))
+		return 0;
+	/* The end of a block sets the count back. */
+	d->few = d->block.literal_count >= literals && LEAST_COPIED * (d->at - at - (d->block.literal_count - literals)) < d->at - at;
+	return 1;
+}
+
 /* Search in a part of the new rows. Returns 0 if there is no memory. Proof: z3 */
 INLINE int
 search_on(Deflater *d, enum Rows kind, Fresh *f)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && object(f, sizeof(Fresh)) && SEARCHING(d, kind) && d->at < d->filled)
-	writes(d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found), *f)
+	writes(d->turn, d->few, d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found), *f)
 	gives(!returned || (SEARCHING(d, kind) && d->at > before(d->at)))
 )
 {
@@ -2006,7 +2063,7 @@ PROMISE(
 	}
 	if (kind == FILTERED && !d->copied) {
 		const size_t before = d->block.literal_count;
-		if (!search_photo(d, end))
+		if (d->quick ? !search_some(d, end) : !search_photo(d, end))
 			return 0;
 		if (d->block.literal_count < before) {
 			f->before += before - f->from;
@@ -2029,14 +2086,14 @@ INLINE int
 search_rows(Deflater *d, enum Rows kind, size_t *new_ones)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && object(new_ones, sizeof(size_t)) && SEARCHING(d, kind))
-	writes(d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found), *new_ones)
+	writes(d->turn, d->few, d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found), *new_ones)
 	gives(!returned || (SEARCHING(d, kind) && d->at == d->filled))
 )
 {
 	Fresh f = { d->block.literal_count, 0 };
 	while (d->at < d->filled)
 	LOOP(
-		writes(whole(&f), d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found))
+		writes(whole(&f), d->turn, d->few, d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found))
 		keeps(SEARCHING(d, kind))
 		lessens(d->filled - d->at)
 	)
@@ -2066,10 +2123,112 @@ PROMISE(
 	count_uses(&d->block);
 }
 
+INLINE void put_step(Block *b, Step s, Joined j, uint8_t literal);
+
+/* With so many new places, the path takes too long. */
+#define TOO_NEW(d, done) ((uint64_t) (d)->searched * (d)->all > (uint64_t) MOST_SEARCHED * (done))
+
+/* The usual search for the first rows. If it only got those behind them, it would miss what they repeat. */
+static int
+search_first(Deflater *d)
+{
+	const size_t n = d->filled - d->at;
+	size_t new_ones;
+	d->thorough = 0;
+	set_costs(d, d->window + d->at, n, 1);
+	d->first_end = d->at + d->row;
+	/* The first pixel has nothing before it. */
+	add_literals(d, n < 1 + (size_t) d->unit ? n : 1 + (size_t) d->unit);
+	if (d->at - d->row_at >= d->row)
+		d->row_at += d->row;
+	if (!search_rows(d, PLAIN, &new_ones))
+		return 0;
+	end_rows(d, n, PLAIN, new_ones);
+	return 1;
+}
+
+/* Find the cheapest path through all rows that wait, and take it. */
+static int
+take_path(Deflater *d)
+{
+	Block *const b = &d->block;
+	Paths *const p = d->paths;
+	const size_t end = d->filled, from = d->at, n = end - from;
+	if (!n)
+		return 1;
+	memset(d->window + end, 0, BEHIND);
+	const uint32_t *const now = (const uint32_t *) &b->uses, *const before = (const uint32_t *) &d->before;
+	Uses uses;
+	if (!d->started) {
+		forget_places(p);
+		memset(&d->before, 0, sizeof(d->before));
+	}
+	else
+		for (size_t i = 0; i < USES; i++)
+			((uint32_t *) &uses)[i] = 16 * now[i] + before[i];
+	d->searched += find_part(p, d->window, from, end, d->oldest, d->unit, d->row, &uses, d->started);
+	if (!d->started && TOO_NEW(d, n))
+		return search_first(d);
+	d->started = 1;
+	costs_for(&d->costs, &uses);
+	price_lengths(d->costs.by_length, uses.lengths, d->before.lengths);
+	size_t new_ones = 0;
+	for (size_t i = 0; i < n;) {
+		const Step s = p->steps[i];
+		const Joined j = s.distance ? joined(b->list, b->count, b->count - b->listed, b->run, b->literal_count - b->counted, d->window, d->oldest, d->oldest,
+			from + i, s.distance, SHORTEST + s.length, d->costs.distances) : (Joined) { 0 };
+		new_ones += !s.distance;
+		put_step(b, s, j, d->window[from + i]);
+		i += step_length(&s);
+		d->at = d->row_at = from + i;
+		if (b->count >= SEQUENCES || b->literal_count >= LITERAL_ROOM) {
+			move_ends(d);
+			if (!end_block(d, 0))
+				return 0;
+		}
+	}
+	move_ends(d);
+	count_uses(b);
+	d->found_some = 4 * (n - new_ones) > n;
+	d->done += n;
+	d->repeated = 0;
+	d->up = d->row;
+	if (TOO_NEW(d, d->done)) {
+		d->thorough = 0;
+		note_rows(d);
+	}
+	return 1;
+}
+
+/* The next n bytes of the window wait for the path. */
+static int
+wait_for_path(Deflater *d, size_t n)
+{
+	d->adler = adler_of(d->adler, d->window + d->filled, n);
+	d->filled += n;
+	d->kind = PLAIN;
+	d->begun = 1;
+	d->first_end = 0;
+	return d->filled - d->at < (d->started ? PIECE : FIRST_PIECE) || take_path(d);
+}
+
 /* Proof: z3 */
+/* Tests ask if the usual search begins behind all rows. If one still waited for a path, nobody would have checked
+ * that there is room for its literals. */
+#ifdef WRITER_SAYS
+#define NO_ROW_WAITS(d) do { if ((d)->at != (d)->filled) __builtin_trap(); } while (0)
+#else
+#define NO_ROW_WAITS(d) ((void) 0)
+#endif
+
 int
 deflate_push(Deflater *d, size_t n, enum Rows kind)
 {
+	if (d->thorough < 0)
+		return 0;
+	if (d->thorough)
+		return wait_for_path(d, n);
+	NO_ROW_WAITS(d);
 	const size_t tokens = d->block.count + d->block.literal_count;
 	const int other = !d->begun || kind != d->kind, split = other && tokens > LEAST_BLOCK;
 	d->kind = kind;
@@ -2134,6 +2293,18 @@ int
 deflate_same_row(Deflater *d, uint8_t first)
 {
 	const size_t row = d->row;
+	if (d->thorough) {
+		uint8_t *const line = deflate_room(d, row);
+		/* To make room, it can take the last path. */
+		if (d->thorough > 0) {
+			line[0] = first;
+			memset(line + 1, 0, row - 1);
+			return wait_for_path(d, row);
+		}
+	}
+	if (d->thorough < 0)
+		return 0;
+	NO_ROW_WAITS(d);
 	if (d->up == row)
 		d->repeated = 0;
 	if ((d->block.literal_count + row > LITERAL_ROOM || d->block.count >= SEQUENCES) && !end_block(d, 0))
@@ -2158,6 +2329,8 @@ deflate_same_row(Deflater *d, uint8_t first)
 int
 deflate_end(Deflater *d)
 {
+	if (d->thorough < 0 || (d->at < d->filled && !take_path(d)))
+		return 0;
 	if (!end_block(d, 1))
 		return 0;
 	if (d->block.bits.measures)
@@ -2402,16 +2575,44 @@ deflate_small(Deflater *d, size_t n)
 	Paths paths;
 	if (!make_paths(&paths))
 		return 0;
+	paths.quick = d->quick;
 	plan_small(d, &paths, n);
 	const int good = write_small(d, paths.steps, n);
 	free_paths(&paths);
 	return good;
 }
 
+int
+deflate_thoroughly(Deflater *d, size_t all)
+{
+	if (!d->paths) {
+		Paths *const p = malloc(sizeof(Paths));
+		if (!p)
+			return 0;
+		if (!make_paths(p)) {
+			free(p);
+			return 0;
+		}
+		d->paths = p;
+	}
+	d->patient = PATIENT;
+	d->thorough = 1;
+	d->all = all;
+	d->done = d->searched = 0;
+	return 1;
+}
+
 void
 deflate_patiently(Deflater *d, enum Patience patience)
 {
 	d->patient = patience;
+}
+
+void
+deflate_quickly(Deflater *d)
+{
+	d->quick = 1;
+	d->tables->compared = 0;
 }
 
 void

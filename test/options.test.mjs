@@ -169,6 +169,31 @@ test("all options work together", async () => {
     }
 });
 
+test("the effort for PNG files changes their size, but no pixel of a picture that keeps its size", async () => {
+    // Large enough for all ways: rings of 60 colors, a gradient with shapes, and noise like that of a photo
+    const w = 640, h = 400;
+    const raw = (w, h, color) => sharp(Buffer.from(Array.from({ length: w * h }, (_, i) => color(i % w, Math.floor(i / w))).flat()), { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+    const shape = (x, y) => (Math.hypot(x % 317 - 158, y % 193 - 96) < 80) + 2 * (x * 3 + y * 2 >> 8 & 1);
+    const ring = i => [40 + 3 * i, 250 - 4 * i, i * 37 % 200];
+    const files = {
+        drawing: raw(w, h, (x, y) => ring(Math.floor(Math.hypot(x - 300, y - 210) / 9) % 60)),
+        gradient: raw(w, h, (x, y) => [x >> 2, y >> 1, 30 * shape(x, y)]),
+        photo: raw(w, h, (x, y) => [0, 1, 2].map(c => 128 + 60 * Math.sin((x + c * y) / 37) + (Math.imul(y * w + x + c, 0x9e3779b1) >>> 28))),
+    };
+    for (const [name, file] of Object.entries(files)) {
+        const run = async (effort, width) => Buffer.from((await full.convert(await file, { format: "png", effort, width })).data);
+        for (const width of [w, 64]) {
+            const [usual, fast, small] = await Promise.all(["balanced", "fast", "small"].map(effort => run(effort, width)));
+            // A fast reduction has other pixels.
+            for (const other of width === w ? [fast, small] : [small]) assert.deepEqual(await pixels(other), await pixels(usual), name);
+            assert(small.length <= usual.length, `${name}, ${width}: ${small.length} bytes, and ${usual.length} with the usual effort`);
+            // It skips rows that repeat less than a fifth of their bytes, so it can hardly lose more than that.
+            assert(fast.length <= 1.3 * usual.length, `${name}, ${width}: ${fast.length} bytes, and ${usual.length} with the usual effort`);
+            if (name === "drawing" && width === w) assert(small.length < usual.length && usual.length < fast.length, `${[small, usual, fast].map(f => f.length)}`);
+        }
+    }
+});
+
 test("a fast reduction looks the same", async () => {
     // Waves, and edges in all directions
     const w = 311, h = 207, source = Buffer.alloc(3 * w * h);

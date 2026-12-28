@@ -53,6 +53,7 @@ typedef struct {
 	uint16_t hashes[1 << SERIES_BITS][WAYS], places[1 << SERIES_BITS][WAYS];
 	/* What scan() saw last: a place, and 16 bits of the hash above it */
 	uint32_t marks[1 << MARK_BITS];
+	uint32_t compared;             /* the places of a series to look at: a bit for each byte */
 } Tables;
 
 typedef struct {
@@ -73,8 +74,13 @@ typedef struct {
 	enum Rows kind;                /* of the last rows */
 	int copied;                    /* A good part of the last rows was a copy. */
 	enum Patience patient;         /* see deflate_patiently() */
+	int quick;                     /* see deflate_quickly() */
+	int turn, few;                 /* If quick: how often search_photo() had to work, and if it found little */
 	int found_some;                /* At least a quarter of the last rows was a copy. */
 	int repeated;                  /* The last match is a whole row that was there before. */
+	struct Paths *paths;           /* for deflate_thoroughly() */
+	int thorough, started;         /* Rows wait for the cheapest path. The tables of paths have something. */
+	size_t all, done, searched;    /* bytes of the data, of those with a path, and the places in them with a search */
 	uint32_t adler;
 	Uses before;                   /* what to expect in a new block */
 	Block block;
@@ -153,11 +159,11 @@ anything(any_zero);
 #define NEW_BLOCK(d) NEW_RESULTS(d), (d)->block.uses, (d)->block.sampled, (d)->block.counted, (d)->block.listed, \
 	(d)->block.first, (d)->block.first_literal, (d)->before, (d)->repeated, (d)->block_at, NEW_FILE(&(d)->block.bits) ALSO_START(d)
 #define NEW_START(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->block_at, (d)->row, (d)->up, (d)->unit, (d)->first_end, \
-	(d)->begun, (d)->copied, (d)->patient, (d)->found_some, (d)->priced, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
+	(d)->begun, (d)->copied, (d)->patient, (d)->quick, (d)->turn, (d)->few, (d)->found_some, (d)->priced, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
 	(d)->block.first_literal, (d)->block.first, \
 	(d)->block.counted, (d)->block.listed, (d)->block.sampled, (d)->block.uses, whole((d)->tables), NEW_BITS(&(d)->block.bits), \
 	(d)->block.bits.crc, (d)->block.bits.measures, (d)->block.bits.measured, (d)->block.bits.left, pointer((d)->block.bits.to) ALSO_START(d) ALSO_BASE(d)
-#define NEW_ROWS(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->up, (d)->first_end, (d)->begun, (d)->kind, (d)->copied, (d)->found_some, (d)->adler, \
+#define NEW_ROWS(d) (d)->turn, (d)->few, (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->up, (d)->first_end, (d)->begun, (d)->kind, (d)->copied, (d)->found_some, (d)->adler, \
 	(d)->costs, (d)->priced, NEW_BLOCK(d), whole((d)->tables), whole((d)->found), whole((d)->window)
 /* For callers that do a lot with it: everything changes, but the buffers stay where they
  * are. */
@@ -211,6 +217,13 @@ PROMISE(
 /* Right after the start. This does little for photos after a filter. */
 void deflate_patiently(Deflater *d, enum Patience patience)
 PROMISE(needs(object(d, sizeof(Deflater))) writes(d->patient));
+/* Right after the start, for `all` bytes, which are all PLAIN: find the cheapest path of literals and matches, as far as that doesn't take too long.
+ * Returns 0 if there is no memory. */
+int deflate_thoroughly(Deflater *d, size_t all);
+/* Right after the start: look at fewer places for matches, and in photos, only at some rows. */
+void deflate_quickly(Deflater *d)
+PROMISE(needs(object(d, sizeof(Deflater)) && object(d->tables, sizeof(Tables))) writes(d->quick, d->tables->compared));
+
 /* Right after the start: only measure (SIZE_MAX), or write a single block
  * if it has at most this many bytes. Zero always writes. */
 void deflate_measure(Deflater *d, size_t limit)

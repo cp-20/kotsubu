@@ -737,6 +737,11 @@ PROMISE(
 enum { FAST = 16384 };
 /* So many pixels without a palette: more blocks save 0.3 % at most, and take 2 % of the time. */
 enum { LARGE = 200000 };
+/* Pictures that are too large for deflate_small() can still get the cheapest path, but only with a palette: for others, the
+ * usual search is often better, because it looks for whole pixels. */
+#define HAS_PATH(w) ((w)->from.effort == EFFORT_SMALL && (w)->kind == PALETTE && ((w)->row + 1) * (w)->from.h > SMALL_ROOM)
+/* So few bytes in a file */
+enum { SIMPLE = 12000 };
 
 /* The compressor gets all rows of a small picture at once, and takes its time.
  * With a limit, see deflate_measure(). */
@@ -751,6 +756,8 @@ PROMISE(
 {
 	const size_t line = w->row + 1;
 	deflate_start(w->deflater, line, w->unit, crc, w->out);
+	if (w->from.effort == EFFORT_FAST)
+		deflate_quickly(w->deflater);
 	if (limit)
 		deflate_measure(w->deflater, limit);
 	uint8_t *const to = deflate_small_room(w->deflater);
@@ -784,12 +791,16 @@ PROMISE(
 	const size_t line = w->row + 1, stride = w->stride;
 	const int width = w->from.w, height = w->from.h, copies = w->way != NO_FILTER;
 	deflate_start(d, line, w->unit, crc, w->out);
+	if (w->from.effort == EFFORT_FAST)
+		deflate_quickly(d);
 	if (limit)
 		deflate_measure(d, limit);
 	if (limit == SIZE_MAX && w->enough)
 		deflate_give_up(d, w->enough);
 	if (w->patient && (w->way == EACH_ROW || w->way == NO_FILTER || w->kind == PALETTE))
 		deflate_patiently(d, w->kind != PALETTE && width * height > LARGE ? SEARCHING : PATIENT);
+	if (HAS_PATH(w) && !limit && !deflate_thoroughly(d, line * height))
+		return 0;
 	w->filter = NONE;
 	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
 	LOOP(
@@ -1103,9 +1114,23 @@ PROMISE(
 		if (deflate_measured(w->deflater) > each)
 			w->way = EACH_ROW;
 	}
+	const Place start = output_end(w->out);
+	const size_t before = w->out->size;
 	if ((!choose || !deflate_written(w->deflater)) && !compress_chosen(w, c.crc))
 		return 0;
+	const uint32_t crc = c.crc;
 	c.crc = deflate_crc(w->deflater);
+	/* For simple drawings, the usual search is sometimes better, and takes little time. */
+	const size_t written = w->out->size - before;
+	if (HAS_PATH(w) && written <= SIMPLE) {
+		w->from.effort = EFFORT_BALANCED;
+		if (size_of(w, w->way) < written) {
+			output_cut(w->out, start, before);
+			if (!compress_rows(w, crc, 0))
+				return 0;
+			c.crc = deflate_crc(w->deflater);
+		}
+	}
 	return finish_chunk(&c, w->out);
 }
 

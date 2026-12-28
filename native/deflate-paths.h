@@ -15,8 +15,8 @@ enum {
 	/* choose_steps() can load what is behind the options of a place. */
 	OPTION_ROOM = MOST_OPTIONS + 8,
 	BEST_ROOM = PATH_ROOM + LONGEST + 4,
-	/* A match of so many bytes is always taken. */
-	REACH = 64,
+	/* A match of so many bytes is always taken, and if it has to be quick, one of so many. */
+	REACH = 64, QUICK_REACH = 16,
 };
 
 /* A match, or a literal if the distance is 0 */
@@ -33,7 +33,8 @@ typedef struct {
 } Seen;
 
 /* Each of these has memory of its own. */
-typedef struct {
+typedef struct Paths {
+	int quick;                     /* less time for a bit more bytes */
 	Step *steps;                   /* PATH_ROOM: the choice for each place, if the path gets there */
 	Step *options;                 /* OPTION_ROOM */
 	uint8_t *counts;               /* PATH_ROOM: options at each place */
@@ -96,6 +97,13 @@ PROMISE(
 	writes(NEW_PATHS(p), *uses)
 	gives(STEPS_RIGHT(p->steps, data, n))
 );
+
+/* Forget all places. */
+void forget_places(Paths *p);
+
+/* The same for the bytes from `from` to `to` of more data, which is no longer than PATH_ROOM either. Matches can start at
+ * `oldest` or later, also in the parts before. If `known`, `uses` tells what to expect. Returns at how many places there was a search. */
+size_t find_part(Paths *p, const uint8_t *data, size_t from, size_t to, size_t oldest, unsigned unit, size_t row, Uses *uses, int known);
 
 /* How many bytes a step takes */
 static inline size_t

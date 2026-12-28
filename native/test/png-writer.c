@@ -269,14 +269,21 @@ check_picture(void)
 	const int colors = 1 + some(some(2) ? 256 : 20);
 	for (int i = 0; i < 256; i++)
 		palette[i] = any_color();
-	int kind = some(9);
+	/* Some have a palette also if they are huge, and some have many rows that are the same as the one above. */
+	const int few = !some(3), same = !some(4), calm[] = { 1, 2, 6 };
+	int kind = few ? calm[some(3)] : some(9);
 	for (size_t i = 0; i < n; i++) {
 		if (!some(5000))
-			kind = some(9);          /* several in the same picture */
+			kind = few ? calm[some(3)] : some(9);          /* several in the same picture */
+		if (same && i >= (size_t) w && i % w == 0 && some(9)) {
+			memcpy(pixels + i, pixels + i - w, 4 * w);
+			i += w - 1;
+			continue;
+		}
 		pixels[i] = draw_pixel(kind, i % w, i / w, i ? pixels[i - 1] : 0, i >= (size_t) w ? pixels[i - w] : 0, palette, colors);
 	}
 	restrict_colors(pixels, n, some(8));
-	PngPicture p = { .pixels = (uint8_t *) pixels, .w = w, .h = h };
+	PngPicture p = { .pixels = (uint8_t *) pixels, .w = w, .h = h, .effort = some(3) };
 	uint8_t *profile = NULL;
 	if (!some(5)) {
 		/* libpng only reads one that looks right, and not if it gets very
@@ -294,6 +301,26 @@ check_picture(void)
 	}
 	check(&p);
 	free(profile);
+	free(pixels);
+}
+
+/* The most careful search can give up at any time, also when the window moves and while rows repeat. So these are
+ * larger than the window, and get noisier at some place. */
+static void
+check_small(void)
+{
+	const int w = 200 + some(500), h = (130000 + some(500000)) / w, noisy = some(200000 / w), repeats = some(9), colors = 2 + some(254);
+	uint8_t *const pixels = calloc(w * h, 4);
+	uint32_t palette[256], *const to = (uint32_t *) pixels;
+	for (int i = 0; i < 256; i++)
+		palette[i] = any_color();
+	for (int y = 0; y < h; y++) {
+		const int same = y && (int) some(10) < (y < noisy ? 9 : repeats), part = some(w + 1);
+		for (int x = 0; x < w; x++)
+			to[y * w + x] = same ? to[(y - 1) * w + x] : palette[y >= noisy || x < part ? some(colors) : 0];
+	}
+	const PngPicture p = { .pixels = pixels, .w = w, .h = h, .effort = EFFORT_SMALL };
+	check(&p);
 	free(pixels);
 }
 
@@ -492,6 +519,8 @@ main(int argc, char **argv)
 		check_checksums();
 		check_picture();
 		check_movie();
+		if (i % 10 == 0)
+			check_small();
 	}
 	printf("png-writer: %ld files (%ld gray, %ld RGB, %ld palette, %ld gray with alpha, %ld RGBA, %ld with a profile, %ld huge), %.1f %% of the pixels\n",
 		files, kinds[0], kinds[2], kinds[3], kinds[4], kinds[6], profiles, huge_ones, 100. * written / raw);

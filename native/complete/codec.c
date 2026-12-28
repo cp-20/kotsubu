@@ -107,14 +107,14 @@ PROMISE(
 }
 
 static int
-write_png(const Image *img, Output *out)
+write_png(const Image *img, enum Effort effort, Output *out)
 PROMISE(
 	needs(object(img, sizeof(Image)) && FRAME(img) && object(out, sizeof(Output)))
 	needs(PROFILE(img->profile))
 	writes(*out, heap)
 )
 {
-	const PngPicture p = { img->frame, img->width, img->height, img->profile.bytes, img->profile.size };
+	const PngPicture p = { img->frame, img->width, img->height, img->profile.bytes, img->profile.size, effort };
 	exchanged(p.w, p.h);
 	return png_write(&p, out) ? 0 : 413;
 }
@@ -191,7 +191,7 @@ PROMISE(
 	case RGBA_OUT:
 		return write_pixels(img, out);
 	case PNG_OUT:
-		return write_png(img, out);
+		return write_png(img, config->effort, out);
 	default:
 		return write_jpeg(img, config, out);
 	}

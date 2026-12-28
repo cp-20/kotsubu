@@ -79,6 +79,9 @@
   those from screenshots by 3 to 6 %. It depends on the picture whether its rows
   get filters, and small pictures get a more thorough search. This takes 0.1 to
   0.5 ms more in the mean. A few pictures get up to 14 % larger.
+- `effort` also works for PNG files. With `"fast"`, drawings and icons take 10 to
+  25 % less time and large photos 15 to 20 %, with files that are 1 to 5 % larger. With
+  `"small"`, drawings get 1 to 3 % smaller and take 25 to 50 % more time.
 - PNG files of patterns with a light gradient are much less often far too large.
   Of 2,106 pictures made for it, 135 instead of 680 have more than 1.5 times the
   bytes of the best way to write them. The worst still has 18 times as many. Of

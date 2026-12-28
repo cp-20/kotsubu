@@ -12,7 +12,7 @@ For each one, this page says what shows that it's right.
 | [Proven for all samples](#proven-for-all-samples) | 514 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 236 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 53 | A larger file, more time, or losses that aren't needed |
+| [Only a choice](#only-a-choice) | 54 | A larger file, more time, or losses that aren't needed |
 
 The checks fail when a new function is in none of these groups.
 
@@ -131,7 +131,7 @@ each way has a proof or a test of its own.
 
 | Functions | What checks each way |
 | --- | --- |
-| [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `best_known`, `match_beyond`, `add_found`, `scan` | They suggest places where the same bytes may have been before. `better_match` and `extend_match` compare them, and the memory proofs know that they are inside of the history. |
+| [deflate.c](../native/deflate.c): `costs_around`, `most_common`, `costs_for`, `gains_of`, `limited`, `slots_of`, `remember_place`, `note_rows`, `best_known`, `match_beyond`, `add_found`, `scan` | They suggest places where the same bytes may have been before. `better_match` and `extend_match` compare them, and the memory proofs know that they are inside of the history. |
 | [deflate-blocks.c](../native/deflate-blocks.c): `logs_of`, `entropy_of` | The fewest bits for some symbols in any code. If this were too high, a frame of an animation could get larger. |
 | [png-writer.c](../native/png-writer.c): `pixel_bits`, `sum_of`, `plain_cost`, `best_filter` | Filters of rows. There is a proof for each of them, `png_filtered`. |
 | [vp8l-any.c](../native/vp8l-any.c): `number_of`, `long_number`, `find_near`, `find_candidates` | Where the same pixels may have been before. `look_up`, `equal_pixels` and `equal_places` compare them. |

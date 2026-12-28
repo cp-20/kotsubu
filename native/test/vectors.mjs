@@ -117,7 +117,7 @@ const tested = {
 const choices = [
   ['They suggest places where the same bytes may have been before. `better_match` and `extend_match` compare them, and the memory proofs know that they '
     + 'are inside of the history.', {
-    'deflate.c': 'costs_around most_common costs_for gains_of limited slots_of remember_place best_known match_beyond add_found scan',
+    'deflate.c': 'costs_around most_common costs_for gains_of limited slots_of remember_place note_rows best_known match_beyond add_found scan',
   }],
   ['The fewest bits for some symbols in any code. If this were too high, a frame of an animation could get larger.', {
     'deflate-blocks.c': 'logs_of entropy_of',

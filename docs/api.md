@@ -211,7 +211,14 @@ Pillow opens them in mode `L` instead of `RGB`, and getRGB() of Java's ImageIO r
 pixels that are too bright, an old bug of Java. If this could be a problem, use
 `"baseline-jpeg"`, whose files always have three components.
 
-**PNG** has no losses, and ignores `quality`.
+**PNG** has no losses, and ignores `quality`. `effort` decides how long it looks for a short way to
+write the pixels:
+
+- With `"fast"`, drawings and icons take 10 to 25 % less time, large photos 15 to 20 %, and
+  screenshots 2 to 9 %. Files are 1 to 5 % larger, and up to 25 % if noise repeats itself. Like in all formats, smaller pictures are made with a shorter
+  filter, so they have slightly other pixels.
+- With `"small"`, drawings are 1 to 3 % smaller, and take 25 to 50 % more time. This only changes
+  pictures with up to 256 colors that aren't tiny.
 
 **WebP** has two ways to store a picture: without losses, and with losses, which is
 usually smaller for photos.
