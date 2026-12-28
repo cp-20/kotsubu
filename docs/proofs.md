@@ -337,6 +337,17 @@ No tool compares the statements of two provers. These links need a reader:
   stands for, for example [png-rows.h](../native/proofs/memory/png-rows.h).
 - A promise in C, a formula and a condition in Lean mean the same, where one names the
   other. For lossy WebP, that is the list in `Shown`.
+- For the small pictures in lossless WebP files, somebody has written two things again in
+  Lean: what [vp8l-picture.h](../native/vp8l-picture.h) promises about the reader
+  (`SMALL_FOLLOWED` there, `Told` in
+  [Vp8lReads.lean](../native/proofs/Spec/Vp8lReads.lean)), and what the reader tells the
+  program at each step (`follow_codeword()` in
+  [vp8l-follow.h](../native/proofs/memory/vp8l-follow.h), `step` in
+  [Vp8lSteps.lean](../native/proofs/Spec/Vp8lSteps.lean)).
+- The program there reads the codewords in `codewords[]` of
+  [vp8l-codes.h](../native/vp8l-codes.h). One proof says that the lengths of these codes
+  are those of the definition, and another one that the tables follow from the lengths. No
+  statement puts both together.
 - A function in the proofs of CBMC is the one with the same name in those of z3. Their
   arguments are the only link.
 - `put_smoothed()` does the same for all widths. z3 looks at rows that are 40 and 1234
