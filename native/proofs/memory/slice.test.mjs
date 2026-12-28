@@ -144,6 +144,15 @@ test("what a function writes doesn't include its conditions and sizes", () => {
     assert.deepEqual([...new Source(text).writes("f")].sort(), ["p", "p.a", "q"]);
 });
 
+test("a member with the same name in another structure doesn't count if the parameter has a type with a name", () => {
+    const writes = parameter => [...new Source(`# 1 "x.c"\ntypedef struct { int *list; } A;\ntypedef struct { int list[4]; } B;\nvoid f(${parameter}) __CPROVER_assigns(__CPROVER_object_whole(p->list)) { }\n`).writes("f")].sort();
+    assert.deepEqual(writes("int n, A *p"), ["p.list"]);
+    assert.deepEqual(writes("A *restrict p, int n"), ["p.list"]);
+    assert.ok(writes("B *const p").includes("p"));
+    // Nobody knows which one this is.
+    assert.ok(writes("struct c *p").includes("p"));
+});
+
 test("a function that writes several members of a structure writes those between the first and the last one, too", () => {
     const writes = target => {
         const text = `# 1 "x.c"\nstruct t { int in[2], out; };\nstruct s { int a; struct t b; int *c, d[4]; char e; };\nstruct u { int g; union { int h; struct { int i, j; }; }; };\nvoid f(struct s *p, int *q, int n) __CPROVER_assigns(${target}) { }\n`;

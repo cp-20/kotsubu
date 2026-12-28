@@ -380,7 +380,7 @@ export class Source {
 
     /** The names of what a function writes according to its promise. What a condition in front of that reads doesn't change, and neither does what a size depends on. */
     writes(name) {
-        const found = new Set(this.#promised(name).filter(c => c.word === "__CPROVER_assigns").flatMap(c => targets(c.text)).flatMap(target => [...this.#written([...words(target)])]));
+        const found = new Set(this.#promised(name).filter(c => c.word === "__CPROVER_assigns").flatMap(c => targets(c.text)).flatMap(target => [...this.#written([...words(target)], this.#pointees(name))]));
         // The members of a union have the same bytes.
         for (const place of [...found]) {
             const [of, member] = place.split(".");
@@ -390,15 +390,16 @@ export class Source {
     }
 
     /** What such a target is about. Only its first member has a name in it, but it can go on behind that: FIELDS(s, x, z) in lines.h also writes the members
-     *  between x and z. The type of s isn't known here, so this looks into all structures with such members. */
-    #written(list) {
+     *  between x and z. The type of s is only known if it's a parameter. Otherwise this looks into all structures with such members. */
+    #written(list, types) {
         const kind = list[0].word.match(/^__CPROVER_object_(whole|from|upto)$/)?.[1];
         // What an index depends on is only read.
         if (!kind) return places(joined(withoutIndices(list)));
         const [target, size = []] = split(list.slice(2, -1)), address = target[0].word === "&", inner = unwrapped(address ? target.slice(1) : target);
-        const own = places(joined(withoutIndices(target))), last = lastMember(inner), from = name => !name ? [] : this.#structures().map(({ body }) => body.slice(declaredIn(body, name))).filter(rest => rest[0]?.word === name);
+        const structuresOf = last => { const type = types.get(last && joined(unwrapped(last.of)).trim()), own = this.#structures().filter(s => type && s.name === type); return own.length ? own : this.#structures(); };
+        const own = places(joined(withoutIndices(target))), last = lastMember(inner), from = last => !last ? [] : structuresOf(last).map(({ body }) => body.slice(declaredIn(body, last.member))).filter(rest => rest[0]?.word === last.member);
         // The list of s->list + i is a part of s if it's an array, and somewhere else if it's a pointer.
-        const arrays = target.map((_, i) => target.slice(0, i + 1)).filter(list => from(lastMember(list)?.member).some(rest => rest[1].word === "["));
+        const arrays = target.map((_, i) => target.slice(0, i + 1)).filter(list => from(lastMember(list)).some(rest => rest[1].word === "["));
         const all = new Set([inner, ...arrays].flatMap(list => [...places(joined(withoutIndices(objectOf(list))))]));
         if (kind !== "upto") return address && last || arrays.length ? all : own;
         const about = word => given(size, w => w === word), sizes = about("sizeof"), counts = name => sizes.some(list => list.some(({ word }) => word === name)), bare = list => joined(list).replace(/\buint32_t\b|[() ]/g, "");
@@ -406,7 +407,7 @@ export class Source {
         if (bare(size) === `sizeof${bare(inner)}`) return own;
         // Nobody knows whether so many bytes are still in the array.
         if (!address || !last) return arrays.length ? all : own;
-        const structures = from(last.member), offsets = about("__builtin_offsetof").map(list => split(list)[1][0].word);
+        const structures = from(last), offsets = about("__builtin_offsetof").map(list => split(list)[1][0].word);
         if (!structures.length || !offsets.includes(last.member)) return all;
         // Without the size of the last member, it ends in front of that. Without a last member, it goes on up to the end.
         const end = offsets.find(name => name !== last.member) ?? (counts(last.member) ? last.member : ""), names = new Set(own);
@@ -421,7 +422,13 @@ export class Source {
         return found ? names : all;
     }
 
-    /** The words in the body of each structure and union, and which of both it is */
+    /** The names of the parameters that point to a structure with a name, and that name */
+    #pointees(name) {
+        const heads = (this.#places.get(name) ?? []).map(i => this.#parts[i]).map(p => plain(this.#text.slice(p.start, p.head).split("__CPROVER_")[0]));
+        return new Map(heads.flatMap(head => [...head.matchAll(/(\w+) ?\* ?(?:(?:const|restrict) )*(\w+) ?[,)]/g)].map(([, type, parameter]) => [parameter, type])));
+    }
+
+    /** The words in the body of each structure and union, its name, and which of both it is */
     #structures() {
         return this.#bodies ??= (() => {
             const list = [...words(this.#text)], found = [], open = [];
@@ -430,7 +437,7 @@ export class Source {
                 if (word !== "}") continue;
                 const from = open.pop(), before = list.slice(Math.max(0, from - 12), from).map(w => w.word).join(" ");
                 const kind = before.match(/\b(struct|union)( __attribute__ \( \( .* \) \))?( \w+)?$/)?.[1];
-                if (kind) found.push({ body: list.slice(from + 1, i), union: kind === "union" });
+                if (kind) found.push({ body: list.slice(from + 1, i), union: kind === "union", name: list[i + 1]?.word });
             }
             return found;
         })();
