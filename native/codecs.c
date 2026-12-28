@@ -478,6 +478,31 @@ PROMISE(
 	return !result && to.look && to.all >> 24 != 255 ? NOT_OPAQUE : result;
 }
 
+/* Reduce brightness and colors of an opaque lossy picture apart from each other. */
+static int
+read_webp_planes(Image *img, const WebpPicture *p, int w, int h, int orientation, int jpeg)
+PROMISE(
+	needs(object(img, sizeof(Image)) && SIDES(img) && w == img->width && h == img->height && img->planes == NULL && img->frame == NULL)
+	needs(img->len <= 1 << 28 && object(img->src, img->len) && PICTURE(*p, img->len) && orientation >= 1 && orientation <= 8)
+	writes(img->width, img->height, img->whole_colors, pointer(img->planes), pointer(img->frame), heap)
+)
+{
+	/* For JPEG files with a color for 2 × 2 pixels, the writer has to see the pixels: see sharp-colors.h. */
+	const int pixels = jpeg && !img->whole_colors;
+	img->whole_colors |= pixels;
+	int status = prepare_planes(img, orientation);
+	if (!status)
+		status = webp_read_planes(img->src, p, w, h, orientation, !jpeg ? FOR_WEBP : pixels ? FOR_PIXELS : FOR_JPEG, img->planes);
+	if (pixels) {
+		if (!status && !(status = new_frame(img)))
+			vp8_colored_pixels(img->planes, planes_bytes(img) / 3, (img->width + 15) & ~15, img->width, img->height, img->frame);
+		free(img->planes);
+		img->planes = NULL;
+		img->whole_colors = 0;
+	}
+	return status;
+}
+
 static int
 read_webp(Image *img)
 PROMISE(
@@ -508,10 +533,10 @@ PROMISE(
 	if ((status = dimensions(img, f.w, f.h)))
 		return status;
 	const int w = img->width, h = img->height;
-	if (img->target == WEBP_OUT && !img->lossless && !img->careful && whole && !only.picture.lossless && !only.picture.translucent) {
-		status = prepare_planes(img, orientation);
-		return status ? status : webp_read_planes(img->src, &only.picture, w, h, orientation, img->planes);
-	}
+	/* At its full size, a picture gets to a JPEG file faster through pixels. */
+	const int jpeg = (img->target == JPEG_OUT || img->target == BASELINE_OUT) && img->resized;
+	if ((jpeg || (img->target == WEBP_OUT && !img->lossless)) && !img->careful && whole && !only.picture.lossless && !only.picture.translucent)
+		return read_webp_planes(img, &only.picture, w, h, orientation, jpeg);
 	status = read_webp_pixels(img, &only, f.w, f.h, orientation, only.picture.translucent || !whole);
 	if (status != NOT_OPAQUE)
 		return status;

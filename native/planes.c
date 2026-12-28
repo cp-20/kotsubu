@@ -15,7 +15,7 @@
 
 /* The sums of the weights. WebP files have 219 / 255 of the range of JPEG files
  * for brightness, above 16, and 224 / 255 for colors, around 128. */
-enum { ONE = 1 << 14, LUMA_ONE = 14071, COLOR_ONE = 14392 };
+enum { ONE = 1 << 14, LUMA_ONE = 14071, COLOR_ONE = 14392, FROM_LUMA_ONE = 19077, FROM_COLOR_ONE = 18651 };
 
 /* ---- Kernels ---- */
 
@@ -150,6 +150,32 @@ PROMISE(
 #define FOUR_COLUMNS(out, stride, w) (PRODUCT(ROUND_UP(w, 8), stride) <= 1 << 27 && \
 	object(out, PRODUCT(ROUND_UP(w, 8), stride) - (stride) + 4))
 
+/* What the weights for a new column add up to */
+static int
+range_one(enum Range range)
+{
+	return range == WEBP_BRIGHTNESS ? LUMA_ONE : range == WEBP_COLORS ? COLOR_ONE : range == FROM_BRIGHTNESS ? FROM_LUMA_ONE : range == FROM_COLORS ? FROM_COLOR_ONE : ONE;
+}
+
+/* What is added to a new sample, in parts of 1 << 20: half of one to round it, and what keeps
+ * black and gray where they belong. */
+static int
+range_start(enum Range range)
+{
+	const int half = 1 << 19;
+	switch (range) {
+	case WEBP_BRIGHTNESS:
+		return (16 << 20) + half;
+	case FROM_BRIGHTNESS:
+		return half - 16 * 64 * FROM_LUMA_ONE;
+	case WEBP_COLORS:
+	case FROM_COLORS:
+		return (128 << 20) - 128 * 64 * range_one(range) + half;
+	default:
+		return half;
+	}
+}
+
 INLINE void
 add_columns(const Plane *p, int pairs, uint8_t *out)
 {
@@ -160,8 +186,7 @@ add_columns(const Plane *p, int pairs, uint8_t *out)
 	const uint32_t stride = p->stride;
 	const enum Range range = p->range;
 	int turn = p->turn;
-	const vec start = range == JPEG_RANGE ? SPLAT32(1 << 19) : range == WEBP_BRIGHTNESS ? SPLAT32((16 << 20) + (1 << 19))
-		: SPLAT32((128 << 20) - 128 * 64 * COLOR_ONE + (1 << 19));
+	const vec start = wasm_i32x4_splat(range_start(range));
 	/* The lobes of the kernel can leave the range. Without that, flat white
 	 * and black areas stay flat. */
 	const vec least = range == WEBP_BRIGHTNESS ? SPLAT8(16) : SPLAT8(0), most = range == WEBP_BRIGHTNESS ? SPLAT8((int8_t) 235) : SPLAT8(-1);
@@ -507,11 +532,11 @@ plane_new(Side x, Side y, int orientation, int half, enum Range range, const Pla
 	/* Orientations 2, 3, 7 and 8 mirror rows, and 3, 4, 6 and 7 columns. */
 	const int mirror = 0x18c >> orientation & 1, flip = 0xd8 >> orientation & 1;
 	half = !!half;
-	const Lanczos across = side_axis(x, half, mirror, range == JPEG_RANGE ? ONE : range == WEBP_BRIGHTNESS ? LUMA_ONE : COLOR_ONE);
+	const Lanczos across = side_axis(x, half, mirror, range_one(range));
 	const Lanczos down = side_axis(y, half, flip, ONE);
 	*p = (Plane) { .x = x, .y = y, .from = x.from, .w = across.to, .h = down.to, .half = half, .mirror = mirror, .flip = flip,
 		.turn = orientation >= 5, .range = range, .out = out, .stride = stride };
-	p->copy = !mirror && across.step == 1 && down.step == 1 && !down.first && x.from == p->w && y.from == p->h;
+	p->copy = range < FROM_BRIGHTNESS && !mirror && across.step == 1 && down.step == 1 && !down.first && x.from == p->w && y.from == p->h;
 	const int ready = p->copy ? !p->turn || (p->lines = calloc(planned_each(8, ROUND_UP(p->w, 8), PLAN_PLANE_LINES(p->w)))) :
 		prepare_tables(p, &across, &down, mirror, like) && (p->sums = calloc(planned_each(SUMS_BYTES(p), 1, PLAN_PLANE_SUMS(p->from))));
 	if (!ready) {

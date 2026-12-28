@@ -45,20 +45,18 @@ levels(vec a, vec b)
 	return wasm_i16x8_shr(wasm_i16x8_add_sat(a, b), 6);
 }
 
-/* Sixteen pixels. Brightness goes from 16 to 235 and colors from 16 to 240 (ITU-R
+/* Sixteen pixels, from colors as spread() makes them. Brightness goes from 16 to 235 and colors from 16 to 240 (ITU-R
  * BT.601), so the factors are 255 / 219 for brightness, 1.402 and 1.772 times
  * 255 / 224 for red and blue, and for green what is left of the others. */
 INLINE void
-put_pixels(const uint8_t *light, const Sums *blue, const Sums *red, vec alpha, uint8_t *out)
+put_colored(const uint8_t *light, const vec u[2], const vec v[2], vec alpha, uint8_t *out)
 PROMISE(
-	needs(object(light, 16) && object(blue, sizeof(Sums)) && object(red, sizeof(Sums)) && object(out, 64))
+	needs(object(light, 16) && object(u, 32) && object(v, 32) && object(out, 64))
 	writes(bytes(out, 64))
 )
 {
 	const vec y = wasm_v128_load(light), zero = wasm_i8x16_const_splat(0);
-	vec u[2], v[2], b[2], g[2], r[2];
-	spread(blue, u);
-	spread(red, v);
+	vec b[2], g[2], r[2];
 	for (int i = 0; i < 2; i++) {
 		/* y times 128 */
 		const vec half = wasm_u16x8_shr(i ? zip_high8(zero, y) : zip_low8(zero, y), 1);
@@ -74,6 +72,20 @@ PROMISE(
 	wasm_v128_store(out + 16, zip_high16(bg, ra));
 	wasm_v128_store(out + 32, zip_low16(bg2, ra2));
 	wasm_v128_store(out + 48, zip_high16(bg2, ra2));
+}
+
+/* The same, from the sums around their colors */
+INLINE void
+put_pixels(const uint8_t *light, const Sums *blue, const Sums *red, vec alpha, uint8_t *out)
+PROMISE(
+	needs(object(light, 16) && object(blue, sizeof(Sums)) && object(red, sizeof(Sums)) && object(out, 64))
+	writes(bytes(out, 64))
+)
+{
+	vec u[2], v[2];
+	spread(blue, u);
+	spread(red, v);
+	put_colored(light, u, v, alpha, out);
 }
 
 /* The sums around the last samples of a row, of which there are `left` in `here`
@@ -166,4 +178,33 @@ vp8_pixels(const Vp8Rows *rows, int w, int h, int y, int count, const uint8_t *a
 	COUNTS(i, count, bytes(out, PRODUCT(count, stride)))
 		put_row(rows->y, line_start(y + i - rows->first, rows->room, rows->stride), colors_of(rows, rows->u, y + i, last),
 			colors_of(rows, rows->v, y + i, last), alpha ? alpha + line_start(i, count, w) : NULL, w, out + line_start(i, count, stride));
+}
+
+/* 16 samples of a color, minus 128 and times 256 */
+INLINE void
+own_colors(const uint8_t *samples, vec out[2])
+{
+	const vec signs = wasm_v128_xor(wasm_v128_load(samples), SPLAT8(-128)), zero = wasm_i8x16_const_splat(0);
+	out[0] = zip_low8(zero, signs);
+	out[1] = zip_high8(zero, signs);
+}
+
+void
+vp8_colored_pixels(const uint8_t *planes, uint32_t size, int plane_stride, int w, int h, uint8_t *out)
+{
+	const vec opaque = wasm_i8x16_const_splat(-1);
+	for (int y = 0; y < h; y++) {
+		const uint8_t *const light = planes + line_start(y, h, plane_stride), *const blue = light + size, *const red = blue + size;
+		uint8_t *const row = out + line_start(y, h, 4 * w);
+		for (int x = 0; x < w; x += 16) {
+			uint8_t last[64];
+			const int whole = w - x >= 16;
+			vec u[2], v[2];
+			own_colors(blue + x, u);
+			own_colors(red + x, v);
+			put_colored(light + x, u, v, opaque, whole ? row + 4 * x : last);
+			if (!whole)
+				memcpy(row + 4 * x, last, 4 * (size_t) (w - x));
+		}
+	}
 }

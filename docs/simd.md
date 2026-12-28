@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-794 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+797 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all samples](#proven-for-all-samples) | 503 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 219 | The same |
+| [Proven for all samples](#proven-for-all-samples) | 504 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 221 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 53 | A larger file, more time, or losses that aren't needed |
 
@@ -64,7 +64,7 @@ granted about the inputs, and which code makes sure of that.
 | [vp8/draw.h](../native/vp8/draw.h): `keep_changes`, `transform_block`, `spread_first`, `transform_blocks`, `change_block`, `predict_large`, `predicted`, `sum_sides`, `draw_large`, `draw_colors`, `draw_block`, `draw_small`, `last_column`, `keep_sides` | `lossy_decoded`, `lossy_changes`, `lossy_drawn`, `lossy_small`, `lossy_small_block`, `lossy_sides` |
 | [vp8/encoder.c](../native/vp8/encoder.c): `dc_then_ac`, `set_matrix`, `set_least`, `least_error`, `set_quantizers`, `columns_of`, `widen_light`, `widen_colors`, `store_light`, `store_colors`, `uneven_groups`, `import_single`, `import_opaque`, `import_colors`, `import_planes`, `add_lanes4`, `squares`, `score_submodes`, `least_score`, `right_pixels`, `sum16`, `large_edges`, `clamp_pixels`, `square`, `large_errors`, `large_prediction`, `best_of_four`, `residual`, `edge_of`, `surround`, `put_sides`, `put_levels`, `put_strong_levels`, `pixels_of`, `edge_mean` | `lossy_steps`, `lossy_import`, `lossy_single`, `lossy_submode`, `lossy_errors`, `lossy_edges`, `lossy_large`, `lossy_mean`, `lossy_choice`, `lossy_forward`, `lossy_quantize`, `lossy_rebuilt` |
 | [vp8/inverse.h](../native/vp8/inverse.h): `inverse_pass`, `differences`, `reconstruct` | `lossy_block`, `lossy_decoded`, `lossy_changes`, `lossy_rebuilt` |
-| [vp8/pixels.c](../native/vp8/pixels.c): `sums`, `spread`, `levels`, `put_pixels`, `end_sums`, `put_row` | `lossy_pixels` |
+| [vp8/pixels.c](../native/vp8/pixels.c): `sums`, `spread`, `levels`, `put_colored`, `put_pixels`, `end_sums`, `put_row` | `lossy_pixels` |
 | [vp8/predict.h](../native/vp8/predict.h): `smooth_edge`, `predict_dc`, `predict_tm`, `predict_mode`, `predict_small`, `bottom_row` | `lossy_small`, `lossy_small_block`, `lossy_prediction`, `lossy_submode`, `lossy_sides`, `lossy_edges` |
 | [vp8/smooth.h](../native/vp8/smooth.h): `smoothing_of`, `difference`, `largest_step`, `look_at_seam`, `eighth`, `smooth_inner`, `smooth_outer`, `smooth_lines`, `turn`, `turn_block`, `turn_half`, `turn_brightness`, `turn_colors`, `load_columns`, `store_columns`, `put_plain`, `put_smoothed` | `lossy_limits`, `lossy_seam`, `lossy_placed`, `lossy_columns`, `lossy_turned` |
 | [vp8/tokens.h](../native/vp8/tokens.h): `stretched`, `split`, `put_answers`, `place_of`, `make_small`, `make_large` | `lossy_answers`, `lossy_answers2`, `lossy_put` |
@@ -100,7 +100,7 @@ which sanitizers can check.
 | [tiff-lzw.c](../native/tiff-lzw.c): `put_string`, `read_batches`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/tokens.h](../native/vp8/tokens.h): `level_tables`, `read_quickly` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
 | [vp8l-codes.c](../native/vp8l-codes.c): `list_first`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `look_up_places` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
-| [webp-animation.c](../native/webp-animation.c): `draw_row` | [webp.c](../native/test/webp.c) | The canvases of animations that libwebpdemux draws |
+| [webp-animation.c](../native/webp-animation.c): `draw_row`<br>[vp8/pixels.c](../native/vp8/pixels.c): `own_colors`, `vp8_colored_pixels` | [webp.c](../native/test/webp.c) | The canvases of animations that libwebpdemux draws, and the exact colors of random samples in floating point |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `kernel_values`, `correct_ends`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |
 | [zlib-reader.c](../native/zlib-reader.c): `sort_32`, `put_same`, `load_16`, `store_16`, `copy_short`, `store_twice`, `near_pattern`, `copy_near`, `put_token` | [zlib.c](../native/test/zlib.c) | The bytes that zlib-ng decompresses |

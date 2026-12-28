@@ -28,3 +28,12 @@ PROMISE(
 	needs(stride == 4 * w && object(out, PRODUCT(count, stride)))
 	writes(bytes(out, PRODUCT(count, stride)))
 );
+
+/* Write w × h opaque BGRA pixels, from three planes with a sample for each pixel. These are `size`
+ * bytes apart, and their rows are complete blocks of 16. */
+void vp8_colored_pixels(const uint8_t *planes, uint32_t size, int plane_stride, int w, int h, uint8_t *out)
+PROMISE(
+	needs(w >= 1 && w <= 1 << 14 && h >= 1 && h <= 1 << 14 && plane_stride >= ((w + 15) & ~15) && plane_stride <= 1 << 14)
+	needs(size >= PRODUCT(h, plane_stride) && size <= 1 << 28 && object(planes, 3 * size) && object(out, PRODUCT(h, 4 * w)))
+	writes(bytes(out, PRODUCT(h, 4 * w)))
+);

@@ -44,6 +44,12 @@
   photos with a width of 360 pixels are 4 to 7 % smaller and look the same. With 1000
   pixels they are about 10 % smaller, and their score is up to 1.5 points lower. Drawings
   and screenshots with a quality of 60 to 80 are up to 3 % larger and look better.
+- Photos in lossy WebP files become smaller JPEG files in about 27 % less time (60
+  photos of 0.8 megapixels to 360 pixels, median, AMD EPYC). Their colors no longer
+  become RGB at full size. So thin colored lines come closer to those in the picture
+  from which the WebP file was made. These JPEG files are about 1 % larger at quality
+  80, and 3 % at 90. To WebP, such photos take about 7 % less time, and those files
+  are about 1 % larger.
 - Progressive JPEG files are read faster. Photos of 1 to 6 megapixels take about 9 % less
   time to become WebP files with a width of 360 pixels.
 - Small JPEG files need fewer tables, with the same pixels. At quality 80, those of

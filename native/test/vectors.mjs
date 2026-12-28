@@ -90,8 +90,9 @@ const tested = {
     'vp8l-codes.c': 'list_first',
     'vp8l-symbols.c': 'look_up_places',
   }],
-  webp: ['The canvases of animations that libwebpdemux draws', {
+  webp: ['The canvases of animations that libwebpdemux draws, and the exact colors of random samples in floating point', {
     'webp-animation.c': 'draw_row',
+    'vp8/pixels.c': 'own_colors vp8_colored_pixels',
   }],
   weights: ['The kernels in floating point', {
     'lanczos.c': 'lanczos kernel_values correct_ends weigh_samples lanczos_table',

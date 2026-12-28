@@ -166,7 +166,7 @@ main(int argc, char **argv)
 		const int color = some(2), per = 1 << some(5);
 		const double before = color && to % 2 && some(2) ? .5 : 0;
 		const int all = (from + per - 1) / per;
-		check_lanczos(lanczos_axis(all, color ? (to + 1) / 2 : to, from * (1 + color), per * to, before, (int[]) { ONE, 14071, 14392 }[some(3)]), all, 1, before, 0);
+		check_lanczos(lanczos_axis(all, color ? (to + 1) / 2 : to, from * (1 + color), per * to, before, (int[]) { ONE, 14071, 14392, 19077, 18651 }[some(5)]), all, 1, before, 0);
 	}
 	printf("weights: %d tables, sums up to %.5f wrong, absolute weights up to %.3f times as large\n", 4 * n, errors.most, absolute);
 	return finish();

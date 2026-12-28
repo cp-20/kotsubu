@@ -21,8 +21,9 @@ typedef struct {
 
 /* What the values of a result mean. The samples are those of JPEG files, which
  * use all values of a byte. With JPEG_RANGE nothing changes, so that is also for
- * lossy WebP files that become new ones. */
-enum Range { JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS };
+ * lossy WebP files that become new ones. FROM_...: the samples are those of a
+ * lossy WebP file, which use fewer values, and the result is a JPEG file. */
+enum Range { JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS, FROM_BRIGHTNESS, FROM_COLORS };
 
 /* The weights of two adjacent source samples, or rows, for each of two new ones */
 typedef struct {

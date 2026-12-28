@@ -270,17 +270,18 @@ static long planes_read, planes_plain;
 
 /* Reduce a plane that the library has decoded. */
 static uint8_t *
-reduce(const uint8_t *in, int stride, int color, const WebpPicture *p, int w, int h, int orientation, uint8_t *out, int out_stride)
+reduce(const uint8_t *in, int stride, int color, const WebpPicture *p, int w, int h, int orientation, enum PlanesFor use, uint8_t *out, int out_stride)
 {
 	const int per = 1 + color, from_w = (p->w + color) / per, from_h = (p->h + color) / per, room = from_w + 15;
 	uint8_t *const rows = calloc(from_h + 1, room);
 	for (int y = 0; y < from_h; y++)
 		memcpy(rows + (size_t) y * room, in + (size_t) y * stride, from_w);
-	Plane *const plane = plane_new((Side) { p->w, w, 1, per, from_w }, (Side) { p->h, h, 1, per, from_h }, orientation, color, JPEG_RANGE, NULL, out, out_stride);
+	Plane *const plane = plane_new((Side) { p->w, w, 1, per, from_w }, (Side) { p->h, h, 1, per, from_h }, orientation, color && use == FOR_WEBP,
+		use != FOR_JPEG ? JPEG_RANGE : color ? FROM_COLORS : FROM_BRIGHTNESS, NULL, out, out_stride);
 	plane_rows(plane, rows, room, 0, from_h);
 	plane_free(plane);
 	free(rows);
-	return out + (size_t) out_stride * vp8_rows(orientation >= 5 ? w : h) / per;
+	return out + (size_t) out_stride * vp8_rows(orientation >= 5 ? w : h) / (use == FOR_WEBP ? per : 1);
 }
 
 /* How many of the levels for smoothing are weaker than this. The file is right. */
@@ -310,10 +311,11 @@ check_planes(File f)
 	/* Many get so small that the edges of blocks can stay. */
 	const int same = some(3) == 0, small = some(2), orientation = some(2) ? 1 : 1 + some(8);
 	const int w = same ? p->w : 1 + (int) some(small ? (2 * p->w + 4) / 5 : p->w), h = same ? p->h : 1 + (int) some(small ? (2 * p->h + 4) / 5 : p->h);
-	const int stride = vp8_stride(orientation >= 5 ? h : w);
-	const size_t size = (size_t) stride * vp8_rows(orientation >= 5 ? w : h) / 2 * 3;
+	const enum PlanesFor use = some(3);
+	const int stride = vp8_stride(orientation >= 5 ? h : w), whole = use != FOR_WEBP, color_out = whole ? stride : stride / 2;
+	const size_t size = (size_t) stride * vp8_rows(orientation >= 5 ? w : h) / 2 * (whole ? 6 : 3);
 	uint8_t *const planes = malloc(size), *const expected = malloc(size);
-	const int status = webp_read_planes(f.data, p, w, h, orientation, planes);
+	const int status = webp_read_planes(f.data, p, w, h, orientation, use, planes);
 	/* Both readers get just the VP8 chunk. The library may refuse the chunks before it. */
 	WebPDecoderConfig c;
 	if (!WebPInitDecoderConfig(&c))
@@ -330,9 +332,9 @@ check_planes(File f)
 	else if (y && (found_w != p->w || found_h != p->h))
 		fail("%d x %d: libwebp finds %d x %d", p->w, p->h, found_w, found_h);
 	else if (y) {
-		uint8_t *to = reduce(in->y, in->y_stride, 0, p, w, h, orientation, expected, stride);
-		to = reduce(in->u, in->u_stride, 1, p, w, h, orientation, to, stride / 2);
-		reduce(in->v, in->v_stride, 1, p, w, h, orientation, to, stride / 2);
+		uint8_t *to = reduce(in->y, in->y_stride, 0, p, w, h, orientation, use, expected, stride);
+		to = reduce(in->u, in->u_stride, 1, p, w, h, orientation, use, to, color_out);
+		reduce(in->v, in->v_stride, 1, p, w, h, orientation, use, to, color_out);
 		if (!mixed && memcmp(planes, expected, size))
 			fail("%d x %d to %d x %d, orientation %d: other planes", p->w, p->h, w, h, orientation);
 		planes_read += !mixed;
@@ -341,6 +343,28 @@ check_planes(File f)
 	WebPFreeDecBuffer(&c.output);
 	free(planes);
 	free(expected);
+}
+
+/* Pixels from planes that have a color for each of them, compared with the exact ones */
+static void
+check_colored(void)
+{
+	const int w = 1 + some(70), h = 1 + some(5), stride = ((w + 15) & ~15) + 16 * some(2);
+	const size_t size = (size_t) stride * (h + some(3)), count = (size_t) w * h;
+	uint8_t *const planes = malloc(3 * size), *const out = malloc(4 * count);
+	for (size_t i = 0; i < 3 * size; i++)
+		planes[i] = some(256);
+	vp8_colored_pixels(planes, size, stride, w, h, out);
+	for (size_t i = 0; i < count; i++) {
+		const size_t at = i / w * stride + i % w;
+		const double y = (planes[at] - 16) * 255 / 219., u = (planes[size + at] - 128) * 255 / 224., v = (planes[2 * size + at] - 128) * 255 / 224.;
+		const double red = y + 1.402 * v, blue = y + 1.772 * u, all[4] = { blue, (y - .299 * red - .114 * blue) / .587, red, 255 };
+		for (int c = 0; c < 4; c++)
+			if (fabs(fmin(fmax(all[c], 0), 255) - out[4 * i + c]) > .55)
+				fail("%d x %d: %d instead of %.2f at %d", w, h, out[4 * i + c], all[c], (int) i);
+	}
+	free(planes);
+	free(out);
 }
 
 /* An unknown chunk can come before the picture. libwebp doesn't expect it there. */
@@ -660,6 +684,8 @@ main(int argc, char **argv)
 	for (int i = 0; i < 20000; i++)
 		check_draw_row();
 	check_prefix();
+	for (int i = 0; i < 300; i++)
+		check_colored();
 	check_alpha_end();
 	printf("animations: %ld, with %ld frames to blend\n", movies, blended);
 	printf("webp: %ld files read, %ld refused, %ld unclear\n", accepted, refused, unclear);

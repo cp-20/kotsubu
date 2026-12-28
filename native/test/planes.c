@@ -11,7 +11,7 @@ samples(const Side *s, int pixels)
 	return (pixels * s->samples + s->per - 1) / s->per;
 }
 
-static Error errors[3];            /* for each range */
+static Error errors[5];            /* for each range */
 static int windows;
 
 /* Pass the source rows in groups. Only those which are still necessary are
@@ -58,6 +58,8 @@ static double
 in_range(double sample, enum Range range)
 {
 	switch (range) {
+	case FROM_BRIGHTNESS: return fmin(fmax((sample - 16) * 255 / 219, 0), 255);
+	case FROM_COLORS: return fmin(fmax(128 + (sample - 128) * 255 / 224, 0), 255);
 	case WEBP_BRIGHTNESS: return fmin(fmax(16 + sample * 219 / 255, 16), 235);
 	case WEBP_COLORS: return fmin(fmax(128 + (sample - 128) * 224 / 255, 0), 255);
 	default: return fmin(fmax(sample, 0), 255);
@@ -167,7 +169,7 @@ main(int argc, char **argv)
 			x.after = y.after = 1;
 		choose_samples(&x, half);
 		choose_samples(&y, half);
-		check(x, y, half, some(3), some(2) ? 1 : 1 + some(8));
+		check(x, y, half, some(5), some(2) ? 1 : 1 + some(8));
 	}
 	printf("planes: %d planes, %d of them reduced, errors up to %.3f (%.3f on average) for JPEG files, and %.3f (%.3f) and %.3f (%.3f) for WebP files\n",
 		n, windows, errors[JPEG_RANGE].most, root_mean_square(&errors[JPEG_RANGE]), errors[WEBP_BRIGHTNESS].most,

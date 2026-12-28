@@ -95,13 +95,17 @@ PROMISE(
 
 /* In promises: the bytes of three planes in complete macroblocks */
 #define REDUCED_SIZE(w, h) (PRODUCT(((h) + 15) & ~15, ((w) + 15) & ~15) / 2 * 3)
+/* What a reduced picture becomes: a lossy WebP file, or a JPEG file with a color for each pixel, or pixels. For these two, there
+ * are three planes of the same size, and the ones for pixels still have the range of WebP files. */
+enum PlanesFor { FOR_WEBP, FOR_JPEG, FOR_PIXELS };
 /* Reduce a lossy picture without transparency to w x h pixels, before its EXIF
- * orientation applies. Brightness and colors stay as they are, and go to `out`,
- * as vp8_add_planes() takes them. */
-int webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int orientation, uint8_t *out)
+ * orientation applies. Brightness and colors stay apart, and go to `out`, as
+ * vp8_add_planes(), jpeg_write_planes() or
+ * vp8_colored_pixels() takes them. */
+int webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int orientation, enum PlanesFor use, uint8_t *out)
 PROMISE(
 	needs(object(p, sizeof(*p)) && PICTURE(*p, 1 << 28) && p->w <= MOST_SAMPLES && p->h <= MOST_SAMPLES)
 	needs(object(file, p->data.at + p->data.size) && w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
-	needs(orientation >= 1 && orientation <= 8 && object(out, REDUCED_SIZE(orientation >= 5 ? h : w, orientation >= 5 ? w : h)))
+	needs(orientation >= 1 && orientation <= 8 && object(out, REDUCED_SIZE(orientation >= 5 ? h : w, orientation >= 5 ? w : h) * (use == FOR_WEBP ? 1 : 2)))
 	writes(whole(out), heap)
 );
