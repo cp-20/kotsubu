@@ -39,6 +39,10 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
   photos score 1.7 to 3.5 points higher in SSIMULACRA2 (medians). Single files can be much
   larger, by 74 % in the worst case that we found, at quality 90 and a width of 1000 pixels. It
   scored higher, too.
+- **Recordings of screens** keep [our limits for losses](docs/correctness.md#a-correct-result) better. We
+  checked up to 12 screens of each of the 30 public GIF recordings that both versions convert to a width of 360
+  pixels and that aren't transparent. With 0.3.0, 7 of them had a screen beyond these limits at quality
+  90, and 10 at 95. Now none has.
 
 ### Smaller files
 

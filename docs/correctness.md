@@ -91,7 +91,9 @@ rules](../native/proofs/Spec/Results.lean) count:
   the lossy parts, 2 × 2 pixels share one color. In the others, each pixel has its own. So
   the definition compares a pixel with both colors that the new picture gives for it, and the
   nearer one counts. **On fine stripes of different colors, you can therefore sometimes see
-  a rectangle that a later frame painted again.**
+  a rectangle that a later frame painted again.** We checked up to 12 screens of each of 50 public
+  recordings with a width of 360 pixels. At Q80 and Q90, all are right. At Q95, two recordings are beyond
+  the limits, by 10 %.
 - **How a file is cut into frames doesn't matter,** only what one sees. So a frame can leave
   out a change, if the screen stays close enough to the new picture. It's always the new
   picture that counts, so many small changes can't add up. [Small rests of the last
