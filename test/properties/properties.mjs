@@ -563,28 +563,22 @@ function noOldColors(shown, screen, w, h, most, k) {
 }
 
 /** What a frame of a lossy animation leaves out looks like what has been there since a frame painted it. A quarter of the step for waves may be missing in the brightness and in both colors of a pixel,
- *  and half as much in the means of 2 × 2 pixels (slack_of() in native/slack.h). With `means`, only these have colors: each pixel shows
- *  the one that its 2 × 2 pixels had when a frame painted it. */
+ *  and half as much in the means of 2 × 2 pixels (slack_of() in native/slack.h). With `means`, only these have colors: they show the one that they had
+ *  when a frame painted them. The first frames of such a file can be pixels, and paint only some of the four. Then it's the mean of what the screen shows. */
 function nobodySees(stored, wanted, w, h, step, means) {
     const last = wanted[0].slice(), offs = (now, old) => video.map(weight => weight.reduce((sum, v, b) => sum + v * ((now >>> 8 * b & 255) - (old >>> 8 * b & 255)), 0));
     const near = (now, old) => now === old || Math.max(now, old) < 0x1000000 || now >>> 24 === old >>> 24 && offs(now, old).every((off, c) => c && means || Math.abs(off) <= step / 4 + 1.5);
     // A painted pixel gets its new color, or the one before if nobody sees a difference. So there can be several colors of which each may be there.
-    const others = new Map(), at2 = i => (Math.floor(i / w) >> 1) * (w + 1 >> 1) + (i % w >> 1), tints = means ? wanted.map(screen => tintsOf(screen, w, h)) : [], times = new Map();
-    const tinted = (i, k) => { const g = 2 * at2(i); return (times.get(i) ?? [0]).filter(j => [0, 1].every(c => Math.abs(tints[k][g + c] - tints[j][g + c]) <= step / 8 + 1.5)); };
+    const others = new Map(), at2 = i => (Math.floor(i / w) >> 1) * (w + 1 >> 1) + (i % w >> 1), tints = means ? wanted.map(screen => tintsOf(screen, w, h)) : [], groups = means ? Array.from({ length: tints[0].length / 2 }, (_, g) => [tints[0].slice(2 * g, 2 * g + 2)]) : [];
     for (let k = 1; k < wanted.length; k++) {
-        const { x, y, w: across, h: down, blend, lossy, alpha, pixels } = stored[k], sums = new Float64Array(3 * (w + 1 >> 1));
+        const { x, y, w: across, h: down, blend, lossy, alpha, pixels } = stored[k], sums = new Float64Array(3 * (w + 1 >> 1)), shows = means && last.slice(), fresh = new Uint8Array(groups.length);
         for (let i = 0; i < w * h; i++) {
             const column = i % w, row = Math.floor(i / w), now = wanted[k][i], old = last[i];
             if (means || now !== old || others.has(i)) {
                 const at = (row - y) * across + column - x, inside = column >= x && column < x + across && row >= y && row < y + down;
                 const painted = inside && (!blend || (lossy ? alpha?.[at] ?? 255 : pixels[at] >>> 24)), may = [old, ...others.get(i) ?? []].filter(p => near(now, p));
                 insist(painted || may.length, `the pixel (${column}, ${row}) of frame ${k} stays ${hex(old)} instead of ${hex(now)}`);
-                if (means) {
-                    // Which pictures can have given this pixel its color?
-                    const from = tinted(i, k);
-                    insist(painted || from.length, `the color of the pixel (${column}, ${row}) of frame ${k} stays ${hex(old)} instead of ${hex(now)}`);
-                    times.set(i, painted ? [k, ...from] : from);
-                }
+                if (means && painted) shows[i] = now, fresh[at2(i)] = 1;
                 if (painted && !may.includes(now)) may.unshift(now);
                 last[i] = may.shift();
                 if (may.length) others.set(i, may); else others.delete(i);
@@ -597,6 +591,15 @@ function nobodySees(stored, wanted, w, h, step, means) {
                 sums.fill(0);
             }
         }
+        if (!means) continue;
+        // Which colors can each group have on the screen, and is one of them close enough to the right one?
+        const mixed = tintsOf(shows, w, h);
+        groups.forEach((colors, g) => {
+            if (fresh[g]) colors.unshift(mixed.slice(2 * g, 2 * g + 2));
+            groups[g] = colors.filter(color => color.every((v, c) => Math.abs(v - tints[k][2 * g + c]) <= step / 8 + 1.5));
+            const across = w + 1 >> 1;
+            insist(groups[g].length, `the color of the 2 × 2 pixels at (${2 * (g % across)}, ${2 * Math.floor(g / across)}) of frame ${k} stays ${colors.at(-1).map(v => v.toFixed(1)).join(", ")} instead of ${[...tints[k].slice(2 * g, 2 * g + 2)].map(v => v.toFixed(1)).join(", ")}`);
+        });
     }
 }
 
