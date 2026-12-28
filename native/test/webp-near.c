@@ -224,12 +224,12 @@ new_colors(Pixel *would, const uint32_t *old, int w, int h)
 	int few = 1;
 	s->steps = STEPS * w * h;
 	for (int y = 0; few && y < h; y++)
-		few = count_row(s, old + y * w, old + (y ? y - 1 : y) * w, old + (y + 1 < h ? y + 1 : y) * w, w);
+		few = count_row(s, old, w * h, y * w, y ? w : 0, y + 1 < h ? w : 0, w);
 	const int all = few && (merge_shades(s) || s->steps > 0);
 	stopped += s->steps <= 0;
 	few = few || s->steps < 0 ? 1 : 0;
 	for (int i = 0; i < w * h; i++)
-		would[i] = (Pixel) { old[i], all ? s->shades[s->places[place_of(s, old[i])] - 1].to : old[i], i };
+		would[i] = (Pixel) { old[i], all ? s->shades[s->places[place_of(s, old[i])]].to : old[i], i };
 	free(s);
 	return all ? 1 : few ? -1 : 0;
 }
