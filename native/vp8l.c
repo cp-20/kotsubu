@@ -1585,11 +1585,12 @@ PROMISE(
 }
 
 /* Put the colors of a picture in an order with small differences, and find the
- * rank of each one: sorted, or each one next to the nearest, whatever makes the
- * table shorter. Returns 255 if all of them are opaque.
+ * rank of each one. They are sorted, or with `near` each one can also be next to
+ * the nearest, if this makes the table shorter. For each frame of an animation
+ * that takes too long. Returns 255 if all of them are opaque.
  * Proof: z3 */
 static uint32_t
-sort_colors(const Vp8l *v, uint32_t *colors, uint8_t *ranks)
+sort_colors(const Vp8l *v, int near, uint32_t *colors, uint8_t *ranks)
 PROMISE(
 	needs(object(v, sizeof(Vp8l)) && object(colors, sizeof(*colors) * LITERALS) && object(ranks, LITERALS) && VP8L_COUNT(v))
 	writes(whole(colors), whole(ranks))
@@ -1605,7 +1606,7 @@ PROMISE(
 	list_colors(v, order THIS_COLOR);
 	sort(order, count THIS_COLOR);
 	const uint32_t opaque = divide_order(order, count, colors, from THIS_COLOR);
-	if (count > 2) {
+	if (near && count > 2) {
 		memcpy(other, colors, sizeof(other));
 		memcpy(places, from, sizeof(places));
 		chain_colors(other, places, count THIS_COLOR);
@@ -1699,7 +1700,7 @@ PROMISE(
 	 * by the first use. Only their codes are different ones. */
 	uint32_t colors[LITERALS], sorted_uses[GREENS] = { 0 }, sorted_codes[SYMBOLS] = { 0 };
 	uint8_t ranks[LITERALS];
-	const uint32_t opaque = sort_colors(v, colors, ranks);
+	const uint32_t opaque = sort_colors(v, 0, colors, ranks);
 	const int count = repeat_last(colors, v->count);
 	for (int i = 0; i < GREENS; i++)
 	COUNTS(i, GREENS, whole(sorted_uses))
@@ -1747,7 +1748,7 @@ PROMISE(
 	/* Colors in order have small differences, and so do the symbols of their indices. */
 	uint32_t colors[LITERALS];
 	uint8_t ranks[LITERALS] = { 0 }, symbols[LITERALS];
-	const uint32_t opaque = sort_colors(v, colors, ranks);
+	const uint32_t opaque = sort_colors(v, 1, colors, ranks);
 	Bits b = { out->data + start, 0, 0 };
 	write_table_head(&b, w, h, opaque == 255, colors, bits == 8 ? repeat_last(colors, v->count) : v->count);
 	for (int i = 0; i < LITERALS; i++)
