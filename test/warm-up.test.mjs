@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
+import sharp from "sharp";
 import { convert } from "kotsubu";
 import { bundle, compatibilityDate } from "../scripts/workerd.mjs";
 import { chunk, movie, svg } from "./inputs.mjs";
@@ -26,6 +27,19 @@ function photo(w, h) {
     return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND")]);
 }
 
+// A recording in which two small parts move over noise. It gets smaller by the same factor as the one of the
+// warm-up, because the most common factors have loops of their own.
+async function recording() {
+    const w = 420, h = 240, frames = 12, pixels = Buffer.alloc(3 * w * h * frames);
+    for (let i = 0, seed = 1; i < pixels.length; i++) {
+        const frame = Math.floor(i / (3 * w * h)), at = i % (3 * w * h), x = Math.floor(at / 3) % w, y = Math.floor(at / (3 * w)), from = 40 + 6 * frame;
+        const moves = frame && (x < 60 && y >= from && y < from + 40 || x > 340 && y >= from + 80 && y < from + 120);
+        seed = Math.imul(seed, 69069) + 1;
+        pixels[i] = moves || !frame ? 60 + (x >> 2) + (seed >>> 26) : pixels[at];
+    }
+    return sharp(pixels, { raw: { width: w, height: h * frames, channels: 3, pageHeight: h } }).gif({ dither: 0, delay: Array(frames).fill(50) }).toBuffer();
+}
+
 // The first conversions of an isolate take several times as long if V8 has to
 // compile the code for them. So warmUp() has to reach what common pictures use.
 // It misses that if a limit in the native code changes, such as the size from
@@ -38,7 +52,7 @@ test("after warmUp, common conversions find compiled code", async t => {
     const icon = (await convert(logo, { width: 128, format: "png" })).data;
     const large = photo(1000, 700), files = {
         "icon-png": icon, "icon-webp": (await convert(icon)).data,
-        "png": large, "gif": movie(), "svg": Buffer.from(svg),
+        "png": large, "gif": movie(), "recording": await recording(), "svg": Buffer.from(svg),
     };
     for (const [name, options] of Object.entries({
         "progressive": { format: "jpeg" }, "baseline": { format: "baseline-jpeg" }, "lossy": { quality: 80 }, "lossless": { quality: 100 },
@@ -51,7 +65,7 @@ test("after warmUp, common conversions find compiled code", async t => {
         await warmUp();
         for (const [name, file] of files) {
             console.log("=== " + name);
-            await convert(file, name.startsWith("icon-") ? {} : { width: 300, quality: 80 });
+            await convert(file, name.startsWith("icon-") ? {} : { width: 300, quality: name === "recording" ? 90 : 80 });
         }`;
     const output = execFileSync(process.execPath, ["--trace-wasm-compilation-times", "--input-type=module", "-e", code],
         { cwd: import.meta.dirname, encoding: "utf8", maxBuffer: 1 << 26 });

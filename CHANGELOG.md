@@ -174,6 +174,9 @@
   PNG file. Screenshots in PNG files take up to 0.2 ms longer, and drawings 0.2 to
   0.3 ms. The start of a Worker takes less time, too. `warmUp()` also leaves
   little garbage, so none of the first requests has to wait until V8 collects it.
+- The first recording after `warmUp()` takes about a fifth less time as a GIF file,
+  3 to 6 ms for most: V8 has optimized the code for them by then. For that, a
+  Worker needs 4 to 8 ms more to start.
 - Animations and very large pictures that need more than 16 MiB take 6 to 10 ms
   less, except for the first one. Kotsubu now keeps up to 32 MiB for the next
   picture. A small picture after them takes up to 2 ms less.

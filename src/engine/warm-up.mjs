@@ -40,42 +40,54 @@ const logo = text.encode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6
 // Everything that is common in other drawings
 const shapes = (width, height, paper) => text.encode(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 48 48" width="${width}" height="${height}"><title>a</title><defs><linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#08f"/><stop offset="1" stop-color="#fff" stop-opacity=".4"/></linearGradient><radialGradient id="b" cx="24" cy="24" r="20" gradientUnits="userSpaceOnUse"><stop offset=".2" stop-color="red"/><stop offset="1" style="stop-color:#ff0"/></radialGradient><clipPath id="c"><circle cx="24" cy="24" r="20"/></clipPath><path id="d" d="M4 40q8-8 16 0t16 0"/></defs>${paper}<g clip-path="url(#c)" transform="rotate(9 24 24)"><path fill="url(#a)" d="M0 0h48v48H0z"/><circle fill="url(#b)" cx="20" cy="18" r="12"/></g><g style="fill:none;stroke:#024;stroke-width:3" stroke-linecap="round" opacity=".8"><use xlink:href="#d"/><path d="M8 30 20 12C24 6 30 9 34 20A9 7 0 0 1 40 32" stroke-dasharray="6 3" stroke-linejoin="round"/></g><rect x="30" y="4" width="14" height="9" rx="3" fill="#0a5" fill-rule="evenodd"/><polygon points="4,4 12,4 8,11"/></svg>`);
 
-// Each GIF row starts with a clear code and has 63 pixels. Its 64 codes
-// of 9 bits fill exactly 72 bytes, so the row is a block of its own.
-function gifRow(first) {
+// A block of a GIF file with 63 pixels: a clear code, and a code for each of
+// them. These 64 codes of 9 bits fill exactly 72 bytes.
+function gifBlock(pixel) {
     const block = new Uint8Array(73);
     block[0] = 72;
     for (let i = 0; i < 64; i++) {
-        const code = i === 0 ? 256 : first === 255 ? 255 : first + i;
-        const byte = 1 + (i * 9 >> 3), shift = i & 7;
+        const code = i ? pixel(i - 1) : 256, byte = 1 + (i * 9 >> 3), shift = i & 7;
         block[byte] |= code << shift;
         block[byte + 1] |= code >> (8 - shift);
     }
     return block;
 }
 
-// Two stripes move over a gradient or over nothing. The gap between
-// them lets the WebP writer use a mask for the unchanged squares.
-function animation(clear) {
-    const height = 48, frames = 3, stripe = gifRow(128), background = gifRow(clear ? 255 : 0);
-    const file = new Uint8Array(1024 + frames * (32 + height * stripe.length));
-    let at = 0;
+// A recording whose first frame is noise, because only one with losses is
+// followed by what most recordings need. In the others, two parts move, and the
+// gap between them lets the WebP writer use a mask for the unchanged squares.
+// There are enough of them to be coded in groups. The last one has a palette of
+// its own, as each frame of many recordings does.
+function recording() {
+    const height = 64, frames = 10, clear = gifBlock(() => 255), noise = [];
+    let at = 0, random = 1;
+    for (let i = 0; i < 13; i++) noise.push(gifBlock(x => {
+        random = random >> 1 ^ -(random & 1) & 0x20000029;
+        return 40 + x + (random & 31);
+    }));
+    const file = new Uint8Array(2048 + frames * (32 + 2 * height * clear.length));
     function add(bytes) {
         file.set(bytes, at);
         at += bytes.length;
     }
-    add([71, 73, 70, 56, 57, 97, 63, 0, height, 0, 0xf7, 0, 0]);
+    add([71, 73, 70, 56, 57, 97, 126, 0, height, 0, 0xf7, 0, 0]);
     for (let i = 0; i < 256; i++) {
         file[at++] = i;
         file[at++] = 255 - i;
         file[at++] = i >> 1;
     }
-    add([33, 255, 11, ...text.encode("NETSCAPE2.0"), 3, 1, 0, 0, 0]);
     for (let frame = 0; frame < frames; frame++) {
-        add([33, 249, 4, clear ? 9 : 4, 5, 0, 255, 0, 44, 0, 0, 0, 0, 63, 0, height, 0, 0, 8]);
-        for (let y = 0; y < height; y++) {
-            const d = y - 2 * frame;
-            add(d >= 0 && d % 36 < 3 ? stripe : background);
+        const last = frame === frames - 1;
+        add([33, 249, 4, 5, 5, 0, 255, 0, 44, 0, 0, 0, 0, 126, 0, height, 0, last ? 0x87 : 0]);
+        if (last) {
+            file.copyWithin(at, 13, 13 + 768);
+            file[at] = 9; // One other color is enough
+            at += 768;
+        }
+        file[at++] = 8;
+        for (let y = 0; y < height; y++) for (let part = 0; part < 2; part++) {
+            const top = 2 * frame + (part === (frame & 1) ? 0 : 30), moves = y >= top && y < top + 16;
+            add(frame && !moves ? clear : noise[(5 * part + y + 3 * frame) % 13]);
         }
         add([2, 1, 1, 0]); // End code 257, then the end of the blocks
     }
@@ -91,6 +103,9 @@ export async function warmUp(convert) {
     // request. This is a photo that gets smaller, and an SVG file.
     for (let i = 0; i < 3; i++) await make(large, 180);
     for (let i = 0; i < 2; i++) await make(drawing, 128);
+    // V8 optimizes the large functions for recordings in the third round. Until then, the first one would run slow code.
+    const screen = recording();
+    for (let i = 0; i < 3; i++) await make(screen, 90, undefined, 90);
     // Each result here is also the input of another conversion. PNG with the areas and lines of a screenshot
     await make(await make(shapes(528, 264, paper), undefined, "png"), 180);
     // JPEG at an eighth of its size, which small pictures of large photos need
@@ -102,9 +117,6 @@ export async function warmUp(convert) {
     await make(await make(large, 360), 60);
     await make(await make(large, 90, "png"), 60, "png");
     await make(await make(shapes(128, 128, paper), undefined, "webp", 100), 48);
-    // GIF, whose frames change everything or leave most of it as it is
-    await make(animation(false), 56);
-    await make(animation(true), 56);
     // Nearly every Worker reads the URL of its request. The first use of this class
     // takes 0.2 ms, which belongs to the start and not to that request.
     new URL("http://a/b").pathname;
