@@ -402,7 +402,7 @@ PROMISE(
 		return movie_add(s->movie, &now, duration, part, marks, lossy);
 	}
 	if (marks && s->shrink) {
-		const Rect new = shrink_update(s->shrink, bgra, part, marks, img->frame);
+		const Rect new = shrink_update(s->shrink, bgra, NULL, part, marks, img->frame);
 		return movie_add(s->movie, img, duration, new, movie_compares(s->movie) ? s->shrink->marks : NULL, (Rect) { 0 });
 	}
 	/* The others remove these colors anyway. */

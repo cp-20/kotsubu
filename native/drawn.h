@@ -14,7 +14,7 @@
 
 /* Add marks for these of 16 columns from x on. */
 INLINE void
-add_columns(uint16_t *marks, int x, unsigned columns)
+mark_columns(uint16_t *marks, int x, unsigned columns)
 PROMISE(
 	needs(x >= 0 && x < MOST_SAMPLES && columns <= 0xffff && object(marks + (x >> 4), 4))
 	writes(marks[x >> 4], marks[(x >> 4) + 1])
@@ -42,7 +42,7 @@ PROMISE(
 		const uint32_t p = in[x], now = blend ? over(p, out[x]) : p >> 24 ? p : 0;
 		faint |= ((now >> 24) + 1) & 254;
 		if (now != out[x])
-			add_columns(marks, column + x, 1);
+			mark_columns(marks, column + x, 1);
 		out[x] = now;
 	}
 	return faint != 0;
@@ -94,7 +94,7 @@ PROMISE(
 		for (int i = 0; i < 4; i++)
 		COUNTS(i, 4, bytes(out, 4 * w))
 			wasm_v128_store(out + x + 4 * i, now[i]);
-		add_columns(marks, column + x, changed);
+		mark_columns(marks, column + x, changed);
 	}
 	return faint | draw_each(out, in, x, w, blend, marks, column);
 }
@@ -114,12 +114,12 @@ PROMISE(
 	{
 		const vec left = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(wasm_v128_load(out + x), zero), wasm_i32x4_eq(wasm_v128_load(out + x + 4), zero));
 		const vec right = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(wasm_v128_load(out + x + 8), zero), wasm_i32x4_eq(wasm_v128_load(out + x + 12), zero));
-		add_columns(marks, column + x, wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(left, right)) ^ 0xffff);
+		mark_columns(marks, column + x, wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(left, right)) ^ 0xffff);
 	}
 	for (; x < w; x++)
 	LOOP(writes(x, whole(marks)) keeps(x >= 0 && x <= w) lessens(w - x))
 		if (out[x])
-			add_columns(marks, column + x, 1);
+			mark_columns(marks, column + x, 1);
 	memset(out, 0, 4 * w);
 }
 
