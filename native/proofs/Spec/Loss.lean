@@ -8,8 +8,8 @@ changed and why.
 
 - Version 3.1: on a screen of an animation, each pixel is compared with its own color or with the one that it shares, whichever is nearer
   (`shownPlanes`). Before, only a pixel that was equal to its source could count with its own color. So one that was 2 levels off could be
-  refused at 5 times the limit, next to pixels that share a color, although nobody sees a difference. This is for no optimization: it only
-  removes such false alarms, and all limits stay the same.
+  refused at 5 times the limit, next to pixels that share a color, although nobody sees a difference. This is for no optimization: it removes such false
+  alarms, and all limits stay the same. Some screens with a half-painted group change sides, in both directions.
 - Version 3: the smaller planes of a source end at 0 and 255, because brightness beyond black and white is no part of the picture. And planes also
   count if the picture keeps its size. Mistakes that were planted are refused as often as before, only a picture that is 2 levels too bright, about
   as much as the limit, passes a little more often (43 instead of 44 of 58 WebP files are refused).
