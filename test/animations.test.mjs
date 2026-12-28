@@ -264,6 +264,22 @@ for (const [side, colors, cell, clear, name] of [[1000, 16, 8, false, "on a larg
         for (const quality of [90, 95]) assert(Buffer.from((await convert(file, { format: "webp", quality })).data).equals(exact), `quality ${quality}`);
     });
 
+// Between two lines of text, many pixels stay the same. A frame with holes there would break the patterns of the letters.
+test("a new text on an opaque screen needs no more bytes than on a transparent one", async () => {
+    const w = 320, h = 160, some = random(7), letters = Array.from({ length: 60 }, () => Array.from({ length: 128 }, (_, i) => i % 8 > 0 && i > 7 && some(4) === 0)), text = Array.from({ length: 800 }, () => some(60));
+    const screen = (k, back) => {
+        const rows = Buffer.alloc((1 + 4 * w) * h);
+        for (let y = 0; y < h; y++)
+            for (let x = 0; x < w; x++) {
+                const letter = letters[text[((y >> 4) + k) * 40 + (x >> 3)]];
+                rows.set(letter[(y % 16) * 8 + x % 8] ? [224, 224, 224, 255] : back, y * (1 + 4 * w) + 1 + 4 * x);
+            }
+        return { x: 0, y: 0, w, h, rows, delay: 1, unit: 10, gone: 0, blend: 0 };
+    };
+    const [opaque, clear] = await Promise.all([[16, 16, 32, 255], [0, 0, 0, 0]].map(async back => (await convert(apngOf(w, h, { frames: Array.from({ length: 8 }, (_, k) => screen(k, back)) }), { format: "webp", quality: 80 })).data.length));
+    assert(opaque <= 1.05 * clear, `${opaque} and ${clear} bytes`);
+});
+
 // Such a pattern has many coefficients, but each takes less than half a bit. An estimate that doesn't know this takes the way without losses, with 4 times the bytes.
 test("an animation of a regular pattern isn't much larger than a still picture of it", async () => {
     const w = 256, h = 220, some = random(3), pattern = Array.from({ length: w * h }, (_, i) => 100 + 24 * (i % w + Math.floor(i / w) & 1) + 2 * some(4));

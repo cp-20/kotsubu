@@ -2970,15 +2970,17 @@ PROMISE(
 	const int few = !marks && palette_count((const uint8_t *) frame, w, h, 4 * w, 64, 0) <= 64;
 	const int most = few ? MOST_WORK : between(0, 256 * lossy / m->rate, MOST_WORK);
 	int blends = marks != NULL, work = take_part(frame, w, h, r, changed.y, marks, most, m->pixels);
-	/* Transparent pixels can't change what is on the screen. But the whole rectangle can replace it. */
-	if (work < 0 && blends && clear) {
+	/* Holes between the pixels with marks can break the patterns of a drawing. Then the whole rectangle needs fewer bytes. And if pixels
+	 * become transparent, only the whole rectangle can bring that to the screen. */
+	const int whole = work > 0 && blends ? work_of(frame, w, h, r, r.y, NULL, 0, work > most / 5 * 4 ? most : work * 5 / 4) : -1;
+	if (whole >= 0 || (work < 0 && blends && clear)) {
 		blends = 0;
 		work = take_part(frame, w, h, r, r.y, NULL, most, m->pixels);
 	}
 	m->lost += m->lost < MOST_LOST;
 	if (work < 0) {
 		/* Look again from time to time. */
-		m->rate -= (m->rate - START_RATE) / 8;
+		m->rate -= (m->rate - LEAST_RATE) / 8;
 		return UNKNOWN_WAY;
 	}
 	const Rect frame_part = { changed.x & ~1, r.y, changed.x + changed.w - (changed.x & ~1), r.h };
@@ -2986,11 +2988,12 @@ PROMISE(
 	const size_t old = l->exact.size;
 	if (add_chunk(l->vp8l, (const uint8_t *) (m->pixels + start), 4 * r.w, frame_part.w, r.h, 0, work * 2 / 7, &l->exact))
 		return UNKNOWN_WAY;
-	/* A chunk begins with about 40 bytes that don't depend on the work. */
 	if (l->exact.size - old < guess)
 		m->lost = 0;
-	const size_t size = l->exact.size - old, rate = size > 40 ? (size - 40) * 256 / (work + 1) : 0;
-	m->rate = (m->rate + (rate < LEAST_RATE ? LEAST_RATE : rate < 256 ? (int) rate : 256)) / 2;
+	const size_t size = l->exact.size - old, rate = size > 75 ? (size - 75) * 256 / (work + 1) : 0;
+	/* Each chunk needs about 75 bytes that don't depend on the work, and a small one says little about larger ones. */
+	const int told = rate < LEAST_RATE ? LEAST_RATE : rate < 256 ? (int) rate : 256;
+	m->rate += (told - m->rate) * (size < 512 ? (int) size : 512) / 1024;
 	m->queue[m->waiting - 1].exact = frame_part;
 	m->queue[m->waiting - 1].blends = blends;
 	l->exact_ends[last] = l->exact.size;

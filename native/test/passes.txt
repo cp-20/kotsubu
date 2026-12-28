@@ -1,3 +1,4 @@
+
 alpha-mask.c
     add_line 1: 256 frames + 65536
     add_line 2: 256 frames + 65536
@@ -88,6 +89,8 @@ bmp.c
     read_runs 3: 4 pixels + 65536
     read_runs 4: 65536 ?
     read_table: 65536
+changes.h
+    last_changes: 1 result + 256 frames + 65536
 checksums.c
     add_bytes 1: 0.03125 result + 256 frames + 65536
     add_bytes 2: 65536
@@ -974,13 +977,13 @@ shrink.c
     mark_changes copy: 0.5 result + 65536
     mark_row 1: 0.5 result + 65536
     mark_row 2: 0.5 result + 65536
-    mark_update: 0.5 result + 65536
+    mark_update 1: 0.125 result + 65536
+    mark_update 2: 512 frames + 65536
     mark_update copy 1: 65536
     mark_update copy 2: 65536
     mark_update copy 3: 65536
     mark_update copy 4: 0.25 result + 65536
     mark_update copy 5: 0.25 result + 65536
-    mark_update copy 6: 65536
     put_last: 0.5 result + 65536
     shrink_new copy 1: 65536
     shrink_new copy 2: 65536
@@ -1772,6 +1775,8 @@ webp.c
     begin copy 1: 0.5 result + 65536
     begin copy 2: 65536
     blend_delta: 0.125 result + 65536
+    change_words 1: 0.03125 result + 256 frames + 65536
+    change_words 2: 0.25 result + 256 frames + 65536
     clear_colors: 8 result + 65536
     copy_alpha 1: 0.25 result + 256 frames + 65536
     copy_alpha 2: 0.25 result + 16384 frames + 65536
@@ -1785,7 +1790,7 @@ webp.c
     cuts_color 1: 0.5 result + 65536
     cuts_color 2: 1 result + 65536
     cuts_groups: 1 result + 128 frames + 65536
-    edge_change 1: 8192 frames + 65536
+    edge_change 1: 4 result + 65536
     edge_change 2: 0.5 result + 256 frames + 65536
     edge_change copy 1: 0.0625 result + 65536
     edge_change copy 2: 4 result + 65536
@@ -1798,13 +1803,14 @@ webp.c
     is_opaque 1: 0.25 result + 65536
     is_opaque 2: 0.25 result + 65536
     is_opaque 3: 2 result + 65536
-    keep_same 1: 1 result + 65536
-    keep_same 2: 1 result + 65536
     keep_unchanged copy: 0.00390625 result + 65536
     leave_frame copy: 65536
     load_word copy: 1 result + 65536
     movie_new copy: 65536
     movie_remember copy: 65536 ?
+    note_painted: 0.5 result + 65536
+    painted_squares: 0.03125 result + 65536
+    painted_squares copy: 0.015625 result + 256 frames + 65536
     pick_planes copy: 0.00390625 result + 65536
     place_output: 65536 ?
     planes_to_frame 1: 65536 ?
@@ -1812,10 +1818,15 @@ webp.c
     png_marks copy: 0.5 result + 65536
     remember_screen copy 1: 1 result + 65536
     remember_screen copy 2: 1 result + 65536
+    remember_screen copy 3: 65536
     row_work: 0.5 result + 65536
     same_area: 0.25 result + 65536
     same_area copy: 2 result + 1024 frames + 65536
     same_copy copy: 65536
+    some_visible 1: 0.25 result + 65536
+    some_visible 2: 2 result + 65536
+    sum_tints 1: 2 result + 65536
+    sum_tints 2: 4 result + 65536
     uncut: 8192 frames + 65536
     visible_area: 65536
     work_of: 0.25 result + 65536
