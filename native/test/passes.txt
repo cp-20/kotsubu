@@ -495,9 +495,10 @@ jpeg-reader.c
     clear_last 1: 65536
     clear_last 2: 65536
     clear_last copy: 32 bytes + 2 pixels + 65536
+    codes_behind: 8 bytes + 65536
+    codes_between: 8 bytes + 65536
     filter_pixels: 65536
     find_marker: 1 bytes + 65536
-    fine_codes: 8 bytes + 65536
     fine_row: 8192 bytes + 65536
     finish_picture: 0.25 pixels + 65536
     finish_picture_rows: 65536
@@ -528,7 +529,7 @@ jpeg-reader.c
     large_blocks 2: 65536
     largest_scale: 65536
     last_bits_matter: 65536
-    list_bits: 16 bytes + 65536
+    list_zeros: 32 bytes + 65536
     look_ahead 1: 0.0625 bytes + 65536
     look_ahead 2: 65536
     mcus_to_row: 65536
@@ -572,6 +573,7 @@ jpeg-reader.c
     store_firsts 1: 0.0625 pixels + 65536
     store_firsts 2: 65536
     store_fours: 65536 ?
+    store_new: 8 bytes + 65536
     store_part: 0.0625 pixels + 65536
     store_sums: 16 bytes + 65536
     strength_of 1: 0.5 pixels + 65536
@@ -590,6 +592,14 @@ jpeg-samples.h
     plain_samples: 4 pixels + 65536
     plain_samples copy: 0.5 bytes + 65536
     read_samples: 65536
+jpeg-scans.h
+    fine_level: 512 bytes + 65536
+    fine_table: 1 bytes + 65536
+    fine_table copy: 512 bytes + 65536
+    rough_table 1: 1 bytes + 65536
+    rough_table 2: 512 bytes + 65536
+    rough_table copy: 512 bytes + 65536
+    singles_level: 512 bytes + 65536
 jpeg-steps.h
     code_entries: 0.015625 pixels + 65536
     code_steps 1: 65536

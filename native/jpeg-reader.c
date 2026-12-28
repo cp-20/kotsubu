@@ -14,8 +14,8 @@ static Few *lane_few;
 static uint8_t bit_list[256][8];
 
 /* In promises: what changes with the tables and what they are used for. All of these, for the header */
-#define TABLE_CHANGES whole(shared), whole(short_skips), SAID_VARIABLES
-#define JPEG_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list), whole(scan_steps)
+#define TABLE_CHANGES whole(shared), whole(short_skips), whole(scan_steps), SAID_VARIABLES
+#define JPEG_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list)
 #if defined(CBMC) || defined(JPEG_SAYS)
 #include "proofs/memory/jpeg-squares.h"
 #define SAID_VARIABLES said
@@ -1231,10 +1231,25 @@ block_ends(Cursor *in, uint32_t e)
 	needs(within((s)->bits.bytes + MCU_BYTES - 16, (in)->at, (s)->bits.bytes + INPUT_TOP)) \
 	gives(within(before((in)->at) - (MCU_BYTES - 16), (in)->at, before((in)->at)))
 
+/* In promises: codes of such a block, with this many look-ups at most */
+#define IN_CODES(s, b, in, ends, lookups) \
+	needs(object(s, sizeof(*(s))) && SCAN_FITS(s) && (s)->first) SCAN_INPUT(s) FOR_BLOCK(b) needs((b)->ac_codes < MOST_CODES) \
+	needs(object(in, sizeof(*(in))) && object(ends, sizeof(*(ends)))) \
+	needs(within((s)->bits.bytes + (lookups) * MOST_DROPPED / 8 + 9, (in)->at, (s)->bits.bytes + INPUT_TOP)) \
+	writes(*(in), *(ends)) \
+	gives(within((s)->bits.bytes, (in)->at, before((in)->at))) \
+	gives(POSITION((s)->bits.bytes, (in)->at, (in)->count) >= POSITION((s)->bits.bytes, before((in)->at), before((in)->count)) - (lookups) * MOST_DROPPED)
+
 /* The next code, if it isn't in the table. Returns 0 if there is none for this block. */
 STEP uint32_t
-rare_single_code(const Codes *c, Cursor *in, unsigned *ends, uint32_t e, int low)
+rare_single_code(const uint8_t *input, const Codes *c, Cursor *in, unsigned *ends, uint32_t e, int low)
+PROMISE(
+	needs(object(input, INPUT_ROOM) && object(c, sizeof(*c)) && object(ends, sizeof(*ends)) && low >= 0 && low <= 13)
+	LOOKS(input, in, 2)
+	writes(*ends)
+)
 {
+	(void) input;
 	if (STEP_OF(e) == STEP_SLOW)
 		e = slow_code(c, in->bits, low);
 	if (STEP_OF(e) == STEP_END) {
@@ -1248,13 +1263,14 @@ rare_single_code(const Codes *c, Cursor *in, unsigned *ends, uint32_t e, int low
 /* The next code, on its own */
 INLINE uint32_t
 single_code(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends)
+PROMISE(IN_CODES(s, b, in, ends, 2))
 {
 	const uint32_t e = look32(b->ac, AC_BITS, in);
 	if (STEP_OF(e) <= STEP_SLOW) {
 		/* The others can stay in registers. */
 		Cursor now = *in;
 		unsigned n = 0;
-		const uint32_t rare = rare_single_code(&s->codes[b->ac_codes], &now, &n, e, s->low);
+		const uint32_t rare = rare_single_code(s->bits.bytes, &s->codes[b->ac_codes], &now, &n, e, s->low);
 		*in = now;
 		*ends = n;
 		return rare;
@@ -1272,6 +1288,7 @@ single_code(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends)
  * not zero. */
 INLINE uint64_t
 rough_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, int16_t *block)
+PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 {
 	const uint8_t *const to = BY_INDEX(b->to);
 	const int stop = s->last + 1;
@@ -1280,7 +1297,13 @@ rough_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, int16_t 
 	int k = s->first;
 	unsigned ended = 0;
 #define ROUGH_AT(k) *(int16_t *) ((uint8_t *) block + to[-(k)])
-	while (k < stop) {
+	while (k < stop)
+	LOOP(
+		writes(k, set, ended, *in, bytes(block, BLOCK_BYTES(b->scale)))
+		keeps(k >= entered(k) && k <= 192 && LOOKED(s->bits.bytes, in, 2 * (k < 64 ? k : 64)))
+		lessens(k < stop ? stop - k : 0)
+	)
+	{
 		refill(in);
 		const uint64_t e = rough_steps[in->bits >> (64 - ROUGH_BITS)];
 		/* A block with its last coefficient has no code for its end. What follows
@@ -1289,13 +1312,14 @@ rough_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, int16_t 
 			const uint32_t one = single_code(s, b, in, &ended);
 			if (!one)
 				break;
-			k -= STEP_OF(one);
-			ROUGH_AT(k - 1) = VALUE_OF(one);
-			set |= (uint64_t) (VALUE_OF(one) != 0) << ((k - 1) & 63);
+			k += ZEROS_OF(one);
+			ROUGH_AT(k) = VALUE_OF(one);
+			set |= (uint64_t) (VALUE_OF(one) != 0) << (k & 63);
+			k++;
 			continue;
 		}
 		drop(in, e);
-		const int first = k + ROUGH_FIRST(e) - 1, second = k + ROUGH_SECOND(e) - 1;
+		const int first = k + ROUGH_FIRST(e), second = k + ROUGH_SECOND(e);
 		const uint64_t any = (e >> 32 & 0xffff) != 0;
 		ROUGH_AT(second) = (int16_t) (e >> 48);
 		ROUGH_AT(first) = (int16_t) (e >> 32);
@@ -1398,10 +1422,20 @@ typedef struct {
  * This writes up to 32 bytes behind the last one that counts. */
 INLINE void
 list_zeros(uint8_t *out, uint64_t zeros, int last_known)
+PROMISE(needs(object(out, 64 + 32) && last_known >= 0 && last_known <= 63) writes(whole(out)))
 {
 	static const uint8_t next[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+	uint8_t *const start = out;
+	(void) start;
 	int i = 0;
-	do {
+	do
+	LOOP(
+		writes(i, zeros, out, whole(start))
+		keeps(i >= 0 && i <= last_known && !(i & 7) && together(out, start) && moved(out, start) >= 0 && moved(out, start) <= i)
+		lessens(64 - i)
+	)
+	{
+		remember(out, start);
 		const uint64_t some = eight_bytes(bit_list[zeros & 255]) + i * 0x0101010101010101;
 		memcpy(out, &some, 8);
 		out += __builtin_popcount(zeros & 255);
@@ -1415,40 +1449,67 @@ list_zeros(uint8_t *out, uint64_t zeros, int last_known)
 
 /* The codes up to the last coefficient that is known. Each tells how many zeros stay so
  * before the next new one. Behind it is a bit for each coefficient in between that is
- * known. */
+ * known. all: how many are. The last code is the one that passes all zeros in front of the
+ * last known coefficient. */
 INLINE void
-codes_between(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, uint64_t known, Fine *f)
+codes_between(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, uint64_t known, int all, Fine *f)
+PROMISE(
+	IN_CODES(s, b, in, ends, 4 * 64)
+	needs(known && all >= 1 && all <= 64 && object(f, sizeof(*f)) && !f->taken)
+	writes(*f)
+	gives(f->taken >= -512 && f->taken <= 512 && f->next >= 0 && f->next <= 256)
+)
 {
 	const int first = s->first, last_known = 63 - __builtin_clzll(known);
 	uint8_t zeros[64 + 32];
 	list_zeros(zeros, ~known & ~(((uint64_t) 1 << first) - 1), last_known);
-	int passed = 0, k;
-	do {
+	const int in_front = last_known - first - (all - 1);
+	int passed = 0, k = 0;
+	do
+	LOOP(
+		writes(passed, k, *in, *ends, f->new, f->negative, f->bits, f->taken, f->next)
+		keeps(passed >= 0 && passed <= 63 && (!passed || passed <= in_front) && k >= 0 && k <= 255 && f->taken >= -512 && f->taken <= 512)
+		keeps(passed ? f->taken == k - first - (passed - 1) : !f->taken)
+		keeps(LOOKED(s->bits.bytes, in, 4 * passed))
+		lessens(64 - passed)
+	)
+	{
 		refill(in);
 		const uint32_t e = single_code(s, b, in, ends);
 		if (!e) {
 			f->next = 64;
 			return;
 		}
-		passed -= STEP_OF(e);
+		passed += ZEROS_OF(e) + 1;
 		k = zeros[passed - 1];
 		const int between = k - first - (passed - 1) - f->taken;
 		f->bits = take_bits(s->bits.bytes, in, f->bits, between);
 		f->taken += between;
 		f->new |= (uint64_t) (VALUE_OF(e) != 0) << (k & 63);
 		f->negative |= (uint64_t) (VALUE_OF(e) < 0) << (k & 63);
-	} while (k < last_known);
+	} while (passed <= in_front);
 	f->next = k + 1;
 }
 
 /* The codes behind it, which follow each other */
 INLINE void
 codes_behind(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, Fine *f)
+PROMISE(
+	IN_CODES(s, b, in, ends, 2 * 66)
+	needs(object(f, sizeof(*f)) && f->next >= 0 && f->next <= 256)
+	writes(f->new, f->negative)
+)
 {
 	const int stop = s->last + 1;
 	uint64_t new = f->new, negative = f->negative;
 	int k = f->next;
-	while (k < stop) {
+	while (k < stop)
+	LOOP(
+		writes(k, new, negative, *in, *ends)
+		keeps(k >= entered(k) && k <= 256 && LOOKED(s->bits.bytes, in, 2 * (k < 64 ? k : 64)))
+		lessens(k < stop ? stop - k : 0)
+	)
+	{
 		refill(in);
 		const uint64_t e = fine_steps[(1 << FINE_BITS) + (in->bits >> (64 - FINE_BITS))];
 		/* A block with its last coefficient has no code for its end. What follows
@@ -1457,9 +1518,10 @@ codes_behind(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, Fine *f
 			const uint32_t one = single_code(s, b, in, ends);
 			if (!one)
 				break;
-			k -= STEP_OF(one);
-			new |= (uint64_t) (VALUE_OF(one) != 0) << ((k - 1) & 63);
-			negative |= (uint64_t) (VALUE_OF(one) < 0) << ((k - 1) & 63);
+			k += ZEROS_OF(one);
+			new |= (uint64_t) (VALUE_OF(one) != 0) << (k & 63);
+			negative |= (uint64_t) (VALUE_OF(one) < 0) << (k & 63);
+			k++;
 			continue;
 		}
 		drop(in, e);
@@ -1475,18 +1537,36 @@ codes_behind(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, Fine *f
 	f->negative = negative;
 }
 
-/* Store the new coefficients in `set`, four at a time. Behind the last one, this writes to the
- * place of the first coefficient of the block. */
+/* In promises: where store_new() writes */
+#define IN_SQUARE(b, block, one) \
+	needs(object(b, sizeof(*(b))) && (b)->scale <= 3 && within(PLACES_OF((b)->scale), (b)->to, PLACES_OF((b)->scale))) \
+	needs(object(block, BLOCK_BYTES((b)->scale)) && (one) >= 1 && (one) <= 1 << 13) \
+	writes(bytes(block, BLOCK_BYTES((b)->scale)))
+
+/* Store the first coefficient in `set`, or something at the place of the first one of the block
+ * if the set is empty. Returns the others. */
+INLINE uint64_t
+store_next(int16_t *block, const Blocks *b, uint64_t set, uint64_t negative, int one)
+PROMISE(IN_SQUARE(b, block, one) gives(set ? returned < set : !returned))
+{
+	const int k = set ? __builtin_ctzll(set) : 64;
+	*(int16_t *) ((uint8_t *) block + BY_INDEX(b->to)[-k]) = one - (int) (negative >> (k & 63) & 1) * 2 * one;
+	return set & (set - 1);
+}
+
+/* Store the new coefficients in `set`, four at a time. */
 INLINE void
 store_new(int16_t *block, const Blocks *b, uint64_t set, uint64_t negative, int one)
+PROMISE(IN_SQUARE(b, block, one))
 {
-	const uint8_t *const to = BY_INDEX(b->to);
 	while (set)
-		for (int i = 0; i < 4; i++) {
-			const int k = set ? __builtin_ctzll(set) : 64;
-			*(int16_t *) ((uint8_t *) block + to[-k]) = one - (int) (negative >> (k & 63) & 1) * 2 * one;
-			set &= set - 1;
-		}
+	LOOP(writes(set, bytes(block, BLOCK_BYTES(b->scale))) keeps(1) lessens(set))
+	{
+		set = store_next(block, b, set, negative, one);
+		set = store_next(block, b, set, negative, one);
+		set = store_next(block, b, set, negative, one);
+		set = store_next(block, b, set, negative, one);
+	}
 }
 
 /* The next bit of the coefficients in a block. known: which of them are not
@@ -1494,18 +1574,19 @@ store_new(int16_t *block, const Blocks *b, uint64_t set, uint64_t negative, int 
  * the new ones. */
 INLINE uint64_t
 fine_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, uint64_t known, int16_t *block)
+PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
 {
 	const uint64_t used = ((uint64_t) 2 << FOLLOWING(b->unused)) - 1;
 	const int16_t dc = *block;
+	const int all = __builtin_popcountll(known);
 	Fine f = { .next = s->first };
 	if (!*ends) {
 		if (known)
-			codes_between(s, b, in, ends, known, &f);
+			codes_between(s, b, in, ends, known, all, &f);
 		codes_behind(s, b, in, ends, &f);
 		store_new(block, b, f.new & used, f.negative, 1 << s->low);
 	}
 	if (known) {
-		const int all = __builtin_popcountll(known);
 		refill(in);
 		f.bits = take_bits(s->bits.bytes, in, f.bits, all - f.taken);
 		refine(block, b, known & used, f.bits << (64 - all), 1 << s->low);
@@ -2074,7 +2155,7 @@ static void
 fill_tables(Tables *t, const Codes *dc, const Codes *ac, int needed, int progressive, int low, int high, uint32_t blocks)
 PROMISE(
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && low >= 0 && low <= 13)
-	writes(whole(t), whole(short_skips))
+	writes(whole(t), whole(short_skips), whole(scan_steps))
 )
 {
 	if (needed & NEEDS_DC) {
@@ -2105,7 +2186,7 @@ PROMISE(
 {
 	uint8_t done[4] = { 0 };
 	for (int i = 0; i < s->parts; i++)
-	COUNTS(i, s->parts, whole(done), whole(shared), whole(short_skips))
+	COUNTS(i, s->parts, whole(done), whole(shared), whole(short_skips), whole(scan_steps))
 	{
 		const Part *const p = &s->part[i];
 		int needed = !s->first && !s->high ? NEEDS_DC : 0;
@@ -2714,7 +2795,7 @@ typedef struct {
 #define LANES_IN(r, i, p) ((r)->lane_memory[i] != NULL && (r)->lane_size[i] >= LANES_NEED(i) && \
 	within((r)->lane_memory[i], (uint8_t *) (p), (r)->lane_memory[i] + ((r)->lane_size[i] - LANES_NEED(i))))
 
-/* Prepare them for a scan that has just begun. Returns 0 if they have no memory. Proof: closed-tables */
+/* Prepare them for a scan that has just begun. Returns 0 if they have no memory. Proof: separate */
 static int
 lanes_begin(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
 PROMISE(

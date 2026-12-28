@@ -22,6 +22,7 @@ import gif, { programs as gifPrograms } from "./planted/gif.mjs";
 import lanes from "./planted/jpeg-lanes.mjs";
 import jpegPrograms from "./planted/jpeg-programs.mjs";
 import scan from "./planted/jpeg-scan.mjs";
+import scans from "./planted/jpeg-scans.mjs";
 import squares from "./planted/jpeg-squares.mjs";
 import png, { programs as pngPrograms } from "./planted/png.mjs";
 import { some } from "./planted/reasons.mjs";
@@ -42,7 +43,7 @@ const { values: { lean, compiled, places, shard, jobs, also }, positionals: word
     lean: { type: "boolean" }, compiled: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...modes, ...levels, ...drawing, ...scan, ...lanes, ...squares, ...pixels, ...tiff, ...requests], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
+const inCode = [...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...pixels, ...tiff, ...requests], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
 // Those for prove.sh
 const inCompiled = [...vp8Compiled, ...compiledOnes];
 // How many GB there are for all proofs together, as in prove.mjs
