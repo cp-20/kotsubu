@@ -24,6 +24,7 @@ const tested = {
   }],
   gif: ['Animations of random frames, whose canvases are known', {
     'gif-lzw.h': 'lzw_codes lzw_places lzw_one lzw_special lzw_repeat',
+    'gif-reader.c': 'video_colors set_words write_words use_word_palette',
   }],
   'gif-planes': ['Averages of the exact colors in floating point, and the blocks that differ', {
     'gif-planes.c': 'pair_rows',
