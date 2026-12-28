@@ -198,15 +198,20 @@ drift(const Pixel *all, int w, int h, int left, int top)
 	return most;
 }
 
-/* The sum of the squares of all changes in a square */
+/* The sum of the squares of all changes in a square: for each pixel, that of its brightness or one of its two colors, whichever is the
+ * largest, as one sees it, rounded up */
 static int
 changes(const Pixel *all, int w, int h, int left, int top)
 {
 	int sum = 0;
 	for (int y = top; y < smaller(h, top + 8); y++)
 		for (int x = left; x < smaller(w, left + 8); x++) {
-			const int far = (distance(all[y * w + x].from, all[y * w + x].to) + 254) / 255;
-			sum += far * far;
+			const uint32_t a = all[y * w + x].from, b = all[y * w + x].to;
+			long far[3];           /* blue, green, red */
+			for (int k = 0; k < 3; k++)
+				far[k] = channel(b, k) * channel(b, 3) - channel(a, k) * channel(a, 3);
+			const long light = 114 * far[0] + 587 * far[1] + 299 * far[2];
+			sum += (int) ceil(pow(fmax(labs(light) / 255e3, fmax(labs(1000 * far[0] - light) / 451860., labs(1000 * far[2] - light) / 357510.)), 2));
 		}
 	return sum;
 }

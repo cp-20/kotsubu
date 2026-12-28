@@ -29,7 +29,7 @@ typedef struct {
 	uint32_t count;              /* pixels */
 	uint16_t next[2];            /* in the lists of its cells, or first of its count, plus 1 */
 	uint8_t calm;                /* Has it a pixel that isn't at an edge? */
-	uint8_t square;              /* of the largest change of a channel, as one sees it, rounded up */
+	uint8_t square;              /* of the change of its brightness or colors, see square_of() */
 } Shade;
 
 typedef struct {
@@ -161,8 +161,8 @@ keep_shade(Shades *s, int i)
 	}
 }
 
-/* The color that is nearest to this one, or itself. Returns how far it is, in 1/255 levels. If no steps are left after that, it may not be the nearest. */
-static int
+/* The color that is nearest to this one, or itself. If no steps are left after that, it may not be the nearest. */
+static void
 nearest(Shades *s, int i, int calm, uint32_t *to)
 {
 	_Static_assert(255 * 2 * CALM_FAR < 1 << 10 && 255 * 2 * FAR < 1 << 12, "cells are large enough");
@@ -187,7 +187,19 @@ nearest(Shades *s, int i, int calm, uint32_t *to)
 			*to = s->shades[k - 1].color;
 		}
 	s->steps = left;
-	return best;
+}
+
+/* The rules of Loss.lean are about brightness and both differences of color (Colors.lean). None of these three changes by more than
+ * the root of this, for a color whose channels change by so many 1/255 levels. So a sum of these for some pixels is never less than
+ * what a rule counts. The largest channel would be simpler, but for most colors that is far more. */
+static int
+square_of(vec changes)
+{
+	const int b = wasm_i32x4_extract_lane(changes, 0), g = wasm_i32x4_extract_lane(changes, 1), r = wasm_i32x4_extract_lane(changes, 2), y = 299 * r + 587 * g + 114 * b;
+	const double light = abs(y) / 255e3, blue = abs(1000 * b - y) / (255 * 1772.), red = abs(1000 * r - y) / (255 * 1402.);
+	const double most = light > blue ? light : blue, far = most > red ? most : red, square = far * far;
+	const int whole = (int) square;
+	return whole + (whole < square);
 }
 
 /* The more pixels a color has, the sooner it may stay. For the others, the sums become what changes. Returns how many
@@ -210,14 +222,14 @@ merge_shades(Shades *s)
 		for (int k = s->counts[n], next; k; k = next) {
 			Shade *const shade = &s->shades[k - 1];
 			next = shade->next[0];
-			const int far = (nearest(s, k - 1, shade->calm, &shade->to) + 254) / 255;
-			shade->square = far * far;
+			nearest(s, k - 1, shade->calm, &shade->to);
 			if (s->steps <= 0)
 				return 0;
 			if (shade->to == shade->color)
 				keep_shade(s, k - 1);
 			else {
 				s->sums[k - 1] = wasm_i32x4_sub(sums_of(shade->to), s->sums[k - 1]);
+				shade->square = square_of(s->sums[k - 1]);
 				merged++;
 			}
 		}
