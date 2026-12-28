@@ -11,7 +11,8 @@ their own segments. JFIF 1.02, Adobe's Technical Note 5116, Exif 2.32 and ICC.1
 say what is in some of them.
 
 These definitions have all sequential and progressive files with Huffman codes.
-They leave out arithmetic coding, and lossless and hierarchical files. -/
+They leave out arithmetic coding, lossless and hierarchical files, and sampling
+factors that aren't divisors of the largest one. -/
 
 namespace Kotsubu.Spec.Jpeg
 
@@ -108,8 +109,8 @@ def readFrame (process coded : Nat) (lines : Option Nat) (data : File) : Read Fr
   rule "tables of steps have the numbers 0 to 3" (components.all fun (_, _, _, table) => table ≤ 3)
   let mostAcross := (components.map fun (_, across, _, _) => across).foldl max 1
   let mostDown := (components.map fun (_, _, down, _) => down).foldl max 1
-  supported "sampling factors that aren't divisors of the largest one" (components.all fun (_, across, down, _) =>
-    mostAcross % across = 0 && mostDown % down = 0)
+  if !components.all fun (_, across, down, _) => mostAcross % across = 0 && mostDown % down = 0 then
+    .error (.undefined "sampling factors that aren't divisors of the largest one")
   -- The first level of a square has at least one bit, and no component has less than
   -- a square for 32 × 32 pixels. So other rules refuse the same files, but only after
   -- they made room for all squares.

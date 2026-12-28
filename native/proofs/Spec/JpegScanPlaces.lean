@@ -8,7 +8,7 @@ own steps: many bytes at once if none of them is FF, or an FF with what is behin
 still is on the way of `allCoded`: byte k is the one of the definition, and each restart marker is
 behind as many bytes. A valid file never leads to `wrong`. -/
 
-namespace Kotsubu.Spec.Jpeg.Places
+namespace Kotsubu.Spec.Jpeg.ScanPlaces
 
 inductive Status where
   | reading | marker | over | wrong
@@ -403,4 +403,4 @@ theorem Follows.over {f : File} {segments : List File} {stop k m : Nat} {s : Sca
   obtain ⟨done, last, split, known, found, _⟩ := h
   exact ⟨by rw [known.passed, split, bytes_append], found⟩
 
-end Kotsubu.Spec.Jpeg.Places
+end Kotsubu.Spec.Jpeg.ScanPlaces

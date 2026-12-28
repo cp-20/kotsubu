@@ -6,6 +6,8 @@
  * The compiler doesn't see that, and nothing else changes these variables. The promises say that the
  * bytes in memory are those of the program, in the opposite order. */
 #pragma once
+#include <stdint.h>
+#include "../../contracts.h"
 
 /* Any byte of the scan, counted from its first one, with all segments behind each other */
 anything(any_scan_byte);
@@ -108,6 +110,19 @@ static void
 jpeg_says_gone(uint32_t filled)
 {
 	said_gone = SCAN_GONE(filled);
+}
+
+/* A scan begins at this byte, behind its header. */
+static void
+jpeg_says_scan(uint32_t at)
+{
+	said_scan.at = at;
+	said_scan.passed = 0;
+	said_scan.first = 0;
+	said_scan.marks = 0;
+	said_scan.marked = 0;
+	said_scan.value = 0;
+	said_scan.status = SCAN_READING;
 }
 
 /* Whole bytes: none of the next n is FF. This holds for each of them, because it does for any place. */

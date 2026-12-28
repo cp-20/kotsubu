@@ -25,6 +25,17 @@ structure Any where
   mark : Int
   deriving Inhabited
 
+/-- jpeg_says_scan() -/
+def jpegSaysScan (any : Any) (s : State) («at» : Nat) : State :=
+  let s := { s with saidScan.«at» := «at» }
+  let s := { s with saidScan.passed := 0 }
+  let s := { s with saidScan.first := 0 }
+  let s := { s with saidScan.marks := 0 }
+  let s := { s with saidScan.marked := 0 }
+  let s := { s with saidScan.value := 0 }
+  let s := { s with saidScan.status := 0 }
+  s
+
 /-- jpeg_says_run() -/
 def jpegSaysRun (any : Any) (s : State) (data : Nat → Nat) (size : Nat) (n : Nat) : State :=
   if (s.saidScan.status == 3) then

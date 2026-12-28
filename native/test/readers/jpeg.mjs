@@ -601,9 +601,6 @@ const unnoticed = [
     "there is nothing behind the last square of a restart interval", "a restart marker is between two restart intervals",
 ];
 
-// These are outside the subset in Spec/Jpeg.lean and are tested separately.
-const beyondDefinition = ["arithmetic coding", "sampling factors that aren't divisors of the largest one"];
-
 async function testBroken() {
     const broken = Object.entries(brokenFiles()).flatMap(([rule, files]) => files.map(file => ({ rule, file }))), files = broken.map(({ file }) => file);
     const [movies, own] = await Promise.all([defined(files), ours(files)]), missed = new Set();
@@ -611,7 +608,7 @@ async function testBroken() {
         check(reason(movies[i]) === rule, `a file breaks only one rule, "${rule}": ${reason(movies[i])}`, file);
         const theirs = libjpeg.levels(file);
         if (!theirs.error && !theirs.warnings.length) missed.add(rule);
-        check(!movies[i].unsupported || reasons.includes(own[i].error) || beyondDefinition.includes(rule), `our package says ${own[i].error} for an unsupported kind of file: ${rule}`, file);
+        check(!movies[i].unsupported || reasons.includes(own[i].error), `our package says ${own[i].error} for an unsupported kind of file: ${rule}`, file);
     });
     for (const rule of new Set([...missed, ...unnoticed])) check(missed.has(rule) === unnoticed.includes(rule), `libjpeg ${missed.has(rule) ? "reads a file" : "notices"} that breaks a rule: ${rule}`);
     // The largest size needs gigabytes, if a program makes room for all squares. So only the definition gets it.
@@ -640,7 +637,7 @@ async function testChanges(count) {
         missed++;
         check(unnoticed.includes(reason(movie)), `libjpeg reads a file that breaks a rule: ${reason(movie)}`, files[i]);
     });
-    const unsupported = files.filter((_, i) => movies[i].unsupported && !beyondDefinition.includes(reason(movies[i])));
+    const unsupported = files.filter((_, i) => movies[i].unsupported);
     (await ours(unsupported)).forEach(({ error }, i) => check(reasons.includes(error), `our package says ${error} for an unsupported kind of file`, unsupported[i]));
     const valid = [...files.keys()].filter(i => movies[i].steps);
     // ffmpeg only finds a restart marker if the unused bits in front of it are all the same.

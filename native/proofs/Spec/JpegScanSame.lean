@@ -12,7 +12,7 @@ in whatever way the readers cut the scan into steps.
 
 namespace Kotsubu.Spec.Jpeg.ScanSame
 
-open Places ScanFollowed
+open ScanPlaces ScanFollowed
 
 def statusOf (n : Int) : Status := if n = 0 then .reading else if n = 1 then .marker else if n = 2 then .over else .wrong
 
@@ -36,6 +36,9 @@ inductive Does (f : File) (data : Nat → Nat) (any : Any) : State → State →
 
 /-- The program begins at place i. -/
 def begin (i : Nat) : State := { saidScan := { «at» := i, passed := 0, first := 0, marks := 0, marked := 0, value := 0, status := 0 } }
+
+/-- The readers do this with jpeg_says_scan(). -/
+theorem begin_right (any : Any) (s : State) (i : Nat) : jpegSaysScan any s i = begin i := rfl
 
 inductive Reaches (f : File) (data : Nat → Nat) (any : Any) (i : Nat) : State → Prop where
   | begin : Reaches f data any i (begin i)
@@ -64,7 +67,7 @@ theorem run_same (reads : ∀ i, i < f.size → data i = at0 f i) (byte : any.sc
   · have : ¬(k + (2 ^ 32 - s.saidScan.passed)) % 2 ^ 32 < n := by omega
     rw [ite_eq_right this]
     refine ⟨?_, ⟨small, ?_, ?_, ?_⟩⟩
-    · simp only [scanOf, Scan.run, reading, new, ite_false, Scan.mk.injEq, true_and, and_true]
+    · simp only [scanOf, Scan.run, reading, new, ite_false, Scan.mk.injEq, and_true]
       exact ⟨by omega, by omega⟩
     all_goals simp only; omega
 
@@ -89,7 +92,7 @@ theorem end_same (reads : ∀ i, i < f.size → data i = at0 f i) (byte : any.sc
         all_goals simp only; omega
       · simp only [same, ite_false]
         refine ⟨?_, ⟨small, ?_, ?_, ?_⟩⟩
-        · simp only [scanOf, Scan.end, ← only, code, reading, same, ne_eq, not_true_eq_false, ite_false, Scan.mk.injEq, true_and, and_true]
+        · simp only [scanOf, Scan.end, ← only, code, reading, same, ne_eq, not_true_eq_false, ite_false, Scan.mk.injEq, and_true]
           exact ⟨by omega, by omega⟩
         all_goals simp only; omega
     · simp only [only, not_false_eq_true, ite_true]
@@ -119,12 +122,12 @@ theorem segment_same (reads : ∀ i, i < f.size → data i = at0 f i) (mark : an
       · simp only [order, ne_eq, not_true_eq_false, ite_false, same, ite_true]
         refine ⟨?_, ⟨small, ?_, ?_, ?_⟩⟩
         · rw [same] at order still
-          simp only [scanOf, Scan.segment, same, order, still, ne_eq, not_true_eq_false, ite_false, ite_true, Scan.mk.injEq, true_and, and_true]
+          simp only [scanOf, Scan.segment, same, order, still, ne_eq, not_true_eq_false, ite_false, ite_true, Scan.mk.injEq, true_and]
           exact ⟨by omega, by omega, by simp [statusOf]⟩
         all_goals simp only; omega
       · simp only [order, ne_eq, not_true_eq_false, ite_false, same]
         refine ⟨?_, ⟨small, ?_, ?_, ?_⟩⟩
-        · simp only [scanOf, Scan.segment, same, order, still, ne_eq, not_true_eq_false, ite_false, Scan.mk.injEq, true_and, and_true]
+        · simp only [scanOf, Scan.segment, same, order, still, ne_eq, not_true_eq_false, ite_false, Scan.mk.injEq, true_and]
           exact ⟨by omega, by omega, by simp [statusOf]⟩
         all_goals simp only; omega
     · simp only [order, ne_eq, not_false_eq_true, ite_true]
@@ -139,7 +142,7 @@ theorem reaches_follows {f : File} {data : Nat → Nat} {any : Any} {i k m stop 
     (small : f.size < 2 ^ 31) (inside : i ≤ f.size) (valid : allCoded f i 0 most = .ok (segments, stop)) (h : Reaches f data any i s) :
     Follows f segments stop k m (scanOf s.saidScan) ∧ Fits f s.saidScan := by
   induction h with
-  | begin => exact ⟨by simpa [scanOf, begin, Places.start, statusOf] using start_follows k m inside valid, ⟨small, inside, Nat.zero_le _, Nat.zero_le _⟩⟩
+  | begin => exact ⟨by simpa [scanOf, begin, ScanPlaces.start, statusOf] using start_follows k m inside valid, ⟨small, inside, Nat.zero_le _, Nat.zero_le _⟩⟩
   | step _ does ih =>
     obtain ⟨follows, fits⟩ := ih
     have place := fits.place
