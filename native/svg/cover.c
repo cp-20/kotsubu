@@ -101,11 +101,14 @@ PROMISE(needs(width >= 0) writes() gives(returned >= 0 && returned <= width))
 	return limited(ceil(x / PLACES - 0.5), width);
 }
 
+/* A line that was kept can be this much further up, because a band can begin so many places below the first row. */
+#define BELOW (MOST_SIDE * PLACES)
+
 /* A line downwards, for pixels which are covered if their middle is */
 static void
 add_crisp(Cover *c, int x, int y, int x2, int y2, int sign)
 PROMISE(
-	needs(COVER(c) && INSIDE(c) && x >= -FAR && x <= FAR && y >= -FAR && x2 >= -FAR && x2 <= FAR && y2 <= FAR && y <= y2)
+	needs(DRAWING(c) && INSIDE(c) && x >= -FAR && x <= FAR && y >= -FAR - BELOW && x2 >= -FAR && x2 <= FAR && y2 <= FAR && y <= y2)
 	needs(sign == 1 || sign == -1)
 	writes(whole(c->cells))
 )
@@ -131,19 +134,6 @@ PROMISE(needs(left <= right) writes() gives(returned >= left && returned <= righ
 	return between(left, (int) ((int64_t) exact >> 24), right);
 }
 
-/* Make room for more lines. Returns whether there is some. */
-static int
-more_edges(Edges *k)
-{
-	const int room = k->room ? 2 * k->room : 1 << 10;
-	Edge *const edges = room <= MOST_EDGES ? realloc(k->edges, sizeof(Edge) * (size_t) room) : NULL;
-	if (!edges)
-		return 0;
-	k->edges = edges;
-	k->room = room;
-	return 1;
-}
-
 /* Keep a line unless it is above or below all rows. */
 static inline void
 keep_line(Cover *c, int x, int y, int x2, int y2)
@@ -152,18 +142,15 @@ keep_line(Cover *c, int x, int y, int x2, int y2)
 	c->spent += PRICE_EDGE;
 	if (k->lost || y == y2 || most(y, y2) <= 0 || least(y, y2) >= c->height * PLACES)
 		return;
-	if (k->count >= k->room && !more_edges(k)) {
-		k->lost = 1;
-		return;
-	}
-	k->edges[k->count++] = (Edge) { x, y, x2, y2 };
+	add_edge(k, (Edge) { x, y, x2, y2 });
 }
 
 static void
 add_line(Cover *c, int x, int y, int x2, int y2)
 PROMISE(
-	needs(COVER(c) && INSIDE(c) && x >= -FAR && x <= FAR && y >= -FAR && y <= FAR && x2 >= -FAR && x2 <= FAR && y2 >= -FAR && y2 <= FAR)
-	writes(c->drawn.left, c->drawn.right, c->drawn.top, c->drawn.bottom, c->spent, whole(c->cells))
+	needs(COVER(c) && INSIDE(c) && x >= -FAR && x <= FAR && y >= -FAR - BELOW && y <= FAR && x2 >= -FAR && x2 <= FAR && y2 >= -FAR - BELOW && y2 <= FAR)
+	needs(c->kept == NULL || (y >= -FAR && y2 >= -FAR))
+	writes(c->drawn.left, c->drawn.right, c->drawn.top, c->drawn.bottom, c->spent, whole(c->cells), heap; c->kept != NULL: bytes(c->kept, sizeof(Edges)))
 	gives(INSIDE(c))
 )
 {
@@ -240,14 +227,20 @@ cover_kept(Cover *c, Edges *k, int top)
 {
 	const int above = top * PLACES, below = above + c->height * PLACES;
 	int left = 0;
-	for (int i = 0; i < k->count; i++) {
-		const Edge e = k->edges[i];
+	for (int i = 0; i < k->count; i++)
+	LOOP(
+		writes(i, left, COVER_STATE(c))
+		keeps(i >= 0 && (i == 0 || i <= k->count) && left >= 0 && left <= i && INSIDE(c))
+		lessens(i < k->count ? k->count - i : 0)
+	)
+	{
+		const Edge e = edge_at(k, i);
 		if (least(e.y, e.y2) < below)
 			add_line(c, e.x, e.y - above, e.x2, e.y2 - above);
 		if (most(e.y, e.y2) > below)
-			k->edges[left++] = e;
+			put_edge(k, left++, e);
 	}
-	k->count = left;
+	first_edges(k, left);
 }
 
 void

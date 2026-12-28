@@ -39,7 +39,7 @@ typedef struct {
 /* and to draw them. The brush belongs to needs_target(). */
 #define SCENE(s) (SOURCE(s) && TABLE((s)->document) && SHEET((s)->sheet) && BUSY(s) && PICTURES(&(s)->pictures))
 /* What changes while elements are drawn, besides the canvas for them */
-#define WORKS(s) whole((s)->busy), CHANGES(s), CURVES, heap, whole((s)->brush.cells), whole((s)->brush.row), whole((s)->pictures.last)
+#define WORKS(s) whole((s)->busy), CHANGES(s), CURVES, BRUSH_CHANGES(&(s)->brush), whole((s)->pictures.last)
 #define CHANGES(s) bytes(&(s)->depth, sizeof(Scene) - offsetof(Scene, depth))
 
 /* A paint, and what it depends on besides the box of what it fills */
@@ -90,7 +90,7 @@ typedef struct {
  * only its pixels change. In writes(), nothing can follow this. */
 #define DRAWS(s, t) whole((s)->busy), CHANGES(s), CURVES, heap, \
 	bytes(&(t)->object, 2 * sizeof(Box)); (t)->canvas != NULL: whole((s)->brush.cells); \
-	(t)->canvas != NULL: whole((s)->brush.row); (t)->canvas != NULL: whole((s)->pictures.last); \
+	(t)->canvas != NULL: whole((s)->brush.row); (t)->canvas != NULL: bytes(&(s)->brush.kept, sizeof(Edges)); (t)->canvas != NULL: whole((s)->pictures.last); \
 	(t)->canvas != NULL && (t)->canvas->pixels != NULL: whole((t)->canvas->pixels)
 /* The same for a function that draws on this canvas */
 #define needs_canvas(s, c) needs(CANVAS(c)) needs(BRUSH_MEMORY(&(s)->brush))
@@ -289,7 +289,7 @@ paint_shape(Scene *s, Canvas *c, const Shape *shape, const Ink *ink)
 PROMISE(
 	needs(object(s, sizeof(Scene)) && SHAPE(shape) && INK(ink))
 	needs_canvas(s, c)
-	writes(s->work, s->status, whole(s->brush.cells), whole(s->brush.row); CANVAS_STATE(c))
+	writes(s->work, s->status, BRUSH_CHANGES(&s->brush); CANVAS_STATE(c))
 )
 {
 	paint(c, &s->brush, shape, ink, &s->work);

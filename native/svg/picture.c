@@ -484,7 +484,7 @@ paint_box(Scene *s, Canvas *c, const Transform *m, const Box *shown, const Ink *
 PROMISE(
 	needs(object(s, sizeof(Scene)) && object(m, sizeof(Transform)) && object(shown, sizeof(Box)) && INK(ink))
 	needs_canvas(s, c)
-	writes(s->work, s->status, heap, whole(s->brush.cells), whole(s->brush.row); CANVAS_STATE(c))
+	writes(s->work, s->status, BRUSH_CHANGES(&s->brush); CANVAS_STATE(c))
 )
 {
 	Outline edge = { 0 };
@@ -502,7 +502,7 @@ PROMISE(
 	needs(object(s, sizeof(Scene)) && PICTURES(&s->pictures) && object(here, sizeof(Place)) && object(here->style, sizeof(Style)))
 	needs(object(fit, sizeof(Transform)) && object(shown, sizeof(Box)) && p.width >= 1 && p.width <= 1 << 28 && p.height >= 1 && p.height <= 1 << 28)
 	needs_canvas(s, c)
-	writes(CHANGES(s), heap, whole(s->brush.cells), whole(s->brush.row), whole(s->pictures.last); CANVAS_STATE(c))
+	writes(CHANGES(s), BRUSH_CHANGES(&s->brush), whole(s->pictures.last); CANVAS_STATE(c))
 	gives(s->depth == before(s->depth))
 )
 {

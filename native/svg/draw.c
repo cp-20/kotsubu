@@ -694,7 +694,7 @@ PROMISE(
 	needs(SOURCE(s) && OUTLINE(o) && object(here, sizeof(Place)) && object(here->style, sizeof(Style)) && INK(ink) && object(object, sizeof(Box)))
 	needs(shape == NULL || NODE(s->document, shape))
 	needs_canvas(s, c)
-	writes(s->work, s->status, whole(s->brush.cells), whole(s->brush.row); CANVAS_STATE(c))
+	writes(s->work, s->status, BRUSH_CHANGES(&s->brush); CANVAS_STATE(c))
 )
 {
 	double dashes[MOST_DASHES];
@@ -732,7 +732,7 @@ PROMISE(
 static void
 paint_inside(Scene *s, Canvas *c, const Shape *area, const Place *here, const Box *object)
 PROMISE(
-	needs(SCENE(s) && SHAPE(area) && PLACE(here) && object(object, sizeof(Box)))
+	needs(SCENE(s) && SHAPE(area) && area->bounds != NULL && points(object, area->bounds) && PLACE(here))
 	needs_canvas(s, c)
 	writes(PAINTS(s, c))
 	gives(s->depth == before(s->depth))
@@ -1000,7 +1000,7 @@ add_layer(Scene *s, Canvas *c, const Canvas *layer, const Transform *m, uint32_t
 PROMISE(
 	needs(object(s, sizeof(Scene)) && CANVAS(layer) && object(m, sizeof(Transform)) && alpha <= 255)
 	needs_canvas(s, c)
-	writes(s->work, s->status, heap, whole(s->brush.cells), whole(s->brush.row); CANVAS_STATE(c))
+	writes(s->work, s->status, BRUSH_CHANGES(&s->brush); CANVAS_STATE(c))
 )
 {
 	if (mode != BLEND_NORMAL)

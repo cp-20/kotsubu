@@ -200,7 +200,9 @@ typedef struct {
 
 #define BRUSH(b) (object(b, sizeof(Brush)) && BRUSH_MEMORY(b))
 #define BRUSH_MEMORY(b) ((b)->count >= MOST_SIDE + 2 && (b)->count <= MOST_CELLS && \
-	PIXELS((b)->cells, (b)->count) && PIXELS((b)->row, MOST_SIDE))
+	PIXELS((b)->cells, (b)->count) && PIXELS((b)->row, MOST_SIDE) && EDGES(&(b)->kept))
+/* What painting changes there */
+#define BRUSH_CHANGES(b) whole((b)->cells), whole((b)->row), bytes(&(b)->kept, sizeof(Edges)), heap
 
 /* For canvases that are mostly not larger than this. Returns whether there was
  * enough memory. */
@@ -217,6 +219,7 @@ PROMISE(
 	needs(object(b, sizeof(Brush)) && b->count >= 0 && b->count <= MOST_CELLS)
 	needs(b->cells == NULL || PIXELS(b->cells, b->count))
 	needs(b->row == NULL || PIXELS(b->row, MOST_SIDE))
+	needs(EDGES(&b->kept))
 	writes(*b, heap)
 	frees(b->cells, b->row)
 	gives(!b->cells && !b->row && !b->count)
@@ -240,7 +243,7 @@ typedef struct {
 void paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Work *left)
 PROMISE(
 	needs(CANVAS(c) && BRUSH(b) && SHAPE(s) && INK(ink) && object(left, sizeof(Work)))
-	writes(whole(b->cells), whole(b->row), *left; CANVAS_STATE(c))
+	writes(*left, BRUSH_CHANGES(b); CANVAS_STATE(c))
 );
 
 /* Put a canvas on top of another one, as a whole. `mode` is one of BLEND_*. */

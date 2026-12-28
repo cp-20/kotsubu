@@ -62,7 +62,7 @@ close_brush(Brush *b)
 {
 	free(b->cells);
 	free(b->row);
-	free(b->kept.edges);
+	free_edges(&b->kept);
 	*b = (Brush) { 0 };
 }
 
@@ -230,8 +230,8 @@ PROMISE(
 	writes(bytes(to, sizeof(uint32_t) * count), bytes(cells, sizeof(uint32_t) * count))
 )
 {
-	int32_t sum = 0;
-	uint32_t pixel = 0, alpha = 0;
+	/* This can go around with thousands of outlines on top of each other. */
+	uint32_t sum = 0, pixel = 0, alpha = 0;
 	for (int x = 0; x < count; x++)
 	LOOP(
 		writes(x, sum, pixel, alpha, whole(to), whole(cells))
@@ -242,8 +242,8 @@ PROMISE(
 		const uint32_t cell = cells[x];
 		if (cell) {
 			cells[x] = 0;
-			sum += (int32_t) cell;
-			uint32_t covered = sum < 0 ? (uint32_t) (-(int64_t) sum) : (uint32_t) sum;
+			sum += cell;
+			uint32_t covered = (int32_t) sum < 0 ? -sum : sum;
 			if (even_odd) {
 				covered &= 2 * FULL - 1;
 				covered = covered < 2 * FULL - covered ? covered : 2 * FULL - covered;
@@ -830,7 +830,7 @@ PROMISE(
 static void
 paint_covered(Canvas *c, int left, int top, const Cover *cover, int row, const Ink *ink, uint32_t *colors, int even_odd)
 PROMISE(
-	needs(CANVAS(c) && c->pixels && COVER(cover) && INSIDE(cover) && PLACED(c, left, top, cover->width))
+	needs(CANVAS(c) && c->pixels && DRAWING(cover) && INSIDE(cover) && PLACED(c, left, top, cover->width))
 	needs(row >= 0 && row < cover->height && INK(ink) && PIXELS(colors, MOST_SIDE))
 	writes(whole(cover->cells), whole(colors), whole(c->pixels))
 )
@@ -890,7 +890,8 @@ cover_shape(Cover *c, const Shape *s, int left, int top)
 static int
 keep_shape(Brush *b, const Shape *s, Area area, Work *work)
 {
-	b->kept.count = b->kept.lost = 0;
+	b->kept.lost = 0;
+	first_edges(&b->kept, 0);
 	Cover cover = { .cells = b->cells, .width = area.right - area.left, .height = area.bottom - area.top, .crisp = s->crisp, .most = *work, .kept = &b->kept };
 	cover_shape(&cover, s, area.left, area.top);
 	spend(work, cover.spent);
@@ -903,8 +904,8 @@ static void
 paint_band(Canvas *c, Brush *b, const Shape *s, const Ink *ink, int left, int top, int width, int height, Edges *kept, int down, Work *work)
 PROMISE(
 	needs(CANVAS(c) && c->pixels && BRUSH(b) && SHAPE(s) && INK(ink) && PLACED(c, left, top, width) && FITS(width, height, b->count))
-	needs(object(work, sizeof(Work)))
-	writes(whole(b->cells), whole(b->row), whole(c->pixels), *work)
+	needs(object(work, sizeof(Work)) && (kept == NULL || (points(kept, &b->kept) && down >= 0 && down <= MOST_SIDE)))
+	writes(whole(c->pixels), *work, BRUSH_CHANGES(b))
 )
 {
 	Cover cover = { .cells = b->cells, .width = width, .height = height, .crisp = s->crisp, .most = *work };
@@ -929,8 +930,8 @@ static void
 paint_area(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Area area, Work *work)
 PROMISE(
 	needs(CANVAS(c) && c->pixels && BRUSH(b) && SHAPE(s) && INK(ink) && object(work, sizeof(Work)))
-	needs(PART_OF(area, c->all) && area.left < area.right && area.right - area.left <= MOST_SIDE)
-	writes(whole(b->cells), whole(b->row), whole(c->pixels), *work)
+	needs(PART_OF(area, c->all) && area.left < area.right && area.right - area.left <= MOST_SIDE && area.top < area.bottom)
+	writes(whole(c->pixels), *work, BRUSH_CHANGES(b))
 )
 {
 	const int width = area.right - area.left, height = area.bottom - area.top;
@@ -938,7 +939,7 @@ PROMISE(
 	Edges *const kept = several && keep_shape(b, s, area, work) ? &b->kept : NULL;
 	for (int top = area.top, rows; top < area.bottom && *work; top += rows)
 	LOOP(
-		writes(top, rows, whole(b->cells), whole(b->row), whole(c->pixels), *work)
+		writes(top, rows, whole(c->pixels), *work, BRUSH_CHANGES(b))
 		keeps(top >= area.top && top <= area.bottom)
 		lessens(area.bottom - top)
 	)
@@ -963,7 +964,7 @@ paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Work *work)
 	/* The layers of filters can be wider than any picture. */
 	for (int left = area.left; left < area.right; left += MOST_SIDE)
 	LOOP(
-		writes(left, whole(b->cells), whole(b->row), whole(c->pixels), *work)
+		writes(left, whole(c->pixels), *work, BRUSH_CHANGES(b))
 		keeps(left >= area.left && left < area.right + MOST_SIDE)
 		lessens(area.right + MOST_SIDE - left)
 	)

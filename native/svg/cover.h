@@ -2,6 +2,7 @@
  * between multiples of 1/256 of a pixel, except that the places where a line
  * leaves a row or a column are rounded to such multiples too. */
 #pragma once
+#include "edges.h"
 #include "values.h"
 #include "work.h"
 
@@ -11,7 +12,6 @@ enum {
 	FULL = 2 * PLACES * PLACES, /* the value of a pixel which is covered once */
 	MOST_SIDE = 8192,
 	MOST_CELLS = 1 << 16,
-	FAR = 1 << 28,              /* No place is further away from the origin. */
 };
 
 /* What changes while an outline is drawn */
@@ -21,20 +21,6 @@ typedef struct {
 	Point start, now;           /* of this subpath, in pixels */
 	int x, y;                   /* the same place as now */
 } Drawn;
-
-/* A line of an outline, in places */
-typedef struct {
-	int x, y, x2, y2;
-} Edge;
-
-/* The lines of an outline which are drawn later, one band of rows after the other */
-typedef struct {
-	Edge *edges;
-	int count, room;
-	int lost;                   /* There wasn't room for all of them. */
-} Edges;
-
-enum { MOST_EDGES = 1 << 17 };
 
 typedef struct {
 	/* Rows with width + 2 cells. The outline adds to them how much more of a
@@ -49,21 +35,23 @@ typedef struct {
 	Edges *kept;                /* where to put the lines instead of drawing them, or NULL */
 } Cover;
 
-/* Everything that a proof has to know */
-#define COVER(c) (object(c, sizeof(Cover)) && \
-	(c)->width >= 1 && (c)->width <= MOST_SIDE && (c)->height >= 1 && (c)->height <= MOST_SIDE && \
-	LAST_ROW(c) + (c)->width + 2 <= MOST_CELLS && \
-	object((c)->cells, sizeof(uint32_t) * (LAST_ROW(c) + (c)->width + 2)))
+/* Everything that a proof has to know. If the lines are only kept, there can be fewer cells. */
+#define COVER(c) (object(c, sizeof(Cover)) && ((c)->kept == NULL || (object((c)->kept, sizeof(Edges)) && EDGES((c)->kept))) && COVER_SIDES(c) && \
+	((c)->kept == NULL ? COVER_CELLS(c) : object((c)->cells, sizeof(uint32_t))))
+#define COVER_SIDES(c) ((c)->width >= 1 && (c)->width <= MOST_SIDE && (c)->height >= 1 && (c)->height <= MOST_SIDE)
+#define COVER_CELLS(c) (LAST_ROW(c) + (c)->width + 2 <= MOST_CELLS && object((c)->cells, sizeof(uint32_t) * (LAST_ROW(c) + (c)->width + 2)))
+/* The same for a function that draws */
+#define DRAWING(c) (object(c, sizeof(Cover)) && missing((c)->kept) && COVER_SIDES(c) && COVER_CELLS(c))
 #define LAST_ROW(c) (((c)->height - 1) * ((c)->width + 2))
 #define INSIDE(c) ((c)->drawn.left >= 0 && (c)->drawn.right <= (c)->width && (c)->drawn.top >= 0 && (c)->drawn.bottom <= (c)->height && \
 	(c)->drawn.x >= -FAR && (c)->drawn.x <= FAR && (c)->drawn.y >= -FAR && (c)->drawn.y <= FAR)
-/* Everything that changes while an outline is drawn */
-#define COVER_STATE(c) (c)->drawn, (c)->spent, whole((c)->cells)
+/* Everything that changes while an outline is drawn. Nothing can follow this in writes(). */
+#define COVER_STATE(c) (c)->drawn, (c)->spent, whole((c)->cells), heap; (c)->kept != NULL: bytes((c)->kept, sizeof(Edges))
 
 static inline uint32_t *
 row_of(const Cover *c, int row)
 PROMISE(
-	needs(COVER(c) && row >= 0 && row < c->height)
+	needs(DRAWING(c) && row >= 0 && row < c->height)
 	writes()
 	gives(within(c->cells, returned, c->cells + LAST_ROW(c)))
 )
@@ -88,7 +76,12 @@ PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
 void cover_edge(Cover *c, Point from, Point to)
 PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
 /* Draw the lines that were kept in the rows from `top` on, and forget those which end there. */
-void cover_kept(Cover *c, Edges *k, int top);
+void cover_kept(Cover *c, Edges *k, int top)
+PROMISE(
+	needs(DRAWING(c) && INSIDE(c) && object(k, sizeof(Edges)) && EDGES(k) && top >= 0 && top <= MOST_SIDE)
+	writes(k->count, COVER_STATE(c))
+	gives(INSIDE(c))
+);
 /* Curves with one or two controls */
 void cover_quad(Cover *c, Point control, Point to)
 PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
