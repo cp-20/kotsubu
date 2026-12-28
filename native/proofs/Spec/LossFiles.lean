@@ -103,4 +103,40 @@ def Image.right (image : Image) (quality : Nat) (want : Picture) (choice : Choic
   let (want, jpeg) := match image with | .photo _ => (want.onWhite, true) | _ => (want, false)
   image.size = (want.w, want.h) && image.values.any fun values => Loss.right want quality values jpeg choice
 
+/- ---- The screens of an animation ---- -/
+
+/-- What one sees of a pixel: its color from 0 to 255, and its opacity from 0 to 255. None if two frames are mixed there. -/
+abbrev Seen := Option (Light × Rat)
+
+/-- What a frame shows. Shared colors are mixed inside of the frame. -/
+def Image.looks (image : Image) : Grid Seen :=
+  match image with
+  | .pixels p => p.map fun c => some (if c.a = 0 then .solid 0 0 0 else .solid (c.r * 255 / c.a) (c.g * 255 / c.a) (c.b * 255 / c.a), c.a)
+  | .video v =>
+    let colors := v.values.screen
+    .make v.w v.h fun x y => some (colors.at x y, match v.alpha with | some alpha => (alpha.at x y).toNat | none => 255)
+  | .photo p => .make p.w p.h fun _ _ => none
+
+/-- The screen with this frame. If it's in front and one sees through it, a pixel only has a verdict if one of the two
+    frames shows nothing there. -/
+def Step.puts (s : Step) (frame before : Grid Seen) : Grid Seen :=
+  .make before.w before.h fun x y =>
+    let behind := before.at x y
+    if !s.place.has x y then behind else
+      match frame.at (x - s.place.x) (y - s.place.y), behind with
+      | some (color, a), some (_, b) => if !s.front || a = 255 || b = 0 then some (color, a) else if a = 0 then behind else none
+      | some (color, a), none => if !s.front || a = 255 then some (color, a) else none
+      | none, _ => none
+
+/-- What somebody sees after each step -/
+def shownScreens : List Step → (before : Grid Seen) → List (Grid Seen)
+  | [], _ => []
+  | s :: steps, before =>
+    let now := s.puts s.image.looks before
+    let after : Grid Seen := match s.after with
+      | .keep => now
+      | .clear => .make now.w now.h fun x y => if s.place.has x y then some (.solid 0 0 0, 0) else now.at x y
+      | .restore => before
+    now :: shownScreens steps after
+
 end Kotsubu.Spec

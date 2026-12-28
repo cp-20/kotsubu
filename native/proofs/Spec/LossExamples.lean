@@ -128,4 +128,61 @@ def grayed : Values := let v := made columns .mean; each v.y v.each
 #guard !right flat 80 (made narrow .mean) false { ways := .make 1 1 fun _ _ => .mean }
 #guard !right flat 80 (made flat .mean fun _ _ => 9) false { ways := .make 1 1 fun _ _ => .mean, taken := some (made flat .mean) }
 
+/- ---- Screens of animations ---- -/
+
+/-- Is this screen right, if all of its parts follow this way? -/
+def showsRight (source : Picture) (quality : Nat) (screen : Grid Light) (way : Way) (tie : Tie := .stronger) : Bool :=
+  rightScreen source quality screen (.shown { ways := .make ((source.w + 15) / 16) ((source.h + 15) / 16) fun _ _ => way, tie })
+
+def hides (source : Picture) (quality : Nat) (screen : Grid Light) : Bool :=
+  [Way.own, .mean, .strong].all fun way => [Tie.stronger, .mean, .light].all fun tie => !showsRight source quality screen way tie
+
+def solid (c : Rgb) : Light := .solid c.1.toNat c.2.1.toNat c.2.2.toNat
+
+/-- A screen where some pixels are equal to the source, and the others show what this file does -/
+def painted (source : Picture) (file : Values) (exact : Nat → Nat → Bool) : Grid Light :=
+  let shown := file.screen
+  .make source.w source.h fun x y => if exact x y then let c := source.at x y; solid (c.r, c.g, c.b) else shown.at x y
+
+-- What a still picture may show is right for a screen, too, and pixels that are exactly right don't spoil it.
+#guard showsRight columns 95 (made columns .mean).screen .mean && !showsRight columns 95 (made columns .mean).screen .own
+#guard showsRight four 95 (made four .strong).screen .strong && !showsRight four 95 (made four .strong).screen .mean
+#guard showsRight columns 95 (painted columns (made columns .mean) fun _ _ => true) .mean
+#guard showsRight columns 90 (painted columns (made columns .mean) fun x y => x < 8 && y < 2) .mean
+#guard rightScreen columns 95 (made columns .mean).screen (.still (made columns .mean) { ways := .make 1 1 fun _ _ => .mean })
+-- The still picture has to show the same, but only where somebody sees it.
+#guard !rightScreen flat 95 (made flat .mean fun _ _ => 1).screen (.still (made flat .mean) { ways := .make 1 1 fun _ _ => .mean })
+#guard
+  let source := picture 16 16 (fun _ _ => gray 128) fun x _ => if x < 8 then 0 else 255
+  let screen : Grid Light := .make 16 16 fun x _ => .solid (if x < 8 then 9 else 128) 128 128
+  rightScreen source 95 screen (.still (made source .mean) { ways := .make 1 1 fun _ _ => .mean }) && showsRight source 95 screen .mean
+
+-- Gray and blue columns share a color, which is too blue for the gray ones. If the blue ones become exact, nothing makes up for that.
+def bluish := picture 16 16 fun x _ => if x % 2 = 0 then gray 128 else (128, 128, 240)
+#guard showsRight bluish 80 (made bluish .mean).screen .mean
+#guard hides bluish 80 (painted bluish (made bluish .mean) fun x _ => x % 2 = 1)
+
+-- Blue is too strong in every other pixel, and too weak in those between. The mean of 2 × 2 pixels is right, but one can see it.
+def board (much : Rat) : Grid Light := .make 16 16 fun x y => .solid 128 128 (if (x + y) % 2 = 0 then 128 + much else 128 - much)
+#guard hides flat 80 (board 40) && showsRight flat 80 (board 5) .mean
+
+-- The source has squares of violet and green. One pixel of each violet one is green, and the other three are exact. They are as far on the other side of
+-- the reference, so the mean of the group is right. It still counts that one pixel is wrong (astra).
+def violet : Rgb := (245, 46, 245)
+def squares := picture 16 16 fun x y => if (x / 2 + y / 2) % 2 = 0 then violet else (85, 159, 85)
+def hidden : Grid Light := .make 16 16 fun x y =>
+  if (x / 2 + y / 2) % 2 = 0 then (if x % 2 = 1 && y % 2 = 1 then .solid 5 215.5 5 else solid violet) else solid (85, 159, 85)
+#guard hides squares 80 hidden
+
+-- Something red stays in a flat picture whose sides are odd. The groups at the edge have fewer pixels, but they count like the others.
+def small := picture 6 3 fun _ _ => gray 128
+def rest (much : Rat) : Grid Light := .make 6 3 fun x y => .solid (if x = 2 && y = 1 then 128 else 128 + much) 128 128
+#guard hides small 95 (rest 20) && showsRight small 95 (rest 3) .mean
+
+-- Rule 1 holds for the brightness of a screen, too.
+#guard hides flat 90 (.make 16 16 fun _ _ => .solid 131 131 131) && showsRight flat 90 (.make 16 16 fun _ _ => .solid 130 130 130) .own
+
+-- A screen of another size is wrong.
+#guard !showsRight flat 90 (.make 16 8 fun _ _ => .solid 128 128 128) .own
+
 end Kotsubu.Spec.Loss.Examples

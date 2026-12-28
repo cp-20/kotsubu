@@ -18,6 +18,9 @@ Often, 2 × 2 pixels share a color. There are two ways to choose it (`Way`), and
 may follow another one. A file is right if somebody can name a choice for which all rules hold. So `Choice`
 is what a program has to find, and this file only checks it. Whoever finds it doesn't have to be trusted.
 
+Each screen of an animation has to be right like a still picture (`rightScreen`). Only what one sees counts there, and not how it was cut
+into frames.
+
 Square roots are irrational. `root` rounds them down to 60 bits behind the point, like the cosines in Lossy.lean. -/
 
 namespace Kotsubu.Spec.Loss
@@ -188,6 +191,8 @@ structure Plane where
   want : Grid Rat
   got : Grid Rat
   seen : Grid Rat
+  /-- Squared errors that a value has besides its own one (`shownPlanes`) -/
+  uneven : Grid Rat := .make 0 0 fun _ _ => 0
 
 /-- What the errors of a square say: do rules 1 and 2 hold? And both sides of rule 3 for this square. -/
 structure Verdict where
@@ -217,8 +222,9 @@ def Plane.square (p : Plane) (quality x y : Nat) (behind : Array Rat) : Verdict 
   let wanted := wavesOf (place.map fun i => seen[i]! * (p.want.nearest (x + i % 8) (y + i / 8) - 128))
   let steps := standardSteps quality p.color
   let rounding := place.map fun k => if k = 0 then 0 else min (distance wanted[k]! 0) (steps[k]! / 2)
-  let lost := sum ((wavesOf errors).zipWith (fun d l => max 0 (distance d 0 - l) ^ 2) rounding)
   let values := place.filter inside
+  let uneven := sum (values.map fun i => p.uneven.at (x + i % 8) (y + i / 8))
+  let lost := sum ((wavesOf errors).zipWith (fun d l => max 0 (distance d 0 - l) ^ 2) rounding) + uneven
   let m : Rat := values.size
   let k := 7 / 4 * a - 1
   let more := lost - 64 - k ^ 2 * m
@@ -226,7 +232,7 @@ def Plane.square (p : Plane) (quality x y : Nat) (behind : Array Rat) : Verdict 
   let v := sum (rounding.map (· ^ 2))
   { mean := distance (sum errors) 0 ≤ 64 * a
     detail := more ≤ 0 || more ^ 2 ≤ 256 * k ^ 2 * m
-    lost := sum (values.map fun i => errors[i]! ^ 2)
+    lost := sum (values.map fun i => errors[i]! ^ 2) + uneven
     allowed := v + 2 * a * root (v * n) + a ^ 2 * n }
 
 /- ---- The whole picture ---- -/
@@ -265,31 +271,95 @@ def planesFor (r : Reference) (v : Values) (way : Way) : List Plane :=
   [{ color := false, want, got := v.y, seen := r.seen }, { color := true, want := wanted.map (·.1), got := got.map (·.1), seen },
    { color := true, want := wanted.map (·.2), got := got.map (·.2), seen }]
 
-/-- **Is a file with these values right for this source?** It is, if there is a choice for which this is true. -/
-def right (source : Picture) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) : Bool :=
-  let (w, h) := (source.w, source.h)
+/-- Do all rules hold for a picture of this size, if each part of it follows its way? -/
+def holds (w h quality : Nat) (planes : Way → List Plane) (choice : Choice) : Bool :=
   let across := (w + 15) / 16
-  let r := referenceOf source choice.tie
-  let meant := choice.meant.getD file
-  let taken := choice.taken.getD meant
-  let sizes (v : Values) : Bool := (v.y.w, v.y.h) = (w, h) &&
-    (v.tints.w, v.tints.h) = if v.shared then ((w + 1) / 2, (h + 1) / 2) else (w, h)
-  let all := [Way.own, .mean, .strong].map fun way => (way, planesFor r taken way)
-  let verdicts : List (Nat × Verdict) := (List.range (across * ((h + 15) / 16))).flatMap fun part =>
+  let parts := List.range (across * ((h + 15) / 16))
+  let wayOf (part : Nat) : Way := choice.ways.at (part % across) (part / across)
+  let all := (parts.map wayOf).eraseDups.map fun way => (way, planes way)
+  let verdicts : List (Nat × Verdict) := parts.flatMap fun part =>
     let (column, row) := (part % across, part / across)
-    let way := choice.ways.at column row
-    ((all.lookup way).getD []).zipIdx.flatMap fun (plane, i) =>
+    ((all.lookup (wayOf part)).getD []).zipIdx.flatMap fun (plane, i) =>
       -- A shared color has one square for the 16 × 16 pixels, and all others have four.
       let side := if plane.want.w = w && plane.want.h = h then 2 else 1
       (List.range (side * side)).filterMap fun k =>
         let (x, y) := (8 * (side * column + k % side), 8 * (side * row + k / side))
         if x < plane.want.w && y < plane.want.h then some (i, plane.square quality x y (choice.behind i x y)) else none
-  sizes file && sizes meant && sizes taken && file.means meant jpeg &&
-  taken.screen.both (fun a b => a = b) meant.screen &&
-  (taken.shared || choice.ways.values.all (· = .own)) &&
   verdicts.all (fun (_, v) => v.mean && v.detail) &&
   (List.range 3).all fun i =>
     let plane := verdicts.filter (·.1 = i)
     total (plane.map (·.2.lost)) ≤ total (plane.map (·.2.allowed))
+
+/-- **Is a file with these values right for this source?** It is, if there is a choice for which this is true. -/
+def right (source : Picture) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) : Bool :=
+  let (w, h) := (source.w, source.h)
+  let r := referenceOf source choice.tie
+  let meant := choice.meant.getD file
+  let taken := choice.taken.getD meant
+  let sizes (v : Values) : Bool := (v.y.w, v.y.h) = (w, h) &&
+    (v.tints.w, v.tints.h) = if v.shared then ((w + 1) / 2, (h + 1) / 2) else (w, h)
+  sizes file && sizes meant && sizes taken && file.means meant jpeg &&
+  taken.screen.both (fun a b => a = b) meant.screen &&
+  (taken.shared || choice.ways.values.all (· = .own)) &&
+  holds w h quality (planesFor r taken) choice
+
+/- ---- A screen of an animation ---- -/
+
+/-- The three planes for a screen whose pixels have these colors. The reference is what a still picture shows that is made in
+    this way. A pixel that is equal to its source has no error.
+
+    If 2 × 2 pixels share a color, they have one error together, as in a still picture: the mean of their errors, weighted by opacity. Also
+    pixels that are equal to the source count for this mean, because the reference can be another color than theirs. A
+    still picture has the same error in all pixels of a group. Here, they can differ. So in rules 2 and 3, a group counts with the root mean
+    square of the errors of its pixels, if that is more than its own error, and pixels that are equal to the source count as 0 for that.
+    `uneven` is the difference of both squares. So exact pixels can't hide the error of another one. -/
+def shownPlanes (r : Reference) (source : Picture) (screen : Grid Light) (way : Way) : List Plane :=
+  let (w, h) := (source.w, source.h)
+  let shown := screen.map Light.ycc
+  let bright (want got : Grid Rat) : Plane := { color := false, want, got, seen := r.seen }
+  let colors (one : (Tint → Rat) → Plane) : List Plane := [one (·.1), one (·.2)]
+  let shared (light : Grid Rat) (tints : Grid Tint) : List Plane :=
+    let still := (Values.screen { y := light, shared := true, tints }).map Light.ycc
+    let exact : Grid Bool := .make w h fun x y =>
+      let (now, c) := (screen.at x y, source.at x y)
+      now.r = c.r.toNat && now.g = c.g.toNat && now.b = c.b.toNat
+    bright (still.map (·.y)) (.make w h fun x y => if exact.at x y then (still.at x y).y else (shown.at x y).y) ::
+    colors fun channel =>
+      let value (c : Ycc) : Rat := channel (c.cb, c.cr)
+      -- For each group: its reference, its error, and what its pixels have besides
+      let groups : Grid (Rat × Rat × Rat) := .make tints.w tints.h fun i j =>
+        let pixels := (List.range 4).filterMap fun k =>
+          let (x, y) := (2 * i + k % 2, 2 * j + k / 2)
+          if x < w && y < h && r.seen.at x y ≠ 0 then some (r.seen.at x y, value (still.at x y), value (shown.at x y), exact.at x y) else none
+        let all := total (pixels.map (·.1))
+        let others := pixels.filter fun (_, _, _, exact) => !exact
+        if all = 0 then (128, 0, 0) else
+        let want := total (pixels.map fun (o, want, _) => o * want) / all
+        if others.isEmpty then (want, 0, 0) else
+        let error := total (pixels.map fun (o, want, got, _) => o * (got - want)) / all
+        (want, error, (r.part.at i j) ^ 2 * max 0 (total (others.map fun (o, want, got, _) => o * (got - want) ^ 2) / all - error ^ 2))
+      { color := true, want := groups.map (·.1), got := groups.map fun (want, error, _) => want + error, seen := r.part
+        uneven := groups.map (·.2.2) }
+  match way with
+  | .own => bright r.y (shown.map (·.y)) :: colors fun channel =>
+      { color := true, want := r.own.map channel, got := shown.map fun c => channel (c.cb, c.cr), seen := r.seen }
+  | .mean => shared r.y r.mean
+  | .strong => shared r.lit r.strong
+
+/-- What somebody has to find, so that one sees that a screen of an animation is right -/
+inductive ScreenChoice where
+  /-- A still picture that shows exactly the same, and is right -/
+  | still (values : Values) (choice : Choice)
+  /-- A way to compare what each pixel shows. Only its ways, its tie and the errors behind the edge count. -/
+  | shown (choice : Choice)
+
+/-- **Is a screen with these colors right for this source?** It is, if there is a choice for which this is true. The colors go
+    from 0 to 255, whatever the opacity is. How the file was cut into frames doesn't matter. -/
+def rightScreen (source : Picture) (quality : Nat) (screen : Grid Light) : ScreenChoice → Bool
+  | .still values choice => (screen.w, screen.h) = (source.w, source.h) && right source quality values false choice &&
+    let still := values.screen
+    everywhere screen.w screen.h fun x y => (source.at x y).a = 0 || still.at x y = screen.at x y
+  | .shown choice => (screen.w, screen.h) = (source.w, source.h) &&
+    holds source.w source.h quality (shownPlanes (referenceOf source choice.tie) source screen) choice
 
 end Kotsubu.Spec.Loss
