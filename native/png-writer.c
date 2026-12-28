@@ -740,8 +740,6 @@ enum { LARGE = 200000 };
 /* Pictures that are too large for deflate_small() can still get the cheapest path, but only with a palette: for others, the
  * usual search is often better, because it looks for whole pixels. */
 #define HAS_PATH(w) ((w)->from.effort == EFFORT_SMALL && (w)->kind == PALETTE && ((w)->row + 1) * (w)->from.h > SMALL_ROOM)
-/* So few bytes in a file */
-enum { SIMPLE = 12000 };
 
 /* The compressor gets all rows of a small picture at once, and takes its time.
  * With a limit, see deflate_measure(). */
@@ -1114,23 +1112,9 @@ PROMISE(
 		if (deflate_measured(w->deflater) > each)
 			w->way = EACH_ROW;
 	}
-	const Place start = output_end(w->out);
-	const size_t before = w->out->size;
 	if ((!choose || !deflate_written(w->deflater)) && !compress_chosen(w, c.crc))
 		return 0;
-	const uint32_t crc = c.crc;
 	c.crc = deflate_crc(w->deflater);
-	/* For simple drawings, the usual search is sometimes better, and takes little time. */
-	const size_t written = w->out->size - before;
-	if (HAS_PATH(w) && written <= SIMPLE) {
-		w->from.effort = EFFORT_BALANCED;
-		if (size_of(w, w->way) < written) {
-			output_cut(w->out, start, before);
-			if (!compress_rows(w, crc, 0))
-				return 0;
-			c.crc = deflate_crc(w->deflater);
-		}
-	}
 	return finish_chunk(&c, w->out);
 }
 

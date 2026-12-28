@@ -215,10 +215,10 @@ pixels that are too bright, an old bug of Java. If this could be a problem, use
 write the pixels:
 
 - With `"fast"`, drawings and icons take 10 to 25 % less time, large photos 15 to 20 %, and
-  screenshots 2 to 9 %. Files are 1 to 5 % larger, and up to 25 % if noise repeats itself. Like in all formats, smaller pictures are made with a shorter
-  filter, so they have slightly other pixels.
-- With `"small"`, drawings are 1 to 3 % smaller, and take 25 to 50 % more time. This only changes
-  pictures with up to 256 colors that aren't tiny.
+  screenshots 2 to 9 %. Files are 1 to 5 % larger, and up to 25 % if noise repeats itself. Like in
+  all formats, smaller pictures are made with a shorter filter, so they have slightly other pixels.
+- With `"small"`, drawings are 1 to 3 % smaller, and take 20 to 40 % more time. A single one can get
+  about 1 % larger. This only changes pictures with up to 256 colors that aren't tiny.
 
 **WebP** has two ways to store a picture: without losses, and with losses, which is
 usually smaller for photos.
