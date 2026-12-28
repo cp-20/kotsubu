@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "contracts.h"
+#include "options.h"
 #include "output.h"
 #include "proofs/memory/clean.h"
 
@@ -55,6 +56,7 @@ typedef struct {
 	uint32_t picture;
 	int count;
 	int intact;               /* is the last alpha plane as it was? */
+	enum Effort effort;       /* for the indices of colors */
 	uint32_t clear_below;     /* map smaller BGRA words to transparent black, */
 	uint32_t hidden;          /* and these are the bits that any of them had */
 	uint32_t colors[VP8L_COLORS];

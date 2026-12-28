@@ -707,6 +707,7 @@ PROMISE(
 	Buffer b = { 0 };
 	int status = 413;
 	if (v && buffer_reserve(&b, 12)) {
+		v->effort = img->effort;
 		b.size = 12;
 		status = add_chunk(v, img->frame, 4 * w, w, h, 1, ANY_PICTURE, &b);
 	}
@@ -821,6 +822,7 @@ int
 encode_webp(const Settings *config, Image *img, Output *out)
 {
 	int status = 413;
+	img->effort = config->effort;
 	if (!img->careful) {
 		/* Planes are always lossy. */
 		const int exact = config->lossless && !img->planes, never = config->exactness == LOSSLESS_NEVER;

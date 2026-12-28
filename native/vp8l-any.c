@@ -1878,6 +1878,7 @@ typedef struct {
 	int gave_up;               /* The quick search does the rest. */
 	/* For indices */
 	int most;                  /* the highest effort for this picture */
+	int outside;               /* Look for other copies only where one begins or ends, not inside of one. */
 	int quick;                 /* The quick search was prepared. */
 	size_t fresh;              /* about how many pixels that equal neither neighbor are to come */
 	size_t seen;               /* how many were in the blocks before, */
@@ -2194,7 +2195,7 @@ PROMISE(
  * Proof: any-loads */
 STEP unsigned
 cheapest_way(Ways *ways, const uint32_t *values, const uint8_t *above, const uint8_t *left, const uint8_t *known, int cached,
-	size_t base, size_t start, size_t end, size_t n, unsigned w, int effort, unsigned *may_compare)
+	size_t base, size_t start, size_t end, size_t n, unsigned w, int effort, int outside, unsigned *may_compare)
 PROMISE(
 	needs(object(may_compare, sizeof(unsigned)))
 	needs(object(ways, sizeof(Ways)) && HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
@@ -2259,7 +2260,7 @@ PROMISE(
 		const size_t i = start + at;
 		const uint32_t v = any_at(&values[i]);
 		const unsigned price = now + pixel_cost(ways, v, cached, any_at(&known[i / 8]) >> i % 8);
-		if (!mark) {
+		if (!mark || (outside && !(mark & BEGINS) && at < farthest)) {
 			step_to(ways, at + 1, 1, price, 0);
 			continue;
 		}
@@ -2528,7 +2529,7 @@ PROMISE(
 		}
 		const unsigned before = work->left_over;
 		find_candidates(values, above, left, ways->places, ways->candidate, base, end, n);
-		const unsigned goal = cheapest_way(ways, values, above, left, known, cached, base, i, end, n, w, effort, &work->left_over);
+		const unsigned goal = cheapest_way(ways, values, above, left, known, cached, base, i, end, n, w, effort, work->outside, &work->left_over);
 		if (!goal) {
 			search_quickly(d, values, left, i);
 			work->gave_up = 1;
@@ -2564,7 +2565,7 @@ work_for(size_t n, size_t fresh)
 
 /* Prepare the careful search. The result is whether it is worth its time. */
 STEP int
-search_carefully(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, uint8_t *known, Drawing *d, size_t n)
+search_carefully(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, uint8_t *known, Drawing *d, size_t n, enum Effort effort)
 PROMISE(
 	needs(object(ways, sizeof(Ways)) && object(work, sizeof(Work)) && HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t))
@@ -2585,6 +2586,7 @@ PROMISE(
 		/* With a cache, the picture isn't large. */
 		.left_over = d->t.each == 1 ? work_for(n, fresh) : COMPARED * (unsigned) (n < CAREFUL ? n : CAREFUL),
 		.most = n <= FEW_INDICES && fresh <= FEW_FRESH ? ALL_PLACES : LONG_PLACES, .fresh = fresh,
+		.outside = effort == EFFORT_FAST && d->t.each == 1,
 		/* This is about what drawings take. The first blocks soon outweigh it. */
 		.seen = 1000, .spent = 650 * 1000,
 	};
@@ -2618,10 +2620,10 @@ PROMISE(
 }
 
 /* Find all tokens of a drawing. Without a list, nobody asks for their tiles.
- * With `careful`, it takes the time for the cheapest way. Returns 0 if memory
- * runs out. */
+ * With `careful`, it takes the time for the cheapest way, more or less by the
+ * effort. Returns 0 if memory runs out. */
 static int
-find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, size_t n, int w, int predicted, int careful, Buffer *items)
+find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, size_t n, int w, int predicted, int careful, enum Effort effort, Buffer *items)
 PROMISE(
 	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
@@ -2641,7 +2643,7 @@ PROMISE(
 		ways = malloc(sizeof(Ways));
 		known = malloc(n / 8 + 16);
 	}
-	careful = ways && known && search_carefully(ways, &work, values, above, left, known, d, n);
+	careful = ways && known && search_carefully(ways, &work, values, above, left, known, d, n, effort);
 	if (!careful)
 		memset(d->places, 0, sizeof(d->places) + sizeof(d->longs));
 #define FIND(most) (i = find_more_tokens(careful ? ways : NULL, &work, values, above, left, known, d, list, items, most, &count, i, n, w, predicted), careful = careful && !work.gave_up)
@@ -3435,7 +3437,7 @@ PROMISE(
 		d->t.uses[ALPHAS + (predicted ? 0 : 255)] = opaque;
 		if (!careful)
 			one_group(d, n);
-		if (find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, s->w, predicted, careful, &items))
+		if (find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, s->w, predicted, careful, EFFORT_BALANCED, &items))
 			status = write_drawing_tokens(d, list, (const Item *) items.data, items.size / sizeof(Item), s, predicted, opaque, cache_bits, n, out);
 	}
 	free(items.data);
@@ -5462,7 +5464,7 @@ PROMISE(
 	start_drawing(d, 1, 32 - CACHE_BITS, room, w);
 	if (!tiles || !g)
 		one_group(d, n);
-	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, w, 0, ways & WITH_CARE, &items) || !buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD))
+	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, w, 0, ways & WITH_CARE, v->effort, &items) || !buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD))
 		goto end;
 	/* The proofs only know these until something writes the table. */
 	const size_t segments = d->place.lost ? 0 : d->place.count;
@@ -5513,7 +5515,9 @@ end:
 int
 vp8l_indices(Vp8l *v, size_t n, int w, int h, const uint8_t *symbols, Bits head, size_t front, size_t most, Buffer *out)
 {
-	return write_with_care(v, n, w, h, symbols, head, front, most, worth_trying(v->tokens, n, w), out);
+	/* Groups of codes save 2 % for 5 to 7 % of the time. */
+	const int ways = worth_trying(v->tokens, n, w) & (v->effort == EFFORT_FAST ? ~WITH_GROUPS : ~0);
+	return write_with_care(v, n, w, h, symbols, head, front, most, ways, out);
 }
 
 /* Does a picture with a table of colors take less space with predictions? */

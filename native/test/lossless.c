@@ -952,6 +952,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < n; i++) {
 		const int large = !some(20), w = 1 + some(large ? 700 : 40), h = 1 + some(large ? 90 : 40);
 		const int alpha = some(2), search = some(2);
+		encoder->effort = i % 3;
 		char name[100];
 		snprintf(name, sizeof(name), "picture %d, %dx%d, %s%s", i, w, h, alpha ? "alpha" : "colors", search ? ", search" : "");
 		uint32_t *const pixels = malloc((size_t) w * h * 4);

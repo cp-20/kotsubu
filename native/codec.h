@@ -27,6 +27,7 @@ typedef struct {
 	/* After a lack of memory: use the ways for which Claims.lean promises
 	 * that there is enough. They are slower, or lead to larger files. */
 	int careful;
+	enum Effort effort;          /* what the caller wants for a still WebP picture */
 	int resized;
 	int width;
 	int height;

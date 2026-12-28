@@ -284,3 +284,24 @@ test("larger PNG files aren't many times as large as with better filters", async
         assert(data.length < most, `${w} x ${h} pixels: ${data.length} bytes`);
     }
 });
+
+test("the effort changes how long lossless WebP files of drawings are, but no pixel", async () => {
+    // Discs with smooth edges, more or less of them, in few colors or many
+    for (const [w, h, discs, shades] of [[640, 480, 40, 4], [1000, 700, 12, 9], [900, 1000, 150, 15], [300, 200, 20, 40], [120, 100, 9, 8]]) {
+        const source = Buffer.alloc(3 * w * h, 255);
+        for (let i = 0; i < discs; i++) {
+            const x0 = (i * 7919 + 100) % w, y0 = (i * 6271 + 50) % h, r = 8 + (i * 37) % 90, ink = 30 * (i % 4);
+            for (let y = Math.max(0, y0 - r - 1); y < Math.min(h, y0 + r + 2); y++) for (let x = Math.max(0, x0 - r - 1); x < Math.min(w, x0 + r + 2); x++) {
+                const cover = Math.round(Math.min(1, Math.max(0, r - Math.hypot(x - x0, y - y0) + 0.5)) * shades) / shades;
+                if (cover) source.fill(Math.round(255 + (ink - 255) * cover), 3 * (y * w + x), 3 * (y * w + x) + 3);
+            }
+        }
+        const file = await sharp(source, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+        const [fast, usual, small] = await Promise.all(["fast", "balanced", "small"].map(async effort => (await full.convert(file, { format: "webp", lossless: true, effort })).data));
+        for (const data of [fast, usual, small]) assert((await sharp(data).removeAlpha().raw().toBuffer()).equals(source), `${w} x ${h}`);
+        const lengths = `${w} x ${h}: ${fast.length}, ${usual.length}, ${small.length} bytes`;
+        assert(small.length <= usual.length + 8, lengths);
+        assert(fast.length <= usual.length * 1.25, lengths);
+        if (w > 500) assert(fast.length > usual.length, lengths);
+    }
+});
