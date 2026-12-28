@@ -259,7 +259,7 @@ restrict_colors(uint32_t *pixels, size_t n, int how)
 static void
 check_picture(void)
 {
-	/* Huge pictures get another search and fewer blocks, see LARGE in png-writer.c. */
+	/* Huge pictures get another search and fewer blocks, see WIDE and LARGE in png-writer.c. */
 	const int large = !some(20), huge = !some(80), wide = !some(40), high = !wide && !some(40);
 	const int w = huge ? 450 + some(300) : wide ? 8192 - some(9) : 1 + some(high ? 9 : large ? 500 : 70);
 	const int h = huge ? 450 + some(300) : high ? 8192 - some(9) : 1 + some(wide ? 9 : large ? 500 : 50);
