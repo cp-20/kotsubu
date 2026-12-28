@@ -277,7 +277,7 @@ partial def showSquare (file : File) : IO Unit := do
 def showLimits : IO Unit := do
   for quality in List.range' 1 100 do
     for color in [false, true] do
-      IO.println s!"{quality} {color.toNat} {64 * (JpegLimits.left quality - 3 / 10) ^ 2} {allowance quality - 1 / 2 - 52 / 100 - 3 / 80}"
+      IO.println s!"{quality} {color.toNat} {64 * (JpegLimits.left quality - 45 / 100) ^ 2} {allowance quality - 1 / 2 - 52 / 100 - 3 / 80}"
       for w in (JpegLimits.waves quality color).mergeSort (·.place ≤ ·.place) do
         let limit := JpegLimits.limit w.step (JpegLimits.own w.place) (JpegLimits.most (JpegLimits.leftOut quality color) w.step w.standard)
           (JpegLimits.unit w.place w.step)

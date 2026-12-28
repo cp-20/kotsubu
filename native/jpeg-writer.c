@@ -403,9 +403,10 @@ PROMISE(
 {
 	/* A square may get darker or brighter by the allowance, and beyond half steps it may lose 1.75
 	 * of it. Samples are up to 0.52 from the exact brightness. That counts twice for the losses,
-	 * because the waves of the picture differ by it, too. A decoder rounds by up to 0.5, and
-	 * strengths are precise to 0.3. The first wave is 8 times the mean. */
-	const double least = 0.175 * allowance(quality) - 2 * 0.52 - 0.5 - 0.3;
+	 * because the waves of the picture differ by it, too. A decoder rounds by up to 0.5. What
+	 * square_stays() calculates is precise to 0.45 for a wave, as the root of the mean square, and
+	 * to 0.3 for the first one, which is 8 times the mean. */
+	const double least = 0.175 * allowance(quality) - 2 * 0.52 - 0.5 - 0.45;
 	const int mean = (int) (128 * (0.1 * allowance(quality) - 0.52 - 0.5 - 0.3 / 8)), rest = (int) (256 * SQUARE * least * least);
 	const double extra = left_out(color, quality) / 100.;
 	for (int i = 0; i < SQUARE; i++)
@@ -834,6 +835,20 @@ sum_of(vec v)
 	return (int) ((uint32_t) wasm_i32x4_extract_lane(v, 0) + (uint32_t) wasm_i32x4_extract_lane(v, 1));
 }
 
+/* Eight times such values, at most 128 of them, to strengths. These values have no middle, and most of the
+ * rounding goes away if they are larger. */
+INLINE void
+strengths_behind(vec *x)
+{
+	transform_down(x);
+	x[0] = wasm_i16x8_add(x[0], SAME16(16384));
+	transpose(x);
+	transform_across(x, 0, NULL, NULL);
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++)
+		x[j] = wasm_i16x8_shr(wasm_i16x8_add(x[j], SAME16(4)), 3);
+}
+
 /* How far white and black samples go behind these if they become what the first levels stand
  * for: 0 to BEHIND for white, 0 to -BEHIND for black, and 0 for all others. Each of these
  * values is right, so it doesn't matter how precise they are. Returns whether there are others
@@ -859,8 +874,8 @@ values_behind(vec *x, const vec *strengths, const uint8_t *samples, size_t strid
 	return wasm_v128_any_true(any);
 }
 
-/* The same with sums of 32 bits, so each number is rounded only once in both directions. Values are
- * at most 0.5 off then. */
+/* The same with sums of 32 bits, so each number is rounded only once in both directions. Numbers have
+ * to be from -16384 to 16384 for them. */
 INLINE void
 values_of(vec *v)
 {
@@ -907,7 +922,7 @@ add_squares(vec sum, vec v)
 /* Does a square with these levels neither get too bright or dark, nor lose too much? A decoder shows
  * 255 for each larger value, so any of these may take the place of a white sample, and it's the
  * same for black. So a square is right if some values that look the same are near enough. */
-/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 square_stays.0:9 square_stays.2:9 square_stays.3:9 square_stays.4:9 values_of.0:5 values_of.1:3 values_of.2:9 to_bytes.0:5 store_levels.0:5 */
+/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 square_stays.0:9 square_stays.2:9 square_stays.3:9 square_stays.4:9 values_of.0:5 values_of.1:3 values_of.2:9 strengths_behind.0:9 to_bytes.0:5 store_levels.0:5 */
 STEP int
 square_stays(const vec *x, const vec *kept, const vec *strengths, const Division *d)
 PROMISE(
@@ -915,6 +930,7 @@ PROMISE(
 	writes()
 )
 {
+	_Static_assert(SQUARE * 4095 * 4095 < 0x7fffffff, "the sums fit");
 	/* First the values of the levels themselves. The waves say enough about them. A weak level may
 	 * still be left out, so the worse of both ways counts. */
 	vec wave[SIDE], off[SIDE], sum = wasm_i64x2_const_splat(0);
@@ -957,13 +973,10 @@ PROMISE(
 		const vec below = wasm_i16x8_max(wasm_i16x8_min(wasm_i16x8_add(y[j], SAME16(8 * 128 + 4)), none), SAME16(-8 * BEHIND));
 		y[j] = wasm_v128_or(above, below);
 	}
-	transform_down(y);
-	y[0] = wasm_i16x8_add(y[0], SAME16(16384));
-	transpose(y);
-	transform_across(y, 0, NULL, NULL);
+	strengths_behind(y);
 	sum = none;
 	for (int j = 0; j < SIDE; j++) {
-		y[j] = times(wasm_i16x8_shr(wasm_i16x8_add(y[j], SAME16(4)), 3), load_now(d->scale + SIDE * j));
+		y[j] = times(y[j], load_now(d->scale + SIDE * j));
 		sum = add_squares(sum, losses(wasm_i16x8_abs(wasm_i16x8_sub_sat(off[j], y[j])), wave[j], d, j));
 	}
 	if (sum_of(sum) > d->rest)
@@ -976,7 +989,7 @@ PROMISE(
 }
 
 /* Find new levels for a block with an edge. */
-/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 push_behind.0:9 push_behind.1:9 values_behind.0:9 values_behind.1:9 waves_back.0:5 to_bytes.0:5 store_levels.0:5 columns_of.0:9 */
+/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 push_behind.0:9 push_behind.1:9 values_behind.0:9 values_behind.1:9 waves_back.0:5 strengths_behind.0:9 to_bytes.0:5 store_levels.0:5 columns_of.0:9 */
 STEP void
 push_behind(const Blocks *b, int i, const uint8_t *samples, size_t stride, const Division *d)
 PROMISE(
@@ -992,19 +1005,14 @@ PROMISE(
 	strengths_of(strengths, samples, stride);
 	if (!values_behind(x, strengths, samples, stride, d))
 		return;
-	/* The strengths of a sum are the sums of the strengths. This part has no middle. Eight
-	 * times these values fit where samples do, so most of the rounding goes away. */
+	/* The strengths of a sum are the sums of the strengths. */
 #pragma clang loop unroll(full)
 	for (int j = 0; j < SIDE; j++)
 		x[j] = wasm_i16x8_shl(x[j], 3);
-	transform_down(x);
-	x[0] = wasm_i16x8_add(x[0], SAME16(16384));
-	transpose(x);
-	transform_across(x, 0, NULL, NULL);
+	strengths_behind(x);
 	vec most = wasm_i64x2_const_splat(0), lost = most;
 #pragma clang loop unroll(full)
 	for (int j = 0; j < SIDE; j++) {
-		x[j] = wasm_i16x8_shr(wasm_i16x8_add(x[j], SAME16(4)), 3);
 		const vec sum = wasm_i16x8_add_sat(strengths[j], x[j]);
 		lost = wasm_v128_or(lost, wasm_v128_xor(sum, wasm_i16x8_add(strengths[j], x[j])));
 		x[j] = divided(sum, d, j, kept);

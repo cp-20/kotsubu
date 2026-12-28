@@ -34,8 +34,15 @@ of a JPEG file loses at most, for every quality. For that, each wave has a limit
 [jpeg-limits.mjs](../native/test/readers/jpeg-limits.mjs) compares these limits with those of
 the writer, and tries the division by the steps with all numbers that there are. How
 precise the transform before it is, is proven for all pixels (`jpeg_strengths` in
-[formulas.mjs](../native/test/formulas.mjs)). Nothing is proven yet about squares whose
-samples go behind white or black, and about those that the edge of the picture cuts.
+[formulas.mjs](../native/test/formulas.mjs)). Nothing is proven yet about squares that the edge
+of the picture cuts.
+
+The writer lets some white and black samples get brighter than white or darker than
+black, and looks at each such square itself. [JpegPushed.lean](../native/proofs/Spec/JpegPushed.lean)
+proves that its answer is enough if its numbers are precise. That they are is proven for
+the compiled code (`jpeg_behind`, `jpeg_values` and `jpeg_losses` in formulas.mjs), one
+step at a time. That the steps belong together is only tested: jpeg-limits.mjs calculates
+many squares again that the writer took, with exact waves.
 
 A prover can't tell whether a statement says the right thing. For that, people have
 to read these files:

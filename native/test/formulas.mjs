@@ -18,6 +18,7 @@
 // Terms have methods instead of operators, see z3.mjs: a.add(b) for a + b.
 import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
+import { ACROSS, DOWN, strengthError } from "./jpeg-errors.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
 import { ABOVE, IN, LANES, LAST, MORE, OUT, absolute, extended, join, lowest, split, term } from "./symbolic.mjs";
 import {
@@ -1146,12 +1147,10 @@ proof("MAKE_JPEG", [1, 2, 3, 4, 5, 8, 9, 17].map(n => [n]), function* jpeg_white
 const ZIGZAG = range(0, 15).flatMap(sum => range(0, 8).map(i => sum % 2 ? [sum - i, i] : [i, sum - i]).filter(at => at.every(x => 0 <= x && x < 8)));
 const WAVE_STEPS = { finest: () => 1, coarsest: () => 255, mixed: (u, v) => 2 + 3 * u + 5 * v };
 
-// T.81, A.3.3: the strengths of 64 waves, which the writer has these factors larger. native/proofs/Spec/JpegLimits.lean allows an
-// error of 0.3 for this and for the division, which readers/jpeg-limits.c tries with all numbers.
-const ACROSS = [32, 33.6683264, 24.4917396714, 33.6683264, 32, 33.6683264, 24.4917396714, 33.6683264];
-const DOWN = [1, 1.0195911582, 0.7653668647, 1.0814397330, 1, 1.0814397330, 0.7653668647, 1.0195911582];
-proof("MAKE_JPEG", [[0.21]], function* jpeg_strengths(execute, error) {
-    const wave = (k, i) => k ? cosine((2 * i + 1) * k, 16).div(2) : root(Fraction.of(1, 8)), places = pairs(range(0, 8), range(0, 8)), stride = 24;
+// T.81, A.3.3: the strengths of 64 waves, which the writer has these factors larger
+const jpegWave = (k, i) => k ? cosine((2 * i + 1) * k, 16).div(2) : root(Fraction.of(1, 8));
+proof("MAKE_JPEG", [[]], function* jpeg_strengths(execute) {
+    const places = pairs(range(0, 8), range(0, 8)), stride = 24;
     const prepare = m => {
         m.samples = many(8, y => samples(m, `s${y}_`, IN + stride * y, 8));
         return [IN, stride, OUT];
@@ -1160,8 +1159,62 @@ proof("MAKE_JPEG", [[0.21]], function* jpeg_strengths(execute, error) {
         const strengths = m.read(OUT, 64, 16);
         for (const [i, [u, v]] of places.entries()) {
             const size = Fraction.of(ACROSS[u]).mul(Fraction.of(DOWN[v]));
-            const exact = new Real(places.map(([x, y]) => [wave(u, x).mul(wave(v, y)).mul(size), whole(m.samples[y][x])]), i ? 0 : Fraction.of(-1024).mul(size));
-            yield new Near(strengths[i], exact, size.mul(Fraction.of(error)), { low: -32768, high: 32767 });
+            const exact = new Real(places.map(([x, y]) => [jpegWave(u, x).mul(jpegWave(v, y)).mul(size), whole(m.samples[y][x])]), i ? 0 : Fraction.of(-1024).mul(size));
+            yield new Near(strengths[i], exact, size.mul(Fraction.of(strengthError(u, v))), { low: -32768, high: 32767 });
+        }
+    }
+});
+
+// The same for what is behind white and black: eight times the values, from -128 to 127. The strengths are those of the values.
+proof("MAKE_JPEG", [[]], function* jpeg_behind(execute) {
+    const places = pairs(range(0, 8), range(0, 8));
+    const prepare = m => {
+        m.values = samples(m, "v", IN, 64, 16, { used: 8 });
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const strengths = m.read(OUT, 64, 16);
+        for (const [i, [u, v]] of places.entries()) {
+            const size = Fraction.of(ACROSS[u]).mul(Fraction.of(DOWN[v]));
+            const exact = new Real(places.map(([x, y]) => [jpegWave(u, x).mul(jpegWave(v, y)).mul(size).div(8), signed(m.values[8 * y + x])]));
+            yield new Near(strengths[i], exact, size.mul(Fraction.of(strengthError(u, v))).div(8).add(Fraction.of(1, 2)), { low: -32768, high: 32767 });
+        }
+    }
+});
+
+// T.81, A.3.3, back from waves to eight times the values, in one direction. Two of them follow each other, and eight waves of the
+// size 1 have a sum of at most 2.65. So values are at most (2.65 + 1) * 1.6 / 8 = 0.73 off. What counts as behind white is above
+// 127.5 there, and so what is left of the sample is at least 126.77. A decoder shows white from 126.5 on. It's the same for black.
+//
+// Numbers from -16384 to 16383 are enough. Samples and what is behind them are at most 143, and a level is off by at most 0.65
+// steps, or 140. After the first direction, that is at most 8 * (143 * 2.83 + 140 * 2.65) = 6206.
+proof("MAKE_JPEG", [[]], function* jpeg_values(execute) {
+    const prepare = m => {
+        m.waves = samples(m, "w", IN, 64, 16, { used: 15 });
+        return [IN, OUT];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, value] of m.read(OUT, 64, 16).entries()) {
+            const exact = new Real(range(0, 8).map(k => [jpegWave(k, i >> 3), signed(m.waves[8 * k + i % 8])]));
+            yield new Near(value, exact, 1.6, { low: -32768, high: 32767 });
+        }
+    }
+});
+
+// By how much more than its half a wave is off. Half a step of the standard is at most 127.5, and all of these are times 16.
+proof("MAKE_JPEG", [[]], function* jpeg_losses(execute) {
+    const prepare = m => {
+        [m.off, m.waves] = [["o", IN], ["w", IN + 16]].map(([name, address]) => samples(m, name, address, 8, 16));
+        // The seven tables of a Division
+        m.write(ABOVE, many(6 * 64, () => 0), 16);
+        m.halves = samples(m, "h", ABOVE + 6 * 128, 8, 16, { used: 12 });
+        m.write(ABOVE + 6 * 128 + 16, many(56, () => 0), 16);
+        return [IN, IN + 16, ABOVE, OUT];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, lost] of m.read(OUT, 8, 16).entries()) {
+            const size = magnitude(signed(m.waves[i])), half = signed(m.halves[i]), more = whole(m.off[i]).sub(If(size.lt(half), size, half));
+            yield Implies(half.ge(0), whole(lost).eq(limited(more, 0, 4095)));
         }
     }
 });

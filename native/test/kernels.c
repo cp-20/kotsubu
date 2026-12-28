@@ -1334,6 +1334,37 @@ jpeg_strengths(const uint8_t *samples, int stride, int16_t *strengths)
 		wasm_v128_store(strengths + SIDE * j, x[j]);
 }
 
+/* The same for eight times what is behind white and black */
+PROVE void
+jpeg_behind(const int16_t *values, int16_t *strengths)
+{
+	vec x[SIDE];
+	for (int j = 0; j < SIDE; j++)
+		x[j] = wasm_v128_load(values + SIDE * j);
+	strengths_behind(x);
+	for (int j = 0; j < SIDE; j++)
+		wasm_v128_store(strengths + SIDE * j, x[j]);
+}
+
+/* Waves back to values, in one of both directions */
+PROVE void
+jpeg_values(const int16_t *waves, int16_t *values)
+{
+	vec x[SIDE];
+	for (int j = 0; j < SIDE; j++)
+		x[j] = wasm_v128_load(waves + SIDE * j);
+	values_of(x);
+	for (int j = 0; j < SIDE; j++)
+		wasm_v128_store(values + SIDE * j, x[j]);
+}
+
+/* What eight waves lose beyond their halves */
+PROVE void
+jpeg_losses(const int16_t *off, const int16_t *wave, const Division *d, int16_t *lost)
+{
+	wasm_v128_store(lost, losses(wasm_v128_load(off), wasm_v128_load(wave), d, 0));
+}
+
 /* The levels of n blocks. In `exact` is what their bytes are made from, and behind that the
  * first quotients, which decide what is left out. */
 PROVE uint32_t
