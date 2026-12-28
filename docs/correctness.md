@@ -66,8 +66,12 @@ rules](../native/proofs/Spec/Results.lean) count:
   detail in each block of 8 × 8 values, and the error of the whole picture. At Q80,
   the average may be off by 3 of 255 levels, and at Q90 by 2. **A single pixel can be
   off by much more, and thin colored stripes can become a single color.** The
-  definition doesn't ask how a file was made. This is version 1, from December 2026.
-  We test our files with it, and have no proof that all of them keep it.
+  definition doesn't ask how a file was made. This is version 2, from December 2026.
+  We test our files with it, and have no proof that all of them keep it. JPEG and lossy
+  WebP files store brightness and colors. If such a source gets smaller, the result
+  may follow [a smaller picture made from these
+  planes](../native/proofs/Spec/LossPlanes.lean) instead of its pixels. Next to strong
+  colors, the two are different.
 - **Each screen of an animated WebP file below Q100** has to be right like a still
   picture. Pixels that are exactly right can't make it fail. It only counts what one
   sees, and not how the file is cut into frames. So a frame can also leave out a

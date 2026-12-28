@@ -1,4 +1,4 @@
-import Spec.Loss
+import Spec.LossPlanes
 
 /-! # Examples for the definition of a right lossy picture
 
@@ -184,5 +184,41 @@ def rest (much : Rat) : Grid Light := .make 6 3 fun x y => .solid (if x = 2 && y
 
 -- A screen of another size is wrong.
 #guard !showsRight flat 90 (.make 16 8 fun _ _ => .solid 128 128 128) .own
+
+/- ---- Made from planes ---- -/
+
+/-- A file with this picture -/
+def fileOf (image : Image) (orientation : Nat := 1) : Movie :=
+  { kind := .webp, w := 4, h := 4, steps := [{ place := ⟨0, 0, 4, 4⟩, image }], orientation }
+
+/-- A lossy WebP picture of 4 × 4 pixels with these planes -/
+def stored (light blue red : Nat → Nat → UInt8) : Image :=
+  let v : Video := {
+    w := 4, h := 4, y := .make 4 4 light, u := .make 2 2 blue, v := .make 2 2 red, alpha := none
+    macroblocks := .make 1 1 fun _ _ => default, simple := false, sharpness := 0 }
+  .video v
+
+/-- Red, green and blue in the smaller picture of 2 × 2 pixels, as whole numbers -/
+def reduced (light red : UInt8) : Option (List (Int × Int × Int)) :=
+  let near (x : Rat) := (x + 1 / 2).floor
+  ((fileOf (stored (fun _ _ => light) (fun _ _ => 128) fun _ _ => red)).fromPlanes 2 2 true).map fun s =>
+    s.levels.values.toList.map fun (r, g, b) => (near r, near g, near b)
+
+-- White stays white. Red that is brighter than any screen isn't cut off.
+#guard reduced 235 128 = some (List.replicate 4 (255, 255, 255))
+#guard reduced 235 240 = some (List.replicate 4 (434, 164, 255))
+
+-- A picture that is stored the other way round and gets turned is the same one, also with an odd number of columns.
+#guard
+  let light (x y : Nat) : UInt8 := .ofNat (40 + 30 * x + 11 * y)
+  let tint (x y : Nat) : UInt8 := .ofNat (90 + 50 * x + 9 * y)
+  let of (image : Image) (orientation : Nat) := ((fileOf image orientation).fromPlanes 3 3 true).map fun s => (s.levels.values, s.shared.map (·.values))
+  let upright := of (stored light tint tint) 1
+  upright.isSome && upright == of (stored (fun x y => light (3 - x) y) (fun x y => tint (1 - x) y) fun x y => tint (1 - x) y) 2 &&
+  upright == of (stored (fun x y => light (3 - x) (3 - y)) (fun x y => tint (1 - x) (1 - y)) fun x y => tint (1 - x) (1 - y)) 3
+
+-- Planes only count if they get smaller, and pixels have none.
+#guard ((fileOf (stored (fun _ _ => 126) (fun _ _ => 128) fun _ _ => 128)).fromPlanes 4 4 true).isNone
+#guard ((fileOf (.pixels (.make 4 4 fun _ _ => .solid 128 128 128))).fromPlanes 2 2 true).isNone
 
 end Kotsubu.Spec.Loss.Examples

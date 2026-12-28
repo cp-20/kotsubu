@@ -27,7 +27,7 @@ import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { instantiate } from "../../../dist/engine/instance.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import { gifOf, padded } from "../../../test/screens.mjs";
-import { compare, compareScreen, valuesOf } from "./loss.mjs";
+import { compare, compareScreen, planesOf, valuesOf } from "./loss.mjs";
 import { bmpFile, chance, edges, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
@@ -81,8 +81,11 @@ function reductions([w, h], [outW, outH], moving) {
 }
 
 const jpegs = ["jpeg", "baseline-jpeg"];
-/** A way for a still picture with losses. What is missing is how to compare it with `want`, the smaller picture. */
-const compared = (before, want, format) => ({ before, want: jpegs.includes(format) ? onWhite(want) : want });
+/** A way for a still picture with losses. What is missing is how to compare it with `want`, the smaller picture, or with one made from the planes
+ * of the source, if it has some. */
+const compared = (before, want, format, planes) => ({ before, want: jpegs.includes(format) ? onWhite(want) : want, planes });
+/** The end of the evidence: how to compare a result with losses, and whether that is with a picture made from planes */
+const end = (all = [], planes = false) => Buffer.concat([list(all), u32(planes ? 1 : 0)]);
 /** JPEG has no alpha. */
 const onWhite = ({ w, h, pixels }) => ({ w, h, pixels: pixels.map((v, i) => i % 4 === 3 ? 255 : Math.round((v * pixels[i | 3] + 255 * (255 - pixels[i | 3])) / 255)) });
 
@@ -91,7 +94,7 @@ function photo(input, { format }, { width: w, height: h }, lossy) {
     // For results with losses, these are the pixels of one without any.
     const all = look(input, (file, size) => parts._photo(file, size, w, h, format === "png"));
     if (!all) throw new Error("The reader refuses a photo.");
-    return [lossy ? compared(all, { w, h, pixels: all.subarray(-4 * w * h) }, format) : Buffer.concat([all, list([])])];
+    return [lossy ? compared(all, { w, h, pixels: all.subarray(-4 * w * h) }, format, true) : Buffer.concat([all, end()])];
 }
 
 // Everything between a source and its result, once for each kernel
@@ -108,7 +111,7 @@ async function between({ input, size, turned, options }, result) {
     const screens = lossy ? await shown((await convert(input, { ...options, format: "webp", quality: 100 })).data) : [];
     return reductions(size, goal, !still).map(weights => {
         const before = Buffer.concat([u32(8, 0, 1), list(frames), weights, list(screens.map(picture))]);
-        return !lossy ? Buffer.concat([before, list([])]) : still ? compared(before, screens[0], format) : { before, screens };
+        return !lossy ? Buffer.concat([before, end()]) : still ? compared(before, screens[0], format, from.length === 1 && from[0].lossy) : { before, screens };
     });
 }
 
@@ -224,7 +227,7 @@ mkdirSync(join(folder, "jobs"));
 // Results of photos that have larger errors than Loss.lean allows, with the first digits of the SHA-256 of the source. Most of these
 // photos have a color for each pixel. The reader makes half as many of them from the longest waves of each square, and that isn't the
 // mean of 2 × 2 pixels. If the package gets the pixels of these photos instead, its results are right.
-const known = new Set(["3bdbfabaf87c webp 90 0 34", "266b38bf16f8 jpeg 90 39 0", "d7c4eefb55d4 webp 80 39 0", "ee15ff67b437 webp 90 25 0", "0bd3a6ec125b webp 90 0 0", "b1f9aadb8a8b webp 90 45 0",
+const known = new Set(["266b38bf16f8 jpeg 90 39 0", "d7c4eefb55d4 webp 80 39 0", "0bd3a6ec125b webp 90 0 0",
     "0fe356524ccf baseline-jpeg 85 0 0", "d9b5e6a7a0fc webp 90 0 0", "75253f111e5f webp 90 0 32", "0c4e6c2b6a84 jpeg 80 36 59", "f72729ac7548 webp 80 19 0", "9656dcdf0f22 webp 79 0 0",
     // This one is by our own writer at quality 10, and has strong colors beyond white and black.
     "404a4b0d7902 jpeg 90 0 0"]);
@@ -234,7 +237,7 @@ function write({ input, options: { format, quality, width = 0, height = 0 } }, r
     const name = join(folder, "jobs", String(next++));
     writeFileSync(`${name}.source`, input);
     writeFileSync(`${name}.result`, result.data);
-    ways.forEach((way, i) => way.before ? open.push({ name: `${name}.${i}`, result: `${name}.result`, quality: quality ?? 80, ...way }) : writeFileSync(`${name}.${i}`, way));
+    ways.forEach((way, i) => way.before ? open.push({ name: `${name}.${i}`, result: `${name}.result`, source: `${name}.source`, quality: quality ?? 80, ...way }) : writeFileSync(`${name}.${i}`, way));
     writeFileSync(name, [`${name}.source`, `${name}.result`, ways.map((_, i) => `${name}.${i}`).join(" "), [format, quality, width, height].join(" "),
         [result.format, result.contentType, result.width, result.height, result.frames].join(" ")].join("\n"));
     return name;
@@ -335,19 +338,31 @@ async function each(all, n, work) {
     await Promise.all(Array.from({ length: cpus }, async () => { while (at < all.length) await work(all.slice(at, at += n)); }));
 }
 await each([...new Set(open.map(way => way.result))], 40, files => run(program, ["--values", ...files]));
-for (const { name, result, quality, before, want, screens } of open) {
+const enough = found => found && found.need <= 1;
+const direct = [];   // Those that need more than the limits: maybe they follow the planes of their source.
+for (const { name, result, source, quality, before, want, planes, screens } of open) {
     const file = valuesOf(readFileSync(`${result}.values`));
     if (screens) {
         // A mistake can have another size, or other frames.
         const fits = file.screens?.length === screens.length && screens.every(({ w, h }) => w === file.w && h === file.h);
-        writeFileSync(name, Buffer.concat([before, list(fits ? screens.map((screen, i) => compareScreen(screen, file.screens[i], quality).choice) : [])]));
+        writeFileSync(name, Buffer.concat([before, end(fits ? screens.map((screen, i) => compareScreen(screen, file.screens[i], quality).choice) : [])]));
         continue;
     }
     if (!file.kind) ({ pixels: file.pixels } = (await shown(readFileSync(result)))[0]);
     // A mistake can have another size.
     const found = file.w === want.w && file.h === want.h && compare(want, file, quality);
-    writeFileSync(name, Buffer.concat([before, list(found ? [found.choice] : [])]));
+    writeFileSync(name, Buffer.concat([before, end(found ? [found.choice] : [])]));
+    if (planes && file.kind && found && !enough(found)) direct.push({ name, source, quality, before, file });
 }
+let followed = 0;
+await each(direct, 1, async ([{ name, source, quality, before, file }]) => {
+    const { w, h } = file, size = [w, h, file.shared ? 1 : 0].map(String);
+    await run(program, ["--planes", ...size, source]);
+    const want = planesOf(readFileSync([source, ...size, "planes"].join(".")), w, h), found = want && compare(want, file, quality);
+    if (!enough(found)) return;
+    writeFileSync(name, Buffer.concat([before, end([found.choice], true)]));
+    followed++;
+});
 let right = 0, expected = 0;
 await each(checks, 10, async some => {
     // It ends with 1 if a result isn't right. If it stops earlier, some answers are missing.
@@ -358,12 +373,14 @@ await each(checks, 10, async some => {
         if (mistake) {
             noticed[mistake] = (noticed[mistake] ?? 0) + 1;
             if (!new RegExp(claim).test(answer)) found.push(`${name.slice(folder.length)} (${text}): ${answer}`);
-        } else if (answer === "right") right++;
-        else if (known && answer === "the errors are small enough for this quality") expected++;
+        } else if (answer === "right") {
+            right++;
+            if (known) found.push(`${name.slice(folder.length)} (${text}): it is right now, so it isn't known any more`);
+        } else if (known && answer === "the errors are small enough for this quality") expected++;
         else found.push(`${name.slice(folder.length)} (${text}): ${answer}`);
     });
 });
 for (const line of found.slice(0, Number(process.env.LINES) || 40)) console.log(line);
 if (found.length) console.log(`${found.length} mistakes`);
-console.log(`${checks.filter(({ mistake }) => !mistake).length} results, ${right} of them are right, and ${expected} have errors that are known. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
+console.log(`${checks.filter(({ mistake }) => !mistake).length} results, ${right} of them are right, and ${expected} have errors that are known. ${followed} files, also with mistakes, only follow the planes of their source. Results with a mistake: ${Object.entries(noticed).map(([name, n]) => `${n} with ${name}`).join(", ")}`);
 process.exitCode = found.length ? 1 : 0;

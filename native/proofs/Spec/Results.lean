@@ -48,14 +48,16 @@ def stepClaims (t : Trusted) (job : Job) : List Step → List Picture → (last 
 
 /-- Is a still picture with losses right? Its errors are small enough for the quality, whoever has written the file and
     however it stores the picture. A file without losses can be the smaller one, and has to keep the same rules. JPEG has
-    no alpha, so there the picture is in front of white. -/
-def Image.lossy (image : Image) (quality : Nat) (b : Between) : Claims :=
+    no alpha, so there the picture is in front of white.
+
+    If the source stores planes, the smaller picture may come from its pixels or from these planes (LossPlanes.lean). -/
+def Image.lossy (image : Image) (quality : Nat) (source : Movie) (b : Between) : Claims :=
   match b.reduced, b.losses with
   | [want], [choice] =>
     [("a lossy result keeps alpha", match image with
        | .photo _ => true
        | image => everywhere want.w want.h fun x y => image.alpha x y = (want.at x y).a.toNat),
-     ("the errors are small enough for this quality", image.right quality want choice)]
+     ("the errors are small enough for this quality", if b.direct then image.follows quality source choice else image.right quality want choice)]
   | _, _ => [("a lossy picture has a smaller one, and a way to compare both", false)]
 
 /-- Is each screen of an animation with losses right? A frame without losses can be a part of it, or all of them. Their pixels have
@@ -184,7 +186,7 @@ def claims (t : Trusted) (job : Job) (source target : Movie) (b : Between) (r : 
   reductionClaims job source r.w r.h b ++
   if job.lossy && job.format ≠ .avif then
     match target.animated, target.steps with
-    | false, [s] => s.image.lossy job.quality b
+    | false, [s] => s.image.lossy job.quality source b
     | _, steps => screenClaims job.quality (shownScreens steps (.make r.w r.h fun _ _ => some (.solid 0 0 0, 0))) b.reduced b.screens
   else stepClaims t job target.steps b.reduced (.make r.w r.h fun _ _ => default)
 

@@ -1,5 +1,5 @@
 import Spec.Limits
-import Spec.LossFiles
+import Spec.LossPlanes
 
 /-! # From a source to smaller pictures
 
@@ -48,6 +48,8 @@ structure Between where
   reduced : List Picture := []
   /-- Of a still picture with losses: how to compare it with the reduced one (Loss.lean) -/
   losses : List Loss.Choice := []
+  /-- Compare it with a smaller picture that is made from the planes of the source instead (LossPlanes.lean) -/
+  direct : Bool := false
   /-- Of an animation with losses: how to compare each of its screens with the reduced one -/
   screens : List Loss.ScreenChoice := []
 

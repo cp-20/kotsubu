@@ -22,7 +22,12 @@ false claims for the way that has the fewest. A test makes the files
 writes FILE.values for each of these JPEG and WebP files. It has a number for the kind (0: without losses, 1: WebP, 2: JPEG),
 whether 2 × 2 pixels share a color, the width and the height, each with 4 bytes, and then the samples of brightness, blue and
 red. For an animation (3), the number of screens is in the second place, and red, green and blue of each pixel follow for
-all of them, as multiples of 2^-16. So whoever looks for a way to compare a file with its source gets the same values as this program. -/
+all of them, as multiples of 2^-16. So whoever looks for a way to compare a file with its source gets the same values as this program.
+
+    lake exe judge --planes WIDTH HEIGHT SHARED FILE
+
+writes FILE.WIDTH.HEIGHT.SHARED.planes: red, green and blue of each pixel if the planes of this file are made smaller (LossPlanes.lean), and then
+blue and red of each 2 × 2 pixels if these share a color, also as multiples of 2^-16. SHARED is 1 if the result has a color for 2 × 2 pixels, or 0. The file is empty if there are no such planes. -/
 
 open Kotsubu.Spec
 
@@ -126,7 +131,7 @@ def Found.screen (found : Found) : Loss.ScreenChoice :=
   let behind : Std.HashMap (Nat × Nat × Nat) (Array Rat) := .ofList found.behind
   .shown { ways := found.ways, tie := found.tie, behind := fun plane x y => (behind[(plane, x, y)]?).getD #[] }
 
-/-- Everything in the order of `Between` -/
+/-- Everything in the order of `Between`, and whether a lossy result is compared with a picture made from planes -/
 def evidence (f : File) : Input (Between × List Found) := do
   let yes := choice f [false, true]
   let between : Between := {
@@ -137,7 +142,8 @@ def evidence (f : File) : Input (Between × List Found) := do
     reductions := ← several f do
       return { kernel := ← choice f [.average, .lanczos, .two], across := ← several f (weights f), down := ← several f (weights f) }
     reduced := ← several f (picture f) }
-  return (between, ← several f (found f))
+  let losses ← several f (found f)
+  return ({ between with direct := ← yes }, losses)
 
 /-- The pixels of a picture that has them without losses -/
 def pixels : Step → Option Picture
@@ -217,12 +223,27 @@ def samplesOf (file : File) : Read File := do
     let some values := p.values | .error (.undefined "a JPEG file with other colors")
     return head [2, if values.shared then 1 else 0, p.w, p.h] ++ bytes [whole values.y, whole (values.tints.map (·.1)), whole (values.tints.map (·.2))]
 
+/-- The picture made from the planes of a source, for its .planes -/
+def planesOf (file : File) (w h : String) (shared : Bool) : Read File := do
+  let [w, h] ← numbers [w, h] | .error (.damaged "a size has two numbers")
+  let source ← ({ file } : Request).source nobody
+  let number (x : Rat) : List UInt8 := let n := ((x * 2 ^ 16 + 1 / 2).floor % 2 ^ 32).toNat; (List.range 4).map fun i => .ofNat (n / 256 ^ i)
+  match source.fromPlanes w h shared with
+  | some made => return .mk (made.levels.values.flatMap (fun (r, g, b) => (number r ++ number g ++ number b).toArray) ++
+      ((made.shared.map (·.values)).getD #[]).flatMap fun (blue, red) => (number blue ++ number red).toArray)
+  | none => return .empty
+
 def main (jobs : List String) : IO UInt32 := do
   if let "--values" :: files := jobs then
     for name in files do
       match samplesOf (← IO.FS.readBinFile name) with
       | .ok samples => IO.FS.writeBinFile (name ++ ".values") samples
       | .error fault => throw (IO.userError s!"{name}: {reprStr fault}")
+    return 0
+  if let ["--planes", w, h, shared, name] := jobs then
+    match planesOf (← IO.FS.readBinFile name) w h (shared = "1") with
+    | .ok planes => IO.FS.writeBinFile s!"{name}.{w}.{h}.{shared}.planes" planes
+    | .error fault => throw (IO.userError s!"{name}: {reprStr fault}")
     return 0
   let mut wrong := 0
   for job in jobs do

@@ -3,8 +3,12 @@ import Spec.Lossy
 
 /-! # When is a lossy picture right?
 
-**Version 1, December 2026.** When this changes, the version gets a new number, and a line here says what has
+**Version 2, December 2026.** When this changes, the version gets a new number, and a line here says what has
 changed and why.
+
+- Version 2: if the source is a JPEG file or a lossy WebP file and gets smaller, its planes may get smaller instead of its pixels
+  (LossPlanes.lean). Version 1 only knew pixels. Our reader uses planes, so of 120 usual photos from JPEG files, 5 were wrong as WebP files of
+  quality 90, and 12 as JPEG files, without a difference that we could see.
 
 A lossy picture has errors. This file says how large they may be. It compares what a file shows with its
 source at the same size, and knows nothing about the program that made the file. The brightness and the two
@@ -139,13 +143,24 @@ structure Reference where
 def darkest : Rat := -16 * 255 / 219
 def brightest : Rat := 239 * 255 / 219
 
-def referenceOf (source : Picture) (tie : Tie) : Reference :=
-  let (w, h) := (source.w, source.h)
+/-- A source: red, green and blue of each pixel, and how much one sees of it, from 0 to 1. Pixels of a file have whole numbers from 0 to 255. If
+    the planes of a file got smaller, these are fractions, and can go beyond both ends (LossPlanes.lean). -/
+structure Source where
+  levels : Grid (Rat × Rat × Rat)
+  seen : Grid Rat
+  /-- The mean color of each group of 2 × 2, if it isn't that of its pixels: planes of colors get smaller by themselves -/
+  shared : Option (Grid Tint) := none
+
+def sourceOf (p : Picture) : Source :=
+  { levels := p.map fun c => (c.r.toNat, c.g.toNat, c.b.toNat), seen := p.map fun c => (c.a.toNat : Rat) / 255 }
+
+def Source.reference (source : Source) (tie : Tie) : Reference :=
+  let (w, h) := (source.levels.w, source.levels.h)
   let (across, down) := ((w + 1) / 2, (h + 1) / 2)
-  let levels : Grid (Rat × Rat × Rat) := source.map fun c => (c.r.toNat, c.g.toNat, c.b.toNat)
+  let levels := source.levels
   let ycc : Grid Ycc := levels.map fun (r, g, b) => (Light.solid r g b).ycc
   let own := ycc.map fun c => (c.cb, c.cr)
-  let seen : Grid Rat := source.map fun c => (c.a.toNat : Rat) / 255
+  let seen := source.seen
   -- What each pixel shows of its groups
   let shares : Array ((Nat × Nat) × Rat) := (Array.range (w * h)).flatMap fun i =>
     let o := seen.at (i % w) (i / w)
@@ -170,7 +185,7 @@ def referenceOf (source : Picture) (tie : Tie) : Reference :=
         let of (channel : Rat × Rat × Rat → Rat) := g (total (pixels.map fun (p, o) => o * f (channel p)) / all)
         let c := (Light.solid (of (·.1)) (of (·.2.1)) (of (·.2.2))).ycc
         (c.cb, c.cr)
-      (mean id id, mean (· ^ 2) root)
+      (match source.shared with | some shared => shared.at i j | none => mean id id, mean (· ^ 2) root)
   let strong := means.map fun (mean, light) => tie.choose mean light
   let each := mixed w h strong
   let lit : Grid Rat := .make w h fun x y =>
@@ -182,6 +197,8 @@ def referenceOf (source : Picture) (tie : Tie) : Reference :=
     let m := lightOf r g b
     clamp darkest brightest (root (lightOf (R ^ 2) (G ^ 2) (B ^ 2) + m ^ 2 - lightOf (r ^ 2) (g ^ 2) (b ^ 2)) - m)
   { y := ycc.map (·.y), own, seen, mean := means.map (·.1), strong, lit, part }
+
+def referenceOf (source : Picture) (tie : Tie) : Reference := (sourceOf source).reference tie
 
 /- ---- Squares ---- -/
 
@@ -291,9 +308,9 @@ def holds (w h quality : Nat) (planes : Way → List Plane) (choice : Choice) : 
     total (plane.map (·.2.lost)) ≤ total (plane.map (·.2.allowed))
 
 /-- **Is a file with these values right for this source?** It is, if there is a choice for which this is true. -/
-def right (source : Picture) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) : Bool :=
-  let (w, h) := (source.w, source.h)
-  let r := referenceOf source choice.tie
+def rightFor (source : Source) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) : Bool :=
+  let (w, h) := (source.levels.w, source.levels.h)
+  let r := source.reference choice.tie
   let meant := choice.meant.getD file
   let taken := choice.taken.getD meant
   let sizes (v : Values) : Bool := (v.y.w, v.y.h) = (w, h) &&
@@ -302,6 +319,9 @@ def right (source : Picture) (quality : Nat) (file : Values) (jpeg : Bool) (choi
   taken.screen.both (fun a b => a = b) meant.screen &&
   (taken.shared || choice.ways.values.all (· = .own)) &&
   holds w h quality (planesFor r taken) choice
+
+def right (source : Picture) (quality : Nat) (file : Values) (jpeg : Bool) (choice : Choice) : Bool :=
+  rightFor (sourceOf source) quality file jpeg choice
 
 /- ---- A screen of an animation ---- -/
 

@@ -37,10 +37,11 @@ function shown(x, y, across, down) {
 }
 const mixed = (planes, groups) => groups.map((_, i) => i).reduce((out, i) => { planes.forEach((plane, k) => out[k][i] = groups[i].reduce((all, [at, part]) => all + part * plane[at], 0) / 16); return out; }, planes.map(() => floats(groups.length)));
 
-/** What the source wants (`Reference` in Loss.lean): { w, h, pixels } with 4 bytes for each pixel */
-function reference({ w, h, pixels }) {
+/** What the source wants (`Reference` in Loss.lean): { w, h, pixels } with 4 bytes for each pixel, or { w, h, levels } with red, green and blue of an
+ * opaque one, which can have fractions and go beyond 0 and 255. shared: blue and red of each 2 × 2 pixels, if these aren't the means of the pixels */
+function reference({ w, h, pixels, levels, shared }) {
     const n = w * h, across = w + 1 >> 1, down = h + 1 >> 1, groups = Array.from({ length: n }, (_, i) => shown(i % w, Math.floor(i / w), across, down));
-    const color = i => [pixels[4 * i], pixels[4 * i + 1], pixels[4 * i + 2]], seen = Float64Array.from({ length: n }, (_, i) => pixels[4 * i + 3] / 255), part = floats(across * down);
+    const color = levels ? i => levels.subarray(3 * i, 3 * i + 3) : i => [pixels[4 * i], pixels[4 * i + 1], pixels[4 * i + 2]], seen = Float64Array.from({ length: n }, (_, i) => levels ? 1 : pixels[4 * i + 3] / 255), part = floats(across * down);
     groups.forEach((all, i) => all.forEach(([at, sixteenths]) => part[at] = Math.max(part[at], seen[i] * Math.min(1, sixteenths / 9))));
     const y = Float64Array.from({ length: n }, (_, i) => bright(...color(i))), own = [0, 1].map(k => Float64Array.from({ length: n }, (_, i) => tint(...color(i))[k]));
     const means = Array.from({ length: across * down }, (_, at) => {
@@ -52,7 +53,7 @@ function reference({ w, h, pixels }) {
         const group = around(0), all = Math.max(0, ...group.map(i => seen[i])) < part[at] - 1e-12 ? around(1) : group, weight = all.reduce((sum, i) => sum + seen[i], 0);
         if (!weight) return [[128, 128], [128, 128]];
         const mean = (f, g) => tint(...[0, 1, 2].map(k => g(all.reduce((sum, i) => sum + seen[i] * f(color(i)[k]), 0) / weight)));
-        return [mean(v => v, v => v), mean(v => v * v, Math.sqrt)];
+        return [shared?.length ? shared.subarray(2 * at, 2 * at + 2) : mean(v => v, v => v), mean(v => v * v, Math.sqrt)];
     });
     // The stronger one of both means. If they are about as strong, one rule decides for the whole picture.
     const strength = ([blue, red]) => Math.hypot(blue - 128, red - 128), close = means.map(([mean, light]) => Math.abs(strength(mean) - strength(light)) <= 2 && Math.hypot(mean[0] - light[0], mean[1] - light[1]) > 1e-9);
@@ -128,8 +129,14 @@ export function valuesOf(bytes) {
     return { kind, shared: Boolean(shared), w, h, planes };
 }
 
+/** The picture made from the planes of a source as `judge --planes` writes it, or undefined if there is none */
+export function planesOf(bytes, w, h) {
+    const all = Float64Array.from(new Int32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)), v => v / ONE);
+    return bytes.length ? { w, h, levels: all.subarray(0, 3 * w * h), shared: all.subarray(3 * w * h) } : undefined;
+}
+
 /** A way to compare a file with its source, as Judge.lean reads it, and how much of its limits the file needs. If none is found, this is the best of all.
- * source: { w, h, pixels } with 4 bytes for each pixel. In front of white if the file is a JPEG file. file: from valuesOf(), and the pixels of a file without losses */
+ * source: { w, h, pixels } with 4 bytes for each pixel, or what planesOf() gives. In front of white if the file is a JPEG file. file: from valuesOf(), and the pixels of a file without losses */
 export function compare(source, file, quality) {
     const { w, h, across, down, groups, seen, part, y, own, mean, strong } = reference(source);
     const pixels = (value, k) => plane(w, h, seen, k > 0, k ? own[k - 1] : y, value);
