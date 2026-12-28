@@ -103,7 +103,7 @@ wants_fine(int quality, enum Fineness colors)
 static inline int
 wants_lossless(int quality, enum Exactness exactness)
 {
-	return exactness == LOSSLESS_ALWAYS || exactness == LOSSLESS_NEAR || (exactness == LOSSLESS_AUTO && quality == 100);
+	return exactness == LOSSLESS_ALWAYS || (exactness == LOSSLESS_AUTO && quality == 100);
 }
 /* Whether a picture with few colors becomes lossless without a comparison. That is usually smaller, and nothing mixes them. */
 static inline int

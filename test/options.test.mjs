@@ -21,7 +21,7 @@ test("both entries validate options before taking a stream", async () => {
             }
         }
         for (const key of ["effort", "colors", "lossless"])
-            for (const value of ["", "Fast", "none", null, 0, 1, NaN, [], ["auto"], {}, Symbol("auto"), ...key === "lossless" ? ["true"] : [true, false]])
+            for (const value of ["", "Fast", "none", null, 0, 1, NaN, [], ["auto"], {}, Symbol("auto"), ...key === "lossless" ? ["true", "near"] : [true, false]])
                 for (const call of [api.convert, api.optimize]) await assert.rejects(call(body, { [key]: value }), invalid);
         for (const options of [{ format: "webp" }, { quality: 90 }, { effort: "balanced" }, { colors: "auto" }, { lossless: "auto" }])
             await assert.rejects(api.metadata(body, options), invalid);
@@ -108,7 +108,6 @@ test("lossless decides about WebP files, whatever the quality is", async () => {
         const run = lossless => full.convert(file, { quality, lossless }).then(r => r.data), exact = await run(true);
         assert(coded(exact).every(name => name === "VP8L"));
         assert.deepEqual(await pixels(exact), await pixels((await full.convert(file, { quality: 100 })).data));
-        assert(coded(await run("near")).every(name => name === "VP8L"));
         assert.equal(coded(await run(false))[0], "VP8 ");
     }
 });
@@ -116,7 +115,7 @@ test("lossless decides about WebP files, whatever the quality is", async () => {
 test("only WebP has a choice about lossless files, and PNG always is one", async () => {
     const file = png(), body = stream(file);
     assert.deepEqual((await full.convert(file, { format: "png", lossless: true })).data, (await full.convert(file, { format: "png" })).data);
-    for (const format of ["png", "jpeg", "baseline-jpeg", "avif", "svg"]) for (const lossless of [true, "near", false]) {
+    for (const format of ["png", "jpeg", "baseline-jpeg", "avif", "svg"]) for (const lossless of [true, false]) {
         if (format === "png" && lossless === true) continue;
         await assert.rejects(full.optimize(body, { format, lossless }), invalid);
         if (format !== "svg") await assert.rejects(full.convert(body, { format, lossless }), invalid);
@@ -160,7 +159,7 @@ test("all options work together", async () => {
     const photo = (await full.convert(png(73, 47, true), { format: "jpeg" })).data;
     for (const file of [photo, png(40, 31, true), movie(), svg]) for (const format of ["webp", "jpeg", "baseline-jpeg", "png"]) {
         if (format.endsWith("jpeg") && file !== photo && file !== svg) continue;
-        for (const effort of ["fast", "balanced", "small"]) for (const colors of ["auto", "simple", "fine"]) for (const lossless of format === "webp" ? ["auto", true, "near", false] : ["auto"])
+        for (const effort of ["fast", "balanced", "small"]) for (const colors of ["auto", "simple", "fine"]) for (const lossless of format === "webp" ? ["auto", true, false] : ["auto"])
             for (const [quality, width] of [[30, 24], [89, 40], [90, 24], [100, 40]]) {
                 const options = { format, quality, width, effort, colors, lossless }, result = await full.convert(file, options);
                 assert(result.width <= width, JSON.stringify(options));

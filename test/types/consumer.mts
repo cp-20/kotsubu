@@ -12,7 +12,7 @@ async function thumbnail(request: Request) {
     if (vector.action === "svg") {
         const mime: "image/svg+xml" = vector.contentType;
     }
-    const preferred = await optimize(request.body, { quality: 95, effort: "small", colors: "fine", lossless: "near" });
+    const preferred = await optimize(request.body, { quality: 95, effort: "small", colors: "fine", lossless: true });
     if (preferred.action === "encoded") {
         const frames: number = preferred.frames;
     } else {

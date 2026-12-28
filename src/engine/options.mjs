@@ -3,7 +3,7 @@
 export const choices = {
     effort: ["balanced", "fast", "small"],
     colors: ["auto", "simple", "fine"],
-    lossless: ["auto", true, "near", false],
+    lossless: ["auto", true, false],
 };
 
 // Exact pixels are a promise, so formats refuse the values that they can't keep or that make no sense there. Only WebP has
