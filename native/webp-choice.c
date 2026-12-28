@@ -45,6 +45,8 @@ enum {
 #define ODD_STEP 0.45f
 #define NEW_COLOR 0.25f
 #define CLOSE_STEPS 2
+/* In an even gradient, fewer than one of so many steps are those above, moved by a pixel. */
+#define MOVED_STEPS 50
 /* After a lossy file, it is worth its time if this guess is so many times as large. */
 #define SMOOTH_PAYS 0.8f
 /* The guess for a lossless file knows little about copies. So then it can be so many times too large. */
@@ -63,6 +65,9 @@ enum {
 #define LITTLE 1000
 /* and has a byte for so many pixels. */
 #define DENSE 16
+/* In a smooth picture, the guess for the lossy file can be six times too large, too, if there is a fine grid. So there are both
+ * files if the lossless one is so many times as large as its guess, or has a byte for DENSE pixels. */
+#define ROUGH 2
 /* If alpha takes one of so many bytes in a lossless file, it also takes many in a lossy one. */
 #define SOME_ALPHA 100
 /* Rows are compared with those up to so many rows above. */
@@ -100,6 +105,8 @@ lossless_enough(const Guess *g, size_t lossless)
 	const int wrong = lossless > WRONG * g->lossless + LITTLE && lossless > (size_t) g->area / DENSE;
 	if (g->even && lossless < (size_t) g->area / EVEN_AREA)
 		return 1;
+	if (g->smooth && (lossless > ROUGH * g->lossless || lossless > (size_t) g->area / DENSE))
+		return 0;
 	if (!wrong && (only_alpha(g) || (g->area > LARGEST && !g->even && lossless < (size_t) g->area / PHOTO_AREA && lossless < g->lossy)))
 		return 1;
 	/* The guess for a lossy file leaves out its alpha. In a drawing, that is much of it, and a second large file takes long. */
@@ -386,7 +393,10 @@ PROMISE(
 		/* New colors say little here, and a few of them don't mean that the picture repeats. */
 		g->lossless = smooth;
 		g->repeats = 0;
-		g->even = varied < (float) (area / EVEN_AREA / 4);
+		/* Where red follows the columns and green the rows, nearly all steps are those above, also with lines on it. In a slanted
+		 * gradient, more of them move. */
+		const int straight = 4ull * s->steps[STAYS] > 3ull * steps && (uint64_t) MOVED_STEPS * s->steps[MOVES] < steps;
+		g->even = straight || varied < (float) (area / EVEN_AREA / 4);
 	}
 	g->transparent = s->opaque >> 24 != 255;
 	g->hidden = s->hidden != 0;

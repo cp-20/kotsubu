@@ -14,6 +14,18 @@ function kind(file) {
     }
 }
 
+/** The guess for a lossy file depends on the quality, so every example of this file has to be right at both of these. The limits
+ * that depend on it once moved only at 80, and the examples were at 90. */
+const qualities = [80, 90];
+/** The default file isn't much larger than the smaller one of both kinds. */
+async function nearBest(name, file) {
+    const size = async (quality, lossless) => (await convert(file, { format: "webp", quality, lossless })).data.length, exact = await size(90, true);
+    for (const quality of qualities) {
+        const [chosen, lossy] = await Promise.all([size(quality, "auto"), size(quality, false)]);
+        assert.ok(chosen <= 1.5 * Math.min(exact, lossy) + 2000, `${name}, quality ${quality}: ${chosen} bytes, ${exact} without losses, ${lossy} with them`);
+    }
+}
+
 const encode = async (file, quality) => Buffer.from((await convert(file, { format: "webp", quality })).data);
 const pixels = file => sharp(file).ensureAlpha().raw().toBuffer();
 
@@ -44,7 +56,7 @@ for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]])
         };
         for (const [name, [wanted, color]] of Object.entries(cases)) {
             const file = picture(w, h, color), exact = await encode(file, 100);
-            for (const quality of [75, 90, 99]) {
+            for (const quality of [75, ...qualities, 99]) {
                 const chosen = await encode(file, quality);
                 assert.equal(kind(chosen), wanted, `${name}, quality ${quality}`);
                 assert.ok(chosen.length <= exact.length, `${name}, quality ${quality}: ${chosen.length} bytes, and ${exact.length} without losses`);
@@ -63,10 +75,11 @@ test("a lossless file with fewer colors replaces a lossy one if it's smaller", a
         const inside = far < side / 2 - 1 ? Math.max(0, Math.min(1, n % 2 ? 1.5 - Math.abs(i * Math.cos(a) + j * Math.sin(a)) : side / 3 - far)) : 0, ink = [1, 2, 3].map(k => hash(n, k) >> 1);
         return [...ink.map(c => Math.round(c * inside + 250 * (1 - inside))), 255];
     };
-    for (const [w, h] of [[240, 160], [400, 300]]) {
-        const quality = 80, file = picture(w, h, draw), make = async lossless => Buffer.from((await convert(file, { quality, lossless })).data);
-        const [chosen, lossy, exact] = await Promise.all(["auto", false, true].map(make)), name = `${w} x ${h}`;
+    for (const [w, h] of [[240, 160], [400, 300]]) for (const quality of qualities) {
+        const file = picture(w, h, draw), make = async lossless => Buffer.from((await convert(file, { quality, lossless })).data);
+        const [chosen, lossy, exact] = await Promise.all(["auto", false, true].map(make)), name = `${w} x ${h}, quality ${quality}`;
         assert.equal(kind(chosen), "lossless", name);
+        if (quality > 80 && exact.length < lossy.length) { assert.ok(chosen.length <= exact.length, name); continue; }
         assert.ok(chosen.length < lossy.length && lossy.length < exact.length, `${name}: ${chosen.length} bytes, ${lossy.length} with losses and ${exact.length} without`);
         // No pixel moves by more than 6 levels, as one sees it, and alpha stays the same.
         const a = await pixels(exact), b = await pixels(chosen);
@@ -90,7 +103,7 @@ test("small pictures with tiles or noise don't take more bytes than without loss
         const colors = Array.from({ length: few }, () => [noise(), noise(), noise(), i % 4 === 0 ? noise() || 1 : 255]);
         const file = picture(w, h, (x, y) => tiles ? colors[(Math.floor(x / size) * 3 + Math.floor(y / size) * 5) % few] : colors[0].map((c, k) => k < 3 ? Math.min(255, c + random(soft)) : c));
         const exact = await encode(file, 100);
-        for (const quality of [70, 85, 95]) {
+        for (const quality of [70, ...qualities, 95]) {
             const chosen = await encode(file, quality), most = tiles ? exact.length : 1.05 * exact.length;
             assert.ok(chosen.length <= most, `${w} x ${h}, picture ${i}, quality ${quality}: ${chosen.length} bytes, and ${exact.length} without losses`);
             kinds[kind(chosen)]++;
@@ -106,7 +119,7 @@ test("large and transparent drawings lose nothing", async () => {
         const alpha = ring(x, y), part = Math.floor(x * 6 / 1000);
         return alpha ? [40 * part, 200 - 30 * part, 90 + 20 * part, alpha] : [0, 0, 0, 0];
     });
-    assert.equal(kind(await encode(file, 80)), "lossless");
+    for (const quality of qualities) assert.equal(kind(await encode(file, quality)), "lossless");
 });
 
 test("the files are compared when both are as short as they get", async () => {
@@ -116,7 +129,7 @@ test("the files are compared when both are as short as they get", async () => {
         const alphas = Array.from({ length: period * period }, () => 255 - noise() % levels), across = Math.ceil(w / block);
         const colors = Array.from({ length: across * Math.ceil(h / block) }, () => [0, 1, 2].map(() => 100 + (noise() & 128 ? contrast : 0)));
         const file = picture(w, h, (x, y) => [...colors[Math.floor(y / block) * across + Math.floor(x / block)], alphas[y % period * period + x % period]]), exact = await encode(file, 100);
-        for (const quality of [80, 90]) {
+        for (const quality of qualities) {
             const chosen = await encode(file, quality), what = `${w} x ${h}, period ${period}, ${levels} levels, blocks of ${block}, quality ${quality}`;
             assert.ok(chosen.length < 0.7 * exact.length, `${what}: ${chosen.length} bytes, and ${exact.length} without losses`);
         }
@@ -140,18 +153,9 @@ for (const [w, h, longest = 64] of [[300, 300], [500, 500], [800, 700], [768, 76
         const periods = [2, 3, 5, 8, 17, 32, 64];
         for (const [name, at] of Object.entries(patterns)) for (const [i, p] of periods.entries()) if (p <= longest) {
             const file = picture(w, h, (x, y) => at(x, y, p, periods[(i + 3) % periods.length]));
-            // A file from a JPEG picture always has losses.
-            const [chosen, exact, lossy] = await Promise.all([encode(file, 90), encode(file, 100), sharp(file).jpeg({ quality: 100, chromaSubsampling: "4:4:4" }).toBuffer().then(jpeg => encode(jpeg, 90))]);
-            assert.equal(kind(lossy), "lossy");
-            const best = Math.min(exact.length, lossy.length);
-            assert.ok(chosen.length <= 1.5 * best + 2000, `${name}, period ${p}: ${chosen.length} bytes, ${exact.length} without losses, ${lossy.length} with them`);
+            await nearBest(`${name}, period ${p}`, file);
         }
     });
-}
-
-async function nearBest(name, file) {
-    const [chosen, exact, lossy] = await Promise.all(["auto", true, false].map(async lossless => (await convert(file, { format: "webp", quality: 90, lossless })).data.length));
-    assert.ok(chosen <= 1.5 * Math.min(exact, lossy) + 2000, `${name}: ${chosen} bytes, ${exact} without losses, ${lossy} with them`);
 }
 
 // Some rows tell nothing about the others here. A heading above a table once took four times as many bytes as with losses. Of 298 public
@@ -168,14 +172,23 @@ test("large gradients with text take about as few bytes as the smaller of both f
 test("gradients along the rows and columns lose nothing, also with lines", async () => {
     // Red follows the columns, and green the rows. The guesses only see many new colors.
     const cards = {
-        "lines": [500, 500, (x, y) => y % 32 === 17 ? [15, 23, 42, 255] : [32 + 120 * x / 499, 70 + 140 * y / 499, 200, 255].map(Math.round)],
-        "a grid": [640, 480, (x, y) => x % 60 === 0 || y % 32 === 0 ? [255, 255, 255, 255] : [115 + 130 * x / 639, 203 - 100 * y / 479, 245, 255].map(Math.round)],
+        "nothing": () => null, "lines": (x, y) => y % 32 === 17 && [15, 23, 42, 255], "a grid": (x, y) => (x % 60 === 0 || y % 32 === 0) && [255, 255, 255, 255],
     };
-    for (const [name, [w, h, color]] of Object.entries(cards)) {
-        const file = picture(w, h, color), [chosen, exact] = await Promise.all([encode(file, 90), encode(file, 100)]);
-        assert.equal(kind(chosen), "lossless", name);
-        assert.ok(chosen.length <= exact.length, `${name}: ${chosen.length} bytes, and ${exact.length} without losses`);
+    const colors = { blue: (a, b) => [32 + 120 * a, 70 + 140 * b, 200, 255], pink: (a, b) => [115 + 130 * a, 203 - 100 * b, 245, 255] };
+    for (const [w, h] of [[360, 240], [500, 500], [640, 480], [1000, 400]]) for (const [name, card] of Object.entries(cards)) for (const [ink, color] of Object.entries(colors)) {
+        const file = picture(w, h, (x, y) => card(x, y) || color(x / (w - 1), y / (h - 1)).map(Math.round)), exact = await encode(file, 100);
+        for (const quality of qualities) {
+            const chosen = await encode(file, quality), what = `${ink}, ${w} x ${h}, with ${name}, quality ${quality}`;
+            assert.equal(kind(chosen), "lossless", what);
+            // The search for copies that takes the most time only runs at quality 100.
+            assert.ok(chosen.length <= 1.02 * exact.length, `${what}: ${chosen.length} bytes, and ${exact.length} without losses`);
+        }
     }
+});
+
+test("a fine grid on a gradient takes about as few bytes as the smaller of both files", async () => {
+    // Both guesses are far off.
+    for (const [w, h] of [[1000, 501], [640, 480]]) await nearBest(`${w} x ${h}`, picture(w, h, (x, y) => x % 24 === 0 || y % 16 === 0 ? [230, 230, 235, 255] : [32 + 120 * x / (w - 1), 70 + 140 * y / (h - 1), 200, 255].map(Math.round)));
 });
 
 test("gradients that are slanted by 45 degrees lose nothing, also below a card", async () => {
@@ -187,7 +200,7 @@ test("gradients that are slanted by 45 degrees lose nothing, also below a card",
             const t = (x + (angle === 135 ? y : h - 1 - y)) / (w + h - 2);
             return [...from.map((c, i) => Math.round(c + (to[i] - c) * t)), 255];
         });
-        const [exact, ...chosen] = await Promise.all([100, 80, 90].map(quality => encode(file, quality)));
+        const [exact, ...chosen] = await Promise.all([100, ...qualities].map(quality => encode(file, quality)));
         // The search for copies that takes the most time finds a few more, but only runs at quality 100.
         for (const data of chosen) assert.ok(data.length <= 1.02 * exact.length, `${name}, ${w} x ${h}, ${angle}${card ? " with a card" : ""}: ${data.length} bytes, and ${exact.length} without losses`);
     }
@@ -195,8 +208,8 @@ test("gradients that are slanted by 45 degrees lose nothing, also below a card",
 
 test("known: one noisy row in 64 takes 11 times as many bytes as it could", async () => {
     // The guess for a lossy file sees none of these rows. Of those in `patterns` above, in more sizes, this is the worst.
-    const file = picture(1100, 800, (x, y) => patterns["noisy rows"](x, y, 64)), [chosen, exact] = await Promise.all([encode(file, 90), encode(file, 100)]);
-    assert.ok(chosen.length <= 12 * exact.length, `${chosen.length} bytes, and ${exact.length} without losses`);
+    const file = picture(1100, 800, (x, y) => patterns["noisy rows"](x, y, 64)), exact = await encode(file, 100);
+    for (const chosen of await Promise.all(qualities.map(quality => encode(file, quality)))) assert.ok(chosen.length <= 12 * exact.length, `${chosen.length} bytes, and ${exact.length} without losses`);
 });
 
 /** Without the colors that nobody sees */
@@ -207,7 +220,7 @@ function visible(data) {
 
 test("the same input always gives the same bytes", async () => {
     const file = picture(300, 200, (x, y) => shade(x, y, x > 150));
-    assert.deepEqual(await encode(file, 80), await encode(file, 80));
+    for (const quality of qualities) assert.deepEqual(await encode(file, quality), await encode(file, quality));
 });
 
 test("a color profile doesn't change which file is smaller", async () => {
@@ -218,9 +231,11 @@ test("a color profile doesn't change which file is smaller", async () => {
     for (let i = 0; i < 600; i++) {
         const w = 8 + random(40), h = 8 + random(40), ink = [random(256), random(256), random(256)], steps = 1 + random(12), wide = 2 + random(20);
         const file = picture(w, h, (x, y) => { const a = Math.min(255, Math.max(0, Math.round((wide - Math.hypot(x - w / 2, y - h / 2)) * 256 / steps))); return a ? [...ink.map(c => c ^ x * y % 4), a] : [0, 0, 0, 0]; }, profile);
-        const [chosen, lossy] = (await Promise.all(["auto", false].map(lossless => convert(file, { quality: 90, lossless })))).map(r => r.data.length);
-        if (chosen > lossy && chosen <= lossy + 18) larger.push(`picture ${i}, ${w} x ${h}: ${chosen} bytes, and ${lossy} with losses`);
-        close += Math.abs(chosen - lossy) <= 40;
+        for (const quality of qualities) {
+            const [chosen, lossy] = (await Promise.all(["auto", false].map(lossless => convert(file, { quality, lossless })))).map(r => r.data.length);
+            if (chosen > lossy && chosen <= lossy + 18) larger.push(`picture ${i}, ${w} x ${h}, quality ${quality}: ${chosen} bytes, and ${lossy} with losses`);
+            close += Math.abs(chosen - lossy) <= 40;
+        }
     }
     assert.ok(close > 100, `Only ${close} pictures have two files of about the same size`);
     assert.ok(larger.length <= 12, `${larger.length} files are larger, such as ${larger[0]}`);
