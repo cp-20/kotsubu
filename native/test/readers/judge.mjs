@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { convert as attempt } from "../../../dist/engine/core.mjs";
+import { chosen } from "../../../dist/engine/options.mjs";
 import { instantiate } from "../../../dist/engine/instance.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
 import { gifOf, padded } from "../../../test/screens.mjs";
@@ -31,14 +32,18 @@ import { compare, compareScreen, planesOf, valuesOf } from "./loss.mjs";
 import { bmpFile, chance, edges, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
+const effort = process.env.EFFORT;
+if (effort !== undefined && !["fast", "balanced", "small"].includes(effort)) throw new Error(`EFFORT must be fast, balanced or small: ${effort}`);
+const wanted = effort ? { effort } : {};
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
 const parts = await (await import(join(folder, "parts.mjs"))).default();
 const random = chance(seed), { some, one } = random;
 const engine = instantiate(new WebAssembly.Module(readFileSync(new URL("../../../dist/wasm/raster.wasm", import.meta.url))));
 
 // What the second attempt gives if the first one needs too much memory
-function carefully(input, { format, quality, width = 0, height = 0 }) {
-    const { status, kind, ...result } = attempt(engine, input, "", { format, quality, width, height, careful: 1 });
+function carefully(input, options) {
+    const { format, quality, width = 0, height = 0 } = options;
+    const { status, kind, ...result } = attempt(engine, input, "", { format, quality, width, height, ways: chosen(options), careful: 1 });
     if (status) throw new Error(`status ${status} for ${format}`);
     return { ...result, format: kind, contentType: `image/${kind}` };
 }
@@ -151,7 +156,7 @@ function describe() {
     if (!["png", "photo", "rare"].includes(kind)) m.orientation = 1;
     const formats = ["webp", "webp", "png"];
     if (m.frames.length === 1) formats.push("jpeg", "baseline-jpeg");
-    const options = { format: one(formats), quality: one([1 + some(100), 80, 90, 100]) }, careful = !some(4);
+    const options = { format: one(formats), quality: one([1 + some(100), 80, 90, 100]), ...wanted }, careful = !some(4);
     if (some(3)) options.width = 1 + some(60);
     if (!some(3)) options.height = 1 + some(60);
     return { kind, m, options, careful, own: kind === "photo" ? encoding() : kind === "rare" ? unusual() : one([100, 1 + some(99)]) };
@@ -172,7 +177,7 @@ function quiet({ some }, w, h, by) {
 function* tiny(random) {
     const { some } = random;
     for (let width = 1; width <= 5; width++) for (let height = 1; height <= 5; height++) for (const format of ["webp", "png", "jpeg", "baseline-jpeg"]) {
-        const by = 1 + some(9), side = [width * by, height * by], options = { format, quality: 80, width, height }, one = { careful: false, own: 100 };
+        const by = 1 + some(9), side = [width * by, height * by], options = { format, quality: 80, width, height, ...wanted }, one = { careful: false, own: 100 };
         yield { ...one, kind: "png", m: { ...movie(random, 1, { side }), orientation: 1 }, options };
         if (format.endsWith("jpeg")) continue;
         yield { ...one, kind: "png", m: film(random, side, false, false), options };
@@ -185,7 +190,7 @@ function* tiny(random) {
 function* corners(random) {
     for (let i = 0; i < 40; i++) {
         const kind = ["png", "webp", "png", "gif"][i % 4];
-        yield { kind, m: edges(random, kind === "gif"), options: { format: "webp", quality: [80, 60, 89, 95, 100][i % 5] }, careful: i % 3 === 2 || i % 10 === 4, own: 100 };
+        yield { kind, m: edges(random, kind === "gif"), options: { format: "webp", quality: [80, 60, 89, 95, 100][i % 5], ...wanted }, careful: i % 3 === 2 || i % 10 === 4, own: 100 };
     }
 }
 async function complete({ kind, m, options, careful, own }) {
@@ -250,7 +255,7 @@ async function agree({ kind, m, options }, { input, turned }, result) {
 const checks = [], found = [];   // the name of a job, its text, and what should be wrong with it
 
 // Small animations of 500 ms for each screen, whose pixels at x,y are at(x, y, k)
-const small = (w, h, n, at, quality, { kind = "png", width } = {}) => complete({ kind, options: { format: "webp", quality, width }, m: { w, h, plays: 0, frames: Array.from({ length: n }, (_, k) =>
+const small = (w, h, n, at, quality, { kind = "png", width } = {}) => complete({ kind, options: { format: "webp", quality, width, ...wanted }, m: { w, h, plays: 0, frames: Array.from({ length: n }, (_, k) =>
     ({ x: 0, y: 0, w, h, delay: 1, unit: 2, gone: 0, blend: 0, pixels: Buffer.from(Array.from({ length: w * h }, (_, i) => at(i % w, Math.floor(i / w), k)).flat()) })) } });
 // Changes that everybody sees although the mean stays the same, after another screen. Red and green of the same brightness change places,
 // and every other pixel can be faint, or they do so slowly. Or random colors of the same brightness change places in 2 × 2 pixels. In others, one pixel is
@@ -318,7 +323,7 @@ for (let i = -first.length; i < count; i++) {
 let late = 0;
 for (let i = 0; i < 24; i++) {
     const { some } = own, w = 1 + some(3), h = 1 + some(3), n = 30 + some(40), hole = n - 1 - some(8), same = 1 + some(5);
-    const colors = Array.from({ length: 256 }, (_, k) => k < 6 ? [k * 51, 255 - k * 40, k * 97 & 255] : [k, k, k]), options = { format: "webp", quality: 80 };
+    const colors = Array.from({ length: 256 }, (_, k) => k < 6 ? [k * 51, 255 - k * 40, k * 97 & 255] : [k, k, k]), options = { format: "webp", quality: 80, ...wanted };
     const file = gifOf(w, h, colors, Array.from({ length: n }, (_, k) => ({ x: 0, y: 0, w, h, delay: 10, gone: k === hole - 1 ? 2 : 1, none: k === hole ? 0 : undefined,
         indices: Array.from({ length: w * h }, (_, at) => k === hole && at === 0 ? 0 : (Math.floor(k / same) + at) % 6) })));
     const result = await convert(file, options), least = Math.max(result.data.length + 1 + some(2) * some(200), file.length + 5), input = padded(file, least);
