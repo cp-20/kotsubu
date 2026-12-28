@@ -854,8 +854,33 @@ PROMISE(
 )
 {
 	const Pair *p = *at;
-	vec total = k->start;
 	(void) w, (void) table, (void) all; /* only for the promise */
+#define PAIR_SUM(Q) ({ \
+	const Pair *const q_ = any_of((Q), (Q)); \
+	const vec both_ = any_of(q_, wasm_v128_load((const char *) sums + q_->offset)); \
+	const vec channels_ = wasm_i16x8_shuffle(both_, both_, 0, 4, 1, 5, 2, 6, 3, 7); \
+	wasm_i32x4_dot_i16x8(channels_, wasm_v128_load32_splat(any_of(q_, q_->weight))); \
+})
+	/* Nearly all reductions need one, two or three pairs for each pixel. */
+	if (pairs == 2) {
+		vec total = wasm_i32x4_add(k->start, PAIR_SUM(p));
+		total = wasm_i32x4_add(total, PAIR_SUM(p + 1));
+		*at = p + 2;
+		return total;
+	}
+	if (pairs == 3) {
+		vec total = wasm_i32x4_add(k->start, PAIR_SUM(p));
+		total = wasm_i32x4_add(total, PAIR_SUM(p + 1));
+		total = wasm_i32x4_add(total, PAIR_SUM(p + 2));
+		*at = p + 3;
+		return total;
+	}
+	if (pairs == 1) {
+		const vec total = wasm_i32x4_add(k->start, PAIR_SUM(p));
+		*at = p + 1;
+		return total;
+	}
+	vec total = k->start;
 	WALKS(p);
 	for (int i = 0; i < pairs; i++, p++)
 	LOOP(
@@ -866,10 +891,11 @@ PROMISE(
 	{
 		AGAIN(p);
 		const vec both = any_of(p, wasm_v128_load((const char *) sums + p->offset));
-		const vec channels = zip_low16(both, wasm_i64x2_shuffle(both, both, 1, 1));
-		total = wasm_i32x4_add(total, wasm_i32x4_dot_i16x8(channels, wasm_v128_load32_splat(p->weight)));
+		const vec channels = wasm_i16x8_shuffle(both, both, 0, 4, 1, 5, 2, 6, 3, 7);
+		total = wasm_i32x4_add(total, wasm_i32x4_dot_i16x8(channels, wasm_v128_load32_splat(any_of(p, p->weight))));
 	}
 	*at = p;
+#undef PAIR_SUM
 	return total;
 }
 
