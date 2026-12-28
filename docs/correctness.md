@@ -77,8 +77,8 @@ rules](../native/proofs/Spec/Results.lean) count:
 - **If the source is a JPEG or lossy WebP file,** it stores brightness and colors in planes,
   and not pixels. An opaque still picture may follow [these
   planes](../native/proofs/Spec/LossPlanes.lean) instead of the pixels, also if the picture
-  keeps its size. Next to strong colors, the two are different. With `colors: "fine"`, photos in which many colors are too strong for a pixel
-  follow their pixels.
+  keeps its size. Next to strong colors, the two are different.
+  With `colors: "fine"`, photos in which many colors are too strong for a pixel follow their pixels.
 - **With `effort: "balanced"` or `"small"`,** a file should keep the limits of its own
   quality. **`"fast"` promises no limits for lossy files.** All public photos,
   large photos and screenshots that we checked kept the limits of quality 70 (from
@@ -87,12 +87,13 @@ rules](../native/proofs/Spec/Results.lean) count:
   Public pictures even kept those of their own quality. We counted this, and haven't
   proven it.
 - **Each screen of an animated WebP file that doesn't have to be lossless** has to be
-  right like a still picture. Lossy files share a color between 2 × 2 pixels, and lossless
-  frames don't. So each pixel counts with the nearer one: its own color or the shared one.
-  **On fine stripes of different colors, you can therefore sometimes see a rectangle that a
-  later frame painted again.** A still picture has no such parts. The definition only
-  counts what one sees, and not how the file is cut into frames. So a frame can also leave out a
-  change, if the screen stays close enough to the new picture. It's always the new
+  right like a still picture. One screen can show parts of lossy and of lossless frames. In
+  the lossy parts, 2 × 2 pixels share one color. In the others, each pixel has its own. So
+  the definition compares a pixel with both colors that the new picture gives for it, and the
+  nearer one counts. **On fine stripes of different colors, you can therefore sometimes see
+  a rectangle that a later frame painted again.**
+- **How a file is cut into frames doesn't matter,** only what one sees. So a frame can leave
+  out a change, if the screen stays close enough to the new picture. It's always the new
   picture that counts, so many small changes can't add up. [Small rests of the last
   screen can stay](proofs.md#what-a-lossy-animation-leaves-out).
 

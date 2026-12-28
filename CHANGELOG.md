@@ -19,8 +19,8 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 ### New options
 
 - **`effort`** trades time against bytes. `"small"` makes WebP files 1 to 3 % smaller, and
-  drawings as PNG 2 to 4 %. `"fast"` takes 7 to 17 % less time for PNG files, but only 2 to 3 %
-  for WebP and JPEG.
+  drawings as PNG 2 to 4 %. That takes longer, and for some small animations as PNG 6 times
+  as long. `"fast"` takes 7 to 17 % less time for PNG files, but only 2 to 3 % for WebP and JPEG.
 - **`colors`** decides how well thin colored lines are kept. `"fine"` keeps them in JPEG files
   below quality 90, too, and in recordings. `"simple"` makes JPEG files from quality 90 on about
   10 % smaller, and photos take 15 to 30 % less time.
@@ -45,14 +45,16 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **Screenshots, drawings and stickers as WebP** are lossless if that takes about as few bytes,
   at every quality. If not, they can become lossless with fewer colors, which gives sharper edges
   than a lossy file: 6 % fewer bytes in all at quality 90, and 1 % at 80.
-- **Gradients along rows and columns** can become lossless WebP files, too. In our examples of up to
-  1000 × 400 pixels, files take 6 to 70 % of the bytes, at quality 80 and 90. So can those slanted by
-  45 degrees, such as `linear-gradient(135deg, ...)`. They take 40 to 95 % at quality 90, but at 80,
-  some are up to half as large again. Most of these pictures take 1 to 2 ms longer, and a few in light
-  gray up to 5 ms.
+- **Gradients along rows and columns** can become lossless WebP files, too. Our plain
+  examples take 6 to 39 % of the bytes at quality 90, and 11 to 68 % at quality 80. With lines or a grid
+  on them, it's 12 to 30 % at 90, but at 80, most stay lossy and are up to a third larger. Those slanted
+  by 45 degrees, such as `linear-gradient(135deg, ...)`, take 40 to 95 % at quality 90. At 80, some of
+  them are larger than before, by up to a half.
 - **Gradients at other angles** become lossless WebP files if there is text or a card on them and
   that saves enough. Some take only 30 % of the bytes. On average, pictures with such gradients take
-  0.5 to 1.5 ms longer than with 0.3.0, and 6 ms in the worst of our examples.
+  0.5 to 1.5 ms longer than with 0.3.0, and 6 ms in the worst of our examples. Plain ones have losses,
+  and many are larger than before: by 28 to 67 % at quality 80, with smaller errors, and by up to
+  84 % at 90.
 - **Patterns that repeat,** such as tiles or fabric, stay lossless next to a photo.
 - **Thin colored lines and letters** keep their brightness in lossy WebP and JPEG files. A few
   files get much smaller by this at the same quality by SSIMULACRA2, and most hardly change:

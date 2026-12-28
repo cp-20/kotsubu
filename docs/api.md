@@ -72,7 +72,7 @@ returns the original or a vector.
 | You want | Set | What you give up |
 | --- | --- | --- |
 | A smaller file | A lower `quality`, such as 80 | Small details |
-| A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP and 70 % for drawings as PNG. [Animations without losses](#formats) can take twice as long |
+| A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP and 70 % for drawings as PNG. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Less time | A smaller `width` or `height` | Pixels |
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 2 to 3 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
@@ -240,7 +240,7 @@ write the pixels:
   Files are usually 2 to 4 % larger, and up to 25 % if noise repeats itself. Like in all formats,
   smaller pictures are made with a shorter filter, so they have slightly different pixels.
 - With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No PNG file gets larger than
-  with `"balanced"`. This only changes pictures with up to 256 colors that aren't tiny.
+  with `"balanced"`. For still pictures, this only changes those with up to 256 colors that aren't tiny.
 - In animations, `"fast"` takes 8 to 13 % less time, and files are 1 to 4 % larger. With `"small"`, each
   frame gets as much time as a still picture: screen recordings are 1 to 9 % smaller, and take 35 to 100 %
   more time. Small animations like stickers take 2 to 3 times as long, and some 6 times.
