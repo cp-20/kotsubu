@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-763 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+765 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all samples](#proven-for-all-samples) | 495 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 197 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 199 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 52 | A larger file, more time, or losses that aren't needed |
 
@@ -88,7 +88,7 @@ which sanitizers can check.
 | [gif-lzw.h](../native/gif-lzw.h): `lzw_codes`, `lzw_places`, `lzw_one`, `lzw_special`, `lzw_repeat` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
 | [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
 | [jpeg-bits.h](../native/jpeg-bits.h): `copy_input`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`, `list_zeros`<br>[jpeg-steps.h](../native/jpeg-steps.h): `fill_table`, `no_first` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
-| [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `gray_means`, `find_edges`, `waves_back`, `sum_of`, `values_behind`, `add_squares`, `square_stays`, `push_behind`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
+| [jpeg-writer.c](../native/jpeg-writer.c): `keep_large`, `gray_means`, `find_edges`, `waves_back`, `sum_of`, `values_behind`, `add_squares`, `file_waves`, `waves_behind`, `square_stays`, `push_behind`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads |
 | [changes.h](../native/changes.h): `changes`<br>[vp8l.c](../native/vp8l.c): `match_near`, `index_row`, `nearest_color`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy`, `look_up`, `note_range`, `weigh_group`, `predict_and_count` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other |
 | [unseen.c](../native/unseen.c): `values_from`, `seen_bits`, `unseen_row`<br>[marks.c](../native/marks.c): `add_squares`, `four_from`, `all_of`, `add_colors`<br>[alpha-mask.c](../native/alpha-mask.c): `find_changes` | [unseen.c](../native/test/unseen.c) | Plain code for each square, and the alpha that the decoder of libwebp reads |
 | [sharp-colors.h](../native/sharp-colors.h): `tones_of_pixels`, `seen_tones`, `farther_seen`, `farther_beside`, `roots_of`, `tints_of`, `four_times`, `tints_of_two`, `seen_tints_of`, `tints_around`, `without_hidden`, `right_light`, `right_row`, `seen_row`<br>[vp8/coder.h](../native/vp8/coder.h): `code_single`, `prepare_entries`, `code_step`, `merge_pairs`, `code_unit`, `advance_slowly`, `write_units`, `expand`<br>[vp8/encoder.c](../native/vp8/encoder.c): `sum_quarters`, `sum_lanes`, `quarter_means`, `add_shares`, `colors_of`, `clear_rows`, `most_beside`, `load_around`, `surrounded`, `most_alpha`, `weights_of_seen`, `weighted`, `store_clear_light`, `store_clear_colors`, `fill_means`, `fill_touching`, `import_clear`, `forward_block`, `compare_modes`, `choose_mode`, `code_block`, `code_split`, `keep_split`, `code_averages`, `code_large`, `try_colors`, `code_chroma`, `put_submodes`, `put_blocks`, `code_macroblock`, `find_groups`, `sharpen`, `uneven_seen`, `opaque_around`, `opacity_of`, `find_seen_row`, `some_hidden`, `colors_of_groups`, `groups_of_colors`, `sharp_rows`, `sharpen_seen`, `load_pixels`, `tones_at`, `tones_beside`, `far_across`, `far_along`, `uneven_edges` | [lossy.c](../native/test/lossy.c) | The pixels that the decoder of libwebp reads. They have to be those that the encoder predicts from. For pixels that aren't opaque, the exact mean of their colors, and next to transparent ones, the colors that they touch. For uneven colors, a plain model of `sharp-colors.h`, and there all sums of squares and all flat colors |

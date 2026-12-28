@@ -120,8 +120,16 @@ worst_square(const Division *d, const uint8_t *steps, int quality, int count, in
 		memcpy(level, x, sizeof(level));
 		for (int i = some(SQUARE); off && i < SQUARE; i += 1 + some(off == 1 ? 63 : 9))
 			level[i] += (int) some(3) - 1;
+		/* The mean always stays, even if `kept` says that it's below half a step. So here it's another one than 0. */
+		const int gray = !some(8), means = d->mean / (16 * steps[0]);
+		if (gray) {
+			strengths[0] = wasm_i16x8_replace_lane(strengths[0], 0, 0);
+			level[0] = (int16_t) ((int) some(2 * means + 1) - means);
+		}
 		/* Any level can be a weak one here. It only stays if another one is near it. */
 		memcpy(keeps, kept, sizeof(keeps));
+		if (gray)
+			keeps[0] = 0;
 		int fits = 1;
 		for (int i = 1, weak = some(2) * 12; i < SQUARE; i++) {
 			fits &= abs(level[i]) < LARGE;
@@ -148,6 +156,8 @@ worst_square(const Division *d, const uint8_t *steps, int quality, int count, in
 			values[i] = fmin(fmax(values[i] - 127.5, 0), BEHIND) + fmax(fmin(values[i] + 128.5, 0), -BEHIND);
 		}
 		turn(waves, bright, 0);
+		if (gray)
+			waves[0] = 0;
 		turn(behind, values, 0);
 		double least = INFINITY;
 		const double mean = file[0] - waves[0], best = behind[0] ? fmin(1, fmax(0, mean / behind[0])) : 0;

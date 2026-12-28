@@ -919,10 +919,49 @@ add_squares(vec sum, vec v)
 	return wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(v, v));
 }
 
+/* Eight times the waves that the file gets with these levels. Weak ones that stand alone are left out. */
+INLINE void
+file_waves(vec *y, const vec *x, const vec *kept, const Division *d)
+{
+	int8_t levels[SQUARE];
+	int16_t coded[SQUARE];
+	uint64_t ones, twos;
+	store_levels(levels, &ones, &twos, x, kept);
+	ones |= 1;
+	for (int i = 0; i < SQUARE; i++)
+		coded[PLACE[i]] = (int16_t) -(int) (ones >> i & 1);
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++)
+		y[j] = wasm_v128_and(wasm_i16x8_mul(x[j], load_now(d->eight + SIDE * j)), wasm_v128_load(coded + SIDE * j));
+}
+
+/* Eight times what is behind white and black in the values of these waves. Returns 0 if it isn't known, because
+ * some numbers on the way are too large. No real square has such numbers. */
+INLINE int
+waves_behind(vec *y)
+{
+	values_of(y);
+	vec most = wasm_i64x2_const_splat(0);
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++)
+		most = wasm_u16x8_max(most, wasm_i16x8_abs(y[j]));
+	const int small = !wasm_v128_any_true(wasm_u16x8_ge(most, SAME16(16384)));
+	transpose(y);
+	values_of(y);
+#pragma clang loop unroll(full)
+	for (int j = 0; j < SIDE; j++) {
+		const vec none = wasm_i64x2_const_splat(0);
+		const vec above = wasm_i16x8_min(wasm_i16x8_max(wasm_i16x8_sub_sat(y[j], SAME16(8 * 127 + 4)), none), SAME16(8 * BEHIND));
+		const vec below = wasm_i16x8_max(wasm_i16x8_min(wasm_i16x8_add_sat(y[j], SAME16(8 * 128 + 4)), none), SAME16(-8 * BEHIND));
+		y[j] = wasm_v128_or(above, below);
+	}
+	return small;
+}
+
 /* Does a square with these levels neither get too bright or dark, nor lose too much? A decoder shows
  * 255 for each larger value, so any of these may take the place of a white sample, and it's the
  * same for black. So a square is right if some values that look the same are near enough. */
-/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 square_stays.0:9 square_stays.2:9 square_stays.3:9 square_stays.4:9 values_of.0:5 values_of.1:3 values_of.2:9 strengths_behind.0:9 to_bytes.0:5 store_levels.0:5 */
+/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 square_stays.0:9 square_stays.1:9 square_stays.2:9 file_waves.0:65 file_waves.1:9 waves_behind.0:9 waves_behind.1:9 values_of.0:5 values_of.1:3 values_of.2:9 strengths_behind.0:9 to_bytes.0:5 store_levels.0:5 */
 STEP int
 square_stays(const vec *x, const vec *kept, const vec *strengths, const Division *d)
 PROMISE(
@@ -939,7 +978,9 @@ PROMISE(
 	for (int j = 0; j < SIDE; j++) {
 		wave[j] = times(strengths[j], load_now(d->scale + SIDE * j));
 		off[j] = wasm_i16x8_shl(wasm_i16x8_mul(x[j], load_now(d->eight + SIDE * j)), 1);
-		const vec with = wasm_i16x8_abs(wasm_i16x8_sub_sat(wasm_v128_andnot(off[j], wasm_i16x8_eq(kept[j], none)), wave[j]));
+		/* The mean is always there, whatever `kept` says about it. */
+		const vec zeros = wasm_i16x8_eq(kept[j], none), gone = j ? zeros : wasm_i16x8_replace_lane(zeros, 0, 0);
+		const vec with = wasm_i16x8_abs(wasm_i16x8_sub_sat(wasm_v128_andnot(off[j], gone), wave[j]));
 		const vec without = wasm_v128_and(wasm_i16x8_abs(wave[j]), wasm_i16x8_eq(kept[j], wasm_i64x2_const_splat(-1)));
 		sum = add_squares(sum, losses(wasm_u16x8_max(with, without), wave[j], d, j));
 	}
@@ -947,39 +988,24 @@ PROMISE(
 	if (sum_of(sum) <= d->rest && abs(mean) <= d->mean)
 		return 1;
 	/* Only levels that the file gets count from here on. */
-	int8_t levels[SQUARE];
-	int16_t coded[SQUARE] = { -1 };
-	uint64_t ones, twos;
-	store_levels(levels, &ones, &twos, x, kept);
-	for (uint64_t left = ones & ~(uint64_t) 1; left; left &= left - 1)
-	LOOP(writes(left, ALL(coded)) lessens(left))
-		coded[PLACE[__builtin_ctzll(left)]] = -1;
 	vec y[SIDE];
+	file_waves(y, x, kept, d);
 	sum = none;
 	for (int j = 0; j < SIDE; j++) {
-		off[j] = wasm_v128_and(off[j], wasm_v128_load(coded + SIDE * j));
-		y[j] = wasm_i16x8_shr(off[j], 1);
-		off[j] = wasm_i16x8_sub_sat(off[j], wave[j]);
+		off[j] = wasm_i16x8_sub_sat(wasm_i16x8_shl(y[j], 1), wave[j]);
 		sum = add_squares(sum, losses(wasm_i16x8_abs(off[j]), wave[j], d, j));
 	}
 	const int fits = sum_of(sum) <= d->rest;
-	/* Then those without what is behind white and black, or with only half a level of it. That part
-	 * is a sum of waves, too, see push_behind(). Values are eight times as large here. */
-	values_of(y);
-	transpose(y);
-	values_of(y);
-	for (int j = 0; j < SIDE; j++) {
-		const vec above = wasm_i16x8_min(wasm_i16x8_max(wasm_i16x8_sub(y[j], SAME16(8 * 127 + 4)), none), SAME16(8 * BEHIND));
-		const vec below = wasm_i16x8_max(wasm_i16x8_min(wasm_i16x8_add(y[j], SAME16(8 * 128 + 4)), none), SAME16(-8 * BEHIND));
-		y[j] = wasm_v128_or(above, below);
-	}
+	/* Then those without what is behind white and black, or with only a part of it. That
+	 * is a sum of waves, too, see push_behind(). */
+	const int known = waves_behind(y);
 	strengths_behind(y);
 	sum = none;
 	for (int j = 0; j < SIDE; j++) {
 		y[j] = times(y[j], load_now(d->scale + SIDE * j));
 		sum = add_squares(sum, losses(wasm_i16x8_abs(wasm_i16x8_sub_sat(off[j], y[j])), wave[j], d, j));
 	}
-	if (sum_of(sum) > d->rest)
+	if (!known || sum_of(sum) > d->rest)
 		return 0;
 	/* If both ways don't lose too much, all values between them don't, either. So the mean may also
 	 * be between both. */
