@@ -11,6 +11,7 @@ typedef struct {
 	float lossless, lossy;       /* bytes, the lossy ones without alpha */
 	float alpha;                 /* what new values of alpha take in the lossless file */
 	int repeats;                 /* almost no pixel has a new color, or nearly all are parts of copies */
+	int even;                    /* most new colors are in gradients along the rows and columns, which take almost nothing */
 	int calm;                    /* fewer than one of 50 pixels have a new color */
 	int transparent;             /* is any of the pixels that it looked at? */
 	int hidden;                  /* Has a transparent one a color? Then the numbers aren't right. */

@@ -159,6 +159,19 @@ for (const [w, h] of [[360, 240], [512, 512], [800, 640]])
         }
     });
 
+test("gradients along the rows and columns lose nothing, also with lines", async () => {
+    // Red follows the columns, and green the rows. The guesses only see many new colors.
+    const cards = {
+        "lines": [500, 500, (x, y) => y % 32 === 17 ? [15, 23, 42, 255] : [32 + 120 * x / 499, 70 + 140 * y / 499, 200, 255].map(Math.round)],
+        "a grid": [640, 480, (x, y) => x % 60 === 0 || y % 32 === 0 ? [255, 255, 255, 255] : [115 + 130 * x / 639, 203 - 100 * y / 479, 245, 255].map(Math.round)],
+    };
+    for (const [name, [w, h, color]] of Object.entries(cards)) {
+        const file = picture(w, h, color), [chosen, exact] = await Promise.all([encode(file, 90), encode(file, 100)]);
+        assert.equal(kind(chosen), "lossless", name);
+        assert.ok(chosen.length <= exact.length, `${name}: ${chosen.length} bytes, and ${exact.length} without losses`);
+    }
+});
+
 test("known: one noisy row in 64 takes 11 times as many bytes as it could", async () => {
     // The guess for a lossy file sees none of these rows. Of those in `patterns` above, in more sizes, this is the worst.
     const file = picture(1100, 800, (x, y) => patterns["noisy rows"](x, y, 64)), [chosen, exact] = await Promise.all([encode(file, 90), encode(file, 100)]);

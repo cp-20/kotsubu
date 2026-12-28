@@ -32,6 +32,8 @@ enum {
 /* Next to alpha, new colors don't count if fewer than one of so many pixels have one. */
 #define CALM 50
 #define COPIES 16
+/* In an even gradient, fewer than one of so many new colors are a surprise. The guess can't know how short such a file is. */
+#define EVEN 3
 /* The guess for a lossless file knows little about copies. So then it can be so many times too large. */
 #define PATTERN 4
 /* With copies, a file without losses can have less than a byte for so many pixels. A lossy one doesn't get there. */
@@ -65,7 +67,7 @@ PROMISE(needs(object(g, sizeof(Guess))) writes())
 int
 lossless_first(const Guess *g)
 {
-	if (g->few || only_alpha(g))
+	if (g->few || g->even || only_alpha(g))
 		return 1;
 	/* The guess for a lossy file leaves out its alpha. */
 	if (g->repeats)
@@ -79,7 +81,7 @@ lossless_enough(const Guess *g, size_t lossless)
 	/* The rows for the guess can be unlike all others. Then the rules that don't compare two files say nothing. In a file
 	 * with few bytes for each pixel, there is little to save. */
 	const int wrong = lossless > WRONG * g->lossless + LITTLE && lossless > (size_t) g->area / DENSE;
-	if (!wrong && (only_alpha(g) || (g->area > LARGEST && lossless < (size_t) g->area / PHOTO_AREA)))
+	if (!wrong && (only_alpha(g) || (g->area > LARGEST && !g->even && lossless < (size_t) g->area / PHOTO_AREA)))
 		return 1;
 	/* The guess for a lossy file leaves out its alpha. In a drawing, that is much of it, and a second large file takes long. */
 	if (!wrong && g->large && g->repeats && g->alpha > g->lossless / SOME_ALPHA)
@@ -114,6 +116,7 @@ enum { SEEN_BITS = 12 };
 typedef struct {
 	uint32_t pixels, opaque;     /* how many, and all of them together */
 	uint32_t hidden;             /* the bits in the colors of transparent ones */
+	uint32_t uneven;             /* how many new ones aren't the one to the left and the one above, together, without the corner between them */
 	uint32_t copied;             /* how many end 32 pixels that were there before, and aren't like a neighbor */
 	uint32_t next[KINDS][KINDS]; /* kinds, for each one before */
 	uint32_t places[256];        /* in the cache */
@@ -172,6 +175,21 @@ is_like_left(uint32_t left, uint32_t above, uint32_t corner)
 	return wasm_i32x4_extract_lane(sums, 1) < wasm_i32x4_extract_lane(sums, 0);
 }
 
+/* The sums of the four bytes, each without its carry */
+static inline uint32_t
+add_parts(uint32_t a, uint32_t b)
+{
+	return ((a & 0x7f7f7f7f) + (b & 0x7f7f7f7f)) ^ ((a ^ b) & 0x80808080);
+}
+
+/* Whether each part of a color changes from the one to the left just as above. This is so where red follows the columns and
+ * green the rows, but not in a slanted gradient, whose parts are rounded sums. */
+static inline int
+is_even(uint32_t now, uint32_t left, uint32_t above, uint32_t corner)
+{
+	return add_parts(now, corner) == add_parts(left, above);
+}
+
 /* Count the parts of a color, or of a difference. Red and blue are relative to green. */
 static inline void
 count_parts(uint32_t counts[4][256], uint32_t color, uint32_t from)
@@ -213,6 +231,7 @@ PROMISE(needs(object(s, sizeof(Survey)) && before < KINDS) writes(*s) gives(retu
 	if (kind == KNOWN)
 		s->places[place]++;
 	if (kind == NEW) {
+		s->uneven += !is_even(now, left, above, corner);
 		count_parts(s->differences, now, is_like_left(left, above, corner) ? left : above);
 		count_parts(s->colors, now, 0);
 		s->cache[place] = now;
@@ -311,6 +330,7 @@ PROMISE(
 	g->repeats = copies || *new < s->pixels / FEW_NEW;
 	g->huge = area >= VERY_LARGE && !copies;
 	g->calm = *new < s->pixels / CALM;
+	g->even = s->uneven < *new / EVEN;
 	g->transparent = s->opaque >> 24 != 255;
 	g->hidden = s->hidden != 0;
 	return bits;
