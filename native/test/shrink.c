@@ -64,36 +64,89 @@ mean_at(const uint32_t *a, int w, int h, int x, int y, int mean[4])
 		mean[c] = middle(middle(a[top + left] >> 8 * c & 255, a[bottom + left] >> 8 * c & 255), middle(a[top + right] >> 8 * c & 255, a[bottom + right] >> 8 * c & 255));
 }
 
-/* Its tint: how far blue and red are from green, as one of 16 levels, and half of the alpha */
+/* How far from each other colors in 2 × 2 pixels can be, as a part of the step */
+enum { UNEVEN = 2 };
+
+/* A small step has finer levels of colors. */
+static int
+level_of(int step)
+{
+	return step <= 10 ? 4 : step <= 40 ? 8 : 16;
+}
+
+/* The tint of a color: how far blue and red are from green, plus half a level, and half of the alpha */
 static void
-tint_at(const uint32_t *a, int w, int h, int x, int y, int out[3])
+tint_of(const int color[4], int level, int out[3])
+{
+	out[0] = smaller(255, middle(color[0], 255 - color[1]) + level / 2);
+	out[1] = smaller(255, middle(color[2], 255 - color[1]) + level / 2);
+	out[2] = middle(color[3], 255);
+}
+
+/* That of these 2 × 2 pixels */
+static void
+tint_at(const uint32_t *a, int w, int h, int x, int y, int level, int out[3])
 {
 	int mean[4];
 	mean_at(a, w, h, x, y, mean);
-	out[0] = smaller(255, middle(mean[0], 255 - mean[1]) + 8) / 16;
-	out[1] = smaller(255, middle(mean[2], 255 - mean[1]) + 8) / 16;
-	out[2] = middle(mean[3], 255);
+	tint_of(mean, level, out);
 }
 
-/* Does a decoder mix another color into the pixels around these 2 × 2? If one of them isn't opaque, any change counts. */
+/* Where pixel i of these 2 × 2 is */
 static int
-other_tint(const uint32_t *old, const uint32_t *now, int w, int h, int x, int y)
+part_at(int w, int h, int x, int y, int i)
 {
-	int a[3], b[3], differs = 0, clear = 0;
-	tint_at(old, w, h, x, y, a);
-	tint_at(now, w, h, x, y, b);
-	for (int i = 0; i < 4; i++) {
-		const int at = smaller((y & ~1) + i / 2, h - 1) * w + smaller((x & ~1) + i % 2, w - 1);
-		differs |= old[at] != now[at];
-		clear |= now[at] >> 24 != 255;
-	}
-	return memcmp(a, b, sizeof(a)) || (differs && clear);
+	return smaller((y & ~1) + i / 2, h - 1) * w + smaller((x & ~1) + i % 2, w - 1);
 }
 
-/* The marks for a new screen: pixels that differ, and those next to a group whose color changes visibly.
- * Returns the rectangle around them. */
+/* Does one of 2 × 2 pixels change? */
+static int
+group_changes(const uint32_t *old, const uint32_t *now, int w, int h, int x, int y)
+{
+	int differs = 0;
+	for (int i = 0; i < 4; i++) {
+		const int at = part_at(w, h, x, y, i);
+		differs |= old[at] != now[at];
+	}
+	return differs;
+}
+
+/* Is the tint of one of them so far from that of their mean that a frame with losses shows a wrong one there? */
+static int
+group_uneven(const uint32_t *a, int w, int h, int x, int y, int step)
+{
+	int mean[3], one[3];
+	tint_at(a, w, h, x, y, level_of(step), mean);
+	for (int i = 0; i < 4; i++) {
+		const uint32_t p = a[part_at(w, h, x, y, i)];
+		tint_of((int[]) { p & 255, p >> 8 & 255, p >> 16 & 255, p >> 24 }, level_of(step), one);
+		if (abs(one[0] - mean[0]) > step / UNEVEN || abs(one[1] - mean[1]) > step / UNEVEN)
+			return 1;
+	}
+	return 0;
+}
+
+/* Does a decoder mix another color into the pixels around these 2 × 2? A small step has finer levels, and no more than a quarter of a level never
+ * counts. If one of the pixels isn't opaque, any change does. */
+static int
+other_tint(const uint32_t *old, const uint32_t *now, int w, int h, int x, int y, int step)
+{
+	const int level = level_of(step);
+	int a[3], b[3], clear = 0;
+	tint_at(old, w, h, x, y, level, a);
+	tint_at(now, w, h, x, y, level, b);
+	for (int i = 0; i < 4; i++)
+		clear |= now[part_at(w, h, x, y, i)] >> 24 != 255;
+	for (int i = 0; i < 2; i++)
+		if (a[i] / level != b[i] / level && abs(a[i] - b[i]) > level / 4)
+			return 1;
+	return a[2] != b[2] || (clear && group_changes(old, now, w, h, x, y));
+}
+
+/* The marks for a new screen: pixels that differ. With a mark in `mixed`, also those of a group of 2 × 2 that changes and
+ * had different colors, and those next to one whose color changes visibly. Returns the rectangle around them. */
 static Rect
-mark_seen(uint16_t *marks, const uint32_t *old, const uint32_t *now, int w, int h)
+mark_seen(uint16_t *marks, const uint32_t *old, const uint32_t *now, const uint16_t *mixed, int w, int h, int step)
 {
 	Rect r = { 0 };
 	memset(marks, 0, 2 * MARK_WORDS(w) * h);
@@ -101,9 +154,10 @@ mark_seen(uint16_t *marks, const uint32_t *old, const uint32_t *now, int w, int 
 		const int x = i / 9 % w, y = i / 9 / w, column = x + i % 3 - 1, row = y + i % 9 / 3 - 1;
 		if (column < 0 || column >= w || row < 0 || row >= h)
 			continue;
-		if (old[y * w + x] == now[y * w + x] && !other_tint(old, now, w, h, column, row))
+		const int word = y * MARK_WORDS(w) + (x >> 4), mixes = !mixed || mixed[word] >> (x & 15) & 1;
+		if (old[y * w + x] == now[y * w + x] && !(mixes && ((group_changes(old, now, w, h, x, y) && group_uneven(old, w, h, x, y, step)) || other_tint(old, now, w, h, column, row, step))))
 			continue;
-		marks[y * MARK_WORDS(w) + (x >> 4)] |= 1 << (x & 15);
+		marks[word] |= 1 << (x & 15);
 		r = rect_join(r, (Rect) { x, y, 1, 1 });
 	}
 	return r;
@@ -238,7 +292,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 	uint32_t *const src = calloc(pixels + 4, 4), *const copy = calloc(pixels, 4), *const copied = malloc(4 * pixels);
 	uint32_t *const canvas = calloc(1, size), *const before = malloc(size), *const whole = malloc(size);
 	uint32_t *const last = malloc(4 * pixels);
-	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * MARK_WORDS(w) * h), *const want = malloc(2 * MARK_WORDS(w) * h);
+	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const all = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * MARK_WORDS(w) * h), *const mixed = malloc(2 * MARK_WORDS(w) * h), *const want = malloc(2 * MARK_WORDS(w) * h);
 	uint16_t *const changes = malloc(2 * MARK_WORDS(w) * h);
 	/* What the screen of an animation shows if it leaves small changes out */
 	uint32_t *const kept = calloc(pixels, 4), *const hidden = malloc(4 * pixels), *const shown = malloc(4 * pixels);
@@ -293,8 +347,12 @@ check(int w, int h, int out_w, int out_h, int grid)
 		if (memcmp(copy, src, 4 * pixels) || !same_rect(other, difference(copy, copied, w, h)))
 			fail("%s: wrong copy", name);
 		memset(noted, 0xff, 2 * MARK_WORDS(w) * h);
-		const Rect marked = mark_update((const uint8_t *) src, some(2) ? changes : NULL, w, h, r, 0, (uint8_t *) copied, noted, &clear);
-		if (memcmp(copied, src, 4 * pixels) || !same_rect(marked, mark_seen(want, last, src, w, h)) || !same_marks(noted, want, w, h, r))
+		/* Nothing, everything, or any pixels may show a frame with losses. */
+		const int mixes = some(4);
+		for (int i = 0; i < MARK_WORDS(w) * h; i++)
+			mixed[i] = mixes == 1 ? 0 : mixes == 2 ? 0xffff : some(1 << 16);
+		const Rect marked = mark_update((const uint8_t *) src, some(2) ? changes : NULL, mixes ? mixed : NULL, w, h, r, 0, (uint8_t *) copied, noted, &clear);
+		if (memcmp(copied, src, 4 * pixels) || !same_rect(marked, mark_seen(want, last, src, mixes ? mixed : NULL, w, h, 0)) || !same_marks(noted, want, w, h, r))
 			fail("%s: wrong marks for a copy", name);
 		memcpy(copied, last, 4 * pixels);
 		memset(noted, 0xff, 2 * MARK_WORDS(w) * h);
@@ -305,11 +363,11 @@ check(int w, int h, int out_w, int out_h, int grid)
 		memcpy(last, kept, 4 * pixels);
 		for (size_t i = 0; i < pixels; i++)
 			shown[i] = src[i] && i % w & 1 ? (src[i] & 0xffffff) | faint : src[i];
-		const Rect seen = mark_update((const uint8_t *) shown, some(2) ? changes : NULL, w, h, r, step, (uint8_t *) kept, noted, &clear);
+		const Rect seen = mark_update((const uint8_t *) shown, some(2) ? changes : NULL, mixes ? mixed : NULL, w, h, r, step, (uint8_t *) kept, noted, &clear);
 		if (clear != changes_to_clear(kept, last, w, h))
 			fail("%s: %s of the new pixels are transparent", name, clear ? "none" : "some");
 		check_left_out(name, last, kept, shown, w, h, step);
-		if (!same_rect(seen, mark_seen(want, last, kept, w, h)) || !same_marks(noted, want, w, h, r))
+		if (!same_rect(seen, mark_seen(want, last, kept, mixes ? mixed : NULL, w, h, step)) || !same_marks(noted, want, w, h, r))
 			fail("%s: wrong marks without small changes", name);
 	}
 	shrink_free(s);
@@ -320,6 +378,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 	free(marks);
 	free(all);
 	free(noted);
+	free(mixed);
 	free(want);
 	free(changes);
 	free(kept);
@@ -345,7 +404,7 @@ stays_hidden(int kind, int size, int shift, const int by[3], int step)
 		screen[i] = 0xff808080;
 	}
 	int clear;
-	return rect_empty(mark_update((const uint8_t *) now, NULL, W, H, (Rect) { 0, 0, W, H }, step, (uint8_t *) screen, marks, &clear));
+	return rect_empty(mark_update((const uint8_t *) now, NULL, NULL, W, H, (Rect) { 0, 0, W, H }, step, (uint8_t *) screen, marks, &clear));
 }
 
 static void

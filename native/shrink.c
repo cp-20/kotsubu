@@ -328,21 +328,32 @@ typedef struct {
 	vec bytes;      /* If no byte differs by more than this, no pixel is too far. */
 	vec green;      /* If the green of a mean of 2 × 2 pixels differs by more than this, or that of all four together,
 	                 * somebody nearly always sees it. In the other cases it isn't wrong to take the new pixels, either. */
+	vec level;      /* the bits of tints_of() that tell which level a color has, and all bits of the alpha */
+	vec half;       /* half a level for blue and red */
+	vec tiny;       /* and a quarter: a step that isn't larger doesn't count, even if it crosses into another level */
+	vec uneven;     /* If blue or red of a pixel is farther from the mean of its 2 × 2 pixels, a color for all of them is wrong for some. */
 } Limits;
 
 /* No brightness or color changes by more than 7196 / 8192 of what the parts of a pixel do. */
 enum { MOST_VIDEO = 3598 + 2384 + 1214 };
+/* Colors have finer levels at a high quality. The step is 8 at quality 95, 14 at 90, 25 at 80 and 39 at 60. */
+enum { FINE_STEP = 10, USUAL_STEP = 40 };
 static inline Limits
 limits_of(const Slack *s)
 PROMISE(needs(SLACK(s)) writes())
 {
 	const int pairs = s->step * (VIDEO_ONE / 2);
+	const int level = s->step <= FINE_STEP ? 4 : s->step <= USUAL_STEP ? 8 : 16;
 	return (Limits) {
 		.each = wasm_i32x4_splat(s->each * VIDEO_ONE),
 		.pairs = wasm_i32x4_splat(pairs),
 		.all = wasm_i32x4_make(s->sums[0] * VIDEO_ONE, pairs, pairs, INT32_MAX),
 		.bytes = wasm_i8x16_splat(between(0, s->each * VIDEO_ONE / MOST_VIDEO, 255)),
 		.green = wasm_i32x4_splat((s->sums[0] / 3 + 1) << 8),
+		.level = wasm_i32x4_splat((int) (0xff000000 | (unsigned) (256 - level) * 0x10001)),
+		.half = wasm_i32x4_splat(level / 2 * 0x10001),
+		.tiny = wasm_i32x4_splat(level / 4 * 0x10001),
+		.uneven = wasm_i32x4_splat((int) (0xff00ff00 | (unsigned) between(0, s->step / 2, 255) * 0x10001)),
 	};
 }
 
@@ -400,19 +411,20 @@ is_seen(const Limits *l, const vec now[4], const vec old[4], vec bits, vec means
 	return wasm_v128_any_true(wasm_v128_or(sums, wasm_v128_and(bits, SPLAT32(0xff000000)))) || any_too_far(l, now, old);
 }
 
-/* Half of how far blue and red are from green, plus 8. So gray isn't next to another one of 16 levels. */
+/* Half of how far blue and red are from green, plus half a level. So gray isn't next to another level. */
 INLINE vec
-tints_of(vec means)
+tints_of(const Limits *l, vec means)
 {
 	const vec green = pick8(means, 1, 1, 1, -1, 5, 5, 5, -1, 9, 9, 9, -1, 13, 13, 13, -1);
-	return wasm_u8x16_add_sat(wasm_u8x16_avgr(means, wasm_v128_not(green)), SPLAT32(0x080008));
+	return wasm_u8x16_add_sat(wasm_u8x16_avgr(means, wasm_v128_not(green)), l->half);
 }
 
-/* A bit for both columns of each mean where one of these is another one of 16 levels, or whose alpha differs by more than one */
+/* A bit for both columns of each mean where one of these has another level and isn't just beside it, or whose alpha differs by more than one */
 INLINE unsigned
-other_tints(vec now, vec old)
+other_tints(const Limits *l, vec now, vec old)
 {
-	return wasm_i16x8_bitmask(wasm_i32x4_eq(wasm_v128_and(wasm_v128_xor(tints_of(now), tints_of(old)), SPLAT32(0xfff000f0)), SPLAT32(0))) ^ 255;
+	const vec a = tints_of(l, now), b = tints_of(l, old), far = wasm_u8x16_sub_sat(distance(a, b), l->tiny);
+	return wasm_i16x8_bitmask(wasm_i32x4_eq(wasm_u8x16_min(wasm_v128_and(wasm_v128_xor(a, b), l->level), far), SPLAT32(0))) ^ 255;
 }
 
 /* Ones for each 2 × 2 pixels that aren't all opaque. The encoder's mean of their colors counts each one by its
@@ -432,9 +444,22 @@ changed_pairs(unsigned columns)
 	return ((columns | columns >> 1) & 0x55) * 3;
 }
 
+/* A bit for each column with a pixel whose blue or red is far from the mean of its 2 × 2 pixels */
+INLINE unsigned
+uneven_columns(const Limits *l, const vec p[4], vec means)
+{
+	const vec tints = tints_of(l, means), left = wasm_i32x4_shuffle(tints, tints, 0, 0, 1, 1), right = wasm_i32x4_shuffle(tints, tints, 2, 2, 3, 3);
+	const vec a = wasm_u8x16_max(distance(tints_of(l, p[0]), left), distance(tints_of(l, p[2]), left));
+	const vec b = wasm_u8x16_max(distance(tints_of(l, p[1]), right), distance(tints_of(l, p[3]), right));
+	const vec far = wasm_i16x8_narrow_i32x4(wasm_u32x4_gt(wasm_u8x16_sub_sat(a, l->uneven), SPLAT32(0)), wasm_u32x4_gt(wasm_u8x16_sub_sat(b, l->uneven), SPLAT32(0)));
+	return wasm_i16x8_bitmask(far);
+}
+
 /* Update 8 × 2 pixels on the screen, if somebody sees the difference. Returns the marks of both rows,
- * eight bits each, behind them the same for the columns whose tint changes, and then a bit that is
- * one if the new pixels aren't all opaque. */
+ * eight bits each, and behind them the same for the columns whose tint changes. Then follow four pairs of bits. The first one
+ * of each says that only a part of the group at these columns changes, but it had pixels of different colors: with losses, they share a color that is
+ * only right for all of them together. The second one of the first pair is one if the new pixels aren't all opaque. */
+enum { NEW_CLEAR = 1 << 25 };
 INLINE unsigned
 update_group(const uint32_t *now, uint32_t *old, int stride, const Limits *l)
 PROMISE(
@@ -455,11 +480,14 @@ PROMISE(
 	wasm_v128_store(old + stride, a[2]);
 	wasm_v128_store(old + stride + 4, a[3]);
 	const vec upper = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(a[0], b[0]), wasm_i32x4_eq(a[1], b[1])), lower = wasm_i16x8_narrow_i32x4(wasm_i32x4_eq(a[2], b[2]), wasm_i32x4_eq(a[3], b[3]));
-	const unsigned changed = wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(upper, lower)) ^ 0xffff, tints = other_tints(means, old_means);
+	const unsigned changed = wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(upper, lower)) ^ 0xffff, tints = other_tints(l, means, old_means);
+	/* The groups of 2 × 2 with a change, and those of them that also keep a pixel */
+	const unsigned pairs = changed_pairs((changed | changed >> 8) & 255), partly = pairs & changed_pairs(~(changed & changed >> 8) & 255);
+	const unsigned parts = partly ? (partly & changed_pairs(uneven_columns(l, b, old_means)) & 0x55) << 24 : 0;
 	if (!wasm_v128_any_true(wasm_v128_andnot(SPLAT32(0xff000000), common_bits(a))))
-		return changed | tints << 16;
+		return changed | tints << 16 | parts;
 	const unsigned clear = wasm_i16x8_bitmask(clear_pairs(a));
-	return changed | (tints | (changed_pairs((changed | changed >> 8) & 255) & clear)) << 16 | 1 << 24;
+	return changed | (tints | (pairs & clear)) << 16 | parts | NEW_CLEAR;
 }
 
 /* The same for a group at the end of a row, or in a last single row. The last pixels go on behind it. */
@@ -483,7 +511,7 @@ PROMISE(
 	for (int i = 0; i < rows; i++)
 	COUNTS(i, rows, whole(old))
 		memcpy(old + i * stride, b + 8 * i, 4 * columns);
-	return changed & (1u << 24 | inside << 16 | (rows == 2 ? inside * 0x101 : inside));
+	return changed & (NEW_CLEAR | (inside & 0x55) << 24 | inside << 16 | (rows == 2 ? inside * 0x101 : inside));
 }
 
 /* In promises: words of marks for `rows` rows of w pixels */
@@ -509,20 +537,26 @@ PROMISE(
 	return next - 1;
 }
 
-/* Update the group at column x of these rows, and store its marks. Returns the same as update_group(). */
+/* Update the group at column x of these rows, and store its marks, which are zero before. Where the screen shows a frame with losses, 2 × 2 pixels with different
+ * colors all get marks. Returns the same as update_group(). */
 INLINE unsigned
-update_at(const uint32_t *now, uint32_t *old, int w, int x, int rows, const Limits *limits, uint8_t *marks, uint8_t *tints)
+update_at(const uint32_t *now, uint32_t *old, int w, int x, int rows, const Limits *limits, const uint8_t *mixed, uint8_t *marks, uint8_t *tints)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && x >= 0 && x < w && x % 8 == 0 && rows >= 1 && rows <= 2 && object(limits, sizeof(Limits)))
 	needs(object(now, 4 * rows * w) && object(old, 4 * rows * w) && MARKED_ROWS(marks, w, rows) && MARKED_ROWS(tints, w, 1))
+	needs(missing(mixed) || MARKED_ROWS(mixed, w, rows))
 	writes(whole(old), whole(marks), whole(tints))
 )
 {
 	const unsigned changed = rows == 2 && x + 8 <= w ? update_group(now + x, old + x, w, limits)
 		: update_rest(now + x, old + x, w, w - x < 8 ? w - x : 8, rows, limits);
-	marks[x >> 3] = changed;
+	if (!changed)
+		return 0;
+	const int first = x >> 3, second = 2 * MARK_WORDS(w) + first;
+	const unsigned all = (changed >> 24 & 0x55) * 3 & (w - x < 8 ? (1u << (w - x)) - 1 : 255);
+	marks[first] = changed | (mixed ? all & mixed[first] : all);
 	if (rows == 2)
-		marks[2 * MARK_WORDS(w) + (x >> 3)] = changed >> 8;
+		marks[second] = changed >> 8 | (mixed ? all & mixed[second] : all);
 	tints[x >> 3] = changed >> 16;
 	return changed;
 }
@@ -530,10 +564,10 @@ PROMISE(
 /* Update the columns from `start` to `end` of two rows, or of the last one. `marks` and `tints` have only zeros
  * before. Returns zero if nothing changes, and else a number with the last bits of update_group(). */
 static unsigned
-update_rows(const uint32_t *now, uint32_t *old, const uint16_t *differs, int w, int rows, int start, int end, const Limits *limits, uint16_t *marks, uint16_t *tints)
+update_rows(const uint32_t *now, uint32_t *old, const uint16_t *differs, int w, int rows, int start, int end, const Limits *limits, const uint16_t *mixed, uint16_t *marks, uint16_t *tints)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && start >= 0 && start % 8 == 0 && start <= w && end >= 0 && end <= w && rows >= 1 && rows <= 2 && object(limits, sizeof(Limits)))
-	needs(object(now, 4 * rows * w) && object(old, 4 * rows * w) && (missing(differs) || MARKED_ROWS(differs, w, rows)))
+	needs(object(now, 4 * rows * w) && object(old, 4 * rows * w) && (missing(differs) || MARKED_ROWS(differs, w, rows)) && (missing(mixed) || MARKED_ROWS(mixed, w, rows)))
 	needs(MARKED_ROWS(marks, w, rows) && MARKED_ROWS(tints, w, 1))
 	writes(whole(old), whole(marks), whole(tints))
 )
@@ -550,7 +584,7 @@ PROMISE(
 		if (!given)
 			x = 16 * last_unmarked(differs, w, rows, word) + 8;
 		else if (given >> (x & 8) & 255)
-			any |= update_at(now, old, w, x, rows, &own, (uint8_t *) marks, (uint8_t *) tints);
+			any |= update_at(now, old, w, x, rows, &own, (const uint8_t *) mixed, (uint8_t *) marks, (uint8_t *) tints);
 	}
 	return any;
 }
@@ -562,21 +596,34 @@ add_marks(uint16_t *to, vec marks)
 	wasm_v128_store(to, wasm_v128_or(wasm_v128_load(to), marks));
 }
 
-/* A changed color reaches one more pixel on each side of its group. Add marks for that around the rows
- * from y on. `tints` has the columns of the pixels in it, with a zero before and behind them. `above` is the same for the
+/* The next eight words of what shows a frame with losses. Without them, that can be everything. */
+INLINE vec
+mixed_from(const uint16_t *mixed, uint32_t at)
+{
+	return mixed ? wasm_v128_load(mixed + at) : SPLAT16(-1);
+}
+static inline unsigned
+mixed_word(const uint16_t *mixed, uint32_t at)
+{
+	return mixed ? mixed[at] : 0xffff;
+}
+
+/* A changed color reaches one more pixel on each side of its group. If they show a frame with losses, add marks for that around the rows
+ * from y on. `room` has the columns of the pixels in it, with a zero before and behind them. `above` is the same for the
  * rows above, and then for these. */
 static void
-spread_tints(uint16_t *marks, int w, int h, int y, const uint16_t *tints, uint16_t *above)
+spread_tints(uint16_t *marks, const uint16_t *mixed, int w, int h, int y, const uint16_t *room, uint16_t *above)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && y >= 0 && y < h && y % 2 == 0)
 	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w))))
-	needs(object(tints - 1, 2 * MARK_WORDS(w) + 4) && object(above, 2 * MARK_WORDS(w)))
+	needs(missing(mixed) || object(mixed, 2 * PRODUCT(h, MARK_WORDS(w))))
+	needs(object(room, 2 * MARK_WORDS(w) + 4) && object(above, 2 * MARK_WORDS(w)))
 	writes(whole(marks), whole(above))
 )
 {
 	const int words = MARK_WORDS(w);
-	uint16_t *const upper = marks + line_start(y, h, words), *const lower = y + 1 < h ? marks + line_start(y + 1, h, words) : upper;
-	uint16_t *const before = y ? marks + line_start(y - 1, h, words) : upper;
+	const uint16_t *const tints = room + 1;
+	const uint32_t upper = line_start(y, h, words), lower = y + 1 < h ? line_start(y + 1, h, words) : upper, before = y ? line_start(y - 1, h, words) : upper;
 	for (int i = 0; words >= 8 && i < words; i += 8)
 	LOOP(writes(i, whole(marks), whole(above)) keeps(i >= 0 && i <= words + 7) lessens(words + 7 - i))
 	{
@@ -584,30 +631,30 @@ PROMISE(
 		const int at = i + 8 <= words ? i : words - 8;
 		const vec here = wasm_v128_load(tints + at), left = wasm_u16x8_shr(wasm_v128_load(tints + at - 1), 15), right = wasm_i16x8_shl(wasm_v128_load(tints + at + 1), 15);
 		const vec across = wasm_v128_or(wasm_v128_or(here, wasm_v128_or(left, right)), wasm_v128_or(wasm_u16x8_shr(here, 1), wasm_i16x8_shl(here, 1)));
-		add_marks(before + at, across);
-		add_marks(upper + at, wasm_v128_or(across, wasm_v128_load(above + at)));
-		add_marks(lower + at, across);
+		add_marks(marks + before + at, wasm_v128_and(across, mixed_from(mixed, before + at)));
+		add_marks(marks + upper + at, wasm_v128_and(wasm_v128_or(across, wasm_v128_load(above + at)), mixed_from(mixed, upper + at)));
+		add_marks(marks + lower + at, wasm_v128_and(across, mixed_from(mixed, lower + at)));
 		wasm_v128_store(above + at, across);
 	}
 	for (int i = 0; words < 8 && i < words; i++)
 	COUNTS(i, words, whole(marks), whole(above))
 	{
 		const uint16_t across = tints[i] | tints[i] >> 1 | tints[i] << 1 | tints[i - 1] >> 15 | tints[i + 1] << 15;
-		before[i] |= across;
-		upper[i] |= across | above[i];
-		lower[i] |= across;
+		marks[before + i] |= across & mixed_word(mixed, before + i);
+		marks[upper + i] |= (across | above[i]) & mixed_word(mixed, upper + i);
+		marks[lower + i] |= across & mixed_word(mixed, lower + i);
 		above[i] = across;
 	}
 	/* There is no pixel behind the last one. */
 	const uint16_t inside = (2u << ((w - 1) & 15)) - 1;
-	before[words - 1] &= inside;
-	upper[words - 1] &= inside;
-	lower[words - 1] &= inside;
+	marks[before + words - 1] &= inside;
+	marks[upper + words - 1] &= inside;
+	marks[lower + words - 1] &= inside;
 	above[words - 1] &= inside;
 }
 
 Rect
-mark_update(const uint8_t *canvas, const uint16_t *differs, int w, int h, Rect r, int step, uint8_t *screen, uint16_t *marks, int *clear)
+mark_update(const uint8_t *canvas, const uint16_t *differs, const uint16_t *mixed, int w, int h, Rect r, int step, uint8_t *screen, uint16_t *marks, int *clear)
 {
 	const int words = MARK_WORDS(w), start = r.x & ~7, end = r.x + r.w, first = r.y & ~1;
 	/* The columns of the colors that change in a pair of rows, and of what they reach in the pair above */
@@ -633,7 +680,7 @@ mark_update(const uint8_t *canvas, const uint16_t *differs, int w, int h, Rect r
 		memset(marks + word, 0, 2 * words * rows);
 		if (reached)
 			memset(tints, 0, 2 * words);
-		const unsigned any = update_rows((const uint32_t *) canvas + row, (uint32_t *) screen + row, differs ? differs + word : NULL, w, rows, start, end, &limits, marks + word, tints);
+		const unsigned any = update_rows((const uint32_t *) canvas + row, (uint32_t *) screen + row, differs ? differs + word : NULL, w, rows, start, end, &limits, mixed ? mixed + word : NULL, marks + word, tints);
 		if (any) {
 			if (top == h)
 				top = y ? y - 1 : 0;
@@ -642,12 +689,16 @@ mark_update(const uint8_t *canvas, const uint16_t *differs, int w, int h, Rect r
 		unlike |= any;
 		const unsigned tinted = any >> 16 & 255;
 		if (tinted | reached)
-			spread_tints(marks, w, h, y, tints, above);
+			spread_tints(marks, mixed, w, h, y, room, above);
 		reached = tinted;
 	}
-	if (y < h)
-		memcpy(marks + line_start(y, h, words), above, 2 * words);
-	*clear = unlike >> 24 & 1;
+	if (y < h) {
+		const uint32_t next = line_start(y, h, words);
+		for (int i = 0; i < words; i++)
+		COUNTS(i, words, whole(marks))
+			marks[next + i] = above[i] & mixed_word(mixed, next + i);
+	}
+	*clear = (unlike & NEW_CLEAR) != 0;
 	if (top >= bottom)
 		return (Rect) { 0 };
 	inside(top, bottom - top, h, words);

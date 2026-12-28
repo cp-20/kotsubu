@@ -85,6 +85,11 @@ repository, and nobody has removed any because of its result.
 | Animations | 80 GIF files, mostly recordings of a screen | Documentation of seven projects on GitHub |
 | Photos in WebP, photos in AVIF, screenshots in WebP | 60 files each | Every second picture of the groups above, written by sharp |
 
+An opaque GIF file with many colors takes a shorter way below quality 90, which [no other
+animation takes](../docs/proofs.md#what-a-lossy-animation-leaves-out). So these files say
+little about other animations. To compare the sizes of animations, also make WebP and PNG
+files of them, both opaque and with transparent pixels.
+
 ### More kinds of pictures
 
 All 120 photos above have 1024 pixels on the longer side and no EXIF data, and no

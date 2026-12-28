@@ -180,7 +180,7 @@ function expected({ w, h, pixels }) {
 // A cut between stripes must not replace a neighbor with the color of the edge.
 const { some, one } = chance(9043);
 let mixed = 0;
-for (let trial = 0; trial < 24; trial++) {
+for (let trial = 0; trial < 32; trial++) {
     const w = 76 + some(7), h = 65 + some(7), quality = trial < 8 || trial > 15 ? 89 : 95, colorful = trial < 16;
     const stripe = trial % 2 ? (trial & 4 ? 4 : 2) : 0;
     const frames = many(9, k => {

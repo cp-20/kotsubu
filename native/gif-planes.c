@@ -428,8 +428,8 @@ looks_same(const Slack *s, vec light, vec old, vec colors, vec before)
  * and of V. `at` is where its line begins in a quarter of the brightness.
  * Both rows go into the same square of the mask. Save their common
  * marks in the first byte. For the neighboring squares, use only the
- * changes of color rounded to the nearest 16. Video colors are from
- * 16 to 240, so adding 8 keeps each of them in its byte. A block that looks the same keeps its old
+ * changes of color rounded to the nearest 8. Video colors are from
+ * 16 to 240, so adding 4 keeps each of them in its byte. A block that looks the same keeps its old
  * values, and has no marks. */
 INLINE unsigned
 put_values(const Planes *p, uint32_t at, int block, vec both, vec uv)
@@ -449,13 +449,13 @@ PROMISE(
 	if (looks_same(s, both, old, uv, then))
 		return 0;
 	const vec light = wasm_v128_xor(both, old);
-	const vec bias = wasm_i8x16_splat(8);
+	const vec bias = wasm_i8x16_splat(4);
 	const vec color = wasm_v128_xor(wasm_i8x16_add(uv, bias), wasm_i8x16_add(then, bias));
 	const vec rows = wasm_v128_or(light, wasm_i64x2_shuffle(light, light, 1, 0));
 	const vec both_rows = wasm_i64x2_shuffle(rows, wasm_i64x2_splat(0), 0, 2);
 	const vec tint = wasm_v128_or(color, wasm_i32x4_shuffle(color, color, 1, 0, 1, 0));
 	const vec columns = pick8(tint, 0, 0, 1, 1, 2, 2, 3, 3, 0, 0, 1, 1, 2, 2, 3, 3);
-	const vec changes = wasm_v128_and(wasm_v128_or(both_rows, columns), wasm_i64x2_const(-1, 0xf0f0f0f0f0f0f0f0ULL));
+	const vec changes = wasm_v128_and(wasm_v128_or(both_rows, columns), wasm_i64x2_const(-1, 0xf8f8f8f8f8f8f8f8ULL));
 	wasm_v128_store64_lane(y, both, 0);
 	wasm_v128_store64_lane(y + stride, both, 1);
 	wasm_v128_store32_lane(u, uv, 0);

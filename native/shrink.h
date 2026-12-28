@@ -109,17 +109,20 @@ PROMISE(
 );
 /* Update what is on the screen from a canvas with h rows, which has changed only in this rectangle, and
  * mark in its rows what changed on the screen. A change that nobody sees with this step of waves is left out.
- * Where a color changes visibly, the pixels next to it have marks, too, because decoders mix it with theirs.
+ * Pixels with marks in `mixed` show a frame with losses. There, 2 × 2 pixels share a color, so all of them get marks if one changes.
+ * And decoders mix it with those around it, so where a color changes visibly, the pixels next to it get marks, too. Without `mixed`,
+ * that can be any pixel.
  * Transparent pixels of the canvas have to be zero, as all functions here and those of GIF files leave them. Otherwise,
  * colors that nobody sees would count as changes.
  * Returns the smallest rectangle with all marks. `differs` has marks for at least the pixels of the canvas that
  * are not as they were at the last call, or is NULL. *clear gets 1 if some of the new pixels aren't opaque. */
-Rect mark_update(const uint8_t *canvas, const uint16_t *differs, int w, int h, Rect changed, int step, uint8_t *screen, uint16_t *marks, int *clear)
+Rect mark_update(const uint8_t *canvas, const uint16_t *differs, const uint16_t *mixed, int w, int h, Rect changed, int step, uint8_t *screen, uint16_t *marks, int *clear)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && IN_CANVAS(changed, w, h) && PRODUCT(h, w) <= 1 << 26 && step >= 0 && step <= 1000)
 	needs(object(canvas, 4 * PRODUCT(h, w)) && object(screen, 4 * PRODUCT(h, w)))
 	needs(PRODUCT(h, MARK_WORDS(w)) <= 1 << 23 && object(marks, 2 * PRODUCT(h, MARK_WORDS(w))))
 	needs(missing(differs) || object(differs, 2 * PRODUCT(h, MARK_WORDS(w))))
+	needs(missing(mixed) || object(mixed, 2 * PRODUCT(h, MARK_WORDS(w))))
 	needs(object(clear, sizeof(*clear)))
 	writes(whole(screen), whole(marks), *clear MARK_VARIABLES)
 	gives(IN_CANVAS(returned, w, h) && (*clear == 0 || *clear == 1))

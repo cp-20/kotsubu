@@ -162,6 +162,7 @@ typedef struct {
 	/* Chunks of pictures without losses, for those that may be smaller like that */
 	Buffer exact;
 	size_t exact_ends[VP8_QUEUE];
+	uint8_t sure[VP8_QUEUE];     /* That chunk is taken without looking at the other way. */
 	size_t symbols;              /* of the last picture */
 	int count;
 } Lossy;
@@ -329,7 +330,7 @@ PROMISE(
 	needs(UNSEEN_MAP(unseen, w, h))
 	needs(missing(visible) || object(visible, (size_t) w * h))
 	needs(unseen || visible || l->opaque || l->room >= (size_t) w * h)
-	writes(heap, l->count, l->ends, l->exact_ends, VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(visible); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
+	writes(heap, l->count, l->ends, l->exact_ends, l->sure, VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(visible); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
 	frees(l->vp8l->tokens, l->vp8l->scratch, l->vp8l->above, l->vp8l->left, l->alpha.data)
 	VP8L_GIVES(l->vp8l)
 	gives(BUFFER_THEN(&l->alpha) && (returned == 0 || returned == 413) && l->count == before(l->count) + 1)
@@ -345,6 +346,7 @@ PROMISE(
 	else if (!l->opaque)
 		status = vp8l_alpha(l->vp8l, l->plane, w, h, search, &l->alpha);
 	l->exact_ends[l->count] = l->exact.size;
+	l->sure[l->count] = 0;
 	l->ends[l->count++] = l->alpha.size;
 	return status;
 }
@@ -383,7 +385,7 @@ static size_t
 exact_size(const Lossy *l, int i)
 {
 	const size_t size = part_size(&l->exact, l->exact_ends, i);
-	return size < lossy_size(l, i) ? size : 0;
+	return size && ((i >= 0 && i < VP8_QUEUE && l->sure[i]) || size < lossy_size(l, i)) ? size : 0;
 }
 
 /* The lossy file has so many bytes. If much of it is alpha without a filter, try another
@@ -995,6 +997,9 @@ struct Movie {
 	uint32_t *screen;
 	uint16_t *seen;
 	int step;                    /* of waves of brightness */
+	/* Marks for the pixels that may show a frame with losses. All others have their exact color. It's optional. */
+	int mixes;
+	uint16_t *mixed;
 	int solid;                   /* Is all of the screen opaque? */
 	int alone;                   /* the queue only has a large picture, whose colors are coded */
 	/* Room for the pixels of a frame without losses. It's optional. */
@@ -1805,7 +1810,7 @@ enum { SYMBOLS = 1 << 19 };
 	gives(WAS_COMPLETE(m) || !COMPLETE(&(m)->file)) \
 	gives(renewed((m)->lossy.plane, (m)->lossy.room, (m)->lossy.room)) gives(BUFFER_THEN(&(m)->lossy.alpha)) gives((m)->lossy.exact.size <= (m)->lossy.exact.room)
 #define WRITES_LOSSY(m) (m)->lossy.opaque, pointer((m)->lossy.plane), (m)->lossy.room, (m)->lossy.alpha, (m)->lossy.count, (m)->lossy.symbols, (m)->lossy.exact.size, \
-	bytes((m)->lossy.ends, sizeof((m)->lossy.ends)), bytes((m)->lossy.exact_ends, sizeof((m)->lossy.exact_ends)), whole((m)->lossy.vp8), VP8L_ALL((m)->lossy.vp8l); \
+	bytes((m)->lossy.ends, sizeof((m)->lossy.ends)), bytes((m)->lossy.exact_ends, sizeof((m)->lossy.exact_ends)), bytes((m)->lossy.sure, sizeof((m)->lossy.sure)), whole((m)->lossy.vp8), VP8L_ALL((m)->lossy.vp8l); \
 	IF_ANY((m)->lossy.plane); IF_ANY((m)->lossy.alpha.data)
 #define FREES_LOSSY(m) (m)->lossy.vp8l->tokens, (m)->lossy.vp8l->scratch, (m)->lossy.vp8l->above, (m)->lossy.vp8l->left, \
 	(m)->lossy.plane, (m)->lossy.alpha.data
@@ -1960,7 +1965,7 @@ enum { MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, WHOLE_WORK = 1 << 26, L
  * movie. say is needs or gives. */
 #define MOVIE_SIZES(m) (VP8L_SIDES((m)->width, (m)->height) && (m)->frames >= 0 && (m)->frames <= MOST_FRAMES && \
 	(m)->waiting >= 0 && (m)->waiting <= VP8_QUEUE && SLOTS_OF(m) && ONE_OR_NONE((m)->begun) && ONE_OR_NONE((m)->remembers) && \
-	ONE_OR_NONE((m)->codes) && ONE_OR_NONE((m)->hides) && ONE_OR_NONE((m)->shows) && ONE_OR_NONE((m)->leaves) && ONE_OR_NONE((m)->has_png) && \
+	ONE_OR_NONE((m)->codes) && ONE_OR_NONE((m)->hides) && ONE_OR_NONE((m)->shows) && ONE_OR_NONE((m)->leaves) && ONE_OR_NONE((m)->mixes) && ((m)->leaves || !(m)->mixes) && ONE_OR_NONE((m)->has_png) && \
 	(!(m)->begun || !(m)->config.lossless || ((m)->codes && (m)->waiting == 0)) && (!(m)->careful || (m)->waiting == 0) && \
 	((m)->begun ? !(m)->is_png : (m)->waiting == 0) && (m)->step >= 0 && (m)->step <= 1000)
 #define ONE_OR_NONE(flag) ((flag) == 0 || (flag) == 1)
@@ -1976,6 +1981,7 @@ enum { MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, WHOLE_WORK = 1 << 26, L
 	say(growing((m)->visible, (m)->shows, VISIBLE_SIZE(m))) \
 	say(growing((m)->screen, (m)->leaves, 4 * PRODUCT((m)->height, (m)->width))) \
 	say(growing((m)->seen, (m)->leaves, 2 * PRODUCT((m)->height, MARK_WORDS((m)->width)) + 2)) \
+	say(growing((m)->mixed, (m)->mixes, 2 * PRODUCT((m)->height, MARK_WORDS((m)->width)) + 2)) \
 	say(ROOM(m)) \
 	say((m)->spare >= 0 && (m)->spare <= MOST_FRAME_RESULTS) \
 	say(growing((m)->saved, (m)->slots, PRODUCT((m)->slots, SLOT_BYTES((m)->width, (m)->height)))) \
@@ -1984,6 +1990,10 @@ enum { MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, WHOLE_WORK = 1 << 26, L
 /* For open_movie() and check_movie(): is one of the calls that ask for a frame running? The functions in such a call have to know that it is, from their
  * own needs(). All others begin and end between two calls. */
 enum { BETWEEN_CALLS, IN_CALL };
+
+/* In promises: all buffers of a movie */
+#define MOVIE_POINTERS(m) pointer((m)->head), pointer((m)->before), pointer((m)->vp8l), pointer((m)->coded.data), pointer((m)->lossy.vp8), pointer((m)->lossy.vp8l), \
+	pointer((m)->lossy.plane), pointer((m)->lossy.alpha.data), pointer((m)->hidden), pointer((m)->visible), pointer((m)->screen), pointer((m)->seen), pointer((m)->mixed), pointer((m)->pixels), pointer((m)->lossy.exact.data), pointer((m)->saved), pointer((m)->png)
 
 /* Nobody else can see what is in a movie, so callers have no promise about it.
  * Each function that they call has two parts. First, this one tells the proof
@@ -1995,8 +2005,7 @@ static inline void
 open_movie(int running, Movie *m)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && (running == BETWEEN_CALLS || (running == IN_CALL && m->calls.inside)))
-	writes(pointer(m->head), pointer(m->before), pointer(m->vp8l), pointer(m->coded.data), pointer(m->lossy.vp8), pointer(m->lossy.vp8l),
-		pointer(m->lossy.plane), pointer(m->lossy.alpha.data), pointer(m->hidden), pointer(m->visible), pointer(m->screen), pointer(m->seen), pointer(m->pixels), pointer(m->lossy.exact.data), pointer(m->saved), pointer(m->png))
+	writes(MOVIE_POINTERS(m))
 	gives(MOVIE_SIZES(m))
 	MOVIE_STATE(gives, m)
 )
@@ -2100,6 +2109,7 @@ movie_free(Movie *m)
 	free(m->visible);
 	free(m->screen);
 	free(m->seen);
+	free(m->mixed);
 	free(m->pixels);
 	free(m);
 }
@@ -2125,11 +2135,12 @@ PROMISE(
 static void
 remember_screen(Movie *m)
 PROMISE(
-	needs(object(m, sizeof(Movie)) && VP8L_SIDES(m->width, m->height) && m->leaves == 0)
-	writes(m->leaves, m->step, pointer(m->screen), pointer(m->seen), heap)
-	gives(ONE_OR_NONE(m->leaves) && m->step >= 0 && m->step <= 1000)
+	needs(object(m, sizeof(Movie)) && VP8L_SIDES(m->width, m->height) && m->leaves == 0 && m->mixes == 0)
+	writes(m->leaves, m->mixes, m->step, pointer(m->screen), pointer(m->seen), pointer(m->mixed), heap)
+	gives(ONE_OR_NONE(m->leaves) && ONE_OR_NONE(m->mixes) && (m->leaves || !m->mixes) && m->step >= 0 && m->step <= 1000)
 	gives(growing(m->screen, m->leaves, 4 * PRODUCT(m->height, m->width)))
 	gives(growing(m->seen, m->leaves, 2 * PRODUCT(m->height, MARK_WORDS(m->width)) + 2))
+	gives(growing(m->mixed, m->mixes, 2 * PRODUCT(m->height, MARK_WORDS(m->width)) + 2))
 )
 {
 	const int w = m->width, h = m->height;
@@ -2137,12 +2148,16 @@ PROMISE(
 	m->screen = calloc(product(h, w), 4);
 	m->seen = calloc(product(h, MARK_WORDS(w)) + 1, sizeof(*m->seen));
 	m->leaves = m->screen && m->seen;
-	if (m->leaves)
+	if (m->leaves) {
+		m->mixed = calloc(product(h, MARK_WORDS(w)) + 1, sizeof(*m->mixed));
+		m->mixes = m->mixed != NULL;
 		return;
+	}
 	free(m->screen);
 	free(m->seen);
 	m->screen = NULL;
 	m->seen = NULL;
+	m->mixed = NULL;
 }
 
 /* What the first frame decides. Returns an HTTP status, or 0. */
@@ -2917,10 +2932,14 @@ PROMISE(
 	return work >= 0 && copy_changed(frame, w, h, r, first, marks, out) ? work : -1;
 }
 
+/* Which way the last picture goes: nobody knows yet, or only its pixels with marks, or a whole rectangle, without losses */
+enum { UNKNOWN_WAY, EXACT_MARKS, EXACT_PART };
+#define A_WAY(way, marks) ((way) >= UNKNOWN_WAY && (way) <= EXACT_PART && ((way) != EXACT_MARKS || (marks) != NULL))
+
 /* A lossy frame has whole squares of 4 × 4 pixels. If only a few pixels change, these alone often need
  * fewer bytes without losses. So code the last picture in the queue like that, too, if an estimate says that
- * it may be smaller. Without marks, this is the first frame, and everything has changed. */
-static void
+ * it may be smaller. Without marks, this is the first frame, and everything has changed. Returns which way the frame goes. */
+static int
 code_exact(Movie *m, const uint32_t *frame, Rect changed, const uint16_t *marks, int clear)
 PROMISE(
 	LOSSY_OPEN(m)
@@ -2928,21 +2947,21 @@ PROMISE(
 	needs(CANVAS(frame, m->width, m->height) && PART_OF(changed, m->width, m->height))
 	needs(missing(marks) || MARKED(marks, m->width, m->height))
 	writes(heap, bytes(m->queue, sizeof(m->queue)), bytes(m->recent, sizeof(m->recent)), m->rate, m->lost, m->lossy.exact, bytes(m->lossy.exact_ends, sizeof(m->lossy.exact_ends)),
-		whole(m->pixels), VP8L_ALL(m->lossy.vp8l); IF_ANY(m->lossy.exact.data))
+		bytes(m->lossy.sure, sizeof(m->lossy.sure)), whole(m->pixels), VP8L_ALL(m->lossy.vp8l); IF_ANY(m->lossy.exact.data))
 	frees(m->lossy.vp8l->tokens, m->lossy.vp8l->scratch, m->lossy.vp8l->above, m->lossy.vp8l->left, m->lossy.exact.data)
 	VP8L_GIVES(m->lossy.vp8l)
 	gives(BUFFER_THEN(&m->lossy.exact) && m->rate >= LEAST_RATE && m->rate <= 256)
-	gives(NUMBERS_RIGHT(m))
+	gives(NUMBERS_RIGHT(m) && A_WAY(returned, marks))
 )
 {
 	Lossy *const l = &m->lossy;
 	const int w = m->width, h = m->height, last = l->count - 1;
 	const Rect r = marked_part(changed, w, h);
 	if (product(r.h, r.w) > (uint32_t) m->room)
-		return;
+		return UNKNOWN_WAY;
 	/* If this was in vain several times, only try every fourth picture. */
 	if (m->lost >= MOST_LOST && marks && ++m->lost % 4)
-		return;
+		return UNKNOWN_WAY;
 	/* Most symbols need a little more than 3 / 8 of a byte. How many bytes a frame needs without losses for
 	 * its work depends on the pictures, so the last ones tell. Patterns with few colors can need far less. */
 	const size_t guess = alpha_size(l, last) + 40 + l->symbols / 8 * 3;
@@ -2960,13 +2979,13 @@ PROMISE(
 	if (work < 0) {
 		/* Look again from time to time. */
 		m->rate -= (m->rate - START_RATE) / 8;
-		return;
+		return UNKNOWN_WAY;
 	}
 	const Rect frame_part = { changed.x & ~1, r.y, changed.x + changed.w - (changed.x & ~1), r.h };
 	const uint32_t start = part_start((Rect) { frame_part.x - r.x, 0, frame_part.w, r.h }, r.w, r.h);
 	const size_t old = l->exact.size;
 	if (add_chunk(l->vp8l, (const uint8_t *) (m->pixels + start), 4 * r.w, frame_part.w, r.h, 0, work * 2 / 7, &l->exact))
-		return;
+		return UNKNOWN_WAY;
 	/* A chunk begins with about 40 bytes that don't depend on the work. */
 	if (l->exact.size - old < guess)
 		m->lost = 0;
@@ -2978,6 +2997,11 @@ PROMISE(
 	/* It's transparent where nothing changes this time, so no later frame can repeat it. */
 	if (m->slots)
 		m->recent[m->next ? m->next - 1 : m->slots - 1].w = 0;
+	/* The next picture needs to know what is on the screen. But regular patterns have many symbols with less than half a bit, so this is only
+	 * sure if it even wins with one bit for each. */
+	const int sure = size <= alpha_size(l, last) + 40 + l->symbols / 8;
+	l->sure[last] = sure;
+	return !sure ? UNKNOWN_WAY : blends ? EXACT_MARKS : EXACT_PART;
 }
 
 /* The encoders of lossy frames. Returns an HTTP status, or 0. */
@@ -3391,21 +3415,112 @@ PROMISE(
 	return status;
 }
 
-/* The same as code_exact(), if it's possible at all */
-static void
+/* The same as code_exact(), if it's possible at all. Returns which way the frame goes. */
+static int
 add_exact(Movie *m, const Image *img, Rect changed, const uint16_t *marks, int clear)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && STARTED(m, img) && m->calls.inside && OWES_NOTHING(m))
 	needs(PART_OF(changed, img->width, img->height))
 	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), heap)
-	gives(STARTED(m, img) && m->hides == before(m->hides) && m->calls.inside && OWES_NOTHING(m))
+	gives(STARTED(m, img) && m->hides == before(m->hides) && m->calls.inside && OWES_NOTHING(m) && A_WAY(returned, marks))
 )
 {
 	open_movie(IN_CALL, m);
 	exchanged(m->width, m->height);
+	int way = UNKNOWN_WAY;
 	if (m->lossy.open && m->lossy.count && m->waiting && m->room)
-		code_exact(m, (const uint32_t *) img->frame, changed, marks, clear);
+		way = code_exact(m, (const uint32_t *) img->frame, changed, marks, clear);
+	check_movie(IN_CALL, m);
+	return way;
+}
+
+/* The pixels that the squares of a lossy frame paint in a row, as marks. The frame has w columns from x on, and this row goes through row k
+ * of the squares in its macroblocks. Without `hidden`, all of them paint. The word behind the last one gets nothing but zeros. */
+static void
+painted_squares(const Unseen *hidden, int k, int x, int w, uint16_t *out, int words)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && x >= 0 && x <= MOST_SAMPLES && words >= 1 && words <= MARK_WORDS(MOST_SAMPLES) && x + w <= 16 * words && k >= 0 && k <= 3)
+	needs((missing(hidden) || object(hidden, sizeof(Unseen) * UNSEEN_COLUMNS(w))) && object(out, 2 * words + 2))
+	writes(whole(out))
+)
+{
+	memset(out, 0, 2 * words + 2);
+	for (int i = 0; i < w; i += 16)
+	LOOP(writes(i, whole(out)) keeps(i >= 0 && i % 16 == 0 && i <= w + 15) lessens(w + 15 - i))
+	{
+		const unsigned squares = hidden ? ~hidden[i >> 4] >> 4 * k & 15 : 15, inside = w - i < 16 ? (1u << (w - i)) - 1 : 0xffff;
+		/* Four pixels for each square */
+		const unsigned four = ((squares & 1) | (squares & 2) << 3 | (squares & 4) << 6 | (squares & 8) << 9) * 15;
+		const uint32_t pixels = (four & inside) << (x & 15);
+		out[(x + i) >> 4] |= pixels;
+		out[((x + i) >> 4) + 1] |= pixels >> 16;
+	}
+}
+
+/* Add these marks to n words, or take them away. */
+STEP void
+change_words(uint16_t *words, const uint16_t *marks, int n, int add)
+PROMISE(
+	needs(n >= 1 && n <= MARK_WORDS(MOST_SAMPLES) && object(words, 2 * n) && object(marks, 2 * n))
+	writes(whole(words))
+)
+{
+	for (int i = 0; n >= 8 && i < n; i += 8)
+	LOOP(writes(i, whole(words)) keeps(i >= 0 && i <= n + 7) lessens(n + 7 - i))
+	{
+		/* The last eight can include some again, which changes nothing. */
+		const int at = i + 8 <= n ? i : n - 8;
+		const vec old = wasm_v128_load(words + at), these = wasm_v128_load(marks + at);
+		wasm_v128_store(words + at, add ? wasm_v128_or(old, these) : wasm_v128_andnot(old, these));
+	}
+	for (int i = 0; n < 8 && i < n; i++)
+	COUNTS(i, n, whole(words))
+		words[i] = add ? words[i] | marks[i] : words[i] & ~marks[i];
+}
+
+/* Remember where the screen shows a frame with losses now, and where no longer: a frame without losses has painted the pixels with
+ * marks, or all of the rectangle. If nobody knows yet which way the frame goes, it counts as one with losses. */
+static void
+note_painted(Movie *m, Rect r, const uint16_t *marks, const Unseen *hidden, int way)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && VP8L_SIDES(m->width, m->height) && PART_OF(r, m->width, m->height) && way >= UNKNOWN_WAY && way <= EXACT_PART)
+	needs(MARKED(m->mixed, m->width, m->height) && (way != EXACT_MARKS ? missing(marks) : MARKED(marks, m->width, m->height)))
+	needs(missing(hidden) || object(hidden, sizeof(Unseen) * VP8_MACROBLOCKS(r.w, r.h)))
+	writes(whole(m->mixed))
+)
+{
+	const int h = m->height, words = MARK_WORDS(m->width), first = r.x >> 4, n = ((r.x + r.w + 15) >> 4) - first;
+	uint16_t line[MARK_WORDS(MOST_SAMPLES) + 1];
+	(void) macroblocks(r.w, r.h);
+	for (int y = 0; y < r.h; y++)
+	LOOP(writes(y, whole(line), whole(m->mixed)) keeps(y >= 0 && y <= r.h) lessens(r.h - y))
+	{
+		const uint32_t start = line_start(r.y + y, h, words);
+		/* Squares have four rows. */
+		if (way != EXACT_MARKS && (hidden ? !(y & 3) : !y))
+			painted_squares(hidden ? hidden + line_start(y >> 4, (r.h + 15) >> 4, UNSEEN_COLUMNS(r.w)) : NULL, y >> 2 & 3, r.x, r.w, line, words);
+		change_words(m->mixed + start + first, (way == EXACT_MARKS ? marks + start : line) + first, n, way == UNKNOWN_WAY);
+	}
+}
+
+/* What the screen shows behind this frame, whose changes are in `changed` */
+static void
+note_frame(Movie *m, const Picked *p, Rect changed, const uint16_t *marks, int way)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && m->calls.inside && VP8L_SIDES(m->width, m->height) && object(p, sizeof(Picked)) && A_WAY(way, marks))
+	needs(PART_OF(changed, m->width, m->height) && PART_OF(p->q.rect, m->width, m->height) && (!p->hides || m->hides))
+	needs(way != EXACT_MARKS || CANVAS_MARKS(marks, m->width, m->height))
+	writes(MOVIE_POINTERS(m))
+)
+{
+	open_movie(IN_CALL, m);
+	if (m->mixes) {
+		const Rect r = p->q.rect, exact = way == EXACT_PART ? even_corner(changed) : changed;
+		(void) product(m->height, MARK_WORDS(m->width));
+		fewer_macroblocks(r.w, r.h, m->width, m->height);
+		note_painted(m, way == UNKNOWN_WAY ? r : exact, way == EXACT_MARKS ? marks : NULL, way == UNKNOWN_WAY && p->hides ? m->hidden : NULL, way);
+	}
 	check_movie(IN_CALL, m);
 }
 
@@ -3449,9 +3564,11 @@ PROMISE(
 	/* A careful attempt can do without the memory of the encoders. */
 	if (img->careful)
 		optional_requests(1);
-	int status = m->config.lossless ? add_picked_lossless(m, img, &p) : add_picked_lossy(m, img, &p);
+	int status = m->config.lossless ? add_picked_lossless(m, img, &p) : add_picked_lossy(m, img, &p), way = UNKNOWN_WAY;
 	if (!status && !m->config.lossless && p.q.same == PICTURE && (marks || !m->frames))
-		add_exact(m, img, r, m->frames ? marks : NULL, p.clear);
+		way = add_exact(m, img, r, m->frames ? marks : NULL, p.clear);
+	if (changed)
+		note_frame(m, &p, r, marks, p.exact ? EXACT_PART : way);
 	if (!status && m->alone)
 		status = write_alone(m, img);
 	only_proof(m->file.broken |= status != 0;)
@@ -3484,7 +3601,7 @@ PROMISE(
 	(void) product(h, MARK_WORDS(w));
 	picture_facts(4 * w, w, h);
 	int clear;
-	r = mark_update(img->frame, marks, w, h, r, m->step, (uint8_t *) m->screen, m->seen, &clear);
+	r = mark_update(img->frame, marks, m->mixes ? m->mixed : NULL, w, h, r, m->step, (uint8_t *) m->screen, m->seen, &clear);
 	m->solid = m->frames ? m->solid && !clear : is_opaque((const uint8_t *) m->screen, 4 * w, w, h);
 	check_movie(BETWEEN_CALLS, m);
 	return r;

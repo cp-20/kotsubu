@@ -102,7 +102,7 @@ changed_at(const uint32_t *before, const uint32_t *now, int w, int h, int x, int
 	const int around[] = { y * w + next, row * w + x, row * w + next };
 	for (int k = 0; k < 3; k++)
 		for (int c = 8; c <= 16; c += 8)
-			if (((before[around[k]] >> c & 255) + 8) / 16 != ((now[around[k]] >> c & 255) + 8) / 16)
+			if (((before[around[k]] >> c & 255) + 4) / 8 != ((now[around[k]] >> c & 255) + 4) / 8)
 				return 1;
 	return 0;
 }

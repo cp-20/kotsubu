@@ -285,8 +285,8 @@ for (const [name, w, n, held, quality, at, way = {}] of visible) {
 }
 // Nobody sees that these stripes get one level of blue. No frame has losses, and still the second one can leave that out.
 {
-    const job = await small(16, 2, 2, (x, y, k) => x > 7 ? [0, 0, 0, 0] : x % 2 ? [100, 100, 100 + k, 255] : [255, 0, 0, 255], 80), file = Buffer.from(job.result.data);
-    if (webpFrames(file, 16, 2).some(frame => frame.lossy) || (await shown(file)).at(-1).pixels[6] !== 100) throw new Error("These stripes should have no losses, and leave the change out");
+    const job = await small(32, 8, 2, (x, y, k) => x > 15 ? [0, 0, 0, 0] : x % 2 ? [100, 100, 100 + k, 255] : [255, 0, 0, 255], 80), file = Buffer.from(job.result.data);
+    if (webpFrames(file, 32, 8).some(frame => frame.lossy) || (await shown(file)).at(-1).pixels[6] !== 100) throw new Error("These stripes should have no losses, and leave the change out");
     checks.push({ name: write(job, job.result, await between(job, job.result)), text: "a small change left out without losses" });
 }
 // Four columns change in one direction and the next four in the other one, more on the left than on the right. Both halves may stay, but the

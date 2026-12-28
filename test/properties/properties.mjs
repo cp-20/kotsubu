@@ -465,6 +465,32 @@ export const properties = {
             });
         },
     },
+    /** Other pixels come and go on a picture of one color. In the end, all of it has this color again: nothing may keep the color that a frame with losses has mixed there.
+     *  A color can stay as long as its mean is on the same level (see limits_of() in native/shrink.c), and the losses come to that. Those of single pixels are larger at a low quality. */
+    leftover: {
+        weight: 3,
+        make(random) {
+            const { one, some, between } = random, w = between(2, one([12, 12, 40])), h = between(2, one([12, 12, 30])), color = some(2 ** 24), count = between(3, 7), way = one(["back", "back", "fade"]), other = one([some(2 ** 24), color ^ some(2 ** 24) & 0x1f1f1f]);
+            const spots = Array.from({ length: between(1, 9) }, () => some(w * h)), more = Array.from({ length: some(4) }, () => [some(w * h), some(2 ** 24)]), mixed = part => [0, 8, 16].reduce((sum, b) => sum + (Math.round((color >>> b & 255) * (1 - part) + (other >>> b & 255) * part) << b), 0);
+            const frames = Array.from({ length: count }, (_, k) => {
+                const pixels = new Uint32Array(w * h).fill(0xff000000 + (k ? color : 0));
+                if (k && k < count - 1) for (const i of spots) pixels[i] = 0xff000000 + mixed(way === "back" ? 1 : 1 - (k - 1) / (count - 2));
+                if (k && k < count - 1) for (const [i, p] of more.slice(0, k)) pixels[i] = 0xff000000 + p;
+                return { x: 0, y: 0, w, h, time: 20, gone: 0, blend: false, pixels };
+            });
+            return { w, h, frames, plays: 0, source: one([{ kind: "png" }, { kind: "gif" }, { kind: "gif", shared: true, spare: 250 }]), options: { quality: one([95, 92, 90, 85, 80, 60]) } };
+        },
+        async holds(example, engine) {
+            const { w, h, frames, source, options } = example, theirs = await other(engine.convert(fileOf(example, source, engine), options).data, false, true), step = stepOf(options.quality ?? 90), wanted = frames.at(-1).pixels[0];
+            // Smaller examples can end with other pictures.
+            if (frames.at(-1).pixels.some(p => p !== wanted)) return;
+            const most = 0.89 * (step <= 10 ? 4 : step <= 40 ? 8 : 16) + step / (step < 20 ? 4 : 2) + 1;
+            theirs.subarray(w * h * (frames.length - 1), w * h * frames.length).forEach((p, i) => {
+                const off = Math.max(...video.slice(1).map(weight => Math.abs(weight.reduce((sum, v, b) => sum + v * ((p >>> 8 * b & 255) - (wanted >>> 8 * b & 255)), 0))));
+                insist(off <= most, `the pixel (${i % w}, ${Math.floor(i / w)}) of the last frame is ${hex(p)}, but everything is ${hex(wanted)}`);
+            });
+        },
+    },
 };
 
 /** The weights of red, green and blue in the brightness and both colors of a video */
@@ -490,7 +516,7 @@ function stepOf(quality) {
 }
 
 /** Each opaque pixel has a color between those that are now up to three pixels away, up to `most` more for the losses. A decoder mixes the colors of neighbors. So a frame with a wrong edge, or one that forgets
- *  what a change reaches, shows a color that is gone. A change of less than one of 16 levels doesn't reach others, see other_tints() in native/shrink.c: that is up to 13 here. */
+ *  what a change reaches, shows a color that is gone. A change inside of a level doesn't reach others, see other_tints() in native/shrink.c: with 16 levels, that is up to 13 here. */
 function noOldColors(shown, screen, w, h, most, k) {
     for (const weight of video.slice(1)) {
         const color = p => weight[0] * (p & 255) + weight[1] * (p >>> 8 & 255) + weight[2] * (p >>> 16 & 255);

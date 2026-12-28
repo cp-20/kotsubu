@@ -3413,6 +3413,16 @@ proof("WEBP", [[1], [3], [4], [7], [9]], function* webp_same(execute, n) {
     }
 });
 
+// These marks are added to n words, or taken away. What is around the words stays.
+proof("WEBP", [[1, 0], [1, 1], [2, 0], [2, 1], [3, 0], [3, 1], [4, 0], [4, 1], [5, 0], [5, 1], [6, 0], [6, 1], [7, 0], [7, 1], [8, 0], [8, 1], [11, 0], [16, 1], [17, 1], [19, 0], [24, 0], [25, 1], [33, 0]], function* webp_painted(execute, n, add) {
+    const prepare = m => {
+        m.words = samples(m, "x", OUT, n + 2, 16);
+        m.marks = samples(m, "mark", IN, n, 16);
+        return [OUT + 2, IN, n, add];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, n + 2, 16), m.words).map(([out, x], i) => [out, i < 1 || i > n ? x : add ? x.or(m.marks[i - 1]) : x.and(m.marks[i - 1].not())]);
+});
+
 // The pixels of a frame without losses are those with a mark, or all of them without marks. The others are zero, and so are
 // those without alpha and what is above the first row. The result is zero if a pixel with a mark isn't opaque. Then nobody needs the
 // pixels. The part begins in row `top` of the frame, and rows can follow behind it.
@@ -3810,14 +3820,14 @@ function* planes_columns(execute, from, blocks, terms, across, lights, tint, eac
 
 // The first row has all changes in either row. The second marks only
 // the changes of rounded color for the neighboring squares.
-const roundedColor = value => Extract(7, 4, value.add(8));
+const roundedColor = value => Extract(7, 3, value.add(4));
 // How far bytes are above other ones, and whether none of these differences is larger than `most`, and their sum no larger than `sum`.
 // It is added in the order of the code.
 const offsets = (now, old) => zip(now, old).map(([a, b]) => whole(a).sub(whole(b)));
 const inFours = (now, old) => many(now.length / 4, i => [now, old].map(list => list.slice(4 * i, 4 * i + 4).map(whole)).map(([a, b, c, d]) => a.add(b).add(c.add(d))).reduce((a, b) => a.sub(b)));
 const allWithin = (list, most) => And(list.map(x => within(x, -most, most)));
 // A block stays as it is if nobody sees a difference, see slackOf() in Results.lean. In the last one, only some colors are in the picture.
-proof("GIF_PLANES", [[3, 0, 4, 0], [3, 2, 4, 0], [1, 0, 4, 23], [1, 0, 4, 4], [1, 0, 4, 284], [1, 0, 1, 23], [2, 1, 3, 90]], function* planes_put(execute, blocks, block, colors, step) {
+proof("GIF_PLANES", [[3, 0, 4, 0], [3, 2, 4, 0], [1, 0, 4, 23], [1, 0, 4, 5], [1, 0, 4, 284], [1, 0, 1, 23], [2, 1, 3, 88]], function* planes_put(execute, blocks, block, colors, step) {
     const words = Math.ceil(blocks / 2), quarter = 8 * words, places = many(24, i => i < 16 ? (i >> 3) * 16 * words + 8 * block + i % 8 : (4 + (i - 16 >> 2)) * quarter + 4 * block + i % 4);
     const prepare = m => {
         m.values = samples(m, "x", IN, 24);
@@ -4609,8 +4619,9 @@ proof("CANVAS", [[176, 2, 0], [304, 1, 0], [176, 1, 2], [170, 2, 9], [1, 1, 0]],
 // say where the canvas changed. Groups without any stay as they are. If `given` is 1, only the group with that pixel can have some,
 // and if it's 2 or 3, all have them, and it's known that everybody sees the change of the second or the first group. The last ones
 // have no row above and below, or both. With a single row, each pixel counts twice, so a small change needs a larger step to stay out.
-// The result is one if some of the new pixels aren't opaque. Where the tint of 2 × 2 pixels is another one of 16 levels, or their
-// alpha changes, or one of them changes and one isn't opaque, the pixels next to them get marks, too.
+// The result is one if some of the new pixels aren't opaque. If one of 2 × 2 pixels changes and their tints weren't about
+// the same, all of them get marks. Where the tint is on another level and more than a quarter of a level away, or their alpha changes,
+// or one isn't opaque, the pixels next to them get marks, too. A small step has finer levels.
 proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1, 1, 23], [8, 2, 8, 1, 284], [6, 0, 4, 1, 4, 7], [0, 0, 19, 3, 4, 47], [0, 0, 0, 3, 4], [8, 0, 0, 3, 4], [0, 0, 0, 0, 4], [0, 0, 19, 3, 4, 47, 1], [8, 0, 0, 3, 4, 47, 1], [8, 0, 8, 1, 8, 9, 0, 1], [0, 0, 16, 1, 8, 9, 1, 1], [0, 0, 16, 2, 4, 9, 1, 2], [0, 0, 8, 4, 4, 4, 0, 4], [8, 2, 8, 2, 4, 47, 0, 4], [0, 0, 16, 2, 4, [4, 12], 2, 2], [0, 0, 16, 2, 4, [4, 12], 3, 2], [0, 0, 12, 2, 4, [4, 12], 2, 2], [8, 0, 8, 2, 4, 12, 2, 2]], function* shrink_marks(execute, x, y, columns, rows, step, only = -1, given = 0, h = 3) {
     const w = 19, words = 2, VIDEO = [[802, 4130, 2104], [3598, -2384, -1214], [-585, -3013, 3598]];
     // Transparent pixels have no colors, see mark_update().
@@ -4641,7 +4652,7 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
         return [IN, given ? ABOVE : 0, OUT, w, h, x, y, columns, rows, step, LAST];
     };
     for (const m of execute(prepare)) {
-        const after = m.read(OUT, w * h, 32), others = new Set(range(0, w * h)), different = many(w * h, () => BoolVal(false)), tinted = [...different], clear = [];
+        const after = m.read(OUT, w * h, 32), others = new Set(range(0, w * h)), different = many(w * h, () => BoolVal(false)), tinted = [...different], filled = [...different], clear = [];
         for (const top of rows ? range(y & ~1, y + rows, 2) : []) for (const left of range(x & ~7, x + columns, 8)) {
             const at = many(16, i => Math.min(top + (i >> 3), h - 1) * w + Math.min(left + i % 8, w - 1));
             const now = at.map(i => parts(m.now[i])), old = at.map(i => parts(m.old[i]));
@@ -4676,16 +4687,19 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
                 others.delete(i);
                 different[i] = And(isNew, m.now[i].ne(m.old[i]));
             }
-            const tint = ([blue, green, red, alpha]) => Concat(...[blue, red].map(x => Extract(7, 4, LANES.add_sat_u(middle(x, green.not()), byte(8)))), middle(alpha, byte(255)));
+            const bits = step <= 10 ? 2 : step <= 40 ? 3 : 4;
+            const tints = ([blue, green, red]) => [blue, red].map(x => LANES.add_sat_u(middle(x, green.not()), byte(2 ** bits / 2))), apart = (a, b) => If(UGT(a, b), a.sub(b), b.sub(a)), farther = (a, b) => And(Extract(7, bits, a).ne(Extract(7, bits, b)), UGT(apart(a, b), 2 ** bits / 4));
+            const otherTint = (a, b) => Or(middle(a[3], byte(255)).ne(middle(b[3], byte(255))), ...zip(tints(a), tints(b)).map(([x, y]) => farther(x, y)));
             for (const i of range(0, Math.min(4, Math.ceil((w - left) / 2)))) {
                 const four = [0, 1, 8, 9].map(k => at[2 * i + k]), anyChange = And(Or(four.map(k => Not(UGT(m.now[k], 0xfeffffff)))), Or(four.map(k => m.now[k].ne(m.old[k]))));
-                const other = And(isNew, Or(tint(means[i]).ne(tint(before[i])), anyChange));
-                for (const k of [0, 1, 8, 9]) tinted[at[2 * i + k]] = other;
+                const other = And(isNew, Or(otherTint(means[i], before[i]), anyChange));
+                const uneven = four.flatMap(k => zip(tints(parts(m.old[k])), tints(before[i])).map(([a, b]) => UGT(apart(a, b), Math.min(255, Math.floor(step / 2))))), fills = And(Or(four.map(k => different[k])), Or(uneven));
+                for (const k of four) [tinted[k], filled[k]] = [other, fills];
             }
         }
         yield* [...others].map(i => [after[i], m.old[i]]);
         yield [m.returned, oneIf(Or(clear))];
-        const reached = (row, column) => Or(different[row * w + column], ...pairs(range(row - 1, row + 2), range(column - 1, column + 2))
+        const reached = (row, column) => Or(different[row * w + column], filled[row * w + column], ...pairs(range(row - 1, row + 2), range(column - 1, column + 2))
             .filter(([k, i]) => k >= 0 && k < h && i >= 0 && i < w).map(([k, i]) => tinted[k * w + i]));
         for (const row of range(0, h)) {
             const inside = row >= (y & ~1) - 1 && row <= (rows ? y + rows + (y + rows & 1) : y & ~1), all = a => a.slice(row * words, row * words + words);

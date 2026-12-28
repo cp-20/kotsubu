@@ -771,6 +771,12 @@ webp_changed(const uint32_t *frame, int w, int h, int x, int y, int columns, int
 	return copy_changed(frame, w, h, (Rect) { x, y, columns, rows }, first, marks, out);
 }
 
+PROVE void
+webp_painted(uint16_t *words, const uint16_t *marks, int n, int add)
+{
+	change_words(words, marks, n, add);
+}
+
 #elif defined(GIF_ROWS)
 #include "../gif-reader.c"
 
@@ -1351,7 +1357,7 @@ PROVE int
 shrink_marks(const uint8_t *canvas, const uint16_t *differs, uint8_t *screen, int w, int h, int x, int y, int columns, int rows, int step, uint16_t *marks)
 {
 	int clear;
-	mark_update(canvas, differs, w, h, (Rect) { x, y, columns, rows }, step, screen, marks, &clear);
+	mark_update(canvas, differs, NULL, w, h, (Rect) { x, y, columns, rows }, step, screen, marks, &clear);
 	return clear;
 }
 

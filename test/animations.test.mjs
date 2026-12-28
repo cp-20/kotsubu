@@ -84,11 +84,11 @@ test("a lossy animation only codes what changed", async () => {
         assert(sizes[`${name} ${width}`] < 1.2 * sizes[`gif ${width}`], JSON.stringify(sizes));
 });
 
-// Where each frame of a WebP file is, and how it's stored
+// Where each frame of a WebP file is, and how it's stored: "VP8 " with losses, also behind a chunk for transparent pixels, or "VP8L"
 function storedFrames(data) {
     const out = Buffer.from(data), frames = [];
     for (let i = 12; i < out.length; i += 8 + out.readUInt32LE(i + 4) + 1 & ~1)
-        if (out.toString("latin1", i, i + 4) === "ANMF") frames.push([2 * out.readUIntLE(i + 8, 3), 2 * out.readUIntLE(i + 11, 3), out.readUIntLE(i + 14, 3) + 1, out.readUIntLE(i + 17, 3) + 1, out.toString("latin1", i + 24, i + 28)]);
+        if (out.toString("latin1", i, i + 4) === "ANMF") frames.push([2 * out.readUIntLE(i + 8, 3), 2 * out.readUIntLE(i + 11, 3), out.readUIntLE(i + 14, 3) + 1, out.readUIntLE(i + 17, 3) + 1, out.toString("latin1", i + 24, i + 28).replace("ALPH", "VP8 ")]);
     return frames;
 }
 
@@ -230,9 +230,9 @@ test("a frame begins between the squares of a lossy source", async () => {
     for (const [left, top] of places) {
         const [x, y, a, b] = await stored(left, top, false), text = `${a}x${b} at ${x},${y} for a frame at ${left},${top}`;
         assert.deepEqual([(x - left) % 4, (y - top) % 4], [0, 0], text);
-        // It has all of the change, and no more than 2 pixels in addition to the usual ones around it.
+        // It has all of the change, the rest of its squares, and at most one more square on each side, which stays as it is.
         assert(x <= 43 && y <= 31 && x + a >= 83 && y + b >= 71, text);
-        assert(x >= 37 && y >= 25 && x + a <= 87 && y + b <= 75, text);
+        assert(x >= 43 - 7 && y >= 31 - 7 && x + a <= 83 + 7 && y + b <= 71 + 7, text);
     }
     // Without losses, or after a reduction, there are no squares. So it doesn't matter where the frame of the source begins.
     for (const [exact, options] of [[true, {}], [false, { width: 120 }]]) {
@@ -263,3 +263,19 @@ for (const [side, colors, cell, clear, name] of [[1000, 16, 8, false, "on a larg
         const exact = (await convert(file, { format: "webp", quality: 100 })).data;
         for (const quality of [90, 95]) assert(Buffer.from((await convert(file, { format: "webp", quality })).data).equals(exact), `quality ${quality}`);
     });
+
+// Such a pattern has many coefficients, but each takes less than half a bit. An estimate that doesn't know this takes the way without losses, with 4 times the bytes.
+test("an animation of a regular pattern isn't much larger than a still picture of it", async () => {
+    const w = 256, h = 220, some = random(3), pattern = Array.from({ length: w * h }, (_, i) => 100 + 24 * (i % w + Math.floor(i / w) & 1) + 2 * some(4));
+    const frame = k => {
+        const rows = Buffer.alloc((1 + 4 * w) * h);
+        for (let y = 0; y < h; y++)
+            for (let x = 0; x < w; x++) {
+                const v = k && x >= 20 * k && x < 20 * k + 12 && y > 50 && y < 60 ? 220 : pattern[y * w + x];
+                rows.set([v, v, v, 255], y * (1 + 4 * w) + 1 + 4 * x);
+            }
+        return { x: 0, y: 0, w, h, rows, delay: 1, unit: 10, gone: 0, blend: 0 };
+    };
+    const [still, moving] = await Promise.all([1, 6].map(async count => (await convert(apngOf(w, h, { frames: Array.from({ length: count }, (_, k) => frame(k)) }), { format: "webp", quality: 80 })).data.length));
+    assert(moving <= 1.5 * still, `${moving} and ${still} bytes`);
+});
