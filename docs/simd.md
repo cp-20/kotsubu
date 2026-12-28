@@ -4,12 +4,12 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-811 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+813 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all samples](#proven-for-all-samples) | 508 | Wrong pixels, or a file that nobody can read |
+| [Proven for all samples](#proven-for-all-samples) | 510 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 231 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 53 | A larger file, more time, or losses that aren't needed |
@@ -51,7 +51,7 @@ granted about the inputs, and which code makes sure of that.
 | [png-writer.c](../native/png-writer.c): `all_opaque`, `all_gray`, `measure_rows`, `pack_indexes`, `half_sum`, `paeth`, `filtered`, `filter_pixels`, `write_filtered`, `fill_filtered`, `copy_pixels`, `filter_sub`, `filter_up`, `filter_average`, `filter_paeth` | `png_plain`, `png_filtered`, `png_packed` |
 | [resize.c](../native/resize.c): `column`, `column_in_order`, `half4`, `half_opaque`, `half_clear`, `add_rows`, `dot_rows`, `add_clear`, `row_kind`, `added_pixel`, `finish_columns`, `note_changes`, `dot_rows_2`, `dot_rows_4`, `dot_rows_6`, `dot_rows_8` | `resize_finish`, `resize_areas`, `resize_half`, `resize_add`, `resize_dots`, `resize_add_clear`, `resize_add_clear_again`, `resize_kind`, `resize_place` |
 | [sharp-colors.h](../native/sharp-colors.h): `tones_of`, `add_neighbours`, `sum_squares`, `weigh_shades`, `tints_from`, `in_levels`, `stronger_of`, `rough_strength`, `neighbours_of`, `mix_tints`, `luminance_of`, `shown_with`, `brightness_of`, `other_tint` | `lossy_import`, `jpeg_halves`, `lossy_squares`, `lossy_single`, `lossy_tints`, `lossy_other_tint`, `jpeg_tints`, `jpeg_other_tint`, `lossy_stronger`, `lossy_mixed`, `lossy_rest`, `jpeg_rest`, `jpeg_brightness`, `lossy_brightness` |
-| [shrink.c](../native/shrink.c): `no_changes`, `seen_color`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `sum_lanes`, `common_bits`, `change_of`, `change_of_rows`, `add_neighbors`, `change_of_pairs`, `sum_changes`, `video_of`, `most_video`, `limits_of`, `sums_too_far`, `distance`, `any_too_far`, `means_of`, `means_too_far`, `is_seen`, `tints_of`, `other_tints`, `clear_pairs`, `uneven_columns`, `update_group`, `last_unmarked`, `add_marks`, `mixed_from`, `spread_tints`, `pixels_at`, `half4`, `halve_canvas_row`, `add_canvas_rows`, `canvas_column`, `clean`, `average_four`, `average_canvas_row`, `add_index_rows` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_unmarked`, `shrink_add` |
+| [shrink.c](../native/shrink.c): `no_changes`, `seen_color`, `put`, `end_row`, `bounds`, `copy_canvas_row`, `put_marked`, `put_last`, `sum_lanes`, `common_bits`, `change_of`, `change_of_rows`, `add_neighbors`, `change_of_pairs`, `sum_changes`, `video_of`, `most_video`, `limits_of`, `sums_too_far`, `distance`, `any_too_far`, `means_of`, `means_too_far`, `is_seen`, `tints_of`, `other_tints`, `clear_pairs`, `uneven_columns`, `update_group`, `last_unmarked`, `add_marks`, `mixed_from`, `spread_tints`, `pixels_at`, `half4`, `halve_canvas_row`, `add_canvas_rows`, `add_few_rows`, `column_sums`, `canvas_column`, `clean`, `average_four`, `average_canvas_row`, `add_index_rows` | `shrink_copy`, `shrink_half`, `shrink_finish`, `shrink_areas`, `shrink_marks`, `shrink_unmarked`, `shrink_add` |
 | [simd.h](../native/simd.h): `kept`, `fine_operand` | most of them |
 | [strips.c](../native/strips.c): `widen`, `add_colors`, `add_products`, `add_four_products`, `add_block_products`, `rounded_products`, `join_blocks`, `all_opaque`, `add_blocks`, `pack_four`, `pack_rows`, `pack_if_opaque`, `packed_colors`, `times_opaque`, `packed_columns`, `wide_sums`, `wide_columns`, `wide_strip`, `wide_clear_strip`, `join_lines`, `opaque_pixels`, `opaque_strip`, `clear_strip`, `same_sixteen`, `compare_rows`, `start_sums` | `resize_widen`, `resize_blocks`, `resize_pack`, `resize_packed`, `resize_wide`, `resize_sum`, `resize_copy`, `resize_same`, `resize_differ`, `resize_start` |
 | [svg/effects.c](../native/svg/effects.c): `two_pixels`, `three_times`, `sum_across`, `keep_row`, `halve_rows`, `double_rows`, `weigh_rows`, `spread_row`, `join_four`, `alphas_of`, `join_pixel`, `join_row` | `svg_across`, `svg_down`, `svg_spread`, `svg_joined` |

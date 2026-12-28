@@ -818,23 +818,119 @@ PROMISE(
 {
 	const uint32_t *const b = a + next;
 	const vec wa = wasm_i16x8_splat(weight[0]), wb = wasm_i16x8_splat(weight[1]), start = SPLAT16(-32768);
-	for (int i = 0; i < n; i += 4)
-	LOOP(
-		writes(i, bytes(sums, 8 * PADDED(n)))
-		keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n))
-		lessens(PADDED(n) - i)
-	)
-	{
-		const vec pa = wasm_v128_load(a + i), pb = wasm_v128_load(b + i);
-		vec low = wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pa), wa),
-			wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pb), wb));
-		vec high = wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pa), wa),
-			wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pb), wb));
-		low = wasm_i16x8_add(low, first ? start : wasm_v128_load(sums + 4 * i));
-		high = wasm_i16x8_add(high, first ? start : wasm_v128_load(sums + 4 * i + 8));
-		wasm_v128_store(sums + 4 * i, low);
-		wasm_v128_store(sums + 4 * i + 8, high);
+	/* A second row with weight zero needs no work. */
+	if (!weight[1])
+		for (int i = 0; i < n; i += 4)
+		LOOP(
+			writes(i, bytes(sums, 8 * PADDED(n)))
+			keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n))
+			lessens(PADDED(n) - i)
+		)
+		{
+			const vec pa = wasm_v128_load(a + i);
+			vec low = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pa), wa);
+			vec high = wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pa), wa);
+			low = wasm_i16x8_add(low, first ? start : wasm_v128_load(sums + 4 * i));
+			high = wasm_i16x8_add(high, first ? start : wasm_v128_load(sums + 4 * i + 8));
+			wasm_v128_store(sums + 4 * i, low);
+			wasm_v128_store(sums + 4 * i + 8, high);
+		}
+	else
+		for (int i = 0; i < n; i += 4)
+		LOOP(
+			writes(i, bytes(sums, 8 * PADDED(n)))
+			keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n))
+			lessens(PADDED(n) - i)
+		)
+		{
+			const vec pa = wasm_v128_load(a + i), pb = wasm_v128_load(b + i);
+			vec low = wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pa), wa),
+				wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pb), wb));
+			vec high = wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pa), wa),
+				wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pb), wb));
+			low = wasm_i16x8_add(low, first ? start : wasm_v128_load(sums + 4 * i));
+			high = wasm_i16x8_add(high, first ? start : wasm_v128_load(sums + 4 * i + 8));
+			wasm_v128_store(sums + 4 * i, low);
+			wasm_v128_store(sums + 4 * i + 8, high);
+		}
+}
+
+/* Add n pixels of two, three or four weighted rows in one pass. The first
+ * chunk adds the start; later chunks add to the sums that are there. */
+static void
+add_few_rows(const uint32_t *const rows[4], const int16_t weight[4], int count, int16_t *sums, int n, int first)
+PROMISE(
+	needs(n >= 1 && n <= MOST_SAMPLES && count >= 2 && count <= 4 && (first == 0 || first == 1))
+	needs(object(rows, 4 * sizeof(*rows)) && object(weight, 4 * sizeof(*weight)) && object(sums, 8 * PADDED(n)))
+	writes(bytes(sums, 8 * PADDED(n)))
+)
+{
+	const vec start = SPLAT16(-32768);
+#define PIXELS_AT(k, i) wasm_v128_load(rows[k] + (i))
+#define WEIGHT_AT(k) wasm_i16x8_splat(weight[k])
+#define STORE_PAIR(low, high, FIRST) do { \
+	const vec low_ = (low), high_ = (high); \
+	wasm_v128_store(sums + 4 * i, (FIRST) ? wasm_i16x8_add(low_, start) : wasm_i16x8_add(low_, wasm_v128_load(sums + 4 * i))); \
+	wasm_v128_store(sums + 4 * i + 8, (FIRST) ? wasm_i16x8_add(high_, start) : wasm_i16x8_add(high_, wasm_v128_load(sums + 4 * i + 8))); \
+} while (0)
+#define FEW_LOOP(FIRST) \
+	if (count == 2) { \
+		const vec w0 = WEIGHT_AT(0), w1 = WEIGHT_AT(1); \
+		for (int i = 0; i < n; i += 4) \
+		LOOP(writes(i, bytes(sums, 8 * PADDED(n))) keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n)) lessens(PADDED(n) - i)) \
+		{ \
+			const vec p0 = PIXELS_AT(0, i), p1 = PIXELS_AT(1, i); \
+			STORE_PAIR(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p1), w1)), \
+				wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p1), w1)), FIRST); \
+		} \
+	} else if (count == 3) { \
+		const vec w0 = WEIGHT_AT(0), w1 = WEIGHT_AT(1), w2 = WEIGHT_AT(2); \
+		for (int i = 0; i < n; i += 4) \
+		LOOP(writes(i, bytes(sums, 8 * PADDED(n))) keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n)) lessens(PADDED(n) - i)) \
+		{ \
+			const vec p0 = PIXELS_AT(0, i), p1 = PIXELS_AT(1, i), p2 = PIXELS_AT(2, i); \
+			STORE_PAIR(wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p1), w1)), \
+					wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p2), w2)), \
+				wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p1), w1)), \
+					wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p2), w2)), FIRST); \
+		} \
+	} else { \
+		const vec w0 = WEIGHT_AT(0), w1 = WEIGHT_AT(1), w2 = WEIGHT_AT(2), w3 = WEIGHT_AT(3); \
+		for (int i = 0; i < n; i += 4) \
+		LOOP(writes(i, bytes(sums, 8 * PADDED(n))) keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n)) lessens(PADDED(n) - i)) \
+		{ \
+			const vec p0 = PIXELS_AT(0, i), p1 = PIXELS_AT(1, i), p2 = PIXELS_AT(2, i), p3 = PIXELS_AT(3, i); \
+			STORE_PAIR(wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p1), w1)), \
+					wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p2), w2), wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p3), w3))), \
+				wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p1), w1)), \
+					wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p2), w2), wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p3), w3))), FIRST); \
+		} \
 	}
+	if (first)
+		FEW_LOOP(1)
+	else
+		FEW_LOOP(0)
+#undef FEW_LOOP
+#undef STORE_PAIR
+#undef PIXELS_AT
+#undef WEIGHT_AT
+}
+
+/* Add a chunk of one to four rows. One row goes through add_canvas_rows(). */
+static void
+add_rows_chunk(const uint32_t *const rows[4], const int16_t weight[4], int count, int16_t *sums, int n, int first)
+PROMISE(
+	needs(n >= 1 && n <= MOST_SAMPLES && count >= 1 && count <= 4 && (first == 0 || first == 1))
+	needs(object(rows, 4 * sizeof(*rows)) && object(weight, 4 * sizeof(*weight)) && object(sums, 8 * PADDED(n)))
+	writes(bytes(sums, 8 * PADDED(n)))
+)
+{
+	if (count == 1) {
+		const int16_t one[2] = { weight[0], 0 };
+		add_canvas_rows(rows[0], 0, one, sums, n, first);
+	}
+	else
+		add_few_rows(rows, weight, count, sums, n, first);
 }
 
 typedef struct {
@@ -1022,24 +1118,41 @@ PROMISE(
 {
 	const int w = s->w, h = s->h;
 	const Pair *const rows = s->rows + line_start(y, PADDED(s->out_h), s->row_pairs);
-	int down = 0;
+	const uint32_t *few[4];
+	int16_t weight[4];
+	int count = 0, first = 1, down = 0;
+	const int n = to - from;
 	exchanged(w, h);
 	for (int i = 0; i < s->row_pairs; i++)
 	LOOP(
-		writes(i, down, whole(s->sums))
-		keeps(i >= 0 && i <= s->row_pairs && down >= 0 && down <= ROWS_MOST)
+		writes(i, down, count, first, few, weight, whole(s->sums))
+		keeps(i >= 0 && i <= s->row_pairs && down >= 0 && down <= ROWS_MOST && count >= 0 && count <= 4 && (first == 0 || first == 1))
 		lessens(s->row_pairs - i)
 	)
 	{
 		const Pair *const p = rows + i;
 		if (i && !p->weight[0] && !p->weight[1])
 			continue;
-		/* None of these limits is ever reached. The safety of memory relies
-		 * on them, because nothing is proven about the rows in the table. */
 		const int row = between(0, p->offset, h - 1), two = p->weight[1] && row + 1 < h;
 		down = between(0, down + p->weight[0] + p->weight[1], ROWS_MOST);
-		add_canvas_rows(pixels + lines_start(row, 1 + two, h, w) + from, two ? w : 0, p->weight, s->sums + 4 * from, to - from, !i);
+		const uint32_t *const base = pixels + lines_start(row, 1 + two, h, w) + from;
+#define ADD_ROW(PTR, WT) do { \
+	if (count == 4) { \
+		add_rows_chunk(few, weight, count, s->sums + 4 * from, n, first); \
+		first = 0; \
+		count = 0; \
+	} \
+	few[count] = (PTR); \
+	weight[count++] = (WT); \
+} while (0)
+		if (p->weight[0])
+			ADD_ROW(base, p->weight[0]);
+		if (two)
+			ADD_ROW(base + w, p->weight[1]);
+#undef ADD_ROW
 	}
+	if (count)
+		add_rows_chunk(few, weight, count, s->sums + 4 * from, n, first);
 	return down;
 }
 
