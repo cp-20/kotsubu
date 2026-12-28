@@ -163,14 +163,14 @@
 	stairs->next = (stairs->next + 1) % 4; \
 	call(dest_, __VA_ARGS__); \
 } while (0)
-#define PNG_UNDO_FOUR(expected_, reader, data, up, p, q, s, t, k) do { \
+#define PNG_UNDO_FOUR(expected_, reader, data, up, p, q, s, t, k, lanes_) do { \
 	const PngReader *const r_ = (reader); \
 	const uint8_t *const p_ = (data), *const up_ = (up); \
 	uint8_t *const a_ = (p), *const b_ = (q), *const c_ = (s), *const d_ = (t); \
 	const int kind_ = (k); \
 	__CPROVER_assert(r_ == r && p_ == row && up_ == above && a_ == a && b_ == b && c_ == c && d_ == d && kind_ == (expected_), \
 		"keep the four outputs, predictor input, payload and filter in their roles"); \
-	undo_four_rows(r_, p_, up_, a_, b_, c_, d_, kind_); \
+	undo_four_rows(r_, p_, up_, a_, b_, c_, d_, kind_, lanes_); \
 } while (0)
 
 /* Arguments at the boundary of the row proofs. The value of each actual
@@ -191,7 +191,9 @@
 #define PNG_AWAIT(r) ((r)->left < (r)->stride || PNG_PARTIAL(r) || PNG_FOUR_WAIT(r))
 #define PNG_DUE(r) ((r)->waiting || (r)->again)
 #define PNG_NEEDS_DRAIN(r) (PNG_DUE(r) && ((r)->left < (r)->stride || \
-	((r)->out - (r)->row >= (r)->stride && !PNG_ROOM_FOR(r, PNG_BATCH_SIZE(r)))))
+	((r)->out - (r)->row >= (r)->stride && (!PNG_ROOM_FOR(r, PNG_BATCH_SIZE(r)) || (PNG_COULD_BE_FOUR(r) && !PNG_ROOM_FOR_FOUR(r))))))
+/* Four rows need places next to each other, so the ring is full earlier for them. */
+#define PNG_COULD_BE_FOUR(r) ((r)->direct && (r)->window[(r)->row] >= 3 && (r)->w >= 4 && (r)->left >= 4 * (r)->stride)
 
 /* Any byte outside the two write ranges keeps its value. PNG slots
  * include their vector padding. On a plain canvas the next row is
@@ -367,6 +369,19 @@ typedef struct {
 	else PNG_NOTE(0); \
 } while (0)
 /* The cases of the proof leave out the calls that they can't reach. */
+/* The same if they have several filters */
+#define PNG_FOUR_MIXED(call, reader, data, up, first_, second_, third_, last_) do { \
+	const PngReader *const r_ = (reader); \
+	const uint8_t *const p_ = (data), *const up_ = (up); \
+	uint8_t *const a_ = (first_), *const b_ = (second_), *const c_ = (third_), *const d_ = (last_); \
+	__CPROVER_assert(r_ == r && r->direct && !restored && p_ == r->window + r->row && \
+		up_ == (r->y ? PNG_PIXEL_AT(r, r->newest) : r->zeros), "the next rows and the one above them"); \
+	__CPROVER_assert(a_ == PNG_PIXEL_AT(r, slot) && b_ == PNG_PIXEL_AT(r, slot + 1) && c_ == PNG_PIXEL_AT(r, slot + 2) && \
+		d_ == PNG_PIXEL_AT(r, slot + 3), "the next four slots"); \
+	call(r_, p_, up_, a_, b_, c_, d_); \
+	PNG_NOTE_LAST(); \
+	restored = 4; \
+} while (0)
 #define PNG_FOUR(call, paeth_, reader, data, up, first_, second_, third_, last_) do { \
 	const PngReader *const r_ = (reader); \
 	const uint8_t *const p_ = (data), *const up_ = (up); \

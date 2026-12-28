@@ -95,17 +95,24 @@ typedef struct {
 #define PNG_LOW(v) PNG_H4(v, 0, PNG_COLUMN)
 #define PNG_HIGH(v) PNG_H4(v, 4, PNG_COLUMN)
 #define PNG_IS_BYTE(v) ((v) >= 0 && (v) < 256)
-#define PNG_STEPPED(left_, corner_, half, raw_, old_left, old_corner, up) ( \
+#define PNG_STEPPED(kind, left_, corner_, half, raw_, old_left, old_corner, up) ( \
 	(corner_).h[(half) + PNG_COLUMN] == (up) && (!PNG_IS_BYTE((raw_).h[(half) + PNG_COLUMN]) || !PNG_IS_BYTE(up) || \
 		!PNG_IS_BYTE((old_left).h[(half) + PNG_COLUMN]) || !PNG_IS_BYTE((old_corner).h[(half) + PNG_COLUMN]) || \
 		(left_).h[(half) + PNG_COLUMN] == (uint8_t) ((raw_).h[(half) + PNG_COLUMN] + \
-			PNG_TAKEN(filter, (old_left).h[(half) + PNG_COLUMN], up, (old_corner).h[(half) + PNG_COLUMN]))))
+			PNG_TAKEN(kind, (old_left).h[(half) + PNG_COLUMN], up, (old_corner).h[(half) + PNG_COLUMN]))))
+/* The filter of row number n of four. If they don't all have the same, its lanes in one of two vectors tell which one it is. */
+#define PNG_KIND_IN(filter, lanes, n) ((filter) != 5 ? (filter) : PNG_H4((lanes)[(n) / 2], 4 * ((n) % 2), PNG_COLUMN) ? 4 : 3)
+#define PNG_FILTER_OF(n) PNG_KIND_IN(filter, fixed->paeth, n)
+#define PNG_KIND_LANE(v, i, n) (PNG_H4(v, i, n) == 0 || PNG_H4(v, i, n) == -1)
+#define PNG_KIND_LANES(lanes) (PNG_KIND_LANE((lanes)[0], 0, PNG_COLUMN) && PNG_KIND_LANE((lanes)[0], 4, PNG_COLUMN) && \
+	PNG_KIND_LANE((lanes)[1], 0, PNG_COLUMN) && PNG_KIND_LANE((lanes)[1], 4, PNG_COLUMN))
 /* The vector has the pixel in front of byte x in each lane. */
 #define PNG_FOUR_TIMES(w, v, x) (PNG_SAME_FOURS(v) && ((w).full || (w).k < (x) || (w).k >= (x) + 4 || PNG_B4(v, 0, PNG_COLUMN) == (w).left))
 /* Four pixels of row number n. The vectors have the last one of these, and what is above it. If all alpha is set, only the others are sums. */
 #define PNG_CLIMBED(n, j) out[n].b[4 * (j) + PNG_COLUMN]
-#define PNG_CLIMBS_TO(n, j, from, up_, corner_) (PNG_CLIMBED(n, j) == (uint8_t) (in[n].b[4 * (j) + PNG_COLUMN] + PNG_TAKEN(filter, from, up_, corner_)))
-#define PNG_OPAQUE_LANES(v) ((uint16_t) opaque->h[PNG_COLUMN / 2] == (v) && (uint16_t) opaque->h[2 + PNG_COLUMN / 2] == (v) && 	(uint16_t) opaque->h[4 + PNG_COLUMN / 2] == (v) && (uint16_t) opaque->h[6 + PNG_COLUMN / 2] == (v))
+#define PNG_CLIMBS_TO(n, j, from, up_, corner_) (PNG_CLIMBED(n, j) == (uint8_t) (in[n].b[4 * (j) + PNG_COLUMN] + PNG_TAKEN(PNG_FILTER_OF(n), from, up_, corner_)))
+#define PNG_OPAQUE_LANES(v) ((uint16_t) fixed->opaque.h[PNG_COLUMN / 2] == (v) && (uint16_t) fixed->opaque.h[2 + PNG_COLUMN / 2] == (v) && \
+	(uint16_t) fixed->opaque.h[4 + PNG_COLUMN / 2] == (v) && (uint16_t) fixed->opaque.h[6 + PNG_COLUMN / 2] == (v))
 #define PNG_CLIMBS(n, half, left_, corner_, old_left, old_corner, one, two, three, four) (PNG_IS_BYTE(half(s->left_)) && PNG_IS_BYTE(half(s->corner_)) && 	(PNG_COLUMN != 3 || !PNG_OPAQUE_LANES(0xff00) || (PNG_CLIMBED(n, 0) == 255 && PNG_CLIMBED(n, 1) == 255 && PNG_CLIMBED(n, 2) == 255 && PNG_CLIMBED(n, 3) == 255)) && 	(!(PNG_OPAQUE_LANES(0) || (PNG_COLUMN == 2 && PNG_OPAQUE_LANES(0xff00))) || (PNG_CLIMBS_TO(n, 0, old_left, one, old_corner) && 		PNG_CLIMBS_TO(n, 1, PNG_CLIMBED(n, 0), two, one) && PNG_CLIMBS_TO(n, 2, PNG_CLIMBED(n, 1), three, two) && PNG_CLIMBS_TO(n, 3, PNG_CLIMBED(n, 2), four, three) && 		half(s->left_) == PNG_CLIMBED(n, 3) && half(s->corner_) == (four))))
 /* The next pixel of this row is at byte x: the vectors have the one in front of it, and what is above that. */
 #define PNG_ON_STAIR(w, filter, row, x, left_, corner_) (PNG_WATCHED(w, filter, row, x) && PNG_IS_BYTE(left_) && PNG_IS_BYTE(corner_) && \
@@ -137,11 +144,11 @@ typedef struct {
 #define PNG_STAIRS_LOOK(r, p, row, apart) (PNG_LOOKS_AT(r, (p)->steps[0], row) && PNG_LOOKS_AT(r, (p)->steps[1], (row) + (r)->stride) && \
 	PNG_LOOKS_AT(r, (p)->steps[2], (row) + 2 * (r)->stride) && PNG_LOOKS_AT(r, (p)->steps[3], (row) + 3 * (r)->stride) && \
 	(p)->steps[0].k == (p)->steps[1].k && (p)->steps[0].k == (p)->steps[2].k && (p)->steps[0].k == (p)->steps[3].k && ((p)->steps[0].k < 0 || (apart)))
-#define PNG_ON_STAIRS(p, s, filter, above, x, bytes) (PNG_STAIRS(x, bytes) && PNG_STILL_ABOVE((p)->steps[0], above, x) && \
-	PNG_ON_STAIR((p)->steps[0], filter, a, x, PNG_LOW((s).left), PNG_LOW((s).corner)) && PNG_STAIR_BELOW((p)->steps[0], (p)->steps[1], x) && \
-	PNG_ON_STAIR((p)->steps[1], filter, b, (x) - 4, PNG_HIGH((s).left), PNG_HIGH((s).corner)) && PNG_STAIR_BELOW((p)->steps[1], (p)->steps[2], (x) - 4) && \
-	PNG_ON_STAIR((p)->steps[2], filter, c, (x) - 8, PNG_LOW((s).lower_left), PNG_LOW((s).lower_corner)) && PNG_STAIR_BELOW((p)->steps[2], (p)->steps[3], (x) - 8) && \
-	PNG_ON_STAIR((p)->steps[3], filter, d, (x) - 12, PNG_HIGH((s).lower_left), PNG_HIGH((s).lower_corner)))
+#define PNG_ON_STAIRS(p, s, above, x, bytes) (PNG_STAIRS(x, bytes) && PNG_STILL_ABOVE((p)->steps[0], above, x) && \
+	PNG_ON_STAIR((p)->steps[0], PNG_FILTER_OF(0), a, x, PNG_LOW((s).left), PNG_LOW((s).corner)) && PNG_STAIR_BELOW((p)->steps[0], (p)->steps[1], x) && \
+	PNG_ON_STAIR((p)->steps[1], PNG_FILTER_OF(1), b, (x) - 4, PNG_HIGH((s).left), PNG_HIGH((s).corner)) && PNG_STAIR_BELOW((p)->steps[1], (p)->steps[2], (x) - 4) && \
+	PNG_ON_STAIR((p)->steps[2], PNG_FILTER_OF(2), c, (x) - 8, PNG_LOW((s).lower_left), PNG_LOW((s).lower_corner)) && PNG_STAIR_BELOW((p)->steps[2], (p)->steps[3], (x) - 8) && \
+	PNG_ON_STAIR((p)->steps[3], PNG_FILTER_OF(3), d, (x) - 12, PNG_HIGH((s).lower_left), PNG_HIGH((s).lower_corner)))
 #define PNG_NOTE_STAIR(w, below, row, x, n) ({ \
 	PNG_NOTE_BYTES(w, row, x, n); \
 	if ((w).k >= 0 && (w).k >= (x) && (w).k < (x) + (n)) (below).up = (w).made, (below).corner = (w).left; \
@@ -166,8 +173,9 @@ typedef struct {
 #define PNG_BYTES_IN(v) (PNG_IS_BYTE((v).h[0]) && PNG_IS_BYTE((v).h[1]) && PNG_IS_BYTE((v).h[2]) && PNG_IS_BYTE((v).h[3]) && \
 	PNG_IS_BYTE((v).h[4]) && PNG_IS_BYTE((v).h[5]) && PNG_IS_BYTE((v).h[6]) && PNG_IS_BYTE((v).h[7]))
 /* This filter takes that from this lane. */
-#define PNG_GUESSED(n) (!PNG_IS_BYTE(PNG_H(left, n)) || !PNG_IS_BYTE(PNG_H(up, n)) || !PNG_IS_BYTE(PNG_H(corner, n)) || \
-	PNG_H(returned, n) == PNG_TAKEN(filter, PNG_H(left, n), PNG_H(up, n), PNG_H(corner, n)))
+#define PNG_GUESSED(n) PNG_GUESSED_AS(filter, n)
+#define PNG_GUESSED_AS(kind, n) (!PNG_IS_BYTE(PNG_H(left, n)) || !PNG_IS_BYTE(PNG_H(up, n)) || !PNG_IS_BYTE(PNG_H(corner, n)) || \
+	PNG_H(returned, n) == PNG_TAKEN(kind, PNG_H(left, n), PNG_H(up, n), PNG_H(corner, n)))
 /* These four pixels have the order of describe_rows(). */
 /* Each of four pixels is the sum of its bytes and the pixel before. The last one is in all lanes of the result. */
 #define PNG_SUM_AT(step, j) (PNG_ORDER_AT(j, step) ? in[(j) * (step) + (PNG_COLUMN == 3 ? (step) - 1 : 2 - PNG_COLUMN)] : 0)
@@ -305,10 +313,13 @@ typedef struct {
 #define PNG_CHECK_ROW(i, p, up, corner) do { \
 	const uint8_t *const p_ = (p), *const raw_ = r->window + r->row + 1 + (i) * r->stride; \
 	const int up_ = (up), corner_ = (corner); \
-	if (r->keyed && PNG_CHANNEL == 3) \
+	/* There are no filters behind these five. A file with one is damaged, and then any row will do. */ \
+	if (raw_[-1] > 4) \
+		; \
+	else if (r->keyed && PNG_CHANNEL == 3) \
 		__CPROVER_assert(r->step != 3 || p_[k] == (PNG_IS_KEY(r, p_[k - 3], p_[k - 2], p_[k - 1]) ? 0 : 255), "only the transparent color is transparent"); \
 	else \
-		__CPROVER_assert(PNG_RESTORES_PIXEL(filter, r->step, raw_, up_, corner_, p_, k), "a byte comes from the file, and from those to its left and above"); \
+		__CPROVER_assert(PNG_RESTORES_PIXEL(raw_[-1], r->step, raw_, up_, corner_, p_, k), "a byte comes from the file, and from those to its left and above"); \
 } while (0)
 /* The same for the row below q */
 #define PNG_CHECK_BELOW(i, p, q) PNG_CHECK_ROW(i, p, (q)[k], (q)[PNG_BEHIND(k)])

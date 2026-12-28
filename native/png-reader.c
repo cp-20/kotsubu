@@ -515,9 +515,18 @@ typedef struct { vec left, corner, lower_left, lower_corner; } Stairs;
  * the former are set in `paeth`, for the first two rows and for the others. */
 typedef struct { int step, bytes; size_t down; vec order, opaque, paeth[2]; } Fixed;
 
-/* What the filters of two rows add to a pixel */
+/* In promises: the rows have Paeth or the average, or each has one of these. */
+#define PNG_FOUR_FILTER (filter == PAETH || filter == AVERAGE || (filter == MIXED && PNG_KIND_LANES(fixed->paeth)))
+
+/* What the filters of two rows add to a pixel. Proof: values */
 INLINE vec
 guess_rows(const int filter, vec left, vec up, vec corner, vec has_paeth PNG_LANE_OF)
+PROMISE(
+	needs((filter == AVERAGE || filter == PAETH || filter == MIXED) && lane >= 0 && lane < 4 && (filter != MIXED || (PNG_KIND_LANE(has_paeth, 0, lane) && PNG_KIND_LANE(has_paeth, 4, lane))))
+	writes()
+	gives(PNG_GUESSED_AS(filter != MIXED ? filter : PNG_H4(has_paeth, 0, lane) ? PAETH : AVERAGE, lane))
+	gives(PNG_GUESSED_AS(filter != MIXED ? filter : PNG_H4(has_paeth, 4, lane) ? PAETH : AVERAGE, lane + 4))
+)
 {
 	if (filter != MIXED)
 		return guess_from(filter, left, up, corner PNG_AT(lane));
@@ -528,12 +537,12 @@ guess_rows(const int filter, vec left, vec up, vec corner, vec has_paeth PNG_LAN
 INLINE void
 step_down(Stairs *s, vec raw, vec lower_raw, vec above, const int high, const int filter, const Fixed *fixed)
 PROMISE(
-	needs(object(s, sizeof(Stairs)) && (filter == PAETH || filter == AVERAGE))
+	needs(object(s, sizeof(Stairs)) && object(fixed, sizeof(Fixed)) && PNG_FOUR_FILTER)
 	writes(whole(s))
-	gives(PNG_STEPPED(s->left, s->corner, 0, raw, before(s->left), before(s->corner), above.h[(high ? 4 : 0) + PNG_COLUMN]))
-	gives(PNG_STEPPED(s->left, s->corner, 4, raw, before(s->left), before(s->corner), before(s->left).h[PNG_COLUMN]))
-	gives(PNG_STEPPED(s->lower_left, s->lower_corner, 0, lower_raw, before(s->lower_left), before(s->lower_corner), before(s->left).h[4 + PNG_COLUMN]))
-	gives(PNG_STEPPED(s->lower_left, s->lower_corner, 4, lower_raw, before(s->lower_left), before(s->lower_corner), before(s->lower_left).h[PNG_COLUMN]))
+	gives(PNG_STEPPED(PNG_FILTER_OF(0), s->left, s->corner, 0, raw, before(s->left), before(s->corner), above.h[(high ? 4 : 0) + PNG_COLUMN]))
+	gives(PNG_STEPPED(PNG_FILTER_OF(1), s->left, s->corner, 4, raw, before(s->left), before(s->corner), before(s->left).h[PNG_COLUMN]))
+	gives(PNG_STEPPED(PNG_FILTER_OF(2), s->lower_left, s->lower_corner, 0, lower_raw, before(s->lower_left), before(s->lower_corner), before(s->left).h[4 + PNG_COLUMN]))
+	gives(PNG_STEPPED(PNG_FILTER_OF(3), s->lower_left, s->lower_corner, 4, lower_raw, before(s->lower_left), before(s->lower_corner), before(s->lower_left).h[PNG_COLUMN]))
 )
 {
 	const vec up = high ? wasm_i64x2_shuffle(above, s->left, 1, 2) : low_halves(above, s->left);
@@ -547,16 +556,22 @@ PROMISE(
 /* The new rows can't overlap. Each but the first can take the place of the row above. */
 #define FOUR_APART(r, above, a, b, c, d) (TWO_APART(r, above, a, b) && TWO_APART(r, above, a, c) && TWO_APART(r, above, a, d) && \
 	PNG_STAND_APART(r, b, c) && PNG_STAND_APART(r, b, d) && PNG_STAND_APART(r, c, d))
-#define FOUR_ROWS(r, row, above, a, b, c, d, filter) PROMISE( \
+#define FOUR_ROWS(r, row, above, a, b, c, d, kinds) PROMISE( \
 	needs(DIRECT(r, row, 4 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b) && A_ROW(r, c) && A_ROW(r, d)) \
-	needs((filter) == PAETH || (filter) == AVERAGE) \
+	FOUR_RESTORED(r, row, above, a, b, c, d, kinds) \
+)
+#define FOUR_RESTORED(r, row, above, a, b, c, d, kinds) \
 	writes(whole(r->pixels)) \
 	gives(PNG_FOUR_CHANGE(r, before)) \
-	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), filter, row, before((above)[png_component]), before((above)[PNG_BEHIND(png_component)]), a) \
-	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), filter, row + r->stride, a[png_component], a[PNG_BEHIND(png_component)], b) \
-	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), filter, row + 2 * r->stride, b[png_component], b[PNG_BEHIND(png_component)], c) \
-	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), filter, row + 3 * r->stride, c[png_component], c[PNG_BEHIND(png_component)], d) \
-)
+	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), kinds(0), row, before((above)[png_component]), before((above)[PNG_BEHIND(png_component)]), a) \
+	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), kinds(1), row + r->stride, a[png_component], a[PNG_BEHIND(png_component)], b) \
+	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), kinds(2), row + 2 * r->stride, b[png_component], b[PNG_BEHIND(png_component)], c) \
+	RESTORED_ROW(r, FOUR_APART(r, above, a, b, c, d), kinds(3), row + 3 * r->stride, c[png_component], c[PNG_BEHIND(png_component)], d)
+/* The filter of row n: the one of all rows, or what is in front of the row */
+#define GIVEN_KIND(n) PNG_KIND_IN(filter, has_paeth, n)
+#define ALL_PAETH(n) PAETH
+#define ALL_AVERAGE(n) AVERAGE
+#define KIND_IN_FRONT(n) (rows[(n) * r->stride] == PAETH ? PAETH : AVERAGE)
 
 #ifdef CBMC
 #define load_pixel(...) PNG_SEE(png_load_pixel, __VA_ARGS__, 4)
@@ -571,10 +586,10 @@ PROMISE(
  * go on from there. */
 #define ON_THE_STAIRS(more) \
 	needs(DIRECT(r, row, 4 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b) && A_ROW(r, c) && A_ROW(r, d)) \
-	needs((filter == PAETH || filter == AVERAGE) && object(s, sizeof(Stairs)) && object(stairs, sizeof(PngStairs))) \
-	needs(object(fixed, sizeof(Fixed)) && PNG_FIXED(r, fixed)) \
+	needs(object(s, sizeof(Stairs)) && object(stairs, sizeof(PngStairs))) \
+	needs(object(fixed, sizeof(Fixed)) && PNG_FIXED(r, fixed) && PNG_FOUR_FILTER) \
 	needs(x >= 0 && x % 4 == 0 && (more)) \
-	needs(PNG_STAIRS_LOOK(r, stairs, row, FOUR_APART(r, above, a, b, c, d)) && PNG_ON_STAIRS(stairs, *s, filter, above, x, 4 * r->w)) \
+	needs(PNG_STAIRS_LOOK(r, stairs, row, FOUR_APART(r, above, a, b, c, d)) && PNG_ON_STAIRS(stairs, *s, above, x, 4 * r->w)) \
 	writes(whole(s), PNG_STAIRS_CHANGE(stairs), whole(r->pixels)) \
 	gives(PNG_FOUR_CHANGE(r, before))
 
@@ -585,7 +600,7 @@ PROMISE(
 	ON_THE_STAIRS(x < 4 * r->w + 12)
 	needs(PNG_BEFORE_ROWS(*s, x))
 	gives(PNG_BEFORE_ROWS(*s, x + 4))
-	gives(PNG_ON_STAIRS(stairs, *s, filter, above, x + 4, 4 * r->w))
+	gives(PNG_ON_STAIRS(stairs, *s, above, x + 4, 4 * r->w))
 )
 {
 	(void) r;
@@ -617,7 +632,7 @@ copy_below(const PngReader *r, const Fixed *fixed, const uint8_t *row, const uin
 PROMISE(
 	ON_THE_STAIRS(x >= 12 && x <= 4 * r->w - 64)
 	gives(returned >= x && returned <= 4 * r->w && returned % 4 == 0)
-	gives(PNG_ON_STAIRS(stairs, *s, filter, above, returned, 4 * r->w))
+	gives(PNG_ON_STAIRS(stairs, *s, above, returned, 4 * r->w))
 )
 {
 	(void) r;
@@ -661,7 +676,7 @@ PROMISE(
 INLINE void
 climb(Stairs *s, const vec *in, const vec up, const int filter, const Fixed *fixed, vec *out)
 PROMISE(
-	needs(object(s, sizeof(Stairs)) && object(in, 4 * sizeof(vec)) && object(out, 4 * sizeof(vec)) && object(fixed, sizeof(Fixed)) && (filter == PAETH || filter == AVERAGE))
+	needs(object(s, sizeof(Stairs)) && object(in, 4 * sizeof(vec)) && object(out, 4 * sizeof(vec)) && object(fixed, sizeof(Fixed)) && PNG_FOUR_FILTER)
 	needs(PNG_IS_BYTE(PNG_LOW(s->left)) && PNG_IS_BYTE(PNG_HIGH(s->left)) && PNG_IS_BYTE(PNG_LOW(s->lower_left)) && PNG_IS_BYTE(PNG_HIGH(s->lower_left)))
 	needs(PNG_IS_BYTE(PNG_LOW(s->corner)) && PNG_IS_BYTE(PNG_HIGH(s->corner)) && PNG_IS_BYTE(PNG_LOW(s->lower_corner)) && PNG_IS_BYTE(PNG_HIGH(s->lower_corner)))
 	writes(whole(s), bytes(out, 4 * sizeof(vec)))
@@ -695,7 +710,7 @@ four_steps(const PngReader *r, const Fixed *fixed, const uint8_t *in, const uint
 PROMISE(
 	ON_THE_STAIRS(x >= 12 && x <= 4 * r->w - 16)
 	needs(together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
-	gives(PNG_ON_STAIRS(stairs, *s, filter, above, x + 16, 4 * r->w))
+	gives(PNG_ON_STAIRS(stairs, *s, above, x + 16, 4 * r->w))
 )
 {
 	only_proof(const int bytes = 4 * r->w;)
@@ -718,7 +733,7 @@ next_fours(const PngReader *r, const Fixed *fixed, const uint8_t *row, const uin
 PROMISE(
 	ON_THE_STAIRS(x >= 12 && end >= 16 && end <= 4 * r->w && x <= end - 16)
 	gives(returned > x && returned <= end && returned % 4 == 0 && returned + 16 > end)
-	gives(PNG_ON_STAIRS(stairs, *s, filter, above, returned, 4 * r->w))
+	gives(PNG_ON_STAIRS(stairs, *s, above, returned, 4 * r->w))
 )
 {
 	only_proof(const int start = x, bytes = 4 * r->w;)
@@ -729,7 +744,7 @@ PROMISE(
 		writes(x, in, whole(s), PNG_STAIRS_CHANGE(stairs), whole(r->pixels))
 		keeps(PNG_FOUR_CHANGE(r, entered))
 		keeps(x >= start && x <= end && x % 4 == 0 && together(in, row) && moved(in, row) == PNG_STEPS(r, x / 4))
-		keeps(PNG_ON_STAIRS(stairs, *s, filter, above, x, bytes))
+		keeps(PNG_ON_STAIRS(stairs, *s, above, x, bytes))
 		lessens(end - x)
 	)
 	{
@@ -747,7 +762,7 @@ PROMISE(
 	needs(PNG_BEFORE_ROWS(*s, x))
 	gives(returned > x && returned <= 4 * r->w + 12 && returned % 4 == 0)
 	gives(PNG_BEFORE_OTHERS(*s, returned))
-	gives(PNG_ON_STAIRS(stairs, *s, filter, above, returned, 4 * r->w))
+	gives(PNG_ON_STAIRS(stairs, *s, above, returned, 4 * r->w))
 )
 {
 	const int bytes = fixed->bytes;
@@ -766,19 +781,22 @@ PROMISE(
 /* All pixels of four rows. Proof: cases PNG_HAS_ABOVE; values; separate; no-tables */
 INLINE void
 undo_four_rows(const PngReader *r, const uint8_t *row, const uint8_t *above,
-	uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, const int filter)
-FOUR_ROWS(r, row, above, a, b, c, d, filter)
+	uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, const int filter, const vec *has_paeth)
+PROMISE(
+	needs(DIRECT(r, row, 4 * r->stride, above) && A_ROW(r, a) && A_ROW(r, b) && A_ROW(r, c) && A_ROW(r, d))
+	needs(filter == PAETH || filter == AVERAGE || filter == MIXED)
+	needs(filter == MIXED ? object(has_paeth, 2 * sizeof(vec)) : missing(has_paeth))
+	needs(filter != MIXED || PNG_KIND_LANES(has_paeth))
+	FOUR_RESTORED(r, row, above, a, b, c, d, GIVEN_KIND)
+)
 {
 	const int bytes = 4 * r->w;
-	Fixed fixed = { .step = r->step, .bytes = bytes, .down = r->stride - r->step, .order = r->order, .opaque = r->opaque };
+	Fixed numbers = { .step = r->step, .bytes = bytes, .down = r->stride - r->step, .order = r->order, .opaque = r->opaque };
 	if (filter == MIXED) {
-		/* The filter is in front of each row. */
-		const uint8_t *const kind = row - 1;
-#define PAETH_LANES(k) wasm_i16x8_splat(-(kind[(k) * r->stride] == PAETH))
-		fixed.paeth[0] = low_halves(PAETH_LANES(0), PAETH_LANES(1));
-		fixed.paeth[1] = low_halves(PAETH_LANES(2), PAETH_LANES(3));
-#undef PAETH_LANES
+		numbers.paeth[0] = has_paeth[0];
+		numbers.paeth[1] = has_paeth[1];
 	}
+	const Fixed *const fixed = &numbers;
 	const vec none = wasm_i32x4_splat(0);
 	Stairs s = { none, none, none, none };
 #ifdef CBMC
@@ -793,11 +811,11 @@ FOUR_ROWS(r, row, above, a, b, c, d, filter)
 		writes(x, whole(&s), PNG_STAIRS_CHANGE(stairs), whole(r->pixels))
 		keeps(PNG_FOUR_CHANGE(r, entered))
 		keeps(x >= 0 && x <= bytes + 12 && x % 4 == 0 && PNG_BEFORE_ROWS(s, x))
-		keeps(PNG_ON_STAIRS(stairs, s, filter, above, x, bytes))
+		keeps(PNG_ON_STAIRS(stairs, s, above, x, bytes))
 		lessens(bytes + 12 - x)
 	)
 	{
-		x = go_down(r, &fixed, row, above, a, b, c, d, filter, &s, x PNG_AT(stairs));
+		x = go_down(r, fixed, row, above, a, b, c, d, filter, &s, x PNG_AT(stairs));
 	}
 #ifdef CBMC
 	__CPROVER_assert(PNG_STAIRS(bytes + 12, bytes), "all four rows were written");
@@ -816,9 +834,9 @@ FOUR_ROWS(r, row, above, a, b, c, d, filter)
 /* Proof: cases PNG_HAS_ABOVE; separate; no-tables */
 STEP void
 four_paeth_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
-FOUR_ROWS(r, row, above, a, b, c, d, PAETH)
+FOUR_ROWS(r, row, above, a, b, c, d, ALL_PAETH)
 {
-	undo_four_rows(r, row, above, a, b, c, d, PAETH);
+	undo_four_rows(r, row, above, a, b, c, d, PAETH, NULL);
 }
 
 #ifdef CBMC
@@ -828,19 +846,27 @@ FOUR_ROWS(r, row, above, a, b, c, d, PAETH)
 /* Proof: cases PNG_HAS_ABOVE; separate; no-tables */
 STEP void
 four_average_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
-FOUR_ROWS(r, row, above, a, b, c, d, AVERAGE)
+FOUR_ROWS(r, row, above, a, b, c, d, ALL_AVERAGE)
 {
-	undo_four_rows(r, row, above, a, b, c, d, AVERAGE);
+	undo_four_rows(r, row, above, a, b, c, d, AVERAGE, NULL);
 }
 #ifdef CBMC
 #undef undo_four_rows
 #endif
 
-/* The same if some rows have Paeth, and the others the average */
+/* The same if some rows have Paeth, and the others the average. Each one begins with the number of its filter.
+ * Proof: cases PNG_HAS_ABOVE; separate; no-tables */
 STEP void
-four_mixed_rows(const PngReader *r, const uint8_t *row, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
+four_mixed_rows(const PngReader *r, const uint8_t *rows, const uint8_t *above, uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d)
+PROMISE(
+	needs(DIRECT(r, rows, 4 * r->stride + 1, above) && A_ROW(r, a) && A_ROW(r, b) && A_ROW(r, c) && A_ROW(r, d))
+	FOUR_RESTORED(r, rows + 1, above, a, b, c, d, KIND_IN_FRONT)
+)
 {
-	undo_four_rows(r, row, above, a, b, c, d, MIXED);
+#define PAETH_LANES(k) wasm_i16x8_splat(-(rows[(k) * r->stride] == PAETH))
+	const vec has_paeth[2] = { low_halves(PAETH_LANES(0), PAETH_LANES(1)), low_halves(PAETH_LANES(2), PAETH_LANES(3)) };
+#undef PAETH_LANES
+	undo_four_rows(r, rows + 1, above, a, b, c, d, MIXED, has_paeth);
 }
 
 /* Undo Paeth or the average from byte x up to `end`. `left` is the pixel in front of that, and `corner` the one above it.
@@ -2047,6 +2073,7 @@ PROMISE(
 #ifdef CBMC
 #define four_average_rows(...) PNG_FOUR(four_average_rows, 0, __VA_ARGS__)
 #define four_paeth_rows(...) PNG_FOUR(four_paeth_rows, 1, __VA_ARGS__)
+#define four_mixed_rows(...) PNG_FOUR_MIXED(four_mixed_rows, __VA_ARGS__)
 #define hide_rows(...) PNG_HIDE_FOUR(__VA_ARGS__)
 #ifndef PNG_IS_PAETH
 #define PNG_IS_PAETH (r->window[r->row] == PAETH)
@@ -2057,8 +2084,8 @@ PROMISE(
 #else
 #define PNG_BATCH
 #endif
-/* Decode the next four rows at the same time, if all of them are there and have the same filter.
- * It has to be Paeth or the average, and they need places next to each other. Three pixels or less are too few to
+/* Decode the next four rows at the same time, if all of them are there and have Paeth or the average.
+ * They need places next to each other. Three pixels or less are too few to
  * start with, and hide_colors() would change more than one of the next rows.
  * Proof: cases PNG_IS_PAETH PNG_HAS_KEY PNG_HAS_ABOVE; no-tables; values; separate */
 STEP int
@@ -2091,7 +2118,7 @@ PROMISE(
 	PNG_NOTE_PLACE(above);
 #endif
 	if (row[stride] != row[0] || row[2 * stride] != row[0] || row[3 * stride] != row[0])
-		four_mixed_rows(r, in, above, a, b, c, d);
+		four_mixed_rows(r, row, above, a, b, c, d);
 	else if (row[0] == PAETH)
 		four_paeth_rows(r, in, above, a, b, c, d);
 	else
@@ -2112,6 +2139,7 @@ PROMISE(
 #ifdef CBMC
 #undef four_average_rows
 #undef four_paeth_rows
+#undef four_mixed_rows
 #undef hide_rows
 #endif
 
