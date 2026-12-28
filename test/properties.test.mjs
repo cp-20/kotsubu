@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { engineOf } from "./properties/engine.mjs";
 import examples from "./properties/examples.mjs";
-import { properties } from "./properties/properties.mjs";
+import { properties, stepOf } from "./properties/properties.mjs";
 import { search } from "./properties/run.mjs";
 import { exampleOf, lineOf, pixelsOf, shrink, textOf } from "./properties/shrink.mjs";
 
@@ -24,6 +24,13 @@ test("an example that fails gets as small as it can", async () => {
     for (const text of ["ff000000*3 0", "0 ff000001+10001*7 ff123456-1*4 1"]) assert.equal(textOf(pixelsOf(text)), text);
     assert.deepEqual(pixelsOf("5 ff000000+10*3 0"), Uint32Array.of(5, 0xff000000, 0xff000010, 0xff000020, 0));
     assert.match(lineOf("exact", example), /^\["exact", \{w: 2, h: 1, frames: \[\{x: 0, y: 0, w: 2, h: 1, pixels: "ff0000ff 0"\}\], source: \{kind: "png"\}, options: \{\}\}\],$/);
+});
+
+test("each limit comes from a number", () => {
+    // An example loses its options while it gets smaller. Then the module uses quality 90.
+    assert.equal(stepOf(), 14);
+    assert.deepEqual([99, 95, 90, 80, 50, 10].map(stepOf), [4, 8, 14, 25, 44, 104]);
+    for (const quality of [NaN, null, "x", 0, 101]) assert.throws(() => stepOf(quality), TypeError);
 });
 
 for (const [name, example] of examples) test(`${name}: ${JSON.stringify(example.options)} for ${example.w} × ${example.h} pixels`, async () => properties[name].holds(exampleOf(example), await engineOf()));

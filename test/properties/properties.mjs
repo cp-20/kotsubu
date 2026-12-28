@@ -508,7 +508,7 @@ export const properties = {
             return { w, h, frames, plays: 0, source: one([{ kind: "png" }, { kind: "gif" }, { kind: "gif", shared: true, spare: 250 }]), options: { quality: one([95, 92, 90, 85, 80, 60]) } };
         },
         async holds(example, engine) {
-            const { w, h, frames, source, options } = example, theirs = await other(engine.convert(fileOf(example, source, engine), options).data, false, true), step = stepOf(options.quality ?? 90), wanted = frames.at(-1).pixels[0];
+            const { w, h, frames, source, options } = example, theirs = await other(engine.convert(fileOf(example, source, engine), options).data, false, true), step = stepOf(options.quality), wanted = frames.at(-1).pixels[0];
             // Smaller examples can end with other pictures.
             if (frames.at(-1).pixels.some(p => p !== wanted)) return;
             const most = 0.89 * (step <= 10 ? 4 : step <= 40 ? 8 : 16) + step / (step < 20 ? 4 : 2) + 1;
@@ -520,8 +520,8 @@ export const properties = {
     },
 };
 
-/** The weights of red, green and blue in the brightness and both colors of a video */
-const video = [[0.257, 0.504, 0.098], [-0.148, -0.291, 0.439], [0.439, -0.368, -0.071]];
+/** The weights of red, green and blue in the brightness and both colors of a video, as video_color() in native/gif-reader.c has them */
+const luma = [0.299, 0.587, 0.114], video = [luma.map(v => v * 219 / 255), ...[[2, 1.772], [0, 1.402]].map(([own, by]) => luma.map((v, i) => ((i === own) - v) / by * 224 / 255))];
 const edgeAt = (edges, x, y, w) => { const { a, b, from, end, gray, mixed } = edges[(y >> 3) * (w >> 3) + (x >> 3)]; return (mixed ? Math.imul(mixed + 64 * (y & 7) + (x & 7), 2654435761) >>> 27 < 16 + from / 2 : (x & 7) * a + (y & 7) * b > from) ? end : gray; };
 
 /** Whether something changed for each pixel or up to `most` pixels away */
@@ -536,8 +536,9 @@ function changesNear(now, before, w, h, most) {
 }
 
 /** The step for waves of brightness in a lossy WebP file. vp8_tuning() in native/vp8/encoder.c chooses its number, and it is in RFC 6386, 14.1: one more for each number at first, then two.
- *  (After 83 it is three, but no quality here needs that.) */
-function stepOf(quality) {
+ *  (After 83 it is three, but no quality here needs that.) Without a quality, it's 90, as for the module. Comparisons with something that isn't a number are always false, so a limit like that may never fail. */
+export function stepOf(quality = 90) {
+    if (!(quality > 0 && quality <= 100)) throw new TypeError(`no step for waves of brightness at quality ${quality}`);
     const q = quality / 100, place = Math.floor(127 * (1 - Math.cbrt(q < 0.75 ? q * 2 / 3 : 2 * q - 1))), number = place + (place < 9 ? 0 : place < 13 ? 1 : 2);
     return number < 55 ? number + 4 : 2 * number - 50;
 }
@@ -564,10 +565,15 @@ function noOldColors(shown, screen, w, h, most, k) {
 
 /** What a frame of a lossy animation leaves out looks like what has been there since a frame painted it. A quarter of the step for waves may be missing in the brightness and in both colors of a pixel,
  *  and half as much in the means of 2 × 2 pixels (slack_of() in native/slack.h). With `means`, only these have colors: they show the one that they had
- *  when a frame painted them. The first frames of such a file can be pixels, and paint only some of the four. Then it's the mean of what the screen shows. */
+ *  when a frame painted them. The first frames of such a file can be pixels, and paint only some of the four. Then it's the mean of what the screen shows.
+ *  Planes compare whole numbers, but not those of the wanted colors. Each of their values comes from the source: it's rounded by up to 1/2, and before that the words of video_color() are, by up to 1/32 for the
+ *  brightness and 1/8 for a color. The wanted picture rounds red, green and blue by up to 1/2 of each, and their weights are 219 / 255 and 224 / 255 together. Another 1/32 is for the sums that gif-planes.c makes
+ *  shorter between rows and columns, and for its own weights of rows: both were about 0.013 at most in 13,353 films with planes. The old and the new value can be off in opposite directions, so all of it counts twice. */
 function nobodySees(stored, wanted, w, h, step, means) {
+    const light = 2 * (1 / 2 + 1 / 32 + 219 / 510 + 1 / 32), tint = 2 * (1 / 2 + 1 / 8 + 224 / 510 + 1 / 32);
+    const [most, mostOfFour, mostOfColor] = means ? [Math.floor(step / 4) + light, Math.floor(step / 2) / 4 + light, Math.floor(step / 8) + tint] : [step / 4 + 1.5, step / 8 + 1.5];
     const last = wanted[0].slice(), offs = (now, old) => video.map(weight => weight.reduce((sum, v, b) => sum + v * ((now >>> 8 * b & 255) - (old >>> 8 * b & 255)), 0));
-    const near = (now, old) => now === old || Math.max(now, old) < 0x1000000 || now >>> 24 === old >>> 24 && offs(now, old).every((off, c) => c && means || Math.abs(off) <= step / 4 + 1.5);
+    const near = (now, old) => now === old || Math.max(now, old) < 0x1000000 || now >>> 24 === old >>> 24 && offs(now, old).every((off, c) => c && means || Math.abs(off) <= most);
     // A painted pixel gets its new color, or the one before if nobody sees a difference. So there can be several colors of which each may be there.
     const others = new Map(), at2 = i => (Math.floor(i / w) >> 1) * (w + 1 >> 1) + (i % w >> 1), tints = means ? wanted.map(screen => tintsOf(screen, w, h)) : [], groups = means ? Array.from({ length: tints[0].length / 2 }, (_, g) => [tints[0].slice(2 * g, 2 * g + 2)]) : [];
     for (let k = 1; k < wanted.length; k++) {
@@ -587,7 +593,7 @@ function nobodySees(stored, wanted, w, h, step, means) {
             if (column === w - 1 && (row & 1 || row === h - 1)) {
                 // At an odd side, the last pixels count twice.
                 const times = c => (row & 1 ? 1 : 2) * (w & 1 && c === w >> 1 ? 2 : 1);
-                sums.forEach((sum, j) => insist(Math.abs(sum) * times(Math.floor(j / 3)) / 4 <= step / 8 + 1.5, `the mean of 2 × 2 pixels at (${2 * Math.floor(j / 3)}, ${row & ~1}) of frame ${k} has changed by ${(sum / 4).toFixed(1)}`));
+                sums.forEach((sum, j) => insist(Math.abs(sum) * times(Math.floor(j / 3)) / 4 <= mostOfFour, `the mean of 2 × 2 pixels at (${2 * Math.floor(j / 3)}, ${row & ~1}) of frame ${k} has changed by ${(sum / 4).toFixed(1)}`));
                 sums.fill(0);
             }
         }
@@ -596,7 +602,7 @@ function nobodySees(stored, wanted, w, h, step, means) {
         const mixed = tintsOf(shows, w, h);
         groups.forEach((colors, g) => {
             if (fresh[g]) colors.unshift(mixed.slice(2 * g, 2 * g + 2));
-            groups[g] = colors.filter(color => color.every((v, c) => Math.abs(v - tints[k][2 * g + c]) <= step / 8 + 1.5));
+            groups[g] = colors.filter(color => color.every((v, c) => Math.abs(v - tints[k][2 * g + c]) <= mostOfColor));
             const across = w + 1 >> 1;
             insist(groups[g].length, `the color of the 2 × 2 pixels at (${2 * (g % across)}, ${2 * Math.floor(g / across)}) of frame ${k} stays ${colors.at(-1).map(v => v.toFixed(1)).join(", ")} instead of ${[...tints[k].slice(2 * g, 2 * g + 2)].map(v => v.toFixed(1)).join(", ")}`);
         });
