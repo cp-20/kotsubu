@@ -215,6 +215,7 @@ test("exactly those proofs run again that depend on a change", { skip: !process.
         ["a line of z3.mjs", again({ "z3.mjs": [/^const load = /m, "\n$&"] }), few],
         ["a line of a formula", again(inHelper(";")), lossy],
         ["a formula that stops at once", refused(inHelper("throw new Error(\"planted\");")), lossy],
+        ["a formula that breaks its thread", refused(inHelper("throw new WebAssembly.RuntimeError(\"planted\");")), lossy],
         ["an instruction", again({}, inHalf("nop")), half],
         ["an instruction that nobody knows", refused({}, inHalf("i32.unknown")), half],
         ["static data", again({}, { "RESIZE.wat": [/(\(data [^"]*")/, "$1\\01"] }), resize],

@@ -11,6 +11,9 @@
 #   prove.sh twins     only the assembly
 #   prove.sh NAME...   only these functions of formulas.mjs
 #
+# If something fails, the rest goes on. The end lists all that has failed, and
+# the exit status is 1.
+#
 # It uses all CPUs that it may run on, see taskset, and up to 3 GB for each.
 # Everything takes more than two hours of CPU time. A proof is repeated only if
 # something has changed that it uses: the compiled functions that it runs, its
@@ -67,6 +70,12 @@ once() { # NAME "PROGRAM..." "DATA..." COMMAND...
     "${@:4}"
     echo "$key" > "$BUILD_DIR/proven/$1"
 }
+# Run a part in a process of its own, so that its first error ends it, but
+# nothing else. failures has the names of those which have failed.
+failures=()
+part() { # NAME COMMAND...
+    "${@:2}" & wait "$!" || failures+=("$1")
+}
 instructions() {
     node test/instructions.mjs "$tmp/tools"
     "$binaryen/wasm-as" -all "$tmp/tools/PROGRAMS.wat" -o "$tmp/tools/PROGRAMS.wasm"
@@ -82,12 +91,14 @@ slices() {
     SLICES=$tmp/slices node --test --test-reporter=dot test/slices.test.mjs
 }
 tools() {
-    node test/vectors.mjs
-    slices
-    once ranges ranges.mjs "" node test/ranges.mjs
-    once terms terms.mjs "" node test/terms.mjs
-    once instructions "instructions.mjs replay.mjs" "" instructions
-    once definitions definitions.mjs "" node test/definitions.mjs
+    failures=()
+    part vectors node test/vectors.mjs
+    part slices slices
+    part ranges once ranges ranges.mjs "" node test/ranges.mjs
+    part terms once terms terms.mjs "" node test/terms.mjs
+    part instructions once instructions "instructions.mjs replay.mjs" "" instructions
+    part definitions once definitions definitions.mjs "" node test/definitions.mjs
+    [[ ${#failures[@]} == 0 ]] || { echo "FAILED tools: ${failures[*]}"; return 1; }
 }
 both_twins() {
     node test/twins.mjs "$tmp/twins"
@@ -99,6 +110,7 @@ twins() {
     once twins "twins.mjs replay.mjs" "$(echo "$tmp"/twins/*.{wat,map})" both_twins
 }
 ways() {
+    rm -f "$tmp/proofs/ways.txt"
     compile_for proofs
     node test/prove-all.mjs --ways "$tmp/proofs"
 }
@@ -116,28 +128,36 @@ proofs() { # NAME...
 
 # These would be lost above everything else.
 refusals() {
-    [[ ! -e $tmp/proofs/refused.txt ]] || cat "$tmp/proofs/refused.txt"
+    local file
+    for file in "$tmp"/proofs/{ways,refused}.txt; do
+        [[ ! -e $file ]] || cat "$file"
+    done
 }
 
-failed=0
 if [[ $# != 0 ]]; then
     if [[ $1 =~ ^(ways|tools|slices|twins)$ ]]; then
         "$1"
         exit
     fi
     compile_for proofs "$@"
-    proofs "$@" & wait "$!" || failed=1
+    part proofs proofs "$@"
     refusals
-    exit "$failed"
+    exit "${#failures[@]}"
 fi
+declare -A running
 # This takes a few minutes, and all the rest much longer.
-ways
-tools > "$tmp/tools.txt" 2>&1 & others=($!)
-twins > "$tmp/twins.txt" 2>&1 & others+=($!)
-proofs & last=$!
-for part in "${others[@]}" "$last"; do
-    wait "$part" || failed=1
+part ways ways
+# Without this file, the functions weren't compiled, or something else is wrong with our tools.
+[[ -e $tmp/proofs/ways.txt ]] || exit 1
+tools > "$tmp/tools.txt" 2>&1 & running=([tools]=$!)
+twins > "$tmp/twins.txt" 2>&1 & running+=([twins]=$!)
+proofs & running+=([proofs]=$!)
+for name in tools twins proofs; do
+    wait "${running[$name]}" || failures+=("$name")
 done
 cat "$tmp"/{tools,twins}.txt
 refusals
-exit "$failed"
+if [[ ${#failures[@]} != 0 ]]; then
+    echo "FAILED: ${failures[*]}"
+    exit 1
+fi

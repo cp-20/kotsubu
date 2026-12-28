@@ -36,8 +36,8 @@ let directory;
 /** A pattern where * is anything, and ? any character */
 const patternOf = text => new RegExp(`^${text.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*").replaceAll("?", ".")}$`, "s");
 
-/** Whether all proofs together go everywhere, and never.mjs names the other ways */
-function checkWays(ways) {
+/** What is wrong if not all proofs together go everywhere, or if never.mjs names other ways than those that are left */
+function problemsOf(ways) {
     const open = [...unseen(ways)], named = new Set(), problems = [];
     // Each of the functions has to need it, not only one of them.
     for (const [names, pattern] of NEVER) {
@@ -55,8 +55,7 @@ function checkWays(ways) {
         }
     }
     problems.push(...open.filter(item => !named.has(item)).map(([name, way]) => `${name}: no proof goes where this is ${way}`.slice(0, 300)));
-    problems.forEach(problem => console.log(problem));
-    return !problems.length;
+    return problems;
 }
 
 function stop(reason) {
@@ -159,17 +158,22 @@ class Proven {
     }
 }
 
-/** The ways that these proofs go */
+/** What these proofs answer, as jobs of this kind. One that breaks its thread is refused. That happens if z3 has no memory left. */
+const answersOf = (kind, proofs, before) => answers(WORK, proofs.map(proof => ({ kind, file: before.file(proof), title: proof.title })), directory,
+    (number, error) => ({ refused: `${proofs[number].title}: this broke its thread: ${error.message}` }));
+
+/** The ways that these proofs go, and why some of them are refused */
 async function waysOfAll(proofs, before) {
     const ways = [], refused = [];
-    for await (const [, answer] of answers(WORK, proofs.map(proof => ({ kind: "ways", file: before.file(proof), title: proof.title })), directory)) {
+    for await (const [, answer] of answersOf("ways", proofs, before)) {
         if (answer.refused) refused.push(answer.refused);
         else ways.push(...answer.ways);
     }
-    // All at once: this takes minutes.
-    if (refused.length) stop(refused.join("\n"));
-    return ways;
+    return { ways, refused };
 }
+
+/** Text for the end of prove.sh: how many there are, and each of them */
+const listOf = (name, lines) => lines.length ? `${name}: ${lines.length}\n${lines.map(text => `${text.slice(0, 300)}\n`).join("")}` : "";
 
 async function main([folder, ...names]) {
     const onlyWays = folder === "--ways", onlyNames = folder === "--repeats";
@@ -194,11 +198,17 @@ async function main([folder, ...names]) {
     todo.sort((a, b) => before.seconds(b.title) - before.seconds(a.title) || 0);
     for (const { name } of todo) totals.set(name, { left: (totals.get(name)?.left ?? 0) + 1, cases: 0, refused: 0, results: 0, seconds: 0 });
     if (onlyWays) {
-        if (!checkWays([...ways, ...await waysOfAll(todo, before)])) stop("So nothing was proven. More cases in formulas.mjs can go there, or never.mjs says why nothing does.");
-        return console.log("The proofs together go each way of the code.");
+        // Nobody knows which ways the refused cases go, so some of the others can belong to them.
+        const { ways: more, refused } = await waysOfAll(todo, before), problems = problemsOf([...ways, ...more]);
+        const text = `${listOf("REFUSED cases while looking for ways", refused)}${listOf("OPEN ways", problems)}`;
+        writeFileSync(`${folder}/ways.txt`, text);
+        console.log(text || "The proofs together go each way of the code.");
+        if (text) console.log("More cases in formulas.mjs can go there, or never.mjs says why nothing does.");
+        process.exitCode = text ? 1 : 0;
+        return;
     }
     await before.checkFaults();
-    for await (const [i, answer] of answers(WORK, todo.map(proof => ({ kind: "proof", file: before.file(proof), title: proof.title })), folder)) {
+    for await (const [i, answer] of answersOf("proof", todo, before)) {
         const { name } = todo[i], total = totals.get(name);
         total.left--;
         total.cases++;
@@ -221,8 +231,9 @@ async function main([folder, ...names]) {
     before.write();
     writeFileSync(`${folder}/runs.json`, JSON.stringify(runs));
     // prove.sh repeats this at its end. Nobody knows which ways the refused cases go, so there is nothing to say about that.
-    writeFileSync(`${folder}/refused.txt`, refused.length ? `REFUSED cases: ${refused.length}\n${refused.map(text => `${text.slice(0, 300)}\n`).join("")}` : "");
-    process.exitCode = refused.length || (!names.length && !checkWays(ways)) ? 1 : 0;
+    const problems = refused.length || names.length ? [] : problemsOf(ways);
+    writeFileSync(`${folder}/refused.txt`, listOf("REFUSED cases", refused) + listOf("OPEN ways", problems));
+    process.exitCode = refused.length || problems.length ? 1 : 0;
 }
 
 if (import.meta.main) await main(process.argv.slice(2));
