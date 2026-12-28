@@ -596,6 +596,7 @@ change_choices(Settings *s)
 			if (!some(8))
 				for (int mode = 0; mode < SUBMODES; mode++)
 					s->submode_score[above][left][mode] = 1 << 24 | mode;
+	find_least(s);
 }
 
 /* How many queues had several tables of probabilities */
@@ -1097,6 +1098,7 @@ check_modes(void)
 		for (int left = 0; left < SUBMODES; left++)
 			for (int mode = 0; mode < SUBMODES; mode++)
 				v->settings.submode_score[above][left][mode] = ((1 << 20) - 100 * submode_cost[above][left][mode]) << 4 | mode;
+	find_least(&v->settings);
 	for (int rows = 31; rows <= 45; rows += 14) {
 		const int h = 16 * rows, large = W / 16 * rows > 16231;
 		uint8_t *const pixels = malloc(4 * W * h);
