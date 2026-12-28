@@ -2392,7 +2392,8 @@ PROMISE(
 
 /* The colors of the visible pixels between two corners, each as much as it's seen, and the sum of their alpha. What is
  * outside of the canvas doesn't count. */
-#define TINT_SUMS(s, most) ((s).alpha >= 0 && (s).alpha <= (most) * 255 && abs((s).u) <= 256 * (s).alpha && abs((s).v) <= 256 * (s).alpha)
+#define TINT_SUM(s, pixels) ((s).alpha >= 0 && (s).alpha <= 255 * (pixels) && (s).u >= -65280 * (pixels) && (s).u <= 65280 * (pixels) && \
+	(s).v >= -65280 * (pixels) && (s).v <= 65280 * (pixels))
 typedef struct {
 	int u, v, alpha;
 } TintSum;
@@ -2400,15 +2401,20 @@ static TintSum
 sum_tints(const uint8_t *p, int w, int h, int left, int top, int right, int bottom)
 PROMISE(
 	needs(CANVAS(p, w, h) && left >= -1 && left < w && top >= -1 && top < h)
-	needs(right >= left && right <= left + 4 && bottom >= top && bottom <= top + 4)
+	needs(right > left && right <= left + 4 && bottom > top && bottom <= top + 4)
 	writes()
-	gives(TINT_SUMS(returned, 16))
+	gives(TINT_SUM(returned, 16))
 )
 {
+	const int first = larger(0, left), last = right < w ? right : w, start = larger(0, top), end = bottom < h ? bottom : h;
 	TintSum sum = { 0, 0, 0 };
-	for (int y = larger(0, top); y < bottom && y < h; y++) {
+	for (int y = start; y < end; y++)
+	LOOP(writes(y, sum) keeps(y >= start && y <= end && TINT_SUM(sum, 4 * (y - start))) lessens(end - y))
+	{
 		const uint8_t *const row = p + 4 * line_start(y, h, w);
-		for (int x = larger(0, left); x < right && x < w; x++) {
+		for (int x = first; x < last; x++)
+		LOOP(writes(x, sum) keeps(x >= first && x <= last && TINT_SUM(sum, 4 * (y - start) + x - first)) lessens(last - x))
+		{
 			const int alpha = row[4 * x + 3];
 			if (!alpha)
 				continue;
@@ -2427,9 +2433,11 @@ both_sums(TintSum a, TintSum b)
 
 static inline int
 far_sums(TintSum a, TintSum b, int step)
-PROMISE(needs(TINT_SUMS(a, 32) && TINT_SUMS(b, 32) && step >= 0 && step <= 1000) writes())
+PROMISE(needs(TINT_SUM(a, 32) && TINT_SUM(b, 32) && step >= 0 && step <= 1000) writes())
 {
-	return a.alpha && b.alpha && far_tints((Tint) { a.u / a.alpha, a.v / a.alpha }, (Tint) { b.u / b.alpha, b.v / b.alpha }, step);
+	/* No mean is outside of these limits anyway. */
+	return a.alpha && b.alpha && far_tints((Tint) { between(-256, a.u / a.alpha, 256), between(-256, a.v / a.alpha, 256) },
+		(Tint) { between(-256, b.u / b.alpha, 256), between(-256, b.v / b.alpha, 256) }, step);
 }
 
 /* Is some pixel of a small rectangle visible? */
@@ -2439,8 +2447,13 @@ PROMISE(needs(PIXELS(p, stride, w, h) && w <= 6 && h <= 6) writes())
 {
 	unsigned alpha = 0;
 	for (int y = 0; y < h; y++)
+	COUNTS(y, h, alpha)
+	{
+		const uint8_t *const row = p + row_offset(y, h, stride);
 		for (int x = 0; x < w; x++)
-			alpha |= p[y * stride + 4 * x + 3];
+		COUNTS(x, w, alpha)
+			alpha |= row[4 * x + 3];
+	}
 	return alpha != 0;
 }
 
@@ -2456,8 +2469,8 @@ PROMISE(
 )
 {
 	const int left = larger(0, x - 1), top = larger(0, y - 1), right = between(1, x + (across ? 5 : 3), w), bottom = between(1, y + (across ? 3 : 5), h);
-	if (!some_visible(p + 4 * (line_start(top, h, w) + left), 4 * w, right - left, bottom - top) ||
-		is_opaque(p + 4 * (line_start(y, h, w) + x), 4 * w, between(1, across ? 4 : 2, w - x), between(1, across ? 2 : 4, h - y)))
+	const Rect groups = { x, y, between(1, across ? 4 : 2, w - x), between(1, across ? 2 : 4, h - y) }, around = { left, top, right - left, bottom - top };
+	if (!some_visible(p + 4 * part_start(around, w, h), 4 * w, around.w, around.h) || is_opaque(p + 4 * part_start(groups, w, h), 4 * w, groups.w, groups.h))
 		return 0;
 	const int cx = across ? x + 2 : x, cy = across ? y : y + 2;
 	TintSum first = sum_tints(p, w, h, x, y, x + 2, y + 2), second = sum_tints(p, w, h, cx, cy, cx + 2, cy + 2);
@@ -2478,9 +2491,8 @@ enum { LEFT, RIGHT, TOP, BOTTOM };
 static int
 cuts_groups(const uint8_t *p, int w, int h, Rect r, int side, int step)
 PROMISE(
-	needs(CANVAS(p, w, h) && EVEN_PART(r, w, h) && step >= 0 && step <= 1000 && side >= LEFT && side <= BOTTOM)
-	needs(side == LEFT ? r.x > 0 : side == RIGHT ? r.x + r.w < w : side == TOP ? r.y > 0 : r.y + r.h < h)
-	needs(side == RIGHT ? r.w % 2 == 0 : side != BOTTOM || r.h % 2 == 0)
+	needs(CANVAS(p, w, h) && PART_OF(r, w, h) && step >= 0 && step <= 1000 && side >= LEFT && side <= BOTTOM)
+	needs(side == LEFT ? r.x > 1 : side == RIGHT ? r.w > 1 && r.x + r.w < w : side == TOP ? r.y > 1 : r.h > 1 && r.y + r.h < h)
 	writes()
 )
 {
@@ -2496,7 +2508,7 @@ PROMISE(
 static int
 cuts_pixels(const uint8_t *p, int w, int h, Rect r, int clear, int step)
 PROMISE(
-	needs(CANVAS(p, w, h) && PART_OF(r, w, h) && step >= 0 && step <= 1000)
+	needs(CANVAS(p, w, h) && EVEN_PART(r, w, h) && step >= 0 && step <= 1000)
 	writes()
 )
 {
@@ -2516,7 +2528,7 @@ PROMISE(
 static int
 side_cuts(const uint8_t *p, int w, int h, Rect r, int side, int step)
 PROMISE(
-	needs(CANVAS(p, w, h) && PART_OF(r, w, h) && step >= 0 && step <= 1000 && side >= LEFT && side <= BOTTOM)
+	needs(CANVAS(p, w, h) && EVEN_PART(r, w, h) && step >= 0 && step <= 1000 && side >= LEFT && side <= BOTTOM)
 	needs(side == LEFT ? r.x > 0 : side == RIGHT ? r.x + r.w < w : side == TOP ? r.y > 0 : r.y + r.h < h)
 	writes()
 )
@@ -2530,7 +2542,8 @@ PROMISE(
 	const uint8_t *const part = p + 4 * part_start(across ? (Rect) { 0, y, w, rows } : (Rect) { x, 0, columns, h }, w, h);
 	if (cuts_color(part, 4 * w, across ? 4 * w : 4 * columns, across ? rows : h, bytes, step))
 		return 1;
-	return cuts_groups(p, w, h, r, side, step);
+	/* A rectangle with half a group ends where the canvas does. */
+	return (side == RIGHT && r.w < 2) || (side == BOTTOM && r.h < 2) || cuts_groups(p, w, h, r, side, step);
 }
 
 /* Does this edge go through the squares of a lossy source? Their corner is that of `squares`, if it isn't empty. Only the
