@@ -439,7 +439,9 @@ export const properties = {
             return { ...example, source: plain, options: one([{ quality: one([90, 80, 50, 10]) }, { format: "jpeg", quality: one([100, 95, 90, 80, 50, 10]) }, { format: "baseline-jpeg", quality: one([100, 90, 80, 50]) }]) };
         },
         async holds(example, engine) {
-            const { w, frames: [{ pixels }], options } = example, { data } = engine.convert(fileOf(example, plain, engine), options), jpeg = options.format?.includes("jpeg"), found = await other(data);
+            const { w, frames: [{ pixels }], options } = example, result = engine.convert(fileOf(example, plain, engine), options), { data } = result, jpeg = options.format?.includes("jpeg"), found = await other(data);
+            // A file with fewer colors has rules of its own. They count what one sees, so the color of a faint pixel may change a lot.
+            if (!jpeg && !shown(result, example, options.format).frames[0].lossy) return fewerColors(seen(found), seen(pixels), w);
             let off = 0, rough = 0;
             const over = (p, i) => { const a = p >>> 24; return jpeg ? ((p >>> 8 * i & 255) * a + 255 * (255 - a)) / 255 : p >>> 8 * i & 255; }, bright = p => 0.3 * over(p, 0) + 0.59 * over(p, 1) + 0.11 * over(p, 2);
             pixels.forEach((p, i) => {
