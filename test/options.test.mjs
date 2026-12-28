@@ -126,6 +126,32 @@ test("only WebP has a choice about lossless files, and PNG always is one", async
         assert.equal((await full.convert(file, { format, ...options })).format, format);
 });
 
+/** For each scan of a JPEG file: does it only have one more bit for levels that earlier scans began? */
+function refining(data) {
+    const file = Buffer.from(data), found = [];
+    for (let at = 2; file[at + 1] !== 0xd9;) {
+        const marker = file[at + 1], end = at + 2 + file.readUInt16BE(at + 2);
+        at = end;
+        if (marker !== 0xda) continue;
+        found.push(file[end - 1] >> 4 > 0);
+        while (file[at] !== 255 || file[at + 1] === 0) at++;
+    }
+    return found;
+}
+
+test("small progressive JPEG files send the last bits of brightness apart, with the same pixels", async () => {
+    const file = png(200, 160, true);
+    for (const quality of [40, 80, 90, 96, 97, 100]) {
+        const [usual, fast, small] = await Promise.all(["balanced", "fast", "small"].map(async effort => (await full.convert(file, { format: "jpeg", quality, effort })).data));
+        assert.deepEqual(fast, usual);
+        assert(refining(small).some(Boolean));
+        // The finest files always do that.
+        if (quality >= 97) assert.deepEqual(small, usual);
+        else assert(refining(usual).length > 1 && !refining(usual).some(Boolean));
+        assert.deepEqual(await pixels(small), await pixels(usual));
+    }
+});
+
 test("all options work together", async () => {
     const photo = (await full.convert(png(73, 47, true), { format: "jpeg" })).data;
     for (const file of [photo, png(40, 31, true), movie(), svg]) for (const format of ["webp", "jpeg", "baseline-jpeg", "png"]) {
