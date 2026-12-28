@@ -1823,9 +1823,9 @@ enum {
 	/* The rest of a conversion takes longer with more pixels, and with more of those
 	 * new ones: they are edges, which somebody has to draw, and tokens to write. In a
 	 * large picture, the search only gets what the rest leaves of the 10 ms that Workers
-	 * have. This is in the same unit, about 0.3 ms for a million on an EPYC 9V74. */
+	 * have, with a small margin. This is in the same unit, about 0.3 ms for a million on an EPYC 9V74. */
 	LARGE_PICTURE = 250000,    /* pixels. Smaller pictures have enough time. */
-	WORK_FOR_ALL = 8000000,
+	WORK_FOR_ALL = 7400000,
 	PIXEL_WORK = 3,
 	FRESH_WORK = 600,
 	/* From here on even the quick search is too slow for them, so then a smaller file is worth more. */
