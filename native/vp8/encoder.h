@@ -27,7 +27,6 @@ typedef struct {
 	float submode_weight, split_penalty;
 	int parts;                 /* token partitions, 0 to choose */
 	int symbols;               /* a large picture is coded in runs of these */
-	float allowed;             /* how much the mean of 8 x 8 samples may be wrong, in levels, or 0 if colors shouldn't move */
 } Vp8Tuning;
 
 enum { VP8_QUEUE = 32, VP8_SIDE = 16383 };
