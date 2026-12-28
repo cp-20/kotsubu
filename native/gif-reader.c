@@ -137,6 +137,7 @@ static int
 reserve_canvas(Gif *g)
 PROMISE(
 	GIF_NEEDS(g)
+	needs(g->pixels != GIF_SHARED || g->kind == GIF_INDICES)
 	needs(!g->reserved)
 	writes(spot.now, g->reserved, g->canvas_room, pointer(g->line), pointer(g->marks), pointer(g->canvas), heap)
 	GIF_GIVES(g)
@@ -1238,9 +1239,12 @@ video_color(uint32_t bgra)
 	return y >> 6 << 26 | u << 16 | (y & 63) << 10 | v;
 }
 
-/* The same for four colors. The test compares both. */
+/* The same for four colors. The test compares both. A proof only knows that the word of a color depends on nothing else.
+ * Proof: trusted */
+#define WORDS_ARE(v, bgra, i) ((v).w[i] == VIDEO((bgra).w[i]) && (v).w[i] != 0)
 INLINE vec
 video_colors(vec bgra)
+PROMISE(writes() gives(WORDS_ARE(returned, bgra, 0) && WORDS_ARE(returned, bgra, 1) && WORDS_ARE(returned, bgra, 2) && WORDS_ARE(returned, bgra, 3)))
 {
 	const vec low = SPLAT32(255), r = wasm_f32x4_convert_i32x4(wasm_v128_and(wasm_u32x4_shr(bgra, 16), low));
 	const vec g = wasm_f32x4_convert_i32x4(wasm_v128_and(wasm_u32x4_shr(bgra, 8), low)), b = wasm_f32x4_convert_i32x4(wasm_v128_and(bgra, low));
@@ -1311,11 +1315,29 @@ covers_all(const Gif *g)
 /* The state of a Gif which only changes its palette */
 #define GIF_COLORED(g) needs(object(g, sizeof(Gif)) && g->header.control.transparent >= -1 && g->header.control.transparent <= 255)
 
+/* In promises: entry i of the palette has its word, if it's one of the first n. The proofs need it for four of them. */
+#define VIDEO_UP_TO(g, i, n) ((i) < 0 || (i) >= (n) || (g)->words[(i) & 255] == VIDEO((g)->known[(i) & 255]))
+#define ALL_VIDEO(g, n) (whichever(any_color, n, (g)->words[any_color] == VIDEO((g)->known[any_color])) && VIDEO_UP_TO(g, seen.entry, n) && \
+	VIDEO_UP_TO(g, (int) (spot.now & 255), n) && VIDEO_UP_TO(g, (int) (spot.kept & 255), n))
 static void
 set_words(Gif *g)
+PROMISE(
+	needs(object(g, sizeof(Gif)))
+	writes(bytes(g->words, sizeof(g->words)))
+	gives(ALL_VIDEO(g, COLORS))
+)
 {
 	for (int i = 0; i < COLORS; i += 4)
-		wasm_v128_store(g->words + i, video_colors(wasm_v128_load(g->known + i)));
+	LOOP(
+		writes(i, bytes(g->words, sizeof(g->words)))
+		keeps(i >= 0 && i <= COLORS && i % 4 == 0 && ALL_VIDEO(g, i))
+		lessens(COLORS - i)
+	)
+	{
+		vec words = video_colors(wasm_v128_load(g->known + i));
+		gif_says_words(words);
+		wasm_v128_store(g->words + i, words);
+	}
 }
 
 /* Take the palette of the frame for a canvas of indices. */
@@ -1326,8 +1348,8 @@ PROMISE(
 	needs(ANY_ENTRY)
 	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)))
 	gives(seen.entry == g->header.control.transparent || g->known[seen.entry] == palette[seen.entry])
-	gives(g->words[seen.entry] == VIDEO(g->known[seen.entry]))
-	gives(whichever(any_color, COLORS, g->words[any_color] == VIDEO(g->known[any_color])))
+	gives(g->words[seen.entry] == WORD_OF(g, g->known[seen.entry]))
+	gives(whichever(any_color, COLORS, g->words[any_color] == WORD_OF(g, g->known[any_color])))
 )
 {
 	const int transparent = g->header.control.transparent;
@@ -1418,7 +1440,7 @@ static int
 use_words(Gif *g)
 PROMISE(
 	GIF_NEEDS(g)
-	needs(g->kind == GIF_INDICES && g->canvas_room)
+	needs(g->kind == GIF_INDICES && g->pixels != GIF_SHARED && g->canvas_room)
 	needs(!FOLLOWED(g) || (AT_PLACE(g) && HAS_PIXELS(g)))
 	writes(spot.now, spot.kept)
 	writes(g->kind, g->canvas_room, g->saved_room, pointer(g->canvas), pointer(g->saved), heap)
@@ -1426,6 +1448,7 @@ PROMISE(
 	GIF_GIVES(g)
 	gives(returned == 0 || (returned == 413 && heap_can_fail))
 	gives(g->canvas_room && (g->saved_room == 0) == (before(g->saved_room) == 0))
+	gives(g->kind == (returned ? GIF_INDICES : GIF_WORDS))
 	gives(returned || (g->kind == GIF_WORDS && (!FOLLOWED(g) || (HAS_PIXELS(g) && spot.now == g->words[before(spot.now) & 255] && spot.kept == g->words[before(spot.kept) & 255]))))
 )
 {
@@ -1471,19 +1494,35 @@ PROMISE(
 	)
 	{
 		const vec colors = wasm_v128_load(palette + i), none = wasm_i32x4_eq(colors, wasm_i32x4_const_splat(0));
-		wasm_v128_store(palette + i, wasm_v128_andnot(video_colors(colors), none));
+		vec words = video_colors(colors);
+		gif_says_words(words);
+		wasm_v128_store(palette + i, wasm_v128_andnot(words, none));
 	}
 }
 
 /* From now on, the canvas of GIF_SHARED has colors. */
 static int
 use_colors(Gif *g)
+PROMISE(
+	GIF_NEEDS(g)
+	needs(g->pixels == GIF_SHARED && g->kind == GIF_INDICES && g->canvas_room)
+	needs(!FOLLOWED(g) || (AT_PLACE(g) && HAS_PIXELS(g)))
+	writes(spot.now, spot.kept)
+	writes(g->pixels, g->kind, g->canvas_room, g->saved_room, pointer(g->canvas), pointer(g->saved), heap)
+	frees(g->canvas, g->saved)
+	GIF_GIVES(g)
+	gives(returned == 0 || (returned == 413 && heap_can_fail))
+	gives(g->canvas_room && (g->saved_room == 0) == (before(g->saved_room) == 0))
+	gives(g->pixels == GIF_BGRA && (returned || g->kind == GIF_COLORS))
+	gives(returned || !FOLLOWED(g) || (HAS_PIXELS(g) && spot.now == g->words[before(spot.now) & 255] && spot.kept == g->words[before(spot.kept) & 255]))
+)
 {
+	/* If this fails, nobody goes on with the canvas. */
+	g->pixels = GIF_BGRA;
 	const int status = use_words(g);
 	if (status)
 		return status;
 	g->kind = GIF_COLORS;
-	g->pixels = GIF_BGRA;
 	return 0;
 }
 
@@ -1493,13 +1532,15 @@ static int
 prepare_video(Gif *g, Rect last)
 PROMISE(
 	GIF_NEEDS(g)
-	needs(IN_CANVAS(last, g->width, g->height) && ANY_ENTRY && NO_COLOR(g->header.control.transparent) && HAS_WORDS(g) && g->pixels == GIF_VIDEO)
+	needs(IN_CANVAS(last, g->width, g->height) && ANY_ENTRY && NO_COLOR(g->header.control.transparent) && HAS_WORDS(g) && NEW_OR_THERE(g) && (g->pixels == GIF_VIDEO || g->pixels == GIF_SHARED))
 	writes(spot.here)
-	gives(returned == 0 || (returned == 413 && heap_can_fail) || returned == GIF_OTHER)
+	gives(returned == 0 || (returned == 413 && heap_can_fail) || (returned == GIF_OTHER && before(g->pixels) == GIF_VIDEO))
 	needs(!FOLLOWED(g) || (HAS_SCREEN(g, last) && HAS_COLOR(g) && g->written == g->header.pixels && FEW_BITS(g)))
 	writes(g->replaced, g->pixels, g->kind, g->canvas_room, g->saved_room, pointer(g->canvas), pointer(g->saved), heap, whole(palette), spot.now, spot.kept)
 	GIF_GIVES(g)
-	gives(g->pixels != GIF_RGBA && (returned || !FOLLOWED(g) || g->pixels != GIF_VIDEO || g->kind != GIF_COLORS))
+	gives(g->pixels != GIF_RGBA && (returned || !FOLLOWED(g) || g->pixels == GIF_BGRA || g->kind != GIF_COLORS))
+	gives(returned || g->pixels != GIF_SHARED || g->kind == GIF_INDICES)
+	gives(before(g->pixels) == GIF_SHARED || (g->pixels != GIF_SHARED && (before(g->kind) == GIF_COLORS || g->kind != GIF_COLORS)))
 	gives(returned || (NO_COLOR(g->header.control.transparent) && HAS_WORDS(g) && (!FOLLOWED(g) || CAN_DRAW(g, last))))
 	writes(bytes(g->known, sizeof(g->known)), bytes(g->words, sizeof(g->words)))
 	frees(g->canvas, g->saved)
@@ -1547,7 +1588,7 @@ static int
 prepare_canvas(Gif *g, Rect last)
 PROMISE(
 	GIF_NEEDS(g)
-	needs(IN_CANVAS(last, g->width, g->height) && ANY_ENTRY && NO_COLOR(g->header.control.transparent) && HAS_WORDS(g))
+	needs(IN_CANVAS(last, g->width, g->height) && ANY_ENTRY && NO_COLOR(g->header.control.transparent) && HAS_WORDS(g) && NEW_OR_THERE(g))
 	needs(!FOLLOWED(g) || (HAS_SCREEN(g, last) && HAS_COLOR(g) && g->written == g->header.pixels && FEW_BITS(g)))
 	writes(g->replaced, g->pixels, g->kind, GIF_BLOCKS(g), whole(palette), spot.now, spot.kept, spot.here)
 	GIF_GIVES(g)
@@ -1557,7 +1598,8 @@ PROMISE(
 	frees(g->canvas, g->saved)
 	gives((g->saved_room == 0) == (before(g->saved_room) == 0) && (before(g->canvas_room) == 0 || g->canvas_room))
 	gives(returned || g->canvas_room)
-	gives(before(g->pixels) == GIF_VIDEO ? g->pixels != GIF_RGBA : g->pixels == before(g->pixels) && g->kind == before(g->kind))
+	gives(before(g->pixels) == GIF_VIDEO || before(g->pixels) == GIF_SHARED ? g->pixels != GIF_RGBA : g->pixels == before(g->pixels) && g->kind == before(g->kind))
+	gives(before(g->pixels) == GIF_SHARED || (g->pixels != GIF_SHARED && (before(g->kind) == GIF_COLORS || g->kind != GIF_COLORS)))
 )
 {
 	const int status = g->pixels == GIF_VIDEO || g->pixels == GIF_SHARED ? prepare_video(g, last) : 0;
@@ -1744,7 +1786,7 @@ read_next_frame(Gif *g, const uint8_t *data, int size, Rect last)
 PROMISE(
 	GIF_NEEDS(g)
 	needs(size >= 0 && size <= GIF_LARGEST && object(data, size) && IN_CANVAS(last, g->width, g->height))
-	needs(GIF_NEXT(g, data, size) && WALK_FILE(data, size) && HAS_WORDS(g) && ALL_DRAWN && (!FOLLOWED(g) || HAS_SCREEN(g, last)))
+	needs(GIF_NEXT(g, data, size) && WALK_FILE(data, size) && HAS_WORDS(g) && NEW_OR_THERE(g) && ALL_DRAWN && (!FOLLOWED(g) || HAS_SCREEN(g, last)))
 	writes(whole(&walk), whole(&spot), SEEN_INDEX)
 	gives(WALK_FILE(data, size))
 	GIF_GIVES(g)
@@ -1759,7 +1801,8 @@ PROMISE(
 	frees(g->canvas, g->saved)
 	gives((g->saved_room == 0) == (before(g->saved_room) == 0) && (before(g->canvas_room) == 0 || g->canvas_room))
 	gives(returned || g->canvas_room)
-	gives(before(g->pixels) == GIF_VIDEO ? g->pixels != GIF_RGBA : g->pixels == before(g->pixels) && g->kind == before(g->kind))
+	gives(before(g->pixels) == GIF_VIDEO || before(g->pixels) == GIF_SHARED ? g->pixels != GIF_RGBA : g->pixels == before(g->pixels) && g->kind == before(g->kind))
+	gives(before(g->pixels) == GIF_SHARED || (g->pixels != GIF_SHARED && (before(g->kind) == GIF_COLORS || g->kind != GIF_COLORS)))
 )
 {
 	const int status = read_indices(g, data, size);

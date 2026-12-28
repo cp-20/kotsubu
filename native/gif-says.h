@@ -123,9 +123,11 @@ static uint32_t video_words[__CPROVER_constant_infinity_uint];
 #define PIXEL_MARKED(g) MARKED((g)->marks + PRODUCT(any_row, MARK_WORDS((g)->width)), any_column)
 #define AT_PLACE(g) (spot.place == PRODUCT(any_row, (g)->width) + (uint32_t) any_column && spot.place < (g)->count)
 #define VIDEO(color) video_words[(uint32_t) (color)]
+/* The word of a color in the palette of a canvas with indices: in one that may become BGRA, it's the color itself. */
+#define WORD_OF(g, color) ((g)->pixels == GIF_SHARED ? (uint32_t) (color) : VIDEO(color))
 /* What stands for a color in a canvas of each kind */
 #define STANDS(g, value, color) ((g)->kind == GIF_COLORS ? (value) == (color) : (color) != 0 && ((g)->kind == GIF_WORDS ? (value) == VIDEO(color) : \
-	(value) < COLORS && (g)->known[(value) & 255] == (color) && (g)->words[(value) & 255] == VIDEO(color)))
+	(value) < COLORS && (g)->known[(value) & 255] == (color) && (g)->words[(value) & 255] == WORD_OF(g, color)))
 /* What seen_index() changes */
 #define SEEN_INDEX seen.read, seen.from, seen.color, seen.entry
 /* The index of the pixel in the last image that was read, and its color. The second one is for the
@@ -140,7 +142,7 @@ static uint32_t video_words[__CPROVER_constant_infinity_uint];
 	(g)->kind == GIF_WORDS ? palette[seen.entry] == (seen.color ? VIDEO(seen.color) : 0) && (seen.color == 0 || VIDEO(seen.color) != 0) : \
 	seen.entry == (g)->header.control.transparent || (seen.color != 0 && STANDS(g, seen.entry, seen.color)))))
 /* All words are those of the colors. */
-#define HAS_WORDS(g) ((g)->kind != GIF_INDICES || whichever(any_color, COLORS, (g)->words[any_color] == VIDEO((g)->known[any_color])))
+#define HAS_WORDS(g) ((g)->kind != GIF_INDICES || whichever(any_color, COLORS, (g)->words[any_color] == WORD_OF(g, (g)->known[any_color])))
 /* Each pixel is only read here. Many places in memory cost the proofs a lot. */
 #define HAS_PIXELS(g) (((g)->canvas_room == 0 || PIXEL(g, (g)->canvas) == spot.now) && ((g)->saved_room == 0 || PIXEL(g, (g)->saved) == spot.kept))
 /* The last frame can be removed: the definition's screen without it is there. */
@@ -149,13 +151,16 @@ static uint32_t video_words[__CPROVER_constant_infinity_uint];
 #define HAS_BELOW(g, last) ((g)->disposal == PREVIOUS ? (g)->saved_room && STANDS(g, spot.kept, seen.below) && (HIT(last) || spot.kept == spot.now) : \
 	seen.below == (CLEARED(g, last) ? 0 : seen.shown) && \
 	((g)->saved_room == 0 || IN_SPAN((g)->stale, any_row) || (!CLEARED(g, last) && spot.kept == spot.now)))
-/* Only a canvas for video has other numbers than colors. */
-#define RIGHT_KIND(g) ((g)->pixels != GIF_VIDEO ? (g)->kind == GIF_COLORS && !(g)->replaced : (g)->canvas_room == 0 || (g)->kind != GIF_COLORS)
+/* Only a canvas for video or with shared colors has other numbers than colors. */
+#define RIGHT_KIND(g) ((g)->pixels == GIF_VIDEO ? (g)->canvas_room == 0 || (g)->kind != GIF_COLORS : \
+	(g)->pixels == GIF_SHARED ? (g)->canvas_room == 0 || (g)->kind == GIF_INDICES : (g)->kind == GIF_COLORS && !(g)->replaced)
 /* Between two frames, the canvas shows what the definition says. */
 #define HAS_SCREEN(g, last) (AT_PLACE(g) && HAS_PIXELS(g) && (!(g)->empty || seen.below == 0) && RIGHT_KIND(g) && ((g)->canvas_room ? \
 	STANDS(g, spot.now, seen.shown) && HAS_BELOW(g, last) : \
 	(g)->kind == GIF_COLORS && seen.shown == 0 && seen.below == 0 && (g)->empty && (g)->disposal <= KEEP))
-#define GIF_SEEN(g) (HAS_WORDS(g) && ALL_DRAWN && (!FOLLOWED(g) || HAS_SCREEN(g, (g)->header.rect)))
+/* A canvas without memory is a new one. */
+#define NEW_OR_THERE(g) ((g)->canvas_room || (g)->kind == GIF_COLORS)
+#define GIF_SEEN(g) (HAS_WORDS(g) && NEW_OR_THERE(g) && ALL_DRAWN && (!FOLLOWED(g) || HAS_SCREEN(g, (g)->header.rect)))
 /* No image is missing on the canvas, or only the last one. */
 #define ALL_DRAWN (WALK_LOST || seen.drawn == walk.images)
 #define NEXT_TO_DRAW (WALK_LOST || (seen.read == walk.images && seen.drawn + 1 == walk.images))

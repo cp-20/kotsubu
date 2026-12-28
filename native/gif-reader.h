@@ -115,6 +115,7 @@ typedef struct {
 #define GIF_HEADER(g, head) (GIF_RECT((head).rect, (g)->width, (g)->height) && (head).pixels == PRODUCT((head).rect.h, (head).rect.w) && \
 	(head).pixels <= (g)->count && (head).control.transparent >= -1 && (head).control.transparent <= 255 && (head).data >= 0)
 #define GIF_STATE(g) (GIF_HEADER(g, (g)->header) && ((g)->kind == GIF_COLORS || (g)->kind == GIF_INDICES || (g)->kind == GIF_WORDS) && (g)->written <= (g)->header.pixels && (g)->position >= 0 && \
+	((g)->pixels != GIF_SHARED || (g)->canvas_room == 0 || (g)->kind == GIF_INDICES) && \
 	(g)->position <= GIF_LARGEST + 256 && (g)->stale.start >= 0 && (g)->stale.start <= (g)->stale.end && (g)->stale.end <= (g)->height && \
 	((g)->reserved ? (g)->canvas_room == GIF_BYTES(g) + GIF_BEHIND : (g)->canvas_room == 0) && \
 	((g)->saved_room == 0 || ((g)->saved_room == GIF_BYTES(g) && (g)->canvas_room)))
@@ -198,7 +199,7 @@ PROMISE(
 int gif_reserve(Gif *g, int restores)
 PROMISE(
 	GIF_NEEDS(g)
-	needs(GIF_SEEN(g) && g->pixels != GIF_VIDEO)
+	needs(GIF_SEEN(g) && g->pixels != GIF_VIDEO && g->pixels != GIF_SHARED)
 	writes(GIF_BLOCKS(g) GIF_FOLLOWS)
 	GIF_GIVES(g)
 	gives(returned == 0 || (returned == 413 && heap_can_fail))
@@ -230,11 +231,19 @@ PROMISE(
 	frees(g->canvas, g->saved)
 	gives(returned || (g->canvas_room && IN_CANVAS(frame->changed, g->width, g->height)))
 	gives(before(g->canvas_room) == 0 || g->canvas_room)
-	gives(before(g->pixels) == GIF_VIDEO || (g->pixels == before(g->pixels) && g->kind == before(g->kind)))
+	gives(before(g->pixels) == GIF_VIDEO || before(g->pixels) == GIF_SHARED || (g->pixels == before(g->pixels) && g->kind == before(g->kind)))
+	gives(before(g->pixels) == GIF_SHARED || (g->pixels != GIF_SHARED && (before(g->kind) == GIF_COLORS || g->kind != GIF_COLORS)))
 );
 /* Turn a canvas of GIF_SHARED that still has indices into one of GIF_VIDEO, without reading a frame again. The canvas and its
  * marks stay as they are, and the words become those of video_color(). Returns 0 if it has colors already. */
-int gif_to_video(Gif *g);
+int gif_to_video(Gif *g)
+PROMISE(
+	GIF_NEEDS(g)
+	needs(GIF_SEEN(g))
+	writes(g->pixels, bytes(g->words, sizeof(g->words)))
+	gives(GIF_STATE(g) && GIF_SEEN(g))
+	gives(returned ? before(g->pixels) == GIF_SHARED && g->pixels == GIF_VIDEO && g->kind == GIF_INDICES : g->pixels == before(g->pixels))
+);
 /* The same for the first frame, but without a canvas: gif_row() writes its
  * rows, before any other file is read. This takes a sixth of the memory. */
 int gif_read_rows(Gif *g, const uint8_t *data, size_t size)
