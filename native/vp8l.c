@@ -52,11 +52,13 @@ buffer_reserve(Buffer *b, size_t more)
 }
 
 Vp8l *
-vp8l_new(int ignore_hidden)
+vp8l_new(int ignore_hidden, enum Effort effort)
 {
 	Vp8l *const v = calloc(1, sizeof(Vp8l));
-	if (v && ignore_hidden)
-		v->clear_below = 1u << 24;
+	if (v) {
+		v->effort = effort;
+		v->clear_below = ignore_hidden ? 1u << 24 : 0;
+	}
 	return v;
 }
 

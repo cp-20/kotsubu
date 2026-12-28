@@ -1389,6 +1389,7 @@ png_movie_new(const PngPicture *canvas)
 	m->canvas = m->writer.from = *canvas;
 	m->writer.stride = 4 * (size_t) canvas->w;
 	m->writer.most = MOST_MOVIE - EMPTY_CHUNK;
+	m->writer.patient = canvas->effort == EFFORT_SMALL;
 	check_state(m);
 	return m;
 }
@@ -1512,7 +1513,10 @@ PROMISE(
 		c.crc = crc_of(c.crc, data, sizeof(data));
 		return output_write(w->out, data, sizeof(data)) && finish_chunk(&c, w->out) && w->out->size <= w->most;
 	}
-	return write_data(w, c, r.w * r.h <= SMALL) && w->out->size <= w->most;
+	/* With patience, a frame gets the same time as a still picture. */
+	if (w->patient)
+		choose_way(w);
+	return write_data(w, c, !w->patient && r.w * r.h <= SMALL) && w->out->size <= w->most;
 }
 
 /* ---- Only what changed ---- */
@@ -1673,15 +1677,18 @@ static int
 takes_more(Writer *w, size_t bytes)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->kind != PALETTE && TARGET(w))
-	writes(w->enough, NEW_DATA(w))
+	writes(w->enough, w->patient, NEW_DATA(w))
 	gives(SAME_BUFFERS(w->deflater))
 )
 {
 	const int small = w->from.w * w->from.h <= SMALL;
-	/* These sizes are without the start and the checksum of a stream. */
+	const int patient = w->patient;
+	/* These sizes are without the start and the checksum of a stream. And patience can't stop at a limit. */
+	w->patient = 0;
 	w->enough = bytes - 6;
 	const int more = size_of(w, small ? EACH_ROW : IN_GROUPS) == SIZE_MAX && (!small || size_of(w, NO_FILTER) == SIZE_MAX);
 	w->enough = 0;
+	w->patient = patient;
 	return more;
 }
 

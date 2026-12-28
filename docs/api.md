@@ -219,6 +219,8 @@ write the pixels:
   all formats, smaller pictures are made with a shorter filter, so they have slightly other pixels.
 - With `"small"`, drawings are 1 to 3 % smaller, and take 20 to 40 % more time. A single one can get
   about 1 % larger. This only changes pictures with up to 256 colors that aren't tiny.
+- In animations, `"fast"` takes 8 to 13 % less time, and files are 1 to 4 % larger. With `"small"`, each
+  frame gets as much time as a still picture: screen recordings are 2 to 9 % smaller, and take 30 to 65 % more time.
 
 **WebP** has two ways to store a picture: without losses, and with losses, which is
 usually smaller for photos.
@@ -232,6 +234,10 @@ usually smaller for photos.
   sometimes be smaller. If you need exact pixels, use Q100 or `lossless: true`.
 - An animation below Q100 can have both kinds of frames. Small differences to the frame
   before can be left out, also if a frame itself is stored without losses.
+- With `effort: "small"`, each frame of a lossless animation is searched like a still picture. Screen
+  recordings then take 12 % fewer bytes in their own size and 4 to 5 % fewer at a width of 360 pixels, but
+  1.6 to 2.4 times as much time. Without a resize, `"fast"` doesn't change these animations: the usual way
+  is the fastest already.
 - If there is too little memory for a lossy file, it can also become lossless.
 
 "Without losses" is about the resized pixels with 8 bits for each channel. Resizing

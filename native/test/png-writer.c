@@ -440,7 +440,7 @@ check_movie(void)
 	const int busy = some(2);
 	for (int i = 0; i < 256; i++)
 		palette[i] = any_color() | (busy ? 0xffu << 24 : 0);
-	const PngPicture p = { .pixels = (uint8_t *) canvas, .w = w, .h = h };
+	const PngPicture p = { .pixels = (uint8_t *) canvas, .w = w, .h = h, .effort = some(3) };
 	Expected all[8];
 	Output out = { 0 };
 	PngMovie *const m = png_movie_new(&p);

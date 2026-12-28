@@ -400,6 +400,39 @@ test("the effort changes how long lossless WebP files of drawings are, but no pi
     }
 });
 
+test("the effort also changes animations without losses, but no pixel of a frame", async () => {
+    // Discs with smooth edges on a gradient, or on one color. One moves, and in the last frame, only one pixel is new.
+    const w = 420, h = 300, colors = Array.from({ length: 160 }, (_, i) => i < 64 ? [4 * i, 90 + i, 255 - 3 * i] : [i, 255 - i, (i * 37) & 255]);
+    for (const plain of [0, 1]) {
+        const frame = step => {
+            const indices = Uint8Array.from({ length: w * h }, (_, i) => plain ? 7 : (i % w >> 3) + (Math.floor(i / w) >> 5));
+            for (let k = 0; k < 40; k++) {
+                const x0 = (k * 7919 + 30 + (k % 4 ? 0 : 9 * step)) % w, y0 = (k * 6271 + 50) % h, r = 8 + k * 37 % 40;
+                for (let y = Math.max(0, y0 - r); y < Math.min(h, y0 + r); y++) for (let x = Math.max(0, x0 - r); x < Math.min(w, x0 + r); x++) {
+                    const cover = Math.round(Math.min(1, Math.max(0, r - Math.hypot(x - x0, y - y0))) * 4);
+                    if (cover) indices[y * w + x] = 64 + 4 * (k % 24) + cover - 1;
+                }
+            }
+            return { x: 0, y: 0, w, h, gone: 1, delay: 5, indices };
+        };
+        const frames = [0, 1, 2, 2].map(frame);
+        frames[3].indices[5 * w + 5] ^= 1;
+        const file = gifOf(w, h, colors, frames), screens = async data => sharp((await full.convert(data, { format: "webp", quality: 100 })).data, { animated: true }).ensureAlpha().raw().toBuffer();
+        const source = await sharp(file, { animated: true }).ensureAlpha().raw().toBuffer();
+        for (const format of ["png", "webp"]) {
+            const [fast, usual, small] = await Promise.all(["fast", "balanced", "small"].map(async effort => (await full.convert(file, { format, quality: 100, effort })).data));
+            const lengths = `${format} ${plain}: ${fast.length}, ${usual.length}, ${small.length} bytes`;
+            for (const data of [fast, usual, small]) {
+                assert.equal((await full.metadata(data)).frames, 4, lengths);
+                assert((await screens(data)).equals(source), lengths);
+            }
+            assert(small.length < usual.length, lengths);
+            // The usual way for frames of WebP files is the fastest one already.
+            assert(format === "webp" ? Buffer.from(fast).equals(Buffer.from(usual)) : fast.length > usual.length && fast.length <= 1.3 * usual.length, lengths);
+        }
+    }
+});
+
 test("results with any options do not depend on what was converted before", async () => {
     const photo = Buffer.from((await full.convert(png(73, 47, true), { format: "jpeg" })).data);
     const files = [png(73, 47, true), photo, movie(), svg];

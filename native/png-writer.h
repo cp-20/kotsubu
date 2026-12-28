@@ -11,7 +11,7 @@ typedef struct {
 	int w, h;
 	const uint8_t *profile;        /* the ICC profile for RGB, if it has a size */
 	size_t profile_size;
-	enum Effort effort;            /* Animations don't look at it. */
+	enum Effort effort;
 } PngPicture;
 
 /* Returns 0 if there is not enough memory. No side is longer than 8192. */

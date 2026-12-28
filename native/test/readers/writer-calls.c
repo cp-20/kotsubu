@@ -62,7 +62,7 @@ main(void)
 	for (size_t i = 0; i < 33; i++)
 		hidden[i] = 10;
 	buffer("mask_write", mask_write(hidden, 516, 1, &b), &b);
-	Vp8l *v = vp8l_new(0);
+	Vp8l *v = vp8l_new(0, EFFORT_BALANCED);
 	if (!v)
 		abort();
 	uint8_t alpha[] = { 73 };

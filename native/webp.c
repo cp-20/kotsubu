@@ -196,7 +196,7 @@ PROMISE(
 	vp8_tuning(&tuning, config->quality);
 	tuning.effort = config->effort;
 	Vp8 *const vp8 = vp8_new(&tuning);
-	Vp8l *const vp8l = vp8 ? vp8l_new(0) : NULL;
+	Vp8l *const vp8l = vp8 ? vp8l_new(0, config->effort) : NULL;
 	*l = (Lossy) { 0 };
 	if (!vp8l) {
 		vp8_free(vp8);
@@ -704,11 +704,10 @@ PROMISE(
 {
 	const int w = img->width, h = img->height;
 	(void) picture_size(w, h);
-	Vp8l *v = vp8l_new(!img->lossless);
+	Vp8l *v = vp8l_new(!img->lossless, img->effort);
 	Buffer b = { 0 };
 	int status = 413;
 	if (v && buffer_reserve(&b, 12)) {
-		v->effort = img->effort;
 		b.size = 12;
 		status = add_chunk(v, img->frame, 4 * w, w, h, 1, ANY_PICTURE, &b);
 	}
@@ -1771,8 +1770,8 @@ too_large(Queued q, size_t size)
 	return FRAME_HEAD + size > (size_t) largest_frame(q.rect.w, q.rect.h);
 }
 
-/* A search takes too long for each frame, but the first one is often larger than all others together. If there isn't
- * enough memory for it, do without. And later frames don't need as much. */
+/* A search takes too long for each frame, unless the caller wants the smallest file. But the first one is often larger
+ * than all others together. If there isn't enough memory for it, do without. And later frames don't need as much. */
 static int
 add_frame_chunk(Vp8l *v, const uint8_t *pixels, int stride, int w, int h, int search, Buffer *out)
 PROMISE(
@@ -1813,7 +1812,7 @@ PROMISE(
 		return repeat_frame(m, q, m->frames);
 	m->coded.size = 0;
 	picture_facts(stride, w, h);
-	const int search = !m->frames && vp8l_repeats((const uint32_t *) pixels, stride / 4, w, h);
+	const int search = v->effort == EFFORT_SMALL || (!m->frames && vp8l_repeats((const uint32_t *) pixels, stride / 4, w, h));
 	if (add_frame_chunk(v, pixels, stride, w, h, search, &m->coded)) {
 		free(m->coded.data);
 		m->coded = (Buffer) { 0 };
@@ -2212,6 +2211,14 @@ PROMISE(
 	m->mixed = NULL;
 }
 
+/* How long to look at each frame. More time also takes more memory, which a careful attempt may not have. */
+static enum Effort
+frame_effort(const Movie *m)
+PROMISE(needs(object(m, sizeof(Movie))) writes())
+{
+	return m->careful && m->config.effort == EFFORT_SMALL ? EFFORT_BALANCED : m->config.effort;
+}
+
 /* What the first frame decides. Returns an HTTP status, or 0. */
 static int
 begin(Movie *m, const Image *img)
@@ -2226,7 +2233,8 @@ begin(Movie *m, const Image *img)
 			m->before = calloc(size, 1);
 			m->remembers = m->before != NULL;
 		}
-		m->vp8l = vp8l_new(!img->lossless);
+		/* The quick way for frames has nothing to leave out. */
+		m->vp8l = vp8l_new(!img->lossless, frame_effort(m) == EFFORT_SMALL ? EFFORT_SMALL : EFFORT_BALANCED);
 		m->codes = m->vp8l != NULL;
 		if (!m->codes || (!m->brief && !m->remembers))
 			return 413;
@@ -3423,7 +3431,7 @@ PROMISE(
 	writes(whole(m), heap)
 )
 {
-	const PngPicture canvas = { .pixels = img->frame, .w = img->width, .h = img->height };
+	const PngPicture canvas = { .pixels = img->frame, .w = img->width, .h = img->height, .effort = frame_effort(m) };
 	exchanged(img->width, img->height);
 	open_movie(BETWEEN_CALLS, m);
 	if (!m->has_png) {

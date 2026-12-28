@@ -161,7 +161,7 @@ main(int argc, char **argv)
 	enum { SIZES = sizeof(sizes) / sizeof(*sizes), COUNTS_OF = sizeof(counts) / sizeof(*counts) };
 	char name[100];
 	uint32_t *const pixels = malloc(1200 * 500 * sizeof(uint32_t));
-	writer = vp8l_new(0);
+	writer = vp8l_new(0, EFFORT_BALANCED);
 	for (int i = 0; i < 16 * SIZES + n; i++) {
 		const int random = i >= 16 * SIZES, kind = random ? some(16) : i / SIZES;
 		const int w = random ? 100 + some(1000) : sizes[i % SIZES][0], h = random ? 40 + some(400) : sizes[i % SIZES][1];

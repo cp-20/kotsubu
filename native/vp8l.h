@@ -88,7 +88,7 @@ anything(any_slot);
 	(v)->tokens_room == 0 && (v)->scratch_room == 0 && (v)->mask_size == 0 && VP8L_COUNT(v))
 
 /* A palette chosen by the encoder can treat all transparent pixels alike. */
-Vp8l *vp8l_new(int ignore_hidden)
+Vp8l *vp8l_new(int ignore_hidden, enum Effort effort)
 PROMISE(
 	needs(1)
 	writes(heap)

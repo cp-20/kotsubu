@@ -833,7 +833,7 @@ check_hidden(int count)
 	static const uint8_t alphas[] = { 0, 0, 1, 2, 254, 255, 255, 255 };
 	uint32_t pixels[60 * 60], palette[300];
 	Vp8l *const usual = encoder;
-	encoder = vp8l_new(1);
+	encoder = vp8l_new(1, EFFORT_BALANCED);
 	for (int k = 0; k < count; k++) {
 		const int w = 1 + some(60), h = 1 + some(60), n = 1 + some(some(2) ? 12 : 300);
 		for (int i = 0; i < n; i++)
@@ -858,7 +858,7 @@ check_many_pictures(void)
 	uint32_t pixels[SIDE * SIDE];
 	Vp8l *const usual = encoder;
 	for (int search = 0; search < 2; search++) {
-		encoder = vp8l_new(0);
+		encoder = vp8l_new(0, EFFORT_BALANCED);
 		for (int k = 0; k < 2; k++) {
 			for (int i = 0; i < SIDE * SIDE; i++)
 				pixels[i] = 0xff000000 | (k ? 199 - i % 150 : i % 200) * 0x030507;
@@ -946,7 +946,7 @@ int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 3000);
-	encoder = vp8l_new(0);
+	encoder = vp8l_new(0, EFFORT_BALANCED);
 	for (int i = 0; i < 20 * n; i++)
 		color_changes();
 	for (int i = 0; i < n; i++) {
