@@ -201,6 +201,10 @@ This doesn't change the pixels. It makes photos about 1 % smaller, but takes 3 t
 time. `"small"` always does it, `"fast"` never, and `"balanced"` up to 409,600 pixels
 (640 × 640). Screenshots and drawings are often a bit smaller without it.
 
+To write JPEG files even faster from Q90 on, also set `colors: "simple"`. At Q90 and widths of
+360 to 1000 pixels, photos then take 15 to 30 % less time and about 10 % fewer bytes, but lose
+fine details of the colors. Screenshots and drawings take 1 to 9 % less time.
+
 With `"jpeg"`, a picture without any color becomes a grayscale JPEG file if that is
 shorter. It shows exactly the same, but some programs treat such files in another way:
 Pillow opens them in mode `L` instead of `RGB`, and getRGB() of Java's ImageIO returns
@@ -227,7 +231,8 @@ transparent pixel isn't kept.
 
 **Colors.** Lossy WebP, and JPEG below Q90, store the brightness of each pixel, but
 only one color for 2 × 2 pixels. From Q90 on, a JPEG file has the color of each pixel.
-This can make colored edges cleaner, and the file larger.
+This can make colored edges cleaner, and the file larger. With `colors: "simple"`, colors
+in JPEG files are only as fine as at Q89, also from Q90 on.
 
 **The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
 are different. So the same number doesn't give the same file as another program.
