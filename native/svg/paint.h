@@ -195,6 +195,7 @@ typedef struct {
 	uint32_t *cells;
 	int count;                  /* of the cells, enough for a row of any canvas */
 	uint32_t *row;              /* MOST_SIDE pixels */
+	Edges kept;                 /* of the shape that is painted now */
 } Brush;
 
 #define BRUSH(b) (object(b, sizeof(Brush)) && BRUSH_MEMORY(b))

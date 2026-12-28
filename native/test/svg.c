@@ -637,6 +637,53 @@ opposites(void)
 	free(c.cells);
 }
 
+/* Lines that are kept and then drawn in bands of rows are the same as if they are drawn at once. Without enough room
+ * for them, this is known. */
+static void
+bands(void)
+{
+	Cover all = new_cover(1 + some(30), 1 + some(60)), keeps = all;
+	Edges k = { 0 };
+	keeps.kept = &k;
+	keeps.cells = NULL;
+	keeps.crisp = all.crisp = !some(4);
+	/* Rarely, there isn't enough memory for them. */
+	const int full = !some(8), n = 2 + (full || some(99) ? some(40) : some(4000));
+	if (full)
+		k = (Edges) { .edges = malloc(sizeof(Edge) * MOST_EDGES), .count = MOST_EDGES - some(20), .room = MOST_EDGES };
+	const int before = k.count;
+	const double beyond = some(3) ? 9 : 1e7;
+	for (int i = 0; i < n; i++) {
+		const Point p = { real(-beyond, all.width + beyond), some(3) ? real(-beyond, all.height + beyond) : some(all.height + 1) };
+		Cover *const both[] = { &all, &keeps };
+		const int line = i && some(6);
+		for (int j = 0; j < 2; j++)
+			if (line)
+				cover_line(both[j], p);
+			else
+				cover_move(both[j], p);
+	}
+	cover_close(&all);
+	cover_close(&keeps);
+	if (k.count > k.room || k.count < before || (k.lost && k.count < MOST_EDGES))
+		fail("%d lines in room for %d", k.count, k.room);
+	for (int top = 0, rows; top < all.height && !full; top += rows) {
+		rows = 1 + some(all.height - top);
+		Cover part = new_cover(all.width, rows);
+		part.crisp = all.crisp;
+		cover_kept(&part, &k, top);
+		for (int y = 0; y < rows; y++)
+			for (int x = 0; x < all.width; x++)
+				if (part.cells[y * (all.width + 2) + x] != all.cells[(top + y) * (all.width + 2) + x])
+					fail("kept lines: cell %d %d of %d %d is different in the rows from %d on", x, top + y, all.width, all.height, top);
+				else if (part.cells[y * (all.width + 2) + x] && (y < part.drawn.top || y >= part.drawn.bottom || x < part.drawn.left || x >= part.drawn.right))
+					fail("kept lines: cell %d %d is outside of what is drawn", x, y);
+		free(part.cells);
+	}
+	free(k.edges);
+	free(all.cells);
+}
+
 static void
 curves(void)
 {
@@ -1392,6 +1439,37 @@ files(void)
 	}
 }
 
+/* A shape in several bands of rows, whose lines are kept, and with so many more that they aren't. Those lead there and
+ * back, so both have the same pixels. */
+static void
+too_many_lines(void)
+{
+	enum { WIDTH = 900, HEIGHT = 300, MORE = MOST_EDGES / 2 + 1 };
+	static const char start[] = "<svg xmlns='http://www.w3.org/2000/svg' width='900' height='300'><path fill-rule='evenodd' d='"
+		"M9 5L850 40L700 299L20 280ZM100 20L800 200L30 260ZM400 9", end[] = "'/></svg>";
+	Drawing g[2];
+	for (int i = 0; i < 2; i++) {
+		char *const file = malloc(sizeof(start) + sizeof(end) + 5 * MORE), *to = file + sizeof(start) - 1;
+		memcpy(file, start, sizeof(start) - 1);
+		for (int k = 0; i && k < MORE; k++, to += 5)
+			memcpy(to, "v9v-9", 5);
+		memcpy(to, end, sizeof(end) - 1);
+		const int status = open_drawing(&g[i], file, (size_t) (to - file) + sizeof(end) - 1, WIDTH, HEIGHT, DRAW_PIXELS);
+		if (status || g[i].status || !g[i].pixels)
+			fail("too many lines: %d %d", status, g[i].status);
+	}
+	int drawn = 0;
+	for (int k = 0; g[0].pixels && g[1].pixels && k < WIDTH * HEIGHT; k++) {
+		drawn += g[0].pixels[k] != 0;
+		if (g[0].pixels[k] != g[1].pixels[k])
+			fail("too many lines: %d %d is %08x instead of %08x", k % WIDTH, k / WIDTH, g[1].pixels[k], g[0].pixels[k]);
+	}
+	if (drawn < WIDTH * HEIGHT / 9)
+		fail("too many lines: only %d pixels", drawn);
+	close_drawing(&g[0]);
+	close_drawing(&g[1]);
+}
+
 /* What takes long has its price each time, so that no file can have as much of
  * it as it likes. The content is repeated after what comes before it. */
 static void
@@ -2120,6 +2198,7 @@ main(int argc, char **argv)
 	files();
 	outline_room();
 	prices();
+	too_many_lines();
 	large_box();
 	wide_layers();
 	cleaned();
@@ -2138,6 +2217,7 @@ main(int argc, char **argv)
 			styles_of_files();
 			polygons();
 			opposites();
+			bands();
 			curves();
 			damages();
 			selectors();

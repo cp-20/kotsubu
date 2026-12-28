@@ -22,6 +22,20 @@ typedef struct {
 	int x, y;                   /* the same place as now */
 } Drawn;
 
+/* A line of an outline, in places */
+typedef struct {
+	int x, y, x2, y2;
+} Edge;
+
+/* The lines of an outline which are drawn later, one band of rows after the other */
+typedef struct {
+	Edge *edges;
+	int count, room;
+	int lost;                   /* There wasn't room for all of them. */
+} Edges;
+
+enum { MOST_EDGES = 1 << 17 };
+
 typedef struct {
 	/* Rows with width + 2 cells. The outline adds to them how much more of a
 	 * pixel is covered than of the one on its left. So the sum of all cells in
@@ -32,6 +46,7 @@ typedef struct {
 	int crisp;                  /* Pixels are covered if their middle is. */
 	Work spent, most;           /* what the edges cost so far, and when to stop */
 	Drawn drawn;
+	Edges *kept;                /* where to put the lines instead of drawing them, or NULL */
 } Cover;
 
 /* Everything that a proof has to know */
@@ -72,6 +87,8 @@ PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
  * closed. */
 void cover_edge(Cover *c, Point from, Point to)
 PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));
+/* Draw the lines that were kept in the rows from `top` on, and forget those which end there. */
+void cover_kept(Cover *c, Edges *k, int top);
 /* Curves with one or two controls */
 void cover_quad(Cover *c, Point control, Point to)
 PROMISE(needs(COVER(c) && INSIDE(c)) writes(COVER_STATE(c)) gives(INSIDE(c)));

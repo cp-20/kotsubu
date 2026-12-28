@@ -62,6 +62,7 @@ close_brush(Brush *b)
 {
 	free(b->cells);
 	free(b->row);
+	free(b->kept.edges);
 	*b = (Brush) { 0 };
 }
 
@@ -872,9 +873,34 @@ pixels_of(const Drawn *d)
 	return d->left < d->right && d->top < d->bottom ? (uint64_t) (d->right - d->left) * (uint64_t) (d->bottom - d->top) : 0;
 }
 
-/* Paint what is in a part with not more cells than the brush has. */
+/* Draw the outline of a shape, or the area of a line along it. */
 static void
-paint_band(Canvas *c, Brush *b, const Shape *s, const Ink *ink, int left, int top, int width, int height, Work *work)
+cover_shape(Cover *c, const Shape *s, int left, int top)
+{
+	Transform place = s->place;
+	place.e -= left;
+	place.f -= top;
+	if (s->line)
+		cover_stroke(c, s->outline, s->line, &place);
+	else
+		cover_outline(c, s->outline, &place);
+}
+
+/* Follow an outline once for all bands of an area, which has at most MOST_SIDE rows. Returns whether there is room for its lines. */
+static int
+keep_shape(Brush *b, const Shape *s, Area area, Work *work)
+{
+	b->kept.count = b->kept.lost = 0;
+	Cover cover = { .cells = b->cells, .width = area.right - area.left, .height = area.bottom - area.top, .crisp = s->crisp, .most = *work, .kept = &b->kept };
+	cover_shape(&cover, s, area.left, area.top);
+	spend(work, cover.spent);
+	return !b->kept.lost;
+}
+
+/* Paint what is in a part with not more cells than the brush has. Its lines can be known already: `down` is how far it is
+ * below their first row. */
+static void
+paint_band(Canvas *c, Brush *b, const Shape *s, const Ink *ink, int left, int top, int width, int height, Edges *kept, int down, Work *work)
 PROMISE(
 	needs(CANVAS(c) && c->pixels && BRUSH(b) && SHAPE(s) && INK(ink) && PLACED(c, left, top, width) && FITS(width, height, b->count))
 	needs(object(work, sizeof(Work)))
@@ -882,13 +908,12 @@ PROMISE(
 )
 {
 	Cover cover = { .cells = b->cells, .width = width, .height = height, .crisp = s->crisp, .most = *work };
-	Transform place = s->place;
-	place.e -= left;
-	place.f -= top;
-	if (s->line)
-		cover_stroke(&cover, s->outline, s->line, &place);
-	else
-		cover_outline(&cover, s->outline, &place);
+	if (kept) {
+		cover_begin(&cover);
+		cover_kept(&cover, kept, down);
+	} else {
+		cover_shape(&cover, s, left, top);
+	}
 	spend(work, cover.spent + price_of(ink) * pixels_of(&cover.drawn));
 	for (int row = cover.drawn.top; row < cover.drawn.bottom; row++)
 	LOOP(
@@ -908,7 +933,9 @@ PROMISE(
 	writes(whole(b->cells), whole(b->row), whole(c->pixels), *work)
 )
 {
-	const int width = area.right - area.left;
+	const int width = area.right - area.left, height = area.bottom - area.top;
+	const int several = rows_that_fit(b->count, width, height) < height && height <= MOST_SIDE;
+	Edges *const kept = several && keep_shape(b, s, area, work) ? &b->kept : NULL;
 	for (int top = area.top, rows; top < area.bottom && *work; top += rows)
 	LOOP(
 		writes(top, rows, whole(b->cells), whole(b->row), whole(c->pixels), *work)
@@ -917,7 +944,7 @@ PROMISE(
 	)
 	{
 		rows = rows_that_fit(b->count, width, area.bottom - top);
-		paint_band(c, b, s, ink, area.left, top, width, rows, work);
+		paint_band(c, b, s, ink, area.left, top, width, rows, kept, top - area.top, work);
 	}
 }
 

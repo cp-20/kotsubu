@@ -1,5 +1,6 @@
 #include "cover.h"
 #include <math.h>
+#include <stdlib.h>
 
 static inline int
 least(int a, int b)
@@ -130,6 +131,34 @@ PROMISE(needs(left <= right) writes() gives(returned >= left && returned <= righ
 	return between(left, (int) ((int64_t) exact >> 24), right);
 }
 
+/* Make room for more lines. Returns whether there is some. */
+static int
+more_edges(Edges *k)
+{
+	const int room = k->room ? 2 * k->room : 1 << 10;
+	Edge *const edges = room <= MOST_EDGES ? realloc(k->edges, sizeof(Edge) * (size_t) room) : NULL;
+	if (!edges)
+		return 0;
+	k->edges = edges;
+	k->room = room;
+	return 1;
+}
+
+/* Keep a line unless it is above or below all rows. */
+static inline void
+keep_line(Cover *c, int x, int y, int x2, int y2)
+{
+	Edges *const k = c->kept;
+	c->spent += PRICE_EDGE;
+	if (k->lost || y == y2 || most(y, y2) <= 0 || least(y, y2) >= c->height * PLACES)
+		return;
+	if (k->count >= k->room && !more_edges(k)) {
+		k->lost = 1;
+		return;
+	}
+	k->edges[k->count++] = (Edge) { x, y, x2, y2 };
+}
+
 static void
 add_line(Cover *c, int x, int y, int x2, int y2)
 PROMISE(
@@ -139,6 +168,10 @@ PROMISE(
 )
 {
 	int sign = 1;
+	if (c->kept) {
+		keep_line(c, x, y, x2, y2);
+		return;
+	}
 	if (y > y2) {
 		const int left = x, top = y;
 		x = x2;
@@ -200,6 +233,21 @@ cover_begin(Cover *c)
 	c->drawn.top = c->height;
 	c->drawn.right = c->drawn.bottom = c->drawn.x = c->drawn.y = 0;
 	c->drawn.start = c->drawn.now = (Point) { 0, 0 };
+}
+
+void
+cover_kept(Cover *c, Edges *k, int top)
+{
+	const int above = top * PLACES, below = above + c->height * PLACES;
+	int left = 0;
+	for (int i = 0; i < k->count; i++) {
+		const Edge e = k->edges[i];
+		if (least(e.y, e.y2) < below)
+			add_line(c, e.x, e.y - above, e.x2, e.y2 - above);
+		if (most(e.y, e.y2) > below)
+			k->edges[left++] = e;
+	}
+	k->count = left;
 }
 
 void
