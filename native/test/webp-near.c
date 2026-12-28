@@ -199,7 +199,7 @@ drift(const Pixel *all, int w, int h, int left, int top)
 }
 
 /* The sum of the squares of all changes in a square: for each pixel, that of its brightness or one of its two colors, whichever is the
- * largest, as one sees it, rounded up */
+ * largest, as one sees it, in 1/255 and rounded up */
 static int
 changes(const Pixel *all, int w, int h, int left, int top)
 {
@@ -211,7 +211,7 @@ changes(const Pixel *all, int w, int h, int left, int top)
 			for (int k = 0; k < 3; k++)
 				far[k] = channel(b, k) * channel(b, 3) - channel(a, k) * channel(a, 3);
 			const long light = 114 * far[0] + 587 * far[1] + 299 * far[2];
-			sum += (int) ceil(pow(fmax(labs(light) / 255e3, fmax(labs(1000 * far[0] - light) / 451860., labs(1000 * far[2] - light) / 357510.)), 2));
+			sum += (int) ceil(255 * pow(fmax(labs(light) / 255e3, fmax(labs(1000 * far[0] - light) / 451860., labs(1000 * far[2] - light) / 357510.)), 2));
 		}
 	return sum;
 }
@@ -264,18 +264,18 @@ check(int w, int h, int way, int quality)
 	double seen = 0;
 	for (int i = 0; i < n; i++)
 		seen += channel(old[i], 3) * channel(old[i], 3);
-	double left = most_changes(0, quality) * seen / 65025;
+	double left = most_changes(0, quality) * seen / 255;
 	if (fabs(left - round(left)) < 1e-7)
 		goto done; /* it depends on how numbers are rounded */
 	/* The new pixels: those colors, except for squares that would change too much */
 	for (int y = 0; y < h; y += 8)
 		for (int x = 0; x < w; x += 8) {
 			const int light = drift(would, w, h, x, y) > 64 * 255, power = changes(would, w, h, x, y), pixels = smaller(w - x, 8) * smaller(h - y, 8);
-			const int large = power > most_changes(pixels, quality), stays = light || large || power > left;
+			const int large = power > floor(255 * most_changes(pixels, quality)), stays = light || large || power > left;
 			left -= stays ? 0 : power;
 			squares[0] += light;
 			squares[1] += large && !light;
-			squares[2] += large && !light && power <= most_changes(64, quality);
+			squares[2] += large && !light && power <= 255 * most_changes(64, quality);
 			whole += stays && !light && !large;
 			for (int j = y; j < smaller(h, y + 8); j++)
 				for (int i = x; i < smaller(w, x + 8); i++) {
@@ -351,6 +351,20 @@ main(int argc, char **argv)
 	for (int i = 16; i < 17 * 8; i += 17)
 		if (last[i] != 0xff7e7e7e)
 			fail("the last column of 17 x 8 pixels becomes %08x", last[i]);
+	/* Faint lines whose colors differ by less than a level, as one sees them, twice below each other: few of the pixels that may change
+	 * are needed, so both halves have to become the same. */
+	enum { ACROSS = 160, HALF = 48 };
+	static uint32_t lines[2 * HALF * ACROSS];
+	for (int i = 0; i < HALF * ACROSS; i++) {
+		const int x = i % ACROSS, y = i / ACROSS;
+		lines[i] = lines[i + HALF * ACROSS] = x % 8 && y % 8 ? 0 : (uint32_t) 36 << 24 | (some(3) ? 0x646464 : (100 + some(7)) << 16 | (100 + some(7)) << 8 | (100 + some(7)));
+	}
+	simplify_colors(lines, ACROSS, 2 * HALF, 80);
+	int stay = 0;
+	for (int i = 0; i < 2 * HALF * ACROSS; i++)
+		stay += lines[i] && lines[i] != 0x24646464;
+	if (stay)
+		fail("%d faint pixels keep their colors", stay);
 	if (!stopped)
 		fail("No picture takes too long");
 	if (!squares[0] || !squares[1] || !squares[2] || !whole)

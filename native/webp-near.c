@@ -29,7 +29,7 @@ typedef struct {
 	uint32_t count;              /* pixels */
 	uint16_t next[2];            /* in the lists of its cells, or first of its count, plus 1 */
 	uint8_t calm;                /* Has it a pixel that isn't at an edge? */
-	uint8_t square;              /* of the change of its brightness or colors, see square_of() */
+	uint16_t square;             /* of the change of its brightness or colors, see square_of() */
 } Shade;
 
 typedef struct {
@@ -191,13 +191,14 @@ nearest(Shades *s, int i, int calm, uint32_t *to)
 
 /* The rules of Loss.lean are about brightness and both differences of color (Colors.lean). None of these three changes by more than
  * the root of this, for a color whose channels change by so many 1/255 levels. So a sum of these for some pixels is never less than
- * what a rule counts. The largest channel would be simpler, but for most colors that is far more. */
+ * what a rule counts. The largest channel would be simpler, but for most colors that is far more. This is in 1/255, because whole
+ * numbers would be far too much for faint pixels. It's at most 255 * FAR * FAR, so the sum for a square fits, too. */
 static int
 square_of(vec changes)
 {
 	const int b = wasm_i32x4_extract_lane(changes, 0), g = wasm_i32x4_extract_lane(changes, 1), r = wasm_i32x4_extract_lane(changes, 2), y = 299 * r + 587 * g + 114 * b;
 	const double light = abs(y) / 255e3, blue = abs(1000 * b - y) / (255 * 1772.), red = abs(1000 * r - y) / (255 * 1402.);
-	const double most = light > blue ? light : blue, far = most > red ? most : red, square = far * far;
+	const double most = light > blue ? light : blue, far = most > red ? most : red, square = 255 * far * far;
 	const int whole = (int) square;
 	return whole + (whole < square);
 }
@@ -244,13 +245,13 @@ free_allowance(int quality)
 	return (quality > 95 ? 1.5 : 11 - 0.1 * quality) - 0.52;
 }
 
-/* The largest sum of the squares of all changes in a square with n pixels of the picture. By rule 2 of Loss.lean, a lossy
+/* The largest sum of square_of() for all changes in a square with n pixels of the picture. By rule 2 of Loss.lean, a lossy
  * file may have the square of 8 + (1.75 allowances - 1) * sqrt(n). A square at the right or lower end can have only 1. */
 static uint32_t
 most_power(int quality, int n)
 {
 	const double side = 8 + (1.75 * free_allowance(quality) - 0.61) * __builtin_sqrt(n), most = side * side;
-	return most < POWER ? (uint32_t) most : POWER;
+	return 255 * (most < POWER ? most : POWER);
 }
 
 /* The same for the whole picture. By rule 3, this is the square of the allowance for each pixel, less for transparent ones. The
@@ -264,7 +265,7 @@ most_in_all(const Shades *s, int quality)
 		const double alpha = s->shades[i].color >> 24;
 		seen += s->shades[i].count * (alpha * alpha);
 	}
-	return (int64_t) (each * each * seen / (255 * 255));
+	return (int64_t) (each * each * seen / 255);
 }
 
 /* Is the mean of these changes in a square more than a level? */
