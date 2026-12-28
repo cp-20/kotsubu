@@ -1848,13 +1848,14 @@ export function predictionAt(mode, x, row, before) {
 }
 
 // All bytes of the data are negated here, and those of the results inverted. Tiles have 1 << shift pixels.
-// Mode 11 has another way for equal pixels in whole groups of four. What comes below them gets formulas for which z3 needs hours.
-// So with eight rows, only the upper four are compared there.
-const PREDICTED = [...range(0, 16).map(mode => [mode === 11 ? 4 : 6, 8, 8, 3, [mode]]),
-    ...range(0, 14).map(mode => [10, 0, 5, 2, mode === 11 ? [11, 0, 11, 11, 0, 11] : [mode, (mode + 3) % 14, mode, mode, 11, mode]]), ...[11, 13].map(mode => [6, 0, 8, 3, [mode]]),
+// Mode 11 has another way for equal pixels in whole groups of four, and long formulas below them. z3 needs hours for all ways of such a
+// case together, but only minutes in parts.
+const PREDICTED = [...range(0, 16).filter(mode => mode !== 11).map(mode => [6, 8, 8, 3, [mode]]),
+    ...range(0, 14).filter(mode => mode !== 11).map(mode => [10, 0, 5, 2, [mode, (mode + 3) % 14, mode, mode, 11, mode]]),
+    ...inParts(4, [[6, 8, 8, 3, [11]], [10, 0, 5, 2, [11, 0, 11, 11, 11, 11]], [13, 8, 3, 3, [2, 11]]]), ...[11, 13].map(mode => [6, 0, 8, 3, [mode]]),
     // Long rows, short tiles behind a corner that is done already, and waves behind other modes
     ...[0, 2, 3, 4, 5, 8, 9, 10].map(mode => [23, 8, 1, 3, [mode, mode, mode]]), ...[5, 6, 7, 10, 11, 12, 13].map(mode => [12, 8, 4, 3, [3, mode]]), [13, 8, 3, 3, [3, 11]], [13, 8, 3, 3, [2, 13]], [9, 4, 3, 2, [13, 13, 13]],
-    [12, 8, 3, 3, [2, 11]], [6, 0, 4, 2, [11, 11]], [6, 4, 4, 2, [11, 11]], [6, 8, 4, 3, [11]],
+    [12, 8, 3, 3, [2, 11]], [6, 0, 4, 2, [11, 11]], [6, 4, 4, 2, [11, 11]],
     ...[[3, 11], [5, 13], [9, 7], [10, 3], [3, 6], [9, 12], [5, 1], [10, 2]].flatMap(modes => [[13, 8, 8, 3, modes], [9, 16, 6, 2, [modes[0], ...modes, modes[1], modes[0], modes[0]]]])];
 proof("LOSSLESS_ROWS", PREDICTED, function* lossless_predicted(execute, w, y, count, shift, modes) {
     const stride = 4 * w + 64, across = Math.ceil(w / (1 << shift));
