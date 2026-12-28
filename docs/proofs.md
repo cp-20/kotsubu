@@ -34,8 +34,9 @@ of a JPEG file loses at most, for every quality. For that, each wave has a limit
 [jpeg-limits.mjs](../native/test/readers/jpeg-limits.mjs) compares these limits with those of
 the writer, and tries the division by the steps with all numbers that there are. How
 precise the transform before it is, is proven for all pixels (`jpeg_strengths` in
-[formulas.mjs](../native/test/formulas.mjs)). Nothing is proven yet about squares that the edge
-of the picture cuts.
+[formulas.mjs](../native/test/formulas.mjs)). [JpegSquares.lean](../native/proofs/Spec/JpegSquares.lean)
+goes from the waves to the 64 values that a decoder shows. Nothing is proven yet about
+squares that the edge of the picture cuts.
 
 The writer lets some white and black samples get brighter than white or darker than
 black, and looks at each such square itself. [JpegPushed.lean](../native/proofs/Spec/JpegPushed.lean)

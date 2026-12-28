@@ -9,8 +9,8 @@ its waves loses the most that the writer lets it lose, all of them together. It 
 
 native/test/readers/jpeg-limits.mjs compares all of these limits with those of the writer. The 0.3 for a strength has two
 parts: the transform is precise to 0.2 for all pixels (`jpeg_strengths` in native/test/formulas.mjs), and the division to
-0.09 for all strengths (jpeg-limits.c). Which levels stand alone is a part of `jpeg_levels` there. What isn't here: the step
-from these limits to the samples of a real picture. Squares with samples behind white and black are in JpegPushed.lean:
+0.09 for all strengths (jpeg-limits.c). Which levels stand alone is a part of `jpeg_levels` there. JpegSquares.lean goes
+from these limits to the 64 values of a square. Squares with samples behind white and black are in JpegPushed.lean:
 the writer looks at each of them. -/
 
 namespace Kotsubu.Spec.JpegLimits

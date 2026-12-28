@@ -5,8 +5,8 @@ import Spec.Meaning
 
 A decoder shows white for each value above 255. So the writer lets such samples get larger if that needs fewer bits, and
 black ones smaller. Then it looks at the levels that the file gets: `square_stays()` in jpeg-writer.c. This file proves
-that its answer is enough. If it says yes, the square keeps two rules of the definition: no more than 1.75 allowances
-are lost beyond half steps of the standard, and the mean is at most an allowance off.
+that its answer is enough for two rules of the definition: no more than 1.75 allowances are lost beyond half steps of the
+standard, and the mean is at most an allowance off.
 
 The numbers of this check aren't exact. How far they are off is proven for the compiled code (native/test/formulas.mjs):
 - `jpeg_strengths` and `jpeg_behind`: the waves of the samples, and of what is behind white and black.
@@ -52,6 +52,9 @@ theorem inverse_positive {a : Rat} (h : 0 < a) : 0 ≤ a⁻¹ := by
 
 theorem Within.less {f g : α → Rat} {most : Rat} (h : Within waves g most) (less : ∀ k ∈ waves, 0 ≤ f k ∧ f k ≤ g k) : Within waves f most :=
   Rat.le_trans (total_le _ _ _ fun k hk => squared_le (less k hk).1 (less k hk).2) h
+
+theorem Within.more {f : α → Rat} {most limit : Rat} (h : Within waves f most) (positive : 0 ≤ most) (more : most ≤ limit) : Within waves f limit :=
+  Rat.le_trans h (Rat.mul_le_mul_of_nonneg_left (squared_le positive more) (by exact_mod_cast Nat.zero_le _))
 
 theorem Within.size {f : α → Rat} {most : Rat} (h : Within waves f most) : Within waves (fun k => size (f k)) most := by
   simpa only [Within, size_squared] using h
@@ -162,20 +165,16 @@ theorem nothing_cut {lost : α → Rat} {most : Rat} (many : waves.length = 64) 
   unfold Within at *
   rwa [same] at h
 
-/-- **What a square loses.** `picture` are its waves, and `sample` those of the writer's samples. `file` is
-    what the levels stand for, maybe without a part that is behind white and black, and `shown` what a decoder makes of it.
-    If the check finds `lost`, and is precise to 0.45, the square loses at most 1.75 allowances. -/
-theorem loses_little {quality : Nat} {half picture sample file shown lost error : α → Rat}
-    (samples : Within waves (fun k => picture k - sample k) (52 / 100)) (rounded : Within waves (fun k => shown k - file k) (1 / 2))
-    (check : Within waves lost (rest quality)) (precise : Within waves error (45 / 100))
-    (near : ∀ k ∈ waves, beyond (half k) (sample k) (file k - sample k) ≤ lost k + error k) :
-    Within waves (fun k => beyond (half k) (picture k) (shown k - picture k)) (7 / 4 * allowance quality) := by
-  have all := ((check.add (rest_positive quality) (by grind) precise).add (by have := rest_positive quality; grind) (by grind)
-    ((samples.size.add (by grind) (by grind) samples.size).add (by grind) (by grind) rounded.size))
-  have sum : rest quality + 45 / 100 + (52 / 100 + 52 / 100 + 1 / 2) = 7 / 4 * allowance quality := by
-    unfold rest JpegLimits.left; grind
-  rw [sum] at all
-  refine all.less fun k hk => ⟨beyond_positive .., ?_⟩
+/-- **What a square loses.** `picture` are its waves, and `sample` those of the writer's samples, which are at most 0.518 off.
+    `file` is what the levels stand for, maybe without a part that is behind white and black, and `shown` what a decoder makes
+    of it by rounding. JpegSquares.lean has the 64 values of these. -/
+theorem loses_little {half picture sample file shown found : α → Rat} {most limit : Rat} (positive : 0 < most)
+    (samples : Within waves (fun k => picture k - sample k) (519 / 1000)) (rounded : Within waves (fun k => shown k - file k) (501 / 1000))
+    (check : Within waves found most) (near : ∀ k ∈ waves, beyond (half k) (sample k) (file k - sample k) ≤ found k)
+    (fits : most + 1539 / 1000 ≤ limit) :
+    Within waves (fun k => beyond (half k) (picture k) (shown k - picture k)) limit := by
+  have all := check.add positive (by grind) ((samples.size.add (by grind) (by grind) samples.size).add (by grind) (by grind) rounded.size)
+  refine (all.less fun k hk => ⟨beyond_positive .., ?_⟩).more (by grind) (by grind)
   have one := near k hk
   have two : beyond (half k) (picture k) (shown k - picture k) ≤ _ :=
     beyond_near (near := sample k) (other := file k - sample k) Rat.le_refl
@@ -184,30 +183,19 @@ theorem loses_little {quality : Nat} {half picture sample file shown lost error 
   grind
 
 /-- The check looks at the values of the levels, and at those without the part behind white and black. If both don't lose too
-    much, nothing between them does. -/
-theorem loses_little_between {quality : Nat} {half picture sample file behind shown lost other error : α → Rat} {t : Rat} (h0 : 0 ≤ t) (h1 : t ≤ 1)
-    (samples : Within waves (fun k => picture k - sample k) (52 / 100))
-    (rounded : Within waves (fun k => shown k - (file k - t * behind k)) (1 / 2))
+    much, nothing between them does. What it finds is precise to 0.45. -/
+theorem pushed_within {quality : Nat} {half sample file behind lost other error : α → Rat} {t : Rat} (h0 : 0 ≤ t) (h1 : t ≤ 1)
     (check : Within waves lost (rest quality)) (check_other : Within waves other (rest quality)) (precise : Within waves error (45 / 100))
     (near : ∀ k ∈ waves, beyond (half k) (sample k) (file k - sample k) ≤ lost k + error k)
     (near_other : ∀ k ∈ waves, beyond (half k) (sample k) (file k - behind k - sample k) ≤ other k + error k) :
-    Within waves (fun k => beyond (half k) (picture k) (shown k - picture k)) (7 / 4 * allowance quality) := by
-  refine loses_little samples rounded (check.between h0 h1 check_other) precise fun k hk => ?_
+    Within waves (fun k => beyond (half k) (sample k) (file k - t * behind k - sample k)) (rest quality + 45 / 100) := by
+  refine ((check.between h0 h1 check_other).add (rest_positive quality) (by grind) precise).less fun k hk => ⟨beyond_positive .., ?_⟩
   have between := beyond_between (half := half k) (wave := sample k) (off := file k - sample k) (part := behind k) h0 h1
   have one := Rat.mul_le_mul_of_nonneg_left (near k hk) (show 0 ≤ 1 - t by grind)
   have two := near_other k hk
   rw [show file k - behind k - sample k = file k - sample k - behind k by grind] at two
   have two := Rat.mul_le_mul_of_nonneg_left two h0
   rw [show file k - t * behind k - sample k = file k - sample k - t * behind k by grind]
-  grind
-
-/-- **The mean of a square.** The mean of what is shown is off by what the check finds for the first wave, by its errors, and by those of
-    samples and of the decoder. A wave is 8 times as large. -/
-theorem mean_near {quality : Nat} {picture sample file shown found : Rat} (samples : distance picture sample ≤ 52 / 100)
-    (rounded : distance shown file ≤ 1 / 2) (precise : distance (file - sample) found ≤ 3 / 10 / 8)
-    (check : size found ≤ allowance quality - 52 / 100 - 1 / 2 - 3 / 10 / 8) : distance shown picture ≤ allowance quality := by
-  rw [distance_le] at *
-  unfold size at check
   grind
 
 /-- If one way is too dark and the other one too bright, some way between them has the right mean. -/
