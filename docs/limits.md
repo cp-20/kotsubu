@@ -5,19 +5,19 @@ proven](correctness.md)
 
 Workers Free allows [10 ms of CPU
 time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) for
-each request, and stops a Worker that often needs more. By our estimate, 63% of
+each request, and stops a Worker that often needs more. By our estimate, 68% of
 the pictures in [the benchmark](https://cp-20.github.io/kotsubu/) stay below
 that when they become a WebP of at most 360 × 360 pixels:
 
 | Source | Within 10 ms | What decides |
 | --- | --- | --- |
-| Photos as JPEG, about 0.8 megapixels | 103 of 120 | The size of the file |
-| Large photos as JPEG | 16 of 60 | The same. 16 of 23 up to 1 MB fit, and none of the 37 larger ones |
-| Photos as WebP | 4 of 60 | The pixels and the size of the file. Most of them have 0.8 megapixels, and about 0.5 would fit |
-| Screenshots as PNG | 109 of 120 | The pixels, and how much detail they have |
-| Screenshots as lossless WebP | 41 of 60 | The same |
+| Photos as JPEG, about 0.8 megapixels | 110 of 120 | The size of the file |
+| Large photos as JPEG | 21 of 60 | The same. 20 of 23 up to 1 MB fit, and 1 of the 37 larger ones |
+| Photos as WebP | 14 of 60 | The pixels and the size of the file. Most of them have 0.8 megapixels, and about 0.6 would fit |
+| Screenshots as PNG | 112 of 120 | The pixels, and how much detail they have |
+| Screenshots as lossless WebP | 45 of 60 | The same |
 | Drawings as SVG | 113 of 118 | The size of the file. Four of the five others have more than 380 KB |
-| Animations as GIF | 18 of 45 | How many pixels change in all frames together |
+| Animations as GIF | 22 of 45 | How many pixels change in all frames together |
 | Photos as AVIF | 0 of 60 | None fits, and HEIC is alike |
 
 A larger result, or another format, takes longer. [The
@@ -28,13 +28,15 @@ yours.
 
 **This is an estimate,** for version 0.3.0 at quality 80. Local workerd converted all pictures on a server with an
 AMD EPYC 9V74. There, 86% stay within 10 ms. The table has these times multiplied
-by 2.3, because Cloudflare takes longer. So 10 ms there are about 4.3 ms in
+by 2, because Cloudflare takes longer. So 10 ms there are about 5 ms in
 workerd on that server.
 
-The factor comes from a trial on 2026-12-28, with a newer version at quality 90.
-Nine pictures that take about 2 to 3 ms on the server took 2.3 times as long on
-Cloudflare, mostly between 2.1 and 2.6. An earlier trial with 0.3.0 and 11 pictures
-found 1.88. With that, 70% of the pictures would fit.
+The factor only belongs to times that are measured like those on this page. It comes
+from a trial on 2026-12-28, with a newer version at quality 90: nine pictures that take
+about 2 to 3 ms on the server took twice as long on Cloudflare. It can be off by about
+5%, because there were only nine pictures, and Cloudflare tells whole milliseconds. For
+single pictures, it was mostly between 1.8 and 2.3. An earlier trial with 0.3.0 and 11
+pictures found 1.88. With 1.8, 71% of the pictures would fit, and with 2.3, 63%.
 
 Both trials had few requests. A Worker with more of them could be faster, because V8
 only optimizes functions that run often. But single requests can also take much longer

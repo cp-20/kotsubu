@@ -138,8 +138,8 @@ tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 These numbers are for version 0.3.0. Each dot is a public picture that becomes a WebP
 of at most 360 × 360 pixels at quality 80, and its CPU time on Cloudflare by our estimate.
 A photo of about 0.8 megapixels takes 3.0 ms of CPU in local workerd, and
-40 ms with wasm-image-optimization 2.0.15. Cloudflare takes about 2.3 times
-as long, so 7.0 ms for this photo. At that speed, 86% of these photos, 91% of
+40 ms with wasm-image-optimization 2.0.15. Cloudflare takes about 2 times
+as long, so 6.1 ms for this photo. At that speed, 92% of these photos, 93% of
 the screenshots and 96% of the drawings stay within 10 ms, the limit of Workers
 Free for a request. Photos with many megapixels, AVIF files and long animations
 need more. [Read what fits, and how the rest can run in a Durable Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md),
