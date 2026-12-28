@@ -295,14 +295,21 @@ A code has a length for each symbol, and everything else follows from these leng
 - **Tiles.** Each tile of a picture can have other codes. The reader takes the tables of
   the tile that the next pixel is in, wherever the last copy has ended
   ([vp8l-symbols.h](../native/vp8l-symbols.h)).
+- **Small pictures.** Some pictures in a file only say how to read the large one: which
+  codes each tile has, what the transforms do, and the list of colors. Next to the function
+  that reads them, a program takes one codeword after the other
+  ([vp8l-follow.h](../native/proofs/memory/vp8l-follow.h)). CBMC proves that both have the
+  same pixels and the same color cache, and end at the same bit.
+  [`told_picture`](../native/proofs/Spec/Vp8lReads.lean): if the file is valid, these are
+  the pixels of the definition.
 - **Opaque pictures.** [`readImageStream_opaque`](../native/proofs/Spec/Vp8lOpaque.lean)
   says from which codes it follows that all pixels are opaque. Otherwise the reader
   looks at the pixels.
 - **Open:**
   - That a row of tiles never needs more tables than there are places.
   - That a code is the same when it's read again.
-  - That the loops write what these codewords say: each part of a color to its pixel,
-    and the copies with these numbers.
+  - That the loops for the large picture write what these codewords say: each part of a
+    color to its pixel, and the copies with these numbers.
   - That the fast loops stop at a place in the color cache that nobody has written.
   - The reader may refuse a table whose codes have more than 8 bits.
     [enough.mjs](../native/test/enough.mjs) calculates that these have enough room.

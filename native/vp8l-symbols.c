@@ -1543,10 +1543,13 @@ PROMISE(
 		now += (n); \
 		known -= MOST_LOOP_BITS; \
 	}
+#define CHECK_NEXT() __CPROVER_assert(tables_lost || LOW_BITS(next, FILE_BITS(data, now), wide), "this look-up is for the bits of the file there");
 #else
 #define SKIP_BITS(n)
+#define CHECK_NEXT()
 #endif
 #define LOOK_UP() { \
+		CHECK_NEXT() \
 		entry = load32(tables + 4 * (next & ((1u << wide) - 1))); \
 		check_places(s, b, l, wide, next); \
 		if (entry & STOP) \
@@ -1567,6 +1570,7 @@ PROMISE(
 		LOOK_UP() LOOK_UP() LOOK_UP()
 	} while (0);
 #undef LOOK_UP
+#undef CHECK_NEXT
 #undef SKIP_BITS
 	if (wasm_v128_any_true(unknown)) {
 		/* This can also be a place behind the segment. So read a single symbol, as if its

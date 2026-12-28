@@ -125,7 +125,7 @@ extern int its_number;
 /* For functions that find the segments of a line */
 #define TILE_NOTES , whole(tile_tables), whole(tile_groups), whole(segment_begins), tiled ALSO(segments_say)
 #define TABLE_NOTES , its_group, its_byte, tables_lost, found_slot, its_slot, its_number ALSO(slot_codes) ALSO(slot_loops) ALSO(group_says)
-#define TABLE_NOTES_IF(when) ; when: its_color; when: its_number; when: its_group; when: its_byte; when: tables_lost; when: found_slot; when: its_slot; when: whole(tile_tables); when: whole(tile_groups); when: whole(segment_begins); when: tiled ALSO(segments_say) ALSO(slot_codes) ALSO(slot_loops) ALSO(group_says)
+#define TABLE_NOTES_IF(when) ; when: its_color; when: followed; when: STEPS_CHANGE; when: its_number; when: its_group; when: its_byte; when: tables_lost; when: found_slot; when: its_slot; when: whole(tile_tables); when: whole(tile_groups); when: whole(segment_begins); when: tiled ALSO(segments_say) ALSO(slot_codes) ALSO(slot_loops) ALSO(group_says)
 #define SLOT_IS_ANY(p) (any_slot >= 0 && any_slot < (p)->groups.slots && any_byte >= 0 && (uint32_t) any_byte < (p)->groups.slot_size)
 #define ANY_TABLE_BYTE(p) (p)->groups.tables[PRODUCT(any_slot, (p)->groups.slot_size) + any_byte]
 #define TABLE_STAYS(p) ((!SLOT_IS_ANY(p) || ((p)->groups.slot[any_slot].group == its_group && (its_group < 0 || ANY_TABLE_BYTE(p) == its_byte))) && SLOT_CODES(p) && SLOT_LOOPS(p))
@@ -144,7 +144,11 @@ extern _Bool group_says;
 /* The codes of a group have the constant parts of the picture, if there are some. */
 #define CONSTANT_RIGHT(p, codes) (!(HAS_GREEN(p) || NO_TABLES(p)) || (ONE_COLOR(codes) && CONSTANT_OF(codes) == (p)->constant))
 /* An old pixel is still in memory, at its place and behind the lap, see vp8l-symbols.h. */
-#define PIXEL_NOTE , its_color
+#define PIXEL_NOTE , its_color, followed, STEPS_CHANGE
+#include "proofs/memory/vp8l-follow.h"
+/* The pixels that read_small_picture() gives are those of any picture, unless something is wrong with that. Then the program says so. */
+#define SMALL_FOLLOWED(b, pixels, size) (tables_lost || (followed && (steps.wrong || (steps.done == (size) && steps.all == (size) && steps.at == (b)->at && steps.part == STEP_GREEN && \
+	(any_old < 0 || (uint32_t) any_old >= (size) || any_channel < 0 || any_channel > 3 || ((const uint8_t *) (pixels))[4 * (uint32_t) any_old + any_channel] == (uint8_t) (picture[any_old] >> 8 * any_channel))))))
 #define GONE(p) ((p)->done - (p)->at)
 #define LAP_NOW(p) ((p)->done > (p)->at ? PIXEL_SIZE((p)->style) * (p)->lap : 0)
 #define PIXELS_STAY(p) OLD_STAYS((p)->style, (p)->pixels, GONE(p), LAP_NOW(p), PIXEL_SIZE((p)->style) * (p)->at, PIXEL_SIZE((p)->style) * (p)->at)
@@ -182,6 +186,8 @@ static _Bool any_facts[__CPROVER_constant_infinity_uint];
 #define TABLE_NOTES
 #define TABLE_NOTES_IF(when)
 #define PIXEL_NOTE
+#define CACHE_CHANGES
+#define SMALL_FOLLOWED(b, pixels, size) 1
 #define PIXELS_STAY(p) 1
 #define COLOR_SAME(p) 1
 #define TABLE_STAYS(p) 1
@@ -270,6 +276,7 @@ PROMISE(
 	gives(*status == 0 || (*status == 413 && heap_can_fail) || *status == 422)
 	gives(PRODUCT(h, w) >= 1 && PRODUCT(h, w) <= 1 << 25)
 	gives(*status ? missing(returned) : object(returned, 4 * PRODUCT(h, w)))
+	gives(*status || SMALL_FOLLOWED(b, returned, PRODUCT(h, w)))
 );
 
 /* How many groups may be read again for all pictures of a file together, with so many pixels in all
@@ -326,7 +333,7 @@ PROMISE(
 	needs(object(p, sizeof(Vp8lPicture)))
 	needs(OWNED(p->cache)) needs(OWNED(p->colors)) needs(OWNED(p->groups.index)) needs(OWNED(p->groups.tables))
 	needs(OWNED(p->groups.slot)) needs(OWNED(p->groups.group)) needs(OWNED(p->pixels)) needs(OWNED(p->segments))
-	writes(*p, heap ALSO(slot_codes) ALSO(slot_loops) ALSO(segments_say))
+	writes(*p, heap ALSO(slot_codes) ALSO(slot_loops) ALSO(segments_say) CACHE_CHANGES)
 	frees(p->cache, p->colors, p->groups.index, p->groups.tables, p->groups.slot, p->groups.group, p->pixels, p->segments)
 	gives(PICTURE_BLOCKS(missing, p))
 );

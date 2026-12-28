@@ -184,7 +184,7 @@ anything(any_part);
 #define IS_COLOR(part) ((part) == RED || (part) == BLUE || (part) == ALPHA)
 /* These parts of a color have a single symbol, which is in `constant`. */
 #define CONSTANT_ENTRY(constant, part) (((constant) >> ((part) == RED ? 16 : (part) == BLUE ? 0 : 24) & 255) << 4)
-#define CONSTANTS_SAY(constant, g) (!IS_COLOR(any_part) || !FIFTEEN(any_next) || CODEWORD(CODE_OF(g, any_part), any_next) == CONSTANT_ENTRY(constant, any_part))
+#define CONSTANTS_SAY(constant, g) (!IS_COLOR(any_part) || !FIFTEEN(any_next) || (CODEWORD(CODE_OF(g, any_part), any_next) == CONSTANT_ENTRY(constant, any_part) && ((constant) & 0xff00) == 0))
 /* The table of each code of group g says what the code does. They need none if they are constant. */
 #define CODES_SAY(all, cached, is_constant, constant, g) (any_part < 0 || any_part >= CODES || !FIFTEEN(any_next) || \
 	(CODEWORDS_RIGHT(CODE_OF(g, any_part), ALPHABET(any_part, cached)) && ((is_constant) && IS_COLOR(any_part) ? CONSTANTS_SAY(constant, g) : \

@@ -56,11 +56,15 @@ export default [
     ["the codes of a group are read into each other's places", picture, "read_group_codes", "!read_prefix_code(b, &codes[i],", "!read_prefix_code(b, &codes[i ^ (i < 2)],"],
     ["a group gets the codes of another part", picture, "build_codes", "cached_colors(p) : 0), &codes[i] only_proof(", "cached_colors(p) : 0), &codes[i == BLUE ? RED : i] only_proof("],
     ["the simple function reads the tables of the first slot", picture, "read_simple_next", "(const uint16_t *) (g->tables + offset + g->loop_size)", "(const uint16_t *) (g->tables + g->loop_size)"],
-    ["a picture with one group keeps the constant parts of another", picture, "place_pixels", "if (!p->groups.tiles && p->plain)", "if (p->plain)"],
+    ["a picture with one group keeps the constant parts of another", picture, "read_other_parts", "if (!p->groups.tiles && p->plain)", "if (p->plain)"],
     // What was written in the same step
-    ["the simple function changes a color right after it was written", picture, "place_pixels", "\t\tpixels[at] = color;\n", "\t\tpixels[at] = color;\n\t\tpixels[at] ^= 1;\n"],
+    ["the simple function changes a color right after it was written", picture, "place_pixels", "\t\t*to = color;\n", "\t\t*to = color;\n\t\t*to ^= 1;\n"],
     ["the simple function changes the first pixel of a copy", picture, "place_pixels", "\t\tcopy_pixels(pixels, at, from, count only_proof(, p, distance));\n", "\t\tcopy_pixels(pixels, at, from, count only_proof(, p, distance));\n\t\tpixels[at] ^= 1;\n"],
-    ["the simple function changes a color from the cache", picture, "read_simple_next", "\t\tremember_pixels(p, p->at - count, count);\n", "\t\tremember_pixels(p, p->at - count, count), p->pixels[4 * (p->at - count)] ^= symbol >= LITERALS + LENGTHS;\n"],
+    ["the simple function changes a color from the cache", picture, "place_pixels", "\t\t\t*to = p->cache[(symbol - LITERALS - LENGTHS) & ((1 << MOST_CACHE_BITS) - 1)];\n", "\t\t\t*to = p->cache[(symbol - LITERALS - LENGTHS) & ((1 << MOST_CACHE_BITS) - 1)] ^ 1;\n"],
+    // Only the program that runs next to the reader sees these, see vp8l-follow.h.
+    ["the simple function doesn't remember a single pixel", picture, "complete_pixels", "\tif (p->cache)\n\t\tremember_pixels(", "\tif (p->cache && count > 1)\n\t\tremember_pixels("],
+    ["the simple function takes the number of a distance for the distance", picture, "read_copy_numbers", "*distance = real_distance(number, p->w);", "*distance = number;"],
+    ["the simple function remembers all pixels at the place of the first one", picture, "remember_pixels", "\t\tcache[(pixels[i] * 0x1e35a7bdu) >> shift] = pixels[i];", "\t\tcache[(pixels[0] * 0x1e35a7bdu) >> shift] = pixels[i];"],
     // Valid pictures that are refused
     ["a small picture with 7 rows is refused", picture, "read_small_picture", "\t*status = open_cache(b, &small);\n", "\t*status = h == 7 ? 413 : open_cache(b, &small);\n", gives],
     ["a small picture with 7 columns is refused when all is done", picture, "read_tiles", "\tif (!index)\n\t\treturn count;\n", "\tif (index && across == 7) {\n\t\tfree(pixels);\n\t\tg->index = NULL;\n\t\t*status = 413;\n\t\treturn count;\n\t}\n\tif (!index)\n\t\treturn count;\n", gives],
