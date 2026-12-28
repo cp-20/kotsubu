@@ -405,6 +405,11 @@ function forHalves(a, b, operation, together) {
 export function add(a, b) {
     [a, b] = ordered(a, b);
     if (b.value === 0n) return a;
+    // Something for the highest byte of a pixel, if that is known: the others stay as they are.
+    if (a.size === 32 && a.value === null && b.value !== null && !(b.value & 0xffffffn)) {
+        const top = simplify(Extract(31, 24, a));
+        if (top.value !== null) return simplify(Concat(BitVecVal(top.value + (b.value >> 24n) & 255n, 8), Extract(23, 0, a)));
+    }
     const halves = a.value === null ? [a, b].map(halvesOf) : [null];
     return halves.every(Boolean) && forHalves(...halves, add, (x, y) => x + y) || a.add(b);
 }

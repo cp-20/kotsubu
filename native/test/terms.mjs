@@ -156,6 +156,14 @@ function* claims(term) {
         yield ["add", add(term, BitVecVal(value, size)), term.add(value)];
         yield ["multiply", multiply(BitVecVal(value, size), term), term.mul(value)];
     }
+    if (size === 16) {
+        // A pixel whose highest byte is known, and something for that byte. The others stay as they are.
+        for (const [top, value] of [[0, 1], [254, 1], [255, 1], [7, 255]]) {
+            const pixel = Concat(BitVecVal(top, 8), VARIABLES[2], term), more = BitVecVal(BigInt(value) << 24n, 32), sum = add(pixel, more);
+            yield ["add to a pixel", sum, pixel.add(more)];
+            yield ["add to a pixel", BoolVal(simplify(Extract(31, 24, sum)).value !== null), yes];
+        }
+    }
     const other = widened(VARIABLES[2], size), sign = term.shr(size - 1);
     yield ["subtract", subtract(other.xor(sign), sign), other.xor(sign).sub(sign)];
     yield ["subtract", subtract(term, other), term.sub(other)];
