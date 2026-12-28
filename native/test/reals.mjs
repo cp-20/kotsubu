@@ -693,6 +693,22 @@ export class Near {
         Object.assign(this, { result, exact, error: Fraction.of(error), low, high, where });
     }
 
+    /** On some ways, what the code has calculated so far is zero, and so is each result. Is that right for all inputs that lead
+     * there? Or does this say nothing, because the other result is zero? */
+    isNothing(meanings, certain) {
+        if (this.where !== null && certain(this.where.result.eq(0))) return true;
+        const { result, exact } = this, sum = result.kind === Op.EXTRACT ? result.parts[0] : result, things = exact.things();
+        if (this.low > 0 || !exact.start.isZero || !things.every(thing => thing.claims().every(certain)) || !certain(sum.eq(0))) return false;
+        meanings.learn(things);
+        return exact.parts.every(([, part]) => {
+            const { term } = part instanceof Share ? part.above : part;
+            // A quotient needs something to divide by. A term has the number of a sum only if that fits.
+            if (part instanceof Share && !certain(part.below.isPositive())) return false;
+            const thing = part instanceof Share ? part.above : part, fits = !(thing instanceof Weighted) || max(...thing.range(meanings).map(end => end.abs())).lt(2 ** (term.size - 1));
+            return fits && term.size === sum.size && Boolean(meanings.of(sum).difference(meanings.of(term))?.isZero);
+        });
+    }
+
     /** For all inputs. certain() finds out whether a condition is always true. Limiting two numbers to the same range
      * brings them closer to each other, or leaves them where they are. */
     largestError(meanings, certain) {
@@ -720,8 +736,17 @@ export class Near {
     /** The result if the other one is not zero */
     visible(certain) {
         let { result } = this;
-        while (this.where !== null && result.kind === Op.ITE) {
-            const [condition, yes, no] = result.parts, other = this.where.result.ne(0);
+        if (this.where === null) return result;
+        const other = this.where.result.ne(0);
+        while (result.kind === Op.ITE || result.kind === Op.BAND) {
+            if (result.kind === Op.BAND) {
+                // A mask can clear it only if the other one is zero.
+                const rest = result.parts.filter(part => !certain(z3.Implies(other, part.eq(-1))));
+                if (rest.length !== 1) break;
+                [result] = rest;
+                continue;
+            }
+            const [condition, yes, no] = result.parts;
             if (certain(z3.Implies(other, z3.Not(condition)))) result = no;
             else if (certain(z3.Implies(other, condition))) result = yes;
             else break;

@@ -209,6 +209,8 @@ async function main([folder, ...names]) {
             if (enough && answer.refused.includes(enough)) break;
         } else {
             before.add(todo[i], answer);
+            // With TIMES=1, it says how long each case takes.
+            if (process.env.TIMES) console.log(`${todo[i].title}: ${answer.seconds.toFixed(0)} s`);
             total.results += answer.results;
             total.seconds += answer.seconds;
             runs.push(...answer.runs);

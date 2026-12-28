@@ -27,6 +27,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { receiveMessageOnPort } from "node:worker_threads";
+import { Fraction } from "./fraction.mjs";
 import { KNOWN } from "./instructions.mjs";
 import * as random from "./random.mjs";
 import { Meaning, Near, Unclear } from "./reals.mjs";
@@ -133,9 +134,8 @@ function inRange(variable) {
     return And(variable.ge(low), variable.le(high), ULE(variable, most(variable)));
 }
 
-/** The condition that two terms differ. What is calculated in both of them can be any number in its range: this is more
- * than necessary, but simple. */
-function different(a, b) {
+/** Two terms, where what is calculated in both of them can be any number. The ranges of these numbers come first. */
+function apart(a, b) {
     const isCalculated = x => CALCULATIONS.has(x.kind), forms = [a, b].map(term => new Set(partsOf(term).filter(isCalculated).map(normal)));
     const common = forms[0].intersection(forms[1]), variables = new Map();
     const results = [a, b].map(term => {
@@ -147,7 +147,21 @@ function different(a, b) {
         }
         return substitute(term, replaced);
     });
-    return And(...[...variables.values()].map(inRange), results[0].ne(results[1]));
+    return [And(...[...variables.values()].map(inRange)), ...results];
+}
+
+/** The condition that two terms differ. What is calculated in both of them can be any number in its range: this is more
+ * than necessary, but simple. */
+function different(a, b) {
+    const [ranges, first, second] = apart(a, b);
+    return And(ranges, first.ne(second));
+}
+
+/** The same for a condition and what has to follow from it. The solver would change the calculation in the condition, and
+ * then not see that it's the same one. */
+function follows(condition, wrong) {
+    const [ranges, whole, rest] = apart(condition, wrong), variables = variablesOf(rest);
+    return [And(ranges, ...conditionsOf(whole).filter(x => !variablesOf(x).isDisjointFrom(variables))), rest];
 }
 
 /** The goal with any bits instead of those that are calculated with floats. If that has no solution, the goal has none. */
@@ -239,10 +253,12 @@ export function proven([path, result, formula, before], known, limit = LIMIT) {
     const alone = [And(about), differ], usual = [here, differ], plain = [here, a.ne(b)], exact = [path, result.ne(formula)];
     // Most conditions of a long way are about other results, and the last one may be enough.
     const last = [And(...conditionsOf(here).slice(-1)), a.ne(b)];
+    // Others are right without any condition, but a long one would keep the solver busy.
+    const always = [BoolVal(true), a.ne(b)], simple = follows(here, a.ne(b));
     // What is hard in the first way is often the same for many results. So this has as many steps as the others, when none
     // of them is easy.
     const asked = new Map();
-    for (const [steps, ways] of [[Math.min(SHORT_LIMIT, limit), [alone, usual, last]], [limit, [alone, usual, plain, exact]]]) {
+    for (const [steps, ways] of [[Math.min(SHORT_LIMIT, limit), [alone, always, simple, usual, last]], [limit, [alone, usual, plain, exact]]]) {
         for (const [way, wrong] of ways) {
             const goal = renamed(normal(withoutFloats(And(...ranges, way, wrong))));
             if ((asked.get(goal) ?? 0) >= steps) continue;
@@ -538,8 +554,14 @@ function* statements(results) {
 function checkNear(near, machine, known) {
     const certain = claim => proven([machine.condition(), claim, BoolVal(true), []], known);
     let most;
+    // The solver only has to look at this if it's true for some numbers.
+    const isNothing = ({ values }) => {
+        const [result, ...others] = numbers(near.terms(), values);
+        return result === 0n || near.where !== null && others.at(-1) === 0n;
+    };
     try {
         machine.meanings ??= new Meaning(machine.assumptions.flatMap(x => x.known));
+        if (machine.rehearsals.every(isNothing) && near.isNothing(machine.meanings, certain)) return Fraction.of(0);
         most = near.largestError(machine.meanings, certain);
     } catch (reason) {
         if (reason instanceof Unclear) throw new Refused(`nobody knows how large the error can be: ${reason.message}`);

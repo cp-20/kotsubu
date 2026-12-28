@@ -3846,10 +3846,19 @@ proof("RESIZE", [2, 4, 6, 8].flatMap(n => [[n, n, 0], [n, n, 1], [n, n - 1, 0]])
     }
 });
 
+/** What a product of a color and an alpha adds with this weight, about 1 / 255 of it */
+function addedBy(product, weight) {
+    const factor = Math.floor((Math.floor(weight * 65536 / 255) + 1) / 2);
+    return low16(SignExt(16, product.xor(TOP)).mul(factor).add(1 << 14).shr(15)).add(factor);
+}
+
 // A row with colors times alpha, and alpha itself times 255, all divided by 255. One weight at a time. The errors are why the
-// weights have a sum of 254 at most: with 254 rows, sums are up to 254 * 256.5 < 65536.
+// weights have a sum of 254 at most: with 254 rows, sums are up to 254 * 256.5 < 65536. A color never adds more than alpha.
 proof("RESIZE", pairs(range(1, 255, 32), [0, 1]), function* resize_add_clear(execute, least, start) {
     for (const [weight, w] of [...least === 1 ? [[1, 8]] : [], ...range(least, Math.min(least + 32, 255)).map(weight => [weight, 4])]) {
+        // A product that is larger by one never adds less. So no product of an alpha with a color adds more than the one with 255.
+        const product = BitVec("product", 16);
+        yield [oneIf(Or(product.eq(65535), ULE(addedBy(product, weight), addedBy(product.add(1), weight)))), 1];
         const prepare = m => {
             m.row = samples(m, "x", IN + 80, 4 * w);
             m.write(ABOVE, [weight], 16);
@@ -3858,6 +3867,7 @@ proof("RESIZE", pairs(range(1, 255, 32), [0, 1]), function* resize_add_clear(exe
         };
         for (const m of execute(prepare)) {
             for (const [i, result] of m.read(OUT, 4 * w, 16).entries()) yield new Near(result.sub(m.sums[i]), weightedChannel(m.row, i, weight), 1.5, { high: 65535 });
+            for (const [i, result] of m.read(OUT, 4 * w, 16).entries()) yield [result, m.sums[i].add(addedBy(ZeroExt(8, i % 4 === 3 ? byte(255) : m.row[i]).mul(ZeroExt(8, m.row[i | 3])), weight))];
         }
     }
 });
@@ -3971,14 +3981,16 @@ const namedValues = (name, values) => Object.fromEntries(values.map((value, i) =
 
 // Sums of columns, divided by all weights. These are not negative, and have the same sum for each new pixel. Each sum of rows
 // is at most 255 times their weights if all of them were opaque. If a new pixel only takes some points of the source, the code
-// gets the sum of weights in another way.
+// gets the sum of weights in another way. In rows with transparent pixels, no sum of colors is larger than that of alpha:
+// resize_add_clear shows it for translucent pixels, and all others add at most 255 times a weight where alpha adds just that.
 proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat()),
     relies("resize.c", "COLUMNS_MOST = 1 << 14, OPAQUE_MOST = 257, CLEAR_MOST = 254"),
     relies("test/weights.c", "if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))"),
     relies("test/weights.c", "if ((p[k].weight[0] || p[k].weight[1]) && p[k].offset != p->offset + 2 * k)"),
     function* resize_finish(execute, clear, each, points) {
         const w = 12;
-        for (const [start, end] of [[0, 0], [8, 11], [0, 7]]) {
+        // Each four pixels double the number of ways if they can all be transparent.
+        for (const [start, end] of [[0, 0], [8, 11], clear && (each > 1 || points) ? [0, 3] : [0, 7]]) {
             const prepare = m => {
                 m.table = pairsOf(m, each, w, false, !clear && !points);
                 m.scratch(OUT + 4 * end, 4 * upTo(end, 4));
@@ -3987,10 +3999,15 @@ proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat())
                 m.down = ZeroExt(23, m.unknown("down", 9));
                 m.across = Sum(m.weights);
                 m.assumed = [within(m.down, 1, OPAQUE_MOST), within(m.across, 1, 1 << 14)];
-                if (!clear) m.assumed.push(...m.sums.map(x => whole(x).le(m.down.mul(255))));
+                m.assumed.push(...m.sums.map((x, i) => whole(x).le(clear && i % 4 < 3 ? whole(m.sums[i | 3]) : m.down.mul(255))));
                 m.choose = () => {
-                    const down = random.between(1, 257), total = random.between(1, 1 << 14);
-                    return { down, ...namedValues("w", someWeights(2 * each, total)), ...namedValues("sum", m.sums.map(() => random.one([0, 255 * down, random.between(0, 255 * down)]))) };
+                    // There are other ways if four new pixels are all transparent. With one weight, that says little about the next ones.
+                    const down = random.between(1, 257), total = random.between(1, 1 << 14), hidden = clear ? random.one([0, 50, 80, 100]) : 0, only = random.often(hidden) && random.between(0, 2 * each - 1);
+                    const sums = many(2 * each + w, () => {
+                        const some = most => random.one([0, most, random.between(0, most)]), alpha = random.often(hidden) ? 0 : random.often(50) ? 255 * down : some(255 * down);
+                        return [...many(3, () => some(clear ? alpha : 255 * down)), clear ? alpha : some(255 * down)];
+                    });
+                    return { down, ...namedValues("w", only === false ? someWeights(2 * each, total) : many(2 * each, i => i === only ? total : 0)), ...namedValues("sum", sums.flat()) };
                 };
                 return [IN, ABOVE, each, m.down, m.across, points, OUT, start, end, w, clear];
             };
@@ -4195,6 +4212,12 @@ proof("RESIZE", pairs([0, 1], [1, 2]), function* resize_sum(execute, alpha, grou
         m.write(ABOVE, many(groups, g => [0, 1].flatMap(() => weights.slice(4 * g, 4 * g + 4))).flat(), 16);
         m.values = samples(m, "x", IN, groups * GROUP(alpha), 16);
         lanczosWeights(m, 4 * groups);
+        // There are other ways if four new pixels are all transparent.
+        const weigh = m.choose;
+        if (alpha) m.choose = () => {
+            const hidden = many(4, () => random.often(50)), places = range(0, groups).flatMap(g => pairs(range(0, 16).filter(x => hidden[x >> 2]), range(0, 4)).map(([x, line]) => `x${g * GROUP(1) + inGroup(1, x, 3, line)}`));
+            return { ...weigh(), ...Object.fromEntries(places.map(name => [name, 0])) };
+        };
         return [IN, ABOVE, groups, OUT, alpha];
     };
     for (const m of execute(prepare)) {
