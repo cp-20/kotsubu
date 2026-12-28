@@ -1183,7 +1183,7 @@ PROMISE(
 	if (path) {
 		const size_t size = w->out->size - before;
 		w->from.effort = EFFORT_BALANCED;
-		if (!written || size_of(w, w->way) + 6 < size) {
+		if (!written || size_of(w, w->way) < size - 6) {
 			output_cut(w->out, start, before);
 			written = compress_rows(w, c.crc, 0);
 			crc = deflate_crc(w->deflater);
@@ -1517,6 +1517,35 @@ start_frame(PngMovie *m, unsigned duration, Rect r, int over, Chunk *c)
 	return 1;
 }
 
+/* A frame gets the same time as a still picture. But that way is a guess, so the usual one can be better: then take that. */
+static int
+write_patiently(Writer *w, Chunk c)
+{
+	const Place start = output_end(w->out);
+	const size_t before = w->out->size;
+	const int small = w->from.w * w->from.h <= SMALL;
+	choose_way(w);
+	const int usual = !small && w->way == IN_GROUPS && w->search == NOTHING;
+	int written = write_data(w, c, 0) && w->out->size <= w->most;
+	if (usual)
+		return written;
+	/* These sizes are without the start and the checksum of a stream, and that of the chunk. */
+	const size_t size = w->out->size - before;
+	w->patient = 0;
+	size_t least = size_of(w, small ? EACH_ROW : IN_GROUPS);
+	if (small) {
+		const size_t none = size_of(w, NO_FILTER);
+		least = none < least ? none : least;
+	}
+	if (!written || least < size - 10) {
+		output_cut(w->out, start, before);
+		w->way = IN_GROUPS;
+		written = write_data(w, c, small);
+	}
+	w->patient = 1;
+	return written;
+}
+
 static int
 add_frame(PngMovie *m, unsigned duration, Rect r)
 PROMISE(
@@ -1549,10 +1578,7 @@ PROMISE(
 		c.crc = crc_of(c.crc, data, sizeof(data));
 		return output_write(w->out, data, sizeof(data)) && finish_chunk(&c, w->out) && w->out->size <= w->most;
 	}
-	/* With patience, a frame gets the same time as a still picture. */
-	if (w->patient)
-		choose_way(w);
-	return write_data(w, c, !w->patient && r.w * r.h <= SMALL) && w->out->size <= w->most;
+	return (w->patient ? write_patiently(w, c) : write_data(w, c, r.w * r.h <= SMALL)) && w->out->size <= w->most;
 }
 
 /* ---- Only what changed ---- */

@@ -239,11 +239,11 @@ write the pixels:
 - With `"fast"`, drawings, icons and photos take about 15 % less time, and screenshots 7 to 10 %.
   Files are usually 2 to 4 % larger, and up to 25 % if noise repeats itself. Like in all formats,
   smaller pictures are made with a shorter filter, so they have slightly different pixels.
-- With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No still picture gets
-  larger than with `"balanced"`. This only changes pictures with up to 256 colors that aren't tiny.
+- With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No PNG file gets larger than
+  with `"balanced"`. This only changes pictures with up to 256 colors that aren't tiny.
 - In animations, `"fast"` takes 8 to 13 % less time, and files are 1 to 4 % larger. With `"small"`, each
-  frame gets as much time as a still picture: screen recordings are 1 to 9 % smaller, and take 20 to 65 % more
-  time. Small animations like stickers take about twice as long, and some 4 times.
+  frame gets as much time as a still picture: screen recordings are 1 to 9 % smaller, and take 35 to 100 %
+  more time. Small animations like stickers take 2 to 3 times as long, and some 6 times.
 
 **WebP** can store a picture without losses, or with losses, which is usually smaller for photos.
 `lossless` decides:

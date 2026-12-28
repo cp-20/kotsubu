@@ -3,7 +3,7 @@ import { test } from "node:test";
 import sharp from "sharp";
 import * as full from "kotsubu";
 import * as lite from "kotsubu/lite";
-import { animated, filtered, movie, png, stream, svg } from "./inputs.mjs";
+import { animated, apng, filtered, movie, png, stream, svg } from "./inputs.mjs";
 import { gifOf } from "./screens.mjs";
 
 const invalid = error => error instanceof full.KotsubuError && error.code === "INVALID_OPTIONS";
@@ -214,6 +214,36 @@ test("effort: \"small\" never makes a PNG file larger", async () => {
         const [usual, small] = await Promise.all(["balanced", "small"].map(async effort => (await full.convert(file, { format: "png", effort })).data));
         assert(small.length <= usual.length, `${kind}, ${w} × ${h}: ${small.length} bytes, and ${usual.length} with the usual effort`);
         assert.deepEqual(await pixels(small), await pixels(usual), kind);
+    }
+});
+
+test("effort: \"small\" never makes a PNG file with many colors or frames larger", async () => {
+    // Stripes and tiles. In a file with frames, the second one has a single new pixel, or all colors change their places.
+    const picture = (w, h, count, tiled, step, veil) => {
+        const pixels = Buffer.alloc(4 * w * h);
+        for (let i = 0; i < w * h; i++) {
+            const x = i % w, y = Math.floor(i / w), k = tiled ? Math.imul((x >> 1) % 35 * 41 + (y >> 2) % 35 * 97 + 5, 40503) >>> 9 : x + (y >> 3) * 13;
+            pixels.writeUInt32BE((Math.imul((k + step) % count + 43, 0x9e3779b1) | (veil ? 0 : 255)) >>> 0, 4 * i);
+        }
+        return pixels;
+    };
+    for (const [w, h, count] of [[600, 480, 11], [840, 450, 13], [300, 200, 11], [100, 90, 11], [300, 200, 700]]) for (const tiled of [false, true]) {
+        const first = picture(w, h, count, tiled, 0), edited = Buffer.from(first);
+        edited.writeUInt32BE(0x0111b7ff, 0);
+        const still = pixels => sharp(pixels, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer(), delays = [[3, 100], [3, 100]];
+        const files = {
+            edited: apng(w, h, [first, edited], delays, 3),
+            moved: apng(w, h, [first, picture(w, h, count, tiled, 1)], delays, 3),
+            still: await still(first),
+            veiled: await still(picture(w, h, count, tiled, 0, true)),
+        };
+        for (const [name, file] of Object.entries(files)) {
+            const [usual, small] = await Promise.all(["balanced", "small"].map(async effort => (await full.convert(file, { format: "png", effort })).data));
+            const say = `${name}, ${w} × ${h}, ${count} colors, ${tiled ? "tiles" : "stripes"}`;
+            assert(small.length <= usual.length, `${say}: ${small.length} bytes, and ${usual.length} with the usual effort`);
+            const [a, b] = await Promise.all([usual, small].map(async data => (await full.convert(data, { format: "webp", lossless: true })).data));
+            assert((await sharp(a, { animated: true }).ensureAlpha().raw().toBuffer()).equals(await sharp(b, { animated: true }).ensureAlpha().raw().toBuffer()), say);
+        }
     }
 });
 
