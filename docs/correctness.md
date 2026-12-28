@@ -280,14 +280,18 @@ counted this for the public pictures of the benchmarks at the default quality:
 
 | Files with lossless WebP | At most 360 px | At most 1000 px |
 | --- | --- | --- |
-| All of them | 196 | 216 |
-| Proven to the end, from the pixels to the bytes | 0 (0 %) | 0 (0 %) |
-| Proven from the list of indices and copies to the bytes | 61 (31 %) | 42 (19 %) |
+| All of them | 195 | 215 |
+| All pictures in them are proven to the end, from the pixels to the bytes | 16 (8 %) | 28 (13 %) |
+| All are at least proven from the list of indices and copies to the bytes | 77 (39 %) | 70 (33 %) |
 
-For the files in the last line, a reader gets back the indices and copies that the writer
-had in its list, with the right colors. That this list stands for the picture is only
-tested. For all others, tests are everything. There is one way of writing for which
-everything is proven, but only pictures that fit in no other way need it. No file here did.
+The files in the second line are all animations. Pictures like theirs take 29 % and 38 % of
+all bytes, since they are also in many other animations. Of the still pictures here, none is
+proven to the end: there is a proof only for a way that none of them needed. For the files
+in the last line, a reader gets back the indices and copies that the writer had in its list,
+with the right colors, and each pixel has the index of its color. But that the list stands
+for these indices is only tested. For all others, tests are everything. Even "to the end"
+has steps that [only people have checked](proofs.md#what-only-people-can-check), for example
+that the data stays the same while it moves in memory.
 [More about these proofs](proofs.md#writers)
 
 This is only tested:

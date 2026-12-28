@@ -362,6 +362,12 @@ No tool compares the statements of two provers. These links need a reader:
   `write_last_items()` in [vp8l-any.c](../native/vp8l-any.c). The theorem `table_file` takes
   as given that each of them gets what the one before has written, and that these bytes stay
   the same when the file moves in memory. `write_indices()` and `write_with_care()` do that.
+  In the same way, `frame_lossless` relies on `parse_colors()`, `vp8l_colors()` and
+  `append_tokens()`, which find the tokens of a frame in a copy without what is between its
+  rows, sort its colors, and write both. It also takes as given that the file only says it
+  has no transparency if that is so.
+- [WriterHold.lean](../native/proofs/Spec/WriterHold.lean) has the same eight bytes as
+  `hold` in [webp.c](../native/webp.c).
 - The program there reads the codewords in `codewords[]` of
   [vp8l-codes.h](../native/vp8l-codes.h). One proof says that the lengths of these codes
   are those of the definition, and another one that the tables follow from the lengths. No
@@ -520,11 +526,17 @@ the file. If a value had a bit above its length, it would change the next one.
   pictures with one group of codes, Lean proves
   [`table_file`](../native/proofs/Spec/WriterTableFile.lean): from the bytes that the C code
   writes for a list of indices and copies, a reader gets the same indices and their colors
-  back, and the bytes keep the strict rules. That this list stands for the pixels isn't
-  proven yet, and neither is that the file stays the same when it moves in memory between
-  two of the functions. So no such file counts as proven to the end.
-- All other files have several groups of codes, a cache or predictions, or are frames of an
-  animation. For them only tests say that the pixels are right.
+  back, and the bytes keep the strict rules. CBMC proves that each pixel has the index of its
+  color ([vp8l-table.c](../native/vp8l-table.c)). That the list stands for these indices isn't
+  proven yet. So no such file counts as proven to the end.
+- The frames of an animation often have such a table, too, but another function finds their
+  copies, only in the row above and on the left. For these, CBMC proves that each one stands
+  for pixels that are the same, and Lean proves
+  [`frame_lossless`](../native/proofs/Spec/WriterFrame.lean): a reader gets all pixels of the
+  frame back. Where nothing changes, a frame has eight bytes that are always the same.
+  [`hold_right`](../native/proofs/Spec/WriterHold.lean) says that they are a transparent pixel.
+- All other files have several groups of codes, a cache or predictions. For them only tests
+  say that the pixels are right.
   [ways.mjs](../native/proofs/ways.mjs) counts how many files have which way.
 - For lossless WebP, a [program that follows a reader](../native/proofs/memory/vp8l-steps.h)
   gets the symbols that say which group of codes each tile has. CBMC proves that it finds

@@ -9,14 +9,17 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /** Files with exactly these ways are proven. The first way of a list names the function that writes the file. */
-const proven = [["the simple way"]];
+const proven = [["the simple way"], ["the fast way with a table"], ["the frame that changes nothing"]];
+/** The payload of `hold` in native/webp.c. The theorem `hold_right` in Spec/WriterHold.lean is about these bytes. */
+const hold = Buffer.from([0x2f, 0, 0, 0, 0x10, 0x88, 0x88, 0x08]);
 /** For still pictures with these ways, Lean proves the part from the list of indices and copies to the bytes, and that a reader gets the
- *  indices and their colors back from them. That the list stands for the pixels isn't proven. The frames of an animation can come from another function. */
+ *  indices and their colors back from them. That the list stands for the pixels isn't proven. */
 const inPart = [["a table of up to 16 colors"], ["a table of more colors"], ["a table of up to 16 colors", "copies"], ["a table of more colors", "copies"]];
 
 const order = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
-/** All that the data of a VP8L chunk has: { w, h, transforms, cacheBits, groups, literals, copies, cached, and the bytes up to the last pixel } */
+/** All that the data of a VP8L chunk has: { w, h, transforms, cacheBits, groups, literals, copies, those from further away than the
+ *  row above or the pixel on the left, cached, and the bytes up to the last pixel } */
 export function readWays(data) {
     let at = 0;
     const bit = () => { if (at >= 8 * data.length) throw new Error("the file ends too early"); const b = data[at >> 3] >> (at & 7) & 1; at++; return b; };
@@ -63,7 +66,7 @@ export function readWays(data) {
             map.w = tiles.w;
         }
         const codes = Array.from({ length: groups }, () => [280 + (cacheBits ? 2 ** cacheBits : 0), 256, 256, 256, 40].map(readCode));
-        const all = w * h, pixels = [], cache = new Uint32Array(2 ** cacheBits), found = { w, h, cacheBits, groups, literals: 0, copies: 0, cached: 0, pixels };
+        const all = w * h, pixels = [], cache = new Uint32Array(2 ** cacheBits), found = { w, h, cacheBits, groups, literals: 0, copies: 0, far: 0, cached: 0, pixels };
         const push = p => { pixels.push(p); if (cacheBits) cache[Math.imul(p, 0x1e35a7bd) >>> 32 - cacheBits] = p; };
         while (pixels.length < all) {
             const x = pixels.length % w, y = Math.floor(pixels.length / w), code = codes[map ? map[(y >> shift) * map.w + (x >> shift)] : 0], green = code[0]();
@@ -73,7 +76,7 @@ export function readWays(data) {
                 // The pixels of a main image don't matter here, except for those in the cache. Only their number does.
                 const back = distance > 120 ? distance - 120 : near(distance, w);
                 for (let i = 0; i < length; i++) push(pixels[pixels.length - back]);
-                found.copies++;
+                found.copies++, found.far += distance > 2;
             } else { push(cache[green - 280]); found.cached++; }
         }
         return found;
@@ -95,8 +98,8 @@ export function readWays(data) {
         const size = bits(3) + 2, tiles = image(Math.ceil(inner / 2 ** size), Math.ceil(h / 2 ** size), false);
         transforms.push({ type: type ? "factors" : "predictions", size, modes: new Set(tiles.pixels.map(p => p >>> 8 & 255)).size });
     }
-    const { cacheBits, groups, literals, copies, cached } = image(inner, h, true);
-    return { w, h, transforms, cacheBits, groups, literals, copies, cached, bytes: Math.ceil(at / 8) };
+    const { cacheBits, groups, literals, copies, far, cached } = image(inner, h, true);
+    return { w, h, transforms, cacheBits, groups, literals, copies, far, cached, bytes: Math.ceil(at / 8), holds: hold.equals(data) };
 }
 
 // RFC 9649, 3.6.2.2.1: the pixels nearby in the order of how far away they are
@@ -104,10 +107,13 @@ const nearby = Array.from({ length: 8 * 16 }, (_, i) => [i % 16 - 7, i >> 4]).fi
     .sort(([a, b], [c, d]) => a * a + b * b - c * c - d * d || Math.abs(a) - Math.abs(c) || c - a);
 const near = (code, w) => Math.max(1, nearby[code - 1][0] + nearby[code - 1][1] * w);
 
-/** The names of the ways that a file has. The first one names the function that writes it. */
-export function waysOf({ transforms, cacheBits, groups, copies, cached }) {
+/** The names of the ways that a file, or a frame of an animation, has. The first one names the function that writes it. */
+export function waysOf({ transforms, cacheBits, groups, copies, far, cached, holds }, frame = false) {
     const is = transforms.map(t => t.type).join(" "), table = transforms.find(t => t.type === "table");
     // Only vp8l_write_plain() takes green away first, and has tiles of 512 pixels.
+    if (frame && holds) return ["the frame that changes nothing"];
+    // vp8l_colors() finds only the nearest copies, and always writes a byte for each index. The search of the first frame can find the same.
+    if (frame && is === "table" && table.colors > 16 && groups === 1 && !cacheBits && !far) return ["the fast way with a table"];
     const first = is === "green predictions" && transforms[1].size === 9 ? "the simple way" : table ? `a table of ${table.colors <= 16 ? "up to 16" : "more"} colors` : is.includes("predictions") ? "predictions" : "colors as they are";
     return [first, ...is.includes("factors") ? ["factors between colors"] : [], ...copies ? ["copies"] : [], ...cacheBits && cached ? ["the cache"] : [], ...groups > 1 ? ["groups of codes"] : []];
 }
@@ -134,7 +140,7 @@ if (process.argv[1] === import.meta.filename) {
         if (!parts.length) continue;
         let whole = true, most = true;
         for (const { data, frame } of parts) {
-            const read = readWays(data), ways = waysOf(read), right = among(proven, ways), part = right || !frame && among(inPart, ways), kind = `${ways.join(", ")}${frame ? " (a frame)" : ""}`, k = kinds.get(kind) ?? { pictures: 0, bytes: 0, says: right ? "proven" : part ? "in part" : "" };
+            const read = readWays(data), ways = waysOf(read, frame), right = among(proven, ways), part = right || among(inPart, ways), kind = `${ways.join(", ")}${frame ? " (a frame)" : ""}`, k = kinds.get(kind) ?? { pictures: 0, bytes: 0, says: right ? "proven" : part ? "in part" : "" };
             if (read.bytes !== data.length) longer++;
             k.pictures++, k.bytes += data.length, kinds.set(kind, k);
             sum.pictures++, sum.bytes += data.length, sum.provenBytes += right ? data.length : 0, sum.partBytes += part ? data.length : 0;
