@@ -603,7 +603,7 @@ prepare_encoding(const Image *img, Settings *config)
 	/* Small palettes usually beat high-quality VP8 in both size and CPU.
 	 * Decide once per animation so colors cannot flicker between codecs.
 	 * A blank intro tells us too little about the following frames. */
-	if (config->lossless || config->quality < 90 || img->type == 0xff || !img->frame)
+	if (config->lossless || !keeps_palettes(config) || img->type == 0xff || !img->frame)
 		return;
 	if (small_palette(img) > (unsigned) !!img->animated)
 		config->lossless = 1;

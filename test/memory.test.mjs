@@ -285,7 +285,7 @@ test("calls in any order do no harm", async () => {
     }
     const at = v._malloc(size), files = anySize.map(kind => source(kind, w, h));
     for (let round = 0; round < 500; round++) {
-        const frames = 1 + some(4), sequence = v._sequence_new(w, h, frames, some(3), one(0, 20), 0, one(80, 100), some(2), 1 + some(8), some(2));
+        const frames = 1 + some(4), sequence = v._sequence_new(w, h, frames, some(3), one(0, 20), 0, one(80, 100), some(2) | some(2) * some(64) << 4, 1 + some(8), some(2));
         for (let calls = some(9), complete = false; calls; calls--) {
             if (some(3)) v._sequence_push(sequence, at, some(5) ? size : some(size), some(5) ? 40 : odd());
             else {
@@ -311,8 +311,10 @@ test("calls in any order do no harm", async () => {
         const file = one(...files), raw = some(2), length = raw ? some(8) ? size : 1 + some(size) : file.length, data = v._malloc(length);
         v.HEAPU8.set(raw ? v.HEAPU8.subarray(at, at + length) : file, data);
         const usual = (...values) => some(12) ? one(...values) : odd(), sides = [usual(0, 20, 300), usual(0, 20, 300)], quality = usual(1, 80, 95, 100);
-        look(some(8) ? v._proxy_convert(data, length, ...sides, quality, usual(0, 1, 2, 3, 4), raw ? usual(w) : 0, raw ? usual(h) : 0,
-            usual(1, 2, 3, 4, 5, 6, 7, 8), usual(0, 1, 2), some(2)) : v._svg_convert(data, length, ...sides, quality, usual(0, 1, 2, 3, 4), usual(1, 2, 3)));
+        // The options are in the same number, see src/engine/options.mjs.
+        const format = () => usual(...[0, 1, 2, 3, 4].map(target => target | some(2) * some(64) << 4));
+        look(some(8) ? v._proxy_convert(data, length, ...sides, quality, format(), raw ? usual(w) : 0, raw ? usual(h) : 0,
+            usual(1, 2, 3, 4, 5, 6, 7, 8), usual(0, 1, 2), some(2)) : v._svg_convert(data, length, ...sides, quality, format(), usual(1, 2, 3)));
     }
     v._free(at);
     check("random calls");

@@ -822,7 +822,7 @@ encode_webp(const Settings *config, Image *img, Output *out)
 	int status = 413;
 	if (!img->careful) {
 		/* Planes are always lossy. */
-		const int exact = config->lossless && !img->planes;
+		const int exact = config->lossless && !img->planes, never = config->exactness == LOSSLESS_NEVER;
 		Guess guess = { 0 };
 		Buffer file = { 0 };
 		if (!exact && !img->planes) {
@@ -833,10 +833,12 @@ encode_webp(const Settings *config, Image *img, Output *out)
 			guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
 			if (guess.hidden && clear_colors((uint32_t *) img->frame, pixels))
 				guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
-			if (config->quality >= 90 && !lossless_first(&guess))
+			if (never)
+				guess.huge = 1;
+			else if (keeps_palettes(config) && !lossless_first(&guess))
 				guess.few = !!small_palette(img);
 		}
-		if (exact || (!img->planes && lossless_first(&guess)))
+		if (exact || (!img->planes && !never && lossless_first(&guess)))
 			make_lossless(img, &file);
 		if (!exact && !(file.size && lossless_enough(&guess, file.size)))
 			status = encode_lossy(config->quality, img, &guess, &file, out);

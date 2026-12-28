@@ -86,6 +86,26 @@ typedef struct {
 	enum Fineness colors;
 	enum Exactness exactness;
 } Settings;
+/* Whether thin colored lines and edges matter more than time and bytes. From this quality on, they do, unless the caller says something else. */
+enum { FINE_QUALITY = 90 };
+static inline int
+wants_fine(int quality, enum Fineness colors)
+{
+	return colors == COLORS_FINE || (colors == COLORS_AUTO && quality >= FINE_QUALITY);
+}
+/* Whether a WebP file has to be lossless */
+static inline int
+wants_lossless(int quality, enum Exactness exactness)
+{
+	return exactness == LOSSLESS_ALWAYS || exactness == LOSSLESS_NEAR || (exactness == LOSSLESS_AUTO && quality == 100);
+}
+/* Whether a picture with few colors becomes lossless without a comparison. That is usually smaller, and nothing mixes them. */
+static inline int
+keeps_palettes(const Settings *config)
+PROMISE(needs(object(config, sizeof(Settings))) writes())
+{
+	return config->exactness != LOSSLESS_NEVER && (config->quality >= FINE_QUALITY || config->colors == COLORS_FINE);
+}
 
 /* In promises: why a picture with these sides gets 413. docs/api.md has the same numbers. Unless the source is
  * too large, the size of the result is already there. */

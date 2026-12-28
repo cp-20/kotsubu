@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import sharp from "sharp";
 import * as full from "kotsubu";
 import * as lite from "kotsubu/lite";
-import { filtered, movie, png, stream, svg } from "./inputs.mjs";
+import { animated, filtered, movie, png, stream, svg } from "./inputs.mjs";
 
 const invalid = error => error instanceof full.KotsubuError && error.code === "INVALID_OPTIONS";
 
@@ -79,6 +80,53 @@ test("without the options that choose between ways, each has its default", async
         const run = async options => (await full.convert(file, { format, quality, ...options })).data, usual = await run();
         assert.deepEqual(await run(defaults), usual);
         for (const key in defaults) assert.deepEqual(await run({ [key]: undefined }), usual);
+    }
+});
+
+/** The names of the chunks with pixels, also those in the frames of an animation */
+function coded(data) {
+    const file = Buffer.from(data), names = [];
+    const walk = (from, to) => {
+        for (let i = from; i < to; i += 8 + file.readUInt32LE(i + 4) + 1 & ~1) {
+            const name = file.toString("latin1", i, i + 4);
+            if (name === "ANMF") walk(i + 24, i + 8 + file.readUInt32LE(i + 4));
+            else if (name.startsWith("VP8") && name !== "VP8X") names.push(name);
+        }
+    };
+    walk(12, file.length);
+    return names;
+}
+const pixels = data => sharp(Buffer.from(data), { pages: -1 }).ensureAlpha().raw().toBuffer();
+
+test("lossless decides about WebP files, whatever the quality is", async () => {
+    // Noise, which is smaller with losses, a drawing, which is smaller without, and an animation of noise
+    const noise = png(73, 47, true), drawing = Buffer.from((await full.convert(svg, { format: "png" })).data);
+    const frames = await Promise.all([noise, png(73, 47, false), noise].map(file => full.convert(file, { quality: 100 })));
+    const moving = animated(73, 47, frames.map(({ data }) => Buffer.from(data)));
+    for (const file of [noise, drawing, moving]) for (const quality of [40, 90, 100]) {
+        const run = lossless => full.convert(file, { quality, lossless }).then(r => r.data), exact = await run(true);
+        assert(coded(exact).every(name => name === "VP8L"));
+        assert.deepEqual(await pixels(exact), await pixels((await full.convert(file, { quality: 100 })).data));
+        assert(coded(await run("near")).every(name => name === "VP8L"));
+        assert.equal(coded(await run(false))[0], "VP8 ");
+    }
+    // Other formats don't care.
+    for (const format of ["jpeg", "png"]) {
+        const files = await Promise.all(["auto", true, "near", false].map(lossless => full.convert(noise, { format, lossless })));
+        for (const { data } of files) assert.deepEqual(data, files[0].data);
+    }
+});
+
+test("all options work together", async () => {
+    const photo = (await full.convert(png(73, 47, true), { format: "jpeg" })).data;
+    for (const file of [photo, png(40, 31, true), movie(), svg]) for (const format of ["webp", "jpeg", "baseline-jpeg", "png"]) {
+        if (format.endsWith("jpeg") && file !== photo && file !== svg) continue;
+        for (const effort of ["fast", "balanced", "small"]) for (const colors of ["auto", "simple", "fine"]) for (const lossless of ["auto", true, "near", false])
+            for (const [quality, width] of [[30, 24], [89, 40], [90, 24], [100, 40]]) {
+                const options = { format, quality, width, effort, colors, lossless }, result = await full.convert(file, options);
+                assert(result.width <= width, JSON.stringify(options));
+                assert.equal((await full.metadata(result.data)).width, result.width, JSON.stringify(options));
+            }
     }
 });
 

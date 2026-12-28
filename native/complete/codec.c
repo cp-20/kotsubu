@@ -625,7 +625,7 @@ PROMISE(
 	const int target = FORMAT_IN(ways);
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
 		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .general = !!rw, .careful = careful,
-		.lossless = quality == 100 && target == WEBP_OUT, .whole_colors = quality >= WHOLE_COLORS && target != WEBP_OUT };
+		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = quality >= WHOLE_COLORS && target != WEBP_OUT };
 	Settings config;
 	Output out = { 0 };
 	int status = configuration(&config, quality, ways, img.lossless);
@@ -684,7 +684,7 @@ PROMISE(writes(heap))
 	if (!s)
 		return NULL;
 	const int target = FORMAT_IN(ways);
-	s->img = (Image) { .bound_w = x, .bound_h = y, .target = target, .careful = careful, .lossless = q == 100 && target == WEBP_OUT };
+	s->img = (Image) { .bound_w = x, .bound_h = y, .target = target, .careful = careful, .lossless = target == WEBP_OUT && wants_lossless(q, LOSSLESS_IN(ways)) };
 	Settings config;
 	if (configuration(&config, q, ways, s->img.lossless) ||
 		sequence_open(s, &config, NULL, w, h, n, loops, orientation)) {
@@ -745,7 +745,7 @@ PROMISE(
 )
 {
 	const int target = FORMAT_IN(ways);
-	Image img = { .type = '<', .frames = 1, .target = target, .general = 1, .lossless = quality == 100 && target == WEBP_OUT };
+	Image img = { .type = '<', .frames = 1, .target = target, .general = 1, .lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
 	Drawing g;
