@@ -21,6 +21,7 @@ enum {
 	 * are more pixels, their tokens are found twice. */
 	GROUP = 1 << 18,
 	MANY_TOKENS = 1 << 20,     /* the most for one alpha plane of a still picture */
+	FEW_PIXELS = 1 << 14,      /* for a smaller plane, a second attempt takes little time */
 	APART = 1 << 16,           /* pixels: a second search in such a picture is worth its time */
 	/* Bytes of a file for each color: with fewer, the colors are so even that
 	 * their table is short, and with more, it is a small part of the file. */
@@ -1005,7 +1006,8 @@ PROMISE(
 STEP int
 add_matches(Vp8l *v, const uint8_t *plane, int w, size_t n, int filter, size_t room, size_t most, Buffer *out)
 PROMISE(
-	needs((filter == HORIZONTAL || filter == GRADIENT) && room >= GROUP_END(0, n) && room <= MANY_TOKENS)
+	needs(filter == HORIZONTAL ? room >= GROUP_END(0, n) : filter == GRADIENT && room >= 1)
+	needs(room <= MANY_TOKENS)
 	READY(v, n, room + 2)
 	needs(object(plane, n) && w >= 1 && w <= 8192 && w <= n && n <= VP8L_AREA)
 	needs(object(out, sizeof(Buffer)) && BUFFER(out))
@@ -1062,7 +1064,8 @@ vp8l_alpha(Vp8l *v, uint8_t *plane, int w, int h, int search, Buffer *out)
 void
 vp8l_alpha_again(Vp8l *v, uint8_t *plane, int w, int h, Buffer *out)
 {
-	const size_t n = (size_t) w * h, room = n < MANY_TOKENS ? n : MANY_TOKENS, first = out->size;
+	/* If there is a token for every other pixel, like for dots, it would only take time. */
+	const size_t n = (size_t) w * h, most = n < FEW_PIXELS ? n : n / 2, room = most < MANY_TOKENS ? most : MANY_TOKENS, first = out->size;
 	if (!v->intact || !first || !make_tables(v, n, room + 2))
 		return;
 	uint8_t *const line = scratch(v, w);
