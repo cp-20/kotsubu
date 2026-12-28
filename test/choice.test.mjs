@@ -172,6 +172,20 @@ test("gradients along the rows and columns lose nothing, also with lines", async
     }
 });
 
+test("gradients that are slanted by 45 degrees lose nothing, also below a card", async () => {
+    // As in linear-gradient(135deg, ...) and (45deg, ...). Each row is the one above, moved by a pixel. They once took up to six times as many bytes.
+    const colors = { blue: [[30, 60, 160], [120, 200, 250]], sunset: [[250, 90, 60], [90, 30, 120]], gray: [[240, 240, 245], [200, 205, 215]] };
+    for (const [name, [from, to]] of Object.entries(colors)) for (const [w, h] of [[500, 500], [1000, 400]]) for (const angle of [135, 45]) for (const card of [false, true]) {
+        const file = picture(w, h, (x, y) => {
+            if (card && x > 0.2 * w && x < 0.8 * w && y > 0.25 * h && y < 0.75 * h) return y % 30 < 12 && x % 9 < 5 ? [40, 44, 52, 255] : [255, 255, 255, 255];
+            const t = (x + (angle === 135 ? y : h - 1 - y)) / (w + h - 2);
+            return [...from.map((c, i) => Math.round(c + (to[i] - c) * t)), 255];
+        });
+        const [exact, ...chosen] = await Promise.all([100, 80, 90].map(quality => encode(file, quality)));
+        for (const data of chosen) assert.ok(data.length <= exact.length, `${name}, ${w} x ${h}, ${angle}${card ? " with a card" : ""}: ${data.length} bytes, and ${exact.length} without losses`);
+    }
+});
+
 test("known: one noisy row in 64 takes 11 times as many bytes as it could", async () => {
     // The guess for a lossy file sees none of these rows. Of those in `patterns` above, in more sizes, this is the worst.
     const file = picture(1100, 800, (x, y) => patterns["noisy rows"](x, y, 64)), [chosen, exact] = await Promise.all([encode(file, 90), encode(file, 100)]);

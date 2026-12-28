@@ -88,6 +88,8 @@
   smaller. Some took up to 15 times as many bytes, because only the rows of the table counted.
 - Backgrounds with gradients along their rows and columns stay without losses, also with lines on them.
   Such a card with 500 x 500 pixels takes 656 bytes instead of 8,130.
+  So do those that are slanted by 45 degrees, as in `linear-gradient(135deg, ...)`: 1,430 bytes instead
+  of 5,110 for one with 500 x 500 pixels, and 3,450 instead of 15,066 with a card and text on it.
 - `effort` also works for PNG files. With `"fast"`, drawings and icons take 10 to
   25 % less time and large photos 15 to 20 %, with files that are 1 to 5 % larger. With
   `"small"`, drawings get 2 to 4 % smaller and take 40 to 70 % more time.

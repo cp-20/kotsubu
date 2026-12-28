@@ -32,7 +32,7 @@ enum {
 /* Next to alpha, new colors don't count if fewer than one of so many pixels have one. */
 #define CALM 50
 #define COPIES 16
-/* In an even gradient, fewer than one of so many new colors are a surprise. The guess can't know how short such a file is. */
+/* In an even or slanted gradient, fewer than one of so many new colors are a surprise. The guess can't know how short such a file is. */
 #define EVEN 3
 /* The guess for a lossless file knows little about copies. So then it can be so many times too large. */
 #define PATTERN 4
@@ -116,7 +116,7 @@ enum { SEEN_BITS = 12 };
 typedef struct {
 	uint32_t pixels, opaque;     /* how many, and all of them together */
 	uint32_t hidden;             /* the bits in the colors of transparent ones */
-	uint32_t uneven;             /* how many new ones aren't the one to the left and the one above, together, without the corner between them */
+	uint32_t uneven;             /* how many new ones are neither like in an even gradient nor in one that is slanted by 45 degrees */
 	uint32_t copied;             /* how many end 32 pixels that were there before, and aren't like a neighbor */
 	uint32_t next[KINDS][KINDS]; /* kinds, for each one before */
 	uint32_t places[256];        /* in the cache */
@@ -209,9 +209,9 @@ hidden_color(uint32_t pixel)
 	return pixel >> 24 ? 0 : pixel;
 }
 
-/* Returns its kind. */
+/* Returns its kind. `corner` and `next` are the pixels to the left and to the right of the one above. */
 static inline unsigned
-survey_pixel(Survey *s, unsigned before, uint32_t now, uint32_t left, uint32_t above, uint32_t corner)
+survey_pixel(Survey *s, unsigned before, uint32_t now, uint32_t left, uint32_t above, uint32_t corner, uint32_t next, int inside)
 PROMISE(needs(object(s, sizeof(Survey)) && before < KINDS) writes(*s) gives(returned < KINDS))
 {
 	const uint32_t place = now * 0x1e35a7bdu >> 24;
@@ -231,7 +231,8 @@ PROMISE(needs(object(s, sizeof(Survey)) && before < KINDS) writes(*s) gives(retu
 	if (kind == KNOWN)
 		s->places[place]++;
 	if (kind == NEW) {
-		s->uneven += !is_even(now, left, above, corner);
+		/* The first pixel of a row and the last one have no neighbor on one side. */
+		s->uneven += inside && now != corner && now != next && !is_even(now, left, above, corner);
 		count_parts(s->differences, now, is_like_left(left, above, corner) ? left : above);
 		count_parts(s->colors, now, 0);
 		s->cache[place] = now;
@@ -265,7 +266,7 @@ PROMISE(
 			continue;
 		}
 		const uint32_t above = at ? up[x] : left;
-		kind = survey_pixel(s, kind, row[x], left, above, corner);
+		kind = survey_pixel(s, kind, row[x], left, above, corner, up[x + (x < w - 1)], x && x < w - 1);
 		left = row[x];
 		corner = above;
 		x++;
@@ -330,7 +331,7 @@ PROMISE(
 	g->repeats = copies || *new < s->pixels / FEW_NEW;
 	g->huge = area >= VERY_LARGE && !copies;
 	g->calm = *new < s->pixels / CALM;
-	g->even = s->uneven < *new / EVEN;
+	g->even = EVEN * s->uneven < *new;
 	g->transparent = s->opaque >> 24 != 255;
 	g->hidden = s->hidden != 0;
 	return bits;
