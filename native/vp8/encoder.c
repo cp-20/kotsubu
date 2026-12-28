@@ -844,8 +844,8 @@ PROMISE(
 /* A decoder gives a pixel 9 sixteenths of the color of its own group, 3 of each group beside that one, and 1 of the one across the
  * corner. At the edges of the picture, a group is missing, and the next one counts for it. There, 3 and 1 are 4. So a pixel
  * around a group can show more of its color than its own four, if these are nearly transparent. Then the color comes from
- * all 16. This can only be if none of the four has this much alpha: 9 times as much is more than 4 * 255. */
-enum { FAINT = 114 };
+ * all 16. This can only be if the group is FAINT: 9 times as much alpha is more than 4 * 255. */
+_Static_assert(9 * FAINT > 4 * 255, "a group that isn't faint keeps its own color");
 
 /* The largest alpha of the pixels beside each of eight groups, and of those above and below. rows[i][k] has k more columns than
  * the pixels to the left of these groups, and is for the outer or the inner two of four rows. */
@@ -1046,7 +1046,9 @@ PROMISE(
 			continue;
 		uint8_t *const out = (uint8_t *) &color[y];
 		const uint8_t *const pixels = p + 2 * y * stride, *const shown = alpha + 2 * y * across;
-		const unsigned some = wasm_i16x8_bitmask(surrounded(most[y], shown, last ? last + 2 * y * across : NULL, across));
+		/* webp.c counts on this: no other groups get such a color. */
+		const vec faint = wasm_i16x8_lt(most[y], SPLAT16(FAINT));
+		const unsigned some = wasm_i16x8_bitmask(wasm_v128_and(faint, surrounded(most[y], shown, last ? last + 2 * y * across : NULL, across)));
 		for (int x = 0; x < 8 && some >> x; x++)
 		COUNTS(x, 8, whole(color))
 			if (some >> x & 1) {

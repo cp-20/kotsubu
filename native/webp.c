@@ -2453,9 +2453,25 @@ PROMISE(needs(PIXELS(p, stride, w, h) && w <= 6 && h <= 6) writes())
 	return alpha != 0;
 }
 
+/* Can pixels around a group show more of its color than its own four? Then it has the color of all 16, see FAINT. */
+static int
+is_faint(const uint8_t *p, int w, int h, int x, int y)
+PROMISE(needs(CANVAS(p, w, h) && x >= 0 && x < w && y >= 0 && y < h) writes())
+{
+	const int right = x + 1 < w ? 1 : 0;
+	int most = 0;
+	for (int i = y; i <= y + 1 && i < h; i++)
+	COUNTS(i, h, most)
+	{
+		const uint8_t *const row = p + 4 * (line_start(i, h, w) + x);
+		most = larger(most, larger(row[3], row[4 * right + 3]));
+	}
+	return most < FAINT;
+}
+
 /* A cut through the canvas goes between two groups, the first one at x,y. If one of them has a transparent pixel: does
- * a decoder mix other colors at the cut? It takes the last color again instead of the next one. And an empty group has
- * the color of the pixels around it, which are only those on its side then. */
+ * a decoder mix other colors at the cut? It takes the last color again instead of the next one. And an empty or faint group can
+ * have the color of the pixels around it, which are only those on its side then. */
 static int
 parts_groups(const uint8_t *p, int w, int h, int x, int y, int across, int step)
 PROMISE(
@@ -2471,15 +2487,17 @@ PROMISE(
 	const int cx = across ? x + 2 : x, cy = across ? y : y + 2;
 	TintSum first = sum_tints(p, w, h, x, y, x + 2, y + 2), second = sum_tints(p, w, h, cx, cy, cx + 2, cy + 2);
 	TintSum whole_first = first, whole_second = second;
-	if (!first.alpha) {
+	const TintSum own_first = first, own_second = second;
+	if (is_faint(p, w, h, x, y)) {
 		first = sum_tints(p, w, h, x - 1, y - 1, across ? cx : x + 3, across ? y + 3 : cy);
 		whole_first = both_sums(first, across ? sum_tints(p, w, h, cx, y - 1, cx + 1, y + 3) : sum_tints(p, w, h, x - 1, cy, x + 3, cy + 1));
 	}
-	if (!second.alpha) {
+	if (is_faint(p, w, h, cx, cy)) {
 		second = across ? sum_tints(p, w, h, cx, y - 1, cx + 3, y + 3) : sum_tints(p, w, h, x - 1, cy, x + 3, cy + 3);
 		whole_second = both_sums(second, across ? sum_tints(p, w, h, cx - 1, y - 1, cx, y + 3) : sum_tints(p, w, h, x - 1, cy - 1, x + 3, cy));
 	}
-	return far_sums(whole_first, whole_second, step) || far_sums(whole_first, first, step) || far_sums(whole_second, second, step);
+	return far_sums(whole_first, whole_second, step) || far_sums(whole_first, first, step) || far_sums(whole_second, second, step) ||
+		far_sums(own_first, first, step) || far_sums(own_second, second, step);
 }
 
 /* Does an edge of a rectangle cut colors of groups with transparent pixels? The groups beyond its corners count as well. */

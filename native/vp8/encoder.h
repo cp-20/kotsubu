@@ -31,6 +31,9 @@ typedef struct {
 
 enum { VP8_QUEUE = 32, VP8_SIDE = 16383 };
 
+/* A group of 2 x 2 pixels is faint if none of them has this much alpha. Only such a group can get the color of the pixels around it. */
+enum { FAINT = 114 };
+
 /* What a proof has to know about the encoder: only encoder.c sees the size of
  * a Vp8. It also has variables of its own, and lists them here for its own
  * proofs. */
