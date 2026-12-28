@@ -3748,6 +3748,12 @@ PROMISE(
 }
 
 int
+movie_compares(const Movie *m)
+{
+	return m->leaves && !m->is_png;
+}
+
+int
 movie_add(Movie *m, const Image *img, unsigned duration, Rect r, const uint16_t *marks, Rect squares)
 {
 	if (m->is_png)

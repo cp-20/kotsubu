@@ -44,6 +44,10 @@ PROMISE(
 	needs(MOVIE(m) && object(img, sizeof(Image)) && FRAME(img))
 	writes(whole(m), heap)
 );
+/* Does movie_add() only compare the next canvas with what is on the screen? Then it can be anywhere, and nobody needs the last one. Its
+ * transparent pixels have to be zero, as always. */
+int movie_compares(const Movie *m)
+PROMISE(needs(MOVIE(m)) writes());
 /* Add the canvas in img->frame. A lossy frame can need the colors around
  * the changed rectangle. marks tells which of its pixels changed, see
  * marks.h, or is NULL. A word follows the last one. If the pixels come from a

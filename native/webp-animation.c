@@ -4,6 +4,7 @@
 #include "animation.h"
 #include "simd.h"
 #include "codec.h"
+#include "drawn.h"
 #include "over.h"
 #include "planned.h"
 #include "webp-reader.h"
@@ -35,7 +36,8 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 		if (status)
 			return status;
 	}
-	a->canvas = calloc(planned_each(product(a->h, a->w), 4, PLAN_PIXELS(a->h, a->w)));
+	/* Others read a few pixels behind the last one. */
+	a->canvas = calloc(planned_each(product(a->h, a->w) + 4, 4, PLAN_GIF_CANVAS(product(a->h, a->w))));
 	return a->canvas ? 0 : 413;
 }
 
@@ -76,7 +78,7 @@ PROMISE(
 
 /* Draw rows of a frame whose place on the canvas is r, from its row y on. */
 static void
-draw_rows(const Animation *a, Rect r, int blend, const uint8_t *rows, int stride, int y, int count)
+draw_rows(Animation *a, Rect r, int blend, const uint8_t *rows, int stride, int y, int count)
 PROMISE(
 	needs(object(a, sizeof(*a)) && CANVAS(a) && ON_CANVAS(a, a->last) && ON_CANVAS(a, r) && r.w >= 1)
 	needs(count >= 1 && count <= WEBP_MOST_ROWS && y >= 0 && y <= r.h - count && stride >= 4 * r.w && stride <= 1 << 16)
@@ -91,7 +93,11 @@ PROMISE(
 		const int line = r.y + y + i, clear = a->gone && line >= last.y && line < last.y + last.h;
 		const int from = clear ? last.x - r.x : 0, end = clear ? from + last.w : 0;
 		uint32_t *const out = a->canvas + line_start(line, a->h, a->w) + r.x;
-		draw_row(out, (const uint32_t *) (rows + line_start(i, count, stride)), r.w, blend, from, end, a->rgba);
+		const uint32_t *const in = (const uint32_t *) (rows + line_start(i, count, stride));
+		if (a->marks)
+			a->faint |= draw_marked(out, in, r.w, blend, marks_of(a, line), r.x);
+		else
+			draw_row(out, in, r.w, blend, from, end, a->rgba);
 	}
 }
 
@@ -136,7 +142,7 @@ PROMISE(
 	const Rect last = a->last;
 	for (int y = 0; y < last.h; y++)
 	COUNTS(y, last.h, whole(a->canvas))
-		memset(a->canvas + line_start(last.y + y, a->h, a->w) + last.x, 0, 4 * last.w);
+		clear_pixels(a, last.y + y, last.x, last.w);
 }
 
 int
@@ -148,6 +154,8 @@ webp_next(Animation *a, int *duration)
 	*duration = f.duration;
 	const Rect r = f.place, last = a->last;
 	const int full = r.w == a->w && r.h == a->h;
+	if (a->marks)
+		clear_marks(a, a->gone ? rect_join(last, r) : r);
 	if (a->gone)
 		clear_place(a);
 	/* Such a frame replaces the canvas, or is the only one on it. */

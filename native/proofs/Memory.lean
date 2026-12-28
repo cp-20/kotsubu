@@ -342,7 +342,7 @@ theorem Good.reads {r : Request} (good : Good source r.outW r.outH stage) : Read
 /-- Write a plan as sums. -/
 macro "sums" : tactic => `(tactic| simp only [readPng, readInterlacedPng, pngRing, readJpeg, readRareJpeg, readJpegWith, readWebp, readGif, readBmp,
   readPixels, readTiffRows, readTiffWhole, readTiffJpeg, readApng, apngMovie, apngPictures, gifMovie, webpMovie, pixelMovie,
-  gifPictures, webpPictures, eachPicture, profiles, pngReader, apng, pngFrame, openGif, gif, webp, movie, eachFrame, deflater, pieces,
+  gifPictures, webpPictures, eachPicture, profiles, pngReader, apng, pngFrame, openGif, gif, webp, changes, movie, eachFrame, deflater, pieces,
   rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum, plan_entries] at *)
 
 section
@@ -634,6 +634,11 @@ theorem gif_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) 
 
 theorem webp_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (webpMovie n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have := marks_most w h
+  have ⟨_, _⟩ := a.height
+  have ⟨_, _⟩ := a.outHeight
+  have := marks_most outW outH
   have file := a.file
   have area := a.area
   have := areas_most a
@@ -645,6 +650,11 @@ theorem webp_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult)
 
 theorem apng_movie_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (apngMovie n w h outW outH) := by
+  have ⟨_, _⟩ := a.width
+  have := marks_most w h
+  have ⟨_, _⟩ := a.height
+  have ⟨_, _⟩ := a.outHeight
+  have := marks_most outW outH
   have file := a.file
   have area := a.area
   have := areas_most a

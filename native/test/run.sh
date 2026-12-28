@@ -18,6 +18,7 @@ declare -A sources=(
         svg/sheet svg/style svg/svg svg/text svg/values checksums exif png-chunks'
     [effects]='svg/cover svg/effects svg/outline svg/values' [exif]=exif [bmp]=bmp [weights]='areas lanczos' [resize]='resize areas lanczos strips' [planes]='planes lanczos'
     [shrink]='shrink areas lanczos marks'
+    [drawn]=''
     [zlib]='' [png]='checksums png-chunks png-reader zlib-reader' [gif]=gif-reader [gif-planes]='gif-planes gif-reader areas lanczos marks' [jpeg]='planes lanczos jpeg-data jpeg-wide'
     [png-models]='checksums output' [png-writer]='checksums deflate deflate-blocks deflate-parts deflate-paths output png-chunks png-writer'
     [output]=output [jpeg-writer]='jpeg-writer output test/other-cpu' [wide]=jpeg-wide
@@ -31,7 +32,7 @@ declare -A sources=(
 )
 # These also run with -O3: with the assembly, or because the compiler treats floats in another way then.
 declare -A optimized=([zlib]=1 [jpeg]=1 [weights]=1)
-names=(exif bmp svg effects weights resize planes shrink zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict ways lossy unseen vp8 webp vp8l-reader vp8l-transforms codes)
+names=(exif bmp svg effects weights resize planes shrink drawn zlib png png-writer png-models gif gif-planes jpeg wide tiff samples output jpeg-writer lossless predict ways lossy unseen vp8 webp vp8l-reader vp8l-transforms codes)
 if [[ $# == 0 ]]; then
     bash ../scripts/each.sh test/run.sh "${names[@]}"
     exit

@@ -18,6 +18,9 @@ const page = join(native, '../docs/simd.md');
 
 // The exact models of our tests, each with the functions that it checks
 const tested = {
+  drawn: ['A model that draws and marks one pixel after another', {
+    'drawn.h': 'draw_marked clear_marked',
+  }],
   effects: ['The definitions of filters, gradients and reduced pictures in floating point, for noise the program in the specification', {
     'svg/effects.c': 'parts_of pixel_of between solid straight_parts mix_row map_row sum_matrix sum_row join_sums corner mixed noise_at noise_pixel light_at',
     'svg/paint.c': 'to_pixel color_at linear_row sample_picture',

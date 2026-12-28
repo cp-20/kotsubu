@@ -278,6 +278,7 @@ PROMISE(
 typedef struct {
 	Image img;
 	Movie *movie;
+	Shrink *shrink;              /* reduces canvases with marks, or NULL */
 	int w, h;                    /* of each canvas */
 	int index;                   /* of the next one */
 	unsigned loops;
@@ -371,14 +372,15 @@ PROMISE(
 		canvas[i] = canvas[i] >> 24 ? canvas[i] : 0;
 }
 
-/* Add the next canvas. Only pixels in this part can have changed. lossy is the place
- * of a frame that had losses, or empty. */
+/* Add the next canvas. Only pixels in this part can have changed, and if there are marks, only those with one.
+ * Then transparent ones are zero. lossy is the place of a frame that had losses, or empty. */
 static int
-sequence_add(Sequence *s, uint8_t *bgra, int duration, Rect part, Rect lossy)
+sequence_add(Sequence *s, uint8_t *bgra, int duration, Rect part, const uint16_t *marks, Rect lossy)
 PROMISE(
 	needs(object(s, sizeof(Sequence)))
 	SEQUENCE(needs, s, 1)
 	needs(object(bgra, 4 * PRODUCT(s->w, s->h)) && IN_CANVAS(part, s->w, s->h) && IN_CANVAS(lossy, s->w, s->h))
+	needs(marks == NULL || CANVAS_MARKS(marks, s->w, s->h))
 	writes(whole(bgra), SEQUENCE_CHANGES(s))
 	gives(SEQUENCE_STATE(s))
 )
@@ -393,8 +395,18 @@ PROMISE(
 	if (s->index == 1)
 		part = (Rect) { 0, 0, s->w, s->h };
 	inside(part.y, part.h, s->h, s->w);
+	/* This only compares the canvas with what is on the screen, so it needs no copy. */
+	if (marks && !img->filter && !s->shrink && movie_compares(s->movie)) {
+		Image now = *img;
+		now.frame = bgra;
+		return movie_add(s->movie, &now, duration, part, marks, lossy);
+	}
+	if (marks && s->shrink) {
+		const Rect new = shrink_update(s->shrink, bgra, part, marks, img->frame);
+		return movie_add(s->movie, img, duration, new, movie_compares(s->movie) ? s->shrink->marks : NULL, (Rect) { 0 });
+	}
 	/* The others remove these colors anyway. */
-	if (img->filter && !img->resized) {
+	if (img->filter && !img->resized && !marks) {
 		exchanged(s->w, s->h);
 		clear_colors((uint32_t *) bgra, s->w, s->h, part);
 	}
@@ -426,6 +438,8 @@ PROMISE(
 	gives(missing(s->img.filter) && missing(s->img.frame) && missing(s->img.planes) && missing(s->movie))
 )
 {
+	shrink_free(s->shrink);
+	s->shrink = NULL;
 	resize_free(s->img.filter);
 	s->img.filter = NULL;
 	free_frame(&s->img);
@@ -475,6 +489,23 @@ first_frame(Animation *a, Image *img)
 	return from_pixels(img, a->w, a->h, a->orientation, 1);
 }
 
+/* Reduce only what has marks, or everything that a frame covers. The first way doesn't know pixels that are neither opaque nor transparent.
+ * There is only memory for one of them. */
+static int
+reduce_marks(Sequence *s, const Animation *a, int marked)
+{
+	Image *const img = &s->img;
+	resize_free(img->filter);
+	shrink_free(s->shrink);
+	img->filter = NULL;
+	s->shrink = NULL;
+	if (marked)
+		s->shrink = shrink_new(a->w, a->h, img->width, img->height, img->kernel == KERNEL_GRID);
+	else
+		img->filter = resize_new(a->w, a->h, img->width, img->height, 1, 1, 0, 0, img->kernel);
+	return s->shrink || img->filter ? 0 : 413;
+}
+
 /* Draw all frames, and append them to the movie. Proof: separate */
 static int
 add_animation(Sequence *s, Animation *a)
@@ -487,6 +518,11 @@ PROMISE(
 {
 	int status = 0;
 	exchanged(a->w, a->h);
+	a->marks = calloc(planned_each(product(a->h, MARK_WORDS(a->w)) + 1, 2, PLAN_GIF_MARKS(a->w, a->h)));
+	if (!a->marks)
+		return 413;
+	if (s->img.filter && a->orientation == 1 && !s->img.pad_x && !s->img.pad_y)
+		status = reduce_marks(s, a, 1);
 	for (int i = 0, duration; !status && i < s->img.frames; i++)
 	LOOP(
 		writes(i, duration, status, SEQUENCE_CHANGES(s); ANIMATION_CHANGES(a))
@@ -497,8 +533,10 @@ PROMISE(
 		/* The old rectangle can be cleared or restored before the new one is drawn. */
 		const Rect old = a->gone ? a->last : (Rect) { 0 };
 		status = animation_next(a, &duration);
+		if (!status && s->shrink && a->faint)
+			status = reduce_marks(s, a, 0);
 		if (!status)
-			status = sequence_add(s, (uint8_t *) a->canvas, duration, rect_join(old, a->last), a->webp.lossy ? a->last : (Rect) { 0 });
+			status = sequence_add(s, (uint8_t *) a->canvas, duration, rect_join(old, a->last), a->marks, a->webp.lossy ? a->last : (Rect) { 0 });
 	}
 	return status;
 }
@@ -709,7 +747,7 @@ PROMISE(
 	if (size != picture_size(s->w, s->h))
 		return 422;
 	swap_rb(data, size);
-	const int status = sequence_add(s, data, duration, (Rect) { 0, 0, s->w, s->h }, (Rect) { 0 });
+	const int status = sequence_add(s, data, duration, (Rect) { 0, 0, s->w, s->h }, NULL, (Rect) { 0 });
 	check_sequence(s);
 	return status;
 }

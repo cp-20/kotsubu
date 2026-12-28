@@ -439,6 +439,7 @@ def readWebp (n w h outW outH : α) : Stage α :=
 namespace Plan
 @[plan_entries] def gif : α := named "GIF" 3300
 @[plan_entries] def gifIndices (all : α) : α := named "GIF_INDICES" (all + 576)
+/-- The canvas of any animation, with room for a vector behind it -/
 @[plan_entries] def gifCanvas (all : α) : α := named "GIF_CANVAS" (4 * all + 32)
 @[plan_entries] def gifLine (w : α) : α := named "GIF_LINE" (4 * w)
 @[plan_entries] def gifMarks (w h : α) : α := named "GIF_MARKS" (2 * ((w + 15) / 16 * h) + 16)
@@ -557,7 +558,7 @@ def readTiffJpeg (n w h outW outH : α) : Stage α :=
 /-- apng_open(): the profile and its ZlibReader in png_read_profile(), the canvas,
     and what is below a frame that goes away -/
 def apng (w h : α) : List (Blocks α) :=
-  [⟨1, 2000⟩] ++ profiles ++ [⟨2, Plan.zlib⟩, ⟨2, Plan.pixels w h⟩]
+  [⟨1, 2000⟩] ++ profiles ++ [⟨2, Plan.zlib⟩, ⟨1, Plan.pixels w h⟩, ⟨1, Plan.gifCanvas (w * h)⟩]
 
 namespace Plan
 /-- still_file() in apng.c, for a file with so many bytes -/
@@ -652,15 +653,18 @@ def gifMovie (n w h outW outH : α) : Stage α :=
 
 /-- webp_open(): the profile and the canvas -/
 def webp (w h : α) : List (Blocks α) :=
-  [⟨1, Plan.profile⟩, ⟨1, Plan.pixels w h⟩]
+  [⟨1, Plan.profile⟩, ⟨1, Plan.gifCanvas (w * h)⟩]
+
+/-- add_animation() has marks for the pixels of the canvas, and shrink_new() for the new ones. -/
+def changes (w h outW outH : α) : List (Blocks α) := [⟨1, Plan.gifMarks w h⟩, ⟨1, Plan.marks outW outH⟩]
 
 /-- all_frames() in complete/codec.c: a frame is read, and then it is written. -/
 def webpMovie (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ webp w h ++ areas w h outW outH ++ movie outW outH, lossless w h ++ lossy w⟩,
+  ⟨[], [⟨[⟨1, n⟩] ++ webp w h ++ changes w h outW outH ++ areas w h outW outH ++ movie outW outH, lossless w h ++ lossy w⟩,
     ⟨[], eachFrame outW outH⟩]⟩
 
 def apngMovie (n w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, n⟩] ++ apng w h ++ areas w h outW outH ++ movie outW outH, pngFrame n w h⟩,
+  ⟨[], [⟨[⟨1, n⟩] ++ apng w h ++ changes w h outW outH ++ areas w h outW outH ++ movie outW outH, pngFrame n w h⟩,
     ⟨[], eachFrame outW outH⟩]⟩
 
 /-- animation() in core.mjs, with frames from the module for AVIF -/

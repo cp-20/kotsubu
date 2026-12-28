@@ -6,6 +6,7 @@
 #include "frame-sum.h"
 #include "geometry.h"
 #include "lines.h"
+#include "mark-words.h"
 #include "profile.h"
 #include "rect.h"
 #include "webp-file.h"
@@ -31,6 +32,10 @@ typedef struct {
 	int orientation;
 	Profile profile;
 	uint32_t *canvas;            /* after the last frame, in BGRA or RGBA */
+	/* Marks for the pixels that changed with the last frame, see drawn.h, or NULL. With them, transparent pixels of the canvas are zero, and
+	 * `faint` is set if a frame brought any that are neither opaque nor transparent. */
+	uint16_t *marks;
+	int faint;
 	uint32_t *below;             /* what was below a frame of a PNG file that goes away, or NULL */
 	int index;                   /* of the next frame */
 	/* The private state: is the canvas RGBA, the area of the last frame, and
@@ -134,11 +139,12 @@ animation_close(Animation *a)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && ANIMATION_BLOCKS(a))
 	writes(*a, heap)
-	frees(a->canvas, a->below, a->profile.bytes)
+	frees(a->canvas, a->below, a->marks, a->profile.bytes)
 )
 {
 	profile_free(&a->profile);
 	free(a->canvas);
 	free(a->below);
+	free(a->marks);
 	*a = (Animation) { 0 };
 }

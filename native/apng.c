@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "codec.h"
+#include "drawn.h"
 #include "over.h"
 #include "planned.h"
 #include "png-chunks.h"
@@ -385,7 +386,8 @@ apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 	const uint32_t pixels = product(h, w);
 	if (has_temporary_frame(a) && !(a->below = malloc(planned(4 * pixels, PLAN_PIXELS(h, w)))))
 		return 413;
-	a->canvas = calloc(planned_each(pixels, 4, PLAN_PIXELS(h, w)));
+	/* Others read a few pixels behind the last one. */
+	a->canvas = calloc(planned_each(pixels + 4, 4, PLAN_GIF_CANVAS(pixels)));
 	return a->canvas ? 0 : 413;
 }
 
@@ -401,7 +403,7 @@ pixels_of(const Animation *a)
 }
 
 static void
-draw_frame(const Animation *a, const uint32_t *in, Rect r, int blend)
+draw_frame(Animation *a, const uint32_t *in, Rect r, int blend)
 PROMISE(
 	needs(CANVAS(a) && FITS(a, r) && PRODUCT(r.h, r.w) <= 1 << 26 && object(in, 4 * PRODUCT(r.h, r.w)))
 	writes(whole(a->canvas))
@@ -418,6 +420,11 @@ PROMISE(
 	{
 		if (from > count - r.w)
 			break;
+		if (a->marks) {
+			a->faint |= draw_marked(a->canvas + at, in + from, r.w, blend, marks_of(a, r.y + r.h - rows), r.x);
+			from += r.w;
+			continue;
+		}
 		if (!blend && !a->rgba) {
 			memcpy(a->canvas + at, in + from, 4 * r.w);
 			from += r.w;
@@ -456,9 +463,12 @@ PROMISE(
 		)
 		{
 			if (clear)
-				memset(a->canvas + at, 0, sizeof(uint32_t) * r.w);
+				clear_pixels(a, r.y + r.h - rows, r.x, r.w);
 			else if (from <= room - r.w) {
-				memcpy(a->canvas + at, a->below + from, sizeof(uint32_t) * r.w);
+				if (a->marks)
+					draw_marked(a->canvas + at, a->below + from, r.w, 0, marks_of(a, r.y + r.h - rows), r.x);
+				else
+					memcpy(a->canvas + at, a->below + from, sizeof(uint32_t) * r.w);
 				from += r.w;
 			}
 		}
@@ -559,6 +569,8 @@ apng_next(Animation *a, int *duration)
 	profile_free(&still.profile);
 	if (!status && (still.width != f.rect.w || still.height != f.rect.h))
 		status = 422;
+	if (a->marks)
+		clear_marks(a, a->gone ? rect_join(a->last, f.rect) : f.rect);
 	remove_last(a);
 	(void) picture_size(f.rect.w, f.rect.h);
 	exchanged(f.rect.w, f.rect.h);
