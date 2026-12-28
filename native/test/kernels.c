@@ -81,10 +81,11 @@ reader(PngReader *r, Image *img, const uint8_t *header, const uint8_t *palette, 
 
 /* The rows from y on, as they come out of zlib. Those of the picture, or the
  * ring, are in pixels. lines has room for the samples of two rows. Those of the
- * row before are there, unless y is zero. Returns the number of the next row. */
+ * row before are there, unless y is zero. begun: how many bytes of one more row are there, too. Returns the
+ * number of the next row. */
 PROVE int
 png_rows(const uint8_t *header, const uint8_t *palette, int colors, const uint8_t *hidden, int size, int y,
-	uint8_t *in, int rows, uint8_t *lines, uint8_t *pixels, uint8_t *resized, uint8_t *levels)
+	uint8_t *in, int rows, uint8_t *lines, uint8_t *pixels, uint8_t *resized, uint8_t *levels, int begun)
 {
 	/* All of its data is decompressed. Then the file ends in the middle of a checksum. */
 	uint8_t chunk[12] = { 0, 0, 0, 1, 'I', 'D', 'A', 'T' };
@@ -106,7 +107,7 @@ png_rows(const uint8_t *header, const uint8_t *palette, int colors, const uint8_
 		r.waiting = r.ring ? 0 : y;
 	}
 	r.window = in;
-	r.out = rows * r.stride;
+	r.out = rows * r.stride + begun;
 	r.left -= y * r.stride;
 	if (r.lines) {
 		if (!y)

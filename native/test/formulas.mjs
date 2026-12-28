@@ -221,11 +221,11 @@ function* pngCases() {
     yield [RGBA, 8, 1, Array(4).fill(AVERAGE), "one span"];
     yield* [0, 1].map(y => [RGB, 8, y, Array(4).fill(PAETH), "one span"]);
     yield [RGB, 8, 1, Array(4).fill(AVERAGE), "one span"];
-    // The second or the third of them has another filter, or only two are there.
+    // The second or the third of them has another filter.
     yield* [[PAETH, UP, UP, UP], [PAETH, PAETH, UP, UP]].map(filters => [RGB, 8, 1, filters, ""]);
-    yield [RGB, 8, 1, [PAETH, PAETH], "half"];
-    // If only one of them is there, it waits for the other one.
-    yield [RGB, 8, 1, [PAETH], "waits"];
+    // They wait for others if all four could go together. The last number says how many of them don't.
+    yield* [[[PAETH], "more"], [[PAETH, PAETH], "half"], [Array(3).fill(PAETH), "more"], [Array(3).fill(PAETH), "begins same"]].map(([filters, special]) => [RGB, 8, 1, filters, special, 0]);
+    yield* [[[PAETH, UP], "half", 2], [[PAETH, PAETH, UP], "more", 3], [Array(3).fill(PAETH), "begins other", 2]].map(([filters, special, done]) => [RGB, 8, 1, filters, special, done]);
     yield* [2, 4].map(rows => [RGB, 8, 1, Array(rows).fill(PAETH), "hidden"]);
     // The samples of rows with even numbers are at another place.
     yield* [[GRAY, 8], [GRAY, 16], [RGB, 16]].map(([type, depth]) => [type, depth, 0, [NONE], "hidden"]);
@@ -269,7 +269,7 @@ function pngWidths(type, depth, filters, special) {
     // The data of rows is compared in groups of 64 and of four bytes.
     if (special === "resized" && type === GRAY && depth === 8) return [2, 7, 66];
     // Each hidden pixel has several ways through the code.
-    if (special || isPalette && depth === 8) return /^(resized|gamma|waits)/.test(special) ? [2] : special.startsWith("others") || isPalette && special ? [16, 17] : [1, 2];
+    if (special || isPalette && depth === 8) return /^(resized|gamma)/.test(special) ? [2] : special.startsWith("others") || isPalette && special ? [16, 17] : [1, 2];
     if (depth < 8) return [...range(1, 8 / depth + 2), 16 / depth + 1, ...[SUB, AVERAGE, PAETH].includes(filters[0]) ? range(4, 10).map(n => 8 * n / depth) : []];
     // Each of four rows is a pixel ahead of the next one, and the first four of a row follow when all have begun.
     if (count > 3) return [1, 2, 4, 7, 9];
@@ -308,8 +308,10 @@ export const sameExcept = (free, conditions, value) => And(conditions.toSpliced(
 const stored = (pixels, size, step) => many(size, k => pixels[4 * Math.floor(k / step) + (6 - k % step) % 4]);
 
 // Pixels from the header, the palette and the decompressed rows of a file
-proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filters, special) {
+proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filters, special, finished = filters.length) {
     const direct = (type === RGB || type === RGBA) && depth === 8 && special !== "gamma", channels = CHANNELS[type];
+    // The filter of the next row can be there, too.
+    const next = { "begins same": PAETH, "begins other": UP }[special];
     const step = Math.max(channels * depth / 8, 1), count = filters.length, resized = OUT + 0x8000, ring = special === "resized" || special === "wide";
     for (const w of pngWidths(type, depth, filters, special)) {
         const stride = 4 * w + (ring ? PNG_SLACK : 0), size = Math.ceil(w * channels * depth / 8);
@@ -319,7 +321,7 @@ proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filter
         // this is the pixel that can be different.
         for (const level of special === "hidden" && type === GRAY && depth < 8 ? range(0, 2 ** depth) : special.startsWith("others") ? range(0, w) : [0]) {
             const prepare = m => {
-                m.write(PNG_HEADER, pngHeader(w, special === "resized" ? 513 : y + count + ({ more: 1, waits: 1, half: 2 }[special] ?? 0), type, depth));
+                m.write(PNG_HEADER, pngHeader(w, special === "resized" ? 513 : y + count + ({ more: 1, half: 2 }[special] ?? (next === undefined ? 0 : 1)), type, depth));
                 const entries = pngColors(m, type, depth, special, level);
                 m.levels = special === "gamma" ? samples(m, "level", PNG_LEVELS, 256) : DEEP_LEVELS[special];
                 if (DEEP_LEVELS[special]) m.table(PNG_DEEP_LEVELS, 1 << 16, m.levels);
@@ -330,6 +332,7 @@ proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filter
                 });
                 if (special.startsWith("others")) m.assumed = [sameExcept(level, many(w, x => isKey(m.raw[0].slice(x * step, (x + 1) * step), m.hidden)), special === "others hidden")];
                 m.margin(MORE + count * (size + 1), PNG_SLACK);
+                if (next !== undefined) m.write(MORE + count * (size + 1), [next]);
                 // What is above the first row
                 m.above = Array(size).fill(byte(0));
                 if (y && direct) m.above = stored(samples(m, "above", OUT + (ring ? (y - 1) % 8 : y - 1) * stride, 4 * w), size, step);
@@ -349,13 +352,12 @@ proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filter
                 if (ring) m.scratch(OUT, 8 * stride);
                 else m.scratch(OUT + (y + count) * stride, PNG_SLACK);
                 return [PNG_HEADER, PNG_COLORS, entries, PNG_ALPHAS, m.hidden.length, y, MORE, count, ABOVE, OUT,
-                    ring ? resized : 0, !m.levels ? 0 : depth === 16 ? PNG_DEEP_LEVELS : PNG_LEVELS];
+                    ring ? resized : 0, !m.levels ? 0 : depth === 16 ? PNG_DEEP_LEVELS : PNG_LEVELS, next === undefined ? 0 : 1];
             };
             for (const m of execute(prepare)) {
-                yield [m.returned, special === "waits" ? y : y + count];
-                if (special === "waits") continue;
+                yield [m.returned, y + finished];
                 let { above } = m;
-                for (const [i, filter] of filters.entries()) {
+                for (const [i, filter] of filters.slice(0, finished).entries()) {
                     const pixels = m.read(ring ? resized + i * 4 * w : OUT + (y + i) * stride, 4 * w);
                     const row = direct ? stored(pixels, size, step) : ring ? unfiltered(m.raw[i], above, null, step, filter) : m.read(line(y + i), size);
                     if (direct || !ring) yield* zip(row, unfiltered(m.raw[i], above, row, step, filter));
@@ -1846,9 +1848,13 @@ export function predictionAt(mode, x, row, before) {
 }
 
 // All bytes of the data are negated here, and those of the results inverted. Tiles have 1 << shift pixels.
-const PREDICTED = [...range(0, 16).map(mode => [6, 8, 8, 3, [mode]]), ...range(0, 14).map(mode => [10, 0, 5, 2, [mode, (mode + 3) % 14, mode, mode, 11, mode]]),
+// Mode 11 has another way for equal pixels in whole groups of four. What comes below them gets formulas for which z3 needs hours.
+// So with eight rows, only the upper four are compared there.
+const PREDICTED = [...range(0, 16).map(mode => [mode === 11 ? 4 : 6, 8, 8, 3, [mode]]),
+    ...range(0, 14).map(mode => [10, 0, 5, 2, mode === 11 ? [11, 0, 11, 11, 0, 11] : [mode, (mode + 3) % 14, mode, mode, 11, mode]]), ...[11, 13].map(mode => [6, 0, 8, 3, [mode]]),
     // Long rows, short tiles behind a corner that is done already, and waves behind other modes
-    ...[0, 2, 3, 4, 5, 8, 9, 10].map(mode => [23, 8, 1, 3, [mode, mode, mode]]), ...[5, 6, 7, 10, 11, 12, 13].map(mode => [12, 8, 4, 3, [3, mode]]), [13, 8, 3, 3, [2, 11]], [13, 8, 3, 3, [2, 13]], [9, 4, 3, 2, [13, 13, 13]],
+    ...[0, 2, 3, 4, 5, 8, 9, 10].map(mode => [23, 8, 1, 3, [mode, mode, mode]]), ...[5, 6, 7, 10, 11, 12, 13].map(mode => [12, 8, 4, 3, [3, mode]]), [13, 8, 3, 3, [3, 11]], [13, 8, 3, 3, [2, 13]], [9, 4, 3, 2, [13, 13, 13]],
+    [12, 8, 3, 3, [2, 11]], [6, 0, 4, 2, [11, 11]], [6, 4, 4, 2, [11, 11]], [6, 8, 4, 3, [11]],
     ...[[3, 11], [5, 13], [9, 7], [10, 3], [3, 6], [9, 12], [5, 1], [10, 2]].flatMap(modes => [[13, 8, 8, 3, modes], [9, 16, 6, 2, [modes[0], ...modes, modes[1], modes[0], modes[0]]]])];
 proof("LOSSLESS_ROWS", PREDICTED, function* lossless_predicted(execute, w, y, count, shift, modes) {
     const stride = 4 * w + 64, across = Math.ceil(w / (1 << shift));
@@ -1859,7 +1865,12 @@ proof("LOSSLESS_ROWS", PREDICTED, function* lossless_predicted(execute, w, y, co
             m.scratch(OUT, 4 * w);
         }
         m.rows = many(count, i => fours(samples(m, `x${i}_`, OUT + stride * (1 + i), 4 * w)));
-        // Eight rows are computed in any case.
+        // Eight rows of whole groups of four pixels are computed in any case. Some code looks at whether all of these are the
+        // same as others, so those behind the picture can be anything, too.
+        for (let i = y ? 0 : 1; i <= 8; i++) {
+            const size = i > count ? 0 : 4 * w;
+            samples(m, `behind${i}_`, OUT + stride * i + size, 4 * (w + upTo(w, 4)) - size);
+        }
         for (let i = 0; i <= 8; i++) {
             const size = i > count ? 0 : 4 * w;
             // With NEARER, the code chooses a shorter way if some pixels are zero, and these can be among them. Then any value has to be right.
@@ -4140,13 +4151,14 @@ const padded = n => Math.ceil(n / 4) * 4;
 export const inPairs = i => i - i % 8 + i % 4 * 2 + Math.floor(i / 4) % 2;
 
 /** A table of weights at ABOVE. Each of n new pixels takes them in another order, for other pixels of the source, which have 8
- * bytes. Or all pairs of a new pixel follow the first one, if they are ordered. Returns the weights and the numbers of these pixels for each new one. */
-function pairsOf(m, each, n, negative, ordered = false) {
+ * bytes. Or all pairs of a new pixel follow the first one, if they are ordered. From the fifth new one on, they are `apart` places further
+ * behind. Returns the weights and the numbers of these pixels for each new one. */
+function pairsOf(m, each, n, negative, ordered = false, apart = 0) {
     const weights = many(2 * each, i => m.unknown(`w${i}`, negative ? 16 : 15)), all = pairs(range(0, each), [0, 1]);
     const stored = negative ? weights : weights.map(x => ZeroExt(1, x));
     m.weights = weights.map(negative ? signed : whole);
     return many(n, x => {
-        const order = all.map(([i, k]) => (2 * i + k + x) % (2 * each)), places = all.map(([i, k]) => (ordered ? x + 2 * i : (3 * x + 2 * i) % (2 * each + 5)) + k);
+        const order = all.map(([i, k]) => (2 * i + k + x) % (2 * each)), places = all.map(([i, k]) => (ordered ? x + 2 * i : (3 * x + 2 * i) % (2 * each + 5)) + k + (x < 4 ? 0 : apart));
         for (let i = 0; i < each; i++) {
             const at = ABOVE + 8 * (x * each + i);
             m.write(at, [8 * places[2 * i]], 32);
@@ -4177,12 +4189,12 @@ proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat())
     relies("test/weights.c", "if ((p[k].weight[0] || p[k].weight[1]) && p[k].offset != p->offset + 2 * k)"),
     function* resize_finish(execute, clear, each, points) {
         const w = 12;
-        // Each four pixels double the number of ways if they can all be transparent.
-        for (const [start, end] of [[0, 0], [8, 11], clear && (each > 1 || points) ? [0, 3] : [0, 7]]) {
+        // Each four pixels double the number of ways if they can all be transparent. So the first ones always are, if there are more.
+        for (const [start, end, empty] of [[0, 0, 0], [8, 11, 0], clear && (each > 1 || points) ? [0, 7, 2 * each + 6] : [0, 7, 0]]) {
             const prepare = m => {
-                m.table = pairsOf(m, each, w, false, !clear && !points);
+                m.table = pairsOf(m, each, w, false, !clear && !points, empty);
                 m.scratch(OUT + 4 * end, 4 * upTo(end, 4));
-                m.sums = many(4 * (2 * each + w), i => m.unknown(`sum${i}`, 16));
+                m.sums = many(4 * (2 * each + w + empty), i => i < 4 * empty ? BitVecVal(0, 16) : m.unknown(`sum${i}`, 16));
                 m.write(IN, m.sums.map(x => x.xor(TOP)), 16);
                 m.down = ZeroExt(23, m.unknown("down", 9));
                 m.across = Sum(m.weights);
@@ -4191,7 +4203,7 @@ proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat())
                 m.choose = () => {
                     // There are other ways if four new pixels are all transparent. With one weight, that says little about the next ones.
                     const down = random.between(1, clear ? CLEAR_MOST : OPAQUE_MOST), total = random.between(1, 1 << 14), hidden = clear ? random.one([0, 50, 80, 100]) : 0, only = random.often(hidden) && random.between(0, 2 * each - 1);
-                    const sums = many(2 * each + w, () => {
+                    const sums = many(2 * each + w + empty, () => {
                         const some = most => random.one([0, most, random.between(0, most)]), alpha = random.often(hidden) ? 0 : random.often(50) ? 255 * down : some(Number(MOST_ALPHA.mul(down).floor()));
                         return [...many(3, () => some(clear ? alpha : 255 * down)), clear ? alpha : some(255 * down)];
                     });
@@ -4201,7 +4213,12 @@ proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat())
             };
             for (const m of execute(prepare)) {
                 for (const [x, places] of [...m.table.entries()].slice(start, end)) {
-                    const out = m.read(OUT + 4 * x, 4), sums = many(4, c => new Weighted(places.map(([weight, at]) => [weight, whole(m.sums[4 * at + c])]), 1 << 14));
+                    const out = m.read(OUT + 4 * x, 4);
+                    if (x < 4 && empty) {
+                        yield* out.map(result => [result, 0]);
+                        continue;
+                    }
+                    const sums = many(4, c => new Weighted(places.map(([weight, at]) => [weight, whole(m.sums[4 * at + c])]), 1 << 14));
                     const all = new Weighted(places.map(([weight]) => [weight, m.down]), 1 << 14);
                     const means = zip(out, sums).map(([x, total]) => new Near(x, new Real([[1, new Share(1, total, all, clear ? MOST_ALPHA : 255)]]), CLOSE));
                     if (clear) yield* meanColor(out, means[3], sums.slice(0, 3), sums[3]);
@@ -5090,20 +5107,21 @@ const coveredEighths = steps => LShR(steps.mul(255).add(4), 3);
 for (let i = 0; i <= 8; i++) if ((i * 255 + 4) >> 3 !== Math.round(i * 255 / 8)) throw new Error(`${i} / 8 of 255 is another number`);
 
 // SVG 2, section 13: a row of a shape with a color, or with those of other pixels. The cells have what the outline adds from each
-// pixel on.
-proof("SVG_PAINT", pairs([[1, 0], [4, 1], [6, 0], [3, 1], [8, 0]], [0, 1]).map(x => x.flat()), relies("svg/cover.h", "FULL = 2 * PLACES * PLACES,"), relies("svg/paint.c", "enum { LEVELS = 8 };"),
-function* svg_row(execute, n, evenOdd, picture) {
+// pixel on. Long rows skip 16 pixels at a time if nothing changes there. Only some of their cells can be something else than zero.
+proof("SVG_PAINT", [...pairs([[1, 0], [4, 1], [6, 0], [3, 1], [8, 0]], [0, 1]).map(x => x.flat()), ...pairs([0], [0, 1]).map(x => [53, ...x, [0, 21]])], relies("svg/cover.h", "FULL = 2 * PLACES * PLACES,"), relies("svg/paint.c", "enum { LEVELS = 8 };"),
+function* svg_row(execute, n, evenOdd, picture, open = range(0, n)) {
     const prepare = m => {
         m.old = samples(m, "old", OUT, 4 * n);
         m.color = m.unknown("color", 32);
         m.assumed = premultiplied(parts(m.color)); // If its alpha becomes 0, nothing is left.
         m.from = picture ? samples(m, "from", IN, 4 * n) : null;
-        m.cells = samples(m, "cell", ABOVE, n, 32);
+        m.cells = many(n, i => open.includes(i) ? m.unknown(`cell${i}`, 32) : word(0));
+        m.write(ABOVE, m.cells, 32);
         // Often, nothing changes in four pixels.
         m.choose = () => {
             const alpha = random.one([0, 255, random.some(256)]), color = many(4, i => BigInt(i < 3 ? random.some(alpha + 1) : alpha) << BigInt(8 * i));
             const values = { color: color.reduce((a, b) => a + b) }, before = random.one([0, 1 << 17, 5000, -(1 << 17)]);
-            for (const [i, cell] of m.cells.entries()) if (random.often(75)) values[cell.name] = i ? 0 : BigInt.asUintN(32, BigInt(before));
+            for (const [i, cell] of m.cells.entries()) if (cell.isVariable && random.often(75)) values[cell.name] = i ? 0 : BigInt.asUintN(32, BigInt(before));
             return values;
         };
         return [OUT, picture ? IN : 0, m.color, ABOVE, n, evenOdd];
@@ -5158,9 +5176,10 @@ proof("SVG_PAINT", [[1], [4], [7], [9]], function* svg_multiplied(execute, n) {
     for (const m of execute(prepare)) yield* zip(m.read(IN, 4 * n), m.old.map((part, i) => i % 4 === 3 ? part : fade(part, m.old[i | 3])));
 });
 
-// The other way: the nearest straight colors, for each alpha. Pixels without alpha have no color.
+// The other way: the nearest straight colors, for each alpha. Pixels without alpha have no color. The next 16 are all opaque or
+// empty, and then there are less than 16.
 proof("SVG_PAINT", range(0, 256, 32).map(first => [first]), function* svg_straight(execute, first) {
-    const n = 32 + 5, alphas = many(n, i => i < 32 ? first + i : [0, 255][i % 2]);
+    const alphas = [...range(first, first + 32), ...many(18, i => i % 2 * 255), first + 1, first + 17, first + 30], n = alphas.length;
     const prepare = m => {
         m.old = samples(m, "p", IN, 4 * n).map((part, i) => i % 4 === 3 ? byte(alphas[i >> 2]) : part);
         m.write(IN, m.old);
@@ -5218,7 +5237,7 @@ const summed = (values, step) => {
 };
 const wordsOf = (bytes, big) => range(0, bytes.length, 2).map(i => big ? Concat(bytes[i], bytes[i + 1]) : Concat(bytes[i + 1], bytes[i]));
 
-proof("SAMPLES_OF_TIFF", [[1, 1], [1, 16], [1, 40], [1, 64], [3, 3], [3, 12], [3, 27], [3, 48], [4, 4], [4, 36], [4, 64], [2, 2], [2, 10], [2, 35], [5, 15], [5, 40], [6, 22], [18, 54], [18, 40], [16, 48], [6, 38], [17, 34]], function* tiff_summed(execute, step, n) {
+proof("SAMPLES_OF_TIFF", [[1, 1], [1, 16], [1, 40], [1, 128], [3, 3], [3, 12], [3, 27], [3, 96], [4, 4], [4, 36], [4, 128], [2, 2], [2, 10], [2, 35], [5, 15], [5, 40], [6, 22], [18, 54], [18, 40], [16, 48], [6, 38], [17, 34]], function* tiff_summed(execute, step, n) {
     const prepare = m => {
         m.bytes = samples(m, "x", IN, n, 8, { margin: 16 });
         m.scratch(OUT + n, 16);
