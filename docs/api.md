@@ -298,6 +298,23 @@ quality, and not only from Q90 on, unless you set `lossless: false`.
 are different. So the same number doesn't give the same file as another program.
 Below Q100, small details can be missing.
 
+We compared our files with those of mozjpeg, for 418 public pictures with a width of 360
+pixels. Both writers got the same reduced pixels, and [sharp](https://sharp.pixelplumbing.com/)
+0.35.5 ran mozjpeg. At the same SSIMULACRA2 score, from Q40 to Q94, ours are 4 % smaller for
+photos, 3 % for large photos, 11 % for screenshots and 10 % for drawings (medians).
+
+At the same number, our files are larger than those of mozjpeg, and look better. At Q80,
+all files of a kind together are 10 to 19 % larger, and score 2 to 5 points higher. So
+compare files at the same visual quality, and not at the same number. If you come from
+mozjpeg, you can use a lower number. These get the same score as its Q80:
+
+| Source | In the median | For 8 of 10 pictures |
+| --- | --- | --- |
+| Photos | Q75 | Q70 to Q77 |
+| Large photos | Q76 | Q73 to Q79 |
+| Screenshots | Q65 | Q40 or lower to Q73 |
+| Drawings | Q61 | Q40 or lower to Q73 |
+
 **Color profiles.** RGB profiles up to 256 KiB from JPEG, PNG, WebP and TIFF files stay
 attached to WebP, JPEG and PNG results, except in APNG. A profile with a broken header
 is left out. Kotsubu never applies a profile to the pixels. It ignores those of other
