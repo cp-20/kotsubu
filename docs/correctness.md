@@ -70,7 +70,7 @@ rules](../native/proofs/Spec/Results.lean) count:
   detail in each block of 8 × 8 values, and the error of the whole picture. At Q80,
   the average may be off by 3 of 255 levels, and at Q90 by 2. **A single pixel can be
   off by much more, and thin colored stripes can become a single color.** The
-  definition doesn't ask how a file was made. This is version 3, from December 2026.
+  definition doesn't ask how a file was made. This is version 3.1, from December 2026.
   We test our files with it, and have no proof that all of them keep it. The test below
   judged 807 results on December 29, 2026, and refused two: WebP files made from small random
   JPEG photos. It gave the same counts with `effort: "small"`.
@@ -87,7 +87,10 @@ rules](../native/proofs/Spec/Results.lean) count:
   Public pictures even kept those of their own quality. We counted this, and haven't
   proven it.
 - **Each screen of an animated WebP file that doesn't have to be lossless** has to be
-  right like a still picture. Pixels that are exactly right can't make it fail. It only
+  right like a still picture. Lossy files share a color between 2 × 2 pixels, and lossless
+  frames don't. So each pixel counts with the nearer one: its own color or the shared one.
+  **On fine stripes of different colors, you can therefore sometimes see a rectangle that a
+  later frame painted again.** A still picture has no such parts. The definition only
   counts what one sees, and not how the file is cut into frames. So a frame can also leave out a
   change, if the screen stays close enough to the new picture. It's always the new
   picture that counts, so many small changes can't add up. [Small rests of the last

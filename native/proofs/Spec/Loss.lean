@@ -3,9 +3,13 @@ import Spec.Lossy
 
 /-! # When is a lossy picture right?
 
-**Version 3, December 2026.** When this changes, the version gets a new number, and a line here says what has
+**Version 3.1, December 2026.** When this changes, the version gets a new number, and a line here says what has
 changed and why.
 
+- Version 3.1: on a screen of an animation, each pixel is compared with its own color or with the one that it shares, whichever is nearer
+  (`shownPlanes`). Before, only a pixel that was equal to its source could count with its own color. So one that was 2 levels off could be
+  refused at 5 times the limit, next to pixels that share a color, although nobody sees a difference. This is for no optimization: it only
+  removes such false alarms, and all limits stay the same.
 - Version 3: the smaller planes of a source end at 0 and 255, because brightness beyond black and white is no part of the picture. And planes also
   count if the picture keeps its size. Mistakes that were planted are refused as often as before, only a picture that is 2 levels too bright, about
   as much as the limit, passes a little more often (43 instead of 44 of 58 WebP files are refused).
@@ -329,13 +333,19 @@ def right (source : Picture) (quality : Nat) (file : Values) (jpeg : Bool) (choi
 /- ---- A screen of an animation ---- -/
 
 /-- The three planes for a screen whose pixels have these colors. The reference is what a still picture shows that is made in
-    this way. A pixel that is equal to its source has no error.
+    this way. But some frames have losses and others don't, so a pixel can also show its own color. Each one is compared with the
+    nearer of both, by the sum of the three squared differences. A pixel that is equal to its source has no error.
 
-    If 2 × 2 pixels share a color, they have one error together, as in a still picture: the mean of their errors, weighted by opacity. Also
-    pixels that are equal to the source count for this mean, because the reference can be another color than theirs. A
-    still picture has the same error in all pixels of a group. Here, they can differ. So in rules 2 and 3, a group counts with the root mean
-    square of the errors of its pixels, if that is more than its own error, and pixels that are equal to the source count as 0 for that.
-    `uneven` is the difference of both squares. So exact pixels can't hide the error of another one. -/
+    So own and shared colors may take turns from place to place, because a frame can paint only a part of the screen again. **On fine stripes of
+    different colors, one can sometimes see the rectangle that was painted again**, and this definition doesn't refuse it. That was already so for
+    pixels that are equal to the source. Still pictures don't get this freedom: `right` compares all of a part with a single way.
+
+    If 2 × 2 pixels share a color, they have one error together, as in a still picture: the mean of their errors, weighted by opacity. For this mean, all
+    four count with the same kind of color: their own ones or the shared one, whichever is nearer for the whole group. If each pixel chose
+    alone here, nobody would notice that only a half of a group was painted again: one half is exactly right, and the other half still shows
+    a shared color, which was only right for both together. A still picture has the same error in all pixels of a group. Here, they can differ. So in
+    rules 2 and 3, a group counts with the root mean square of the errors of its pixels, each from the nearer color, if that is more than its
+    own error. `uneven` is the difference of both squares. So exact pixels can't hide the error of another one. -/
 def shownPlanes (r : Reference) (source : Picture) (screen : Grid Light) (way : Way) : List Plane :=
   let (w, h) := (source.w, source.h)
   let shown := screen.map Light.ycc
@@ -343,24 +353,27 @@ def shownPlanes (r : Reference) (source : Picture) (screen : Grid Light) (way : 
   let colors (one : (Tint → Rat) → Plane) : List Plane := [one (·.1), one (·.2)]
   let shared (light : Grid Rat) (tints : Grid Tint) : List Plane :=
     let still := (Values.screen { y := light, shared := true, tints }).map Light.ycc
-    let exact : Grid Bool := .make w h fun x y =>
-      let (now, c) := (screen.at x y, source.at x y)
-      now.r = c.r.toNat && now.g = c.g.toNat && now.b = c.b.toNat
-    bright (still.map (·.y)) (.make w h fun x y => if exact.at x y then (still.at x y).y else (shown.at x y).y) ::
+    -- How far each pixel is from its own color, and from the shared one
+    let far : Grid (Rat × Rat) := .make w h fun x y =>
+      let (now, want, tint) := (shown.at x y, still.at x y, r.own.at x y)
+      ((now.y - r.y.at x y) ^ 2 + (now.cb - tint.1) ^ 2 + (now.cr - tint.2) ^ 2, (now.y - want.y) ^ 2 + (now.cb - want.cb) ^ 2 + (now.cr - want.cr) ^ 2)
+    let nearer (far : Rat × Rat) : Bool := far.1 ≤ far.2
+    bright (still.map (·.y)) (.make w h fun x y =>
+      if nearer (far.at x y) then (still.at x y).y + ((shown.at x y).y - r.y.at x y) else (shown.at x y).y) ::
     colors fun channel =>
       let value (c : Ycc) : Rat := channel (c.cb, c.cr)
       -- For each group: its reference, its error, and what its pixels have besides
       let groups : Grid (Rat × Rat × Rat) := .make tints.w tints.h fun i j =>
         let pixels := (List.range 4).filterMap fun k =>
           let (x, y) := (2 * i + k % 2, 2 * j + k / 2)
-          if x < w && y < h && r.seen.at x y ≠ 0 then some (r.seen.at x y, value (still.at x y), value (shown.at x y), exact.at x y) else none
+          if x < w && y < h && r.seen.at x y ≠ 0 then some (r.seen.at x y, value (still.at x y), value (shown.at x y), channel (r.own.at x y), far.at x y) else none
         let all := total (pixels.map (·.1))
-        let others := pixels.filter fun (_, _, _, exact) => !exact
         if all = 0 then (128, 0, 0) else
         let want := total (pixels.map fun (o, want, _) => o * want) / all
-        if others.isEmpty then (want, 0, 0) else
-        let error := total (pixels.map fun (o, want, got, _) => o * (got - want)) / all
-        (want, error, (r.part.at i j) ^ 2 * max 0 (total (others.map fun (o, want, got, _) => o * (got - want) ^ 2) / all - error ^ 2))
+        let together := nearer (total (pixels.map fun (o, _, _, _, far) => o * far.1), total (pixels.map fun (o, _, _, _, far) => o * far.2))
+        let error := total (pixels.map fun (o, want, got, own, _) => o * (got - if together then own else want)) / all
+        let squares := total (pixels.map fun (o, want, got, own, far) => o * (got - if nearer far then own else want) ^ 2) / all
+        (want, error, (r.part.at i j) ^ 2 * max 0 (squares - error ^ 2))
       { color := true, want := groups.map (·.1), got := groups.map fun (want, error, _) => want + error, seen := r.part
         uneven := groups.map (·.2.2) }
   match way with

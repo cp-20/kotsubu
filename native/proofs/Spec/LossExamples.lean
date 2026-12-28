@@ -157,6 +157,24 @@ def painted (source : Picture) (file : Values) (exact : Nat → Nat → Bool) : 
   let screen : Grid Light := .make 16 16 fun x _ => .solid (if x < 8 then 9 else 128) 128 128
   rightScreen source 95 screen (.still (made source .mean) { ways := .make 1 1 fun _ _ => .mean }) && showsRight source 95 screen .mean
 
+-- A pixel doesn't have to be equal to the source for that. It is compared with the nearer color, so one that is 2 levels off has a small error.
+def nearly (source : Picture) (file : Values) (own : Nat → Nat → Bool) : Grid Light :=
+  let shown := file.screen
+  .make source.w source.h fun x y => if own x y then let c := source.at x y; solid (c.r - 2, c.g - 2, c.b - 2) else shown.at x y
+#guard showsRight columns 90 (nearly columns (made columns .mean) fun x y => x < 8 && y < 2) .mean
+-- If only a part of a group gets its own colors, the others don't have the right mean anymore, with exact pixels as well as with these.
+#guard !showsRight columns 90 (nearly columns (made columns .mean) fun x y => x < 7 && y < 2) .mean
+#guard !showsRight columns 90 (painted columns (made columns .mean) fun x y => x < 7 && y < 2) .mean
+-- Halfway between both, or beyond them, is far from each, so it stays wrong.
+def between (share : Rat) : Grid Light :=
+  let shown := (made columns .mean).screen
+  .make 16 16 fun x y =>
+    let (c, m) := (columns.at x y, shown.at x y)
+    let mix (own : UInt8) (all : Rat) : Rat := own.toNat + share * (all - own.toNat)
+    .solid (mix c.r m.r) (mix c.g m.g) (mix c.b m.b)
+#guard showsRight columns 90 (between 0) .own && showsRight columns 90 (between 1) .mean
+#guard hides columns 90 (between (1 / 2)) && hides columns 90 (between (-1 / 2)) && hides columns 90 (between (3 / 2))
+
 -- Gray and blue columns share a color, which is too blue for the gray ones. If the blue ones become exact, nothing makes up for that.
 def bluish := picture 16 16 fun x _ => if x % 2 = 0 then gray 128 else (128, 128, 240)
 #guard showsRight bluish 80 (made bluish .mean).screen .mean

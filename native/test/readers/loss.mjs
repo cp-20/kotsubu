@@ -170,22 +170,22 @@ export function compare(source, file, quality) {
 export function compareScreen(source, screen, quality) {
     const { w, h, across, down, groups, seen, part, y, own, mean, strong } = reference(source), n = w * h;
     const split = colors => { const planes = [0, 1, 2].map(() => floats(n)); for (let i = 0; i < n; i++) { const c = colors(i); planes[0][i] = bright(...c); [planes[1][i], planes[2][i]] = tint(...c); } return planes; };
-    const now = split(i => screen.subarray(3 * i, 3 * i + 3)), exact = Uint8Array.from({ length: n }, (_, i) => [0, 1, 2].every(k => screen[3 * i + k] === source.pixels[4 * i + k]));
-    const first = now.map((value, k) => plane(w, h, seen, k > 0, k ? own[k - 1] : y, { value }));
+    const now = split(i => screen.subarray(3 * i, 3 * i + 3)), alone = [y, ...own], first = now.map((value, k) => plane(w, h, seen, k > 0, alone[k], { value }));
     const shared = (light, tints) => {
         const each = mixed(tints, groups), still = split(i => apart(each[0][i], each[1][i]).map(v => within(light[i] + v, 0, 255)));
+        const far = (planes, i) => (now[0][i] - planes[0][i]) ** 2 + (now[1][i] - planes[1][i]) ** 2 + (now[2][i] - planes[2][i]) ** 2, nearer = Uint8Array.from({ length: n }, (_, i) => far(alone, i) <= far(still, i));
         return still.map((want, k) => {
-            if (!k) return plane(w, h, seen, false, want, { value: want.map((v, i) => exact[i] ? v : now[0][i]) });
+            if (!k) return plane(w, h, seen, false, want, { value: want.map((v, i) => nearer[i] ? v + now[0][i] - y[i] : now[0][i]) });
             const [reference, value, uneven] = [0, 1, 2].map(() => floats(across * down));
             for (let at = 0; at < across * down; at++) {
                 const x = 2 * (at % across), y = 2 * Math.floor(at / across), all = [];
                 for (let j = y; j < Math.min(h, y + 2); j++) for (let i = x; i < Math.min(w, x + 2); i++) if (seen[j * w + i]) all.push(j * w + i);
-                const others = all.filter(i => !exact[i]), weight = list => list.reduce((sum, i) => sum + seen[i], 0), of = (list, f) => list.reduce((sum, i) => sum + seen[i] * f(i), 0), error = i => now[k][i] - want[i];
+                const weight = list => list.reduce((sum, i) => sum + seen[i], 0), of = (list, f) => list.reduce((sum, i) => sum + seen[i] * f(i), 0), error = (i, own) => now[k][i] - (own ? alone[k][i] : want[i]);
                 reference[at] = value[at] = all.length ? of(all, i => want[i]) / weight(all) : 128;
-                if (!others.length) continue;
-                const together = of(all, error) / weight(all);
+                if (!all.length) continue;
+                const own = of(all, i => far(alone, i)) <= of(all, i => far(still, i)), together = of(all, i => error(i, own)) / weight(all);
                 value[at] += together;
-                uneven[at] = part[at] ** 2 * Math.max(0, of(others, i => error(i) ** 2) / weight(all) - together ** 2);
+                uneven[at] = part[at] ** 2 * Math.max(0, of(all, i => error(i, nearer[i]) ** 2) / weight(all) - together ** 2);
             }
             return plane(across, down, part, true, reference, { value, uneven });
         });
