@@ -473,13 +473,22 @@ the file. If a value had a bit above its length, it would change the next one.
   [`says`](../native/proofs/Spec/WriterRuns.lean): a reader that expands these runs gets
   the length of each of these symbols. [`read_runs`](../native/proofs/Spec/WriterHead.lean)
   says the same about a file: if the codewords of the runs and their additional bits are in
-  it, the definition of the format reads these lengths. That the writer puts these bits there
-  is open.
+  it, the definition of the format reads these lengths.
+- Lean proves [`written`](../native/proofs/Spec/WriterCodeWritten.lean) for the functions that
+  write such a code, again on a translation of the C code: a reader gets a valid code from the
+  bits that they write, and the bits in the table of the writer lead it to the right symbol.
 - The simplest way for lossless WebP, which never fails for its size, plans the size of its
   file first. Lean proves [`exact`](../native/proofs/Spec/WriterPlain.lean): it writes exactly
   as many bytes as planned, or memory runs out. It takes as given that the plan was made for
-  the same pixels, and what [output.h](../native/output.h) promises. This says nothing about
-  what the bytes mean.
+  the same pixels, and what [output.h](../native/output.h) promises.
+- For this way, Lean also proves [`lossless`](../native/proofs/Spec/WriterPlainWhole.lean): the
+  definition of the format reads exactly the given pixels from these bytes, and the bytes keep
+  its strict rules. This is about the picture itself, without the header of the WebP file. That
+  the C code stays in its arrays and that its loops end are proofs of CBMC. The functions of
+  output.h have to keep their promises.
+- Most WebP files don't use this way. All others have copies, a table of colors, a cache or
+  predictions, and for them only tests say that the pixels are right.
+  [ways.mjs](../native/proofs/ways.mjs) counts how many files have which way.
 - For lossless WebP, a [program that follows a reader](../native/proofs/memory/vp8l-steps.h)
   gets the symbols that say which group of codes each tile has. CBMC proves that it finds
   the same groups ([vp8l-groups.c](../native/vp8l-groups.c)). That the file has the bits of
@@ -490,14 +499,13 @@ the file. If a value had a bit above its length, it would change the next one.
   other. The values of the functions with SIMD are clean.
 - **Open:**
   - The rare values of JPEG files, and the way of all values through memory.
-  - The pixels of lossless WebP pictures with many colors, in
-    [vp8l-any.c](../native/vp8l-any.c). Except for the groups, it is only
-    proven that they stay in their memory.
+  - The pixels of lossless WebP pictures in all ways but the simplest one, in
+    [vp8l.c](../native/vp8l.c) and [vp8l-any.c](../native/vp8l-any.c). Except for the groups
+    and the order of the colors, it is only proven that they stay in their memory.
   - The list of a DEFLATE block says how many literals are in front of each match. With a
     wrong sum of these numbers, literals would be missing at its end.
   - DEFLATE has a table for pairs of literals. It is right when it is made, and the writer
     reads the right places of it. No proof says that it is still the one of this block.
-  - How lossless WebP writes the lengths of codes into the file.
 
 Only tests look at the open points. `native/test/run.sh` stops when a writer adds a value
 with a bit above its length. It can't notice a value that is missing.
