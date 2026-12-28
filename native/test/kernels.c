@@ -530,13 +530,21 @@ lossy_large(const uint8_t *above, const uint8_t *left, int16_t *out, int color, 
 }
 
 /* The blocks of a macroblock, from its pixels or planes */
-PROVE void
+PROVE int
 lossy_import(const uint8_t *pixels, int stride, Blocks *out, const uint8_t *u, const uint8_t *v)
 {
 	if (u)
 		import_planes(out, pixels, u, v, stride);
 	else
-		import_pixels(out, pixels, stride);
+		import_rows(out, pixels, stride);
+	return 0;
+}
+
+/* The same if all pixels are like the first one */
+PROVE void
+lossy_single(const uint8_t *pixel, Blocks *out)
+{
+	import_single(out, pixel);
 }
 
 /* The sums of the squares of blue and red, and of green, for two groups, from four pixels in each of two rows */

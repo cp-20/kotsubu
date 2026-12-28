@@ -535,17 +535,71 @@ uneven_groups(const vec color[8], int clear)
 	return wasm_v128_any_true(wasm_u8x16_gt(apart, wasm_i8x16_splat(UNEVEN_GROUPS)));
 }
 
-/* The samples of a macroblock from opaque pixels. The color of a group is the plain mean of its four pixels.
- * Returns whether some of these colors are so different that sharpen() is worth it. */
+/* Are all pixels of a macroblock like the first one? */
+/* Proof: any-loads */
+INLINE int
+single_color(const uint8_t *p, int stride)
+PROMISE(needs(stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64)) writes())
+{
+	const vec first = wasm_v128_load32_splat(p);
+	for (int y = 0; y < 16; y++) {
+		const uint8_t *const row = p + y * stride;
+		const vec a = wasm_v128_or(wasm_v128_xor(wasm_v128_load(row), first), wasm_v128_xor(wasm_v128_load(row + 16), first));
+		const vec b = wasm_v128_or(wasm_v128_xor(wasm_v128_load(row + 32), first), wasm_v128_xor(wasm_v128_load(row + 48), first));
+		if (wasm_v128_any_true(wasm_v128_or(a, b)))
+			return 0;
+	}
+	return 1;
+}
+
+/* The samples of a macroblock whose pixels are all like this one, the same as those of import_rows() */
+/* Proof: any-loads */
+INLINE void
+import_single(Blocks *b, const uint8_t *p)
+PROMISE(needs(object(b, sizeof(Blocks)) && object(p, 4)) writes(*b))
+{
+	const vec pixel = wasm_v128_load32_splat(p), br = wasm_v128_and(pixel, SPLAT16(0xff)), ga = wasm_u16x8_shr(pixel, 8);
+	const vec four_br = wasm_i16x8_shl(br, 2), four_ga = wasm_i16x8_shl(ga, 2);
+	const vec light = weigh_shades(br, ga, SHADES.bright, 15), u = weigh_shades(four_br, four_ga, SHADES.first, 17), v = weigh_shades(four_br, four_ga, SHADES.second, 17);
+	const vec wide[3] = { wasm_i16x8_narrow_i32x4(light, light), wasm_i16x8_narrow_i32x4(u, u), wasm_i16x8_narrow_i32x4(v, v) };
+	const vec y = wasm_u8x16_narrow_i16x8(wide[0], wide[0]);
+	for (int i = 0; i < 16; i++) {
+		b->luma[i] = y;
+		b->wide_luma[2 * i] = b->wide_luma[2 * i + 1] = wide[0];
+	}
+	for (int k = 0; k < 2; k++)
+		for (int i = 0; i < 4; i++) {
+			b->chroma[4 * k + i] = wasm_u8x16_narrow_i16x8(wide[1 + k], wide[1 + k]);
+			b->wide_chroma[8 * k + 2 * i] = b->wide_chroma[8 * k + 2 * i + 1] = wide[1 + k];
+		}
+}
+
+/* The largest differences between the pixels of each group of 2 x 2 */
+/* Proof: any-loads */
+STEP vec
+far_in_groups(const uint8_t *p, int stride)
+PROMISE(needs(stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64)) writes())
+{
+	vec far = wasm_i32x4_splat(0);
+	for (int y = 0; y < 16; y += 2)
+		for (int i = 0; i < 4; i++) {
+			const vec a = tones_of_pixels(wasm_v128_load(p + y * stride + 16 * i)), b = tones_of_pixels(wasm_v128_load(p + (y + 1) * stride + 16 * i));
+			far = farther(farther(far, a, b), a, wasm_i32x4_shuffle(a, a, 1, 0, 3, 2));
+		}
+	return far;
+}
+
+/* The samples of a macroblock from opaque pixels. Bit 0 of the result: the colors of its groups are uneven. Bit 1: those of single
+ * pixels could be, because they aren't all near each other. */
 STEP int
-import_pixels(Blocks *b, const uint8_t *p, int stride)
+import_rows(Blocks *b, const uint8_t *p, int stride)
 PROMISE(
 	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
 	writes(*b)
 )
 {
 	const vec even = SPLAT16(0xff);
-	vec row[16], color[8], far = wasm_i32x4_splat(0);
+	vec row[16], color[8], low = SPLAT16(255), high = SPLAT16(-255);
 	for (int y = 0; y < 16; y += 2) {
 		const uint8_t *const first = p + y * stride, *const second = first + stride;
 		vec br[4], ga[4], light[2][4];
@@ -557,8 +611,9 @@ PROMISE(
 			light[1][i] = weigh_shades(b_br, b_ga, SHADES.bright, 15);
 			br[i] = wasm_i16x8_add(a_br, b_br);
 			ga[i] = wasm_i16x8_add(a_ga, b_ga);
-			const vec a_tones = tones_of(a_br, a_ga);
-			far = farther(farther(far, a_tones, tones_of(b_br, b_ga)), a_tones, wasm_i32x4_shuffle(a_tones, a_tones, 1, 0, 3, 2));
+			const vec a_tones = tones_of(a_br, a_ga), b_tones = tones_of(b_br, b_ga);
+			low = wasm_i16x8_min(low, wasm_i16x8_min(a_tones, b_tones));
+			high = wasm_i16x8_max(high, wasm_i16x8_max(a_tones, b_tones));
 		}
 		for (int i = 0; i < 2; i++)
 			row[y + i] = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(light[i][0], light[i][1]),
@@ -571,8 +626,23 @@ PROMISE(
 	}
 	store_light(b, row);
 	store_colors(b, color);
-	const int groups = uneven_groups(color, 0);
-	return groups | wasm_v128_any_true(wasm_i16x8_gt(far, SPLAT16(UNEVEN)));
+	/* If all colors of the macroblock are near each other, those of neighbours are, too. */
+	const vec middle = wasm_i16x8_max(high, wasm_i32x4_shuffle(high, high, 1, 0, 3, 2)), least = wasm_i16x8_min(low, wasm_i32x4_shuffle(low, low, 1, 0, 3, 2));
+	const vec most = wasm_i16x8_max(middle, wasm_i32x4_shuffle(middle, middle, 2, 3, 0, 1)), all = wasm_i16x8_min(least, wasm_i32x4_shuffle(least, least, 2, 3, 0, 1));
+	return uneven_groups(color, 0) | 2 * wasm_v128_any_true(wasm_i16x8_gt(wasm_i16x8_sub(most, all), SPLAT16(UNEVEN)));
+}
+
+/* The samples of a macroblock from opaque pixels. The color of a group is the plain mean of its four pixels.
+ * Returns whether some of these colors are so different that sharpen() is worth it. */
+INLINE int
+import_pixels(Blocks *b, const uint8_t *p, int stride)
+{
+	if (single_color(p, stride)) {
+		import_single(b, p);
+		return 0;
+	}
+	const int uneven = import_rows(b, p, stride);
+	return uneven == 2 ? wasm_v128_any_true(wasm_i16x8_gt(far_in_groups(p, stride), SPLAT16(UNEVEN))) : uneven & 1;
 }
 
 /* Which groups of the 10 x 10 around a macroblock belong to the picture: the first and the last column and row.
@@ -1394,9 +1464,35 @@ INLINE vec
 far_across(vec far, const Strip *s, int x, int y)
 PROMISE(needs(STRIP(s) && !s->y && x >= 0 && x <= s->width - 16 && y >= -s->above && y < s->height + s->below - 1) writes())
 {
+	const uint8_t *const p = s->bgra + (s->above + y) * s->stride + 4 * x, *const q = p + s->stride;
+	vec other = wasm_i32x4_splat(0);
+	for (int i = 0; i < 4; i++)
+		other = wasm_v128_or(other, wasm_v128_xor(wasm_v128_load(p + 16 * i), wasm_v128_load(q + 16 * i)));
+	if (!wasm_v128_any_true(other))
+		return far;
 	for (int i = 0; i < 16; i += 4)
 		far = farther(far, tones_at(s, x + i, y), tones_at(s, x + i, y + 1));
 	return far;
+}
+
+/* Does one of these pixels differ from the one to its right? As in far_along(), an odd last row doesn't count. */
+INLINE int
+differs_along(const Strip *s, int x)
+PROMISE(needs(STRIP(s) && !s->y && x >= 0 && x <= s->width - 2) writes())
+{
+	const uint8_t *const p = s->bgra + s->above * s->stride + 4 * x;
+	vec other = wasm_i32x4_splat(0);
+	for (int y = 0; y + 1 < s->height; y += 2)
+	LOOP(
+		writes(y, other)
+		keeps(y >= 0 && y <= s->height && y % 2 == 0)
+		lessens(s->height - y)
+	)
+	{
+		const vec four = wasm_v128_load64_lane(p + (y + 1) * s->stride, wasm_v128_load64_zero(p + y * s->stride), 1);
+		other = wasm_v128_or(other, wasm_v128_xor(four, wasm_i32x4_shuffle(four, four, 1, 1, 3, 3)));
+	}
+	return wasm_v128_any_true(other);
 }
 
 /* The same for the two pixels from this one on in all rows of the strip, but not in the last one if their number is odd */
@@ -1433,9 +1529,9 @@ PROMISE(
 		if (s->below)
 			far = far_across(far, s, left, s->height - 1);
 	}
-	if (left)
+	if (left && differs_along(s, left - 1))
 		far = far_along(far, s, left - 1);
-	if (left + 16 < s->width)
+	if (left + 16 < s->width && differs_along(s, left + 15))
 		far = far_along(far, s, left + 15);
 	return wasm_v128_any_true(wasm_i16x8_gt(far, SPLAT16(UNEVEN)));
 }

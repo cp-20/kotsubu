@@ -2895,6 +2895,7 @@ proof("LOSSY", [[80, 0], [48, 1]],
     if (!(unseen & UNSEEN_CLEAR) || !s->alpha) {
     const int uneven = import_sharp(b, from, stride, s, 16 * column);`),
     relies("vp8/encoder.c", "const int uneven = import_pixels(b, p, stride);"),
+    relies("vp8/encoder.c", "if (single_color(p, stride)) { import_single(b, p); return 0; } const int uneven = import_rows(b, p, stride);"),
     relies("webp.c", "return vp8_add(l->vp8, bgra, stride, w, h, l->opaque ? NULL : l->plane, moving) ? 0 : 413;"),
     function* lossy_import(execute, stride, planar) {
         const prepare = m => {
@@ -2908,6 +2909,7 @@ proof("LOSSY", [[80, 0], [48, 1]],
             return [IN, stride, OUT, 0, 0];
         };
         for (const m of execute(prepare)) {
+            yield [m.returned, word(0)];
             const results = zip(m.read(OUT, 384), m.read(OUT + 384, 384, 16)).values();
             for (const [plane, n] of [4, 2, 2].entries()) {
                 const [factors, start] = video(plane);
@@ -2926,6 +2928,18 @@ proof("LOSSY", [[80, 0], [48, 1]],
             }
         }
     });
+
+// The same for a macroblock whose pixels are all the same opaque one
+proof("LOSSY", [[]], function* lossy_single(execute) {
+    for (const m of execute(m => (m.pixel = samples(m, "x", IN, 4), m.write(IN, m.pixel.map((x, i) => (i === 3 ? byte(255) : x))), [IN, OUT]))) {
+        const results = zip(m.read(OUT, 384), m.read(OUT + 384, 384, 16));
+        for (const [i, [result, same]] of results.entries()) {
+            const [factors, start] = video(i < 256 ? 0 : i < 320 ? 1 : 2);
+            yield new Near(result, new Real(factors.map((factor, c) => [factor, whole(m.pixel[c])]), start), 0.5081);
+            yield [same, ZeroExt(8, result)];
+        }
+    }
+});
 
 /* Sharp colors, see sharp-colors.h. In short: with the square of a value as its light, each group has its plain mean or the mean of its
  * light, whichever has more color, and the brightness of a pixel is the one with which a decoder shows its luminance. lossy_squares(),
