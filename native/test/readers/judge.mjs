@@ -225,7 +225,9 @@ mkdirSync(join(folder, "jobs"));
 // photos have a color for each pixel. The reader makes half as many of them from the longest waves of each square, and that isn't the
 // mean of 2 × 2 pixels. If the package gets the pixels of these photos instead, its results are right.
 const known = new Set(["3bdbfabaf87c webp 90 0 34", "266b38bf16f8 jpeg 90 39 0", "d7c4eefb55d4 webp 80 39 0", "ee15ff67b437 webp 90 25 0", "0bd3a6ec125b webp 90 0 0", "b1f9aadb8a8b webp 90 45 0",
-    "0fe356524ccf baseline-jpeg 85 0 0", "d9b5e6a7a0fc webp 90 0 0", "75253f111e5f webp 90 0 32", "0c4e6c2b6a84 jpeg 80 36 59", "f72729ac7548 webp 80 19 0", "9656dcdf0f22 webp 79 0 0"]);
+    "0fe356524ccf baseline-jpeg 85 0 0", "d9b5e6a7a0fc webp 90 0 0", "75253f111e5f webp 90 0 32", "0c4e6c2b6a84 jpeg 80 36 59", "f72729ac7548 webp 80 19 0", "9656dcdf0f22 webp 79 0 0",
+    // This one is by our own writer at quality 10, and has strong colors beyond white and black.
+    "404a4b0d7902 jpeg 90 0 0"]);
 let next = 0;
 const open = [];   // ways that need the values of the result
 function write({ input, options: { format, quality, width = 0, height = 0 } }, result, ways) {
