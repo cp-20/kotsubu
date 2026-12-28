@@ -232,6 +232,9 @@ check_tables(Deflater *d, Tables *mine)
 	draw_uses(&u);
 	costs_for(&d->costs, &u);
 	memset(d->tables, 0, sizeof(Tables));
+	/* The quick search looks at no place of a series, see deflate_quickly(). */
+	const int ways = some(4) ? WAYS : 0;
+	d->tables->compared = ways ? 0x5555 : 0;
 	*mine = *d->tables;
 	const int unit = 1 + some(4);
 	size_t at = BEGIN + some(1000);
@@ -275,7 +278,7 @@ check_tables(Deflater *d, Tables *mine)
 		size_t distance = (at - mine->one[s.one]) & 0xffff;
 		if (distance - 1 < reach)
 			best = plain_better(best, d, at, distance, most, gains);
-		for (int i = 0; i < WAYS; i++) {
+		for (int i = 0; i < ways; i++) {
 			distance = (at - mine->places[s.series][i]) & 0xffff;
 			if (mine->hashes[s.series][i] == s.hash && distance - 1 < reach)
 				best = plain_better(best, d, at, distance, most, gains);
@@ -838,12 +841,13 @@ plain_way(const Paths *p, const uint8_t *data, size_t n, size_t options, const P
 }
 
 /* The longest copy of the places that had the last bytes of a match and the one behind it. The
- * tables may know places from anywhere in the data. */
+ * tables may know places from anywhere in the data, but no copy begins before `oldest`. */
 static void
-check_longer(const uint8_t *data, const Paths *p, size_t n)
+check_longer(const uint8_t *data, const Paths *p, size_t oldest, size_t n)
 {
-	for (int k = 0; k < 200 && n > 8; k++) {
-		const size_t i = n - 8 - some(some(2) ? (n - 7 < 40 ? n - 7 : 40) : n - 7), most = n - i < LONGEST ? n - i : LONGEST, reach = i < 1 << 15 ? i : 1 << 15;
+	const size_t places = n > oldest + 8 ? n - oldest - 7 : 0;
+	for (int k = 0; k < 200 && places; k++) {
+		const size_t i = n - 8 - some(some(2) ? (places < 40 ? places : 40) : places), most = n - i < LONGEST ? n - i : LONGEST, reach = i - oldest < 1 << 15 ? i - oldest : 1 << 15;
 		const unsigned length = SHORTEST + some(some(3) && most > 12 ? 10 : most - SHORTEST + 1), nothing = some(256);
 		size_t longest = length, from = 0;
 		if (length + 4 <= most)
@@ -860,20 +864,28 @@ check_longer(const uint8_t *data, const Paths *p, size_t n)
 			}
 		Step s = { nothing, 0, 0 };
 		const Step best = from ? match_step(from, longest) : s;
-		const unsigned found = longer_option(p, data, i, most, length, &s);
+		const unsigned found = longer_option(p, data, i, oldest, most, length, &s);
 		if (found != (from != 0) || s.distance != best.distance || s.length != best.length || s.symbol != best.symbol)
 			fail("longer_option: %u, %d bytes from %d instead of %zu from %zu", found, s.length + SHORTEST, s.distance, longest, from);
 		tails += found;
 	}
 }
 
-/* All options are copies, and the steps are the cheapest way. */
+/* All options are copies, and the steps are the cheapest way. This can be a part behind another one, with copies from there or not. */
 static void
-check_paths(const uint8_t *data, Paths *p)
+check_paths(const uint8_t *window, Paths *p)
 {
-	const size_t n = 1 + some(some(4) ? 3000 : 30000);
+	const size_t n = 1 + some(some(4) ? 3000 : 30000), from = some(2) ? 1 + some(20000) : 0, oldest = some(2) ? some(from + 1) : 0, before = from - oldest;
+	const uint8_t *const data = window + from;
+	size_t searched;
 	const unsigned unit = 1 + some(4), row = some(5) ? 1 + unit * (1 + some(400)) : 1 + some(40000);
-	const size_t options = find_options(p, data, n, unit, row);
+	p->quick = some(2);
+	forget_places(p);
+	if (from)
+		find_options(p, window, 0, from, 0, unit, row, &searched);
+	const size_t options = find_options(p, window, from, from + n, oldest, unit, row, &searched);
+	if (searched > n)
+		fail("find_options: it searched at %zu of %zu places", searched, n);
 	size_t left = options;
 	for (size_t i = n; i--;) {
 		const int jump = p->counts[i] == JUMP, count = jump ? 1 : p->counts[i];
@@ -882,14 +894,14 @@ check_paths(const uint8_t *data, Paths *p)
 		for (int k = 0; k < count; k++) {
 			const Step s = p->options[left + k];
 			at = jump ? i + 1 - (s.length + SHORTEST) : i;
-			if (s.distance > at || s.distance > 1 << 15 || at + s.length + SHORTEST > n || plain_same(data + at, s.distance, n - at) < (size_t) s.length + SHORTEST)
+			if (s.distance > before + at || s.distance > 1 << 15 || at + s.length + SHORTEST > n || plain_same(data + at, s.distance, n - at) < (size_t) s.length + SHORTEST)
 				fail("find_options: this is not a copy");
 		}
 		i = at;
 	}
 	if (left)
 		fail("find_options: %zu options too many", left);
-	check_longer(data, p, n);
+	check_longer(window, p, oldest, from + n);
 	Uses u = { 0 };
 	const int rare = some(3);
 	for (int i = 0; i < LITERALS; i++)
@@ -907,7 +919,7 @@ check_paths(const uint8_t *data, Paths *p)
 	size_t i = 0;
 	while (i < n) {
 		const Step s = p->steps[i];
-		if (s.distance && (s.distance > i || plain_same(data + i, s.distance, n - i) < (size_t) s.length + SHORTEST))
+		if (s.distance && (s.distance > before + i || plain_same(data + i, s.distance, n - i) < (size_t) s.length + SHORTEST))
 			fail("choose_steps: this is not a copy");
 		sum += step_price(&prices, &s, data[i]);
 		i += step_length(&s);

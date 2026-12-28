@@ -1829,13 +1829,13 @@ note_rows(Deflater *d)
 }
 
 /* So many bytes have a path of their own. */
-enum { PIECE = 32768, FIRST_PIECE = 8192, MOST_SEARCHED = 75000 };
+enum { PATH_PIECE = 32768, FIRST_PATH_PIECE = 8192, MOST_SEARCHED = 75000 };
 
 /* Proof: z3 */
 uint8_t *
 deflate_room(Deflater *d, size_t n)
 {
-	if (d->at < d->filled && d->thorough && (d->filled + n > WINDOW || d->filled - d->at + n > PIECE + DEFLATE_ROOM))
+	if (d->at < d->filled && d->thorough && (d->filled + n > WINDOW || d->filled - d->at + n > PATH_PIECE + DEFLATE_ROOM))
 		d->thorough = take_path(d) ? d->thorough : -1;
 	if (d->filled + n > WINDOW) {
 		move_window(d->window, d->filled LISTED(d->base, d->oldest, d->up == d->row ? 0 : d->row - 1));
@@ -2209,7 +2209,7 @@ wait_for_path(Deflater *d, size_t n)
 	d->kind = PLAIN;
 	d->begun = 1;
 	d->first_end = 0;
-	return d->filled - d->at < (d->started ? PIECE : FIRST_PIECE) || take_path(d);
+	return d->filled - d->at < (d->started ? PATH_PIECE : FIRST_PATH_PIECE) || take_path(d);
 }
 
 /* Proof: z3 */
