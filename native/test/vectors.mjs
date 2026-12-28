@@ -35,7 +35,7 @@ const tested = {
     'jpeg-steps.h': 'fill_table no_first',
   }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads', {
-    'jpeg-writer.c': 'keep_large gray_means find_edges waves_back sum_of values_behind values_of losses add_squares square_stays push_behind find_groups list_groups list_low_levels list_own find_kinds add_reversed',
+    'jpeg-writer.c': 'keep_large gray_means find_edges waves_back sum_of values_behind add_squares square_stays push_behind find_groups list_groups list_low_levels list_own find_kinds add_reversed',
   }],
   lossless: ['The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other', {
     'changes.h': 'changes',
