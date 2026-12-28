@@ -136,7 +136,8 @@ coefficients in JPEG files, and levels in WebP files.
   ([`from_file`](../native/proofs/Spec/PngOffered.lean),
   [`from_stream`](../native/proofs/Spec/PngInflated.lean)). CBMC proves that each
   call of `zlib_read()` gets the next part or the same one again, and that the window
-  has the last 32 KiB.
+  has the last 32 KiB. The decompressor only waits for the next part if it can't go on
+  without that, or if the next chunk has more data. So the end of the data is always read.
 - **Color profiles.** The reader looks at the profile of each file that has one. Only gray
   files without a gamma don't need it. Then it has the bytes of the stream,
   and decides as the definition does whether the profile counts

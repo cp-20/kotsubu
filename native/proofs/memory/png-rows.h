@@ -181,12 +181,14 @@
 #define PNG_CLAMP(i, last) ((i) > (last) ? (last) : (i))
 #define PNG_OFFSET(r, n) PNG_CLAMP(PRODUCT(n, (r)->pixel_stride), (r)->last)
 #define PNG_PIXEL_AT(r, n) ((r)->pixels + PNG_OFFSET(r, n))
-/* Reserve both places before looking for the second filter. Four rows only go together if they
- * are already there, so nothing waits for them. */
+/* Reserve both places before looking for the second filter. */
 #define PNG_BATCH_SIZE(r) ((r)->direct && (r)->window[(r)->row] >= 3 && (r)->left >= 2 * (r)->stride ? 2 : 1)
 #define PNG_PARTIAL(r) ((r)->out - (r)->row < (r)->stride || \
 	(PNG_BATCH_SIZE(r) == 2 && (r)->out - (r)->row < 2 * (r)->stride))
-#define PNG_AWAIT(r) ((r)->left < (r)->stride || PNG_PARTIAL(r))
+/* Only a row that could go with another one can wait for four. The window has room for them, or it has it once it has moved. */
+#define PNG_FOUR_WAIT(r) ((r)->direct && (r)->window[(r)->row] >= 3 && (r)->left >= 4 * (r)->stride && (r)->out - (r)->row < 4 * (r)->stride && \
+	((r)->out < (r)->end || 4 * (r)->stride <= ZLIB_HISTORY))
+#define PNG_AWAIT(r) ((r)->left < (r)->stride || PNG_PARTIAL(r) || PNG_FOUR_WAIT(r))
 #define PNG_DUE(r) ((r)->waiting || (r)->again)
 #define PNG_NEEDS_DRAIN(r) (PNG_DUE(r) && ((r)->left < (r)->stride || \
 	((r)->out - (r)->row >= (r)->stride && !PNG_ROOM_FOR(r, PNG_BATCH_SIZE(r)))))
@@ -514,6 +516,9 @@ typedef struct {
 	__CPROVER_assert(r_ == r && !provided && PNG_IS_DATA(start_) && p_ == start_ + 8 && \
 		size_ == PNG_CLAMP(PNG_LENGTH(start_), len - at_chunk - 8) && r->fed == already, \
 		"offer the available prefix of this IDAT with its original cursor"); \
+	/* If the decompressor may keep bytes back, the next chunk has others. So nobody forgets what it has kept. */ \
+	__CPROVER_assert(!r->z->follows || (at_chunk + 12 + PNG_LENGTH(start_) + 8 < len && PNG_IS_DATA(start_ + 12 + PNG_LENGTH(start_)) && \
+		PNG_LENGTH(start_ + 12 + PNG_LENGTH(start_))), "only wait for the data of a next chunk that has some"); \
 	provided = 1; \
 	const int read_ = read_pixels(r_, p_, size_); \
 	r->length = PNG_LENGTH(start_); \

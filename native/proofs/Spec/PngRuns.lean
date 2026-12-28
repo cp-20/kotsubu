@@ -38,7 +38,8 @@ png-reader.c, png-reader.h and memory/png-rows.h. Text in quotes is that of an a
 | `zlib_read()` | "offer precisely the unread part", `ZLIB_DUTY`, `FOLLOWED` and `FOLLOWED_TO` in zlib-reader.c, `png_says_may_receive()` | `call` |
 | `zlib_read()`: how far it goes | `*done <= stop + ZLIB_OVER` | `call`: `stop + 305` |
 | `zlib_read()`: `ZLIB_FULL` | `*done >= stop` | `call` without `back` |
-| `zlib_read()`: `ZLIB_MORE` | `ENDS_LIKE`: `said.waits`. This can also happen when there is enough, if a block has just ended. | `call` with `back` |
+| `zlib_read()`: `ZLIB_MORE` | `ENDS_LIKE`: `said.waits`. This can also happen when there is enough, if a block has just ended. Or `follows`, then it can wait anywhere. | `call` with `back` |
+| `follows` | `PNG_DATA`: "only wait for the data of a next chunk that has some" | `more` |
 | `zlib_read()`: `ZLIB_END` | `ENDS_LIKE`, `ENDS_AMISS` | `call`, if the stream is complete |
 | `zlib_read()`: `ZLIB_ERROR` | `ENDS_LIKE`: the stream is wrong. A program counts all codes to show that the tables are large enough (docs/proofs.md). | `call`, if the stream is wrong |
 | `read_pixels()`: `r->fed` | "advance only on MORE" | `call` |
@@ -185,7 +186,7 @@ def columns (p : Plan) (pass : Nat) : Nat :=
 /-- What a wrong reader does -/
 inductive Fault where
   | black | refuses | twice | missing | untold | onePass | stands | wantsEnd | loses | skips
-  | carries | clears | rounds | hides | corrects | solid | swaps
+  | carries | clears | rounds | hides | corrects | solid | swaps | expects
   deriving DecidableEq, Repr
 
 /- ---- The steps ---- -/
@@ -194,7 +195,7 @@ inductive Choice where
   /-- Look at the chunk, and go on to the next one. -/
   | chunk
   /-- zlib_read() goes on for so many steps, and then there are enough bytes or it's over. Or it waits for the next part. It
-      can do that in front of `back` steps that need no more bytes, but give none. -/
+      can do that in front of `back` steps that need no more bytes, but give none. If the next chunk has more data, it can wait anywhere. -/
   | call (goes : Nat) (back : Option Nat)
   | decode (rows : Nat)
   | copy | take | next
@@ -224,11 +225,12 @@ def front (setup : Setup) (f : File) (n : Now) (info : Option Info) : Now :=
     | .error status => n.over status
     | .ok i => { n with stage := .front (some i), at' := n.at' + 12 + size }
 
-/-- PNG_AWAIT: no row can come from the bytes in the window. If two rows go together, it waits for both. -/
+/-- PNG_AWAIT: no row can come from the bytes in the window, or it waits for others that go together with it: for one, or for
+    three if there is room for them. -/
 def Now.awaits (n : Now) (p : Plan) : Bool :=
   let there := n.numbers.out - n.numbers.row
-  let pair := p.direct ∧ 3 ≤ (n.window.getD n.numbers.row 0).toNat ∧ 2 * n.numbers.stride ≤ n.numbers.left
-  there < n.numbers.stride || pair && there < 2 * n.numbers.stride
+  let group (rows : Nat) := p.direct && 3 ≤ (n.window.getD n.numbers.row 0).toNat && rows * n.numbers.stride ≤ n.numbers.left && there < rows * n.numbers.stride
+  there < n.numbers.stride || group 2 || group 4 && (n.numbers.out < p.size || 4 * n.numbers.stride ≤ 32768)
 
 def Now.done (n : Now) (p : Plan) (x : Option Fault) : Bool :=
   if x = some .onePass then n.numbers.left < n.numbers.stride && n.numbers.waiting = 0
@@ -265,6 +267,11 @@ def behind (f : File) (x : Option Fault) (n : Now) (p : Plan) : Option Now :=
     else if status = 0 then let o := outcome p x (n.handed ++ n.rest p); some (n.over o.status o)
     else some (n.over status.toNat)
 
+/-- The next chunk has more of the image data, and at least one byte of it is there. -/
+def more (f : File) (x : Option Fault) (n : Now) : Bool :=
+  let next := n.at' + 12 + lengthAt f n.at'
+  typeAt f next "IDAT" && next + 8 < f.size && (0 < lengthAt f next || x = some .expects)
+
 /-- read_pixels(): the next bytes from the decompressor -/
 def call (f : File) (x : Option Fault) (n : Now) (p : Plan) (goes : Nat) (back : Option Nat) : Option Now :=
   let size := min (lengthAt f n.at') (f.size - (n.at' + 8))
@@ -290,9 +297,9 @@ def call (f : File) (x : Option Fault) (n : Now) (p : Plan) (goes : Nat) (back :
     else match back with
       | none => if numbers.out < stop then none else some (if x = some .skips then { n' with fed := size } else n')
       | some back =>
-        -- It needs the next part, and looks at the last symbols again then.
+        -- It wants the next part, and looks at the last symbols again then.
         let t := steps got back s
-        if t.to ≠ s.to ∨ t.status ≠ .running ∨ (step got t).status ≠ .short then none
+        if ¬more f x n ∧ (t.to ≠ s.to ∨ t.status ≠ .running ∨ (step got t).status ≠ .short) then none
         else some { n' with waits := true, fed := size, stream := if x = some .loses then { s with bit := t.bit } else s }
 
 /-- decode_rows(): one row, or two -/
@@ -432,7 +439,7 @@ inductive Ended where
   /-- The example has too few steps to say. -/
   | tired
 
-/-- It does these steps, and then goes on like `choose`. -/
+/-- It does these steps, and then goes on like `choose`. An example that wants a step which isn't possible says nothing. -/
 def follow (setup : Setup) (f : File) (alone : Bool) (x : Option Fault) : (fuel : Nat) → (first : List Choice) → Now → Ended
   | 0, _, _ => .tired
   | fuel + 1, first, n =>
@@ -440,7 +447,7 @@ def follow (setup : Setup) (f : File) (alone : Bool) (x : Option Fault) : (fuel 
     | .over o => .outcome o
     | _ =>
       match next setup f x n (first.headD (choose f alone x n)) with
-      | none => .stuck
+      | none => if first.isEmpty then .stuck else .tired
       | some m => match first.headD (choose f alone x n), m.stage with
         | .chunk, .over o => .outcome o
         | .chunk, _ => if m.at' = n.at' ∧ n.numbers.stride ≠ 0 then .stuck else follow setup f alone x fuel first.tail m
@@ -519,6 +526,9 @@ private def standard' := fileOf 1 1 8 2 0 (chunkOf "gAMA" [0, 1, 0x86, 0xa0] ++ 
 private def pairs := fileOf 2 5 8 6 0 [] [zlib [[1, 1, 2, 3, 4, 5, 6, 7, 8, 4, 1, 1, 1, 1, 9, 9, 9, 9, 4, 3, 1, 4, 1, 5, 9, 2, 6], [3, 1, 1, 1, 1, 9, 9, 9, 9, 2, 0, 0, 0, 0, 0, 0, 0, 0]]]
 /-- Two rows with other filters, which only go together if somebody wants that -/
 private def unlike := fileOf 1 2 8 2 0 [] [zlib [[0, 1, 2, 3, 2, 1, 1, 1]]]
+/-- The last chunk is empty. -/
+private def trailing := fileOf 1 1 1 0 0 [] [zlib [[0, 128]], []]
+private def waiting : List Choice := [.chunk, .chunk, .call 1 (some 0)]
 private def together : List Choice := [.chunk, .chunk, .call 10 none, .decode 2]
 /-- 4095 blocks without anything are in front of the only row, or 2000 chunks. -/
 private def blocks := fileOf 1 1 1 0 0 [] [zlib (List.replicate 4095 [] ++ [[0, 128]])]
@@ -530,9 +540,9 @@ private def tall (lace : Nat) := fileOf 1 513 8 0 lace [] [zlib (if lace = 0 the
   else [(List.range 513).flatMap fun y => [1, (y * 7).toUInt8]])]
 
 /- The right reader is right about all of them. -/
-#guard [white, halves, empty, clear, turned, laced, ended, seven, lengths, above, padding, near, faint, standard', pairs, unlike, bright, few].all (reads · none == some true)
+#guard [white, halves, empty, trailing, clear, turned, laced, ended, seven, lengths, above, padding, near, faint, standard', pairs, unlike, bright, few].all (reads · none == some true)
 #guard [tall 0, tall 1, blocks, chunks'].all (reads · none == some true)
-#guard reads unlike none together == some true
+#guard reads unlike none together == some true && reads halves none waiting == some true && reads trailing none waiting == none
 
 /- Every wrong one is wrong about one of them. -/
 #guard reads white (some .black) == some false
@@ -551,7 +561,8 @@ private def tall (lace : Nat) := fileOf 1 513 8 0 lace [] [zlib (if lace = 0 the
 #guard reads faint (some .hides) == some false
 #guard reads standard' (some .corrects) == some false
 #guard reads clear (some .solid) == some false
--- `choose` never sees this one.
+-- `choose` never sees these.
+#guard reads trailing (some .expects) == some true && reads trailing (some .expects) waiting == some false
 #guard reads unlike (some .swaps) == some true && reads unlike (some .swaps) together == some false
 
 end Kotsubu.Spec.Png.Runs

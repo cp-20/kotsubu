@@ -174,7 +174,7 @@ anything(distance_k);
 #define ZLIB_OWNS(z) (owner != (z) || (z)->litlen != ZLIB_LITLEN || built_fixed)
 /* The proofs follow one stream, and these are what they know about it. */
 #define ZLIB_FOLLOWED starts, said_start, said_base, SAID_ALL
-#define ZLIB_FOLLOWS(z, part, buffer, done, result) (((result) == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, done) && (said.status == SAYS_WRONG || (followed == (z) && TOLD(z))))) && ENDS_LIKE(result) && !((result) == ZLIB_END && ENDS_AMISS(z)))
+#define ZLIB_FOLLOWS(z, part, buffer, done, result) (((result) == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, done) && (said.status == SAYS_WRONG || (followed == (z) && TOLD(z))))) && ENDS_LIKE(result, (z)->follows) && !((result) == ZLIB_END && ENDS_AMISS(z)))
 /* Not at a byte, or not behind the last block */
 #define ENDS_AMISS(z) ((z)->used || (said.status != SAYS_WRONG && (z)->state != DONE))
 /* Then the stream has ended in front of the first whole byte that nobody has read. */
@@ -2490,7 +2490,7 @@ PROMISE(
 	needs(FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))
 	writes(pointer(owner), bytes_from(buffer + *done), *done, ZLIB_CHANGES(z))
 	writes(ZLIB_TABLES, SAID_ALL)
-	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned)))
+	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned, 0)))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(ZLIB_STATE(z) && !z->waits && z->size == before(z->size) && *done >= before(*done) && *done <= before(*done) + 258)
 	gives(before(z->state) == CODES || *done == before(*done))
@@ -2526,7 +2526,7 @@ PROMISE(
 	writes(z->at, z->stored, z->state, *done, bytes_from(buffer + *done), said, said_before)
 	gives(ZLIB_STATE(z) && *done >= before(*done) && *done <= stop && (z->state == STORED || z->state == DONE || z->state == BLOCK))
 	gives(returned == GOES_ON ? CLOSER(z, done) : returned == ZLIB_MORE && z->place != ZLIB_START_KEPT && z->at == z->end && *done == before(*done))
-	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned)))
+	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned, 0)))
 	gives(STAYS_WRONG && SAME_DATA)
 )
 {
@@ -2567,7 +2567,7 @@ PROMISE(
 	needs(FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))
 	writes(pointer(owner), bytes_from(buffer + *done), *done, ZLIB_CHANGES(z))
 	writes(ZLIB_TABLES, SAID_ALL)
-	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned)))
+	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && (returned == GOES_ON || ENDS_LIKE(returned, z->follows)))
 	gives(ZLIB_TABLES_RIGHT)
 	gives(ZLIB_STATE(z) && !z->waits && z->size == before(z->size) && *done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != GOES_ON || (OWNED(z) && CLOSER(z, done)))
@@ -2632,7 +2632,7 @@ PROMISE(
 	gives(returned >= ZLIB_MORE && returned <= ZLIB_ERROR && (returned != ZLIB_MORE || z->waits))
 	gives(*done >= before(*done) && *done <= stop + ZLIB_OVER)
 	gives(returned != ZLIB_FULL || *done >= stop)
-	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && ENDS_LIKE(returned))
+	gives((returned == ZLIB_ERROR || (FOLLOWED(z, part) && FOLLOWED_TO(buffer, *done))) && ENDS_LIKE(returned, z->follows))
 	gives(!(returned == ZLIB_END && ENDS_AMISS(z)))
 	gives(STAYS_WRONG && (returned == ZLIB_ERROR || (said.size == before(said.size) + (before(z->waits) ? size : 0) && (returned == ZLIB_MORE ? z->waits : !z->waits && z->size == size))))
 )

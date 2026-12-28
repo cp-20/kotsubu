@@ -25,10 +25,10 @@ theorem answer_at (small : f.size ≤ 8 * 2 ^ 20) {c : Chunk} {at' : Nat} (one :
 
 /-- If rows are missing, a chunk without image data can't come. -/
 theorem Ground.more_data (g : Ground setup f picture cs l i data stop) (going : Going f cs (Runs.planned setup f i) n m parts)
-    {done more : List Chunk} {c : Chunk} (place : Place f cs n.at' done (c :: more)) (joined : Joined (c :: more)) (fed : Fed f done c n) : c.type = "IDAT" := by
+    {done more : List Chunk} {c : Chunk} (place : Place f cs n.at' done (c :: more)) (joined : Joined (c :: more)) (fed : Fed f cs done c n) : c.type = "IDAT" := by
   apply Classical.byContradiction
   intro other
-  rcases fed with ⟨_, _, zero, got, back, to, runs, short⟩ | ⟨_, is, _⟩
+  rcases fed with ⟨_, _, zero, got, short⟩ | ⟨_, is, _⟩
   case inr => exact other is
   have none' : ∀ d ∈ c :: more, d.type ≠ "IDAT" := by
     unfold Joined at joined
@@ -36,6 +36,8 @@ theorem Ground.more_data (g : Ground setup f picture cs l i data stop) (going : 
   have all : n.got = join cs "IDAT" := by
     rw [got, zero other, place.all, join_two, join_none none']
     simp
+  rcases short with few | ⟨back, to, runs, short⟩
+  · rw [all] at few; exact absurd few (Nat.lt_irrefl _)
   -- The decompressor could go on, because it has everything.
   have calls := going.calls
   have size := calls.length
@@ -70,7 +72,7 @@ theorem Ground.behind (g : Ground setup f picture cs l i data stop) (going : Goi
   simp only [reduceCtorEq, false_and, ite_false] at ok
   rw [answer_at g.small one] at ok
   -- The reader goes on to the next chunk.
-  have goes (still : c.type ≠ "IEND") (new : n.done (Runs.planned setup f i) none = false → c.type = "IDAT" ∧ n.fed = lengthAt f n.at' ∧ Fed f done c n) :
+  have goes (still : c.type ≠ "IEND") (new : n.done (Runs.planned setup f i) none = false → c.type = "IDAT" ∧ n.fed = lengthAt f n.at' ∧ Fed f cs done c n) :
       ∃ m' parts', Going f cs (Runs.planned setup f i) { n with at' := n.at' + 12 + lengthAt f n.at', fed := 0 } m' parts' ∧
         n.at' < n.at' + 12 + lengthAt f n.at' ∧ n.at' + 12 + lengthAt f n.at' ≤ f.size := by
     rcases follows with ⟨last', _⟩ | ⟨_, behind'⟩
@@ -136,12 +138,14 @@ theorem Core.room {p : Plan} (pl : Planned p) (c : Core p n m parts) (low : n.nu
   have agree := c.agree
   obtain ⟨sums, _, _, inside, _⟩ := agree.bounds pl.wide pl.high pl.kind.small
   have few : n.numbers.out - n.numbers.row < n.numbers.left ∧
-      (n.numbers.out - n.numbers.row < n.numbers.stride ∨ p.direct = true ∧ n.numbers.out - n.numbers.row < 2 * n.numbers.stride) := by
+      (n.numbers.out - n.numbers.row < n.numbers.stride ∨ p.direct = true ∧ (n.numbers.out - n.numbers.row < 2 * n.numbers.stride ∨
+        n.numbers.out - n.numbers.row < 4 * n.numbers.stride ∧ (n.numbers.out < p.size ∨ 4 * n.numbers.stride ≤ 32768))) := by
     unfold Now.awaits at awaits
     simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at awaits
-    rcases awaits with h | ⟨⟨a, _, b⟩, h⟩
+    rcases awaits with (h | ⟨⟨⟨a, _⟩, b⟩, h⟩) | ⟨⟨⟨⟨a, _⟩, b⟩, h⟩, r⟩
     · exact ⟨by omega, .inl h⟩
-    · exact ⟨by omega, .inr ⟨a, h⟩⟩
+    · exact ⟨by omega, .inr ⟨a, .inl h⟩⟩
+    · exact ⟨by omega, .inr ⟨a, .inr ⟨h, r⟩⟩⟩
   -- The rows of a pass are never larger than those of the picture.
   have full : pngSaysStride default default p.info.depth p.stepBytes p.info.w = 1 + (p.info.w * p.bits + 7) / 8 := width pl.kind pl.wide
   obtain ⟨before, all, _, _⟩ := Machine.order c.run
@@ -158,8 +162,9 @@ theorem Core.room {p : Plan} (pl : Planned p) (c : Core p n m parts) (low : n.nu
   dsimp only at size
   rw [full] at size
   have first : (Runs.slid n p).numbers.out < (Runs.slid n p).numbers.row + (Runs.slid n p).numbers.left := by omega
-  have apart : n.numbers.out - n.numbers.row < n.numbers.stride ∨ n.numbers.out - n.numbers.row < 2 * n.numbers.stride ∧ n.numbers.stride ≤ 32769 :=
-    few.2.imp id fun ⟨d, h⟩ => ⟨h, pair d⟩
+  have apart : n.numbers.out - n.numbers.row < n.numbers.stride ∨ n.numbers.stride ≤ 32769 ∧ (n.numbers.out - n.numbers.row < 2 * n.numbers.stride ∨
+      n.numbers.out - n.numbers.row < 4 * n.numbers.stride ∧ (n.numbers.out < p.size ∨ 4 * n.numbers.stride ≤ 32768)) :=
+    few.2.imp id fun ⟨d, h⟩ => ⟨pair d, h⟩
   refine Nat.lt_min.mpr ⟨first, ?_⟩
   by_cases small : (pngSaysStart default default p.info.w p.info.h p.info.depth p.stepBytes p.info.interlaced.toNat).left < max (1 + (p.info.w * p.bits + 7) / 8) 32768 + 65536 ∧ ¬p.info.interlaced = true
   · -- The window has room for all rows.
@@ -249,10 +254,10 @@ theorem Ground.can_call (g : Ground setup f picture cs l i data stop) (going : G
     exact ⟨goes, none, _, is⟩
   · exact ⟨goes, none, _, by rw [start none, ite_eq_left over]⟩
   · have more : (Streams.steps (join done "IDAT" ++ c.data) goes n.stream).status ≠ .complete := by rw [runs]; decide
-    have waits : ¬((Streams.steps (join done "IDAT" ++ c.data) goes n.stream).to ≠ (Streams.steps (join done "IDAT" ++ c.data) goes n.stream).to ∨
+    have waits : ¬(¬Runs.more f none n = true ∧ ((Streams.steps (join done "IDAT" ++ c.data) goes n.stream).to ≠ (Streams.steps (join done "IDAT" ++ c.data) goes n.stream).to ∨
         (Streams.steps (join done "IDAT" ++ c.data) goes n.stream).status ≠ .running ∨
-        (Streams.step (join done "IDAT" ++ c.data) (Streams.steps (join done "IDAT" ++ c.data) goes n.stream)).status ≠ .short) := by
-      rintro (h | h | h)
+        (Streams.step (join done "IDAT" ++ c.data) (Streams.steps (join done "IDAT" ++ c.data) goes n.stream)).status ≠ .short)) := by
+      rintro ⟨_, h | h | h⟩
       · exact h rfl
       · exact h runs
       · exact h short
@@ -307,7 +312,7 @@ theorem Ground.goes_on (g : Ground setup f picture cs l i data stop) (going : Go
       have there : n.numbers.stride ≤ n.numbers.out - n.numbers.row := by
         unfold Now.awaits at awaits
         simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, not_or, Nat.not_lt] at awaits
-        exact awaits.1
+        exact awaits.1.1
       by_cases full : (Runs.planned setup f i).ring = true ∧ (n.numbers.again ≠ 0 ∨ n.numbers.waiting ≠ 0 ∧ 8 ≤ n.numbers.newest + 1)
       · exact empties full.1 (by omega)
       · refine ⟨.decode 1, ?_⟩
@@ -448,7 +453,7 @@ theorem Ground.begins (g : Ground setup f picture cs l i data stop) (b : Begins 
       rw [place.all, List.dropWhile_append_of_pos (by intro d hd; simpa using none' d hd), List.dropWhile_cons_of_neg (by simp [is])]
     rw [skip] at between
     simpa [Joined, List.all_eq_true] using between
-  · refine .inl ⟨rfl, Nat.zero_le _, fun _ => rfl, ?_, 0, rfl, rfl, rfl⟩
+  · refine .inl ⟨rfl, Nat.zero_le _, fun _ => rfl, ?_, .inr ⟨0, rfl, rfl, rfl⟩⟩
     rw [join_none none']; simp
 
 theorem Ground.step (g : Ground setup f picture cs l i data stop) {movie : Movie} (sides : movie.w = i.w ∧ movie.h = i.h) (turn : movie.orientation = turnOf f)

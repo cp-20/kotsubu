@@ -1618,8 +1618,9 @@ PROMISE(
 #define FOLLOWED(z, part) (said.status == SAYS_WRONG || (SAID_HERE(z) && SAID_HAS(said.bit, 0) && SAID_SMALL && said.size == said.gone + TOTAL(z) && SAID_BYTES(z, part)))
 #define FOLLOWED_TO(buffer, done) (said.status == SAYS_WRONG || FOLLOWS_TO(buffer, done))
 #define SAID_ALL COPY_CHANGES, kept_j, said_previous, front_a, front_b, said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, right
-/* How the reader ends. It only refuses a right stream if a table needs more than its room, and enough.mjs shows that none does. */
-#define ENDS_LIKE(result) (said.status == SAYS_WRONG || no_room > DISTANCE_ROOM || ((result) != ZLIB_ERROR && ((result) != ZLIB_END || said.status == SAYS_COMPLETE) && ((result) != ZLIB_MORE || said.waits)))
+/* How the reader ends. It only refuses a right stream if a table needs more than its room, and enough.mjs shows that none does.
+ * It asks for the next part if a step isn't possible without it, or if the caller has said that there is one: `follows`. */
+#define ENDS_LIKE(result, follows_) (said.status == SAYS_WRONG || no_room > DISTANCE_ROOM || ((result) != ZLIB_ERROR && ((result) != ZLIB_END || said.status == SAYS_COMPLETE) && ((result) != ZLIB_MORE || said.waits || (follows_))))
 
 /* The numbers for callers are those of the program. */
 #define TOLD(z) (said.size == (z)->told.arrived && said.to == (z)->told.written)

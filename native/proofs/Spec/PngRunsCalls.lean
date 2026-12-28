@@ -11,14 +11,14 @@ open Places Followed Same ReadFacts
 
 /- ---- What the decompressor has ---- -/
 
-/-- The next step needs bytes that aren't there yet. Steps in front of that can give nothing. -/
-def Short (n : Now) : Prop := ∃ back, let t := Streams.steps n.got back n.stream
+/-- The next step needs bytes that aren't there yet. Steps in front of that can give nothing. Or the data has more bytes. -/
+def Short (cs : List Chunk) (n : Now) : Prop := n.got.size < (join cs "IDAT").size ∨ ∃ back, let t := Streams.steps n.got back n.stream
   t.to = n.stream.to ∧ t.status = .running ∧ (Streams.step n.got t).status = .short
 
 /-- While rows are missing: the decompressor waits for bytes, and has all of those that the reader has gone through, or it is in
     the middle of the data of this chunk. -/
-def Fed (f : File) (done : List Chunk) (c : Chunk) (n : Now) : Prop :=
-  n.waits = true ∧ n.fed ≤ c.data.size ∧ (c.type ≠ "IDAT" → n.fed = 0) ∧ n.got = join done "IDAT" ++ f.extract (n.at' + 8) (n.at' + 8 + n.fed) ∧ Short n ∨
+def Fed (f : File) (cs : List Chunk) (done : List Chunk) (c : Chunk) (n : Now) : Prop :=
+  n.waits = true ∧ n.fed ≤ c.data.size ∧ (c.type ≠ "IDAT" → n.fed = 0) ∧ n.got = join done "IDAT" ++ f.extract (n.at' + 8) (n.at' + 8 + n.fed) ∧ Short cs n ∨
     n.waits = false ∧ c.type = "IDAT" ∧ n.fed < c.data.size ∧ n.got = join done "IDAT" ++ c.data
 
 /-- Everything that is true between two steps behind the start of the image data -/
@@ -26,7 +26,7 @@ structure Going (f : File) (cs : List Chunk) (p : Plan) (n : Now) (m : Machine) 
   core : Core p n m parts
   calls : Streams.Calls n.got n.stream parts
   inside : ∃ rest, n.got ++ rest = join cs "IDAT"
-  place : ∃ done c more, Place f cs n.at' done (c :: more) ∧ Joined (c :: more) ∧ (n.done p none = false → Fed f done c n)
+  place : ∃ done c more, Place f cs n.at' done (c :: more) ∧ Joined (c :: more) ∧ (n.done p none = false → Fed f cs done c n)
 
 variable {p : Plan} {n n' : Now} {m : Machine} {parts : Parts} {f : File} {cs : List Chunk}
 
@@ -165,7 +165,7 @@ theorem call_is (goes : Nat) (back : Option Nat) : call f none n p goes back =
           | none => if n'.numbers.out < stop then none else some n'
           | some back =>
             let t := Streams.steps got back s
-            if t.to ≠ s.to ∨ t.status ≠ .running ∨ (Streams.step got t).status ≠ .short then none
+            if ¬Runs.more f none n ∧ (t.to ≠ s.to ∨ t.status ≠ .running ∨ (Streams.step got t).status ≠ .short) then none
             else some { n' with waits := true, fed := size } := by
   unfold call slid
   simp only [reduceCtorEq, ite_false]
@@ -199,7 +199,7 @@ theorem not_done (low : n.numbers.stride ≤ n.numbers.left) : n.done p none = f
   intro h; omega
 
 /-- The bytes that a call has, and those that follow in the file -/
-theorem Fed.given {done more : List Chunk} {c : Chunk} (place : Place f cs n.at' done (c :: more)) (fed : Fed f done c n) (image : c.type = "IDAT")
+theorem Fed.given {done more : List Chunk} {c : Chunk} (place : Place f cs n.at' done (c :: more)) (fed : Fed f cs done c n) (image : c.type = "IDAT")
     (less : n.fed < lengthAt f n.at') :
     (if n.waits then n.got ++ f.extract (n.at' + 8 + n.fed) (n.at' + 8 + lengthAt f n.at') else n.got) = join done "IDAT" ++ c.data ∧
       join done "IDAT" ++ c.data = n.got ++ (if n.waits then f.extract (n.at' + 8 + n.fed) (n.at' + 8 + lengthAt f n.at') else .empty) := by
@@ -214,6 +214,25 @@ theorem Fed.given {done more : List Chunk} {c : Chunk} (place : Place f cs n.at'
 theorem Going.whole (g : Going f cs p n m parts) {done more : List Chunk} {c : Chunk} (place : Place f cs n.at' done (c :: more)) (image : c.type = "IDAT") :
     (join done "IDAT" ++ c.data) ++ join more "IDAT" = join cs "IDAT" := by
   rw [place.all, join_two, join_cons, ite_eq_left image, ByteArray.append_assoc]
+
+/-- If the next chunk has data, the bytes up to the end of this one aren't all of them. -/
+theorem Going.more_bytes (g : Going f cs p n m parts) {done rest : List Chunk} {c : Chunk} (place : Place f cs n.at' done (c :: rest)) (image : c.type = "IDAT")
+    (has : more f none n = true) : (join done "IDAT" ++ c.data).size < (join cs "IDAT").size := by
+  rw [← g.whole place image]
+  simp only [ByteArray.size_append]
+  suffices 0 < (join rest "IDAT").size by omega
+  obtain ⟨_, _, eq, _, _, _, follows⟩ := place.next
+  cases eq
+  unfold more at has
+  simp only [reduceCtorEq, decide_false, Bool.or_false, Bool.and_eq_true, decide_eq_true_eq] at has
+  obtain ⟨⟨next, _⟩, some'⟩ := has
+  rcases follows with ⟨last', _⟩ | ⟨_, behind'⟩
+  · rw [image] at last'; exact absurd last' (by decide)
+  obtain ⟨c', more', rfl, _⟩ := behind'.next
+  obtain ⟨_, size, _, _, names⟩ := Place.data (n := { n with at' := n.at' + 12 + lengthAt f n.at' }) behind'
+  rw [join_cons, ite_eq_left ((names "IDAT" rfl).mpr next), ByteArray.size_append, size]
+  dsimp only
+  omega
 
 /-- What a call can come to: nothing is refused, and there are more bytes, or the chunk is used up. -/
 theorem Going.called (pl : Planned p) (g : Going f cs p n m parts) {data : File} {stop : Nat} (ok : unchecked (join cs "IDAT") 0 = .ok (data, stop))
@@ -262,7 +281,7 @@ theorem Going.called (pl : Planned p) (g : Going f cs p n m parts) {data : File}
       (slid n p).numbers.out + ((Streams.steps (join done "IDAT" ++ c.data) goes n.stream).to - n.stream.to) := Nat.mod_eq_of_lt small
   obtain ⟨numP, numL, numR, numG⟩ := receive_numbers (a := default) (s := default) (k := (Streams.steps (join done "IDAT" ++ c.data) goes n.stream).to - n.stream.to) (slid n p).numbers
   -- The state behind the call, for any `waits` and `fed`
-  have goes' (waits : Bool) (e : Nat) (h : Fed f done c { slid n p with
+  have goes' (waits : Bool) (e : Nat) (h : Fed f cs done c { slid n p with
       got := join done "IDAT" ++ c.data, stream := Streams.steps (join done "IDAT" ++ c.data) goes n.stream, waits, fed := e }) :
       Going f cs p { slid n p with
         got := join done "IDAT" ++ c.data, stream := Streams.steps (join done "IDAT" ++ c.data) goes n.stream, waits, fed := e
@@ -270,7 +289,7 @@ theorem Going.called (pl : Planned p) (g : Going f cs p n m parts) {data : File}
           (Streams.append (slid n p).numbers.gone (Streams.steps (join done "IDAT" ++ c.data) goes n.stream).source) (slid n p).window
         numbers := pngSaysReceive default default (slid n p).numbers ((Streams.steps (join done "IDAT" ++ c.data) goes n.stream).to - n.stream.to) } m₂ (parts ++ [part]) :=
     ⟨core₂.other _ _ _ _ _, calls₂, ⟨_, whole⟩, done, c, more, place, joined, fun _ => h⟩
-  have same : Fed f done c { slid n p with
+  have same : Fed f cs done c { slid n p with
       got := join done "IDAT" ++ c.data, stream := Streams.steps (join done "IDAT" ++ c.data) goes n.stream, waits := false, fed := n.fed } :=
     .inr ⟨rfl, image', by dsimp only; omega, rfl⟩
   have wrong : (Streams.steps (join done "IDAT" ++ c.data) goes n.stream).status ≠ .wrong := by
@@ -303,12 +322,16 @@ theorem Going.called (pl : Planned p) (g : Going f cs p n m parts) {data : File}
       split at called
       · cases called
       next short =>
-      have short := not_or.mp short
-      obtain ⟨to, short⟩ := short
-      obtain ⟨runs, short⟩ := not_or.mp short
+      have short : (join done "IDAT" ++ c.data).size < (join cs "IDAT").size ∨ (Streams.steps (join done "IDAT" ++ c.data) back (Streams.steps (join done "IDAT" ++ c.data) goes n.stream)).to = (Streams.steps (join done "IDAT" ++ c.data) goes n.stream).to ∧
+          (Streams.steps (join done "IDAT" ++ c.data) back (Streams.steps (join done "IDAT" ++ c.data) goes n.stream)).status = .running ∧ (Streams.step (join done "IDAT" ++ c.data) (Streams.steps (join done "IDAT" ++ c.data) back (Streams.steps (join done "IDAT" ++ c.data) goes n.stream))).status = .short := by
+        by_cases more' : Runs.more f none n = true
+        · exact .inl (g.more_bytes place image' more')
+        · have short := not_or.mp fun h => short ⟨more', h⟩
+          obtain ⟨to, short⟩ := short
+          obtain ⟨runs, short⟩ := not_or.mp short
+          exact .inr ⟨Classical.not_not.mp to, Classical.not_not.mp runs, Classical.not_not.mp short⟩
       cases called
-      refine ⟨m₂, _, goes' true (lengthAt f n.at') (.inl ⟨rfl, by dsimp only; omega, fun h => absurd image' h, by dsimp only; rw [data']; rfl, back,
-        Classical.not_not.mp to, Classical.not_not.mp runs, Classical.not_not.mp short⟩), rfl, numP.trans passN, numL.trans leftN, .inr ⟨less, by dsimp only; omega, ?_⟩⟩
+      refine ⟨m₂, _, goes' true (lengthAt f n.at') (.inl ⟨rfl, by dsimp only; omega, fun h => absurd image' h, by dsimp only; rw [data']; rfl, short.imp id fun h => ⟨back, h⟩⟩), rfl, numP.trans passN, numL.trans leftN, .inr ⟨less, by dsimp only; omega, ?_⟩⟩
       dsimp only
       rw [numG]; omega
 

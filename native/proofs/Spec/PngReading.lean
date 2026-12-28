@@ -582,7 +582,7 @@ theorem good (run : Run w h bits plain direct ps parts m) :
 
 /-- If the stream has the bytes for all rows, those that are missing in the
     window have not arrived yet. So a reader that has got everything never
-    waits for a row, or for the second one of a pair (PNG_AWAIT). -/
+    waits for a row, or for the others of a pair or of four (PNG_AWAIT). -/
 theorem never_waits (run : Run w h bits plain direct ps parts m)
     (enough : used w h bits ps ≤ parts.flatten.length) : m.left ≤ m.pending.length := by
   obtain ⟨spare, r, done, gone, earlier, expected, g⟩ := good run

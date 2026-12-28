@@ -75,10 +75,13 @@ typedef struct {
 anything(size_k);
 #define SIZES_SMALL(sizes, count) whichever(size_k, (int) (count), (sizes)[size_k] <= 15)
 #endif
-/* Everything that changes, which is all but the address of `kept` */
-#define ZLIB_CHANGES(z) whole((z)->kept), bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)) ALSO(small_say)
+/* Everything that changes, which is all but the address of `kept` and what only the caller knows */
+#define ZLIB_CHANGES(z) whole((z)->kept), bytes(&(z)->at, offsetof(ZlibReader, follows) - offsetof(ZlibReader, at)), \
+	bytes(&(z)->state, sizeof(ZlibReader) - offsetof(ZlibReader, state)) ALSO(small_say)
 /* The same for a call of zlib_read() */
 #define ZLIB_CALL_CHANGES(z) (z)->told, ZLIB_CHANGES(z)
+/* and for a caller that also starts again, which forgets whether another part follows */
+#define ZLIB_ALL_CHANGES(z) whole((z)->kept), (z)->told, bytes(&(z)->at, sizeof(ZlibReader) - offsetof(ZlibReader, at)) ALSO(small_say)
 /* What a caller has to do so that the output is right: give the same part again unless the reader waits
  * for the next one, and keep the last bytes of the output in front of the new ones. */
 #define ZLIB_DUTY(z, size_, done_) (((z)->waits || (size_) == (z)->size) && (done_) <= (z)->told.written && \

@@ -52,6 +52,12 @@ export default [
     ["the checksum belongs to the orientation", "png-chunks.c", "png_orientation", "n - EMPTY_CHUNK)", "n - 8)"],
     ["an orientation is only read in front of the other chunks", "png-chunks.c", "png_orientation", "\t\tat += n;\n", "\t\tat += n;\n\t\tif (at > 4096)\n\t\t\treturn 0;\n"],
     ["the last chunk can lack its checksum", file, "read_image_data", "if (n + 4 > have)\n", "if (n + (type == IEND ? 0 : 4) > have)\n"],
+    ["the last bytes wait for more although only an empty chunk follows", file, "read_image_data", " && chunk_type(chunk + next) == IDAT && big32(chunk + next);", " && chunk_type(chunk + next) == IDAT;"],
+    ["the last bytes wait for more although the file ends", file, "read_image_data", "r->z->follows = next < have && ", "r->z->follows = next <= have && "],
+    ["the last bytes wait for more although no image data follows", file, "read_image_data", " && chunk_type(chunk + next) == IDAT && big32(chunk + next);", " && big32(chunk + next);"],
+    ["the decompressor waits for more although nobody has said that there is some", "zlib-reader.c", "go_on", "if (z->follows && z->place", "if (z->place"],
+    ["rows wait for four although the window has no room for them", file, "waits_for_four", " || (r->out >= r->end && 4 * stride > ZLIB_HISTORY))", ")"],
+    ["rows wait for four although so many don't follow", file, "waits_for_four", " || r->left < 4 * stride || (r->out", " || (r->out"],
     ["a chunk behind the image data is damaged", file, "read_image_data", "if (type == IEND)\n", "if (type != IDAT && type != IEND)\n\t\t\treturn 422;\n\t\tif (type == IEND)\n"],
 
     // A row, and its pixels

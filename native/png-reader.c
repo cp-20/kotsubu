@@ -2149,16 +2149,22 @@ PROMISE(
 
 /* Should the next row wait for others, because all of the next four may have the same filter? One of four
  * takes far less time than one of two. There is room for them: the window isn't full, or what stays in it
- * when it moves is only the history. */
+ * when it moves is only the history. Proof: any-loads */
 INLINE int
 waits_for_four(const PngReader *r)
+PROMISE(
+	needs(object(r, sizeof(PngReader)) && PNG_ROW(r) && PNG_WINDOW(r))
+	needs(r->direct && r->window[r->row] >= AVERAGE)
+	writes()
+	gives(!returned || PNG_FOUR_WAIT(r))
+)
 {
 	const uint8_t *const row = r->window + r->row;
 	const size_t stride = r->stride, have = r->out - r->row;
 	if (have >= 4 * stride || r->left < 4 * stride || (r->out >= r->end && 4 * stride > ZLIB_HISTORY))
 		return 0;
-	return (have <= stride || row[stride] == row[0]) && (have <= 2 * stride || row[2 * stride] == row[0]) &&
-		(have <= 3 * stride || row[3 * stride] == row[0]);
+	return (have <= stride || any_at(row + stride) == row[0]) && (have <= 2 * stride || any_at(row + 2 * stride) == row[0]) &&
+		(have <= 3 * stride || any_at(row + 3 * stride) == row[0]);
 }
 
 #ifdef CBMC
@@ -3052,7 +3058,7 @@ PROMISE(
 #define read_pixels(...) PNG_DATA(__VA_ARGS__)
 #endif
 /* Read the image data, and the chunks behind it. Returns 0 at the end of the file, or RING_FULL. Then the next call
- * goes on in the same chunk. */
+ * goes on in the same chunk. Proof: no-tables; separate */
 static int
 read_image_data(PngReader *r, const uint8_t *src, size_t len)
 PROMISE(
@@ -3062,7 +3068,7 @@ PROMISE(
 	needs(r->pos <= 1 << 28 && len <= 1 << 28 && object(src, len))
 	needs(r->left < r->stride || PNG_OFFERED(r, src, len))
 	needs(!r->broken && PNG_WITHIN(r, src, len))
-	writes(r->pos, r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
+	writes(r->pos, r->fed, r->broken, r->z->follows, PNG_CHANGES(r); IF_ANY(r->lines))
 	gives(returned == RING_FULL || returned == PNG_DATA_STATUS(r, src, len))
 	gives(returned == 422 || !r->broken)
 	gives(returned != RING_FULL || PNG_WITHIN(r, src, len))
@@ -3077,7 +3083,7 @@ PROMISE(
 {
 	while (r->pos + EMPTY_CHUNK <= len)
 	LOOP(
-		writes(r->pos, r->fed, r->broken, PNG_CHANGES(r); IF_ANY(r->lines))
+		writes(r->pos, r->fed, r->broken, r->z->follows, PNG_CHANGES(r); IF_ANY(r->lines))
 		keeps(!r->broken && (!r->fed || (r->pos == entered(r->pos) && r->fed == entered(r->fed) && r->length == entered(r->length))))
 		keeps(r->pos <= 1 << 28 && PNG_GOES_ON(r, entered))
 		keeps(!r->ring || entered(r->left) < r->stride || r->left >= r->stride)
@@ -3102,8 +3108,8 @@ PROMISE(
 			return 422;
 		if (type == IDAT) {
 			/* An empty chunk doesn't count: it wouldn't make the reader go on with the bytes that wait. */
-			const uint8_t *const next = chunk + n + EMPTY_CHUNK;
-			r->z->follows = n + EMPTY_CHUNK < have && chunk_type(next) == IDAT && big32(next);
+			const size_t next = n + EMPTY_CHUNK;
+			r->z->follows = next < have && chunk_type(chunk + next) == IDAT && big32(chunk + next);
 			const int status = read_pixels(r, chunk + 8, size);
 			if (status)
 				return status;
@@ -3355,7 +3361,7 @@ PROMISE(
 	needs(r->resizing || (f == NULL && frame == NULL)) \
 	PNG_FILTER(needs, f, r->resizing) \
 	needs(!r->resizing || (f->w == r->full_w && FILTER_RESULT(f, frame)))
-#define PNG_FED(r) r->pos, r->fed, r->broken, PNG_CHANGES(r), PNG_PASS_CHANGES(r), drawn; IF_ANY(r->lines); IF_ANY(r->canvas)
+#define PNG_FED(r) r->pos, r->fed, r->broken, r->z->follows, PNG_CHANGES(r), PNG_PASS_CHANGES(r), drawn; IF_ANY(r->lines); IF_ANY(r->canvas)
 
 #ifdef CBMC
 #define read_image_data(...) PNG_READ_DATA(1, src, len, __VA_ARGS__)
@@ -3519,7 +3525,7 @@ PROMISE(
 	PNG_STARTED(needs, r, 1)
 	PNG_RESULT(needs, r, img, 1)
 	needs(PNG_FRESH(r))
-	writes(r->pos, r->fed, r->broken, PNG_CHANGES(r), PNG_PASS_CHANGES(r), drawn, heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
+	writes(r->pos, r->fed, r->broken, r->z->follows, PNG_CHANGES(r), PNG_PASS_CHANGES(r), drawn, heap; IF_ANY(r->lines); IF_ANY(r->canvas); IF_ANY(img->frame);
 		FILTER_PARTS(1, img->filter); !r->resizing: PNG_ENDS(r, img))
 	gives(!r->resizing || FILTER_STATE(img->filter))
 	PNG_KEPT(gives, r, img, !r->resizing)

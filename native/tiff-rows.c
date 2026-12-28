@@ -43,7 +43,7 @@ enum { TIFF_MOST_BYTES = 1 << 28 };
 	IS_TURNED(t): whole((r)->turned); \
 	(t)->compression != TIFF_LZW: whole((r)->rows); \
 	(t)->compression == TIFF_LZW: LZW_CHANGES((r)->lzw), whole((r)->lzw->out); \
-	IS_DEFLATE(t): ZLIB_CALL_CHANGES((r)->zlib); \
+	IS_DEFLATE(t): ZLIB_ALL_CHANGES((r)->zlib); \
 	IS_FAX(t): FAX_CHANGES((r)->fax); \
 	TIFF_IS_LOG(t): whole((r)->log); \
 	IS_JPEG(t): whole((r)->jpeg)
