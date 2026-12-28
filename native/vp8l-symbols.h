@@ -285,7 +285,7 @@ typedef struct {
 	uint32_t near[128];
 #ifdef CBMC
 	uint32_t gone;               /* so many pixels came before those in memory */
-	uint32_t w;                  /* the pixels of a row */
+	uint32_t w, all;             /* the pixels of a row, and of the picture */
 	int shift;                   /* A tile has 1 << shift columns. */
 	uint32_t low, high;          /* the first row of the line of tiles, and the one behind it */
 	uint32_t row, y;             /* where the row of the next pixel begins, in bytes, and its number */
@@ -353,8 +353,8 @@ anything(any_source);
 /* The line of tiles that is being read: where the tables of each tile begin, and the byte of the row where each segment
  * begins. Behind the last one is the end of the row. */
 extern uint32_t tile_tables[1 << 12], segment_begins[(1 << 12) + 1];
-/* The group of each tile, and any tile */
-extern uint32_t tile_groups[1 << 12];
+/* The group of each tile, and the one of the tiles of each segment */
+extern uint32_t tile_groups[1 << 12], segment_groups[1 << 12];
 anything(any_tile);
 /* A slot was taken from a group that this line of tiles needs, too, because all slots were like that. Or the codes of
  * a group couldn't be read again. groups_fit() excludes the first one. The second one doesn't happen, because reading
@@ -378,9 +378,9 @@ anything(any_column);
 	(tiled.single || (segments)[k].length == SEGMENT_END(k) - SEGMENT_BEGIN(k))))
 /* This segment has this column. */
 #define HAS_COLUMN(k, column) (tiled.each * (uint32_t) (column) >= SEGMENT_BEGIN(k) && tiled.each * (uint32_t) (column) < SEGMENT_END(k))
-/* So it leads to the tables of the tile there. */
+/* So it leads to the tables of the tile there, which has the same group. */
 #define SEGMENT_TILES(segments, k, column) ((k) < 0 || (k) >= tiled.count || (column) < 0 || (uint32_t) (column) >= tiled.columns || \
-	!HAS_COLUMN(k, column) || (segments)[k].group == tile_tables[(uint32_t) (column) >> tiled.shift])
+	!HAS_COLUMN(k, column) || ((segments)[k].group == tile_tables[(uint32_t) (column) >> tiled.shift] && segment_groups[(k) & 4095] == tile_groups[(uint32_t) (column) >> tiled.shift]))
 #define ROW_NUMBERS (tiled.w >= 1 && tiled.w <= 1 << 14 && (tiled.each == 1 || tiled.each == 4) && tiled.shift >= 2 && tiled.shift <= 14 && \
 	(tiled.w - 1) >> tiled.shift < 1 << 12 && tiled.columns <= tiled.w && tiled.count >= 0 && tiled.count <= 1 << 12 && (!tiled.single || tiled.count == 1))
 /* The segments that are there follow each other, and each one leads to the tables of its tiles. */
@@ -456,16 +456,24 @@ enum { FINISHED, OUT_OF_BITS, DAMAGED, UNUSUAL };
 /* In promises: nothing gets lost. But colors without a cache are read in parts, and a
  * look-up can start at the first one again. */
 #define BYTES_KEPT(style, out) ((style) == WHOLE_COLORS ? (out) & ~3u : (out))
+/* A file that defines KNOWS_STEPS also knows the program that runs next to a loop, see vp8l-follow.h. */
+#if defined CBMC && defined KNOWS_STEPS
+#include "proofs/memory/vp8l-follow.h"
+#define LOOP_STEPS , STEPS_CHANGE
+#else
+#define LOOP_STEPS
+#define LOOP_STATE_FOLLOWED(s, style, bit) 1
+#endif
 /* Read until there are so many bytes. A copy can add more. */
 #define LOOP_PROMISE(s, b, until, style, bits) PROMISE( \
 	READS(needs, s, b, until, style, bits) \
 	needs(CACHED(style) ? object((b)->cache, 4 * CACHE_ENTRIES) : missing((b)->cache)) \
-	needs(STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out)) \
+	needs(STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, style, (s)->at)) \
 	/* The segments lead to the tables of the tile that has the next pixel. */ \
 	needs(TILES_READ(s, (b)->segments, until, style)) \
 	/* And these say what the codes of its group do. */ \
 	needs(TILES_SAY(s, (b)->tables, style, bits) && NEAR_SAYS((s)->near, PIXEL_SIZE(style), (s)->w)) \
-	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->row, (s)->y, (s)->fresh COLOR_NOTE ALSO(tiles_say) ALSO(place_says) ALSO(place_singles); CACHED(style): whole((b)->cache); 1: whole((b)->pixels), *(b)->repeats) \
+	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->row, (s)->y, (s)->fresh COLOR_NOTE LOOP_STEPS ALSO(tiles_say) ALSO(place_says) ALSO(place_singles); CACHED(style): whole((b)->cache); 1: whole((b)->pixels), *(b)->repeats) \
 	gives(returned >= FINISHED && returned <= UNUSUAL && (returned != FINISHED || (s)->out >= (until))) \
 	gives(CACHED(style) || returned != UNUSUAL) \
 	gives(returned == DAMAGED || ((s)->out >= BYTES_KEPT(style, before((s)->out)) && (s)->out <= (s)->end && ((style) != COLORS_AND_CACHE || (s)->out % 4 == 0))) \
@@ -473,7 +481,7 @@ enum { FINISHED, OUT_OF_BITS, DAMAGED, UNUSUAL };
 	gives((s)->next >= 0 && (s)->next < (s)->count) \
 	gives(returned == DAMAGED || ROW_KNOWN(s, s, until, style)) \
 	/* No old pixel changes, and the new ones stay, too. */ \
-	gives(returned == DAMAGED || STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out)) \
+	gives(returned == DAMAGED || (STAYS_KNOWN(s, (b)->pixels, style, (s)->out, (s)->out) && LOOP_STATE_FOLLOWED(s, style, (s)->at))) \
 	gives(!(any_old >= 0 && (uint32_t) any_old < (s)->gone + before((s)->out) / PIXEL_SIZE(style)) || its_color == before(its_color)) \
 )
 /* Proof: separate; cases OPAQUE:1 */

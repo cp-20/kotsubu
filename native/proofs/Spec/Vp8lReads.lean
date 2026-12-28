@@ -3,8 +3,8 @@ import Spec.Vp8lSteps
 /-! # What the proofs of the reader say about a lossless picture
 
 The proofs of vp8l-picture.c run the program of Vp8lSteps.lean next to the reader, and compare its pixels with any picture
-(SMALL_FOLLOWED in native/vp8l-picture.h). In the end, either something is wrong with the picture, or all pixels of the reader
-are those of the picture. `Told` is what they say. If the file is valid, the pixels are those of the definition then. -/
+(SMALL_FOLLOWED in native/vp8l-picture.h, and PICTURE_FOLLOWED for a large one). In the end, either something is wrong with
+the picture, or all pixels of the reader are those of the picture. `Told` is what they say. If the file is valid, the pixels are those of the definition then. -/
 
 namespace Kotsubu.Spec.Vp8l.Steps
 

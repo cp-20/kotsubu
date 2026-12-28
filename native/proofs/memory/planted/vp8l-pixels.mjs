@@ -67,6 +67,12 @@ export default [
     ["the simple function doesn't remember a single pixel", picture, "complete_pixels", "\tif (p->cache)\n\t\tremember_pixels(", "\tif (p->cache && count > 1)\n\t\tremember_pixels("],
     ["the simple function takes the number of a distance for the distance", picture, "read_copy_numbers", "*distance = real_distance(number, p->w);", "*distance = number;"],
     ["the simple function remembers all pixels at the place of the first one", picture, "remember_pixels", "\t\tcache[(pixels[i] * 0x1e35a7bdu) >> shift] = pixels[i];", "\t\tcache[(pixels[0] * 0x1e35a7bdu) >> shift] = pixels[i];"],
+    // And these next to the loop for green pixels, see vp8l-loops.h
+    ["a look-up gives its first pixel three times", symbols, "look_up_symbols", "\t\t\tstore32(to, value_); \\\n", "\t\t\tstore32(to, (value_ & 255) * 0x10101u); \\\n"],
+    ["a long codeword gives the color in front of its own", symbols, "read_rare_symbol", "\t\t*to = symbol;\n", "\t\t*to = symbol - 1;\n"],
+    ["the last pixels of a segment are read from the end of the look-up", symbols, "finish_segment", "uint32_t at = l->at - (l->entry & 15), out = first;", "uint32_t at = l->at, out = first;"],
+    ["a loop begins one bit too late in the last bytes", picture, "read_with_loop", "\ts->at = b->at - before_;\n", "\ts->at = b->at - before_ + 1;\n"],
+    ["nobody hears where the loop has stopped", picture, "read_with_loop", "\t\tb->at = s->at;\n", ""],
     // Valid pictures that are refused
     ["a small picture with 7 rows is refused", picture, "read_small_picture", "\t*status = open_cache(b, &small);\n", "\t*status = h == 7 ? 413 : open_cache(b, &small);\n", gives],
     ["a small picture with 7 columns is refused when all is done", picture, "read_tiles", "\tif (!index)\n\t\treturn count;\n", "\tif (index && across == 7) {\n\t\tfree(pixels);\n\t\tg->index = NULL;\n\t\t*status = 413;\n\t\treturn count;\n\t}\n\tif (!index)\n\t\treturn count;\n", gives],

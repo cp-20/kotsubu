@@ -1,3 +1,4 @@
+#define KNOWS_STEPS
 #include "vp8l-symbols.h"
 
 /* ---- Tables ---- */
@@ -746,6 +747,7 @@ typedef struct {
 	uint32_t group;              /* the number of the group whose tables these are */
 	Style kind;                  /* what the tables are for, and for how many bits */
 	int wide;
+	uint32_t looked;             /* the bits of the last look-up of look_up_symbols() */
 	/* The proofs note the numbers of the last copy: how many pixels, which distance, how many bits both have, and the
 	 * entry of the codeword for the distance. */
 	struct {
@@ -919,7 +921,7 @@ PROMISE(
 	needs(part >= GREEN && part <= DISTANCE && choose(any_part, part) && !tables_lost && PLACE_SINGLES(s, b, l, style, wide))
 	writes()
 	gives(CODEWORDS_RIGHT(CODE_OF(l->group, part), ALPHABET(part, s->green_room - GREEN_ROOM)))
-	gives(!FIFTEEN(any_next) || (ONE_BYTE(style) && IS_COLOR(part) ? CODEWORD(CODE_OF(l->group, part), any_next) == CONSTANT_ENTRY(s->constant, part) : \
+	gives(!FIFTEEN(any_next) || (ONE_BYTE(style) && IS_COLOR(part) ? CODEWORD(CODE_OF(l->group, part), any_next) == CONSTANT_ENTRY(s->constant, part) && (s->constant & 0xff00) == 0 : \
 		TABLE_SAYS(codes_of(b, l, style, wide) + places[part], part == GREEN ? s->green_room : rooms[part], CODE_OF(l->group, part), any_next)))
 )
 {
@@ -1107,6 +1109,8 @@ PROMISE(
 	same_part(s, b, l, DISTANCE, COLORS_AND_CACHE, wide, next & ((1u << DISTANCE_BITS) - 1), next);
 }
 
+#include "proofs/memory/vp8l-loops.h"
+
 #define LOOKED_VALUE(tables, style, wide, place) VALUE_THERE(tables, wide, PARTS(style), 0, place)
 /* A look-up at this place finds the codewords that the next bits begin with. So it takes no more bits than it looked at. */
 /* Proof: z3; closed-tables; cases FOR_PAIRS:3 */
@@ -1186,19 +1190,21 @@ PROMISE(
 #define check_places(s, b, l, wide, next) ((void) 0)
 #endif
 
-#define LOOK_UP_CHANGES(l) (l)->at, (l)->out, (l)->part, (l)->place, (l)->entry, (l)->steps
+#define LOOK_UP_CHANGES(l) (l)->at, (l)->out, (l)->part, (l)->place, (l)->entry, (l)->steps, (l)->looked
 /* Read what look-ups know, until the segment ends or something else comes. */
-/* Proof: closed-tables; separate; cases FOR_PAIRS:3 */
+/* Proof: closed-tables; separate; cases FOR_PAIRS:3; parts 3 */
 INLINE int
 look_up_symbols(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(THESE_PAIRS(style) && style != COLORS_AND_CACHE && l->out < l->stop)
-	writes(LOOK_UP_CHANGES(l), whole(b->pixels))
+	needs(LOOP_FOLLOWED(s, b, l, style, l->at, l->out))
+	writes(LOOK_UP_CHANGES(l), whole(b->pixels), STEPS_CHANGE)
 	gives(returned == FINISHED || returned == DAMAGED || (returned == OUT_OF_BITS && l->at > s->limit))
 	gives(returned != FINISHED || (PLACE_RIGHT(l, s, style) && l->steps < before(l->steps) && l->place < PARTS(style) << wide))
 	gives(returned == FINISHED || (l->out >= BYTES_KEPT(style, s->out) && l->out < l->until))
 	gives(returned != FINISHED || l->at <= s->limit + FOUR_LOOK_UPS)
+	gives(returned != FINISHED ? returned == DAMAGED || LOOP_FOLLOWED(s, b, l, style, l->at, l->out) : l->at >= (LOOKED_TOO_FAR(l, style) ? l->entry & 15 : 0) && LOOKS_FOLLOWED(s, b, l, style, wide))
 	/* The next look-up is for the bits there. If the segment isn't complete, it's the last one, and found something else or an unwritten place. */
 	gives(returned != FINISHED || tables_lost || LOW_BITS(l->place, bits_at(b->data, l->at), wide))
 	gives(returned != FINISHED || l->out >= l->stop || (l->entry == (b->tables + l->tables)[l->place] && (CACHED(style) || l->entry & SPECIAL)))
@@ -1213,7 +1219,7 @@ PROMISE(
 	const uint8_t *const data = b->data, *const tables = b->tables + l->tables, *const stop = b->pixels + l->stop;
 	uint8_t *const pixels = b->pixels, *to = pixels + l->out;
 	const uint32_t *const cache = b->cache;
-	uint32_t at = l->at, steps = l->steps, entry = 0;
+	uint32_t at = l->at, left = l->steps, entry = 0;
 	const uint8_t *place;
 	int status = FINISHED;
 	uint64_t bits = bits_at(data, at);
@@ -1221,6 +1227,7 @@ PROMISE(
 #ifdef CBMC
 	uint64_t loaded = bits;
 	uint32_t used = 0, start = at;
+	Looks looks = { .count = 0 };
 #define CHECK_LOOK() check_look(s, b, l, style, wide, moved(place, tables), bits); \
 	check_value(tables, moved(place, tables), entries, style, wide);
 #define SKIP_BITS(n) if (!tables_lost) { \
@@ -1229,7 +1236,22 @@ PROMISE(
 	}
 #define FOLLOW_BITS() if (!tables_lost) \
 		place_follows(data, DATA_SIZE(s), start, loaded, used, at, moved(place, tables), wide);
+/* The program takes the pixels of the look-ups, unless some belong to the next segment. A proof about a single style leaves this out for the others. */
+#if defined FOR_PAIRS && FOR_PAIRS != 1
+#define LOOK_TELLS 0
 #else
+#define LOOK_TELLS 1
+#endif
+#define FOLLOW_LOOKS(n) if (LOOK_TELLS && FOLLOWS) \
+		loop_looks(s, b, l, style, wide, data, start, loaded, &looks, n);
+#define NOTE_LOOK(value_) if (LOOK_TELLS) { \
+		uint32_t *const its_entry = &looks.entry[looks.count], *const its_value = &looks.value[looks.count]; \
+		*its_entry = entry; \
+		*its_value = value_; \
+		looks.count++; \
+	}
+#else
+#define NOTE_LOOK(value_)
 #define CHECK_LOOK()
 #define SKIP_BITS(n)
 #define FOLLOW_BITS()
@@ -1257,6 +1279,7 @@ PROMISE(
 		} \
 		else \
 			store32(to, value_); \
+		NOTE_LOOK(value_) \
 		if (style == WHOLE_COLORS) { \
 			to = start_of(to, pixels); \
 			to += entry >> 5; \
@@ -1275,18 +1298,20 @@ PROMISE(
 	LOOK(l->part << wide, bits)
 	for (;;)
 	LOOP(
-		writes(at, to, bits, place, entry, steps, status, loaded, used, start, whole(pixels))
-		keeps(at <= limit + MOST_BITS && steps >= 1 && steps <= entered(steps) && status == FINISHED)
+		writes(at, to, bits, place, entry, left, status, loaded, used, start, looks, whole(pixels), STEPS_CHANGE)
+		keeps(LOOP_FOLLOWED(s, b, l, style, at, moved(to, pixels)))
+		keeps(at <= limit + MOST_BITS && left >= 1 && left <= entered(left) && status == FINISHED)
 		keeps(together(to, pixels) && moved(to, pixels) >= BYTES_KEPT(style, l->noted) && moved(to, pixels) < l->stop)
 		keeps(STAYS_KNOWN(s, pixels, style, l->noted, moved(to, pixels)))
 		keeps(together(place, tables) && moved(place, tables) < PARTS(style) << wide)
 		keeps(tables_lost || LOW_BITS(moved(place, tables), FILE_BITS(data, at), wide))
-		lessens(steps)
+		lessens(left)
 	)
 	{
 		remember(to, pixels);
 		remember(place, tables);
-		if (at > limit || !--steps) {
+		only_proof(looks.count = 0;)
+		if (at > limit || !--left) {
 			status = at > limit ? OUT_OF_BITS : DAMAGED;
 			break;
 		}
@@ -1298,22 +1323,33 @@ PROMISE(
 #endif
 		PUT() PUT() PUT() PUT()
 		FOLLOW_BITS()
+		only_proof(FOLLOW_LOOKS(4))
 	}
 #ifdef CBMC
-	if (status == FINISHED)
+	if (status == FINISHED) {
 		FOLLOW_BITS()
+		FOLLOW_LOOKS(looks.count - (moved(to, pixels) > l->stop))
+	}
+	if (FOLLOWS && moved(to, pixels) > l->stop) {
+		const uint32_t before_ = used - (entry & 15);
+		bits_follow(data, DATA_SIZE(s), start, loaded, LOADED_BITS, before_);
+		l->looked = loaded >> before_;
+	}
 #endif
 #undef PUT
 #undef CHECK_LOOK
 #undef SKIP_BITS
 #undef FOLLOW_BITS
+#undef FOLLOW_LOOKS
+#undef NOTE_LOOK
+#undef LOOK_TELLS
 #undef LOOK
 	l->at = at;
 	l->out = to - pixels;
 	l->part = 0;
 	l->place = place - tables;
 	l->entry = entry;
-	l->steps = steps;
+	l->steps = left;
 	return status;
 }
 
@@ -1325,8 +1361,9 @@ finish_segment(const Symbols *s, const Buffers *b, Place *l, Style style, int wi
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(OLD_KEPT(l, s, b, style) && ONE_BYTE(style) && l->out > l->stop && l->entry <= 255 && l->at <= s->limit + FOUR_LOOK_UPS && l->at >= (l->entry & 15))
-	needs(l->entry >> 5 <= l->out - l->noted)
-	writes(l->at, l->out, whole(b->pixels))
+	needs(l->entry >> 5 <= l->out - l->noted && LOOKS_FOLLOWED(s, b, l, style, wide))
+	writes(l->at, l->out, whole(b->pixels), STEPS_CHANGE)
+	gives(LOOP_FOLLOWED(s, b, l, style, l->at, l->out))
 	gives(OLD_KEPT(l, s, b, style) && l->out >= l->noted)
 	gives(l->at <= s->limit + MOST_BITS && l->out >= s->out && l->out >= l->stop && l->out <= s->end + 28)
 )
@@ -1335,9 +1372,17 @@ PROMISE(
 	const uint8_t *const data = b->data;
 	const uint16_t *const greens = codes_of(b, l, style, wide) + places[GREEN];
 	uint32_t at = l->at - (l->entry & 15), out = first;
+#ifdef CBMC
+	const uint32_t from = at;
+	LookEnds ends;
+	if (FOLLOWS)
+		greens_there(s, b, l, style, wide, from, l->looked, l->entry, VALUE_THERE(b->tables + l->tables, wide, 1u, 0, l->looked & ((1u << wide) - 1)), &ends);
+	const uint32_t behind = ends.first;
+#endif
 	for (; out < stop; out++)
 	LOOP(
-		writes(out, at, whole(b->pixels))
+		writes(out, at, whole(b->pixels), STEPS_CHANGE)
+		keeps(LOOP_FOLLOWED(s, b, l, style, at, out) && (!FOLLOWS || out > first + 1 || at == (out == first ? from : behind)) && (!entered(steps.wrong) || steps.wrong))
 		keeps(out >= first && out <= first + 7 && (out == first || out <= stop) && at <= s->limit + FOUR_LOOK_UPS + 15 * (out - first))
 		keeps(STAYS_KNOWN(s, b->pixels, style, l->noted, stop))
 		lessens(stop - out)
@@ -1347,6 +1392,10 @@ PROMISE(
 		check_entry(s, b, l, GREEN, style, wide, bits_at(data, at), entry);
 		uint8_t *const to = b->pixels + out;
 		*to = CACHED(style) ? any_at(&b->cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]) >> 8 : symbol;
+#ifdef CBMC
+		if (FOLLOWS)
+			loop_pixel(s, b, l, style, wide, at, symbol, at + (entry & 15));
+#endif
 		at += entry & 15;
 	}
 	l->at = at;
@@ -1551,16 +1600,19 @@ PROMISE(
 #define NOTED_ENTRY(l, table, prefix, bits) ((prefix) >= LENGTHS || (l)->copy.entry == find_entry(table, DISTANCE_ROOM, FAR_BITS(prefix, bits)))
 /* In bytes, and a number up to 128 is one in `near`. */
 #define NOTED_DISTANCE(l, s, each) ((l)->copy.distance <= 128 ? (s)->near[(l)->copy.distance & 127] : ((l)->copy.distance - 120) * (each))
-/* Copy pixels. `symbol` is the one for their number, and l->at is behind it. */
+/* Copy pixels. `symbol` is the one for their number, and l->at is behind it. In proofs, its codeword begins at the bit `begin`. */
 /* Proof: closed-tables; cases FOR_PAIRS:3 */
 INLINE int
-read_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t symbol, Style style, int wide)
+read_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t symbol, Style style, int wide only_proof(, uint32_t begin))
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(THESE_PAIRS(style) && style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15)
-	writes(l->at, l->out, l->fresh COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); CACHED(style): whole(b->cache); 1: whole(b->pixels), *b->repeats)
+	needs(!FOLLOWS || (LOOP_FOLLOWED(s, b, l, style, begin, l->out) && l->noted == l->out && symbol >= LITERALS && symbol < LITERALS + LENGTHS && NEAR_SAYS(s->near, PIXEL_SIZE(style), s->w)))
+	needs(!FOLLOWS || (begin <= l->at && LOOP_TAKES(b->data, l->group, GREEN, begin, symbol, l->at)))
+	writes(l->at, l->out, l->fresh, STEPS_CHANGE COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); CACHED(style): whole(b->cache); 1: whole(b->pixels), *b->repeats)
 	gives(returned == FINISHED || returned == DAMAGED)
 	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end))
+	gives(returned == DAMAGED || LOOP_FOLLOWED(s, b, l, style, l->at, l->out))
 	gives(NOTED_COPY(l, symbol - LITERALS, bits_at(b->data, before(l->at))))
 	gives(NOTED_ENTRY(l, codes_of(b, l, style, wide) + places[DISTANCE], symbol - LITERALS, bits_at(b->data, before(l->at))))
 	gives(returned == DAMAGED || (l->at == before(l->at) + l->copy.size && l->out == before(l->out) + l->copy.count * PIXEL_SIZE(style)))
@@ -1585,9 +1637,26 @@ PROMISE(
 	l->copy.distance = number;
 	l->copy.size = more + (far & 15) + (base & 31);
 	l->copy.entry = far;
+	const uint32_t out = l->out, behind = l->at, next = behind + more, last = next + (far & 15), size = DATA_SIZE(s);
 #endif
 	l->at += more + (far & 15) + (base & 31);
-	return put_copy(s, b, l, count * each, number <= 128 ? any_at(&s->near[number & 127]) : (number - 120) * each, style);
+	const uint32_t distance = number <= 128 ? any_at(&s->near[number & 127]) : (number - 120) * each;
+#ifdef CBMC
+	if (FOLLOWS) {
+		bits_follow(b->data, size, behind, bits_at(b->data, behind), LOADED_BITS, more);
+		bits_follow(b->data, size, behind, bits_at(b->data, behind), LOADED_BITS, more + (far & 15));
+		if (number <= 128)
+			near_there(s->near, each, s->w, number);
+		loop_length(b, size, l->group, begin, symbol - LITERALS, behind, next, count);
+		loop_distance(b, size, l->group, next, far >> 4, last, last + (base & 31), number, s->w, distance);
+	}
+#endif
+	const int status = put_copy(s, b, l, count * each, distance, style);
+#ifdef CBMC
+	if (status != DAMAGED)
+		loop_copy(s, b, l, style, out, count, distance);
+#endif
+	return status;
 }
 
 /* Read a symbol that look-ups don't know: a length, a long code, or a color for the cache. */
@@ -1598,10 +1667,12 @@ PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && l->place < PARTS(style) << wide)
 	needs((tables_lost || LOW_BITS(l->place, bits_at(b->data, l->at), wide)) && l->entry == (b->tables + l->tables)[l->place] && (CACHED(style) || l->entry & SPECIAL))
-	writes(l->at, l->out, l->part, l->fresh COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); b->cache != NULL: whole(b->cache); 1: whole(b->pixels), *b->repeats)
+	needs(!FOLLOWS || (LOOP_FOLLOWED(s, b, l, style, l->at, l->out) && l->noted == l->out && NEAR_SAYS(s->near, PIXEL_SIZE(style), s->w)))
+	writes(l->at, l->out, l->part, l->fresh, STEPS_CHANGE COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); b->cache != NULL: whole(b->cache); 1: whole(b->pixels), *b->repeats)
 	gives(returned == FINISHED || returned == DAMAGED || (returned == UNUSUAL && CACHED(style)))
 	gives(returned == DAMAGED || (PLACE_RIGHT(l, s, style) && STAYS_KNOWN(s, b->pixels, style, l->noted, l->out)))
 	gives(returned != UNUSUAL || l->out == before(l->out))
+	gives(returned == DAMAGED || LOOP_FOLLOWED(s, b, l, style, l->at, l->out))
 )
 {
 	const int cached = CACHED(style);
@@ -1620,12 +1691,14 @@ PROMISE(
 	}
 #ifdef CBMC
 	__CPROVER_assert(tables_lost || entry == CODEWORD(CODE_OF(l->group, part), bits_at(b->data, start)), "this is the codeword of the file");
+	if (FOLLOWS)
+		same_part(s, b, l, GREEN, style, wide, bits_at(b->data, start), bits_at(b->data, start));
 #endif
 	const uint32_t symbol = entry >> 4;
 	l->part = 0;
 	if (symbol >= LITERALS && (!cached || symbol < LITERALS + LENGTHS)) {
 		l->at = start + (entry & 15);
-		return read_copy(s, b, l, symbol, style, wide);
+		return read_copy(s, b, l, symbol, style, wide only_proof(, start));
 	}
 	if (cached) {
 		const uint32_t color = symbol < LITERALS ? symbol << 8 | s->constant : any_at(&cache[1 + ((symbol - LITERALS - LENGTHS) & 2047)]);
@@ -1639,6 +1712,10 @@ PROMISE(
 		*to = symbol;
 		l->part = (part + 1) & (PARTS(style) - 1);
 	}
+#ifdef CBMC
+	if (FOLLOWS)
+		loop_pixel(s, b, l, style, wide, start, symbol, start + (entry & 15));
+#endif
 	l->at = start + (entry & 15);
 	l->out++;
 	return FINISHED;
@@ -1934,7 +2011,7 @@ PROMISE(
 	needs(x < 1 << 14 && x < s->w && SEGMENTS_KNOWN(s, segments, style) && HAS_COLUMN(s->next, x))
 	needs(choose(any_segment, s->next) && choose(any_column, x))
 	writes()
-	gives(GROUP_AT(s, segments) == tile_tables[x >> s->shift])
+	gives(GROUP_AT(s, segments) == tile_tables[x >> s->shift] && segment_groups[s->next] == tile_groups[x >> s->shift])
 )
 {
 	(void) s, (void) segments, (void) x, (void) style;
@@ -1959,7 +2036,8 @@ PROMISE(
 	l->wide = wide;
 }
 
-/* The next codeword is read with the tables of the tile that has the next pixel. */
+/* The next codeword is read with the tables of the tile that has the next pixel. All other pixels up to the end of the segment
+ * have the same tables and group. */
 static void
 check_tables(const Symbols *s, const Buffers *b, Place *l, Style style, int wide)
 {
@@ -1972,6 +2050,13 @@ check_tables(const Symbols *s, const Buffers *b, Place *l, Style style, int wide
 	column_known(s, b->segments, x, style);
 	__CPROVER_assert(y >= s->low && y < s->high && l->tables == tile_tables[x >> s->shift], "the tables belong to the tile of the pixel");
 	tile_known(s, b, l, x >> s->shift, style, wide);
+	/* A single segment has all columns, and doesn't end with a row. */
+	const uint32_t other = any_pixel, column = s->count > 1 ? x + (other - l->out) / PIXEL_SIZE(style) : (uint32_t) any_column;
+	if (s->count > 1 ? other >= l->out && other < l->stop : column < s->w) {
+		__CPROVER_assert(column < s->w && HAS_COLUMN(s->next, column), "the pixel is in the segment, and in the same row");
+		column_known(s, b->segments, column, style);
+		__CPROVER_assert(l->tables == tile_tables[column >> s->shift] && l->group == tile_groups[column >> s->shift], "its tile has the same tables and group");
+	}
 }
 #else
 #define note_pixels(s, b, l, style) ((void) 0)
@@ -1993,11 +2078,12 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 #endif
 	while (status == FINISHED)
 	LOOP(
-		writes(place, status, s->next COLOR_NOTE ALSO(place_says) ALSO(place_singles); CACHED(style): whole(own.cache); 1: whole(own.pixels), *own.repeats)
+		writes(place, status, s->next COLOR_NOTE, STEPS_CHANGE ALSO(place_says) ALSO(place_singles); CACHED(style): whole(own.cache); 1: whole(own.pixels), *own.repeats)
 		keeps(status >= FINISHED && status <= UNUSUAL && (status != UNUSUAL || CACHED(style)) && (status != OUT_OF_BITS || place.at > s->limit))
 		keeps(status == DAMAGED || (place.out >= BYTES_KEPT(style, s->out) && place.out <= s->end + 28 && (style != COLORS_AND_CACHE || place.out % 4 == 0)))
 		keeps(status != FINISHED || (PLACE_RIGHT(&place, s, style) && place.until == until))
 		keeps(status != FINISHED || style != COLORS_AND_CACHE || BITS_KNOWN(&own, &place, BITS_FOR_ONE))
+		keeps(status == DAMAGED || LOOP_FOLLOWED(s, &own, &place, style, place.at, place.out))
 		keeps(s->next >= 0 && s->next < s->count)
 		keeps(status == DAMAGED || (place.tables == GROUP_AT(s, own.segments) && ROW_KNOWN(s, &place, until, style)))
 		keeps(status == DAMAGED || (place.noted >= BYTES_KEPT(style, s->out) && BYTES_KEPT(style, place.noted) <= place.out && STAYS_KNOWN(s, own.pixels, style, place.noted, place.out)))

@@ -315,14 +315,21 @@ A code has a length for each symbol, and everything else follows from these leng
   same pixels and the same color cache, and end at the same bit.
   [`told_picture`](../native/proofs/Spec/Vp8lReads.lean): if the file is valid, these are
   the pixels of the definition.
+- **Pictures with only green.** The same program also runs next to the loop for large
+  pictures whose other parts have a single value each, without a color cache
+  ([vp8l-loops.h](../native/proofs/memory/vp8l-loops.h)). Most planes with transparency are
+  like that. The reader can put the levels of a table into the codes there, instead of their
+  numbers. [`leveled_picture`](../native/proofs/Spec/Vp8lReplaced.lean): that gives the
+  same picture.
 - **Opaque pictures.** [`readImageStream_opaque`](../native/proofs/Spec/Vp8lOpaque.lean)
   says from which codes it follows that all pixels are opaque. Otherwise the reader
   looks at the pixels.
 - **Open:**
+  - That the loops for other large pictures, with a color cache or with whole colors, write
+    what the codewords say: each part of a color to its pixel, and the copies with these numbers.
+  - That nobody changes a large picture between two calls that read some of its rows.
   - That a row of tiles never needs more tables than there are places.
   - That a code is the same when it's read again.
-  - That the loops for the large picture write what these codewords say: each part of a
-    color to its pixel, and the copies with these numbers.
   - That the fast loops stop at a place in the color cache that nobody has written.
   - The reader may refuse a table whose codes have more than 8 bits.
     [enough.mjs](../native/test/enough.mjs) calculates that these have enough room.
@@ -350,11 +357,11 @@ No tool compares the statements of two provers. These links need a reader:
   stands for, for example [png-rows.h](../native/proofs/memory/png-rows.h).
 - A promise in C, a formula and a condition in Lean mean the same, where one names the
   other. For lossy WebP, that is the list in `Shown`.
-- For the small pictures in lossless WebP files, somebody has written two things again in
-  Lean: what [vp8l-picture.h](../native/vp8l-picture.h) promises about the reader
-  (`SMALL_FOLLOWED` there, `Told` in
+- For the pictures in lossless WebP files, somebody has written two things again in Lean:
+  what [vp8l-picture.h](../native/vp8l-picture.h) promises about the reader
+  (`SMALL_FOLLOWED` and `PICTURE_FOLLOWED` there, `Told` in
   [Vp8lReads.lean](../native/proofs/Spec/Vp8lReads.lean)), and what the reader tells the
-  program at each step (`follow_codeword()` in
+  program at each step (`follow_entry()` in
   [vp8l-follow.h](../native/proofs/memory/vp8l-follow.h), `step` in
   [Vp8lSteps.lean](../native/proofs/Spec/Vp8lSteps.lean)).
 - Three C functions write a lossless WebP file with a table of colors, one after the other:

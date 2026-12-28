@@ -9,6 +9,8 @@
 static uint32_t picture[__CPROVER_constant_infinity_uint];
 /* Whether the program runs next to the reader. It stops if tables are lost, see vp8l-symbols.h. */
 static _Bool followed;
+/* A loop counts its bits from another place on, which is this one. */
+static uint32_t bits_before;
 /* Any place in the cache */
 anything(any_place);
 
@@ -22,8 +24,8 @@ anything(any_place);
 extern _Bool cache_says, one_says;
 #define CACHE_FOLLOWED(p) CLOSED(cache_says, !IN_CACHE(p) || (p)->cache[any_place] == steps_cache[STEP_CACHED + any_place])
 #define NEW_COLOR picture[steps.done - 1]
-#define PLACE_OF(color, bits) ((uint32_t) (color) * 0x1e35a7bdu >> (32 - (bits)))
-#define CACHE_WITHOUT_ONE(p) CLOSED(one_says, !IN_CACHE(p) || steps_cache[STEP_CACHED + any_place] == ((uint32_t) any_place == PLACE_OF(NEW_COLOR, (p)->cache_bits) ? NEW_COLOR : (p)->cache[any_place]))
+#define HASHED(color, bits) ((uint32_t) (color) * 0x1e35a7bdu >> (32 - (bits)))
+#define CACHE_WITHOUT_ONE(p) CLOSED(one_says, !IN_CACHE(p) || steps_cache[STEP_CACHED + any_place] == ((uint32_t) any_place == HASHED(NEW_COLOR, (p)->cache_bits) ? NEW_COLOR : (p)->cache[any_place]))
 #define FOLLOWED(b, p) (!FOLLOWS || (STEPS_AT(p, (b)->at, (p)->done) && steps.part == STEP_GREEN && OLD_FOLLOWED((p)->done) && CACHE_FOLLOWED(p)))
 /* The same after a single new pixel, before the reader writes it to its cache */
 #define LAST_PIXEL(p) ((const uint32_t *) (p)->pixels)[(p)->at - 1]
@@ -51,9 +53,26 @@ extern _Bool cache_says, one_says;
 /* What is known about the copy itself, which came from so many pixels before: each byte is the one of its source, and any_old has its_color, also as a whole. */
 #define COPY_THERE(p, count, distance) (COPIES_OLD(SIMPLE, (p)->pixels, GONE(p), LAP_NOW(p), 4 * ((p)->at - (count)), 4 * ((p)->at - (count)), 4 * (count), 4 * (distance)) && \
 	((p)->at - (count) < (distance) || !IS_COPIED(4 * ((p)->at - (count)), 4 * ((p)->at - (count) - (distance)), 4 * (count)) || (p)->pixels[any_pixel] == (p)->pixels[any_source]))
-#define COPY_KNOWN(p, count, distance) (((p)->at == (p)->done || (p)->at >= LONGEST_COPY + (count)) && (count) >= 1 && (count) <= LONGEST_COPY && (count) <= (p)->at && (distance) >= 1 && (distance) <= FARTHEST && (distance) <= (p)->done - (count) && \
+#define COPY_FACTS(p, count, distance) (((p)->at == (p)->done || (p)->at >= LONGEST_COPY + (count)) && (count) >= 1 && (count) <= LONGEST_COPY && (count) <= (p)->at && (distance) >= 1 && (distance) <= FARTHEST && (distance) <= (p)->done - (count) && \
 	COPY_THERE(p, count, distance) && PIXELS_STAY(p) && \
 	(any_old < 0 || (uint32_t) any_old < (p)->done - (count) || (uint32_t) any_old >= (p)->done || ((const uint32_t *) (p)->pixels)[(uint32_t) any_old - GONE(p)] == its_color))
+
+/* ---- Loops ---- */
+
+/* What no step changes */
+#define STEPS_KEPT (steps.w == before(steps.w) && steps.all == before(steps.all) && steps.cache_bits == before(steps.cache_bits) && (!before(steps.wrong) || steps.wrong))
+/* The color of any_old, if it's in front of the byte `noted`. Loops for green pixels only note that part. */
+#define NOTED_COLOR(s, style) (ONE_BYTE(style) ? (s)->constant | (its_color & 255) << 8 : its_color)
+#define NOTED_SAME(s, style, noted) (any_old < 0 || (uint32_t) any_old >= (s)->gone + (noted) / PIXEL_SIZE(style) || NOTED_COLOR(s, style) == picture[any_old])
+/* The program is at this bit, and at the pixel that belongs to the byte `out`. */
+#define LOOP_AT(s, style, bit, out) (steps.at == bits_before + (bit) && steps.done == (s)->gone + (out) / PIXEL_SIZE(style) && steps.w == (s)->w && steps.all == (s)->all && steps.cache_bits == 0)
+/* Between two calls of a loop, nothing is new. So far, only the loop for green pixels without a cache tells the program what it reads. */
+#define LOOP_STATE_FOLLOWED(s, style, bit) (!FOLLOWS || ((style) == ONLY_GREEN && !tables_lost && (s)->green_room == GREEN_ROOM && LOOP_AT(s, style, bit, (s)->out) && steps.part == STEP_GREEN && NOTED_SAME(s, style, (s)->out)))
+
+/* A large picture is read with a loop, or with the simple function. These are the ones that tell the program what they read. */
+#define IS_TOLD(style) ((style) == SIMPLE || (style) == ONLY_GREEN)
+#define GREEN_FOLLOWED(p) (any_old < 0 || (uint32_t) any_old >= (p)->done || ((p)->constant | (its_color & 255) << 8) == picture[any_old])
+#define PICTURE_FOLLOWED(b, p) ((p)->style == SIMPLE ? FOLLOWED(b, p) : !FOLLOWS || ((p)->style == ONLY_GREEN && STEPS_AT(p, (b)->at, (p)->done) && steps.part == STEP_GREEN && GREEN_FOLLOWED(p)))
 
 /* The program begins with the first pixel. */
 static inline void
@@ -64,22 +83,37 @@ begin_following(uint32_t at, uint32_t w, uint32_t all, int cache_bits)
 	followed = 1;
 }
 
+/* A loop gets data that begins at this bit. */
+static inline void
+count_from(uint32_t bit)
+{
+	bits_before = bit;
+}
+
 static inline void
 stop_following(void)
 {
 	followed = 0;
 }
 
-/* The program takes the codeword for this part of a color in this group. The reader has found it at the same bit. */
+/* The program takes this codeword, which belongs to this part of a color. The reader has found it at the same bit. `behind` are the bits
+ * that follow it. */
 static inline void
-follow_codeword(const Vp8lBits *b, uint32_t at, int part, uint32_t group)
+follow_entry(uint32_t at, int part, uint32_t entry, uint32_t behind)
 {
 	if (!FOLLOWS)
 		return;
 	__CPROVER_assert(steps.at == at && steps.part == part, "the program is at this codeword, too");
-	const uint32_t entry = CODEWORD(CODE_OF(group, part), bits_from(b, at)), size = entry & 15, symbol = entry >> 4;
-	const uint32_t behind = part == GREEN || part == DISTANCE ? bits_from(b, at + size) : 0;
-	steps_symbol(symbol, size, behind, picture[steps.done], part == DISTANCE ? DISTANCE_OF(steps_number(symbol, behind), (int) steps.w) : 0);
+	const uint32_t symbol = entry >> 4;
+	steps_symbol(symbol, entry & 15, behind, picture[steps.done], part == DISTANCE ? DISTANCE_OF(steps_number(symbol, behind), (int) steps.w) : 0);
+}
+
+/* The same for the codeword of this group */
+static inline void
+follow_codeword(const Vp8lBits *b, uint32_t at, int part, uint32_t group)
+{
+	const uint32_t entry = CODEWORD(CODE_OF(group, part), bits_from(b, at));
+	follow_entry(at, part, entry, part == GREEN || part == DISTANCE ? bits_from(b, at + (entry & 15)) : 0);
 }
 
 /* And the next pixel of a copy */

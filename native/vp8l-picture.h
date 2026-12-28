@@ -124,9 +124,9 @@ extern int found_slot, its_slot;
 /* The number of its group */
 extern int its_number;
 /* For functions that find the segments of a line */
-#define TILE_NOTES , whole(tile_tables), whole(tile_groups), whole(segment_begins), tiled ALSO(segments_say)
+#define TILE_NOTES , whole(tile_tables), whole(tile_groups), whole(segment_groups), whole(segment_begins), tiled ALSO(segments_say)
 #define TABLE_NOTES , its_group, its_byte, tables_lost, found_slot, its_slot, its_number ALSO(slot_codes) ALSO(slot_loops) ALSO(group_says)
-#define TABLE_NOTES_IF(when) ; when: its_color; when: followed; when: STEPS_CHANGE; when: its_number; when: its_group; when: its_byte; when: tables_lost; when: found_slot; when: its_slot; when: whole(tile_tables); when: whole(tile_groups); when: whole(segment_begins); when: tiled ALSO(segments_say) ALSO(slot_codes) ALSO(slot_loops) ALSO(group_says)
+#define TABLE_NOTES_IF(when) ; when: its_color; when: followed; when: bits_before; when: STEPS_CHANGE; when: its_number; when: its_group; when: its_byte; when: tables_lost; when: found_slot; when: its_slot; when: whole(tile_tables); when: whole(tile_groups); when: whole(segment_groups); when: whole(segment_begins); when: tiled ALSO(segments_say) ALSO(slot_codes) ALSO(slot_loops) ALSO(group_says)
 #define SLOT_IS_ANY(p) (any_slot >= 0 && any_slot < (p)->groups.slots && any_byte >= 0 && (uint32_t) any_byte < (p)->groups.slot_size)
 #define ANY_TABLE_BYTE(p) (p)->groups.tables[PRODUCT(any_slot, (p)->groups.slot_size) + any_byte]
 #define TABLE_STAYS(p) ((!SLOT_IS_ANY(p) || ((p)->groups.slot[any_slot].group == its_group && (its_group < 0 || ANY_TABLE_BYTE(p) == its_byte))) && SLOT_CODES(p) && SLOT_LOOPS(p))
@@ -145,11 +145,14 @@ extern _Bool group_says;
 /* The codes of a group have the constant parts of the picture, if there are some. */
 #define CONSTANT_RIGHT(p, codes) (!(HAS_GREEN(p) || NO_TABLES(p)) || (ONE_COLOR(codes) && CONSTANT_OF(codes) == (p)->constant))
 /* An old pixel is still in memory, at its place and behind the lap, see vp8l-symbols.h. */
-#define PIXEL_NOTE , its_color, followed, STEPS_CHANGE
-#include "proofs/memory/vp8l-follow.h"
+#define PIXEL_NOTE , its_color, followed, bits_before, STEPS_CHANGE
 /* The pixels that read_small_picture() gives are those of any picture, unless something is wrong with that. Then the program says so. */
 #define SMALL_FOLLOWED(b, pixels, size) (tables_lost || (followed && (steps.wrong || (steps.done == (size) && steps.all == (size) && steps.at == (b)->at && steps.part == STEP_GREEN && \
 	(any_old < 0 || (uint32_t) any_old >= (size) || any_channel < 0 || any_channel > 3 || ((const uint8_t *) (pixels))[4 * (uint32_t) any_old + any_channel] == (uint8_t) (picture[any_old] >> 8 * any_channel))))))
+/* The program is at the first pixel of the large picture, unless that has a loop which doesn't tell the program what it reads. */
+#define LARGE_BEGINS(b, p) (PICTURE_FOLLOWED(b, p) && (tables_lost || !IS_TOLD((p)->style) || (followed && !steps.wrong)))
+/* And it runs until the last one. */
+#define STILL_FOLLOWED(old, style) ((!old(followed) || followed || tables_lost || !IS_TOLD(style)) && (!old(tables_lost) || tables_lost))
 #define GONE(p) ((p)->done - (p)->at)
 #define LAP_NOW(p) ((p)->done > (p)->at ? PIXEL_SIZE((p)->style) * (p)->lap : 0)
 #define PIXELS_STAY(p) OLD_STAYS((p)->style, (p)->pixels, GONE(p), LAP_NOW(p), PIXEL_SIZE((p)->style) * (p)->at, PIXEL_SIZE((p)->style) * (p)->at)
@@ -189,6 +192,9 @@ static _Bool any_facts[__CPROVER_constant_infinity_uint];
 #define PIXEL_NOTE
 #define CACHE_CHANGES
 #define SMALL_FOLLOWED(b, pixels, size) 1
+#define PICTURE_FOLLOWED(b, p) 1
+#define LARGE_BEGINS(b, p) 1
+#define STILL_FOLLOWED(old, style) 1
 #define PIXELS_STAY(p) 1
 #define COLOR_SAME(p) 1
 #define TABLE_STAYS(p) 1
@@ -303,7 +309,7 @@ PROMISE(
 	needs(object(again, sizeof(uint32_t)) && (opaque == NULL || OPAQUE_LITERALS(opaque)))
 	writes(b->at, *p, *again, heap TABLE_NOTES TILE_NOTES LITERAL_NOTE PIXEL_NOTE GROUPS_NOTE)
 	gives(returned == 0 || (returned == 413 && (heap_can_fail || TOO_MANY_GROUPS)) || returned == 422)
-	gives(returned ? PICTURE_BLOCKS(missing, p) : p->w == w && p->h == h && p->at == 0 && p->done == 0)
+	gives(returned ? PICTURE_BLOCKS(missing, p) : p->w == w && p->h == h && p->at == 0 && p->done == 0 && LARGE_BEGINS(b, p))
 	PICTURE_RIGHT(gives, p, !returned)
 	gives(returned || (colors != NULL && !p->cache_bits ? points(p->colors, colors) : missing(p->colors)))
 	gives(returned || ONLY_OPAQUE(p, opaque))
@@ -320,11 +326,12 @@ PROMISE(
 	needs(object(b, sizeof(Vp8lBits)) && BITS_RIGHT(b) && object(p, sizeof(Vp8lPicture)))
 	PICTURE_RIGHT(needs, p, 1)
 	COLORS_RIGHT(needs, p, 1)
-	needs(y >= 0 && count >= 1 && count <= PICTURE_ROWS && y <= p->h - count && ROWS_BEFORE(p, y))
+	needs(y >= 0 && count >= 1 && count <= PICTURE_ROWS && y <= p->h - count && ROWS_BEFORE(p, y) && PICTURE_FOLLOWED(b, p))
 	writes(b->at; PICTURE_CHANGES(p, 1))
 	gives(returned < 0 || (PICTURE_STATE(p) && ROWS_BEFORE(p, y + count)))
 	gives(returned < 0 || ROWS_AT(p, returned, count))
 	gives(returned < 0 || (PIXELS_STAY(p) && COLOR_SAME(p)))
+	gives(returned < 0 || (PICTURE_FOLLOWED(b, p) && STILL_FOLLOWED(before, before(p->style))))
 	gives(returned < 0 || (TABLE_STAYS(p) && SINGLE_RIGHT(p) && (p->style == SIMPLE || (SEGMENTS_RIGHT(p) && NUMBER_RIGHT(p)))))
 );
 
