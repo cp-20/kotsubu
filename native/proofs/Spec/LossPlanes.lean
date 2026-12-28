@@ -8,7 +8,11 @@ get pixels from them and make those smaller. The results differ, mostly next to 
 255 before the reduction, and planes are not. Neither of both is the original. So a lossy result may follow either one, but the whole file has
 to follow the same.
 
-This is only for opaque still pictures that get smaller. The kernel is the same one as for pixels, Lanczos. -/
+This is only for opaque still pictures. The kernel is the same one as for pixels, Lanczos. If a picture keeps its size, its planes count, too: the
+result can still have fewer colors than the source, and then they come from these planes.
+
+Brightness from 0 to 255 means black to white, and the values of colors have the same range. The kernel can go beyond both ends next to sharp edges.
+This is no part of the picture, so the smaller planes end at 0 and 255, as smaller pictures made from pixels do. -/
 
 namespace Kotsubu.Spec
 
@@ -57,16 +61,16 @@ def Image.planes (image : Image) (columns rows : Nat) (shared : Bool) : Option (
       ((p.samples c n false).map fun sample => ((sample + 1 / 2).floor : Rat), extent n))
 
 /-- The source of a result with `outW` × `outH` pixels, made from planes. Each pixel gets values of its own. If the result has one color for
-    2 × 2 pixels, the planes of colors also get so small at once. -/
+    2 × 2 pixels (`shared`), the planes of colors also get so small at once. -/
 def Movie.fromPlanes (source : Movie) (outW outH : Nat) (shared : Bool) : Option Source :=
   let o := source.orientation
   let (columns, rows) := if o < 5 then (outW, outH) else (outH, outW)
   match source.steps with
   | [step] =>
-    if (columns, rows) = (source.w, source.h) then none else
     match step.image.planes columns rows shared with
     | some planes =>
-      let made (per : Nat) := planes.map fun (plane, extent) => turned o (plane.reduced extent columns rows o per)
+      let cut (x : Rat) := max 0 (min 255 x)
+      let made (per : Nat) := planes.map fun (plane, extent) => (turned o (plane.reduced extent columns rows o per)).map cut
       match made 1, made 2 with
       | [y, blue, red], [_, blues, reds] => some
         { levels := .make outW outH fun i j =>

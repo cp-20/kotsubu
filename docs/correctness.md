@@ -69,13 +69,19 @@ rules](../native/proofs/Spec/Results.lean) count:
   detail in each block of 8 × 8 values, and the error of the whole picture. At Q80,
   the average may be off by 3 of 255 levels, and at Q90 by 2. **A single pixel can be
   off by much more, and thin colored stripes can become a single color.** The
-  definition doesn't ask how a file was made. This is version 2, from December 2026.
+  definition doesn't ask how a file was made. This is version 3, from December 2026.
   We test our files with it, and have no proof that all of them keep it. JPEG and lossy
-  WebP files store brightness and colors. If such a source gets smaller, the result
-  may follow [a smaller picture made from these
-  planes](../native/proofs/Spec/LossPlanes.lean) instead of its pixels. Next to strong
-  colors, the two are different. With `colors: "fine"`, photos with many samples beyond
-  what a pixel can be follow their pixels.
+  WebP files store brightness and colors. The result may follow
+  [a picture made from these planes](../native/proofs/Spec/LossPlanes.lean) instead of
+  the pixels of the source. Next to strong colors, the two are different. With
+  `colors: "fine"`, photos with many samples beyond what a pixel can be follow their
+  pixels.
+- **`effort: "fast"` doesn't promise the limits for lossy files.** All public photos,
+  large photos and screenshots that we checked kept the limits of quality 70 (from
+  quality 70 on). Small patterns with strong colors in a JPEG file can lose much more.
+- **`colors: "simple"` for JPEG from quality 90 on** keeps the limits of quality 66.
+  Public pictures even kept those of their own quality. We counted this, and haven't
+  proven it.
 - **Each screen of an animated WebP file below Q100** has to be right like a still
   picture. Pixels that are exactly right can't make it fail. It only counts what one
   sees, and not how the file is cut into frames. So a frame can also leave out a

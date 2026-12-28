@@ -204,9 +204,11 @@ def reduced (light red : UInt8) : Option (List (Int × Int × Int)) :=
   ((fileOf (stored (fun _ _ => light) (fun _ _ => 128) fun _ _ => red)).fromPlanes 2 2 true).map fun s =>
     s.levels.values.toList.map fun (r, g, b) => (near r, near g, near b)
 
--- White stays white. Red that is brighter than any screen isn't cut off.
+-- White stays white. The plane of red ends at 255 (240 in the file means 255.5), but red itself can be brighter than any screen.
 #guard reduced 235 128 = some (List.replicate 4 (255, 255, 255))
-#guard reduced 235 240 = some (List.replicate 4 (434, 164, 255))
+#guard reduced 235 240 = some (List.replicate 4 (433, 164, 255))
+-- Brightness ends at white and black, also if a WebP file stores more.
+#guard reduced 255 128 = some (List.replicate 4 (255, 255, 255)) && reduced 0 128 = some (List.replicate 4 (0, 0, 0))
 
 -- A picture that is stored the other way round and gets turned is the same one, also with an odd number of columns.
 #guard
@@ -217,8 +219,10 @@ def reduced (light red : UInt8) : Option (List (Int × Int × Int)) :=
   upright.isSome && upright == of (stored (fun x y => light (3 - x) y) (fun x y => tint (1 - x) y) fun x y => tint (1 - x) y) 2 &&
   upright == of (stored (fun x y => light (3 - x) (3 - y)) (fun x y => tint (1 - x) (1 - y)) fun x y => tint (1 - x) (1 - y)) 3
 
--- Planes only count if they get smaller, and pixels have none.
-#guard ((fileOf (stored (fun _ _ => 126) (fun _ _ => 128) fun _ _ => 128)).fromPlanes 4 4 true).isNone
+-- Planes also count if the picture keeps its size: then they are those of the file. Pixels have none.
+#guard ((fileOf (stored (fun x _ => .ofNat (16 + 73 * x)) (fun _ _ => 128) fun x _ => .ofNat (16 + 112 * x))).fromPlanes 4 4 true).map
+    (fun s => ((List.range 4).map fun x => (s.levels.at x 0).2.2, s.shared.map fun c => (List.range 2).map fun x => (c.at x 0).2)) =
+  some ([0, 85, 170, 255], some [1 / 2, 128])
 #guard ((fileOf (.pixels (.make 4 4 fun _ _ => .solid 128 128 128))).fromPlanes 2 2 true).isNone
 
 end Kotsubu.Spec.Loss.Examples

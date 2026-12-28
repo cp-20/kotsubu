@@ -3,9 +3,12 @@ import Spec.Lossy
 
 /-! # When is a lossy picture right?
 
-**Version 2, December 2026.** When this changes, the version gets a new number, and a line here says what has
+**Version 3, December 2026.** When this changes, the version gets a new number, and a line here says what has
 changed and why.
 
+- Version 3: the smaller planes of a source end at 0 and 255, because brightness beyond black and white is no part of the picture. And planes also
+  count if the picture keeps its size. Mistakes that were planted are refused as often as before, only a picture that is 2 levels too bright, about
+  as much as the limit, passes a little more often (43 instead of 44 of 58 WebP files are refused).
 - Version 2: if the source is a JPEG file or a lossy WebP file and gets smaller, its planes may get smaller instead of its pixels
   (LossPlanes.lean). Version 1 only knew pixels. Our reader uses planes, so of 120 usual photos from JPEG files, 5 were wrong as WebP files of
   quality 90, and 12 as JPEG files, without a difference that we could see.
