@@ -140,16 +140,19 @@ function refining(data) {
     return found;
 }
 
-test("small progressive JPEG files send the last bits of brightness apart, with the same pixels", async () => {
-    const file = png(200, 160, true);
-    for (const quality of [40, 80, 90, 96, 97, 100]) {
-        const [usual, fast, small] = await Promise.all(["balanced", "fast", "small"].map(async effort => (await full.convert(file, { format: "jpeg", quality, effort })).data));
-        assert.deepEqual(fast, usual);
-        assert(refining(small).some(Boolean));
-        // The finest files always do that.
-        if (quality >= 97) assert.deepEqual(small, usual);
-        else assert(refining(usual).length > 1 && !refining(usual).some(Boolean));
-        assert.deepEqual(await pixels(small), await pixels(usual));
+test("the effort and the size decide if progressive JPEG files send the last bits of brightness apart, with the same pixels", async () => {
+    // Just as many pixels as may have such scans with the usual effort, and one row more
+    for (const [height, few] of [[640, true], [641, false]]) {
+        const file = png(640, height, true);
+        for (const quality of [40, 80, 90, 96, 97, 100]) {
+            const [usual, fast, small] = await Promise.all(["balanced", "fast", "small"].map(async effort => (await full.convert(file, { format: "jpeg", quality, effort })).data));
+            assert.deepEqual(usual, few ? small : fast);
+            assert(refining(small).some(Boolean));
+            // The finest files always do that.
+            if (quality >= 97) assert.deepEqual(small, fast);
+            else assert(refining(fast).length > 1 && !refining(fast).some(Boolean));
+            assert.deepEqual(await pixels(small), await pixels(fast));
+        }
     }
 });
 

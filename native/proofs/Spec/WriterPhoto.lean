@@ -46,17 +46,23 @@ def JpegSettings.valid (a : JpegSettings) : Bool :=
   1 ≤ a.w && a.w ≤ 8192 && 1 ≤ a.h && a.h ≤ 8192 && 1 ≤ a.quality && a.quality ≤ 100 &&
     a.profile.size ≤ 255 * 65519
 
-/-- choose_script and PLANS, in their order of transmission. -/
+/-- MOST_FOR_LAST: up to this many pixels, the last bits of brightness have a scan of their own. -/
+def mostForLast : Nat := 640 * 640
+
+/-- choose_script and PLANS with the usual effort, in their order of transmission. -/
 def JpegSettings.script (a : JpegSettings) : List ScanPlan :=
   let means : ScanPlan := ⟨.means, 0, 0, 0, 0⟩
   let first (c lo hi bit : Nat) : ScanPlan := ⟨.first, c, lo, hi, bit⟩
   let last (c bit : Nat) : ScanPlan := ⟨.last, c, 1, 63, bit⟩
+  let few : Bool := a.w * a.h ≤ mostForLast
+  let bit := if few then 1 else 0
+  let lasts := if few then [last 0 0] else []
   if oneScan (!a.progressive) a.quality a.w a.h then [⟨.everything, 0, 0, 63, 0⟩]
   else if a.quality < 90 then
-    [means, first 0 1 8 0, first 1 1 63 0, first 2 1 63 0, first 0 9 63 0]
+    [means, first 0 1 8 bit, first 1 1 63 0, first 2 1 63 0, first 0 9 63 bit] ++ lasts
   else if a.quality < 97 then
-    [means, first 0 1 8 0, first 1 1 8 0, first 2 1 8 0, first 1 9 63 0, first 2 9 63 0,
-      first 0 9 63 0]
+    [means, first 0 1 8 bit, first 1 1 8 0, first 2 1 8 0, first 1 9 63 0, first 2 9 63 0,
+      first 0 9 63 bit] ++ lasts
   else
     [means, first 0 1 8 2, first 1 1 63 1, first 2 1 63 1, first 0 9 63 2,
       last 0 1, last 1 0, last 2 0, last 0 0]

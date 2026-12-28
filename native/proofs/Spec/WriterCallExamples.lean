@@ -148,5 +148,6 @@ def brightBytes := ((coarse.plan levels true).file [flat]).toOption.getD .empty
 #guard !(call (onlyBright { coarse with profile := ⟨#[7]⟩ }) brightBytes.size).accepts (reply 1 brightBytes)
 #guard !(call (onlyBright coarse [levels[0]!, levels[1]!, #[(Array.replicate 64 0).set! 9 1]]) brightBytes.size).accepts (reply 1 brightBytes)
 #guard [(128, 128, 80), (113, 145, 80), (100, 100, 81), (73, 137, 81)].map (fun (w, h, quality) => ({ coarse with w, h, quality }.script).length) = [1, 6, 1, 6]
+#guard [(640, 640, 80), (640, 641, 80), (640, 640, 90), (640, 641, 90), (640, 640, 97), (640, 641, 97)].map (fun (w, h, quality) => ({ coarse with w, h, quality }.script).length) = [6, 5, 8, 7, 9, 9]
 
 end Kotsubu.Spec.Writer.CallExamples

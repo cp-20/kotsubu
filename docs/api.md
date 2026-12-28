@@ -196,6 +196,11 @@ up to Q80 only those with more than 16,384 (128 × 128). That is usually smaller
 scan is smaller, so these are baseline files, too. Both report `"jpeg"`, and put
 transparent pictures on white. JPEG always has losses, also at Q100.
 
+In progressive files below Q97, `effort` decides if the last bits of brightness are sent apart.
+This doesn't change the pixels. It makes photos about 1 % smaller, but takes 3 to 5 % more
+time. `"small"` always does it, `"fast"` never, and `"balanced"` up to 409,600 pixels
+(640 × 640). Screenshots and drawings are often a bit smaller without it.
+
 With `"jpeg"`, a picture without any color becomes a grayscale JPEG file if that is
 shorter. It shows exactly the same, but some programs treat such files in another way:
 Pillow opens them in mode `L` instead of `RGB`, and getRGB() of Java's ImageIO returns

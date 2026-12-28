@@ -31,9 +31,10 @@
   width of 1000 pixels.
 - JPEG files take less time, with the same pixels: at a width of 1000 pixels and
   quality 80, photos 6 % less for the whole conversion, and drawings and screenshots about
-  10 %. At 360 pixels, it's 3 to 5 %. Progressive files below quality 97 no longer send the
-  last bits of brightness apart, which makes photos 0.5 to 1 % larger. With
-  `effort: "small"`, they still do.
+  10 %. At 360 pixels, drawings and screenshots take 1 to 4 % less. Below
+  quality 97, progressive files with more than 409,600 pixels (640 × 640) no longer send the
+  last bits of brightness apart. This is a part of the saved time, and makes photos about 1 %
+  larger. With `effort: "small"`, all files still do that, and with `"fast"`, none.
 - JPEG files have better quality for their size: at the same quality by
   SSIMULACRA2, photos, screenshots and drawings need 8 to 9 % fewer bytes at a
   width of 360 pixels, and 7 to 10 % at 1000. At the default quality of 90, files

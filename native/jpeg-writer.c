@@ -3153,9 +3153,11 @@ PROMISE(
 
 /* Each scan has its own head and codes, which take room in the file. So small pictures
  * have a single scan, and nobody could see them getting finer anyway. The others have two
- * bands for brightness. Its last bits could also have a scan at the end. That makes photos 0.5 to 1 % smaller,
- * but takes 5 % of the time for a photo with 1000 x 750 pixels. So only the finest pictures have such scans, or
- * all if the caller wants small files. */
+ * bands for brightness. Its last bits can also have a scan at the end. That makes photos about 1 % smaller,
+ * but takes 5 % of the time for a photo with 1000 x 750 pixels. The finest pictures always have such scans.
+ * For the others, the effort decides, and if it's balanced, the size: a larger picture needs more time for each
+ * percent. On EPYC, it's 0.1 ms for 200,000 pixels, and more than 0.2 ms from about 400,000 on. */
+enum { MOST_FOR_LAST = 640 * 640 };  /* pixels */
 enum Script { AT_ONCE_ALL, USUAL, USUAL_SMALL, FINE, FINE_SMALL, FINEST, SCRIPTS };
 static const Plan PLANS[SCRIPTS][MOST_SCANS] = {
 	[AT_ONCE_ALL] = { { EVERYTHING, 0, 0, 63, 0 } },
@@ -3198,7 +3200,7 @@ choose_script(const JpegSettings *s)
 {
 	if (!s->progressive || s->width * s->height <= (s->quality <= 80 ? 128 * 128 : 100 * 100))
 		return AT_ONCE_ALL;
-	const int small = s->effort == EFFORT_SMALL;
+	const int small = s->effort == EFFORT_SMALL || (s->effort == EFFORT_BALANCED && s->width * s->height <= MOST_FOR_LAST);
 	return s->quality >= 97 ? FINEST : s->halved ? small ? USUAL_SMALL : USUAL : small ? FINE_SMALL : FINE;
 }
 
