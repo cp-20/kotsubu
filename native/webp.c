@@ -705,6 +705,8 @@ PROMISE(
 	const int w = img->width, h = img->height;
 	(void) picture_size(w, h);
 	Vp8l *v = vp8l_new(!img->lossless, img->effort);
+	if (v)
+		v->smooth = img->smooth;
 	Buffer b = { 0 };
 	int status = 413;
 	if (v && buffer_reserve(&b, 12)) {
@@ -835,6 +837,7 @@ encode_webp(const Settings *config, Image *img, Output *out)
 {
 	int status = 413;
 	img->effort = config->effort;
+	img->smooth = 0;
 	if (!img->careful) {
 		/* Planes are always lossy. */
 		const int exact = config->lossless && !img->planes, never = config->exactness == LOSSLESS_NEVER;
@@ -848,6 +851,7 @@ encode_webp(const Settings *config, Image *img, Output *out)
 			guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
 			if (guess.hidden && clear_colors((uint32_t *) img->frame, pixels))
 				guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);
+			img->smooth = guess.smooth;
 			if (never)
 				guess.huge = 1;
 			else if (keeps_palettes(config) && !lossless_first(&guess))

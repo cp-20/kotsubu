@@ -5516,7 +5516,7 @@ int
 vp8l_indices(Vp8l *v, size_t n, int w, int h, const uint8_t *symbols, Bits head, size_t front, size_t most, Buffer *out)
 {
 	/* Groups of codes save 2 % for 5 to 7 % of the time. */
-	const int ways = worth_trying(v->tokens, n, w) & (v->effort == EFFORT_FAST ? ~WITH_GROUPS : ~0);
+	const int ways = worth_trying(v->tokens, n, w) & (v->effort == EFFORT_FAST ? ~WITH_GROUPS : ~0) & (v->smooth ? ~WITH_CARE : ~0);
 	return write_with_care(v, n, w, h, symbols, head, front, most, ways, out);
 }
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
 import { convert } from "kotsubu";
-import { cases, picture } from "./mixed.mjs";
+import { cases, frames, gradients, picture } from "./mixed.mjs";
 import { profileOf } from "./properties/files.mjs";
 
 /** The chunk with the pixels */
@@ -149,15 +149,21 @@ for (const [w, h, longest = 64] of [[300, 300], [500, 500], [800, 700], [768, 76
     });
 }
 
+async function nearBest(name, file) {
+    const [chosen, exact, lossy] = await Promise.all(["auto", true, false].map(async lossless => (await convert(file, { format: "webp", quality: 90, lossless })).data.length));
+    assert.ok(chosen <= 1.5 * Math.min(exact, lossy) + 2000, `${name}: ${chosen} bytes, ${exact} without losses, ${lossy} with them`);
+}
+
 // Some rows tell nothing about the others here. A heading above a table once took four times as many bytes as with losses. Of 298 public
 // drawings and screenshots, the worst takes 1.52 times as many bytes as the smaller file, or 3,000 more.
 for (const [w, h] of [[360, 240], [512, 512], [800, 640]])
     test(`${w} x ${h}: pictures with unlike parts take about as few bytes as the smaller of both files`, async () => {
-        for (const { name, file } of cases(w, h)) {
-            const [chosen, exact, lossy] = await Promise.all(["auto", true, false].map(async lossless => (await convert(file, { format: "webp", quality: 90, lossless })).data.length));
-            assert.ok(chosen <= 1.5 * Math.min(exact, lossy) + 2000, `${name}: ${chosen} bytes, ${exact} without losses, ${lossy} with them`);
-        }
+        for (const { name, file } of [...cases(w, h), ...frames(w, h, 18)]) await nearBest(name, file);
     });
+
+test("large gradients with text take about as few bytes as the smaller of both files", async () => {
+    for (const { name, file } of gradients()) await nearBest(name, file);
+});
 
 test("gradients along the rows and columns lose nothing, also with lines", async () => {
     // Red follows the columns, and green the rows. The guesses only see many new colors.
@@ -182,7 +188,8 @@ test("gradients that are slanted by 45 degrees lose nothing, also below a card",
             return [...from.map((c, i) => Math.round(c + (to[i] - c) * t)), 255];
         });
         const [exact, ...chosen] = await Promise.all([100, 80, 90].map(quality => encode(file, quality)));
-        for (const data of chosen) assert.ok(data.length <= exact.length, `${name}, ${w} x ${h}, ${angle}${card ? " with a card" : ""}: ${data.length} bytes, and ${exact.length} without losses`);
+        // The search for copies that takes the most time finds a few more, but only runs at quality 100.
+        for (const data of chosen) assert.ok(data.length <= 1.02 * exact.length, `${name}, ${w} x ${h}, ${angle}${card ? " with a card" : ""}: ${data.length} bytes, and ${exact.length} without losses`);
     }
 });
 

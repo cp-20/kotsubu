@@ -50,6 +50,10 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
   45 degrees, such as `linear-gradient(135deg, ...)`. They take 40 to 95 % at quality 90, but at 80,
   some are up to half as large again. Most of these pictures take 1 to 2 ms longer, and a few in light
   gray up to 5 ms.
+- **Gradients at other angles** become lossless WebP files if there is text or a card on them and
+  that saves enough. Some take only 30 % of the bytes. On average, pictures with such gradients take
+  0.5 to 1.5 ms longer than with 0.3.0, and 6 ms in the worst of our examples.
+- **Patterns that repeat,** such as tiles or fabric, stay lossless next to a photo.
 - **Thin colored lines and letters** keep their brightness in lossy WebP and JPEG files. A few
   files get much smaller by this at the same quality by SSIMULACRA2, and most hardly change:
   screenshots as WebP need about 2 % fewer bytes on average, and half of them less than about 1 %.

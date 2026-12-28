@@ -57,6 +57,7 @@ typedef struct {
 	int count;
 	int intact;               /* is the last alpha plane as it was? */
 	enum Effort effort;       /* for the indices of colors */
+	int smooth;               /* a gradient: the careful search for copies takes twice the time there, and most files get larger */
 	uint32_t clear_below;     /* map smaller BGRA words to transparent black, */
 	uint32_t hidden;          /* and these are the bits that any of them had */
 	uint32_t factor;          /* for their slots, see color-table.h */

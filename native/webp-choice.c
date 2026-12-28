@@ -32,8 +32,21 @@ enum {
 /* Next to alpha, new colors don't count if fewer than one of so many pixels have one. */
 #define CALM 50
 #define COPIES 16
-/* In an even or slanted gradient, fewer than one of so many new colors are a surprise. The guess can't know how short such a file is. */
+/* In an even gradient, fewer than one of so many new colors are a surprise. The guess can't know how short such a file is. */
 #define EVEN 3
+/* It is short enough with less than a byte for so many pixels. */
+#define EVEN_AREA 128
+/* In a smooth picture, at least one of so many pixels has a step before it, and so many of a hundred steps are small. Then a
+ * lossless file takes this many bytes, for each step that isn't like above, for each new color, and for how much the steps vary.
+ * With many steps in a row, they are more alike. */
+#define SOME_STEPS 100
+#define SMALL_STEPS 50
+#define SMOOTH_BYTES 1600
+#define ODD_STEP 0.45f
+#define NEW_COLOR 0.25f
+#define CLOSE_STEPS 2
+/* After a lossy file, it is worth its time if this guess is so many times as large. */
+#define SMOOTH_PAYS 0.8f
 /* The guess for a lossless file knows little about copies. So then it can be so many times too large. */
 #define PATTERN 4
 /* With copies, a file without losses can have less than a byte for so many pixels. A lossy one doesn't get there. */
@@ -54,6 +67,7 @@ enum {
 #define SOME_ALPHA 100
 /* Rows are compared with those up to so many rows above. */
 #define APART 64
+#define PARTS 8
 
 /* A shape with a single color, for example. Then a lossy file is little more than the alpha, which
  * has no losses there either. So a lossless one has about the same size, or less. */
@@ -72,16 +86,21 @@ lossless_first(const Guess *g)
 	/* The guess for a lossy file leaves out its alpha. */
 	if (g->repeats)
 		return (g->large && g->transparent) || g->lossless < 2 * g->lossy || g->lossless < (float) (g->area / THIN);
-	return g->lossless < 0.6f * g->lossy;
+	/* In a smooth picture, the guess for a lossy file can be twice as large as the file. If this one isn't the first, it can
+	 * still follow, but not in a huge picture. */
+	return g->lossless < (g->smooth && !g->huge ? SMOOTH_PAYS / 2 : 0.6f) * g->lossy;
 }
 
 int
 lossless_enough(const Guess *g, size_t lossless)
 {
 	/* The rows for the guess can be unlike all others. Then the rules that don't compare two files say nothing. In a file
-	 * with few bytes for each pixel, there is little to save. */
+	 * with few bytes for each pixel, there is little to save. Next to a small photo, a large page has few bytes for each pixel,
+	 * but a lossy file can be much shorter. */
 	const int wrong = lossless > WRONG * g->lossless + LITTLE && lossless > (size_t) g->area / DENSE;
-	if (!wrong && (only_alpha(g) || (g->area > LARGEST && !g->even && lossless < (size_t) g->area / PHOTO_AREA)))
+	if (g->even && lossless < (size_t) g->area / EVEN_AREA)
+		return 1;
+	if (!wrong && (only_alpha(g) || (g->area > LARGEST && !g->even && lossless < (size_t) g->area / PHOTO_AREA && lossless < g->lossy)))
 		return 1;
 	/* The guess for a lossy file leaves out its alpha. In a drawing, that is much of it, and a second large file takes long. */
 	if (!wrong && g->large && g->repeats && g->alpha > g->lossless / SOME_ALPHA)
@@ -97,14 +116,15 @@ lossless_pays(const Guess *g, size_t lossy)
 	if (g->area <= TINY)
 		return g->lossless - FEWER_BYTES < lossy;
 	/* With a higher guess, the lossless file is rarely smaller, and not by enough for the time it takes. */
-	return !g->huge && g->lossless < (g->repeats ? PATTERN : 1.1f) * lossy;
+	return !g->huge && g->lossless < (g->repeats ? PATTERN : g->smooth ? SMOOTH_PAYS : 1.1f) * lossy;
 }
 
 int
 fewer_colors_pay(const Guess *g, size_t lossy, size_t exact)
 {
 	const float all = exact ? (float) exact : g->lossless;
-	return !g->huge && (all + START) * lossy < WORTH * (lossy - SIMPLER * all);
+	/* Fewer colors would show in a smooth picture. */
+	return !g->huge && !g->smooth && (all + START) * lossy < WORTH * (lossy - SIMPLER * all);
 }
 
 /* ---- The lossless file ---- */
@@ -116,7 +136,10 @@ enum { SEEN_BITS = 12 };
 typedef struct {
 	uint32_t pixels, opaque;     /* how many, and all of them together */
 	uint32_t hidden;             /* the bits in the colors of transparent ones */
-	uint32_t uneven;             /* how many new ones are neither like in an even gradient nor in one that is slanted by 45 degrees */
+	uint32_t uneven;             /* how many new ones aren't the one to the left and the one above, together, without the corner between them */
+	/* A step is a pixel that isn't like the one to its left. How many are the same as above, how many as above and a pixel
+	 * further, and all others. Then how many are small. */
+	uint32_t steps[4], small;
 	uint32_t copied;             /* how many end 32 pixels that were there before, and aren't like a neighbor */
 	uint32_t next[KINDS][KINDS]; /* kinds, for each one before */
 	uint32_t places[256];        /* in the cache */
@@ -209,9 +232,31 @@ hidden_color(uint32_t pixel)
 	return pixel >> 24 ? 0 : pixel;
 }
 
-/* Returns its kind. `corner` and `next` are the pixels to the left and to the right of the one above. */
+/* Whether no part of a color changes by more than 3, or 4 downwards */
+static inline int
+is_small(uint32_t now, uint32_t left)
+{
+	/* The differences of the four bytes, without their borrows */
+	const uint32_t apart = ((now | 0x80808080) - (left & 0x7f7f7f7f)) ^ ((now ^ ~left) & 0x80808080);
+	return !(add_parts(apart, 0x04040404) & 0xf8f8f8f8);
+}
+
+enum { STAYS, MOVES, OTHERS };
+/* Count a step. `up` is the pixel above, and there are two more to its left and one to its right. In a gradient, each row has the steps
+ * of the one above, or they move a bit. If all move by a pixel, they take nothing, but if some do and some don't, a lossless file has to say which. */
+static inline void
+count_step(Survey *s, uint32_t now, uint32_t left, const uint32_t *up)
+PROMISE(needs(object(s, sizeof(Survey)) && object(up - 2, 4 * sizeof(uint32_t))) writes(*s))
+{
+	const int moves = (now == up[1] && left == up[0]) || (now == up[-1] && left == up[-2]);
+	const int kind = is_even(now, left, up[0], up[-1]) ? STAYS : moves ? MOVES : OTHERS;
+	s->steps[kind]++;
+	s->small += is_small(now, left);
+}
+
+/* Returns its kind. */
 static inline unsigned
-survey_pixel(Survey *s, unsigned before, uint32_t now, uint32_t left, uint32_t above, uint32_t corner, uint32_t next, int inside)
+survey_pixel(Survey *s, unsigned before, uint32_t now, uint32_t left, uint32_t above, uint32_t corner, int first)
 PROMISE(needs(object(s, sizeof(Survey)) && before < KINDS) writes(*s) gives(returned < KINDS))
 {
 	const uint32_t place = now * 0x1e35a7bdu >> 24;
@@ -231,8 +276,8 @@ PROMISE(needs(object(s, sizeof(Survey)) && before < KINDS) writes(*s) gives(retu
 	if (kind == KNOWN)
 		s->places[place]++;
 	if (kind == NEW) {
-		/* The first pixel of a row and the last one have no neighbor on one side. */
-		s->uneven += inside && now != corner && now != next && !is_even(now, left, above, corner);
+		/* The first pixel of a row has none to its left. */
+		s->uneven += !first && !is_even(now, left, above, corner);
 		count_parts(s->differences, now, is_like_left(left, above, corner) ? left : above);
 		count_parts(s->colors, now, 0);
 		s->cache[place] = now;
@@ -266,7 +311,9 @@ PROMISE(
 			continue;
 		}
 		const uint32_t above = at ? up[x] : left;
-		kind = survey_pixel(s, kind, row[x], left, above, corner, up[x + (x < w - 1)], x && x < w - 1);
+		if (at && row[x] != left && x >= 2 && x < w - 1)
+			count_step(s, row[x], left, up + x);
+		kind = survey_pixel(s, kind, row[x], left, above, corner, !x);
 		left = row[x];
 		corner = above;
 		x++;
@@ -329,11 +376,22 @@ PROMISE(
 	if (copies)
 		g->lossless = *once / 8 * s->pixels + SOME_BYTES;
 	g->repeats = copies || *new < s->pixels / FEW_NEW;
-	g->huge = area >= VERY_LARGE && !copies;
 	g->calm = *new < s->pixels / CALM;
 	g->even = EVEN * s->uneven < *new;
+	const uint32_t steps = s->steps[STAYS] + s->steps[MOVES] + s->steps[OTHERS];
+	const float each = (float) area / (s->pixels + CLOSE_STEPS * steps), varied = (ODD_STEP * s->steps[OTHERS] + code_bits(s->steps, 4) / 8) * each;
+	const float smooth = varied + NEW_COLOR * *new * each + SMOOTH_BYTES;
+	g->smooth = SOME_STEPS * steps > s->pixels && 100ull * s->small > (uint64_t) SMALL_STEPS * steps && smooth < g->lossless;
+	if (g->smooth) {
+		/* New colors say little here, and a few of them don't mean that the picture repeats. */
+		g->lossless = smooth;
+		g->repeats = 0;
+		g->even = varied < (float) (area / EVEN_AREA / 4);
+	}
 	g->transparent = s->opaque >> 24 != 255;
 	g->hidden = s->hidden != 0;
+	/* A file that is probably almost that short is worth its time. */
+	g->huge = area >= VERY_LARGE && !copies && g->lossless > (float) (area / EVEN_AREA * 2);
 	return bits;
 }
 
@@ -357,43 +415,57 @@ PROMISE(
 	return 1;
 }
 
-/* Are these two rows the same as those n below? */
+/* The part of a row with this number, of so many. `one` and `other` are the first pixels of two rows. */
 static int
-two_repeat(const uint32_t *pixels, int w, int h, int row, int n)
+parts_alike(const uint32_t *pixels, uint32_t size, uint32_t one, uint32_t other, int w, int part)
 PROMISE(
-	needs(w >= 1 && w <= 8192 && h >= 16 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
-	needs(row >= 0 && row <= h / 2 - 2 && n >= 2 && n <= APART && n <= h / 2)
+	needs(w >= PARTS && w <= 8192 && size <= 1 << 26 && object(pixels, 4 * size) && part >= 0 && part < PARTS)
+	needs((uint32_t) w <= size && one <= size - w && other <= size - w)
 	writes()
 )
 {
-	const uint32_t size = product(h, w);
-	return rows_alike(pixels, size, line_start(row, h, w), line_start(row + n, h, w), w)
-		&& rows_alike(pixels, size, line_start(row + 1, h, w), line_start(row + n + 1, h, w), w);
+	const int start = part * w / PARTS;
+	return rows_alike(pixels, size, one + start, other + start, (part + 1) * w / PARTS - start);
 }
 
-/* How many rows it takes until they repeat, or 0. This looks at two rows and the ones above, which can't be
- * alike: empty rows say nothing. And between noisy rows there can be calm ones that are all the same. Above a table, there can
- * be a heading or a photo, so rows further up have to repeat, too. */
+/* How many rows it takes until they repeat, or 0. This looks at two rows in each of eight parts of the picture, and at eight
+ * parts of these. More than half of them have to repeat: a photo may cover some, but if there is only a table below a large
+ * one, most of the picture isn't like the table. A quarter has to change from the first row to the second one: calm rows are
+ * the same as many others, also between noisy ones. `others` becomes how many of the PARTS * PARTS don't repeat. */
 static int
-rows_repeat(const uint32_t *pixels, int w, int h)
+rows_repeat(const uint32_t *pixels, int w, int h, int *others)
 PROMISE(
 	needs(w >= 1 && w <= 8192 && h >= 16 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
-	writes()
+	needs(object(others, sizeof(int)))
+	writes(*others)
 	gives(returned >= 0 && returned <= APART)
 )
 {
-	const int last = h - 1, other = last - h / 4;
-	const uint32_t size = product(h, w), one = line_start(last, h, w), two = line_start(other, h, w);
-	const uint32_t above_one = line_start(last - 1, h, w), above_two = line_start(other - 1, h, w);
-	if (rows_alike(pixels, size, one, above_one, w) || rows_alike(pixels, size, two, above_two, w))
+	const int most = h / 2 < APART ? h / 2 : APART, room = h - 2 - most;
+	const uint32_t size = product(h, w);
+	uint32_t rows[PARTS];
+	uint8_t uneven[PARTS][PARTS];
+	int several = 0;
+	if (w < PARTS)
 		return 0;
-	for (int n = 2; n <= APART && n <= h / 2; n++)
-	LOOP(writes(n) keeps(n >= 2 && n <= APART + 1) lessens(APART + 1 - n))
-		if (rows_alike(pixels, size, one, line_start(last - n, h, w), w) && rows_alike(pixels, size, two, line_start(other - n, h, w), w)
-			&& rows_alike(pixels, size, above_one, line_start(last - n - 1, h, w), w)
-			&& rows_alike(pixels, size, above_two, line_start(other - n - 1, h, w), w)
-			&& two_repeat(pixels, w, h, h / 4, n) && two_repeat(pixels, w, h, h / 2 - 2, n))
+	for (int i = 0; i < PARTS; i++) {
+		rows[i] = line_start(i * room / PARTS + row_of(i, room / PARTS + 1), h, w);
+		for (int k = 0; k < PARTS; k++)
+			several += uneven[i][k] = !parts_alike(pixels, size, rows[i], rows[i] + w, w, k);
+	}
+	for (int n = 2; 4 * several >= PARTS * PARTS && n <= most; n++) {
+		int unlike = 0, telling = 0;
+		for (int i = 0; i < PARTS && 2 * unlike < PARTS * PARTS; i++)
+			for (int k = 0; k < PARTS; k++)
+				if (parts_alike(pixels, size, rows[i], rows[i] + n * w, w, k) && parts_alike(pixels, size, rows[i] + w, rows[i] + (n + 1) * w, w, k))
+					telling += uneven[i][k];
+				else
+					unlike++;
+		if (2 * unlike < PARTS * PARTS && 4 * telling >= PARTS * PARTS) {
+			*others = unlike;
 			return n;
+		}
+	}
 	return 0;
 }
 
@@ -610,10 +682,16 @@ guess_sizes(Guess *g, const uint32_t *pixels, int w, int h, int step)
 	if (few <= h / 2) {
 		survey_rows(&s, pixels, w, h, few);
 		const float bits = guess_lossless(g, &s, area, &new, &once);
-		const int apart = new + s.copied > s.pixels / 4 ? rows_repeat(pixels, w, h) : 0;
+		int others = 0;
+		const int apart = new + s.copied > s.pixels / 4 ? rows_repeat(pixels, w, h, &others) : 0;
 		if (apart) {
-			/* The rows until then can have copies, too. */
-			const float rows = once / 8 * (w * apart) + SOME_BYTES;
+			/* If few colors are new in these rows, they can all be in a calm part. */
+			if (new <= s.pixels / 4) {
+				survey_rows(&s, pixels, w, h, all);
+				(void) guess_lossless(g, &s, area, &new, &once);
+			}
+			/* The rows until then can have copies, too. And what doesn't repeat takes as much as the rows of the survey. */
+			const float rows = once / 8 * (w * apart + (float) others / (PARTS * PARTS) * area) + SOME_BYTES;
 			g->lossless = rows < g->lossless ? rows : g->lossless;
 			g->lossy = guess_lossy(pixels, w, h, step, squares);
 			g->repeats = 1;
