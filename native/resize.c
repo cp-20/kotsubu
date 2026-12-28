@@ -485,6 +485,18 @@ PROMISE(
 
 enum { MASKED = -1, OPAQUE, HIDDEN, TRANSLUCENT };
 
+/* Apart from the other rows, which take less time without it */
+STEP void
+add_clear_rows(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int n, int16_t *sums, int w, int start)
+{
+	if (n == 1)
+		add_clear_row(rows, at, weights, sums, w, start);
+	else if (n == 2)
+		add_two_clear(rows, at, weights, sums, w, start);
+	else
+		add_four_clear(rows, at, weights, sums, w, start);
+}
+
 static void
 add_part(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int n, int clear, int16_t *sums, int w, int start)
 {
@@ -493,7 +505,7 @@ add_part(const uint8_t *rows, const uint32_t *at, const int16_t *weights, int n,
 	else if (clear == MASKED)
 		add_masked_row(rows, at, weights, sums, w, start);
 	else if (clear)
-		(n == 1 ? add_clear_row : n == 2 ? add_two_clear : add_four_clear)(rows, at, weights, sums, w, start);
+		add_clear_rows(rows, at, weights, n, sums, w, start);
 	else if (n == 1)
 		add_one_row(rows, at, weights, sums, w, start);
 	else if (n == 2)
@@ -705,7 +717,7 @@ PROMISE(
 	LOOP(
 		writes(i, whole(groups), whole(f->sums), f->total, f->clear, f->rounded)
 		keeps(i >= 0 && i <= n && groups[0].n >= 0 && groups[0].n < 4 && GROUP(groups[0], count) && groups[1].n >= 0 && groups[1].n < 4 && GROUP(groups[1], count))
-		keeps(f->total >= 0 && f->total <= f->y.most && groups[0].sum + groups[1].sum <= f->y.most - f->total)
+		keeps(f->total >= 0 && f->total <= f->y.most && groups[0].sum <= f->y.most - f->total && groups[1].sum <= f->y.most - f->total - groups[0].sum)
 		lessens(n - i)
 	)
 	{
@@ -733,7 +745,15 @@ PROMISE(
 			g->n = g->sum = 0;
 		}
 	}
-	for (int clear = 0; clear < 2; clear++) {
+	for (int clear = 0; clear < 2; clear++)
+	LOOP(
+		writes(clear, whole(groups), whole(f->sums), f->total)
+		keeps(clear >= 0 && clear <= 2 && GROUP(groups[0], count) && GROUP(groups[1], count) && groups[1].n >= 0 && groups[0].n >= 0)
+		keeps(f->total >= 0 && f->total <= f->y.most && (clear > 1 || (groups[1].n < 4 && groups[1].sum <= f->y.most - f->total)))
+		keeps(clear > 0 || (groups[0].n < 4 && groups[0].sum <= f->y.most - f->total - groups[1].sum))
+		lessens(2 - clear)
+	)
+	{
 		Group *const g = groups + clear;
 		if (g->n == 3)
 			g->weight[g->n++] = 0;

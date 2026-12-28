@@ -1330,7 +1330,7 @@ PROMISE(
 INLINE unsigned
 equal_pixels(const uint32_t *p, size_t i, size_t j, unsigned most)
 PROMISE(
-	needs(object(p, sizeof(uint32_t) * (i + most + 3)) && j < i && i < VP8L_AREA && most >= 1 && most <= LENGTH_MAX)
+	needs(object(p, sizeof(uint32_t) * (i + most + 3)) && j < i && i < VP8L_AREA + LENGTH_MAX && most >= 1 && most <= LENGTH_MAX)
 	writes()
 	gives(returned <= most)
 )

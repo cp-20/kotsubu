@@ -35,7 +35,7 @@ PROMISE(
 /* The same for the last pixels of a row, which can be less than 16 */
 INLINE uint32_t
 last_changes(const uint32_t *pixels, uint32_t last, int count)
-PROMISE(needs(count >= 1 && object(pixels, sizeof(uint32_t) * count)) writes() gives(returned >> 16 == 0 && (count >= 16 || returned >> count == 0)))
+PROMISE(needs(count >= 1 && count <= 1 << 16 && object(pixels, sizeof(uint32_t) * count)) writes() gives(returned >> 16 == 0 && (count >= 16 || returned >> count == 0)))
 {
 	if (count >= 16)
 		return changes(pixels, last COLORS_MEANS(, -1));
