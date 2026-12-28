@@ -316,6 +316,54 @@ PROMISE(
 	memcpy(to, chances, CHANCES_SIZE);
 }
 
+/* For a range: if the next 32 bits are less than this, four blocks behind each other have no levels. The first bool of
+ * each one says so, with the same chance. A 0 only makes the range smaller, and the bits move by up to 7 places. So 24 +
+ * 8 bits are enough for all four. */
+INLINE uint32_t
+end_of_four(uint32_t range, uint32_t chance)
+PROMISE(needs(range >= 128 && range <= 255 && chance <= 255) writes())
+{
+	int place = 24;
+	for (int i = 0; i < 3; i++)
+	LOOP(
+		writes(i, range, place)
+		keeps(i >= 0 && i <= 3 && range >= 128 && range <= 255 && place <= 24 && place >= 24 - 7 * i)
+		lessens(3 - i)
+	)
+	{
+		const uint32_t end = 1 + ((range - 1) * chance >> 8);
+		const int moves = __builtin_clz(end) - 24;
+		range = end << moves;
+		place -= moves;
+	}
+	return (1 + ((range - 1) * chance >> 8)) << place;
+}
+
+/* The same for all ranges. There is no context 3, so its place in the first table is free.
+ * Meaning: formula lossy_four_ends */
+STEP void
+four_ends(Small first[128], uint32_t chance)
+PROMISE(
+	needs(object(first, CONTEXT_SIZE) && chance <= 255)
+	writes(VP8_TABLE_BYTES(first, 128 * sizeof(uint32_t)))
+	VP8_MEANS(
+		needs(__CPROVER_POINTER_OFFSET(first) == offsetof(Tables, first[3]))
+		needs(any_chance != VP8_CHANCE(said.kind, said.kind == WITHOUT_FIRST, 0, SAYS_MORE) || chance == any_probability)
+		writes(said_tables.four)
+		gives(said_tables.four == 1)
+		gives(said_tables.row == (VP8_HAS_BYTE(said.kind) && VP8_BYTE(said.kind) >= __CPROVER_POINTER_OFFSET(first) &&
+			VP8_BYTE(said.kind) - __CPROVER_POINTER_OFFSET(first) < 512 ? 0 : before(said_tables.row)))
+	)
+)
+{
+	for (uint32_t i = 0; i < 128; i++)
+	LOOP(writes(i, bytes(first, 128 * sizeof(uint32_t))) keeps(i <= 128) lessens(128 - i))
+	{
+		const uint32_t end = end_of_four(128 + i, chance);
+		memcpy((char *) first + i * sizeof(end), &end, sizeof(end));
+	}
+}
+
 /* Fill the tables for a kind of blocks.
  * Meaning: values */
 STEP void
@@ -366,6 +414,7 @@ PROMISE(
 				make_large(&t->large[band][context][i], range, p);
 			}
 		}
+	four_ends(t->first[3], chances[first_band][0][0]);
 	vp8_says_tables_end(t);
 }
 
@@ -684,6 +733,65 @@ PROMISE(
 	return found;
 }
 
+/* What four_ends() has for the range of this row. Meaning: formula lossy_end_at */
+INLINE uint32_t
+end_at(const char *tables, uint32_t row)
+PROMISE(
+	needs(TABLES(tables) && row <= RANGES_MASK) writes()
+	VP8_MEANS(
+		needs(VP8_TABLES(tables, VP8_KIND(said_blocks.next)) && VP8_ROW_IS(row))
+		writes(said_four)
+		gives(VP8_FOUR_IS(said_bools.range, returned))
+	)
+)
+{
+	vp8_says_end_at(tables);
+	return answer_at(tables, offsetof(Tables, first[3]) + row / sizeof(Small) * sizeof(uint32_t));
+}
+
+/* Are the next four blocks empty, if none of their neighbours has levels? Then the bits move behind them, and t->next is
+ * the row for the range. */
+INLINE int
+four_empty(const Bools *b, Token *t, const char *tables, uint32_t row)
+PROMISE(
+	needs(BOOLS(b) && TABLES(tables) && object(t, sizeof(*t)) && row <= RANGES_MASK)
+	writes(t->value, t->next)
+	gives(returned >= 0 && returned <= 1 && (!returned || (t->next <= RANGES_MASK && t->next % sizeof(Small) == 0)))
+	VP8_MEANS(
+		needs(said_blocks.next >= 1 && said_blocks.next <= BLOCKS - 4 && VP8_TABLES(tables, VP8_KIND(said_blocks.next)) && VP8_KIND(said_blocks.next) == VP8_KIND(said_blocks.next + 3))
+		needs(VP8_AT(b, t->value, said_bools.range) && VP8_ROW_IS(row) && (uint32_t) t->value && !(VP8_CONTEXTS >> 2 * said_blocks.next & 255))
+		writes(VP8_SAID_BLOCKS)
+		gives(said_blocks.next == before(said_blocks.next) + 4 * returned && said_blocks.large == before(said_blocks.large))
+		gives(said_blocks.found == before(said_blocks.found) && said_blocks.outside == before(said_blocks.outside))
+		gives(said_blocks.level == (returned && any_block >= before(said_blocks.next) && any_block < said_blocks.next ? 0 : before(said_blocks.level)))
+		gives(said_bools.missing == before(said_bools.missing) && VP8_AT(b, t->value, said_bools.range))
+		gives(returned ? VP8_ROW_IS(t->next) && VP8_LOADED(b, t->value) : t->value == before(t->value) && said_bools.range == before(said_bools.range))
+	)
+)
+{
+	(void) b;
+	const uint32_t end = end_at(tables, row);
+	if (t->value >> 32 >= end)
+		return 0;
+	vp8_says_four_empty(b, t->value);
+	const int moves = __builtin_clz(end);
+	t->value <<= moves;
+	t->next = end << moves >> 20 & RANGES_MASK;
+	return 1;
+}
+
+/* The last four blocks have no levels, but maybe a first number. */
+INLINE void
+spread_firsts(int16_t *blocks, int step)
+{
+#define SPREAD(i) spread_first(blocks + 16 * i, step); vp8_says_changed(said_blocks.next - 4 + i)
+	SPREAD(0);
+	SPREAD(1);
+	SPREAD(2);
+	SPREAD(3);
+#undef SPREAD
+}
+
 /* Which parts of a macroblock get something from these levels: brightness from bit 0
  * on, and colors from bit 1 on. `spread` is what second_transform() returned. */
 INLINE int
@@ -748,6 +856,37 @@ PROMISE(
 		const int kind = kind_of(part, large), first = kind == WITHOUT_FIRST;
 		const char *const tables = (const char *) &all[kind];
 		const vec others = wasm_i16x8_splat(steps[kind][1]), start = wasm_i16x8_replace_lane(others, 0, steps[kind][0]);
+		/* Often, a part starts with empty blocks whose neighbours are empty, too. That stays so for the last ones of four if the
+		 * first ones are empty. */
+		while (part && block != stop && !(state & 255 * CONTEXT_SIZE))
+		LOOP(
+			writes(block, state, t, row, b->at, b->value, bytes(levels, LEVELS_SIZE) VP8_ALSO(VP8_SAID_BLOCKS, VP8_SAID_CHANGES))
+			keeps(together(block, levels) && moved(block, levels) >= (part ? 32 * vp8_stops[part - 1] : 0))
+			keeps(moved(block, levels) <= 32 * vp8_stops[part] && (moved(block, levels) - (part ? 32 * vp8_stops[part - 1] : 0)) % 128 == 0)
+			keeps(row <= RANGES_MASK && row % sizeof(Small) == 0 && PARTITION(b))
+			VP8_MEANS(
+				keeps(said_blocks.next == (int) (moved(block, levels) / 32) && VP8_STATE(state) && VP8_ROW_IS(row) && (uint32_t) t.value)
+				keeps(VP8_AT(b, t.value, said_bools.range) && VP8_OUTSIDE(said_blocks.outside) && said_blocks.outside == entered(said_blocks.outside) && said_blocks.large == large)
+				keeps(VP8_EMPTY(levels, said_blocks.next, large) && (part || VP8_KEPT_LEVELS(levels)))
+				keeps(VP8_CHANGED_BLOCKS(VP8_NO_LEVEL(levels), said_blocks.found, spread) && (!part || any_block != 0 || VP8_NO_LEVEL(levels)))
+				keeps(VP8_CHANGES_UP_TO(levels, steps, part > 0) && (spread != 0) == VP8_SPREADS)
+			)
+			lessens(32 * vp8_stops[part] - moved(block, levels))
+		)
+		{
+			remember(block, levels[0]);
+			if (!four_empty(b, &t, tables, row))
+				break;
+			row = t.next;
+			REFILL(b, t.value, 0);
+			/* They can still get something from the block of first levels. */
+			if (first && spread)
+				spread_firsts(block, steps[kind][0]);
+			state >>= 8;
+			block += 4 * 16;
+		}
+		if (block == stop)
+			continue;
 		for (;;)
 		LOOP(
 			writes(block, state, t, row, b->at, b->value, bytes(levels, LEVELS_SIZE) VP8_ALSO(VP8_SAID_BLOCKS, VP8_SAID_CHANGES))

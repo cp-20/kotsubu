@@ -66,9 +66,14 @@ static struct {
  * whether any probability is there. For the proofs, these numbers stand for the bytes themselves.
  * Only functions that say so can change them, so nothing else can write to the tables. */
 static struct {
-	int row, chance;
+	int row, chance, four;       /* four: what four_ends() makes */
 	int band, context;           /* of the next rows */
 } said_tables;
+/* What the table has for four empty blocks behind each other: the chance for the first bool of each one, and the
+ * ends of their intervals before the range is stretched again */
+static struct {
+	uint32_t chance, end[4];
+} said_four;
 
 /* Any place of any block, and any of all probabilities, with its value */
 anything(any_block);
@@ -268,7 +273,7 @@ vp8_says_filled(const Bools *b)
 static void
 vp8_says_tables(void)
 {
-	said_tables.row = said_tables.chance = 0;
+	said_tables.row = said_tables.chance = said_tables.four = 0;
 }
 
 static void
@@ -302,11 +307,13 @@ vp8_says_blocks(int large, Found outside)
 	said_blocks.level = said_blocks.wrong = 0;
 }
 
+#define VP8_KIND(i) ((i) == 0 ? SECOND : (i) >= 17 ? COLOR : said_blocks.large ? WITHOUT_FIRST : COMPLETE)
+
 static void
 vp8_says_block(int i)
 {
 	__CPROVER_assert(i == said_blocks.next, "no block is missing");
-	const int kind = i == 0 ? SECOND : i >= 17 ? COLOR : said_blocks.large ? WITHOUT_FIRST : COMPLETE;
+	const int kind = VP8_KIND(i);
 	vp8_says_begin(kind, kind == WITHOUT_FIRST, VP8_CONTEXTS >> 2 * i & 3);
 	said.watched = i == any_block;
 }
@@ -330,6 +337,44 @@ vp8_says_block_end(int i, const int16_t levels[16])
 		said_blocks.level = said.found;
 }
 
+/* The range behind the end of an interval, and by how many places the bits move there */
+#define VP8_MOVES(end) (__builtin_clz(end) - 24)
+#define VP8_END(range, chance) (1 + (((range) - 1) * (chance) >> 8))
+#define VP8_NEXT_END(end) VP8_END((end) << VP8_MOVES(end), said_four.chance)
+/* `returned` is the end of four empty blocks for this range. */
+#define VP8_FOUR_IS(range, returned) (said_four.chance <= 255 && \
+	(any_chance != VP8_CHANCE(VP8_KIND(said_blocks.next), VP8_KIND(said_blocks.next) == WITHOUT_FIRST, 0, SAYS_MORE) || said_four.chance == any_probability) && \
+	said_four.end[0] == VP8_END(range, said_four.chance) && said_four.end[1] == VP8_NEXT_END(said_four.end[0]) && \
+	said_four.end[2] == VP8_NEXT_END(said_four.end[1]) && said_four.end[3] == VP8_NEXT_END(said_four.end[2]) && \
+	(returned) == said_four.end[3] << (24 - VP8_MOVES(said_four.end[0]) - VP8_MOVES(said_four.end[1]) - VP8_MOVES(said_four.end[2])))
+
+INLINE int any_bool(Bools *b, int chance);
+
+/* The tests that run this program need the chance. The prover only has the promise about end_at(). */
+static void
+vp8_says_end_at(const char *tables)
+{
+	said_four.chance = ((const Tables *) tables)->chances[VP8_KIND(said_blocks.next) == WITHOUT_FIRST][0][0];
+}
+
+/* The next four blocks end before their first level, as the definition reads them. */
+static void
+vp8_says_four_empty(const Bools *b, uint64_t value)
+{
+	static const int16_t nothing[16];
+	Bools now = *b;
+	now.value = value;
+	now.range = said_bools.range;
+#define EMPTY_BLOCK \
+	vp8_says_block(said_blocks.next); \
+	vp8_says_before(&now, said_four.chance); \
+	vp8_says_after(&now, any_bool(&now, said_four.chance)); \
+	__CPROVER_assert(said.status == VP8_COMPLETE && said.place == (said.kind == WITHOUT_FIRST), "the block is empty"); \
+	vp8_says_block_end(said_blocks.next, nothing);
+	EMPTY_BLOCK EMPTY_BLOCK EMPTY_BLOCK EMPTY_BLOCK
+#undef EMPTY_BLOCK
+}
+
 #define VP8_BLOCK_HAS_PLACE (any_block >= 0 && any_block < BLOCKS && VP8_HAS_PLACE(said_blocks.large && any_block > 0 && any_block < 17 ? WITHOUT_FIRST : COMPLETE))
 /* The blocks before the next one still have the levels that were read, */
 #define VP8_KEPT_LEVELS(levels) (!VP8_BLOCK_HAS_PLACE || any_block >= said_blocks.next || (levels)[any_block][any_place] == said_blocks.level)
@@ -347,7 +392,7 @@ vp8_says_second(const int16_t levels[16])
 
 /* What vp8_says() changes */
 #define VP8_SAID said.status, said.question, said.place, said.context, said.after_zero, said.found, said_size, said_bools
-#define VP8_SAID_BLOCKS VP8_SAID, said.kind, said.watched, said_blocks
+#define VP8_SAID_BLOCKS VP8_SAID, said.kind, said.watched, said_blocks, said_four
 #define VP8_START (said.kind == WITHOUT_FIRST)
 /* Levels are 0 until they are read. */
 #define VP8_UNREAD (any_place < 0 || any_place > 15 || said.found == 0 || vp8_says_order[any_place] < said.place)
@@ -864,7 +909,7 @@ static void
 vp8_says_tables_end(const Tables *t)
 {
 #ifdef CBMC
-	__CPROVER_assert(VP8_MADE(8, 0, 0), "a row is missing");
+	__CPROVER_assert(VP8_MADE(8, 0, 0) && said_tables.four, "a row is missing");
 	/* That is true for any byte, and this is what the word means. */
 	__CPROVER_assume(VP8_TABLES(t, said.kind));
 #endif

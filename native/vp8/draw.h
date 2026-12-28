@@ -9,6 +9,16 @@
 
 /* ---- Changes ---- */
 
+/* Changes have two bytes for each sample: how much to add, and then for all of them how much to take away. One of
+ * both is 0. 255 is enough for all larger numbers, because a sample ends there or at 0. */
+INLINE void
+keep_changes(int16_t block[16], vec low, vec high)
+{
+	wasm_v128_store(block, wasm_u8x16_narrow_i16x8(low, high));
+	const vec zero = wasm_i16x8_const_splat(0);
+	wasm_v128_store(block + 8, wasm_u8x16_narrow_i16x8(wasm_i16x8_sub(zero, low), wasm_i16x8_sub(zero, high)));
+}
+
 /* Levels are in the order of ZIGZAG_PAIRED, which the transform needs. Turn those of a
  * block into changes. `first` has the steps for eight of them, and `others` those for
  * the rest. */
@@ -27,19 +37,27 @@ PROMISE(
 	const vec low = wasm_i16x8_mul(wasm_v128_load(b), first), high = wasm_i16x8_mul(wasm_v128_load(b + 8), others);
 	vec v[2];
 	differences(low, high, v);
-	wasm_v128_store(b, v[0]);
-	wasm_v128_store(b + 8, v[1]);
+	keep_changes(b, v[0], v[1]);
 	vp8_says_transformed(b);
 }
 
-/* The same if only the first one isn't zero */
+/* The same if only the first one isn't zero. If that is zero, too, nothing changes.
+ * Meaning: values */
 INLINE void
 spread_first(int16_t b[16], int step)
+PROMISE(
+	needs(object(b, 32) && step >= 0 && step <= 65535) writes(bytes(b, 32))
+	VP8_MEANS(
+		writes(said_transform)
+		gives(said_transform.calls == before(said_transform.calls) + (before(said_transform.calls) < 2) && said_transform.alone == 1)
+		gives(said_transform.level == before(b[any_place & 15]) && said_transform.result == b[any_place & 15] && said_transform.step == step)
+		gives(before(b[0]) != 0 || (b[0] == 0 && b[any_place & 15] == 0))
+	)
+)
 {
 	vp8_says_transform(b, step, 1);
 	const vec v = wasm_i16x8_splat(((int16_t) (b[0] * step) + 4) >> 3);
-	wasm_v128_store(b, v);
-	wasm_v128_store(b + 8, v);
+	keep_changes(b, v, v);
 	vp8_says_transformed(b);
 }
 
@@ -145,11 +163,10 @@ PROMISE(
 INLINE vec
 change_block(vec samples, int16_t block[16])
 {
-	const vec a = wasm_v128_load(block), b = wasm_v128_load(block + 8), zero = wasm_i8x16_const_splat(0);
+	const vec more = wasm_v128_load(block), less = wasm_v128_load(block + 8), zero = wasm_i8x16_const_splat(0);
 	wasm_v128_store(block, zero);
 	wasm_v128_store(block + 8, zero);
-	return wasm_u8x16_narrow_i16x8(wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(samples), a),
-		wasm_i16x8_add(wasm_u16x8_extend_high_u8x16(samples), b));
+	return wasm_u8x16_add_sat(wasm_u8x16_sub_sat(samples, less), more);
 }
 
 /* ---- Large predictions ---- */

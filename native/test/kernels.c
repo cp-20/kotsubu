@@ -1030,6 +1030,19 @@ lossy_answers2(const vec *ranges, const uint8_t *chances, Large *answers)
 	make_large(answers, *ranges, chances);
 }
 
+/* When do four blocks end before their first level? For all ranges, and then for one of them */
+PROVE void
+lossy_four_ends(Small *first, uint32_t chance)
+{
+	four_ends(first, chance);
+}
+
+PROVE uint32_t
+lossy_end_at(const char *tables, uint32_t row)
+{
+	return end_at(tables, row);
+}
+
 /* The next level, with tables that are there already. `state` has the word before and behind it, the next row and the end. */
 PROVE int
 lossy_token(uint64_t *state, const char *tables, uint32_t from, int place, int16_t *block)

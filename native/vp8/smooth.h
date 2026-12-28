@@ -33,6 +33,15 @@ difference(vec a, vec b)
 	return wasm_v128_or(wasm_u8x16_sub_sat(a, b), wasm_u8x16_sub_sat(b, a));
 }
 
+/* The larger one of the differences between b and both others. One of these is the furthest one above b or below it. */
+INLINE vec
+largest_step(vec a, vec b, vec c)
+{
+	const vec up = wasm_u8x16_sub_sat(wasm_u8x16_max(a, c), b);
+	const vec down = wasm_u8x16_sub_sat(b, wasm_u8x16_min(a, c));
+	return wasm_u8x16_max(up, down);
+}
+
 /* The edge between p[3] and p[4] */
 typedef struct {
 	vec used, rough;             /* masks */
@@ -44,11 +53,13 @@ INLINE Seam
 look_at_seam(const vec p[8], const Smoothing *s, vec limit, int outer)
 {
 	const vec near = wasm_u8x16_max(difference(p[2], p[3]), difference(p[5], p[4]));
-	const vec before = wasm_u8x16_max(difference(p[0], p[1]), difference(p[1], p[2]));
-	const vec behind = wasm_u8x16_max(difference(p[7], p[6]), difference(p[6], p[5]));
+	const vec before = largest_step(p[0], p[1], p[2]);
+	const vec behind = largest_step(p[7], p[6], p[5]);
 	const vec most = wasm_u8x16_max(near, wasm_u8x16_max(before, behind));
-	const vec one = difference(p[3], p[4]), three = difference(p[2], p[5]);
-	const vec all = wasm_u8x16_add_sat(wasm_u8x16_add_sat(one, one), wasm_v128_and(wasm_u16x8_shr(three, 1), SPLAT8(127)));
+	const vec one = difference(p[3], p[4]);
+	/* Half of the difference, rounded down: a mean is rounded up. */
+	const vec half = wasm_i8x16_sub(wasm_u8x16_max(p[2], p[5]), wasm_u8x16_avgr(p[2], p[5]));
+	const vec all = wasm_u8x16_add_sat(wasm_u8x16_add_sat(one, one), half);
 	const vec above = wasm_v128_or(wasm_u8x16_sub_sat(most, s->interior), wasm_u8x16_sub_sat(all, limit));
 	const vec sign = SPLAT8(-128);
 	Seam e = { .used = wasm_i8x16_eq(above, wasm_i8x16_const_splat(0)), .rough = wasm_u8x16_ge(near, s->rough),

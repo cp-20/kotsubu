@@ -83,7 +83,7 @@ enum { AFTER_ONE = 128, AFTER_LARGE = 192, ROWS = 256 };
 typedef struct {
 	Large large[8][3][128];      /* band, context, range */
 	Small next[4][ROWS][2];      /* for the levels behind a first one: two bands each */
-	Small first[4][128];         /* context, range */
+	Small first[4][128];         /* context, range. In place of context 3, see four_ends(). */
 	Chances chances[8];
 } Tables;
 
@@ -200,6 +200,8 @@ typedef struct {
 #define vp8_says_tables_end(t) ((void) 0)
 #define vp8_says_row(band, context) ((void) 0)
 #define vp8_says_blocks(large, contexts) ((void) 0)
+#define vp8_says_end_at(tables) ((void) 0)
+#define vp8_says_four_empty(b, value) ((void) 0)
 #define vp8_says_block(i) ((void) 0)
 #define vp8_says_block_end(i, levels) ((void) 0)
 #define vp8_says_second(levels) ((void) 0)

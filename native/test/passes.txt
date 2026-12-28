@@ -1343,6 +1343,7 @@ vp8/symbols.h
     token_vectors 4: 65536
     token_vectors 5: 65536
 vp8/tokens.h
+    four_ends: 65536
     huge_level: 4 bytes + 65536
     level_tables 1: 65536
     level_tables 2: 65536
@@ -1351,7 +1352,8 @@ vp8/tokens.h
     next_block 2: 2 bytes + 65536
     read_block: 8 pixels + 65536
     read_quickly 1: 0.0625 pixels + 65536
-    read_quickly 2: 0.5 pixels + 65536
+    read_quickly 2: 0.0625 pixels + 65536
+    read_quickly 3: 0.5 pixels + 65536
     read_slowly: 0.5 pixels + 65536
 vp8l-any.c
     add_route: 4 result + 65536

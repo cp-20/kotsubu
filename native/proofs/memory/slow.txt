@@ -28,6 +28,7 @@
 588 lane_step (jpeg-lanes.h) WIDE_TABLE=1 part 2 of 2
 588 next_steps (jpeg-steps.h) WIDE_TABLE=1 part 1 of 2
 588 next_steps (jpeg-steps.h) WIDE_TABLE=1 part 2 of 2
+580 read_quickly (vp8/levels.c)
 577 says_next_code (proofs/memory/lane-squares.h) WIDE_TABLE=1 part 1 of 2
 577 says_next_code (proofs/memory/lane-squares.h) WIDE_TABLE=1 part 2 of 2
 566 shorter_steps (jpeg-steps.h) WIDE_TABLE=1 part 1 of 3
@@ -151,7 +152,6 @@
 217 read_chances (vp8/decoder.c)
 217 read_webp_rows (codecs.c) FOR_FILTER=1
 215 deflate_push (deflate.c) part 2 of 2
-214 read_quickly (vp8/levels.c)
 214 webp_rows (webp-reader.c) FOR_KIND=3
 212 read_one_part (tiff-reader.c)
 211 one_rest (jpeg-steps.h) WIDE_TABLE=1

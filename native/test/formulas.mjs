@@ -2070,6 +2070,15 @@ proof("DECODER", [[]], function* lossy_order(execute) {
     }
 });
 
+/** What the decoder keeps of the changes of a block: how much to add to each sample, and then how much to take away, up to 255 */
+const partsOf = changes => [1, -1].flatMap(sign => changes.map(x => low8(limited(signed(x).mul(sign), 0, 255))));
+/** Changes with up to 14 bits. lossy_changes() needs fewer. */
+const changesAt = (m, address, count) => {
+    const values = many(count, i => SignExt(2, m.unknown(`change${i}`, 14)));
+    m.write(address, range(0, count, 16).flatMap(i => partsOf(values.slice(i, i + 16))));
+    return values;
+};
+
 // Whole macroblocks. At the edges of a picture, the encoder has 127 or 129 there.
 proof("LOSSY", flags(2, 4, 2, 2), function* lossy_large(execute, color, mode, hasAbove, hasLeft) {
     const size = color ? 8 : 16;
@@ -2106,13 +2115,13 @@ proof("DECODER", [[0], [1]], function* lossy_decoded(execute, one) {
     }
 });
 
-// The same in the decoder. Here, colors are 16 bytes behind brightness in each structure, where v follows u. The changes are what the inverse transform gives, from -4096 to 4096. They are zero again afterwards.
+// The same in the decoder. Here, colors are 16 bytes behind brightness in each structure, where v follows u. lossy_changes() has the changes in the same way. They are zero again afterwards.
 proof("DECODER", flags(2, 4, 2, 2, 2), function* lossy_drawn(execute, colors, mode, hasAbove, hasLeft, changed) {
     const prepare = m => {
         m.above = samples(m, "above", IN, 32);
         m.left = samples(m, "left", ABOVE, 32);
         m.corner = samples(m, "corner", MORE, 3);
-        m.changes = changed ? samples(m, "change", LAST, 16 * 25, 16, { used: 14 }) : [];
+        m.changes = changed ? changesAt(m, LAST, 16 * 25) : [];
         return [IN, ABOVE, MORE, OUT, changed ? LAST : 0, colors, mode, hasAbove, hasLeft];
     };
     const size = colors ? 8 : 16, [first, count] = colors ? [16, 8] : [0, 16];
@@ -2162,13 +2171,13 @@ proof("DECODER", [[]], function* lossy_small(execute) {
 proof("DECODER", MODES.map(mode => [mode]), function* lossy_small_block(execute, mode) {
     const prepare = m => {
         surroundings(m);
-        m.changes = samples(m, "change", LAST, 16, 16, { used: 14 });
+        m.changes = changesAt(m, LAST, 16);
         return [IN, MODES.indexOf(mode), LAST, OUT];
     };
     for (const m of execute(prepare)) {
         const block = subblock(mode, m.left.map(whole), whole(m.corner), m.above.map(whole));
         yield* m.read(OUT, 16).map((x, i) => [x, pixel(block[i % 4][i >> 2].add(signed(m.changes[i])))]);
-        yield* m.read(LAST, 16, 16).map(x => [x, 0]);
+        yield* m.read(LAST, 32).map(x => [x, 0]);
     }
 });
 
@@ -2195,8 +2204,9 @@ proof("DECODER", [[[[0, 2]], 0], [[[0, 1]], 0], [[[3, 2], [5, 1], [11, 1], [14, 
         yield [pixel(prediction.add(signed(low16(short(any).shr(3))))), pixel(prediction.add(any.shr(3)))];
         for (const m of execute(prepare)) {
             for (const [i, block] of m.blocks.entries()) {
-                const rows = eighths(unpaired(block.map((x, k) => x.mul(m.steps[k ? 1 : 0])))), known = m.known[i], out = m.read(IN + 32 * i, 16, 16);
-                yield* inBlock.map(([y, x]) => [out[4 * x + y], low16((known === 1 ? rows[y][x] : short(rows[y][x])).shr(3))]);
+                const rows = eighths(unpaired(block.map((x, k) => x.mul(m.steps[k ? 1 : 0])))), known = m.known[i];
+                const changes = many(16, j => low16((known === 1 ? rows[j % 4][j >> 2] : short(rows[j % 4][j >> 2])).shr(3)));
+                yield* zip(m.read(IN + 32 * i, 32), partsOf(changes));
             }
         }
     });
@@ -2449,6 +2459,39 @@ proof("DECODER", [[]], function* lossy_places(execute) {
         const [large, next] = [8 * 3 * 128 * 16, 256 * 32]; // sizes of the first table, and of those for two bands
         for (const [place, band] of BANDS.entries())
             yield* zip(m.read(OUT + 16 * place, 4, 32), [band, pairedPlace(place), place ? large + ((band - 1) >> 1) * next + (band - 1) % 2 * 16 : 0, band * 3 * 128 * 16].map(x => word(x)));
+    }
+});
+
+// A bool with the same chance is the first one of four blocks behind each other. While it is 0, its interval begins where the one before did, and has
+// this size in the next 32 bits. native/vp8/levels.c compares that with one bool after the other. These are all chances and ranges.
+proof("DECODER", range(0, 256).map(chance => [chance]), function* lossy_four_ends(execute, chance) {
+    for (const m of execute(() => [OUT, chance])) {
+        for (const [i, end] of m.read(OUT, 128, 32).entries()) {
+            let [zero, place] = [{ range: number16(128 + i) }, word(24)];
+            for (let bool = 0; bool < 4; bool++) {
+                if (bool) place = place.sub(ZeroExt(16, zero.more));
+                [zero] = nextBool(allBits(zero.range), byte(chance));
+            }
+            yield [end, ZeroExt(16, zero.size).shl(place)];
+        }
+    }
+});
+
+// They stand behind the rows of the first table.
+proof("DECODER", [[]], function* lossy_end_at(execute) {
+    const prepare = m => {
+        m.range = m.unknown("range", 7);
+        m.end = m.unknown("end", 32);
+        m.lookUp = (address, count) => {
+            m.place = address;
+            m.isReal = false; // Only this entry is there.
+            return split(m.end, count);
+        };
+        return [LAST, ZeroExt(25, m.range).shl(4)];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, m.end];
+        yield [Extract(31, 0, m.place), ZeroExt(25, m.range).shl(2).add(LAST + 8 * 3 * 128 * 16 + 4 * 256 * 32 + 3 * 128 * 16)];
     }
 });
 

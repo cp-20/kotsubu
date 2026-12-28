@@ -324,15 +324,10 @@ damage(File f, const char *name)
 
 static long both_ways;
 
-/* Changes from 4095 on make a pixel 255, however large they are. */
 static int
 same_changes(const Changes *a, const Changes *b)
 {
-	const int16_t *const p = (const int16_t *) a, *const q = (const int16_t *) b;
-	for (size_t i = 0; i < sizeof(Changes) / sizeof(*p); i++)
-		if (smaller(p[i], 4095) != smaller(q[i], 4095))
-			return 0;
-	return 1;
+	return !memcmp(a, b, offsetof(Changes, parts));
 }
 
 /* Any bytes are valid levels, if the first one isn't 255. The tables have to find the same ones in them as the
