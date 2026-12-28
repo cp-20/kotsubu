@@ -88,7 +88,7 @@ const tested = {
   }],
   'vp8l-reader': ['The pixels that the decoder of libwebp reads, from random files with everything that the format has', {
     'vp8l-codes.c': 'list_first',
-    'vp8l-symbols.c': 'look_up_places',
+    'vp8l-symbols.c': 'look_up_places four_places missing_colors copy_and_remember',
   }],
   webp: ['The canvases of animations that libwebpdemux draws, and the exact colors of random samples in floating point', {
     'webp-animation.c': 'draw_row',

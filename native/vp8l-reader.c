@@ -149,7 +149,7 @@ cross_tiles(const Transform *t, int y, int count, int h)
 /* In promises: the next rows of the result have their places. */
 #define NEXT_ROWS(r, count) \
 	needs(object(r, sizeof(Vp8lReader)) && VP8L_ROWS_RIGHT(r) && (count) >= 1 && (count) <= VP8L_MOST_ROWS && (r)->y <= (r)->h - (count) && \
-		(r)->y % VP8L_MOST_ROWS == 0) \
+		((r)->alone ? (r)->y % 4 == 0 : (r)->y % VP8L_MOST_ROWS == 0)) \
 	needs(object((r)->rows, (1 + VP8L_MOST_ROWS) * (r)->stride))
 
 /* What rows without gaps mean for the transforms, which count to the last one. This does
@@ -392,6 +392,22 @@ PROMISE(
 
 /* ---- The whole ---- */
 
+/* Find out which rows can repeat the one before without a look at their colors. A prediction adds something else to the same
+ * raw pixels, and the other transforms are the same for all rows of a tile. */
+/* Proof: unwind note_tiles.0:5 */
+static void
+note_tiles(Vp8lReader *r)
+{
+	r->alone = r->kind == VP8L_BGRA;
+	r->tile_rows = VP8L_MOST_SIDE;       /* Only the first row of the picture has none before it. */
+	for (int i = 0; i < r->count; i++) {
+		if (r->transforms[i].kind == PREDICTOR)
+			r->alone = 0;
+		else if (r->transforms[i].kind == CROSS_COLOR)
+			r->tile_rows = 1 << r->transforms[i].shift;
+	}
+}
+
 /* Proof: unwind vp8l_open.0:6 */
 Vp8lReader *
 vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, uint32_t *again, int *status)
@@ -445,20 +461,56 @@ vp8l_open(const uint8_t *data, size_t size, int w, int h, Vp8lKind kind, uint32_
 		vp8l_close(r);
 		return NULL;
 	}
+	note_tiles(r);
 	adds_up(0, 0, 0, main->w);       /* 0 rows have 0 pixels. */
 	return r;
+}
+
+/* Which of these rows of the large picture repeat the one before them? There is a bit for each four. If the raw pixels
+ * are the same, those of the result are, too, because each only depends on its own and on its tile. */
+static uint32_t
+find_repeats(const Vp8lReader *r, int count)
+{
+	const uint32_t rows = r->main->repeats.rows | ~0u << count;
+	uint32_t repeats = 0;
+	for (int i = 0; i < count; i += 4)
+		if ((r->y + i) % r->tile_rows && (rows >> i & 15) == 15)
+			repeats |= 1u << i / 4;
+	return repeats;
+}
+
+/* Read the next rows of the large picture. Returns 0 if the data is damaged. */
+static int
+more_rows(Vp8lReader *r)
+{
+	const int n = r->h - r->y < VP8L_MOST_ROWS ? r->h - r->y : VP8L_MOST_ROWS;
+	r->place = read_picture_rows(&r->bits, r->main, r->y, n);
+	if (r->place < 0 || (r->y + n == r->h && too_far(&r->bits) && !r->lenient))
+		return 0;
+	r->ready = n;
+	r->repeats = r->alone ? find_repeats(r, n) : 0;
+	return 1;
 }
 
 const uint8_t *
 vp8l_rows(Vp8lReader *r, int *count, size_t *stride)
 {
 	Vp8lPicture *const p = r->main;
-	const int n = r->h - r->y < VP8L_MOST_ROWS ? r->h - r->y : VP8L_MOST_ROWS;
-	*count = n;
+	*count = 1;
 	*stride = r->stride;
-	const int place = read_picture_rows(&r->bits, p, r->y, n);
-	if (place < 0 || (r->y + n == r->h && too_far(&r->bits) && !r->lenient))
+	if (!r->ready && !more_rows(r))
 		return NULL;
+	const int repeated = r->repeats & 1, fours = __builtin_ctz(repeated ? ~r->repeats : r->repeats | 1 << VP8L_MOST_ROWS / 4);
+	const int n = 4 * fours < r->ready ? 4 * fours : r->ready, place = r->place;
+	*count = n;
+	r->repeats >>= fours;
+	r->ready -= n;
+	r->place += (has_green(p) ? 1 : 4) * product(n, p->w);
+	if (repeated) {
+		*stride = 0;
+		r->y += n;
+		return r->newest;
+	}
 	const uint8_t *const pixels = p->pixels + place;
 	const uint8_t *rows = r->rows;
 	/* The large picture can have the levels already, or the numbers of them. */
@@ -476,6 +528,7 @@ vp8l_rows(Vp8lReader *r, int *count, size_t *stride)
 		rows += r->stride;
 	}
 	r->y += n;
+	r->newest = rows + start_of_row(n - 1, *stride);
 	return rows;
 }
 

@@ -146,7 +146,7 @@ read_all(File f, const WebpPicture *p, Taken *t)
 	while (!status && r.y < r.h) {
 		const uint8_t *const rows = webp_rows(&r, &count);
 		if (rows)
-			take(t, rows, r.stride, count);
+			take(t, rows, r.step, count);
 		else
 			status = 422;
 	}

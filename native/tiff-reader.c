@@ -349,8 +349,8 @@ PROMISE(
 	needs(ZLIB_TABLES_RIGHT)
 	with_reader(needs, r, r->t)
 	needs(WEBP_PART(r, r->t))
-	needs(count >= 0 && count <= 1 << 14 && stride >= 4 * r->t->part_w && stride <= 1 << 16)
-	needs(object(rows, PRODUCT(count, stride)))
+	needs(count >= 0 && count <= 1 << 14 && (stride == 0 || stride >= 4 * r->t->part_w) && stride <= 1 << 16)
+	needs(object(rows, stride ? PRODUCT(count, stride) : 4 * r->t->part_w))
 	writes(ZLIB_TABLES)
 	writes(r->first, r->y, READER_CHANGES(r); RESULT_CHANGES(r))
 	gives(ZLIB_TABLES_RIGHT)
@@ -407,7 +407,7 @@ PROMISE(
 		int count;
 		const uint8_t *const rows = webp_rows(&webp, &count);
 		if (rows)
-			take_webp_rows(r, rows, webp.stride, count);
+			take_webp_rows(r, rows, webp.step, count);
 	}
 	webp_finish(&webp);
 	return webp.open ? 0 : 422;

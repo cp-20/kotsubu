@@ -124,7 +124,7 @@ int
 webp_start(WebpReader *r, const uint8_t *file, size_t size, const WebpPicture *p, uint32_t *again)
 {
 	(void) again;
-	*r = (WebpReader) { .file = file, .size = size, .stride = 4 * p->w, .room = WEBP_MOST_ROWS };
+	*r = (WebpReader) { .file = file, .size = size, .stride = 4 * p->w, .step = 4 * p->w, .room = WEBP_MOST_ROWS };
 	r->rows = WebPDecodeBGRA(file, p->data.size, &r->w, &r->h);
 	r->open = r->rows != NULL;
 	return r->open ? 0 : 422;

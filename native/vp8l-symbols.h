@@ -239,6 +239,17 @@ typedef struct {
 	uint32_t group;              /* where the tables of the group begin */
 } Segment;
 
+/* Only copies with so many pixels say something about rows. */
+enum { ROW_COPY = 256 };
+
+/* Which rows are the same as the one above them? Copies tell it, without a look at the pixels. All places are bytes. */
+typedef struct {
+	uint32_t size;               /* of a row */
+	uint32_t first;              /* where the next rows begin */
+	uint32_t from, to;           /* Each pixel between them is the same as the one above it. */
+	uint32_t rows;               /* a bit for each of the next rows */
+} Repeats;
+
 /* What a loop reads and writes */
 typedef struct {
 	const uint8_t *data;
@@ -250,6 +261,7 @@ typedef struct {
 	/* The place of a color in the cache is a product, shifted by `cache_shift`, plus 1.
 	 * The entry 0 is always 0. */
 	uint32_t *cache;
+	Repeats *repeats;
 } Buffers;
 
 typedef struct {
@@ -467,3 +479,6 @@ enum { FINISHED, OUT_OF_BITS, DAMAGED, UNUSUAL };
 /* Proof: separate; cases OPAQUE:1 */
 int read_loop(Symbols *s, const Buffers *b, uint32_t until, Style style, int bits)
 LOOP_PROMISE(s, b, until, style, bits);
+
+/* Note the rows between r->from and r->to, as far as they belong to the next ones. */
+void note_repeated_rows(Repeats *r);

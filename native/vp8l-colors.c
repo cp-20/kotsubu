@@ -40,6 +40,17 @@ with_green(vec v)
 	return wasm_i8x16_add(v, pick8(v, 1, -1, 1, -1, 5, -1, 5, -1, 9, -1, 9, -1, 13, -1, 13, -1));
 }
 
+/* All that the first step does */
+INLINE vec
+changed(vec v, vec from_green, vec from_red, int cross, int reorder, Last last)
+{
+	if (reorder)
+		v = reordered(v);
+	if (cross)
+		v = crossed(v, from_green, from_red);
+	return last == NEGATE ? wasm_i8x16_sub(wasm_i32x4_const_splat(0), v) : last == ADD_GREEN ? with_green(v) : v;
+}
+
 INLINE void
 first_step(uint8_t *to, size_t stride, const uint8_t *from, size_t from_stride, int w, int y, int count, const CrossTiles *cross, int reorder, Last last)
 PROMISE(
@@ -68,20 +79,35 @@ PROMISE(
 				if (x + (1 << cross->shift) < w)
 					end = x + (1 << cross->shift);
 			}
+			/* Most of a screenshot is predicted without any difference, and 0 stays 0. Photos have the other loops. */
+			for (; cross && !reorder && x + 16 <= end; x += 16)
+			LOOP(
+				writes(x, whole(to))
+				keeps(x >= entered(x) && x <= end && x % 4 == 0)
+				lessens(end - x)
+			)
+			{
+				const uint8_t *const p = in + 4 * (size_t) x;
+				uint8_t *const q = out + 4 * (size_t) x;
+				vec a = wasm_v128_load(p), b = wasm_v128_load(p + 16), c = wasm_v128_load(p + 32), d = wasm_v128_load(p + 48);
+				if (wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)))) {
+					a = changed(a, from_green, from_red, 1, 0, last);
+					b = changed(b, from_green, from_red, 1, 0, last);
+					c = changed(c, from_green, from_red, 1, 0, last);
+					d = changed(d, from_green, from_red, 1, 0, last);
+				}
+				wasm_v128_store(q, a);
+				wasm_v128_store(q + 16, b);
+				wasm_v128_store(q + 32, c);
+				wasm_v128_store(q + 48, d);
+			}
 			for (; x < end; x += 4)
 			LOOP(
 				writes(x, whole(to))
 				keeps(x >= entered(x) && x < end + 4 && x % 4 == 0)
 				lessens(end + 4 - x)
 			)
-			{
-				vec v = wasm_v128_load(in + 4 * (size_t) x);
-				if (reorder)
-					v = reordered(v);
-				if (cross)
-					v = crossed(v, from_green, from_red);
-				wasm_v128_store(out + 4 * (size_t) x, last == NEGATE ? wasm_i8x16_sub(zero, v) : last == ADD_GREEN ? with_green(v) : v);
-			}
+				wasm_v128_store(out + 4 * (size_t) x, changed(wasm_v128_load(in + 4 * (size_t) x), from_green, from_red, !!cross, reorder, last));
 		}
 	}
 }

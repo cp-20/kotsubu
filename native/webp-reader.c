@@ -137,6 +137,7 @@ webp_rows(WebpReader *r, int *count)
 	if (IS_LOSSLESS(r)) {
 		size_t stride;
 		const uint8_t *const rows = vp8l_rows(r->lossless, count, &stride);
+		r->step = (int) stride;
 		r->opaque = vp8l_opaque(r->lossless);
 		if (rows)
 			r->y += *count;
@@ -165,7 +166,7 @@ start_lossless(WebpReader *r, const uint8_t *data, size_t size, uint32_t *again)
 	r->lossless = vp8l_open(data, size, r->w, r->h, VP8L_BGRA, again, &status);
 	if (!status) {
 		r->rows = r->lossless->rows;
-		r->stride = (int) r->lossless->stride;
+		r->step = r->stride = (int) r->lossless->stride;
 		r->room = WEBP_LOSSLESS_ROOM;
 	}
 	return status;
@@ -175,7 +176,7 @@ static int
 start_lossy(WebpReader *r, const WebpPicture *p, uint32_t *again)
 {
 	int status = 0;
-	r->stride = 4 * r->w;
+	r->step = r->stride = 4 * r->w;
 	r->room = WEBP_MOST_ROWS;
 	r->alpha = ALPHA_PICTURE(p) ? alpha_open(r->file + p->alpha.at, p->alpha.size, r->w, r->h, WEBP_MOST_ROWS, again, &status) : NULL;
 	if (status)

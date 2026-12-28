@@ -76,6 +76,7 @@ typedef struct {
 	Symbols symbols;
 	Segment *segments;           /* of a row */
 	int line;                    /* the line of tiles that has these segments */
+	Repeats repeats;
 } Vp8lPicture;
 
 /* ---- In promises ---- */

@@ -317,8 +317,8 @@ static void
 take_webp(WebpRows *t, const uint8_t *rows, int stride, int count)
 PROMISE(
 	TAKES_ROWS(needs, t)
-	needs(count >= 1 && count <= WEBP_MOST_ROWS && count <= WHOLE_H(t) - t->y && stride >= 4 * WHOLE_W(t) && stride <= 1 << 16)
-	needs(object(rows, PRODUCT(count, stride)))
+	needs(count >= 1 && count <= WEBP_MOST_ROWS && count <= WHOLE_H(t) - t->y && (stride == 0 || stride >= 4 * WHOLE_W(t)) && stride <= 1 << 16)
+	needs(object(rows, stride ? PRODUCT(count, stride) : 4 * WHOLE_W(t)))
 	writes(TAKES_CHANGES(t))
 	gives(t->y == before(t->y) + count && TAKES_STATE(t))
 )
@@ -369,8 +369,8 @@ take_part(WebpRows *t, const uint8_t *rows, int stride, int count)
 PROMISE(
 	TAKES_ROWS(needs, t)
 	needs(object(t->row, 4 * WHOLE_W(t)))
-	needs(count >= 1 && count <= WEBP_MOST_ROWS && count <= WHOLE_H(t) - t->y && stride >= 4 * t->part.w && stride <= 1 << 16)
-	needs(object(rows, PRODUCT(count, stride)))
+	needs(count >= 1 && count <= WEBP_MOST_ROWS && count <= WHOLE_H(t) - t->y && (stride == 0 || stride >= 4 * t->part.w) && stride <= 1 << 16)
+	needs(object(rows, stride ? PRODUCT(count, stride) : 4 * t->part.w))
 	writes(whole(t->row), TAKES_CHANGES(t))
 	gives(t->y == before(t->y) + count && TAKES_STATE(t))
 )
@@ -414,13 +414,14 @@ PROMISE(
 	{
 		int count;
 		const uint8_t *const rows = webp_rows(&r, &count);
-		for (int i = 0; rows && t->look && !r.opaque && i < count; i++)
+		/* Repeated rows have the same bits as the one before. */
+		for (int i = 0; rows && t->look && !r.opaque && r.step && i < count; i++)
 		COUNTS(i, count, t->all)
-			t->all &= common_bits((const uint32_t *) (rows + line_start(i, count, r.stride)), t->part.w);
+			t->all &= common_bits((const uint32_t *) (rows + line_start(i, count, r.step)), t->part.w);
 		if (rows && t->row)
-			take_part(t, rows, r.stride, count);
+			take_part(t, rows, r.step, count);
 		else if (rows)
-			take_webp(t, rows, r.stride, count);
+			take_webp(t, rows, r.step, count);
 	}
 	webp_finish(&r);
 	return r.open ? 0 : 422;

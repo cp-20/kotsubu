@@ -1357,6 +1357,117 @@ PROMISE(
  * memory in front of the copy, there was a lap. Then more pixels than the longest copy were kept, so it ends in front of them. */
 #define COPY_KNOWN(out, count, distance, lap) ((distance) >= 1 && ((distance) <= (out) || ((count) <= (out) && (distance) < (lap))))
 /* Each byte is the one that is `distance` in front of it. Behind a lap, that one is still at its old place. */
+/* Four colors of the cache, whose places in bytes have 16 bits each */
+INLINE vec
+four_places(const uint32_t *colors, uint64_t at)
+{
+	const uint8_t *const first = (const uint8_t *) colors;
+	const uint32_t low = at, high = at >> 32;
+	const vec a = wasm_v128_load32_zero(first + (low & 0xffff)), b = wasm_v128_load32_lane(first + (low >> 16), a, 1);
+	return wasm_v128_load32_lane(first + (high >> 16), wasm_v128_load32_lane(first + (high & 0xffff), b, 2), 3);
+}
+
+/* Which of 16 colors aren't in the cache? */
+INLINE uint32_t
+missing_colors(const uint32_t *cache, vec a, vec b, vec c, vec d, int shift)
+{
+	const vec factor = SPLAT32(0x1e35a7bd), most = SPLAT32(4 * 2047);
+#define PLACE_FOR(v) wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_mul(v, factor), shift - 2), most)
+	const vec ab = wasm_u16x8_narrow_i32x4(PLACE_FOR(a), PLACE_FOR(b)), cd = wasm_u16x8_narrow_i32x4(PLACE_FOR(c), PLACE_FOR(d));
+#undef PLACE_FOR
+	const vec e = wasm_i32x4_eq(a, four_places(cache + 1, wasm_i64x2_extract_lane(ab, 0))), f = wasm_i32x4_eq(b, four_places(cache + 1, wasm_i64x2_extract_lane(ab, 1)));
+	const vec g = wasm_i32x4_eq(c, four_places(cache + 1, wasm_i64x2_extract_lane(cd, 0))), h = wasm_i32x4_eq(d, four_places(cache + 1, wasm_i64x2_extract_lane(cd, 1)));
+	return wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(e, f), wasm_i16x8_narrow_i32x4(g, h))) ^ 0xffff;
+}
+
+/* copy_part() and remember_copy() in one loop, for pixels with four bytes that come from at least 64 bytes before. Most of
+ * them are the same as the one on their left, and almost all others are still in the cache. The loops are faster if this isn't a
+ * part of them. */
+STEP uint32_t
+copy_and_remember(uint32_t *cache, uint8_t *pixels, uint32_t out, uint32_t from, uint32_t count, uint32_t distance, uint32_t before_, int shift, uint32_t room PLACES)
+{
+	const uint32_t most = distance - (out - before_), end = count < most ? count : most;
+	const uint8_t *const source = pixels + from;
+	uint8_t *const to = pixels + out;
+	uint32_t fresh = before_, i = 0;
+	/* Nothing is known about the first one. */
+	vec left = wasm_v128_not(wasm_v128_load32_splat(source));
+	do {
+		const vec a = wasm_v128_load(source + i), b = wasm_v128_load(source + i + 16), c = wasm_v128_load(source + i + 32), d = wasm_v128_load(source + i + 48);
+		wasm_v128_store(to + i, a);
+		wasm_v128_store(to + i + 16, b);
+		wasm_v128_store(to + i + 32, c);
+		wasm_v128_store(to + i + 48, d);
+#define AS_LEFT(left, v) wasm_i32x4_eq(v, wasm_i32x4_shuffle(left, v, 3, 4, 5, 6))
+		const vec same = wasm_v128_and(wasm_v128_and(AS_LEFT(left, a), AS_LEFT(a, b)), wasm_v128_and(AS_LEFT(b, c), AS_LEFT(c, d)));
+#undef AS_LEFT
+		left = d;
+		if (!wasm_i8x16_all_true(same)) {
+			const uint32_t more = (end - i) / 4, inside = more < 16 ? (1u << more) - 1 : 0xffff;
+			const uint32_t bad = missing_colors(cache, a, b, c, d, shift) & inside;
+			/* A color that replaces another one can make a later one of these 16 missing, too. */
+			if (bad)
+				fresh = remember_some(cache, pixels, out + i, inside & -(bad & -bad), out + end, fresh, 0, shift, 0);
+		}
+		i += 64;
+	} while (i < end);
+	if (i < count)
+		copy_part(pixels, out + i, from + i, count - i, room THESE_PLACES);
+	if (fresh != before_)
+		for (i = end; i < count; i += 64)
+			fresh = remember_some(cache, pixels, out + i, color_changes(to + i), out + count, fresh, 0, shift, 0);
+	return fresh;
+}
+
+/* Copy so many bytes, and put their colors into the cache. Returns the new l->fresh. */
+INLINE uint32_t
+copy_bytes(const Symbols *s, uint8_t *pixels, uint32_t *cache, uint32_t out, uint32_t from, uint32_t count, uint32_t distance, uint32_t fresh, Style style PLACES)
+{
+	const uint32_t room = PIXELS_ROOM(s) + BYTES_BEHIND;
+	const int unsure = CACHED(style) && distance > out - fresh;
+	if (style == COLORS_AND_CACHE && unsure && distance >= 64)
+		return copy_and_remember(cache, pixels, out, from, count, distance, fresh, s->cache_shift, room THESE_PLACES);
+	if (distance >= 16)
+		copy_part(pixels, out, from, count, room THESE_PLACES);
+	else
+		repeat_part(pixels, out, from, count, distance, room THESE_PLACES);
+	return unsure ? remember_copy(s, cache, pixels, out, count, distance, fresh, ONE_BYTE(style)) : fresh;
+}
+
+/* ---- Repeated rows ---- */
+
+void
+note_repeated_rows(Repeats *r)
+{
+	for (uint32_t i = 0; i < 16; i++) {
+		const uint32_t start = r->first + i * r->size;
+		if (start + r->size > r->to)
+			break;
+		r->rows |= (uint32_t) (start >= r->from) << i;
+	}
+}
+
+/* Each of these pixels is a copy of the one above it, or all of them are copies of a single one. */
+INLINE void
+note_repeats(Repeats *r, uint32_t out, uint32_t count, uint32_t distance)
+{
+	const uint32_t from = distance == r->size ? out : out - distance + r->size;
+	if (from >= out + count)
+		return;
+	if (from > r->to)
+		r->from = from;
+	r->to = out + count;
+	note_repeated_rows(r);
+}
+
+/* The same as copy_bytes(), for such pixels. This is a function of its own to keep the loops short. */
+STEP uint32_t
+copy_repeats(const Symbols *s, uint8_t *pixels, uint32_t *cache, Repeats *repeats, uint32_t out, uint32_t from, uint32_t count, uint32_t distance, uint32_t fresh, Style style PLACES)
+{
+	note_repeats(repeats, out, count, distance);
+	return copy_bytes(s, pixels, cache, out, from, count, distance, fresh, style THESE_PLACES);
+}
+
 #define PUT_RIGHT(old, pixels, out, count, distance, lap) (any_pixel < 0 || any_source < 0 || (uint32_t) any_pixel < (out) || (uint32_t) any_pixel - (out) >= (count) || \
 	((distance) <= (out) ? (uint32_t) any_source != (uint32_t) any_pixel - (distance) || (pixels)[any_pixel] == (pixels)[any_source] : \
 		(uint32_t) any_source != (uint32_t) any_pixel + ((lap) - (distance)) || (pixels)[any_pixel] == old((pixels)[any_source])))
@@ -1386,16 +1497,14 @@ PROMISE(
 	const uint32_t out = l->out;
 	if (count - 1 >= 4 * LONGEST_COPY || count > s->end - out || distance > out + s->lap)
 		return DAMAGED;
-	const uint32_t from = distance > out ? out + s->lap - distance : out - distance, room = PIXELS_ROOM(s) + BYTES_BEHIND;
+	const uint32_t from = distance > out ? out + s->lap - distance : out - distance;
 #ifdef CBMC
 	const uint32_t here = OLD_PLACE(style, s->gone), behind = here + s->lap;
 #endif
-	if (distance >= 16)
-		copy_part(b->pixels, out, from, count, room THESE_PLACES);
+	if (count >= ROW_COPY * PIXEL_SIZE(style) && (distance == b->repeats->size || distance == PIXEL_SIZE(style)))
+		l->fresh = copy_repeats(s, b->pixels, b->cache, b->repeats, out, from, count, distance, l->fresh, style THESE_PLACES);
 	else
-		repeat_part(b->pixels, out, from, count, distance, room THESE_PLACES);
-	if (CACHED(style) && distance > out - l->fresh)
-		l->fresh = remember_copy(s, b->cache, b->pixels, out, count, distance, l->fresh, ONE_BYTE(style));
+		l->fresh = copy_bytes(s, b->pixels, b->cache, out, from, count, distance, l->fresh, style THESE_PLACES);
 	l->out = out + count;
 	return FINISHED;
 }

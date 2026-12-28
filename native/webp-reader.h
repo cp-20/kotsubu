@@ -23,7 +23,8 @@ typedef struct {
 	int w, h, y;                 /* the next row */
 	int opaque;                  /* Are all rows before y opaque? 0 if only a look at them can tell. */
 	int open;                    /* Could there be more rows? Not if something was damaged. */
-	int stride;                  /* from one row to the next, in bytes */
+	int stride;                  /* from one row to the next in memory, in bytes */
+	int step;                    /* The same for the last rows that came, or 0 if they all repeat the row before them. */
 	int room;                    /* how many rows have a place in memory: */
 	uint8_t *rows;
 	/* Only webp-reader.c uses the rest. In proofs, other files can't even see it. */
@@ -43,7 +44,7 @@ typedef struct {
 #define WEBP_ROOM(r) (((r)->room == WEBP_LOSSLESS_ROOM ? (int) WEBP_LOSSLESS_ROOM : (int) WEBP_MOST_ROWS) * (r)->stride)
 /* The rows that come together begin at the first or the second one in memory. */
 #define WEBP_FIRST_ROWS(r) ((r)->room == WEBP_LOSSLESS_ROOM ? (r)->stride : 0)
-#define WEBP_CHANGES(r) (r)->y, (r)->opaque, (r)->open, whole((r)->rows)
+#define WEBP_CHANGES(r) (r)->y, (r)->step, (r)->opaque, (r)->open, whole((r)->rows)
 #ifndef INSIDE_WEBP_READER
 #define WEBP_PARTS(so, r, when) so(!(when) || object((r)->rows, WEBP_ROOM(r)))
 #define WEBP_PARTS_CHANGE(r) WEBP_CHANGES(r)
@@ -68,7 +69,7 @@ PROMISE(
 	WEBP_PARTS(gives, r, !returned)
 );
 
-/* The next rows of BGRA pixels, which are there until the next call. NULL if the data is
+/* The next rows of BGRA pixels, `step` bytes apart, which are there until the next call. NULL if the data is
  * damaged, and then nothing else may be asked for, nor after the last row.
  * Proof: cases FOR_KIND:4; separate */
 const uint8_t *webp_rows(WebpReader *r, int *count)
@@ -77,7 +78,8 @@ PROMISE(
 	needs(object(r->file, r->size) && r->size <= 1 << 28 && WEBP_OPEN(r) && r->y < r->h)
 	WEBP_PARTS(needs, r, 1)
 	writes(*count, WEBP_PARTS_CHANGE(r))
-	gives(returned == NULL ? !r->open : within(r->rows, returned, r->rows + WEBP_FIRST_ROWS(r)))
+	gives(returned == NULL ? !r->open : within(r->rows, returned, r->rows + (r->step ? WEBP_FIRST_ROWS(r) : VP8L_MOST_ROWS * r->stride)))
+	gives(returned == NULL || r->step == r->stride || (r->step == 0 && r->room == WEBP_LOSSLESS_ROOM))
 	gives(returned == NULL || (*count >= 1 && *count <= WEBP_MOST_ROWS && r->y == before(r->y) + *count && WEBP_OPEN(r)))
 	gives(returned == NULL || PRODUCT(*count, r->stride) <= WEBP_ROOM(r) - WEBP_FIRST_ROWS(r))
 	gives(returned == NULL || WEBP_PARTS_STATE(r))

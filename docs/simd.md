@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-798 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+802 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all samples](#proven-for-all-samples) | 504 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 222 | The same |
+| [Proven for all samples](#proven-for-all-samples) | 505 | Wrong pixels, or a file that nobody can read |
+| [Compared with exact models](#compared-with-exact-models) | 225 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 53 | A larger file, more time, or losses that aren't needed |
 
@@ -69,7 +69,7 @@ granted about the inputs, and which code makes sure of that.
 | [vp8/smooth.h](../native/vp8/smooth.h): `smoothing_of`, `difference`, `largest_step`, `look_at_seam`, `eighth`, `smooth_inner`, `smooth_outer`, `smooth_lines`, `turn`, `turn_block`, `turn_half`, `turn_brightness`, `turn_colors`, `load_columns`, `store_columns`, `put_plain`, `put_smoothed` | `lossy_limits`, `lossy_seam`, `lossy_placed`, `lossy_columns`, `lossy_turned` |
 | [vp8/tokens.h](../native/vp8/tokens.h): `stretched`, `split`, `put_answers`, `place_of`, `make_small`, `make_large` | `lossy_answers`, `lossy_answers2`, `lossy_put` |
 | [vp8l-any.c](../native/vp8l-any.c): `spread`, `average`, `halved`, `gradient`, `half_gradient`, `difference`, `nearer`, `less_green`, `rest`, `beside`, `is_opaque`, `predict_left`, `predict_above`, `predict_average`, `predict_nearer`, `predict_gradient`, `predict_half`, `less_related`, `relate_tile`, `limited`, `sum16`, `survey_tile`, `equal_pixels`, `less_green_row`, `less_green_all`, `rest_of` | `lossless_items`, `lossless_tile`, `lossless_surveyed`, `lossless_green`, `lossless_rest`, `lossless_related`, `lossless_equal` |
-| [vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green` | `lossless_crossed`, `lossless_green_added`, `lossless_green_only`, `lossless_subtracted`, `lossless_palette`, `lossless_levels`, `lossless_kept` |
+| [vp8l-colors.c](../native/vp8l-colors.c): `crossed`, `reordered`, `with_green`, `changed`, `first_step`, `take_green`, `subtract_colors`, `add_green`, `sixteen_numbers`, `few_colors`, `many_colors`, `few_levels`, `keep_green` | `lossless_crossed`, `lossless_green_added`, `lossless_green_only`, `lossless_subtracted`, `lossless_palette`, `lossless_levels`, `lossless_kept` |
 | [vp8l-predict.c](../native/vp8l-predict.c): `difference`, `half`, `predicted`, `pixels`, `add_left_pixels`, `add_row_above`, `transpose`, `slanted`, `copy_steps`, `four_steps`, `wave`, `copy_pixel`, `undo_tiles` | `lossless_predicted` |
 | [vp8l-symbols.c](../native/vp8l-symbols.c): `load_vector`, `store_vector`, `repeat_part`, `changes`, `color_changes` | `lossless_repeated`, `lossless_changes` |
 | [vp8l-writer.c](../native/vp8l-writer.c): `compare_bytes`, `compare_pixels` | `lossless_mask` |
@@ -99,7 +99,7 @@ which sanitizers can check.
 | [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
 | [tiff-lzw.c](../native/tiff-lzw.c): `put_string`, `read_batches`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/tokens.h](../native/vp8/tokens.h): `level_tables`, `read_quickly` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
-| [vp8l-codes.c](../native/vp8l-codes.c): `list_first`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `look_up_places` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
+| [vp8l-codes.c](../native/vp8l-codes.c): `list_first`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `look_up_places`, `four_places`, `missing_colors`, `copy_and_remember` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |
 | [webp-animation.c](../native/webp-animation.c): `draw_row`<br>[vp8/pixels.c](../native/vp8/pixels.c): `own_colors`, `vp8_colored_pixels` | [webp.c](../native/test/webp.c) | The canvases of animations that libwebpdemux draws, and the exact colors of random samples in floating point |
 | [lanczos.c](../native/lanczos.c): `lanczos`, `short_kernel`, `kernel_values`, `correct_ends`, `weigh_samples`, `lanczos_table` | [weights.c](../native/test/weights.c) | The kernels in floating point |
 | [jpeg-wide.c](../native/jpeg-wide.c): `store`, `usual_samples` | [wide.c](../native/test/wide.c) | The sums of cosines in ITU-T T.81 |

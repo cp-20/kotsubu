@@ -135,10 +135,12 @@ all_opaque(const uint8_t *p, int n, const Adding *k)
 #define BEHIND(n) ((n) == 2 ? 0 : -(n) & 3)
 
 /* Add n pixels of a row to each block, or colors of two rows which are `step` bytes apart.
- * Sums with alpha get the products of a row without the last bits, rounded once. */
+ * Sums with alpha get the products of a row without the last bits, rounded once. Those of colors can be `new`: then nothing
+ * is in their places yet. */
 INLINE void
-add_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)
+add_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits, int new)
 {
+	const vec old = wasm_i16x8_splat(new ? 0 : -1);
 	const Adding k = { FIRST_TWO, LAST_TWO, FIRST_ALPHA, LAST_ALPHA, SPLAT32(0xff000000), SPLAT16(-32768), SPLAT16(1),
 		KEPT8(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15),
 		(n & 3) == 1 ? KEPT8(0, -1, -1, -1, 1, -1, -1, -1, 2, -1, -1, -1, 3, -1, -1, -1)
@@ -190,7 +192,7 @@ add_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int
 			else /* Colors times 255 = 256 - 1, rounded like the products */
 				sum = wasm_i16x8_sub(wasm_i16x8_shl(sum, 8 - bits), wasm_u16x8_shr(wasm_i16x8_add(sum, k.less), bits));
 		}
-		wasm_v128_store(sums, wasm_i16x8_add(wasm_v128_load(sums), sum));
+		wasm_v128_store(sums, wasm_i16x8_add(alpha ? wasm_v128_load(sums) : wasm_v128_and(wasm_v128_load(sums), old), sum));
 	}
 }
 
@@ -198,7 +200,7 @@ add_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int
 #define MOST_BLOCK_PAIRS (MOST_SAMPLES / 4)
 #define ADDS_BLOCKS(name, side, alpha) \
 	STEP void \
-	name(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int bits) \
+	name(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int bits, int new) \
 	PROMISE( \
 		needs(n >= 2 && n <= MOST_BLOCK && (side) == n && pairs >= 0 && pairs <= MOST_BLOCK_PAIRS && step <= 1 << 16) \
 		needs(object(row, step + 8 * n * pairs + 4 * BEHIND(n)) && object(sums, 16 * pairs) && bits >= 2 && bits <= 7) \
@@ -207,9 +209,9 @@ add_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int
 	{ \
 		(void) n; \
 		if (step && !(alpha)) \
-			add_blocks(row, step, sums, side, pairs, alpha, bits); \
+			add_blocks(row, step, sums, side, pairs, alpha, bits, new); \
 		else \
-			add_blocks(row, 0, sums, side, pairs, alpha, bits); \
+			add_blocks(row, 0, sums, side, pairs, alpha, bits, new); \
 	}
 ADDS_BLOCKS(add_blocks_of_two, 2, 0)
 ADDS_BLOCKS(add_blocks_of_three, 3, 0)
@@ -220,7 +222,7 @@ ADDS_BLOCKS(add_clear_blocks_of_three, 3, 1)
 ADDS_BLOCKS(add_any_clear_blocks, n, 1)
 
 static void
-add_pairs_of_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)
+add_pairs_of_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits, int new)
 PROMISE(
 	needs(n >= 2 && n <= MOST_BLOCK && pairs >= 0 && pairs <= MOST_BLOCK_PAIRS && step <= 1 << 16)
 	needs(object(row, step + 8 * n * pairs + 4 * BEHIND(n)) && object(sums, 16 * pairs) && bits >= 2 && bits <= 7)
@@ -229,20 +231,20 @@ PROMISE(
 {
 	if (alpha) {
 		if (n == 2)
-			add_clear_blocks_of_two(row, step, sums, n, pairs, bits);
+			add_clear_blocks_of_two(row, step, sums, n, pairs, bits, new);
 		else if (n == 3)
-			add_clear_blocks_of_three(row, step, sums, n, pairs, bits);
+			add_clear_blocks_of_three(row, step, sums, n, pairs, bits, new);
 		else
-			add_any_clear_blocks(row, step, sums, n, pairs, bits);
+			add_any_clear_blocks(row, step, sums, n, pairs, bits, new);
 	}
 	else if (n == 2)
-		add_blocks_of_two(row, step, sums, n, pairs, bits);
+		add_blocks_of_two(row, step, sums, n, pairs, bits, new);
 	else if (n == 3)
-		add_blocks_of_three(row, step, sums, n, pairs, bits);
+		add_blocks_of_three(row, step, sums, n, pairs, bits, new);
 	else if (n == 4)
-		add_blocks_of_four(row, step, sums, n, pairs, bits);
+		add_blocks_of_four(row, step, sums, n, pairs, bits, new);
 	else
-		add_any_blocks(row, step, sums, n, pairs, bits);
+		add_any_blocks(row, step, sums, n, pairs, bits, new);
 }
 
 /* Add the first n pixels of a row to a block which lacks some columns: the mean of those that it
@@ -301,7 +303,7 @@ PROMISE(
 		if (step)
 			memcpy(&whole[1][n * i], row + step + 4 * start, 4 * n);
 	}
-	add_pairs_of_blocks((const uint8_t *) whole, step ? sizeof(whole[0]) : 0, sums + 4 * block, n, pairs, s->alpha, s->block.bits);
+	add_pairs_of_blocks((const uint8_t *) whole, step ? sizeof(whole[0]) : 0, sums + 4 * block, n, pairs, s->alpha, s->block.bits, 0);
 }
 
 /* These blocks lack some rows, and have only so many. Their means count for all rows. */
@@ -318,9 +320,10 @@ PROMISE(
 		sums[i] = (2 * s->block.h * (sums[i] + start) + there) / (2 * there) - start;
 }
 
-/* Add a source row to the blocks below it, or two opaque ones which are `step` bytes apart. */
+/* Add a source row to the blocks below it, or two opaque ones which are `step` bytes apart. If the sums are `new`, their places
+ * can have anything. */
 static void
-add_to_blocks(const Strips *s, const uint8_t *row, size_t step, int16_t *sums)
+add_to_blocks(const Strips *s, const uint8_t *row, size_t step, int16_t *sums, int new)
 PROMISE(
 	needs(STRIPS_BLOCKS(s) && s->block.w >= 2 && step <= 1 << 16)
 	needs(object(row, step + 4 * s->w) && object(sums, BLOCK_ROW(s)))
@@ -333,10 +336,14 @@ PROMISE(
 	if (s->w - (n * last - out) < BEHIND(n))
 		last -= 2;
 	last = between(first, last, blocks);
+	if (new && first)
+		memset(sums, 0, 16);
+	if (new && last < blocks)
+		memset(sums + 4 * last, 0, 2 * (BLOCK_ROW(s) / 2 - 4 * last));
 	if (first)
 		add_few_blocks(s, row, step, sums, 0, 1);
 	if (first < last)
-		add_pairs_of_blocks(row + 4 * (n * first - out), step, sums + 4 * first, n, (last - first) / 2, s->alpha, bits);
+		add_pairs_of_blocks(row + 4 * (n * first - out), step, sums + 4 * first, n, (last - first) / 2, s->alpha, bits, new);
 	if (last < blocks)
 		add_few_blocks(s, row, step, sums, last, between(1, (blocks + 1 - last) / 2, 2));
 }
@@ -1555,13 +1562,14 @@ PROMISE(
 	return (Window) { start, start + between(1, block_start(s->h, h, s->down.from, line + 1) - start, h) };
 }
 
+/* Sums with alpha begin here. */
 static void
-start_sums(int16_t *sums, uint32_t n, int alpha)
+start_sums(int16_t *sums, uint32_t n)
 PROMISE(needs(n >= 8 && n % 8 == 0 && n <= 4 * MOST_SAMPLES && object(sums, 2 * n)) writes(whole(sums)))
 {
 	for (uint32_t x = 0; x < n; x += 8)
 	LOOP(writes(x, whole(sums)) keeps(x <= n && x % 8 == 0) lessens(n - x))
-		wasm_v128_store(sums + x, wasm_i16x8_splat(alpha ? -32768 : 0));
+		wasm_v128_store(sums + x, wasm_i16x8_splat(-32768));
 }
 
 /* What changes with source rows for blocks */
@@ -1582,14 +1590,14 @@ PROMISE(
 	const Window all = rows_of(s, s->seen);
 	const int height = all.end - all.start, left = between(1, height - s->added, height), n = count < left ? count : left;
 	int16_t *const sums = s->wide + size / 2 * (1 + s->pending);
-	if (!s->added)
-		start_sums(sums, size / 2, s->alpha);
+	if (!s->added && s->alpha)
+		start_sums(sums, size / 2);
 	for (int i = 0; i < n; i++)
 	COUNTS(i, n, whole(s->wide))
 	{
 		/* Without a stride, all rows are the same. */
 		const int both = i + 1 < n && stride && !s->alpha;
-		add_to_blocks(s, rows + row_offset(i, count, stride), both ? stride : 0, sums);
+		add_to_blocks(s, rows + row_offset(i, count, stride), both ? stride : 0, sums, !s->alpha && !s->added && !i);
 		i += both;
 	}
 	s->added += n;
@@ -1662,7 +1670,9 @@ PROMISE(
 			i += add_blocks_of(s, rows + row_offset(i, n, stride), stride, n - i);
 		}
 	}
-	memcpy(s->last, rows + row_offset(n - 1, n, stride), 4 * s->w);
+	/* It's there already if all of these rows are the same as the one before them. */
+	if (equal[n - 1] < n)
+		memcpy(s->last, rows + row_offset(n - 1, n, stride), 4 * s->w);
 	s->fed += n;
 	if (s->pending && s->fed == s->h)
 		take_lines(s);

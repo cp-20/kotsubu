@@ -44,6 +44,13 @@ typedef struct {
 	 * the next ones */
 	uint8_t *rows;
 	size_t stride;
+	/* Rows of the large picture that are still to come, and the byte where they begin */
+	int ready, place;
+	/* A bit for each four of them: do they all repeat the row before them? That is only asked if no pixel depends
+	 * on another row, and not where new tiles begin, one line of which has so many rows. */
+	int alone, tile_rows;
+	uint32_t repeats;
+	const uint8_t *newest;       /* the last row of the result that isn't a repeated one */
 } Vp8lReader;
 
 /* In promises: the transform i, if there are so many, */
@@ -61,14 +68,15 @@ typedef struct {
 		(r)->main->w == NUMBERS_SIZE((r)->transforms[i].w, (r)->transforms[i].shift))
 /* and everything that a reader has */
 #define VP8L_ROWS_RIGHT(r) ((r)->w >= 1 && (r)->w <= VP8L_MOST_SIDE && (r)->h >= 1 && (r)->h <= VP8L_MOST_SIDE && ROW_SIZE((r)->w, (r)->stride) && \
-	(r)->y >= 0 && (r)->y <= (r)->h && ((r)->y % VP8L_MOST_ROWS == 0 || (r)->y == (r)->h) && (r)->count >= 0 && (r)->count <= TRANSFORMS)
+	(r)->y >= 0 && (r)->y <= (r)->h && (r)->ready >= 0 && (r)->ready <= VP8L_MOST_ROWS && \
+	(((r)->y + (r)->ready) % VP8L_MOST_ROWS == 0 || (r)->y + (r)->ready == (r)->h) && (r)->count >= 0 && (r)->count <= TRANSFORMS)
 #define VP8L_READER(needs, r, when, data_right) \
 	needs(!(when) || VP8L_ROWS_RIGHT(r)) \
 	needs(!(when) || (BITS_NUMBERS(&(r)->bits) && (data_right))) \
 	needs(!(when) || (object((r)->main, sizeof(Vp8lPicture)) && (r)->main->h == (r)->h && (r)->main->w <= (r)->w)) \
 	PICTURE_RIGHT(needs, (r)->main, when) \
 	COLORS_RIGHT(needs, (r)->main, when) \
-	needs(!(when) || (ROWS_BEFORE((r)->main, (r)->y) && ((r)->count > 0 ? (r)->transforms[0].w : (r)->main->w) == (r)->w)) \
+	needs(!(when) || (ROWS_BEFORE((r)->main, (r)->y + (r)->ready) && ((r)->count > 0 ? (r)->transforms[0].w : (r)->main->w) == (r)->w)) \
 	TRANSFORM_RIGHT(needs, r, 0, when) \
 	TRANSFORM_RIGHT(needs, r, 1, when) \
 	TRANSFORM_RIGHT(needs, r, 2, when) \
@@ -80,8 +88,8 @@ typedef struct {
 #define VP8L_GIVEN(r, from, length) (points((r)->bits.data, from) && (r)->bits.size == (length))
 
 /* What reading rows changes, and what is true again behind it */
-#define VP8L_CHANGES(r, when) when: (r)->y; when: (r)->bits.at; when: whole((r)->rows); PICTURE_CHANGES((r)->main, when)
-#define VP8L_STATE(r) (VP8L_ROWS_RIGHT(r) && ROWS_BEFORE((r)->main, (r)->y) && PICTURE_STATE((r)->main))
+#define VP8L_CHANGES(r, when) when: (r)->y; when: (r)->ready; when: (r)->place; when: (r)->repeats; when: (r)->newest; when: (r)->bits.at; when: whole((r)->rows); PICTURE_CHANGES((r)->main, when)
+#define VP8L_STATE(r) (VP8L_ROWS_RIGHT(r) && ROWS_BEFORE((r)->main, (r)->y + (r)->ready) && PICTURE_STATE((r)->main))
 
 /* Its memory at any time */
 #define VP8L_OWNED(needs, r, when) \
@@ -118,18 +126,18 @@ PROMISE(
 );
 
 /* The next rows, which are there until the next call. Each one begins `stride` bytes
- * behind the one before. NULL if the data is damaged. Nothing may be asked for after
- * the last row. */
+ * behind the one before. If that is 0, all of them are the same as the last one of the
+ * call before. NULL if the data is damaged. Nothing may be asked for after the last row. */
 const uint8_t *vp8l_rows(Vp8lReader *r, int *count, size_t *stride)
 PROMISE(
 	needs(object(r, sizeof(Vp8lReader)))
 	VP8L_READER(needs, r, 1, VP8L_DATA(r))
 	needs(r->y < r->h && object(count, sizeof(int)) && object(stride, sizeof(size_t)))
 	writes(*count, *stride; VP8L_CHANGES(r, 1))
-	gives(*count == (r->h - before(r->y) < VP8L_MOST_ROWS ? r->h - before(r->y) : VP8L_MOST_ROWS))
+	gives(*count >= 1 && *count <= VP8L_MOST_ROWS && *count <= r->h - before(r->y))
 	gives(returned == NULL || r->y == before(r->y) + *count)
-	gives(returned == NULL || *stride == r->stride || (r->kind == VP8L_GREEN && *stride == (size_t) r->w && PRODUCT(*count, r->w) <= r->main->room))
-	gives(returned == NULL || (*stride == r->stride ? within(r->rows, returned, r->rows + r->stride) :
+	gives(returned == NULL || *stride == r->stride || (*stride == 0 && r->kind == VP8L_BGRA) || (r->kind == VP8L_GREEN && *stride == (size_t) r->w && PRODUCT(*count, r->w) <= r->main->room))
+	gives(returned == NULL || (*stride == 0 ? within(r->rows, returned, r->rows + VP8L_MOST_ROWS * r->stride) : *stride == r->stride ? within(r->rows, returned, r->rows + r->stride) :
 		within(r->main->pixels, returned, r->main->pixels + (r->main->room - PRODUCT(*count, r->w)))))
 	gives(returned == NULL || VP8L_STATE(r))
 );

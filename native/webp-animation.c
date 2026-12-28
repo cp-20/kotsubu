@@ -119,7 +119,7 @@ PROMISE(
 		int count;
 		const uint8_t *const rows = webp_rows(&r, &count);
 		if (rows)
-			draw_rows(a, f->place, blend, rows, r.stride, y, count);
+			draw_rows(a, f->place, blend, rows, r.step, y, count);
 	}
 	webp_finish(&r);
 	return r.open ? 0 : 422;

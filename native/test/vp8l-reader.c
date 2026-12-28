@@ -44,6 +44,7 @@ static long large_tables[GREEN_AND_CACHE + 1]; /* How many of those had them? */
 /* Pictures that the reader knows to be opaque, those with opaque literals only that left a loop, and opaque ones that
  * it has to look at */
 static long known_opaque, left_opaque, unknown_opaque;
+static long repeated;                 /* rows that came without their pixels */
 static int careful;                  /* The data never uses unwritten places of the cache. */
 
 /* A copy without a single byte behind it, for the sanitizer */
@@ -173,6 +174,7 @@ check_picture(const char *name, const uint8_t *data, size_t size, int whole)
 			break;
 		}
 		status = rows ? 0 : 422;
+		repeated += rows && !stride ? count : 0;
 		const int opaque = rows && vp8l_opaque(r);
 		if (opaque && y && !known)
 			fail("%s, %d x %d: suddenly opaque in row %d", name, w, h, y);
@@ -334,8 +336,21 @@ paint(uint32_t *pixels, int w, int h)
 	free(palette);
 }
 
+/* Many rows repeat the one before, or all but one pixel. */
 static void
-check_encoder(int w, int h, int method)
+repeat_rows(uint32_t *pixels, int w, int h)
+{
+	for (int y = 1; y < h; y += some(4))
+		for (int end = smaller(y + 1 + some(40), h); y < end; y++) {
+			uint32_t *const row = pixels + (size_t) y * w;
+			memcpy(row, row - w, sizeof(*row) * w);
+			if (some(16) == 0)
+				row[some(w)] = pixels[some(w)];
+		}
+}
+
+static void
+check_encoder(int w, int h, int method, int steady)
 {
 	WebPConfig config;
 	WebPPicture picture;
@@ -354,6 +369,8 @@ check_encoder(int w, int h, int method)
 	if (!WebPPictureAlloc(&picture) || picture.argb_stride != w)
 		abort();
 	paint(picture.argb, w, h);
+	if (steady)
+		repeat_rows(picture.argb, w, h);
 	if (some(3) == 0)
 		for (int i = 0; i < w * h; i++)
 			picture.argb[i] = 0xff000000 | (picture.argb[i] & 0xff00);
@@ -414,6 +431,10 @@ main(int argc, char **argv)
 	check_levels(VP8L_MOST_SIDE, 90 + some(10), &large);
 	check_stream(1 + some(9), VP8L_MOST_SIDE, &large);
 	check_levels(1 + some(9), VP8L_MOST_SIDE, &large);
+	/* Repeated rows in such pictures, where the memory can begin behind the row before */
+	check_encoder(1500, 1100 + some(300), 0, 1);
+	check_encoder(VP8L_MOST_SIDE, 90 + some(10), 0, 1);
+	check_stream(VP8L_MOST_SIDE, 90 + some(10), &(Habits) { .reach = 40, .steady = 1 });
 	for (int i = 0; i < count; i++) {
 		const int big = some(4) == 0, w = 1 + some(big ? 500 : 70), h = 1 + some(big ? 300 : 70);
 		const Habits a = { .plain = some(3) == 0, .groups = 1 + some(some(4) ? 12 : 100), .reach = some(2) ? 40 : 1 + some(40),
@@ -423,7 +444,8 @@ main(int argc, char **argv)
 		worth_tables = some(4) ? 1 : 256;
 		check_stream(w, h, &a);
 		check_levels(w, h, &a);
-		check_encoder(w, h, some(7));
+		check_encoder(w, h, some(7), some(2));
+		check_stream(w, h, &(Habits) { .plain = a.plain, .groups = 1, .reach = a.reach, .calm = a.calm, .green = a.green, .opaque = a.opaque, .steady = 1 });
 		/* Many things only happen at the start of a picture. */
 		for (int k = 0; k < 20; k++)
 			check_stream(1 + some(12), 1 + some(12), &(Habits) { .groups = 1 + some(3), .reach = 1 + some(40), .calm = some(2), .green = some(2), .opaque = some(2) });
@@ -436,6 +458,9 @@ main(int argc, char **argv)
 	printf("opaque pictures: %ld known, %ld unknown, and %ld had to leave a loop\n", known_opaque, unknown_opaque, left_opaque);
 	if (count >= 60 && (!known_opaque || !left_opaque))
 		fail("no picture is known to be opaque, or all of them");
+	printf("rows that repeat the one before: %ld\n", repeated);
+	if (!repeated)
+		fail("no row is known to repeat the one before");
 	/* All loops have two sizes of tables, and both have to be tested. */
 	for (int i = WHOLE_COLORS; i <= GREEN_AND_CACHE; i++)
 		if (count >= 300 && (!large_tables[i] || large_tables[i] == styles[i]))

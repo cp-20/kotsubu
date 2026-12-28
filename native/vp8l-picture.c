@@ -1746,6 +1746,7 @@ PROMISE(
 #undef MADE
 #endif
 	}
+	p->repeats.from = p->repeats.to = 0;
 	p->style = SIMPLE;
 }
 
@@ -1803,7 +1804,7 @@ PROMISE(
 	tile_tables_right(p);
 #endif
 	Symbols *const s = &p->symbols;
-	const Buffers part = { b->data, p->groups.tables, p->segments, p->pixels, p->cache };
+	const Buffers part = { b->data, p->groups.tables, p->segments, p->pixels, p->cache, &p->repeats };
 	int status = OUT_OF_BITS;
 	if (b->size > SPARE_BYTES && b->at <= 8 * (b->size - SPARE_BYTES)) {
 		s->at = b->at;
@@ -1816,7 +1817,7 @@ PROMISE(
 	if (too_far(b))
 		return DAMAGED;
 	const uint32_t before_ = 8 * (b->size - b->kept);
-	const Buffers last = { b->last, p->groups.tables, p->segments, p->pixels, p->cache };
+	const Buffers last = { b->last, p->groups.tables, p->segments, p->pixels, p->cache, &p->repeats };
 	s->at = b->at - before_;
 	s->limit = last_bit(b) - before_;
 	status = read_loop(s, &last, goal, p->style, p->look_up);
@@ -1952,6 +1953,8 @@ PROMISE(
 {
 	p->at -= p->lap;
 	p->symbols.fresh -= each * p->lap;
+	p->repeats.from = p->repeats.from > each * p->lap ? p->repeats.from - each * p->lap : 0;
+	p->repeats.to = p->repeats.to > each * p->lap ? p->repeats.to - each * p->lap : 0;
 #ifdef CBMC
 	const uint32_t here = OLD_PLACE(p->style, GONE(p)), behind = here + LAP_NOW(p);
 #endif
@@ -1967,6 +1970,8 @@ read_picture_rows(Vp8lBits *b, Vp8lPicture *p, int y, int count)
 	if (p->lap && p->at >= p->lap + LONGEST_COPY + (p->done - start))
 		start_lap(p, each);
 	const uint32_t until = start + product(count, w);
+	p->repeats = (Repeats) { .size = each * w, .first = each * (p->at - (p->done - start)), .from = p->repeats.from, .to = p->repeats.to };
+	note_repeated_rows(&p->repeats);
 	only_proof(stop_following();)
 	if (!(p->style == SIMPLE ? read_simple(b, p, until) : read_fast(b, p, until only_proof(, y))))
 		return -1;

@@ -28,6 +28,7 @@ typedef struct {
 	int calm;                    /* mostly copies, and few different colors */
 	int careful;                 /* Only written places of the cache are used. */
 	int opaque;                  /* No literal makes a transparent pixel. In put_picture(): the only alpha, plus 1. */
+	int steady;                  /* Many rows repeat the one before, or all but one pixel. Such a picture has one group and no cache. */
 } Habits;
 
 /* ---- Codes ---- */
@@ -315,20 +316,33 @@ put_groups(int w, int h, int shift, int most, int *count)
 	return index;
 }
 
+static void
+put_literal(const CodeGroup *g, uint32_t color)
+{
+	static const int shift[4] = { 8, 16, 0, 24 };
+	for (int k = 0; k < 4; k++) {
+		int i = 0;
+		while (g->code[k].symbol[i] != (color >> shift[k] & 255))
+			i++;
+		put_symbol(&g->code[k], i);
+	}
+}
+
 /* A picture with random symbols. The main one can have several groups. */
 static void
 put_picture(int w, int h, int main, const Habits *a)
 {
 	/* Small ones are full soon, but until then many streams look at empty places. */
-	const int cache = !a->plain && some(a->green ? 2 : 3) == 0 ? 1 + some(some(2) ? 3 : 11) : 0;
+	const int steady = main && a->steady, cache = !steady && !a->plain && some(a->green ? 2 : 3) == 0 ? 1 + some(some(2) ? 3 : 11) : 0;
 	put(!!cache, 1);
 	if (cache)
 		put(cache, 4);
 	int groups = 1, shift = 0;
 	uint16_t *index = NULL;
 	if (main) {
-		put(a->groups > 1, 1);
-		if (a->groups > 1)
+		const int several = a->groups > 1 && !steady;
+		put(several, 1);
+		if (several)
 			index = put_groups(w, h, shift = 2 + some(5), a->groups, &groups);
 	}
 	CodeGroup *const g = malloc(groups * sizeof(*g));
@@ -346,6 +360,14 @@ put_picture(int w, int h, int main, const Habits *a)
 			if (constant && i && k && (a->calm || a->green))
 				g[i].code[k] = g[0].code[k];
 		}
+		if (steady) {
+			/* Three literals and a length from 257 on, and the distances of a row and of a pixel */
+			const int last = 280 - 1 - some(8), one = some(200);
+			g[i].code[0] = (Code) { .count = 4, .symbol = { one, one + 1 + some(20), one + 21 + some(30), last }, .length = { 2, 2, 2, 2 } };
+			g[i].code[4] = (Code) { .count = 2, .symbol = { 0, 1 }, .length = { 1, 1 } };
+			number(&g[i].code[0]);
+			number(&g[i].code[4]);
+		}
 		for (int k = 0; k < 5; k++)
 			put_code(&g[i].code[k], k == 4 ? 40 : alphabet[k]);
 	}
@@ -353,6 +375,34 @@ put_picture(int w, int h, int main, const Habits *a)
 	uint32_t *const pixels = malloc(n * sizeof(*pixels)), colors[2048] = { 0 };
 	uint8_t written[2048] = { 0 };
 	for (int pos = 0; pos < n;) {
+		if (steady && pos >= w && pos % w == 0 && some(3)) {
+			/* Every color was a literal of this group at first. */
+			const int end = pos + smaller(w * (1 + some(24)), n - pos), other = some(3) ? n : pos + some(end - pos);
+			for (; pos < end; pos++) {
+				pixels[pos] = pixels[pos == other ? some(pos) : pos - w];
+				put_literal(g, pixels[pos]);
+			}
+			continue;
+		}
+		if (steady && pos && some(20) == 0) {
+			/* Copies of the row above or of a single pixel, one behind the other */
+			const int far = some(3) == 0, distance = far ? 1 : w;
+			for (int left = 1 + some(4 + 6 * w / 1024); left > 0; left--) {
+				uint32_t value;
+				int count;
+				const int length = extra(g->code[0].symbol[3] - 256, &value, &count);
+				if (length > n - pos || distance > pos)
+					break;
+				put_symbol(&g->code[0], 3);
+				put(value, count);
+				put_symbol(&g->code[4], far);
+				for (const int end = pos + length; pos < end; pos++)
+					pixels[pos] = pixels[pos - distance];
+				copies++;
+			}
+			if (pos == n)
+				break;
+		}
 		const CodeGroup *const t = &g[index ? index[(pos / w >> shift) * across + (pos % w >> shift)] : 0];
 		const Code *const green = &t->code[0], *const far = &t->code[4];
 		int i = some(green->count), length = 0;
