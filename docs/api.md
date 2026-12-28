@@ -220,7 +220,8 @@ write the pixels:
 - With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No still picture gets larger than
   with `"balanced"`. This only changes pictures with up to 256 colors that aren't tiny.
 - In animations, `"fast"` takes 8 to 13 % less time, and files are 1 to 4 % larger. With `"small"`, each
-  frame gets as much time as a still picture: screen recordings are 2 to 9 % smaller, and take 30 to 65 % more time.
+  frame gets as much time as a still picture: screen recordings are 1 to 9 % smaller, and take 20 to 65 % more
+  time. Small animations like stickers take about twice as long, and some 4 times.
 
 **WebP** has two ways to store a picture: without losses, and with losses, which is
 usually smaller for photos.

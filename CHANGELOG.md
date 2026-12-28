@@ -90,7 +90,7 @@
   25 % less time and large photos 15 to 20 %, with files that are 1 to 5 % larger. With
   `"small"`, drawings get 2 to 4 % smaller and take 40 to 70 % more time.
 - `effort` also works for animations without losses. Animated PNG files take 8 to 13 % less time
-  with `"fast"`, and get 1 to 4 % larger. With `"small"`, they get 2 to 9 % smaller, and lossless WebP
+  with `"fast"`, and get 1 to 4 % larger. With `"small"`, they get 1 to 9 % smaller, and lossless WebP
   animations 4 to 12 %, but these take 1.6 to 2.4 times as long.
 - PNG files of patterns with a light gradient are much less often far too large.
   Of 2,106 pictures made for it, 135 instead of 680 have more than 1.5 times the
