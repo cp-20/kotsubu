@@ -1640,7 +1640,7 @@ deflate_same(const uint8_t *window, int at, int distance, int n, int most)
 PROVE unsigned
 deflate_before(const uint8_t *p, int distance)
 {
-	return same_before(p, distance);
+	return same_before(p, 0, distance);
 }
 
 /* The best match so far has these numbers. Returns the next one there. */

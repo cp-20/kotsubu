@@ -482,6 +482,18 @@ the file. If a value had a bit above its length, it would change the next one.
 - A [small program](../native/proofs/memory/block.h) goes through the list of a DEFLATE
   block. CBMC proves that the writer adds the literals and matches of this list in their
   order, and then the end.
+- CBMC also proves what this list stands for ([list.h](../native/proofs/memory/list.h)). In
+  the proofs, each match and the literals in front of it have two more numbers: where they
+  begin in the data, and where these literals are. Each one begins where the one before it
+  ends. Each literal is the byte at its place, and each byte of a match is the one that is
+  its distance before it. So each block stands for exactly the bytes since the block before
+  it, and the last one ends with the data.
+  This is about all ways to search, in small and large pictures, also when a match replaces
+  others or takes bytes from the one before it. It takes as given that all rows together have
+  at most 2^29 bytes. The largest picture has a bit more than 2^28.
+  Every PNG file needs this: whatever the colors and filters are, all of them go through such
+  a list. [ways-png.mjs](../native/proofs/ways-png.mjs) counts which other ways of writing
+  they need.
 - Lossless WebP: Lean proves [`made`](../native/proofs/Spec/WriterMade.lean) for the
   search for the lengths of codes, on a translation of the C code itself. For any uses of
   up to 1,304 symbols, each symbol gets a length, the numbers of codes are those of these
@@ -527,11 +539,8 @@ the file. If a value had a bit above its length, it would change the next one.
   - The pixels of lossless WebP pictures in all ways but the simplest one, in
     [vp8l.c](../native/vp8l.c) and [vp8l-any.c](../native/vp8l-any.c). Except for the groups
     and the order of the colors, it is only proven that they stay in their memory.
-  - The list of a DEFLATE block says how many literals are in front of each match. With a
-    wrong sum of these numbers, literals would be missing at its end.
-    This matters for every PNG file: whatever the colors and filters are, all of them go
-    through such a list. [ways-png.mjs](../native/proofs/ways-png.mjs) counts which other
-    ways of writing they need.
+  - A PNG writer with enough time can divide the list of a DEFLATE block into several blocks. No
+    proof says that each of them begins where the one before it ends.
   - DEFLATE has a table for pairs of literals. It is right when it is made, and the writer
     reads the right places of it. No proof says that it is still the one of this block.
 

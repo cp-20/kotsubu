@@ -182,15 +182,15 @@ deflate-parts.c
     sum_of_uses 2: 0.5 result + 65536
     write_parts: 65536
 deflate-paths.c
-    choose_steps 1: 32 result + 65536
-    choose_steps 2: 8 result + 65536
-    choose_steps 3: 32 result + 65536
+    begin_steps: 16 result + 65536
+    cheapest: 64 result + 65536
+    choose_steps: 64 result + 65536
     count_steps: 16 result + 65536
+    end_anywhere: 8 result + 65536
     find_options 1: 16 result + 65536
     find_options 2: 8 result + 65536
     find_options 3: 65536
     find_options 4: 65536
-    find_options 5: 65536
     find_options copy 1: 65536
     find_options copy 2: 65536
     find_path 1: 65536
@@ -205,6 +205,7 @@ deflate-paths.c
     find_prices 6: 65536
     longer_option: 32 result + 65536
     options_at: 64 result + 65536
+    price_inside: 2 result + 65536
     same_length: 4 result + 65536
 deflate.c
     add_match: 0.0625 result + 65536
@@ -212,9 +213,7 @@ deflate.c
     best_known: 8 result + 65536
     bytes_to_take 1: 0.125 result + 65536
     bytes_to_take 2: 0.00390625 result + 65536
-    check_ends 1: 1 result + 65536
-    check_ends 2: 0.25 result + 65536
-    check_ends 3: 0.25 result + 65536
+    check_ends: 0.25 result + 65536
     choose_matches: 4 result + 65536
     copy_literals: 2 result + 65536
     costs_around: 4 result + 65536
@@ -222,10 +221,9 @@ deflate.c
     costs_for 2: 4 result + 65536
     costs_for 3: 1 result + 65536
     deflate_new copy: 65536
-    deflate_push: 0.25 result + 256 frames + 65536
-    deflate_room copy: 1 result + 65536
     deflate_same_row copy: 2 result + 65536
     deflate_start copy: 8 result + 131072 frames + 393216
+    drop_marks: 0.25 result + 65536
     end_results: 1 result + 65536
     expect 1: 0.125 result + 65536
     expect 2: 0.5 result + 65536
@@ -236,9 +234,11 @@ deflate.c
     extend_match: 8 result + 65536
     follow_path: 16 result + 65536
     joined: 1 result + 65536
+    marks_of: 1 result + 65536
     most_common 1: 16 result + 65536
     most_common 2: 1 result + 65536
     move_from: 0.25 result + 65536
+    move_window copy: 2 result + 65536
     price_lengths 1: 0.125 result + 65536
     price_lengths 2: 65536
     price_lengths 3: 0.125 result + 65536
@@ -248,6 +248,7 @@ deflate.c
     search 1: 8 result + 1048576
     search 2: 0.5 result + 65536
     search 3: 16 result + 65536
+    search_rows: 0.25 result + 256 frames + 65536
     set_costs: 64 result + 65536
 exif.c
     exif_orientation: 0.25 bytes + 65536

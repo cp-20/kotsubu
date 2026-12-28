@@ -1,3 +1,4 @@
+#define FOLLOWS_LISTS
 #include "deflate.h"
 #include <stdlib.h>
 #include <string.h>
@@ -254,6 +255,26 @@ same_bytes(vec here, const uint8_t *p)
 	return __builtin_ctz(~wasm_i8x16_bitmask(wasm_i8x16_eq(here, wasm_v128_load(p))));
 }
 
+/* The 16 bytes at this place */
+INLINE vec
+load_here(const uint8_t *window, size_t at)
+PROMISE(needs(object(window, WINDOW + BEHIND) && at <= WINDOW) writes() gives(HAS_BYTES(returned, window, at)))
+{
+	return wasm_v128_load(window + at);
+}
+
+/* The same for a place in the window, which `here` has the bytes of, and the one before it by the distance */
+INLINE unsigned
+same_here(vec here, const uint8_t *window, size_t at, size_t distance)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && at <= WINDOW && distance <= at && HAS_BYTES(here, window, at))
+	writes()
+	gives(returned <= VECTOR && COPIES(window, at, at + returned, distance))
+)
+{
+	return same_bytes(here, window + at - distance);
+}
+
 /* How many bytes at this place are the same as those before by the distance, if the first
  * n are. */
 INLINE size_t
@@ -319,18 +340,18 @@ typedef struct {
 } Match;
 
 /* The match with this distance, if it saves more than the best one so far. The
- * others follow each other from the nearest to the farthest. Proof: any-loads */
+ * others follow each other from the nearest to the farthest. */
 INLINE Match
 better_match(Match best, const uint8_t *window, size_t at, vec here, size_t distance, size_t most, const uint8_t *gains, const uint8_t *distances)
 PROMISE(
 	needs(object(window, WINDOW + BEHIND) && at <= WINDOW && distance >= 1 && distance <= at && distance <= 1 << 16 && most <= WINDOW - at)
-	needs(object(gains, VECTOR) && object(distances, 16))
+	needs(object(gains, VECTOR) && object(distances, 16) && HAS_BYTES(here, window, at))
 	writes()
-	gives((returned.length == best.length && returned.distance == best.distance && returned.gain == best.gain) || returned.distance == distance)
+	gives((returned.length == best.length && returned.distance == best.distance && returned.gain == best.gain) ||
+		(returned.distance == distance && returned.length <= WINDOW && COPIES(window, at, at + returned.length, distance)))
 )
 {
-	const uint8_t *const p = window + at;
-	size_t length = same_bytes(here, p - distance);
+	size_t length = same_here(here, window, at, distance);
 	if (length < SHORTEST)
 		return best;
 	int gain = gains[length - 1] - cost_of(distances, distance);
@@ -344,8 +365,14 @@ PROMISE(
 
 /* How many bytes before both places are the same as well, up to eight */
 INLINE size_t
-same_before(const uint8_t *p, size_t distance)
+same_before(const uint8_t *window, size_t at, size_t distance)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && at <= WINDOW && distance <= at && at - distance >= 8)
+	writes()
+	gives(returned <= 8 && COPIES(window, at - returned, at, distance))
+)
 {
+	const uint8_t *const p = window + at;
 	const vec different = wasm_v128_xor(wasm_v128_load64_zero(p - 8), wasm_v128_load64_zero(p - 8 - distance));
 	return __builtin_clzll(wasm_i64x2_extract_lane(different, 0) | 1) >> 3;
 }
@@ -361,17 +388,88 @@ limited(const uint8_t *p, size_t length, size_t distance, int unit)
 
 /* ---- Results ---- */
 
-/* Copy bytes in steps of a vector. */
+#ifdef CBMC
+/* Facts for the proofs. This byte of the window is the one of the data at its place.
+ * Proof: choose */
 INLINE void
-copy_literals(uint8_t *to, const uint8_t *from, size_t n)
+seen_at(const uint8_t *window, size_t base, size_t oldest, size_t filled, size_t x)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && filled <= WINDOW && x >= oldest && x < filled && WINDOW_IS(window, base, oldest, filled) && choose(any_place, x))
+	writes()
+	gives(window[x] == DATA(base + x))
+)
+{
+	(void) window, (void) base, (void) oldest, (void) filled, (void) x;
+}
+
+/* Bytes that are the same in the window are so in the data.
+ * Proof: choose */
+INLINE void
+repeats_there(const uint8_t *window, size_t base, size_t oldest, size_t filled, size_t from, size_t to, size_t distance)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && filled <= WINDOW && oldest <= filled && from <= to && to <= filled && distance >= 1 && distance <= HISTORY)
+	needs((from == to || from >= oldest + distance) && WINDOW_IS(window, base, oldest, filled) && COPIES(window, from, to, distance) && choose(any_copied, (size_t) any_byte - base))
+	writes()
+	gives(REPEATS(base + from, base + to, distance))
+)
+{
+	const size_t x = (size_t) any_byte - base;
+	if (any_byte >= 0 && x >= from && x < to) {
+		seen_at(window, base, oldest, filled, x);
+		seen_at(window, base, oldest, filled, x - distance);
+	}
+}
+
+/* The end of this sequence is where the next one begins.
+ * Proof: choose */
+INLINE void
+this_joins(const Sequence *list, size_t n, size_t i, size_t end, size_t end_literal)
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && i < n && n <= SEQUENCES + MORE_SEQUENCES)
+	needs(TILED(list, n, end, end_literal) && choose(any_sequence, i))
+	writes()
+	gives(HAS_PLACE(list[i]) && JOINS(list[i], NEXT_PLACE(list, i, n, end), NEXT_LITERAL(list, i, n, end_literal)))
+)
+{
+	(void) list, (void) n, (void) i, (void) end, (void) end_literal;
+}
+#endif
+
+/* Copy bytes in steps of a vector. Proof: bytewise */
+INLINE void
+copy_literals(uint8_t *to, const uint8_t *from, size_t n LISTED(size_t place))
 PROMISE(
 	needs(n <= DEFLATE_ROOM && object(to, n + VECTOR - 1) && object(from, n + VECTOR - 1))
-	writes(whole(to))
+	needs(place <= LAST_PLACE)
+	writes(bytes(to, n + VECTOR - 1))
+	gives(SAME_FROM(to, from, n, place))
 )
 {
 	for (size_t i = 0; i < n; i += VECTOR)
-	LOOP(writes(i, whole(to)) keeps(i % VECTOR == 0 && i < n + VECTOR) lessens(n + VECTOR - i))
+	LOOP(
+		writes(i, bytes(to, n + VECTOR - 1))
+		keeps(i % VECTOR == 0 && i < n + VECTOR && SAME_FROM(to, from, i, place))
+		lessens(n + VECTOR - i)
+	)
 		wasm_v128_store(to + i, wasm_v128_load(from + i));
+}
+
+/* Add the next n bytes of the window as literals behind the run, which has `run` of them. */
+INLINE void
+take_literals(uint8_t *literals, size_t literal_count, const uint8_t *window, size_t from, size_t n LISTED(size_t run, size_t base, size_t oldest, size_t filled))
+PROMISE(
+	needs(object(literals, LITERAL_ROOM + VECTOR) && object(window, WINDOW + BEHIND) && n <= DEFLATE_ROOM && literal_count <= LITERAL_ROOM && n <= LITERAL_ROOM - literal_count)
+	needs(filled <= WINDOW && from >= oldest && from <= filled && n <= filled - from && WINDOW_IS(window, base, oldest, filled))
+	needs(run <= literal_count && run <= base + from && LITERALS_ARE(literals, literal_count - run, run, base + from - run))
+	writes(bytes_from(literals + literal_count))
+	gives(LITERALS_ARE(literals, literal_count - run, run + n, base + from - run))
+)
+{
+	only_proof(
+		if (any_byte >= 0 && (size_t) any_byte >= base + from && (size_t) any_byte < base + from + n)
+			seen_at(window, base, oldest, filled, (size_t) any_byte - base);
+	)
+	copy_literals(literals + literal_count, window + from, n LISTED(base + from));
 }
 
 /* In promises: the distances of the first n sequences are as before, because their symbols can
@@ -383,23 +481,38 @@ PROMISE(
 /* Add a match to the list, and return how many this has then. The symbols and the other
  * bits are the same as in the output already. */
 INLINE size_t
-add_match(Sequence *list, size_t count, size_t literals, size_t length, unsigned distance)
+add_match(Sequence *list, size_t count, size_t literals, size_t length, unsigned distance LISTED(size_t place, size_t literal))
 PROMISE(
 	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && count <= SEQUENCES + 4)
 	needs(length >= SHORTEST && length <= DEFLATE_ROOM && distance >= 1 && distance <= HISTORY)
+	needs(place <= LAST_PLACE - 2 * WINDOW && literals <= LITERAL_ROOM && literal <= LITERAL_ROOM - literals && REPEATS(place + literals, place + literals + length, distance))
 	writes(whole(list))
 	gives(returned > count && returned <= count + 130)
+	gives(list[count].place == place && list[count].literal == literal)
+	gives(COPIES_LISTED(list, count, returned, place + literals + length, literal + literals) && NEW_LITERALS(list, count, returned, literal, literals) && NEW_UNMARKED(list, count, returned))
+	gives(PLACES_STAY(list, count, before) && FIRST_STAYS(list, count, before))
 	gives(NEW_RIGHT(list, count, returned) && DISTANCES_STAY(list, count, before))
 	gives(length > 2 * LONGEST || returned <= count + 3)
+	gives(DISTANCE_OF(list[returned - 1]) == distance)
 )
 {
 	const uint32_t x = distance - 1, zeros = __builtin_clz(x | 1), top = x << zeros;
 	const Sequence whole_one = { 0, LONGEST - SHORTEST, x < 2 ? x : 2 * (31 - zeros) + (top >> 30 & 1), x < 2 ? 0 : top << 2 };
 	Sequence next = whole_one;
 	next.literals = literals;
+	only_proof(
+		__CPROVER_assert(DISTANCE_OF(whole_one) == distance, "the symbol and the other bits say this distance");
+		const size_t end = place + literals + length;
+		next.place = place;
+		next.literal = literal;
+	)
 	while (length > LONGEST)
 	LOOP(
 		writes(length, count, next, whole(list))
+		keeps(COPY_FROM(next) + length == end && next.literal + next.literals == literal + literals && DISTANCE_OF(next) == distance)
+		keeps(count == entered(count) ? next.place == place && next.literal == literal : list[entered(count)].place == place && list[entered(count)].literal == literal)
+		keeps(NEW_UNMARKED(list, entered(count), count) && NEW_LITERALS(list, entered(count), count, literal, literals) && next.literals == (count == entered(count) ? literals : 0))
+		keeps(COPIES_LISTED(list, entered(count), count, next.place, next.literal) && PLACES_STAY(list, entered(count), entered) && FIRST_STAYS(list, entered(count), entered))
 		keeps(length >= SHORTEST && count >= entered(count) && count <= SEQUENCES + 4 + 129)
 		keeps(length <= entered(length) && 255 * (count - entered(count)) <= entered(length) - length)
 		keeps(next.distance == whole_one.distance && next.more == whole_one.more)
@@ -411,7 +524,9 @@ PROMISE(
 		next.length = now - SHORTEST;
 		length -= now;
 		list[count++] = next;
+		only_proof(const Sequence last = next;)
 		next = whole_one;
+		only_proof(next.place = COPY_END(last); next.literal = last.literal + last.literals;)
 	}
 	next.length = length - SHORTEST;
 	list[count++] = next;
@@ -452,7 +567,8 @@ PROMISE(
 	writes()
 	gives(returned.count == j.count || (returned.count == j.count + 1 && returned.more <= at - from && returned.more <= j.more + LONGEST + MOST_BETWEEN &&
 		j.literals <= MOST_BETWEEN && returned.between == j.between + j.literals &&
-		returned.more + distance <= at && COPIES(window, at - returned.more, at - j.more, distance)))
+		returned.more == j.more + SHORTEST + s.length + j.literals && returned.literals == s.literals &&
+		returned.more + distance + oldest <= at && COPIES(window, at - returned.more, at - j.more, distance)))
 )
 {
 	const size_t part = SHORTEST + s.length + j.literals, end = at - j.more;
@@ -536,9 +652,11 @@ PROMISE(
  * is right for them and the literals between them as well, a longer match can start there.
  * Then fewer distances and literals have to be written. Only the last `count` matches, `room`
  * literals and the bytes from `from` on can be replaced. */
+#define REPLACES(list, all, j, to, to_literal) (!(j).count || (HAS_PLACE((list)[(all) - (j).count]) && COPY_FROM((list)[(all) - (j).count]) + (j).more == (to) && \
+	(list)[(all) - (j).count].literals == (j).literals && (list)[(all) - (j).count].literal + (j).literals + (j).between == (to_literal)))
 static Joined
 joined(const Sequence *list, size_t all, size_t count, size_t run, size_t room, const uint8_t *window, size_t from, size_t oldest,
-	size_t at, size_t distance, size_t length, const uint8_t *distances)
+	size_t at, size_t distance, size_t length, const uint8_t *distances LISTED(size_t place, size_t literal))
 PROMISE(
 	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && all <= SEQUENCES + MORE_SEQUENCES && count <= all)
 	needs(object(window, WINDOW + BEHIND) && object(distances, 16) && oldest >= VECTOR && oldest <= BEGIN && from >= oldest && from <= at && at <= WINDOW)
@@ -546,6 +664,10 @@ PROMISE(
 	writes()
 	gives(returned.count <= count && returned.count <= JOINED && returned.more <= at - from && returned.more <= JOINED * (LONGEST + MOST_BETWEEN))
 	gives(returned.count ? returned.between >= run && returned.between <= room : returned.more == 0 && returned.between == 0 && returned.literals == run)
+	/* `at` is this `place` in the data, and so many literals are before it. The first match that isn't needed any more begins as far before it as this says. */
+	needs(run <= place && run <= literal && TILED(list, all, place - run, literal - run))
+	gives(COPIES(window, at - returned.more, at, distance) && (!returned.count || returned.more + distance + oldest <= at))
+	gives(REPLACES(list, all, returned, place, literal))
 )
 {
 	Joined now = { .literals = run }, best = now;
@@ -559,12 +681,13 @@ PROMISE(
 		keeps(now.count ? now.between >= run && now.between <= room : now.between == 0 && now.literals == run)
 		keeps(best.count <= now.count && best.more <= at - from && best.more <= JOINED * (LONGEST + MOST_BETWEEN))
 		keeps(best.count ? best.between >= run && best.between <= room : best.more == 0 && best.between == 0 && best.literals == run)
-		keeps((!now.count || now.more + distance <= at) && COPIES(window, at - now.more, at, distance))
-		keeps((!best.count || best.more + distance <= at) && COPIES(window, at - best.more, at, distance))
+		keeps((!now.count || now.more + distance + oldest <= at) && COPIES(window, at - now.more, at, distance) && REPLACES(list, all, now, place, literal))
+		keeps((!best.count || best.more + distance + oldest <= at) && COPIES(window, at - best.more, at, distance) && REPLACES(list, all, best, place, literal))
 		keeps(freed >= 0 && freed <= (int) now.count * (255 + LENGTH_COST) && now.between <= now.count * MOST_BETWEEN)
 		lessens(JOINED - now.count)
 	) {
 		const Sequence s = list[all - now.count - 1];
+		only_proof(this_joins(list, all, all - now.count - 1, place - run, literal - run);)
 		const Joined next = one_more(now, s, window, from, oldest, at, distance);
 		if (next.count == now.count || next.between > room)
 			break;
@@ -576,13 +699,10 @@ PROMISE(
 			best = now;
 		}
 	}
-	/* No caller has to know this. */
-	only_proof(__CPROVER_assert(COPIES(window, at - best.more, at, distance), "all of this is a copy");)
 	return best;
 }
 
 /* The distance of a match in the list */
-#define DISTANCE_OF(s) (EXTRA_BITS((s).distance) ? ((2u + ((s).distance & 1)) << EXTRA_BITS((s).distance)) + ((s).more >> (32 - EXTRA_BITS((s).distance))) + 1 : (s).distance + 1u)
 INLINE size_t
 distance_of(Sequence s)
 PROMISE(
@@ -623,7 +743,7 @@ PROMISE(
 	needs(object(by_length, VECTOR + LITERALS + VECTOR) && object(window, WINDOW + BEHIND) && oldest <= WINDOW && start <= WINDOW)
 	writes()
 	gives(returned <= length && returned <= LONGEST - SHORTEST - (size_t) s.length && (!returned || oldest + returned <= start))
-	gives(!returned || COPIES(window, start - returned, start, DISTANCE_OF(s)))
+	gives(!returned || (s.literals == 0 && oldest + DISTANCE_OF(s) + returned <= start && COPIES(window, start - returned, start, DISTANCE_OF(s))))
 )
 {
 	if (s.literals || !length || s.length == LONGEST - SHORTEST)
@@ -634,38 +754,85 @@ PROMISE(
 	return bytes_to_take(by_length, length, s.length, window, oldest, start, distance);
 }
 
-/* Give this match another length, and a mark. */
+/* Match number i takes so many bytes from the end of the one before it, and gets a mark. Proof: z3 */
 INLINE void
-change_length(Sequence *list, size_t count, size_t i, size_t length, size_t mark)
+move_bytes(Sequence *list, size_t count, size_t i, size_t taken LISTED(const uint8_t *literals, size_t end, size_t end_literal))
 PROMISE(
-	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && count <= SEQUENCES + MORE_SEQUENCES && i < count)
-	needs(SEQUENCES_MARKED(list, count) && length <= LONGEST - SHORTEST && mark <= TAKEN)
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && object(literals, LITERAL_ROOM + VECTOR) && count <= SEQUENCES + MORE_SEQUENCES && i >= 1 && i < count)
+	needs(SEQUENCES_MARKED(list, count) && taken >= 1 && taken <= list[i - 1].length && taken <= LONGEST - SHORTEST - (size_t) list[i].length)
+	needs(end <= LAST_PLACE && end_literal <= LITERAL_ROOM && LISTED_RIGHT(list, literals, count, end, end_literal))
+	needs(MARK(list[i]) == 0 && MARK(list[i - 1]) == 0 && list[i].literals == 0 && list[i].place >= taken && REPEATS(list[i].place - taken, list[i].place, DISTANCE_OF(list[i])))
 	writes(whole(list))
 	gives(SEQUENCES_MARKED(list, count) && whichever(any_sequence, count, list[any_sequence].distance == before(list[any_sequence].distance)))
+	gives(LISTED_RIGHT(list, literals, count, end, end_literal))
+	gives(whichever(any_sequence, count, (size_t) any_sequence == i || MARK(list[any_sequence]) == (before(list[any_sequence].more) & 255)))
+	gives(list[0].place == before(list[0].place) && list[0].literal == before(list[0].literal))
+	gives(list[i - 1].place == before(list[i - 1].place) && list[i].place == before(list[i].place) - taken)
 )
 {
 	(void) count;
-	list[i].length = length;
-	list[i].more |= mark;
+	list[i - 1].length -= taken;
+	list[i].length += taken;
+	list[i].more |= taken;
+	only_proof(list[i].place -= taken;)
 }
+
+#ifdef CBMC
+/* The same for where it is, and it has no mark.
+ * Proof: choose */
+INLINE void
+this_one(const Sequence *list, size_t n, size_t i, size_t first, size_t end, size_t end_literal)
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && i < n && i >= first && n <= SEQUENCES + MORE_SEQUENCES)
+	needs(TILED(list, n, end, end_literal) && NO_MARKS(list, first, i + 1) && choose(any_sequence, i))
+	writes()
+	gives(HAS_PLACE(list[i]) && MARK(list[i]) == 0 && COPY_END(list[i]) == NEXT_PLACE(list, i, n, end))
+)
+{
+	(void) list, (void) n, (void) i, (void) first, (void) end, (void) end_literal;
+}
+
+/* The literals of all sequences before this one are before its own.
+ * Proof: choose */
+INLINE void
+come_before(const Sequence *list, size_t n, size_t i)
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && i < n && n <= SEQUENCES + MORE_SEQUENCES)
+	needs(whichever(any_later, n, IN_ORDER_UP_TO(list, any_later, list[any_later].literal)) && choose(any_later, i))
+	writes()
+	gives(IN_ORDER_UP_TO(list, i, list[i].literal))
+)
+{
+	(void) list, (void) n, (void) i;
+}
+#endif
 
 /* Look at the matches from number `first` on again, from the last one to the first. `end` is the place behind the `literals`
  * that follow the last one. */
 static void
-move_from(Sequence *list, size_t first, size_t count, const uint8_t *by_length, const uint8_t *window, size_t oldest, size_t end, size_t literals)
+move_from(Sequence *list, size_t first, size_t count, const uint8_t *by_length, const uint8_t *window, size_t oldest, size_t end, size_t literals
+	LISTED(const uint8_t *texts, size_t base, size_t filled, size_t end_literal))
 PROMISE(
 	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && count <= SEQUENCES + MORE_SEQUENCES && SEQUENCES_MARKED(list, count))
-	needs(object(by_length, VECTOR + LITERALS + VECTOR) && object(window, WINDOW + BEHIND) && first <= count && end <= WINDOW && oldest <= WINDOW)
-	needs(literals <= LITERAL_ROOM)
+	needs(object(by_length, VECTOR + LITERALS + VECTOR) && object(window, WINDOW + BEHIND) && first <= count && end <= WINDOW && oldest <= end)
+	needs(literals <= LITERAL_ROOM && literals <= base + end && object(texts, LITERAL_ROOM + VECTOR))
+	needs(filled <= WINDOW && end <= filled && end_literal <= LITERAL_ROOM && WINDOW_IS(window, base, oldest, filled))
+	needs(LISTED_RIGHT(list, texts, count, base + end - literals, end_literal) && NO_MARKS(list, first, count))
 	writes(whole(list))
 	gives(SEQUENCES_MARKED(list, count) && whichever(any_sequence, count, list[any_sequence].distance == before(list[any_sequence].distance)))
+	gives(LISTED_RIGHT(list, texts, count, base + end - literals, end_literal))
+	gives(count == 0 || (list[0].place == before(list[0].place) && list[0].literal == before(list[0].literal)))
 )
 {
+	only_proof(const size_t entered_end = base + end - literals;)
 	for (size_t i = count; i > first + 1; i--)
 	LOOP(
 		writes(i, end, literals, whole(list))
-		keeps(i <= count && end <= WINDOW && literals <= LITERAL_ROOM && SEQUENCES_MARKED(list, count))
+		keeps(i <= count && end <= WINDOW && end <= entered(end) && literals <= LITERAL_ROOM && literals <= base + end && SEQUENCES_MARKED(list, count))
 		keeps(whichever(any_sequence, count, list[any_sequence].distance == entered(list[any_sequence].distance)))
+		keeps(LISTED_RIGHT(list, texts, count, entered_end, end_literal) && NO_MARKS(list, first, i))
+		keeps(i == 0 || base + end - literals == (i < count ? list[i].place : entered_end))
+		keeps(count == 0 || (list[0].place == entered(list[0].place) && list[0].literal == entered(list[0].literal)))
 		lessens(i)
 	) {
 		const Sequence s = list[i - 1];
@@ -673,11 +840,15 @@ PROMISE(
 		if (end < oldest + length + literals)
 			return;
 		end -= literals + length;
-		only_proof(this_right(list, count, i - 1);)
+		only_proof(
+			this_right(list, count, i - 1);
+			this_one(list, count, i - 1, first, entered_end, end_literal);
+			this_one(list, count, i - 2, first, entered_end, end_literal);
+		)
 		const size_t taken = bytes_to_move(last, s, by_length, window, oldest, end);
 		if (taken) {
-			change_length(list, count, i - 2, last - taken, 0);
-			change_length(list, count, i - 1, s.length + taken, taken);
+			only_proof(repeats_there(window, base, oldest, filled, end - taken, end, DISTANCE_OF(s));)
+			move_bytes(list, count, i - 1, taken LISTED(texts, entered_end, end_literal));
 			end -= taken;
 		}
 		literals = s.literals;
@@ -689,33 +860,111 @@ static void
 move_ends(Deflater *d)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && OPEN_BLOCK(&d->block) && d->at <= WINDOW && d->oldest <= WINDOW)
+	needs(d->at <= d->filled && d->filled <= WINDOW && d->at >= d->oldest && BLOCK_STANDS(d))
+	needs(NO_MARKS(d->block.list, d->block.listed, d->block.count))
 	writes(whole(d->block.list))
+	gives(BLOCK_STANDS(d))
 	gives(SEQUENCES_MARKED(d->block.list, d->block.count) && whichever(any_sequence, d->block.count,
 		d->block.list[any_sequence].distance == before(d->block.list[any_sequence].distance)))
 )
 {
 	const Block *const b = &d->block;
-	move_from(b->list, b->listed, b->count, d->costs.by_length, d->window, d->oldest, d->at, b->run);
+	move_from(b->list, b->listed, b->count, d->costs.by_length, d->window, d->oldest, d->at, b->run LISTED(b->literals, d->base, d->filled, b->literal_count - b->run));
+}
+
+/* The marks in a list, all together */
+INLINE unsigned
+marks_of(const Sequence *list, size_t count)
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && count <= SEQUENCES + MORE_SEQUENCES)
+	writes()
+	gives(returned || NO_MARKS(list, 0, count))
+)
+{
+	unsigned any = 0;
+	for (size_t i = 0; i < count; i++)
+	LOOP(writes(i, any) keeps(i <= count && whichever(any_sequence, i, !(list[any_sequence].more & TAKEN & ~any))) lessens(count - i))
+		any |= list[i].more & TAKEN;
+	return any;
+}
+
+#ifdef CBMC
+/* A fact for a proof: the bytes that this match took are its first ones.
+ * Proof: choose */
+INLINE void
+mark_fits(const Sequence *list, size_t n, size_t i, int back, size_t end, size_t end_literal)
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && i < n && n <= SEQUENCES + MORE_SEQUENCES)
+	needs(TILED(list, n, end, end_literal) && ENDS_RIGHT(list, n, back) && choose(any_sequence, i))
+	writes()
+	gives(HAS_PLACE(list[i]) && MARK(list[i]) <= list[i].length && (MARK(list[i]) == 0 || list[i].literals == 0))
+)
+{
+	(void) list, (void) n, (void) i, (void) back, (void) end, (void) end_literal;
+}
+#endif
+
+/* Match number i has no mark any more. With `back`, it also returns the bytes to the one before it. Proof: z3 */
+INLINE void
+drop_mark(Sequence *list, size_t count, size_t i, int back LISTED(const uint8_t *literals, size_t end, size_t end_literal))
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && object(literals, LITERAL_ROOM + VECTOR) && count <= SEQUENCES + MORE_SEQUENCES && i >= 1 && i < count)
+	needs(SEQUENCES_MARKED(list, count) && end <= LAST_PLACE && end_literal <= LITERAL_ROOM && ALL_LISTED(list, literals, count, end, end_literal) && ENDS_RIGHT(list, count, back))
+	needs(NO_MARKS(list, 0, i) && NEXT_UNMARKED(list, 0, i))
+	writes(whole(list))
+	gives(SEQUENCES_MARKED(list, count) && whichever(any_sequence, count, list[any_sequence].distance == before(list[any_sequence].distance)))
+	gives(ALL_LISTED(list, literals, count, end, end_literal) && ENDS_RIGHT(list, count, back) && NO_MARKS(list, 0, i + 1) && NEXT_UNMARKED(list, 0, i + 1))
+	gives(list[0].place == before(list[0].place) && list[0].literal == before(list[0].literal))
+)
+{
+	(void) count;
+	only_proof(mark_fits(list, count, i, back, end, end_literal);)
+	const unsigned taken = list[i].more & TAKEN;
+	if (back) {
+		list[i - 1].length += taken;
+		list[i].length -= taken;
+		only_proof(list[i].place += taken;)
+	}
+	list[i].more &= ~TAKEN;
+}
+
+/* The same for all of them, from the first one to the last. The first one never takes bytes. Proof: z3 */
+INLINE void
+drop_marks(Sequence *list, size_t count, int back LISTED(const uint8_t *literals, size_t end, size_t end_literal))
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && object(literals, LITERAL_ROOM + VECTOR) && count <= SEQUENCES + MORE_SEQUENCES)
+	needs(SEQUENCES_MARKED(list, count) && end <= LAST_PLACE && end_literal <= LITERAL_ROOM && LISTED_RIGHT(list, literals, count, end, end_literal))
+	writes(whole(list))
+	gives(SEQUENCES_RIGHT(list, count) && whichever(any_sequence, count, list[any_sequence].distance == before(list[any_sequence].distance)))
+	gives(LISTED_RIGHT(list, literals, count, end, end_literal) && NO_MARKS(list, 0, count))
+	gives(count == 0 || (list[0].place == before(list[0].place) && list[0].literal == before(list[0].literal)))
+)
+{
+	for (size_t i = 1; i < count; i++)
+	LOOP(
+		writes(i, whole(list))
+		keeps(i >= 1 && (i <= count || count == 0) && SEQUENCES_MARKED(list, count) && NO_MARKS(list, 0, i < count ? i : count) && NEXT_UNMARKED(list, 0, i < count ? i : count))
+		keeps(whichever(any_sequence, count, list[any_sequence].distance == entered(list[any_sequence].distance)))
+		keeps(ALL_LISTED(list, literals, count, end, end_literal) && ENDS_RIGHT(list, count, back))
+		keeps(count == 0 || (list[0].place == entered(list[0].place) && list[0].literal == entered(list[0].literal)))
+		lessens(i < count ? count - i : 0)
+	)
+		drop_mark(list, count, i, back LISTED(literals, end, end_literal));
 }
 
 /* The prices were those of the matches before. If the moves didn't help in the end, take them back. Proof: z3 */
 static void
-check_ends(Block *b)
+check_ends(Block *b LISTED(size_t start, size_t end))
 PROMISE(
 	needs(object(b, sizeof(Block)) && COUNTED_OPEN(b))
+	needs(end <= LAST_PLACE && STANDS_FOR(b->list, b->literals, b->count, b->run, b->literal_count, start, end))
 	writes(b->uses, b->sampled, b->counted, b->listed, whole(b->list))
 	gives(SEQUENCES_RIGHT(b->list, b->count) && USES_KNOWN(b, b->listed) && b->counted <= b->literal_count && b->listed <= b->count)
+	gives(STANDS_FOR(b->list, b->literals, b->count, b->run, b->literal_count, start, end) && NO_MARKS(b->list, 0, b->count))
 )
 {
 	uint32_t now[LITERALS] = { 0 }, before[LITERALS] = { 0 };
-	unsigned any = 0;
-	for (size_t i = 0; i < b->count; i++) LOOP(
-		writes(i, any)
-		keeps(i <= b->count && whichever(any_sequence, i, !(b->list[any_sequence].more & TAKEN & ~any)))
-		lessens(b->count - i)
-	)
-		any |= b->list[i].more & TAKEN;
-	if (!any)
+	if (!marks_of(b->list, b->count))
 		return;
 	count_uses(b);
 	for (size_t i = 0; i < b->count; i++) LOOP(writes(i, whole(now), whole(before)) keeps(i <= b->count) lessens(b->count - i)) {
@@ -724,18 +973,39 @@ PROMISE(
 		before[(uint8_t) (b->list[i].length - (b->list[i].more & TAKEN) + next)]++;
 	}
 	const int back = symbols_size(b->uses.literals, before) <= symbols_size(b->uses.literals, now);
-	for (size_t i = 0; i < b->count; i++) LOOP(
-		writes(i, whole(b->list))
-		keeps(i <= b->count && SEQUENCES_MARKED(b->list, b->count) && SEQUENCES_RIGHT(b->list, i) && USES_KNOWN(b, b->count))
-		lessens(b->count - i)
-	) {
-		const unsigned next = i + 1 < b->count ? b->list[i + 1].more & TAKEN : 0;
-		if (back)
-			b->list[i].length += next - (b->list[i].more & TAKEN);
-		b->list[i].more &= ~TAKEN;
-	}
+	drop_marks(b->list, b->count, back LISTED(b->literals, end - b->run, b->literal_count - b->run));
 	if (back)
 		memcpy(b->uses.lengths, before, sizeof(before));
+}
+
+/* Add a match behind the literals, which can replace the last matches. Proof: z3 */
+INLINE size_t
+put_match(Sequence *list, size_t count, Joined j, size_t length, size_t distance
+	LISTED(const uint8_t *literals, size_t run, size_t place, size_t literal, size_t start))
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && object(literals, LITERAL_ROOM + VECTOR) && count <= SEQUENCES + 4)
+	needs(j.count <= count && j.more <= WINDOW && length >= SHORTEST && length <= DEFLATE_ROOM && distance >= 1 && distance <= HISTORY)
+	needs(place <= LAST_PLACE - 2 * WINDOW && literal <= LITERAL_ROOM && run <= literal && run <= place)
+	needs(j.count ? j.between <= literal && j.literals <= literal - j.between && j.more <= place && j.literals <= place - j.more : j.literals == run && j.between == 0 && j.more == 0)
+	needs(length + j.more <= DEFLATE_ROOM && REPLACES(list, count, j, place, literal) && REPEATS(place - j.more, place + length, distance))
+	needs(LISTED_RIGHT(list, literals, count, place - run, literal - run) && (j.count || LITERALS_ARE(literals, literal - run, run, place - run)))
+	needs((count ? list[0].place : place - run) == start && (count ? list[0].literal : literal - run) == 0)
+	needs(NO_MARKS(list, count - j.count, count))
+	writes(whole(list))
+	gives(returned > count - j.count && returned <= count - j.count + 130)
+	gives(LISTED_RIGHT(list, literals, returned, place + length, literal - j.between) && list[0].place == start && list[0].literal == 0)
+	gives(DISTANCE_OF(list[returned - 1]) == distance)
+	gives(NEW_RIGHT(list, count - j.count, returned) && DISTANCES_STAY(list, count - j.count, before))
+	gives(length + j.more > 2 * LONGEST || returned <= count - j.count + 3)
+)
+{
+	only_proof(
+		if (j.count) {
+			come_before(list, count, count - j.count);
+			this_one(list, count, count - j.count, count - j.count, place - run, literal - run);
+		}
+	)
+	return add_match(list, count - j.count, j.literals, length + j.more, distance LISTED(place - j.more - j.literals, literal - j.between - j.literals));
 }
 
 /* What stays the same during a search */
@@ -748,12 +1018,13 @@ typedef struct {
 	size_t from, count, literal_count;
 	size_t oldest;
 	const uint8_t *distances;      /* their costs */
+	only_proof(size_t base, start;)
 } Search;
 
 INLINE Search
 search_in(const Deflater *d)
 {
-	return (Search) { d->window, d->block.literals, d->block.list, d->filled, d->row, d->at, d->block.count, d->block.literal_count, d->oldest, d->costs.distances };
+	return (Search) { d->window, d->block.literals, d->block.list, d->filled, d->row, d->at, d->block.count, d->block.literal_count, d->oldest, d->costs.distances LISTED(d->base, d->start) };
 }
 
 /* How far the results of a search are */
@@ -769,15 +1040,33 @@ typedef struct {
 #define RESULTS(r, end) ((r).count <= SEQUENCES + MORE_SEQUENCES && (r).run <= (r).literals && (r).line <= (r).done && (r).done <= (end) && \
 	(r).literals <= LITERAL_ROOM - ((end) - (r).done) && (r).spare <= 3 && ((r).spare == 0 || (r).count > 0))
 
+/* and they stand for everything up to there. The last match can have the spare bytes. */
+#define RESULTS_STAND(r, d, list) RESULTS_FOR(r, list, (d).literals, (d).start, (d).base, (d).filled)
+#define RESULTS_FOR(r, list, texts, start, base, filled) (STANDS_FOR(list, texts, (r).count, (r).run, (r).literals, start, (base) + (r).done) && \
+	((r).spare == 0 || ((r).run == 0 && (r).done + (r).spare <= (filled) && \
+	REPEATS((base) + (r).done, (base) + (r).done + (r).spare, DISTANCE_OF((list)[(r).count - 1])))))
+
 INLINE Results
 results_of(const Deflater *d)
 {
 	return (Results) { d->block.count, d->block.literal_count, d->block.run, d->at, d->row_at, 0 };
 }
 
-/* Give the last match what it could have as well, if all of that is there. */
+#define LIST_MEMORY(d) (object((d)->literals, LITERAL_ROOM + VECTOR) && object((d)->list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)))
+/* The sequences from number `from` on are right, and those before are the same ones. */
+#define MORE_FOUND(r, d) (NEW_RIGHT((d)->list, (d)->count, (r)->count) && DISTANCES_STAY((d)->list, (d)->count, before))
+
+/* Give the last match what it could have as well, if all of that is there. Proof: z3 */
 INLINE void
-use_spare(Results *r, Sequence *list, size_t until)
+use_spare(Results *r, Sequence *list, size_t until LISTED(const Search *d))
+PROMISE(
+	needs(object(r, sizeof(Results)) && object(d, sizeof(Search)) && object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && object(d->literals, LITERAL_ROOM + VECTOR))
+	needs(d->filled <= WINDOW && RESULTS(*r, d->filled) && d->filled - r->done <= DEFLATE_ROOM && d->base + r->done <= LAST_PLACE - 2 * WINDOW)
+	needs(d->count <= r->count && RESULTS_STAND(*r, *d, list) && NEW_RIGHT(list, d->count, r->count) && (r->spare == 0 || r->count > d->count))
+	writes(r->done, r->spare, whole(list))
+	gives(RESULTS(*r, d->filled) && r->spare == 0 && r->done >= before(r->done) && (r->done == before(r->done) || r->done <= until))
+	gives(RESULTS_STAND(*r, *d, list) && NEW_RIGHT(list, d->count, r->count) && DISTANCES_STAY(list, d->count, before))
+)
 {
 	if (r->spare && r->done + r->spare <= until && list[r->count - 1].length + r->spare <= LONGEST - SHORTEST) {
 		list[r->count - 1].length += r->spare;
@@ -798,7 +1087,12 @@ PROMISE(
 	needs(d->filled - r->done <= DEFLATE_ROOM && distance >= 1 && distance <= HISTORY && NEW_RIGHT(d->list, d->count, r->count))
 	needs(object(d->distances, 16) && d->oldest >= VECTOR && d->oldest <= BEGIN && d->from >= d->oldest && d->from <= r->done && d->filled - d->from <= DEFLATE_ROOM)
 	needs(d->count <= r->count && d->literal_count <= r->literals)
+	needs(WINDOW_IS(d->window, d->base, d->oldest, d->filled) && r->done >= d->oldest)
+	needs(at >= d->oldest + distance)
+	needs(COPIES(d->window, at, at + length, distance))
+	needs(RESULTS_STAND(*r, *d, d->list) && (r->spare == 0 || r->count > d->count))
 	writes(*r, whole(d->literals), whole(d->list))
+	gives(RESULTS_STAND(*r, *d, d->list) && (r->spare == 0 || r->count > d->count))
 	gives(NEW_RIGHT(d->list, d->count, r->count) && DISTANCES_STAY(d->list, d->count, before))
 	gives(RESULTS(*r, d->filled) && r->count >= d->count && r->literals >= d->literal_count)
 	gives(returned ? r->done >= at + SHORTEST && r->done <= at + length : r->done == before(r->done) && r->count == before(r->count))
@@ -812,15 +1106,18 @@ PROMISE(
 	const unsigned rest = whole && stop > line ? (stop - line - 1) % unit : 0;
 	if (length < rest + SHORTEST)
 		return 0;
-	use_spare(r, d->list, at);
+	use_spare(r, d->list, at LISTED(d));
 	const size_t n = at - r->done, run = r->run + n;
+	only_proof(const size_t place = d->base + at, literal = r->literals + n;)
 	/* The last byte in front tells most often that there is nothing to join. */
 	const int maybe = joins && distance < at && d->window[at - 1] == d->window[at - 1 - distance];
 	const Joined j = maybe ? joined(d->list, r->count, r->count - d->count, run, r->literals + n - d->literal_count, d->window, d->from, d->oldest,
-		at, distance, length - rest, d->distances) : (Joined) { .literals = run };
+		at, distance, length - rest, d->distances LISTED(place, literal)) : (Joined) { .literals = run };
 	if (!j.count)
-		copy_literals(d->literals + r->literals, d->window + r->done, n);
-	r->count = add_match(d->list, r->count - j.count, j.literals, length - rest + j.more, distance);
+		take_literals(d->literals, r->literals, d->window, r->done, n LISTED(r->run, d->base, d->oldest, d->filled));
+	only_proof(repeats_there(d->window, d->base, d->oldest, d->filled, at - j.more, stop - rest, distance);)
+	r->count = put_match(d->list, r->count, j, length - rest, distance LISTED(d->literals, run, place, literal, d->start));
+	only_proof(repeats_there(d->window, d->base, d->oldest, d->filled, stop - rest, stop, distance);)
 	r->literals += n - j.between;
 	r->run = 0;
 	r->done = stop - rest;
@@ -829,13 +1126,62 @@ PROMISE(
 	return 1;
 }
 
+/* In promises */
+#define IS_MATCH(m, other) ((m).length == (other).length && (m).distance == (other).distance)
+#define MATCH_AT(m, at, oldest) ((m).length <= WINDOW && (m).distance >= 1 && (m).distance <= HISTORY && (m).distance <= (at) - (oldest))
+
+/* Add the best match at this place, up to `end`. With `back`, it can begin earlier, where the bytes are the same as well. */
+INLINE int
+add_longest(Results *r, const Search *d, size_t at, Match best, size_t end, const int unit, const int back, const int whole, const int joins)
+PROMISE(
+	needs(object(r, sizeof(Results)) && object(d, sizeof(Search)) && object(d->window, WINDOW + BEHIND))
+	needs(object(d->literals, LITERAL_ROOM + VECTOR) && object(d->list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)))
+	needs(d->filled <= WINDOW && d->row >= 1 && d->row <= DEFLATE_ROOM && unit >= 1 && unit <= 4)
+	needs(RESULTS(*r, d->filled) && r->count <= SEQUENCES && at >= r->done && at <= end && end <= d->filled)
+	needs(d->filled - r->done <= DEFLATE_ROOM && NEW_RIGHT(d->list, d->count, r->count))
+	needs(object(d->distances, 16) && d->oldest >= VECTOR && d->oldest <= BEGIN && d->from >= d->oldest && d->from <= r->done && d->filled - d->from <= DEFLATE_ROOM)
+	needs(d->count <= r->count && d->literal_count <= r->literals)
+	needs(WINDOW_IS(d->window, d->base, d->oldest, d->filled))
+	needs(MATCH_AT(best, at, d->oldest) && COPIES(d->window, at, at + best.length, best.distance))
+	needs(RESULTS_STAND(*r, *d, d->list) && (r->spare == 0 || r->count > d->count))
+	writes(*r, whole(d->literals), whole(d->list))
+	gives(RESULTS_STAND(*r, *d, d->list) && (r->spare == 0 || r->count > d->count))
+	gives(NEW_RIGHT(d->list, d->count, r->count) && DISTANCES_STAY(d->list, d->count, before))
+	gives(RESULTS(*r, d->filled) && r->count >= d->count && r->literals >= d->literal_count)
+	gives(returned ? r->done >= before(r->done) + SHORTEST && r->done <= end : r->done == before(r->done) && r->count == before(r->count))
+)
+{
+	size_t earlier = 0;
+	if (back) {
+		earlier = same_before(d->window, at, best.distance);
+		earlier = earlier < at - r->done ? earlier : at - r->done;
+		earlier = earlier < at - best.distance - d->oldest ? earlier : at - best.distance - d->oldest;
+	}
+	const size_t length = limited(d->window + at, best.length < end - at ? best.length : end - at, best.distance, unit);
+	return add_pixels(r, d, at - earlier, length + earlier, best.distance, unit, whole, joins);
+}
+
 INLINE void
 end_results(Results *r, Deflater *d, size_t at)
+PROMISE(
+	needs(object(r, sizeof(Results)) && object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND))
+	needs(object(d->block.literals, LITERAL_ROOM + VECTOR) && object(d->block.list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)))
+	needs(d->filled <= WINDOW && RESULTS(*r, d->filled) && d->filled - r->done <= DEFLATE_ROOM && at >= r->done && at <= d->filled && d->row >= 1 && d->row <= DEFLATE_ROOM)
+	needs(d->block.count <= r->count && r->done >= d->oldest && NEW_RIGHT(d->block.list, d->block.count, r->count) && (r->spare == 0 || r->count > d->block.count))
+	needs(WINDOW_IS(d->window, d->base, d->oldest, d->filled))
+	needs(RESULTS_FOR(*r, d->block.list, d->block.literals, d->start, d->base, d->filled))
+	writes(*r, d->at, d->row_at, NEW_RESULTS(d))
+	gives(d->at == at && d->row_at <= at && at - d->row_at < d->row && d->block.count == before(r->count))
+	gives(d->block.run <= d->block.literal_count && d->block.literal_count >= before(r->literals) && d->block.literal_count <= LITERAL_ROOM - (d->filled - at))
+	gives(NEW_RIGHT(d->block.list, before(d->block.count), d->block.count) && DISTANCES_STAY(d->block.list, before(d->block.count), before))
+	gives(BLOCK_STANDS(d))
+)
 {
 	Block *const b = &d->block;
-	use_spare(r, b->list, at);
+	only_proof(const Search all = search_in(d);)
+	use_spare(r, b->list, at LISTED(&all));
 	const size_t n = at - r->done;
-	copy_literals(b->literals + r->literals, d->window + r->done, n);
+	take_literals(b->literals, r->literals, d->window, r->done, n LISTED(r->run, d->base, d->oldest, d->filled));
 	b->literal_count = r->literals + n;
 	b->run = r->run + n;
 	b->count = r->count;
@@ -893,9 +1239,9 @@ best_known(Match best, const Tables *t, const uint8_t *window, size_t oldest, co
 PROMISE(
 	needs(object(window, WINDOW + BEHIND) && object(t, sizeof(Tables)) && object(distances, 16))
 	needs(oldest >= VECTOR && at >= oldest && at <= WINDOW && most <= WINDOW - at && object(s, sizeof(Slots)) && SLOTS_RIGHT(*s) && object(gains, VECTOR))
-	needs(best.distance >= 1 && best.distance <= HISTORY)
+	needs(best.length <= WINDOW && best.distance >= 1 && best.distance <= at - oldest && best.distance <= HISTORY && HAS_BYTES(here, window, at) && COPIES(window, at, at + best.length, best.distance))
 	writes()
-	gives(returned.distance >= 1 && returned.distance <= HISTORY && (returned.distance <= at - VECTOR || returned.distance == best.distance))
+	gives(returned.length <= WINDOW && returned.distance >= 1 && returned.distance <= HISTORY && returned.distance <= at - oldest && COPIES(window, at, at + returned.length, returned.distance))
 )
 {
 	const size_t reach = at - oldest < HISTORY ? at - oldest : HISTORY;
@@ -906,7 +1252,7 @@ PROMISE(
 	for (; hits; hits &= hits - 1)
 	LOOP(
 		writes(hits, distance, best)
-		keeps(hits <= 0xffff && best.distance >= 1 && best.distance <= HISTORY && (best.distance <= at - VECTOR || best.distance == entered(best.distance)))
+		keeps(hits <= 0xffff && best.length <= WINDOW && best.distance >= 1 && best.distance <= HISTORY && best.distance <= at - oldest && COPIES(window, at, at + best.length, best.distance))
 		lessens(hits)
 	) {
 		distance = (at - t->places[s->series][__builtin_ctz(hits) / 2]) & 0xffff;
@@ -927,18 +1273,14 @@ enum {
 	LONGER = 6, DEARER = 8,
 };
 
-/* In promises */
-#define IS_MATCH(m, other) ((m).length == (other).length && (m).distance == (other).distance)
-#define MATCH_AT(m, at) ((m).distance >= 1 && (m).distance <= HISTORY && (m).distance <= (at) - VECTOR)
-
 /* The match with this distance, if it goes further than the best one so far. Proof: any-loads */
 INLINE Match
 further(Match best, const uint8_t *window, size_t at, size_t distance, size_t reach, size_t most)
 PROMISE(
-	needs(object(window, WINDOW + BEHIND) && at >= VECTOR && at <= WINDOW && most <= WINDOW - at && reach <= HISTORY && reach <= at - VECTOR)
-	needs(best.length < most && MATCH_AT(best, at))
+	needs(object(window, WINDOW + BEHIND) && at <= WINDOW && most <= WINDOW - at && reach <= HISTORY && reach <= at)
+	needs(best.length < most && best.distance >= 1 && best.distance <= reach)
 	writes()
-	gives(MATCH_AT(returned, at) && returned.length >= best.length && returned.length <= most)
+	gives(returned.distance >= 1 && returned.distance <= reach && returned.length >= best.length && returned.length <= most)
 	gives(IS_MATCH(returned, best) || COPIES(window, at, at + returned.length, returned.distance))
 )
 {
@@ -956,9 +1298,9 @@ INLINE Match
 match_beyond(Match usual, const Tables *t, const uint8_t *window, size_t oldest, size_t at, size_t most, int unit, const uint8_t *distances)
 PROMISE(
 	needs(object(window, WINDOW + BEHIND) && object(t, sizeof(Tables)) && object(distances, 16))
-	needs(oldest >= VECTOR && at >= oldest && at <= WINDOW && most <= WINDOW - at && usual.length < most && most - usual.length >= VECTOR && MATCH_AT(usual, at))
+	needs(oldest >= VECTOR && at >= oldest && at <= WINDOW && most <= WINDOW - at && usual.length < most && most - usual.length >= VECTOR && MATCH_AT(usual, at, oldest))
 	writes()
-	gives(MATCH_AT(returned, at))
+	gives(MATCH_AT(returned, at, oldest))
 	gives(IS_MATCH(returned, usual) || (returned.length <= most && COPIES(window, at, at + returned.length, returned.distance)))
 )
 {
@@ -976,14 +1318,14 @@ look_at(const Deflater *d, Tables *t, size_t at, size_t end, unsigned up, const 
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && object(t, sizeof(Tables)))
 	needs(d->oldest >= VECTOR && d->oldest <= BEGIN && at >= BEGIN && at < end && end <= WINDOW)
-	needs(up >= 1 && up <= HISTORY && unit >= 1 && unit <= 4)
+	needs(up >= 1 && up <= HISTORY && unit >= 1 && unit <= 4 && up <= at - d->oldest && (size_t) unit <= at - d->oldest)
 	writes(whole(t))
-	gives(MATCH_AT(returned, at))
+	gives(MATCH_AT(returned, at, d->oldest) && COPIES(d->window, at, at + returned.length, returned.distance))
 )
 {
 	const uint8_t *const w = d->window, *const p = w + at, *const distances = d->costs.distances;
-	const vec here = wasm_v128_load(p);
-	const unsigned along = same_bytes(here, p - unit), above = same_bytes(here, p - up);
+	const vec here = load_here(w, at);
+	const unsigned along = same_here(here, w, at, unit), above = same_here(here, w, at, up);
 	const size_t most = end - at;
 	if (along == VECTOR || above == VECTOR) {
 		const size_t a = along == VECTOR ? extend_match(w, at, unit, VECTOR, most) : along;
@@ -1014,7 +1356,8 @@ INLINE void
 search(Deflater *d, size_t end, unsigned up, const int unit)
 {
 	const uint8_t *const w = d->window;
-	const size_t row = d->row, oldest = d->oldest;
+	const size_t row = d->row;
+	only_proof(const size_t oldest = d->oldest;)
 	Tables *const t = d->tables;
 	/* In noise, there is nothing to find anywhere. */
 	const int anywhere = ANYWHERE(unit) && d->patient && d->found_some;
@@ -1028,6 +1371,7 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 		keeps(r.count >= d->block.count && r.literals >= d->block.literal_count)
 		keeps(at > d->at || (at == d->at && r.done == at && r.count == d->block.count))
 		keeps(NEW_RIGHT(d->block.list, d->block.count, r.count) && DISTANCES_STAY(d->block.list, d->block.count, entered))
+		keeps(RESULTS_STAND(r, all, d->block.list) && (r.spare == 0 || r.count > d->block.count))
 		lessens(2 * WINDOW + 4 - at - r.done)
 	) {
 		Match best = look_at(d, t, at, end, up, unit);
@@ -1036,7 +1380,7 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 			for (int i = FURTHER; i && best.gain < ALONG && best.length < LONG_ENOUGH && at + 1 < end; i--)
 			LOOP(
 				writes(i, at, best, whole(d->tables))
-				keeps(i >= 0 && i <= FURTHER && at >= entered(at) && at < end && best.gain > 0 && MATCH_AT(best, at))
+				keeps(i >= 0 && i <= FURTHER && at >= entered(at) && at < end && best.gain > 0 && MATCH_AT(best, at, oldest) && COPIES(w, at, at + best.length, best.distance))
 				lessens(i)
 			) {
 				const Match next = look_at(d, t, at + 1, end, up, unit);
@@ -1048,16 +1392,8 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 			if (at >= start + row)
 				start += row;
 		}
-		const uint8_t *const p = w + at;
 		if (best.gain > 0) {
-			size_t back = 0;
-			if (best.gain < ALONG || anywhere) {
-				back = same_before(p, best.distance);
-				back = back < at - r.done ? back : at - r.done;
-				back = back < at - best.distance - oldest ? back : at - best.distance - oldest;
-			}
-			const size_t length = limited(p, best.length < end - at ? best.length : end - at, best.distance, unit);
-			if (add_pixels(&r, &all, at - back, length + back, best.distance, unit, !anywhere, d->patient && d->found_some)) {
+			if (add_longest(&r, &all, at, best, end, unit, best.gain < ALONG || anywhere, !anywhere, d->patient && d->found_some)) {
 				const size_t from = at;
 				if (r.done > at)
 					at = r.done;
@@ -1085,26 +1421,27 @@ search(Deflater *d, size_t end, unsigned up, const int unit)
 #define SEARCHED(d) d->at, d->row_at, NEW_RESULTS(d)
 #define SEARCH_NEEDS(d, end) \
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && OPEN_BLOCK(&d->block) && PLACED(d)) \
-	needs((end) > d->at && (end) <= d->filled && d->filled - d->at <= DEFLATE_ROOM)
+	needs((end) > d->at && (end) <= d->filled && d->filled - d->at <= DEFLATE_ROOM) \
+	needs(BLOCK_STANDS(d) && d->at - d->oldest >= (size_t) d->unit)
 #define SEARCH_GIVES(d) \
-	gives(PLACED(d) && d->at > before(d->at)) \
+	gives(PLACED(d) && d->at > before(d->at) && BLOCK_STANDS(d)) \
 	gives(NEW_RIGHT(d->block.list, before(d->block.count), d->block.count) && DISTANCES_STAY(d->block.list, before(d->block.count), before)) \
 	gives(d->block.count <= SEQUENCES + MORE_SEQUENCES && d->block.count >= before(d->block.count) && \
 		d->block.literal_count >= before(d->block.literal_count) && d->block.run <= d->block.literal_count)
-#define SEARCH PROMISE( \
+#define SEARCH(is_right) PROMISE( \
 	SEARCH_NEEDS(d, end) \
-	needs(up >= 1 && up <= HISTORY && d->block.count < SEQUENCES) \
+	needs((is_right) && up >= 1 && up <= HISTORY && up <= d->at - d->oldest && d->block.count < SEQUENCES) \
 	writes(SEARCHED(d), whole(d->tables)) \
 	SEARCH_GIVES(d) \
 )
 /* Proof: any-loads */
-STEP void search_1(Deflater *d, size_t end, unsigned up) SEARCH { search(d, end, up, 1); }
+STEP void search_1(Deflater *d, size_t end, unsigned up) SEARCH(d->unit == 1) { search(d, end, up, 1); }
 /* Proof: any-loads */
-STEP void search_2(Deflater *d, size_t end, unsigned up) SEARCH { search(d, end, up, 2); }
+STEP void search_2(Deflater *d, size_t end, unsigned up) SEARCH(d->unit == 2) { search(d, end, up, 2); }
 /* Proof: any-loads */
-STEP void search_3(Deflater *d, size_t end, unsigned up) SEARCH { search(d, end, up, 3); }
+STEP void search_3(Deflater *d, size_t end, unsigned up) SEARCH(d->unit == 3) { search(d, end, up, 3); }
 /* Proof: any-loads */
-STEP void search_4(Deflater *d, size_t end, unsigned up) SEARCH { search(d, end, up, 4); }
+STEP void search_4(Deflater *d, size_t end, unsigned up) SEARCH(d->unit == 4) { search(d, end, up, 4); }
 
 /* ---- Fast search for photos ---- */
 
@@ -1242,13 +1579,40 @@ PROMISE(
 	return found[i];
 }
 
+/* Take the match at this place if it saves something. Proof: any-loads */
+INLINE void
+try_match(Results *r, const Search *d, const Costs *costs, size_t at, size_t distance, size_t end, const int unit)
+PROMISE(
+	needs(object(r, sizeof(Results)) && object(d, sizeof(Search)) && object(d->window, WINDOW + BEHIND))
+	needs(object(d->literals, LITERAL_ROOM + VECTOR) && object(d->list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)))
+	needs(d->filled <= WINDOW && d->row >= 1 && d->row <= DEFLATE_ROOM && unit >= 1 && unit <= 4)
+	needs(RESULTS(*r, d->filled) && r->count <= SEQUENCES && at >= r->done && at <= end && end <= d->filled)
+	needs(d->filled - r->done <= DEFLATE_ROOM && NEW_RIGHT(d->list, d->count, r->count))
+	needs(object(d->distances, 16) && d->oldest >= VECTOR && d->oldest <= BEGIN && d->from >= d->oldest && d->from <= r->done && d->filled - d->from <= DEFLATE_ROOM)
+	needs(d->count <= r->count && d->literal_count <= r->literals)
+	needs(WINDOW_IS(d->window, d->base, d->oldest, d->filled))
+	needs(object(costs, sizeof(Costs)) && distance >= 1 && distance <= HISTORY && distance <= at - d->oldest)
+	needs(RESULTS_STAND(*r, *d, d->list) && (r->spare == 0 || r->count > d->count))
+	writes(*r, whole(d->literals), whole(d->list))
+	gives(RESULTS_STAND(*r, *d, d->list) && (r->spare == 0 || r->count > d->count))
+	gives(NEW_RIGHT(d->list, d->count, r->count) && DISTANCES_STAY(d->list, d->count, before))
+	gives(RESULTS(*r, d->filled) && r->count >= d->count && r->literals >= d->literal_count)
+	gives(r->done >= before(r->done) && r->done <= end)
+)
+{
+	const vec here = load_here(d->window, at);
+	uint8_t gains[VECTOR];
+	wasm_v128_store(gains, gains_of(costs, here));
+	const Match best = better_match((Match) { 0, unit, 0 }, d->window, at, here, distance, end - at, gains, d->distances);
+	if (best.length)
+		add_longest(r, d, at, best, end, unit, 1, 1, 0);
+}
+
 /* Take those of the listed matches which save something. */
 INLINE void
 choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int unit)
 {
-	const uint8_t *const w = d->window;
 	const size_t start = d->at < d->row_at ? d->row_at : d->at, oldest = d->oldest;
-	const uint8_t *const distances = d->costs.distances;
 	const Costs costs = d->costs;
 	const uint32_t *const found = d->found;
 	const Search all = search_in(d);
@@ -1259,25 +1623,15 @@ choose_matches(Deflater *d, size_t count, size_t stop, size_t end, const int uni
 		keeps(i <= count && RESULTS(r, d->filled) && r.done >= d->at && r.done <= end)
 		keeps(r.count >= d->block.count && r.literals >= d->block.literal_count)
 		keeps(NEW_RIGHT(d->block.list, d->block.count, r.count) && DISTANCES_STAY(d->block.list, d->block.count, entered))
+		keeps(RESULTS_STAND(r, all, d->block.list) && (r.spare == 0 || r.count > d->block.count))
 		lessens(count - i)
 	) {
 		const uint32_t next = found_at(found, i, count);
-		const size_t place = start + ((next >> 16) - start & 0xffff), distance = next & 0xffff, most = end - place;
+		const size_t place = start + ((next >> 16) - start & 0xffff), distance = next & 0xffff;
 		/* The last pixels of a group can be in the next row. They find themselves there. */
 		if (place < r.done || place >= stop || distance - 1 >= place - oldest)
 			continue;
-		const uint8_t *const p = w + place;
-		const vec here = wasm_v128_load(p);
-		uint8_t gains[VECTOR];
-		wasm_v128_store(gains, gains_of(&costs, here));
-		const Match best = better_match((Match) { 0, unit, 0 }, w, place, here, distance, most, gains, distances);
-		if (!best.length)
-			continue;
-		size_t back = same_before(p, distance);
-		back = back < place - r.done ? back : place - r.done;
-		back = back < place - distance - oldest ? back : place - distance - oldest;
-		const size_t length = limited(p, best.length < most ? best.length : most, distance, unit);
-		add_pixels(&r, &all, place - back, length + back, distance, unit, 1, 0);
+		try_match(&r, &all, &costs, place, distance, end, unit);
 	}
 	end_results(&r, d, r.done > stop ? r.done : stop);
 }
@@ -1357,6 +1711,8 @@ deflate_start(Deflater *d, size_t row, int unit, uint32_t crc, Output *out)
 	d->block.bits.packed[1] = 0x5e;
 	d->block.bits.size = 2;
 	FINISH_PROOF(
+		d->base = 0 - (size_t) BEGIN;
+		d->start = 0;
 		__CPROVER_assert(d->block.bits.size == 2 && !d->block.bits.count && d->block.bits.packed[0] == 120 &&
 			d->block.bits.packed[1] == 94 && d->block.bits.to == out, "the two bytes of the zlib header");
 	)
@@ -1393,17 +1749,18 @@ PROMISE(needs(object(d, sizeof(Deflater)) && OPEN_BLOCK(&d->block) && d->at <= W
 static int
 end_block(Deflater *d, int last)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && (last == 0 || last == 1))
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && OPEN_WRITER(d) && PLACED(d) && (last == 0 || last == 1))
 	writes(d->block.literal_count, d->block.count, d->block.run, d->block.first, d->block.first_literal, whole(d->block.list))
-	writes(d->block.uses, d->block.sampled, d->block.counted, d->block.listed, d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits))
+	writes(d->block.uses, d->block.sampled, d->block.counted, d->block.listed, d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits) ALSO_START(d))
 	gives(!returned || (FLUSHED(&d->block.bits) && (last || (PLACED(d) && FITS(d) && !d->repeated && d->block.count == 0 && d->block.literal_count == 0))))
+	gives(!returned || ALL_WRITTEN(d))
 )
 {
 	const int there = d->block_at >= d->oldest;
 	const uint8_t *const from = there ? d->window + d->block_at : NULL;
 	const size_t n = there ? d->at - d->block_at : 0;
 	if (d->patient)
-		check_ends(&d->block);
+		check_ends(&d->block LISTED(d->start, d->base + d->at));
 	if (d->block.bits.left) {
 		count_uses(&d->block);
 		const size_t least = least_so_far(d);
@@ -1411,8 +1768,17 @@ PROMISE(
 			return 0;
 		d->block.bits.left -= least;
 	}
+	only_proof(
+		const Block *const b = &d->block;
+		const size_t end = d->base + d->at;
+		__CPROVER_assert(STANDS_FOR(b->list, b->literals, b->count, b->run, b->literal_count, d->start, end) && NO_MARKS(b->list, 0, b->count), "the block stands for everything since the one before");
+		if (from && any_byte >= 0 && (size_t) any_byte >= d->start && (size_t) any_byte < end)
+			seen_at(d->window, d->base, d->oldest, d->filled, (size_t) any_byte - d->base);
+		__CPROVER_assert(!from || (n == end - d->start && LITERALS_ARE(from, 0, n, d->start)), "the window has the same bytes");
+	)
 	if (!(d->patient ? write_parts(&d->block, from, n, last) : write_block(&d->block, from, n, last)))
 		return 0;
+	only_proof(d->start = d->base + d->at;)
 	if (last)
 		return 1;
 	d->repeated = 0;
@@ -1422,11 +1788,30 @@ PROMISE(
 	return 1;
 }
 
+/* Move the bytes of the window. Proof: z3 */
+static void
+move_window(uint8_t *window, size_t filled LISTED(size_t base, size_t oldest, size_t zeros))
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && filled <= WINDOW && filled >= BEGIN + MOVE && oldest >= VECTOR && oldest <= BEGIN && zeros < DEFLATE_ROOM)
+	needs(WINDOW_IS(window, base, oldest, filled) && DATA_PLACE(base + filled) && whichever(any_zero, (int) zeros, window[filled - 1 - any_zero] == 0))
+	writes(whole(window))
+	gives(WINDOW_IS(window, base + MOVE, VECTOR, filled - MOVE) && whichever(any_zero, (int) zeros, window[filled - MOVE - 1 - any_zero] == 0))
+)
+{
+	only_proof(
+		if (any_place >= VECTOR && any_place < WINDOW - MOVE && (size_t) any_place + MOVE < filled)
+			seen_at(window, base, oldest, filled, (size_t) any_place + MOVE);
+	)
+	memmove(window + VECTOR, window + VECTOR + MOVE, filled - MOVE - VECTOR);
+}
+
+/* Proof: z3 */
 uint8_t *
 deflate_room(Deflater *d, size_t n)
 {
 	if (d->filled + n > WINDOW) {
-		memmove(d->window + VECTOR, d->window + VECTOR + MOVE, d->filled - MOVE - VECTOR);
+		move_window(d->window, d->filled LISTED(d->base, d->oldest, d->up == d->row ? 0 : d->row - 1));
+		only_proof(d->base += MOVE;)
 		d->filled -= MOVE;
 		d->at -= MOVE;
 		d->block_at = d->block_at < MOVE ? 0 : d->block_at - MOVE;
@@ -1443,8 +1828,9 @@ search_photo(Deflater *d, size_t end)
 PROMISE(
 	SEARCH_NEEDS(d, end)
 	needs(UNMARKED(d) && FROM_START(d) && BITS(&d->block.bits, PACKED / 2) && object(d->block.bits.to, sizeof(Output)) && USES_KNOWN(&d->block, d->block.listed))
+	needs(FOLLOWED(d) && UNMOVED(d) && !d->repeated)
 	writes(d->at, d->row_at, NEW_BLOCK(d), whole(d->tables), whole(d->found))
-	gives(!returned || (PLACED(d) && FITS(d) && d->at > before(d->at) && (before(d->repeated) || !d->repeated)))
+	gives(!returned || (PLACED(d) && FITS(d) && d->at > before(d->at) && !d->repeated))
 )
 {
 	const int unit = d->unit;
@@ -1461,9 +1847,10 @@ PROMISE(
 	return 1;
 }
 
+/* Proof: z3 */
 static void
 search_part(Deflater *d, size_t end, unsigned up)
-SEARCH
+SEARCH(1)
 {
 	switch (d->unit) {
 	case 1: search_1(d, end, up); break;
@@ -1473,7 +1860,213 @@ SEARCH
 	}
 }
 
-/* Proof: z3; parts 2 */
+/* The next n bytes of the window are literals. Proof: z3 */
+static void
+add_literals(Deflater *d, size_t n)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && LIST_MEMORY(&d->block) && d->oldest <= d->at && d->at <= d->filled && d->filled <= WINDOW)
+	needs(d->block.count <= SEQUENCES + MORE_SEQUENCES && d->block.run <= d->block.literal_count && d->block.literal_count <= LITERAL_ROOM)
+	needs(n <= d->filled - d->at && n <= DEFLATE_ROOM && n <= LITERAL_ROOM - d->block.literal_count && BLOCK_STANDS(d))
+	writes(d->at, d->block.literal_count, d->block.run, whole(d->block.literals))
+	gives(d->at == before(d->at) + n && d->block.literal_count == before(d->block.literal_count) + n && d->block.run == before(d->block.run) + n)
+	gives(BLOCK_STANDS(d))
+)
+{
+	Block *const b = &d->block;
+	take_literals(b->literals, b->literal_count, d->window, d->at, n LISTED(b->run, d->base, d->oldest, d->filled));
+	b->literal_count += n;
+	b->run += n;
+	d->at += n;
+}
+
+#ifdef CBMC
+/* Facts for the proofs: the last match is right, and ends where the literals behind it begin.
+ * Proof: choose */
+INLINE void
+last_repeats(const Sequence *list, size_t n, size_t end, size_t end_literal, size_t distance)
+PROMISE(
+	needs(object(list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && n >= 1 && n <= SEQUENCES + MORE_SEQUENCES && DISTANCE_OF(list[n - 1]) == distance)
+	needs(COPIES_LISTED(list, 0, n, end, end_literal) && choose(any_sequence, n - 1))
+	writes()
+	gives(HAS_PLACE(list[n - 1]) && JOINS(list[n - 1], end, end_literal) && REPEATS(end - SHORTEST - list[n - 1].length, end, distance))
+)
+{
+	(void) list, (void) n, (void) end, (void) end_literal, (void) distance;
+}
+
+/* This byte of the last row is 0.
+ * Proof: choose */
+INLINE void
+zero_there(const uint8_t *window, size_t filled, size_t row, size_t x)
+PROMISE(
+	needs(object(window, WINDOW + BEHIND) && filled <= WINDOW && row >= 2 && row <= filled && row <= DEFLATE_ROOM && x < filled && x > filled - row)
+	needs(whichever(any_zero, (int) row - 1, window[filled - 1 - any_zero] == 0) && choose(any_zero, filled - 1 - x))
+	writes()
+	gives(window[x] == 0)
+)
+{
+	(void) window, (void) filled, (void) row, (void) x;
+}
+
+/* The next row of the data has this byte.
+ * Proof: choose */
+INLINE void
+next_is(size_t place, size_t row, uint8_t first, size_t x)
+PROMISE(
+	needs(row <= DEFLATE_ROOM && x < row && whichever(any_place, (int) row, DATA(place + any_place) == (any_place ? 0 : first)) && choose(any_place, x))
+	writes()
+	gives(DATA(place + x) == (x ? 0 : first))
+)
+{
+	(void) place, (void) row, (void) first, (void) x;
+}
+#endif
+
+/* They are the same as those before them by this distance. With `longer`, so are those of the last match, and it
+ * gets longer. Proof: z3 */
+static void
+add_copy(Deflater *d, size_t n, size_t distance, int longer)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && LIST_MEMORY(&d->block) && d->oldest <= d->at && d->at <= d->filled && d->filled <= WINDOW)
+	needs(d->block.count <= SEQUENCES + 3 && d->block.run <= d->block.literal_count && d->block.literal_count <= LITERAL_ROOM)
+	needs(n >= SHORTEST && n <= d->filled - d->at && n <= DEFLATE_ROOM && distance >= 1 && distance <= HISTORY && distance <= d->at - d->oldest)
+	needs(COPIES(d->window, d->at, d->at + n, distance) && BLOCK_STANDS(d))
+	needs(!longer || (n <= LONGEST && d->block.count > d->block.listed && d->block.run == 0 && DISTANCE_OF(d->block.list[d->block.count - 1]) == distance))
+	needs(NO_MARKS(d->block.list, d->block.listed, d->block.count))
+	writes(d->at, d->block.count, d->block.run, whole(d->block.list))
+	gives(d->at == before(d->at) + n && d->block.run == 0 && BLOCK_STANDS(d) && DISTANCE_OF(d->block.list[d->block.count - 1]) == distance)
+	gives(d->block.count >= before(d->block.count) + !longer && d->block.count <= before(d->block.count) + (n <= LONGEST ? 3 : 130))
+	gives(NEW_RIGHT(d->block.list, before(d->block.count) - (size_t) !!longer, d->block.count) && DISTANCES_STAY(d->block.list, before(d->block.count) - (size_t) !!longer, before))
+)
+{
+	Block *const b = &d->block;
+	Joined j = { .literals = b->run };
+	if (longer) {
+		const Sequence last = b->list[b->count - 1];
+		j = (Joined) { .count = 1, .more = SHORTEST + last.length, .literals = last.literals };
+	}
+	only_proof(
+		const size_t place = d->base + d->at;
+		if (longer)
+			last_repeats(b->list, b->count, place - b->run, b->literal_count - b->run, distance);
+		repeats_there(d->window, d->base, d->oldest, d->filled, d->at, d->at + n, distance);
+	)
+	b->count = put_match(b->list, b->count, j, n, distance LISTED(b->literals, b->run, place, b->literal_count, d->start));
+	b->run = 0;
+	d->at += n;
+}
+
+#ifdef CBMC
+/* In promises: the search is somewhere in new rows, and the row above is there when it needs that. */
+#define SEARCHING(d, kind) (PLACED(d) && FITS(d) && !(d)->repeated && (d)->filled - (d)->at <= DEFLATE_ROOM && (d)->at - (d)->oldest >= (size_t) (d)->unit && \
+	(((kind) == FILTERED && !(d)->copied) || UP_RIGHT(d)))
+#endif
+
+/* The next n bytes of the window belong to the data. Proof: z3 */
+INLINE void
+take_new(Deflater *d, size_t n)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && LIST_MEMORY(&d->block) && READY(d) && FITS(d) && !d->repeated)
+	needs(n >= (size_t) d->unit && n <= DEFLATE_ROOM && n <= WINDOW - d->filled && n <= LITERAL_ROOM - d->block.literal_count && ROWS_RIGHT(d) && NEXT_BYTES(d, n))
+	writes(d->filled, d->at, d->row_at, d->begun, d->block.literal_count, d->block.run, whole(d->block.literals), whole(d->window))
+	gives(SEARCHING(d, PLAIN) && d->begun && d->filled == before(d->filled) + n && d->block.literal_count >= before(d->block.literal_count))
+)
+{
+	d->filled += n;
+	memset(d->window + d->filled, 0, BEHIND);
+	if (d->begun)
+		return;
+	/* The first pixel has nothing before it. */
+	add_literals(d, n < 1 + (size_t) d->unit ? n : 1 + (size_t) d->unit);
+	if (d->at - d->row_at >= d->row)
+		d->row_at += d->row;
+	d->begun = 1;
+}
+
+/* Literals since the start of the block or of the new rows, and those of the blocks before */
+typedef struct {
+	size_t from, before;
+} Fresh;
+
+/* Search in a part of the new rows. Returns 0 if there is no memory. Proof: z3 */
+INLINE int
+search_on(Deflater *d, enum Rows kind, Fresh *f)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && object(f, sizeof(Fresh)) && SEARCHING(d, kind) && d->at < d->filled)
+	writes(d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found), *f)
+	gives(!returned || (SEARCHING(d, kind) && d->at > before(d->at)))
+)
+{
+	const size_t end = d->filled;
+	if (d->block.count >= SEQUENCES) {
+		f->before += d->block.literal_count - f->from;
+		f->from = 0;
+		if (!end_block(d, 0))
+			return 0;
+	}
+	if (kind == FILTERED && !d->copied) {
+		const size_t before = d->block.literal_count;
+		if (!search_photo(d, end))
+			return 0;
+		if (d->block.literal_count < before) {
+			f->before += before - f->from;
+			f->from = 0;
+		}
+		d->first_end = 0;
+	}
+	else if (d->at < d->first_end)
+		/* The first row has nothing above it. */
+		search_part(d, d->first_end < end ? d->first_end : end, d->unit);
+	else {
+		d->first_end = 0;
+		search_part(d, end, d->up <= HISTORY ? d->up : (unsigned) d->unit);
+	}
+	return 1;
+}
+
+/* Search in all new rows, and count the literals in them. Returns 0 if there is no memory. Proof: z3 */
+INLINE int
+search_rows(Deflater *d, enum Rows kind, size_t *new_ones)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && object(new_ones, sizeof(size_t)) && SEARCHING(d, kind))
+	writes(d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found), *new_ones)
+	gives(!returned || (SEARCHING(d, kind) && d->at == d->filled))
+)
+{
+	Fresh f = { d->block.literal_count, 0 };
+	while (d->at < d->filled)
+	LOOP(
+		writes(whole(&f), d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found))
+		keeps(SEARCHING(d, kind))
+		lessens(d->filled - d->at)
+	)
+		if (!search_on(d, kind, &f))
+			return 0;
+	*new_ones = f.before + d->block.literal_count - f.from;
+	return 1;
+}
+
+/* What the last n bytes tell about the next ones. Then their matches can be counted. Proof: z3 */
+INLINE void
+end_rows(Deflater *d, size_t n, enum Rows kind, size_t new_ones)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && OPEN_BLOCK(&d->block) && SEARCHING(d, kind) && d->at == d->filled)
+	needs(n <= DEFLATE_ROOM && n <= d->filled - d->oldest && (kind == PLAIN || n >= d->row))
+	writes(d->copied, d->found_some, d->up, whole(d->block.list), d->block.uses, d->block.sampled, d->block.counted, d->block.listed)
+	gives(READY(d) && FITS(d) && ROWS_RIGHT(d) && (n < d->row || d->at - d->oldest >= d->row))
+)
+{
+	if (kind == FILTERED)
+		/* The thorough search only pays where it finds a lot. */
+		d->copied = 8 * (n - new_ones) > n * (d->copied ? 4 : 5);
+	d->found_some = 4 * (n - new_ones) > n;
+	d->up = d->row;
+	if (USES_ENDS(d))
+		move_ends(d);
+	count_uses(&d->block);
+}
+
+/* Proof: z3 */
 int
 deflate_push(Deflater *d, size_t n, enum Rows kind)
 {
@@ -1484,70 +2077,63 @@ deflate_push(Deflater *d, size_t n, enum Rows kind)
 	if ((split || d->block.literal_count + n > LITERAL_ROOM) && !end_block(d, 0))
 		return 0;
 	d->adler = adler_of(d->adler, d->window + d->filled, n);
-	d->filled += n;
-	const size_t end = d->filled;
-	set_costs(d, d->window + end - n, n, other);
-	memset(d->window + end, 0, BEHIND);
-	if (!d->begun) {
-		/* The first pixel has nothing before it. */
-		const size_t start = n < 1 + (size_t) d->unit ? n : 1 + (size_t) d->unit;
-		copy_literals(d->block.literals + d->block.literal_count, d->window + d->at, start);
-		d->block.literal_count += start;
-		d->block.run += start;
-		d->at += start;
-		if (d->at - d->row_at >= d->row)
-			d->row_at += d->row;
-		d->begun = 1;
-	}
-	size_t literals = d->block.literal_count, new_ones = 0;
-	while (d->at < end)
-	LOOP(
-		writes(literals, new_ones, d->at, d->row_at, d->first_end, NEW_BLOCK(d), whole(d->tables), whole(d->found))
-		keeps(PLACED(d) && !d->repeated && d->filled - d->at <= DEFLATE_ROOM)
-		keeps(FITS(d))
-		lessens(end - d->at)
-	) {
-		if (d->block.count >= SEQUENCES) {
-			new_ones += d->block.literal_count - literals;
-			literals = 0;
-			if (!end_block(d, 0))
-				return 0;
-		}
-		if (kind == FILTERED && !d->copied) {
-			const size_t before = d->block.literal_count;
-			if (!search_photo(d, end))
-				return 0;
-			if (d->block.literal_count < before) {
-				new_ones += before - literals;
-				literals = 0;
-			}
-			d->first_end = 0;
-		}
-		else if (d->at < d->first_end)
-			/* The first row has nothing above it. */
-			search_part(d, d->first_end < end ? d->first_end : end, d->unit);
-		else {
-			d->first_end = 0;
-			search_part(d, end, d->up <= HISTORY ? d->up : (unsigned) d->unit);
-		}
-	}
-	new_ones += d->block.literal_count - literals;
-	if (kind == FILTERED)
-		/* The thorough search only pays where it finds a lot. */
-		d->copied = 8 * (n - new_ones) > n * (d->copied ? 4 : 5);
-	d->found_some = 4 * (n - new_ones) > n;
-	d->up = d->row;
-	if (USES_ENDS(d))
-		move_ends(d);
-	count_uses(&d->block);
+	set_costs(d, d->window + d->filled, n, other);
+	take_new(d, n);
+	size_t new_ones;
+	if (!search_rows(d, kind, &new_ones))
+		return 0;
+	end_rows(d, n, kind, new_ones);
 	return !takes_too_much(d);
+}
+
+#ifdef CBMC
+#define ROW_IS_ZERO(d, end) whichever(any_zero, (int) (d)->row - 1, (d)->window[(end) - 1 - any_zero] == 0)
+#endif
+
+/* The next row of the window is this byte and then zeros. Proof: z3 */
+static void
+add_same(Deflater *d, uint8_t first)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && d->filled - d->at == d->row && d->at - d->oldest >= d->row)
+	needs(d->block.count < SEQUENCES && d->window[d->at] == first && ROW_IS_ZERO(d, d->filled) && (d->up == d->row ? !d->repeated : d->up > d->row && ROW_IS_ZERO(d, d->at)))
+	writes(d->at, d->row_at, d->repeated, d->block.count, d->block.run, d->block.literal_count, whole(d->block.literals), whole(d->block.list))
+	gives(READY(d) && FITS(d))
+)
+{
+	const size_t row = d->row, unit = d->unit, at = d->at;
+	const Block *const b = &d->block;
+	only_proof(
+		const size_t x = any_copied;
+		const _Bool seen = any_copied >= 0 && x > at && x < d->filled;
+		if (seen)
+			zero_there(d->window, d->filled, row, x);
+		if (seen && x > at + unit)
+			zero_there(d->window, d->filled, row, x - unit);
+		if (seen && d->up > row)
+			zero_there(d->window, at, row, x - row);
+	)
+	if (d->up > row && row >= SHORTEST && row <= HISTORY && d->window[at - row] == first) {
+		/* The row before was the same. Short rows continue its match. */
+		add_copy(d, row < LONGEST ? row : LONGEST, row, d->repeated && row < LONGEST && !b->run && b->count);
+		d->repeated = 1;
+	}
+	else {
+		add_literals(d, row < 1 + unit ? row : 1 + unit);
+		d->repeated = 0;
+	}
+	const size_t rest = d->filled - d->at;
+	if (rest >= SHORTEST)
+		add_copy(d, rest, unit, 0);
+	else
+		add_literals(d, rest);
+	d->row_at = d->at;
 }
 
 /* Proof: z3 */
 int
 deflate_same_row(Deflater *d, uint8_t first)
 {
-	const size_t row = d->row, unit = d->unit;
+	const size_t row = d->row;
 	if (d->up == row)
 		d->repeated = 0;
 	if ((d->block.literal_count + row > LITERAL_ROOM || d->block.count >= SEQUENCES) && !end_block(d, 0))
@@ -1557,41 +2143,18 @@ deflate_same_row(Deflater *d, uint8_t first)
 	memset(to + 1, 0, row - 1);
 	d->adler = adler_of(d->adler, to, row);
 	d->filled += row;
-	Block *const b = &d->block;
-	size_t done = 0;
-	if (d->up > row && row >= SHORTEST && row <= HISTORY) {
-		/* The row before was the same. Short rows continue its match. */
-		const int more = d->repeated && row < LONGEST && !b->run && b->count;
-		size_t length = row < LONGEST ? row : LONGEST;
-		done = length;
-		if (more)
-			length += b->list[--b->count].length + SHORTEST;
-		b->count = add_match(b->list, b->count, more ? b->list[b->count].literals : b->run, length, row);
-		b->run = 0;
-		d->repeated = 1;
-	}
-	else {
-		done = row < 1 + unit ? row : 1 + unit;
-		copy_literals(b->literals + b->literal_count, to, done);
-		b->literal_count += done;
-		b->run += done;
-	}
-	if (row - done >= SHORTEST) {
-		b->count = add_match(b->list, b->count, b->run, row - done, unit);
-		b->run = 0;
-	}
-	else {
-		copy_literals(b->literals + b->literal_count, to + done, row - done);
-		b->literal_count += row - done;
-		b->run += row - done;
-	}
-	d->at = d->row_at = d->filled;
+	only_proof(
+		if (any_place >= 0 && (size_t) any_place >= d->at && (size_t) any_place < d->filled)
+			next_is(d->base + d->at, row, first, (size_t) any_place - d->at);
+	)
+	add_same(d, first);
 	/* It can't be used anymore if it is too far away. */
 	if (d->up <= HISTORY)
 		d->up += row;
 	return 1;
 }
 
+/* Proof: z3 */
 int
 deflate_end(Deflater *d)
 {
@@ -1623,14 +2186,18 @@ deflate_small_room(Deflater *d)
 /* Add a match that replaces the ones before it, or this literal if there is none.
  * Proof: z3 */
 INLINE void
-put_step(Block *b, Step s, Joined j, uint8_t literal)
+put_step(Block *b, Step s, Joined j, uint8_t literal LISTED(size_t place, size_t start))
 PROMISE(
 	needs(object(b, sizeof(Block)) && COUNTED_OPEN(b) && b->count < SEQUENCES && b->literal_count < LITERAL_ROOM)
 	needs(s.distance <= HISTORY && j.count <= b->count - b->listed && j.between <= b->literal_count - b->counted && j.more <= JOINED * (LONGEST + MOST_BETWEEN))
+	needs(place <= LAST_PLACE - 2 * WINDOW && STANDS_FOR(b->list, b->literals, b->count, b->run, b->literal_count, start, place) && NO_MARKS(b->list, b->listed, b->count))
+	needs(s.distance ? REPLACES(b->list, b->count, j, place, b->literal_count) && REPEATS(place - j.more, place + SHORTEST + s.length, s.distance) : literal == DATA(place))
+	needs(s.distance == 0 || j.count || (j.more == 0 && j.between == 0 && j.literals == b->run))
 	writes(b->count, b->run, b->literal_count, whole(b->literals), whole(b->list))
 	gives((b->count >= before(b->count) || b->count > b->listed) && b->count <= SEQUENCES + 130 && b->run <= b->literal_count)
 	gives(b->literal_count >= b->counted && b->literal_count <= before(b->literal_count) + 1)
-	gives(SEQUENCES_MARKED(b->list, b->count) && USES_KNOWN(b, b->listed))
+	gives(SEQUENCES_MARKED(b->list, b->count) && USES_KNOWN(b, b->listed) && NO_MARKS(b->list, b->listed, b->count))
+	gives(STANDS_FOR(b->list, b->literals, b->count, b->run, b->literal_count, start, place + (s.distance ? SHORTEST + s.length : 1)))
 )
 {
 	if (!s.distance) {
@@ -1638,38 +2205,50 @@ PROMISE(
 		b->run++;
 		return;
 	}
-	b->count = add_match(b->list, b->count - j.count, j.literals, SHORTEST + s.length + j.more, s.distance);
+	b->count = put_match(b->list, b->count, j, SHORTEST + s.length, s.distance LISTED(b->literals, b->run, place, b->literal_count, start));
 	b->literal_count -= j.between;
 	b->run = 0;
 }
 
-/* Take step s, which begins at byte i of the picture. Proof: any-loads */
+/* In promises: step s from byte i of n stays inside of the picture, and is a copy if it is a match. */
+#define STEP_STANDS(s, i, n, base) ((s).distance == 0 || ((s).distance <= HISTORY && (s).distance <= (i) && (i) + SHORTEST + (s).length <= (n) && \
+	REPEATS((base) + BEGIN + (i), (base) + BEGIN + (i) + SHORTEST + (s).length, (s).distance)))
+#define PICTURE_IS(d, n) ((n) <= SMALL_ROOM && WINDOW_IS((d)->window, (d)->base, BEGIN, BEGIN + (n)))
+
+/* Take step s, which begins at byte i of the picture. Proof: any-loads; z3 */
 INLINE void
-take_step(Deflater *d, Step s, size_t i)
+take_step(Deflater *d, Step s, size_t i LISTED(size_t n))
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && COUNTED_OPEN(&d->block) && i < SMALL_ROOM)
-	needs(d->block.count < SEQUENCES && d->block.literal_count < LITERAL_ROOM)
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && COUNTED_OPEN(&d->block) && i < n)
+	needs(d->block.count < SEQUENCES && d->block.literal_count < LITERAL_ROOM && PICTURE_IS(d, n) && STEP_STANDS(s, i, n, d->base) && UNMOVED(d))
+	needs(STANDS_FOR(d->block.list, d->block.literals, d->block.count, d->block.run, d->block.literal_count, d->start, d->base + BEGIN + i))
 	writes(NEW_RESULTS(d))
+	gives(STANDS_FOR(d->block.list, d->block.literals, d->block.count, d->block.run, d->block.literal_count, d->start, d->base + BEGIN + i + (s.distance ? SHORTEST + s.length : 1)))
+	gives(UNMOVED(d))
 	gives((d->block.count >= before(d->block.count) || d->block.count > d->block.listed) && d->block.count <= SEQUENCES + 130)
 	gives(d->block.run <= d->block.literal_count && d->block.literal_count >= d->block.counted && d->block.literal_count <= before(d->block.literal_count) + 1)
 	gives(SEQUENCES_MARKED(d->block.list, d->block.count) && USES_KNOWN(&d->block, d->block.listed))
 )
 {
 	Block *const b = &d->block;
-	/* find_path() has no larger distances, but it doesn't promise that. */
-	s.distance = s.distance ? (s.distance - 1) % HISTORY + 1 : 0;
+	only_proof(const size_t place = d->base + BEGIN + i;)
 	const Joined j = s.distance ? joined(b->list, b->count, b->count - b->listed, b->run, b->literal_count - b->counted, d->window, BEGIN, BEGIN,
-		BEGIN + i, s.distance, SHORTEST + s.length, d->costs.distances) : (Joined) { 0 };
-	put_step(b, s, j, any_at(&d->window[BEGIN + i]));
+		BEGIN + i, s.distance, SHORTEST + s.length, d->costs.distances LISTED(place, b->literal_count)) : (Joined) { 0 };
+	only_proof(
+		seen_at(d->window, d->base, BEGIN, BEGIN + n, BEGIN + i);
+		if (s.distance)
+			repeats_there(d->window, d->base, BEGIN, BEGIN + n, BEGIN + i - j.more, BEGIN + i, s.distance);
+	)
+	put_step(b, s, j, d->window[BEGIN + i] LISTED(place, d->start));
 }
 
-/* Move the ends of the matches, then write the block, which isn't the last one. */
+/* Move the ends of the matches, then write the block, which isn't the last one. Proof: z3 */
 INLINE int
 finish_block(Deflater *d)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && d->patient)
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && d->patient && !d->repeated)
 	writes(d->block.literal_count, d->block.count, d->block.run, d->block.first, d->block.first_literal, whole(d->block.list))
-	writes(d->block.uses, d->block.sampled, d->block.counted, d->block.listed, d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits))
+	writes(d->block.uses, d->block.sampled, d->block.counted, d->block.listed, d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits) ALSO_START(d))
 	gives(!returned || (PLACED(d) && FITS(d) && !d->repeated && d->block.count == 0 && d->block.literal_count == 0))
 )
 {
@@ -1678,44 +2257,66 @@ PROMISE(
 }
 
 /* In promises: the writer is at byte i of a small picture, and has room for one more step. */
-#define AT_STEP(d, i) (PLACED(d) && FITS(d) && (d)->at == BEGIN + (i) && (d)->filled == (d)->at && \
+#define AT_STEP(d, i) (PLACED(d) && FITS(d) && (d)->at == BEGIN + (i) && (d)->filled == (d)->at && !(d)->repeated && \
 	(d)->block.count < SEQUENCES && (d)->block.literal_count < LITERAL_ROOM)
 
 /* Take step s from byte i to byte `next`, and write the block if it is full. Proof: z3 */
 INLINE int
-go_step(Deflater *d, Step s, size_t i, size_t next)
+go_step(Deflater *d, Step s, size_t i, size_t next LISTED(size_t n))
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && d->patient && i < next && next <= SMALL_ROOM && AT_STEP(d, i))
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && d->patient && AT_STEP(d, i))
+	needs(i < n && next == i + (s.distance ? SHORTEST + s.length : 1) && PICTURE_IS(d, n) && STEP_STANDS(s, i, n, d->base))
 	writes(d->filled, d->at, d->row_at, NEW_BLOCK(d))
 	gives(!returned || AT_STEP(d, next))
 )
 {
-	take_step(d, s, i);
+	take_step(d, s, i LISTED(n));
 	d->filled = d->at = d->row_at = BEGIN + next;
 	return (d->block.count < SEQUENCES && d->block.literal_count < LITERAL_ROOM) || finish_block(d);
 }
 
-/* Write the last block. */
+/* Write the last block. Proof: z3 */
 INLINE int
 finish_path(Deflater *d)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && d->patient)
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && d->patient && !d->repeated)
 	writes(NEW_BLOCK(d))
-	gives(!returned || FLUSHED(&d->block.bits))
+	gives(!returned || (FLUSHED(&d->block.bits) && ALL_WRITTEN(d)))
 )
 {
 	move_ends(d);
 	return deflate_end(d);
 }
 
+#ifdef CBMC
+/* A fact for the proof: step number i, for the bytes of the data.
+ * Proof: choose */
+INLINE void
+step_stands(const Step *steps, const uint8_t *window, size_t base, size_t i, size_t n)
+PROMISE(
+	needs(object(steps, PATH_ROOM * sizeof(Step)) && object(window, WINDOW + BEHIND) && i < n && n <= SMALL_ROOM && WINDOW_IS(window, base, BEGIN, BEGIN + n))
+	needs(STEPS_RIGHT(steps, window + BEGIN, n) && choose(any_step, i) && choose(any_copied, (size_t) any_byte - base - BEGIN))
+	writes()
+	gives(STEP_STANDS(steps[i], i, n, base))
+)
+{
+	const Step s = steps[i];
+	const size_t x = (size_t) any_byte - base;
+	if (s.distance && any_byte >= 0 && x >= BEGIN + i && x < BEGIN + i + SHORTEST + s.length) {
+		seen_at(window, base, BEGIN, BEGIN + n, x);
+		seen_at(window, base, BEGIN, BEGIN + n, x - s.distance);
+	}
+}
+#endif
+
 /* Compress the n bytes in this way. Proof: any-loads; z3 */
 static int
-follow_path(Deflater *d, const Paths *p, size_t n)
+follow_path(Deflater *d, const Step *steps, size_t n)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= SMALL_ROOM && d->patient)
-	needs(NOTHING_YET(d) && object(p, sizeof(Paths)))
+	needs(NOTHING_YET(d) && object(steps, PATH_ROOM * sizeof(Step)) && PICTURE_IS(d, n) && STEPS_RIGHT(steps, d->window + BEGIN, n))
 	writes(d->filled, d->at, d->row_at, NEW_BLOCK(d))
-	gives(!returned || FLUSHED(&d->block.bits))
+	gives(!returned || (FLUSHED(&d->block.bits) && ALL_WRITTEN(d) && d->at == BEGIN + n))
 )
 {
 	for (size_t i = 0; i < n;)
@@ -1724,9 +2325,10 @@ PROMISE(
 		keeps(i <= n && AT_STEP(d, i))
 		lessens(n - i)
 	) {
-		const Step s = any_at(&p->steps[i]);
-		const size_t to = i + step_length(&s), next = to < n ? to : n;
-		if (!go_step(d, s, i, next))
+		const Step s = steps[i];
+		const size_t next = i + step_length(&s);
+		only_proof(step_stands(steps, d->window, d->base, i, n);)
+		if (!go_step(d, s, i, next LISTED(n)))
 			return 0;
 		i = next;
 	}
@@ -1738,27 +2340,31 @@ static void
 start_again(Deflater *d)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && BUFFERS(d) && FLUSHED(&d->block.bits) && object(d->block.bits.to, sizeof(Output)))
-	needs(d->oldest >= VECTOR && d->oldest <= BEGIN && d->unit >= 1 && d->unit <= 4 && d->row > (size_t) d->unit && d->row <= DEFLATE_ROOM && d->up >= 1)
-	writes(d->filled, d->at, d->row_at, d->block_at, d->repeated, d->block.bits.measures, d->block.bits.measured)
+	needs(d->oldest >= VECTOR && d->oldest <= BEGIN && d->unit >= 1 && d->unit <= 4 && d->row > (size_t) d->unit && d->row <= DEFLATE_ROOM && d->up >= 1 && WINDOW_STARTS(d))
+	writes(d->filled, d->at, d->row_at, d->block_at, d->repeated, d->block.bits.measures, d->block.bits.measured ALSO_START(d))
 	writes(d->block.literal_count, d->block.count, d->block.run, d->block.first_literal, d->block.first, d->block.counted, d->block.listed)
 	writes(d->block.sampled, d->block.uses)
-	gives(READY(d) && FITS(d) && NOTHING_YET(d))
+	gives(READY(d) && FITS(d) && NOTHING_YET(d) && AT_START(d))
 )
 {
+	only_proof(d->start = 0;)
 	d->filled = d->at = d->row_at = d->block_at = BEGIN;
 	d->repeated = 0;
 	clear_block(&d->block);
 	d->block.bits.measures = d->block.bits.measured = 0;
 }
 
-int
-deflate_small(Deflater *d, size_t n)
+/* Find the best way for the n bytes, and what matches cost there. Proof: z3 */
+INLINE void
+plan_small(Deflater *d, Paths *p, size_t n)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && n >= 1 && n <= SMALL_ROOM && object(p, sizeof(Paths)) && PATHS(p))
+	needs(d->unit >= 1 && d->unit <= 4 && d->row >= 1 && d->row <= DEFLATE_ROOM && PICTURE_IS(d, n))
+	writes(d->patient, d->adler, d->costs, bytes_from(d->window + BEGIN + n), NEW_PATHS(p))
+	gives(PICTURE_IS(d, n) && STEPS_RIGHT(p->steps, d->window + BEGIN, n) && d->patient == 1)
+)
 {
 	const uint8_t *const data = d->window + BEGIN;
-	const size_t limit = d->block.bits.measures;
-	Paths *const p = malloc(sizeof(Paths));
-	if (!p)
-		return 0;
 	memset(d->window + BEGIN + n, 0, BEHIND);
 	Uses uses;
 	find_path(p, data, n, d->unit, d->row, &uses);
@@ -1767,13 +2373,38 @@ deflate_small(Deflater *d, size_t n)
 	price_lengths(d->costs.by_length, uses.lengths, nothing);
 	d->adler = adler_of(d->adler, data, n);
 	d->patient = 1;
-	int good = follow_path(d, p, n);
+}
+
+/* Compress them in this way. Returns 0 if there is no memory. Proof: z3 */
+static int
+write_small(Deflater *d, const Step *steps, size_t n)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= SMALL_ROOM && d->patient)
+	needs(NOTHING_YET(d) && AT_START(d) && object(steps, PATH_ROOM * sizeof(Step)) && PICTURE_IS(d, n) && STEPS_RIGHT(steps, d->window + BEGIN, n))
+	writes(d->filled, d->at, d->row_at, NEW_BLOCK(d))
+	gives(!returned || (d->at == BEGIN + n && ALL_WRITTEN(d)))
+)
+{
+	const size_t limit = d->block.bits.measures;
+	if (!follow_path(d, steps, n))
+		return 0;
 	/* Only a single block is written at once. */
-	if (good && !deflate_written(d) && deflate_measured(d) <= limit) {
-		start_again(d);
-		good = follow_path(d, p, n);
-	}
-	free(p);
+	if (deflate_written(d) || deflate_measured(d) > limit)
+		return 1;
+	start_again(d);
+	return follow_path(d, steps, n);
+}
+
+/* Proof: z3 */
+int
+deflate_small(Deflater *d, size_t n)
+{
+	Paths paths;
+	if (!make_paths(&paths))
+		return 0;
+	plan_small(d, &paths, n);
+	const int good = write_small(d, paths.steps, n);
+	free_paths(&paths);
 	return good;
 }
 

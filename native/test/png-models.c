@@ -63,7 +63,7 @@ check_lengths(const uint8_t *window)
 		size_t before = 0;
 		while (before < 7 && p[-1 - (int) before] == p[-1 - (int) before - (int) distance])
 			before++;
-		if (same_before(p, distance) != before)
+		if (same_before(window, at, distance) != before)
 			fail("same_before: another length");
 		const size_t length = 200 + some(200);
 		const int unit = 1 + some(4), cut = length > LONGEST && distance != (size_t) unit && plain_same(p + LONGEST, unit, VECTOR) == VECTOR;
@@ -847,7 +847,7 @@ check_longer(const uint8_t *data, const Paths *p, size_t n)
 		const unsigned length = SHORTEST + some(some(3) && most > 12 ? 10 : most - SHORTEST + 1), nothing = some(256);
 		size_t longest = length, from = 0;
 		if (length + 4 <= most)
-			for (unsigned tries = 0, place = p->four[slot_of_4(load32(data + i + length - 1))]; tries < DEPTH && longest < most; tries++) {
+			for (unsigned tries = 0, place = p->seen->four[slot_of_4(load32(data + i + length - 1))]; tries < DEPTH && longest < most; tries++) {
 				const size_t distance = (i + length - place) & 0xffff;
 				if (!distance || distance > reach)
 					break;
@@ -856,7 +856,7 @@ check_longer(const uint8_t *data, const Paths *p, size_t n)
 					longest = same;
 					from = distance;
 				}
-				place = p->earlier[(place - 1) & 0xffff];
+				place = p->seen->earlier[(place - 1) & 0xffff];
 			}
 		Step s = { nothing, 0, 0 };
 		const Step best = from ? match_step(from, longest) : s;
@@ -952,7 +952,9 @@ main(int argc, char **argv)
 	Tables *const tables = malloc(sizeof(Tables));
 	uint32_t *const marks = malloc(4 << MARK_BITS);
 	check_pixel(d);
-	Paths *const paths = malloc(sizeof(Paths));
+	Paths paths;
+	if (!make_paths(&paths))
+		return 1;
 	d->oldest = VECTOR;
 	for (int i = 0; i < n; i++) {
 		draw_bytes(d->window, WINDOW + BEHIND);
@@ -962,7 +964,7 @@ main(int argc, char **argv)
 		check_costs(d->window);
 		check_tables(d, tables);
 		check_scan(d, marks);
-		check_paths(d->window, paths);
+		check_paths(d->window, &paths);
 		for (int k = 0; k < 10; k++) {
 			check_beyond(d);
 			check_joined(d);
@@ -982,6 +984,6 @@ main(int argc, char **argv)
 	deflate_free(d);
 	free(tables);
 	free(marks);
-	free(paths);
+	free_paths(&paths);
 	return finish();
 }

@@ -76,7 +76,59 @@ typedef struct {
 	uint32_t adler;
 	Uses before;                   /* what to expect in a new block */
 	Block block;
+#if defined(CBMC) && defined(FOLLOWS_LISTS)
+	/* See proofs/memory/list.h: byte x of the window is byte base + x of the data, and the list begins at `start` there. */
+	size_t base, start;
+#endif
 } Deflater;
+
+#if defined(CBMC) && defined(FOLLOWS_LISTS)
+#include "proofs/memory/list.h"
+/* The proofs of deflate.c also follow what the list stands for. All of this is about numbers that only exist there.
+ * The block has everything from its start up to d->at, and the window has the data. */
+#define BLOCK_STANDS(d) (STANDS_FOR((d)->block.list, (d)->block.literals, (d)->block.count, (d)->block.run, (d)->block.literal_count, (d)->start, (d)->base + (d)->at) && \
+	WINDOW_IS((d)->window, (d)->base, (d)->oldest, (d)->filled))
+/* A block can also be the bytes from block_at on, and a repeated row can still get longer. */
+#define FOLLOWED(d) (BLOCK_STANDS(d) && ((d)->block_at < (d)->oldest || (d)->base + (d)->block_at == (d)->start) && \
+	(!(d)->repeated || (d)->row >= LONGEST || DISTANCE_OF((d)->block.list[(d)->block.count - 1]) == (d)->row))
+/* Only matches that were counted already have marks. */
+#define UNMOVED(d) NO_MARKS((d)->block.list, (d)->block.listed, (d)->block.count)
+/* There is something at the distances that the search always tries: a pixel before, and the row above. */
+#define ROWS_RIGHT(d) ((!(d)->begun || (d)->at - (d)->oldest >= (size_t) (d)->unit) && UP_RIGHT(d) && ((d)->up == (d)->row || ZERO_ROW(d)))
+#define UP_RIGHT(d) ((d)->up >= (d)->row && ((d)->at - (d)->oldest >= ((d)->up <= HISTORY ? (d)->up : HISTORY) || ((d)->up == (d)->row && (d)->first_end == (d)->oldest + (d)->row)))
+/* The last row has only zeros behind its first byte. */
+anything(any_zero);
+#define ZERO_ROW(d) ((d)->filled - (d)->oldest >= (d)->row && whichever(any_zero, (int) (d)->row - 1, (d)->window[(d)->filled - 1 - any_zero] == 0))
+/* The data begins at the start of the window, and nothing was written yet. */
+#define AT_START(d) (WINDOW_STARTS(d) && (d)->start == 0)
+#define WINDOW_STARTS(d) ((d)->oldest == BEGIN && (d)->base + BEGIN == 0)
+/* Everything up to d->at was written. */
+#define ALL_WRITTEN(d) ((d)->start == (d)->base + (d)->at)
+/* The next n bytes in the window are those of the data. All of it is less than 2^29 bytes. */
+#define NEXT_BYTES(d, n) (DATA_PLACE((d)->base + (d)->filled + (n)) && WINDOW_IS((d)->window, (d)->base, (d)->filled, (d)->filled + (n)))
+#define NEXT_PLACES(d, n) DATA_PLACE((d)->base + (d)->filled + (n))
+#define LIST_THERE(d) (object((d)->block.literals, LITERAL_ROOM + VECTOR) && object((d)->block.list, (SEQUENCES + MORE_SEQUENCES) * sizeof(Sequence)) && \
+	(d)->block.count <= SEQUENCES + MORE_SEQUENCES && (d)->block.literal_count <= LITERAL_ROOM && (d)->block.run <= (d)->block.literal_count)
+/* Every byte is still at the same place in the data. */
+#define FROM_BEFORE(d) ((d)->base + (d)->filled == before((d)->base) + before((d)->filled))
+/* The next row of the data is this byte and then zeros. */
+#define NEXT_IS_SAME(d, first) (NEXT_PLACES(d, (d)->row) && whichever(any_place, (int) (d)->row, DATA((d)->base + (d)->filled + any_place) == (any_place ? 0 : (first))))
+#define ALSO_START(d) , (d)->start
+#define ALSO_BASE(d) , (d)->base
+#else
+#define FOLLOWED(d) 1
+#define UNMOVED(d) 1
+#define ALL_WRITTEN(d) 1
+#define ROWS_RIGHT(d) 1
+#define AT_START(d) 1
+#define NEXT_BYTES(d, n) 1
+#define NEXT_PLACES(d, n) 1
+#define LIST_THERE(d) 1
+#define NEXT_IS_SAME(d, first) 1
+#define FROM_BEFORE(d) 1
+#define ALSO_START(d)
+#define ALSO_BASE(d)
+#endif
 
 /* In promises: the blocks of memory, */
 #define DEFLATER(d) (object((d)->window, WINDOW + BEHIND) && object((d)->tables, sizeof(Tables)) && object((d)->found, 4 * FOUND))
@@ -89,19 +141,20 @@ typedef struct {
 	(d)->row_at <= (d)->at && (d)->at - (d)->row_at < (d)->row && (d)->block_at <= (d)->at && (d)->up >= 1 && \
 	(!(d)->repeated || (d)->block.listed < (d)->block.count) && \
 	(d)->block.literal_count <= LITERAL_ROOM - ((d)->filled - (d)->at))
-#define WRITER(d) (COUNTED_OPEN(&(d)->block) && UNMARKED(d) && FROM_START(d) && BITS(&(d)->block.bits, PACKED / 2) && object((d)->block.bits.to, sizeof(Output)))
+#define WRITER(d) (OPEN_WRITER(d) && UNMOVED(d))
+#define OPEN_WRITER(d) (COUNTED_OPEN(&(d)->block) && UNMARKED(d) && FROM_START(d) && BITS(&(d)->block.bits, PACKED / 2) && object((d)->block.bits.to, sizeof(Output)) && FOLLOWED(d))
 /* Only a patient writer moves ends, which leaves marks in the list. */
 #define UNMARKED(d) ((d)->patient || SEQUENCES_RIGHT((d)->block.list, (d)->block.count))
 /* Only write_parts() begins to write somewhere else. */
 #define FROM_START(d) ((d)->block.first == 0 && (d)->block.first_literal == 0)
 #define NEW_RESULTS(d) (d)->block.literal_count, (d)->block.count, (d)->block.run, whole((d)->block.literals), whole((d)->block.list)
 #define NEW_BLOCK(d) NEW_RESULTS(d), (d)->block.uses, (d)->block.sampled, (d)->block.counted, (d)->block.listed, \
-	(d)->block.first, (d)->block.first_literal, (d)->before, (d)->repeated, (d)->block_at, NEW_FILE(&(d)->block.bits)
+	(d)->block.first, (d)->block.first_literal, (d)->before, (d)->repeated, (d)->block_at, NEW_FILE(&(d)->block.bits) ALSO_START(d)
 #define NEW_START(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->block_at, (d)->row, (d)->up, (d)->unit, (d)->first_end, \
 	(d)->begun, (d)->copied, (d)->patient, (d)->found_some, (d)->priced, (d)->repeated, (d)->adler, (d)->block.literal_count, (d)->block.count, (d)->block.run, \
 	(d)->block.first_literal, (d)->block.first, \
 	(d)->block.counted, (d)->block.listed, (d)->block.sampled, (d)->block.uses, whole((d)->tables), NEW_BITS(&(d)->block.bits), \
-	(d)->block.bits.crc, (d)->block.bits.measures, (d)->block.bits.measured, (d)->block.bits.left, pointer((d)->block.bits.to)
+	(d)->block.bits.crc, (d)->block.bits.measures, (d)->block.bits.measured, (d)->block.bits.left, pointer((d)->block.bits.to) ALSO_START(d) ALSO_BASE(d)
 #define NEW_ROWS(d) (d)->filled, (d)->at, (d)->row_at, (d)->oldest, (d)->up, (d)->first_end, (d)->begun, (d)->kind, (d)->copied, (d)->found_some, (d)->adler, \
 	(d)->costs, (d)->priced, NEW_BLOCK(d), whole((d)->tables), whole((d)->found), whole((d)->window)
 /* For callers that do a lot with it: everything changes, but the buffers stay where they
@@ -120,7 +173,7 @@ typedef struct {
 #define FITS(d) ((d)->block.literal_count <= LITERAL_ROOM && (d)->block.count <= SEQUENCES + MORE_SEQUENCES && \
 	(d)->block.run <= (d)->block.literal_count && (d)->block.counted <= (d)->block.literal_count && \
 	(d)->block.listed <= (d)->block.count && FROM_START(d) && FLUSHED(&(d)->block.bits) && \
-	SEQUENCES_MARKED((d)->block.list, (d)->block.count) && UNMARKED(d) && USES_KNOWN(&(d)->block, (d)->block.listed))
+	SEQUENCES_MARKED((d)->block.list, (d)->block.count) && UNMARKED(d) && USES_KNOWN(&(d)->block, (d)->block.listed) && FOLLOWED(d) && UNMOVED(d))
 
 #define NOTHING_YET(d) ((d)->at == BEGIN && (d)->block.literal_count == 0 && (d)->block.count == 0 && (d)->block.run == 0)
 
@@ -150,6 +203,7 @@ PROMISE(
 	writes(NEW_START(d))
 	gives(points(d->block.bits.to, out))
 	gives(READY(d) && FITS(d) && NOTHING_YET(d) && d->row == row && d->unit == unit)
+	gives(ROWS_RIGHT(d) && AT_START(d))
 );
 
 /* Right after the start: look a bit further for matches, and end blocks where that makes the
@@ -172,36 +226,42 @@ size_t deflate_measured(const Deflater *d)
 PROMISE(needs(object(d, sizeof(Deflater))) writes());
 
 /* Where the next n bytes belong. Write them there, and then call
- * deflate_push(). It returns 0 if there is no memory. */
+ * deflate_push(). It returns 0 if there is no memory. The first bytes have to be at least one pixel,
+ * and filtered ones whole rows. */
 uint8_t *deflate_room(Deflater *d, size_t n)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && READY(d) && n <= DEFLATE_ROOM)
-	writes(d->filled, d->at, d->row_at, d->oldest, d->block_at, whole(d->window))
-	gives(READY(d) && d->filled + n <= WINDOW)
+	needs(LIST_THERE(d) && FOLLOWED(d) && UNMOVED(d) && ROWS_RIGHT(d) && NEXT_PLACES(d, n))
+	writes(d->filled, d->at, d->row_at, d->oldest, d->block_at, whole(d->window) ALSO_BASE(d))
+	gives(READY(d) && d->filled + n <= WINDOW && FOLLOWED(d) && UNMOVED(d) && ROWS_RIGHT(d) && NEXT_PLACES(d, n))
+	gives(d->at - d->oldest == before(d->at) - before(d->oldest) || d->at - d->oldest >= DEFLATE_ROOM)
+	gives(FROM_BEFORE(d))
 	gives(points(returned, d->window + d->filled))
 );
 int deflate_push(Deflater *d, size_t n, enum Rows kind)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= DEFLATE_ROOM && d->filled + n <= WINDOW)
+	needs(n >= (size_t) d->unit && (kind == PLAIN || n >= d->row) && ROWS_RIGHT(d) && NEXT_BYTES(d, n))
 	writes(NEW_ROWS(d))
-	gives(!returned || (READY(d) && FITS(d)))
+	gives(!returned || (READY(d) && FITS(d) && ROWS_RIGHT(d) && (n < d->row || d->at - d->oldest >= d->row)))
 );
 
 /* Add a row that has only this byte and then zeros, because its pixels are the
- * same as in the row before. Returns 0 if there is no memory. */
+ * same as in the row before, which has to be there. Returns 0 if there is no memory. */
 int deflate_same_row(Deflater *d, uint8_t first)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d))
-	writes(d->filled, d->at, d->row_at, d->oldest, d->up, d->adler, NEW_BLOCK(d), whole(d->window))
-	gives(!returned || (READY(d) && FITS(d)))
+	needs(d->at - d->oldest >= d->row && ROWS_RIGHT(d) && NEXT_IS_SAME(d, first))
+	writes(d->filled, d->at, d->row_at, d->oldest, d->up, d->adler, NEW_BLOCK(d), whole(d->window) ALSO_BASE(d))
+	gives(!returned || (READY(d) && FITS(d) && ROWS_RIGHT(d) && d->at - d->oldest >= d->row))
 );
 
 /* Write the rest. Returns 0 if there is no memory. */
 int deflate_end(Deflater *d)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d))
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && OPEN_WRITER(d) && READY(d))
 	writes(NEW_BLOCK(d))
-	gives(!returned || FLUSHED(&d->block.bits))
+	gives(!returned || (FLUSHED(&d->block.bits) && ALL_WRITTEN(d)))
 );
 
 /* For all data at once, instead of deflate_room(), deflate_push() and deflate_end(), if there
@@ -218,8 +278,9 @@ PROMISE(
 int deflate_small(Deflater *d, size_t n)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= SMALL_ROOM)
-	needs(NOTHING_YET(d))
+	needs(NOTHING_YET(d) && AT_START(d) && NEXT_BYTES(d, n))
 	writes(d->filled, d->at, d->row_at, d->patient, d->adler, d->costs, NEW_BLOCK(d), whole(d->window))
+	gives(!returned || (d->at == BEGIN + n && ALL_WRITTEN(d)))
 );
 
 /* The CRC of what was written */

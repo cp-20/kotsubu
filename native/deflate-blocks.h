@@ -26,6 +26,9 @@ typedef struct {
 	uint8_t length;                /* minus SHORTEST */
 	uint8_t distance;              /* the symbol */
 	uint32_t more;                 /* the other bits of the distance, at the top */
+#if defined(CBMC) && defined(FOLLOWS_LISTS)
+	size_t place, literal;         /* see proofs/memory/list.h */
+#endif
 } Sequence;
 
 /* How often each literal, length and symbol for a distance is in a block */

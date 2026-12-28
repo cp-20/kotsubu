@@ -793,7 +793,7 @@ PROMISE(
 	LOOP(
 		writes(y, chosen, n, w->filter, *w->out, NEW_ROWS(d); w->kind == PALETTE: whole(w->indices))
 		keeps(y >= 0 && y <= height && chosen >= -GROUP && chosen <= y && w->filter >= NONE && w->filter < FILTERS)
-		keeps(READY(d) && FITS(d))
+		keeps(READY(d) && FITS(d) && (y == 0 || d->at - d->oldest >= d->row))
 		lessens(height - y)
 	) {
 		if (y && copies && same_row(row_above(w, y), stride, width)) {
@@ -1618,7 +1618,7 @@ PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->unit == 4 && TARGET(w))
 	needs(n >= 1 && n <= GROUP && y >= 0 && y < w->from.h && n <= w->from.h - y && (n == 1 || n * (w->row + 1) <= FAST))
 	needs(object(c, sizeof(Changes)) && CHANGES(c, w))
-	needs(READY(w->deflater) && FITS(w->deflater) && points(w->deflater->block.bits.to, w->out))
+	needs(READY(w->deflater) && FITS(w->deflater) && points(w->deflater->block.bits.to, w->out) && w->deflater->row == w->row + 1)
 	writes(*w->out, NEW_ROWS(w->deflater), shown)
 	gives(!returned || (READY(w->deflater) && FITS(w->deflater)))
 )

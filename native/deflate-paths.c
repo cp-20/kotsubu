@@ -1,4 +1,5 @@
 #include "deflate-paths.h"
+#include <stdlib.h>
 
 /* First, find everything that could be a match. Then go from the end of the data to its start:
  * the cheapest way from one place is its own cheapest step and the cheapest way from there.
@@ -19,6 +20,7 @@ enum {
 	NEVER = 1 << 30, MOST_PRICE = PATH_ROOM * LONGEST_CODE * SHARE * CHOICES,
 	JUMP = 255,                    /* instead of a number of options: a long match ends here */
 };
+_Static_assert(LITERAL / 8 >= PATH_OPTIONS && CHOICES / 8 <= OPTION_ROOM - MOST_OPTIONS, "A literal is no option, and all choices can be loaded.");
 _Static_assert(MOST_PRICE < NEVER, "NEVER is more than any way costs.");
 _Static_assert(NEVER + (int64_t) MOST_PRICE + 64 * SHARE * CHOICES < INT32_MAX, "All sums fit into a lane.");
 
@@ -27,6 +29,33 @@ typedef struct {
 	uint32_t lengths[LONGEST + 1 + 3];
 	uint32_t down[LONGEST];        /* the prices of LONGEST, of one less, and so on */
 } Prices;
+
+int
+make_paths(Paths *p)
+{
+	*p = (Paths) { 0 };
+	p->steps = malloc(PATH_ROOM * sizeof(Step));
+	p->options = malloc(OPTION_ROOM * sizeof(Step));
+	p->counts = malloc(PATH_ROOM);
+	p->best = malloc(4 * BEST_ROOM);
+	p->seen = malloc(sizeof(Seen));
+	only_proof(p->before = malloc(4 * (PATH_ROOM + 1));)
+	if (p->steps && p->options && p->counts && p->best && p->seen only_proof(&& p->before))
+		return 1;
+	free_paths(p);
+	return 0;
+}
+
+void
+free_paths(Paths *p)
+{
+	free(p->steps);
+	free(p->options);
+	free(p->counts);
+	free(p->best);
+	free(p->seen);
+	only_proof(free(p->before);)
+}
 
 /* ---- Prices ---- */
 
@@ -81,6 +110,25 @@ PROMISE(needs(object(p, sizeof(Prices)) && object(u, sizeof(Uses))) writes(whole
 
 /* ---- Options ---- */
 
+/* In promises: this one is a match from byte i, which ends at `end` or before. */
+#define OPTION_RIGHT(s, i, data, end) ((s).distance >= 1 && STEP_RIGHT(s, i, data, end))
+#define OPTIONS_HERE(to, count, i, data, end) whichever(any_here, (int) (count), OPTION_RIGHT((to)[any_here], i, data, end))
+anything(any_here);
+/* From the end of the data, choose_steps() goes back over the options with the numbers of them. So at each place `end` where it
+ * comes by, there are the options for the byte in front of it, or a long match that ends there. All places are looked at. */
+#define NOT_AN_END (~0u)
+#define LENGTH_OF(s) ((size_t) (s).length + SHORTEST)
+#define LONG_BACK(p, end) ((p)->before[end] >= 1 && LENGTH_OF((p)->options[(p)->before[end] - 1]) >= REACH && LENGTH_OF((p)->options[(p)->before[end] - 1]) <= (end) && \
+	(p)->before[(end) - LENGTH_OF((p)->options[(p)->before[end] - 1])] == (p)->before[end] - 1)
+#define ONE_BACK(p, end) ((p)->counts[(end) - 1] <= PATH_OPTIONS && (p)->before[end] >= (p)->counts[(end) - 1] && (p)->before[(end) - 1] == (p)->before[end] - (p)->counts[(end) - 1])
+#define GOES_BACK(p, end) ((p)->counts[(end) - 1] == JUMP ? LONG_BACK(p, end) : ONE_BACK(p, end))
+#define HAS_OPTIONS(p, end, data, n, all) ((p)->counts[(end) - 1] == JUMP || whichever(any_option, (int) (all), (size_t) any_option < (p)->before[(end) - 1] || \
+	(size_t) any_option >= (p)->before[end] || OPTION_RIGHT((p)->options[any_option], (end) - 1, data, n)))
+#define END_RIGHT(p, end, data, n, all) ((end) == 0 || (p)->before[end] == NOT_AN_END || ((p)->before[end] <= (all) && GOES_BACK(p, end) && HAS_OPTIONS(p, end, data, n, all)))
+#define ENDS_KNOWN(p, to, data, n, all) whichever(any_end, (int) (to) + 1, END_RIGHT(p, (size_t) any_end, data, n, all))
+anything(any_option);
+anything(any_end);
+
 /* Four bytes at any place */
 typedef struct {
 	uint32_t x;
@@ -101,12 +149,6 @@ same_16(vec here, const uint8_t *p)
 {
 	return __builtin_ctz(~wasm_i8x16_bitmask(wasm_i8x16_eq(here, wasm_v128_load(p))));
 }
-
-/* The vector has the 16 bytes from this place on. The proofs look at one of them. */
-#define HAS_BYTES(v, data, i) whichever(any_copied, 1 << 30, (size_t) any_copied < (i) || (size_t) any_copied >= (i) + VECTOR || \
-	LANE(v, (size_t) any_copied - (i)) == (data)[any_copied])
-#define LANE(v, n) ((n) < 4 ? LANE_4(v, 0, n) : (n) < 8 ? LANE_4(v, 4, (n) - 4) : (n) < 12 ? LANE_4(v, 8, (n) - 8) : LANE_4(v, 12, (n) - 12))
-#define LANE_4(v, i, n) ((n) == 0 ? (v).b[i] : (n) == 1 ? (v).b[(i) + 1] : (n) == 2 ? (v).b[(i) + 2] : (v).b[(i) + 3])
 
 /* How many bytes at the place i are the same as those before by the distance? `here` has the
  * first ones. */
@@ -149,15 +191,15 @@ match_step(unsigned distance, unsigned length)
 }
 
 INLINE void
-remember_here(Paths *p, const uint8_t *data, size_t i)
+remember_here(const Paths *p, const uint8_t *data, size_t i)
 PROMISE(
-	needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && i < PATH_ROOM)
-	writes(bytes(p->three, sizeof(p->three)), bytes(p->four, sizeof(p->four)), bytes(p->earlier, sizeof(p->earlier)))
+	needs(object(p, sizeof(Paths)) && object(p->seen, sizeof(Seen)) && object(data, PATH_DATA) && i < PATH_ROOM)
+	writes(whole(p->seen))
 )
 {
 	const uint32_t x = load32(data + i), slot = slot_of_4(x);
-	p->earlier[i & 0xffff] = p->four[slot];
-	p->four[slot] = p->three[slot_of_3(x)] = i + 1;
+	p->seen->earlier[i & 0xffff] = p->seen->four[slot];
+	p->seen->four[slot] = p->seen->three[slot_of_3(x)] = i + 1;
 }
 
 /* Write the options for the place i, and return how many there are. Of two
@@ -165,10 +207,10 @@ PROMISE(
 INLINE unsigned
 options_at(const Paths *p, const uint8_t *data, size_t i, unsigned most, unsigned unit, size_t row, Step *to, Step *longest)
 PROMISE(
-	needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && object(to, PATH_OPTIONS * sizeof(Step)) && object(longest, sizeof(Step)))
+	needs(object(p, sizeof(Paths)) && object(p->seen, sizeof(Seen)) && object(data, PATH_DATA) && object(to, PATH_OPTIONS * sizeof(Step)) && object(longest, sizeof(Step)))
 	needs(i < PATH_ROOM && most >= 4 && most <= LONGEST && most <= PATH_ROOM - i && unit >= 1 && unit <= 4 && row >= 1)
 	writes(bytes(to, PATH_OPTIONS * sizeof(Step)), *longest)
-	gives(returned <= PATH_OPTIONS && (returned == 0 || longest->length + SHORTEST <= (int) most))
+	gives(returned <= PATH_OPTIONS && (returned == 0 || OPTION_RIGHT(*longest, i, data, i + most)) && OPTIONS_HERE(to, returned, i, data, i + most))
 )
 {
 	const uint8_t *const at = data + i;
@@ -198,7 +240,7 @@ PROMISE(
 	if (best >= ENOUGH)
 		return count;
 	const size_t reach = i < 1 << 15 ? i : 1 << 15;
-	const unsigned near = (i + 1 - any_at(&p->three[slot_of_3(x)])) & 0xffff;
+	const unsigned near = (i + 1 - any_at(&p->seen->three[slot_of_3(x)])) & 0xffff;
 	if (near - 1 < reach) {
 		const unsigned n = same_length(here, data, i, near, most);
 		if (n > length && (near < row || n > above)) {
@@ -206,18 +248,19 @@ PROMISE(
 			length = n;
 		}
 	}
-	unsigned place = any_at(&p->four[slot_of_4(x)]);
+	unsigned place = any_at(&p->seen->four[slot_of_4(x)]);
 	for (int left = DEPTH; left && count < PATH_OPTIONS; left--)
 	LOOP(
 		writes(left, count, length, best, place, *longest, bytes(to, PATH_OPTIONS * sizeof(Step)))
 		keeps(left >= 0 && left <= DEPTH && count <= PATH_OPTIONS && length >= SHORTEST - 1 && length <= most && best <= most)
-		keeps(count == 0 ? best == 0 : longest->length + SHORTEST <= (int) most)
+		keeps(count == 0 ? best == 0 : OPTION_RIGHT(*longest, i, data, i + most))
+		keeps(OPTIONS_HERE(to, count, i, data, i + most))
 		lessens(left)
 	) {
 		const unsigned distance = (i + 1 - place) & 0xffff, least = distance > row && above > length ? above : length;
 		if (distance - 1 >= reach || least >= most)
 			break;
-		place = any_at(&p->earlier[(place - 1) & 0xffff]);
+		place = any_at(&p->seen->earlier[(place - 1) & 0xffff]);
 		/* Only a longer match can be better. So look at the end of that first. */
 		const uint8_t *const last = at + (least > 3 ? least - 3 : 0);
 		if (load32(last) != load32(last - distance))
@@ -240,7 +283,7 @@ PROMISE(
 INLINE unsigned
 longer_option(const Paths *p, const uint8_t *data, size_t i, unsigned most, unsigned length, Step *to)
 PROMISE(
-	needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && object(to, sizeof(Step)))
+	needs(object(p, sizeof(Paths)) && object(p->seen, sizeof(Seen)) && object(data, PATH_DATA) && object(to, sizeof(Step)))
 	needs(i < PATH_ROOM && most >= 4 && most <= LONGEST && most <= PATH_ROOM - i && length >= SHORTEST && length <= most)
 	writes(*to)
 	gives(returned <= 1)
@@ -255,7 +298,7 @@ PROMISE(
 	const uint32_t x = load32(at);
 	const size_t reach = i < 1 << 15 ? i : 1 << 15;
 	const size_t ends = i + length;
-	unsigned found = 0, place = any_at(&p->four[slot_of_4(load32(data + ends - 1))]);
+	unsigned found = 0, place = any_at(&p->seen->four[slot_of_4(load32(data + ends - 1))]);
 	for (int left = DEPTH; left && length < most; left--)
 	LOOP(
 		writes(left, found, length, place)
@@ -265,7 +308,7 @@ PROMISE(
 		const unsigned distance = (ends - place) & 0xffff;
 		if (distance - 1 >= reach)
 			break;
-		place = any_at(&p->earlier[(place - 1) & 0xffff]);
+		place = any_at(&p->seen->earlier[(place - 1) & 0xffff]);
 		if (at[length] != *(at - distance + length) || x != load32(at - distance))
 			continue;
 		const unsigned n = same_length(here, data, i, distance, most);
@@ -280,27 +323,85 @@ PROMISE(
 	return 1;
 }
 
-/* Find all options, and return how many there are. A match of at least REACH bytes that is
- * close or easy to find is always taken. It is the only option then, and nobody looks at the
- * places inside of it. */
-STEP size_t
-find_options(Paths *p, const uint8_t *data, size_t n, unsigned unit, size_t row)
+/* Another match can end anywhere in this one, which begins at i. Proof: z3 */
+INLINE void
+end_anywhere(const Paths *p, size_t i, Step match LISTED(const uint8_t *data, size_t n, size_t all))
 PROMISE(
-	needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && n >= 1 && n <= PATH_ROOM && unit >= 1 && unit <= 4 && row >= 1)
-	writes(whole(p))
-	gives(returned <= ALL_OPTIONS + PATH_OPTIONS)
+	needs(object(p, sizeof(Paths)) && STEPS(p) && OPTIONS(p) && object(data, PATH_DATA) && n <= PATH_ROOM && i < n && all <= MOST_OPTIONS)
+	needs(OPTION_RIGHT(match, i, data, n) && STEPS_RIGHT(p->steps, data, n) && ENDS_KNOWN(p, i, data, n, all))
+	writes(whole(p->steps), whole(p->before))
+	gives(STEPS_RIGHT(p->steps, data, n) && ENDS_KNOWN(p, i + LENGTH_OF(match) - 1, data, n, all) && p->before[i] == before(p->before[i]))
 )
 {
+	const size_t length = match.length + SHORTEST;
+	for (size_t k = 0; k < length; k++)
+	LOOP(
+		writes(k, whole(p->steps), whole(p->before))
+		keeps(k <= length && STEPS_RIGHT(p->steps, data, n) && ENDS_KNOWN(p, i + (k ? k - 1 : 0), data, n, all) && p->before[i] == entered(p->before[i]))
+		lessens(length - k)
+	) {
+		const size_t left = length - k;
+		p->steps[i + k] = left < SHORTEST ? (Step) { 0 } : (Step) { match.distance, left - SHORTEST, match.symbol };
+		only_proof(if (k) p->before[i + k] = NOT_AN_END;)
+	}
+}
+
+/* A literal is right everywhere. Proof: z3 */
+INLINE void
+begin_steps(Step *steps, size_t n LISTED(const uint8_t *data))
+PROMISE(
+	needs(object(steps, PATH_ROOM * sizeof(Step)) && object(data, PATH_DATA) && n <= PATH_ROOM)
+	writes(whole(steps))
+	gives(STEPS_RIGHT(steps, data, n))
+)
+{
+	for (size_t i = 0; i < n; i++)
+	LOOP(writes(i, whole(steps)) keeps(i <= n && STEPS_RIGHT(steps, data, i)) lessens(n - i))
+		steps[i] = (Step) { 0 };
+}
+
+#ifdef CBMC
+/* A fact for the proof: number k of the options here is right.
+ * Proof: choose */
+INLINE void
+option_here(const Step *found, unsigned count, size_t i, const uint8_t *data, size_t end, unsigned k)
+PROMISE(
+	needs(object(found, PATH_OPTIONS * sizeof(Step)) && object(data, PATH_DATA) && i < end && end <= PATH_ROOM && k < count && count <= PATH_OPTIONS)
+	needs(OPTIONS_HERE(found, count, i, data, end) && choose(any_here, k))
+	writes()
+	gives(OPTION_RIGHT(found[k], i, data, end))
+)
+{
+	(void) found, (void) count, (void) i, (void) data, (void) end, (void) k;
+}
+#endif
+
+/* Find all options, and return how many there are. A match of at least REACH bytes that is
+ * close or easy to find is always taken. It is the only option then, and nobody looks at the
+ * places inside of it. Proof: z3 */
+STEP size_t
+find_options(const Paths *paths, const uint8_t *data, size_t n, unsigned unit, size_t row)
+PROMISE(
+	needs(object(paths, sizeof(Paths)) && STEPS(paths) && OPTIONS(paths) && object(paths->seen, sizeof(Seen)) && object(data, PATH_DATA) && n >= 1 && n <= PATH_ROOM && unit >= 1 && unit <= 4 && row >= 1)
+	writes(whole(paths->steps), whole(paths->options), whole(paths->counts), whole(paths->before), whole(paths->seen))
+	gives(returned <= MOST_OPTIONS && paths->before[n] == returned && ENDS_KNOWN(paths, n, data, n, returned) && STEPS_RIGHT(paths->steps, data, n))
+)
+{
+	/* With a copy, the compiler knows that no store changes these pointers. */
+	const Paths own = *paths, *const p = &own;
 	size_t i = 0, all = 0;
 	Step found[PATH_OPTIONS], longest;
-	memset(p->three, 0, sizeof(p->three));
-	memset(p->four, 0, sizeof(p->four));
+	memset(p->seen->three, 0, sizeof(p->seen->three));
+	memset(p->seen->four, 0, sizeof(p->seen->four));
 	/* Nobody looks at the others. */
-	p->earlier[0xffff] = 0;
+	p->seen->earlier[0xffff] = 0;
+	begin_steps(p->steps, n LISTED(data));
+	only_proof(p->before[0] = 0;)
 	while (i + 4 <= n)
 	LOOP(
-		writes(i, all, whole(p), whole(found), longest)
-		keeps(i <= n && all <= ALL_OPTIONS + PATH_OPTIONS)
+		writes(i, all, whole(p->steps), whole(p->options), whole(p->counts), whole(p->before), whole(p->seen), whole(found), longest)
+		keeps(i <= n && all <= MOST_OPTIONS)
+		keeps(p->before[i] == all && ENDS_KNOWN(p, i, data, n, all) && STEPS_RIGHT(p->steps, data, n))
 		lessens(n - i)
 	) {
 		const unsigned most = n - i < LONGEST ? n - i : LONGEST;
@@ -309,102 +410,172 @@ PROMISE(
 			count += longer_option(p, data, i, most, longest.length + SHORTEST, found + 1);
 		remember_here(p, data, i);
 		if (!count || longest.length + SHORTEST < REACH) {
+			only_proof(
+				if (any_option >= 0 && (size_t) any_option >= all && (size_t) any_option < all + count)
+					option_here(found, count, i, data, i + most, any_option - all);
+			)
 			if (count)
 				memcpy(p->options + all, found, sizeof(found));
 			p->counts[i++] = count;
 			all += count;
+			only_proof(p->before[i] = all;)
 			continue;
 		}
 		const size_t end = i + longest.length + SHORTEST;
 		p->options[all++] = longest;
 		p->counts[end - 1] = JUMP;
-		/* Another match can end anywhere in this one. */
-		for (size_t k = 0; k < end - i; k++) COUNTS(k, end - i, whole(p)) {
-			const size_t left = end - i - k;
-			p->steps[i + k] = left < SHORTEST ? (Step) { 0 } : (Step) { longest.distance, left - SHORTEST, longest.symbol };
-		}
+		end_anywhere(p, i, longest LISTED(data, n, all));
+		only_proof(p->before[end] = all;)
 		/* The places at both ends are enough for later matches. */
-		for (int k = 1; k < 8; k++) COUNTS(k, 8, whole(p))
+		for (int k = 1; k < 8; k++) COUNTS(k, 8, whole(p->seen))
 			remember_here(p, data, i + k);
-		for (size_t k = end - 8; k < end && k + 4 <= n; k++) COUNTS(k, end, whole(p))
+		for (size_t k = end - 8; k < end && k + 4 <= n; k++) COUNTS(k, end, whole(p->seen))
 			remember_here(p, data, k);
 		i = end;
 	}
-	for (; i < n; i++) COUNTS(i, n, whole(p))
+	for (; i < n; i++)
+	LOOP(
+		writes(i, whole(p->counts), whole(p->before))
+		keeps(i <= n && p->before[i] == all && ENDS_KNOWN(p, i, data, n, all))
+		lessens(n - i)
+	) {
 		p->counts[i] = 0;
+		only_proof(p->before[i + 1] = all;)
+	}
 	return all;
 }
 
 /* ---- The way ---- */
 
-/* Choose the cheapest step for each place. A match can also be up to three bytes shorter, or
- * have only 3 to 6 bytes. Proof: any-loads */
-STEP void
-choose_steps(Paths *p, const uint8_t *data, size_t n, size_t options, const Prices *prices)
+#ifdef CBMC
+/* Facts for the proofs. The options in front of this place are where its number of them says.
+ * Proof: choose; z3 */
+INLINE void
+goes_back(const Paths *p, size_t end, const uint8_t *data, size_t n, size_t all)
 PROMISE(
-	needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && object(prices, sizeof(Prices)))
-	needs(n >= 1 && n <= PATH_ROOM && options <= ALL_OPTIONS + PATH_OPTIONS)
-	writes(bytes(p->steps, sizeof(p->steps)), bytes(p->best, sizeof(p->best)))
+	needs(object(p, sizeof(Paths)) && OPTIONS(p) && object(data, PATH_DATA) && end >= 1 && end <= n && n <= PATH_ROOM && all <= MOST_OPTIONS && p->before[end] <= all)
+	needs(ENDS_KNOWN(p, n, data, n, all) && choose(any_end, end))
+	writes()
+	gives(GOES_BACK(p, end))
+)
+{
+	(void) p, (void) end, (void) data, (void) n, (void) all;
+}
+
+/* This is one of the options for the byte in front of that place.
+ * Proof: choose */
+INLINE void
+option_there(const Paths *p, size_t end, size_t i, const uint8_t *data, size_t n, size_t all)
+PROMISE(
+	needs(object(p, sizeof(Paths)) && OPTIONS(p) && object(data, PATH_DATA) && end >= 1 && end <= n && n <= PATH_ROOM && all <= MOST_OPTIONS && p->before[end] <= all)
+	needs(p->counts[end - 1] != JUMP && i >= p->before[end - 1] && i < p->before[end])
+	needs(ENDS_KNOWN(p, n, data, n, all) && choose(any_end, end) && choose(any_option, i))
+	writes()
+	gives(OPTION_RIGHT(p->options[i], end - 1, data, n))
+)
+{
+	(void) p, (void) end, (void) i, (void) data, (void) n, (void) all;
+}
+#endif
+
+/* The price of the cheapest way from place i, with the choice for the first step in its low bits: a literal, or one of these
+ * matches. Each can also be up to three bytes shorter, or have only 3 to 6 bytes, and `short_ones` has the prices of these. Proof: any-loads */
+INLINE uint32_t
+cheapest(const Paths *p, size_t i, size_t first, unsigned count, uint32_t literal, const Prices *prices, vec short_ones)
+PROMISE(
+	needs(object(p, sizeof(Paths)) && object(p->options, OPTION_ROOM * sizeof(Step)) && object(p->best, 4 * BEST_ROOM) && object(prices, sizeof(Prices)) && i < PATH_ROOM && count <= PATH_OPTIONS && first <= MOST_OPTIONS - count)
+	writes()
 )
 {
 	const vec ends = wasm_i32x4_const(0, 1, 2, 3);
-	const vec short_ones = wasm_i32x4_add(wasm_v128_load(prices->lengths + SHORTEST), wasm_i32x4_const(4, 5, 6, 7));
+	const uint32_t *const best = p->best + i;
+	vec least = wasm_i32x4_splat(literal + LITERAL);
+	for (unsigned k = 0; k < count; k++) COUNTS(k, count, least) {
+		const Step s = any_at(&p->options[first + k]);
+		const unsigned shorter = s.length;   /* by three bytes */
+		const vec distance = wasm_i32x4_splat(any_at(&prices->distances[s.symbol % (DISTANCES + 2)]) + 8 * k);
+		const vec long_ones = wasm_i32x4_add(wasm_v128_load(prices->lengths + shorter), ends);
+		least = wasm_i32x4_min(least, wasm_i32x4_add(wasm_i32x4_add(distance, long_ones), wasm_v128_load(best + shorter)));
+		if (shorter > SHORTEST)
+			least = wasm_i32x4_min(least, wasm_i32x4_add(wasm_i32x4_add(distance, short_ones), wasm_v128_load(best + SHORTEST)));
+	}
+	least = wasm_i32x4_min(least, swap_halves(least));
+	least = wasm_i32x4_min(least, wasm_i32x4_shuffle(least, least, 1, 0, 3, 2));
+	return wasm_i32x4_extract_lane(least, 0);
+}
+
+/* The prices in a long match that ends at `end`: from each place, it goes on to that. Proof: any-loads */
+INLINE void
+price_inside(uint32_t *best, size_t start, size_t length, uint32_t price, const Prices *prices)
+PROMISE(
+	needs(object(best, 4 * BEST_ROOM) && object(prices, sizeof(Prices)) && start <= PATH_ROOM && length >= REACH && length <= LONGEST)
+	writes(bytes(best, 4 * BEST_ROOM))
+)
+{
+	const vec behind = wasm_i32x4_splat(price);
+	for (unsigned k = 0; k < length; k += 4)
+	LOOP(writes(k, bytes(best, 4 * BEST_ROOM)) keeps(k < length + 4) lessens(length + 4 - k)) {
+		const unsigned now = k < length - 4 ? k : length - 4;
+		wasm_v128_store(best + start + now, wasm_i32x4_add(behind, wasm_v128_load(prices->down + LONGEST - length + now)));
+	}
+}
+
+/* Choose the cheapest step for each place. Proof: z3 */
+STEP void
+choose_steps(const Paths *paths, const uint8_t *data, size_t n, size_t options, const Prices *prices)
+PROMISE(
+	needs(object(paths, sizeof(Paths)) && STEPS(paths) && OPTIONS(paths) && object(paths->best, 4 * BEST_ROOM) && object(data, PATH_DATA) && object(prices, sizeof(Prices)))
+	needs(n >= 1 && n <= PATH_ROOM && options <= MOST_OPTIONS)
+	needs(paths->before[n] == options && ENDS_KNOWN(paths, n, data, n, options) && STEPS_RIGHT(paths->steps, data, n))
+	writes(whole(paths->steps), whole(paths->best))
+	gives(STEPS_RIGHT(paths->steps, data, n))
+)
+{
+	/* With a copy, the compiler knows that no store changes these pointers. */
+	const Paths own = *paths, *const p = &own;
 	uint32_t *const best = p->best;
 	best[n] = 0;
 	best[n + 1] = best[n + 2] = best[n + 3] = NEVER;
 	uint32_t next = 0;
-	/* All numbers from the tables are limited here, although find_options() wrote right ones. */
+	const vec short_ones = wasm_i32x4_add(wasm_v128_load(prices->lengths + SHORTEST), wasm_i32x4_const(4, 5, 6, 7));
+	only_proof(const size_t all = options;)
 	for (size_t i = n; i--;)
 	LOOP(
-		writes(i, options, next, bytes(p->steps, sizeof(p->steps)), bytes(p->best, sizeof(p->best)))
-		keeps(i <= n && options <= entered(options))
+		writes(i, options, next, whole(p->steps), whole(p->best))
+		keeps(i <= n && options <= all && p->before[i] == options && STEPS_RIGHT(p->steps, data, n))
 		lessens(i)
 	) {
 		const uint32_t literal = next + any_at(&prices->literals[any_at(&data[i])]);
-		const unsigned count = any_at(&p->counts[i]);
+		const unsigned count = p->counts[i];
+		only_proof(goes_back(p, i + 1, data, n, all);)
 		if (!count) {
 			best[i] = next = literal;
 			p->steps[i] = (Step) { 0 };
 			continue;
 		}
 		if (count == JUMP) {
-			options -= options > 0;
-			const Step s = any_at(&p->options[options]);
-			const unsigned length = s.length + SHORTEST > REACH ? s.length + SHORTEST : REACH;
-			const size_t start = i + 1 > length ? i + 1 - length : 0;
-			const vec behind = wasm_i32x4_splat(next + any_at(&prices->distances[s.symbol % (DISTANCES + 2)]));
-			for (unsigned k = 0; k < length; k += 4)
-			LOOP(writes(k, bytes(p->best, sizeof(p->best))) keeps(k < length + 4) lessens(length + 4 - k)) {
-				const unsigned now = k < length - 4 ? k : length - 4;
-				wasm_v128_store(best + start + now, wasm_i32x4_add(behind, wasm_v128_load(prices->down + LONGEST - length + now)));
-			}
+			/* The steps inside of it are right already. */
+			const Step s = p->options[--options];
+			const size_t length = s.length + SHORTEST, start = i + 1 - length;
+			price_inside(best, start, length, next + any_at(&prices->distances[s.symbol % (DISTANCES + 2)]), prices);
 			/* The last two bytes are too short for a match. */
-			if (i) {
-				best[i] = literal;
-				best[i - 1] = literal + any_at(&prices->literals[any_at(&data[i - 1])]);
-			}
+			best[i] = literal;
+			best[i - 1] = literal + any_at(&prices->literals[any_at(&data[i - 1])]);
 			next = any_at(&best[start]);
 			i = start;
 			continue;
 		}
-		options = options > count ? options - count : 0;
-		const Step *const from = p->options + options;
-		vec least = wasm_i32x4_splat(literal + LITERAL);
-		for (unsigned k = 0; k < count; k++) COUNTS(k, count, least) {
-			const Step s = any_at(&from[k]);
-			const unsigned shorter = s.length;   /* by three bytes */
-			const vec distance = wasm_i32x4_splat(any_at(&prices->distances[s.symbol % (DISTANCES + 2)]) + 8 * k);
-			const vec long_ones = wasm_i32x4_add(wasm_v128_load(prices->lengths + shorter), ends);
-			least = wasm_i32x4_min(least, wasm_i32x4_add(wasm_i32x4_add(distance, long_ones), wasm_v128_load(best + i + shorter)));
-			if (shorter > SHORTEST)
-				least = wasm_i32x4_min(least, wasm_i32x4_add(wasm_i32x4_add(distance, short_ones), wasm_v128_load(best + i + SHORTEST)));
-		}
-		least = wasm_i32x4_min(least, swap_halves(least));
-		least = wasm_i32x4_min(least, wasm_i32x4_shuffle(least, least, 1, 0, 3, 2));
-		const uint32_t price = wasm_i32x4_extract_lane(least, 0), choice = price % CHOICES, k = choice / 8, lane = choice % 8;
-		Step s = any_at(&from[k < count ? k : 0]);
-		s.length = lane < 4 ? s.length + lane - SHORTEST : lane - 4;
-		p->steps[i] = choice == LITERAL ? (Step) { 0 } : s;
+		options -= count;
+		const uint32_t price = cheapest(p, i, options, count, literal, prices, short_ones), choice = price % CHOICES, k = choice / 8, lane = choice % 8;
+		only_proof(
+			if (k < count)
+				option_there(p, i + 1, options + k, data, n, all);
+		)
+		const Step s = p->options[options + k];
+		/* A literal has the number of an option that isn't there. Only a length that isn't possible could be too large here, and
+		 * its price is NEVER. */
+		const unsigned length = lane < 4 ? s.length + lane - SHORTEST : lane - 4;
+		p->steps[i] = k >= count || length > s.length ? (Step) { 0 } : (Step) { s.distance, length, s.symbol };
 		best[i] = next = price - choice;
 	}
 }
@@ -412,7 +583,7 @@ PROMISE(
 /* Proof: any-loads */
 static void
 count_steps(const Paths *p, const uint8_t *data, size_t n, Uses *u)
-PROMISE(needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && n <= PATH_ROOM && object(u, sizeof(Uses))) writes(*u))
+PROMISE(needs(object(p, sizeof(Paths)) && STEPS(p) && object(data, PATH_DATA) && n <= PATH_ROOM && object(u, sizeof(Uses))) writes(*u))
 {
 	*u = (Uses) { 0 };
 	for (size_t i = 0; i < n;)
@@ -428,6 +599,7 @@ PROMISE(needs(object(p, sizeof(Paths)) && object(data, PATH_DATA) && n <= PATH_R
 	}
 }
 
+/* Proof: z3 */
 void
 find_path(Paths *p, const uint8_t *data, size_t n, unsigned unit, size_t row, Uses *uses)
 {
@@ -448,7 +620,12 @@ find_path(Paths *p, const uint8_t *data, size_t n, unsigned unit, size_t row, Us
 	for (int i = 0; i < DISTANCES; i++) COUNTS(i, DISTANCES, *uses)
 		uses->distances[i] = 1;
 	const int rounds = n > SHORT_DATA ? ROUNDS - 1 : ROUNDS;
-	for (int round = 0; round < rounds; round++) COUNTS(round, rounds, *uses, bytes(p->steps, sizeof(p->steps)), bytes(p->best, sizeof(p->best))) {
+	for (int round = 0; round < rounds; round++)
+	LOOP(
+		writes(round, *uses, whole(p->steps), whole(p->best))
+		keeps(round >= 0 && round <= rounds && STEPS_RIGHT(p->steps, data, n))
+		lessens(rounds - round)
+	) {
 		Prices prices;
 		find_prices(&prices, uses);
 		choose_steps(p, data, n, options, &prices);

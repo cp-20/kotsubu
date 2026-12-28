@@ -1,5 +1,6 @@
 complete/avif.c: av_open av_writer open_reader
-deflate.c: deflate_new deflate_small
+deflate-paths.c: make_paths
+deflate.c: deflate_new
 jpeg-reader.c: allocate_lanes allocate_rows jpeg_reader_new start_kept start_pixels
 jpeg-samples.h: start_samples
 jpeg-writer.c: new_writer place_samples

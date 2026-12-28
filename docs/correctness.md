@@ -271,8 +271,9 @@ proven:
   one code after the other.
 - They have the right code for each value. For each block of a PNG file, the writer has a
   list of literals and matches, and adds all of them in their order.
-- If a match in a PNG file replaces the ones before it, or takes bytes from the one before
-  it, these bytes are the same as those at its distance.
+- These lists stand for exactly the data, byte for byte: each literal is the byte at its
+  place, and each match is a copy of bytes before it. This is before a list can be divided
+  into several blocks, which is only tested.
 
 How much of a lossless WebP file is proven depends on the ways of writing that it has. We
 counted this for the public pictures of the benchmarks at the default quality:
