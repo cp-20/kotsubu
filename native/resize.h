@@ -7,6 +7,7 @@
 #include "lanczos.h"
 #include "lines.h"
 #include "rect.h"
+#include "repeats.h"
 #include "strips.h"
 
 enum Kernel {
@@ -48,12 +49,14 @@ typedef struct Filter {
 	uint8_t *held;             /* WAY_HALF: the first row of an incomplete pair */
 	int16_t *sums;             /* WAY_AREA: of rows */
 	Strips *strips;            /* WAY_LANCZOS */
+	RowRepeats *repeats;          /* WAY_AREA: to use columns of a new row again for the next one, or NULL */
 
 	int fed;                   /* source rows */
 	int done;                  /* new rows */
 	int next;                  /* WAY_AREA: the next source row to use */
 	int total;                 /* WAY_AREA: of the weights in the sums */
 	int clear;                 /* WAY_AREA: if there are any pixels which are not opaque */
+	int rounded;               /* WAY_AREA: if there are translucent ones. Then the sums depend on the weight of each row. */
 	int wait, longer;          /* WAY_AREA: so many times, don't try if all are opaque. And how long the last wait was */
 	int update;                /* note what differs from the old picture */
 	/* The columns that an update needs, in the source and in new rows. Otherwise, these are all.
@@ -104,7 +107,7 @@ typedef struct Filter {
 #define RESULT_H(f) ((f)->orientation >= 5 ? (f)->out_w : (f)->out_h)
 #define IN_RESULT(f, r) ((r).x >= 0 && (r).y >= 0 && (r).w >= 0 && (r).h >= 0 && \
 	(r).x <= RESULT_W(f) - (r).w && (r).y <= RESULT_H(f) - (r).h)
-#define FILTER_CHANGES(f) (f)->fed, (f)->done, (f)->next, (f)->total, (f)->clear, (f)->wait, (f)->longer, (f)->changed; \
+#define FILTER_CHANGES(f) (f)->fed, (f)->done, (f)->next, (f)->total, (f)->clear, (f)->rounded, (f)->wait, (f)->longer, (f)->changed; \
 	IF_ANY((f)->line); IF_ANY((f)->held); IF_ANY((f)->sums); (f)->way == WAY_LANCZOS: STRIPS_CHANGES((f)->strips)
 /* The same for functions that can have none. A loop accepts only one place behind each condition. */
 #define FILTER_PARTS(when, f) when && (f) != NULL: FIELDS(f, fed, changed); \
@@ -137,6 +140,14 @@ PROMISE(
 		returned->out_w == out_w && returned->out_h == out_h && returned->orientation == orientation))
 	gives(returned != NULL || heap_can_fail || !RESIZABLE(w, h, out_w, out_h, orientation, pad_x, pad_y))
 	gives(returned == NULL || (heap_grew(FILTER_BYTES(returned)) && heap_peak(FILTER_BYTES(returned))))
+);
+/* For pictures whose rows often repeat the one above them in most columns: use these columns of the new rows again. The result is
+ * the same. Returns 0 if memory runs out. */
+int resize_repeats(Filter *f)
+PROMISE(
+	needs(FILTER(f) && f->fed == 0 && f->repeats == NULL)
+	writes(heap, f->repeats)
+	gives(returned == 0 || returned == 1)
 );
 void resize_free(Filter *f)
 PROMISE(

@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-821 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+822 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all samples](#proven-for-all-samples) | 514 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 235 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 236 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 53 | A larger file, more time, or losses that aren't needed |
 
@@ -96,6 +96,7 @@ which sanitizers can check.
 | [deflate-blocks.c](../native/deflate-blocks.c): `write_pairs`<br>[deflate-parts.c](../native/deflate-parts.c): `log_products`, `sum_of_lanes`, `bits_for`<br>[deflate.c](../native/deflate.c): `same_in_front`, `bytes_to_take`<br>[deflate-paths.c](../native/deflate-paths.c): `same_16`, `same_length`, `options_at`, `longer_option`, `cheapest`, `price_inside`, `choose_steps`<br>[png-writer.c](../native/png-writer.c): `find_colors`, `find_indices`, `same_row` | [png-models.c](../native/test/png-models.c) | Plain models of these functions |
 | [checksums.c](../native/checksums.c): `crc_of`<br>[deflate-blocks.c](../native/deflate-blocks.c): `make_header`<br>[deflate.c](../native/deflate.c): `load_here`, `look_at`, `search`, `try_match`<br>[png-writer.c](../native/png-writer.c): `fill_rows`, `store_changed` | [png-writer.c](../native/test/png-writer.c) | The pixels that libpng reads, and the checksums of zlib-ng |
 | [tiff-samples.c](../native/tiff-samples.c): `real_levels`, `narrow_reals`, `shorten_reals` | [samples.c](../native/test/samples.c) | The exact samples and colors, calculated one after the other |
+| [repeats.h](../native/repeats.h): `chunk_differs` | [resize.c](../native/test/resize.c) | The new rows from a filter that uses no columns again |
 | [shrink.c](../native/shrink.c): `mark_four` | [shrink.c](../native/test/shrink.c) | The pixels that differ, one after the other |
 | [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
 | [tiff-lzw.c](../native/tiff-lzw.c): `put_string`, `read_batches`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |

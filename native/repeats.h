@@ -1,0 +1,227 @@
+/* Which columns of a new row are the same as in one above it, because all source rows since then are equal there?
+ * Screenshots have many such columns, also beside text. resize.c neither adds them up nor divides them again.
+ *
+ * Equal rows give equal sums only if their weights have the same total, and if no product is rounded. The caller looks
+ * after that: it says what the total is, or 0 if the row can't be used again. The ends of new rows have rounded weights, so
+ * the totals of a picture often are one of two numbers, in turns. So this keeps the last new row for each of two totals. */
+#pragma once
+#include <stdlib.h>
+#include <string.h>
+#include "lanczos.h"
+#include "planned.h"
+#include "simd.h"
+
+enum {
+	REPEATS_CHUNK = 32,        /* so many source columns are compared at a time */
+	REPEATS_PAGE = 4096,
+	REPEATS_GAP = 2,           /* A few equal chunks between two others are not worth two calls. */
+	REPEATS_ROWS = 4,          /* With more source rows for a new one, it takes more time to compare them than to add them up. */
+	REPEATS_POOR = 4,          /* After so many new rows in which nearly everything is different, don't compare for a while. */
+};
+
+typedef struct {
+	int w, chunks;
+	int next;                  /* the first source row that wasn't compared yet */
+	int current;               /* the one of both new rows that was calculated last, or is now */
+	int totals[2];             /* of the weights of these new rows, negative if they have clear pixels, or 0 if they can't be used */
+	uint8_t *lines[2];         /* their pixels. The current one belongs to the filter, too. */
+	uint8_t *all[2];           /* the chunks with a difference since the start of each */
+	uint8_t *own;              /* and since the start of the one that isn't complete yet */
+	int used;                  /* chunks that had to be calculated for this new row, or -1 if nobody looked at them */
+	int poor;                  /* new rows with nearly all chunks, one after the other */
+	int pause, longer;         /* so many new rows without comparing, and how long the last pause was */
+	int same;                  /* the last comparison was with the whole row above, and found no difference */
+	uint8_t *copies;           /* room for the copy of the last source row, and this many bytes more */
+	int spare;
+	uint8_t *last;             /* the copy */
+} RowRepeats;
+
+static inline void
+repeats_restart(RowRepeats *r)
+{
+	r->next = r->totals[0] = r->totals[1] = r->poor = r->pause = r->longer = r->same = 0;
+	r->used = -1;
+	memset(r->all[0], 0, 3 * r->chunks);
+}
+
+static inline void
+repeats_free(RowRepeats *r)
+{
+	if (!r)
+		return;
+	free(r->copies);
+	free(r->all[0]);
+	free(r->lines[!r->current]);
+	free(r);
+}
+
+/* Is it worth to compare rows for this reduction? */
+static inline int
+repeats_help(int w, int h, int out_h)
+{
+	return w >= 2 * REPEATS_CHUNK && h <= REPEATS_ROWS * out_h;
+}
+
+/* line: for new rows of the filter, with this size. Returns NULL if memory runs out. A filter for averages needs neither the
+ * second structure nor these blocks of the plan. */
+static inline RowRepeats *
+repeats_new(int w, uint8_t *line, size_t size)
+{
+	RowRepeats *const r = calloc(1, planned_constant(sizeof(*r), PLAN_FILTER));
+	if (!r)
+		return NULL;
+	r->w = w;
+	r->chunks = (w + REPEATS_CHUNK - 1) / REPEATS_CHUNK;
+	r->spare = 12 * w < REPEATS_PAGE ? 12 * w : REPEATS_PAGE;
+	r->last = r->copies = malloc(planned(4 * w + r->spare, PLAN_HELD(w)));
+	r->all[0] = malloc(planned(3 * r->chunks, PLAN_DIFFER(w)));
+	r->lines[1] = malloc(planned(size, PLAN_PACKED(w)));
+	if (!r->copies || !r->all[0] || !r->lines[1]) {
+		repeats_free(r);
+		return NULL;
+	}
+	r->lines[0] = line;
+	r->all[1] = r->all[0] + r->chunks;
+	r->own = r->all[1] + r->chunks;
+	repeats_restart(r);
+	return r;
+}
+
+/* Is a chunk of any of these n rows different from this one? */
+static inline int
+chunk_differs(const uint8_t *chunk, const uint8_t *rows, size_t stride, int n)
+{
+	vec v[REPEATS_CHUNK / 4];
+	for (int i = 0; i < REPEATS_CHUNK / 4; i++)
+		v[i] = wasm_v128_load(chunk + 16 * i);
+	for (; n > 0; n--, rows += stride) {
+		vec other = wasm_i32x4_const(0, 0, 0, 0);
+		for (int i = 0; i < REPEATS_CHUNK / 4; i++)
+			other = wasm_v128_or(other, wasm_v128_xor(wasm_v128_load(rows + 16 * i), v[i]));
+		if (wasm_v128_any_true(other))
+			return 1;
+	}
+	return 0;
+}
+
+/* Compare each source row up to `end` with the one above it. rows begins with row `from`, and all are the same if stride is zero.
+ * This new row begins with row `start`, which only the new row above has together with the one before it. */
+static inline void
+repeats_compare(RowRepeats *r, const uint8_t *rows, size_t stride, int from, int start, int end)
+{
+	const int y = r->next, n = stride ? end - y : 1, size = 4 * REPEATS_CHUNK, most = 4 * r->w - size;
+	if (y >= end)
+		return;
+	r->next = end;
+	r->same = 0;
+	if (r->pause || (!stride && y > from))
+		return;
+	/* Nothing is above the first row. */
+	const uint8_t *const row = rows + (y - from) * stride, *const above = !y ? row : y == from ? r->last : row - stride;
+	uint8_t *const one = r->all[0], *const other = r->all[1], *const own = r->own;
+	int same = 1;
+	for (int i = 0; i < r->chunks; i++) {
+		/* The last chunk can have columns of the one before it. */
+		const int at = size * i < most ? size * i : most;
+		if (y > start) {
+			if (!own[i] && chunk_differs(above + at, row + at, stride, n))
+				one[i] = other[i] = own[i] = 1;
+			same &= !own[i];
+		}
+		else {
+			own[i] = n > 1 && chunk_differs(row + at, row + at + stride, stride, n - 1);
+			const int differs = own[i] || (one[i] && other[i]) || chunk_differs(above + at, row + at, stride, 1);
+			one[i] |= differs;
+			other[i] |= differs;
+			same &= !differs;
+		}
+	}
+	r->same = same;
+}
+
+/* Keep the last source row of a group for the next one. A pause that goes on then can only end in the middle of the next
+ * group, and there the row above is part of the group. */
+static inline void
+repeats_keep(RowRepeats *r, const uint8_t *row)
+{
+	if (r->pause)
+		return;
+	/* Processors take longer to read and write at places that are nearly a multiple of a page apart. So stay half a page away. */
+	const int away = ((uintptr_t) row + REPEATS_PAGE / 2 - (uintptr_t) r->copies) & (REPEATS_PAGE - 1);
+	r->last = r->copies + (away <= r->spare ? away : 0);
+	memcpy(r->last, row, 4 * r->w);
+}
+
+/* Which of both new rows had weights with this total? Returns -1 if none can be used. */
+static inline int
+repeats_with(const RowRepeats *r, int total)
+{
+	return !total ? -1 : r->totals[r->current] == total ? r->current : r->totals[!r->current] == total ? !r->current : -1;
+}
+
+/* The next new row has weights with this total. Returns if it can use one of both again. Otherwise, it replaces the older one,
+ * or one that can't be used. */
+static inline int
+repeats_choose(RowRepeats *r, int total, uint8_t **line)
+{
+	const int found = repeats_with(r, total);
+	r->current = found >= 0 ? found : r->totals[r->current] ? !r->current : r->current;
+	*line = r->lines[r->current];
+	return found >= 0;
+}
+
+static inline int
+repeats_any(const RowRepeats *r, int which)
+{
+	return memchr(r->all[which], 1, r->chunks) != NULL;
+}
+
+/* The next source columns in which something is different, from this chunk on. Returns 0 if there are none. */
+static inline int
+repeats_find(RowRepeats *r, int *chunk, Window *columns)
+{
+	const uint8_t *const all = r->all[r->current];
+	int start = *chunk;
+	if (!start)
+		r->used = 0;
+	while (start < r->chunks && !all[start])
+		start++;
+	if (start == r->chunks)
+		return 0;
+	int end = start + 1;
+	for (int i = end; i < r->chunks && i <= end + REPEATS_GAP; i++)
+		if (all[i])
+			end = i + 1;
+	*chunk = end;
+	r->used += end - start;
+	*columns = (Window) { REPEATS_CHUNK * start, end == r->chunks ? r->w : REPEATS_CHUNK * end };
+	return 1;
+}
+
+static inline int
+longer_pause(int last, int first)
+{
+	return !last ? first : last < 32 ? 2 * last : 64;
+}
+
+/* A new row is complete. It had weights with this total, see above. */
+static inline void
+repeats_next(RowRepeats *r, int total)
+{
+	if (r->pause || !total)
+		r->totals[!r->current] = 0;
+	r->totals[r->current] = r->pause ? 0 : total;
+	if (r->pause)
+		r->pause--;
+	else if (!total)
+		r->pause = r->longer = longer_pause(r->longer, 4);
+	else if (r->used >= 0 && 8 * r->used < 7 * r->chunks)
+		r->poor = r->longer = 0;
+	else if (r->used >= 0 && ++r->poor >= REPEATS_POOR) {
+		r->totals[0] = r->totals[1] = 0;
+		r->pause = r->longer = longer_pause(r->longer, 8);
+	}
+	r->used = -1;
+	memcpy(r->all[r->current], r->own, r->chunks);
+	memset(r->own, 0, r->chunks);
+}

@@ -314,6 +314,65 @@ check_opaque_beside(int h, int out_h, enum Kernel kernel)
 	free(out);
 }
 
+/* Feed all rows, in groups of any size. */
+static void
+feed(Filter *f, const uint32_t *src, int w, int h, uint32_t *out)
+{
+	for (int y = 0, n; y < h; y += n) {
+		int same = 1;
+		while (y + same < h && !memcmp(src + y * w, src + (y + same) * w, 4 * w))
+			same++;
+		n = same > 1 ? 1 + some(same) : smaller(1 + some(some(2) ? 6 : 60), h - y);
+		resize_rows(f, (const uint8_t *) (src + y * w), same > 1 ? 0 : 4 * w, n, (uint8_t *) out);
+	}
+}
+
+/* Rows which are like the one above them, but for a few pixels: using columns of the new rows again changes nothing.
+ * Returns how many of the new rows had such columns. */
+static int
+check_repeats(void)
+{
+	enum { KINDS = 5 };
+	/* Weights are only rounded if there are more than 254 rows. */
+	const int w = 64 + some(400), h = 20 + some(some(4) ? 150 : 700), out_w = 1 + some(w), out_h = larger(1, h / (1 + some(4)) - some(6));
+	const int holes = some(3), rare = 1 + some(12), orientation = 1 + some(8);
+	const uint32_t alpha[KINDS] = { 255, 255, 255, holes ? 0 : 255, holes == 2 ? 128 : 255 };
+	const size_t size = (size_t) out_w * out_h * 4;
+	uint32_t *const src = malloc(4 * w * h), *const want = malloc(size), *const out = malloc(size);
+	for (int x = 0; x < w; x++)
+		src[x] = 0xff000000 | some(1 << 24);
+	for (int y = 1; y < h; y++) {
+		/* Some are like an earlier row again. */
+		memcpy(src + y * w, src + (some(4) ? y - 1 : larger(0, y - 2 - some(5))) * w, 4 * w);
+		/* Some rows are completely different, and some parts have many different ones. */
+		for (int n = some(rare) ? 0 : some(8) ? 1 + some(4) : w; n > 0; n--)
+			src[y * w + some(w)] = alpha[y > h / 2 ? some(KINDS) : 0] << 24 | some(1 << 24);
+		for (int x = 0; h / 3 < y && y < h / 2 && x < 10; x++)
+			src[y * w + w - 1 - x] ^= some(1 << 24);
+	}
+	Filter *const usual = resize_new(w, h, out_w, out_h, orientation, holes > 0, 0, 0, KERNEL_AREA);
+	Filter *const f = resize_new(w, h, out_w, out_h, orientation, holes > 0, 0, 0, KERNEL_AREA);
+	if (!resize_repeats(f))
+		fail("no memory");
+	resize_frame(usual, (const uint8_t *) src, (uint8_t *) want);
+	const int used = f->repeats != NULL;
+	for (int again = 0; again < 3; again++) {
+		memset(out, 77, size);
+		if (!again)
+			feed(f, src, w, h, out);
+		else
+			resize_frame(f, (const uint8_t *) src, (uint8_t *) out);
+		if (memcmp(out, want, size))
+			fail("%dx%d to %dx%d, holes %d, 1 / %d of the rows: using columns again changes the result", w, h, out_w, out_h, holes, rare);
+	}
+	resize_free(usual);
+	resize_free(f);
+	free(src);
+	free(want);
+	free(out);
+	return used;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -324,6 +383,11 @@ main(int argc, char **argv)
 				check_opaque_beside(rows * out_h - (rows > 1 ? some(out_h) : 0), out_h, grid ? KERNEL_GRID : KERNEL_AREA);
 	for (int i = 0; i < 20; i++)
 		check_translucent_column(i % 4 != 0);
+	int used = 0;
+	for (int i = 0; i < n; i++)
+		used += check_repeats();
+	if (used < n / 2)
+		fail("only %d of %d filters use columns again", used, n);
 	check(211, 35, 81, 15, 1, 0, 0, KERNEL_LANCZOS, SPARSE);
 	check(421, 70, 65, 9, 1, 0, 0, KERNEL_LANCZOS, SPARSE);
 	for (int i = 0; i < n / 4; i++)

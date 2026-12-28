@@ -695,7 +695,7 @@ add_any_rows(Filter *f, const uint8_t *rows, size_t stride, int count, int first
 PROMISE(
 	needs(AREA_FILTER(f) && AREA_TOTAL(f) && f->done >= 0 && f->done < f->out_h && SOURCE_ROWS(rows, stride, count, f->w))
 	needs(first >= 0 && n >= 1 && n <= count && first <= count - n && next >= 0 && next <= f->h - n)
-	writes(whole(f->sums), f->total, f->clear)
+	writes(whole(f->sums), f->total, f->clear, f->rounded)
 	gives(AREA_TOTAL(f))
 )
 {
@@ -703,7 +703,7 @@ PROMISE(
 	Group groups[2] = { { .row = { first, first, first, first } }, { .row = { first, first, first, first } } };
 	for (int i = 0; i < n; i++)
 	LOOP(
-		writes(i, whole(groups), whole(f->sums), f->total, f->clear)
+		writes(i, whole(groups), whole(f->sums), f->total, f->clear, f->rounded)
 		keeps(i >= 0 && i <= n && groups[0].n >= 0 && groups[0].n < 4 && GROUP(groups[0], count) && groups[1].n >= 0 && groups[1].n < 4 && GROUP(groups[1], count))
 		keeps(f->total >= 0 && f->total <= f->y.most && groups[0].sum + groups[1].sum <= f->y.most - f->total)
 		lessens(n - i)
@@ -716,6 +716,7 @@ PROMISE(
 		if (f->alpha) {
 			const int kind = row_kind(rows + row_offset(row, count, stride), f->w);
 			f->clear |= kind != OPAQUE;
+			f->rounded |= kind == TRANSLUCENT;
 			clear = kind == TRANSLUCENT;
 			if (kind == MASKED) {
 				const Group one = { 1, { row, row, row, row }, { weight }, weight };
@@ -747,13 +748,13 @@ add_window(Filter *f, const uint8_t *rows, size_t stride, int count, int first, 
 PROMISE(
 	needs(AREA_FILTER(f) && AREA_TOTAL(f) && WAITING(f) && f->done >= 0 && f->done < f->out_h && SOURCE_ROWS(rows, stride, count, f->w))
 	needs(first >= 0 && n >= 1 && n <= count && first <= count - n && f->next >= 0 && f->next <= f->h - n)
-	writes(whole(f->sums), f->total, f->clear, f->wait, f->longer)
+	writes(whole(f->sums), f->total, f->clear, f->rounded, f->wait, f->longer)
 	gives(AREA_TOTAL(f) && WAITING(f))
 )
 {
 	for (int i = 0; i < n;)
 	LOOP(
-		writes(i, whole(f->sums), f->total, f->clear, f->wait, f->longer)
+		writes(i, whole(f->sums), f->total, f->clear, f->rounded, f->wait, f->longer)
 		keeps(i >= 0 && i <= n && AREA_TOTAL(f) && WAITING(f))
 		lessens(n - i)
 	)
@@ -777,13 +778,13 @@ add_same_rows(Filter *f, const uint8_t *row, int kind, int n)
 PROMISE(
 	needs(AREA_FILTER(f) && AREA_TOTAL(f) && f->done >= 0 && f->done < f->out_h && object(row, 4 * f->w))
 	needs(n >= 1 && n <= f->h && f->next >= 0 && f->next <= f->h - n)
-	writes(whole(f->sums), f->total, f->clear)
+	writes(whole(f->sums), f->total, f->clear, f->rounded)
 	gives(AREA_TOTAL(f))
 )
 {
 	for (int i = 0; i < n;)
 	LOOP(
-		writes(i, whole(f->sums), f->total, f->clear)
+		writes(i, whole(f->sums), f->total, f->clear, f->rounded)
 		keeps(i >= 0 && i <= n && AREA_TOTAL(f))
 		lessens(n - i)
 	)
@@ -807,6 +808,7 @@ PROMISE(
 		if (!sum)
 			continue;
 		f->clear |= kind != OPAQUE;
+		f->rounded |= kind == TRANSLUCENT;
 		const Group group = { 1, { 0 }, { kind == TRANSLUCENT ? weight : sum }, sum };
 		add_group(f, row, 0, 1, &group, kind == TRANSLUCENT ? equal : kind == MASKED ? MASKED : 0);
 	}
@@ -1049,6 +1051,138 @@ PROMISE(
 	}
 }
 
+/* ---- Averages of areas ---- */
+
+static void
+all_columns(Filter *f)
+PROMISE(
+	needs(object(f, sizeof(Filter)) && f->w >= 1 && f->out_w >= 1)
+	writes(f->above, f->below)
+	gives(FILTER_CHOICE(f))
+)
+{
+	f->above = (Window) { 0, f->w };
+	f->below = (Window) { 0, f->out_w };
+}
+
+/* Whole groups of four columns which contain these */
+static Window
+column_groups(Window columns, int w)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && columns.start >= 0 && columns.start < columns.end && columns.end <= w)
+	writes()
+	gives(COLUMN_GROUPS(returned, w) && returned.start <= columns.start && returned.end >= columns.end)
+)
+{
+	const int end = PADDED(columns.end);
+	return (Window) { columns.start & ~3, end < w ? end : w };
+}
+
+/* Choose the new columns which can change if these ones of the source do, and all columns above them. */
+static void
+choose_columns(Filter *f, int start, int end)
+PROMISE(
+	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && f->way != WAY_LANCZOS && start >= 0 && start < end && end <= f->w)
+	writes(f->above, f->below)
+	gives(FILTER_CHOICE(f))
+)
+{
+	f->below = column_groups(samples_above(start, end, f->w, f->out_w), f->out_w);
+	f->above = column_groups(samples_above(f->below.start, f->below.end, f->out_w, f->w), f->w);
+}
+
+/* Is there anything to use again from the new row above? An update looks at a part of the columns only. */
+static RowRepeats *
+repeats_of(const Filter *f)
+{
+	return f->update ? NULL : f->repeats;
+}
+
+/* Turn the sums into a new row. The columns that are the same as in the one above it are still there. */
+static void
+finish_row(Filter *f)
+{
+	RowRepeats *const r = repeats_of(f);
+	void (*const finish)(const Filter *) = f->clear ? finish_clear : finish_opaque;
+	const int total = f->rounded ? 0 : f->clear ? -f->total : f->total;
+	if (!r)
+		finish(f);
+	else if (!repeats_choose(r, total, &f->line)) {
+		/* Comparing was no use if there are more than two totals. */
+		if (total && r->totals[0] && r->totals[1])
+			r->used = r->chunks;
+		finish(f);
+	}
+	else {
+		Window columns;
+		for (int chunk = 0; repeats_find(r, &chunk, &columns);) {
+			choose_columns(f, columns.start, columns.end);
+			finish(f);
+		}
+		all_columns(f);
+	}
+	if (r)
+		repeats_next(r, total);
+}
+
+/* The sum of the weights of the next new row */
+static int
+next_total(const Filter *f)
+{
+	const Window rows = areas_window(&f->y, f->done);
+	int sum = 0;
+	for (int i = rows.start; i < rows.end; i++)
+		sum += areas_weight(&f->y, f->done, i, sum);
+	return sum;
+}
+
+/* The same for a new row that isn't begun yet, and whose n source rows are all here: also add up only the columns that differ. This
+ * is possible if all pixels of the one above are opaque. Returns 0, and changes nothing that matters, if those of this one aren't. */
+static int
+add_different_columns(Filter *f, const uint8_t *rows, size_t stride, int count, int first, int n)
+{
+	RowRepeats *const r = repeats_of(f);
+	if (!r || (f->alpha && (f->wait || f->y.whole > SMALL_WEIGHT)))
+		return 0;
+	const int total = next_total(f);
+	if (repeats_with(r, total) < 0)
+		return 0;
+	repeats_choose(r, total, &f->line);
+	int opaque = 1;
+	Window columns;
+	for (int chunk = 0; opaque && repeats_find(r, &chunk, &columns);) {
+		choose_columns(f, columns.start, columns.end);
+		f->total = 0;
+		if (f->alpha)
+			for (int i = 0; opaque && i < n; i += MOST_DOTS) {
+				const int some = between(1, n - i, MOST_DOTS);
+				opaque = add_opaque_rows(f, rows + rows_offset(first + i, some, count, stride), stride, some, f->next + i);
+			}
+		else
+			add_window(f, rows, stride, count, first, n);
+		if (opaque)
+			finish_opaque(f);
+	}
+	all_columns(f);
+	f->total = 0;
+	if (opaque)
+		repeats_next(r, total);
+	else
+		/* What was calculated stays marked as different, so nobody uses it. */
+		r->used = -1;
+	return opaque;
+}
+
+/* A new row is complete, and `last` is the source row behind it. */
+static void
+next_row(Filter *f, int last, uint8_t *out)
+{
+	place_row(f, f->line, out);
+	f->total = f->clear = f->rounded = 0;
+	/* The last row can also be part of the next one. */
+	f->next = f->done < f->out_h && areas_window(&f->y, f->done).start < last ? last - 1 : last;
+}
+
 /* Add a row so many times. */
 static void
 area_same_rows(Filter *f, const uint8_t *row, int count, uint8_t *out)
@@ -1059,11 +1193,12 @@ PROMISE(
 )
 {
 	const int from = f->fed, all = from + count, kind = f->alpha ? row_kind(row, f->w) : OPAQUE;
+	RowRepeats *const r = repeats_of(f);
 	/* The sum of the weights if the last new row only depends on this one */
-	int made = 0;
+	int made = 0, same = 0;
 	while (f->done < f->out_h && f->next < all)
 	LOOP(
-		writes(made, f->done, f->next, f->total, f->clear, f->wait, f->longer, f->changed, whole(f->sums), whole(f->line), whole(out))
+		writes(made, f->done, f->next, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed, whole(f->sums), whole(f->line), whole(out))
 		keeps(f->done >= 0 && f->done <= f->out_h && AREA_TOTAL(f) && WAITING(f) && IN_RESULT(f, f->changed))
 		keeps(f->done == f->out_h || (f->next >= from && f->next <= all))
 		lessens(f->out_h - f->done)
@@ -1071,25 +1206,34 @@ PROMISE(
 	{
 		const Window window = areas_window(&f->y, f->done);
 		const int last = between(f->next + 1, window.end, all);
-		add_same_rows(f, row, kind, last - f->next);
-		f->next = last;
-		if (last < window.end)
-			break;
 		/* The result is the same if the sums are. For translucent rows, those are rounded. */
 		const int only = window.start >= from && kind != TRANSLUCENT;
-		if (!only || f->total != made) {
-			if (f->clear)
-				finish_clear(f);
-			else
-				finish_opaque(f);
+		if (r) {
+			repeats_compare(r, row, 0, from, window.start, last);
+			same |= r->same;
+			const int total = last == window.end && f->next == window.start && !f->total ? next_total(f) : 0, which = repeats_with(r, total);
+			if (which >= 0 && !repeats_any(r, which)) {
+				repeats_choose(r, total, &f->line);
+				made = only ? total : 0;
+				repeats_next(r, total);
+				next_row(f, last, out);
+				continue;
+			}
 		}
+		add_same_rows(f, row, kind, last - f->next);
+		if (last < window.end) {
+			f->next = last;
+			break;
+		}
+		if (!only || f->total != made)
+			finish_row(f);
+		else if (r)
+			repeats_next(r, f->clear ? -made : made);
 		made = only ? f->total : 0;
-		place_row(f, f->line, out);
-		f->total = f->clear = 0;
-		/* The last row can also be part of the next one. */
-		if (f->done < f->out_h && areas_window(&f->y, f->done).start < last)
-			f->next = last - 1;
+		next_row(f, last, out);
 	}
+	if (r && !same)
+		repeats_keep(r, row);
 	f->fed = all;
 }
 
@@ -1106,29 +1250,32 @@ PROMISE(
 		area_same_rows(f, rows, count, out);
 		return;
 	}
+	RowRepeats *const r = repeats_of(f);
 	while (f->done < f->out_h && f->next < all)
 	LOOP(
-		writes(f->done, f->next, f->total, f->clear, f->wait, f->longer, f->changed, whole(f->sums), whole(f->line), whole(out))
+		writes(f->done, f->next, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed, whole(f->sums), whole(f->line), whole(out))
 		keeps(f->done >= 0 && f->done <= f->out_h && AREA_TOTAL(f) && WAITING(f) && IN_RESULT(f, f->changed))
 		keeps(f->done == f->out_h || (f->next >= from && f->next <= all))
 		lessens(f->out_h - f->done)
 	)
 	{
-		const int end = areas_window(&f->y, f->done).end, last = between(f->next + 1, end, all);
-		add_window(f, rows, stride, count, f->next - from, last - f->next);
-		f->next = last;
-		if (last < end)
-			break;
-		if (f->clear)
-			finish_clear(f);
-		else
-			finish_opaque(f);
-		place_row(f, f->line, out);
-		f->total = f->clear = 0;
-		/* The last row can also be part of the next one. */
-		if (f->done < f->out_h && areas_window(&f->y, f->done).start < last)
-			f->next = last - 1;
+		const Window window = areas_window(&f->y, f->done);
+		const int last = between(f->next + 1, window.end, all), first = f->next - from, n = last - f->next;
+		if (r)
+			repeats_compare(r, rows, stride, from, window.start, last);
+		const int whole = last == window.end && f->next == window.start && !f->total;
+		if (!whole || !add_different_columns(f, rows, stride, count, first, n)) {
+			add_window(f, rows, stride, count, first, n);
+			if (last < window.end) {
+				f->next = last;
+				break;
+			}
+			finish_row(f);
+		}
+		next_row(f, last, out);
 	}
+	if (r)
+		repeats_keep(r, rows + row_offset(count - 1, count, stride));
 	f->fed = all;
 }
 
@@ -1208,14 +1355,16 @@ static void
 restart(Filter *f)
 PROMISE(
 	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && (f->way != WAY_LANCZOS || FILTER_STRIPS(f)))
-	writes(f->fed, f->next, f->done, f->total, f->clear, f->wait, f->longer, f->changed; f->way == WAY_LANCZOS: STRIPS_CHANGES(f->strips))
+	writes(f->fed, f->next, f->done, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed; f->way == WAY_LANCZOS: STRIPS_CHANGES(f->strips))
 	gives(FILTER_STATE(f))
 )
 {
-	f->fed = f->next = f->done = f->total = f->clear = f->wait = f->longer = 0;
+	f->fed = f->next = f->done = f->total = f->clear = f->rounded = f->wait = f->longer = 0;
 	f->changed = (Rect) { 0 };
 	if (f->way == WAY_LANCZOS)
 		strips_restart(f->strips);
+	if (f->repeats)
+		repeats_restart(f->repeats);
 }
 
 void
@@ -1227,44 +1376,6 @@ resize_frame(Filter *f, const uint8_t *pixels, uint8_t *out)
 }
 
 /* ---- Updates ---- */
-
-static void
-all_columns(Filter *f)
-PROMISE(
-	needs(object(f, sizeof(Filter)) && f->w >= 1 && f->out_w >= 1)
-	writes(f->above, f->below)
-	gives(FILTER_CHOICE(f))
-)
-{
-	f->above = (Window) { 0, f->w };
-	f->below = (Window) { 0, f->out_w };
-}
-
-/* Whole groups of four columns which contain these */
-static Window
-column_groups(Window columns, int w)
-PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && columns.start >= 0 && columns.start < columns.end && columns.end <= w)
-	writes()
-	gives(COLUMN_GROUPS(returned, w) && returned.start <= columns.start && returned.end >= columns.end)
-)
-{
-	const int end = PADDED(columns.end);
-	return (Window) { columns.start & ~3, end < w ? end : w };
-}
-
-/* Choose the new columns which can change if these ones of the source do, and all columns above them. */
-static void
-choose_columns(Filter *f, int start, int end)
-PROMISE(
-	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && f->way != WAY_LANCZOS && start >= 0 && start < end && end <= f->w)
-	writes(f->above, f->below)
-	gives(FILTER_CHOICE(f))
-)
-{
-	f->below = column_groups(samples_above(start, end, f->w, f->out_w), f->out_w);
-	f->above = column_groups(samples_above(f->below.start, f->below.end, f->out_w, f->w), f->w);
-}
 
 Rect
 resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
@@ -1385,12 +1496,22 @@ resize_new(int w, int h, int out_w, int out_h, int orientation, int alpha, int p
 	return f;
 }
 
+int
+resize_repeats(Filter *f)
+{
+	if (f->way != WAY_AREA || !repeats_help(f->w, f->h, f->out_h))
+		return 1;
+	f->repeats = repeats_new(f->w, f->line, STRIPS_LINE(f->out_w));
+	return f->repeats != NULL;
+}
+
 void
 resize_free(Filter *f)
 {
 	if (!f)
 		return;
 	strips_free(f->strips);
+	repeats_free(f->repeats);
 	free(f->columns);
 	free(f->line);
 	free(f->held);

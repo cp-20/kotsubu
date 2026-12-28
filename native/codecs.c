@@ -221,7 +221,7 @@ prepare(Image *img, int w, int h, int orientation, int alpha)
 		img->pad_x || img->pad_y) {
 		img->filter = resize_new(w, h, img->width, img->height,
 			orientation, alpha, img->pad_x, img->pad_y, img->kernel);
-		if (!img->filter)
+		if (!img->filter || !resize_repeats(img->filter))
 			return 413;
 		if (orientation >= 5)
 			exchange_sides(img);
