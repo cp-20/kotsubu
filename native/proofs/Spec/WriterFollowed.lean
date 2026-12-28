@@ -15,12 +15,6 @@ def lengthOrder : Array Nat := #[17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 1
 
 def lengthExtra : Array Nat := #[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
-structure Top where
-  out : Pointer
-  bits : Nat
-  used : Nat
-  deriving Inhabited
-
 structure Bits where
   out : Pointer
   bits : Nat
@@ -46,6 +40,12 @@ structure Plain where
 structure Output where
   size : Nat
   behind : Nat
+  deriving Inhabited
+
+structure Top where
+  out : Pointer
+  bits : Nat
+  used : Nat
   deriving Inhabited
 
 /-- What output_write() changes and returns -/
@@ -75,23 +75,10 @@ structure Given where
   outputSpace : (calls : Nat) → Memory → (Output) → (Nat) → (Nat → Nat) → OutputSpaceGave
   outputUsed : (calls : Nat) → Memory → (Output) → (Nat) → OutputUsedGave
 
-/-- at_offset() -/
-def atOffset (table : Nat → Nat) (offset : Nat) : Nat :=
-  (atByte 8 table offset)
-
-/-- down() -/
-def down (x : Nat) (n : Nat) : Nat :=
-  (x >>> (n &&& 63))
-
 /-- size_of() -/
 def sizeOf (uses : Nat) : Nat :=
   let zeros : Int := (31 - Nat.log2 (uses ||| 1) : Int)
   ((((31 - zeros) * 2 ^ 4) % 2 ^ 32).toNat ||| ((((uses <<< zeros.toNat) % 2 ^ 32) >>> 27) &&& 15))
-
-/-- entry() -/
-def entry (code : Nat) : Nat :=
-  let length : Nat := ((code >>> 16) &&& 15)
-  ((if (length != 0) then ((((code &&& 65535) <<< ((64 + (2 ^ 32 - length)) % 2 ^ 32)) % 2 ^ 64) ||| length) else 0) : Nat)
 
 /-- put() -/
 def put (b : Bits) (x : Nat) (n : Nat) : Bits :=
@@ -152,160 +139,59 @@ def putZeros (b : Bits) : Bits :=
   let b := (put b 1 4)
   b
 
-/-! put_eight() -/
+/-- at_offset() -/
+def atOffset (table : Nat → Nat) (offset : Nat) : Nat :=
+  (atByte 8 table offset)
 
-namespace PutEight
+/-- down() -/
+def down (x : Nat) (n : Nat) : Nat :=
+  (x >>> (n &&& 63))
 
-structure State where
-  out : Pointer
-  x : Nat
-  memory : Memory
-  deriving Inhabited
+/-- entry() -/
+def entry (code : Nat) : Nat :=
+  let length : Nat := ((code >>> 16) &&& 15)
+  ((if (length != 0) then ((((code &&& 65535) <<< ((64 + (2 ^ 32 - length)) % 2 ^ 32)) % 2 ^ 64) ||| length) else 0) : Nat)
 
-def run (fuel : Nat) (s : State) : State :=
-  let s := { s with memory := s.out.store s.memory 8 s.x }
-  s
+/-! count_items() -/
 
-end PutEight
-
-/-! write_items() -/
-
-namespace WriteItems
+namespace CountItems
 
 structure State where
-  to : Top
-  room : Nat
-  table : Nat → Nat
   items : Nat → Nat
   n : Nat
-  out : Pointer
-  last : Pointer
-  bits : Nat
-  used : Nat
-  k : Nat
+  uses : Nat → Nat
   i : Nat
-  k_ : Nat
-  a_ : Nat
-  b_ : Nat
-  c_ : Nat
-  d_ : Nat
-  sum_ : Nat
-  putEight : PutEight.State
-  done : Int
-  some : Nat
-  nothing : Nat
-  result : Int
-  memory : Memory
+  k : Nat
   deriving Inhabited
 
 def more1 (s : State) : Bool :=
-  ((decide (((s.i + 4) % 2 ^ 32) ≤ s.n)) && (decide (s.out.place ≤ s.last.place)))
+  (decide (((s.i + 4) % 2 ^ 32) ≤ s.n))
 
 def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with k := unknown "count_items.k" }
   let s := { s with k := partsOf 16 4 (fun «array index» => s.items (s.i + «array index»)) }
-  let s := { s with k_ := s.k }
-  let s := { s with a_ := (atOffset s.table ((s.k_ &&& 65535) % 2 ^ 32)) }
-  let s := { s with b_ := (atOffset s.table (((s.k_ >>> 16) &&& 65535) % 2 ^ 32)) }
-  let s := { s with c_ := (atOffset s.table (((s.k_ >>> 32) &&& 65535) % 2 ^ 32)) }
-  let s := { s with d_ := (atOffset s.table ((s.k_ >>> 48) % 2 ^ 32)) }
-  let s := { s with sum_ := (((((((s.a_ + s.b_) % 2 ^ 64) + s.c_) % 2 ^ 64) + s.d_) % 2 ^ 64) &&& 255) }
-  let s := if (((decide (s.sum_ ≤ 51)).toNat : Int) != 0) then
-      let s := { s with bits := ((down ((down ((down ((down s.bits s.a_) ||| s.a_) s.b_) ||| s.b_) s.c_) ||| s.c_) s.d_) ||| s.d_) }
-      let s := { s with used := ((s.used + s.sum_) % 2 ^ 64) }
-      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-      let s := { s with memory := s.putEight.memory }
-      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-      let s := { s with used := (s.used &&& 7) }
-      s
-    else
-      let s := { s with bits := ((down s.bits s.a_) ||| s.a_) }
-      let s := { s with used := ((s.used + (s.a_ &&& 63)) % 2 ^ 64) }
-      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-      let s := { s with memory := s.putEight.memory }
-      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-      let s := { s with used := (s.used &&& 7) }
-      let s := { s with bits := ((down s.bits s.b_) ||| s.b_) }
-      let s := { s with used := ((s.used + (s.b_ &&& 63)) % 2 ^ 64) }
-      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-      let s := { s with memory := s.putEight.memory }
-      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-      let s := { s with used := (s.used &&& 7) }
-      let s := { s with bits := ((down s.bits s.c_) ||| s.c_) }
-      let s := { s with used := ((s.used + (s.c_ &&& 63)) % 2 ^ 64) }
-      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-      let s := { s with memory := s.putEight.memory }
-      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-      let s := { s with used := (s.used &&& 7) }
-      let s := { s with bits := ((down s.bits s.d_) ||| s.d_) }
-      let s := { s with used := ((s.used + (s.d_ &&& 63)) % 2 ^ 64) }
-      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-      let s := { s with memory := s.putEight.memory }
-      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-      let s := { s with used := (s.used &&& 7) }
-      s
+  let s := { s with uses := fun «array index» => if «array index» = (Int.bmod ((((s.k >>> 3) &&& 4095) : Nat) : Int) (2 ^ 64)).toNat then (((s.uses (Int.bmod ((((s.k >>> 3) &&& 4095) : Nat) : Int) (2 ^ 64)).toNat) + 1) % 2 ^ 32) else s.uses «array index» }
+  let s := { s with uses := fun «array index» => if «array index» = (Int.bmod ((((s.k >>> 19) &&& 4095) : Nat) : Int) (2 ^ 64)).toNat then (((s.uses (Int.bmod ((((s.k >>> 19) &&& 4095) : Nat) : Int) (2 ^ 64)).toNat) + 1) % 2 ^ 32) else s.uses «array index» }
+  let s := { s with uses := fun «array index» => if «array index» = (Int.bmod ((((s.k >>> 35) &&& 4095) : Nat) : Int) (2 ^ 64)).toNat then (((s.uses (Int.bmod ((((s.k >>> 35) &&& 4095) : Nat) : Int) (2 ^ 64)).toNat) + 1) % 2 ^ 32) else s.uses «array index» }
+  let s := { s with uses := fun «array index» => if «array index» = (Int.bmod ((((s.k >>> 51) &&& 4095) : Nat) : Int) (2 ^ 64)).toNat then (((s.uses (Int.bmod ((((s.k >>> 51) &&& 4095) : Nat) : Int) (2 ^ 64)).toNat) + 1) % 2 ^ 32) else s.uses «array index» }
   let s := { s with i := ((s.i + 4) % 2 ^ 32) }
   s
 
+def more2 (s : State) : Bool :=
+  (decide (s.i < s.n))
+
+def step2 (fuel : Nat) (s : State) : State :=
+  let s := { s with uses := fun «array index» => if «array index» = (Int.bmod ((((((((s.items s.i) : Nat) : Int) >>> 3) % 2 ^ 32).toNat &&& 4095) : Nat) : Int) (2 ^ 32)).toNat then (((s.uses (Int.bmod ((((((((s.items s.i) : Nat) : Int) >>> 3) % 2 ^ 32).toNat &&& 4095) : Nat) : Int) (2 ^ 32)).toNat) + 1) % 2 ^ 32) else s.uses «array index» }
+  let s := { s with i := ((s.i + 1) % 2 ^ 32) }
+  s
+
 def run (fuel : Nat) (s : State) : State :=
-  let s := { s with out := s.to.out }
-  let s := { s with last := (s.out.move ((((s.room + (2 ^ 32 - 40)) % 2 ^ 32) : Nat) : Int)) }
-  let s := { s with bits := s.to.bits }
-  let s := { s with used := s.to.used }
-  let s := { s with k := unknown "write_items.k" }
   let s := { s with i := 0 }
   let s := loop fuel more1 (step1 fuel) s
-  let s := { s with done := (((decide (((s.n + (2 ^ 32 - s.i)) % 2 ^ 32) < 4)) && (decide (s.out.place ≤ s.last.place))).toNat : Int) }
-  let s := if ((s.done != 0) && (decide (s.i < s.n))) then
-      let s := { s with some := ((((1 <<< ((16 * ((s.n + (2 ^ 32 - s.i)) % 2 ^ 32)) % 2 ^ 32)) % 2 ^ 64) + (2 ^ 64 - 1)) % 2 ^ 64) }
-      let s := { s with nothing := 4758125609551938056 }
-      let s := { s with k := partsOf 16 4 (fun «array index» => s.items (s.i + «array index»)) }
-      let s := { s with k_ := ((s.k &&& s.some) ||| (s.nothing &&& (2 ^ 64 - 1 - s.some))) }
-      let s := { s with a_ := (atOffset s.table ((s.k_ &&& 65535) % 2 ^ 32)) }
-      let s := { s with b_ := (atOffset s.table (((s.k_ >>> 16) &&& 65535) % 2 ^ 32)) }
-      let s := { s with c_ := (atOffset s.table (((s.k_ >>> 32) &&& 65535) % 2 ^ 32)) }
-      let s := { s with d_ := (atOffset s.table ((s.k_ >>> 48) % 2 ^ 32)) }
-      let s := { s with sum_ := (((((((s.a_ + s.b_) % 2 ^ 64) + s.c_) % 2 ^ 64) + s.d_) % 2 ^ 64) &&& 255) }
-      let s := if (((decide (s.sum_ ≤ 51)).toNat : Int) != 0) then
-          let s := { s with bits := ((down ((down ((down ((down s.bits s.a_) ||| s.a_) s.b_) ||| s.b_) s.c_) ||| s.c_) s.d_) ||| s.d_) }
-          let s := { s with used := ((s.used + s.sum_) % 2 ^ 64) }
-          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-          let s := { s with memory := s.putEight.memory }
-          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-          let s := { s with used := (s.used &&& 7) }
-          s
-        else
-          let s := { s with bits := ((down s.bits s.a_) ||| s.a_) }
-          let s := { s with used := ((s.used + (s.a_ &&& 63)) % 2 ^ 64) }
-          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-          let s := { s with memory := s.putEight.memory }
-          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-          let s := { s with used := (s.used &&& 7) }
-          let s := { s with bits := ((down s.bits s.b_) ||| s.b_) }
-          let s := { s with used := ((s.used + (s.b_ &&& 63)) % 2 ^ 64) }
-          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-          let s := { s with memory := s.putEight.memory }
-          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-          let s := { s with used := (s.used &&& 7) }
-          let s := { s with bits := ((down s.bits s.c_) ||| s.c_) }
-          let s := { s with used := ((s.used + (s.c_ &&& 63)) % 2 ^ 64) }
-          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-          let s := { s with memory := s.putEight.memory }
-          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-          let s := { s with used := (s.used &&& 7) }
-          let s := { s with bits := ((down s.bits s.d_) ||| s.d_) }
-          let s := { s with used := ((s.used + (s.d_ &&& 63)) % 2 ^ 64) }
-          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
-          let s := { s with memory := s.putEight.memory }
-          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
-          let s := { s with used := (s.used &&& 7) }
-          s
-      s
-    else
-      s
-  let s := { s with to := ({ out := s.out, bits := s.bits, used := s.used } : Top) }
-  { s with result := s.done }
+  let s := loop fuel more2 (step2 fuel) s
+  s
 
-end WriteItems
+end CountItems
 
 /-! sort_uses() -/
 
@@ -651,37 +537,6 @@ def run (fuel : Nat) (s : State) : State :=
   { s with result := s.bits }
 
 end MakeLengths
-
-/-! fill_raw() -/
-
-namespace FillRaw
-
-structure State where
-  uses : Nat → Nat
-  table : Nat → Nat
-  bits : Nat
-  x : Nat
-  n : Nat
-  result : Nat
-  deriving Inhabited
-
-def more1 (s : State) : Bool :=
-  (decide (s.x < 128))
-
-def step1 (fuel : Nat) (s : State) : State :=
-  let s := { s with n := ((31 - (31 - Nat.log2 s.x : Int)) % 2 ^ 32).toNat }
-  let s := { s with table := fun «array index» => if «array index» = ((2112 + s.x) % 2 ^ 32) then (entry (((s.n <<< 16) % 2 ^ 32) ||| ((s.x + (2 ^ 32 - ((1 <<< s.n) % 2 ^ 32))) % 2 ^ 32))) else s.table «array index» }
-  let s := { s with bits := ((s.bits + (((s.uses ((2112 + s.x) % 2 ^ 32)) * s.n) % 2 ^ 32)) % 2 ^ 32) }
-  let s := { s with x := ((s.x + 1) % 2 ^ 32) }
-  s
-
-def run (fuel : Nat) (s : State) : State :=
-  let s := { s with bits := 0 }
-  let s := { s with x := 1 }
-  let s := loop fuel more1 (step1 fuel) s
-  { s with result := s.bits }
-
-end FillRaw
 
 /-! find_symbols() -/
 
@@ -1422,6 +1277,81 @@ def run (fuel : Nat) (s : State) : State :=
 
 end WriteTableHead
 
+/-! sorted_symbol() -/
+
+namespace SortedSymbol
+
+structure State where
+  symbol : Nat
+  ranks : Nat → Nat
+  bits : Int
+  result : Nat
+  x : Nat
+  i : Int
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  (decide (s.i < 8))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with x := (s.x ||| (((((s.ranks ((s.symbol >>> s.i.toNat) &&& ((((1 : Int) * 2 ^ s.bits.toNat) - 1) % 2 ^ 32).toNat)) : Nat) : Int) * 2 ^ s.i.toNat) % 2 ^ 32).toNat) }
+  let s := { s with i := (s.i + s.bits) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  if (decide (s.symbol ≥ 256)) then
+    { s with result := s.symbol }
+  else
+    let s := { s with x := 0 }
+    let s := { s with i := 0 }
+    let s := loop fuel more1 (step1 fuel) s
+    { s with result := (s.x % 256) }
+
+end SortedSymbol
+
+/-! write_index_head() -/
+
+namespace WriteIndexHead
+
+structure State where
+  b : Bits
+  w : Int
+  h : Int
+  «opaque» : Int
+  colors : Nat → Nat
+  count : Int
+  ranks : Nat → Nat
+  bits : Int
+  symbols : Nat → Nat
+  writeTableHead : WriteTableHead.State
+  i : Int
+  sortedSymbol : SortedSymbol.State
+  memory : Memory
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  (decide (s.i < 256))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with sortedSymbol := SortedSymbol.run fuel { s.sortedSymbol with symbol := (s.i % 2 ^ 32).toNat, ranks := s.ranks, bits := s.bits } }
+  let s := { s with symbols := fun «array index» => if «array index» = s.i.toNat then (s.sortedSymbol.result % 2 ^ 8) else s.symbols «array index» }
+  let s := { s with i := (s.i + 1) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with writeTableHead := WriteTableHead.run fuel { s.writeTableHead with b := s.b, w := s.w, h := s.h, «opaque» := s.«opaque», colors := s.colors, count := s.count, memory := s.memory } }
+  let s := { s with memory := s.writeTableHead.memory }
+  let s := { s with b := s.writeTableHead.b }
+  let s := { s with i := 0 }
+  let s := loop fuel more1 (step1 fuel) s
+  let s := { s with b := (put s.b 0 2) }
+  let after := spill s.memory s.b
+  let s := { s with memory := after.1 }
+  let s := { s with b := after.2 }
+  s
+
+end WriteIndexHead
+
 /-! count_row() -/
 
 namespace CountRow
@@ -1863,6 +1793,191 @@ def run (others : Given) (fuel : Nat) (s : State) : State :=
 
 end Vp8lWritePlain
 
+/-! put_eight() -/
+
+namespace PutEight
+
+structure State where
+  out : Pointer
+  x : Nat
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with memory := s.out.store s.memory 8 s.x }
+  s
+
+end PutEight
+
+/-! write_items() -/
+
+namespace WriteItems
+
+structure State where
+  to : Top
+  room : Nat
+  table : Nat → Nat
+  items : Nat → Nat
+  n : Nat
+  out : Pointer
+  last : Pointer
+  bits : Nat
+  used : Nat
+  k : Nat
+  i : Nat
+  k_ : Nat
+  a_ : Nat
+  b_ : Nat
+  c_ : Nat
+  d_ : Nat
+  sum_ : Nat
+  putEight : PutEight.State
+  done : Int
+  some : Nat
+  nothing : Nat
+  result : Int
+  memory : Memory
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  ((decide (((s.i + 4) % 2 ^ 32) ≤ s.n)) && (decide (s.out.place ≤ s.last.place)))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with k := partsOf 16 4 (fun «array index» => s.items (s.i + «array index»)) }
+  let s := { s with k_ := s.k }
+  let s := { s with a_ := (atOffset s.table ((s.k_ &&& 65535) % 2 ^ 32)) }
+  let s := { s with b_ := (atOffset s.table (((s.k_ >>> 16) &&& 65535) % 2 ^ 32)) }
+  let s := { s with c_ := (atOffset s.table (((s.k_ >>> 32) &&& 65535) % 2 ^ 32)) }
+  let s := { s with d_ := (atOffset s.table ((s.k_ >>> 48) % 2 ^ 32)) }
+  let s := { s with sum_ := (((((((s.a_ + s.b_) % 2 ^ 64) + s.c_) % 2 ^ 64) + s.d_) % 2 ^ 64) &&& 255) }
+  let s := if (((decide (s.sum_ ≤ 51)).toNat : Int) != 0) then
+      let s := { s with bits := ((down ((down ((down ((down s.bits s.a_) ||| s.a_) s.b_) ||| s.b_) s.c_) ||| s.c_) s.d_) ||| s.d_) }
+      let s := { s with used := ((s.used + s.sum_) % 2 ^ 64) }
+      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+      let s := { s with memory := s.putEight.memory }
+      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+      let s := { s with used := (s.used &&& 7) }
+      s
+    else
+      let s := { s with bits := ((down s.bits s.a_) ||| s.a_) }
+      let s := { s with used := ((s.used + (s.a_ &&& 63)) % 2 ^ 64) }
+      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+      let s := { s with memory := s.putEight.memory }
+      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+      let s := { s with used := (s.used &&& 7) }
+      let s := { s with bits := ((down s.bits s.b_) ||| s.b_) }
+      let s := { s with used := ((s.used + (s.b_ &&& 63)) % 2 ^ 64) }
+      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+      let s := { s with memory := s.putEight.memory }
+      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+      let s := { s with used := (s.used &&& 7) }
+      let s := { s with bits := ((down s.bits s.c_) ||| s.c_) }
+      let s := { s with used := ((s.used + (s.c_ &&& 63)) % 2 ^ 64) }
+      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+      let s := { s with memory := s.putEight.memory }
+      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+      let s := { s with used := (s.used &&& 7) }
+      let s := { s with bits := ((down s.bits s.d_) ||| s.d_) }
+      let s := { s with used := ((s.used + (s.d_ &&& 63)) % 2 ^ 64) }
+      let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+      let s := { s with memory := s.putEight.memory }
+      let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+      let s := { s with used := (s.used &&& 7) }
+      s
+  let s := { s with i := ((s.i + 4) % 2 ^ 32) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with out := s.to.out }
+  let s := { s with last := (s.out.move ((((s.room + (2 ^ 32 - 40)) % 2 ^ 32) : Nat) : Int)) }
+  let s := { s with bits := s.to.bits }
+  let s := { s with used := s.to.used }
+  let s := { s with k := unknown "write_items.k" }
+  let s := { s with i := 0 }
+  let s := loop fuel more1 (step1 fuel) s
+  let s := { s with done := (((decide (((s.n + (2 ^ 32 - s.i)) % 2 ^ 32) < 4)) && (decide (s.out.place ≤ s.last.place))).toNat : Int) }
+  let s := if ((s.done != 0) && (decide (s.i < s.n))) then
+      let s := { s with some := ((((1 <<< ((16 * ((s.n + (2 ^ 32 - s.i)) % 2 ^ 32)) % 2 ^ 32)) % 2 ^ 64) + (2 ^ 64 - 1)) % 2 ^ 64) }
+      let s := { s with nothing := 4758125609551938056 }
+      let s := { s with k := partsOf 16 4 (fun «array index» => s.items (s.i + «array index»)) }
+      let s := { s with k_ := ((s.k &&& s.some) ||| (s.nothing &&& (2 ^ 64 - 1 - s.some))) }
+      let s := { s with a_ := (atOffset s.table ((s.k_ &&& 65535) % 2 ^ 32)) }
+      let s := { s with b_ := (atOffset s.table (((s.k_ >>> 16) &&& 65535) % 2 ^ 32)) }
+      let s := { s with c_ := (atOffset s.table (((s.k_ >>> 32) &&& 65535) % 2 ^ 32)) }
+      let s := { s with d_ := (atOffset s.table ((s.k_ >>> 48) % 2 ^ 32)) }
+      let s := { s with sum_ := (((((((s.a_ + s.b_) % 2 ^ 64) + s.c_) % 2 ^ 64) + s.d_) % 2 ^ 64) &&& 255) }
+      let s := if (((decide (s.sum_ ≤ 51)).toNat : Int) != 0) then
+          let s := { s with bits := ((down ((down ((down ((down s.bits s.a_) ||| s.a_) s.b_) ||| s.b_) s.c_) ||| s.c_) s.d_) ||| s.d_) }
+          let s := { s with used := ((s.used + s.sum_) % 2 ^ 64) }
+          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+          let s := { s with memory := s.putEight.memory }
+          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+          let s := { s with used := (s.used &&& 7) }
+          s
+        else
+          let s := { s with bits := ((down s.bits s.a_) ||| s.a_) }
+          let s := { s with used := ((s.used + (s.a_ &&& 63)) % 2 ^ 64) }
+          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+          let s := { s with memory := s.putEight.memory }
+          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+          let s := { s with used := (s.used &&& 7) }
+          let s := { s with bits := ((down s.bits s.b_) ||| s.b_) }
+          let s := { s with used := ((s.used + (s.b_ &&& 63)) % 2 ^ 64) }
+          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+          let s := { s with memory := s.putEight.memory }
+          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+          let s := { s with used := (s.used &&& 7) }
+          let s := { s with bits := ((down s.bits s.c_) ||| s.c_) }
+          let s := { s with used := ((s.used + (s.c_ &&& 63)) % 2 ^ 64) }
+          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+          let s := { s with memory := s.putEight.memory }
+          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+          let s := { s with used := (s.used &&& 7) }
+          let s := { s with bits := ((down s.bits s.d_) ||| s.d_) }
+          let s := { s with used := ((s.used + (s.d_ &&& 63)) % 2 ^ 64) }
+          let s := { s with putEight := PutEight.run fuel { s.putEight with out := s.out, x := (rolled 64 s.bits s.used), memory := s.memory } }
+          let s := { s with memory := s.putEight.memory }
+          let s := { s with out := (s.out.move (Int.bmod (((s.used >>> 3) : Nat) : Int) (2 ^ 64))) }
+          let s := { s with used := (s.used &&& 7) }
+          s
+      s
+    else
+      s
+  let s := { s with to := ({ out := s.out, bits := s.bits, used := s.used } : Top) }
+  { s with result := s.done }
+
+end WriteItems
+
+/-! write_last_items() -/
+
+namespace WriteLastItems
+
+structure State where
+  to : Pointer
+  room : Nat
+  b : Bits
+  table : Nat → Nat
+  items : Nat → Nat
+  n : Nat
+  t : Top
+  writeItems : WriteItems.State
+  result : Nat
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with t := ({ out := s.to, bits := ((if (s.b.used != 0) then ((s.b.bits <<< ((64 + (2 ^ 32 - s.b.used)) % 2 ^ 32)) % 2 ^ 64) else 0) : Nat), used := s.b.used } : Top) }
+  let s := { s with writeItems := WriteItems.run fuel { s.writeItems with to := s.t, room := s.room, table := s.table, items := s.items, n := s.n, memory := s.memory } }
+  let s := { s with memory := s.writeItems.memory }
+  let s := { s with t := s.writeItems.to }
+  if (!(s.writeItems.result != 0)) then
+    { s with result := ((-1) % 2 ^ 32).toNat }
+  else
+    let s := { s with memory := s.t.out.store s.memory 1 ((Int.bmod (((((((s.t.out.read s.memory 0) : Nat) : Int) % 2 ^ 32).toNat &&& ((((1 : Int) * 2 ^ s.t.used) - 1) % 2 ^ 32).toNat) : Nat) : Int) (2 ^ 32)) % 2 ^ 8).toNat }
+    { s with result := ((((s.t.out.place - s.to.place) % 2 ^ 32).toNat + (decide (s.t.used > 0)).toNat) % 2 ^ 32) }
+
+end WriteLastItems
+
 /-! write_token_code() -/
 
 namespace WriteTokenCode
@@ -2004,5 +2119,65 @@ def run (fuel : Nat) (s : State) : State :=
   { s with result := ((s.bits + s.writeDistances.result) % 2 ^ 32) }
 
 end WriteIndexCodes
+
+/-! fill_raw() -/
+
+namespace FillRaw
+
+structure State where
+  uses : Nat → Nat
+  table : Nat → Nat
+  bits : Nat
+  x : Nat
+  n : Nat
+  result : Nat
+  deriving Inhabited
+
+def more1 (s : State) : Bool :=
+  (decide (s.x < 128))
+
+def step1 (fuel : Nat) (s : State) : State :=
+  let s := { s with n := ((31 - (31 - Nat.log2 s.x : Int)) % 2 ^ 32).toNat }
+  let s := { s with table := fun «array index» => if «array index» = ((2112 + s.x) % 2 ^ 32) then (entry (((s.n <<< 16) % 2 ^ 32) ||| ((s.x + (2 ^ 32 - ((1 <<< s.n) % 2 ^ 32))) % 2 ^ 32))) else s.table «array index» }
+  let s := { s with bits := ((s.bits + (((s.uses ((2112 + s.x) % 2 ^ 32)) * s.n) % 2 ^ 32)) % 2 ^ 32) }
+  let s := { s with x := ((s.x + 1) % 2 ^ 32) }
+  s
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with bits := 0 }
+  let s := { s with x := 1 }
+  let s := loop fuel more1 (step1 fuel) s
+  { s with result := s.bits }
+
+end FillRaw
+
+/-! write_index_start() -/
+
+namespace WriteIndexStart
+
+structure State where
+  b : Bits
+  uses : Nat → Nat
+  symbols : Nat → Nat
+  table : Nat → Nat
+  bits : Nat
+  writeIndexCodes : WriteIndexCodes.State
+  result : Nat
+  fillRaw : FillRaw.State
+  memory : Memory
+  deriving Inhabited
+
+def run (fuel : Nat) (s : State) : State :=
+  let s := { s with b := (put s.b 0 1) }
+  let s := { s with writeIndexCodes := WriteIndexCodes.run fuel { s.writeIndexCodes with b := s.b, uses := s.uses, fars := (fun «array index» => s.uses (2072 + «array index»)), symbols := s.symbols, table := s.table, memory := s.memory } }
+  let s := { s with memory := s.writeIndexCodes.memory }
+  let s := { s with b := s.writeIndexCodes.b }
+  let s := { s with table := s.writeIndexCodes.table }
+  let s := { s with bits := s.writeIndexCodes.result }
+  let s := { s with fillRaw := FillRaw.run fuel { s.fillRaw with uses := s.uses, table := s.table } }
+  let s := { s with table := s.fillRaw.table }
+  { s with result := ((s.bits + s.fillRaw.result) % 2 ^ 32) }
+
+end WriteIndexStart
 
 end Kotsubu.Spec.Writer.Followed

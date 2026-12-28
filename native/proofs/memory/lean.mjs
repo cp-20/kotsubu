@@ -57,7 +57,7 @@ const programs = [
     { source: "apng.c", target: "ApngFollowed.lean", space: "Kotsubu.Spec.Png.FramesFollowed", what: "apng-walk.h", functions: /^apng_says_/ },
     { source: "proofs/memory/vp8l-steps.h", uses: "all", target: "Vp8lStepsFollowed.lean", space: "Kotsubu.Spec.Vp8l.StepsFollowed", what: "vp8l-steps.h", functions: /^steps_/ },
     { source: "vp8l.c vp8l-writer.c vp8l-any.c", whole: true, given: ["output_write", "output_space", "output_used"], target: "WriterFollowed.lean", space: "Kotsubu.Spec.Writer.Followed", what: "native/vp8l.c, native/vp8l-writer.c and native/vp8l-any.c",
-        functions: /^(make_lengths|vp8l_(plan|write)_plain|write_items|fill_raw|write_index_codes|write_table_head)$/ },
+        functions: /^(make_lengths|vp8l_(plan|write)_plain|count_items|write_index_(head|start)|write_last_items)$/ },
     { source: "vp8l-any.c", knows: "GROUPS_SAYS", uses: ["items_say_count", "items_say_number"], target: "WriterItemsFollowed.lean", space: "Kotsubu.Spec.Writer.ItemsFollowed", what: "vp8l-items.h", functions: /^items_say_(count|number)$/ },
     { source: "bmp.c", target: "BmpFollowed.lean", space: "Kotsubu.Spec.Bmp.Followed", what: "bitmap.h", functions: /^bitmap_says_/ },
 ];
@@ -377,7 +377,7 @@ export function translated(program) {
         case "unary-": return signed ? `(-${value(a)})` : fail(x, "the negative of an unsigned number");
         case "/": return signed ? `(${value(a)}.tdiv ${value(b)})` : all("/");
         case "mod": return signed ? `(Int.tmod ${value(a)} ${value(b)})` : all("%");
-        case "shl": return signed ? `(${value(a)} * 2 ^ ${count()})` : rest(`(${value(a)} <<< ${count()})`);
+        case "shl": return signed ? `(${whole ? value(a).replace(/^\d+$/, "($& : Int)") : value(a)} * 2 ^ ${count()})` : rest(`(${value(a)} <<< ${count()})`);
         case "lshr": case "ashr": return `(${value(a)} >>> ${count()})`;
         // The bits of a signed number are those of the unsigned one modulo the same power of two.
         case "bitand": case "bitor": case "bitxor": return signed ? converted(unsigned(x, width(type)), type, x) : all({ bitand: "&&&", bitor: "|||", bitxor: "^^^" }[x.id]);
@@ -600,6 +600,7 @@ export function translated(program) {
         case "dereference": {
             const p = bare(direct(x.sub[0]));
             if (!isMemory(typeOf(p))) return p.id === "symbol" ? update(p, text) : fail(x, "unknown place");
+            if (kindOf(p) === "pointer") return setMemory(`${placeOf(p, "pointer")}.store ${memory()} ${bytes(typeOf(x))} ${text}`);
             if (kindOf(p) !== "array") return fail(x, "a number behind a pointer");
             const [start, places] = where(p), root = p.id === "+" ? p.sub.find(isPointed) : p;
             return bare(root).id === "symbol" ? update(bare(root), some(start, places.length > 1 ? `(${places.join(" + ")})` : places[0] ?? "0")) : fail(x, "unknown place");

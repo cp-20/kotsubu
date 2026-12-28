@@ -3197,6 +3197,43 @@ PROMISE(
 	return i >= count;
 }
 
+/* The last part of a file: all items behind the bits that wait, and zeros behind
+ * the last one. The result is the number of its bytes. It can be 0, since the only
+ * color of a picture takes no bits. If there might be too little room, it's UNWRITTEN. */
+#define UNWRITTEN ((size_t) -1)
+static size_t
+write_last_items(uint8_t *to, size_t room, Bits b, const uint64_t *table, const Item *items, size_t n)
+PROMISE(
+	needs(room >= WRITE_ROOM && room <= MOST_BUFFER && object(to, room) && PENDING(&b, 7))
+	needs(object(table, sizeof(uint64_t) * TABLE) && object(items, sizeof(Item) * (n + 4)) && n <= MOST_BUFFER / sizeof(Item))
+	writes(whole(to))
+	gives(returned == UNWRITTEN || returned <= room)
+)
+{
+	Top t = { to, b.used ? b.bits << (64 - b.used) : 0, b.used };
+	if (!write_items(&t, room, table, items, n))
+		return UNWRITTEN;
+	*t.out = *t.out & ((1 << t.used) - 1);
+	return (size_t) (t.out - to) + (t.used > 0);
+}
+
+/* The same with the codes of the groups */
+static size_t
+write_last_segments(uint8_t *to, size_t room, Bits b, const uint64_t (*tables)[TABLE], const Item *items, size_t count, const Segment *list, size_t segments, const Tile *tiles, int n)
+PROMISE(
+	needs(room >= WRITE_ROOM && room <= MOST_BUFFER && object(to, room) && PENDING(&b, 7))
+	needs(object(tables, sizeof(uint64_t) * SEVERAL * TABLE) && SEGMENTS(items, count, list, segments) && TILES(tiles, n))
+	writes(whole(to))
+	gives(returned == UNWRITTEN || returned <= room)
+)
+{
+	Top t = { to, b.used ? b.bits << (64 - b.used) : 0, b.used };
+	if (!write_segments(&t, room, tables, items, count, list, segments, tiles, n))
+		return UNWRITTEN;
+	*t.out = *t.out & ((1 << t.used) - 1);
+	return (size_t) (t.out - to) + (t.used > 0);
+}
+
 /* Write a drawing whose tokens are known. The result is an HTTP status, or 0. */
 static int
 write_drawing_tokens(Drawing *d, const Segment *list, const Item *items, size_t count, const Photo *s, int predicted, int opaque, int cache_bits, size_t n, Buffer *out)
@@ -3268,12 +3305,10 @@ PROMISE(
 		goto end;
 	uint8_t *const to = out->data + start + size;
 	const size_t room = out->room - start - size;
-	Top t = { to, b.used ? b.bits << (64 - b.used) : 0, b.used };
-	if (!(groups == 1 ? write_items(&t, room, d->table, items, count) : write_segments(&t, room, g->table, items, count, list, segments, s->tiles, s->all)))
+	const size_t more = groups == 1 ? write_last_items(to, room, b, d->table, items, count) : write_last_segments(to, room, b, g->table, items, count, list, segments, s->tiles, s->all);
+	if (more == UNWRITTEN)
 		goto end;
-	const size_t complete = t.out - to;
-	to[complete] &= (1 << t.used) - 1;
-	const size_t all = size + complete + (t.used > 0);
+	const size_t all = size + more;
 	status = 415;
 	if (all > most)
 		goto end;
@@ -4843,6 +4878,21 @@ PROMISE(
 	return bits + write_distances(b, fars, table + FARS);
 }
 
+/* All that is between the head of a file and its items, and the whole table for
+ * these. The result is the number of their bits. */
+static size_t
+write_index_start(Bits *b, const uint32_t *uses, const uint8_t *symbols, uint64_t *table)
+PROMISE(
+	needs(BITS(b, INDEX_HEAD) && PENDING(b, 7) && object(uses, sizeof(uint32_t) * COUNTS_ALL) && object(symbols, LITERALS) && object(table, sizeof(uint64_t) * TABLE))
+	writes(*b, whole(b->out), whole(table))
+	gives(WROTE(b, INDEX_CODES - 8))
+)
+{
+	put(b, 0, 1);              /* no groups of codes */
+	const size_t bits = write_index_codes(b, uses, uses + FARS, symbols, table);
+	return bits + fill_raw(uses, table);
+}
+
 /* ---- Groups of codes for indices ---- */
 
 /* Indices use only two codes, so their groups have fewer symbols than those of
@@ -5352,8 +5402,7 @@ PROMISE(
 	/* The proofs only know these until something writes the table. */
 	const size_t segments = d->place.lost ? 0 : d->place.count;
 	Bits b = { out->data + begun, head.bits, head.used };
-	put(&b, 0, 1);             /* no groups of codes */
-	Front f = { .bits = write_index_codes(&b, d->t.uses, d->t.uses + FARS, symbols, d->table) + fill_raw(d->t.uses, d->table) };
+	Front f = { .bits = write_index_start(&b, d->t.uses, symbols, d->table) };
 	f.rest = b;
 	f.size = b.out - (out->data + start);
 	const Item *const from = (const Item *) items.data;
@@ -5377,13 +5426,11 @@ PROMISE(
 	if (!buffer_reserve(out, size + bits / 8 + WRITE_ROOM + 8))
 		goto end;
 	uint8_t *const to = out->data + start + size;
-	Top t = { to, b.used ? b.bits << (64 - b.used) : 0, b.used };
-	if (!(groups == 1 ? write_items(&t, out->room - start - size, d->table, from, count) :
-		write_segments(&t, out->room - start - size, g->table, from, count, list, segments, tiles, all_tiles)))
+	const size_t left = out->room - start - size;
+	const size_t more = groups == 1 ? write_last_items(to, left, b, d->table, from, count) : write_last_segments(to, left, b, g->table, from, count, list, segments, tiles, all_tiles);
+	if (more == UNWRITTEN)
 		goto end;
-	const size_t complete = t.out - to;
-	to[complete] &= (1 << t.used) - 1;
-	const size_t all = size + complete + (t.used > 0);
+	const size_t all = size + more;
 	status = 415;
 	if (all > most)
 		goto end;

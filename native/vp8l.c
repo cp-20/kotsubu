@@ -1683,6 +1683,27 @@ PROMISE(
 	write_colors(b, colors, count);
 }
 
+/* All of a file in front of the codes for its indices. An index of `bits` bits
+ * is the first use of its color. symbols: the same indices with the places of the
+ * colors in the table. */
+static void
+write_index_head(Bits *b, int w, int h, int opaque, const uint32_t *colors, int count, const uint8_t *ranks, int bits, uint8_t *symbols)
+PROMISE(
+	needs(BITS(b, COLORS_ROOM + 64) && PENDING(b, 7) && VP8L_SIDES(w, h) && object(colors, sizeof(*colors) * count) && count >= 1 && count <= LITERALS)
+	needs(object(ranks, LITERALS) && object(symbols, LITERALS) && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
+	writes(*b, whole(b->out), whole(symbols))
+	gives(WROTE(b, COLORS_ROOM + 57))
+)
+{
+	write_table_head(b, w, h, opaque, colors, count);
+	for (int i = 0; i < LITERALS; i++)
+	COUNTS(i, LITERALS, whole(symbols))
+		symbols[i] = sorted_symbol(i, ranks, bits);
+	/* No other transform and no color cache */
+	put(b, 0, 2);
+	spill(b);
+}
+
 /* Write everything before the tokens, and find the codes for these. The result
  * is the bits of all codes. */
 static size_t
@@ -1750,13 +1771,8 @@ PROMISE(
 	uint8_t ranks[LITERALS] = { 0 }, symbols[LITERALS];
 	const uint32_t opaque = sort_colors(v, 1, colors, ranks);
 	Bits b = { out->data + start, 0, 0 };
-	write_table_head(&b, w, h, opaque == 255, colors, bits == 8 ? repeat_last(colors, v->count) : v->count);
-	for (int i = 0; i < LITERALS; i++)
-	COUNTS(i, LITERALS, whole(symbols))
-		symbols[i] = sorted_symbol(i, ranks, bits);
-	/* No other transform and no color cache */
-	put(&b, 0, 2);
-	spill(&b);
+	const int count = bits == 8 ? repeat_last(colors, v->count) : v->count;
+	write_index_head(&b, w, h, opaque == 255, colors, count, ranks, bits, symbols);
 	const size_t head = b.out - (out->data + start);
 	*table = head;
 	out->size = start + head;

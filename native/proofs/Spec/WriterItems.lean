@@ -134,6 +134,15 @@ theorem finish_none (fuel : Nat) {s : State} (left : (s.n + (2 ^ 32 - s.i)) % 2 
   have no : ¬ (((1 : Int) != 0) && decide (s.i < s.n)) = true := by rw [decide_eq_false none]; decide
   exact congrArg close (if_neg no)
 
+/-- There is no room left. -/
+theorem finish_full (fuel : Nat) {s : State} (place : ¬ s.out.place ≤ s.last.place) : finish fuel s = close { s with done := 0 } := by
+  have done : (((decide (((s.n + (2 ^ 32 - s.i)) % 2 ^ 32) < 4)) && (decide (s.out.place ≤ s.last.place))).toNat : Int) = 0 := by rw [decide_eq_false place, Bool.and_false]; rfl
+  unfold finish
+  rw [done]
+  have no : ¬ (((0 : Int) != 0) && decide (s.i < s.n)) = true := by
+    rw [show ((0 : Int) != 0) = false from rfl, Bool.false_and]; decide
+  exact congrArg close (if_neg no)
+
 /-- What none of the steps changes -/
 structure Same (s t : State) : Prop where
   table : t.table = s.table
@@ -153,16 +162,19 @@ section
 variable {start : Pointer} {before : Memory} {m k : Nat} {old v : Nat → Bool} {c : Nat → Nat} {x : Nat → Nat → Bool}
 
 theorem one_adds {s : State} {e : Nat} (fuel : Nat) (h : Items start before m old c x k s.memory s.out s.bits s.used v) (low : s.used ≤ 7) (entry : Entry e (c k) (x k)) :
-    (∃ v', Items start before m old c x (k + 1) (one fuel s e).memory (one fuel s e).out (one fuel s e).bits (one fuel s e).used v') ∧ (one fuel s e).used ≤ 7 ∧ Same s (one fuel s e) := by
+    (∃ v', Items start before m old c x (k + 1) (one fuel s e).memory (one fuel s e).out (one fuel s e).bits (one fuel s e).used v') ∧ (one fuel s e).used ≤ 7 ∧ Same s (one fuel s e) ∧
+      Ready (one fuel s e).memory (one fuel s e).out (one fuel s e).bits (one fuel s e).used := by
   have few := entry.few
   obtain ⟨w, all⟩ : ∃ w, Items start before m old c x (k + 1) _ _ _ _ w := ⟨_, (h.more entry (by omega)).flush (by omega)⟩
-  refine ⟨⟨w, ?_⟩, seven _, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+  obtain ⟨_, _, _, _, _, waits⟩ := (h.more entry (by omega)).topped
+  have last := ready (out := s.out) (memory := s.memory) waits.word (show s.used + c k ≤ 64 by omega)
   simp only [one, PutEight.run, down, entry.low, Nat.mod_eq_of_lt (show s.used + c k < 2 ^ 64 by omega), same_place (show s.used + c k ≤ 64 by omega)]
-  exact all
+  exact ⟨⟨w, all⟩, seven _, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, last⟩
 
 theorem together_adds {s : State} (fuel : Nat) (h : Items start before m old c x k s.memory s.out s.bits s.used v) (low : s.used ≤ 7) (h0 : Entry s.a_ (c k) (x k)) (h1 : Entry s.b_ (c (k + 1)) (x (k + 1)))
     (h2 : Entry s.c_ (c (k + 2)) (x (k + 2))) (h3 : Entry s.d_ (c (k + 3)) (x (k + 3))) (sum : s.sum_ = c k + c (k + 1) + c (k + 2) + c (k + 3)) (fits : s.sum_ ≤ 51) :
-    (∃ v', Items start before m old c x (k + 4) (together fuel s).memory (together fuel s).out (together fuel s).bits (together fuel s).used v') ∧ (together fuel s).used ≤ 7 ∧ Same s (together fuel s) := by
+    (∃ v', Items start before m old c x (k + 4) (together fuel s).memory (together fuel s).out (together fuel s).bits (together fuel s).used v') ∧ (together fuel s).used ≤ 7 ∧ Same s (together fuel s) ∧
+      Ready (together fuel s).memory (together fuel s).out (together fuel s).bits (together fuel s).used := by
   have f : s.used + c k + c (k + 1) + c (k + 1 + 1) + c (k + 1 + 1 + 1) ≤ 58 := by
     show s.used + c k + c (k + 1) + c (k + 2) + c (k + 3) ≤ 58
     omega
@@ -170,29 +182,32 @@ theorem together_adds {s : State} (fuel : Nat) (h : Items start before m old c x
   have a2 := a1.more h1 (by omega)
   have a3 := a2.more h2 (by omega)
   obtain ⟨w, all⟩ : ∃ w, Items start before m old c x (k + 4) _ _ _ _ w := ⟨_, (a3.more h3 (by omega)).flush (by omega)⟩
-  refine ⟨⟨w, ?_⟩, seven _, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+  obtain ⟨_, _, _, _, _, waits⟩ := (a3.more h3 (by omega)).topped
+  have last := ready (out := s.out) (memory := s.memory) waits.word (show s.used + c k + c (k + 1) + c (k + 2) + c (k + 3) ≤ 64 by omega)
   have total : (s.used + s.sum_) % 2 ^ 64 = s.used + c k + c (k + 1) + c (k + 2) + c (k + 3) := by omega
   simp only [together, PutEight.run, down, h0.low, h1.low, h2.low, h3.low, total, same_place (show s.used + c k + c (k + 1) + c (k + 2) + c (k + 3) ≤ 64 by omega)]
-  exact all
+  exact ⟨⟨w, all⟩, seven _, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, last⟩
 
 theorem apart_adds {s : State} (fuel : Nat) (h : Items start before m old c x k s.memory s.out s.bits s.used v) (low : s.used ≤ 7) (h0 : Entry s.a_ (c k) (x k)) (h1 : Entry s.b_ (c (k + 1)) (x (k + 1)))
     (h2 : Entry s.c_ (c (k + 2)) (x (k + 2))) (h3 : Entry s.d_ (c (k + 3)) (x (k + 3))) :
-    (∃ v', Items start before m old c x (k + 4) (apart fuel s).memory (apart fuel s).out (apart fuel s).bits (apart fuel s).used v') ∧ (apart fuel s).used ≤ 7 ∧ Same s (apart fuel s) := by
+    (∃ v', Items start before m old c x (k + 4) (apart fuel s).memory (apart fuel s).out (apart fuel s).bits (apart fuel s).used v') ∧ (apart fuel s).used ≤ 7 ∧ Same s (apart fuel s) ∧
+      Ready (apart fuel s).memory (apart fuel s).out (apart fuel s).bits (apart fuel s).used := by
   unfold apart
-  obtain ⟨⟨v1, i1⟩, l1, s1⟩ := one_adds fuel h low h0
+  obtain ⟨⟨v1, i1⟩, l1, s1, -⟩ := one_adds fuel h low h0
   generalize one fuel s s.a_ = t1 at i1 l1 s1 ⊢
-  obtain ⟨⟨v2, i2⟩, l2, s2⟩ := one_adds fuel i1 l1 h1
+  obtain ⟨⟨v2, i2⟩, l2, s2, -⟩ := one_adds fuel i1 l1 h1
   generalize one fuel t1 s.b_ = t2 at i2 l2 s2 ⊢
-  obtain ⟨⟨v3, i3⟩, l3, s3⟩ := one_adds fuel i2 l2 h2
+  obtain ⟨⟨v3, i3⟩, l3, s3, -⟩ := one_adds fuel i2 l2 h2
   generalize one fuel t2 s.c_ = t3 at i3 l3 s3 ⊢
-  obtain ⟨⟨v4, i4⟩, l4, s4⟩ := one_adds fuel i3 l3 h3
-  exact ⟨⟨v4, i4⟩, l4, ((s1.trans s2).trans s3).trans s4⟩
+  obtain ⟨⟨v4, i4⟩, l4, s4, r4⟩ := one_adds fuel i3 l3 h3
+  exact ⟨⟨v4, i4⟩, l4, ((s1.trans s2).trans s3).trans s4, r4⟩
 
 /-- **`FOUR` writes four entries, together or one by one.** -/
 theorem four_adds {s : State} (fuel : Nat) (h : Items start before m old c x k s.memory s.out s.bits s.used v) (low : s.used ≤ 7)
     (h0 : Entry (atOffset s.table ((s.k_ &&& 65535) % 2 ^ 32)) (c k) (x k)) (h1 : Entry (atOffset s.table (((s.k_ >>> 16) &&& 65535) % 2 ^ 32)) (c (k + 1)) (x (k + 1)))
     (h2 : Entry (atOffset s.table (((s.k_ >>> 32) &&& 65535) % 2 ^ 32)) (c (k + 2)) (x (k + 2))) (h3 : Entry (atOffset s.table ((s.k_ >>> 48) % 2 ^ 32)) (c (k + 3)) (x (k + 3))) :
-    (∃ v', Items start before m old c x (k + 4) (four fuel s).memory (four fuel s).out (four fuel s).bits (four fuel s).used v') ∧ (four fuel s).used ≤ 7 ∧ Same s (four fuel s) := by
+    (∃ v', Items start before m old c x (k + 4) (four fuel s).memory (four fuel s).out (four fuel s).bits (four fuel s).used v') ∧ (four fuel s).used ≤ 7 ∧ Same s (four fuel s) ∧
+      Ready (four fuel s).memory (four fuel s).out (four fuel s).bits (four fuel s).used := by
   have sum : (entered s).sum_ = c k + c (k + 1) + c (k + 2) + c (k + 3) := lengths_sum h0 h1 h2 h3
   have same : Same s (entered s) := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   replace h : Items start before m old c x k (entered s).memory (entered s).out (entered s).bits (entered s).used v := h
@@ -205,11 +220,11 @@ theorem four_adds {s : State} (fuel : Nat) (h : Items start before m old c x k s
   generalize entered s = t at *
   by_cases fits : t.sum_ ≤ 51
   · rw [if_pos (by rw [decide_eq_true fits]; rfl)]
-    obtain ⟨some, low', same'⟩ := together_adds fuel h low h0 h1 h2 h3 sum fits
-    exact ⟨some, low', same.trans same'⟩
+    obtain ⟨some, low', same', ready'⟩ := together_adds fuel h low h0 h1 h2 h3 sum fits
+    exact ⟨some, low', same.trans same', ready'⟩
   · rw [if_neg (by rw [decide_eq_false fits]; decide)]
-    obtain ⟨some, low', same'⟩ := apart_adds fuel h low h0 h1 h2 h3
-    exact ⟨some, low', same.trans same'⟩
+    obtain ⟨some, low', same', ready'⟩ := apart_adds fuel h low h0 h1 h2 h3
+    exact ⟨some, low', same.trans same', ready'⟩
 end
 
 /-- The parts of a number that has four items -/
@@ -261,43 +276,51 @@ theorem inside {start out : Pointer} {before memory : Memory} {m k n bits used K
   have : sumTo c k ≤ sumTo c n := sumTo_small few
   omega
 
-/-- **write_items() writes the bits of all items, one behind the other.** Item i has an entry with c i bits, and these are x i. -/
+/-- **write_items() writes the bits of all items, one behind the other, or returns 0.** It never does the second if there is room for them.
+Item i has an entry with c i bits, and these are x i. -/
 theorem written {a : State} {start : Pointer} {m fuel : Nat} {old : Nat → Bool} {c : Nat → Nat} {x : Nat → Nat → Bool}
     (h : Topped start a.memory a.to.out a.to.bits a.to.used m old) (low : a.to.used ≤ 7) (small : ∀ i < a.n, a.items i < 2 ^ 16) (entries : ∀ i < a.n, Entry (atOffset a.table (a.items i)) (c i) (x i))
     (behind : ∀ i, a.n ≤ i → c i = 0) (nothing : Entry (atOffset a.table 16904) 0 fun _ => false) (room : 40 ≤ a.room ∧ a.room < 2 ^ 32)
-    (enough : a.to.used + sumTo c a.n ≤ 8 * (a.room - 40)) (count : a.n + 4 < 2 ^ 32) (steps : a.n ≤ fuel) :
-    (run fuel a).result = 1 ∧ (run fuel a).to.used ≤ 7 ∧
-      ∃ v, Items start a.memory m old c x a.n (run fuel a).memory (run fuel a).to.out (run fuel a).to.bits (run fuel a).to.used v := by
+    (count : a.n + 4 < 2 ^ 32) (steps : a.n ≤ fuel) :
+    ((run fuel a).result = 0 ∧ 8 * (a.room - 40) < a.to.used + sumTo c a.n) ∨
+    ((run fuel a).result = 1 ∧ (run fuel a).to.used ≤ 7 ∧ (0 < a.n → Ready (run fuel a).memory (run fuel a).to.out (run fuel a).to.bits (run fuel a).to.used) ∧
+      (run fuel a).to.out.place + 8 ≤ a.to.out.place + (a.room : Int) ∧ ∃ v, Items start a.memory m old c x a.n (run fuel a).memory (run fuel a).to.out (run fuel a).to.bits (run fuel a).to.used v) := by
   obtain ⟨K, -, first, number, -⟩ := id h
   have room' : (a.room + (2 ^ 32 - 40)) % 2 ^ 32 = a.room - 40 := by omega
   -- The entry of any item, also behind the last one
   have empty : ∀ i, a.n ≤ i → Entry (atOffset a.table 16904) (c i) (x i) := fun i hi => by rw [behind i hi]; exact nothing.empty
   have all := loop_keeps (more := more1) (step := step1 fuel)
-    (fun s => s.table = a.table ∧ s.items = a.items ∧ s.n = a.n ∧ s.last = (begun a).last ∧ s.i ≤ a.n ∧ s.used ≤ 7 ∧ ∃ v, Items start a.memory m old c x s.i s.memory s.out s.bits s.used v)
+    (fun s => s.table = a.table ∧ s.items = a.items ∧ s.n = a.n ∧ s.last = (begun a).last ∧ s.i ≤ a.n ∧ s.used ≤ 7 ∧ (s.i = 0 ∨ Ready s.memory s.out s.bits s.used) ∧ ∃ v, Items start a.memory m old c x s.i s.memory s.out s.bits s.used v)
     (fun s => a.n - s.i) (by
-    rintro s ⟨t, i, n, l, less, used, v, now⟩ more
+    rintro s ⟨t, i, n, l, less, used, -, v, now⟩ more
     simp only [more1, Bool.and_eq_true, decide_eq_true_eq, n] at more
     have fits : s.i + 4 ≤ a.n := by have := more.1; omega
     obtain ⟨p0, p1, p2, p3⟩ := parts fun j => s.items (s.i + j)
     have at' : ∀ j < 4, Entry (atOffset s.table (s.items (s.i + j) % 2 ^ 16)) (c (s.i + j)) (x (s.i + j)) := fun j hj => by
       rw [t, i, Nat.mod_eq_of_lt (small _ (by omega))]; exact entries _ (by omega)
-    obtain ⟨⟨v', later⟩, used', same⟩ := four_adds (s := { s with k := next s, k_ := next s }) fuel now used (by show Entry (atOffset s.table ((next s &&& 65535) % 2 ^ 32)) _ _; unfold next; rw [p0]; exact at' 0 (by omega))
+    obtain ⟨⟨v', later⟩, used', same, ready'⟩ := four_adds (s := { s with k := next s, k_ := next s }) fuel now used (by show Entry (atOffset s.table ((next s &&& 65535) % 2 ^ 32)) _ _; unfold next; rw [p0]; exact at' 0 (by omega))
       (by show Entry (atOffset s.table (((next s >>> 16) &&& 65535) % 2 ^ 32)) _ _; unfold next; rw [p1]; exact at' 1 (by omega))
       (by show Entry (atOffset s.table (((next s >>> 32) &&& 65535) % 2 ^ 32)) _ _; unfold next; rw [p2]; exact at' 2 (by omega))
       (by show Entry (atOffset s.table ((next s >>> 48) % 2 ^ 32)) _ _; unfold next; rw [p3]; exact at' 3 (by omega))
     rw [step1_is]
-    generalize four fuel { s with k := next s, k_ := next s } = f at later used' same ⊢
+    generalize four fuel { s with k := next s, k_ := next s } = f at later used' same ready' ⊢
     have fi : f.i = s.i := same.i
     have four' : (f.i + 4) % 2 ^ 32 = s.i + 4 := by omega
     simp only [four']
-    exact ⟨⟨same.table.trans t, same.items.trans i, same.n.trans n, same.last.trans l, fits, used', v', later⟩, by omega⟩)
-    fuel (begun a) ⟨rfl, rfl, rfl, rfl, Nat.zero_le _, low, old, by exact h, fun _ _ => rfl, fun i hi => absurd hi (Nat.not_lt_zero _), fun _ _ _ => rfl⟩ (Nat.le_trans (Nat.sub_le _ _) steps)
+    exact ⟨⟨same.table.trans t, same.items.trans i, same.n.trans n, same.last.trans l, fits, used', Or.inr ready', v', later⟩, by omega⟩)
+    fuel (begun a) ⟨rfl, rfl, rfl, rfl, Nat.zero_le _, low, Or.inl rfl, old, by exact h, fun _ _ => rfl, fun i hi => absurd hi (Nat.not_lt_zero _), fun _ _ _ => rfl⟩ (Nat.le_trans (Nat.sub_le _ _) steps)
   rw [run_is]
   generalize loop fuel more1 (step1 fuel) (begun a) = s at all ⊢
-  obtain ⟨⟨t, i, n, l, less, used, v, now⟩, stop⟩ := all
-  have place : s.out.place ≤ s.last.place := by
+  obtain ⟨⟨t, i, n, l, less, used, ready', v, now⟩, stop⟩ := all
+  by_cases place : s.out.place ≤ s.last.place
+  case neg =>
+    rw [finish_full fuel place]
+    refine Or.inl ⟨rfl, Nat.lt_of_not_le fun enough => place ?_⟩
     rw [l]; show s.out.place ≤ a.to.out.place + _
     rw [room']; exact inside now less first number enough
+  refine Or.inr ?_
+  have lastPlace : s.last.place = a.to.out.place + ((a.room - 40 : Nat) : Int) := by
+    rw [l]; show a.to.out.place + _ = _; rw [room']
   have left : (s.n + (2 ^ 32 - s.i)) % 2 ^ 32 = a.n - s.i := by rw [n]; omega
   have few : a.n - s.i < 4 := by
     simp only [more1, place, decide_true, Bool.and_true, decide_eq_false_iff_not, n] at stop
@@ -317,11 +340,17 @@ theorem written {a : State} {start : Pointer} {m fuel : Nat} {old : Nat → Bool
       (by show Entry (atOffset s.table (((filled (next s) (someOf (a.n - s.i)) >>> 16) &&& 65535) % 2 ^ 32)) _ _; unfold next; rw [p1]; exact both 1)
       (by show Entry (atOffset s.table (((filled (next s) (someOf (a.n - s.i)) >>> 32) &&& 65535) % 2 ^ 32)) _ _; unfold next; rw [p2]; exact both 2)
       (by show Entry (atOffset s.table ((filled (next s) (someOf (a.n - s.i)) >>> 48) % 2 ^ 32)) _ _; unfold next; rw [p3]; exact none 3 (by omega))
-    obtain ⟨⟨v', later⟩, used', same⟩ := done
-    exact ⟨same.done, used', v', later.less (by omega) behind⟩
+    obtain ⟨⟨v', later⟩, used', same, last⟩ := done
+    have end' : (four fuel { s with done := 1, some := someOf (a.n - s.i), nothing := 4758125609551938056, k := next s, k_ := filled (next s) (someOf (a.n - s.i)) }).out.place + 8 ≤ a.to.out.place + (a.room : Int) := by
+      obtain ⟨k1, -, p1, n1, -⟩ := now.topped
+      obtain ⟨k2, -, p2, n2, -⟩ := later.topped
+      have sum : sumTo c (s.i + 4) = sumTo c s.i + c (s.i + 0) + c (s.i + 1) + c (s.i + 2) + c (s.i + 3) := rfl
+      have f0 := (both 0).few; have f1 := (both 1).few; have f2 := (both 2).few; have f3 := (both 3).few
+      omega
+    exact ⟨same.done, used', fun _ => last, end', v', later.less (by omega) behind⟩
   · rw [finish_none fuel (by rw [left]; exact few) place (by rw [n]; exact some)]
     have : s.i = a.n := by omega
     rw [this] at now
-    exact ⟨rfl, used, v, now⟩
+    exact ⟨rfl, used, fun some' => ready'.resolve_left (by omega), by show s.out.place + 8 ≤ _; omega, v, now⟩
 
 end Kotsubu.Spec.Writer.Followed.WriteItems

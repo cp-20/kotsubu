@@ -103,6 +103,25 @@ theorem Topped.flush {start out : Pointer} {memory : Memory} {bits used n : Nat}
     rw [show 64 - used + (8 * (used / 8) + i) = 64 - used % 8 + i by omega] at this
     rw [this, show 8 * k + (8 * (used / 8) + i) = 8 * (k + used / 8) + i by omega]
 
+/-- The byte at the next place has the bits that wait already. -/
+def Ready (memory : Memory) (out : Pointer) (bits used : Nat) : Prop := ∀ i < used, (memory out.block out.place).testBit i = bits.testBit (64 - used + i)
+
+/-- `FLUSH` writes eight bytes, also the one that isn't complete. -/
+theorem ready {out : Pointer} {memory : Memory} {bits used : Nat} (word : bits < 2 ^ 64) (room : used ≤ 64) :
+    Ready (out.store memory 8 (rolled 64 bits used)) (out.move ((used >>> 3 : Nat) : Int)) bits (used &&& 7) := by
+  have low : used &&& 7 = used % 8 := by rw [show (7 : Nat) = 2 ^ 3 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+  have bytes : used >>> 3 = used / 8 := by rw [Nat.shiftRight_eq_div_pow]
+  rw [low, bytes]
+  intro i hi
+  have upper : Upper bits used (fun i => bits.testBit (64 - used + i)) := ⟨word, fun _ _ => rfl⟩
+  have inside : out.block = out.block ∧ out.place ≤ out.place + ((used / 8 : Nat) : Int) ∧ out.place + ((used / 8 : Nat) : Int) < out.place + ((8 : Nat) : Int) := ⟨rfl, by omega, by omega⟩
+  show ((out.store memory 8 (rolled 64 bits used)) out.block (out.place + ((used / 8 : Nat) : Int))).testBit i = _
+  simp only [Pointer.store]
+  rw [if_pos ⟨trivial, inside.2⟩]
+  have at' : 8 * (out.place + ((used / 8 : Nat) : Int) - out.place).toNat + i = 8 * (used / 8) + i := by omega
+  rw [show (256 : Nat) = 2 ^ 8 from rfl, Nat.testBit_mod_two_pow, Nat.testBit_shiftRight, at', upper.rolled (by omega), show decide (i < 8) = true from decide_eq_true (by omega), Bool.true_and]
+  exact congrArg _ (by omega)
+
 /-- Bytes in front of the place that waits stay as they are. -/
 theorem store_before (out : Pointer) (memory : Memory) (size x : Nat) {block : Nat} {at' : Int} (h : block ≠ out.block ∨ at' < out.place) :
     (out.store memory size x) block at' = memory block at' := by
