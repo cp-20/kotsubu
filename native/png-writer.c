@@ -1154,9 +1154,26 @@ PROMISE(
 		if (deflate_measured(w->deflater) > each)
 			w->way = EACH_ROW;
 	}
-	if ((!choose || !deflate_written(w->deflater)) && !compress_chosen(w, c.crc))
+	const Place start = output_end(w->out);
+	const size_t before = w->out->size;
+	const int path = HAS_PATH(w);
+	int written = (choose && deflate_written(w->deflater)) || compress_chosen(w, c.crc);
+	uint32_t crc = deflate_crc(w->deflater);
+	/* The path gives up if it would take too long. It also doesn't look at all matches, so the usual search can be better.
+	 * Its size is without the six bytes around the data. */
+	if (path) {
+		const size_t size = w->out->size - before;
+		w->from.effort = EFFORT_BALANCED;
+		if (!written || size_of(w, w->way) + 6 < size) {
+			output_cut(w->out, start, before);
+			written = compress_rows(w, c.crc, 0);
+			crc = deflate_crc(w->deflater);
+		}
+		w->from.effort = EFFORT_SMALL;
+	}
+	if (!written)
 		return 0;
-	c.crc = deflate_crc(w->deflater);
+	c.crc = crc;
 	return finish_chunk(&c, w->out);
 }
 

@@ -2128,26 +2128,7 @@ INLINE void put_step(Block *b, Step s, Joined j, uint8_t literal);
 /* With so many new places, the path takes too long. */
 #define TOO_NEW(d, done) ((uint64_t) (d)->searched * (d)->all > (uint64_t) MOST_SEARCHED * (done))
 
-/* The usual search for the first rows. If it only got those behind them, it would miss what they repeat. */
-static int
-search_first(Deflater *d)
-{
-	const size_t n = d->filled - d->at;
-	size_t new_ones;
-	d->thorough = 0;
-	set_costs(d, d->window + d->at, n, 1);
-	d->first_end = d->at + d->row;
-	/* The first pixel has nothing before it. */
-	add_literals(d, n < 1 + (size_t) d->unit ? n : 1 + (size_t) d->unit);
-	if (d->at - d->row_at >= d->row)
-		d->row_at += d->row;
-	if (!search_rows(d, PLAIN, &new_ones))
-		return 0;
-	end_rows(d, n, PLAIN, new_ones);
-	return 1;
-}
-
-/* Find the cheapest path through all rows that wait, and take it. */
+/* Find the cheapest path through all rows that wait, and take it. If the first ones already take too long, returns 0. */
 static int
 take_path(Deflater *d)
 {
@@ -2168,7 +2149,7 @@ take_path(Deflater *d)
 			((uint32_t *) &uses)[i] = 16 * now[i] + before[i];
 	d->searched += find_part(p, d->window, from, end, d->oldest, d->unit, d->row, &uses, d->started);
 	if (!d->started && TOO_NEW(d, n))
-		return search_first(d);
+		return 0;
 	d->started = 1;
 	costs_for(&d->costs, &uses);
 	price_lengths(d->costs.by_length, uses.lengths, d->before.lengths);

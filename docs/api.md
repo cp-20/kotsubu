@@ -217,8 +217,8 @@ write the pixels:
 - With `"fast"`, drawings and icons take 10 to 25 % less time, large photos 15 to 20 %, and
   screenshots 2 to 9 %. Files are 1 to 5 % larger, and up to 25 % if noise repeats itself. Like in
   all formats, smaller pictures are made with a shorter filter, so they have slightly other pixels.
-- With `"small"`, drawings are 1 to 3 % smaller, and take 20 to 40 % more time. A single one can get
-  about 1 % larger. This only changes pictures with up to 256 colors that aren't tiny.
+- With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No still picture gets larger than
+  with `"balanced"`. This only changes pictures with up to 256 colors that aren't tiny.
 - In animations, `"fast"` takes 8 to 13 % less time, and files are 1 to 4 % larger. With `"small"`, each
   frame gets as much time as a still picture: screen recordings are 2 to 9 % smaller, and take 30 to 65 % more time.
 

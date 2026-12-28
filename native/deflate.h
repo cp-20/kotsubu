@@ -218,7 +218,7 @@ PROMISE(
 void deflate_patiently(Deflater *d, enum Patience patience)
 PROMISE(needs(object(d, sizeof(Deflater))) writes(d->patient));
 /* Right after the start, for `all` bytes, which are all PLAIN: find the cheapest path of literals and matches, as far as that doesn't take too long.
- * Returns 0 if there is no memory. */
+ * Returns 0 if there is no memory. If the first bytes already take too long, nothing is written, and pushing them returns 0. */
 int deflate_thoroughly(Deflater *d, size_t all);
 /* Right after the start: look at fewer places for matches, and in photos, only at some rows. */
 void deflate_quickly(Deflater *d)

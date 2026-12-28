@@ -169,13 +169,13 @@ test("all options work together", async () => {
 });
 
 test("the effort for PNG files changes their size, but no pixel of a picture that keeps its size", async () => {
-    // Large enough for all ways: rings of 60 colors, a gradient with shapes, and noise like that of a photo
+    // Large enough for all ways: rings of 24 colors, a gradient with shapes, and noise like that of a photo
     const w = 640, h = 400;
     const raw = (w, h, color) => sharp(Buffer.from(Array.from({ length: w * h }, (_, i) => color(i % w, Math.floor(i / w))).flat()), { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
     const shape = (x, y) => (Math.hypot(x % 317 - 158, y % 193 - 96) < 80) + 2 * (x * 3 + y * 2 >> 8 & 1);
     const ring = i => [40 + 3 * i, 250 - 4 * i, i * 37 % 200];
     const files = {
-        drawing: raw(w, h, (x, y) => ring(Math.floor(Math.hypot(x - 300, y - 210) / 9) % 60)),
+        drawing: raw(w, h, (x, y) => ring(Math.floor(Math.hypot(x - 300, y - 460) / 30) % 24)),
         gradient: raw(w, h, (x, y) => [x >> 2, y >> 1, 30 * shape(x, y)]),
         photo: raw(w, h, (x, y) => [0, 1, 2].map(c => 128 + 60 * Math.sin((x + c * y) / 37) + (Math.imul(y * w + x + c, 0x9e3779b1) >>> 28))),
     };
@@ -185,12 +185,35 @@ test("the effort for PNG files changes their size, but no pixel of a picture tha
             const [usual, fast, small] = await Promise.all(["balanced", "fast", "small"].map(effort => run(effort, width)));
             // A fast reduction has other pixels.
             for (const other of width === w ? [fast, small] : [small]) assert.deepEqual(await pixels(other), await pixels(usual), name);
-            // The search for paths can miss a little.
-            assert(small.length <= 1.01 * usual.length, `${name}, ${width}: ${small.length} bytes, and ${usual.length} with the usual effort`);
+            assert(small.length <= usual.length, `${name}, ${width}: ${small.length} bytes, and ${usual.length} with the usual effort`);
             // It skips rows that repeat less than a fifth of their bytes, so it can hardly lose more than that.
             assert(fast.length <= 1.3 * usual.length, `${name}, ${width}: ${fast.length} bytes, and ${usual.length} with the usual effort`);
             if (name === "drawing" && width === w) assert(small.length < usual.length && usual.length < fast.length, `${[small, usual, fast].map(f => f.length)}`);
         }
+    }
+});
+
+test("effort: \"small\" never makes a PNG file larger", async () => {
+    // Drawings like tables: labels in rows, paper with lines, codes and a calendar, all with a row that has each color once
+    const pictures = [[400, 300, 256, "labels"], [360, 240, 64, "labels"], [360, 240, 64, "paper"], [640, 480, 16, "codes"], [400, 300, 256, "calendar"]];
+    for (const [w, h, count, kind] of pictures) {
+        let seed = 871, fill = 1;
+        const some = n => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) * n / 2 ** 32 | 0;
+        const colors = Array.from({ length: count }, () => some(1 << 24)), code = Array.from({ length: 255 }, () => some(128) | 1), data = Buffer.alloc(3 * w * h);
+        const draw = {
+            labels: (a, v) => { if (!a) fill = some(255); return v === 18 ? 4 : a < 4 || a >= 45 || v < 4 || v > 13 ? 0 : code[(fill + a) % 255] >> v % 7 & 1; },
+            paper: (a, v, x) => !a || !v ? 2 : x % 11 === 2 && v < 5 ? 1 : some(15) ? 0 : 3,
+            codes: (a, v) => { if (!a) fill = some(255); return some(25) ? code[fill] >> a % 7 & 1 : some(count); },
+            calendar: (a, v, x, y) => { const k = (Math.floor(y / 43) * 17 + Math.floor(x / 71) * 131) % 255; return !a || !v ? 4 : v === 4 && a < 42 ? k % count : v > 9 && v < 20 && a >= 8 && a < 49 ? code[(k + a) % 255] >> v % 7 & 1 : 0; },
+        }[kind], [cellW, cellH] = { labels: [57, 19], paper: [5, 5], codes: [5, 5], calendar: [71, 43] }[kind];
+        for (let i = 0; i < w * h; i++) {
+            const x = i % w, y = Math.floor(i / w), index = draw(x % cellW, y % cellH, x, y);
+            data.writeUIntBE(colors[i < count ? i : index], 3 * i, 3);
+        }
+        const file = await sharp(data, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+        const [usual, small] = await Promise.all(["balanced", "small"].map(async effort => (await full.convert(file, { format: "png", effort })).data));
+        assert(small.length <= usual.length, `${kind}, ${w} × ${h}: ${small.length} bytes, and ${usual.length} with the usual effort`);
+        assert.deepEqual(await pixels(small), await pixels(usual), kind);
     }
 });
 
