@@ -188,6 +188,36 @@ check_colors(const char *name, const uint32_t *pixels, int w, int h, int search)
 	return out.size - before;
 }
 
+/* Narrow pictures with a repeated block at many distances. */
+static void
+check_narrow_repeats(void)
+{
+	static const int counts[] = { 2, 4, 16, 300 };
+	for (int w = 1; w <= 9; w++)
+	for (int ci = 0; ci < 4; ci++) {
+		const int many = counts[ci];
+		for (int d = 1; d <= 300; d++) {
+			const int h = d < 32 ? 32 : (d + 32 + w - 1) / w < 300 ? (d + 32 + w - 1) / w : 300;
+			uint32_t palette[300], block[300];
+			for (int i = 0; i < many; i++)
+				palette[i] = 0xff000000u | (uint32_t) (i & 255) << 16 | (uint32_t) (i >> 8) * 17 << 8 | (uint32_t) (i * 3 & 255);
+			for (int i = 0; i < d; i++)
+				block[i] = palette[(i * 2654435761u >> 24) % many];
+			uint32_t *const pixels = malloc((size_t) w * h * sizeof(uint32_t));
+			for (int k = 0; k < w * h; k++)
+				pixels[k] = block[k % d];
+			char name[80];
+			snprintf(name, sizeof(name), "narrow %dx%d, %d colors, repeat %d", w, h, many, d);
+			if (many <= 256)
+				check_colors(name, pixels, w, h, d & 1);
+			else
+				check_any(name, pixels, w, h);
+			check_any(name, pixels, w, h);
+			free(pixels);
+		}
+	}
+}
+
 /* An opaque lossy picture to go with an alpha plane */
 static uint8_t *
 background(int w, int h, size_t *size)
@@ -953,6 +983,7 @@ main(int argc, char **argv)
 	check_far_matches();
 	check_photos(n / 20 + 10);
 	check_large(n / 100 + 5);
+	check_narrow_repeats();
 	check_drawings();
 	check_icons();
 	check_steps();
