@@ -3153,15 +3153,23 @@ PROMISE(
 
 /* Each scan has its own head and codes, which take room in the file. So small pictures
  * have a single scan, and nobody could see them getting finer anyway. The others have two
- * bands for brightness, and its last bits at the end. This makes files a bit smaller than
- * libjpeg's 10 scans. */
-enum Script { AT_ONCE_ALL, USUAL, FINE, FINEST, SCRIPTS };
+ * bands for brightness. Its last bits could also have a scan at the end. That makes photos 0.5 to 1 % smaller,
+ * but takes 5 % of the time for a photo with 1000 x 750 pixels. So only the finest pictures have such scans, or
+ * all if the caller wants small files. */
+enum Script { AT_ONCE_ALL, USUAL, USUAL_SMALL, FINE, FINE_SMALL, FINEST, SCRIPTS };
 static const Plan PLANS[SCRIPTS][MOST_SCANS] = {
 	[AT_ONCE_ALL] = { { EVERYTHING, 0, 0, 63, 0 } },
 	[USUAL] = {
+		{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 0 }, { FIRST, 1, 1, 63, 0 }, { FIRST, 2, 1, 63, 0 }, { FIRST, 0, 9, 63, 0 },
+	},
+	[USUAL_SMALL] = {
 		{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 1 }, { FIRST, 1, 1, 63, 0 }, { FIRST, 2, 1, 63, 0 }, { FIRST, 0, 9, 63, 1 }, { LAST, 0, 1, 63, 0 },
 	},
 	[FINE] = {
+		{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 0 }, { FIRST, 1, 1, 8, 0 }, { FIRST, 2, 1, 8, 0 },
+		{ FIRST, 1, 9, 63, 0 }, { FIRST, 2, 9, 63, 0 }, { FIRST, 0, 9, 63, 0 },
+	},
+	[FINE_SMALL] = {
 		{ MEANS, 0, 0, 0, 0 }, { FIRST, 0, 1, 8, 1 }, { FIRST, 1, 1, 8, 0 }, { FIRST, 2, 1, 8, 0 },
 		{ FIRST, 1, 9, 63, 0 }, { FIRST, 2, 9, 63, 0 }, { FIRST, 0, 9, 63, 1 }, { LAST, 0, 1, 63, 0 },
 	},
@@ -3170,7 +3178,7 @@ static const Plan PLANS[SCRIPTS][MOST_SCANS] = {
 		{ LAST, 0, 1, 63, 1 }, { LAST, 1, 1, 63, 0 }, { LAST, 2, 1, 63, 0 }, { LAST, 0, 1, 63, 0 },
 	},
 };
-static const uint8_t SCANS_OF[SCRIPTS] = { 1, 6, 8, 9 };
+static const uint8_t SCANS_OF[SCRIPTS] = { 1, 5, 6, 7, 8, 9 };
 
 static Plan
 plan_of(int script, int scan)
@@ -3190,7 +3198,8 @@ choose_script(const JpegSettings *s)
 {
 	if (!s->progressive || s->width * s->height <= (s->quality <= 80 ? 128 * 128 : 100 * 100))
 		return AT_ONCE_ALL;
-	return s->quality >= 97 ? FINEST : s->halved ? USUAL : FINE;
+	const int small = s->effort == EFFORT_SMALL;
+	return s->quality >= 97 ? FINEST : s->halved ? small ? USUAL_SMALL : USUAL : small ? FINE_SMALL : FINE;
 }
 
 /* Only what these pointers point to changes after new_writer(). */

@@ -1135,7 +1135,7 @@ main(int argc, char **argv)
 		JpegSettings s = {
 			.width = i < 40 * 20 ? 1 + i % 40 : 1 + some(shape < 2 ? 2500 : shape < 20 ? 300 : 60),
 			.height = i < 40 * 20 ? 1 + i / 40 : 1 + some(shape == 2 ? 1500 : shape < 20 ? 100 : 60),
-			.quality = quality, .halved = some(3) ? quality < 90 : some(2), .progressive = some(3) > 0, .careful = some(2),
+			.quality = quality, .halved = some(3) ? quality < 90 : some(2), .progressive = some(3) > 0, .effort = some(4) ? EFFORT_BALANCED : EFFORT_SMALL, .careful = some(2),
 		};
 		if (!some(20)) {
 			static const size_t SIZES[] = { 65518, 65519, 65520, 2 * 65519, 2 * 65519 + 1 };
