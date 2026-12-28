@@ -77,8 +77,9 @@ PROMISE(
 
 /* Update canvas for the pixels of src which changed: only those with marks in
  * this rectangle. Returns the rectangle that is different now, which is empty
- * if there is no difference. s->marks has the marks in its rows. */
-Rect shrink_update(const Shrink *s, const uint8_t *src, Rect changed, const uint16_t *marks, uint8_t *canvas)
+ * if there is no difference. s->marks has the marks in its rows. With 256
+ * colors, src has a byte for each pixel, which is the index of its color. */
+Rect shrink_update(const Shrink *s, const uint8_t *src, const uint32_t *colors, Rect changed, const uint16_t *marks, uint8_t *canvas)
 PROMISE(
 	needs(SHRINK(s) && SHRINK_SOURCE(s, src) && IN_CANVAS(changed, s->w, s->h))
 	needs(PRODUCT(s->h, MARK_WORDS(s->w)) <= 1 << 23 && object(marks, 2 * PRODUCT(s->h, MARK_WORDS(s->w))))

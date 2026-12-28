@@ -26,6 +26,9 @@ typedef enum {
 	/* Indices or words, if all of the first frame is opaque. Otherwise, the
 	 * canvas is BGRA. */
 	GIF_VIDEO,
+	/* Indices as long as all frames have the same colors and nothing is transparent. Then the
+	 * canvas becomes BGRA. */
+	GIF_SHARED,
 } GifPixels;
 
 enum {

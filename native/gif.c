@@ -447,7 +447,10 @@ PROMISE(
 	open_progress(img, d);
 	if (!d->gif) {
 		(void) product(h, w);
-		d->gif = gif_new(img->src, img->len, w, h, d->pixels ? GIF_BGRA : GIF_VIDEO);
+		/* A reduction only looks up the colors that it needs. Without one, the canvas is the result. A careful attempt
+		 * has no memory for another canvas later. */
+		const int indices = !img->careful && (img->width != w || img->height != h);
+		d->gif = gif_new(img->src, img->len, w, h, !d->pixels ? GIF_VIDEO : indices ? GIF_SHARED : GIF_BGRA);
 		status = !d->gif ? 413 : img->careful ? gif_reserve(d->gif, d->scan.restores) : 0;
 	}
 	if (!status)
@@ -472,7 +475,7 @@ PROMISE(
 	int status = 0;
 	open_progress(img, d);
 	const Gif *const g = d->gif;
-	if (g->kind != GIF_COLORS && !d->shrink && !d->video) {
+	if (g->kind != GIF_COLORS && !d->pixels && !d->shrink && !d->video) {
 		d->planes = planes_new(w, h, img->width, img->height,
 			g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID);
 		d->video = d->planes != NULL;
@@ -481,7 +484,8 @@ PROMISE(
 		status = d->video ? 0 : 413;
 	}
 	else if (!d->video && !d->shrink && (img->width != w || img->height != h)) {
-		Shrink *const s = shrink_new(w, h, img->width, img->height, gif_kernel(g->canvas, g->count) == KERNEL_GRID);
+		Shrink *const s = shrink_new(w, h, img->width, img->height,
+			g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID);
 		if (!s || new_frame(img)) {
 			shrink_free(s);
 			status = 413;
@@ -577,16 +581,14 @@ PROMISE(
 	open_progress(img, d);
 	const Gif *const g = d->gif;
 	exchanged(img->source_w, img->source_h);
-	/* Only a canvas for planes can have another kind. */
-	if (g->kind != GIF_COLORS)
-		;
-	else if (d->shrink) {
-		const Rect changed = shrink_update(d->shrink, g->canvas, frame->changed, g->marks, d->frame);
+	if (d->shrink) {
+		const Rect changed = shrink_update(d->shrink, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame->changed, g->marks, d->frame);
 		img->frame = d->frame;
 		status = movie_add(d->movie, img, duration, changed, d->shrink->marks, (Rect) { 0 });
 		refused(MOVIE_REFUSES, status == 413);
 	}
-	else {
+	/* Only a canvas for planes or a reduction can have another kind. */
+	else if (g->kind == GIF_COLORS) {
 		inside(0, frame->changed.y + frame->changed.h, img->source_h, words);
 		const Rect changed = marked_rect(g->marks, words, frame->changed);
 		/* Without a reduction, the result is the canvas itself. */

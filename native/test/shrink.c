@@ -282,11 +282,67 @@ compare(const char *name, const uint32_t *canvas, const uint32_t *src, int w, in
 	free(rounding);
 }
 
+/* A canvas of indices has to give the same as one with their colors. */
+static void
+check_indices(const char *name, int w, int h, int out_w, int out_h, int grid)
+{
+	const size_t size = (size_t) out_w * out_h * 4, pixels = (size_t) w * h, words = MARK_WORDS(out_w) * (size_t) out_h;
+	/* Vectors read some more bytes. */
+	uint8_t *const indices = calloc(pixels + 32, 1);
+	uint32_t *const src = calloc(pixels + 8, 4), *const last = malloc(4 * pixels), *const canvas = calloc(1, size), *const other = calloc(1, size);
+	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * words);
+	uint32_t colors[256];
+	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
+	for (int i = 0; i < 256; i++)
+		colors[i] = 0xff000000 | some(1 << 24);
+	for (size_t i = 0; i < pixels; i++)
+		src[i] = colors[0];
+	for (int frame = 0; frame < 6; frame++) {
+		Rect r = { 0, 0, w, h };
+		if (frame) {
+			r.x = some(w);
+			r.y = some(h);
+			r.w = 1 + some(w - r.x);
+			r.h = 1 + some(h - r.y);
+		}
+		memcpy(last, src, 4 * pixels);
+		const int few = some(3), flat = some(3), color = some(256);
+		for (int y = r.y; y < r.y + r.h; y++)
+			for (int x = r.x; x < r.x + r.w; x++) {
+				if (few && some(200))
+					continue;
+				indices[y * w + x] = flat && (flat == 1 || some(40)) ? color : (int) some(256);
+				src[y * w + x] = colors[indices[y * w + x]];
+			}
+		mark(marks, src, last, w, h);
+		if (!frame)
+			memset(marks, 0xff, 2 * MARK_WORDS(w) * h);
+		const Rect changed = shrink_update(s, (const uint8_t *) src, NULL, r, marks, (uint8_t *) canvas);
+		memcpy(noted, s->marks, 2 * words);
+		if (!same_rect(changed, shrink_update(s, indices, colors, r, marks, (uint8_t *) other)))
+			fail("%s: indices change another part", name);
+		if (memcmp(canvas, other, size))
+			fail("%s: indices give other pixels", name);
+		const size_t from = MARK_WORDS(out_w) * (size_t) changed.y, count = MARK_WORDS(out_w) * (size_t) changed.h;
+		if (memcmp(noted + from, s->marks + from, 2 * count))
+			fail("%s: indices give other marks", name);
+	}
+	shrink_free(s);
+	free(indices);
+	free(src);
+	free(last);
+	free(canvas);
+	free(other);
+	free(marks);
+	free(noted);
+}
+
 static void
 check(int w, int h, int out_w, int out_h, int grid)
 {
 	char name[200];
 	snprintf(name, sizeof(name), "%dx%d to %dx%d%s", w, h, out_w, out_h, grid ? ", grid" : "");
+	check_indices(name, w, h, out_w, out_h, grid);
 	const size_t size = (size_t) out_w * out_h * 4, pixels = (size_t) w * h;
 	/* Kernels read up to 16 bytes behind the source. */
 	uint32_t *const src = calloc(pixels + 4, 4), *const copy = calloc(pixels, 4), *const copied = malloc(4 * pixels);
@@ -328,13 +384,13 @@ check(int w, int h, int out_w, int out_h, int grid)
 		mark(changes, src, last, w, h);
 		int clear;
 		memcpy(before, canvas, size);
-		const Rect changed = shrink_update(s, (const uint8_t *) src, r, marks, (uint8_t *) canvas);
+		const Rect changed = shrink_update(s, (const uint8_t *) src, NULL, r, marks, (uint8_t *) canvas);
 		if (!same_rect(changed, difference(canvas, before, out_w, out_h)))
 			fail("%s: wrong rectangle for the changes", name);
 		if (!marks_right(s->marks, canvas, before, out_w, changed))
 			fail("%s: wrong marks for the changes", name);
 		memset(whole, 0, size);
-		shrink_update(s, (const uint8_t *) src, (Rect) { 0, 0, w, h }, all, (uint8_t *) whole);
+		shrink_update(s, (const uint8_t *) src, NULL, (Rect) { 0, 0, w, h }, all, (uint8_t *) whole);
 		if (memcmp(canvas, whole, size))
 			fail("%s: the update of %d,%d %dx%d differs from a complete one", name, r.x, r.y, r.w, r.h);
 		compare(name, canvas, src, w, h, out_w, out_h, grid);

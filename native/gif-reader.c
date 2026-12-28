@@ -1322,7 +1322,7 @@ PROMISE(
 		keeps(seen.entry >= i || g->words[seen.entry] == VIDEO(g->known[seen.entry]))
 		lessens(COLORS - i)
 	)
-		g->words[i] = word_of(g->known[i]);
+		g->words[i] = g->pixels == GIF_SHARED ? g->known[i] : word_of(g->known[i]);
 }
 
 static int
@@ -1433,6 +1433,18 @@ PROMISE(
 		palette[i] = palette[i] ? word_of(palette[i]) : 0;
 }
 
+/* From now on, the canvas of GIF_SHARED has colors. */
+static int
+use_colors(Gif *g)
+{
+	const int status = use_words(g);
+	if (status)
+		return status;
+	g->kind = GIF_COLORS;
+	g->pixels = GIF_BGRA;
+	return 0;
+}
+
 /* Prepare the canvas and the palette for the next frame of an opaque
  * animation. Proof: separate */
 static int
@@ -1468,10 +1480,13 @@ PROMISE(
 	 * replaces them for ever. */
 	if (g->disposal == BACKGROUND && !rect_empty(last) &&
 		(control.disposal == PREVIOUS || !rect_contains(g->header.rect, last) || !has_no_holes(g)))
-		return GIF_OTHER;
+		return g->pixels == GIF_SHARED ? use_colors(g) : GIF_OTHER;
 	if (g->kind == GIF_INDICES) {
 		if (keeps_colors(g))
 			return 0;
+		/* With other colors, all indices would count as changes. */
+		if (g->pixels == GIF_SHARED)
+			return use_colors(g);
 		if (control.disposal != PREVIOUS && covers_all(g)) {
 			set_colors(g);
 			g->replaced = 1;
@@ -1504,7 +1519,7 @@ PROMISE(
 	gives(before(g->pixels) == GIF_VIDEO ? g->pixels != GIF_RGBA : g->pixels == before(g->pixels) && g->kind == before(g->kind))
 )
 {
-	const int status = g->pixels == GIF_VIDEO ? prepare_video(g, last) : 0;
+	const int status = g->pixels == GIF_VIDEO || g->pixels == GIF_SHARED ? prepare_video(g, last) : 0;
 	return status || g->reserved ? status : reserve_canvas(g);
 }
 

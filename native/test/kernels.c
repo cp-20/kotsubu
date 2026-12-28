@@ -1390,7 +1390,7 @@ shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int o
 	Shrink *s = shrink_new(w, h, out_w, out_h, 0);
 	if (!s)
 		return 0;
-	shrink_update(s, src, *r, marks, canvas);
+	shrink_update(s, src, NULL, *r, marks, canvas);
 	for (int i = 0; i < out_h * MARK_WORDS(out_w); i++)
 		changed[i] = s->marks[i];
 	return 1;

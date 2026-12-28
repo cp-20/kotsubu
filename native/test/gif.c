@@ -16,7 +16,7 @@ typedef struct {
 	uint32_t *pixels;
 } Frame;
 
-static long frames, indexed, worded;
+static long frames, indexed, worded, recolored;
 
 static void
 put(File *f, const void *data, size_t n)
@@ -374,7 +374,7 @@ check_with(const char *name, const File *f, const Frame *list, int count, int in
 			fail("%s: status %d for frame %d", name, status, i);
 			break;
 		}
-		if (!i && pixels == GIF_VIDEO && (g->kind == GIF_COLORS) != empty)
+		if (!i && (pixels == GIF_VIDEO || pixels == GIF_SHARED) && (g->kind == GIF_COLORS) != empty)
 			fail("%s: the canvas has the wrong kind", name);
 		if (empty && g->kind != GIF_COLORS)
 			fail("%s: frame %d has transparent pixels", name, i);
@@ -382,7 +382,7 @@ check_with(const char *name, const File *f, const Frame *list, int count, int in
 			for (int k = 0; k < w * h; k++) {
 				kinds[k] = g->canvas[k] + 1;
 				colors[k] = g->known[g->canvas[k]];
-				if (g->words[g->canvas[k]] != video_color(colors[k]))
+				if (g->words[g->canvas[k]] != (pixels == GIF_SHARED ? colors[k] : video_color(colors[k])))
 					fail("%s: a wrong word for a color", name);
 			}
 		for (int k = 0; k < w * h && g->kind == GIF_WORDS; k++)
@@ -390,6 +390,7 @@ check_with(const char *name, const File *f, const Frame *list, int count, int in
 		if (memcmp(g->kind == GIF_INDICES ? colors : (const uint32_t *) g->canvas, g->kind == GIF_WORDS ? colors : canvas, (size_t) w * h * 4))
 			fail("%s: frame %d is different", name, i);
 		indexed += g->kind == GIF_INDICES;
+		recolored += pixels == GIF_SHARED && kind == GIF_INDICES && g->kind == GIF_COLORS;
 		worded += g->kind == GIF_WORDS;
 		if ((int) got.delay != frame->delay)
 			fail("%s: frame %d has the delay %u, not %d", name, i, got.delay, frame->delay);
@@ -429,6 +430,7 @@ check(const char *name, const File *f, const Frame *list, int count, int invalid
 {
 	check_with(name, f, list, count, invalid, w, h, some(2) ? GIF_RGBA : GIF_BGRA);
 	check_with(name, f, list, count, invalid, w, h, GIF_VIDEO);
+	check_with(name, f, list, count, invalid, w, h, GIF_SHARED);
 }
 
 /* The first frame can also come row by row, without a canvas. */
@@ -492,7 +494,7 @@ survive(const File *f, size_t header, int count)
 	for (int i = 1 + some(5); i > 0 && f->size > header; i--)
 		data[header + some(f->size - header)] = some(256);
 	const size_t size = some(3) ? f->size : header + some(f->size - header);
-	Gif *const g = gif_new(data, size, data[6] | data[7] << 8, data[8] | data[9] << 8, some(2) ? GIF_VIDEO : GIF_BGRA);
+	Gif *const g = gif_new(data, size, data[6] | data[7] << 8, data[8] | data[9] << 8, (GifPixels[]) { GIF_VIDEO, GIF_SHARED, GIF_BGRA }[some(3)]);
 	GifFrame got;
 	for (int i = 0; i < count; i++)
 		if (gif_read(g, data, size, &got))
@@ -578,6 +580,8 @@ main(int argc, char **argv)
 		free(f.data);
 	}
 	check_large_frames();
-	printf("gif: %ld frames, %ld of them with indices and %ld with words\n", frames, indexed, worded);
+	printf("gif: %ld frames, %ld of them with indices and %ld with words, %ld from indices to colors\n", frames, indexed, worded, recolored);
+	if (!recolored)
+		fail("no canvas of indices got colors");
 	return finish();
 }

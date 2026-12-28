@@ -705,6 +705,36 @@ mark_update(const uint8_t *canvas, const uint16_t *differs, const uint16_t *mixe
 	return marked_rect(marks, words, (Rect) { 0, top, w, bottom - top });
 }
 
+/* ---- Canvases ---- */
+
+/* The pixels before a reduction: words, or indices of the colors in shrink_palette. All frames whose colors are the same can
+ * have indices. Then only the pixels below new ones need a look at the palette. */
+typedef struct {
+	const uint8_t *p;
+	int indexed;
+} ShrinkSource;
+
+static uint32_t shrink_palette[256] __attribute__((aligned(16)));
+
+typedef struct {
+	uint32_t all;
+} __attribute__((packed, may_alias)) FourIndices;
+
+/* Four pixels from this one on */
+INLINE vec
+pixels_at(const uint8_t *p, uint32_t at, const int indexed)
+{
+	if (!indexed)
+		return wasm_v128_load(p + 4 * at);
+	const uint32_t indices = ((const FourIndices *) (p + at))->all;
+#define COLOR(byte) ((const char *) shrink_palette + (((byte) ? indices >> (8 * (byte) - 2) : indices << 2) & 0x3fc))
+	vec v = wasm_v128_load32_zero(COLOR(0));
+	v = wasm_v128_load32_lane(COLOR(1), v, 1);
+	v = wasm_v128_load32_lane(COLOR(2), v, 2);
+	return wasm_v128_load32_lane(COLOR(3), v, 3);
+#undef COLOR
+}
+
 /* ---- Half size ---- */
 
 typedef struct {
@@ -713,10 +743,8 @@ typedef struct {
 
 /* Four pixels from two rows of eight. */
 INLINE vec
-half4(const uint32_t *a, const uint32_t *b, const HalfConstants *k)
+half4(vec a0, vec a1, vec b0, vec b1, const HalfConstants *k)
 {
-	const vec a0 = wasm_v128_load(a), a1 = wasm_v128_load(a + 4);
-	const vec b0 = wasm_v128_load(b), b1 = wasm_v128_load(b + 4);
 	/* Sums of blue and red, then of green and alpha. */
 	const vec e0 = wasm_i16x8_add(wasm_v128_and(a0, k->low), wasm_v128_and(b0, k->low));
 	const vec e1 = wasm_i16x8_add(wasm_v128_and(a1, k->low), wasm_v128_and(b1, k->low));
@@ -735,9 +763,9 @@ half4(const uint32_t *a, const uint32_t *b, const HalfConstants *k)
 }
 
 /* From two rows of w pixels. Proof: z3 */
-static void
-halve_canvas_row(const uint32_t *rows, int w, uint32_t *dst, int x, int end, uint16_t *marks)
-PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w && object(rows, 8 * w)))
+INLINE void
+halve_canvas_row(const uint8_t *rows, const int indexed, int w, uint32_t *dst, int x, int end, uint16_t *marks)
+PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w && object(rows, (indexed ? 2 : 8) * w)))
 {
 	const HalfConstants k = {
 		.low = SPLAT16(0xff),
@@ -746,19 +774,27 @@ PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w &&
 		.table = KEPT16(8192, 10923, 16384, 32767, 0, 0, 0, 0),
 		.quarter = SPLAT16(8192),
 	};
-	const uint32_t *const a = rows, *const b = rows + w;
+	const uint8_t *const a = rows, *const b = rows + (indexed ? 1 : 4) * w;
 	for (; x + 4 <= end; x += 4)
 	LOOP(
 		writes(x, whole(dst), whole(marks))
 		keeps(x >= entered(x) && x % 4 == 0 && x <= end && ROW_MARKED(dst, marks, end))
 		lessens(end - x)
 	)
-		put_marked(dst + x, half4(a + 2 * x, b + 2 * x, &k), marks, x);
+		put_marked(dst + x, half4(pixels_at(a, 2 * x, indexed), pixels_at(a, 2 * x + 4, indexed),
+			pixels_at(b, 2 * x, indexed), pixels_at(b, 2 * x + 4, indexed), &k), marks, x);
 	if (x < end) {
 		uint32_t top[8] = { 0 }, bottom[8] = { 0 };
-		memcpy(top, a + 2 * x, 8 * (end - x));
-		memcpy(bottom, b + 2 * x, 8 * (end - x));
-		put_last(dst, half4(top, bottom, &k), marks, x, end);
+		if (indexed)
+			for (int i = 0; i < 2 * (end - x); i++) {
+				top[i] = shrink_palette[a[2 * x + i]];
+				bottom[i] = shrink_palette[b[2 * x + i]];
+			}
+		else {
+			memcpy(top, a + 8 * x, 8 * (end - x));
+			memcpy(bottom, b + 8 * x, 8 * (end - x));
+		}
+		put_last(dst, half4(wasm_v128_load(top), wasm_v128_load(top + 4), wasm_v128_load(bottom), wasm_v128_load(bottom + 4), &k), marks, x, end);
 	}
 }
 
@@ -952,6 +988,96 @@ PROMISE(
 	return down;
 }
 
+/* Add n pixels of these weighted rows of indices to the sums, or begin them. */
+enum { ROWS_AT_ONCE = 4 };
+INLINE void
+add_index_rows(const uint8_t *const rows[ROWS_AT_ONCE], const int16_t weight[ROWS_AT_ONCE], const int count, int16_t *sums, int n, const int first)
+{
+	const vec start = SPLAT16(-32768);
+	vec weights[ROWS_AT_ONCE];
+	int all = 0;
+	for (int k = 0; k < count; k++) {
+		weights[k] = wasm_i16x8_splat(weight[k]);
+		all += weight[k];
+	}
+	const vec together = wasm_i16x8_splat(all);
+	for (int i = 0; i < n;) {
+		/* Much of a recording has a single color. */
+		if (i + 16 <= n) {
+			const vec same = wasm_v128_load8_splat(rows[0] + i);
+			vec other = wasm_v128_xor(wasm_v128_load(rows[0] + i), same);
+			for (int k = 1; k < count; k++)
+				other = wasm_v128_or(other, wasm_v128_xor(wasm_v128_load(rows[k] + i), same));
+			if (!wasm_v128_any_true(other)) {
+				const vec sum = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(wasm_v128_load32_splat(shrink_palette + rows[0][i])), together);
+				for (int16_t *to = sums + 4 * i; to < sums + 4 * i + 64; to += 8)
+					wasm_v128_store(to, wasm_i16x8_add(sum, first ? start : wasm_v128_load(to)));
+				i += 16;
+				continue;
+			}
+		}
+		for (const int end = i + 16 <= n ? i + 16 : n; i < end; i += 4) {
+			int16_t *const to = sums + 4 * i;
+			vec low = first ? start : wasm_v128_load(to), high = first ? start : wasm_v128_load(to + 8);
+			for (int k = 0; k < count; k++) {
+				const vec pixels = pixels_at(rows[k], i, 1);
+				low = wasm_i16x8_add(low, wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pixels), weights[k]));
+				high = wasm_i16x8_add(high, wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pixels), weights[k]));
+			}
+			wasm_v128_store(to, low);
+			wasm_v128_store(to + 8, high);
+		}
+	}
+}
+
+/* The same with a loop for each number of rows */
+static void
+add_some_rows(const uint8_t *const rows[ROWS_AT_ONCE], const int16_t weight[ROWS_AT_ONCE], int count, int16_t *sums, int n, int first)
+{
+#define ADD(count) \
+	case count: \
+		if (first) \
+			add_index_rows(rows, weight, count, sums, n, 1); \
+		else \
+			add_index_rows(rows, weight, count, sums, n, 0); \
+		break
+	switch (count) {
+	ADD(1);
+	ADD(2);
+	ADD(3);
+	ADD(4);
+	}
+#undef ADD
+}
+
+/* The same as sum_canvas_rows() for a canvas of indices. It gives the same sums, but each step costs more here, so rows
+ * without weight are left out. */
+static int
+sum_index_rows(const Shrink *s, const uint8_t *indices, int y, int from, int to)
+{
+	const int w = s->w, h = s->h;
+	const Pair *const pairs = s->rows + line_start(y, PADDED(s->out_h), s->row_pairs);
+	const uint8_t *rows[ROWS_AT_ONCE] = { indices + from };
+	int16_t weight[ROWS_AT_ONCE] = { 0 };
+	int down = 0, count = 0, first = 1;
+	for (int i = 0; i < 2 * s->row_pairs; i++) {
+		const Pair *const p = pairs + i / 2;
+		if (!p->weight[i & 1])
+			continue;
+		if (count == ROWS_AT_ONCE) {
+			add_some_rows(rows, weight, count, s->sums + 4 * from, to - from, first);
+			first = count = 0;
+		}
+		const int row = between(0, p->offset, h - 1);
+		rows[count] = indices + line_start((i & 1) && row + 1 < h ? row + 1 : row, h, w) + from;
+		weight[count++] = p->weight[i & 1];
+		down = between(0, down + p->weight[i & 1], ROWS_MOST);
+	}
+	/* Without any weight, the sums still have to begin. */
+	add_some_rows(rows, weight, larger(count, 1), s->sums + 4 * from, to - from, first);
+	return down;
+}
+
 Shrink *
 shrink_new(int w, int h, int out_w, int out_h, int grid)
 {
@@ -1002,10 +1128,10 @@ shrink_free(Shrink *s)
 
 /* Reduce the parts of a new row which are above words with marks. */
 static void
-update_row(const Shrink *s, const uint32_t *pixels, int y, const uint16_t *marks, Words words, uint32_t *row, uint16_t *changed)
+update_row(const Shrink *s, const ShrinkSource *source, int y, const uint16_t *marks, Words words, uint32_t *row, uint16_t *changed)
 PROMISE(
 	needs(SHRINK_TABLES(s) && object(changed, 2 * MARK_WORDS(s->out_w)))
-	needs(SHRINK_SOURCE(s, pixels))
+	needs(object(source, sizeof(*source)) && SHRINK_SOURCE(s, source->p))
 	needs(y >= 0 && y < s->out_h && object(row, 4 * s->out_w))
 	needs(words.start >= 0 && words.start <= words.end && words.end <= MARK_WORDS(s->w) && object(marks, 2 * MARK_WORDS(MOST_SAMPLES)))
 	needs(lane < 0 || lane >= s->out_w || row[lane] == last_pixel)
@@ -1030,42 +1156,50 @@ PROMISE(
 		if (x >= end)
 			continue;
 		const Window below = samples_above(x, end, out_w, w);
-		if (s->half)
-			halve_canvas_row(pixels + lines_start(2 * y, 2, h, w), w, row, x, end, changed);
-		else
-			average_canvas_row(s, sum_canvas_rows(s, pixels, y, below.start & ~3, below.end), row, x, end, changed);
+		const uint32_t *const pixels = (const uint32_t *) source->p;
+		if (s->half && source->indexed)
+			halve_canvas_row(source->p + lines_start(2 * y, 2, h, w), 1, w, row, x, end, changed);
+		else if (s->half)
+			halve_canvas_row((const uint8_t *) (pixels + lines_start(2 * y, 2, h, w)), 0, w, row, x, end, changed);
+		else {
+			const int first = below.start & ~3;
+			const int down = source->indexed ? sum_index_rows(s, source->p, y, first, below.end) : sum_canvas_rows(s, pixels, y, first, below.end);
+			average_canvas_row(s, down, row, x, end, changed);
+		}
 		done = end;
 	}
 }
 
-/* The same for the marks of some rows below it, which are `source` words apart */
+/* The same for the marks of some rows below it, which are `stride` words apart */
 static void
-update_below(const Shrink *s, const uint32_t *pixels, int y, const uint16_t *marks, int source, int count, Words words, uint32_t *row, uint16_t *changed)
+update_below(const Shrink *s, const ShrinkSource *source, int y, const uint16_t *marks, int stride, int count, Words words, uint32_t *row, uint16_t *changed)
 PROMISE(
 	needs(SHRINK_TABLES(s) && object(changed, 2 * MARK_WORDS(s->out_w)))
-	needs(SHRINK_SOURCE(s, pixels))
+	needs(object(source, sizeof(*source)) && SHRINK_SOURCE(s, source->p))
 	needs(y >= 0 && y < s->out_h && object(row, 4 * s->out_w))
-	needs(source == MARK_WORDS(s->w) && count >= 1 && count <= MOST_SAMPLES)
-	needs(words.start >= 0 && words.start <= words.end && words.end <= source)
-	needs(PRODUCT(count - 1, source) <= 1 << 23 && object(marks, 2 * (PRODUCT(count - 1, source) + words.end)))
+	needs(stride == MARK_WORDS(s->w) && count >= 1 && count <= MOST_SAMPLES)
+	needs(words.start >= 0 && words.start <= words.end && words.end <= stride)
+	needs(PRODUCT(count - 1, stride) <= 1 << 23 && object(marks, 2 * (PRODUCT(count - 1, stride) + words.end)))
 	needs(lane < 0 || lane >= s->out_w || row[lane] == last_pixel)
 	writes(bytes(row, 4 * s->out_w), bytes(changed, 2 * MARK_WORDS(s->out_w)), word; IF_ANY(s->sums))
 	gives(ROW_MARKED(row, changed, s->out_w))
 )
 {
 	uint16_t line[MARK_WORDS(MOST_SAMPLES)];
-	join_marks(marks, source, count, words, line);
-	update_row(s, pixels, y, line, words, row, changed);
+	join_marks(marks, stride, count, words, line);
+	update_row(s, source, y, line, words, row, changed);
 }
 
 Rect
-shrink_update(const Shrink *s, const uint8_t *src, Rect r, const uint16_t *marks, uint8_t *canvas)
+shrink_update(const Shrink *s, const uint8_t *src, const uint32_t *colors, Rect r, const uint16_t *marks, uint8_t *canvas)
 {
-	const uint32_t *const pixels = (const uint32_t *) src;
+	const ShrinkSource pixels = { src, colors != NULL };
 	uint32_t *const out = (uint32_t *) canvas;
 	const int w = s->w, h = s->h, out_w = s->out_w, out_h = s->out_h;
 	if (rect_empty(r))
 		return (Rect) { 0 };
+	if (colors)
+		memcpy(shrink_palette, colors, sizeof(shrink_palette));
 	const Window rows = samples_above(r.y, r.y + r.h, h, out_h);
 	const Words words = words_of(r.x, r.x + r.w);
 	const int stride = MARK_WORDS(out_w), source = MARK_WORDS(w);
@@ -1089,7 +1223,7 @@ shrink_update(const Shrink *s, const uint8_t *src, Rect r, const uint16_t *marks
 			continue;
 		const uint32_t from = lines_start(top, count, h, source);
 		adds_up(count - 1, 1, count, source);
-		update_below(s, pixels, y, marks + from, source, count, words, out + line_start(y, out_h, out_w), changed);
+		update_below(s, &pixels, y, marks + from, source, count, words, out + line_start(y, out_h, out_w), changed);
 	}
 	inside(rows.end, out_h - rows.end, out_h, stride);
 	return marked_rect(s->marks, stride, (Rect) { 0, rows.start, out_w, rows.end - rows.start });
