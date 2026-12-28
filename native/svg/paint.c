@@ -218,16 +218,62 @@ PROMISE(
 	return x;
 }
 
-enum { WIDE = 48 };              /* pixels: from here on, a row can have a long part without a change */
+enum { WIDE = 16 };              /* pixels: from here on, a row can have a long part without a change */
+
+/* A solid color on a narrow row, one pixel after the other. Most rows of
+ * letters and small shapes are short, and four at a time costs more there. */
+static inline void
+paint_row_solid(uint32_t *to, uint32_t color, uint32_t *cells, int count, int even_odd)
+PROMISE(
+	needs(count >= 0 && count <= MOST_SIDE && PIXELS(to, count) && PIXELS(cells, count))
+	writes(bytes(to, sizeof(uint32_t) * count), bytes(cells, sizeof(uint32_t) * count))
+)
+{
+	int32_t sum = 0;
+	uint32_t pixel = 0, alpha = 0;
+	for (int x = 0; x < count; x++)
+	LOOP(
+		writes(x, sum, pixel, alpha, whole(to), whole(cells))
+		keeps(x >= 0 && x <= count)
+		lessens(count - x)
+	)
+	{
+		const uint32_t cell = cells[x];
+		if (cell) {
+			cells[x] = 0;
+			sum += (int32_t) cell;
+			uint32_t covered = sum < 0 ? (uint32_t) (-(int64_t) sum) : (uint32_t) sum;
+			if (even_odd) {
+				covered &= 2 * FULL - 1;
+				covered = covered < 2 * FULL - covered ? covered : 2 * FULL - covered;
+			}
+			covered = covered < FULL ? covered : FULL;
+			const uint32_t steps = (covered + (1 << 13)) >> 14;
+			const uint32_t part = (((steps << 8) - steps) + (1 << 2)) >> 3;
+			pixel = fade(color, part);
+			alpha = pixel >> 24;
+		}
+		if (!alpha)
+			continue;
+		if (alpha == 255)
+			to[x] = pixel;
+		else
+			to[x] = over(to[x], pixel);
+	}
+}
 
 /* Paint a row of pixels, and clear its cells. */
-static inline void
+static inline __attribute__((always_inline)) void
 paint_row(uint32_t *to, const uint32_t *from, uint32_t color, uint32_t *cells, int count, int even_odd)
 PROMISE(
 	needs(count >= 0 && count <= MOST_SIDE && PIXELS(to, count) && PIXELS(cells, count) && (from == NULL || PIXELS(from, count)))
 	writes(bytes(to, sizeof(uint32_t) * count), bytes(cells, sizeof(uint32_t) * count))
 )
 {
+	if (!from && count < WIDE) {
+		paint_row_solid(to, color, cells, count, even_odd);
+		return;
+	}
 	const v128_t four = wasm_i32x4_splat((int) color);
 	Run r = { wasm_i32x4_const_splat(0), wasm_i32x4_const_splat(0), 0 };
 	int x = 0;
@@ -733,7 +779,7 @@ PROMISE(
 }
 
 /* Paint pixels of a canvas from this place on. */
-static inline void
+static inline __attribute__((always_inline)) void
 paint_at(Canvas *c, int x, int y, const uint32_t *colors, uint32_t color, uint32_t *cells, int count, int even_odd)
 PROMISE(
 	needs(CANVAS(c) && c->pixels && count >= 1 && count <= MOST_SIDE && count <= c->count)
@@ -879,7 +925,7 @@ void
 paint(Canvas *c, Brush *b, const Shape *s, const Ink *ink, Work *work)
 {
 	const Transform *m = &s->place;
-	Box box = outline_bounds(s->outline, m);
+	Box box = s->bounds ? move_box(m, s->bounds) : outline_bounds(s->outline, m);
 	if (s->line && !is_empty(&box)) {
 		const double reach = stroke_reach(s->line), x = reach * hypot(m->a, m->c), y = reach * hypot(m->b, m->d);
 		box = (Box) { box.left - x, box.top - y, box.right + x, box.bottom + y };

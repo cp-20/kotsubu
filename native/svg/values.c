@@ -148,12 +148,12 @@ INLINE Usual
 usual_item(const char *text)
 PROMISE(needs(object(text, 20)) writes() gives(returned.size >= 0 && returned.size <= 17 && returned.power >= 0 && returned.power < 32))
 {
-	const int negative = *text == '-';
-	const Usual u = usual_digits(text + negative);
-	const int end = negative + u.size, comma = text[end] == ',', space = is_space(text[end]);
+	const int minus = *text == '-', sign = minus || *text == '+';
+	const Usual u = usual_digits(text + sign);
+	const int end = sign + u.size, comma = text[end] == ',', space = is_space(text[end]);
 	if (!u.size || (space && (is_space(text[end + 1]) || text[end + 1] == ',')))
 		return (Usual) { 0 };
-	return (Usual) { u.digits, u.power + 16 * negative, end + (comma | space) };
+	return (Usual) { u.digits, u.power + 16 * minus, end + (comma | space) };
 }
 
 int

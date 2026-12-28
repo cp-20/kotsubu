@@ -32,8 +32,11 @@ find_name(const Name *names, int count, const char *text, size_t length)
 	LOOP(writes(from, to) keeps(from >= 0 && from <= to && to <= count) lessens(to - from))
 	{
 		const int i = (from + to) / 2;
-		const size_t n = names[i].length;
-		const int order = memcmp(text, names[i].text, length < n ? length : n);
+		const size_t n = names[i].length, most = length < n ? length : n;
+		size_t k = 0;
+		while (k < most && text[k] == names[i].text[k])
+			k++;
+		const int order = k < most ? (int) (unsigned char) text[k] - (int) (unsigned char) names[i].text[k] : 0;
 		if (!order && length == n)
 			return i;
 		if (order < 0 || (!order && length < n))

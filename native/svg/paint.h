@@ -228,9 +228,11 @@ typedef struct {
 	Transform place;            /* from the outline to the picture */
 	int even_odd;
 	int crisp;                  /* without smooth edges */
+	const Box *bounds;   /* local bounds, or NULL to find them */
 } Shape;
 
-#define SHAPE(s) (object(s, sizeof(Shape)) && OUTLINE((s)->outline) && ((s)->line == NULL || STROKE((s)->line)))
+#define SHAPE(s) (object(s, sizeof(Shape)) && OUTLINE((s)->outline) && ((s)->line == NULL || STROKE((s)->line)) && \
+	((s)->bounds == NULL || object((s)->bounds, sizeof(Box))))
 
 /* This takes some of the work that is `left`. The shape isn't complete if there
  * is nothing left after it. */

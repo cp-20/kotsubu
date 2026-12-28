@@ -441,6 +441,54 @@ PROMISE(
 	leave(s, clip);
 }
 
+/* Whether this clip path paints every pixel of the area, so that it changes
+ * nothing. Only a single rectangle without rounded corners is checked. */
+static int
+clip_fills(Scene *s, uint32_t clip, const Place *here, Area open)
+{
+	const Document *d = s->document;
+	const Node *n = node_at(d, clip);
+	if (n->kind != E_CLIP_PATH || object_clip(s, clip))
+		return 0;
+	Style style;
+	style_of(s, clip, &style);
+	if (style.hidden || style.flat || style.clip || !style.all.visible)
+		return 0;
+	Place place = *here;
+	place.style = &style;
+	place.opacity = 1;
+	move_place(&place);
+	const uint32_t child = n->child;
+	if (!child || next_node(d, child))
+		return 0;
+	const Node *shape = node_at(d, child);
+	if (shape->kind != E_RECT || !applies(s, shape))
+		return 0;
+	Style own;
+	style_inside(s, child, &style, &own);
+	if (own.hidden || own.flat || own.clip || !own.all.visible)
+		return 0;
+	place.style = &own;
+	move_place(&place);
+	if (place.matrix.b != 0 || place.matrix.c != 0)
+		return 0;
+	double x = 0, y = 0, w = 0, h = 0, rx = 0, ry = 0;
+	find_length(s, &place, shape, A_X, ACROSS, &x);
+	find_length(s, &place, shape, A_Y, DOWN, &y);
+	find_length(s, &place, shape, A_WIDTH, ACROSS, &w);
+	find_length(s, &place, shape, A_HEIGHT, DOWN, &h);
+	if ((find_length(s, &place, shape, A_RX, ACROSS, &rx) && rx > 0) ||
+		(find_length(s, &place, shape, A_RY, DOWN, &ry) && ry > 0))
+		return 0;
+	if (!(w > 0 && h > 0))
+		return 0;
+	const double across = place.matrix.a, down = place.matrix.d;
+	const double x0 = across * x + place.matrix.e, x1 = across * (x + w) + place.matrix.e;
+	const double y0 = down * y + place.matrix.f, y1 = down * (y + h) + place.matrix.f;
+	const double left = fmin(x0, x1), right = fmax(x0, x1), top = fmin(y0, y1), bottom = fmax(y0, y1);
+	return left <= open.left && top <= open.top && right >= open.right && bottom >= open.bottom;
+}
+
 /* Multiply a layer by the brightness or the alpha of a mask. */
 static void
 mask_layer(Scene *s, Canvas *layer, uint32_t mask, const Place *here, const Box *object)
@@ -641,9 +689,9 @@ find_reach(const Scene *s, const Place *p)
 
 /* Paint the line along an outline. */
 static APART void
-paint_line(Scene *s, Canvas *c, const Outline *o, const Place *here, const Node *shape, const Ink *ink)
+paint_line(Scene *s, Canvas *c, const Outline *o, const Place *here, const Node *shape, const Ink *ink, const Box *object)
 PROMISE(
-	needs(SOURCE(s) && OUTLINE(o) && object(here, sizeof(Place)) && object(here->style, sizeof(Style)) && INK(ink))
+	needs(SOURCE(s) && OUTLINE(o) && object(here, sizeof(Place)) && object(here->style, sizeof(Style)) && INK(ink) && object(object, sizeof(Box)))
 	needs(shape == NULL || NODE(s->document, shape))
 	needs_canvas(s, c)
 	writes(s->work, s->status, whole(s->brush.cells), whole(s->brush.row); CANVAS_STATE(c))
@@ -655,7 +703,7 @@ PROMISE(
 		return;
 	if (shape)
 		fit_dashes(s, o, shape, 1 / fmax(scale_across(&here->matrix), scale_down(&here->matrix)), &line, dashes);
-	paint_shape(s, c, &(Shape) { .outline = o, .line = &line, .place = here->matrix, .crisp = here->style->all.crisp }, ink);
+	paint_shape(s, c, &(Shape) { .outline = o, .line = &line, .place = here->matrix, .crisp = here->style->all.crisp, .bounds = object }, ink);
 }
 
 /* Add the areas of an outline and of its line, which has this width and reaches
@@ -710,7 +758,7 @@ draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box
 	}
 	if (!style->all.visible)
 		return;
-	Shape area = { .outline = o, .place = here->matrix, .crisp = style->all.crisp };
+	Shape area = { .outline = o, .place = here->matrix, .crisp = style->all.crisp, .bounds = object };
 	if (t->clip) {
 		area.even_odd = style->all.clip_even_odd;
 		paint_shape(s, t->canvas, &area, &(Ink) { .kind = INK_COLOR, .color = 255u << 24 });
@@ -729,7 +777,7 @@ draw_outline(Scene *s, Target *t, const Outline *o, const Place *here, const Box
 			if (!(reach > 0))
 				break;
 			if (open_ink(s, here, object, 1, &ink))
-				paint_line(s, t->canvas, o, here, shape, &ink);
+				paint_line(s, t->canvas, o, here, shape, &ink, object);
 			close_ink(&ink);
 			break;
 		default:
@@ -1032,8 +1080,10 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 {
 	const Style *style = here->style;
 	const Node *n = node_at(s->document, number);
-	const uint32_t clip = node_at(s->document, style->clip)->kind == E_CLIP_PATH ? style->clip : 0;
+	uint32_t clip = node_at(s->document, style->clip)->kind == E_CLIP_PATH ? style->clip : 0;
 	const int filtered = !t->clip && style->filter.length;
+	if (t->canvas && clip && clip_fills(s, clip, here, t->canvas->open))
+		clip = 0;
 	/* Measure the shapes in the requested coordinates. Turning a box
 	 * around them can make it too large. Only filters need a local box. */
 	if (!t->canvas && (!filtered || t->object_only)) {

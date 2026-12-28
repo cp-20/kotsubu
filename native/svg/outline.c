@@ -305,9 +305,14 @@ PROMISE(
 	const int kind = o->steps[*step], n = points_of(kind);
 	if (n > o->used - *point)
 		return -1;
-	for (int i = 0; i < n; i++)
-	COUNTS(i, n, whole(p))
-		p[i] = apply(m, o->points[*point + i]);
+	if (!m->b && !m->c)
+		for (int i = 0; i < n; i++)
+		COUNTS(i, n, whole(p))
+			p[i] = (Point) { m->a * o->points[*point + i].x + m->e, m->d * o->points[*point + i].y + m->f };
+	else
+		for (int i = 0; i < n; i++)
+		COUNTS(i, n, whole(p))
+			p[i] = apply(m, o->points[*point + i]);
 	*step += 1;
 	*point += n;
 	return kind;
