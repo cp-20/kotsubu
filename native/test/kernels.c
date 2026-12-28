@@ -530,14 +530,18 @@ lossy_large(const uint8_t *above, const uint8_t *left, int16_t *out, int color, 
 		large(above, left, out, 4, has_above, has_left, mode);
 }
 
-/* The blocks of a macroblock, from its pixels or planes */
+/* The blocks of a macroblock, from its planes, or from pixels in one of three ways, which `v` says then */
 PROVE int
 lossy_import(const uint8_t *pixels, int stride, Blocks *out, const uint8_t *u, const uint8_t *v)
 {
 	if (u)
 		import_planes(out, pixels, u, v, stride);
-	else
+	else if ((uintptr_t) v == ALL_COMPARED)
 		import_rows(out, pixels, stride);
+	else if ((uintptr_t) v == ONLY_GROUPS)
+		import_large(out, pixels, stride);
+	else
+		import_plain(out, pixels, stride);
 	return 0;
 }
 

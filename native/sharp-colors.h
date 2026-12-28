@@ -36,8 +36,9 @@ typedef struct {
 #define PAIRS(a, b) { a, b, a, b, a, b, a, b }
 #define FOURS(x) { x, x, x, x }
 
-/* Between two pixels, blue or red can differ by this much more than green. If more, a square with them is worth it. */
-enum { UNEVEN = 48, UNEVEN_GROUPS = 21 };
+/* Between two pixels, blue or red can differ by this much more than green. If more, a square with them is worth it. The others are
+ * for the means of two groups: in large pictures, only strong differences count. */
+enum { UNEVEN = 48, UNEVEN_GROUPS = 21, STRONG_GROUPS = 42 };
 
 /* By how much blue and red are above green, for four pixels: from their blue and red, and their green and alpha */
 INLINE vec

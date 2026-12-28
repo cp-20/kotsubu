@@ -143,11 +143,13 @@ light_at(double value)
 	return value * value;
 }
 
-/* Is some color in a macroblock very different from the one beside it? */
+/* Is some color in a macroblock very different from the one beside it? In a picture with more than 800 macroblocks, only the colors of
+ * groups count, and only if they are twice as different. */
 static int
 has_uneven_colors(const Source *p, int left, int top, const uint8_t plain[2][8][8])
 {
-	for (int y = -1; y < 16; y++)
+	const int large = (p->w + 15) / 16 * ((p->h + 15) / 16) > 800, limit = large ? 42 : 21;
+	for (int y = -1; y < 16 && !large; y++)
 		for (int x = -1; x < 16; x++)
 			for (int c = 0; c < 4; c++) {
 				const int down = c & 1, x2 = x + !down, y2 = y + down, channel = c & 2;
@@ -170,7 +172,7 @@ has_uneven_colors(const Source *p, int left, int top, const uint8_t plain[2][8][
 	for (int c = 0; c < 2; c++)
 		for (int i = 0; i < 64; i++) {
 			const int own = plain[c][i / 8][i % 8], next = i % 8 < 7 ? plain[c][i / 8][i % 8 + 1] : 0, below = i < 56 ? plain[c][i / 8 + 1][i % 8] : 0;
-			if (own && ((next && abs(own - next) > 21) || (below && abs(own - below) > 21)))
+			if (own && ((next && abs(own - next) > limit) || (below && abs(own - below) > limit)))
 				return 1;
 		}
 	return 0;
@@ -602,7 +604,7 @@ check_colors(void)
 		const int color[3] = { i % 52 * 5, i / 52 % 52 * 5, i / 52 / 52 * 5 };
 		for (int k = 0; k < 1024; k++)
 			pixels[k] = k % 4 == 3 ? 255 : color[k % 4];
-		import_pixels(&b, pixels, 64);
+		import_pixels(&b, pixels, 64, ALL_COMPARED);
 		uint8_t got[3];
 		memcpy(got, (uint8_t *) b.luma + some(256), 1);
 		for (int c = 0; c < 2; c++)
@@ -684,6 +686,9 @@ check_sharp(int count)
 	long flat = 0;
 	for (int round = 0; round < count; round++) {
 		Source p = { .w = 1 + some(52), .h = 1 + some(52), .opaque = some(2) };
+		/* Some have about as many macroblocks as the first large ones. */
+		if (round % 100 == 0)
+			p = (Source) { .w = 16 * 799 + some(32), .h = 1 + some(16), .opaque = p.opaque };
 		const int size = 1 + some(6), colors = 2 + some(4), kind = some(6);
 		uint32_t list[6];
 		for (int i = 0; i < 6; i++)
@@ -840,7 +845,7 @@ check_shares(int count)
 		uint32_t opaque[256];
 		for (int i = 0; i < 256; i++)
 			opaque[i] = all[i] | 0xff000000;
-		import_pixels(&plain, (const uint8_t *) opaque, 64);
+		import_pixels(&plain, (const uint8_t *) opaque, 64, some(3));
 		uint8_t samples[256], is_hidden[256];
 		for (int y = 0; y < 16; y++)
 			for (int x = 0; x < 16; x++) {

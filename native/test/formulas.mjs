@@ -2900,16 +2900,17 @@ function video(channel) {
 }
 
 // The blocks of a macroblock: those of brightness in rows, then half as many in each direction for both colors. Their bytes
-// are in columns. All pixels are opaque, or they have been made so.
-proof("LOSSY", [[80, 0], [48, 1]],
+// are in columns. All pixels are opaque, or they have been made so. The second
+// number is how colors are compared, or 3 for planes.
+proof("LOSSY", [[80, 2], [80, 1], [80, 0], [48, 3]],
     relies("vp8/encoder.c", `
     if (!(unseen & UNSEEN_CLEAR) || !s->alpha) {
     const int uneven = import_sharp(b, from, stride, s, 16 * column);`),
-    relies("vp8/encoder.c", "const int uneven = import_pixels(b, p, stride);"),
-    relies("vp8/encoder.c", "if (single_color(p, stride)) { import_single(b, p); return 0; } const int uneven = import_rows(b, p, stride);"),
+    relies("vp8/encoder.c", "const int comparison = comparison_for(s), uneven = import_pixels(b, p, stride, comparison);"),
+    relies("vp8/encoder.c", "if (single_color(p, stride)) { import_single(b, p); return 0; } if (comparison == NOT_COMPARED) { import_plain(b, p, stride); return 0; } if (comparison == ONLY_GROUPS) return import_large(b, p, stride); const int uneven = import_rows(b, p, stride);"),
     relies("webp.c", "return vp8_add(l->vp8, bgra, stride, w, h, l->opaque ? NULL : l->plane, moving) ? 0 : 413;"),
-    function* lossy_import(execute, stride, planar) {
-        const prepare = m => {
+    function* lossy_import(execute, stride, comparison) {
+        const planar = comparison === 3, prepare = m => {
             if (planar) {
                 m.planes = [["y", IN, stride, 16], ["u", ABOVE, stride / 2, 8], ["v", MORE, stride / 2, 8]].map(([name, start, row, size]) =>
                     many(size, y => samples(m, `${name}${y}_`, start + y * row, size)));
@@ -2917,7 +2918,7 @@ proof("LOSSY", [[80, 0], [48, 1]],
             }
             m.rows = many(16, y => samples(m, `x${y}_`, IN + y * stride, 64));
             m.rows.forEach((row, y) => m.write(IN + y * stride, row.map((x, i) => i % 4 === 3 ? byte(255) : x)));
-            return [IN, stride, OUT, 0, 0];
+            return [IN, stride, OUT, 0, comparison];
         };
         for (const m of execute(prepare)) {
             yield [m.returned, word(0)];

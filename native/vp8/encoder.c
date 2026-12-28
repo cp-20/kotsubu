@@ -516,9 +516,10 @@ static const Shades SHADES = {
 	.scale = FOURS(219.f / 255), .start = FOURS(16.5f),
 };
 
-/* Do two neighbouring groups have very different colors? A decoder mixes these. Zero stands for a group that nobody sees. */
+/* Do the colors of two neighbouring groups differ by more than `limit`? A decoder mixes these. Zero stands for a group that nobody
+ * sees. */
 INLINE int
-uneven_groups(const vec color[8], int clear)
+uneven_groups(const vec color[8], int clear, int limit)
 {
 	const vec zero = wasm_i32x4_splat(0);
 	vec apart = zero;
@@ -532,7 +533,7 @@ uneven_groups(const vec color[8], int clear)
 		}
 		apart = wasm_u8x16_max(apart, wasm_u8x16_max(beside, down));
 	}
-	return wasm_v128_any_true(wasm_u8x16_gt(apart, wasm_i8x16_splat(UNEVEN_GROUPS)));
+	return wasm_v128_any_true(wasm_u8x16_gt(apart, wasm_i8x16_splat(limit)));
 }
 
 /* Are all pixels of a macroblock like the first one? */
@@ -589,14 +590,14 @@ PROMISE(needs(stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64)) w
 	return far;
 }
 
-/* The samples of a macroblock from opaque pixels. Bit 0 of the result: the colors of its groups are uneven. Bit 1: those of single
- * pixels could be, because they aren't all near each other. */
-STEP int
-import_rows(Blocks *b, const uint8_t *p, int stride)
-PROMISE(
-	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
-	writes(*b)
-)
+/* How the colors of a picture are compared, to find the macroblocks that need more than plain means: see comparison_for(). In an
+ * animation, they aren't, because the same pixels have to stay the same in all frames. In a large picture, only groups are, because
+ * the rest takes too long. */
+enum { NOT_COMPARED, ONLY_GROUPS, ALL_COMPARED };
+
+/* For the three functions below: the samples of a macroblock from opaque pixels */
+INLINE int
+import_opaque(Blocks *b, const uint8_t *p, int stride, int comparison)
 {
 	const vec even = SPLAT16(0xff);
 	vec row[16], color[8], low = SPLAT16(255), high = SPLAT16(-255);
@@ -611,6 +612,8 @@ PROMISE(
 			light[1][i] = weigh_shades(b_br, b_ga, SHADES.bright, 15);
 			br[i] = wasm_i16x8_add(a_br, b_br);
 			ga[i] = wasm_i16x8_add(a_ga, b_ga);
+			if (comparison != ALL_COMPARED)
+				continue;
 			const vec a_tones = tones_of(a_br, a_ga), b_tones = tones_of(b_br, b_ga);
 			low = wasm_i16x8_min(low, wasm_i16x8_min(a_tones, b_tones));
 			high = wasm_i16x8_max(high, wasm_i16x8_max(a_tones, b_tones));
@@ -626,21 +629,65 @@ PROMISE(
 	}
 	store_light(b, row);
 	store_colors(b, color);
+	if (comparison == NOT_COMPARED)
+		return 0;
+	if (comparison == ONLY_GROUPS)
+		return uneven_groups(color, 0, STRONG_GROUPS);
 	/* If all colors of the macroblock are near each other, those of neighbours are, too. */
 	const vec middle = wasm_i16x8_max(high, wasm_i32x4_shuffle(high, high, 1, 0, 3, 2)), least = wasm_i16x8_min(low, wasm_i32x4_shuffle(low, low, 1, 0, 3, 2));
 	const vec most = wasm_i16x8_max(middle, wasm_i32x4_shuffle(middle, middle, 2, 3, 0, 1)), all = wasm_i16x8_min(least, wasm_i32x4_shuffle(least, least, 2, 3, 0, 1));
-	return uneven_groups(color, 0) | 2 * wasm_v128_any_true(wasm_i16x8_gt(wasm_i16x8_sub(most, all), SPLAT16(UNEVEN)));
+	return uneven_groups(color, 0, UNEVEN_GROUPS) | 2 * wasm_v128_any_true(wasm_i16x8_gt(wasm_i16x8_sub(most, all), SPLAT16(UNEVEN)));
+}
+
+/* Bit 0 of the result: the colors of its groups are uneven. Bit 1: those of single pixels could be, because they aren't all near
+ * each other. */
+STEP int
+import_rows(Blocks *b, const uint8_t *p, int stride)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
+	writes(*b)
+)
+{
+	return import_opaque(b, p, stride, ALL_COMPARED);
+}
+
+/* For large pictures. Returns whether some groups have very different colors. */
+STEP int
+import_large(Blocks *b, const uint8_t *p, int stride)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
+	writes(*b)
+)
+{
+	return import_opaque(b, p, stride, ONLY_GROUPS);
+}
+
+/* For animations */
+STEP void
+import_plain(Blocks *b, const uint8_t *p, int stride)
+PROMISE(
+	needs(object(b, sizeof(Blocks)) && stride >= 0 && stride <= 1 << 16 && object(p, 15 * stride + 64))
+	writes(*b)
+)
+{
+	import_opaque(b, p, stride, NOT_COMPARED);
 }
 
 /* The samples of a macroblock from opaque pixels. The color of a group is the plain mean of its four pixels.
  * Returns whether some of these colors are so different that sharpen() is worth it. */
 INLINE int
-import_pixels(Blocks *b, const uint8_t *p, int stride)
+import_pixels(Blocks *b, const uint8_t *p, int stride, int comparison)
 {
 	if (single_color(p, stride)) {
 		import_single(b, p);
 		return 0;
 	}
+	if (comparison == NOT_COMPARED) {
+		import_plain(b, p, stride);
+		return 0;
+	}
+	if (comparison == ONLY_GROUPS)
+		return import_large(b, p, stride);
 	const int uneven = import_rows(b, p, stride);
 	return uneven == 2 ? wasm_v128_any_true(wasm_i16x8_gt(far_in_groups(p, stride), SPLAT16(UNEVEN))) : uneven & 1;
 }
@@ -1035,6 +1082,12 @@ typedef struct {
 	int stride, width, height;
 	int above, below;            /* so many more rows of pixels before and behind these are there: up to 2 */
 } Strip;
+
+INLINE int
+comparison_for(const Strip *s)
+{
+	return s->moving ? NOT_COMPARED : s->effort == BY_ERRORS ? ONLY_GROUPS : ALL_COMPARED;
+}
 #define STRIP_ROWS(s) ((s)->above + (s)->height + (s)->below)
 #define STRIP_PLANES(s, rows, columns) ((s)->stride % 16 == 0 && object((s)->y, (s)->stride * ((rows) - 1) + (columns)) && \
 	object((s)->u, VP8_COLORS((s)->stride, columns, rows)) && object((s)->v, VP8_COLORS((s)->stride, columns, rows)))
@@ -1377,7 +1430,7 @@ PROMISE(
 	}
 	else
 		in = copy_around(copy, s, left);
-	if (!uneven && !uneven_seen(p, stride))
+	if (!uneven && (comparison_for(s) != ALL_COMPARED || !uneven_seen(p, stride)))
 		return 0;
 	Groups u, v, seen;
 	find_seen_groups(&u, &v, &seen, p, stride);
@@ -1404,7 +1457,10 @@ import_clear(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left, 
 	if (!transparent) {
 		most_alpha(most, p, stride);
 		clear_rows(p, stride, row, color);
-		filled = !s->moving && sharpen_seen(row, color, s, left, uneven_groups(color, 1), most);
+		const int comparison = comparison_for(s);
+		if (comparison != NOT_COMPARED)
+			filled = sharpen_seen(row, color, s, left,
+				uneven_groups(color, 1, comparison == ONLY_GROUPS ? STRONG_GROUPS : UNEVEN_GROUPS), most);
 		store_clear_light(b, row);
 	}
 	else
@@ -1574,18 +1630,17 @@ PROMISE(
 	return wasm_i8x16_all_true(wasm_i8x16_eq(all, wasm_i32x4_splat(-1)));
 }
 
-/* The colors of an opaque macroblock. In an animation, the same pixels have to stay the same in all frames. Next to pixels that
- * aren't opaque, this only stores the usual samples, and returns 2 if some colors are very different, or 1. Then the rest is
- * for sharpen_seen(). Otherwise, it returns 0. */
+/* The colors of an opaque macroblock. Next to pixels that aren't opaque, this only stores the usual samples, and returns 2 if some
+ * colors are very different, or 1. Then the rest is for sharpen_seen(). Otherwise, it returns 0. */
 INLINE int
 import_sharp(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left)
 {
-	const int uneven = import_pixels(b, p, stride);
-	if (s->moving)
+	const int comparison = comparison_for(s), uneven = import_pixels(b, p, stride, comparison);
+	if (comparison == NOT_COMPARED || (comparison == ONLY_GROUPS && !uneven))
 		return 0;
 	if (s->alpha && !opaque_around(s, left))
 		return 1 + !!uneven;
-	if (!(uneven || uneven_edges(s, left)))
+	if (!uneven && !uneven_edges(s, left))
 		return 0;
 	const int whole = left && left + 18 <= s->width && s->height == 16 && s->above == 2 && s->below == 2;
 	if (!whole) {
