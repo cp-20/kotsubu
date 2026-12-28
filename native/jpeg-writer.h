@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "contracts.h"
 #include "lines.h"
+#include "options.h"
 #include "output.h"
 
 /* From this quality on, colors have the full size, and below half of it. */
@@ -14,6 +15,8 @@ typedef struct {
 	int width, height;           /* 1 to MOST_JPEG_SIDE */
 	int quality;                 /* 1 to 100 */
 	int progressive;
+	int halved;                  /* one color for 2 × 2 pixels, and not for each. The writer still looks at the quality instead. */
+	enum Effort effort;
 	int careful;                 /* needs less memory, and more time */
 	const uint8_t *profile;      /* an ICC profile, or NULL */
 	size_t profile_size;         /* at most MOST_JPEG_PROFILE */

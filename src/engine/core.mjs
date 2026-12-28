@@ -37,7 +37,7 @@ export function convert(v, bytes, kind, p, raw) {
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);
     // This frees the block, whose size is the second argument.
-    return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, target,
+    return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, target | p.ways,
          raw?.width ?? 0, raw?.height ?? 0, raw?.orientation ?? 1,
         raw?.kernel ?? (raw?.frames > 1 ? 1 : 0), p.careful), target);
 }
@@ -53,7 +53,7 @@ export function convertSvg(v, bytes, p, needed) {
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);
     // The same is true for this. The cleaned file belongs to the result.
-    const at = v._svg_convert(ptr, bytes.length, p.width, p.height, p.quality, target, needed);
+    const at = v._svg_convert(ptr, bytes.length, p.width, p.height, p.quality, target | p.ways, needed);
     const [vector, length, safe] = v.HEAPU32.subarray(at / 4 + 10, at / 4 + 13);
     const clean = vector ? v.HEAPU8.slice(vector, vector + length) : undefined;
     const output = result(v, at, target);
@@ -69,7 +69,7 @@ export function animation(v, reader, p) {
     if (target !== ids.webp && target !== ids.png) return { status: 409 };
     const { width, height, frames, loops } = reader;
     const s = v._sequence_new(width, height, frames, loops, p.width, p.height, p.quality,
-        target, reader.orientation ?? 1, p.careful);
+        target | p.ways, reader.orientation ?? 1, p.careful);
     if (!s) return { status: 413 };
     const size = width * height * 4;
     const ptr = v._malloc(size);

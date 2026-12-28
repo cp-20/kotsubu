@@ -5,6 +5,7 @@
 #include "contracts.h"
 #include "exif.h"
 #include "geometry.h"
+#include "options.h"
 #include "lines.h"
 #include "output.h"
 #include "profile.h"
@@ -79,7 +80,11 @@ PROMISE(needs(object(img, sizeof(Image)) && SIDES(img)) writes() gives(returned 
  * fewer bytes. */
 typedef struct {
 	int quality;                 /* 1 to 100 */
-	int lossless;                /* only for WebP: exactly the same pixels */
+	int lossless;                /* only for WebP: exactly the same pixels, also if that was decided on the way */
+	/* What the caller wants, see options.h */
+	enum Effort effort;
+	enum Fineness colors;
+	enum Exactness exactness;
 } Settings;
 
 /* In promises: why a picture with these sides gets 413. docs/api.md has the same numbers. Unless the source is

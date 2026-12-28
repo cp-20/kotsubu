@@ -12,7 +12,7 @@ async function thumbnail(request: Request) {
     if (vector.action === "svg") {
         const mime: "image/svg+xml" = vector.contentType;
     }
-    const preferred = await optimize(request.body, { quality: 95 });
+    const preferred = await optimize(request.body, { quality: 95, effort: "small", colors: "fine", lossless: "near" });
     if (preferred.action === "encoded") {
         const frames: number = preferred.frames;
     } else {
@@ -75,3 +75,7 @@ await convert(bytes, { format: "bmp" });
 await optimize("https://example.org/");
 // @ts-expect-error Metadata takes bounds only.
 await metadata(bytes, { quality: 90 });
+// @ts-expect-error Each option only has its own values.
+await convert(bytes, { effort: "auto" });
+// @ts-expect-error They aren't for metadata either.
+await lite.metadata(bytes, { colors: "fine" });

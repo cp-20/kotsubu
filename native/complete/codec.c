@@ -135,9 +135,9 @@ PROMISE(
 /* In promises: the planes for a JPEG file of this quality */
 #define PLANES_FIT(img, quality) ((img)->planes == NULL || !(img)->whole_colors == ((quality) < WHOLE_COLORS))
 static int
-write_jpeg(const Image *img, int quality, Output *out)
+write_jpeg(const Image *img, const Settings *config, Output *out)
 PROMISE(
-	needs(object(img, sizeof(Image)) && RESULT(img) && quality >= 1 && quality <= 100 && PLANES_FIT(img, quality))
+	needs(object(img, sizeof(Image)) && object(config, sizeof(Settings)) && RESULT(img) && config->quality >= 1 && config->quality <= 100 && PLANES_FIT(img, config->quality))
 	needs(PROFILE(img->profile))
 	needs(object(out, sizeof(Output)))
 	writes(*out, heap; IF_ANY(img->frame))
@@ -145,7 +145,8 @@ PROMISE(
 {
 	const int w = img->width, h = img->height;
 	const JpegSettings settings = {
-		.width = w, .height = h, .quality = quality,
+		.width = w, .height = h, .quality = config->quality,
+		.halved = config->quality < WHOLE_COLORS, .effort = config->effort,
 		.progressive = img->target == JPEG_OUT, .careful = img->careful,
 		.profile = img->profile.bytes, .profile_size = img->profile.size,
 	};
@@ -192,15 +193,15 @@ PROMISE(
 	case PNG_OUT:
 		return write_png(img, out);
 	default:
-		return write_jpeg(img, config->quality, out);
+		return write_jpeg(img, config, out);
 	}
 }
 
 static int
-configuration(Settings *config, int quality, int lossless)
+configuration(Settings *config, int quality, int ways, int lossless)
 {
-	*config = (Settings) { quality, lossless };
-	return quality < 1 || quality > 100 ? 400 : 0;
+	*config = (Settings) { quality, lossless, EFFORT_IN(ways), COLORS_IN(ways), LOSSLESS_IN(ways) };
+	return quality < 1 || quality > 100 || !WAYS_KNOWN(ways) ? 400 : 0;
 }
 
 /* In frees(): everything that a picture can have */
@@ -609,10 +610,10 @@ PROMISE(
 
 /* Convert a file, or pixels with these sides. The data comes from malloc()
  * and is freed. If this fails because memory ran out, a careful attempt in
- * another instance succeeds. */
+ * another instance succeeds. ways: the format of the result, and the options, see options.h */
 EMSCRIPTEN_KEEPALIVE
 const Result *
-proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int target,
+proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int ways,
 	int rw, int rh, int orientation, int kernel, int careful)
 PROMISE(
 	needs(object(data, len))
@@ -621,13 +622,14 @@ PROMISE(
 	gives(missing(last.vector))
 )
 {
+	const int target = FORMAT_IN(ways);
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
 		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .general = !!rw, .careful = careful,
 		.lossless = quality == 100 && target == WEBP_OUT, .whole_colors = quality >= WHOLE_COLORS && target != WEBP_OUT };
 	Settings config;
 	Output out = { 0 };
-	int status = configuration(&config, quality, img.lossless);
-	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target < WEBP_OUT || target > RGBA_OUT)
+	int status = configuration(&config, quality, ways, img.lossless);
+	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target > RGBA_OUT)
 		status = 400;
 	if (!status && !rw && len > MOST_FILE)
 		status = 413;
@@ -673,7 +675,7 @@ PROMISE(
 
 EMSCRIPTEN_KEEPALIVE
 Sequence *
-sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int target, int orientation, int careful)
+sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int ways, int orientation, int careful)
 PROMISE(writes(heap))
 {
 	if (x < 0 || y < 0 || x > 8192 || y > 8192)
@@ -681,9 +683,10 @@ PROMISE(writes(heap))
 	Sequence *s = calloc(1, planned_constant(sizeof(*s), PLAN_SEQUENCE));
 	if (!s)
 		return NULL;
+	const int target = FORMAT_IN(ways);
 	s->img = (Image) { .bound_w = x, .bound_h = y, .target = target, .careful = careful, .lossless = q == 100 && target == WEBP_OUT };
 	Settings config;
-	if (configuration(&config, q, s->img.lossless) ||
+	if (configuration(&config, q, ways, s->img.lossless) ||
 		sequence_open(s, &config, NULL, w, h, n, loops, orientation)) {
 		sequence_free(s);
 		return NULL;
@@ -733,7 +736,7 @@ PROMISE(
  * freed. */
 EMSCRIPTEN_KEEPALIVE
 const Result *
-svg_convert(uint8_t *data, size_t len, int x, int y, int quality, int target, int needed)
+svg_convert(uint8_t *data, size_t len, int x, int y, int quality, int ways, int needed)
 PROMISE(
 	needs(object(data, len))
 	writes(last, heap)
@@ -741,6 +744,7 @@ PROMISE(
 	gives(ANY_BLOCK(last.vector))
 )
 {
+	const int target = FORMAT_IN(ways);
 	Image img = { .type = '<', .frames = 1, .target = target, .general = 1, .lossless = quality == 100 && target == WEBP_OUT };
 	Settings config;
 	Output out = { 0 };
@@ -755,7 +759,7 @@ PROMISE(
 	if (!status && needed & DRAW_PIXELS) {
 		img.frame = (uint8_t *) g.pixels;
 		g.pixels = NULL;
-		status = configuration(&config, quality, img.lossless);
+		status = configuration(&config, quality, ways, img.lossless);
 		if (!status)
 			status = encode_still(&img, &config, &out);
 	}

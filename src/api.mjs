@@ -2,6 +2,7 @@ import { KotsubuError, codecError } from "./errors.mjs";
 import { readInput } from "./engine/input.mjs";
 import { modules } from "./engine/modules.mjs";
 import { createOptimizer } from "./engine/optimizer.mjs";
+import { choices, chosen } from "./engine/options.mjs";
 import { identify, mime } from "./engine/policy.mjs";
 import { warmUp } from "./engine/warm-up.mjs";
 
@@ -18,7 +19,7 @@ function options(input = {}, operation) {
         invalid("Expected an options object.");
     for (const key of Reflect.ownKeys(input)) {
         if (key !== "width" && key !== "height" &&
-            (operation === "metadata" || (key !== "format" && key !== "quality")))
+            (operation === "metadata" || (key !== "format" && key !== "quality" && !Object.hasOwn(choices, key))))
             invalid("Unknown option: " + String(key));
     }
     const { width, height, format = "webp", quality = 90 } = input;
@@ -30,7 +31,10 @@ function options(input = {}, operation) {
         invalid("Quality must be an integer from 1 to 100.");
     if (!outputs.includes(format) && !(operation === "optimize" && format === "svg"))
         invalid("Unsupported output format.");
-    return { width: width ?? 0, height: height ?? 0, format, quality };
+    const ways = chosen(input);
+    if (ways < 0)
+        invalid("Expected one of these values: " + Object.entries(choices).map(([name, all]) => name + " " + all.join(", ")).join("; ") + ".");
+    return { width: width ?? 0, height: height ?? 0, format, quality, ways };
 }
 
 export function createAPI(factories) {

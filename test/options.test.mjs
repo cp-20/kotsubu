@@ -18,7 +18,10 @@ test("both entries validate options before taking a stream", async () => {
                     await assert.rejects(call(body, { [key]: n }), invalid);
             }
         }
-        for (const options of [{ format: "webp" }, { quality: 90 }])
+        for (const key of ["effort", "colors", "lossless"])
+            for (const value of ["", "Fast", "none", null, 0, 1, NaN, [], ["auto"], {}, Symbol("auto"), ...key === "lossless" ? ["true"] : [true, false]])
+                for (const call of [api.convert, api.optimize]) await assert.rejects(call(body, { [key]: value }), invalid);
+        for (const options of [{ format: "webp" }, { quality: 90 }, { effort: "balanced" }, { colors: "auto" }, { lossless: "auto" }])
             await assert.rejects(api.metadata(body, options), invalid);
         for (const format of ["svg", "jpg", "PNG", "", null, 1])
             await assert.rejects(api.convert(body, { format }), invalid);
@@ -66,6 +69,16 @@ test("quality defaults to 90, changes lossy encodings and leaves PNG alone", asy
         const low = await encode(1), high = await encode(100);
         if (format === "png") assert.deepEqual(low, high);
         else assert.notDeepEqual(low, high, format);
+    }
+});
+
+test("without the options that choose between ways, each has its default", async () => {
+    const files = [png(73, 47, true), movie(), svg], defaults = { effort: "balanced", colors: "auto", lossless: "auto" };
+    for (const file of files) for (const format of ["webp", "jpeg", "png"]) for (const quality of [80, 90, 100]) {
+        if (format === "jpeg" && file === files[1]) continue;
+        const run = async options => (await full.convert(file, { format, quality, ...options })).data, usual = await run();
+        assert.deepEqual(await run(defaults), usual);
+        for (const key in defaults) assert.deepEqual(await run({ [key]: undefined }), usual);
     }
 });
 
