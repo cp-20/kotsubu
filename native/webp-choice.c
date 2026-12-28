@@ -38,6 +38,11 @@ enum {
 #define THIN 200
 /* Without a photo, a lossless file has less than a byte for so many pixels. */
 #define PHOTO_AREA 6
+/* With fewer colors, a lossless file has about this part of the bytes. Its time grows with the guess for all colors, from the
+ * time for START bytes on. It's worth so many bytes to have no file at all: half as many for a file that is half as large. */
+#define SIMPLER 0.62f
+#define START 2500
+#define WORTH 100000
 /* If alpha takes one of so many bytes in a lossless file, it also takes many in a lossy one. */
 #define SOME_ALPHA 100
 /* Rows are compared with those up to so many rows above. */
@@ -83,6 +88,13 @@ lossless_pays(const Guess *g, size_t lossy)
 		return g->lossless - FEWER_BYTES < lossy;
 	/* With a higher guess, the lossless file is rarely smaller, and not by enough for the time it takes. */
 	return !g->huge && g->lossless < (g->repeats ? PATTERN : 1.1f) * lossy;
+}
+
+int
+fewer_colors_pay(const Guess *g, size_t lossy, size_t exact)
+{
+	const float all = exact ? (float) exact : g->lossless;
+	return !g->huge && (all + START) * lossy < WORTH * (lossy - SIMPLER * all);
 }
 
 /* ---- The lossless file ---- */

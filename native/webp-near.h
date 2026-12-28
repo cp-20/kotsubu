@@ -1,0 +1,14 @@
+/* Fewer colors for a lossless WebP file in place of a lossy one */
+#pragma once
+#include <stdint.h>
+#include "lines.h"
+
+/* Give rare colors at edges the nearest color that the picture has anyway. So there are fewer of them, and the
+ * lossless file is smaller. Colors of larger areas stay, and so does all alpha.
+ * No square of 8 x 8 pixels becomes lighter or darker by more than a level, gets another tint, or changes in too many
+ * places. Returns whether any pixel may be different: none if there are too many colors, as in photos. */
+int simplify_colors(uint32_t *pixels, int w, int h)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
+	writes(whole(pixels), heap)
+);

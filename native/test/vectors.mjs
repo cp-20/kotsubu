@@ -47,6 +47,9 @@ const tested = {
     'vp8l-writer.c': 'find_symbols',
     'vp8l-any.c': 'survey_row none write_joined find_copy look_up note_range weigh_group predict_and_count',
   }],
+  'webp-near': ['Plain code for each pixel, its neighbours, all colors, and each square: which ones change, how far, and to what', {
+    'webp-near.c': 'edges_of count_row sums_of keep_shade nearest merge_shades drifts change_rows simplify_colors',
+  }],
   unseen: ['Plain code for each square, and the alpha that the decoder of libwebp reads', {
     'unseen.c': 'values_from seen_bits unseen_row',
     'marks.c': 'add_squares four_from all_of add_colors',

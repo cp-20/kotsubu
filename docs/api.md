@@ -225,9 +225,11 @@ usually smaller for photos.
 
 - At Q100, a file has exactly the pixels of the resized picture, in each frame.
 - For a still picture below Q100, Kotsubu prefers a lossless file if it takes about as
-  few bytes as a lossy one, which is usual for drawings. It often estimates the sizes
-  instead of making both files. So the other kind would sometimes be smaller. If you
-  need a lossless file, use Q100.
+  few bytes as a lossy one, which is usual for drawings. If the lossy one is smaller, a
+  lossless one with fewer colors can be smaller still: rare colors at edges become
+  similar ones of the same picture. No pixel moves by more than 6 of 255 levels then, and alpha stays.
+  Kotsubu often estimates the sizes instead of making all files. So another kind would
+  sometimes be smaller. If you need exact pixels, use Q100 or `lossless: true`.
 - An animation below Q100 can have both kinds of frames. Small differences to the frame
   before can be left out, also if a frame itself is stored without losses.
 - If there is too little memory for a lossy file, it can also become lossless.

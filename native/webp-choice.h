@@ -45,6 +45,10 @@ PROMISE(needs(object(g, sizeof(Guess))) writes());
 /* Whether to try it after a lossy file of this size */
 int lossless_pays(const Guess *g, size_t lossy)
 PROMISE(needs(object(g, sizeof(Guess))) writes());
+/* Whether to try a lossless file with fewer colors after a lossy file of this size. `exact` is the size of the one with all
+ * colors, or 0 if there is none. */
+int fewer_colors_pay(const Guess *g, size_t lossy, size_t exact)
+PROMISE(needs(object(g, sizeof(Guess))) writes());
 
 /* If there are both, the smaller one is chosen, and the lossless one if they are the same. */
 static inline int

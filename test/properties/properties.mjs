@@ -127,8 +127,26 @@ function shown(result, { w, h, frames, plays }, format) {
     return found;
 }
 
+/** Rare colors may become similar ones of the same picture. Alpha stays, no pixel moves by more than 6 levels as one sees it, and no square of 8 x 8 by more than one on average. */
+function fewerColors(found, pixels, w) {
+    const colors = new Set(pixels), sums = new Map();
+    insist(found.length === pixels.length, `${found.length} pixels instead of ${pixels.length}`);
+    pixels.forEach((p, i) => {
+        const q = found[i], place = `the pixel (${i % w}, ${Math.floor(i / w)}) is ${(q >>> 0).toString(16)} instead of ${(p >>> 0).toString(16)}`, square = (i % w >> 3) + (w + 7 >> 3) * (Math.floor(i / w) >> 3);
+        if (p === q) return;
+        insist(p >>> 24 === q >>> 24 && colors.has(q), `fewer colors: ${place}`);
+        if (!sums.has(square)) sums.set(square, [0, 0, 0]);
+        for (let k = 0; k < 3; k++) {
+            const by = ((q >>> 8 * k & 255) - (p >>> 8 * k & 255)) * (p >>> 24);
+            insist(Math.abs(by) <= 6 * 255, `too far: ${place}`);
+            sums.get(square)[k] += by;
+        }
+    });
+    for (const [square, sum] of sums) insist(sum.every(v => Math.abs(v) <= 64 * 255), `the mean of square ${square} moves by ${sum.map(v => (v / 64 / 255).toFixed(2))} levels`);
+}
+
 export const properties = {
-    /** A picture without losses is exactly the same, from any file, and the file keeps all rules. Also with a lower quality, if the file has no losses. */
+    /** A picture without losses is exactly the same, from any file, and the file keeps all rules. With a lower quality, a file without losses can have fewer colors. */
     exact: {
         weight: 14,
         make(random) {
@@ -139,7 +157,8 @@ export const properties = {
             const { source, options } = example, { w, h, pixels } = turned({ ...example, pixels: lit(example.frames[0].pixels, source) }, orientationOf(source));
             const found = shown(engine.convert(fileOf(example, source, engine), options), { ...example, w, h }, options.format), [picture] = found.frames;
             if (hasProfile(source, example.frames[0].pixels) && !options.format?.includes("jpeg")) insist(found.profile && profileOf(source.profile).equals(found.profile), "the color profile stays");
-            if (!picture.lossy) same(seen(picture.pixels), seen(pixels), w, "without losses");
+            if (!picture.lossy && isExact(options)) same(seen(picture.pixels), seen(pixels), w, "without losses");
+            else if (!picture.lossy) fewerColors(seen(picture.pixels), seen(pixels), w);
             else {
                 insist(!isExact(options), "the best quality has no losses");
                 // Alpha never has losses.

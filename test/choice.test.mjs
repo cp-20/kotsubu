@@ -5,13 +5,15 @@ import { deflateSync } from "node:zlib";
 import sharp from "sharp";
 import { convert } from "kotsubu";
 import { chunk } from "./inputs.mjs";
+import { profileOf } from "./properties/files.mjs";
 
 /** A PNG file with color(x, y) = [red, green, blue, alpha] */
-function picture(w, h, color) {
+function picture(w, h, color, profile) {
     const rows = Buffer.alloc((4 * w + 1) * h), head = Buffer.alloc(13);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rows.set(color(x, y), y * (4 * w + 1) + 4 * x + 1);
     head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head.set([8, 6], 8);
-    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND")]);
+    const more = profile ? [chunk("iCCP", Buffer.concat([Buffer.from("p\0\0", "latin1"), deflateSync(profile)]))] : [];
+    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), ...more, chunk("IDAT", deflateSync(rows)), chunk("IEND")]);
 }
 
 /** The chunk with the pixels */
@@ -62,6 +64,33 @@ for (const [w, h] of [[32, 32], [100, 75], [360, 240], [640, 480], [1000, 900]])
         }
     });
 }
+
+test("a lossless file with fewer colors replaces a lossy one if it's smaller", async () => {
+    // Lines and discs with soft edges, each in its own color
+    const hash = (a, b) => (Math.imul(a * 374761393 + b * 668265263 | 0, 1274126177) >>> 8) % 256, side = 40;
+    const draw = (x, y) => {
+        const n = Math.floor(x / side) * 31 + Math.floor(y / side) * 17, a = 2.4 * n, i = x % side - side / 2, j = y % side - side / 2, far = Math.hypot(i, j);
+        const inside = far < side / 2 - 1 ? Math.max(0, Math.min(1, n % 2 ? 1.5 - Math.abs(i * Math.cos(a) + j * Math.sin(a)) : side / 3 - far)) : 0, ink = [1, 2, 3].map(k => hash(n, k) >> 1);
+        return [...ink.map(c => Math.round(c * inside + 250 * (1 - inside))), 255];
+    };
+    for (const [w, h] of [[240, 160], [400, 300]]) {
+        const quality = 80, file = picture(w, h, draw), make = async lossless => Buffer.from((await convert(file, { quality, lossless })).data);
+        const [chosen, lossy, exact] = await Promise.all(["auto", false, true].map(make)), name = `${w} x ${h}`;
+        assert.equal(kind(chosen), "lossless", name);
+        assert.ok(chosen.length < lossy.length && lossy.length < exact.length, `${name}: ${chosen.length} bytes, ${lossy.length} with losses and ${exact.length} without`);
+        // No pixel moves by more than 6 levels, as one sees it, and alpha stays the same.
+        const a = await pixels(exact), b = await pixels(chosen);
+        let changed = 0;
+        for (let i = 0; i < a.length; i += 4) {
+            assert.equal(b[i + 3], a[i + 3]);
+            for (let c = 0; c < 3; c++) assert.ok(Math.abs(a[i + c] - b[i + c]) * a[i + 3] <= 6 * 255, name);
+            changed += a.compare(b, i, i + 4, i, i + 4) !== 0;
+        }
+        assert.ok(changed > 0 && changed < a.length / 4 / 5, `${name}: ${changed} pixels`);
+        // Quality 100 is a promise.
+        assert.deepEqual(await pixels(await encode(file, 100)), a);
+    }
+});
 
 test("small pictures with tiles or noise don't take more bytes than without losses", async () => {
     // Gradients can: the guess doesn't know how short they get without losses.
@@ -145,4 +174,20 @@ function visible(data) {
 test("the same input always gives the same bytes", async () => {
     const file = picture(300, 200, (x, y) => shade(x, y, x > 150));
     assert.deepEqual(await encode(file, 80), await encode(file, 80));
+});
+
+test("a color profile doesn't change which file is smaller", async () => {
+    // A lossless file gets a longer header for the profile, which a lossy one with alpha has anyway. Without counting it, 81 of these files
+    // were up to 18 bytes too large. A few others are larger because the writer only guesses the size of the lossy one.
+    const profile = profileOf(0), random = n => ((noise() << 8 | noise()) * n) >>> 16, larger = [];
+    let close = 0;
+    for (let i = 0; i < 600; i++) {
+        const w = 8 + random(40), h = 8 + random(40), ink = [random(256), random(256), random(256)], steps = 1 + random(12), wide = 2 + random(20);
+        const file = picture(w, h, (x, y) => { const a = Math.min(255, Math.max(0, Math.round((wide - Math.hypot(x - w / 2, y - h / 2)) * 256 / steps))); return a ? [...ink.map(c => c ^ x * y % 4), a] : [0, 0, 0, 0]; }, profile);
+        const [chosen, lossy] = (await Promise.all(["auto", false].map(lossless => convert(file, { quality: 90, lossless })))).map(r => r.data.length);
+        if (chosen > lossy && chosen <= lossy + 18) larger.push(`picture ${i}, ${w} x ${h}: ${chosen} bytes, and ${lossy} with losses`);
+        close += Math.abs(chosen - lossy) <= 40;
+    }
+    assert.ok(close > 100, `Only ${close} pictures have two files of about the same size`);
+    assert.ok(larger.length <= 12, `${larger.length} files are larger, such as ${larger[0]}`);
 });

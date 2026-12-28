@@ -18,6 +18,11 @@
 - Small lossy WebP files are another 1 % smaller at the same quality. This is for
   still pictures of 65 to 300 blocks of 16 × 16 pixels, such as 256 × 256 or
   320 × 240. Photos of this size take up to 0.1 ms longer.
+- Where a drawing, a screenshot or a sticker became a lossy WebP file, it's now often a
+  lossless one with fewer colors, if that is smaller. Its edges are sharper. At a width of 360
+  pixels, all screenshots, drawings and stickers together take 6 % fewer bytes at
+  quality 90 and 1 % fewer at 80, and at 1000 pixels 0.5 %. Photos and files without
+  losses stay the same.
 - Thin colored lines and colored text keep their brightness in lossy WebP files
   made from still pictures that aren't JPEG or WebP files. On a dark ground, they
   also keep more of their color. At the same quality by SSIMULACRA2 and a width of

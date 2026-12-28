@@ -14,6 +14,7 @@
 #include "vp8/encoder.h"
 #include "vp8l.h"
 #include "webp-choice.h"
+#include "webp-near.h"
 #ifdef CBMC
 #include "proofs/memory/webp-written.h"
 #endif
@@ -768,8 +769,17 @@ PROMISE(
 	gives(gone(before(img->frame)) && missing(img->frame) && missing(img->planes) && BUFFER(file))
 )
 {
-	if (lossless_pays(guess, lossy))
+	if (!file->data && lossless_pays(guess, lossy))
 		make_lossless(img, file);
+	/* If the lossy file would be taken, one with fewer colors can be smaller, and has sharper edges. */
+	if (!(file->size && lossless_wins(file->size, lossy)) && fewer_colors_pay(guess, lossy, file->size)) {
+		exchanged(img->width, img->height);
+		if (simplify_colors((uint32_t *) img->frame, img->width, img->height)) {
+			free(file->data);
+			*file = (Buffer) { 0 };
+			make_lossless(img, file);
+		}
+	}
 	free_frame(img);
 }
 
@@ -800,17 +810,20 @@ PROMISE(
 		status = 413;
 	const int alpha = !status && !img->planes && !l.opaque;
 	/* What follows almost never needs more memory than the pixels. */
-	const int only = img->planes || guess->huge || file->data || lossless_first(guess);
+	/* The pixels stay if a file with fewer colors may follow. */
+	const int only = img->planes || ((guess->huge || file->data || lossless_first(guess)) && !fewer_colors_pay(guess, guess->lossy, file->size));
 	if (!status && only)
 		free_frame(img);
 	if (alpha)
 		status = lossy_alpha(&l, NULL, NULL, w, h, 1);
 	if (!status) {
-		size_t size = STILL_HEAD(alpha) + lossy_size(&l, 0);
+		/* With a profile, a lossless file gets the extended header, too. So it doesn't count for a comparison. */
+		const size_t both = alpha && img->profile.size ? STILL_HEAD(1) - STILL_HEAD(0) : 0;
+		size_t size = STILL_HEAD(alpha) + lossy_size(&l, 0) - both;
 		if (!only)
 			try_lossless(img, guess, size, file);
 		if (alpha)
-			size = shorten_still(&l, w, h, size, file->size);
+			size = shorten_still(&l, w, h, size + both, file->size ? file->size + both : 0) - both;
 		status = file->size && lossless_wins(file->size, size) ? take_file(file, out) : write_still(&l, alpha, w, h, out);
 	}
 	if (l.open)
