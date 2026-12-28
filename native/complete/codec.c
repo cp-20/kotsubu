@@ -628,6 +628,14 @@ PROMISE(
 /* c * part / 256, for values from -128 to 127 */
 #define PART(c, part) wasm_i16x8_q15mulr_sat(wasm_i16x8_shl(c, 7), wasm_i16x8_splat(part))
 
+/* Planes of colors with half the size have a quarter of the samples. Proof: products */
+static inline void
+quarter_as_product(uint32_t w, uint32_t h)
+PROMISE(needs(w <= 8192 && h <= 8192 && w % 16 == 0 && h % 16 == 0) writes() gives(PRODUCT(h, w) == 4 * PRODUCT(h / 2, w / 2)))
+{
+	(void) w, (void) h;
+}
+
 /* Whether more than 4 % of the planes are colors that no pixel can have, by more than 2 levels.
  * Then the pixels of the file were cut off at 0 or 255 in many places, which its planes don't
  * know. Some of the rows are enough. */
@@ -638,21 +646,28 @@ PROMISE(needs(object(img, sizeof(Image)) && PLANES(img)) writes() gives(returned
 	/* WebP files have 219 / 255 of the range of JPEG files for brightness, and 224 / 255 for colors. */
 	const int webp = img->target == WEBP_OUT, whole = img->whole_colors;
 	const int w = (img->width + 15) & ~15, h = (img->height + 15) & ~15, across = whole ? w : w / 2, down = whole ? h : h / 2, step = whole ? 4 : 2;
-	const uint8_t *const light = img->planes, *const blue = light + w * h, *const red = blue + across * down;
+	quarter_as_product(w, h);
+	const uint8_t *const light = img->planes, *const blue = light + product(h, w), *const red = blue + product(down, across);
 	const v128_t least = wasm_i16x8_splat(webp ? 14 : -2), most = wasm_i16x8_splat(webp ? 237 : 257), middle = wasm_i16x8_const_splat(128);
-	int found = 0;
+	unsigned found = 0;
 	for (int y = 0; y < down; y += step)
-		for (int x = 0; x < across; x += 8) {
-			const v128_t b = wasm_i16x8_sub(wasm_u16x8_load8x8(blue + y * across + x), middle);
-			const v128_t r = wasm_i16x8_sub(wasm_u16x8_load8x8(red + y * across + x), middle);
-			/* With colors of half the size, every second pixel */
-			const v128_t l = whole ? wasm_u16x8_load8x8(light + y * w + x) : wasm_v128_and(wasm_v128_load(light + 2 * (y * w + x)), wasm_i16x8_const_splat(255));
+	LOOP(writes(y, found) keeps(y >= 0 && y <= down && y % step == 0) lessens(down - y))
+	{
+		/* With colors of half the size, every second row and pixel of the brightness */
+		const uint32_t start = line_start(y, down, across), bright = line_start(whole ? y : 2 * y, h, w);
+		for (int x = 0; x < across; x += 8)
+		LOOP(writes(x, found) keeps(x >= 0 && x <= across && x % 8 == 0) lessens(across - x))
+		{
+			const v128_t b = wasm_i16x8_sub(wasm_u16x8_load8x8(blue + start + x), middle);
+			const v128_t r = wasm_i16x8_sub(wasm_u16x8_load8x8(red + start + x), middle);
+			const v128_t l = whole ? wasm_u16x8_load8x8(light + bright + x) : wasm_v128_and(wasm_v128_load(light + bright + 2 * x), wasm_i16x8_const_splat(255));
 			const v128_t first = wasm_i16x8_add(l, PART(r, webp ? 351 : 359)), third = wasm_i16x8_add(l, PART(b, webp ? 444 : 454));
 			const v128_t second = wasm_i16x8_sub(l, wasm_i16x8_add(PART(b, webp ? 86 : 88), PART(r, webp ? 179 : 183)));
 			const v128_t low = wasm_i16x8_min(wasm_i16x8_min(first, second), third), high = wasm_i16x8_max(wasm_i16x8_max(first, second), third);
 			found += __builtin_popcount(wasm_i16x8_bitmask(wasm_v128_or(wasm_i16x8_lt(low, least), wasm_i16x8_gt(high, most))));
 		}
-	return 25 * found > across * (down / step);
+	}
+	return 25 * found > (unsigned) across * (down / step);
 }
 
 /* Read a still picture, or write an animation. Then `animated` is set. */
