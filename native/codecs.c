@@ -221,7 +221,8 @@ prepare(Image *img, int w, int h, int orientation, int alpha)
 		img->pad_x || img->pad_y) {
 		img->filter = resize_new(w, h, img->width, img->height,
 			orientation, alpha, img->pad_x, img->pad_y, img->kernel);
-		if (!img->filter || !resize_repeats(img->filter))
+		/* The plan for animations has no memory for this either: `areas` in proofs/Rules.lean. */
+		if (!img->filter || (!img->animated && !resize_repeats(img->filter)))
 			return 413;
 		if (orientation >= 5)
 			exchange_sides(img);
