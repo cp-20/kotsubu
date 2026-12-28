@@ -1150,7 +1150,9 @@ PROMISE(
 		lessens(words.end - r.end)
 	)
 	{
-		const Window columns = samples_above(16 * r.start, between(0, 16 * r.end, w), w, out_w);
+		/* From the first changed pixel to the last one */
+		const int from = 16 * r.start + __builtin_ctz(marks[r.start] | 1 << 15), to = 16 * r.end - (__builtin_clz(marks[r.end - 1] | 1) - 16);
+		const Window columns = samples_above(from, between(0, to, w), w, out_w);
 		/* Whole vectors, and not those of the part before */
 		const int x = larger(columns.start & ~3, done), end = between(0, PADDED(columns.end), out_w);
 		if (x >= end)
