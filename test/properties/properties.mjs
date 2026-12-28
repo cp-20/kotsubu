@@ -437,12 +437,15 @@ export const properties = {
                     seen(true);
                 }
                 // As long as all frames have losses, a color stays where nothing changes close to it, and is there again if everything is as it was two frames before. A frame without losses doesn't mix colors, so it can change them.
+                // Where several colors meet, both frames can lose something else of their edge: a change up to eight pixels away gives a block of colors other waves, and a frame that begins elsewhere has other blocks.
                 for (let k = 1; k < stored.length && stored[k - 1].lossy && stored[k].lossy; k++) for (const last of k > 1 ? [k - 1, k - 2] : [0]) {
                     const near = changesNear(wanted[k], wanted[last], w, h, 4), [now, before] = [k, last].map(k => theirs.subarray(k * w * h, (k + 1) * w * h));
                     wanted[k].forEach((p, i) => {
                         if (near[i] || p < 0xff000000 || now[i] === before[i]) return;
-                        const off = Math.max(...video.slice(1).map(weight => Math.abs(weight.reduce((sum, v, b) => sum + v * ((now[i] >>> 8 * b & 255) - (before[i] >>> 8 * b & 255)), 0))));
-                        insist(off <= 0.6 * stepOf(options.quality) + 5, `the pixel (${i % w}, ${Math.floor(i / w)}) of frame ${k} is ${hex(now[i])}, but ${hex(before[i])} in frame ${last}, and nothing around it is different`);
+                        const step = stepOf(options.quality), a = tintOf(now[i]), b = tintOf(before[i]), offs = a.map((v, c) => Math.abs(v - b[c])), most = 0.6 * step + 5;
+                        if (offs.every(off => off <= most)) return;
+                        const apart = apartNear(wanted[k], w, h, i);
+                        insist(offs.every((off, c) => off <= most + Math.min(0.3 * step, apart[c] / 4)), `the pixel (${i % w}, ${Math.floor(i / w)}) of frame ${k} is ${hex(now[i])}, but ${hex(before[i])} in frame ${last}, and nothing around it is different`);
                     });
                 }
                 wanted.forEach((screen, k) => noOldColors(theirs.subarray(k * w * h, (k + 1) * w * h), screen, w, h, stepOf(options.quality) / 2 + 14, k));
@@ -549,6 +552,19 @@ function tintsOf(screen, w, h) {
     const across = w + 1 >> 1, sums = new Float64Array(2 * across * (h + 1 >> 1)), count = new Uint8Array(sums.length >> 1);
     screen.forEach((p, i) => { const g = (Math.floor(i / w) >> 1) * across + (i % w >> 1); count[g]++, video.slice(1).forEach((weight, c) => { sums[2 * g + c] += weight.reduce((sum, v, b) => sum + v * (p >>> 8 * b & 255), 0); }); });
     return sums.map((sum, i) => sum / count[i >> 1]);
+}
+
+/** Both colors of a pixel */
+const tintOf = p => video.slice(1).map(weight => weight.reduce((sum, v, b) => sum + v * (p >>> 8 * b & 255), 0));
+/** How far these are apart among the pixels up to four away, or 0 if some of these are transparent: their colors are borrowed, and have to stay as well. */
+function apartNear(screen, w, h, i) {
+    const x = i % w, y = Math.floor(i / w), found = [];
+    for (let b = Math.max(0, y - 4); b <= Math.min(h - 1, y + 4); b++) for (let a = Math.max(0, x - 4); a <= Math.min(w - 1, x + 4); a++) {
+        const p = screen[b * w + a];
+        if (p < 0x1000000) return [0, 0];
+        found.push(tintOf(p));
+    }
+    return [0, 1].map(c => Math.max(...found.map(v => v[c])) - Math.min(...found.map(v => v[c])));
 }
 
 const cut = (all, size) => Array.from({ length: all.length / size }, (_, i) => all.subarray(i * size, (i + 1) * size));

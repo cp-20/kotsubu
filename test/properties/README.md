@@ -19,8 +19,8 @@ in the memory.
 
 `planted.mjs --past` does the same with 36 mistakes that were really there: [past.mjs](past.mjs) puts back what was repaired
 after version 0.3.0 in readers, writers and animations. On 2026-12-28, one minute on one CPU found 34 of them with one seed,
-and 33 with another. Empty groups that borrow a color across an edge need some minutes of `--only film`. Squares of a JPEG file
-that get brighter because of samples behind white were never found here, only by `native/test/jpeg-writer.c`.
+and 33 with another. Two were never found here. `native/test/readers/trails.mjs` tests empty groups that borrow
+a color across an edge, and `native/test/jpeg-writer.c` squares of a JPEG file that get brighter because of samples behind white.
 **After repairing a mistake that no property found,** add it to past.mjs, and write down the sentence that it breaks instead of
 its picture.
 
