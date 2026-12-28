@@ -122,7 +122,7 @@ const choices = [
   ['Filters of rows. There is a proof for each of them, `png_filtered`.', {
     'png-writer.c': 'pixel_bits sum_of plain_cost best_filter',
   }],
-  ['Where the same pixels may have been before. `look_up` and `equal_pixels` compare them.', {
+  ['Where the same pixels may have been before. `look_up`, `equal_pixels` and `equal_places` compare them.', {
     'vp8l-any.c': 'number_of long_number find_near find_candidates',
   }],
   ['What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`.', {

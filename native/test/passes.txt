@@ -1453,6 +1453,8 @@ vp8l-any.c
     count_tile 2: 4 result + 65536
     effort_for: 65536
     equal_pixels: 128 result + 65536
+    equal_places 1: 16 result + 65536
+    equal_places 2: 128 result + 65536
     fill_costs 1: 0.03125 result + 65536
     fill_costs 2: 4 result + 4096 frames + 65536
     fill_costs 3: 4 result + 4096 frames + 65536

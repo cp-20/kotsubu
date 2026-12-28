@@ -1807,6 +1807,7 @@ PROMISE(
 enum {
 	WORD = 48,                 /* pixels whose bits in a mask are looked at together */
 	WORD_BITS = 56,            /* the same for only one mask */
+	MANY_CHANGES = 8,          /* With more of them, comparing all pixels is faster. */
 	BLOCK = 170 * WORD,
 	WAYS = 1 << 14,            /* more than the pixels of a block and a copy behind it */
 	NEVER = -1,
@@ -1824,11 +1825,16 @@ enum {
 	JOIN_TRY = 32,
 	JOIN_COST = 32,            /* sixteenths of a bit */
 	/* The same for indices, where trying a copy and an index by itself count,
-	 * too. The most for a picture takes about 2.5 ms on an EPYC 9V74. */
+	 * too, and two pixels that are compared count as one. The most for a picture
+	 * takes about 2.5 ms on an EPYC 9V74. */
 	TRY = 96,
 	INDEX_HALVES = 5,
 	WORK_EACH = 320,
 	WORK = 13000000,
+	/* So many indices, or fewer, have the time to look at near places, and for the numbers
+	 * of 16 pixels. For more, the numbers with their changes do nearly the same: the files
+	 * of drawings with 360 x 360 pixels are 0.2 % larger, and take 8 % less time. */
+	FEW_INDICES = 1 << 15,
 	/* Pixels that equal neither neighbor. With more of them, near places save
 	 * less than 1 % for a tenth of the time, */
 	FEW_FRESH = 10000,
@@ -1879,7 +1885,7 @@ typedef struct {
 } Work;
 
 /* How hard to search a block of indices: in the quick way, or with only the last
- * place with the same four pixels, also with that of 16 pixels, or also with the
+ * place with the same four pixels, also with that of more pixels, or also with the
  * near ones. The numbers tell which part of the work each one takes. */
 enum { QUICK, LAST_PLACES, LONG_PLACES, ALL_PLACES };
 static const uint8_t parts[4] = { 0, 7, 12, 16 };
@@ -1892,6 +1898,61 @@ word_at(const uint8_t *mask, size_t i)
 	uint64_t x;
 	memcpy(&x, mask + i / 8, 8);
 	return x;
+}
+
+/* The same as equal_pixels(), also with the mask that tells which pixels equal the left one. Behind equal
+ * pixels, two places go on in the same way if they change at the same pixels, and to the same values. */
+INLINE unsigned
+equal_places(const uint32_t *p, const uint8_t *left, size_t i, size_t j, unsigned most)
+PROMISE(
+	needs(object(p, sizeof(uint32_t) * (i + most + 3)) && object(left, MASK(i + most)) && j < i && i < VP8L_AREA && most >= 1 && most <= LENGTH_MAX)
+	writes()
+	gives(returned <= most)
+)
+{
+	unsigned n = equal_pixels(p, i, j, most < 4 ? most : 4);
+	if (n < 4)
+		return n;
+	while (n < most)
+	LOOP(writes(n) keeps(n >= 4 && n <= most) lessens(most - n))
+	{
+		const unsigned some = most - n < WORD_BITS ? most - n : WORD_BITS;
+		const uint64_t a = word_at(left, i + n) >> (i + n) % 8, b = word_at(left, j + n) >> (j + n) % 8;
+		const unsigned same = __builtin_ctzll((a ^ b) | (uint64_t) 1 << some);
+		uint64_t changed = ~a & (((uint64_t) 1 << same) - 1);
+		if (__builtin_popcountll(changed) > MANY_CHANGES) {
+			const unsigned equal = equal_pixels(p, i + n, j + n, same);
+			if (equal < same)
+				return n + equal;
+			changed = 0;
+		}
+		for (; changed; changed &= changed - 1)
+		LOOP(writes(changed) keeps(changed >> same == 0) lessens(changed))
+		{
+			const unsigned k = __builtin_ctzll(changed);
+			if (p[i + n + k] != p[j + n + k])
+				return n + k;
+		}
+		n += same;
+		if (same < some)
+			break;
+	}
+	return n;
+}
+
+/* A number for a pixel, and for where the next AHEAD ones change. A place with the same one
+ * often goes on for long. */
+enum { AHEAD = 48 };
+INLINE unsigned
+change_number(const uint32_t *p, const uint8_t *left, size_t i)
+PROMISE(
+	needs(object(p, sizeof(uint32_t) * (i + 1)) && object(left, MASK(i)) && i < VP8L_AREA)
+	writes()
+	gives(returned >> LONG_BITS == 0)
+)
+{
+	const uint64_t next = word_at(left, i) >> i % 8 >> 1 & (((uint64_t) 1 << AHEAD) - 1);
+	return (next * 0x9e3779b97f4a7c15u ^ p[i] * (uint64_t) 0xc2b2ae3d27d4eb4fu) >> (64 - LONG_BITS);
 }
 
 /* Find the pixels that are in the cache when a decoder comes to them, however
@@ -2158,7 +2219,7 @@ PROMISE(
 	 * compared again and again. That is rare, so there only is a limit. */
 	uint32_t same = 0, longer = 0, joined = 0;
 	unsigned same_end = 0, longer_end = 0, joined_end = 0, may_join = JOINED * m + LENGTH_MAX, near_end[7] = { 0 }, left_over = *may_compare, tries = 0;
-	const int near_places = !cached && effort >= ALL_PLACES && w > SLANTED, long_places = !cached && effort >= LONG_PLACES;
+	const int few = n <= FEW_INDICES, near_places = !cached && effort >= ALL_PLACES && w > SLANTED, long_places = !cached && effort >= LONG_PLACES;
 	int64_t least = INT64_MAX;
 	cost[0] = 0;
 	for (unsigned at = 0; at < m; at++)
@@ -2207,8 +2268,8 @@ PROMISE(
 		if (run < WHOLE_RUN)
 			step_to(ways, at + 1, 1, price, 0);
 #define COMPARE(from, distance, most) ({ \
-		const unsigned most_ = (most) < left_over ? (most) : left_over, equal_ = most_ ? equal_pixels(values, from, (from) - (distance), most_) : 0; \
-		left_over -= equal_; \
+		const unsigned most_ = (most) < left_over ? (most) : left_over, equal_ = most_ ? equal_places(values, left, from, (from) - (distance), most_) : 0; \
+		left_over -= cached ? equal_ : equal_ / 2; \
 		equal_; \
 	})
 #define COPY_TO(pixels, price, distance) ({ \
@@ -2228,7 +2289,7 @@ PROMISE(
 				const int known_end = distance == joined && at + run < joined_end;
 				int longer_than_run = known_end && arrived;
 				if (!known_end && may_join >= LENGTH_MAX + JOIN_TRY && v == any_at(&values[i - distance]) && any_at(&values[i + run]) == any_at(&values[i + run - distance])) {
-					const unsigned equal = equal_pixels(values, i, i - distance, most);
+					const unsigned equal = equal_places(values, left, i, i - distance, most);
 					may_join -= equal + JOIN_TRY;
 					joined = distance, joined_end = at + equal;
 					longer_than_run = equal > run;
@@ -2260,7 +2321,7 @@ PROMISE(
 		}
 		if (long_places && run < LONG && i + LONG <= n) {
 			tries++;
-			const uint32_t distance = look_up(values, ways->longs, long_number(values + i), i, n);
+			const uint32_t distance = look_up(values, ways->longs, few ? long_number(values + i) : change_number(values, left, i), i, n);
 			const int known_end = distance == longer && at + 4 <= longer_end;
 			if (distance && (!known_end || arrived)) {
 				if (!known_end)
@@ -2523,7 +2584,7 @@ PROMISE(
 	*work = (Work) {
 		/* With a cache, the picture isn't large. */
 		.left_over = d->t.each == 1 ? work_for(n, fresh) : COMPARED * (unsigned) (n < CAREFUL ? n : CAREFUL),
-		.most = fresh <= FEW_FRESH ? ALL_PLACES : LONG_PLACES, .fresh = fresh,
+		.most = n <= FEW_INDICES && fresh <= FEW_FRESH ? ALL_PLACES : LONG_PLACES, .fresh = fresh,
 		/* This is about what drawings take. The first blocks soon outweigh it. */
 		.seen = 1000, .spent = 650 * 1000,
 	};

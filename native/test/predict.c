@@ -197,6 +197,25 @@ check_equal(void)
 	runs++;
 }
 
+/* The same with runs of equal pixels, and the mask that tells where they are */
+static void
+check_equal_runs(void)
+{
+	const unsigned most = 1 + some(some(4) ? 300 : 4096), distance = 1 + some(some(2) ? 20 : 300), i = distance + some(20), same = some(most + 3), often = 1 + some(100);
+	const size_t n = i + most + 3;
+	uint32_t *const p = malloc(sizeof(uint32_t) * n);
+	uint8_t *const left = malloc(MASK(n));
+	for (size_t k = 0; k < n; k++)
+		p[k] = k < i || k > i + same ? (k && some(often) ? p[k - 1] : (uint32_t) some(3)) : k < i + same ? p[k - distance] : p[k - distance] ^ 1u << some(32);
+	compare_pixels(p, n, 1, left);
+	const unsigned got = equal_places(p, left, i, i - distance, most), want = same < most ? same : most;
+	if (got != want)
+		fail("%u equal pixels in runs instead of %u", got, want);
+	free(left);
+	free(p);
+	runs++;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -207,6 +226,7 @@ main(int argc, char **argv)
 		check_related();
 		check_green();
 		check_equal();
+		check_equal_runs();
 	}
 	printf("predict: %ld tiles, %ld rows without green, %ld runs of pixels\n", tiles, rows_of_pixels, runs);
 	return finish();
