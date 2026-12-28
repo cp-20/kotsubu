@@ -14,6 +14,7 @@ import { tiffKinds, tiffOf } from "./tiffs.mjs";
 import { canvas, grounds, scenes } from "./turns.mjs";
 import { padded } from "../screens.mjs";
 import { insist, readWebp } from "./webp.mjs";
+import { compareScreen } from "../../native/test/readers/loss.mjs";
 
 const hex = p => (p >>> 0).toString(16).padStart(8, "0");
 function same(found, wanted, w, what) {
@@ -541,6 +542,31 @@ export const properties = {
                 });
                 const most = (options.quality ?? 90) >= 80 ? 8 : 30;
                 insist(off / screen.length < most + 0.5 * rough / screen.length, `the brightness of frame ${k} is off by ${(off / screen.length).toFixed(1)}`);
+            });
+        },
+    },
+    /** Few pixels change in a small picture whose neighbors have very different colors. Decoders mix these after a frame with losses, so the next frame has to paint more than the change, and never a part of 2 × 2 pixels that
+     *  share a color. The definition of a right result counts for each screen (rule 2 in native/test/readers/loss.mjs). The films only compare colors where nothing changes nearby, and else the mean brightness. */
+    touched: {
+        weight: 3,
+        make(random) {
+            const { one, often, some, between } = random, w = between(6, 20), h = between(6, 20), slope = [some(12), some(12)], how = one(["random", "slope", "columns"]), grain = some(2 ** 30), rgb = (r, g, b) => 0xff000000 + r + (g << 8) + (b << 16);
+            const pair = one([(d, f) => f ? rgb(d + 130, d, 230 - d) : rgb(d, d + 130, d + 120), (d, f) => f ? rgb(231, d, d + 32) : rgb(50, d + 100, d + 130), (d, f) => f ? rgb(25, d, d + 10) : rgb(d + 20, d + 32, 55), (d, f) => f ? rgb(29, 60 + d, 85 + d) : rgb(2 * d, 130, 57)]);
+            const first = Uint32Array.from({ length: w * h }, (_, i) => { const x = i % w, y = Math.floor(i / w), n = Math.imul(i + grain, 2654435761) >>> 0; return how === "random" ? pair(n % 110, n >>> 20 & 1) : pair(how === "slope" ? (x * slope[0] + y * slope[1]) % 110 : n % 110, x & 1); });
+            const frames = [first];
+            for (let k = between(1, 3); k > 0; k--) {
+                const pixels = frames.at(-1).slice(), line = often(30), across = line ? one([1, w]) : between(1, 3), down = line ? across === w ? 1 : h : between(1, 3), x0 = some(w - across + 1), y0 = some(h - down + 1), color = one([0xfff9f7f5, 0xff000000, rgb(248, 60 + some(80), 0)]);
+                for (let y = y0; y < y0 + down; y++) pixels.fill(color, y * w + x0, y * w + x0 + across);
+                frames.push(pixels);
+            }
+            return { w, h, frames: frames.map(pixels => ({ x: 0, y: 0, w, h, time: 20, gone: 0, blend: false, pixels })), plays: 0, source: one([{ kind: "png" }, { kind: "gif" }, { kind: "gif", shared: true }]), options: { quality: one([95, 90, 90, 85, 80]) } };
+        },
+        async holds(example, engine) {
+            const { w, h, source, options, frames } = example, theirs = await other(engine.convert(fileOf(example, source, engine), options).data, false, true);
+            screensOf(example).forEach((screen, k) => {
+                if (screen.some(p => p < 0xff000000)) return; // A smaller example can have transparent pixels.
+                const values = Float64Array.from({ length: 3 * w * h }, (_, i) => theirs[k * w * h + Math.floor(i / 3)] >>> 8 * (i % 3) & 255), { need } = compareScreen({ w, h, pixels: Buffer.from(Uint32Array.from(screen).buffer) }, values, options.quality ?? 90);
+                insist(need <= 1, `screen ${k} of ${frames.length} takes ${need.toFixed(2)} times what may be lost`);
             });
         },
     },

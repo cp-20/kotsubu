@@ -1,4 +1,20 @@
 // The smallest examples of real mistakes: [PROPERTY, EXAMPLE], as run.mjs prints them. Each search begins with these.
+import { textOf } from "./shrink.mjs";
+
+/** A recording of a timeline: bars of two very different colors in turn, and a white playhead of one column that appears between them */
+function timeline() {
+    const w = 160, h = 80, center = h / 2, left = 88, top = center - 12, first = [];
+    let seed = 457;
+    const some = n => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) * n / 2 ** 32 | 0, rgb = (r, g, b) => (0xff000000 | b << 16 | g << 8 | r) >>> 0;
+    const heights = Array.from({ length: w }, () => 0.32 + some(650) / 1000);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const level = Math.abs(y - center) / (h / 2 - 5), bar = x > 4 && x < w - 5 && y >= 5 && y < h - 5 && heights[x] > level, i = bar ? Math.floor(level * 90) + some(23) : 0;
+        first.push(!bar || x % 8 === 0 ? rgb(21, 28, 45) : x % 2 ? rgb(60, 110 + i, 195) : rgb(193, 30 + i, 60));
+    }
+    const frame = { x: 0, y: 0, w, h, time: 20, gone: 0, blend: false }, line = first.map((c, i) => i % w === left && i >= top * w && i < (top + 25) * w ? 0xffffffff : c);
+    return { w, h, frames: [first, line].map(pixels => ({ ...frame, pixels: textOf(pixels) })), plays: 0, source: { kind: "gif", shared: true }, options: {} };
+}
+
 export default [
     // The only transparent pixel is the first one, in a drawing with predictions.
     ["exact", { w: 3, h: 86, frames: [{ x: 0, y: 0, w: 3, h: 86, pixels: "0 ff010101+10101*255 ff000000 ff010101" }], source: { kind: "png" }, options: { quality: 100 } }],
@@ -25,4 +41,9 @@ export default [
     ["lossy", {w: 29, h: 2, frames: [{x: 0, y: 0, w: 29, h: 2, pixels: "12a79b9 12c7bbd ff2e7dc0 ff317fc3 ff3382c5 ff3583c8 13686cb 13887ce 13a89d1 13d8bd4 ff3e8ed8 ff408fda ff4291de ff4493e1 14795e4 14898e7 14b9ae9 14d9bed ff4e9eef ff509ff3 ff52a2f5 ff54a3f9 156a6fb 159a7ff 15aaa02 15dab04 ff61b00b*3 12a7aba ff2d7dbd ff2f7fbf ff3080c3 ff3283c5 13484c9 13786cb 13988ce 13a8bd2 ff3d8dd5 ff3e8fd7 ff4190db ff4292de 14495e0 14697e3 14899e7 14b9aea ff4d9ded ff4e9fef ff51a0f2 ff53a2f6 154a4f9 156a7fc 158a9ff 15aaa01 ff61b00b ff5faf08 ff61b00b*2"}], source: {kind: "png"}, options: {}}],
     // The first frame has no equal neighbors, so all are reduced by areas. The fourth one has only equal ones, and there the frames become brightness and colors. The last one has a white row in every three: it's gray, not black.
     ["film", { w: 30, h: 24, frames: [{ x: 0, y: 0, w: 30, h: 24, time: 20, gone: 0, blend: false, pixels: "ff102030+f0f1*80 ff102030+f0f1*80 ff102030+f0f1*80 ff102030+f0f1*80 ff102030+f0f1*80 ff102030+f0f1*80 ff102030+f0f1*80 ff102030+f0f1*80 ff102030+f0f1*80" }, { x: 0, y: 0, w: 30, h: 24, time: 20, gone: 0, blend: false, pixels: "ff808080*720" }, { x: 0, y: 0, w: 30, h: 24, time: 20, gone: 0, blend: false, pixels: "ff808080*720" }, { x: 0, y: 0, w: 30, h: 24, time: 20, gone: 0, blend: false, pixels: "ff808080*720" }, { x: 0, y: 0, w: 30, h: 24, time: 20, gone: 0, blend: false, pixels: "ff000000*30 ffffffff*30 ff000000*60 ffffffff*30 ff000000*60 ffffffff*30 ff000000*60 ffffffff*30 ff000000*60 ffffffff*30 ff000000*60 ffffffff*30 ff000000*60 ffffffff*30 ff000000*60 ffffffff*30 ff000000*30" }], plays: 0, source: { kind: "gif", shared: true }, options: { width: 10 } }],
+    // One change next to 2 × 2 pixels that a frame with losses has mixed: all four of them have to get their own colors again, or none.
+    ["touched", {w: 5, h: 14, frames: [{x: 0, y: 0, w: 5, h: 14, time: 20, gone: 0, blend: false, pixels: "ffe20486 ffe5ef6d ffd21496 ffd70f91 ff828c0a ffac3abc ffb135b7 ffa8b230 ffbdc745 ffa640c2 ff7a8402 ff7b6bed ff8066e8 ff858f0d ff808a08 ffc81ea0 ffabb533 ffb82eb0 ffbd29ab ffb6c03e ff7a8402 ff7d69eb ffdce664 ffd7e15f ffe00688 ff949e1c ffcf1799 ffba2cae ff9fa927 ffb4be3c ff9452d4 ffc5cf4d ff8462e4 ff895ddf ffd0da58 ffcc1a9c ffd11597 ff889210 ff9da725 ffc620a2 ffaeb836 ff9b4bcd ffa046c8 ffd3dd5b ffced856 ff7a6cee ff8b9513 ffd80e90 ffdd098b ff96a01e ffb234b6 ffb72fb1 ffbcc644 ffb7c13f ff9254d6 ffe2ec6a ff8165e7 ffda0c8e ff7f8907 ff7a8402 ffb432b4 ffa5af2d ffa0aa28 ffa93dbf ffb0ba38 ff7e68ea ff8363e5 ff7a8402*3"}, {x: 0, y: 0, w: 5, h: 14, time: 20, gone: 0, blend: false, pixels: "ffe20486 ffe5ef6d ffd21496 ffd70f91 ff828c0a ffac3abc ffb135b7 ffa8b230 ffbdc745 ffa640c2 ff000000*60"}], plays: 0, source: {kind: "png"}, options: {}}],
+    ["touched", {w: 4, h: 1, frames: [{x: 0, y: 0, w: 4, h: 1, time: 20, gone: 0, blend: false, pixels: "0*2 ff8c9614 ffcd199b"}, {x: 0, y: 0, w: 4, h: 1, time: 20, gone: 0, blend: false, pixels: "ff000000*2 ff8c9614 ffcd199b"}], plays: 0, source: {kind: "png"}, options: {quality: 85}}],
+    // The colors next to the playhead changed by up to 97 levels, and only in a part of their 2 × 2 pixels.
+    ["touched", timeline()],
 ];

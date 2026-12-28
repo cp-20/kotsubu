@@ -111,8 +111,8 @@ PROMISE(
 /* Update what is on the screen from a canvas with h rows, which has changed only in this rectangle, and
  * mark in its rows what changed on the screen. A change that nobody sees with this step of waves is left out.
  * Pixels with marks in `mixed` show a frame with losses. There, 2 × 2 pixels share a color, so all of them get marks if one changes.
- * And decoders mix it with those around it, so where a color changes visibly, the pixels next to it get marks, too. Without `mixed`,
- * that can be any pixel.
+ * And decoders mix it with those around it, so where a color changes visibly, all pixels of the eight groups around it get marks, too: with only some
+ * of a group, right colors would be next to mixed ones. Without `mixed`, that can be any pixel.
  * Transparent pixels of the canvas have to be zero, as all functions here and those of GIF files leave them. Otherwise,
  * colors that nobody sees would count as changes.
  * Returns the smallest rectangle with all marks. `differs` has marks for at least the pixels of the canvas that

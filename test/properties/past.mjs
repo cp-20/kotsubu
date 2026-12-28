@@ -4,6 +4,7 @@ const pixels = "tiff-pixels.c", tags = "tiff-tags.c", webp = "webp.c";
 const associated = "((t)->alpha == TIFF_ASSOCIATED && ((t)->colors == TIFF_GRAY || (t)->colors == TIFF_RGB))";
 /** These have an example of their own in examples.mjs, so the search has to find them with it, before any random one. When a limit gets looser, an example can lose its use, and nobody would notice. */
 export const fixed = [
+    "animation: a changed color reaches only a part of the next 2 × 2 pixels",
     "animation: planes choose their filter from another frame than the first one", "animation: planes forget what the frames before them left out",
 ];
 
@@ -55,6 +56,7 @@ export default [
         ["shrink.c", "/* How far the brightness or a color of four changes goes at most */\n", "INLINE vec light_of(Change c) { return video_of(c, PAIR16(802, 2104), PAIR16(4130, 0)); }\nINLINE vec tints_only(Change c) { return wasm_i32x4_max(video_of(c, PAIR16(3598, -1214), PAIR16(-2384, 0)), video_of(c, PAIR16(-585, 3598), PAIR16(-3013, 0))); }\n/* How far the brightness or a color of four changes goes at most */\n"]],
     ["animation: colors have 16 levels at each quality", "shrink.c", "after 1da3cce00", "s->step <= FINE_STEP ? 4 : s->step <= USUAL_STEP ? 8 : 16", "16"],
     ["animation: stripes of a GIF file appear without notice", "gif-planes.c", "e37a8ab3f", "wasm_v128_or(wide, wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums)))", "wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums))"],
+    ["animation: a changed color reaches only a part of the next 2 × 2 pixels", "shrink.c", "after 8782ccbfa", "across = beside | (beside >> 1 & 0x5555) | (beside << 1 & 0xaaaa);", "across = beside;"],
     ["animation: planes choose their filter from another frame than the first one", "gif.c", "after 33f8d6f21", "img->height, d->grid);\n\td->video", "img->height, indices_have_runs(g));\n\td->video"],
     ["animation: planes forget what the frames before them left out", "gif.c", "after 33f8d6f21", "\tif (shown)\n", "\tif (0 && shown)\n"],
     ["animation: the result has the background color of the source", webp, "1b0a5a178", "\"ANIM\", ANIM_CHUNK_SIZE), 0);", "\"ANIM\", ANIM_CHUNK_SIZE), past_background);", [webp, "\n#include \"webp-choice.h\"", "\n#include \"webp-choice.h\"\nextern uint32_t past_background;"],

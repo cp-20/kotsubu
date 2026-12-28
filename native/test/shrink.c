@@ -144,14 +144,14 @@ other_tint(const uint32_t *old, const uint32_t *now, int w, int h, int x, int y,
 }
 
 /* The marks for a new screen: pixels that differ. With a mark in `mixed`, also those of a group of 2 × 2 that changes and
- * had different colors, and those next to one whose color changes visibly. Returns the rectangle around them. */
+ * had different colors, and those of the eight groups around one whose color changes visibly. Returns the rectangle around them. */
 static Rect
 mark_seen(uint16_t *marks, const uint32_t *old, const uint32_t *now, const uint16_t *mixed, int w, int h, int step)
 {
 	Rect r = { 0 };
 	memset(marks, 0, 2 * MARK_WORDS(w) * h);
 	for (int i = 0; i < 9 * w * h; i++) {
-		const int x = i / 9 % w, y = i / 9 / w, column = x + i % 3 - 1, row = y + i % 9 / 3 - 1;
+		const int x = i / 9 % w, y = i / 9 / w, column = (x & ~1) + 2 * (i % 3 - 1), row = (y & ~1) + 2 * (i % 9 / 3 - 1);
 		if (column < 0 || column >= w || row < 0 || row >= h)
 			continue;
 		const int word = y * MARK_WORDS(w) + (x >> 4), mixes = !mixed || mixed[word] >> (x & 15) & 1;
@@ -167,7 +167,7 @@ mark_seen(uint16_t *marks, const uint32_t *old, const uint32_t *now, const uint1
 static int
 same_marks(const uint16_t *marked, const uint16_t *want, int w, int h, Rect r)
 {
-	const int words = MARK_WORDS(w), top = r.y < 2 ? 0 : (r.y & ~1) - 1, bottom = smaller(h, ((r.y + r.h + 1) & ~1) + 1);
+	const int words = MARK_WORDS(w), top = r.y < 2 ? 0 : (r.y & ~1) - 2, bottom = smaller(h, ((r.y + r.h + 1) & ~1) + 2);
 	return !memcmp(marked + top * words, want + top * words, 2 * words * (bottom - top));
 }
 

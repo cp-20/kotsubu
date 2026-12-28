@@ -613,8 +613,8 @@ mixed_word(const uint16_t *mixed, uint32_t at)
 	return mixed ? mixed[at] : 0xffff;
 }
 
-/* A changed color reaches one more pixel on each side of its group. If they show a frame with losses, add marks for that around the rows
- * from y on. `room` has the columns of the pixels in it, with a zero before and behind them. `above` is the same for the
+/* A changed color reaches one more pixel on each side of its group. If the groups there show a frame with losses, add marks for all of their pixels, around
+ * the rows from y on. `room` has the columns of the pixels in it, with a zero before and behind them. `above` is the same for the
  * rows above, and then for these. */
 static void
 spread_tints(uint16_t *marks, const uint16_t *mixed, int w, int h, int y, const uint16_t *room, uint16_t *above)
@@ -628,30 +628,37 @@ PROMISE(
 {
 	const int words = MARK_WORDS(w);
 	const uint16_t *const tints = room + 1;
-	const uint32_t upper = line_start(y, h, words), lower = y + 1 < h ? line_start(y + 1, h, words) : upper, before = y ? line_start(y - 1, h, words) : upper;
+	const uint32_t upper = line_start(y, h, words), lower = y + 1 < h ? line_start(y + 1, h, words) : upper;
+	const uint32_t before = y ? line_start(y - 1, h, words) : upper, first = y ? line_start(y - 2, h, words) : upper;
 	for (int i = 0; words >= 8 && i < words; i += 8)
 	LOOP(writes(i, whole(marks), whole(above)) keeps(i >= 0 && i <= words + 7) lessens(words + 7 - i))
 	{
 		/* The last eight can include some again, which changes nothing. */
 		const int at = i + 8 <= words ? i : words - 8;
 		const vec here = wasm_v128_load(tints + at), left = wasm_u16x8_shr(wasm_v128_load(tints + at - 1), 15), right = wasm_i16x8_shl(wasm_v128_load(tints + at + 1), 15);
-		const vec across = wasm_v128_or(wasm_v128_or(here, wasm_v128_or(left, right)), wasm_v128_or(wasm_u16x8_shr(here, 1), wasm_i16x8_shl(here, 1)));
+		const vec beside = wasm_v128_or(wasm_v128_or(here, wasm_v128_or(left, right)), wasm_v128_or(wasm_u16x8_shr(here, 1), wasm_i16x8_shl(here, 1)));
+		const vec across = wasm_v128_or(wasm_v128_and(wasm_u16x8_shr(beside, 1), SPLAT16(0x5555)), wasm_v128_or(beside, wasm_v128_and(wasm_i16x8_shl(beside, 1), SPLAT16(0xaaaa))));
+		const vec both = wasm_v128_or(across, wasm_v128_load(above + at));
+		add_marks(marks + first + at, wasm_v128_and(across, mixed_from(mixed, first + at)));
 		add_marks(marks + before + at, wasm_v128_and(across, mixed_from(mixed, before + at)));
-		add_marks(marks + upper + at, wasm_v128_and(wasm_v128_or(across, wasm_v128_load(above + at)), mixed_from(mixed, upper + at)));
-		add_marks(marks + lower + at, wasm_v128_and(across, mixed_from(mixed, lower + at)));
+		add_marks(marks + upper + at, wasm_v128_and(both, mixed_from(mixed, upper + at)));
+		add_marks(marks + lower + at, wasm_v128_and(both, mixed_from(mixed, lower + at)));
 		wasm_v128_store(above + at, across);
 	}
 	for (int i = 0; words < 8 && i < words; i++)
 	COUNTS(i, words, whole(marks), whole(above))
 	{
-		const uint16_t across = tints[i] | tints[i] >> 1 | tints[i] << 1 | tints[i - 1] >> 15 | tints[i + 1] << 15;
+		const uint16_t beside = tints[i] | tints[i] >> 1 | tints[i] << 1 | tints[i - 1] >> 15 | tints[i + 1] << 15;
+		const uint16_t across = beside | (beside >> 1 & 0x5555) | (beside << 1 & 0xaaaa);
+		marks[first + i] |= across & mixed_word(mixed, first + i);
 		marks[before + i] |= across & mixed_word(mixed, before + i);
 		marks[upper + i] |= (across | above[i]) & mixed_word(mixed, upper + i);
-		marks[lower + i] |= across & mixed_word(mixed, lower + i);
+		marks[lower + i] |= (across | above[i]) & mixed_word(mixed, lower + i);
 		above[i] = across;
 	}
 	/* There is no pixel behind the last one. */
 	const uint16_t inside = (2u << ((w - 1) & 15)) - 1;
+	marks[first + words - 1] &= inside;
 	marks[before + words - 1] &= inside;
 	marks[upper + words - 1] &= inside;
 	marks[lower + words - 1] &= inside;
@@ -667,7 +674,7 @@ mark_update(const uint8_t *canvas, const uint16_t *differs, const uint16_t *mixe
 	memset(room, 0, 2 * words + 4);
 	memset(above, 0, 2 * words);
 	if (first)
-		memset(marks + line_start(first - 1, h, words), 0, 2 * words);
+		memset(marks + lines_start(first - 2, 2, h, words), 0, 4 * words);
 	const Slack slack = slack_of(step, 4);
 	const Limits limits = limits_of(&slack);
 	/* The rows between which there are marks */
@@ -688,8 +695,8 @@ mark_update(const uint8_t *canvas, const uint16_t *differs, const uint16_t *mixe
 		const unsigned any = update_rows((const uint32_t *) canvas + row, (uint32_t *) screen + row, differs ? differs + word : NULL, w, rows, start, end, &limits, mixed ? mixed + word : NULL, marks + word, tints);
 		if (any) {
 			if (top == h)
-				top = y ? y - 1 : 0;
-			bottom = between(0, y + 3, h);
+				top = y ? y - 2 : 0;
+			bottom = between(0, y + 4, h);
 		}
 		unlike |= any;
 		const unsigned tinted = any >> 16 & 255;
@@ -698,10 +705,13 @@ mark_update(const uint8_t *canvas, const uint16_t *differs, const uint16_t *mixe
 		reached = tinted;
 	}
 	if (y < h) {
-		const uint32_t next = line_start(y, h, words);
+		const uint32_t next = line_start(y, h, words), last = y + 1 < h ? line_start(y + 1, h, words) : next;
 		for (int i = 0; i < words; i++)
 		COUNTS(i, words, whole(marks))
+		{
 			marks[next + i] = above[i] & mixed_word(mixed, next + i);
+			marks[last + i] = above[i] & mixed_word(mixed, last + i);
+		}
 	}
 	*clear = (unlike & NEW_CLEAR) != 0;
 	if (top >= bottom)
