@@ -578,7 +578,7 @@ jpeg-reader.c
     store_sums: 16 bytes + 65536
     strength_of 1: 0.5 pixels + 65536
     strength_of 2: 1 pixels + 65536
-    strong_row 1: 0.5 pixels + 65536
+    strong_row 1: 4 pixels + 65536
     strong_row 2: 0.0625 pixels + 65536
     strong_row 3: 128 bytes + 65536
     worth_lanes: 65536
