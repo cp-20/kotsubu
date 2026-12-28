@@ -1705,11 +1705,11 @@ PROMISE(
 
 /* These three return 0 if memory runs out. */
 static int
-allocate_tables(Strips *s, int pad_x, int pad_y)
+allocate_tables(Strips *s, int pad_x, int pad_y, int lobes)
 PROMISE(
 	needs(object(s, sizeof(Strips)) && s->w >= 1 && s->w <= MOST_SAMPLES && s->h >= 1 && s->h <= MOST_SAMPLES)
 	needs(s->out_w >= 1 && s->out_w <= MOST_SAMPLES && s->out_h >= 1 && s->out_h <= MOST_SAMPLES)
-	needs(pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7)
+	needs(pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7 && (lobes == 2 || lobes == 3))
 	writes(s->block, s->blocks, s->down, s->column_pairs, s->row_pairs, s->count, s->room, pointer(s->columns), pointer(s->rows), heap)
 	gives(returned ? STRIPS_SIZES(s) && STRIPS_COLUMNS(s) && PAIR_TABLE(s->rows, s->out_h, s->row_pairs) : OWNED(s->columns) && OWNED(s->rows))
 	gives(returned || heap_can_fail)
@@ -1721,9 +1721,9 @@ PROMISE(
 	const int w = s->w, h = s->h, out_w = s->out_w, out_h = s->out_h;
 	const PixelBlock block = s->block = resize_block(w, h, out_w, out_h);
 	/* The centers of the new pixels depend on the true extent. */
-	const Lanczos across = even_pairs(blocks_axis(w, out_w, pad_x, block.w, block.one));
+	const Lanczos across = even_pairs(with_lobes(blocks_axis(w, out_w, pad_x, block.w, block.one), lobes));
 	s->blocks = across.from;
-	s->down = blocks_axis(h, out_h, pad_y, block.h, LANCZOS_ONE);
+	s->down = with_lobes(blocks_axis(h, out_h, pad_y, block.h, LANCZOS_ONE), lobes);
 	s->column_pairs = lanczos_table(&across, &columns);
 	s->columns = columns;
 	s->row_pairs = lanczos_table(&s->down, &rows);
@@ -1791,13 +1791,13 @@ PROMISE(
 }
 
 Strips *
-strips_new(int w, int h, int out_w, int out_h, int alpha, int pad_x, int pad_y)
+strips_new(int w, int h, int out_w, int out_h, int alpha, int pad_x, int pad_y, int lobes)
 {
 	Strips *const s = calloc(1, planned_constant(sizeof(*s), PLAN_FILTER));
 	if (!s)
 		return NULL;
 	*s = (Strips) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .alpha = !!alpha };
-	if (allocate_tables(s, pad_x, pad_y) && allocate_groups(s) && allocate_source(s))
+	if (allocate_tables(s, pad_x, pad_y, lobes) && allocate_groups(s) && allocate_source(s))
 		return s;
 	strips_free(s);
 	return NULL;

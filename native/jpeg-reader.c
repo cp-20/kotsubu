@@ -4072,7 +4072,7 @@ PROMISE(
 	/* All of this is always true. */
 	if (!SIDE(x) || !SIDE(y) || product(rows, stride) > planes_bytes(img) - at)
 		return 422;
-	Plane *const p = r->plane[i] = plane_new(x, y, orientation, half, range, i == 2 ? r->plane[1] : NULL, img->planes + at, stride);
+	Plane *const p = r->plane[i] = plane_new(x, y, orientation, half, range, kernel_lobes(img->kernel), i == 2 ? r->plane[1] : NULL, img->planes + at, stride);
 	if (!p)
 		return 413;
 	/* With some more room than necessary, moving the rows is rare. */

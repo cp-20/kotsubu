@@ -50,6 +50,18 @@ lanczos(vec x, const Constants *k)
 #undef ADD
 }
 
+/* Lanczos without its third lobes, which are weak: between 2 and 3 there is only 1/60 of the whole on each side.
+ * The samples between 1 and 2 get that instead, with u^2 (1 - u) / 5. This is zero at 1 and 2, so nothing changes if there
+ * is one source sample for each new one. */
+INLINE vec
+short_kernel(vec x, const Constants *k)
+{
+	const vec zero = wasm_f64x2_const_splat(0), one = wasm_f64x2_const_splat(1);
+	const vec u = wasm_f64x2_pmax(zero, wasm_f64x2_sub(wasm_f64x2_abs(x), one));
+	const vec more = wasm_f64x2_mul(wasm_f64x2_mul(u, u), wasm_f64x2_sub(one, u));
+	return wasm_f64x2_add(lanczos(x, k), wasm_f64x2_mul(more, wasm_f64x2_const_splat(0.2)));
+}
+
 /* All but the complete source samples in a step */
 static Lanczos
 axis_without_whole(int from, int to, int num, int den, double before, int one)
@@ -61,7 +73,7 @@ PROMISE(
 {
 	const double step = (double) num / den;
 	const int divisor = common_divisor(num, den);
-	return (Lanczos) { .from = from, .to = to, .one = one, .step = step, .first = (.5 - before) * step - .5,
+	return (Lanczos) { .from = from, .to = to, .one = one, .lobes = 3, .step = step, .first = (.5 - before) * step - .5,
 		.scale = step > 1 ? step : 1, .period = den / divisor, .shift = num / divisor };
 }
 
@@ -82,10 +94,10 @@ enum { VALUES = 128 };              /* of the kernel, which are kept at a time *
 	needs(object(a, sizeof(*(a))) && AXIS(*(a)) && (i) >= 0 && (i) < (a)->to && (pairs) >= 1 && (pairs) <= MOST_PAIRS) \
 	needs(PAIR_TABLE(table, (a)->to, pairs))
 
-/* Write the kernel's values from x on for n samples, which is an even number.
+/* Write the values of the kernel with so many lobes from x on for n samples, which is an even number.
  * They are step apart, and zero in front of start and from end on. Returns their sum. */
 STEP double
-kernel_values(double x, double step, double start, double end, int n, double *out)
+kernel_values(int lobes, double x, double step, double start, double end, int n, double *out)
 PROMISE(
 	needs(n >= 0 && n <= VALUES && n % 2 == 0 && object(out, VALUES * sizeof(*out)))
 	writes(whole(out))
@@ -102,7 +114,7 @@ PROMISE(
 	)
 	{
 		const vec inside = wasm_v128_and(wasm_f64x2_lt(before, at), wasm_f64x2_lt(at, behind));
-		const vec values = wasm_v128_and(lanczos(at, &constants), inside);
+		const vec values = wasm_v128_and(lobes == 2 ? short_kernel(at, &constants) : lanczos(at, &constants), inside);
 		wasm_v128_store(out + i, values);
 		sum = wasm_f64x2_add(sum, values);
 	}
@@ -152,7 +164,8 @@ PROMISE(
 		if (k < 0 || k >= n)
 			continue;
 		const double x = (j + (end ? -a->lack : a->lack) / 2 - center(a, i)) / a->scale;
-		const double value = x > -3 && x < 3 ? (1 - a->lack) * wasm_f64x2_extract_lane(lanczos(wasm_f64x2_splat(x), &constants), 0) : 0;
+		const vec at = wasm_f64x2_splat(x), kernel = a->lobes == 2 ? short_kernel(at, &constants) : lanczos(at, &constants);
+		const double value = x > -a->lobes && x < a->lobes ? (1 - a->lack) * wasm_f64x2_extract_lane(kernel, 0) : 0;
 		more += value - values[k];
 		values[k] = value;
 	}
@@ -173,11 +186,11 @@ PROMISE(TABLE_OF(a, i, table, pairs) writes(whole(table)))
 	Pair *const out = table + line_start(i, PADDED(a->to), pairs);
 	double values[VALUES];
 	const double step = 1 / a->scale, x = (start - center(a, i)) * step, behind = x + (n - .5) * step;
-	const double before = a->even ? -3 - 1e-9 : -1e9;
+	const double before = a->even ? -a->lobes - 1e-9 : -1e9;
 	const int all = 2 * pairs + 3 & ~3;
 #define SOME_VALUES(j) ({ \
 	const int n_ = all - (j) < VALUES ? all - (j) : VALUES; \
-	const double sum_ = kernel_values(x + (j) * step, step, before, behind, n_, values); \
+	const double sum_ = kernel_values(a->lobes, x + (j) * step, step, before, behind, n_, values); \
 	a->lack > 0 ? sum_ + correct_ends(a, i, start + (j), n_, values) : sum_; })
 	double total = 0;
 	for (int j = 0; j < all; j += VALUES)
@@ -228,7 +241,7 @@ int
 lanczos_table(const Lanczos *a, Pair **out)
 {
 	/* The largest number of samples for a new one */
-	const vec radius = wasm_f64x2_splat(3 * a->scale), from = wasm_f64x2_splat(a->from), one = wasm_f64x2_splat(1);
+	const vec radius = wasm_f64x2_splat(a->lobes * a->scale), from = wasm_f64x2_splat(a->from), one = wasm_f64x2_splat(1);
 	const vec inside = wasm_f64x2_splat(a->lack / 2), last = wasm_f64x2_splat(a->from - 1 - a->lack / 2);
 	vec most = wasm_f64x2_splat(0);
 	for (int i = 0; i < a->to; i += 2)

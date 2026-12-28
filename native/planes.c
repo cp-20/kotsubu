@@ -253,16 +253,18 @@ add_columns(const Plane *p, int pairs, uint8_t *out)
 	writes(whole(out)) \
 )
 
-/* Photos usually become smaller by up to 1.2, 1.5, 2 or 3, and then need these
- * numbers of pairs. A loop with a constant number is faster than the one for any. */
+/* Photos usually become smaller by up to 1.2, 1.5, 2 or 3, and then need 5, 6, 8 or 11
+ * pairs. With the short kernel, 4 and 7 are for up to 1.5 and 3. A loop with a constant number is faster than the one for any. */
 #define COLUMNS_WITH(count) STEP void \
 add_columns_##count(const Plane *p, uint8_t *out) \
 FROM_SUMS(p, p->across.pairs == count, out) \
 { \
 	add_columns(p, count, out); \
 }
+COLUMNS_WITH(4)
 COLUMNS_WITH(5)
 COLUMNS_WITH(6)
+COLUMNS_WITH(7)
 COLUMNS_WITH(8)
 COLUMNS_WITH(11)
 
@@ -517,14 +519,14 @@ static int
 prepare_tables(Plane *p, const Lanczos *across, const Lanczos *down, int mirror, const Plane *like)
 {
 	const int rows = ROW_TWOS(p->h), columns = COLUMN_TWOS(p->w);
-	if (like && !like->copy && like->w == p->w && like->h == p->h && like->from == p->from && like->half == p->half && like->range == p->range &&
+	if (like && !like->copy && like->w == p->w && like->h == p->h && like->from == p->from && like->half == p->half && like->range == p->range && like->lobes == p->lobes &&
 		like->mirror == mirror && like->flip == p->flip && same_side(like->x, p->x) && same_side(like->y, p->y))
 		return copy_twos(&p->down, &like->down, rows) && copy_twos(&p->across, &like->across, columns);
 	return make_twos(&p->down, down, rows, p->flip, 0) && make_twos(&p->across, across, columns, mirror, 1);
 }
 
 Plane *
-plane_new(Side x, Side y, int orientation, int half, enum Range range, const Plane *like, uint8_t *out, int stride)
+plane_new(Side x, Side y, int orientation, int half, enum Range range, int lobes, const Plane *like, uint8_t *out, int stride)
 {
 	Plane *const p = calloc(1, planned_constant(sizeof(*p), PLAN_PLANE));
 	if (!p)
@@ -532,9 +534,9 @@ plane_new(Side x, Side y, int orientation, int half, enum Range range, const Pla
 	/* Orientations 2, 3, 7 and 8 mirror rows, and 3, 4, 6 and 7 columns. */
 	const int mirror = 0x18c >> orientation & 1, flip = 0xd8 >> orientation & 1;
 	half = !!half;
-	const Lanczos across = side_axis(x, half, mirror, range_one(range));
-	const Lanczos down = side_axis(y, half, flip, ONE);
-	*p = (Plane) { .x = x, .y = y, .from = x.from, .w = across.to, .h = down.to, .half = half, .mirror = mirror, .flip = flip,
+	const Lanczos across = with_lobes(side_axis(x, half, mirror, range_one(range)), lobes);
+	const Lanczos down = with_lobes(side_axis(y, half, flip, ONE), lobes);
+	*p = (Plane) { .x = x, .y = y, .from = x.from, .w = across.to, .h = down.to, .lobes = lobes, .half = half, .mirror = mirror, .flip = flip,
 		.turn = orientation >= 5, .range = range, .out = out, .stride = stride };
 	p->copy = range < FROM_BRIGHTNESS && !mirror && across.step == 1 && down.step == 1 && !down.first && x.from == p->w && y.from == p->h;
 	const int ready = p->copy ? !p->turn || (p->lines = calloc(planned_each(8, ROUND_UP(p->w, 8), PLAN_PLANE_LINES(p->w)))) :
@@ -648,8 +650,10 @@ PROMISE(
 	uint8_t *const out = p->out + (p->turn ? first : lines_start(first, 4, all_h, p->stride));
 	switch (p->across.pairs) {
 #define CASE(count) case count: add_columns_##count(p, out); break
+	CASE(4);
 	CASE(5);
 	CASE(6);
+	CASE(7);
 	CASE(8);
 	CASE(11);
 #undef CASE

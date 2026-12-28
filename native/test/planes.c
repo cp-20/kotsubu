@@ -42,13 +42,13 @@ reduce(Plane *p, const uint8_t *src, int w, int h, const char *name)
  * new sample for two pixels. flip: the result starts at the other end of the
  * picture, which can be in the middle of its last sample. */
 static double *
-axis(const Side *s, int from, int to, int half, int flip)
+axis(const Side *s, int from, int to, int half, int flip, int lobes)
 {
 	double *const w = malloc((size_t) from * to * sizeof(double));
 	const double extent = (double) s->before * s->samples / s->per, step = extent / s->after * (half ? 2 : 1);
 	for (int i = 0; i < to; i++) {
 		const double at = (i + 0.5) * step;
-		lanczos_weights(w + i * from, from, (flip ? extent - at : at) - 0.5, step);
+		lanczos_weights(w + i * from, from, (flip ? extent - at : at) - 0.5, step, lobes);
 	}
 	return w;
 }
@@ -67,7 +67,7 @@ in_range(double sample, enum Range range)
 }
 
 static void
-check(Side x, Side y, int half, enum Range range, int orientation)
+check(Side x, Side y, int half, enum Range range, int orientation, int lobes)
 {
 	const enum Kind kind = some(KINDS);
 	const int w = samples(&x, x.before), h = samples(&y, y.before);
@@ -76,8 +76,8 @@ check(Side x, Side y, int half, enum Range range, int orientation)
 	const int turned = orientation >= 5, out_w = turned ? new_h : new_w, out_h = turned ? new_w : new_h;
 	const int block = half ? 8 : 16, stride = (out_w + block - 1) / block * block, rows = (out_h + block - 1) / block * block;
 	char name[200];
-	snprintf(name, sizeof(name), "%dx%d (%dx%d samples) to %dx%d%s, range %d, orientation %d, kind %d",
-		x.before, y.before, w, h, x.after, y.after, half ? " with half the size" : "", range, orientation, kind);
+	snprintf(name, sizeof(name), "%dx%d (%dx%d samples) to %dx%d%s, range %d, orientation %d, %d lobes, kind %d",
+		x.before, y.before, w, h, x.after, y.after, half ? " with half the size" : "", range, orientation, lobes, kind);
 
 	uint8_t *const src = malloc((size_t) w * h), *const out = malloc((size_t) stride * rows);
 	double *const in = malloc((size_t) w * h * sizeof(double));
@@ -92,8 +92,8 @@ check(Side x, Side y, int half, enum Range range, int orientation)
 	other_x.after = change == 5 ? 1 + some(x.after) : x.after;
 	other_y.before += change == 6;
 	Plane *const other = plane_new(other_x, other_y, change == 1 ? 1 + some(8) : orientation, change == 2 ? !half : half,
-		change == 3 ? some(3) : range, NULL, again, change == 1 || change == 2 || change == 5 ? wide & ~15 : stride);
-	Plane *const p = plane_new(x, y, orientation, half, range, other, out, stride);
+		change == 3 ? some(3) : range, change == 7 ? 5 - lobes : lobes, NULL, again, change == 1 || change == 2 || change == 5 ? wide & ~15 : stride);
+	Plane *const p = plane_new(x, y, orientation, half, range, lobes, other, out, stride);
 	reduce(p, src, w, h, name);
 	if (change == 0) {
 		reduce(other, src, w, h, name);
@@ -106,7 +106,7 @@ check(Side x, Side y, int half, enum Range range, int orientation)
 
 	const int mirrored = orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8;
 	const int upside_down = orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7;
-	double *const across = axis(&x, w, new_w, half, mirrored), *const down = axis(&y, h, new_h, half, upside_down);
+	double *const across = axis(&x, w, new_w, half, mirrored, lobes), *const down = axis(&y, h, new_h, half, upside_down, lobes);
 	double *const want = weigh(in, w, h, 1, across, new_w, down, new_h);
 	for (int b = 0; b < rows; b++)
 		for (int a = 0; a < stride; a++) {
@@ -169,7 +169,7 @@ main(int argc, char **argv)
 			x.after = y.after = 1;
 		choose_samples(&x, half);
 		choose_samples(&y, half);
-		check(x, y, half, some(5), some(2) ? 1 : 1 + some(8));
+		check(x, y, half, some(5), some(2) ? 1 : 1 + some(8), 2 + some(2));
 	}
 	printf("planes: %d planes, %d of them reduced, errors up to %.3f (%.3f on average) for JPEG files, and %.3f (%.3f) and %.3f (%.3f) for WebP files\n",
 		n, windows, errors[JPEG_RANGE].most, root_mean_square(&errors[JPEG_RANGE]), errors[WEBP_BRIGHTNESS].most,

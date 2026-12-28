@@ -20,7 +20,22 @@ enum Kernel {
 	/* The same, but a reduction of more than two takes only two samples in
 	 * each direction. This limits the number of new colors at edges. */
 	KERNEL_GRID,
+	/* Like KERNEL_LANCZOS, but shorter, which takes less time. Hardly anybody sees a difference. */
+	KERNEL_SHORT,
 };
+#define HAS_LOBES(kernel) ((kernel) == KERNEL_LANCZOS || (kernel) == KERNEL_SHORT)
+static inline int
+has_lobes(enum Kernel kernel)
+{
+	return HAS_LOBES(kernel);
+}
+/* The number of lobes for a kernel, if it's one of those that have them, or if there are too many rows for its averages */
+static inline int
+kernel_lobes(enum Kernel kernel)
+PROMISE(writes() gives(returned == 2 || returned == 3))
+{
+	return kernel == KERNEL_SHORT ? 2 : 3;
+}
 
 typedef struct Filter {
 	int w, h, out_w, out_h;

@@ -165,6 +165,21 @@ test("all options work together", async () => {
     }
 });
 
+test("a fast reduction looks the same", async () => {
+    // Waves, and edges in all directions
+    const w = 311, h = 207, source = Buffer.alloc(3 * w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++)
+        source[3 * (y * w + x) + c] = 128 + 60 * Math.sin((x + c * y) / (5 + c)) + (Math.hypot(x - 150, y - 100) % 60 < 30 ? 50 : -50);
+    const picture = () => sharp(source, { raw: { width: w, height: h, channels: 3 } });
+    for (const file of [picture().jpeg({ quality: 95 }), picture().webp({ quality: 95 }), picture().webp({ lossless: true })].map(p => p.toBuffer())) for (const [format, quality, width] of [["webp", 95, 200], ["jpeg", 95, 200], ["webp", 100, 110], ["webp", 95, 61]]) {
+        const run = async effort => pixels((await full.convert(await file, { format, quality, width, effort })).data), usual = await run("balanced"), fast = await run("fast");
+        assert.equal(fast.length, usual.length);
+        assert.notDeepEqual(fast, usual);
+        const error = fast.reduce((sum, v, i) => sum + Math.abs(v - usual[i]), 0) / fast.length;
+        assert(error < 3, `${format} ${width}: ${error} levels`);
+    }
+});
+
 test("small PNG files get filters where these save most of the bytes", async () => {
     // 16 colors that repeat in each row, and get brighter to the bottom and maybe to the right. After a filter, most rows are the
     // same. An estimate from some of the rows said the opposite, and then the files had two to nine times as many bytes.

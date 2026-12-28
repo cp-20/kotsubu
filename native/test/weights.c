@@ -36,12 +36,12 @@ following(int i, int to)
 /* Weights are the differences of rounded sums. So the first ones always have
  * the nearest sum to the exact one, and all of them have the sum `one`. */
 static void
-check_lanczos(Lanczos usual, int samples, int side, double before, int even)
+check_lengths(Lanczos usual, int samples, int side, double before, int even)
 {
 	char name[160];
 	const int from = usual.from, to = usual.to, one = usual.one;
 	const double step = usual.step * side;
-	snprintf(name, sizeof(name), "Lanczos, %d samples in blocks of %d to %d, step %f, %.1f in front, sum %d%s", samples, side, to, step, before, one, even ? ", even" : "");
+	snprintf(name, sizeof(name), "%d lobes, %d samples in blocks of %d to %d, step %f, %.1f in front, sum %d%s", usual.lobes, samples, side, to, step, before, one, even ? ", even" : "");
 	const Lanczos axis = even ? even_pairs(usual) : usual;
 	Pair *table;
 	const int pairs = lanczos_table(&axis, &table);
@@ -63,7 +63,7 @@ check_lanczos(Lanczos usual, int samples, int side, double before, int even)
 	for (int i = 0; i < to; i = following(i, to)) {
 		int *const got = gather(table + i * pairs, pairs, from, name), sum = 0, all = 0;
 		double exact = 0;
-		block_weights(want, samples, side, (i + .5 - before) * step - .5, step);
+		block_weights(want, samples, side, (i + .5 - before) * step - .5, step, usual.lobes);
 		for (int j = 0; j < from; j++) {
 			sum += got[j];
 			all += abs(got[j]);
@@ -141,6 +141,14 @@ check_alpha(void)
 			}
 }
 
+/* Both kernels */
+static void
+check_lanczos(Lanczos usual, int samples, int side, double before, int even)
+{
+	check_lengths(usual, samples, side, before, even);
+	check_lengths(with_lobes(usual, 2), samples, side, before, even);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -168,6 +176,6 @@ main(int argc, char **argv)
 		const int all = (from + per - 1) / per;
 		check_lanczos(lanczos_axis(all, color ? (to + 1) / 2 : to, from * (1 + color), per * to, before, (int[]) { ONE, 14071, 14392, 19077, 18651 }[some(5)]), all, 1, before, 0);
 	}
-	printf("weights: %d tables, sums up to %.5f wrong, absolute weights up to %.3f times as large\n", 4 * n, errors.most, absolute);
+	printf("weights: %d tables, sums up to %.5f wrong, absolute weights up to %.3f times as large\n", 7 * n, errors.most, absolute);
 	return finish();
 }

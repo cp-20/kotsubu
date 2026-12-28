@@ -348,7 +348,7 @@ PROMISE(
 }
 
 int
-webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int orientation, enum PlanesFor use, uint8_t *out)
+webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int orientation, enum PlanesFor use, int lobes, uint8_t *out)
 {
 	const int turned = orientation >= 5, stride = vp8_stride(turned ? h : w), rows = vp8_rows(turned ? w : h);
 	const int half = use == FOR_WEBP, color_stride = half ? stride / 2 : stride;
@@ -357,9 +357,9 @@ webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int or
 	half_planes(rows, stride);
 	const Side x = { p->w, w, 1, 1, p->w }, y = { p->h, h, 1, 1, p->h };
 	const Side color_x = { p->w, w, 1, 2, COLOR_ROWS(p->w) }, color_y = { p->h, h, 1, 2, COLOR_ROWS(p->h) };
-	Plane *const light = plane_new(x, y, orientation, 0, use == FOR_JPEG ? FROM_BRIGHTNESS : JPEG_RANGE, NULL, out, stride);
-	Plane *const blue = plane_new(color_x, color_y, orientation, half, range, NULL, out + size, color_stride);
-	Plane *const red = plane_new(color_x, color_y, orientation, half, range, blue, out + size + color_size, color_stride);
+	Plane *const light = plane_new(x, y, orientation, 0, use == FOR_JPEG ? FROM_BRIGHTNESS : JPEG_RANGE, lobes, NULL, out, stride);
+	Plane *const blue = plane_new(color_x, color_y, orientation, half, range, lobes, NULL, out + size, color_stride);
+	Plane *const red = plane_new(color_x, color_y, orientation, half, range, lobes, blue, out + size + color_size, color_stride);
 	const int status = light && blue && red ? read_planes(file, p, is_much_smaller(p->w, w) && is_much_smaller(p->h, h), light, blue, red) : 413;
 	plane_free(light);
 	plane_free(blue);

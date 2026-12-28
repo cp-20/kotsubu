@@ -1310,7 +1310,7 @@ PROMISE(
 		return 1;
 	if (!(f->line = malloc(planned(STRIPS_LINE(out_w), PLAN_LINE(out_w)))))
 		return 0;
-	if (kernel != KERNEL_LANCZOS && w == 2 * out_w && h == 2 * out_h) {
+	if (!has_lobes(kernel) && w == 2 * out_w && h == 2 * out_h) {
 		f->way = WAY_HALF;
 		return !!(f->held = malloc(planned(4 * w, PLAN_HELD(w))));
 	}
@@ -1334,7 +1334,7 @@ resize_new(int w, int h, int out_w, int out_h, int orientation, int alpha, int p
 	*f = (Filter) { .w = w, .h = h, .out_w = out_w, .out_h = out_h, .orientation = orientation, .alpha = !!alpha,
 		.above = { 0, w }, .below = { 0, out_w } };
 	if (!allocate(f, pad_x, pad_y, kernel) ||
-			(f->way == WAY_LANCZOS && !(f->strips = strips_new(w, h, out_w, out_h, f->alpha, pad_x, pad_y)))) {
+			(f->way == WAY_LANCZOS && !(f->strips = strips_new(w, h, out_w, out_h, f->alpha, pad_x, pad_y, kernel_lobes(kernel))))) {
 		resize_free(f);
 		return NULL;
 	}

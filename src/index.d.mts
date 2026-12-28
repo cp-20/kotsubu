@@ -16,7 +16,7 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
     format?: F;
     /** 1–100, default 90. WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes. PNG ignores quality. */
     quality?: number;
-    /** Time against bytes, for about the same look. Default "balanced". */
+    /** Time against bytes, for about the same look. "fast" also takes a shorter filter to make pictures smaller. Default "balanced". */
     effort?: "fast" | "balanced" | "small";
     /** Thin colored lines and edges against time and bytes. Default "auto": this follows from the format and the quality. */
     colors?: "auto" | "simple" | "fine";

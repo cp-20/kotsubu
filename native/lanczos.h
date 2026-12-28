@@ -1,4 +1,4 @@
-/* Weights of the Lanczos kernel with three lobes, for reductions */
+/* Weights of the Lanczos kernel with three lobes, for reductions, and of a shorter one that takes less time */
 #pragma once
 #include <math.h>
 #include <stdint.h>
@@ -45,6 +45,7 @@ typedef struct {
 typedef struct {
 	int from, to;              /* numbers of samples in the source and the result */
 	int one;                   /* the sum of the weights of a new sample */
+	int lobes;                 /* The kernel ends so many new samples away: three for Lanczos, two for the short one. */
 	int even;                  /* all samples have the same number of pairs, one behind the other from an even sample on */
 	double first, step;        /* the center of the first new sample, and from there to the next */
 	double scale;              /* source samples per new one, but at least one */
@@ -55,7 +56,8 @@ typedef struct {
 
 /* What the proofs have to know about it */
 #define AXIS(a) ((a).from >= 1 && (a).from <= MOST_SAMPLES && (a).to >= 1 && (a).to <= MOST_SAMPLES && \
-	(a).period >= 1 && (a).shift >= 0 && (a).lack >= 0 && (a).lack < 1 && (a).whole >= 0 && (a).whole <= (a).from / 2)
+	(a).period >= 1 && (a).shift >= 0 && (a).lack >= 0 && (a).lack < 1 && (a).whole >= 0 && (a).whole <= (a).from / 2 && \
+	((a).lobes == 2 || (a).lobes == 3))
 
 /* Samples from start on. The one at the end isn't one of them. */
 typedef struct {
@@ -150,7 +152,7 @@ PROMISE(
 )
 {
 	/* The middle of a block that lacks a part is further inside. */
-	const double start = center(a, i) - 3 * a->scale, end = center(a, i) + 3 * a->scale, inside = a->lack / 2;
+	const double start = center(a, i) - a->lobes * a->scale, end = center(a, i) + a->lobes * a->scale, inside = a->lack / 2;
 	Window w = limited_window(start < inside ? 0 : ceil(start), end > a->from - 1 - inside ? a->from : floor(end) + 1, a->from, 2 * pairs);
 	if (a->even) {
 		const int last = (a->from + 1 & ~1) - 2 * pairs, start = w.start & ~1;
@@ -189,6 +191,14 @@ even_pairs(Lanczos a)
 	a.even = 1;
 	a.period *= times;
 	a.shift *= times;
+	return a;
+}
+
+/* The same with another number of lobes, 2 or 3 */
+static inline Lanczos
+with_lobes(Lanczos a, int lobes)
+{
+	a.lobes = lobes;
 	return a;
 }
 

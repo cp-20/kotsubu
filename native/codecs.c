@@ -247,7 +247,7 @@ from_pixels(Image *img, int w, int h, int orientation, int alpha)
 		return 0;
 	}
 	const size_t pixels = product(w, h);
-	if (!img->kernel && (has_runs(img->scratch, pixels, 75) || palette_art(img->scratch, pixels)))
+	if (has_lobes(img->kernel) && (has_runs(img->scratch, pixels, 75) || palette_art(img->scratch, pixels)))
 		img->kernel = KERNEL_AREA;
 	int status = prepare(img, w, h, orientation, alpha);
 	if (!status)
@@ -492,7 +492,7 @@ PROMISE(
 	img->whole_colors |= pixels;
 	int status = prepare_planes(img, orientation);
 	if (!status)
-		status = webp_read_planes(img->src, p, w, h, orientation, !jpeg ? FOR_WEBP : pixels ? FOR_PIXELS : FOR_JPEG, img->planes);
+		status = webp_read_planes(img->src, p, w, h, orientation, !jpeg ? FOR_WEBP : pixels ? FOR_PIXELS : FOR_JPEG, kernel_lobes(img->kernel), img->planes);
 	if (pixels) {
 		if (!status && !(status = new_frame(img)))
 			vp8_colored_pixels(img->planes, planes_bytes(img) / 3, (img->width + 15) & ~15, img->width, img->height, img->frame);

@@ -101,11 +101,11 @@ enum PlanesFor { FOR_WEBP, FOR_JPEG, FOR_PIXELS };
 /* Reduce a lossy picture without transparency to w x h pixels, before its EXIF
  * orientation applies. Brightness and colors stay apart, and go to `out`, as
  * vp8_add_planes(), jpeg_write_planes() or
- * vp8_colored_pixels() takes them. */
-int webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int orientation, enum PlanesFor use, uint8_t *out)
+ * vp8_colored_pixels() takes them. lobes: of the kernel, see Lanczos. */
+int webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int orientation, enum PlanesFor use, int lobes, uint8_t *out)
 PROMISE(
 	needs(object(p, sizeof(*p)) && PICTURE(*p, 1 << 28) && p->w <= MOST_SAMPLES && p->h <= MOST_SAMPLES)
 	needs(object(file, p->data.at + p->data.size) && w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES)
-	needs(orientation >= 1 && orientation <= 8 && object(out, REDUCED_SIZE(orientation >= 5 ? h : w, orientation >= 5 ? w : h) * (use == FOR_WEBP ? 1 : 2)))
+	needs((lobes == 2 || lobes == 3) && orientation >= 1 && orientation <= 8 && object(out, REDUCED_SIZE(orientation >= 5 ? h : w, orientation >= 5 ? w : h) * (use == FOR_WEBP ? 1 : 2)))
 	writes(whole(out), heap)
 );

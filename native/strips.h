@@ -215,12 +215,12 @@ anything(any_strip);
 #define STRIPS_SOURCE_BYTES(s) (4 * (s)->w + ((s)->block.w > 1 ? 5 * BLOCK_ROW(s) : \
 	16 * (s)->w + 8 * STRIPS_CHUNKS((s)->w) + STRIPS_PACKED((s)->w) + ((s)->alpha ? STRIPS_WIDE((s)->w) : 0)))
 
-/* For a picture of w x h BGRA pixels, see resize_new(). Returns NULL if memory runs out. Before the first row, call
+/* For a picture of w x h BGRA pixels, see resize_new(). lobes: of the kernel, see Lanczos. Returns NULL if memory runs out. Before the first row, call
  * strips_restart(). */
-Strips *strips_new(int w, int h, int out_w, int out_h, int alpha, int pad_x, int pad_y)
+Strips *strips_new(int w, int h, int out_w, int out_h, int alpha, int pad_x, int pad_y, int lobes)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && out_w >= 1 && out_w <= MOST_SAMPLES && out_h >= 1 && out_h <= MOST_SAMPLES)
-	needs(pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7)
+	needs(pad_x >= 0 && pad_x <= 7 && pad_y >= 0 && pad_y <= 7 && (lobes == 2 || lobes == 3))
 	writes(heap)
 	gives(returned == NULL || (STRIPS(returned) && returned->w == w && returned->h == h && returned->out_w == out_w && returned->out_h == out_h))
 	gives(returned != NULL || heap_can_fail)

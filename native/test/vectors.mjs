@@ -95,7 +95,7 @@ const tested = {
     'vp8/pixels.c': 'own_colors vp8_colored_pixels',
   }],
   weights: ['The kernels in floating point', {
-    'lanczos.c': 'lanczos kernel_values correct_ends weigh_samples lanczos_table',
+    'lanczos.c': 'lanczos short_kernel kernel_values correct_ends weigh_samples lanczos_table',
   }],
   wide: ['The sums of cosines in ITU-T T.81', {
     'jpeg-wide.c': 'store usual_samples',

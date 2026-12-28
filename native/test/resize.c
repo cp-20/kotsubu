@@ -67,8 +67,8 @@ axis(int from, int to, int pad, enum Kernel kernel, int block)
 	double *const w = malloc((size_t) from * to * sizeof(double));
 	const double step = (from - pad / 8.) / to;
 	for (int i = 0; i < to; i++)
-		if (kernel == KERNEL_LANCZOS)
-			block_weights(w + i * from, from, block, (i + 0.5) * step - 0.5, step);
+		if (has_lobes(kernel))
+			block_weights(w + i * from, from, block, (i + 0.5) * step - 0.5, step, kernel_lobes(kernel));
 		else
 			area_weights(w + i * from, from, to, kernel == KERNEL_GRID, i);
 	return w;
@@ -90,7 +90,7 @@ exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pa
 	double *const out = weigh(in, w, h, 4, x, out_w, y, out_h);
 	/* The weights of two samples in each new row are exact. */
 	*rounding = kernel == KERNEL_GRID && h > 2 * out_h ? calloc((size_t) out_w * out_h * 4, sizeof(double))
-		: slack(in, w, h, 4, x, out_w, y, out_h, kernel == KERNEL_LANCZOS);
+		: slack(in, w, h, 4, x, out_w, y, out_h, has_lobes(kernel));
 	free(x);
 	free(y);
 	free(in);
@@ -199,9 +199,9 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 			const double alpha = fmin(fmax(e[3], 0), 255);
 			/* Adding up translucent rows rounds each product. For Lanczos, colors that are
 			 * multiplied by alpha have 16 bits between both steps. */
-			const double more = holes == OPAQUE ? 0 : kernel == KERNEL_LANCZOS ? 0.01 : 0.51;
+			const double more = holes == OPAQUE ? 0 : has_lobes(kernel) ? 0.01 : 0.51;
 			/* That can change one color, too, if it is almost transparent. */
-			const int exactly = colors == FLAT && (kernel == KERNEL_LANCZOS || *src >> 24 == 255);
+			const int exactly = colors == FLAT && (has_lobes(kernel) || *src >> 24 == 255);
 			if (exactly ? p != *src : !(p >> 24) && p && !same)
 				fail("%s: %08x at %d,%d", name, p, x, y);
 			for (int c = 0; c < 4; c++) {
@@ -329,7 +329,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < n; i++) {
 		const int most = i % 50 ? 60 : 300;
 		int w = 1 + some(most), h = 1 + some(most), out_w = 1 + some(w), out_h = 1 + some(h), pad_x = 0, pad_y = 0;
-		const enum Kernel kernel = some(3);
+		const enum Kernel kernel = some(4);
 		const int many = i % 8 == 1;
 		if (many) {
 			/* Many rows for each new one. Those at its ends can have no weight, whatever they are. */
@@ -352,7 +352,7 @@ main(int argc, char **argv)
 		case 3:
 			out_h = usual_height(w, h, out_w);
 		}
-		if (kernel == KERNEL_LANCZOS && !some(3)) {
+		if (has_lobes(kernel) && !some(3)) {
 			pad_x = some(8);
 			pad_y = some(8);
 		}

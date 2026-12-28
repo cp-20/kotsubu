@@ -252,7 +252,8 @@ PROMISE(
 {
 	if (orientation < 1 || orientation > 8 || kernel < KERNEL_LANCZOS || kernel > KERNEL_GRID)
 		return 400;
-	img->kernel = kernel;
+	if (kernel != KERNEL_LANCZOS)
+		img->kernel = kernel;
 	img->transpose = orientation >= 5;
 	int status = dimensions(img, w, h);
 	if (status)
@@ -625,6 +626,7 @@ PROMISE(
 	const int target = FORMAT_IN(ways);
 	Image img = { .src = data, .len = len, .type = rw || !len ? 0 : data[0],
 		.bound_w = x, .bound_h = y, .frames = 1, .target = target, .general = !!rw, .careful = careful,
+		.kernel = EFFORT_IN(ways) == EFFORT_FAST ? KERNEL_SHORT : KERNEL_LANCZOS,
 		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };

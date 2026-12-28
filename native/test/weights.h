@@ -9,16 +9,24 @@ sinc(double x)
 	return fabs(x) < 1e-12 ? 1 : sin(M_PI * x) / (M_PI * x);
 }
 
+/* The kernel with three lobes, or the short one with two */
+static inline double
+kernel_at(double x, int lobes)
+{
+	const double u = fabs(x) - 1;
+	return fabs(x) < lobes + 1e-12 ? sinc(x) * sinc(x / 3) + (lobes == 2 && u > 0 ? u * u * (1 - u) / 5 : 0) : 0;
+}
+
 /* The new sample has its center there and `step` samples of the source to
  * itself. */
 static inline void
-lanczos_weights(double *w, int from, double center, double step)
+lanczos_weights(double *w, int from, double center, double step, int lobes)
 {
 	const double scale = fmax(step, 1);
 	double sum = 0;
 	for (int j = 0; j < from; j++) {
 		const double x = (j - center) / scale;
-		sum += w[j] = fabs(x) < 3 + 1e-12 ? sinc(x) * sinc(x / 3) : 0;
+		sum += w[j] = kernel_at(x, lobes);
 	}
 	for (int j = 0; j < from; j++)
 		w[j] /= sum;
@@ -27,7 +35,7 @@ lanczos_weights(double *w, int from, double center, double step)
 /* The same for large reductions: all samples in a block of n count like its middle. The blocks are around
  * the middle of all samples, so both ends of the first and the last one can stick out equally far. */
 static inline void
-block_weights(double *w, int from, int n, double center, double step)
+block_weights(double *w, int from, int n, double center, double step, int lobes)
 {
 	const double scale = fmax(step, 1);
 	const int count = (from + n - 1) / n, blocks = n % 2 && count % 2 != from % 2 ? count + 1 : count, out = (blocks * n - from) / 2;
@@ -36,7 +44,7 @@ block_weights(double *w, int from, int n, double center, double step)
 		const int block = (j + out) / n, start = block ? block * n - out : 0, end = smaller(from, (block + 1) * n - out);
 		const double middle = (start + end - 1) / 2.;
 		const double x = (middle - center) / scale;
-		sum += w[j] = fabs(x) < 3 + 1e-12 ? sinc(x) * sinc(x / 3) : 0;
+		sum += w[j] = kernel_at(x, lobes);
 	}
 	for (int j = 0; j < from; j++)
 		w[j] /= sum;

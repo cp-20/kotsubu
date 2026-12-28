@@ -46,6 +46,7 @@ typedef struct {
 typedef struct {
 	Side x, y;
 	int from, w, h;            /* source columns, new columns and rows before exchanging both */
+	int lobes;                 /* of the kernel, see Lanczos */
 	int half, mirror, flip, turn; /* mirror: the first column becomes the last one. flip: the same for rows */
 	enum Range range;
 	int copy;                  /* no reduction */
@@ -109,11 +110,12 @@ typedef struct {
 /* half: the result has a sample for 2 × 2 pixels. The EXIF orientation applies
  * to it. It goes to out, whose rows are stride bytes apart, and consists of
  * complete macroblocks of 16 × 16 pixels: what is behind the picture repeats
- * its edge. `like` can be another plane whose weights this one can copy if they are
+ * its edge. lobes: of the kernel, see Lanczos.
+ * `like` can be another plane whose weights this one can copy if they are
  * the same, or NULL. Returns NULL if memory runs out. */
-Plane *plane_new(Side x, Side y, int orientation, int half, enum Range range, const Plane *like, uint8_t *out, int stride)
+Plane *plane_new(Side x, Side y, int orientation, int half, enum Range range, int lobes, const Plane *like, uint8_t *out, int stride)
 PROMISE(
-	needs(SIDE(x) && SIDE(y) && orientation >= 1 && orientation <= 8 && stride <= 1 << 14)
+	needs(SIDE(x) && SIDE(y) && orientation >= 1 && orientation <= 8 && stride <= 1 << 14 && (lobes == 2 || lobes == 3))
 	needs(stride >= ROUND_UP(NEW_SAMPLES((orientation >= 5 ? y : x), half), half ? 8 : 16))
 	needs(like == NULL || PLANE(like))
 	writes(heap)
