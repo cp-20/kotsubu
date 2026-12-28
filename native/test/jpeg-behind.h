@@ -17,6 +17,8 @@ block_behind(const uint8_t *samples, const int8_t *beyond, size_t stride, int qu
 	Division d;
 	find_steps(steps, 0, quality, 1);
 	prepare_division(&d, steps, 0, quality, 1);
+	/* A block of one color leaves the levels as they were. */
+	memset(levels, 0, sizeof(levels));
 	/* find_edges() reads two blocks. */
 	for (int i = 0; i < SIDE * 2 * SIDE; i++)
 	{

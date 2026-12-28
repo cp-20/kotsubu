@@ -4,12 +4,12 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-792 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+794 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all samples](#proven-for-all-samples) | 501 | Wrong pixels, or a file that nobody can read |
+| [Proven for all samples](#proven-for-all-samples) | 503 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 219 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 53 | A larger file, more time, or losses that aren't needed |
@@ -43,7 +43,7 @@ granted about the inputs, and which code makes sure of that.
 | [jpeg-pixels.h](../native/jpeg-pixels.h): `too_strong`, `samples`, `store_rows`, `inverse_1`, `inverse_2`, `pass_4`, `inverse_4`, `finish_half`, `half_8`, `half_low`, `pass_8`, `transpose_8`, `passes_low`, `inverse_8`, `enlarge`, `green`, `to_bgra`, `gray_to_bgra`, `interleave_row`, `ink_row` | `jpeg_reduce`, `jpeg_row`, `jpeg_block`, `jpeg_enlarge`, `jpeg_color`, `jpeg_join`, `jpeg_ink` |
 | [jpeg-reader.c](../native/jpeg-reader.c): `running_sums`, `color_sums`, `store_fours`, `strength_of`, `inverse_row` | `jpeg_averages`, `jpeg_row`, `jpeg_strength`, `jpeg_strong` |
 | [jpeg-steps.h](../native/jpeg-steps.h): `entry_of`, `fill_steps`, `copy_steps` | `jpeg_filled`, `jpeg_steps` |
-| [jpeg-writer.c](../native/jpeg-writer.c): `load_now`, `all_ones`, `whole_row`, `halved_rows`, `on_white`, `put_on_white`, `transform_down`, `divided`, `transform_across`, `transpose`, `columns_of`, `levels_of`, `strengths_of`, `quarter_of`, `to_bytes`, `store_levels`, `find_levels`, `mark_large`, `strengths_behind`, `values_of`, `losses`, `reach`, `find_fourth`, `are_ends`, `first_kinds`, `last_kinds`, `mean_kinds`, `store_pairs`, `mean_tokens` | `jpeg_samples`, `jpeg_halves`, `jpeg_strengths`, `jpeg_behind`, `jpeg_values`, `jpeg_losses`, `jpeg_levels`, `jpeg_large`, `jpeg_white`, `jpeg_fourth`, `jpeg_first`, `jpeg_last`, `jpeg_means` |
+| [jpeg-writer.c](../native/jpeg-writer.c): `load_now`, `all_ones`, `whole_row`, `is_filled`, `halved_rows`, `on_white`, `put_on_white`, `transform_down`, `divided`, `transform_across`, `transpose`, `columns_of`, `levels_of`, `strengths_of`, `quarter_of`, `to_bytes`, `store_levels`, `is_flat`, `find_levels`, `mark_large`, `strengths_behind`, `values_of`, `losses`, `reach`, `find_fourth`, `are_ends`, `first_kinds`, `last_kinds`, `mean_kinds`, `store_pairs`, `mean_tokens` | `jpeg_samples`, `jpeg_halves`, `jpeg_strengths`, `jpeg_behind`, `jpeg_values`, `jpeg_losses`, `jpeg_levels`, `jpeg_large`, `jpeg_white`, `jpeg_fourth`, `jpeg_first`, `jpeg_last`, `jpeg_means` |
 | [lanczos.c](../native/lanczos.c): `repeat_weights` | `resize_repeated` |
 | [marks.c](../native/marks.c): `join_eight` | `marks_join` |
 | [planes.c](../native/planes.c): `sum_rows`, `sum_columns`, `add_columns`, `convert_row`, `turn_rows` | `planes_down`, `planes_across`, `planes_range`, `planes_turn` |

@@ -192,6 +192,17 @@ static const Shades SHADES = {
 #define WEIGHED(even, odd, even_weights, odd_weights, shift) \
 	wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_dot_i16x8(even, even_weights), wasm_i32x4_dot_i16x8(odd, odd_weights)), shift)
 
+/* Do all of 16 pixels in two rows look like these four? */
+INLINE int
+is_filled(const uint8_t *p, size_t stride, vec four)
+{
+	vec other = wasm_i64x2_const_splat(0);
+#pragma clang loop unroll(full)
+	for (int k = 0; k < 4; k++)
+		other = wasm_v128_or(other, wasm_v128_or(wasm_v128_xor(wasm_v128_load(p + 16 * k), four), wasm_v128_xor(wasm_v128_load(p + stride + 16 * k), four)));
+	return !wasm_v128_any_true(other);
+}
+
 /* The same for two rows, whose colors become one row with half the size. A color is the plain mean of its four pixels. */
 /* Proof: any-loads; unwind halved_rows.0:3 halved_rows.1:3 halved_rows.2:3 */
 STEP int
@@ -204,15 +215,26 @@ PROMISE(
 {
 	const vec low_bytes = SAME16(255), bright_even = load_now(SHADES.bright[0]), bright_odd = load_now(SHADES.bright[1]);
 	vec all = wasm_i32x4_const_splat(-1);
+	/* Four pixels of the last color that filled 32 of them, and the samples of these */
+	vec known = wasm_i32x4_const_splat(-1), known_bright = known, known_colors = wasm_i8x16_const_splat(-128);
 	WALKS(p);
 	for (int i = 0; i < 16 * n; i += 16, p += 64)
 	LOOP(
-		writes(i, p, all, whole(y), whole(cb), whole(cr))
+		writes(i, p, all, known, known_bright, known_colors, whole(y), whole(cb), whole(cr))
 		keeps(i >= 0 && i % 16 == 0 && i <= 16 * n && WALKED(p, 4 * i))
 		lessens(16 * n - i)
 	)
 	{
 		AGAIN(p);
+		const vec first = wasm_v128_load(p);
+		const int plain = all_ones(wasm_i32x4_eq(first, wasm_i32x4_shuffle(first, first, 0, 0, 0, 0))) && is_filled(p, stride, first);
+		if (plain && all_ones(wasm_i32x4_eq(first, known))) {
+			wasm_v128_store(y + i, known_bright);
+			wasm_v128_store(y + y_stride + i, known_bright);
+			wasm_v128_store64_lane(cb + i / 2, known_colors, 0);
+			wasm_v128_store64_lane(cr + i / 2, known_colors, 1);
+			continue;
+		}
 		vec bright[2][2], blue[2], red[2];
 #pragma clang loop unroll(full)
 		for (int j = 0; j < 2; j++) {
@@ -257,6 +279,11 @@ PROMISE(
 		const vec both = wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(blue[0], blue[1]), wasm_i16x8_narrow_i32x4(red[0], red[1]));
 		wasm_v128_store64_lane(cb + i / 2, both, 0);
 		wasm_v128_store64_lane(cr + i / 2, both, 1);
+		if (plain) {
+			known = first;
+			known_bright = wasm_v128_load(y + i);
+			known_colors = both;
+		}
 	}
 	return all_ones(wasm_v128_or(all, wasm_i32x4_const_splat(0xffffff)));
 }
@@ -288,11 +315,33 @@ PROMISE(
 		memcpy(p, few, 4 * n);
 		return;
 	}
-	for (int i = 0; i < n; i += 4)
-	LOOP(writes(i, whole(p)) keeps(i >= 0 && i % 4 == 0 && i <= n + 3) lessens(n + 3 - i))
+	const vec colors = SPLAT32(0xffffff);
+	for (int i = 0; i < n; i += 16)
+	LOOP(writes(i, whole(p)) keeps(i >= 0 && i % 16 == 0 && i <= n + 15) lessens(n + 15 - i))
 	{
-		uint8_t *const four = p + 4 * smaller(i, n - 4);
-		wasm_v128_store(four, on_white(wasm_v128_load(four)));
+		if (i + 16 <= n) {
+			/* Nothing at all in front of it, or only opaque pixels */
+			vec some = wasm_i64x2_const_splat(0), all = wasm_i64x2_const_splat(-1);
+#pragma clang loop unroll(full)
+			for (int k = 0; k < 4; k++) {
+				const vec v = wasm_v128_load(p + 4 * i + 16 * k);
+				some = wasm_v128_or(some, v);
+				all = wasm_v128_and(all, v);
+			}
+			if (!wasm_v128_any_true(some)) {
+#pragma clang loop unroll(full)
+				for (int k = 0; k < 4; k++)
+					wasm_v128_store(p + 4 * i + 16 * k, wasm_i64x2_const_splat(-1));
+				continue;
+			}
+			if (all_ones(wasm_v128_or(all, colors)))
+				continue;
+		}
+#pragma clang loop unroll(full)
+		for (int k = 0; k < 16; k += 4) {
+			uint8_t *const four = p + 4 * smaller(i + k, n - 4);
+			wasm_v128_store(four, on_white(wasm_v128_load(four)));
+		}
 	}
 }
 
@@ -665,6 +714,24 @@ store_levels(int8_t *levels, uint64_t *ones, uint64_t *twos, const vec *x, const
 	return most;
 }
 
+/* Do all samples of a block have the same value? */
+INLINE int
+is_flat(const uint8_t *samples, size_t stride)
+{
+	/* Most blocks with something in them already differ in their first row, which is one number here. */
+	const uint64_t first = load64(samples);
+	if (first != rotate_left(first, 8))
+		return 0;
+	vec all = wasm_i64x2_const_splat(0);
+	const vec same = wasm_i64x2_splat(first);
+#pragma clang loop unroll(full)
+	for (int j = 1; j < SIDE; j += 2) {
+		const vec one = wasm_v128_load64_zero(samples + stride * j);
+		all = wasm_v128_or(all, wasm_v128_xor(j == 7 ? wasm_i64x2_shuffle(one, same, 0, 2) : wasm_v128_load64_lane(samples + stride * (j + 1), one, 1), same));
+	}
+	return !wasm_v128_any_true(all);
+}
+
 /* The levels of n blocks, at most 32. Returns a bit for each block with a large
  * one, that of the last block is the lowest. */
 /* Proof: any-loads; unwind columns_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 to_bytes.0:5 store_levels.0:5 */
@@ -701,6 +768,14 @@ PROMISE(
 		AGAIN(ones);
 		AGAIN(twos);
 		AGAIN(means);
+		if (is_flat(samples, stride)) {
+			/* Only a mean, as the transform would have it. All waves are 0. */
+			const vec mean = times(times(wasm_i16x8_splat((int16_t) (256 * samples[0] - 32768)), load_now(d->factor)), load_now(d->shift));
+			wasm_v128_store16_lane(means, mean, 0);
+			*ones = *twos = 0;
+			large *= 2;
+			continue;
+		}
 		vec x[SIDE], kept[SIDE];
 		levels_of(x, samples, stride, d, kept);
 		wasm_v128_store16_lane(means, x[0], 0);
@@ -1102,7 +1177,8 @@ PROMISE(
 		vec size[4];
 		for (int j = 0; j < 4; j++)
 			size[j] = wasm_i8x16_abs(wasm_v128_load(b->levels + SQUARE * i + 16 * j));
-		b->masks[2][i] = reach(size, SPLAT8(124));
+		/* Without any wave, the levels are still those of another row. */
+		b->masks[2][i] = b->masks[0][i] ? reach(size, SPLAT8(124)) : 0;
 	}
 }
 
