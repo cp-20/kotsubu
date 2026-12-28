@@ -43,6 +43,11 @@ enum {
 #define SIMPLER 0.62f
 #define START 2500
 #define WORTH 100000
+/* A guess was wrong if the file is so many times as large, and this much more, */
+#define WRONG 3
+#define LITTLE 1000
+/* and has a byte for so many pixels. */
+#define DENSE 16
 /* If alpha takes one of so many bytes in a lossless file, it also takes many in a lossy one. */
 #define SOME_ALPHA 100
 /* Rows are compared with those up to so many rows above. */
@@ -71,10 +76,13 @@ lossless_first(const Guess *g)
 int
 lossless_enough(const Guess *g, size_t lossless)
 {
-	if (only_alpha(g) || (g->area > LARGEST && lossless < (size_t) g->area / PHOTO_AREA))
+	/* The rows for the guess can be unlike all others. Then the rules that don't compare two files say nothing. In a file
+	 * with few bytes for each pixel, there is little to save. */
+	const int wrong = lossless > WRONG * g->lossless + LITTLE && lossless > (size_t) g->area / DENSE;
+	if (!wrong && (only_alpha(g) || (g->area > LARGEST && lossless < (size_t) g->area / PHOTO_AREA)))
 		return 1;
 	/* The guess for a lossy file leaves out its alpha. In a drawing, that is much of it, and a second large file takes long. */
-	if (g->large && g->repeats && g->alpha > g->lossless / SOME_ALPHA)
+	if (!wrong && g->large && g->repeats && g->alpha > g->lossless / SOME_ALPHA)
 		return 1;
 	/* Otherwise it is about right without photos in the picture. */
 	const int sure = g->few || g->repeats || g->transparent;
@@ -328,8 +336,23 @@ PROMISE(
 	return 1;
 }
 
+/* Are these two rows the same as those n below? */
+static int
+two_repeat(const uint32_t *pixels, int w, int h, int row, int n)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && h >= 16 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
+	needs(row >= 0 && row <= h / 2 - 2 && n >= 2 && n <= APART && n <= h / 2)
+	writes()
+)
+{
+	const uint32_t size = product(h, w);
+	return rows_alike(pixels, size, line_start(row, h, w), line_start(row + n, h, w), w)
+		&& rows_alike(pixels, size, line_start(row + 1, h, w), line_start(row + n + 1, h, w), w);
+}
+
 /* How many rows it takes until they repeat, or 0. This looks at two rows and the ones above, which can't be
- * alike: empty rows say nothing. And between noisy rows there can be calm ones that are all the same. */
+ * alike: empty rows say nothing. And between noisy rows there can be calm ones that are all the same. Above a table, there can
+ * be a heading or a photo, so rows further up have to repeat, too. */
 static int
 rows_repeat(const uint32_t *pixels, int w, int h)
 PROMISE(
@@ -347,7 +370,8 @@ PROMISE(
 	LOOP(writes(n) keeps(n >= 2 && n <= APART + 1) lessens(APART + 1 - n))
 		if (rows_alike(pixels, size, one, line_start(last - n, h, w), w) && rows_alike(pixels, size, two, line_start(other - n, h, w), w)
 			&& rows_alike(pixels, size, above_one, line_start(last - n - 1, h, w), w)
-			&& rows_alike(pixels, size, above_two, line_start(other - n - 1, h, w), w))
+			&& rows_alike(pixels, size, above_two, line_start(other - n - 1, h, w), w)
+			&& two_repeat(pixels, w, h, h / 4, n) && two_repeat(pixels, w, h, h / 2 - 2, n))
 			return n;
 	return 0;
 }

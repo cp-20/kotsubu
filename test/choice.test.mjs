@@ -1,20 +1,10 @@
 // A still WebP file has losses, or none if that takes as few bytes. The writer guesses from some rows which one it has to write.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deflateSync } from "node:zlib";
 import sharp from "sharp";
 import { convert } from "kotsubu";
-import { chunk } from "./inputs.mjs";
+import { cases, picture } from "./mixed.mjs";
 import { profileOf } from "./properties/files.mjs";
-
-/** A PNG file with color(x, y) = [red, green, blue, alpha] */
-function picture(w, h, color, profile) {
-    const rows = Buffer.alloc((4 * w + 1) * h), head = Buffer.alloc(13);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) rows.set(color(x, y), y * (4 * w + 1) + 4 * x + 1);
-    head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head.set([8, 6], 8);
-    const more = profile ? [chunk("iCCP", Buffer.concat([Buffer.from("p\0\0", "latin1"), deflateSync(profile)]))] : [];
-    return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), ...more, chunk("IDAT", deflateSync(rows)), chunk("IEND")]);
-}
 
 /** The chunk with the pixels */
 function kind(file) {
@@ -158,6 +148,16 @@ for (const [w, h, longest = 64] of [[300, 300], [500, 500], [800, 700], [768, 76
         }
     });
 }
+
+// Some rows tell nothing about the others here. A heading above a table once took four times as many bytes as with losses. Of 298 public
+// drawings and screenshots, the worst takes 1.52 times as many bytes as the smaller file, or 3,000 more.
+for (const [w, h] of [[360, 240], [512, 512], [800, 640]])
+    test(`${w} x ${h}: pictures with unlike parts take about as few bytes as the smaller of both files`, async () => {
+        for (const { name, file } of cases(w, h)) {
+            const [chosen, exact, lossy] = await Promise.all(["auto", true, false].map(async lossless => (await convert(file, { format: "webp", quality: 90, lossless })).data.length));
+            assert.ok(chosen <= 1.5 * Math.min(exact, lossy) + 2000, `${name}: ${chosen} bytes, ${exact} without losses, ${lossy} with them`);
+        }
+    });
 
 test("known: one noisy row in 64 takes 11 times as many bytes as it could", async () => {
     // The guess for a lossy file sees none of these rows. Of those in `patterns` above, in more sizes, this is the worst.

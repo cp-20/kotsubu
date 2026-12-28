@@ -84,6 +84,8 @@
   those from screenshots by 3 to 6 %. It depends on the picture whether its rows
   get filters, and small pictures get a more thorough search. This takes 0.1 to
   0.5 ms more in the mean. A few pictures get up to 14 % larger.
+- Pictures with a heading or a photo above a table get a lossy WebP file again where that is much
+  smaller. Some took up to 15 times as many bytes, because only the rows of the table counted.
 - `effort` also works for PNG files. With `"fast"`, drawings and icons take 10 to
   25 % less time and large photos 15 to 20 %, with files that are 1 to 5 % larger. With
   `"small"`, drawings get 1 to 3 % smaller and take 20 to 40 % more time.
