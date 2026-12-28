@@ -157,6 +157,13 @@ PROMISE(
 /* What this extension says about the time after the next frame: the frame stays, its place becomes
  * transparent, or what was there before comes back. Most extensions say nothing about it. */
 enum { GIF_STAYS, GIF_CLEARS, GIF_RESTORES, GIF_SAYS_NOTHING };
+/* Does a frame leave transparent pixels where the last one was cleared? Then planes aren't enough, see GIF_OTHER. If it doesn't, it can
+ * still have holes there, but only its pixels tell. */
+static inline int
+gif_uncovers(Rect frame, int restores, Rect cleared)
+{
+	return !rect_empty(cleared) && (restores || !rect_contains(frame, cleared));
+}
 #define GIF_METHOD(packed) ((packed) / 4 % 8 == 2 ? GIF_CLEARS : (packed) / 4 % 8 == 3 || (packed) / 4 % 8 == 4 ? GIF_RESTORES : GIF_STAYS)
 int gif_disposal(const uint8_t *p, size_t size)
 PROMISE(

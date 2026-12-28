@@ -55,7 +55,11 @@ typedef struct {
 	int restores;              /* Does the canvas from before a frame come back? */
 	int block, trailer;
 	int pictures;              /* Does every frame count as a whole, for an AVIF file? */
-	int gone;                  /* what happens to the next frame */
+	int gone;                  /* what happens to the next frame: GIF_STAYS, GIF_CLEARS or GIF_RESTORES */
+	Rect cleared;              /* what the last frame leaves transparent, or nothing */
+	int stays;                 /* Has a frame stayed? Before that, there is nothing to restore. */
+	int uncovers;              /* Does the current frame leave some of it transparent, */
+	int transparent;           /* or a complete one? Then planes would only be a first try, see gif_uncovers(). */
 	unsigned own;              /* the first frame behind another one that has a palette, or 0 */
 	FrameSum sum;
 } GifScan;
@@ -64,7 +68,7 @@ typedef struct {
  * behind its end, if the file is damaged. */
 #define GIF_FILE(img) ((img)->len <= GIF_LARGEST && object((img)->src, (img)->len))
 #define SCAN(s) ((s)->pos <= GIF_LARGEST + 2048 && (s)->count <= MOST_FRAMES && (!(s)->block || (s)->start < (s)->pos) && \
-	((s)->block != 0x2c || (s)->count < MOST_FRAMES) && (!(s)->pos || SUM_RIGHT(&(s)->sum)))
+	((s)->block != 0x2c || (s)->count < MOST_FRAMES) && (!(s)->pos || SUM_RIGHT(&(s)->sum)) && IN_CANVAS((s)->cleared, MOST_SAMPLES, MOST_SAMPLES))
 /* The scan is where the walk through the file is, and knows the same, unless the file is damaged. */
 #define SCAN_LOST (walk.status == WALK_DAMAGED)
 #define SCAN_KNOWS(s) (SCAN_LOST || (walk.scans && walk.images == (s)->count && walk.plays == (s)->plays))
@@ -148,6 +152,22 @@ PROMISE(
 	walk_end_extension(label, data, size);
 }
 
+/* The reader does the same with its canvas, in draw_next_frame(). An image without pixels only takes its time, so it stays. */
+static void
+follow_canvas(GifScan *s, Rect r)
+PROMISE(
+	needs(object(s, sizeof(GifScan)) && IN_CANVAS(r, MOST_SAMPLES, MOST_SAMPLES) && IN_CANVAS(s->cleared, MOST_SAMPLES, MOST_SAMPLES))
+	writes(s->cleared, s->stays, s->uncovers)
+	gives(IN_CANVAS(s->cleared, MOST_SAMPLES, MOST_SAMPLES))
+)
+{
+	const Rect none = { 0 }, frame = rect_empty(r) ? none : r;
+	const int method = rect_empty(r) ? GIF_STAYS : s->gone;
+	s->uncovers = gif_uncovers(frame, method == GIF_RESTORES, s->cleared);
+	s->cleared = method == GIF_CLEARS || (method == GIF_RESTORES && !s->stays) ? frame : none;
+	s->stays |= method == GIF_STAYS;
+}
+
 /* Go on behind the data of the current block. Returns 0 if it isn't complete. */
 static int
 scan_data(const Image *img, GifScan *s)
@@ -180,6 +200,7 @@ PROMISE(
 		return 0;
 	if (s->block == 0x2c) {
 		s->count++;
+		s->transparent |= s->uncovers;
 		walk_end_image(p, n);
 	}
 	else {
@@ -187,7 +208,7 @@ PROMISE(
 		const int disposal = gif_disposal(p + s->start + 1, i - s->start - 1);
 		s->restores |= disposal == GIF_RESTORES;
 		if (disposal != GIF_SAYS_NOTHING)
-			s->gone = disposal != GIF_STAYS;
+			s->gone = disposal;
 	}
 	s->pos++;
 	s->block = 0;
@@ -232,7 +253,8 @@ PROMISE(
 		if (rect_empty(r))
 			count_image(&s->sum, ((Rect) { 0, 0, 1, 1 }), 0, p, n);
 		else
-			count_image(&s->sum, r, s->gone, p, n);
+			count_image(&s->sum, r, s->gone != GIF_STAYS, p, n);
+		follow_canvas(s, r);
 		s->gone = 0;
 		if (s->pictures ? !acceptable_pictures(s->count + 1, s->sum.w, s->sum.h, img->width, img->height) :
 				!acceptable_frames(s->count + 1, s->sum.pixels, s->sum.results))
@@ -958,12 +980,12 @@ convert_gif(Image *img, const Settings *config, Output *out)
 		return still_frame(img);
 	if (img->target != WEBP_OUT && img->target != PNG_OUT)
 		return 409;
-	const int way = choose_way(img, config);
+	const int way = scan.transparent ? AS_PIXELS : choose_way(img, config);
 	GifProgress d = { .scan = scan, .pixels = way != AS_PLANES, .asks = way == AS_FIRST ? frames_to_ask(&scan, config) : 0 };
 	check_progress(img, &d);
 	status = add_frames(img, &d, config);
 	if (status == GIF_OTHER && !d.pixels) {
-		/* A later frame has transparent pixels. */
+		/* A later frame has holes where the last one was cleared. Only its pixels tell that. */
 		close_gif(img, &d);
 		status = add_frames(img, &d, config);
 	}

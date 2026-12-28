@@ -1515,8 +1515,7 @@ PROMISE(
 	}
 	/* The pixels of the last frame become transparent, unless this one
 	 * replaces them for ever. */
-	if (g->disposal == BACKGROUND && !rect_empty(last) &&
-		(control.disposal == PREVIOUS || !rect_contains(g->header.rect, last) || !has_no_holes(g)))
+	if (g->disposal == BACKGROUND && !rect_empty(last) && (gif_uncovers(g->header.rect, control.disposal == PREVIOUS, last) || !has_no_holes(g)))
 		return g->pixels == GIF_SHARED ? use_colors(g) : GIF_OTHER;
 	if (g->kind == GIF_INDICES) {
 		if (keeps_colors(g))
