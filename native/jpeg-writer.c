@@ -204,7 +204,7 @@ is_filled(const uint8_t *p, size_t stride, vec four)
 }
 
 /* The same for two rows, whose colors become one row with half the size. A color is the plain mean of its four pixels. */
-/* Proof: any-loads; unwind halved_rows.0:3 halved_rows.1:3 halved_rows.2:3 */
+/* Proof: any-loads; unwind is_filled.0:5 halved_rows.0:3 halved_rows.1:3 halved_rows.2:3 */
 STEP int
 halved_rows(const uint8_t *p, size_t stride, int n, uint8_t *y, size_t y_stride, uint8_t *cb, uint8_t *cr)
 PROMISE(
@@ -739,7 +739,7 @@ is_flat(const uint8_t *samples, size_t stride)
 
 /* The levels of n blocks, at most 32. Returns a bit for each block with a large
  * one, that of the last block is the lowest. */
-/* Proof: any-loads; unwind columns_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 to_bytes.0:5 store_levels.0:5 */
+/* Proof: any-loads; unwind columns_of.0:9 transpose.0:5 transpose.1:5 transpose.2:5 to_bytes.0:5 store_levels.0:5 is_flat.0:5 */
 STEP uint32_t
 find_levels(const Blocks *b, int from, int n, const uint8_t *samples, size_t stride, const Division *d)
 PROMISE(
@@ -1033,7 +1033,7 @@ waves_behind(vec *y)
 /* Does a square with these levels neither get too bright or dark, nor lose too much? A decoder shows
  * 255 for each larger value, so any of these may take the place of a white sample, and it's the
  * same for black. So a square is right if some values that look the same are near enough. */
-/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 square_stays.0:9 square_stays.1:9 square_stays.2:9 file_waves.0:65 file_waves.1:9 waves_behind.0:9 waves_behind.1:9 values_of.0:5 values_of.1:3 values_of.2:9 strengths_behind.0:9 to_bytes.0:5 store_levels.0:5 */
+/* Proof: any-loads; unwind transpose.0:5 transpose.1:5 transpose.2:5 square_stays.0:9 square_stays.1:9 square_stays.2:9 file_waves.0:65 file_waves.1:9 waves_behind.0:9 waves_behind.1:9 values_of.0:5 values_of.1:3 values_of.2:9 strengths_behind.0:9 to_bytes.0:5 store_levels.0:5 is_flat.0:5 */
 STEP int
 square_stays(const vec *x, const vec *kept, const vec *strengths, const Division *d)
 PROMISE(
