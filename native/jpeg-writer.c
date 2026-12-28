@@ -363,10 +363,10 @@ allowance(int quality)
  * more than 1.75 allowances beyond such halves. These are just below the most that the worst
  * square allows for each quality. The narrowest places are 96, 6 and 3. */
 static int
-left_out(int color, int quality)
+left_out(int color, int quality, int halved)
 {
 	if (color)
-		return quality < WHOLE_COLORS ? 1600 : quality < 95 ? 65 + 28 * (95 - quality) : 65;
+		return halved || quality < 40 ? 1600 : quality < 95 ? 65 + 28 * (95 - quality) : 65;
 	return 860;
 }
 
@@ -386,7 +386,7 @@ typedef struct {
 
 /* The steps are in rows, those of the division in the order of the transform. */
 static void
-prepare_division(Division *d, const uint8_t *steps, int color, int quality)
+prepare_division(Division *d, const uint8_t *steps, int color, int quality, int halved)
 PROMISE(
 	needs(object(d, sizeof(Division)) && object(steps, SQUARE) && (color == 0 || color == 1) && quality >= 1 && quality <= 100)
 	writes(*d)
@@ -400,7 +400,7 @@ PROMISE(
 	 * to 0.3 for the first one, which is 8 times the mean. */
 	const double least = 0.175 * allowance(quality) - 2 * 0.52 - 0.5 - 0.45;
 	const int mean = (int) (128 * (0.1 * allowance(quality) - 0.52 - 0.5 - 0.3 / 8)), rest = (int) (256 * SQUARE * least * least);
-	const double extra = left_out(color, quality) / 100.;
+	const double extra = left_out(color, quality, halved) / 100.;
 	for (int i = 0; i < SQUARE; i++)
 	COUNTS(i, SQUARE, *d)
 	{
@@ -2903,30 +2903,31 @@ static const uint8_t STEPS[3][SQUARE] = {
 };
 
 /* libjpeg's meaning of a quality, which most programs share. There are up to 3 percent more,
- * because the steps of high qualities would be needlessly fine otherwise. With whole colors, those of
+ * because the steps of high qualities would be needlessly fine otherwise. From quality 90 on, those of
  * brightness are a bit finer. Baseline files have 8 bits for a step. The mean of a block is the first
- * wave. With steps of more than 152, below quality 5, blocks would get much brighter or darker.
+ * wave. With steps of more than 152, below quality 5, blocks would get much brighter or darker. For colors with the full size, 151 is the most at 5.
  *
  * No step is far above that of the standard: by 5 allowances at most, and by 1.5 for colors with
  * the full size. With larger steps, less could be left out, see left_out(). From 6.4 or 2 on, a
  * square could lose too much even if each level is the nearest one.
- * proofs/Spec/Lossy.lean has the same formula. */
+ * proofs/Spec/Lossy.lean has the same formula for the size of colors that a quality usually has. */
 static void
-find_steps(uint8_t *steps, int color, int quality)
+find_steps(uint8_t *steps, int color, int quality, int halved)
 PROMISE(
 	needs(object(steps, SQUARE) && quality >= 1 && quality <= 100)
 	writes(bytes(steps, SQUARE))
 )
 {
-	const int whole = quality >= WHOLE_COLORS, percent = quality < 50 ? 5000 / quality : 200 - 2 * quality;
-	const uint8_t *const table = STEPS[color ? 1 + whole : 0];
-	const int size = !whole ? 10 * percent + 30 : color ? 20 * percent + 28 : 9 * percent + 16;
+	const int percent = quality < 50 ? 5000 / quality : 200 - 2 * quality;
+	const uint8_t *const table = STEPS[color ? 2 - !!halved : 0];
+	/* The brightness looks the same for both kinds of colors. */
+	const int size = color && !halved ? 20 * percent + 28 : quality < 90 || color ? 10 * percent + 30 : 9 * percent + 16;
 	for (int i = 0; i < SQUARE; i++)
 	COUNTS(i, SQUARE, bytes(steps, SQUARE))
 	{
 		const int step = (table[i] * size + 2000) / 4000;
-		const int most = (standard_step(!!color, i, quality) + (color && whole ? 3 : 10) * allowance(quality)) / 20;
-		steps[i] = step < 1 ? 1 : smaller(smaller(step, most), i ? 255 : 152);
+		const int most = (standard_step(!!color, i, quality) + (color && !halved ? 3 : 10) * allowance(quality)) / 20;
+		steps[i] = step < 1 ? 1 : smaller(smaller(step, most), i ? 255 : color && !halved ? 151 : 152);
 	}
 }
 
@@ -3023,7 +3024,7 @@ PROMISE(
 	}
 	if (!(p = begin_segment(out, progressive ? 0xc2 : 0xc0, 6 + 3 * (gray ? 1 : COMPONENTS))))
 		return 0;
-	const int per = !gray && set->quality < WHOLE_COLORS ? 2 : 1;
+	const int per = !gray && set->halved ? 2 : 1;
 	const uint8_t frame[6 + 3 * COMPONENTS] = {
 		8, set->height >> 8, set->height, set->width >> 8, set->width, gray ? 1 : COMPONENTS, 1, per << 4 | per, 0, 2, 0x11, 1, 3, 0x11, 1,
 	};
@@ -3113,7 +3114,7 @@ choose_script(const JpegSettings *s)
 {
 	if (!s->progressive || s->width * s->height <= (s->quality <= 80 ? 128 * 128 : 100 * 100))
 		return AT_ONCE_ALL;
-	return s->quality < WHOLE_COLORS ? USUAL : s->quality < 97 ? FINE : FINEST;
+	return s->quality >= 97 ? FINEST : s->halved ? USUAL : FINE;
 }
 
 /* Only what these pointers point to changes after new_writer(). */
@@ -3138,7 +3139,7 @@ typedef struct {
 } Writer;
 
 /* What the proofs have to know about a writer. Its sizes: */
-#define SIZES(w) (JPEG_SETTINGS(&(w)->set) && (w)->per == ((w)->set.quality < WHOLE_COLORS ? 2 : 1) && \
+#define SIZES(w) (JPEG_SETTINGS(&(w)->set) && (w)->per == ((w)->set.halved ? 2 : 1) && \
 	(w)->mcus == ((w)->per == 2 ? ((w)->set.width + 15) / 16 : ((w)->set.width + 7) / 8) && \
 	(w)->rows == ((w)->per == 2 ? ((w)->set.height + 15) / 16 : ((w)->set.height + 7) / 8) && \
 	(w)->across == ((w)->set.width + 7) / 8 && (w)->down == ((w)->set.height + 7) / 8 && \
@@ -4337,15 +4338,15 @@ PROMISE(
 	w->script = choose_script(s);
 	w->pixels = pixels;
 	w->planes = planes;
-	w->per = s->quality < WHOLE_COLORS ? 2 : 1;
+	w->per = s->halved ? 2 : 1;
 	const int side = SIDE * w->per;
 	w->mcus = (s->width + side - 1) / side;
 	w->rows = (s->height + side - 1) / side;
 	w->across = (s->width + SIDE - 1) / SIDE;
 	w->down = (s->height + SIDE - 1) / SIDE;
 	for (int i = 0; i < 2; i++) {
-		find_steps(w->steps[i], i, s->quality);
-		prepare_division(&w->division[i], w->steps[i], i, s->quality);
+		find_steps(w->steps[i], i, s->quality, s->halved);
+		prepare_division(&w->division[i], w->steps[i], i, s->quality, s->halved);
 	}
 	w->behind = are_coarse(w->steps[0]);
 	place_samples(w);

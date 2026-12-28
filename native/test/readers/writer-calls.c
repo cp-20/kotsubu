@@ -98,10 +98,10 @@ main(void)
 	pieces("jpeg_write_planes", jpeg_write_planes(&settings, planes, &out), &out);
 	/* With a profile, a gray picture has colors, too. */
 	static const uint8_t profile[] = { 7 };
-	JpegSettings coarse = { .width = 1, .height = 1, .quality = 80, .progressive = 1, .profile = profile, .profile_size = 1 };
+	JpegSettings coarse = { .width = 1, .height = 1, .quality = 80, .halved = 1, .progressive = 1, .profile = profile, .profile_size = 1 };
 	begin(&out);
 	pieces("jpeg_write_coarse", jpeg_write(&coarse, bgra, &out), &out);
-	JpegSettings wide = { .width = 2501, .height = 8, .quality = 80, .progressive = 1, .profile = profile, .profile_size = 1 };
+	JpegSettings wide = { .width = 2501, .height = 8, .quality = 80, .halved = 1, .progressive = 1, .profile = profile, .profile_size = 1 };
 	static uint8_t gray[2501 * 8 * 4];
 	for (size_t i = 0; i < sizeof(gray); i++)
 		gray[i] = i % 4 == 3 ? 255 : 128;

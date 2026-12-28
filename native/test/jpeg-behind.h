@@ -15,8 +15,8 @@ block_behind(const uint8_t *samples, const int8_t *beyond, size_t stride, int qu
 	const uint8_t yes = 1;
 	int8_t far[SIDE * 2 * SIDE];
 	Division d;
-	find_steps(steps, 0, quality);
-	prepare_division(&d, steps, 0, quality);
+	find_steps(steps, 0, quality, 1);
+	prepare_division(&d, steps, 0, quality, 1);
 	/* find_edges() reads two blocks. */
 	for (int i = 0; i < SIDE * 2 * SIDE; i++)
 	{

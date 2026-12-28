@@ -8,15 +8,15 @@
 #include "options.h"
 #include "output.h"
 
-/* From this quality on, colors have the full size, and below half of it. */
 enum { LARGE_JPEG = 800 * 256 };  /* pixels: with more, only strong differences of colors are looked for */
+/* From this quality on, colors have the full size if the caller doesn't choose, and below half of it. */
 enum { WHOLE_COLORS = 90, MOST_JPEG_SIDE = 8192, MOST_JPEG_PROFILE = 255 * 65519 };
 
 typedef struct {
 	int width, height;           /* 1 to MOST_JPEG_SIDE */
 	int quality;                 /* 1 to 100 */
 	int progressive;
-	int halved;                  /* one color for 2 × 2 pixels, and not for each. The writer still looks at the quality instead. */
+	int halved;                  /* one color for 2 × 2 pixels, and not for each */
 	enum Effort effort;
 	int careful;                 /* needs less memory, and more time */
 	const uint8_t *profile;      /* an ICC profile, or NULL */
@@ -27,7 +27,7 @@ typedef struct {
 #define JPEG_PROFILE(s) ((s)->profile_size == 0 || object((s)->profile, (s)->profile_size))
 #define ROUND16(n) (((n) + 15) & ~15)
 /* The bytes of planes */
-#define JPEG_PLANES(s) (PRODUCT(ROUND16((s)->height), ROUND16((s)->width)) + 2 * ((s)->quality < WHOLE_COLORS ? \
+#define JPEG_PLANES(s) (PRODUCT(ROUND16((s)->height), ROUND16((s)->width)) + 2 * ((s)->halved ? \
 	PRODUCT(ROUND16((s)->height) / 2, ROUND16((s)->width) / 2) : PRODUCT(ROUND16((s)->height), ROUND16((s)->width))))
 
 /* Append a file with these BGRA pixels, whose rows follow each other without

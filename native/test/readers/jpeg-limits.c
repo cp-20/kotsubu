@@ -184,8 +184,8 @@ main(void)
 		for (int color = 0; color < 2; color++) {
 			uint8_t steps[SQUARE];
 			Division d;
-			find_steps(steps, color, quality);
-			prepare_division(&d, steps, color, quality);
+			find_steps(steps, color, quality, quality < 90);
+			prepare_division(&d, steps, color, quality, quality < 90);
 			int taken[2] = { 0 };
 			const double worst = color ? 0 : worst_square(&d, steps, quality, 20000, taken);
 			printf("%d %d %d %d %.6f %.6f %.4f %d %d\n", quality, color, d.rest, d.mean, worst_division(&d, steps), color ? 0 : worst_wave(&d, steps), worst, taken[0], taken[1]);

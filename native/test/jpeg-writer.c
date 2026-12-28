@@ -104,7 +104,7 @@ draw(int w, int h, enum Kind kind, int opaque)
 static size_t
 find_plane(const JpegSettings *s, int component, int *stride, int *rows)
 {
-	const int half = s->quality < 90, w = (s->width + 15) / 16 * 16, h = (s->height + 15) / 16 * 16;
+	const int half = s->halved, w = (s->width + 15) / 16 * 16, h = (s->height + 15) / 16 * 16;
 	*stride = component && half ? w / 2 : w;
 	*rows = component && half ? h / 2 : h;
 	return component ? w * h + (component - 1) * (size_t) *stride * *rows : 0;
@@ -129,7 +129,7 @@ draw_planes(const JpegSettings *s, enum Kind kind)
 	const unsigned base = some(1 << 24);
 	for (int c = 0; c < 3; c++) {
 		uint8_t *const plane = planes + find_plane(s, c, &stride, &rows);
-		const int per = c && s->quality < 90 ? 2 : 1, w = (s->width + per - 1) / per, h = (s->height + per - 1) / per;
+		const int per = c && s->halved ? 2 : 1, w = (s->width + per - 1) / per, h = (s->height + per - 1) / per;
 		for (int y = 0; y < rows; y++)
 			for (int x = 0; x < stride; x++)
 				plane[y * stride + x] = y < h && x < w ? sample_at(kind, x, y, c, base) : plane[smaller(y, h - 1) * stride + smaller(x, w - 1)];
@@ -178,7 +178,7 @@ static Plane
 make_plane(const JpegSettings *s, const Source *source, int component)
 {
 	const uint8_t *const pixels = source->data;
-	const int w = s->width, h = s->height, halved = s->quality < 90, per = halved && component ? 2 : 1;
+	const int w = s->width, h = s->height, halved = s->halved, per = halved && component ? 2 : 1;
 	Error *const e = &samples[per == 2];
 	const int half = per == 2, across = (w + 8 * per - 1) / (8 * per) * 8, rows = (h + per - 1) / per, columns = (w + per - 1) / per;
 	Plane p = { across, (rows + 7) / 8 * 8, NULL, NULL };
@@ -502,7 +502,7 @@ check_lines(void)
 		for (int border = 1; border < (down ? h : w); border++) {
 			for (int k = 0; k < w * h; k++)
 				memcpy(pixels + 4 * k, COLORS[border % 3][(down ? k / w : k % w) >= border], 4);
-			jpeg_samples(&(JpegSettings) { .width = w, .height = h, .quality = 80, .progressive = 1 }, pixels, (uint8_t *[]) { planes[0], planes[1], planes[2] }, NULL);
+			jpeg_samples(&(JpegSettings) { .width = w, .height = h, .quality = 80, .halved = 1, .progressive = 1 }, pixels, (uint8_t *[]) { planes[0], planes[1], planes[2] }, NULL);
 			int wrong = 0;
 			for (int c = 0; c < 3; c++)
 				for (int y = 0; y < (c ? (h + 1) / 2 : h); y++)
@@ -572,7 +572,7 @@ standard_step(int color, int k, int quality)
 
 /* Our tables with libjpeg's meaning of a quality. proofs/Spec/Lossy.lean has the same ones. */
 static void
-usual_steps(int quality, uint16_t steps[2][64])
+usual_steps(int quality, int halved, uint16_t steps[2][64])
 {
 	static const unsigned STEPS[3][64] = {
 		{
@@ -604,16 +604,15 @@ usual_steps(int quality, uint16_t steps[2][64])
 	jpeg_set_linear_quality(&c, 100, TRUE);
 	for (int i = 0; i < 2; i++) {
 		memcpy(standard[i], c.quant_tbl_ptrs[i]->quantval, sizeof(standard[i]));
-		/* Colors have the full size from 90 on. */
-		const int whole = quality >= 90, percent = jpeg_quality_scaling(quality);
-		const double times = !whole ? (percent + 3) / 400. : i ? (percent + 1.4) / 200 : (0.9 * percent + 1.6) / 400;
+		const int whole = i && !halved, percent = jpeg_quality_scaling(quality);
+		const double times = whole ? (percent + 1.4) / 200 : !i && quality >= 90 ? (0.9 * percent + 1.6) / 400 : (percent + 3) / 400.;
 		unsigned table[64];
 		for (int k = 0; k < 64; k++)
 			table[k] = (unsigned) floor(STEPS[i ? 1 + whole : 0][k] * times + 0.5 + 1e-9);
 		/* None is far above that of the standard, which are libjpeg's own. */
-		table[0] = smaller(table[0], 152);
+		table[0] = smaller(table[0], whole ? 151 : 152);
 		for (int k = 0; k < 64; k++)
-			table[k] = smaller(table[k], (int) floor(standard_step(i, k, quality) + (i && quality >= 90 ? 1.5 : 5) * allowance(quality) + 1e-9));
+			table[k] = smaller(table[k], (int) floor(standard_step(i, k, quality) + (whole ? 1.5 : 5) * allowance(quality) + 1e-9));
 		jpeg_add_quant_table(&c, i, table, 100, TRUE);
 		memcpy(steps[i], c.quant_tbl_ptrs[i]->quantval, 64 * sizeof(uint16_t));
 	}
@@ -626,7 +625,7 @@ draw_losing(const JpegSettings *s)
 {
 	int stride, rows;
 	uint16_t steps[2][64];
-	usual_steps(s->quality, steps);
+	usual_steps(s->quality, s->halved, steps);
 	const size_t size = find_plane(s, 3, &stride, &rows);
 	uint8_t *const planes = malloc(size);
 	for (int c = 0; c < 3; c++) {
@@ -738,13 +737,13 @@ is_right_behind(const Plane *p, int left, int top, int is_far, const int16_t *le
 
 /* Without an array, the file doesn't have this component, which is as if it had no levels. */
 static const char *
-check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i, const Plane *p, const uint16_t *steps, int quality, Error *e)
+check_component(struct jpeg_decompress_struct *c, jvirt_barray_ptr array, int i, const Plane *p, const uint16_t *steps, int quality, int halved, Error *e)
 {
 	const jpeg_component_info *const info = &c->comp_info[i];
 	if (array && memcmp(info->quant_table->quantval, steps, 64 * sizeof(*steps)))
 		return "the steps";
 	static JBLOCK nothing[8192 / 8];
-	const int per = i && quality < 90 ? 16 : 8, across = (c->image_width + per - 1) / per, down = (c->image_height + per - 1) / per;
+	const int per = i && halved ? 16 : 8, across = (c->image_width + per - 1) / per, down = (c->image_height + per - 1) / per;
 	if (array && (across != (int) info->width_in_blocks || down != (int) info->height_in_blocks))
 		return "the number of blocks";
 	for (int y = 0; y < down; y++) {
@@ -814,7 +813,7 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source
 	if (setjmp(errors.stop))
 		wrong = errors.text;
 	else {
-		const int per = s->quality < 90 ? 2 : 1;
+		const int per = s->halved ? 2 : 1;
 		jpeg_save_markers(&c, JPEG_APP0 + 2, 0xffff);
 		jpeg_mem_src(&c, file, size);
 		jpeg_read_header(&c, TRUE);
@@ -839,13 +838,13 @@ check_file(const uint8_t *file, size_t size, const JpegSettings *s, const Source
 		free(profile);
 		jvirt_barray_ptr *const arrays = jpeg_read_coefficients(&c);
 		uint16_t steps[2][64];
-		usual_steps(s->quality, steps);
+		usual_steps(s->quality, s->halved, steps);
 		for (int i = 0; i < 3; i++)
 			planes[i] = make_plane(s, source, i);
-		if (!wrong && !source->is_planes && s->quality < 90)
+		if (!wrong && !source->is_planes && s->halved)
 			wrong = use_samples(s, source, planes);
 		for (int i = 0; i < 3 && !wrong; i++) {
-			wrong = check_component(&c, i < components ? arrays[i] : NULL, i, &planes[i], steps[i > 0], s->quality, &strengths[s->quality >= 90]);
+			wrong = check_component(&c, i < components ? arrays[i] : NULL, i, &planes[i], steps[i > 0], s->quality, s->halved, &strengths[s->quality >= 90]);
 		}
 		jpeg_finish_decompress(&c);
 	}
@@ -1045,7 +1044,7 @@ check_pairs(int w, int h, int down, int quality)
 {
 	/* Blue comes first. */
 	static const uint8_t COLORS[3][3] = { { 111, 131, 129 }, { 145, 125, 127 }, { 128, 128, 128 } };
-	const JpegSettings s = { .width = w, .height = h, .quality = quality, .progressive = 1 };
+	const JpegSettings s = { .width = w, .height = h, .quality = quality, .halved = quality < 90, .progressive = 1 };
 	uint8_t *files[2];
 	size_t sizes[2] = { 0 };
 	for (int gray = 0; gray < 2; gray++) {
@@ -1082,34 +1081,35 @@ main(int argc, char **argv)
 		profile[i] = some(256);
 	/* Hundreds of levels in a row that aren't new in scans of last bits */
 	for (int quality = 95; quality <= 100; quality++)
-		check(&(JpegSettings) { .width = 700, .height = 90, .quality = quality, .progressive = 1 }, BLACK_AND_WHITE, draw(700, 90, BLACK_AND_WHITE, 1));
+		check(&(JpegSettings) { .width = 700, .height = 90, .quality = quality, .halved = quality < 90, .progressive = 1 }, BLACK_AND_WHITE, draw(700, 90, BLACK_AND_WHITE, 1));
 	/* The strongest waves, with the largest numbers that the transform can have */
 	for (int i = 0; i < 32; i++) {
 		static const uint8_t QUALITIES[] = { 1, 50, 89, 90, 95, 98, 99, 100 };
-		const JpegSettings s = { .width = 128, .height = 128, .quality = QUALITIES[i / 4], .progressive = i & 1 };
+		const JpegSettings s = { .width = 128, .height = 128, .quality = QUALITIES[i / 4], .halved = QUALITIES[i / 4] < 90, .progressive = i & 1 };
 		check(&s, EACH_WAVE, i & 2 ? draw_planes(&s, EACH_WAVE) : draw(s.width, s.height, EACH_WAVE, 1));
 	}
 	for (int i = 0; i < 32; i++)
-		check(&(JpegSettings) { .width = 90 + i, .height = 70 + i, .quality = 40 + i, .progressive = 1 }, PATCHES, draw(90 + i, 70 + i, PATCHES, i & 1));
+		check(&(JpegSettings) { .width = 90 + i, .height = 70 + i, .quality = 40 + i, .halved = 1, .progressive = 1 }, PATCHES, draw(90 + i, 70 + i, PATCHES, i & 1));
 	for (int quality = 60; quality < 100; quality += 5)
-		check(&(JpegSettings) { .width = 400, .height = 300, .quality = quality, .progressive = 1 }, RED, draw(400, 300, RED, 1));
+		check(&(JpegSettings) { .width = 400, .height = 300, .quality = quality, .halved = quality < 90, .progressive = 1 }, RED, draw(400, 300, RED, 1));
 	/* Samples can go so far behind white and black that a block gets another mean. */
 	for (int quality = 1; quality <= 100; quality += quality < 10 ? 1 : 6)
-		check(&(JpegSettings) { .width = 256, .height = 256, .quality = quality }, EDGES, draw(256, 256, EDGES, 1));
-	for (int quality = 1; quality <= 100; quality++) {
-		const JpegSettings s = { .width = 128, .height = 128, .quality = quality };
+		check(&(JpegSettings) { .width = 256, .height = 256, .quality = quality, .halved = quality < 90 }, EDGES, draw(256, 256, EDGES, 1));
+	/* Both kinds of colors have to be right for all qualities. */
+	for (int i = 0; i < 200; i++) {
+		const JpegSettings s = { .width = 128, .height = 128, .quality = 1 + i / 2, .halved = i & 1 };
 		check(&s, NOISE, draw_losing(&s));
 	}
 	/* The last sizes with a single scan, and the first ones with several */
 	for (int i = 0; i < 8; i++) {
 		static const int SIDES[][2] = { { 128, 128 }, { 113, 145 }, { 100, 100 }, { 73, 137 } };
-		const JpegSettings s = { .width = SIDES[i & 3][0], .height = SIDES[i & 3][1], .quality = i & 2 ? 81 : 80, .progressive = 1 };
+		const JpegSettings s = { .width = SIDES[i & 3][0], .height = SIDES[i & 3][1], .quality = i & 2 ? 81 : 80, .halved = 1, .progressive = 1 };
 		check(&s, i & 4 ? NOISE : DRAWING, draw(s.width, s.height, i & 4 ? NOISE : DRAWING, 1));
 	}
 	/* Files with brightness only are shorter for all pictures without colors, also at the last size with a single scan. */
 	for (int i = 0; i < 400; i++) {
 		const int n = i % 100, is_large = i / 100 % 2;
-		const JpegSettings s = { .width = is_large ? 137 + n : 1 + n, .height = is_large ? 131 - n / 3 : 1 + n * 7 % 90, .quality = 1 + i * 37 % 100, .progressive = 1 };
+		const JpegSettings s = { .width = is_large ? 137 + n : 1 + n, .height = is_large ? 131 - n / 3 : 1 + n * 7 % 90, .quality = 1 + i * 37 % 100, .halved = i * 37 % 100 < 89, .progressive = 1 };
 		const long before = gray_files;
 		check(&s, GRAY, i & 1 ? draw_planes(&s, GRAY) : draw(s.width, s.height, GRAY, 1));
 		if (gray_files == before)
@@ -1122,12 +1122,12 @@ main(int argc, char **argv)
 		}
 	/* Large ones */
 	for (int i = 0; i < 2 * KINDS; i++) {
-		const JpegSettings s = { .width = i & 1 ? 641 : 330, .height = i & 1 ? 325 : 640, .quality = 20 + 4 * i % 69, .progressive = 1 };
+		const JpegSettings s = { .width = i & 1 ? 641 : 330, .height = i & 1 ? 325 : 640, .quality = 20 + 4 * i % 69, .halved = 1, .progressive = 1 };
 		check(&s, i / 2, draw(s.width, s.height, i / 2, i % 3));
 	}
 	/* More than 2^16 tokens of a kind */
 	for (int progressive = 0; progressive < 2; progressive++)
-		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));
+		check(&(JpegSettings) { .width = 1200, .height = 700, .quality = 50, .halved = 1, .progressive = progressive }, NOISE, draw(1200, 700, NOISE, 1));
 	check_lines();
 	/* All sizes up to some MCUs, and random ones */
 	for (int i = 0; i < count; i++) {
@@ -1135,7 +1135,7 @@ main(int argc, char **argv)
 		JpegSettings s = {
 			.width = i < 40 * 20 ? 1 + i % 40 : 1 + some(shape < 2 ? 2500 : shape < 20 ? 300 : 60),
 			.height = i < 40 * 20 ? 1 + i / 40 : 1 + some(shape == 2 ? 1500 : shape < 20 ? 100 : 60),
-			.quality = quality, .progressive = some(3) > 0, .careful = some(2),
+			.quality = quality, .halved = some(3) ? quality < 90 : some(2), .progressive = some(3) > 0, .careful = some(2),
 		};
 		if (!some(20)) {
 			static const size_t SIZES[] = { 65518, 65519, 65520, 2 * 65519, 2 * 65519 + 1 };
