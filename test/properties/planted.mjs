@@ -81,7 +81,8 @@ if (values.none) {
     console.log("nothing found without a mistake");
 }
 await each(chosen, jobs, async ([what, file, , from, to, ...others], i) => {
-    const folder = join(work, String(i)), copy = join(folder, "native"), edits = Object.groupBy([[file, from, to], ...others], ([file]) => file), result = { what, file };
+    // Further edits are lists. The mistakes of the proofs also have a reason and the name of a proof there.
+    const folder = join(work, String(i)), copy = join(folder, "native"), edits = Object.groupBy([[file, from, to], ...others.filter(Array.isArray)], ([file]) => file), result = { what, file };
     done.push(result);
     try {
         for (const [file, list] of Object.entries(edits)) for (const [, from] of list) if (!readFileSync(join(native, file), "utf8").includes(from)) return result.kind = "has no place", result.why = from;
@@ -111,3 +112,5 @@ if (values.list) writeFileSync(values.list, JSON.stringify(done, null, 1));
 const byFile = Object.groupBy(done.filter(({ kind }) => kind === "found" || kind === "missed"), ({ file }) => file);
 for (const [file, list] of Object.entries(byFile).sort()) console.log(`${file}: ${list.filter(({ kind }) => kind === "found").length} of ${list.length}`);
 console.log(`${found} of ${count} mistakes are found within ${values.seconds} s. ${Object.entries(counted).map(([kind, { length }]) => `${kind}: ${length}`).join(", ")}`);
+// A mistake that wasn't tried must not look like one that was found
+if (counted.error || counted["has no place"]) process.exitCode = 1;
