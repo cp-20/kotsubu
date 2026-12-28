@@ -161,8 +161,6 @@ typedef struct {
 	size_t ends[VP8_QUEUE];
 	/* Chunks of pictures without losses, for those that may be smaller like that */
 	Buffer exact;
-	size_t exact_ends[VP8_QUEUE];
-	uint8_t sure[VP8_QUEUE];     /* That chunk is taken without looking at the other way. */
 	size_t symbols;              /* of the last picture */
 	int count;
 } Lossy;
@@ -330,7 +328,7 @@ PROMISE(
 	needs(UNSEEN_MAP(unseen, w, h))
 	needs(missing(visible) || object(visible, (size_t) w * h))
 	needs(unseen || visible || l->opaque || l->room >= (size_t) w * h)
-	writes(heap, l->count, l->ends, l->exact_ends, l->sure, VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(visible); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
+	writes(heap, l->count, l->ends, VP8L_ALL(l->vp8l); IF_ANY(l->plane); IF_ANY(visible); l->alpha.data != NULL: whole(l->alpha.data); l->alpha)
 	frees(l->vp8l->tokens, l->vp8l->scratch, l->vp8l->above, l->vp8l->left, l->alpha.data)
 	VP8L_GIVES(l->vp8l)
 	gives(BUFFER_THEN(&l->alpha) && (returned == 0 || returned == 413) && l->count == before(l->count) + 1)
@@ -345,8 +343,6 @@ PROMISE(
 		status = vp8l_alpha(l->vp8l, visible, w, h, search, &l->alpha);
 	else if (!l->opaque)
 		status = vp8l_alpha(l->vp8l, l->plane, w, h, search, &l->alpha);
-	l->exact_ends[l->count] = l->exact.size;
-	l->sure[l->count] = 0;
 	l->ends[l->count++] = l->alpha.size;
 	return status;
 }
@@ -378,14 +374,6 @@ lossy_size(const Lossy *l, int i)
 {
 	const size_t alpha = alpha_size(l, i);
 	return (alpha ? chunk_size(alpha) : 0) + chunk_size(vp8_size(l->vp8, i));
-}
-
-/* Zero if the picture is smaller with losses */
-static size_t
-exact_size(const Lossy *l, int i)
-{
-	const size_t size = part_size(&l->exact, l->exact_ends, i);
-	return size && ((i >= 0 && i < VP8_QUEUE && l->sure[i]) || size < lossy_size(l, i)) ? size : 0;
 }
 
 /* The lossy file has so many bytes. If much of it is alpha without a filter, try another
@@ -915,6 +903,9 @@ typedef struct {
 	int blend;
 	Rect exact;                  /* its place without losses */
 	int blends;                  /* there, it's transparent where nothing changes */
+	size_t chunk, chunk_size;    /* and where it is in m->lossy.exact. Without such a chunk, its size is 0. */
+	int sure;                    /* That chunk is taken without looking at the other way. */
+	int only;                    /* There is no other way: the lossy encoder doesn't know this picture. */
 	int same;                    /* an earlier frame with this payload */
 } Queued;
 
@@ -1012,6 +1003,11 @@ struct Movie {
 	int whole_area;
 	int rate;                    /* the bytes that such frames needed for 256 units of work, see row_work() */
 	unsigned lost;               /* the last pictures that were larger like that */
+	/* What a few squares said about the bytes of this picture with losses, or 0, and the part of such a number, in 256ths,
+	 * that pictures without losses may need if nobody looks at the other way. */
+	size_t squares;
+	int share;
+	size_t refused;              /* This picture needs more bytes than this without losses. */
 	/* Recent rectangles, with their hidden squares behind them. Later
 	 * frames often repeat one of them. */
 	int slots, next;
@@ -1072,6 +1068,29 @@ anything(any_pixel);
 #define PIXEL_OF(n) (any_pixel < 0 || any_pixel >= (n) ? 0 : any_pixel)
 #define DIFFERENT(now, old, changed, some) ((now) == (old) ? (changed) == 0 : (changed) == (now) && ((some) || (now) >> 24 == 255))
 
+/* The same as keep_same() for the pixels from x on, of which there are at most three. Adds those that stay, and returns 0 if a new one
+ * isn't opaque. Proof: unwind keep_last.0:4 */
+INLINE int
+keep_last(const uint32_t *src, uint32_t *dst, int x, int n, uint32_t *count)
+PROMISE(
+	needs(n >= 1 && n <= MOST_SAMPLES && x >= 0 && x < n && n - x <= 3 && object(src, 4 * n) && object(dst, 4 * n) && object(count, 4))
+	writes(bytes(dst + x, 4 * (n - x)), *count)
+	gives(returned == 0 || returned == 1)
+	gives(PIXEL_OF(n) < x || DIFFERENT(src[PIXEL_OF(n)], before(dst[PIXEL_OF(n)]), dst[PIXEL_OF(n)], !returned))
+)
+{
+	int opaque = 1;
+	_Pragma("clang loop vectorize(disable) unroll(disable)")
+	for (; x < n; x++) {
+		const uint32_t now = src[x];
+		const int same = now == dst[x];
+		opaque &= same | (now >> 24 == 255);
+		*count += same & (now != 0);
+		dst[x] = same ? 0 : now;
+	}
+	return opaque;
+}
+
 /* Clear the pixels of a row that are the same as in the last canvas, and store the others there. Returns how many of
  * those that stay aren't transparent, or -1 if a new one isn't opaque: it couldn't hide the old one. */
 STEP int
@@ -1101,25 +1120,11 @@ PROMISE(
 		wasm_v128_store(dst + x, wasm_v128_andnot(now, same));
 	}
 	int opaque = wasm_i32x4_all_true(fine);
-	int count = wasm_i32x4_extract_lane(kept, 0) + wasm_i32x4_extract_lane(kept, 1) + wasm_i32x4_extract_lane(kept, 2) + wasm_i32x4_extract_lane(kept, 3);
-	/* There are at most three. */
-	_Pragma("clang loop vectorize(disable) unroll(disable)")
-	for (; x < n; x++)
-	LOOP(
-		writes(x, opaque, count, whole(dst))
-		keeps(x >= entered(x) && x <= n && opaque >= 0 && opaque <= entered(opaque))
-		keeps(PIXEL_OF(n) < entered(x) || PIXEL_OF(n) >= x ? dst[PIXEL_OF(n)] == entered(dst[PIXEL_OF(n)]) :
-			DIFFERENT(src[PIXEL_OF(n)], entered(dst[PIXEL_OF(n)]), dst[PIXEL_OF(n)], !opaque))
-		lessens(n - x)
-	)
-	{
-		const uint32_t now = src[x];
-		const int same = now == dst[x];
-		opaque &= same | (now >> 24 == 255);
-		count += same & (now != 0);
-		dst[x] = same ? 0 : now;
-	}
-	return opaque ? between(0, count, n) : -1;
+	uint32_t count = (uint32_t) wasm_i32x4_extract_lane(kept, 0) + (uint32_t) wasm_i32x4_extract_lane(kept, 1) +
+		(uint32_t) wasm_i32x4_extract_lane(kept, 2) + (uint32_t) wasm_i32x4_extract_lane(kept, 3);
+	if (x < n)
+		opaque &= keep_last(src, dst, x, n, &count);
+	return !opaque ? -1 : count < (uint32_t) n ? (int) count : n;
 }
 
 /* Animated WebP can keep a pixel by alpha-blending transparent black.
@@ -1419,7 +1424,20 @@ PROMISE(
 	return 0;
 }
 
-/* Write a frame with a picture that the lossy encoder has coded. */
+/* The bytes of the chunk without losses for a frame, or 0 if there is none. It is always inside of the others. */
+static size_t
+chunk_of(const Movie *m, const Queued *q)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(q, sizeof(Queued)))
+	writes()
+	gives(returned <= m->lossy.exact.size && (returned == 0 || q->chunk <= m->lossy.exact.size - returned))
+)
+{
+	const size_t all = m->lossy.exact.size;
+	return q->chunk <= all && q->chunk_size <= all - q->chunk ? q->chunk_size : 0;
+}
+
+/* Write a frame in the shorter way. If it has one with losses, that is this picture of the encoder. */
 static int
 write_lossy(Movie *m, Queued q, int index, int picture)
 PROMISE(
@@ -1430,11 +1448,11 @@ PROMISE(
 )
 {
 	const Lossy *const l = &m->lossy;
-	const size_t exact = exact_size(l, picture);
+	const size_t own = chunk_of(m, &q), exact = own && (q.sure || q.only || own < lossy_size(l, picture)) ? own : 0;
 	const uint8_t *chunk = NULL;
 	Payload p;
 	if (exact) {
-		chunk = l->exact.data + (part_end(&l->exact, l->exact_ends, picture) - exact);
+		chunk = l->exact.data + q.chunk;
 		/* The limits of its sides are never reached. */
 		q.rect = (Rect) { q.exact.x, q.exact.y, between(1, q.exact.w, MOST_SAMPLES), between(1, q.exact.h, MOST_SAMPLES) };
 		q.blend = q.blends;
@@ -1508,7 +1526,8 @@ PROMISE(
 		if (q.same != PICTURE || !m->lossy.open)
 			status = repeat_frame(m, q, first + i);
 		else
-			status = write_lossy(m, q, first + i, picture++);
+			status = write_lossy(m, q, first + i, picture);
+		picture += q.same == PICTURE && !q.only;
 	}
 	clear_queue(m);
 	only_proof(m->file.broken |= status != 0;)
@@ -1799,6 +1818,8 @@ PROMISE(needs(VP8L_SIDES(w, h) && object(hidden, sizeof(Unseen) * VP8_MACROBLOCK
 /* The memory for a large picture is only bounded at the start of the queue.
  * Smaller ones together stay below a similar limit. */
 enum { SYMBOLS = 1 << 19 };
+/* Chunks without losses in the queue aren't written before they take so many bytes. */
+enum { MOST_WAITING = 1 << 18 };
 
 /* In promises: the encoders of lossy frames are there, and the queue */
 #define LOSSY_OPEN(m) \
@@ -1810,7 +1831,7 @@ enum { SYMBOLS = 1 << 19 };
 	gives(WAS_COMPLETE(m) || !COMPLETE(&(m)->file)) \
 	gives(renewed((m)->lossy.plane, (m)->lossy.room, (m)->lossy.room)) gives(BUFFER_THEN(&(m)->lossy.alpha)) gives((m)->lossy.exact.size <= (m)->lossy.exact.room)
 #define WRITES_LOSSY(m) (m)->lossy.opaque, pointer((m)->lossy.plane), (m)->lossy.room, (m)->lossy.alpha, (m)->lossy.count, (m)->lossy.symbols, (m)->lossy.exact.size, \
-	bytes((m)->lossy.ends, sizeof((m)->lossy.ends)), bytes((m)->lossy.exact_ends, sizeof((m)->lossy.exact_ends)), bytes((m)->lossy.sure, sizeof((m)->lossy.sure)), whole((m)->lossy.vp8), VP8L_ALL((m)->lossy.vp8l); \
+	bytes((m)->lossy.ends, sizeof((m)->lossy.ends)), whole((m)->lossy.vp8), VP8L_ALL((m)->lossy.vp8l); \
 	IF_ANY((m)->lossy.plane); IF_ANY((m)->lossy.alpha.data)
 #define FREES_LOSSY(m) (m)->lossy.vp8l->tokens, (m)->lossy.vp8l->scratch, (m)->lossy.vp8l->above, (m)->lossy.vp8l->left, \
 	(m)->lossy.plane, (m)->lossy.alpha.data
@@ -1828,7 +1849,7 @@ PROMISE(
 )
 {
 	/* A picture is never without its frame. */
-	const int full = m->waiting == VP8_QUEUE || m->lossy.count == VP8_QUEUE;
+	const int full = m->waiting == VP8_QUEUE || m->lossy.count == VP8_QUEUE || m->lossy.exact.size > MOST_WAITING;
 	return alone || full || (m->lossy.count && vp8_symbols(m->lossy.vp8) + area > SYMBOLS) ? flush(m, m->frames - m->waiting) : 0;
 }
 
@@ -1879,6 +1900,8 @@ PROMISE(
 	int status = queue_room(m, area, alone);
 	if (status)
 		return status;
+	/* If the queue is empty now, a chunk that was there before is gone. */
+	q.chunk_size = chunk_of(m, &q);
 	if (picture) {
 		Lossy *const l = &m->lossy;
 		/* The encoder still knows those of the pictures before, if they are written already. */
@@ -1953,8 +1976,8 @@ PROMISE(
 /* ---- Movies ---- */
 
 /* The most pixels of a rectangle without losses in a lossy file */
-enum { MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, WHOLE_WORK = 1 << 26, LEAST_RATE = 32, START_RATE = 77, MOST_LOST = 8 };
-#define ROOM(m) ((m)->room >= 0 && (m)->room <= MOST_EXACT && ((m)->room == 0 || ((m)->rate >= LEAST_RATE && (m)->rate <= 256)) && growing((m)->pixels, (m)->room, 4 * (m)->room))
+enum { LEAST_SHARE = 80, MOST_SHARE = 170, MOST_EXACT = 1 << 19, MOST_WORK = 8 * MOST_EXACT, WHOLE_WORK = 1 << 26, LEAST_RATE = 32, START_RATE = 77, MOST_LOST = 8 };
+#define ROOM(m) ((m)->room >= 0 && (m)->room <= MOST_EXACT && ((m)->room == 0 || ((m)->rate >= LEAST_RATE && (m)->rate <= 256 && (m)->share >= LEAST_SHARE && (m)->share <= MOST_SHARE)) && growing((m)->pixels, (m)->room, 4 * (m)->room))
 
 /* In promises: byte i of what is in front of the first frame, without a profile. The proofs look at the one at output_place, see output.h. */
 #define HEAD_BYTE(i, size, flags, w, h, loops) ((i) < 30 ? WEBP_CANVAS(i, size, flags, w, h) : WEBP_PLAYS((i) - 30, 0u, loops))
@@ -2203,6 +2226,7 @@ begin(Movie *m, const Image *img)
 		m->pixels = malloc(4 * m->room);
 		m->room = m->pixels ? m->room : 0;
 		m->rate = START_RATE;
+		m->share = MOST_SHARE;
 	}
 	m->spare = MOST_FRAME_RESULTS;
 	m->begun = 1;
@@ -2937,34 +2961,26 @@ enum { UNKNOWN_WAY, EXACT_MARKS, EXACT_PART };
 #define A_WAY(way, marks) ((way) >= UNKNOWN_WAY && (way) <= EXACT_PART && ((way) != EXACT_MARKS || (marks) != NULL))
 
 /* A lossy frame has whole squares of 4 × 4 pixels. If only a few pixels change, these alone often need
- * fewer bytes without losses. So code the last picture in the queue like that, too, if an estimate says that
- * it may be smaller. Without marks, this is the first frame, and everything has changed. Returns which way the frame goes. */
-static int
-code_exact(Movie *m, const uint32_t *frame, Rect changed, const uint16_t *marks, int clear)
+ * fewer bytes without losses. So code a frame of the queue like that, if an estimate says that it may need less
+ * than `guess` bytes. Without marks, this is the first frame, and everything has changed. Returns the size of the
+ * chunk, or 0 if there is none. */
+static size_t
+code_exact(Movie *m, const uint32_t *frame, Rect changed, const uint16_t *marks, int clear, size_t guess, Queued *q)
 PROMISE(
-	LOSSY_OPEN(m)
-	needs(m->waiting >= 1 && m->lossy.count >= 1 && SLOTS_OF(m) && m->room >= 1 && ROOM(m))
-	needs(CANVAS(frame, m->width, m->height) && PART_OF(changed, m->width, m->height))
+	needs(object(m, sizeof(Movie)) && m->lossy.open && object(q, sizeof(Queued)) && SLOTS_OF(m) && m->room >= 1 && ROOM(m))
+	VP8L_NEEDS(m->lossy.vp8l)
+	needs(BUFFER(&m->lossy.exact) && CANVAS(frame, m->width, m->height) && PART_OF(changed, m->width, m->height))
 	needs(missing(marks) || MARKED(marks, m->width, m->height))
-	writes(heap, bytes(m->queue, sizeof(m->queue)), bytes(m->recent, sizeof(m->recent)), m->rate, m->lost, m->lossy.exact, bytes(m->lossy.exact_ends, sizeof(m->lossy.exact_ends)),
-		bytes(m->lossy.sure, sizeof(m->lossy.sure)), whole(m->pixels), VP8L_ALL(m->lossy.vp8l); IF_ANY(m->lossy.exact.data))
+	writes(heap, m->rate, q->exact, q->blends, q->chunk, q->chunk_size, m->lossy.exact, whole(m->pixels), VP8L_ALL(m->lossy.vp8l); IF_ANY(m->lossy.exact.data))
 	frees(m->lossy.vp8l->tokens, m->lossy.vp8l->scratch, m->lossy.vp8l->above, m->lossy.vp8l->left, m->lossy.exact.data)
 	VP8L_GIVES(m->lossy.vp8l)
 	gives(BUFFER_THEN(&m->lossy.exact) && m->rate >= LEAST_RATE && m->rate <= 256)
-	gives(NUMBERS_RIGHT(m) && A_WAY(returned, marks))
+	gives(returned == 0 || (returned == q->chunk_size && q->chunk + q->chunk_size == m->lossy.exact.size))
 )
 {
 	Lossy *const l = &m->lossy;
-	const int w = m->width, h = m->height, last = l->count - 1;
+	const int w = m->width, h = m->height;
 	const Rect r = marked_part(changed, w, h);
-	if (product(r.h, r.w) > (uint32_t) m->room)
-		return UNKNOWN_WAY;
-	/* If this was in vain several times, only try every fourth picture. */
-	if (m->lost >= MOST_LOST && marks && ++m->lost % 4)
-		return UNKNOWN_WAY;
-	/* Most symbols need a little more than 3 / 8 of a byte. How many bytes a frame needs without losses for
-	 * its work depends on the pictures, so the last ones tell. Patterns with few colors can need far less. */
-	const size_t guess = alpha_size(l, last) + 40 + l->symbols / 8 * 3;
 	const int lossy = guess < MOST_WORK ? (int) guess : MOST_WORK;
 	picture_facts(4 * w, w, h);
 	const int few = !marks && palette_count((const uint8_t *) frame, w, h, 4 * w, 64, 0) <= 64;
@@ -2977,34 +2993,31 @@ PROMISE(
 		blends = 0;
 		work = take_part(frame, w, h, r, r.y, NULL, most, m->pixels);
 	}
-	m->lost += m->lost < MOST_LOST;
-	if (work < 0) {
-		/* Look again from time to time. */
-		m->rate -= (m->rate - LEAST_RATE) / 8;
-		return UNKNOWN_WAY;
-	}
+	if (work < 0)
+		return 0;
 	const Rect frame_part = { changed.x & ~1, r.y, changed.x + changed.w - (changed.x & ~1), r.h };
 	const uint32_t start = part_start((Rect) { frame_part.x - r.x, 0, frame_part.w, r.h }, r.w, r.h);
 	const size_t old = l->exact.size;
 	if (add_chunk(l->vp8l, (const uint8_t *) (m->pixels + start), 4 * r.w, frame_part.w, r.h, 0, work * 2 / 7, &l->exact))
-		return UNKNOWN_WAY;
-	if (l->exact.size - old < guess)
-		m->lost = 0;
+		return 0;
 	const size_t size = l->exact.size - old, rate = size > 75 ? (size - 75) * 256 / (work + 1) : 0;
 	/* Each chunk needs about 75 bytes that don't depend on the work, and a small one says little about larger ones. */
 	const int told = rate < LEAST_RATE ? LEAST_RATE : rate < 256 ? (int) rate : 256;
 	m->rate += (told - m->rate) * (size < 512 ? (int) size : 512) / 1024;
-	m->queue[m->waiting - 1].exact = frame_part;
-	m->queue[m->waiting - 1].blends = blends;
-	l->exact_ends[last] = l->exact.size;
-	/* It's transparent where nothing changes this time, so no later frame can repeat it. */
+	q->exact = frame_part;
+	q->blends = blends;
+	q->chunk = old;
+	q->chunk_size = size;
+	return size;
+}
+
+/* If a frame only has pixels without losses, it's transparent where nothing changes this time. So no later one can repeat it. */
+static void
+forget_recent(Movie *m)
+PROMISE(needs(object(m, sizeof(Movie)) && SLOTS_OF(m)) writes(bytes(m->recent, sizeof(m->recent))))
+{
 	if (m->slots)
 		m->recent[m->next ? m->next - 1 : m->slots - 1].w = 0;
-	/* The next picture needs to know what is on the screen. But regular patterns have many symbols with less than half a bit, so this is only
-	 * sure if it even wins with one bit for each. */
-	const int sure = size <= alpha_size(l, last) + 40 + l->symbols / 8;
-	l->sure[last] = sure;
-	return !sure ? UNKNOWN_WAY : blends ? EXACT_MARKS : EXACT_PART;
 }
 
 /* The encoders of lossy frames. Returns an HTTP status, or 0. */
@@ -3418,7 +3431,38 @@ PROMISE(
 	return status;
 }
 
-/* The same as code_exact(), if it's possible at all. Returns which way the frame goes. */
+/* Is there a chance for a frame without losses? If this was in vain several times, only try every fourth picture. */
+static int
+exact_fits(const Movie *m, Rect changed)
+PROMISE(needs(object(m, sizeof(Movie)) && PART_OF(changed, m->width, m->height)) writes())
+{
+	const Rect r = marked_part(changed, m->width, m->height);
+	return m->lossy.open && m->room && product(r.h, r.w) <= (uint32_t) m->room && (m->lost < MOST_LOST || !m->frames || m->lost % 4 == 3);
+}
+
+/* What to expect of the next pictures, now that this one has both sizes. Without losses it needs `size` bytes, or
+ * more than with them if this is 0. */
+static void
+learn_sizes(Movie *m, size_t size, size_t guess)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && m->rate >= LEAST_RATE && m->rate <= 256 && m->share >= LEAST_SHARE && m->share <= MOST_SHARE)
+	writes(m->lost, m->rate, m->share)
+	gives(m->rate >= LEAST_RATE && m->rate <= 256 && m->share >= LEAST_SHARE && m->share <= MOST_SHARE)
+)
+{
+	m->lost = size && size < guess ? 0 : m->lost + 1;
+	/* Look again from time to time. */
+	if (!size)
+		m->rate -= (m->rate - LEAST_RATE) / 8;
+	if (!m->squares || !m->frames)
+		return;
+	/* If the squares said too much, believe it at once, and only slowly if they said too little. */
+	const size_t now = guess * 220 / m->squares;
+	const int share = now < MOST_SHARE ? (int) now : MOST_SHARE, next = share < m->share ? share : m->share + (share - m->share) / 8;
+	m->share = next < LEAST_SHARE ? LEAST_SHARE : next;
+}
+
+/* Code the last picture in the queue without losses, too. Returns which way the frame goes. */
 static int
 add_exact(Movie *m, const Image *img, Rect changed, const uint16_t *marks, int clear)
 PROMISE(
@@ -3431,11 +3475,81 @@ PROMISE(
 {
 	open_movie(IN_CALL, m);
 	exchanged(m->width, m->height);
+	Lossy *const l = &m->lossy;
 	int way = UNKNOWN_WAY;
-	if (m->lossy.open && m->lossy.count && m->waiting && m->room)
-		way = code_exact(m, (const uint32_t *) img->frame, changed, marks, clear);
+	if (l->count && m->waiting && exact_fits(m, changed)) {
+		/* Most symbols need a little more than 3 / 8 of a byte. How many bytes a frame needs without losses for
+		 * its work depends on the pictures, so the last ones tell. Patterns with few colors can need far less. */
+		const size_t guess = alpha_size(l, l->count - 1) + 40 + l->symbols / 8 * 3;
+		Queued *const q = &m->queue[m->waiting - 1];
+		/* It may be there already. */
+		const size_t size = q->chunk_size || guess <= m->refused ? q->chunk_size : code_exact(m, (const uint32_t *) img->frame, changed, marks, clear, guess, q);
+		learn_sizes(m, size, guess);
+		if (size) {
+			forget_recent(m);
+			/* What comes next needs to know what is on the screen. But regular patterns have many symbols with less than half a bit, so this is
+			 * only sure if it even wins with one bit for each. */
+			q->sure = size <= alpha_size(l, l->count - 1) + 40 + l->symbols / 8;
+			way = !q->sure ? UNKNOWN_WAY : q->blends ? EXACT_MARKS : EXACT_PART;
+		}
+	} else if (m->lost >= MOST_LOST)
+		m->lost++;
+	m->squares = m->refused = 0;
 	check_movie(IN_CALL, m);
 	return way;
+}
+
+/* Guess from a few squares of the picture how many bytes it needs with losses. The first one is large, and has no earlier ones to learn from. */
+static size_t
+guess_squares(const Movie *m, const Image *img, const Picked *p)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)) && STARTED(m, img) && PICKED(m, p))
+	writes()
+)
+{
+	Vp8Tuning tuning;
+	vp8_tuning(&tuning, m->config.quality);
+	return guess_seen((const uint32_t *) img->frame, m->width, m->height, p->q.rect, p->hides ? m->hidden : NULL, tuning.step, m->frames ? 64 : 256);
+}
+
+/* If a picture surely needs fewer bytes without losses, the lossy encoder has nothing to do. If the way is
+ * UNKNOWN_WAY, the picture isn't in the queue, but p->q may already have its chunk. Returns an HTTP status, or 0. */
+static int
+add_only_exact(Movie *m, const Image *img, Rect changed, const uint16_t *marks, Picked *p, int *way)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)) && object(way, sizeof(int)) && *way == UNKNOWN_WAY)
+	needs(STARTED(m, img) && PICKED(m, p) && m->calls.inside && OWES(m, p->q) && PART_OF(changed, img->width, img->height))
+	needs(marks == NULL || CANVAS_MARKS(marks, img->width, img->height))
+	writes(whole(m), *p, *way, heap)
+	gives(STARTED(m, img) && PICKED(m, p) && m->hides == before(m->hides) && m->calls.inside)
+	gives(returned || (*way == UNKNOWN_WAY ? OWES(m, p->q) : OWES_NOTHING(m) && A_WAY(*way, marks)))
+)
+{
+	/* If there is no memory for the encoders, add_picked_lossy() finds another way. */
+	if (start_lossy(m, img, p))
+		return 0;
+	open_movie(IN_CALL, m);
+	int status = 0;
+	const Rect r = p->q.rect;
+	const size_t area = p->hides ? visible_area(m->hidden, r.w, r.h) : product(r.h, r.w);
+	if (area <= SYMBOLS && exact_fits(m, changed)) {
+		m->squares = guess_squares(m, img, p);
+		/* The squares say too much about noise. It takes many bytes in both ways, so it is always compared. */
+		const size_t few = area / 4 + 64, some = m->squares * m->share / 256, most = some < few ? some : few, tried = most + most / 8;
+		status = queue_room(m, area, 0);
+		const size_t size = status ? 0 : code_exact(m, (const uint32_t *) img->frame, changed, marks, p->clear, tried, &p->q);
+		m->refused = size ? 0 : tried;
+		if (size && size <= most) {
+			m->lost = 0;
+			m->squares = 0;
+			p->q.only = 1;
+			forget_recent(m);
+			*way = p->q.blends ? EXACT_MARKS : EXACT_PART;
+			m->queue[m->waiting++] = p->q;
+		}
+	}
+	check_movie(IN_CALL, m);
+	return status;
 }
 
 /* The pixels that the squares of a lossy frame paint in a row, as marks. The frame has w columns from x on, and this row goes through row k
@@ -3567,9 +3681,18 @@ PROMISE(
 	/* A careful attempt can do without the memory of the encoders. */
 	if (img->careful)
 		optional_requests(1);
-	int status = m->config.lossless ? add_picked_lossless(m, img, &p) : add_picked_lossy(m, img, &p), way = UNKNOWN_WAY;
-	if (!status && !m->config.lossless && p.q.same == PICTURE && (marks || !m->frames))
-		way = add_exact(m, img, r, m->frames ? marks : NULL, p.clear);
+	int status = 0, way = UNKNOWN_WAY;
+	if (m->config.lossless)
+		status = add_picked_lossless(m, img, &p);
+	else {
+		const int both = p.q.same == PICTURE && (marks || !m->frames);
+		if (both && !p.exact && !m->careful)
+			status = add_only_exact(m, img, r, m->frames ? marks : NULL, &p, &way);
+		if (!status && way == UNKNOWN_WAY)
+			status = add_picked_lossy(m, img, &p);
+		if (!status && both && way == UNKNOWN_WAY)
+			way = add_exact(m, img, r, m->frames ? marks : NULL, p.clear);
+	}
 	if (changed)
 		note_frame(m, &p, r, marks, p.exact ? EXACT_PART : way);
 	if (!status && m->alone)

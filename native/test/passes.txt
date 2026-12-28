@@ -1757,6 +1757,8 @@ webp-animation.c
 webp-choice.c
     code_bits: 65536
     guess_lossy: 65536
+    guess_seen 1: 65536
+    guess_seen 2: 65536
     guess_sizes copy: 65536
     places_bits: 65536
     rows_alike: 2 result + 65536

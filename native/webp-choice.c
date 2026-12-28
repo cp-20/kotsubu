@@ -15,7 +15,11 @@ enum {
 	LARGEST = 1000000,           /* and for even more, no lossy one follows a lossless one, if no guess was very wrong. */
 	SOME_BYTES = 100,            /* in each lossless file, for its codes, */
 	FEWER_BYTES = 50,            /* and so many fewer if the picture is tiny */
-	LOSSY_BYTES = 150,           /* in each lossy file */
+	LOSSY_BYTES = 150,           /* in each lossy file, */
+	SMALLEST_FRAME = 40,         /* and in each lossy frame */
+	SOME_SQUARES = 8,            /* If a frame has more macroblocks than this, look at some of them, */
+	SQUARES_APART = 4,           /* one of so many. */
+	WHOLE = 8,                   /* A macroblock takes so much more than the squares in it that somebody sees. */
 };
 /* What the levels of a lossy file take, compared with level_bits() */
 #define LOSSY_SCALE 1.6f
@@ -481,6 +485,55 @@ PROMISE(
 	if (!rows)
 		return LOSSY_BYTES;
 	return LOSSY_BYTES + sum_of_four(sum) * LOSSY_SCALE / 8 * ((float) w * h / (64.0f * (w / 8) * rows));
+}
+
+/* The quarter of a macroblock of which the most is seen. If several are the same, this is the first one from `first` on. */
+static inline int
+seen_quarter(unsigned squares, int first)
+PROMISE(needs(first >= 0 && first <= 3) writes() gives(returned >= 0 && returned <= 3))
+{
+	int best = first, most = -1;
+	for (int i = 0; i < 4; i++)
+	COUNTS(i, 4, best, most)
+	{
+		const int quarter = (first + i) & 3, seen = __builtin_popcount(squares >> (8 * (quarter >> 1) + 2 * (quarter & 1)) & 0x33);
+		best = seen > most ? quarter : best;
+		most = seen > most ? seen : most;
+	}
+	return best;
+}
+
+/* The same for a rectangle of a frame, of which nobody sees some squares, from one quarter of at most so many macroblocks */
+size_t
+guess_seen(const uint32_t *frame, int w, int h, Rect r, const Unseen *hidden, int step, int most)
+{
+	const int across = (r.w + 15) >> 4, all = across * ((r.h + 15) >> 4);
+	int seen = all;
+	for (int i = 0; hidden && i < all; i++)
+	COUNTS(i, all, seen)
+		seen -= (hidden[i] & UNSEEN_ALL) == UNSEEN_ALL;
+	if (w < 8 || h < 8 || seen < 1)
+		return SMALLEST_FRAME;
+	/* A square takes a part of the time that its macroblock needs in the encoder. */
+	const int spread = seen >= SOME_SQUARES * SQUARES_APART ? SQUARES_APART : seen / SOME_SQUARES + 1, few = (seen + most - 1) / most, every = few > spread ? few : spread;
+	const v128_t per_step = wasm_f32x4_splat(1 / (3.08f * (step + 4)));
+	v128_t sum = wasm_i32x4_splat(0);
+	int taken = 0, next = every / 2;
+	for (int i = 0; i < all; i++)
+	LOOP(writes(i, sum, taken, next) keeps(i >= 0 && i <= all && taken >= 0 && taken <= i && next >= 0 && next < every) lessens(all - i))
+	{
+		if (hidden && (hidden[i] & UNSEEN_ALL) == UNSEEN_ALL)
+			continue;
+		if (next--)
+			continue;
+		next = every - 1;
+		const unsigned squares = hidden ? ~hidden[i] & 0xffff : 0xffff;
+		const int quarter = seen_quarter(squares, row_of(taken++, 4)), x = r.x + i % across * 16 + (quarter & 1) * 8, y = r.y + i / across * 16 + (quarter >> 1) * 8;
+		const v128_t bits = place_bits(frame + line_start(y <= h - 8 ? y : h - 8, h, w) + (x <= w - 8 ? x : w - 8), w, per_step);
+		sum = wasm_f32x4_add(sum, wasm_f32x4_mul(bits, wasm_f32x4_splat(WHOLE + __builtin_popcount(squares))));
+	}
+	/* A macroblock has 16 squares, and four quarters. */
+	return SMALLEST_FRAME + (size_t) (sum_of_four(sum) * (4.0f / (WHOLE + 16)) * LOSSY_SCALE / 8 * seen / taken);
 }
 
 /* ---- Both ---- */

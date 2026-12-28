@@ -4,7 +4,7 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-782 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+783 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
@@ -12,7 +12,7 @@ For each one, this page says what shows that it's right.
 | [Proven for all samples](#proven-for-all-samples) | 501 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 210 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 52 | A larger file, more time, or losses that aren't needed |
+| [Only a choice](#only-a-choice) | 53 | A larger file, more time, or losses that aren't needed |
 
 The checks fail when a new function is in none of these groups.
 
@@ -135,5 +135,5 @@ each way has a proof or a test of its own.
 | [vp8l-any.c](../native/vp8l-any.c): `number_of`, `long_number`, `find_near`, `find_candidates` | Where the same pixels may have been before. `look_up` and `equal_pixels` compare them. |
 | [vp8l-any.c](../native/vp8l-any.c): `cheapest_way`, `sum4`, `fill_code`, `fill_costs`, `guessed_code`, `guessed_size`, `relate_colors` | What it may cost to write something, or factors between the colors of a tile. There is a proof for all factors, `lossless_related`. |
 | [vp8/encoder.c](../native/vp8/encoder.c): `next_score`, `cost_of`, `modes_to_try`, `cost_of_large` | Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`. |
-| [webp-choice.c](../native/webp-choice.c): `weights`, `sum_of_four`, `code_bits`, `is_like_left`, `survey_row`, `level_bits`, `square_bits`, `fill_square`, `square_seen`, `part`, `light`, `red_or_blue`, `green`, `light_bits`, `place_bits`, `places_bits`, `guess_lossy` | An estimate of which encoding to try. Tests cover both encoders. |
+| [webp-choice.c](../native/webp-choice.c): `weights`, `sum_of_four`, `code_bits`, `is_like_left`, `survey_row`, `level_bits`, `square_bits`, `fill_square`, `square_seen`, `part`, `light`, `red_or_blue`, `green`, `light_bits`, `place_bits`, `places_bits`, `guess_seen`, `guess_lossy` | An estimate of which encoding to try. Tests cover both encoders. |
 | [webp.c](../native/webp.c): `unlike`, `edges_of`, `row_work` | An estimate of whether to try a frame without losses, too, or only the pixels that change. Tests cover all of these ways. |

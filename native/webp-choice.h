@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "lines.h"
+#include "rect.h"
+#include "unseen.h"
 
 typedef struct {
 	float lossless, lossy;       /* bytes, the lossy ones without alpha */
@@ -24,6 +26,15 @@ PROMISE(
 	needs(object(g, sizeof(Guess)) && w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && step >= 0 && step <= 127)
 	needs(PRODUCT(h, w) <= 1 << 26 && object(pixels, 4 * PRODUCT(h, w)))
 	writes(*g)
+);
+/* Guess from a few macroblocks, at most so many, how many bytes this part of a frame needs with losses, without its alpha.
+ * Nobody sees those with all bits in `hidden`, if there is one. */
+size_t guess_seen(const uint32_t *frame, int w, int h, Rect r, const Unseen *hidden, int step, int most)
+PROMISE(
+	needs(w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(frame, 4 * PRODUCT(h, w)))
+	needs(IN_CANVAS(r, w, h) && r.w >= 1 && r.h >= 1 && step >= 0 && step <= 127 && most >= 1 && most <= 256)
+	needs(missing(hidden) || object(hidden, sizeof(Unseen) * (PRODUCT((r.w + 15) >> 4, (r.h + 15) >> 4))))
+	writes()
 );
 /* Whether to begin with the lossless file, and whether one with this size is enough. Otherwise
  * the lossy one can be smaller. */
