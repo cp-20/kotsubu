@@ -1371,6 +1371,8 @@ structure State where
   outputSpace : OutputSpaceGave
   result : Int
   «end» : Int
+  start : Pointer
+  n : Nat
   writePixels : WritePixels.State
   outputUsed : OutputUsedGave
   returned : Bool
@@ -1392,10 +1394,12 @@ def step1 (others : Given) (fuel : Nat) (s : State) : State :=
     { s with result := 0, returned := true }
   else
     let s := { s with «end» := ((if (decide ((s.w - s.x) < 128)) then s.w else (s.x + 128)) : Int) }
+    let s := { s with start := s.b.out }
     let s := { s with writePixels := WritePixels.run fuel { s.writePixels with b := s.b, p := s.p, pixels := s.pixels, «at» := s.«at», stride := s.stride, x := s.x, «end» := s.«end», memory := s.memory } }
     let s := { s with memory := s.writePixels.memory }
     let s := { s with b := s.writePixels.b }
-    let s := { s with outputUsed := others.outputUsed s.calls s.memory s.out s.writePixels.result, calls := s.calls + 1 }
+    let s := { s with n := s.writePixels.result }
+    let s := { s with outputUsed := others.outputUsed s.calls s.memory s.out s.n, calls := s.calls + 1 }
     let s := { s with memory := s.outputUsed.memory }
     let s := { s with out := s.outputUsed.o }
     let s := { s with x := s.«end» }

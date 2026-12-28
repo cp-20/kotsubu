@@ -661,7 +661,7 @@ export function translated(program) {
             if (statementOf(x) === "decl_block") return run([...x.sub, ...rest], end);
             const [place, first] = x.sub, name = nameOf(place).split("::").pop();
             if (current) {
-                const type = isPointed(place) && !isMemory(typeOf(place)) ? fail(x, "a variable for a pointer to a structure") : typeOf(place), pointer = isMemory(type) && (isConstant(follow(type).sub[0]) ? "view" : "pointer");
+                const type = isPointed(place) && !isMemory(typeOf(place)) ? fail(x, "a variable for a pointer to a structure") : typeOf(place), pointer = isMemory(type) && (isConstant(follow(type).sub[0]) && !(first && isPointed(first) && kindOf(first) === "pointer") ? "view" : "pointer");
                 if (pointer) kinds.set(nameOf(place), pointer);
                 if (typeof kinds.get(nameOf(place)) === "number") known.set(nameOf(place), ""), first || fail(x, "an array in the memory without a value");
                 else declare(nameOf(place), camel(name), pointer ? title(pointer) : leanType(type));
