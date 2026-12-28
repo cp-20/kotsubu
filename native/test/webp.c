@@ -266,7 +266,7 @@ check(File f, const char *name, int whole)
 
 /* ---- Planes ---- */
 
-static long planes_read;
+static long planes_read, planes_plain;
 
 /* Reduce a plane that the library has decoded. */
 static uint8_t *
@@ -283,6 +283,20 @@ reduce(const uint8_t *in, int stride, int color, const WebpPicture *p, int w, in
 	return out + (size_t) out_stride * vp8_rows(orientation >= 5 ? w : h) / per;
 }
 
+/* How many of the levels for smoothing are weaker than this. The file is right. */
+static int
+weaker_levels(const uint8_t *data, const WebpPicture *p, int level)
+{
+	Vp8Reader d;
+	int n = 0;
+	if (vp8_open(&d, data + p->data.at, p->data.size, p->w, p->h, 16))
+		return 0;
+	for (int i = 0; i < 8; i++)
+		n += d.smoothing[i / 2][i % 2].level < level;
+	vp8_close(&d);
+	return n;
+}
+
 /* Reduce a lossy picture without transparency to a random size, and compare it
  * with the planes from the library. */
 static void
@@ -293,27 +307,38 @@ check_planes(File f)
 	if (webp_file(&about, f.data, f.size) || about.frames || p->lossless || p->translucent || p->w > 2048 || p->h > 2048 ||
 		!is_clear(f.data + p->data.at, p->data.size))
 		return;
-	const int same = some(3) == 0, orientation = some(2) ? 1 : 1 + some(8), w = same ? p->w : 1 + (int) some(p->w), h = same ? p->h : 1 + (int) some(p->h);
+	/* Many get so small that the edges of blocks can stay. */
+	const int same = some(3) == 0, small = some(2), orientation = some(2) ? 1 : 1 + some(8);
+	const int w = same ? p->w : 1 + (int) some(small ? (2 * p->w + 4) / 5 : p->w), h = same ? p->h : 1 + (int) some(small ? (2 * p->h + 4) / 5 : p->h);
 	const int stride = vp8_stride(orientation >= 5 ? h : w);
 	const size_t size = (size_t) stride * vp8_rows(orientation >= 5 ? w : h) / 2 * 3;
 	uint8_t *const planes = malloc(size), *const expected = malloc(size);
 	const int status = webp_read_planes(f.data, p, w, h, orientation, planes);
-	int found_w, found_h, y_stride, color_stride;
 	/* Both readers get just the VP8 chunk. The library may refuse the chunks before it. */
-	uint8_t *u, *v, *const y = WebPDecodeYUV(f.data + p->data.at, p->data.size, &found_w, &found_h, &u, &v, &y_stride, &color_stride);
+	WebPDecoderConfig c;
+	if (!WebPInitDecoderConfig(&c))
+		abort();
+	c.output.colorspace = MODE_YUV;
+	/* A picture that becomes much smaller keeps the edges of blocks, except for those with high levels.
+	 * The library can only leave out all of them. */
+	const int weak = 5 * w <= 2 * p->w && 5 * h <= 2 * p->h ? weaker_levels(f.data, p, 30) : 0, mixed = weak % 8 != 0;
+	c.options.bypass_filtering = weak == 8;
+	const int y = WebPDecode(f.data + p->data.at, p->data.size, &c) == VP8_STATUS_OK, found_w = c.output.width, found_h = c.output.height;
+	const WebPYUVABuffer *const in = &c.output.u.YUVA;
 	if (status != (y ? 0 : 422))
 		fail("%d x %d: status %d for planes, but libwebp %s them", p->w, p->h, status, y ? "reads" : "refuses");
 	else if (y && (found_w != p->w || found_h != p->h))
 		fail("%d x %d: libwebp finds %d x %d", p->w, p->h, found_w, found_h);
 	else if (y) {
-		uint8_t *to = reduce(y, y_stride, 0, p, w, h, orientation, expected, stride);
-		to = reduce(u, color_stride, 1, p, w, h, orientation, to, stride / 2);
-		reduce(v, color_stride, 1, p, w, h, orientation, to, stride / 2);
-		if (memcmp(planes, expected, size))
+		uint8_t *to = reduce(in->y, in->y_stride, 0, p, w, h, orientation, expected, stride);
+		to = reduce(in->u, in->u_stride, 1, p, w, h, orientation, to, stride / 2);
+		reduce(in->v, in->v_stride, 1, p, w, h, orientation, to, stride / 2);
+		if (!mixed && memcmp(planes, expected, size))
 			fail("%d x %d to %d x %d, orientation %d: other planes", p->w, p->h, w, h, orientation);
-		planes_read++;
+		planes_read += !mixed;
+		planes_plain += weak == 8;
 	}
-	WebPFree(y);
+	WebPFreeDecBuffer(&c.output);
 	free(planes);
 	free(expected);
 }
@@ -640,7 +665,7 @@ main(int argc, char **argv)
 	printf("webp: %ld files read, %ld refused, %ld unclear\n", accepted, refused, unclear);
 	printf("colors: at most %.3f from the exact ones\n", farthest);
 	printf("transparency: %ld not compressed, %ld with one byte per pixel\n", plain_alpha, small_alpha);
-	printf("planes: %ld pictures reduced\n", planes_read);
+	printf("planes: %ld pictures reduced, %ld of them without smoothing\n", planes_read, planes_plain);
 	free(file);
 	return finish();
 }

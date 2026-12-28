@@ -296,6 +296,27 @@ PROMISE(
 #define REACH(at, stride) (3 * (stride) * !!(at).above + 4 * (!(at).above && (at).left))
 #define CHANGED_ROWS(plane, place, n, stride, at) bytes((plane) + ((place) - REACH(at, stride)), REACH(at, stride) + ((n) - 1) * (stride) + (n))
 
+/* Put a macroblock into the rows as it is. */
+INLINE void
+put_plain(const Blocks *blocks, uint8_t *to, uint8_t *u, uint8_t *v, int stride)
+{
+	const vec *const y = blocks->y, *const c = blocks->color;
+	const int half = stride / 2;
+	vec rows[4];
+	for (int k = 0; k < 4; k++) {
+		turn(turn_block(y[4 * k]), turn_block(y[4 * k + 1]), turn_block(y[4 * k + 2]), turn_block(y[4 * k + 3]), rows);
+		for (int i = 0; i < 4; i++)
+			wasm_v128_store(to + (4 * k + i) * stride, rows[i]);
+	}
+	for (int k = 0; k < 2; k++) {
+		turn(turn_block(c[2 * k]), turn_block(c[2 * k + 1]), turn_block(c[2 * k + 4]), turn_block(c[2 * k + 5]), rows);
+		for (int i = 0; i < 4; i++) {
+			wasm_v128_store64_lane(u + (4 * k + i) * half, rows[i], 0);
+			wasm_v128_store64_lane(v + (4 * k + i) * half, rows[i], 1);
+		}
+	}
+}
+
 /* Smooth the edges of a macroblock, and those next to it in the picture. Then put it there. Its brightness
  * begins at `place`, u at `color`, and v `apart` behind that. Colors have half the stride.
  * Proof: any-loads; parts 3
@@ -319,6 +340,10 @@ PROMISE(
 	uint8_t *const to = planes + place, *const u = planes + color, *const v = u + apart;
 	const vec *const y = blocks->y, *const c = blocks->color;
 	vec *const rows = lines.y + 4, *const color_rows = lines.color + 4;
+	if (!at.left && !at.above && !at.inside) {
+		put_plain(blocks, to, u, v, stride);
+		return;
+	}
 	/* Columns of samples. There are four blocks of each color, first those of u. */
 	for (int x = 0; x < 4; x++)
 		turn(y[x], y[4 + x], y[8 + x], y[12 + x], rows + 4 * x);

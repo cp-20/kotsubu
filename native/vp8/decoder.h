@@ -105,6 +105,12 @@ PROMISE(
 	VP8_MEANS(gives(returned || VP8_CLEAN(d, 0)))
 );
 
+/* Don't smooth the edges of blocks where the file asks for a level below `weaker`. Smoothing is
+ * only the last step for each row: what comes next is predicted from the samples before it.
+ * Call this before the first row. */
+void vp8_keep_edges(Vp8Reader *d, int weaker)
+PROMISE(needs(object(d, sizeof(*d))) writes(bytes(d->smoothing, sizeof(d->smoothing))));
+
 /* Decode the next rows, and put them into d->rows, together with up to `kept` rows
  * that were there before. Everything between two calls stays there. Returns 0 if the
  * data are damaged. Nothing may be asked for after the last row. */

@@ -1200,6 +1200,15 @@ vp8_open(Vp8Reader *d, const uint8_t *data, size_t size, int w, int h, int kept)
 }
 
 void
+vp8_keep_edges(Vp8Reader *d, int weaker)
+{
+	for (int i = 0; i < 8; i++) {
+		Smoothing *const s = &d->smoothing[i / 2][i % 2];
+		s->level = s->level < weaker ? 0 : s->level;
+	}
+}
+
+void
 vp8_close(Vp8Reader *d)
 {
 	free(d->tables);

@@ -310,9 +310,20 @@ PROMISE(
 	return 0;
 }
 
+/* If each side becomes 2.5 times smaller, a new pixel covers a good part of a block. Then nobody
+ * sees whether its edges were smoothed, unless the file asks for a lot of that. Files of low
+ * quality do, and their blocks are easy to see. */
+enum { SEEN_LEVEL = 30 };
+
+static int
+is_much_smaller(int from, int to)
+{
+	return 5 * to <= 2 * from;
+}
+
 /* Read a picture whose rows go to these planes. */
 static int
-read_planes(const uint8_t *file, const WebpPicture *p, Plane *light, Plane *blue, Plane *red)
+read_planes(const uint8_t *file, const WebpPicture *p, int plain, Plane *light, Plane *blue, Plane *red)
 PROMISE(
 	needs(object(p, sizeof(*p)) && PICTURE(*p, 1 << 28) && object(file, p->data.at + p->data.size))
 	needs(THREE_PLANES(light, blue, red, p->w, p->h))
@@ -323,6 +334,8 @@ PROMISE(
 	int status = vp8_open(&d, file + p->data.at, p->data.size, p->w, p->h, most_rows(light, blue, red));
 	if (status)
 		return status;
+	if (plain)
+		vp8_keep_edges(&d, SEEN_LEVEL);
 	while (!status && d.next < d.down)
 	LOOP(
 		writes(status, VP8_CHANGED_READER(&d), ALL_CHANGED(light, blue, red))
@@ -345,7 +358,7 @@ webp_read_planes(const uint8_t *file, const WebpPicture *p, int w, int h, int or
 	Plane *const light = plane_new(x, y, orientation, 0, JPEG_RANGE, NULL, out, stride);
 	Plane *const blue = plane_new(color_x, color_y, orientation, 1, JPEG_RANGE, NULL, out + size, stride / 2);
 	Plane *const red = plane_new(color_x, color_y, orientation, 1, JPEG_RANGE, blue, out + size + size / 4, stride / 2);
-	const int status = light && blue && red ? read_planes(file, p, light, blue, red) : 413;
+	const int status = light && blue && red ? read_planes(file, p, is_much_smaller(p->w, w) && is_much_smaller(p->h, h), light, blue, red) : 413;
 	plane_free(light);
 	plane_free(blue);
 	plane_free(red);
