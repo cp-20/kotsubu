@@ -407,8 +407,13 @@ means_too_far(const Limits *l, vec now, vec old)
 INLINE int
 is_seen(const Limits *l, const vec now[4], const vec old[4], vec bits, vec means, vec old_means)
 {
-	const vec sums = wasm_v128_or(means_too_far(l, means, old_means), sums_too_far(l, change_of_pairs(now, old)));
-	return wasm_v128_any_true(wasm_v128_or(sums, wasm_v128_and(bits, SPLAT32(0xff000000)))) || any_too_far(l, now, old);
+	if (wasm_v128_any_true(wasm_v128_and(bits, SPLAT32(0xff000000))))
+		return 1;
+	if (wasm_v128_any_true(means_too_far(l, means, old_means)))
+		return 1;
+	if (wasm_v128_any_true(sums_too_far(l, change_of_pairs(now, old))))
+		return 1;
+	return any_too_far(l, now, old);
 }
 
 /* Half of how far blue and red are from green, plus half a level. So gray isn't next to another level. */
@@ -836,10 +841,10 @@ typedef struct {
 	vec start, full, scale, round, low;
 } AreaConstants;
 
-/* One pixel as four integers, from the sums for a row of w pixels. Its pairs
- * are the next ones at *at, in a table with `all` of them. */
+/* The sums of the four colors of one pixel, from the sums for a row of w
+ * pixels. Its pairs are the next ones at *at, in a table with `all` of them. */
 INLINE vec
-canvas_column(const int16_t *sums, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, const AreaConstants *k)
+column_sums(const int16_t *sums, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, const AreaConstants *k)
 PROMISE(
 	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 25 && object(table, sizeof(Pair) * all))
 	needs(PLACED(table, all, w, 8) && pairs >= 1 && pairs <= MOST_PAIRS && pairs <= all)
@@ -865,6 +870,22 @@ PROMISE(
 		total = wasm_i32x4_add(total, wasm_i32x4_dot_i16x8(channels, wasm_v128_load32_splat(p->weight)));
 	}
 	*at = p;
+	return total;
+}
+
+/* One pixel as four integers, from the sums for a row of w pixels. Its pairs
+ * are the next ones at *at, in a table with `all` of them. */
+INLINE vec
+canvas_column(const int16_t *sums, int w, const Pair *table, uint32_t all, const Pair **at, int pairs, const AreaConstants *k)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && object(sums, 8 * w + 64) && all <= 1 << 25 && object(table, sizeof(Pair) * all))
+	needs(PLACED(table, all, w, 8) && pairs >= 1 && pairs <= MOST_PAIRS && pairs <= all)
+	needs(object(at, sizeof(*at)) && NEXT_ENTRIES(*at, pairs, table, all) && object(k, sizeof(*k)))
+	writes(pointer(*at))
+	gives(points(*at, before(*at) + pairs))
+)
+{
+	const vec total = column_sums(sums, w, table, all, at, pairs, k);
 	/* The colors are divided by the share of opaque pixels. Without any, the
 	 * product is not a number, and its low byte is zero. */
 	const vec f = wasm_f32x4_convert_i32x4(total);
@@ -892,8 +913,16 @@ PROMISE(
 	gives(points(*at, before(*at) + 4 * pairs))
 )
 {
-	const vec v0 = canvas_column(sums, w, table, all, at, pairs, k), v1 = canvas_column(sums, w, table, all, at, pairs, k);
-	const vec v2 = canvas_column(sums, w, table, all, at, pairs, k), v3 = canvas_column(sums, w, table, all, at, pairs, k);
+	const vec f0 = wasm_f32x4_convert_i32x4(column_sums(sums, w, table, all, at, pairs, k));
+	const vec f1 = wasm_f32x4_convert_i32x4(column_sums(sums, w, table, all, at, pairs, k));
+	const vec f2 = wasm_f32x4_convert_i32x4(column_sums(sums, w, table, all, at, pairs, k));
+	const vec f3 = wasm_f32x4_convert_i32x4(column_sums(sums, w, table, all, at, pairs, k));
+	/* One division for the four shares of opaque pixels. */
+	const vec alphas = wasm_i32x4_shuffle(wasm_i32x4_shuffle(f0, f1, 3, 7, 0, 0), wasm_i32x4_shuffle(f2, f3, 3, 7, 0, 0), 0, 1, 4, 5);
+	const vec inverse = wasm_f32x4_div(k->full, alphas);
+#define SCALED(f, lane) wasm_v128_and(wasm_f32x4_add(wasm_f32x4_mul(f, wasm_i32x4_shuffle(inverse, k->scale, lane, lane, lane, 7)), k->round), k->low)
+	const vec v0 = SCALED(f0, 0), v1 = SCALED(f1, 1), v2 = SCALED(f2, 2), v3 = SCALED(f3, 3);
+#undef SCALED
 	return clean(wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(v0, v1), wasm_i16x8_narrow_i32x4(v2, v3)));
 }
 
