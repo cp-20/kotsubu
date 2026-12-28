@@ -499,8 +499,15 @@ the file. If a value had a bit above its length, it would change the next one.
   its strict rules. This is about the picture itself, without the header of the WebP file. That
   the C code stays in its arrays and that its loops end are proofs of CBMC. The functions of
   output.h have to keep their promises.
-- Most WebP files don't use this way. All others have copies, a table of colors, a cache or
-  predictions, and for them only tests say that the pixels are right.
+- Many lossless WebP files of drawings have a table of colors, indices and copies. For still
+  pictures with one group of codes, Lean proves
+  [`table_file`](../native/proofs/Spec/WriterTableFile.lean): from the bytes that the C code
+  writes for a list of indices and copies, a reader gets the same indices and their colors
+  back, and the bytes keep the strict rules. That this list stands for the pixels isn't
+  proven yet, and neither is that the file stays the same when it moves in memory between
+  two of the functions. So no such file counts as proven to the end.
+- All other files have several groups of codes, a cache or predictions, or are frames of an
+  animation. For them only tests say that the pixels are right.
   [ways.mjs](../native/proofs/ways.mjs) counts how many files have which way.
 - For lossless WebP, a [program that follows a reader](../native/proofs/memory/vp8l-steps.h)
   gets the symbols that say which group of codes each tile has. CBMC proves that it finds
