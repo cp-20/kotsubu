@@ -225,6 +225,9 @@ PROMISE(
 	gives(before(g->canvas_room) == 0 || g->canvas_room)
 	gives(before(g->pixels) == GIF_VIDEO || (g->pixels == before(g->pixels) && g->kind == before(g->kind)))
 );
+/* Turn a canvas of GIF_SHARED that still has indices into one of GIF_VIDEO, without reading a frame again. The canvas and its
+ * marks stay as they are, and the words become those of video_color(). Returns 0 if it has colors already. */
+int gif_to_video(Gif *g);
 /* The same for the first frame, but without a canvas: gif_row() writes its
  * rows, before any other file is read. This takes a sixth of the memory. */
 int gif_read_rows(Gif *g, const uint8_t *data, size_t size)

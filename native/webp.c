@@ -908,6 +908,7 @@ typedef struct {
 	size_t chunk, chunk_size;    /* and where it is in m->lossy.exact. Without such a chunk, its size is 0. */
 	int sure;                    /* That chunk is taken without looking at the other way. */
 	int only;                    /* There is no other way: the lossy encoder doesn't know this picture. */
+	size_t guess;                /* If so, about how many bytes that would take. Otherwise, the encoder says it. */
 	int same;                    /* an earlier frame with this payload */
 } Queued;
 
@@ -990,6 +991,9 @@ struct Movie {
 	uint32_t *screen;
 	uint16_t *seen;
 	int step;                    /* of waves of brightness */
+	/* The bytes of the first frame if it has losses, or 0, those of the later ones, and how many more these would need if all of them had
+	 * losses, too */
+	size_t first, later, spared;
 	/* Marks for the pixels that may show a frame with losses. All others have their exact color. It's optional. */
 	int mixes;
 	uint16_t *mixed;
@@ -1471,6 +1475,13 @@ PROMISE(
 		return 413;
 	p.alpha = exact ? exact > 12 && chunk[12] & ALPHA_FLAG : alpha_size(l, picture) > 0;
 	end_frame(m, index, &p);
+	if (index) {
+		const size_t other = !exact ? 0 : q.only ? q.guess : lossy_size(l, picture);
+		m->later += p.size;
+		m->spared += other > exact ? other - exact : 0;
+	}
+	else
+		m->first = exact ? 0 : p.size;
 	return 0;
 }
 
@@ -3537,7 +3548,7 @@ PROMISE(
 	if (area <= SYMBOLS && exact_fits(m, changed)) {
 		m->squares = guess_squares(m, img, p);
 		/* The squares say too much about noise. It takes many bytes in both ways, so it is always compared. */
-		const size_t few = area / 4 + 64, some = m->squares * m->share / 256, most = some < few ? some : few, tried = most + most / 8;
+		const size_t few = area / 4 + 64, guess = m->squares < few ? m->squares : few, some = m->squares * m->share / 256, most = some < few ? some : few, tried = most + most / 8;
 		status = queue_room(m, area, 0);
 		const size_t size = status ? 0 : code_exact(m, (const uint32_t *) img->frame, changed, marks, p->clear, tried, &p->q);
 		m->refused = size ? 0 : tried;
@@ -3545,6 +3556,7 @@ PROMISE(
 			m->lost = 0;
 			m->squares = 0;
 			p->q.only = 1;
+			p->q.guess = guess;
 			forget_recent(m);
 			*way = p->q.blends ? EXACT_MARKS : EXACT_PART;
 			m->queue[m->waiting++] = p->q;
@@ -3933,4 +3945,13 @@ int
 movie_finish(Movie *m, unsigned loops, Output *out)
 {
 	return m->is_png ? finish_png(m, loops, out) : finish_webp(m, loops, out);
+}
+
+int
+movie_losses(Movie *m, int *losses)
+{
+	const int status = m->lossy.open ? flush(m, m->frames - m->waiting) : 0;
+	/* These are guesses, and planes need a little more than them. */
+	*losses = m->lossy.open && !status && m->first && (m->spared <= m->later / 16 || m->spared <= m->first / 10);
+	return status;
 }

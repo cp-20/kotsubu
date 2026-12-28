@@ -57,8 +57,8 @@ PROMISE(
 	writes(whole(m), heap)
 );
 /* The same for a canvas of planes, all of whose frames are opaque. The movie has
- * to be lossy, and not a careful attempt. All frames have to come in the same
- * way. */
+ * to be lossy, and not a careful attempt. Only the first frame can have come as
+ * pixels, and then movie_losses() is between them. */
 int movie_add_planes(Movie *m, const Image *img, unsigned duration, Rect changed, const Vp8Planes *canvas, const uint16_t *marks)
 PROMISE(
 	needs(MOVIE(m) && object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && IN_CANVAS(changed, img->width, img->height))
@@ -66,6 +66,9 @@ PROMISE(
 	needs(CANVAS_MARKS(marks, img->width, img->height))
 	writes(whole(m), heap)
 );
+/* Write the frames that wait. losses tells whether the first one has losses, and the later ones would be about as small if they had
+ * them, too. */
+int movie_losses(Movie *m, int *losses);
 /* Zero loops are for ever. */
 int movie_finish(Movie *m, unsigned loops, Output *out)
 PROMISE(

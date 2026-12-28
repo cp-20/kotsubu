@@ -56,6 +56,7 @@ typedef struct {
 	int block, trailer;
 	int pictures;              /* Does every frame count as a whole, for an AVIF file? */
 	int gone;                  /* what happens to the next frame */
+	unsigned own;              /* the first frame behind another one that has a palette, or 0 */
 	FrameSum sum;
 } GifScan;
 
@@ -225,6 +226,8 @@ PROMISE(
 		const Rect r = { little16(p + i), little16(p + i + 2), little16(p + i + 4), little16(p + i + 6) };
 		if (r.x + r.w > s->sum.w || r.y + r.h > s->sum.h)
 			return 422;
+		if (p[i + 8] & 128 && s->count && !s->own)
+			s->own = s->count;
 		/* An image without pixels only takes its time. It counts like one pixel. */
 		if (rect_empty(r))
 			count_image(&s->sum, ((Rect) { 0, 0, 1, 1 }), 0, p, n);
@@ -341,6 +344,7 @@ typedef struct {
 	Gif *gif;
 	unsigned index;            /* of the next frame */
 	Shrink *shrink;
+	unsigned asks;             /* So many frames decide whether the others become planes. 0: none do. */
 	int video;                 /* are there planes instead of it? All frames are opaque. */
 	Planes *planes;
 	int pixels;                /* don't try this */
@@ -601,6 +605,54 @@ PROMISE(
 	return status;
 }
 
+/* Marks for all pixels, or NULL */
+static uint16_t *
+all_marked(int w, int h)
+{
+	const int words = MARK_WORDS(w);
+	uint16_t *const marks = malloc(planned_first(2 * product(h, words) + 16));
+	for (int i = 1; marks && i <= h * words; i++)
+		marks[i - 1] = i % words ? 0xffff : (2u << ((w - 1) & 15)) - 1;
+	return marks;
+}
+
+/* Go on with planes. The movie already has the frames before. */
+static int
+change_to_planes(Image *img, GifProgress *d, const Settings *config)
+{
+	const int w = img->source_w, h = img->source_h;
+	if (!gif_to_video(d->gif))
+		return 500;
+	shrink_free(d->shrink);
+	free(d->frame);
+	d->shrink = NULL;
+	d->frame = NULL;
+	d->pixels = 0;
+	const Gif *const g = d->gif;
+	d->planes = planes_new(w, h, img->width, img->height, indices_have_runs(g));
+	d->video = d->planes != NULL;
+	/* All of the canvas is new for them, and not only what the last frame has changed. */
+	uint16_t *const marks = all_marked(w, h);
+	if (!d->planes || !marks) {
+		free(marks);
+		return 413;
+	}
+	planes_slack(d->planes, vp8_step(config->quality));
+	(void) planes_update(d->planes, g->canvas, g->words, (Rect) { 0, 0, w, h }, marks);
+	free(marks);
+	return 0;
+}
+
+/* Do planes take about as few bytes for the frames so far? To know that, these have to be in the file, so this only asks if there can
+ * be planes. */
+static int
+ask_movie(Image *img, GifProgress *d, const Settings *config)
+{
+	int losses = 0;
+	const int status = d->gif->kind == GIF_INDICES ? movie_losses(d->movie, &losses) : 0;
+	return !status && losses ? change_to_planes(img, d, config) : status;
+}
+
 /* Add all frames. */
 static int
 add_frames(Image *img, GifProgress *d, const Settings *config)
@@ -621,6 +673,8 @@ PROMISE(
 			status = begin_movie(img, d, config);
 		if (!status)
 			status = d->video ? send_planes(img, d, &frame) : send_pixels(img, d, &frame);
+		if (!status && d->index == d->asks && d->index < d->scan.count)
+			status = ask_movie(img, d, config);
 		if (status)
 			return status;
 	}
@@ -664,16 +718,39 @@ PROMISE(
 	return n;
 }
 
-/* Whether frames have to be possible with little memory, or can be lossless. With few colors, that is often much smaller, but
- * a reduction mixes them. For all others, planes are faster. */
+/* How the canvas becomes frames. Planes take less time, but only pixels can become frames without losses, which keep thin colored
+ * lines. So the third way begins with pixels, and goes on with planes if the first frames are about as small like that. */
+enum { AS_PLANES, AS_PIXELS, AS_FIRST };
+/* From FINE_QUALITY on, frames without losses are often as small as others. From this quality on, colors that are mixed with those next to
+ * them are easy to see. */
+enum { FINE_FRAMES = 95 };
+
 static int
-needs_pixels(const Image *img, const Settings *config)
+choose_way(const Image *img, const Settings *config)
 {
-	if (img->careful || img->target == PNG_OUT || config->lossless || config->quality >= 90)
-		return 1;
-	const int resized = img->width != img->source_w || img->height != img->source_h;
-	/* 16 or 64 colors, one for transparent pixels, and one that fills the table up */
-	return shared_colors(img) <= (resized ? 18 : 66);
+	/* A careful attempt has no memory for planes. */
+	if (img->careful || img->target == PNG_OUT || config->lossless || config->colors == COLORS_FINE)
+		return AS_PIXELS;
+	if (config->exactness == LOSSLESS_NEVER)
+		return AS_PLANES;
+	const int resized = img->width != img->source_w || img->height != img->source_h, simple = resized && config->colors == COLORS_SIMPLE;
+	/* 16 or 64 colors, one for transparent pixels, and one that fills the table up. With so few, frames without losses are often
+	 * much smaller, but a reduction mixes them. */
+	const int few = shared_colors(img) <= (resized ? 18 : 66);
+	if (few && !simple)
+		return AS_PIXELS;
+	if (!few && config->quality < FINE_QUALITY)
+		return AS_PLANES;
+	return simple || (resized && config->quality < FINE_FRAMES) ? AS_FIRST : AS_PIXELS;
+}
+
+/* How many frames decide. Some recordings have a photo first, and then parts that are much smaller without losses, so the first one
+ * alone says too little. But the first frame with another palette turns the canvas into colors, and that can't become planes any more. */
+static unsigned
+frames_to_ask(const GifScan *s, const Settings *config)
+{
+	enum { FRAMES = 4 };
+	return config->colors == COLORS_SIMPLE ? 1 : s->own && s->own < FRAMES ? s->own : FRAMES;
 }
 
 /* ---- Stills ---- */
@@ -877,7 +954,8 @@ convert_gif(Image *img, const Settings *config, Output *out)
 		return still_frame(img);
 	if (img->target != WEBP_OUT && img->target != PNG_OUT)
 		return 409;
-	GifProgress d = { .scan = scan, .pixels = needs_pixels(img, config) };
+	const int way = choose_way(img, config);
+	GifProgress d = { .scan = scan, .pixels = way != AS_PLANES, .asks = way == AS_FIRST ? frames_to_ask(&scan, config) : 0 };
 	check_progress(img, &d);
 	status = add_frames(img, &d, config);
 	if (status == GIF_OTHER && !d.pixels) {

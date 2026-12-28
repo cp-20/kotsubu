@@ -4,6 +4,7 @@ import sharp from "sharp";
 import * as full from "kotsubu";
 import * as lite from "kotsubu/lite";
 import { animated, filtered, movie, png, stream, svg } from "./inputs.mjs";
+import { gifOf } from "./screens.mjs";
 
 const invalid = error => error instanceof full.KotsubuError && error.code === "INVALID_OPTIONS";
 
@@ -178,6 +179,32 @@ test("a fast reduction looks the same", async () => {
         const error = fast.reduce((sum, v, i) => sum + Math.abs(v - usual[i]), 0) / fast.length;
         assert(error < 3, `${format} ${width}: ${error} levels`);
     }
+});
+
+test("colors decides whether later frames of a reduced GIF file can be lossless", async () => {
+    // Waves with noise in 200 colors, and next to them a gray area with red squares, one more in each frame
+    const w = 480, h = 320, colors = Array.from({ length: 200 }, (_, i) => [i + 20, 255 - i, i * 7 % 200]).concat([[255, 0, 0], [90, 90, 90]]);
+    const wave = Uint8Array.from({ length: w * h }, (_, i) => i % w >= 240 ? 201 : 60 + 59 * Math.sin(i % w / 9) + (Math.imul(i, 0x9e3779b1) >>> 0) % 80);
+    const square = x => ({ x, y: 128, w: 12, h: 12, gone: 1, delay: 5, indices: new Uint8Array(144).fill(200) });
+    const first = { x: 0, y: 0, w, h, gone: 1, delay: 5, indices: wave }, file = gifOf(w, h, colors, [first, ...[254, 286, 318, 350, 382, 414].map(square)]);
+    const last = async (options, input = file) => {
+        const data = Buffer.from((await full.convert(input, options)).data), found = [];
+        for (let at = 12; at < data.length; at += 8 + (data.readUInt32LE(at + 4) + 1 & ~1))
+            if (data.toString("latin1", at, at + 4) === "ANMF") found.push(data.toString("latin1", at + 24, at + 28) === "VP8L" ? "exact" : "lossy");
+        assert.equal(found.length, 7);
+        assert.equal(found[0], "lossy");
+        return found.at(-1) === "exact" ? "fine" : "simple";
+    };
+    for (const [quality, colors, expected] of [[80, "auto", "simple"], [80, "simple", "simple"], [80, "fine", "fine"], [94, "auto", "simple"], [94, "fine", "fine"],
+        [95, "auto", "fine"], [95, "simple", "simple"], [99, "simple", "simple"], [99, "fine", "fine"]])
+        assert.equal(await last({ width: 240, quality, colors }), expected, `${colors} at quality ${quality}`);
+    // With their own size, frames only become planes below quality 90.
+    assert.equal(await last({ quality: 90 }), "fine");
+    // These squares move in a large pattern, which needs far more bytes with losses. So without a wish, the frames stay as they are.
+    const pattern = k => ({ x: 240, y: 0, w: 240, h, gone: 1, delay: 5, indices: Uint8Array.from({ length: 240 * h }, (_, i) => 200 + ((i % 240 >> 2) + (Math.floor(i / 240) >> 2) * (k + 1) & 3 ? 1 : 0)) });
+    const many = gifOf(w, h, colors, [first, ...[0, 1, 2, 3, 4, 5].map(pattern)]);
+    assert.equal(await last({ width: 240, quality: 90 }, many), "fine");
+    assert.equal(await last({ width: 240, quality: 90, colors: "simple" }, many), "simple");
 });
 
 test("small PNG files get filters where these save most of the bytes", async () => {

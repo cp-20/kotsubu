@@ -1763,6 +1763,16 @@ PROMISE(
 }
 
 int
+gif_to_video(Gif *g)
+{
+	if (g->pixels != GIF_SHARED || g->kind != GIF_INDICES)
+		return 0;
+	g->pixels = GIF_VIDEO;
+	set_words(g);
+	return 1;
+}
+
+int
 gif_read(Gif *g, const uint8_t *data, size_t size, GifFrame *frame)
 {
 	const Rect last = g->header.rect;

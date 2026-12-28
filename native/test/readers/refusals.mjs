@@ -42,6 +42,10 @@ for (const [w, h, x, y] of [[2, 1, 0, 0], [33, 18, 16, 0], [40, 40, 7, 9]]) {
 }
 // A hole in the last frame begins again with pixels, after planes for the others.
 files.push(["late", gifOf(20, 17, colors, [1, 2, 3, 4].map(k => ({ x: 0, y: 0, w: 20, h: 17, delay: 10, gone: k === 3 ? 2 : 1, none: k === 4 ? 7 : undefined, indices: Array.from({ length: 340 }, (_, i) => (i + k * (i % 3)) % 9) }))), true]);
+// The first frame is smaller with losses, so a reduction at quality 90 goes on with planes behind it. Its frames have to be in the file before that.
+// In the second file, a hole in the last frame begins again with pixels.
+for (const [name, hole] of [["first", 0], ["firstLate", 1]])
+    files.push([name, gifOf(48, 40, colors, [0, 1, 2, 3, 4, 5].map(k => ({ x: 0, y: 0, w: 48, h: 40, delay: 10 + k, gone: hole && k === 4 ? 2 : 1, none: hole && k === 5 ? 7 : undefined, indices: Array.from({ length: 1920 }, (_, i) => hole && k === 5 && i < 9 ? 7 : k && i % 5 ? 9 * k : random.some(250)) }))), true]);
 // Only the first and the last pixel change, in a picture with a palette and in one with too many colors. A careful attempt has to
 // remember all of the last canvas for a moment to see that.
 for (const [name, color] of [["same", () => colors[random.some(200)]], ["sameMany", () => [random.some(256), random.some(256), random.some(256)]]]) {
@@ -109,7 +113,7 @@ function distance(a, b) {
 const found = [], results = [], counts = { first: 0, careful: 0, limits: 0, optional: 0 };
 for (const [kind, input, moving] of files) {
     if (wanted.length && !wanted.includes(kind)) continue;
-    const formats = [["webp", 80], ["webp", 95], ["webp", 100], ["png", 90], ...moving ? [] : [["jpeg", 80], ["baseline-jpeg", 95]]];
+    const formats = [["webp", 80], ["webp", 95], ["webp", 100], ["png", 90], ...kind.startsWith("first") ? [["webp", 90]] : [], ...moving ? [] : [["jpeg", 80], ["baseline-jpeg", 95]]];
     for (const [format, quality] of formats) for (const width of [undefined, 19]) {
         // This takes long, and the other conversions have nothing that's alone.
         if (kind === "alone" && (quality !== 80 || width)) continue;

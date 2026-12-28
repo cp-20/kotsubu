@@ -93,7 +93,7 @@ export async function* stretches(v) {
                 return { data: make({ w, h, plays: 0, shared: true, frames: parts.map((part, i) => ({ ...part, pixels: paint(part.w, part.h, fields[field], i), delay: 2, unit: 100, gone: 0, blend: 0 })) }), parts, width: reduce(w) };
             },
         };
-    // GIF files with runs and too many colors for lossless frames, see needs_pixels() in gif.c
+    // GIF files with runs and too many colors for lossless frames, see choose_way() in gif.c
     for (const [quantity, sides, sizes] of movieShapes) for (const [size, reduce] of reductions) yield {
         name: `the ${quantity} of a GIF movie with runs of 250 colors${size}`, from: "gif", to: "webp", options: { quality: 80 }, sizes, make: n => {
             const [w, h] = sides(n), parts = many(2, () => ({ x: 0, y: 0, w, h }));

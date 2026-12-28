@@ -409,6 +409,14 @@ check_with(const char *name, const File *f, const Frame *list, int count, int in
 		else
 			check_changes(name, i, g, got.changed, canvas, last, w, h);
 		memcpy(last, canvas, (size_t) w * h * 4);
+		/* A canvas can change to one for video behind any frame. */
+		if (pixels == GIF_SHARED && !some(4)) {
+			const int indices = g->kind == GIF_INDICES;
+			if (gif_to_video(g) != indices)
+				fail("%s: the canvas doesn't change to video", name);
+			if (indices)
+				pixels = GIF_VIDEO;
+		}
 		if (frame->disposal == 3)
 			memcpy(canvas, before, (size_t) w * h * 4);
 		else if (frame->disposal == 2)
