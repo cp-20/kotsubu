@@ -128,7 +128,8 @@ decompress(const uint8_t *p, const uint8_t *end, uint8_t *out, size_t n)
 		int start, last;
 	} entry[4096];
 	const int size = *p++, clear = 1 << smaller(size, 12);
-	if (size < 1 || size > 11)
+	/* Indices have at most eight bits. */
+	if (size < 1 || size > 8)
 		return -1;
 	size_t done = 0;
 	uint32_t bits = 0;
