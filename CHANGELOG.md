@@ -49,16 +49,12 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **Screenshots, drawings and stickers as WebP** are lossless if that takes about as few bytes,
   at every quality. If not, they can become lossless with fewer colors, which gives sharper edges
   than a lossy file: 6 % fewer bytes in all at quality 90, and 1 % at 80.
-- **Gradients along rows and columns** can become lossless WebP files, too. Our plain
-  examples take 6 to 39 % of the bytes at quality 90, and 11 to 68 % at quality 80. With lines or a grid
-  on them, it's 12 to 30 % at 90, but at 80, most stay lossy and are up to a third larger. Those slanted
-  by 45 degrees, such as `linear-gradient(135deg, ...)`, take 40 to 95 % at quality 90. At 80, some of
-  them are larger than before, by up to a half.
+- **Gradients along rows and columns** become lossless WebP files, also with lines or a grid on them.
+  Our examples take 6 to 68 % of the bytes. Those slanted by 45 degrees do, too: they take 40 to 95 % at
+  quality 90, but at 80, a few are up to a half larger.
 - **Gradients at other angles** become lossless WebP files if there is text or a card on them and
-  that saves enough. Some take only 30 % of the bytes. On average, pictures with such gradients take
-  0.5 to 1.5 ms longer than with 0.3.0, and 6 ms in the worst of our examples. Plain ones have losses,
-  and many are larger than before: by 28 to 67 % at quality 80, with smaller errors, and by up to
-  84 % at 90.
+  that saves enough. This takes 0.5 to 1.5 ms longer on average. Plain ones still have losses, and most are
+  larger than before, by 28 to 84 %.
 - **Patterns that repeat,** such as tiles or fabric, stay lossless next to a photo.
 - **Thin colored lines and letters** keep their brightness in lossy WebP and JPEG files. A few
   files get much smaller by this at the same quality by SSIMULACRA2, and most hardly change:
