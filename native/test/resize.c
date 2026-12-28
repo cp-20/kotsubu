@@ -192,16 +192,18 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 		kernel = KERNEL_LANCZOS;
 	double *rounding, *const want = exact(src, w, h, out_w, out_h, pad_x, pad_y, kernel, &rounding);
 	const int same = w == out_w && h == out_h && !pad_x && !pad_y;
+	const int block = usual_block(w, out_w) > 1 ? usual_block(h, out_h) : 1;
 	for (int y = 0; y < out_h; y++)
 		for (int x = 0; x < out_w; x++) {
 			const uint32_t p = out[place(orientation, x, y, out_w, out_h)];
 			const double *const e = want + 4 * (y * out_w + x), *const r = rounding + 4 * (y * out_w + x);
 			const double alpha = fmin(fmax(e[3], 0), 255);
-			/* Adding up translucent rows rounds each product. For Lanczos, colors that are
-			 * multiplied by alpha have 16 bits between both steps. */
-			const double more = holes == OPAQUE ? 0 : has_lobes(kernel) ? 0.01 : 0.51;
-			/* That can change one color, too, if it is almost transparent. */
-			const int exactly = colors == FLAT && (has_lobes(kernel) || *src >> 24 == 255);
+			/* Adding up translucent rows rounds each product. For Lanczos, colors that are multiplied by alpha, and
+			 * alpha itself, have 14 bits between both steps, so each is wrong by at most 1 / 128. Each row of a
+			 * block rounds them, too, by at most half as much. */
+			const double more = holes == OPAQUE ? 0 : has_lobes(kernel) ? (block > 1 ? 2 + block : 2) / 128. : 0.51;
+			/* That can change a picture with one color, too, if it is almost transparent. */
+			const int exactly = colors == FLAT && *src >> 24 == 255;
 			if (exactly ? p != *src : !(p >> 24) && p && !same)
 				fail("%s: %08x at %d,%d", name, p, x, y);
 			for (int c = 0; c < 4; c++) {
