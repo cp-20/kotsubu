@@ -2157,7 +2157,7 @@ take_path(Deflater *d)
 	for (size_t i = 0; i < n;) {
 		const Step s = p->steps[i];
 		const Joined j = s.distance ? joined(b->list, b->count, b->count - b->listed, b->run, b->literal_count - b->counted, d->window, d->oldest, d->oldest,
-			from + i, s.distance, SHORTEST + s.length, d->costs.distances) : (Joined) { 0 };
+			from + i, s.distance, SHORTEST + s.length, d->costs.distances LISTED(d->base + from + i, b->literal_count)) : (Joined) { 0 };
 		new_ones += !s.distance;
 		put_step(b, s, j, d->window[from + i]);
 		i += step_length(&s);

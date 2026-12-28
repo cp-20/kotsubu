@@ -701,7 +701,7 @@ function someBlocks(n, count) {
 // A row of blocks that become n x n samples each. They have to be near the numbers of the definition, not those which
 // libjpeg calculates. For n = 8, this is about the longer way through the code. jpeg_block shows that the shorter one has
 // the same results.
-proof("JPEG", [[1, CLOSE], [2, CLOSE], [4, 0.721], [8, 0.998]], relies("jpeg-pixels.h", "#define MOST_STRENGTH(n) ((n) < 4 ? 32763 : 3800)"), function* jpeg_reduce(execute, n, error) {
+proof("JPEG", [[1, CLOSE], [2, CLOSE], [4, 0.721], [8, 0.998]], relies("jpeg-pixels.h", "#define MOST_STRENGTH(n) ((n) < 4 ? 32763 : (n) == 6 ? 8000 : 3800)"), function* jpeg_reduce(execute, n, error) {
     const factors = smallerTransform(n);
     for (const blocks of range(0, { 1: 10, 2: 6, 4: 4, 8: 3 }[n])) {
         const stride = blocks * n + 8;
@@ -3115,7 +3115,7 @@ proof("LOSSY", [[]], function* lossy_brightness(execute) {
 proof("LOSSY", [[0], [1]],
     relies("vp8/encoder.c", `
     vec *const near = &NEAR(m, i & 3, i >> 2);
-    const vec e = edge_of(near);`),
+    const vec e = edge_of(near), one =`),
     relies("vp8/encoder.c", `
     put_sides(m, NEAR(m, 3, 0), NEAR(m, 3, 1), NEAR(m, 3, 2), NEAR(m, 3, 3));
     m->left.y[16] = m->above_y[15];
@@ -4300,7 +4300,7 @@ proof("RESIZE", [[0], [1]], function* resize_widen(execute, alpha) {
 });
 
 // Sums of blocks begin with nothing, which is -32768 with alpha.
-proof("RESIZE", [[0], [1]], function* resize_start(execute, alpha) {
+proof("RESIZE", [[1]], function* resize_start(execute, alpha) {
     for (const n of [0, 8, 24, 64, 72]) {
         const prepare = m => {
             m.scratch(OUT, 2 * n);

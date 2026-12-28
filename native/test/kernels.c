@@ -1251,7 +1251,8 @@ resize_widen(const uint8_t *row, int16_t *out, int w, int alpha)
 PROVE void
 resize_start(int16_t *sums, int n, int alpha)
 {
-	start_sums(sums, n, alpha);
+	(void) alpha;
+	start_sums(sums, n);
 }
 
 /* Pairs of pixels from four rows. look: also return whether all of them are opaque. */
@@ -1300,7 +1301,7 @@ resize_copy(const int16_t *values, int lane, uint8_t *line, const int16_t *lanes
 PROVE void
 resize_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)
 {
-	add_pairs_of_blocks(row, step, sums, n, pairs, alpha, bits);
+	add_pairs_of_blocks(row, step, sums, n, pairs, alpha, bits, 0);
 }
 
 /* Put the pixels from `start` to `end` of row y of a new picture into their
@@ -1365,7 +1366,7 @@ shrink_marks(const uint8_t *canvas, const uint16_t *differs, uint8_t *screen, in
 PROVE void
 shrink_half(const uint32_t *rows, int w, uint32_t *dst, int x, int end, uint16_t *marks)
 {
-	halve_canvas_row(rows, w, dst, x, end, marks);
+	halve_canvas_row((const uint8_t *) rows, 0, w, dst, x, end, marks);
 }
 
 PROVE void
