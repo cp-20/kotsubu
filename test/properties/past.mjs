@@ -41,6 +41,7 @@ export default [
     ["animation: the edges of a lossy frame cut colors", webp, "4c88835b2", "const int border = !first && cuts_pixels(img->frame, w, h, r, p->clear, step);", "const int border = 0;",
         [webp, "\tconst int border = m->frames && (cuts_color(", "\tconst int border = 0 && (cuts_color("]],
     ["animation: empty groups borrow a color across the edge", webp, "a5443b3a6", "return clear && (\n", "return 0 && (\n"],
+    ["animation: a frame can begin in an empty row of groups", webp, "b9c9af4ce", "\tTintSum whole_first = first, whole_second = second;", "\tif (!first.alpha || !second.alpha)\n\t\treturn 0;\n\tTintSum whole_first = first, whole_second = second;"],
     ["animation: a changed color of a GIF file stays next to its group", "gif-planes.c", "c324f4791", "\tspread_colors(p, first, end);", ""],
     ["animation: hidden colors count as changes", "shrink.c", "6ad08d093", "put(dst + x, seen_color(wasm_v128_load(src + x)), at, same, c)", "put(dst + x, wasm_v128_load(src + x), at, same, c)",
         ["shrink.c", "put(old, seen_color(wasm_v128_load(new)), at, same, c)", "put(old, wasm_v128_load(new), at, same, c)"], ["complete/codec.c", "if (img->filter && !img->resized) {", "if (0) {"]],

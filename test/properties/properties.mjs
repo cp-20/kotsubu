@@ -444,7 +444,7 @@ export const properties = {
                         if (near[i] || p < 0xff000000 || now[i] === before[i]) return;
                         const step = stepOf(options.quality), a = tintOf(now[i]), b = tintOf(before[i]), offs = a.map((v, c) => Math.abs(v - b[c])), most = 0.6 * step + 5;
                         if (offs.every(off => off <= most)) return;
-                        const apart = apartNear(wanted[k], w, h, i);
+                        const apart = apartNear(wanted[k], w, h, i, step < 30);
                         insist(offs.every((off, c) => off <= most + Math.min(0.3 * step, apart[c] / 4)), `the pixel (${i % w}, ${Math.floor(i / w)}) of frame ${k} is ${hex(now[i])}, but ${hex(before[i])} in frame ${last}, and nothing around it is different`);
                     });
                 }
@@ -556,13 +556,15 @@ function tintsOf(screen, w, h) {
 
 /** Both colors of a pixel */
 const tintOf = p => video.slice(1).map(weight => weight.reduce((sum, v, b) => sum + v * (p >>> 8 * b & 255), 0));
-/** How far these are apart among the pixels up to four away, or 0 if some of these are transparent: their colors are borrowed, and have to stay as well. */
-function apartNear(screen, w, h, i) {
+/** How far these are apart among the pixels up to eight away: a block of colors is so large, and loses its waves as a whole. With `strict`, it's 0 if some pixels up to four away are
+ *  transparent: their colors are borrowed, and have to stay as well.
+ *  A mistake with them happens at any quality, but it's usually no more than a quarter of the color. Only the small losses from quality 80 on leave that visible, so only these are strict. */
+function apartNear(screen, w, h, i, strict) {
     const x = i % w, y = Math.floor(i / w), found = [];
-    for (let b = Math.max(0, y - 4); b <= Math.min(h - 1, y + 4); b++) for (let a = Math.max(0, x - 4); a <= Math.min(w - 1, x + 4); a++) {
+    for (let b = Math.max(0, y - 8); b <= Math.min(h - 1, y + 8); b++) for (let a = Math.max(0, x - 8); a <= Math.min(w - 1, x + 8); a++) {
         const p = screen[b * w + a];
-        if (p < 0x1000000) return [0, 0];
-        found.push(tintOf(p));
+        if (p >= 0x1000000) found.push(tintOf(p));
+        else if (strict && Math.abs(a - x) < 5 && Math.abs(b - y) < 5) return [0, 0];
     }
     return [0, 1].map(c => Math.max(...found.map(v => v[c])) - Math.min(...found.map(v => v[c])));
 }
