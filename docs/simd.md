@@ -4,7 +4,7 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-823 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+824 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
@@ -12,7 +12,7 @@ For each one, this page says what shows that it's right.
 | [Proven for all samples](#proven-for-all-samples) | 514 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 236 | The same |
 | [Only copies](#only-copies) | 19 | The same |
-| [Only a choice](#only-a-choice) | 54 | A larger file, more time, or losses that aren't needed |
+| [Only a choice](#only-a-choice) | 55 | A larger file, more time, or losses that aren't needed |
 
 The checks fail when a new function is in none of these groups.
 
@@ -139,3 +139,4 @@ each way has a proof or a test of its own.
 | [vp8/encoder.c](../native/vp8/encoder.c): `next_score`, `cost_of`, `modes_to_try`, `cost_of_large` | Estimated costs of modes. There are proofs for the predictions of each mode, `lossy_submode` and `lossy_prediction`. |
 | [webp-choice.c](../native/webp-choice.c): `weights`, `sum_of_four`, `code_bits`, `is_like_left`, `survey_row`, `level_bits`, `square_bits`, `fill_square`, `square_seen`, `part`, `light`, `red_or_blue`, `green`, `light_bits`, `place_bits`, `places_bits`, `guess_seen`, `guess_lossy` | An estimate of which encoding to try. Tests cover both encoders. |
 | [webp.c](../native/webp.c): `unlike`, `edges_of`, `row_work` | An estimate of whether to try a frame without losses, too, or only the pixels that change. Tests cover all of these ways. |
+| [complete/codec.c](../native/complete/codec.c): `has_strong_colors` | Whether a photo is worth a second reading as pixels, for `colors: "fine"`. A test covers both ways. |

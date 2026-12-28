@@ -141,6 +141,9 @@ const choices = [
   ['An estimate of whether to try a frame without losses, too, or only the pixels that change. Tests cover all of these ways.', {
     'webp.c': 'unlike edges_of row_work',
   }],
+  ['Whether a photo is worth a second reading as pixels, for `colors: "fine"`. A test covers both ways.', {
+    'complete/codec.c': 'has_strong_colors',
+  }],
 ];
 
 // These copy bytes in the same order, or write a constant. The memory proofs know that they write only where they may. The tests
