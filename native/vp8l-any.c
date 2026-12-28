@@ -1846,11 +1846,11 @@ enum {
 	 * large picture, the search only gets what the rest leaves of the 10 ms that Workers
 	 * have, with a small margin. This is in the same unit, about 0.3 ms for a million on an EPYC 9V74. */
 	LARGE_PICTURE = 250000,    /* pixels. Smaller pictures have enough time. */
-	WORK_FOR_ALL = 7400000,
+	WORK_FOR_ALL = 8600000,
 	PIXEL_WORK = 3,
 	FRESH_WORK = 600,
-	/* From here on even the quick search is too slow for them, so then a smaller file is worth more. */
-	TOO_MUCH_WORK = 11000000,
+	/* From here on they hardly have the time even for the quick search, so then a smaller file is worth more. */
+	TOO_MUCH_WORK = 9500000,
 	NEAR_LENGTHS = 128,        /* there is a table for the costs of shorter ones */
 	BEGINS = 1 << 30,          /* a run begins at this pixel */
 	STEP_BITS = 20,            /* in `step`: a distance, then the length minus 1 */
