@@ -965,7 +965,7 @@ PROMISE(
 	const Pair *const q_ = any_of((Q), (Q)); \
 	const vec both_ = any_of(q_, wasm_v128_load((const char *) sums + q_->offset)); \
 	const vec channels_ = wasm_i16x8_shuffle(both_, both_, 0, 4, 1, 5, 2, 6, 3, 7); \
-	wasm_i32x4_dot_i16x8(channels_, wasm_v128_load32_splat(any_of(q_, q_->weight))); \
+	wasm_i32x4_dot_i16x8(channels_, any_of(q_, wasm_v128_load32_splat(q_->weight))); \
 })
 	/* Nearly all reductions need one, two or three pairs for each pixel. */
 	if (pairs == 2) {
@@ -998,7 +998,7 @@ PROMISE(
 		AGAIN(p);
 		const vec both = any_of(p, wasm_v128_load((const char *) sums + p->offset));
 		const vec channels = wasm_i16x8_shuffle(both, both, 0, 4, 1, 5, 2, 6, 3, 7);
-		total = wasm_i32x4_add(total, wasm_i32x4_dot_i16x8(channels, wasm_v128_load32_splat(any_of(p, p->weight))));
+		total = wasm_i32x4_add(total, wasm_i32x4_dot_i16x8(channels, any_of(p, wasm_v128_load32_splat(p->weight))));
 	}
 	*at = p;
 #undef PAIR_SUM
