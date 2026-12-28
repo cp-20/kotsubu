@@ -2,6 +2,7 @@
 #include <webp/decode.h>
 #include <webp/encode.h>
 #include "../changes.h"
+#include "../color-table.h"
 #include "../vp8l.h"
 #include "check.h"
 
@@ -942,6 +943,33 @@ color_changes(void)
 		fail("changes in %d pixels: %x, not %x", count, found, exact);
 }
 
+/* 64 colors with equal steps, for all steps up to 4. With one factor for all of them, some would need 60 looks in the table. */
+static void
+check_ramps(void)
+{
+	for (int ramp = 0; ramp < 9 * 9 * 9 * 9; ramp++) {
+		const int step[4] = { ramp % 9 - 4, ramp / 9 % 9 - 4, ramp / 81 % 9 - 4, ramp / 729 - 4 };
+		uint32_t pixels[128] = { 0 };
+		for (int i = 0; i < 128; i++)
+			for (int c = 0; c < 4; c++)
+				pixels[i] |= (uint32_t) ((step[c] < 0 || (c == 3 && !step[c]) ? 255 : c == 3) + step[c] * (i * 37 % 64)) << 8 * c;
+		check_colors("ramp", pixels, 64, 2, 0);
+		out.size = 0;
+		if (vp8l_colors(encoder, pixels, 64, 64, 2, 0, &out))
+			fail("ramp %d: refused", ramp);
+		int found = 0;
+		for (unsigned i = 0; i < VP8L_SLOTS; i++)
+			if (encoder->slots[i] >> 40 == encoder->picture) {
+				const uint32_t color = encoder->slots[i] >> 8;
+				found++;
+				if ((i - color_place(color, encoder->factor, 10)) % VP8L_SLOTS >= FAR_PLACE || encoder->colors[encoder->slots[i] & 255] != color)
+					fail("ramp %d: a color is far from its place, or has another index", ramp);
+			}
+		if (found != encoder->count)
+			fail("ramp %d: %d colors instead of %d", ramp, found, encoder->count);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -979,6 +1007,7 @@ main(int argc, char **argv)
 		free(pixels);
 	}
 	check_long_codes();
+	check_ramps();
 	check_noise();
 	check_few_pixels();
 	check_far_matches();

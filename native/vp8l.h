@@ -59,6 +59,8 @@ typedef struct {
 	enum Effort effort;       /* for the indices of colors */
 	uint32_t clear_below;     /* map smaller BGRA words to transparent black, */
 	uint32_t hidden;          /* and these are the bits that any of them had */
+	uint32_t factor;          /* for their slots, see color-table.h */
+	int far, moves;           /* Is a color far from its place? How often did the factor change for this picture? */
 	uint32_t colors[VP8L_COLORS];
 	uint64_t slots[VP8L_SLOTS];
 	int32_t recent[VP8L_PLACES]; /* where the same four bytes were last */

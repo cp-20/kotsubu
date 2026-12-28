@@ -15,6 +15,7 @@ static int bitmap_status;
 #include "bmp.h"
 #include "changes.h"
 #include "codec.h"
+#include "color-table.h"
 #include "jpeg-reader.h"
 #include "planned.h"
 #include "png-chunks.h"
@@ -49,13 +50,34 @@ has_runs(const uint8_t *pixels, size_t count, unsigned percent)
  * colors that follow each other from there on. So with n colors, everything is
  * empty from place 512 + n on. There are less than 256, so each search ends. */
 #define PLACES_TAKEN(colors, n) (n <= 255 && every(i, 512 + 256, colors[i] == 0 || (unsigned) i < 512 + n))
+
+/* Move all colors to where another factor puts them. Returns how far one of them is from its place, at most. */
+static unsigned
+move_colors(uint32_t colors[512 + 256], uint32_t factor)
+{
+	uint32_t before[512 + 256];
+	unsigned far = 0;
+	memcpy(before, colors, sizeof(before));
+	memset(colors, 0, sizeof(before));
+	for (int i = 0; i < 512 + 256; i++)
+		if (before[i]) {
+			const unsigned first = color_place(before[i], factor, 9);
+			unsigned pos = first;
+			while (colors[pos])
+				pos++;
+			colors[pos] = before[i];
+			far = pos - first > far ? pos - first : far;
+		}
+	return far;
+}
+
 unsigned
 palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int count_clear)
 {
 	uint32_t colors[512 + 256] = { 0 };
-	uint32_t last = 0;
+	uint32_t last = 0, factor = FIRST_FACTOR;
 	unsigned count = 0;
-	int zero = 0;
+	int zero = 0, moves = 0;
 	for (int y = 0; y < h; y++)
 	LOOP(
 		writes(y, last, count, zero, whole(colors))
@@ -86,7 +108,8 @@ palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int
 				if (pixel == last)
 					continue;
 				last = pixel;
-				unsigned pos = (pixel * 2654435761u) >> 23;
+				const unsigned first = color_place(pixel, factor, 9);
+				unsigned pos = first;
 				while (colors[pos] && colors[pos] != pixel)
 				LOOP(writes(pos) keeps(pos <= 512 + count) lessens(512 + count - pos))
 					pos++;
@@ -94,6 +117,8 @@ palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int
 					if (++count > limit || count == 256)
 						return count;
 					colors[pos] = pixel;
+					for (unsigned far = pos - first; far >= FAR_PLACE && moves < MOST_MOVES; moves++)
+						far = move_colors(colors, factor = NEXT_FACTOR(factor));
 				}
 			}
 	}

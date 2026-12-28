@@ -7,6 +7,7 @@ static int shown;
 #include <stdlib.h>
 #include <string.h>
 #include "checksums.h"
+#include "color-table.h"
 #include "deflate.h"
 #include "geometry.h"
 #include "png-chunks.h"
@@ -24,6 +25,7 @@ enum Ways { IN_GROUPS, EACH_ROW, EACH_QUICKLY, NO_FILTER, NOTHING };
 /* The colors, and where to find them */
 typedef struct {
 	int count;
+	uint32_t factor;             /* see color-table.h */
 	uint32_t colors[COLORS], key[SLOTS];
 	uint8_t index[SLOTS];
 } Palette;
@@ -171,26 +173,37 @@ PROMISE(needs(PIXELS(pixels, n)) writes())
 	return 1;
 }
 
-static unsigned
-color_slot(uint32_t color)
-{
-	return color * 0x9e3779b1 >> 22;
-}
-
 /* The place of a color, or the one for it if it isn't there. Some are always free. */
 static unsigned
-find_slot(const uint32_t *key, const uint8_t *used, uint32_t color)
+find_slot(const uint32_t *key, const uint8_t *used, uint32_t factor, uint32_t color)
 PROMISE(
 	needs(object(key, 4 * SLOTS) && object(used, SLOTS))
 	writes()
 	gives(returned < SLOTS)
 )
 {
-	unsigned slot = color_slot(color);
+	unsigned slot = color_place(color, factor, 10);
 	for (int left = SLOTS; left && used[slot] && key[slot] != color; left--)
 	LOOP(writes(left, slot) keeps(left >= 0 && slot < SLOTS) lessens(left))
 		slot = (slot + 1) % SLOTS;
 	return slot;
+}
+
+#define FAR_FROM(slot, factor, color) (((slot) - color_place(color, factor, 10)) % SLOTS)
+
+/* Move all colors to where another factor puts them. Returns how far one of them is from its place, at most. */
+static unsigned
+move_colors(Palette *p, uint8_t used[SLOTS], uint32_t factor)
+{
+	unsigned far = 0;
+	memset(used, 0, SLOTS);
+	for (int i = 0; i < p->count; i++) {
+		const unsigned slot = find_slot(p->key, used, factor, p->colors[i]), n = FAR_FROM(slot, factor, p->colors[i]);
+		used[slot] = 1;
+		p->key[slot] = p->colors[i];
+		far = n > far ? n : far;
+	}
+	return far;
 }
 
 /* The colors which are not opaque come first, because only these need a tRNS chunk. */
@@ -220,6 +233,8 @@ PROMISE(
 {
 	uint8_t used[SLOTS] = { 0 };
 	p->count = 0;
+	uint32_t factor = FIRST_FACTOR;
+	int moves = 0;
 	uint32_t previous = ~pixel_at(pixels, 0);
 	for (size_t i = 0; i < n; i++)
 	LOOP(writes(i, previous, whole(used), whole(p)) keeps(i <= n && p->count >= 0 && p->count <= COLORS) lessens(n - i)) {
@@ -233,7 +248,7 @@ PROMISE(
 		if (color == previous)
 			continue;
 		previous = color;
-		const unsigned slot = find_slot(p->key, used, color);
+		const unsigned slot = find_slot(p->key, used, factor, color);
 		if (used[slot])
 			continue;
 		if (p->count == COLORS)
@@ -241,11 +256,14 @@ PROMISE(
 		used[slot] = 1;
 		p->key[slot] = color;
 		p->colors[p->count++] = color;
+		for (unsigned far = FAR_FROM(slot, factor, color); far >= FAR_PLACE && moves < MOST_MOVES; moves++)
+			far = move_colors(p, used, factor = NEXT_FACTOR(factor));
 	}
+	p->factor = factor;
 	png_sort_colors(p->colors, p->count);
 	for (int i = 0; i < p->count; i++)
 	LOOP(writes(i, bytes(p->index, sizeof(p->index))) keeps(i >= 0 && i <= p->count) lessens(p->count - i))
-		p->index[find_slot(p->key, used, p->colors[i])] = i;
+		p->index[find_slot(p->key, used, factor, p->colors[i])] = i;
 	return 1;
 }
 
@@ -295,10 +313,10 @@ PROMISE(
 /* ---- Palettes ---- */
 
 static uint8_t
-index_of(const Palette *p, uint32_t color)
+index_of(const Palette *p, uint32_t factor, uint32_t color)
 PROMISE(needs(object(p, sizeof(Palette))) writes())
 {
-	unsigned slot = color_slot(color);
+	unsigned slot = color_place(color, factor, 10);
 	for (int left = SLOTS; left && p->key[slot] != color; left--)
 	LOOP(writes(left, slot) keeps(left >= 0 && slot < SLOTS) lessens(left))
 		slot = (slot + 1) % SLOTS;
@@ -313,6 +331,7 @@ PROMISE(
 	writes(whole(to))
 )
 {
+	const uint32_t factor = p->factor;
 	uint32_t color = ~little32(row);
 	uint8_t index = 0;
 	for (int x = 0; x < width;)
@@ -333,7 +352,7 @@ PROMISE(
 			const uint32_t next = pixel_at(row, x);
 			if (next != color) {
 				color = next;
-				index = index_of(p, color);
+				index = index_of(p, factor, color);
 			}
 			to[x] = index;
 		}

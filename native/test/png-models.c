@@ -429,6 +429,33 @@ check_colors(void)
 	free(pixels);
 }
 
+/* 64 colors with equal steps, for all steps up to 4. With one factor for all of them, some would need 60 looks in the table. */
+static void
+check_ramps(void)
+{
+	static Palette palette;
+	for (int ramp = 0; ramp < 9 * 9 * 9 * 9; ramp++) {
+		const int step[4] = { ramp % 9 - 4, ramp / 9 % 9 - 4, ramp / 81 % 9 - 4, ramp / 729 - 4 };
+		uint32_t pixels[64] = { 0 };
+		uint8_t indices[64 + 15];
+		for (int i = 0; i < 64; i++)
+			for (int c = 0; c < 4; c++)
+				pixels[i] |= (uint32_t) ((step[c] < 0 || (c == 3 && !step[c]) ? 255 : c == 3) + step[c] * (i * 37 % 64)) << 8 * c;
+		if (!find_colors(&palette, (const uint8_t *) pixels, 64))
+			fail("ramp %d: too many colors", ramp);
+		find_indices(&palette, (const uint8_t *) pixels, indices, 64);
+		for (int i = 0; i < 64; i++) {
+			if (indices[i] >= palette.count || palette.colors[indices[i]] != pixels[i])
+				fail("ramp %d: another color", ramp);
+			unsigned looks = 0;
+			while (looks < FAR_PLACE && palette.key[(color_place(pixels[i], palette.factor, 10) + looks) % SLOTS] != pixels[i])
+				looks++;
+			if (looks == FAR_PLACE)
+				fail("ramp %d: a color is far from its place", ramp);
+		}
+	}
+}
+
 /* ---- Filters ---- */
 
 /* As in chapter 9 of the specification */
@@ -964,6 +991,7 @@ main(int argc, char **argv)
 	Tables *const tables = malloc(sizeof(Tables));
 	uint32_t *const marks = malloc(4 << MARK_BITS);
 	check_pixel(d);
+	check_ramps();
 	Paths paths;
 	if (!make_paths(&paths))
 		return 1;

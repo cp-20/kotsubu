@@ -473,3 +473,19 @@ test("results with any options do not depend on what was converted before", asyn
     for (let i = jobs.length - 1; i >= 0; i--) backward[i] = Buffer.from((await full.convert(jobs[i].file, jobs[i].options)).data);
     forward.forEach((bytes, i) => assert.deepEqual(backward[i], bytes, `${i}: ${JSON.stringify(jobs[i].options)}`));
 });
+
+test("regular colors stay the same in files without losses", async () => {
+    // Steps of 64 or 255 colors that get neighboring places in the tables of all writers, in a scattered order. The tables have to move them.
+    const ramps = [[-1, -1, 1, 3, 64], [-4, -2, 2, 4, 64], [-4, 0, 1, -2, 64], [2, 2, 1, 0, 255], [-2, -2, -1, -1, 255], [-3, -3, -2, -1, 255]];
+    for (const [r, g, b, a, n] of ramps) {
+        const w = 200, h = 150, at = (step, i, solid) => (step < 0 || (solid && !step) ? 255 : solid ? 1 : 0) + step * i & 255, source = Buffer.alloc(4 * w * h);
+        for (let k = 0, seed = 7; k < w * h; k++) {
+            seed = Math.imul(1664525, seed) + 1013904223 >>> 0;
+            const i = Math.floor(seed / 2 ** 32 * n);
+            source.set([at(r, i), at(g, i), at(b, i), at(a, i, true) || 1], 4 * k);
+        }
+        const file = await sharp(source, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+        for (const options of [{ format: "png" }, { format: "webp", lossless: true }])
+            assert((await sharp((await full.convert(file, options)).data).ensureAlpha().raw().toBuffer()).equals(source), `${[r, g, b, a]}: ${options.format}`);
+    }
+});

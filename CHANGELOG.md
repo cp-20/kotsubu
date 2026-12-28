@@ -94,6 +94,8 @@
 - `effort` also works for animations without losses. Animated PNG files take 8 to 13 % less time
   with `"fast"`, and get 1 to 4 % larger. With `"small"`, they get 1 to 9 % smaller, and lossless WebP
   animations 4 to 12 %, but these take 1.6 to 2.4 times as long.
+- Pictures of regular colors, scattered like noise, no longer take up to three times as long as others.
+  Their colors got neighboring places in the tables that find them. No file changes.
 - PNG files of patterns with a light gradient are much less often far too large.
   Of 2,106 pictures made for it, 135 instead of 680 have more than 1.5 times the
   bytes of the best way to write them. The worst still has 18 times as many. Of
