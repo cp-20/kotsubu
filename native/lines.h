@@ -66,6 +66,14 @@ PROMISE(needs(a <= 1 << 13 && b <= 1 << 13 && real == (size_t) a * b) writes() g
 	(void) a, (void) b, (void) real;
 }
 
+/* The same for where a row begins. Proof: products */
+static inline void
+is_offset(uint32_t a, size_t stride, size_t real)
+PROMISE(needs(a <= 1 << 13 && stride <= 1 << 16 && real == a * stride) writes() gives(PRODUCT(a, stride) == real))
+{
+	(void) a, (void) stride, (void) real;
+}
+
 /* No table is larger. The second line is for the weights of a side with 8192 samples, see strips.c. Proof: products */
 static inline void
 below_limit(uint32_t a, uint32_t b)
@@ -263,6 +271,9 @@ PROMISE(writes() gives(PRODUCT(lines, 0) == 0))
 {
 	(void) lines;
 }
+
+/* A loop that adds to a sum, which stays between 0 and `most` */
+#define COUNTS_SUM(i, limit, sum, most) LOOP(writes(i, sum) keeps((i) >= entered(i) && (i) <= (limit) && (sum) >= 0 && (sum) <= (most)) lessens((limit) - (i)))
 
 /* free() accepts it. */
 #define OWNED(p) ((p) == NULL || object(p, 1))

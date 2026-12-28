@@ -171,7 +171,8 @@ int has_runs(const uint8_t *pixels, size_t count, unsigned percent)
 PROMISE(needs(count <= 1 << 26 && object(pixels, 4 * count)) writes());
 /* Get the frame, and a filter if a picture with w x h pixels has to be reduced
  * or turned. Every reader has sizes that resizable() accepts, see Sizes in Claims.lean. Then only a lack of memory
- * leads to 413. */
+ * leads to 413.
+ * Proof: separate */
 int prepare(Image *img, int w, int h, int orientation, int alpha)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SIDES(img) && img->frame == NULL && img->filter == NULL)
@@ -180,6 +181,7 @@ PROMISE(
 		FRAME(img) && (img->filter == NULL ? img->width == w && img->height == h : FILTER_OF(img) && img->filter->w == w && img->filter->h == h))
 	gives(returned || img->filter != NULL || (orientation == 1 && before(img->width) == w && before(img->height) == h))
 	gives(returned || img->filter == NULL || FILTER_SIDES_OF(img))
+	gives(returned || !img->animated || img->filter == NULL || missing(img->filter->repeats))
 	gives(returned == 0 || (returned == 413 && (heap_can_fail ||
 		!RESIZABLE(w, h, before(img->width), before(img->height), orientation, (int) img->pad_x, (int) img->pad_y))))
 );

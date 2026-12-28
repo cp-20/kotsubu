@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lanczos.h"
+#include "lines.h"
 #include "planned.h"
 #include "simd.h"
 
@@ -36,8 +37,26 @@ typedef struct {
 	uint8_t *last;             /* the copy */
 } RowRepeats;
 
+/* In promises: what stays the same, without both new rows, */
+#define REPEATS_SPARE(w) (12 * (w) < REPEATS_PAGE ? 12 * (w) : REPEATS_PAGE)
+#define REPEATS_SIZES(r) ((r)->w >= 2 * REPEATS_CHUNK && (r)->w <= MOST_SAMPLES && (r)->chunks == ((r)->w + REPEATS_CHUNK - 1) / REPEATS_CHUNK && \
+	(r)->spare == REPEATS_SPARE((r)->w))
+#define REPEATS_BLOCKS(r) (object((r)->copies, 4 * (r)->w + (r)->spare) && object((r)->all[0], 3 * (r)->chunks) && \
+	points((r)->all[1], (r)->all[0] + (r)->chunks) && points((r)->own, (r)->all[0] + 2 * (r)->chunks))
+/* and what changes */
+#define REPEATS_CURRENT(r) ((r)->current == 0 || (r)->current == 1)
+#define REPEATS_NUMBERS(r) (REPEATS_CURRENT(r) && (r)->next >= 0 && (r)->next <= MOST_SAMPLES && (r)->used >= -1 && (r)->used <= (r)->chunks && \
+	(r)->poor >= 0 && (r)->poor <= MOST_SAMPLES && (r)->pause >= 0 && (r)->pause <= 64 && (r)->longer >= 0 && (r)->longer <= 64)
+#define REPEATS_STATE(r) (REPEATS_NUMBERS(r) && within((r)->copies, (r)->last, (r)->copies + (r)->spare))
+#define REPEATS(r) (object(r, sizeof(RowRepeats)) && REPEATS_SIZES(r) && REPEATS_BLOCKS(r) && REPEATS_STATE(r))
+
 static inline void
 repeats_restart(RowRepeats *r)
+PROMISE(
+	needs(object(r, sizeof(RowRepeats)) && REPEATS_SIZES(r) && REPEATS_CURRENT(r) && object(r->all[0], 3 * r->chunks))
+	writes(r->next, r->totals[0], r->totals[1], r->poor, r->pause, r->longer, r->same, r->used, whole(r->all[0]))
+	gives(REPEATS_NUMBERS(r) && r->next == 0 && r->poor == 0)
+)
 {
 	r->next = r->totals[0] = r->totals[1] = r->poor = r->pause = r->longer = r->same = 0;
 	r->used = -1;
@@ -46,6 +65,11 @@ repeats_restart(RowRepeats *r)
 
 static inline void
 repeats_free(RowRepeats *r)
+PROMISE(
+	needs(r == NULL || (object(r, sizeof(RowRepeats)) && REPEATS_CURRENT(r) && OWNED(r->copies) && OWNED(r->all[0]) && OWNED(r->lines[!r->current])))
+	writes(heap)
+	frees(r != NULL: r, r->copies, r->all[0], r->lines[!r->current])
+)
 {
 	if (!r)
 		return;
@@ -66,6 +90,14 @@ repeats_help(int w, int h, int out_h)
  * second structure nor these blocks of the plan. */
 static inline RowRepeats *
 repeats_new(int w, uint8_t *line, size_t size)
+PROMISE(
+	needs(w >= 2 * REPEATS_CHUNK && w <= MOST_SAMPLES && size >= 1 && size <= PLAN_PACKED(w) && object(line, size))
+	writes(heap)
+	gives(returned == NULL || (object(returned, sizeof(RowRepeats)) && returned->w == w && REPEATS_SIZES(returned)))
+	gives(returned == NULL || (REPEATS_BLOCKS(returned) && object(returned->lines[1], size) && points(returned->lines[0], line)))
+	gives(returned == NULL || (REPEATS_STATE(returned) && returned->next == 0 && returned->poor == 0 && returned->current == 0))
+	gives(returned != NULL || heap_can_fail)
+)
 {
 	RowRepeats *const r = calloc(1, planned_constant(sizeof(*r), PLAN_FILTER));
 	if (!r)
@@ -87,19 +119,35 @@ repeats_new(int w, uint8_t *line, size_t size)
 	return r;
 }
 
-/* Is a chunk of any of these n rows different from this one? */
+/* Is a chunk of any of these n rows different from this one? In proofs, both can be in the same picture with so many bytes. Otherwise that
+ * is NULL. */
 static inline int
-chunk_differs(const uint8_t *chunk, const uint8_t *rows, size_t stride, int n)
+chunk_differs(const uint8_t *chunk, const uint8_t *rows, size_t stride, int n only_proof(, const uint8_t *picture, size_t size))
+PROMISE(
+	needs(n >= 1 && n <= MOST_SAMPLES && stride <= 1 << 16 && BEFORE_LAST(stride, n) <= 1 << 29)
+	needs(picture != NULL || (object(chunk, 4 * REPEATS_CHUNK) && object(rows, BEFORE_LAST(stride, n) + 4 * REPEATS_CHUNK)))
+	needs(picture == NULL || (size >= 4 * REPEATS_CHUNK && size <= 1 << 30 && BEFORE_LAST(stride, n) <= size - 4 * REPEATS_CHUNK && object(picture, size) &&
+		within(picture, chunk, picture + (size - 4 * REPEATS_CHUNK)) && within(picture, rows, picture + (size - 4 * REPEATS_CHUNK - BEFORE_LAST(stride, n)))))
+	writes()
+)
 {
 	vec v[REPEATS_CHUNK / 4];
 	for (int i = 0; i < REPEATS_CHUNK / 4; i++)
+	COUNTS(i, REPEATS_CHUNK / 4, whole(v))
 		v[i] = wasm_v128_load(chunk + 16 * i);
-	for (; n > 0; n--, rows += stride) {
+	only_proof(WALKS(rows); const int all = n; (void) product(0, stride); (void) product(1, stride);)
+	while (n > 0)
+	LOOP(writes(n, rows) keeps(n >= 0 && n <= all && WALKED(rows, PRODUCT(n ? all - n : all - 1, stride))) lessens(n))
+	{
+		only_proof((void) row_offset(all - n, all, stride); AGAIN(rows); adds_up(all - n, 1, all - n + 1, stride);)
 		vec other = wasm_i32x4_const(0, 0, 0, 0);
 		for (int i = 0; i < REPEATS_CHUNK / 4; i++)
+		COUNTS(i, REPEATS_CHUNK / 4, other)
 			other = wasm_v128_or(other, wasm_v128_xor(wasm_v128_load(rows + 16 * i), v[i]));
 		if (wasm_v128_any_true(other))
 			return 1;
+		if (--n > 0)
+			rows += stride;
 	}
 	return 0;
 }
@@ -108,6 +156,11 @@ chunk_differs(const uint8_t *chunk, const uint8_t *rows, size_t stride, int n)
  * This new row begins with row `start`, which only the new row above has together with the one before it. */
 static inline void
 repeats_compare(RowRepeats *r, const uint8_t *rows, size_t stride, int from, int start, int end)
+PROMISE(
+	needs(REPEATS(r) && from >= 0 && from <= r->next && end > from && end <= MOST_SAMPLES && SOURCE_ROWS(rows, stride, end - from, r->w))
+	writes(r->next, r->same, whole(r->all[0]))
+	gives(r->next == (before(r->next) > end ? before(r->next) : end))
+)
 {
 	const int y = r->next, n = stride ? end - y : 1, size = 4 * REPEATS_CHUNK, most = 4 * r->w - size;
 	if (y >= end)
@@ -117,20 +170,25 @@ repeats_compare(RowRepeats *r, const uint8_t *rows, size_t stride, int from, int
 	if (r->pause || (!stride && y > from))
 		return;
 	/* Nothing is above the first row. */
+	only_proof(is_offset(y - from, stride, (y - from) * stride); stays_there(y - from); stays_there(end - from - 1); (void) product(1, stride); (void) product(n > 1 ? n - 2 : 0, stride);)
+	only_proof((void) rows_offset(y - from, n, end - from, stride); adds_up(1, n > 1 ? n - 2 : 0, n > 1 ? n - 1 : 1, stride);)
 	const uint8_t *const row = rows + (y - from) * stride, *const above = !y ? row : y == from ? r->last : row - stride;
+	only_proof(const uint8_t *const picture = y && y == from ? NULL : rows; const size_t bytes = BEFORE_LAST(stride, end - from) + 4 * r->w;)
 	uint8_t *const one = r->all[0], *const other = r->all[1], *const own = r->own;
 	int same = 1;
-	for (int i = 0; i < r->chunks; i++) {
+	for (int i = 0; i < r->chunks; i++)
+	COUNTS(i, r->chunks, same, whole(r->all[0]))
+	{
 		/* The last chunk can have columns of the one before it. */
 		const int at = size * i < most ? size * i : most;
 		if (y > start) {
-			if (!own[i] && chunk_differs(above + at, row + at, stride, n))
+			if (!own[i] && chunk_differs(above + at, row + at, stride, n only_proof(, picture, bytes)))
 				one[i] = other[i] = own[i] = 1;
 			same &= !own[i];
 		}
 		else {
-			own[i] = n > 1 && chunk_differs(row + at, row + at + stride, stride, n - 1);
-			const int differs = own[i] || (one[i] && other[i]) || chunk_differs(above + at, row + at, stride, 1);
+			own[i] = n > 1 && chunk_differs(row + at, row + at + stride, stride, n - 1 only_proof(, rows, bytes));
+			const int differs = own[i] || (one[i] && other[i]) || chunk_differs(above + at, row + at, stride, 1 only_proof(, picture, bytes));
 			one[i] |= differs;
 			other[i] |= differs;
 			same &= !differs;
@@ -143,6 +201,11 @@ repeats_compare(RowRepeats *r, const uint8_t *rows, size_t stride, int from, int
  * group, and there the row above is part of the group. */
 static inline void
 repeats_keep(RowRepeats *r, const uint8_t *row)
+PROMISE(
+	needs(REPEATS(r) && object(row, 4 * r->w))
+	writes(pointer(r->last), whole(r->copies))
+	gives(within(r->copies, r->last, r->copies + r->spare))
+)
 {
 	if (r->pause)
 		return;
@@ -163,6 +226,11 @@ repeats_with(const RowRepeats *r, int total)
  * or one that can't be used. */
 static inline int
 repeats_choose(RowRepeats *r, int total, uint8_t **line)
+PROMISE(
+	needs(object(r, sizeof(RowRepeats)) && REPEATS_CURRENT(r) && object(line, sizeof(*line)))
+	writes(r->current, pointer(*line))
+	gives(REPEATS_CURRENT(r) && *line == r->lines[r->current])
+)
 {
 	const int found = repeats_with(r, total);
 	r->current = found >= 0 ? found : r->totals[r->current] ? !r->current : r->current;
@@ -172,6 +240,7 @@ repeats_choose(RowRepeats *r, int total, uint8_t **line)
 
 static inline int
 repeats_any(const RowRepeats *r, int which)
+PROMISE(needs(REPEATS(r) && (which == 0 || which == 1)) writes())
 {
 	return memchr(r->all[which], 1, r->chunks) != NULL;
 }
@@ -179,17 +248,27 @@ repeats_any(const RowRepeats *r, int which)
 /* The next source columns in which something is different, from this chunk on. Returns 0 if there are none. */
 static inline int
 repeats_find(RowRepeats *r, int *chunk, Window *columns)
+PROMISE(
+	needs(REPEATS(r) && object(chunk, sizeof(int)) && object(columns, sizeof(Window)))
+	needs(*chunk >= 0 && *chunk <= r->chunks && (*chunk == 0 || (r->used >= 0 && r->used <= *chunk)))
+	writes(r->used, *chunk, *columns)
+	gives(r->used >= 0 && r->used <= *chunk && *chunk <= r->chunks)
+	gives(returned ? *chunk > before(*chunk) : *chunk == before(*chunk))
+	gives(!returned || (columns->start >= 0 && columns->start < columns->end && columns->end <= r->w))
+)
 {
 	const uint8_t *const all = r->all[r->current];
 	int start = *chunk;
 	if (!start)
 		r->used = 0;
 	while (start < r->chunks && !all[start])
+	COUNTS(start, r->chunks)
 		start++;
 	if (start == r->chunks)
 		return 0;
 	int end = start + 1;
 	for (int i = end; i < r->chunks && i <= end + REPEATS_GAP; i++)
+	LOOP(writes(i, end) keeps(i >= end && i <= r->chunks && end > start) lessens(r->chunks - i))
 		if (all[i])
 			end = i + 1;
 	*chunk = end;
@@ -207,6 +286,11 @@ longer_pause(int last, int first)
 /* A new row is complete. It had weights with this total, see above. */
 static inline void
 repeats_next(RowRepeats *r, int total)
+PROMISE(
+	needs(REPEATS(r) && r->poor < MOST_SAMPLES)
+	writes(r->totals[0], r->totals[1], r->used, r->poor, r->pause, r->longer, whole(r->all[0]))
+	gives(REPEATS_NUMBERS(r) && r->poor <= before(r->poor) + 1)
+)
 {
 	if (r->pause || !total)
 		r->totals[!r->current] = 0;

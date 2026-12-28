@@ -636,7 +636,9 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         // goto-instrument would take loops without LOOP for faults. So they have to be gone before it looks at the others.
         ...extra.unwind ? [change(...extra.unwind.flatMap(u => ["--unwindset", u]), "--unwinding-assertions")] : [],
         change("--drop-unused-functions"), change("--add-library"), change(...checks, ..."conversions" in extra ? ["--conversion-check"] : [])];
-    const contracts = ["goto-instrument", ...calculations.map(c => `--${c}-check`), "--dfcc", "harness", used.has(name) ? "--enforce-contract-rec" : "--enforce-contract", name, ...callees.flatMap(p => ["--replace-call-with-contract", p])];
+    // The call graph has every function of the same type for a call through a pointer. Only those that the program mentions can be called.
+    const called = callees.filter(f => mentions.has(f));
+    const contracts = ["goto-instrument", ...calculations.map(c => `--${c}-check`), "--dfcc", "harness", used.has(name) ? "--enforce-contract-rec" : "--enforce-contract", name, ...called.flatMap(p => ["--replace-call-with-contract", p])];
     // stayed() needs __CPROVER_was_freed(). For the promise of a called function, goto-instrument checks that the block is in frees(). But it
     // looks in the wrong list, which is always empty. So this check gets an empty body.
     const check = "__CPROVER_contracts_check_replace_ensures_was_freed_preconditions";

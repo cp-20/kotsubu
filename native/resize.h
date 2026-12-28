@@ -67,14 +67,44 @@ typedef struct Filter {
 
 /* What the proofs have to know about a filter. Its buffers belong to it, and
  * stay the same until the end: */
-#define FILTER_BUFFERS(f) (FILTER_BLOCKS(f) && ((f)->way == WAY_LANCZOS ? FILTER_STRIPS(f) : (f)->strips == NULL))
+#define FILTER_BUFFERS(f) (FILTER_BLOCKS(f) && FILTER_REPEATS(f) && ((f)->way == WAY_LANCZOS ? FILTER_STRIPS(f) : (f)->strips == NULL))
 #define FILTER_BLOCKS(f) ( \
-	OWNS((f)->way != WAY_COPY, (f)->line, STRIPS_LINE((f)->out_w)) && \
+	(HAS_REPEATS(f) || OWNS((f)->way != WAY_COPY, (f)->line, STRIPS_LINE((f)->out_w))) && \
 	OWNS((f)->way == WAY_HALF, (f)->held, 4 * (f)->w) && \
 	((f)->way == WAY_AREA ? FILTER_COLUMNS(f) : (f)->columns == NULL) && \
 	OWNS((f)->way == WAY_AREA, (f)->sums, AREA_ROW((f)->w, (f)->column_pairs)))
+/* Only resize.c knows what is in `repeats`: two new rows, one of which is the line of the filter, in turns */
+#ifdef INSIDE_RESIZE
+#define HAS_REPEATS(f) ((f)->repeats != NULL)
+#define FILTER_REPEATS(f) (!HAS_REPEATS(f) || ((f)->way == WAY_AREA && object((f)->repeats, sizeof(RowRepeats)) && (f)->repeats->w == (f)->w && \
+	REPEATS_SIZES((f)->repeats) && REPEATS_BLOCKS((f)->repeats) && \
+	object((f)->repeats->lines[0], STRIPS_LINE((f)->out_w)) && object((f)->repeats->lines[1], STRIPS_LINE((f)->out_w))))
+/* The same when they are new. Only the second row is, too. */
+#define NEW_REPEATS(f) (!HAS_REPEATS(f) || ((f)->way == WAY_AREA && object((f)->repeats, sizeof(RowRepeats)) && (f)->repeats->w == (f)->w && \
+	REPEATS_SIZES((f)->repeats) && REPEATS_BLOCKS((f)->repeats) && \
+	object((f)->repeats->lines[1], STRIPS_LINE((f)->out_w)) && points((f)->repeats->lines[0], (f)->line) && FILTER_COMPARED(f)))
+/* Behind each of the promises that a row can be read: which one of them the line is */
+#define FILTER_KEPT(f) (!HAS_REPEATS(f) || (!(f)->update && REPEATS_STATE((f)->repeats) && ((f)->repeats->current ? points((f)->line, (f)->repeats->lines[1]) : \
+	points((f)->line, (f)->repeats->lines[0]))))
+#define FILTER_COMPARED(f) (!HAS_REPEATS(f) || (FILTER_KEPT(f) && (f)->repeats->poor <= (f)->done && ((f)->done == (f)->out_h || (f)->repeats->next == (f)->fed)))
+#define FILTER_REPEATS_CHANGE(f) ; HAS_REPEATS(f): (f)->above; HAS_REPEATS(f): (f)->below; REPEATS_CHANGE(f)
+#define REPEATS_CHANGE(f) HAS_REPEATS(f): pointer((f)->line); HAS_REPEATS(f): FIELDS((f)->repeats, next, totals); HAS_REPEATS(f): FIELDS((f)->repeats, used, same); \
+	HAS_REPEATS(f): pointer((f)->repeats->last); HAS_REPEATS(f): whole((f)->repeats->copies); HAS_REPEATS(f): whole((f)->repeats->all[0]); \
+	HAS_REPEATS(f): whole((f)->repeats->lines[0]); HAS_REPEATS(f): whole((f)->repeats->lines[1])
+#define REPEATS_OWNED(f) (!HAS_REPEATS(f) || (object((f)->repeats, sizeof(RowRepeats)) && REPEATS_CURRENT((f)->repeats) && OWNED((f)->repeats->copies) && \
+	OWNED((f)->repeats->all[0]) && OWNED((f)->repeats->lines[!(f)->repeats->current])))
+#define REPEATS_FREED(f) ; (f) != NULL && HAS_REPEATS(f): (f)->repeats, (f)->repeats->copies, (f)->repeats->all[0], (f)->repeats->lines[!(f)->repeats->current]
+#else
+#define HAS_REPEATS(f) 0
+#define FILTER_REPEATS(f) 1
+#define NEW_REPEATS(f) 1
+#define FILTER_COMPARED(f) 1
+#define FILTER_REPEATS_CHANGE(f)
+#define REPEATS_OWNED(f) 1
+#define REPEATS_FREED(f)
+#endif
 #define OWNS(needed, p, size) ((needed) ? object(p, size) : (p) == NULL)
-#define FILTER_OWNED(f) (FILTER_BLOCKS_OWNED(f) && ((f)->strips == NULL || STRIPS_OWNED((f)->strips)))
+#define FILTER_OWNED(f) (FILTER_BLOCKS_OWNED(f) && ((f)->strips == NULL || STRIPS_OWNED((f)->strips)) && REPEATS_OWNED(f))
 #define FILTER_BLOCKS_OWNED(f) (OWNED((f)->columns) && OWNED((f)->line) && OWNED((f)->held) && OWNED((f)->sums))
 /* 16 bits per channel. All pairs of a new column can be read, and the first one can begin with the last sample. */
 #define AREA_ROW(w, pairs) (8 * (PADDED(w) + 2 * (pairs)))
@@ -99,7 +129,7 @@ typedef struct Filter {
 	((f)->way != WAY_HALF || (f)->done == (f)->fed / 2) && \
 	((f)->way != WAY_AREA || (((f)->done == (f)->out_h || (f)->next == (f)->fed) && AREA_TOTAL(f) && WAITING(f))) && \
 	((f)->way != WAY_LANCZOS || (STRIPS_STATE((f)->strips) && (f)->strips->fed == (f)->fed && (f)->strips->done == (f)->done)) && \
-	IN_RESULT(f, (f)->changed))
+	IN_RESULT(f, (f)->changed) && FILTER_COMPARED(f))
 #define WAITING(f) ((f)->wait >= 0 && (f)->wait <= 256 && (f)->longer >= 0 && (f)->longer <= 256)
 #define AREA_TOTAL(f) ((f)->total >= 0 && (f)->total <= (f)->y.most)
 /* The result has other sides if it's turned. */
@@ -108,7 +138,7 @@ typedef struct Filter {
 #define IN_RESULT(f, r) ((r).x >= 0 && (r).y >= 0 && (r).w >= 0 && (r).h >= 0 && \
 	(r).x <= RESULT_W(f) - (r).w && (r).y <= RESULT_H(f) - (r).h)
 #define FILTER_CHANGES(f) (f)->fed, (f)->done, (f)->next, (f)->total, (f)->clear, (f)->rounded, (f)->wait, (f)->longer, (f)->changed; \
-	IF_ANY((f)->line); IF_ANY((f)->held); IF_ANY((f)->sums); (f)->way == WAY_LANCZOS: STRIPS_CHANGES((f)->strips)
+	IF_ANY((f)->line); IF_ANY((f)->held); IF_ANY((f)->sums); (f)->way == WAY_LANCZOS: STRIPS_CHANGES((f)->strips) FILTER_REPEATS_CHANGE(f)
 /* The same for functions that can have none. A loop accepts only one place behind each condition. */
 #define FILTER_PARTS(when, f) when && (f) != NULL: FIELDS(f, fed, changed); \
 	when && (f) != NULL && (f)->line != NULL: whole((f)->line); when && (f) != NULL && (f)->held != NULL: whole((f)->held); \
@@ -124,7 +154,7 @@ typedef struct Filter {
 #define AREA_BYTES(f) (TABLE_BYTES((f)->out_w, (f)->column_pairs) + AREA_ROW((f)->w, (f)->column_pairs))
 
 /* In frees(): all blocks of a filter, if there is one */
-#define FILTER_MEMORY(f) (f) != NULL: (f), (f)->columns, (f)->line, (f)->held, (f)->sums, (f)->strips
+#define FILTER_MEMORY(f) (f) != NULL: (f), (f)->columns, (f)->line, (f)->held, (f)->sums, (f)->strips REPEATS_FREED(f)
 
 /* For a picture of w x h BGRA pixels. They must be opaque unless alpha is
  * set. The EXIF orientation applies to the result, so orientations of five
@@ -138,6 +168,7 @@ PROMISE(
 	writes(heap)
 	gives(returned == NULL || (FILTER(returned) && returned->w == w && returned->h == h &&
 		returned->out_w == out_w && returned->out_h == out_h && returned->orientation == orientation))
+	gives(returned == NULL || (returned->fed == 0 && !returned->update && missing(returned->repeats)))
 	gives(returned != NULL || heap_can_fail || !RESIZABLE(w, h, out_w, out_h, orientation, pad_x, pad_y))
 	gives(returned == NULL || (heap_grew(FILTER_BYTES(returned)) && heap_peak(FILTER_BYTES(returned))))
 );
@@ -145,9 +176,10 @@ PROMISE(
  * the same. Returns 0 if memory runs out. */
 int resize_repeats(Filter *f)
 PROMISE(
-	needs(FILTER(f) && f->fed == 0 && f->repeats == NULL)
-	writes(heap, f->repeats)
-	gives(returned == 0 || returned == 1)
+	needs(FILTER(f) && f->fed == 0 && f->repeats == NULL && !f->update)
+	writes(heap, pointer(f->repeats))
+	gives(returned ? NEW_REPEATS(f) : missing(f->repeats))
+	gives(returned || heap_can_fail)
 );
 void resize_free(Filter *f)
 PROMISE(
@@ -175,7 +207,7 @@ PROMISE(
  * rectangle with all differences. It is empty if there are none. */
 Rect resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 PROMISE(
-	needs(FILTER(f) && PRODUCT(f->w, f->h) <= 1 << 26 && object(pixels, 4 * PRODUCT(f->w, f->h)) && FILTER_RESULT(f, picture))
+	needs(FILTER(f) && f->repeats == NULL && PRODUCT(f->w, f->h) <= 1 << 26 && object(pixels, 4 * PRODUCT(f->w, f->h)) && FILTER_RESULT(f, picture))
 	needs(IN_CANVAS(part, f->w, f->h))
 	writes(whole(picture), f->update, f->above, f->below, FILTER_CHANGES(f))
 	gives(FILTER_STATE(f) && IN_RESULT(f, returned))

@@ -1,3 +1,4 @@
+#define INSIDE_RESIZE
 #include "resize.h"
 #include <stdlib.h>
 #include <string.h>
@@ -1118,9 +1119,30 @@ repeats_of(const Filter *f)
 	return f->update ? NULL : f->repeats;
 }
 
+/* In promises: a filter whose sums can become a new row, and what that changes */
+#define AREA_PARTS(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && (f)->way == WAY_AREA && FILTER_BUFFERS(f) && FILTER_CHOICE(f) && \
+	AREA_TOTAL(f) && WAITING(f) && (f)->done >= 0 && (f)->done < (f)->out_h && FILTER_KEPT(f) && (!HAS_REPEATS(f) || (f)->repeats->poor <= (f)->done))
+#define ROW_CHANGES(f) HAS_REPEATS(f): (f)->above; HAS_REPEATS(f): (f)->below; IF_ANY((f)->line); HAS_REPEATS(f): pointer((f)->line); \
+	HAS_REPEATS(f): FIELDS((f)->repeats, current, totals); HAS_REPEATS(f): FIELDS((f)->repeats, used, longer); \
+	HAS_REPEATS(f): whole((f)->repeats->all[0]); HAS_REPEATS(f): whole((f)->repeats->lines[0]); HAS_REPEATS(f): whole((f)->repeats->lines[1])
+/* and what comparing rows changes before that */
+#define COMPARED_CHANGES(f) HAS_REPEATS(f): (f)->repeats->next; HAS_REPEATS(f): (f)->repeats->same
+/* The same in a loop, which can't ask what a pointer is, but where it is */
+#define SAME_PLACE(p, q) (together(p, q) && moved(p, q) == 0)
+#define ROW_READY(f) (FILTER_CHOICE(f) && (!HAS_REPEATS(f) || (!(f)->update && REPEATS_NUMBERS((f)->repeats) && (f)->repeats->poor <= (f)->done && \
+	together((f)->repeats->last, (f)->repeats->copies) && moved((f)->repeats->last, (f)->repeats->copies) >= 0 && \
+	moved((f)->repeats->last, (f)->repeats->copies) <= (f)->repeats->spare && \
+	((f)->repeats->current ? SAME_PLACE((f)->line, (f)->repeats->lines[1]) : SAME_PLACE((f)->line, (f)->repeats->lines[0])))))
+#define ROW_MADE(f, more) (FILTER_CHOICE(f) && FILTER_KEPT(f) && (!HAS_REPEATS(f) || (f)->repeats->poor <= (f)->done + (more)))
+
 /* Turn the sums into a new row. The columns that are the same as in the one above it are still there. */
 static void
 finish_row(Filter *f)
+PROMISE(
+	needs(AREA_PARTS(f))
+	writes(ROW_CHANGES(f))
+	gives(ROW_MADE(f, 1))
+)
 {
 	RowRepeats *const r = repeats_of(f);
 	void (*const finish)(const Filter *) = f->clear ? finish_clear : finish_opaque;
@@ -1135,7 +1157,13 @@ finish_row(Filter *f)
 	}
 	else {
 		Window columns;
-		for (int chunk = 0; repeats_find(r, &chunk, &columns);) {
+		for (int chunk = 0; repeats_find(r, &chunk, &columns);)
+		LOOP(
+			writes(chunk, columns, r->used, f->above, f->below, whole(f->line))
+			keeps(chunk >= 0 && chunk <= r->chunks && r->used >= -1 && (chunk == 0 || r->used >= 0) && r->used <= (chunk == 0 ? r->chunks : chunk) && FILTER_CHOICE(f))
+			lessens(r->chunks - chunk)
+		)
+		{
 			choose_columns(f, columns.start, columns.end);
 			finish(f);
 		}
@@ -1148,10 +1176,16 @@ finish_row(Filter *f)
 /* The sum of the weights of the next new row */
 static int
 next_total(const Filter *f)
+PROMISE(
+	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && f->way == WAY_AREA && f->done >= 0 && f->done < f->out_h)
+	writes()
+	gives(returned >= 0 && returned <= f->y.most)
+)
 {
 	const Window rows = areas_window(&f->y, f->done);
 	int sum = 0;
 	for (int i = rows.start; i < rows.end; i++)
+	COUNTS_SUM(i, rows.end, sum, f->y.most)
 		sum += areas_weight(&f->y, f->done, i, sum);
 	return sum;
 }
@@ -1160,6 +1194,13 @@ next_total(const Filter *f)
  * is possible if all pixels of the one above are opaque. Returns 0, and changes nothing that matters, if those of this one aren't. */
 static int
 add_different_columns(Filter *f, const uint8_t *rows, size_t stride, int count, int first, int n)
+PROMISE(
+	needs(AREA_PARTS(f) && !f->total && SOURCE_ROWS(rows, stride, count, f->w))
+	needs(first >= 0 && n >= 1 && n <= count && first <= count - n && f->next >= 0 && f->next <= f->h - n)
+	writes(f->total, f->clear, f->rounded, f->wait, f->longer, whole(f->sums); ROW_CHANGES(f))
+	gives(AREA_TOTAL(f) && WAITING(f) && (returned || !f->total))
+	gives(ROW_MADE(f, returned ? 1 : 0))
+)
 {
 	RowRepeats *const r = repeats_of(f);
 	if (!r || (f->alpha && (f->wait || f->y.whole > SMALL_WEIGHT)))
@@ -1170,11 +1211,24 @@ add_different_columns(Filter *f, const uint8_t *rows, size_t stride, int count, 
 	repeats_choose(r, total, &f->line);
 	int opaque = 1;
 	Window columns;
-	for (int chunk = 0; opaque && repeats_find(r, &chunk, &columns);) {
+	for (int chunk = 0; opaque && repeats_find(r, &chunk, &columns);)
+	LOOP(
+		writes(chunk, columns, opaque, r->used, f->above, f->below, f->total, f->clear, f->rounded, f->wait, f->longer, whole(f->sums), whole(f->line))
+		keeps(chunk >= 0 && chunk <= r->chunks && r->used >= -1 && (chunk == 0 || r->used >= 0) && r->used <= (chunk == 0 ? r->chunks : chunk))
+		keeps(FILTER_CHOICE(f) && AREA_TOTAL(f) && WAITING(f))
+		lessens(r->chunks - chunk)
+	)
+	{
 		choose_columns(f, columns.start, columns.end);
 		f->total = 0;
 		if (f->alpha)
-			for (int i = 0; opaque && i < n; i += MOST_DOTS) {
+			for (int i = 0; opaque && i < n; i += MOST_DOTS)
+			LOOP(
+				writes(i, opaque, f->total, f->wait, f->longer, whole(f->sums))
+				keeps(i >= 0 && i % MOST_DOTS == 0 && i < n + MOST_DOTS && AREA_TOTAL(f) && WAITING(f))
+				lessens(n + MOST_DOTS - i)
+			)
+			{
 				const int some = between(1, n - i, MOST_DOTS);
 				opaque = add_opaque_rows(f, rows + rows_offset(first + i, some, count, stride), stride, some, f->next + i);
 			}
@@ -1196,6 +1250,12 @@ add_different_columns(Filter *f, const uint8_t *rows, size_t stride, int count, 
 /* A new row is complete, and `last` is the source row behind it. */
 static void
 next_row(Filter *f, int last, uint8_t *out)
+PROMISE(
+	needs(NEW_LINE(f) && f->way == WAY_AREA && f->done >= 0 && f->done < f->out_h && NEW_ROW(f) && FILTER_RESULT(f, out) && last >= 1)
+	writes(f->done, f->changed, f->total, f->clear, f->rounded, f->next, whole(out))
+	gives(f->done == before(f->done) + 1 && IN_RESULT(f, f->changed) && f->total == 0)
+	gives(f->next == last || f->next == last - 1)
+)
 {
 	place_row(f, f->line, out);
 	f->total = f->clear = f->rounded = 0;
@@ -1218,9 +1278,10 @@ PROMISE(
 	int made = 0, same = 0;
 	while (f->done < f->out_h && f->next < all)
 	LOOP(
-		writes(made, f->done, f->next, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed, whole(f->sums), whole(f->line), whole(out))
+		writes(made, same, f->done, f->next, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed, whole(f->sums), whole(out); ROW_CHANGES(f); COMPARED_CHANGES(f))
 		keeps(f->done >= 0 && f->done <= f->out_h && AREA_TOTAL(f) && WAITING(f) && IN_RESULT(f, f->changed))
 		keeps(f->done == f->out_h || (f->next >= from && f->next <= all))
+		keeps(ROW_READY(f) && (!HAS_REPEATS(f) || f->done == f->out_h || (r->next >= f->next && r->next <= f->next + 1 && r->next <= all)))
 		lessens(f->out_h - f->done)
 	)
 	{
@@ -1229,6 +1290,7 @@ PROMISE(
 		/* The result is the same if the sums are. For translucent rows, those are rounded. */
 		const int only = window.start >= from && kind != TRANSLUCENT;
 		if (r) {
+			stays_there(last - from - 1);
 			repeats_compare(r, row, 0, from, window.start, last);
 			same |= r->same;
 			const int total = last == window.end && f->next == window.start && !f->total ? next_total(f) : 0, which = repeats_with(r, total);
@@ -1273,16 +1335,19 @@ PROMISE(
 	RowRepeats *const r = repeats_of(f);
 	while (f->done < f->out_h && f->next < all)
 	LOOP(
-		writes(f->done, f->next, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed, whole(f->sums), whole(f->line), whole(out))
+		writes(f->done, f->next, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed, whole(f->sums), whole(out); ROW_CHANGES(f); COMPARED_CHANGES(f))
 		keeps(f->done >= 0 && f->done <= f->out_h && AREA_TOTAL(f) && WAITING(f) && IN_RESULT(f, f->changed))
 		keeps(f->done == f->out_h || (f->next >= from && f->next <= all))
+		keeps(ROW_READY(f) && (!HAS_REPEATS(f) || f->done == f->out_h || (r->next >= f->next && r->next <= f->next + 1 && r->next <= all)))
 		lessens(f->out_h - f->done)
 	)
 	{
 		const Window window = areas_window(&f->y, f->done);
 		const int last = between(f->next + 1, window.end, all), first = f->next - from, n = last - f->next;
-		if (r)
+		if (r) {
+			(void) rows_offset(0, last - from, count, stride);
 			repeats_compare(r, rows, stride, from, window.start, last);
+		}
 		const int whole = last == window.end && f->next == window.start && !f->total;
 		if (!whole || !add_different_columns(f, rows, stride, count, first, n)) {
 			add_window(f, rows, stride, count, first, n);
@@ -1374,9 +1439,9 @@ resize_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *o
 static void
 restart(Filter *f)
 PROMISE(
-	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && (f->way != WAY_LANCZOS || FILTER_STRIPS(f)))
-	writes(f->fed, f->next, f->done, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed; f->way == WAY_LANCZOS: STRIPS_CHANGES(f->strips))
-	gives(FILTER_STATE(f))
+	needs(object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && (f->way != WAY_LANCZOS || FILTER_STRIPS(f)) && FILTER_REPEATS(f) && FILTER_KEPT(f))
+	writes(f->fed, f->next, f->done, f->total, f->clear, f->rounded, f->wait, f->longer, f->changed; f->way == WAY_LANCZOS: STRIPS_CHANGES(f->strips); REPEATS_CHANGE(f))
+	gives(FILTER_STATE(f) && f->fed == 0)
 )
 {
 	f->fed = f->next = f->done = f->total = f->clear = f->rounded = f->wait = f->longer = 0;
@@ -1438,7 +1503,7 @@ resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 
 /* What the proofs have to know about a filter without buffers */
 #define NEW_FILTER(f) (object(f, sizeof(Filter)) && FILTER_SIDES(f) && (f)->columns == NULL && (f)->held == NULL && \
-	(f)->sums == NULL)
+	(f)->sums == NULL && (f)->repeats == NULL)
 
 static int
 allocate_areas(Filter *f, int grid)
