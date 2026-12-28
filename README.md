@@ -31,7 +31,7 @@ console.log(image.width, image.height, image.frames);
 This fits the image inside 128 × 128 without cropping or enlarging the
 raster. An animated GIF stays animated. The default is WebP at quality 90.
 Below 100, a WebP file can lose small details, and an animation can leave out small
-changes. Use `quality: 100` for lossless WebP encoding of the **resized pixels**.
+changes. Use `lossless: true` for lossless WebP encoding of the **resized pixels**.
 Resizing still discards detail.
 
 Both `kotsubu/lite` and `kotsubu` export the same functions. The full entry
@@ -63,6 +63,17 @@ result. Calling `metadata` first can do the same work twice.
 **exceed the requested dimensions** and keep embedded metadata. Check `result.action`
 and use `result.contentType` when serving bytes. For untrusted uploads, prefer
 `convert` to a raster format. Do not treat this library as an SVG sanitizer.
+
+## Smaller files, or less time
+
+| If | Set |
+| --- | --- |
+| a file is too large | a lower `quality`, such as 80. For the same look, `effort: "small"` saves 1 to 3 %, and takes longer |
+| a conversion takes too long | a smaller `width` or `height`. For PNG files, `effort: "fast"` saves 7 to 17 % |
+| thin colored lines look dirty | `colors: "fine"`, for JPEG files and GIF recordings |
+| you need the exact pixels | `lossless: true`, for WebP. Photos get 4 to 5 times as large |
+
+[What each option does, and what it costs](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#which-option-to-change)
 
 ## Cloudflare Workers
 
@@ -133,17 +144,22 @@ tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
 [![CPU time of public pictures with Kotsubu and wasm-image-optimization](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-<!-- TODO(coordinator): all numbers here come from the benchmark of version 0.3.0. -->
+The chart is for version 0.3.0. Each dot is a public picture that becomes a WebP of at
+most 360 × 360 pixels at quality 80, and its CPU time on Cloudflare by our estimate.
+A photo of about 0.8 megapixels took 3.0 ms of CPU in local workerd, and 40 ms with
+wasm-image-optimization 2.0.15.
 
-These numbers are for version 0.3.0. Each dot is a public picture that becomes a WebP
-of at most 360 × 360 pixels at quality 80, and its CPU time on Cloudflare by our estimate.
-A photo of about 0.8 megapixels takes 3.0 ms of CPU in local workerd, and
-40 ms with wasm-image-optimization 2.0.15. Cloudflare takes about 2 times
-as long, so 6.1 ms for this photo. At that speed, 92% of these photos, 93% of
-the screenshots and 96% of the drawings stay within 10 ms, the limit of Workers
-Free for a request. Photos with many megapixels, AVIF files and long animations
+<!-- TODO(coordinator): the photos may be counted again, see docs/limits.md. -->
+
+With this version, 90 % of such photos, 92 % of the PNG screenshots and 97 % of the SVG drawings stay
+within 10 ms, the limit of Workers Free for a request. This is an estimate, too: we count
+pictures that take at most 4.44 ms in workerd on an AMD EPYC 9V74.
+Photos with many megapixels, AVIF files and long animations
 need more. [Read what fits, and how the rest can run in a Durable Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md),
 which has more time on the free plan, too.
+
+At the default quality of 90, the files of all these pictures together are 13 % smaller than with
+0.3.0, and take about as long. JPEG files at quality 80 are 2 % smaller and take 14 % less time.
 
 [The benchmark](https://cp-20.github.io/kotsubu/) shows the time, the size and the
 quality for every picture, and the memory for each group. It also estimates the time

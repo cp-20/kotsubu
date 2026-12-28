@@ -23,7 +23,7 @@ await writeFile("thumbnail.webp", image.data);
 console.log(image.width, image.height, image.frames);
 ```
 
-この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はQ90のWebPです。Q100未満のWebPでは細部が失われることがあり、アニメーションでは小さな変化が省かれることもあります。`quality: 100` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
+この例では縦横比を保ち、128px四方に収まるように縮小します。小さいラスター画像は拡大しません。既定の出力はQ90のWebPです。Q100未満のWebPでは細部が失われることがあり、アニメーションでは小さな変化が省かれることもあります。`lossless: true` を指定すると、**縮小後の画素**をWebPで可逆圧縮します。縮小で失われた細部は戻りません。
 
 `kotsubu/lite` と `kotsubu` は同じ関数を提供します。AVIFやHEICも扱う場合は `kotsubu` を選んでください。入力は `Uint8Array`、`ArrayBuffer`、Node.jsの `Buffer`、バイト列の `ReadableStream` に対応します。上限はどちらも**8MiB**で、SVGだけは1MiBです。
 
@@ -47,6 +47,17 @@ console.log(result.action, result.contentType, result.data.byteLength);
 画像も変換する場合は、`convert` の戻り値から `width`、`height`、`frames` を取得できます。先に `metadata` を呼ぶと、同じ変換を2回行うことがあります。
 
 `optimize` では、原本や軽量化したSVGが選ばれると、指定した寸法を超えたり、元の形式やメタデータが残ったりします。配信時は `result.action` と `result.contentType` を確認してください。信頼できない画像を受け取る場合は `convert` でラスター画像に変換することを推奨します。SVGの無害化には使えません。
+
+## ファイルを小さくする、時間を短くする
+
+| 困っていること | 変えるもの |
+| --- | --- |
+| ファイルが大きい | `quality` を80などに下げる。見た目を保つなら `effort: "small"` で1〜3%小さくなり、時間は延びる |
+| 変換に時間がかかる | `width` か `height` を小さくする。PNGなら `effort: "fast"` で7〜17%短くなる |
+| 細い色の線が濁る | `colors: "fine"` (JPEGと、GIFの録画) |
+| 画素を変えたくない | WebPで `lossless: true`。写真は4〜5倍の大きさになる |
+
+それぞれの働きと代償は、[APIの説明](docs/api.md#which-option-to-change) (英語) にあります。
 
 ## Cloudflare Workersで使う
 
@@ -96,9 +107,13 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 [![Kotsubuとwasm-image-optimizationのCPU時間](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-<!-- TODO(coordinator): ここの数字はすべて0.3.0のベンチマークのもの -->
+グラフはバージョン0.3.0のものです。点の1つずつが、公開されている画像を360×360ピクセル以内、Q80のWebPに変換したときの、CloudflareでのCPU時間の見積もりです。約80万画素の写真のCPU時間は、ローカルのworkerdで3.0ms、wasm-image-optimization 2.0.15では40msでした。
 
-ここの数字はバージョン0.3.0のものです。点の1つずつが、公開されている画像を360×360ピクセル以内、Q80のWebPに変換したときの、CloudflareでのCPU時間の見積もりです。約80万画素の写真のCPU時間は、ローカルのworkerdで3.0ms、wasm-image-optimization 2.0.15では40msです。Cloudflareでは約2倍かかるので、この写真は6.1msになります。この速さで10ms以内に収まるのは、この写真の92%、スクリーンショットの93%、SVGの図形の96%です。10msは、Workers Freeが1リクエストに許すCPU時間です。画素数の多い写真、AVIF、長いアニメーションは、これを超えます。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+<!-- TODO(coordinator): 写真は数え直すかもしれない。docs/limits.md を参照 -->
+
+このバージョンで10ms以内に収まるのは、同じような写真の90%、PNGのスクリーンショットの92%、SVGの図形の97%です。10msは、Workers Freeが1リクエストに許すCPU時間です。これも見積もりで、AMD EPYC 9V74のworkerdで4.44ms以内の画像を数えています。画素数の多い写真、AVIF、長いアニメーションは、これを超えます。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+
+既定のQ90では、これらの画像のファイルは合計で0.3.0より13%小さく、時間はほぼ同じです。Q80のJPEGは2%小さく、時間は14%短くなりました。
 
 [ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の時間、サイズ、画質と、種類ごとのメモリ使用量を見られます。手元の写真やスクリーンショットにかかる時間の見積もりもできます。[自分で測ることもできます](bench/README.md)。
 

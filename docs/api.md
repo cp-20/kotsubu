@@ -47,7 +47,7 @@ longer.
 
 ### Options
 
-All options are optional. Unknown keys and invalid numbers cause
+All options are optional. The first four are usually enough. An unknown key or value causes
 `INVALID_OPTIONS`.
 
 | Field | Accepted values | Default |
@@ -55,7 +55,10 @@ All options are optional. Unknown keys and invalid numbers cause
 | `width` | Integer from 1 to 8192. Maximum display width in pixels. | Unbounded within codec limits |
 | `height` | Integer from 1 to 8192. Maximum display height in pixels. | Unbounded within codec limits |
 | `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"` | `"webp"` |
-| `quality` | Integer from 1 to 100. Applies to WebP, JPEG and AVIF. | `90` |
+| `quality` | Integer from 1 to 100. Applies to WebP, JPEG and AVIF. WebP at 100 is lossless. | `90` |
+| `effort` | `"fast"`, `"balanced"`, `"small"`. Time against bytes, for about the same look. | `"balanced"` |
+| `colors` | `"auto"`, `"simple"`, `"fine"`. How cleanly thin colored lines and edges are kept, against time and bytes. | `"auto"` |
+| `lossless` | `"auto"`, `true`, `false`. Whether a WebP file keeps the exact pixels. PNG only takes `"auto"` and `true`, all others only `"auto"`. | `"auto"` |
 
 The result fits inside the box and keeps the aspect ratio. If a raster image gets
 smaller, one side fills its bound, and the other one is rounded down to a whole
@@ -63,6 +66,25 @@ pixel, with a minimum of one pixel. Either bound can be omitted. Raster images n
 grow. An SVG with only a `viewBox` and no explicit size can render above its
 intrinsic size. There is no crop option. The bounds don't apply if `optimize`
 returns the original or a vector.
+
+### Which option to change
+
+| You want | Set | What you give up |
+| --- | --- | --- |
+| A smaller file | A lower `quality`, such as 80 | Small details |
+| A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP and 70 % for drawings as PNG. [Animations without losses](#formats) can take twice as long |
+| Less time | A smaller `width` or `height` | Pixels |
+| PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 2 to 3 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
+| JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
+| Cleaner thin colored lines | `colors: "fine"` for JPEG below Q90, and for WebP from GIF recordings | About 10 % more bytes for JPEG, and 2 to 3 ms more for a recording |
+| Exact pixels | `lossless: true` for WebP | Bytes: photos are 4 to 5 times as large |
+
+The percentages are sums for public pictures of each kind, with a width of 360 or 1000 pixels at
+Q80 and Q90. A single file can differ: with `effort: "small"`, a lossy one can also grow, by
+17 % in the worst case that we saw, when it looks better.
+
+[Formats](#formats) says what each option does in detail. All formats accept `effort` and
+`colors`, also where they change nothing.
 
 - `metadata` accepts only `width` and `height`.
 - `optimize` also accepts `format: "svg"` for SVG input. This limits the choice
@@ -203,7 +225,7 @@ time. `"small"` always does it, `"fast"` never, and `"balanced"` up to 409,600 p
 
 To write JPEG files even faster from Q90 on, also set `colors: "simple"`. At Q90 and widths of
 360 to 1000 pixels, photos then take 15 to 30 % less time and about 10 % fewer bytes, but lose
-fine details of the colors. Screenshots and drawings take 1 to 9 % less time.
+fine details of the colors. Screenshots and drawings get as much smaller, but hardly take less time.
 
 With `"jpeg"`, a picture without any color becomes a grayscale JPEG file if that is
 shorter. It shows exactly the same, but some programs treat such files in another way:
@@ -214,59 +236,67 @@ pixels that are too bright, an old bug of Java. If this could be a problem, use
 **PNG** has no losses, and ignores `quality`. `effort` decides how long it looks for a short way to
 write the pixels:
 
-- With `"fast"`, drawings and icons take 10 to 25 % less time, large photos 15 to 20 %, and
-  screenshots 2 to 9 %. Files are 1 to 5 % larger, and up to 25 % if noise repeats itself. Like in
-  all formats, smaller pictures are made with a shorter filter, so they have slightly other pixels.
-- With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No still picture gets larger than
-  with `"balanced"`. This only changes pictures with up to 256 colors that aren't tiny.
+- With `"fast"`, drawings, icons and photos take about 15 % less time, and screenshots 7 to 10 %.
+  Files are usually 2 to 4 % larger, and up to 25 % if noise repeats itself. Like in all formats,
+  smaller pictures are made with a shorter filter, so they have slightly different pixels.
+- With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No still picture gets
+  larger than with `"balanced"`. This only changes pictures with up to 256 colors that aren't tiny.
 - In animations, `"fast"` takes 8 to 13 % less time, and files are 1 to 4 % larger. With `"small"`, each
   frame gets as much time as a still picture: screen recordings are 1 to 9 % smaller, and take 20 to 65 % more
   time. Small animations like stickers take about twice as long, and some 4 times.
 
-**WebP** has two ways to store a picture: without losses, and with losses, which is
-usually smaller for photos.
+**WebP** can store a picture without losses, or with losses, which is usually smaller for photos.
+`lossless` decides:
 
-- At Q100, a file has exactly the pixels of the resized picture, in each frame.
-- For a still picture below Q100, Kotsubu prefers a lossless file if it takes about as
-  few bytes as a lossy one, which is usual for drawings. If the lossy one is smaller, a
-  lossless one with fewer colors can be smaller still: rare colors at edges become
-  similar ones of the same picture. No pixel moves by more than 6 of 255 levels then, and alpha stays.
+- **`true`:** a file has exactly the pixels of the resized picture, in each frame and at any quality.
+- **`"auto"`** does the same at Q100. Below, Kotsubu looks for the smallest of three kinds of
+  files for a still picture:
+  1. A lossless one. It's also taken if it needs about as few bytes as a lossy one, which is
+     usual for drawings.
+  2. A lossless one with fewer colors, for screenshots, drawings and stamps: rare colors at
+     edges become similar ones of the same picture. No red, green or blue moves by more than 6 of
+     255 levels, as seen against the same background. So the stored color of a nearly
+     transparent pixel can move further. Transparency stays the same, and edges are sharper than in a lossy file.
+  3. A lossy one, which is usual for photos.
+
   Kotsubu often estimates the sizes instead of making all files. So another kind would
-  sometimes be smaller. If you need exact pixels, use Q100 or `lossless: true`.
-- An animation below Q100 can have both kinds of frames. Small differences to the frame
-  before can be left out, also if a frame itself is stored without losses.
-- With `effort: "small"`, each frame of a lossless animation is searched like a still picture. Screen
-  recordings then take 12 % fewer bytes in their own size and 4 to 5 % fewer at a width of 360 pixels, but
-  1.6 to 2.4 times as much time. Without a resize, `"fast"` doesn't change these animations: the usual way
-  is the fastest already.
-- If there is too little memory for a lossy file, it can also become lossless.
+  sometimes be smaller.
+- **`false`:** a still picture gets a lossy file, also at Q100. Only if there is too little memory
+  for that, it becomes lossless.
+
+An animation can have both kinds of frames, unless all have to be lossless. That is also so with
+`false`, and all frames can be lossless if that is smaller. Small differences to the frame before can
+be left out, also if a frame itself is stored without losses.
+
+With `effort: "fast"`, the pixels of a lossless file are slightly different, because smaller
+pictures are made with a shorter filter. `"balanced"` and `"small"` give the same ones.
+
+With `effort: "small"`, each frame of a lossless animation is searched like a still picture. Screen
+recordings then take 12 % fewer bytes in their own size and 4 to 5 % fewer at a width of 360 pixels, but
+1.6 to 2.4 times as much time. Without a resize, `"fast"` doesn't change these animations: the usual way
+is the fastest already.
 
 "Without losses" is about the resized pixels with 8 bits for each channel. Resizing
 and a change of the format before that can still lose details. The color of a fully
 transparent pixel isn't kept.
 
-**Colors.** Lossy WebP, and JPEG below Q90, store the brightness of each pixel, but
-only one color for 2 × 2 pixels. From Q90 on, a JPEG file has the color of each pixel.
-This can make colored edges cleaner, and the file larger. With `colors: "simple"`, colors
-in JPEG files are only as fine as at Q89, also from Q90 on.
+**Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
+pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,
+and the file larger. `colors` decides that, and how a GIF animation becomes WebP:
+
+| Value | JPEG | GIF animations as WebP |
+| --- | --- | --- |
+| `"auto"` | The color of each pixel from Q90 on | Below Q90 the fast way, up to Q94 only if the first frames are small with it. Files with few colors take the other one |
+| `"simple"` | One color for 2 × 2 pixels, at every quality | Nearly always the fast way, if the animation also gets smaller |
+| `"fine"` | The color of each pixel, at every quality | Keeps thin colored lines better, such as a red frame around a button |
+
+`"fine"` also has an effect on two kinds of still pictures. Photos with very strong colors take
+longer and keep them better. Pictures with few colors usually become lossless WebP files at every
+quality, and not only from Q90 on, unless you set `lossless: false`.
 
 **The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
 are different. So the same number doesn't give the same file as another program.
-Below Q100, small details can be missing. For 420 public pictures with a width of 360
-pixels, we compared our files with those of mozjpeg at the same SSIMULACRA2 score, from
-Q40 to Q94. In the median, ours were 5.6% smaller for photos, 4.4% for large photos,
-9.0% for screenshots, and 11.3% for drawings.
-
-At the same number, our files are larger than those of mozjpeg, and look better. At Q80,
-all files of a kind together are 10 to 18% larger, and score 2 to 6 points higher. So
-compare files at the same visual quality, and not at the same number. If you come from
-mozjpeg, you can use a lower number. These get the same score as its Q80:
-
-| Source | In the median | For 8 of 10 pictures |
-| --- | --- | --- |
-| Photos | Q75 | Q71 to Q79 |
-| Screenshots | Q67 | Q54 to Q74 |
-| Drawings | Q64 | Q40 to Q74 |
+Below Q100, small details can be missing.
 
 **Color profiles.** RGB profiles up to 256 KiB from JPEG, PNG, WebP and TIFF files stay
 attached to WebP, JPEG and PNG results, except in APNG. A profile with a broken header
@@ -375,7 +405,7 @@ A result has limits too. Use `width` and `height` to stay below them.
 | Result | Most pixels |
 | --- | --- |
 | WebP, JPEG, PNG | 6,000,000 |
-| WebP at Q100 | 2,400,000 |
+| WebP with `lossless: true`, or with `"auto"` at Q100 | 2,400,000 |
 | AVIF | 1,200,000, with both sides rounded up to multiples of 64. For an animation, there is always enough memory up to 512 × 512. |
 
 An animation can have 1000 frames. All of them together can have 67,108,864 pixels
@@ -408,7 +438,7 @@ Network and stream failures can throw the original transport error.
 | Code | Typical cause |
 | --- | --- |
 | `INVALID_INPUT` | Missing bytes, unsupported input type or locked stream |
-| `INVALID_OPTIONS` | Typo, unknown output type or out-of-range number |
+| `INVALID_OPTIONS` | Typo, unknown output type, out-of-range number, or `lossless: true` for a format that can't keep it |
 | `LIMIT_EXCEEDED` | Byte, dimension, frame or memory budget exceeded |
 | `UNSUPPORTED_FORMAT` | Unknown signature, unavailable codec or unsupported representation |
 | `UNSUPPORTED_CONVERSION` | A requested output cannot preserve the source |

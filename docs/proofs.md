@@ -563,8 +563,8 @@ with Lean.
 
 ### What a lossy animation leaves out
 
-Below quality 100, an animated WebP file can keep what is on the screen, although the
-new picture is a bit different. [The definition](../native/proofs/Spec/Loss.lean) allows
+If an animated WebP file doesn't have to be lossless, it can keep what is on the screen,
+although the new picture is a bit different. [The definition](../native/proofs/Spec/Loss.lean) allows
 that if the screen is still close enough to the new picture (`rightScreen`). It has the
 limits of a still picture. They don't say that nobody sees a difference:
 

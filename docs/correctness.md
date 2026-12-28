@@ -62,29 +62,33 @@ rules](../native/proofs/Spec/Results.lean) count:
   pictures get a shorter filter than these rules say, and some JPEG photos are
   made from 6 × 6 samples of each block instead of 8 × 8. Tests compare both with
   formulas.
-- **PNG, and WebP at Q100,** have exactly these pixels. The color of a fully
-  transparent pixel doesn't count.
-- **JPEG, and WebP below Q100,** differ from these pixels. [A
+- **PNG, and WebP at Q100 or with `lossless: true`,** have exactly these pixels. The color
+  of a fully transparent pixel doesn't count.
+- **JPEG, and all other WebP files,** can differ from these pixels. That includes
+  [lossless ones with fewer colors](api.md#formats). [A
   definition](../native/proofs/Spec/Loss.lean) limits the average error and the lost
   detail in each block of 8 × 8 values, and the error of the whole picture. At Q80,
   the average may be off by 3 of 255 levels, and at Q90 by 2. **A single pixel can be
   off by much more, and thin colored stripes can become a single color.** The
   definition doesn't ask how a file was made. This is version 3, from December 2026.
-  We test our files with it, and have no proof that all of them keep it. JPEG and lossy
-  WebP files store brightness and colors. The result may follow
-  [a picture made from these planes](../native/proofs/Spec/LossPlanes.lean) instead of
-  the pixels of the source. Next to strong colors, the two are different. With
-  `colors: "fine"`, photos with many samples beyond what a pixel can be follow their
-  pixels.
-- **`effort: "fast"` doesn't promise the limits for lossy files.** All public photos,
+  We test our files with it, and have no proof that all of them keep it. The test below
+  judged 807 results on December 29, 2026, and refused two: WebP files made from small random
+  JPEG photos. It gave the same counts with `effort: "small"`.
+- **If the source is a JPEG or lossy WebP file,** it stores brightness and colors in planes,
+  and not pixels. An opaque still picture may follow [these
+  planes](../native/proofs/Spec/LossPlanes.lean) instead of the pixels, also if the picture
+  keeps its size. Next to strong colors, the two are different. With `colors: "fine"`, photos in which many colors are too strong for a pixel
+  follow their pixels.
+- **With `effort: "balanced"` or `"small"`,** a file should keep the limits of its own
+  quality. **`"fast"` promises no limits for lossy files.** All public photos,
   large photos and screenshots that we checked kept the limits of quality 70 (from
   quality 70 on). Small patterns with strong colors in a JPEG file can lose much more.
 - **`colors: "simple"` for JPEG from quality 90 on** keeps the limits of quality 66.
   Public pictures even kept those of their own quality. We counted this, and haven't
   proven it.
-- **Each screen of an animated WebP file below Q100** has to be right like a still
-  picture. Pixels that are exactly right can't make it fail. It only counts what one
-  sees, and not how the file is cut into frames. So a frame can also leave out a
+- **Each screen of an animated WebP file that doesn't have to be lossless** has to be
+  right like a still picture. Pixels that are exactly right can't make it fail. It only
+  counts what one sees, and not how the file is cut into frames. So a frame can also leave out a
   change, if the screen stays close enough to the new picture. It's always the new
   picture that counts, so many small changes can't add up. [Small rests of the last
   screen can stay](proofs.md#what-a-lossy-animation-leaves-out).
@@ -283,6 +287,8 @@ proven:
 
 How much of a lossless WebP file is proven depends on the ways of writing that it has. We
 counted this for the public pictures of the benchmarks at the default quality:
+
+<!-- TODO(coordinator): count again. Since b4f24688a, more files are lossless, with fewer colors. -->
 
 | Files with lossless WebP | At most 360 px | At most 1000 px |
 | --- | --- | --- |

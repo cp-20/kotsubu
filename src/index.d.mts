@@ -16,12 +16,12 @@ export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends R
     format?: F;
     /** 1–100, default 90. WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes. PNG ignores quality. */
     quality?: number;
-    /** Time against bytes, for about the same look. "fast" also takes a shorter filter to make pictures smaller, and fewer samples from some JPEG photos. It writes drawings as lossless WebP in about 8 % less time, with 2 % more bytes. "small" makes large drawings about 4 % smaller, and animations without losses 2 to 12 %, but these take up to 2.5 times as long. Default "balanced". */
+    /** Time against bytes, for about the same look. "fast" also makes pictures smaller with a shorter filter, so pixels differ slightly, and promises nothing about the losses of lossy files. "small" is smaller in total, but takes longer, and up to 2.5 times as long for animations without losses. Default "balanced". */
     effort?: "fast" | "balanced" | "small";
     /** Thin colored lines and edges against time and bytes. Default "auto": this follows from the format and the quality. */
     colors?: "auto" | "simple" | "fine";
     /**
-     * For WebP. true: exactly the same pixels. false: a still picture never becomes a lossless file.
+     * For WebP. true: exactly the same pixels. false: a still picture only becomes a lossless file if there is too little memory for a lossy one.
      * Frames of an animation can still be lossless if that makes them smaller. Default "auto": the smaller kind, and exact pixels at quality 100.
      * PNG also takes true, because it never has losses. All other combinations are INVALID_OPTIONS.
      */

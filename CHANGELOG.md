@@ -25,10 +25,11 @@
   losses stay the same.
 - Thin colored lines and colored text keep their brightness in lossy WebP files
   made from still pictures that aren't JPEG or WebP files. On a dark ground, they
-  also keep more of their color. At the same quality by SSIMULACRA2 and a width of
-  360 pixels, opaque screenshots need 5 % fewer bytes and opaque drawings 2 %
-  (medians). With transparent parts, both need 1 to 2 % fewer at quality 80. At
-  the same setting, files have about the same size. This takes about 0.1 ms.
+  also keep more of their color. A few files get much smaller by this, and most hardly
+  change: at the same quality by SSIMULACRA2 and a width of 360 pixels, screenshots in PNG
+  files need about 2 % fewer bytes on average, and half of them less than about 1 %. Icons
+  need 4 to 5 % fewer on average. At the same setting, files have about the same size. This
+  takes up to 0.1 ms.
 - The same goes for JPEG files below quality 90, unless they are made from JPEG or
   WebP files. At quality 80 and the same quality by SSIMULACRA2, drawings and
   screenshots need 5 % fewer bytes on average, and half of them at least 1 to 2 %. At
