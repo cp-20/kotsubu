@@ -9,7 +9,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import mistakes from "./mistakes.mjs";
-import past from "./past.mjs";
+import past, { fixed } from "./past.mjs";
 
 const { values, positionals: words } = parseArgs({ allowPositionals: true, options: { seconds: { type: "string", default: "60" }, seed: { type: "string", default: "1" }, shard: { type: "string", default: "1/1" },
     jobs: { type: "string", default: String(availableParallelism()) }, none: { type: "boolean" }, small: { type: "boolean" }, only: { type: "string" }, sanitize: { type: "boolean" }, list: { type: "string" }, past: { type: "boolean" } } });
@@ -99,7 +99,7 @@ await each(chosen, jobs, async ([what, file, , from, to, ...others], i) => {
         }
         if (!changed.length || right.equals(await assemble(Object.values(objects), join(folder, "dist")))) return result.kind = "changes nothing";
         const found = await search(join(folder, "dist"));
-        Object.assign(result, found ? { kind: "found", ...found } : { kind: "missed" });
+        Object.assign(result, found ? { kind: fixed.includes(what) && !found.why.includes("in examples.mjs") ? "only found by chance" : "found", ...found } : { kind: "missed" });
     } catch (error) { result.kind = "error", result.why = error.message.slice(-300); }
     finally {
         console.log(`${result.kind}${result.seconds ? ` after ${result.seconds.toFixed(1)} s` : ""}: ${what} (${file})${result.why ? `\n    ${result.why}` : ""}`);
@@ -112,5 +112,5 @@ if (values.list) writeFileSync(values.list, JSON.stringify(done, null, 1));
 const byFile = Object.groupBy(done.filter(({ kind }) => kind === "found" || kind === "missed"), ({ file }) => file);
 for (const [file, list] of Object.entries(byFile).sort()) console.log(`${file}: ${list.filter(({ kind }) => kind === "found").length} of ${list.length}`);
 console.log(`${found} of ${count} mistakes are found within ${values.seconds} s. ${Object.entries(counted).map(([kind, { length }]) => `${kind}: ${length}`).join(", ")}`);
-// A mistake that wasn't tried must not look like one that was found
-if (counted.error || counted["has no place"]) process.exitCode = 1;
+// A mistake that wasn't tried must not look like one that was found, and neither one whose example doesn't find it any more
+if (counted.error || counted["has no place"] || counted["only found by chance"]) process.exitCode = 1;

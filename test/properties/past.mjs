@@ -2,6 +2,11 @@
 // pairs of [file, before, after] can follow. Do the properties find them? `node test/properties/planted.mjs --past`. What isn't here can't be put back, or needs a lack of memory.
 const pixels = "tiff-pixels.c", tags = "tiff-tags.c", webp = "webp.c";
 const associated = "((t)->alpha == TIFF_ASSOCIATED && ((t)->colors == TIFF_GRAY || (t)->colors == TIFF_RGB))";
+/** These have an example of their own in examples.mjs, so the search has to find them with it, before any random one. When a limit gets looser, an example can lose its use, and nobody would notice. */
+export const fixed = [
+    "animation: planes choose their filter from another frame than the first one", "animation: planes forget what the frames before them left out",
+];
+
 export default [
     /* Readers: TIFF */
     ["TIFF: the levels of black and white don't count for RGB", "tiff-tags.h", "e6537bfd4", "#define TIFF_RGB_RANGE(t) (", "#define TIFF_RGB_RANGE(t) (0 && "],
