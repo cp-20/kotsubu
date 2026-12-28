@@ -187,6 +187,9 @@ add_columns(const Plane *p, int pairs, uint8_t *out)
 	const enum Range range = p->range;
 	int turn = p->turn;
 	const vec start = wasm_i32x4_splat(range_start(range));
+	/* The lobes of the kernel can leave the range. Without that, flat white
+	 * and black areas stay flat. */
+	const vec least = range == WEBP_BRIGHTNESS ? SPLAT8(16) : SPLAT8(0), most = range == WEBP_BRIGHTNESS ? SPLAT8((int8_t) 235) : SPLAT8(-1);
 	(void) product(0, pairs);
 	(void) product(0, stride);
 	uint32_t place = 0;
@@ -207,8 +210,8 @@ add_columns(const Plane *p, int pairs, uint8_t *out)
 #define COLUMNS(k) sum_columns(sums, from, windows, n, at + (k), weights + (k) * pairs, pairs, start)
 		const Columns a = COLUMNS(0), b = COLUMNS(1), c = COLUMNS(2), d = COLUMNS(3);
 #undef COLUMNS
-		/* The lobes of the kernel can go beyond black and white. A WebP file has room for that below 16 and above 235. */
-#define COLUMN_BYTES(a, b) wasm_u8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(a.one, a.two), wasm_i16x8_narrow_i32x4(b.one, b.two))
+#define COLUMN_BYTES(a, b) wasm_u8x16_min(wasm_u8x16_max(wasm_u8x16_narrow_i16x8( \
+	wasm_i16x8_narrow_i32x4(a.one, a.two), wasm_i16x8_narrow_i32x4(b.one, b.two)), least), most)
 		const vec low = COLUMN_BYTES(a, b), high = COLUMN_BYTES(c, d);
 #undef COLUMN_BYTES
 		/* The compiler would make two loops. */

@@ -60,7 +60,7 @@ in_range(double sample, enum Range range)
 	switch (range) {
 	case FROM_BRIGHTNESS: return fmin(fmax((sample - 16) * 255 / 219, 0), 255);
 	case FROM_COLORS: return fmin(fmax(128 + (sample - 128) * 255 / 224, 0), 255);
-	case WEBP_BRIGHTNESS: return fmin(fmax(16 + sample * 219 / 255, 0), 255);
+	case WEBP_BRIGHTNESS: return fmin(fmax(16 + sample * 219 / 255, 16), 235);
 	case WEBP_COLORS: return fmin(fmax(128 + (sample - 128) * 224 / 255, 0), 255);
 	default: return fmin(fmax(sample, 0), 255);
 	}
