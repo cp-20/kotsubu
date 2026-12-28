@@ -459,6 +459,8 @@ export const properties = {
                 const seen = means => nobodySees(stored, wanted, w, h, stepOf(options.quality), means);
                 try { seen(false); } catch (error) {
                     if (source.kind !== "gif" || !mayBePlanes(options, small) || wanted.some(screen => screen.some(p => p < 0xff000000))) throw error;
+                    // Many of these files stay pixels, such as those with few colors. Then they are the same as with "fine", and each pixel has to keep its own color.
+                    if (Buffer.from(engine.convert(file, { ...options, colors: "fine" }).data).equals(Buffer.from(data))) throw error;
                     seen(true);
                 }
                 // As long as all frames have losses, a color stays where nothing changes close to it, and is there again if everything is as it was two frames before. A frame without losses doesn't mix colors, so it can change them.
