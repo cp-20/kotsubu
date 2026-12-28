@@ -980,7 +980,7 @@ movie_close(Animation *a)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && ANIMATION_BLOCKS(a))
 	writes(*a, heap)
-	frees(a, a->canvas, a->below, a->profile.bytes)
+	frees(a, a->canvas, a->below, a->marks, a->profile.bytes)
 )
 {
 	animation_close(a);

@@ -405,15 +405,15 @@ pixels_of(const Animation *a)
 static void
 draw_frame(Animation *a, const uint32_t *in, Rect r, int blend)
 PROMISE(
-	needs(CANVAS(a) && FITS(a, r) && PRODUCT(r.h, r.w) <= 1 << 26 && object(in, 4 * PRODUCT(r.h, r.w)))
-	writes(whole(a->canvas))
+	needs(CANVAS(a) && ANIMATION_MARKS(a) && FITS(a, r) && PRODUCT(r.h, r.w) <= 1 << 26 && object(in, 4 * PRODUCT(r.h, r.w)))
+	writes(ANIMATION_DRAWN(a))
 )
 {
 	int from = 0;
 	const int count = product(r.h, r.w);
 	for ROWS(a, r, at)
 	LOOP(
-		writes(rows, at, from, whole(a->canvas))
+		writes(rows, at, from, ANIMATION_DRAWN(a))
 		keeps(rows <= r.h && at >= 0 && at <= last + a->w && from >= 0 && from <= count)
 		lessens(rows)
 	)
@@ -446,8 +446,8 @@ PROMISE(
 static void
 remove_last(Animation *a)
 PROMISE(
-	needs(CANVAS(a) && ANIMATION_BELOW(a))
-	writes(whole(a->canvas), a->gone)
+	needs(CANVAS(a) && ANIMATION_BELOW(a) && ANIMATION_MARKS(a))
+	writes(a->gone, ANIMATION_DRAWN(a))
 	gives(a->gone == KEEP)
 )
 {
@@ -457,7 +457,7 @@ PROMISE(
 	if (clear || (a->gone == PREVIOUS && a->below))
 		for ROWS(a, r, at)
 		LOOP(
-			writes(rows, at, from, whole(a->canvas))
+			writes(rows, at, from, ANIMATION_DRAWN(a))
 			keeps(rows <= r.h && at >= 0 && at <= last + a->w && from >= 0 && from <= room)
 			lessens(rows)
 		)

@@ -256,6 +256,14 @@ PROMISE(
 	return 4 * w * h;
 }
 
+/* Rows without a stride are all the same one. Proof: products */
+static inline void
+stays_there(uint32_t lines)
+PROMISE(writes() gives(PRODUCT(lines, 0) == 0))
+{
+	(void) lines;
+}
+
 /* free() accepts it. */
 #define OWNED(p) ((p) == NULL || object(p, 1))
 /* In gives(): there are so many bytes more in blocks than before the call, and

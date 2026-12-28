@@ -80,16 +80,17 @@ PROMISE(
 static void
 draw_rows(Animation *a, Rect r, int blend, const uint8_t *rows, int stride, int y, int count)
 PROMISE(
-	needs(object(a, sizeof(*a)) && CANVAS(a) && ON_CANVAS(a, a->last) && ON_CANVAS(a, r) && r.w >= 1)
-	needs(count >= 1 && count <= WEBP_MOST_ROWS && y >= 0 && y <= r.h - count && stride >= 4 * r.w && stride <= 1 << 16)
-	needs(object(rows, PRODUCT(count, stride)))
-	writes(whole(a->canvas))
+	needs(object(a, sizeof(*a)) && CANVAS(a) && ANIMATION_MARKS(a) && ON_CANVAS(a, a->last) && ON_CANVAS(a, r) && r.w >= 1)
+	needs(count >= 1 && count <= WEBP_MOST_ROWS && y >= 0 && y <= r.h - count && (stride == 0 || stride >= 4 * r.w) && stride <= 1 << 16)
+	needs(object(rows, stride ? PRODUCT(count, stride) : 4 * r.w))
+	writes(ANIMATION_DRAWN(a))
 )
 {
 	const Rect last = a->last;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, whole(a->canvas))
+	COUNTS(i, count, ANIMATION_DRAWN(a))
 	{
+		stays_there(i);
 		const int line = r.y + y + i, clear = a->gone && line >= last.y && line < last.y + last.h;
 		const int from = clear ? last.x - r.x : 0, end = clear ? from + last.w : 0;
 		uint32_t *const out = a->canvas + line_start(line, a->h, a->w) + r.x;
@@ -107,7 +108,7 @@ draw_webp(Animation *a, const WebpFrame *f, int blend)
 PROMISE(
 	needs(ANIMATION(a) && !a->is_png && object(f, sizeof(*f)) && PICTURE(f->picture, a->size))
 	needs(ON_CANVAS(a, f->place) && f->picture.w == f->place.w && f->picture.h == f->place.h)
-	writes(whole(a->canvas), a->webp.again, heap)
+	writes(a->webp.again, heap, ANIMATION_DRAWN(a))
 )
 {
 	WebpReader r;
@@ -116,7 +117,7 @@ PROMISE(
 		return status;
 	while (r.open && r.y < r.h)
 	LOOP(
-		writes(whole(a->canvas), WEBP_CHANGES(&r))
+		writes(whole(a->canvas), a->faint, WEBP_CHANGES(&r); IF_ANY(a->marks))
 		keeps(!r.open || WEBP_OPEN(&r))
 		lessens(r.open ? r.h + 1 - r.y : 0)
 	)
@@ -135,13 +136,13 @@ PROMISE(
 static void
 clear_place(Animation *a)
 PROMISE(
-	needs(object(a, sizeof(*a)) && CANVAS(a) && ON_CANVAS(a, a->last))
-	writes(whole(a->canvas))
+	needs(object(a, sizeof(*a)) && CANVAS(a) && ANIMATION_MARKS(a) && ON_CANVAS(a, a->last))
+	writes(ANIMATION_DRAWN(a))
 )
 {
 	const Rect last = a->last;
 	for (int y = 0; y < last.h; y++)
-	COUNTS(y, last.h, whole(a->canvas))
+	COUNTS(y, last.h, ANIMATION_DRAWN(a))
 		clear_pixels(a, last.y + y, last.x, last.w);
 }
 

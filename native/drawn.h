@@ -16,7 +16,7 @@
 INLINE void
 mark_columns(uint16_t *marks, int x, unsigned columns)
 PROMISE(
-	needs(x >= 0 && x < MOST_SAMPLES && columns <= 0xffff && object(marks + (x >> 4), 4))
+	needs(x >= 0 && x < MOST_SAMPLES && columns <= 0xffff && object(marks, 2 * (x >> 4) + 4))
 	writes(marks[x >> 4], marks[(x >> 4) + 1])
 )
 {
@@ -53,7 +53,7 @@ PROMISE(
 static int
 draw_marked(uint32_t *out, const uint32_t *in, int w, int blend, uint16_t *marks, int column)
 PROMISE(
-	needs(w >= 1 && column >= 0 && w <= MOST_SAMPLES - column && object(out, 4 * w) && object(in, 4 * w) && MARKS_OF(marks, column + w))
+	needs(w >= 0 && column >= 0 && w <= MOST_SAMPLES - column && object(out, 4 * w) && object(in, 4 * w) && MARKS_OF(marks, column + w))
 	writes(bytes(out, 4 * w), whole(marks))
 	gives(returned == 0 || returned == 1)
 )
@@ -130,13 +130,24 @@ marks_of(const Animation *a, int y)
 	return a->marks + line_start(y, a->h, MARK_WORDS(a->w));
 }
 
+/* A fact for proofs. Proof: products */
+static inline void
+in_words(int rows, int words)
+PROMISE(needs(rows >= 0 && rows <= 1 << 13 && words >= 0 && words <= 1 << 9) writes() gives((uint32_t) (2 * words * rows) == 2 * PRODUCT(rows, words)))
+{
+	(void) rows, (void) words;
+}
+
 /* Remove the marks from the rows of this rectangle, and from the ones next to it, because others look at pairs of rows. */
 static inline void
 clear_marks(Animation *a, Rect r)
 {
 	const int first = r.y & ~1, rows = between(0, (r.y + r.h + 1) & ~1, a->h) - first;
-	if (rows > 0)
+	if (rows > 0) {
+		in_words(rows, MARK_WORDS(a->w));
+		(void) lines_start(first, rows, a->h, MARK_WORDS(a->w));
 		memset(marks_of(a, first), 0, 2 * MARK_WORDS(a->w) * rows);
+	}
 }
 
 /* Make w pixels of this row transparent. */

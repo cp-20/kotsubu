@@ -62,10 +62,14 @@ typedef struct {
 
 /* In promises: an open animation. Its pointers stay the same until it is closed. */
 #define ANIMATION(a) (object(a, sizeof(Animation)) && (a)->size <= 1 << 28 && object((a)->data, (a)->size) && \
-	ANIMATION_CANVAS(a) && ANIMATION_BELOW(a) && ANIMATION_STATE(a))
+	ANIMATION_CANVAS(a) && ANIMATION_BELOW(a) && ANIMATION_MARKS(a) && ANIMATION_STATE(a))
 #define ANIMATION_CANVAS(a) ((a)->w >= 1 && (a)->w <= 8192 && (a)->h >= 1 && (a)->h <= 8192 && PRODUCT((a)->h, (a)->w) <= 1 << 26 && \
 	object((a)->canvas, 4 * PRODUCT((a)->h, (a)->w)))
 #define ANIMATION_BELOW(a) ((a)->below == NULL || object((a)->below, 4 * PRODUCT((a)->h, (a)->w)))
+/* One more word than those of all rows */
+#define ANIMATION_MARKS(a) ((a)->marks == NULL || (PRODUCT((a)->h, MARK_WORDS((a)->w)) <= 1 << 23 && object((a)->marks, 2 * PRODUCT((a)->h, MARK_WORDS((a)->w)) + 2)))
+/* What drawing changes, behind everything else in writes() */
+#define ANIMATION_DRAWN(a) whole((a)->canvas), (a)->faint; IF_ANY((a)->marks)
 /* What is true between two frames, and what each of them changes */
 #define ANIMATION_STATE(a) (IN_CANVAS((a)->last, (a)->w, (a)->h) && (a)->index >= 0 && (a)->index <= (a)->frames && \
 	((a)->is_png ? APNG_STATE(a) : WEBP_STATE(a)))
@@ -78,17 +82,17 @@ typedef struct {
 #define APNG_NEW(a) ((a)->png.walk.ended || !(a)->png.walk.frames)
 #define WEBP_NEW(a) (FIRST_FRAME(&(a)->webp.file) && (a)->frames == (a)->webp.file.frames)
 #define WEBP_STATE(a) (CHUNKS(&(a)->webp.file) && (a)->webp.file.end <= (a)->size && (a)->webp.file.w == (a)->w && (a)->webp.file.h == (a)->h)
-#define ANIMATION_CHANGES(a) (a)->index, (a)->gone, (a)->last, (a)->webp, (a)->png.at, (a)->png.walk, (a)->png.late, whole((a)->canvas); IF_ANY((a)->below)
+#define ANIMATION_CHANGES(a) (a)->index, (a)->gone, (a)->last, (a)->webp, (a)->png.at, (a)->png.walk, (a)->png.late, ANIMATION_DRAWN(a); IF_ANY((a)->below)
 /* What opening one gives, and what closing it needs */
 #define ANIMATION_OPENED(a, file, length) \
 	gives(points((a)->data, file) && (a)->size == (length)) \
 	gives(returned ? missing((a)->canvas) : ANIMATION_CANVAS(a)) \
-	gives(ANIMATION_BELOW(a)) \
+	gives(ANIMATION_BELOW(a) && missing((a)->marks)) \
 	gives(returned || (ANIMATION_STATE(a) && ANIMATION_NEW(a))) \
 	gives(PROFILE((a)->profile))
 /* The only other reason for 413 */
 #define CANVAS_TOO_LARGE(w, h, most) ((w) > 8192 || (h) > 8192 || (uint32_t) (w) * (uint32_t) (h) > (uint32_t) (most))
-#define ANIMATION_BLOCKS(a) (ANY_BLOCK((a)->canvas) && ANY_BLOCK((a)->below) && PROFILE((a)->profile))
+#define ANIMATION_BLOCKS(a) (ANY_BLOCK((a)->canvas) && ANY_BLOCK((a)->below) && ANY_BLOCK((a)->marks) && PROFILE((a)->profile))
 
 /* These return 0 or a status. Call animation_close() in any case. The profile is a copy
  * that belongs to the animation. */
@@ -109,13 +113,13 @@ PROMISE(
 int webp_next(Animation *a, int *duration)
 PROMISE(
 	needs(ANIMATION(a) && !a->is_png && object(duration, sizeof(int)))
-	writes(a->index, a->last, a->gone, a->webp, *duration, whole(a->canvas), heap)
+	writes(a->index, a->last, a->gone, a->webp, *duration, heap, ANIMATION_DRAWN(a))
 	gives(ANIMATION_STATE(a))
 );
 int apng_next(Animation *a, int *duration)
 PROMISE(
 	needs(ANIMATION(a) && a->is_png && object(duration, sizeof(int)))
-	writes(a->index, a->last, a->gone, a->png.at, a->png.walk, a->png.late, *duration, whole(a->canvas), heap; IF_ANY(a->below))
+	writes(a->index, a->last, a->gone, a->png.at, a->png.walk, a->png.late, *duration, heap, ANIMATION_DRAWN(a); IF_ANY(a->below))
 	gives(ANIMATION_STATE(a))
 );
 /* Add all frames to a sum, as far as the file has headers for them. The proofs show that each frame counts once, with the
