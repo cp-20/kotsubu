@@ -292,7 +292,8 @@ PROMISE(
 	return bits;
 }
 
-/* Are the w pixels from `one` on like those from `other` on? */
+/* Are the w pixels from `one` on like those from `other` on? Transparent ones are, whatever their colors: the survey before
+ * may not have seen that there are hidden ones. */
 static int
 rows_alike(const uint32_t *pixels, uint32_t size, uint32_t one, uint32_t other, int w)
 PROMISE(
@@ -303,8 +304,11 @@ PROMISE(
 {
 	for (int x = 0; x < w; x++)
 	COUNTS(x, w)
-		if (pixels[one + x] != pixels[other + x])
+	{
+		const uint32_t here = pixels[one + x], there = pixels[other + x];
+		if (here != there && (here | there) >> 24)
 			return 0;
+	}
 	return 1;
 }
 
