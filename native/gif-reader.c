@@ -1238,13 +1238,25 @@ video_color(uint32_t bgra)
 	return y >> 6 << 26 | u << 16 | (y & 63) << 10 | v;
 }
 
-/* The word of a color. A proof only knows that it depends on nothing else.
- * Proof: trusted */
-static inline uint32_t
-word_of(uint32_t bgra)
-PROMISE(writes() gives(returned == VIDEO(bgra) && returned != 0))
+/* The same for four colors. The test compares both. */
+INLINE vec
+video_colors(vec bgra)
 {
-	return video_color(bgra);
+	const vec low = SPLAT32(255), r = wasm_f32x4_convert_i32x4(wasm_v128_and(wasm_u32x4_shr(bgra, 16), low));
+	const vec g = wasm_f32x4_convert_i32x4(wasm_v128_and(wasm_u32x4_shr(bgra, 8), low)), b = wasm_f32x4_convert_i32x4(wasm_v128_and(bgra, low));
+#define TIMES(v, x) wasm_f32x4_mul(v, SPLATF(x))
+/* x * most / 255 */
+#define SCALED(v, x, most) wasm_f32x4_div(TIMES(TIMES(v, x), most), SPLATF(255))
+#define ROUNDED(v) wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(v, SPLATF(0.5f)))
+	const vec light = wasm_f32x4_add(wasm_f32x4_add(TIMES(r, 0.299f), TIMES(g, 0.587f)), TIMES(b, 0.114f));
+#define DISTANCE(v, by) ROUNDED(wasm_f32x4_add(SPLATF(4 * 112), wasm_f32x4_div(SCALED(wasm_f32x4_sub(v, light), 4, 224), SPLATF(by))))
+	const vec y = ROUNDED(SCALED(light, 16, 219)), u = DISTANCE(b, 1.772f), v = DISTANCE(r, 1.402f);
+#undef DISTANCE
+#undef ROUNDED
+#undef SCALED
+#undef TIMES
+	const vec upper = wasm_v128_or(wasm_i32x4_shl(wasm_u32x4_shr(y, 6), 26), wasm_i32x4_shl(u, 16));
+	return wasm_v128_or(upper, wasm_v128_or(wasm_i32x4_shl(wasm_v128_and(y, SPLAT32(63)), 10), v));
 }
 
 /* Whether a frame has an index behind its palette */
@@ -1299,6 +1311,13 @@ covers_all(const Gif *g)
 /* The state of a Gif which only changes its palette */
 #define GIF_COLORED(g) needs(object(g, sizeof(Gif)) && g->header.control.transparent >= -1 && g->header.control.transparent <= 255)
 
+static void
+set_words(Gif *g)
+{
+	for (int i = 0; i < COLORS; i += 4)
+		wasm_v128_store(g->words + i, video_colors(wasm_v128_load(g->known + i)));
+}
+
 /* Take the palette of the frame for a canvas of indices. */
 static void
 set_colors(Gif *g)
@@ -1315,14 +1334,10 @@ PROMISE(
 	memcpy(g->known, palette, sizeof(palette));
 	if (transparent >= 0)
 		g->known[transparent] = g->header.hidden;
-	for (int i = 0; i < COLORS; i++)
-	LOOP(
-		writes(i, bytes(g->words, sizeof(g->words)))
-		keeps(i >= 0 && i <= COLORS && whichever(any_color, i, g->words[any_color] == VIDEO(g->known[any_color])))
-		keeps(seen.entry >= i || g->words[seen.entry] == VIDEO(g->known[seen.entry]))
-		lessens(COLORS - i)
-	)
-		g->words[i] = g->pixels == GIF_SHARED ? g->known[i] : word_of(g->known[i]);
+	if (g->pixels == GIF_SHARED)
+		memcpy(g->words, g->known, sizeof(g->words));
+	else
+		set_words(g);
 }
 
 static int
@@ -1369,7 +1384,26 @@ PROMISE(
 	gives(spot.place >= count || out[spot.place] == words[indices[spot.place]])
 )
 {
-	for (uint32_t i = 0; i < count; i++)
+	uint32_t i = 0;
+	for (; i + GROUP <= count; i += GROUP)
+	LOOP(writes(i, whole(out)) keeps(i <= count && (spot.place >= i || out[spot.place] == words[indices[spot.place]])) lessens(count - i))
+	{
+		const uint8_t *const from = indices + i;
+		/* Much of a recording has a single color. */
+		if (wasm_i8x16_all_true(wasm_i8x16_eq(wasm_v128_load(from), wasm_i8x16_splat(*from)))) {
+			const vec word = wasm_v128_load32_splat(words + *from);
+			for (int k = 0; k < GROUP; k += 4)
+				wasm_v128_store(out + i + k, word);
+			continue;
+		}
+		for (int k = 0; k < GROUP; k += 4) {
+			vec v = wasm_v128_load32_zero(words + from[k]);
+			v = wasm_v128_load32_lane(words + from[k + 1], v, 1);
+			v = wasm_v128_load32_lane(words + from[k + 2], v, 2);
+			wasm_v128_store(out + i + k, wasm_v128_load32_lane(words + from[k + 3], v, 3));
+		}
+	}
+	for (; i < count; i++)
 	LOOP(writes(i, whole(out)) keeps(i <= count && (spot.place >= i || out[spot.place] == words[indices[spot.place]])) lessens(count - i))
 		out[i] = words[indices[i]];
 }
@@ -1422,15 +1456,18 @@ PROMISE(
 )
 {
 	(void) transparent;
-	for (int i = 0; i < COLORS; i++)
+	for (int i = 0; i < COLORS; i += 4)
 	LOOP(
 		writes(i, whole(palette))
-		keeps(i >= 0 && i <= COLORS && NO_COLOR(transparent))
+		keeps(i >= 0 && i <= COLORS && i % 4 == 0 && NO_COLOR(transparent))
 		keeps(!spot.here || (seen.entry >= i ? palette[seen.entry] == seen.color :
 			palette[seen.entry] == (seen.color ? VIDEO(seen.color) : 0) && (seen.color == 0 || VIDEO(seen.color) != 0)))
 		lessens(COLORS - i)
 	)
-		palette[i] = palette[i] ? word_of(palette[i]) : 0;
+	{
+		const vec colors = wasm_v128_load(palette + i), none = wasm_i32x4_eq(colors, wasm_i32x4_const_splat(0));
+		wasm_v128_store(palette + i, wasm_v128_andnot(video_colors(colors), none));
+	}
 }
 
 /* From now on, the canvas of GIF_SHARED has colors. */
