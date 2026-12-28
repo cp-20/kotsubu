@@ -63,8 +63,9 @@ typedef struct {
 /* In promises: an open animation. Its pointers stay the same until it is closed. */
 #define ANIMATION(a) (object(a, sizeof(Animation)) && (a)->size <= 1 << 28 && object((a)->data, (a)->size) && \
 	ANIMATION_CANVAS(a) && ANIMATION_BELOW(a) && ANIMATION_MARKS(a) && ANIMATION_STATE(a))
+/* Vectors also read 16 bytes behind the canvas. */
 #define ANIMATION_CANVAS(a) ((a)->w >= 1 && (a)->w <= 8192 && (a)->h >= 1 && (a)->h <= 8192 && PRODUCT((a)->h, (a)->w) <= 1 << 26 && \
-	object((a)->canvas, 4 * PRODUCT((a)->h, (a)->w)))
+	object((a)->canvas, 4 * PRODUCT((a)->h, (a)->w) + 16))
 #define ANIMATION_BELOW(a) ((a)->below == NULL || object((a)->below, 4 * PRODUCT((a)->h, (a)->w)))
 /* One more word than those of all rows */
 #define ANIMATION_MARKS(a) ((a)->marks == NULL || (PRODUCT((a)->h, MARK_WORDS((a)->w)) <= 1 << 23 && object((a)->marks, 2 * PRODUCT((a)->h, MARK_WORDS((a)->w)) + 2)))

@@ -729,7 +729,7 @@ typedef struct {
 	int indexed;
 } ShrinkSource;
 
-static uint32_t shrink_palette[256] __attribute__((aligned(16)));
+uint32_t shrink_palette[256] __attribute__((aligned(16)));
 
 typedef struct {
 	uint32_t all;
@@ -780,7 +780,7 @@ half4(vec a0, vec a1, vec b0, vec b1, const HalfConstants *k)
 /* From two rows of w pixels. Proof: z3 */
 INLINE void
 halve_canvas_row(const uint8_t *rows, const int indexed, int w, uint32_t *dst, int x, int end, uint16_t *marks)
-PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w && object(rows, (indexed ? 2 : 8) * w)))
+PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w && (indexed == 0 || indexed == 1) && object(rows, (indexed ? 2 : 8) * w)))
 {
 	const HalfConstants k = {
 		.low = SPLAT16(0xff),
@@ -801,7 +801,9 @@ PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w &&
 	if (x < end) {
 		uint32_t top[8] = { 0 }, bottom[8] = { 0 };
 		if (indexed)
-			for (int i = 0; i < 2 * (end - x); i++) {
+			for (int i = 0; i < 2 * (end - x); i++)
+			COUNTS(i, 2 * (end - x), whole(top), whole(bottom))
+			{
 				top[i] = shrink_palette[a[2 * x + i]];
 				bottom[i] = shrink_palette[b[2 * x + i]];
 			}
@@ -865,18 +867,26 @@ PROMISE(
 		}
 }
 
-/* Add n pixels of two, three or four weighted rows in one pass. The first
- * chunk adds the start; later chunks add to the sums that are there. */
+/* In promises: n pixels from each of these places can be read, also as whole vectors, in a canvas with room for so many. */
+#define ROW_FITS(rows, k, count, n, room) ((k) >= (count) || (rows)[k] <= (room) - PADDED(n))
+#define ROWS_FIT(rows, count, n, room) (ROW_FITS(rows, 0, count, n, room) && ROW_FITS(rows, 1, count, n, room) && \
+	ROW_FITS(rows, 2, count, n, room) && ROW_FITS(rows, 3, count, n, room))
+
+/* Add n pixels of two, three or four weighted rows in one pass, which begin at these places of a canvas. For the proof, `room` is
+ * how many pixels it has. The first chunk adds the start; later chunks add to the sums that are there. */
 static void
-add_few_rows(const uint32_t *const rows[4], const int16_t weight[4], int count, int16_t *sums, int n, int first)
+add_few_rows(const uint32_t *pixels, uint32_t room, const uint32_t rows[4], const int16_t weight[4], int count, int16_t *sums, int n, int first)
 PROMISE(
 	needs(n >= 1 && n <= MOST_SAMPLES && count >= 2 && count <= 4 && (first == 0 || first == 1))
+	needs(room >= PADDED(n) && room <= 1 << 27 && object(pixels, 4 * room))
 	needs(object(rows, 4 * sizeof(*rows)) && object(weight, 4 * sizeof(*weight)) && object(sums, 8 * PADDED(n)))
+	needs(ROWS_FIT(rows, count, n, room))
 	writes(bytes(sums, 8 * PADDED(n)))
 )
 {
+	(void) room;
 	const vec start = SPLAT16(-32768);
-#define PIXELS_AT(k, i) wasm_v128_load(rows[k] + (i))
+#define ROW_AT(k) (pixels + rows[k])
 #define WEIGHT_AT(k) wasm_i16x8_splat(weight[k])
 #define STORE_PAIR(low, high, FIRST) do { \
 	const vec low_ = (low), high_ = (high); \
@@ -885,31 +895,34 @@ PROMISE(
 } while (0)
 #define FEW_LOOP(FIRST) \
 	if (count == 2) { \
+		const uint32_t *const r0 = ROW_AT(0), *const r1 = ROW_AT(1); \
 		const vec w0 = WEIGHT_AT(0), w1 = WEIGHT_AT(1); \
 		for (int i = 0; i < n; i += 4) \
 		LOOP(writes(i, bytes(sums, 8 * PADDED(n))) keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n)) lessens(PADDED(n) - i)) \
 		{ \
-			const vec p0 = PIXELS_AT(0, i), p1 = PIXELS_AT(1, i); \
+			const vec p0 = wasm_v128_load(r0 + i), p1 = wasm_v128_load(r1 + i); \
 			STORE_PAIR(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p1), w1)), \
 				wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p1), w1)), FIRST); \
 		} \
 	} else if (count == 3) { \
+		const uint32_t *const r0 = ROW_AT(0), *const r1 = ROW_AT(1), *const r2 = ROW_AT(2); \
 		const vec w0 = WEIGHT_AT(0), w1 = WEIGHT_AT(1), w2 = WEIGHT_AT(2); \
 		for (int i = 0; i < n; i += 4) \
 		LOOP(writes(i, bytes(sums, 8 * PADDED(n))) keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n)) lessens(PADDED(n) - i)) \
 		{ \
-			const vec p0 = PIXELS_AT(0, i), p1 = PIXELS_AT(1, i), p2 = PIXELS_AT(2, i); \
+			const vec p0 = wasm_v128_load(r0 + i), p1 = wasm_v128_load(r1 + i), p2 = wasm_v128_load(r2 + i); \
 			STORE_PAIR(wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p1), w1)), \
 					wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p2), w2)), \
 				wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p1), w1)), \
 					wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p2), w2)), FIRST); \
 		} \
 	} else { \
+		const uint32_t *const r0 = ROW_AT(0), *const r1 = ROW_AT(1), *const r2 = ROW_AT(2), *const r3 = ROW_AT(3); \
 		const vec w0 = WEIGHT_AT(0), w1 = WEIGHT_AT(1), w2 = WEIGHT_AT(2), w3 = WEIGHT_AT(3); \
 		for (int i = 0; i < n; i += 4) \
 		LOOP(writes(i, bytes(sums, 8 * PADDED(n))) keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n)) lessens(PADDED(n) - i)) \
 		{ \
-			const vec p0 = PIXELS_AT(0, i), p1 = PIXELS_AT(1, i), p2 = PIXELS_AT(2, i), p3 = PIXELS_AT(3, i); \
+			const vec p0 = wasm_v128_load(r0 + i), p1 = wasm_v128_load(r1 + i), p2 = wasm_v128_load(r2 + i), p3 = wasm_v128_load(r3 + i); \
 			STORE_PAIR(wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p1), w1)), \
 					wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p2), w2), wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p3), w3))), \
 				wasm_i16x8_add(wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p0), w0), wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p1), w1)), \
@@ -922,25 +935,27 @@ PROMISE(
 		FEW_LOOP(0)
 #undef FEW_LOOP
 #undef STORE_PAIR
-#undef PIXELS_AT
+#undef ROW_AT
 #undef WEIGHT_AT
 }
 
 /* Add a chunk of one to four rows. One row goes through add_canvas_rows(). */
 static void
-add_rows_chunk(const uint32_t *const rows[4], const int16_t weight[4], int count, int16_t *sums, int n, int first)
+add_rows_chunk(const uint32_t *pixels, uint32_t room, const uint32_t rows[4], const int16_t weight[4], int count, int16_t *sums, int n, int first)
 PROMISE(
 	needs(n >= 1 && n <= MOST_SAMPLES && count >= 1 && count <= 4 && (first == 0 || first == 1))
+	needs(room >= PADDED(n) && room <= 1 << 27 && object(pixels, 4 * room))
 	needs(object(rows, 4 * sizeof(*rows)) && object(weight, 4 * sizeof(*weight)) && object(sums, 8 * PADDED(n)))
+	needs(ROWS_FIT(rows, count, n, room))
 	writes(bytes(sums, 8 * PADDED(n)))
 )
 {
 	if (count == 1) {
 		const int16_t one[2] = { weight[0], 0 };
-		add_canvas_rows(rows[0], 0, one, sums, n, first);
+		add_canvas_rows(pixels + rows[0], 0, one, sums, n, first);
 	}
 	else
-		add_few_rows(rows, weight, count, sums, n, first);
+		add_few_rows(pixels, room, rows, weight, count, sums, n, first);
 }
 
 typedef struct {
@@ -962,7 +977,7 @@ PROMISE(
 	const Pair *p = *at;
 	(void) w, (void) table, (void) all; /* only for the promise */
 #define PAIR_SUM(Q) ({ \
-	const Pair *const q_ = any_of((Q), (Q)); \
+	const Pair *const q_ = (Q); \
 	const vec both_ = any_of(q_, wasm_v128_load((const char *) sums + q_->offset)); \
 	const vec channels_ = wasm_i16x8_shuffle(both_, both_, 0, 4, 1, 5, 2, 6, 3, 7); \
 	wasm_i32x4_dot_i16x8(channels_, any_of(q_, wasm_v128_load32_splat(q_->weight))); \
@@ -1120,7 +1135,7 @@ PROMISE(
 static int
 sum_canvas_rows(const Shrink *s, const uint32_t *pixels, int y, int from, int to)
 PROMISE(
-	needs(object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && !s->half && SHRINK_ROWS(s) && SHRINK_SUMS(s) && SHRINK_SOURCE(s, pixels))
+	needs(object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && !s->half && SHRINK_ROWS(s) && SHRINK_SUMS(s) && SHRINK_SOURCE(s, pixels, 0))
 	needs(y >= 0 && y < s->out_h && from >= 0 && from % 4 == 0 && from < to && to <= s->w)
 	writes(whole(s->sums))
 	gives(returned >= 0 && returned <= ROWS_MOST)
@@ -1128,15 +1143,17 @@ PROMISE(
 {
 	const int w = s->w, h = s->h;
 	const Pair *const rows = s->rows + line_start(y, PADDED(s->out_h), s->row_pairs);
-	const uint32_t *few[4];
+	uint32_t few[4];
 	int16_t weight[4];
 	int count = 0, first = 1, down = 0;
 	const int n = to - from;
+	/* Vectors also read up to four pixels behind the canvas. */
+	const uint32_t room = product(h, w) + 4;
 	exchanged(w, h);
 	for (int i = 0; i < s->row_pairs; i++)
 	LOOP(
 		writes(i, down, count, first, few, weight, whole(s->sums))
-		keeps(i >= 0 && i <= s->row_pairs && down >= 0 && down <= ROWS_MOST && count >= 0 && count <= 4 && (first == 0 || first == 1))
+		keeps(i >= 0 && i <= s->row_pairs && down >= 0 && down <= ROWS_MOST && count >= 0 && count <= 4 && (first == 0 || first == 1) && ROWS_FIT(few, count, n, room))
 		lessens(s->row_pairs - i)
 	)
 	{
@@ -1145,14 +1162,14 @@ PROMISE(
 			continue;
 		const int row = between(0, p->offset, h - 1), two = p->weight[1] && row + 1 < h;
 		down = between(0, down + p->weight[0] + p->weight[1], ROWS_MOST);
-		const uint32_t *const base = pixels + lines_start(row, 1 + two, h, w) + from;
-#define ADD_ROW(PTR, WT) do { \
+		const uint32_t base = lines_start(row, 1 + two, h, w) + from;
+#define ADD_ROW(PLACE, WT) do { \
 	if (count == 4) { \
-		add_rows_chunk(few, weight, count, s->sums + 4 * from, n, first); \
+		add_rows_chunk(pixels, room, few, weight, count, s->sums + 4 * from, n, first); \
 		first = 0; \
 		count = 0; \
 	} \
-	few[count] = (PTR); \
+	few[count] = (PLACE); \
 	weight[count++] = (WT); \
 } while (0)
 		if (p->weight[0])
@@ -1162,43 +1179,70 @@ PROMISE(
 #undef ADD_ROW
 	}
 	if (count)
-		add_rows_chunk(few, weight, count, s->sums + 4 * from, n, first);
+		add_rows_chunk(pixels, room, few, weight, count, s->sums + 4 * from, n, first);
 	return down;
 }
 
-/* Add n pixels of these weighted rows of indices to the sums, or begin them. */
+/* Add n pixels of these weighted rows of indices to the sums, or begin them. The rows begin at these places of a canvas, which has
+ * `room` indices for the proof. */
 enum { ROWS_AT_ONCE = 4 };
+#define ADDS_INDICES(indices, room, rows, weight, count, sums, n, first) \
+	needs((n) >= 1 && (n) <= MOST_SAMPLES && (count) >= 1 && (count) <= ROWS_AT_ONCE && ((first) == 0 || (first) == 1)) \
+	needs((room) >= PADDED(n) && (room) <= 1 << 27 && object(indices, room)) \
+	needs(object(rows, ROWS_AT_ONCE * sizeof(*(rows))) && object(weight, ROWS_AT_ONCE * sizeof(*(weight))) && object(sums, 8 * PADDED(n))) \
+	needs(ROWS_FIT(rows, count, n, room)) \
+	writes(bytes(sums, 8 * PADDED(n)))
 INLINE void
-add_index_rows(const uint8_t *const rows[ROWS_AT_ONCE], const int16_t weight[ROWS_AT_ONCE], const int count, int16_t *sums, int n, const int first)
+add_index_rows(const uint8_t *indices, uint32_t room, const uint32_t rows[ROWS_AT_ONCE], const int16_t weight[ROWS_AT_ONCE], const int count, int16_t *sums, int n, const int first)
+PROMISE(ADDS_INDICES(indices, room, rows, weight, count, sums, n, first))
 {
+	(void) room;
+	const uint8_t *const at[ROWS_AT_ONCE] = { indices + rows[0], indices + (count > 1 ? rows[1] : 0), indices + (count > 2 ? rows[2] : 0), indices + (count > 3 ? rows[3] : 0) };
 	const vec start = SPLAT16(-32768);
 	vec weights[ROWS_AT_ONCE];
 	int all = 0;
-	for (int k = 0; k < count; k++) {
+	for (int k = 0; k < count; k++)
+	LOOP(writes(k, all, whole(weights)) keeps(k >= 0 && k <= count && all >= -32768 * k && all <= 32767 * k) lessens(count - k))
+	{
 		weights[k] = wasm_i16x8_splat(weight[k]);
 		all += weight[k];
 	}
 	const vec together = wasm_i16x8_splat(all);
-	for (int i = 0; i < n;) {
+	for (int i = 0; i < n;)
+	LOOP(writes(i, bytes(sums, 8 * PADDED(n))) keeps(i >= 0 && i <= PADDED(n) && (i % 16 == 0 || i == PADDED(n))) lessens(PADDED(n) - i))
+	{
 		/* Much of a recording has a single color. */
 		if (i + 16 <= n) {
-			const vec same = wasm_v128_load8_splat(rows[0] + i);
-			vec other = wasm_v128_xor(wasm_v128_load(rows[0] + i), same);
+			const vec same = wasm_v128_load8_splat(at[0] + i);
+			vec other = wasm_v128_xor(wasm_v128_load(at[0] + i), same);
 			for (int k = 1; k < count; k++)
-				other = wasm_v128_or(other, wasm_v128_xor(wasm_v128_load(rows[k] + i), same));
+			LOOP(writes(k, other) keeps(k >= 1 && k <= count) lessens(count - k))
+				other = wasm_v128_or(other, wasm_v128_xor(wasm_v128_load(at[k] + i), same));
 			if (!wasm_v128_any_true(other)) {
-				const vec sum = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(wasm_v128_load32_splat(shrink_palette + rows[0][i])), together);
+				const vec sum = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(wasm_v128_load32_splat(shrink_palette + at[0][i])), together);
 				for (int16_t *to = sums + 4 * i; to < sums + 4 * i + 64; to += 8)
+				LOOP(
+					writes(pointer(to), bytes(sums, 8 * PADDED(n)))
+					keeps(together(to, sums) && moved(to, sums) >= 8 * i && moved(to, sums) <= 8 * i + 128 && moved(to, sums) % 16 == 0)
+					lessens(8 * i + 128 - moved(to, sums))
+				)
+				{
+					remember(to, sums);
 					wasm_v128_store(to, wasm_i16x8_add(sum, first ? start : wasm_v128_load(to)));
+				}
 				i += 16;
 				continue;
 			}
 		}
-		for (const int end = i + 16 <= n ? i + 16 : n; i < end; i += 4) {
+		for (const int end = i + 16 <= n ? i + 16 : n; i < end; i += 4)
+		LOOP(writes(i, bytes(sums, 8 * PADDED(n))) keeps(i >= 0 && i % 4 == 0 && i <= PADDED(end)) lessens(PADDED(end) - i))
+		{
 			int16_t *const to = sums + 4 * i;
 			vec low = first ? start : wasm_v128_load(to), high = first ? start : wasm_v128_load(to + 8);
-			for (int k = 0; k < count; k++) {
-				const vec pixels = pixels_at(rows[k], i, 1);
+			for (int k = 0; k < count; k++)
+			LOOP(writes(k, low, high) keeps(k >= 0 && k <= count) lessens(count - k))
+			{
+				const vec pixels = pixels_at(at[k], i, 1);
 				low = wasm_i16x8_add(low, wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pixels), weights[k]));
 				high = wasm_i16x8_add(high, wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pixels), weights[k]));
 			}
@@ -1210,14 +1254,15 @@ add_index_rows(const uint8_t *const rows[ROWS_AT_ONCE], const int16_t weight[ROW
 
 /* The same with a loop for each number of rows */
 static void
-add_some_rows(const uint8_t *const rows[ROWS_AT_ONCE], const int16_t weight[ROWS_AT_ONCE], int count, int16_t *sums, int n, int first)
+add_some_rows(const uint8_t *indices, uint32_t room, const uint32_t rows[ROWS_AT_ONCE], const int16_t weight[ROWS_AT_ONCE], int count, int16_t *sums, int n, int first)
+PROMISE(ADDS_INDICES(indices, room, rows, weight, count, sums, n, first))
 {
 #define ADD(count) \
 	case count: \
 		if (first) \
-			add_index_rows(rows, weight, count, sums, n, 1); \
+			add_index_rows(indices, room, rows, weight, count, sums, n, 1); \
 		else \
-			add_index_rows(rows, weight, count, sums, n, 0); \
+			add_index_rows(indices, room, rows, weight, count, sums, n, 0); \
 		break
 	switch (count) {
 	ADD(1);
@@ -1232,27 +1277,43 @@ add_some_rows(const uint8_t *const rows[ROWS_AT_ONCE], const int16_t weight[ROWS
  * without weight are left out. */
 static int
 sum_index_rows(const Shrink *s, const uint8_t *indices, int y, int from, int to)
+PROMISE(
+	needs(object(s, sizeof(Shrink)) && SHRINK_SIZES(s) && !s->half && SHRINK_ROWS(s) && SHRINK_SUMS(s) && SHRINK_SOURCE(s, indices, 1))
+	needs(y >= 0 && y < s->out_h && from >= 0 && from % 4 == 0 && from < to && to <= s->w)
+	writes(whole(s->sums))
+	gives(returned >= 0 && returned <= ROWS_MOST)
+)
 {
-	const int w = s->w, h = s->h;
+	const int w = s->w, h = s->h, n = to - from;
+	/* Vectors also read a few indices behind the canvas. */
+	const uint32_t room = product(h, w) + 16;
 	const Pair *const pairs = s->rows + line_start(y, PADDED(s->out_h), s->row_pairs);
-	const uint8_t *rows[ROWS_AT_ONCE] = { indices + from };
+	uint32_t rows[ROWS_AT_ONCE] = { from };
 	int16_t weight[ROWS_AT_ONCE] = { 0 };
 	int down = 0, count = 0, first = 1;
-	for (int i = 0; i < 2 * s->row_pairs; i++) {
+	exchanged(w, h);
+	for (int i = 0; i < 2 * s->row_pairs; i++)
+	LOOP(
+		writes(i, down, count, first, whole(rows), whole(weight), whole(s->sums))
+		keeps(i >= 0 && i <= 2 * s->row_pairs && down >= 0 && down <= ROWS_MOST && count >= 0 && count <= ROWS_AT_ONCE && (first == 0 || first == 1))
+		keeps(ROW_FITS(rows, 0, 1, n, room) && ROWS_FIT(rows, count, n, room))
+		lessens(2 * s->row_pairs - i)
+	)
+	{
 		const Pair *const p = pairs + i / 2;
 		if (!p->weight[i & 1])
 			continue;
 		if (count == ROWS_AT_ONCE) {
-			add_some_rows(rows, weight, count, s->sums + 4 * from, to - from, first);
+			add_some_rows(indices, room, rows, weight, count, s->sums + 4 * from, n, first);
 			first = count = 0;
 		}
 		const int row = between(0, p->offset, h - 1);
-		rows[count] = indices + line_start((i & 1) && row + 1 < h ? row + 1 : row, h, w) + from;
+		rows[count] = line_start((i & 1) && row + 1 < h ? row + 1 : row, h, w) + from;
 		weight[count++] = p->weight[i & 1];
 		down = between(0, down + p->weight[i & 1], ROWS_MOST);
 	}
 	/* Without any weight, the sums still have to begin. */
-	add_some_rows(rows, weight, larger(count, 1), s->sums + 4 * from, to - from, first);
+	add_some_rows(indices, room, rows, weight, larger(count, 1), s->sums + 4 * from, n, first);
 	return down;
 }
 
@@ -1309,7 +1370,7 @@ static void
 update_row(const Shrink *s, const ShrinkSource *source, int y, const uint16_t *marks, Words words, uint32_t *row, uint16_t *changed)
 PROMISE(
 	needs(SHRINK_TABLES(s) && object(changed, 2 * MARK_WORDS(s->out_w)))
-	needs(object(source, sizeof(*source)) && SHRINK_SOURCE(s, source->p))
+	needs(object(source, sizeof(*source)) && (source->indexed == 0 || source->indexed == 1) && SHRINK_SOURCE(s, source->p, source->indexed))
 	needs(y >= 0 && y < s->out_h && object(row, 4 * s->out_w))
 	needs(words.start >= 0 && words.start <= words.end && words.end <= MARK_WORDS(s->w) && object(marks, 2 * MARK_WORDS(MOST_SAMPLES)))
 	needs(lane < 0 || lane >= s->out_w || row[lane] == last_pixel)
@@ -1355,7 +1416,7 @@ static void
 update_below(const Shrink *s, const ShrinkSource *source, int y, const uint16_t *marks, int stride, int count, Words words, uint32_t *row, uint16_t *changed)
 PROMISE(
 	needs(SHRINK_TABLES(s) && object(changed, 2 * MARK_WORDS(s->out_w)))
-	needs(object(source, sizeof(*source)) && SHRINK_SOURCE(s, source->p))
+	needs(object(source, sizeof(*source)) && (source->indexed == 0 || source->indexed == 1) && SHRINK_SOURCE(s, source->p, source->indexed))
 	needs(y >= 0 && y < s->out_h && object(row, 4 * s->out_w))
 	needs(stride == MARK_WORDS(s->w) && count >= 1 && count <= MOST_SAMPLES)
 	needs(words.start >= 0 && words.start <= words.end && words.end <= stride)

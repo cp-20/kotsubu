@@ -285,17 +285,24 @@ typedef struct {
 } Sequence;
 
 /* In promises: what it has from sequence_open() on. Only the numbers of a filter change. */
+#define SHRINK_OF(s) (SHRINK((s)->shrink) && (s)->shrink->w == (s)->w && (s)->shrink->h == (s)->h && \
+	(s)->shrink->out_w == (s)->img.width && (s)->shrink->out_h == (s)->img.height)
+/* In frees(): the blocks of a reduction, if there is one */
+#define SHRINK_MEMORY(p) (p) != NULL: (p), (p)->rows, (p)->columns, (p)->sums, (p)->marks
 #define SEQUENCE(needs, s, when) \
 	needs(!(when) || (FRAME(&(s)->img) && (s)->w >= 1 && (s)->w <= MOST_SAMPLES && (s)->h >= 1 && (s)->h <= MOST_SAMPLES && PRODUCT((s)->w, (s)->h) <= 1 << 26)) \
-	needs(!(when) || ((s)->img.filter == NULL ? (s)->w == (s)->img.width && (s)->h == (s)->img.height : \
+	needs(!(when) || ((s)->img.filter == NULL ? (s)->shrink != NULL || ((s)->w == (s)->img.width && (s)->h == (s)->img.height) : \
 		FILTER_OF(&(s)->img) && FILTER_SIDES_OF(&(s)->img) && (s)->img.filter->w == (s)->w && (s)->img.filter->h == (s)->h)) \
+	needs(!(when) || (s)->shrink == NULL || SHRINK_OF(s)) \
 	needs(!(when) || MOVIE((s)->movie)) \
 	needs(!(when) || ((s)->index >= 0 && (s)->index <= (s)->img.frames && (s)->img.frames <= MOST_FRAMES))
-#define SEQUENCE_CHANGES(s) (s)->index, whole((s)->movie), whole((s)->img.frame), heap; FILTER_PARTS(1, (s)->img.filter)
+#define SEQUENCE_CHANGES(s) (s)->index, whole((s)->movie), whole((s)->img.frame), whole(shrink_palette), heap; FILTER_PARTS(1, (s)->img.filter); \
+	(s)->shrink != NULL: whole((s)->shrink->marks); (s)->shrink != NULL && (s)->shrink->sums != NULL: whole((s)->shrink->sums)
 #define SEQUENCE_STATE(s) ((s)->index >= 0 && (s)->index <= (s)->img.frames && ((s)->img.filter == NULL || FILTER_STATE((s)->img.filter)))
 /* and what it can have at any time */
 #define SEQUENCE_BLOCKS(needs, s) \
 	needs(ANY_FILTER((s)->img.filter)) \
+	needs((s)->shrink == NULL || (object((s)->shrink, sizeof(Shrink)) && SHRINK_OWNED((s)->shrink))) \
 	needs(RESULT_BLOCKS(&(s)->img)) \
 	needs((s)->movie == NULL || MOVIE((s)->movie))
 
@@ -326,7 +333,7 @@ sequence_open(Sequence *s, const Settings *config, const Animation *from, int w,
 PROMISE(
 	needs(object(s, sizeof(Sequence)) && object(config, sizeof(Settings)))
 	needs(from == NULL || (ANIMATION(from) && ANIMATION_NEW(from) && from->w == w && from->h == h))
-	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->index == 0)
+	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->shrink == NULL && s->index == 0)
 	writes(s->w, s->h, s->loops, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
 	gives(returned || (s->w == w && s->h == h && s->img.frames == frames))
 	gives(!returned || ANY_FILTER(s->img.filter))
@@ -379,8 +386,10 @@ sequence_add(Sequence *s, uint8_t *bgra, int duration, Rect part, const uint16_t
 PROMISE(
 	needs(object(s, sizeof(Sequence)))
 	SEQUENCE(needs, s, 1)
-	needs(object(bgra, 4 * PRODUCT(s->w, s->h)) && IN_CANVAS(part, s->w, s->h) && IN_CANVAS(lossy, s->w, s->h))
-	needs(marks == NULL || CANVAS_MARKS(marks, s->w, s->h))
+	/* Vectors also read 16 bytes behind a canvas that gets smaller here. */
+	needs(object(bgra, 4 * PRODUCT(s->w, s->h) + (s->shrink ? 16 : 0)) && IN_CANVAS(part, s->w, s->h) && IN_CANVAS(lossy, s->w, s->h))
+	/* Only canvases with marks get smaller here. */
+	needs(marks == NULL ? s->shrink == NULL : CANVAS_MARKS(marks, s->w, s->h))
 	writes(whole(bgra), SEQUENCE_CHANGES(s))
 	gives(SEQUENCE_STATE(s))
 )
@@ -433,8 +442,8 @@ sequence_close(Sequence *s)
 PROMISE(
 	needs(object(s, sizeof(Sequence)))
 	SEQUENCE_BLOCKS(needs, s)
-	writes(pointer(s->img.filter), pointer(s->img.frame), pointer(s->img.planes), pointer(s->movie), heap; s->movie != NULL: whole(s->movie))
-	frees(s->img.frame, s->img.planes, s->movie; FILTER_MEMORY(s->img.filter))
+	writes(pointer(s->img.filter), pointer(s->shrink), pointer(s->img.frame), pointer(s->img.planes), pointer(s->movie), heap; s->movie != NULL: whole(s->movie))
+	frees(s->img.frame, s->img.planes, s->movie; FILTER_MEMORY(s->img.filter); SHRINK_MEMORY(s->shrink))
 	gives(missing(s->img.filter) && missing(s->img.frame) && missing(s->img.planes) && missing(s->movie))
 )
 {
@@ -720,7 +729,7 @@ PROMISE(
 /* ---- Frames from other modules ---- */
 
 /* Like check_flow() for a sequence */
-#define ANY_SEQUENCE(s) needs(object(s, sizeof(Sequence)) && missing(s->img.planes)) SEQUENCE(needs, s, 1)
+#define ANY_SEQUENCE(s) needs(object(s, sizeof(Sequence)) && missing(s->img.planes) && missing(s->shrink)) SEQUENCE(needs, s, 1)
 static inline void
 can_free(const Sequence *s)
 PROMISE(needs(object(s, sizeof(Sequence))) SEQUENCE_BLOCKS(needs, s) writes())
@@ -742,7 +751,7 @@ PROMISE(
 	needs(object(s, sizeof(Sequence)))
 	SEQUENCE_BLOCKS(needs, s)
 	writes(whole(s), heap; s->movie != NULL: whole(s->movie))
-	frees(s, s->img.frame, s->img.planes, s->movie; FILTER_MEMORY(s->img.filter))
+	frees(s, s->img.frame, s->img.planes, s->movie; FILTER_MEMORY(s->img.filter); SHRINK_MEMORY(s->shrink))
 )
 {
 	sequence_close(s);

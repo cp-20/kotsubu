@@ -3,8 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gif-planes.h"
+#include "shrink.h"
 /* For the promises in codec.h */
-#define PALETTE_VARIABLES , PLANES_VARIABLES SCAN_VARIABLES, refusals
+#define PALETTE_VARIABLES , PLANES_VARIABLES, whole(shrink_palette) SCAN_VARIABLES, refusals
 #define GIF_REFUSES(img, status) REFUSES(status)
 #include "bytes.h"
 #include "contracts.h"
@@ -44,7 +45,6 @@ static int refusals;
 #include "frame-sum.h"
 #include "gif-reader.h"
 #include "planned.h"
-#include "shrink.h"
 #include "webp.h"
 
 /* The reader never sees an incomplete frame. */
@@ -597,7 +597,7 @@ send_pixels(Image *img, GifProgress *d, const GifFrame *frame)
 PROMISE(
 	ADDS_FRAME(img, d, frame)
 	needs(!d->video)
-	writes(READS_FRAME(d), pointer(img->frame), refusals)
+	writes(READS_FRAME(d), pointer(img->frame), whole(shrink_palette), refusals)
 	gives(d->index == before(d->index) && missing(img->frame))
 	gives(REFUSES(returned))
 )

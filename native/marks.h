@@ -122,11 +122,12 @@ PROMISE(
 );
 
 /* The samples of a side of `to` which are at least partly above those from
- * start to end of the side `from` */
+ * start to end of the side `from`. It's at least one, also if start isn't before end:
+ * marks may go up to the end of their last word. */
 static inline Window
 samples_above(int start, int end, int from, int to)
 PROMISE(
-	needs(start >= 0 && start < end && end <= from && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES)
+	needs(start >= 0 && start < MOST_SAMPLES + 16 && end >= 0 && end <= from && from >= 1 && from <= MOST_SAMPLES && to >= 1 && to <= MOST_SAMPLES)
 	writes()
 	gives(returned.start >= 0 && returned.start < returned.end && returned.end <= to)
 )

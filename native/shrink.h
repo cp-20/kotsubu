@@ -39,8 +39,10 @@ typedef struct {
 /* The bytes of all its blocks */
 #define SHRINK_BYTES(s) (sizeof(Shrink) + 2 * SHRINK_WORDS(s) + 2 + ((s)->half ? 0 : \
 	TABLE_BYTES((s)->out_h, (s)->row_pairs) + TABLE_BYTES((s)->out_w, (s)->column_pairs) + 8 * (s)->w + 64))
-/* Vectors also read 16 bytes behind the source. */
-#define SHRINK_SOURCE(s, src) (PRODUCT((s)->w, (s)->h) <= 1 << 26 && object(src, 4 * PRODUCT((s)->w, (s)->h) + 16))
+/* The source has 4 bytes for each pixel, or one with indices of colors. Vectors also read 16 bytes behind it. */
+#define SHRINK_SOURCE(s, src, indexed) (PRODUCT((s)->w, (s)->h) <= 1 << 26 && object(src, ((indexed) ? 1 : 4) * PRODUCT((s)->w, (s)->h) + 16))
+/* The colors of the last source with indices. Reading them needs less time from a constant place. */
+extern uint32_t shrink_palette[256];
 
 /* For canvases with only opaque pixels and zeros, and 16 more bytes behind
  * them. Each new pixel is the average of the area below it. With grid, a
@@ -81,11 +83,12 @@ PROMISE(
  * colors, src has a byte for each pixel, which is the index of its color. */
 Rect shrink_update(const Shrink *s, const uint8_t *src, const uint32_t *colors, Rect changed, const uint16_t *marks, uint8_t *canvas)
 PROMISE(
-	needs(SHRINK(s) && SHRINK_SOURCE(s, src) && IN_CANVAS(changed, s->w, s->h))
+	needs(SHRINK(s) && IN_CANVAS(changed, s->w, s->h))
+	needs(colors == NULL ? SHRINK_SOURCE(s, src, 0) : object(colors, 1024) && SHRINK_SOURCE(s, src, 1))
 	needs(PRODUCT(s->h, MARK_WORDS(s->w)) <= 1 << 23 && object(marks, 2 * PRODUCT(s->h, MARK_WORDS(s->w))))
 	needs(PRODUCT(s->out_w, s->out_h) <= 1 << 26 && object(canvas, 4 * PRODUCT(s->out_w, s->out_h)))
 	needs(PIXEL_IS_OLD(canvas, s->out_w, s->out_h))
-	writes(whole(canvas), whole(s->marks) MARK_VARIABLES; IF_ANY(s->sums))
+	writes(whole(canvas), whole(s->marks), whole(shrink_palette) MARK_VARIABLES; IF_ANY(s->sums))
 	gives(IN_CANVAS(returned, s->out_w, s->out_h))
 	gives(CHANGE_HAS_MARK(canvas, s->marks, s->out_w, s->out_h))
 );
