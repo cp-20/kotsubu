@@ -127,16 +127,18 @@ export function sentences({ groups, engines, cloud, quality }) {
     const less = (f, to) => [...new Set(ends(f).map(v => Math.round(-v)))].join(to) + "%", change = f => ends(f).reverse().map(v => signed(v) + "%");
     return {
         "README.md": [
-            `A photo of about 0.8 megapixels takes ${here(photos.ms.kotsubu)} ms of CPU in local workerd, and ${here(photos.ms.other)} ms with ${other}.`,
-            ...cloud ? [`Cloudflare takes about ${cloud.factor} times as long, so ${ms(photos.ms.kotsubu)} ms for this photo.`] : [],
-            `${share(photos)} of these photos, ${share(screens)} of the screenshots and ${share(drawings)} of the drawings stay within 10 ms`,
+            `The chart is for ${engines.kotsubu.name}.`,
+            `A photo of about 0.8 megapixels took ${here(photos.ms.kotsubu)} ms of CPU in local workerd, and ${here(photos.ms.other)} ms with ${other}.`,
+            ...cloud ? [`Cloudflare takes about ${cloud.factor} times as long as this tool, so the chart has ${ms(photos.ms.kotsubu)} ms for this photo.`] : [],
+            `In the chart, ${share(photos)} of these photos, ${share(screens)} of the screenshots and ${share(drawings)} of the drawings stay within 10 ms`,
             ...quality ? [quality.fewer ? `At the same quality, WebP files are typically ${less("webp", " to ")} smaller than those of ${other}, JPEG files ${less("jpeg", " to ")}, and PNG files ${less("png", " to ")}.`
                 : `At the same quality, the typical size compared with ${other} is ${change("webp").join(" to ")} for WebP, ${change("jpeg").join(" to ")} for JPEG, and ${change("png").join(" to ")} for PNG.`] : [],
         ],
         "README.ja.md": [
-            `約80万画素の写真のCPU時間は、ローカルのworkerdで${here(photos.ms.kotsubu)}ms、${other}では${here(photos.ms.other)}msです。`,
-            ...cloud ? [`Cloudflareでは約${cloud.factor}倍かかるので、この写真は${ms(photos.ms.kotsubu)}msになります。`] : [],
-            `10ms以内に収まるのは、この写真の${share(photos)}、スクリーンショットの${share(screens)}、SVGの図形の${share(drawings)}です。`,
+            `グラフは${engines.kotsubu.name}のものです。`,
+            `約80万画素の写真のCPU時間は、ローカルのworkerdで${here(photos.ms.kotsubu)}ms、${other}では${here(photos.ms.other)}msでした。`,
+            ...cloud ? [`Cloudflareではこの測り方の約${cloud.factor}倍かかるので、グラフではこの写真は${ms(photos.ms.kotsubu)}msです。`] : [],
+            `グラフで10ms以内に収まるのは、この写真の${share(photos)}、スクリーンショットの${share(screens)}、SVGの図形の${share(drawings)}です。`,
             ...quality ? [quality.fewer ? `同じ画質で比べると、${other}よりWebPは${less("webp", "〜")}、JPEGは${less("jpeg", "〜")}、PNGは${less("png", "〜")}小さくなります (画像の種類ごとの中央値)。`
                 : `同じ画質で比べたときの${other}とのサイズの差は、WebPが${change("webp").join("〜")}、JPEGが${change("jpeg").join("〜")}、PNGが${change("png").join("〜")}です (画像の種類ごとの中央値)。`] : [],
         ],

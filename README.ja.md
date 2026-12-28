@@ -107,11 +107,19 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 [![Kotsubuとwasm-image-optimizationのCPU時間](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-グラフはバージョン0.3.0のものです。点の1つずつが、公開されている画像を360×360ピクセル以内、Q80のWebPに変換したときの、CloudflareでのCPU時間の見積もりです。約80万画素の写真のCPU時間は、ローカルのworkerdで3.0ms、wasm-image-optimization 2.0.15では40msでした。
+グラフはKotsubu 0.3.0のものです。点の1つずつが、公開されている画像を360×360ピクセル以内、Q80のWebPに変換したときの、CloudflareでのCPU時間の見積もりです。約80万画素の写真のCPU時間は、ローカルのworkerdで3.0ms、wasm-image-optimization 2.0.15では40msでした。Cloudflareではこの測り方の約2倍かかるので、グラフではこの写真は6.1msです。グラフで10ms以内に収まるのは、この写真の92%、スクリーンショットの93%、SVGの図形の96%です。10msは、Workers Freeが1リクエストに許すCPU時間です。
 
 <!-- TODO(coordinator): 写真は数え直すかもしれない。docs/limits.md を参照 -->
 
-このバージョンで10ms以内に収まるのは、同じような写真の90%、PNGのスクリーンショットの92%、SVGの図形の97%です。10msは、Workers Freeが1リクエストに許すCPU時間です。これも見積もりで、AMD EPYC 9V74のworkerdで4.44ms以内の画像を数えています。画素数の多い写真、AVIF、長いアニメーションは、これを超えます。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+このバージョンは、同じ画像を別の道具で数えました。[見積もり方](docs/limits.md) (英語) もグラフとは別です。この数え方で10ms以内に収まる枚数は、次のとおりです。
+
+| 元の画像 | 0.3.0 | このバージョン |
+| --- | --- | --- |
+| JPEGの写真 (約80万画素) | 120枚中109枚 | 120枚中108枚 |
+| PNGのスクリーンショット | 120枚中112枚 | 120枚中110枚 |
+| SVGの図形 | 118枚中113枚 | 118枚中114枚 |
+
+画素数の多い写真、AVIF、長いアニメーションは、10msを超えます。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
 
 既定のQ90では、これらの画像のファイルは合計で0.3.0より13%小さく、時間はほぼ同じです。Q80のJPEGは2%小さく、時間は14%短くなりました。
 

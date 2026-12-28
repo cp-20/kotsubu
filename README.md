@@ -144,22 +144,30 @@ tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
 [![CPU time of public pictures with Kotsubu and wasm-image-optimization](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-The chart is for version 0.3.0. Each dot is a public picture that becomes a WebP of at
+The chart is for Kotsubu 0.3.0. Each dot is a public picture that becomes a WebP of at
 most 360 × 360 pixels at quality 80, and its CPU time on Cloudflare by our estimate.
 A photo of about 0.8 megapixels took 3.0 ms of CPU in local workerd, and 40 ms with
-wasm-image-optimization 2.0.15.
+wasm-image-optimization 2.0.15. Cloudflare takes about 2 times as long as this tool, so the
+chart has 6.1 ms for this photo. In the chart, 92% of these photos, 93% of the screenshots and
+96% of the drawings stay within 10 ms, the limit of Workers Free for a request.
 
 <!-- TODO(coordinator): the photos may be counted again, see docs/limits.md. -->
 
-With this version, 90 % of such photos, 92 % of the PNG screenshots and 97 % of the SVG drawings stay
-within 10 ms, the limit of Workers Free for a request. This is an estimate, too: we count
-pictures that take at most 4.44 ms in workerd on an AMD EPYC 9V74.
-Photos with many megapixels, AVIF files and long animations
-need more. [Read what fits, and how the rest can run in a Durable Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md),
+We counted this version on the same pictures with another tool, which has [an estimate of
+its own](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md). By that count, these stay within 10 ms:
+
+| Source | 0.3.0 | This version |
+| --- | --- | --- |
+| Photos as JPEG, about 0.8 megapixels | 109 of 120 | 108 of 120 |
+| Screenshots as PNG | 112 of 120 | 110 of 120 |
+| Drawings as SVG | 113 of 118 | 114 of 118 |
+
+Photos with many megapixels, AVIF files and long animations need more. [Read what fits, and how
+the rest can run in a Durable Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md),
 which has more time on the free plan, too.
 
-At the default quality of 90, the files of all these pictures together are 13 % smaller than with
-0.3.0, and take about as long. JPEG files at quality 80 are 2 % smaller and take 14 % less time.
+At the default quality of 90, the files of all these pictures together are 13% smaller than with
+0.3.0, and take about as long. JPEG files at quality 80 are 2% smaller and take 14% less time.
 
 [The benchmark](https://cp-20.github.io/kotsubu/) shows the time, the size and the
 quality for every picture, and the memory for each group. It also estimates the time

@@ -68,6 +68,16 @@ test("both READMEs give the numbers of the reference", () => {
         const text = readFileSync(file, "utf8").replace(/\s+/g, " ");
         for (const sentence of wanted) assert(text.includes(sentence), `${file} should say: ${sentence}`);
     }
+    // Each number of the reference that they name has to change a sentence of both.
+    const group = (id, change) => copy => change(copy.groups.find(g => g.id === id)), changes = [
+        copy => copy.engines.kotsubu.name = "Kotsubu 9.9.9", copy => copy.engines.other.name = "another package", copy => copy.cloud.factor *= 1.2,
+        group("photos", g => g.ms.kotsubu *= 1.1), group("photos", g => g.ms.other *= 1.1), ...["photos", "screens", "drawings"].map(id => group(id, g => g.fast.kotsubu -= 0.05)),
+    ];
+    for (const change of changes) {
+        const copy = structuredClone(data);
+        change(copy);
+        for (const [file, wanted] of Object.entries(sentences(copy))) assert.notDeepEqual(wanted, sentences(data)[file], `${file}: ${change}`);
+    }
 });
 
 test("the page is one file, and no text of a picture ends its script", () => {
