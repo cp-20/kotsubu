@@ -194,10 +194,14 @@ PROMISE(
 /* Move all colors to where another factor puts them. Returns how far one of them is from its place, at most. */
 static unsigned
 move_colors(Palette *p, uint8_t used[SLOTS], uint32_t factor)
+PROMISE(
+	needs(object(p, sizeof(Palette)) && object(used, SLOTS) && p->count >= 0 && p->count <= COLORS)
+	writes(bytes(p->key, sizeof(p->key)), bytes(used, SLOTS))
+)
 {
 	unsigned far = 0;
 	memset(used, 0, SLOTS);
-	for (int i = 0; i < p->count; i++) {
+	for (int i = 0; i < p->count; i++) COUNTS(i, p->count, far, bytes(p->key, sizeof(p->key)), bytes(used, SLOTS)) {
 		const unsigned slot = find_slot(p->key, used, factor, p->colors[i]), n = FAR_FROM(slot, factor, p->colors[i]);
 		used[slot] = 1;
 		p->key[slot] = p->colors[i];
@@ -237,7 +241,7 @@ PROMISE(
 	int moves = 0;
 	uint32_t previous = ~pixel_at(pixels, 0);
 	for (size_t i = 0; i < n; i++)
-	LOOP(writes(i, previous, whole(used), whole(p)) keeps(i <= n && p->count >= 0 && p->count <= COLORS) lessens(n - i)) {
+	LOOP(writes(i, previous, factor, moves, whole(used), whole(p)) keeps(i <= n && moves >= 0 && moves <= MOST_MOVES && p->count >= 0 && p->count <= COLORS) lessens(n - i)) {
 		/* Skip what is the same as the pixels before. */
 		while (i && i + 4 <= n && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(pixels + 4 * i), wasm_v128_load(pixels + 4 * i - 4))))
 		LOOP(writes(i) keeps(i >= entered(i) && i <= n) lessens(n - i))
@@ -257,6 +261,11 @@ PROMISE(
 		p->key[slot] = color;
 		p->colors[p->count++] = color;
 		for (unsigned far = FAR_FROM(slot, factor, color); far >= FAR_PLACE && moves < MOST_MOVES; moves++)
+		LOOP(
+			writes(far, moves, factor, bytes(p->key, sizeof(p->key)), whole(used))
+			keeps(moves >= 0 && moves <= MOST_MOVES)
+			lessens(MOST_MOVES - moves)
+		)
 			far = move_colors(p, used, factor = NEXT_FACTOR(factor));
 	}
 	p->factor = factor;

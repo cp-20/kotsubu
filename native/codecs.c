@@ -51,22 +51,34 @@ has_runs(const uint8_t *pixels, size_t count, unsigned percent)
  * empty from place 512 + n on. There are less than 256, so each search ends. */
 #define PLACES_TAKEN(colors, n) (n <= 255 && every(i, 512 + 256, colors[i] == 0 || (unsigned) i < 512 + n))
 
-/* Move all colors to where another factor puts them. Returns how far one of them is from its place, at most. */
+/* Move all colors, which are `count`, to where another factor puts them. Returns how far one of them is from its place, at most. */
 static unsigned
-move_colors(uint32_t colors[512 + 256], uint32_t factor)
+move_colors(uint32_t colors[512 + 256], unsigned count, uint32_t factor)
+PROMISE(
+	needs(object(colors, 4 * (512 + 256)) && count <= 255)
+	writes(bytes(colors, 4 * (512 + 256)))
+	gives(PLACES_TAKEN(colors, count))
+)
 {
 	uint32_t before[512 + 256];
 	unsigned far = 0;
 	memcpy(before, colors, sizeof(before));
 	memset(colors, 0, sizeof(before));
-	for (int i = 0; i < 512 + 256; i++)
+	for (unsigned i = 0, moved = 0; i < 512 + 256 && moved < count; i++)
+	LOOP(
+		writes(i, moved, far, bytes(colors, 4 * (512 + 256)))
+		keeps(i <= 512 + 256 && moved <= count && PLACES_TAKEN(colors, moved))
+		lessens(512 + 256 - i)
+	)
 		if (before[i]) {
 			const unsigned first = color_place(before[i], factor, 9);
 			unsigned pos = first;
 			while (colors[pos])
+			LOOP(writes(pos) keeps(pos <= 512 + moved) lessens(512 + moved - pos))
 				pos++;
 			colors[pos] = before[i];
 			far = pos - first > far ? pos - first : far;
+			moved++;
 		}
 	return far;
 }
@@ -80,23 +92,23 @@ palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int
 	int zero = 0, moves = 0;
 	for (int y = 0; y < h; y++)
 	LOOP(
-		writes(y, last, count, zero, whole(colors))
-		keeps(y >= 0 && y <= h && PLACES_TAKEN(colors, count))
+		writes(y, last, count, zero, factor, moves, whole(colors))
+		keeps(y >= 0 && y <= h && moves >= 0 && moves <= MOST_MOVES && PLACES_TAKEN(colors, count))
 		lessens(h - y)
 	)
 	{
 		const uint32_t *const row = (const uint32_t *) (bgra + row_offset(y, h, stride));
 		for (int x = 0; x < w; x += 16)
 		LOOP(
-			writes(x, last, count, zero, whole(colors))
-			keeps(x >= 0 && x <= w + 15 && x % 16 == 0 && PLACES_TAKEN(colors, count))
+			writes(x, last, count, zero, factor, moves, whole(colors))
+			keeps(moves >= 0 && moves <= MOST_MOVES && x >= 0 && x <= w + 15 && x % 16 == 0 && PLACES_TAKEN(colors, count))
 			lessens(w + 15 - x)
 		)
 			/* Nothing is known about the first pixel, so it isn't like the one before it. */
 			for (uint32_t others = last_changes(row + x, x ? row[x - 1] : ~row[0], w - x); others; others &= others - 1)
 			LOOP(
-				writes(others, last, count, zero, whole(colors))
-				keeps(others >> 16 == 0 && (w - x >= 16 || others >> (w - x) == 0) && PLACES_TAKEN(colors, count))
+				writes(others, last, count, zero, factor, moves, whole(colors))
+				keeps(moves >= 0 && moves <= MOST_MOVES && others >> 16 == 0 && (w - x >= 16 || others >> (w - x) == 0) && PLACES_TAKEN(colors, count))
 				lessens(others)
 			)
 			{
@@ -118,7 +130,12 @@ palette_count(const uint8_t *bgra, int w, int h, int stride, unsigned limit, int
 						return count;
 					colors[pos] = pixel;
 					for (unsigned far = pos - first; far >= FAR_PLACE && moves < MOST_MOVES; moves++)
-						far = move_colors(colors, factor = NEXT_FACTOR(factor));
+					LOOP(
+						writes(far, moves, factor, whole(colors))
+						keeps(moves >= 0 && moves <= MOST_MOVES && PLACES_TAKEN(colors, count))
+						lessens(MOST_MOVES - moves)
+					)
+						far = move_colors(colors, count, factor = NEXT_FACTOR(factor));
 				}
 			}
 	}

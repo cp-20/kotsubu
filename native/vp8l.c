@@ -2,7 +2,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "changes.h"
-#include "color-table.h"
 #include "lines.h"
 #include "simd.h"
 #include "vp8l-writer.h"
@@ -171,11 +170,11 @@ static uint32_t symbol_uses;
 
 /* In writes(): what find_color() changes, and as its last part, the same for
  * scratch() with everything in this memory */
-#define FOUND(v) (v)->count, (v)->hidden, bytes((v)->colors, sizeof((v)->colors)), bytes((v)->slots, sizeof((v)->slots))
+#define FOUND(v) (v)->count, (v)->hidden, (v)->far, (v)->moves, (v)->factor, bytes((v)->colors, sizeof((v)->colors)), bytes((v)->slots, sizeof((v)->slots))
 #define SCRATCH(v) pointer((v)->scratch), (v)->scratch_room; (v)->scratch != NULL: whole((v)->scratch)
 
-/* In promises: this picture has a color already, or no slot has its number. */
-#define COLORS_KNOWN(v) ((v)->count >= 1 || whichever(any_slot, VP8L_SLOTS, (v)->slots[any_slot] >> 40 != (v)->picture))
+/* In promises: this picture has a color already, or no slot has its number, which isn't 0. */
+#define COLORS_KNOWN(v) ((v)->picture >= 1 && ((v)->count >= 1 || whichever(any_slot, VP8L_SLOTS, (v)->slots[any_slot] >> 40 != (v)->picture)))
 
 /* For vp8l-table.c: a slot of this picture has a color and its index, */
 #define SLOT_RIGHT(v, slot) ((slot) >> 40 != (v)->picture || ((int) ((slot) & 255) < (v)->count && (v)->colors[(slot) & 255] == (uint32_t) ((slot) >> 8)))
@@ -201,29 +200,70 @@ PROMISE(
 	return v->slots[i];
 }
 
-/* Move all colors of this picture to where another factor puts them, until none is far from its place. */
+/* Enter all colors of this picture where another factor puts them. */
+INLINE void
+enter_colors(Vp8l *v)
+PROMISE(
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->picture >= 1)
+	writes(v->far, bytes(v->slots, sizeof(v->slots)))
+	gives(VP8L_COUNT(v))
+	COLORS_MEANS(gives(SLOTS_RIGHT(v)))
+)
+{
+	v->far = 0;
+	memset(v->slots, 0, sizeof(v->slots));
+	for (int index = 0; index < v->count; index++)
+	LOOP(
+		writes(index, v->far, bytes(v->slots, sizeof(v->slots)))
+		keeps(index >= 0 && index <= v->count && VP8L_COUNT(v))
+		COLORS_MEANS(keeps(SLOTS_RIGHT(v)))
+		lessens(v->count - index)
+	) {
+		const uint32_t first = color_place(v->colors[index], v->factor, 10);
+		uint32_t i = first;
+		/* Most slots are free. */
+		for (int left = VP8L_SLOTS; left && v->slots[i]; left--)
+		LOOP(writes(left, i) keeps(left >= 0 && i < VP8L_SLOTS) lessens(left))
+			i = (i + 1) % VP8L_SLOTS;
+		v->slots[i] = ((uint64_t) v->picture << 32 | v->colors[index]) << 8 | index;
+		v->far |= (i - first) % VP8L_SLOTS >= FAR_PLACE;
+	}
+}
+
+/* Do that until none is far from its place. */
 static __attribute__((noinline)) void
 move_colors(Vp8l *v)
+PROMISE(
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->picture >= 1)
+	COLORS_MEANS(needs(SLOTS_RIGHT(v)))
+	writes(v->far, v->moves, v->factor, bytes(v->slots, sizeof(v->slots)))
+	gives(VP8L_COUNT(v) && v->far == 0)
+	COLORS_MEANS(gives(SLOTS_RIGHT(v)))
+)
 {
-	for (; v->far && v->moves < MOST_MOVES; v->moves++) {
+	for (; v->far && v->moves < MOST_MOVES; v->moves++)
+	LOOP(
+		writes(v->far, v->moves, v->factor, bytes(v->slots, sizeof(v->slots)))
+		keeps(VP8L_COUNT(v))
+		COLORS_MEANS(keeps(SLOTS_RIGHT(v)))
+		lessens(MOST_MOVES - v->moves)
+	) {
 		v->factor = NEXT_FACTOR(v->factor);
-		v->far = 0;
-		memset(v->slots, 0, sizeof(v->slots));
-		for (int index = 0; index < v->count; index++) {
-			const uint32_t first = color_place(v->colors[index], v->factor, 10);
-			uint32_t i = first;
-			while (v->slots[i])
-				i = (i + 1) % VP8L_SLOTS;
-			v->slots[i] = ((uint64_t) v->picture << 32 | v->colors[index]) << 8 | index;
-			v->far |= (i - first) % VP8L_SLOTS >= FAR_PLACE;
-		}
+		enter_colors(v);
 	}
 	v->far = 0;
 }
 
 /* Give a color the next index, and this slot. Returns -1 for one too many. */
 static __attribute__((noinline)) int
-new_color(Vp8l *v, uint32_t i, uint32_t distance, uint32_t color)
+new_color(Vp8l *v, uint32_t i, uint32_t distance, uint32_t color COLORS_MEANS(, int kept, int also_kept, int third_kept))
+PROMISE(
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && COLORS_KNOWN(v) && i < VP8L_SLOTS)
+	COLORS_MEANS(needs(SLOTS_RIGHT(v) && (color == 0 || color >= v->clear_below) && kept < v->count && also_kept < v->count && third_kept < v->count))
+	writes(v->count, v->far, bytes(v->colors, sizeof(v->colors)), bytes(v->slots, sizeof(v->slots)))
+	gives(VP8L_COUNT(v) && returned >= -1 && returned < LITERALS && v->count >= 1)
+	COLORS_MEANS(gives(SLOTS_RIGHT(v)) gives(returned < 0 || INDEX_RIGHT(v, returned, color)) gives(INDEX_KEPT(v, kept) && INDEX_KEPT(v, also_kept) && INDEX_KEPT(v, third_kept)))
+)
 {
 	if (v->count == LITERALS)
 		return -1;
@@ -262,7 +302,7 @@ PROMISE(
 		if (slot >> 8 == key)
 			return slot & 255;
 		if (slot >> 40 != v->picture) {
-			return new_color(v, i, (i - first) % VP8L_SLOTS, color);
+			return new_color(v, i, (i - first) % VP8L_SLOTS, color COLORS_MEANS(, kept, also_kept, third_kept));
 		}
 		if (++i == VP8L_SLOTS) {
 			if (again)               /* never, since most slots are free */
@@ -1245,7 +1285,7 @@ PROMISE(
 INLINE int
 index_sixteen(Vp8l *v, uint32_t factor, const uint32_t *pixels, uint8_t *plane, uint32_t *last, int *index COLORS_MEANS(, int spot, int kept, int also_kept))
 PROMISE(
-	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1)
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1 && v->picture >= 1)
 	needs(object(pixels, sizeof(*pixels) * 16) && object(plane, SLACK) && object(last, sizeof(*last)) && object(index, sizeof(*index)))
 	COLORS_MEANS(needs(SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last) && kept < v->count && also_kept < v->count))
 	writes(FOUND(v), bytes(plane, SLACK), *last, *index)
@@ -1286,7 +1326,7 @@ PROMISE(
 INLINE int
 index_row(Vp8l *v, const uint32_t *pixels, int w, uint8_t *plane, uint32_t *last, int *index COLORS_MEANS(, int spot, int kept))
 PROMISE(
-	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1 && w >= 1 && w <= 8192)
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1 && v->picture >= 1 && w >= 1 && w <= 8192)
 	needs(object(pixels, sizeof(*pixels) * w) && object(plane, w + SLACK) && object(last, sizeof(*last)) && object(index, sizeof(*index)))
 	COLORS_MEANS(needs(SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last) && kept < v->count))
 	writes(FOUND(v), bytes(plane, w + SLACK), *last, *index)
@@ -1364,7 +1404,6 @@ PROMISE(
 		/* This doesn't change their indices. */
 		if (v->far)
 			move_colors(v);
-
 	}
 	COLORS_MEANS(ROWS_END(stride, w, h))
 	return 1;

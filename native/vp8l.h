@@ -5,6 +5,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "color-table.h"
 #include "contracts.h"
 #include "options.h"
 #include "output.h"
@@ -67,7 +68,7 @@ typedef struct {
 	int32_t recent[VP8L_PLACES]; /* where the same four bytes were last */
 } Vp8l;
 
-#define VP8L_COUNT(v) ((v)->count >= 0 && (v)->count <= VP8L_COLORS && VP8L_SLOTS_OLD(v))
+#define VP8L_COUNT(v) ((v)->count >= 0 && (v)->count <= VP8L_COLORS && (v)->moves >= 0 && (v)->moves <= MOST_MOVES && VP8L_SLOTS_OLD(v))
 /* The numbers of pictures have 24 bits, and no slot has that of a later one. */
 anything(any_slot);
 #define VP8L_SLOTS_OLD(v) ((v)->picture >> 24 == 0 && whichever(any_slot, VP8L_SLOTS, (v)->slots[any_slot] >> 40 <= (v)->picture))
