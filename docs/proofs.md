@@ -517,6 +517,9 @@ the file. If a value had a bit above its length, it would change the next one.
     and the order of the colors, it is only proven that they stay in their memory.
   - The list of a DEFLATE block says how many literals are in front of each match. With a
     wrong sum of these numbers, literals would be missing at its end.
+    This matters for every PNG file: whatever the colors and filters are, all of them go
+    through such a list. [ways-png.mjs](../native/proofs/ways-png.mjs) counts which other
+    ways of writing they need.
   - DEFLATE has a table for pairs of literals. It is right when it is made, and the writer
     reads the right places of it. No proof says that it is still the one of this block.
 
