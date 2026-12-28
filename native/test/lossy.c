@@ -181,14 +181,21 @@ has_uneven_colors(const Source *p, int left, int top, const uint8_t plain[2][8][
 /* Blue, green and red, times 2^15 */
 static const int TINTS[2][3] = { { 14392, -9535, -4857 }, { -2340, -12052, 14392 } };
 
-/* The color of a group from four times each of its channels */
+/* The color of a group from four times each of its channels, in eighths of a level. There is half a level more to round. */
 static int
-tint_of(const double four[3], int second)
+eighths_of(const double four[3], int second)
 {
 	double sum = 4 * 255 * 16512;
 	for (int c = 0; c < 3; c++)
 		sum += four[c] * TINTS[second][c];
-	return floor(sum / (1 << 17));
+	return floor(sum / (1 << 14));
+}
+
+/* The same in whole levels */
+static int
+tint_of(const double four[3], int second)
+{
+	return eighths_of(four, second) >> 3;
 }
 
 /* Four times the mean of a channel in a group, or in its light. Each one counts by its opacity. Returns 0 if nobody sees the group. */
@@ -238,14 +245,65 @@ add_around(const Source *p, int x, int y, double plain[3], double light[3])
 	return more;
 }
 
-/* Of two such colors, the one that is farther from gray. If both are as far, it's the first. */
-static const double *
-farther_from_gray(const double plain[3], const double light[3])
+/* Are all pixels in two rows of a macroblock and beside it opaque? Then the encoder compares their exact colors. */
+static int
+is_opaque(const Source *p, int left, int y)
 {
-	double far[2];
-	for (int i = 0; i < 2; i++)
-		far[i] = hypot(tint_of(i ? light : plain, 0) - 128, tint_of(i ? light : plain, 1) - 128);
-	return far[1] > far[0] ? light : plain;
+	int all = 255;
+	for (int i = 0; i < 40; i++)
+		all = smaller(all, alpha_at(p, left - 2 + i % 20, y + i / 20));
+	return all == 255;
+}
+
+/* The squares of how far both colors of a group are from gray: 16 times that in levels, exactly, from its pixels. Or 64 times
+ * from eighths of a level */
+static void
+find_strength(const Source *p, int x, int y, int exact, const double plain[3], const double light[3], double far[2])
+{
+	double mean[2][3] = { { 0 } };
+	for (int c = 0; c < 3; c++) {
+		for (int k = 0; k < 4; k++) {
+			const int value = channel_at(p, x + k % 2, y + k / 2, c);
+			mean[0][c] += value;
+			mean[1][c] += value * value;
+		}
+		mean[1][c] = 2 * sqrt(mean[1][c]);
+	}
+	for (int i = 0; i < 2; i++) {
+		const double *const m = mean[i], gray = 0.114 * m[0] + 0.587 * m[1] + 0.299 * m[2];
+		const double u = exact ? (m[0] - gray) / 1.772 : eighths_of(i ? light : plain, 0) - 1028, v = exact ? (m[2] - gray) / 1.402 : eighths_of(i ? light : plain, 1) - 1028;
+		far[i] = u * u + v * v;
+	}
+}
+
+/* Is a comparison of such squares too close to say, because the encoder has floats with 24 digits? */
+static int
+is_close(const double far[2], double difference)
+{
+	return fabs(difference) < 2e-6 * (far[0] + far[1]);
+}
+
+/* Is one of the groups in and around a macroblock about as far from gray by both means, so that rounding could decide, but with different
+ * colors? Then the macroblock keeps the usual samples. Behind an edge, the last pixels go on. */
+static int
+has_ties(const Source *p, int left, int top, int *close)
+{
+	int tied = 0;
+	for (int i = 0; i < 100; i++) {
+		const int x = left + 2 * (i % 10) - 2, y = top + 2 * (i / 10) - 2, exact = is_opaque(p, left, y);
+		double plain[3], light[3], far[2];
+		if (!add_group(p, x, y, plain, light))
+			continue;
+		for (int c = 0; c < 3; c++)
+			plain[c] = floor(plain[c] + 0.5);
+		if (hypot(eighths_of(plain, 0) - eighths_of(light, 0), eighths_of(plain, 1) - eighths_of(light, 1)) <= 8 * 6)
+			continue;
+		find_strength(p, x, y, exact, plain, light, far);
+		const double doubt = (exact ? 4 * 0.02 : 8 * 0.375) * sqrt(2 * (far[0] + far[1]));
+		tied |= fabs(far[1] - far[0]) <= doubt;
+		*close |= is_close(far, fabs(far[1] - far[0]) - doubt);
+	}
+	return tied;
 }
 
 /* The colors of a picture, and the brightness of each pixel before it's rounded, for a macroblock. A color that nobody
@@ -267,7 +325,7 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 				close |= some && !p->opaque && tint_of(up, c) != tint_of(down, c);
 			}
 		}
-	const int uneven = has_uneven_colors(p, left, top, color);
+	const int uneven = has_uneven_colors(p, left, top, color) && !has_ties(p, left, top, &close);
 	for (int y = 0; y < 10; y++)
 		for (int x = 0; x < 10; x++) {
 			/* Behind an edge, the last group goes on. */
@@ -279,7 +337,10 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 			weights[y][x] = smaller(8, (3 * most_of_group(p, px / 2, py / 2) + 31) / 32);
 			for (int c = 0; c < 3; c++)
 				plain[c] = floor(plain[c] + 0.5);
-			const double *const four = farther_from_gray(plain, by_light);
+			double far[2];
+			find_strength(p, px, py, is_opaque(p, left, py), plain, by_light, far);
+			close |= uneven && seen[y][x] && is_close(far, far[1] - far[0]) && (tint_of(plain, 0) != tint_of(by_light, 0) || tint_of(plain, 1) != tint_of(by_light, 1));
+			const double *const four = far[1] > far[0] ? by_light : plain;
 			for (int c = 0; c < 2; c++) {
 				tints[c][y][x] = seen[y][x] ? tint_of(four, c) - 128 : 0;
 				if (uneven && x > 0 && x < 9 && y > 0 && y < 9)
@@ -329,10 +390,12 @@ right_samples(const Source *p, int left, int top, double light[16][16], double d
 		}
 	for (int y = 0; y < 8; y++)
 		for (int x = 0; x < 8; x++) {
-			double plain[3], by_light[3];
-			if (left / 2 + x < columns && top / 2 + y < rows && add_around(p, left / 2 + x, top / 2 + y, plain, by_light))
-				for (int c = 0; c < 2; c++)
-					color[c][y][x] = tint_of(uneven ? farther_from_gray(plain, by_light) : plain, c);
+			double plain[3], by_light[3], far[2];
+			if (left / 2 + x >= columns || top / 2 + y >= rows || !add_around(p, left / 2 + x, top / 2 + y, plain, by_light))
+				continue;
+			find_strength(p, 0, 0, 0, plain, by_light, far);
+			for (int c = 0; c < 2; c++)
+				color[c][y][x] = tint_of(uneven && far[1] > far[0] ? by_light : plain, c);
 		}
 	/* Behind the edges of the picture, the last color goes on, and not that of the last pixel. */
 	for (int i = 0; i < 64; i++) {

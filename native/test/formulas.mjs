@@ -2970,7 +2970,7 @@ proof("LOSSY", [[]], function* lossy_squares(execute) {
 });
 
 // Four times a channel is a whole number up to 1020 here. This proves it up to 1023.
-proof("LOSSY", [[]], relies("sharp-colors.h", "return stronger_of(plain, tints_from(roots_of(br_light[0], br_light[1]), roots_of(g_light[0], g_light[1]), s));"), function* lossy_tints(execute) {
+proof("LOSSY", [[]], relies("sharp-colors.h", "return stronger_of(tints_from(all_br, all_g, s), light, strength, tied);"), function* lossy_tints(execute) {
     const prepare = m => {
         [m.br, m.g] = [["br", 8], ["g", 4]].map(([name, count]) => many(count, i => ZeroExt(6, m.unknown(`${name}${i}`, 10))));
         m.write(IN, m.br, 16);
@@ -2986,18 +2986,23 @@ proof("LOSSY", [[]], relies("sharp-colors.h", "return stronger_of(plain, tints_f
     }
 });
 
-// The color of a group is always one of the two, and never less far from gray than the other one.
+// The color of a group is always one of the two, the same one for both planes. The third vector can only say that rounding could decide
+// if both have a distance of more than 6 levels. test/lossy.c compares which one it is, and where rounding could decide: here, a comparison
+// of floats can have any result. Colors come in eighths of a level, and 4 more to round.
 proof("LOSSY", [[]], function* lossy_stronger(execute) {
     const prepare = m => {
-        m.colors = many(4, k => many(4, i => ZeroExt(24, m.unknown(`color${k}_${i}`, 8))));
+        m.colors = many(4, k => many(4, i => ZeroExt(21, m.unknown(`color${k}_${i}`, 11))));
         m.colors.forEach((values, k) => m.write(IN + 16 * k, values, 32));
         return [IN, OUT];
     };
     for (const m of execute(prepare)) {
-        const out = m.read(OUT, 8, 32), square = x => x.sub(128).mul(x.sub(128));
+        const out = m.read(OUT, 12, 32), square = x => x.mul(x);
         for (const i of four) {
-            const [plain, light] = [0, 2].map(k => m.colors.slice(k, k + 2).map(values => values[i])), far = ([u, v]) => square(u).add(square(v));
-            for (const plane of [0, 1]) yield [out[4 * plane + i], If(far(plain).lt(far(light)), light[plane], plain[plane])];
+            const [plain, light] = [0, 2].map(k => m.colors.slice(k, k + 2).map(values => values[i]));
+            const is = color => And(...[0, 1].map(plane => out[4 * plane + i].eq(LShR(color[plane], 3))));
+            yield Or(is(plain), is(light));
+            const apart = Sum([0, 1].map(k => square(light[k].sub(plain[k]))));
+            yield Or(out[8 + i].eq(0), And(out[8 + i].eq(-1), apart.gt(64 * 36)));
         }
     }
 });

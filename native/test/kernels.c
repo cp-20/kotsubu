@@ -565,18 +565,20 @@ lossy_squares(const uint8_t *p, int stride, vec *out)
 PROVE void
 lossy_tints(const vec *four, vec *out)
 {
-	const Tints t = tints_from(four[0], four[1], &SHADES);
+	const Tints t = in_levels(tints_from(four[0], four[1], &SHADES));
 	out[0] = t.first;
 	out[1] = t.second;
 }
 
-/* One of two colors for each of four groups */
+/* One of two colors for each of four groups, which are in eighths of a level */
 PROVE void
 lossy_stronger(const vec *colors, vec *out)
 {
-	const Tints t = stronger_of((Tints) { colors[0], colors[1] }, (Tints) { colors[2], colors[3] });
+	vec tied = wasm_i32x4_splat(0);
+	const Tints plain = { colors[0], colors[1] }, light = { colors[2], colors[3] }, t = stronger_of(plain, light, rough_strength(plain, light), &tied);
 	out[0] = t.first;
 	out[1] = t.second;
+	out[2] = tied;
 }
 
 /* 16 pixels from ten groups in each of two rows */

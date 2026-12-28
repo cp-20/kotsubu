@@ -99,14 +99,26 @@ sum_squares(vec a, vec b)
 	return wasm_i32x4_add(wasm_i32x4_shuffle(low, high, 0, 1, 4, 5), wasm_i32x4_shuffle(low, high, 2, 3, 6, 7));
 }
 
-/* Twice the roots of eight such sums, which are at most 4 * 255^2, as whole numbers. They stand for
- * sums of four values: if all four are equal, this is exactly their sum. */
+/* Twice the roots of such sums, which are at most 4 * 255^2. They stand for sums of four values: if all four are equal, this is
+ * exactly their sum. */
+INLINE vec
+exact_roots(vec sum)
+{
+	return wasm_f32x4_sqrt(wasm_f32x4_convert_i32x4(wasm_i32x4_shl(sum, 2)));
+}
+
+/* The nearest whole numbers. None is negative. */
+INLINE vec
+rounded(vec x)
+{
+	return wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(x, SPLATF(.5f)));
+}
+
+/* The same roots of eight sums, as whole numbers */
 INLINE vec
 roots_of(vec a, vec b)
 {
-	const vec half = SPLATF(.5f);
-	const vec x = wasm_f32x4_sqrt(wasm_f32x4_convert_i32x4(wasm_i32x4_shl(a, 2))), y = wasm_f32x4_sqrt(wasm_f32x4_convert_i32x4(wasm_i32x4_shl(b, 2)));
-	return wasm_i16x8_narrow_i32x4(wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(x, half)), wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(y, half)));
+	return wasm_i16x8_narrow_i32x4(rounded(exact_roots(a)), rounded(exact_roots(b)));
 }
 
 /* Both colors of four groups, from 0 to 255 */
@@ -120,28 +132,72 @@ weigh_shades(vec br, vec ga, const int16_t weights[2][8], int shift)
 	return wasm_i32x4_shr(wasm_i32x4_add(wasm_i32x4_dot_i16x8(br, kept(weights[0])), wasm_i32x4_dot_i16x8(ga, kept(weights[1]))), shift);
 }
 
-/* From four times the blue and red of each group, and its green */
+/* From four times the blue and red of each group, and its green. In eighths of a level, with half a level to round */
 INLINE Tints
 tints_from(vec br, vec g, const Shades *s)
 {
 	const vec ga = wasm_v128_or(g, PAIR16(0, 4 * 255));
-	return (Tints) { weigh_shades(br, ga, s->first, 17), weigh_shades(br, ga, s->second, 17) };
+	return (Tints) { weigh_shades(br, ga, s->first, 14), weigh_shades(br, ga, s->second, 14) };
 }
 
-/* The one of two colors with more color, so that is farther from gray, for each group. If both are as far, they are plain. */
+/* From eighths to whole levels */
 INLINE Tints
-stronger_of(Tints plain, Tints light)
+in_levels(Tints t)
 {
-	const vec middle = SPLAT16(128);
+	return (Tints) { wasm_i32x4_shr(t.first, 3), wasm_i32x4_shr(t.second, 3) };
+}
+
+/* If two colors are farther than APART levels from each other, but about as far from gray, rounding could decide which one is
+ * stronger. Then similar groups would get very different colors. */
+enum { APART = 6 };
+/* How much can be wrong in levels: nearly nothing for opaque pixels. Others only count by their opacity in 32 steps. */
+#define DOUBT .02f
+#define DOUBT_SEEN .375f
+
+/* The squares of how far both colors of each group are from gray, and twice the square of how much can be wrong there */
+typedef struct {
+	vec plain, light, doubt;
+} Strength;
+
+/* The one of two colors with more color, so that is farther from gray, for each group. If both are as far, they are plain. They
+ * come in eighths of a level, with half a level to round. `tied` also gets ones for groups where rounding could decide. */
+INLINE Tints
+stronger_of(Tints plain, Tints light, Strength s, vec *tied)
+{
+	const vec first = wasm_i32x4_sub(light.first, plain.first), second = wasm_i32x4_sub(light.second, plain.second);
+	const vec apart = wasm_i32x4_gt(wasm_i32x4_add(wasm_i32x4_mul(first, first), wasm_i32x4_mul(second, second)), SPLAT32(64 * APART * APART));
+	/* If |a| and |b| differ by d, their squares differ by d * (|a| + |b|), and (|a| + |b|)^2 is at most 2 * (a^2 + b^2). */
+	const vec more = wasm_f32x4_sub(s.light, s.plain), both = wasm_f32x4_add(s.light, s.plain);
+	*tied = wasm_v128_or(*tied, wasm_v128_and(apart, wasm_f32x4_le(wasm_f32x4_mul(more, more), wasm_f32x4_mul(both, s.doubt))));
+	const vec wins = wasm_f32x4_lt(s.plain, s.light);
+	return in_levels((Tints) { wasm_v128_bitselect(light.first, plain.first, wins), wasm_v128_bitselect(light.second, plain.second, wins) });
+}
+
+/* The square of how far a color is from gray, from its blue and red, for two groups in each vector, and its green */
+INLINE vec
+strength_of(vec br0, vec br1, vec g)
+{
+	const vec b = wasm_i32x4_shuffle(br0, br1, 0, 2, 4, 6), r = wasm_i32x4_shuffle(br0, br1, 1, 3, 5, 7);
+	const vec blue_red = wasm_f32x4_add(wasm_f32x4_mul(b, SPLATF(.114f)), wasm_f32x4_mul(r, SPLATF(.299f)));
+	const vec gray = wasm_f32x4_add(blue_red, wasm_f32x4_mul(g, SPLATF(.587f)));
+	const vec u = wasm_f32x4_mul(wasm_f32x4_sub(b, gray), SPLATF(1 / 1.772f)), v = wasm_f32x4_mul(wasm_f32x4_sub(r, gray), SPLATF(1 / 1.402f));
+	return wasm_f32x4_add(wasm_f32x4_mul(u, u), wasm_f32x4_mul(v, v));
+}
+
+/* The same for both colors, from eighths of a level, for pixels that can be transparent */
+INLINE Strength
+rough_strength(Tints plain, Tints light)
+{
+	const vec middle = SPLAT16(8 * 128 + 4);
 	const vec a = wasm_i16x8_sub(wasm_v128_or(plain.first, wasm_i32x4_shl(plain.second, 16)), middle);
 	const vec b = wasm_i16x8_sub(wasm_v128_or(light.first, wasm_i32x4_shl(light.second, 16)), middle);
-	const vec light_wins = wasm_i32x4_lt(wasm_i32x4_dot_i16x8(a, a), wasm_i32x4_dot_i16x8(b, b));
-	return (Tints) { wasm_v128_bitselect(light.first, plain.first, light_wins), wasm_v128_bitselect(light.second, plain.second, light_wins) };
+	const vec far = wasm_f32x4_convert_i32x4(wasm_i32x4_dot_i16x8(a, a)), far_light = wasm_f32x4_convert_i32x4(wasm_i32x4_dot_i16x8(b, b));
+	return (Strength) { far, far_light, SPLATF(2 * 64 * DOUBT_SEEN * DOUBT_SEEN) };
 }
 
 /* Those of four pixels in each of two rows from p, and of the same from q */
 INLINE Tints
-tints_of(const uint8_t *p, const uint8_t *q, int stride, const Shades *s)
+tints_of(const uint8_t *p, const uint8_t *q, int stride, vec *tied, const Shades *s)
 {
 	const vec even = SPLAT16(0xff), low = SPLAT32(0xff);
 	vec br[2], g[2], br_light[2], g_light[2];
@@ -154,8 +210,14 @@ tints_of(const uint8_t *p, const uint8_t *q, int stride, const Shades *s)
 		br_light[i] = sum_squares(a_br, b_br);
 		g_light[i] = sum_squares(a_g, b_g);
 	}
-	const Tints plain = tints_from(add_neighbours(br[0], br[1]), add_neighbours(g[0], g[1]), s);
-	return stronger_of(plain, tints_from(roots_of(br_light[0], br_light[1]), roots_of(g_light[0], g_light[1]), s));
+	const vec all_br = add_neighbours(br[0], br[1]), all_g = add_neighbours(g[0], g[1]);
+	const vec low_br = wasm_f32x4_convert_i32x4(wasm_i32x4_extend_low_i16x8(all_br)), high_br = wasm_f32x4_convert_i32x4(wasm_i32x4_extend_high_i16x8(all_br));
+	const vec low_light = exact_roots(br_light[0]), high_light = exact_roots(br_light[1]);
+	const vec light_g = exact_roots(wasm_i32x4_shuffle(g_light[0], g_light[1], 0, 2, 4, 6));
+	/* All of these are four times the means. */
+	const Strength strength = { strength_of(low_br, high_br, wasm_f32x4_convert_i32x4(all_g)), strength_of(low_light, high_light, light_g), SPLATF(2 * 16 * DOUBT * DOUBT) };
+	const Tints light = tints_from(wasm_i16x8_narrow_i32x4(rounded(low_light), rounded(high_light)), rounded(light_g), s);
+	return stronger_of(tints_from(all_br, all_g, s), light, strength, tied);
 }
 
 /* The mean of one channel, times 4, for groups of four numbers. The sums have each group twice. */
@@ -166,7 +228,7 @@ four_times(vec sum, vec shares, vec more)
 	return wasm_i32x4_trunc_sat_f32x4(wasm_f32x4_add(wasm_f32x4_div(wasm_f32x4_convert_i32x4(wasm_i32x4_shl(both, 2)), wasm_f32x4_convert_i32x4(shares)), more));
 }
 
-/* The colors of two groups, each in two lanes, from four times their blue and red, and their green */
+/* The same as tints_from() for two groups, each in two lanes, from four times their blue and red, and their green */
 INLINE Tints
 tints_of_two(vec blue_red, vec green, const Shades *s)
 {
@@ -176,7 +238,7 @@ tints_of_two(vec blue_red, vec green, const Shades *s)
 /* The same as tints_of() for two groups of pixels that can be transparent, each in two lanes. Each pixel counts by its opacity in 32 steps.
  * `seen` gets ones for groups with a pixel that somebody sees, and the others get zero. */
 INLINE Tints
-seen_tints_of(vec a, vec b, vec *seen, const Shades *s)
+seen_tints_of(vec a, vec b, vec *seen, vec *tied, const Shades *s)
 {
 	const vec low = SPLAT32(0xff), some = SPLAT32(7), zero = wasm_i32x4_splat(0), a_alpha = wasm_u32x4_shr(a, 24), b_alpha = wasm_u32x4_shr(b, 24);
 	const vec a_share = wasm_u32x4_shr(wasm_i32x4_add(a_alpha, some), 3), b_share = wasm_u32x4_shr(wasm_i32x4_add(b_alpha, some), 3);
@@ -190,7 +252,8 @@ seen_tints_of(vec a, vec b, vec *seen, const Shades *s)
 	}
 	*seen = wasm_i32x4_ne(all, zero);
 	const Tints mean = tints_of_two(wasm_i16x8_narrow_i32x4(plain[0], plain[2]), wasm_i16x8_narrow_i32x4(plain[1], plain[1]), s);
-	return stronger_of(mean, tints_of_two(roots_of(light[0], light[2]), roots_of(light[1], light[1]), s));
+	const Tints strong = tints_of_two(roots_of(light[0], light[2]), roots_of(light[1], light[1]), s);
+	return stronger_of(mean, strong, rough_strength(mean, strong), tied);
 }
 
 /* The color of the 4 x 4 pixels from p on, where each one counts by its alpha, in all lanes: their mean, or the stronger color of
@@ -216,7 +279,9 @@ tints_around(const uint8_t *p, int stride, const uint8_t *alpha, int across, int
 		light[i] = four_times(wasm_i32x4_add(light[i], wasm_i32x4_shuffle(light[i], light[i], 2, 3, 0, 1)), all, SPLATF(0.f));
 	}
 	const Tints mean = tints_of_two(wasm_i16x8_narrow_i32x4(plain[0], plain[2]), wasm_i16x8_narrow_i32x4(plain[1], plain[1]), s);
-	return stronger ? stronger_of(mean, tints_of_two(roots_of(light[0], light[2]), roots_of(light[1], light[1]), s)) : mean;
+	vec tied = zero;
+	const Tints strong = tints_of_two(roots_of(light[0], light[2]), roots_of(light[1], light[1]), s);
+	return stronger ? stronger_of(mean, strong, rough_strength(mean, strong), &tied) : in_levels(mean);
 }
 
 /* A row of eight groups of one color, less 128, with the ones to the left and to the right of each */

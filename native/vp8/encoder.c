@@ -734,7 +734,7 @@ neighbours_of(const int16_t *row)
 /* The colors of a macroblock and of the groups around it. p is two pixels above and to the left
  * of the macroblock, and has two more on all sides. */
 /* Proof: any-loads */
-STEP void
+STEP int
 find_groups(Groups *u, Groups *v, const uint8_t *p, int stride)
 PROMISE(
 	needs(object(u, sizeof(Groups)) && object(v, sizeof(Groups)) && stride >= 0 && stride <= 1 << 16 && object(p, 19 * stride + 80))
@@ -742,21 +742,23 @@ PROMISE(
 )
 {
 	const vec middle = SPLAT16(128);
+	vec tied = wasm_i32x4_splat(0);
 	for (int y = 0; y < 10; y += 2) {
 		const uint8_t *const from[2] = { p + 2 * y * stride, p + (2 * y + 2) * stride };
 		for (int k = 0; k < 2; k++) {
-			const Tints a = tints_of(from[k], from[k] + 16, stride, &SHADES), b = tints_of(from[k] + 32, from[k] + 48, stride, &SHADES);
+			const Tints a = tints_of(from[k], from[k] + 16, stride, &tied, &SHADES), b = tints_of(from[k] + 32, from[k] + 48, stride, &tied, &SHADES);
 			wasm_v128_store(u->of[y + k], wasm_i16x8_sub(wasm_i16x8_narrow_i32x4(a.first, b.first), middle));
 			wasm_v128_store(v->of[y + k], wasm_i16x8_sub(wasm_i16x8_narrow_i32x4(a.second, b.second), middle));
 		}
 		/* The last two groups of both rows */
-		const Tints last = tints_of(from[0] + 64, from[1] + 64, stride, &SHADES);
+		const Tints last = tints_of(from[0] + 64, from[1] + 64, stride, &tied, &SHADES);
 		const vec c = wasm_i16x8_sub(wasm_i16x8_narrow_i32x4(last.first, last.second), middle);
 		wasm_v128_store32_lane(u->of[y] + 8, c, 0);
 		wasm_v128_store32_lane(u->of[y + 1] + 8, c, 1);
 		wasm_v128_store32_lane(v->of[y] + 8, c, 2);
 		wasm_v128_store32_lane(v->of[y + 1] + 8, c, 3);
 	}
+	return wasm_v128_any_true(tied);
 }
 
 /* The samples of a macroblock from opaque pixels again, with these colors, and with the brightness with which a decoder shows
@@ -1282,7 +1284,7 @@ weights_of_seen(vec a, vec b)
 
 /* A row of ten groups from pixels that can be transparent. Groups that nobody sees are zero in all three. */
 /* Proof: any-loads */
-INLINE void
+INLINE int
 find_seen_row(int16_t *u, int16_t *v, int16_t *seen, const uint8_t *row, int stride)
 PROMISE(
 	needs(object(u, 32) && object(v, 32) && object(seen, 32) && stride >= 0 && stride <= 1 << 16 && object(row, stride + 80))
@@ -1291,11 +1293,12 @@ PROMISE(
 {
 	const vec middle = SPLAT32(128), zero = wasm_i32x4_splat(0);
 	const int opacity = opacity_of(row, stride);
+	vec tied = zero;
 	if (opacity != 1) {
 		/* Most rows are like this. Two more groups than there are have the same pixels as the last ones. */
 		vec us[2] = { zero, zero }, vs[2] = { zero, zero };
 		for (int i = 0; i < 2 && opacity; i++) {
-			const Tints a = tints_of(row + 48 * i, row + 48 * i + 16, stride, &SHADES), b = i ? a : tints_of(row + 32, row + 48, stride, &SHADES);
+			const Tints a = tints_of(row + 48 * i, row + 48 * i + 16, stride, &tied, &SHADES), b = i ? a : tints_of(row + 32, row + 48, stride, &tied, &SHADES);
 			us[i] = wasm_i16x8_sub(wasm_i16x8_narrow_i32x4(a.first, b.first), SPLAT16(128));
 			vs[i] = wasm_i16x8_sub(wasm_i16x8_narrow_i32x4(a.second, b.second), SPLAT16(128));
 		}
@@ -1305,12 +1308,12 @@ PROMISE(
 		wasm_v128_store64_lane(v + 6, vs[1], 0);
 		wasm_v128_store(seen, opacity ? SPLAT16(SEEN) : zero);
 		wasm_v128_store32_lane(seen + 8, opacity ? SPLAT16(SEEN) : zero, 0);
-		return;
+		return wasm_v128_any_true(tied);
 	}
 	for (int x = 0; x < 10; x += 2) {
 		vec some;
 		const vec a = wasm_v128_load(row + 8 * x), b = wasm_v128_load(row + stride + 8 * x);
-		const Tints t = seen_tints_of(a, b, &some, &SHADES);
+		const Tints t = seen_tints_of(a, b, &some, &tied, &SHADES);
 		const vec us = wasm_v128_and(wasm_i32x4_sub(t.first, middle), some), vs = wasm_v128_and(wasm_i32x4_sub(t.second, middle), some);
 		/* Everything is there twice: the first group in lanes 0 and 1, the second one in 2 and 3. */
 		const vec colors = wasm_i16x8_narrow_i32x4(us, vs), weights = weights_of_seen(a, b);
@@ -1318,11 +1321,12 @@ PROMISE(
 		wasm_v128_store32_lane(v + x, wasm_i16x8_shuffle(colors, colors, 4, 6, 4, 6, 4, 6, 4, 6), 0);
 		wasm_v128_store32_lane(seen + x, wasm_i16x8_shuffle(weights, weights, 0, 4, 0, 4, 0, 4, 0, 4), 0);
 	}
+	return wasm_v128_any_true(tied);
 }
 
 /* The same as find_groups() for such pixels */
 /* Proof: any-loads */
-STEP void
+STEP int
 find_seen_groups(Groups *u, Groups *v, Groups *seen, const uint8_t *p, int stride)
 PROMISE(
 	needs(object(u, sizeof(Groups)) && object(v, sizeof(Groups)) && object(seen, sizeof(Groups)))
@@ -1330,8 +1334,10 @@ PROMISE(
 	writes(*u, *v, *seen)
 )
 {
+	int tied = 0;
 	for (int y = 0; y < 10; y++)
-		find_seen_row(u->of[y], v->of[y], seen->of[y], p + 2 * y * stride, stride);
+		tied |= find_seen_row(u->of[y], v->of[y], seen->of[y], p + 2 * y * stride, stride);
+	return tied;
 }
 
 /* Is there a group in this row that nobody sees, or a faint one? */
@@ -1433,7 +1439,8 @@ PROMISE(
 	if (!uneven && (comparison_for(s) != ALL_COMPARED || !uneven_seen(p, stride)))
 		return 0;
 	Groups u, v, seen;
-	find_seen_groups(&u, &v, &seen, p, stride);
+	if (find_seen_groups(&u, &v, &seen, p, stride))
+		return 0;
 	colors_of_groups(color, &u, &v, &seen);
 	if (most) {
 		fill_touching(s, left, most, color, 1);
@@ -1603,7 +1610,8 @@ PROMISE(
 	uint32_t copy[400] __attribute__((aligned(16)));
 	const Inside in = copy_around(copy, s, left);
 	Groups u, v;
-	find_groups(&u, &v, (const uint8_t *) copy, 80);
+	if (find_groups(&u, &v, (const uint8_t *) copy, 80))
+		return;
 	repeat_groups(&u, &in);
 	repeat_groups(&v, &in);
 	sharpen(b, (const uint8_t *) (copy + 42), 80, &u, &v);
@@ -1649,7 +1657,8 @@ import_sharp(Blocks *b, const uint8_t *p, int stride, const Strip *s, int left)
 	}
 	Groups u, v;
 	const uint8_t *const from = s->bgra + 4 * (left - 2);
-	find_groups(&u, &v, from, s->stride);
+	if (find_groups(&u, &v, from, s->stride))
+		return 0;
 	sharpen(b, from + 2 * s->stride + 8, s->stride, &u, &v);
 	return 0;
 }
