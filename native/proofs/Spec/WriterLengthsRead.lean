@@ -8,7 +8,7 @@ format, reads the code with the given lengths behind them, and ends behind the l
 
 namespace Kotsubu.Spec.Writer.Followed
 
-open Vp8l (Code codeOf readCode readLengths)
+open Vp8l (Code codeOf readLengths)
 
 theorem Holds.agree {v w : Nat → Bool} {p c x n : Nat} (h : Holds v p c x) (same : ∀ i < n, w i = v i) (inside : p + c ≤ n) : Holds w p c x := fun j hj => by
   rw [same (p + j) (by omega)]; exact h j hj
@@ -91,7 +91,8 @@ theorem backed {a s d : State} {m k last n size fuel : Nat} {all : List Nat} {co
     (mid : Middle s d k code) (before : Wrote start d.memory d.b n v) (used : d.b.used ≤ 24) (two : 2 ≤ m) (many : m ≤ size) (sizes : size ≤ 1304) (room : all.length ≤ size)
     (enough : 2000 ≤ fuel) :
     ∃ v' stop, n ≤ stop ∧ stop ≤ n + 19000 ∧ Wrote start (back fuel d).memory (back fuel d).b stop v' ∧ (back fuel d).b.used ≤ 7 ∧ (∀ i < n, v' i = v i) ∧
-      ∀ (f : File) (i : Nat) (result : Code), InFile f i n stop v' → codeOf (all ++ .replicate (size - all.length) 0) = .ok result → readCode size f i = .ok (result, i + (stop - n)) := by
+      ∀ (f : File) (i : Nat) (result : Code), InFile f i n stop v' → codeOf (all ++ .replicate (size - all.length) 0) = .ok result →
+        Vp8l.marksSingle (all ++ .replicate (size - all.length) 0) = true → Reads f size i result (i + (stop - n)) := by
   obtain ⟨r1, r2, r3, r4⟩ := mid.same
   have says : Says d.r m all last := by rw [r1]; exact front.says
   obtain ⟨h, same4, h4, h19, zeros⟩ := shortened (a := d) (fuel := fuel) (r2.trans front.whole) (by omega)
@@ -133,7 +134,7 @@ theorem backed {a s d : State} {m k last n size fuel : Nat} {all : List Nat} {co
     rw [← e]; exact (mid.short p hp).1
   have begin := place_grows d.r d.codes (n + 5 + 3 * h + 4 + (2 + 2 * w)) (Nat.zero_le m)
   simp only [placeOf] at begin
-  refine ⟨v5, placeOf d.r d.codes (n + 5 + 3 * h + 4 + (2 + 2 * w)) m, by omega, by omega, w6, ?_, fun i hi => ?_, fun f i result file final => ?_⟩
+  refine ⟨v5, placeOf d.r d.codes (n + 5 + 3 * h + 4 + (2 + 2 * w)) m, by omega, by omega, w6, ?_, fun i hi => ?_, fun f i result file final marks => ?_⟩
   · show e.t.used &&& 7 ≤ 7; exact Nat.and_le_right
   · rw [old5 i (by omega)]
     simp only [behind, show i < n + 5 + 3 * h by omega, show i < n + 5 + 3 * h + 4 by omega, if_true]
@@ -177,7 +178,7 @@ theorem backed {a s d : State} {m k last n size fuel : Nat} {all : List Nat} {co
         · simp only [placeOf, wordBits]; omega) says.fits (by rw [says.means]; exact room)
     rw [says.means] at runs
     simp only [placeOf] at runs
-    refine head_read (b := d.bits) (k := h) (m := m) (wide := w) (code := code) ⟨h4, h19⟩ ⟨two, many⟩ ?_ ?_ (fun j hj => ?_) zeros ?_ ?_ ?_ mid.tree ?_ final
+    refine head_reads (b := d.bits) (k := h) (m := m) (wide := w) (code := code) ⟨h4, h19⟩ ⟨two, many⟩ ?_ ?_ (fun j hj => ?_) zeros ?_ ?_ ?_ mid.tree ?_ final mid.marks marks
     · rw [show i = i + (n - n) by omega]; exact c1
     · rw [show i + 1 = i + (n + 1 - n) by omega]; exact c2
     · have := file.number (a2 j hj) (by omega) (by omega) (by have := mid.small lengthOrder[j]!; omega)
@@ -218,7 +219,7 @@ theorem written {a : State} {n q size most fuel : Nat} {c : Nat → Nat} {start 
     (order : ∀ p q, p < q → q < n → a.symbols p < a.symbols q) (inside : ∀ p < n, a.symbols p < size) (long : ∀ p < n, 1 ≤ a.lengths p ∧ a.lengths p ≤ 15)
     (counts : ∀ x, 1 ≤ x → x ≤ 15 → tally a.lengths x n = c x) (complete : Complete c 15 n) (before : Wrote start a.memory a.b q v) (used : a.b.used ≤ 24) (enough : 2000 ≤ fuel) :
     ∃ v' stop, q ≤ stop ∧ stop ≤ q + 19000 ∧ Wrote start (run fuel a).memory (run fuel a).b stop v' ∧ (run fuel a).b.used ≤ 7 ∧ (∀ i < q, v' i = v i) ∧
-      ∀ (f : File) (i : Nat) (result : Code), InFile f i q stop v' → codeOf (Writer.listed most (tableOf a.symbols a.lengths n)).toList = .ok result → readCode most f i = .ok (result, i + (stop - q)) := by
+      ∀ (f : File) (i : Nat) (result : Code), InFile f i q stop v' → codeOf (Writer.listed most (tableOf a.symbols a.lengths n)).toList = .ok result → Reads f most i result (i + (stop - q)) := by
   obtain ⟨dense, own, others⟩ := dense_there (l := a.lengths) order
   obtain ⟨m, k, last, begun, many⟩ := fronted (a := a) number size' (by omega) (by omega) order inside long own others enough
   have runs := two_runs begun.says two order inside own long counts complete
@@ -234,8 +235,12 @@ theorem written {a : State} {n q size most fuel : Nat} {c : Nat → Nat} {start 
   rw [← begun.out.1, ← r3] at used
   obtain ⟨v', stop, h1, h0, h2, h3, h4, h5⟩ := backed begun mid before used runs (Nat.le_trans many larger) sizes (by simp only [List.length_map, List.length_range]; omega) enough
   rw [← run_is] at h2 h3
-  refine ⟨v', stop, h1, h0, h2, h3, h4, fun f i result file final => h5 f i result file ?_⟩
-  rw [rest, ← listed_is order own others]; exact final
+  refine ⟨v', stop, h1, h0, h2, h3, h4, fun f i result file final => h5 f i result file ?_ ?_⟩
+  · rw [rest, ← listed_is order own others]; exact final
+  · rw [rest]
+    have l0 := long 0 (by omega)
+    have l1 := long 1 (by omega)
+    exact marks_two (order 0 1 (by omega) (by omega)) (Nat.lt_of_lt_of_le (inside 1 (by omega)) larger) (by rw [own 0 (by omega)]; omega) (by rw [own 1 (by omega)]; omega)
 
 end WriteLengths
 

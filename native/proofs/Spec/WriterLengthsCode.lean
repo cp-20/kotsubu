@@ -1,4 +1,5 @@
 import Spec.WriterLengthsWhole
+import Spec.WriterMarks
 
 /-! # The code for the runs of lengths
 
@@ -38,6 +39,7 @@ structure Middle (s d : State) (k : Nat) (code : Code) : Prop where
   short : ∀ p < k, d.codes (s.used p) >>> 16 ≤ 7 ∧ d.codes (s.used p) &&& 65535 < 2 ^ (d.codes (s.used p) >>> 16)
   reads : ∀ p < k, ∀ (f : File) (i : Nat), (∀ j < d.codes (s.used p) >>> 16, lowBit f (i + j) = .ok ((d.codes (s.used p) &&& 65535).testBit j).toNat) →
     code.read f i = .ok (s.used p, i + d.codes (s.used p) >>> 16)
+  marks : Vp8l.marksSingle ((List.range 19).map d.bits) = true
 
 /-- With only one number, no run needs a bit. -/
 theorem middle_one {a s : State} {m last fuel : Nat} {all : List Nat} (front : Front a s m 1 last all) : ∃ code, Middle s (middle fuel s) 1 code := by
@@ -56,12 +58,16 @@ theorem middle_one {a s : State} {m last fuel : Nat} {all : List Nat} (front : F
   rw [row] at list
   have tree := webp_one (size := 19) (s := s.used 0) (n := 1) ⟨by simpa using low, by simp, by simp⟩ (by decide)
   rw [list] at tree
-  refine ⟨.symbol (s.used 0), ⟨rfl, rfl, rfl, rfl⟩, tree, fun v => ?_, fun p _ => ?_, fun p hp f i _ => ?_⟩
+  refine ⟨.symbol (s.used 0), ⟨rfl, rfl, rfl, rfl⟩, tree, fun v => ?_, fun p _ => ?_, fun p hp f i _ => ?_, ?_⟩
   · show (if v = s.used 0 then 1 else 0) ≤ 7; split <;> omega
   · show s.codes _ >>> 16 ≤ 7 ∧ s.codes _ &&& 65535 < _; rw [front.codes]; show 0 >>> 16 ≤ 7 ∧ 0 &&& 65535 < 2 ^ (0 >>> 16); decide
   · obtain rfl : p = 0 := by omega
     show Code.read _ f i = .ok (s.used 0, i + s.codes (s.used 0) >>> 16)
     rw [front.codes]; simp only [Code.read, Nat.zero_shiftRight, Nat.add_zero]; rfl
+  · refine marks_one fun x hx => ?_
+    obtain ⟨v, -, rfl⟩ := List.mem_map.mp hx
+    show (if v = s.used 0 then 1 else 0) = 0 ∨ (if v = s.used 0 then 1 else 0) = 1
+    split <;> simp
 
 /-- With more numbers, they have a complete code. -/
 theorem middle_more {a s : State} {m k last fuel : Nat} {all : List Nat} (front : Front a s m k last all) (two : 2 ≤ k) (many : m ≤ 2000) (enough : 2000 ≤ fuel) :
@@ -103,7 +109,7 @@ theorem middle_more {a s : State} {m k last fuel : Nat} {all : List Nat} (front 
     have := long p hp
     rw [entries p hp]; exact ordered_length (by omega)
   rw [is, same]
-  refine ⟨code, ⟨r1, r2, r3, r4⟩, tree, fun v => ?_, fun p hp => ?_, fun p hp f i bits => ?_⟩
+  refine ⟨code, ⟨r1, r2, r3, r4⟩, tree, fun v => ?_, fun p hp => ?_, fun p hp f i bits => ?_, ?_⟩
   · show b v ≤ 7
     by_cases there : ∃ p < k, s.used p = v
     · obtain ⟨p, hp, rfl⟩ := there; rw [given p hp]; exact (long p hp).2
@@ -121,6 +127,11 @@ theorem middle_more {a s : State} {m k last fuel : Nat} {all : List Nat} (front 
     replace bits : ∀ j < e.codes (s.used p) >>> 16, lowBit f (i + j) = .ok ((e.codes (s.used p) &&& 65535).testBit j).toNat := bits
     rw [ec, length p hp] at bits ⊢
     exact reads p hp f i bits
+  · have g0 := given 0 (by omega)
+    have g1 := given 1 (by omega)
+    have l0 := long 0 (by omega)
+    have l1 := long 1 (by omega)
+    exact marks_two (b := b) (front.list.order 0 1 (by omega) (by omega)) (inside 1 (by omega)) (by omega) (by omega)
 
 /-- **Each number of a run has a codeword that leads a reader to it.** -/
 theorem middled {a s : State} {m k last fuel : Nat} {all : List Nat} (front : Front a s m k last all) (some : 1 ≤ m) (many : m ≤ 2000) (enough : 2000 ≤ fuel) :
