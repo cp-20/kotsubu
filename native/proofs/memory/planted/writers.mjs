@@ -2,6 +2,13 @@
 import { calls, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["the PNG movie stays checked while a frame changes", "png-writer.c", "open_state", "only_proof(m->ready = 0;)", "only_proof(m->ready = 1;)", value],
+    ["the checked PNG movie cannot be used again", "png-writer.c", "check_state", "only_proof(m->ready = 1;)", "only_proof(m->ready = 0;)", value],
+    ["a new PNG movie has three bytes to a pixel", "png-writer.c", "png_movie_new", "m->writer.stride = 4 * (size_t) canvas->w;", "m->writer.stride = 3 * (size_t) canvas->w;", calls("check_state")],
+    ["the PNG movie keeps a freed compressor", "png-writer.c", "png_movie_trim", "m->writer.deflater = NULL;", "", calls("check_state")],
+    ["the empty PNG handle needs trimming", "png-writer.c", "png_movie_free", "if (m)\n\t\tpng_movie_trim(m);", "if (!m)\n\t\tpng_movie_trim(m);", calls("png_movie_trim")],
+    ["a PNG frame takes the width for its stride", "png-writer.c", "png_movie_add", "m->canvas = w->from = *canvas;", "m->canvas = w->from = *canvas; w->stride = canvas->w;", calls("check_state")],
+    ["a second PNG ending can change the first file", "png-writer.c", "png_movie_finish", "m->plan = NULL;", "", value],
     ["the step of a photo can go one past the table", "vp8/encoder.c", "vp8_tune_photo", "clamp(t->step / 10, 0, 2), 0, 127)", "clamp(t->step / 10, 0, 2), 0, 128)", value],
     ["a photo can start without the steps for its quality", "webp.c", "lossy_open", "vp8_tuning(&tuning, config->quality);\n\tif (photo)", "if (!photo)\n\t\tvp8_tuning(&tuning, config->quality);\n\tif (photo)", calls("vp8_tune_photo")],
     ["the WebP encoder looks for planes next to the pixels", "webp.c", "encode_lossy", "lossy_add(&l, img->frame, 4 * w", "lossy_add(&l, img->planes, 4 * w", calls("lossy_add")],
