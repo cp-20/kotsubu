@@ -1169,7 +1169,7 @@ tiff-fax.c
     read_run: 4 pixels + 65536
     row_of_runs: 4 pixels + 65536
     row_of_steps: 8 bytes + 65536
-    skip_separator: 65536 ?
+    skip_separator: 16 bytes + 65536
     tiff_fax_new copy 1: 65536
     tiff_fax_new copy 2: 65536
     tiff_fax_row 1: 1 pixels + 65536
