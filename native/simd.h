@@ -19,6 +19,9 @@ typedef v128_t vec;
 #define wasm_i8x16_relaxed_swizzle(a, places) wasm_i8x16_swizzle(a, places)
 #define wasm_i16x8_relaxed_q15mulr(a, b) wasm_i16x8_q15mulr_sat(a, b)
 #define wasm_i16x8_relaxed_laneselect(a, b, mask) wasm_v128_bitselect(a, b, mask)
+#define wasm_i16x8_relaxed_dot_i8x16_i7x16(a, b) dot_of_bytes(a, b)
+#endif
+#if !defined(__wasm_relaxed_simd__)
 /* Products of bytes, added in pairs of neighbors. A sum fits into 16 bits, because b has seven bits. */
 INLINE vec
 dot_of_bytes(vec a, vec b)
@@ -26,7 +29,6 @@ dot_of_bytes(vec a, vec b)
 	const vec even = wasm_i16x8_mul(wasm_i16x8_shr(wasm_i16x8_shl(a, 8), 8), wasm_i16x8_shr(wasm_i16x8_shl(b, 8), 8));
 	return wasm_i16x8_add(even, wasm_i16x8_mul(wasm_i16x8_shr(a, 8), wasm_i16x8_shr(b, 8)));
 }
-#define wasm_i16x8_relaxed_dot_i8x16_i7x16(a, b) dot_of_bytes(a, b)
 #endif
 
 /* Halves and interleavings. Each compiles to one unpack instruction. */

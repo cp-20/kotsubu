@@ -296,6 +296,25 @@ ADDS_ROWS(rows, at, weights, sums, w)
 /* Weights with 7 bits allow products of bytes, of which each instruction has 16. */
 enum { MOST_DOTS = 8, SMALL_WEIGHT = 127 };
 
+#ifdef CBMC
+/* The module without relaxed SIMD uses dot_of_bytes(). Read each vector
+ * from one array of bytes, so its byte and word views agree. Each pair of
+ * seven-bit weights must give the scalar sum. Proof: values; bytewise; separate */
+#define DOT_RIGHT(i) (b[2 * i] > 127 || b[2 * i + 1] > 127 || returned.h[i] == a[2 * i] * b[2 * i] + a[2 * i + 1] * b[2 * i + 1])
+vec
+dot_pairs(const int8_t *a, const uint8_t *b)
+PROMISE(
+	needs(object(a, 16) && object(b, 16))
+	writes()
+	gives(DOT_RIGHT(0) && DOT_RIGHT(1) && DOT_RIGHT(2) && DOT_RIGHT(3))
+	gives(DOT_RIGHT(4) && DOT_RIGHT(5) && DOT_RIGHT(6) && DOT_RIGHT(7))
+)
+{
+	return dot_of_bytes(wasm_v128_load(a), wasm_v128_load(b));
+}
+#undef DOT_RIGHT
+#endif
+
 /* Add n rows, which are `stride` bytes apart, where only the first `count` ones are there, and
  * the others have no weight. One factor of each product has a sign, so samples are 128 less
  * here. Returns the bits that all pixels have. */
