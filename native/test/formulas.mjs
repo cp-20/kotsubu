@@ -4914,6 +4914,79 @@ proof("RESIZE", [
     }
 });
 
+// Neither way of choosing part of a picture can read pixels if the result has a longer side.
+proof("RESIZE", [[8, 4, 9, 2]], function* resize_prefix(execute, w, h, newW, newH) {
+    for (const m of execute(() => [IN, OUT, w, h, newW, newH, 1, 0])) {
+        yield [m.returned, -1];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16];
+    }
+});
+
+proof("RESIZE", [[8, 4, 8, 5]], function* resize_patch(execute, w, h, newW, newH) {
+    for (const m of execute(() => [IN, OUT, w, h, newW, newH, MORE])) {
+        yield [m.returned, 0];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16];
+    }
+});
+
+// For 255 rows reduced to 97, the first three totals are 252, 253 and 252. With a
+// transparent first row the first total has the opposite sign. Every visible row
+// has the same colors, so the values in those columns are independent of rounding.
+proof("RESIZE", [[8, 0], [8, 1], [14, 0, 1]], function* resize_prefix(execute, count, clear, same = 0) {
+    const w = 64, h = 255, newW = 4, newH = 97, done = Math.floor(count * newH / h);
+    const prepare = m => {
+        m.row = samples(m, "x", IN, 4 * w).map((x, i) => i % 4 === 3 ? byte(255) : x);
+        for (let y = 0; y < (same ? 1 : count); y++) m.write(IN + 4 * w * y, clear && !y ? m.row.map(() => byte(0)) : m.row);
+        m.before = samples(m, "old", OUT, 4 * newW * newH);
+        m.scratch(LAST, 0x8000);
+        return [IN, OUT, w, h, newW, newH, count, same];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, done];
+        const next = 4 * newW * done;
+        yield* zip(m.read(OUT + next, m.before.length - next), m.before.slice(next));
+        for (const [y, x] of pairs(range(0, done), range(0, newW))) {
+            const out = m.read(OUT + 4 * (y * newW + x), 4);
+            const alpha = clear && !y ? 255 * (h - newH) / h : 255;
+            yield [out[3], alpha];
+            for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.row, w, c, sharesOf(x, w, newW), [[0, Fraction.of(1)]]), CLOSE);
+        }
+    }
+});
+
+// Replace a transparent rectangle by colors with the same nonzero alpha. Choose whole groups of new columns, so the bounds of the change
+// are exact. No other byte of the old picture may change.
+proof("RESIZE", [
+    [16, 6, 8, 2, 8, 3, 8, 3], [16, 6, 8, 2, 0, 0, 8, 6], [16, 4, 8, 2, 0, 2, 8, 2],
+    [8, 4, 8, 4, 4, 1, 4, 2], [16, 6, 8, 2, 0, 0, 0, 0], [16, 6, 8, 2, 0, 0, 8, 0],
+    [16, 6, 8, 2, 8, 3, 8, 3, 170],
+], function* resize_patch(execute, w, h, newW, newH, left, top, width, height, alpha = 255) {
+    const change = width && height ? [left * newW / w, top * newH / h, width * newW / w, height * newH / h] : [0, 0, 0, 0];
+    const [a, b, dx, dy] = change, changed = (x, y) => x >= a && x < a + dx && y >= b && y < b + dy;
+    const prepare = m => {
+        m.pixels = samples(m, "x", IN, 4 * w * h).map((v, i) => i % 4 === 3 ? byte(alpha) : v);
+        m.write(IN, m.pixels);
+        m.old = samples(m, "old", OUT, 4 * newW * newH).map((v, i) =>
+            i % 4 === 3 && changed((i >> 2) % newW, Math.floor(i / (4 * newW))) ? byte(0) : v);
+        m.write(OUT, m.old);
+        m.write(MORE, [left, top, width, height], 32);
+        m.scratch(LAST, 0x8000);
+        return [IN, OUT, w, h, newW, newH, MORE];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, 1];
+        yield* zip(m.read(MORE, 4, 32), change);
+        for (const [y, x] of pairs(range(0, newH), range(0, newW))) {
+            const at = 4 * (y * newW + x), out = m.read(OUT + at, 4);
+            if (!changed(x, y)) yield* zip(out, m.old.slice(at, at + 4));
+            else {
+                for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.pixels, w, c, sharesOf(x, w, newW), sharesOf(y, h, newH)), alpha === 255 ? CLOSE : 0.52);
+                yield [out[3], alpha];
+            }
+        }
+    }
+});
+
 // Weights repeat after a number of new samples, for source samples which are further away. The kernel of a sample at the edge of the
 // picture begins at another place.
 proof("RESIZE", [[1, 4], [2, 4], [6, 4], [9, 4], [2, 2]], function* resize_repeated(execute, each, i) {

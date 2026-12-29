@@ -1375,6 +1375,30 @@ resize_areas(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int o
 	return 1;
 }
 
+/* Finish just the rows that no longer need any samples below this group. */
+PROVE int
+resize_prefix(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int out_h, int count, int same)
+{
+	all_free();
+	Filter *f = resize_new(w, h, out_w, out_h, 1, 1, 0, 0, KERNEL_AREA);
+	if (!f || !resize_repeats(f))
+		return -1;
+	resize_rows(f, pixels, same ? 0 : 4 * w, count, out);
+	return f->done;
+}
+
+/* Change just one rectangle. The caller has the old output and keeps the bounds of its changes. */
+PROVE int
+resize_patch(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int out_h, Rect *part)
+{
+	all_free();
+	Filter *f = resize_new(w, h, out_w, out_h, 1, 1, 0, 0, KERNEL_AREA);
+	if (!f)
+		return 0;
+	*part = resize_update(f, pixels, *part, out);
+	return 1;
+}
+
 /* The weights of new sample i, if they are those of the one `period` before it. Returns whether they are. */
 PROVE int
 resize_repeated(Pair *table, int i, int start, int pairs, int period, int shift, int to)
