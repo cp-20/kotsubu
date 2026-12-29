@@ -19,6 +19,9 @@ typedef struct {
 	size_t size;                 /* of all pieces */
 	/* What the proofs follow: the room at the end of the last piece, and the bytes at output_place and output_source. */
 	only_proof(uint32_t left; uint8_t seen, source;)
+#ifdef OUTPUT_PRIVATE
+	_Bool changing;               /* the last piece is being changed */
+#endif
 } Output;
 
 /* Any place in an output. A proof only looks at the byte there, so what it proves is true for all of them. */
@@ -104,6 +107,30 @@ enum { USUAL_ROOM = 1 << 16, MOST_ADDED = 2 + 65535 };
 /* The most bytes for which there can be a piece */
 #define LARGEST_PIECE (UINT32_MAX - sizeof(Piece))
 
+/* What a proof has to know about a piece */
+#define PIECE(p) (object(p, sizeof(Piece)) && (p)->size <= (p)->room && object((p)->data, (p)->room) && \
+	((p)->block == NULL || points((p)->block, (p)->data)))
+
+/* Only output.c can change which piece is last, its size and its room.
+ * An empty output starts with no unused room. Each change ends with
+ * check_last(), including the change back to an empty output. */
+#define LAST_ROOM(o, p) ((p) == NULL ? (o)->left == 0 : PIECE(p) && (p)->room - (p)->size == (o)->left)
+#define SAME_END(o) (points((o)->last, before((o)->last)) && (o)->left == before((o)->left))
+#ifdef OUTPUT_PRIVATE
+#define CHECKED_END(o) writes((o)->changing) gives(!(o)->changing)
+#ifdef CLOSED_TABLES
+#define USE_END(o) needs(!CLOSED((o)->changing, !LAST_ROOM(o, (o)->last))) CHECKED_END(o)
+#define AT_END(...)
+#else
+#define USE_END(o) needs(!(o)->changing) needs(LAST_ROOM(o, (o)->last)) CHECKED_END(o)
+#define AT_END(...) __VA_ARGS__
+#endif
+#else
+#define USE_END(o)
+#define CHECKED_END(o)
+#define AT_END(...)
+#endif
+
 /* All of these return NULL or 0 if memory runs out. An output starts with
  * zeros. What they return stays valid until output_clear(). */
 
@@ -111,6 +138,7 @@ enum { USUAL_ROOM = 1 << 16, MOST_ADDED = 2 + 65535 };
 uint8_t *output_add(Output *o, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)) && n <= MOST_ADDED)
+	USE_END(o)
 	writes(*o, heap)
 	gives(returned == NULL || object(returned, n))
 	gives(OUTPUT_GROWS(o, returned == NULL ? 0 : n) && OUTPUT_KEEPS(o))
@@ -119,6 +147,7 @@ PROMISE(
 int output_write(Output *o, const void *data, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(data, n))
+	USE_END(o)
 	writes(*o, heap)
 	gives(returned ? OUTPUT_GETS(o, data, n) : heap_can_fail)
 );
@@ -126,6 +155,7 @@ PROMISE(
 int output_copy(Output *o, Place from, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)))
+	USE_END(o)
 	writes(*o, heap)
 	gives(returned ? OUTPUT_COPIES(o, from.number, n) : heap_can_fail || from.number == 0 || from.number + (uint64_t) n > before(o->size))
 );
@@ -133,15 +163,22 @@ PROMISE(
 int output_take(Output *o, void *data, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(data, n) && __CPROVER_is_freeable(data))
+	USE_END(o)
+	AT_END(writes(o->last != NULL: pointer(o->last->next)))
 	writes(*o, heap)
 	frees(data)
+	AT_END(gives((returned && n) || SAME_END(o)))
 	gives(returned ? OUTPUT_GETS(o, data, n) : heap_can_fail)
 );
 /* Replace the first bytes of the first piece. The caller writes the new ones. Those behind them stay, but have other places now. */
 uint8_t *output_replace(Output *o, size_t old, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)))
+	USE_END(o)
+	AT_END(needs(missing(o->first) || points(o->first, o->last) || PIECE(o->first))
+		writes(o->first != NULL: *o->first, whole(o->first->data)))
 	writes(*o, heap)
+	AT_END(gives(points(o->last, before(o->last)) && (returned != NULL || o->left == before(o->left))))
 	gives(returned == NULL || object(returned, n))
 	gives(o->size == before(o->size) + (returned == NULL ? 0 : n - old))
 	gives(returned == NULL ? OUTPUT_KEEPS(o) : (uint32_t) output_place < n || (uint32_t) output_source < old ||
@@ -158,6 +195,7 @@ PROMISE(
 void output_clear(Output *o)
 PROMISE(
 	needs(object(o, sizeof(Output)))
+	CHECKED_END(o)
 	writes(*o, heap)
 );
 Place output_end(const Output *o)
@@ -172,7 +210,9 @@ PROMISE(
 void output_cut(Output *o, Place end, size_t size)
 PROMISE(
 	needs(object(o, sizeof(Output)) && end.number == (uint32_t) size)
+	AT_END(needs(!o->changing)) CHECKED_END(o)
 	writes(*o, heap)
+	AT_END(gives(o->size == size || (o->last == before(o->last) && o->left == before(o->left))))
 	gives(size == 0 || size > before(o->size) || o->size == size)
 	gives(OUTPUT_KEEPS(o))
 );
@@ -182,6 +222,7 @@ PROMISE(
 uint8_t *output_space(Output *o, size_t least, size_t *room)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)) && least <= MOST_ADDED)
+	USE_END(o)
 	writes(*o, *room, heap)
 	gives(missing(returned) || (object(returned, *room) && *room >= least && o->left == *room))
 	gives(OUTPUT_STAYS(o) && (returned != NULL || heap_can_fail))
@@ -189,6 +230,8 @@ PROMISE(
 void output_used(Output *o, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)))
+	USE_END(o)
+	AT_END(writes(o->last != NULL: o->last->size))
 	writes(*o)
 	gives(OUTPUT_GROWS(o, n < before(o->left) ? n : before(o->left)) && OUTPUT_KEEPS(o))
 );
@@ -199,6 +242,7 @@ PROMISE(
 uint8_t *output_room(Output *o, size_t least, size_t usual, size_t *room)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(room, sizeof(size_t)))
+	USE_END(o)
 	writes(*o, *room, heap)
 	gives(returned == NULL || (*room >= least && object(returned, *room) && o->left == *room))
 	gives(OUTPUT_STAYS(o) && (returned != NULL || heap_can_fail || (least > usual ? least : usual) > LARGEST_PIECE))
@@ -207,12 +251,9 @@ PROMISE(
 void output_rewind(Output *o)
 PROMISE(
 	needs(object(o, sizeof(Output)))
+	CHECKED_END(o)
 	writes(*o)
 );
-
-/* What a proof has to know about a piece */
-#define PIECE(p) (object(p, sizeof(Piece)) && (p)->size <= (p)->room && object((p)->data, (p)->room) && \
-	((p)->block == NULL || points((p)->block, (p)->data)))
 
 /* Follow a pointer to a piece. All of them come from new_piece(), and stay
  * where they are until drop_first() takes them out of the list and frees them. CBMC
@@ -257,28 +298,33 @@ PROMISE(needs(1) writes() gives(returned == 1 && pieces > 0))
 	return pieces > 0;
 }
 
-/* The last piece, which has as much room as the last function that changed it has left. Each one ends with
- * check_last(). Proof: trusted */
+#if !defined(CBMC) || defined(OUTPUT_PRIVATE)
+/* The last piece still belongs to the output, including the room behind its bytes. */
 static inline Piece *
 last_at(const Output *o)
 PROMISE(
 	needs(object(o, sizeof(Output)))
+	needs(LAST_ROOM(o, o->last))
 	writes()
-	gives(returned == NULL ? o->left == 0 : PIECE(returned) && returned->room - returned->size == o->left)
+	gives(points(returned, o->last))
+	gives(returned == NULL ? o->left == 0 : returned->size <= returned->room && returned->room - returned->size == o->left)
 )
 {
 	return o->last;
 }
 
 static inline void
-check_last(const Output *o, const Piece *p)
+check_last(Output *o, const Piece *p)
 PROMISE(
-	needs(object(o, sizeof(Output)) && (p == NULL ? o->left == 0 : PIECE(p) && p->room - p->size == o->left))
-	writes()
+	needs(object(o, sizeof(Output)) && LAST_ROOM(o, p))
+	needs(o->last == p)
+	CHECKED_END(o)
 )
 {
 	(void) o, (void) p;
+	only_proof(o->changing = 0;)
 }
+#endif
 
 /* Everything that changes a piece calls this afterwards. It does nothing, but
  * proofs check here that PIECE() is still true. */
