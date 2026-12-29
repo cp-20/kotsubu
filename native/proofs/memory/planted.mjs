@@ -30,7 +30,7 @@ import squares from "./planted/jpeg-squares.mjs";
 import tables, { programs as tablePrograms } from "./planted/jpeg-tables.mjs";
 import png, { programs as pngPrograms } from "./planted/png.mjs";
 import profile from "./planted/profile.mjs";
-import { some } from "./planted/reasons.mjs";
+import { leanRefusal, some } from "./planted/reasons.mjs";
 import repeats from "./planted/repeats.mjs";
 import requests from "./planted/requests.mjs";
 import svg from "./planted/svg.mjs";
@@ -136,11 +136,14 @@ async function definitions(folder, names, mistake) {
     if (!written.good) return { text: written.text };
     const all = [names, ...["lean-toolchain", "lakefile.toml"].map(file => readFileSync(join(cwd, file), "utf8")), ...names.flatMap(name => [...textsOf(cwd, name)])];
     const before = join(known, createHash("sha256").update(JSON.stringify(all)).digest("hex"));
-    if (mistake && existsSync(before)) return { reasons: readFileSync(before, "utf8"), again: true };
+    if (mistake && existsSync(before)) {
+        const reasons = leanRefusal(names[0], readFileSync(before, "utf8"));
+        if (reasons) return { reasons, again: true };
+    }
     // What Lean has proven already stays valid in the copy.
     if (existsSync(join(build, "lake"))) cpSync(join(build, "lake"), join(folder, "build/native/lake"), { recursive: true, preserveTimestamps: true });
-    const { good, text } = await run("lake", ["build", ...names], { cwd }), errors = text.split("\n").filter(line => line.startsWith("error: Spec/"));
-    const reasons = errors.length && errors.every(line => line.startsWith(`error: ${names[0].replace(".", "/")}.lean`)) ? errors.slice(0, 3).join("\n") : undefined;
+    const { good, text } = await run("lake", ["build", ...names], { cwd });
+    const reasons = good ? undefined : leanRefusal(names[0], text);
     if (mistake && reasons) writeFileSync(before, reasons);
     return { accepted: good, reasons, text };
 }

@@ -5,6 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { translated } from "./lean.mjs";
+import { leanRefusal } from "./planted/reasons.mjs";
+
+test("a limit or an axiom report is not a refusal of a changed definition", () => {
+    const at = "error: Spec/JpegTableMarkers.lean:197:30: ", guard = at + "Docstring on `#guard_msgs` does not match generated message:";
+    const refused = text => leanRefusal("Spec.JpegTableMarkers", text);
+    assert.equal(refused(at + "maximum recursion depth has been reached\n" + guard), undefined);
+    assert.equal(refused(at + "(deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been reached"), undefined);
+    assert.equal(refused(at + "out of memory"), undefined);
+    assert.equal(refused(guard), undefined);
+    assert.equal(refused("error: Spec/JpegTablesFollowed.lean:15:8: unsolved goals"), undefined);
+    assert.equal(refused(at + "unsolved goals\n" + guard), at + "unsolved goals");
+});
 
 /** The body of the function step() in Lean */
 function step(body, front = "") {

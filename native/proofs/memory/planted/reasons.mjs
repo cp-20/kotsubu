@@ -16,3 +16,12 @@ export const elsewhere = "which is no input";
 export const request = "the plan has room for this request";
 /** Any promise that isn't kept, for mistakes without a reason in the list */
 export const some = / this gives\(\)|this needs\(\)|this (?:keeps|promise)|Check ensures clause of contract|:\d+: /;
+
+/** Only an error in the intended proof counts. A limit can also make #print axioms
+ *  mention an unfinished proof, which gives a second error at #guard_msgs. */
+export function leanRefusal(name, text) {
+    const errors = text.split("\n").filter(line => line.startsWith("error: Spec/"));
+    const here = `error: ${name.replaceAll(".", "/")}.lean:`;
+    if (errors.some(line => !line.startsWith(here) || /maximum recursion depth|heartbeats|timeout|stack overflow|out of memory/i.test(line))) return;
+    return errors.filter(line => !line.includes("#guard_msgs")).slice(0, 3).join("\n") || undefined;
+}
