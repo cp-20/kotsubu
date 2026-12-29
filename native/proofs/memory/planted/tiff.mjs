@@ -6,6 +6,7 @@ const pixels = (what, name, from, to, ...reason) => [what, "tiff-pixels.c", name
 const jpeg = (what, name, from, to, ...reason) => [what, "tiff-jpeg.c", name, from, to, ...reason];
 
 export default [
+    ["an unused fax prefix starts with an unknown code", "tiff-fax.c", "tiff_fax_new", "z->codes = calloc(1, planned_constant(", "z->codes = malloc(planned_constant(", "both tables start with no code"],
     jpeg("a restart interval can be longer than a full strip", "put_old_file", "if (!interval || (units > 0 && interval > units))", "if (!interval)", "the restart interval fits the strip"),
     pixels("the place of the opacity is forgotten", "tiff_pixels_start", "p->alpha = t->alpha ? t->channels + (t->planar ? 0 : t->skip) : 0;", "p->alpha = 0;"),
     pixels("inks are divided by an opacity of 0", "associated_row", "		if (a)\n			associated_pixel", "		if (1)\n			associated_pixel", calls("associated_pixel")),
