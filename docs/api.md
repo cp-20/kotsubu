@@ -55,7 +55,7 @@ All options are optional. The first four are usually enough. An unknown key or v
 | `width` | Integer from 1 to 8192. Maximum display width in pixels. | Unbounded within codec limits |
 | `height` | Integer from 1 to 8192. Maximum display height in pixels. | Unbounded within codec limits |
 | `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"` | `"webp"` |
-| `quality` | Integer from 1 to 100. Applies to WebP, JPEG and AVIF. WebP at 100 is lossless. | `90` |
+| `quality` | Integer from 1 to 100. Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `90` |
 | `effort` | `"fast"`, `"balanced"`, `"small"`. Time against bytes, for about the same look. | `"balanced"` |
 | `colors` | `"auto"`, `"simple"`, `"fine"`. How cleanly thin colored lines and edges are kept, against time and bytes. | `"auto"` |
 | `lossless` | `"auto"`, `true`, `false`. Whether a WebP file keeps the exact pixels. PNG only takes `"auto"` and `true`, all others only `"auto"`. | `"auto"` |
@@ -219,9 +219,13 @@ scan is smaller, so these are baseline files, too. Both report `"jpeg"`, and put
 transparent pictures on white. JPEG always has losses, also at Q100.
 
 In progressive files below Q97, `effort` decides if the last bits of brightness are sent apart.
-This doesn't change the pixels. It makes photos about 1 % smaller, but takes 3 to 5 % more
+These bits don't change the pixels. They make photos about 1 % smaller, but take 3 to 5 % more
 time. `"small"` always does it, `"fast"` never, and `"balanced"` up to 409,600 pixels
 (640 × 640). Screenshots and drawings are often a bit smaller without it.
+
+`"fast"` can also change the pixels. Pictures that get smaller are usually made with a shorter
+filter. With `colors: "fine"`, a JPEG file of the same size as its JPEG source can have slightly
+different colors, if the source has one color for 2 × 2 pixels.
 
 To write JPEG files even faster from Q90 on, also set `colors: "simple"`. At Q90 and widths of
 360 to 1000 pixels, photos then take 15 to 30 % less time and about 10 % fewer bytes, but lose
@@ -241,10 +245,11 @@ pixels that are too bright, an old bug of Java. If this could be a problem, use
 write the pixels:
 
 - With `"fast"`, drawings, icons and photos take about 15 % less time, and screenshots 7 to 10 %.
-  Files are usually 2 to 4 % larger, and up to 25 % if noise repeats itself. Like in all formats,
-  smaller pictures are made with a shorter filter, so they have slightly different pixels.
+  Files are usually 2 to 4 % larger, and up to 25 % if noise repeats itself. Photos and
+  JPEG files that get smaller are usually made with a shorter filter, so they have slightly different pixels.
 - With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No still picture gets a larger
-  file than with `"balanced"`. Only those with up to 256 colors that aren't tiny change.
+  file than with `"balanced"`. Only those with up to 256 colors and more than about 66,000
+  pixels change. With up to 16 colors, it takes about 130,000 pixels, and with up to 4, about 260,000.
 - In animations, `"fast"` takes 8 to 13 % less time, and files are 1 to 4 % larger. With `"small"`, each
   frame gets as much time as a still picture: screen recordings are 1 to 9 % smaller, and take 35 to 100 %
   more time. Small animations like stickers take 2 to 3 times as long, and some 6 times. A few files get
@@ -273,8 +278,8 @@ An animation can have both kinds of frames, unless all have to be lossless. That
 `false`, and all frames can be lossless if that is smaller. Small differences to the frame before can
 be left out, also if a frame itself is stored without losses.
 
-With `effort: "fast"`, the pixels of a lossless file are slightly different, because smaller
-pictures are made with a shorter filter. `"balanced"` and `"small"` give the same ones.
+With `effort: "fast"`, photos and JPEG files that get smaller are usually made with a shorter filter.
+So the pixels of a lossless file can be slightly different. `"balanced"` and `"small"` give the same ones.
 
 With `effort: "small"`, each frame of a lossless animation is searched like a still picture. Screen
 recordings then take 12 % fewer bytes in their own size and 4 to 5 % fewer at a width of 360 pixels, but
@@ -284,6 +289,9 @@ is the fastest already.
 "Without losses" is about the resized pixels with 8 bits for each channel. Resizing
 and a change of the format before that can still lose details. The color of a fully
 transparent pixel isn't kept.
+
+**AVIF.** Only `effort: "fast"` has an effect, and only if the picture gets smaller, because of the
+shorter filter. `"small"` and `colors` change nothing.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,
@@ -295,9 +303,15 @@ and the file larger. `colors` decides that, and how a GIF animation becomes WebP
 | `"simple"` | One color for 2 × 2 pixels, at every quality | Nearly always the fast way, if the animation also gets smaller |
 | `"fine"` | The color of each pixel, at every quality | Keeps thin colored lines better, such as a red frame around a button |
 
-`"fine"` also has an effect on two kinds of still pictures. Photos with very strong colors take
-longer and keep them better. Pictures with few colors usually become lossless WebP files at every
-quality, and not only from Q90 on, unless you set `lossless: false`.
+`"fine"` also has an effect on other pictures that become WebP files:
+
+- Photos with very strong colors take longer and keep them better.
+- For still pictures with up to 64 colors, or 255 in SVG files, Kotsubu also tries a lossless file
+  below Q90. It rarely takes this file if `"auto"` makes a lossy one.
+- Animated WebP and PNG files with up to 64 colors in the first frame usually become lossless in all
+  frames below Q90, too, and not only from Q90 on.
+
+The last two don't happen with `lossless: false`.
 
 **The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
 are different. So the same number doesn't give the same file as another program.
