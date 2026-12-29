@@ -55,6 +55,20 @@ the fastest pictures, and leaves out those that would come close to 10 ms
 there. `bench/local/run/cloud-requests.json` keeps the time of each request.
 The report multiplies its times with the result.
 
+### In other runtimes
+
+```sh
+bash bench/runtimes/run.sh --every=8
+```
+
+The same conversions with the same module in Node.js, Bun, SpiderMonkey,
+Wasmtime, Wasmer, WasmEdge, WAMR and wazero, one after another on one CPU. The
+command downloads their official packages, and also needs Go, CMake, a C
+compiler and GNU time. The results are in `bench/local/runtimes/results.json`.
+wazero and WAMR don't know relaxed SIMD, so they get a module without it, which
+makes the same files. The other runtimes get both. `ONLY="wazero bun"` in front
+of the command only measures these and Node.js.
+
 ## Pictures
 
 The lists have the address, the SHA-256 digest, the title, the author and the
