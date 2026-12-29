@@ -39,6 +39,7 @@ export default [
     ["the last row remains in the sums after a failed opaque group", "resize.c", "resize_areas", "f->total && i < n; i++)", "f->total && i + 1 < n; i++)", inexact, "resize_areas(1, 10, 1, 1, 10, 'last')"],
     ["add_part misses a copy of a translucent row", "resize.c", "resize_group", "add_clear_again(rows, at, weights, sums, w, start, clear);", "add_clear_again(rows, at, weights, sums, w, start, clear - 1);", wrong, "resize_group(3, 80, 8, 0)"],
     ["a repeated translucent row has only one copy", "resize.c", "resize_areas", "kind == TRANSLUCENT ? equal : kind == MASKED", "kind == TRANSLUCENT ? 1 : kind == MASKED", inexact, "resize_areas(4, 4, 1, 2, 2, 'translucent', 'same')"],
+    ["a repeated pixel keeps the zero weight of the first row", "resize.c", "resize_areas", "kind == TRANSLUCENT && next != weight", "kind == TRANSLUCENT && next < weight", inexact, "resize_areas(1, 128, 1, 1, 128, 'thin', 'same')"],
     ["a repeated row keeps the changed columns from the previous line", "repeats.h", "resize_areas", "return memchr(r->all[which], 1, r->chunks) != NULL;", "return 0;", inexact, "resize_areas(64, 4, 8, 2, 2, 'opaque', 'kept same')"],
     ["the comparison always looks at the first row of a group", "repeats.h", "resize_chunk", "rows += stride;", "rows += 0;", wrong, "resize_chunk(2, 35)"],
     ["a partial update reports its changes in the top row", "resize.c", "resize_patch", "return f->changed;", "return (Rect) { f->changed.x, 0, f->changed.w, f->changed.h };", wrong, "resize_patch(16, 6, 8, 2, 8, 3, 8, 3)"],

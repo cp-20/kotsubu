@@ -4893,13 +4893,19 @@ proof("RESIZE", [
         const fixed = hidden.flatMap(x => m.fixed([x]));
         for (const [y, x] of pairs(range(0, newH), range(0, newW))) {
             const pixel = m.read(OUT + 4 * (y * newW + x), 4);
+            // A single visible pixel repeated over the whole image stays exactly the same.
+            // Both sides are bytes. A distance strictly below one proves equality, including after rounding.
+            if (same && w === 1 && stored === 1 && opacity(0, 0)) {
+                for (let c = 0; c < 4; c++) yield new Near(pixel[c], new Real([[1, whole(m.pixels[c])]]), Fraction.of(255, 256));
+                continue;
+            }
             const out = hidden.length ? yield* maskedColors(pixel.map(x => substitute(x, fixed))) : pixel;
             const parts = pairs(sharesOf(x, w, newW), rowsOfArea(y, h, newH)).map(([[j, a], [k, b]]) => {
                 const row = rowOf(k);
                 return [a.mul(b).mul(Fraction.of(opacity(j, row), 255)), 4 * (row * w + j)];
             });
             const alpha = parts.reduce((sum, [share]) => sum.add(share), Fraction.of(0));
-            const rounded = ["translucent", "fade", "rise", "thin"].includes(kind);
+            const rounded = ["translucent", "fade", "rise"].includes(kind);
             const opacityOfPixel = new Near(out[3], new Real([], alpha.mul(255)), rounded ? 0.52 : CLOSE);
             yield opacityOfPixel;
             for (let c = 0; c < 3; c++) {
