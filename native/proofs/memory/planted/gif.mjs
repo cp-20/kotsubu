@@ -82,6 +82,7 @@ export const programs = [
     ["a frame that stays counts for the next one", "frame-sum.h", "Spec.FrameSums", "sum->gone ? rect_join(sum->last, r) : r;", "rect_join(sum->last, r);"],
     ["the sum remembers the place of the first frame", "frame-sum.h", "Spec.FrameSums", "	sum->last = r;\n", ""],
     ["new pixels count without their last part", "marks.h", "Spec.FrameSums", "(end * to + from - 1) / from", "end * to / from"],
+    ["the first partially covered row is skipped", "marks.h", "Spec.FrameSums", "start * to / from", "(start * to + from - 1) / from"],
     ["an image without a column counts with its place", "proofs/memory/gif.h", "Spec.GifCounted", "return across == 0 || down == 0 ? x == 0", "return down == 0 ? x == 0"],
     ["what comes back counts like what stays", "proofs/memory/gif.h", "Spec.GifCounted", "(gone == 0) == (walk.control.after == AFTER_KEEP);", "(gone == 0) == (walk.control.after != AFTER_CLEAR);"],
     ["the place of an image is one column further", "proofs/memory/gif.h", "Spec.GifCounted", "x == (int) WALK_TWO(f, size, i + 1) &&", "x == (int) WALK_TWO(f, size, i + 1) + 1 &&"],

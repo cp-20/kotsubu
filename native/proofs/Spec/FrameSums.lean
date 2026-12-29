@@ -160,6 +160,34 @@ theorem samples_same (any : Followed.Any) (t : Followed.State) {start end_ from_
   generalize start * to / from_ = p at *
   congr 1 <;> (repeat' split) <;> omega
 
+/-- In shrink_update, each new row above the changed rectangle has at least one source row
+    in it. Thus the intersection used for the marks has positive length. -/
+theorem samples_overlap (any : Followed.Any) (t : Followed.State) {top bottom h outH y : Nat}
+    (less : top < bottom) (inside : bottom ≤ h) (room : 1 ≤ outH)
+    (first : (Followed.samplesAbove any t top bottom h outH).start ≤ y)
+    (last : (y : Int) < (Followed.samplesAbove any t top bottom h outH).«end») :
+    let below := Followed.samplesAbove any t y (y + 1 : Nat) outH h
+    let firstRow := if below.start > top then below.start else (top : Int)
+    0 < Followed.between any t 0 below.«end» bottom - firstRow := by
+  have pos : 0 < h := by omega
+  obtain ⟨_, limit, _⟩ := above less inside room
+  simp only [samples_same any t less inside room] at first last
+  have row : y + 1 ≤ outH := by omega
+  have next : y < y + 1 := Nat.lt_succ_self y
+  obtain ⟨one, _, ordered⟩ := above next row pos
+  have low : y * h / outH < bottom := by
+    have selected : y < (bottom * outH + h - 1) / h := by omega
+    rw [Nat.lt_iff_add_one_le, Nat.le_div_iff_mul_le pos, Nat.add_mul, Nat.one_mul] at selected
+    rw [Nat.div_lt_iff_lt_mul room]
+    omega
+  have high : top < ((y + 1) * h + outH - 1) / outH := by
+    have selected : top * outH / h < y + 1 := by omega
+    rw [Nat.div_lt_iff_lt_mul pos] at selected
+    rw [Nat.lt_iff_add_one_le, Nat.le_div_iff_mul_le room, Nat.add_mul, Nat.one_mul]
+    omega
+  simp only [samples_same any t next row pos, Followed.between, decide_eq_true_eq]
+  (repeat' split) <;> omega
+
 theorem count_same (any : Followed.Any) (t : Followed.State) (a canvas p most : Nat) :
     Followed.countPixels any t ((min (most + 1) a : Nat) : Int) canvas p most = ((min (most + 1) (a + min canvas (p + canvas / 16)) : Nat) : Int) := by
   have e : (canvas : Int).tdiv 16 = ((canvas / 16 : Nat) : Int) := rfl
