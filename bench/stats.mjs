@@ -15,6 +15,12 @@ export const rows = [
     { id: "small", name: "Small animations", note: "GIF, WebP, APNG", kinds: ["small", "small-animations"] },
 ];
 
+/** The file formats of the pictures, with what most of them show here */
+export const formats = [
+    { id: "jpeg", name: "JPEG", note: "photos" }, { id: "png", name: "PNG", note: "screenshots" }, { id: "webp", name: "WebP", note: "both" },
+    { id: "avif", name: "AVIF", note: "photos" }, { id: "gif", name: "GIF", note: "recordings" }, { id: "svg", name: "SVG", note: "drawings" },
+];
+
 export const quantile = (values, p) => {
     const all = values.filter(Number.isFinite).sort((a, b) => a - b), at = (all.length - 1) * p, low = Math.floor(at);
     return all.length ? all[low] + (all[Math.ceil(at)] - all[low]) * (at - low) : NaN;
