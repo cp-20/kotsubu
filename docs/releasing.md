@@ -3,6 +3,9 @@
 1. Update the version in `package.json` and `package-lock.json`, then write
    the release notes in [CHANGELOG.md](../CHANGELOG.md).
 2. Rebuild from a clean source tree and run the [full checks](../CONTRIBUTING.md).
+   The workflow that publishes runs all tests again. The proofs don't have to pass:
+   check that [the page about them](correctness.md#which-code-the-proofs-are-about)
+   names the commit that they are about, and the functions that changed since.
    For codec changes, collect a new benchmark and review any regressions.
    Check both entry points, the release report, third-party notices and the
    HEIC source archives.
