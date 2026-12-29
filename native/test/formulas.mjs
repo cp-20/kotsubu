@@ -724,6 +724,56 @@ proof("JPEG", [[1, CLOSE], [2, CLOSE], [4, 0.721], [8, 0.998]], relies("jpeg-pix
     }
 });
 
+/** cos(pi * k / 12) */
+function twelfth(k) {
+    k %= 24;
+    if (k > 12) k = 24 - k;
+    if (k > 6) return twelfth(12 - k).neg();
+    const [six, two] = [root(6), root(2)];
+    return [Fraction.of(1), six.add(two).div(4), root(3).div(2), two.div(2), Fraction.of(1, 2), six.sub(two).div(4), Fraction.of(0)][k];
+}
+
+/** The factors of waves 0 to 6 for six samples. Wave 6 only counts if it folds: then it looks like parts of others. */
+function sixWaves(folds) {
+    const wave = (k, x) => k ? twelfth((2 * x + 1) * k).div(2) : root(Fraction.of(1, 2)).div(2);
+    const folded = x => [[4, 267], [2, 100], [0, 63]].reduce((sum, [k, part]) => sum.sub(wave(k, x).mul(Fraction.of(part, 1000))), Fraction.of(0));
+    return many(7, k => many(6, x => k < 6 ? wave(k, x) : folds ? folded(x) : Fraction.of(0)));
+}
+
+// Blocks with 6 x 6 samples. The first seven rows of a block have the levels, with eight in each. folds: 1 for the columns of the result, 2 for its rows
+const SIX_STRENGTH = 8000, SIX_PLACES = pairs(range(0, 7), range(0, 8));
+function someSixes(count) {
+    const chosen = Object.fromEntries(many(64, i => [`q${i}`, random.one([1, 2, 3, 10, 30, 80])]));
+    for (let b = 0; b < count; b++) {
+        const reach = random.one([SIX_STRENGTH, 1000, 200]) * 0.97, parts = SIX_PLACES.map(() => random.often(30) ? random.real(0, 1) : 0), total = parts.reduce((sum, x) => sum + x, 1e-9);
+        for (const [i, part] of parts.entries()) chosen[`c${64 * b + i}`] = Math.trunc(random.one([-1, 1]) * reach * part / total / chosen[`q${i}`]);
+    }
+    return chosen;
+}
+proof("JPEG", [[0, 1.666], [1, 1.916], [2, 1.763], [3, 2.03]], relies("jpeg-pixels.h", "#define MOST_STRENGTH(n) ((n) < 4 ? 32763 : (n) == 6 ? 8000 : 3800)"), function* jpeg_six(execute, folds, error) {
+    const across = sixWaves(folds & 1), down = sixWaves(folds & 2);
+    const factors = pairs(range(0, 6), range(0, 6)).map(([y, x]) => SIX_PLACES.map(([h, v]) => v > 6 ? Fraction.of(0) : across[h][x].mul(down[v][y])));
+    for (const blocks of range(0, 3)) {
+        const stride = 6 * blocks + 10;
+        const prepare = m => {
+            const levels = samples(m, "c", IN, 64 * blocks, 16), steps = samples(m, "q", ABOVE, 64, 16);
+            m.blocks = many(blocks, b => SIX_PLACES.map((_, i) => signed(levels[64 * b + i]).mul(whole(steps[i]))));
+            m.assumptions = m.blocks.map(block => new Assumption(block.map(x => [Fraction.of(1), x]), SIX_STRENGTH));
+            m.choose = () => someSixes(blocks);
+            // Two more columns behind the last block
+            for (let y = 0; y < 6; y++) m.scratch(OUT + y * stride + 6 * blocks, 2);
+            return [IN, ABOVE, blocks, OUT, stride, folds];
+        };
+        for (const m of execute(prepare)) {
+            for (let y = 0; y < 6; y++) {
+                for (const [x, result] of m.read(OUT + y * stride, 6 * blocks).entries()) {
+                    yield new Near(result, new Real(zip(factors[6 * y + x % 6], m.blocks[Math.floor(x / 6)]), 128), error);
+                }
+            }
+        }
+    }
+});
+
 /** All levels of a valid file with 8 bits have less than 12 bits (F.1.2.1.1 and F.1.2.2.1). */
 const JPEG_LEVEL = 12;
 
@@ -779,6 +829,42 @@ proof("JPEG", [[0, 1], [0, 9], [1, 1], [1, 5], [2, 1], [2, 3], [3, 1], [3, 2]], 
             return pairs([0, 1], [0, 1]).map(([h, half]) => sumOf(most, many(4, k => 4 * (h + (k & 2)) + 2 * half + (k & 1))));
         })).map(x => ZeroExt(32, x));
         yield ULE(a.add(b).mul(13066).add(c.add(d).mul(17072)), 81800000);
+    }
+});
+
+// The same for six samples: then jpeg_six is right about the row.
+proof("JPEG", [[1, 0], [2, 3]], function* jpeg_six_row(execute, across, folds) {
+    const stride = 8 * across + 32;
+    const prepare = m => {
+        m.levels = samples(m, "c", IN, 64 * across, 16, { used: JPEG_LEVEL });
+        m.steps = samples(m, "q", ABOVE, 64, 16);
+        m.strong = null;
+        m.replaced.strong_row = (component, row, out) => m.strong = [row, out];
+        m.choose = () => {
+            const chosen = someSixes(across);
+            if (random.often(50)) chosen[`c${random.some(across) * 64}`] = 2047;
+            if (random.often(50)) chosen[`q${random.one([0, 1, 8, 63])}`] = random.one([1000, 40000]);
+            return chosen;
+        };
+        for (let y = 0; y < 6; y++) {
+            m.scratch(OUT + y * stride + 6 * across, 2);
+            m.scratch(MORE + y * stride, 6 * across + 2);
+        }
+        return [IN, ABOVE, across, OUT, MORE, stride, folds];
+    };
+    for (const m of execute(prepare)) {
+        for (let y = 0; y < 6; y++) yield* zip(...[OUT, MORE].map(out => m.read(out + y * stride, 6 * across)));
+        if (m.strong) {
+            yield* zip(m.strong.map(word), [IN, OUT]);
+            continue;
+        }
+        yield And(m.steps.map(step => step.ge(0)));
+        // Four sums for two columns each, and the largest one of all blocks
+        const levels = m.levels.map(LANES.abs), sums = many(across, b => many(4, pair => Sum(pairs(range(0, 7), [0, 1]).map(([h, i]) => {
+            const at = 8 * h + 2 * pair + i;
+            return extended(levels[64 * b + at], 32, true).mul(signed(m.steps[at]));
+        }))));
+        yield ULE(sums.map(([a, b, c, d]) => a.add(c).add(b.add(d))).reduce(LANES.max_u), SIX_STRENGTH);
     }
 });
 

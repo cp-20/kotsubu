@@ -1659,7 +1659,7 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 /* A component: its rows of blocks are in the memory for coefficients, and those
  * of samples in the other one. */
 #define COMPONENT(r, c) ( \
-	((c).scale >= 0) & ((c).scale <= 3) & ((c).size >= 1) & ((c).size <= 1 << ((c).scale & 3)) & ((c).h >= 1) & ((c).h <= 4) & ((c).v >= 1) & ((c).v <= 4) & \
+	((c).scale >= 0) & ((c).scale <= 3) & SQUARE_FITS(c) & ((c).h >= 1) & ((c).h <= 4) & ((c).v >= 1) & ((c).v <= 4) & \
 	((c).across >= 1) & ((c).across <= (c).stride) & ((c).stride <= MOST_STRIDE) & !((c).stride & 7) & ((c).down <= MOST_STRIDE) & \
 	(ROW_BYTES((c).stride, (c).scale & 3) <= (c).row_bytes) & ((c).row_bytes <= (r)->room) & \
 	((c).width >= 1) & ((uint32_t) (c).width <= SAMPLES_ACROSS(c)) & ((c).height >= 1) & ((c).height <= MOST_SAMPLES) & \
@@ -1676,6 +1676,8 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 #define DOUBLED(r, c) (MCU_WIDTH(c) < MCU_WIDTH((r)->component[0]))
 #define TALL(r, c) (MCU_HEIGHT(c) < MCU_HEIGHT((r)->component[0]))
 /* Its samples across an MCU, and down */
+/* A block has 8 x 8 coefficients for six samples in each direction, too. */
+#define SQUARE_FITS(c) (((c).size == 1 << ((c).scale & 3)) | (((c).size == 6) & ((c).scale == 3)))
 #define MCU_WIDTH(c) ((uint32_t) (c).h << ((c).scale & 3))
 #define MCU_HEIGHT(c) ((uint32_t) (c).v << ((c).scale & 3))
 
@@ -1796,7 +1798,7 @@ STEP void
 strong_row(const Component *c, const uint8_t *row, uint8_t *out)
 PROMISE(
 	needs(object(c, sizeof(*c)))
-	needs((c->scale >= 0) & (c->scale <= 3) & (c->across >= 1) & (c->across <= c->stride) & (c->stride <= MOST_STRIDE) & !(c->stride & 7))
+	needs((c->scale >= 0) & (c->scale <= 3) & SQUARE_FITS(*c) & (c->across >= 1) & (c->across <= c->stride) & (c->stride <= MOST_STRIDE) & !(c->stride & 7))
 	needs(c->sample_stride == SAMPLES_ACROSS(*c) + SLACK)
 	needs(object(row, ROW_BYTES(c->stride, c->scale)) && object(out, c->sample_stride << c->scale))
 	writes(whole(out))
@@ -1830,7 +1832,7 @@ STEP void
 inverse_row(const Component *c, const uint8_t *row, uint8_t *out)
 PROMISE(
 	needs(object(c, sizeof(*c)))
-	needs((c->scale >= 0) & (c->scale <= 3) & (c->across >= 1) & (c->across <= c->stride) & (c->stride <= MOST_STRIDE) & !(c->stride & 7))
+	needs((c->scale >= 0) & (c->scale <= 3) & SQUARE_FITS(*c) & (c->across >= 1) & (c->across <= c->stride) & (c->stride <= MOST_STRIDE) & !(c->stride & 7))
 	needs(c->sample_stride == SAMPLES_ACROSS(*c) + SLACK)
 	needs(object(row, ROW_BYTES(c->stride, c->scale)) && object(out, c->sample_stride << c->scale))
 	writes(whole(out))
@@ -4069,6 +4071,7 @@ INLINE int
 mixes_colors(const JpegReader *r, const Image *img)
 {
 	const Component *const c = &r->component[1];
+	needs(half == 0 || half == 1)
 	return r->components > 1 && (img->resized || (!img->whole_colors && (2 * c->h > r->most_h || 2 * c->v > r->most_v)));
 }
 
@@ -4089,6 +4092,10 @@ PROMISE(
 	int samples = size;
 	if (i && planes) {
 		/* At least one sample for each color of the result. If the last one is
+/* In promises: these sizes are possible. */
+#define SQUARE_OF_ONE(r, i) ((r)->component[i].scale >= 0 && (r)->component[i].scale <= 3 && SQUARE_FITS((r)->component[i]))
+#define SQUARES_OF(r) ((r)->components <= 4 && ((r)->components < 1 || SQUARE_OF_ONE(r, 0)) && ((r)->components < 2 || SQUARE_OF_ONE(r, 1)) && \
+	((r)->components < 3 || SQUARE_OF_ONE(r, 2)) && ((r)->components < 4 || SQUARE_OF_ONE(r, 3)))
 		 * only a part of a sample, it doesn't count as a whole one. */
 		samples = 1;
 		while (samples < 8 && (r->w * h * samples << half < img->width * across || r->h * v * samples << half < img->height * down))
@@ -4098,6 +4105,7 @@ PROMISE(
 			lessens(8 - samples)
 		)
 			samples *= 2;
+	gives(SQUARE_OF_ONE(r, i))
 	}
 	/* Decoding more frequencies of the colors is better than interpolating
 	 * them. */
@@ -4158,7 +4166,7 @@ PROMISE(needs(object(r, sizeof(*r)) && COMPONENTS(r)) writes(r->band))
 static int
 start_plane(JpegReader *r, const Image *img, int i, uint32_t at, int w, int h, int orientation)
 PROMISE(
-	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && i < 3)
+	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && i < 3 && SQUARE_OF_ONE(r, i))
 	needs(object(img, sizeof(*img)) && SIDES(img) && PLANES(img) && at <= PLANES_BYTES(img) && orientation >= 1 && orientation <= 8)
 	needs(orientation >= 5 ? img->width == h && img->height == w : img->width == w && img->height == h)
 	needs(i < 2 || PLANE(r->plane[1]))
@@ -4189,7 +4197,7 @@ PROMISE(
 static int
 start_planes(JpegReader *r, Image *img, int orientation)
 PROMISE(
-	needs(object(r, sizeof(*r)) && FACTORS(r) && r->components != 2 && object(img, sizeof(*img)) && SIDES(img) && orientation >= 1 && orientation <= 8)
+	needs(object(r, sizeof(*r)) && FACTORS(r) && SQUARES_OF(r) && r->components != 2 && object(img, sizeof(*img)) && SIDES(img) && orientation >= 1 && orientation <= 8)
 	needs(NO_PLANES(r))
 	writes(img->width, img->height, pointer(img->planes), PLANES_START(r),
 		r->component[0].room, r->component[1].room, r->component[2].room, heap)
@@ -4246,7 +4254,7 @@ PROMISE(
 static int
 allocate_rows(JpegReader *r)
 PROMISE(
-	needs(object(r, sizeof(*r)) && COMPONENTS(r))
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && SQUARES_OF(r))
 	writes(ALL_PLACES(r), ROWS_START(r), heap)
 	gives(returned ? OWNED(r->coefficients) && OWNED(r->samples) : READER_ROWS(r))
 )

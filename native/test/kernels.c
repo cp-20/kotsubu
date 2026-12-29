@@ -183,6 +183,13 @@ jpeg_reduce(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, i
 		}
 }
 
+/* The same for 6 x 6 samples, which also have a part of the last wave */
+PROVE void
+jpeg_six(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, int stride, int folds)
+{
+	inverse_6(in, quant, blocks, out, stride, folds);
+}
+
 /* For a row of blocks with 1 << scale samples across and down */
 static Component
 component_of(const int16_t *quant, int across, int stride, int scale)
@@ -199,6 +206,17 @@ jpeg_row(const int16_t *in, const int16_t *quant, int across, uint8_t *out, uint
 	const Component c = component_of(quant, across, stride, scale);
 	inverse_row(&c, (const uint8_t *) in, out);
 	jpeg_reduce(in, quant, across, plain, stride, 1 << scale);
+}
+
+/* The same for six samples */
+PROVE void
+jpeg_six_row(const int16_t *in, const int16_t *quant, int across, uint8_t *out, uint8_t *plain, int stride, int folds)
+{
+	Component c = component_of(quant, across, stride, 3);
+	c.size = 6;
+	c.folds = folds;
+	inverse_row(&c, (const uint8_t *) in, out);
+	inverse_6(in, quant, across, plain, stride, folds);
 }
 
 PROVE void

@@ -262,7 +262,8 @@ transpose_6(vec *v)
 }
 
 /* Returns whether some blocks can be too strong, like the others. The blocks have all 64
- * coefficients. This rounds more often than the others, so a sample can be up to 1.25 levels away.
+ * coefficients. This rounds more often than the others, so all errors together can be 1.67 levels, and
+ * up to 2.03 if something folds. No test has found more than 1.25.
  * This writes two more columns behind the last block. */
 STEP int
 inverse_6(const int16_t *in, const int16_t *quant, int blocks, uint8_t *out, size_t stride, int folds)
@@ -292,7 +293,7 @@ PROMISE(
 		v[0] = wasm_i16x8_add(v[0], SPLAT16(6));
 		pass_6(v, folds & FOLD_DOWN);
 		for (int i = 0; i < 6; i += 2)
-		COUNTS(i, 6, whole(out))
+		LOOP(writes(i, whole(out)) keeps(i >= 0 && i <= 6 && i % 2 == 0) lessens(6 - i))
 			store_rows(out + 6 * x + i * stride, stride, samples(wasm_i16x8_shr(v[i], 4), wasm_i16x8_shr(v[i + 1], 4)));
 	}
 	return wasm_v128_any_true(wasm_u32x4_gt(most, wasm_i32x4_const_splat(MOST_STRENGTH(6))));
