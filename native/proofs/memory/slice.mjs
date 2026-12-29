@@ -84,7 +84,7 @@ export function mentioned(text) {
 }
 
 /** The same with members: x.name for both x.name and x->name. sizeof(x) isn't about x, and types like uint32_t aren't places. */
-export function places(text) {
+export function places(text, passes = () => false) {
     const names = new Set(), list = [...words(text)];
     for (let i = 0; i < list.length; i++) {
         if (["sizeof", "__builtin_offsetof"].includes(list[i].word) && list[i + 1]?.word === "(") {
@@ -96,6 +96,7 @@ export function places(text) {
             // (x)->name, too
             const next = (k, sign) => sign.every((s, n) => list[k + n]?.word === s), k = i + 1 + (list[i - 1]?.word === "(" && next(i + 1, [")"]) && (next(i + 2, ["."]) || next(i + 2, ["-", ">"])));
             const member = next(k, ["."]) ? list[k + 1] : next(k, ["-", ">"]) ? list[k + 2] : null;
+            if (!member && list[i - 1]?.word === "(" && [",", ")"].includes(list[i + 1]?.word) && passes(list[i].word, list[i - 2]?.word)) continue;
             names.add(member ? `${list[i].word}.${member.word}` : list[i].word);
         }
     }
@@ -579,8 +580,29 @@ export class Source {
         return { own, through, leading };
     }
 
-    /** What each closed fact is about, see fact_about() in zlib-codes.h */
-    facts() { return new Map(given([...words(this.#text)], word => word === "fact_about").map(list => [list[0].word, places(joined(list.slice(2)))])); }
+    /** What each closed fact is about, see CLOSED() in contracts.h. The flag can be a member.
+     *  All uses matter, including when another promise states just a part of the fact. */
+    facts() {
+        const facts = new Map();
+        for (const list of given([...words(this.#text)], word => word === "fact_about")) {
+            const [flag, ...conditions] = split(list), name = [...places(joined(flag))];
+            if (name.length !== 1) throw new Error(`Expected one flag in CLOSED(): ${joined(flag)}`);
+            if (!facts.has(name[0])) facts.set(name[0], new Set());
+            const about = facts.get(name[0]);
+            for (const place of places(conditions.map(joined).join(" ; "))) about.add(place);
+        }
+        return facts;
+    }
+
+    /** A pointer passed unchanged to another promise doesn't read the whole structure. Keep all member accesses, also those in the
+     *  promise of the callee. Only use this when both names match and we know the parameter is a pointer. */
+    seen(name, callees, facts) {
+        const text = [this.body(name), ...[name, ...callees].map(f => ["requires", "ensures"].map(c => this.promise(f, `__CPROVER_${c}`)).join(" "))].join(" ");
+        const owner = new Set([...facts.keys()].filter(x => x.includes(".")).map(x => x.split(".")[0]));
+        if (!owner.size) return places(text);
+        const first = new Map(callees.map(f => [f, this.#parameters(f)?.[0]])), pointers = this.#pointees(name);
+        return places(text, (p, call) => owner.has(p) && pointers.has(p) && (call === "__CPROVER_is_fresh" || first.get(call) === p));
+    }
 
     /** What the facts in a promise are about that only have a name here, and not in the same file with other options. That is what their pointers lead to. Other
      *  arguments and indices only choose a fact: after another number is in them, it's another one. */

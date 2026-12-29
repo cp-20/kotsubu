@@ -193,6 +193,32 @@ test("a function that writes several members of a structure writes those between
     assert.equal(writes("__CPROVER_object_whole(q), __CPROVER_object_upto(q, n)"), "q");
 });
 
+test("a flag in a structure stands for every condition behind that flag", () => {
+    const source = new Source(`# 1 "x.c"
+void f(Item *p, Item *other) {
+    fact_about((p)->ready, p->n > 0);
+    fact_about(p->ready, (p)->bytes[p->n] == 0);
+    fact_about(other->ready, other->n > 0);
+}
+`);
+    assert.deepEqual(source.facts(), new Map([
+        ["p.ready", new Set(["p.n", "p.bytes"])],
+        ["other.ready", new Set(["other.n"])],
+    ]));
+});
+
+test("only the bare address passed under the same name can hide a private member", () => {
+    const seen = code => new Source(`# 1 "x.c"
+void pass(Item *p) __CPROVER_requires(p->ready) { }
+void other(Item *q) { }
+void f(Item *p) __CPROVER_requires(__CPROVER_is_fresh(p, sizeof(Item))) { ${code} }
+`).seen("f", ["pass", "other"], new Map([["p.ready", new Set(["p.n"])]]));
+    assert.ok(!seen("pass(p);").has("p"));
+    assert.ok(seen("pass(p);").has("p.ready"));
+    assert.ok(seen("pass(p); use(p->data);").has("p.data"));
+    for (const code of ["use(p);", "copy = *p;", "other(p);", "pass(p + 1);", "q = p;"]) assert.ok(seen(code).has("p"), code);
+});
+
 test("a new local structure can begin without the closed fact that later calls need", () => {
     const changed = (code, fact = "ready") => new Source(`# 1 "x.c"\ntypedef struct { int n; } Item;\n_Bool ready, other;\nvoid f(Item *p) { ${code} }\n`).changed("f", () => false, fact);
     const start = "Item d = { .n = 1 }; ready = 0;";
