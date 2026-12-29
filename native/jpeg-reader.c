@@ -3239,21 +3239,55 @@ PROMISE(
 	return status;
 }
 
+/* FF 00 belongs to the data, FF FF is fill, and restart markers stay in the scan.
+ * Any other marker, including DQT, must be returned before the search can pass it. */
+anything(any_jpeg_marker);
+#define ENDS_SCAN(b) ((b) != 0 && (b) != 0xff && ((b) < 0xd0 || (b) > 0xd7))
+#define NOT_PASSED(data, start, pos, size) ((uint32_t) any_jpeg_marker < (start) || (uint32_t) any_jpeg_marker >= (pos) || \
+	(size) - (uint32_t) any_jpeg_marker < 2 || (data)[(uint32_t) any_jpeg_marker] != 0xff || !ENDS_SCAN((data)[(uint32_t) any_jpeg_marker + 1]))
+
+#ifdef CBMC
+/* The two loads overlap. For each we need just the bytes of the marker in
+ * question. Check that fact on the actual load once for any starting point. */
+#define MARK_BYTE(i) ((i) < (size_t) moved(p, data) || (i) - (size_t) moved(p, data) >= 16 || \
+	returned.b[(i) - (size_t) moved(p, data)] == data[i])
+/* Proof: bytewise */
+static vec
+jpeg_marker_load(const uint8_t *data, size_t size, const uint8_t *p)
+PROMISE(
+	needs(object(data, size) && size >= 16 && within(data, p, data + (size - 16)))
+	writes()
+	gives(MARK_BYTE((uint32_t) any_jpeg_marker))
+	gives((uint32_t) any_jpeg_marker >= size || MARK_BYTE((uint32_t) any_jpeg_marker + 1))
+)
+{
+	remember(p, data);
+	return wasm_v128_load(p);
+}
+#undef MARK_BYTE
+#define wasm_v128_load(p) jpeg_marker_load(data, size, p)
+#endif
+
 /* The next marker behind the data of a scan, or the end if there is none. This also
  * passes restart markers, and bytes between two segments that mean nothing.
- * Proof: any-loads */
+ * Proof: separate */
 STEP size_t
 skip_scan(const uint8_t *data, size_t pos, size_t size)
-PROMISE(needs(object(data, size) && pos <= size) writes() gives(returned >= pos && returned <= size))
+PROMISE(
+	needs(object(data, size) && pos <= size)
+	writes()
+	gives(returned >= pos && returned <= size && NOT_PASSED(data, pos, returned, size))
+	gives(returned == size || (data[returned] == 0xff && (size - returned == 1 || ENDS_SCAN(data[returned + 1]))))
+)
 {
 	const vec ones = SPLAT8(-1);
 	/* Where there is 0xff and no zero behind it. A zero there belongs to the data. */
 #define MARKS_AT(p) wasm_v128_andnot(wasm_i8x16_eq(wasm_v128_load(p), ones), wasm_i8x16_eq(wasm_v128_load((p) + 1), wasm_i8x16_const_splat(0)))
 	while (pos < size)
-	LOOP(writes(pos) keeps(pos >= entered(pos) && pos <= size) lessens(size - pos))
+	LOOP(writes(pos) keeps(pos >= entered(pos) && pos <= size && NOT_PASSED(data, entered(pos), pos, size)) lessens(size - pos))
 	{
 		while (size - pos > 64)
-		LOOP(writes(pos) keeps(pos >= entered(pos) && pos < size) lessens(size - pos))
+		LOOP(writes(pos) keeps(pos >= entered(pos) && pos < size && NOT_PASSED(data, entered(pos), pos, size)) lessens(size - pos))
 		{
 			const vec a = MARKS_AT(data + pos), b = MARKS_AT(data + pos + 16), c = MARKS_AT(data + pos + 32), d = MARKS_AT(data + pos + 48);
 			if (wasm_v128_any_true(wasm_v128_or(wasm_v128_or(a, b), wasm_v128_or(c, d)))) {
@@ -3276,6 +3310,10 @@ PROMISE(needs(object(data, size) && pos <= size) writes() gives(returned >= pos 
 	}
 	return pos;
 }
+
+#ifdef CBMC
+#undef wasm_v128_load
+#endif
 
 /* ---- Segments ---- */
 

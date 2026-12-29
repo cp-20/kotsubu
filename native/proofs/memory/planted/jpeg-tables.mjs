@@ -2,6 +2,12 @@
 import { calls, gives, keeps, value, writes } from "./reasons.mjs";
 
 export default [
+    // The search inside a scan
+    ["the marker load repeats its first byte", "jpeg-reader.c", "jpeg_marker_load", "remember(p, data);\n\treturn wasm_v128_load(p);", "remember(p, data);\n\treturn wasm_i8x16_splat((int8_t) *p);", gives],
+    ["a marker in the second group of sixteen bytes is skipped", "jpeg-reader.c", "skip_scan", "b = MARKS_AT(data + pos + 16)", "b = MARKS_AT(data + pos + 32)", value],
+    ["a quantization marker is taken for scan data", "jpeg-reader.c", "skip_scan", "(data[pos + 1] & 0xf8) != 0xd0 && data[pos + 1] != 0xff", "(data[pos + 1] & 0xf8) != 0xd0 && data[pos + 1] != 0xff && data[pos + 1] != 0xdb", value],
+    ["a restart marker ends the search for a table", "jpeg-reader.c", "skip_scan", "(data[pos + 1] & 0xf8) != 0xd0 && data[pos + 1] != 0xff", "data[pos + 1] != 0xff", gives],
+
     ["a single table of eight-bit steps is ignored", "jpeg-reader.c", "read_contents", "case 0xdb:\n\t\treturn read_quantization(r, data, n);", "case 0xdb:\n\t\treturn n == 65 ? 0 : read_quantization(r, data, n);", gives],
 
     // The table and the scan header
