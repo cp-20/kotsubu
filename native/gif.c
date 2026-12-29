@@ -5,7 +5,10 @@
 #include "gif-planes.h"
 #include "shrink.h"
 /* For the promises in codec.h */
-#define PALETTE_VARIABLES , PLANES_VARIABLES, whole(shrink_palette) SCAN_VARIABLES, refusals
+#ifdef CBMC
+static _Bool progress_ready;
+#endif
+#define PALETTE_VARIABLES , PLANES_VARIABLES, whole(shrink_palette) SCAN_VARIABLES, refusals, progress_ready
 #define GIF_REFUSES(img, status) REFUSES(status)
 #include "bytes.h"
 #include "contracts.h"
@@ -284,7 +287,7 @@ scan_gif(Image *img, GifScan *s)
 PROMISE(
 	needs(object(img, sizeof(Image)) && GIF_FILE(img) && object(s, sizeof(GifScan)) && SCAN(s))
 	needs(SCANNED(s) && s->pos == 0 && !s->gone && UPRIGHT(img))
-	writes(*s, img->source_w, img->source_h, img->width, img->height, img->resized SCAN_VARIABLES)
+	writes(*s, img->source_w, img->source_h, img->width, img->height, img->resized SCAN_VARIABLES ALSO(progress_ready))
 	gives(SCAN(s) && (returned || (SCAN_OF(img, s) && s->pos != 0)))
 	gives(SCANNED(s) && (s->pos == 0 || SCAN_OF(img, s)) && WALK_FILE(img->src, img->len))
 	gives(returned || (img->source_w == (int) WALK_TWO(img->src, img->len, 6) && img->source_h == (int) WALK_TWO(img->src, img->len, 8)))
@@ -374,20 +377,29 @@ typedef struct {
 /* The last line has nothing for the other size only if change_to_planes() has failed. */
 #define SAME_SIZE(img) ((img)->width == (img)->source_w && (img)->height == (img)->source_h)
 
-/* Loops and other callers can't say all of this. The functions that work on an
- * animation have two parts. First, this one tells the proof what the last call
- * has left behind. In the end, check_progress() proves the same again. Between
- * them, others only read the numbers.
- * Proof: trusted */
+/* A conversion has just one GifProgress. At the start and after each step, check_progress()
+ * proves all of PROGRESS. A step gets those same conditions and has to prove them again,
+ * including on failure. The loop only passes this fact from one step to the next. */
+#define AND_PROGRESS(x) && (x)
+#ifdef CLOSED_TABLES
+#define NEXT_PROGRESS(img, d) needs(CLOSED(progress_ready, 1 PROGRESS(AND_PROGRESS, img, d))) gives(progress_ready)
+#define INSIDE_PROGRESS(...)
+#else
+#define NEXT_PROGRESS(img, d) PROGRESS(needs, img, d) gives(progress_ready)
+#define INSIDE_PROGRESS(...) __VA_ARGS__
+#endif
+
 static inline void
 open_progress(const Image *img, GifProgress *d)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(d, sizeof(GifProgress)))
-	writes(pointer(d->gif), pointer(d->shrink), pointer(d->frame), pointer(d->planes), pointer(d->movie) SCAN_VARIABLES)
-	PROGRESS(gives, img, d)
+	PROGRESS(needs, img, d)
+	writes(progress_ready)
+	gives(!progress_ready)
 )
 {
 	(void) img, (void) d;
+	only_proof(progress_ready = 0;)
 }
 
 static inline void
@@ -395,19 +407,30 @@ check_progress(const Image *img, const GifProgress *d)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(d, sizeof(GifProgress)))
 	PROGRESS(needs, img, d)
-	writes()
+	writes(progress_ready)
+	gives(progress_ready)
 )
 {
 	(void) img, (void) d;
+	only_proof(progress_ready = 1;)
 }
+
+#define RELEASE_SHRINK(d) frees((d)->frame; (d)->shrink != NULL: (d)->shrink, (d)->shrink->rows, (d)->shrink->columns, (d)->shrink->sums, (d)->shrink->marks)
 
 /* Free everything except for the scan. Then the frames can be read again, with pixels. */
 static void
 close_gif(const Image *img, GifProgress *d)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(d, sizeof(GifProgress)))
-	writes(*d, heap SCAN_VARIABLES)
-	gives(d->scan.pos == before(d->scan.pos) && d->pixels)
+	NEXT_PROGRESS(img, d)
+	writes(*d, heap SCAN_VARIABLES, progress_ready ALSO(pointer(d->movie)))
+	INSIDE_PROGRESS(
+		writes(IF_ANY(d->movie))
+		frees(d->movie; d->gif != NULL: d->gif, d->gif->indices, d->gif->line, d->gif->marks, d->gif->canvas, d->gif->saved)
+		frees(d->planes != NULL: d->planes, d->planes->y, d->planes->marks, d->planes->below, d->planes->rows, d->planes->units, d->planes->spans, d->planes->sums)
+		RELEASE_SHRINK(d)
+	)
+	gives(d->scan.pos == before(d->scan.pos) && d->pixels && missing(d->movie))
 )
 {
 	open_progress(img, d);
@@ -425,12 +448,12 @@ PROMISE(
 }
 
 /* In promises: what a new frame changes */
-#define READS_FRAME(d) (d)->index, pointer((d)->gif), pointer((d)->shrink), pointer((d)->frame), pointer((d)->planes), pointer((d)->movie), heap SCAN_VARIABLES
+#define READS_FRAME(d) (d)->index, pointer((d)->gif), pointer((d)->shrink), pointer((d)->frame), pointer((d)->planes), pointer((d)->movie), heap SCAN_VARIABLES, progress_ready
 #define NEW_FRAME(img, d) (d)->pixels, (d)->video, (d)->begun, pointer((img)->frame), READS_FRAME(d) PALETTE_VARIABLES
 
 /* Each step for a new frame begins like the last one ended. */
 #define NEEDS_PIXELS(img, d) (!(img)->careful || (d)->pixels)
-#define PROGRESS_NEEDS(img, d) needs(object(img, sizeof(Image)) && SOURCE(img) && (img)->frame == NULL && object(d, sizeof(GifProgress)) && (d)->scan.pos != 0 && NEEDS_PIXELS(img, d))
+#define PROGRESS_NEEDS(img, d) needs(object(img, sizeof(Image)) && SOURCE(img) && (img)->frame == NULL && object(d, sizeof(GifProgress)) && (d)->scan.pos != 0 && NEEDS_PIXELS(img, d)) NEXT_PROGRESS(img, d)
 
 static int
 read_next(const Image *img, GifProgress *d, GifFrame *frame)
@@ -438,6 +461,11 @@ PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(GIF_FILE(img) && object(frame, sizeof(GifFrame)) && d->index < d->scan.count)
 	writes(READS_FRAME(d), *frame)
+	INSIDE_PROGRESS(
+		writes(d->gif != NULL: whole(d->gif), whole(d->gif->indices); d->gif && d->gif->line: whole(d->gif->line); d->gif && d->gif->marks: whole(d->gif->marks))
+		writes(d->gif && d->gif->canvas: whole(d->gif->canvas); d->gif && d->gif->saved: whole(d->gif->saved))
+		frees(d->gif != NULL: d->gif->canvas, d->gif->saved)
+	)
 	gives(returned || (d->index == before(d->index) + 1 && IN_CANVAS(frame->changed, img->source_w, img->source_h)))
 	gives(returned != 413 || heap_can_fail)
 )
@@ -547,6 +575,7 @@ PROMISE(
 	ADDS_FRAME(img, d, frame)
 	needs(d->video)
 	writes(READS_FRAME(d) PALETTE_VARIABLES)
+	INSIDE_PROGRESS(writes(whole(d->movie), whole(d->planes->y), whole(d->planes->marks); IF_ANY(d->planes->sums)))
 	gives(d->index == before(d->index))
 	gives(REFUSES(returned))
 )
@@ -569,6 +598,7 @@ PROMISE(
 	ADDS_FRAME(img, d, frame)
 	needs(!d->video)
 	writes(READS_FRAME(d), pointer(img->frame), whole(shrink_palette), refusals)
+	INSIDE_PROGRESS(writes(whole(d->movie); d->shrink != NULL: whole(d->frame), whole(d->shrink->marks); d->shrink && d->shrink->sums: whole(d->shrink->sums)))
 	gives(d->index == before(d->index) && missing(img->frame))
 	gives(REFUSES(returned))
 )
@@ -625,6 +655,7 @@ PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(object(config, sizeof(Settings)) && d->index > 0 && d->begun)
 	writes(NEW_FRAME(img, d))
+	INSIDE_PROGRESS(writes(whole(d->gif), whole(d->movie)) RELEASE_SHRINK(d))
 	gives(d->index == before(d->index) && d->begun && missing(img->frame) && NEEDS_PIXELS(img, d))
 	gives(refusals == before(refusals) && (returned != 413 || heap_can_fail))
 )
@@ -667,6 +698,7 @@ PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(object(losses, sizeof(int)) && d->index > 0 && d->begun)
 	writes(READS_FRAME(d), *losses, refusals)
+	INSIDE_PROGRESS(writes(whole(d->movie)))
 	gives(d->index == before(d->index))
 	gives(REFUSES(returned))
 )
@@ -678,7 +710,7 @@ PROMISE(
 	return status;
 }
 
-/* Add all frames. */
+/* Add all frames. Proof: closed-tables */
 static int
 add_frames(Image *img, GifProgress *d, const Settings *config)
 PROMISE(
@@ -690,7 +722,7 @@ PROMISE(
 )
 {
 	while (d->index < d->scan.count)
-	LOOP(writes(NEW_FRAME(img, d)) keeps(img->frame == NULL && NEEDS_PIXELS(img, d) && refusals == entered(refusals)) lessens(d->scan.count - d->index))
+	LOOP(writes(NEW_FRAME(img, d)) keeps(progress_ready && img->frame == NULL && NEEDS_PIXELS(img, d) && refusals == entered(refusals)) lessens(d->scan.count - d->index))
 	{
 		GifFrame frame;
 		int status = read_next(img, d, &frame);
@@ -713,7 +745,9 @@ static int
 finish_gif(const Image *img, GifProgress *d, Output *out)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(d, sizeof(GifProgress)) && object(out, sizeof(Output)))
-	writes(pointer(d->gif), pointer(d->shrink), pointer(d->frame), pointer(d->planes), pointer(d->movie), *out, heap SCAN_VARIABLES, refusals)
+	NEXT_PROGRESS(img, d)
+	writes(pointer(d->gif), pointer(d->shrink), pointer(d->frame), pointer(d->planes), pointer(d->movie), *out, heap SCAN_VARIABLES, refusals, progress_ready)
+	INSIDE_PROGRESS(writes(IF_ANY(d->movie)))
 	gives(REFUSES(returned))
 )
 {
@@ -833,7 +867,7 @@ static int
 still_frame(Image *img)
 PROMISE(
 	needs(object(img, sizeof(Image)) && GIF_FILE(img) && SOURCE(img) && UPRIGHT(img) && img->frame == NULL && img->filter == NULL && img->scratch == NULL)
-	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap)
+	writes(img->kernel, img->width, img->height, pointer(img->frame), pointer(img->filter), pointer(img->scratch), heap ALSO(progress_ready))
 	gives(returned != 413 || heap_can_fail)
 	gives(ANY_FILTER(img->filter))
 	gives(img->scratch == NULL || object(img->scratch, 1))
@@ -968,6 +1002,7 @@ read_first_frame(Image *img)
 	return status;
 }
 
+/* Proof: closed-tables */
 int
 convert_gif(Image *img, const Settings *config, Output *out)
 {
@@ -983,6 +1018,7 @@ convert_gif(Image *img, const Settings *config, Output *out)
 		return 409;
 	const int way = scan.transparent ? AS_PIXELS : choose_way(img, config);
 	GifProgress d = { .scan = scan, .pixels = way != AS_PLANES, .asks = way == AS_FIRST ? frames_to_ask(&scan, config) : 0 };
+	only_proof(progress_ready = 0;)
 	check_progress(img, &d);
 	status = add_frames(img, &d, config);
 	if (status == GIF_OTHER && !d.pixels) {
