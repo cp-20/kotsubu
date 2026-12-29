@@ -1,4 +1,3 @@
-complete/avif.c: av_close av_finish av_next av_open av_pixels av_push av_writer av_writer_close open_reader orient padded status_of
 only compiled: copy_behind (zlib-reader.c) dot_of_bytes (simd.h)
 trusted: fits_memory piece_at pieces_left source_at
 formulas.mjs: end_at (vp8/levels.c) four_ends (vp8/levels.c) keep_chances (vp8/levels.c) make_large (vp8/levels.c) make_small (vp8/levels.c) read_token (vp8/levels.c)
