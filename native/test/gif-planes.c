@@ -205,11 +205,11 @@ some_rect(int w, int h)
 }
 
 static void
-check(const Sizes *s, int grid)
+check(const Sizes *s)
 {
 	char name[200];
 	const int w = s->w, h = s->h, out_w = s->out_w, out_h = s->out_h, words = MARK_WORDS(w);
-	snprintf(name, sizeof(name), "%dx%d to %dx%d%s", w, h, out_w, out_h, grid ? ", grid" : "");
+	snprintf(name, sizeof(name), "%dx%d to %dx%d", w, h, out_w, out_h);
 	uint8_t *const canvas = calloc(w * h + 16, 1);
 	uint32_t *const pixels = malloc(4 * (size_t) w * h + 32);
 	uint16_t *const marks = malloc(2 * words * h), *const all = malloc(2 * words * h);
@@ -226,7 +226,7 @@ check(const Sizes *s, int grid)
 	/* These weights of rows are the worst ones to round, see some_sizes(). */
 	const int worst = h == 507 && out_h == 8;
 	const unsigned count = worst || some(2) ? PALETTE : 1 + some(12);
-	Planes *const p = planes_new(w, h, out_w, out_h, grid), *const less = planes_new(w, h, out_w, out_h, grid);
+	Planes *const p = planes_new(w, h, out_w, out_h), *const less = planes_new(w, h, out_w, out_h);
 	planes_slack(less, step);
 	for (int frame = 0; frame < 5; frame++) {
 		const Rect r = frame ? some_rect(w, h) : (Rect) { 0, 0, w, h };
@@ -250,7 +250,7 @@ check(const Sizes *s, int grid)
 		check_changes(name, changed, planes_marks(p), before, now, out_w, out_h);
 		if (!frame)
 			check_flat(name, v, out_w, out_h);
-		Planes *const other = planes_new(w, h, out_w, out_h, grid);
+		Planes *const other = planes_new(w, h, out_w, out_h);
 		planes_update(other, canvas, palette, (Rect) { 0, 0, w, h }, all);
 		uint32_t *const whole = pixels_of(planes_view(other), out_w, out_h);
 		if (memcmp(now, whole, 4 * (size_t) out_w * out_h))
@@ -313,9 +313,9 @@ some_sizes(void)
 
 /* The weights of rows are whole numbers. */
 static void
-row_weights(const Sizes *s, int points)
+row_weights(const Sizes *s)
 {
-	const Areas a = areas_axis(s->h, s->out_h, points, 254);
+	const Areas a = areas_axis(s->h, s->out_h, 254);
 	for (int k = 0; k < s->out_h; k++) {
 		double *const w = s->down + k * s->h;
 		int sum = 0;
@@ -329,14 +329,14 @@ row_weights(const Sizes *s, int points)
 /* Do the terms of these columns have the weights of areas.h? All reductions to 4/9 or more have the
  * shared ones, which take less time. */
 static void
-check_terms(int w, int out_w, int grid)
+check_terms(int w, int out_w)
 {
-	Planes *const p = planes_new(w, 1, out_w, 1, grid);
-	const Areas a = areas_axis(w, out_w, grid, 1 << 14);
+	Planes *const p = planes_new(w, 1, out_w, 1);
+	const Areas a = areas_axis(w, out_w, 1 << 14);
 	const int shared = p->by_four, pixels = shared ? 4 : 2, lanes = 8 / pixels, terms = shared ? 2 : p->terms;
 	int *const found = calloc(w + 8, sizeof(int));
 	if (4 * w <= 9 * out_w && !shared)
-		fail("%d to %d columns%s: the terms aren't shared", w, out_w, grid ? ", grid" : "");
+		fail("%d to %d columns: the terms aren't shared", w, out_w);
 	for (int i = 0; i < PLANES_BLOCK * p->blocks; i++) {
 		const Window span = p->spans[i / PLANES_BLOCK];
 		const int at = smaller(i, out_w - 1);
@@ -355,7 +355,7 @@ check_terms(int w, int out_w, int grid)
 			const int want = x < w ? areas_weight(&a, at, x, sum) : 0;
 			sum += want;
 			if (found[x] != want)
-				fail("%d to %d columns%s: column %d takes %d of column %d, not %d", w, out_w, grid ? ", grid" : "", i, found[x], x, want);
+				fail("%d to %d columns: column %d takes %d of column %d, not %d", w, out_w, i, found[x], x, want);
 		}
 	}
 	free(found);
@@ -364,16 +364,14 @@ check_terms(int w, int out_w, int grid)
 
 /* An animation with these sizes */
 static void
-check_sizes(Sizes s, int grid)
+check_sizes(Sizes s)
 {
 	s.across = malloc((size_t) s.w * s.out_w * sizeof(double));
 	s.down = malloc((size_t) s.h * s.out_h * sizeof(double));
-	/* An average of very many rows is replaced. */
-	const int points = grid || s.h > 64 * s.out_h;
 	for (int k = 0; k < s.out_w; k++)
-		area_weights(s.across + k * s.w, s.w, s.out_w, points, k);
-	row_weights(&s, points);
-	check(&s, points);
+		area_weights(s.across + k * s.w, s.w, s.out_w, 0, k);
+	row_weights(&s);
+	check(&s);
 	free(s.across);
 	free(s.down);
 }
@@ -384,20 +382,19 @@ main(int argc, char **argv)
 	const int n = rounds(argc, argv, 300);
 	for (int out_w = 1; out_w <= 40; out_w++)
 		for (int w = out_w + 1; w <= 3 * out_w + 1; w++)
-			for (int grid = 0; grid < 2; grid++)
-				check_terms(w, out_w, grid);
+			check_terms(w, out_w);
 	for (int i = 0; i < n; i++) {
 		const int out_w = 1 + some(700);
-		check_terms(out_w + 1 + some(some(2) ? 5 * out_w / 4 : 3 * out_w), out_w, some(2));
+		check_terms(out_w + 1 + some(some(2) ? 5 * out_w / 4 : 3 * out_w), out_w);
 	}
 	for (int i = 0; i < n; i++) {
 		const Sizes s = some_sizes();
-		check_sizes(s, some(2));
+		check_sizes(s);
 	}
 	/* Exactly half the width, with and without a complete last block, and with one alone */
-	check_sizes((Sizes) { .w = 720, .h = 405, .out_w = 360, .out_h = 203 }, 0);
-	check_sizes((Sizes) { .w = 750, .h = 422, .out_w = 375, .out_h = 211 }, 1);
-	check_sizes((Sizes) { .w = 16, .h = 9, .out_w = 8, .out_h = 5 }, 0);
+	check_sizes((Sizes) { .w = 720, .h = 405, .out_w = 360, .out_h = 203 });
+	check_sizes((Sizes) { .w = 750, .h = 422, .out_w = 375, .out_h = 211 });
+	check_sizes((Sizes) { .w = 16, .h = 9, .out_w = 8, .out_h = 5 });
 	/* A few animations can be unusual, or have the same error everywhere. In 300 of them, that doesn't change the mean much. */
 	if (n >= 300 && (root_mean_square(&light) > 0.34 || root_mean_square(&tint) > 0.3))
 		fail("too many small errors");

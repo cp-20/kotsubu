@@ -350,7 +350,7 @@ export const properties = {
             if (tooLarge(file)) return;
             const wanted = await other(file, true), result = engine.convert(file, options), found = readPng(result.data).frames[0];
             insist(found.w === result.width && found.h === result.height && found.w <= w && found.h <= h, `the result has ${found.w} × ${found.h} pixels`);
-            const why = wanted && await lightWrong(found, { w, h, pixels: wanted }, file, { grid: source.kind === "gif", half: hasHalf(source) });
+            const why = wanted && await lightWrong(found, { w, h, pixels: wanted }, file, { half: hasHalf(source) });
             insist(!why, why);
         },
     },
@@ -401,7 +401,7 @@ export const properties = {
                     // Programs round differently if faint pixels lie over others.
                     if (keepsAll(how) && (how.kind === "gif" || !clear)) same(seen(screen), seen(wanted), w, what);
                     else close(screen, wanted, w, true, what, 5);
-                } else { const why = await lightWrong({ w: result.width, h: result.height, pixels: screen }, { w, h, pixels: wanted }, Buffer.alloc(20), { grid: how.kind === "gif", half: hasHalf(how) }); insist(!why, `${what}: ${why}`); }
+                } else { const why = await lightWrong({ w: result.width, h: result.height, pixels: screen }, { w, h, pixels: wanted }, Buffer.alloc(20), { half: hasHalf(how) }); insist(!why, `${what}: ${why}`); }
             }
         },
     },

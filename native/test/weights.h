@@ -1,6 +1,7 @@
 /* The kernels of the resizers by their definition, in floating point: the
  * weights of all source samples for a new one */
 #pragma once
+#include "../areas.h"
 #include "check.h"
 
 static inline double
@@ -58,26 +59,19 @@ usual_block(int from, int to)
 	return from % 2 && most % 2 == 0 ? most - 1 : most;
 }
 
-/* The average for new sample i. grid: take only the samples below the centers
- * of both halves if the reduction is larger than two. A center between two
- * samples takes half of each. */
+/* The average for new sample i. If there are more than AREA_ROWS rows for each new one, so many of them stand for all: those
+ * below the centers of equal parts. A center between two rows takes the second one. */
 static inline void
-area_weights(double *w, int from, int to, int grid, int i)
+area_weights(double *w, int from, int to, int rows, int i)
 {
 	const double step = (double) from / to, start = i * step, end = start + step;
 	memset(w, 0, from * sizeof(*w));
 	for (int j = floor(start + 1e-9); j < ceil(end - 1e-9); j++) {
-		if (!grid || from <= 2 * to) {
+		if (!rows || from <= AREA_ROWS * to)
 			w[j] = (fmin(end, j + 1) - fmax(start, j)) / step;
-			continue;
-		}
-		for (int k = 1; k < 4; k += 2) {
-			const double at = start + step * k / 4;
-			if (fabs(at - round(at)) < 1e-9)
-				w[j] += j == lround(at) || j == lround(at) - 1 ? 0.25 : 0;
-			else
-				w[j] += j == floor(at) ? 0.5 : 0;
-		}
+		else
+			for (int k = 0; k < AREA_ROWS; k++)
+				w[j] += j == floor(start + step * (k + 0.5) / AREA_ROWS + 1e-9) ? 1. / AREA_ROWS : 0;
 	}
 }
 

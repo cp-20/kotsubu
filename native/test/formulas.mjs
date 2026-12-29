@@ -4360,23 +4360,22 @@ function someWeights(count, total) {
 const namedValues = (name, values) => Object.fromEntries(values.map((value, i) => [`${name}${i}`, value]));
 
 // Sums of columns, divided by all weights. These are not negative, and have the same sum for each new pixel. Each sum of rows
-// is at most 255 times their weights if all of them were opaque. If a new pixel only takes some points of the source, the code
-// gets the sum of weights in another way. In rows with transparent pixels, no sum of colors is larger than that of alpha:
+// is at most 255 times their weights if all of them were opaque. In rows with transparent pixels, no sum of colors is larger than that of alpha:
 // resize_add_clear shows it for translucent pixels, and all others add at most 255 times a weight where alpha adds just that.
 // Each translucent row can add 1 too much to alpha, and nothing is clipped. From 255.5 on, alpha would become 256, which has no
 // place in its byte. check_alpha() in weights.c shows for all heights that there are not so many rows.
 const MOST_ALPHA = Fraction.of(255.375);
-proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat()),
+proof("RESIZE", pairs([0, 1], [1, 2, 3, 4, 5]),
     relies("resize.c", "COLUMNS_MOST = 1 << 14, OPAQUE_MOST = 257, CLEAR_MOST = 254"),
     relies("test/weights.c", "if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))"),
     relies("test/weights.c", "3 * (long) sum < 8 * (long) most_rows"),
     relies("test/weights.c", "if ((p[k].weight[0] || p[k].weight[1]) && p[k].offset != p->offset + 2 * k)"),
-    function* resize_finish(execute, clear, each, points) {
+    function* resize_finish(execute, clear, each) {
         const w = 12;
         // Each four pixels double the number of ways if they can all be transparent. So the first ones always are, if there are more.
-        for (const [start, end, empty] of [[0, 0, 0], [8, 11, 0], clear && (each > 1 || points) ? [0, 7, 2 * each + 6] : [0, 7, 0]]) {
+        for (const [start, end, empty] of [[0, 0, 0], [8, 11, 0], clear && each > 1 ? [0, 7, 2 * each + 6] : [0, 7, 0]]) {
             const prepare = m => {
-                m.table = pairsOf(m, each, w, false, !clear && !points, empty);
+                m.table = pairsOf(m, each, w, false, !clear, empty);
                 m.scratch(OUT + 4 * end, 4 * upTo(end, 4));
                 m.sums = many(4 * (2 * each + w + empty), i => i < 4 * empty ? BitVecVal(0, 16) : m.unknown(`sum${i}`, 16));
                 m.write(IN, m.sums.map(x => x.xor(TOP)), 16);
@@ -4393,7 +4392,7 @@ proof("RESIZE", pairs([0, 1], pairs([1, 2, 3, 4, 5], [0, 1])).map(x => x.flat())
                     });
                     return { down, ...namedValues("w", only === false ? someWeights(2 * each, total) : many(2 * each, i => i === only ? total : 0)), ...namedValues("sum", sums.flat()) };
                 };
-                return [IN, ABOVE, each, m.down, m.across, points, OUT, start, end, w, clear];
+                return [IN, ABOVE, each, m.down, m.across, OUT, start, end, w, clear];
             };
             for (const m of execute(prepare)) {
                 for (const [x, places] of [...m.table.entries()].slice(start, end)) {

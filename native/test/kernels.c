@@ -1260,15 +1260,12 @@ resize_differ(const uint8_t *above, const uint8_t *rows, size_t stride, int n, i
 	compare_rows(above, rows, stride, n, w, differ);
 }
 
-/* Some pixels of a row. total and sum are those of the weights of rows and columns. points: a new
- * pixel takes a few points of the source instead of a whole area. */
+/* Some pixels of a row. total and sum are those of the weights of rows and columns. */
 PROVE void
-resize_finish(int16_t *sums, Pair *pairs, int each, int total, int sum, int points, uint8_t *line, int from, int end, int out_w, int clear)
+resize_finish(int16_t *sums, Pair *pairs, int each, int total, int sum, uint8_t *line, int from, int end, int out_w, int clear)
 {
-	const Areas area = { .src = sum, .dst = 1, .whole = 1, .most = COLUMNS_MOST };
-	const Areas point = { .src = COLUMNS_MOST, .dst = 1, .points = 1, .whole = sum, .most = COLUMNS_MOST };
-	const Filter f = { .sums = sums, .columns = pairs, .column_pairs = each, .total = total, .line = line, .out_w = out_w, .below = { from, end },
-		.x = points ? point : area };
+	const Areas x = { .src = sum, .dst = 1, .whole = 1, .most = COLUMNS_MOST };
+	const Filter f = { .sums = sums, .columns = pairs, .column_pairs = each, .total = total, .line = line, .out_w = out_w, .below = { from, end }, .x = x };
 	(clear ? finish_clear : finish_opaque)(&f);
 }
 
@@ -1445,7 +1442,7 @@ PROVE int
 shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int out_h, Rect *r, const uint16_t *marks, uint16_t *changed)
 {
 	all_free();
-	Shrink *s = shrink_new(w, h, out_w, out_h, 0);
+	Shrink *s = shrink_new(w, h, out_w, out_h);
 	if (!s)
 		return 0;
 	shrink_update(s, src, NULL, *r, marks, canvas);

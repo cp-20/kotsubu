@@ -39,7 +39,7 @@ export function convert(v, bytes, kind, p, raw) {
     // This frees the block, whose size is the second argument.
     return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, target | p.ways,
          raw?.width ?? 0, raw?.height ?? 0, raw?.orientation ?? 1,
-        raw?.kernel ?? (raw?.frames > 1 ? 1 : 0), p.careful), target);
+        raw?.frames > 1 ? 1 : 0, p.careful), target);
 }
 
 // What to do with an SVG file. Its size is always known afterwards.

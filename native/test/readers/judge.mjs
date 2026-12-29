@@ -71,7 +71,7 @@ function look(input, see) {
     parts._free(file);
     return all;
 }
-const kernels = { average: 0, lanczos: 1, two: 2 };
+const kernels = { average: 0, lanczos: 1, sparse: 2 };
 const weights = (kernel, from, to, most, side) => take(parts._weights(kernels[kernel], from, to, most, side));
 function reduction(kernel, [w, h], [outW, outH], rows) {
     const [across, down] = [0, 1].map(down => kernel === "lanczos" ? parts._block_side(w, h, outW, outH, down) : 1);
@@ -82,7 +82,7 @@ function reduction(kernel, [w, h], [outW, outH], rows) {
 // ones for opaque pictures.
 function reductions([w, h], [outW, outH], moving) {
     if (w === outW && h === outH || w < outW || h < outH) return [list([])];
-    const kinds = moving ? [["average", 257], ["average", 254], ["two", 257], ["two", 254]] : [["lanczos", 1 << 14], ["average", 257], ["average", 254]];
+    const average = h > 64 * outH ? "sparse" : "average", kinds = [...moving ? [] : [["lanczos", 1 << 14]], [average, 257], [average, 254]];
     return kinds.map(([kernel, rows]) => list([reduction(kernel, [w, h], [outW, outH], rows)]));
 }
 

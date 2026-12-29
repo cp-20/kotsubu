@@ -61,9 +61,9 @@ inductive Kernel where
   /-- Lanczos with three lobes: it looks further, and so it keeps more of the
       details that the smaller picture can still show. -/
   | lanczos
-  /-- The mean of two points, one in the middle of each half of a pixel. It's
-      only for animations. -/
-  | two
+  /-- An average for columns. But a new row is the mean of 64 of the rows that it covers: those in
+      the middle of 64 equal parts. It's only for more than 64 rows. -/
+  | sparse
   deriving Repr, DecidableEq
 
 def sinc (x : Rat) : Rat := if x = 0 then 1 else short (sine (pi * x) / (pi * x))
@@ -80,12 +80,16 @@ def Kernel.share (k : Kernel) (a : Axis) (i j : Nat) : Rat :=
     let (first, last) := blockSpan a.samples a.block j
     let x := (((first + last : Nat) : Rat) / 2 - (left + right) / 2) / max 1 a.step
     if -3 < x ∧ x < 3 then (last - first : Nat) * (sinc x * sinc (x / 3)) else 0
-  | .two =>
-    if a.step ≤ 2 then covered else
-      total ([1 / 4, 3 / 4].map fun part =>
-        let point := left + part * a.step
-        -- A point between two samples takes half of both.
-        if point < j ∨ j + 1 < point then 0 else if point = j ∨ point = j + 1 then 1 / 2 else 1)
+  | .sparse =>
+    total ((List.range 64).map fun (part : Nat) =>
+      let point := left + ((part : Rat) + 1 / 2) / 64 * a.step
+      -- A point between two samples takes the second one.
+      if j ≤ point ∧ point < j + 1 then 1 else 0)
+
+/-- The kernel for columns, if this is the one for rows -/
+def Kernel.columns : Kernel → Kernel
+  | .sparse => .average
+  | k => k
 
 /- ---- Blocks ---- -/
 
@@ -188,7 +192,7 @@ def Weights.right (w : Weights) (k : Kernel) (a : Axis) (i least : Nat) (each : 
   let whole := total shares
   least ≤ w.sum && w.first + w.values.length ≤ a.count &&
   match k with
-  | .average | .two => inProportion shares weights && (shares.zip weights).all fun (share, weight) => share < 1 || each ≤ weight
+  | .average | .sparse => inProportion shares weights && (shares.zip weights).all fun (share, weight) => share < 1 || each ≤ weight
   | .lanczos => ((sums weights).zip (sums shares)).all fun (sum, part) => distance sum (w.sum * part / whole) ≤ 0.501
 
 /-- How a program makes a picture smaller: the weights for each new column and row -/
@@ -202,10 +206,10 @@ structure Reduction where
     time, the sum for a row has as much less. That is its `gain`. Averages have a small sum
     for columns, because all samples together have to fit into 16 bits. -/
 def Reduction.right (r : Reduction) (x y : Axis) (gain : Rat := 1) : Bool :=
-  let all (weights : List Weights) (a : Axis) (least each : Nat) : Bool :=
-    weights.length = a.pixels && weights.zipIdx.all fun (w, i) => w.right r.kernel a i least each
-  if r.kernel = .lanczos then all r.across x (2 ^ 14 * min 1 gain + 1 / 2).floor.toNat 0 && all r.down y (2 ^ 14) 0
-  else all r.across x (2 ^ 13) 2 && all r.down y (2 ^ 7) 3
+  let all (weights : List Weights) (k : Kernel) (a : Axis) (least each : Nat) : Bool :=
+    weights.length = a.pixels && weights.zipIdx.all fun (w, i) => w.right k a i least each
+  if r.kernel = .lanczos then all r.across .lanczos x (2 ^ 14 * min 1 gain + 1 / 2).floor.toNat 0 && all r.down .lanczos y (2 ^ 14) 0
+  else all r.across r.kernel.columns x (2 ^ 13) 2 && all r.down r.kernel y (2 ^ 7) 3
 
 /- ---- Means ---- -/
 

@@ -25,7 +25,7 @@ weights(int kernel, int from, int to, int most, int side)
 		pairs = lanczos_table(&axis, &table);
 	}
 	else {
-		const Areas axis = areas_axis(from, to, kernel == TWO_POINTS, most);
+		const Areas axis = areas_axis(from, to, most);
 		pairs = areas_table(&axis, &table);
 	}
 	Evidence b = { 0 };

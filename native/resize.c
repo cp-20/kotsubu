@@ -845,9 +845,8 @@ added_pixel(vec sums, const Finish *k, int clear)
 #define NEW_ROW(f) object((f)->line, STRIPS_LINE((f)->out_w))
 #define AREA_COLUMNS(f) (AREA_FILTER(f) && AREA_TOTAL(f) && FILTER_COLUMNS(f) && NEW_ROW(f))
 
-/* Points of a sample can be apart. */
 INLINE void
-finish_columns(const Filter *f, int clear, int pairs, int apart)
+finish_columns(const Filter *f, int clear, int pairs)
 PROMISE(needs(AREA_COLUMNS(f) && pairs == f->column_pairs) writes(whole(f->line)))
 {
 	const int16_t *const sums = f->sums;
@@ -873,7 +872,8 @@ PROMISE(needs(AREA_COLUMNS(f) && pairs == f->column_pairs) writes(whole(f->line)
 		inside(x, 4, PADDED(n), pairs);
 		AGAIN(at);
 		AGAIN(line);
-#define NEXT_PIXEL added_pixel((apart ? column : column_in_order)(sums, f->w, table, all, &at, pairs, start), &k, clear)
+		/* Translucent rows gain nothing from the other way to load columns. */
+#define NEXT_PIXEL added_pixel((clear ? column : column_in_order)(sums, f->w, table, all, &at, pairs, start), &k, clear)
 		const vec a = NEXT_PIXEL, b = NEXT_PIXEL, c = NEXT_PIXEL, d = NEXT_PIXEL;
 #undef NEXT_PIXEL
 		wasm_v128_store(line, clear ? clear_pixels(a, b, c, d, &k, 0) : wasm_v128_or(narrow_pixels(a, b, c, d), opaque));
@@ -884,19 +884,13 @@ INLINE void
 finish_area(const Filter *f, int clear)
 PROMISE(needs(AREA_COLUMNS(f)) writes(whole(f->line)))
 {
-	/* Translucent rows gain nothing from the other way to load columns. */
-	const int apart = clear;
-	if (f->x.points) {
-		finish_columns(f, clear, f->column_pairs, 1);
-		return;
-	}
 	/* Each pair is one dot product. Give the compiler a fixed number
 	 * of them for the usual reductions. */
 	switch (f->column_pairs) {
-	case 1: finish_columns(f, clear, 1, apart); break;
-	case 2: finish_columns(f, clear, 2, apart); break;
-	case 3: finish_columns(f, clear, 3, apart); break;
-	default: finish_columns(f, clear, f->column_pairs, apart);
+	case 1: finish_columns(f, clear, 1); break;
+	case 2: finish_columns(f, clear, 2); break;
+	case 3: finish_columns(f, clear, 3); break;
+	default: finish_columns(f, clear, f->column_pairs);
 	}
 }
 
@@ -1506,7 +1500,7 @@ resize_update(Filter *f, const uint8_t *pixels, Rect part, uint8_t *picture)
 	(f)->sums == NULL && (f)->repeats == NULL)
 
 static int
-allocate_areas(Filter *f, int grid)
+allocate_areas(Filter *f)
 PROMISE(
 	needs(NEW_FILTER(f))
 	writes(f->way, f->x, f->y, f->column_pairs, pointer(f->columns), pointer(f->sums), heap)
@@ -1519,8 +1513,8 @@ PROMISE(
 	const int w = f->w, h = f->h, out_w = f->out_w, out_h = f->out_h;
 	Pair *columns;
 	f->way = WAY_AREA;
-	f->x = areas_axis(w, out_w, grid, COLUMNS_MOST);
-	f->y = areas_axis(h, out_h, grid, f->alpha ? CLEAR_MOST : OPAQUE_MOST);
+	f->x = areas_axis(w, out_w, COLUMNS_MOST);
+	f->y = areas_axis(h, out_h, f->alpha ? CLEAR_MOST : OPAQUE_MOST);
 	f->column_pairs = areas_table(&f->x, &columns);
 	f->columns = columns;
 	/* Columns can use pixels behind the last one, with the weight zero. */
@@ -1553,8 +1547,8 @@ PROMISE(
 		f->way = WAY_HALF;
 		return !!(f->held = malloc(planned(4 * w, PLAN_HELD(w))));
 	}
-	if (kernel == KERNEL_GRID || (kernel == KERNEL_AREA && areas_fit(h, out_h)))
-		return allocate_areas(f, kernel == KERNEL_GRID);
+	if (!has_lobes(kernel))
+		return allocate_areas(f);
 	f->way = WAY_LANCZOS;
 	return 1;
 }

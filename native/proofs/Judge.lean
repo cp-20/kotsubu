@@ -140,7 +140,7 @@ def evidence (f : File) : Input (Between × List Found) := do
     smooth := ← yes
     frames := ← several f (picture f)
     reductions := ← several f do
-      return { kernel := ← choice f [.average, .lanczos, .two], across := ← several f (weights f), down := ← several f (weights f) }
+      return { kernel := ← choice f [.average, .lanczos, .sparse], across := ← several f (weights f), down := ← several f (weights f) }
     reduced := ← several f (picture f) }
   let losses ← several f (found f)
   return ({ between with direct := ← yes }, losses)

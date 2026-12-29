@@ -87,21 +87,22 @@ check_lengths(Lanczos usual, int samples, int side, double before, int even)
 /* Means are divided by the sum of the weights. It is the same for all new
  * samples if the weights are exact. */
 static void
-check_areas(int from, int to, int grid, int most)
+check_areas(int from, int to, int most)
 {
 	char name[120];
-	snprintf(name, sizeof(name), "%s, %d samples to %d, sums up to %d", grid ? "points" : "areas", from, to, most);
-	const Areas axis = areas_axis(from, to, grid, most);
+	snprintf(name, sizeof(name), "areas, %d samples to %d, sums up to %d", from, to, most);
+	const int rows = most < ONE, few = rows && from > AREA_ROWS * to;
+	const Areas axis = areas_axis(from, to, most);
 	Pair *table;
-	const int pairs = areas_table(&axis, &table), exact = most >= from;
+	const int pairs = areas_table(&axis, &table), exact = few || most >= from;
 	double *const want = malloc(from * sizeof(*want));
 	for (int i = 0; i < to; i = following(i, to)) {
 		int *const got = gather(table + i * pairs, pairs, from, name), sum = 0;
 		/* How much the mean of black and white samples can be wrong */
 		double wrong = 0;
-		area_weights(want, from, to, grid, i);
+		area_weights(want, from, to, rows, i);
 		/* column_in_order() only looks at the first offset. */
-		for (int k = 1; !grid && k < pairs; k++) {
+		for (int k = 1; !few && k < pairs; k++) {
 			const Pair *const p = table + i * pairs;
 			if ((p[k].weight[0] || p[k].weight[1]) && p[k].offset != p->offset + 2 * k)
 				fail("%s: pair %d for %d begins at %d, and the first one at %d", name, k, i, p[k].offset, p->offset);
@@ -112,7 +113,7 @@ check_areas(int from, int to, int grid, int most)
 			wrong += fabs((double) got[j] / sum - want[j]) / 2;
 		if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))
 			fail("%s: the weights for %d have the sum %d, not %d", name, i, sum, areas_sum(&axis));
-		if (wrong > (exact ? 1e-9 : areas_fit(from, to) ? 1 / 190. : 1))
+		if (wrong > (exact ? 1e-9 : 1 / 190.))
 			fail("%s: the weights for %d change a mean by %.5f", name, i, wrong);
 		free(got);
 	}
@@ -128,17 +129,13 @@ check_alpha(void)
 {
 	enum { CLEAR_MOST = 254 };
 	for (int from = 2; from <= MOST_SAMPLES; from++)
-		for (int to = 1; to < from; to++)
-			for (int grid = 0; grid < 2; grid++) {
-				if (!grid && !areas_fit(from, to))
-					continue;
-				const Areas axis = areas_axis(from, to, grid, CLEAR_MOST);
-				/* Each of both ends can be rounded by half. */
-				const int least = axis.points ? axis.whole / 2 : axis.whole, sum = axis.points ? 2 * axis.whole : axis.whole * from / to - 1;
-				const int most_rows = 2 + sum / least;
-				if (least < 3 || 3 * (long) sum < 8 * (long) most_rows || (axis.points ? sum : axis.whole * from / to) > CLEAR_MOST)
-					fail("%d rows to %d: alpha can be rounded to 256", from, to);
-			}
+		for (int to = 1; to < from; to++) {
+			const Areas axis = areas_axis(from, to, CLEAR_MOST);
+			/* Each of both ends can be rounded by half. */
+			const int all = areas_sum(&axis), sum = axis.points ? all : all - 1, most_rows = 2 + sum / axis.whole;
+			if (axis.whole < 3 || 3 * (long) sum < 8 * (long) most_rows || all > CLEAR_MOST)
+				fail("%d rows to %d: alpha can be rounded to 256", from, to);
+		}
 }
 
 /* Both kernels */
@@ -163,7 +160,7 @@ main(int argc, char **argv)
 		check_lanczos(lanczos_axis(MOST_SAMPLES / 2, (to + 1) / 2, 2 * MOST_SAMPLES, 2 * to, 0, ONE), MOST_SAMPLES / 2, 1, 0, 0);
 	for (int i = 0; i < n; i++) {
 		const int from = 1 + some(i % 100 ? 60 : MOST_SAMPLES), to = 1 + some(some(4) ? from : (from + 9) / 10);
-		check_areas(from, to, some(2), (int[]) { ONE, 257, 254 }[some(3)]);
+		check_areas(from, to, (int[]) { ONE, 257, 254 }[some(3)]);
 		/* resize.c: the last sample can be partly behind the picture. */
 		check_lanczos(lanczos_axis(from, to, 8 * from - some(8), 8 * to, 0, ONE), from, 1, 0, some(2));
 		/* Blocks have a larger sum, but there are at least two of them for each new sample. */

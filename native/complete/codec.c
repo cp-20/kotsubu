@@ -255,7 +255,7 @@ PROMISE(
 	gives(img->src != NULL || img->scratch != NULL || (SIDES(img) && RESULT_PIXELS(img) >= 1 && RESULT_PIXELS(img) <= 1 << 26 && 4 * RESULT_PIXELS(img) == img->len))
 )
 {
-	if (orientation < 1 || orientation > 8 || kernel < KERNEL_LANCZOS || kernel > KERNEL_GRID)
+	if (orientation < 1 || orientation > 8 || kernel < KERNEL_LANCZOS || kernel > KERNEL_AREA)
 		return 400;
 	if (kernel != KERNEL_LANCZOS)
 		img->kernel = kernel;
@@ -263,10 +263,6 @@ PROMISE(
 	int status = dimensions(img, w, h);
 	if (status)
 		return status;
-	/* Frames of animations have averages, or points if those can't be calculated,
-	 * like in WebP files. */
-	if (kernel == KERNEL_AREA && !areas_fit(h, img->height))
-		img->kernel = KERNEL_GRID;
 	if (img->len != picture_size(w, h))
 		return 422;
 	(void) product(w, h);
@@ -361,7 +357,7 @@ PROMISE(
 	img->general = img->animated = 1;
 	img->frames = frames;
 	/* The plan for animations has no memory for a Lanczos filter. */
-	img->kernel = areas_fit(h, img->height) ? KERNEL_AREA : KERNEL_GRID;
+	img->kernel = KERNEL_AREA;
 	if ((status = prepare(img, w, h, orientation, 1)))
 		return status;
 	(void) picture_size(w, h);
@@ -535,7 +531,7 @@ PROMISE(
 	img->filter = NULL;
 	s->shrink = NULL;
 	if (marked)
-		s->shrink = shrink_new(a->w, a->h, img->width, img->height, img->kernel == KERNEL_GRID);
+		s->shrink = shrink_new(a->w, a->h, img->width, img->height);
 	else
 		img->filter = resize_new(a->w, a->h, img->width, img->height, 1, 1, 0, 0, img->kernel);
 	return s->shrink || img->filter ? 0 : 413;

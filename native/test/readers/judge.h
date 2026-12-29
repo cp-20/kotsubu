@@ -6,7 +6,7 @@
 #include <string.h>
 #include "../../lanczos.h"
 
-enum { AVERAGE, LANCZOS, TWO_POINTS };
+enum { AVERAGE, LANCZOS };
 
 typedef struct {
 	uint8_t *data;

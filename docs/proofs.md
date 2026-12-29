@@ -22,6 +22,7 @@ ones check them. If one of them broke its promise, the proofs of its callers wou
 | Shapes that are mixed with what is behind them | `is_mentioned()`, `has_blends()`, `has_contexts()`, `draw_inside()` and `draw_group()` in [draw.c](../native/svg/draw.c), `replace_run()` and `replace_canvas()` in [paint.c](../native/svg/paint.c) |
 | Old TIFF files with JPEG data or fax data | `put_old_file()` in [tiff-jpeg.c](../native/tiff-jpeg.c), `tiff_fax_new()` in [tiff-fax.c](../native/tiff-fax.c) |
 | Rows of a recording with one color in 16 columns take less time | `one_index()`, `add_same()`, `put_sums()` and `sum_lines()` in [gif-planes.c](../native/gif-planes.c) |
+| All pixels count when a recording gets smaller | `areas_axis()`, `points_before()`, `areas_weight()` and `areas_sum()` in [areas.c](../native/areas.c), `finish_columns()`, `finish_area()`, `allocate_areas()` and `allocate()` in [resize.c](../native/resize.c), `shrink_new()` in [shrink.c](../native/shrink.c), `take_samples()`, `unit_terms()`, `four_terms()` and `planes_new()` in [gif-planes.c](../native/gif-planes.c), `begin_movie()`, `change_to_planes()` and `gif_next()` in [gif.c](../native/gif.c), `read_pixels()`, `sequence_open()` and `reduce_marks()` in [codec.c](../native/complete/codec.c) |
 
 A few proofs are newer than that commit: those for lossless WebP pictures with only green, for rows
 of one color in SVG files, and for the marks of changes in animations. They are about code that

@@ -62,7 +62,7 @@ place(int orientation, int x, int y, int w, int h)
 
 /* The weights of an axis. The last source sample can be incomplete. */
 static double *
-axis(int from, int to, int pad, enum Kernel kernel, int block)
+axis(int from, int to, int pad, enum Kernel kernel, int block, int rows)
 {
 	double *const w = malloc((size_t) from * to * sizeof(double));
 	const double step = (from - pad / 8.) / to;
@@ -70,7 +70,7 @@ axis(int from, int to, int pad, enum Kernel kernel, int block)
 		if (has_lobes(kernel))
 			block_weights(w + i * from, from, block, (i + 0.5) * step - 0.5, step, kernel_lobes(kernel));
 		else
-			area_weights(w + i * from, from, to, kernel == KERNEL_GRID, i);
+			area_weights(w + i * from, from, to, rows, i);
 	return w;
 }
 
@@ -80,7 +80,7 @@ static double *
 exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pad_y, enum Kernel kernel, double **rounding)
 {
 	const int a = usual_block(w, out_w), b = usual_block(h, out_h), large = a > 1 && b > 1;
-	double *const x = axis(w, out_w, pad_x, kernel, large ? a : 1), *const y = axis(h, out_h, pad_y, kernel, large ? b : 1);
+	double *const x = axis(w, out_w, pad_x, kernel, large ? a : 1, 0), *const y = axis(h, out_h, pad_y, kernel, large ? b : 1, 1);
 	double *const in = malloc((size_t) w * h * 4 * sizeof(double));
 	for (int i = 0; i < w * h; i++) {
 		in[4 * i + 3] = src[i] >> 24;
@@ -88,8 +88,8 @@ exact(const uint32_t *src, int w, int h, int out_w, int out_h, int pad_x, int pa
 			in[4 * i + c] = in[4 * i + 3] * (src[i] >> 8 * c & 255);
 	}
 	double *const out = weigh(in, w, h, 4, x, out_w, y, out_h);
-	/* The weights of two samples in each new row are exact. */
-	*rounding = kernel == KERNEL_GRID && h > 2 * out_h ? calloc((size_t) out_w * out_h * 4, sizeof(double))
+	/* If only some rows count, their weights are exact. */
+	*rounding = kernel == KERNEL_AREA && h > AREA_ROWS * out_h ? calloc((size_t) out_w * out_h * 4, sizeof(double))
 		: slack(in, w, h, 4, x, out_w, y, out_h, has_lobes(kernel));
 	free(x);
 	free(y);
@@ -187,9 +187,6 @@ check(int w, int h, int out_w, int out_h, int orientation, int pad_x, int pad_y,
 	}
 	resize_free(f);
 
-	/* An average of very many rows is replaced. */
-	if (kernel == KERNEL_AREA && h > 64 * out_h)
-		kernel = KERNEL_LANCZOS;
 	double *rounding, *const want = exact(src, w, h, out_w, out_h, pad_x, pad_y, kernel, &rounding);
 	const int same = w == out_w && h == out_h && !pad_x && !pad_y;
 	const int block = usual_block(w, out_w) > 1 ? usual_block(h, out_h) : 1;
@@ -248,7 +245,7 @@ check_blocks(int out_w, int out_h)
 		}
 	for (int down = 0; down < 2; down++) {
 		const int from = down ? h : w, to = down ? out_h : out_w;
-		double *const weights = axis(from, to, 0, KERNEL_LANCZOS, 1);
+		double *const weights = axis(from, to, 0, KERNEL_LANCZOS, 1, 0);
 		for (int i = 0; i < w * h; i++)
 			src[i] = (down ? i / w : i % w) % 2 ? 0xff000000 : 0xffffffff;
 		resize_frame(f, (const uint8_t *) src, (uint8_t *) out);
@@ -298,13 +295,13 @@ check_translucent_column(int clear)
 /* Opaque white pixels next to translucent ones. Each row can add 1 too much to alpha, and nothing is clipped.
  * With many rows for a new one, their weights are the smallest. */
 static void
-check_opaque_beside(int h, int out_h, enum Kernel kernel)
+check_opaque_beside(int h, int out_h)
 {
 	enum { W = 8, OUT_W = 2 };
 	uint32_t *const src = malloc(4 * W * h), *const out = malloc(4 * OUT_W * out_h);
 	for (int i = 0; i < W * h; i++)
 		src[i] = i % W < W / 2 ? 0xffffffff : 0x80ffffff;
-	Filter *const f = resize_new(W, h, OUT_W, out_h, 1, 1, 0, 0, kernel);
+	Filter *const f = resize_new(W, h, OUT_W, out_h, 1, 1, 0, 0, KERNEL_AREA);
 	resize_frame(f, (const uint8_t *) src, (uint8_t *) out);
 	for (int y = 0; y < out_h; y++)
 		if (out[OUT_W * y] != 0xffffffff)
@@ -385,9 +382,8 @@ main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 1500);
 	for (int out_h = 1; out_h <= 40; out_h++)
-		for (int rows = 1; rows <= 64; rows++)
-			for (int grid = 0; grid < 2; grid++)
-				check_opaque_beside(rows * out_h - (rows > 1 ? some(out_h) : 0), out_h, grid ? KERNEL_GRID : KERNEL_AREA);
+		for (int rows = 1; rows <= 2 * AREA_ROWS; rows++)
+			check_opaque_beside(rows * out_h - (rows > 1 ? some(out_h) : 0), out_h);
 	for (int i = 0; i < 20; i++)
 		check_translucent_column(i % 4 != 0);
 	int used = 0;
@@ -402,7 +398,7 @@ main(int argc, char **argv)
 	for (int i = 0; i < n; i++) {
 		const int most = i % 50 ? 60 : 300;
 		int w = 1 + some(most), h = 1 + some(most), out_w = 1 + some(w), out_h = 1 + some(h), pad_x = 0, pad_y = 0;
-		const enum Kernel kernel = some(4);
+		const enum Kernel kernel = some(3);
 		const int many = i % 8 == 1;
 		if (many) {
 			/* Many rows for each new one. Those at its ends can have no weight, whatever they are. */

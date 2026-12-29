@@ -330,35 +330,6 @@ PROMISE(
 	return 0;
 }
 
-/* Choose once from the composited first frame. Every output format must
- * resize the same input with the same kernel throughout the animation. */
-enum { RUNS = 40 };
-static enum Kernel
-gif_kernel(const uint8_t *canvas, size_t pixels)
-PROMISE(needs(pixels <= 1 << 26 && object(canvas, 4 * pixels)) writes())
-{
-	return has_runs(canvas, pixels, RUNS) ? KERNEL_GRID : KERNEL_AREA;
-}
-
-/* The same for a canvas of indices */
-static int
-indices_have_runs(const Gif *g)
-PROMISE(
-	needs(GIF(g) && g->kind == GIF_INDICES && object(g->canvas, g->count))
-	writes()
-	gives(returned == 0 || returned == 1)
-)
-{
-	unsigned matches = 0;
-	for (unsigned i = 0; g->count > 1 && i < RUN_PLACES; i++)
-	LOOP(writes(i, matches) keeps(i <= RUN_PLACES && matches <= i) lessens(RUN_PLACES - i))
-	{
-		const uint8_t *const at = g->canvas + run_place(g->count, i);
-		matches += g->known[at[0]] == g->known[at[1]];
-	}
-	return matches * 100 >= RUNS * RUN_PLACES;
-}
-
 /* An animation. Its canvas becomes a frame of the movie as it is, through one
  * of the reductions, or as the frame of the picture. */
 typedef struct {
@@ -366,7 +337,6 @@ typedef struct {
 	Gif *gif;
 	unsigned index;            /* of the next frame */
 	Shrink *shrink;
-	int grid;                  /* does the first frame have runs? Then all of them take the filter for grids, see gif_kernel(). */
 	unsigned asks;             /* So many frames decide whether the others become planes. 0: none do. */
 	int video;                 /* are there planes instead of it? All frames are opaque. */
 	Planes *planes;
@@ -456,7 +426,7 @@ PROMISE(
 
 /* In promises: what a new frame changes */
 #define READS_FRAME(d) (d)->index, pointer((d)->gif), pointer((d)->shrink), pointer((d)->frame), pointer((d)->planes), pointer((d)->movie), heap SCAN_VARIABLES
-#define NEW_FRAME(img, d) (d)->grid, (d)->pixels, (d)->video, (d)->begun, pointer((img)->frame), READS_FRAME(d) PALETTE_VARIABLES
+#define NEW_FRAME(img, d) (d)->pixels, (d)->video, (d)->begun, pointer((img)->frame), READS_FRAME(d) PALETTE_VARIABLES
 
 /* Each step for a new frame begins like the last one ended. */
 #define NEEDS_PIXELS(img, d) (!(img)->careful || (d)->pixels)
@@ -496,7 +466,7 @@ begin_movie(Image *img, GifProgress *d, const Settings *config)
 PROMISE(
 	PROGRESS_NEEDS(img, d)
 	needs(object(config, sizeof(Settings)) && d->index > 0 && !d->begun)
-	writes(READS_FRAME(d), pointer(img->frame), d->grid, d->video, d->begun)
+	writes(READS_FRAME(d), pointer(img->frame), d->video, d->begun)
 	gives(d->index == before(d->index) && (returned || d->begun) && missing(img->frame))
 	gives(returned != 413 || heap_can_fail)
 )
@@ -505,17 +475,15 @@ PROMISE(
 	int status = 0;
 	open_progress(img, d);
 	const Gif *const g = d->gif;
-	if (!d->shrink && (img->width != w || img->height != h))
-		d->grid = g->kind == GIF_INDICES ? indices_have_runs(g) : gif_kernel(g->canvas, g->count) == KERNEL_GRID;
 	if (g->kind != GIF_COLORS && !d->pixels && !d->shrink && !d->video) {
-		d->planes = planes_new(w, h, img->width, img->height, d->grid);
+		d->planes = planes_new(w, h, img->width, img->height);
 		d->video = d->planes != NULL;
 		if (d->video)
 			planes_slack(d->planes, vp8_step(config->quality));
 		status = d->video ? 0 : 413;
 	}
 	else if (!d->video && !d->shrink && (img->width != w || img->height != h)) {
-		Shrink *const s = shrink_new(w, h, img->width, img->height, d->grid);
+		Shrink *const s = shrink_new(w, h, img->width, img->height);
 		if (!s || new_frame(img)) {
 			shrink_free(s);
 			status = 413;
@@ -669,7 +637,7 @@ PROMISE(
 		shrink_free(d->shrink);
 		d->shrink = NULL;
 		d->pixels = 0;
-		d->planes = planes_new(w, h, img->width, img->height, d->grid);
+		d->planes = planes_new(w, h, img->width, img->height);
 		d->video = d->planes != NULL;
 		/* All of the canvas is new for them, and not only what the last frame has changed. */
 		marks = all_marked(w, h);
@@ -955,10 +923,10 @@ EMSCRIPTEN_KEEPALIVE
 const uint8_t *
 gif_next(GifSource *s, unsigned index, uint32_t *time)
 PROMISE(
-	needs(object(s, sizeof(GifSource)) && s->len <= 1 << 30 && object(s->src, s->len) && object(time, 2 * sizeof(uint32_t)))
+	needs(object(s, sizeof(GifSource)) && s->len <= 1 << 30 && object(s->src, s->len) && object(time, sizeof(*time)))
 	GIF_NEEDS(s->gif)
 	needs(HAS_COLORS(s->gif))
-	writes(s->index, bytes(time, 2 * sizeof(uint32_t)), whole(s->gif), whole(s->gif->indices), heap GIF_VARIABLES)
+	writes(s->index, *time, whole(s->gif), whole(s->gif->indices), heap GIF_VARIABLES)
 	writes(IF_ANY(s->gif->line); IF_ANY(s->gif->marks); IF_ANY(s->gif->canvas); IF_ANY(s->gif->saved))
 	frees(s->gif->canvas, s->gif->saved)
 	gives(HAS_COLORS(s->gif))
@@ -971,8 +939,7 @@ PROMISE(
 	if ((time[0] = index != s->index ? 500 : gif_read(s->gif, s->src, s->len, &frame)))
 		return NULL;
 	time[0] = frame.delay * 10;
-	if (!s->index++)
-		time[1] = gif_kernel(s->gif->canvas, s->gif->count);
+	s->index++;
 	return s->gif->canvas;
 }
 

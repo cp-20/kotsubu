@@ -95,7 +95,7 @@ def weights (k : Kernel) (p q : Picture) (one : Nat := 254) : List Reduction :=
   let axis (samples pixels block : Nat) : Axis := { samples, block, step := samples / pixels, pixels }
   let rows := if k = .lanczos then 2 ^ 14 else one
   let (x, y) := if k = .lanczos then blockSides p.w p.h q.w q.h else (1, 1)
-  [{ kernel := k, across := rounded k (axis p.w q.w x) (2 ^ 14), down := rounded k (axis p.h q.h y) rows }]
+  [{ kernel := k, across := rounded k.columns (axis p.w q.w x) (2 ^ 14), down := rounded k (axis p.h q.h y) rows }]
 
 /- ---- Pictures without losses ---- -/
 
@@ -157,8 +157,9 @@ def fence (rows : Nat) : Picture := column ((List.range rows).map fun y => gray 
 #guard smaller .average (fence 64) (pixel 0 128) = []
 #guard [pixel 255 128, pixel 0 0, pixel 1 128, pixel 0 126, pixel 0 255].all fun q =>
   smaller .average (fence 64) q = ["the result has weighted means of the pixels"]
--- A still picture only has averages of up to 64 rows.
+-- An average has up to 64 rows. If there are more, 64 of them stand for all.
 #guard smaller .average (fence 66) (pixel 0 128) = ["the kernel fits to the file"]
+#guard smaller .sparse (fence 66) (pixel 0 128) = [] && smaller .sparse (fence 64) (pixel 0 128) = ["the kernel fits to the file"]
 
 -- A transparent pixel can't change others which it doesn't touch, and nothing can't become something.
 #guard smaller .average (column [gray 255 0, gray 255 0]) (pixel 0 1) ≠ []
@@ -275,7 +276,7 @@ def longRow (weight : Int) : Bool :=
 -- Whole numbers can't be closer to the kernel than this. Row 25 of 131 covers 100, 131 and 27
 -- parts of three rows from 258.
 def tall : Axis := { samples := 258, step := 258 / 131, pixels := 131 }
-#guard [Kernel.average, .two].all fun k => Weights.right ⟨49, [98, 129, 27]⟩ k tall 25 128
+#guard Weights.right ⟨49, [98, 129, 27]⟩ .average tall 25 128
 #guard !Weights.right ⟨49, [99, 129, 26]⟩ .average tall 25 128
 #guard !Weights.right ⟨49, [98, 129, 27]⟩ .average tall 26 128
 #guard !Weights.right ⟨49, [2, 2, 1]⟩ .average tall 25 128
@@ -290,20 +291,17 @@ def reduced (kind : Kind) (k : Kernel) (p₁ p₂ : Picture) (v₁ v₂ : Color)
 
 def striped : Picture := row [gray 0, gray 255, gray 0, gray 0, gray 255, gray 0]
 #guard reduced .png .average striped striped (gray 85) (gray 85) = []
-#guard reduced .png .two striped striped (gray 255) (gray 255) = ["the kernel fits to the file"]
 
--- Two points are for GIF files with long runs of a color in their first frame. The colors of
--- transparent pixels don't matter.
-def calm (hidden : Bool) : Picture := .make 101 1 fun x _ => gray (if hidden then .ofNat x else 0) 0
+-- A GIF file has the same averages, also if most of its first frame has one color.
+def calm : Picture := .make 101 1 fun _ _ => gray 0
 def dots : Picture := .make 101 1 fun x _ => gray (if x = 25 || x = 75 then 255 else 0)
-#guard [false, true].all fun hidden => reduced .gif .two (calm hidden) dots (gray 0 0) (gray 255) = []
-#guard reduced .png .two (calm false) dots (gray 0 0) (gray 255) = ["the kernel fits to the file"]
-#guard reduced .png .average (calm false) dots (gray 0 0) (gray 5) = []
-#guard reduced .gif .average (calm false) dots (gray 0 0) (gray 5) = ["the kernel fits to the file"]
+#guard [Kind.png, .gif].all fun kind => reduced kind .average calm dots (gray 0) (gray 5) = []
+#guard reduced .gif .average calm dots (gray 0) (gray 255) = ["the result has weighted means of the pixels"]
 
--- They are also for all animations with more than 64 rows for a new one, and Lanczos never is.
+-- Animations with more than 64 rows for a new one take 64 of them, and Lanczos never is for them.
+-- Of 65 rows, the one in the middle doesn't count.
 def band (h : Nat) : Picture := .make 1 h fun _ y => gray (if 20 ≤ y && y < 45 then 255 else 0)
-#guard reduced .png .two (band 65) (band 65) (gray 0) (gray 0) = []
+#guard reduced .png .sparse (band 65) (band 65) (gray 96) (gray 96) = []
 #guard reduced .png .average (band 65) (band 65) (gray 98) (gray 98) = ["the kernel fits to the file"]
 #guard reduced .png .average (band 64) (band 64) (gray 100) (gray 100) = []
 #guard "the kernel fits to the file" ∈ reduced .png .lanczos (band 65) (band 65) (gray 111) (gray 111)

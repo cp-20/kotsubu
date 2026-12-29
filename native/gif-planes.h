@@ -3,6 +3,7 @@
  * stands for 2 × 2 pixels. */
 #pragma once
 #include <stdint.h>
+#include "areas.h"
 #include "contracts.h"
 #include "lanczos.h"
 #include "lines.h"
@@ -15,9 +16,8 @@
 enum {
 	PLANES_BLOCK = 8,                 /* new pixels which are computed together, in two rows */
 	BLOCK_UNITS = PLANES_BLOCK / 2,         /* of two new pixels, with one color */
-	/* The rows below two new ones. More of them have the weight zero, see
-	 * areas_fit(). */
-	MOST_ROWS = 2 * (64 + 2) + 2,
+	/* The rows below two new ones. More of them have the weight zero. */
+	MOST_ROWS = 2 * (AREA_ROWS + 2) + 2,
 	MOST_TERMS = 1 << 12,      /* 4 of 8192 samples for each of two new pixels */
 	MOST_BLOCKS = MOST_SAMPLES / PLANES_BLOCK,
 	MARKS_BEHIND = 7,          /* words, because spread_colors() goes through eight at a time */
@@ -105,10 +105,9 @@ typedef struct {
 		PLANES_ROWS(p) && PLANES_SPANS(p) && PLANES_SUMS(p))) \
 	gives((p) == NULL || (p)->copies || PLANES_UNITS(p))
 
-/* A picture without a reduction can also use this. grid has the same meaning
- * as for shrink_new(). Returns NULL if the sizes are not possible, or if
+/* A picture without a reduction can also use this. Returns NULL if the sizes are not possible, or if
  * memory runs out. */
-Planes *planes_new(int w, int h, int out_w, int out_h, int grid)
+Planes *planes_new(int w, int h, int out_w, int out_h)
 PROMISE(
 	needs(1)
 	writes(heap)

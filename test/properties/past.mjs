@@ -5,7 +5,8 @@ const associated = "((t)->alpha == TIFF_ASSOCIATED && ((t)->colors == TIFF_GRAY 
 /** These have an example of their own in examples.mjs, so the search has to find them with it, before any random one. When a limit gets looser, an example can lose its use, and nobody would notice. */
 export const fixed = [
     "animation: a changed color reaches only a part of the next 2 × 2 pixels",
-    "animation: planes choose their filter from another frame than the first one", "animation: planes forget what the frames before them left out",
+    "animation: planes take two rows for each new one, and pixels take all", "animation: two rows stand for all that a new one covers",
+    "animation: planes forget what the frames before them left out",
 ];
 
 export default [
@@ -58,7 +59,8 @@ export default [
     ["animation: colors have 16 levels at each quality", "shrink.c", "after 1da3cce00", "s->step <= FINE_STEP ? 4 : s->step <= USUAL_STEP ? 8 : 16", "16"],
     ["animation: stripes of a GIF file appear without notice", "gif-planes.c", "e37a8ab3f", "wasm_v128_or(wide, wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums)))", "wasm_i32x4_lt(wasm_v128_load(s->sums), wasm_i32x4_abs(sums))"],
     ["animation: a changed color reaches only a part of the next 2 × 2 pixels", "shrink.c", "after 8782ccbfa", "across = beside | (beside >> 1 & 0x5555) | (beside << 1 & 0xaaaa);", "across = beside;"],
-    ["animation: planes choose their filter from another frame than the first one", "gif.c", "after 33f8d6f21", "img->height, d->grid);\n\td->video", "img->height, indices_have_runs(g));\n\td->video"],
+    ["animation: planes take two rows for each new one, and pixels take all", "gif-planes.c", "after 238020208", "y = areas_axis(h, out_h, ROWS_MOST);", "y = h > 2 * out_h ? (Areas) { .src = h, .dst = out_h, .points = 2, .whole = 127, .most = ROWS_MOST } : areas_axis(h, out_h, ROWS_MOST);"],
+    ["animation: two rows stand for all that a new one covers", "areas.h", "after 238020208", "AREA_ROWS = 64", "AREA_ROWS = 2"],
     ["animation: planes forget what the frames before them left out", "gif.c", "after 33f8d6f21", "\tif (shown)\n", "\tif (0 && shown)\n"],
     ["animation: the result has the background color of the source", webp, "1b0a5a178", "\"ANIM\", ANIM_CHUNK_SIZE), 0);", "\"ANIM\", ANIM_CHUNK_SIZE), past_background);", [webp, "\n#include \"webp-choice.h\"", "\n#include \"webp-choice.h\"\nextern uint32_t past_background;"],
         ["webp-file.c", "\t\t\tf->plays = little16(data + c.data.at + 4);", "\t\t\tf->plays = little16(data + c.data.at + 4);\n\t\t\tpast_background = little32(data + c.data.at);"], ["webp-file.c", "\nenum { LOSSY = ", "\nuint32_t past_background;\nenum { LOSSY = "]],

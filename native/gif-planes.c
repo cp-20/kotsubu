@@ -173,7 +173,7 @@ RowPair planes_pairs[PLANES_FEW];
 /* What is known about the source rows of a line, so that none is multiplied by zero. If a picture
  * becomes about half as high, a line often has four or five: at most the first three count for the
  * upper new row, and the last three for the lower one. EVEN_ROWS: two for each new row, all with the
- * same weight, like the grid of areas.h */
+ * same weight. This is so for exactly half the height. */
 typedef enum { ANY_ROWS, TWO_PAIRS, THREE_PAIRS, EVEN_ROWS, FOUR_ROWS, FIVE_ROWS } Shape;
 #define SHAPE_PAIRS(shape) ((shape) == ANY_ROWS ? 0 : (shape) == THREE_PAIRS || (shape) == FIVE_ROWS ? 3 : 2)
 
@@ -709,10 +709,11 @@ copy_words(const Planes *p, const Canvas *canvas, int line, int from, int to)
 
 #define AXIS_OF(a) (object(a, sizeof(Areas)) && AREAS(*(a)))
 
-/* The next sample of a new pixel, and the sum of the weights before it */
+/* The next sample of a new pixel, and the sum of the weights before it. The weights of columns are exact, so each of its samples has one. */
 typedef struct {
 	int next, end, sum;
 } Column;
+#define SAMPLES_LEFT(c) ((c).next < (c).end)
 #define COLUMN(c, a) ((c)->next >= 0 && (c)->next <= (c)->end && (c)->end <= (a)->src && (c)->sum >= 0 && (c)->sum <= (a)->most)
 
 /* Move samples of new pixel i to so many lanes of a term from `lane` on, if they are among its eight. */
@@ -736,28 +737,11 @@ PROMISE(
 	)
 	{
 		const int k = areas_weight(a, i, c->next, c->sum);
-		if (!k)
-			continue;
 		c->sum += k;
 		pick[2 * n] = 2 * (c->next - t->at);
 		pick[2 * n + 1] = 2 * (c->next - t->at) + 1;
 		weight[n++] = k;
 	}
-}
-
-/* Skip samples which don't count. Returns whether another one does. */
-static int
-find_sample(const Areas *a, int i, Column *c)
-PROMISE(
-	needs(AXIS_OF(a) && i >= 0 && i < a->dst && object(c, sizeof(*c)) && COLUMN(c, a))
-	writes(c->next)
-	gives(COLUMN(c, a) && c->next >= before(c->next) && !returned == (c->next == c->end))
-)
-{
-	while (c->next < c->end && !areas_weight(a, i, c->next, 0))
-	LOOP(writes(c->next) keeps(COLUMN(c, a) && c->next >= entered(c->next)) lessens(c->end - c->next))
-		c->next++;
-	return c->next < c->end;
 }
 
 static Column
@@ -793,7 +777,7 @@ PROMISE(
 		lessens(2 * MOST_SAMPLES - c.next - d.next)
 	)
 	{
-		const int one = find_sample(a, first, &c), other = find_sample(a, second, &d);
+		const int one = SAMPLES_LEFT(c), other = SAMPLES_LEFT(d);
 		if (!one && !other)
 			break;
 		Term t = { .at = !one ? d.next : !other || c.next < d.next ? c.next : d.next };
@@ -829,17 +813,16 @@ PROMISE(
 	{
 		const int pixel = between(0, i + k, a->dst - 1);
 		Column c = column_of(a, pixel);
-		find_sample(a, pixel, &c);
 		if (k == 0) {
 			out[0].at = c.next;
 			out[1].at = c.next + FOURS_APART;
 		}
 		take_samples(a, pixel, &c, &out[0], 2 * k, 2);
-		if (find_sample(a, pixel, &c) && c.next < out[1].at)
+		if (SAMPLES_LEFT(c) && c.next < out[1].at)
 			return 0;
 		take_samples(a, pixel, &c, &out[1], 2 * k, 2);
 		behind = c.next;
-		if (find_sample(a, pixel, &c))
+		if (SAMPLES_LEFT(c))
 			return 0;
 	}
 	return behind;
@@ -1095,7 +1078,7 @@ PROMISE(
 }
 
 Planes *
-planes_new(int w, int h, int out_w, int out_h, int grid)
+planes_new(int w, int h, int out_w, int out_h)
 {
 	if (!resizable(w, h, out_w, out_h, 1, 0, 0))
 		return NULL;
@@ -1114,8 +1097,7 @@ planes_new(int w, int h, int out_w, int out_h, int grid)
 	}
 	if (p->copies)
 		return p;
-	grid |= !areas_fit(h, out_h);
-	const Areas x = areas_axis(w, out_w, grid, COLUMNS_MOST), y = areas_axis(h, out_h, grid, ROWS_MOST);
+	const Areas x = areas_axis(w, out_w, COLUMNS_MOST), y = areas_axis(h, out_h, ROWS_MOST);
 	p->across = areas_sum(&x);
 	p->row_pairs = most_row_pairs(&y);
 	p->terms = most_terms(&x, BLOCK_UNITS * blocks);

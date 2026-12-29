@@ -61,8 +61,8 @@ after it, with better ones. The code didn't change for that.
 
 **Some code changed after this commit, and nobody has proven it again.** It leaves out
 needless color profiles, chooses the steps for photos in lossy WebP files, keeps the colors of
-JPEG files, copies equal rows when a picture gets smaller, mixes shapes in SVG files, and
-reads two old kinds of TIFF files. [A list](proofs.md#changed-since-the-proofs) names the
+JPEG files, copies equal rows when a picture gets smaller, mixes shapes in SVG files,
+reads two old kinds of TIFF files, and takes the mean of all pixels when a recording gets smaller. [A list](proofs.md#changed-since-the-proofs) names the
 functions. Where this page says "proven", it doesn't mean these. They are only tested,
 and so is whether the others still keep what they promise to them.
 

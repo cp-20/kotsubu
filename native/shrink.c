@@ -1321,7 +1321,7 @@ PROMISE(
 }
 
 Shrink *
-shrink_new(int w, int h, int out_w, int out_h, int grid)
+shrink_new(int w, int h, int out_w, int out_h)
 {
 	/* This is true for all canvases that the reader accepts, as in resize_new(). */
 	if (!resizable(w, h, out_w, out_h, 1, 0, 0))
@@ -1339,8 +1339,7 @@ shrink_new(int w, int h, int out_w, int out_h, int grid)
 	}
 	if (s->half)
 		return s;
-	grid |= !areas_fit(h, out_h);
-	const Areas x = areas_axis(w, out_w, grid, COLUMNS_MOST), y = areas_axis(h, out_h, grid, ROWS_MOST);
+	const Areas x = areas_axis(w, out_w, COLUMNS_MOST), y = areas_axis(h, out_h, ROWS_MOST);
 	Pair *rows, *columns;
 	s->across = areas_sum(&x);
 	s->row_pairs = areas_table(&y, &rows);

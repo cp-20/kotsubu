@@ -248,20 +248,19 @@ exchanged_color(int x, int y, int frame)
 
 /* Colors only count where there is something. */
 static void
-compare(const char *name, const uint32_t *canvas, const uint32_t *src, int w, int h, int out_w, int out_h, int grid)
+compare(const char *name, const uint32_t *canvas, const uint32_t *src, int w, int h, int out_w, int out_h)
 {
-	/* An average of very many rows is replaced. */
-	grid |= h > 64 * out_h;
 	double *const across = malloc((size_t) w * out_w * sizeof(double)), *const down = malloc((size_t) h * out_h * sizeof(double));
 	double *const in = malloc((size_t) w * h * 4 * sizeof(double));
 	for (int i = 0; i < out_w; i++)
-		area_weights(across + i * w, w, out_w, grid, i);
+		area_weights(across + i * w, w, out_w, 0, i);
 	for (int i = 0; i < out_h; i++)
-		area_weights(down + i * h, h, out_h, grid, i);
+		area_weights(down + i * h, h, out_h, 1, i);
 	for (int i = 0; i < 4 * w * h; i++)
 		in[i] = src[i / 4] >> 8 * (i % 4) & 255;
 	double *const want = weigh(in, w, h, 4, across, out_w, down, out_h);
-	double *const rounding = grid ? calloc((size_t) out_w * out_h * 4, sizeof(double))
+	/* If only some rows count, their weights are exact. */
+	double *const rounding = h > AREA_ROWS * out_h ? calloc((size_t) out_w * out_h * 4, sizeof(double))
 		: slack(in, w, h, 4, across, out_w, down, out_h, 0);
 	for (int i = 0; i < out_w * out_h; i++) {
 		const double *const e = want + 4 * i, *const r = rounding + 4 * i;
@@ -287,7 +286,7 @@ compare(const char *name, const uint32_t *canvas, const uint32_t *src, int w, in
 
 /* A canvas of indices has to give the same as one with their colors. */
 static void
-check_indices(const char *name, int w, int h, int out_w, int out_h, int grid)
+check_indices(const char *name, int w, int h, int out_w, int out_h)
 {
 	const size_t size = (size_t) out_w * out_h * 4, pixels = (size_t) w * h, words = MARK_WORDS(out_w) * (size_t) out_h;
 	/* Vectors read some more bytes. */
@@ -295,7 +294,7 @@ check_indices(const char *name, int w, int h, int out_w, int out_h, int grid)
 	uint32_t *const src = calloc(pixels + 8, 4), *const last = malloc(4 * pixels), *const canvas = calloc(1, size), *const other = calloc(1, size);
 	uint16_t *const marks = malloc(2 * MARK_WORDS(w) * h), *const noted = malloc(2 * words);
 	uint32_t colors[256];
-	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
+	Shrink *const s = shrink_new(w, h, out_w, out_h);
 	for (int i = 0; i < 256; i++)
 		colors[i] = 0xff000000 | some(1 << 24);
 	for (size_t i = 0; i < pixels; i++)
@@ -341,11 +340,11 @@ check_indices(const char *name, int w, int h, int out_w, int out_h, int grid)
 }
 
 static void
-check(int w, int h, int out_w, int out_h, int grid)
+check(int w, int h, int out_w, int out_h)
 {
 	char name[200];
-	snprintf(name, sizeof(name), "%dx%d to %dx%d%s", w, h, out_w, out_h, grid ? ", grid" : "");
-	check_indices(name, w, h, out_w, out_h, grid);
+	snprintf(name, sizeof(name), "%dx%d to %dx%d", w, h, out_w, out_h);
+	check_indices(name, w, h, out_w, out_h);
 	const size_t size = (size_t) out_w * out_h * 4, pixels = (size_t) w * h;
 	/* Kernels read up to 16 bytes behind the source. */
 	uint32_t *const src = calloc(pixels + 4, 4), *const copy = calloc(pixels, 4), *const copied = malloc(4 * pixels);
@@ -359,7 +358,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 	const uint32_t faint = (uint32_t[]) { 255, 255, 1, 16, 128, 254 }[some(6)] << 24, swaps = !some(3), exchanges = !some(4);
 	const int noise = some(3) ? 0 : 1 + some(12), step = 4 + some(some(2) ? 30 : 423);
 	memset(all, 0xff, 2 * MARK_WORDS(w) * h);
-	Shrink *const s = shrink_new(w, h, out_w, out_h, grid);
+	Shrink *const s = shrink_new(w, h, out_w, out_h);
 	/* The limits for memory in Rules.lean rely on this. */
 	if (s->column_pairs > w / out_w + 2 || s->row_pairs > h / out_h + 2)
 		fail("%s: %d pairs of columns and %d of rows", name, s->column_pairs, s->row_pairs);
@@ -396,7 +395,7 @@ check(int w, int h, int out_w, int out_h, int grid)
 		shrink_update(s, (const uint8_t *) src, NULL, (Rect) { 0, 0, w, h }, all, (uint8_t *) whole);
 		if (memcmp(canvas, whole, size))
 			fail("%s: the update of %d,%d %dx%d differs from a complete one", name, r.x, r.y, r.w, r.h);
-		compare(name, canvas, src, w, h, out_w, out_h, grid);
+		compare(name, canvas, src, w, h, out_w, out_h);
 
 		memcpy(copied, copy, 4 * pixels);
 		/* Colors that nobody sees don't matter. */
@@ -521,7 +520,7 @@ main(int argc, char **argv)
 			out_w = 1 + some(w);
 			out_h = smaller(1 + some(40), h);
 		}
-		check(w, h, out_w, out_h, some(2));
+		check(w, h, out_w, out_h);
 	}
 	/* Nearly all are the nearest number. */
 	if (root_mean_square(&error) > 0.29)

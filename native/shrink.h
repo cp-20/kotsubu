@@ -45,13 +45,10 @@ typedef struct {
 extern uint32_t shrink_palette[256];
 
 /* For canvases with only opaque pixels and zeros, and 16 more bytes behind
- * them. Each new pixel is the average of the area below it. With grid, a
- * reduction of more than two uses only two samples in each direction. This
- * limits the number of new colors in line art. The same happens if there are
- * more rows for each new one than areas_fit() in areas.h allows. No side can
+ * them. Each new pixel is the average of the area below it. No side can
  * grow. Returns NULL if resizable() in geometry.h is false, or if memory runs
  * out. */
-Shrink *shrink_new(int w, int h, int out_w, int out_h, int grid)
+Shrink *shrink_new(int w, int h, int out_w, int out_h)
 PROMISE(
 	needs(1)
 	writes(heap)

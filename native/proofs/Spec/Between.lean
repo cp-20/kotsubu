@@ -162,24 +162,15 @@ def Image.shows (b : Between) (image : Image) (frame : Picture) : Bool :=
 
 /- ---- The weights ---- -/
 
-/-- Do neighbouring pixels often look the same? A program can't look at all of them, so
-    these are 256 places which are spread over the picture. -/
-def hasRuns (p : Picture) (percent : Nat) : Bool :=
-  let last := p.w * p.h - 1
-  let places := (List.range 256).map fun i => last * i / 256 + last / 256 * ((i * 159 + 73) % 256) / 256
-  2 ≤ p.w * p.h && percent * 256 ≤ 100 * (places.filter fun i => p.values[i]!.same p.values[i + 1]!).length
-
 /-- May the pictures of a file be reduced with this kernel? Photos keep more details with
-    Lanczos. Drawings look good with averages, but only up to 64 rows for each new one.
-    Animations always have averages, or two points if there are more rows. A GIF file also has
-    two points if its first screen has long runs of the same color, like those of screen
-    recordings. -/
-def Kernel.fits (k : Kernel) (source : Movie) (shown : List Picture) (rows : Nat) : Bool :=
-  let few := source.h ≤ 64 * rows
+    Lanczos. Drawings look good with averages, and animations always have them. If there are more
+    than 64 rows for each new one, 64 of them stand for all. -/
+def Kernel.fits (k : Kernel) (source : Movie) (rows : Nat) : Bool :=
+  let average := if source.h ≤ 64 * rows then .average else .sparse
   match source.steps with
   | [{ image := .photo _, .. }] => k = .lanczos
-  | [_] => k = .lanczos || (k = .average && few)
-  | _ => k = if !few || (source.kind = .gif && shown.head?.any (hasRuns · 40)) then .two else .average
+  | [_] => k = .lanczos || k = average
+  | _ => k = average
 
 /- ---- The reduced pictures ---- -/
 
@@ -237,7 +228,7 @@ def reductionClaims (job : Job) (source : Movie) (outW outH : Nat) (b : Between)
   [("the frames have the pixels of the file",
       b.frames.length = source.steps.length && (source.steps.zip b.frames).all fun (s, frame) => s.image.shows b frame),
    (detail, photo.isNone || (enough b.n extent columns rows && b.parts.all fun part => b.n ≤ part.n)),
-   (kernel, b.reductions.all fun r => r.kernel.fits source shown rows),
+   (kernel, b.reductions.all fun r => r.kernel.fits source rows),
    (weights, if extent = ((columns, rows) : Rat × Rat) then b.reductions.isEmpty else
       b.reductions.length = 1 && b.reductions.all (·.right x y)),
    (mean, b.reduced.length = shown.length && (shown.zip b.reduced).all fun (screen, small) =>

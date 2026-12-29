@@ -6,14 +6,14 @@
  * sums rely on the limits. */
 
 Areas
-areas_axis(int src, int dst, int grid, int most)
+areas_axis(int src, int dst, int most)
 {
 	Areas a = { .src = src, .dst = dst, .most = most };
 	const int divisor = common_divisor(src, dst), parts = src / divisor;
 	int whole;
-	if (grid && src > 2 * dst) {
-		a.points = 2;
-		whole = most / 4 * 2;
+	if (most < MOST_SAMPLES && src > AREA_ROWS * dst) {
+		a.points = AREA_ROWS;
+		whole = most / AREA_ROWS;
 	}
 	else if (parts <= most)
 		whole = most / parts * (dst / divisor);
@@ -31,13 +31,13 @@ areas_window(const Areas *a, int i)
 	return (Window) { between(0, i * a->src / a->dst, end - 1), end };
 }
 
-/* Twice the number of points before this place in a new sample, whose length
- * is src. A point which lies there belongs to both sides. */
+/* The number of points before this place in a new sample, whose length is src.
+ * A point which lies there comes behind it. */
 static int
 points_before(const Areas *a, int place)
 {
-	const int at = 4 * place, first = a->src, second = 3 * a->src;
-	return (at > first) + (at >= first) + (at > second) + (at >= second);
+	/* Point k is at (2 * k + 1) * src / (2 * points). */
+	return ((2 * a->points * place - 1) / a->src + 1) / 2;
 }
 
 int
@@ -51,7 +51,7 @@ areas_weight(const Areas *a, int i, int j, int sum)
 	const int from = start > 0 ? start : 0, to = end < a->src ? end : a->src;
 	if (from >= to)
 		return 0;
-	const int weight = a->points ? (points_before(a, to) - points_before(a, from)) * (a->whole / 2)
+	const int weight = a->points ? (points_before(a, to) - points_before(a, from)) * a->whole
 		: ((to - from) * a->whole + a->dst / 2) / a->dst;
 	return between(0, weight, a->most - sum);
 }
@@ -60,12 +60,6 @@ int
 areas_sum(const Areas *a)
 {
 	return between(1, a->points ? a->points * a->whole : a->whole * a->src / a->dst, a->most);
-}
-
-int
-areas_fit(int src, int dst)
-{
-	return src <= 64 * dst;
 }
 
 /* Write the weights of the source samples of new sample i, leaving out pairs

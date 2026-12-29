@@ -5,6 +5,10 @@
 #include "lines.h"
 #include "planned.h"
 
+/* Rows have small weights, because their sums have 16 bits for each channel. If there are more rows than
+ * this for each new one, so many of them stand for all: those in the middle of equal parts. */
+enum { AREA_ROWS = 64 };
+
 /* All source samples which are completely below a new one have the same
  * weight. Those at both ends can have less, and only these are rounded. A mean
  * is divided by the real sum of its weights. So it's wrong by at most half a
@@ -12,18 +16,19 @@
 typedef struct {
 	int src, dst;              /* numbers of samples */
 	int points;                /* of a new sample, or zero for all of it */
-	int whole;                 /* the weight of a complete source sample, or of a point */
+	int whole;                 /* the weight of a complete source sample, or of one with a point */
 	int most;                  /* no sum of the weights of a new sample is larger */
 } Areas;
-#define AREAS(a) ((a).dst >= 1 && (a).dst <= (a).src && (a).src <= MOST_SAMPLES && ((a).points == 0 || (a).points == 2) && \
+#define AREAS(a) ((a).dst >= 1 && (a).dst <= (a).src && (a).src <= MOST_SAMPLES && ((a).points == 0 || (a).points == AREA_ROWS) && \
 	(a).whole >= 1 && (a).whole <= (a).most && (a).most <= 1 << 14)
 
 /* The weights of a new sample have a sum of up to `most`. They are exact if
- * most is at least src. With grid, a reduction of more than two takes only two
- * points: the middle of each half. */
-Areas areas_axis(int src, int dst, int grid, int most)
+ * most is at least src, as it always is for columns. With up to AREA_ROWS samples
+ * for each new one and sums of up to 254, the end samples change a mean by at most 1 / 190
+ * of the difference between the darkest and the lightest sample. */
+Areas areas_axis(int src, int dst, int most)
 PROMISE(
-	needs(dst >= 1 && dst <= src && src <= MOST_SAMPLES && most >= 4 && most <= 1 << 14)
+	needs(dst >= 1 && dst <= src && src <= MOST_SAMPLES && most >= AREA_ROWS && most <= 1 << 14)
 	writes()
 	gives(AREAS(returned) && returned.src == src && returned.dst == dst && returned.most == most)
 );
@@ -49,11 +54,6 @@ PROMISE(
 	writes()
 	gives(returned >= 1 && returned <= a->most)
 );
-/* Are sums of up to 254 precise enough? Then the end samples change a mean by
- * at most 1 / 190 of the difference between the darkest and the lightest
- * sample. */
-int areas_fit(int src, int dst)
-PROMISE(needs(dst >= 0 && dst <= 1 << 20) writes());
 /* A table like that from lanczos_table() */
 int areas_table(const Areas *a, Pair **out)
 PROMISE(

@@ -14,13 +14,8 @@ enum Kernel {
 	/* Reductions to a quarter or less take the average of small blocks first, see below. */
 	KERNEL_LANCZOS,
 	/* The average of the area below a new pixel. Positive weights do not
-	 * create rings of extra colors around line art. If there are more rows
-	 * for each new one than areas_fit() in areas.h allows, this is the same
-	 * as KERNEL_LANCZOS. */
+	 * create rings of extra colors around line art. */
 	KERNEL_AREA,
-	/* The same, but a reduction of more than two takes only two samples in
-	 * each direction. This limits the number of new colors at edges. */
-	KERNEL_GRID,
 	/* Like KERNEL_LANCZOS, but shorter, which takes less time. Hardly anybody sees a difference. */
 	KERNEL_SHORT,
 };
@@ -30,7 +25,7 @@ has_lobes(enum Kernel kernel)
 {
 	return HAS_LOBES(kernel);
 }
-/* The number of lobes for a kernel, if it's one of those that have them, or if there are too many rows for its averages */
+/* The number of lobes for a kernel that has them */
 static inline int
 kernel_lobes(enum Kernel kernel)
 PROMISE(writes() gives(returned == 2 || returned == 3))

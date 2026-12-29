@@ -78,11 +78,9 @@ export function nativeMovie(v, bytes, kind, p, av) {
         return encodeMovie(v, {
             width, height, frames, loops, orientation: kind === "gif" ? 1 : v.HEAPU32[k + 6],
             next() {
-                // One or two words, and a canvas which is valid until the next call
+                // The time, and a canvas which is valid until the next call
                 const start = next(handle, i++, ptr + 16);
                 if (!start) return { status: v.HEAPU32[k + 4] };
-                // GIF chooses a fixed-point area filter from the first frame.
-                if (kind === "gif" && i === 1) this.kernel = v.HEAPU32[k + 5];
                 // convert() uses the same heap and can detach the view.
                 return { data: v.HEAPU8.slice(start, start + width * height * 4), ms: v.HEAPU32[k + 4] };
             },
