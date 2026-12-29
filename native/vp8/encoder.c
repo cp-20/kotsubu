@@ -2671,7 +2671,7 @@ is_plain(const Macroblock *m, const uint8_t samples[4])
 	if (wasm_v128_any_true(wasm_v128_or(other, other2)))
 		return 0;
 	const int error = 256 * squared(samples[0], y), error2 = 64 * (squared(samples[1], a) + squared(samples[2], b));
-	return error < v->quiet && error + v->large_score[MODE_DC] <= v->penalty && error2 < v->quiet_chroma;
+	return error < v->quiet && (int) ((unsigned) error + v->large_score[MODE_DC]) <= v->penalty && error2 < v->quiet_chroma;
 }
 
 /* Returns whether the macroblock has no coefficients. */
@@ -2682,7 +2682,7 @@ PROMISE(
 	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
 	needs(object(m->above_set, sizeof(uint16_t)) && object(m->modes, sizeof(uint32_t) * MB_MODES))
 	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->work)
-	writes(whole(m->above_y), whole(m->above_u), whole(m->above_v), whole(m->above_modes), whole(m->above_set))
+	writes(bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8), bytes(m->above_modes, 4), *m->above_set)
 	gives(returned >= 0 && returned <= 1 && ADDS(m, 25))
 	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
 )
@@ -3458,8 +3458,14 @@ samples_of(uint8_t out[4], uint32_t pixel)
 }
 
 /* Is this a whole macroblock of a single color, which is_plain() knows? */
+/* Proof: any-loads */
 INLINE int
 all_plain(Macroblock *m, const Strip *s, int column)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(m->above_y, 16) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16)
+	writes(m->single, bytes(m->samples, sizeof(m->samples)))
+)
 {
 	if (m->unseen || s->height < 16)
 		return 0;
@@ -3500,6 +3506,43 @@ all_plain(Macroblock *m, const Strip *s, int column)
 	return comparison_for(s) != ALL_COMPARED || ((!s->alpha || opaque_around(s, 16 * column)) && !uneven_edges(s, 16 * column));
 }
 
+/* The samples of a macroblock, if anybody sees them */
+INLINE void
+load_source(Macroblock *m, const Strip *s, int column)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && STRIP(s) && column >= 0 && column <= (s->width - 1) / 16)
+	writes(m->source, whole(&around))
+)
+{
+	if ((m->unseen & UNSEEN_ALL) == UNSEEN_ALL)
+		return;
+	if (s->y)
+		load_planes(&m->source, s, column, m->unseen);
+	else
+		load_pixels(&m->source, s, column, m->unseen);
+}
+
+/* Turn this macroblock of a strip into symbols. Returns whether it has no coefficients. */
+INLINE int
+take_macroblock(Macroblock *m, const Strip *s, int row, int column)
+PROMISE(
+	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
+	needs(object(m->above_set, sizeof(uint16_t)) && object(m->modes, sizeof(uint32_t) * MB_MODES))
+	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16)
+	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)))
+	writes(bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8), bytes(m->above_modes, 4), *m->above_set, whole(&around))
+	gives(returned >= 0 && returned <= 1 && ADDS(m, 25))
+	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
+)
+{
+	if (all_plain(m, s, column)) {
+		put_nothing(m);
+		return 1;
+	}
+	load_source(m, s, column);
+	return code_macroblock(m, row > 0, column > 0);
+}
+
 /* Where the symbols of the next macroblock go. Returns 0 if memory runs out. */
 static int
 find_room(Output *tokens, Output *modes, uint32_t **token, uint32_t **mode)
@@ -3513,6 +3556,29 @@ PROMISE(
 	*token = (uint32_t *) output_room(tokens, sizeof(uint32_t) * MB_SYMBOLS, TOKEN_BYTES, &room);
 	*mode = (uint32_t *) output_space(modes, sizeof(uint32_t) * MB_MODES, &room);
 	return *token && *mode;
+}
+
+/* Turn a macroblock into symbols, which go to these places at the ends of both outputs. m knows the edges around it. */
+INLINE void
+add_macroblock(Output *tokens, Output *modes, Macroblock *m, const Strip *s, int row, int column, Coded *r, uint32_t *token, uint32_t *mode)
+PROMISE(
+	needs(object(tokens, sizeof(Output)) && object(modes, sizeof(Output)) && BRIGHTNESS(m) && object(m->settings, sizeof(Settings)))
+	needs(object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4) && object(m->above_set, sizeof(uint16_t)))
+	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16 && object(r, sizeof(Coded)))
+	needs(object(token, sizeof(uint32_t) * MB_SYMBOLS) && object(mode, sizeof(uint32_t) * MB_MODES))
+	writes(*tokens, *modes, *r, whole(token), whole(mode), pointer(m->tokens), pointer(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)))
+	writes(bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8), bytes(m->above_modes, 4), *m->above_set, whole(&around), heap)
+)
+{
+	m->tokens = token;
+	m->modes = mode;
+	r->skipped += take_macroblock(m, s, row, column);
+	const uint32_t symbols = m->tokens - token, mode_symbols = m->modes - mode;
+	if (symbols)
+		output_used(tokens, sizeof(*token) * symbols);
+	output_used(modes, sizeof(*mode) * mode_symbols);
+	r->tokens.symbols += symbols;
+	r->modes += mode_symbols;
 }
 
 /* Turn a macroblock of a row into symbols. m has the edges of the one to the
@@ -3531,8 +3597,6 @@ PROMISE(
 	if (!column)
 		r->tokens.start = output_end(&v->tokens);
 	m->settings = &v->settings;
-	m->tokens = token;
-	m->modes = mode;
 	m->last_column = column == (s->width - 1) / 16;
 	m->effort = s->effort;
 	m->unseen = s->unseen ? s->unseen[column] : 0;
@@ -3544,25 +3608,7 @@ PROMISE(
 	m->above_v = above->v + 8 * column;
 	m->above_modes = above->modes + 4 * column;
 	m->above_set = above->set + column;
-	if (all_plain(m, s, column)) {
-		put_nothing(m);
-		output_used(&v->modes, 3 * sizeof(*mode));
-		r->modes += 3;
-		r->skipped++;
-		return 1;
-	}
-	if ((m->unseen & UNSEEN_ALL) != UNSEEN_ALL) {
-		if (s->y)
-			load_planes(&m->source, s, column, m->unseen);
-		else
-			load_pixels(&m->source, s, column, m->unseen);
-	}
-	r->skipped += code_macroblock(m, row > 0, column > 0);
-	const uint32_t symbols = m->tokens - token, mode_symbols = m->modes - mode;
-	output_used(&v->tokens, sizeof(*token) * symbols);
-	output_used(&v->modes, sizeof(*mode) * mode_symbols);
-	r->tokens.symbols += symbols;
-	r->modes += mode_symbols;
+	add_macroblock(&v->tokens, &v->modes, m, s, row, column, r, token, mode);
 	return 1;
 }
 
