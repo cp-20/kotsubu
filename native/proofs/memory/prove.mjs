@@ -392,12 +392,15 @@ class Unit {
         }
     }
 
-    /** Whether something is wrong with the trusted open_x() that a proof uses: check_x() has to be the end after it, and to need everything that it gives. */
+    /** Each open_x() with a matching check_x() must end in that check, including when
+     *  open_x() proves its own promise. The check needs the state that the step began with. */
     unchecked(name) {
         for (const user of [name, ...this.reached(name).contained]) {
-            for (const open of [...this.calls.get(user) ?? []].filter(f => f.startsWith("open_") && this.promises.has(f) && "trusted" in this.options(f))) {
-                const check = open.replace("open", "check"), needed = this.functions.has(check) ? this.source(check) : "";
-                const left = this.source(open).split("\n").map(l => l.replace(/\bgives\b/, "needs")).filter(l => /\bneeds\b/.test(l) && !needed.includes(l));
+            for (const open of [...this.calls.get(user) ?? []].filter(f => f.startsWith("open_") && this.promises.has(f))) {
+                const check = open.replace("open", "check"), trusted = "trusted" in this.options(open);
+                if (!trusted && !this.functions.has(check)) continue;
+                const needed = this.functions.has(check) ? this.source(check) : "";
+                const left = this.source(open).split("\n").map(l => trusted ? l.replace(/\bgives\b/, "needs") : l).filter(l => /\bneeds\b/.test(l) && !needed.includes(l));
                 if (left.length) return `${check}() doesn't need all that ${open}() gives:\n${left.join("\n")}`;
                 const [, given = "", rest = ""] = this.source(user).match(new RegExp(`\\n\\t${open}\\((.*)\\);\\n([^]*)`)) ?? [], body = "\n" + rest.replace(/\n\treturn [^()]*;$/, "");
                 if (/\breturn\b/.test(body) || ![`\n\t${check}(${given});`, `\n\tfree(${given.split(", ").pop()});`].some(last => body.endsWith(last)))
@@ -548,8 +551,12 @@ async function badlyClosed(unit, name, callees) {
     // The address of the reader says nothing about what it contains.
     seen.delete("z");
     // CBMC only refuses it if the function changes something in HIDDEN() itself. Other changes would leave the fact as it was.
-    const itself = closed.changed(name, x => callees.includes(x));
-    for (const [fact, what] of about) if (seen.has(fact)) for (const x of itself) if (both(what, x)) found.push(`${name}() changes ${x} itself, which ${fact} is about`);
+    for (const [fact, what] of about) if (seen.has(fact)) {
+        for (const x of closed.changed(name, x => callees.includes(x), fact)) {
+            if (x === fact) found.push(`${name}() sets ${fact} itself instead of checking it`);
+            if (both(what, x)) found.push(`${name}() changes ${x} itself, which ${fact} is about`);
+        }
+    }
     for (const f of callees) {
         const all = open.writes(f), listed = closed.writes(f);
         for (const x of all) if (!listed.has(x) && both(seen, x)) found.push(`${f}() changes ${x}, which is hidden`);

@@ -1254,6 +1254,48 @@ PROMISE(needs(object(k, sizeof(Kept))) writes(pointer(k->p)))
 	check_kept(k);
 }
 
+/* The opening call can itself have a proof. Neither call changes a byte, so
+ * only the check on the order of calls can tell these two functions apart. */
+static void
+open_step(Kept *k)
+PROMISE(
+	needs(object(k, sizeof(Kept)))
+	KEPT(needs, k)
+	writes()
+)
+{
+	(void) k;
+}
+
+static void
+check_step(Kept *k)
+PROMISE(
+	needs(object(k, sizeof(Kept)))
+	KEPT(needs, k)
+	writes()
+)
+{
+	(void) k;
+}
+
+void
+good_step(Kept *k)
+PROMISE(needs(object(k, sizeof(Kept))) KEPT(needs, k) writes())
+{
+	open_step(k);
+	check_step(k);
+}
+
+void
+bad_step(Kept *k, int n)
+PROMISE(needs(object(k, sizeof(Kept))) KEPT(needs, k) writes())
+{
+	open_step(k);
+	if (n)
+		return;
+	check_step(k);
+}
+
 /* ---- The pixels of a GIF file ----
  * lzw_decode() has to say which arguments its result belongs to. If it didn't, these functions could
  * promise the same, and so could a reader with the same mistakes. */
@@ -1659,6 +1701,16 @@ PROMISE(needs(i >= 0 && i < 63 && HELD_RIGHT) writes(half HIDDEN(held) ALSO(held
 {
 	good_holding(i);
 	good_holding(i + 1);
+}
+
+/* Setting a flag can't take the place of proving its condition. Proof: closed-tables */
+void
+bad_closed_flag(void)
+PROMISE(writes(half ALSO(held_say)) gives(HELD_RIGHT))
+{
+#ifdef CLOSED_TABLES
+	held_say = 1;
+#endif
 }
 
 /* What decides whether a function changes something stays the same. */
