@@ -5,6 +5,9 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
     ["whole blocks are as far from each other as there are blocks", "jpeg-coefficients.h", "jpeg_slots", "read_slots(from, n, 3, out, step)", "read_slots(from, n, 3, out, n)", wrong, "jpeg_slots(3, 4, 6, 5, 2)"],
+    ["wave 6 folds into the ends with too much of the others", "jpeg-pixels.h", "jpeg_six", "SIX_0 = -17344,", "SIX_0 = -19344,", inexact, "jpeg_six(1, 1.916)"],
+    ["six samples are half a level too dark", "jpeg-pixels.h", "jpeg_six", "v[0] = wasm_i16x8_add(v[0], SPLAT16(6));", "v[0] = wasm_i16x8_add(v[0], SPLAT16(0));", inexact, "jpeg_six(0, 1.666)"],
+    ["a row of six samples can be stronger than its sums", "jpeg-pixels.h", "jpeg_six_row", "high_halves(sum, sum));\n\t\tmost = wasm_u32x4_max(most, wasm_i32x4_add(sum, wasm_i32x4_shuffle(sum, sum, 1, 0, 3, 2)));", "high_halves(sum, sum));\n\t\tmost = wasm_u32x4_max(most, sum);", wrong, "jpeg_six_row(1, 0)"],
     ["a rare change has the codes of the first component", "jpeg-lanes.h", "jpeg_changes", "long_dc(dc_of(lane_part[block_of(x)]), bits)", "long_dc(dc_of(lane_part[0]), bits)", elsewhere, "jpeg_changes(3, (1, 5))"],
     ["a part of a frame has the pixels of its first rows", "webp.c", "webp_changed", "row = frame + line_start(r.y + y, h, w)", "row = frame + line_start(y, h, w)", wrong, "webp_changed(19, 1, 0, 2, 0, 0, 1)"],
     ["the first row with marks counts from the start of the part", "webp.c", "webp_changed", "some = r.y + y < first", "some = y < first", wrong, "webp_changed(19, 2, 0, 2, 3, 1, 2)"],
