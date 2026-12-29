@@ -64,7 +64,8 @@ bash bench/runtimes/run.sh --every=8
 The same conversions with the same module in Node.js, Bun, SpiderMonkey,
 Wasmtime, Wasmer, WasmEdge, WAMR and wazero, one after another on one CPU. The
 command downloads their official packages, and also needs Go, CMake, a C
-compiler and GNU time. The results are in `bench/local/runtimes/results.json`.
+compiler and GNU time. It stops if one of them isn't the file that
+[packages.txt](runtimes/packages.txt) describes. The results are in `bench/local/runtimes/results.json`.
 wazero and WAMR don't know relaxed SIMD, so they get a module without it, which
 makes the same files. The other runtimes get both. `ONLY="wazero bun"` in front
 of the command only measures these and Node.js.
