@@ -1229,9 +1229,80 @@ PROMISE(
 #define BRIGHT(x) (16 * (x) * 219 / 255)
 #define TINT(x) (4 * (x) * 224 / 255)
 
+#ifdef CBMC
+/* The scalar calculation converts unsigned bytes and puts the constants of
+ * the products first. The vector calculation converts signed words. */
+#define BYTE_LEVEL(c, k) ((float) ((uint32_t) (c) >> (k) & 255))
+#define SCALAR_LIGHT(c) (0.299f * BYTE_LEVEL(c, 16) + 0.587f * BYTE_LEVEL(c, 8) + 0.114f * BYTE_LEVEL(c, 0))
+#define SAME_DIFFERENCE(c, k) (GIF_CHANNEL(c, k) - GIF_LIGHT(c) == BYTE_LEVEL(c, k) - SCALAR_LIGHT(c))
+
+/* The bounds on the two differences allow a little more than a yellow or
+ * cyan pixel can give. Even then, adding half a step keeps the result positive. */
+#define GIF_MEASURED(x, red, blue) ((x) >= 0 && (x) <= 255.01f && (red) >= -178.875f && (red) <= 178.875f && \
+	(blue) >= -226 && (blue) <= 226 && ((x) >= 1 || (blue) >= -1))
+static inline void
+video_differences(uint32_t bgra)
+PROMISE(
+	writes()
+	gives(GIF_MEASURED(GIF_LIGHT(bgra), GIF_CHANNEL(bgra, 16) - GIF_LIGHT(bgra), GIF_CHANNEL(bgra, 0) - GIF_LIGHT(bgra)))
+	gives(GIF_LIGHT(bgra) == SCALAR_LIGHT(bgra) && SAME_DIFFERENCE(bgra, 16) && SAME_DIFFERENCE(bgra, 0))
+)
+{
+	(void) bgra;
+}
+
+/* A transparent palette entry gets the word zero. No opaque color can have
+ * it. For a very dark one, the blue difference is close enough to gray. */
+#define GIF_FITS(x, bound) ((x) >= 0 && (x) < (bound))
+#define GIF_LEVELS(y, u, v) (GIF_FITS(y, 3505) && GIF_FITS(u, 897) && GIF_FITS(v, 897) && ((y) >= 1 || (u) >= 1))
+static inline void
+video_levels(float light, float red, float blue)
+PROMISE(
+	needs(GIF_MEASURED(light, red, blue))
+	writes()
+	gives(GIF_LEVELS(GIF_LEVEL(light), GIF_SHADE(blue, 1.772f), GIF_SHADE(red, 1.402f)))
+)
+{
+	(void) light, (void) red, (void) blue;
+}
+
+/* Within these limits the two conversions to integers coincide and none saturates. */
+#define EXACT_LEVEL(x) (GIF_INTEGER(x) == (uint32_t) (int32_t) (x) && (x) > -2147483648.f && (x) < 2147483648.f)
+static inline void
+video_packing(float y, float u, float v)
+PROMISE(
+	needs(GIF_LEVELS(y, u, v))
+	writes()
+	gives(EXACT_LEVEL(y) && EXACT_LEVEL(u) && EXACT_LEVEL(v))
+	gives(GIF_PACK(GIF_INTEGER(y), GIF_INTEGER(u), GIF_INTEGER(v)) != 0)
+)
+{
+	(void) y, (void) u, (void) v;
+}
+
+#define GIF_BOUNDS(c) video_differences(c); video_levels(GIF_LIGHT(c), GIF_CHANNEL(c, 16) - GIF_LIGHT(c), GIF_CHANNEL(c, 0) - GIF_LIGHT(c)); \
+	video_packing(GIF_Y(c), GIF_U(c), GIF_V(c))
+
+/* Moving the constants to the other side of a product doesn't change a level. */
+static inline void
+video_scalar(float light, float red, float blue, float y, float r, float b)
+PROMISE(
+	needs(GIF_MEASURED(light, red, blue))
+	needs(light == y && red == r && blue == b)
+	writes()
+	gives(light * 16 == 16 * y && blue * 4 == 4 * b && red * 4 == 4 * r)
+)
+{
+	(void) light, (void) red, (void) blue, (void) y, (void) r, (void) b;
+}
+#endif
+
 uint32_t
 video_color(uint32_t bgra)
 {
+	only_proof(GIF_BOUNDS(bgra);)
+	only_proof(video_scalar(GIF_LIGHT(bgra), GIF_CHANNEL(bgra, 16) - GIF_LIGHT(bgra), GIF_CHANNEL(bgra, 0) - GIF_LIGHT(bgra),
+		SCALAR_LIGHT(bgra), BYTE_LEVEL(bgra, 16) - SCALAR_LIGHT(bgra), BYTE_LEVEL(bgra, 0) - SCALAR_LIGHT(bgra));)
 	const float r = bgra >> 16 & 255, g = bgra >> 8 & 255, b = bgra & 255;
 	const float light = 0.299f * r + 0.587f * g + 0.114f * b;
 	const unsigned y = BRIGHT(light) + 0.5f;
@@ -1239,13 +1310,20 @@ video_color(uint32_t bgra)
 	return y >> 6 << 26 | u << 16 | (y & 63) << 10 | v;
 }
 
-/* The same for four colors. The test compares both. A proof only knows that the word of a color depends on nothing else.
- * Proof: trusted */
-#define WORDS_ARE(v, bgra, i) ((v).w[i] == VIDEO((bgra).w[i]) && (v).w[i] != 0)
+/* The same for four colors. Only this proof needs the calculation. The callers use the
+ * result for any table, in particular the one with GIF_WORD(c) at c. Proof: values; separate; floats */
+#ifdef VALUES
+#define WORD_AT(c) GIF_WORD(c)
+#else
+#define WORD_AT(c) VIDEO(c)
+#endif
+#define WORDS_ARE(v, bgra, i) ((v).w[i] == WORD_AT((bgra).w[i]) && (v).w[i] != 0)
 INLINE vec
 video_colors(vec bgra)
-PROMISE(writes() gives(WORDS_ARE(returned, bgra, 0) && WORDS_ARE(returned, bgra, 1) && WORDS_ARE(returned, bgra, 2) && WORDS_ARE(returned, bgra, 3)))
+PROMISE(writes() gives(WORDS_ARE(returned, bgra, 0)) gives(WORDS_ARE(returned, bgra, 1)) gives(WORDS_ARE(returned, bgra, 2)) gives(WORDS_ARE(returned, bgra, 3)))
 {
+	gif_says_words(bgra);
+	only_proof(GIF_BOUNDS(bgra.w[0]); GIF_BOUNDS(bgra.w[1]); GIF_BOUNDS(bgra.w[2]); GIF_BOUNDS(bgra.w[3]);)
 	const vec low = SPLAT32(255), r = wasm_f32x4_convert_i32x4(wasm_v128_and(wasm_u32x4_shr(bgra, 16), low));
 	const vec g = wasm_f32x4_convert_i32x4(wasm_v128_and(wasm_u32x4_shr(bgra, 8), low)), b = wasm_f32x4_convert_i32x4(wasm_v128_and(bgra, low));
 #define TIMES(v, x) wasm_f32x4_mul(v, SPLATF(x))
