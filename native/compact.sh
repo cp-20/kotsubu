@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Link raster.wasm: the codec adapters, the readers, the SVG renderer, the
 # resizers and the WebP encoders. raster.wasm.symbols has the names of the
-# functions, for bench/stages.mjs. With SANITIZE=1, make a version for
+# functions, for native/test/relaxed.mjs. With SANITIZE=1, make a version for
 # native/test/{module,memory}.mjs which stops at wrong accesses and at undefined
 # behavior in our files, and reports all requests for memory. With COUNT=1, it's
 # one for native/test/passes.mjs, which counts the passes through loops. With REFUSE=1,
