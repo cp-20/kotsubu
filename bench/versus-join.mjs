@@ -24,9 +24,20 @@ for (const f of timed.toSorted((a, b) => best(b) - best(a))) for (const [id, row
 for (const f of scored) Object.assign(scores, f.rows);
 console.log("parts of the times by CPU:", JSON.stringify(Object.fromEntries(counts)));
 
-const absent = new Set(files.flatMap(f => f.absent ?? [])), missing = chosen.filter(p => !absent.has(p.id) && (!times[p.id] || !scores[p.id])).map(p => p.id);
+// Another computer may have got a file that is missing on one.
+const absent = new Set(files.flatMap(f => f.absent ?? []).filter(id => !times[id] || !scores[id])), missing = chosen.filter(p => !absent.has(p.id) && (!times[p.id] || !scores[p.id])).map(p => p.id);
 if (absent.size) console.log("without a file:", [...absent].join(", "));
 assert(!missing.length || options.includes("--partial"), `No results for ${missing.length} pictures: ${missing.slice(0, 10).join(", ")}`);
+
+// A still picture of an animation isn't a conversion of it. Its time and its bytes would only be those of one frame.
+for (const id of Object.keys(times)) for (const width of [360, 1000]) for (const engine of ["k", "o"]) {
+    const { moves, [engine]: made } = scores[id]?.[width] ?? {};
+    if (moves?.[0] > 1 && made?.moves?.[0] === 1) {
+        times[id][width][engine] = { error: "STILL" };
+        made.error = "STILL";
+        for (const row of Object.values(times[id].table ?? {})) row[engine] = { error: "STILL" };
+    }
+}
 
 const problems = [];
 const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)).map(p => {
@@ -42,7 +53,11 @@ const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)
         }
         if (row.k && row.o && a.k.size !== a.o.size) problems.push(`${p.id} ${width}: ${a.k.size} against ${a.o.size} pixels`);
         if (width === 360 && a.fast && !a.fast.error) row.fast = [round(a.fast.ms, 3), a.fast.bytes];
-                for (const id of ["k", "o"]) if (b.moves && b[id].moves && String(b.moves) !== String(b[id].moves)) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${b[id].moves} instead of ${b.moves}`);
+                // An animated PNG file only tells its number of frames. A single frame has no duration and no repetitions.
+        for (const id of ["k", "o"]) if (b.moves && b[id].moves && !a[id].error) {
+            const wanted = b.moves[0] === 1 ? [1] : b.moves, made = b[id].moves.slice(0, wanted.length);
+            if (String(made) !== String(wanted)) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${made} instead of ${wanted}`);
+        }
     }
     return { id: p.id, kind: p.group, title: p.title, author: p.author, license: p.license, page: page(p), format: p.kind, w: s.w ?? p.width, h: s.h ?? p.height, frames: s[360].moves?.[0] ?? p.frames, bytes: s.input ?? p.bytes,
         ...result, ...(Object.keys(errors).length ? { errors } : {}) };

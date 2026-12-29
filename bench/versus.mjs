@@ -207,16 +207,32 @@ async function times(list, tables) {
 
 const backgroundOf = svg => svg.toString().match(/<svg\s[^>]*?[\s;"']background(?:-color)?\s*:\s*([^;"']+)/)?.[1];
 
-/** The picture in this size, made by libvips from all pixels and in front of white: what both results are compared with */
+/** The picture in this size, made by libvips from all pixels and in front of white: what both results are compared with. The pixels
+    have to be there before the reduction. Otherwise, sharp lets libjpeg reduce a large file roughly, also with fastShrinkOnLoad: false.
+    A drawing is drawn 8 times as large and then reduced like a photo, because librsvg loses thin lines when it draws small. With 16
+    times, almost nothing changes any more. */
 export async function reduced(p, w, h) {
     const file = readFileSync(p.path), options = { limitInputPixels: false };
     let behind = "white";
     if (p.kind === "svg") {
-        const info = await sharp(file, options).metadata();
-        options.density = Math.min(1e5, Math.max(1, 72 * Math.max(w, h) / Math.max(info.width, info.height)));
+        // The size of a file in centimeters or inches grows with the square of the density, and that of others in proportion to it.
+        const large = 8 * Math.max(w, h), sizeAt = async density => { const { width, height } = await sharp(file, { ...options, density }).metadata(); return Math.max(width, height); };
+        const right = density => Math.min(1e5, Math.max(1, density));
+        options.density = right(72 * large / await sizeAt(72));
+        options.density = right(options.density * Math.sqrt(large / await sizeAt(options.density)));
         behind = backgroundOf(file) ?? behind;
     }
-    return sharp(file, options).autoOrient().resize(w, h, { fit: "fill", kernel: "lanczos3", fastShrinkOnLoad: false }).toColourspace("srgb").flatten({ background: behind });
+    const { data, info } = await sharp(file, options).autoOrient().toColourspace("srgb").flatten({ background: behind }).raw().toBuffer({ resolveWithObject: true });
+    return sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels }, limitInputPixels: false }).resize(w, h, { fit: "fill", kernel: "lanczos3" });
+}
+
+/** [frames, milliseconds, repetitions]. libvips only reads the first frame of an animated PNG file, so its chunk acTL gives the number. */
+export function movesOf(file, { format, pages = 1, delay = [], loop }) {
+    if (format === "png") for (let at = 8, type; at + 16 <= file.length && type !== "IDAT"; at += 12 + file.readUInt32BE(at)) {
+        type = file.toString("latin1", at + 4, at + 8);
+        if (type === "acTL") return [file.readUInt32BE(at + 8)];
+    }
+    return [pages, delay.reduce((a, b) => a + b, 0), loop];
 }
 
 async function scores(list) {
@@ -244,13 +260,13 @@ async function scores(list) {
                     if (!m.error) mine[id].memory = m.memory;
                     await probe.stop();
                     if (moves) {
-                        const { pages = 1, delay = [], loop } = await sharp(r.data, { limitInputPixels: false }).metadata();
-                        mine[id].moves = [pages, delay.reduce((a, b) => a + b, 0), loop];
+                        mine[id].moves = movesOf(r.data, await sharp(r.data, { limitInputPixels: false }).metadata());
                     }
                 }
-                if (moves) { const { pages = 1, delay = [], loop } = await sharp(body, { limitInputPixels: false }).metadata(); mine.moves = [pages, delay.reduce((a, b) => a + b, 0), loop]; continue; }
+                if (moves) { mine.moves = movesOf(body, about); continue; }
                 // librsvg draws text with other fonts than Kotsubu, and the score would only be about that.
-                if (ours.error && theirs.error || p.kind === "svg" && /<text\b/.test(body)) continue;
+                // And nobody knows the right colors of a CMYK file without a profile.
+                if (ours.error && theirs.error || p.kind === "svg" && /<text\b/.test(body) || about.space === "cmyk" && !about.icc) continue;
                 const { width: w, height: h } = await sharp((ours.error ? theirs : ours).data).metadata();
                 await save(await reduced(p, w, h), reference);
                 const score = async data => {

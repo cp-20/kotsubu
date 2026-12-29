@@ -1,6 +1,6 @@
 // node bench/fetch.mjs [--smoke | --every=N] [--part=I/N]: get the pictures that are missing in bench/local
 //
-// All public ones together have about 700 MB. The run that the options stand for may need less.
+// All public ones together have about 1.2 GB. The run that the options stand for may need less.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
@@ -26,7 +26,10 @@ async function download(p) {
 async function get(p) {
     if (existsSync(p.path) && right(p, readFileSync(p.path))) return;
     // The colors stay as they are, also with a profile.
-    const data = p.from ? await sharp(p.folder + p.from).autoOrient().keepIccProfile().toFormat(p.kind, p.options).toBuffer() : await download(p);
+    const make = () => p.from ? sharp(p.folder + p.from).autoOrient().keepIccProfile().toFormat(p.kind, p.options).toBuffer() : download(p);
+    let data = await make();
+    // Now and then, a server answers with something else once.
+    if (!right(p, data)) { await sleep(5000); data = await make(); }
     if (!right(p, data)) throw new Error(`${p.url}: this is another file now`);
     mkdirSync(dirname(p.path), { recursive: true });
     writeFileSync(p.path, data);

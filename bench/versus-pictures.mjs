@@ -53,7 +53,7 @@ async function pair(kind) {
     const theirs = await optimizeImage({ image, format: "webp", quality: 80, width, height, fit: "fill", animation: true });
     assert.deepEqual([ours.data.length, theirs.data.length], [p.s360.k[1], p.s360.o[1]], `${p.id}: these aren't the measured results`);
     const right = await (await reduced(source.get(p.id), width, height)).png().toBuffer(), place = await busiest(right);
-    const part = async b => uri("webp", await sharp(Buffer.from(b)).flatten({ background: "white" }).extract(place).webp({ lossless: true, effort: 6 }).toBuffer());
+    const part = async b => uri("webp", await sharp(Buffer.from(b)).flatten({ background: "white" }).extract(place).webp({ lossless: true, effort: 5 }).toBuffer());
     console.log(`${kind}: ${p.id}, ${p.s360.k[2]} against ${p.s360.o[2]}, the closest of ${list.length} to the median of ${middle.toFixed(2)}, cut at ${place.left},${place.top}. The order is ${list.slice(0, 5).map(([, p]) => p.id).join(", ")}`);
     return { ...about(p), scores: [p.s360.k[2], p.s360.o[2]], bytes: [p.s360.k[1], p.s360.o[1]], source: await part(right), k: await part(ours.data), o: await part(theirs.data) };
 }

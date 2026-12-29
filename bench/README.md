@@ -18,7 +18,7 @@ npm run bench -- --every=8  # every eighth picture
 npm run bench               # all of them, some hours
 ```
 
-The first run downloads the pictures, about 700 MB for all of them. The page is
+The first run downloads the pictures, about 1.2 GB for all of them. The page is
 `index.html` in `bench/local/smoke/`, `every8/` or `run/`, and works without a
 network. `results.json` next to it has all numbers. If a step stops, the same
 command goes on where it was.
@@ -77,6 +77,13 @@ converted, and nobody has removed or exchanged one because of its result.
   and the source doesn't give one. The ten portraits come from the Swedish
   parliament, and its [own terms](https://www.riksdagen.se/sv/dokument-och-lagar/riksdagens-oppna-data/anvandarstod/anvandningsvillkor/)
   allow free use if the source is named.
+- [held-out.json](held-out.json) has 772 files of the same kinds. 564 of them were held
+  back while the code was changed: those who changed it only got totals for each kind, to
+  see if an improvement also holds for pictures that it wasn't made with. The other 208
+  screenshots and drawings were a second check for PNG files, and a few of them were also
+  looked at one by one. All are public since this version, so the next one needs others.
+  26 pictures were left out before this measurement: the addresses of 16 receipts were only
+  valid for some hours, and the license of 10 photos has no version.
 
 [pictures.mjs](pictures.mjs) has the groups. A picture whose server has another
 file now, or doesn't answer, is left out. The results name it.
@@ -110,13 +117,18 @@ little about other animations.
    time.
 7. [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2) compares each still
    result with a careful reduction: libvips reduces all pixels of the source
-   with a Lanczos filter. 100 is the same picture, 90 looks the same, 70 is good,
+   with a Lanczos filter. A drawing is drawn 8 times as large before that, because
+   librsvg loses thin lines when it draws small. 100 is the same picture, 90 looks the same, 70 is good,
    and a number below 30 is bad. So this score is about everything that a package
    does: reading, reducing and writing. Transparent pictures are put on white.
    Drawings with text have no score: librsvg draws them for this, with other fonts
-   than Kotsubu, and the score would only be about that.
+   than Kotsubu, and the score would only be about that. A photo in CMYK without a
+   profile has none either, because nobody knows its right colors.
 8. For animations, the number of frames, the duration and the repetitions are
-   compared with the source. There is no score.
+   compared with the source. There is no score. A still picture of an animation
+   isn't a conversion of it, so it has the error `STILL`, and its time and bytes
+   count nowhere. Fewer frames with the same duration are right: a package may join
+   frames that look the same.
 9. [cloud.mjs](cloud.mjs) compares some of the times with those in the log of
    Cloudflare Workers, and [versus-join.mjs](versus-join.mjs) makes one file of
    everything.
