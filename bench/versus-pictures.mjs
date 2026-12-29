@@ -1,8 +1,8 @@
 // node bench/versus-pictures.mjs [--smoke | --every=N] [FILE.json] [--sheet=SHEET.png]: add small pictures to a file of versus-join.mjs
 //
-// pairs: what the scores mean. A rule chooses them, not somebody who has seen them: for each kind below, the still picture
-// whose difference between the two scores at 360 pixels is the median of its kind, among those with a result of at least
-// 160 × 120 pixels. All show the same 160 × 120 pixels of the careful reduction and of both results: those with the most detail,
+// pairs: what the scores mean. A rule chooses them, not somebody who likes them: for each kind below, the still picture whose
+// difference between the two scores at 360 pixels is the closest to the median of its kind, among those with a result of at least
+// 160 × 120 pixels, and without a person that somebody could recognize. Only for that, somebody looks at them. All show the same 160 × 120 pixels of the careful reduction and of both results: those with the most detail,
 // which is the largest sum of differences between neighbours in brightness, looked for in steps of 8 pixels.
 // examples: one picture for each row of the page. --sheet shows the candidates: files that may be changed without conditions
 // but the name of the author, with times close to the median of their row. Somebody chooses from them, and writes the ids below.
@@ -15,6 +15,8 @@ import { rows } from "./stats.mjs";
 import { reduced } from "./versus.mjs";
 
 const pairs = ["screens", "scans", "photos"], cut = { width: 160, height: 120 }, side = 88;
+// They show people. Look at new ones of the list that this script prints, and add them here.
+const people = ["photos/080", "photos/117"];
 const chosen = {
     photos: "photos/019", camera: "large/050", "photos-webp": "photos-webp/040", "photos-avif": "photos-avif/116", papers: "comics/008", screens: "screens/084",
     "screens-webp": "screens-webp/034", graphics: "charts/013", drawings: "drawings/046", recordings: "recordings/022", small: "small/002",
@@ -44,13 +46,15 @@ async function pair(kind) {
         if (p.w * scale >= cut.width && p.h * scale >= cut.height) list.push([p.s360.k[2] - p.s360.o[2], p]);
     }
     if (!list.length) return;
-    const p = list.sort((a, b) => a[0] - b[0] || (a[1].id < b[1].id ? -1 : 1))[list.length - 1 >> 1][1], image = readFileSync(source.get(p.id).path);
+    const middle = list.sort((a, b) => a[0] - b[0])[list.length - 1 >> 1][0];
+    list.sort((a, b) => Math.abs(a[0] - middle) - Math.abs(b[0] - middle) || (a[1].id < b[1].id ? -1 : 1));
+    const p = list.find(([, p]) => !people.includes(p.id))[1], image = readFileSync(source.get(p.id).path);
     const ours = await convert(image, { format: "webp", quality: 80, width: 360, height: 360 }), { width, height } = ours;
     const theirs = await optimizeImage({ image, format: "webp", quality: 80, width, height, fit: "fill", animation: true });
     assert.deepEqual([ours.data.length, theirs.data.length], [p.s360.k[1], p.s360.o[1]], `${p.id}: these aren't the measured results`);
     const right = await (await reduced(source.get(p.id), width, height)).png().toBuffer(), place = await busiest(right);
     const part = async b => uri("webp", await sharp(Buffer.from(b)).flatten({ background: "white" }).extract(place).webp({ lossless: true, effort: 6 }).toBuffer());
-    console.log(`${kind}: ${p.id}, ${p.s360.k[2]} against ${p.s360.o[2]}, the median of ${list.length}, cut at ${place.left},${place.top}`);
+    console.log(`${kind}: ${p.id}, ${p.s360.k[2]} against ${p.s360.o[2]}, the closest of ${list.length} to the median of ${middle.toFixed(2)}, cut at ${place.left},${place.top}. The order is ${list.slice(0, 5).map(([, p]) => p.id).join(", ")}`);
     return { ...about(p), scores: [p.s360.k[2], p.s360.o[2]], bytes: [p.s360.k[1], p.s360.o[1]], source: await part(right), k: await part(ours.data), o: await part(theirs.data) };
 }
 
