@@ -4768,6 +4768,31 @@ proof("RESIZE", [
     }
 });
 
+// Only the indicated request fails, even when the function tries other allocations afterwards.
+function areaMemory(m, fail = 0) {
+    m.scratch(LAST, 0x8000);
+    m.write(LAST + 4, [fail], 32);
+}
+
+// The filter, line, table and sums, then the comparison and its three buffers. The half-size
+// filter needs only the filter, line and a spare row. A failure must not consume or produce pixels.
+proof("RESIZE", [
+    ...many(8, i => [64, 6, 4, 3, i + 1, "memory"]),
+    ...many(3, i => [4, 4, 2, 2, i + 1, "memory"]),
+], function* resize_areas(execute, w, h, newW, newH, fail) {
+    for (const m of execute(m => {
+        areaMemory(m, fail);
+        return [IN, OUT, w, h, newW, newH, 1, 1, 1, 0, 1];
+    })) yield [m.returned, 0];
+});
+
+proof("RESIZE", [[5, "memory"]], function* resize_prefix(execute, fail) {
+    for (const m of execute(m => {
+        areaMemory(m, fail);
+        return [IN, OUT, 64, 6, 4, 3, 1, 0];
+    })) yield [m.returned, -1];
+});
+
 // For more than 64 source rows per new one, take 64 midpoints as in Kernel.share in Spec/Resize.lean.
 // A midpoint exactly on a boundary belongs to the row that begins there. Columns always use the whole area.
 const rowsOfArea = (y, h, newH) => h <= 64 * newH ? sharesOf(y, h, newH) :
@@ -4779,7 +4804,7 @@ proof("RESIZE", [[3, 3, 2, 2, 1, CLOSE], [5, 4, 3, 3, 1, CLOSE], [7, 2, 4, 1, 1,
     function* resize_areas(execute, w, h, newW, newH, orientation, error) {
         const prepare = m => {
             m.pixels = opaquePixels(m, w * h);
-            m.scratch(LAST, 0x8000);
+            areaMemory(m);
             return [IN, OUT, w, h, newW, newH, orientation, 0, 0, 0, 0];
         };
         for (const m of execute(prepare)) {
@@ -4882,7 +4907,7 @@ proof("RESIZE", [
             return value;
         });
         m.write(IN, m.pixels);
-        m.scratch(LAST, 0x8000);
+        areaMemory(m);
         return [IN, OUT, w, h, newW, newH, 1, Number(alpha), count, Number(same), Number(kept)];
     };
     for (const m of execute(prepare)) {
@@ -4944,7 +4969,7 @@ proof("RESIZE", [[8, 0], [8, 1], [14, 0, 1]], function* resize_prefix(execute, c
         m.row = samples(m, "x", IN, 4 * w).map((x, i) => i % 4 === 3 ? byte(255) : x);
         for (let y = 0; y < (same ? 1 : count); y++) m.write(IN + 4 * w * y, clear && !y ? m.row.map(() => byte(0)) : m.row);
         m.before = samples(m, "old", OUT, 4 * newW * newH);
-        m.scratch(LAST, 0x8000);
+        areaMemory(m);
         return [IN, OUT, w, h, newW, newH, count, same];
     };
     for (const m of execute(prepare)) {
@@ -4976,7 +5001,7 @@ proof("RESIZE", [
             i % 4 === 3 && changed((i >> 2) % newW, Math.floor(i / (4 * newW))) ? byte(0) : v);
         m.write(OUT, m.old);
         m.write(MORE, [left, top, width, height], 32);
-        m.scratch(LAST, 0x8000);
+        areaMemory(m);
         return [IN, OUT, w, h, newW, newH, MORE];
     };
     for (const m of execute(prepare)) {

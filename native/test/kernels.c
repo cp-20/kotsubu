@@ -13,6 +13,12 @@
 static inline void *
 allotted(size_t n)
 {
+#if defined(RESIZE)
+	/* The second word says which request to fail. Zero lets all requests succeed. */
+	uint32_t *const until = (uint32_t *) (HEAP + 1);
+	if (!--*until)
+		return NULL;
+#endif
 	uint8_t *const p = *HEAP;
 	*HEAP += (n + 15) / 16 * 16;
 	return p;
@@ -26,8 +32,19 @@ all_free(void)
 
 #if defined(PNG) || defined(RESIZE) || defined(CANVAS)
 #define malloc(size) allotted(size)
-/* planned_each() in planned.h gives both arguments. */
+#if defined(RESIZE)
+static inline void *
+zeroed(size_t n)
+{
+	void *const p = allotted(n);
+	return p ? memset(p, 0, n) : NULL;
+}
+
+#define ALLOTTED_ZEROS(n, size) zeroed((n) * (size))
+#else
 #define ALLOTTED_ZEROS(n, size) memset(allotted((n) * (size)), 0, (n) * (size))
+#endif
+/* planned_each() in planned.h gives both arguments. */
 #define calloc(...) ALLOTTED_ZEROS(__VA_ARGS__)
 #define free(p) ((void) (p))
 #endif
