@@ -1,5 +1,10 @@
 # Changelog
 
+## Go 0.4.0
+
+There is a package for Go now: `go get github.com/cp-20/kotsubu/go`. It came out after the npm package 0.4.0 and makes
+the same files, without cgo. It can't read or write AVIF and HEIC. [How to use it](https://github.com/cp-20/kotsubu/blob/main/go/README.md)
+
 ## 0.4.0
 
 Files are smaller, more animations convert, and three new options choose between time,

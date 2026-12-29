@@ -10,6 +10,8 @@ npm install kotsubu
 
 オフラインで使う場合は、[GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)からビルド済みの `.tgz` をダウンロードし、`npm install` にファイルのパスを指定してください。
 
+Goから使う場合は、[Go版のREADME](go/README.md)をご覧ください（`go get github.com/cp-20/kotsubu/go`、cgo不要）。
+
 ```js
 import { readFile, writeFile } from "node:fs/promises";
 import { convert } from "kotsubu/lite";

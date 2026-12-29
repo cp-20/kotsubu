@@ -17,7 +17,8 @@ Worker bundler does not copy documentation into the runtime module graph.
 
 The builds also link runtime components of Emscripten. [A
 script](../native/notices.mjs) collects all notices from the pinned sources.
-The npm archive includes them for both entry points.
+The npm archive includes them for both entry points. The Go package has [those for
+`raster.wasm`](../go/THIRD_PARTY.txt).
 
 ## Adapted code
 

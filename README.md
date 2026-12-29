@@ -15,6 +15,9 @@ To install it without a network later, download the compiled `.tgz` from
 [GitHub Releases](https://github.com/cp-20/kotsubu/releases/latest)
 and pass the local file to `npm install`.
 
+For Go, there is [a package that makes the same files](https://github.com/cp-20/kotsubu/blob/main/go/README.md),
+without cgo: `go get github.com/cp-20/kotsubu/go`.
+
 ```js
 import { readFile, writeFile } from "node:fs/promises";
 import { convert } from "kotsubu/lite";

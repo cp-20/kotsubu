@@ -23,6 +23,38 @@
    release notes, tarball, checksums and offline benchmark in the GitHub
    release.
 
+## The Go package
+
+`go get` takes the files of a tag from this repository, so the module of the Go package has to
+be in git: `go/raster.wasm`, 1.5 MB, or about 0.56 MB compressed. Each version of it stays in the history forever. So it only
+changes for a release:
+
+1. After `npm run build`, run `bash scripts/build-go.sh`. It writes `go/raster.wasm`, its notices
+   and the license. Commit them together with the version of the release.
+2. The workflow in `ci.yml` always builds the module from the sources and tests the Go
+   package with that one. For a tag, it also requires that the one in git is the same.
+3. A module in a folder has tags with the name of that folder: `go/v0.5.0` for version 0.5.0. Both
+   packages have the same version. The tag has to be on the commit that `v0.5.0` is on. Only `go/v0.4.0` is on a later one
+   than `v0.4.0`, because the Go package came after that release. Nothing else publishes
+   the Go package: the first `go get` of a version makes the proxy of Go keep it, and it can't change after that.
+
+A job in `release.yml` could make that tag, after the one that publishes to npm. There is none yet:
+
+```yaml
+  go:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the Go package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/go/$GITHUB_REF_NAME" -f "sha=$GITHUB_SHA"
+      - name: Ask the proxy for it, so that pkg.go.dev finds it
+        run: curl -sSf --retry 5 "https://proxy.golang.org/github.com/cp-20/kotsubu/go/@v/$GITHUB_REF_NAME.info"
+```
+
 ## Registry authentication
 
 The initial publication needs an authorized npm maintainer. Subsequent
