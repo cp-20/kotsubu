@@ -5,6 +5,9 @@
  * size that it passes, and it uses a handle only until the function that frees it. All else
  * is checked here, so calls can come in any order, also after a failure. */
 
+#ifdef CBMC
+#include "../proofs/memory/save-profile.h"
+#endif
 #include "../animation.h"
 #include "../areas.h"
 #include "../bytes.h"
@@ -54,9 +57,13 @@ PROMISE(
 	last.vector = NULL;
 }
 
+#ifdef CBMC
+#define profile_is_srgb(...) CHECK_PROFILE(__VA_ARGS__)
+#endif
 int
 save_profile(Image *img, const uint8_t *p, size_t n)
 {
+	only_proof(begin_profile_check();)
 	/* Only RGB profiles describe the decoded BGRA frame. Never attach
 	 * a gray or CMYK profile to an RGB result. Bound opaque metadata.
 	 * The count at byte 128 is followed by 12 bytes for each tag (ICC.1, 7.3). */
@@ -73,6 +80,9 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 	img->profile = (Profile) { memcpy(copy, p, n), n };
 	return 0;
 }
+#ifdef CBMC
+#undef profile_is_srgb
+#endif
 
 /* ---- Writing ---- */
 
