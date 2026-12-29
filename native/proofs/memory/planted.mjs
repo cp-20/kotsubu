@@ -16,6 +16,7 @@ import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import bmp from "./planted/bmp.mjs";
+import colorGrid from "./planted/color-grid.mjs";
 import compiledOnes from "./planted/compiled.mjs";
 import deflate from "./planted/deflate.mjs";
 import frames, { programs as framePrograms } from "./planted/frames.mjs";
@@ -26,8 +27,11 @@ import scan from "./planted/jpeg-scan.mjs";
 import scans from "./planted/jpeg-scans.mjs";
 import squares from "./planted/jpeg-squares.mjs";
 import png, { programs as pngPrograms } from "./planted/png.mjs";
+import profile from "./planted/profile.mjs";
 import { some } from "./planted/reasons.mjs";
+import repeats from "./planted/repeats.mjs";
 import requests from "./planted/requests.mjs";
+import svg from "./planted/svg.mjs";
 import tiff from "./planted/tiff.mjs";
 import vp8Compiled from "./planted/vp8-compiled.mjs";
 import drawing from "./planted/vp8-drawing.mjs";
@@ -45,7 +49,7 @@ const { values: { lean, compiled, random, places, shard, jobs, also }, positiona
     lean: { type: "boolean" }, compiled: { type: "boolean" }, random: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...pixels, ...webpReaders, ...tiff, ...requests], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
+const inCode = [...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...profile, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...colorGrid, ...pixels, ...webpReaders, ...svg, ...tiff, ...requests, ...repeats], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
 // Those for prove.sh
 const inCompiled = [...vp8Compiled, ...compiledOnes];
 // How many GB there are for all proofs together, as in prove.mjs

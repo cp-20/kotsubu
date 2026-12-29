@@ -4,54 +4,49 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0a2b21">
 <meta name="description" content="How many pictures can a Cloudflare Worker convert within 10 ms? Kotsubu and wasm-image-optimization with the same public pictures.">
 <title>Benchmark · Kotsubu</title>
 <style>/* STYLE */</style>
 </head>
 <body>
-<main>
+<div class="stage"><div class="wrap">
 <header>
-  <a class="brand" href="https://github.com/cp-20/kotsubu">Kotsubu</a>
-  <nav><a href="https://github.com/cp-20/kotsubu/tree/main/bench">Method</a><a href="https://github.com/cp-20/kotsubu">GitHub</a><a href="https://www.npmjs.com/package/kotsubu">npm</a></nav>
+  __BRAND__
+  <nav><a href="compare.html">On a server</a><a href="https://github.com/cp-20/kotsubu">GitHub</a><a href="https://www.npmjs.com/package/kotsubu">npm</a></nav>
 </header>
+<div class="hero">
+  <div><h1 id="title"></h1><p class="lead" id="lead"></p></div>
+  <div><div class="jars" id="jars"></div><p class="clock"><b id="clock">10.0 ms</b><span id="clock-text"></span><button type="button" id="again">Again</button></p></div>
+</div>
+</div></div>
 
-<section class="hero">
-  <h1 id="title"></h1>
-  <p class="lead" id="lead"></p>
-  <div class="fields" id="fields"></div>
+<main class="wrap">
+<section class="split">
+  <div><h2 id="usual-title"></h2><p id="usual-text"></p></div>
+  <div class="show"><div class="race" id="race"></div><div class="facts" id="facts"></div></div>
 </section>
+
+<section class="split">
+  <div><h2 id="kinds-title"></h2><p id="kinds-text"></p><div class="key" id="kinds-key"></div></div>
+  <div class="show"><div id="kinds"></div><h3>By format and megapixels</h3><div class="heat" id="heat"></div></div>
+</section>
+
+<section class="split">
+  <div><h2 id="budget-title"></h2><p>The free plan has 10 ms for each request. A paid plan has more, and so does a Durable Object.</p><p class="note" id="budget-note"></p></div>
+  <div class="show"><div class="curve" id="budget"></div></div>
+</section>
+
+<section class="split" id="pairs-part">
+  <div><h2>What the points of quality look like</h2><p>These aren’t our best pictures, but the usual ones: in its kind, each has the middle difference between both scores.</p></div>
+  <div class="show"><div class="pairs" id="pairs"></div></div>
+</section>
+
+__NEXT__
 
 <section>
-  <h2>What to expect for your kind of picture</h2>
-  <p id="kinds-text"></p>
-  <div class="legend" id="legend"></div>
-  <div class="panels" id="panels"></div>
-  <p class="note" id="kinds-note"></p>
-</section>
-
-<section id="pairs-part">
-  <h2>What the difference in quality looks like</h2>
-  <p>Not our best pictures, but the usual ones: in its kind, each has the middle difference between both scores.</p>
-  <div class="pairs" id="pairs"></div>
-</section>
-
-<section>
-  <h2 id="budget-title"></h2>
-  <p>The free plan has 10 ms for each request. A paid plan has more, and so does a Durable Object.</p>
-  <div class="legend second"></div>
-  <div class="columns" id="budget"></div>
-  <p class="note" id="budget-note"></p>
-</section>
-
-<section>
-  <h2>Will your picture fit into 10 ms?</h2>
-  <p>The size of the source decides, because each of its pixels has to be read, even for a small result. Each field says how many of our pictures of this size fit, and the usual time.</p>
-  <div class="heat" id="heat"></div>
-  <p class="note">A field needs at least four pictures. An animation counts the pixels of all its frames.</p>
-</section>
-
-<section>
-  <h2>More numbers</h2>
+  <h2>All numbers</h2>
+  <details><summary>Every kind of picture: time, size, quality and memory</summary><div><div class="legend" id="legend"></div><div class="panels" id="panels"></div><p class="note" id="kinds-note"></p></div></details>
   <details id="settings-part"><summary>Other sizes and formats</summary><div class="scroll" id="settings"></div></details>
   <details><summary>How this was measured</summary><div id="method"></div></details>
   <details><summary>All pictures, with their times and authors</summary><div class="scroll" id="all"></div></details>

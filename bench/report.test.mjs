@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { Window } from "happy-dom";
 import { overview } from "./overview.mjs";
-import { prepare, render, sentences } from "./report.mjs";
+import { picture, prepare, render, sentences } from "./report.mjs";
 import { facts, line, median, percent, quantile, rows, share, timed } from "./stats.mjs";
 
 const reference = JSON.parse(readFileSync(new URL("results/reference.json", import.meta.url), "utf8")), data = prepare(reference);
@@ -13,7 +13,8 @@ const reference = JSON.parse(readFileSync(new URL("results/reference.json", impo
 async function open(data, look) {
     const window = new Window({ settings: { disableJavaScriptEvaluation: true }, width: 1200 });
     try {
-        const { document } = window, files = [], context = { document, innerWidth: 1200, innerHeight: 900, devicePixelRatio: 1, addEventListener: window.addEventListener.bind(window), getComputedStyle: window.getComputedStyle.bind(window),
+        let frames = 0;
+        const { document } = window, files = [], context = { document, requestAnimationFrame: run => run(1e4 * frames++), innerWidth: 1200, innerHeight: 900, devicePixelRatio: 1, addEventListener: window.addEventListener.bind(window), getComputedStyle: window.getComputedStyle.bind(window),
             matchMedia: window.matchMedia.bind(window), ResizeObserver: class { observe() {} }, Blob: class { constructor([text]) { files.push(text); } }, URL: { createObjectURL: () => "blob:", revokeObjectURL() {} } };
         document.write(render(data));
         runInNewContext(document.querySelector('script[type="module"]').textContent, context);
@@ -43,7 +44,7 @@ function made() {
 
 test("the published files show the reference", () => {
     assert.equal(readFileSync("docs/index.html", "utf8"), render(data), "Run npm run bench:report");
-    assert.equal(readFileSync("docs/comparison.svg", "utf8"), overview(data));
+    assert.equal(readFileSync("docs/comparison.svg", "utf8"), picture(data));
     const known = new Set(rows.flatMap(r => r.kinds));
     for (const p of data.pictures) {
         assert(known.has(p.kind), `${p.id} is in no row of the page`);
@@ -72,7 +73,7 @@ test("both READMEs give the numbers of the reference", () => {
 test("the page is one file, and no text of a picture ends its script", () => {
     const fake = made();
     fake.pictures[0].title = "</script><p>test</p>";
-    assert.doesNotMatch(render(data), /<script [^>]*src=|<link |<iframe|<img|fetch\(|@import|\burl\(/i);
+    assert.doesNotMatch(render(data), /<script [^>]*src=|<link |<iframe|<img|fetch\(|@import|\burl\((?!data:)/i);
     assert(!render(fake).includes(fake.pictures[0].title));
 });
 
@@ -82,7 +83,14 @@ test("the page shows all kinds and all numbers at once", async () => {
         assert.equal(all("#panels > .name").length, 2 + used.length);
         for (const panel of all("#panels > .panel")) assert.equal(all(".pair", panel).length, 2 + used.length);
         assert.equal(all("#panels > .panel").length, 5);
+        assert.equal(all("#kinds > .kind").length, used.length);
         assert.equal(all(".limit").length, 5);
+        assert.equal(document.getElementById("clock").textContent, "10.0 ms", "the grains stop at the limit");
+        // The highest share comes first, and the title names the first and the last.
+        const shares = all(".kind strong").map(e => parseInt(e.textContent)), title = document.getElementById("kinds-title").textContent;
+        assert.deepEqual(shares, shares.toSorted((a, b) => b - a));
+        assert(title.startsWith(`From ${shares[0]}% of `) && title.includes(` to ${shares.at(-1)}% of `), title);
+        assert.match(document.querySelector(".next").textContent, /^Not in a Worker\?On a server, /);
         assert.equal(all("select, input").length, 0, "nothing has to be chosen before it's visible");
         const list = all("details").at(-1);
         list.open = true;
@@ -105,7 +113,10 @@ test("numbers of made-up results", async () => {
     assert.deepEqual([facts(small).faster, facts(small).looks], [10, { k: 85, o: 10 }]);
     await open(made(), ({ document, all }) => {
         assert.match(text(document, "h1"), /^50% of the pictures/);
-        assert.deepEqual(all(".field strong").map(e => e.textContent), ["50%", "25%"]);
+        assert.deepEqual(all(".jar .big").map(e => e.textContent), ["50%", "25%"]);
+        assert.deepEqual(all(".jar small").map(e => e.textContent), ["2 of 4", "1 of 4"]);
+        assert.equal(text(document, "#usual-title"), "10 times as fast");
+        assert.deepEqual(all(".facts .big").map(e => e.textContent), ["17%", "85", "80%"]);
         assert.match(all("#panels > .panel")[3].textContent, /not measured/);
         assert.match(all("#panels > .panel")[3].querySelector(".pair.begin").getAttribute("aria-label"), /^Photos: 80, another 70/);
         const bars = all("#panels > .panel")[3].querySelectorAll(".bar.o i");
@@ -118,17 +129,20 @@ test("numbers of made-up results", async () => {
     more.pairs = [{ ...more.pictures[2], scores: [90, -50], bytes: [5000, 5000], source: image, k: image, o: image }];
     more.writers = { count: 3, webp: [-.3, -.2, -.1] };
     await open(more, ({ document, all }) => {
-        assert.deepEqual(all("#pairs figcaption").map(e => e.textContent), ["Sourcereduced with care", "KotsubuQuality 90, 5 KB", "anotherQuality -50, 5 KB"]);
+        assert.deepEqual(all("#pairs figcaption").map(e => e.textContent), ["90points, 5 KB", "-50points, 5 KB"]);
         assert.match(text(document, "#pairs .about"), /by Somebody, CC BY-SA 4\.0/);
         assert.match(text(document, "#method"), /typically 20% smaller at the same score/);
     });
 });
 
-test("the picture for the READMEs has a dot for each picture", () => {
+test("the picture for the READMEs has a grain for each picture", () => {
     const svg = overview(made());
     assert.match(svg, /<title>50% of 4 pictures take less than 10 ms with Kotsubu, and 25% with another\./);
     assert.doesNotMatch(svg, /undefined|NaN/);
-    assert(svg.length < 10_000 && overview(data).length < 10_000);
+    // Two trays with 4 holes each, 2 grains of ours and 1 of the other. A full row of the reference is only a link to its path.
+    const [, drawn] = svg.split("</defs>");
+    assert.equal(drawn.match(/M[-\d.]+ [-\d.]+l/g).length, 4 + 2 + 4 + 1);
+    assert(picture(data).length < 40_000);
 });
 
 test("quantiles and shares", () => {

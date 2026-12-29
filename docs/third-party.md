@@ -15,6 +15,10 @@ Worker bundler does not copy documentation into the runtime module graph.
 | `avif.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |
 | `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources](../native/complete/heic-deps.sh) and [changes](../native/complete/heic.patch), [relinking instructions](relink.md) |
 
+The benchmark pages in this directory contain a few letters of Bricolage Grotesque
+([SIL Open Font License](../licenses/bricolage-grotesque/OFL.txt)). They aren't in any
+package.
+
 The builds also link runtime components of Emscripten. [A
 script](../native/notices.mjs) collects all notices from the pinned sources.
 The npm archive includes them for both entry points. The Go package has [those for

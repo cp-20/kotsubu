@@ -4,6 +4,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "save-profile.h"
 
 typedef struct {
 	size_t name;                   /* the first zero of the chunk, or 80 or its end */
@@ -14,11 +15,11 @@ typedef struct {
 	_Bool enough, looked;          /* Its first call has given all bytes that we asked for or that there are, and is_profile() has seen them. */
 	_Bool counts, large;           /* Is it a profile for these samples, and is it larger than a result can keep? */
 	_Bool whole;                   /* The stream is complete, and has as many bytes as the profile says. */
-	_Bool saved, fits;             /* It went to save_profile(), which keeps it. */
+	_Bool saved, fits;             /* It went to save_profile(), and its header allows a copy. */
 } PngProfileSays;
 
 /* png-reader.c has a variable for one profile. */
-#define PROFILE_SAYS , profile_says
+#define PROFILE_SAYS , profile_says PROFILE_DECISION
 /* Any place in the chunk, and any byte of the profile */
 #define PNG_PLACE ((uint32_t) any_png_place)
 #define PROFILE_BYTE ((uint32_t) any_profile_byte)
@@ -27,7 +28,7 @@ typedef struct {
 	((rgb) ? PROFILE_LETTERS((start) + 16, 'R', 'G', 'B', ' ') : PROFILE_LETTERS((start) + 16, 'G', 'R', 'A', 'Y')) && \
 	PROFILE_LETTERS((start) + 36, 'a', 'c', 's', 'p') && PNG_NUMBER(start, 128) <= (PNG_NUMBER(start, 0) - 132) / 12)
 
-/* The gamma counts unless there is a profile for these samples, and the result has that if it can. No profile is skipped:
+/* The gamma counts unless there is a profile for these samples, even one that says sRGB. No profile is skipped:
  * everything that has a stream is decompressed, except for gray samples without a gamma, and then up to its end if it
  * can be of use. */
 #define PROFILE_TOLD(gives, status, img, type, gamma, before) \
@@ -36,7 +37,8 @@ typedef struct {
 	gives((status) || !profile_says.counts || !((type) & 2) || profile_says.large || profile_says.calls == 2) \
 	gives((status) || *(gamma) == (profile_says.counts && (!((type) & 2) || profile_says.large || profile_says.whole) ? 0 : before(*(gamma)))) \
 	gives((status) || profile_says.saved == (profile_says.counts && ((type) & 2) && !profile_says.large && profile_says.whole)) \
-	gives((status) || before((img)->profile.size) || (img)->profile.size == (profile_says.saved && profile_says.fits ? profile_says.had : 0)) \
+	gives((status) || before((img)->profile.size) || !profile_says.saved || profile_checked == profile_says.fits) \
+	gives((status) || before((img)->profile.size) || (img)->profile.size == (profile_says.saved && profile_says.fits && !profile_srgb ? profile_says.had : 0)) \
 	gives((status) || before((img)->profile.size) || PROFILE_BYTE >= (img)->profile.size || (img)->profile.bytes[PROFILE_BYTE] == profile_says.value)
 
 /* Both calls get the whole stream, and the second one goes on behind what the first one has given. */

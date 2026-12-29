@@ -139,7 +139,7 @@ Images from strangers can be rare, very large or broken. Kotsubu is made for tha
 
 We test this with millions of random and damaged files. Computers have also checked proofs
 of most of the C code for the second point, for the memory that a conversion needs, and for
-many steps of our readers. Some code changed after that. No proof covers a whole
+many steps of our readers. All these proofs passed for version 0.4.0. No proof covers a whole
 conversion, and there is none for the libraries that read and write AVIF and HEIC.
 [Read what is proven, and what is only
 tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
@@ -148,7 +148,7 @@ tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
 [![CPU time of public pictures with Kotsubu and wasm-image-optimization](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-The numbers are for Kotsubu 0.4.0 and wasm-image-optimization 2.0.15. Each dot is one of 1,650
+The numbers are for Kotsubu 0.4.0 and wasm-image-optimization 2.0.15. Each grain is one of 1,650
 public pictures, which becomes a WebP of at most 360 × 360 pixels at quality 80. By our
 estimate, 69% of them take less than the 10 ms of CPU time that Workers Free has for a
 request, and 7% with wasm-image-optimization.
@@ -170,6 +170,8 @@ together are 18% smaller at the default quality of 90 and at most 360 × 360 pix
 [The benchmark](https://cp-20.github.io/kotsubu/) shows the time, the size and the
 quality for every picture, and the memory for each group. It also estimates the time
 for your own photos and screenshots.
+[A second page](https://cp-20.github.io/kotsubu/compare.html) compares Kotsubu with sharp and FFmpeg,
+and shows its times in other runtimes and with its options.
 You can [run it yourself](https://github.com/cp-20/kotsubu/blob/main/bench/README.md).
 
 ## License

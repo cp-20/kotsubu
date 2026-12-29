@@ -212,6 +212,11 @@ const backgroundOf = svg => svg.toString().match(/<svg\s[^>]*?[\s;"']background(
     A drawing is drawn 8 times as large and then reduced like a photo, because librsvg loses thin lines when it draws small. With 16
     times, almost nothing changes any more. */
 export async function reduced(p, w, h) {
+    const { data, info } = await decoded(p, w, h);
+    return sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels }, limitInputPixels: false }).resize(w, h, { fit: "fill", kernel: "lanczos3" });
+}
+/** All pixels of a picture on its background. A drawing is 8 times as large as the result. */
+export async function decoded(p, w, h) {
     const file = readFileSync(p.path), options = { limitInputPixels: false };
     let behind = "white";
     if (p.kind === "svg") {
@@ -222,8 +227,7 @@ export async function reduced(p, w, h) {
         options.density = right(options.density * Math.sqrt(large / await sizeAt(options.density)));
         behind = backgroundOf(file) ?? behind;
     }
-    const { data, info } = await sharp(file, options).autoOrient().toColourspace("srgb").flatten({ background: behind }).raw().toBuffer({ resolveWithObject: true });
-    return sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels }, limitInputPixels: false }).resize(w, h, { fit: "fill", kernel: "lanczos3" });
+    return sharp(file, options).autoOrient().toColourspace("srgb").flatten({ background: behind }).raw().toBuffer({ resolveWithObject: true });
 }
 
 /** [frames, milliseconds, repetitions]. libvips only reads the first frame of an animated PNG file, so its chunk acTL gives the number. */

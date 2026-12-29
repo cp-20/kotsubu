@@ -350,6 +350,7 @@ PROMISE(
 	writes(READER_CHANGES(r, img), heap)
 	READER_GIVES(r, img)
 	gives(PROFILE_THEN(img->profile))
+	gives(COLOR_GRID(img))
 );
 
 #ifdef KNOWS_JPEG_READER

@@ -1,5 +1,6 @@
 // Mistakes in the program which says what the symbols of a lossless WebP picture mean, with the module of Lean that has to refuse each one: see ../planted.mjs
 const steps = "proofs/memory/vp8l-steps.h", module = "Spec.Vp8lSteps";
+const colors = "proofs/Spec/Vp8lReplaced.lean", replaced = "Spec.Vp8lReplaced";
 
 export default [
     ["a number has too few extra bits", steps, module, "(number - 2) >> 1", "(number - 3) >> 1"],
@@ -12,4 +13,7 @@ export default [
     ["the cache takes another place", steps, module, "0x1e35a7bdu", "0x1e35a7bbu"],
     ["a copy that ends with the picture is wrong", steps, module, "steps.done + steps.count > steps.all", "steps.done + steps.count >= steps.all"],
     ["a copy from the first pixel is wrong", steps, module, "steps.distance > steps.done", "steps.distance >= steps.done"],
+    // Putting green values in the codes must preserve both the path through the tree and the lengths of copies.
+    ["a bit of one takes the branch for zero in a table of colors", colors, replaced, "(replaced by_ one)", "(replaced by_ zero)"],
+    ["the first length of a copy becomes a green value", colors, replaced, "if s < 256 then level s else s", "if s < 257 then level s else s"],
 ];

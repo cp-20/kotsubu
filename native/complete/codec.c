@@ -5,6 +5,9 @@
  * size that it passes, and it uses a handle only until the function that frees it. All else
  * is checked here, so calls can come in any order, also after a failure. */
 
+#ifdef CBMC
+#include "../proofs/memory/save-profile.h"
+#endif
 #include "../animation.h"
 #include "../areas.h"
 #include "../bytes.h"
@@ -54,9 +57,13 @@ PROMISE(
 	last.vector = NULL;
 }
 
+#ifdef CBMC
+#define profile_is_srgb(...) CHECK_PROFILE(__VA_ARGS__)
+#endif
 int
 save_profile(Image *img, const uint8_t *p, size_t n)
 {
+	only_proof(begin_profile_check();)
 	/* Only RGB profiles describe the decoded BGRA frame. Never attach
 	 * a gray or CMYK profile to an RGB result. Bound opaque metadata.
 	 * The count at byte 128 is followed by 12 bytes for each tag (ICC.1, 7.3). */
@@ -73,6 +80,9 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 	img->profile = (Profile) { memcpy(copy, p, n), n };
 	return 0;
 }
+#ifdef CBMC
+#undef profile_is_srgb
+#endif
 
 /* ---- Writing ---- */
 
@@ -727,7 +737,7 @@ PROMISE(
 	needs(img->profile.bytes == NULL && img->profile.size == 0 && (img->target != WEBP_OUT || !img->whole_colors))
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
 	writes(STILL_CHANGES(img), img->frames, img->animated, img->mixed, img->whole_colors, img->may_share, img->shares, img->only_pixels, *out, whole(shrink_palette), heap)
-	gives(img->whole_colors == before(img->whole_colors) || (img->shares && !img->whole_colors))
+	gives(COLOR_GRID(img) && (img->whole_colors == before(img->whole_colors) || config->colors == COLORS_AUTO))
 	gives(ANY_BLOCK(img->scratch))
 	gives(ANY_FILTER(img->filter))
 	gives(returned || img->animated ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))
@@ -937,8 +947,8 @@ read_first_picture(Image *img)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
 	needs(UPRIGHT(img))
-	needs(img->profile.bytes == NULL && img->profile.size == 0 && img->target == RGBA_OUT && !img->animated)
-	writes(STILL_CHANGES(img), img->frames, img->animated, img->mixed, img->whole_colors, heap)
+	needs(img->profile.bytes == NULL && img->profile.size == 0 && img->target == RGBA_OUT && !img->animated && !img->may_share)
+	writes(STILL_CHANGES(img), img->frames, img->animated, img->mixed, img->whole_colors, img->shares, heap)
 	gives(img->whole_colors == before(img->whole_colors))
 	gives(ANY_BLOCK(img->scratch))
 	gives(ANY_FILTER(img->filter))

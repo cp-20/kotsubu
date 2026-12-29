@@ -157,7 +157,7 @@ only checks the proofs for that function. It uses all CPUs, like the whole
 **A change doesn't need a proof. It needs tests that can fail.** Compare the new code with
 a plain version for random inputs, or add [a property](test/properties/README.md). Plant a mistake
 to see that the test finds it. If a function with a proof changes and you don't prove it again, add it
-to [the list](docs/proofs.md#changed-since-the-proofs).
+to [the list](docs/correctness.md#which-code-the-proofs-are-about).
 
 **A tricky optimization is welcome if a proof covers it.** Tests with random
 samples miss a mistake that needs a rare combination of them. This is how to write one:
@@ -200,7 +200,7 @@ samples miss a mistake that needs a rare combination of them. This is how to wri
   hour and a half without earlier results. Those of another checkout also count
   with `npm run test:memory -- --also FOLDER`, for its `build/native/memory`.
 - [proofs.yml](.github/workflows/proofs.yml) proves everything on GitHub, without earlier results.
-  It only runs when somebody starts it. After it has passed, write its commit into
+  It only runs when somebody starts it. After it has passed, write its version or commit into
   [correctness.md](docs/correctness.md#which-code-the-proofs-are-about), and empty the list of
   changed functions.
 - No proof should take more than five minutes. If one does, the reason often is

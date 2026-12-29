@@ -779,8 +779,10 @@ PROMISE(
 		/* If all strips are shorter than the interval, there are only the
 		 * markers between them. */
 		const int units = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
+		only_proof(const int stated = interval;)
 		if (!interval || (units > 0 && interval > units))
 			interval = units;
+		only_proof(__CPROVER_assert(interval == (stated && (!units || stated <= units) ? stated : units), "the restart interval fits the strip");)
 	}
 	if (interval)
 		put_restart_interval(w, interval);

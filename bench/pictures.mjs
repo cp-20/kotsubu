@@ -27,6 +27,8 @@ export const groups = [
     { id: "small", name: "Small animations", note: "GIF, WebP and animated PNG" },
     { id: "webp", name: "WebP from websites", note: "photos and drawings" },
 ];
+// Nine of the "original photos" are scans of forms, 2550 x 3300 pixels large, a letter at 300 dpi. They have a `row`, which says
+// where the page counts them. Their names stay, so that every run still takes the same pictures.
 export const moving = ["recordings", "small"];
 
 const read = name => existsSync(new URL(name, import.meta.url)) ? JSON.parse(readFileSync(new URL(name, import.meta.url))) : [];

@@ -24,6 +24,7 @@ PROMISE(
 
 /* In gives(), next to what STILL_READ() says about these pointers: the picture is as before. */
 #define RESULT_NOT_READ(img) ((img)->frame == NULL && (img)->planes == NULL && (img)->filter == NULL && (img)->scratch == NULL && \
+	(img)->whole_colors == before((img)->whole_colors) && (img)->shares == before((img)->shares) && \
 	(img)->width == before((img)->width) && (img)->height == before((img)->height) && (img)->resized == before((img)->resized))
 /* Read the whole picture. If the result is 415, nothing has changed, and it has to be read by parts. */
 int tiff_jpeg_picture(Image *img, const Tiff *t)

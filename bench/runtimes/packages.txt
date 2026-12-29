@@ -1,0 +1,7 @@
+bun a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip
+spidermonkey d1f61b8d847833afb8bfc768fd5b5262e8232750c9c1f52533d0a241183d3881 https://archive.mozilla.org/pub/firefox/releases/162.0.2/jsshell/jsshell-linux-x86_64.zip
+wamr e80b2bae235264dd6f30c03b36b85d308de0433a3e8b5c6e3b646b337af923ff https://github.com/wasm-micro-runtime/wasm-micro-runtime/releases/download/WAMR-2.4.6/wamrc-2.4.6-x86_64-ubuntu-22.04.tar.gz
+wamr 6a8de3f74671a72698b4bd61a96c1ce8966db077b2adad7b720757cfd9caff62 https://github.com/wasm-micro-runtime/wasm-micro-runtime/archive/refs/tags/WAMR-2.4.6.tar.gz
+wasmedge 0fb281de151acb18d07dacf2804032f15c8f060ae877a62ebcc06e3afa933fa0 https://github.com/WasmEdge/WasmEdge/releases/download/0.19.0/WasmEdge-0.19.0-manylinux_2_28_x86_64.tar.xz
+wasmer 82f7efcd2af16a79498d2edde4ea1b6588440c88e7ec82560feea92f6fd5c417 https://github.com/wasmerio/wasmer/releases/download/v7.6.0/wasmer-linux-amd64.tar.gz
+wasmtime a700878350b2bd6ac51396504acb7c5ef89817dd8e72f9e8a7be5888396c65e2 https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.1/wasmtime-v52.0.1-x86_64-linux-c-api.tar.xz

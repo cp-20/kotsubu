@@ -103,6 +103,8 @@ tiff_fax_new(enum FaxKind kind, int w)
 		free(z);
 		return NULL;
 	}
+	only_proof(__CPROVER_assert(whichever(any_place, 1 << FAX_BITS,
+		!z->codes->runs[0][any_place] && !z->codes->runs[1][any_place]), "both tables start with no code");)
 	put_codes(z->codes);
 	return z;
 }

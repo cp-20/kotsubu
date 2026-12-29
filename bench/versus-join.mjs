@@ -59,7 +59,7 @@ const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)
             if (String(made) !== String(wanted)) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${made} instead of ${wanted}`);
         }
     }
-    return { id: p.id, kind: p.group, title: p.title, author: p.author, license: p.license, page: page(p), format: p.kind, w: s.w ?? p.width, h: s.h ?? p.height, frames: s[360].moves?.[0] ?? p.frames, bytes: s.input ?? p.bytes,
+    return { id: p.id, kind: p.row ?? p.group, title: p.title, author: p.author, license: p.license, page: page(p), format: p.kind, w: s.w ?? p.width, h: s.h ?? p.height, frames: s[360].moves?.[0] ?? p.frames, bytes: s.input ?? p.bytes,
         ...result, ...(Object.keys(errors).length ? { errors } : {}) };
 });
 
