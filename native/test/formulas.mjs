@@ -5303,9 +5303,10 @@ proof("SVG_EFFECTS", [[8, KEEP, 0], [8, HALVE, 0], [8, DOUBLE, 0], [4, SUM, 1], 
 
 /** How much of a pixel is covered, as one of 255, for the sum of its cells. Eight steps are enough. With even-odd, each complete
  * turn of the outline changes whether something is inside. */
-function covered(sum, evenOdd) {
+const covered = (sum, evenOdd) => low8(coveredEighths(coveredSteps(sum, evenOdd)));
+function coveredSteps(sum, evenOdd) {
     const FULL = 1 << 17, size = LANES.abs(sum), area = evenOdd ? LANES.min_u(partOfTurns(size), word(2 * FULL).sub(partOfTurns(size))) : size;
-    return low8(coveredEighths(LShR(LANES.min_u(area, word(FULL)).add(FULL / 16), 14)));
+    return LShR(LANES.min_u(area, word(FULL)).add(FULL / 16), 14);
 }
 /** What is left of the area after all complete pairs of turns, which are its lowest 18 bits */
 const partOfTurns = area => Concat(byte(0), Extract(23, 16, area).and(3), Extract(15, 0, area));
@@ -5315,8 +5316,14 @@ for (let i = 0; i <= 8; i++) if ((i * 255 + 4) >> 3 !== Math.round(i * 255 / 8))
 
 // SVG 2, section 13: a row of a shape with a color, or with those of other pixels. The cells have what the outline adds from each
 // pixel on. Long rows skip 16 pixels at a time if nothing changes there. Only some of their cells can be something else than zero.
-proof("SVG_PAINT", [...pairs([[1, 0], [4, 1], [6, 0], [3, 1], [8, 0]], [0, 1]).map(x => x.flat()), ...pairs([0], [0, 1]).map(x => [53, ...x, [0, 21]])], relies("svg/cover.h", "FULL = 2 * PLACES * PLACES,"), relies("svg/paint.c", "enum { LEVELS = 8 };"),
+// Short rows of one color have a loop for single pixels. With two of them, it goes on in all ways from anything before. Each proof is
+// about rows whose cells differ from zero at some places and nowhere else, and together they have all places. Longer rows of one color
+// can also change in the last whole four pixels, and behind them.
+const placesIn = n => range(0, 2 ** n).map(bits => range(0, n).filter(i => bits >> i & 1));
+proof("SVG_PAINT", [...[[1, 0], [4, 1], [6, 0], [3, 1], [8, 0]].map(x => [...x, 1]), ...pairs([0, 1], placesIn(2)).map(([evenOdd, open]) => [2, evenOdd, 0, open]),
+    [0, 0, 0], [23, 1, 0, [17, 21]], ...pairs([0], [0, 1]).map(x => [53, ...x, [0, 21]])], relies("svg/cover.h", "FULL = 2 * PLACES * PLACES,"), relies("svg/paint.c", "enum { LEVELS = 8 };"),
 function* svg_row(execute, n, evenOdd, picture, open = range(0, n)) {
+    const isSingle = !picture && n < 16;
     const prepare = m => {
         m.old = samples(m, "old", OUT, 4 * n);
         m.color = m.unknown("color", 32);
@@ -5324,22 +5331,31 @@ function* svg_row(execute, n, evenOdd, picture, open = range(0, n)) {
         m.from = picture ? samples(m, "from", IN, 4 * n) : null;
         m.cells = many(n, i => open.includes(i) ? m.unknown(`cell${i}`, 32) : word(0));
         m.write(ABOVE, m.cells, 32);
+        m.sums = m.cells.map((_, x) => m.cells.slice(0, x + 1).filter(cell => cell.isVariable).reduce((a, b) => a.add(b), word(0)));
+        // The loop for single pixels adds all four parts at once, so none may be larger than 255. This follows from what the loop above
+        // shows, like for svg_over().
+        if (isSingle) for (const [x, p] of pixelsOf(m.old).entries()) {
+            const top = parts(m.color).map(part => fade(part, covered(m.sums[x], evenOdd)));
+            m.assumed.push(...top.slice(0, 3).map(part => ULE(part, top[3])), ...p.map(part => ULE(fade(part, rest(top[3])), rest(top[3]))));
+        }
+        if (isSingle) m.assumed.push(...m.cells.filter(cell => cell.isVariable).map(cell => cell.ne(0)));
         // Often, nothing changes in four pixels.
         m.choose = () => {
             const alpha = random.one([0, 255, random.some(256)]), color = many(4, i => BigInt(i < 3 ? random.some(alpha + 1) : alpha) << BigInt(8 * i));
             const values = { color: color.reduce((a, b) => a + b) }, before = random.one([0, 1 << 17, 5000, -(1 << 17)]);
-            for (const [i, cell] of m.cells.entries()) if (cell.isVariable && random.often(75)) values[cell.name] = i ? 0 : BigInt.asUintN(32, BigInt(before));
+            for (const [i, cell] of m.cells.entries()) if (cell.isVariable && !isSingle && random.often(75)) values[cell.name] = i ? 0 : BigInt.asUintN(32, BigInt(before));
             return values;
         };
         return [OUT, picture ? IN : 0, m.color, ABOVE, n, evenOdd];
     };
     for (const m of execute(prepare)) {
-        let sum = word(0);
         const out = pixelsOf(m.read(OUT, 4 * n)), old = pixelsOf(m.old), from = picture ? pixelsOf(m.from) : Array(n).fill(parts(m.color));
         for (let x = 0; x < n; x++) {
-            sum = sum.add(m.cells[x]);
-            const alpha = covered(sum, evenOdd);
-            yield* zip(out[x], over(old[x], from[x].map(part => fade(part, alpha))));
+            const alpha = covered(m.sums[x], evenOdd), top = from[x].map(part => fade(part, alpha)), results = zip(out[x], over(old[x], top));
+            // Two parts of a color are multiplied at once there, and the solver has to see that each one is the same as alone. Nothing is
+            // covered in front of the first cell.
+            const cuts = [[{ term: coveredSteps(m.sums[x], evenOdd), low: 0, high: 8, few: true }], top.map(term => ({ term, low: 0, high: 255 }))];
+            yield* isSingle && m.cells.slice(0, x + 1).some(cell => cell.isVariable) ? results.map(result => [...result, cuts]) : results;
         }
         yield* m.read(ABOVE, n, 32).map(cell => [cell, word(0)]);
     }
