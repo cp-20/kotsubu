@@ -2146,6 +2146,7 @@ PROMISE(
 {
 	(void) running, (void) m;
 	only_proof(m->ready = 1 + running;)
+	only_proof(__CPROVER_assert(MOVIE_BETWEEN_CALLS(m) == (running == BETWEEN_CALLS), "a caller sees the checked byte of the movie");)
 }
 
 #ifdef CBMC
