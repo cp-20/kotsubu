@@ -452,8 +452,8 @@ export class Source {
     }
 
     /** What the code of a function changes itself, and the functions without a promise that it calls. What those with a promise change isn't in this. */
-    changed(name, promised) {
-        const { own, through } = this.#changed(name, promised, []);
+    changed(name, promised, fact) {
+        const { own, through } = this.#changed(name, promised, [], fact);
         // Constants of an enum can be in the arguments of a function that nobody knows, and types in front of a pointer.
         return new Set([...own, ...through].filter(place => !(this.#places.get(place.split(".")[0]) ?? [-1]).every(i => /^\s*(typedef|enum)\b/.test(this.#text.slice(this.#parts[i]?.start, this.#parts[i]?.end)))));
     }
@@ -466,7 +466,7 @@ export class Source {
 
     /** The same, apart: what it assigns by its own name, and what it writes through a pointer or into an array. A local pointer stands for all that it was
      *  ever set to. */
-    #changed(name, promised, callers) {
+    #changed(name, promised, callers, fact) {
         const list = [...words(this.body(name))], at = i => list[i]?.word ?? "", isWord = i => /^\w/.test(at(i)), own = new Set(), through = new Set(), leading = new Set(), pointers = new Map();
         const back = i => { let depth = 0; do depth += closes(at(i)) - opens(at(i)); while (depth && i-- > 0); return i; }, on = i => { let depth = 0; do depth += opens(at(i)) - closes(at(i)); while (depth && ++i < list.length); return i; };
         // Where the expression begins that ends here, and where the one ends that begins here: a->b[i].c or (*p)[1]
@@ -504,6 +504,7 @@ export class Source {
             for (const end of ends) for (const place of about(from, end)) leading.add(place);
             return ends.includes(to);
         };
+        let clear = -1;
         for (let i = 0; i < list.length; i++) {
             const two = at(i) + (list[i + 1]?.at === list[i].at + 1 ? at(i + 1) : ""), three = two + (list[i + 2]?.at === list[i].at + 2 ? at(i + 2) : "");
             if (two === "++" || two === "--") {
@@ -518,7 +519,16 @@ export class Source {
                 const from = first(i - 1), begin = /^[<>]{2}=$/.test(three) ? i + 3 : at(i) === "=" ? i + 1 : i + 2;
                 // { .member = ... }
                 if (at(from - 1) === "." || at(from) === ".") { i = begin - 1; continue; }
-                const star = change(from, i);
+                // A new local structure has no previous value. For a closed fact, allow just
+                // "Type d = { ... }; fact = 0;" before a check establishes the fact. Keep looking
+                // at the initializer itself, at all later assignments, and through every alias.
+                const local = fact && from === i - 1 && at(i) === "=" && at(begin) === "{" && declares(from) &&
+                    /^[;{]$/.test(at(from - 2)) && !this.#places.has(at(from)) && !this.#parameters(name)?.includes(at(from));
+                const next = local && on(begin) + 1;
+                const reset = local && [";", fact, "=", "0", ";"].every((s, k) => at(next + k) === s) &&
+                    !list.slice(begin, next).some(({ word }) => word === at(from));
+                if (reset) clear = next + 2;
+                const star = !reset && i !== clear && change(from, i);
                 let end = begin;
                 for (; end < list.length && at(end) !== ";" && at(end) !== "," && !closes(at(end)); end++) if (opens(at(end))) end = on(end);
                 if (at(i) === "=" && !star) for (const to of about(from, i)) {

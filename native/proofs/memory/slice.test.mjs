@@ -193,6 +193,22 @@ test("a function that writes several members of a structure writes those between
     assert.equal(writes("__CPROVER_object_whole(q), __CPROVER_object_upto(q, n)"), "q");
 });
 
+test("a new local structure can begin without the closed fact that later calls need", () => {
+    const changed = (code, fact = "ready") => new Source(`# 1 "x.c"\ntypedef struct { int n; } Item;\n_Bool ready, other;\nvoid f(Item *p) { ${code} }\n`).changed("f", () => false, fact);
+    const start = "Item d = { .n = 1 }; ready = 0;";
+    assert.deepEqual([...changed(start)], []);
+    assert.ok(changed(start + " ready = 1;").has("ready"));
+    assert.ok(changed(start + " _Bool *q = &ready; *q = 1;").has("ready"));
+    assert.ok(changed(start, "other").has("d"));
+    assert.ok(changed("Item d = { .n = 1 }; ready = 1;").has("d"));
+    assert.ok(changed("Item d = { .n = 1 }; see(&d); ready = 0;").has("d"));
+    assert.ok(changed(start + " d = *p;").has("d"));
+    assert.ok(changed(start + " d.n++;").has("d.n"));
+    assert.ok(changed(start + " Item *q = &d; q->n++;").has("d.n"));
+    assert.ok(changed("Item d = { .n = p->n++ }; ready = 0;").has("p.n"));
+    assert.ok(changed("Item d = { .n = see(&d) }; ready = 0;").has("d"));
+});
+
 test("a function changes what it assigns itself, also through local pointers and by functions without a promise", () => {
     const changed = code => [...new Source(`# 1 "x.c"\nstruct s { int a, b[4]; struct s *c; };\ntypedef struct s pair;\nint x, y[4];\nvoid g(int *);\nvoid h(int *);\nint k(const struct s *p, int n) { n++; return p->a + n; }\nvoid l(int n, struct s *to) { to->a = n; x = 1; }\nvoid m(struct s *q) { l(1, q); }\nvoid f(struct s *p, struct s *q, int i) { ${code} }\n`).changed("f", name => name === "g")].filter(n => !["i", "n", "t", "r", "own"].includes(n)).sort().join(" ");
     assert.equal(changed("x = y[i]; if (x == 1 || x <= 2 || x != 3) return;"), "x");
