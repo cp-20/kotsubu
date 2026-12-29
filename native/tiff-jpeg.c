@@ -773,8 +773,13 @@ PROMISE(
 	int interval = h.interval;
 	if (!interval && t->restart.count)
 		interval = tiff_integer(t, t->restart, 0) & 65535;
-	if (!interval && t->part_h < t->h)
-		interval = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
+	if (t->part_h < t->h) {
+		/* If all strips are shorter than the interval, there are only the
+		 * markers between them. */
+		const int units = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
+		if (!interval || (units > 0 && interval > units))
+			interval = units;
+	}
 	if (interval)
 		put_restart_interval(w, interval);
 	write_bytes(w, scan, SCAN_SIZE(t->samples));
