@@ -10,7 +10,8 @@ import { ratio } from "./quality.mjs";
 import { median } from "./stats.mjs";
 
 const options = process.argv.slice(2).filter(a => a.startsWith("--")), [out = "bench/results/native.json", ...folders] = process.argv.slice(2).filter(a => !a.startsWith("--")), option = name => options.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const wanted = option("cpu") ?? "9V74", files = (folders.length ? folders : ["bench/local"]).flatMap(f => readdirSync(f, { recursive: true }).filter(n => /(^|\/)native-\w+-\d+\.json$/.test(n)).map(n => JSON.parse(readFileSync(join(f, n))))).sort((a, b) => b.cpu.includes(wanted) - a.cpu.includes(wanted));
+const wanted = option("cpu") ?? "9V74", parts = (folders.length ? folders : ["bench/local"]).flatMap(f => readdirSync(f, { recursive: true }).filter(n => /(^|\/)native-\w+-\d+\.json$/.test(n)).map(n => JSON.parse(readFileSync(join(f, n))))).sort((a, b) => b.cpu.includes(wanted) - a.cpu.includes(wanted));
+const files = parts.filter(f => f.step !== "memory"); // The CPU doesn't matter for the memory, so it has its own machines.
 const kindOf = new Map(pictures.map(p => [p.id, p.row ?? p.group])), of = (step, side = 360) => files.filter(f => f.step === step && f.side === side), round = (n, digits = 3) => Number.isFinite(n) ? +n.toFixed(digits) : null, problems = [];
 /** Every picture once, from the first file that has it */
 const merged = list => { const rows = new Map(); for (const f of list) for (const [id, row] of Object.entries(f.rows)) if (!rows.has(id)) { if (row.failed) problems.push(`${id} (${f.step}): ${row.failed}`); else rows.set(id, { row, file: f }); } return [...rows].sort((a, b) => a[0] < b[0] ? -1 : 1); };
@@ -18,12 +19,24 @@ const start = f => f.start.f1[0], used = new Set();
 
 /** [ms of CPU, ms on the clock, bytes, SSIMULACRA2 with a Lanczos filter as the reference, with averages] */
 const result = (m, way = m) => !m || m.error || way.error ? null : [round(way.t[0]), round(way.t[1]), m.bytes, m.score ?? null, m.averaged ?? null];
+const memories = new Map(merged(parts.filter(f => f.step === "memory")));
+/** The largest memory in MB of 1,048,576 bytes: [Kotsubu, sharp, FFmpeg]. Kotsubu and sharp are without what Node.js needs to do nothing. Who has no result has no memory. */
+function memory(id, side, r) {
+    const m = memories.get(id); if (!m) return {};
+    const { row: { [side]: all }, file } = m, node = median(file.empty);
+    return { memory: ["k", "s", "f"].map(e => {
+        if (r[e].error) return null;
+        if (all[e].error) { problems.push(`${id} (memory, ${side}, ${e}): ${all[e].error}`); return null; }
+        if (all[e].bytes !== r[e].bytes) problems.push(`${id} (memory, ${side}, ${e}): ${all[e].bytes} bytes instead of ${r[e].bytes}`);
+        return round((median(all[e].most) - (e === "f" ? 0 : node)) / 1024, 1);
+    }) };
+}
 const whole = merged(of("whole")).map(([id, { row, file }]) => {
     used.add(file.cpu);
     const sizes = [360, 1000].map(side => {
         const r = row[side], f = result(r.f, r.f1), errors = Object.fromEntries(["k", "s", "f"].filter(e => r[e].error).map(e => [e, r[e].error]));
         // Without what FFmpeg needs to start: the time of a server that would keep it running
-        return ["s" + side, { k: result(r.k), s: result(r.s), f: f && [round(Math.max(.1, f[0] - start(file))), ...f.slice(1)], process: r.kp?.t?.[0] ?? null, fast: r.s0?.t?.[0] ?? null, ffmpeg: r.f1?.t?.[0] ?? null, ...r.k.moves && { moves: { k: r.k.moves, s: r.s.moves, f: r.f.moves } }, ...Object.keys(errors).length && { errors } }];
+        return ["s" + side, { k: result(r.k), s: result(r.s), f: f && [round(Math.max(.1, f[0] - start(file))), ...f.slice(1)], process: r.kp?.t?.[0] ?? null, fast: r.s0?.t?.[0] ?? null, ffmpeg: r.f1?.t?.[0] ?? null, ...memory(id, side, r), ...r.k.moves && { moves: { k: r.k.moves, s: r.s.moves, f: r.f.moves } }, ...Object.keys(errors).length && { errors } }];
     });
     return { id, kind: kindOf.get(id), ...row.source[0] > 1 && { source: row.source }, ...Object.fromEntries(sizes) };
 });
