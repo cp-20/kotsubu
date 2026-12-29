@@ -532,6 +532,19 @@ turned(double t, int spread)
 	return spread == SPREAD_REFLECT && fmod(turns, 2) != 0 ? 1 - (t - turns) : t - turns;
 }
 
+/* How far a color may be from the exact one at a place. The code has the slope and the start of a line as
+ * floats, and both are up to 255 / length. So the colors of a short part are less exact than others. */
+static double
+close_at(const Stop *stops, int count, double t)
+{
+	int i = 0;
+	while (i < count && t >= stops[i].offset)
+		i++;
+	if (!i || i == count)
+		return CLOSE;
+	return CLOSE + 3 * 255 / (stops[i].offset - stops[i - 1].offset) / (1 << 24);
+}
+
 /* The first stop, the last one, and places between them, for parts of all lengths. The start of a part
  * is a float, so a very short part may be a sharp edge instead of a slope. But its colors are
  * always some mix of both stops, with all four channels. */
@@ -592,7 +605,7 @@ gradients(int n)
 			for (int k = 0; k < count; k++)
 				is_edge |= fabs(t - stops[k].offset) < 1e-5;
 			if (!is_edge)
-				compare(row[i], color_between(stops, count, t), CLOSE, &error, "a gradient", i, y);
+				compare(row[i], color_between(stops, count, t), close_at(stops, count, t), &error, "a gradient", i, y);
 		}
 	}
 	report("gradients", &error);
