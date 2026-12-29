@@ -426,7 +426,7 @@ proof, or a reason in the list. 30 entries of the list are about code that has c
 | Lossy WebP | Reading: predictions, transforms, smoothing, the conversion to RGB. Writing: the conversion of opaque pixels, predictions, transforms, the steps for every quality, also those for photos, and the rounding of levels. Where neighbouring colors are very different: the colors of 2 × 2 pixels, and the numbers of which the brightness is made. A plain model tests the rest of that | To RGB: 0.54. From RGB: 0.51 |
 | Lossless WebP | Reading: all 14 predictions, indices that share a byte. Writing: the differences for predictions and between colors, and comparisons of pixels | None |
 | GIF | Drawing above a picture, and restoring what was there | None |
-| Resizing | Averages of areas and of 2 × 2 pixels, and sums with weights. The weights themselves are only tested | Opaque pixels, in the sizes that we looked at: 0.5001. One size, 509 rows for 8, has 1.85 |
+| Resizing | Averages of areas and of 2 × 2 pixels, and sums with weights. For areas, [Lean](../native/proofs/Spec/AreaWeights.lean) proves which rows and columns a new pixel gets, and that their weights are never negative and never all 0. That the weights are as large as the shares of the area is only tested | In the sizes that we looked at, opaque pixels: 0.5001. One size, 509 rows for 8, has 1.85. Others: 0.52 for the opacity, 0.6 for the colors |
 
 An error is the distance to the exact number, in levels of 255. If a definition has cosines
 or other real numbers, [reals.mjs](../native/test/reals.mjs) proves how far away a result can
@@ -475,8 +475,11 @@ These proofs also say a few things that are about more than memory:
 - **Equal rows.** If a picture gets smaller, the filter for areas looks for rows that are the
   same, to save work. For that, it keeps a copy of the last row. While it compares rows, each byte
   of this copy is the one of the row that came last. An older copy has a number that is too small, and
-  doesn't count. The first row of a picture is never compared with itself. This isn't about the
-  arithmetic of the filter.
+  doesn't count. The first row of a picture is never compared with itself. If the filter stops comparing for
+  a while, it forgets the rows that it has finished, so it can't take one of them again. This isn't about
+  the arithmetic of the filter.
+- **No memory for a smaller picture.** If a request for memory fails in the filter for areas, it
+  hasn't read or written any pixel. That is proven for the compiled code, for each request in a few sizes.
 - **Old TIFF files with JPEG data.** If the file has a distance between restart markers and a strip
   has fewer units, the number of the strip counts.
 - **Fax data in TIFF files.** Both tables for the codes start without any code, whatever was in
