@@ -4433,9 +4433,11 @@ function blockOf(w, h) {
 const BLOCKS = pairs(range(2, 12), [[0, 1], [0, 2], [1, 1]]).map(([n, [alpha, rows]]) => [n, blockOf(n, n).bits, alpha, rows]);
 
 // The sums of n pixels in a row for each block, or of those in two rows. With alpha, colors are multiplied by it, and alpha by
-// 255. A sum of these loses its last bits, and is rounded once. Without alpha, sums get up to 15 bits.
-proof("RESIZE", [...BLOCKS.map(x => [...x, 1]), [2, 3, 0, 2, 1], [2, 3, 1, 1, 1], ...pairs(BLOCKS.filter(([n]) => n <= 5), [0, 2]).map(x => x.flat()), [2, 2, 0, 1, 5], [2, 2, 0, 2, 5]],
-    function* resize_blocks(execute, n, bits, alpha, rows, count) {
+// 255. A sum of these loses its last bits, and is rounded once. Without alpha, sums get up to 15 bits. Then what is in the place of `fresh` ones doesn't
+// count. Those with alpha begin with a number.
+const FRESH_BLOCKS = [...BLOCKS.filter(([, , alpha]) => !alpha).map(x => [...x, 1]), [2, 2, 0, 1, 5], [2, 2, 0, 2, 5], [2, 2, 1, 1, 1], [3, 4, 1, 1, 1], [5, 5, 1, 1, 1]];
+proof("RESIZE", [...[...BLOCKS.map(x => [...x, 1]), [2, 3, 0, 2, 1], [2, 3, 1, 1, 1], ...pairs(BLOCKS.filter(([n]) => n <= 5), [0, 2]).map(x => x.flat()), [2, 2, 0, 1, 5], [2, 2, 0, 2, 5]].map(x => [...x, 0]),
+    ...FRESH_BLOCKS.map(x => [...x, 1])], function* resize_blocks(execute, n, bits, alpha, rows, count, fresh) {
         const behind = n === 2 ? 0 : upTo(n, 4), size = 8 * n * count, step = size + 16;
         // The code has products with a sign.
         const product = BitVec("product", 16);
@@ -4444,7 +4446,7 @@ proof("RESIZE", [...BLOCKS.map(x => [...x, 1]), [2, 3, 0, 2, 1], [2, 3, 1, 1, 1]
             m.rows = many(rows, y => samples(m, `x${y}_`, IN + y * step, size));
             for (let y = 0; y < rows; y++) samples(m, `behind${y}_`, IN + y * step + size, 4 * behind);
             m.sums = samples(m, "sum", OUT, 8 * count, 16);
-            return [IN, rows === 2 ? step : 0, OUT, n, count, alpha, bits];
+            return [IN, rows === 2 ? step : 0, OUT, n, count, alpha, bits, fresh];
         };
         for (const m of execute(prepare)) {
             const out = m.read(OUT, 8 * count, 16), opaque = [];
@@ -4462,7 +4464,7 @@ proof("RESIZE", [...BLOCKS.map(x => [...x, 1]), [2, 3, 0, 2, 1], [2, 3, 1, 1, 1]
                 else if (alpha) total = Sum(zip(colors, alphas).map(([x, a]) => signed(a.mul(i % 4 === 3 ? 255 : x).xor(TOP)).add(TOP)));
                 else total = Sum(colors).shl(7 - bits);
                 if (alpha) total = low16(LShR(total.add(1 << bits - 1), bits));
-                yield [out[inPairs(i)], m.sums[inPairs(i)].add(total)];
+                yield [out[inPairs(i)], fresh && !alpha ? total : m.sums[inPairs(i)].add(total)];
             }
         }
     });
@@ -4857,16 +4859,31 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
     }
 });
 
-// The mean color of the opaque ones of four pixels, and their share. Both are the nearest numbers.
+/** An opaque pixel or none, with the condition that it is opaque */
+const seenOrNot = (m, name) => {
+    const seen = m.unknown(`seen_${name}`, 1).eq(1);
+    return [If(seen, Concat(byte(255), m.unknown(name, 24)), 0), seen];
+};
+
+/** The mean color of the opaque ones of four pixels, and their share. Both are the nearest numbers. m.rows has the pixels of both rows. */
+function* halves(m, x, end) {
+    const out = m.read(OUT + 4 * x, end - x, 32);
+    for (const [i, result] of out.entries()) {
+        const pixels = m.rows.flatMap(row => row.slice(2 * i, 2 * i + 2)), count = Sum(pixels.map(([, seen]) => oneIf(seen))), [b, g, r, alpha] = parts(result).map(whole);
+        for (const [c, color] of [b, g, r].entries()) {
+            const distance = count.mul(color).sub(Sum(pixels.map(([p]) => whole(parts(p)[c]))));
+            yield If(count.eq(0), color.eq(0), And(count.neg().le(distance.mul(2)), distance.mul(2).le(count)));
+        }
+        yield within(alpha.mul(4).sub(count.mul(255)), -2, 2);
+    }
+    yield* moreMarks(m, x, zip(out, m.old));
+}
+
 proof("CANVAS", [[0, 4], [4, 8], [0, 8], [0, 1], [0, 6], [4, 7]], function* shrink_half(execute, x, end) {
     const w = 2 * end + 2;
     const prepare = m => {
-        // Each pixel with the condition that it is opaque
         m.rows = [["a", IN], ["b", IN + 4 * w]].map(([name, start]) => {
-            const row = range(2 * x, 2 * end).map(i => {
-                const seen = m.unknown(`seen_${name}${i}`, 1).eq(1);
-                return [If(seen, Concat(byte(255), m.unknown(`${name}${i}`, 24)), 0), seen];
-            });
+            const row = range(2 * x, 2 * end).map(i => seenOrNot(m, `${name}${i}`));
             m.write(start + 8 * x, row.map(([pixel]) => pixel), 32);
             return row;
         });
@@ -4874,18 +4891,38 @@ proof("CANVAS", [[0, 4], [4, 8], [0, 8], [0, 1], [0, 6], [4, 7]], function* shri
         m.marks = samples(m, "mark", LAST, Math.ceil(end / 16), 16);
         return [IN, w, OUT, x, end, LAST];
     };
-    for (const m of execute(prepare)) {
-        const out = m.read(OUT + 4 * x, end - x, 32);
-        for (const [i, result] of out.entries()) {
-            const pixels = m.rows.flatMap(row => row.slice(2 * i, 2 * i + 2)), count = Sum(pixels.map(([, seen]) => oneIf(seen))), [b, g, r, alpha] = parts(result).map(whole);
-            for (const [c, color] of [b, g, r].entries()) {
-                const distance = count.mul(color).sub(Sum(pixels.map(([p]) => whole(parts(p)[c]))));
-                yield If(count.eq(0), color.eq(0), And(count.neg().le(distance.mul(2)), distance.mul(2).le(count)));
-            }
-            yield within(alpha.mul(4).sub(count.mul(255)), -2, 2);
-        }
-        yield* moreMarks(m, x, zip(out, m.old));
-    }
+    for (const m of execute(prepare)) yield* halves(m, x, end);
+});
+
+// Any four indices give their colors.
+proof("CANVAS", [[0], [5]], function* shrink_colors(execute, at) {
+    const prepare = m => {
+        m.colors = samples(m, "color", MORE, 256, 32);
+        m.indices = samples(m, "index", IN + at, 4);
+        leave(m, "shrink_palette");
+        return [IN, at, MORE, OUT];
+    };
+    for (const m of execute(prepare)) yield* zip(m.read(OUT, 4, 32), m.indices.map(i => chosen(i, m.colors)));
+});
+
+// The same as shrink_half() for indices, whose rows follow each other without a gap. Here, these are numbers, and each pixel has a color of its own.
+// z3 can't decide this for any indices, but shrink_colors() is about those.
+proof("CANVAS", [[0, 4], [4, 8], [0, 1], [4, 7]], function* shrink_half_indices(execute, x, end) {
+    const w = 2 * end + 2, count = 2 * (end - x);
+    const prepare = m => {
+        const colors = many(256, i => seenOrNot(m, `color${i}`));
+        m.write(MORE, colors.map(([pixel]) => pixel), 32);
+        m.rows = [0, 1].map(y => {
+            const indices = many(count, i => 255 - 37 * (count * y + i) & 255);
+            m.write(IN + y * w + 2 * x, indices);
+            return indices.map(i => colors[i]);
+        });
+        m.old = samples(m, "old", OUT + 4 * x, end - x, 32);
+        m.marks = samples(m, "mark", LAST, Math.ceil(end / 16), 16);
+        leave(m, "shrink_palette");
+        return [IN, MORE, w, OUT, x, end, LAST];
+    };
+    for (const m of execute(prepare)) yield* halves(m, x, end);
 });
 
 // The same sums as in resize_add(), of two rows

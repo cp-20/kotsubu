@@ -22,6 +22,8 @@ export default [
     ["with effort \"small\", waves of small pictures need as much as in large ones and more", "vp8/encoder.c", "lossy_steps", "LARGE_PICTURE ? 0.05f : 0.015f", "LARGE_PICTURE ? 0.05f : 0.06f", wrong, "lossy_steps(16)"],
     ["with effort \"small\", half of the waves need as much as usual if the means are elsewhere", "vp8/encoder.c", "lossy_steps", "\tto->large.least[1] = to->small.least[1];\n", "", wrong, "lossy_steps(16)"],
     ["an area of one color has the brightness of another one", "jpeg-writer.c", "jpeg_halves", "known_bright = wasm_v128_load(y + i);", "", inexact, "jpeg_halves(2, 'opaque')"],
+    ["both rows of indices are the first one", "shrink.c", "shrink_half_indices", "*const b = rows + (indexed ? 1 : 4) * w;", "*const b = rows + (indexed ? 0 : 4 * w);", wrong, "shrink_half_indices(0, 1)"],
+    ["new blocks have what was in their place", "strips.c", "resize_blocks", "old = wasm_i16x8_splat(new ? 0 : -1)", "old = wasm_i16x8_splat(-1)", wrong, "resize_blocks(2, 2, 0, 1, 1, 1)"],
     ["a long match goes on at the start of the window", deflate, "deflate_same", "same_bytes(wasm_v128_load(p + n), p + n - distance)", "same_bytes(wasm_v128_load(p + n), window + n)", wrong, "deflate_same(7, 16, 17)"],
     ["a match is compared with the start of the window", deflate, "deflate_better", "same_bytes(here, window + at - distance)", "same_bytes(here, window)", elsewhere, "deflate_better(9, 20)"],
     ["two rows of a pass are as far from each other as those of the picture", png, "png_rows", "\tconst uint8_t *in = row + step * (x / 4), *second = in + r->stride;", "\tconst uint8_t *in = row + step * (x / 4), *second = in + r->full_stride;", wrong, "png_rows(2, 8, 1, (3, 3), '')"],

@@ -1325,11 +1325,11 @@ resize_copy(const int16_t *values, int lane, uint8_t *line, const int16_t *lanes
 	(alpha ? sum_clear : sum_opaque)(values, lanes, 1, sum);
 }
 
-/* Pairs of blocks of n pixels in a row, or in two */
+/* Pairs of blocks of n pixels in a row, or in two. Nothing has been added to `new` ones yet. */
 PROVE void
-resize_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits)
+resize_blocks(const uint8_t *row, size_t step, int16_t *sums, int n, int pairs, int alpha, int bits, int new)
 {
-	add_pairs_of_blocks(row, step, sums, n, pairs, alpha, bits, 0);
+	add_pairs_of_blocks(row, step, sums, n, pairs, alpha, bits, new);
 }
 
 /* Put the pixels from `start` to `end` of row y of a new picture into their
@@ -1395,6 +1395,22 @@ PROVE void
 shrink_half(const uint32_t *rows, int w, uint32_t *dst, int x, int end, uint16_t *marks)
 {
 	halve_canvas_row((const uint8_t *) rows, 0, w, dst, x, end, marks);
+}
+
+/* Four pixels from the indices of these colors */
+PROVE void
+shrink_colors(const uint8_t *indices, uint32_t at, const uint32_t *colors, uint32_t *out)
+{
+	memcpy(shrink_palette, colors, sizeof(shrink_palette));
+	wasm_v128_store(out, pixels_at(indices, at, 1));
+}
+
+/* The same from indices of these colors */
+PROVE void
+shrink_half_indices(const uint8_t *rows, const uint32_t *colors, int w, uint32_t *dst, int x, int end, uint16_t *marks)
+{
+	memcpy(shrink_palette, colors, sizeof(shrink_palette));
+	halve_canvas_row(rows, 1, w, dst, x, end, marks);
 }
 
 PROVE void
