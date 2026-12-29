@@ -147,6 +147,7 @@ export default [
     ["a band more than a sample has room for", "png-writer.c", "try_sample", "i < bands; i++)\n\t\ttake_band", "i <= bands; i++)\n\t\ttake_band"],
     ["a segment has more of a profile than the plan for memory has room for", "jpeg-writer.c", "write_profile", "i < parts - 1 ? MOST :", "i < parts - 1 ? MOST + 1 :", calls("begin_segment")],
     ["the place for a whole animation isn't one that the plan knows", "webp.c", "place_output", "output_room(&m->out, most, USUAL_ROOM, &room)", "output_space(&m->out, most, &room)", calls("output_space")],
+    ["the first weighted row is skipped when starting the sums", "shrink.c", "sum_canvas_rows", "if (p->weight[0])", "if (i && p->weight[0])", keeps],
     // Every changed pixel has a mark, and a frame over the last one shows just those.
     ["the last of four pixels gets no mark", "shrink.c", "put_marked", "wasm_v128_store(dst, pixels);\n\tmarks[x >> 4] |= (wasm_i32x4_bitmask(equal) ^ 15)", "wasm_v128_store(dst, pixels);\n\tmarks[x >> 4] |= ((wasm_i32x4_bitmask(equal) ^ 15) & 7)", value],
     ["the marks of four pixels belong to the first four of their word", "shrink.c", "mark_four", "wasm_v128_store(old, pixels);\n\tmarks[x >> 4] |= (wasm_i32x4_bitmask(equal) ^ 15) << (x & 12)", "wasm_v128_store(old, pixels);\n\tmarks[x >> 4] |= wasm_i32x4_bitmask(equal) ^ 15", value],

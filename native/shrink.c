@@ -1129,6 +1129,8 @@ PROMISE(
 	LOOP(
 		writes(i, down, count, first, few, weight, whole(s->sums))
 		keeps(i >= 0 && i <= s->row_pairs && down >= 0 && down <= ROWS_MOST && count >= 0 && count <= 4 && (first == 0 || first == 1) && ROWS_FIT(few, count, n, room))
+		/* A nonempty table starts with a weight. A full group is added only when the next one begins. */
+		keeps(i == 0 || !rows[0].weight[0] || count > 0)
 		lessens(s->row_pairs - i)
 	)
 	{
