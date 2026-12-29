@@ -14,11 +14,11 @@ export interface ResizeOptions {
 export interface ConvertOptions<F extends OutputFormat = OutputFormat> extends ResizeOptions {
     /** Defaults to WebP. */
     format?: F;
-    /** 1–100, default 90. WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes. PNG ignores quality. */
+    /** 1–100, default 90. WebP at 100 uses lossless encoding, and below that also if it takes about as few bytes, unless lossless is false. PNG ignores quality. */
     quality?: number;
     /** Time against bytes, for about the same look. "fast" also makes pictures smaller with a shorter filter, so pixels differ slightly, and promises nothing about the losses of lossy files. "small" is smaller in total, but takes longer: often about twice as long for animations without losses, and 6 times for some small ones. Default "balanced". */
     effort?: "fast" | "balanced" | "small";
-    /** Thin colored lines and edges against time and bytes. Default "auto": this follows from the format and the quality. */
+    /** Thin colored lines and edges against time and bytes. Default "auto": this follows from the format, the quality and the source. */
     colors?: "auto" | "simple" | "fine";
     /**
      * For WebP. true: exactly the same pixels. false: a still picture only becomes a lossless file if there is too little memory for a lossy one.
