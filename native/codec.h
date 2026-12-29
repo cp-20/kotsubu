@@ -374,9 +374,12 @@ PROMISE(
 		(file->size == before(file->size) + PROFILE_ROOM(profile) && WITH_PROFILE(file, profile, w, h)))
 );
 /* In promises: is this a profile that a result can have? See fitsProfile in Spec/Files.lean. */
-#define PROFILE_NUMBER(p, i) ((uint32_t) (p)[i] << 24 | (uint32_t) (p)[(i) + 1] << 16 | (uint32_t) (p)[(i) + 2] << 8 | (p)[(i) + 3])
 #define FITS_PROFILE(p, n) ((n) >= 132 && (n) <= MOST_PROFILE && PROFILE_NUMBER(p, 16) == 0x52474220 && PROFILE_NUMBER(p, 36) == 0x61637370 && \
 	PROFILE_NUMBER(p, 0) == (n) && ((p)[8] <= 3 || (n) % 4 == 0) && PROFILE_NUMBER(p, 128) <= ((n) - 132) / 12)
+#ifndef PROFILE_DECISION
+#define PROFILE_DECISION
+#define PROFILE_DECIDED(img, p, n)
+#endif
 #ifdef CBMC
 extern int any_profile_byte;
 #endif
@@ -384,9 +387,11 @@ extern int any_profile_byte;
 int save_profile(Image *img, const uint8_t *profile, size_t length)
 PROMISE(
 	needs(object(img, sizeof(Image)) && PROFILE(img->profile) && length <= 1 << 28 && object(profile, length))
-	writes(img->profile, heap)
+	writes(img->profile, heap PROFILE_DECISION)
 	gives(PROFILE_THEN(img->profile))
 	gives(returned || before(img->profile.size) || !img->profile.size || (FITS_PROFILE(profile, length) && img->profile.size == length))
+	gives(returned || before(img->profile.size) || !FITS_PROFILE(profile, length) || COULD_BE_SRGB(profile) || img->profile.size == length)
+	PROFILE_DECIDED(img, profile, length)
 	gives(returned || before(img->profile.size) || (uint32_t) any_profile_byte >= img->profile.size ||
 		img->profile.bytes[any_profile_byte] == profile[any_profile_byte])
 	gives(returned == 0 || (returned == 413 && heap_can_fail))
