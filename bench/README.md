@@ -109,8 +109,8 @@ little about other animations.
    with a Lanczos filter. 100 is the same picture, 90 looks the same, 70 is good,
    and a number below 30 is bad. So this score is about everything that a package
    does: reading, reducing and writing. Transparent pictures are put on white.
-   librsvg draws SVG files for this, and it can have other fonts than both
-   packages.
+   Drawings with text have no score: librsvg draws them for this, with other fonts
+   than Kotsubu, and the score would only be about that.
 8. For animations, the number of frames, the duration and the repetitions are
    compared with the source. There is no score.
 9. [cloud.mjs](cloud.mjs) compares some of the times with those in the log of

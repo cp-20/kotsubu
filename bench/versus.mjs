@@ -249,7 +249,8 @@ async function scores(list) {
                     }
                 }
                 if (moves) { const { pages = 1, delay = [], loop } = await sharp(body, { limitInputPixels: false }).metadata(); mine.moves = [pages, delay.reduce((a, b) => a + b, 0), loop]; continue; }
-                if (ours.error && theirs.error) continue;
+                // librsvg draws text with other fonts than Kotsubu, and the score would only be about that.
+                if (ours.error && theirs.error || p.kind === "svg" && /<text\b/.test(body)) continue;
                 const { width: w, height: h } = await sharp((ours.error ? theirs : ours).data).metadata();
                 await save(await reduced(p, w, h), reference);
                 const score = async data => {
