@@ -1356,15 +1356,23 @@ resize_place(const uint8_t *row, uint8_t *out, int w, int h, int y, int orientat
 	*changed = f.changed;
 }
 
-/* The averages of areas for a whole opaque picture */
+/* The averages of areas for one picture. Send it at once or in groups of count rows.
+ * With zero stride a group has just one source row. Compare columns only with kept. */
 PROVE int
-resize_areas(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int out_h, int orientation)
+resize_areas(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int out_h, int orientation, int alpha, int count, int same, int kept)
 {
 	all_free();
-	Filter *f = resize_new(w, h, out_w, out_h, orientation, 0, 0, 0, KERNEL_AREA);
-	if (f)
+	Filter *f = resize_new(w, h, out_w, out_h, orientation, alpha, 0, 0, KERNEL_AREA);
+	if (!f || (kept && !resize_repeats(f)))
+		return 0;
+	if (!count)
 		resize_frame(f, pixels, out);
-	return !!f;
+	else
+		for (int y = 0; y < h; y += count)
+			resize_rows(f, pixels + 4 * w * (same ? y / count : y), same ? 0 : 4 * w, count < h - y ? count : h - y, out);
+	/* Nothing may change if another row arrives after the last one. */
+	resize_rows(f, pixels, 0, 1, out);
+	return 1;
 }
 
 /* The weights of new sample i, if they are those of the one `period` before it. Returns whether they are. */

@@ -22,7 +22,7 @@ import { ACROSS, DOWN, strengthError } from "./jpeg-errors.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
 import { ABOVE, IN, LANES, LAST, MORE, OUT, absolute, extended, join, lowest, split, term } from "./symbolic.mjs";
 import {
-    And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute,
+    And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Op, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isFloatNumber, isTerm, simplify, substitute,
 } from "./z3.mjs";
 
 export const CLOSE = 0.5001; // How far a rounded number may be away: a tiny bit more than half, because factors or floats aren't exact
@@ -4757,24 +4757,162 @@ function opaquePixels(m, count, margin = 0) {
     return pixels;
 }
 
-// The mean of the area below each new pixel, with the tables of weights. If a new row has more than 257 different places in the
-// source, its weights are rounded.
-proof("RESIZE", [[3, 3, 2, 2, 1, CLOSE], [5, 4, 3, 3, 1, CLOSE], [7, 2, 4, 1, 1, CLOSE], [4, 5, 1, 2, 6, CLOSE], [9, 3, 2, 2, 7, CLOSE], [2, 131, 1, 3, 1, CLOSE], [1, 509, 1, 8, 1, 1.85]],
+// A bad size or orientation is refused before the first allocation or read of pixels.
+proof("RESIZE", [
+    [1, 1, 0, 1, 1], [1, 1, 1, 0, 1], [8193, 1, 1, 1, 1], [1, 8193, 1, 1, 1],
+    [1, 1, 2, 1, 1], [1, 1, 1, 2, 1], [1, 1, 1, 1, 0], [1, 1, 1, 1, 9],
+], function* resize_areas(execute, w, h, newW, newH, orientation) {
+    for (const m of execute(() => [IN, OUT, w, h, newW, newH, orientation, 0, 0, 0, 0])) {
+        yield [m.returned, 0];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16];
+    }
+});
+
+// For more than 64 source rows per new one, take 64 midpoints as in Kernel.share in Spec/Resize.lean.
+// A midpoint exactly on a boundary belongs to the row that begins there. Columns always use the whole area.
+const rowsOfArea = (y, h, newH) => h <= 64 * newH ? sharesOf(y, h, newH) :
+    many(64, i => [Math.floor(((128 * y + 2 * i + 1) * h) / (128 * newH)), Fraction.of(1, 64)]);
+
+// The mean of the area below each new pixel, including a partial turn and rounded weights for 509 rows.
+proof("RESIZE", [[3, 3, 2, 2, 1, CLOSE], [5, 4, 3, 3, 1, CLOSE], [7, 2, 4, 1, 1, CLOSE], [4, 5, 1, 2, 6, CLOSE], [9, 3, 2, 2, 7, CLOSE], [2, 131, 1, 3, 1, CLOSE], [1, 509, 1, 8, 1, 1.85],
+    [1, 64, 1, 1, 1, CLOSE], [1, 65, 1, 1, 1, CLOSE], [1, 128, 1, 1, 1, CLOSE], [3, 129, 2, 2, 1, CLOSE]],
     function* resize_areas(execute, w, h, newW, newH, orientation, error) {
         const prepare = m => {
             m.pixels = opaquePixels(m, w * h);
             m.scratch(LAST, 0x8000);
-            return [IN, OUT, w, h, newW, newH, orientation];
+            return [IN, OUT, w, h, newW, newH, orientation, 0, 0, 0, 0];
         };
         for (const m of execute(prepare)) {
             yield [m.returned, 1];
             for (const [y, x] of pairs(range(0, newH), range(0, newW))) {
                 const { place: [column, row], width } = oriented(orientation, x, y, newW, newH), out = m.read(OUT + 4 * (row * width + column), 4);
-                for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.pixels, w, c, sharesOf(x, w, newW), sharesOf(y, h, newH)), error);
+                for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.pixels, w, c, sharesOf(x, w, newW), rowsOfArea(y, h, newH)), error);
                 yield [out[3], 255];
             }
         }
     });
+
+// All rows arrive, possibly in several calls. With zero stride only one copy of a group is stored.
+// Each group of 32 columns that changes has the row number in the red channel of its first pixel.
+const AREA_ALPHA = {
+    opaque: () => 255,
+    hidden: (x, y) => y % 2 && x % 3 ? 0 : 255,
+    first: (x, y) => !y && !x ? 0 : 255,
+    middle: (x, y, h) => y === Math.floor(h / 2) && !x ? 0 : 255,
+    fade: (x, y) => y < 2 ? 255 : 255 - 100 * (x % 3),
+    rise: (x, y) => y ? 255 : 255 - 100 * (x % 3),
+    thin: () => 170,
+    last: (x, y, h) => y === h - 1 && !x ? 0 : 255,
+    translucent: x => 255 - 100 * (x % 3),
+};
+
+// A masked pixel takes its sign from the high bit of alpha. Check each known sign before using
+// it to reduce the bytes and the inverse of alpha. Keep the other arithmetic for the error bounds.
+function* maskedColors(out) {
+    const terms = new Set(), signs = [];
+    function visit(x) {
+        if (!x.parts.length || terms.has(x)) return;
+        terms.add(x);
+        x.parts.forEach(visit);
+    }
+    out.forEach(visit);
+    for (const test of terms) {
+        if (test.kind !== Op.SLT || test.parts[0].size !== 32 || test.parts[1].value !== 0n) continue;
+        const sign = simplify(Extract(31, 31, test.parts[0])).value;
+        if (sign === null) continue;
+        yield [oneIf(test), Number(sign)];
+        signs.push([test, BoolVal(sign === 1n)]);
+    }
+    const known = [];
+    for (const x of terms) {
+        if (x.size !== 8 && !x.sort.isFloat) continue;
+        const y = simplify(substitute(x, signs));
+        if (y.value !== null || y.isVariable || isFloatNumber(y)) known.push([x, y]);
+    }
+    return out.map(x => substitute(x, known));
+}
+
+proof("RESIZE", [
+    [4, 8, 2, 1, 8, "opaque"], [4, 6, 2, 1, 6, "opaque"], [3, 2, 2, 1, 2, "opaque"], [5, 5, 3, 2, 2, "opaque"],
+    [4, 4, 2, 2, 4, "opaque"], [3, 2, 3, 2, 1, "opaque"], [5, 4, 2, 2, 4, "hidden"],
+    [3, 9, 1, 1, 9, "first"], [3, 9, 1, 1, 9, "last"], [5, 4, 2, 2, 2, "opaque", "same"],
+    [5, 4, 2, 2, 2, "hidden", "same"], [3, 4, 2, 2, 4, "translucent"], [3, 4, 2, 2, 2, "translucent", "same"],
+    [4, 4, 1, 2, 2, "translucent", "same"], [4, 9, 1, 1, 9, "last"], [4, 10, 1, 1, 10, "last"],
+    [4, 8, 1, 1, 8, "first"], [4, 6, 1, 1, 6, "first"], [4, 6, 1, 1, 6, "opaque", "kept"],
+    [64, 5, 8, 1, 5, "opaque", "kept"], [4, 4, 2, 2, 2, "opaque", "kept"],
+    [66, 4, 32, 2, 4, "opaque", "kept"], [66, 4, 32, 2, 4, "opaque", "kept same"],
+    [64, 4, 8, 2, 1, "opaque", "kept"], [64, 4, 8, 2, 2, "opaque", "kept same"], [64, 4, 8, 2, 0, "opaque", "kept"],
+    [1, 128, 1, 1, 128, "first"], [4, 3, 2, 1, 3, "translucent"], [3, 5, 2, 3, 2, "translucent", "same"],
+    [3, 9, 2, 3, 9, "opaque", "same"], [3, 6, 2, 2, 1, "opaque", "same"], [3, 6, 2, 2, 4, "opaque", "same"],
+    [64, 4, 8, 2, 0, "opaque", "kept rgb"], [64, 6, 8, 2, 1, "opaque", "kept still"],
+    [64, 6, 8, 2, 3, "opaque", "kept same still"], [64, 6, 8, 2, 6, "opaque", "kept same"],
+    [64, 4, 8, 2, 1, "opaque", "kept right"], [64, 4, 8, 2, 4, "opaque", "kept right"],
+    [64, 12, 8, 6, 12, "opaque", "kept all"], [64, 12, 8, 6, 2, "opaque", "kept same all"],
+    [64, 12, 8, 6, 1, "opaque", "kept all"], [64, 4, 8, 2, 4, "opaque", "kept still"],
+    [64, 6, 4, 3, 6, "last", "kept"], [64, 6, 4, 3, 1, "first", "kept"], [64, 4, 4, 2, 2, "translucent", "kept same"],
+    [64, 4, 4, 4, 4, "opaque", "kept"], [160, 4, 20, 2, 1, "opaque", "kept ends"], [160, 4, 20, 2, 4, "opaque", "kept ends"],
+    [1, 10, 1, 1, 10, "last"], [4, 4, 1, 1, 4, "translucent"], [3, 3, 2, 1, 3, "translucent", "same"],
+    [4, 4, 2, 2, 1, "opaque"], [8, 6, 4, 3, 3, "opaque"], [4, 4, 2, 2, 1, "translucent", "same"],
+    [3, 128, 1, 1, 1, "opaque", "same"], [3, 129, 1, 2, 65, "opaque", "same"],
+    [64, 6, 8, 2, 1, "opaque", "kept same"], [64, 7, 8, 3, 2, "opaque", "kept same"], [64, 6, 8, 2, 4, "opaque", "kept same"],
+    [64, 6, 4, 3, 1, "translucent", "kept"], [64, 6, 4, 3, 1, "middle", "kept"], [64, 6, 4, 3, 2, "middle", "kept same"],
+    [64, 8, 4, 4, 2, "middle", "kept"], [64, 14, 4, 7, 2, "translucent", "kept same"],
+    [3, 4, 1, 1, 4, "translucent"], [64, 4, 4, 2, 4, "first", "kept same"],
+    [64, 9, 8, 3, 9, "opaque", "kept same"], [64, 8, 8, 2, 8, "opaque", "kept still"],
+    [64, 8, 8, 2, 2, "opaque", "kept still"], [64, 8, 8, 2, 3, "opaque", "kept still"],
+    [128, 6, 8, 3, 2, "opaque", "kept same still"], [160, 6, 8, 3, 2, "opaque", "kept same"],
+    [64, 6, 4, 3, 2, "translucent", "kept"], [64, 6, 4, 3, 2, "fade", "kept"],
+    [64, 5, 4, 3, 2, "opaque", "kept"], [64, 5, 4, 3, 2, "opaque", "kept same"],
+    [64, 8, 4, 4, 4, "rise", "kept same"], [1, 128, 1, 1, 128, "thin", "same"],
+    [256, 6, 4, 3, 2, "opaque", "kept same still"], [160, 6, 8, 3, 2, "opaque", "kept same right"],
+    [64, 6, 8, 3, 2, "first", "kept same"], [1, 96, 1, 1, 96, "thin", "same"],
+], function* resize_areas(execute, w, h, newW, newH, count, kind, special = "") {
+    const same = special.includes("same"), kept = special.includes("kept"), stored = same ? Math.ceil(h / count) : h;
+    const moves = x => special.includes("all") || (!special.includes("still") &&
+        (special.includes("ends") ? x < 32 || x >= w - 32 : special.includes("right") ? x >= 32 : x < 32));
+    const alpha = kind !== "opaque" || (kept && !special.includes("rgb"));
+    const rowOf = y => same ? Math.floor(y / count) : y, opacity = (x, y) => AREA_ALPHA[kind](x, y, stored);
+    const prepare = m => {
+        const colors = samples(m, "x", IN, 4 * w * stored);
+        m.pixels = colors.map((value, i) => {
+            const x = i % (4 * w) >> 2, y = Math.floor(i / (4 * w)), c = i % 4;
+            if (c === 3) return byte(opacity(x, y));
+            if (kept && !moves(x)) return colors[4 * x + c];
+            if (kept && x % 32 === 0 && !c) return byte(y);
+            return value;
+        });
+        m.write(IN, m.pixels);
+        m.scratch(LAST, 0x8000);
+        return [IN, OUT, w, h, newW, newH, 1, Number(alpha), count, Number(same), Number(kept)];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, 1];
+        // If row_kind skips the mask, every channel under a transparent pixel is zero on that path.
+        // Substitute just the zeros that follow from the branches, including in the result of the dot product.
+        const hidden = m.pixels.filter((_, i) => i % 4 !== 3 && !opacity(i % (4 * w) >> 2, Math.floor(i / (4 * w))));
+        const fixed = hidden.flatMap(x => m.fixed([x]));
+        for (const [y, x] of pairs(range(0, newH), range(0, newW))) {
+            const pixel = m.read(OUT + 4 * (y * newW + x), 4);
+            const out = hidden.length ? yield* maskedColors(pixel.map(x => substitute(x, fixed))) : pixel;
+            const parts = pairs(sharesOf(x, w, newW), rowsOfArea(y, h, newH)).map(([[j, a], [k, b]]) => {
+                const row = rowOf(k);
+                return [a.mul(b).mul(Fraction.of(opacity(j, row), 255)), 4 * (row * w + j)];
+            });
+            const alpha = parts.reduce((sum, [share]) => sum.add(share), Fraction.of(0));
+            const rounded = ["translucent", "fade", "rise", "thin"].includes(kind);
+            const opacityOfPixel = new Near(out[3], new Real([], alpha.mul(255)), rounded ? 0.52 : CLOSE);
+            yield opacityOfPixel;
+            for (let c = 0; c < 3; c++) {
+                if (alpha.eq(0)) yield [out[c], 0];
+                else {
+                    const mean = new Real(parts.filter(([a]) => a.gt(0)).map(([a, at]) => [a.div(alpha), whole(m.pixels[at + c])]));
+                    yield new Near(out[c], mean, rounded ? 0.6 : CLOSE, { where: opacityOfPixel });
+                    yield Or(out[3].ne(0), out[c].eq(0));
+                }
+            }
+        }
+    }
+});
 
 // Weights repeat after a number of new samples, for source samples which are further away. The kernel of a sample at the edge of the
 // picture begins at another place.
