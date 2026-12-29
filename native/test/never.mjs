@@ -202,7 +202,6 @@ export const TESTED = [
         "false: (i32.gt_u (i32.sub (local.get $) (local.get $)) (i32.const -4))",
         "true: (i32.eq (local.get $) (local.get $))",
         "false: (i32.eqz (local.get $))",
-        "false: (i32.eqz (local.get $))",
     ]],
     ["start_rows", PICTURES, [
         "false: (i32.gt_u (local.tee $ (i32.add (select (i32.const 32768) (local.get $) (i32.le_u (local.get * (i32.const 65536))) (local.get $))",
