@@ -11,6 +11,7 @@ import { largeFile, squares } from "./large.mjs";
 import { all as profiles, profileIn, same as srgb, withoutProfile, withProfile } from "./profiles.mjs";
 import { placeIn, picture, seen, sizeFor, turned } from "./pictures.mjs";
 import { exifOf, pngFile, readPng, screensOf } from "./png.mjs";
+import { apartBy, drawing, drawnByOthers, othersDiffer, svgOf } from "./svgs.mjs";
 import { clearsToColor, dressed, filmed, filmerFor, keepsAll, lightWrong, looks, recorded, shot, sidesFor, writerFor, writtenBy } from "./shots.mjs";
 import { tiffKinds, tiffOf } from "./tiffs.mjs";
 import { canvas, grounds, scenes } from "./turns.mjs";
@@ -242,12 +243,12 @@ export const properties = {
             return { ...example, source: plain, options: one([{ width: 1 + some(w) }, { height: 1 + some(h) }, { width: Math.max(1, w >> 1), height: 1 + some(h) }]) };
         },
         holds(example, engine) {
-            const file = fileOf(example, example.source, engine), [a, b] = [{ quality: 100 }, { format: "png" }].map(o => engine.convert(file, { ...o, ...example.options })), size = { w: b.width, h: b.height, frames: example.frames };
+            const file = fileOf(example, example.source, engine), [a, b] = [{ quality: 100 }, { format: "png" }].map(o => engine.convert(file, { ...o, ...example.options, lossless: undefined })), size = { w: b.width, h: b.height, frames: example.frames };
             const [one, two] = [shown(a, size, "webp"), shown(b, size, "png")];
             same(seen(one.frames[0].pixels), seen(two.frames[0].pixels), b.width, "WebP and PNG");
-            // A picture with a single color keeps it.
+            // A picture with a single color keeps it. With alpha 1 to 3, its color can move a little, which is less than a 64th of a level on the screen.
             const [first] = example.frames[0].pixels;
-            if (example.frames[0].pixels.every(p => p === first)) insist(seen(two.frames[0].pixels).every(p => p === (first < 0x1000000 ? 0 : first)), `a single color ${hex(first)} becomes ${hex(two.frames[0].pixels[0])}`);
+            if (example.frames[0].pixels.every(p => p === first)) insist(seen(two.frames[0].pixels).every(p => p === (first < 0x1000000 ? 0 : first) || first >>> 24 < 4 && p >>> 24 === first >>> 24 && [0, 8, 16].every(k => Math.abs((p >>> k & 255) - (first >>> k & 255)) * (first >>> 24) < 4)), `a single color ${hex(first)} becomes ${hex(two.frames[0].pixels[0])}`);
         },
     },
     /** Files with losses from other writers, as another reader sees them. Alpha is exact, and a color may be rounded in another way. */
@@ -266,8 +267,7 @@ export const properties = {
             if (kind === "jpeg") file = file.removeAlpha();
             if (gray) file = file.toColourspace("b-w");
             let data = await file[kind](how).toBuffer();
-            // Data with an orientation goes behind the first two bytes.
-            if (exif) { const tags = Buffer.concat([Buffer.from("Exif\0\0"), exifOf(orientation, exif)]), size = Buffer.alloc(2); size.writeUInt16BE(tags.length + 2); data = Buffer.concat([data.subarray(0, 2), Buffer.of(255, 0xe1), size, tags, data.subarray(2)]); }
+            if (exif) data = withOrientation(data, orientation, exif);
             await alike(data, options, engine, kind === "jpeg" && how.chromaSubsampling !== "4:4:4" && !gray, false, 4, exif?.other ? 1 : orientation);
         },
     },
@@ -539,6 +539,57 @@ export const properties = {
             insist(equal(best, data.length < file.length ? data : file), `optimize() gives ${best.length} bytes, and convert() ${data.length} for a file with ${file.length}`);
         },
     },
+    /** An SVG file looks as in another program, also when it is cleaned. The size that is asked for gives the same as a file with this size. */
+    drawn: {
+        weight: 3,
+        make(random) {
+            const { between, often, one } = random, large = often(5), [w, h] = [0, 1].map(() => large ? between(200, 420) : between(8, 72));
+            // The outline of a shape with more than 2^16 pixels is kept for several bands of rows.
+            const own = often(25);
+            return { w, h, frames: [], source: { kind: "svg", ...own && { own }, parts: drawing(random, w, h, own) }, options: { ...one([{ quality: 100 }, { format: "png" }]), ...often(30) && { width: one([w >> 1, 2 * w, between(4, 120)]) } } };
+        },
+        async holds(example, engine) {
+            const { w, h, options } = example, file = svgOf(example), [result, all] = [options, { format: "png" }].map(o => engine.convert(file, { ...o, drawn: true })), pixels = readPng(all.data).frames[0].pixels;
+            const { most, place, mean } = example.source.own || othersDiffer(example.source.parts) ? { most: 0, mean: 0 } : apartBy(pixels, await drawnByOthers(example), w, h);
+            // Another program has other edges, and is wrong for some lines that turn back.
+            insist(most < (example.source.parts.some(part => /stroke|filter/.test(part)) ? 130 : 75) && mean < 20, `around the pixel (${place % w}, ${Math.floor(place / w)}), the drawing differs by ${most.toFixed(0)} levels from that of librsvg, and by ${mean.toFixed(1)} on average`);
+            if (all.vector) same(readPng(engine.convert(Buffer.from(all.vector), { format: "png", drawn: true }).data).frames[0].pixels, pixels, w, "the cleaned file");
+            // Only the lower part, whose rows are painted in other bands then. What is covered has 8 steps, and a single pixel can get the next one. Filters round differently, and so do the places in an image with sharp pixels.
+            const top = h >> 1;
+            if (top && !example.source.parts.some(part => /filter|pixelated/.test(part))) {
+                const lower = Buffer.from(file.toString().replace(/height="\d+" viewBox="0 0 (\d+) \d+"/, `height="${h - top}" viewBox="0 ${top} $1 ${h - top}"`)), part = readPng(engine.convert(lower, { format: "png", drawn: true }).data).frames[0].pixels;
+                insist(apartBy(part, pixels.subarray(w * top), w, h - top, 1).most < 25, "the lower half looks different on its own");
+            }
+            const wanted = { w: result.width, h: result.height }, sized = Buffer.from(file.toString().replace(/width="\d+" height="\d+"/, `width="${wanted.w}" height="${wanted.h}" preserveAspectRatio="none"`));
+            const [a, b] = [result.data, engine.convert(sized, { ...options, width: 0, drawn: true }).data].map(data => shown({ data, width: wanted.w, height: wanted.h, frames: 1 }, { ...wanted, frames: [0] }, options.format).frames[0].pixels);
+            insist(apartBy(seen(a), seen(b), wanted.w, wanted.h).most < 6, "the size that is asked for gives another drawing than a file with this size");
+        },
+    },
+    /** Recordings in the size of a screen. From 2^19 pixels on, each lossy frame of a WebP file is written on its own. */
+    recorded: {
+        weight: 0.05,
+        make({ one, some, between, often }) {
+            return { w: between(700, 1100), h: between(500, 800), frames: [], source: { kind: one(["gif", "png"]), number: some(2 ** 32) }, options: { quality: one([90, 80, 50]), ...often(30) && { width: between(200, 1000) } } };
+        },
+        async holds({ w, h, source: { kind, number }, options }, engine) {
+            const { some, between, one } = ownChance(number, 0), ground = Array.from({ length: 40 }, () => 0xff000000 + some(2 ** 24)), side = one([16, 50, 200]), first = Uint32Array.from({ length: w * h }, (_, i) => ground[(Math.floor(i % w / side) * 7 + Math.floor(i / w / side) * 11) % 40]), frames = [first];
+            // A window opens, something small moves, or everything changes.
+            for (let k = between(1, 3); k--;) {
+                const pixels = frames.at(-1).slice(), [across, down] = one([[w, h], [w >> 1, h >> 1], [30, 20]]), x = some(w - across + 1), y = some(h - down + 1), [a, b] = [some(2 ** 24), some(2 ** 24)];
+                for (let j = y; j < y + down; j++) for (let i = x; i < x + across; i++) pixels[j * w + i] = 0xff000000 + ((i >> 3) + (j >> 4) & 1 ? a : b);
+                frames.push(pixels);
+            }
+            const movie = { w, h, plays: 0, frames: frames.map(pixels => ({ x: 0, y: 0, w, h, time: 50, gone: 0, blend: false, pixels })) }, file = fileOf(movie, { kind }, engine);
+            const result = engine.convert(file, options), exact = screensOf(readPng(engine.convert(file, { ...options, format: "png", lossless: undefined }).data)), found = await other(result.data, false, true), size = result.width * result.height;
+            insist(found.length === size * frames.length, `${found.length / size} frames instead of ${frames.length}`);
+            exact.forEach((screen, k) => {
+                let off = 0;
+                // Colors have half as many columns and rows.
+                for (let i = 0; i < size; i++) off += Math.abs([0.299, 0.587, 0.114].reduce((sum, v, b) => sum + v * ((screen[i] >>> 8 * b & 255) - (found[k * size + i] >>> 8 * b & 255)), 0));
+                insist(off / size < 10, `the brightness of frame ${k} is off by ${(off / size).toFixed(1)} levels on average`);
+            });
+        },
+    },
     /** Large files inside the limits of docs/api.md are never refused, and a result of a few pixels has the right colors. These take long, so there are few of them. */
     large: {
         weight: 0.03,
@@ -568,27 +619,48 @@ export const properties = {
             }
         },
     },
-    /** A result with losses is still the same picture, and another reader takes it without a complaint. */
+    /** A result with losses is still the same picture, and another reader takes it without a complaint. Most come from photos and get smaller, which has ways of its own. */
     lossy: {
         weight: 2,
         make(random) {
-            const { one, often } = random, example = still(random, picture(random, { most: 2500, kind: often(50) ? one(["photo", "walk", "gradient", "flat"]) : undefined }));
-            return { ...example, source: plain, options: one([{ quality: one([90, 80, 50, 10]) }, { format: "jpeg", quality: one([100, 95, 90, 80, 50, 10]) }, { format: "baseline-jpeg", quality: one([100, 90, 80, 50]) }]) };
+            const { one, often, some, between } = random, photo = often(55), large = photo && often(10), example = still(random, picture(random, { most: 2500, ...large && { size: [between(260, 420), between(200, 400)] }, opaque: photo, kind: photo || often(50) ? one(["photo", "walk", "gradient", "flat"]) : undefined })), { w, h } = example;
+            const source = photo ? one([{ kind: "jpeg", quality: one([50, 80, 90, 97]), chromaSubsampling: one(["4:4:4", "4:2:0", "4:2:0"]), progressive: often(30), ...often(30) && { orientation: 1 + some(8) } }, { kind: "webp", quality: one([50, 80, 95]) }]) : plain;
+            // Photos are often made much smaller. A half, a third or a quarter are common, too.
+            const size = often(photo ? 75 : 40) && one([{ width: Math.max(1, w >> 1) }, { width: Math.ceil(w / between(2, 8)) }, { width: Math.ceil(w * between(8, 15) / 16) }, { width: 1 + some(w) }, { height: 1 + some(h) }]);
+            return { ...example, source, options: { ...size, ...one([{ quality: one([90, 80, 50, 10]) }, { format: "jpeg", quality: one([100, 95, 90, 80, 50, 10]) }, { format: "baseline-jpeg", quality: one([100, 90, 80, 50]) }]) } };
         },
         async holds(example, engine) {
-            const { w, frames: [{ pixels }], options } = example, result = engine.convert(fileOf(example, plain, engine), options), { data } = result, jpeg = options.format?.includes("jpeg"), found = await other(data);
-            // A file with fewer colors has rules of its own. They count what one sees, so the color of a faint pixel may change a lot.
-            if (!jpeg && !shown(result, example, options.format).frames[0].lossy) return fewerColors(seen(found), seen(pixels), w, options.quality);
-            let off = 0, rough = 0;
+            const { frames, source: { kind, orientation, ...how }, options } = example, { pixels: drawn } = frames[0];
+            let file = kind === "png" ? fileOf(example, plain, engine) : await sharp(Buffer.from(drawn.buffer, drawn.byteOffset, drawn.byteLength), { raw: { width: example.w, height: example.h, channels: 4 } }).removeAlpha()[kind](how).toBuffer();
+            if (orientation) file = withOrientation(file, orientation);
+            const result = engine.convert(file, options), { data, width: w, height: h } = result, jpeg = options.format?.includes("jpeg"), found = await other(data);
+            // The same picture without losses, which other properties compare with other programs
+            const pixels = kind === "png" && w === example.w && h === example.h ? drawn : readPng(engine.convert(file, { ...options, format: "png" }).data).frames[0].pixels;
+            insist(found.length === pixels.length, `the result has ${found.length} pixels instead of ${pixels.length}`);
+            // A file with fewer colors has rules of its own. They count what one sees, so the color of a faint pixel may change a lot. From a photo, the colors can be rounded in another way than in the PNG file.
+            if (!jpeg && kind === "png" && !shown(result, { ...example, w, h }, options.format).frames[0].lossy) return fewerColors(seen(found), seen(pixels), w, options.quality);
+            let off = 0, rough = 0, edge = 0;
             const over = (p, i) => { const a = p >>> 24; return jpeg ? ((p >>> 8 * i & 255) * a + 255 * (255 - a)) / 255 : p >>> 8 * i & 255; }, bright = p => 0.3 * over(p, 0) + 0.59 * over(p, 1) + 0.11 * over(p, 2);
             pixels.forEach((p, i) => {
                 if (!jpeg) insist(p >>> 24 === found[i] >>> 24, `alpha of the pixel (${i % w}, ${Math.floor(i / w)}) is ${found[i] >>> 24} instead of ${p >>> 24}`);
                 if (!jpeg && p >>> 24 === 0) return;
                 off += Math.abs(bright(p) - bright(found[i] | 0xff000000));
                 // A block mixes colors that are next to each other.
-                for (const q of [i % w ? pixels[i - 1] : p, i < w ? p : pixels[i - w]]) rough += Math.max(...[0, 1, 2].map(k => Math.abs(over(p, k) - over(q, k))));
+                for (const q of [i % w ? pixels[i - 1] : p, i < w ? p : pixels[i - w]]) { const by = Math.max(...[0, 1, 2].map(k => Math.abs(over(p, k) - over(q, k)))); rough += by, edge = Math.max(edge, by); }
             });
             const quality = options.quality ?? 90, most = (quality >= 80 ? 6 : quality >= 50 ? 12 : 30) + 0.5 * rough / pixels.length;
+            // In the mean of a square or of the whole picture, errors to both sides are gone, and only a wrong color is left. This is only for photos without strong edges: there, noise is cut at black and white, and colors with half the size keep the light, which isn't the mean of the levels.
+            const squares = new Map();
+            pixels.forEach((p, i) => {
+                if (!jpeg && p >>> 24 < 255) return;
+                for (const at of [(i % w >> 4) + (Math.floor(i / w) >> 4) * w, -1]) {
+                    const s = squares.get(at) ?? squares.set(at, [0, 0, 0, 0]).get(at);
+                    for (let k = 0; k < 3; k++) s[k] += over(p, k) - over(found[i], k);
+                    s[3]++;
+                }
+            });
+            const far = quality >= 80 ? 3 : quality >= 50 ? 6 : 15;
+            for (const [at, [r, g, b, n]] of squares) if (kind !== "png" && edge < 90 && n > 255) insist(Math.max(...[r, g, b].map(v => Math.abs(v / n))) < (at < 0 ? far : 3 * far), `the mean color ${at < 0 ? "" : `of the square (${at % w}, ${Math.floor(at / w)}) `}is off by ${[r, g, b].map(v => (v / n).toFixed(1))}`);
             insist(off / pixels.length < most, `the brightness is off by ${(off / pixels.length).toFixed(1)}, and ${most.toFixed(1)} would be much`);
         },
     },
@@ -611,7 +683,7 @@ export const properties = {
             const { frames: stored } = shown(result, { ...example, w, h }, options.format);
             const ours = screensOf(readPng(engine.convert(data, { format: "png" }).data)), theirs = await other(data, false, true);
             // Without losses, the same file shows what a smaller picture has to be. A file with losses is what another reader finds in it.
-            const wanted = small ? screensOf(readWebp(engine.convert(file, { ...options, quality: 100 }).data)) : source.kind === "lossy" ? cut(await other(file, false, true), w * h) : screensOf(example);
+            const wanted = small ? screensOf(readWebp(engine.convert(file, { ...options, quality: 100, lossless: undefined }).data)) : source.kind === "lossy" ? cut(await other(file, false, true), w * h) : screensOf(example);
             insist(theirs.length === w * h * frames.length && ours.length === frames.length, "another reader finds all frames");
             if (source.kind !== "lossy") {
                 const seen = means => nobodySees(stored, wanted, w, h, stepOf(options.quality), means);
@@ -889,6 +961,12 @@ async function alike(file, options, engine, half, may, most = 4, orientation = 1
     });
 }
 /** A TIFF file whose strips or tiles are JPEG files shows what sharp finds in each of these. */
+/** A JPEG file with an orientation. It goes behind the first two bytes. */
+function withOrientation(data, orientation, exif = {}) {
+    const tags = Buffer.concat([Buffer.from("Exif\0\0"), exifOf(orientation, exif)]), size = Buffer.alloc(2);
+    size.writeUInt16BE(tags.length + 2);
+    return Buffer.concat([data.subarray(0, 2), Buffer.of(255, 0xe1), size, tags, data.subarray(2)]);
+}
 async function alikeTiff({ w, h, pixels, rows, tiled, how }, options, engine) {
     const wide = tiled ?? w, tall = tiled ? 16 * Math.ceil(rows / 16) : rows, photos = [], wanted = new Uint32Array(w * h);
     for (let top = 0; top < h; top += tall) for (let left = 0; left < w; left += wide) {

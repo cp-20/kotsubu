@@ -13,11 +13,13 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import sharp from "sharp";
-import { convert } from "../../src/engine/core.mjs";
+import { animation, convert } from "../../src/engine/core.mjs";
+import { choices, chosen, fits } from "../../src/engine/options.mjs";
 import { countFrames, flat, flatMovie } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
 import { boundFor, mostPasses, parseTable, readTable, units } from "./pass-table.mjs";
 import { chance, gifFile, many, ownChance, pixels } from "./readers/sources.mjs";
+import { rareFiles } from "./rare.mjs";
 import { stretches } from "./stretch.mjs";
 import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions, randomBlocks, restoredParts, sharedTables, worstFiles } from "./readers/writers/worst.mjs";
 
@@ -27,6 +29,9 @@ import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions,
 const NEVER = new Map([
     ["vp8l.c vp8l_colors copy", "The encoder clears its table after 2^24 pictures. A conversion has at most 1,000 frames."],
     ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
+    ["shrink.c add_canvas_rows 2", "Its only caller gives a second weight of 0. add_few_rows() takes the rows in pairs."],
+    ["webp-animation.c draw_row 1", "It needs frames without marks that don't become RGBA. all_frames() makes marks, and movie_open() asks for RGBA."],
+    ["webp-animation.c draw_row copy", "The same as draw_row 1"],
     ["marks.c find_squares copy 3", "A lossy animation has no marks if there is no memory for a copy of its last picture. The C test for hidden squares does without them."],
 ]);
 
@@ -37,7 +42,8 @@ const NEVER = new Map([
 // gamma_levels fills the table for up to 2^16 samples once per file, in at most 256 runs.
 // A small frame can store only what changed, try two filters and repeat the better one. Each deflate_start clears 81,920 bytes of Tables,
 // and set_costs counts 256 literals and 544 entries of Uses per group of eight rows (two groups in a square).
-const pngFrame = 4 * (81920 / 16 + 2 * (256 + 544));
+// With effort: "small", there are more tries, and some look for the cheapest way: up to 97,000 passes for a frame of 16 × 16 pixels, which take little time.
+const pngFrame = 120000;
 // Each GIF frame clears the table of strings and what is in front of its pixels (lzw_begin), and sets all 256 colors in both.
 const gifFrame = 2053 + 2 * 256;
 // A small frame is also tried without losses, in several ways. Each of them makes tables and codes for more than 1,000 symbols, even for a few
@@ -46,8 +52,9 @@ const webpFrame = 30000;
 const reading = {
     jpeg: [500, 50, 1000000], png: [120, 8, 100000], gif: [8, 6, 40000, gifFrame], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
 };
-// The same for a result
-const writing = { webp: [0, 25, 100000, webpFrame], png: [0, 50, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
+// The same for a result. Even for a picture of 20 × 20 pixels, the lossless WebP encoder compares many ways to group its codes. All of them together
+// take up to 190,000 passes, which is less than half a millisecond. With effort: "small", frames of PNG files took up to 60 passes for each pixel.
+const writing = { webp: [0, 25, 250000, webpFrame], png: [0, 70, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
 
 const whole = side => Math.ceil(side / 16) * 16;
 const inSquares = ({ x, y, w, h, gone }) => ({ x: x & ~15, y: y & ~15, w: whole(x + w) - (x & ~15), h: whole(y + h) - (y & ~15), gone });
@@ -56,6 +63,13 @@ const linear = ([each, pixel, start, again = 0], n, pixels, frames) => each * n 
 const table = new URL("passes.txt", import.meta.url);
 
 /* ---- Conversions ---- */
+
+// The options that choose between ways through the encoders, and each value of each one alone
+const single = Object.entries(choices).flatMap(([name, values]) => values.slice(1).map(value => ({ [name]: value })));
+const waysFor = (to, one) => {
+    const some = Object.fromEntries(Object.entries(choices).map(([name, values]) => [name, one(values)]));
+    return chosen({ ...some, lossless: fits(to, some.lossless) ? some.lossless : "auto" });
+};
 
 const { positionals: [file, ...wanted], values: { rounds, seed, files, write } } = parseArgs({
     allowPositionals: true,
@@ -202,6 +216,8 @@ for (const [name, make] of Object.entries(pictures)) for (const [w, h] of [[512,
     if (wants("only " + name)) {
         const data = make(w, h);
         count(`only ${name}, ${w} × ${h}, quality ${quality}`, "rgba", to, 0, false, () => convert(v, data, "rgba", { width: 0, height: 0, format: to, quality }, { width: w, height: h }));
+        if (["webp", "png"].includes(to)) for (const values of single) if (fits(to, values.lossless)) count(`only ${name}, ${w} × ${h}, quality ${quality}, ${JSON.stringify(values)}`, "rgba", to, 0, false,
+            () => convert(v, data, "rgba", { width: 0, height: 0, format: to, quality, ways: chosen(values) }, { width: w, height: h }));
     }
 
 // Short patterns, where the same four pixels come at several distances, in pictures that are small enough for the search of the cheapest
@@ -255,6 +271,9 @@ for (let i = 0; i < rounds && kinds.length; i++) {
     while (w * h > (moving ? 1 << 18 : 1 << 20) || w * h < 16 || w < leastW || h < leastH);
     cases.push([kind, w, h, { format: one(moving ? ["webp", "png"] : Object.keys(writing)), quality: one([60, 90, 100]), width: some(3) && 1 + some(w), height: some(3) ? 0 : 1 + some(h) }]);
 }
+// Two of three have some options.
+const own = chance(+seed + 1);
+cases.forEach(([, , , options], i) => { if (i % 3) options.ways = waysFor(options.format, own.one); });
 await addNoise(() => v, cases);
 for (const [kind, w, h, options] of cases) {
     const data = source(kind, w, h);
@@ -407,6 +426,39 @@ for (const name of inputs) {
         return r;
     });
     if (w && w % 2 === 0) count(`${name}, half`, from, to, data.length, undefined, () => convert(v, data, from, { ...options, width: w / 2 }));
+    const ways = waysFor(to, ownChance(seed, name + " options").one);
+    if (ways) count(`${name}, options ${ways}`, from, to, data.length, undefined, () => convert(v, data, from, { ...options, ways }));
+}
+
+// Files for loops that nothing else here reaches
+for (const [name, { data, frames, to, options = {}, w = 0, h = 0 }] of Object.entries(await rareFiles(+seed))) {
+    if (!wants("rare " + name)) continue;
+    const { quality = 90, width = 0, height = 0 } = options, values = { format: to, quality, width, height, careful: false, ways: chosen(options) };
+    if (to === "avif") {
+        // Another module gets the pixels.
+        const { originalWidth, originalHeight } = convert(v, data, "", { ...values, format: "png" });
+        count(`rare ${name}`, formatOf(data), "rgba", data.length, undefined, () => ({ ...run(v, "other", data, 0, 0, { format: to }), originalWidth, originalHeight, width: originalWidth, height: originalHeight, frames: 6 }));
+    } else if (frames) {
+        let i = 0;
+        count(`rare ${name}`, "rgba", to, 0, false, () => animation(v, { width: w, height: h, frames: frames.length, loops: 0, orientation: 6, next: () => ({ data: frames[i++], ms: 50 }) }, values));
+    } else count(`rare ${name}`, w ? "rgba" : formatOf(data), to, w ? 0 : data.length, false, () => w ? convert(v, data, "rgba", values, { width: w, height: h }) : convert(v, data, "", values));
+}
+
+// Pictures and films of the random tests, but not the largest ones. They have kinds that nothing above makes. Whether the results are right is up to those tests.
+const { properties } = await import("../../test/properties/properties.mjs"), { withWays } = await import("../../test/properties/run.mjs");
+for (const [name, { make, holds }] of Object.entries(properties)) for (let i = 0; i < Math.ceil(+rounds / 10) && wants("property " + name) && !["large", "recorded", "drawn"].includes(name); i++) {
+    const engine = {
+        convert(file, options = {}) {
+            const { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = options, values = { format, quality, width, height, careful, ways: chosen(options) };
+            const r = count(`property ${name}, example ${i}`, formatOf(file), format, file.length, undefined, () => convert(v, file, "", values));
+            if (r.status) throw new Error("status " + r.status);
+            return r;
+        },
+        async optimize(file, options) { return this.convert(file, options).data; },
+    };
+    engine.first = engine.convert;
+    const random = ownChance(seed, i);
+    try { await holds(withWays(name, make(random), random), engine); } catch {}
 }
 
 if (!conversions) complain("No conversions.");

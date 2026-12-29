@@ -8,7 +8,7 @@ import { chosen } from "../../src/engine/options.mjs";
 export async function engineOf(folder = resolve(import.meta.dirname, "../../dist")) {
     const script = [join(folder, "raster.mjs"), join(folder, "wasm/raster.mjs")].find(existsSync), wasm = new WebAssembly.Module(readFileSync(script?.replace(/mjs$/, "wasm") ?? join(folder, "wasm/raster.wasm")));
     const engine = existsSync(join(folder, "engine")) ? join(folder, "engine") : resolve(import.meta.dirname, "../../src/engine");
-    const [{ convert }, { instantiate }, { createOptimizer }] = await Promise.all(["core", "instance", "optimizer"].map(name => import(pathToFileURL(join(engine, name + ".mjs")))));
+    const [{ convert, convertSvg, DRAW, CLEAN }, { instantiate }, { createOptimizer }] = await Promise.all(["core", "instance", "optimizer"].map(name => import(pathToFileURL(join(engine, name + ".mjs")))));
     let report = [], count = 0, v;
     // Some conversions of before: { file, options, data, turn }
     const kept = [];
@@ -22,15 +22,18 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
             print: line => report.push(line), printErr: line => report.push(line),
         });
     }
+    const converted = (v, file, how, drawn) => drawn ? convertSvg(v, file, how, DRAW | CLEAN) : convert(v, file, "", how);
     v = await start();
     return {
-        /** { data, width, height, frames, kind }, or an error with its status. The next conversions use the same memory, as in the package. */
+        /** { data, width, height, frames, kind }, or an error with its status. The next conversions use the same memory, as in the package. With `drawn` in the options, the file is an SVG file, and the result
+         *  has a cleaned one, too: `vector`. */
         convert(file, options = {}) {
             const { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = options;
             count++;
             if (!v) throw new Error("the module has stopped");
             let result;
-            try { result = convert(v, file, "", { format, quality, width, height, careful, ways: chosen(options) }); } catch (error) {
+            const how = { format, quality, width, height, careful, ways: chosen(options) };
+            try { result = converted(v, file, how, options.drawn); } catch (error) {
                 v = undefined; // nobody uses an instance after an exception
                 throw new Error(`the module stops: ${report.find(line => /ERROR|error/.test(line)) ?? error.message}`);
             }
@@ -44,7 +47,7 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
         async optimize(file, options = {}) {
             const { format = "webp", quality = 90, width = 0, height = 0 } = options, kind = file[0] === 0x47 ? "gif" : file[0] === 0x52 ? "webp" : "png";
             count++;
-            const run = createOptimizer({ use: async (names, work) => work({ core: v }), done() {} }), { status, data } = await run(file, kind, { format, quality, width, height, careful: 0 }, "optimize");
+            const run = createOptimizer({ use: async (names, work) => work({ core: v }), done() {} }), { status, data } = await run(file, kind, { format, quality, width, height, careful: 0, ways: chosen(options) }, "optimize");
             if (status) throw new Error(`status ${status}`);
             return data;
         },
@@ -57,7 +60,7 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
         },
         /** The bytes that a new instance gives */
         async first(file, options = {}) {
-            const { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = options, { status, data } = convert(await start(), file, "", { format, quality, width, height, careful, ways: chosen(options) });
+            const { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = options, { status, data } = converted(await start(), file, { format, quality, width, height, careful, ways: chosen(options) }, options.drawn);
             if (status) throw new Error(`status ${status} in a new instance`);
             return data;
         },
