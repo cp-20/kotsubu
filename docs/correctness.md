@@ -74,11 +74,18 @@ rules](../native/proofs/Spec/Results.lean) count:
   We test our files with it, and have no proof that all of them keep it. The test below
   judged 807 results on December 29, 2026, and refused two: WebP files made from small random
   JPEG photos. It gave the same counts with `effort: "small"`.
+- **Public pictures:** on the same day, we judged 6,608 files that commit eb23ae72c made from
+  885 public pictures: WebP and JPEG, up to 360 and 1000 pixels wide, at Q80 and Q90. One was
+  refused, a WebP photo at Q90 that lost 2 % more detail than allowed in one block. 944 of these
+  files come from SVG files. We compared them with our own drawing, so for them, this only checks
+  what the compression loses.
 - **If the source is a JPEG or lossy WebP file,** it stores brightness and colors in planes,
   and not pixels. An opaque still picture may follow [these
   planes](../native/proofs/Spec/LossPlanes.lean) instead of the pixels, also if the picture
   keeps its size. Next to strong colors, the two are different.
   With `colors: "fine"`, photos in which many colors are too strong for a pixel follow their pixels.
+  If a conversion runs out of memory, Kotsubu tries again in a way that needs less of it. Then the
+  colors of a WebP file made from a JPEG photo can differ by more than the limits.
 - **With `effort: "balanced"` or `"small"`,** a file should keep the limits of its own
   quality. **`"fast"` promises no limits for lossy files.** All public photos,
   large photos and screenshots that we checked kept the limits of quality 70 (from
@@ -91,9 +98,10 @@ rules](../native/proofs/Spec/Results.lean) count:
   the lossy parts, 2 × 2 pixels share one color. In the others, each pixel has its own. So
   the definition compares a pixel with both colors that the new picture gives for it, and the
   nearer one counts. **On fine stripes of different colors, you can therefore sometimes see
-  a rectangle that a later frame painted again.** We checked up to 12 screens of each of 50 public
-  recordings with a width of 360 pixels. At Q80 and Q90, all are right. At Q95, two recordings are beyond
-  the limits, by 10 %.
+  a rectangle that a later frame painted again.** We checked all 19,286 screens of 248 files
+  made from 71 public animations, up to 360 and 1000 pixels wide, at Q80 and Q90. All are
+  right. At Q95, we checked up to 12 screens of each of 50 public recordings with a width of 360
+  pixels. Two recordings are beyond the limits there, by 10 %.
 - **How a file is cut into frames doesn't matter,** only what one sees. So a frame can leave
   out a change, if the screen stays close enough to the new picture. It's always the new
   picture that counts, so many small changes can't add up. [Small rests of the last
@@ -294,16 +302,15 @@ proven:
 How much of a lossless WebP file is proven depends on the ways of writing that it has. We
 counted this for the public pictures of the benchmarks at the default quality:
 
-<!-- TODO(coordinator): count again. Since b4f24688a, more files are lossless, with fewer colors. -->
-
-| Files with lossless WebP | At most 360 px | At most 1000 px |
+| Files with lossless pictures | At most 360 px | At most 1000 px |
 | --- | --- | --- |
-| All of them | 195 | 215 |
-| All pictures in them are proven to the end, from the pixels to the bytes | 16 (8 %) | 28 (13 %) |
-| All are at least proven from the list of indices and copies to the bytes | 77 (39 %) | 70 (33 %) |
+| All of them | 233 | 233 |
+| All lossless pictures in them are proven to the end, from the pixels to the bytes | 27 (12 %) | 22 (9 %) |
+| All are at least proven from the list of indices and copies to the bytes | 97 (42 %) | 73 (31 %) |
 
-The files in the second line are all animations. Pictures like theirs take 29 % and 38 % of
-all bytes, since they are also in many other animations. Of the still pictures here, none is
+The files in the second line are all animations. **Only one of them at 360 pixels, and two at
+1000, have nothing but lossless frames.** The others also have lossy ones, and how those are
+written is only tested. Of the still pictures here, none is
 proven to the end: there is a proof only for a way that none of them needed. For the files
 in the last line, a reader gets back the indices and copies that the writer had in its list,
 with the right colors, and each pixel has the index of its color. But that the list stands
