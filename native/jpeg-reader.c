@@ -4096,11 +4096,11 @@ typedef struct {
  * the first marker behind that scan's data, including when the next scan
  * uses a different table. */
 anything(any_planned_scan);
-#define SOS_LENGTH(file, at) (256 * (file)[(at) + 2] + (file)[(at) + 3])
+#define JPEG_HEADER_LENGTH(file, at) (256 * (file)[(at) + 2] + (file)[(at) + 3])
 #define SAVED_END(r, file, size, n, at) (any_planned_scan < 0 || any_planned_scan >= (n) || any_planned_scan >= MOST_SCANS || \
 	((at) <= (size) && (size) - (at) >= 10 && (file)[at] == 0xff && (file)[(at) + 1] == 0xda && \
-	SOS_LENGTH(file, at) >= 8 && (size_t) SOS_LENGTH(file, at) <= (size) - (at) - 2 && \
-	MARKER_AFTER(file, size, (at) + 2 + SOS_LENGTH(file, at), (r)->ends_at[any_planned_scan])))
+	JPEG_HEADER_LENGTH(file, at) >= 8 && (size_t) JPEG_HEADER_LENGTH(file, at) <= (size) - (at) - 2 && \
+	MARKER_AFTER(file, size, (at) + 2 + JPEG_HEADER_LENGTH(file, at), (r)->ends_at[any_planned_scan])))
 
 /* Look at a file whose components can come in several scans. at: the marker
  * of the first one. This finds the scans and where they end, and what applications say
@@ -4128,16 +4128,20 @@ PROMISE(
 		lessens(size - at)
 	)
 	{
-		only_proof(const size_t here = at;)
+		only_proof(const size_t here = at; const int counted = n;)
 		const uint8_t *const p = file + at + 4;
 		const int marker = p[-3], length = read16(p - 2) - 2;
 		if (marker == 0x01) {
 			at += 2;
+			only_proof(__CPROVER_assert(file[here + 1] == 0x01 && at == here + 2 && n == counted, "only TEM has no length");)
 			continue;
 		}
 		/* Whatever is wrong, reading it finds that again. */
-		if (length < 0 || size - at - 4 < (size_t) length)
+		if (length < 0 || size - at - 4 < (size_t) length) {
+			only_proof(__CPROVER_assert(JPEG_HEADER_LENGTH(file, here) < 2 || (size_t) JPEG_HEADER_LENGTH(file, here) > size - here - 2,
+				"a whole segment never ends the search early");)
 			break;
+		}
 		const int transform = marker == 0xee ? adobe_transform(p, length) : 0;
 		if (transform)
 			adobe = transform;
@@ -4148,13 +4152,19 @@ PROMISE(
 			profiles += profiles < 2;
 		}
 		at += 4 + length;
-		if (marker != 0xda || length < 6)
+		only_proof(__CPROVER_assert(at == here + 2 + JPEG_HEADER_LENGTH(file, here), "the next marker search starts after the payload");)
+		if (marker != 0xda || length < 6) {
+			only_proof(__CPROVER_assert(n == counted && (file[here + 1] != 0xda || JPEG_HEADER_LENGTH(file, here) < 8),
+				"each whole scan header counts");)
 			continue;
+		}
 		if (adobe)
 			r->adobe = adobe;
 		in_front = profiles;
 		if (n <= MOST_SCANS)
 			n++;
+		only_proof(__CPROVER_assert(file[here + 1] == 0xda && JPEG_HEADER_LENGTH(file, here) >= 8 && n == counted + (counted <= MOST_SCANS),
+			"only a scan header advances the count");)
 		if (n > MOST_SCANS)
 			continue;
 		int component = -1;
