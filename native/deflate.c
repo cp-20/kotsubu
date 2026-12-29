@@ -2605,7 +2605,8 @@ deflate_measure(Deflater *d, size_t limit)
 void
 deflate_give_up(Deflater *d, size_t most)
 {
-	d->block.bits.left = 8 * most + 1;
+	/* No data is that large. */
+	d->block.bits.left = most < SIZE_MAX / 8 ? 8 * most + 1 : 0;
 }
 
 int

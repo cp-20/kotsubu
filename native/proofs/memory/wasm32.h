@@ -11,6 +11,8 @@
 #include <string.h>
 #define size_t uint32_t
 #define sizeof(x) ((uint32_t) sizeof(x))
+#undef SIZE_MAX
+#define SIZE_MAX UINT32_MAX
 /* C code instead of assembly, as with the sanitizers. The proofs of
  * native/test/ compare the two. */
 #define __has_feature(x) 1

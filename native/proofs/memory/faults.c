@@ -1932,3 +1932,11 @@ PROMISE(needs(object(list, 64 * sizeof(int)) && LIST_RIGHT(list)) writes(whole(l
 {
 	list[0] = 4;
 }
+
+/* It has 32 bits as well, like in WebAssembly. */
+size_t
+good_most_size(size_t n)
+PROMISE(writes() gives(returned == SIZE_MAX && n <= SIZE_MAX))
+{
+	return SIZE_MAX;
+}

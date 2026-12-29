@@ -232,7 +232,7 @@ PROMISE(needs(object(d, sizeof(Deflater))) writes(d->block.bits.measures));
  * `most` bytes, without the few around them. The function that notices it returns 0. This is only right
  * without PATIENT, which can divide a block into several ones with better codes. */
 void deflate_give_up(Deflater *d, size_t most)
-PROMISE(needs(object(d, sizeof(Deflater)) && most <= 1 << 28) writes(d->block.bits.left));
+PROMISE(needs(object(d, sizeof(Deflater))) writes(d->block.bits.left) gives(!d->block.bits.left || (d->block.bits.left - 1) / 8 == most));
 int deflate_written(const Deflater *d)
 PROMISE(needs(object(d, sizeof(Deflater))) writes());
 /* The bytes, without the few around them */

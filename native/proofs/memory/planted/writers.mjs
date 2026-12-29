@@ -128,6 +128,7 @@ export default [
     ["a repeated row is a copy of one with another filter", "deflate.c", "add_same", " && d->window[at - row] == first", "", calls("add_copy")],
     ["a new block forgets where its data begins", "deflate.c", "end_block", "\td->block_at = d->at;\n", "", value],
     ["a small picture has the literal behind the right one", "deflate.c", "take_step", "d->window[BEGIN + i] LISTED", "d->window[BEGIN + i + 1] LISTED", calls("put_step")],
+    ["a file with more bytes than this has none at all", "deflate.c", "deflate_give_up", "most < SIZE_MAX / 8 ? 8 * most + 1 : 0", "8 * most + 1"],
     ["the row above has the distance of the pixel before", "deflate-paths.c", "options_at", "ADD_OPTION(row, above)", "ADD_OPTION(unit, above)", some],
     ["a match that ends inside of a long one is too long", "deflate-paths.c", "end_anywhere", "left - SHORTEST, match.symbol", "left - SHORTEST + (k > 0), match.symbol", value],
     ["a shorter match takes the bytes of an impossible one", "deflate-paths.c", "choose_steps", " || length > s.length", "", value],
