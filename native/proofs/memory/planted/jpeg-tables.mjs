@@ -37,6 +37,7 @@ export default [
 ];
 
 export const programs = [
+    ["an AC scan is refused when the first coefficient already has all bits", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "if (first && said_dqt.first < 0) {", "if (first && said_dqt.first <= 0) {"],
     ["the frame chooses a quantization table from the sampling factors", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "octet data (8 + 3 * j) else 0", "octet data (7 + 3 * j) else 0"],
     ["a scan uses the codes as component identifiers", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "octet data (1 + 2 * i)", "octet data (2 + 2 * i)"],
     ["a band reads its missing bits from the high half", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "low := octet data (n - 1) % 16", "low := octet data (n - 1) / 16"],

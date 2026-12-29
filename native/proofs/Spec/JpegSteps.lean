@@ -419,6 +419,28 @@ def result (segs : List Segment) (number k j : Nat) : TablesFollowed.SaidDqt :=
   let any := following number k j
   (segs.foldl (observe any j) (beginFile any)).program.saidDqt
 
+private theorem from_start {segs all : List Segment} {strict : Bool} {s : State} (small : ∀ seg ∈ segs, seg.data.size < 2 ^ 16)
+    (read : segs.foldlM WalkFollowed.step (initial all strict) = .ok s) (j number k : Nat) (four : number < 4) (inside : k < 64) :
+    let any := following number k j
+    Agrees number k j (segs.foldl (observe any j) (beginFile any)) s := by
+  refine through_segments four inside segs (initial all strict) s _ (fun seg here => ?_) ?_ read
+  · have := small seg here
+    omega
+  · exact ⟨file_right (following number k j) default number k, fun _ h => by cases h⟩
+
+/-- No prefix of a valid picture can give the reason checked at a table or precision refusal.
+    The component can be in any scan, including one that adds a single bit. -/
+theorem accepts_tables {f : File} {i : Nat} {segs earlier rest : List Segment} {strict : Bool} {p : Photo}
+    (parsed : segments f i f.size = .ok segs) (valid : photo segs strict = .ok p) (parts : segs = earlier ++ rest)
+    (j : Nat) {table level : Int} (tables : table < 4) (levels : level < 64)
+    (refusal : ∀ number k : Nat, number < 4 → k < 64 → Reason (following number k j) j table level (result earlier number k j)) : False := by
+  obtain ⟨s, _, read, -⟩ := photo_channels valid
+  rw [parts, List.foldlM_append, bind_ok, ← parts] at read
+  obtain ⟨here, front, -⟩ := read
+  have small : ∀ seg ∈ earlier, seg.data.size < 2 ^ 16 := fun seg mem => short_segments _ _ _ parsed seg (by simp [parts, mem])
+  exact never_refused (j := j) tables levels (fun any => (earlier.foldl (observe any j) (beginFile any)).program.saidDqt)
+    (fun n k a b => (from_start small front j n k a b).table.fine) refusal
+
 private theorem wave_level : ∀ wave, wave < 64 → zigzag[wave]! < 64 := by decide +kernel
 
 /-- Every component of the photo has a table number in range. For every wave, the step retained by
@@ -430,14 +452,7 @@ theorem photo_steps {segs : List Segment} {strict : Bool} {p : Photo} (small : �
       seen.wrong = 0 ∧ seen.begun = 1 ∧ seen.kept = (p.components[j].steps[wave]! : Nat) ∧ (strict = true → seen.low = 0) := by
   obtain ⟨s, f, read, frame, channels⟩ := photo_channels valid
   obtain ⟨hf, steps, start, order, complete⟩ := channels j hj
-  have right : ∀ number k, number < 4 → k < 64 →
-      let any := following number k j
-      Agrees number k j (segs.foldl (observe any j) (beginFile any)) s := by
-    intro number k four inside
-    refine through_segments four inside segs (initial segs strict) s _ (fun seg here => ?_) ?_ read
-    · have := small seg here
-      omega
-    · exact ⟨file_right (following number k j) default number k, fun _ h => by cases h⟩
+  have right := from_start small read j
   have bound := ((right 0 0 (by decide) (by decide)).frame f frame).channel hf
   have four : f.channels[j].table < 4 := bound.2.1 ▸ bound.2.2.1
   refine ⟨f.channels[j].table, four, fun wave hw => ?_⟩
@@ -469,5 +484,7 @@ theorem file_steps {f : File} {m : Movie} (read : readJpeg f = .ok m) :
 
 /-- info: 'Kotsubu.Spec.Jpeg.TablesSame.file_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms file_steps
+/-- info: 'Kotsubu.Spec.Jpeg.TablesSame.accepts_tables' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms accepts_tables
 
 end Kotsubu.Spec.Jpeg.TablesSame
