@@ -42,7 +42,9 @@ const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)
         }
         if (row.k && row.o && a.k.size !== a.o.size) problems.push(`${p.id} ${width}: ${a.k.size} against ${a.o.size} pixels`);
         if (width === 360 && a.fast && !a.fast.error) row.fast = [round(a.fast.ms, 3), a.fast.bytes];
-                for (const id of ["k", "o"]) if (b.moves && b[id].moves && String(b.moves) !== String(b[id].moves)) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${b[id].moves} instead of ${b.moves}`);
+                // A single frame has no duration and no repetitions. libvips only reads the first frame of an animated PNG file, so it can't say what is right there.
+        const still = b.moves?.[0] === 1;
+        for (const id of ["k", "o"]) if (b.moves && b[id].moves && (still ? p.kind !== "png" && b[id].moves[0] !== 1 : String(b.moves) !== String(b[id].moves))) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${b[id].moves} instead of ${b.moves}`);
     }
     return { id: p.id, kind: p.group, title: p.title, author: p.author, license: p.license, page: page(p), format: p.kind, w: s.w ?? p.width, h: s.h ?? p.height, frames: s[360].moves?.[0] ?? p.frames, bytes: s.input ?? p.bytes,
         ...result, ...(Object.keys(errors).length ? { errors } : {}) };
