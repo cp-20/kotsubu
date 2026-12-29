@@ -68,11 +68,15 @@ converted, and nobody has removed or exchanged one because of its result.
   screenshots, drawings and animations from the documentation of projects on
   GitHub. Every second photo and screenshot also exists as WebP, and every
   second photo as AVIF, written by sharp.
-- [more.json](more.json) has 205 files of kinds that are missing there:
+- [more.json](more.json) has 201 files of kinds that are missing there:
   original photos of phones and cameras, photos from websites, products, faces,
   scans, screenshots of phones, prints, pixel art, charts, banners, icons, and
   small animations. Five animated PNG files were added after the first results,
-  because nothing else showed how animations with soft transparency do.
+  because nothing else showed how animations with soft transparency do. Four
+  photos were taken out, because their license asks for the name of the author
+  and the source doesn't give one. The ten portraits come from the Swedish
+  parliament, and its [own terms](https://www.riksdagen.se/sv/dokument-och-lagar/riksdagens-oppna-data/anvandarstod/anvandningsvillkor/)
+  allow free use if the source is named.
 
 [pictures.mjs](pictures.mjs) has the groups. A picture whose server has another
 file now, or doesn't answer, is left out. The results name it.
@@ -121,18 +125,19 @@ The numbers don't include the network, a cache, or several requests at once.
 
 ### The pictures on the page
 
-A rule chooses the pictures that show what the scores mean, and nobody looks at
-them before. For screenshots, scans and photos, it is the still picture whose
-difference between both scores at 360 pixels is the median of its group (the
-lower one of two), among those with a result of at least 160 × 120 pixels. The
-page shows the same 160 × 120 pixels of the careful reduction and of both
+A rule chooses the pictures that show what the scores mean. For screenshots,
+scans and photos, it is the still picture whose difference between both scores
+at 360 pixels is the closest to the median of its group (the lower one of two),
+among those with a result of at least 160 × 120 pixels. If it shows a person
+that somebody could recognize, the next closest one takes its place. Nobody
+leaves one out for another reason. The page shows the same 160 × 120 pixels of the careful reduction and of both
 results: those with the most detail in the reduction. That is the largest sum of
 differences in brightness between each pixel and its right and lower neighbour,
 looked for in steps of 8 pixels.
 
 The small pictures at the rows are only decoration. Somebody chose them from
 those with a time close to the median and a license that only asks for the name
-of the author, or for nothing.
+of the author, or for nothing. They show no recognizable person either.
 [versus-pictures.mjs](versus-pictures.mjs) makes both.
 
 ### Bytes at the same quality

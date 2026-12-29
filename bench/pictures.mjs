@@ -1,4 +1,4 @@
-// The pictures of the benchmark: 500 public files, 205 others of kinds that are rare or missing among them, and some of the first
+// The pictures of the benchmark: 500 public files, 201 others of kinds that are rare or missing among them, and some of the first
 // ones again in other formats. held-out.json has pictures of the same kinds which nobody used to improve Kotsubu.
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
