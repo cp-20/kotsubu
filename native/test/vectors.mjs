@@ -369,7 +369,8 @@ The checks fail when a new function is in none of these groups.
 The proofs execute the compiled code with unknown samples. They show that each
 result equals a formula, or is as close to it as the formula says. This is true for
 all samples that the formula allows, in the few sizes and settings that each proof
-looks at.
+looks at. They ran on December 29, 2026, and [don't run for each
+release](correctness.md#which-code-the-proofs-are-about).
 Whether a formula is the right one for the format has to be checked by reading.
 
 Each proof has the name of its formula in

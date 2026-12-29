@@ -131,11 +131,12 @@ Images from strangers can be rare, very large or broken. Kotsubu is made for tha
 - Every valid file within the [guaranteed limits](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#resource-bounds)
   of the conversion should convert, for example a JPEG photo with 50 million pixels to a
   thumbnail. If one doesn't, please [tell us](https://github.com/cp-20/kotsubu/issues).
-- A damaged file gives an error, or a picture that can look wrong. Our C code still
-  doesn't read or write outside of its memory.
+- A damaged file gives an error, or a picture that can look wrong. Our C code should
+  still not read or write outside of its memory.
 
-Computers check proofs of the C code for the second point, for the memory that a
-conversion needs, and for many steps of our readers. No proof covers a whole
+We test this with millions of random and damaged files. Computers have also checked proofs
+of most of the C code for the second point, for the memory that a conversion needs, and for
+many steps of our readers. Some code changed after that. No proof covers a whole
 conversion, and there is none for the libraries that read and write AVIF and HEIC.
 [Read what is proven, and what is only
 tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
