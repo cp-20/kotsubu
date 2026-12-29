@@ -3,8 +3,27 @@
 ## Unreleased
 
 Files are smaller, more animations convert, and three new options choose between time,
-bytes and exact pixels. This is the difference to 0.3.0 for all public pictures of a kind
-together, at quality 80 and at most 360 × 360 pixels (AMD EPYC):
+bytes and exact pixels. Your code can stay as it is.
+
+**Better than 0.3.0:** WebP files take 18 % fewer bytes in all at the default quality and at
+most 360 × 360 pixels. JPEG files take 14 % less time at quality 80. Of 80 public
+recordings of screens, 64 convert to a width of 360 pixels, instead of 44.
+
+**Different, although you change nothing:**
+
+- Every lossy file has other bytes and pixels. Stored results differ from new ones.
+- Photos as WebP are smaller at the same `quality`. Most of them score higher than before, and
+  some lower. If you need every detail, choose a higher number.
+- Screenshots and drawings become lossless WebP files more often, also below quality 100. Some of
+  these keep every pixel, and others have slightly fewer colors.
+- Results no longer have a color profile that says the same as sRGB.
+- Drawings as WebP take longer, and a Worker gets 0.2 MiB larger.
+
+**New options:** `effort` for time against bytes, `colors` for thin colored lines, and `lossless`
+for exact pixels in WebP files. [What each one does](#new-options)
+
+This is the difference to 0.3.0 for all public pictures of a kind together, at quality 80
+and at most 360 × 360 pixels (AMD EPYC):
 
 | Source | WebP: bytes | WebP: time | JPEG: bytes | JPEG: time |
 | --- | --- | --- | --- | --- |
