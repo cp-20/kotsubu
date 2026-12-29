@@ -134,6 +134,7 @@ footer { padding: 28px 0 56px; font-size: 14px; color: var(--quiet); }
 @media (min-width: 600px) and (max-width: 1039px) {
   main { width: min(100% - 40px, 860px); }
   .fields { grid-template-columns: 1fr 1fr; gap: 28px; }
+  .pairs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 20px; } .about { grid-column: 1 / -1; } .about:not(:first-child) { margin-top: 16px; }
   .panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .panel h3, .name + .panel h3 { grid-area: calc(var(--third) + 1) / calc(var(--rest) + 1); }
   .panels > .name { grid-row: calc(2 * var(--line) + 3); }
