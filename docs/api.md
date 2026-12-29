@@ -286,7 +286,7 @@ and the file larger. `colors` decides that, and how a GIF animation becomes WebP
 
 | Value | JPEG | GIF animations as WebP |
 | --- | --- | --- |
-| `"auto"` | The color of each pixel from Q90 on | Below Q90 the fast way, up to Q94 only if the first frames are small with it. Files with few colors take the other one |
+| `"auto"` | The color of each pixel from Q90 on, unless the source is a JPEG file with one color for 2 × 2 pixels and keeps its size | Below Q90 the fast way, up to Q94 only if the first frames are small with it. Files with few colors take the other one |
 | `"simple"` | One color for 2 × 2 pixels, at every quality | Nearly always the fast way, if the animation also gets smaller |
 | `"fine"` | The color of each pixel, at every quality | Keeps thin colored lines better, such as a red frame around a button |
 

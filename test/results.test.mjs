@@ -114,9 +114,22 @@ test("the caller can choose the size of the colors in JPEG files at each quality
         };
         const [[usual], [simple, halved], [fine, whole]] = await Promise.all(["auto", "simple", "fine"].map(run)), what = `${format}, quality ${quality}, width ${width}`;
         assert.deepEqual([halved, whole], ["4:2:0", "4:4:4"], what);
+        // This photo has a color for each pixel.
         assert.deepEqual(usual, quality < 90 ? simple : fine, what);
         if (file !== svg) assert(simple.length < fine.length, what);
     }
+});
+
+test("a JPEG file with one color for 2 × 2 pixels keeps that from quality 90 on, unless it gets smaller", async () => {
+    const [shared, whole] = await Promise.all(["4:2:0", "4:4:4"].map(chromaSubsampling => sharp(png(161, 120, true)).removeAlpha().jpeg({ quality: 92, chromaSubsampling }).toBuffer()));
+    const turned = await sharp(shared).keepMetadata().withMetadata({ orientation: 6 }).jpeg({ quality: 92, chromaSubsampling: "4:2:0" }).toBuffer();
+    for (const [file, width, same] of [[shared, undefined, true], [shared, 161, true], [turned, undefined, true], [shared, 80, false], [whole, undefined, false]])
+        for (const format of ["jpeg", "baseline-jpeg"]) for (const quality of [90, 100]) for (const effort of ["fast", "balanced"]) {
+            const run = async colors => Buffer.from((await full.convert(file, { format, quality, width, effort, colors })).data);
+            const [usual, simple, fine] = await Promise.all(["auto", "simple", "fine"].map(run));
+            assert.equal((await sharp(fine).metadata()).chromaSubsampling, "4:4:4");
+            assert.deepEqual(usual, same ? simple : fine, `${format}, quality ${quality}, width ${width}, ${effort}`);
+        }
 });
 
 // The first frame of a result can be smaller than the canvas. A viewer that begins with the background color would show it around that.

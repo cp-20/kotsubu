@@ -42,6 +42,9 @@ typedef struct {
 	 * them. Colors have half the size, unless this is for a JPEG file with fine ones. */
 	uint8_t *planes;
 	int whole_colors;
+	/* Whether a JPEG file that keeps its size may leave the result one color for 2 × 2 pixels if it has no more itself. Its reader
+	 * says whether that is so. */
+	int may_share, shares;
 	/* Where colors are mixed, mix those of pixels, and not the planes of a file: the two are
 	 * different next to strong colors. */
 	int only_pixels;
@@ -319,16 +322,16 @@ int decode_still(Image *img)
 PROMISE(
 	READS_STILL(img)
 	needs(UNPADDED(img) || JPEG_FILE(img))
-	writes(img->mixed, img->whole_colors)
-	gives(img->whole_colors == before(img->whole_colors) && (img->mixed == before(img->mixed) || UNPADDED(img) || JPEG_FILE(img)))
+	writes(img->mixed, img->whole_colors, img->shares)
+	gives((img->whole_colors == before(img->whole_colors) || (img->shares && !img->whole_colors)) && (img->mixed == before(img->mixed) || UNPADDED(img) || JPEG_FILE(img)))
 );
-int decode_tiff(Image *img) PROMISE(READS_STILL(img) writes(img->mixed));
+int decode_tiff(Image *img) PROMISE(READS_STILL(img) writes(img->mixed, img->whole_colors, img->shares));
 /* The same for a JPEG file */
 int read_jpeg(Image *img)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(img->src, img->len) && RESULT_NONE(img))
 	needs(PROFILE(img->profile))
-	writes(STILL_CHANGES(img), img->mixed, heap)
+	writes(STILL_CHANGES(img), img->mixed, img->whole_colors, img->shares, heap)
 	STILL_READ(img)
 	gives(missing(img->scratch))
 );

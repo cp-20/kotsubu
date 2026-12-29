@@ -59,6 +59,10 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **Thin colored lines and letters** keep their brightness in lossy WebP and JPEG files. A few
   files get much smaller by this at the same quality by SSIMULACRA2, and most hardly change:
   screenshots as WebP need about 2 % fewer bytes on average, and half of them less than about 1 %.
+- **JPEG files made from JPEG files** of the same size keep one color for 2 × 2 pixels if the
+  source has no more, also from quality 90 on. At quality 90, 74 public photos take 10 % fewer
+  bytes in all, and 69 of them look closer to the source by SSIMULACRA2. `colors: "fine"` still
+  writes the color of each pixel.
 - **Small JPEG files** have a single scan. At quality 80, this makes them 9 to 11 % smaller at
   32 × 32 pixels and 4 to 6 % at 64 × 64.
 - **JPEG files without any color** become grayscale files if that is shorter. Some programs treat
