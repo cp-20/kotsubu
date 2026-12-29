@@ -2,7 +2,7 @@
 //
 // Both run in local workerd, and make WebP files at quality 80 which fit into 360 and 1000 pixels.
 //   times   CPU time and bytes. Needs one CPU without other work: taskset -c 0 node bench/versus.mjs times
-//   scores  SSIMULACRA2, memory, and the bytes that the other package needs for our score. Uses all CPUs.
+//   scores  SSIMULACRA2 and memory. Uses all CPUs.
 // Each step writes bench/local/versus/STEP-I.json, and versus-join.mjs makes one file of them. With
 // --part, several computers share the work. The times are only comparable from the same kind of CPU.
 import assert from "node:assert/strict";
@@ -117,13 +117,21 @@ async function times(list, tables) {
     const cpus = read("/proc/self/status").match(/Cpus_allowed_list:\s*(\S+)/)[1];
     assert.match(cpus, /^\d+$/, "The times need one CPU: taskset -c 0 node bench/versus.mjs times");
     const builds = { k: build("k", codes.k), o: build("o", codes.o) }, lite = build("lite", codes.k.replace('"kotsubu"', '"kotsubu/lite"'));
+    const empty = build("empty", "export const transform = image => ({ data: image });");
     const sizes = { k: builds.k.bytes, kLite: lite.bytes, o: builds.o.bytes }, first = [];
+    // What a new process needs before the first request, also with a Worker that converts nothing: workerd itself takes most of that.
+    const start = { k: [], o: [], empty: [] };
+    for (let n = 0; n < 7; n++) for (const [id, made] of [["k", builds.k], ["o", builds.o], ["empty", empty]]) {
+        const runner = await new Runner(() => worker(made)).start();
+        start[id].push(round(runner.used(), 1));
+        await runner.stop();
+    }
     // The first conversion of a new process also pays for everything that happens only once.
     for (const p of list.filter(p => p.kind === "jpeg").slice(0, 5)) for (const id of ["k", "o"]) {
-        const runner = await new Runner(() => worker(builds[id])).start(), body = readFileSync(p.path), started = runner.used();
+        const runner = await new Runner(() => worker(builds[id])).start(), body = readFileSync(p.path);
         await runner.send(body, "none/0/1/1");
         const r = await runner.send(body, target("webp", 360));
-        if (!r.error) first.push({ id: p.id, engine: id, ms: round(r.ms, 3), started: round(started, 1) });
+        if (!r.error) first.push({ id: p.id, engine: id, ms: round(r.ms, 3) });
         await runner.stop();
     }
     const running = { k: await new Runner(() => worker(builds.k)).start(), o: await new Runner(() => worker(builds.o)).start() };
@@ -168,7 +176,7 @@ async function times(list, tables) {
         if (i % 10 === 9 || i === list.length - 1) console.log(`${i + 1} of ${list.length} pictures, ${((performance.now() - started) / 1000).toFixed(0)} s`);
     }
     for (const runner of Object.values(running)) await runner.stop();
-    return { worker: sizes, first, rows };
+    return { worker: sizes, start, first, rows };
 }
 
 /* ---- Scores ---- */
@@ -176,7 +184,7 @@ async function times(list, tables) {
 const backgroundOf = svg => svg.toString().match(/<svg\s[^>]*?[\s;"']background(?:-color)?\s*:\s*([^;"']+)/)?.[1];
 
 /** The picture in this size, made by libvips from all pixels and in front of white: what both results are compared with */
-async function reduced(p, w, h) {
+export async function reduced(p, w, h) {
     const file = readFileSync(p.path), options = { limitInputPixels: false };
     let behind = "white";
     if (p.kind === "svg") {
@@ -230,25 +238,7 @@ async function scores(list) {
                 };
                 if (!ours.error) mine.k.score = round(await score(ours.data), 2);
                 if (theirs.error) continue;
-                const at = new Map([[80, [theirs.data.length, await score(theirs.data)]]]);
-                mine.o.score = round(at.get(80)[1], 2);
-                if (ours.error) continue;
-                // The bytes of the other package at our score: look for the two qualities around it, and take the point between them.
-                const look = async q => { if (!at.has(q)) { const r = await running.o.convert(body, `webp/${q}/${size}`); at.set(q, r.error ? null : [r.data.length, await score(r.data)]); } return at.get(q); };
-                const goal = mine.k.score, up = at.get(80)[1] < goal;
-                let low = up ? 80 : undefined, high = up ? undefined : 80;
-                for (const q of up ? [88, 94, 97, 99] : [68, 52, 36, 20, 8, 1]) {
-                    const r = await look(q); if (!r) break;
-                    if (r[1] < goal) low = q; else high = q;
-                    if (low !== undefined && high !== undefined) break;
-                }
-                if (low !== undefined && high !== undefined) {
-                    while (high - low > 2) { const q = low + high >> 1, r = await look(q); if (!r) break; if (r[1] < goal) low = q; else high = q; }
-                    const [b0, s0] = at.get(low), [b1, s1] = at.get(high), t = (goal - s0) / (s1 - s0);
-                    mine.same = Math.round(Math.exp(Math.log(b0) + t * (Math.log(b1) - Math.log(b0))));
-                } else if (up) { const r = await look(100); if (r && r[1] >= goal) mine.same = r[0]; else mine.never = [...at].filter(([, r]) => r).reduce((m, [, r]) => Math.max(m, r[1]), -Infinity); }
-                else mine.always = true;
-                mine.tried = [...at].filter(([, r]) => r).map(([q, [b, s]]) => [q, b, round(s, 2)]).sort((a, b) => a[0] - b[0]);
+                mine.o.score = round(await score(theirs.data), 2);
             }
             const done = Object.keys(rows).length;
             if (done % 10 === 0 || !queue.length) console.log(`${done} of ${list.length} pictures, ${((performance.now() - started) / 1000).toFixed(0)} s`);

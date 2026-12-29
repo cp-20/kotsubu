@@ -1,6 +1,6 @@
 // node bench/versus-join.mjs OUT.json FOLDER... [--every=N] [--commit=NAME]: one file from the parts that versus.mjs has written
 //
-// Several parts can have the same pictures. Then the times from the CPU that the most parts have count.
+// Several parts can have the same pictures. Then the times from the CPU of --cpu (9V74) count.
 // Sizes are in bytes and times in ms, as they were measured. A value that doesn't exist is left out.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -40,8 +40,7 @@ const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)
         }
         if (row.k && row.o && a.k.size !== a.o.size) problems.push(`${p.id} ${width}: ${a.k.size} against ${a.o.size} pixels`);
         if (width === 360 && a.fast && !a.fast.error) row.fast = [round(a.fast.ms, 3), a.fast.bytes];
-        if (b.same && row.o) row.same = b.same;
-        for (const id of ["k", "o"]) if (b.moves && b[id].moves && String(b.moves) !== String(b[id].moves)) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${b[id].moves} instead of ${b.moves}`);
+                for (const id of ["k", "o"]) if (b.moves && b[id].moves && String(b.moves) !== String(b[id].moves)) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${b[id].moves} instead of ${b.moves}`);
     }
     return { id: p.id, kind: p.group, title: p.title, author: p.author, license: p.license, page: page(p), format: p.kind, w: s.w ?? p.width, h: s.h ?? p.height, frames: s[360].moves?.[0] ?? p.frames, bytes: s.input ?? p.bytes,
         ...result, ...(Object.keys(errors).length ? { errors } : {}) };
@@ -54,11 +53,12 @@ for (const width of [128, 360, 640, 1000]) for (const format of ["webp", "jpeg",
     if (rows.length) table.push({ width, format, kind, k: round(median(rows.map(r => r.k.ms)), 3), o: round(median(rows.map(r => r.o.ms)), 3), kBytes: Math.round(median(rows.map(r => r.k.bytes))), oBytes: Math.round(median(rows.map(r => r.o.bytes))) });
 }
 
-const first = id => round(median(timed.filter(f => best(f) === Math.min(...timed.map(best))).flatMap(f => f.first).filter(f => f.engine === id).map(f => f.ms)));
+const steady = timed.filter(f => best(f) === Math.min(...timed.map(best))), first = id => round(median(steady.flatMap(f => f.first).filter(f => f.engine === id).map(f => f.ms)));
+const start = id => round(median(steady.flatMap(f => f.start?.[id] ?? f.first.filter(f => f.engine === id).map(f => f.started))), 1);
 const cloud = json("bench/results/cloud.json"), version = name => json(`node_modules/${name}/package.json`).version;
 const used = new Set(pictures.map(p => p.kind));
 const result = { date: timed.map(f => f.date).sort().at(-1), commit: option("commit"), version: json("package.json").version, other: { name: "wasm-image-optimization", version: version("wasm-image-optimization") },
-    cpu: [...new Set(pictures.map(p => cpuOf[p.id]))], cloud: { factor: cloud.factor, low: cloud.low, high: cloud.high, date: cloud.date }, worker: timed[0].worker, first: { k: first("k"), o: first("o") }, kinds: kinds.filter(k => used.has(k.id)) };
+    cpu: [...new Set(pictures.map(p => cpuOf[p.id]))], cloud: { factor: cloud.factor, low: cloud.low, high: cloud.high, date: cloud.date }, worker: timed[0].worker, start: { k: start("k"), o: start("o"), empty: start("empty") }, first: { k: first("k"), o: first("o") }, kinds: kinds.filter(k => used.has(k.id)) };
 const lines = list => "[\n" + list.map(x => JSON.stringify(x)).join(",\n") + "\n]";
 writeFileSync(out, `${JSON.stringify(result).slice(0, -1)},\n"pictures": ${lines(pictures)},\n"table": ${lines(table)}\n}\n`);
 json(out);
