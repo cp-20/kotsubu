@@ -5452,6 +5452,8 @@ proof("CANVAS", [
     [4, 2, 3, 1, 0, 0, 0, 2], [4, 2, 3, 1, 1, 0, 2, 0], [4, 2, 3, 1, 0, 0, 4, 2, []],
     ...[2, 4, 5, 9].map(w => [2 * w, 2, w, 1, 0, 0, 2 * w, 2]),
     ...[4, 8, 12, 17].map(h => [3, h + 1, 2, h, 1, 0, 1, h + 1]),
+    ...[64, 65, 128].map(h => [1, h, 1, 1, 0, 0, 1, h]),
+    [1, 129, 1, 2, 0, 64, 1, 1], // Both new rows overlap row 64, though neither samples it.
     [49, 1, 3, 1, 0, 0, 49, 1, [[0, 0], [32, 0]]], // Both reach the same new group.
     [19, 8, 10, 1, 3, 0, 16, 8, [[18, 7]]], // One mark in the last row, with two words in each.
     ...[[128, 1], [129, 1], [129, 2], [129, 4], [129, 5], [257, 10]].map(([w, h]) =>
@@ -5469,8 +5471,9 @@ proof("CANVAS", [
             m.write(ABOVE, range(0, h).flatMap(bits), 16);
             return [IN, OUT, w, h, newW, newH, MORE, ABOVE, MORE + 16, 0, 0];
         };
-        const across = many(newW, i => sharesOf(i, w, newW)), down = many(newH, k => sharesOf(k, h, newH));
-        const above = down.map(rows => across.map(columns => columns.some(([u]) => rows.some(([v]) => hasMark(u, v)))));
+        // A mark counts anywhere in the area. Only the colors can be sampled at 64 midpoints instead.
+        const across = many(newW, i => sharesOf(i, w, newW)), down = many(newH, k => rowsOfArea(k, h, newH));
+        const above = many(newH, k => sharesOf(k, h, newH)).map(rows => across.map(columns => columns.some(([u]) => rows.some(([v]) => hasMark(u, v)))));
         const isChanged = (i, k) => above[k].slice(i & ~3, (i & ~3) + 4).includes(true);
         for (const m of execute(prepare)) {
             yield [m.returned, 1];
