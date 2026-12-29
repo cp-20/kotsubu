@@ -865,6 +865,34 @@ bad_neighbor(uint32_t a, uint32_t b)
 	return a * b;
 }
 
+/* Rounding a byte after halving it. Both an incorrect result and an empty
+ * precondition have to fail, though two different solvers check them.
+ * Proof: floats */
+unsigned
+good_half_byte(uint8_t x)
+PROMISE(writes() gives(returned == (x + 1u) / 2))
+{
+	const float half = x * 0.5f;
+	return (unsigned) (half + 0.5f);
+}
+
+/* Proof: floats */
+unsigned
+bad_half_byte(uint8_t x)
+PROMISE(writes() gives(returned == (x + 1u) / 2))
+{
+	const float half = x * 0.5f;
+	return (unsigned) half;
+}
+
+/* Proof: floats */
+unsigned
+bad_empty_float(float x)
+PROMISE(needs(x >= 1 && x < 1) writes() gives(returned == 1))
+{
+	return 1;
+}
+
 /* z3 proves each gives() and keeps() on its own, and then everything else. All of that counts. Proof: z3 */
 int
 bad_alone_promise(const int *p, int i)

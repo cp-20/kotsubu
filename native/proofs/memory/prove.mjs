@@ -54,6 +54,8 @@
 //   "any-loads" (see wasm_simd128.h).
 // - "bytewise" is for promises about what loads and stores of vectors copy (see there, too).
 // - "products" is for small facts about products (see lines.h), which z3 proves.
+// - "floats" lets z3 substitute equal expressions before it proves the checks about IEEE floats.
+//   CBMC uses its usual SAT solver to get examples, including one that reaches the end.
 // - "z3" proves everything with z3, and each promise and keeps() on its own. That is much better for
 //   what tables contain, and much slower for most other functions.
 // - "no-tables" is for functions that don't look into large tables, although they mention numbers from anything(), and for
@@ -128,6 +130,16 @@ const calculations = ["signed-overflow", "div-by-zero", "undefined-shift"];
 const withoutThem = text => `#pragma CPROVER check push\n${calculations.map(c => `#pragma CPROVER check disable "${c}"\n`).join("")}${text}#pragma CPROVER check pop\n`;
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
+// CBMC calls this with "-smt2 FILE". Keep every declaration, assertion and request for a model.
+// With the default tactic z3 turns two copies of a calculation into bits before seeing that they
+// must be equal. solve-eqs replaces the variables with their values first.
+const floats = `#!/bin/sh
+set -eu
+test "$#" = 2 && test "$1" = -smt2 || exit 2
+sed -i 's/^(check-sat)$/(check-sat-using (then solve-eqs simplify smt))/' "$2"
+exec z3 "$@"
+`;
+
 // The results of earlier runs count as long as the same program gets the same options, and groups() divides it in the same way. A higher number makes them
 // worthless. That is necessary if this file has believed something wrong. The results for faults.c only count for exactly this prover, so that it finds the
 // faults itself after each change.
@@ -135,7 +147,7 @@ const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(joi
 
 // Options without a value, which the code can see as ANY_LOADS and so on
 const switches = ["values", "any-loads", "bytewise", "products", "choose", "known-bytes", "any-tables", "closed-tables", "closed-input", "any-tails", "own-tables", "open-steps"];
-const known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "z3", "no-tables", "tables", "flat-tables", "formula", "meddles", ...switches];
+const known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "z3", "floats", "no-tables", "tables", "flat-tables", "formula", "meddles", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -658,13 +670,15 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
     // With more, each address could be any for it, and each change could hit every variable.
     const long = [name, ...callees].some(f => source.written(f) > 60) ? ["--max-field-sensitivity-array-size", "256"] : [];
     const command = ["cbmc", ...solver, ...long, ...tables ? ["--arrays-uf-always"] : flat ? ["--arrays-uf-never"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
+    const ieee = "floats" in extra ? ["cbmc", ...solver, ...long, "--z3", "--fpa", "--external-smt2-solver", "./floats", "b.goto"] : null;
     // CBMC adds the facts about what is in memory only when the solver misses them. Most slow proofs take half of the time then, but those with large
     // tables take much longer. That is another way to the same result, so it isn't a part of the key.
     const lazy = z3 || tables || flat ? [] : ["--refine-arrays"];
 
     // The same words have the same proof. Comments and the numbers of lines don't matter.
     const key = createHash("sha256").update(JSON.stringify([edition, unit.path === faults && prover, await version("cbmc"), z3 && await version("z3"),
-        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...parts > 1 ? [part, parts, String(groups)] : [], ...expect ? [expect] : []])).digest("hex"), kept = join(folder, "proven");
+        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...ieee ? [ieee, floats, await version("z3")] : [],
+        ...parts > 1 ? [part, parts, String(groups)] : [], ...expect ? [expect] : []])).digest("hex"), kept = join(folder, "proven");
     if (!options.again && !options.trace) for (const place of [kept, ...options.also.map(f => join(f, basename(folder), "proven"))].filter(existsSync)) {
         const before = readFileSync(place, "utf8"), [old, spent, verdict, ...lines] = before.split("\n"), [seconds, memory = 0] = spent.split(" ").map(Number);
         if (old !== key || !["proven", "refused"].includes(verdict)) continue;
@@ -686,6 +700,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
     };
 
     for (const [f, text] of files) writeFileSync(join(folder, f), text);
+    if (ieee) writeFileSync(join(folder, "floats"), floats, { mode: 0o700 });
     for (const [i, step] of steps.entries()) {
         const done = await run(step, { folder });
         if (!i && done.code) return definite(false, done.text.replaceAll(`${dirname(native)}/`, "").split("\n").filter(l => l.includes(": error: ")).join("\n") || done.text.slice(-3000));
@@ -699,7 +714,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         if (done.code) return failed(done);
     }
     let plainly = false;
-    async function solve(more, together) {
+    async function solve(more, together, useFloats = false) {
         const until = performance.now() + limits.limit * 1000, left = () => (until - performance.now()) / 1000;
         let last, late = 0, sizes = extra["object-bits"] ?? (z3 ? ["8", "10", "9", "12"] : ["8", "9", "10", "12"]);
         // Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
@@ -708,12 +723,13 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         // two sizes, such a group gets divided. For a single check, the size matters less, but some need six minutes with each one.
         const patience = z3 ? Number(options.patience) * (together ? 1 : 8) : Infinity;
         ask: while (sizes.length) for (const bits of sizes) {
-            last = await run([...command.filter(x => !plainly || x !== "--arrays-uf-always"), ...plainly ? ["--refine-arrays"] : lazy, "--object-bits", bits, ...more], { ...limits, limit: left(), patience });
+            const how = useFloats ? ieee : [...command.filter(x => !plainly || x !== "--arrays-uf-always"), ...plainly ? ["--refine-arrays"] : lazy];
+            last = await run([...how, "--object-bits", bits, ...more], { ...limits, limit: left(), patience });
             peak = Math.max(peak, last.peak);
             if (last.text.includes("too many addressed objects")) sizes = sizes.filter(x => x !== bits);
             else if (!last.late || left() <= 0 || (together && ++late === Math.min(2, sizes.length))) break ask;
         }
-        if (tables && !plainly && (last.large || last.text.includes("unexpected array expression"))) { plainly = true; return solve(more, together); }
+        if (!useFloats && tables && !plainly && (last.large || last.text.includes("unexpected array expression"))) { plainly = true; return solve(more, together); }
         return last;
     }
     if (options.trace) {
@@ -740,18 +756,19 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         return definite(true, `none of ${names.length} checks like that`);
     }
     let asked = [[]];
-    if ("z3" in extra || parts > 1) {
+    if ("z3" in extra || ieee || parts > 1) {
         const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
         if (done.code || !all.includes("harness.assertion.1")) return failed(done);
         asked = groups(all, "z3" in extra, part, parts);
         if (!asked.length) return definite(true, "no checks");
         if ("z3" in extra) asked = asked.flatMap(questions);
+        if (ieee) asked = asked.flatMap(group => [...Map.groupBy(group, check => check.startsWith("harness.")).values()]);
     }
     const found = [];
     let right = 0;
     for (const todo = [...asked]; todo.length;) {
         const group = todo.shift(), together = "z3" in extra && group.length > 1 && !group[0].startsWith("harness.");
-        const done = await solve(group.flatMap(check => ["--property", check]), together);
+        const done = await solve(group.flatMap(check => ["--property", check]), together, ieee && !group[0].startsWith("harness."));
         if (together && done.late) {
             todo.unshift(group.slice(0, group.length >> 1), group.slice(group.length >> 1));
             continue;
