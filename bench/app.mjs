@@ -91,8 +91,8 @@ panels.forEach((panel, at) => {
     grid.append(box);
 });
 $("kinds-text").textContent = `The same pictures in both packages. Each number is the median of its kind, for a WebP at quality 80. The kinds are for at most 360 × 360 pixels.`;
-const refused = { k: all.filter(p => !p.ours).length, o: all.filter(p => !p.theirs).length };
-$("kinds-note").textContent = `Times are CPU times on Cloudflare Workers by our estimate, see below. A bar with a gap is longer than there is room. Kotsubu refuses ${refused.k} of the pictures, mostly long animations, and ${other} ${refused.o}. They count as too slow, but in no median.`;
+const still = all.filter(p => p.errors?.o === "STILL" && !p.theirs).length, refused = { k: all.filter(p => !p.ours).length, o: all.filter(p => !p.theirs).length };
+$("kinds-note").textContent = `Times are CPU times on Cloudflare Workers by our estimate, see below. A bar with a gap is longer than there is room. Kotsubu refuses ${refused.k} of the pictures, mostly long animations, and ${other} ${refused.o}${still ? `, ${still} of them by making a still picture of an animation` : ""}. They count as too slow, but in no median.`;
 
 /* ---- Three results to look at ---- */
 for (const p of data.pairs ?? []) {

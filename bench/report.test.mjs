@@ -112,7 +112,7 @@ test("numbers of made-up results", async () => {
         assert([...bars].every(i => { const v = Number(i.parentNode.style.getPropertyValue("--v")); return v >= 0 && v <= 1; }), "a score below 0 has no bar");
         assert.match(text(document, "#budget-note"), /75% of the pictures fit into 10 ms instead of 50%/);
         assert(!document.getElementById("pairs-part"));
-        assert.match(text(document, "#kinds-note"), /Kotsubu refuses 0 of the pictures.* another 1\./);
+        assert.match(text(document, "#kinds-note"), /Kotsubu refuses 0 of the pictures.* another 1\. They/);
     });
     const image = "data:image/webp;base64,UklGRg==", more = made();
     more.pairs = [{ ...more.pictures[2], scores: [90, -50], bytes: [5000, 5000], source: image, k: image, o: image }];
