@@ -145,16 +145,14 @@ tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
 [![CPU time of public pictures with Kotsubu and wasm-image-optimization](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-<!-- TODO(final): all numbers from here to "large ones". `node bench/report.mjs` prints these sentences. -->
-
-The numbers are for Kotsubu 0.3.0 and wasm-image-optimization 2.0.15. Each dot is one of 879
+The numbers are for Kotsubu 0.3.0 and wasm-image-optimization 2.0.15. Each dot is one of 1,650
 public pictures, which becomes a WebP of at most 360 × 360 pixels at quality 80. By our
-estimate, 64% of them take less than the 10 ms of CPU time that Workers Free has for a
-request, and 6% with wasm-image-optimization.
+estimate, 69% of them take less than the 10 ms of CPU time that Workers Free has for a
+request, and 7% with wasm-image-optimization.
 
-The usual picture takes 7.2 ms instead of 79 ms, and its file is 13% smaller. With at most
-1000 × 1000 pixels, it takes 14 ms instead of 360 ms, and its file is 3% larger. The score
-for quality (SSIMULACRA2) is 79 instead of 66 for the small results, and 80 instead of 72
+The usual picture takes 6.2 ms instead of 73 ms, and its file is 18% smaller. With at most
+1000 × 1000 pixels, it takes 11 ms instead of 312 ms, and its file is 1% smaller. The score
+for quality (SSIMULACRA2) is 79 instead of 66 for the small results, and 80 instead of 73
 for the large ones.
 
 Photos with many megapixels, AVIF files and long animations need more than 10 ms. [Read what
@@ -162,7 +160,7 @@ fits, and how the rest can run in a Durable
 Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md), which has more time on
 the free plan, too.
 
-Compared with 0.3.0, the files of all public photos, screenshots, drawings and recordings
+Compared with 0.3.0, the files of 602 public photos, screenshots, drawings and recordings
 together are 18% smaller at the default quality of 90 and at most 360 × 360 pixels, and take
 2% less time. JPEG files at quality 80 are 6% smaller and take 14% less time.
 

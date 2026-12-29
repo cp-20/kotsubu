@@ -5,26 +5,24 @@ proven](correctness.md)
 
 Workers Free allows [10 ms of CPU
 time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) for
-each request, and stops a Worker that often needs more. By our estimate, 64 % of
-the 879 public pictures of [the benchmark](https://cp-20.github.io/kotsubu/) stay
+each request, and stops a Worker that often needs more. By our estimate, 69 % of
+the 1,650 public pictures of [the benchmark](https://cp-20.github.io/kotsubu/) stay
 within that when they become a WebP of at most 360 × 360 pixels at quality 80, and
-36 % with at most 1000 × 1000:
-
-<!-- TODO(final): 64 %, 879 and 36 % above, and all numbers of this table. -->
+44 % with at most 1000 × 1000:
 
 | Source | 360 × 360 | 1000 × 1000 | What decides |
 | --- | --- | --- | --- |
-| Photos as JPEG, up to 4 megapixels | 136 of 161 | 14 of 161 | The size of the file. For the small result, 126 of 132 up to 0.5 MB fit, 10 of 23 up to 1 MB, and none of the 6 larger ones |
-| Camera photos as JPEG, from 8 megapixels on | 22 of 83 | 7 of 83 | The same: 15 of 16 up to 0.5 MB, 6 of 17 up to 1 MB, and 1 of the 50 larger ones |
-| Photos as WebP | 19 of 60 | 0 of 60 | The size of the file. Half of those that fit have less than 42 KB, and half of the others more than 91 KB |
-| Photos as AVIF, about 0.8 megapixels | 0 of 60 | 0 of 60 | Nothing helps. They usually take about 200 ms |
-| Scans and prints as JPEG | 9 of 30 | 1 of 30 | The size of the file. Those that fit have up to 0.3 MB |
-| Screenshots, mostly PNG | 127 of 145 | 101 of 145 | The pixels, and how much detail they have |
-| Screenshots as lossless WebP | 53 of 60 | 37 of 60 | The same |
-| Charts and icons, mostly PNG | 51 of 60 | 46 of 60 | The same |
-| Drawings as SVG | 114 of 120 | 88 of 120 | What they draw, and the size of the file. Three of the six that don't fit have more than 600 KB |
-| Recordings of screens as GIF | 24 of 80 | 15 of 80 | How many pixels change in all frames together |
-| Small animations as GIF, WebP and PNG | 7 of 20 | 7 of 20 | The same |
+| Photos as JPEG, up to 4 megapixels | 253 of 301 | 36 of 301 | The size of the file. For the small result, 240 of 241 up to 0.5 MB fit, 13 of 34 up to 1 MB, and none of the 26 larger ones |
+| Camera photos as JPEG, from 8 megapixels on | 23 of 123 | 7 of 123 | The same: 15 of 16 up to 0.5 MB, 7 of 17 up to 1 MB, and 1 of the 90 larger ones |
+| Photos as WebP | 42 of 100 | 19 of 100 | The same: 37 of 40 up to 50 KB, 5 of 28 up to 100 KB, and none of the 32 larger ones |
+| Photos as AVIF, about 0.8 megapixels | 0 of 75 | 0 of 75 | Nothing helps. They usually take about 200 ms |
+| Scans and prints as JPEG | 45 of 78 | 11 of 78 | The size of the file: all 36 up to 0.5 MB, 9 of 14 up to 1 MB, and none of the 28 larger ones |
+| Screenshots, mostly PNG | 280 of 334 | 231 of 334 | The pixels, and how much detail they have |
+| Screenshots as lossless WebP | 53 of 60 | 35 of 60 | The same |
+| Charts and icons, mostly PNG | 157 of 170 | 145 of 170 | The same |
+| Drawings as SVG | 250 of 264 | 222 of 264 | What they draw. Of the 14 that don't fit, Kotsubu refuses 5, and only 4 have more than 600 KB |
+| Recordings of screens as GIF | 30 of 105 | 16 of 105 | How many pixels change in all frames together |
+| Small animations as GIF, WebP and PNG | 12 of 40 | 12 of 40 | The same |
 
 A picture that Kotsubu refuses counts as one that doesn't fit. Photos as HEIC take longer than
 10 ms, too. [The page](https://cp-20.github.io/kotsubu/) estimates the time for a picture of yours.
@@ -33,11 +31,9 @@ A picture that Kotsubu refuses counts as one that doesn't fit. Photos as HEIC ta
 converted them on a server with an AMD EPYC 9V74, a processor of many of Cloudflare's servers. We
 multiply these times by 2, so a picture counts as fitting if it takes at most 5 ms there.
 
-<!-- TODO(final): the processor above, and 67 % and 58 % below. -->
-
 The factor comes from a trial on Cloudflare on 2026-12-28, with version 0.3.0 and nine of the pictures.
-Most took 1.8 to 2.3 times as long as on that server. With 1.8, 67 % of the pictures would fit
-into 10 ms with the small result, and with 2.3, 58 %. The factor can be further off, because
+Most took 1.8 to 2.3 times as long as on that server. With 1.8, 73 % of the pictures would fit
+into 10 ms with the small result, and with 2.3, 65 %. The factor can be further off, because
 these were few pictures, and Cloudflare tells whole milliseconds. It only belongs to times of
 the tool of the benchmark.
 
@@ -49,12 +45,11 @@ the server. So look at the CPU times of your own Worker.
 ## What to do with the others
 
 - **Ask for less.** A smaller `width` or `height` helps most. At Q80 and at most 360 × 360 pixels,
-  JPEG results take less time than WebP: 37 % less for drawings, and about 15 % for screenshots and
-  photos. But the files of photos are 24 % larger and those of screenshots 71 %, and nothing can be
-  transparent. `effort: "fast"` is no way to stay below 10 ms: it saves 1 to 3 %, and hardly any
-  other picture would fit with it.
+  JPEG results usually take less time than WebP: about 30 % less for drawings, 20 % for screenshots
+  and 15 % for photos. But the files of photos are usually about 25 % larger and those of screenshots
+  40 %, and nothing can be transparent. `effort: "fast"` is no way to stay below 10 ms: it saves 1 to
+  3 %, and only 1 % more of the pictures would fit with it.
   [Which option changes what](api.md#which-option-to-change)
-  <!-- TODO(final): all percentages of this point. -->
 - **Convert each picture once.** Put the result into a cache or a bucket, so
   that only the first request pays for it. The free plan accepts that a request
   sometimes takes too long.

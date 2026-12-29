@@ -107,15 +107,13 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 [![Kotsubuとwasm-image-optimizationのCPU時間](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-<!-- TODO(final): ここから「72です。」までの数字。文は node bench/report.mjs が出す -->
+数字はKotsubu 0.3.0とwasm-image-optimization 2.0.15のものです。点の1つずつが、360×360ピクセル以内、Q80のWebPに変換した公開画像1,650枚の1枚です。Workers Freeが1リクエストに許す10msのCPU時間に収まるのは、見積もりで69%、wasm-image-optimizationでは7%です。
 
-数字はKotsubu 0.3.0とwasm-image-optimization 2.0.15のものです。点の1つずつが、360×360ピクセル以内、Q80のWebPに変換した公開画像879枚の1枚です。Workers Freeが1リクエストに許す10msのCPU時間に収まるのは、見積もりで64%、wasm-image-optimizationでは6%です。
-
-ふつうの画像の時間は7.2msで、wasm-image-optimizationの79msに対して約10倍速く、ファイルは13%小さくなります。1000×1000ピクセル以内では14msと360msで、ファイルは3%大きくなります。画質の点 (SSIMULACRA2) は、小さい方で79と66、大きい方で80と72です。
+ふつうの画像の時間は6.2msで、wasm-image-optimizationの73msに対して約11倍速く、ファイルは18%小さくなります。1000×1000ピクセル以内では11msと312msで、ファイルは1%小さくなります。画質の点 (SSIMULACRA2) は、小さい方で79と66、大きい方で80と73です。
 
 画素数の多い写真、AVIF、長いアニメーションは、10msを超えます。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
 
-0.3.0と比べると、既定のQ90では、公開されている写真、スクリーンショット、図形、録画のファイル (360×360ピクセル以内) は合計で18%小さく、時間は2%短くなりました。Q80のJPEGは6%小さく、時間は14%短くなりました。
+0.3.0と比べると、既定のQ90では、公開されている写真、スクリーンショット、図形、録画602枚のファイル (360×360ピクセル以内) は合計で18%小さく、時間は2%短くなりました。Q80のJPEGは6%小さく、時間は14%短くなりました。
 
 [ベンチマーク](https://cp-20.github.io/kotsubu/)では、すべての画像の時間、サイズ、画質と、種類ごとのメモリ使用量を見られます。手元の写真やスクリーンショットにかかる時間の見積もりもできます。[自分で測ることもできます](bench/README.md)。
 
