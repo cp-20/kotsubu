@@ -5,7 +5,8 @@
 - **Small text in screen recordings stays readable.** GIF files that become less than half as wide lost thin
   strokes of letters, because only four pixels counted for each new one. Now all of them count. The files get
   4 % smaller in all, and lossless WebP and PNG files of such recordings about 10 % larger.
-- Animations that become less than 1/64 as high look better for the same reason.
+- Animations that become less than 1/64 as high look better for the same reason, and drawings in such tiny
+  thumbnails change a little.
 
 ## Go 0.4.0
 
