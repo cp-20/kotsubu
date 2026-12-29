@@ -251,7 +251,7 @@ int encode_webp(const Settings *config, Image *img, Output *out)
 PROMISE(
 	needs(object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100 && object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
 	needs(RESULT(img))
-	writes(pointer(img->frame), pointer(img->planes), img->effort, *out, heap; IF_ANY(img->frame))
+	writes(pointer(img->frame), pointer(img->planes), img->effort, img->smooth, *out, heap; IF_ANY(img->frame))
 	frees(img->frame, img->planes)
 	gives(RESULT_USED(img))
 );
