@@ -2,14 +2,14 @@
 
 /** What the page shows as one kind of picture, and the groups of pictures.json in it */
 export const rows = [
-    { id: "photos", name: "Photos", note: "JPEG, up to 4 megapixels", kinds: ["photos", "photos-web", "web", "products", "faces"] },
-    { id: "camera", name: "Photos from cameras", note: "JPEG, 8 megapixels or more", kinds: ["large", "phone", "photos-phone"] },
-    { id: "photos-webp", name: "Photos in WebP", note: "with losses", kinds: ["photos-webp", "webp-web"] },
-    { id: "photos-avif", name: "Photos in AVIF", note: "about 0.8 megapixels", kinds: ["photos-avif"] },
-    { id: "papers", name: "Documents and prints", note: "JPEG", kinds: ["scans", "documents", "comics"] },
-    { id: "screens", name: "Screenshots", note: "PNG, computers and phones", kinds: ["screens", "phones"] },
-    { id: "screens-webp", name: "Screenshots in WebP", note: "lossless", kinds: ["screens-webp"] },
-    { id: "graphics", name: "Charts, banners, icons", note: "mostly PNG", kinds: ["charts", "banners", "stickers", "icons", "pixels"] },
+    { id: "photos", name: "Photos", note: "JPEG, to 4 megapixels", kinds: ["photos", "photos-web", "web", "products", "faces"] },
+    { id: "camera", name: "Camera photos", note: "JPEG, from 8 megapixels", kinds: ["large", "phone", "photos-phone"] },
+    { id: "photos-webp", name: "WebP photos", note: "with losses", kinds: ["photos-webp", "webp"] },
+    { id: "photos-avif", name: "AVIF photos", note: "about 0.8 megapixels", kinds: ["photos-avif"] },
+    { id: "papers", name: "Scans and prints", note: "JPEG", kinds: ["scans", "documents", "comics"] },
+    { id: "screens", name: "Screenshots", note: "mostly PNG", kinds: ["screens", "phones"] },
+    { id: "screens-webp", name: "WebP screenshots", note: "lossless", kinds: ["screens-webp"] },
+    { id: "graphics", name: "Charts and icons", note: "mostly PNG", kinds: ["charts", "banners", "stickers", "icons", "pixels"] },
     { id: "drawings", name: "Drawings", note: "SVG", kinds: ["drawings", "drawings-svg"] },
     { id: "recordings", name: "Screen recordings", note: "animated GIF", kinds: ["recordings"] },
     { id: "small", name: "Small animations", note: "GIF, WebP, APNG", kinds: ["small", "small-animations"] },

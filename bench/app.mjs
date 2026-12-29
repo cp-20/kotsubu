@@ -58,7 +58,7 @@ const names = [`Kotsubu ${data.version}`, `${other} ${data.other.version}`];
 for (const e of document.querySelectorAll(".legend")) e.append(...["k", "o"].map((c, i) => make("span", c, document.createElement("i"), names[i])));
 const nameOf = l => {
     const example = data.examples?.[l.id], name = make("div", example ? "name with" : "name", make("span", "", l.name), make("small", "", l.note));
-    if (example) { const img = make("img"); img.src = example.image, img.alt = "", img.width = img.height = 44, name.prepend(img); }
+    if (example) { const img = make("img"); img.src = example.image, img.alt = "", img.width = img.height = 40, name.prepend(img); }
     return name;
 };
 const { faster, smaller, looks: score, less } = facts(all);
@@ -116,7 +116,7 @@ for (const [limit, note] of limits) {
 }
 
 const quick = all.filter(p => Math.min(p.k, (p.s360?.fast?.[0] ?? Infinity) * data.cloud.factor) <= LIMIT).length;
-$("budget-note").textContent = quick > fit("k") ? `With effort: "fast", ${percent(quick / all.length)} of the pictures fit into 10 ms instead of ${percent(fit("k") / all.length)}. Their files are larger.` : "";
+$("budget-note").textContent = quick > fit("k") + all.length / 50 ? `With effort: "fast", ${percent(quick / all.length)} of the pictures fit into 10 ms instead of ${percent(fit("k") / all.length)}. Their files are larger.` : "";
 
 /* ---- Formats and sizes of the source ---- */
 const steps = [[0, .3, "up to 0.3"], [.3, 1, "0.3 to 1"], [1, 3, "1 to 3"], [3, 10, "3 to 10"], [10, Infinity, "more than 10"]];
