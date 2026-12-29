@@ -189,14 +189,19 @@ own_colors(const uint8_t *samples, vec out[2])
 	out[1] = zip_high8(zero, signs);
 }
 
+/* Proof: any-loads */
 void
 vp8_colored_pixels(const uint8_t *planes, uint32_t size, int plane_stride, int w, int h, uint8_t *out)
 {
 	const vec opaque = wasm_i8x16_const_splat(-1);
-	for (int y = 0; y < h; y++) {
+	for (int y = 0; y < h; y++)
+	COUNTS(y, h, bytes(out, PRODUCT(h, 4 * w)))
+	{
 		const uint8_t *const light = planes + line_start(y, h, plane_stride), *const blue = light + size, *const red = blue + size;
 		uint8_t *const row = out + line_start(y, h, 4 * w);
-		for (int x = 0; x < w; x += 16) {
+		for (int x = 0; x < w; x += 16)
+		LOOP(writes(x, bytes(out, PRODUCT(h, 4 * w))) keeps(x >= 0 && x % 16 == 0 && x < w + 16) lessens(w + 16 - x))
+		{
 			uint8_t last[64];
 			const int whole = w - x >= 16;
 			vec u[2], v[2];
