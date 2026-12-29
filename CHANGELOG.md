@@ -107,6 +107,8 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **TIFF:** wrong colors in files whose colors are multiplied by their opacity, with inks or
   L\*a\*b\* colors, with declared ranges of samples, or with color maps of 16 bits. Tiles of the old
   JPEG kind that are wider than the picture could be distorted.
+- **Damaged TIFF files with fax data** could show other rows, depending on the picture that the same
+  instance had converted before.
 - **SVG:** text with a `textLength` next to `dx` or `dy`, text spans with opacity, units in
   transforms, and gradients whose stops are extremely close.
 - **Color profiles:** if a JPEG file has one between its scans and another one behind the last,

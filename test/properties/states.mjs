@@ -85,11 +85,18 @@ function exampleOf(random, tools, inputs, mode, only) {
 }
 const about = ({ kind, name, how, file, options, operation }, mode) => `${kind} ${name}${how ? ` (${how.join(", ")})` : ""}, ${file.length} bytes, ${"wrong lanes refused".includes(mode) ? "" : operation + " "}${JSON.stringify(options)}`;
 
+/** Files that had something of an earlier picture in their results. `filled` begins with them. */
+const known = [
+    // Bits in fax data that aren't a code, and the table had no zeros there
+    { kind: "tiff", options: { format: "png" }, operation: "convert", file: Buffer.from("SUkqAI4AAAAAGAeidzv6XO9z4TwgBgAv////+AAcYB89//BlVH+5IIFZgAgPHPQP///4ABgHyIIjFj2Dy0rBAZ2AC/////+AABxgH4xV9VQU2uxg4IBgAgPHjFX1VBQD//wAGAfKNQTcTyyn/ggCswAX////+AAcYB9BJbRit3C+CAGdgAgPHAv////4AA8AAAEDAAEAAAAAIAAAAQEDAAEAAAAMAAAAAgEDAAEAAAABAAAAAwEDAAEAAAADAAAABgEDAAEAAAAAAAAACgEDAAEAAAABAAAAEQEEAAYAAABIAQAAEgEDAAEAAAAEAAAAFQEDAAEAAAABAAAAFgEEAAEAAAACAAAAFwEEAAYAAABgAQAAGgEFAAEAAAB4AQAAGwEFAAEAAACAAQAAJAEEAAEAAAADAAAAKAEDAAEAAAACAAAAAAAAAAgAAAAcAAAAMwAAAEgAAABiAAAAdgAAABQAAAAXAAAAFQAAABoAAAAUAAAAFwAAAEgAAAABAAAASAAAAAEAAAA=", "base64") },
+];
+
 async function search(mode, { seconds, seed, from, count, only, keep }) {
     const inputs = await import("./inputs.mjs"), { engineOf } = await import("./engine.mjs"), library = await import("../../native/test/readers/libjpeg.mjs"), tools = { maker: await engineOf(), library };
     const now = new Float64Array(new SharedArrayBuffer(16)), clock = new Worker(import.meta.filename, { workerData: { shared: now.buffer, name: `${mode}, seed ${seed},` } });
     const begin = Date.now(), end = begin + 1000 * seconds, found = new Map(), counts = {}, times = [];
     const test = await { wrong: plainTest, lanes: plainTest, refused: refusedTest, again: againTest, filled: againTest }[mode](mode, tools, seed);
+    try { await test.known?.(); } catch (error) { found.set(error.message, 1), console.log(`${mode}, seed ${seed}: ${error.message}`); }
     let number = from;
     for (; number < from + count && Date.now() < end; number++) {
         const random = ownChance(`${mode} ${seed}`, number);
@@ -232,6 +239,12 @@ async function againTest(mode, tools, seed) {
     }
     let old = fresh(0x5a), before = [];
     return {
+        async known() {
+            for (const [i, example] of filled ? known.entries() : []) {
+                const [first, ...more] = await Promise.all([0, 1, 7, 90, 255].map(byte => run(fresh(byte), example)));
+                if (!more.every(result => same(first, result))) throw new Error(`known file ${i} (${example.kind}) has another result in each new instance`);
+            }
+        },
         async one(example, random, number) {
             // AVIF takes long, so it's rare here.
             if (random.often(3)) { const { lossless, ...rest } = example.options; Object.assign(example, { options: { ...rest, format: "avif", width: Math.min(rest.width ?? 90, 90) } }); }
