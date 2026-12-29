@@ -1,3 +1,6 @@
+#ifdef CBMC
+#define OUTPUT_PRIVATE
+#endif
 #include "output.h"
 #include <stdlib.h>
 #include <string.h>
@@ -18,12 +21,18 @@ copy_bytes(uint8_t *to, const uint8_t *from, size_t n only_proof(, uint32_t i))
 }
 
 /* Put a new piece behind the last one, and before those which are left from
- * output_rewind(). */
+ * output_rewind(). Proof: inline piece_at */
 static void
 append(Output *o, Piece *p)
+PROMISE(
+	needs(object(o, sizeof(Output)) && PIECE(p))
+	USE_END(o)
+	writes(pointer(o->first), pointer(o->last), o->left, pointer(p->next); o->last != NULL: pointer(o->last->next))
+	gives(points(o->last, p) && o->left == p->room - p->size)
+)
 {
 	Piece *const last = piece_at(o->last);
-	only_proof(o->left = p->room - p->size;)
+	only_proof(o->changing = 1; o->left = p->room - p->size;)
 	if (last) {
 		p->next = last->next;
 		last->next = p;
@@ -31,15 +40,27 @@ append(Output *o, Piece *p)
 	else
 		o->first = p;
 	o->last = p;
+	only_proof(check_last(o, p);)
 }
+
+/* If the old piece has enough room we lend it to the caller. Only the
+ * proof with the whole state already has the block at that address. */
+#ifdef CLOSED_TABLES
+#define LENT_END(o, p, least) PIECE(p)
+#else
+#define LENT_END(o, p, least) (before((o)->last) != NULL && before((o)->left) >= (least) ? points(p, before((o)->last)) : PIECE(p))
+#endif
 
 /* The last piece, after adding one if this has less room. */
 static Piece *
 last_piece(Output *o, size_t least, size_t usual)
 PROMISE(
 	needs(object(o, sizeof(Output)))
+	USE_END(o)
+	AT_END(writes(o->last != NULL: pointer(o->last->next)))
 	writes(*o, heap)
-	gives(returned == NULL || (PIECE(returned) && returned->room - returned->size >= least && returned->room - returned->size == o->left))
+	gives(returned == NULL || (LENT_END(o, returned, least) && returned->room - returned->size >= least && returned->room - returned->size == o->left))
+	AT_END(gives(returned == NULL ? SAME_END(o) : points(o->last, returned)))
 	gives(OUTPUT_STAYS(o) && (returned != NULL || heap_can_fail || (least > usual ? least : usual) > LARGEST_PIECE))
 )
 {
@@ -48,6 +69,7 @@ PROMISE(
 		return last;
 	Piece *const left = last ? piece_at(last->next) : NULL;
 	if (left && left->room >= least) {
+		only_proof(o->changing = 1;)
 		left->size = 0;
 		check_piece(left);
 		o->last = left;
@@ -61,6 +83,7 @@ PROMISE(
 	return p;
 }
 
+/* Proof: closed-tables */
 uint8_t *
 output_room(Output *o, size_t least, size_t usual, size_t *room)
 {
@@ -71,6 +94,7 @@ output_room(Output *o, size_t least, size_t usual, size_t *room)
 	return p->data + p->size;
 }
 
+/* Proof: closed-tables */
 uint8_t *
 output_space(Output *o, size_t least, size_t *room)
 {
@@ -81,6 +105,7 @@ void
 output_used(Output *o, size_t n)
 {
 	Piece *const p = last_at(o);
+	only_proof(o->changing = 1;)
 	const size_t most = p ? p->room - p->size : 0, now = n < most ? n : most;
 	if (p) {
 		p->size += now;
@@ -92,6 +117,7 @@ output_used(Output *o, size_t n)
 	check_last(o, p);
 }
 
+/* Proof: closed-tables */
 uint8_t *
 output_add(Output *o, size_t n)
 {
@@ -103,11 +129,12 @@ output_add(Output *o, size_t n)
 }
 
 /* Write what fits into the last piece. Returns how much that is, or 0 if
- * memory runs out. */
+ * memory runs out. Proof: closed-tables */
 static size_t
 write_part(Output *o, const uint8_t *data, size_t n)
 PROMISE(
 	needs(object(o, sizeof(Output)) && n > 0 && object(data, n))
+	USE_END(o)
 	writes(*o, heap)
 	gives(returned <= n && (returned || heap_can_fail) && OUTPUT_GETS(o, data, returned))
 )
@@ -123,12 +150,14 @@ PROMISE(
 	return now;
 }
 
+/* Proof: closed-tables */
 int
 output_write(Output *o, const void *data, size_t n)
 {
 	for (size_t at = 0; at < n;)
 	LOOP(
 		writes(at, *o, heap)
+		keeps(!o->changing)
 		keeps(at <= n && o->size == entered(o->size) + at && o->size >= entered(o->size))
 		keeps(o->seen == ((uint32_t) output_place - (uint32_t) entered(o->size) < at ? ((const uint8_t *) data)[(uint32_t) output_place - (uint32_t) entered(o->size)] : entered(o->seen)))
 		keeps((uint32_t) output_source - (uint32_t) entered(o->size) < at || o->source == entered(o->source))
@@ -145,10 +174,12 @@ output_write(Output *o, const void *data, size_t n)
 
 /* Copy what a piece has from there on, but at most *n bytes, and step to the
  * next piece. Returns 0 if memory runs out, or if there is no such piece. */
+/* Proof: closed-tables */
 static int
 copy_part(Output *o, Place *from, size_t *n)
 PROMISE(
 	needs(object(o, sizeof(Output)) && object(from, sizeof(Place)) && object(n, sizeof(size_t)))
+	USE_END(o)
 	writes(*o, *from, *n, heap)
 	/* The next piece is copied from its first byte on. */
 	gives(!returned || from->at == 0)
@@ -167,12 +198,14 @@ PROMISE(
 	return 1;
 }
 
+/* Proof: closed-tables */
 int
 output_copy(Output *o, Place from, size_t n)
 {
 	for (size_t pieces = UINT32_MAX / sizeof(Piece); n && pieces_left(pieces); pieces--)
 	LOOP(
 		writes(pieces, n, from, *o, heap)
+		keeps(!o->changing)
 		keeps(n <= entered(n) && o->size == entered(o->size) + (entered(n) - n) && o->size >= entered(o->size) && from.number == (uint32_t) (entered(from.number) + (entered(n) - n)))
 		keeps((uint32_t) output_source - (uint32_t) entered(o->size) < entered(n) - n || o->source == entered(o->source))
 		keeps((uint32_t) output_place - (uint32_t) entered(o->size) >= entered(n) - n ? o->seen == entered(o->seen) : output_source >= entered(o->size) || (uint32_t) output_source - (uint32_t) entered(o->size) < entered(n) - n ||
@@ -202,6 +235,7 @@ output_take(Output *o, void *data, size_t n)
 	return 1;
 }
 
+/* The first piece can also be the last. Proof: inline piece_at */
 uint8_t *
 output_replace(Output *o, size_t old, size_t n)
 {
@@ -214,6 +248,7 @@ output_replace(Output *o, size_t old, size_t n)
 	p->size = n;
 	p->next = o->first;
 	check_piece(p);
+	only_proof(o->changing = 1;)
 	first->size -= old;
 	/* The data of a separate block stays at its start. */
 	if (first->block)
@@ -228,6 +263,7 @@ output_replace(Output *o, size_t old, size_t n)
 	o->size += n - old;
 	/* What was behind the old bytes follows the new ones. */
 	only_proof(if ((uint32_t) output_source >= old && (uint32_t) output_place - n == (uint32_t) output_source - old) o->seen = o->source;)
+	only_proof(check_last(o, o->last);)
 	return p->data;
 }
 
@@ -270,6 +306,7 @@ output_cut(Output *o, Place end, size_t size)
 	Piece *const last = (Piece *) source_at(o, &end);
 	if (!last || end.at > last->size)
 		return;
+	only_proof(o->changing = 1;)
 	while (drop_next(last))
 	LOOP(writes(pointer(last->next), heap) lessens(heap_now))
 		;
@@ -319,4 +356,5 @@ output_clear(Output *o)
 	LOOP(writes(o->first, heap) lessens(heap_now))
 		;
 	*o = (Output) { 0 };
+	only_proof(check_last(o, NULL);)
 }

@@ -84,7 +84,7 @@ export function mentioned(text) {
 }
 
 /** The same with members: x.name for both x.name and x->name. sizeof(x) isn't about x, and types like uint32_t aren't places. */
-export function places(text) {
+export function places(text, passes = () => false) {
     const names = new Set(), list = [...words(text)];
     for (let i = 0; i < list.length; i++) {
         if (["sizeof", "__builtin_offsetof"].includes(list[i].word) && list[i + 1]?.word === "(") {
@@ -96,6 +96,7 @@ export function places(text) {
             // (x)->name, too
             const next = (k, sign) => sign.every((s, n) => list[k + n]?.word === s), k = i + 1 + (list[i - 1]?.word === "(" && next(i + 1, [")"]) && (next(i + 2, ["."]) || next(i + 2, ["-", ">"])));
             const member = next(k, ["."]) ? list[k + 1] : next(k, ["-", ">"]) ? list[k + 2] : null;
+            if (!member && list[i - 1]?.word === "(" && [",", ")"].includes(list[i + 1]?.word) && passes(list[i].word, list[i - 2]?.word)) continue;
             names.add(member ? `${list[i].word}.${member.word}` : list[i].word);
         }
     }
@@ -452,8 +453,8 @@ export class Source {
     }
 
     /** What the code of a function changes itself, and the functions without a promise that it calls. What those with a promise change isn't in this. */
-    changed(name, promised) {
-        const { own, through } = this.#changed(name, promised, []);
+    changed(name, promised, fact) {
+        const { own, through } = this.#changed(name, promised, [], fact);
         // Constants of an enum can be in the arguments of a function that nobody knows, and types in front of a pointer.
         return new Set([...own, ...through].filter(place => !(this.#places.get(place.split(".")[0]) ?? [-1]).every(i => /^\s*(typedef|enum)\b/.test(this.#text.slice(this.#parts[i]?.start, this.#parts[i]?.end)))));
     }
@@ -466,7 +467,7 @@ export class Source {
 
     /** The same, apart: what it assigns by its own name, and what it writes through a pointer or into an array. A local pointer stands for all that it was
      *  ever set to. */
-    #changed(name, promised, callers) {
+    #changed(name, promised, callers, fact) {
         const list = [...words(this.body(name))], at = i => list[i]?.word ?? "", isWord = i => /^\w/.test(at(i)), own = new Set(), through = new Set(), leading = new Set(), pointers = new Map();
         const back = i => { let depth = 0; do depth += closes(at(i)) - opens(at(i)); while (depth && i-- > 0); return i; }, on = i => { let depth = 0; do depth += opens(at(i)) - closes(at(i)); while (depth && ++i < list.length); return i; };
         // Where the expression begins that ends here, and where the one ends that begins here: a->b[i].c or (*p)[1]
@@ -504,6 +505,7 @@ export class Source {
             for (const end of ends) for (const place of about(from, end)) leading.add(place);
             return ends.includes(to);
         };
+        let clear = -1;
         for (let i = 0; i < list.length; i++) {
             const two = at(i) + (list[i + 1]?.at === list[i].at + 1 ? at(i + 1) : ""), three = two + (list[i + 2]?.at === list[i].at + 2 ? at(i + 2) : "");
             if (two === "++" || two === "--") {
@@ -518,7 +520,21 @@ export class Source {
                 const from = first(i - 1), begin = /^[<>]{2}=$/.test(three) ? i + 3 : at(i) === "=" ? i + 1 : i + 2;
                 // { .member = ... }
                 if (at(from - 1) === "." || at(from) === ".") { i = begin - 1; continue; }
-                const star = change(from, i);
+                // A new local structure has no previous value. For a closed fact, allow just
+                // "Type d = { ... }; fact = 0;" before a check establishes the fact. Keep looking
+                // at the initializer itself, at all later assignments, and through every alias.
+                const freshName = () => fact && from === i - 1 && at(i) === "=" && declares(from) &&
+                    !this.#places.has(at(from)) && !this.#parameters(name)?.includes(at(from));
+                const local = at(begin) === "{" && /^[;{]$/.test(at(from - 2)) && freshName();
+                const next = local && on(begin) + 1;
+                const reset = local && [";", fact, "=", "0", ";"].every((s, k) => at(next + k) === s) &&
+                    !list.slice(begin, next).some(({ word }) => word === at(from));
+                if (reset) clear = next + 2;
+                // In "Item *const items = p->items", the local name may match a parameter in
+                // another promise. Initializing the pointer leaves the array alone. Still
+                // record the alias below and follow writes through it.
+                const alias = at(from - 1) === "const" && at(from - 2) === "*" && freshName();
+                const star = !alias && !reset && i !== clear && change(from, i);
                 let end = begin;
                 for (; end < list.length && at(end) !== ";" && at(end) !== "," && !closes(at(end)); end++) if (opens(at(end))) end = on(end);
                 if (at(i) === "=" && !star) for (const to of about(from, i)) {
@@ -569,8 +585,36 @@ export class Source {
         return { own, through, leading };
     }
 
-    /** What each closed fact is about, see fact_about() in zlib-codes.h */
-    facts() { return new Map(given([...words(this.#text)], word => word === "fact_about").map(list => [list[0].word, places(joined(list.slice(2)))])); }
+    /** All the conditions behind CLOSED(), including flags in structures. A global condition
+     *  can be used anywhere. A parameter such as b->segments belongs only to proofs that
+     *  use that function or its promise. A different function can have a different b. */
+    facts(name, callees = []) {
+        const facts = new Map();
+        const collect = (text, globals) => {
+            for (const list of given([...words(text)], word => word === "fact_about")) {
+                const [flag, ...conditions] = split(list), names = [...places(joined(flag))];
+                if (names.length !== 1) throw new Error(`Expected one flag in CLOSED(): ${joined(flag)}`);
+                if (!facts.has(names[0])) facts.set(names[0], new Set());
+                const about = facts.get(names[0]);
+                for (const place of places(conditions.map(joined).join(" ; "))) {
+                    if (!globals || this.#places.has(place.split(".")[0])) about.add(place);
+                }
+            }
+        };
+        collect(this.#text, !!name);
+        if (name) collect(this.slice(name, new Set(callees)), false);
+        return facts;
+    }
+
+    /** A pointer passed unchanged to another promise doesn't read the whole structure. Keep all member accesses, also those in the
+     *  promise of the callee. Only use this when both names match and we know the parameter is a pointer. */
+    seen(name, callees, facts) {
+        const text = [this.body(name), ...[name, ...callees].map(f => ["requires", "ensures"].map(c => this.promise(f, `__CPROVER_${c}`)).join(" "))].join(" ");
+        const owner = new Set([...facts.keys()].filter(x => x.includes(".")).map(x => x.split(".")[0]));
+        if (!owner.size) return places(text);
+        const first = new Map(callees.map(f => [f, this.#parameters(f)?.[0]])), pointers = this.#pointees(name);
+        return places(text, (p, call) => owner.has(p) && pointers.has(p) && (call === "__CPROVER_is_fresh" || first.get(call) === p));
+    }
 
     /** What the facts in a promise are about that only have a name here, and not in the same file with other options. That is what their pointers lead to. Other
      *  arguments and indices only choose a fact: after another number is in them, it's another one. */

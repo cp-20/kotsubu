@@ -7,9 +7,10 @@
 //                               several computers. If they all have the same --also, only the
 //                               time of what isn't proven there counts.
 //   prove.mjs --slow            after a complete run: write slow.txt, which knows these times
-//   prove.mjs --missing         look for macros that get two meanings with the options of any proof, and
-//                               compare the functions that no proof reaches with unproven.txt,
-//                               --write to change the list. "only compiled" are those that the
+//   prove.mjs --missing         look for macros that get two meanings with the options of any proof,
+//                               check that the proofs in slow.txt still exist and compare the functions
+//                               that no proof reaches with unproven.txt. --write updates the list
+//                               and drops obsolete times. "only compiled" are those that the
 //                               proofs don't read, because of #if. A function without a PROMISE that a proof
 //                               reaches is a part of that proof. With NAME..., it tells which ones
 //                               these are.
@@ -54,6 +55,8 @@
 //   "any-loads" (see wasm_simd128.h).
 // - "bytewise" is for promises about what loads and stores of vectors copy (see there, too).
 // - "products" is for small facts about products (see lines.h), which z3 proves.
+// - "floats" lets z3 substitute equal expressions before it proves the checks about IEEE floats.
+//   CBMC uses its usual SAT solver to get examples, including one that reaches the end.
 // - "z3" proves everything with z3, and each promise and keeps() on its own. That is much better for
 //   what tables contain, and much slower for most other functions.
 // - "no-tables" is for functions that don't look into large tables, although they mention numbers from anything(), and for
@@ -111,7 +114,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { Source, mentioned, places, plain, separated, withoutResults } from "./slice.mjs";
+import { Source, mentioned, plain, separated, withoutResults } from "./slice.mjs";
 
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
 const hidden = "only_with_open_steps", end = "the end is within reach", some = "some result is of this kind", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
@@ -128,6 +131,16 @@ const calculations = ["signed-overflow", "div-by-zero", "undefined-shift"];
 const withoutThem = text => `#pragma CPROVER check push\n${calculations.map(c => `#pragma CPROVER check disable "${c}"\n`).join("")}${text}#pragma CPROVER check pop\n`;
 const solver = ["--no-standard-checks", "--malloc-may-fail", "--malloc-fail-null", "--unwinding-assertions", "--no-self-loops-to-assumptions", "--slice-formula"];
 
+// CBMC calls this with "-smt2 FILE". Keep every declaration, assertion and request for a model.
+// With the default tactic z3 turns two copies of a calculation into bits before seeing that they
+// must be equal. solve-eqs replaces the variables with their values first.
+const floats = `#!/bin/sh
+set -eu
+test "$#" = 2 && test "$1" = -smt2 || exit 2
+sed -i 's/^(check-sat)$/(check-sat-using (then solve-eqs simplify smt))/' "$2"
+exec z3 "$@"
+`;
+
 // The results of earlier runs count as long as the same program gets the same options, and groups() divides it in the same way. A higher number makes them
 // worthless. That is necessary if this file has believed something wrong. The results for faults.c only count for exactly this prover, so that it finds the
 // faults itself after each change.
@@ -135,7 +148,7 @@ const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(joi
 
 // Options without a value, which the code can see as ANY_LOADS and so on
 const switches = ["values", "any-loads", "bytewise", "products", "choose", "known-bytes", "any-tables", "closed-tables", "closed-input", "any-tails", "own-tables", "open-steps"];
-const known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "z3", "no-tables", "tables", "flat-tables", "formula", "meddles", ...switches];
+const known = ["inline", "unwind", "object-bits", "trusted", "cases", "parts", "separate", "conversions", "z3", "floats", "no-tables", "tables", "flat-tables", "formula", "meddles", ...switches];
 
 // Several runs at the same time can share the folder with the results. Each one compiles all files into a folder
 // of its own, and see alone().
@@ -392,12 +405,15 @@ class Unit {
         }
     }
 
-    /** Whether something is wrong with the trusted open_x() that a proof uses: check_x() has to be the end after it, and to need everything that it gives. */
+    /** Each open_x() with a matching check_x() must end in that check, including when
+     *  open_x() proves its own promise. The check needs the state that the step began with. */
     unchecked(name) {
         for (const user of [name, ...this.reached(name).contained]) {
-            for (const open of [...this.calls.get(user) ?? []].filter(f => f.startsWith("open_") && this.promises.has(f) && "trusted" in this.options(f))) {
-                const check = open.replace("open", "check"), needed = this.functions.has(check) ? this.source(check) : "";
-                const left = this.source(open).split("\n").map(l => l.replace(/\bgives\b/, "needs")).filter(l => /\bneeds\b/.test(l) && !needed.includes(l));
+            for (const open of [...this.calls.get(user) ?? []].filter(f => f.startsWith("open_") && this.promises.has(f))) {
+                const check = open.replace("open", "check"), trusted = "trusted" in this.options(open);
+                if (!trusted && !this.functions.has(check)) continue;
+                const needed = this.functions.has(check) ? this.source(check) : "";
+                const left = this.source(open).split("\n").map(l => trusted ? l.replace(/\bgives\b/, "needs") : l).filter(l => /\bneeds\b/.test(l) && !needed.includes(l));
                 if (left.length) return `${check}() doesn't need all that ${open}() gives:\n${left.join("\n")}`;
                 const [, given = "", rest = ""] = this.source(user).match(new RegExp(`\\n\\t${open}\\((.*)\\);\\n([^]*)`)) ?? [], body = "\n" + rest.replace(/\n\treturn [^()]*;$/, "");
                 if (/\breturn\b/.test(body) || ![`\n\t${check}(${given});`, `\n\tfree(${given.split(", ").pop()});`].some(last => body.endsWith(last)))
@@ -537,19 +553,23 @@ async function badlyKnown(unit, name, callees) {
  *  HIDDEN(). And such a function needs ALSO() for each closed fact about something that it changes. */
 async function badlyClosed(unit, name, callees) {
     const [open, closed, facts] = await Promise.all([[], ["-DCLOSED_TABLES"], ["-DCLOSED_TABLES", "-DNAME_FACTS"]].map(m => unit.preprocessed(m)));
-    const found = [], about = facts.facts();
+    const found = [], about = facts.facts(name, callees);
     if (!about.size) return "Nothing is closed in this file.";
     if ("closed-input" in unit.options(name)) {
         const changing = [name, ...callees].filter(f => [...open.writes(f)].some(x => /^(z\.kept|kept|part|in|input)$/.test(x)));
         if (changing.length) return `${changing.map(f => `${f}()`).join(", ")} can change the input`;
     }
     if (!("closed-tables" in unit.options(name))) return "";
-    const seen = places([closed.body(name), ...[name, ...callees].map(f => ["requires", "ensures"].map(c => closed.promise(f, `__CPROVER_${c}`)).join(" "))].join(" "));
+    const seen = closed.seen(name, callees, about);
     // The address of the reader says nothing about what it contains.
     seen.delete("z");
     // CBMC only refuses it if the function changes something in HIDDEN() itself. Other changes would leave the fact as it was.
-    const itself = closed.changed(name, x => callees.includes(x));
-    for (const [fact, what] of about) if (seen.has(fact)) for (const x of itself) if (both(what, x)) found.push(`${name}() changes ${x} itself, which ${fact} is about`);
+    for (const [fact, what] of about) if (seen.has(fact)) {
+        for (const x of closed.changed(name, x => callees.includes(x), fact)) {
+            if (x === fact || fact.startsWith(`${x}.`)) found.push(`${name}() sets ${fact} itself instead of checking it`);
+            if (both(what, x)) found.push(`${name}() changes ${x} itself, which ${fact} is about`);
+        }
+    }
     for (const f of callees) {
         const all = open.writes(f), listed = closed.writes(f);
         for (const x of all) if (!listed.has(x) && both(seen, x)) found.push(`${f}() changes ${x}, which is hidden`);
@@ -651,13 +671,15 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
     // With more, each address could be any for it, and each change could hit every variable.
     const long = [name, ...callees].some(f => source.written(f) > 60) ? ["--max-field-sensitivity-array-size", "256"] : [];
     const command = ["cbmc", ...solver, ...long, ...tables ? ["--arrays-uf-always"] : flat ? ["--arrays-uf-never"] : [], ...z3 ? ["--z3"] : ["--sat-solver", "cadical"], "b.goto"];
+    const ieee = "floats" in extra ? ["cbmc", ...solver, ...long, "--z3", "--fpa", "--external-smt2-solver", "./floats", "b.goto"] : null;
     // CBMC adds the facts about what is in memory only when the solver misses them. Most slow proofs take half of the time then, but those with large
     // tables take much longer. That is another way to the same result, so it isn't a part of the key.
     const lazy = z3 || tables || flat ? [] : ["--refine-arrays"];
 
     // The same words have the same proof. Comments and the numbers of lines don't matter.
     const key = createHash("sha256").update(JSON.stringify([edition, unit.path === faults && prover, await version("cbmc"), z3 && await version("z3"),
-        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...parts > 1 ? [part, parts, String(groups)] : [], ...expect ? [expect] : []])).digest("hex"), kept = join(folder, "proven");
+        files.map(([f, text]) => [f, plain(text)]), steps, contracts, repairs, command, ...ieee ? [ieee, floats, await version("z3")] : [],
+        ...parts > 1 ? [part, parts, String(groups)] : [], ...expect ? [expect] : []])).digest("hex"), kept = join(folder, "proven");
     if (!options.again && !options.trace) for (const place of [kept, ...options.also.map(f => join(f, basename(folder), "proven"))].filter(existsSync)) {
         const before = readFileSync(place, "utf8"), [old, spent, verdict, ...lines] = before.split("\n"), [seconds, memory = 0] = spent.split(" ").map(Number);
         if (old !== key || !["proven", "refused"].includes(verdict)) continue;
@@ -679,6 +701,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
     };
 
     for (const [f, text] of files) writeFileSync(join(folder, f), text);
+    if (ieee) writeFileSync(join(folder, "floats"), floats, { mode: 0o700 });
     for (const [i, step] of steps.entries()) {
         const done = await run(step, { folder });
         if (!i && done.code) return definite(false, done.text.replaceAll(`${dirname(native)}/`, "").split("\n").filter(l => l.includes(": error: ")).join("\n") || done.text.slice(-3000));
@@ -692,7 +715,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         if (done.code) return failed(done);
     }
     let plainly = false;
-    async function solve(more, together) {
+    async function solve(more, together, useFloats = false) {
         const until = performance.now() + limits.limit * 1000, left = () => (until - performance.now()) / 1000;
         let last, late = 0, sizes = extra["object-bits"] ?? (z3 ? ["8", "10", "9", "12"] : ["8", "9", "10", "12"]);
         // Some tables of a proof have an entry for each possible object. Small ones make it several times faster, and CBMC tells if they aren't enough.
@@ -701,12 +724,13 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         // two sizes, such a group gets divided. For a single check, the size matters less, but some need six minutes with each one.
         const patience = z3 ? Number(options.patience) * (together ? 1 : 8) : Infinity;
         ask: while (sizes.length) for (const bits of sizes) {
-            last = await run([...command.filter(x => !plainly || x !== "--arrays-uf-always"), ...plainly ? ["--refine-arrays"] : lazy, "--object-bits", bits, ...more], { ...limits, limit: left(), patience });
+            const how = useFloats ? ieee : [...command.filter(x => !plainly || x !== "--arrays-uf-always"), ...plainly ? ["--refine-arrays"] : lazy];
+            last = await run([...how, "--object-bits", bits, ...more], { ...limits, limit: left(), patience });
             peak = Math.max(peak, last.peak);
             if (last.text.includes("too many addressed objects")) sizes = sizes.filter(x => x !== bits);
             else if (!last.late || left() <= 0 || (together && ++late === Math.min(2, sizes.length))) break ask;
         }
-        if (tables && !plainly && (last.large || last.text.includes("unexpected array expression"))) { plainly = true; return solve(more, together); }
+        if (!useFloats && tables && !plainly && (last.large || last.text.includes("unexpected array expression"))) { plainly = true; return solve(more, together); }
         return last;
     }
     if (options.trace) {
@@ -733,18 +757,19 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
         return definite(true, `none of ${names.length} checks like that`);
     }
     let asked = [[]];
-    if ("z3" in extra || parts > 1) {
+    if ("z3" in extra || ieee || parts > 1) {
         const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
         if (done.code || !all.includes("harness.assertion.1")) return failed(done);
         asked = groups(all, "z3" in extra, part, parts);
         if (!asked.length) return definite(true, "no checks");
         if ("z3" in extra) asked = asked.flatMap(questions);
+        if (ieee) asked = asked.flatMap(group => [...Map.groupBy(group, check => check.startsWith("harness.")).values()]);
     }
     const found = [];
     let right = 0;
     for (const todo = [...asked]; todo.length;) {
         const group = todo.shift(), together = "z3" in extra && group.length > 1 && !group[0].startsWith("harness.");
-        const done = await solve(group.flatMap(check => ["--property", check]), together);
+        const done = await solve(group.flatMap(check => ["--property", check]), together, ieee && !group[0].startsWith("harness."));
         if (together && done.late) {
             todo.unshift(group.slice(0, group.length >> 1), group.slice(group.length >> 1));
             continue;
@@ -797,12 +822,22 @@ const proofs = jobs => jobs.flatMap(job => {
         ({ ...job, only, part: i + 1, parts, title: [job.title, only, parts > 1 ? `part ${i + 1} of ${parts}` : ""].filter(Boolean).join(" ") })));
 });
 
+const savedTimes = () => readFileSync(slow, "utf8").matchAll(/^(\d+) (.*)$/gm);
+
+/** Even a proof that no longer exists would take time away from a computer in share(). */
+function checkTimes(all) {
+    const titles = new Set(all.map(p => p.title)), times = [...savedTimes()], old = times.filter(([, , title]) => !titles.has(title));
+    if (!old.length) return;
+    if (!options.write) throw new Stop(["slow.txt names proofs that no longer exist (prove.mjs --missing --write).", ...old.map(([, , title]) => title)].join("\n"));
+    writeFileSync(slow, times.filter(([, , title]) => titles.has(title)).map(([line]) => line + "\n").join(""));
+}
+
 /** The proofs of one part of --shard, the longest ones first. slow.txt has all that take more than half a minute, and shares them out by their time. The name of
  *  each other one decides about its part. So a new function doesn't move others to a part that has no results of them yet. With `known`, all parts have the
  *  results of these proofs, so their time doesn't count. */
 function share(all, part, parts, known = new Set()) {
     const sums = Array(parts).fill(0), places = new Map();
-    for (const [, seconds, title] of readFileSync(slow, "utf8").matchAll(/^(\d+) (.*)$/gm)) {
+    for (const [, seconds, title] of savedTimes()) {
         if (known.has(title)) continue;
         const least = sums.indexOf(Math.min(...sums));
         sums[least] += Number(seconds);
@@ -847,6 +882,7 @@ async function main() {
     // Several files can have a function with the same name.
     const jobs = [...all.values()].map(job => ({ ...job, file: relative(native, job.unit.means(job.name) ? job.unit.path : job.place.file) })).map(job => ({ ...job, title: `${job.name} (${job.file})` }));
     const having = option => jobs.filter(j => option in j.unit.options(j.name)), trusted = having("trusted"), formula = having("formula");
+    const byCbmc = j => !trusted.includes(j) && !formula.includes(j);
     const checked = [...test.functions].filter(([, { file }]) => resolve(file) === faults).map(([n]) => n).filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
     if (options.missing) {
         const read = new Set(units.flatMap(u => [...u.functions].map(([name, { file }]) => `${name} (${relative(native, file)})`))), unread = new Set((await pool(units, u => u.unseen())).flat()).difference(read);
@@ -867,8 +903,10 @@ async function main() {
             if (lost.length) throw new Stop([...new Set(lost)].join("\n"));
             return;
         }
-        await oneMeaning(proofs([...jobs.filter(j => !trusted.includes(j) && !formula.includes(j)), ...checked.map(name => ({ unit: test, name, title: name }))])
+        const current = proofs(jobs.filter(byCbmc));
+        await oneMeaning([...current, ...proofs(checked.map(name => ({ unit: test, name, title: name })))]
             .flatMap(({ unit, name, only }) => [macrosOf(unit, name, only), defined(only)].map(macros => ({ unit, macros }))));
+        checkTimes(current);
         const seen = new Set([...contained.keys(), ...jobs.map(j => j.place.id)]), promised = seen.size, lines = [];
         for (const unit of units) {
             const without = [...unit.functions].filter(([, place]) => !seen.has(place.id));
@@ -891,13 +929,13 @@ async function main() {
         throw new Stop(["unproven.txt isn't up to date (prove.mjs --missing --write).", ...[...is.difference(was)].map(x => `now without a proof: ${x}`), ...[...was.difference(is)].map(x => `no longer: ${x}`)].join("\n"));
     }
     if (options.slow) {
-        const times = proofs(jobs).map(({ title }) => ({ title, known: join(work, slug(title), "proven") })).filter(p => existsSync(p.known)).map(p => ({ ...p, seconds: Math.round(parseFloat(readFileSync(p.known, "utf8").split("\n")[1])) }));
+        const times = proofs(jobs.filter(byCbmc)).map(({ title }) => ({ title, known: join(work, slug(title), "proven") })).filter(p => existsSync(p.known)).map(p => ({ ...p, seconds: Math.round(parseFloat(readFileSync(p.known, "utf8").split("\n")[1])) }));
         return writeFileSync(slow, times.filter(t => t.seconds >= 30).sort((a, b) => b.seconds - a.seconds || (a.title < b.title ? -1 : 1)).map(t => `${t.seconds} ${t.title}\n`).join(""));
     }
     let chosen = jobs.filter(j => wanted(j.name, j.file));
     const unknown = names.filter(n => !chosen.some(j => j.name === n));
     if (unknown.length) throw new Stop(`No promise for ${unknown.join(", ")}`);
-    chosen = proofs(chosen.filter(j => !trusted.includes(j) && !formula.includes(j)));
+    chosen = proofs(chosen.filter(byCbmc));
     const [part, parts] = options.shard.split("/").map(Number), known = new Set();
     if (parts > 1 && options.also.length) await pool(chosen, async proof => { if ((await prove(proof, { ask: true })).known) known.add(proof.title); });
     chosen = share(chosen, part, parts, known);

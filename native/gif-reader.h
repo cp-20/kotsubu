@@ -14,8 +14,27 @@
  *
  *   26 to 31: the upper half of the brightness     16 to 25: U
  *   10 to 15: the lower half                        0 to  9: V */
+#ifdef CBMC
+/* The word of one BGRA pixel. The alpha byte has no part in it. */
+#define GIF_CHANNEL(c, k) ((float) (int32_t) ((uint32_t) (c) >> (k) & 255))
+#define GIF_LIGHT(c) (GIF_CHANNEL(c, 16) * 0.299f + GIF_CHANNEL(c, 8) * 0.587f + GIF_CHANNEL(c, 0) * 0.114f)
+#define GIF_LEVEL(x) ((x) * 16 * 219 / 255 + 0.5f)
+#define GIF_SHADE(x, by) (4 * 112 + (x) * 4 * 224 / 255 / (by) + 0.5f)
+#define GIF_Y(c) GIF_LEVEL(GIF_LIGHT(c))
+#define GIF_U(c) GIF_SHADE(GIF_CHANNEL(c, 0) - GIF_LIGHT(c), 1.772f)
+#define GIF_V(c) GIF_SHADE(GIF_CHANNEL(c, 16) - GIF_LIGHT(c), 1.402f)
+#define GIF_INTEGER(x) ((uint32_t) (x))
+#define GIF_PACK(y, u, v) ((y) >> 6 << 26 | (u) << 16 | ((y) & 63) << 10 | (v))
+#define GIF_WORD(c) GIF_PACK(GIF_INTEGER(GIF_Y(c)), GIF_INTEGER(GIF_U(c)), GIF_INTEGER(GIF_V(c)))
+#endif
+#ifdef VALUES
+#define GIF_COLOR_RESULT(c) gives(returned == GIF_WORD(c) && returned != 0)
+#else
+#define GIF_COLOR_RESULT(c)
+#endif
+/* Proof: values; separate; floats */
 uint32_t video_color(uint32_t bgra)
-PROMISE(needs(1) writes());
+PROMISE(needs(1) writes() GIF_COLOR_RESULT(bgra));
 
 /* What a canvas has for each pixel: four bytes, all of them zero or opaque, a
  * byte for one of 256 colors, or the word from video_color() */

@@ -1,5 +1,14 @@
 // Mistakes in the reader for deflate data, see ../planted.mjs
+import { value } from "./reasons.mjs";
+
 export default [
+    ["four more bytes in the table lose the last one", "zlib-reader.c", "copy_behind", "memcpy(from + 4, from, 4);", "memcpy(from + 4, from, 3);", value],
+    ["the first pair of four-byte entries loses a byte", "zlib-reader.c", "copy_behind", "memcpy(from + 8, from, 8);", "memcpy(from + 8, from, 7);", value],
+    ["every vector in the copy repeats the first", "zlib-reader.c", "copy_behind", "wasm_v128_load(from + i)", "wasm_v128_load(from)", value],
+    ["the large table loses the last byte", "zlib-reader.c", "copy_behind", "memcpy(from + bytes, from, bytes);", "memcpy(from + bytes, from, bytes - 1);", value],
+    ["the size table has twice as many entries", "zlib-reader.c", "size_twice", "const int size = 1 << bits;", "const int size = 2 << bits;", "the table has room for both halves"],
+    ["the distance table has twice as many entries", "zlib-reader.c", "distance_twice", "const int size = 1 << bits;", "const int size = 2 << bits;", "the table has room for both halves"],
+    ["the token table has twice as many entries", "zlib-reader.c", "tokens_twice", "const int size = 1 << bits;", "const int size = 2 << bits;", "the table has room for both halves"],
     ["one extra bit of a long length less", "zlib-reader.c", "long_length", "& (symbol >> 13 & 31));\n}", "& (symbol >> 13 & 15));\n}"],
     ["a wrong smallest length", "zlib-reader.c", "long_length", "\treturn (symbol >> 18) + (", "\treturn (symbol >> 18) + 1 + ("],
     ["one extra bit of a distance less", "zlib-reader.c", "next_distance", "& ((1u << (symbol >> 28)) - 1));\n\t*n =", "& ((1u << (symbol >> 28)) - 1) >> 1);\n\t*n ="],

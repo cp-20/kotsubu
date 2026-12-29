@@ -15,6 +15,7 @@ import { cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmS
 import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import avif from "./planted/avif.mjs";
 import bmp from "./planted/bmp.mjs";
 import colorGrid from "./planted/color-grid.mjs";
 import compiledOnes from "./planted/compiled.mjs";
@@ -38,6 +39,7 @@ import drawing from "./planted/vp8-drawing.mjs";
 import levels from "./planted/vp8-levels.mjs";
 import modes from "./planted/vp8-modes.mjs";
 import movie from "./planted/movie.mjs";
+import pieces from "./planted/pieces.mjs";
 import vp8Programs from "./planted/vp8-programs.mjs";
 import pixels from "./planted/vp8l-pixels.mjs";
 import vp8lPrograms from "./planted/vp8l-programs.mjs";
@@ -49,7 +51,7 @@ const { values: { lean, compiled, random, places, shard, jobs, also }, positiona
     lean: { type: "boolean" }, compiled: { type: "boolean" }, random: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...profile, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...colorGrid, ...pixels, ...webpReaders, ...svg, ...tiff, ...requests, ...repeats], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
+const inCode = [...avif, ...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...profile, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...colorGrid, ...pixels, ...webpReaders, ...svg, ...tiff, ...requests, ...repeats], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms, ...pieces], known = join(build, "planted");
 // Those for prove.sh
 const inCompiled = [...vp8Compiled, ...compiledOnes];
 // How many GB there are for all proofs together, as in prove.mjs
@@ -111,7 +113,21 @@ function textsOf(folder, name, texts = new Map()) {
 
 /** The same with Lean. The mistake has to be in this proof, and not in the translation. */
 async function definitions(folder, names, mistake) {
-    const cwd = join(folder, "native/proofs"), modules = names.flatMap(name => [...textsOf(cwd, name).keys()]);
+    const cwd = join(folder, "native/proofs");
+    // Claims.lean belongs to check.sh. Only a failed proof in Pieces.lean counts.
+    // A failure to read the changed definition or to build the allocator does not.
+    if (names.includes("Pieces")) {
+        const files = ["lean-toolchain", "check.sh"].map(file => readFileSync(join(cwd, file), "utf8"));
+        const before = join(known, createHash("sha256").update(JSON.stringify([...files, ...textsOf(cwd, "All")])).digest("hex"));
+        if (mistake && existsSync(before)) return { reasons: readFileSync(before, "utf8"), again: true };
+        const { good, text } = await run("bash", ["check.sh", "proofs"], { cwd, env: { ...process.env, BUILD_DIR: join(folder, "build/native"), JOBS: "1" } });
+        const errors = text.split("\n").filter(line => /error(?:\([^)]+\))?:/.test(line));
+        const reasons = !good && errors.length && errors.every(line => /^Pieces\.lean:\d+:\d+: error: omega could not prove/.test(line)) ? errors.slice(0, 3).join("\n") : undefined;
+        if (mistake && reasons) writeFileSync(before, reasons);
+        names = names.filter(name => name !== "Pieces");
+        if (!good || !names.length) return { accepted: good, reasons, text };
+    }
+    const modules = names.flatMap(name => [...textsOf(cwd, name).keys()]);
     // CBMC takes some seconds to read the C code of each program, so this leaves out those that no proof here is about.
     const followed = [...new Set(modules.filter(name => /^Spec\.\w+Followed$/.test(name)).map(name => name.slice(5)))];
     if (!followed.length) return { text: `No program is a part of ${names.join(", ")}.` };

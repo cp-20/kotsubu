@@ -193,6 +193,80 @@ test("a function that writes several members of a structure writes those between
     assert.equal(writes("__CPROVER_object_whole(q), __CPROVER_object_upto(q, n)"), "q");
 });
 
+test("a flag in a structure stands for every condition behind that flag", () => {
+    const source = new Source(`# 1 "x.c"
+void f(Item *p, Item *other) {
+    fact_about((p)->ready, p->n > 0);
+    fact_about(p->ready, (p)->bytes[p->n] == 0);
+    fact_about(other->ready, other->n > 0);
+}
+`);
+    assert.deepEqual(source.facts(), new Map([
+        ["p.ready", new Set(["p.n", "p.bytes"])],
+        ["other.ready", new Set(["other.n"])],
+    ]));
+});
+
+test("the same name in another proof can belong to another structure", () => {
+    const source = new Source(`# 1 "x.c"
+extern _Bool checked, private_flag;
+extern int total;
+void unused(Canvas *b) __CPROVER_requires(fact_about(checked, b->segments[0] == total))
+    __CPROVER_requires(fact_about(private_flag, b->width == 1));
+void step(Item *p) __CPROVER_requires(fact_about(checked, p->count > 0));
+void read(Bits *b, Item *p) __CPROVER_requires(fact_about(checked, p->data[0] != 0)) {
+    b->position++;
+    step(p);
+}
+`);
+    const facts = source.facts("read", ["step"]);
+    assert.deepEqual(facts.get("checked"), new Set(["total", "p.count", "p.data"]));
+    assert.ok(facts.has("private_flag"));
+    assert.ok(source.facts("unused", []).get("checked").has("b.segments"));
+});
+
+test("only the bare address passed under the same name can hide a private member", () => {
+    const seen = code => new Source(`# 1 "x.c"
+void pass(Item *p) __CPROVER_requires(p->ready) { }
+void other(Item *q) { }
+void f(Item *p) __CPROVER_requires(__CPROVER_is_fresh(p, sizeof(Item))) { ${code} }
+`).seen("f", ["pass", "other"], new Map([["p.ready", new Set(["p.n"])]]));
+    assert.ok(!seen("pass(p);").has("p"));
+    assert.ok(seen("pass(p);").has("p.ready"));
+    assert.ok(seen("pass(p); use(p->data);").has("p.data"));
+    for (const code of ["use(p);", "copy = *p;", "other(p);", "pass(p + 1);", "q = p;"]) assert.ok(seen(code).has("p"), code);
+});
+
+test("a new local structure can begin without the closed fact that later calls need", () => {
+    const changed = (code, fact = "ready") => new Source(`# 1 "x.c"\ntypedef struct { int n; } Item;\n_Bool ready, other;\nvoid f(Item *p) { ${code} }\n`).changed("f", () => false, fact);
+    const start = "Item d = { .n = 1 }; ready = 0;";
+    assert.deepEqual([...changed(start)], []);
+    assert.ok(changed(start + " ready = 1;").has("ready"));
+    assert.ok(changed(start + " _Bool *q = &ready; *q = 1;").has("ready"));
+    assert.ok(changed(start, "other").has("d"));
+    assert.ok(changed("Item d = { .n = 1 }; ready = 1;").has("d"));
+    assert.ok(changed("Item d = { .n = 1 }; see(&d); ready = 0;").has("d"));
+    assert.ok(changed(start + " d = *p;").has("d"));
+    assert.ok(changed(start + " d.n++;").has("d.n"));
+    assert.ok(changed(start + " Item *q = &d; q->n++;").has("d.n"));
+    assert.ok(changed("Item d = { .n = p->n++ }; ready = 0;").has("p.n"));
+    assert.ok(changed("Item d = { .n = see(&d) }; ready = 0;").has("d"));
+});
+
+test("making a local pointer to a closed array does not write to the array", () => {
+    const changed = code => new Source(`# 1 "x.c"
+typedef struct Item { int n; struct Item *items; } Item;
+_Bool ready;
+void f(Item *p) { Item *const items = p->items; ${code} }
+`).changed("f", () => false, "ready");
+    assert.deepEqual([...changed("")], []);
+    for (const write of ["items[2].n = 0;", "*items = *p;", "Item *q = items; q->n++;", "use(items);"]) {
+        assert.ok(changed(write).has("p.items"), write);
+    }
+    assert.ok(changed("p->items = 0;").has("p.items"));
+    assert.ok(changed("p = items;").has("p"));
+});
+
 test("a function changes what it assigns itself, also through local pointers and by functions without a promise", () => {
     const changed = code => [...new Source(`# 1 "x.c"\nstruct s { int a, b[4]; struct s *c; };\ntypedef struct s pair;\nint x, y[4];\nvoid g(int *);\nvoid h(int *);\nint k(const struct s *p, int n) { n++; return p->a + n; }\nvoid l(int n, struct s *to) { to->a = n; x = 1; }\nvoid m(struct s *q) { l(1, q); }\nvoid f(struct s *p, struct s *q, int i) { ${code} }\n`).changed("f", name => name === "g")].filter(n => !["i", "n", "t", "r", "own"].includes(n)).sort().join(" ");
     assert.equal(changed("x = y[i]; if (x == 1 || x <= 2 || x != 3) return;"), "x");
@@ -279,6 +353,7 @@ function tree(t, files) {
     for (const folder of ["svg", "vp8", "complete"]) mkdirSync(join(native, folder), { recursive: true });
     cpSync(import.meta.dirname, here, { recursive: true });
     cpSync(join(import.meta.dirname, "../../contracts.h"), join(native, "contracts.h"));
+    writeFileSync(join(here, "slow.txt"), "");
     writeFileSync(join(here, "faults.c"), `#include "contracts.h"
 int good_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { return n + 1; }
 int bad_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 0)) { return n + 1; }
@@ -476,6 +551,21 @@ test("a planted mistake doesn't have to be refused again", cbmc, t => {
     assert.equal(reasons(/^as before$/, "--results", results), first);
     // Everybody else gets the message with the right lines.
     reasons(/ s$/);
+});
+
+test("old times don't count after a proof is divided into other parts", cbmc, t => {
+    const prove = tree(t, { "next.c": "/* Proof: cases FOR_X; parts 2 */\nint next(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { return n + 1; }\n" });
+    const file = join(prove.root, "native/proofs/memory/slow.txt"), right = "75 next (next.c) FOR_X=1 part 2 of 2\n";
+    const update = () => prove("--missing", "", "", "--write");
+    writeFileSync(file, right);
+    assert.equal(update().status, 0);
+    writeFileSync(file, right + "49 next (next.c) FOR_X=1 part 2 of 3\n43 past (next.c)\n");
+    const { status, stderr } = prove("--missing");
+    assert.equal(status, 1);
+    assert.match(stderr, /slow\.txt.*next \(next\.c\) FOR_X=1 part 2 of 3.*past \(next\.c\)/s);
+    assert.equal(update().status, 0);
+    assert.equal(readFileSync(file, "utf8"), right);
+    assert.equal(prove("--missing").status, 0);
 });
 
 test("computers with the same results only divide what is left", cbmc, t => {

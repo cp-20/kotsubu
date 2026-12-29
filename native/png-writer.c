@@ -2,6 +2,7 @@
 /* The column behind the pointers of store_changed() that the proofs follow */
 static int shown;
 #define PNG_VARIABLES , shown
+#define PNG_MOVIE_PRIVATE
 #endif
 #include "png-writer.h"
 #include <stdlib.h>
@@ -1388,6 +1389,7 @@ png_write(const PngPicture *p, Output *out)
 /* ---- Animations ---- */
 
 struct PngMovie {
+	only_proof(uint8_t ready;)
 	Writer writer;
 	PngPicture canvas;
 	uint8_t *plan;                 /* the acTL chunk, whose numbers are known at the end */
@@ -1413,30 +1415,45 @@ enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
 	say((m)->writer.deflater == NULL || BUFFERS((m)->writer.deflater)) \
 	say((m)->writer.deflater == NULL || missing((m)->writer.deflater->paths))
 
-/* Nobody else can see what is in a movie, so callers have no promise about it. This tells
- * the proof of each function that they call what the last call has left behind. In the
- * end, check_state() proves the same again. The plan is a part of the output, which stays
- * where it is until the movie is finished. Proof: trusted */
+#ifdef CBMC
+/* The plan belongs to the output. It stays at the same place until finish,
+ * which has to forget the pointer even if writing the end fails. */
+#define WHEN_PNG(condition) needs(m == NULL || (condition))
+#define PNG_MOVIE_START MOVIE_STATE(WHEN_PNG, m)
+#define PNG_MOVIE_RELEASE(d) frees(m != NULL && (d) != NULL: (d), (d)->window, (d)->tables, (d)->found, \
+	(d)->block.literals, (d)->block.list, (d)->block.bits.packed)
+#define PNG_MOVIE_DISCARD PNG_MOVIE_RELEASE(m->writer.deflater)
+#define PNG_MOVIE_COMPRESS writes(m->writer.deflater != NULL: ALL_OF(m->writer.deflater))
+#define PNG_MOVIE_COMPLETE writes(m->plan != NULL: bytes(m->plan, PLAN)) gives(m->plan == NULL && (before(m->plan) != NULL || !returned))
+#include "png-movie.h"
+#endif
+
+/* The constructor checks the first state. Each later step needs those same
+ * conditions and has to establish them again before returning the movie. */
 static inline void
 open_state(PngMovie *m)
 PROMISE(
 	needs(object(m, sizeof(PngMovie)))
-	writes(pointer(m->plan), pointer(m->writer.deflater))
-	MOVIE_STATE(gives, m)
+	MOVIE_STATE(needs, m)
+	writes(m->ready)
+	gives(!PNG_CHECKED(m))
 )
 {
 	(void) m;
+	only_proof(m->ready = 0;)
 }
 
 static inline void
-check_state(const PngMovie *m)
+check_state(PngMovie *m)
 PROMISE(
 	needs(object(m, sizeof(PngMovie)))
 	MOVIE_STATE(needs, m)
-	writes()
+	writes(m->ready)
+	gives(PNG_CHECKED(m))
 )
 {
 	(void) m;
+	only_proof(m->ready = 1;)
 }
 
 PngMovie *

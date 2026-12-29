@@ -865,6 +865,34 @@ bad_neighbor(uint32_t a, uint32_t b)
 	return a * b;
 }
 
+/* Rounding a byte after halving it. Both an incorrect result and an empty
+ * precondition have to fail, though two different solvers check them.
+ * Proof: floats */
+unsigned
+good_half_byte(uint8_t x)
+PROMISE(writes() gives(returned == (x + 1u) / 2))
+{
+	const float half = x * 0.5f;
+	return (unsigned) (half + 0.5f);
+}
+
+/* Proof: floats */
+unsigned
+bad_half_byte(uint8_t x)
+PROMISE(writes() gives(returned == (x + 1u) / 2))
+{
+	const float half = x * 0.5f;
+	return (unsigned) half;
+}
+
+/* Proof: floats */
+unsigned
+bad_empty_float(float x)
+PROMISE(needs(x >= 1 && x < 1) writes() gives(returned == 1))
+{
+	return 1;
+}
+
 /* z3 proves each gives() and keeps() on its own, and then everything else. All of that counts. Proof: z3 */
 int
 bad_alone_promise(const int *p, int i)
@@ -1252,6 +1280,48 @@ PROMISE(needs(object(k, sizeof(Kept))) writes(pointer(k->p)))
 	if (n)
 		*k->p = n;
 	check_kept(k);
+}
+
+/* The opening call can itself have a proof. Neither call changes a byte, so
+ * only the check on the order of calls can tell these two functions apart. */
+static void
+open_step(Kept *k)
+PROMISE(
+	needs(object(k, sizeof(Kept)))
+	KEPT(needs, k)
+	writes()
+)
+{
+	(void) k;
+}
+
+static void
+check_step(Kept *k)
+PROMISE(
+	needs(object(k, sizeof(Kept)))
+	KEPT(needs, k)
+	writes()
+)
+{
+	(void) k;
+}
+
+void
+good_step(Kept *k)
+PROMISE(needs(object(k, sizeof(Kept))) KEPT(needs, k) writes())
+{
+	open_step(k);
+	check_step(k);
+}
+
+void
+bad_step(Kept *k, int n)
+PROMISE(needs(object(k, sizeof(Kept))) KEPT(needs, k) writes())
+{
+	open_step(k);
+	if (n)
+		return;
+	check_step(k);
 }
 
 /* ---- The pixels of a GIF file ----
@@ -1659,6 +1729,93 @@ PROMISE(needs(i >= 0 && i < 63 && HELD_RIGHT) writes(half HIDDEN(held) ALSO(held
 {
 	good_holding(i);
 	good_holding(i + 1);
+}
+
+/* Setting a flag can't take the place of proving its condition. Proof: closed-tables */
+void
+bad_closed_flag(void)
+PROMISE(writes(half ALSO(held_say)) gives(HELD_RIGHT))
+{
+#ifdef CLOSED_TABLES
+	held_say = 1;
+#endif
+}
+
+typedef struct { int n, other; _Bool ready, seal; int *data; } Box;
+#define BOX_RIGHT(p) CLOSED((p)->ready, (p)->n == 0)
+
+/* Proof: closed-tables */
+void
+good_closed_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box)) && BOX_RIGHT(p)) writes(p->other) gives(BOX_RIGHT(p)))
+{
+	p->other = 5;
+}
+
+/* Proof: closed-tables */
+void
+bad_closed_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box)) && BOX_RIGHT(p)) writes(p->n) gives(BOX_RIGHT(p)))
+{
+	int *q = &p->n;
+	*q = 1;
+}
+
+/* Proof: closed-tables */
+void
+bad_closed_box_flag(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) writes(p->ready) gives(BOX_RIGHT(p)))
+{
+	p->ready = 1;
+}
+
+/* Passing the address of the box does not read its private block. */
+#ifdef CLOSED_TABLES
+#define BOX_DATA(p)
+#else
+#define BOX_DATA(p) needs(object((p)->data, sizeof(int)))
+#endif
+void
+good_fill_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) BOX_DATA(p) writes(p->n, p->ready HIDDEN(*p->data)) gives(BOX_RIGHT(p)))
+{
+	*p->data = 0;
+	p->n = 0;
+}
+
+/* Proof: closed-tables */
+void
+good_pass_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) BOX_DATA(p) writes(p->n, p->ready HIDDEN(*p->data)) gives(BOX_RIGHT(p)))
+{
+	good_fill_box(p);
+}
+
+/* A copy of the whole structure may reveal the private pointer. Proof: closed-tables */
+void
+bad_pass_box_copy(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) BOX_DATA(p) writes(p->n, p->ready HIDDEN(*p->data)) gives(BOX_RIGHT(p)))
+{
+	good_fill_box(p);
+	Box copy = *p;
+	(void) copy;
+}
+
+/* Proof: closed-tables */
+void
+bad_pass_box_read(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) BOX_DATA(p) writes(p->n, p->ready HIDDEN(*p->data)) gives(BOX_RIGHT(p)))
+{
+	good_fill_box(p);
+	(void) p->data;
+}
+
+/* The flag can stand for a fact about something else. Proof: closed-tables */
+void
+bad_closed_whole_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) writes(*p) gives(CLOSED(p->seal, half == 3)))
+{
+	*p = (Box) { .seal = 1 };
 }
 
 /* What decides whether a function changes something stays the same. */

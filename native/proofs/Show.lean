@@ -52,6 +52,10 @@ prints what a reader knows after each code of a JPEG square, for native/test/rea
 prints what a decoder knows after each step of a zlib stream, and then its data, for
 native/test/readers/deflate.mjs.
 
+    lake exe show --srgb FILE...
+
+prints 1 for each profile that counts as sRGB and 0 for the rest, for native/test/readers/srgb.mjs.
+
     lake exe show --jpeg-limits
 
 prints what the waves of a square may lose in a JPEG file, for native/test/readers/jpeg-limits.mjs. -/
@@ -297,6 +301,7 @@ def main (words : List String) : IO Unit := do
   if let "--squares" :: names := words then
     return ← names.forM fun name => do showSquare (← IO.FS.readBinFile name)
   let (say, names) : (File → Text) × List String := match words with
+    | "--srgb" :: names => (fun file => number (saysSrgb file).toNat, names)
     | "--strict" :: names => (fun file => answer (fun () => object []) (strict file), names)
     | "--sure" :: names => (fun file => answer (fun m => number (Request.sure { file } m)) (read file), names)
     | "--counts" :: names =>
