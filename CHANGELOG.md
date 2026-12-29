@@ -6,13 +6,11 @@ Files are smaller, more animations convert, and three new options choose between
 bytes and exact pixels. This is the difference to 0.3.0 for all public pictures of a kind
 together, at quality 80 and at most 360 × 360 pixels (AMD EPYC):
 
-<!-- TODO(final): the whole table, from the new count against 0.3.0. The two rows of photos change most. -->
-
 | Source | WebP: bytes | WebP: time | JPEG: bytes | JPEG: time |
 | --- | --- | --- | --- | --- |
-| Photos as JPEG | −7 % | +3 % | −4 % | 0 % |
-| Large photos as JPEG | −7 % | 0 % | −6 % | −1 % |
-| Screenshots as PNG | −11 % | +8 % | +1 % | −6 % |
+| Photos as JPEG | −18 % | +2 % | −9 % | 0 % |
+| Large photos as JPEG | −22 % | −1 % | −14 % | −2 % |
+| Screenshots as PNG | −12 % | +8 % | 0 % | −6 % |
 | Drawings as SVG | −33 % | +27 % | +4 % | −20 % |
 | Recordings of screens as GIF | −33 % | −11 % | – | – |
 

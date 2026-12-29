@@ -162,11 +162,9 @@ fits, and how the rest can run in a Durable
 Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md), which has more time on
 the free plan, too.
 
-<!-- TODO(final): 13%, "about as long", 2% and 14%, from the new count against 0.3.0. -->
-
 Compared with 0.3.0, the files of all public photos, screenshots, drawings and recordings
-together are 13% smaller at the default quality of 90, and take about as long. JPEG files at
-quality 80 are 2% smaller and take 14% less time.
+together are 18% smaller at the default quality of 90 and at most 360 × 360 pixels, and take
+2% less time. JPEG files at quality 80 are 6% smaller and take 14% less time.
 
 [The benchmark](https://cp-20.github.io/kotsubu/) shows the time, the size and the
 quality for every picture, and the memory for each group. It also estimates the time
