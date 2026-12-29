@@ -1,6 +1,6 @@
 // node bench/fetch.mjs [--smoke | --every=N] [--part=I/N]: get the pictures that are missing in bench/local
 //
-// All public ones together have about 700 MB. The run that the options stand for may need less.
+// All public ones together have about 1.2 GB. The run that the options stand for may need less.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";

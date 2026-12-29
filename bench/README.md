@@ -18,7 +18,7 @@ npm run bench -- --every=8  # every eighth picture
 npm run bench               # all of them, some hours
 ```
 
-The first run downloads the pictures, about 700 MB for all of them. The page is
+The first run downloads the pictures, about 1.2 GB for all of them. The page is
 `index.html` in `bench/local/smoke/`, `every8/` or `run/`, and works without a
 network. `results.json` next to it has all numbers. If a step stops, the same
 command goes on where it was.
@@ -77,6 +77,13 @@ converted, and nobody has removed or exchanged one because of its result.
   and the source doesn't give one. The ten portraits come from the Swedish
   parliament, and its [own terms](https://www.riksdagen.se/sv/dokument-och-lagar/riksdagens-oppna-data/anvandarstod/anvandningsvillkor/)
   allow free use if the source is named.
+- [held-out.json](held-out.json) has 772 files of the same kinds. 564 of them were held
+  back while the code was changed: those who changed it only got totals for each kind, to
+  see if an improvement also holds for pictures that it wasn't made with. The other 208
+  screenshots and drawings were a second check for PNG files, and a few of them were also
+  looked at one by one. All are public since this version, so the next one needs others.
+  26 pictures were left out before this measurement: the addresses of 16 receipts were only
+  valid for some hours, and the license of 10 photos has no version.
 
 [pictures.mjs](pictures.mjs) has the groups. A picture whose server has another
 file now, or doesn't answer, is left out. The results name it.
