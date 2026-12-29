@@ -64,6 +64,9 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 		big32(p + 36) != 0x61637370 || /* "acsp" */ big32(p) != n || (p[8] > 3 && n & 3) ||
 		big32(p + 128) > (n - 132) / 12 || img->profile.size)
 		return 0;
+	/* Everybody shows a picture without a profile like this. */
+	if (profile_is_srgb(p, n))
+		return 0;
 	uint8_t *const copy = malloc(planned(n, PLAN_PROFILE));
 	if (!copy)
 		return 413;

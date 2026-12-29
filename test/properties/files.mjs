@@ -1,5 +1,6 @@
 // The same picture or animation in other files: GIF, BMP, TIFF, and lossless WebP from our own writer. `source` says how, and pictures that a format
 // can't hold go into another one. So a test can make the pixels simpler without looking at the file.
+import { all as profiles, profileWith } from "./profiles.mjs";
 import { deflateSync } from "node:zlib";
 import { formsOf, pngFile } from "./png.mjs";
 
@@ -141,11 +142,11 @@ export function tiffFile({ w, h, frames: [{ pixels }] }, { big, rows = 7, tiled,
 export function sourceFor({ some, one, often, between }, moving) {
     const kind = one(moving ? ["png", "png", "gif", "gif", "webp"] : ["png", "png", "png", "gif", "bmp", "tiff", "webp"]), maybe = (value, percent = 40) => often(percent) ? value : undefined;
     const chosen = {
-        png: () => ({ form: some(12), interlaced: maybe(true, 25), filters: maybe(Array.from({ length: 1 + some(5) }, () => some(5)), 80), rest: maybe(255), cuts: maybe(Array.from({ length: 1 + some(4) }, () => one([0, 0, 0.001, some(1000) / 1000, 1]))), level: maybe(one([0, 6, 9]), 50), ...!moving && { orientation: maybe(1 + some(8), 12), profile: maybe(often(10) ? 66000 + 4 * some(900) : 4 * some(40), 12), low: maybe(1 + some(250)), gamma: maybe(one([1000, 30000, 43181, 43182, 45455, 47847, 47848, 50000, 100000, 999, 10000000, 10000001]), 12), srgb: maybe(true, 15) } }),
+        png: () => ({ form: some(12), interlaced: maybe(true, 25), filters: maybe(Array.from({ length: 1 + some(5) }, () => some(5)), 80), rest: maybe(255), cuts: maybe(Array.from({ length: 1 + some(4) }, () => one([0, 0, 0.001, some(1000) / 1000, 1]))), level: maybe(one([0, 6, 9]), 50), ...!moving && { orientation: maybe(1 + some(8), 12), profile: maybe(often(10) ? 66000 + 4 * some(900) : often(40) ? one(Object.keys(profiles)) : 4 * some(40), 12), low: maybe(1 + some(250)), gamma: maybe(one([1000, 30000, 43181, 43182, 45455, 47847, 47848, 50000, 100000, 999, 10000000, 10000001]), 12), srgb: maybe(true, 15) } }),
         gif: () => ({ interlaced: maybe(true), shared: maybe(true, 60), clear: maybe(one([1, 2, 250, 1000])), late: maybe(true, 30), piece: maybe(one([1, 2, 254])), notes: maybe(true, 20), bare: maybe(true, 20), spare: maybe(one([1, 20, 70, 250, 250]), 60) }),
         bmp: () => ({ bits: one([1, 4, 8, 24, 32]), down: maybe(true) }),
         tiff: () => ({ big: maybe(true), rows: maybe(between(1, 40)), tiled: maybe(16 * between(1, 4)), packed: one([1, 8, 32773]), deep: maybe(true, 25), apart: maybe(true, 30), predicted: maybe(true), orientation: maybe(1 + some(8), 12) }),
-        webp: () => ({ profile: maybe(4 * some(40), 12) }),
+        webp: () => ({ profile: maybe(often(40) ? one(Object.keys(profiles)) : 4 * some(40), 12) }),
     }[kind]();
     if (chosen.orientation && kind === "png") chosen.exif = maybe({ little: maybe(true), more: maybe(one([1, 40, 130])), gap: maybe(2 * some(9)), other: maybe(one(["long", "nine"]), 25), last: maybe(true, 25) }, 80);
     return { kind, ...Object.fromEntries(Object.entries(chosen).filter(([, v]) => v !== undefined)) };
@@ -172,8 +173,9 @@ export function plainOf({ frames: [{ pixels }] }, source) {
         orientation: orientationOf(source), profile: hasProfile(source, pixels) ? source.profile : undefined, ...kind === "png" && { gamma: source.gamma, srgb: source.srgb } };
 }
 
-/** An RGB profile without tags, and with so many bytes behind its header */
+/** An RGB profile without tags, and with so many bytes behind its header, or the one with this name in profiles.mjs */
 export function profileOf(more) {
+    if (typeof more === "string") return profileWith(profiles[more]);
     const data = Buffer.alloc(132 + more);
     data.writeUInt32BE(data.length), data.write("RGB ", 16), data.write("acsp", 36);
     return data;

@@ -377,13 +377,13 @@ PROMISE(
 #ifdef CBMC
 extern int any_profile_byte;
 #endif
-/* Keep a copy of the profile, if it is of use and there is none yet. */
+/* Keep a copy of the profile, if it is of use and there is none yet. One that says the same as sRGB isn't. */
 int save_profile(Image *img, const uint8_t *profile, size_t length)
 PROMISE(
 	needs(object(img, sizeof(Image)) && PROFILE(img->profile) && length <= 1 << 28 && object(profile, length))
 	writes(img->profile, heap)
 	gives(PROFILE_THEN(img->profile))
-	gives(returned || before(img->profile.size) || img->profile.size == (FITS_PROFILE(profile, length) ? length : 0))
+	gives(returned || before(img->profile.size) || !img->profile.size || (FITS_PROFILE(profile, length) && img->profile.size == length))
 	gives(returned || before(img->profile.size) || (uint32_t) any_profile_byte >= img->profile.size ||
 		img->profile.bytes[any_profile_byte] == profile[any_profile_byte])
 	gives(returned == 0 || (returned == 413 && heap_can_fail))

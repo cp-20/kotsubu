@@ -27,6 +27,7 @@ import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { chosen } from "../../../dist/engine/options.mjs";
 import { instantiate } from "../../../dist/engine/instance.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
+import { all as profiles, profileWith, same as srgb, withProfile } from "../../../test/properties/profiles.mjs";
 import { gifOf, padded } from "../../../test/screens.mjs";
 import { compare, compareScreen, planesOf, valuesOf } from "./loss.mjs";
 import { bmpFile, chance, edges, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
@@ -154,6 +155,9 @@ function describe() {
     const noisy = ["png", "gif", "recording", "webp"].includes(kind) && !some(3);
     const m = noisy ? film(random, side, kind === "recording", kind === "gif" || kind === "recording") : kind === "recording" ? recording(random, side) : movie(random, ["bmp", "jpeg", "photo", "rare"].includes(kind) || kind !== "mixed" && some(3) ? 1 : 2 + some(5), { side, ...rules });
     if (!["png", "photo", "rare"].includes(kind)) m.orientation = 1;
+    // Most profiles are like those of programs. The others have no tags.
+    const known = m.profile && Object.values(profiles)[(m.profile.length - 132) / 4];
+    if (known) m.profile = profileWith(known);
     const formats = ["webp", "webp", "png"];
     if (m.frames.length === 1) formats.push("jpeg", "baseline-jpeg");
     const options = { format: one(formats), quality: one([1 + some(100), 80, 90, 100]), ...wanted }, careful = !some(4);
@@ -288,6 +292,14 @@ for (const [name, w, n, held, quality, at, way = {}] of visible) {
     checks.push({ name: write(job, job.result, await between(job, job.result)), text });
     if (way.allowed) continue;
     checks.push({ name: write(job, old.result, await between(job, old.result)), text: `${text}, ${mistake}`, mistake, claim: "^(the errors are small enough for this quality(; |$))+$" });
+}
+// A result has no profile that says the same as sRGB, and has to keep every other one.
+for (const [name, how] of Object.entries(profiles)) for (const format of ["webp", "png", "jpeg"]) {
+    const m = { w: 16, h: 8, frames: [{ x: 0, y: 0, w: 16, h: 8, pixels: Buffer.from(many(128, i => [16 * (i % 16), 90, 200, 255]).flat()), delay: 0, unit: 10, gone: 0, blend: 0 }], plays: 0, orientation: 1 }, profile = profileWith(how);
+    const [job, without] = await Promise.all([{ ...m, profile }, m].map(m => complete({ kind: "png", m, options: { format, quality: 80 } }))), ways = await between(job, job.result), data = Buffer.from(without.result.data);
+    checks.push({ name: write(job, job.result, ways), text: `the profile ${name}, ${format}` });
+    checks.push({ name: write(job, { ...without.result, data: name in srgb ? withProfile(data, profile) : data }, ways), text: `the profile ${name}, ${format}`,
+        mistake: name in srgb ? "a needless profile" : "a profile left out", claim: "it keeps the color profile$" });
 }
 // Nobody sees that these stripes get one level of blue. No frame has losses, and still the second one can leave that out.
 {

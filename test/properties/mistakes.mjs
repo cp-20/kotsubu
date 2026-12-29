@@ -18,6 +18,10 @@ export default [
     ["padding: the additional byte keeps what was there", webp, "", "\t\tp[8 + payload] = 0;", "\t\t(void) 0;"],
     ["last byte: its unused bits keep what was there", any, "write_photo_file", "\tif (g.used)\n\t\t*last &= (1 << g.used) - 1;\n", "\t(void) last;\n"],
     ["opaque: a drawing forgets its first pixel", any, "predict_edge", "int opaque = ty || p[0] >> 24 == 255;", "int opaque = 1;"],
+    ["profiles: Display P3 also counts as sRGB", "profile.c", "profile_is_srgb", "more[to][from] += amounts[to][i] * change;", "more[to][from] += 0 * amounts[to][i] * change;"],
+    ["profiles: one of sRGB stays", "complete/codec.c", "save_profile", "if (profile_is_srgb(p, n))\n\t\treturn 0;", "(void) profile_is_srgb;"],
+    ["profiles: a table of colors doesn't matter", "profile.c", "profile_is_srgb", "if (k == TAGS || seen", "if (k == TAGS)\n\t\t\tcontinue;\n\t\tif (seen"],
+    ["profiles: a gamma of 2.2 also counts as sRGB", "profile.c", "read_curve", "return c->n > 1 && c->n <=", "if (c->n == 1)\n\t\t\treturn *c = (Curve) { .p = { 2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045 } }, 1;\n\t\treturn c->n > 1 && c->n <="],
     // Only relations.mjs has pictures and options that show these.
     ["options: below quality 50, lossless: true is like auto", "codec.h", "", "return exactness == LOSSLESS_ALWAYS || (", "return (exactness == LOSSLESS_ALWAYS && quality >= 50) || ("],
     ["choice: the guess for a lossy file is ten times too large", "webp-choice.c", "", "#define LOSSY_SCALE 1.6f", "#define LOSSY_SCALE 16.0f"],

@@ -320,6 +320,13 @@ attached to WebP, JPEG and PNG results, except in APNG. A profile with a broken 
 is left out. Kotsubu never applies a profile to the pixels. It ignores those of other
 formats.
 
+A profile that says the same as sRGB is left out, too, because browsers show pictures without
+one as sRGB. The profile of most cameras and programs takes 0.5 to 25 KB, often more than a
+tenth of a small photo. Only its primary colors and curves count, not its name: for all colors,
+no channel may differ by more than 1 of 255 levels from sRGB. Display P3, Adobe RGB, and also a
+profile with sRGB in its name and a gamma of 2.2 stay as they are. So does every profile
+with tables of colors or with a tag that Kotsubu doesn't know.
+
 Floating-point numbers in a TIFF file go from 0 for black to 1 for white, and count as sRGB
 like all other samples. Some programs, such as sharp, take RGB without a profile as linear
 light instead, which looks brighter.

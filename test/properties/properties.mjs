@@ -8,6 +8,7 @@ import { filled, frame, random as vp8Chance, randomFrame, webp, write } from "..
 import { fileOf, hasProfile, tiffFile, lit, orientationOf, plainOf, profileOf, sourceFor } from "./files.mjs";
 import { arithmeticFile, change, losses } from "./jpegs.mjs";
 import { largeFile, squares } from "./large.mjs";
+import { all as profiles, profileIn, same as srgb, withoutProfile, withProfile } from "./profiles.mjs";
 import { placeIn, picture, seen, sizeFor, turned } from "./pictures.mjs";
 import { exifOf, pngFile, readPng, screensOf } from "./png.mjs";
 import { clearsToColor, dressed, filmed, filmerFor, keepsAll, lightWrong, looks, recorded, shot, sidesFor, writerFor, writtenBy } from "./shots.mjs";
@@ -192,7 +193,7 @@ export const properties = {
         holds(example, engine) {
             const { source, options } = example, { w, h, pixels } = turned({ ...example, pixels: lit(example.frames[0].pixels, source) }, orientationOf(source));
             const found = shown(engine.convert(fileOf(example, source, engine), options), { ...example, w, h }, options.format), [picture] = found.frames;
-            if (hasProfile(source, example.frames[0].pixels) && !options.format?.includes("jpeg")) insist(found.profile && profileOf(source.profile).equals(found.profile), "the color profile stays");
+            if (hasProfile(source, example.frames[0].pixels) && !options.format?.includes("jpeg")) insist(source.profile in srgb ? !found.profile : found.profile && profileOf(source.profile).equals(found.profile), "the color profile stays if it isn't that of sRGB");
             if (!picture.lossy && isExact(options)) same(seen(picture.pixels), seen(pixels), w, "without losses");
             else if (!picture.lossy) fewerColors(seen(picture.pixels), seen(pixels), w, options.quality);
             else {
@@ -450,6 +451,22 @@ export const properties = {
             if (equal(a, b)) return;
             insist(a.length === b.length, `hidden colors change the size from ${a.length} to ${b.length} bytes`);
             throw new Error("hidden colors change the result");
+        },
+    },
+    /** A profile that says the same as sRGB changes no byte of any result, and every other one stays as it is. */
+    profiles: {
+        weight: 2,
+        make(random) {
+            const { one, often } = random, kind = one(["png", "jpeg", "webp", "tiff"]), moving = (kind === "png" || kind === "webp") && often(40), example = moving ? movie(random, 400) : still(random, picture(random, { most: 1500, opaque: kind === "jpeg" || often(50) }));
+            return { ...example, source: { kind, profile: one(Object.keys(often(50) ? srgb : profiles)) }, options: { ...one([{ quality: 100 }, { quality: 80 }, { format: "png" }, ...moving ? [] : [{ format: "jpeg", quality: 80 }, { format: "baseline-jpeg", quality: 90 }]]), ...often(30) && { width: 7 } } };
+        },
+        async holds(example, engine) {
+            const { w, h, frames, source: { kind, profile: name }, options } = example, { pixels } = frames[0], profile = profileOf(name);
+            const file = kind === "jpeg" ? await sharp(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength), { raw: { width: w, height: h, channels: 4 } }).removeAlpha().jpeg({ quality: 90 }).toBuffer() :
+                kind === "webp" ? Buffer.from(engine.convert(fileOf(example, plain, engine), { quality: 100 }).data) : fileOf(example, { kind }, engine);
+            const [without, found] = [file, withProfile(file, profile)].map(file => Buffer.from(engine.convert(file, options).data));
+            if (name in srgb) insist(equal(without, found), `a profile of sRGB ${name} changes the result from ${without.length} to ${found.length} bytes`);
+            else if (options.format !== "png" || frames.length < 2) insist(profileIn(found)?.equals(profile), `the profile ${name} stays`);
         },
     },
     /** What doesn't count in a file changes nothing: notes, unknown parts, a color behind an animation, and a profile that comes too late or where another one was before. */
@@ -840,7 +857,7 @@ function isComplete(file, count) {
 /** The pixels that sharp finds, or nothing if it doesn't know such a file */
 async function other(data, may, animated = false) {
     try {
-        const all = await sharp(data, { failOn: "warning", animated }).toColourspace("srgb").ensureAlpha().raw().toBuffer();
+        const all = await sharp(withoutProfile(Buffer.from(data.buffer, data.byteOffset, data.length)), { failOn: "warning", animated }).toColourspace("srgb").ensureAlpha().raw().toBuffer();
         return new Uint32Array(all.buffer.slice(all.byteOffset, all.byteOffset + all.length));
     } catch (error) {
         if (may) return;
