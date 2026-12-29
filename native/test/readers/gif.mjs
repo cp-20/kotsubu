@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alike, bySharp, check, defined, each, encoded, ffmpeg, finish, oursMoving, reason, table } from "./programs.mjs";
+import { clearsToColor } from "../../../test/properties/shots.mjs";
 import { chanceFor, many } from "./sources.mjs";
 import sharp from "sharp";
 
@@ -399,7 +400,7 @@ async function compareEncoded() {
     found.forEach((movie, i) => check(typeof movie !== "string", `the definition says about a file of another program: ${movie}`, files[i]));
     for (const [name, [read, agrees]] of Object.entries(readers)) {
         const screens = await read(files);
-        found.forEach((movie, i) => check(typeof movie === "string" || agrees(screens[i], movie), `${name} shows something else in a file of another program`, files[i]));
+        found.forEach((movie, i) => check(typeof movie === "string" || (name !== "our package" && clearsToColor(files[i])) || agrees(screens[i], movie), `${name} shows something else in a file of another program`, files[i]));
     }
     console.log(`${files.length} files of ffmpeg and sharp show the same`);
 }

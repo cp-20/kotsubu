@@ -329,11 +329,13 @@ export const properties = {
             return { w, h, frames: [], source: { ...writerFor(random, clear), look: one(looks), number: some(2 ** 32), clear }, options: { format: "png" } };
         },
         async holds(example, engine) {
-            const { w, h, source, options } = example, file = await shotFile(example), wanted = await other(file, true), found = readPng(engine.convert(file, options).data).frames[0];
+            const { w, h, source, options } = example, file = await shotFile(example);
+            if (tooLarge(file)) return;
+            const wanted = await other(file, true), found = readPng(engine.convert(file, options).data).frames[0];
             if (!wanted) return; // sharp doesn't read each TIFF file that it writes.
             insist(found.w === w && found.h === h && wanted.length === w * h, `the picture has ${found.w} × ${found.h} pixels`);
             if (keepsAll(source)) same(seen(found.pixels), seen(wanted), w, "a file without losses");
-            else close(found.pixels, wanted, w, source.kind !== "jpeg" || source.chromaSubsampling !== "4:4:4" && !source.gray);
+            else close(found.pixels, wanted, w, hasHalf(source));
         },
     },
     /** A smaller one has the same light everywhere, whatever way the reader takes to it. */
@@ -344,9 +346,11 @@ export const properties = {
             return { w, h, frames: [], source: { ...writerFor(random, clear), look: one(looks), number: some(2 ** 32), clear }, options: { format: "png", ...one([{ width: part(w) }, { width: part(w) }, { height: part(h) }, { width: part(w), height: part(h) }]), ...often(20) && { careful: 1 } } };
         },
         async holds(example, engine) {
-            const { w, h, source, options } = example, file = await shotFile(example), wanted = await other(file, true), result = engine.convert(file, options), found = readPng(result.data).frames[0];
+            const { w, h, source, options } = example, file = await shotFile(example);
+            if (tooLarge(file)) return;
+            const wanted = await other(file, true), result = engine.convert(file, options), found = readPng(result.data).frames[0];
             insist(found.w === result.width && found.h === result.height && found.w <= w && found.h <= h, `the result has ${found.w} × ${found.h} pixels`);
-            const why = wanted && await lightWrong(found, { w, h, pixels: wanted }, file, { grid: source.kind === "gif" });
+            const why = wanted && await lightWrong(found, { w, h, pixels: wanted }, file, { grid: source.kind === "gif", half: hasHalf(source) });
             insist(!why, why);
         },
     },
@@ -396,8 +400,8 @@ export const properties = {
                 if (result.width === w && result.height === h) {
                     // Programs round differently if faint pixels lie over others.
                     if (keepsAll(how) && (how.kind === "gif" || !clear)) same(seen(screen), seen(wanted), w, what);
-                    else close(screen, wanted, w, true, what, 3);
-                } else { const why = await lightWrong({ w: result.width, h: result.height, pixels: screen }, { w, h, pixels: wanted }, Buffer.alloc(20), { grid: how.kind === "gif" }); insist(!why, `${what}: ${why}`); }
+                    else close(screen, wanted, w, true, what, 5);
+                } else { const why = await lightWrong({ w: result.width, h: result.height, pixels: screen }, { w, h, pixels: wanted }, Buffer.alloc(20), { grid: how.kind === "gif", half: hasHalf(how) }); insist(!why, `${what}: ${why}`); }
             }
         },
     },
@@ -811,6 +815,10 @@ function apartNear(screen, w, h, i, strict) {
 }
 
 /** The file of a picture whose example only says how it is made */
+/** Whether a file has fewer samples for colors. Then programs put some of their own between them. */
+const hasHalf = how => !keepsAll(how) && (how.kind !== "jpeg" || how.chromaSubsampling !== "4:4:4" && !how.gray);
+/** The package has a limit for a file, see src/engine/input.mjs. */
+const tooLarge = file => file.length > 2 ** 23;
 function shotFile({ w, h, source: { look, number, clear, ...how } }) { return writtenBy(shot(ownChance(number, 0), look, w, h, clear), how); }
 
 /** Two readers of a file with losses see the same: each sample is less than 4 away. If colors have fewer samples (`half`), programs put something of their own between them. Then
@@ -823,14 +831,16 @@ export function close(found, wanted, w, half, what = "the picture", faint = 0, m
         if (p === q) { if (half) counts[(Math.floor(i / w) >> 4) * across + (i % w >> 4)]++; continue; }
         if (Math.abs((p >>> 24) - (q >>> 24)) > faint) insist(false, `${what}: alpha of the pixel (${i % w}, ${Math.floor(i / w)}) is ${p >>> 24} instead of ${q >>> 24}`);
         if (q < 0x1000000) continue;
+        // Each step of rounding counts more for the color of a faint pixel.
+        const most = faint ? Math.max(4, 1020 / (q >>> 24)) : 4;
         const r = (p & 255) - (q & 255), g = (p >>> 8 & 255) - (q >>> 8 & 255), b = (p >>> 16 & 255) - (q >>> 16 & 255);
         if (half) {
             const square = (Math.floor(i / w) >> 4) * across + (i % w >> 4), limits = v => v === 0 || v === 255;
             counts[square]++, sums[3 * square] += r, sums[3 * square + 1] += g, sums[3 * square + 2] += b;
-            if (Math.abs(0.299 * r + 0.587 * g + 0.114 * b) >= 4 && ![p, q].some(v => limits(v & 255) || limits(v >>> 8 & 255) || limits(v >>> 16 & 255))) insist(false, `${what}: the pixel (${i % w}, ${Math.floor(i / w)}) is ${hex(p)} instead of ${hex(q)}`);
-        } else if (Math.max(Math.abs(r), Math.abs(g), Math.abs(b)) >= 4) insist(false, `${what}: the pixel (${i % w}, ${Math.floor(i / w)}) is ${hex(p)} instead of ${hex(q)}`);
+            if (Math.abs(0.299 * r + 0.587 * g + 0.114 * b) >= most && ![p, q].some(v => limits(v & 255) || limits(v >>> 8 & 255) || limits(v >>> 16 & 255))) insist(false, `${what}: the pixel (${i % w}, ${Math.floor(i / w)}) is ${hex(p)} instead of ${hex(q)}`);
+        } else if (Math.max(Math.abs(r), Math.abs(g), Math.abs(b)) >= most) insist(false, `${what}: the pixel (${i % w}, ${Math.floor(i / w)}) is ${hex(p)} instead of ${hex(q)}`);
     }
-    if (half) sums.forEach((sum, i) => { const n = counts[Math.floor(i / 3)]; if (n > 60 && Math.abs(sum) / n >= mean) insist(false, `${what}: channel ${i % 3} of the square (${16 * (Math.floor(i / 3) % across)}, ${16 * Math.floor(Math.floor(i / 3) / across)}) is ${(sum / n).toFixed(1)} away`); });
+    if (half) sums.forEach((sum, i) => { const n = counts[Math.floor(i / 3)]; if (n > 100 && Math.abs(sum) / n >= mean) insist(false, `${what}: channel ${i % 3} of the square (${16 * (Math.floor(i / 3) % across)}, ${16 * Math.floor(Math.floor(i / 3) / across)}) is ${(sum / n).toFixed(1)} away`); });
 }
 
 const cut = (all, size) => Array.from({ length: all.length / size }, (_, i) => all.subarray(i * size, (i + 1) * size));

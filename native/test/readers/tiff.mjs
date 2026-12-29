@@ -61,8 +61,8 @@ async function byFfmpeg() {
     return files.map(({ layout, ...file }, i) => {
         const { w, h } = file, units = shared[layout];
         if (!units) return { ...file, known: lights(shown[i][0].pixels) };
-        // libtiff rounds several times, and the reader of ffmpeg changes colors in its own way.
-        return { ...file, known: fromPlanes(raw[i].planes, w, h, { across: units[0], down: units[1], matrix: 6 }, video), without: ["ffmpeg", "libtiff"] };
+        // libtiff rounds several times, and the reader of ffmpeg changes colors in its own way. Our floats can round to the other side if a color is right between two levels.
+        return { ...file, most: 0.5001, known: fromPlanes(raw[i].planes, w, h, { across: units[0], down: units[1], matrix: 6 }, video), without: ["ffmpeg", "libtiff"] };
     });
 }
 

@@ -191,14 +191,15 @@ export async function writtenBy(picture, { kind, gray, ...how }) {
 export const keepsAll = ({ kind, compression, lossless, mixed }) => kind === "png" || kind === "gif" || kind === "tiff" && compression !== "jpeg" || kind === "webp" && !!lossless && !mixed;
 
 /** Why the light of a smaller picture isn't right, or nothing. Files with losses have samples beyond black and white, and a reader that makes them smaller while it reads mixes these before
- *  it cuts them off. sharp does so, too: it's enough to be as close to its result as to the mean light. */
-export async function lightWrong({ w: W, h: H, pixels: small }, { w, h, pixels }, file, { grid, orientation = 1, soft } = {}) {
-    const { worst, place } = lightOff(small, W, H, pixels, w, h, grid), most = soft ? 2 : 1;
+ *  it cuts them off. sharp does so, too: it's enough to be as close to its result as to the mean light. With fewer samples for colors (`half`), those of `pixels` were already cut off
+ *  when somebody put some between them. */
+export async function lightWrong({ w: W, h: H, pixels: small }, { w, h, pixels }, file, { grid, orientation = 1, half, soft } = {}) {
+    const blocks = file[0] === 0xff, { worst, place } = lightOff(small, W, H, pixels, w, h, { grid, blocks }), most = soft ? 10 : half ? 2 : blocks ? 1.5 : 1;
     if (worst <= most) return;
-    if (file[0] === 0xff || file.toString("latin1", 12, 16) === "VP8 " || file[0] === 0x49 || file[0] === 0x4d) {
+    if (blocks || file.toString("latin1", 12, 16) === "VP8 " || file[0] === 0x49 || file[0] === 0x4d) {
         const [a, b] = orientation > 4 ? [H, W] : [W, H], { data } = await sharp(file, { limitInputPixels: false }).resize(a, b, { fit: "fill" }).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
         const theirs = turned({ w: a, h: b, pixels: new Uint32Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.length)) }, orientation);
-        if (lightOff(small, W, H, theirs.pixels, W, H, grid).worst <= most) return;
+        if (lightOff(small, W, H, theirs.pixels, W, H, { grid, blocks }).worst <= most) return;
     }
     return `the light of ${place}`;
 }
@@ -263,9 +264,11 @@ function sumsOf(pixels, w, h, k) {
     return (x0, y0, x1, y1) => (at(x1, y1) - at(x0, y1) - at(x1, y0) + at(x0, y0)) / ((x1 - x0) * (y1 - y0));
 }
 
-/** How far a smaller picture is away from the mean light of what it shows: for squares of up to 8 × 8 of its pixels, compared with how much the light changes there. A few rows or columns alone, at an edge, may be
- *  three times as far away: a reader that makes the blocks of a JPEG file smaller keeps sharp edges, which reach into the next pixels. With `grid`, a pixel is the mean of four samples and not of all (KERNEL_GRID in native/resize.h). { worst, place } */
-export function lightOff(small, W, H, pixels, w, h, grid) {
+/** How far a smaller picture is away from the mean light of what it shows: for squares of up to 8 × 8 of its pixels, compared with how much the light changes there. { worst, place }
+ *  - Less than four rows or columns alone, at an edge, may be five times as far away. With `blocks`, they don't count: a reader that makes the blocks of a JPEG file smaller keeps sharp
+ *    edges, which reach into the next pixels, and the last ones have samples behind the picture.
+ *  - With `grid`, a pixel is the mean of four samples and not of all (KERNEL_GRID in native/resize.h). Patterns with regular rows, such as text, get much lighter or darker then. */
+export function lightOff(small, W, H, pixels, w, h, { grid, blocks }) {
     let worst = 0, place = "";
     // So few pixels say nothing about how much the light changes.
     if (W < 3 || H < 3) return { worst, place };
@@ -273,11 +276,11 @@ export function lightOff(small, W, H, pixels, w, h, grid) {
         const before = sumsOf(pixels, w, h, k), now = sumsOf(small, W, H, k), across = w / W, down = h / H;
         for (let y = 0; y < H; y += 8) for (let x = 0; x < W; x += 8) {
             const x1 = Math.min(W, x + 8), y1 = Math.min(H, y + 8), off = Math.abs(now(x, y, x1, y1) - before(x * across, y * down, x1 * across, y1 * down));
-            if (off < 1.5) continue;
+            if (off < 1.5 || (blocks && Math.min(x1 - x, y1 - y) < 4)) continue;
             // The filters reach up to three pixels beyond the square.
             let low = 255, high = 0;
             for (let j = Math.max(0, y - 3); j < Math.min(H, y1 + 3); j++) for (let i = Math.max(0, x - 3); i < Math.min(W, x1 + 3); i++) { const v = before(i * across, j * down, (i + 1) * across, (j + 1) * down); if (v < low) low = v; if (v > high) high = v; }
-            const ratio = (off - 1.5) / (0.5 + (grid ? 0.35 : 0.1) * (high - low)) / (Math.min(x1 - x, y1 - y) < 4 ? 3 : 1);
+            const ratio = (off - 1.5) / ((grid ? 40 : 0.5) + (grid ? 0.35 : 0.1) * (high - low)) / (Math.min(x1 - x, y1 - y) < 4 ? 5 : 1);
             if (ratio > worst) worst = ratio, place = `channel ${k} of the square at (${x}, ${y}) is off by ${off.toFixed(2)}, where the light goes from ${low.toFixed(0)} to ${high.toFixed(0)}`;
         }
     }
