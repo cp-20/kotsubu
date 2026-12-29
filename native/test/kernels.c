@@ -1234,6 +1234,15 @@ resize_add_clear_again(const uint8_t *rows, const int16_t *weight, int16_t *sums
 	add_clear_again(rows, &at, weight, sums, w, start, again);
 }
 
+/* The same translucent row in n places of a group, or one row taken several times. */
+PROVE void
+resize_group(const uint8_t *row, const int16_t *weights, int16_t *sums, int16_t *once, int w, int start, int n, int again)
+{
+	const uint32_t at[4] = { 0 };
+	add_clear_row(row, at, weights, once, w, 1);
+	add_part(row, at, weights, n, again, sums, w, start);
+}
+
 /* Add up to n rows with small weights. Returns whether all pixels are opaque. */
 PROVE int
 resize_dots(const uint8_t *rows, size_t stride, int count, const int16_t *weights, int n, int16_t *sums, int w, int start)

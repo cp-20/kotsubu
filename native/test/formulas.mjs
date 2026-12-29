@@ -4295,6 +4295,24 @@ proof("RESIZE", pairs(range(1, 255, 32), [0, 1]), function* resize_add_clear_aga
     }
 });
 
+// Check the dispatch to the repeated-row kernel too, including sums from earlier rows.
+proof("RESIZE", [[2, 127, 4, 1], [3, 80, 8, 0], [4, 63, 4, 1], [1, 80, 8, 0, 2], [1, 60, 8, 0, 4]],
+function* resize_group(execute, again, weight, w, start, n = 1) {
+    const prepare = m => {
+        m.row = samples(m, "x", IN, 4 * w);
+        m.write(ABOVE, many(4, i => i < n ? weight : 0), 16);
+        m.sums = firstSums(m, 4 * w, start);
+        return [IN, ABOVE, OUT, OUT + 64, w, start, n, again];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, [result, before, sum]] of zip(m.read(OUT, 4 * w, 16), m.sums, m.read(OUT + 64, 4 * w, 16)).entries()) {
+            const once = sum.sub(TOP);
+            yield new Near(once, weightedChannel(m.row, i, weight), 1.5, { high: 65535 });
+            yield [result, before.add(once.mul(n * again))];
+        }
+    }
+});
+
 // Which rows of opaque and transparent pixels need to mask hidden colors
 proof("RESIZE", [[]], function* resize_kind(execute) {
     for (const w of [...range(0, 10), 17, 32]) {
