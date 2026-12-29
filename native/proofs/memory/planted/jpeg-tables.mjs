@@ -39,6 +39,11 @@ export default [
 ];
 
 export const programs = [
+    ["the first level is always complete after its first scan", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "said_dqt.first = low;", "said_dqt.first = 0;"],
+    ["a component counts bits of scans that are still to come", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "HasComponent number k frame.channels[j] (result earlier number k j)", "HasComponent number k frame.channels[j] (result segs number k j)"],
+    ["the reader begins on the last fill byte before SOI", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "soi : octet f (i - 1) = 0xd8", "soi : octet f (i - 2) = 0xd8"],
+    ["the highest table number is refused by the frame check", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "octet data (8 + 3 * i) ≤ 3", "octet data (8 + 3 * i) ≤ 2"],
+    ["the band check excludes the highest missing bit", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "b.high ≤ 13 ∧ b.low ≤ 13", "b.high ≤ 13 ∧ b.low ≤ 12"],
     ["the search takes a stuffed FF for a marker", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "code ≠ 0 ∧ code ≠ 0xff ∧ (code < 0xd0", "code ≠ 256 ∧ code ≠ 0xff ∧ (code < 0xd0"],
     ["the last restart code ends a scan", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "code ≠ 0xff ∧ (code < 0xd0 ∨ 0xd7 < code)", "code ≠ 0xff ∧ (code < 0xd0 ∨ 0xd7 ≤ code)"],
     ["the two bytes of a header length are swapped", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "octet f (j + 2) * 256 + octet f (j + 3)", "octet f (j + 3) * 256 + octet f (j + 2)"],

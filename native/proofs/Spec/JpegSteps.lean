@@ -67,17 +67,27 @@ structure Agrees (number k j : Nat) (t : Header) (s : State) : Prop where
   table : HasTable number k s.steps t.program.saidDqt
   frame : ∀ f, s.frame = some f → HasFrame number k j t f
 
+/-- FRAME_FITS in the reader, including all components, even those of another scan. -/
+def FitsFrame (data : File) : Prop :=
+  9 ≤ data.size ∧ data.size = 6 + 3 * octet data 5 ∧ octet data 5 ≠ 2 ∧ octet data 5 ≤ 4 ∧
+  (octet data 0 = 8 ∨ octet data 0 = 12) ∧ (octet data 3 ≠ 0 ∨ octet data 4 ≠ 0) ∧
+  ∀ i, i < octet data 5 →
+    let sampling := octet data (7 + 3 * i)
+    1 ≤ sampling / 16 ∧ sampling / 16 ≤ 4 ∧ 1 ≤ sampling % 16 ∧ sampling % 16 ≤ 4 ∧ octet data (8 + 3 * i) ≤ 3
+
 /-- The bytes C and Tq in the frame are exactly the fields used by the definition. -/
 theorem frame_bytes {any : TablesFollowed.Any} {number k j process coded : Nat} {lines : Option Nat} {data : File} {frame : Frame}
     {t : Header} {all : Steps} (has : HasTable number k all t.program.saidDqt) (h : readFrame process coded lines data = .ok frame) :
-    HasFrame number k j (takeFrame any j process data t) frame := by
+    FitsFrame data ∧ HasFrame number k j (takeFrame any j process data t) frame := by
   unfold readFrame at h
   simp only [bind_ok, rule_is, exists_const] at h
-  obtain ⟨bits, -, hh, -, ww, -, n, count, -, -, -, _, -, -, -, _, -, h⟩ := h
+  obtain ⟨bits, depth, hh, -, ww, width, n, count, allowed, positive, -, _, -, -, some, _, two, h⟩ := h
   split at h
   · simp [Bind.bind, Except.bind] at h
+  have few : n ≤ 4 := by omega
+  have not_two : n ≠ 2 := by rintro rfl; simp [supported] at two
   simp only [bind_ok, rule_is, exists_const] at h
-  obtain ⟨-, components, read, distinct, -, four, h⟩ := h
+  obtain ⟨size, components, read, distinct, factors, four, h⟩ := h
   split at h
   · simp [Bind.bind, Except.bind] at h
   simp only [bind_ok, rule_is, exists_const, pure_ok] at h
@@ -85,6 +95,21 @@ theorem frame_bytes {any : TablesFollowed.Any} {number k j process coded : Nat} 
   obtain ⟨length, each⟩ := list_each read
   rw [List.length_range] at length
   simp only [decide_eq_true_eq] at distinct
+  constructor
+  · simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at allowed size some positive
+    rw [FitsFrame, octet_eq count, octet_eq depth]
+    refine ⟨by omega, size, not_two, few, by omega, ?_, fun i hi => ?_⟩
+    · have value : ww = octet data 3 * 256 + octet data 4 := (big_two width).2
+      omega
+    · have index : i < components.length := by omega
+      have entry := each i (by simpa using hi) index
+      simp only [List.getElem_range, byte_ok, pure_ok] at entry
+      obtain ⟨-, -, -, entry⟩ := entry
+      have sampling := List.all_eq_true.mp factors _ (List.getElem_mem index)
+      have table := List.all_eq_true.mp four _ (List.getElem_mem index)
+      simp only [← entry, Bool.and_eq_true, decide_eq_true_eq] at sampling table
+      dsimp only [octet]
+      exact ⟨sampling.1.1.1, sampling.1.1.2, sampling.1.2, sampling.2, table⟩
   refine ⟨by simp [takeFrame, octet_eq count, length], by simp [takeFrame], ?_, ?_⟩
   · simpa [List.map_map, Function.comp_def] using distinct
   · intro hj
@@ -98,28 +123,51 @@ theorem frame_bytes {any : TablesFollowed.Any} {number k j process coded : Nat} 
     simp only [takeFrame, octet_eq count, in_range, ite_true, List.getElem_map, ← entry]
     exact ⟨rfl, rfl, Nat.lt_succ_of_le valid, (frame_right has rfl (fun _ => rfl)).2⟩
 
+/-- The check of a progressive band in VALID_BAND. -/
+def FitsBand (count : Nat) (b : Band) : Prop :=
+  (if b.first = 0 then b.last = 0 else b.first ≤ b.last ∧ b.last ≤ 63 ∧ count = 1) ∧
+  b.high ≤ 13 ∧ b.low ≤ 13 ∧ (b.high = 0 ∨ b.high = b.low + 1)
+
+/-- These are exactly the fields that rule out a refusal in scan_kind for an ordinary JPEG. -/
+def FitsScan (f : Frame) (data : File) : Prop :=
+  let count := octet data 0
+  6 ≤ data.size ∧ count ≤ f.channels.length ∧ data.size = 4 + 2 * count ∧
+  (f.progressive = true → FitsBand count (scanBand f.progressive data))
+
 /-- The selectors and the band are read from the same positions as in scan_kind and start_scan. -/
 theorem scan_bytes {f : Frame} {n : Nat} {data : File} {ids : List Nat} {band : Band} (count : byte data 0 = .ok n)
     (size : data.size = 4 + 2 * n) (read : (List.range n).mapM (fun i => byte data (1 + 2 * i)) = .ok ids)
-    (b : readBand f n data (1 + 2 * n) = .ok band) : scanIds data = ids ∧ scanBand f.progressive data = band := by
-  constructor
-  · obtain ⟨length, each⟩ := list_each read
+    (b : readBand f n data (1 + 2 * n) = .ok band) (nonempty : 1 ≤ n) (sub : ids.isSublist (f.channels.map (·.id))) :
+    FitsScan f data ∧ scanIds data = ids ∧ scanBand f.progressive data = band := by
+  obtain ⟨length, each⟩ := list_each read
+  have enough := (List.isSublist_iff_sublist.mp sub).length_le
+  simp only [List.length_map, List.length_range] at enough length
+  have names : scanIds data = ids := by
     unfold scanIds
     rw [octet_eq count]
     apply List.ext_getElem (by simp [length])
     intro i hi hi'
     rw [List.getElem_map]
     exact octet_eq (each i (by simpa using hi) hi')
-  · cases mode : f.progressive with
-    | false => exact (WalkFollowed.band_right mode b).symm
+  have bandInfo : scanBand f.progressive data = band ∧ (f.progressive = true → FitsBand n band) := by
+    cases mode : f.progressive with
+    | false => exact ⟨(WalkFollowed.band_right mode b).symm, fun h => by cases h⟩
     | true =>
       unfold readBand at b
       simp only [byte_ok, mode, ite_true, rule_ok, pure_ok] at b
-      obtain ⟨-, -, -, -, -, -, -, rfl⟩ := b
+      obtain ⟨-, -, -, -, levels, precision, adds, rfl⟩ := b
       have a : data.size - 3 = 1 + 2 * n := by omega
       have d : data.size - 2 = 1 + 2 * n + 1 := by omega
       have e : data.size - 1 = 1 + 2 * n + 2 := by omega
-      simp [scanBand, octet, a, d, e]
+      refine ⟨by simp [scanBand, octet, a, d, e], fun _ => ?_⟩
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at precision adds
+      refine ⟨?_, precision.1, precision.2, adds⟩
+      split at levels
+      · next dc => simpa [dc] using levels
+      · next ac => simpa [ac, and_assoc] using levels
+  unfold FitsScan
+  rw [octet_eq count, bandInfo.1]
+  exact ⟨⟨by omega, by omega, size, bandInfo.2⟩, names, rfl⟩
 
 private theorem unique_name {cs : List Channel} {c d : Channel} (different : (cs.map (·.id)).Nodup)
     (a : c ∈ cs) (b : d ∈ cs) (eq : c.id = d.id) : c = d := by
@@ -203,8 +251,9 @@ theorem scan_agrees {number k j : Nat} {t : Header} {s : State} {f next : Frame}
     HasTable number k s.steps u.program.saidDqt ∧ HasFrame number k j u next := by
   unfold State.scan at read
   simp only [bind_ok, rule_is, exists_const, pure_ok] at read
-  obtain ⟨n, count, -, size, ids, readIds, -, band, readBand, started, starts, parts, -, -, final, decoded, rfl⟩ := read
-  obtain ⟨selectors, fields⟩ := scan_bytes count (of_decide_eq_true size) readIds readBand
+  obtain ⟨n, count, range, size, ids, readIds, sub, band, readBand, started, starts, parts, -, -, final, decoded, rfl⟩ := read
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at range
+  obtain ⟨-, selectors, fields⟩ := scan_bytes count (of_decide_eq_true size) readIds readBand range.1 sub
   have shapes := WalkFollowed.intervals_shape _ _ _ _ decoded
   have length : final.toList.length = started.length := by
     simpa [WalkFollowed.shape] using congrArg Array.size shapes
@@ -296,7 +345,7 @@ theorem observe_right {number k j : Nat} {t : Header} {s next : State} {seg : Se
     rw [take]
     refine ⟨⟨right.table.fine, right.table.known, right.table.step⟩, fun g frame => ?_⟩
     have same : f = g := Option.some.inj frame
-    exact same ▸ frame_bytes right.table read
+    exact same ▸ (frame_bytes right.table read).2
   case h_7 f marker some =>
     simp only [bind_ok, pure_ok] at h
     obtain ⟨after, read, rfl⟩ := h
@@ -345,7 +394,8 @@ theorem through_segments {number k j : Nat} (four : number < 4) (inside : k < 64
     obtain ⟨after, read, rfl⟩ := first
     exact (observe_right four inside (small seg (by simp)) right read).unchanged rfl rfl
 
-private def initial (segs : List Segment) (strict : Bool) : State :=
+/-- The state used by photo, with the size and height information from the whole file. -/
+def initial (segs : List Segment) (strict : Bool) : State :=
   { strict, coded := (segs.flatMap fun s => s.coded.map (·.size)).sum, lines := linesBehind segs }
 
 /-- The definition takes the step array of the channel, in wave order, when assembling a photo. -/
@@ -392,18 +442,33 @@ private theorem from_start {segs all : List Segment} {strict : Bool} {s : State}
     omega
   · exact ⟨file_right (following number k j) default number k, fun _ h => by cases h⟩
 
+/-- At any cut between segments the active table can differ from the one
+    already kept by a component. HasComponent also gives the exact number of
+    missing bits at each level, including -1 before its first scan. -/
+theorem prefix_steps {f : File} {i : Nat} {segs earlier rest : List Segment} {strict : Bool} {p : Photo}
+    (parsed : segments f i f.size = .ok segs) (valid : photo segs strict = .ok p) (parts : segs = earlier ++ rest) :
+    ∃ s, earlier.foldlM WalkFollowed.step (initial segs strict) = .ok s ∧
+      ∀ j number k, number < 4 → k < 64 →
+        HasTable number k s.steps (result earlier number k j) ∧
+        ∀ frame, s.frame = some frame → ∀ hj : j < frame.channels.length,
+          HasComponent number k frame.channels[j] (result earlier number k j) := by
+  obtain ⟨s, _, read, -⟩ := photo_channels valid
+  rw [parts, List.foldlM_append, bind_ok, ← parts] at read
+  obtain ⟨here, front, -⟩ := read
+  have small : ∀ seg ∈ earlier, seg.data.size < 2 ^ 16 := fun seg mem => (headers_agree parsed).small seg (by simp [parts, mem])
+  refine ⟨here, front, fun j number k four inside => ?_⟩
+  have right := from_start small front j number k four inside
+  exact ⟨right.table, fun frame eq hj => ((right.frame frame eq).channel hj).2.2.2⟩
+
 /-- No prefix of a valid picture can give the reason checked at a table or precision refusal.
     The component can be in any scan, including one that adds a single bit. -/
 theorem accepts_tables {f : File} {i : Nat} {segs earlier rest : List Segment} {strict : Bool} {p : Photo}
     (parsed : segments f i f.size = .ok segs) (valid : photo segs strict = .ok p) (parts : segs = earlier ++ rest)
     (j : Nat) {table level : Int} (tables : table < 4) (levels : level < 64)
     (refusal : ∀ number k : Nat, number < 4 → k < 64 → Reason (following number k j) j table level (result earlier number k j)) : False := by
-  obtain ⟨s, _, read, -⟩ := photo_channels valid
-  rw [parts, List.foldlM_append, bind_ok, ← parts] at read
-  obtain ⟨here, front, -⟩ := read
-  have small : ∀ seg ∈ earlier, seg.data.size < 2 ^ 16 := fun seg mem => (headers_agree parsed).small seg (by simp [parts, mem])
+  obtain ⟨_, _, right⟩ := prefix_steps parsed valid parts
   exact never_refused (j := j) tables levels (fun any => (earlier.foldl (observe any j) (beginFile any)).program.saidDqt)
-    (fun n k a b => (from_start small front j n k a b).table.fine) refusal
+    (fun n k a b => (right j n k a b).1.fine) refusal
 
 private theorem wave_level : ∀ wave, wave < 64 → zigzag[wave]! < 64 := by decide +kernel
 
@@ -434,7 +499,7 @@ theorem photo_steps {segs : List Segment} {strict : Bool} {p : Photo} (small : �
 
 /-- Each step of the JPEG picture in the returned movie agrees with the table program on its segment bytes. -/
 theorem file_steps {f : File} {m : Movie} (read : readJpeg f = .ok m) :
-    ∃ i segs p, start f = .ok i ∧ segments f i f.size = .ok segs ∧ Headers f i segs ∧ photo segs = .ok p ∧
+    ∃ i segs p, start f = .ok i ∧ Beginning f i ∧ segments f i f.size = .ok segs ∧ Headers f i segs ∧ photo segs = .ok p ∧
       m.steps = [{ place := ⟨0, 0, p.w, p.h⟩, image := .photo p }] ∧
       ∀ j (hj : j < p.components.length), ∃ number, number < 4 ∧ ∀ wave, wave < 64 →
         let seen := result segs number zigzag[wave]! j
@@ -442,12 +507,14 @@ theorem file_steps {f : File} {m : Movie} (read : readJpeg f = .ok m) :
   unfold readJpeg at read
   simp only [bind_ok, pure_ok] at read
   obtain ⟨i, first, segs, parsed, p, valid, rfl⟩ := read
-  refine ⟨i, segs, p, first, parsed, headers_agree parsed, valid, rfl, fun j hj => ?_⟩
+  refine ⟨i, segs, p, first, beginning first parsed, parsed, headers_agree parsed, valid, rfl, fun j hj => ?_⟩
   obtain ⟨number, four, all⟩ := photo_steps ((headers_agree parsed).small) valid j hj
   exact ⟨number, four, fun wave inside => ⟨(all wave inside).1, (all wave inside).2.1, (all wave inside).2.2.1⟩⟩
 
 /-- info: 'Kotsubu.Spec.Jpeg.TablesSame.file_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms file_steps
+/-- info: 'Kotsubu.Spec.Jpeg.TablesSame.prefix_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms prefix_steps
 /-- info: 'Kotsubu.Spec.Jpeg.TablesSame.accepts_tables' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms accepts_tables
 

@@ -82,6 +82,33 @@ private theorem marker_bytes {f : File} {i code next : Nat} (h : marker f i = .o
   · exact same ▸ (read_at one).2.trans ff
   · exact fill j (by omega) right
 
+/-- jpegStart in the package takes the last FF before D8. The reader then
+    starts at FF D8 and its first search begins two bytes later, at i. -/
+structure Beginning (f : File) (i : Nat) : Prop where
+  room : 2 ≤ i
+  inside : i < f.size
+  fill : ∀ j, j + 1 < i → octet f j = 0xff
+  soi : octet f (i - 1) = 0xd8
+  next : octet f i = 0xff
+
+theorem beginning {f : File} {i most : Nat} {segs : List Segment}
+    (first : start f = .ok i) (read : segments f i most = .ok segs) : Beginning f i := by
+  unfold start at first
+  split at first
+  · next soi =>
+    rw [pure_ok] at first
+    subst i
+    obtain ⟨left, -, eq, -, -, fill⟩ := marker_bytes soi
+    cases most with
+    | zero => simp [segments, Jpeg.missing] at read
+    | succ fuel =>
+      rw [segments] at read
+      simp only [bind_ok] at read
+      obtain ⟨⟨code, behind⟩, m, -⟩ := read
+      obtain ⟨startAt, enough, -, -, -, head⟩ := marker_bytes m
+      exact ⟨by omega, by omega, fun j => fill j (Nat.zero_le _), eq, head _ (Nat.le_refl _) (by omega)⟩
+  · cases first
+
 private theorem marker_found {f : File} {i code next : Nat} (h : marker f i = .ok (code, next))
     (outside : code < 0xd0 ∨ 0xd7 < code) : Found f i (next - 2) ∧ octet f (next - 2 + 1) = code ∧ i + 2 ≤ next := by
   obtain ⟨l, r, which, ne, no, fill⟩ := marker_bytes h
