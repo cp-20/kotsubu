@@ -768,6 +768,9 @@ enum { FAST = 16384 };
 enum { WIDE = 512, LARGE = 400000 };
 /* Pictures that are too large for deflate_small() can still get the cheapest path, but only with a palette: for others, the
  * usual search is often better, because it looks for whole pixels. */
+/* In promises: this is the only path for this writer, and the memory for it stays. */
+#define FIRST_PATH(w) needs(!HAS_PATH(w) || missing(w->deflater->paths))
+#define PATH_GIVES(w) gives(SAME_BUFFERS(w->deflater)) gives(HAS_PATH(w) || SAME_PATHS(w->deflater)) gives(!HAS_PATH(w) || PATHS_KNOWN(w->deflater))
 #define HAS_PATH(w) ((w)->from.effort == EFFORT_SMALL && (w)->kind == PALETTE && ((w)->row + 1) * (w)->from.h > SMALL_ROOM)
 
 /* The compressor gets all rows of a small picture at once, and takes its time.
@@ -778,7 +781,7 @@ PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w) && TARGET(w))
 	writes(NEW_DATA(w))
 	writes(w->kind == PALETTE: whole(w->indices))
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	const size_t line = w->row + 1;
@@ -803,15 +806,21 @@ PROMISE(
 	return deflate_small(w->deflater, size);
 }
 
-/* Compress all rows. With a limit, see deflate_measure(). */
+#if defined(CBMC) && !defined(WITH_PATH)
+#define WITH_PATH (HAS_PATH(w) && !limit)
+#endif
+/* Compress all rows. With a limit, see deflate_measure(). Proof: cases WITH_PATH */
 static int
 compress_rows(Writer *w, uint32_t crc, size_t limit)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
-	needs(TARGET(w))
+	needs(TARGET(w) && !WITH_PATH == !(HAS_PATH(w) && !limit))
+	needs(!WITH_PATH || missing(w->deflater->paths))
 	writes(NEW_DATA(w))
 	writes(w->kind == PALETTE: whole(w->indices))
 	gives(SAME_BUFFERS(w->deflater))
+	gives(WITH_PATH || SAME_PATHS(w->deflater))
+	gives(!WITH_PATH || PATHS_KNOWN(w->deflater))
 )
 {
 	Deflater *const d = w->deflater;
@@ -831,9 +840,9 @@ PROMISE(
 	w->filter = NONE;
 	for (int y = 0, chosen = -GROUP, n; y < height; y += n)
 	LOOP(
-		writes(y, chosen, n, w->filter, *w->out, NEW_ROWS(d); w->kind == PALETTE: whole(w->indices))
+		writes(y, chosen, n, w->filter, *w->out, NEW_ROWS(d); w->kind == PALETTE: whole(w->indices); WITH_PATH: NEW_WALK(d))
 		keeps(y >= 0 && y <= height && chosen >= -GROUP && chosen <= y && w->filter >= NONE && w->filter < FILTERS)
-		keeps(READY(d) && FITS(d) && (y == 0 || d->at - d->oldest >= d->row))
+		keeps(GOES_ON(d) && d->thorough >= 0 && (WITH_PATH || d->thorough == 0) && (y == 0 || d->filled - d->oldest >= d->row))
 		lessens(height - y)
 	) {
 		if (y && copies && same_row(row_above(w, y), stride, width)) {
@@ -976,7 +985,7 @@ PROMISE(
 	needs(TARGET(w))
 	writes(NEW_DATA(w))
 	writes(w->kind == PALETTE: whole(w->indices))
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	w->way = way;
@@ -990,7 +999,7 @@ PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
 	needs(TARGET(w) && w->kind != PALETTE && first >= 0 && rows >= 1 && rows <= w->from.h && first <= w->from.h - rows)
 	writes(*w->out, heap, ALL_OF(w->deflater))
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	Writer band = *w;
@@ -1008,7 +1017,7 @@ PROMISE(
 	needs(TARGET(w) && w->kind != PALETTE && w->from.h >= TALL)
 	writes(*w->out, heap, ALL_OF(w->deflater))
 	gives(returned == NO_FILTER || returned == IN_GROUPS)
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	size_t none = 0, some = 0;
@@ -1051,7 +1060,7 @@ PROMISE(
 	needs(TARGET(w) && w->kind != PALETTE && usual >= IN_GROUPS && usual <= NO_FILTER)
 	writes(*w->out, heap, ALL_OF(w->deflater))
 	gives(returned == NO_FILTER || returned == IN_GROUPS || returned == EACH_ROW || returned == EACH_QUICKLY)
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	uint8_t pixels[4 * PART * BAND * BANDS];
@@ -1090,7 +1099,7 @@ PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
 	needs(TARGET(w) && w->kind != PALETTE)
 	writes(NEW_DATA(w))
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	const int area = w->from.w * w->from.h;
@@ -1143,9 +1152,10 @@ compress_chosen(Writer *w, uint32_t crc)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
 	needs(TARGET(w))
+	FIRST_PATH(w)
 	writes(NEW_DATA(w))
 	writes(w->kind == PALETTE: whole(w->indices))
-	gives(SAME_BUFFERS(w->deflater))
+	PATH_GIVES(w)
 )
 {
 	/* In less than six bytes, no match saves anything, and the search would need more than a megabyte. */
@@ -1166,10 +1176,12 @@ static int
 write_data(Writer *w, Chunk c, int choose)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && COLORS_OF(w))
-	needs(TARGET(w) && object(c.start, 8))
-	writes(NEW_DATA(w), bytes(c.start, 8))
+	needs(TARGET(w) && object(c.start, 8) && !(choose && HAS_PATH(w)))
+	FIRST_PATH(w)
+	writes(w->from.effort, NEW_DATA(w), bytes(c.start, 8))
 	writes(w->kind == PALETTE: whole(w->indices))
-	gives(SAME_BUFFERS(w->deflater))
+	gives(w->from.effort == before(w->from.effort))
+	PATH_GIVES(w)
 )
 {
 	/* A small frame often wins without filters, also when both sizes are
@@ -1215,7 +1227,7 @@ PROMISE(
 	needs(object(w, sizeof(Writer)) && TARGET(w) && w->from.profile_size >= 1 && w->from.profile_size <= INT32_MAX)
 	needs(object(w->from.profile, w->from.profile_size))
 	writes(*w->out, heap, ALL_OF(w->deflater))
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	Chunk c;
@@ -1247,7 +1259,7 @@ write_header(Writer *w)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && TARGET(w) && PROFILE_OF(&w->from))
 	writes(*w->out, heap, ALL_OF(w->deflater))
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	static const uint8_t signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
@@ -1311,7 +1323,7 @@ PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->stride == 4 * (size_t) w->from.w && object(w->palette, sizeof(Palette)))
 	needs(object(w->indices, INDICES) && TARGET(w))
 	writes(w->kind, w->depth, w->direct, w->order, w->unit, w->row, whole(w->palette), whole(w->indices), NEW_DATA(w))
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 	gives(MEASURED(w) && w->palette->count >= 0 && w->palette->count <= COLORS)
 )
 {
@@ -1346,9 +1358,10 @@ static int
 write_file(Writer *w)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && w->stride == 4 * (size_t) w->from.w && object(w->palette, sizeof(Palette)))
-	needs(object(w->indices, INDICES) && TARGET(w) && PROFILE_OF(&w->from))
-	writes(w->kind, w->depth, w->direct, w->order, w->unit, w->row, whole(w->palette), whole(w->indices), NEW_DATA(w))
+	needs(object(w->indices, INDICES) && TARGET(w) && PROFILE_OF(&w->from) && missing(w->deflater->paths))
+	writes(w->kind, w->depth, w->direct, w->order, w->unit, w->row, w->from.effort, whole(w->palette), whole(w->indices), NEW_DATA(w))
 	gives(SAME_BUFFERS(w->deflater))
+	gives(PATHS_KNOWN(w->deflater))
 )
 {
 	choose_layout(w);
@@ -1397,7 +1410,8 @@ enum { PLAN = EMPTY_CHUNK + 8, FRAME = 26 };
 	say((m)->frames == 0 || ((m)->writer.kind == RGBA && (m)->writer.depth == 8)) say((m)->writer.kind != PALETTE) \
 	say((m)->plan == NULL || object((m)->plan, PLAN)) \
 	say((m)->writer.deflater == NULL || object((m)->writer.deflater, sizeof(Deflater))) \
-	say((m)->writer.deflater == NULL || BUFFERS((m)->writer.deflater))
+	say((m)->writer.deflater == NULL || BUFFERS((m)->writer.deflater)) \
+	say((m)->writer.deflater == NULL || missing((m)->writer.deflater->paths))
 
 /* Nobody else can see what is in a movie, so callers have no promise about it. This tells
  * the proof of each function that they call what the last call has left behind. In the
@@ -1462,7 +1476,7 @@ start_movie(PngMovie *m)
 PROMISE(
 	needs(object(m, sizeof(PngMovie)) && TARGET(&m->writer) && PROFILE_OF(&m->writer.from))
 	writes(m->writer.kind, m->writer.depth, pointer(m->plan), *m->writer.out, heap, ALL_OF(m->writer.deflater))
-	gives(SAME_BUFFERS(m->writer.deflater))
+	gives(SAME_BUFFERS(m->writer.deflater) && SAME_PATHS(m->writer.deflater))
 	gives(m->plan == NULL || object(m->plan, PLAN))
 	gives((returned != 0) == (m->plan != NULL) && m->writer.kind == RGBA && m->writer.depth == 8)
 )
@@ -1529,6 +1543,12 @@ start_frame(PngMovie *m, unsigned duration, Rect r, int over, Chunk *c)
 /* A frame gets the same time as a still picture. But that way is a guess, so the usual one can be better: then take that. */
 static int
 write_patiently(Writer *w, Chunk c)
+PROMISE(
+	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->kind != PALETTE)
+	needs(TARGET(w) && object(c.start, 8))
+	writes(w->patient, w->from.effort, NEW_DATA(w), bytes(c.start, 8))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
+)
 {
 	const Place start = output_end(w->out);
 	const size_t before = w->out->size;
@@ -1562,8 +1582,8 @@ PROMISE(
 	needs(TARGET(&m->writer) && (m->plan == NULL || object(m->plan, PLAN)))
 	needs(PROFILE_OF(&m->writer.from) && m->writer.from.w == m->canvas.w)
 	needs(IN_CANVAS(r, m->canvas.w, m->canvas.h))
-	writes(m->writer.kind, m->writer.depth, m->writer.order, m->writer.unit, m->writer.row, m->writer.from, m->number, m->frames, pointer(m->plan), NEW_DATA(&m->writer))
-	gives(SAME_BUFFERS(m->writer.deflater) && (m->frames == 0 || (m->writer.kind == RGBA && m->writer.depth == 8)) && m->writer.kind != PALETTE)
+	writes(m->writer.kind, m->writer.depth, m->writer.order, m->writer.unit, m->writer.row, m->writer.from, m->writer.patient, m->number, m->frames, pointer(m->plan), NEW_DATA(&m->writer))
+	gives(SAME_BUFFERS(m->writer.deflater) && SAME_PATHS(m->writer.deflater) && (m->frames == 0 || (m->writer.kind == RGBA && m->writer.depth == 8)) && m->writer.kind != PALETTE)
 	gives(before(m->frames) ? points(m->plan, before(m->plan)) : m->plan == NULL || object(m->plan, PLAN))
 )
 {
@@ -1723,7 +1743,7 @@ PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->unit == 4 && TARGET(w))
 	needs(object(c, sizeof(Changes)) && CHANGES(c, w))
 	writes(*w->out, heap, ALL_OF(w->deflater), shown)
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	Deflater *const d = w->deflater;
@@ -1749,7 +1769,7 @@ takes_more(Writer *w, size_t bytes)
 PROMISE(
 	needs(object(w, sizeof(Writer)) && SOURCE(w) && MEASURED(w) && w->kind != PALETTE && TARGET(w))
 	writes(w->enough, w->patient, NEW_DATA(w))
-	gives(SAME_BUFFERS(w->deflater))
+	gives(SAME_BUFFERS(w->deflater) && SAME_PATHS(w->deflater))
 )
 {
 	const int small = w->from.w * w->from.h <= SMALL;
@@ -1825,8 +1845,8 @@ PROMISE(
 	needs(m->writer.from.w == m->canvas.w && IN_CANVAS(r, m->canvas.w, m->canvas.h) && r.w >= 1 && r.h >= 1)
 	needs(PNG_MARKS(marks, m->canvas.w, m->canvas.h))
 	writes(m->writer.order, m->writer.unit, m->writer.row, pointer(m->writer.from.pixels), m->writer.from.w, m->writer.from.h)
-	writes(m->writer.enough, m->number, m->frames, NEW_DATA(&m->writer), shown)
-	gives(SAME_BUFFERS(m->writer.deflater))
+	writes(m->writer.enough, m->writer.patient, m->number, m->frames, NEW_DATA(&m->writer), shown)
+	gives(SAME_BUFFERS(m->writer.deflater) && SAME_PATHS(m->writer.deflater))
 	gives(returned || (m->number == before(m->number) && m->frames == before(m->frames)))
 )
 {

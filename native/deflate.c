@@ -1756,10 +1756,10 @@ PROMISE(needs(object(d, sizeof(Deflater)) && OPEN_BLOCK(&d->block) && d->at <= W
 static int
 end_block(Deflater *d, int last)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && OPEN_WRITER(d) && PLACED(d) && (last == 0 || last == 1))
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && OPEN_WRITER(d) && PLACES(d) && (last == 0 || last == 1))
 	writes(d->block.literal_count, d->block.count, d->block.run, d->block.first, d->block.first_literal, whole(d->block.list))
 	writes(d->block.uses, d->block.sampled, d->block.counted, d->block.listed, d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits) ALSO_START(d))
-	gives(!returned || (FLUSHED(&d->block.bits) && (last || (PLACED(d) && FITS(d) && !d->repeated && d->block.count == 0 && d->block.literal_count == 0))))
+	gives(!returned || (FLUSHED(&d->block.bits) && (last || (PLACES(d) && FITS(d) && !d->repeated && d->block.count == 0 && d->block.literal_count == 0))))
 	gives(!returned || ALL_WRITTEN(d))
 )
 {
@@ -1812,33 +1812,60 @@ PROMISE(
 	memmove(window + VECTOR, window + VECTOR + MOVE, filled - MOVE - VECTOR);
 }
 
-static int take_path(Deflater *d);
+/* Everything up to d->filled is still there. */
+#ifdef FOLLOWS_LISTS
+#define SAME_WINDOW(d) WINDOW_IS((d)->window, (d)->base, (d)->oldest, (d)->filled)
+#else
+#define SAME_WINDOW(d) 1
+#endif
+/* In promises: what a path needs, and what is true afterwards if it is done. Rows with pixels of one byte are the only ones with a path. */
+static int take_path(Deflater *d)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && PATHS_THERE(d) && WALKING(d) && d->thorough == 1)
+	needs(d->filled - d->at <= PATH_PIECE + DEFLATE_ROOM && (d->started || (d->at == BEGIN && d->oldest == BEGIN)))
+	needs(d->at == d->filled || d->filled - d->oldest >= d->row)
+	writes(d->at, d->row_at, d->up, d->found_some, d->costs, NEW_BLOCK(d), whole(d->tables), whole(d->window), NEW_WALK(d))
+	gives(!returned || (d->at == d->filled && (d->thorough == 0 || d->thorough == 1) && GOES_ON(d)))
+	/* Also without memory */
+	gives(SAME_WINDOW(d))
+);
 /* Tell the usual search about the rows that had a path, as far as a match can go back. */
 static void
 note_rows(Deflater *d)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && object(d->tables, sizeof(Tables)) && PLACES(d))
+	writes(whole(d->tables))
+)
 {
 	const ptrdiff_t at = d->at, oldest = d->oldest, row = d->row, unit = d->unit;
 	const ptrdiff_t from = at - HISTORY < oldest ? oldest : at - HISTORY;
 	/* The oldest one first, because the newest place is the best one. This row can start before the window does. */
-	for (ptrdiff_t start = at - (at - from + row - 1) / row * row; start < at; start += row)
+	uint32_t left = (at - from + row - 1) / row;
+	for (ptrdiff_t start = at - (ptrdiff_t) product(left, row); left; left--, start += row)
+	LOOP(writes(start, left, whole(d->tables)) keeps(left <= entered(left) && start == at - (ptrdiff_t) PRODUCT(left, row)) lessens(left)) {
+		only_proof(
+			adds_up(left - 1, 1, left, row);
+			(void) product(1, row);
+			(void) product(left - 1, row);
+		)
 		for (ptrdiff_t i = start + 1; i < start + row; i += unit)
+		LOOP(writes(i, whole(d->tables)) keeps(i > start && i < start + row + 4) lessens(start + row + 4 - i))
 			if (i >= from) {
 				const Slots s = slots_of(d->window + i, wasm_v128_load(d->window + i), unit);
 				remember_place(d->tables, &s, i);
 			}
+	}
 }
 
-/* So many bytes have a path of their own. */
-enum { PATH_PIECE = 32768, FIRST_PATH_PIECE = 8192, MOST_SEARCHED = 75000 };
+enum { FIRST_PATH_PIECE = 8192, MOST_SEARCHED = 75000 };
 
-/* Proof: z3 */
 uint8_t *
 deflate_room(Deflater *d, size_t n)
 {
 	if (d->at < d->filled && d->thorough && (d->filled + n > WINDOW || d->filled - d->at + n > PATH_PIECE + DEFLATE_ROOM))
 		d->thorough = take_path(d) ? d->thorough : -1;
 	if (d->filled + n > WINDOW) {
-		move_window(d->window, d->filled LISTED(d->base, d->oldest, d->up == d->row ? 0 : d->row - 1));
+		move_window(d->window, d->filled LISTED(d->base, d->oldest, d->thorough || d->up == d->row ? 0 : d->row - 1));
 		only_proof(d->base += MOVE;)
 		d->filled -= MOVE;
 		d->at -= MOVE;
@@ -1986,7 +2013,7 @@ PROMISE(
 
 #ifdef CBMC
 /* In promises: the search is somewhere in new rows, and the row above is there when it needs that. */
-#define SEARCHING(d, kind) (PLACED(d) && FITS(d) && !(d)->repeated && (d)->filled - (d)->at <= DEFLATE_ROOM && (d)->at - (d)->oldest >= (size_t) (d)->unit && \
+#define SEARCHING(d, kind) (PLACED(d) && (d)->thorough == 0 && FITS(d) && !(d)->repeated && (d)->filled - (d)->at <= DEFLATE_ROOM && (d)->at - (d)->oldest >= (size_t) (d)->unit && \
 	(((kind) == FILTERED && !(d)->copied) || UP_RIGHT(d)))
 #endif
 
@@ -2019,7 +2046,7 @@ typedef struct {
 enum { ONE_OF = 4, LEAST_COPIED = 5 };
 
 /* search_photo() with less time: where a row repeats little, most of those after it do, too. They only get a search
- * in one of ONE_OF groups of rows, to notice if this changes. Little is less than one of LEAST_COPIED bytes. */
+ * in one of ONE_OF groups of rows, to notice if this changes. Little is less than one of LEAST_COPIED bytes. Proof: z3 */
 static int
 search_some(Deflater *d, size_t end)
 PROMISE(
@@ -2045,6 +2072,20 @@ PROMISE(
 	return 1;
 }
 
+/* The search that this writer has for filtered rows. Proof: z3 */
+INLINE int
+search_filtered(Deflater *d, size_t end)
+PROMISE(
+	SEARCH_NEEDS(d, end)
+	needs(UNMARKED(d) && FROM_START(d) && BITS(&d->block.bits, PACKED / 2) && object(d->block.bits.to, sizeof(Output)) && USES_KNOWN(&d->block, d->block.listed))
+	needs(FOLLOWED(d) && UNMOVED(d) && !d->repeated)
+	writes(d->turn, d->few, d->at, d->row_at, NEW_BLOCK(d), whole(d->tables), whole(d->found))
+	gives(!returned || (PLACED(d) && FITS(d) && d->at > before(d->at) && !d->repeated))
+)
+{
+	return d->quick ? search_some(d, end) : search_photo(d, end);
+}
+
 /* Search in a part of the new rows. Returns 0 if there is no memory. Proof: z3 */
 INLINE int
 search_on(Deflater *d, enum Rows kind, Fresh *f)
@@ -2063,7 +2104,7 @@ PROMISE(
 	}
 	if (kind == FILTERED && !d->copied) {
 		const size_t before = d->block.literal_count;
-		if (d->quick ? !search_some(d, end) : !search_photo(d, end))
+		if (!search_filtered(d, end))
 			return 0;
 		if (d->block.literal_count < before) {
 			f->before += before - f->from;
@@ -2123,67 +2164,14 @@ PROMISE(
 	count_uses(&d->block);
 }
 
-INLINE void put_step(Block *b, Step s, Joined j, uint8_t literal);
-
-/* With so many new places, the path takes too long. */
-#define TOO_NEW(d, done) ((uint64_t) (d)->searched * (d)->all > (uint64_t) MOST_SEARCHED * (done))
-
-/* Find the cheapest path through all rows that wait, and take it. If the first ones already take too long, returns 0. */
-static int
-take_path(Deflater *d)
-{
-	Block *const b = &d->block;
-	Paths *const p = d->paths;
-	const size_t end = d->filled, from = d->at, n = end - from;
-	if (!n)
-		return 1;
-	memset(d->window + end, 0, BEHIND);
-	const uint32_t *const now = (const uint32_t *) &b->uses, *const before = (const uint32_t *) &d->before;
-	Uses uses;
-	if (!d->started) {
-		forget_places(p);
-		memset(&d->before, 0, sizeof(d->before));
-	}
-	else
-		for (size_t i = 0; i < USES; i++)
-			((uint32_t *) &uses)[i] = 16 * now[i] + before[i];
-	d->searched += find_part(p, d->window, from, end, d->oldest, d->unit, d->row, &uses, d->started);
-	if (!d->started && TOO_NEW(d, n))
-		return 0;
-	d->started = 1;
-	costs_for(&d->costs, &uses);
-	price_lengths(d->costs.by_length, uses.lengths, d->before.lengths);
-	size_t new_ones = 0;
-	for (size_t i = 0; i < n;) {
-		const Step s = p->steps[i];
-		const Joined j = s.distance ? joined(b->list, b->count, b->count - b->listed, b->run, b->literal_count - b->counted, d->window, d->oldest, d->oldest,
-			from + i, s.distance, SHORTEST + s.length, d->costs.distances LISTED(d->base + from + i, b->literal_count)) : (Joined) { 0 };
-		new_ones += !s.distance;
-		put_step(b, s, j, d->window[from + i]);
-		i += step_length(&s);
-		d->at = d->row_at = from + i;
-		if (b->count >= SEQUENCES || b->literal_count >= LITERAL_ROOM) {
-			move_ends(d);
-			if (!end_block(d, 0))
-				return 0;
-		}
-	}
-	move_ends(d);
-	count_uses(b);
-	d->found_some = 4 * (n - new_ones) > n;
-	d->done += n;
-	d->repeated = 0;
-	d->up = d->row;
-	if (TOO_NEW(d, d->done)) {
-		d->thorough = 0;
-		note_rows(d);
-	}
-	return 1;
-}
-
-/* The next n bytes of the window wait for the path. */
+/* The next n bytes of the window wait for the path. Proof: z3 */
 static int
 wait_for_path(Deflater *d, size_t n)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && PATHS_THERE(d) && WAITING(d) && n >= d->row && n <= DEFLATE_ROOM && d->filled + n <= WINDOW && NEXT_BYTES(d, n))
+	writes(NEW_ROWS(d), NEW_WALK(d))
+	gives(!returned || (GOES_ON(d) && d->thorough >= 0 && d->filled == before(d->filled) + n && d->oldest == before(d->oldest)))
+)
 {
 	d->adler = adler_of(d->adler, d->window + d->filled, n);
 	d->filled += n;
@@ -2234,7 +2222,7 @@ deflate_push(Deflater *d, size_t n, enum Rows kind)
 static void
 add_same(Deflater *d, uint8_t first)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && d->filled - d->at == d->row && d->at - d->oldest >= d->row)
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && d->thorough == 0 && d->filled - d->at == d->row && d->at - d->oldest >= d->row)
 	needs(d->block.count < SEQUENCES && d->window[d->at] == first && ROW_IS_ZERO(d, d->filled) && (d->up == d->row ? !d->repeated : d->up > d->row && ROW_IS_ZERO(d, d->at)))
 	writes(d->at, d->row_at, d->repeated, d->block.count, d->block.run, d->block.literal_count, whole(d->block.literals), whole(d->block.list))
 	gives(READY(d) && FITS(d))
@@ -2270,21 +2258,36 @@ PROMISE(
 }
 
 /* Proof: z3 */
-int
-deflate_same_row(Deflater *d, uint8_t first)
+/* A row like the one before waits for the path. Proof: z3 */
+INLINE int
+wait_for_same(Deflater *d, uint8_t first)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && PATHS_THERE(d) && WAITING(d) && d->filled + d->row <= WINDOW && NEXT_IS_SAME(d, first))
+	writes(NEW_ROWS(d), NEW_WALK(d))
+	gives(!returned || (GOES_ON(d) && d->thorough >= 0 && d->filled == before(d->filled) + d->row && d->oldest == before(d->oldest)))
+)
 {
 	const size_t row = d->row;
-	if (d->thorough) {
-		uint8_t *const line = deflate_room(d, row);
-		/* To make room, it can take the last path. */
-		if (d->thorough > 0) {
-			line[0] = first;
-			memset(line + 1, 0, row - 1);
-			return wait_for_path(d, row);
-		}
-	}
-	if (d->thorough < 0)
-		return 0;
+	uint8_t *const line = d->window + d->filled;
+	line[0] = first;
+	memset(line + 1, 0, row - 1);
+	only_proof(
+		if (any_place >= 0 && (size_t) any_place >= d->filled && (size_t) any_place < d->filled + row)
+			next_is(d->base + d->filled, row, first, (size_t) any_place - d->filled);
+	)
+	return wait_for_path(d, row);
+}
+
+/* The same without a path. Proof: z3 */
+INLINE int
+add_same_row(Deflater *d, uint8_t first)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && d->thorough == 0 && READY(d) && ROWS_RIGHT(d) && d->at - d->oldest >= d->row && NEXT_IS_SAME(d, first))
+	writes(d->filled, d->at, d->row_at, d->oldest, d->up, d->adler, NEW_BLOCK(d), whole(d->window) ALSO_BASE(d))
+	gives(!returned || (READY(d) && FITS(d) && ROWS_RIGHT(d) && d->at - d->oldest >= d->row))
+)
+{
+	const size_t row = d->row;
 	NO_ROW_WAITS(d);
 	if (d->up == row)
 		d->repeated = 0;
@@ -2304,6 +2307,18 @@ deflate_same_row(Deflater *d, uint8_t first)
 	if (d->up <= HISTORY)
 		d->up += row;
 	return 1;
+}
+
+int
+deflate_same_row(Deflater *d, uint8_t first)
+{
+	if (d->thorough) {
+		deflate_room(d, d->row);
+		/* To make room, it can take the last path. */
+		if (d->thorough > 0)
+			return wait_for_same(d, first);
+	}
+	return d->thorough >= 0 && add_same_row(d, first);
 }
 
 /* Proof: z3 */
@@ -2364,20 +2379,21 @@ PROMISE(
 	b->run = 0;
 }
 
-/* In promises: step s from byte i of n stays inside of the picture, and is a copy if it is a match. */
-#define STEP_STANDS(s, i, n, base) ((s).distance == 0 || ((s).distance <= HISTORY && (s).distance <= (i) && (i) + SHORTEST + (s).length <= (n) && \
-	REPEATS((base) + BEGIN + (i), (base) + BEGIN + (i) + SHORTEST + (s).length, (s).distance)))
+/* In promises: step s from byte `at` of the window ends at `end` or before, and is a copy of something from `oldest` on if it is a match. */
+#define STEP_FITS(s, at, oldest, end, base) ((s).distance == 0 || ((s).distance <= HISTORY && (s).distance <= (at) - (oldest) && (at) + SHORTEST + (s).length <= (end) && \
+	REPEATS((base) + (at), (base) + (at) + SHORTEST + (s).length, (s).distance)))
+#define STEP_STANDS(s, i, n, base) STEP_FITS(s, BEGIN + (i), BEGIN, BEGIN + (n), base)
 #define PICTURE_IS(d, n) ((n) <= SMALL_ROOM && WINDOW_IS((d)->window, (d)->base, BEGIN, BEGIN + (n)))
 
-/* Take step s, which begins at byte i of the picture. Proof: any-loads; z3 */
+/* Take step s, which begins at byte `at` of the window. Proof: any-loads; z3 */
 INLINE void
-take_step(Deflater *d, Step s, size_t i LISTED(size_t n))
+take_step(Deflater *d, Step s, size_t at, size_t oldest LISTED(size_t end))
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && COUNTED_OPEN(&d->block) && i < n)
-	needs(d->block.count < SEQUENCES && d->block.literal_count < LITERAL_ROOM && PICTURE_IS(d, n) && STEP_STANDS(s, i, n, d->base) && UNMOVED(d))
-	needs(STANDS_FOR(d->block.list, d->block.literals, d->block.count, d->block.run, d->block.literal_count, d->start, d->base + BEGIN + i))
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && COUNTED_OPEN(&d->block) && oldest >= VECTOR && oldest <= BEGIN && at >= oldest && at < end && end <= WINDOW)
+	needs(d->block.count < SEQUENCES && d->block.literal_count < LITERAL_ROOM && WINDOW_IS(d->window, d->base, oldest, end) && STEP_FITS(s, at, oldest, end, d->base) && UNMOVED(d))
+	needs(STANDS_FOR(d->block.list, d->block.literals, d->block.count, d->block.run, d->block.literal_count, d->start, d->base + at))
 	writes(NEW_RESULTS(d))
-	gives(STANDS_FOR(d->block.list, d->block.literals, d->block.count, d->block.run, d->block.literal_count, d->start, d->base + BEGIN + i + (s.distance ? SHORTEST + s.length : 1)))
+	gives(STANDS_FOR(d->block.list, d->block.literals, d->block.count, d->block.run, d->block.literal_count, d->start, d->base + at + (s.distance ? SHORTEST + s.length : 1)))
 	gives(UNMOVED(d))
 	gives((d->block.count >= before(d->block.count) || d->block.count > d->block.listed) && d->block.count <= SEQUENCES + 130)
 	gives(d->block.run <= d->block.literal_count && d->block.literal_count >= d->block.counted && d->block.literal_count <= before(d->block.literal_count) + 1)
@@ -2385,29 +2401,146 @@ PROMISE(
 )
 {
 	Block *const b = &d->block;
-	only_proof(const size_t place = d->base + BEGIN + i;)
-	const Joined j = s.distance ? joined(b->list, b->count, b->count - b->listed, b->run, b->literal_count - b->counted, d->window, BEGIN, BEGIN,
-		BEGIN + i, s.distance, SHORTEST + s.length, d->costs.distances LISTED(place, b->literal_count)) : (Joined) { 0 };
+	only_proof(const size_t place = d->base + at;)
+	const Joined j = s.distance ? joined(b->list, b->count, b->count - b->listed, b->run, b->literal_count - b->counted, d->window, oldest, oldest,
+		at, s.distance, SHORTEST + s.length, d->costs.distances LISTED(place, b->literal_count)) : (Joined) { 0 };
 	only_proof(
-		seen_at(d->window, d->base, BEGIN, BEGIN + n, BEGIN + i);
+		seen_at(d->window, d->base, oldest, end, at);
 		if (s.distance)
-			repeats_there(d->window, d->base, BEGIN, BEGIN + n, BEGIN + i - j.more, BEGIN + i, s.distance);
+			repeats_there(d->window, d->base, oldest, end, at - j.more, at, s.distance);
 	)
-	put_step(b, s, j, d->window[BEGIN + i] LISTED(place, d->start));
+	put_step(b, s, j, d->window[at] LISTED(place, d->start));
 }
 
 /* Move the ends of the matches, then write the block, which isn't the last one. Proof: z3 */
 INLINE int
 finish_block(Deflater *d)
 PROMISE(
-	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACED(d) && d->patient && !d->repeated)
+	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && WRITER(d) && PLACES(d) && d->patient && !d->repeated)
 	writes(d->block.literal_count, d->block.count, d->block.run, d->block.first, d->block.first_literal, whole(d->block.list))
 	writes(d->block.uses, d->block.sampled, d->block.counted, d->block.listed, d->before, d->repeated, d->block_at, NEW_FILE(&d->block.bits) ALSO_START(d))
-	gives(!returned || (PLACED(d) && FITS(d) && !d->repeated && d->block.count == 0 && d->block.literal_count == 0))
+	gives(!returned || (PLACES(d) && FITS(d) && !d->repeated && d->block.count == 0 && d->block.literal_count == 0))
 )
 {
 	move_ends(d);
 	return end_block(d, 0);
+}
+
+/* ---- A path for large data ---- */
+
+#ifdef CBMC
+/* A fact for the proof: step number i of the n steps from byte `from` of the window on, for the bytes of the data.
+ * Proof: choose */
+INLINE void
+step_fits(const Step *steps, const uint8_t *window, size_t base, size_t from, size_t oldest, size_t i, size_t n)
+PROMISE(
+	needs(object(steps, PATH_ROOM * sizeof(Step)) && object(window, WINDOW + BEHIND) && i < n && n <= PATH_ROOM && oldest <= from && from <= WINDOW && from + n <= WINDOW)
+	needs(WINDOW_IS(window, base, oldest, from + n) && STEPS_RIGHT(steps, window, from, oldest, n) && choose(any_step, i) && choose(any_copied, (size_t) any_byte - base))
+	writes()
+	gives(STEP_FITS(steps[i], from + i, oldest, from + n, base))
+)
+{
+	const Step s = steps[i];
+	const size_t x = (size_t) any_byte - base;
+	if (s.distance && any_byte >= 0 && x >= from + i && x < from + i + SHORTEST + s.length) {
+		seen_at(window, base, oldest, from + n, x);
+		seen_at(window, base, oldest, from + n, x - s.distance);
+	}
+}
+#endif
+
+/* Take step s to byte `next` of the window, and write the block if it is full. Proof: z3 */
+INLINE int
+walk_step(Deflater *d, Step s, size_t next)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && WALKING(d) && d->at < d->filled && next == d->at + (s.distance ? SHORTEST + s.length : 1) && next <= d->filled)
+	needs(STEP_FITS(s, d->at, d->oldest, d->filled, d->base))
+	writes(d->at, d->row_at, NEW_BLOCK(d))
+	gives(!returned || (WALKING(d) && d->at == next))
+)
+{
+	take_step(d, s, d->at, d->oldest LISTED(d->filled));
+	d->at = d->row_at = next;
+	return (d->block.count < SEQUENCES && d->block.literal_count < LITERAL_ROOM) || finish_block(d);
+}
+
+/* Take all n steps, and return how many bytes are literals, or SIZE_MAX if there is no memory. Proof: z3 */
+INLINE size_t
+walk(Deflater *d, const Step *steps, size_t n)
+PROMISE(
+	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && WALKING(d) && object(steps, PATH_ROOM * sizeof(Step)))
+	needs(n >= 1 && n <= PATH_ROOM && n == d->filled - d->at && STEPS_RIGHT(steps, d->window, d->at, d->oldest, n))
+	writes(d->at, d->row_at, NEW_BLOCK(d))
+	gives(returned == SIZE_MAX || (returned <= n && WALKING(d) && d->at == d->filled))
+)
+{
+	const size_t from = d->at;
+	size_t new_ones = 0;
+	for (size_t i = 0; i < n;)
+	LOOP(
+		writes(i, new_ones, d->at, d->row_at, NEW_BLOCK(d))
+		keeps(i <= n && new_ones <= i && d->at == from + i && WALKING(d))
+		lessens(n - i)
+	) {
+		const Step s = steps[i];
+		only_proof(step_fits(steps, d->window, d->base, from, d->oldest, i, n);)
+		new_ones += !s.distance;
+		i += step_length(&s);
+		if (!walk_step(d, s, from + i))
+			return SIZE_MAX;
+	}
+	return new_ones;
+}
+
+/* What to expect from here on */
+INLINE void
+walked_uses(const Deflater *d, Uses *to)
+PROMISE(needs(object(d, sizeof(Deflater)) && object(to, sizeof(Uses))) writes(*to))
+{
+	const uint32_t *const now = (const uint32_t *) &d->block.uses, *const before = (const uint32_t *) &d->before;
+	for (size_t i = 0; i < USES; i++) COUNTS(i, USES, *to)
+		((uint32_t *) to)[i] = 16 * now[i] + before[i];
+}
+
+/* With so many new places, the path takes too long. */
+#define TOO_NEW(d, done) ((uint64_t) (d)->searched * (d)->all > (uint64_t) MOST_SEARCHED * (done))
+
+/* Find the cheapest path through all rows that wait, and take it. If the first ones already take too long, returns 0. Proof: z3 */
+static int
+take_path(Deflater *d)
+{
+	Paths *const p = d->paths;
+	const size_t end = d->filled, from = d->at, n = end - from;
+	if (!n)
+		return 1;
+	memset(d->window + end, 0, BEHIND);
+	Uses uses;
+	if (!d->started) {
+		forget_places(p);
+		memset(&d->before, 0, sizeof(d->before));
+	}
+	else
+		walked_uses(d, &uses);
+	d->searched += find_part(p, d->window, from, end, d->oldest, d->unit, d->row, &uses, d->started);
+	if (!d->started && TOO_NEW(d, n))
+		return 0;
+	d->started = 1;
+	costs_for(&d->costs, &uses);
+	price_lengths(d->costs.by_length, uses.lengths, d->before.lengths);
+	const size_t new_ones = walk(d, p->steps, n);
+	if (new_ones == SIZE_MAX)
+		return 0;
+	move_ends(d);
+	count_uses(&d->block);
+	d->found_some = 4 * (n - new_ones) > n;
+	d->done += n;
+	d->repeated = 0;
+	d->up = d->row;
+	if (TOO_NEW(d, d->done)) {
+		d->thorough = 0;
+		note_rows(d);
+	}
+	return 1;
 }
 
 /* In promises: the writer is at byte i of a small picture, and has room for one more step. */
@@ -2424,7 +2557,7 @@ PROMISE(
 	gives(!returned || AT_STEP(d, next))
 )
 {
-	take_step(d, s, i LISTED(n));
+	take_step(d, s, BEGIN + i, BEGIN LISTED(BEGIN + n));
 	d->filled = d->at = d->row_at = BEGIN + next;
 	return (d->block.count < SEQUENCES && d->block.literal_count < LITERAL_ROOM) || finish_block(d);
 }
@@ -2449,7 +2582,7 @@ INLINE void
 step_stands(const Step *steps, const uint8_t *window, size_t base, size_t i, size_t n)
 PROMISE(
 	needs(object(steps, PATH_ROOM * sizeof(Step)) && object(window, WINDOW + BEHIND) && i < n && n <= SMALL_ROOM && WINDOW_IS(window, base, BEGIN, BEGIN + n))
-	needs(STEPS_RIGHT(steps, window + BEGIN, n) && choose(any_step, i) && choose(any_copied, (size_t) any_byte - base - BEGIN))
+	needs(STEPS_RIGHT(steps, window + BEGIN, 0, 0, n) && choose(any_step, i) && choose(any_copied, (size_t) any_byte - base - BEGIN))
 	writes()
 	gives(STEP_STANDS(steps[i], i, n, base))
 )
@@ -2468,7 +2601,7 @@ static int
 follow_path(Deflater *d, const Step *steps, size_t n)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= SMALL_ROOM && d->patient)
-	needs(NOTHING_YET(d) && object(steps, PATH_ROOM * sizeof(Step)) && PICTURE_IS(d, n) && STEPS_RIGHT(steps, d->window + BEGIN, n))
+	needs(NOTHING_YET(d) && object(steps, PATH_ROOM * sizeof(Step)) && PICTURE_IS(d, n) && STEPS_RIGHT(steps, d->window + BEGIN, 0, 0, n))
 	writes(d->filled, d->at, d->row_at, NEW_BLOCK(d))
 	gives(!returned || (FLUSHED(&d->block.bits) && ALL_WRITTEN(d) && d->at == BEGIN + n))
 )
@@ -2494,7 +2627,7 @@ static void
 start_again(Deflater *d)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && BUFFERS(d) && FLUSHED(&d->block.bits) && object(d->block.bits.to, sizeof(Output)))
-	needs(d->oldest >= VECTOR && d->oldest <= BEGIN && d->unit >= 1 && d->unit <= 4 && d->row > (size_t) d->unit && d->row <= DEFLATE_ROOM && d->up >= 1 && WINDOW_STARTS(d))
+	needs(d->oldest >= VECTOR && d->oldest <= BEGIN && d->unit >= 1 && d->unit <= 4 && d->row > (size_t) d->unit && d->row <= DEFLATE_ROOM && d->up >= 1 && WINDOW_STARTS(d) && d->thorough == 0)
 	writes(d->filled, d->at, d->row_at, d->block_at, d->repeated, d->block.bits.measures, d->block.bits.measured ALSO_START(d))
 	writes(d->block.literal_count, d->block.count, d->block.run, d->block.first_literal, d->block.first, d->block.counted, d->block.listed)
 	writes(d->block.sampled, d->block.uses)
@@ -2515,7 +2648,7 @@ PROMISE(
 	needs(object(d, sizeof(Deflater)) && object(d->window, WINDOW + BEHIND) && n >= 1 && n <= SMALL_ROOM && object(p, sizeof(Paths)) && PATHS(p))
 	needs(d->unit >= 1 && d->unit <= 4 && d->row >= 1 && d->row <= DEFLATE_ROOM && PICTURE_IS(d, n))
 	writes(d->patient, d->adler, d->costs, bytes_from(d->window + BEGIN + n), NEW_PATHS(p))
-	gives(PICTURE_IS(d, n) && STEPS_RIGHT(p->steps, d->window + BEGIN, n) && d->patient == PATIENT)
+	gives(PICTURE_IS(d, n) && STEPS_RIGHT(p->steps, d->window + BEGIN, 0, 0, n) && d->patient == PATIENT)
 )
 {
 	const uint8_t *const data = d->window + BEGIN;
@@ -2534,7 +2667,7 @@ static int
 write_small(Deflater *d, const Step *steps, size_t n)
 PROMISE(
 	needs(object(d, sizeof(Deflater)) && DEFLATER(d) && WRITER(d) && READY(d) && n >= 1 && n <= SMALL_ROOM && d->patient)
-	needs(NOTHING_YET(d) && AT_START(d) && object(steps, PATH_ROOM * sizeof(Step)) && PICTURE_IS(d, n) && STEPS_RIGHT(steps, d->window + BEGIN, n))
+	needs(NOTHING_YET(d) && AT_START(d) && object(steps, PATH_ROOM * sizeof(Step)) && PICTURE_IS(d, n) && STEPS_RIGHT(steps, d->window + BEGIN, 0, 0, n))
 	writes(d->filled, d->at, d->row_at, NEW_BLOCK(d))
 	gives(!returned || (d->at == BEGIN + n && ALL_WRITTEN(d)))
 )

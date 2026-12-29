@@ -82,11 +82,14 @@ anything(any_copied);
 #define LANE(v, n) ((n) < 4 ? LANE_4(v, 0, n) : (n) < 8 ? LANE_4(v, 4, (n) - 4) : (n) < 12 ? LANE_4(v, 8, (n) - 8) : LANE_4(v, 12, (n) - 12))
 #define LANE_4(v, i, n) ((n) == 0 ? (v).b[i] : (n) == 1 ? (v).b[(i) + 1] : (n) == 2 ? (v).b[(i) + 2] : (v).b[(i) + 3])
 
-/* This step from byte i of n stays inside of them, and is a copy if it is a match. */
-#define STEP_RIGHT(s, i, data, n) ((s).distance == 0 || ((s).distance <= (i) && (s).distance <= 1 << 15 && (i) + SHORTEST + (s).length <= (n) && \
+/* The most places that the data can have, with what is in front of it */
+#define MOST_PLACES (1 << 18)
+/* This step from byte i ends at `end` or before, and is a copy of something from `oldest` on if it is a match. */
+#define STEP_RIGHT(s, i, data, oldest, end) ((s).distance == 0 || ((s).distance <= (i) - (oldest) && (s).distance <= 1 << 15 && (i) + SHORTEST + (s).length <= (end) && \
 	COPIES(data, i, (i) + SHORTEST + (s).length, (s).distance)))
 anything(any_step);
-#define STEPS_RIGHT(steps, data, n) whichever(any_step, (int) (n), STEP_RIGHT((steps)[any_step], (size_t) any_step, data, n))
+/* The steps of n bytes, the first of which is byte `from` */
+#define STEPS_RIGHT(steps, data, from, oldest, n) whichever(any_step, (int) (n), STEP_RIGHT((steps)[any_step], (from) + (size_t) any_step, data, oldest, (from) + (n)))
 
 /* Choose steps from 0 to n. The data has rows with one byte and then pixels of `unit` bytes.
  * `uses` tells about how often each symbol is needed: the numbers of the last round but one. */
@@ -95,15 +98,22 @@ PROMISE(
 	needs(object(p, sizeof(Paths)) && PATHS(p) && object(data, PATH_DATA) && n >= 1 && n <= PATH_ROOM && unit >= 1 && unit <= 4 && row >= 1 && row <= 1 << 16)
 	needs(object(uses, sizeof(Uses)))
 	writes(NEW_PATHS(p), *uses)
-	gives(STEPS_RIGHT(p->steps, data, n))
+	gives(STEPS_RIGHT(p->steps, data, 0, 0, n))
 );
 
 /* Forget all places. */
-void forget_places(Paths *p);
+void forget_places(Paths *p)
+PROMISE(needs(object(p, sizeof(Paths)) && object(p->seen, sizeof(Seen))) writes(whole(p->seen)));
 
 /* The same for the bytes from `from` to `to` of more data, which is no longer than PATH_ROOM either. Matches can start at
  * `oldest` or later, also in the parts before. If `known`, `uses` tells what to expect. Returns at how many places there was a search. */
-size_t find_part(Paths *p, const uint8_t *data, size_t from, size_t to, size_t oldest, unsigned unit, size_t row, Uses *uses, int known);
+size_t find_part(Paths *p, const uint8_t *data, size_t from, size_t to, size_t oldest, unsigned unit, size_t row, Uses *uses, int known)
+PROMISE(
+	needs(object(p, sizeof(Paths)) && PATHS(p) && to <= MOST_PLACES && object(data, to + 2 * VECTOR) && oldest <= from && from < to && to - from <= PATH_ROOM)
+	needs(unit >= 1 && unit <= 4 && row >= 1 && row <= 1 << 16 && object(uses, sizeof(Uses)))
+	writes(NEW_PATHS(p), *uses)
+	gives(STEPS_RIGHT(p->steps, data, from, oldest, to - from))
+);
 
 /* How many bytes a step takes */
 static inline size_t
