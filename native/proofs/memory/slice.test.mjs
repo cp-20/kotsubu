@@ -207,6 +207,24 @@ void f(Item *p, Item *other) {
     ]));
 });
 
+test("the same name in another proof can belong to another structure", () => {
+    const source = new Source(`# 1 "x.c"
+extern _Bool checked, private_flag;
+extern int total;
+void unused(Canvas *b) __CPROVER_requires(fact_about(checked, b->segments[0] == total))
+    __CPROVER_requires(fact_about(private_flag, b->width == 1));
+void step(Item *p) __CPROVER_requires(fact_about(checked, p->count > 0));
+void read(Bits *b, Item *p) __CPROVER_requires(fact_about(checked, p->data[0] != 0)) {
+    b->position++;
+    step(p);
+}
+`);
+    const facts = source.facts("read", ["step"]);
+    assert.deepEqual(facts.get("checked"), new Set(["total", "p.count", "p.data"]));
+    assert.ok(facts.has("private_flag"));
+    assert.ok(source.facts("unused", []).get("checked").has("b.segments"));
+});
+
 test("only the bare address passed under the same name can hide a private member", () => {
     const seen = code => new Source(`# 1 "x.c"
 void pass(Item *p) __CPROVER_requires(p->ready) { }

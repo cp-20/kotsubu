@@ -580,17 +580,24 @@ export class Source {
         return { own, through, leading };
     }
 
-    /** What each closed fact is about, see CLOSED() in contracts.h. The flag can be a member.
-     *  All uses matter, including when another promise states just a part of the fact. */
-    facts() {
+    /** All the conditions behind CLOSED(), including flags in structures. A global condition
+     *  can be used anywhere. A parameter such as b->segments belongs only to proofs that
+     *  use that function or its promise. A different function can have a different b. */
+    facts(name, callees = []) {
         const facts = new Map();
-        for (const list of given([...words(this.#text)], word => word === "fact_about")) {
-            const [flag, ...conditions] = split(list), name = [...places(joined(flag))];
-            if (name.length !== 1) throw new Error(`Expected one flag in CLOSED(): ${joined(flag)}`);
-            if (!facts.has(name[0])) facts.set(name[0], new Set());
-            const about = facts.get(name[0]);
-            for (const place of places(conditions.map(joined).join(" ; "))) about.add(place);
-        }
+        const collect = (text, globals) => {
+            for (const list of given([...words(text)], word => word === "fact_about")) {
+                const [flag, ...conditions] = split(list), names = [...places(joined(flag))];
+                if (names.length !== 1) throw new Error(`Expected one flag in CLOSED(): ${joined(flag)}`);
+                if (!facts.has(names[0])) facts.set(names[0], new Set());
+                const about = facts.get(names[0]);
+                for (const place of places(conditions.map(joined).join(" ; "))) {
+                    if (!globals || this.#places.has(place.split(".")[0])) about.add(place);
+                }
+            }
+        };
+        collect(this.#text, !!name);
+        if (name) collect(this.slice(name, new Set(callees)), false);
         return facts;
     }
 
