@@ -171,6 +171,8 @@ const spaces = (text) => text.replace(/[^\n]/g, ' ');
 const withoutComments = (text) => text.replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, spaces);
 // What only the memory proofs see: some of them are functions of their own, which call the ones of the module.
 const withoutProofs = (text) => text.replace(/^#ifdef CBMC\n[^]*?(?=^#(?:else|endif)\b)/gm, spaces);
+// What takes the place of relaxed SIMD in the module of the Go package. No proof executes that module.
+const withoutOthers = (text) => text.replace(/^#if !defined\(__wasm_relaxed_simd__\)[^]*?(?=^#endif\b)/gm, spaces);
 const withoutStrings = (text) => text.replace(/"(?:[^"\\\n]|\\.)*"/g, '""');
 const words = (text) => new Set(withoutStrings(text).match(/\b[A-Za-z_]\w*\b/g));
 // The names that a text calls, or that it chooses from to call one later. A
@@ -191,7 +193,7 @@ const DEFINE = /^[ \t]*#[ \t]*define[ \t]+(\w+)((?:\\\n|[^\n])*)/gm;
 // begin with { in a line of its own, and end with } in another one. The name
 // is at the start of a line.
 function parse(source) {
-  const text = withoutProofs(withoutComments(source));
+  const text = withoutOthers(withoutProofs(withoutComments(source)));
   const includes = [...text.matchAll(/^#include "([^"]+)"/gm)].map((x) => x[1]);
   const macros = new Map(), functions = new Map();
   for (const [, name, body] of text.matchAll(DEFINE)) macros.set(name, (macros.get(name) ?? '') + body);
@@ -363,6 +365,9 @@ ${table(['Kind', 'Functions', 'What a mistake would do'], [
   ])}
 
 The checks fail when a new function is in none of these groups.
+
+This is about the module of the npm package. The one of the Go package has [other
+instructions](../native/simd.h) in place of relaxed SIMD, which nothing on this page covers.
 
 ## Proven for all samples
 

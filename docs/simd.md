@@ -16,6 +16,9 @@ For each one, this page says what shows that it's right.
 
 The checks fail when a new function is in none of these groups.
 
+This is about the module of the npm package. The one of the Go package has [other
+instructions](../native/simd.h) in place of relaxed SIMD, which nothing on this page covers.
+
 ## Proven for all samples
 
 The proofs execute the compiled code with unknown samples. They show that each

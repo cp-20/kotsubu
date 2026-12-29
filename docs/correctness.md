@@ -230,9 +230,12 @@ These things are not covered:
   same as the C code next to them.
 - **A few small functions** whose promise is only trusted.
   [unproven.txt](../native/proofs/memory/unproven.txt) has their names, and those
-  of all functions without a proof. CI fails if this list isn't complete.
+  of all functions without a proof. The run of all proofs fails if this list isn't complete.
 - **AVIF and HEIC.** Their libraries work in modules of their own, and can't write
   into the memory of the common one.
+- **[The Go package](../go/README.md).** Its module comes from the same C code, but has [other
+  instructions](../native/simd.h) in place of four kinds of relaxed SIMD. No proof covers these.
+  Tests compare its results with those of the npm package, byte for byte.
 
 Tests also run the whole common module with sanitizers, which stop at wrong
 accesses, on valid and damaged files. [One

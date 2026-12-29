@@ -100,6 +100,12 @@ defaults as in [the JavaScript API](https://github.com/cp-20/kotsubu/blob/main/d
 and how large a picture can be. Every error is a `*kotsubu.Error` or that of your `ctx`, and `errors.Is` finds its kind, such as
 `kotsubu.ErrDecodeFailed`.
 
+## What is proven
+
+[Many parts of the C code have proofs](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md). They are about the module
+of the npm package and its C code. The one in here comes from the same C code, but has other instructions in place of relaxed SIMD,
+which wazero doesn't know. No proof covers these. Tests compare the results of both packages byte for byte.
+
 ## License
 
 [MIT](LICENSE). [THIRD_PARTY.txt](THIRD_PARTY.txt) has the notices for the parts of others in `raster.wasm`.
