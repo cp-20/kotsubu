@@ -1,6 +1,11 @@
 // Mistakes between the chunks of a PNG file and the decompressor, and in what the chunks say, see ../planted.mjs
+import { calls, keeps } from "./reasons.mjs";
+
 const file = "png-reader.c";
 export default [
+    ["a batch of four fits with only three slots in the ring", file, "complete_rows", "r->left >= 4 * r->stride ? 3 : 1;", "r->left >= 4 * r->stride ? 2 : 1;", "room for four rows when the reader tries them together"],
+    ["four rows start a pixel before their first one", file, "undo_four_rows", "for (int x = 0; x < bytes + 12;)", "for (int x = -4; x < bytes + 12;)", keeps],
+    ["three pixels are enough for another group of four", file, "go_down", "x < 12 || x + 16 > bytes", "x < 12 || x + 12 > bytes", calls("next_fours")],
     ["the last byte of a part is offered twice", file, "read_pixels", "\t\t\tr->fed = size;\n", "\t\t\tr->fed = size - 1;\n"],
     ["a part counts as read although the output was full", file, "read_pixels", "if (result == ZLIB_MORE)\n", "if (result == ZLIB_MORE || result == ZLIB_FULL)\n"],
     ["the same part has one byte less the second time", file, "read_pixels", "size - r->fed, r->window, &r->out", "size - r->fed - (size - r->fed > 1 && !r->z->waits), r->window, &r->out"],

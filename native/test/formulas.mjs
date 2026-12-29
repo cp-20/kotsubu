@@ -208,8 +208,14 @@ function* pngCases() {
         yield* [[PAETH, PAETH], [PAETH, PAETH, PAETH], [UP, PAETH], [PAETH, UP], [AVERAGE, AVERAGE], [AVERAGE, PAETH]].map(filters => [type, 8, 1, filters, ""]);
         yield* [PAETH, AVERAGE].map(filter => [type, 8, 0, [filter, filter], ""]);
         yield* pairs([0, 1], [PAETH, AVERAGE]).map(([y, filter]) => [type, 8, y, Array(4).fill(filter), ""]);
-        // One before or behind them, and four that aren't the same
-        yield* [[UP, ...Array(4).fill(PAETH)], Array(5).fill(AVERAGE), [PAETH, PAETH, PAETH, AVERAGE]].map(filters => [type, 8, 1, filters, ""]);
+        // One before or behind them, or a fourth filter that keeps them apart.
+        yield* [[UP, ...Array(4).fill(PAETH)], Array(5).fill(AVERAGE), [PAETH, PAETH, PAETH, UP]].map(filters => [type, 8, 1, filters, ""]);
+        // Each of the four can have either filter. The two uniform cases are above.
+        for (let mask = 1; mask < 15; mask++) {
+            const filters = many(4, i => mask & (1 << i) ? PAETH : AVERAGE);
+            yield* [0, 1].map(y => [type, 8, y, filters, ""]);
+        }
+        yield [type, 8, 1, [PAETH, AVERAGE, PAETH, AVERAGE], "one span"];
     }
     // One or two spans of 16 and the pixel after them. Leave every difference and every byte above independent:
     // the proof must find out from the tests of the code when repeating a pixel or copying the upper row is right.
@@ -306,6 +312,21 @@ export const sameExcept = (free, conditions, value) => And(conditions.toSpliced(
 
 /** The bytes that the file has for a row of finished pixels. They begin with red, pixels in memory with blue. */
 const stored = (pixels, size, step) => many(size, k => pixels[4 * Math.floor(k / step) + (6 - k % step) % 4]);
+
+// The reader refuses these headers before looking for a palette or any rows.
+proof("PNG", [
+    [7, 8, 1, 1, 422], [PALETTE, 16, 1, 1, 422], [GRAY, 3, 1, 1, 422],
+    [RGBA, 8, 0, 1, 422], [RGBA, 8, 1, 0, 422], [RGB, 8, 8193, 1, 413], [RGB, 8, 1, 8193, 413],
+], function* png_rows(execute, type, depth, w, h, status) {
+    const prepare = m => {
+        m.write(PNG_HEADER, pngHeader(w, h, type, depth));
+        return [PNG_HEADER, ...Array(12).fill(0)];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, status];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16]; // all_free() and no allocation
+    }
+});
 
 // Pixels from the header, the palette and the decompressed rows of a file
 proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filters, special, finished = filters.length) {

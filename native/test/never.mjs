@@ -16,6 +16,7 @@ const LARGE = "A macroblock has 2 or 4 blocks in a row.";
 const BYTES = "This is from the C library. It gets whole pixels, and compares single bytes only for others.";
 const LISTS = "This is only here: it brings the lists from our memory to first_kinds() or last_kinds(), and back.";
 const PAIR = "complete_rows waits until there is data and room for both rows of a pair.";
+const FOUR = "four_paeth_rows four_average_rows four_mixed_rows";
 const COLUMN = "A strip has at least one new column.";
 const VECTORS = "The compiler makes a loop with vectors for the last pixels, too, but there are never enough of them.";
 const GROUPS = "Rows with less than one whole group of pixels go another way.";
@@ -37,9 +38,10 @@ export const NEVER = [
     ["decode_rows", "true: (i32.lt_u (i32.sub (i32.load offset=1232 *", PAIR],
     ["decode_rows", "true: (i32.eq (local.get *) (i32.const 7))", PAIR],
     ["decode_four", "false: (i32.load offset=1108 (local.get *))", "Only rows of 8-bit RGB and RGBA go together."],
-    ["four_paeth_rows four_average_rows", "false: (i32.ge_s (local.tee * (i32.load offset=8 (local.get *))) (i32.const -2))", PIXEL],
-    ["four_paeth_rows four_average_rows", "true: (i32.gt_u (local.get *) (local.tee * (select *", "The loop for four pixels at a time only follows when there are four more of them."],
-    ["four_paeth_rows four_average_rows", "true: (i32.lt_s (local.get *) (i32.const 0))", "The place in the first row starts at 0, and only grows."],
+    ["decode_four", "true: (select (i32.load offset=1168 (local.get *)) (i32.const 0) (i32.gt_u (local.get *) (i32.const 4)))", "PNG_DECODE_FOUR in complete_rows proves that the ring has room for four rows when there is enough data."],
+    [FOUR, "false: (i32.ge_s (local.tee * (i32.load offset=8 (local.get *))) (i32.const -2))", PIXEL],
+    [FOUR, "true: (i32.gt_u (local.get *) (local.tee * (select *", "go_down calls next_fours only if x + 16 <= min(x + 64, 4 * width)."],
+    [FOUR, "true: (i32.lt_s (local.get *) (i32.const 0))", "The place in the first row starts at 0, and only grows."],
     ["repeats", "true: (i32.eq * (i32.const 8192))", "Nobody can look at 8192 equal rows here."],
     ["repeats", "true: (i32.ge_u (local.get *) (local.get *))", PIXEL],
     ["finish_clear", "false: (local.get $16)", PAIRS],
@@ -161,23 +163,10 @@ export const NEVER = [
     ["mean_tokens", "true: (i32.le_s (local.get *) (i32.const 0))", "Nobody asks for the means of no blocks."],
 ];
 
-const REFUSED = "A picture with such a header is refused. readers/png.mjs has some.";
 const PICTURES = "This prepares numbers and memory, or looks for the next rows. A few whole pictures go through it here, and thousands in png.c.";
 const SIZES = "This prepares numbers and memory, or looks for the next rows. A few whole pictures go through it here, and thousands in resize.c and shrink.c.";
 const MASKS = "This finds out where the bits of a mask are, before the first row. The files of bmp.c have them at all places.";
 export const TESTED = [
-    ["read_image_header", REFUSED, [
-        "true: (i32.gt_u (local.tee $ (i32.load8_u offset=9 (local.get $))) (i32.const 6))",
-        "true: (i32.eqz (i32.and (local.tee $ (i32.load8_u offset=8 (local.get $))) (i32.load8_u offset=* (local.get $))))",
-        "true: (i32.and (i32.sub (local.get $) (i32.const 1)) (local.get $))",
-        "true: (i32.gt_u (local.tee $ (i32.xor (i32.shr_u (i32.and (i32.xor (local.tee $ (i32.load align=1 * (i32.const 8)))) (i32.const 8192))",
-        "true: (i32.gt_u (local.tee $ (i32.xor (i32.shr_u (i32.and (i32.xor (local.tee $ (i32.load offset=4 * (i32.const 8)))) (i32.const 8192))",
-        "true: (i32.eqz (local.get $))",
-        "true: (i32.eqz (local.get $))",
-    ]],
-    ["png_rows", REFUSED, [
-        "false: (i32.eqz (local.tee $ (call $reader (local.get $) (i32.add (local.get $) (i32.const 160)) (local.get $) (local.*",
-    ]],
     ["plan_image", PICTURES, [
         "true: (i32.load offset=44 (local.get $))",
         "true: (i32.ge_s (i32.mul (local.get $) (local.get $)) (i32.const 12000001))",
