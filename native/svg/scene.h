@@ -29,6 +29,7 @@ typedef struct {
 	Work work;                  /* how much is left of MOST_WORK */
 	int status;                 /* an HTTP status, or 0 while everything goes well */
 	int contexts;               /* whether something can have the paint of what is around it, or -1 */
+	int blends;                 /* whether something can be mixed with what is behind it, or -1 */
 	Kept kept;
 } Scene;
 

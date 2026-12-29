@@ -314,3 +314,25 @@ test("both entries draw SVG files in the same way", async () => {
     assert.deepEqual(await lite.optimize(drawing, { format: "svg" }), await optimize(drawing, { format: "svg" }));
     assert.deepEqual(await lite.metadata(drawing), await metadata(drawing));
 });
+
+test("a shape is mixed with what is behind it, also inside of a frame, but not inside of a clip path", async () => {
+    const shape = '<rect width="20" height="20" fill="#581165" style="mix-blend-mode:color-dodge"/>', behind = '<rect width="20" height="20" fill="#ab2"/>';
+    const at = async (inside, x, y) => {
+        const { data } = await convert(file(behind + inside, 'viewBox="0 0 20 20" width="20" height="20"'), { format: "png" });
+        return [...(await sharp(data).ensureAlpha().raw().toBuffer()).subarray(4 * (20 * y + x)).subarray(0, 4)];
+    };
+    const mixed = [255, 200, 56, 255];
+    assert.deepEqual(await at(shape, 7, 7), mixed);
+    for (const [name, frame] of Object.entries({
+        "whole pixels": `<svg x="2" y="2" width="12" height="12">${shape}</svg>`,
+        "parts of pixels": `<svg x="2.5" y="2.5" width="12" height="12">${shape}</svg>`,
+        "a turned frame": `<g transform="rotate(20 8 8)"><svg x="2" y="2" width="12" height="12">${shape}</svg></g>`,
+        "a symbol": `<symbol id="s">${shape}</symbol><use href="#s" x="2.5" y="2.5" width="12" height="12"/>`,
+        "two frames": `<svg x="2.5" y="2.5" width="12" height="12"><svg x=".2" y=".2" width="11" height="11">${shape}</svg></svg>`,
+    })) assert.deepEqual(await at(frame, 7, 7), mixed, name);
+    // The word is found at any place in the file.
+    for (let n = 1; n <= 17; n++) assert.deepEqual(await at(`<g id="${"m".repeat(n)}"/><svg x="2.5" y="2.5" width="12" height="12">${shape.replace("mix-b", "Mix-B")}</svg>`, 7, 7), mixed, `${n} letters before`);
+    // Half of a pixel at the edge shows what is behind the frame.
+    for (const [i, v] of (await at(`<svg x="2.5" y="2" width="12" height="12">${shape.replace("<rect", '<rect x="-5"')}</svg>`, 2, 7)).entries()) assert(Math.abs(v - [212.5, 193.5, 45, 255][i]) <= 1, `${v} at ${i}`);
+    for (const size of [12, 20]) assert.deepEqual(await at(`<clipPath id="c"><rect width="${size}" height="${size}"/></clipPath><g clip-path="url(#c)">${shape}</g>`, 7, 7), [88, 17, 101, 255], `a clip path of ${size} pixels`);
+});
