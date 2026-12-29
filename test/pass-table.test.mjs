@@ -50,6 +50,7 @@ test("a new table only changes the bounds that don't fit any more", () => {
 test("each file whose loops count has bounds in the table", () => {
     const table = readFileSync("native/test/passes.txt", "utf8").split("\n"), files = ["", "vp8", "complete"].flatMap(folder => readdirSync(join("native", folder)).filter(name => /\.[ch]$/.test(name)).map(name => join(folder, name).replaceAll("\\", "/")));
     const without = files.filter(name => /^\s*(\}\s*)?(LOOP|COUNTS)\(/m.test(readFileSync(join("native", name), "utf8")) && !table.includes(name));
-    // The module that counts takes another way to get memory, and both others are only for the proofs.
-    assert.deepEqual(without, ["grow.c", "zlib-codes.h", "zlib-says.h"]);
+    // The module that counts takes another way to get memory. The two headers are only for proofs.
+    // complete/avif.c belongs to avif.wasm, built separately by complete/avif-link.sh.
+    assert.deepEqual(without, ["grow.c", "zlib-codes.h", "zlib-says.h", "complete/avif.c"]);
 });
