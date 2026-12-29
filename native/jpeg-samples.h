@@ -23,7 +23,7 @@ jpeg_samples_tables(JpegReader *r, const uint8_t *file, size_t size)
 		keeps(COMPONENTS(r) && r->pos <= size && QUANT_SAID(r) && QUANT_WRONG(entered) && NOT_BEGUN(r))
 		lessens(!status, size - r->pos)
 	)
-		status = read_segment(r, &tables);
+		status = read_segment(r, &tables only_proof(, &(size_t) { 0 }));
 	/* The marker for the end can be missing. */
 	if ((status != PICTURE_ENDS && status != FILE_ENDS) || r->components)
 		return status > 0 ? status : 422;
@@ -129,7 +129,7 @@ PROMISE(
 		keeps((status || r->pos <= img->len) && COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
-		if ((status = read_segment(r, img)) == SCAN_STARTS && !(status = next_scan(r, img)))
+		if ((status = read_segment(r, img only_proof(, &(size_t) { 0 }))) == SCAN_STARTS && !(status = next_scan(r, img)))
 			status = read_one_of_scans(r, img);
 	return status == PICTURE_ENDS ? 0 : status > 0 ? status : 422;
 }
@@ -148,7 +148,7 @@ jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, int ycc)
 		keeps(COMPONENTS(r) && r->pos <= size && QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(!status, size - r->pos)
 	)
-		status = read_segment(r, &img);
+		status = read_segment(r, &img only_proof(, &(size_t) { 0 }));
 	if (status != SCAN_STARTS)
 		return status > 0 ? status : 422;
 	if ((status = first_samples(r, &img)))

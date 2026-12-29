@@ -3329,9 +3329,10 @@ read16(const uint8_t *p)
 /* DQT. In promises: the reader has the steps of the file, and refuses no valid segment.
  * Proof: no-tables */
 static int
-read_quantization(JpegReader *r, const uint8_t *data, int n)
+read_quantization(JpegReader *r, const uint8_t *data, int n only_proof(, const uint8_t *payload, int length))
 PROMISE(
 	needs(object(r, sizeof(*r)) && CONTENTS(data, n) && QUANT_TABLES(r))
+	needs(points(payload, data) && length == n)
 	writes(bytes(r->quant, sizeof(r->quant)), r->quant_known, said_dqt)
 	gives(QUANT_TABLES(r) && QUANT_WRONG(before) && ONLY_TABLES(before) && (said_dqt.wrong || (!returned && said_dqt.at == (uint32_t) n)))
 )
@@ -3484,6 +3485,11 @@ PROMISE(
 #define STILL_SEEN(r, was) ((r)->component[0].seen == was((r)->component[0].seen) && (r)->component[1].seen == was((r)->component[1].seen) && \
 	(r)->component[2].seen == was((r)->component[2].seen) && (r)->component[3].seen == was((r)->component[3].seen))
 
+/* Only DQT can replace a table. Only a frame header starts a new list of components. */
+#define SAME_TABLES(was) (said_dqt.known == was(said_dqt.known) && said_dqt.step == was(said_dqt.step) && said_dqt.wrong == was(said_dqt.wrong))
+#define FRAME_MARKER(m) (((m) >= 0xc0 && (m) <= 0xc3) || ((m) >= 0xc9 && (m) <= 0xcb))
+#define SAME_CHANNELS(r, was) ((r)->components == was((r)->components) && ONLY_TABLES(was))
+
 /* A frame in the definition (SOF0, SOF1 or SOF2, with one, three or four components)
  * cannot be refused here. The sample factors and Tq are separate fields. */
 #define FRAME_FIELDS(data, k) ((k) >= (data)[5] || ((data)[7 + 3 * (k)] / 16 >= 1 && (data)[7 + 3 * (k)] / 16 <= 4 && \
@@ -3505,6 +3511,7 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && CONTENTS(data, n) && QUANT_SAID(r))
 	writes(said_dqt; !r->components: FIELDS(r, w, component))
 	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
+	gives(SAME_TABLES(before))
 	gives(returned || FRAME_READ(r, marker, data, n))
 	ACCEPT_FRAME(r, marker, data, n)
 )
@@ -3641,6 +3648,8 @@ PROMISE(
 	needs(at >= 4 && marker == img->src[at - 3] && n + 2 == 256 * img->src[at - 2] + img->src[at - 1] && r->pos == at + n)
 	writes(SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
 	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
+	gives(marker == 0xdb || SAME_TABLES(before))
+	gives(FRAME_MARKER(marker) || SAME_CHANNELS(r, before))
 	gives(marker != 0xdb || said_dqt.wrong || (!returned && said_dqt.at == (uint32_t) n))
 	gives(returned || marker < 0xc0 || marker > 0xc2 || FRAME_READ(r, marker, img->src + at, n))
 	ACCEPT_FRAME(r, marker, img->src + at, n)
@@ -3673,7 +3682,7 @@ PROMISE(
 		read_conditions(r, data, n);
 		return 0;
 	case 0xdb:
-		return read_quantization(r, data, n);
+		return read_quantization(r, data, n only_proof(, img->src + at, n));
 	case 0xdc:
 		return behind && r->scans == 1 && other_height(r, data, n) ? 415 : 0;
 	case 0xdd:
@@ -3695,18 +3704,44 @@ PROMISE(
 /* Instead of a status: what comes next */
 enum { PICTURE_ENDS = -1, SCAN_STARTS = -2, FILE_ENDS = -3 };
 
+/* The length includes its own two bytes. The header of a scan stays for the scan
+ * reader. A table segment has to be read here, including its last byte. */
+#define SEGMENT_BYTES(img, at) (256 * (img)->src[(at) + 2] + (img)->src[(at) + 3] - 2)
+#define WHOLE_SEGMENT(img, at) ((at) <= (img)->len && (img)->len - (at) >= 4 && SEGMENT_BYTES(img, at) >= 0 && \
+	(size_t) SEGMENT_BYTES(img, at) <= (img)->len - (at) - 4)
+/* Save the position returned by the search. The first FF can be fill,
+ * and a table can start any distance behind the header of a scan. */
+#define FOUND_MARKER(img, start, at) ((at) >= (start) && (at) <= (img)->len && NOT_PASSED((img)->src, start, at, (img)->len) && \
+	((at) == (img)->len || ((img)->src[at] == 0xff && ((img)->len - (at) == 1 || ENDS_SCAN((img)->src[(at) + 1])))))
+#define FRAME_HERE(img, at) ((img)->src[(at) + 1] >= 0xc0 && (img)->src[(at) + 1] <= 0xc2)
+#define HEADER_HERE(img, at) ((at) != 0 && WHOLE_SEGMENT(img, at))
+
 /* Read everything up to the next marker, or a whole segment, unless that is the
- * header of a scan. Proof: no-tables */
+ * header of a scan. Proof: no-tables; separate */
 static int
-read_segment(JpegReader *r, const Image *img)
+read_segment(JpegReader *r, const Image *img only_proof(, size_t *found))
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len && QUANT_SAID(r))
-	writes(r->pos, r->behind_scan, SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
+	needs(object(found, sizeof(*found)))
+	writes(*found, r->pos, r->behind_scan, SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
 	gives(COMPONENTS(r) && r->pos <= img->len && r->pos >= before(r->pos) && (returned || r->pos - before(r->pos) >= 2) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
+	gives(before(r->pos) || img->len < 2 || img->src[0] != 0xff || img->src[1] != 0xd8 || (!returned && r->pos == 2))
+	gives(!before(r->pos) ? !*found : FOUND_MARKER(img, before(r->pos), *found))
+	gives((HEADER_HERE(img, *found) && img->src[*found + 1] == 0xdb) || SAME_TABLES(before))
+	gives((HEADER_HERE(img, *found) && FRAME_MARKER(img->src[*found + 1])) || SAME_CHANNELS(r, before))
+	gives(!*found || *found > img->len || img->len - *found < 2 || img->src[*found + 1] != 0xd9 || (returned == PICTURE_ENDS && r->pos == *found))
+	gives(!HEADER_HERE(img, *found) || img->src[*found + 1] != 0xda || (returned == SCAN_STARTS && r->pos == *found))
+	gives(!HEADER_HERE(img, *found) || img->src[*found + 1] == 1 || img->src[*found + 1] == 0xd9 || img->src[*found + 1] == 0xda ||
+		r->pos == *found + 4 + SEGMENT_BYTES(img, *found))
+	gives(!HEADER_HERE(img, *found) || img->src[*found + 1] != 0xdb || said_dqt.wrong || (!returned && said_dqt.at == (uint32_t) SEGMENT_BYTES(img, *found)))
+	gives(!HEADER_HERE(img, *found) || !FRAME_HERE(img, *found) ||
+		(returned ? before(r->components) || !FRAME_FITS(img->src + *found + 4, SEGMENT_BYTES(img, *found)) :
+		FRAME_READ(r, img->src[*found + 1], img->src + *found + 4, SEGMENT_BYTES(img, *found))))
 )
 {
 	const size_t size = img->len;
+	only_proof(*found = 0;)
 	/* The first marker is for the start, and nothing is in front of it. */
 	if (!r->pos) {
 		if (size < 2)
@@ -3716,6 +3751,7 @@ PROMISE(
 	}
 	const size_t from = r->pos;
 	r->pos = skip_scan(img->src, from, size);
+	only_proof(*found = r->pos;)
 	const uint8_t *const p = img->src + r->pos;
 	const size_t left = size - r->pos;
 	if (left < 2)
@@ -3751,6 +3787,7 @@ PROMISE(
 	writes()
 	gives(returned >= -1 && returned < 1 << 16)
 	gives(returned < 0 || (r->pos <= img->len && img->len - r->pos >= 4 && img->len - r->pos - 4 >= (size_t) returned))
+	gives(returned == (WHOLE_SEGMENT(img, r->pos) ? SEGMENT_BYTES(img, r->pos) : -1))
 )
 {
 	if (r->pos > img->len || img->len - r->pos < 4)
@@ -4722,7 +4759,7 @@ PROMISE(
 		keeps(COMPONENTS(r) && r->pos <= img->len && QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
-		status = read_segment(r, img);
+		status = read_segment(r, img only_proof(, &(size_t) { 0 }));
 	if (status != SCAN_STARTS)
 		return status > 0 ? status : 422;
 	if ((status = first_scan(r, img)))
@@ -4819,7 +4856,7 @@ PROMISE(
 }
 
 /* Read the next segment, and the data behind it if that's the header of a scan.
- * Proof: cases FOR_PLANES */
+ * Proof: cases FOR_PLANES; no-tables; separate */
 INLINE int
 read_next(JpegReader *r, Image *img)
 PROMISE(
@@ -4831,7 +4868,7 @@ PROMISE(
 	gives(COMPONENTS(r) && RESULT_STATE(r, img) && QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
-	int status = read_segment(r, img);
+	int status = read_segment(r, img only_proof(, &(size_t) { 0 }));
 	if (status == SCAN_STARTS && !(status = next_scan(r, img)))
 		status = read_scan_data(r, img);
 	return status;

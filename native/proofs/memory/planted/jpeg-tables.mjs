@@ -8,7 +8,24 @@ export default [
     ["a quantization marker is taken for scan data", "jpeg-reader.c", "skip_scan", "(data[pos + 1] & 0xf8) != 0xd0 && data[pos + 1] != 0xff", "(data[pos + 1] & 0xf8) != 0xd0 && data[pos + 1] != 0xff && data[pos + 1] != 0xdb", value],
     ["a restart marker ends the search for a table", "jpeg-reader.c", "skip_scan", "(data[pos + 1] & 0xf8) != 0xd0 && data[pos + 1] != 0xff", "data[pos + 1] != 0xff", gives],
 
-    ["a single table of eight-bit steps is ignored", "jpeg-reader.c", "read_contents", "case 0xdb:\n\t\treturn read_quantization(r, data, n);", "case 0xdb:\n\t\treturn n == 65 ? 0 : read_quantization(r, data, n);", gives],
+    // The position and size of the next segment
+    ["a search for a table begins inside a comment", "jpeg-reader.c", "read_segment", "if (marker == 0xda)\n\t\treturn SCAN_STARTS;", "if (marker == 0xda)\n\t\treturn SCAN_STARTS;\n\tif (marker == 0xfe) {\n\t\tr->pos += 4;\n\t\treturn 0;\n\t}", gives],
+    ["a comment replaces the table for the next scan", "jpeg-reader.c", "read_contents", "case 0xfe:\n\t\treturn 0;", "case 0xfe:\n\t\treturn read_quantization(r, data, n only_proof(, img->src + at, n));", gives],
+    ["a comment starts a frame of its own", "jpeg-reader.c", "read_contents", "case 0xfe:\n\t\treturn 0;", "case 0xfe:\n\t\treturn read_frame_header(r, 0xc0, data, n);", gives],
+    ["the table program forgets the tables in front of the frame", "jpeg-reader.c", "read_frame_header", "jpeg_says_frame();\n\tread_factors(r);", "jpeg_says_file();\n\tread_factors(r);", gives],
+    ["a table behind fill bytes is ignored", "jpeg-reader.c", "read_segment", "return read_contents(r, marker, img, at, n, behind);", "return marker == 0xdb && at > from + 4 ? 0 : read_contents(r, marker, img, at, n, behind);", gives],
+    ["the search begins a byte behind the first possible table", "jpeg-reader.c", "read_segment", "r->pos = skip_scan(img->src, from, size);", "r->pos = skip_scan(img->src, from + (from < size), size);", gives],
+    ["a scan starts without loading the frame selectors", "jpeg-reader.c", "read_segment", "return read_contents(r, marker, img, at, n, behind);", "return marker == 0xc2 ? 0 : read_contents(r, marker, img, at, n, behind);", gives],
+    ["the first segment starts past the SOI marker", "jpeg-reader.c", "read_segment", "r->pos = 2;\n\t\treturn img->src[0]", "r->pos = 2 + (size > 2);\n\t\treturn img->src[0]", gives],
+    ["the picture is refused at its end marker", "jpeg-reader.c", "read_segment", "if (marker == 0xd9)\n\t\treturn PICTURE_ENDS;", "if (marker == 0xd9)\n\t\treturn 422;", gives],
+    ["a complete table is skipped before examining its contents", "jpeg-reader.c", "read_segment", "return read_contents(r, marker, img, at, n, behind);", "return marker == 0xdb && n == 65 ? 0 : read_contents(r, marker, img, at, n, behind);", gives],
+    ["the scan reader starts behind its own header", "jpeg-reader.c", "read_segment", "if (marker == 0xda)\n\t\treturn SCAN_STARTS;", "if (marker == 0xda) {\n\t\tr->pos += 4;\n\t\treturn SCAN_STARTS;\n\t}", gives],
+    ["a table of steps is passed off as a comment", "jpeg-reader.c", "read_segment", "return read_contents(r, marker, img, at, n, behind);", "return read_contents(r, marker == 0xdb ? 0xfe : marker, img, at, n, behind);", calls("read_contents")],
+    ["a table segment loses its last byte", "jpeg-reader.c", "read_segment", "return read_contents(r, marker, img, at, n, behind);", "return read_contents(r, marker, img, at, n - (marker == 0xdb && n), behind);", calls("read_contents")],
+    ["a scan header ends before its precision byte", "jpeg-reader.c", "segment_size", "(size_t) n <= img->len - r->pos - 4 ? n : -1;", "(size_t) n <= img->len - r->pos - 4 ? n - (n > 0) : -1;", gives],
+    ["a table takes the last length byte as its number", "jpeg-reader.c", "read_contents", "return read_quantization(r, data, n only_proof", "return read_quantization(r, data - 1, n only_proof", calls("read_quantization")],
+    ["a table loses its last step on the way to the reader", "jpeg-reader.c", "read_contents", "return read_quantization(r, data, n only_proof", "return read_quantization(r, data, n - (n > 0) only_proof", calls("read_quantization")],
+    ["a single table of eight-bit steps is ignored", "jpeg-reader.c", "read_contents", "case 0xdb:\n\t\treturn read_quantization(r, data, n only_proof(, img->src + at, n));", "case 0xdb:\n\t\treturn n == 65 ? 0 : read_quantization(r, data, n only_proof(, img->src + at, n));", gives],
 
     // The table and the scan header
     ["a frame refuses an allowed fourth table", "jpeg-reader.c", "read_frame_header", "c->v > 4 || c->table > 3)", "c->v > 4 || c->table > 2)", gives],
