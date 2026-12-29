@@ -197,7 +197,7 @@ open_drawing(Drawing *g, char *text, size_t length, int x, int y, int needed)
 	free(source);
 	if (!status && needed != DRAW_VECTOR) {
 		Sheet sheet = { 0 };
-		Scene s = { .document = &d, .sheet = &sheet, .busy = calloc(d.count, 1), .work = MOST_WORK, .contexts = -1 };
+		Scene s = { .document = &d, .sheet = &sheet, .busy = calloc(d.count, 1), .work = MOST_WORK, .contexts = -1, .blends = -1 };
 		g->status = 413;
 		if (open_sheet(&sheet, &d) && s.busy)
 			draw_root(&s, g, x, y, needed);

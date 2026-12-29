@@ -1,7 +1,7 @@
 // JPEG files byte by byte (ITU-T T.81), also those that no encoder writes
-import { chance, many } from "../sources.mjs";
+import { chanceFor, many } from "../sources.mjs";
 
-export const random = chance(1992);
+export const random = chanceFor(1992);
 const { some, one, between, often, noise } = random;
 
 // Figure A.6: the levels of a square in the order of a file. Every second diagonal goes up.

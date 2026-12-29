@@ -55,14 +55,20 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
             const { data } = this.convert(old.file, old.options);
             if (!Buffer.from(data).equals(old.data)) throw new Error(`conversion ${old.turn} gives other bytes after others: ${data.length} instead of ${old.data.length}, with ${JSON.stringify(old.options)} for ${Buffer.from(old.file).toString("base64").slice(0, 2000)}`);
         },
+        /** The bytes that a new instance gives */
+        async first(file, options = {}) {
+            const { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = options, { status, data } = convert(await start(), file, "", { format, quality, width, height, careful, ways: chosen(options) });
+            if (status) throw new Error(`status ${status} in a new instance`);
+            return data;
+        },
         /** Whether all conversions since the last call have the bytes that a new instance gives. repeat() only compares one that came after others with
          *  another one like that, so it cannot see what is wrong in all of them but the first. */
         async fresh() {
             for (const { file, options, data, turn } of own ?? []) {
-                const { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = options, first = convert(await start(), file, "", { format, quality, width, height, careful, ways: chosen(options) });
-                if (first.status || !Buffer.from(first.data).equals(data)) {
+                const first = await this.first(file, options);
+                if (!Buffer.from(first).equals(data)) {
                     own = [];
-                    throw new Error(`conversion ${turn} gives other bytes than in a new instance: ${data.length} instead of ${first.data?.length}, with ${JSON.stringify(options)} for ${Buffer.from(file).toString("base64").slice(0, 4000)}`);
+                    throw new Error(`conversion ${turn} gives other bytes than in a new instance: ${data.length} instead of ${first.length}, with ${JSON.stringify(options)} for ${Buffer.from(file).toString("base64").slice(0, 4000)}`);
                 }
             }
             own = [];

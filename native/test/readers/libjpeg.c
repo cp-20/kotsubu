@@ -159,7 +159,8 @@ samples_of(const uint8_t *file, int length)
 /* ---- Writing ---- */
 
 /* A file from samples with 16 bits, or NULL. `count` components have a space of libjpeg, and pairs of sampling factors.
- * Each scan has nine numbers: how many components, four of them, and Ss, Se, Ah and Al. The file starts with its length. */
+ * Each scan has nine numbers: how many components, four of them, and Ss, Se, Ah and Al. `optimize`: 1 for the best Huffman
+ * codes, and 2 for arithmetic coding with conditions that aren't the usual ones. The file starts with its length. */
 EMSCRIPTEN_KEEPALIVE uint8_t *
 file_of(const uint16_t *samples, int w, int h, int count, int bits, int space, int quality, const uint8_t *factors, int restart, int optimize,
 	const uint8_t *scans, int scan_count)
@@ -188,7 +189,13 @@ file_of(const uint16_t *samples, int w, int h, int count, int bits, int space, i
 			c.comp_info[i].v_samp_factor = factors[2 * i + 1];
 		}
 		c.restart_interval = restart;
-		c.optimize_coding = optimize || bits == 12;
+		c.optimize_coding = optimize == 1 || bits == 12;
+		c.arith_code = optimize == 2;
+		for (int i = 0; c.arith_code && i < NUM_ARITH_TBLS; i++) {
+			c.arith_dc_L[i] = i & 1;
+			c.arith_dc_U[i] = 1 + i % 5;
+			c.arith_ac_K[i] = 5 + 3 * (i & 3);
+		}
 		for (int i = 0; i < scan_count; i++, scans += 9)
 			script[i] = (jpeg_scan_info) { scans[0], { scans[1], scans[2], scans[3], scans[4] }, scans[5], scans[6], scans[7], scans[8] };
 		if (scan_count) {

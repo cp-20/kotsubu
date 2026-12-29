@@ -36,8 +36,8 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **JPEG** has new steps for each quality. At quality 50 and a width of 360 pixels, photos are
   11 % smaller, and at 90 about 6 %. Drawings are 4 % larger at 80, and look better.
 - **Lossy WebP** files look better at the same number, although most are smaller: at quality 80,
-  photos score 1.7 to 3.5 points higher in SSIMULACRA2 (medians). Single files can be much
-  larger, by 74 % in the worst case that we found, at quality 90 and a width of 1000 pixels. It
+  photos score 1.0 to 2.6 points higher in SSIMULACRA2, with 9 to 13 % fewer bytes (medians). Single files
+  can be much larger, by 74 % in the worst case that we found, at quality 90 and a width of 1000 pixels. It
   scored higher, too.
 - **Recordings of screens** keep [our limits for losses](docs/correctness.md#a-correct-result) better. We
   checked up to 12 screens of each of the 30 public GIF recordings that both versions convert to a width of 360
@@ -59,6 +59,10 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **Thin colored lines and letters** keep their brightness in lossy WebP and JPEG files. A few
   files get much smaller by this at the same quality by SSIMULACRA2, and most hardly change:
   screenshots as WebP need about 2 % fewer bytes on average, and half of them less than about 1 %.
+- **JPEG files made from JPEG files** of the same size keep one color for 2 × 2 pixels if the
+  source has no more, also from quality 90 on. At quality 90, 74 public photos take 10 % fewer
+  bytes in all, and 69 of them look closer to the source by SSIMULACRA2. `colors: "fine"` still
+  writes the color of each pixel.
 - **Small JPEG files** have a single scan. At quality 80, this makes them 9 to 11 % smaller at
   32 × 32 pixels and 4 to 6 % at 64 × 64.
 - **JPEG files without any color** become grayscale files if that is shorter. Some programs treat
@@ -107,6 +111,8 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **TIFF:** wrong colors in files whose colors are multiplied by their opacity, with inks or
   L\*a\*b\* colors, with declared ranges of samples, or with color maps of 16 bits. Tiles of the old
   JPEG kind that are wider than the picture could be distorted.
+- **Damaged TIFF files with fax data** could show other rows, depending on the picture that the same
+  instance had converted before.
 - **SVG:** text with a `textLength` next to `dx` or `dy`, text spans with opacity, units in
   transforms, and gradients whose stops are extremely close.
 - **Color profiles:** if a JPEG file has one between its scans and another one behind the last,

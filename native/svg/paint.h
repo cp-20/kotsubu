@@ -253,6 +253,10 @@ PROMISE(needs(CANVAS(c) && CANVAS(top) && alpha <= 255) writes(CANVAS_STATE(c)))
  * one, nothing is left. */
 void clip_canvas(Canvas *c, const Canvas *shape)
 PROMISE(needs(CANVAS(c) && CANVAS(shape)) writes(CANVAS_STATE(c)));
+/* Change pixels into those of another canvas, as far as the alpha of `shape`
+ * says. Nothing changes outside of these two. */
+void replace_canvas(Canvas *c, const Canvas *other, const Canvas *shape)
+PROMISE(needs(CANVAS(c) && CANVAS(other) && CANVAS(shape)) writes(CANVAS_STATE(c)));
 
 /* Values between sRGB and linear RGB: from 0 to 1 in equal steps, and for all
  * bytes. They are computed when they are needed first. */

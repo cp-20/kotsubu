@@ -4,9 +4,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chance, many } from "./sources.mjs";
+import { chanceFor, many } from "./sources.mjs";
 
-const { some, one } = chance(41), build = new URL("../../../build/", import.meta.url).pathname;
+const { some, one } = chanceFor(41), build = new URL("../../../build/", import.meta.url).pathname;
 
 // Codes that are in the table, now and then with one that isn't. The width grows as in a reader.
 function codes(bits, count) {

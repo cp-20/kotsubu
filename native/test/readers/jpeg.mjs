@@ -326,12 +326,12 @@ async function testLosslessArithmetic() {
 
 async function testMetadata() {
     const plain = Array(3).fill([1, 1]), file = fixedFile(fixedPicture(plain), 0, together), scans = fixedFile(fixedPicture(plain), 0, apart(3));
-    const [profile, another] = await each(["srgb", "p3"], async name => {
+    const [profile, another] = await each(["p3", "srgb"], async name => {
         const png = await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).withIccProfile(name).png().toBuffer();
         return (await sharp(png).metadata()).icc;
     });
     const part = (...options) => icc(profile, ...options), xmp = segment(0xe1, "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>");
-    // The file, its orientation, and its profile
+    // The file, its orientation, and its profile. A result never keeps the other one, which is sRGB, but the first one has to win before that.
     const cases = [
         ...many(20, i => [exif(i >> 1, { big: i % 2 }), i >> 1 >= 1 && i >> 1 <= 8 ? i >> 1 : 1]),
         [bytes(xmp, exif(6)), 6],

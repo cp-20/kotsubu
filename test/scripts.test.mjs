@@ -1,4 +1,4 @@
-// Does CI run every script below native/? If nothing starts one, nobody notices when it stops working.
+// Do the workflows run every script below native/? If nothing starts one, nobody notices when it stops working.
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { dirname, join, matchesGlob } from "node:path/posix";
@@ -25,9 +25,9 @@ function namesIn(file) {
     return text.match(/[\w.*{},/-]+\.(?:mjs|sh)\b/g) ?? [];
 }
 
-/** All of these scripts that the workflows start, directly or not, and what starts them */
-function reached(all) {
-    const found = new Map(globSync(".github/**/*.yml", { cwd: root }).map(file => [file, null]));
+/** All of these scripts that these workflows start, directly or not, and what starts them */
+function reached(all, workflows = ".github/**/*.yml") {
+    const found = new Map(globSync(workflows, { cwd: root }).map(file => [file, null]));
     for (const [file] of found) for (const name of namesIn(file)) { // It grows meanwhile.
         // Names belong to the directory of the file, to the root, or to native/, where native/complete/env.sh goes.
         for (const folder of [dirname(file), ".", "native"]) {
@@ -38,8 +38,14 @@ function reached(all) {
     return found;
 }
 
-test("CI runs every script below native/", () => {
+test("the workflows run every script below native/", () => {
     // One more that no file names, to see that the search notices it. Its name in one piece would count here.
     const nobody = ["native/test/nobody", "mjs"].join("."), all = [...globSync("{native,scripts,test,bench}/**/*.{mjs,sh}", { cwd: root }), nobody], found = reached(all);
     assert.deepEqual(all.filter(file => file.startsWith("native/") && !found.has(file)).sort(), [nobody]);
+});
+
+test("no merge and no release waits for the proofs about memory", () => {
+    const all = globSync("{native,scripts,test,bench}/**/*.{mjs,sh}", { cwd: root }), isProof = file => /^native\/proofs\/memory\/(?:prove|planted|lean)\.mjs$/.test(file), started = workflows => [...reached(all, workflows).keys()].filter(isProof);
+    assert.equal(started(".github/workflows/proofs.yml").length, 3);
+    assert.deepEqual(started(".github/{actions/**,workflows/{ci,build,release}}*.yml"), []);
 });

@@ -32,6 +32,7 @@ typedef struct {
 	int poor;                  /* new rows with nearly all chunks, one after the other */
 	int pause, longer;         /* so many new rows without comparing, and how long the last pause was */
 	int same;                  /* the last comparison was with the whole row above, and found no difference */
+	int held;                  /* the source row behind the one that `last` is a copy of, or -1 if there is none */
 	uint8_t *copies;           /* room for the copy of the last source row, and this many bytes more */
 	int spare;
 	uint8_t *last;             /* the copy */
@@ -46,7 +47,7 @@ typedef struct {
 /* and what changes */
 #define REPEATS_CURRENT(r) ((r)->current == 0 || (r)->current == 1)
 #define REPEATS_NUMBERS(r) (REPEATS_CURRENT(r) && (r)->next >= 0 && (r)->next <= MOST_SAMPLES && (r)->used >= -1 && (r)->used <= (r)->chunks && \
-	(r)->poor >= 0 && (r)->poor <= MOST_SAMPLES && (r)->pause >= 0 && (r)->pause <= 64 && (r)->longer >= 0 && (r)->longer <= 64)
+	(r)->held >= -1 && (r)->held <= MOST_SAMPLES && (r)->poor >= 0 && (r)->poor <= MOST_SAMPLES && (r)->pause >= 0 && (r)->pause <= 64 && (r)->longer >= 0 && (r)->longer <= 64)
 #define REPEATS_STATE(r) (REPEATS_NUMBERS(r) && within((r)->copies, (r)->last, (r)->copies + (r)->spare))
 #define REPEATS(r) (object(r, sizeof(RowRepeats)) && REPEATS_SIZES(r) && REPEATS_BLOCKS(r) && REPEATS_STATE(r))
 
@@ -54,12 +55,12 @@ static inline void
 repeats_restart(RowRepeats *r)
 PROMISE(
 	needs(object(r, sizeof(RowRepeats)) && REPEATS_SIZES(r) && REPEATS_CURRENT(r) && object(r->all[0], 3 * r->chunks))
-	writes(r->next, r->totals[0], r->totals[1], r->poor, r->pause, r->longer, r->same, r->used, whole(r->all[0]))
+	writes(r->next, r->totals[0], r->totals[1], r->poor, r->pause, r->longer, r->same, r->held, r->used, whole(r->all[0]))
 	gives(REPEATS_NUMBERS(r) && r->next == 0 && r->poor == 0)
 )
 {
 	r->next = r->totals[0] = r->totals[1] = r->poor = r->pause = r->longer = r->same = 0;
-	r->used = -1;
+	r->used = r->held = -1;
 	memset(r->all[0], 0, 3 * r->chunks);
 }
 
@@ -169,11 +170,13 @@ PROMISE(
 	r->same = 0;
 	if (r->pause || (!stride && y > from))
 		return;
-	/* Nothing is above the first row. */
+	/* `last` only counts if it is a copy of the row above. Otherwise it can have anything, also rows of the picture before, and
+	 * everything is different. Nothing is above the first row. */
+	const int known = y > from || r->held == y;
 	only_proof(is_offset(y - from, stride, (y - from) * stride); stays_there(y - from); stays_there(end - from - 1); (void) product(1, stride); (void) product(n > 1 ? n - 2 : 0, stride);)
 	only_proof((void) rows_offset(y - from, n, end - from, stride); adds_up(1, n > 1 ? n - 2 : 0, n > 1 ? n - 1 : 1, stride);)
-	const uint8_t *const row = rows + (y - from) * stride, *const above = !y ? row : y == from ? r->last : row - stride;
-	only_proof(const uint8_t *const picture = y && y == from ? NULL : rows; const size_t bytes = BEFORE_LAST(stride, end - from) + 4 * r->w;)
+	const uint8_t *const row = rows + (y - from) * stride, *const above = !known ? row : y == from ? r->last : row - stride;
+	only_proof(const uint8_t *const picture = known && y == from ? NULL : rows; const size_t bytes = BEFORE_LAST(stride, end - from) + 4 * r->w;)
 	uint8_t *const one = r->all[0], *const other = r->all[1], *const own = r->own;
 	int same = 1;
 	for (int i = 0; i < r->chunks; i++)
@@ -182,13 +185,13 @@ PROMISE(
 		/* The last chunk can have columns of the one before it. */
 		const int at = size * i < most ? size * i : most;
 		if (y > start) {
-			if (!own[i] && chunk_differs(above + at, row + at, stride, n only_proof(, picture, bytes)))
+			if (!own[i] && (!known || chunk_differs(above + at, row + at, stride, n only_proof(, picture, bytes))))
 				one[i] = other[i] = own[i] = 1;
 			same &= !own[i];
 		}
 		else {
 			own[i] = n > 1 && chunk_differs(row + at, row + at + stride, stride, n - 1 only_proof(, rows, bytes));
-			const int differs = own[i] || (one[i] && other[i]) || chunk_differs(above + at, row + at, stride, 1 only_proof(, picture, bytes));
+			const int differs = own[i] || (one[i] && other[i]) || !known || chunk_differs(above + at, row + at, stride, 1 only_proof(, picture, bytes));
 			one[i] |= differs;
 			other[i] |= differs;
 			same &= !differs;
@@ -197,17 +200,22 @@ PROMISE(
 	r->same = same;
 }
 
-/* Keep the last source row of a group for the next one. A pause that goes on then can only end in the middle of the next
+/* Keep the last source row of a group for the next one, which begins with row `next`. If all rows from `from` on are the `same` as
+ * the one above them, its copy is also one of them. A pause that goes on then can only end in the middle of the next
  * group, and there the row above is part of the group. */
 static inline void
-repeats_keep(RowRepeats *r, const uint8_t *row)
+repeats_keep(RowRepeats *r, const uint8_t *row, int from, int next, int same)
 PROMISE(
-	needs(REPEATS(r) && object(row, 4 * r->w))
-	writes(pointer(r->last), whole(r->copies))
+	needs(REPEATS(r) && object(row, 4 * r->w) && from >= 0 && next > from && next <= MOST_SAMPLES)
+	writes(pointer(r->last), r->held, whole(r->copies))
 	gives(within(r->copies, r->last, r->copies + r->spare))
 )
 {
 	if (r->pause)
+		return;
+	const int there = same && r->held == from;
+	r->held = next;
+	if (there)
 		return;
 	/* Processors take longer to read and write at places that are nearly a multiple of a page apart. So stay half a page away. */
 	const int away = ((uintptr_t) row + REPEATS_PAGE / 2 - (uintptr_t) r->copies) & (REPEATS_PAGE - 1);

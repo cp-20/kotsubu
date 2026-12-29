@@ -615,6 +615,8 @@ check(int round)
 	const int fine = some(4);
 	if (fine)
 		t.step = some(6);
+	if (some(2))
+		vp8_tune_photo(&t);
 	t.parts = some(3) ? 0 : 1 << some(4);
 	/* Large pictures are coded in several runs. */
 	if (some(2))

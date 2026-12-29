@@ -88,6 +88,8 @@ const tested = {
     'svg/outline.c': 'place_of outline_bounds',
     'svg/path.c': 'read_point',
     'svg/values.c': 'usual_digits values_of read_items read_number',
+    // test/svg.test.mjs has the word at all places of 16 bytes.
+    'svg/draw.c': 'is_mentioned',
   }],
   tiff: ['The pixels that were written with libtiff', {
     'tiff-lzw.c': 'put_string read_batches',

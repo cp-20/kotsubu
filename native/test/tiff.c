@@ -997,6 +997,13 @@ check_old_jpeg(void)
 		o.tile_w = 16 * (1 + some(some(2) ? 3 : 14));
 		o.tile_h = 16 * (1 + some(4));
 		o.restart = some(2) ? 0 : 1 + some(20);
+		if (!some(3))
+			o.w = o.tile_w;
+		/* Tiles that are as wide as the picture become one scan. The markers inside of a tile
+		 * and those between them have to be in the same distance then. */
+		const int blocks = o.tile_w / (8 * o.across) * (o.tile_h / (8 * o.down));
+		while (o.w == o.tile_w && o.h > o.tile_h && o.restart && o.restart < blocks && blocks % o.restart)
+			o.restart--;
 	}
 	else if (o.way != OLD_STRIP && some(3))
 		o.strip_h = 8 * o.down * (1 + some(6));
@@ -1025,7 +1032,8 @@ check_old_jpeg(void)
 		}
 		sum /= 4. * o.w * o.h;
 		old_files++;
-		if (sum > 1.5 || most > (o.samples == 1 ? 1 : 40))
+		/* The last row of a tile that ends below the picture has some color of what is there. */
+		if (sum > 1.5 || most > (o.samples == 1 ? 1 : o.tile_w ? 60 : 40))
 			fail("%.2f, up to %d away for this %s", sum, most, name);
 	}
 	free(here.pixels);

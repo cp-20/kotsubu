@@ -6,7 +6,8 @@
 // run again. These results are in build/native/planted/.
 //     node native/proofs/memory/planted.mjs [--lean | --compiled] [--shard 1/4] [--jobs N] [--also FOLDER] [WORDS...]
 //     node native/proofs/memory/planted.mjs --places
-// --lean takes the mistakes in the programs, which need Lean, --compiled those for prove.sh, which needs Emscripten, and otherwise it takes all the others. WORDS chooses those that have one of them in
+// --lean takes the mistakes in the programs, which need Lean, --compiled those for prove.sh, which needs Emscripten, and otherwise it takes all the others. With --compiled --random, random
+// numbers have to notice them, without any proof. WORDS chooses those that have one of them in
 // their description, file or function. For the compiled code, the list also says which input of a proof has to refuse the mistake, and only that one runs. --places only looks whether each mistake still has its place in the code, which takes no time.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -40,8 +41,8 @@ import webpReaders from "./planted/webp-readers.mjs";
 import writers from "./planted/writers.mjs";
 
 const native = resolve(import.meta.dirname, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native"));
-const { values: { lean, compiled, places, shard, jobs, also }, positionals: words } = parseArgs({ allowPositionals: true, options: {
-    lean: { type: "boolean" }, compiled: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
+const { values: { lean, compiled, random, places, shard, jobs, also }, positionals: words } = parseArgs({ allowPositionals: true, options: {
+    lean: { type: "boolean" }, compiled: { type: "boolean" }, random: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
 const inCode = [...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...pixels, ...webpReaders, ...tiff, ...requests], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...pngPrograms, ...gifPrograms, ...framePrograms], known = join(build, "planted");
@@ -138,8 +139,8 @@ async function results(folder, inputs, mistake) {
 async function proven(folder, names, mistake, env = {}) {
     const own = join(folder, "build/native"), before = join(build, "proven"), [, , name, , , reason] = mistake ?? [];
     if (mistake && existsSync(before)) cpSync(before, join(own, "proven"), { recursive: true });
-    const { good, text } = await run("bash", [join(folder, "native/test/prove.sh"), ...names], { env: { ...process.env, BUILD_DIR: mistake ? own : build, KERNELS: "", ...env } });
-    const reasons = mistake && text.split("\n").filter(line => line.startsWith(name) && "(:".includes(line[name.length]) && line.includes(reason)).slice(0, 3).map(line => line.slice(0, 300)).join("\n");
+    const { good, text } = await run("bash", [join(folder, "native/test/prove.sh"), ...random ? ["random"] : [], ...names], { env: { ...process.env, BUILD_DIR: mistake ? own : build, KERNELS: "", ...env } });
+    const reasons = mistake && text.split("\n").filter(line => line.startsWith(name) && "(:".includes(line[name.length]) && (random ? !line.includes("it took more than") : line.includes(reason))).slice(0, 3).map(line => line.slice(0, 300)).join("\n");
     return { accepted: good, reasons: good ? undefined : reasons || undefined, text };
 }
 

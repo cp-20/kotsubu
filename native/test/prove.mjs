@@ -605,7 +605,7 @@ function checkNear(near, machine, known) {
  * its formula or its largest error */
 function checkExamples(claims, values) {
     const exact = claims.filter(([, result]) => !(result instanceof Near)).map(([i, result, formula]) => [i, result.eq(formula)]);
-    if (!isMet(And(exact.map(([, claim]) => claim)), values)) throw new Refused(`result ${exact.find(([, claim]) => !isMet(claim, values))[0]} is not what the solver says`);
+    if (!isMet(And(exact.map(([, claim]) => claim)), values)) throw new Refused(`result ${exact.find(([, claim]) => !isMet(claim, values))[0]} is not what its formula says for ${[...values].slice(0, 40).map(([x, value]) => `${x.name} = ${value.value}`).join(", ")}`);
     const near = claims.filter(([, result]) => result instanceof Near).map(([i, result, most]) => [i, result, most, result.terms()]);
     const found = numbers(near.flatMap(([, , , terms]) => terms), values);
     let at = 0;
@@ -634,6 +634,31 @@ function follow(module, name, f, values) {
     }
     for (const _ of f(execute, ...values)); // The formulas prepare the next run.
     return machines;
+}
+
+/** Only compare results with their formulas for `count` random inputs on each way, without any proof. replay.mjs then compares the
+ * formulas with the compiled function. Returns how many comparisons there were, and the machines after all runs. */
+function sample(module, name, f, values, count) {
+    const machines = [];
+    let compared = 0, way = 0;
+    function* execute(prepare) {
+        for (const machine of run(module, name, prepare, decisions => new Recorder(module, decisions))) {
+            if (values.part && way++ % values.part[1] !== values.part[0]) continue;
+            if (machine.returned !== null) machine.returned = term(machine.returned, 32);
+            machine.claims = [];
+            rehearse(machine, count);
+            machines.push(machine);
+            yield machine;
+        }
+    }
+    for (const [result, formula] of statements(f(execute, ...values))) {
+        // What a formula says before the first run is only about its own numbers.
+        machines.at(-1)?.claims.push([compared, result, result instanceof Near ? result.error : formula]);
+        compared++;
+    }
+    for (const { claims, rehearsals } of machines) for (const { values } of rehearsals) if (claims.length) checkExamples(claims, values);
+    if (!machines.some(machine => machine.rehearsals.length)) throw new Refused("nothing was executed");
+    return { compared, machines };
 }
 
 /** Returns the statements, and the machines after all runs. */
@@ -766,13 +791,13 @@ export function moduleOf(subject) {
 
 /** One proof in a thread of its own: either why it's refused, or how many results there are, its time in seconds, the runs
  * for replay.mjs, the ways that it has seen, and the functions that it has looked at. For the kind "ways", it's only the
- * ways. file: where the formulas of this proof are, and nothing else (see slices.mjs). */
+ * ways, and for "sample" only the results and the runs, with other numbers for each SEED. file: where the formulas of this proof are, and nothing else (see slices.mjs). */
 export async function work({ kind, file, title }, folder) {
     useDirectory(folder);
     const { PROOFS, FAULTS } = await import(file), found = (FAULTS ?? PROOFS).filter(x => x.title === title);
     if (found.length !== 1) throw new Error(`${file} has ${found.length} proofs with the name ${title}`);
     const [{ subject, name, f, values, limits = false }] = found;
-    random.seed(title);
+    random.seed(kind === "sample" ? `${title} ${process.env.SEED ?? 1}` : title);
     forget();
     keepLimits(limits);
     const module = moduleOf(subject), start = process.threadCpuUsage();
@@ -781,6 +806,10 @@ export async function work({ kind, file, title }, folder) {
         // Nothing leads to a way without an example.
         const waysIn = machines => waysOf(subject, machines.filter(machine => machine.rehearsals.length));
         if (kind === "ways") return { ways: waysIn(follow(module, name, f, values)) };
+        if (kind === "sample") {
+            const { compared, machines } = sample(module, name, f, values, Number(process.env.COUNT ?? 4)), { user, system } = process.threadCpuUsage(start);
+            return { results: compared, seconds: (user + system) / 1e6, runs: machines.flatMap(machine => recorded(machine, subject)) };
+        }
         const { proof, groups } = prove(module, name, f, values), machines = groups.flat(), runs = machines.flatMap(machine => recorded(machine, subject));
         checkWrites(f, values, groups);
         const { user, system } = process.threadCpuUsage(start);

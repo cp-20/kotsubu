@@ -333,10 +333,12 @@ export function turned(screen, w, h, orientation) {
     });
 }
 
-// Which profiles a result can keep (fitsProfile in Spec/Files.lean)
+// The profile that sharp gives to each file with an orientation. It says the same as sRGB.
+const srgb = await profileOf(await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).withMetadata().png().toBuffer());
+// Which profiles a result can keep (fitsProfile in Spec/Files.lean). Of those that aren't needed, no other one than that of sharp is in files for this.
 export const usable = profile => {
     const p = Buffer.from(profile ?? []);
-    return p.length >= 132 && p.length <= 2 ** 18 && p.readUInt32BE() === p.length && p.toString("latin1", 16, 20) === "RGB " &&
+    return !p.equals(srgb) && p.length >= 132 && p.length <= 2 ** 18 && p.readUInt32BE() === p.length && p.toString("latin1", 16, 20) === "RGB " &&
         p.toString("latin1", 36, 40) === "acsp" && 132 + 12 * p.readUInt32BE(128) <= p.length && (p[8] < 4 || p.length % 4 === 0) ? p : null;
 };
 

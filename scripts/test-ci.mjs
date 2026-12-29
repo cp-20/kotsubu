@@ -1,6 +1,6 @@
 // Check HEAD before pushing. Each job gets a fresh checkout, HOME and
 // toolchain. Only the build and the pictures pass between jobs, as in CI.
-// node scripts/test-ci.mjs [--archive built.tar.zst] [package|codecs|simd|formats-1|module|memory-1|planted-1|planted-programs|planted-compiled|...|all]
+// node scripts/test-ci.mjs [--archive built.tar.zst] [package|codecs|simd|formats-1|module|...|all] or, for proofs.yml, [compiled|definitions|memory-1|planted-1|planted-programs|planted-compiled|...|proofs]
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,13 +27,17 @@ const jobs = {
 };
 for (const part of parts) jobs[fileJob(part)] = [part === "codecs" ? "emscripten" : "emscripten lean", "bash scripts/ci-files.sh " + part];
 jobs.module = ["emscripten lean", "bash scripts/ci-files.sh module"];
+const tests = Object.keys(jobs);
+jobs.compiled = ["emscripten lean", "bash scripts/test-native.sh proofs"];
+jobs.definitions = ["lean", "(cd native/proofs && lake build)"];
 for (let i = 1; i <= 8; i++) jobs["memory-" + i] = ["cbmc z3", "bash scripts/test-memory.sh --shard " + i + "/8"];
 for (let i = 1; i <= 3; i++) jobs["planted-" + i] = ["cbmc z3", "bash scripts/test-planted.sh " + i + "/3"];
 jobs["planted-programs"] = ["cbmc lean", "bash scripts/test-planted.sh programs"];
 jobs["planted-compiled"] = ["emscripten z3", "bash scripts/test-planted.sh compiled"];
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { archive: { type: "string" } } });
-const names = new Set(!positionals.length ? ["package"] : positionals.length === 1 && positionals[0] === "all" ? Object.keys(jobs) : positionals);
+const groups = { all: tests, proofs: Object.keys(jobs).filter(name => !tests.includes(name)) };
+const names = new Set((positionals.length ? positionals : ["package"]).flatMap(name => groups[name] ?? name));
 for (const name of names) if (!Object.hasOwn(jobs, name)) throw new Error("Unknown job: " + name);
 if (names.has("module")) for (const part of parts) names.add(fileJob(part));
 const root = resolve(import.meta.dirname, "..");
