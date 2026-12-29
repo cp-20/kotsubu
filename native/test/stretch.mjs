@@ -4,10 +4,11 @@
 import sharp from "sharp";
 import { chunk, flatMovie, riff } from "../../test/inputs.mjs";
 import { addNoise, source } from "../../test/memory-cases.mjs";
+import { profileWith, withProfile } from "../../test/properties/profiles.mjs";
 import { gifFile, many, pngFile } from "./readers/sources.mjs";
 
 // The largest values, see geometry.h
-const MOST_PIXELS = 6000000, MOST_SIDE = 16383, MOST_FRAMES = 1000, MOST_BYTES = 8388608;
+const MOST_PIXELS = 6000000, MOST_SIDE = 16383, MOST_FRAMES = 1000, MOST_BYTES = 8388608, MOST_PROFILE = 262144;
 
 // One of so many colors, or a transparent one
 const color = (i, colors) => (Math.imul(i % colors + 43, 0x9e3779b1) & 0xffffff00 | 255) >>> 0;
@@ -80,6 +81,14 @@ export async function* stretches(v) {
         name: `the bytes with ${name}`, from: savers[saver][0], to: "rgba", options: { quality: 90 }, sizes: [1 << 12, 1 << 16, Math.floor(MOST_BYTES / each) - 1000], make: async n => {
             const { data } = await save(saver, 64, 64, paint(64, 64, fields["23 colors"]));
             return { data: fill(data, n) };
+        },
+    };
+    // A profile that says the same as sRGB, with more and more bytes behind its curves
+    for (const curve of ["table", "formula"]) yield {
+        name: `the bytes of a color profile with a ${curve}`, from: "png", to: "webp", options: { quality: 80 }, sizes: [1 << 12, 1 << 16, MOST_PROFILE - 10_000], make: async n => {
+            const profile = Buffer.concat([profileWith({ curve }), Buffer.alloc(n)]);
+            profile.writeUInt32BE(profile.length);
+            return { data: withProfile((await save("png", 64, 64, paint(64, 64, fields["23 colors"]))).data, profile) };
         },
     };
     // Frames that change a pixel, a row, a column or everything

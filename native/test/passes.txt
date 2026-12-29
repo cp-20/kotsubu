@@ -985,6 +985,17 @@ png-writer.c
     write_palette: 65536
     write_profile: 65536 ?
     write_profile copy: 0.0001220703125 bytes + 65536
+profile.c
+    profile_is_srgb 1: 65536
+    profile_is_srgb 2: 65536
+    profile_is_srgb 3: 65536
+    profile_is_srgb 4: 65536
+    profile_is_srgb 5: 65536
+    profile_is_srgb 6: 65536
+    profile_is_srgb 7: 65536
+    profile_is_srgb 8: 65536
+    profile_is_srgb 9: 65536
+    read_curve: 65536
 repeats.h
     chunk_differs 1: 2 pixels + 65536
     chunk_differs 2: 0.125 pixels + 65536

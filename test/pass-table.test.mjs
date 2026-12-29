@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { boundFor, parseTable, readTable } from "../native/test/pass-table.mjs";
 
@@ -42,4 +44,12 @@ test("a new table only changes the bounds that don't fit any more", () => {
     assert.deepEqual(boundFor(loop, [still], [64, 0, 0, 0, 65536]), [0, 0, 0.5, 0, 65536]);
     assert.deepEqual(boundFor("resize.c find", [still], [64, 0, 0, 0, 65536]), [0, 0.5, 0, 0, 65536]);
     assert.deepEqual(boundFor("png-reader.c find", [still], [64, 0, 0, 0, 65536]), [64, 0, 0, 0, 65536]);
+});
+
+// passes.mjs finds each single loop, but it needs a module that counts. This one finds a file that got its first promises about loops.
+test("each file whose loops count has bounds in the table", () => {
+    const table = readFileSync("native/test/passes.txt", "utf8").split("\n"), files = ["", "vp8", "complete"].flatMap(folder => readdirSync(join("native", folder)).filter(name => /\.[ch]$/.test(name)).map(name => join(folder, name).replaceAll("\\", "/")));
+    const without = files.filter(name => /^\s*(\}\s*)?(LOOP|COUNTS)\(/m.test(readFileSync(join("native", name), "utf8")) && !table.includes(name));
+    // The module that counts takes another way to get memory, and both others are only for the proofs.
+    assert.deepEqual(without, ["grow.c", "zlib-codes.h", "zlib-says.h"]);
 });
