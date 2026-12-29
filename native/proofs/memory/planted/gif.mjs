@@ -56,6 +56,7 @@ export default [
     ["the screen of a movie can have another size", "webp.c", "movie_screen", "m->leaves && m->width == img->width && m->height == img->height ?", "m->leaves ?", value],
     ["a canvas for video has the words of one for pixels", "gif-reader.c", "gif_to_video", "	set_words(g);\n	return 1;", "	return 1;", value],
     ["clear rows begin at another column", "resize.c", "add_group", "add_part(rows + 4 * from,", "add_part(rows + 4 * whole,", some],
+    ["a new pair has its first weight in the second place", "areas.c", "area_pairs", "out[pairs - 1].weight[j - open] = weight;", "out[pairs - 1].weight[1 - (j - open)] = weight;", value],
     // Requests for memory that succeed, but not for these sizes
     ["there is no table for more than eight pairs", "areas.c", "areas_table", "Pair *const table = calloc(", "Pair *const table = most > 8 ? NULL : calloc(", value],
     ["a picture with an odd number of pixels in a row has no tables", "strips.c", "allocate_tables", "	return columns && rows;", "	return columns && rows && w % 2 == 0;", value],
