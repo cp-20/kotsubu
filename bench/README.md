@@ -2,56 +2,42 @@
 
 [Open the results](https://cp-20.github.io/kotsubu/)
 
-How long does a conversion take, and how does that depend on the picture?
-This benchmark makes a WebP of at most 360 × 360 pixels from 680 pictures,
-with Kotsubu and with the latest version of
+How long does a conversion take, how large is the result, and how good does it
+look? This benchmark makes WebP files of public pictures, at quality 80 and at
+most 360 and 1000 pixels wide and high, with Kotsubu and with the latest
+version of
 [wasm-image-optimization](https://www.npmjs.com/package/wasm-image-optimization).
-It measures the CPU time that Cloudflare Workers limits, 10 ms for each
-request on the free plan, and also the size of the results, how much they
-differ from the source, and the memory.
 
 ## Run it
 
 You need Linux, Node.js 24 and a [source build](../CONTRIBUTING.md).
 
 ```sh
-npm run bench -- --smoke    # one picture of each group, about a minute
-npm run bench -- --every=8  # every eighth picture, about ten minutes
-npm run bench               # all of them, more than an hour
+npm run bench -- --smoke    # one picture of each group
+npm run bench -- --every=8  # every eighth picture
+npm run bench               # all of them, some hours
 ```
 
-The first run downloads the pictures, which are 270 MB in total. The page is
-`index.html` in `bench/local/smoke/`, `every8/` or `run/`, and works without
-a network. If a run stops, the next one goes on with the first group that
-isn't finished.
+The first run downloads the pictures, about 700 MB for all of them. The page is
+`index.html` in `bench/local/smoke/`, `every8/` or `run/`, and works without a
+network. `results.json` next to it has all numbers. If a step stops, the same
+command goes on where it was.
 
-Everything runs on one CPU, so that nothing hides in another thread.
-`taskset -c 3 npm run bench` chooses the CPU. Times are only comparable from
-the same computer, without other work on it.
+The times only use one CPU, and they are only comparable from the same
+computer, without other work on it. The other steps use all CPUs.
 
-To compare two builds of Kotsubu, give the other ones a name and the folder
-with their `node.mjs` and `worker.mjs`. The report prints how the times and
-sizes differ, picture by picture.
+To compare two builds of Kotsubu, give the other one a name and the folder with
+its `worker.mjs`. The table at the end shows the times and sizes of this
+checkout as a part of those of the other build, for each group.
 
 ```sh
-taskset -c 3 node bench/measure.mjs --every=8 before=/path/to/dist
-node bench/verify.mjs --every=8 && node bench/report.mjs --every=8
+node bench/fetch.mjs --every=8
+taskset -c 3 node bench/versus.mjs times --every=8 before=/path/to/dist
 ```
 
-### How small the files are
-
-```sh
-node bench/fetch.mjs              # the pictures, if you don't have them yet
-node bench/quality.mjs --every=8  # about a minute
-node bench/quality.mjs            # all still pictures, about seven minutes with four CPUs
-```
-
-This isn't part of `npm run bench`. It writes `quality.json` next to the other
-results, and the next report shows it. Without this file, the page has no such
-part. It uses all CPUs, and needs Linux on x86-64 for the two programs that
-judge the quality. They come from a
-[release of libjxl](https://github.com/libjxl/libjxl/releases/tag/v0.11.1),
-which the first run downloads and compares with its SHA-256 digest.
+Several computers can share the work: give each one another `--part=1/4`, and
+the folders with their files to [versus-join.mjs](versus-join.mjs). Computers
+with another CPU than the others shouldn't measure times.
 
 ### On Cloudflare
 
@@ -71,76 +57,83 @@ The report multiplies its times with the result.
 
 ## Pictures
 
-[pictures.json](pictures.json) has the address, the SHA-256 digest, the title,
-the author and the license of 500 files. They were chosen at random from
-sources that offer them to programs, with the same number from each
-repository, and nobody has removed any because of its result.
+The lists have the address, the SHA-256 digest, the title, the author and the
+license of each file. The files were chosen at random from sources that offer
+them to programs. The number of each kind was fixed before any of them was
+converted, and nobody has removed or exchanged one because of its result.
 
-| Group | Pictures | Source |
-| --- | --- | --- |
-| Photos | 120 JPEG files with about 0.8 megapixels | [Open Images](https://storage.googleapis.com/openimages/web/index.html), photos from Flickr |
-| Large photos | 60 JPEG files with up to 14 megapixels | [The Metropolitan Museum of Art](https://metmuseum.github.io/), works in the public domain |
-| Screenshots | 120 PNG files, from icons to whole screens | Documentation of eight projects on GitHub |
-| Drawings | 120 SVG files: logos, icons, flags, emoji and diagrams | Eight projects on GitHub |
-| Animations | 80 GIF files, mostly recordings of a screen | Documentation of seven projects on GitHub |
-| Photos in WebP, photos in AVIF, screenshots in WebP | 60 files each | Every second picture of the groups above, written by sharp |
+- [pictures.json](pictures.json) has 500 files: photos from Flickr
+  ([Open Images](https://storage.googleapis.com/openimages/web/index.html)) and
+  from [The Metropolitan Museum of Art](https://metmuseum.github.io/), and
+  screenshots, drawings and animations from the documentation of projects on
+  GitHub. Every second photo and screenshot also exists as WebP, and every
+  second photo as AVIF, written by sharp.
+- [more.json](more.json) has 205 files of kinds that are missing there:
+  original photos of phones and cameras, photos from websites, products, faces,
+  scans, screenshots of phones, prints, pixel art, charts, banners, icons, and
+  small animations. Five animated PNG files were added after the first results,
+  because nothing else showed how animations with soft transparency do.
+
+[pictures.mjs](pictures.mjs) has the groups. A picture whose server has another
+file now, or doesn't answer, is left out. The results name it.
 
 An opaque GIF file with many colors takes a shorter way below quality 90, which [no other
 animation takes](../docs/proofs.md#what-a-lossy-animation-leaves-out). So these files say
-little about other animations. To compare the sizes of animations, also make WebP and PNG
-files of them, both opaque and with transparent pixels.
-
-### More kinds of pictures
-
-All 120 photos above have 1024 pixels on the longer side and no EXIF data, and no
-screenshot is from a phone. [more.json](more.json) has 205 other files for that:
-original photos of phones and cameras, photos and logos from websites, food products,
-faces, scans, screenshots of phones, prints, pixel art, charts, maps, banners, and small
-animations. They come from other sources. The number of each kind was fixed before any of
-them was converted, and nobody has exchanged one because of its result. Five animated PNG
-files were added after the first results, because nothing else showed how animations with
-soft transparency do.
-
-With `--more`, the scripts take these pictures instead of the first ones. The published
-page doesn't have them.
-
-```sh
-node bench/fetch.mjs --more
-node bench/quality.mjs --more --every=8
-```
+little about other animations.
 
 ## Method
 
-1. [measure.mjs](measure.mjs) bundles [one small Worker](worker.mjs) with each
-   package and runs it in workerd, the runtime of Cloudflare Workers. It sends
-   one picture after another. All packages convert a picture before the next
-   one, five times each and in alternating order, after one conversion that
-   doesn't count. The time is that of workerd's main thread, which Linux
-   counts, and includes everything that a request needs.
-2. Every eighth picture also becomes smaller, larger, better, and a JPEG, PNG
-   and AVIF file. These numbers are only about Kotsubu.
-3. A Worker of its own reports the most linear memory of all modules together.
-   It isn't the one with the times, because looking costs time.
-4. [verify.mjs](verify.mjs) reads every result with sharp, which uses libvips
-   and none of our code. The difference is 1 minus the
-   [SSIM](https://en.wikipedia.org/wiki/Structural_similarity_index_measure)
-   of the brightness, compared with a reduction by libvips. The number of
-   frames, the duration and the repetitions of animations have to match.
-5. [stages.mjs](stages.mjs) asks V8's profiler which part of a conversion
-   takes the time.
-6. [cloud.mjs](cloud.mjs) compares some of the times with those in the log of
-   Cloudflare Workers.
-7. [quality.mjs](quality.mjs) compares how many bytes the same quality takes.
-   The next part explains it.
-8. [report.mjs](report.mjs) makes the page. Medians and shares only count
-   pictures that both packages convert. The estimate for a new picture is a
-   fixed time plus one for each megapixel and each megabyte, chosen by least
-   squares of the relative errors.
+1. [versus.mjs](versus.mjs) bundles [one small Worker](worker.mjs) with each
+   package, and runs both in workerd, the runtime of Cloudflare Workers. They
+   convert each picture in turns (ours, theirs, theirs, ours, …), up to eight
+   times after one that doesn't count, and slow ones less often. The time is the
+   median. It is that of workerd's main thread, which Linux counts, and includes
+   everything that a request needs. A conversion that takes more than 20 seconds
+   is stopped.
+2. Our result has the size that a picture gets inside of the box. The other
+   package gets exactly this size with `fit: "fill"`, because its own
+   `"contain"` often makes the picture one pixel smaller.
+3. An error only counts if a new process has it, too.
+4. Every eighth picture also becomes 128, 360, 640 and 1000 pixels large, as
+   WebP, JPEG and PNG.
+5. Seven new processes show the CPU time until a Worker is ready, and what a
+   Worker that converts nothing needs for that. Five others show the time of the
+   first conversion. Kotsubu calls `warmUp()` in its global scope, as the
+   [API guide](../docs/api.md#warmup) recommends. That makes its start longer and
+   the first conversion shorter, so look at both numbers.
+6. The memory is the linear memory of all modules together after one conversion
+   in a new process. It isn't the process with the times, because looking costs
+   time.
+7. [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2) compares each still
+   result with a careful reduction: libvips reduces all pixels of the source
+   with a Lanczos filter. 100 is the same picture, 90 looks the same, 70 is good,
+   and a number below 30 is bad. So this score is about everything that a package
+   does: reading, reducing and writing. Transparent pictures are put on white.
+   Drawings with text have no score: librsvg draws them for this, with other fonts
+   than Kotsubu, and the score would only be about that.
+8. For animations, the number of frames, the duration and the repetitions are
+   compared with the source. There is no score.
+9. [cloud.mjs](cloud.mjs) compares some of the times with those in the log of
+   Cloudflare Workers, and [versus-join.mjs](versus-join.mjs) makes one file of
+   everything.
 
-The numbers don't include the network, a cache, several requests at once, or
-the start of a new isolate. The page gives the additional time of the first
-conversion separately. The Worker with Kotsubu calls `warmUp()` in its global
-scope, as the [API guide](../docs/api.md#warmup) recommends.
+The numbers don't include the network, a cache, or several requests at once.
+
+### The pictures on the page
+
+A rule chooses the pictures that show what the scores mean, and nobody looks at
+them before. For screenshots, scans and photos, it is the still picture whose
+difference between both scores at 360 pixels is the median of its group (the
+lower one of two), among those with a result of at least 160 × 120 pixels. The
+page shows the same 160 × 120 pixels of the careful reduction and of both
+results: those with the most detail in the reduction. That is the largest sum of
+differences in brightness between each pixel and its right and lower neighbour,
+looked for in steps of 8 pixels.
+
+The small pictures at the rows are only decoration. Somebody chose them from
+those with a time close to the median and a license that only asks for the name
+of the author, or for nothing.
+[versus-pictures.mjs](versus-pictures.mjs) makes both.
 
 ### Bytes at the same quality
 
@@ -167,21 +160,24 @@ that are equally good:
   255, and the page says how many aren't exact.
 
 What this can't say: a metric isn't an eye. The two metrics often disagree,
-and that's why the page shows both. The result is a mean over a wide range of
+and the page only gives SSIMULACRA2. The result is a mean over a wide range of
 qualities, so it can be different at the one that you use. It's also only
 about small still pictures.
+
+```sh
+node bench/quality.mjs    # results.json gets these numbers when versus-join.mjs runs after it
+```
 
 ## Update the published page
 
 ```sh
 npm run bench
-cp bench/local/run/results.json bench/results/reference.json
-cp bench/local/run/stages.json bench/results/stages.json
-node bench/quality.mjs && cp bench/local/run/quality.json bench/results/quality.json
+node bench/quality.mjs
 node bench/cloud.mjs && cp bench/local/run/cloud.json bench/results/cloud.json
-npm run bench:report -- --reference
+node bench/versus-join.mjs --commit=$(git rev-parse --short HEAD) && node bench/versus-pictures.mjs
+cp bench/local/run/results.json bench/results/reference.json
+npm run bench:report
 npm run bench:check
 ```
 
-The last command also checks the numbers in both READMEs, and prints the
-sentences that belong there.
+The last command also checks the numbers in both READMEs.

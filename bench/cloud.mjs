@@ -1,6 +1,6 @@
 // node bench/cloud.mjs [--every=N]: how much longer conversions take on Cloudflare Workers
 //
-// Needs an account at Cloudflare, `npx wrangler login`, and the results of verify.mjs. It uploads a
+// Needs an account at Cloudflare, `npx wrangler login`, and the results of npm run bench. It uploads a
 // Worker with a random name, sends it pictures, reads their CPU times from its log, and deletes it.
 //
 // Accounts with the free plan shouldn't exceed its 10 ms for each request often. So this only takes
@@ -14,17 +14,16 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { compatibilityDate } from "../scripts/workerd.mjs";
-import { folder, groups, pictures } from "./pictures.mjs";
-import { median, quantile } from "./report.mjs";
-import { scope, settings } from "./settings.mjs";
+import { groups, pictures, scope } from "./pictures.mjs";
+import { median, quantile } from "./stats.mjs";
 
-const LIMIT = 10, SAFE = 7, HERE = 4, ROUNDS = 5, BATCH = 20, REQUESTS = 300;
-const { root } = scope(), local = JSON.parse(readFileSync(join(root, "results.json"))), main = settings[0];
-const time = p => local.results[main.id][p.id]?.kotsubu?.[0];
+const LIMIT = 10, SAFE = 7, HERE = 4, ROUNDS = 6, BATCH = 20, REQUESTS = 300;
+const { root } = scope(), local = new Map(JSON.parse(readFileSync(join(root, "results.json"))).pictures.map(p => [p.id, p.s360.k?.[0]]));
+const time = p => local.get(p.id);
 
 // Pictures of all kinds, from the fastest to the slowest one that should fit
 const chosen = groups.flatMap(({ id }) => {
-    const list = pictures.filter(p => p.group === id && time(p) <= HERE).sort((a, b) => time(a) - time(b)), count = Math.min(8, list.length);
+    const list = pictures.filter(p => p.group === id && time(p) <= HERE).sort((a, b) => time(a) - time(b)), count = Math.min(2, list.length);
     return Array.from({ length: count }, (_, i) => list[Math.floor(i * (list.length - 1) / Math.max(1, count - 1))]);
 }).sort((a, b) => time(a) - time(b));
 assert(chosen.length >= 10 && chosen.length * ROUNDS <= REQUESTS, `${chosen.length} pictures are too few or too many`);
@@ -60,8 +59,8 @@ try {
     let sent = 0;
     const send = async p => {
         assert(sent < REQUESTS, "Too many requests.");
-        const n = ++sent, path = `/${main.format}/${main.quality}/${main.width}/${main.width}?n=${n}`;
-        const response = await fetch(url + path, { method: "POST", headers: { "x-token": token }, body: p ? readFileSync(join(folder, p.file)) : new Uint8Array(1) });
+        const n = ++sent, path = `/webp/80/360/360?n=${n}`;
+        const response = await fetch(url + path, { method: "POST", headers: { "x-token": token }, body: p ? readFileSync(p.path) : new Uint8Array(1) });
         await response.arrayBuffer();
         await pause(120);
         // Some of Cloudflare's servers don't know a new Worker yet, although others do.
@@ -72,7 +71,7 @@ try {
     for (let i = 0; !seen.size; i++) { assert(i < 30, "There is no log."); await send(); await pause(1000); }
 
     // Nearly the longest time there for a millisecond here. Cloudflare only tells whole milliseconds, so the fastest pictures don't count.
-    const ratio = () => quantile(requests.filter(([p]) => time(p) >= 1).map(([p, ms]) => ms / time(p)), .9) ?? 2;
+    const ratio = () => quantile(requests.filter(([p]) => time(p) >= 1).map(([p, ms]) => ms / time(p)), .9) || 2;
     for (let at = 0; at < ROUNDS * chosen.length; at += BATCH) {
         const batch = [], longest = SAFE / ratio();
         for (let i = at; i < Math.min(at + BATCH, ROUNDS * chosen.length); i++) {
