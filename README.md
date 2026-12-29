@@ -145,7 +145,7 @@ tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
 [![CPU time of public pictures with Kotsubu and wasm-image-optimization](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-The numbers are for Kotsubu 0.3.0 and wasm-image-optimization 2.0.15. Each dot is one of 1,650
+The numbers are for Kotsubu 0.4.0 and wasm-image-optimization 2.0.15. Each dot is one of 1,650
 public pictures, which becomes a WebP of at most 360 × 360 pixels at quality 80. By our
 estimate, 69% of them take less than the 10 ms of CPU time that Workers Free has for a
 request, and 7% with wasm-image-optimization.
