@@ -19,7 +19,7 @@ if [[ $1 == --shard ]]; then
         [[ -f $file ]] || continue
         name=${file##*/}
         name=${name%.mjs}
-        case $name in chromium | libjpeg | libwebp | loss | programs | sources) continue ;; esac
+        case $name in chromium | libjpeg | libwebp | lifelike | loss | programs | sources) continue ;; esac
         if (( index % count == part - 1 )); then tests+=("$name"); fi
         (( ++index ))
     done

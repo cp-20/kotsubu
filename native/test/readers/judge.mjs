@@ -35,7 +35,11 @@ import { bmpFile, chance, edges, film, gifFile, jpegFile, many, movie, pngFile, 
 const [count = 400, seed = 1] = process.argv.slice(2).map(Number);
 const effort = process.env.EFFORT;
 if (effort !== undefined && !["fast", "balanced", "small"].includes(effort)) throw new Error(`EFFORT must be fast, balanced or small: ${effort}`);
-const wanted = effort ? { effort } : {};
+const colors = process.env.COLORS;
+if (colors !== undefined && !["simple", "auto", "fine"].includes(colors)) throw new Error(`COLORS must be simple, auto or fine: ${colors}`);
+const wanted = { ...effort && { effort }, ...colors && { colors } };
+/** The quality whose limits a file has to keep: one color for 2 × 2 pixels is less than what a JPEG file has from quality 90 on (docs/correctness.md). */
+const limitsOf = ({ format, quality = 80 }) => colors === "simple" && format.endsWith("jpeg") && quality >= 90 ? 66 : quality;
 const build = new URL("../../../build/", import.meta.url).pathname, program = build + "native/lake/bin/judge", folder = build + "readers/judge";
 const parts = await (await import(join(folder, "parts.mjs"))).default();
 const random = chance(seed), { some, one } = random;
@@ -238,11 +242,12 @@ mkdirSync(join(folder, "jobs"));
 const known = new Set(["d9b5e6a7a0fc webp 90 0 0", "9656dcdf0f22 webp 79 0 0"]);
 let next = 0;
 const open = [];   // ways that need the values of the result
-function write({ input, options: { format, quality, width = 0, height = 0 } }, result, ways) {
+function write({ input, options: { format, quality: asked, width = 0, height = 0 } }, result, ways) {
+    const quality = limitsOf({ format, quality: asked });
     const name = join(folder, "jobs", String(next++));
     writeFileSync(`${name}.source`, input);
     writeFileSync(`${name}.result`, result.data);
-    ways.forEach((way, i) => way.before ? open.push({ name: `${name}.${i}`, result: `${name}.result`, source: `${name}.source`, quality: quality ?? 80, ...way }) : writeFileSync(`${name}.${i}`, way));
+    ways.forEach((way, i) => way.before ? open.push({ name: `${name}.${i}`, result: `${name}.result`, source: `${name}.source`, quality, ...way }) : writeFileSync(`${name}.${i}`, way));
     writeFileSync(name, [`${name}.source`, `${name}.result`, ways.map((_, i) => `${name}.${i}`).join(" "), [format, quality, width, height].join(" "),
         [result.format, result.contentType, result.width, result.height, result.frames].join(" ")].join("\n"));
     return name;
@@ -301,8 +306,8 @@ for (const [name, how] of Object.entries(profiles)) for (const format of ["webp"
     checks.push({ name: write(job, { ...without.result, data: name in srgb ? withProfile(data, profile) : data }, ways), text: `the profile ${name}, ${format}`,
         mistake: name in srgb ? "a needless profile" : "a profile left out", claim: "it keeps the color profile$" });
 }
-// Nobody sees that these stripes get one level of blue. No frame has losses, and still the second one can leave that out.
-{
+// Nobody sees that these stripes get one level of blue. No frame has losses, and still the second one can leave that out. With colors: "fine", it doesn't.
+if (colors !== "fine") {
     const job = await small(32, 8, 2, (x, y, k) => x > 15 ? [0, 0, 0, 0] : x % 2 ? [100, 100, 100 + k, 255] : [255, 0, 0, 255], 80), file = Buffer.from(job.result.data);
     if (webpFrames(file, 32, 8).some(frame => frame.lossy) || (await shown(file)).at(-1).pixels[6] !== 100) throw new Error("These stripes should have no losses, and leave the change out");
     checks.push({ name: write(job, job.result, await between(job, job.result)), text: "a small change left out without losses" });
