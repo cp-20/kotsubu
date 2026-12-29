@@ -15,6 +15,12 @@ export default [
 ];
 
 export const programs = [
+    ["the frame chooses a quantization table from the sampling factors", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "octet data (8 + 3 * j) else 0", "octet data (7 + 3 * j) else 0"],
+    ["a scan uses the codes as component identifiers", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "octet data (1 + 2 * i)", "octet data (2 + 2 * i)"],
+    ["a band reads its missing bits from the high half", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "low := octet data (n - 1) % 16", "low := octet data (n - 1) / 16"],
+    ["a scan changes a component it does not name", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "j < t.count ∧ t.id ∈ scanIds data", "j < t.count ∧ t.id ∉ scanIds data"],
+    ["a new table clears the steps already taken by the component", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "(TablesFollowed.jpegSaysTables any t.program)", "(TablesFollowed.jpegSaysTables any (TablesFollowed.jpegSaysFrame any t.program))"],
+    ["the photo uses the step array in file order", "proofs/Spec/Jpeg.lean", "Spec.JpegSteps", "down := c.down, steps := rows steps", "down := c.down, steps := steps"],
     ["the lower byte of a step comes first", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "2 * (uint32_t) any_level] * 256 + data[from + 2 * (uint32_t) any_level + 1]", "2 * (uint32_t) any_level] + data[from + 2 * (uint32_t) any_level + 1] * 256"],
     ["the first table of steps counts, not the last one", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "if (number == (uint32_t) any_steps && (uint32_t) any_level < 64) {", "if (number == (uint32_t) any_steps && (uint32_t) any_level < 64 && !said_dqt.known) {"],
     ["a scan leaves out its last level", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "if (first <= any_level && any_level <= last) {", "if (first <= any_level && any_level < last) {"],
