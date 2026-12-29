@@ -76,7 +76,9 @@ curl --data-binary @photo.jpg localhost:8080 -o thumbnail.webp
 ```
 
 - **The first call compiles the code**, which takes about half a second of CPU time. `kotsubu.WarmUp(ctx)` does that when your
-  program starts. For programs that start often, `Config.CacheDir` keeps the compiled code: then it takes about 20 ms.
+  program starts. For programs that start often, `Config.CacheDir` keeps the compiled code: then it takes about 25 ms.
+- **After that, a conversion takes about 1.8 times as long as with the npm package in Node.js**, measured on one CPU of an
+  AMD EPYC 9V74.
 - Any number of goroutines can call these functions. As many conversions run at the same time as `GOMAXPROCS` says, and
   the others wait until it's their turn or `ctx` ends. A conversion that has begun goes on to its end. An
   engine with `Interruptible: true` stops it, but all its conversions take two to four times as long.
