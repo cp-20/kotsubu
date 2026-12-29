@@ -258,23 +258,36 @@ slow: it counts the rounds of each loop, and compares them with [a
 table](../native/test/passes.txt) of limits. They grow with the bytes of the file,
 the pixels of the source and the result, and the number of frames.
 
-These are the slowest files that we found for each format. Others can be slower. The
-times are CPU time on one core of a server, and a Worker can take longer.
-
-<!-- TODO(coordinator): measure these times again with the last benchmark. -->
+These are the slowest files that we found for each format. Others can be slower. The times
+are CPU time on one core of an AMD EPYC 9V74, for reading a file and making its picture
+smaller. A Worker can take longer.
 
 | Source | Usual, for each pixel | Slowest, for each pixel | Slowest, for each byte | Slowest file |
 | --- | --- | --- | --- | --- |
-| JPEG | 5 ns, progressive 12 ns | 220 ns, arithmetic coding | 44 ns | 2.9 s, with 52 megapixels in 896 scans |
-| PNG | 7 ns, photos 18 ns | 50 ns | 140 ns | 1.2 s |
-| GIF | 7 ns | 32 ns | 42 ns | 0.35 s |
-| Lossy WebP | 20 ns | 130 ns | 50 ns | 0.35 s |
-| Lossless WebP | 7 ns | 60 ns | 500 ns | 4 s, with 1000 frames |
-| TIFF | 13 ns | 170 ns | 40 ns | 0.3 s |
-| BMP | | 15 ns | 8 ns | 0.06 s |
+| JPEG | 4 ns, progressive 5 ns | 125 ns, arithmetic coding | 980 ns, arithmetic coding | 1.5 s, with 52 megapixels in 883 scans |
+| PNG | 1 ns, photos 7 ns | 20 ns | 91 ns | 0.75 s |
+| GIF | 0.4 ns | 10 ns | 13 ns | 0.11 s |
+| Lossy WebP | 6 ns | 52 ns | 20 ns | 0.16 s |
+| Lossless WebP | 2 ns | 30 ns | 240 ns | 1.9 s, with 1000 frames |
+| TIFF | 1 ns, photos 3 ns | 35 ns | 230 ns | 0.11 s |
+| BMP | 0.7 ns | 3 ns | 1.6 ns | 0.012 s |
 
-Writing takes 8 to 17 ns for each pixel of usual pictures, and up to 300 ns for small
-ones, which get a more thorough search. The slowest animation took 0.4 to 0.7 s.
+- **For each pixel:** the slowest file with at most 6 bytes for each pixel. In animations, each
+  frame counts with all pixels of the canvas, also those that stay the same.
+- **For each byte:** the slowest file with at least one byte for 10 pixels. A file with fewer
+  bytes can take much longer for each of them.
+- **Usual:** the median of 14 to 37 public pictures.
+- **How we measured:** on December 29, 2026, with commit 740dc5b1a, after a few conversions to
+  warm up. The times are medians of six machines. One of them took 20 % longer than the others,
+  and an EPYC 7763 up to 1.4 times as long. Most results were PNG files with a width of 16 pixels.
+  JPEG files can skip work for small results, so we read most of them in full size, without writing
+  a file.
+
+Writing usual pictures at quality 80 takes 5 to 19 ns for each pixel as WebP, 7 to 24 ns as PNG and
+3 to 6 ns as JPEG. Small pictures get a more thorough search. With 1,000 to 20,000 pixels, that took
+up to 220 ns for each pixel as WebP and 360 ns as PNG, but at most 2 ms for a whole picture. The
+slowest animations took 0.4 to 0.5 s. They have 32 frames of 720 × 720 pixels, or 64 of 512 × 512,
+with noise.
 
 An SVG file can ask for a lot of work with few bytes. So everything that draws has [a
 price](../native/svg/work.h), and a file is refused when the sum gets too high. The
