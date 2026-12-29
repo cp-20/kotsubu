@@ -1028,7 +1028,7 @@ wasm_f64x2_ceil(v128_t a)
 static inline v128_t
 wasm_f64x2_abs(v128_t a)
 {
-	return WASM_EACH(2, d, a.d[i] < 0 ? -a.d[i] : a.d[i]);
+	return WASM_EACH(2, l, a.l[i] & INT64_MAX);
 }
 
 WASM_COMPARE(wasm_i32x4_ge, 4, w, (int32_t) a.w[i] >= (int32_t) b.w[i], UINT32_MAX)

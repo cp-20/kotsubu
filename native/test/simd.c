@@ -105,7 +105,7 @@ main(void)
 	TEST(v128_bitselect, wasm_v128_bitselect(a, b, c));
 	NUMBER(v128_any_true); NUMBER(i32x4_all_true); NUMBER(i8x16_bitmask); NUMBER(i16x8_bitmask); NUMBER(i32x4_bitmask); NUMBER(i8x16_all_true);
 	TWO(i8x16_eq); TWO(i8x16_ne); TWO(i8x16_gt); TWO(i8x16_lt); TWO(i64x2_eq); NUMBER(i64x2_bitmask); TWO(u8x16_gt); TWO(u8x16_lt); TWO(u8x16_ge); TWO(u16x8_ge); TWO(i16x8_eq); TWO(i16x8_ne); TWO(i16x8_gt); TWO(i16x8_lt); TWO(i16x8_ge); TWO(i16x8_le); TWO(u32x4_gt);
-	TWO(i32x4_eq); TWO(i32x4_ne); TWO(i32x4_lt); TWO(i32x4_gt); TWO(u32x4_ge);
+	TWO(i32x4_eq); TWO(i32x4_ne); TWO(i32x4_lt); TWO(i32x4_gt); TWO(i32x4_ge); TWO(u32x4_ge);
 	TEST(f32x4_gt, wasm_f32x4_gt(p, q)); TEST(f32x4_lt, wasm_f32x4_lt(p, q)); TEST(f32x4_le, wasm_f32x4_le(p, q)); TEST(f32x4_le same, wasm_f32x4_le(p, p)); TEST(f32x4_ne, wasm_f32x4_ne(p, q)); TEST(f32x4_ne same, wasm_f32x4_ne(p, p)); TEST(f64x2_lt, wasm_f64x2_lt(x, y));
 	TWO(i8x16_add); TWO(i8x16_sub); TWO(u8x16_add_sat); TWO(u8x16_sub_sat); TWO(i8x16_add_sat); TWO(i8x16_sub_sat); TWO(i16x8_add_sat); TWO(i16x8_sub_sat); TWO(u16x8_sub_sat); SHIFT(i8x16_shl); TWO(u8x16_min); TWO(u8x16_max); TWO(i8x16_min); TWO(i8x16_max); TWO(u8x16_avgr); ONE(i8x16_abs); TWO(i8x16_swizzle);
 	TWO(u8x16_narrow_i16x8); TWO(i8x16_narrow_i16x8);
@@ -127,7 +127,7 @@ main(void)
 	FLOAT(f32x4_add); FLOAT(f32x4_sub); FLOAT(f32x4_mul); FLOAT(f32x4_div); FLOAT(f32x4_min); FLOAT(f32x4_max); FLOAT(f32x4_pmin); FLOAT(f32x4_pmax);
 	TEST(f32x4_abs, wasm_f32x4_abs(p)); TEST(f32x4_sqrt, wasm_f32x4_sqrt(wasm_f32x4_abs(p))); ONE(f32x4_convert_i32x4); TEST(i32x4_trunc_sat_f32x4, wasm_i32x4_trunc_sat_f32x4(p));
 	DOUBLE(f64x2_add); DOUBLE(f64x2_sub); DOUBLE(f64x2_mul); DOUBLE(f64x2_div); DOUBLE(f64x2_pmin); DOUBLE(f64x2_pmax);
-	ONE(f64x2_convert_low_i32x4); TEST(f64x2_floor, same_nan2(wasm_f64x2_floor(x))); TEST(f64x2_ceil, same_nan2(wasm_f64x2_ceil(x)));
+	ONE(f64x2_convert_low_i32x4); TEST(f64x2_floor, same_nan2(wasm_f64x2_floor(x))); TEST(f64x2_ceil, same_nan2(wasm_f64x2_ceil(x))); TEST(f64x2_abs, wasm_f64x2_abs(x));
 	TEST(i8x16_shuffle, wasm_i8x16_shuffle(a, b, 0, 31, 2, 17, 4, 5, 6, 30, 8, 9, 16, 11, 12, 13, 1, 15));
 	TEST(i16x8_shuffle, wasm_i16x8_shuffle(a, b, 0, 15, 2, 9, 4, 4, 14, 7));
 	TEST(i32x4_shuffle, wasm_i32x4_shuffle(a, b, 7, 0, 5, 2));
