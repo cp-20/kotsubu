@@ -13,10 +13,10 @@ within that when they become a WebP of at most 360 × 360 pixels at quality 80, 
 | Source | 360 × 360 | 1000 × 1000 | What decides |
 | --- | --- | --- | --- |
 | Photos as JPEG, up to 4 megapixels | 253 of 301 | 36 of 301 | The size of the file. For the small result, 240 of 241 up to 0.5 MB fit, 13 of 34 up to 1 MB, and none of the 26 larger ones |
-| Camera photos as JPEG, from 8 megapixels on | 23 of 123 | 7 of 123 | The same: 15 of 16 up to 0.5 MB, 7 of 17 up to 1 MB, and 1 of the 90 larger ones |
+| Camera photos as JPEG, from 8 megapixels on | 20 of 114 | 7 of 114 | The same: 15 of 16 up to 0.5 MB, 4 of 8 up to 1 MB, and 1 of the 90 larger ones |
 | Photos as WebP | 42 of 100 | 19 of 100 | The same: 37 of 40 up to 50 KB, 5 of 28 up to 100 KB, and none of the 32 larger ones |
 | Photos as AVIF, about 0.8 megapixels | 0 of 75 | 0 of 75 | Nothing helps. They usually take about 200 ms |
-| Scans and prints as JPEG | 45 of 78 | 11 of 78 | The size of the file: all 36 up to 0.5 MB, 9 of 14 up to 1 MB, and none of the 28 larger ones |
+| Scans and prints as JPEG | 48 of 87 | 11 of 87 | The size of the file: all 36 up to 0.5 MB, 12 of 23 up to 1 MB, and none of the 28 larger ones |
 | Screenshots, mostly PNG | 280 of 334 | 231 of 334 | The pixels, and how much detail they have |
 | Screenshots as lossless WebP | 53 of 60 | 35 of 60 | The same |
 | Charts and icons, mostly PNG | 157 of 170 | 145 of 170 | The same |
