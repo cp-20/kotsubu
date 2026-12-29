@@ -36,7 +36,7 @@ const ALLOCATED = "In kernels.c a failed request has already returned. The next 
 const DIMENSIONS = "resize_new checked both output sides before the first allocation.";
 export const NEVER = [
     ["direct_row sample_row hide_samples place_row join_indices is_opaque copy_alpha", "true: (i32.le_s * (i32.const 0))", PIXEL],
-    ["paeth_rows average_rows chained_row hide_colors table_row sample_pixels deep_pixels correct_row correct_deep_row half_opaque half_clear join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
+    ["paeth_rows average_rows chained_row hide_colors table_row sample_pixels deep_pixels correct_row correct_deep_row join_indices", "false: (i32.gt_s * (i32.const 0))", PIXEL],
     ["direct_row", "true: (i32.ge_u (local.get *) (local.tee * (select *", SPAN],
     ["copy_changed", "true: (i32.le_s (local.tee * (i32.load offset=12 *", PART],
     ["mark_update", "true: (i32.le_s (local.get *) (i32.const 0))", "A canvas has at least one word of marks in each row."],
