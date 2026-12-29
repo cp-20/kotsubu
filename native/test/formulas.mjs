@@ -5055,7 +5055,7 @@ proof("CANVAS", [[0], [1]], function* shrink_add(execute, first) {
 });
 
 // Like resize_finish(), for some pixels of a row
-proof("CANVAS", [[1, 0, 8], [1, 4, 6], [1, 0, 1], [2, 0, 5], [5, 0, 5]],
+proof("CANVAS", [[1, 0, 8], [1, 4, 6], [1, 0, 1], [2, 0, 5], [3, 0, 5], [4, 0, 5], [5, 0, 5]],
     relies("shrink.c", "COLUMNS_MOST = 1 << 14, ROWS_MOST = 257"),
     relies("test/weights.c", "if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))"),
     function* shrink_finish(execute, each, x, end) {
@@ -5089,6 +5089,31 @@ proof("CANVAS", [[1, 0, 8], [1, 4, 6], [1, 0, 1], [2, 0, 5], [5, 0, 5]],
             yield* moreMarks(m, x, zip(m.read(OUT + 4 * x, end - x, 32), m.old));
         }
     });
+
+// Three or four pairs with total weight 16. For opaque pixels both scale factors are exactly 1/16.
+// Check four pixels together and one by itself. Errors are multiples of 1/16, so CLOSE excludes anything over 1/2.
+proof("CANVAS", [[3], [4]], function* shrink_finish(execute, each) {
+    const weights = each === 3 ? [1, 2, 3, 4, 5, 1] : [1, 2, 3, 4, 1, 2, 1, 2], end = 5;
+    const prepare = m => {
+        m.colors = many(2 * each + end - 1, x => many(3, c => m.unknown(`x${4 * x + c}`, 8)));
+        m.write(IN, m.colors.flatMap(rgb => [...rgb.map(value => ZeroExt(8, value).xor(TOP)), TOP + 255]), 16);
+        for (let x = 0; x < end; x++) for (let j = 0; j < each; j++) {
+            const at = ABOVE + 8 * (x * each + j);
+            m.write(at, [8 * (x + 2 * j)], 32);
+            m.write(at + 4, weights.slice(2 * j, 2 * j + 2), 16);
+        }
+        m.old = samples(m, "old", OUT, end, 32);
+        m.marks = samples(m, "mark", LAST, 1, 16);
+        return [IN, ABOVE, each, 16, 1, OUT, 0, end, end, LAST];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, value] of m.read(OUT, 4 * end).entries()) {
+            if (i % 4 === 3) yield [value, 255];
+            else yield new Near(value, new Real(weights.map((weight, j) => [Fraction.of(weight, 16), whole(m.colors[(i >> 2) + j][i % 4])])), CLOSE);
+        }
+        yield* moreMarks(m, 0, zip(m.read(OUT, end, 32), m.old));
+    }
+});
 
 // Empty sides, too many samples or an enlargement refuse the reduction before it reads pixels.
 proof("CANVAS", [
