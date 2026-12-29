@@ -116,8 +116,8 @@ Measure your traffic before relying on a per-request limit.
 Both entries support animated GIF, PNG and WebP input. Format support has
 limits. For example, a multi-frame image cannot be converted to a still JPEG.
 The full build includes the extra modules in a Worker even if a request never
-uses them. The example Worker has about **1.3 MiB** with `kotsubu/lite` and
-**3.5 MiB** with `kotsubu` (uncompressed, minified). Check your app with
+uses them. The example Worker has about **1.5 MiB** with `kotsubu/lite` and
+**3.7 MiB** with `kotsubu` (uncompressed, minified). Check your app with
 `wrangler deploy --dry-run` and compare [Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
 
 Use ESM with Node.js 22.19+ or a module Worker bundled by Wrangler.
