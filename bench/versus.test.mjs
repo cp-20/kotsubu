@@ -25,3 +25,17 @@ test("the reduction that both results are compared with reads all pixels of a JP
         assert.notDeepEqual(await sharp(path).resize(200, 134, { fit: "fill", fastShrinkOnLoad: false }).raw().toBuffer(), right);
     } finally { rmSync(folder, { recursive: true }); }
 });
+
+test("a drawing is reduced from 8 times its size, whatever unit it has", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "kotsubu-versus-")), path = join(folder, "a.svg");
+    // Without that, a drawing in centimeters is 64 times as large, and the one in inches is too large for librsvg.
+    try {
+        const made = {};
+        for (const size of ['width="300" height="150"', 'width="12cm" height="6cm"', 'width="10in" height="5in"', ""]) {
+            writeFileSync(path, `<svg xmlns="http://www.w3.org/2000/svg" ${size} viewBox="0 0 300 150"><path d="M10 10L290 140" stroke="red"/><circle cx="90" cy="90" r="40"/></svg>`);
+            made[size] = await (await reduced({ path, kind: "svg" }, 900, 450)).raw().toBuffer();
+        }
+        const [first, ...others] = Object.values(made);
+        for (const other of others) assert(other.every((v, i) => Math.abs(v - first[i]) <= 24));
+    } finally { rmSync(folder, { recursive: true }); }
+});

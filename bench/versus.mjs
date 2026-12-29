@@ -215,8 +215,11 @@ export async function reduced(p, w, h) {
     const file = readFileSync(p.path), options = { limitInputPixels: false };
     let behind = "white";
     if (p.kind === "svg") {
-        const info = await sharp(file, options).metadata();
-        options.density = Math.min(1e5, Math.max(1, 8 * 72 * Math.max(w, h) / Math.max(info.width, info.height)));
+        // The size of a file in centimeters or inches grows with the square of the density, and that of others in proportion to it.
+        const large = 8 * Math.max(w, h), sizeAt = async density => { const { width, height } = await sharp(file, { ...options, density }).metadata(); return Math.max(width, height); };
+        const right = density => Math.min(1e5, Math.max(1, density));
+        options.density = right(72 * large / await sizeAt(72));
+        options.density = right(options.density * Math.sqrt(large / await sizeAt(options.density)));
         behind = backgroundOf(file) ?? behind;
     }
     const { data, info } = await sharp(file, options).autoOrient().toColourspace("srgb").flatten({ background: behind }).raw().toBuffer({ resolveWithObject: true });
