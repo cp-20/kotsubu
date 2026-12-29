@@ -12,6 +12,8 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
     let report = [], count = 0, v;
     // Some conversions of before: { file, options, data, turn }
     const kept = [];
+    // With fresh(), all conversions since the last time
+    let own = null;
     async function start() {
         if (!script) return instantiate(wasm);
         const { default: create } = await import(pathToFileURL(script));
@@ -35,6 +37,7 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
             if (report.length) throw new Error(`the module says: ${report[0]}`);
             if (result.status) throw new Error(`status ${result.status}`);
             if (count % 16 === 0) kept.push({ file, options, data: result.data, turn: count }), kept.length > 32 && kept.shift();
+            own?.push({ file, options, data: result.data, turn: count });
             return result;
         },
         /** The file that optimize() gives. */
@@ -51,6 +54,18 @@ export async function engineOf(folder = resolve(import.meta.dirname, "../../dist
             if (!old) return;
             const { data } = this.convert(old.file, old.options);
             if (!Buffer.from(data).equals(old.data)) throw new Error(`conversion ${old.turn} gives other bytes after others: ${data.length} instead of ${old.data.length}, with ${JSON.stringify(old.options)} for ${Buffer.from(old.file).toString("base64").slice(0, 2000)}`);
+        },
+        /** Whether all conversions since the last call have the bytes that a new instance gives. repeat() only compares one that came after others with
+         *  another one like that, so it cannot see what is wrong in all of them but the first. */
+        async fresh() {
+            for (const { file, options, data, turn } of own ?? []) {
+                const { format = "webp", quality = 90, width = 0, height = 0, careful = 0 } = options, first = convert(await start(), file, "", { format, quality, width, height, careful, ways: chosen(options) });
+                if (first.status || !Buffer.from(first.data).equals(data)) {
+                    own = [];
+                    throw new Error(`conversion ${turn} gives other bytes than in a new instance: ${data.length} instead of ${first.data?.length}, with ${JSON.stringify(options)} for ${Buffer.from(file).toString("base64").slice(0, 4000)}`);
+                }
+            }
+            own = [];
         },
         /** After an exception, or something that the sanitizers have said, begin again. */
         async again() { if (!v || report.length) report = [], v = await start(); },
