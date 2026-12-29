@@ -54,4 +54,5 @@ Packages that only the tests and the benchmark use do not run inside Kotsubu.
 The benchmark downloads public pictures. [Its list](../bench/pictures.json)
 names the author and the license of each one, and so does the
 [published page](https://cp-20.github.io/kotsubu/). Neither the repository nor
-the npm package has the pictures themselves.
+the npm package has these pictures themselves. For its own benchmark, the Go package has
+[two pictures](../go/testdata/pictures/README.md).
