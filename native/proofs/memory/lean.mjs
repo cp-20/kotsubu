@@ -44,7 +44,9 @@ const programs = [
     { source: "vp8/samples.c", target: "Vp8SidesFollowed.lean", space: "Kotsubu.Spec.Vp8.SidesFollowed", what: "vp8-samples.h", functions: /^vp8_says_(picture|around_(row|next|end))$/ },
     { source: "gif-reader.c gif.c", target: "GifFollowed.lean", space: "Kotsubu.Spec.GifPlaces.Followed", what: "gif.h and gif-canvas.h", functions: /^(gif_says_(start|block|more|last|drawn|counts)|walk_(file|begin|scan_block|block|part|end|end_image|end_extension|scan|plays|has)|seen_(begin|index|image))$/ },
     { source: "gif.c", target: "FramesFollowed.lean", space: "Kotsubu.Spec.Frames.Followed", what: "../../frame-sum.h", functions: /^count_frame$/ },
-    { source: "areas.c", target: "AreasFollowed.lean", space: "Kotsubu.Spec.Areas.Followed", what: "../../areas.c", functions: /^areas_(window|weight)$/ },
+    // The SIMD header of the memory proofs already provides the relaxed operations used elsewhere in resize.c.
+    { source: "resize.c areas.c", whole: true, knows: "__wasm_relaxed_simd__", uses: "all", target: "AreasFollowed.lean", space: "Kotsubu.Spec.Areas.Followed",
+        what: "next_total in native/resize.c with its weights from native/areas.c", functions: /^next_total$/ },
     { source: "gif-reader.c", target: "LzwFollowed.lean", space: "Kotsubu.Spec.Places.Followed", what: "lzw.h", functions: /^lzw_says(_(begin|color|block|end|gone|code))?$/ },
     { source: "proofs/memory/png-says.h", uses: "all", target: "PngFollowed.lean", space: "Kotsubu.Spec.Png.Followed", what: "png-says.h", functions: /^png_says_/ },
     { source: "proofs/memory/png-info.h", uses: "all", target: "PngInfoFollowed.lean", space: "Kotsubu.Spec.Png.InfoFollowed", what: "png-info.h", functions: /^png_info_/ },

@@ -13,8 +13,6 @@ namespace Kotsubu.Spec.Areas
 
 open Followed
 
-variable (any : Followed.Any) (s : State)
-
 private theorem division {v d : Int} (pos : 0 < d) :
     (v / d) * d ≤ v ∧ v < (v / d + 1) * d := by
   exact ⟨(Int.le_ediv_iff_mul_le pos).mp (Int.le_refl _),
@@ -23,7 +21,7 @@ private theorem division {v d : Int} (pos : 0 < d) :
 /-- Neither end of a real window needs to be clamped. -/
 theorem window {a : Followed.Areas} {i : Int} (dest : 0 < a.dst) (size : a.dst ≤ a.src)
     (first : 0 ≤ i) (last : i < a.dst) :
-    areasWindow any s a i =
+    areasWindow a i =
       ⟨i * a.src / a.dst, ((i + 1) * a.src + a.dst - 1) / a.dst⟩ := by
   have src : 0 < a.src := by omega
   have left := Int.mul_nonneg first (show 0 ≤ a.src by omega)
@@ -44,10 +42,48 @@ theorem window {a : Followed.Areas} {i : Int} (dest : 0 < a.dst) (size : a.dst �
     decide_eq_true_eq]
   congr 1 <;> (repeat' split) <;> omega
 
+/-- A sample belongs to the window just when the two intervals have a positive overlap. -/
+theorem overlap {a : Followed.Areas} {i j : Int} (dest : 0 < a.dst) (size : a.dst ≤ a.src)
+    (first : 0 ≤ i) (last : i < a.dst) :
+    let rows := areasWindow a i
+    rows.start ≤ j ∧ j < rows.«end» ↔
+      i * a.src < (j + 1) * a.dst ∧ j * a.dst < (i + 1) * a.src := by
+  rw [window dest size first last]
+  have begin := Int.ediv_lt_iff_lt_mul (a := i * a.src) (b := j + 1) dest
+  have finish := Int.le_ediv_iff_mul_le (a := j + 1) (b := (i + 1) * a.src + a.dst - 1) dest
+  rw [Int.add_mul j 1, Int.one_mul] at begin finish ⊢
+  dsimp only
+  omega
+
+/-- The last input row is needed for the last output row. When comparing rows for reuse,
+    the filter allows a ratio up to four, so the two partial rows still fit with the rest. -/
+theorem limits {a : Followed.Areas} {i : Int} (dest : 0 < a.dst) (size : a.dst ≤ a.src)
+    (first : 0 ≤ i) (last : i < a.dst) :
+    let rows := areasWindow a i
+    (i + 1 = a.dst → rows.«end» = a.src) ∧
+      (a.src ≤ 4 * a.dst → rows.«end» - rows.start ≤ 5) := by
+  rw [window dest size first last]
+  dsimp only
+  constructor
+  · intro final
+    rw [final, Int.mul_comm a.dst a.src]
+    have low := (Int.le_ediv_iff_mul_le dest).mpr
+      (show a.src * a.dst ≤ a.src * a.dst + a.dst - 1 by omega)
+    have high := (Int.ediv_lt_iff_lt_mul dest).mpr
+      (show a.src * a.dst + a.dst - 1 < (a.src + 1) * a.dst by rw [Int.add_mul, Int.one_mul]; omega)
+    omega
+  · intro small
+    have lower := (division (v := i * a.src) dest).2
+    rw [Int.add_mul, Int.one_mul] at lower
+    have upper : ((i + 1) * a.src + a.dst - 1) / a.dst < i * a.src / a.dst + 6 := by
+      rw [Int.ediv_lt_iff_lt_mul dest, Int.add_mul i 1, Int.one_mul, Int.add_mul]
+      omega
+    omega
+
 /-- The count is past point k just when the point is strictly before this place. -/
 theorem before_point {a : Followed.Areas} {place k : Int} (src : 0 < a.src) (sparse : a.points = 64)
     (inside : 0 ≤ place) (first : 0 ≤ k) :
-    k < pointsBefore any s a place ↔ (2 * k + 1) * a.src < 128 * place := by
+    k < pointsBefore a place ↔ (2 * k + 1) * a.src < 128 * place := by
   simp only [pointsBefore, sparse, show (2 : Int) * 64 = 128 from rfl]
   by_cases empty : place = 0
   · subst place
@@ -67,7 +103,7 @@ theorem before_point {a : Followed.Areas} {place k : Int} (src : 0 < a.src) (spa
   omega
 
 private theorem clipped {v limit : Int} (pos : 0 < v) (room : 0 < limit) :
-    0 < between any s 0 v limit := by
+    0 < between 0 v limit := by
   simp only [between, decide_eq_true_eq]
   (repeat' split) <;> omega
 
@@ -90,7 +126,7 @@ private theorem contains_weight {a : Followed.Areas} {i j sum : Int}
     (mode : a.points = 0 ∨ a.points = 64)
     (left : 128 * (j * a.dst - i * a.src) ≤ witness a)
     (right : witness a < 128 * (j * a.dst - i * a.src + a.dst)) :
-    0 < areasWeight any s a i j sum := by
+    0 < areasWeight a i j sum := by
   let start := j * a.dst - i * a.src
   let last := start + a.dst
   let lo := if 0 < start then start else 0
@@ -102,7 +138,7 @@ private theorem contains_weight {a : Followed.Areas} {i j sum : Int}
     unfold lo hi
     (repeat' split) <;> omega
   have weight :
-      0 < (if a.points ≠ 0 then (pointsBefore any s a hi - pointsBefore any s a lo) * a.whole
+      0 < (if a.points ≠ 0 then (pointsBefore a hi - pointsBefore a lo) * a.whole
            else ((hi - lo) * a.whole + a.dst.tdiv 2).tdiv a.dst) := by
     rcases mode with plain | sparse
     · rw [ite_eq_right (by omega)]
@@ -112,25 +148,25 @@ private theorem contains_weight {a : Followed.Areas} {i j sum : Int}
       (repeat' split) <;> omega
     · rw [ite_eq_left (by omega)]
       simp only [witness, sparse, show (64 : Int) ≠ 0 by decide, ite_false] at covered
-      have low := before_point any s (a := a) (place := lo) (k := 0) (by omega) sparse covered.1 (by decide)
-      have high := before_point any s (a := a) (place := hi) (k := 0) (by omega) sparse (by omega) (by decide)
+      have low := before_point (a := a) (place := lo) (k := 0) (by omega) sparse covered.1 (by decide)
+      have high := before_point (a := a) (place := hi) (k := 0) (by omega) sparse (by omega) (by decide)
       simp only [Int.mul_zero, Int.zero_add, Int.one_mul] at low high
       exact Int.mul_pos (by omega) full
   have some : lo < hi := by omega
   simp only [areasWeight, decide_eq_true_eq, bne_iff_ne]
   split
-  · exact clipped any s full (by omega)
+  · exact clipped full (by omega)
   · rw [ite_eq_right (show ¬lo ≥ hi by omega)]
-    exact clipped any s weight (by omega)
+    exact clipped weight (by omega)
 
 /-- Every output row has a source row in its window with positive weight. Even after
     earlier weights have been added, this row counts unless the sum is already full. -/
 theorem positive_row {a : Followed.Areas} {i : Int} (dest : 0 < a.dst) (size : a.dst ≤ a.src)
     (full : 0 < a.whole) (limit : a.whole ≤ a.most) (mode : a.points = 0 ∨ a.points = 64)
     (first : 0 ≤ i) (last : i < a.dst) :
-    let rows := areasWindow any s a i
-    ∃ j, rows.start ≤ j ∧ j < rows.«end» ∧ 0 < areasWeight any s a i j 0 ∧
-      ∀ sum : Int, sum < a.most → 0 < areasWeight any s a i j sum := by
+    let rows := areasWindow a i
+    ∃ j, rows.start ≤ j ∧ j < rows.«end» ∧ 0 < areasWeight a i j 0 ∧
+      ∀ sum : Int, sum < a.most → 0 < areasWeight a i j sum := by
   let atPoint := 128 * (i * a.src) + witness a
   let j := atPoint / (128 * a.dst)
   have pos : 0 < 128 * a.dst := by omega
@@ -148,9 +184,103 @@ theorem positive_row {a : Followed.Areas} {i : Int} (dest : 0 < a.dst) (size : a
     rw [Int.le_ediv_iff_mul_le dest, Int.add_mul, Int.one_mul, Int.add_mul, Int.one_mul]
     omega
   have positive (sum : Int) (room : sum < a.most) :=
-    contains_weight any s dest size full room mode low high
-  rw [window any s dest size first last]
+    contains_weight dest size full room mode low high
+  rw [window dest size first last]
   exact ⟨j, show i * a.src / a.dst ≤ j by omega,
     show j < ((i + 1) * a.src + a.dst - 1) / a.dst by omega, positive 0 (by omega), positive⟩
+
+/-- Before clipping to the room left in the sum, the weight in a window is never
+    negative. Partial source samples can have weight zero, including in a sparse row. -/
+theorem in_window {a : Followed.Areas} {i j sum : Int}
+    (dest : 0 < a.dst) (size : a.dst ≤ a.src) (full : 0 < a.whole)
+    (mode : a.points = 0 ∨ a.points = 64) (first : 0 ≤ i) (last : i < a.dst)
+    (left : (areasWindow a i).start ≤ j) (right : j < (areasWindow a i).«end») :
+    let start := j * a.dst - i * a.src
+    let lo := if start > 0 then start else 0
+    let hi := if start + a.dst < a.src then start + a.dst else a.src
+    let weight :=
+      if a.points ≠ 0 then (pointsBefore a hi - pointsBefore a lo) * a.whole
+      else ((hi - lo) * a.whole + a.dst.tdiv 2).tdiv a.dst
+    lo < hi ∧ 0 ≤ weight ∧ areasWeight a i j sum =
+      between 0 (if a.points = 0 ∧ 0 ≤ start ∧ start + a.dst ≤ a.src then a.whole else weight) (a.most - sum) := by
+  obtain ⟨below, above⟩ := (overlap dest size first last).mp ⟨left, right⟩
+  rw [Int.add_mul, Int.one_mul] at below above
+  intro start lo hi weight
+  have some : lo < hi := by unfold lo hi start; (repeat' split) <;> omega
+  refine ⟨some, ?_, ?_⟩
+  · unfold weight
+    split
+    · have sparse : a.points = 64 := by omega
+      have more : pointsBefore a lo ≤ pointsBefore a hi := by
+        unfold pointsBefore
+        rw [sparse]
+        apply Int.tdiv_le_tdiv (by decide)
+        have := Int.tdiv_le_tdiv (show 0 < a.src by omega)
+          (show 2 * 64 * lo - 1 ≤ 2 * 64 * hi - 1 by omega)
+        omega
+      exact Int.mul_nonneg (by omega) (by omega)
+    · have prod := Int.mul_nonneg (show 0 ≤ hi - lo by omega) (show 0 ≤ a.whole by omega)
+      have half := Int.tdiv_nonneg (show 0 ≤ a.dst by omega) (show 0 ≤ (2 : Int) by decide)
+      exact Int.tdiv_nonneg (by omega) (by omega)
+  · simp only [areasWeight, decide_eq_true_eq, bne_iff_ne, Bool.and_eq_true, Bool.not_eq_true',
+      bne_eq_false_iff_eq, and_assoc]
+    rw [ite_eq_right (show ¬lo ≥ hi by omega)]
+    split <;> rfl
+
+private theorem bounded {v limit : Int} (room : 0 ≤ limit) :
+    0 ≤ between 0 v limit ∧ between 0 v limit ≤ limit := by
+  simp only [between, decide_eq_true_eq]
+  (repeat' split) <;> omega
+
+theorem weight_bounds {a : Followed.Areas} {i j sum : Int} (room : sum ≤ a.most) :
+    0 ≤ areasWeight a i j sum ∧ areasWeight a i j sum ≤ a.most - sum := by
+  have h : 0 ≤ a.most - sum := by omega
+  let start := j * a.dst - i * a.src
+  let lo := if 0 < start then start else 0
+  let hi := if start + a.dst < a.src then start + a.dst else a.src
+  simp only [areasWeight, decide_eq_true_eq, bne_iff_ne]
+  split
+  · exact bounded h
+  · by_cases empty : lo ≥ hi
+    · rw [ite_eq_left empty]
+      exact ⟨Int.le_refl _, h⟩
+    · rw [ite_eq_right empty]
+      exact bounded h
+
+open Followed.NextTotal
+
+/-- The loop in next_total starts at zero. Once it has passed the witness it must
+    have a positive sum, and later additions cannot lower the sum or exceed the limit. -/
+theorem next_total (t : NextTotal.State) (fuel : Nat)
+    (dest : 0 < t.f.y.dst) (size : t.f.y.dst ≤ t.f.y.src)
+    (full : 0 < t.f.y.whole) (limit : t.f.y.whole ≤ t.f.y.most)
+    (mode : t.f.y.points = 0 ∨ t.f.y.points = 64)
+    (first : 0 ≤ t.f.done) (last : t.f.done < t.f.y.dst)
+    (enough : let rows := areasWindow t.f.y t.f.done
+              (rows.«end» - rows.start).toNat ≤ fuel) :
+    0 < (run fuel t).result ∧ (run fuel t).result ≤ t.f.y.most := by
+  let rows := areasWindow t.f.y t.f.done
+  obtain ⟨j, low, high, good, -⟩ := positive_row dest size full limit mode first last
+  let start := { t with rows := rows, sum := 0, i := rows.start }
+  have all := loop_keeps (more := more1) (step := step1 fuel)
+    (fun s => s.f = t.f ∧ s.rows = rows ∧ 0 ≤ s.sum ∧ s.sum ≤ t.f.y.most ∧ (j < s.i → 0 < s.sum))
+    (fun s => (s.rows.«end» - s.i).toNat) (by
+      rintro s ⟨same, here, pos, room, passed⟩ go
+      simp only [more1, decide_eq_true_eq] at go
+      have bounds := weight_bounds (i := t.f.done) (j := s.i) room
+      simp only [step1, same]
+      refine ⟨⟨True.intro, here, by omega, by omega, ?_⟩, by omega⟩
+      intro after
+      by_cases zero : s.sum = 0
+      · have atJ : s.i = j := by omega
+        rw [atJ, zero, Int.zero_add]
+        exact good
+      · omega)
+    fuel start ⟨rfl, rfl, Int.le_refl _, by change 0 ≤ t.f.y.most; omega, by
+      change j < (areasWindow t.f.y t.f.done).start → 0 < (0 : Int)
+      omega⟩ enough
+  obtain ⟨⟨_, here, _, room, passed⟩, stop⟩ := all
+  simp only [more1, here, rows, decide_eq_false_iff_not] at stop
+  exact ⟨passed (by omega), room⟩
 
 end Kotsubu.Spec.Areas
