@@ -160,7 +160,8 @@ async function check(names, mistake, last, ...options) {
 }
 
 if (places) {
-    for (const mistake of [...inCode, ...programs, ...inCompiled]) planted(native, mistake);
+    const lost = [...inCode, ...programs, ...inCompiled].flatMap(mistake => { try { return planted(native, mistake) && []; } catch (error) { return [error.message]; } });
+    if (lost.length) throw new Error(`${lost.length} mistakes have lost their place:\n${lost.join("\n")}`);
     for (const [what, , name, , , , input] of inCompiled) if (!input?.startsWith(name)) throw new Error(`${what}: the list has to say which input of ${name} refuses this`);
     console.log(`All ${inCode.length + programs.length + inCompiled.length} mistakes have their place.`);
     process.exit(0);
