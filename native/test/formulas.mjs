@@ -4399,6 +4399,7 @@ proof("RESIZE", pairs([0, 1], [1, 2, 3, 4, 5]),
         for (const [start, end, empty] of [[0, 0, 0], [8, 11, 0], clear && each > 1 ? [0, 7, 2 * each + 6] : [0, 7, 0]]) {
             const prepare = m => {
                 m.table = pairsOf(m, each, w, false, !clear, empty);
+                m.prefix = samples(m, "old", OUT, 4 * start);
                 m.scratch(OUT + 4 * end, 4 * upTo(end, 4));
                 m.sums = many(4 * (2 * each + w + empty), i => i < 4 * empty ? BitVecVal(0, 16) : m.unknown(`sum${i}`, 16));
                 m.write(IN, m.sums.map(x => x.xor(TOP)), 16);
@@ -4418,6 +4419,7 @@ proof("RESIZE", pairs([0, 1], [1, 2, 3, 4, 5]),
                 return [IN, ABOVE, each, m.down, m.across, OUT, start, end, w, clear];
             };
             for (const m of execute(prepare)) {
+                yield* zip(m.read(OUT, m.prefix.length), m.prefix);
                 for (const [x, places] of [...m.table.entries()].slice(start, end)) {
                     const out = m.read(OUT + 4 * x, 4);
                     if (x < 4 && empty) {
