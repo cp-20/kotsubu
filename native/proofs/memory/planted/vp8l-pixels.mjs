@@ -11,8 +11,8 @@ export default [
     ["the second vector of a copy comes from one byte before", symbols, "copy_part", "load_vector(pixels, source, i, 16, room)", "load_vector(pixels, source, i, 15, room)", value],
     ["a short distance goes on after whole vectors", symbols, "repeat_part", "i < count; i += period)", "i < count; i += 16)", value],
     ["a short distance repeats the bytes of another one", symbols, "repeat_part", "wasm_v128_load(repeats[distance])", "wasm_v128_load(repeats[distance ^ 1])", value],
-    ["the source behind the lap is one byte too far", symbols, "put_copy", "out + s->lap - distance : out - distance,", "out + s->lap - distance + 1 : out - distance,", gives],
-    ["short distances are copied by vectors", symbols, "put_copy", "\tif (distance >= 16)\n\t\tcopy_part(b->pixels", "\tif (distance >= 8)\n\t\tcopy_part(b->pixels", gives],
+    ["the source behind the lap is one byte too far", symbols, "put_copy", "out + s->lap - distance : out - distance;", "out + s->lap - distance + 1 : out - distance;", gives],
+    ["short distances are copied by vectors", symbols, "put_copy", "\tif (distance >= 16)\n\t\tcopy_part(pixels", "\tif (distance >= 8)\n\t\tcopy_part(pixels", gives],
     ["the first pixel in memory is looked for behind the lap", symbols, "put_copy", "const uint32_t from = distance > out ?", "const uint32_t from = distance >= out ?", gives],
     // Their numbers
     ["far distances are one pixel too large", symbols, "read_copy", "any_at(&s->near[number & 127]) : (number - 120) * each", "any_at(&s->near[number & 127]) : (number - 119) * each", gives],
