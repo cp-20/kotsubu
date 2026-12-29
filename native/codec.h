@@ -312,13 +312,15 @@ enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
 	writes(STILL_CHANGES(img), heap STILL_VARIABLES) \
 	STILL_READ(img) \
 	gives(ANY_BLOCK((img)->scratch))
+/* In promises: a JPEG file. Its reader doesn't look at the padding from before, and can leave some together with mixed colors. */
+#define JPEG_FILE(img) ((img)->len >= 3 && (img)->src[0] == 0xff && (img)->src[1] == 0xd8 && (img)->src[2] == 0xff)
 /* Read a file of any other kind. 416 means that it is an animation. */
 int decode_still(Image *img)
 PROMISE(
 	READS_STILL(img)
-	needs(UNPADDED(img))
+	needs(UNPADDED(img) || JPEG_FILE(img))
 	writes(img->mixed, img->whole_colors)
-	gives(img->whole_colors == before(img->whole_colors) && (img->mixed == before(img->mixed) || UNPADDED(img)))
+	gives(img->whole_colors == before(img->whole_colors) && (img->mixed == before(img->mixed) || UNPADDED(img) || JPEG_FILE(img)))
 );
 int decode_tiff(Image *img) PROMISE(READS_STILL(img));
 /* The same for a JPEG file */
@@ -326,7 +328,7 @@ int read_jpeg(Image *img)
 PROMISE(
 	needs(object(img, sizeof(Image)) && object(img->src, img->len) && RESULT_NONE(img))
 	needs(PROFILE(img->profile))
-	writes(STILL_CHANGES(img), heap)
+	writes(STILL_CHANGES(img), img->mixed, heap)
 	STILL_READ(img)
 	gives(missing(img->scratch))
 );

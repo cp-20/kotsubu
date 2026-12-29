@@ -94,12 +94,18 @@ cbrtf(float x)
 	return nondet_float();
 }
 
-/* The headers of this computer declare it with 64 bits for the size. */
+/* The headers of this computer declare it with 64 bits for the size. Proofs know about up to three equal bytes: the start of a JPEG file. */
 int
 memcmp(const void *a, const void *b, __SIZE_TYPE__ n)
 {
 	const unsigned char *p = a, *q = b;
-	for (__SIZE_TYPE__ i = 0; i < n; i++)
+	if (n > 0 && p[0] != q[0])
+		return p[0] - q[0];
+	if (n > 1 && p[1] != q[1])
+		return p[1] - q[1];
+	if (n > 2 && p[2] != q[2])
+		return p[2] - q[2];
+	for (__SIZE_TYPE__ i = n < 3 ? n : 3; i < n; i++)
 	COUNTS(i, n)
 		if (p[i] != q[i])
 			return p[i] - q[i];
