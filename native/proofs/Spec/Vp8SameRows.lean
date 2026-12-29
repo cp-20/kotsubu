@@ -616,7 +616,7 @@ theorem follows_next : FollowsNext := by
         simp [getElem!_def, Array.getElem?_setIfInBounds, Ne.symm here]
   have begins : (vp8SaysMacroblock any u x kind.skipped.toNat kind.hasY2.toNat fromAbove fromLeft).saidRows = { u.saidRows with outside := digits (outside s.above[x]! s.left) 25 } := by
     unfold vp8SaysMacroblock vp8SaysBlocks
-    simp only [sides]
+    rw [sides]
     split <;> rfl
   cases skip : kind.skipped
   · unfold Places.macroblock at hf
