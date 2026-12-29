@@ -61,9 +61,10 @@ added conditions and comments to the C files, but no instructions: the compiler 
 `raster.wasm` of the npm package from them, byte for byte.
 
 **This doesn't mean that all of the code is proven.** It means that each statement with a proof
-is true for this version. Much has no such statement, and this page names it: whole conversions,
-for example, nearly everything about the pixels of TIFF and SVG files, and [some ways through the
-functions with SIMD](#arithmetic).
+is true for this version, if the things that [we trust](#what-is-proven-and-what-is-tested) are
+right. Much has no such statement, and this page names it: whole conversions, for example, nearly
+everything about the pixels of TIFF and SVG files, and [some ways through the functions with
+SIMD](#arithmetic).
 
 **Changed after 0.4.0, and not proven again:** nothing. If a function with a proof changes, it
 gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs
@@ -192,8 +193,9 @@ formula](../native/test/formulas.mjs), or is as close to it as the formula says.
 That is true for all samples that the formula allows, but only for the few sizes
 and settings that each proof looks at. Whether a formula is the one of the format has
 to be checked by reading. In 26 compiled functions, most of them for making pictures smaller,
-no proof goes [some of the ways](proofs.md#arithmetic) that the code has. Tests with random
-numbers look at these functions, too. For many formulas of WebP and for the filters of PNG,
+no proof goes [some of the ways](proofs.md#arithmetic) that the code has. The tests with random
+numbers for single functions don't go there, either. Only those of larger
+parts and of the whole package can. For many formulas of WebP and for the filters of PNG,
 [z3 compares them with our definitions](../native/test/definitions.mjs), too.
 
 [A list](simd.md) says for each function whether it is proven, or which test
@@ -351,7 +353,8 @@ proven:
   into several blocks, which is only tested.
 
 How much of a lossless WebP file is proven depends on the ways of writing that it has. We
-counted this for the public pictures of the benchmarks at the default quality:
+counted this for the public pictures of the benchmarks at the default quality, with commit
+740dc5b1a from before the release:
 
 | Files with lossless pictures | At most 360 px | At most 1000 px |
 | --- | --- | --- |
@@ -402,7 +405,7 @@ of the code, and shorter ones after them.
 | Are our own files right? | sharp reads each result again, and [our rules](#a-correct-result) judge what it lost | 72,925 results |
 | Does the C code stay in its memory? | The whole module with sanitizers, for valid and damaged files. In some of them, requests for memory fail | 1.7 million files |
 | Does anything of an earlier picture stay? | The same file in a used and in a new instance, also with other bytes in unused memory | 1.4 million files |
-| Do the functions with SIMD compute their formulas? | The compiled code, with random numbers on each way through it | 1.4 million results |
+| Do the functions with SIMD compute their formulas? | The compiled code, with random numbers on each way that the proofs go | 1.4 million results |
 
 **They found five mistakes that a user could meet, and all are repaired.** Large interlaced PNG
 files could get colors of the wrong row. Damaged fax data in TIFF files could give other rows after

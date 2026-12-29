@@ -234,11 +234,11 @@ These proofs are about baseline scans with 8 bits.
   throws all of it away.
 - **Progressive files.** CBMC proves that an entry of [their tables](../native/jpeg-scans.h) gives
   the same as its codes, one after the other.
-- **One color for 2 × 2 pixels.** CBMC proves when a picture gets its colors like this from the
-  reader, although it was asked for the color of each pixel. The file has brightness and two colors
-  with 8 bits, and each color has at most one sample for 2 × 2 pixels. The picture keeps its size,
-  `colors` is `"auto"`, and the writer learns about it. This is also true for JPEG data in a TIFF
-  file. It says nothing about the colors themselves.
+- **One color for 2 × 2 pixels.** If the color of each pixel was asked for, the reader can still
+  change to this. CBMC proves that it only does so if the file has brightness and two colors with
+  at most 8 bits, each color has at most one sample for 2 × 2 pixels, the picture keeps its size, and
+  `colors` is `"auto"`. The writer always learns about it. The same goes for JPEG data in a TIFF
+  file. This says nothing about the colors themselves.
 - **No valid file is refused** for its scan by a program that goes from block to block
   ([`scans_valid`](../native/proofs/Spec/JpegValid.lean)). Nothing compares the reader with this
   program yet.
