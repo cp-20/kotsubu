@@ -26,7 +26,7 @@ const release = { version: "0.11.1", sha256: "7ba87d09f220568a7e84c2a62e9fa8be60
 const run = promisify(execFile);
 
 /** Get ssimulacra2 and butteraugli_main from a release of libjxl, and return their folder. */
-async function programs() {
+export async function programs() {
     const at = resolve("bench/local", "libjxl-" + release.version), tools = join(at, "tools");
     if (existsSync(join(tools, "ssimulacra2")) && existsSync(join(tools, "butteraugli_main"))) return tools;
     assert(process.platform === "linux" && process.arch === "x64", "The programs for the metrics are for Linux on x86-64.");
@@ -43,7 +43,7 @@ async function programs() {
 
 /** SSIMULACRA2 also looks at reductions of a picture, each half as large, and leaves out those below 8 pixels. So the scores of
     small pictures would mean something else. They get mirrored copies until both sides are long enough. */
-async function save(picture, to) {
+export async function save(picture, to) {
     const { data, info } = await picture.removeAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
     const { width, height, channels } = info, more = n => n * (Math.ceil(256 / n) - 1);
     await sharp(data, { raw: { width, height, channels } }).extend({ right: more(width), bottom: more(height), extendWith: "mirror" }).png({ compressionLevel: 1 }).toFile(to);

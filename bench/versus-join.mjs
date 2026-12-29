@@ -1,0 +1,66 @@
+// node bench/versus-join.mjs OUT.json FOLDER... [--every=N] [--commit=NAME]: one file from the parts that versus.mjs has written
+//
+// Several parts can have the same pictures. Then the times from the CPU that the most parts have count.
+// Sizes are in bytes and times in ms, as they were measured. A value that doesn't exist is left out.
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { everything, kinds, page } from "./pictures.mjs";
+
+const options = process.argv.slice(2).filter(a => a.startsWith("--")), [out, ...folders] = process.argv.slice(2).filter(a => !a.startsWith("--"));
+const option = name => options.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3), every = Number(option("every") ?? 1);
+const json = file => JSON.parse(readFileSync(file)), median = v => { const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (s[n - 1 >> 1] + s[n >> 1]) / 2 : undefined; };
+const round = (n, digits = 2) => n === undefined || !Number.isFinite(n) ? undefined : +n.toFixed(digits);
+
+const files = folders.flatMap(f => readdirSync(f, { recursive: true }).filter(n => /(^|\/)(times|scores)-\d+\.json$/.test(n)).map(n => json(join(f, n))));
+const timed = files.filter(f => f.step === "times"), scored = files.filter(f => f.step === "scores");
+const counts = Object.entries(Object.groupBy(timed, f => f.cpu)).map(([cpu, list]) => [cpu, new Set(list.map(f => f.part)).size]);
+const wanted = option("cpu") ?? "9V74", best = f => f.cpu.includes(wanted) ? 0 : 1;
+const times = {}, scores = {}, cpuOf = {};
+for (const f of timed.toSorted((a, b) => best(b) - best(a))) for (const [id, row] of Object.entries(f.rows)) { times[id] = row; cpuOf[id] = f.cpu; }
+for (const f of scored) Object.assign(scores, f.rows);
+console.log("parts of the times by CPU:", JSON.stringify(Object.fromEntries(counts)));
+
+const seen = {}, chosen = everything().filter(p => (seen[p.group] = (seen[p.group] ?? -1) + 1) % every === 0);
+const absent = new Set(files.flatMap(f => f.absent ?? [])), missing = chosen.filter(p => !absent.has(p.id) && (!times[p.id] || !scores[p.id])).map(p => p.id);
+if (absent.size) console.log("without a file:", [...absent].join(", "));
+assert(!missing.length || options.includes("--partial"), `No results for ${missing.length} pictures: ${missing.slice(0, 10).join(", ")}`);
+
+const problems = [];
+const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)).map(p => {
+    const t = times[p.id], s = scores[p.id], errors = {}, result = {};
+    for (const width of [360, 1000]) {
+        const a = t[width], b = s[width], row = result["s" + width] = {};
+        for (const id of ["k", "o"]) {
+            if (!a[id].error !== !b[id].error) problems.push(`${p.id} ${width} ${id}: only one step has the error ${a[id].error ?? b[id].error}`);
+            if (a[id].error) { errors[id] ??= a[id].error; continue; }
+            if (!b[id].error && a[id].bytes !== b[id].bytes) problems.push(`${p.id} ${width} ${id}: ${a[id].bytes} and ${b[id].bytes} bytes`);
+            row[id] = [round(a[id].ms, 3), a[id].bytes, b[id].score ?? null, b[id].memory ?? null];
+            if (a[id].ms === null) problems.push(`${p.id} ${width} ${id}: no time`);
+        }
+        if (row.k && row.o && a.k.size !== a.o.size) problems.push(`${p.id} ${width}: ${a.k.size} against ${a.o.size} pixels`);
+        if (width === 360 && a.fast && !a.fast.error) row.fast = [round(a.fast.ms, 3), a.fast.bytes];
+        if (b.same && row.o) row.same = b.same;
+        for (const id of ["k", "o"]) if (b.moves && b[id].moves && String(b.moves) !== String(b[id].moves)) problems.push(`${p.id} ${width} ${id}: frames, ms, repetitions ${b[id].moves} instead of ${b.moves}`);
+    }
+    return { id: p.id, kind: p.group, title: p.title, author: p.author, license: p.license, page: page(p), format: p.kind, w: s.w ?? p.width, h: s.h ?? p.height, frames: s[360].moves?.[0] ?? p.frames, bytes: s.input ?? p.bytes,
+        ...result, ...(Object.keys(errors).length ? { errors } : {}) };
+});
+
+// Medians of the pictures that both packages convert
+const table = [], groups = Object.groupBy(pictures.filter(p => times[p.id].table), p => p.kind);
+for (const width of [128, 360, 640, 1000]) for (const format of ["webp", "jpeg", "png"]) for (const [kind, list] of Object.entries(groups)) {
+    const rows = list.map(p => format === "webp" && times[p.id][width] || times[p.id].table[`${width} ${format}`]).filter(r => r && !r.k.error && !r.o.error);
+    if (rows.length) table.push({ width, format, kind, k: round(median(rows.map(r => r.k.ms)), 3), o: round(median(rows.map(r => r.o.ms)), 3), kBytes: Math.round(median(rows.map(r => r.k.bytes))), oBytes: Math.round(median(rows.map(r => r.o.bytes))) });
+}
+
+const first = id => round(median(timed.filter(f => best(f) === Math.min(...timed.map(best))).flatMap(f => f.first).filter(f => f.engine === id).map(f => f.ms)));
+const cloud = json("bench/results/cloud.json"), version = name => json(`node_modules/${name}/package.json`).version;
+const used = new Set(pictures.map(p => p.kind));
+const result = { date: timed.map(f => f.date).sort().at(-1), commit: option("commit"), version: json("package.json").version, other: { name: "wasm-image-optimization", version: version("wasm-image-optimization") },
+    cpu: [...new Set(pictures.map(p => cpuOf[p.id]))], cloud: { factor: cloud.factor, low: cloud.low, high: cloud.high, date: cloud.date }, worker: timed[0].worker, first: { k: first("k"), o: first("o") }, kinds: kinds.filter(k => used.has(k.id)) };
+const lines = list => "[\n" + list.map(x => JSON.stringify(x)).join(",\n") + "\n]";
+writeFileSync(out, `${JSON.stringify(result).slice(0, -1)},\n"pictures": ${lines(pictures)},\n"table": ${lines(table)}\n}\n`);
+json(out);
+console.log(`${pictures.length} pictures, ${missing.length} missing, CPUs ${result.cpu.join(" + ")}`);
+if (problems.length) console.log(`Look at these ${problems.length}:\n${problems.join("\n")}`);

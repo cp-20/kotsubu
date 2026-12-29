@@ -3,10 +3,9 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const more = process.argv.includes("--more");
-export const folder = fileURLToPath(new URL(more ? "local/more-pictures/" : "local/pictures/", import.meta.url));
+const folderOf = more => fileURLToPath(new URL(more ? "local/more-pictures/" : "local/pictures/", import.meta.url));
 
-export const groups = more ? [
+const groupsOf = more => more ? [
     { id: "phone", name: "Original photos", note: "JPEG from phones and cameras, 8 megapixels or more" },
     { id: "web", name: "Photos from websites", note: "JPEG, compressed before" },
     { id: "products", name: "Food products", note: "JPEG" },
@@ -30,13 +29,24 @@ export const groups = more ? [
     { id: "recordings", name: "Animations", note: "GIF, mostly recordings of a screen" },
 ];
 
-const list = JSON.parse(readFileSync(new URL(more ? "more.json" : "pictures.json", import.meta.url)));
 const withFile = p => ({ ...p, group: p.id.split("/")[0], file: `${p.id}.${p.kind === "jpeg" ? "jpg" : p.kind}` });
 
 // Every second picture of a group also exists in another format. fetch.mjs makes these files.
-export const pictures = groups.flatMap(({ id, of, kind, options }) => list
-    .filter(p => p.id.startsWith((of ?? id) + "/") && (!of || p.id.slice(-1) % 2 === 0))
-    .map(p => withFile(of ? { ...p, id: p.id.replace(of, id), kind, options, from: withFile(p).file, bytes: undefined, sha256: undefined } : p)));
+function picturesOf(more) {
+    const list = JSON.parse(readFileSync(new URL(more ? "more.json" : "pictures.json", import.meta.url)));
+    return groupsOf(more).flatMap(({ id, of, kind, options }) => list
+        .filter(p => p.id.startsWith((of ?? id) + "/") && (!of || p.id.slice(-1) % 2 === 0))
+        .map(p => withFile(of ? { ...p, id: p.id.replace(of, id), kind, options, from: withFile(p).file, bytes: undefined, sha256: undefined } : p)));
+}
+
+const more = process.argv.includes("--more");
+export const folder = folderOf(more), groups = groupsOf(more), pictures = picturesOf(more);
+
+/** The groups of both sets */
+export const kinds = [false, true].flatMap(more => groupsOf(more).map(({ id, name, note }) => ({ id, name, note })));
+
+/** Both sets together, each picture with the path of its file */
+export const everything = () => [false, true].flatMap(more => picturesOf(more).map(p => ({ ...p, path: folderOf(more) + p.file })));
 
 // Where somebody can see a picture with its context. Files on GitHub have a page of their own.
 export const page = p => p.page ?? p.url.replace(/^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\//, "https://github.com/$1/blob/");
