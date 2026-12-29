@@ -86,9 +86,15 @@ typedef struct Filter {
 /* Behind each of the promises that a row can be read: which one of them the line is */
 #define FILTER_KEPT(f) (!HAS_REPEATS(f) || (!(f)->update && REPEATS_STATE((f)->repeats) && ((f)->repeats->current ? points((f)->line, (f)->repeats->lines[1]) : \
 	points((f)->line, (f)->repeats->lines[0]))))
-#define FILTER_COMPARED(f) (!HAS_REPEATS(f) || (FILTER_KEPT(f) && (f)->repeats->poor <= (f)->done && ((f)->done == (f)->out_h || (f)->repeats->next == (f)->fed)))
+#define FILTER_COMPARED(f) (!HAS_REPEATS(f) || (FILTER_KEPT(f) && (f)->repeats->poor <= (f)->done && (f)->repeats->held <= (f)->fed && \
+	((f)->done == (f)->out_h || (f)->repeats->next == (f)->fed)))
+/* At a pause the old copy cannot count for the next group. Otherwise every byte is from the last row just fed. */
+#define LAST_SOURCE(f, row_) (!HAS_REPEATS(f) || ((f)->repeats->pause ? (f)->repeats->held < (f)->fed : REPEATS_COPY((f)->repeats, (f)->fed, row_)))
+#define REPEATS_FED(f, rows_, stride_, count_) \
+	gives(!HAS_REPEATS(f) || (f)->fed == ((count_) < (f)->h - before((f)->fed) ? before((f)->fed) + (count_) : (f)->h)) \
+	gives((f)->fed <= before((f)->fed) || LAST_SOURCE(f, (rows_) + BEFORE_LAST(stride_, (f)->fed - before((f)->fed))))
 #define FILTER_REPEATS_CHANGE(f) ; HAS_REPEATS(f): (f)->above; HAS_REPEATS(f): (f)->below; REPEATS_CHANGE(f)
-#define REPEATS_CHANGE(f) HAS_REPEATS(f): pointer((f)->line); HAS_REPEATS(f): FIELDS((f)->repeats, next, totals); HAS_REPEATS(f): FIELDS((f)->repeats, used, same); \
+#define REPEATS_CHANGE(f) HAS_REPEATS(f): pointer((f)->line); HAS_REPEATS(f): FIELDS((f)->repeats, next, totals); HAS_REPEATS(f): FIELDS((f)->repeats, used, held); \
 	HAS_REPEATS(f): pointer((f)->repeats->last); HAS_REPEATS(f): whole((f)->repeats->copies); HAS_REPEATS(f): whole((f)->repeats->all[0]); \
 	HAS_REPEATS(f): whole((f)->repeats->lines[0]); HAS_REPEATS(f): whole((f)->repeats->lines[1])
 #define REPEATS_OWNED(f) (!HAS_REPEATS(f) || (object((f)->repeats, sizeof(RowRepeats)) && REPEATS_CURRENT((f)->repeats) && OWNED((f)->repeats->copies) && \
@@ -99,6 +105,7 @@ typedef struct Filter {
 #define FILTER_REPEATS(f) 1
 #define NEW_REPEATS(f) 1
 #define FILTER_COMPARED(f) 1
+#define REPEATS_FED(f, rows_, stride_, count_)
 #define FILTER_REPEATS_CHANGE(f)
 #define REPEATS_OWNED(f) 1
 #define REPEATS_FREED(f)
@@ -195,6 +202,7 @@ PROMISE(
 	needs(FILTER(f) && SOURCE_ROWS(rows, stride, count, f->w) && FILTER_RESULT(f, out))
 	writes(whole(out), FILTER_CHANGES(f))
 	gives(FILTER_STATE(f))
+	REPEATS_FED(f, rows, stride, count)
 );
 /* Reduce a whole picture. The filter can be used again. */
 void resize_frame(Filter *f, const uint8_t *pixels, uint8_t *out)
