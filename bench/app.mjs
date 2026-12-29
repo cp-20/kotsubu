@@ -1,236 +1,165 @@
-// The page. report.mjs puts it after swarm.mjs, and the results into the element "data".
-import { logs, swarm, ticks } from "./swarm.mjs";
+// The script of the page. stats.mjs comes before it in the same file.
+import { facts, line, median, ms, percent, rows, share, size, timed, times } from "./stats.mjs";
 
-const $ = id => document.getElementById(id), data = JSON.parse($("data").textContent), { limit, engines, groups, pictures } = data;
-const el = (tag, text, attributes = {}, children = []) => {
-    const e = document.createElement(tag);
-    if (text != null) e.textContent = text;
-    for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
-    e.append(...children);
-    return e;
-};
-const mark = (tag, attributes, text) => {
-    const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
-    for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, typeof v === "number" ? +v.toFixed(2) : v);
-    if (text != null) e.textContent = text;
-    return e;
-};
-// Numbers stay on one line with their units.
-const number = (n, digits) => n.toLocaleString("en", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-const ms = n => number(n, n < 9.95 ? 1 : 0) + "\u00a0ms";
-const size = n => {
-    const [unit, name] = [[1e9, "GB"], [1e6, "MB"], [1e3, "KB"]].find(([u]) => n >= .9995 * u) ?? [1, "B"];
-    return number(n / unit, unit > 1 && n < 9.95 * unit ? 1 : 0) + "\u00a0" + name;
-};
-const percent = x => (x > .99 && x < 1 ? 99 : x < .01 && x > 0 ? 1 : Math.round(100 * x)) + "%";
-const list = words => words.length < 2 ? words.join("") : words.slice(0, -1).join(", ") + " and " + words.at(-1);
-const done = (p, engine) => Array.isArray(p.results[engine]), time = (p, engine) => p.results[engine][0];
-const ours = "kotsubu", theirs = "other", names = Object.keys(engines), short = engines[theirs].name.replace(/ [\d.]+$/, "");
-// Everybody gets the same pictures: those that all of them convert.
-const both = pictures.filter(p => names.every(e => done(p, e)));
+const data = JSON.parse(document.getElementById("data").textContent), $ = id => document.getElementById(id), LIMIT = 10;
+const all = timed(data), every = { id: "all", kinds: data.pictures.map(p => p.kind) }, other = data.other.name;
+const make = (tag, className, ...inside) => { const e = document.createElement(tag); if (className) e.className = className; e.append(...inside); return e; };
+const whole = n => Math.round(n).toLocaleString("en");
 
-/* ---- The dot under the pointer ---- */
-
-let lit = [];
-function light(marks) {
-    for (const m of lit) m.classList.remove("on");
-    lit = marks;
-    for (const m of lit) m.classList.add("on");
-    if (!marks.length) $("tip").style.display = "none";
+/* ---- One text for the mouse, the keyboard and a finger ---- */
+const tip = $("tip");
+const hide = () => tip.classList.remove("on");
+function show(text, x, y) {
+    tip.textContent = text, tip.classList.add("on");
+    const { width, height } = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(12, Math.min(innerWidth - width - 12, x - width / 2))}px`, tip.style.top = `${y - height - 14 < 8 ? y + 20 : y - height - 14}px`;
 }
-function show(p, at) {
-    const tip = $("tip"), facts = [p.kind.toUpperCase(), p.width && `${p.width} × ${p.height}`, p.frames > 1 && p.frames + " frames", size(p.bytes)];
-    tip.replaceChildren(...names.map(e => el("div", null, {}, [el("b", done(p, e) ? ms(time(p, e)) : "–"), ` ${engines[e].name}` + (done(p, e) ? `, ${size(p.results[e][1])}` : "")])),
-        el("span", facts.filter(Boolean).join(", ")), el("span", `${p.title}. ${p.author}, ${p.license}`));
-    tip.style.display = "block";
-    tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, at.x + 14)) + "px";
-    tip.style.top = (at.y + 18 + tip.offsetHeight < innerHeight ? at.y + 18 : Math.max(8, at.y - tip.offsetHeight - 14)) + "px";
+function explain(e, text) {
+    e.tabIndex = 0, e.setAttribute("aria-label", text.replaceAll("\n", ", "));
+    e.addEventListener("pointermove", event => show(text, event.clientX, event.clientY));
+    e.addEventListener("focus", () => { const r = e.getBoundingClientRect(); show(text, r.left + r.width / 2, r.top); });
+    e.addEventListener("pointerleave", hide), e.addEventListener("blur", hide);
 }
-/* The nearest dot answers, so nobody has to hit it. The arrow keys go through our dots in order. */
-function listen(svg, dots) {
-    const choose = (d, at) => { light(dots.filter(o => o.item === d.item).map(o => o.mark)); show(d.item, at); };
-    const own = dots.filter(d => !d.other).sort((a, b) => a.x - b.x);
-    let at = -1;
-    svg.addEventListener("pointermove", event => {
-        const box = svg.getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top, far = d => (d.x - x) ** 2 + (d.y - y) ** 2;
-        const near = dots.reduce((a, b) => far(b) < far(a) ? b : a);
-        if (far(near) < 900) choose(near, { x: event.clientX, y: event.clientY }); else light([]);
-    });
-    for (const name of ["pointerleave", "blur"]) svg.addEventListener(name, () => light([]));
-    svg.setAttribute("tabindex", "0");
-    svg.addEventListener("keydown", event => {
-        const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-        if (event.key === "Escape") light([]);
-        if (!step) return;
-        event.preventDefault();
-        at = Math.max(0, Math.min(own.length - 1, at + step));
-        const box = svg.getBoundingClientRect();
-        choose(own[at], { x: box.left + own[at].x, y: box.top + own[at].y });
-    });
-}
+addEventListener("scroll", hide, { passive: true });
 
-/* ---- Every picture, and all measures ---- */
-
-const range = values => [Math.min(...values) * .9, Math.max(...values) * 1.1];
-const measures = [
-    ["Median", "ms", ms, -1], [`≤\u00a0${ms(limit)}`, "fast", percent, 1], ["Result", "bytes", size, -1],
-    ["Difference", "difference", x => x.toFixed(3), -1], ["Memory", "memory", size, -1],
-];
-
-function spread() {
-    const [low, high] = range(both.flatMap(p => names.map(e => time(p, e)))), axis = mark("svg", { height: 18, "aria-hidden": "true" });
-    $("spread").replaceChildren(el("div", null, { class: "row head" }, [el("span"), axis, ...measures.map(([name]) => el("span", name))]));
-    const width = axis.getBoundingClientRect().width || 400, x = logs(low, high, 8, width - 8), marks = ticks(low, high, x, 44), r = 3.6;
-    axis.setAttribute("viewBox", `0 0 ${width} 18`);
-    for (const v of marks) axis.append(mark("text", { x: x(v), y: 13, "text-anchor": "middle" }, v + (v === limit ? "\u00a0ms" : "")));
-    for (const group of groups) {
-        const own = both.filter(p => p.group === group.id), values = measures.map(([name, key, text, better]) => {
-            const [a, b] = names.map(e => group[key][e]), shown = [a, b].map(text), first = shown[0] === shown[1] ? 0 : better * (a - b);
-            return el("div", null, { class: "value" }, [el("small", name), el(first > 0 ? "b" : "span", shown[0]), " ", el(first < 0 ? "b" : "span", shown[1], { class: "theirs" })]);
-        });
-        const svg = mark("svg", { role: "img", "aria-label": `${group.name}: the time of ${own.length} pictures. Use the arrow keys to go through them.` });
-        const above = swarm(own, p => x(time(p, ours)), r), below = swarm(own, p => x(time(p, theirs)), r);
-        const reach = dots => Math.max(6, ...dots.map(d => d.h)) + r + 3, center = 4 + reach(above), height = center + reach(below) + 4;
-        svg.setAttribute("height", height);
-        svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-        for (const v of marks) if (v !== limit) svg.append(mark("line", { class: "grid", x1: x(v), x2: x(v), y1: 0, y2: height }));
-        svg.append(mark("line", { class: "limit", x1: x(limit), x2: x(limit), y1: 0, y2: height }));
-        const dots = [...below.map(d => ({ ...d, y: center + d.h + r + 1.5, other: true })), ...above.map(d => ({ ...d, y: center - d.h - r - 1.5 }))];
-        for (const d of dots) svg.append(d.mark = mark("circle", { class: d.other ? "dot other" : "dot", cx: d.x, cy: d.y, r: d.other ? r - .6 : r }));
-        for (const [i, e] of names.entries()) svg.append(mark("line", { class: i ? "middle other" : "middle", x1: x(group.ms[e]), x2: x(group.ms[e]), y1: center, y2: center + (i ? 14 : -14) }));
-        $("spread").append(el("div", null, { class: "row" }, [el("div", null, { class: "name" }, [el("b", group.name), `${group.note} (${own.length})`]), svg, ...values]));
-        listen(svg, dots);
-    }
-}
-
-/* ---- Bytes at the same quality ---- */
-
-const signed = (x, digits = 0) => { const n = +(100 * x).toFixed(digits); return (n < 0 ? "−" : n > 0 ? "+" : "") + number(Math.abs(n), digits); };
-
-function quality() {
-    const q = data.quality;
-    if (!q) return $("quality-part").remove();
-    const formats = [["webp", "WebP"], ["jpeg", "JPEG"], ["png", "PNG"], ["lossless", "WebP without loss"]], metrics = ["SSIMULACRA2", "butteraugli"];
-    const known = q.groups.flatMap(g => formats.flatMap(([f]) => g[f])).filter(Boolean).flat();
-    // All columns have the same scale, and only the first one gets the labels.
-    const low = Math.min(-.6, ...known), high = Math.max(.1, ...known), place = v => (100 * (v - low) / (high - low)).toFixed(1) + "%";
-    const scale = i => i ? [] : [el("span", null, { class: "scale", "aria-hidden": "true" }, [[-.5, "−50%"], [0, "same size"]].map(([v, text]) => el("span", text, { style: "left:" + place(v) })))];
-    const gain = (v, i, several) => v ? el("div", null, { class: i ? "gain second" : "gain" }, [el("b", signed(v[1]) + "%"),
-        el("i", null, { role: "img", "aria-label": `${several ? metrics[i] + ", " : ""}half of the pictures from ${signed(v[0])}% to ${signed(v[2])}%`, style: `--from:${place(v[0])};--at:${place(v[1])};--to:${place(v[2])};--same:${place(0)}` })]) : el("div", "–");
-    $("quality-title").textContent = q.fewer ? "The same quality takes fewer bytes" : "How many bytes the same quality takes";
-    $("quality").append(el("div", null, { class: "gains head" }, [el("span"), ...formats.map(([, name], i) => el("span", name, { class: "cell" }, scale(i)))]),
-        ...q.groups.map((g, row) => el("div", null, { class: "gains" }, [el("div", null, { class: "name" }, [el("b", g.name), `${g.note.replace(/,.*/, "")} (${g.count})`]),
-            ...formats.map(([f, name], i) => el("div", null, { class: "cell" }, [el("small", name), ...scale(row + i), ...g[f].map((v, k) => gain(v, k, g[f].length > 1))]))])));
-    $("quality-note").textContent = `The dot is the median of our bytes compared with those of ${short}, the bar has the middle half of the pictures, and at the line both files have the same size. Both packages got the same pixels.`;
-    const ends = f => `${q.qualities[f][0]} to ${q.qualities[f].at(-1)}`, files = n => n === 1 ? "one" : n;
-    $("quality-method").textContent = `The pictures were reduced to at most ${q.side}\u00a0×\u00a0${q.side} pixels by sharp. For WebP and JPEG, they were put on white, both packages wrote them at ${q.qualities.webp.length} qualities (WebP from ${ends("webp")}, JPEG from ${ends("jpeg")}), and the numbers are the mean over all scores that both reach. SSIMULACRA2 and butteraugli (3-norm) come from libjxl ${q.libjxl}. They aren't eyes, and they don't always agree. ` +
-        `Files without loss are compared as they are. Ours have exactly the pixels that they were made from${q.inexact ? `, and ${files(q.inexact)} of ${q.without} from ${short} differ from them by up to one level of 255 in front of any background` : ""}.${q.wrong ? ` Its files that differ more don't count (${q.wrong}).` : ""} Kotsubu ${q.engines[ours]} and ${short} ${q.engines[theirs]}, ${q.date.replaceAll("-", "\u2011")}. The table has the median, and the middle half of the pictures below it.`;
-    const heads = formats.flatMap(([f, name]) => q.groups[0][f].map((_, i, all) => all.length > 1 ? [name, metrics[i]] : [name]));
-    $("quality-numbers").append(el("table", null, {}, [
-        el("tr", null, {}, [el("th", "Pictures"), ...heads.map(([name, metric]) => el("th", name, {}, metric ? [el("br"), metric] : []))]),
-        ...q.groups.map(g => el("tr", null, {}, [el("th", `${g.name} (${g.count})`), ...formats.flatMap(([f]) => g[f]).map(v => v ? el("td", signed(v[1], 1) + "%", {}, [el("span", `${signed(v[0], 1)} to ${signed(v[2], 1)}`)]) : el("td", "–"))]))]));
-}
-
-/* ---- Time against pixels and bytes ---- */
-
-const kinds = [["JPEG", "photos", "large"], ["PNG", "screens"], ["GIF", "recordings"], ["WebP, photos", "photos-webp"], ["WebP, lossless", "screens-webp"], ["AVIF", "photos-avif"]];
-const amounts = [["Megapixels", p => p.width * p.height * p.frames / 1e6], ["Megabytes", p => p.bytes / 1e6]];
-
-function shape() {
-    const used = pictures.filter(p => p.width && done(p, ours)), ys = range(used.map(p => time(p, ours)));
-    const panels = kinds.map(([name, ...ids]) => ({ name, own: used.filter(p => ids.includes(p.group)) })).filter(({ own }) => own.length).map(({ name, own }) =>
-        ({ own, column: el("div", null, { class: "panel" }, [el("h3", name)]), charts: amounts.map(([what]) => mark("svg", { height: 172, role: "img", "aria-label": `${name}: time by ${what.toLowerCase()}. Use the arrow keys to go through the pictures.` })) }));
-    $("shape").replaceChildren(...panels.map(({ column, charts }) => { column.append(...charts); return column; }));
-    for (const { own, charts } of panels) for (const [i, [what, amount]] of amounts.entries()) {
-        const svg = charts[i], width = svg.getBoundingClientRect().width || 150, xs = range(used.map(amount)), x = logs(...xs, 28, width - 5), y = logs(...ys, 136, 8);
-        svg.setAttribute("viewBox", `0 0 ${width} 172`);
-        for (const v of ticks(...ys, y, 18)) svg.append(mark("line", { class: "grid", x1: 28, x2: width, y1: y(v), y2: y(v) }), mark("text", { x: 23, y: y(v) + 4, "text-anchor": "end" }, v));
-        for (const v of ticks(...xs, x, 30)) svg.append(mark("text", { x: x(v), y: 151, "text-anchor": "middle" }, v));
-        svg.append(mark("text", { x: (28 + width) / 2, y: 167, "text-anchor": "middle" }, what));
-        svg.append(mark("line", { class: "limit", x1: 28, x2: width, y1: y(limit), y2: y(limit) }));
-        const dots = own.map(p => ({ item: p, x: x(amount(p)), y: y(time(p, ours)) }));
-        for (const d of dots) svg.append(d.mark = mark("circle", { class: "dot", cx: d.x, cy: d.y, r: 3.6 }));
-        listen(svg, dots);
-    }
-}
-
-function estimate() {
-    const models = Object.entries(data.models);
-    if (!models.length) return $("estimate-part").remove();
-    const kind = el("select", null, {}, models.map(([k, m]) => el("option", m.name, { value: k }))), fields = {}, label = (text, input) => el("label", text, {}, [input]);
-    $("estimate").append(label("Format", kind), ...[["width", "Width", 4000], ["height", "Height", 3000], ["bytes", "File size in KB", 2500]].map(([k, text, value]) => label(text, fields[k] = el("input", null, { type: "number", min: 1, value }))));
-    const update = () => {
-        const m = data.models[kind.value], [w, h, b] = ["width", "height", "bytes"].map(k => Math.max(0, +fields[k].value || 0));
-        const t = m.fixed + m.pixels * w * h / 1e6 + m.bytes * b / 1e3, low = t * (1 - m.off), high = t * (1 + m.off);
-        $("answer").replaceChildren(el("b", "≈ " + ms(t)), el("span", `Four of five pictures are between ${ms(low)} and ${ms(high)}. That's ${high <= limit ? "within" : low > limit ? "more than" : "close to"} ${ms(limit)}.`));
-    };
-    $("estimate").addEventListener("input", update);
-    update();
-    const part = n => n ? ms(n) : "–";
-    $("models").append(el("table", null, {}, [el("tr", null, {}, ["Format", "Every picture", "Each megapixel", "Each megabyte", "Four of five within"].map(t => el("th", t))),
-        ...models.map(([, m]) => el("tr", null, {}, [el("th", m.name), ...[part(m.fixed), part(m.pixels), part(m.bytes), "± " + percent(m.off)].map(t => el("td", t))]))]));
-}
-
-/* ---- Stages and settings ---- */
-
-function stages() {
-    if (!data.stages) return $("stages-part").remove();
-    const parts = { read: "Read the source", reduce: "Make it smaller", write: "Write the result", rest: "The request, and the rest" };
-    $("stages-legend").append(...Object.entries(parts).map(([k, name]) => el("span", null, {}, [el("i", null, { style: `background:var(--${k})` }), name])));
-    for (const s of data.stages) $("stages").append(el("span", s.name),
-        el("div", null, { class: "bar", role: "img", "aria-label": Object.entries(parts).map(([k, name]) => `${name} ${percent(s[k])}`).join(", ") },
-            Object.keys(parts).map(k => el("i", null, { style: `background:var(--${k});flex:${s[k]}`, title: `${parts[k]}: ${ms(s[k] * s.ms)}` }))),
-        el("span", ms(s.ms)));
-}
-
-function settings() {
-    if (!data.settings) return $("settings-part").remove();
-    const { widths, count, rows } = data.settings, most = Math.max(...rows.flatMap(r => r.values));
-    const heat = v => ({ class: "heat", style: v == null ? "" : `background:color-mix(in oklab, var(--main) ${(4 + 40 * Math.sqrt(v / most)).toFixed(0)}%, var(--paper))` });
-    $("settings").append(el("table", null, {}, [el("tr", null, {}, [el("th", "Result"), ...widths.map(w => el("th", w + "\u00a0px", { class: "heat" }))]),
-        ...rows.map(r => el("tr", null, {}, [el("th", r.name), ...r.values.map(v => el("td", v == null ? "–" : ms(v), heat(v)))]))]));
-    $("settings-note").textContent = `Median time of ${count} pictures from all groups. The longer side of the result has at most this many pixels, and small pictures keep their size.`;
-}
-
-/* ---- Everything in one table ---- */
-
-function all() {
-    const link = p => el("td", null, { class: "text" }, [el("a", p.title.length > 46 ? p.title.slice(0, 44) + "…" : p.title, { href: p.page, rel: "noopener" })]);
-    $("all").append(el("table", null, {}, [el("tr", null, {}, ["Picture", "Kind", "Pixels", "File", ...names.map(e => engines[e].name), "Result", "Credit"].map((t, i) => el("th", t, i ? {} : { class: "text" }))),
-        ...pictures.map(p => el("tr", null, {}, [link(p), el("td", p.kind.toUpperCase()), el("td", p.width ? `${p.width} × ${p.height}` + (p.frames > 1 ? ` × ${p.frames}` : "") : "–"), el("td", size(p.bytes)),
-            ...names.map(e => el("td", done(p, e) ? ms(time(p, e)) : "refused")), el("td", done(p, ours) ? size(p.results[ours][1]) : "–"), el("td", `${p.author}, ${p.license}`, { class: "text" })]))]));
-}
-
-export function csv() {
-    const cell = v => /[",\n]/.test(v ?? "") ? `"${v.replaceAll('"', '""')}"` : v ?? "";
-    const rows = pictures.map(p => [p.id, p.kind, p.width, p.height, p.frames, p.bytes, ...names.flatMap(e => done(p, e) ? p.results[e].slice(0, 3) : ["", "", ""]), p.title, p.author, p.license, p.page]);
-    return [["id", "kind", "width", "height", "frames", "bytes", ...names.flatMap(e => ["ms", "bytes", "similarity"].map(what => `${engines[e].name} ${what}`)), "title", "author", "license", "page"], ...rows].map(row => row.map(cell).join(",")).join("\r\n") + "\r\n";
-}
-
-function words() {
-    const { cpu, node, workerd } = data.machine, sorted = both.map(p => time(p, theirs) / time(p, ours)).sort((a, b) => a - b), often = sorted[sorted.length >> 1];
-    const refused = e => pictures.filter(p => !done(p, e)).length, few = n => n === 1 ? "one picture" : n + " pictures";
-    $("lead").textContent = `Kotsubu made a WebP of at most 360\u00a0×\u00a0360 pixels from ${pictures.length} public pictures. How long that takes depends on the picture, so this page shows all of them.`;
-    for (const g of groups.filter(g => ["photos", "large", "screens", "drawings"].includes(g.id)))
-        $("facts").append(el("li", null, {}, [el("span", g.name), el("b", ms(g.ms[ours])), `${ms(g.ms[theirs])} with ${short}`]));
-    $("spread-title").textContent = `${engines[theirs].name.replace(/ [\d.]+$/, "")} takes ${number(often, often < 10 ? 1 : 0)} times as long`;
-    $("legend").append(...names.map((e, i) => el("span", null, {}, [el("i", null, { class: i ? "ring" : "disc" }), engines[e].name])));
-    $("spread-note").textContent = `Each dot is the ${data.cloud ? "CPU time on Cloudflare Workers, by our estimate," : "CPU time in local workerd"} for one picture, on a logarithmic axis. The dashed line is the limit of the free plan, ${ms(limit)} for each request. ` +
-        `The upper numbers are ours. Result: the mean size. Difference: 1 minus the SSIM of the brightness, compared with a careful reduction by libvips. Memory: the most linear memory of WebAssembly for any of the pictures.` +
-        (refused(ours) + refused(theirs) ? ` Only pictures count that both convert. Kotsubu refuses ${few(refused(ours))}, mostly long animations, and ${short} ${few(refused(theirs))}.` : "");
-    $("size").textContent = `A Worker with Kotsubu has ${size(engines[ours].bundle)}, or ${size(data.lite)} without AVIF and HEIC, instead of ${size(engines[theirs].bundle)}. It calls warmUp() while it starts${data.cloud ? `, which takes ${ms(data.cloud.start)} in all on Cloudflare and doesn't count as a request` : ""}. Then the first conversion takes ${ms(engines[ours].first)} more than the next ones, instead of ${ms(engines[theirs].first)}.`;
-    $("method").textContent = (data.cloud ? `workerd converted every picture five times on one CPU of a server (${cpu}). In a trial, Cloudflare took ${data.cloud.factor} times as long for ${data.cloud.count} public pictures, mostly between ${data.cloud.low} and ${data.cloud.high}. All times on this page are multiplied by that, also those of ${short}, which we didn't send there. `
-        : `workerd ${workerd.replace(/^1\.|\.\d+$/g, "")} converted every picture five times on one CPU (${cpu}). `) +
-        `The time is the median, with everything that a request needs. One that converts nothing takes ${ms(data.empty)}. sharp decoded every result and compared it with the source. Node.js\u00a0${node}, ${data.date.replaceAll("-", "\u2011")}.`;
-    $("release").textContent = engines[ours].name;
-}
-
-$("csv").addEventListener("click", () => {
-    const link = el("a", null, { href: URL.createObjectURL(new Blob([csv()], { type: "text/csv" })), download: "kotsubu-benchmark.csv" });
-    link.click();
-    URL.revokeObjectURL(link.href);
+/* ---- One dot for each picture ---- */
+const fit = who => all.filter(p => p[who] <= LIMIT).length;
+$("title").textContent = `${percent(fit("k") / all.length)} of the pictures take less than 10 ms`;
+$("lead").textContent = `A Worker on Cloudflare's free plan has 10 ms of CPU time for a request. We made a small WebP, at most 360 × 360 pixels, from ${whole(all.length)} public pictures: photos, screenshots, charts, drawings and animations.`;
+const fields = [["k", `Kotsubu ${data.version}`, "--ours"], ["o", `${other} ${data.other.version}`, "--theirs"]].map(([who, name, color]) => {
+    const canvas = document.createElement("canvas"), text = `${whole(fit(who))} of ${whole(all.length)} pictures within 10 ms`;
+    canvas.setAttribute("role", "img"), canvas.setAttribute("aria-label", `${name}: ${text}`);
+    $("fields").append(make("div", "field", make("b", "", name), make("strong", "", percent(fit(who) / all.length)), make("span", "", text), canvas));
+    return { canvas, color, count: fit(who) };
 });
-let width = 0;
-const draw = () => { if (Math.abs(innerWidth - width) > 1) { width = innerWidth; spread(); shape(); } };
-words(); quality(); estimate(); stages(); settings(); all(); draw();
-addEventListener("resize", draw);
+function drawFields() {
+    const style = getComputedStyle(document.documentElement), scale = devicePixelRatio || 1;
+    for (const { canvas, color, count } of fields) {
+        const width = canvas.clientWidth, step = Math.max(6, Math.min(11, Math.sqrt(width * width * .42 / all.length))), across = Math.floor((width + 2) / step), down = Math.ceil(all.length / across);
+        canvas.style.height = `${down * step}px`, canvas.width = width * scale, canvas.height = down * step * scale;
+        const c = canvas.getContext("2d"), r = step / 2 - Math.max(.8, step * .11);
+        c?.scale(scale, scale);
+        for (let i = 0; c && i < all.length; i++) {
+            c.fillStyle = style.getPropertyValue(i < count ? color : "--none"), c.beginPath();
+            c.arc((i % across + .5) * step, (Math.floor(i / across) + .5) * step, r, 0, 7), c.fill();
+        }
+    }
+}
+new ResizeObserver(drawFields).observe($("fields"));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawFields);
+
+/* ---- The kinds of pictures ---- */
+const lines = [
+    { ...line({ ...every, name: "All pictures", note: "to at most 360 × 360 pixels" }, all), first: true },
+    { ...line({ ...every, name: "All pictures", note: "to at most 1000 × 1000 pixels" }, timed(data, "s1000")), first: true },
+    ...rows.map(r => line(r, all)).filter(Boolean),
+];
+const names = [`Kotsubu ${data.version}`, `${other} ${data.other.version}`];
+for (const e of document.querySelectorAll(".legend")) e.append(...["k", "o"].map((c, i) => make("span", c, document.createElement("i"), names[i])));
+const nameOf = l => {
+    const example = data.examples?.[l.id], name = make("div", example ? "name with" : "name", make("span", "", l.name), make("small", "", l.note));
+    if (example) { const img = make("img"); img.src = example.image, img.alt = "", img.width = img.height = 44, name.prepend(img); }
+    return name;
+};
+const { faster, smaller, looks: score, less } = facts(all);
+const panels = [
+    { title: `${times(faster)} times as fast`, note: "Usual CPU time", short: "Time", of: l => l.time, text: ms, tip: l => `\n4 of 5 pictures: ${ms(l.range.k[0])} to ${ms(l.range.k[1])}\n${other}: ${ms(l.range.o[0])} to ${ms(l.range.o[1])}` },
+    { title: "Many more within 10 ms", note: "Share of the pictures", short: "Within 10 ms", of: l => l.fits, text: percent, most: 1, tip: l => `\n${l.number.k} of ${l.count} pictures, ${other} ${l.number.o}` },
+    { title: smaller >= .01 ? `Files ${percent(smaller)} smaller` : "Files of about the same size", note: "Usual size at quality 80", short: "File size", of: l => l.size, text: size, tip: () => "" },
+    { title: score.k > score.o + 1 ? "Closer to the source" : "Quality", note: "SSIMULACRA2, up to 100", short: "Quality", of: l => l.looks, text: v => String(Math.round(v)), most: 100, tip: () => "" },
+    { title: less > 0 ? `${percent(less)} less memory` : "Memory", note: "Most that a picture needs", short: "Memory", of: l => l.memory, text: size, tip: () => "" },
+];
+const grid = $("panels");
+// The style decides where they go: next to each other, or below the name on a phone
+const place = (e, line, at = 0) => { for (const [name, v] of Object.entries({ line, at, half: (at + 1) >> 1, side: (at + 1) & 1, third: at > 1 ? 1 : 0, rest: (at + 1) % 3 })) e.style.setProperty(`--${name}`, v); return e; };
+lines.forEach((l, i) => { const name = place(nameOf(l), i); if (i === 2) name.classList.add("begin"); grid.append(name); });
+panels.forEach((panel, at) => {
+    const box = make("div", "panel", place(make("h3", "", panel.title, make("small", "", panel.note)), 0, at));
+    // Animations and AVIF would make all other bars tiny. A bar that ends earlier shows it.
+    const values = lines.map(panel.of).filter(Boolean).flatMap(v => [v.k, v.o]).filter(Number.isFinite).sort((a, b) => a - b), top = values.at(-1);
+    const most = panel.most ?? (top > 3 * values[Math.floor(values.length * .8)] ? values.filter(v => v <= 3 * values[Math.floor(values.length * .8)]).at(-1) * 1.12 : top);
+    lines.forEach((l, i) => {
+        const v = panel.of(l), bars = v ? ["k", "o"].filter(who => Number.isFinite(v[who])).map(who => {
+            const bar = make("div", `bar ${who}${v[who] > most ? " cut" : ""}`, make("i", who), make("span", "", panel.text(v[who])));
+            bar.style.setProperty("--v", Math.max(0, Math.min(1, v[who] / most)).toFixed(4));
+            return bar;
+        }) : [make("span", "empty", "not measured")];
+        const pair = place(make("div", `pair${i === 2 ? " begin" : ""}`, make("small", "what", panel.short), ...bars), i, at);
+        if (v) explain(pair, `${l.name}: ${panel.text(v.k)}, ${other} ${panel.text(v.o)}${panel.tip(l)}`);
+        box.append(pair);
+    });
+    grid.append(box);
+});
+$("kinds-text").textContent = `The same pictures in both packages. Each number is the median of its kind, for a WebP at quality 80. The kinds are for at most 360 × 360 pixels.`;
+const refused = { k: all.filter(p => !p.ours).length, o: all.filter(p => !p.theirs).length };
+$("kinds-note").textContent = `Times are CPU times on Cloudflare Workers by our estimate, see below. A bar with a gap is longer than there is room. Kotsubu refuses ${refused.k} of the pictures, mostly long animations, and ${other} ${refused.o}. They count as too slow, but in no median.`;
+
+/* ---- Three results to look at ---- */
+for (const p of data.pairs ?? []) {
+    const picture = (name, src, note) => { const img = make("img"); img.src = src, img.alt = `Part of the picture: ${name}`, img.width = 160, img.height = 120; return make("figure", "", img, make("figcaption", "", make("b", "", name), make("small", "", note))); };
+    const title = make("a", "", p.title); title.href = p.page, title.rel = "noopener";
+    $("pairs").append(make("div", "about", make("b", "", rows.find(r => r.kinds.includes(p.kind))?.name ?? p.kind), make("small", "", title, ` by ${p.author}, ${p.license}`)), picture("Source", p.source, "reduced with care"),
+        ...["k", "o"].map((who, i) => picture(i ? other : "Kotsubu", p[who], `Quality ${Math.round(p.scores[i])}, ${size(p.bytes[i])}`)));
+}
+if (!data.pairs?.length) $("pairs-part").remove();
+
+/* ---- Other limits ---- */
+const limits = [[5, ""], [10, "free plan"], [20, ""], [50, ""], [100, ""]];
+$("budget-title").textContent = `With 20 ms, ${percent(share(all, "k", 20))} of the pictures fit`;
+for (const [limit, note] of limits) {
+    const column = make("div", "limit", make("div", "plot", ...["k", "o"].map(who => {
+        const v = share(all, who, limit), bar = document.createElement("i"); bar.className = who, bar.style.setProperty("--v", v.toFixed(4));
+        return make("div", who, percent(v), bar);
+    })), `${limit} ms`, make("small", "", note || " "));
+    explain(column, `Within ${limit} ms: ${percent(share(all, "k", limit))} of the pictures\n${other}: ${percent(share(all, "o", limit))}`);
+    $("budget").append(column);
+}
+
+const quick = all.filter(p => Math.min(p.k, (p.s360?.fast?.[0] ?? Infinity) * data.cloud.factor) <= LIMIT).length;
+$("budget-note").textContent = quick > fit("k") ? `With effort: "fast", ${percent(quick / all.length)} of the pictures fit into 10 ms instead of ${percent(fit("k") / all.length)}. Their files are larger.` : "";
+
+/* ---- Formats and sizes of the source ---- */
+const steps = [[0, .3, "up to 0.3"], [.3, 1, "0.3 to 1"], [1, 3, "1 to 3"], [3, 10, "3 to 10"], [10, Infinity, "more than 10"]];
+const formats = [["jpeg", "JPEG", ""], ["png", "PNG", ""], ["webp", "WebP", "photos", p => p.kind !== "screens-webp"], ["webp", "WebP", "without loss", p => p.kind === "screens-webp"], ["gif", "GIF", "animated"], ["avif", "AVIF", ""]];
+const heat = $("heat"); 
+const wide = matchMedia("(min-width: 1040px)"), columns = () => { heat.style.gridTemplateColumns = `${wide.matches ? "150px " : ""}repeat(${steps.length}, minmax(0, 1fr))`; };
+columns(), wide.addEventListener("change", columns);
+heat.append(make("div", "top corner", "Megapixels of the source"), ...steps.map(([, , name]) => make("div", "top", name)));
+for (const [format, name, note, only = () => true] of formats) {
+    const own = all.filter(p => p.format === format && only(p));
+    if (!own.length) continue;
+    heat.append(make("div", "side", name, make("small", "", note)));
+    for (const [low, high, text] of steps) {
+        const some = own.filter(p => { const m = p.w * p.h * (p.frames ?? 1) / 1e6; return m > low && m <= high; });
+        if (some.length < 4) { heat.append(make("div", "field-of nothing")); continue; }
+        const v = share(some, "k", LIMIT), time = median(some.map(p => Math.min(p.k, 1e6))), level = v >= .95 ? 4 : v >= .7 ? 3 : v >= .4 ? 2 : v >= .1 ? 1 : 0;
+        const field = make("div", "field-of", make("b", "", percent(v)), make("small", "", time >= 1e6 ? "refused" : ms(time)));
+        field.style.background = `var(--heat-${level})`, field.style.color = level >= 3 ? "#fff" : "var(--ink)";
+        explain(field, `${name}${note ? ` (${note})` : ""}, ${text} megapixels\n${some.filter(p => p.k <= LIMIT).length} of ${some.length} pictures within 10 ms\nUsual time ${ms(time)}`);
+        heat.append(field);
+    }
+}
+
+/* ---- Tables ---- */
+function table(where, head, body) {
+    const t = make("table", "", make("thead", "", make("tr", "", ...head.map(h => make("th", "", h)))), make("tbody", "", ...body.map(r => make("tr", "", ...r.map(c => make("td", "", c))))));
+    $(where).append(t);
+}
+const f = data.cloud.factor;
+if (data.table?.length) table("settings", ["Result", "Kind", `Kotsubu ${data.version}`, `${other} ${data.other.version}`, "Bytes", "Bytes of the other"], data.table.map(r => [`${r.format === "webp" ? "WebP" : r.format.toUpperCase()}, ${r.width} px`, rows.find(x => x.kinds.includes(r.kind))?.name ?? r.kind, ms(r.k * f), ms(r.o * f), whole(r.kBytes), whole(r.oBytes)]));
+else $("settings-part").remove();
+const say = (...parts) => $("method").append(make("p", "", ...parts));
+say(`Measured on ${data.date} on one core of an ${data.cpu.join(" or ")}, the processor of many of Cloudflare's servers. Both packages took turns on the same machine, with an instance that was warm. We multiply these times by ${f}, because the same conversions took ${data.cloud.low} to ${data.cloud.high} times as long on Cloudflare on ${data.cloud.date}. So all times here are estimates.`);
+say(`A Worker with Kotsubu has ${size(data.worker.k)}, or ${size(data.worker.kLite)} without AVIF and HEIC. With ${other}, it has ${size(data.worker.o)}. `,
+    data.start ? `Before the first request, it takes ${ms(data.start.k * f)} until the Worker is ready, and ${ms(data.start.o * f)} with ${other}. Cloudflare counts this time apart from the 10 ms. ` : "", `The first conversion then takes ${ms(data.first.k * f)}, with ${other} ${ms(data.first.o * f)}.`);
+say(`The quality is that of SSIMULACRA2, compared with a careful reduction of the source. Much of the difference comes from the way to make a picture smaller, not from WebP. Animations have no score.`, data.writers ? ` If both packages get the same small picture, our WebP files are typically ${percent(Math.abs(data.writers.webp[1]))} ${data.writers.webp[1] < 0 ? "smaller" : "larger"} at the same score.` : "");
+const link = p => { const a = make("a", "", p.title); a.href = p.page, a.rel = "noopener"; return a; };
+document.querySelector("#all").closest("details").addEventListener("toggle", function () {
+    if (this.open && !$("all").firstChild) table("all", ["Picture", "Author", "License", "Format", "Pixels", "Kotsubu", other], all.map(p => [link(p), p.author, p.license, p.format, `${p.w} × ${p.h}${p.frames > 1 ? ` × ${p.frames}` : ""}`, p.ours ? ms(p.k) : p.errors?.k ?? "–", p.theirs ? ms(p.o) : p.errors?.o ?? "–"]));
+});
+$("release").textContent = `Kotsubu ${data.version}, ${data.date}`;
+$("csv").addEventListener("click", () => {
+    const cell = v => /[",\n]/.test(v = String(v ?? "")) ? `"${v.replaceAll('"', '""')}"` : v;
+    const text = [["id", "kind", "format", "width", "height", "frames", "bytes", "kotsubu_ms", "kotsubu_bytes", "other_ms", "other_bytes", "page"], ...all.map(p => [p.id, p.kind, p.format, p.w, p.h, p.frames, p.bytes, p.ours && p.k.toFixed(2), p.ours?.[1], p.theirs && p.o.toFixed(2), p.theirs?.[1], p.page])].map(r => r.map(cell).join(",")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" })), a.download = "kotsubu-benchmark.csv", a.click();
+});

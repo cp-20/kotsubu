@@ -1,60 +1,27 @@
-// The picture in the READMEs. GitHub and npm show a static SVG, and it links to the page.
-import { logs, swarm, ticks } from "./swarm.mjs";
+// The picture in the READMEs. GitHub and npm show a static SVG, and it links to the page. Phones show it at half its size, so all text is large.
+import { facts, percent, share, timed, times } from "./stats.mjs";
 
-const WIDTH = 720, LEFT = 176, RIGHT = 640, RADIUS = 2.1;
-const escape = text => String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;");
-const ms = n => n.toFixed(n < 9.95 ? 1 : 0);
+const WIDTH = 720, FIELD = 332, GAP = WIDTH - 2 * FIELD - 8;
 
-export function overview({ pictures, groups, engines, limit }) {
-    const other = "other", done = (p, e) => Array.isArray(p.results[e]);
-    const both = pictures.filter(p => done(p, "kotsubu") && done(p, other)), all = both.flatMap(p => [p.results.kotsubu[0], p.results[other][0]]);
-    const low = Math.min(...all) * .9, high = Math.max(...all) * 1.05, x = logs(low, high, LEFT, RIGHT), body = [];
-    const text = (x, y, value, kind = "", anchor = "start") => body.push(`<text x="${+x.toFixed(1)}" y="${y}" text-anchor="${anchor}"${kind && ` class="${kind}"`}>${escape(value)}</text>`);
-    const dots = (list, kind, place) => body.push(`<path class="${kind}" d="${list.map(d => `M${d.x.toFixed(1)} ${place(d).toFixed(1)}h.01`).join("")}"/>`);
-
-    text(12, 24, "● Kotsubu", "strong");
-    text(LEFT, 24, "● " + engines[other].name, "other");
-    text(708, 24, "Median", "", "end");
-    let y = 62;
-    const marks = [];
-    for (const group of groups) {
-        const list = both.filter(p => p.group === group.id);
-        const [ours, theirs] = ["kotsubu", other].map(e => swarm(list, p => x(p.results[e][0]), RADIUS)), reach = dots => Math.max(...dots.map(d => d.h));
-        const middle = y + Math.max(reach(ours), 12) + 4;
-        dots(ours, "dots", d => middle - d.h - 3);
-        dots(theirs, "dots others", d => middle + d.h + 3);
-        text(12, middle + 5, group.name);
-        text(708, middle - 3, ms(group.ms.kotsubu) + " ms", "strong", "end");
-        text(708, middle + 14, ms(group.ms[other]) + " ms", "other", "end");
-        y = middle + Math.max(reach(theirs), 12) + 12;
-        marks.push(`<path class="rule" d="M12 ${y - 2}H708"/>`);
-    }
-    const labels = ticks(low, high, x, 40).map(v => `<path class="${v === limit ? "limit" : "rule"}" d="M${x(v).toFixed(1)} 52V${y - 2}"/><text x="${x(v).toFixed(1)}" y="46" text-anchor="middle" class="small">${v}${v === limit ? " ms" : ""}</text>`);
-    const height = y + 6;
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}" role="img" aria-labelledby="title desc">
-<title id="title">CPU time for ${both.length} pictures</title>
-<desc id="desc">Each dot is one picture, on a logarithmic axis. ${escape(engines.kotsubu.name)} is above the middle of each row, ${escape(engines[other].name)} below. The dashed line is at ${limit} ms.</desc>
-<style>
-text{font:14px system-ui,sans-serif;fill:#253a33;font-variant-numeric:tabular-nums}
-.small{font-size:12px;fill:#53655d}
-.strong{font-weight:680;fill:#007657}
-.other{fill:#66756e}
-.dots{fill:none;stroke:#007657;stroke-width:${2 * RADIUS};stroke-linecap:round}
-.others{stroke:#a3b0aa}
-.rule{stroke:#e1e6e4}
-.limit{stroke:#53655d;stroke-width:1.5;stroke-dasharray:5 4}
-@media(prefers-color-scheme:dark){
-text{fill:#dde9e3}
-.small{fill:#acbcb4}
-.strong{fill:#5dd8ab}
-.other{fill:#9fb0a7}
-.dots{stroke:#35bd90}
-.others{stroke:#66756e}
-.rule{stroke:#36423d}
-.limit{stroke:#acbcb4}
-}
-</style>
-${[...marks, ...labels, ...body].join("\n")}
-</svg>
-`;
+export function overview(data) {
+    const all = timed(data), count = all.length, across = Math.ceil(Math.sqrt(count * 1.9)), step = FIELD / across, down = Math.ceil(count / across), body = [];
+    const text = (x, y, size, value, kind = "") => body.push(`<text x="${x}" y="${y}" font-size="${size}"${kind && ` class="${kind}"`}>${value}</text>`);
+    // Dots of the first n pictures: full rows and the rest of one more
+    const dots = (x, y, n, kind) => {
+        const full = Math.floor(n / across), rest = n % across, rect = (row, w, h) => w && h ? `<rect x="${x}" y="${(y + row * step).toFixed(2)}" width="${(w * step).toFixed(2)}" height="${(h * step).toFixed(2)}" fill="url(#${kind})"/>` : "";
+        body.push(rect(0, across, full) + rect(full, rest, 1));
+    };
+    const TOP = 158, bottom = TOP + down * step, { faster, smaller, less } = facts(all);
+    text(4, 26, 21, `${count.toLocaleString("en")} pictures: how many take less than 10 ms of CPU time?`, "quiet");
+    [["k", "Kotsubu"], ["o", data.other.name]].forEach(([who, name], i) => {
+        const x = 4 + i * (FIELD + GAP), n = all.filter(p => p[who] <= 10).length;
+        text(x, 70, 21, name, "strong"), text(x, 132, 60, percent(share(all, who, 10)), "big");
+        dots(x, TOP, count, `none${i}`), dots(x, TOP, n, who);
+    });
+    const line = bottom + 22;
+    body.push(`<path class="rule" d="M4 ${line.toFixed(1)}H${WIDTH - 4}"/>`);
+    [[`${times(faster)}×`, "as fast"], [`${percent(smaller)}`, "smaller files"], [`${percent(less)}`, "less memory"]].forEach(([value, name], i) => { text(4 + i * 244, line + 48, 36, value, "big"), text(4 + i * 244, line + 76, 21, name, "quiet"); });
+    const height = Math.ceil(line + 92), pattern = (id, x) => `<pattern id="${id}" x="${x}" y="${TOP}" width="${step}" height="${step}" patternUnits="userSpaceOnUse"><circle cx="${step / 2}" cy="${step / 2}" r="${(step * .39).toFixed(2)}" class="${id.replace(/\d/, "")}"/></pattern>`;
+    const title = `${percent(share(all, "k", 10))} of ${count} pictures take less than 10 ms with Kotsubu, and ${percent(share(all, "o", 10))} with ${data.other.name}. Kotsubu is ${times(faster)} times as fast, its files are ${percent(smaller)} smaller at the same quality, and it needs ${percent(less)} less memory.`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}" role="img"><title>${title}</title><style>text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;fill:#172821}.strong{font-weight:650}.big{font-weight:720;letter-spacing:-.03em}.quiet{fill:#53655d}.rule{stroke:#dce4df}.k{fill:#007657}.o{fill:#7f8c86}.none{fill:#dfe6e2}@media(prefers-color-scheme:dark){text{fill:#eff6f1}.quiet{fill:#acbcb4}.rule{stroke:#2b3b33}.k{fill:#1ea87b}.o{fill:#75837c}.none{fill:#26332d}}</style><defs>${pattern("k", 4)}${pattern("none0", 4)}${pattern("o", 4 + FIELD + GAP)}${pattern("none1", 4 + FIELD + GAP)}</defs>${body.join("")}</svg>\n`;
 }

@@ -5,24 +5,31 @@ from top to bottom. Nothing has to be chosen before a number is visible.
 
 | Section | Question |
 | --- | --- |
-| How long does a picture take? | What can I expect for my kind of picture? |
-| The comparison | Is it faster than the other package, for every picture? What does that cost in size, quality and memory? |
-| Larger sources take longer | What makes a picture slow? How long will mine take? |
-| Where the time goes | Which part is worth the work? |
-| What a larger or better result costs | Can I afford another size, quality or format? |
+| The title and one dot for each picture | How many pictures fit into the 10 ms of the free plan? |
+| What to expect for your kind of picture | How do time, size, quality and memory compare, for my kind? |
+| What the difference in quality looks like | What does a score mean? |
+| Other limits | What do I get from more time? |
+| Will your picture fit into 10 ms? | What about my format and size? |
+| More numbers, closed at first | Other sizes and formats, the method, and every picture |
+
+The picture in both READMEs has the first answer and three numbers.
 
 ## Review checklist
 
-- Compare with the latest version of wasm-image-optimization only. Compare
-  with other builds of Kotsubu on the console.
-- Show every picture, not only a median. The difference between pictures is
-  larger than that between versions.
-- Show all measures at once, with our number above the other one and the
-  better one in bold. Only the estimate has controls.
-- Use one accent for Kotsubu, gray for the other package, and a dashed line
-  for the limit of 10 ms. Name everything where it is.
+- Compare with the latest version of wasm-image-optimization only.
+- Show all measures of a kind at once, with our bar above the other one. Also
+  show where the other package is better.
+- Each title says what the numbers say. report.mjs and app.mjs calculate it, so
+  that it's still right after the next run.
+- A bar starts at 0. If a few are much longer than the others, they have a gap
+  instead of making the others tiny. There is no logarithmic axis.
+- A picture that a package refuses counts as too slow for it, but in no median.
+- Choose the pictures to look at by a rule, not by their look.
+- Use one accent for Kotsubu, gray for the other package, and one more shade of
+  the accent only for the table of formats. Name everything where it is.
 - Say where a time comes from: local workerd, or Cloudflare.
-- The page is one file and works without a network. It has no picture, no
-  local path and no account in it.
-- Look at it in light and dark, at 390, 730 and 1100 pixels. It also works
-  with the arrow keys, and a table has all numbers.
+- The page is one file and works without a network. It has no local path and no
+  account in it.
+- Look at it in light and dark, at 360, 390, 730, 1000 and 1280 pixels: five
+  measures next to each other on a computer, three columns on a tablet, and two on
+  a phone. It also works with the keyboard, and a table has all numbers.

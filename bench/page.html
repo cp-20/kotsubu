@@ -4,62 +4,59 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="CPU time of image conversions on Cloudflare Workers for hundreds of public pictures, compared with other packages.">
+<meta name="description" content="How many pictures can a Cloudflare Worker convert within 10 ms? Kotsubu and wasm-image-optimization with the same public pictures.">
 <title>Benchmark · Kotsubu</title>
 <style>/* STYLE */</style>
 </head>
 <body>
 <main>
 <header>
-  <a class="brand" href="https://github.com/cp-20/kotsubu">
-    <svg viewBox="0 0 32 32" width="29" height="29" aria-hidden="true" fill="currentColor" style="width:29px"><ellipse cx="7" cy="18" rx="5" ry="11"/><ellipse cx="21" cy="9" rx="5" ry="10" transform="rotate(48 21 9)"/><ellipse cx="21" cy="23" rx="5" ry="10" transform="rotate(-48 21 23)"/></svg>Kotsubu
-  </a>
-  <nav><a href="https://github.com/cp-20/kotsubu/tree/main/bench">Method</a><a href="https://github.com/cp-20/kotsubu">GitHub</a><button type="button" id="csv">CSV <span aria-hidden="true">↓</span></button></nav>
+  <a class="brand" href="https://github.com/cp-20/kotsubu">Kotsubu</a>
+  <nav><a href="https://github.com/cp-20/kotsubu/tree/main/bench">Method</a><a href="https://github.com/cp-20/kotsubu">GitHub</a><a href="https://www.npmjs.com/package/kotsubu">npm</a></nav>
 </header>
-<section>
-  <h1>How long does a picture take?</h1>
+
+<section class="hero">
+  <h1 id="title"></h1>
   <p class="lead" id="lead"></p>
-  <ul class="facts" id="facts"></ul>
+  <div class="fields" id="fields"></div>
 </section>
+
 <section>
-  <h2 id="spread-title"></h2>
-  <p id="size"></p>
-  <figure><div class="legend" id="legend"></div><div class="rows" id="spread"></div><figcaption id="spread-note"></figcaption></figure>
+  <h2>What to expect for your kind of picture</h2>
+  <p id="kinds-text"></p>
+  <div class="legend" id="legend"></div>
+  <div class="panels" id="panels"></div>
+  <p class="note" id="kinds-note"></p>
 </section>
-<section id="quality-part">
-  <h2 id="quality-title"></h2>
-  <p>The same number for the quality means something else in each package. So this compares files that are equally good, by two programs that estimate what an eye sees.</p>
-  <figure>
-    <div class="legend"><span><i class="disc"></i>Equal by SSIMULACRA2, or without any loss</span><span><i class="ring"></i>Equal by butteraugli</span></div>
-    <div id="quality"></div><figcaption id="quality-note"></figcaption>
-  </figure>
-  <details><summary>All numbers, and how they were compared</summary><p id="quality-method"></p><div class="scroll" id="quality-numbers"></div></details>
+
+<section id="pairs-part">
+  <h2>What the difference in quality looks like</h2>
+  <p>Not our best pictures, but the usual ones: in its kind, each has the middle difference between both scores.</p>
+  <div class="pairs" id="pairs"></div>
 </section>
+
 <section>
-  <h2>Larger sources take longer</h2>
-  <p>Every pixel and every byte of a source has to be read, even for a small result.</p>
-  <figure><div class="panels" id="shape"></div><figcaption>Our milliseconds upwards, both axes are logarithmic. The pixels of an animation are those of all frames.</figcaption></figure>
-  <div id="estimate-part">
-    <h3 class="next">Estimate your picture</h3>
-    <div class="controls" id="estimate"></div>
-    <p class="answer" id="answer" aria-live="polite"></p>
-    <div class="scroll" id="models"></div>
-  </div>
+  <h2 id="budget-title"></h2>
+  <p>The free plan has 10 ms for each request. A paid plan has more, and so does a Durable Object.</p>
+  <div class="legend second"></div>
+  <div class="columns" id="budget"></div>
+  <p class="note" id="budget-note"></p>
 </section>
-<section id="stages-part">
-  <h2>Where the time goes</h2>
-  <figure><div class="legend" id="stages-legend"></div><div class="stack" id="stages"></div></figure>
-</section>
-<section id="settings-part">
-  <h2>What a larger or better result costs</h2>
-  <figure><div class="scroll" id="settings"></div><figcaption id="settings-note"></figcaption></figure>
-</section>
+
 <section>
-  <h2>How this was measured</h2>
-  <p id="method"></p>
-  <details><summary>All pictures with their times and credits</summary><div class="scroll" id="all"></div></details>
+  <h2>Will your picture fit into 10 ms?</h2>
+  <p>The size of the source decides, because each of its pixels has to be read, even for a small result. Each field says how many of our pictures of this size fit, and the usual time.</p>
+  <div class="heat" id="heat"></div>
+  <p class="note">A field needs at least four pictures. An animation counts the pixels of all its frames.</p>
 </section>
-<footer><span id="release"></span><a href="https://www.npmjs.com/package/kotsubu">npm</a></footer>
+
+<section>
+  <h2>More numbers</h2>
+  <details id="settings-part"><summary>Other sizes and formats</summary><div class="scroll" id="settings"></div></details>
+  <details><summary>How this was measured</summary><div id="method"></div></details>
+  <details><summary>All pictures, with their times and authors</summary><div class="scroll" id="all"></div></details>
+</section>
+<footer><span id="release"></span><button type="button" id="csv">Download all numbers (CSV)</button></footer>
 </main>
 <div id="tip" role="status"></div>
 <script type="application/json" id="data">__DATA__</script>
