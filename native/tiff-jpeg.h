@@ -31,7 +31,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && TIFF_FILE(t) && TIFF(t))
 	needs(TIFF_JOINED(t))
 	needs(PROFILE(img->profile))
-	writes(STILL_CHANGES(img), heap)
+	writes(STILL_CHANGES(img), img->mixed, heap)
 	gives(returned != 415 || RESULT_NOT_READ(img))
 	STILL_READ(img)
 	gives(missing(img->scratch))

@@ -709,18 +709,15 @@ PROMISE(
 {
 	const uint8_t *const data = img->src;
 	const size_t len = img->len;
-	int status;
 	if (len >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6)))
 		return convert_gif(img, config, out);
-	if (len >= 4 && ((data[0] == 'I' && data[1] == 'I') || (data[0] == 'M' && data[1] == 'M')))
-		status = decode_tiff(img);
-	else
-		status = decode_still(img);
+	const int tiff = len >= 4 && ((data[0] == 'I' && data[1] == 'I') || (data[0] == 'M' && data[1] == 'M'));
+	const int status = tiff ? decode_tiff(img) : decode_still(img);
 	/* This is rare: 2 to 8 of 120 photos. So all others don't have to pay for pixels. */
 	if (!status && config->colors == COLORS_FINE && img->mixed && img->planes && !img->careful && has_strong_colors(img)) {
 		begin_again(img);
 		img->only_pixels = 1;
-		return decode_still(img);
+		return tiff ? decode_tiff(img) : decode_still(img);
 	}
 	if (status != 416)
 		return status;

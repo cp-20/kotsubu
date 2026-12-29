@@ -322,7 +322,7 @@ PROMISE(
 	writes(img->mixed, img->whole_colors)
 	gives(img->whole_colors == before(img->whole_colors) && (img->mixed == before(img->mixed) || UNPADDED(img) || JPEG_FILE(img)))
 );
-int decode_tiff(Image *img) PROMISE(READS_STILL(img));
+int decode_tiff(Image *img) PROMISE(READS_STILL(img) writes(img->mixed));
 /* The same for a JPEG file */
 int read_jpeg(Image *img)
 PROMISE(

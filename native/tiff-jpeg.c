@@ -376,22 +376,36 @@ PROMISE(
 	return w->full ? 415 : 0;
 }
 
-/* Everything that read_jpeg() changes */
+#ifdef CBMC
+/* Any byte of a picture. Those that say where its file is stay. */
+extern int any_picture_byte;
+#define IS_OF_FILE(at) (((at) >= offsetof(Image, src) && (at) < offsetof(Image, src) + sizeof(const uint8_t *)) || \
+	((at) >= offsetof(Image, len) && (at) < offsetof(Image, len) + sizeof(size_t)))
+#endif
+
+/* Everything that read_jpeg() can change, according to its promise. The proof doesn't let this forget anything. */
 static void
 take_picture(Image *img, const Image *from)
 {
 	img->source_w = from->source_w;
 	img->source_h = from->source_h;
 	img->transpose = from->transpose;
+	img->general = from->general;
+	img->again = from->again;
 	img->resized = from->resized;
+	img->mixed = from->mixed;
 	img->width = from->width;
 	img->height = from->height;
 	img->pad_x = from->pad_x;
 	img->pad_y = from->pad_y;
+	img->kernel = from->kernel;
 	img->frame = from->frame;
 	img->planes = from->planes;
+	img->scratch = from->scratch;
 	img->filter = from->filter;
 	img->profile = from->profile;
+	only_proof(__CPROVER_assert(any_picture_byte < 0 || any_picture_byte >= sizeof(Image) || IS_OF_FILE(any_picture_byte) ||
+		((const uint8_t *) img)[any_picture_byte] == ((const uint8_t *) from)[any_picture_byte], "it has all that the reader has changed");)
 }
 
 /* Let the reader for JPEG files read this one instead of the TIFF file. */
@@ -400,7 +414,7 @@ read_as_file(Image *img, uint8_t *file, size_t size)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && size <= 1 << 30 && object(file, size))
 	needs(PROFILE(img->profile))
-	writes(STILL_CHANGES(img), heap)
+	writes(STILL_CHANGES(img), img->mixed, heap)
 	gives(returned != 415 || RESULT_NOT_READ(img))
 	STILL_READ(img)
 	gives(missing(img->scratch))

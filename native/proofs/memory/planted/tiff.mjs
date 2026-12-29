@@ -14,4 +14,5 @@ export default [
     jpeg("a tile without a file seems to have one", "join_old_tile", "	*file = NULL;\n", "", gives),
     jpeg("a damaged tile keeps the file that is gone", "join_old_tile", "&p, NULL);\n", "&p, NULL);\n	*file = w.out;\n", gives),
     jpeg("old data without a single byte is joined", "measure_pieces", "413 : p->size ? 0 : 422;", "413 : 0;", gives),
+    jpeg("nobody hears that the colors of a JPEG file in a TIFF file are mixed", "read_as_file", "\timg->mixed = from->mixed;\n", "", "it has all that the reader has changed"),
 ];

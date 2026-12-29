@@ -922,7 +922,7 @@ PROMISE(
 	needs(PROFILE(img->profile))
 	needs(ZLIB_TABLES_RIGHT)
 	writes(ZLIB_TABLES)
-	writes(STILL_CHANGES(img), whole(t), heap)
+	writes(STILL_CHANGES(img), img->mixed, whole(t), heap)
 	gives(ZLIB_TABLES_RIGHT)
 	STILL_READ(img)
 	gives(ANY_BLOCK(img->scratch))
