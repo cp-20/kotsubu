@@ -5,7 +5,7 @@
 This page is for people who read or change the proofs. It says how they fit
 together, what each one covers, and where a mistake could still hide.
 
-Everything here is about [version 0.4.0](correctness.md#which-code-the-proofs-are-about). That
+Everything here is about [the next version](correctness.md#which-code-the-proofs-are-about). That
 page also names the functions that changed later and have no new proof.
 
 ## How they fit together
@@ -413,11 +413,7 @@ settings. Together, those of a function should go each way at each branch.
 [never.mjs](../native/test/never.mjs) has the exceptions, with a reason for each: ways that
 nothing can go, and ways that only tests look at.
 
-**This list isn't complete.** For version 0.4.0, there are 111 more ways that no proof goes, in 26
-compiled functions. Most of these functions make pictures smaller, such as `add_window()`,
-`average_canvas_row()`, `shrink_update()` and `resize_rows()`. Each of these ways still needs a
-proof, or a reason in the list. 30 entries of the list are about code that has changed. So
-`prove.sh` ends with an error, although it accepts all cases. `prove.sh ways` only looks for this.
+The proofs fail if they leave out a way that isn't in this list, or if they go one that is.
 
 | Format | What is proven | Largest error |
 | --- | --- | --- |

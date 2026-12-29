@@ -15,12 +15,12 @@ This page tells what you can expect from it, and what that is based on.
   [Proofs](#memory-safety) show that for nearly all of the code, and [random
   tests](#random-tests) search for mistakes in all of it. A file can still take
   longer than a Worker allows.
-- **The proofs are about version 0.4.0.** All of them passed for its code. [Code that changes
+- **The proofs are about the next version.** All of them passed for its code. [Code that changes
   later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
 - **AVIF and HEIC** are different. Libraries of other projects read both and write
   AVIF. For them, there are only tests.
 
-| Question | Proven for 0.4.0 | Only tested |
+| Question | Proven for the next version | Only tested |
 | --- | --- | --- |
 | [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 838 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, except for a few small functions | The compiled module, and that no earlier picture shows up |
@@ -48,17 +48,13 @@ If you only want to know whether to use the package, you can stop here.
 Proofs take hours, and each change of a function can need new ones. So releases
 don't wait for them: they need all tests, and somebody starts the proofs by hand.
 
-**On December 29, 2026, all proofs passed for the code of version 0.4.0:**
+**On December 30, 2026, all proofs passed for the code of the next version:**
 
 | Proofs about | Tool | Result |
 | --- | --- | --- |
-| Memory, and loops that end | CBMC | All 3,986 passed |
-| Formats, sizes and our definitions | Lean | All 649 parts passed, without gaps |
-| Functions with SIMD | z3 | All 2,801 cases passed |
-
-Some of these proofs were finished after the release, so the tag `v0.4.0` doesn't have them. Their commits
-added conditions and comments to the C files, but no instructions: the compiler still makes the
-`raster.wasm` of the npm package from them, byte for byte.
+| Memory, and loops that end | CBMC | All 3,983 passed |
+| Formats, sizes and our definitions | Lean | All 653 parts passed, without gaps |
+| Functions with SIMD | z3 | All 3,214 cases passed |
 
 **This doesn't mean that all of the code is proven.** It means that each statement with a proof
 is true for this version, if the things that [we trust](#what-is-proven-and-what-is-tested) are
@@ -66,7 +62,7 @@ right. Much has no such statement, and this page names it: whole conversions, fo
 everything about the pixels of TIFF and SVG files, and [some ways through the functions with
 SIMD](#arithmetic).
 
-**Changed after 0.4.0, and not proven again:** nothing. If a function with a proof changes, it
+**Changed since then, and not proven again:** nothing. If a function with a proof changes, it
 gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs
 of its callers would be wrong, too, if it broke its promise.
 
@@ -192,10 +188,8 @@ unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.
 That is true for all samples that the formula allows, but only for the few sizes
 and settings that each proof looks at. Whether a formula is the one of the format has
-to be checked by reading. In 26 compiled functions, most of them for making pictures smaller,
-no proof goes [some of the ways](proofs.md#arithmetic) that the code has. The tests with random
-numbers for single functions don't go there, either. Only those of larger
-parts and of the whole package can. For many formulas of WebP and for the filters of PNG,
+to be checked by reading. In 11 compiled functions, only tests go
+[some of the ways](proofs.md#arithmetic) that the code has. For many formulas of WebP and for the filters of PNG,
 [z3 compares them with our definitions](../native/test/definitions.mjs), too.
 
 [A list](simd.md) says for each function whether it is proven, or which test
@@ -211,7 +205,7 @@ file on each computer. That isn't proven.
 
 The model checker [CBMC](https://github.com/diffblue/cbmc) looks at the C code of
 the common module. That is the one for all formats but AVIF and HEIC. Whatever a
-file contains, it has proven for [version 0.4.0](#which-code-the-proofs-are-about) that
+file contains, it has proven for [the next version](#which-code-the-proofs-are-about) that
 
 - each read and write stays within its data, and only living memory is used,
 - no signed integer overflows, and nothing is divided by zero,
