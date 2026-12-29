@@ -81,6 +81,9 @@ export default [
 
 /** Mistakes that Lean has to refuse: in the sum of all frames, and in what says how an image counts */
 export const programs = [
+    ["an area ends before the last partial sample", "areas.c", "Spec.AreaWeights", "((i + 1) * a->src + a->dst - 1) / a->dst", "((i + 1) * a->src) / a->dst"],
+    ["a point at the boundary belongs to the earlier sample", "areas.c", "Spec.AreaWeights", "2 * a->points * place - 1", "2 * a->points * place"],
+    ["every partial sample rounds down", "areas.c", "Spec.AreaWeights", "((to - from) * a->whole + a->dst / 2) / a->dst", "(to - from) * a->whole / a->dst"],
     ["the first frame only counts with its own place", "frame-sum.h", "Spec.FrameSums", "!sum->pixels ? (Rect) { 0, 0, sum->w, sum->h }", "!sum->pixels ? r"],
     ["not every frame that goes away counts for the next one", "frame-sum.h", "Spec.FrameSums", "sum->gone ? rect_join(sum->last, r) : r;", "sum->gone > 0 ? rect_join(sum->last, r) : r;"],
     ["a frame that stays counts for the next one", "frame-sum.h", "Spec.FrameSums", "sum->gone ? rect_join(sum->last, r) : r;", "rect_join(sum->last, r);"],
