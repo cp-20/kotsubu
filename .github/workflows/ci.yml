@@ -47,7 +47,7 @@ jobs:
     name: API, types, packed module Workers and benchmark
     needs: build
     runs-on: ubuntu-24.04
-    # Converting all 680 pictures in workerd can take more than an hour.
+    # Converting all pictures in workerd can take more than an hour.
     timeout-minutes: ${{ inputs.benchmark && 120 || 60 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,7 +80,6 @@ jobs:
           name: kotsubu-benchmark
           path: |
             bench/local/run/results.json
-            bench/local/run/stages.json
             bench/local/run/index.html
           if-no-files-found: error
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

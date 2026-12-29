@@ -1,9 +1,9 @@
-// node bench/quality.mjs [--smoke | --every=N]: how many bytes a result of the same quality takes
+// node bench/quality.mjs [--smoke | --every=N] [--part=I/N]: how many bytes a result of the same quality takes
 //
 // The same number for the quality means something else in each package. So both write each picture
 // at six qualities, two metrics compare the results with it, and the sizes are those at equal
-// scores. Results go to quality.json next to those of the other steps. All pictures take about
-// seven minutes with four CPUs, and that's why npm run bench doesn't do it.
+// scores. Results go to quality-I.json next to those of the other steps, and versus-join.mjs adds
+// them to its file. That takes about half a second for each picture and CPU, and npm run bench doesn't do it.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -12,11 +12,11 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
-import { folder } from "./pictures.mjs";
-import { scope } from "./settings.mjs";
+import { present, scope } from "./pictures.mjs";
+import { quantile } from "./stats.mjs";
 
 // The other groups have the same still pictures in other formats, or animations.
-export const still = ["photos", "large", "screens", "drawings", "phone", "web", "products", "faces", "scans", "phones", "comics", "pixels", "charts", "banners", "stickers"];
+export const still = ["photos", "large", "screens", "drawings", "phone", "web", "products", "faces", "scans", "phones", "comics", "pixels", "charts", "banners", "stickers", "webp"];
 export const qualities = { webp: [35, 50, 65, 80, 90, 95], jpeg: [40, 55, 70, 80, 88, 94] };
 export const side = 360;
 
@@ -61,7 +61,7 @@ async function engines() {
 
 /** The picture in the size of the benchmark. Both packages get these pixels, so that only their writers matter. */
 async function source(p) {
-    const file = readFileSync(join(folder, p.file)), options = { limitInputPixels: false };
+    const file = readFileSync(p.path), options = { limitInputPixels: false };
     if (p.kind === "svg") {
         // A drawing gets sharp edges in any size.
         const { width, height } = await sharp(file, options).metadata();
@@ -118,8 +118,35 @@ async function measure(p, packages, tools, temp) {
     return row;
 }
 
+/* ---- The bytes at equal scores ---- */
+
+/** How many times as many bytes the first list needs as the second one, at the scores that both reach: the mean over these
+    scores of the logarithm of the sizes, with straight lines between the measured points. `score` has to
+    grow with the quality: simple pictures have the same score at several qualities, and then the line below it ends at the
+    first of these files, and the one above it starts at the last. */
+export function ratio(points, others, score) {
+    const line = list => list.map(p => [score(p), Math.log(p[0])]).sort((a, b) => a[0] - b[0]), a = line(points), b = line(others);
+    const from = Math.max(a[0][0], b[0][0]), to = Math.min(a.at(-1)[0], b.at(-1)[0]), steps = 200;
+    if (!(to > from)) return null;
+    const at = (list, x) => {
+        const i = Math.max(1, list.findIndex(p => p[0] >= x)), [p, q] = [list[i - 1], list[i]];
+        return q[0] === p[0] ? q[1] : p[1] + (q[1] - p[1]) * (x - p[0]) / (q[0] - p[0]);
+    };
+    let sum = 0;
+    for (let k = 0; k < steps; k++) { const x = from + (to - from) * (k + .5) / steps; sum += at(a, x) - at(b, x); }
+    return Math.exp(sum / steps);
+}
+
+/** Our bytes at the same SSIMULACRA2 as a part of those of the other package, minus 1: the quartiles of all pictures. Files without
+    losses have the same pixels anyway. Those of the other package that aren't right don't count. */
+export function writers(rows) {
+    const quartiles = values => { const known = values.filter(v => v != null); return known.length ? [.25, .5, .75].map(p => +(quantile(known, p) - 1).toFixed(4)) : undefined; };
+    const lossy = f => quartiles(rows.map(r => ratio(r[f].kotsubu, r[f].other, p => p[1]))), exact = f => quartiles(rows.map(r => r[f].other && r[f].kotsubu[0] / r[f].other[0]));
+    return { count: rows.length, webp: lossy("webp"), jpeg: lossy("jpeg"), png: exact("png"), lossless: exact("lossless") };
+}
+
 if (import.meta.main) {
-    const { root, chosen, complete } = scope(), list = chosen.filter(p => still.includes(p.group)), tools = await programs(), packages = await engines();
+    const { root, chosen, complete, part } = scope(), { there, absent } = present(chosen.filter(p => still.includes(p.group))), list = there, tools = await programs(), packages = await engines();
     const temp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "kotsubu-quality-")), rows = {}, started = performance.now();
     const version = name => JSON.parse(readFileSync(`node_modules/${name}/package.json`)).version;
     sharp.concurrency(1);
@@ -134,8 +161,8 @@ if (import.meta.main) {
         }));
     } finally { rmSync(temp, { recursive: true, force: true }); }
     mkdirSync(root, { recursive: true });
-    const about = { complete, date: new Date().toISOString().slice(0, 10), side, qualities, libjxl: release.version, engines: { kotsubu: JSON.parse(readFileSync("package.json")).version, other: version("wasm-image-optimization") } };
+    const about = { step: "quality", part, complete, absent, date: new Date().toISOString().slice(0, 10), side, qualities, libjxl: release.version, engines: { kotsubu: JSON.parse(readFileSync("package.json")).version, other: version("wasm-image-optimization") } };
     const lines = list.map(p => `${JSON.stringify(p.id)}:${JSON.stringify(rows[p.id])}`).join(",\n");
-    writeFileSync(join(root, "quality.json"), `${JSON.stringify(about).slice(0, -1)},"pictures":{\n${lines}\n}}\n`);
-    console.log("Wrote", join(root, "quality.json"));
+    writeFileSync(join(root, `quality-${part}.json`), `${JSON.stringify(about).slice(0, -1)},"pictures":{\n${lines}\n}}\n`);
+    console.log("Wrote", join(root, `quality-${part}.json`));
 }

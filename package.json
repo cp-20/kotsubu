@@ -68,7 +68,7 @@
     "test:types": "tsc -p test/types && tsc -p test/types/worker.json",
     "test:pack": "bash scripts/one-cpu.sh node scripts/test-package.mjs",
     "check": "npm test && npm run test:types && npm run test:pack",
-    "bench": "bash scripts/one-cpu.sh bash bench/run.sh",
+    "bench": "bash bench/run.sh",
     "bench:report": "node bench/report.mjs",
     "bench:check": "node --test --test-concurrency=1 bench/*.test.mjs"
   },

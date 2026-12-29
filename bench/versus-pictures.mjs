@@ -1,4 +1,4 @@
-// node bench/versus-pictures.mjs FILE.json [--sheet=SHEET.png]: add small pictures to a file of versus-join.mjs
+// node bench/versus-pictures.mjs [--smoke | --every=N] [FILE.json] [--sheet=SHEET.png]: add small pictures to a file of versus-join.mjs
 //
 // pairs: what the scores mean. A rule chooses them, not somebody who has seen them: for each kind below, the still picture
 // whose difference between the two scores at 360 pixels is the median of its kind, among those with a result of at least
@@ -8,19 +8,17 @@
 // but the name of the author, with times close to the median of their row. Somebody chooses from them, and writes the ids below.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import sharp from "sharp";
-import { everything } from "./pictures.mjs";
+import { pictures, scope } from "./pictures.mjs";
+import { rows } from "./stats.mjs";
 import { reduced } from "./versus.mjs";
 
 const pairs = ["screens", "scans", "photos"], cut = { width: 160, height: 120 }, side = 88;
-export const rows = {
-    photos: ["photos", "web", "products", "faces"], camera: ["phone", "large"], "photos-webp": ["photos-webp"], "photos-avif": ["photos-avif"], papers: ["scans", "comics"],
-    screens: ["screens", "phones"], "screens-webp": ["screens-webp"], graphics: ["charts", "banners", "stickers", "pixels"], drawings: ["drawings"], recordings: ["recordings"], small: ["small"],
-};
 const chosen = {};
 
-const [file] = process.argv.slice(2), sheet = process.argv.find(a => a.startsWith("--sheet="))?.slice(8);
-const data = JSON.parse(readFileSync(file)), source = new Map(everything().map(p => [p.id, p]));
+const [file = join(scope().root, "results.json")] = process.argv.slice(2).filter(a => !a.startsWith("--")), sheet = process.argv.find(a => a.startsWith("--sheet="))?.slice(8);
+const data = JSON.parse(readFileSync(file)), source = new Map(pictures.map(p => [p.id, p]));
 const about = ({ id, kind, title, author, license, page }) => ({ id, kind, title, author, license, page });
 const uri = (type, bytes) => `data:image/${type};base64,${Buffer.from(bytes).toString("base64")}`;
 const free = p => /^(CC0|Public domain|CC BY \d|https?:\/\/creativecommons\.org\/(licenses\/by\/|publicdomain\/))/i.test(p.license);
@@ -42,6 +40,7 @@ async function pair(kind) {
         const scale = Math.min(1, 360 / Math.max(p.w, p.h));
         if (p.w * scale >= cut.width && p.h * scale >= cut.height) list.push([p.s360.k[2] - p.s360.o[2], p]);
     }
+    if (!list.length) return;
     const p = list.sort((a, b) => a[0] - b[0] || (a[1].id < b[1].id ? -1 : 1))[list.length - 1 >> 1][1], image = readFileSync(source.get(p.id).path);
     const ours = await convert(image, { format: "webp", quality: 80, width: 360, height: 360 }), { width, height } = ours;
     const theirs = await optimizeImage({ image, format: "webp", quality: 80, width, height, fit: "fill", animation: true });
@@ -55,7 +54,7 @@ async function pair(kind) {
 /** The middle of a picture as a square, from the first frame of an animation */
 const square = async (p, size) => sharp(readFileSync(source.get(p.id).path), { limitInputPixels: false, ...(p.format === "svg" ? { density: Math.min(2400, 72 * 2 * size / Math.min(p.w, p.h)) } : {}) }).autoOrient().flatten({ background: "white" }).resize(size, size, { fit: "cover" }).png().toBuffer();
 
-const candidates = Object.fromEntries(Object.entries(rows).map(([row, kinds]) => {
+const candidates = Object.fromEntries(rows.map(({ id: row, kinds }) => {
     const list = data.pictures.filter(p => kinds.includes(p.kind) && p.s360.k && (row !== "camera" || p.w * p.h >= 8e6)), times = list.map(p => p.s360.k[0]).sort((a, b) => a - b), middle = times[times.length >> 1];
     return [row, list.filter(free).sort((a, b) => Math.abs(Math.log(a.s360.k[0] / middle)) - Math.abs(Math.log(b.s360.k[0] / middle)))];
 }));
@@ -65,14 +64,14 @@ if (sheet) {
         console.log(row, list.slice(0, 14).map(p => p.id).join(" "));
         for (const [x, p] of list.slice(0, 14).entries()) all.push({ input: await square(p, side), left: x * (side + 6), top: y * (side + 6) });
     }
-    await sharp({ create: { width: 14 * (side + 6), height: Object.keys(rows).length * (side + 6), channels: 3, background: "#888" } }).composite(all).png().toFile(sheet);
+    await sharp({ create: { width: 14 * (side + 6), height: rows.length * (side + 6), channels: 3, background: "#888" } }).composite(all).png().toFile(sheet);
 } else {
     data.pairs = [];
-    for (const kind of pairs) if (data.pictures.some(p => p.kind === kind)) data.pairs.push(await pair(kind));
+    for (const kind of pairs) { const one = await pair(kind); if (one) data.pairs.push(one); }
     data.examples = {};
     for (const [row, id] of Object.entries(chosen)) {
         const p = candidates[row].find(p => p.id === id);
-        assert(p, `${id} isn't a candidate for ${row}`);
+        if (!p) { assert(!data.complete, `${id} isn't a candidate for ${row}`); continue; }
         const { data: small } = await convert(await square(p, side), { format: "webp", quality: 75 });
         data.examples[row] = { image: uri("webp", small), ...about(p) };
     }

@@ -1,11 +1,13 @@
-// node bench/versus.mjs times|scores [--every=N] [--part=I/N]: Kotsubu and wasm-image-optimization with all public pictures
+// node bench/versus.mjs times|scores [--smoke | --every=N] [--part=I/N] [NAME=PACKAGE_FOLDER ...]: Kotsubu and wasm-image-optimization
 //
 // Both run in local workerd, and make WebP files at quality 80 which fit into 360 and 1000 pixels.
 //   times   CPU time and bytes. Needs one CPU without other work: taskset -c 0 node bench/versus.mjs times
 //   scores  SSIMULACRA2 and memory. Uses all CPUs.
-// Each step writes bench/local/versus/STEP-I.json, and versus-join.mjs makes one file of them. With
-// --part, several computers share the work. The times are only comparable from the same kind of CPU.
+// Each step writes STEP-I.json, and versus-join.mjs makes one file of them. With --part, several computers share the work. The times
+// are only comparable from the same kind of CPU. If a step stops, the same command goes on where it was.
+// More packages are other builds of Kotsubu, for the times only: the folder has their worker.mjs. Then a table at the end compares them.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -13,24 +15,26 @@ import { setTimeout as sleep } from "node:timers/promises";
 import sharp from "sharp";
 import { bundle, worker } from "../scripts/workerd.mjs";
 import { memoryWorker } from "./heap.mjs";
-import { everything } from "./pictures.mjs";
+import { moving, pictures, present, scope } from "./pictures.mjs";
 import { programs, save } from "./quality.mjs";
+import { median } from "./stats.mjs";
 
 export const widths = [360, 1000];
 // ms for one conversion, then it's stopped. The scores come from a busy computer, so only the times decide who takes too long.
 const longest = process.argv[2] === "times" ? 20_000 : 90_000;
 const table = { widths: [128, 360, 640, 1000], formats: ["webp", "jpeg", "png"], every: 8 };
 
-const step = process.argv[2], option = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const every = Number(option("every") ?? 1), [part, parts] = (option("part") ?? "1/1").split("/").map(Number);
-const root = resolve("bench/local/versus"), read = file => readFileSync(file, "utf8");
+const step = process.argv[2], { smoke, every, part, parts, chosen, complete, root } = scope(), read = file => readFileSync(file, "utf8");
+const others = process.argv.slice(3).filter(a => /^\w[\w.-]*=/.test(a)).map(a => a.split(/=(.*)/));
 
 /* ---- The two Workers ---- */
 
+// As the README recommends it. The other package has nothing like warmUp().
+const kotsubu = from => `import { convert, warmUp } from ${JSON.stringify(from)};\nawait warmUp();\nexport const transform = (image, { height, format, ...options }) =>
+    format === "webp-fast" ? convert(image, { ...options, height, format: "webp", effort: "fast" }) : convert(image, { ...options, height, format });`;
 const codes = {
-    // As the README recommends it. The other package has nothing like warmUp().
-    k: `import { convert, warmUp } from "kotsubu";\nawait warmUp();\nexport const transform = (image, { height, format, ...options }) =>
-    format === "webp-fast" ? convert(image, { ...options, height, format: "webp", effort: "fast" }) : convert(image, { ...options, height, format });`,
+    k: kotsubu("kotsubu"),
+    ...Object.fromEntries(others.map(([name, folder]) => [name, kotsubu(resolve(folder, "worker.mjs"))])),
     // It gets the exact size of our result, so that both make the same number of pixels: with fit: "contain", it's often one less.
     // It would turn animations into WebP, also when somebody wants another format.
     o: `import { optimizeImage } from "wasm-image-optimization/workerd";
@@ -38,7 +42,7 @@ export const transform = (image, options) => optimizeImage({ image, ...options, 
     .then(r => r?.data ? r : Promise.reject(new Error("no result")));`,
 };
 function build(id, code) {
-    const cwd = join(root, "workers", `${step}-${id}`);
+    const cwd = join(root, "workers", `${step}-${part}-${id}`);
     mkdirSync(cwd, { recursive: true });
     cpSync("bench/worker.mjs", join(cwd, "index.mjs"));
     writeFileSync(join(cwd, "transform.mjs"), code);
@@ -97,7 +101,6 @@ class Runner {
     }
 }
 
-const median = v => { const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (s[n - 1 >> 1] + s[n >> 1]) / 2 : undefined; };
 const round = (n, digits) => +n.toFixed(digits);
 const target = (format, width, quality = 80) => `${format}/${quality}/${width}/${width}`;
 
@@ -113,69 +116,90 @@ async function sizeOf(p, width, ours) {
 
 /* ---- Times ---- */
 
+/** Results that an earlier run of the same Workers has left, and a function that keeps the new ones */
+function unfinished(builds) {
+    const digest = data => createHash("sha256").update(data).digest("hex"), file = join(root, `${step}-${part}.unfinished.json`);
+    const key = digest(JSON.stringify([smoke, every, parts, read("bench/versus.mjs"), Object.entries(builds).map(([id, { modules }]) => [id, modules.map(m => digest(readFileSync(m.path)))])]));
+    const before = existsSync(file) ? JSON.parse(read(file)) : {}, rows = before.key === key ? before.rows : {};
+    return { rows, keep: () => writeFileSync(file, JSON.stringify({ key, rows })), done: () => rmSync(file, { force: true }) };
+}
+
 async function times(list, tables) {
     const cpus = read("/proc/self/status").match(/Cpus_allowed_list:\s*(\S+)/)[1];
     assert.match(cpus, /^\d+$/, "The times need one CPU: taskset -c 0 node bench/versus.mjs times");
-    const builds = { k: build("k", codes.k), o: build("o", codes.o) }, lite = build("lite", codes.k.replace('"kotsubu"', '"kotsubu/lite"'));
+    const builds = Object.fromEntries(Object.entries(codes).map(([id, code]) => [id, build(id, code)])), lite = build("lite", kotsubu("kotsubu/lite")), engines = Object.keys(builds);
     const empty = build("empty", "export const transform = image => ({ data: image });");
     const sizes = { k: builds.k.bytes, kLite: lite.bytes, o: builds.o.bytes }, first = [];
     // What a new process needs before the first request, also with a Worker that converts nothing: workerd itself takes most of that.
     const start = { k: [], o: [], empty: [] };
-    for (let n = 0; n < 7; n++) for (const [id, made] of [["k", builds.k], ["o", builds.o], ["empty", empty]]) {
+    for (let n = 0; n < (smoke ? 1 : 7); n++) for (const [id, made] of [["k", builds.k], ["o", builds.o], ["empty", empty]]) {
         const runner = await new Runner(() => worker(made)).start();
         start[id].push(round(runner.used(), 1));
         await runner.stop();
     }
     // The first conversion of a new process also pays for everything that happens only once.
-    for (const p of list.filter(p => p.kind === "jpeg").slice(0, 5)) for (const id of ["k", "o"]) {
+    for (const p of list.filter(p => p.kind === "jpeg").slice(0, smoke ? 1 : 5)) for (const id of ["k", "o"]) {
         const runner = await new Runner(() => worker(builds[id])).start(), body = readFileSync(p.path);
         await runner.send(body, "none/0/1/1");
         const r = await runner.send(body, target("webp", 360));
         if (!r.error) first.push({ id: p.id, engine: id, ms: round(r.ms, 3) });
         await runner.stop();
     }
-    const running = { k: await new Runner(() => worker(builds.k)).start(), o: await new Runner(() => worker(builds.o)).start() };
+    const running = {};
+    for (const id of engines) running[id] = await new Runner(() => worker(builds[id])).start();
     // V8 compiles hot functions again. So each process converts some pictures of all kinds before one counts.
     const some = list.filter((p, i) => i % Math.ceil(list.length / 24) === 0 && p.kind !== "gif" && (p.width ?? 0) * (p.height ?? 0) < 3e6);
     const warm = async runner => { for (const p of some) if ((await runner.send(readFileSync(p.path), target("webp", 360))).error) await runner.again(); };
     for (const runner of Object.values(running)) await warm(runner);
 
-    // While one of them converts, the other one's data leaves the caches. So both run in turns (k o o k k o …), and neither ever goes on
-    // alone: when the other package has converted a slow picture often enough, it converts this one in between.
+    // While one of them converts, the other one's data leaves the caches. So both run in turns (k o o k k o …), three or more in a
+    // circle, because there and back the first and the last one would follow themselves more often. And ours never goes on alone: when the other package has converted a slow picture often enough, it converts this one in between.
     const photo = readFileSync((list.find(p => p.group === "photos") ?? some[0]).path);
-    /** The median times of our conversion and the other one */
+    /** { engine: { bytes, size, ms: the median time, n: how many times count } or { error } } */
     async function both(p, format, width, most) {
-        const body = readFileSync(p.path), result = {}, taken = {}, engines = ["k", "o"];
+        const body = readFileSync(p.path), result = {}, taken = {}, rounds = smoke ? 2 : most;
         const ours = await running.k.convert(body, target(format === "webp-fast" ? "webp" : format, width), warm);
-        const size = await sizeOf(p, width, ours), paths = { k: target(format, width), o: `${format.replace("-fast", "")}/80/${size}` };
-        for (let n = 0; n < most; n++) for (const id of n % 2 ? engines.toReversed() : engines) {
+        const size = await sizeOf(p, width, ours), path = target(format, width), theirs = `${format.replace("-fast", "")}/80/${size}`;
+        for (let n = 0; n < rounds; n++) for (const id of engines.length > 2 ? engines.map((_, i) => engines[(i + n) % engines.length]) : n % 2 ? engines.toReversed() : engines) {
             const mine = taken[id] ??= [], last = mine.at(-1) ?? 0;
             // The first conversion doesn't count. Long ones need fewer repetitions.
-            if (result[id]?.error || n >= (last > 2000 ? 2 : last > 300 ? 3 : last > 60 ? 5 : most)) { if (id === "o") await running.o.send(photo, target("webp", 360)); continue; }
-            const r = await running[id].convert(body, paths[id], warm);
+            if (result[id]?.error || n >= (last > 2000 ? 2 : last > 300 ? 3 : last > 60 ? 5 : rounds)) { if (id === "o") await running.o.send(photo, target("webp", 360)); continue; }
+            const r = await running[id].convert(body, id === "o" ? theirs : path, warm);
             if (r.error) { result[id] = { error: r.error }; continue; }
             if (n && !r.fresh) mine.push(r.ms); else if (!n) mine.push(NaN);
             result[id] = { bytes: r.data.length, size: r.size };
         }
         for (const id of engines) {
             const counted = taken[id].filter(ms => ms === ms);
-            if (!result[id].error) result[id].ms = round(median(counted) ?? NaN, 3), result[id].n = counted.length;
+            if (!result[id].error) result[id].ms = round(median(counted), 3), result[id].n = counted.length;
         }
         return result;
     }
-    const rows = {}, started = performance.now();
+    const { rows, keep, done } = unfinished(builds), started = performance.now();
     for (const [i, p] of list.entries()) {
-        const row = rows[p.id] = {};
+        if (rows[p.id]) continue;
+        const row = {};
         for (const width of widths) row[width] = await both(p, "webp", width, 9);
-        row[360].fast = (await both(p, "webp-fast", 360, 7)).k;
+        if (!others.length) row[360].fast = (await both(p, "webp-fast", 360, 7)).k;
         // Animations stay WebP files, because the other package only writes a first frame as JPEG or PNG.
-        if (tables.has(p.id)) for (const width of table.widths) for (const format of table.formats) {
-            if (format === "webp" && widths.includes(width) || format !== "webp" && ["recordings", "small"].includes(p.group)) continue;
+        if (tables.has(p.id) && !others.length) for (const width of table.widths) for (const format of table.formats) {
+            if (format === "webp" && widths.includes(width) || format !== "webp" && moving.includes(p.group)) continue;
             (row.table ??= {})[`${width} ${format}`] = await both(p, format, width, 6);
         }
-        if (i % 10 === 9 || i === list.length - 1) console.log(`${i + 1} of ${list.length} pictures, ${((performance.now() - started) / 1000).toFixed(0)} s`);
+        rows[p.id] = row;
+        if (i % 10 === 9 || i === list.length - 1) keep(), console.log(`${i + 1} of ${list.length} pictures, ${((performance.now() - started) / 1000).toFixed(0)} s`);
     }
     for (const runner of Object.values(running)) await runner.stop();
+    done();
+    // What the smoke test is for
+    if (smoke) for (const p of list) for (const width of widths) assert(!rows[p.id][width].k.error, `Kotsubu did not convert ${p.id} to ${width} pixels: ${rows[p.id][width].k.error}`);
+    for (const [name] of others) for (const width of widths) {
+        console.log(`\nOurs as a part of ${name} at ${width} pixels: medians of the times, and all bytes together`);
+        for (const [group, own] of Object.entries(Object.groupBy(list, p => p.group))) {
+            const both = own.map(p => rows[p.id][width]).filter(r => !r.k.error && !r[name].error), sum = id => both.reduce((n, r) => n + r[id].bytes, 0);
+            if (both.length) console.log(`${group.padEnd(14)}${String(both.length).padStart(4)}  time ${median(both.map(r => r.k.ms / r[name].ms)).toFixed(3)}  bytes ${(sum("k") / sum(name)).toFixed(3)}`);
+        }
+    }
     return { worker: sizes, start, first, rows };
 }
 
@@ -197,16 +221,16 @@ export async function reduced(p, w, h) {
 
 async function scores(list) {
     const { execFile } = await import("node:child_process"), run = (await import("node:util")).promisify(execFile);
-    const tools = await programs(), temp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "kotsubu-versus-")), rows = {}, started = performance.now();
-    const builds = { k: build("k", codes.k), o: build("o", codes.o) };
+    const tools = await programs(), temp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "kotsubu-versus-")), started = performance.now();
+    const builds = { k: build("k", codes.k), o: build("o", codes.o) }, { rows, keep, done } = unfinished(builds);
     sharp.concurrency(1); sharp.cache(false);
     // Three at once, because the other package can take 2 GB for one animation.
-    const queue = [...list];
+    const queue = list.filter(p => !rows[p.id]);
     async function helper(number) {
         const running = { k: await new Runner(() => worker(builds.k)).start(), o: await new Runner(() => worker(builds.o)).start() };
         const reference = join(temp, `${number}-reference.png`), result = join(temp, `${number}-result.png`);
         for (let p; (p = queue.shift());) {
-            const row = rows[p.id] = {}, body = readFileSync(p.path), moving = ["recordings", "small"].includes(p.group);
+            const row = {}, body = readFileSync(p.path), moves = moving.includes(p.group);
             const about = await sharp(body, { limitInputPixels: false }).metadata();
             Object.assign(row, { input: body.length, w: about.autoOrient.width, h: about.pageHeight ?? about.autoOrient.height });
             for (const width of widths) {
@@ -219,12 +243,12 @@ async function scores(list) {
                     const probe = await new Runner(() => memoryWorker(builds[id])).start(), m = await probe.send(body, path);
                     if (!m.error) mine[id].memory = m.memory;
                     await probe.stop();
-                    if (moving) {
+                    if (moves) {
                         const { pages = 1, delay = [], loop } = await sharp(r.data, { limitInputPixels: false }).metadata();
                         mine[id].moves = [pages, delay.reduce((a, b) => a + b, 0), loop];
                     }
                 }
-                if (moving) { const { pages = 1, delay = [], loop } = await sharp(body, { limitInputPixels: false }).metadata(); mine.moves = [pages, delay.reduce((a, b) => a + b, 0), loop]; continue; }
+                if (moves) { const { pages = 1, delay = [], loop } = await sharp(body, { limitInputPixels: false }).metadata(); mine.moves = [pages, delay.reduce((a, b) => a + b, 0), loop]; continue; }
                 if (ours.error && theirs.error) continue;
                 const { width: w, height: h } = await sharp((ours.error ? theirs : ours).data).metadata();
                 await save(await reduced(p, w, h), reference);
@@ -237,29 +261,28 @@ async function scores(list) {
                     return value;
                 };
                 if (!ours.error) mine.k.score = round(await score(ours.data), 2);
+                assert(!smoke || mine.k.score > 40, `${p.id}: our result at ${width} pixels has a score of only ${mine.k.score}`);
                 if (theirs.error) continue;
                 mine.o.score = round(await score(theirs.data), 2);
             }
-            const done = Object.keys(rows).length;
-            if (done % 10 === 0 || !queue.length) console.log(`${done} of ${list.length} pictures, ${((performance.now() - started) / 1000).toFixed(0)} s`);
+            rows[p.id] = row;
+            const count = Object.keys(rows).length;
+            if (count % 10 === 0 || !queue.length) keep(), console.log(`${count} of ${list.length} pictures, ${((performance.now() - started) / 1000).toFixed(0)} s`);
         }
         for (const runner of Object.values(running)) await runner.stop();
     }
     try { await Promise.all(Array.from({ length: Math.min(3, availableParallelism()) }, (_, i) => helper(i))); } finally { rmSync(temp, { recursive: true, force: true }); }
+    done();
     return { rows };
 }
 
 if (import.meta.main) {
     assert(["times", "scores"].includes(step), "times or scores?");
-    const counts = {}, seen = p => counts[p.group] = (counts[p.group] ?? -1) + 1;
-    const numbered = everything().map(p => [p, seen(p)]), tables = new Set(numbered.filter(([, i]) => i % table.every === 0).map(([p]) => p.id));
-    const mine = numbered.filter(([, i]) => i % every === 0).map(([p]) => p).filter((_, i) => i % parts === part - 1);
-    // fetch.mjs says why a file is missing. The others still get their numbers.
-    const list = mine.filter(p => existsSync(p.path)), absent = mine.filter(p => !existsSync(p.path)).map(p => p.id);
-    if (absent.length) console.log("Without a file:", absent.join(", "));
+    const { there, absent } = present(chosen), tables = new Set(Object.values(Object.groupBy(pictures, p => p.group)).flatMap(own => own.filter((_, i) => i % table.every === 0)).map(p => p.id));
     mkdirSync(root, { recursive: true });
-    const result = await (step === "times" ? times(list, tables) : scores(list));
-    writeFileSync(join(root, `${step}-${part}.json`), JSON.stringify({ step, date: new Date().toISOString().slice(0, 10), cpu: read("/proc/cpuinfo").match(/^model name\s*:\s*(.*)$/m)[1].trim(), every, part, parts, absent, ...result }));
+    const result = await (step === "times" ? times(there, tables) : scores(there));
+    const cpu = read("/proc/cpuinfo").match(/^model name\s*:\s*(.*)$/m)[1].trim(), builds = Object.fromEntries(others);
+    writeFileSync(join(root, `${step}-${part}.json`), JSON.stringify({ step, date: new Date().toISOString().slice(0, 10), cpu, complete, part, parts, absent, builds, ...result }));
     rmSync(join(root, "workers"), { recursive: true, force: true });
     process.exit(0);
 }
