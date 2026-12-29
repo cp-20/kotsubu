@@ -1,41 +1,40 @@
 # Benchmark pages
 
 Two pages for people who choose a package: [in a Worker](https://cp-20.github.io/kotsubu/)
-and [on a server](https://cp-20.github.io/kotsubu/compare.html). Each one has one
-thing to remember, which the title says and the first screen shows. Everything
-below answers the next question, and the numbers behind it are closed at first.
+next to wasm-image-optimization, and [on a server](https://cp-20.github.io/kotsubu/compare.html)
+next to sharp and FFmpeg. Both tell the same story in the same order, with the same parts:
 
-Kotsubu (小粒) means a small grain, so one grain is one picture. It falls when its
-picture is done. On the first page, that shows how many are done after 10 ms, 300
-times slower than in reality. On the second one, it is one real second.
-
-| First page | Question |
+| Part | Question |
 | --- | --- |
-| The grains | How many pictures fit into the 10 ms of the free plan? |
-| So many times as fast | And time, size, quality and memory? |
-| From … to … | Does my kind of picture fit? And my format and size? |
-| With 20 ms | What do I get from more time? |
-| The points of quality | What does a score mean? |
-| All numbers, closed | Each kind, other sizes and formats, the method, and every picture |
+| The first screen | Which one is faster, and by how much? And its memory, quality and file size? |
+| Speed | How long does the usual picture take? And one of my format? |
+| Memory | The same for the memory that a picture needs |
+| Quality | Does the result look as good? What does a score mean? |
+| File size | How many bytes does it have? |
+| What isn't good yet | When should I take another one, or wait? |
+| The other page | And where I run it? |
+| All numbers, closed | Each kind of picture, other sizes, the method, and every picture |
 
-| Second page | Question |
-| --- | --- |
-| The grains | How much faster than sharp and FFmpeg? |
-| Its files | Smaller, too? |
-| When to take another one | Where are the others better? |
-| Faster for … | Also for my kind of picture? |
-| Little to install | What does it need on my server? |
-| In Go | How fast is it without Node.js? |
-| Options, and the version before | Which one should I change? What do I get from an update? |
+Each measure has a title that says who is better, a large pair of bars for all pictures, and
+then a row for each format of the source: JPEG, PNG, WebP, AVIF, GIF and SVG. The results differ
+much more between formats than between packages, so one number never stands alone.
 
-The picture in both READMEs is the first screen of the first page.
+The first page also says how many pictures fit into the 10 ms of the free plan, after the four
+measures. The second one also has Go and other runtimes.
+
+Kotsubu (小粒) means a small grain, so one grain is one picture. It falls when its picture is
+done, and both pages show one real second.
+
+The picture in both READMEs is the first screen of the first page. The table below it has the
+rows by format.
 
 ## Look
 
 - One bright thing on each page: the grains on the dark green tray, in light and
   dark mode alike. The rest is quiet, and only the most important number of a
   section is large.
-- `page.css` has all colors. Green is Kotsubu, gray is everybody else.
+- `page.css` has all colors, and `parts.mjs` all parts. Green is Kotsubu, gray is everybody
+  else. A difference that isn't good for us is gray, too.
 - Bricolage Grotesque for titles and large numbers, the letters of the system for the
   rest. The page contains the font, with only the letters that it needs.
 - A title on the left and its content on the right, and below each other on a phone.
@@ -47,8 +46,10 @@ The picture in both READMEs is the first screen of the first page.
   still right after the next run, also if another program is better then.
 - A bar starts at 0. If one is much longer than the others, it has a gap instead of
   making the others tiny. There is no logarithmic axis.
-- The second page says where the others are better before the first chart of our speed,
-  and finds these places in the numbers.
+- Both pages say what isn't good yet in one place, after the four measures. The code finds
+  these places in the numbers, so one appears as soon as another program is better.
+- A factor is the median of the factors of all pictures, not the ratio of two medians. The page
+  says so, because the bars next to it are medians.
 - A picture that a package refuses counts as too slow for it, but in no median.
 - Choose the pictures to look at by a rule, not by their look.
 - Name everything where it is. Say where a time comes from: measured, or our

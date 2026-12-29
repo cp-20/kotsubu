@@ -166,7 +166,7 @@ downloads FFmpeg, and has the exact options of both programs.
 npm install --no-save sharp@0.35.6      # the version to compare with
 npm pack kotsubu@0.3.0 && tar xzf kotsubu-0.3.0.tgz -C /tmp
 node bench/fetch.mjs --every=8
-for step in whole server equal options; do node bench/native.mjs $step --every=8 --before=/tmp/package/dist; done
+for step in whole server equal options memory; do node bench/native.mjs $step --every=8 --before=/tmp/package/dist; done
 node bench/native-join.mjs --partial && npm run bench:report
 ```
 
@@ -187,6 +187,10 @@ others with `--part=I/N`.
 - **server:** three rounds with the still pictures of the run on all CPUs. Kotsubu has a
   thread for each CPU, sharp its own threads, and FFmpeg as many processes. The memory is what a process needs more than
   Node.js with nothing in it.
+- **memory:** the largest resident memory of a new process that converts one picture as in `whole`,
+  the median of three. For Kotsubu and sharp, it's without the memory of a Node.js that does nothing. FFmpeg
+  has no Node.js, so its whole process counts, with one thread. This step can run on any CPU, but how much of
+  the file of Node.js counts depends on how Linux has it in its cache. That moves Kotsubu and sharp together, by up to 6 MB.
 - **options:** each option next to the same call without it, and next to the version before.
 
 ### The pictures on the page

@@ -1,17 +1,18 @@
-// node bench/native.mjs whole|equal|options|server [--every=N] [--part=I/N] [--side=N] [--before=FOLDER]: Kotsubu next to sharp and FFmpeg
+// node bench/native.mjs whole|equal|options|server|memory [--every=N] [--part=I/N] [--side=N] [--before=FOLDER]: Kotsubu next to sharp and FFmpeg
 //
 // Those two are native programs with AVX and threads, and Kotsubu is WebAssembly in one thread. All of them run on the same machine in turns.
 //   whole    From the file to a WebP at quality 80: CPU time, time on the clock, bytes, SSIMULACRA2, and what happens to animations
 //   equal    Everybody writes the same small picture at several qualities: the bytes at equal SSIMULACRA2. Uses all CPUs.
 //   options  What each option of Kotsubu changes. --before is the folder of another Kotsubu, such as `npm pack kotsubu@0.3.0`.
 //   server   Pictures per second on all CPUs, memory, the start of a process, and the size of what is installed
+//   memory   The largest memory of a new process for each picture
 // Each step writes native-STEP-PART.json, and native-join.mjs makes one file of them.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { bySharp, ffmpeg, ffmpegArguments, kotsubu, quiet, run, timedProcess } from "./others.mjs";
+import { bySharp, densityFor, ffmpeg, ffmpegArguments, kotsubu, quiet, run, timedProcess } from "./others.mjs";
 import { present, scope } from "./pictures.mjs";
 import { distance, programs, save, still } from "./quality.mjs";
 import { median } from "./stats.mjs";
@@ -240,10 +241,38 @@ async function server() {
     return { picture: first.id, start, memory, rate, installed };
 }
 
+/* ---- The memory for one picture ---- */
+
+/** The largest resident memory (KB) of a process that converts only this picture, three times: to the same files as in `whole` */
+async function memory(p) {
+    const body = readFileSync(p.path), from = at("in" + p.path.slice(p.path.lastIndexOf("."))); writeFileSync(from, body);
+    const line = await timeline(body), { about } = line, moves = line.frames > 1, [W, H] = [about.autoOrient.width, about.pageHeight ?? about.autoOrient.height], row = rows[p.id] = {};
+    for (const side of [360, 1000]) {
+        const mine = row[side] = {}, scale = Math.min(1, side / Math.max(W, H)), first = await one(from, at("k.webp"), { width: side, height: side }).catch(error => ({ error: error.code ?? error.message.slice(0, 80) }));
+        const [width, height] = first.error ? [W, H].map(v => Math.max(1, Math.round(v * scale))) : [first.width, first.height], target = { width, height, about, moves, loop: line.loop }, tool = "bench/native-start.mjs";
+        const ways = {
+            k: [process.execPath, [tool, "kotsubu", from, at("k.webp"), side]],
+            s: [process.execPath, [tool, "sharp", from, at("s.webp"), side, JSON.stringify({ width, height, animated: moves, ...densityFor(about, Math.max(width, height)) })]],
+            // One thread, as for its CPU time in `whole`, and what it does without a number
+            f: [FF, ffmpegArguments(from, at("f.webp"), { ...target, threads: 1 })], f4: [FF, ffmpegArguments(from, at("f4.webp"), target)],
+        };
+        for (let n = 0; n < 3; n++) for (const id of n % 2 ? Object.keys(ways).reverse() : Object.keys(ways)) {
+            if (mine[id]?.error) continue;
+            const r = id === "k" && first.error ? first : timedProcess(...ways[id], temp);
+            if (r.error) mine[id] = { error: r.error }; else (mine[id] ??= { most: [] }).most.push(r.t[2]);
+        }
+        for (const id in ways) if (!mine[id].error) mine[id].bytes = statSync(at(id + ".webp")).size;
+    }
+}
+
 const about = { step, side, every, cpu: readFileSync("/proc/cpuinfo", "utf8").match(/^model name\s*:\s*(.*)$/m)[1].trim(), cpus: availableParallelism(), absent, date: new Date().toISOString().slice(0, 10), node: process.version, sharp: sharp.versions, sharpThreads: usual, ffmpeg: (await run(FF, ["-version"])).stdout.split("\n")[0].split(" ")[2] };
 if (step === "server") about.server = await server();
 else if (step === "equal") { sharp.concurrency(1); await each(there.filter(p => still.includes(p.group)), availableParallelism(), equal); }
-else {
+else if (step === "memory") {
+    // Node.js itself is below Kotsubu and below sharp.
+    about.empty = []; for (let n = 0; n < 15; n++) about.empty.push(timedProcess(process.execPath, ["-e", "0"], temp).t[2]);
+    await each(there, 1, memory);
+} else {
     // V8 compiles hot functions again. So all kinds come once before one counts.
     for (const p of there.filter((_, i) => i % 6 === 0)) for (const engine of [one, old].filter(Boolean)) await engine(p.path, at("warm"), { width: 360, height: 360 }).catch(() => {});
     if (step === "whole") await dot();

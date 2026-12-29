@@ -1,5 +1,5 @@
 // What native.mjs starts as a process of its own:
-//   node bench/native-start.mjs kotsubu|sharp IN OUT SIDE [warm]  one picture, and nothing else, or warmUp() before it
+//   node bench/native-start.mjs kotsubu|sharp IN OUT SIDE [warm | JSON]  one picture, and nothing else, or warmUp() before it. JSON has what sharp needs for an animation or an SVG file
 //   node bench/native-start.mjs memory|rate NAME [--every=N] …   the largest memory for each picture, or pictures per second on all CPUs
 const [what, ...rest] = process.argv.slice(2);
 if (what === "kotsubu") {
@@ -7,8 +7,9 @@ if (what === "kotsubu") {
     if (warm) await warmUp();
     writeFileSync(to, (await convert(readFileSync(from), { format: "webp", quality: 80, width: +side, height: +side })).data);
 } else if (what === "sharp") {
-    const { default: sharp } = await import("sharp"), [from, to, side] = rest;
-    await sharp(from).autoOrient().resize(+side, +side, { fit: "inside", withoutEnlargement: true }).webp({ quality: 80 }).toFile(to);
+    const { default: sharp } = await import("sharp"), [from, to, side, exact] = rest;
+    if (exact) { const { width, height, ...more } = JSON.parse(exact); await sharp(from, { limitInputPixels: false, ...more }).autoOrient().resize(width, height, { fit: "fill" }).webp({ quality: 80 }).toFile(to); }
+    else await sharp(from).autoOrient().resize(+side, +side, { fit: "inside", withoutEnlargement: true }).webp({ quality: 80 }).toFile(to);
 } else {
     const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs"), { availableParallelism, tmpdir } = await import("node:os"), { join } = await import("node:path"), { Worker, isMainThread, threadId, workerData } = await import("node:worker_threads");
     const { present, scope } = await import("./pictures.mjs"), { still } = await import("./quality.mjs"), { bySharp, ffmpeg, ffmpegArguments, kotsubu, run } = await import("./others.mjs"), { default: sharp } = await import("sharp");
