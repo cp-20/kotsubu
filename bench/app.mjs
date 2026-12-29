@@ -1,4 +1,5 @@
-// The script of the page. stats.mjs comes before it in the same file.
+// The script of the page. stats.mjs and grains.mjs come before it in the same file.
+import { pour } from "./grains.mjs";
 import { facts, line, median, ms, percent, rows, share, size, timed, times } from "./stats.mjs";
 
 const data = JSON.parse(document.getElementById("data").textContent), $ = id => document.getElementById(id), LIMIT = 10;
@@ -22,31 +23,30 @@ function explain(e, text) {
 }
 addEventListener("scroll", hide, { passive: true });
 
-/* ---- One dot for each picture ---- */
-const fit = who => all.filter(p => p[who] <= LIMIT).length;
-$("title").textContent = `${percent(fit("k") / all.length)} of the pictures take less than 10 ms`;
-$("lead").textContent = `A Worker on Cloudflare's free plan has 10 ms of CPU time for a request. We made a small WebP, at most 360 × 360 pixels, from ${whole(all.length)} public pictures: photos, screenshots, charts, drawings and animations.`;
-const fields = [["k", `Kotsubu ${data.version}`, "--ours"], ["o", `${other} ${data.other.version}`, "--theirs"]].map(([who, name, color]) => {
-    const canvas = document.createElement("canvas"), text = `${whole(fit(who))} of ${whole(all.length)} pictures within 10 ms`;
-    canvas.setAttribute("role", "img"), canvas.setAttribute("aria-label", `${name}: ${text}`);
-    $("fields").append(make("div", "field", make("b", "", name), make("strong", "", percent(fit(who) / all.length)), make("span", "", text), canvas));
-    return { canvas, color, count: fit(who) };
-});
-function drawFields() {
-    const style = getComputedStyle(document.documentElement), scale = devicePixelRatio || 1;
-    for (const { canvas, color, count } of fields) {
-        const width = canvas.clientWidth, step = Math.max(6, Math.min(11, Math.sqrt(width * width * .42 / all.length))), across = Math.floor((width + 2) / step), down = Math.ceil(all.length / across);
-        canvas.style.height = `${down * step}px`, canvas.width = width * scale, canvas.height = down * step * scale;
-        const c = canvas.getContext("2d"), r = step / 2 - Math.max(.8, step * .11);
-        c?.scale(scale, scale);
-        for (let i = 0; c && i < all.length; i++) {
-            c.fillStyle = style.getPropertyValue(i < count ? color : "--none"), c.beginPath();
-            c.arc((i % across + .5) * step, (Math.floor(i / across) + .5) * step, r, 0, 7), c.fill();
-        }
-    }
+/* ---- One grain for each picture ---- */
+const fit = who => all.filter(p => p[who] <= LIMIT).length, SLOWER = 300;
+$("title").textContent = `${percent(fit("k") / all.length)} of the pictures fit into 10 ms`;
+$("lead").append("That’s the CPU time for a request on Cloudflare’s free plan. We made a small WebP from ", make("b", "", `${whole(all.length)} public pictures`), ` and estimated the time there. With ${other}, ${percent(fit("o") / all.length)} fit.`);
+pour([["k", "Kotsubu"], ["o", other]].map(([who, name]) => {
+    const canvas = make("canvas"), text = `${whole(fit(who))} of ${whole(all.length)}`;
+    canvas.setAttribute("role", "img"), canvas.setAttribute("aria-label", `${name}: ${text} pictures within 10 ms`);
+    $("jars").append(make("div", `jar ${who}`, canvas, make("span", "big", percent(fit(who) / all.length)), make("b", "", name), make("small", "", text)));
+    return { canvas, room: all.length, across: 33, at: all.map(p => p[who] / LIMIT).filter(t => t <= 1).sort((a, b) => a - b) };
+}), LIMIT * SLOWER / 1000, done => { $("clock").textContent = `${(done * LIMIT).toFixed(1)} ms`; }, $("again"));
+$("clock-text").textContent = `Each grain is a picture and falls when it’s done, ${SLOWER} times slower than in reality`;
+
+/* ---- What the usual picture takes ---- */
+const { faster, smaller, looks: score, less, time } = facts(all), wide = timed(data, "s1000"), large = facts(wide);
+$("usual-title").textContent = `${times(faster)} times as fast`;
+$("usual-text").textContent = `Our estimate of the CPU time on Cloudflare for the usual picture, as a WebP of at most 360 × 360 pixels at quality 80. With at most 1000 × 1000 pixels, it’s ${ms(large.time.k)} instead of ${ms(large.time.o)}.`;
+for (const [who, name] of [["k", "Kotsubu"], ["o", other]]) {
+    const bar = make("i"), row = make("div", who, make("span", "", make("b", "", name)), make("div", "", bar, make("span", "big", ms(time[who]))));
+    bar.style.setProperty("--v", (time[who] / Math.max(time.k, time.o)).toFixed(4)), $("race").append(row);
 }
-new ResizeObserver(drawFields).observe($("fields"));
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawFields);
+const fact = (value, name, note) => $("facts").append(make("div", "", make("span", "big", value), make("b", "", name), make("small", "", note)));
+fact(percent(Math.abs(smaller)), smaller < 0 ? "larger files" : "smaller files", "at the same quality setting");
+fact(String(Math.round(score.k)), "points of quality", `instead of ${Math.round(score.o)}, by SSIMULACRA2`);
+fact(percent(Math.abs(less)), less < 0 ? "more memory" : "less memory", "for the usual picture");
 
 /* ---- The kinds of pictures ---- */
 const lines = [
@@ -56,12 +56,6 @@ const lines = [
 ];
 const names = [`Kotsubu ${data.version}`, `${other} ${data.other.version}`];
 for (const e of document.querySelectorAll(".legend")) e.append(...["k", "o"].map((c, i) => make("span", c, document.createElement("i"), names[i])));
-const nameOf = l => {
-    const example = data.examples?.[l.id], name = make("div", example ? "name with" : "name", make("span", "", l.name), make("small", "", l.note));
-    if (example) { const img = make("img"); img.src = example.image, img.alt = "", img.width = img.height = 40, name.prepend(img); }
-    return name;
-};
-const { faster, smaller, looks: score, less } = facts(all);
 const panels = [
     { title: `${times(faster)} times as fast`, note: "Usual CPU time", short: "Time", of: l => l.time, text: ms, tip: l => `\n4 of 5 pictures: ${ms(l.range.k[0])} to ${ms(l.range.k[1])}\n${other}: ${ms(l.range.o[0])} to ${ms(l.range.o[1])}` },
     { title: "Many more within 10 ms", note: "Share of the pictures", short: "Within 10 ms", of: l => l.fits, text: percent, most: 1, tip: l => `\n${l.number.k} of ${l.count} pictures, ${other} ${l.number.o}` },
@@ -72,7 +66,7 @@ const panels = [
 const grid = $("panels");
 // The style decides where they go: next to each other, or below the name on a phone
 const place = (e, line, at = 0) => { for (const [name, v] of Object.entries({ line, at, half: (at + 1) >> 1, side: (at + 1) & 1, third: at > 1 ? 1 : 0, rest: (at + 1) % 3 })) e.style.setProperty(`--${name}`, v); return e; };
-lines.forEach((l, i) => { const name = place(nameOf(l), i); if (i === 2) name.classList.add("begin"); grid.append(name); });
+lines.forEach((l, i) => { const name = place(make("div", "name", make("span", "", l.name), make("small", "", l.note)), i); if (i === 2) name.classList.add("begin"); grid.append(name); });
 panels.forEach((panel, at) => {
     const box = make("div", "panel", place(make("h3", "", panel.title, make("small", "", panel.note)), 0, at));
     // Animations and AVIF would make all other bars tiny. A bar that ends earlier shows it.
@@ -90,41 +84,27 @@ panels.forEach((panel, at) => {
     });
     grid.append(box);
 });
-$("kinds-text").textContent = `The same pictures in both packages. Each number is the median of its kind, for a WebP at quality 80. The kinds are for at most 360 × 360 pixels.`;
 const still = all.filter(p => p.errors?.o === "STILL" && !p.theirs).length, refused = { k: all.filter(p => !p.ours).length, o: all.filter(p => !p.theirs).length };
 $("kinds-note").textContent = `Times are CPU times on Cloudflare Workers by our estimate, see below. A bar with a gap is longer than there is room. Kotsubu refuses ${refused.k} of the pictures, mostly long animations, and ${other} ${refused.o}${still ? `, ${still} of them by making a still picture of an animation` : ""}. They count as too slow, but in no median.`;
 
-/* ---- Three results to look at ---- */
-for (const p of data.pairs ?? []) {
-    const picture = (name, src, note) => { const img = make("img"); img.src = src, img.alt = `Part of the picture: ${name}`, img.width = 160, img.height = 120; return make("figure", "", img, make("figcaption", "", make("b", "", name), make("small", "", note))); };
-    const title = make("a", "", p.title); title.href = p.page, title.rel = "noopener";
-    $("pairs").append(make("div", "about", make("b", "", rows.find(r => r.kinds.includes(p.kind))?.name ?? p.kind), make("small", "", title, ` by ${p.author}, ${p.license}`)), picture("Source", p.source, "reduced with care"),
-        ...["k", "o"].map((who, i) => picture(i ? other : "Kotsubu", p[who], `Quality ${Math.round(p.scores[i])}, ${size(p.bytes[i])}`)));
+/* ---- Which ones fit ---- */
+const fits = lines.slice(2).sort((a, b) => b.fits.k - a.fits.k), named = name => /^[A-Z][a-z]+( |$)/.test(name) ? name[0].toLowerCase() + name.slice(1) : name;
+$("kinds-title").textContent = fits.length > 1 ? `From ${percent(fits[0].fits.k)} of ${named(fits[0].name)} to ${percent(fits.at(-1).fits.k)} of ${named(fits.at(-1).name)}` : "What fits";
+$("kinds-text").textContent = "How many of each kind take at most 10 ms. The size of the source decides, because each of its pixels has to be read, even for a small result.";
+$("kinds-key").append(...["k", "o"].map(who => make("span", who, make("i"), who === "k" ? "Kotsubu" : other)));
+for (const l of fits) {
+    const bars = make("div", "level", ...["k", "o"].map(who => { const bar = make("i", who); bar.style.setProperty("--v", l.fits[who].toFixed(4)); return bar; })), example = data.examples?.[l.id], img = make("img");
+    if (example) img.src = example.image;
+    img.alt = "", img.width = img.height = 40;
+    const row = make("div", "kind", img, make("div", "", make("b", "", l.name), " ", make("small", "", l.note)), bars, make("strong", "", percent(l.fits.k)));
+    explain(row, `${l.name}: ${l.number.k} of ${l.count} within 10 ms, ${other} ${l.number.o}\nUsual time ${ms(l.time.k)}, ${other} ${ms(l.time.o)}`), $("kinds").append(row);
 }
-if (!data.pairs?.length) $("pairs-part").remove();
-
-/* ---- Other limits ---- */
-const limits = [[5, ""], [10, "free plan"], [20, ""], [50, ""], [100, ""]];
-$("budget-title").textContent = `With 20 ms, ${percent(share(all, "k", 20))} of the pictures fit`;
-for (const [limit, note] of limits) {
-    const column = make("div", "limit", make("div", "plot", ...["k", "o"].map(who => {
-        const v = share(all, who, limit), bar = document.createElement("i"); bar.className = who, bar.style.setProperty("--v", v.toFixed(4));
-        return make("div", who, percent(v), bar);
-    })), `${limit} ms`, make("small", "", note || " "));
-    explain(column, `Within ${limit} ms: ${percent(share(all, "k", limit))} of the pictures\n${other}: ${percent(share(all, "o", limit))}`);
-    $("budget").append(column);
-}
-
-const quick = all.filter(p => Math.min(p.k, (p.s360?.fast?.[0] ?? Infinity) * data.cloud.factor) <= LIMIT).length;
-$("budget-note").textContent = quick > fit("k") + all.length / 50 ? `With effort: "fast", ${percent(quick / all.length)} of the pictures fit into 10 ms instead of ${percent(fit("k") / all.length)}. Their files are larger.` : "";
 
 /* ---- Formats and sizes of the source ---- */
-const steps = [[0, .3, "up to 0.3"], [.3, 1, "0.3 to 1"], [1, 3, "1 to 3"], [3, 10, "3 to 10"], [10, Infinity, "more than 10"]];
-const formats = [["jpeg", "JPEG", ""], ["png", "PNG", ""], ["webp", "WebP", "photos", p => p.kind !== "screens-webp"], ["webp", "WebP", "without loss", p => p.kind === "screens-webp"], ["gif", "GIF", "animated"], ["avif", "AVIF", ""]];
-const heat = $("heat"); 
-const wide = matchMedia("(min-width: 1040px)"), columns = () => { heat.style.gridTemplateColumns = `${wide.matches ? "150px " : ""}repeat(${steps.length}, minmax(0, 1fr))`; };
-columns(), wide.addEventListener("change", columns);
-heat.append(make("div", "top corner", "Megapixels of the source"), ...steps.map(([, , name]) => make("div", "top", name)));
+const steps = [[0, .3, "up to 0.3"], [.3, 1, "0.3 to 1"], [1, 3, "1 to 3"], [3, 10, "3 to 10"], [10, Infinity, "over 10"]];
+const formats = [["jpeg", "JPEG", ""], ["png", "PNG", ""], ["webp", "WebP", "photos", p => p.kind !== "screens-webp"], ["webp", "WebP", "lossless", p => p.kind === "screens-webp"], ["gif", "GIF", "animated"], ["avif", "AVIF", ""]];
+const heat = $("heat");
+heat.append(make("div", "top corner"), ...steps.map(([, , name]) => make("div", "top", name)));
 for (const [format, name, note, only = () => true] of formats) {
     const own = all.filter(p => p.format === format && only(p));
     if (!own.length) continue;
@@ -138,6 +118,38 @@ for (const [format, name, note, only = () => true] of formats) {
         explain(field, `${name}${note ? ` (${note})` : ""}, ${text} megapixels\n${some.filter(p => p.k <= LIMIT).length} of ${some.length} pictures within 10 ms\nUsual time ${ms(time)}`);
         heat.append(field);
     }
+}
+
+/* ---- Other limits: how many are done after each time ---- */
+const LAST = 100, at = (who, ms) => share(all, who, ms), chart = $("budget"), style = (e, values) => { for (const [name, v] of Object.entries(values)) e.style.setProperty(name, v); return e; };
+$("budget-title").textContent = `With 20 ms, ${percent(at("k", 20))} of the pictures fit`;
+const path = who => Array.from({ length: LAST + 1 }, (_, x) => `${x} ${(100 - 100 * at(who, x)).toFixed(2)}`).join("L");
+const lineOf = (tag, attributes) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [name, v] of Object.entries(attributes)) e.setAttribute(name, v); return e; };
+const svg = lineOf("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", "aria-hidden": "true" });
+svg.append(lineOf("path", { class: "area", d: `M${path("k")}L${path("o").split("L").reverse().join("L")}Z` }), lineOf("path", { class: "o", d: `M${path("o")}` }), lineOf("path", { class: "k", d: `M${path("k")}` }));
+chart.append(make("div", "free"), make("div", "all", make("span", "", `All ${whole(all.length)} pictures`)), svg);
+chart.append(style(make("div", "name", "Kotsubu"), { left: "54%", bottom: `calc(${100 * at("k", 54)}% - 32px)` }), style(make("div", "name o", other), { right: 0, bottom: `calc(${50 * at("o", 60)}% - 12px)` }));
+const limits = [[5, 0, 7.5], [10, 7.5, 15, "10 ms"], [20, 15, 35], [50, 35, 75], [100, 75, 100]];
+for (const [limit, from, to, name] of limits) {
+    const box = make("div", `limit${limit === LIMIT ? " main" : limit === LAST ? " last" : limit < LIMIT ? " few" : ""}`, make("span", "", limit === LAST ? "100 ms" : String(limit)));
+    style(box, { left: `${from}%`, width: `${to - from}%`, "--x": `${100 * (limit - from) / (to - from)}%` });
+    for (const who of ["k", "o"]) if (limit !== 5) {
+        box.append(style(make("u", who), { "--y": at(who, limit) }));
+        if (who === "k" ? limit !== 50 : limit === LAST) box.append(style(make("em", who, percent(at(who, limit))), { "--y": at(who, limit) }));
+    }
+    explain(box, `Within ${limit} ms: ${percent(at("k", limit))} of the pictures\n${other}: ${percent(at("o", limit))}`), chart.append(box);
+}
+const quick = all.filter(p => Math.min(p.k, (p.s360?.fast?.[0] ?? Infinity) * data.cloud.factor) <= LIMIT).length;
+$("budget-note").textContent = quick > fit("k") + all.length / 50 ? `With effort: "fast", ${percent(quick / all.length)} of the pictures fit into 10 ms instead of ${percent(fit("k") / all.length)}. Their files are larger.` : "";
+
+/* ---- Three results to look at ---- */
+if (data.pairs?.length) $("pairs").append(...["Source, reduced with care", "Kotsubu", other].map(name => make("div", "head", name)));
+else $("pairs-part").remove();
+for (const p of data.pairs ?? []) {
+    const picture = (name, src, ...note) => { const img = make("img"); img.src = src, img.alt = `Part of the picture: ${name}`, img.width = 160, img.height = 120; return make("figure", "", img, ...note.length ? [make("figcaption", "", ...note)] : []); };
+    const title = make("a", "", p.title); title.href = p.page, title.rel = "noopener";
+    $("pairs").append(make("div", "about", make("b", "", rows.find(r => r.kinds.includes(p.kind))?.name ?? p.kind), " · ", title, ` by ${p.author}, ${p.license}`), picture("Source", p.source),
+        ...["k", "o"].map((who, i) => picture(i ? other : "Kotsubu", p[who], make("b", "", String(Math.round(p.scores[i]))), `points, ${size(p.bytes[i])}`)));
 }
 
 /* ---- Tables ---- */

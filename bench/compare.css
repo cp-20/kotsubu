@@ -1,32 +1,16 @@
-/* The second page: three programs, and bars to both sides of a line */
-.t > i, i.t { background: none; border: 1.5px solid var(--theirs); } .bar.t span { color: var(--quiet); }
-.panels[style] { grid-template-columns: 220px repeat(var(--panels), minmax(0, 1fr)); } .panels[style] .pair { padding: 7px 0; }
-.change { position: relative; height: 19px; font-size: 14px; line-height: 19px; font-variant-numeric: tabular-nums; }
-.change::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--quiet); }
-.change i { position: absolute; top: 4px; height: 11px; min-width: 2px; width: calc((50% - 52px) * var(--v)); }
-.change span, .change small { position: absolute; } .change small { font-size: 13px; color: var(--quiet); }
-.change.k i { right: 50%; background: var(--ours); border-radius: 4px 0 0 4px; } .change.k span { right: calc(50% + (50% - 52px) * var(--v) + 6px); font-weight: 660; } .change.k small { left: calc(50% + 6px); }
-.change.o i { left: 50%; background: var(--theirs); border-radius: 0 4px 4px 0; } .change.o span { left: calc(50% + (50% - 52px) * var(--v) + 6px); } .change.o small { right: calc(50% + 6px); }
-.change.cut i { -webkit-mask: linear-gradient(105deg, #000 calc(100% - 20px), #0000 calc(100% - 19.5px) calc(100% - 15px), #000 calc(100% - 14.5px)); mask: linear-gradient(105deg, #000 calc(100% - 20px), #0000 calc(100% - 19.5px) calc(100% - 15px), #000 calc(100% - 14.5px)); }
-.change.k.cut i { -webkit-mask-image: linear-gradient(105deg, #000 14.5px, #0000 15px 19.5px, #000 20px); mask-image: linear-gradient(105deg, #000 14.5px, #0000 15px 19.5px, #000 20px); }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px 22px; margin: 32px 0 28px; }
-.facts h3, .but { font-size: 15px; line-height: 1.35; font-weight: 640; padding-bottom: 10px; } .facts h3 small { display: block; color: var(--quiet); font-size: 13px; font-weight: 450; }
-.but { font-size: 17px; margin-top: 22px; padding-bottom: 6px; } ul { margin: 0; padding-left: 20px; color: var(--quiet); max-width: 68ch; } li { margin-top: 4px; } li b { color: var(--ink); font-weight: 600; }
-.line { display: block; width: fit-content; max-width: 100%; overflow-x: auto; white-space: nowrap; margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: var(--track); font-size: 14px; }
-.simple { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: center; margin-top: 22px; max-width: 760px; } .simple .bar { border-top: 1px solid var(--hairline); min-height: 58px; height: auto; align-self: stretch; } .simple .name { padding: 9px 8px 9px 0; }
-@media (min-width: 1040px) { .panels[style] > .name { padding: 9px 0; } }
- .but + .simple { margin-top: 8px; }
-section > p + p { margin-top: 10px; } .panels ~ details, .simple + details { margin-top: 28px; } .kinds { display: none; }
-@media (max-width: 1039px) {
-  .panels[style] { grid-template-columns: repeat(2, minmax(0, 1fr)); } .panels[style] .pair { padding: 0 0 12px; } .panels[style] .name + .panel .pair { padding-top: 12px; }
-  .simple { grid-template-columns: 142px minmax(0, 1fr); }
-}
-@media (min-width: 600px) and (max-width: 1039px) { .panels[style] { grid-template-columns: repeat(3, minmax(0, 1fr)); } .panels[style] .name + .panel + .panel .pair { padding-top: 12px; } }
-/* A phone shows the most common kinds first. */
+/* The second page: three programs */
+.jars { --hole: #0000; } .hero.alone { grid-template-columns: minmax(0, 720px); }
+.other li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 24px; padding: 16px 0; border-top: 1px solid var(--hairline); } .other li:first-child { border-top: 0; padding-top: 0; }
+.other b { font-weight: 600; font-size: 17px; } .other em { font-style: normal; font-weight: 600; } .other span { grid-column: 1 / -1; color: var(--quiet); font-size: 15px; }
+.speeds { display: grid; gap: 12px; margin-bottom: 40px; } .speeds div { display: grid; grid-template-columns: minmax(112px, 200px) minmax(0, 1fr) 64px; gap: 16px; align-items: center; } .speeds i { display: block; height: 14px; border-radius: 0 4px 4px 0; background: var(--ours); width: calc(100% * var(--v)); } .speeds b { font: 600 22px/1 Grain, system-ui, sans-serif; text-align: right; }
+.speeds .slow { grid-template-columns: minmax(0, 1fr) auto; padding-top: 12px; border-top: 1px solid var(--hairline); } .speeds .slow b { color: var(--quiet); }
+.busy { width: 100%; font-size: 16px; } .busy th, .busy td { padding: 14px 0 14px 16px; color: var(--quiet); } .busy td:first-child, .busy th:first-child { padding-left: 0; color: var(--ink); white-space: normal; } .busy .k { color: var(--strong); } .busy td.best { color: var(--ink); font: 600 22px/1 Grain, system-ui, sans-serif; } .busy thead th { padding-top: 0; }
+.line { display: block; width: fit-content; max-width: 100%; overflow-x: auto; white-space: nowrap; padding: 12px 16px; border-radius: 8px; background: var(--track); font-size: 15px; }
+.runs { display: grid; gap: 16px; margin: 32px 0 40px; } .runs div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: end; } .runs span { font-weight: 600; line-height: 1.35; } .runs small { font-weight: 400; font-size: 14px; color: var(--quiet); } .runs b { font: 600 22px/1 Grain, system-ui, sans-serif; } .runs i { grid-column: 1 / -1; height: 10px; border-radius: 0 4px 4px 0; background: var(--theirs); width: calc(100% * var(--v)); } .runs .k i { background: var(--ours); }
+.goal { margin-bottom: 40px; } .goal div { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 4px 16px; padding: 16px 0; border-top: 1px solid var(--hairline); } .goal div:first-child { border-top: 0; padding-top: 0; } .goal dt { font-weight: 600; } .goal dt code { color: var(--strong); font-weight: 600; } .goal dd { color: var(--quiet); }
+.show > .facts:first-child { padding-top: 0; border-top: 0; } .facts + details { margin-top: 40px; }
 @media (max-width: 599px) {
-  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .panels ~ .kinds { display: block; margin-top: 0; border-bottom: 1px solid var(--hairline); } .panels:has(+ .kinds:not([open])) .more { display: none; }
-  .panels[style] .pair:has(.empty) { display: none; }
-  /* Two panels have room next to each other, below the name. */
-  .panels.two > .name { grid-column: 1 / -1; grid-row: calc(2 * var(--line) + 2); } .panels[style].two .panel .pair { grid-area: calc(2 * var(--line) + 3) / calc(var(--at) + 1); border-top: 0; padding-top: 0 !important; } .panels.two .panel h3 { grid-area: 1 / calc(var(--at) + 1); }
+  .speeds { gap: 10px; } .speeds div { grid-template-columns: 132px minmax(0, 1fr) 44px; gap: 12px; font-size: 15px; } .speeds div > span { white-space: nowrap; }
+  .other li { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 14px 0; } .other em { font-size: 15px; } .speeds b { font-size: 18px; } .speeds .slow b { font-size: 18px; }
+  .goal div { grid-template-columns: minmax(0, 1fr); } .busy { font-size: 15px; } .busy th, .busy td { padding-left: 12px; } .busy td.best { font-size: 18px; }
 }

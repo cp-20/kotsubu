@@ -18,7 +18,7 @@ function made() {
         options: [{ id: "photos/1", kind: "photos", changes, same }],
     };
 }
-const text = html => html.replace(/<style>.*<\/style>/s, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").replaceAll("&quot;", '"');
+const text = html => html.replace(/<(style|script)\b.*?<\/\1>/gs, "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").replaceAll("&quot;", '"');
 
 test("the second page is made from the published numbers", { skip: !others() }, () => {
     assert(existsSync("docs/compare.html") && readFileSync("docs/compare.html", "utf8") === others(), "Run npm run bench:report");
@@ -26,56 +26,70 @@ test("the second page is made from the published numbers", { skip: !others() }, 
 });
 
 test("the second page says who is better, whoever that is", () => {
-    const page = text(compare(made(), null, "")), other = made();
+    const page = text(compare(made(), null)), other = made();
     assert.doesNotMatch(page, /undefined|NaN|\bnull\b|\[object|Infinity/);
-    assert.match(page, /AVIF photos take 120 ms instead of 50 ms with sharp and 25 ms with FFmpeg/);
-    assert.match(page, /Lossless WebP files are 4% larger\. But one takes 3\.0 ms, and 90 ms to 1\.2 s with libwebp/);
-    assert.match(page, /Long animations are most of what Kotsubu refuses \(1 of the pictures\)/);
-    assert.match(page, /FFmpeg takes 30 ms with its start, and Node\.js with Kotsubu 80 ms/);
+    // The whole page has the title of its numbers: photos are 10 times as fast, and AVIF photos aren't.
+    assert.match(page, /On a server, .* sharp and FFmpeg The usual small WebP takes/);
+    assert.match(page, /AVIF photos FFmpeg or sharp 25 ms with FFmpeg and 50 ms with sharp, instead of 120 ms/);
+    assert.match(page, /Faster for every kind but AVIF photos .*Photos 10× AVIF photos 4\.8× slower/);
+    assert.match(page, /4% larger lossless WebP files but in 3\.0 ms, and libwebp needs 90 ms or more/);
+    assert.match(page, /Its files are smaller, too .*20% smaller JPEG files .*10% smaller WebP files/);
+    assert.match(page, /Long animations sharp or FFmpeg Kotsubu refuses 1 of the pictures/);
+    assert.match(page, /One process for each picture FFmpeg 35 ms with its start, instead of 60 ms for Node\.js with Kotsubu/);
+    assert.match(page, /500 Kotsubu .* 100 sharp .* 50 FFmpeg/);
     assert.match(page, /With its fastest setting for WebP \(effort 0\), sharp takes 9\.0 ms/);
-    assert.doesNotMatch(page, /lose more details/);
+    assert.doesNotMatch(page, /Details of/);
     // Lower with one reference is only another way to reduce, and lower with both is worse.
     other.whole[0].s360.k = [2, 2, 100, 70, 90];
-    assert.doesNotMatch(text(compare(other, null, "")), /lose more details/);
+    assert.doesNotMatch(text(compare(other, null)), /Details of/);
     other.whole[0].s360.k = [2, 2, 100, 70, 71];
-    assert.match(text(compare(other, null, "")), /Photos lose more details when Kotsubu makes them small: they score 70, 79 with sharp and 78 with FFmpeg/);
+    assert.match(text(compare(other, null)), /Details of photos sharp or FFmpeg They score 79 with sharp and 78 with FFmpeg, instead of 70/);
     const some = made();
     some.whole.push(...[70, 50, 81].map((v, i) => ({ ...some.whole[0], id: `photos/${i + 2}`, s360: { ...some.whole[0].s360, k: [2, 2, 100, v + 9, v + 9] } })));
-    assert.match(text(compare(some, null, "")), /Photos: in 1 of 4, small details such as text come out clearly worse/);
+    assert.match(text(compare(some, null)), /Photos with small text sharp or FFmpeg Clearly worse with Kotsubu in 1 of 4/);
     // Larger pictures have a sentence of their own, also if it is a bad one.
     const wide = made(); wide.equal[1000] = [{ ...wide.equal[360][0], webp: { s: .02, fbest: .05 } }];
-    assert.match(text(compare(wide, null, "")), /With at most 1000, WebP files are 2 to 5% larger, JPEG files 20% smaller, and lossless WebP files 4% larger \(1 pictures\)/);
+    assert.match(text(compare(wide, null)), /With at most 1000 pixels, WebP files are 2 to 5% larger, JPEG files 20% smaller, and lossless WebP files 4% larger/);
     // The other way round
     for (const p of other.equal[360]) { p.lossless.s = p.lossless.fbest = -.1; p.webp.s = p.webp.fbest = .3; }
     other.whole[1].s360.k = [1, 1, 100, 80, 81];
-    const turned = text(compare(other, null, ""));
-    assert.doesNotMatch(turned, /AVIF photos take|Lossless WebP files are/);
-    assert.match(turned, /Photos as WebP are 30% larger than those of sharp and FFmpeg/);
+    const turned = text(compare(other, null));
+    assert.doesNotMatch(turned, /AVIF photos (FFmpeg|sharp) or|Its files are smaller/);
+    assert.match(turned, /Faster for every kind of picture/);
+    assert.match(turned, /10% smaller lossless WebP files/);
+    assert.match(turned, /Photos as WebP sharp or FFmpeg Kotsubu’s files are 30% larger/);
 });
 
 test("bars have the length of their number", () => {
-    const page = compare(made(), null, ""), section = page.slice(page.indexOf("Which option"), page.indexOf("What does 0.4.0 change?"));
-    const bars = [...section.matchAll(/<div class="change ([^"]*)" style="--v:([\d.]+)">(<i><\/i>)?<span>([^<]*)</g)].map(([, kind, v, bar, label]) => ({ kind, v: Number(v), bar: Boolean(bar), label }));
-    const [fast, small] = bars.filter(b => /^[+−]2%$/.test(b.label));
-    assert(fast.v === small.v && fast.kind === "o" && small.kind === "k", "as much more as less");
-    assert.match(bars.find(b => b.label === "+700%").kind, /cut/, "a bar that is too long has a gap");
-    const update = page.slice(page.indexOf("What does 0.4.0 change?"));
-    assert.match(update, /class="change k" style="--v:0\.5000"><i><\/i><span>−20%/, "the version before has a scale up to 40%");
-    // Nothing to see, so it isn't in the chart
-    assert.match(text(section), /these change nothing that counts: JPEG, effort: "small"/);
-    assert(!bars.some(b => b.bar && b.label === "0%"));
-    assert.doesNotMatch(page, /<script|<link |<iframe|@import/);
+    const many = made(), of = (id, k) => ({ ...many.whole[0], id: id + "/1", kind: id, s360: { ...many.whole[0].s360, k: [k, k, 100, 80, 81] } });
+    many.whole.push(of("screens", 5), of("charts", 4), of("drawings", .2));
+    const page = compare(many, null), bars = [...page.slice(page.indexOf('class="speeds"')).matchAll(/<div(?: class="(\w+)")? style="--v:([\d.]+)"><span>([^<]*)<\/span><i><\/i><b>([^<]*)×</g)].map(([, kind, v, name, times]) => [name, kind, Number(v), Number(times)]);
+    // The longest one has a gap, and all others have the same scale.
+    assert.deepEqual(bars, [["Drawings", "cut", 1, 100], ["Photos", undefined, .8, 10], ["Charts and icons", undefined, .4, 5], ["Screenshots", undefined, .32, 4]]);
+    assert.match(page, /<div class="slow"><span>AVIF photos/, "a slower one has no bar");
+    // The page is one file. Its numbers are there without the script.
+    assert.doesNotMatch(others() ?? page, /<script [^>]*src=|<link |<iframe|@import|\burl\((?!data:)/);
+    assert.doesNotMatch(page, /<script/);
+});
+
+test("tables have a cell for each column", () => {
+    const page = others() ?? compare(made(), null), tables = [...page.matchAll(/<table[^>]*>(.*?)<\/table>/gs)].map(m => m[1]);
+    assert(tables.length >= 6);
+    for (const t of tables) {
+        const [head, body] = t.split("</thead>"), first = head.match(/<tr>.*?<\/tr>/s)[0], columns = [...first.matchAll(/<th([^>]*)>/g)].reduce((n, [, a]) => n + Number(a.match(/colspan="(\d+)"/)?.[1] ?? 1), 0);
+        for (const [row] of body.matchAll(/<tr>.*?<\/tr>/gs)) assert.equal(row.match(/<td/g).length, columns, row);
+    }
 });
 
 test("other runtimes are multiples of the first one", () => {
     const one = (id, name, warm, more) => ({ id, name, version: "1.0", engine: "its compiler", module: id.split("-").at(-1), compile: 100, cached: null, first: [5, null, 9], warm, memory: null, other: [], ...more });
     const list = [one("v8-usual", "Node.js", [1, null, 2], { engine: "V8" }), one("fast-usual", "Fast", [1.05, null, 2.1]), one("fast-plain", "Fast", [9, null, 18]), one("wazero-plain", "wazero", [3, null, 6]), one("go-plain", "Kotsubu for Go", [2, null, 4])], left = [{ id: "wazero-usual", why: "doesn't run: no relaxed SIMD." }, { id: "small-plain", why: "doesn't run: it has no SIMD." }];
-    const page = text(compare(made(), { runtimes: list, left }, ""));
+    const page = text(compare(made(), { runtimes: list, left }));
     assert.doesNotMatch(page, /undefined|NaN|\bnull\b/);
-    assert.match(page, /makes the same bytes everywhere\. It takes about as long as in V8 with Fast\. Others take longer: wazero 3\.0 times\./);
-    assert.match(page, /It uses wazero, and takes 2\.0 times as long.* go get github\.com\/cp-20\/kotsubu\/go /);
+    assert.match(page, /In Go, 2\.0 times as long as in Node\.js .*makes the same bytes everywhere\..* go get github\.com\/cp-20\/kotsubu\/go /);
+    assert.match(page, /Node\.js and Fast: at most 1\.05× 1× Kotsubu for Go 2\.0× wazero 1\.0 3\.0×/);
     assert.match(page, /Not possible: small, because it has no SIMD\./);
     // A runtime with other bytes takes the promise away.
     list[1].other = [0];
-    assert.doesNotMatch(text(compare(made(), { runtimes: list, left }, "")), /same bytes/);
+    assert.doesNotMatch(text(compare(made(), { runtimes: list, left })), /same bytes/);
 });

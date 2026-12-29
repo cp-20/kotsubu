@@ -109,7 +109,7 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 [![Kotsubuとwasm-image-optimizationのCPU時間](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-数字はKotsubu 0.4.0とwasm-image-optimization 2.0.15のものです。点の1つずつが、360×360ピクセル以内、Q80のWebPに変換した公開画像1,650枚の1枚です。Workers Freeが1リクエストに許す10msのCPU時間に収まるのは、見積もりで69%、wasm-image-optimizationでは7%です。
+数字はKotsubu 0.4.0とwasm-image-optimization 2.0.15のものです。粒の1つずつが、360×360ピクセル以内、Q80のWebPに変換した公開画像1,650枚の1枚です。Workers Freeが1リクエストに許す10msのCPU時間に収まるのは、見積もりで69%、wasm-image-optimizationでは7%です。
 
 ふつうの画像の時間は6.2msで、wasm-image-optimizationの73msに対して約11倍速く、ファイルは18%小さくなります。1000×1000ピクセル以内では11msと312msで、ファイルは1%小さくなります。画質の点 (SSIMULACRA2) は、小さい方で79と66、大きい方で80と73です。
 
