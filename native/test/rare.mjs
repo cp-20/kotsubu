@@ -4,7 +4,7 @@ import sharp from "sharp";
 import { animated, apngOf, squares } from "../../test/inputs.mjs";
 import { chance, many } from "./readers/sources.mjs";
 import { tiffFile } from "./readers/writers/worst.mjs";
-import { Bits, chunk as part, Code, normal, only, riff } from "./readers/writers/webp.mjs";
+import { Bits, chunk as part, Code, normal, only, riff, writeStream } from "./readers/writers/webp.mjs";
 
 /** Colors that all have the same place in a table with 1024 of them, see native/color-table.h. Red and blue change places there. */
 function neighbors(count, factor = 0x9e3779b1) {
@@ -20,6 +20,13 @@ function unwrittenColor(w, h, cache = 4) {
     for (const some of [[0x2f, 8], [w - 1, 14], [h - 1, 14], [0, 4], [0, 1], [1, 1], [cache, 4], [0, 1], ...normal(many(size, i => i === 5 || i === last ? 1 : 0)), ...only(0), ...only(0), ...only(255), ...only(0)]) bits.put(...some);
     for (let i = 0; i < w * h; i++) green.put(bits, i === w * h - 1 ? last : 5);
     return riff(part("VP8L", bits.bytes()));
+}
+
+/** A lossy WebP file with this alpha */
+async function withAlpha(w, h, noise, alpha) {
+    const file = await sharp(noise(4 * w * h), { raw: { width: w, height: h, channels: 4 } }).webp({ quality: 80 }).toBuffer(), parts = [];
+    for (let at = 12; at < file.length;) { const size = file.readUInt32LE(at + 4), name = file.toString("latin1", at, at + 4); parts.push(part(name, name === "ALPH" ? alpha : file.subarray(at + 8, at + 8 + size))); at += 8 + size + (size & 1); }
+    return riff(...parts);
 }
 
 /** Samples whose opacity is already multiplied in */
@@ -53,6 +60,13 @@ export async function rareFiles(seed = 1) {
     for (const to of ["png", "webp"]) names[`colors with one place, to ${to}`] = { data: pixelsOf(40, 80, i => i > 200 ? few[(i * 7 + (i >> 5)) % few.length] : 0xff000000 + 0x54321 * (i % 200)), w: 40, h: 80, to, options: { quality: 100 } };
     // The rows at the top repeat, so that the search for the best way begins. Then nothing does.
     names["noise behind repeated rows"] = { data: pixelsOf(256, 1200, i => 0xff000000 + 0xff01 * (i < 256 * 400 ? (i >> 8) % 50 : some(200))), w: 256, h: 1200, to: "png", options: { effort: "small" } };
+    names["alpha as it is, as the difference to the row above"] = { data: await withAlpha(40, 30, noise, Buffer.concat([Buffer.of(2 << 2), noise(40 * 30)])), to: "png", options: {} };
+    // Some of these have a table with more than 16 levels.
+    for (let i = 0; i < 16; i++) {
+        const bits = new Bits();
+        writeStream(bits, 40, 30, true);
+        names[`random codes for alpha, ${i}`] = { data: await withAlpha(40, 30, noise, Buffer.concat([Buffer.of(1), bits.bytes()])), to: "png", options: {} };
+    }
     names["an unwritten color of the cache"] = { data: unwrittenColor(64, 64), to: "png", options: {} };
     for (const [name, colors, samples] of [["inks", 5, 5], ["L*a*b*", 8, 4], ["L*", 8, 2]]) names[`${name} with multiplied opacity`] = { data: associated(20, 12, colors, samples), to: "png", options: {} };
     for (const predicted of [false, true]) names[`numbers with 16 bits, ${predicted ? "differences" : "as they are"}`] = { data: halves(20, 12, predicted), to: "png", options: {} };

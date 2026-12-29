@@ -53,8 +53,8 @@ const reading = {
     jpeg: [500, 50, 1000000], png: [120, 8, 100000], gif: [8, 6, 40000, gifFrame], bmp: [3, 4, 2000], webp: [60, 16, 100000], tiff: [350, 150, 400000], rgba: [0, 8, 2000],
 };
 // The same for a result. Even for a picture of 20 × 20 pixels, the lossless WebP encoder compares many ways to group its codes. All of them together
-// take up to 190,000 passes, which is less than half a millisecond. With effort: "small", frames of PNG files took up to 60 passes for each pixel.
-const writing = { webp: [0, 25, 250000, webpFrame], png: [0, 70, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
+// take up to 190,000 passes, which is less than half a millisecond. With effort: "small", frames of PNG files took up to about 110 passes for each pixel.
+const writing = { webp: [0, 25, 250000, webpFrame], png: [0, 120, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
 
 const whole = side => Math.ceil(side / 16) * 16;
 const inSquares = ({ x, y, w, h, gone }) => ({ x: x & ~15, y: y & ~15, w: whole(x + w) - (x & ~15), h: whole(y + h) - (y & ~15), gone });
