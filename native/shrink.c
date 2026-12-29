@@ -709,6 +709,11 @@ mark_update(const uint8_t *canvas, const uint16_t *differs, const uint16_t *mixe
 	}
 	if (y < h) {
 		const uint32_t next = line_start(y, h, words), last = y + 1 < h ? line_start(y + 1, h, words) : next;
+		only_proof(
+			(void) product(1, words);
+			adds_up(y, 1, y + 1, words);
+			__CPROVER_assert(last == (y + 1 < h ? next + words : next), "the last marks go to the next row if there is one");
+		)
 		for (int i = 0; i < words; i++)
 		COUNTS(i, words, whole(marks))
 		{
@@ -976,6 +981,7 @@ PROMISE(
 		*at = p + 1;
 		return total;
 	}
+	only_proof(__CPROVER_assert(pairs >= 4, "the loop for a column has at least four pairs");)
 	vec total = k->start;
 	WALKS(p);
 	for (int i = 0; i < pairs; i++, p++)
@@ -1419,6 +1425,7 @@ shrink_update(const Shrink *s, const uint8_t *src, const uint32_t *colors, Rect 
 		memcpy(shrink_palette, colors, sizeof(shrink_palette));
 	const Window rows = samples_above(r.y, r.y + r.h, h, out_h);
 	const Words words = words_of(r.x, r.x + r.w);
+	only_proof(__CPROVER_assert(words.start < words.end, "a nonempty part has at least one word of marks");)
 	const int stride = MARK_WORDS(out_w), source = MARK_WORDS(w);
 	exchanged(w, h);
 	exchanged(out_w, out_h);
