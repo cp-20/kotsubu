@@ -13,7 +13,9 @@
 .facts h3, .but { font-size: 15px; line-height: 1.35; font-weight: 640; padding-bottom: 10px; } .facts h3 small { display: block; color: var(--quiet); font-size: 13px; font-weight: 450; }
 .but { font-size: 17px; margin-top: 22px; padding-bottom: 6px; } ul { margin: 0; padding-left: 20px; color: var(--quiet); max-width: 68ch; } li { margin-top: 4px; } li b { color: var(--ink); font-weight: 600; }
 .line { display: block; width: fit-content; max-width: 100%; overflow-x: auto; white-space: nowrap; margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: var(--track); font-size: 14px; }
-.simple { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: center; margin-top: 22px; max-width: 760px; } .simple .bar { border-top: 1px solid var(--hairline); min-height: 58px; }
+.simple { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: center; margin-top: 22px; max-width: 760px; } .simple .bar { border-top: 1px solid var(--hairline); min-height: 58px; height: auto; align-self: stretch; } .simple .name { padding: 9px 8px 9px 0; }
+@media (min-width: 1040px) { .panels[style] > .name { padding: 9px 0; } }
+ .but + .simple { margin-top: 8px; }
 section > p + p { margin-top: 10px; } .panels ~ details, .simple + details { margin-top: 28px; } .kinds { display: none; }
 @media (max-width: 1039px) {
   .panels[style] { grid-template-columns: repeat(2, minmax(0, 1fr)); } .panels[style] .pair { padding: 0 0 12px; } .panels[style] .name + .panel .pair { padding-top: 12px; }
