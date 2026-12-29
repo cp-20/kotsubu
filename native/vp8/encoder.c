@@ -2118,7 +2118,7 @@ PROMISE(
 		*b = (Block) { .prediction = one };
 		if (wasm_v128_any_true(wasm_v128_xor(m->source.luma[i], one))) {
 			const vec error = squares(m->source.luma[i], one, SPLAT8(127), SPLAT16(1)), two = wasm_i32x4_add(error, swap_halves(error));
-			s->score += wasm_i32x4_extract_lane(two, 0) + wasm_i32x4_extract_lane(two, 1);
+			s->score += (unsigned) wasm_i32x4_extract_lane(two, 0) + (unsigned) wasm_i32x4_extract_lane(two, 1);
 			forward_block(m, i, one, b->waves);
 		}
 		m->work.small[i][0] = b->waves[0];
