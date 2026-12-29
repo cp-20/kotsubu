@@ -6,6 +6,7 @@ const pixels = (what, name, from, to, ...reason) => [what, "tiff-pixels.c", name
 const jpeg = (what, name, from, to, ...reason) => [what, "tiff-jpeg.c", name, from, to, ...reason];
 
 export default [
+    jpeg("a restart interval can be longer than a full strip", "put_old_file", "if (!interval || (units > 0 && interval > units))", "if (!interval)", "the restart interval fits the strip"),
     pixels("the place of the opacity is forgotten", "tiff_pixels_start", "p->alpha = t->alpha ? t->channels + (t->planar ? 0 : t->skip) : 0;", "p->alpha = 0;"),
     pixels("inks are divided by an opacity of 0", "associated_row", "		if (a)\n			associated_pixel", "		if (1)\n			associated_pixel", calls("associated_pixel")),
     jpeg("a tile can have any width", "join_old_tile", "if (t->part_w > 8192 || t->part_h > 8192 ||", "if (t->part_h > 8192 ||", calls("put_old_file")),
