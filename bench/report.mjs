@@ -1,8 +1,9 @@
 // node bench/report.mjs [RESULTS.json [FOLDER]]: the page and the picture for the READMEs from one file of results
 //
 // Without arguments, these are the published ones: bench/results/reference.json, docs/index.html and docs/comparison.svg.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { compare } from "./compare.mjs";
 import { overview } from "./overview.mjs";
 import { facts, ms, percent, share, timed, times } from "./stats.mjs";
 
@@ -18,6 +19,12 @@ export const render = data => read("page.html")
     .replace("/* STYLE */", () => read("page.css").trimEnd())
     .replace("__DATA__", () => JSON.stringify(data).replaceAll("<", "\\u003c"))
     .replace("/* APP */", () => embed("stats.mjs") + "\n\n" + embed("app.mjs"));
+
+/** The second page, from what native-join.mjs and runtimes/ have written */
+export const others = () => {
+    const at = name => new URL(`results/${name}.json`, import.meta.url), json = name => existsSync(at(name)) ? JSON.parse(readFileSync(at(name))) : null, native = json("native");
+    return native && compare(native, json("runtimes"), read("page.css") + read("compare.css").trimEnd());
+};
 
 /** What the READMEs say about the results. report.test.mjs looks for these sentences. */
 export function sentences(data) {
@@ -48,5 +55,6 @@ if (import.meta.main) {
     const [from = "bench/results/reference.json", to = "docs"] = process.argv.slice(2), data = prepare(JSON.parse(readFileSync(from)));
     writeFileSync(join(to, "index.html"), render(data));
     writeFileSync(join(to, "comparison.svg"), overview(data));
+    if (others()) writeFileSync(join(to, "compare.html"), others());
     console.log(`Wrote index.html and comparison.svg to ${to}. The READMEs should say:\n${Object.entries(sentences(data)).map(([file, list]) => `${file}: ${list.join(" ")}`).join("\n")}`);
 }
