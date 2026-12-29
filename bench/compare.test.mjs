@@ -37,9 +37,10 @@ test("speed, memory, quality and file size: everything first, and then each form
     assert.match(page, /Memory 50% less .*To install, it’s 6\.0 MB, instead of 20 MB for sharp and 180 MB for FFmpeg.*Kotsubu 10 MB sharp 21 MB FFmpeg 42 MB JPEG photos 10 MB 21 MB 42 MB −50%/);
     assert.match(page, /Quality About the same .*JPEG photos 81 79 78 \+2/);
     assert.match(page, /File size 5 to 10% smaller .*Kotsubu 90% sharp 100% FFmpeg 95% JPEG photos 90% 100% 95% −5%/);
+    assert.match(page, /Memory by kind of picture Median .*Photos 10 MB 21 MB 42 MB – – –/);
     // Without the memory of each picture, that part is missing, and not wrong.
     const less = made(); for (const p of less.whole) delete p.s360.memory;
-    assert.doesNotMatch(compare(less, null), /id="memory"|href="#memory"/);
+    assert.doesNotMatch(compare(less, null), /id="memory"|href="#memory"|Memory by kind|The memory is/);
 });
 
 test("the end says who is better at what, whoever that is", () => {
