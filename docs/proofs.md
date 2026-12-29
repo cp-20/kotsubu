@@ -98,8 +98,13 @@ coefficients in JPEG files, and levels in WebP files.
   [pixels](../native/proofs/memory/gif-canvas.h). Each pixel that differs from the
   frame before has a mark, and the writer relies on that. Other pixels can have
   one, too.
-- A canvas for lossy animations has another number for each color. The proof only
-  knows that `video_color()` always gives the same number for the same color.
+- A canvas for lossy animations has a number for each color, with its brightness and its two
+  color parts. `video_color()` makes one, and `video_colors()` four at once. CBMC proves that both
+  give the same number for every color, that no part is negative or too large, and that no opaque color
+  gets the number 0, which stands for a transparent pixel. How near the number is to the exact
+  color isn't part of this.
+- From one call to the next, a conversion keeps its state. The first call makes a right one, and each step
+  has to leave a right one behind, also after an error.
 - The reader refuses a file with at least one image only if a request for memory fails,
   or if one of these is above the [limits](api.md#resource-bounds): the sides, the pixels
   of the canvas or the result, the number of frames, or the pixels of all frames
@@ -402,6 +407,7 @@ No tool compares the statements of two provers. These links need a reader:
   bytes apart. For other widths, CBMC proves which rows it changes, but not which
   columns.
 - The callers keep the bytes of a file as they are while it arrives in pieces.
+- The pieces of the output in memory are the list in [Pieces.lean](../native/proofs/Pieces.lean).
 - Our tools: the translation of C to Lean, the calculation with unknown numbers, and the
   search for all functions that need a proof.
 
@@ -466,6 +472,24 @@ These checks look for mistakes in our tools:
 - The sanitizers and CBMC see the C code next to each piece of assembly.
   [twins.mjs](../native/test/twins.mjs) proves that both do the same.
 
+The promises of four functions in [output.h](../native/output.h) and [output.c](../native/output.c) are only trusted. The output is a
+list of pieces. [Pieces.lean](../native/proofs/Pieces.lean) proves for such a list how many pieces fit into the memory, and
+where a byte is, also behind an empty piece. But CBMC can't see that a caller has a whole list of
+pieces that are still in use. [output.c](../native/test/output.c) tests that with sanitizers:
+
+| Function | What is trusted | What the test looks at |
+| --- | --- | --- |
+| `piece_at` | A link leads to a piece that is still there | The header, the room and the block of each piece |
+| `source_at` | A saved place still has its bytes after more was written | All saved places after each step, and copies from them |
+| `pieces_left` | There are never more pieces than its limit | A chain of 128 pieces with empty ones, which is copied, cut and used again |
+| `fits_memory` | The bytes that are there and the new ones fit into the memory together | The sum of all pieces after each step |
+
+The proofs of [our code for AVIF](../native/complete/avif.c) use the types of libavif, and [a
+model](../native/proofs/memory/avif-model.h) of its functions. Each call can fail there. If it doesn't, a picture is there, and a
+part that was cut out of it lies inside of it. For every such part and orientation, each pixel that we read and write
+is in its place in memory. A finished file has at most 12 MiB, and is never empty. These proofs say nothing about libavif itself, the
+JavaScript that calls this code, or the colors.
+
 These proofs also say a few things that are about more than memory:
 
 - **Equal rows.** If a picture gets smaller, the filter for areas looks for rows that are the
@@ -476,6 +500,11 @@ These proofs also say a few things that are about more than memory:
   the arithmetic of the filter.
 - **No memory for a smaller picture.** If a request for memory fails in the filter for areas, it
   hasn't read or written any pixel. That is proven for the compiled code, for each request in a few sizes.
+- **Animations that we write.** Between two calls, the writers for WebP and PNG have to be ready for another frame,
+  with the right counters and buffers. Each step gives them back like that, or closes them. In WebP, that includes the
+  time that a frame still has to get.
+- **Tables for deflate data.** The loop with SIMD that doubles a table gives both halves the same bytes as
+  before, for each size from 4 to 8,192 bytes.
 - **Old TIFF files with JPEG data.** If the file has a distance between restart markers and a strip
   has fewer units, the number of the strip counts.
 - **Fax data in TIFF files.** Both tables for the codes start without any code, whatever was in
@@ -597,7 +626,9 @@ the file. If a value had a bit above its length, it would change the next one.
 - **Color profiles.** A result leaves out a profile that says the same as sRGB. CBMC proves that the
   code asks this once about the whole profile, and that all bytes of a profile that stays are copied.
   The answer can only be yes for a profile of version 2 or 4 with colors as X, Y and Z, for a screen, a
-  scanner or a color space, with 6 to 21 parts.
+  scanner or a color space, with 6 to 21 parts. Whether it says the same as the definition in Lean isn't
+  proven. [srgb.mjs](../native/test/readers/srgb.mjs) compares both with exact whole numbers, for 12,258 profiles
+  that are just inside of the limits or just outside.
 - **Open:**
   - Whether this answer is the one of our definition (`saysSrgb` in
     [Files.lean](../native/proofs/Spec/Files.lean)). Both calculate with rounded numbers, and only

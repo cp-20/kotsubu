@@ -18,12 +18,13 @@ This page tells what you can expect from it, and what that is based on.
 - **The proofs are about version 0.4.1.** All of them passed for its code. [Code that changes
   later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
 - **AVIF and HEIC** are different. Libraries of other projects read both and write
-  AVIF. For them, there are only tests.
+  AVIF. For these libraries, there are only tests. Our own code between them and JavaScript has
+  [proofs](#memory-safety) for AVIF, but only about memory.
 
 | Question | Proven for 0.4.1 | Only tested |
 | --- | --- | --- |
 | [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 838 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
-| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, except for a few small functions | The compiled module, and that no earlier picture shows up |
+| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, the libraries for AVIF and HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
 | [Are our files right?](#files-that-we-write) | In PNG and lossless WebP files, most codes are put together without changing each other | The structure of JPEG, PNG and WebP files, and whether results show their source |
@@ -37,7 +38,7 @@ This page tells what you can expect from it, and what that is based on.
   compare them with other programs.
 - Our models of the C library and of the SIMD instructions, which the proofs of
   the C code use.
-- What JavaScript does with the C code, and [a few small functions](#memory-safety).
+- What JavaScript does with the C code, and [four small functions](#memory-safety).
 - The links between proofs. In some places, [only people can
   see](proofs.md#what-only-people-can-check) that two speak of the same thing.
 
@@ -52,9 +53,13 @@ don't wait for them: they need all tests, and somebody starts the proofs by hand
 
 | Proofs about | Tool | Result |
 | --- | --- | --- |
-| Memory, and loops that end | CBMC | All 3,983 passed |
+| Memory, and loops that end | CBMC | All 4,014 passed |
 | Formats, sizes and our definitions | Lean | All 653 parts passed, without gaps |
 | Functions with SIMD | z3 | All 3,214 cases passed |
+
+Some of these proofs were finished after the release, so the tag `v0.4.1` doesn't have them. Their commits
+added conditions, checks and comments to the C files, but the compiler still makes the same modules from
+them, byte for byte: `raster.wasm` and `avif.wasm` of the npm package, and the one of the Go package.
 
 **This doesn't mean that all of the code is proven.** It means that each statement with a proof
 is true for this version, if the things that [we trust](#what-is-proven-and-what-is-tested) are
@@ -204,8 +209,8 @@ file on each computer. That isn't proven.
 ## Memory safety
 
 The model checker [CBMC](https://github.com/diffblue/cbmc) looks at the C code of
-the common module. That is the one for all formats but AVIF and HEIC. Whatever a
-file contains, it has proven for [version 0.4.1](#which-code-the-proofs-are-about) that
+the common module. That is the one for all formats but AVIF and HEIC. It also looks at [our
+code](../native/complete/avif.c) around the library for AVIF. Whatever a file contains, it has proven for [version 0.4.1](#which-code-the-proofs-are-about) that
 
 - each read and write stays within its data, and only living memory is used,
 - no signed integer overflows, and nothing is divided by zero,
@@ -222,13 +227,17 @@ These things are not covered:
 - **The compiled module.** The proofs are about the C code. A few loops are in
   assembly, and [another proof](../native/test/twins.mjs) shows that they do the
   same as the C code next to them.
-- **A few small functions** whose promise is only trusted.
-  [unproven.txt](../native/proofs/memory/unproven.txt) has their names, and those
-  of all functions without a proof. The run of all proofs fails if this list isn't complete.
-- **AVIF and HEIC.** Their libraries work in modules of their own, and can't write
-  into the memory of the common one.
+- **Four small functions** whose promise is only trusted: `piece_at`, `source_at`, `pieces_left` and
+  `fits_memory`. They find places in the output, which is a list of pieces, and count its bytes.
+  [The details](proofs.md#memory-safety) say what is proven about such a list, and which tests look at the rest.
+  All other functions of these two parts have a proof. The run of all proofs fails if one has none
+  and isn't in [this list](../native/proofs/memory/unproven.txt).
+- **The libraries for AVIF and HEIC,** and [our code](../native/complete/heic.cpp) around the one for HEIC. They work in modules of their own, and can't write
+  into the memory of the common one. The proofs of our code for AVIF take as given that libavif does
+  what [a model](../native/proofs/memory/avif-model.h) says.
 - **[The Go package](../go/README.md).** Its module comes from the same C code, but has [other
-  instructions](../native/simd.h) in place of four kinds of relaxed SIMD. No proof covers these.
+  instructions](../native/simd.h) in place of four kinds of relaxed SIMD. For one of them, the sum of
+  products, CBMC proves that the C code is right. No proof covers the others, or the compiled module.
   Tests compare its results with those of the npm package, byte for byte.
 
 Tests also run the whole common module with sanitizers, which stop at wrong
@@ -430,7 +439,7 @@ page](../test/properties/README.md) describes all of these tests.
 | `npm test` | The package: its API, unusual valid files, files of the largest sizes, memory, and about 16,000 random examples |
 | `npm run test:formats` | Random files of all formats, against ffmpeg, libvips and the definitions. Most comparisons are exact. Some allow a small difference, and a few files are left out because other programs disagree about them |
 | `npm run test:native` | The C code, against other libraries and exact models, with sanitizers. The functions with SIMD, against their formulas for random numbers |
-| `npm run test:proofs` | The proofs with z3 and CBMC, and those about sizes and memory. It takes hours, and ends with an error at the moment, because of the [ways that no proof goes](proofs.md#arithmetic) |
+| `npm run test:proofs` | The proofs with z3 and CBMC, and those about sizes and memory. It takes hours |
 | `lake build`, in `native/proofs` | All proofs in Lean |
 | `npm run test:planted` | Whether the proofs refuse more than 200 mistakes that we put into the code |
 
