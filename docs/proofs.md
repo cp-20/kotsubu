@@ -5,6 +5,27 @@
 This page is for people who read or change the proofs. It says how they fit
 together, what each one covers, and where a mistake could still hide.
 
+Everything here is about [commit 740dc5b1a](correctness.md#which-code-the-proofs-are-about),
+and not about the functions that changed after it.
+
+## Changed since the proofs
+
+Nobody has proven these functions again. [Random tests](correctness.md#random-tests) and the usual
+ones check them. If one of them broke its promise, the proofs of its callers would be wrong, too.
+
+| What changed | Functions |
+| --- | --- |
+| Color profiles that say the same as sRGB are left out | `profile_is_srgb()`, `read_curve()` and `light()` in [profile.c](../native/profile.c), `save_profile()` in [codec.c](../native/complete/codec.c) |
+| Steps for photos in lossy WebP files | `vp8_tune_photo()` in [encoder.c](../native/vp8/encoder.c), `lossy_open()`, `encode_lossy()` and `open_encoders()` in [webp.c](../native/webp.c) |
+| A JPEG file of the same size keeps one color for 2 × 2 pixels | `shares_colors()` and `start_picture()` in [jpeg-reader.c](../native/jpeg-reader.c), `write_jpeg()` in [codec.c](../native/complete/codec.c), `take_picture()` in [tiff-jpeg.c](../native/tiff-jpeg.c), `read_tiff_picture()` in [tiff-reader.c](../native/tiff-reader.c) |
+| Copies of equal rows know which row they are from | `repeats_restart()`, `repeats_compare()` and `repeats_keep()` in [repeats.h](../native/repeats.h), `area_rows()` and `area_same_rows()` in [resize.c](../native/resize.c) |
+| Shapes that are mixed with what is behind them | `is_mentioned()`, `has_blends()`, `has_contexts()`, `draw_inside()` and `draw_group()` in [draw.c](../native/svg/draw.c), `replace_run()` and `replace_canvas()` in [paint.c](../native/svg/paint.c) |
+| Old TIFF files with JPEG data or fax data | `put_old_file()` in [tiff-jpeg.c](../native/tiff-jpeg.c), `tiff_fax_new()` in [tiff-fax.c](../native/tiff-fax.c) |
+
+A few proofs are newer than that commit: those for lossless WebP pictures with only green, for rows
+of one color in SVG files, and for the marks of changes in animations. They are about code that
+is the same in both.
+
 ## How they fit together
 
 A definition of a format reads a file bit by bit, and keeps lists of what it finds.
@@ -150,8 +171,8 @@ coefficients in JPEG files, and levels in WebP files.
 - **The pixels of a row.** CBMC proves for each loop over a row that any byte of its
   result is what [png-row.h](../native/proofs/memory/png-row.h) says: the byte in the
   file, and what the filter gives for the ones to the left, above, and above to the
-  left. That includes the ways that restore two or four rows at once, or copy the row
-  above. For any color of a pixel, it proves which sample or which entry of the palette
+  left. That includes the ways that restore two or four rows at once, also if each has
+  another filter, or copy the row above. For any color of a pixel, it proves which sample or which entry of the palette
   that is. Lean: these formulas are those of the definition
   ([`restored_byte`](../native/proofs/Spec/PngRowSame.lean),
   [`painted`](../native/proofs/Spec/PngRowSame.lean),
@@ -225,11 +246,19 @@ These proofs are about baseline scans with 8 bits.
   [jpeg-squares.h](../native/proofs/memory/jpeg-squares.h). If it begins at the start of a
   block, with the right tables, it's at the same bit and wave after each of its 48 rounds,
   or it gives up. A block with all 64 waves has no code for its end. There, the loop can
-  go too far, and then it reads the block again code by code.
+  go too far, and then it reads the block again code by code. Each place writes only into its
+  own part of the lists, and never over what it has found, unless it has lost its way and
+  throws all of it away.
+- **Progressive files.** CBMC proves that an entry of [their tables](../native/jpeg-scans.h) gives
+  the same as its codes, one after the other.
+- **No valid file is refused** for its scan by a program that goes from block to block
+  ([`scans_valid`](../native/proofs/Spec/JpegValid.lean)). Nothing compares the reader with this
+  program yet.
 - **Open:**
+  - The codes and the steps in memory have to be those of the file.
   - A restart marker has to set the numbers for the first waves back to 0.
   - A segment has to begin without any bits that are left from before.
-  - The choice of the tables, the order of the blocks, and progressive files.
+  - The choice of the tables, the order of the blocks, and all else about progressive files.
   - For several places at once: that each part of a scan gets its tables, that the blocks
     are put together in the right order, and that each value gets to its place.
 
@@ -501,8 +530,8 @@ the file. If a value had a bit above its length, it would change the next one.
   ends. Each literal is the byte at its place, and each byte of a match is the one that is
   its distance before it. So each block stands for exactly the bytes since the block before
   it, and the last one ends with the data.
-  This is about all ways to search, in small and large pictures, also when a match replaces
-  others or takes bytes from the one before it. It takes as given that all rows together have
+  This is about all ways to search, in small and large pictures, also for the cheapest way that
+  `effort: "small"` looks for, and when a match replaces others or takes bytes from the one before it. It takes as given that all rows together have
   at most 2^29 bytes. The largest picture has a bit more than 2^28.
   Every PNG file needs this: whatever the colors and filters are, all of them go through such
   a list. [ways-png.mjs](../native/proofs/ways-png.mjs) counts which other ways of writing
