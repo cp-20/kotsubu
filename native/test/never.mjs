@@ -29,6 +29,8 @@ export const NEVER = [
     ["direct_row", "true: (i32.ge_u (local.get *) (local.tee * (select *", SPAN],
     ["copy_changed", "true: (i32.le_s (local.tee * (i32.load offset=12 *", PART],
     ["mark_update", "true: (i32.le_s (local.get *) (i32.const 0))", "A canvas has at least one word of marks in each row."],
+    ["mark_update", "true: (i32.lt_u (i32.sub (i32.shl (i32.sub (local.get *) (local.get *)) (i32.const 1)) (i32.const 1)) (i32.const 15))", "mark_update checks last == next or last == next + words. Here words >= 16, so the byte distance minus one, unsigned, is at least 31."],
+    ["shrink_half_indices", "true: (i32.ne (local.tee * (i32.add (local.get *) (i32.const 4))) (local.get *))", "halve_canvas_row proves end - x < 4 for put_last. Two indices per output pixel give at most one full group of four per row."],
     ["copy_changed", "false: (i32.gt_s (local.tee * (i32.shr_s (local.get *) (i32.const 4))) (i32.const 0))", PART],
     ["chained_row", "true: (i32.ge_u (local.get *) (local.get *))", SPAN],
     ["paeth_rows average_rows", "false: (i32.gt_u (local.tee * (select (select *", SPAN],

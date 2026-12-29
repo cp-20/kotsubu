@@ -4900,6 +4900,9 @@ proof("CANVAS", inParts(5, [4, 7, 23, 283].map(step => [step])), function* shrin
 // the same, all of them get marks. Where the tint is on another level and more than a quarter of a level away, or their alpha changes,
 // or one isn't opaque, the groups of 2 × 2 pixels next to them get marks, too. A small step has finer levels.
 proof("CANVAS", [[17, 1, 2, 1, 23], [5, 2, 2, 1, 7], [18, 2, 1, 1, 23], [8, 2, 8, 1, 283], [6, 0, 4, 1, 4, 7], [0, 0, 19, 3, 7, 47], [0, 0, 0, 3, 4], [8, 0, 0, 3, 4], [0, 0, 0, 0, 4], [0, 0, 19, 3, 7, 47, 1], [8, 0, 0, 3, 4, 47, 1], [8, 0, 8, 1, 11, 9, 0, 1], [0, 0, 16, 1, 11, 9, 1, 1], [0, 0, 16, 2, 4, 9, 1, 2], [0, 0, 8, 4, 4, 4, 0, 4], [8, 0, 8, 2, 4, 12, 2, 2],
+    // Propagation to a final pair of rows, over two vectors of marks and then zero, one or four more words.
+    ...[256, 257, 320].map(w => [248, 0, 8, 2, 4, 255, 0, 4, w]),
+    [248, 0, 8, 2, 4, 255, 0, 3, 256], // One last row, so both destinations coincide.
     ...inParts(4, [[8, 2, 8, 2, 4, 47, 0, 4]]),
     ...inParts(8, [[0, 0, 8, 2, 23], [0, 0, 16, 2, 4, [4, 12], 2, 2], [0, 0, 12, 2, 4, [4, 12], 2, 2], [8, 0, 16, 2, 4, [15, 16], 0, 2, 120], [120, 0, 9, 4, 4, [127, 386], 0, 4, 129]])], function* shrink_marks(execute, x, y, columns, rows, step, only = -1, given = 0, h = 3, w = 19) {
     const words = Math.ceil(w / 16);
@@ -5020,7 +5023,7 @@ proof("CANVAS", [[0], [5]], function* shrink_colors(execute, at) {
 
 // The same as shrink_half() for indices, whose rows follow each other without a gap. Here, these are numbers, and each pixel has a color of its own.
 // z3 can't decide this for any indices, but shrink_colors() is about those.
-proof("CANVAS", [[0, 4], [4, 8], [0, 1], [4, 7]], function* shrink_half_indices(execute, x, end) {
+proof("CANVAS", [[0, 4], [4, 8], [0, 8], [0, 1], [0, 6], [4, 7]], function* shrink_half_indices(execute, x, end) {
     const w = 2 * end + 2, count = 2 * (end - x);
     const prepare = m => {
         const colors = many(256, i => seenOrNot(m, `color${i}`));
