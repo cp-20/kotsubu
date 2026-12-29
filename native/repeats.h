@@ -47,16 +47,23 @@ typedef struct {
 /* and what changes */
 #define REPEATS_CURRENT(r) ((r)->current == 0 || (r)->current == 1)
 #define REPEATS_NUMBERS(r) (REPEATS_CURRENT(r) && (r)->next >= 0 && (r)->next <= MOST_SAMPLES && (r)->used >= -1 && (r)->used <= (r)->chunks && \
-	(r)->held >= -1 && (r)->held <= MOST_SAMPLES && (r)->poor >= 0 && (r)->poor <= MOST_SAMPLES && (r)->pause >= 0 && (r)->pause <= 64 && (r)->longer >= 0 && (r)->longer <= 64)
+	((r)->held == -1 || ((r)->held >= 1 && (r)->held <= MOST_SAMPLES)) && (r)->poor >= 0 && (r)->poor <= MOST_SAMPLES && \
+	(r)->pause >= 0 && (r)->pause <= 64 && (r)->longer >= 0 && (r)->longer <= 64)
 #define REPEATS_STATE(r) (REPEATS_NUMBERS(r) && within((r)->copies, (r)->last, (r)->copies + (r)->spare))
 #define REPEATS(r) (object(r, sizeof(RowRepeats)) && REPEATS_SIZES(r) && REPEATS_BLOCKS(r) && REPEATS_STATE(r))
+
+/* The copy is for the group starting at next_: its bytes are those of source row next_ - 1.
+ * Follow any one byte, also when the last chunk overlaps the one before it. */
+anything(repeat_byte);
+#define REPEATS_EQUAL(r, row_, n_) whichever(repeat_byte, n_, (r)->last[repeat_byte] == (row_)[repeat_byte])
+#define REPEATS_COPY(r, next_, row_) ((r)->held == (next_) && REPEATS_EQUAL(r, row_, 4 * (r)->w))
 
 static inline void
 repeats_restart(RowRepeats *r)
 PROMISE(
 	needs(object(r, sizeof(RowRepeats)) && REPEATS_SIZES(r) && REPEATS_CURRENT(r) && object(r->all[0], 3 * r->chunks))
 	writes(r->next, r->totals[0], r->totals[1], r->poor, r->pause, r->longer, r->same, r->held, r->used, whole(r->all[0]))
-	gives(REPEATS_NUMBERS(r) && r->next == 0 && r->poor == 0)
+	gives(REPEATS_NUMBERS(r) && r->next == 0 && r->poor == 0 && r->held == -1)
 )
 {
 	r->next = r->totals[0] = r->totals[1] = r->poor = r->pause = r->longer = r->same = 0;
@@ -96,7 +103,7 @@ PROMISE(
 	writes(heap)
 	gives(returned == NULL || (object(returned, sizeof(RowRepeats)) && returned->w == w && REPEATS_SIZES(returned)))
 	gives(returned == NULL || (REPEATS_BLOCKS(returned) && object(returned->lines[1], size) && points(returned->lines[0], line)))
-	gives(returned == NULL || (REPEATS_STATE(returned) && returned->next == 0 && returned->poor == 0 && returned->current == 0))
+	gives(returned == NULL || (REPEATS_STATE(returned) && returned->next == 0 && returned->poor == 0 && returned->current == 0 && returned->held == -1))
 	gives(returned != NULL || heap_can_fail)
 )
 {
@@ -121,29 +128,44 @@ PROMISE(
 }
 
 /* Is a chunk of any of these n rows different from this one? In proofs, both can be in the same picture with so many bytes. Otherwise that
- * is NULL. */
+ * is NULL. The caller needs equality with the first row when one row stands for a whole group. Proof: bytewise */
 static inline int
-chunk_differs(const uint8_t *chunk, const uint8_t *rows, size_t stride, int n only_proof(, const uint8_t *picture, size_t size))
+chunk_differs(const uint8_t *chunk, const uint8_t *rows, size_t stride, int n only_proof(, const uint8_t *picture, size_t size, int byte))
 PROMISE(
 	needs(n >= 1 && n <= MOST_SAMPLES && stride <= 1 << 16 && BEFORE_LAST(stride, n) <= 1 << 29)
 	needs(picture != NULL || (object(chunk, 4 * REPEATS_CHUNK) && object(rows, BEFORE_LAST(stride, n) + 4 * REPEATS_CHUNK)))
 	needs(picture == NULL || (size >= 4 * REPEATS_CHUNK && size <= 1 << 30 && BEFORE_LAST(stride, n) <= size - 4 * REPEATS_CHUNK && object(picture, size) &&
 		within(picture, chunk, picture + (size - 4 * REPEATS_CHUNK)) && within(picture, rows, picture + (size - 4 * REPEATS_CHUNK - BEFORE_LAST(stride, n)))))
 	writes()
+	gives(returned || whichever(byte, 4 * REPEATS_CHUNK, chunk[byte] == rows[byte]))
 )
 {
 	vec v[REPEATS_CHUNK / 4];
 	for (int i = 0; i < REPEATS_CHUNK / 4; i++)
-	COUNTS(i, REPEATS_CHUNK / 4, whole(v))
+	LOOP(
+		writes(i, whole(v))
+		keeps(i >= 0 && i <= REPEATS_CHUNK / 4 && whichever(byte, 16 * i, v[byte / 16].b[byte % 16] == chunk[byte]))
+		lessens(REPEATS_CHUNK / 4 - i)
+	)
 		v[i] = wasm_v128_load(chunk + 16 * i);
 	only_proof(WALKS(rows); const int all = n; (void) product(0, stride); (void) product(1, stride);)
 	while (n > 0)
-	LOOP(writes(n, rows) keeps(n >= 0 && n <= all && WALKED(rows, PRODUCT(n ? all - n : all - 1, stride))) lessens(n))
+	LOOP(
+		writes(n, rows)
+		keeps(n >= 0 && n <= all && WALKED(rows, PRODUCT(n ? all - n : all - 1, stride)))
+		keeps(n == all || whichever(byte, 4 * REPEATS_CHUNK, chunk[byte] == rows_began[byte]))
+		lessens(n)
+	)
 	{
 		only_proof((void) row_offset(all - n, all, stride); AGAIN(rows); adds_up(all - n, 1, all - n + 1, stride);)
 		vec other = wasm_i32x4_const(0, 0, 0, 0);
 		for (int i = 0; i < REPEATS_CHUNK / 4; i++)
-		COUNTS(i, REPEATS_CHUNK / 4, other)
+		LOOP(
+			writes(i, other)
+			keeps(i >= 0 && i <= REPEATS_CHUNK / 4)
+			keeps(whichever(byte, 16 * i, other.w[byte % 16 / 4] || chunk[byte] == rows[byte]))
+			lessens(REPEATS_CHUNK / 4 - i)
+		)
 			other = wasm_v128_or(other, wasm_v128_xor(wasm_v128_load(rows + 16 * i), v[i]));
 		if (wasm_v128_any_true(other))
 			return 1;
@@ -161,6 +183,8 @@ PROMISE(
 	needs(REPEATS(r) && from >= 0 && from <= r->next && end > from && end <= MOST_SAMPLES && SOURCE_ROWS(rows, stride, end - from, r->w))
 	writes(r->next, r->same, whole(r->all[0]))
 	gives(r->next == (before(r->next) > end ? before(r->next) : end))
+	gives(before(r->next) != from || r->held == from || !r->same)
+	gives(before(r->next) >= end ? r->same == before(r->same) : stride || !r->same || REPEATS_COPY(r, from, rows))
 )
 {
 	const int y = r->next, n = stride ? end - y : 1, size = 4 * REPEATS_CHUNK, most = 4 * r->w - size;
@@ -176,22 +200,29 @@ PROMISE(
 	only_proof(is_offset(y - from, stride, (y - from) * stride); stays_there(y - from); stays_there(end - from - 1); (void) product(1, stride); (void) product(n > 1 ? n - 2 : 0, stride);)
 	only_proof((void) rows_offset(y - from, n, end - from, stride); adds_up(1, n > 1 ? n - 2 : 0, n > 1 ? n - 1 : 1, stride);)
 	const uint8_t *const row = rows + (y - from) * stride, *const above = !known ? row : y == from ? r->last : row - stride;
+	only_proof(__CPROVER_assert(above != r->last || (y == from && r->held == from), "only compare a copy with the group it precedes");)
 	only_proof(const uint8_t *const picture = known && y == from ? NULL : rows; const size_t bytes = BEFORE_LAST(stride, end - from) + 4 * r->w;)
 	uint8_t *const one = r->all[0], *const other = r->all[1], *const own = r->own;
 	int same = 1;
 	for (int i = 0; i < r->chunks; i++)
-	COUNTS(i, r->chunks, same, whole(r->all[0]))
+	LOOP(
+		writes(i, same, whole(r->all[0]))
+		keeps(i >= 0 && i <= r->chunks)
+		keeps(!same || !i || (known && (stride || REPEATS_EQUAL(r, rows, i < r->chunks ? size * i : 4 * r->w))))
+		lessens(r->chunks - i)
+	)
 	{
 		/* The last chunk can have columns of the one before it. */
 		const int at = size * i < most ? size * i : most;
+		only_proof(const int byte = repeat_byte < at ? -1 : repeat_byte - at;)
 		if (y > start) {
-			if (!own[i] && (!known || chunk_differs(above + at, row + at, stride, n only_proof(, picture, bytes))))
+			if (!own[i] && (!known || chunk_differs(above + at, row + at, stride, n only_proof(, picture, bytes, byte))))
 				one[i] = other[i] = own[i] = 1;
 			same &= !own[i];
 		}
 		else {
-			own[i] = n > 1 && chunk_differs(row + at, row + at + stride, stride, n - 1 only_proof(, rows, bytes));
-			const int differs = own[i] || (one[i] && other[i]) || !known || chunk_differs(above + at, row + at, stride, 1 only_proof(, picture, bytes));
+			own[i] = n > 1 && chunk_differs(row + at, row + at + stride, stride, n - 1 only_proof(, rows, bytes, byte));
+			const int differs = own[i] || (one[i] && other[i]) || !known || chunk_differs(above + at, row + at, stride, 1 only_proof(, picture, bytes, byte));
 			one[i] |= differs;
 			other[i] |= differs;
 			same &= !differs;
@@ -207,8 +238,10 @@ static inline void
 repeats_keep(RowRepeats *r, const uint8_t *row, int from, int next, int same)
 PROMISE(
 	needs(REPEATS(r) && object(row, 4 * r->w) && from >= 0 && next > from && next <= MOST_SAMPLES)
+	needs(!same || r->held != from || REPEATS_EQUAL(r, row, 4 * r->w))
 	writes(pointer(r->last), r->held, whole(r->copies))
 	gives(within(r->copies, r->last, r->copies + r->spare))
+	gives(r->pause ? r->held == before(r->held) : REPEATS_COPY(r, next, row))
 )
 {
 	if (r->pause)
