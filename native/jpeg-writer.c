@@ -1172,7 +1172,7 @@ reach(const vec *v, vec more)
 STEP void
 find_fourth(const Blocks *b)
 PROMISE(
-	needs(object(b, sizeof(Blocks)) && COUNT(b) && LEVELS(b) && MASK(b, 2))
+	needs(object(b, sizeof(Blocks)) && COUNT(b) && LEVELS(b) && MASK(b, 0) && MASK(b, 2))
 	writes(whole(b->masks[2]))
 )
 {
@@ -4416,7 +4416,7 @@ PROMISE(
 	needs(planes ? pixels == NULL && object(planes, JPEG_PLANES(s)) : object(pixels, PRODUCT(s->height, 4 * s->width)))
 	writes(heap)
 	gives(returned == NULL || (WRITER(returned) && points(returned->pixels, pixels) && points(returned->planes, planes)))
-	gives(returned == NULL || (returned->set.width == s->width && returned->set.height == s->height && returned->set.quality == s->quality &&
+	gives(returned == NULL || (returned->set.width == s->width && returned->set.height == s->height && returned->set.quality == s->quality && returned->set.halved == s->halved &&
 		returned->set.profile_size == s->profile_size && (s->profile_size == 0 || points(returned->set.profile, s->profile))))
 	gives(returned == NULL || OWN_SAMPLES(returned))
 	gives(returned == NULL || BUFFERS(returned))
