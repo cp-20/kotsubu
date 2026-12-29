@@ -63,7 +63,11 @@ export default [
 
 export const programs = [
     ["the first level is always complete after its first scan", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "said_dqt.first = low;", "said_dqt.first = 0;"],
-    ["a component counts bits of scans that are still to come", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "HasComponent number k frame.channels[j] (result earlier number k j)", "HasComponent number k frame.channels[j] (result segs number k j)"],
+    ["a component counts bits of scans that are still to come", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "HasComponent number k frame.channels[j] (fromBytes f i earlier.length number k j)", "HasComponent number k frame.channels[j] (fromBytes f i segs.length number k j)"],
+    ["the search tests the byte after the marker code", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "let code := octet f (i + 1)", "let code := octet f (i + 2)"],
+    ["a resumed search may skip the first marker", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "pos = seek f f.size i := by", "pos = seek f f.size (i + 1) := by"],
+    ["the reader counts the marker in the length", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "let next := pos + 2 + headerLength f pos", "let next := pos + headerLength f pos"],
+    ["the table program reads the length byte as part of its input", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "let data := f.extract (pos + 4) next", "let data := f.extract (pos + 3) next"],
     ["the reader begins on the last fill byte before SOI", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "soi : octet f (i - 1) = 0xd8", "soi : octet f (i - 2) = 0xd8"],
     ["the highest table number is refused by the frame check", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "octet data (8 + 3 * i) ≤ 3", "octet data (8 + 3 * i) ≤ 2"],
     ["the band check excludes the highest missing bit", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "b.high ≤ 13 ∧ b.low ≤ 13", "b.high ≤ 13 ∧ b.low ≤ 12"],

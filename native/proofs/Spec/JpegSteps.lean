@@ -433,6 +433,49 @@ def result (segs : List Segment) (number k j : Nat) : TablesFollowed.SaidDqt :=
   let any := following number k j
   (segs.foldl (observe any j) (beginFile any)).program.saidDqt
 
+/-- Run the table program on the file itself. It only uses the marker, the
+    two length bytes and the payload. It does not ask for a list of segments
+    or decode squares to find where the next table begins. -/
+def takeBytes (f : File) (any : TablesFollowed.Any) (j : Nat) : Nat → Nat → Header → Header
+  | 0, _, t => t
+  | fuel + 1, i, t =>
+    let pos := seek f f.size i
+    let marker := octet f (pos + 1)
+    if marker = 0xd9 then t else
+      let next := pos + 2 + headerLength f pos
+      let data := f.extract (pos + 4) next
+      takeBytes f any j fuel next (observe any j t { marker, data })
+
+theorem bytes_agree {f : File} {i : Nat} {segs : List Segment} (headers : Headers f i segs)
+    (any : TablesFollowed.Any) (j : Nat) : ∀ fuel t,
+    takeBytes f any j fuel i t = (segs.take fuel).foldl (observe any j) t := by
+  induction headers with
+  | last found endOfImage =>
+    intro fuel t
+    have := found.ends.1
+    cases fuel with
+    | zero => rfl
+    | succ n => simp [takeBytes, found.seek_eq (fuel := f.size) (by omega), endOfImage]
+  | @more i pos seg rest found marker more length _ payload _ ih =>
+    intro fuel t
+    have := found.ends.1
+    cases fuel with
+    | zero => rfl
+    | succ n =>
+      have next : pos + 2 + headerLength f pos = pos + 4 + seg.data.size := by omega
+      simp only [takeBytes, found.seek_eq (fuel := f.size) (by omega), marker, more, ite_false, List.take_succ_cons, List.foldl_cons]
+      rw [next, ← payload]
+      exact ih n (observe any j t seg)
+
+def fromBytes (f : File) (i fuel number k j : Nat) : TablesFollowed.SaidDqt :=
+  let any := following number k j
+  (takeBytes f any j fuel i (beginFile any)).program.saidDqt
+
+theorem bytes_prefix {f : File} {i : Nat} {segs earlier rest : List Segment} (headers : Headers f i segs)
+    (parts : segs = earlier ++ rest) (number k j : Nat) :
+    fromBytes f i earlier.length number k j = result earlier number k j := by
+  simp only [fromBytes, bytes_agree headers, parts, List.take_left, result]
+
 private theorem from_start {segs all : List Segment} {strict : Bool} {s : State} (small : ∀ seg ∈ segs, seg.data.size < 2 ^ 16)
     (read : segs.foldlM WalkFollowed.step (initial all strict) = .ok s) (j number k : Nat) (four : number < 4) (inside : k < 64) :
     let any := following number k j
@@ -449,14 +492,15 @@ theorem prefix_steps {f : File} {i : Nat} {segs earlier rest : List Segment} {st
     (parsed : segments f i f.size = .ok segs) (valid : photo segs strict = .ok p) (parts : segs = earlier ++ rest) :
     ∃ s, earlier.foldlM WalkFollowed.step (initial segs strict) = .ok s ∧
       ∀ j number k, number < 4 → k < 64 →
-        HasTable number k s.steps (result earlier number k j) ∧
+        HasTable number k s.steps (fromBytes f i earlier.length number k j) ∧
         ∀ frame, s.frame = some frame → ∀ hj : j < frame.channels.length,
-          HasComponent number k frame.channels[j] (result earlier number k j) := by
+          HasComponent number k frame.channels[j] (fromBytes f i earlier.length number k j) := by
   obtain ⟨s, _, read, -⟩ := photo_channels valid
   rw [parts, List.foldlM_append, bind_ok, ← parts] at read
   obtain ⟨here, front, -⟩ := read
   have small : ∀ seg ∈ earlier, seg.data.size < 2 ^ 16 := fun seg mem => (headers_agree parsed).small seg (by simp [parts, mem])
   refine ⟨here, front, fun j number k four inside => ?_⟩
+  rw [bytes_prefix (headers_agree parsed) parts]
   have right := from_start small front j number k four inside
   exact ⟨right.table, fun frame eq hj => ((right.frame frame eq).channel hj).2.2.2⟩
 
@@ -465,9 +509,9 @@ theorem prefix_steps {f : File} {i : Nat} {segs earlier rest : List Segment} {st
 theorem accepts_tables {f : File} {i : Nat} {segs earlier rest : List Segment} {strict : Bool} {p : Photo}
     (parsed : segments f i f.size = .ok segs) (valid : photo segs strict = .ok p) (parts : segs = earlier ++ rest)
     (j : Nat) {table level : Int} (tables : table < 4) (levels : level < 64)
-    (refusal : ∀ number k : Nat, number < 4 → k < 64 → Reason (following number k j) j table level (result earlier number k j)) : False := by
+    (refusal : ∀ number k : Nat, number < 4 → k < 64 → Reason (following number k j) j table level (fromBytes f i earlier.length number k j)) : False := by
   obtain ⟨_, _, right⟩ := prefix_steps parsed valid parts
-  exact never_refused (j := j) tables levels (fun any => (earlier.foldl (observe any j) (beginFile any)).program.saidDqt)
+  exact never_refused (j := j) tables levels (fun any => (takeBytes f any j earlier.length i (beginFile any)).program.saidDqt)
     (fun n k a b => (right j n k a b).1.fine) refusal
 
 private theorem wave_level : ∀ wave, wave < 64 → zigzag[wave]! < 64 := by decide +kernel
@@ -502,14 +546,17 @@ theorem file_steps {f : File} {m : Movie} (read : readJpeg f = .ok m) :
     ∃ i segs p, start f = .ok i ∧ Beginning f i ∧ segments f i f.size = .ok segs ∧ Headers f i segs ∧ photo segs = .ok p ∧
       m.steps = [{ place := ⟨0, 0, p.w, p.h⟩, image := .photo p }] ∧
       ∀ j (hj : j < p.components.length), ∃ number, number < 4 ∧ ∀ wave, wave < 64 →
-        let seen := result segs number zigzag[wave]! j
+        let seen := fromBytes f i f.size number zigzag[wave]! j
         seen.wrong = 0 ∧ seen.begun = 1 ∧ seen.kept = (p.components[j].steps[wave]! : Nat) := by
   unfold readJpeg at read
   simp only [bind_ok, pure_ok] at read
   obtain ⟨i, first, segs, parsed, p, valid, rfl⟩ := read
   refine ⟨i, segs, p, first, beginning first parsed, parsed, headers_agree parsed, valid, rfl, fun j hj => ?_⟩
   obtain ⟨number, four, all⟩ := photo_steps ((headers_agree parsed).small) valid j hj
-  exact ⟨number, four, fun wave inside => ⟨(all wave inside).1, (all wave inside).2.1, (all wave inside).2.2.1⟩⟩
+  have enough := (headers_agree parsed).enough
+  refine ⟨number, four, fun wave inside => ?_⟩
+  simp only [fromBytes, bytes_agree (headers_agree parsed), List.take_of_length_le (show segs.length ≤ f.size by omega)]
+  exact ⟨(all wave inside).1, (all wave inside).2.1, (all wave inside).2.2.1⟩
 
 /-- info: 'Kotsubu.Spec.Jpeg.TablesSame.file_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms file_steps

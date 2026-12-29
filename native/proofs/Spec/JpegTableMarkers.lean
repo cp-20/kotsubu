@@ -22,6 +22,8 @@ theorem read_at {f : File} {i b : Nat} (h : byte f i = .ok b) : i < f.size ∧ o
 /-- ENDS_SCAN applied to the byte after FF. -/
 def Stops (code : Nat) : Prop := code ≠ 0 ∧ code ≠ 0xff ∧ (code < 0xd0 ∨ 0xd7 < code)
 
+private instance (code : Nat) : Decidable (Stops code) := by unfold Stops; infer_instance
+
 def AtMarker (f : File) (j : Nat) : Prop :=
   j + 1 < f.size ∧ octet f j = 0xff ∧ Stops (octet f (j + 1))
 
@@ -49,6 +51,43 @@ theorem Found.same {f : File} {i j pos : Nat} (found : Found f i j) (searched : 
   · exact False.elim (found.none _ searched.order left (ended.resolve_left (by omega)))
   · exact same
   · exact False.elim (searched.none _ found.order right found.ends)
+
+/-- A byte at a time, without the decoder for the coded data. Each lane of
+    skip_scan checks a possible FF and the byte behind it. -/
+def seek (f : File) : Nat → Nat → Nat
+  | 0, i => i
+  | fuel + 1, i =>
+    let code := octet f (i + 1)
+    if i ≥ f.size ∨ (octet f i = 0xff ∧ (i + 1 ≥ f.size ∨ Stops code)) then i
+    else seek f fuel (i + 1)
+
+theorem Found.seek_eq {f : File} {i j fuel : Nat} (found : Found f i j) (enough : j < i + fuel) :
+    seek f fuel i = j := by
+  induction fuel generalizing i with
+  | zero => have := found.order; omega
+  | succ fuel ih =>
+    have order := found.order
+    obtain ⟨room, ff, stop⟩ := found.ends
+    rw [seek]
+    dsimp only
+    split
+    · next here =>
+      obtain ⟨is, reason⟩ := here.resolve_left (by omega)
+      exact Nat.le_antisymm order (Nat.le_of_not_lt fun lt =>
+        found.none i (Nat.le_refl _) lt ⟨by omega, is, reason.resolve_left (by omega)⟩)
+    · next later =>
+      have ne : i ≠ j := by
+        rintro rfl
+        exact later (.inr ⟨ff, .inr stop⟩)
+      exact ih ⟨⟨by omega, fun k a b => found.none k (by omega) b⟩, found.ends⟩ (by omega)
+
+/-- A scan may already have consumed some of its data. As long as it has
+    passed no terminating marker, the search gives the same header. -/
+theorem Found.resume {f : File} {i j mid pos : Nat} (found : Found f i j) (data : Passed f i mid)
+    (search : Passed f mid pos) (ended : pos + 1 ≥ f.size ∨ AtMarker f pos) :
+    pos = seek f f.size i := by
+  have := found.ends.1
+  exact (found.same (data.trans search) ended).trans (found.seek_eq (by omega)).symm
 
 private theorem fill_bytes {f : File} : ∀ (most i code next : Nat), skipFill f i most = .ok (code, next) →
     i < next ∧ next ≤ f.size ∧ octet f (next - 1) = code ∧ code ≠ 0xff ∧ ∀ j, i ≤ j → j + 1 < next → octet f j = 0xff
@@ -182,7 +221,7 @@ def headerLength (f : File) (j : Nat) := octet f (j + 2) * 256 + octet f (j + 3)
     a whole scan of compressed data. -/
 inductive Headers (f : File) : Nat → List Segment → Prop where
   | last {i j} : Found f i j → octet f (j + 1) = 0xd9 → Headers f i []
-  | more {i j seg rest} : Found f i j → octet f (j + 1) = seg.marker →
+  | more {i j seg rest} : Found f i j → octet f (j + 1) = seg.marker → seg.marker ≠ 0xd9 →
       headerLength f j = 2 + seg.data.size →
       j + 4 + seg.data.size ≤ f.size → seg.data = f.extract (j + 4) (j + 4 + seg.data.size) →
       Headers f (j + 4 + seg.data.size) rest → Headers f i (seg :: rest)
@@ -225,7 +264,7 @@ private theorem from_marker {f : File} : ∀ (most pos : Nat) (all : List Segmen
       split at h <;> simp only [bind_ok, pure_ok] at h
       all_goals
         obtain ⟨⟨coded, behind⟩, more, rest, readRest, rfl⟩ := h
-        refine .more found eq len (by dsimp only; omega) payload (from_marker most behind rest readRest _ ?_)
+        refine .more found eq (by dsimp only; omega) len (by dsimp only; omega) payload (from_marker most behind rest readRest _ ?_)
         dsimp only
         rw [after]
       · exact scan_passed _ _ _ _ _ more
@@ -240,7 +279,7 @@ theorem headers_agree {f : File} {most i : Nat} {segs : List Segment} (h : segme
 theorem Headers.small {f : File} {i : Nat} {segs : List Segment} (h : Headers f i segs) : ∀ seg ∈ segs, seg.data.size < 2 ^ 16 := by
   induction h with
   | last => simp
-  | @more i j seg rest _ _ len _ _ _ ih =>
+  | @more i j seg rest _ _ _ len _ _ _ ih =>
     intro other there
     rcases List.mem_cons.mp there with rfl | later
     · unfold headerLength octet at len
@@ -249,7 +288,21 @@ theorem Headers.small {f : File} {i : Nat} {segs : List Segment} (h : Headers f 
       omega
     · exact ih other later
 
+theorem Headers.enough {f : File} {i : Nat} {segs : List Segment} (h : Headers f i segs) : i + segs.length < f.size := by
+  induction h with
+  | last found _ =>
+    have := found.order
+    have := found.ends.1
+    simp only [List.length_nil]
+    omega
+  | more found _ _ _ _ _ _ ih =>
+    have := found.order
+    simp only [List.length_cons]
+    omega
+
 /-- info: 'Kotsubu.Spec.Jpeg.TablesSame.headers_agree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms headers_agree
+/-- info: 'Kotsubu.Spec.Jpeg.TablesSame.Found.resume' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Found.resume
 
 end Kotsubu.Spec.Jpeg.TablesSame
