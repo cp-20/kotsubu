@@ -74,6 +74,8 @@ for (const [name, color] of [["same", () => colors[random.some(200)]], ["sameMan
     const pixels = Buffer.from(Array.from({ length: w * h }, (_, i) => { const x = i % w, y = (i - x) / w; return [2 * x + noise(), 2 * y + noise(), x + y + noise(), 20 + sums[x] + sums[w + y]]; }).flat());
     files.push(["sums", pngFile({ w, h, frames: [{ x: 0, y: 0, w, h, pixels, delay: 1, unit: 10, gone: 0, blend: 0 }], plays: 0 }), false]);
 }
+// A shape with more pixels than fit into one band of rows (MOST_CELLS). Its lines are kept for all bands, and without memory for that, each band follows its outline again.
+files.push(["shape", Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="260" height="280"><path fill="#a40" fill-opacity=".7" d="M130 5${Array.from({ length: 1500 }, (_, i) => `L${130 + 125 * Math.sin(i) * (1 - i / 3000)} ${5 + i / 5.6}`).join("")}z"/></svg>`), false]);
 
 /* ---- Conversions ---- */
 
@@ -114,10 +116,13 @@ const found = [], results = [], counts = { first: 0, careful: 0, limits: 0, opti
 for (const [kind, input, moving] of files) {
     if (wanted.length && !wanted.includes(kind)) continue;
     const formats = [["webp", 80], ["webp", 95], ["webp", 100], ["png", 90], ...kind.startsWith("first") ? [["webp", 90]] : [], ...moving ? [] : [["jpeg", 80], ["baseline-jpeg", 95]]];
-    for (const [format, quality] of formats) for (const width of [undefined, 19]) {
+    if (kind === "shape" || kind === "sums") formats.push(["png", 90, "small"]);
+    for (const [format, quality, effort] of formats) for (const width of [undefined, 19]) {
         // This takes long, and the other conversions have nothing that's alone.
         if (kind === "alone" && (quality !== 80 || width)) continue;
-        const options = { format, quality, ...width && { width } }, name = `${kind}, ${JSON.stringify(options)}`, seen = new Set();
+        // What matters here is how the shape is drawn.
+        if (kind === "shape" && (format !== "png" || !effort || width)) continue;
+        const options = { format, quality, ...width && { width }, ...effort && { effort } }, name = `${kind}, ${JSON.stringify(options)}`, seen = new Set();
         const usual = await attempt(input, options), careful = await attempt(input, options, -1);
         if (usual.code || careful.code || careful.instances.length !== 2) { found.push(`${name}: ${usual.code ?? careful.code ?? "one attempt is enough without any memory"}`); continue; }
         if (kind.startsWith("same") && format === "webp" && quality === 100 && careful.data.length > 1.2 * usual.data.length) found.push(`${name}: ${careful.data.length} bytes without any memory in the first attempt, instead of ${usual.data.length}`);
