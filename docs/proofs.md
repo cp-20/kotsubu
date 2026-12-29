@@ -535,6 +535,10 @@ the file. If a value had a bit above its length, it would change the next one.
   [`frame_lossless`](../native/proofs/Spec/WriterFrame.lean): a reader gets all pixels of the
   frame back. Where nothing changes, a frame has eight bytes that are always the same.
   [`hold_right`](../native/proofs/Spec/WriterHold.lean) says that they are a transparent pixel.
+  The first frame can also go through the search for the smallest file, which has no such proof
+  yet. For the files that [we counted](correctness.md#files-that-we-write), that made no
+  difference: without the search, their lossless frames have the same bytes. With
+  `effort: "small"`, all frames go through this search, so the counts are only for the default.
 - All other files have several groups of codes, a cache or predictions. For them only tests
   say that the pixels are right.
   [ways.mjs](../native/proofs/ways.mjs) counts how many files have which way.
