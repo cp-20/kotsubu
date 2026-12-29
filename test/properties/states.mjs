@@ -3,7 +3,7 @@
 //     node test/properties/states.mjs wrong|lanes|refused|again|filled [--seconds 60] [--seed 1] [--from 0] [--count N] [--jobs N] [--only KIND] [--keep FOLDER]
 //
 //   wrong    valid and damaged files with the sanitizers. Every block has to be free again after each conversion.
-//   lanes    the same for JPEG files only, where even small ones are read at several places at once
+//   lanes    the same for JPEG files only, where even small ones are read at several places at once, and progressive ones in parts. Valid files give the same bytes as in the package.
 //   refused  the same with requests for memory that fail: one of them, all of them, or all large ones. What comes out then has the same pixels if it has all of them.
 //   again    one instance converts any files in any order, and new ones convert each of them alone: the same bytes. Some conversions are stopped in the middle, as in a Worker at its CPU limit.
 //   filled   the same as again, but new blocks and the stack are full of a certain byte, which is another one in the new instance. So whatever is read before it's written gives another result.
@@ -138,16 +138,17 @@ async function search(mode, { seconds, seed, from, count, only, keep }) {
 
 /* ---- wrong and lanes ---- */
 
-async function plainTest(mode) {
+async function plainTest(mode, { maker }) {
     const state = await sanitized(resolve(import.meta.dirname, "../../build/states", mode));
     return {
         async one({ file, kind, options, valid }) {
             const result = state.run(v => through(v, file, kind, options)), status = result.status ?? 0;
             if (!statuses.has(status)) throw new Error(`status ${status}`);
             if (valid && status === 422 && options.way !== "movie") throw new Error("a valid file can't be read");
+            if (valid && !status && mode === "lanes" && !Buffer.from(result.data).equals(Buffer.from(maker.convert(file, options).data))) throw new Error("other bytes than in the package");
             return !status;
         },
-        again: () => state.start(),
+        again: async () => { await maker.again(); await state.start(); },
         more: () => `, ${state.started} instances`,
     };
 }
