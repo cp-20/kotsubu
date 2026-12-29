@@ -1,12 +1,20 @@
 # Changelog
 
-## Next version
+## 0.4.1
 
-- **Small text in screen recordings stays readable.** GIF files that become less than half as wide lost thin
-  strokes of letters, because only four pixels counted for each new one. Now all of them count. The files get
-  4 % smaller in all, and lossless WebP and PNG files of such recordings about 10 % larger.
-- Animations that become less than 1/64 as high look better for the same reason, and drawings in such tiny
-  thumbnails change a little.
+Small text stays readable when screen recordings and scanned pages get smaller. Your code can stay as it is, and
+most photos keep the same bytes.
+
+- **Screen recordings:** GIF files that become less than half as wide lost thin strokes of letters, because only four
+  pixels counted for each new one. Now all of them count. At 360 pixels, WebP files of our 64 test recordings
+  are 6 % smaller in all at quality 80, but lossless WebP files 10 % and PNG files 8 % larger. The conversions
+  take 6 % more time.
+- **Scanned pages** in JPEG files that get much smaller take about a third more time, and their results get
+  up to 7 % larger. A JPEG photo with as few bytes for its size changes in the same way, because nothing in the
+  file tells it apart from a page.
+- Animations that become less than 1/64 as high look better, and drawings in such tiny thumbnails change a little.
+
+The Go package 0.4.1 has the same changes.
 
 ## Go 0.4.0
 

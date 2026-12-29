@@ -5,7 +5,7 @@
 This page is for people who read or change the proofs. It says how they fit
 together, what each one covers, and where a mistake could still hide.
 
-Everything here is about [the next version](correctness.md#which-code-the-proofs-are-about). That
+Everything here is about [version 0.4.1](correctness.md#which-code-the-proofs-are-about). That
 page also names the functions that changed later and have no new proof.
 
 ## How they fit together
