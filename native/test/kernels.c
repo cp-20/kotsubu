@@ -646,7 +646,8 @@ lossy_averages(const int16_t *in, int16_t *out)
 }
 
 /* The numbers for the four kinds of blocks: brightness, the same when the
- * averages are elsewhere, those averages, and colors */
+ * averages are elsewhere, those averages, and colors. Then those for brightness, with and without averages, with EFFORT_SMALL:
+ * for a frame of an animation, a large picture and a small one */
 PROVE void
 lossy_steps(Vp8 *v, int step, vec (*out)[8])
 {
@@ -661,6 +662,15 @@ lossy_steps(Vp8 *v, int step, vec (*out)[8])
 		out[1][k] = ((const vec *) &s->large)[k];
 		out[2][k] = ((const vec *) &s->second)[k];
 		out[3][k] = ((const vec *) &s->chroma)[k];
+	}
+	const Picture pictures[3] = { { .moving = 1, .width = 16, .height = 16 }, { .width = 16 * 89, .height = 16 * 9 }, { .width = 16 * 100, .height = 16 * 8 } };
+	_Static_assert(89 * 9 == LARGE_PICTURE + 1 && 100 * 8 == LARGE_PICTURE, "the sizes are next to the limit");
+	for (int i = 0; i < 3; i++) {
+		need_stronger_waves(v, &pictures[i]);
+		for (int k = 0; k < 8; k++) {
+			out[4 + 2 * i][k] = ((const vec *) &s->small)[k];
+			out[5 + 2 * i][k] = ((const vec *) &s->large)[k];
+		}
 	}
 }
 

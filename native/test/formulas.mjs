@@ -3445,9 +3445,9 @@ function* lossy_categories(execute, paired, first, large, last) {
 });
 
 /** Whether webpPrecision in Lossy.lean allows this level for a coefficient of this size. A strength of 1 has the size `scale`,
- * and the exact strength can be a bit larger or smaller. */
-function isRight(size, scale, step, level, waves = 0) {
-    const strength = size / scale, apart = scale === 1 ? 0.5 : FORWARD_APART / scale, limit = level ? 0.55 : 0.55 + 0.08 * Math.max(waves - 1, 0);
+ * and the exact strength can be a bit larger or smaller. `first` is the limit for waves of length 1. */
+function isRight(size, scale, step, level, waves = 0, first = 0.55) {
+    const strength = size / scale, apart = scale === 1 ? 0.5 : FORWARD_APART / scale, limit = level || !waves ? 0.55 : first + 0.08 * (waves - 1);
     const rest = part => (level + part) * step ** 2 / 2 ** 14 + 0.62;
     return strength + apart - level * step <= limit * step + rest(0.55) && level * step - (strength - apart) <= step / 2 + rest(0);
 }
@@ -3472,7 +3472,8 @@ function goodNumbers(step, scale, part, most) {
 
 // The steps of section 14.1 for each index of the waves, and good numbers for them. Means have steps from 15 places before, and
 // averages of means from 8. The dead zones are 1/20 for waves of brightness, 3/100 for colors, and nothing for other numbers.
-// A wave of brightness has no level up to 0.55 steps, and 0.08 more for each further half wave.
+// A wave of brightness has no level up to 0.55 steps, and 0.08 more for each further half wave. With `effort: "small"`, these are
+// 0.6 steps for large pictures and animations, and 0.565 for others.
 proof("LOSSY", range(0, 128, 16).map(first => [first]), relies("proofs/Spec/Lossy.lean", `
     let limit (t : Term) : Rat := if t.level = 0 && t.waves > 0 then (if small then 0.6 else 0.55) + 0.08 * ((t.waves - 1 : Nat) : Rat) else 0.55
     let rest (t : Term) (part : Rat) : Rat := (t.level.natAbs + part) * t.step ^ 2 / 2 ^ 14 + 0.62
@@ -3491,19 +3492,21 @@ proof("LOSSY", range(0, 128, 16).map(first => [first]), relies("proofs/Spec/Loss
         const averages = [[2 * before(DC_STEPS, 8), none], [Math.max(Math.floor(before(AC_STEPS, 8) * 155 / 100), 8), none]];
         const blocks = [[light, 4], [light, 4], [averages, 1], [[[Math.min(before(DC_STEPS, 15), 132), colors], [ac, colors]], 4]];
         // The module calculates with floats.
-        const least = many(16, k => {
-            const v = k >> 3 << 1 | k & 1, waves = v + (k >> 1 & 3), f = Math.fround, number = waves ? Math.floor(f(4 * ac * f(f(0.55) + f(f(0.08) * (waves - 1))))) : 0;
-            if (!isRight(number, 4, ac, 0, waves)) throw new Error(`a wave of ${number} has no level with a step of ${ac}`);
+        const f = Math.fround, leastFrom = (first, allowed) => many(16, k => {
+            const v = k >> 3 << 1 | k & 1, waves = v + (k >> 1 & 3), number = waves ? Math.floor(f(4 * ac * f(first + f(f(0.08) * (waves - 1))))) : 0;
+            if (!isRight(number, 4, ac, 0, waves, allowed)) throw new Error(`a wave of ${number} has no level with a step of ${ac}`);
             return number;
         });
+        const usual = leastFrom(f(0.55), 0.55), [strong, weak] = [0.05, 0.015].map(more => leastFrom(f(f(0.55) + f(more)), 0.6));
+        const small = [strong, strong, weak].flatMap(least => [[...blocks[0], least], [...blocks[1], least]]);
         for (const m of execute(prepare)) {
-            for (const [kind, [steps, scale]] of blocks.entries()) {
+            for (const [kind, [steps, scale, least = kind < 2 ? usual : Array(16).fill(0)]] of [...blocks, ...small].entries()) {
                 const rows = steps.map(([step, part]) => [step, ...goodNumbers(step, scale, part, scale === 1 ? 2 * FORWARD_MOST : FORWARD_MOST)]);
-                if (kind === 1) rows[0] = [0, 0, rows[0][2]]; // code_large() has these averages elsewhere.
+                if (kind === 1 || kind > 4 && kind % 2) rows[0] = [0, 0, rows[0][2]]; // code_large() has these averages elsewhere.
                 // The step of the average, and 15 times the other one. Then the inverses and the dead zones
                 // and what is too weak for a level
                 for (const [i, result] of m.read(OUT + 128 * kind, 4, 256).entries()) {
-                    const row = i < 3 ? many(16, k => rows[k ? 1 : 0][i]) : kind < 2 ? least : Array(16).fill(0);
+                    const row = i < 3 ? many(16, k => rows[k ? 1 : 0][i]) : least;
                     yield [result, row.map(BigInt).reduceRight((all, x) => all << 16n | x, 0n)];
                 }
             }
