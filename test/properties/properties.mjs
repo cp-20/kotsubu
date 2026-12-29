@@ -14,6 +14,7 @@ import { clearsToColor, dressed, filmed, filmerFor, keepsAll, lightWrong, looks,
 import { tiffKinds, tiffOf } from "./tiffs.mjs";
 import { canvas, grounds, scenes } from "./turns.mjs";
 import { padded } from "../screens.mjs";
+import { relations } from "./relations.mjs";
 import { insist, readWebp } from "./webp.mjs";
 import { compareScreen } from "../../native/test/readers/loss.mjs";
 
@@ -180,6 +181,7 @@ function fewerColors(found, pixels, w, quality = 90) {
 }
 
 export const properties = {
+    ...relations,
     /** A picture without losses is exactly the same, from any file, and the file keeps all rules. With a lower quality, a file without losses can have fewer colors. */
     exact: {
         weight: 14,

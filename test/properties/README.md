@@ -26,3 +26,11 @@ its picture.
 
 `sizes.mjs OLD NEW` looks for results that got larger, with pictures and with [animations that change their
 character](turns.mjs) in the middle.
+
+**Ordinary pictures.** [ordinary.mjs](ordinary.mjs) draws photos, screens, text, charts, icons, scans and recordings in the sizes
+that people use. [relations.mjs](relations.mjs) has properties for them that compare results with each other, so nobody has to know the right
+one. Two more programs search with these pictures, and also look at the time. Run both with `node --no-liftoff`:
+
+- `versions.mjs OLD NEW` compares two copies of `dist/`: larger files, more time, or a worse look. Not each line that it prints is a
+  mistake: a new version may make better files that are a bit larger.
+- `slowest.mjs DIST` begins with random pictures, and then changes the slowest ones a little, again and again.
