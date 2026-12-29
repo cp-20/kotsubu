@@ -6,6 +6,7 @@ export default [
     ["a photo can start without the steps for its quality", "webp.c", "lossy_open", "vp8_tuning(&tuning, config->quality);\n\tif (photo)", "if (!photo)\n\t\tvp8_tuning(&tuning, config->quality);\n\tif (photo)", calls("vp8_tune_photo")],
     ["the WebP encoder looks for planes next to the pixels", "webp.c", "encode_lossy", "lossy_add(&l, img->frame, 4 * w", "lossy_add(&l, img->planes, 4 * w", calls("lossy_add")],
     ["the WebP encoder looks for pixels next to the planes", "webp.c", "encode_lossy", "vp8_add_planes(l.vp8, img->planes", "vp8_add_planes(l.vp8, img->frame", calls("vp8_add_planes")],
+    ["the WebP fallback converts planes even for a frame of pixels", "webp.c", "encode_webp", "(img->planes && !planes_to_frame(img))", "!planes_to_frame(img)", calls("planes_to_frame")],
     ["the codes of bytes come from the symbols instead of their lengths", "vp8l-writer.c", "make_byte_codes", "number_codes(symbols, n, lengths, WIDEST, counts, codes, LITERALS", "number_codes(symbols, n, (const uint8_t *) symbols, WIDEST, counts, codes, LITERALS", "number the table of the caller"],
     ["the last code for lengths is missing", "vp8l-writer.c", "make_length_codes", "number_codes(symbols, n, lengths, 7, counts, codes, 32", "number_codes(symbols, n - 1, lengths, 7, counts, codes, 32", "number the table of the caller"],
     ["all codes are counted with the length of the first one", "deflate-blocks.c", "codes_from", "next[lengths[i] % (LIMIT + 1) + 1]++", "next[lengths[0] % (LIMIT + 1) + 1]++", value],

@@ -843,6 +843,7 @@ PROMISE(
 	return status;
 }
 
+/* Only the promises of the other encoders mention table entries. Proof: no-tables */
 int
 encode_webp(const Settings *config, Image *img, Output *out)
 {
