@@ -303,7 +303,12 @@ enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
  * numbers about the size are one thing. */
 #define STILL_CHANGES(img) READS_FILE(img), FIELDS(img, width, pad_y), \
 	pointer((img)->planes), (img)->transpose, (img)->general, (img)->again, (img)->profile
+/* Only a reader with permission can change from one color per pixel to shared colors.
+ * In that case it must tell the writer, even when it was called through the TIFF reader. */
+#define COLOR_GRID(img) ((img)->whole_colors == before((img)->whole_colors) ? (!(img)->shares || (img)->shares == before((img)->shares)) : \
+	((img)->may_share && before((img)->whole_colors) && !(img)->whole_colors && (img)->shares == 1))
 #define STILL_READ(img) \
+	gives(COLOR_GRID(img)) \
 	gives(ANY_FILTER((img)->filter)) \
 	gives(returned ? ANY_BLOCK((img)->planes) : (img)->planes == NULL || PLANES(img)) \
 	gives(returned ? ANY_BLOCK((img)->frame) : (img)->planes != NULL ? missing((img)->frame) : FRAME(img)) \
@@ -323,7 +328,7 @@ PROMISE(
 	READS_STILL(img)
 	needs(UNPADDED(img) || JPEG_FILE(img))
 	writes(img->mixed, img->whole_colors, img->shares)
-	gives((img->whole_colors == before(img->whole_colors) || (img->shares && !img->whole_colors)) && (img->mixed == before(img->mixed) || UNPADDED(img) || JPEG_FILE(img)))
+	gives(img->mixed == before(img->mixed) || UNPADDED(img) || JPEG_FILE(img))
 );
 int decode_tiff(Image *img) PROMISE(READS_STILL(img) writes(img->mixed, img->whole_colors, img->shares));
 /* The same for a JPEG file */
