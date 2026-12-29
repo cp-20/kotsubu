@@ -15,11 +15,21 @@ static uint8_t bit_list[256][8];
 
 /* In promises: what changes with the tables and what they are used for. All of these, for the header */
 #define TABLE_CHANGES whole(shared), whole(short_skips), whole(scan_steps), SAID_VARIABLES
-#define JPEG_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list)
+#define SCAN_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list)
+#define JPEG_TABLES SCAN_TABLES, said_dqt
 #if defined(CBMC) || defined(JPEG_SAYS)
 #include "proofs/memory/jpeg-squares.h"
+#include "proofs/memory/jpeg-tables.h"
 #define SAID_VARIABLES said
 #else
+#define jpeg_says_tables() ((void) 0)
+#define jpeg_says_table(data, n) ((void) 0)
+#define jpeg_says_frame() ((void) 0)
+#define jpeg_says_component(component, table, first, last, high, low) ((void) 0)
+#define jpeg_says_file() ((void) 0)
+#define jpeg_says_again(...) ((void) 0)
+#define jpeg_says_shared(r) ((void) 0)
+#define jpeg_says_refused(component, table, level) ((void) 0)
 #define SAYS_NOTHING() ((void) 0)
 #define SAYS_REFILL(bytes, in) ((void) 0)
 #define SAYS_DC(bytes, table, codes, before_it) ((void) 0)
@@ -3068,7 +3078,7 @@ read_picture(JpegReader *r, Scan *s, Image *img)
 PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(READER_ROWS(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img))
-	writes(JPEG_TABLES)
+	writes(SCAN_TABLES)
 	writes(SCAN_CHANGES(s), pointer(s->coefficients), s->room, whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
 	gives((returned == 422 || s->pos <= img->len) && RESULT_STATE(r, img))
 )
@@ -3278,23 +3288,38 @@ read16(const uint8_t *p)
 /* In promises: the contents of a segment */
 #define CONTENTS(p, n) ((n) >= 0 && (n) < 1 << 16 && object(p, n))
 
+/* DQT. In promises: the reader has the steps of the file, and refuses no valid segment.
+ * Proof: no-tables */
 static int
 read_quantization(JpegReader *r, const uint8_t *data, int n)
 PROMISE(
-	needs(object(r, sizeof(*r)) && CONTENTS(data, n))
-	writes(bytes(r->quant, sizeof(r->quant)), r->quant_known)
+	needs(object(r, sizeof(*r)) && CONTENTS(data, n) && QUANT_TABLES(r))
+	writes(bytes(r->quant, sizeof(r->quant)), r->quant_known, said_dqt)
+	gives(QUANT_TABLES(r) && QUANT_WRONG(before) && ONLY_TABLES(before) && (said_dqt.wrong || (!returned && said_dqt.at == (uint32_t) n)))
 )
 {
 	int at = 0;
+	jpeg_says_tables();
 	while (at < n)
-	LOOP(writes(at, bytes(r->quant, sizeof(r->quant)), r->quant_known) keeps(at >= 0 && at <= n) lessens(n - at))
+	LOOP(
+		writes(at, bytes(r->quant, sizeof(r->quant)), r->quant_known, said_dqt)
+		keeps(at >= 0 && at <= n && QUANT_TABLES(r) && QUANT_WRONG(entered) && ONLY_TABLES(entered) && (said_dqt.wrong || said_dqt.at == (uint32_t) at))
+		lessens(n - at)
+	)
 	{
+		jpeg_says_table(data, n);
 		const uint8_t *const p = data + at;
 		const int slot = *p & 15, wide = *p >> 4, size = wide ? 129 : 65;
 		if (slot > 3 || n - at < size)
 			return 422;
+		only_proof(const int was = r->quant[any_steps & 3][any_level & 63];)
 		for (int i = 0; i < 64; i++)
-		COUNTS(i, 64, bytes(r->quant, sizeof(r->quant)))
+		LOOP(
+			writes(i, bytes(r->quant, sizeof(r->quant)))
+			keeps(i >= 0 && i <= 64)
+			keeps(!ANY_OF_TABLES || r->quant[any_steps][any_level] == (slot != any_steps || i <= any_level ? was : wide ? p[1 + 2 * any_level] << 8 | p[2 + 2 * any_level] : p[1 + any_level]))
+			lessens(64 - i)
+		)
 			r->quant[slot][i] = wide ? read16(p + 1 + 2 * i) : p[1 + i];
 		r->quant_known |= 1 << slot;
 		at += size;
@@ -3417,12 +3442,16 @@ PROMISE(
 	r->deep = r->depth != 8 || r->lossless || r->most_h > 2 || r->most_v > 2 || c->h < r->most_h || c->v < r->most_v;
 }
 
+/* In promises: which components had scans stays. */
+#define STILL_SEEN(r, was) ((r)->component[0].seen == was((r)->component[0].seen) && (r)->component[1].seen == was((r)->component[1].seen) && \
+	(r)->component[2].seen == was((r)->component[2].seen) && (r)->component[3].seen == was((r)->component[3].seen))
+
 static int
 read_frame_header(JpegReader *r, int marker, const uint8_t *data, int n)
 PROMISE(
-	needs(object(r, sizeof(*r)) && COMPONENTS(r) && CONTENTS(data, n))
-	writes(!r->components: FIELDS(r, w, component))
-	gives(COMPONENTS(r))
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && CONTENTS(data, n) && QUANT_SAID(r))
+	writes(said_dqt; !r->components: FIELDS(r, w, component))
+	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
 )
 {
 	const int count = n < 6 ? 0 : data[5];
@@ -3441,7 +3470,13 @@ PROMISE(
 	if (!r->w)
 		return 422;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, bytes(r->component, sizeof(r->component)))
+	LOOP(
+		writes(i, bytes(r->component, sizeof(r->component)))
+		keeps(i >= 0 && i <= count)
+		keeps(STILL_SEEN(r, entered))
+		keeps(any_component < 0 || any_component >= i || (r->component[any_component].precision[0] == -1 && r->component[any_component].precision[any_level & 63] == -1))
+		lessens(count - i)
+	)
 	{
 		Component *const c = &r->component[i];
 		const uint8_t *const p = data + 6 + 3 * i;
@@ -3456,6 +3491,7 @@ PROMISE(
 		memset(c->precision, -1, sizeof(c->precision));
 	}
 	r->components = count;
+	jpeg_says_frame();
 	read_factors(r);
 	return 0;
 }
@@ -3545,9 +3581,9 @@ read_contents(JpegReader *r, int marker, const Image *img, size_t at, int n, int
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len))
-	needs(n >= 0 && n < 1 << 16 && at <= img->len && (size_t) n <= img->len - at)
-	writes(SEGMENT_CHANGES(r); !r->components: FIELDS(r, w, component))
-	gives(COMPONENTS(r))
+	needs(n >= 0 && n < 1 << 16 && at <= img->len && (size_t) n <= img->len - at && QUANT_SAID(r))
+	writes(SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
+	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
 )
 {
 	const uint8_t *const data = img->src + at;
@@ -3600,14 +3636,14 @@ PROMISE(
 enum { PICTURE_ENDS = -1, SCAN_STARTS = -2, FILE_ENDS = -3 };
 
 /* Read everything up to the next marker, or a whole segment, unless that is the
- * header of a scan. */
+ * header of a scan. Proof: no-tables */
 static int
 read_segment(JpegReader *r, const Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
-	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len)
-	writes(r->pos, r->behind_scan, SEGMENT_CHANGES(r); !r->components: FIELDS(r, w, component))
-	gives(COMPONENTS(r) && r->pos <= img->len && r->pos >= before(r->pos) && (returned || r->pos - before(r->pos) >= 2))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len && QUANT_SAID(r))
+	writes(r->pos, r->behind_scan, SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
+	gives(COMPONENTS(r) && r->pos <= img->len && r->pos >= before(r->pos) && (returned || r->pos - before(r->pos) >= 2) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
 )
 {
 	const size_t size = img->len;
@@ -3705,30 +3741,51 @@ PROMISE(
 }
 
 /* Note that component k has these coefficients from now on. Returns 0 if that
- * isn't possible after the scans before it. */
+ * isn't possible after the scans before it. Proof: no-tables */
 static int
 add_bits_known(JpegReader *r, int k, const Scan *s)
 PROMISE(
 	needs(object(r, sizeof(*r)) && k >= 0 && k < 4 && object(s, sizeof(*s)) && KIND(s))
-	writes(SEEN(r, k))
+	needs(QUANT_SAID(r) && s->number && k < r->components)
+	writes(SEEN(r, k), said_dqt)
+	gives(QUANT_SAID(r) && QUANT_WRONG(before) && (returned || said_dqt.wrong))
 )
 {
 	Component *const c = &r->component[k];
-	if (s->first && c->precision[0] < 0)
+	jpeg_says_component(k, c->table & 3, s->first, s->last, s->high, s->low);
+	if (s->first && c->precision[0] < 0) {
+		jpeg_says_refused(k, -1, -1);
 		return 0;
+	}
+	only_proof(const int was = c->precision[any_level & 63], was_first = c->precision[0];)
 	for (int j = s->first; j <= s->last; j++)
-	LOOP(writes(j, bytes(c->precision, sizeof(c->precision))) keeps(j >= 0 && j <= 64) lessens(64 - j))
+	LOOP(
+		writes(j, bytes(c->precision, sizeof(c->precision)))
+		keeps(j >= s->first && j <= s->last + 1)
+		keeps(c->precision[0] == (!s->first && j ? s->low : was_first))
+		keeps(!ANY_OF_TABLES || c->precision[any_level] == (s->first <= any_level && any_level < j ? s->low : was))
+		lessens(64 - j)
+	)
 	{
-		if (s->high != larger(0, c->precision[j]))
+		if (s->high != larger(0, c->precision[j])) {
+			jpeg_says_refused(k, -1, j);
 			return 0;
+		}
 		c->precision[j] = s->low;
 	}
 	if (c->seen)
 		return 1;
-	if (!(r->quant_known >> (c->table & 3) & 1) && !r->lossless)
+	if (!(r->quant_known >> (c->table & 3) & 1) && !r->lossless) {
+		jpeg_says_refused(k, c->table & 3, -1);
 		return 0;
+	}
 	for (int j = 0; j < 64; j++)
-	COUNTS(j, 64, bytes(c->quant, sizeof(c->quant)))
+	LOOP(
+		writes(j, bytes(c->quant, sizeof(c->quant)))
+		keeps(j >= 0 && j <= 64)
+		keeps(!ANY_OF_TABLES || j <= any_level || (uint16_t) c->quant[STEP_PLACE] == r->quant[c->table & 3][any_level])
+		lessens(64 - j)
+	)
 		c->quant[place(j) & 63] = r->quant[c->table & 3][j];
 	c->seen = s->number;
 	return 1;
@@ -3742,8 +3799,9 @@ add_component(JpegReader *r, Scan *s, int id, int codes, int slot, int alone)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
 	needs(object(s, sizeof(*s)) && KIND(s) && s->parts >= 0 && s->parts <= MOST_PARTS && codes >= 0 && codes < 256)
-	writes(ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)))
-	gives(s->parts >= 0 && s->parts <= MOST_PARTS)
+	needs(QUANT_SAID(r) && s->number)
+	writes(ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt)
+	gives(s->parts >= 0 && s->parts <= MOST_PARTS && QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	int k = 0;
@@ -3784,8 +3842,9 @@ static int
 start_scan(JpegReader *r, const uint8_t *p, int n)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)) && object(r->scan, sizeof(Scan)))
-	needs(KIND(r->scan) && CONTENTS(p, n))
-	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last)
+	needs(KIND(r->scan) && CONTENTS(p, n) && QUANT_SAID(r))
+	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt)
+	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || (r->scan->parts >= 0 && r->scan->parts <= MOST_PARTS))
 )
 {
@@ -3803,8 +3862,8 @@ PROMISE(
 	s->coding = r->arithmetic ? ARITHMETIC_CODES : r->lossless ? LOSSLESS_CODES : r->deep && !s->first ? PLAIN_CODES : USUAL_CODES;
 	for (int i = 0; i < count; i++)
 	LOOP(
-		writes(i, ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)))
-		keeps(i >= 0 && i <= count && s->parts >= 0 && s->parts <= MOST_PARTS)
+		writes(i, ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt)
+		keeps(i >= 0 && i <= count && s->parts >= 0 && s->parts <= MOST_PARTS && QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(count - i)
 	)
 	{
@@ -4355,7 +4414,7 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
 	needs(PROFILE(img->profile))
-	writes(FIELDS(r, component, behind), FIELDS(r, coefficients, plane), PICTURE_BEGINS(img), heap)
+	writes(MADE_SIZES(r), FIELDS(r, space, behind), FIELDS(r, coefficients, plane), PICTURE_BEGINS(img), heap)
 	gives(PROFILE_THEN(img->profile))
 	gives(COLOR_GRID(img) && (img->whole_colors == before(img->whole_colors) || !img->resized))
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) :
@@ -4441,7 +4500,7 @@ pass_header(JpegReader *r, int n)
 }
 
 /* In promises: what this changes besides the reader and the picture */
-#define START_TABLES numbers.last, lanes.values, lanes.room
+#define START_TABLES numbers.last, lanes.values, lanes.room, said_dqt
 
 /* The lanes have their own memory. It's only there if they can be used. */
 static void
@@ -4473,11 +4532,12 @@ first_scan(JpegReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
-	needs(PROFILE(img->profile))
+	needs(PROFILE(img->profile) && QUANT_SAID(r))
 	writes(FIELDS(r, component, base), FIELDS(r, coefficients, lane_size), whole(r->codes), whole(r->scan), START_TABLES, PICTURE_BEGINS(img), heap)
 	gives(PROFILE_THEN(img->profile))
 	gives(COLOR_GRID(img))
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) : READER_STARTED(r, img))
+	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	const int n = segment_size(r, img);
@@ -4554,17 +4614,18 @@ PROMISE(
 	img->frame = img->planes = NULL;
 }
 
-/* Read everything up to the first scan, and get ready for it. Proof: separate */
+/* Read everything up to the first scan, and get ready for it. Proof: separate; no-tables */
 static int
 read_headers(JpegReader *r, Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_INPUT(r) && READER_EMPTY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
-	needs(PROFILE(img->profile))
+	needs(PROFILE(img->profile) && QUANT_SAID(r))
 	writes(READER_BEGINS(r, img), START_TABLES, heap)
 	gives(PROFILE_THEN(img->profile))
 	gives(COLOR_GRID(img))
 	gives(COMPONENTS(r) && (returned ? READER_EMPTY(r) && RESULT_EMPTY(img) : READER_STARTED(r, img)))
+	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	int status = 0;
@@ -4572,8 +4633,8 @@ PROMISE(
 		return 422;
 	while (!status)
 	LOOP(
-		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component))
-		keeps(COMPONENTS(r) && r->pos <= img->len)
+		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), said_dqt)
+		keeps(COMPONENTS(r) && r->pos <= img->len && QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
 		status = read_segment(r, img);
@@ -4591,9 +4652,9 @@ static int
 next_scan(JpegReader *r, const Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)))
-	needs(object(img, sizeof(*img)) && object(img->src, img->len))
-	writes(r->pos, FIELDS(r, scans, skipping), ALL_SEEN(r), whole(r->scan), numbers.last)
-	gives(returned || (r->pos <= img->len && r->pos > before(r->pos)))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && QUANT_SAID(r))
+	writes(r->pos, FIELDS(r, scans, skipping), ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt)
+	gives(QUANT_SAID(r) && QUANT_WRONG(before) && (returned || (r->pos <= img->len && r->pos > before(r->pos))))
 )
 {
 	const int n = segment_size(r, img);
@@ -4651,7 +4712,7 @@ read_scan_data(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
 	needs(READER_INPUT(r) && r->pos <= img->len)
-	writes(JPEG_TABLES)
+	writes(SCAN_TABLES)
 	writes(SCAN_DATA_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(r->pos <= img->len && (returned || r->pos >= before(r->pos)))
 	gives(RESULT_STATE(r, img))
@@ -4678,11 +4739,11 @@ INLINE int
 read_next(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r) && r->pos <= img->len)
+	needs(READER_INPUT(r) && r->pos <= img->len && QUANT_SAID(r))
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(returned || (r->pos <= img->len && r->pos > before(r->pos)))
-	gives(COMPONENTS(r) && RESULT_STATE(r, img))
+	gives(COMPONENTS(r) && RESULT_STATE(r, img) && QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	int status = read_segment(r, img);
@@ -4697,7 +4758,7 @@ static int
 read_parts(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r) && r->pos <= img->len)
+	needs(READER_INPUT(r) && r->pos <= img->len && QUANT_SAID(r))
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(RESULT_STATE(r, img))
@@ -4707,7 +4768,7 @@ PROMISE(
 	while (!status)
 	LOOP(
 		writes(status, JPEG_TABLES, PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
-		keeps((status || r->pos <= img->len) && COMPONENTS(r) && RESULT_STATE(r, img))
+		keeps((status || r->pos <= img->len) && COMPONENTS(r) && RESULT_STATE(r, img) && QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
 		status = read_next(r, img);
@@ -4737,7 +4798,7 @@ static int
 read_scans(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r))
+	needs(READER_INPUT(r) && QUANT_SAID(r))
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(RESULT_STATE(r, img))
@@ -4796,6 +4857,7 @@ PROMISE(
 int
 jpeg_reader_read(JpegReader *r, Image *img)
 {
+	jpeg_says_file();
 	int status = read_headers(r, img);
 	if (status)
 		return status;
