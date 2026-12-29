@@ -442,11 +442,15 @@ PROMISE(
 	return (code & (bit - 1)) | bit;
 }
 
-/* Append a copy of the first entries of a table. The proofs can't follow a
- * memcpy() of so many bytes. They and the tests with sanitizers see a loop
- * which reads and writes the same ones. */
+/* Append a copy of the first entries of a table. The table builders use the
+ * scalar loop in proofs and in tests with sanitizers. Each builder checks
+ * the size, and copy_behind() proves the same copy for every byte. */
+#ifdef CBMC
+#define HALF_BYTES(n) ((n) >= 4 && (n) <= (1u << (TOKEN_BITS - 1)) * sizeof(uint64_t) && !((n) & ((n) - 1)))
+#endif
 #if __has_feature(address_sanitizer)
 #define COPY_ENTRIES(table, size) \
+	only_proof(__CPROVER_assert(HALF_BYTES(size * sizeof(*table)) && 2 * size <= sizeof(table) / sizeof(*table), "the table has room for both halves");) \
 	for (int i = 0; i < size; i++) \
 	LOOP( \
 		writes(i, whole(table)) \
@@ -456,9 +460,24 @@ PROMISE(
 	) \
 		table[size + i] = table[i]
 #else
-/* Tables start with 4 or 8 bytes. Few bytes are not worth a call of memcpy(). */
+#define COPY_ENTRIES(table, size) copy_behind(table, size * sizeof(*table))
+#endif
+
+#if !__has_feature(address_sanitizer) || defined(CBMC)
+/* Tables start with 4 or 8 bytes. Few bytes are not worth a call of memcpy().
+ * Each pass copies 16 bytes. Proof: bytewise; z3 */
+#ifdef CBMC
+void
+#else
 STEP void
+#endif
 copy_behind(void *table, size_t bytes)
+PROMISE(
+	needs(HALF_BYTES(bytes))
+	needs(object(table, bytes * 2))
+	writes(bytes((uint8_t *) table + bytes, bytes))
+	gives(((uint8_t *) table)[any & (2 * bytes - 1)] == before(((uint8_t *) table)[any & (bytes - 1)]))
+)
 {
 	uint8_t *const from = table;
 	if (bytes >= 1024)
@@ -467,6 +486,14 @@ copy_behind(void *table, size_t bytes)
 		size_t i = 0;
 		_Pragma("clang loop unroll(disable)")
 		do
+#ifdef CBMC
+		LOOP(
+			writes(i, bytes(from + bytes, bytes))
+			keeps(i < bytes && i % 16 == 0)
+			keeps((any & (bytes - 1)) >= i || from[bytes + (any & (bytes - 1))] == from[any & (bytes - 1)])
+			lessens(bytes - i)
+		)
+#endif
 			wasm_v128_store(from + bytes + i, wasm_v128_load(from + i));
 		while ((i += 16) < bytes);
 	}
@@ -475,8 +502,8 @@ copy_behind(void *table, size_t bytes)
 	else
 		memcpy(from + 4, from, 4);
 }
-#define COPY_ENTRIES(table, size) copy_behind(table, size * sizeof(*table))
 #endif
+
 /* One more bit for a table: the entries for both of its values are the same
  * at first. */
 #define TWICE(name, table, BITS) \
