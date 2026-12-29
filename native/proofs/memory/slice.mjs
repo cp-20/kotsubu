@@ -523,13 +523,18 @@ export class Source {
                 // A new local structure has no previous value. For a closed fact, allow just
                 // "Type d = { ... }; fact = 0;" before a check establishes the fact. Keep looking
                 // at the initializer itself, at all later assignments, and through every alias.
-                const local = fact && from === i - 1 && at(i) === "=" && at(begin) === "{" && declares(from) &&
-                    /^[;{]$/.test(at(from - 2)) && !this.#places.has(at(from)) && !this.#parameters(name)?.includes(at(from));
+                const freshName = () => fact && from === i - 1 && at(i) === "=" && declares(from) &&
+                    !this.#places.has(at(from)) && !this.#parameters(name)?.includes(at(from));
+                const local = at(begin) === "{" && /^[;{]$/.test(at(from - 2)) && freshName();
                 const next = local && on(begin) + 1;
                 const reset = local && [";", fact, "=", "0", ";"].every((s, k) => at(next + k) === s) &&
                     !list.slice(begin, next).some(({ word }) => word === at(from));
                 if (reset) clear = next + 2;
-                const star = !reset && i !== clear && change(from, i);
+                // In "Item *const items = p->items", the local name may match a parameter in
+                // another promise. Initializing the pointer leaves the array alone. Still
+                // record the alias below and follow writes through it.
+                const alias = at(from - 1) === "const" && at(from - 2) === "*" && freshName();
+                const star = !alias && !reset && i !== clear && change(from, i);
                 let end = begin;
                 for (; end < list.length && at(end) !== ";" && at(end) !== "," && !closes(at(end)); end++) if (opens(at(end))) end = on(end);
                 if (at(i) === "=" && !star) for (const to of about(from, i)) {

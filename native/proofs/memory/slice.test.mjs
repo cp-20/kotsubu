@@ -253,6 +253,20 @@ test("a new local structure can begin without the closed fact that later calls n
     assert.ok(changed("Item d = { .n = see(&d) }; ready = 0;").has("d"));
 });
 
+test("making a local pointer to a closed array does not write to the array", () => {
+    const changed = code => new Source(`# 1 "x.c"
+typedef struct Item { int n; struct Item *items; } Item;
+_Bool ready;
+void f(Item *p) { Item *const items = p->items; ${code} }
+`).changed("f", () => false, "ready");
+    assert.deepEqual([...changed("")], []);
+    for (const write of ["items[2].n = 0;", "*items = *p;", "Item *q = items; q->n++;", "use(items);"]) {
+        assert.ok(changed(write).has("p.items"), write);
+    }
+    assert.ok(changed("p->items = 0;").has("p.items"));
+    assert.ok(changed("p = items;").has("p"));
+});
+
 test("a function changes what it assigns itself, also through local pointers and by functions without a promise", () => {
     const changed = code => [...new Source(`# 1 "x.c"\nstruct s { int a, b[4]; struct s *c; };\ntypedef struct s pair;\nint x, y[4];\nvoid g(int *);\nvoid h(int *);\nint k(const struct s *p, int n) { n++; return p->a + n; }\nvoid l(int n, struct s *to) { to->a = n; x = 1; }\nvoid m(struct s *q) { l(1, q); }\nvoid f(struct s *p, struct s *q, int i) { ${code} }\n`).changed("f", name => name === "g")].filter(n => !["i", "n", "t", "r", "own"].includes(n)).sort().join(" ");
     assert.equal(changed("x = y[i]; if (x == 1 || x <= 2 || x != 3) return;"), "x");
