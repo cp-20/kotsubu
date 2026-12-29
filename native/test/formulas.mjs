@@ -625,12 +625,14 @@ function islow(x, half, shift) {
 /** Saturate to 16 bits, as the versions of libjpeg-turbo for SIMD do. */
 const short = x => limited(x, -32768, 32767);
 
-/** Whether this way through the code is only for zeros here */
-function isZero(machine, values) {
-    using solver = new Solver();
-    solver.add(machine.condition(), Or(values.map(x => x.ne(0))));
+/** Whether this way through the code is only for the same numbers here. That is easy where it's true. Where nobody knows it after many
+ * steps, the answer is no, and then a proof that needs it is refused. */
+function areSame(machine, values, others) {
+    using solver = new Solver("QF_BV", 3_000_000);
+    solver.add(machine.condition(), Or(zip(values, others).map(([x, other]) => x.ne(other))));
     return solver.check() === "unsat";
 }
+const isZero = (machine, values) => areSame(machine, values, values.map(() => 0));
 
 proof("JPEG", [[]], function* jpeg_block(execute) {
     const prepare = m => {
@@ -842,7 +844,7 @@ proof("JPEG", [[1, 0], [2, 3]], function* jpeg_six_row(execute, across, folds) {
         m.replaced.strong_row = (component, row, out) => m.strong = [row, out];
         m.choose = () => {
             const chosen = someSixes(across);
-            if (random.often(50)) chosen[`c${random.some(across) * 64}`] = 2047;
+            if (random.often(50)) chosen[`c${random.some(across) * 64 + random.some(56)}`] = 2047;
             if (random.often(50)) chosen[`q${random.one([0, 1, 8, 63])}`] = random.one([1000, 40000]);
             return chosen;
         };
@@ -1199,7 +1201,18 @@ proof("MAKE_JPEG", [[1, "opaque"], [2, "opaque"], [1, "any"], [2, "any"]], funct
     for (const m of execute(prepare)) {
         yield [m.returned, oneIf(And(m.rows.flatMap(row => every(row, 3, 4)).map(x => x.eq(255))))];
         if (alphas === "any") continue;
-        for (const [y, row] of m.rows.entries()) {
+        // 16 x 2 pixels of a color that is known already, which is white at first, get its samples. The brightness of both rows is that of
+        // the upper one.
+        const part = (rows, at) => rows.map(row => row.slice(64 * at, 64 * at + 64)), white = many(2, () => many(64, () => byte(255)));
+        let bright = m.rows;
+        for (let k = 0; k < n; k++) {
+            const now = part(m.rows, k), upper = k ? part(bright, k - 1)[0] : null;
+            const known = [[white, white], ...k ? [[part(m.rows, k - 1), [upper, upper]]] : []].find(both => both.every(rows => areSame(m, now.flat(), rows.flat())));
+            if (!known) continue;
+            for (const rows of known) yield* zip(now.flat(), rows.flat());
+            [m.rows, bright] = zip([m.rows, bright], known).map(([all, rows]) => all.map((row, y) => row.toSpliced(64 * k, 64, ...rows[y])));
+        }
+        for (const [y, row] of bright.entries()) {
             for (const [i, result] of m.read(OUT + y * yStride, 16 * n).entries()) {
                 yield new Near(result, differencesOf(...row.slice(4 * i, 4 * i + 3).map(x => [[1, whole(x)]]))[0], 0.5075);
             }
@@ -1330,6 +1343,7 @@ proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], [2, "mixed"]],
         for (let i = 0; i < n; i++) {
             const strengths = m.read(LAST + 128 * i, 64, 16), levels = m.read(OUT + 64 * i, 64), [mean] = m.read(MORE + 0x100 + 2 * i, 1, 16);
             const first = m.read(LAST + 128 * (n + i), 64, 16), some = [], strong = [];
+            const block = m.samples[i].flat(), flat = areSame(m, block, block.map(() => block[0]));
             for (const [k, [u, v]] of ZIGZAG.entries()) {
                 const step = WAVE_STEPS[steps](u, v), all = places.map(([x, y]) => [waves[u][x].mul(waves[v][y]).div(step), whole(m.samples[i][y][x])]);
                 const exact = new Real(all, k ? 0 : Fraction.of(-1024, step));
@@ -1338,7 +1352,15 @@ proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], [2, "mixed"]],
                 yield new Near(first[place], new Real(all.map(([share, x]) => [share.mul(times), x]), k ? 0 : Fraction.of(-1024 * times, step)), Math.min(0.2493 * times, 10), { low: -32768, high: 32767 });
                 some.push(k ? size.gt(m.none[place]) : BoolVal(false));
                 strong.push(size.gt(m.weak[place]));
-                yield k ? new Near(levels[k], exact, 0.7493, { low: -128, high: 127 }) : new Near(mean, exact, 0.7493, { low: -32768, high: 32767 });
+                if (!flat) yield k ? new Near(levels[k], exact, 0.7493, { low: -128, high: 127 }) : new Near(mean, exact, 0.7493, { low: -32768, high: 32767 });
+            }
+            if (flat) {
+                // A block of one color has this mean and no waves. Its levels stay as they were, and nobody looks at them.
+                const step = WAVE_STEPS[steps](0, 0), apart = Math.floor(0.7493 * step);
+                yield within(signed(mean).mul(step).sub(whole(block[0]).mul(8).sub(1024)), -apart, apart);
+                for (const at of [0, 1]) yield [m.read(MORE + 8 * (n * at + i), 1, 64)[0], 0];
+                large.push(BoolVal(false));
+                continue;
             }
             // What follows is only about the first quotients, whatever they are.
             for (const x of first.map(x => extended(x, 32, true))) yield [x, x];
@@ -1387,11 +1409,13 @@ proof("MAKE_JPEG", [[0, 1], [16, 0], [32, 15], [48, 7], [0, 3, 4], [16, 0, 9, 15
 proof("MAKE_JPEG", [[0], [1], [2]], function* jpeg_fourth(execute, n) {
     const prepare = m => {
         m.levels = samples(m, "l", IN, 64 * n);
-        return [IN, n, OUT];
+        // Without any wave, the levels are still those of another row.
+        m.waves = samples(m, "w", ABOVE, n, 64);
+        return [IN, ABOVE, n, OUT];
     };
     for (const m of execute(prepare)) {
         const masks = m.read(OUT, n, 64);
-        yield* m.levels.map((level, i) => [Extract(i % 64, i % 64, masks[i >> 6]), If(magnitude(signed(level)).ge(4), BitVecVal(1, 1), 0)]);
+        yield* m.levels.map((level, i) => [Extract(i % 64, i % 64, masks[i >> 6]), If(And(m.waves[i >> 6].ne(0), magnitude(signed(level)).ge(4)), BitVecVal(1, 1), 0)]);
     }
 });
 

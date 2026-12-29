@@ -1532,11 +1532,11 @@ jpeg_large(int8_t *levels, const int16_t *exact, int from)
 	mark_large(levels, exact, from);
 }
 
-/* A bit for each level of these blocks which is at least 4 */
+/* A bit for each level of these blocks which is at least 4. waves: the levels that aren't 0. A block without any has none of the others. */
 PROVE void
-jpeg_fourth(int8_t *levels, int count, uint64_t *mask)
+jpeg_fourth(int8_t *levels, uint64_t *waves, int count, uint64_t *mask)
 {
-	const Blocks b = { .levels = levels, .masks = { NULL, NULL, mask }, .count = count };
+	const Blocks b = { .levels = levels, .masks = { waves, NULL, mask }, .count = count };
 	find_fourth(&b);
 }
 
