@@ -73,9 +73,9 @@ static struct {
 	int here;                   /* The palette has its color. */
 	int span;                   /* its first byte behind the pointers of a function */
 } spot;
-/* All that proofs know about video_color(): it gives the same word for the same color. Nobody ever writes
- * to this endless table, so what is true for it is true for the real words. */
-static uint32_t video_words[__CPROVER_constant_infinity_uint];
+/* Use any fixed table in readers of the palette. The proof of video_colors() supplies the
+ * instance to use, a nonzero word for every BGRA color. Nothing writes the table. */
+extern const uint32_t video_words[__CPROVER_constant_infinity_uint];
 #define gif_says_lane(by) ((void) (spot.lane += (by)))
 #define gif_says_done(when) ((void) (spot.done = (when)))
 #define gif_says_marked(when) ((void) (spot.marked = (when)))
