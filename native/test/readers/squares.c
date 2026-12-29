@@ -77,6 +77,59 @@ check_markers(void)
 	}
 }
 
+/* Alternate scan headers and tables. Every marker has a fill byte in front.
+ * Test the ends saved by look_ahead and the fallback beyond its last slot. */
+static void
+check_saved_ends(void)
+{
+	enum { count = MOST_SCANS + 2 };
+	static uint8_t file[4 + 160 * count];
+	const uint8_t scan[] = { 0xff, 0xda, 0, 8, 1, 1, 0, 0, 0, 0 };
+	size_t start[count], end[count], pos = 2;
+	file[0] = 0xff;
+	file[1] = 0xd8;
+	for (int i = 0; i < count; i++) {
+		memcpy(file + pos, scan, sizeof(scan));
+		pos += sizeof(scan);
+		start[i] = pos;
+		memset(file + pos, 0x42, i % 65);
+		pos += i % 65;
+		const uint8_t before[] = { 0xff, 0, 0xff, 0xd0 + i % 8, 0xff };
+		memcpy(file + pos, before, sizeof(before));
+		pos += sizeof(before);
+		end[i] = pos;
+		const uint8_t table[] = { 0xff, 0xdb, 0, 67, 0 };
+		memcpy(file + pos, table, sizeof(table));
+		pos += sizeof(table);
+		memset(file + pos, i + 1, 64);
+		pos += 64;
+	}
+	file[pos++] = 0xff;
+	file[pos++] = 0xd9;
+	const Image img = { .src = file, .len = pos };
+	Planned plan[MOST_SCANS];
+	JpegReader r = { .buffered = 1, .skipping = 1 };
+	if (look_ahead(&r, plan, file, 2, pos) != MOST_SCANS + 1)
+		fail("wrong number of saved scans\n");
+	any_component = any_steps = 0;
+	any_level = 63;
+	jpeg_says_file();
+	for (int i = 0; i < count; i++) {
+		r.scans = i + 1;
+		if (i < MOST_SCANS && r.ends_at[i] != end[i])
+			fail("wrong end saved for scan %d\n", i);
+		for (int saved = i < MOST_SCANS; saved >= 0; saved--) {
+			if (!saved && i < MOST_SCANS)
+				r.ends_at[i] = 0;
+			r.pos = start[i];
+			if (read_one_of_scans(&r, &img) || r.pos != end[i])
+				fail("wrong marker after scan %d, saved %d\n", i, saved);
+			if (read_segment(&r, &img) || r.pos != end[i] + 69 || r.quant[0][63] != i + 1 || said_dqt.wrong || !QUANT_SAID(&r))
+				fail("wrong table after scan %d, saved %d\n", i, saved);
+		}
+	}
+}
+
 /* Start at a segment with a fill byte. A scan has its header only. */
 static void
 check_segment(JpegReader *r, int marker, const uint8_t *data, int n)
@@ -182,6 +235,7 @@ int
 main(int argc, char **argv)
 {
 	check_markers();
+	check_saved_ends();
 	check_steps();
 	static uint8_t file[1 << 12], bytes[INPUT_ROOM];
 	static Codes codes[MOST_CODES];

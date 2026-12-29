@@ -3714,8 +3714,9 @@ enum { PICTURE_ENDS = -1, SCAN_STARTS = -2, FILE_ENDS = -3 };
 	(size_t) SEGMENT_BYTES(img, at) <= (img)->len - (at) - 4)
 /* Save the position returned by the search. The first FF can be fill,
  * and a table can start any distance behind the header of a scan. */
-#define FOUND_MARKER(img, start, at) ((at) >= (start) && (at) <= (img)->len && NOT_PASSED((img)->src, start, at, (img)->len) && \
-	((at) == (img)->len || ((img)->src[at] == 0xff && ((img)->len - (at) == 1 || ENDS_SCAN((img)->src[(at) + 1])))))
+#define MARKER_AFTER(file, size, start, at) ((at) >= (start) && (at) <= size && NOT_PASSED(file, start, at, size) && \
+	((at) == size || (file[at] == 0xff && (size - (at) == 1 || ENDS_SCAN(file[(at) + 1])))))
+#define FOUND_MARKER(img, start, at) MARKER_AFTER((img)->src, (img)->len, start, at)
 #define FRAME_HERE(img, at) ((img)->src[(at) + 1] >= 0xc0 && (img)->src[(at) + 1] <= 0xc2)
 #define HEADER_HERE(img, at) ((at) != 0 && WHOLE_SEGMENT(img, at))
 
@@ -3803,7 +3804,9 @@ PROMISE(
 
 /* The scan takes exactly the bytes of SOS. The next byte begins the coded data. */
 #define SOS_PAYLOAD(r, img) (img)->src + (r)->pos + 4, SEGMENT_BYTES(img, (r)->pos)
-#define PAST_SOS(r, img) (WHOLE_SEGMENT(img, before((r)->pos)) && \
+#define NEXT_NUMBER(r) ((r)->scans == before((r)->scans) + 1 && (r)->scan->number == (r)->scans && (r)->scans != 0)
+#define PAST_SOS(r, img) (NEXT_NUMBER(r) && (r)->scan->pos == (r)->pos && ((r)->scans != 1 || (r)->first_data == (r)->pos) && \
+	WHOLE_SEGMENT(img, before((r)->pos)) && \
 	(r)->pos == before((r)->pos) + 4 + SEGMENT_BYTES(img, before((r)->pos)))
 
 /* The coefficients of a scan */
@@ -3975,6 +3978,7 @@ PROMISE(
 	needs(points(payload, p) && length == n)
 	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt)
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(returned || NEXT_NUMBER(r))
 	gives(returned || (r->scan->parts >= p[0] && r->scan->parts <= MOST_PARTS && BAND_READ(r, r->scan, p, n)))
 )
 {
@@ -3985,8 +3989,10 @@ PROMISE(
 		return 422;
 	/* A valid file sends each of 14 bits of 64 coefficients once at most. We also read files that
 	 * repeat a scan, but not without an end. */
-	if (r->scans >= 14 * 64 * (unsigned) r->components)
+	if (r->scans >= 14 * 64 * (unsigned) r->components) {
+		only_proof(__CPROVER_assert(r->scans >= 14 * 64 * (unsigned) r->components, "all scans that can add bits have been counted");)
 		return 422;
+	}
 	s->number = ++r->scans;
 	s->parts = 0;
 	s->coding = r->arithmetic ? ARITHMETIC_CODES : r->lossless ? LOSSLESS_CODES : r->deep && !s->first ? PLAIN_CODES : USUAL_CODES;
@@ -4086,16 +4092,27 @@ typedef struct {
 	int component, first, last, high;
 } Planned;
 
+/* Remember the header of any one scan. The position kept for later must be
+ * the first marker behind that scan's data, including when the next scan
+ * uses a different table. */
+anything(any_planned_scan);
+#define SOS_LENGTH(file, at) (256 * (file)[(at) + 2] + (file)[(at) + 3])
+#define SAVED_END(r, file, size, n, at) (any_planned_scan < 0 || any_planned_scan >= (n) || any_planned_scan >= MOST_SCANS || \
+	((at) <= (size) && (size) - (at) >= 10 && (file)[at] == 0xff && (file)[(at) + 1] == 0xda && \
+	SOS_LENGTH(file, at) >= 8 && (size_t) SOS_LENGTH(file, at) <= (size) - (at) - 2 && \
+	MARKER_AFTER(file, size, (at) + 2 + SOS_LENGTH(file, at), (r)->ends_at[any_planned_scan])))
+
 /* Look at a file whose components can come in several scans. at: the marker
  * of the first one. This finds the scans and where they end, and what applications say
  * between them. Returns how many scans there are, but only the first MOST_SCANS are in the
- * list. */
+ * list. Proof: no-tables; separate */
 static int
-look_ahead(JpegReader *r, Planned *scan, const uint8_t *file, size_t at, size_t size)
+look_ahead(JpegReader *r, Planned *scan, const uint8_t *file, size_t at, size_t size only_proof(, size_t *header))
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(scan, sizeof(*scan) * MOST_SCANS) && object(file, size) && at <= size)
-	writes(whole(scan), bytes(r->ends_at, sizeof(r->ends_at)), r->adobe, r->data)
-	gives(returned >= 0)
+	needs(object(header, sizeof(*header)))
+	writes(*header, whole(scan), bytes(r->ends_at, sizeof(r->ends_at)), r->adobe, r->data)
+	gives(returned >= 0 && returned <= MOST_SCANS + 1 && SAVED_END(r, file, size, returned, *header))
 )
 {
 	int n = 0, adobe = 0;
@@ -4105,11 +4122,13 @@ PROMISE(
 	size_t profile = 0;
 	while ((at = skip_scan(file, at, size)) < size && size - at > 4 && file[at + 1] != 0xd9)
 	LOOP(
-		writes(n, at, adobe, profiles, in_front, profile, whole(scan), bytes(r->ends_at, sizeof(r->ends_at)), r->adobe)
+		writes(n, at, adobe, profiles, in_front, profile, *header, whole(scan), bytes(r->ends_at, sizeof(r->ends_at)), r->adobe)
 		keeps(n >= 0 && n <= MOST_SCANS + 1 && at <= size && in_front <= profiles && (!profiles || profile < size))
+		keeps(SAVED_END(r, file, size, n, *header))
 		lessens(size - at)
 	)
 	{
+		only_proof(const size_t here = at;)
 		const uint8_t *const p = file + at + 4;
 		const int marker = p[-3], length = read16(p - 2) - 2;
 		if (marker == 0x01) {
@@ -4145,6 +4164,7 @@ PROMISE(
 				component = i;
 		scan[n - 1] = (Planned) { component, p[3], p[4] & 63, p[5] >> 4 };
 		/* The next marker is there, so the loop doesn't pass this data again. */
+		only_proof(if (n - 1 == any_planned_scan) *header = here;)
 		at = r->ends_at[n - 1] = skip_scan(file, at, size);
 	}
 	/* Behind the first scan, a profile only counts if it is in a single segment. */
@@ -4683,7 +4703,7 @@ PROMISE(
 	r->buffered = r->progressive || p[0] < r->components;
 	Planned scan[MOST_SCANS];
 	if (r->buffered)
-		r->most_kept = look_ahead(r, scan, img->src, r->pos, img->len);
+		r->most_kept = look_ahead(r, scan, img->src, r->pos, img->len only_proof(, &(size_t) { 0 }));
 	/* It should be behind the first scan. */
 	if (!r->h)
 		return tells_height(r, img, skip_scan(img->src, r->pos + 4 + n, img->len)) ? 415 : 422;
@@ -4759,6 +4779,7 @@ PROMISE(
 	gives(COLOR_GRID(img))
 	gives(COMPONENTS(r) && (returned ? READER_EMPTY(r) && RESULT_EMPTY(img) : READER_STARTED(r, img)))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(returned || (NEXT_NUMBER(r) && r->scan->pos == r->pos))
 )
 {
 	int status = 0;
@@ -4805,6 +4826,12 @@ PROMISE(
 /* In promises: what reading such a scan changes */
 #define SCAN_DATA_CHANGES(r) r->pos, r->behind_scan, r->keeping, whole(r->scan), whole(r->input)
 
+/* A skipped scan goes to its own saved marker, or searches from the first
+ * byte of its data when there is no such position. */
+#define SCAN_LIMIT(r) ((r)->scans && (r)->scans <= MOST_SCANS ? (r)->ends_at[(r)->scans - 1] : 0)
+#define SKIPPED_TO(r, img) (SCAN_LIMIT(r) >= before((r)->pos) && SCAN_LIMIT(r) <= (img)->len ? \
+	(r)->pos == SCAN_LIMIT(r) : FOUND_MARKER(img, before((r)->pos), (r)->pos))
+
 /* Read the data of one of several scans, keep it for later, or pass it. */
 static int
 read_one_of_scans(JpegReader *r, const Image *img)
@@ -4813,6 +4840,7 @@ PROMISE(
 	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r)) needs(READER_INPUT(r) && r->pos <= img->len)
 	writes(TABLE_CHANGES, numbers.shared, SCAN_DATA_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes))
 	gives(r->pos <= img->len && (returned || r->pos >= before(r->pos)))
+	gives(returned || (!r->skipping && (!r->buffered || r->band >= r->down)) || SKIPPED_TO(r, img))
 )
 {
 	const unsigned k = r->scans - 1;
@@ -4849,6 +4877,7 @@ PROMISE(
 	writes(SCAN_TABLES)
 	writes(SCAN_DATA_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(r->pos <= img->len && (returned || r->pos >= before(r->pos)))
+	gives(returned || !r->buffered || (!r->skipping && r->band >= r->down) || SKIPPED_TO(r, img))
 	gives(RESULT_STATE(r, img))
 )
 {

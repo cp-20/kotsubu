@@ -55,6 +55,17 @@ export default [
     ["a scan sends every band to its first component", "jpeg-reader.c", "start_scan", "add_component(r, s, p[1 + 2 * i],", "add_component(r, s, p[1],", "the scan gives its band to the named component"],
 
     // The boundaries of a scan header
+    ["a new reader starts with a scan already counted", "jpeg-reader.c", "jpeg_reader_new", "r->memory = MOST_COEFFICIENTS;", "r->memory = MOST_COEFFICIENTS;\n\tr->scans = 1;", gives],
+    ["the scan number skips a saved marker", "jpeg-reader.c", "start_scan", "s->number = ++r->scans;", "s->number = r->scans += 2;", gives],
+    ["a first scan leaving thirteen bits counts for nothing", "jpeg-reader.c", "start_scan", "if (r->scans >= 14 * 64 * (unsigned) r->components)", "if (r->scans >= 13 * 64 * (unsigned) r->components)", "all scans that can add bits have been counted"],
+    ["a scan starts one byte before its coded data", "jpeg-reader.c", "next_scan", "r->scan->pos = r->pos;", "r->scan->pos = r->pos - 1;", gives],
+    ["the first scan records another scan's position", "jpeg-reader.c", "first_scan", "r->first_data = r->pos;", "r->first_data = 0;", gives],
+    ["the next marker is counted twice before reading the picture", "jpeg-reader.c", "read_headers", "empty_again(r, img);\n\treturn status;", "empty_again(r, img);\n\tr->scans++;\n\treturn status;", gives],
+    ["the saved scan end includes the first FF of the next table", "jpeg-reader.c", "look_ahead", "at = r->ends_at[n - 1] = skip_scan(file, at, size);", "at = skip_scan(file, at, size);\n\t\tr->ends_at[n - 1] = at + (at < size);", value],
+    ["the lookahead misses a table right behind a scan header", "jpeg-reader.c", "look_ahead", "at = r->ends_at[n - 1] = skip_scan(file, at, size);", "at = r->ends_at[n - 1] = skip_scan(file, at + (at < size), size);", value],
+    ["a skipped scan borrows the next scan's marker", "jpeg-reader.c", "read_one_of_scans", "const size_t end = k < MOST_SCANS ? r->ends_at[k] : 0;", "const size_t end = k + 1 < MOST_SCANS ? r->ends_at[k + 1] : 0;", gives],
+    ["without a saved end a scan passes its first marker", "jpeg-reader.c", "read_one_of_scans", "end : skip_scan(img->src, r->pos, img->len);", "end : skip_scan(img->src, r->pos + (r->pos < img->len), img->len);", gives],
+    ["a deferred scan advances beyond its saved marker", "jpeg-reader.c", "read_scan_data", "if (r->buffered)\n\t\treturn read_one_of_scans(r, img);", "if (r->buffered) {\n\t\tint status = read_one_of_scans(r, img);\n\t\tr->pos += r->pos < img->len;\n\t\treturn status;\n\t}", gives],
     ["the first scan takes a length byte for the component count", "jpeg-reader.c", "first_scan", "if (n < 1)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 4;", "if (n < 1)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 3;", calls("scan_kind")],
     ["the first scan counts the precision byte as compressed data", "jpeg-reader.c", "first_scan", "pass_header(r, n);\n\tif (worth_lanes(", "pass_header(r, n - 1);\n\tif (worth_lanes(", gives],
     ["a later scan takes a length byte for the component count", "jpeg-reader.c", "next_scan", "if (!r->buffered || n < 0)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 4;", "if (!r->buffered || n < 0)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 3;", calls("scan_kind")],

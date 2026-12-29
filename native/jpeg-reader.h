@@ -295,7 +295,7 @@ typedef struct JpegReader {
 #define SAMPLES_BYTES(r) ((size_t) ((r)->components == 1 ? (r)->w : (r)->components == 2 ? 2 * (r)->w : (r)->components == 3 ? 3 * (r)->w : 4 * (r)->w))
 
 /* What the functions below need, change and give */
-#define NEW_READER(r) r == NULL || (object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && READER_INPUT(r) && READER_EMPTY(r))
+#define NEW_READER(r) r == NULL || (object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && !r->scans && READER_INPUT(r) && READER_EMPTY(r))
 #define ANY_READER(r) (object(r, sizeof(JpegReader)) && OWNED(r->scan) && OWNED(r->codes) && OWNED(r->input) && READER_OWNED(r))
 #define READER_BLOCKS(r) r != NULL: r, r->scan, r->codes, r->input, r->coefficients, r->samples, r->kept, r->kept_codes, r->kept_input, \
 	r->lane_memory[0], r->lane_memory[1], r->lane_memory[2], r->wide, r->sums, r->pixels; \

@@ -100,7 +100,7 @@ PROMISE(
 	if (!r->h)
 		return 415;
 	Planned scan[MOST_SCANS];
-	const int count = look_ahead(r, scan, img->src, r->pos, img->len);
+	const int count = look_ahead(r, scan, img->src, r->pos, img->len only_proof(, &(size_t) { 0 }));
 	r->buffered = 1;
 	r->most_kept = count < MOST_SCANS ? count : MOST_SCANS;
 	if (!r->progressive && !r->lossless)
