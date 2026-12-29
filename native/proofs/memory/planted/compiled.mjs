@@ -4,6 +4,9 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["a row from video has its black point at 15", "planes.c", "planes_across", "half - 16 * 64 * FROM_LUMA_ONE", "half - 15 * 64 * FROM_LUMA_ONE", inexact, "planes_across(4, 3, 1)"],
+    ["colors from video use the weights for brightness", "planes.c", "planes_across", "FROM_COLORS ? FROM_COLOR_ONE : ONE", "FROM_COLORS ? FROM_LUMA_ONE : ONE", inexact, "planes_across(7, 4, 0)"],
+    ["the last four pixels of a full color tile repeat the four before them", "vp8l-colors.c", "lossless_crossed", "wasm_v128_store(q + 48, d);", "wasm_v128_store(q + 48, c);", wrong, "lossless_crossed(16, 0, 1, 1, 4, 0, 0, false)"],
     ["a short row of one color forgets what was covered before a change", "svg/paint.c", "svg_row", "\t\t\tsum += cell;\n", "\t\t\tsum = cell;\n", wrong, "svg_row(2, 1, 0, (0, 1))"],
     ["a short row of one color rounds what is covered down", "svg/paint.c", "svg_row", "const uint32_t steps = (covered + (1 << 13)) >> 14;", "const uint32_t steps = covered >> 14;", wrong, "svg_row(2, 0, 0, (0))"],
     ["whole blocks are as far from each other as there are blocks", "jpeg-coefficients.h", "jpeg_slots", "read_slots(from, n, 3, out, step)", "read_slots(from, n, 3, out, n)", wrong, "jpeg_slots(3, 4, 6, 5, 2)"],

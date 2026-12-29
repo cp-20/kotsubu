@@ -1839,8 +1839,9 @@ proof("ANY_COLORS", [[1, 1], [1, 2], [2, 3], [2, 4], [2, 7], [1, 16]], function*
 });
 
 // Pixels can come in the order in which the data has them: green, red, blue and alpha. Tiles have 1 << shift pixels.
-// The last cases change rows in their place.
-const FIRST_STEPS = [...pairs([2, 10, 14], [false, true]).map(([w, inPlace]) => [w, 0, 2, 0, 2, inPlace]), [6, 2, 3, 2, 2], [15, 7, 2, 2, 3]];
+// A group of 16 can be all zeros. Follow it with the next tile or with a second group of the same tile.
+const FIRST_STEPS = [...pairs([2, 10, 14], [false, true]).map(([w, inPlace]) => [w, 0, 2, 0, 2, inPlace]),
+    [6, 2, 3, 2, 2], [15, 7, 2, 2, 3], [16, 0, 1, 1, 4], [17, 0, 1, 2, 4, true], [32, 0, 1, 1, 5, true]];
 proof("LOSSLESS_COLORS", pairs(FIRST_STEPS, pairs([0, 1], [NO_CHANGE, NEGATE, ADD_GREEN])).map(([[w, y, count, across, shift, inPlace = false], x]) => [w, y, count, across, shift, ...x, inPlace]),
 function* lossless_crossed(execute, w, y, count, across, shift, reorder, last, inPlace) {
     const stride = 4 * w + 64, [from, fromStride] = inPlace ? [OUT, stride] : [IN, 100];
@@ -5100,7 +5101,8 @@ proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6,
 
 /* ---- Resizer for planes: planes.c ---- */
 
-const COLOR_ONE = 14392;
+const COLOR_ONE = 14392, FROM_LUMA_ONE = 19077, FROM_COLOR_ONE = 18651;
+const PLANE_PAIRS = 13;
 
 /** A table for two new samples at a time, for each of these windows of source samples. Both have any weights of a Lanczos
     kernel. Each window has them in another order. Returns the products for each new sample: weights and places in the source. */
@@ -5117,7 +5119,9 @@ function weightsForTwo(m, at, each, starts) {
         return both.map(one => order.map((k, j) => [m.weights[one + k], start + j]));
     });
 }
-// No plane has a sum above LANCZOS_ONE, so this limit is below that of m.assumed.
+// Of the five ranges, FROM_BRIGHTNESS has the largest sum. Even there, the absolute weights
+// in these cases fit the bound in weightsForTwo.
+if (1.6 * FROM_LUMA_ONE + PLANE_PAIRS > 2 * LANCZOS_ONE) throw new Error("the absolute weights can exceed the bound for a plane");
 RELIES.push(["weightsForTwo", ...relies("test/weights.c", "if (all > 1.6 * one + pairs)")]);
 
 /** Where the sums for column x of these four new rows are: a vector has two columns */
@@ -5145,14 +5149,18 @@ proof("PLANES", [[1], [2], [3], [4]], function* planes_down(execute, each) {
     }
 });
 
-// Sums of columns for four rows, which can become columns. JPEG files use all values. WebP files have the range of video:
-// brightness above 16, and colors around 128, for which the weights have a sum of 14392.
-// The usual numbers of pairs have functions of their own.
-proof("PLANES", [...pairs([1, 2, 3, 5, 6, 8, 11], [0, 1, 2]).map(([each, kind]) => [each, kind, (each + kind) % 2]), ...[4, 7, 9, 10, 12, 13].map(each => [each, 0, 0])],
-    relies("planes.h", "JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS"),
-    relies("planes.c", "LUMA_ONE = 14071, COLOR_ONE = 14392"),
+// Sums for four rows, which can become columns. In either direction the weights change the range.
+// Black is 0 in JPEG and 16 in WebP. Neutral colors stay at 128. The usual numbers of pairs have
+// functions of their own, including 4 and 7 for the short kernel.
+proof("PLANES", pairs(range(1, PLANE_PAIRS + 1), pairs(range(0, 5), [0, 1])).map(x => x.flat()),
+    relies("planes.h", "JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS, FROM_BRIGHTNESS, FROM_COLORS"),
+    relies("planes.c", "LUMA_ONE = 14071, COLOR_ONE = 14392, FROM_LUMA_ONE = 19077, FROM_COLOR_ONE = 18651"),
     function* planes_across(execute, each, kind, turn) {
-        const [middle, low, high] = [[0, 0, 255], [16, 16, 235], [Fraction.of(128).sub(Fraction.of(128 * 64 * COLOR_ONE, 1 << 20)), 0, 255]][kind];
+        const offset = (from, to, one) => Fraction.of(to).sub(Fraction.of(from * one, LANCZOS_ONE));
+        const [middle, low, high] = [
+            [0, 0, 255], [16, 16, 235], [offset(128, 128, COLOR_ONE), 0, 255],
+            [offset(16, 0, FROM_LUMA_ONE), 0, 255], [offset(128, 128, FROM_COLOR_ONE), 0, 255],
+        ][kind];
         for (const n of [0, each < 4 ? 13 : 16]) {
             const all = Math.ceil(n / 8) * 8, stride = turn ? 7 : 19, place = (x, row) => OUT + (turn ? x * stride + row : row * stride + x);
             const prepare = m => {
