@@ -128,16 +128,17 @@ async function frames(mine, results, { body, from, line, width, height, side }) 
     const count = Math.min(12, line.frames), folder = at("frames");
     if (line.png && side === 360) { mkdirSync(folder); await run(FF, [...quiet, "-i", from, "-fps_mode", "passthrough", join(folder, "%05d.png")]); }
     for (const [id, data] of Object.entries(results)) {
-        const made = await timeline(data), scores = []; mine[id].moves = [made.frames, made.total, made.loop ?? null];
+        const made = await timeline(data), scores = [], averages = []; mine[id].moves = [made.frames, made.total, made.loop ?? null];
         if (side !== 360) continue;
         for (let n = 0; n < count; n++) {
             const t = (n + .5) / count, a = frameAt(line, t * line.total), b = frameAt(made, t * line.total);
             const { data: raw, info } = await (line.png ? sharp(join(folder, String(a + 1).padStart(5, "0") + ".png")) : sharp(body, { page: a, ...any })).toColourspace("srgb").flatten({ background: "white" }).raw().toBuffer({ resolveWithObject: true });
             await save(sharp(raw, { raw: { width: info.width, height: info.height, channels: info.channels } }).resize(width, height, { fit: "fill" }), at("right.png"));
             await save(sharp(await sharp(data, { page: b }).flatten({ background: "white" }).png().toBuffer()), at("shown.png"));
-            scores.push(await score(at("right.png"), at("shown.png")));
+            await save(averaged({ data: raw, info }, width, height), at("averaged.png"));
+            scores.push(await score(at("right.png"), at("shown.png"))); averages.push(await score(at("averaged.png"), at("shown.png")));
         }
-        mine[id].score = round(scores.reduce((a, b) => a + b, 0) / count); mine[id].worst = Math.min(...scores);
+        const mean = list => round(list.reduce((a, b) => a + b, 0) / count); mine[id].score = mean(scores); mine[id].averaged = mean(averages); mine[id].worst = Math.min(...scores);
     }
     rmSync(folder, { recursive: true, force: true });
 }
@@ -199,14 +200,14 @@ async function options(p) {
         list.push({ id: `${key}/${engine === old ? "before" : Object.values(more).map((v, i) => `${Object.keys(more)[i]}=${v}`)[0] ?? "default"}`, engine, options: { width: side, height: side, format, quality: Number(quality), ...more }, times: [] });
     }
     for (let n = 0; n < (moves ? 4 : 7); n++) for (const s of n % 2 ? [...list].reverse() : list) if (!s.error) await timed(async () => { s.size = await s.engine(from, at("o"), s.options); }).then(t => s.times.push(t), error => { s.error = error.code ?? error.message.slice(0, 80); });
-    // The same small picture for our writers and for libwebp, which is in sharp
-    if (!moves) {
+    // Every fourth one, because it takes long: the same small picture for our writers and for libwebp, which is in sharp
+    if (!moves && there.indexOf(p) % 4 === 0) {
         const png = at("small.png"); writeFileSync(png, await small(p)); const box = { width: side, height: side }, theirs = webp => () => sharp(png).webp(webp).toFile(at("o"));
         const same = { k: () => one(png, at("o"), box), s: theirs({ quality: 80 }), sbest: theirs({ quality: 80, effort: 6 }),
             "k-lossless": () => one(png, at("o"), { ...box, lossless: true }), "k-lossless-small": () => one(png, at("o"), { ...box, lossless: true, effort: "small" }), "s-lossless": theirs({ lossless: true }), "s-lossless-best": theirs({ lossless: true, quality: 100, effort: 6 }) };
         row.same = {}; const taken = Object.fromEntries(Object.keys(same).map(id => [id, []]));
-        for (let n = 0; n < 7; n++) for (const id of n % 2 ? Object.keys(same).reverse() : Object.keys(same)) { taken[id].push(await timed(same[id])); row.same[id] = { bytes: statSync(at("o")).size }; }
-        for (const id in taken) row.same[id].t = middle(taken[id].slice(2));
+        for (let n = 0; n < 7; n++) for (const id of n % 2 ? Object.keys(same).reverse() : Object.keys(same)) { if (n > 2 && taken[id].at(-1)[1] > 200) continue; taken[id].push(await timed(same[id])); row.same[id] = { bytes: statSync(at("o")).size }; }
+        for (const id in taken) row.same[id].t = middle(taken[id].slice(taken[id].length > 3 ? 2 : 1));
     }
     const seen = !moves && !(p.kind === "svg" && /<text\b/.test(body)) && !(about.space === "cmyk" && !about.icc); let right;
     for (const s of list) {

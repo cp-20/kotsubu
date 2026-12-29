@@ -33,6 +33,12 @@ test("the second page says who is better, whoever that is", () => {
     assert.match(page, /Long animations are most of what Kotsubu refuses \(1 of the pictures\)/);
     assert.match(page, /FFmpeg takes 30 ms with its start, and Node\.js with Kotsubu 80 ms/);
     assert.match(page, /With its fastest setting for WebP \(effort 0\), sharp takes 9\.0 ms/);
+    assert.doesNotMatch(page, /lose more details/);
+    // Lower with one reference is only another way to reduce, and lower with both is worse.
+    other.whole[0].s360.k = [2, 2, 100, 70, 90];
+    assert.doesNotMatch(text(compare(other, null, "")), /lose more details/);
+    other.whole[0].s360.k = [2, 2, 100, 70, 71];
+    assert.match(text(compare(other, null, "")), /Photos lose more details when Kotsubu makes them small: they score 70, 79 with sharp and 78 with FFmpeg/);
     // The other way round
     for (const p of other.equal[360]) { p.lossless.s = p.lossless.fbest = -.1; p.webp.s = p.webp.fbest = .3; }
     other.whole[1].s360.k = [1, 1, 100, 80, 81];

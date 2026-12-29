@@ -45,6 +45,9 @@ function server(d) {
     // Where the others are better, from the numbers
     const loses = lines.slice(1).flatMap(l => { const v = usual(l.list, 360); return v[0] > Math.min(v[1], v[2]) ? [`<b>${html(l.name)}</b> take ${ms(v[0])} instead of ${ms(v[1])} with sharp and ${ms(v[2])} with FFmpeg.`] : []; });
     for (const [format, name] of [["webp", "WebP"], ["jpeg", "JPEG"]]) for (const l of lines.slice(1)) { const v = bytesPanel(e, format, name).of(l.list), worse = ["sharp", "FFmpeg"].filter((_, i) => v[i] >= .005); if (worse.length) loses.push(`<b>${html(l.name)} as ${name}</b> are ${larger(Math.max(...known(v)))} than those of ${worse.join(" and ")}.`); }
+    // Only if both ways to make the right picture say so
+    const scores = (list, i) => { const own = together(list, 360).filter(r => ["k", "s", "f"].every(who => Number.isFinite(r[who][i]))); return own.length ? ["k", "s", "f"].map(who => median(own.map(r => r[who][i]))) : [0, 0, 0]; };
+    for (const l of lines.slice(1)) { const v = scores(l.list, 3), a = scores(l.list, 4); if ([1, 2].some(i => v[i] - v[0] >= 3 && a[i] - a[0] >= 3)) loses.push(`<b>${html(l.name)}</b> lose more details when Kotsubu makes them small: they score ${Math.round(v[0])}, ${Math.round(v[1])} with sharp and ${Math.round(v[2])} with FFmpeg (SSIMULACRA2).`); }
     if (ratio("lossless", "s") >= .005) loses.push(`<b>Lossless WebP files</b> are ${range(["s", "fbest"].map(i => ratio("lossless", i)))}${seconds ? `. But one takes ${seconds}` : ""}.`);
     const refused = d.whole.filter(p => !p.s360.k && (p.s360.s || p.s360.f)).length, start = [median(one.map(r => r.process)), median(one.map(r => r.ffmpeg))];
     if (refused) loses.push(`<b>Long animations</b> are most of what Kotsubu refuses (${whole(refused)} of the pictures).`);
