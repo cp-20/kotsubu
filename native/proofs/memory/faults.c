@@ -1741,6 +1741,83 @@ PROMISE(writes(half ALSO(held_say)) gives(HELD_RIGHT))
 #endif
 }
 
+typedef struct { int n, other; _Bool ready, seal; int *data; } Box;
+#define BOX_RIGHT(p) CLOSED((p)->ready, (p)->n == 0)
+
+/* Proof: closed-tables */
+void
+good_closed_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box)) && BOX_RIGHT(p)) writes(p->other) gives(BOX_RIGHT(p)))
+{
+	p->other = 5;
+}
+
+/* Proof: closed-tables */
+void
+bad_closed_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box)) && BOX_RIGHT(p)) writes(p->n) gives(BOX_RIGHT(p)))
+{
+	int *q = &p->n;
+	*q = 1;
+}
+
+/* Proof: closed-tables */
+void
+bad_closed_box_flag(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) writes(p->ready) gives(BOX_RIGHT(p)))
+{
+	p->ready = 1;
+}
+
+/* Passing the address of the box does not read its private block. */
+#ifdef CLOSED_TABLES
+#define BOX_DATA(p)
+#else
+#define BOX_DATA(p) needs(object((p)->data, sizeof(int)))
+#endif
+void
+good_fill_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) BOX_DATA(p) writes(p->n, p->ready HIDDEN(*p->data)) gives(BOX_RIGHT(p)))
+{
+	*p->data = 0;
+	p->n = 0;
+}
+
+/* Proof: closed-tables */
+void
+good_pass_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) BOX_DATA(p) writes(p->n, p->ready HIDDEN(*p->data)) gives(BOX_RIGHT(p)))
+{
+	good_fill_box(p);
+}
+
+/* A copy of the whole structure may reveal the private pointer. Proof: closed-tables */
+void
+bad_pass_box_copy(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) BOX_DATA(p) writes(p->n, p->ready HIDDEN(*p->data)) gives(BOX_RIGHT(p)))
+{
+	good_fill_box(p);
+	Box copy = *p;
+	(void) copy;
+}
+
+/* Proof: closed-tables */
+void
+bad_pass_box_read(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) BOX_DATA(p) writes(p->n, p->ready HIDDEN(*p->data)) gives(BOX_RIGHT(p)))
+{
+	good_fill_box(p);
+	(void) p->data;
+}
+
+/* The flag can stand for a fact about something else. Proof: closed-tables */
+void
+bad_closed_whole_box(Box *p)
+PROMISE(needs(object(p, sizeof(Box))) writes(*p) gives(CLOSED(p->seal, half == 3)))
+{
+	*p = (Box) { .seal = 1 };
+}
+
 /* What decides whether a function changes something stays the same. */
 void
 good_counting(void)

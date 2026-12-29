@@ -113,7 +113,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { Source, mentioned, places, plain, separated, withoutResults } from "./slice.mjs";
+import { Source, mentioned, plain, separated, withoutResults } from "./slice.mjs";
 
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
 const hidden = "only_with_open_steps", end = "the end is within reach", some = "some result is of this kind", list = join(here, "unproven.txt"), slow = join(here, "slow.txt"), faults = join(here, "faults.c"), slug = text => text.replace(/\W/g, "-"), inside = (file, folder) => file.startsWith(folder + "/");
@@ -559,13 +559,13 @@ async function badlyClosed(unit, name, callees) {
         if (changing.length) return `${changing.map(f => `${f}()`).join(", ")} can change the input`;
     }
     if (!("closed-tables" in unit.options(name))) return "";
-    const seen = places([closed.body(name), ...[name, ...callees].map(f => ["requires", "ensures"].map(c => closed.promise(f, `__CPROVER_${c}`)).join(" "))].join(" "));
+    const seen = closed.seen(name, callees, about);
     // The address of the reader says nothing about what it contains.
     seen.delete("z");
     // CBMC only refuses it if the function changes something in HIDDEN() itself. Other changes would leave the fact as it was.
     for (const [fact, what] of about) if (seen.has(fact)) {
         for (const x of closed.changed(name, x => callees.includes(x), fact)) {
-            if (x === fact) found.push(`${name}() sets ${fact} itself instead of checking it`);
+            if (x === fact || fact.startsWith(`${x}.`)) found.push(`${name}() sets ${fact} itself instead of checking it`);
             if (both(what, x)) found.push(`${name}() changes ${x} itself, which ${fact} is about`);
         }
     }
