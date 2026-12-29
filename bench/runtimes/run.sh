@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash bench/runtimes/run.sh [--smoke | --every=N]: the same conversions in other WebAssembly runtimes. See bench/README.md.
-# It downloads the official packages of the runtimes into build/runtimes, and writes bench/local/runtimes/results.json. Needs a source build, Go, a C compiler, CMake and GNU time.
+# It downloads the official packages of the runtimes into build/runtimes, stops if one isn't the file that packages.txt describes, and writes bench/local/runtimes/results.json. Needs a source build, Go, a C compiler, CMake and GNU time.
 # ONLY="wazero bun" only measures these and Node.js.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
