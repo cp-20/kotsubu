@@ -8,29 +8,14 @@
 913 few_codes (jpeg-coefficients.h)
 912 more_bits (vp8l-codes.c) part 2 of 5
 903 copy_above (alpha-mask.c)
-869 code_steps (jpeg-steps.h) WIDE_TABLE=0
 837 says_next (proofs/memory/jpeg-squares.h)
-817 code_steps (jpeg-steps.h) WIDE_TABLE=1
-806 says_one_code (proofs/memory/lane-squares.h) WIDE_TABLE=1
 743 one_first (jpeg-steps.h) WIDE_TABLE=1
-694 says_one_code (proofs/memory/lane-squares.h) WIDE_TABLE=0
 674 copy_below (png-reader.c) PNG_HAS_ABOVE=1
-669 few_steps (jpeg-coefficients.h) part 1 of 3
-669 few_steps (jpeg-coefficients.h) part 2 of 3
-669 few_steps (jpeg-coefficients.h) part 3 of 3
 666 read_picture_rows (vp8l-picture.c)
 647 shorter_steps (jpeg-steps.h) WIDE_TABLE=0 part 1 of 3
 647 shorter_steps (jpeg-steps.h) WIDE_TABLE=0 part 2 of 3
 647 shorter_steps (jpeg-steps.h) WIDE_TABLE=0 part 3 of 3
-599 says_next_code (proofs/memory/lane-squares.h) WIDE_TABLE=0 part 1 of 2
-599 says_next_code (proofs/memory/lane-squares.h) WIDE_TABLE=0 part 2 of 2
-588 lane_step (jpeg-lanes.h) WIDE_TABLE=1 part 1 of 2
-588 lane_step (jpeg-lanes.h) WIDE_TABLE=1 part 2 of 2
-588 next_steps (jpeg-steps.h) WIDE_TABLE=1 part 1 of 2
-588 next_steps (jpeg-steps.h) WIDE_TABLE=1 part 2 of 2
 580 read_quickly (vp8/levels.c)
-577 says_next_code (proofs/memory/lane-squares.h) WIDE_TABLE=1 part 1 of 2
-577 says_next_code (proofs/memory/lane-squares.h) WIDE_TABLE=1 part 2 of 2
 566 shorter_steps (jpeg-steps.h) WIDE_TABLE=1 part 1 of 3
 566 shorter_steps (jpeg-steps.h) WIDE_TABLE=1 part 2 of 3
 566 shorter_steps (jpeg-steps.h) WIDE_TABLE=1 part 3 of 3
@@ -45,28 +30,20 @@
 508 first_steps (jpeg-steps.h) WIDE_TABLE=1
 496 write_drawing_tokens (vp8l-any.c)
 488 next_pixels (png-reader.c) PNG_HAS_ABOVE=0
-485 lane_round (jpeg-lanes.h) WIDE_TABLE=1 part 1 of 2
-485 lane_round (jpeg-lanes.h) WIDE_TABLE=1 part 2 of 2
 478 next_pixels (png-reader.c) PNG_HAS_ABOVE=1
 470 next_block (vp8/levels.c)
 470 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=1 BITS_LESS_ONE=6
 469 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=0 BITS_LESS_ONE=5
-465 lane_step (jpeg-lanes.h) WIDE_TABLE=0 part 1 of 2
-465 lane_step (jpeg-lanes.h) WIDE_TABLE=0 part 2 of 2
 464 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=1 BITS_LESS_ONE=4
 461 sort_32 (zlib-reader.c) FEW_SYMBOLS=0
 452 few_shorter (jpeg-coefficients.h) STATE_NUMBER=0
-450 lane_repeats (jpeg-lanes.h) WIDE_TABLE=1
 450 hide_rows (png-reader.c)
 444 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=0 BITS_LESS_ONE=1
 439 says_lane_codes (proofs/memory/lane-squares.h) WIDE_TABLE=1
-432 table_says (vp8l-codes.c)
 431 few_shorter (jpeg-coefficients.h) STATE_NUMBER=1
 422 count_lengths (vp8l-writer.c)
 417 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=1 BITS_LESS_ONE=0
-416 build_table (vp8l-codes.c) part 1 of 3
 416 enter_row (vp8l-picture.c)
-414 lane_repeats (jpeg-lanes.h) WIDE_TABLE=0
 401 follow_path (deflate.c)
 393 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=0 BITS_LESS_ONE=0
 392 add_line (alpha-mask.c) COUNTING=0
@@ -74,8 +51,6 @@
 389 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=1 BITS_LESS_ONE=3
 389 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=1 BITS_LESS_ONE=7
 378 says_lane_codes (proofs/memory/lane-squares.h) WIDE_TABLE=0
-374 lane_round (jpeg-lanes.h) WIDE_TABLE=0 part 1 of 2
-374 lane_round (jpeg-lanes.h) WIDE_TABLE=0 part 2 of 2
 374 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=0 BITS_LESS_ONE=2
 373 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=0 BITS_LESS_ONE=3
 365 make_fours (gif-planes.c)
@@ -97,7 +72,6 @@
 314 few_shorter (jpeg-coefficients.h) STATE_NUMBER=2
 313 read_fast (vp8l-picture.c) OPAQUE=0
 309 says_step_known (proofs/memory/lane-tables.h) WIDE_TABLE=1 BITS_LESS_ONE=8
-297 deflate_push (deflate.c) part 1 of 2
 295 keep_from (zlib-reader.c)
 292 complete (vp8l-codes.c)
 292 vp8l_open (vp8l-reader.c)
@@ -151,7 +125,6 @@
 217 put_smoothed (vp8/smooth.h) part 3 of 3
 217 read_chances (vp8/decoder.c)
 217 read_webp_rows (codecs.c) FOR_FILTER=1
-215 deflate_push (deflate.c) part 2 of 2
 214 webp_rows (webp-reader.c) FOR_KIND=3
 212 read_one_part (tiff-reader.c)
 211 one_rest (jpeg-steps.h) WIDE_TABLE=1
@@ -182,8 +155,6 @@
 184 says_round_at (proofs/memory/lane-squares.h) WIDE_TABLE=0
 183 keep_usual (vp8/levels.c)
 183 read_and_resize (tiff-reader.c)
-182 next_steps (jpeg-steps.h) WIDE_TABLE=0 part 1 of 2
-182 next_steps (jpeg-steps.h) WIDE_TABLE=0 part 2 of 2
 180 read_scans (jpeg-reader.c) FOR_PLANES=1
 180 same_behind (strips.c)
 180 says_entry (proofs/memory/lane-squares.h) WIDE_TABLE=1 LANE_KIND=3
@@ -191,12 +162,10 @@
 179 put_smoothed (vp8/samples.c) part 1 of 3
 179 radial_row (svg/paint.c)
 179 decode_four (png-reader.c) PNG_IS_PAETH=0 PNG_HAS_KEY=1 PNG_HAS_ABOVE=1
-177 push_png (complete/codec.c) PNG_STAGE=2 part 1 of 2
 177 vp8l_colors (vp8l.c) VP8L_SEARCH=1
 176 finish_picked (webp.c) part 2 of 2
 176 says_entry (proofs/memory/lane-squares.h) WIDE_TABLE=0 LANE_KIND=3
 175 count_sizes (zlib-reader.c) FEW_SYMBOLS=0
-175 flow_push (complete/codec.c) part 1 of 4
 174 alpha_rows (alpha-reader.c) FOR_RAW=0
 174 find_visible (webp.c) part 2 of 2
 174 lane_look (jpeg-lanes.h) WIDE_TABLE=0
@@ -207,7 +176,6 @@
 172 read_rows (png-reader.c)
 171 says_entry (proofs/memory/lane-squares.h) WIDE_TABLE=0 LANE_KIND=1
 171 go_down (png-reader.c) PNG_HAS_ABOVE=1
-170 encode_lossy (webp.c) part 1 of 3
 169 only_one (zlib-codes.h)
 169 read_directory (tiff-tags.c)
 169 read_lengths (vp8l-codes.c) part 11 of 12
@@ -247,16 +215,13 @@
 148 next_levels (alpha-reader.c) FOR_RAW=0
 148 sum_rows (planes.c)
 148 undo_two_rows (png-reader.c) PNG_HAS_ABOVE=0
-147 flow_push (complete/codec.c) part 4 of 4
 147 jpeg_reader_read (jpeg-reader.c) FOR_PLANES=0
 147 paint_area (svg/paint.c)
 147 predict_band (vp8l-any.c) part 2 of 2
 147 says_entry (proofs/memory/lane-squares.h) WIDE_TABLE=1 LANE_KIND=2
-146 add_animation (complete/codec.c)
 146 write_indices (vp8l.c)
 146 go_down (png-reader.c) PNG_HAS_ABOVE=0
 145 code_entries (jpeg-steps.h) WIDE_TABLE=1
-145 encode_lossy (webp.c) part 2 of 3
 144 few_state (jpeg-coefficients.h) STATE_NUMBER=2
 144 read_bands (jpeg-reader.c) FOR_PLANES=0
 144 vp8l_any (vp8l-any.c)
@@ -276,9 +241,7 @@
 137 read_next (jpeg-reader.c) FOR_PLANES=1
 137 zlib_says_fast (zlib-says.h) FAST_WORDS=1
 136 code_lengths (deflate-blocks.c) FOR_DISTANCES=1 FOR_HEADER=0
-135 build_groups (vp8l-picture.c)
 135 says_entry (proofs/memory/lane-squares.h) WIDE_TABLE=1 LANE_KIND=1
-135 try_both (vp8l-any.c)
 135 take_rows (png-reader.c)
 134 add_many_colors (webp.c)
 134 blocks_at (jpeg-reader.c)
@@ -296,7 +259,6 @@
 131 start_planes (jpeg-reader.c)
 130 add_payload (webp.c)
 130 lane_rows (jpeg-reader.c) FOR_PLANES=1
-130 push_jpeg (complete/codec.c) JPEG_STAGE=2
 130 says_few_known (proofs/memory/few-tables.h) BITS_LESS_ONE=9
 129 store_firsts (jpeg-reader.c) part 1 of 2
 128 copy_steps (jpeg-steps.h) WIDE_TABLE=1
@@ -305,9 +267,7 @@
 127 read_planes (webp-reader.c)
 126 plain_row (jpeg-rare.h)
 126 zlib_says_length (zlib-says.h)
-125 push_png (complete/codec.c) PNG_STAGE=1 part 1 of 2
 125 put_matches (zlib-reader.c)
-124 build_table (vp8l-codes.c) part 3 of 3
 124 read_next (jpeg-reader.c) FOR_PLANES=0
 122 cuts_color (webp.c)
 122 store_fours (jpeg-reader.c)
@@ -319,12 +279,9 @@
 119 read_levels (vp8/levels.c) FOR_SEGMENT=3
 118 update_screen (webp.c)
 117 find_opaque (vp8l-reader.c)
-117 flow_reserve (complete/codec.c)
 116 decide_sample (jpeg-rare.h)
-116 push_png (complete/codec.c) PNG_STAGE=0 part 1 of 2
 115 finish_picture_rows (jpeg-reader.c)
 115 says_few_known (proofs/memory/few-tables.h) BITS_LESS_ONE=5
-114 encode_lossy (webp.c) part 3 of 3
 114 read_rare (zlib-reader.c) RARE_KIND=0
 114 says_few_known (proofs/memory/few-tables.h) BITS_LESS_ONE=4
 113 says_few_known (proofs/memory/few-tables.h) BITS_LESS_ONE=2
@@ -335,7 +292,6 @@
 111 find_visible (webp.c) part 1 of 2
 110 pick_planes (webp.c)
 110 save_canvas (gif-reader.c)
-109 lane_meets (jpeg-lanes.h) part 1 of 2
 108 add_filter (svg/filter.c)
 108 clear_changes (vp8/levels.c)
 108 complete_rows (png-reader.c) PNG_IN_RING=0
@@ -359,7 +315,6 @@
 100 few_next_codes (jpeg-coefficients.h)
 100 lanes_follow (jpeg-reader.c) FOR_PLANES=0 part 2 of 2
 100 merge_pixels (vp8l-symbols.c) PIXEL_TABLE=3
-100 start_loop (vp8l-picture.c)
 99 cheapest_way (vp8l-any.c)
 99 draw_indices (gif-reader.c) part 1 of 3
 99 lanes_follow (jpeg-reader.c) FOR_PLANES=0 part 1 of 2
@@ -385,7 +340,6 @@
 95 finish_picked (webp.c) part 1 of 2
 95 read_runs (bmp.c)
 94 build_steps (jpeg-steps.h) WIDE_TABLE=0
-94 flow_finish (complete/codec.c)
 94 prepare_canvas (gif-reader.c)
 94 read_number (vp8l-codes.c) OPAQUE=0
 94 says_few_known (proofs/memory/few-tables.h) BITS_LESS_ONE=0
@@ -444,7 +398,6 @@
 76 draw (vp8/samples.c) part 2 of 8
 76 draw_next_frame (gif-reader.c)
 76 draw_outline (svg/draw.c)
-76 flow_push (complete/codec.c) part 3 of 4
 76 restore_groups (gif-reader.c)
 76 write_alone (webp.c)
 76 write_drawing (vp8l-any.c)
@@ -484,7 +437,6 @@
 68 enter_codeword (vp8l-codes.c) part 4 of 5
 68 lzw_one (gif-lzw.h)
 68 packbits_rows (tiff-rows.c)
-68 push_jpeg (complete/codec.c) JPEG_STAGE=0
 68 start_plane_rows (tiff-reader.c)
 68 sum_matrix (svg/effects.c)
 68 take_canvas_row (codecs.c) FOR_FILTER=1
@@ -508,7 +460,6 @@
 64 shorter_codes (jpeg-bits.h) BITS_LESS_ONE=7
 64 survey_tile (vp8l-any.c)
 63 draw_part_indices (gif-reader.c)
-63 put_copy (vp8l-symbols.c)
 63 rows_that_fit (svg/paint.c)
 63 shorter_codes (jpeg-bits.h) BITS_LESS_ONE=8
 63 zlib_says_count (zlib-says.h)
@@ -521,14 +472,11 @@
 60 add_picked_lossless (webp.c)
 60 alpha_close (alpha-reader.c)
 60 code_split (vp8/encoder.c)
-60 compress_rows (png-writer.c)
 60 dot_rows_6 (resize.c)
-60 flow_drop (complete/codec.c)
 60 free_memory (jpeg-reader.c)
 60 lanes_drop (jpeg-scan.c)
 60 make_lossless (webp.c)
 60 undo_four_rows (png-reader.c) PNG_HAS_ABOVE=1
-59 check_png (complete/codec.c)
 59 draw_content (svg/draw.c)
 59 merge_pixels (vp8l-symbols.c) PIXEL_TABLE=0
 59 set_property (svg/style.c)
@@ -543,7 +491,6 @@
 58 take_step (tiff-fax.c)
 58 unseen_row (unseen.c) part 1 of 2
 57 code_lengths (deflate-blocks.c) FOR_DISTANCES=1 FOR_HEADER=1
-57 look_up_symbols (vp8l-symbols.c)
 57 restore_indices (gif-reader.c)
 57 says_part (proofs/memory/lane-squares.h) WIDE_TABLE=1
 57 skip_rest (jpeg-reader.c)
@@ -582,7 +529,6 @@
 52 write_photo_rows (vp8l-any.c) part 1 of 2
 52 undo_four_rows (png-reader.c) PNG_HAS_ABOVE=0
 51 add_columns_8 (planes.c)
-51 lane_meets (jpeg-lanes.h) part 2 of 2
 51 row_kind (resize.c)
 51 start_canvas (tiff-reader.c)
 51 start_row (jpeg-reader.c)
@@ -591,7 +537,6 @@
 50 find_drawing_tokens (vp8l-any.c)
 50 next_block (vp8/tokens.h)
 50 predict_average (vp8l-any.c)
-50 push_frames (complete/codec.c)
 50 read_with (zlib-reader.c) part 2 of 3
 50 sequence_add (complete/codec.c)
 50 start_neighbours (vp8/levels.c)
@@ -668,7 +613,6 @@
 44 webp_rows (webp-reader.c) FOR_KIND=2
 44 write_photo_file (vp8l-any.c)
 43 copy_pixels (gif-planes.c)
-43 lane_event (jpeg-lanes.h)
 43 lzw_copy (gif-lzw.h)
 43 mcus_to_row (jpeg-reader.c)
 43 says_codes_at (proofs/memory/lane-squares.h) WIDE_TABLE=1
@@ -695,7 +639,6 @@
 40 dot_rows_2 (resize.c)
 40 draw_inside (svg/draw.c)
 40 find_levels (jpeg-writer.c)
-40 mixed_edge (webp.c)
 40 paint_band (svg/paint.c)
 40 plane_new (planes.c)
 40 predict_nearer (vp8l-any.c)
@@ -715,7 +658,6 @@
 38 code_large (vp8/encoder.c)
 38 compress_well (png-writer.c)
 38 copy_short (zlib-reader.c)
-38 find_group (vp8l-picture.c)
 38 find_near (vp8l-any.c)
 38 finish_planes (jpeg-reader.c)
 38 go_on (zlib-reader.c) STATE_KIND=1
@@ -754,14 +696,12 @@
 36 next_fours (png-reader.c) PNG_HAS_ABOVE=0
 35 add_columns_11 (planes.c)
 35 fewer_macroblocks (webp.c)
-35 find_frames (gif.c)
 35 lane_marker (jpeg-lanes.h)
 35 later_steps (jpeg-steps.h) WIDE_TABLE=1
 35 outline_shape (svg/draw.c)
 35 predict_gradient (vp8l-any.c)
 35 read_single_codes (tiff-lzw.c)
 35 read_smoothing (vp8/decoder.c)
-35 read_with_loop (vp8l-picture.c)
 35 tiff_jpeg_free (tiff-jpeg.c)
 35 wide_turn (jpeg-lanes.h)
 35 write_image (vp8l-any.c)
@@ -790,8 +730,6 @@
 33 whole_steps (jpeg-steps.h) WIDE_TABLE=0
 33 zlib_says_at_most_one (zlib-says.h)
 32 add_in_full (webp.c)
-32 lane_singles (jpeg-lanes.h)
-32 make_lengths (vp8l-writer.c)
 32 no_beginning (vp8l-codes.c)
 32 predict_half (vp8l-any.c)
 32 read_block (vp8/levels.c)
@@ -810,7 +748,6 @@
 31 fill_step (svg/filter.c)
 31 fill_touching (vp8/encoder.c)
 31 find_squares (marks.c)
-31 lane_continues (jpeg-lanes.h)
 31 lane_went_beyond (jpeg-lanes.h) WIDE_TABLE=1
 31 look_skip (jpeg-reader.c)
 31 movie_finish (webp.c)
@@ -834,7 +771,6 @@
 30 map_row (svg/effects.c)
 30 mark_all (gif-reader.c)
 30 movie_free (webp.c)
-30 push_png (complete/codec.c) PNG_STAGE=1 part 2 of 2
 30 put_lengths (alpha-mask.c)
 30 put_macroblock (vp8/decoder.c)
 30 resize_rows (resize.c)

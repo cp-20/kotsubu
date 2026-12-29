@@ -7,9 +7,10 @@
 //                               several computers. If they all have the same --also, only the
 //                               time of what isn't proven there counts.
 //   prove.mjs --slow            after a complete run: write slow.txt, which knows these times
-//   prove.mjs --missing         look for macros that get two meanings with the options of any proof, and
-//                               compare the functions that no proof reaches with unproven.txt,
-//                               --write to change the list. "only compiled" are those that the
+//   prove.mjs --missing         look for macros that get two meanings with the options of any proof,
+//                               check that the proofs in slow.txt still exist and compare the functions
+//                               that no proof reaches with unproven.txt. --write updates the list
+//                               and drops obsolete times. "only compiled" are those that the
 //                               proofs don't read, because of #if. A function without a PROMISE that a proof
 //                               reaches is a part of that proof. With NAME..., it tells which ones
 //                               these are.
@@ -821,12 +822,22 @@ const proofs = jobs => jobs.flatMap(job => {
         ({ ...job, only, part: i + 1, parts, title: [job.title, only, parts > 1 ? `part ${i + 1} of ${parts}` : ""].filter(Boolean).join(" ") })));
 });
 
+const savedTimes = () => readFileSync(slow, "utf8").matchAll(/^(\d+) (.*)$/gm);
+
+/** Even a proof that no longer exists would take time away from a computer in share(). */
+function checkTimes(all) {
+    const titles = new Set(all.map(p => p.title)), times = [...savedTimes()], old = times.filter(([, , title]) => !titles.has(title));
+    if (!old.length) return;
+    if (!options.write) throw new Stop(["slow.txt names proofs that no longer exist (prove.mjs --missing --write).", ...old.map(([, , title]) => title)].join("\n"));
+    writeFileSync(slow, times.filter(([, , title]) => titles.has(title)).map(([line]) => line + "\n").join(""));
+}
+
 /** The proofs of one part of --shard, the longest ones first. slow.txt has all that take more than half a minute, and shares them out by their time. The name of
  *  each other one decides about its part. So a new function doesn't move others to a part that has no results of them yet. With `known`, all parts have the
  *  results of these proofs, so their time doesn't count. */
 function share(all, part, parts, known = new Set()) {
     const sums = Array(parts).fill(0), places = new Map();
-    for (const [, seconds, title] of readFileSync(slow, "utf8").matchAll(/^(\d+) (.*)$/gm)) {
+    for (const [, seconds, title] of savedTimes()) {
         if (known.has(title)) continue;
         const least = sums.indexOf(Math.min(...sums));
         sums[least] += Number(seconds);
@@ -871,6 +882,7 @@ async function main() {
     // Several files can have a function with the same name.
     const jobs = [...all.values()].map(job => ({ ...job, file: relative(native, job.unit.means(job.name) ? job.unit.path : job.place.file) })).map(job => ({ ...job, title: `${job.name} (${job.file})` }));
     const having = option => jobs.filter(j => option in j.unit.options(j.name)), trusted = having("trusted"), formula = having("formula");
+    const byCbmc = j => !trusted.includes(j) && !formula.includes(j);
     const checked = [...test.functions].filter(([, { file }]) => resolve(file) === faults).map(([n]) => n).filter(n => test.promises.has(n) && !("trusted" in test.options(n)));
     if (options.missing) {
         const read = new Set(units.flatMap(u => [...u.functions].map(([name, { file }]) => `${name} (${relative(native, file)})`))), unread = new Set((await pool(units, u => u.unseen())).flat()).difference(read);
@@ -891,8 +903,10 @@ async function main() {
             if (lost.length) throw new Stop([...new Set(lost)].join("\n"));
             return;
         }
-        await oneMeaning(proofs([...jobs.filter(j => !trusted.includes(j) && !formula.includes(j)), ...checked.map(name => ({ unit: test, name, title: name }))])
+        const current = proofs(jobs.filter(byCbmc));
+        await oneMeaning([...current, ...proofs(checked.map(name => ({ unit: test, name, title: name })))]
             .flatMap(({ unit, name, only }) => [macrosOf(unit, name, only), defined(only)].map(macros => ({ unit, macros }))));
+        checkTimes(current);
         const seen = new Set([...contained.keys(), ...jobs.map(j => j.place.id)]), promised = seen.size, lines = [];
         for (const unit of units) {
             const without = [...unit.functions].filter(([, place]) => !seen.has(place.id));
@@ -915,13 +929,13 @@ async function main() {
         throw new Stop(["unproven.txt isn't up to date (prove.mjs --missing --write).", ...[...is.difference(was)].map(x => `now without a proof: ${x}`), ...[...was.difference(is)].map(x => `no longer: ${x}`)].join("\n"));
     }
     if (options.slow) {
-        const times = proofs(jobs).map(({ title }) => ({ title, known: join(work, slug(title), "proven") })).filter(p => existsSync(p.known)).map(p => ({ ...p, seconds: Math.round(parseFloat(readFileSync(p.known, "utf8").split("\n")[1])) }));
+        const times = proofs(jobs.filter(byCbmc)).map(({ title }) => ({ title, known: join(work, slug(title), "proven") })).filter(p => existsSync(p.known)).map(p => ({ ...p, seconds: Math.round(parseFloat(readFileSync(p.known, "utf8").split("\n")[1])) }));
         return writeFileSync(slow, times.filter(t => t.seconds >= 30).sort((a, b) => b.seconds - a.seconds || (a.title < b.title ? -1 : 1)).map(t => `${t.seconds} ${t.title}\n`).join(""));
     }
     let chosen = jobs.filter(j => wanted(j.name, j.file));
     const unknown = names.filter(n => !chosen.some(j => j.name === n));
     if (unknown.length) throw new Stop(`No promise for ${unknown.join(", ")}`);
-    chosen = proofs(chosen.filter(j => !trusted.includes(j) && !formula.includes(j)));
+    chosen = proofs(chosen.filter(byCbmc));
     const [part, parts] = options.shard.split("/").map(Number), known = new Set();
     if (parts > 1 && options.also.length) await pool(chosen, async proof => { if ((await prove(proof, { ask: true })).known) known.add(proof.title); });
     chosen = share(chosen, part, parts, known);

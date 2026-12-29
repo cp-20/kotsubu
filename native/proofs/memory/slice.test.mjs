@@ -353,6 +353,7 @@ function tree(t, files) {
     for (const folder of ["svg", "vp8", "complete"]) mkdirSync(join(native, folder), { recursive: true });
     cpSync(import.meta.dirname, here, { recursive: true });
     cpSync(join(import.meta.dirname, "../../contracts.h"), join(native, "contracts.h"));
+    writeFileSync(join(here, "slow.txt"), "");
     writeFileSync(join(here, "faults.c"), `#include "contracts.h"
 int good_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { return n + 1; }
 int bad_one(int n) PROMISE(needs(n == 0) writes() gives(returned == 0)) { return n + 1; }
@@ -550,6 +551,21 @@ test("a planted mistake doesn't have to be refused again", cbmc, t => {
     assert.equal(reasons(/^as before$/, "--results", results), first);
     // Everybody else gets the message with the right lines.
     reasons(/ s$/);
+});
+
+test("old times don't count after a proof is divided into other parts", cbmc, t => {
+    const prove = tree(t, { "next.c": "/* Proof: cases FOR_X; parts 2 */\nint next(int n) PROMISE(needs(n == 0) writes() gives(returned == 1)) { return n + 1; }\n" });
+    const file = join(prove.root, "native/proofs/memory/slow.txt"), right = "75 next (next.c) FOR_X=1 part 2 of 2\n";
+    const update = () => prove("--missing", "", "", "--write");
+    writeFileSync(file, right);
+    assert.equal(update().status, 0);
+    writeFileSync(file, right + "49 next (next.c) FOR_X=1 part 2 of 3\n43 past (next.c)\n");
+    const { status, stderr } = prove("--missing");
+    assert.equal(status, 1);
+    assert.match(stderr, /slow\.txt.*next \(next\.c\) FOR_X=1 part 2 of 3.*past \(next\.c\)/s);
+    assert.equal(update().status, 0);
+    assert.equal(readFileSync(file, "utf8"), right);
+    assert.equal(prove("--missing").status, 0);
 });
 
 test("computers with the same results only divide what is left", cbmc, t => {
