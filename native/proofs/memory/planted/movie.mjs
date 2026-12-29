@@ -9,6 +9,7 @@ export default [
     ["the next frame receives an unchecked movie", "complete/codec.c", "sequence_push", "check_sequence(s);\n\treturn status;", "*(uint8_t *) s->movie = 0;\n\tcheck_sequence(s);\n\treturn status;", calls("check_sequence")],
     ["the caller receives an unchecked movie after getting the output", "complete/codec.c", "sequence_output", "check_sequence(s);\n\treturn &last;", "*(uint8_t *) s->movie = 0;\n\tcheck_sequence(s);\n\treturn &last;", calls("check_sequence")],
     ["an open movie is still ready for the next step", "webp.c", "open_movie", "only_proof(m->ready = 0;)", "only_proof(m->ready = 1;)", value],
+    ["a caller sees a different byte from the one that the writer checks", "webp.c", "check_movie", "only_proof(uint8_t ready;)", "only_proof(uint8_t other, ready;)", "a caller sees the checked byte of the movie"],
     ["a frame can start again before its call ends", "webp.c", "check_movie", "only_proof(m->ready = 1 + running;)", "only_proof(m->ready = 1;)", value],
     ["the frame asks for no time", "webp.c", "call_begins", "m->calls.asked = duration;", "m->calls.asked = 0;", value],
     ["even a successful frame breaks the file", "webp.c", "call_status", "\tm->file.broken |= status != 0;\n\tcheck_movie(IN_CALL, m);", "\tm->file.broken = 1;\n\tcheck_movie(IN_CALL, m);", value],

@@ -15,10 +15,11 @@ typedef struct Movie Movie;
 extern const size_t movie_bytes;
 #endif
 /* The first byte is 1 only after the constructor or a completed step between calls. */
+#define MOVIE_BETWEEN_CALLS(m) (movie_bytes >= 1 && *(const uint8_t *) (m) == 1)
 #ifdef WEBP_MOVIE_PRIVATE
 #define MOVIE_CHECKED(m) ((m)->ready == 1)
 #else
-#define MOVIE_CHECKED(m) (movie_bytes >= 1 && *(const uint8_t *) (m) == 1)
+#define MOVIE_CHECKED(m) MOVIE_BETWEEN_CALLS(m)
 #endif
 #define MOVIE(m) (object(m, movie_bytes) && MOVIE_CHECKED(m))
 /* In promises: planes of this size, whose rows are so many bytes apart */
