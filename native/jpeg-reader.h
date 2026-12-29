@@ -329,6 +329,7 @@ struct JpegReader {
  * only its own proofs need to know that they change. */
 #ifndef JPEG_TABLES
 #define JPEG_TABLES
+#define JPEG_STEPS(r)
 #endif
 
 /* ---- Functions ---- */
@@ -356,6 +357,7 @@ PROMISE(
 	writes(JPEG_TABLES)
 	writes(READER_CHANGES(r, img), heap)
 	READER_GIVES(r, img)
+	JPEG_STEPS(r)
 	gives(PROFILE_THEN(img->profile))
 	gives(COLOR_GRID(img))
 );
@@ -386,6 +388,7 @@ PROMISE(
 	writes(whole(r), whole(r->scan), whole(r->codes), whole(r->input), heap)
 	gives(points(r->scan, before(r->scan)) && points(r->codes, before(r->codes)) && points(r->input, before(r->input)))
 	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r))
+	JPEG_STEPS(r)
 );
 /* The samples of all components for the pixels of the next row, reduced to 8 bits */
 int jpeg_samples_row(JpegReader *r, const uint8_t *file, size_t size, uint8_t *out)

@@ -87,13 +87,14 @@ PROMISE(
 	writes(FIELDS(r, component, filled), FIELDS(r, coefficients, kept_input), whole(r->codes), whole(r->scan), r->deep, r->memory, numbers.last, said_dqt, heap)
 	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r) && r->pos <= img->len)
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(returned || PAST_SOS(r, img))
 )
 {
 	const int n = segment_size(r, img);
 	if (n < 1)
 		return 422;
 	const uint8_t *const p = img->src + r->pos + 4;
-	int status = scan_kind(r, r->scan, p, n);
+	int status = scan_kind(r, r->scan, p, n only_proof(, SOS_PAYLOAD(r, img)));
 	if (status)
 		return status;
 	if (!r->h)
@@ -104,7 +105,7 @@ PROMISE(
 	r->most_kept = count < MOST_SCANS ? count : MOST_SCANS;
 	if (!r->progressive && !r->lossless)
 		add_typical_codes(r->codes);
-	if ((status = start_samples(r)) || (status = start_scan(r, p, n)))
+	if ((status = start_samples(r)) || (status = start_scan(r, p, n only_proof(, SOS_PAYLOAD(r, img)))))
 		return status;
 	if (r->progressive && count <= MOST_SCANS)
 		plan_scans(r, scan, count);
@@ -120,6 +121,7 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && READER_INPUT(r) && SAMPLES_READY(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len && QUANT_SAID(r))
 	writes(TABLE_CHANGES, numbers.shared, numbers.last, said_dqt, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
+	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	int status = read_one_of_scans(r, img);

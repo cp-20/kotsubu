@@ -54,11 +54,33 @@ export default [
     ["the first block belongs to a different component", "jpeg-reader.c", "add_component", "(Part) { .component = k, .scale = c->scale", "(Part) { .component = (k + 1) & 3, .scale = c->scale", value],
     ["a scan sends every band to its first component", "jpeg-reader.c", "start_scan", "add_component(r, s, p[1 + 2 * i],", "add_component(r, s, p[1],", "the scan gives its band to the named component"],
 
+    // The boundaries of a scan header
+    ["the first scan takes a length byte for the component count", "jpeg-reader.c", "first_scan", "if (n < 1)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 4;", "if (n < 1)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 3;", calls("scan_kind")],
+    ["the first scan counts the precision byte as compressed data", "jpeg-reader.c", "first_scan", "pass_header(r, n);\n\tif (worth_lanes(", "pass_header(r, n - 1);\n\tif (worth_lanes(", gives],
+    ["a later scan takes a length byte for the component count", "jpeg-reader.c", "next_scan", "if (!r->buffered || n < 0)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 4;", "if (!r->buffered || n < 0)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 3;", calls("scan_kind")],
+    ["a later scan counts the precision byte as compressed data", "jpeg-reader.c", "next_scan", "pass_header(r, n);\n\treturn 0;", "pass_header(r, n - 1);\n\treturn 0;", gives],
+    ["the first TIFF scan takes a length byte for the component count", "jpeg-samples.h", "first_samples", "if (n < 1)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 4;", "if (n < 1)\n\t\treturn 422;\n\tconst uint8_t *const p = img->src + r->pos + 3;", calls("scan_kind")],
+    ["the first TIFF scan counts the precision byte as compressed data", "jpeg-samples.h", "first_samples", "pass_header(r, n);\n\treturn reads_bands(", "pass_header(r, n - 1);\n\treturn reads_bands(", gives],
+
+    // The picture and its scans
+    ["a new reader starts with an old table", "jpeg-reader.c", "jpeg_reader_new", "r->memory = MOST_COEFFICIENTS;", "r->memory = MOST_COEFFICIENTS;\n\tr->quant_known = 1;", gives],
     ["starting the picture resets the frame's table number", "jpeg-reader.c", "start_picture", "r->space = space_of(r);", "r->space = space_of(r);\n\tr->component[0].table = 0;", writes],
+    ["the first scan takes its band and identifiers from different bytes", "jpeg-reader.c", "first_scan", "start_picture(r, img)) || (status = start_scan(r, p, n", "start_picture(r, img)) || (status = start_scan(r, p - 1, n", calls("start_scan")],
     ["the first scan begins without the steps", "jpeg-reader.c", "first_scan", "\tr->buffered = r->progressive || p[0] < r->components;\n", "\tr->buffered = r->progressive || p[0] < r->components;\n\tr->quant_known = 0;\n", calls("start_scan")],
+    ["a later scan forgets its low bits before it starts", "jpeg-reader.c", "next_scan", "if (status || (status = start_scan(r, p, n only_proof(, SOS_PAYLOAD(r, img)))))", "r->scan->low = 0;\n\tif (status || (status = start_scan(r, p, n only_proof(, SOS_PAYLOAD(r, img)))))", calls("start_scan")],
+    ["the header drops the tables just before the first scan", "jpeg-reader.c", "read_headers", "if ((status = first_scan(r, img)))", "r->quant_known = 0;\n\tif ((status = first_scan(r, img)))", calls("first_scan")],
+    ["the next segment alters a step already used by the picture", "jpeg-reader.c", "read_next", "status = read_scan_data(r, img);\n\treturn status;", "status = read_scan_data(r, img);\n\tr->component[0].quant[0] = 1;\n\treturn status;", gives],
+    ["the last segment clears the precision of the first component", "jpeg-reader.c", "read_parts", "status = read_next(r, img);\n\treturn status;", "status = read_next(r, img);\n\tr->component[0].precision[0] = -1;\n\treturn status;", gives],
+    ["finishing the scans forgets a component's first scale", "jpeg-reader.c", "read_scans", "const int status = read_parts(r, img);", "const int status = read_parts(r, img);\n\tr->component[0].quant[0] = 0;", gives],
+    ["the JPEG result resets its first step", "jpeg-reader.c", "jpeg_reader_read", "status = read_scans(r, img);", "status = read_scans(r, img);\n\tr->component[0].quant[0] = 0;", gives],
 
     // JPEG data inside a TIFF file
     ["TIFF data doesn't get the steps of the file", "jpeg-samples.h", "jpeg_samples_tables", "\tr->pos = 0;\n", "\tr->pos = 0;\n\tr->quant_known = 0;\n", "the data gets the steps of the file"],
+    ["starting TIFF samples changes the identifier of a component", "jpeg-samples.h", "start_samples", "r->exact = 1;", "r->exact = 1;\n\tr->component[0].id = 1;", writes],
+    ["the first TIFF scan loses its band before it starts", "jpeg-samples.h", "first_samples", "if ((status = start_samples(r)) || (status = start_scan(r, p, n only_proof(, SOS_PAYLOAD(r, img)))))", "r->scan->last = 0;\n\tif ((status = start_samples(r)) || (status = start_scan(r, p, n only_proof(, SOS_PAYLOAD(r, img)))))", calls("start_scan")],
+    ["TIFF samples lose the first component's precision on return", "jpeg-samples.h", "read_samples", "return status == PICTURE_ENDS ? 0 : status > 0 ? status : 422;", "r->component[0].precision[0] = -1;\n\treturn status == PICTURE_ENDS ? 0 : status > 0 ? status : 422;", gives],
+    ["the TIFF strip clears the shared tables", "jpeg-samples.h", "jpeg_samples_start", "jpeg_says_again(QUANT_NOW(r));", "jpeg_says_again(QUANT_NOW(r));\n\tr->quant_known = 0;", keeps],
+    ["a row of TIFF samples changes the step for the next row", "jpeg-samples.h", "jpeg_samples_row", "const int y = r->rows++;", "const int y = r->rows++;\n\tr->component[0].quant[0] = 1;", writes],
 ];
 
 export const programs = [

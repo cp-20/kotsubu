@@ -17,6 +17,7 @@ static uint8_t bit_list[256][8];
 #define TABLE_CHANGES whole(shared), whole(short_skips), whole(scan_steps), SAID_VARIABLES
 #define SCAN_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list)
 #define JPEG_TABLES SCAN_TABLES, said_dqt
+#define JPEG_STEPS(r) gives(returned || QUANT_SAID(r))
 #if defined(CBMC) || defined(JPEG_SAYS)
 #include "proofs/memory/jpeg-squares.h"
 #include "proofs/memory/jpeg-tables.h"
@@ -40,6 +41,8 @@ static uint8_t bit_list[256][8];
 #define SAYS_STEP(bytes) ((void) 0)
 #endif
 #define KNOWS_JPEG_READER
+/* The promises of the reader already use the order defined below. */
+only_proof(static const uint8_t zigzag[64];)
 #include "jpeg-reader.h"
 #include <stdlib.h>
 #include "geometry.h"
@@ -3798,6 +3801,11 @@ PROMISE(
 
 /* ---- Headers of scans ---- */
 
+/* The scan takes exactly the bytes of SOS. The next byte begins the coded data. */
+#define SOS_PAYLOAD(r, img) (img)->src + (r)->pos + 4, SEGMENT_BYTES(img, (r)->pos)
+#define PAST_SOS(r, img) (WHOLE_SEGMENT(img, before((r)->pos)) && \
+	(r)->pos == before((r)->pos) + 4 + SEGMENT_BYTES(img, before((r)->pos)))
+
 /* The coefficients of a scan */
 #define KIND(s) ((s)->first >= 0 && (s)->first <= (s)->last && (s)->last <= 63 && (s)->low >= 0 && (s)->low <= 13 && (s)->high >= 0 && (s)->high <= 14)
 
@@ -3810,9 +3818,10 @@ PROMISE(
 
 /* Find out which ones it has, and check that this is possible. */
 static int
-scan_kind(const JpegReader *r, Scan *s, const uint8_t *p, int n)
+scan_kind(const JpegReader *r, Scan *s, const uint8_t *p, int n only_proof(, const uint8_t *payload, int length))
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && CONTENTS(p, n))
+	needs(points(payload, p) && length == n)
 	writes(s->first, s->last, s->high, s->low, s->predictor, s->shift)
 	gives(returned || (KIND(s) && BAND_READ(r, s, p, n)))
 	gives(!returned || r->lossless || n < 6 || p[0] > r->components || n != 4 + 2 * p[0] ||
@@ -3959,10 +3968,11 @@ PROMISE(
 /* Prepare the scan with this header. Its kind is known.
  * Proof: no-tables; separate */
 static int
-start_scan(JpegReader *r, const uint8_t *p, int n)
+start_scan(JpegReader *r, const uint8_t *p, int n only_proof(, const uint8_t *payload, int length))
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)) && object(r->scan, sizeof(Scan)))
 	needs(KIND(r->scan) && CONTENTS(p, n) && QUANT_SAID(r) && BAND_READ(r, r->scan, p, n))
+	needs(points(payload, p) && length == n)
 	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt)
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || (r->scan->parts >= p[0] && r->scan->parts <= MOST_PARTS && BAND_READ(r, r->scan, p, n)))
@@ -4660,13 +4670,14 @@ PROMISE(
 	gives(COLOR_GRID(img))
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) : READER_STARTED(r, img))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(returned || PAST_SOS(r, img))
 )
 {
 	const int n = segment_size(r, img);
 	if (n < 1)
 		return 422;
 	const uint8_t *const p = img->src + r->pos + 4;
-	int status = scan_kind(r, r->scan, p, n);
+	int status = scan_kind(r, r->scan, p, n only_proof(, SOS_PAYLOAD(r, img)));
 	if (status)
 		return status;
 	r->buffered = r->progressive || p[0] < r->components;
@@ -4678,7 +4689,7 @@ PROMISE(
 		return tells_height(r, img, skip_scan(img->src, r->pos + 4 + n, img->len)) ? 415 : 422;
 	if (!r->progressive && !r->lossless)
 		add_typical_codes(r->codes);
-	if ((status = start_picture(r, img)) || (status = start_scan(r, p, n)))
+	if ((status = start_picture(r, img)) || (status = start_scan(r, p, n only_proof(, SOS_PAYLOAD(r, img)))))
 		return status;
 	if (r->progressive && r->most_kept <= MOST_SCANS)
 		plan_scans(r, scan, r->most_kept);
@@ -4777,14 +4788,15 @@ PROMISE(
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && QUANT_SAID(r))
 	writes(r->pos, FIELDS(r, scans, skipping), ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt)
 	gives(QUANT_SAID(r) && QUANT_WRONG(before) && (returned || (r->pos <= img->len && r->pos > before(r->pos))))
+	gives(returned || PAST_SOS(r, img))
 )
 {
 	const int n = segment_size(r, img);
 	if (!r->buffered || n < 0)
 		return 422;
 	const uint8_t *const p = img->src + r->pos + 4;
-	int status = scan_kind(r, r->scan, p, n);
-	if (status || (status = start_scan(r, p, n)))
+	int status = scan_kind(r, r->scan, p, n only_proof(, SOS_PAYLOAD(r, img)));
+	if (status || (status = start_scan(r, p, n only_proof(, SOS_PAYLOAD(r, img)))))
 		return status;
 	pass_header(r, n);
 	return 0;
@@ -4884,6 +4896,7 @@ PROMISE(
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(RESULT_STATE(r, img))
+	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	int status = read_scan_data(r, img);
@@ -4924,6 +4937,7 @@ PROMISE(
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(RESULT_STATE(r, img))
+	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	if (r->pos > img->len)
