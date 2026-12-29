@@ -44,6 +44,71 @@ compare(const Output *o)
 		fail("%zu bytes in pieces and %zu in the output, instead of %zu", at, o->size, size);
 }
 
+/* Even the pieces kept by output_rewind() still have their memory. A place
+ * kept for copying has to be in the active part, at the byte we remember. */
+static void
+check_places(const Output *o)
+{
+	const Piece *slow = o->first;
+	for (const Piece *fast = o->first; fast && fast->next; fast = fast->next->next) {
+		slow = slow->next;
+		if (slow == fast->next->next) {
+			fail("a cycle in the list of pieces");
+			return;
+		}
+	}
+	int found = 0, behind = 0;
+	uint64_t held = 0, used = 0;
+	for (const Piece *p = o->first; p; p = p->next) {
+		held += sizeof(Piece) + (uint64_t) p->room;
+		if (p->size > p->room || (p->block && p->block != p->data) || held > UINT32_MAX)
+			fail("a piece of %zu bytes in %zu", p->size, p->room);
+		if (behind)
+			continue;
+		for (int i = 0; i < places; i++)
+			if (known[i].place.piece == p) {
+				const size_t at = known[i].place.at;
+				if (at > p->size || used + at != known[i].at)
+					fail("place %d has moved from byte %zu", i, known[i].at);
+				found++;
+			}
+		used += p->size;
+		behind = p == o->last;
+	}
+	if (found != places || used != size || !!o->first != behind || !!o->last != behind)
+		fail("%d of %d places in the active pieces of %zu bytes", found, places, size);
+}
+
+/* Follow the links past empty pieces, cut there and lend the same room again. */
+static void
+empty_pieces(void)
+{
+	Output o = { 0 };
+	Place first = { 0 }, back = { 0 };
+	size_t room;
+	for (int i = 1; i <= 128; i++) {
+		if (!output_room(&o, i, i, &room) || room != (size_t) i) {
+			fail("no piece of %d bytes", i);
+			output_clear(&o);
+			return;
+		}
+		if (i == 1)
+			first = output_end(&o);
+		if (i == 64)
+			back = output_end(&o);
+	}
+	if (!output_write(&o, "abcd", 4) || !output_copy(&o, first, 4) ||
+		o.size != 8 || !o.last || o.last->size != 8 || memcmp(o.last->data, "abcdabcd", 8))
+		fail("copy across empty pieces");
+	output_cut(&o, back, 0);
+	if (o.size || !o.last || o.last != back.piece || o.last->next || o.last->size)
+		fail("cut after an empty piece");
+	output_rewind(&o);
+	if (!output_room(&o, 2, 2, &room) || room != 2 || o.last != first.piece->next)
+		fail("lost the second empty piece");
+	output_clear(&o);
+}
+
 /* Use all of the room half of the time, so that pieces get full. */
 static int
 write_in_place(Output *o)
@@ -165,12 +230,16 @@ int
 main(int argc, char **argv)
 {
 	const int n = rounds(argc, argv, 400);
+	_Static_assert(sizeof(void *) != 4 || sizeof(Piece) == 20, "Check the header in Claims.lean");
+	empty_pieces();
 	for (int i = 0; i < n; i++) {
 		Output o = { 0 };
 		size = places = 0;
-		for (int k = 0; k < STEPS; k++, steps++)
+		for (int k = 0; k < STEPS; k++, steps++) {
 			if (!step(&o))
 				fail("step %d of output %d didn't work", k, i);
+			check_places(&o);
+		}
 		compare(&o);
 		output_clear(&o);
 	}

@@ -538,6 +538,69 @@ structure Dictionary : Prop where
     let output := past ++ first :: rest
     between (output ++ [first]) past.length output.length = (first :: rest) ++ [first]
 
+/- ---- Pieces of an output ---- -/
+
+/- The list follows the links from the first piece. Even empty pieces and those
+   kept for later by output_rewind() own their blocks. A place is in a piece
+   after a prefix of this list. It is valid only as long as that prefix and the
+   bytes before the place stay. native/test/output.c compares the linked file
+   with a flat array. The correspondence of the C pointers with this list is
+   still an obligation of the code. -/
+
+structure Piece where
+  header : Block
+  separate : Option Block
+  room : Nat
+  data : Bytes
+
+/-- A piece has five 32-bit fields. Its data can follow them, or have a block
+    of its own. Discarding bytes at the start can leave some room unused. -/
+def Piece.fits (p : Piece) : Prop :=
+  p.data.length ≤ p.room ∧ match p.separate with
+    | none => 20 + p.room ≤ p.header.bytes
+    | some b => 20 ≤ p.header.bytes ∧ p.room ≤ b.bytes
+
+def Piece.blocks (p : Piece) : List Block := p.header :: p.separate.toList
+
+/-- Each block counts once. The other blocks can belong to any other part of
+    the conversion. Their order on the heap does not matter. -/
+def Live (ps : List Piece) (m : Moment) : Prop :=
+  (∀ p ∈ ps, p.fits) ∧ ∃ other, (ps.flatMap Piece.blocks ++ other).Perm m.heap.blocks
+
+def fileBytes (ps : List Piece) : Bytes := ps.flatMap Piece.data
+
+/-- The number of the byte at a place, as in output_end() and copy_part(). -/
+def position (past : List Piece) (offset : Nat) : Nat := (fileBytes past).length + offset
+
+/-- Subtraction of two uint32_t positions, even when the source is earlier. -/
+def distance32 (source from_ : Nat) : Nat := (2 ^ 32 + source - from_) % 2 ^ 32
+
+structure Pieces : Prop where
+  /-- piece_at(). The heap includes the head and any separate block. -/
+  pieceAt : ∀ ps m, Live ps m → ∀ p ∈ ps,
+    20 + (if p.separate.isSome then p.room else 0) ≤ (m.heap.blocks.map Block.bytes).sum
+  /-- fits_memory(). The last piece has used bytes and room for n more.
+      For a separate block just taken over, used is zero. -/
+  fitsMemory : ∀ start calls past p rest, New start → Live (past ++ p :: rest) (start.after calls) →
+    ∀ used n, used + n ≤ p.room → (position past used + n) % 2 ^ 32 ≥ position past used
+  /-- pieces_left(). The copy has followed one link per step, even for
+      pieces without bytes. It can have reached the end of the list. -/
+  piecesLeft : ∀ start calls past rest, New start → Live (past ++ rest) (start.after calls) →
+    0 < (2 ^ 32 - 1) / 20 - past.length
+  /-- source_at(). When the byte is in the suffix of the piece that starts
+      at the given place, it is the same byte as in the whole file. -/
+  sourceAt : ∀ start calls past p rest, New start → Live (past ++ p :: rest) (start.after calls) →
+    ∀ offset source, offset ≤ p.data.length →
+    let bytes := fileBytes (past ++ p :: rest)
+    let d := distance32 source (position past offset)
+    source < bytes.length → d < p.data.length - offset →
+      source = position past (offset + d) ∧ bytes[source]? = p.data[offset + d]?
+  /-- After the part of a piece still to copy, the next byte is the first
+      one in the next piece. Going past an empty piece counts as a step too. -/
+  advance : ∀ (past : List Piece) (p : Piece) offset, offset ≤ p.data.length →
+    position past offset + (p.data.length - offset) = position (past ++ [p]) 0 ∧
+    (past ++ [p]).length = past.length + 1
+
 /- ---- All of them ---- -/
 
 /-- Everything that is proven, see All.lean -/
@@ -550,5 +613,6 @@ structure All : Prop where
   movies : Movies
   smaller : Smaller
   dictionary : Dictionary
+  pieces : Pieces
 
 end Kotsubu.Claims
