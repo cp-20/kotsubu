@@ -4100,7 +4100,11 @@ is_page(const JpegReader *r, size_t bytes)
 	/* The mean of the first six steps, times six */
 	int steps = 0;
 	for (int i = 0; i < 6; i++)
-	COUNTS(i, 6, steps)
+	LOOP(
+		writes(i, steps)
+		keeps(i >= 0 && i <= 6 && steps >= 0 && steps <= 65535 * i)
+		lessens(6 - i)
+	)
 		steps += r->quant[r->component[0].table & 3][i];
 	/* At least about a million pixels: a page needs so many for its letters. And at most 8 bytes for a block, or at most 42 if they are
 	 * multiplied by the mean step */

@@ -112,6 +112,9 @@ export async function* stretches(v) {
                 return { data: make({ w, h, plays: 0, shared: true, frames: parts.map((part, i) => ({ ...part, pixels: pixels(i), delay: 2, unit: 100, gone: 0, blend: 0 })) }), parts, width: reduce(w) };
             },
         };
+    // Mostly white pages with some lines of text, which get 8 times smaller. The JPEG reader asks whether a file is one, see is_page().
+    const page = (x, y) => y % 56 < 9 ? fields.letters(x, y % 56) : 0xffffffff;
+    for (const [to, quality] of [["rgba", 90], ["webp", 80]]) yield { name: "the height of a page", from: "jpeg", to, options: { quality }, sizes: [1100, 2200, Math.floor(MOST_PIXELS / 1024)], make: async n => ({ ...await save("jpeg", 1024, n, paint(1024, n, page)), width: 128 }) };
     // Files of all kinds
     const [stills, movies] = await addNoise(() => v, []);
     for (const kind of [...stills, ...movies]) for (const [quantity, sides, sizes] of movieShapes) {

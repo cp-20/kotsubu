@@ -454,7 +454,7 @@ jpeg-lanes.h
     lane_singles: 8 bytes + 65536
     lane_spans 2: 65536
     lane_step copy: 65536
-    lanes_changes: 65536 ?
+    lanes_changes: 65536
     lanes_fetch: 65536
     lanes_full: 0.25 bytes + 65536
     lanes_go_on: 0.5 bytes + 65536
@@ -467,9 +467,9 @@ jpeg-lanes.h
     lanes_split 1: 65536
     lanes_split 2: 65536 ?
     lanes_turn: 0.25 pixels + 65536
-    part_changes 1: 65536 ?
-    part_changes 2: 65536 ?
-    short_changes: 65536 ?
+    part_changes 1: 0.0625 pixels + 65536
+    part_changes 2: 65536
+    short_changes: 65536
     single_codes 1: 65536
     single_codes 2: 65536
     single_codes 3: 0.03125 pixels + 65536
@@ -567,6 +567,7 @@ jpeg-reader.c
     inverse_mcus: 0.25 pixels + 65536
     inverse_row 1: 8 pixels + 65536
     inverse_row 2: 2 pixels + 65536
+    is_page: 65536
     jpeg_reader_new 1: 65536 ?
     jpeg_reader_new 2: 65536 ?
     jpeg_reader_new 3: 65536
@@ -665,18 +666,18 @@ jpeg-steps.h
     code_steps 2: 65536
     code_steps 3: 65536
     copy_steps 1: 0.25 bytes + 65536
-    copy_steps 2: 65536 ?
-    copy_steps 3: 65536 ?
+    copy_steps 2: 65536
+    copy_steps 3: 65536
     copy_steps 4: 4 bytes + 262144
     copy_steps 5: 1 bytes + 65536
     copy_steps 6: 1 bytes + 65536
-    fill_steps 1: 65536 ?
+    fill_steps 1: 65536
     fill_steps 2: 0.5 pixels + 65536
     fill_table: 524288
-    first_changes 1: 65536 ?
-    first_changes 2: 65536 ?
+    first_changes 1: 65536
+    first_changes 2: 65536
     first_changes 3: 0.25 pixels + 65536
-    first_changes 4: 65536 ?
+    first_changes 4: 65536
     first_entries: 65536
     first_steps 1: 65536
     first_steps 2: 65536
