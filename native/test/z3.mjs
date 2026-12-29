@@ -31,6 +31,12 @@ const { HEAPU8, HEAPU32, UTF8ToString, PThread } = await load("z3-solver/build/z
         table.get = i => found[i] ??= WebAssembly.Table.prototype.get.call(table, i);
         ready(instance, module);
     },
+    // It has no memory left, or something like that. What it was doing never ends, so it still has its locks, and any call that
+    // needs one would wait forever. Whoever cleans up on the way out has nothing to do anymore, and the others hear why.
+    onAbort(reason) {
+        const isCleaning = name => name === "free" || name.endsWith("_dec_ref");
+        z3 = new Proxy({}, { get: (_, name) => () => { if (!isCleaning(name)) throw new WebAssembly.RuntimeError(`z3 has ended: ${reason}`); } });
+    },
 });
 PThread.terminateAllThreads(); // They would only be for questions that are answered later.
 
