@@ -116,7 +116,7 @@ export default [
     ["a longer option has one byte more than its copy", "deflate-paths.c", "longer_option", "match_step(found, length)", "match_step(found, length + (length < most))"],
     ["a joined match has another byte at its end", "deflate.c", "one_more", "distance, 0, part) != part)", "distance, 0, part) < part - 1)"],
     ["a match beyond another one has one byte more than its copy", "deflate.c", "further", "(Match) { length, distance, ALONG }", "(Match) { length + (length < most), distance, ALONG }"],
-    ["the byte that tells whether to join is before the window", "deflate.c", "add_pixels", "joins && distance < at && ", "joins && "],
+    ["the byte that tells whether to join is one distance too far away", "deflate.c", "add_pixels", "d->window[at - 1 - distance];", "d->window[at - 1 - 2 * distance];"],
     ["a match replaces bytes whose copy would start before the window", "deflate.c", "one_more", " || end < oldest + part + distance", ""],
     ["a match beyond another one ends behind the data", "deflate.c", "look_at", "usual.length < LONGEST && usual.length + VECTOR <= most", "usual.length < LONGEST"],
     // The list of a block stands for the data: each sequence begins where the one before it ends, and each match is a copy.
