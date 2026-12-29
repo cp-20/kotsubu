@@ -9,7 +9,7 @@ import { search } from "./properties/run.mjs";
 import { exampleOf, lineOf, pixelsOf, shrink, textOf } from "./properties/shrink.mjs";
 
 for (const name of Object.keys(properties)) test(`${name}: true for all examples`, async () => {
-    const { failed, made } = await search({ only: name, count: { upside: 30, efforts: 60, kinds: 100, again: 60, exact: 3000, moving: 900, samples: 900, unwaved: 200, hidden: 3000, unused: 500, squares: 1200, smallest: 1200, alike: 1200, smaller: 1200, photos: 500, rare: 400, lossy: 800, film: 700, leftover: 1000, touched: 200, coded: 150, large: 4, sized: 60, reduced: 60, dressed: 300, played: 100, fresh: 600 }[name], seconds: 120 });
+    const { failed, made } = await search({ only: name, count: { laced: 40, upside: 30, efforts: 60, kinds: 100, again: 60, exact: 3000, moving: 900, samples: 900, unwaved: 200, hidden: 3000, unused: 500, squares: 1200, smallest: 1200, alike: 1200, smaller: 1200, photos: 500, rare: 400, lossy: 800, film: 700, leftover: 1000, touched: 200, coded: 150, large: 4, sized: 60, reduced: 60, dressed: 300, played: 100, fresh: 600 }[name], seconds: 120 });
     assert(made > 3, `only ${made} examples`);
     assert.equal(failed.map(({ number, why, line }) => `example ${number}: ${why}\n${line}`).join("\n"), "");
 });

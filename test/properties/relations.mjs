@@ -49,6 +49,27 @@ export const relations = {
             insist(Math.max(p, q, r) < 1.2 * Math.min(p, q, r) + 200, `turned (${turn}), a file has ${q} instead of ${p} bytes, and ${r} with the orientation`);
         },
     },
+    /** An interlaced PNG file gives the same smaller picture as another one, also right after another conversion in the same memory. Drawings have many equal rows, and the filters only compute
+     *  those once. Files with a side above 512 pixels are made smaller row by row while they are read, but interlaced ones only at the end. */
+    laced: {
+        weight: 0.2,
+        make(random) {
+            const { between, often, one } = random, example = chosen(random, undefined, { most: 4e5, kind: one(["chart", "chart", "screen", "text", "icon", "gradient", "pixels", "photo"]) }), { numbers } = example.source;
+            // One side is above the limit, mostly.
+            if (often(80)) { const long = between(513, 1100), short = between(40, 400), wide = often(50); [example.w, example.h] = [numbers.w, numbers.h] = wide ? [long, short] : [short, long]; }
+            const width = Math.max(1, Math.round(numbers.w * between(20, 95) / 100));
+            return { ...example, source: { ...example.source, form: { as: "png", palette: often(30) }, line: often(50) ? one([1, 1, 2, 3]) : 0 }, options: { format: "png", width } };
+        },
+        async holds(example, engine) {
+            const { movie } = await fileFor(example), { form, line } = example.source;
+            // A border at the top: these rows are unlike all others.
+            movie.frames[0].pixels.fill(0xff804020, 0, line * movie.w);
+            const files = await Promise.all([false, true].map(progressive => fileOfPixels(movie, { ...form, progressive })));
+            // The second time, the memory has what the first one left there.
+            const [plain, laced, again] = [files[0], files[1], files[1]].map(file => engine.convert(file, example.options).data), wanted = await pixelsOf(plain);
+            same(await pixelsOf(laced), wanted, "interlaced"), same(await pixelsOf(again), wanted, "interlaced, for the second time");
+        },
+    },
     /** More effort makes no still PNG file larger, and it has the same pixels. So has a lossless WebP file at any quality. */
     efforts: {
         weight: 0.2,
