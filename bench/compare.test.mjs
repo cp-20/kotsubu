@@ -65,9 +65,14 @@ test("bars have the length of their number", () => {
 });
 
 test("other runtimes are multiples of the first one", () => {
-    const one = (name, warm) => ({ name, version: "1.0", engine: "compiler", module: "plain", compile: 100, cached: null, first: [5, 9], warm, memory: 50 });
-    const page = text(compare(made(), { runtimes: [one("V8", [1, 2]), one("wazero", [3, 6])], left: [{ name: "Another", why: "it needs something else" }] }, ""));
-    assert.match(page, /3 times as long in wazero/);
-    assert.match(page, /go get github\.com\/cp-20\/kotsubu\/go/);
-    assert.match(page, /Another: it needs something else/);
+    const one = (id, name, warm, more) => ({ id, name, version: "1.0", engine: "its compiler", module: id.split("-").at(-1), compile: 100, cached: null, first: [5, null, 9], warm, memory: null, other: [], ...more });
+    const list = [one("v8-usual", "Node.js", [1, null, 2], { engine: "V8" }), one("fast-usual", "Fast", [1.05, null, 2.1]), one("fast-plain", "Fast", [9, null, 18]), one("wazero-plain", "wazero", [3, null, 6]), one("go-plain", "Kotsubu for Go", [2, null, 4])], left = [{ id: "wazero-usual", why: "doesn't run: no relaxed SIMD." }, { id: "small-plain", why: "doesn't run: it has no SIMD." }];
+    const page = text(compare(made(), { runtimes: list, left }, ""));
+    assert.doesNotMatch(page, /undefined|NaN|\bnull\b/);
+    assert.match(page, /makes the same bytes everywhere\. It takes about as long as in V8 with Fast\. Others take longer: wazero 3\.0 times\./);
+    assert.match(page, /It uses wazero, and takes 2\.0 times as long.* go get github\.com\/cp-20\/kotsubu\/go /);
+    assert.match(page, /Not possible: small, because it has no SIMD\./);
+    // A runtime with other bytes takes the promise away.
+    list[1].other = [0];
+    assert.doesNotMatch(text(compare(made(), { runtimes: list, left }, "")), /same bytes/);
 });
