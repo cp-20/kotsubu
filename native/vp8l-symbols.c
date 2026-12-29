@@ -493,7 +493,7 @@ static const uint8_t periods[16] = { 16, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 
 	(uint32_t) any_pixel - (out) >= (size) || any_source != any_pixel - (int) (distance) || (pixels)[any_pixel] == (pixels)[any_source])
 
 #define PLACE_OF(p, pixels) ((uint32_t) moved(p, pixels))
-#define HAS_VECTOR(start, i, more, room) ((start) >= 0 && (uint32_t) (start) <= (room) && (i) <= (room) - (uint32_t) (start) && (more) <= 16 && \
+#define HAS_VECTOR(start, i, more, room) ((start) >= 0 && (uint32_t) (start) <= (room) && (i) <= (room) - (uint32_t) (start) && (more) <= 48 && \
 	(room) - (uint32_t) (start) - (i) >= 16 + (more))
 /* 16 bytes of the pixels, i + more behind `from`. The pixels have so much room. */
 /* Proof: bytewise */
@@ -537,7 +537,7 @@ PROMISE(
 INLINE void
 copy_part(uint8_t *pixels, uint32_t out, uint32_t from, uint32_t count, uint32_t room PLACES)
 PROMISE(
-	needs(out <= 1 << 28 && from <= 1 << 28 && count >= 1 && count <= 4 * LONGEST_COPY)
+	needs(out <= 1 << 29 && from <= 1 << 29 && count >= 1 && count <= 4 * LONGEST_COPY)
 	needs(room <= 1 << 29 && (out > from ? out : from) + count + 31 <= room && object(pixels, room))
 	writes(whole(pixels))
 	gives(STAYS_BEFORE(before, pixels, pixel, out) && STAYS_BEFORE(before, pixels, source, out))
@@ -1368,8 +1368,14 @@ four_places(const uint32_t *colors, uint64_t at)
 }
 
 /* Which of 16 colors aren't in the cache? */
+/* Proof: values; any-loads */
 INLINE uint32_t
 missing_colors(const uint32_t *cache, vec a, vec b, vec c, vec d, int shift)
+PROMISE(
+	needs(object(cache, 4 * CACHE_ENTRIES) && shift >= 32 - MOST_CACHE_BITS && shift < 32)
+	writes()
+	gives(returned <= 0xffff)
+)
 {
 	const vec factor = SPLAT32(0x1e35a7bd), most = SPLAT32(4 * 2047);
 #define PLACE_FOR(v) wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_mul(v, factor), shift - 2), most)
@@ -1383,8 +1389,18 @@ missing_colors(const uint32_t *cache, vec a, vec b, vec c, vec d, int shift)
 /* copy_part() and remember_copy() in one loop, for pixels with four bytes that come from at least 64 bytes before. Most of
  * them are the same as the one on their left, and almost all others are still in the cache. The loops are faster if this isn't a
  * part of them. */
+/* Proof: any-loads; separate */
 STEP uint32_t
 copy_and_remember(uint32_t *cache, uint8_t *pixels, uint32_t out, uint32_t from, uint32_t count, uint32_t distance, uint32_t before_, int shift, uint32_t room PLACES)
+PROMISE(
+	needs(out >= 4 && out <= 1 << 28 && from <= 1 << 28 && count >= 1 && count <= 4 * LONGEST_COPY && distance > out - before_)
+	needs(room <= 1 << 29 && (out > from ? out : from) + count + 63 <= room && object(pixels, room))
+	needs(object(cache, 4 * CACHE_ENTRIES) && shift >= 32 - MOST_CACHE_BITS && shift < 32)
+	writes(whole(pixels), whole(cache))
+	gives(STAYS_BEFORE(before, pixels, pixel, out) && STAYS_BEFORE(before, pixels, source, out))
+	gives((from <= out && out - from < 64) || COPIED(before, pixels, out, from, count))
+	gives(BOTH_STAY(before, pixels, out, out + count + 63, room))
+)
 {
 	const uint32_t most = distance - (out - before_), end = count < most ? count : most;
 	const uint8_t *const source = pixels + from;
@@ -1392,12 +1408,23 @@ copy_and_remember(uint32_t *cache, uint8_t *pixels, uint32_t out, uint32_t from,
 	uint32_t fresh = before_, i = 0;
 	/* Nothing is known about the first one. */
 	vec left = wasm_v128_not(wasm_v128_load32_splat(source));
-	do {
-		const vec a = wasm_v128_load(source + i), b = wasm_v128_load(source + i + 16), c = wasm_v128_load(source + i + 32), d = wasm_v128_load(source + i + 48);
-		wasm_v128_store(to + i, a);
-		wasm_v128_store(to + i + 16, b);
-		wasm_v128_store(to + i + 32, c);
-		wasm_v128_store(to + i + 48, d);
+	do
+	LOOP(
+		writes(i, left, fresh, whole(pixels), whole(cache))
+		keeps(i < end && i % 64 == 0)
+		keeps(STAYS_BEFORE(entered, pixels, pixel, out) && STAYS_BEFORE(entered, pixels, source, out))
+		keeps(any_source < 0 || (uint32_t) any_source < out + i || (uint32_t) any_source >= (out > from ? out : from) + count + 63 || pixels[any_source] == entered(pixels[any_source]))
+		keeps((from <= out && out - from < 64) || COPIED(entered, pixels, out, from, i))
+		keeps(BOTH_STAY(entered, pixels, out, out + count + 63, room))
+		lessens(count + 64 - i)
+	)
+	{
+		const vec a = load_vector(pixels, source, i, 0, room), b = load_vector(pixels, source, i, 16, room);
+		const vec c = load_vector(pixels, source, i, 32, room), d = load_vector(pixels, source, i, 48, room);
+		store_vector(pixels, to, i, 0, a, room THESE_PLACES);
+		store_vector(pixels, to, i, 16, b, room THESE_PLACES);
+		store_vector(pixels, to, i, 32, c, room THESE_PLACES);
+		store_vector(pixels, to, i, 48, d, room THESE_PLACES);
 #define AS_LEFT(left, v) wasm_i32x4_eq(v, wasm_i32x4_shuffle(left, v, 3, 4, 5, 6))
 		const vec same = wasm_v128_and(wasm_v128_and(AS_LEFT(left, a), AS_LEFT(a, b)), wasm_v128_and(AS_LEFT(b, c), AS_LEFT(c, d)));
 #undef AS_LEFT
@@ -1415,6 +1442,7 @@ copy_and_remember(uint32_t *cache, uint8_t *pixels, uint32_t out, uint32_t from,
 		copy_part(pixels, out + i, from + i, count - i, room THESE_PLACES);
 	if (fresh != before_)
 		for (i = end; i < count; i += 64)
+		LOOP(writes(i, fresh, whole(cache)) keeps(i >= end && i < count + 64) lessens(count + 64 - i))
 			fresh = remember_some(cache, pixels, out + i, color_changes(to + i), out + count, fresh, 0, shift, 0);
 	return fresh;
 }
@@ -1439,7 +1467,9 @@ copy_bytes(const Symbols *s, uint8_t *pixels, uint32_t *cache, uint32_t out, uin
 void
 note_repeated_rows(Repeats *r)
 {
-	for (uint32_t i = 0; i < 16; i++) {
+	for (uint32_t i = 0; i < 16; i++)
+	COUNTS(i, 16, r->rows)
+	{
 		const uint32_t start = r->first + i * r->size;
 		if (start + r->size > r->to)
 			break;
@@ -1477,13 +1507,13 @@ INLINE int
 put_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t count, uint32_t distance, Style style)
 PROMISE(
 	needs(object(s, sizeof(Symbols)) && SYMBOLS_RIGHT(s, style) && object(b, sizeof(Buffers)) && object(l, sizeof(Place)))
-	needs(object(b->pixels, PIXELS_ROOM(s) + BYTES_BEHIND) && l->stop <= l->until && l->until <= s->end)
+	needs(object(b->pixels, PIXELS_ROOM(s) + BYTES_BEHIND) && object(b->repeats, sizeof(Repeats)) && l->stop <= l->until && l->until <= s->end)
 	needs(CACHED(style) ? object(b->cache, 4 * CACHE_ENTRIES) : missing(b->cache))
 	needs(!CACHED(style) || (s->cache_shift >= 32 - MOST_CACHE_BITS && s->cache_shift < 32))
 	needs(l->out < l->stop && l->out >= BYTES_KEPT(style, l->noted) && l->noted >= BYTES_KEPT(style, s->out))
 	needs(STAYS_KNOWN(s, b->pixels, style, l->noted, l->out))
 	needs(THIS_STYLE(style) && style > SIMPLE && style <= GREEN_AND_CACHE && (style != COLORS_AND_CACHE || (l->out % 4 == 0 && count % 4 == 0)))
-	writes(l->out, l->fresh ALSO(place_says) ALSO(place_singles); CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	writes(l->out, l->fresh ALSO(place_says) ALSO(place_singles); CACHED(style): whole(b->cache); 1: whole(b->pixels), *b->repeats)
 	gives(returned == FINISHED || returned == DAMAGED)
 	gives(returned == DAMAGED || (l->out == before(l->out) + count && count <= 4 * LONGEST_COPY))
 	gives(STAYS_BEFORE(before, b->pixels, pixel, before(l->out)) && STAYS_BEFORE(before, b->pixels, source, before(l->out)))
@@ -1528,7 +1558,7 @@ read_copy(const Symbols *s, const Buffers *b, Place *l, uint32_t symbol, Style s
 PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(THESE_PAIRS(style) && style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15)
-	writes(l->at, l->out, l->fresh COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); CACHED(style): whole(b->cache); 1: whole(b->pixels))
+	writes(l->at, l->out, l->fresh COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); CACHED(style): whole(b->cache); 1: whole(b->pixels), *b->repeats)
 	gives(returned == FINISHED || returned == DAMAGED)
 	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end))
 	gives(NOTED_COPY(l, symbol - LITERALS, bits_at(b->data, before(l->at))))
@@ -1568,7 +1598,7 @@ PROMISE(
 	PLACE_NEEDS(s, b, l, style, wide)
 	needs(style != COLORS_AND_CACHE && l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && l->place < PARTS(style) << wide)
 	needs((tables_lost || LOW_BITS(l->place, bits_at(b->data, l->at), wide)) && l->entry == (b->tables + l->tables)[l->place] && (CACHED(style) || l->entry & SPECIAL))
-	writes(l->at, l->out, l->part, l->fresh COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); b->cache != NULL: whole(b->cache); 1: whole(b->pixels))
+	writes(l->at, l->out, l->part, l->fresh COPY_NOTE(l) ALSO(place_says) ALSO(place_singles); b->cache != NULL: whole(b->cache); 1: whole(b->pixels), *b->repeats)
 	gives(returned == FINISHED || returned == DAMAGED || (returned == UNUSUAL && CACHED(style)))
 	gives(returned == DAMAGED || (PLACE_RIGHT(l, s, style) && STAYS_KNOWN(s, b->pixels, style, l->noted, l->out)))
 	gives(returned != UNUSUAL || l->out == before(l->out))
@@ -1719,7 +1749,7 @@ copy_colors(const Symbols *s, const Buffers *b, Place *l, uint32_t least, uint32
 PROMISE(
 	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
 	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS + 15 && extra <= 31 && (tables_lost || extra <= 10))
-	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) COPY_NOTE(l) ALSO(place_says) ALSO(place_singles))
+	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels), *b->repeats COPY_NOTE(l) ALSO(place_says) ALSO(place_singles))
 	gives(returned == FINISHED || returned == DAMAGED)
 	gives(returned == DAMAGED || (l->at <= s->limit + MOST_BITS && l->out > before(l->out) && l->out <= s->end && l->out % 4 == 0 && BITS_KNOWN(b, l, BITS_FOR_ONE)))
 	gives(l->copy.count == least + ((uint32_t) bits_at(b->data, before(l->at)) & ((1u << extra) - 1)))
@@ -1840,7 +1870,7 @@ PROMISE(
 	PLACE_NEEDS(s, b, l, COLORS_AND_CACHE, wide)
 	needs(l->out < l->stop && l->at <= s->limit + FOUR_LOOK_UPS && BITS_KNOWN(b, l, BITS_BEHIND_TWO))
 	needs(l->entry & STOP && (tables_lost || l->entry == STOP || l->entry == GREEN_WORD(b, l, wide, l->bits)))
-	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels) COPY_NOTE(l) ALSO(place_says) ALSO(place_singles))
+	writes(l->at, l->out, l->bits, l->fresh, whole(b->cache), whole(b->pixels), *b->repeats COPY_NOTE(l) ALSO(place_says) ALSO(place_singles))
 	gives(returned == FINISHED || returned == DAMAGED || returned == UNUSUAL)
 	gives(returned == DAMAGED || (PLACE_RIGHT(l, s, COLORS_AND_CACHE) && STAYS_KNOWN(s, b->pixels, COLORS_AND_CACHE, l->noted, l->out)))
 	gives(returned == DAMAGED || l->out > before(l->out) || (returned == UNUSUAL && l->out == before(l->out)))
@@ -1963,7 +1993,7 @@ read_symbols(Symbols *restrict s, const Buffers *buffers, uint32_t until, Style 
 #endif
 	while (status == FINISHED)
 	LOOP(
-		writes(place, status, s->next COLOR_NOTE ALSO(place_says) ALSO(place_singles); CACHED(style): whole(own.cache); 1: whole(own.pixels))
+		writes(place, status, s->next COLOR_NOTE ALSO(place_says) ALSO(place_singles); CACHED(style): whole(own.cache); 1: whole(own.pixels), *own.repeats)
 		keeps(status >= FINISHED && status <= UNUSUAL && (status != UNUSUAL || CACHED(style)) && (status != OUT_OF_BITS || place.at > s->limit))
 		keeps(status == DAMAGED || (place.out >= BYTES_KEPT(style, s->out) && place.out <= s->end + 28 && (style != COLORS_AND_CACHE || place.out % 4 == 0)))
 		keeps(status != FINISHED || (PLACE_RIGHT(&place, s, style) && place.until == until))

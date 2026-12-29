@@ -441,7 +441,7 @@ PROMISE(
 	needs(object((b)->data, ((s)->limit >> 3) + SPARE_BYTES)) \
 	needs(object((b)->tables, (s)->last_group + GROUP_SIZE(style, bits, (s)->green_room))) \
 	needs(object((b)->segments, sizeof(Segment) * (s)->count)) \
-	needs(object((b)->pixels, PIXELS_ROOM(s) + BYTES_BEHIND)) \
+	needs(object((b)->pixels, PIXELS_ROOM(s) + BYTES_BEHIND) && object((b)->repeats, sizeof(Repeats))) \
 	needs(!CACHED(style) || ((s)->cache_shift >= 32 - MOST_CACHE_BITS && (s)->cache_shift < 32))
 
 /* A place of the cache that nobody has written. This stands for the color 0. If this is
@@ -465,7 +465,7 @@ enum { FINISHED, OUT_OF_BITS, DAMAGED, UNUSUAL };
 	needs(TILES_READ(s, (b)->segments, until, style)) \
 	/* And these say what the codes of its group do. */ \
 	needs(TILES_SAY(s, (b)->tables, style, bits) && NEAR_SAYS((s)->near, PIXEL_SIZE(style), (s)->w)) \
-	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->row, (s)->y, (s)->fresh COLOR_NOTE ALSO(tiles_say) ALSO(place_says) ALSO(place_singles); CACHED(style): whole((b)->cache); 1: whole((b)->pixels)) \
+	writes((s)->at, (s)->next, (s)->out, (s)->stop, (s)->row, (s)->y, (s)->fresh COLOR_NOTE ALSO(tiles_say) ALSO(place_says) ALSO(place_singles); CACHED(style): whole((b)->cache); 1: whole((b)->pixels), *(b)->repeats) \
 	gives(returned >= FINISHED && returned <= UNUSUAL && (returned != FINISHED || (s)->out >= (until))) \
 	gives(CACHED(style) || returned != UNUSUAL) \
 	gives(returned == DAMAGED || ((s)->out >= BYTES_KEPT(style, before((s)->out)) && (s)->out <= (s)->end && ((style) != COLORS_AND_CACHE || (s)->out % 4 == 0))) \
@@ -481,4 +481,5 @@ int read_loop(Symbols *s, const Buffers *b, uint32_t until, Style style, int bit
 LOOP_PROMISE(s, b, until, style, bits);
 
 /* Note the rows between r->from and r->to, as far as they belong to the next ones. */
-void note_repeated_rows(Repeats *r);
+void note_repeated_rows(Repeats *r)
+PROMISE(needs(object(r, sizeof(Repeats))) writes(r->rows));

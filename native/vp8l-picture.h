@@ -259,7 +259,7 @@ static _Bool any_facts[__CPROVER_constant_infinity_uint];
 	needs(!(when) || (p)->style == SIMPLE || SEGMENTS_RIGHT(p)) \
 	needs(!(when) || (p)->style == SIMPLE || NUMBER_RIGHT(p))
 /* What reading changes. In a loop, each condition can only have one place. */
-#define PICTURE_CHANGES(p, when) when: (p)->style; when: (p)->at; when: (p)->done; when: (p)->line; when: (p)->symbols; \
+#define PICTURE_CHANGES(p, when) when: (p)->style; when: (p)->at; when: (p)->done; when: (p)->line; when: (p)->symbols; when: (p)->repeats; \
 	when: whole((p)->pixels); when: (p)->groups.next; when: whole((p)->groups.tables); when: whole((p)->groups.slot); when: whole((p)->groups.group); \
 	(when) && (p)->cache != NULL: whole((p)->cache); (when) && (p)->segments != NULL: whole((p)->segments) TABLE_NOTES_IF(when)
 #define PICTURE_BLOCKS(what, p) what((p)->cache) && what((p)->colors) && what((p)->groups.index) && what((p)->groups.tables) && \
