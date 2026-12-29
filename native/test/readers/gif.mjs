@@ -8,10 +8,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alike, bySharp, check, defined, each, encoded, ffmpeg, finish, oursMoving, reason, table } from "./programs.mjs";
-import { chance, many } from "./sources.mjs";
+import { chanceFor, many } from "./sources.mjs";
 import sharp from "sharp";
 
-const { some, one, between, often, noise } = chance(89), build = new URL("../../../build/", import.meta.url).pathname;
+const { some, one, between, often, noise } = chanceFor(89), build = new URL("../../../build/", import.meta.url).pathname;
 
 // What programs do in their own way. Their screens only count for files without any of this. Each habit has to
 // matter for some file, or it doesn't belong here.

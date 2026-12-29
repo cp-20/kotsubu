@@ -43,6 +43,7 @@ export default [
     ["WebP: hidden colors change the guess of both sizes", webp, "af44e0780", "if (guess.hidden && ", "if (0 && "],
     ["resize: hidden colors choose the filter", "codecs.c", "a0995247f", "matches += (!at[3] && !at[7]) || !memcmp", "matches += !memcmp"],
     ["resize: opaque colors next to hidden ones get rounded twice", "resize.c", "e5ff50924", "wasm_v128_any_true(hidden) ? MASKED : HIDDEN;", "wasm_v128_any_true(hidden) ? TRANSLUCENT : HIDDEN;"],
+    ["resize: the second row is compared with what the picture before has left", "repeats.h", "after 09cecbd6c", "const int known = y > from || r->held == y;", "const int known = 1;", ["repeats.h", "!known ? row : y == from", "!y ? row : y == from"], ["repeats.h", "const int there = same && r->held == from;", "const int there = same;"]],
     /* Animations */
     ["animation: the edges of a lossy frame cut colors", webp, "4c88835b2", "const int border = !first && cuts_pixels(img->frame, w, h, r, p->clear, step);", "const int border = 0;",
         [webp, "\tconst int border = m->frames && (cuts_color(", "\tconst int border = 0 && (cuts_color("]],

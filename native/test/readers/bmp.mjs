@@ -4,9 +4,9 @@
 // of ffmpeg and our package have to show the same as the definition. Other files break a single rule, or
 // have random changes.
 import { check, defined, distances, each, encoded, ffmpeg, finish, light, nearest, ours, reason, reasons, right, table } from "./programs.mjs";
-import { chance, many } from "./sources.mjs";
+import { chanceFor, many } from "./sources.mjs";
 
-const { some, one, often, between, noise } = chance(89);
+const { some, one, often, between, noise } = chanceFor(89);
 
 // What ffmpeg does in its own way. Its pictures only count for files without any of this. Each habit has to
 // matter for some file, or it doesn't belong here.

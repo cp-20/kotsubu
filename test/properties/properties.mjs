@@ -10,6 +10,7 @@ import { arithmeticFile, change, losses } from "./jpegs.mjs";
 import { largeFile, squares } from "./large.mjs";
 import { placeIn, picture, seen, sizeFor, turned } from "./pictures.mjs";
 import { exifOf, pngFile, readPng, screensOf } from "./png.mjs";
+import { clearsToColor, dressed, filmed, filmerFor, keepsAll, lightWrong, looks, recorded, shot, sidesFor, writerFor, writtenBy } from "./shots.mjs";
 import { tiffKinds, tiffOf } from "./tiffs.mjs";
 import { canvas, grounds, scenes } from "./turns.mjs";
 import { padded } from "../screens.mjs";
@@ -315,6 +316,86 @@ export const properties = {
             if (others.some(c => c.across > first.across || c.down > first.down)) return;
             // Other programs don't know all of these files, and make progressive ones smoother if something is missing.
             if (want.bits === 8 && want.components.length !== 4 && (!want.progressive || isComplete(file, want.components.length))) await alike(file, options, engine, !full, true, 6);
+        },
+    },
+    /** A picture of the size and kind that people have, from the encoder of another program, looks as another reader sees it. */
+    sized: {
+        weight: 0.3,
+        make(random) {
+            const { some, one, often } = random, [w, h] = sidesFor(random, often(10) ? 2.4e6 : 4e5), clear = often(20);
+            return { w, h, frames: [], source: { ...writerFor(random, clear), look: one(looks), number: some(2 ** 32), clear }, options: { format: "png" } };
+        },
+        async holds(example, engine) {
+            const { w, h, source, options } = example, file = await shotFile(example), wanted = await other(file, true), found = readPng(engine.convert(file, options).data).frames[0];
+            if (!wanted) return; // sharp doesn't read each TIFF file that it writes.
+            insist(found.w === w && found.h === h && wanted.length === w * h, `the picture has ${found.w} × ${found.h} pixels`);
+            if (keepsAll(source)) same(seen(found.pixels), seen(wanted), w, "a file without losses");
+            else close(found.pixels, wanted, w, source.kind !== "jpeg" || source.chromaSubsampling !== "4:4:4" && !source.gray);
+        },
+    },
+    /** A smaller one has the same light everywhere, whatever way the reader takes to it. */
+    reduced: {
+        weight: 0.5,
+        make(random) {
+            const { some, one, often, between } = random, [w, h] = sidesFor(random, often(10) ? 2.4e6 : 4e5), clear = often(20), part = n => Math.max(1, one([n >> 1, n >> 2, n >> 3, (n >> 1) + 1, 3 * n >> 2, 1 + some(n), between(1, Math.min(n, 100))]));
+            return { w, h, frames: [], source: { ...writerFor(random, clear), look: one(looks), number: some(2 ** 32), clear }, options: { format: "png", ...one([{ width: part(w) }, { width: part(w) }, { height: part(h) }, { width: part(w), height: part(h) }]), ...often(20) && { careful: 1 } } };
+        },
+        async holds(example, engine) {
+            const { w, h, source, options } = example, file = await shotFile(example), wanted = await other(file, true), result = engine.convert(file, options), found = readPng(result.data).frames[0];
+            insist(found.w === result.width && found.h === result.height && found.w <= w && found.h <= h, `the result has ${found.w} × ${found.h} pixels`);
+            const why = wanted && await lightWrong(found, { w, h, pixels: wanted }, file, { grid: source.kind === "gif" });
+            insist(!why, why);
+        },
+    },
+    /** What cameras, phones and editors add to a file changes nothing: the result has the same bytes. */
+    dressed: {
+        weight: 0.5,
+        make(random) {
+            const { some, one, often } = random, [w, h] = sidesFor(random, often(5) ? 1e6 : 6e4), clear = often(20);
+            return { w, h, frames: [], source: { ...writerFor(random, clear), look: one(looks), number: some(2 ** 32), clear }, options: { ...one([{ format: "png" }, { quality: 80 }, { quality: 100 }, { format: "jpeg", quality: 85 }]), ...often(50) && { width: Math.max(1, one([w >> 1, w >> 2, 1 + some(w)])) } } };
+        },
+        async holds(example, engine) {
+            const { source, options } = example, file = await shotFile(example), kind = file.toString("latin1", 0, 2);
+            if (kind === "II" || kind === "MM") return; // a tag more is another file for the tests of tiffs.mjs
+            const [a, b] = [file, dressed(file, source.number)].map(file => engine.convert(file, options).data);
+            insist(equal(a, b), `the result has ${b.length} instead of ${a.length} bytes`);
+        },
+    },
+    /** A module that has converted other pictures, and this one, gives the same bytes as a new one. Nothing of a picture before may be left. */
+    fresh: {
+        weight: 1,
+        make(random) {
+            const { some, one, often, between } = random, [w, h] = often(70) ? [between(500, 1600), between(2, 250)] : sidesFor(random, 2e5), clear = often(15), writer = often(45) ? { kind: "png", compressionLevel: 1, progressive: often(60), ...often(30) && { palette: true } } : writerFor(random, clear);
+            return { w, h, frames: [], source: { ...writer, look: one(["drawing", "screen", ...looks]), number: some(2 ** 32), clear }, options: { ...one([{ format: "png" }, { quality: 80 }, { format: "jpeg", quality: 85 }]), ...often(85) && { width: Math.max(1, one([w >> 1, 360, between(w >> 2, w), between(w >> 1, w)])) } } };
+        },
+        async holds(example, engine) {
+            const { options } = example, file = await shotFile(example), wanted = await engine.first(file, options);
+            for (const time of ["the first time", "again"]) insist(equal(engine.convert(file, options).data, wanted), `a new module gives another result than one that converts this picture ${time} after others`);
+        },
+    },
+    /** Each screen of an animation from the encoder of another program is what another reader shows, also if it gets smaller. */
+    played: {
+        weight: 0.3,
+        make(random) {
+            const { some, one, often, between } = random, [w, h] = sidesFor(random, often(15) ? 9e4 : 1.5e4), clear = often(25);
+            return { w, h, frames: [], source: { ...filmerFor(random), number: some(2 ** 32), count: between(2, often(20) ? 25 : 8), clear }, options: { format: "png", ...often(50) && { width: Math.max(1, one([w >> 1, w >> 2, 1 + some(w)])) } } };
+        },
+        async holds({ w, h, source, options }, engine) {
+            const { number, count, clear, ...how } = source, random = ownChance(number, 0), times = Array.from({ length: count }, () => 10 * random.between(2, 50)), file = await filmed(recorded(random, w, h, count, clear), how, times);
+            if (clearsToColor(file)) return;
+            // An encoder makes one frame of several that look the same. A result does the same, but knows less about losses.
+            const theirs = cut(await other(file, false, true), w * h), result = engine.convert(file, options), found = readPng(result.data), all = screensOf(found), about = await sharp(file, { animated: true }).metadata();
+            const ends = list => { let sum = 0; return list.map(v => sum += v); }, before = ends(about.delay ?? [0]), after = ends(found.frames.map(f => f.time ?? 0));
+            insist(before.length === theirs.length && after.length === all.length, "the readers find all frames");
+            if (after.length > 1) insist(Math.abs(after.at(-1) - before.at(-1)) < 1e-3, `the animation takes ${after.at(-1)} ms instead of ${before.at(-1)}`);
+            for (const [k, wanted] of theirs.entries()) {
+                const at = after.length > 1 ? after.findIndex(end => end >= before[k] - 1e-3) : 0, screen = all[at], what = `screen ${k}`;
+                if (result.width === w && result.height === h) {
+                    // Programs round differently if faint pixels lie over others.
+                    if (keepsAll(how) && (how.kind === "gif" || !clear)) same(seen(screen), seen(wanted), w, what);
+                    else close(screen, wanted, w, true, what, 3);
+                } else { const why = await lightWrong({ w: result.width, h: result.height, pixels: screen }, { w, h, pixels: wanted }, Buffer.alloc(20), { grid: how.kind === "gif" }); insist(!why, `${what}: ${why}`); }
+            }
         },
     },
     /** A TIFF file shows the light that TIFF 6.0 gives to its samples, whatever these are and however they are stored. The nearest level is at most a half away. */
@@ -708,6 +789,29 @@ function apartNear(screen, w, h, i, strict) {
         else if (strict && Math.abs(a - x) < 5 && Math.abs(b - y) < 5) return [0, 0];
     }
     return [0, 1].map(c => Math.max(...found.map(v => v[c])) - Math.min(...found.map(v => v[c])));
+}
+
+/** The file of a picture whose example only says how it is made */
+function shotFile({ w, h, source: { look, number, clear, ...how } }) { return writtenBy(shot(ownChance(number, 0), look, w, h, clear), how); }
+
+/** Two readers of a file with losses see the same: each sample is less than 4 away. If colors have fewer samples (`half`), programs put something of their own between them. Then
+ *  the brightness of each pixel counts, unless a color is at its limit, and the `mean` of all colors in squares of 16 × 16. */
+export function close(found, wanted, w, half, what = "the picture", faint = 0, mean = 3) {
+    insist(found.length === wanted.length, `${what} has another size`);
+    const h = wanted.length / w, across = Math.ceil(w / 16), sums = half && new Float64Array(3 * across * Math.ceil(h / 16)), counts = half && new Uint16Array(sums.length / 3);
+    for (let i = 0; i < wanted.length; i++) {
+        const p = found[i], q = wanted[i];
+        if (p === q) { if (half) counts[(Math.floor(i / w) >> 4) * across + (i % w >> 4)]++; continue; }
+        if (Math.abs((p >>> 24) - (q >>> 24)) > faint) insist(false, `${what}: alpha of the pixel (${i % w}, ${Math.floor(i / w)}) is ${p >>> 24} instead of ${q >>> 24}`);
+        if (q < 0x1000000) continue;
+        const r = (p & 255) - (q & 255), g = (p >>> 8 & 255) - (q >>> 8 & 255), b = (p >>> 16 & 255) - (q >>> 16 & 255);
+        if (half) {
+            const square = (Math.floor(i / w) >> 4) * across + (i % w >> 4), limits = v => v === 0 || v === 255;
+            counts[square]++, sums[3 * square] += r, sums[3 * square + 1] += g, sums[3 * square + 2] += b;
+            if (Math.abs(0.299 * r + 0.587 * g + 0.114 * b) >= 4 && ![p, q].some(v => limits(v & 255) || limits(v >>> 8 & 255) || limits(v >>> 16 & 255))) insist(false, `${what}: the pixel (${i % w}, ${Math.floor(i / w)}) is ${hex(p)} instead of ${hex(q)}`);
+        } else if (Math.max(Math.abs(r), Math.abs(g), Math.abs(b)) >= 4) insist(false, `${what}: the pixel (${i % w}, ${Math.floor(i / w)}) is ${hex(p)} instead of ${hex(q)}`);
+    }
+    if (half) sums.forEach((sum, i) => { const n = counts[Math.floor(i / 3)]; if (n > 60 && Math.abs(sum) / n >= mean) insist(false, `${what}: channel ${i % 3} of the square (${16 * (Math.floor(i / 3) % across)}, ${16 * Math.floor(Math.floor(i / 3) / across)}) is ${(sum / n).toFixed(1)} away`); });
 }
 
 const cut = (all, size) => Array.from({ length: all.length / size }, (_, i) => all.subarray(i * size, (i + 1) * size));

@@ -80,6 +80,6 @@ fi
 case $name in
     # With its own reader for containers. sharp uses the reader of the demuxer.
     webp | vp8) library libwebp -lwebp -lsharpyuv ;;
-    jpeg) library libjpeg -ljpeg ;;
+    jpeg | sizes) library libjpeg -ljpeg ;;
 esac
 node "native/test/readers/$name.mjs"
