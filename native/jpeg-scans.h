@@ -17,12 +17,20 @@ static TableLimits table_limits;
 
 /* The memory for them. No scan needs more than one kind. */
 enum { MOST_STEPS = 1 << 11 };
+#ifdef CBMC
+/* The same memory without a union, whose facts CBMC loses when a loop changes it */
+static uint64_t scan_steps[2][MOST_STEPS];
+#define scan_pairs ((uint32_t (*)[1 << AC_BITS]) scan_steps)
+#else
 static union {
 	/* There is one for each number of bits, one behind the other. That for n bits begins at 1 << n. */
 	uint64_t steps[2][MOST_STEPS];
 	uint32_t pairs[4][1 << AC_BITS];
 } scan_tables;
 #define scan_steps scan_tables.steps
+#define scan_pairs scan_tables.pairs
+#endif
+_Static_assert(sizeof(uint32_t[4][1 << AC_BITS]) == sizeof(uint64_t[2][MOST_STEPS]), "both kinds have the same size");
 
 /* Two first coefficients at once, or 0 if they don't fit into the bits of a look-up:
  * bit 0: how many bits to drop
@@ -35,12 +43,22 @@ static union {
  * scan has */
 STEP void
 pair_table(uint32_t *t, const uint32_t *values, int low, uint32_t blocks)
+PROMISE(
+	needs(object(t, sizeof(*t) << AC_BITS) && object(values, sizeof(*values) << AC_BITS) && low >= 0 && low <= 13)
+	writes(whole(t))
+)
 {
 	memset(t, 0, sizeof(*t) << AC_BITS);
 	if (blocks < (uint32_t) table_limits.first)
 		return;
 	/* An entry of `values` is there for all bits that can follow its code. */
-	for (int at = 0, step; at < 1 << AC_BITS; at += step) {
+	for (int at = 0, step; at < 1 << AC_BITS; at += step)
+	LOOP(
+		writes(at, step, whole(t))
+		keeps(at >= 0 && at < 2 << AC_BITS)
+		lessens((2 << AC_BITS) - at)
+	)
+	{
 		const uint32_t e = values[at];
 		const int n = e & 63, rest = AC_BITS - n;
 		step = 1;
@@ -48,10 +66,14 @@ pair_table(uint32_t *t, const uint32_t *values, int low, uint32_t blocks)
 			continue;
 		step = 1 << rest;
 		const uint32_t first = (uint32_t) (VALUE_OF(e) >> low) << 20 | n;
-		for (int i = 0; i < step; i++) {
+		/* These begin at a multiple of their number. So whatever is in a table, this stays inside. */
+		uint32_t *const out = t + (at & -step);
+		for (int i = 0; i < step; i++)
+		COUNTS(i, step, whole(t))
+		{
 			const uint32_t second = values[i << n];
 			if (STEP_OF(second) != STEP_SLOW && (int) (second & 63) <= rest)
-				t[at + i] = first + (second & 63) + ((uint32_t) (VALUE_OF(second) >> low) << 20 >> 12);
+				out[i] = first + (second & 63) + ((uint32_t) (VALUE_OF(second) >> low) << 20 >> 12);
 		}
 	}
 }

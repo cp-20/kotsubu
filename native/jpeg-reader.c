@@ -15,7 +15,7 @@ static uint8_t bit_list[256][8];
 
 /* In promises: what changes with the tables and what they are used for. All of these, for the header */
 #define TABLE_CHANGES whole(shared), whole(short_skips), whole(scan_steps), SAID_VARIABLES
-#define JPEG_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list), scan_tables
+#define JPEG_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list)
 #if defined(CBMC) || defined(JPEG_SAYS)
 #include "proofs/memory/jpeg-squares.h"
 #define SAID_VARIABLES said
@@ -1039,6 +1039,15 @@ PROMISE(
 /* The next two of them. pairs: the table for that */
 INLINE void
 first_two(const uint8_t *input, Cursor *in, const uint32_t *pairs, const uint32_t *values, const uint16_t *table, const Codes *codes, int low, int16_t *out)
+PROMISE(
+	needs(object(input, INPUT_ROOM))
+	LOOKS(input, in, 2)
+	/* This is enough for another look-up behind the first one. */
+	needs(POSITION(input, in->at, in->count) >= 4 * MOST_DROPPED)
+	needs(object(pairs, sizeof(*pairs) << AC_BITS) && object(values, sizeof(*values) << AC_BITS) && IN_TABLES(table, dc) && object(codes, sizeof(*codes)))
+	needs(low >= 0 && low <= 13 && object(out, 2 * sizeof(*out)))
+	writes(out[0], out[1])
+)
 {
 	const uint32_t e = look32(pairs, AC_BITS, in);
 	if (__builtin_expect(!e, 0)) {
@@ -1079,13 +1088,15 @@ PROMISE(
 	refill(in);
 	int i = 0;
 	for (; i < lumas - 1; i += 2)
-		first_two(input, in, scan_tables.pairs[0], shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low, out + i);
+	LOOP(writes(i, *in, whole(out)) keeps(i >= 0 && i <= lumas && LOOKED(input, in, i)) lessens(lumas - i))
+		first_two(input, in, scan_pairs[0], shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low, out + i);
 	if (i < lumas)
 		out[i] = first(input, in, shared[0].ac, shared[0].dc, &s->codes[b[0].dc_codes], s->low);
 	if (parts > 5)
 		refill(in);
-	const uint32_t *const pairs = scan_tables.pairs[s->part[parts - 1].slot & 3];
+	const uint32_t *const pairs = scan_pairs[s->part[parts - 1].slot & 3];
 	for (i = lumas; i < parts - 1; i += 2)
+	LOOP(writes(i, *in, whole(out)) keeps(i >= lumas && i <= parts && LOOKED(input, in, i - lumas)) lessens(parts - i))
 		first_two(input, in, pairs, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low, out + i);
 	if (i < parts)
 		out[i] = first(input, in, b[1].ac, b[1].dc, &s->codes[b[1].dc_codes], s->low);
@@ -1665,6 +1676,8 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 	((c).width >= 1) & ((uint32_t) (c).width <= SAMPLES_ACROSS(c)) & ((c).height >= 1) & ((c).height <= MOST_SAMPLES) & \
 	((c).sample_stride == (SAMPLES_ACROSS(c) + SLACK) << ((r)->deep & 1)) & ((c).sample_stride <= 1 << 15) & \
 	((c).sample_stride << ((c).scale & 3) <= (r)->sample_room))
+/* A block has 8 x 8 coefficients for six samples in each direction, too. */
+#define SQUARE_FITS(c) (((c).size == 1 << ((c).scale & 3)) | (((c).size == 6) & ((c).scale == 3)))
 #define SAMPLES_ACROSS(c) ((uint32_t) (c).stride << ((c).scale & 3))
 /* For pixels, a row of samples has all columns, or enlarge() makes twice as many
  * of it. There is also room for what the kernels read behind them. */
@@ -1676,8 +1689,6 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 #define DOUBLED(r, c) (MCU_WIDTH(c) < MCU_WIDTH((r)->component[0]))
 #define TALL(r, c) (MCU_HEIGHT(c) < MCU_HEIGHT((r)->component[0]))
 /* Its samples across an MCU, and down */
-/* A block has 8 x 8 coefficients for six samples in each direction, too. */
-#define SQUARE_FITS(c) (((c).size == 1 << ((c).scale & 3)) | (((c).size == 6) & ((c).scale == 3)))
 #define MCU_WIDTH(c) ((uint32_t) (c).h << ((c).scale & 3))
 #define MCU_HEIGHT(c) ((uint32_t) (c).v << ((c).scale & 3))
 
@@ -2225,19 +2236,25 @@ PROMISE(
 /* The tables for a slot: those of the first coefficients, of the others with
  * their values, and without them */
 enum { NEEDS_DC = 1, NEEDS_AC = 2, NEEDS_SKIP = 4 };
+/* The proof looks at one slot after the other. */
+#ifndef THE_SLOT
+#define THE_SLOT slot
+#endif
+/* Proof: no-tables; cases THE_SLOT:4 */
 static void
-fill_tables(Tables *t, const Codes *dc, const Codes *ac, int needed, int progressive, int low, int high, uint32_t blocks)
+fill_tables(int slot, const Codes *dc, const Codes *ac, int needed, int progressive, int low, int high, uint32_t blocks)
 PROMISE(
-	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && low >= 0 && low <= 13)
-	writes(whole(t), whole(short_skips), whole(scan_steps))
+	needs(slot >= 0 && slot < 4 && slot == THE_SLOT && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && low >= 0 && low <= 13)
+	writes(whole(shared), whole(short_skips), whole(scan_steps))
 )
 {
+	Tables *const t = &shared[THE_SLOT];
 	if (needed & NEEDS_DC) {
 		dc_table(t->dc, dc);
 		/* A scan with nothing else has room for a table with values. */
 		if (progressive) {
 			ac_table(t->ac, dc, low, 0, 0);
-			pair_table(scan_tables.pairs[t - shared], t->ac, low, blocks);
+			pair_table(scan_pairs[THE_SLOT], t->ac, low, blocks);
 		}
 	}
 	if (needed & NEEDS_AC)
@@ -2268,7 +2285,7 @@ PROMISE(
 		int needed = !s->first && !s->high ? NEEDS_DC : 0;
 		if (s->last)
 			needed |= (p->scale || progressive ? NEEDS_AC : 0) | (p->scale < 3 && !progressive ? NEEDS_SKIP : 0);
-		fill_tables(&shared[p->slot], &s->codes[p->dc], &s->codes[p->ac], needed & ~done[p->slot], progressive, s->low, s->high,
+		fill_tables(p->slot, &s->codes[p->dc], &s->codes[p->ac], needed & ~done[p->slot], progressive, s->low, s->high,
 			(uint32_t) s->across * (uint32_t) s->down);
 		done[p->slot] |= needed;
 	}
@@ -4054,6 +4071,7 @@ static int
 six_for(JpegReader *r, int i, const Image *img, int half)
 PROMISE(
 	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && object(img, sizeof(*img)) && SIDES(img))
+	needs(half == 0 || half == 1)
 	writes(r->component[i].folds)
 	gives(returned == 0 || returned == 1)
 )
@@ -4071,10 +4089,13 @@ INLINE int
 mixes_colors(const JpegReader *r, const Image *img)
 {
 	const Component *const c = &r->component[1];
-	needs(half == 0 || half == 1)
 	return r->components > 1 && (img->resized || (!img->whole_colors && (2 * c->h > r->most_h || 2 * c->v > r->most_v)));
 }
 
+/* In promises: these sizes are possible. */
+#define SQUARE_OF_ONE(r, i) ((r)->component[i].scale >= 0 && (r)->component[i].scale <= 3 && SQUARE_FITS((r)->component[i]))
+#define SQUARES_OF(r) ((r)->components <= 4 && ((r)->components < 1 || SQUARE_OF_ONE(r, 0)) && ((r)->components < 2 || SQUARE_OF_ONE(r, 1)) && \
+	((r)->components < 3 || SQUARE_OF_ONE(r, 2)) && ((r)->components < 4 || SQUARE_OF_ONE(r, 3)))
 /* Choose the size of the blocks of component i. size: of those of the first one.
  * planes: whether the result has planes. What this gives isn't known in
  * the proofs, see SIZES. */
@@ -4084,6 +4105,7 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && FACTORS(r) && i >= 0 && i < r->components && object(img, sizeof(*img)) && SIDES(img))
 	needs((size == 1 || size == 2 || size == 4 || size == 8) && r->across >= 0 && r->across <= MOST_SAMPLES)
 	writes(FIELDS(&r->component[i], size, row_bytes), r->behind)
+	gives(SQUARE_OF_ONE(r, i))
 )
 {
 	Component *const c = &r->component[i];
@@ -4092,10 +4114,6 @@ PROMISE(
 	int samples = size;
 	if (i && planes) {
 		/* At least one sample for each color of the result. If the last one is
-/* In promises: these sizes are possible. */
-#define SQUARE_OF_ONE(r, i) ((r)->component[i].scale >= 0 && (r)->component[i].scale <= 3 && SQUARE_FITS((r)->component[i]))
-#define SQUARES_OF(r) ((r)->components <= 4 && ((r)->components < 1 || SQUARE_OF_ONE(r, 0)) && ((r)->components < 2 || SQUARE_OF_ONE(r, 1)) && \
-	((r)->components < 3 || SQUARE_OF_ONE(r, 2)) && ((r)->components < 4 || SQUARE_OF_ONE(r, 3)))
 		 * only a part of a sample, it doesn't count as a whole one. */
 		samples = 1;
 		while (samples < 8 && (r->w * h * samples << half < img->width * across || r->h * v * samples << half < img->height * down))
@@ -4105,7 +4123,6 @@ PROMISE(
 			lessens(8 - samples)
 		)
 			samples *= 2;
-	gives(SQUARE_OF_ONE(r, i))
 	}
 	/* Decoding more frequencies of the colors is better than interpolating
 	 * them. */
