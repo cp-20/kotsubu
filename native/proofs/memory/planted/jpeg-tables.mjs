@@ -95,6 +95,12 @@ export default [
 ];
 
 export const programs = [
+    ["a short valid scan does not get a saved end", "proofs/Spec/JpegSaved.lean", "Spec.JpegSaved", "if marker = 0xda ∧ 8 ≤ len then", "if marker = 0xda ∧ 9 ≤ len then"],
+    ["the lookahead forgets to count a saved scan", "proofs/Spec/JpegSaved.lean", "Spec.JpegSaved", "planned f fuel stop (slot - 1)", "planned f fuel stop slot"],
+    ["a table changes the slot of the following scan", "proofs/Spec/JpegSaved.lean", "Spec.JpegSaved", "else planned f fuel next slot\n", "else planned f fuel next (slot + 1)\n"],
+    ["the last slot is never available to a scan", "proofs/Spec/JpegSaved.lean", "Spec.JpegSaved", "if slot < 128 then planned", "if slot < 127 then planned"],
+    ["a search without a saved marker begins a byte too late", "proofs/Spec/JpegSaved.lean", "Spec.JpegSaved", "getD (pos, seek f f.size (pos + 2 + headerLength f pos))", "getD (pos, seek f f.size (pos + 3 + headerLength f pos))"],
+    ["the saved position belongs to the header after this scan", "proofs/Spec/JpegSaved.lean", "Spec.JpegSaved", "let pos := byIndex f between.length start", "let pos := byIndex f (between.length + 1) start"],
     ["an unseen coefficient is counted as having one bit", "proofs/Spec/JpegScanLimit.lean", "Spec.JpegScanLimit", "14 - low.getD 14", "14 - low.getD 13"],
     ["a restart interval definition consumes a scan number", "proofs/Spec/JpegScanLimit.lean", "Spec.JpegScanLimit", "if seg.marker = 0xda then 1 else 0", "if seg.marker = 0xda ∨ seg.marker = 0xdd then 1 else 0"],
     ["the earlier scans omit the one just before this one", "proofs/Spec/JpegScanLimit.lean", "Spec.JpegScanLimit", "(earlier.filter (·.marker = 0xda)).length", "(earlier.filter (·.marker = 0xda)).dropLast.length"],
