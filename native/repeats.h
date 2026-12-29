@@ -51,6 +51,9 @@ typedef struct {
 	(r)->pause >= 0 && (r)->pause <= 64 && (r)->longer >= 0 && (r)->longer <= 64)
 #define REPEATS_STATE(r) (REPEATS_NUMBERS(r) && within((r)->copies, (r)->last, (r)->copies + (r)->spare))
 #define REPEATS(r) (object(r, sizeof(RowRepeats)) && REPEATS_SIZES(r) && REPEATS_BLOCKS(r) && REPEATS_STATE(r))
+/* A zero total prevents using a stored row, even if all of its chunks happen to match. */
+#define REPEATS_EMPTY(r) (!(r)->totals[0] && !(r)->totals[1])
+#define REPEATS_FIRST(r) (REPEATS_EMPTY(r) && !(r)->pause && (r)->used == -1)
 
 /* The copy is for the group starting at next_: its bytes are those of source row next_ - 1.
  * Follow any one byte, also when the last chunk overlaps the one before it. */
@@ -64,6 +67,7 @@ PROMISE(
 	needs(object(r, sizeof(RowRepeats)) && REPEATS_SIZES(r) && REPEATS_CURRENT(r) && object(r->all[0], 3 * r->chunks))
 	writes(r->next, r->totals[0], r->totals[1], r->poor, r->pause, r->longer, r->same, r->held, r->used, whole(r->all[0]))
 	gives(REPEATS_NUMBERS(r) && r->next == 0 && r->poor == 0 && r->held == -1)
+	gives(REPEATS_FIRST(r))
 )
 {
 	r->next = r->totals[0] = r->totals[1] = r->poor = r->pause = r->longer = r->same = 0;
@@ -104,6 +108,7 @@ PROMISE(
 	gives(returned == NULL || (object(returned, sizeof(RowRepeats)) && returned->w == w && REPEATS_SIZES(returned)))
 	gives(returned == NULL || (REPEATS_BLOCKS(returned) && object(returned->lines[1], size) && points(returned->lines[0], line)))
 	gives(returned == NULL || (REPEATS_STATE(returned) && returned->next == 0 && returned->poor == 0 && returned->current == 0 && returned->held == -1))
+	gives(returned == NULL || REPEATS_FIRST(returned))
 	gives(returned != NULL || heap_can_fail)
 )
 {
@@ -331,6 +336,9 @@ PROMISE(
 	needs(REPEATS(r) && r->poor < MOST_SAMPLES)
 	writes(r->totals[0], r->totals[1], r->used, r->poor, r->pause, r->longer, whole(r->all[0]))
 	gives(REPEATS_NUMBERS(r) && r->poor <= before(r->poor) + 1)
+	gives(r->used == -1)
+	gives((!before(r->pause) && !r->pause && total) || REPEATS_EMPTY(r))
+	gives(before(r->pause) || r->pause || r->totals[r->current] == total)
 )
 {
 	if (r->pause || !total)
