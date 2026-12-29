@@ -47,7 +47,10 @@ function server(d) {
     for (const [format, name] of [["webp", "WebP"], ["jpeg", "JPEG"]]) for (const l of lines.slice(1)) { const v = bytesPanel(e, format, name).of(l.list), worse = ["sharp", "FFmpeg"].filter((_, i) => v[i] >= .005); if (worse.length) loses.push(`<b>${html(l.name)} as ${name}</b> are ${larger(Math.max(...known(v)))} than those of ${worse.join(" and ")}.`); }
     // Only if both ways to make the right picture say so
     const scores = (list, i) => { const own = together(list, 360).filter(r => ["k", "s", "f"].every(who => Number.isFinite(r[who][i]))); return own.length ? ["k", "s", "f"].map(who => median(own.map(r => r[who][i]))) : [0, 0, 0]; };
-    for (const l of lines.slice(1)) { const v = scores(l.list, 3), a = scores(l.list, 4); if ([1, 2].some(i => v[i] - v[0] >= 3 && a[i] - a[0] >= 3)) loses.push(`<b>${html(l.name)}</b> lose more details when Kotsubu makes them small: they score ${Math.round(v[0])}, ${Math.round(v[1])} with sharp and ${Math.round(v[2])} with FFmpeg (SSIMULACRA2).`); }
+    for (const l of lines.slice(1)) { const v = scores(l.list, 3), a = scores(l.list, 4); if ([1, 2].some(i => v[i] - v[0] >= 3 && a[i] - a[0] >= 3)) loses.push(`<b>${html(l.name)}</b> lose more details when Kotsubu makes them small: they score ${Math.round(v[0])}, ${Math.round(v[1])} with sharp and ${Math.round(v[2])} with FFmpeg (SSIMULACRA2).`);
+        // A median hides a part of a kind that is much worse than with both others.
+        else { const own = together(l.list, 360).filter(r => ["k", "s", "f"].every(who => Number.isFinite(r[who][4]))), far = own.filter(r => ["s", "f"].every(who => [3, 4].every(i => r[who][i] - r.k[i] >= 10))).length; if (far >= own.length / 10 && far) loses.push(`<b>${html(l.name)}:</b> in ${whole(far)} of ${whole(own.length)}, small details such as text come out clearly worse than with both others (10 points of SSIMULACRA2 or more).`); }
+    }
     if (ratio("lossless", "s") >= .005) loses.push(`<b>Lossless WebP files</b> are ${range(["s", "fbest"].map(i => ratio("lossless", i)))}${seconds ? `. But one takes ${seconds}` : ""}.`);
     const refused = d.whole.filter(p => !p.s360.k && (p.s360.s || p.s360.f)).length, start = [median(one.map(r => r.process)), median(one.map(r => r.ffmpeg))];
     if (refused) loses.push(`<b>Long animations</b> are most of what Kotsubu refuses (${whole(refused)} of the pictures).`);
@@ -96,9 +99,9 @@ function before(d) {
 function runtimes(r) {
     if (!r) return "";
     const [base] = r.runtimes, lines = r.runtimes.map(x => { const v = x.warm.map((t, i) => t / base.warm[i]); return { ...x, v: median(v), low: quantile(v, .1), high: quantile(v, .9) }; }), most = Math.max(...lines.map(l => l.v));
-    return section("I use Go, Rust or another runtime", [`The same module also runs outside of JavaScript. Next to V8, the usual time is ${lines.slice(1).map(l => `${times(l.v)} times as long in ${html(l.name)}`).join(", ")}. There is no package for these languages: a program has to copy the bytes in and out itself.`],
+    return section("I use Go, Rust or another runtime", [`The same module also runs outside of JavaScript. Next to V8, the usual time is ${lines.slice(1).map(l => `${times(l.v)} times as long in ${html(l.name)}`).join(", ")}. `, `For Go, there is <a href="https://github.com/cp-20/kotsubu/blob/main/go/README.md">a package</a> that uses wazero and needs no cgo: <code>go get github.com/cp-20/kotsubu/go</code>. In other languages, a program has to copy the bytes in and out itself.`],
         `<div class="simple">${lines.map(l => `<div class="name"><span>${html(l.name)}</span><small>${html(l.version)}${l.engine ? `, ${html(l.engine)}` : ""}</small></div><div class="bar ${l === lines[0] ? "k" : "o"}" style="--v:${(l.v / most).toFixed(4)}"><i class="${l === lines[0] ? "k" : "o"}"></i><span>${times(l.v)}×</span></div>`).join("")}</div>`,
-        more("Start, memory, and what doesn't work", table(["Runtime", "Compile", "From its cache", "First picture", "Memory", "Module"], lines.map(l => [`${l.name} ${l.version}`, ms(l.compile), l.cached === null ? "–" : ms(l.cached), ms(median(l.first)), size(l.memory * 1e6), l.module])), `<p>The module in the package needs relaxed SIMD. "plain" is a build without it, for runtimes such as wazero that don't have it. Its results have the same bytes.</p>`, ...(r.left ?? []).map(l => `<p>${html(l.name)}: ${html(l.why)}</p>`)));
+        more("Start, memory, and what doesn't work", table(["Runtime", "Compile", "From its cache", "First picture", "Memory", "Module"], lines.map(l => [`${l.name} ${l.version}`, ms(l.compile), l.cached === null ? "–" : ms(l.cached), ms(median(l.first)), size(l.memory * 1e6), l.module])), `<p>The module in the npm package needs relaxed SIMD. "plain" is a build without it, for runtimes such as wazero that don't have it, and the Go package has this one. Its results have the same bytes.</p>`, ...(r.left ?? []).map(l => `<p>${html(l.name)}: ${html(l.why)}</p>`)));
 }
 
 /** The whole page. `style` is page.css and compare.css. */
@@ -122,7 +125,7 @@ export function compare(d, others, style) {
 </header>
 <section class="hero">
   <h1>Kotsubu outside of a Worker</h1>
-  <p class="lead">The same ${whole(d.whole.length)} public pictures as on the <a href="./">first page</a>, next to other programs. sharp and FFmpeg are native programs that use AVX and can use several threads. Kotsubu is WebAssembly in one thread.</p>
+  <p class="lead">${whole(d.whole.length)} of the public pictures on the <a href="./">first page</a>, next to other programs. sharp and FFmpeg are native programs that use AVX and can use several threads. Kotsubu is WebAssembly in one thread.</p>
 </section>
 ${data.filter(Boolean).join("\n")}
 <section>

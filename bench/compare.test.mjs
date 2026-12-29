@@ -39,6 +39,9 @@ test("the second page says who is better, whoever that is", () => {
     assert.doesNotMatch(text(compare(other, null, "")), /lose more details/);
     other.whole[0].s360.k = [2, 2, 100, 70, 71];
     assert.match(text(compare(other, null, "")), /Photos lose more details when Kotsubu makes them small: they score 70, 79 with sharp and 78 with FFmpeg/);
+    const some = made();
+    some.whole.push(...[70, 50, 81].map((v, i) => ({ ...some.whole[0], id: `photos/${i + 2}`, s360: { ...some.whole[0].s360, k: [2, 2, 100, v + 9, v + 9] } })));
+    assert.match(text(compare(some, null, "")), /Photos: in 1 of 4, small details such as text come out clearly worse/);
     // The other way round
     for (const p of other.equal[360]) { p.lossless.s = p.lossless.fbest = -.1; p.webp.s = p.webp.fbest = .3; }
     other.whole[1].s360.k = [1, 1, 100, 80, 81];
@@ -65,5 +68,6 @@ test("other runtimes are multiples of the first one", () => {
     const one = (name, warm) => ({ name, version: "1.0", engine: "compiler", module: "plain", compile: 100, cached: null, first: [5, 9], warm, memory: 50 });
     const page = text(compare(made(), { runtimes: [one("V8", [1, 2]), one("wazero", [3, 6])], left: [{ name: "Another", why: "it needs something else" }] }, ""));
     assert.match(page, /3 times as long in wazero/);
+    assert.match(page, /go get github\.com\/cp-20\/kotsubu\/go/);
     assert.match(page, /Another: it needs something else/);
 });
