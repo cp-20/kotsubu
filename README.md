@@ -170,6 +170,8 @@ together are 18% smaller at the default quality of 90 and at most 360 × 360 pix
 [The benchmark](https://cp-20.github.io/kotsubu/) shows the time, the size and the
 quality for every picture, and the memory for each group. It also estimates the time
 for your own photos and screenshots.
+[A second page](https://cp-20.github.io/kotsubu/compare.html) compares Kotsubu with sharp and FFmpeg,
+and shows its times in other runtimes and with its options.
 You can [run it yourself](https://github.com/cp-20/kotsubu/blob/main/bench/README.md).
 
 ## License
