@@ -101,11 +101,14 @@ rules](../native/proofs/Spec/Results.lean) count:
   this release, we judged 5,328 random results. 26 were refused, nearly all of them lossy WebP
   files from photos of 1 to 60 pixels, most of them after memory had run out. Of 24,329 random
   photos as lossy WebP, 12 were refused.
-- **Public pictures:** on December 29, 2026, we judged 6,608 files that commit eb23ae72c made from
-  885 public pictures: WebP and JPEG, up to 360 and 1000 pixels wide, at Q80 and Q90. One was
-  refused, a WebP photo at Q90 that lost 2 % more detail than allowed in one block. 944 of these
-  files come from SVG files. We compared them with our own drawing, so for them, this only checks
-  what the compression loses. After that commit, photos as lossy WebP got coarser steps.
+- **Public pictures:** on December 29, 2026, we judged the 6,608 files that commit 7e06deae6 makes
+  from 885 public pictures: WebP and JPEG, up to 360 and 1000 pixels wide, at Q80 and Q90. For files
+  whose pixels were still the same as in an earlier version, the result from then counts. **Five
+  files are slightly beyond the limits.** All five are WebP files made from photos in JPEG or lossy
+  WebP files. In one to four blocks each, they lose up to 13 % more detail in brightness than
+  allowed. Four of the five kept the limits before such photos got coarser steps, which make them
+  5 to 11 % smaller. 944 of the 6,608 files come from SVG files. We compared them with our own
+  drawing, so for them, this only checks what the compression loses.
 - **If the source is a JPEG or lossy WebP file,** it stores brightness and colors in planes,
   and not pixels. An opaque still picture may follow [these
   planes](../native/proofs/Spec/LossPlanes.lean) instead of the pixels, also if the picture
