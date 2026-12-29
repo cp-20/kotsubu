@@ -8,6 +8,8 @@
 # native/test/readers/refusals.mjs can let any request for memory fail, and with both,
 # test/properties/states.mjs. With COVERAGE=1, it counts how often
 # each condition of the C code is true and false, for test/properties/coverage.mjs.
+# With RELAXED=0, the module has no relaxed SIMD instructions, for runtimes that don't know them.
+# It makes the same files, but takes longer in V8.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 build=${BUILD_DIR:-"$here/build"}
@@ -61,6 +63,7 @@ else
     output=("$here/grow.c" -o "$out/raster.wasm")
 fi
 simd=(-msimd128 -mrelaxed-simd)
+[[ ${RELAXED:-1} == 1 ]] || simd=(-msimd128)
 # Two headers with the same name for different things: promises would say something else, depending on the order.
 names=(-Werror=macro-redefined)
 if [[ ${REFUSE:-} ]]; then
@@ -81,6 +84,11 @@ emcc "${mode[@]}" "${settings[@]}" -DNDEBUG "${simd[@]}" "${names[@]}" --no-entr
     -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign "${output[@]}"
 if [[ ! ${SANITIZE:-}${COUNT:-}${COVERAGE:-} ]]; then
     "$emscripten/../bin/wasm-dis" "$out/raster.wasm" -o "$tmp/raster.wat"
-    node "$here/test/relaxed.mjs" "$tmp/raster.wat" "$out/raster.wasm.symbols"
+    if [[ ${RELAXED:-1} == 1 ]]; then
+        node "$here/test/relaxed.mjs" "$tmp/raster.wat" "$out/raster.wasm.symbols"
+    elif grep -q "\.relaxed_" "$tmp/raster.wat"; then
+        echo "There are still relaxed SIMD instructions." >&2
+        exit 1
+    fi
 fi
 wc -c "$out/raster.wasm"

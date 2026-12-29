@@ -13,6 +13,22 @@
 
 typedef v128_t vec;
 
+/* Some runtimes don't know relaxed SIMD. For them, compact.sh makes a module with RELAXED=0, and these take its
+ * place. They need more instructions, but give the same results for all operands that the code below allows. */
+#if !defined(__wasm_relaxed_simd__) && !defined(CBMC)
+#define wasm_i8x16_relaxed_swizzle(a, places) wasm_i8x16_swizzle(a, places)
+#define wasm_i16x8_relaxed_q15mulr(a, b) wasm_i16x8_q15mulr_sat(a, b)
+#define wasm_i16x8_relaxed_laneselect(a, b, mask) wasm_v128_bitselect(a, b, mask)
+/* Products of bytes, added in pairs of neighbors. A sum fits into 16 bits, because b has seven bits. */
+INLINE vec
+dot_of_bytes(vec a, vec b)
+{
+	const vec even = wasm_i16x8_mul(wasm_i16x8_shr(wasm_i16x8_shl(a, 8), 8), wasm_i16x8_shr(wasm_i16x8_shl(b, 8), 8));
+	return wasm_i16x8_add(even, wasm_i16x8_mul(wasm_i16x8_shr(a, 8), wasm_i16x8_shr(b, 8)));
+}
+#define wasm_i16x8_relaxed_dot_i8x16_i7x16(a, b) dot_of_bytes(a, b)
+#endif
+
 /* Halves and interleavings. Each compiles to one unpack instruction. */
 #define low_halves(a, b) wasm_i64x2_shuffle(a, b, 0, 2)
 #define high_halves(a, b) wasm_i64x2_shuffle(a, b, 1, 3)
