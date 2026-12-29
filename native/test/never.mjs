@@ -12,6 +12,7 @@ const PART = "A part of the canvas has at least one row and 16 columns.";
 const SPAN = "The outer loop still has pixels. The inner loop ends at the next 16 pixels or the row end, both ahead of its start.";
 const PAIRS = "This is the number of pairs minus one. The loop for a variable number of pairs always has at least four.";
 const WEIGHT = "At least one source pixel is below a new one.";
+const PAIRED = "sum_lines calls one_index with twice the pair count from below_line. This is even and at least two, also for an odd last row.";
 const LARGE = "A macroblock has 2 or 4 blocks in a row.";
 const BYTES = "This is from the C library. It gets whole pixels, and compares single bytes only for others.";
 const LISTS = "This is only here: it brings the lists from our memory to first_kinds() or last_kinds(), and back.";
@@ -198,10 +199,11 @@ export const NEVER = [
     ["reduce_far_columns", "*(i32.eq (local.get *) (i32.const 1)))", "reduce_near_columns is for a single term."],
     ["reduce_far_columns", "true: (local.get *)", "reduce_near_columns is for a single term."],
     ["reduce_far_columns", "false: (i32.eqz *", "Each block has terms."],
-    ["sum_two_indices sum_three_indices sum_two_words sum_three_words sum_even_index_rows sum_four_index_rows sum_five_index_rows sum_even_word_rows sum_four_word_rows sum_five_word_rows", "false: (i32.lt_s *", WEIGHT],
     ["sum_indices sum_words", "false: (i32.gt_s (local.get *) (i32.const 0))", WEIGHT],
     ["sum_indices sum_words", "true: (i32.le_s (local.tee *", WEIGHT],
-    ["sum_indices sum_words", "true: (i32.ge_s (local.get *) (local.get *))", WEIGHT],
+    ["sum_indices", "true: (i32.le_s (local.get $11) (i32.const 0))", PAIRED],
+    ["sum_indices", "false: (i32.ne (local.get $17) (i32.const 1))", PAIRED],
+    ["sum_indices", "false: (i32.eqz (local.get $19))", PAIRED],
     ["plain plain_negated plain_with_green reordered_ reordered__negated reordered__with_green crossed_ crossed__negated crossed__with_green", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
     ["reordered_crossed reordered_crossed_negated reordered_crossed_with_green", "true: (i32.le_s (local.get *) (i32.const 0))", PIXEL],
     ["reordered_crossed reordered_crossed_negated reordered_crossed_with_green", "false: (i32.gt_s *", "A tile has at least one pixel."],
