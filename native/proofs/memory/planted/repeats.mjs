@@ -5,6 +5,8 @@ const repeat = (what, name, from, to, why = gives) => [what, "repeats.h", name, 
 const area = (what, name, from, to, why = gives) => [what, "resize.c", name, from, to, why];
 
 export default [
+    ["the lower byte loses its sign before multiplication", "simd.h", "dot_pairs", "wasm_i16x8_shr(wasm_i16x8_shl(a, 8), 8)", "wasm_u16x8_shr(wasm_i16x8_shl(a, 8), 8)", gives],
+    ["the upper byte uses bits of its neighbor", "simd.h", "dot_pairs", "wasm_i16x8_mul(wasm_i16x8_shr(a, 8), wasm_i16x8_shr(b, 8))", "wasm_i16x8_mul(wasm_i16x8_shr(a, 7), wasm_i16x8_shr(b, 8))", gives],
     ["the list of changes ends before the saved row number", "resize.h", "restart", "FIELDS((f)->repeats, used, held)", "FIELDS((f)->repeats, used, same)", writes],
     repeat("a new picture keeps the previous row number", "repeats_restart", "r->used = r->held = -1;", "r->used = -1;"),
     repeat("a new picture starts with a count of changed chunks", "repeats_restart", "r->used = r->held = -1;", "r->used = 0; r->held = -1;"),
