@@ -303,7 +303,7 @@ PROMISE(
 /* Whether this word of small letters is anywhere in the text of the document */
 static int
 is_mentioned(const Document *d, const char *word, size_t n)
-PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes())
+PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes() gives(returned == 0 || returned == 1))
 {
 	const char *const text = d->text;
 	const size_t length = d->length;
@@ -316,6 +316,7 @@ PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes())
 	{
 		v128_t same = wasm_i8x16_splat(-1);
 		for (int k = 0; k < 3; k++)
+		COUNTS(k, 3, same)
 			same = wasm_v128_and(same, wasm_i8x16_eq(wasm_v128_or(wasm_v128_load(text + i + k), small), wasm_i8x16_splat(word[k])));
 		for (uint32_t places = wasm_i8x16_bitmask(same); places; places &= places - 1)
 		LOOP(writes(places) keeps(places <= 0xffff) lessens(places))
@@ -332,11 +333,14 @@ PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes())
 	return 0;
 }
 
+/* The first search leaves a yes or no. All other calls give the same answer. */
+#define WORD_FOUND(place) (returned == (place) && (before(place) < 0 ? ((place) == 0 || (place) == 1) : (place) == before(place)))
+
 /* Whether something can be mixed with what is behind it. Only style sheets and
  * style attributes can say that. */
 static int
 has_blends(Scene *s)
-PROMISE(needs(SOURCE(s)) writes(s->blends))
+PROMISE(needs(SOURCE(s)) writes(s->blends) gives(WORD_FOUND(s->blends)))
 {
 	static const char name[] = "mix-blend-mode";
 	if (s->blends < 0)
@@ -905,7 +909,7 @@ PROMISE(
 /* Whether something can have the paint of what is around it */
 static int
 has_contexts(Scene *s)
-PROMISE(needs(SOURCE(s)) writes(s->contexts))
+PROMISE(needs(SOURCE(s)) writes(s->contexts) gives(WORD_FOUND(s->contexts)))
 {
 	static const char name[] = "context-";
 	if (s->contexts < 0)
