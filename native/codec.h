@@ -303,7 +303,12 @@ enum Target { WEBP_OUT, PNG_OUT, JPEG_OUT, BASELINE_OUT, RGBA_OUT };
  * numbers about the size are one thing. */
 #define STILL_CHANGES(img) READS_FILE(img), FIELDS(img, width, pad_y), \
 	pointer((img)->planes), (img)->transpose, (img)->general, (img)->again, (img)->profile
+/* Only a reader with permission can change from one color per pixel to shared colors.
+ * In that case it must tell the writer, even when it was called through the TIFF reader. */
+#define COLOR_GRID(img) ((img)->whole_colors == before((img)->whole_colors) ? (!(img)->shares || (img)->shares == before((img)->shares)) : \
+	((img)->may_share && before((img)->whole_colors) && !(img)->whole_colors && (img)->shares == 1))
 #define STILL_READ(img) \
+	gives(COLOR_GRID(img)) \
 	gives(ANY_FILTER((img)->filter)) \
 	gives(returned ? ANY_BLOCK((img)->planes) : (img)->planes == NULL || PLANES(img)) \
 	gives(returned ? ANY_BLOCK((img)->frame) : (img)->planes != NULL ? missing((img)->frame) : FRAME(img)) \
@@ -323,7 +328,7 @@ PROMISE(
 	READS_STILL(img)
 	needs(UNPADDED(img) || JPEG_FILE(img))
 	writes(img->mixed, img->whole_colors, img->shares)
-	gives((img->whole_colors == before(img->whole_colors) || (img->shares && !img->whole_colors)) && (img->mixed == before(img->mixed) || UNPADDED(img) || JPEG_FILE(img)))
+	gives(img->mixed == before(img->mixed) || UNPADDED(img) || JPEG_FILE(img))
 );
 int decode_tiff(Image *img) PROMISE(READS_STILL(img) writes(img->mixed, img->whole_colors, img->shares));
 /* The same for a JPEG file */
@@ -374,9 +379,12 @@ PROMISE(
 		(file->size == before(file->size) + PROFILE_ROOM(profile) && WITH_PROFILE(file, profile, w, h)))
 );
 /* In promises: is this a profile that a result can have? See fitsProfile in Spec/Files.lean. */
-#define PROFILE_NUMBER(p, i) ((uint32_t) (p)[i] << 24 | (uint32_t) (p)[(i) + 1] << 16 | (uint32_t) (p)[(i) + 2] << 8 | (p)[(i) + 3])
 #define FITS_PROFILE(p, n) ((n) >= 132 && (n) <= MOST_PROFILE && PROFILE_NUMBER(p, 16) == 0x52474220 && PROFILE_NUMBER(p, 36) == 0x61637370 && \
 	PROFILE_NUMBER(p, 0) == (n) && ((p)[8] <= 3 || (n) % 4 == 0) && PROFILE_NUMBER(p, 128) <= ((n) - 132) / 12)
+#ifndef PROFILE_DECISION
+#define PROFILE_DECISION
+#define PROFILE_DECIDED(img, p, n)
+#endif
 #ifdef CBMC
 extern int any_profile_byte;
 #endif
@@ -384,9 +392,11 @@ extern int any_profile_byte;
 int save_profile(Image *img, const uint8_t *profile, size_t length)
 PROMISE(
 	needs(object(img, sizeof(Image)) && PROFILE(img->profile) && length <= 1 << 28 && object(profile, length))
-	writes(img->profile, heap)
+	writes(img->profile, heap PROFILE_DECISION)
 	gives(PROFILE_THEN(img->profile))
 	gives(returned || before(img->profile.size) || !img->profile.size || (FITS_PROFILE(profile, length) && img->profile.size == length))
+	gives(returned || before(img->profile.size) || !FITS_PROFILE(profile, length) || COULD_BE_SRGB(profile) || img->profile.size == length)
+	PROFILE_DECIDED(img, profile, length)
 	gives(returned || before(img->profile.size) || (uint32_t) any_profile_byte >= img->profile.size ||
 		img->profile.bytes[any_profile_byte] == profile[any_profile_byte])
 	gives(returned == 0 || (returned == 413 && heap_can_fail))

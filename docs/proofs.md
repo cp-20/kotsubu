@@ -5,26 +5,8 @@
 This page is for people who read or change the proofs. It says how they fit
 together, what each one covers, and where a mistake could still hide.
 
-Everything here is about [commit 740dc5b1a](correctness.md#which-code-the-proofs-are-about),
-and not about the functions that changed after it.
-
-## Changed since the proofs
-
-Nobody has proven these functions again. [Random tests](correctness.md#random-tests) and the usual
-ones check them. If one of them broke its promise, the proofs of its callers would be wrong, too.
-
-| What changed | Functions |
-| --- | --- |
-| Color profiles that say the same as sRGB are left out | `profile_is_srgb()`, `read_curve()` and `light()` in [profile.c](../native/profile.c), `save_profile()` in [codec.c](../native/complete/codec.c) |
-| Steps for photos in lossy WebP files | `vp8_tune_photo()` in [encoder.c](../native/vp8/encoder.c), `lossy_open()`, `encode_lossy()` and `open_encoders()` in [webp.c](../native/webp.c) |
-| A JPEG file of the same size keeps one color for 2 × 2 pixels | `shares_colors()` and `start_picture()` in [jpeg-reader.c](../native/jpeg-reader.c), `write_jpeg()` in [codec.c](../native/complete/codec.c), `take_picture()` in [tiff-jpeg.c](../native/tiff-jpeg.c), `read_tiff_picture()` in [tiff-reader.c](../native/tiff-reader.c) |
-| Copies of equal rows know which row they are from | `repeats_restart()`, `repeats_compare()` and `repeats_keep()` in [repeats.h](../native/repeats.h), `area_rows()` and `area_same_rows()` in [resize.c](../native/resize.c) |
-| Shapes that are mixed with what is behind them | `is_mentioned()`, `has_blends()`, `has_contexts()`, `draw_inside()` and `draw_group()` in [draw.c](../native/svg/draw.c), `replace_run()` and `replace_canvas()` in [paint.c](../native/svg/paint.c) |
-| Old TIFF files with JPEG data or fax data | `put_old_file()` in [tiff-jpeg.c](../native/tiff-jpeg.c), `tiff_fax_new()` in [tiff-fax.c](../native/tiff-fax.c) |
-
-A few proofs are newer than that commit: those for lossless WebP pictures with only green, for rows
-of one color in SVG files, and for the marks of changes in animations. They are about code that
-is the same in both.
+Everything here is about [version 0.4.0](correctness.md#which-code-the-proofs-are-about). That
+page also names the functions that changed later and have no new proof.
 
 ## How they fit together
 
@@ -162,7 +144,8 @@ coefficients in JPEG files, and levels in WebP files.
 - **Color profiles.** The reader looks at the profile of each file that has one. Only gray
   files without a gamma don't need it. Then it has the bytes of the stream,
   and decides as the definition does whether the profile counts
-  ([`profile_kept`](../native/proofs/Spec/PngProfileSame.lean)).
+  ([`profile_kept`](../native/proofs/Spec/PngProfileSame.lean)). A profile that counts replaces
+  the gamma, also if the result [leaves it out](#writers).
 - **Rows.** [`complete`](../native/proofs/Spec/PngSame.lean): when the reader says
   that it has all rows, each pixel was made once, from the right filter, bytes and
   row above. The reader never waits for data that it has
@@ -251,6 +234,11 @@ These proofs are about baseline scans with 8 bits.
   throws all of it away.
 - **Progressive files.** CBMC proves that an entry of [their tables](../native/jpeg-scans.h) gives
   the same as its codes, one after the other.
+- **One color for 2 × 2 pixels.** If the color of each pixel was asked for, the reader can still
+  change to this. CBMC proves that it only does so if the file has brightness and two colors with
+  at most 8 bits, each color has at most one sample for 2 × 2 pixels, the picture keeps its size, and
+  `colors` is `"auto"`. The writer always learns about it. The same goes for JPEG data in a TIFF
+  file. This says nothing about the colors themselves.
 - **No valid file is refused** for its scan by a program that goes from block to block
   ([`scans_valid`](../native/proofs/Spec/JpegValid.lean)). Nothing compares the reader with this
   program yet.
@@ -349,7 +337,7 @@ A code has a length for each symbol, and everything else follows from these leng
   ([vp8l-loops.h](../native/proofs/memory/vp8l-loops.h)). Most planes with transparency are
   like that. The reader can put the levels of a table into the codes there, instead of their
   numbers. [`leveled_picture`](../native/proofs/Spec/Vp8lReplaced.lean): that gives the
-  same picture.
+  same picture, and ends at the same bit. With a color cache, nothing is proven about this.
 - **Opaque pictures.** [`readImageStream_opaque`](../native/proofs/Spec/Vp8lOpaque.lean)
   says from which codes it follows that all pixels are opaque. Otherwise the reader
   looks at the pixels.
@@ -421,15 +409,21 @@ No tool compares the statements of two provers. These links need a reader:
 
 [prove.mjs](../native/test/prove.mjs) executes a compiled function with unknown
 samples, and z3 compares each result with its formula. Each proof has a few sizes and
-settings. Together, those of a function have to go each way at each branch.
+settings. Together, those of a function should go each way at each branch.
 [never.mjs](../native/test/never.mjs) has the exceptions, with a reason for each: ways that
 nothing can go, and ways that only tests look at.
+
+**This list isn't complete.** For version 0.4.0, there are 111 more ways that no proof goes, in 26
+compiled functions. Most of these functions make pictures smaller, such as `add_window()`,
+`average_canvas_row()`, `shrink_update()` and `resize_rows()`. Each of these ways still needs a
+proof, or a reason in the list. 30 entries of the list are about code that has changed. So
+`prove.sh` ends with an error, although it accepts all cases. `prove.sh ways` only looks for this.
 
 | Format | What is proven | Largest error |
 | --- | --- | --- |
 | PNG | Reading: all five filters for every kind of pixel, palettes, transparent colors, 8 bits from 16. Writing: the filters, joining indices, checksums. Most tables for gamma are only tested | None |
 | JPEG | Reading: the full transform with all coefficients and steps, the reduced ones, larger colors, and the conversion to RGB. Coefficients that are too strong for the reduced ones take another way, which is only tested. Writing: the conversion to planes, the transform, and the levels for three examples of tables. Where neighbouring colors are very different: the colors of 2 × 2 pixels, and the numbers of which the brightness is made. A plain model tests the rest of that | Reduced transforms: less than 1 level away from the sum of cosines. The one to 6 × 6 samples, which only `effort: "fast"` uses: at most 2.03 |
-| Lossy WebP | Reading: predictions, transforms, smoothing, the conversion to RGB. Writing: the conversion of opaque pixels, predictions, transforms, and the rounding of levels. Where neighbouring colors are very different: the colors of 2 × 2 pixels, and the numbers of which the brightness is made. A plain model tests the rest of that | To RGB: 0.54. From RGB: 0.51 |
+| Lossy WebP | Reading: predictions, transforms, smoothing, the conversion to RGB. Writing: the conversion of opaque pixels, predictions, transforms, the steps for every quality, also those for photos, and the rounding of levels. Where neighbouring colors are very different: the colors of 2 × 2 pixels, and the numbers of which the brightness is made. A plain model tests the rest of that | To RGB: 0.54. From RGB: 0.51 |
 | Lossless WebP | Reading: all 14 predictions, indices that share a byte. Writing: the differences for predictions and between colors, and comparisons of pixels | None |
 | GIF | Drawing above a picture, and restoring what was there | None |
 | Resizing | Averages of areas and of 2 × 2 pixels, and sums with weights. The weights themselves are only tested | Opaque pixels, in the sizes that we looked at: 0.5001. One size, 509 rows for 8, has 1.85 |
@@ -475,6 +469,21 @@ These checks look for mistakes in our tools:
   real ones.
 - The sanitizers and CBMC see the C code next to each piece of assembly.
   [twins.mjs](../native/test/twins.mjs) proves that both do the same.
+
+These proofs also say a few things that are about more than memory:
+
+- **Equal rows.** If a picture gets smaller, the filter for areas looks for rows that are the
+  same, to save work. For that, it keeps a copy of the last row. While it compares rows, each byte
+  of this copy is the one of the row that came last. An older copy has a number that is too small, and
+  doesn't count. The first row of a picture is never compared with itself. This isn't about the
+  arithmetic of the filter.
+- **Old TIFF files with JPEG data.** If the file has a distance between restart markers and a strip
+  has fewer units, the number of the strip counts.
+- **Fax data in TIFF files.** Both tables for the codes start without any code, whatever was in
+  their memory before. That the codes are right is only tested.
+- **SVG files.** The reader looks for some words, to know if shapes can be mixed with what is
+  behind them. This stays inside of the file, and the answer is kept. That the colors are mixed in the
+  right way is only tested.
 
 [planted.mjs](../native/proofs/memory/planted.mjs) puts mistakes into the code and into
 the programs. A refusal only counts if the same run accepts the right version.
@@ -586,7 +595,14 @@ the file. If a value had a bit above its length, it would change the next one.
   gets lost, and that the number of each color is its place.
 - For JPEG, adding a clean value works, and four at once are the same as one after the
   other. The values of the functions with SIMD are clean.
+- **Color profiles.** A result leaves out a profile that says the same as sRGB. CBMC proves that the
+  code asks this once about the whole profile, and that all bytes of a profile that stays are copied.
+  The answer can only be yes for a profile of version 2 or 4 with colors as X, Y and Z, for a screen, a
+  scanner or a color space, with 6 to 21 parts.
 - **Open:**
+  - Whether this answer is the one of our definition (`saysSrgb` in
+    [Files.lean](../native/proofs/Spec/Files.lean)). Both calculate with rounded numbers, and only
+    tests compare them.
   - The rare values of JPEG files, and the way of all values through memory.
   - The pixels of lossless WebP pictures in all ways but the simplest one, in
     [vp8l.c](../native/vp8l.c) and [vp8l-any.c](../native/vp8l-any.c). Except for the groups

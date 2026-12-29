@@ -787,15 +787,22 @@ PROMISE(
 	free_frame(img);
 }
 
+/* Prove the two alternatives of RESULT separately. With planes there is no alpha or lossless file to make. */
+#ifdef LOSSY_PLANES
+#define LOSSY_INPUT(img) (LOSSY_PLANES ? PLANES(img) && missing((img)->frame) : missing((img)->planes) && FRAME(img))
+#else
+#define LOSSY_INPUT(img) RESULT(img)
+#endif
+
 /* If there are pixels, `guess` is about them, and `file` can be their lossless file already. If the guess says
  * that it may pay, this makes one. The result is the lossless file if that isn't larger than the lossy one.
- * If this fails for a lack of memory, the frame or the planes are often still there. Proof: parts 12; separate; no-tables */
+ * If this fails for a lack of memory, the frame or the planes are often still there. Proof: cases LOSSY_PLANES; parts 4; separate; no-tables */
 static int
 encode_lossy(const Settings *config, Image *img, const Guess *guess, Buffer *file, Output *out)
 PROMISE(
 	needs(object(config, sizeof(Settings)) && config->quality >= 1 && config->quality <= 100)
 	needs(object(img, sizeof(Image)) && !img->whole_colors && object(out, sizeof(Output)))
-	needs(RESULT(img))
+	needs(LOSSY_INPUT(img))
 	needs(object(guess, sizeof(Guess)) && object(file, sizeof(Buffer)) && BUFFER(file))
 	writes(pointer(img->frame), pointer(img->planes), *file, *out, heap; IF_ANY(img->frame))
 	frees(img->frame, img->planes, file->data)
@@ -836,6 +843,7 @@ PROMISE(
 	return status;
 }
 
+/* Only the promises of the other encoders mention table entries. Proof: no-tables */
 int
 encode_webp(const Settings *config, Image *img, Output *out)
 {

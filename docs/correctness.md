@@ -15,12 +15,12 @@ This page tells what you can expect from it, and what that is based on.
   [Proofs](#memory-safety) show that for nearly all of the code, and [random
   tests](#random-tests) search for mistakes in all of it. A file can still take
   longer than a Worker allows.
-- **The proofs are about commit 740dc5b1a** from December 29, 2026. The code that changed
-  after it is [only tested](#which-code-the-proofs-are-about).
+- **The proofs are about version 0.4.0.** All of them passed for its code. [Code that changes
+  later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
 - **AVIF and HEIC** are different. Libraries of other projects read both and write
   AVIF. For them, there are only tests.
 
-| Question | Proven for that commit | Only tested |
+| Question | Proven for 0.4.0 | Only tested |
 | --- | --- | --- |
 | [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 515 of the 836 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, except for a few small functions | The compiled module, and that no earlier picture shows up |
@@ -48,23 +48,27 @@ If you only want to know whether to use the package, you can stop here.
 Proofs take hours, and each change of a function can need new ones. So releases
 don't wait for them: they need all tests, and somebody starts the proofs by hand.
 
-**On December 29, 2026, all proofs ran for commit 740dc5b1a:**
+**On December 29, 2026, all proofs passed for the code of version 0.4.0:**
 
 | Proofs about | Tool | Result |
 | --- | --- | --- |
-| Memory, and loops that end | CBMC | All 3,960 passed |
-| Formats, sizes and our definitions | Lean | All 647 parts passed, without gaps |
-| Functions with SIMD | z3 | 2,693 of 2,720 cases passed |
+| Memory, and loops that end | CBMC | All 3,986 passed |
+| Formats, sizes and our definitions | Lean | All 649 parts passed, without gaps |
+| Functions with SIMD | z3 | All 2,801 cases passed |
 
-The other 27 cases had formulas or steps that didn't fit the newer code. They passed soon
-after it, with better ones. The code didn't change for that.
+Some of these proofs were finished after the release, so the tag `v0.4.0` doesn't have them. Their commits
+added conditions and comments to the C files, but no instructions: the compiler still makes the
+`raster.wasm` of the npm package from them, byte for byte.
 
-**Some code changed after this commit, and nobody has proven it again.** It leaves out
-needless color profiles, chooses the steps for photos in lossy WebP files, keeps the colors of
-JPEG files, copies equal rows when a picture gets smaller, mixes shapes in SVG files, and
-reads two old kinds of TIFF files. [A list](proofs.md#changed-since-the-proofs) names the
-functions. Where this page says "proven", it doesn't mean these. They are only tested,
-and so is whether the others still keep what they promise to them.
+**This doesn't mean that all of the code is proven.** It means that each statement with a proof
+is true for this version, if the things that [we trust](#what-is-proven-and-what-is-tested) are
+right. Much has no such statement, and this page names it: whole conversions, for example, nearly
+everything about the pixels of TIFF and SVG files, and [some ways through the functions with
+SIMD](#arithmetic).
+
+**Changed after 0.4.0, and not proven again:** nothing. If a function with a proof changes, it
+gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs
+of its callers would be wrong, too, if it broke its promise.
 
 ## A correct result
 
@@ -188,7 +192,10 @@ unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.
 That is true for all samples that the formula allows, but only for the few sizes
 and settings that each proof looks at. Whether a formula is the one of the format has
-to be checked by reading. For many formulas of WebP and for the filters of PNG,
+to be checked by reading. In 26 compiled functions, most of them for making pictures smaller,
+no proof goes [some of the ways](proofs.md#arithmetic) that the code has. The tests with random
+numbers for single functions don't go there, either. Only those of larger
+parts and of the whole package can. For many formulas of WebP and for the filters of PNG,
 [z3 compares them with our definitions](../native/test/definitions.mjs), too.
 
 [A list](simd.md) says for each function whether it is proven, or which test
@@ -204,7 +211,7 @@ file on each computer. That isn't proven.
 
 The model checker [CBMC](https://github.com/diffblue/cbmc) looks at the C code of
 the common module. That is the one for all formats but AVIF and HEIC. Whatever a
-file contains, it has proven for [commit 740dc5b1a](#which-code-the-proofs-are-about) that
+file contains, it has proven for [version 0.4.0](#which-code-the-proofs-are-about) that
 
 - each read and write stays within its data, and only living memory is used,
 - no signed integer overflows, and nothing is divided by zero,
@@ -346,7 +353,8 @@ proven:
   into several blocks, which is only tested.
 
 How much of a lossless WebP file is proven depends on the ways of writing that it has. We
-counted this for the public pictures of the benchmarks at the default quality:
+counted this for the public pictures of the benchmarks at the default quality, with commit
+740dc5b1a from before the release:
 
 | Files with lossless pictures | At most 360 px | At most 1000 px |
 | --- | --- | --- |
@@ -373,6 +381,8 @@ This is only tested:
   picture.
 - That the other writers leave out no code and have the right one for each value.
 - That lossless WebP files with fewer colors keep their limits.
+- That each color profile that a result leaves out says the same as sRGB by our definition. [What is
+  proven about profiles](proofs.md#writers) is less.
 - That a file has all the right parts in front of its pixels and behind them.
 
 For that, [a test](../native/test/readers/results.mjs) converts random pictures, and
@@ -395,7 +405,7 @@ of the code, and shorter ones after them.
 | Are our own files right? | sharp reads each result again, and [our rules](#a-correct-result) judge what it lost | 72,925 results |
 | Does the C code stay in its memory? | The whole module with sanitizers, for valid and damaged files. In some of them, requests for memory fail | 1.7 million files |
 | Does anything of an earlier picture stay? | The same file in a used and in a new instance, also with other bytes in unused memory | 1.4 million files |
-| Do the functions with SIMD compute their formulas? | The compiled code, with random numbers on each way through it | 1.4 million results |
+| Do the functions with SIMD compute their formulas? | The compiled code, with random numbers on each way that the proofs go | 1.4 million results |
 
 **They found five mistakes that a user could meet, and all are repaired.** Large interlaced PNG
 files could get colors of the wrong row. Damaged fax data in TIFF files could give other rows after
@@ -423,7 +433,7 @@ page](../test/properties/README.md) describes all of these tests.
 | `npm test` | The package: its API, unusual valid files, files of the largest sizes, memory, and about 16,000 random examples |
 | `npm run test:formats` | Random files of all formats, against ffmpeg, libvips and the definitions. Most comparisons are exact. Some allow a small difference, and a few files are left out because other programs disagree about them |
 | `npm run test:native` | The C code, against other libraries and exact models, with sanitizers. The functions with SIMD, against their formulas for random numbers |
-| `npm run test:proofs` | The proofs with z3 and CBMC, and those about sizes and memory. It takes hours |
+| `npm run test:proofs` | The proofs with z3 and CBMC, and those about sizes and memory. It takes hours, and ends with an error at the moment, because of the [ways that no proof goes](proofs.md#arithmetic) |
 | `lake build`, in `native/proofs` | All proofs in Lean |
 | `npm run test:planted` | Whether the proofs refuse more than 200 mistakes that we put into the code |
 

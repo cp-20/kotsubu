@@ -31,6 +31,8 @@ export default [
     ["only half of a group next to another color is painted again", "shrink.c", "shrink_marks", "const uint16_t across = beside | (beside >> 1 & 0x5555) | (beside << 1 & 0xaaaa);", "const uint16_t across = beside;", wrong, "shrink_marks(18, 2, 1, 1, 23)"],
     ["a pixel of an animation can only change half as much", "shrink.c", "shrink_marks", ".each = wasm_i32x4_splat(s->each * VIDEO_ONE),", ".each = wasm_i32x4_splat(s->color * VIDEO_ONE),", wrong, "shrink_marks(18, 2, 1, 1, 23)"],
     ["nobody compares the means of 2 x 2 pixels", "shrink.c", "shrink_seen", "\tif (wasm_v128_any_true(means_too_far(l, means, old_means)))\n\t\treturn 1;\n", "", wrong, "shrink_seen(23) part 2 of 5"],
+    // Both blocks are flat on this path, but they can have different colors.
+    ["the first flat JPEG block takes the mean of the last one", "jpeg-writer.c", "jpeg_levels", "256 * samples[0] - 32768", "256 * samples[(n - 1) * SIDE] - 32768", wrong, "jpeg_levels(2, 'mixed') part 5 of 9"],
     ["an area of one color has the brightness of another one", "jpeg-writer.c", "jpeg_halves", "known_bright = wasm_v128_load(y + i);", "", inexact, "jpeg_halves(2, 'opaque')"],
     ["both rows of indices are the first one", "shrink.c", "shrink_half_indices", "*const b = rows + (indexed ? 1 : 4) * w;", "*const b = rows + (indexed ? 0 : 4 * w);", wrong, "shrink_half_indices(0, 1)"],
     ["new blocks have what was in their place", "strips.c", "resize_blocks", "old = wasm_i16x8_splat(new ? 0 : -1)", "old = wasm_i16x8_splat(-1)", wrong, "resize_blocks(2, 2, 0, 1, 1, 1)"],

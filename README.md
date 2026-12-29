@@ -139,7 +139,7 @@ Images from strangers can be rare, very large or broken. Kotsubu is made for tha
 
 We test this with millions of random and damaged files. Computers have also checked proofs
 of most of the C code for the second point, for the memory that a conversion needs, and for
-many steps of our readers. Some code changed after that. No proof covers a whole
+many steps of our readers. All these proofs passed for version 0.4.0. No proof covers a whole
 conversion, and there is none for the libraries that read and write AVIF and HEIC.
 [Read what is proven, and what is only
 tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).

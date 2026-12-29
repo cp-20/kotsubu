@@ -4317,6 +4317,7 @@ PROMISE(
 	needs(PROFILE(img->profile))
 	writes(FIELDS(r, component, behind), FIELDS(r, coefficients, plane), PICTURE_BEGINS(img), heap)
 	gives(PROFILE_THEN(img->profile))
+	gives(COLOR_GRID(img) && (img->whole_colors == before(img->whole_colors) || !img->resized))
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) :
 		r->components >= 1 && READER_ROWS(r) && NOTHING_KEPT(r) && NO_LANES(r) && READER_RESULT(r, img))
 )
@@ -4334,6 +4335,9 @@ PROMISE(
 	const int size = r->lossless ? 1 : jpeg_scale(r->w, r->h, img->width, img->height);
 	/* More colors than the file has would only take bytes. */
 	img->shares = img->may_share && img->whole_colors && !img->resized && shares_colors(r);
+	only_proof(__CPROVER_assert(!img->shares || (r->components == 3 && !r->deep && r->space == YCC &&
+		r->component[1].h <= r->most_h / 2 && r->component[1].v <= r->most_v / 2 &&
+		r->component[2].h <= r->most_h / 2 && r->component[2].v <= r->most_v / 2), "both colors have at most one sample in two by two pixels");)
 	if (img->shares)
 		img->whole_colors = 0;
 	/* Does a photo stay one? */
@@ -4430,6 +4434,7 @@ PROMISE(
 	needs(PROFILE(img->profile))
 	writes(FIELDS(r, component, base), FIELDS(r, coefficients, lane_size), whole(r->codes), whole(r->scan), START_TABLES, PICTURE_BEGINS(img), heap)
 	gives(PROFILE_THEN(img->profile))
+	gives(COLOR_GRID(img))
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) : READER_STARTED(r, img))
 )
 {
@@ -4516,6 +4521,7 @@ PROMISE(
 	needs(PROFILE(img->profile))
 	writes(READER_BEGINS(r, img), START_TABLES, heap)
 	gives(PROFILE_THEN(img->profile))
+	gives(COLOR_GRID(img))
 	gives(COMPONENTS(r) && (returned ? READER_EMPTY(r) && RESULT_EMPTY(img) : READER_STARTED(r, img)))
 )
 {

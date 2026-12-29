@@ -1127,13 +1127,16 @@ repeats_of(const Filter *f)
 	HAS_REPEATS(f): whole((f)->repeats->all[0]); HAS_REPEATS(f): whole((f)->repeats->lines[0]); HAS_REPEATS(f): whole((f)->repeats->lines[1])
 /* and what comparing rows changes before that */
 #define COMPARED_CHANGES(f) HAS_REPEATS(f): (f)->repeats->next; HAS_REPEATS(f): (f)->repeats->same
-/* The same in a loop, which can't ask what a pointer is, but where it is */
+/* In the loop ask where the line is. On return it can be a different line,
+ * but `last` must still point to the same bytes. In gives(), within() could
+ * choose a fresh offset, so only check the bounds of that pointer here. */
 #define SAME_PLACE(p, q) (together(p, q) && moved(p, q) == 0)
-#define ROW_READY(f) (FILTER_CHOICE(f) && (!HAS_REPEATS(f) || (!(f)->update && REPEATS_NUMBERS((f)->repeats) && (f)->repeats->poor <= (f)->done && \
+#define ROW_PLACES(f, more, at) (FILTER_CHOICE(f) && (!HAS_REPEATS(f) || (!(f)->update && REPEATS_NUMBERS((f)->repeats) && (f)->repeats->poor <= (f)->done + (more) && \
 	together((f)->repeats->last, (f)->repeats->copies) && moved((f)->repeats->last, (f)->repeats->copies) >= 0 && \
 	moved((f)->repeats->last, (f)->repeats->copies) <= (f)->repeats->spare && \
-	((f)->repeats->current ? SAME_PLACE((f)->line, (f)->repeats->lines[1]) : SAME_PLACE((f)->line, (f)->repeats->lines[0])))))
-#define ROW_MADE(f, more) (FILTER_CHOICE(f) && FILTER_KEPT(f) && (!HAS_REPEATS(f) || (f)->repeats->poor <= (f)->done + (more)))
+	((f)->repeats->current ? at((f)->line, (f)->repeats->lines[1]) : at((f)->line, (f)->repeats->lines[0])))))
+#define ROW_READY(f) ROW_PLACES(f, 0, SAME_PLACE)
+#define ROW_MADE(f, more) ROW_PLACES(f, more, points)
 
 /* Turn the sums into a new row. The columns that are the same as in the one above it are still there. */
 static void
@@ -1269,7 +1272,8 @@ area_same_rows(Filter *f, const uint8_t *row, int count, uint8_t *out)
 PROMISE(
 	needs(count >= 1 && NEXT_ROWS(f, row, 0, count, out) && f->way == WAY_AREA)
 	writes(whole(out), FILTER_CHANGES(f))
-	gives(FILTER_STATE(f))
+	gives(FILTER_STATE(f) && f->fed == before(f->fed) + count)
+	gives(LAST_SOURCE(f, row))
 )
 {
 	const int from = f->fed, all = from + count, kind = f->alpha ? row_kind(row, f->w) : OPAQUE;
@@ -1282,6 +1286,8 @@ PROMISE(
 		keeps(f->done >= 0 && f->done <= f->out_h && AREA_TOTAL(f) && WAITING(f) && IN_RESULT(f, f->changed))
 		keeps(f->done == f->out_h || (f->next >= from && f->next <= all))
 		keeps(ROW_READY(f) && (!HAS_REPEATS(f) || f->done == f->out_h || (r->next >= f->next && r->next <= f->next + 1 && r->next <= all)))
+		keeps(!r || !same || REPEATS_COPY(r, from, row))
+		keeps(!r || f->done == f->out_h || r->next == from || !r->same || same)
 		lessens(f->out_h - f->done)
 	)
 	{
@@ -1324,11 +1330,13 @@ area_rows(Filter *f, const uint8_t *rows, size_t stride, int count, uint8_t *out
 PROMISE(
 	needs(count >= 1 && NEXT_ROWS(f, rows, stride, count, out) && f->way == WAY_AREA)
 	writes(whole(out), FILTER_CHANGES(f))
-	gives(FILTER_STATE(f))
+	gives(FILTER_STATE(f) && f->fed == before(f->fed) + count)
+	gives(LAST_SOURCE(f, rows + BEFORE_LAST(stride, count)))
 )
 {
 	const int from = f->fed, all = from + count;
 	if (!stride) {
+		only_proof(stays_there(count - 1);)
 		area_same_rows(f, rows, count, out);
 		return;
 	}
