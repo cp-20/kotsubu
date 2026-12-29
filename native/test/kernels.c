@@ -1437,14 +1437,20 @@ shrink_finish(int16_t *sums, Pair *pairs, int each, int across, int down, uint32
 	average_canvas_row(&s, down, dst, x, end, marks);
 }
 
-/* The averages of areas for the part of an opaque picture that has changed */
+/* The averages of areas for the part of an opaque picture that has changed.
+ * With a table of row weights, reduce to one row and leave the sums for inspection. */
 PROVE int
-shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int out_h, Rect *r, const uint16_t *marks, uint16_t *changed)
+shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int out_h, Rect *r, const uint16_t *marks, uint16_t *changed, Pair *rows, int16_t *sums)
 {
 	all_free();
 	Shrink *s = shrink_new(w, h, out_w, out_h);
 	if (!s)
 		return 0;
+	if (rows) {
+		s->row_pairs = h / 2;
+		s->rows = rows;
+		s->sums = sums;
+	}
 	shrink_update(s, src, NULL, *r, marks, canvas);
 	for (int i = 0; i < out_h * MARK_WORDS(out_w); i++)
 		changed[i] = s->marks[i];

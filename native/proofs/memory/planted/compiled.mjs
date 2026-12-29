@@ -4,9 +4,14 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["the height is checked twice and the width can grow", "shrink.c", "shrink_areas", "!resizable(w, h, out_w, out_h, 1, 0, 0)", "!resizable(w, h, out_h, out_h, 1, 0, 0)", wrong, "shrink_areas(1, 1, 2, 1)"],
+    ["the last two source pixels come from the start of the second row", "shrink.c", "shrink_areas", "memcpy(bottom, b + 8 * x, 8 * (end - x));", "memcpy(bottom, b, 8 * (end - x));", wrong, "shrink_areas(10, 2, 5, 1, 0, 0, 10, 2)"],
+    ["the last changed row is left out of the marks", "marks.c", "shrink_areas", "for (int y = 1; y < rows; y++)", "for (int y = 1; y + 1 < rows; y++)", wrong, "shrink_areas(257, 10, 129, 1, 0, 0, 257, 10, ((0, 0), (256, 9)))"],
     ["the next row of marks repeats the first eight words", "shrink.c", "shrink_marks", "marks[last + i] = above[i] & mixed_word(mixed, last + i);", "marks[last + i] = above[i & 7] & mixed_word(mixed, last + i);", wrong, "shrink_marks(248, 0, 8, 2, 4, 255, 0, 4, 257)"],
     ["the second group of four reuses indices of the first", "shrink.c", "shrink_half_indices", "pixels_at(b, 2 * x + 4, indexed)", "pixels_at(b, 4, indexed)", wrong, "shrink_half_indices(0, 8)"],
     ["the last two half-size pixels use the first indices of the second row", "shrink.c", "shrink_half_indices", "bottom[i] = shrink_palette[b[2 * x + i]];", "bottom[i] = shrink_palette[b[i]];", wrong, "shrink_half_indices(0, 6)"],
+    ["a full group of four rows replaces the sums before it", "shrink.c", "shrink_areas", "add_rows_chunk(pixels, room, few, weight, count, s->sums + 4 * from, n, first); \\", "add_rows_chunk(pixels, room, few, weight, count, s->sums + 4 * from, n, 1); \\", wrong, "shrink_areas(5, (1, 2, 3, 4, 5, 6, 7, 8, 9, 0))"],
+    ["a pair with only its second row is discarded", "shrink.c", "shrink_areas", "if (i && !p->weight[0] && !p->weight[1])", "if (i && !p->weight[0])", wrong, "shrink_areas(5, (1, 2, 0, 3, 4, 5, 6, 7, 8, 9))"],
     ["a row from video has its black point at 15", "planes.c", "planes_across", "half - 16 * 64 * FROM_LUMA_ONE", "half - 15 * 64 * FROM_LUMA_ONE", inexact, "planes_across(4, 3, 1)"],
     ["colors from video use the weights for brightness", "planes.c", "planes_across", "FROM_COLORS ? FROM_COLOR_ONE : ONE", "FROM_COLORS ? FROM_LUMA_ONE : ONE", inexact, "planes_across(7, 4, 0)"],
     ["the last four pixels of a full color tile repeat the four before them", "vp8l-colors.c", "lossless_crossed", "wasm_v128_store(q + 48, d);", "wasm_v128_store(q + 48, c);", wrong, "lossless_crossed(16, 0, 1, 1, 4, 0, 0, false)"],

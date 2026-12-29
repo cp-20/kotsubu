@@ -5090,22 +5090,86 @@ proof("CANVAS", [[1, 0, 8], [1, 4, 6], [1, 0, 1], [2, 0, 5], [5, 0, 5]],
         }
     });
 
+// Empty sides, too many samples or an enlargement refuse the reduction before it reads pixels.
+proof("CANVAS", [
+    [1, 1, 0, 1], [1, 1, 1, 0], [8193, 1, 1, 1], [1, 8193, 1, 1], [1, 1, 2, 1], [1, 1, 1, 2],
+], function* shrink_areas(execute, w, h, newW, newH) {
+    const prepare = m => {
+        m.write(MORE, [0, 0, 0, 0], 32);
+        return [IN, OUT, w, h, newW, newH, MORE, ABOVE, MORE + 16, 0, 0];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, 0];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16]; // all_free() and no allocation
+    }
+});
+
+// The sums of one to four source rows at a time, including the last group after one or two full ones.
+// Use distinct weights. A zero can skip a pair or put the next group boundary inside a pair.
+proof("CANVAS", pairs([4, 5], [
+    [1, 0], [1, 2, 0, 0], [1, 2, 3, 0], [1, 2, 3, 4],
+    [1, 2, 3, 4, 5, 0], [1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6, 7, 0], [1, 2, 3, 4, 5, 6, 7, 8],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 0], [1, 2, 0, 3, 4, 5, 6, 7, 8, 9],
+]), function* shrink_areas(execute, w, weights) {
+    const h = weights.length, total = weights.reduce((a, b) => a + b);
+    const down = weights.flatMap((a, y) => a ? [[y, Fraction.of(a, total)]] : []);
+    const prepare = m => {
+        m.pixels = opaquePixels(m, w * h, 16);
+        m.old = samples(m, "old", OUT, w, 32);
+        for (let y = 0; y < h; y += 2) {
+            m.write(ABOVE + 4 * y, [y], 32);
+            m.write(ABOVE + 4 * y + 4, weights.slice(y, y + 2), 16);
+        }
+        m.write(MORE, [0, 0, w, h], 32);
+        m.write(MORE + 64, Array(h).fill((1 << w) - 1), 16);
+        // A load of the last column takes a second pixel with weight zero. A final store can also pad a vector.
+        m.margin(MORE + 128 + 8 * w, 8);
+        m.scratch(MORE + 128 + 8 * w, 8 * (padded(w) - w));
+        m.scratch(LAST, 0x4010);
+        return [IN, OUT, w, h, w, 1, MORE, MORE + 64, MORE + 16, ABOVE, MORE + 128];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, 1];
+        for (const [i, value] of m.read(MORE + 128, 4 * w, 16).entries()) {
+            const sum = i % 4 === 3 ? 255 * total : Sum(weights.map((a, y) => ZeroExt(8, m.pixels[4 * w * y + i]).mul(a)));
+            yield [value.xor(TOP), sum];
+        }
+        for (const [i, value] of m.read(OUT, 4 * w).entries()) {
+            if (i % 4 === 3) yield [value, 255];
+            else yield new Near(value, meanOfArea(m.pixels, w, i % 4, [[i >> 2, Fraction.of(1)]], down), CLOSE);
+        }
+        yield* zip(m.read(MORE + 16, 1, 16), wordsOfMarks(zip(m.read(OUT, w, 32), m.old)));
+    }
+});
+
 // All new pixels which are at least partly above a pixel with a mark, and more on both sides, which make their columns
-// multiples of four. The marks are those of a rectangle. In the last case that is a single column below two groups of four.
-proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6, 2, 6, 4, 1, 1], [39, 2, 27, 1, 36, 1, 2, 1], [39, 1, 20, 1, 0, 0, 3, 1], [39, 2, 27, 1, 5, 1, 1, 1]],
-    function* shrink_areas(execute, w, h, newW, newH, x, y, columns, rows) {
+// multiples of four. The marks fill a rectangle, or are separate pixels with whole unmarked words between them.
+proof("CANVAS", [
+    [5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6, 2, 6, 4, 1, 1],
+    [39, 2, 27, 1, 36, 1, 2, 1], [39, 1, 20, 1, 0, 0, 3, 1], [39, 2, 27, 1, 5, 1, 1, 1],
+    [4, 2, 3, 1, 0, 0, 0, 2], [4, 2, 3, 1, 1, 0, 2, 0], [4, 2, 3, 1, 0, 0, 4, 2, []],
+    ...[2, 4, 5, 9].map(w => [2 * w, 2, w, 1, 0, 0, 2 * w, 2]),
+    ...[4, 8, 12, 17].map(h => [3, h + 1, 2, h, 1, 0, 1, h + 1]),
+    [49, 1, 3, 1, 0, 0, 49, 1, [[0, 0], [32, 0]]], // Both reach the same new group.
+    [19, 8, 10, 1, 3, 0, 16, 8, [[18, 7]]], // One mark in the last row, with two words in each.
+    ...[[128, 1], [129, 1], [129, 2], [129, 4], [129, 5], [257, 10]].map(([w, h]) =>
+        [w, h, Math.ceil(w / 2), 1, 0, 0, w, h, [[0, 0], [w - 1, h - 1]]]),
+],
+    function* shrink_areas(execute, w, h, newW, newH, x, y, columns, rows, marked) {
         const words = Math.ceil(w / 16), newWords = Math.ceil(newW / 16);
+        const hasMark = (j, k) => marked ? marked.some(([u, v]) => j === u && k === v) : x <= j && j < x + columns && y <= k && k < y + rows;
         const prepare = m => {
             m.pixels = opaquePixels(m, w * h, 16);
             m.old = samples(m, "old", OUT, newW * newH, 32);
             m.scratch(LAST, 0x4010);
-            const bits = many(words, word => range(0, 16).filter(i => x <= 16 * word + i && 16 * word + i < x + columns).reduce((sum, i) => sum + 2 ** i, 0));
+            const bits = k => many(words, word => range(0, 16).filter(i => hasMark(16 * word + i, k)).reduce((sum, i) => sum + 2 ** i, 0));
             m.write(MORE, [x, y, columns, rows], 32);
-            m.write(ABOVE, range(0, h).flatMap(k => bits.map(value => y <= k && k < y + rows ? value : 0)), 16);
-            return [IN, OUT, w, h, newW, newH, MORE, ABOVE, MORE + 16];
+            m.write(ABOVE, range(0, h).flatMap(bits), 16);
+            return [IN, OUT, w, h, newW, newH, MORE, ABOVE, MORE + 16, 0, 0];
         };
-        const above = many(newW, i => sharesOf(i, w, newW).some(([j]) => x <= j && j < x + columns));
-        const isChanged = (i, k) => sharesOf(k, h, newH).some(([j]) => y <= j && j < y + rows) && above.slice(i & ~3, (i & ~3) + 4).includes(true);
+        const across = many(newW, i => sharesOf(i, w, newW)), down = many(newH, k => sharesOf(k, h, newH));
+        const above = down.map(rows => across.map(columns => columns.some(([u]) => rows.some(([v]) => hasMark(u, v)))));
+        const isChanged = (i, k) => above[k].slice(i & ~3, (i & ~3) + 4).includes(true);
         for (const m of execute(prepare)) {
             yield [m.returned, 1];
             const now = m.read(OUT, newW * newH, 32);
@@ -5115,7 +5179,13 @@ proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6,
                     yield [pixelOf(out), m.old[k * newW + i]];
                     continue;
                 }
-                for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.pixels, w, c, sharesOf(i, w, newW), sharesOf(k, h, newH)), CLOSE);
+                for (let c = 0; c < 3; c++) {
+                    if (w === 2 * newW && h === 2 * newH) {
+                        // Four opaque pixels. Check the half-unit bound directly on integers, as in halves().
+                        const four = pairs(across[i], down[k]).map(([[u], [v]]) => whole(m.pixels[4 * (v * w + u) + c]));
+                        yield within(whole(out[c]).mul(4).sub(Sum(four)), -2, 2);
+                    } else yield new Near(out[c], meanOfArea(m.pixels, w, c, across[i], down[k]), CLOSE);
+                }
                 yield [out[3], 255];
             }
             const changed = m.read(MORE + 16, newH * newWords, 16);
