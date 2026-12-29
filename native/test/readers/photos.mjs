@@ -8,7 +8,7 @@
 // It calculates with floating point numbers, and native/proofs/Judge.lean doesn't check it here. That allows larger pictures than in judge.mjs.
 //
 // The scenes are like photos, or like what is hard for coarse steps: nearly empty pages, slopes, dark shadows and strong colors.
-// OLD=FOLDER, another package, also says if a refused result was right there. WRONG=1 makes dark sources brighter and all others darker by one level more than what a mean
+// OLD=FOLDER, the package of another version, also says if a refused result was right there, whatever its steps are. More of them go behind a colon. WRONG=1 makes dark sources brighter and all others darker by one level more than what a mean
 // may be off by at that quality, and then every result has to be refused.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -21,7 +21,7 @@ import { ownChance } from "./sources.mjs";
 
 const [count = 16, seed = 1, first = 0] = process.argv.slice(2).map(Number), seconds = Number(process.env.SECONDS) || Infinity, wrong = (quality, { scene }) => process.env.WRONG ? (2 + Math.max(0.5, (100 - quality) / 10)) * (scene === "dark" ? 1 : -1) : 0;
 const load = async folder => (await import(pathToFileURL(resolve(folder, "node.mjs")))).convert;
-const convert = await load(process.env.DIST ?? new URL("../../../dist", import.meta.url).pathname), old = process.env.OLD && await load(process.env.OLD);
+const convert = await load(process.env.DIST ?? new URL("../../../dist", import.meta.url).pathname), olds = process.env.OLD ? await Promise.all(process.env.OLD.split(":").map(load)) : [];
 const temp = mkdtempSync(join(tmpdir(), "kotsubu-photos-"));
 const within = (v, low, high) => Math.min(high, Math.max(low, v));
 
@@ -174,11 +174,11 @@ function valuesOf(file, name, w, h) {
 }
 
 /** How much of the limits a result needs, and with which source: 1 is the most that is right. */
-async function judged(photo, make) {
+async function judged(photo, make, anySteps = false) {
     const { data, width: w, height: h } = await make(photo.file, photo.options), file = Buffer.from(data), names = ["source", "result"].map(name => join(temp, name));
     if (file.includes("VP8L") || !file.includes("VP8 ")) return { exact: true };
     const steps = stepsIn(file).join(), tuned = steps === wanted(photo.options.quality, true).join();
-    if (!tuned && (photo.scene !== "strong" && photo.options.colors !== "fine" || steps !== wanted(photo.options.quality, false).join())) throw new Error(`the steps are ${steps}`);
+    if (!anySteps && !tuned && (photo.scene !== "strong" && photo.options.colors !== "fine" || steps !== wanted(photo.options.quality, false).join())) throw new Error(`the steps are ${steps}`);
     const result = valuesOf(file, names[1], w, h), tries = [];
     // "fast" promises no limits of its own quality (docs/correctness.md). For photos, it kept those of 70 at the most.
     const quality = photo.options.effort === "fast" ? Math.min(photo.options.quality, 70) : photo.options.quality;
@@ -202,16 +202,18 @@ for (let number = first; number < first + (seconds < Infinity ? Infinity : count
     tally.all++;
     if (found.exact) { exact++; continue; }
     if (found.tuned) tuned++; else if (!found.error) usual++;
-    const last = old && (found.error || found.need > 1 || process.env.OLD_ALL) ? await judged(photo, old).catch(error => ({ error: error.message })) : undefined;
+    const others = [];
+    if (found.error || found.need > 1 || process.env.OLD_ALL) for (const make of olds) others.push(await judged(photo, make, true).catch(error => ({ error: error.message })));
+    const [last] = others;
     if (last?.need > 1) { before++; tally.old++; }
-    if (last?.need <= 1 && found.need > 1) more++;
+    if (last && !last.error && !(last.need > 1) && (found.error || found.need > 1)) more++;
     if (!found.error && found.need <= 1) { most = Math.max(most, found.need); tally.most = Math.max(tally.most, found.need); continue; }
     tally.refused++;
     refused.push({ number, need: found.need ?? Infinity, tuned: found.tuned });
-    console.log(`${photo.text}: ${found.error ?? `${found.need.toFixed(2)} times the limits (${found.source}, ${found.tuned ? "steps for photos" : "usual steps"})`}${last ? `; before: ${last.error ?? (last.exact ? "lossless" : last.need.toFixed(2))}` : ""}`);
+    console.log(`${photo.text}: ${found.error ?? `${found.need.toFixed(2)} times the limits (${found.source}, ${found.tuned ? "steps for photos" : "usual steps"})`}${others.length ? `; before: ${others.map(o => o.error ?? (o.exact ? "lossless" : o.need.toFixed(2))).join(", ")}` : ""}`);
 }
 rmSync(temp, { recursive: true });
 console.log(Object.entries(seen).sort().map(([key, { all, refused, old, most }]) => `${key}: ${refused} of ${all}${process.env.OLD_ALL ? ` (before ${old})` : ""}, most ${most.toFixed(2)}`).join("; "));
-console.log(`${made} photos from ${first} of seed ${seed}: ${tuned} files with the steps for photos, ${usual} with the usual ones, ${exact} lossless. ${refused.length} refused${old ? `, ${more} of them were right before` : ""}${process.env.OLD_ALL ? ` (${before} refused before)` : ""}`);
+console.log(`${made} photos from ${first} of seed ${seed}: ${tuned} files with the steps for photos, ${usual} with the usual ones, ${exact} lossless. ${refused.length} refused${olds.length ? `, ${more} of them were right before` : ""}${process.env.OLD_ALL ? ` (${before} refused before)` : ""}`);
 if (!tuned) throw new Error("No file has the steps for photos");
 process.exitCode = refused.length ? 1 : 0;
