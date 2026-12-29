@@ -181,11 +181,11 @@ const listOf = (name, lines) => lines.length ? `${name}: ${lines.length}\n${line
 
 /** Results for random numbers instead of proofs. replay.mjs compares what goes to runs.json with the compiled functions. */
 async function sampleAll(proofs, folder, before) {
-    const runs = [], refused = [], [part, parts] = (process.env.SHARD ?? "1/1").split("/").map(Number), some = proofs.filter((_, i) => i % parts === part - 1);
+    const runs = [], refused = [], late = [], [part, parts] = (process.env.SHARD ?? "1/1").split("/").map(Number), some = proofs.filter((_, i) => i % parts === part - 1);
     let results = 0, slowest = [0, ""];
     for await (const [i, answer] of answersOf("sample", some, before, 300)) {
         if (answer.refused) {
-            refused.push(answer.refused);
+            (/it took more than \d+ s/.test(answer.refused) ? late : refused).push(answer.refused);
             continue;
         }
         if (process.env.TIMES) console.log(`${some[i].title}: ${answer.seconds.toFixed(1)} s, ${answer.results} results, ${answer.runs.length} runs`);
@@ -194,8 +194,8 @@ async function sampleAll(proofs, folder, before) {
         if (answer.seconds > slowest[0]) slowest = [answer.seconds, some[i].title];
     }
     writeFileSync(`${folder}/runs.json`, JSON.stringify(runs));
-    console.log(`${listOf("WRONG cases", refused)}${results} results of ${some.length} cases compared with formulas for random numbers, SEED=${process.env.SEED ?? 1}. The slowest: ${slowest[1]}, ${slowest[0].toFixed(0)} s`);
-    process.exitCode = refused.length ? 1 : 0;
+    console.log(`${listOf("WRONG cases", refused)}${listOf("NOT COMPARED, too slow", late)}${results} results of ${some.length} cases compared with formulas for random numbers, SEED=${process.env.SEED ?? 1}. The slowest: ${slowest[1]}, ${slowest[0].toFixed(0)} s`);
+    process.exitCode = refused.length || late.length ? 1 : 0;
 }
 
 async function main([folder, ...names]) {
