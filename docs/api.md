@@ -79,6 +79,8 @@ returns the original or a vector.
 | Cleaner thin colored lines | `colors: "fine"` for JPEG below Q90, and for WebP from GIF recordings | About 10 % more bytes for JPEG, and 2 to 3 ms more for a recording |
 | Exact pixels | `lossless: true` for WebP | Bytes: photos are 4 to 5 times as large |
 
+<!-- TODO(final): photos without losses, 4 to 5 times as large. Lossy WebP photos got smaller since then. -->
+
 The percentages are sums for public pictures of each kind, with a width of 360 or 1000 pixels at
 Q80 and Q90. A single file can differ. With `effort: "small"`, a lossy one can also grow, because it
 keeps more of the picture. The worst of our random pictures, a smooth one, got 76 % larger.

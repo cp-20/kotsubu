@@ -145,30 +145,28 @@ tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
 [![CPU time of public pictures with Kotsubu and wasm-image-optimization](https://raw.githubusercontent.com/cp-20/kotsubu/main/docs/comparison.svg)](https://cp-20.github.io/kotsubu/)
 
-The chart is for Kotsubu 0.3.0. Each dot is a public picture that becomes a WebP of at
-most 360 × 360 pixels at quality 80, and its CPU time on Cloudflare by our estimate.
-A photo of about 0.8 megapixels took 3.0 ms of CPU in local workerd, and 40 ms with
-wasm-image-optimization 2.0.15. Cloudflare takes about 2 times as long as this tool, so the
-chart has 6.1 ms for this photo. In the chart, 92% of these photos, 93% of the screenshots and
-96% of the drawings stay within 10 ms, the limit of Workers Free for a request.
+<!-- TODO(final): all numbers from here to "large ones". `node bench/report.mjs` prints these sentences. -->
 
-<!-- TODO(coordinator): the photos may be counted again, see docs/limits.md. -->
+The numbers are for Kotsubu 0.3.0 and wasm-image-optimization 2.0.15. Each dot is one of 879
+public pictures, which becomes a WebP of at most 360 × 360 pixels at quality 80. By our
+estimate, 64% of them take less than the 10 ms of CPU time that Workers Free has for a
+request, and 6% with wasm-image-optimization.
 
-We counted this version on the same pictures with another tool, which has [an estimate of
-its own](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md). By that count, these stay within 10 ms:
+The usual picture takes 7.2 ms instead of 79 ms, and its file is 13% smaller. With at most
+1000 × 1000 pixels, it takes 14 ms instead of 360 ms, and its file is 3% larger. The score
+for quality (SSIMULACRA2) is 79 instead of 66 for the small results, and 80 instead of 72
+for the large ones.
 
-| Source | 0.3.0 | This version |
-| --- | --- | --- |
-| Photos as JPEG, about 0.8 megapixels | 109 of 120 | 108 of 120 |
-| Screenshots as PNG | 112 of 120 | 110 of 120 |
-| Drawings as SVG | 113 of 118 | 114 of 118 |
+Photos with many megapixels, AVIF files and long animations need more than 10 ms. [Read what
+fits, and how the rest can run in a Durable
+Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md), which has more time on
+the free plan, too.
 
-Photos with many megapixels, AVIF files and long animations need more. [Read what fits, and how
-the rest can run in a Durable Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md),
-which has more time on the free plan, too.
+<!-- TODO(final): 13%, "about as long", 2% and 14%, from the new count against 0.3.0. -->
 
-At the default quality of 90, the files of all these pictures together are 13% smaller than with
-0.3.0, and take about as long. JPEG files at quality 80 are 2% smaller and take 14% less time.
+Compared with 0.3.0, the files of all public photos, screenshots, drawings and recordings
+together are 13% smaller at the default quality of 90, and take about as long. JPEG files at
+quality 80 are 2% smaller and take 14% less time.
 
 [The benchmark](https://cp-20.github.io/kotsubu/) shows the time, the size and the
 quality for every picture, and the memory for each group. It also estimates the time

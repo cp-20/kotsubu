@@ -6,7 +6,7 @@ Files are smaller, more animations convert, and three new options choose between
 bytes and exact pixels. This is the difference to 0.3.0 for all public pictures of a kind
 together, at quality 80 and a width of 360 pixels (AMD EPYC):
 
-<!-- TODO(coordinator): the two rows of photos may be counted again, see docs/limits.md. -->
+<!-- TODO(final): the whole table, from the new count against 0.3.0. The two rows of photos change most. -->
 
 | Source | WebP: bytes | WebP: time | JPEG: bytes | JPEG: time |
 | --- | --- | --- | --- | --- |
@@ -15,6 +15,8 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 | Screenshots as PNG | −11 % | +8 % | +1 % | −6 % |
 | Drawings as SVG | −33 % | +27 % | +4 % | −20 % |
 | Recordings of screens as GIF | −33 % | −11 % | – | – |
+
+<!-- TODO(final): the three sizes. -->
 
 **A Worker gets larger,** because the package has more code: by 0.2 MiB, to about 1.5 MiB with
 `kotsubu/lite` and 3.7 MiB with `kotsubu` (uncompressed, minified).
@@ -36,6 +38,7 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 
 - **Every lossy file has other bytes and pixels than before.** If you compare results with
   stored ones, store them again.
+  <!-- TODO(final): 11 % and 6 % for JPEG photos, and the worst case of 74 % for WebP. -->
 - **JPEG** has new steps for each quality. At quality 50 and a width of 360 pixels, photos are
   11 % smaller, and at 90 about 6 %. Drawings are 4 % larger at 80, and look better.
 - **Lossy WebP** files of photos are smaller, and most look better at the same number. They take 9 to
@@ -78,6 +81,7 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **Animations** only store what changes from frame to frame. At quality 80 and a width of 360
   pixels, recordings of screens in GIF files take 33 % fewer bytes in all, and 7 % fewer in the
   median. From animated WebP and PNG files, it's 11 % in all and 3 % in the median.
+  <!-- TODO(final): photos as lossless WebP and as PNG. -->
 - **Lossless WebP:** drawings are 16 % smaller in all, and photos and screenshots 2 to 3 %.
 - **PNG:** drawings are 11 % smaller in all, and screenshots 3 to 6 %. Photos stay the same. A
   few files are larger, by 15 % at most.
