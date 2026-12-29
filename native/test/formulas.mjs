@@ -3846,22 +3846,26 @@ proof("GIF_PLANES", [[]], function* planes_words(execute) {
 
 // The sums of two new rows and of their colors, for each column of the source. rows: those of the source, in pairs. used[i]
 // has a number for both new rows: 1 if they need the first row of pair i, 2 for the second one, 3 for both. In a canvas
-// with indices, all pixels have different ones here, because planes_words is about all others.
+// with indices, all pixels have different ones here, because planes_words is about all others. same: they have a single one in
+// 16 columns. Then the code multiplies its color with the sums of the weights, so these are known here.
 //
 // These are the rows of the second line. The first one has them the other way round, and without weights.
 const LIGHTS = [254, 190], TINTS = 64000;
 const ROWS_BELOW = [[[7], [[3, 3]]], [[3, 4, 5], [[3, 0], [0, 3]]], [[3, 9, 10, 11], [[0, 3], [3, 0]]], [[2, 3, 4, 5, 8, 31], [[3, 0], [0, 3], [0, 3]]], [[2, 3, 4, 5, 8], [[0, 3], [3, 0], [3, 0]]],
     [[0, 1, 2, 3, 4, 5, 6], [[3, 0], [3, 0], [0, 3], [0, 3]]], [range(20, 30), [[3, 0], [3, 3], [3, 3], [3, 3], [0, 3]]],
     [[2, 3, 6, 7], [[3, 0], [0, 3]]], [[2, 3, 4, 5], [[3, 2], [1, 3]]], [[2, 3, 4, 5, 8], [[3, 0], [1, 3], [0, 1]]]];
-proof("GIF_PLANES", ROWS_BELOW.flatMap(([rows, used]) => [[rows, used, 0], [rows, used, 1]]),
+proof("GIF_PLANES", ROWS_BELOW.flatMap(([rows, used]) => [[rows, used, 0], [rows, used, 1], [rows, used, 1, 1]]),
 relies("gif-planes.c", ".any = { a.weight[0] | b.weight[0], a.weight[1] | b.weight[1] },"),
 relies("gif-planes.c", "ROWS_MOST = 254"), relies("gif-planes.c", "TINT_SUM = 64000"),
-function* planes_rows(execute, rows, used, indexed) {
-    const w = 12, start = 4, end = 10, distance = w + 8, count = used.length;
+function* planes_rows(execute, rows, used, indexed, same = 0) {
+    const w = same ? 24 : 12, start = 4, end = same ? 20 : 10, columns = same ? 16 : 8, distance = w + 8, count = used.length;
+    const needs = (k, i) => used[i >> 1][k] >> i % 2 & 1;
+    /** Numbers with this sum, for the rows that count */
+    const shared = (sum, counts) => { const all = rows.filter((_, i) => counts(i)).length; let left = sum; return rows.map((_, i) => { const part = !counts(i) ? 0 : Math.ceil(left / (all - rows.slice(0, i).filter((_, j) => counts(j)).length)); left -= part; return part; }); };
     const prepare = m => {
         const size = indexed ? 1 : 4;
-        m.lights = [0, 1].map(k => rows.map((_, i) => used[i >> 1][k] >> i % 2 & 1 ? m.unknown(`light${k}_${i}`, 8) : byte(0)));
-        m.tints = rows.map((_, i) => m.unknown(`tint${i}`, 15));
+        m.lights = same ? [0, 1].map(k => shared(LIGHTS[k], i => needs(k, i)).map(byte)) : [0, 1].map(k => rows.map((_, i) => needs(k, i) ? m.unknown(`light${k}_${i}`, 8) : byte(0)));
+        m.tints = same ? shared(TINTS, () => true).map(x => BitVecVal(x, 16)) : rows.map((_, i) => m.unknown(`tint${i}`, 15));
         for (let i = 0; i < count; i++) {
             const both = [2 * i, 2 * i + 1], at = ABOVE + 96 * (count + i), weigh = (list, x) => x < rows.length ? whole(list[x]) : word(0);
             m.write(at, [0, 1].flatMap(k => both.flatMap(x => Array(4).fill(weigh(m.lights[k], x)).flatMap(x => [low16(x), low16(x.shl(6))]))), 16);
@@ -3872,19 +3876,25 @@ function* planes_rows(execute, rows, used, indexed) {
         }
         m.write(MORE, [[count, 0, 1, 1, 1], [count, rows.length % 2, ...LIGHTS, TINTS]].flat().map(word), 32);
         // The rows of four columns at a time. In a canvas with indices, each has its own one.
-        m.words = many(8, x => rows.map((_, i) => m.unknown(`word${x}_${i}`, 32)));
-        if (indexed) m.write(m.module.variables.get("planes_palette").start, m.words.flat(), 32);
-        rows.forEach((row, i) => m.write(IN + size * (row * w + start), m.words.map((column, x) => indexed ? byte(x * rows.length + i) : column[i]), 8 * size));
-        m.assumed = [...m.lights.map((list, k) => Sum(list.map(whole)).le(LIGHTS[k])), Sum(m.tints.map(whole)).le(TINTS)];
+        const one = same && m.unknown("word", 32);
+        m.words = many(columns, x => rows.map((_, i) => one || m.unknown(`word${x}_${i}`, 32)));
+        if (indexed) m.write(m.module.variables.get("planes_palette").start, same ? [one] : m.words.flat(), 32);
+        rows.forEach((row, i) => m.write(IN + size * (row * w + start), m.words.map((column, x) => same ? byte(0) : indexed ? byte(x * rows.length + i) : column[i]), 8 * size));
+        m.assumed = same ? [] : [...m.lights.map((list, k) => Sum(list.map(whole)).le(LIGHTS[k])), Sum(m.tints.map(whole)).le(TINTS)];
         leave(m, "planes_pairs");
         return [IN, ABOVE, MORE, OUT, w, indexed, start, end];
     };
     for (const m of execute(prepare)) {
         // The code leaves out rows without a weight, and adds rows before it multiplies them with the same one.
-        const fixed = m.fixed([...m.lights.flat(), ...m.tints]), here = x => substitute(x, fixed);
+        const fixed = same ? [] : m.fixed([...m.lights.flat(), ...m.tints]), here = x => substitute(x, fixed);
         for (let k = 0; k < 4; k++) {
             const weights = k < 2 ? m.lights[k] : m.tints, [most, bits] = k < 2 ? [LIGHTS[k], 5] : [TINTS, 11], part = [brightnessOf, brightnessOf, blueOf, redOf][k];
-            for (const [x, result] of m.read(OUT + 2 * (k * distance + start), 8, 16).entries()) {
+            for (const [x, result] of m.read(OUT + 2 * (k * distance + start), columns, 16).entries()) {
+                // For one color, the mean is this color. So the numbers are exactly those that all others only come close to.
+                if (same) {
+                    yield [result, low16(LShR(part(m.words[x][0]).mul(most).add((1 << bits - 1) + Math.floor((k < 2 ? 16 * most / 32 : 4 * most / 64))), bits))];
+                    continue;
+                }
                 const sum = new Weighted(zip(weights, m.words[x]).map(([weight, color]) => [whole(here(weight)), part(color)]), most);
                 yield new Near(here(result), new Real([[Fraction.of(1, 1 << bits), sum]], Fraction.of(k < 2 ? 16 * most : 4 * most, 1 << bits + (k < 2 ? 5 : 6))), 0.5, { high: 32767 });
             }

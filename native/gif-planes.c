@@ -232,6 +232,60 @@ PROMISE(
 	return sums;
 }
 
+/* Large parts of a screen often have one color. Then the rows below a line have the same sums, whatever their weights are. */
+enum { SAME_COLUMNS = 16 };
+
+/* Do all of these rows have one index for the next columns? */
+INLINE int
+one_index(const uint8_t *canvas, int w, int h, int x, const uint32_t start[MOST_ROWS], int rows)
+PROMISE(
+	needs(w >= 1 && w <= MOST_SAMPLES && h >= 1 && h <= MOST_SAMPLES && x >= 0 && x <= w - SAME_COLUMNS)
+	needs(PRODUCT(h, w) >= w && PRODUCT(h, w) <= 1 << 26 && object(canvas, PRODUCT(h, w) + 16))
+	needs(rows >= 1 && rows <= MOST_ROWS && object(start, sizeof(*start) * MOST_ROWS))
+	needs(any_entry >= rows || start[any_entry] <= PRODUCT(h, w) - w)
+	writes()
+)
+{
+	const vec first = wasm_v128_load8_splat(canvas + start[0] + x);
+	vec differs = SPLAT32(0);
+	(void) w, (void) h;        /* only for the promise */
+	for (int i = 0; i < rows; i++)
+	COUNTS(i, rows, differs)
+		differs = wasm_v128_or(differs, wasm_v128_xor(wasm_v128_load(canvas + any_of(&start[i], start[i]) + x), first));
+	return !wasm_v128_any_true(differs);
+}
+
+/* The sums of rows with this color, like those of add_rows() */
+INLINE RowSums
+add_same(uint32_t word, Below below, RowSums sums)
+{
+	const vec light = wasm_i32x4_splat((word >> 26) << 6 | (word >> 10 & 63));
+	const vec tint = wasm_i32x4_mul(wasm_v128_and(wasm_i64x2_splat((uint64_t) (word >> 16) << 32 | (word & 0xffff)), SPLAT32(1023)), wasm_i32x4_splat(below.tint));
+	return (RowSums) {
+		{ wasm_i32x4_add(sums.light[0], wasm_i32x4_mul(light, wasm_i32x4_splat(below.light[0]))),
+			wasm_i32x4_add(sums.light[1], wasm_i32x4_mul(light, wasm_i32x4_splat(below.light[1]))) },
+		{ wasm_i32x4_add(sums.tint[0], tint), wasm_i32x4_add(sums.tint[1], tint) },
+	};
+}
+
+/* Write the sums of four columns. The next kind of sums begins so far behind them. */
+INLINE void
+put_sums(int16_t *out, int distance, RowSums sums)
+PROMISE(
+	needs(distance >= 4 && distance <= MOST_SAMPLES + PLANES_BLOCK && object(out, sizeof(*out) * (3 * distance + 4)))
+	writes(bytes(out, sizeof(*out) * (3 * distance + 4)))
+)
+{
+	const vec lights = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(sums.light[0], LIGHT_SHIFT), wasm_i32x4_shr(sums.light[1], LIGHT_SHIFT));
+	/* V and U take turns. */
+	const vec tints = pick8(wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(sums.tint[0], TINT_SHIFT), wasm_i32x4_shr(sums.tint[1], TINT_SHIFT)),
+		2, 3, 6, 7, 10, 11, 14, 15, 0, 1, 4, 5, 8, 9, 12, 13);
+	wasm_v128_store64_lane(out, lights, 0);
+	wasm_v128_store64_lane(out + distance, lights, 1);
+	wasm_v128_store64_lane(out + 2 * distance, tints, 0);
+	wasm_v128_store64_lane(out + 3 * distance, tints, 1);
+}
+
 /* Weighted sums of pixels of all rows below a line. This goes through the rows
  * for the same four columns, so the sums stay in registers. The pairs of lines with
  * a certain shape are in planes_pairs. */
@@ -248,7 +302,7 @@ PROMISE(
 )
 {
 	const Below below = below_line(planes, line);
-	const int few = SHAPE_PAIRS(shape), count = few ? few : below.pairs, distance = planes->w + PLANES_BLOCK;
+	const int few = SHAPE_PAIRS(shape), count = few ? few : below.pairs, distance = planes->w + PLANES_BLOCK, w = planes->w, h = planes->h;
 	const RowPair *const pairs = few ? planes_pairs : planes->rows + line_start(line, planes->lines, planes->row_pairs);
 	uint32_t start[MOST_ROWS];
 	find_rows(planes, line, count, start);
@@ -263,16 +317,14 @@ PROMISE(
 		lessens(columns.end + 3 - x)
 	)
 	{
-		const RowSums sums = add_rows(canvas, planes->w, planes->h, x, start, pairs, count, below.odd, zero, indexed, shape);
-		const vec lights = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(sums.light[0], LIGHT_SHIFT), wasm_i32x4_shr(sums.light[1], LIGHT_SHIFT));
-		/* V and U take turns. */
-		const vec tints = pick8(wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(sums.tint[0], TINT_SHIFT), wasm_i32x4_shr(sums.tint[1], TINT_SHIFT)),
-			2, 3, 6, 7, 10, 11, 14, 15, 0, 1, 4, 5, 8, 9, 12, 13);
-		int16_t *const out = planes->sums + x;
-		wasm_v128_store64_lane(out, lights, 0);
-		wasm_v128_store64_lane(out + distance, lights, 1);
-		wasm_v128_store64_lane(out + 2 * distance, tints, 0);
-		wasm_v128_store64_lane(out + 3 * distance, tints, 1);
+		if (indexed && (x - columns.start) % SAME_COLUMNS == 0 && x + SAME_COLUMNS <= columns.end && one_index(canvas->p, w, h, x, start, 2 * count)) {
+			const RowSums sums = add_same(planes_palette[canvas->p[start[0] + x]], below, zero);
+			for (int i = 0; i < SAME_COLUMNS; i += 4)
+				put_sums(planes->sums + x + i, distance, sums);
+			x += SAME_COLUMNS - 4;
+			continue;
+		}
+		put_sums(planes->sums + x, distance, add_rows(canvas, w, h, x, start, pairs, count, below.odd, zero, indexed, shape));
 	}
 }
 

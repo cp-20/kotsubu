@@ -4,12 +4,12 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-836 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+839 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
-| [Proven for all samples](#proven-for-all-samples) | 515 | Wrong pixels, or a file that nobody can read |
+| [Proven for all samples](#proven-for-all-samples) | 518 | Wrong pixels, or a file that nobody can read |
 | [Compared with exact models](#compared-with-exact-models) | 247 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 55 | A larger file, more time, or losses that aren't needed |
@@ -36,7 +36,7 @@ granted about the inputs, and which code makes sure of that.
 | [checksums.c](../native/checksums.c): `sum`, `from_before`, `fold`, `add_row`, `total`, `adler_of` | `crc_folded`, `adler_bytes` |
 | [deflate.c](../native/deflate.c): `same_bytes`, `same_here`, `extend_match`, `better_match`, `same_before`, `copy_literals` | `deflate_same`, `deflate_better`, `deflate_before`, `deflate_literals` |
 | [finish.h](../native/finish.h): `opaque_pixel`, `narrow_pixels`, `rounded`, `clear_pixels` | `resize_finish`, `resize_areas`, `resize_half`, `resize_sum`, `resize_copy` |
-| [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_even`, `add_rows`, `sum_lines`, `shape_of`, `unit_sums`, `add_pairs`, `block_sums`, `half_sums`, `scaled`, `distances`, `pairs_away`, `looks_same`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks`, `last_columns`, `put_words`, `with_neighbors`, `spread_colors` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of`, `planes_spread` |
+| [gif-planes.c](../native/gif-planes.c): `four_words`, `load_four`, `round_up`, `add_pair`, `add_even`, `add_rows`, `one_index`, `add_same`, `put_sums`, `sum_lines`, `shape_of`, `unit_sums`, `add_pairs`, `block_sums`, `half_sums`, `scaled`, `distances`, `pairs_away`, `looks_same`, `put_values`, `reduce_columns`, `light_of`, `one_color`, `copy_block`, `find_marks`, `last_columns`, `put_words`, `with_neighbors`, `spread_colors` | `planes_words`, `planes_rows`, `planes_copied`, `planes_columns`, `planes_put`, `planes_marks_of`, `planes_spread` |
 | [gif-reader.c](../native/gif-reader.c): `look_up`, `blend`, `put_group`, `draw_colors_group`, `draw_colors`, `draw_group`, `restore_group`, `draw_index_group`, `all_equal`, `draw_four_groups`, `draw_indices`, `draw_index_ends`, `restore_index_group`, `clear_some`, `clear_span`, `same_colors`, `write_colors` | `gif_groups`, `gif_ends`, `gif_picture`, `gif_blend`, `gif_restore`, `gif_indices`, `gif_index_ends`, `gif_restore_indices`, `gif_same` |
 | [jpeg-bits.h](../native/jpeg-bits.h): `code_length`, `copy_group` | `jpeg_code_length`, `jpeg_changes`, `jpeg_bytes` |
 | [jpeg-coefficients.h](../native/jpeg-coefficients.h): `fill_few`, `add_few`, `read_slot`, `read_slots` | `jpeg_few`, `jpeg_slots` |

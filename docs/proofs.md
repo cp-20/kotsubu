@@ -21,6 +21,7 @@ ones check them. If one of them broke its promise, the proofs of its callers wou
 | Copies of equal rows know which row they are from | `repeats_restart()`, `repeats_compare()` and `repeats_keep()` in [repeats.h](../native/repeats.h), `area_rows()` and `area_same_rows()` in [resize.c](../native/resize.c) |
 | Shapes that are mixed with what is behind them | `is_mentioned()`, `has_blends()`, `has_contexts()`, `draw_inside()` and `draw_group()` in [draw.c](../native/svg/draw.c), `replace_run()` and `replace_canvas()` in [paint.c](../native/svg/paint.c) |
 | Old TIFF files with JPEG data or fax data | `put_old_file()` in [tiff-jpeg.c](../native/tiff-jpeg.c), `tiff_fax_new()` in [tiff-fax.c](../native/tiff-fax.c) |
+| Rows of a recording with one color in 16 columns take less time | `one_index()`, `add_same()`, `put_sums()` and `sum_lines()` in [gif-planes.c](../native/gif-planes.c) |
 
 A few proofs are newer than that commit: those for lossless WebP pictures with only green, for rows
 of one color in SVG files, and for the marks of changes in animations. They are about code that

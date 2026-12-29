@@ -313,6 +313,7 @@ gif-planes.c
     most_row_pairs: 65536
     most_terms: 65536
     next_bit: 0.5 pixels + 65536
+    one_index: 0.25 pixels + 65536
     pair_rows 1: 65536
     pair_rows 2: 65536
     planes_new copy 1: 0.25 result + 65536
