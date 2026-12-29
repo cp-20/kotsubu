@@ -552,7 +552,7 @@ async function badlyKnown(unit, name, callees) {
  *  HIDDEN(). And such a function needs ALSO() for each closed fact about something that it changes. */
 async function badlyClosed(unit, name, callees) {
     const [open, closed, facts] = await Promise.all([[], ["-DCLOSED_TABLES"], ["-DCLOSED_TABLES", "-DNAME_FACTS"]].map(m => unit.preprocessed(m)));
-    const found = [], about = facts.facts();
+    const found = [], about = facts.facts(name, callees);
     if (!about.size) return "Nothing is closed in this file.";
     if ("closed-input" in unit.options(name)) {
         const changing = [name, ...callees].filter(f => [...open.writes(f)].some(x => /^(z\.kept|kept|part|in|input)$/.test(x)));
