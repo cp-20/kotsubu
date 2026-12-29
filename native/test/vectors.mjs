@@ -76,9 +76,6 @@ const tested = {
   samples: ['The exact samples and colors, calculated one after the other', {
     'tiff-samples.c': 'real_levels narrow_reals shorten_reals',
   }],
-  resize: ['The new rows from a filter that uses no columns again', {
-    'repeats.h': 'chunk_differs',
-  }],
   shrink: ['The pixels that differ, one after the other', {
     'shrink.c': 'mark_four',
   }],
@@ -264,9 +261,6 @@ const [, ...parts] = read('kernels.c').split(/^#(?:el)?if defined\((\w+)\)$/m);
 const subjects = new Map();
 for (let i = 0; i < parts.length; i += 2) subjects.set(parts[i], parse(parts[i + 1]));
 
-// Kernels call these, but never with a state in which they run. So the proofs say nothing about them.
-const unreached = new Set(['repeats.h chunk_differs']);
-
 // For each function, the proofs that call it
 const proofs = new Map();
 for (const [, subject, proof] of read('formulas.mjs').matchAll(/^proof\("(\w+)"[^]*?function\* (\w+)\(/gm)) {
@@ -276,7 +270,7 @@ for (const [, subject, proof] of read('formulas.mjs').matchAll(/^proof\("(\w+)"[
     for (const name of names) {
       const file = [...from].find((x) => sources.get(x).functions.has(name) || sources.get(x).macros.has(name));
       const key = `${file} ${name}`;
-      if (!file || seen.has(key) || unreached.has(key)) continue;
+      if (!file || seen.has(key)) continue;
       seen.add(key);
       const { functions, macros } = sources.get(file);
       if (functions.has(name)) proofs.set(key, [...proofs.get(key) ?? [], proof]);

@@ -1248,6 +1248,12 @@ resize_kind(const uint8_t *row, int w)
 }
 
 PROVE int
+resize_chunk(const uint8_t *above, const uint8_t *rows, size_t stride, int n)
+{
+	return chunk_differs(above, rows, stride, n);
+}
+
+PROVE int
 resize_same(const uint8_t *last, size_t step, int w, int *where)
 {
 	return same_behind(last, step, w, where);

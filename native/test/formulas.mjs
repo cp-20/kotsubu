@@ -4310,6 +4310,20 @@ proof("RESIZE", [[]], function* resize_kind(execute) {
     }
 });
 
+// All 32 pixels of the chunk must agree with every row, including the last one.
+proof("RESIZE", [[1, 32], [2, 35], [4, 64], [3, 0]], relies("repeats.h", "REPEATS_CHUNK = 32,"),
+function* resize_chunk(execute, n, stride) {
+    const prepare = m => {
+        m.above = samples(m, "above", ABOVE, 32, 32);
+        m.rows = many(stride ? n : 1, i => samples(m, `row${i}_`, IN + 4 * stride * i, 32, 32));
+        return [ABOVE, IN, 4 * stride, n];
+    };
+    for (const m of execute(prepare)) {
+        const changes = m.rows.flatMap(row => zip(row, m.above).map(([a, b]) => a.ne(b)));
+        yield [m.returned, oneIf(Or(changes))];
+    }
+});
+
 // Whether all pixels of two rows are the same
 proof("RESIZE", [[]], function* resize_same(execute) {
     // It looks first where the last rows differed.
