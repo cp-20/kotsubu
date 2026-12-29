@@ -124,6 +124,12 @@ little about other animations.
    Drawings with text have no score: librsvg draws them for this, with other fonts
    than Kotsubu, and the score would only be about that. A photo in CMYK without a
    profile has none either, because nobody knows its right colors.
+   The way to make the reference changes the scores. Kotsubu reduces JPEG, WebP and AVIF
+   files with a Lanczos filter, too, but PNG, GIF and TIFF files with averages, so this
+   reference counts against it there. With averages as the reference, the median of every
+   eighth picture is 81 instead of 79 at 360 pixels, and 68 instead of 65 for the other
+   package. At 1000 pixels, these are 81 instead of 80, and 76 instead of 73. The order is
+   the same for every kind.
 8. For animations, the number of frames, the duration and the repetitions are
    compared with the source. There is no score. A still picture of an animation
    isn't a conversion of it, so it has the error `STILL`, and its time and bytes
