@@ -4112,13 +4112,16 @@ is_page(const JpegReader *r, size_t bytes)
 	return blocks >= 1 << 14 && bytes <= 8 * blocks && (uint64_t) bytes * (uint64_t) steps <= 6 * 42 * blocks;
 }
 
-/* Whether these samples of 8 leave less than 1.3 of them for each new one. Above 10 million pixels, twice as many samples take the
- * most time, and nearly all files are photos: a page has 8.7 million at 300 dots per inch. So the limit is 1.15 there. */
+/* Whether twice as many samples in each direction are worth their time for a page: these ones of 8 leave less than 1.3 of them for
+ * each new one, and there are few. With one of 8, public files gain 11 points of SSIMULACRA2 for each millisecond, and with two of 8 still 4. But
+ * with four of 8, letters are fine already, and it's only 0.3. Above 10 million pixels, twice as many samples take the most time, and nearly all files
+ * are photos: a page has 8.7 million at 300 dots per inch. So there it's only for one of 8, and the limit is 1.15. */
 INLINE int
-hardly_smaller(int w, int h, int samples, int out_w, int out_h)
+more_may_help(int w, int h, int samples, int out_w, int out_h)
 {
-	const long long most = (long long) w * h > 10000000 ? 920 : 1040;
-	return 100ll * w * samples < most * out_w || 100ll * h * samples < most * out_h;
+	const int large = (long long) w * h > 10000000;
+	const long long most = large ? 920 : 1040;
+	return samples < (large ? 2 : 4) && (100ll * w * samples < most * out_w || 100ll * h * samples < most * out_h);
 }
 
 /* Whether the file has one color for 2 x 2 pixels, or fewer */
@@ -4370,7 +4373,7 @@ PROMISE(
 	if (!FACTORS(r) || r->components == 2)
 		return 422;
 	const int usual = r->lossless ? 1 : jpeg_scale(r->w, r->h, img->width, img->height);
-	r->page = !r->lossless && !r->deep && !img->careful && usual < 8 && hardly_smaller(r->w, r->h, usual, img->width, img->height) && is_page(r, img->len - r->pos);
+	r->page = !r->lossless && !r->deep && !img->careful && more_may_help(r->w, r->h, usual, img->width, img->height) && is_page(r, img->len - r->pos);
 	const int size = usual << r->page;
 	/* More colors than the file has would only take bytes. */
 	img->shares = img->may_share && img->whole_colors && !img->resized && shares_colors(r);
