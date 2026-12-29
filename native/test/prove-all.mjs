@@ -3,6 +3,8 @@
 //     prove-all.mjs DIRECTORY [NAME...]
 //     prove-all.mjs --subjects [NAME...]             which subjects of kernels.c this needs
 //     prove-all.mjs --ways DIRECTORY                 only whether all proofs together go everywhere
+//     prove-all.mjs --sample DIRECTORY [NAME...]     no proofs, only random numbers: COUNT (4) for each way through each case,
+//                                                    others for each SEED. With SHARD=1/3, a third of the cases
 //     prove-all.mjs --repeats DIRECTORY [NAME...]    only which proofs this would run
 //
 // The directory has the compiled subjects, see prove.mjs. faults.mjs comes first: if somebody accepted what is wrong there,
@@ -161,8 +163,8 @@ class Proven {
 }
 
 /** What these proofs answer, as jobs of this kind. One that breaks its thread is refused. That happens if z3 has no memory left, or needs too long. */
-const answersOf = (kind, proofs, before) => answers(WORK, proofs.map(proof => ({ kind, file: before.file(proof), title: proof.title })), directory,
-    (number, error) => ({ refused: `${proofs[number].title}: this broke its thread: ${error.message}` }), Number(process.env.LIMIT ?? 3600));
+const answersOf = (kind, proofs, before, limit = 3600) => answers(WORK, proofs.map(proof => ({ kind, file: before.file(proof), title: proof.title })), directory,
+    (number, error) => ({ refused: `${proofs[number].title}: this broke its thread: ${error.message}` }), Number(process.env.LIMIT ?? limit));
 
 /** The ways that these proofs go, and why some of them are refused */
 async function waysOfAll(proofs, before) {
@@ -177,9 +179,28 @@ async function waysOfAll(proofs, before) {
 /** Text for the end of prove.sh: how many there are, and each of them */
 const listOf = (name, lines) => lines.length ? `${name}: ${lines.length}\n${lines.map(text => `${text.slice(0, 300)}\n`).join("")}` : "";
 
+/** Results for random numbers instead of proofs. replay.mjs compares what goes to runs.json with the compiled functions. */
+async function sampleAll(proofs, folder, before) {
+    const runs = [], refused = [], [part, parts] = (process.env.SHARD ?? "1/1").split("/").map(Number), some = proofs.filter((_, i) => i % parts === part - 1);
+    let results = 0, slowest = [0, ""];
+    for await (const [i, answer] of answersOf("sample", some, before, 300)) {
+        if (answer.refused) {
+            refused.push(answer.refused);
+            continue;
+        }
+        if (process.env.TIMES) console.log(`${some[i].title}: ${answer.seconds.toFixed(1)} s, ${answer.results} results, ${answer.runs.length} runs`);
+        runs.push(...answer.runs);
+        results += answer.results;
+        if (answer.seconds > slowest[0]) slowest = [answer.seconds, some[i].title];
+    }
+    writeFileSync(`${folder}/runs.json`, JSON.stringify(runs));
+    console.log(`${listOf("WRONG cases", refused)}${results} results of ${some.length} cases compared with formulas for random numbers, SEED=${process.env.SEED ?? 1}. The slowest: ${slowest[1]}, ${slowest[0].toFixed(0)} s`);
+    process.exitCode = refused.length ? 1 : 0;
+}
+
 async function main([folder, ...names]) {
-    const onlyWays = folder === "--ways", onlyNames = folder === "--repeats";
-    if (onlyWays || onlyNames) folder = names.shift();
+    const onlyWays = folder === "--ways", onlyNames = folder === "--repeats", onlySample = folder === "--sample";
+    if (onlyWays || onlyNames || onlySample) folder = names.shift();
     for (const list of [PROOFS, FAULTS]) if (new Set(list.map(({ title }) => title)).size < list.length) stop("Two proofs have the same name.");
     const unknown = names.filter(x => !PROOFS.some(({ title, name }) => x === title || x === name));
     if (unknown.length) stop(`There is no proof ${unknown.join(", ")}.`);
@@ -187,6 +208,7 @@ async function main([folder, ...names]) {
     if (folder === "--subjects") return console.log([...new Set(proofs.map(({ subject }) => subject))].sort().join(" "));
     useDirectory(directory = folder);
     checkSources();
+    if (onlySample) return sampleAll(proofs, folder, new Proven());
     const before = new Proven(process.env.PROVEN), ways = [], runs = [], totals = new Map(), todo = [];
     const refused = [], enough = process.env.UNTIL_REFUSED;
     for (const proof of proofs) {
