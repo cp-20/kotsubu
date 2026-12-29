@@ -1,0 +1,32 @@
+/* The second page: three programs, and bars to both sides of a line */
+.t > i, i.t { background: none; border: 1.5px solid var(--theirs); } .bar.t span { color: var(--quiet); }
+.panels[style] { grid-template-columns: 220px repeat(var(--panels), minmax(0, 1fr)); } .panels[style] .pair { padding: 7px 0; }
+.change { position: relative; height: 19px; font-size: 14px; line-height: 19px; font-variant-numeric: tabular-nums; }
+.change::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--quiet); }
+.change i { position: absolute; top: 4px; height: 11px; min-width: 2px; width: calc((50% - 52px) * var(--v)); }
+.change span, .change small { position: absolute; } .change small { font-size: 13px; color: var(--quiet); }
+.change.k i { right: 50%; background: var(--ours); border-radius: 4px 0 0 4px; } .change.k span { right: calc(50% + (50% - 52px) * var(--v) + 6px); font-weight: 660; } .change.k small { left: calc(50% + 6px); }
+.change.o i { left: 50%; background: var(--theirs); border-radius: 0 4px 4px 0; } .change.o span { left: calc(50% + (50% - 52px) * var(--v) + 6px); } .change.o small { right: calc(50% + 6px); }
+.change.cut i { -webkit-mask: linear-gradient(105deg, #000 calc(100% - 20px), #0000 calc(100% - 19.5px) calc(100% - 15px), #000 calc(100% - 14.5px)); mask: linear-gradient(105deg, #000 calc(100% - 20px), #0000 calc(100% - 19.5px) calc(100% - 15px), #000 calc(100% - 14.5px)); }
+.change.k.cut i { -webkit-mask-image: linear-gradient(105deg, #000 14.5px, #0000 15px 19.5px, #000 20px); mask-image: linear-gradient(105deg, #000 14.5px, #0000 15px 19.5px, #000 20px); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px 22px; margin: 32px 0 28px; }
+.facts h3, .but { font-size: 15px; line-height: 1.35; font-weight: 640; padding-bottom: 10px; } .facts h3 small { display: block; color: var(--quiet); font-size: 13px; font-weight: 450; }
+.but { font-size: 17px; margin-top: 22px; padding-bottom: 6px; } ul { margin: 0; padding-left: 20px; color: var(--quiet); max-width: 68ch; } li { margin-top: 4px; } li b { color: var(--ink); font-weight: 600; }
+.line { display: block; width: fit-content; max-width: 100%; overflow-x: auto; white-space: nowrap; margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: var(--track); font-size: 14px; }
+.simple { display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: center; margin-top: 22px; max-width: 760px; } .simple .bar { border-top: 1px solid var(--hairline); min-height: 58px; height: auto; align-self: stretch; } .simple .name { padding: 9px 8px 9px 0; }
+@media (min-width: 1040px) { .panels[style] > .name { padding: 9px 0; } }
+ .but + .simple { margin-top: 8px; }
+section > p + p { margin-top: 10px; } .panels ~ details, .simple + details { margin-top: 28px; } .kinds { display: none; }
+@media (max-width: 1039px) {
+  .panels[style] { grid-template-columns: repeat(2, minmax(0, 1fr)); } .panels[style] .pair { padding: 0 0 12px; } .panels[style] .name + .panel .pair { padding-top: 12px; }
+  .simple { grid-template-columns: 142px minmax(0, 1fr); }
+}
+@media (min-width: 600px) and (max-width: 1039px) { .panels[style] { grid-template-columns: repeat(3, minmax(0, 1fr)); } .panels[style] .name + .panel + .panel .pair { padding-top: 12px; } }
+/* A phone shows the most common kinds first. */
+@media (max-width: 599px) {
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panels ~ .kinds { display: block; margin-top: 0; border-bottom: 1px solid var(--hairline); } .panels:has(+ .kinds:not([open])) .more { display: none; }
+  .panels[style] .pair:has(.empty) { display: none; }
+  /* Two panels have room next to each other, below the name. */
+  .panels.two > .name { grid-column: 1 / -1; grid-row: calc(2 * var(--line) + 2); } .panels[style].two .panel .pair { grid-area: calc(2 * var(--line) + 3) / calc(var(--at) + 1); border-top: 0; padding-top: 0 !important; } .panels.two .panel h3 { grid-area: 1 / calc(var(--at) + 1); }
+}

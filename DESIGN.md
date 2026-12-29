@@ -14,9 +14,19 @@ from top to bottom. Nothing has to be chosen before a number is visible.
 
 The picture in both READMEs has the first answer and three numbers.
 
+A second page, docs/compare.html, is for those who don't use a Worker. The first
+one only has a link to it, so that it stays short.
+
+| Section | Question |
+| --- | --- |
+| On a server | Do I take this, sharp or FFmpeg? Where are the others better? |
+| Another runtime | How fast is it in Go, Rust or another browser engine? |
+| Options | Which one should I change? |
+| 0.4.0 | What do I get from an update? |
+
 ## Review checklist
 
-- Compare with the latest version of wasm-image-optimization only.
+- On the first page, compare with the latest version of wasm-image-optimization only.
 - Show all measures of a kind at once, with our bar above the other one. Also
   show where the other package is better.
 - Each title says what the numbers say. report.mjs and app.mjs calculate it, so
@@ -25,7 +35,9 @@ The picture in both READMEs has the first answer and three numbers.
   instead of making the others tiny. There is no logarithmic axis.
 - A picture that a package refuses counts as too slow for it, but in no median.
 - Choose the pictures to look at by a rule, not by their look.
-- Use one accent for Kotsubu, gray for the other package, and one more shade of
+- The second page has no script. It says where the others are better before the first
+  chart, in letters of the same size, and compare.mjs finds these places in the numbers.
+- Use one accent for Kotsubu, gray for the other package, an outline for a third one, and one more shade of
   the accent only for the table of formats. Name everything where it is.
 - Say where a time comes from: local workerd, or Cloudflare.
 - The page is one file and works without a network. It has no local path and no

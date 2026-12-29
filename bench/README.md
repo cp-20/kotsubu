@@ -139,6 +139,12 @@ little about other animations.
    Drawings with text have no score: librsvg draws them for this, with other fonts
    than Kotsubu, and the score would only be about that. A photo in CMYK without a
    profile has none either, because nobody knows its right colors.
+   The way to make the reference changes the scores. Kotsubu reduces JPEG, WebP and AVIF
+   files with a Lanczos filter, too, but PNG, GIF and TIFF files with averages, so this
+   reference counts against it there. With averages as the reference, the median of every
+   eighth picture is 81 instead of 79 at 360 pixels, and 68 instead of 65 for the other
+   package. At 1000 pixels, these are 81 instead of 80, and 76 instead of 73. The order is
+   the same for every kind.
 8. For animations, the number of frames, the duration and the repetitions are
    compared with the source. There is no score. A still picture of an animation
    isn't a conversion of it, so it has the error `STILL`, and its time and bytes
@@ -149,6 +155,39 @@ little about other animations.
    everything.
 
 The numbers don't include the network, a cache, or several requests at once.
+
+### Next to sharp and FFmpeg, and what the options do
+
+[native.mjs](native.mjs) makes the numbers of the [second page](https://cp-20.github.io/kotsubu/compare.html).
+It needs Linux on x86-64, a compiler for C, and an hour for each 300 pictures or so. [others.mjs](others.mjs)
+downloads FFmpeg, and has the exact options of both programs.
+
+```sh
+npm install --no-save sharp@0.35.6      # the version to compare with
+npm pack kotsubu@0.3.0 && tar xzf kotsubu-0.3.0.tgz -C /tmp
+node bench/fetch.mjs --every=8
+for step in whole server equal options; do node bench/native.mjs $step --every=8 --before=/tmp/package/dist; done
+node bench/native-join.mjs --partial && npm run bench:report
+```
+
+The [published numbers](results/native.json) are for all pictures instead of every eighth one,
+except for the step `server`, and `equal` with `--side=1000`. Machines with the same CPU shared the
+others with `--part=I/N`.
+
+- **whole:** each program reads the file and writes a WebP at quality 80, in turns. Kotsubu
+  and sharp run in one process of Node.js that is warm. FFmpeg starts for each picture, so
+  the page takes off what a picture with a single pixel needs. The time is the CPU time of
+  all threads.
+- **equal:** each one gets the same small picture and writes it at 6 or 7 qualities.
+  The bytes are compared at the same SSIMULACRA2, with the
+  mean over all scores that both reach. For FFmpeg, the best of its presets counts for each picture. For sharp, it's what it does without options.
+- **Transparent pictures and SVG files** get two filters more in FFmpeg. Without them, their
+  edges are too dark. It also ignores color profiles, so the colors of some
+  photos are off.
+- **server:** three rounds with the still pictures of the run on all CPUs. Kotsubu has a
+  thread for each CPU, sharp its own threads, and FFmpeg as many processes. The memory is what a process needs more than
+  Node.js with nothing in it.
+- **options:** each option next to the same call without it, and next to the version before.
 
 ### The pictures on the page
 
