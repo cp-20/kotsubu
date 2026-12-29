@@ -314,16 +314,17 @@ check_opaque_beside(int h, int out_h, enum Kernel kernel)
 	free(out);
 }
 
-/* Feed all rows, in groups of any size. */
+/* Feed all rows, in groups of any size, or each one alone, as those of an interlaced picture. */
 static void
 feed(Filter *f, const uint32_t *src, int w, int h, uint32_t *out)
 {
+	const int alone = !some(3);
 	for (int y = 0, n; y < h; y += n) {
 		int same = 1;
-		while (y + same < h && !memcmp(src + y * w, src + (y + same) * w, 4 * w))
+		while (!alone && y + same < h && !memcmp(src + y * w, src + (y + same) * w, 4 * w))
 			same++;
-		n = same > 1 ? 1 + some(same) : smaller(1 + some(some(2) ? 6 : 60), h - y);
-		resize_rows(f, (const uint8_t *) (src + y * w), same > 1 ? 0 : 4 * w, n, (uint8_t *) out);
+		n = alone ? 1 : same > 1 ? 1 + some(same) : smaller(1 + some(some(2) ? 6 : 60), h - y);
+		resize_rows(f, (const uint8_t *) (src + y * w), same > 1 || alone ? 0 : 4 * w, n, (uint8_t *) out);
 	}
 }
 
@@ -356,6 +357,12 @@ check_repeats(void)
 		fail("no memory");
 	resize_frame(usual, (const uint8_t *) src, (uint8_t *) want);
 	const int used = f->repeats != NULL;
+	/* The memory can have any row of a picture before, also one that comes again here. */
+	int first = 1;
+	while (first < h - 1 && !memcmp(src, src + first * w, 4 * w))
+		first++;
+	if (used)
+		memcpy(f->repeats->last, src + first * w, 4 * w);
 	for (int again = 0; again < 3; again++) {
 		memset(out, 77, size);
 		if (!again)
