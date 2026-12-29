@@ -3446,6 +3446,15 @@ PROMISE(
 #define STILL_SEEN(r, was) ((r)->component[0].seen == was((r)->component[0].seen) && (r)->component[1].seen == was((r)->component[1].seen) && \
 	(r)->component[2].seen == was((r)->component[2].seen) && (r)->component[3].seen == was((r)->component[3].seen))
 
+/* A frame in the definition (SOF0, SOF1 or SOF2, with one, three or four components)
+ * cannot be refused here. The sample factors and Tq are separate fields. */
+#define FRAME_FIELDS(data, k) ((k) >= (data)[5] || ((data)[7 + 3 * (k)] / 16 >= 1 && (data)[7 + 3 * (k)] / 16 <= 4 && \
+	(data)[7 + 3 * (k)] % 16 >= 1 && (data)[7 + 3 * (k)] % 16 <= 4 && (data)[8 + 3 * (k)] <= 3))
+#define FRAME_FITS(data, n) ((n) >= 9 && (n) == 6 + 3 * (data)[5] && (data)[5] != 2 && (data)[5] <= 4 && \
+	((data)[0] == 8 || (data)[0] == 12) && ((data)[3] || (data)[4]) && \
+	FRAME_FIELDS(data, 0) && FRAME_FIELDS(data, 1) && FRAME_FIELDS(data, 2) && FRAME_FIELDS(data, 3))
+#define ACCEPT_FRAME(r, marker, data, n) gives(!returned || before((r)->components) || (marker) < 0xc0 || (marker) > 0xc2 || !FRAME_FITS(data, n))
+
 /* C and Tq in the frame header. The id is how scans name a component. */
 #define FRAME_ENTRY(r, data, k) ((r)->component[k].id == (data)[6 + 3 * (k)] && (r)->component[k].table == (data)[8 + 3 * (k)] && (r)->component[k].table <= 3)
 #define FRAME_READ(r, marker, data, n) ((n) >= 9 && (r)->components == (data)[5] && (n) == 6 + 3 * (r)->components && \
@@ -3459,6 +3468,7 @@ PROMISE(
 	writes(said_dqt; !r->components: FIELDS(r, w, component))
 	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
 	gives(returned || FRAME_READ(r, marker, data, n))
+	ACCEPT_FRAME(r, marker, data, n)
 )
 {
 	const int count = n < 6 ? 0 : data[5];
@@ -3595,6 +3605,7 @@ PROMISE(
 	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
 	gives(marker != 0xdb || said_dqt.wrong || (!returned && said_dqt.at == (uint32_t) n))
 	gives(returned || marker < 0xc0 || marker > 0xc2 || FRAME_READ(r, marker, img->src + at, n))
+	ACCEPT_FRAME(r, marker, img->src + at, n)
 )
 {
 	const uint8_t *const data = img->src + at;

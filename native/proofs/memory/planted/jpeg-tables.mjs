@@ -5,6 +5,8 @@ export default [
     ["a single table of eight-bit steps is ignored", "jpeg-reader.c", "read_contents", "case 0xdb:\n\t\treturn read_quantization(r, data, n);", "case 0xdb:\n\t\treturn n == 65 ? 0 : read_quantization(r, data, n);", gives],
 
     // The table and the scan header
+    ["a frame refuses an allowed fourth table", "jpeg-reader.c", "read_frame_header", "c->v > 4 || c->table > 3)", "c->v > 4 || c->table > 2)", gives],
+    ["a progressive frame is refused before its table numbers are read", "jpeg-reader.c", "read_contents", "return read_frame_header(r, marker, data, n);", "return marker == 0xc2 ? 422 : read_frame_header(r, marker, data, n);", gives],
     ["a frame borrows the first table for every component", "jpeg-reader.c", "read_frame_header", "c->table = p[2];", "c->table = 0;", value],
     ["a frame gives every component the first identifier", "jpeg-reader.c", "read_frame_header", "c->id = p[0];", "c->id = data[6];", value],
     ["a progressive frame is read as sequential", "jpeg-reader.c", "read_frame_header", "r->progressive = marker == 0xc2 || marker == 0xca;", "r->progressive = marker == 0xca;", gives],
