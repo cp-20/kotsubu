@@ -32,6 +32,7 @@ PROMISE(
 	needs(i >= 0 && i < MOST_ROWS_TOGETHER && stride <= 1 << 16)
 	writes()
 	gives(returned <= 15 * stride && (i > 7 || returned <= 7 * stride) && (i > 3 || returned <= 3 * stride) && (i > 0 || returned == 0))
+	gives(returned == PRODUCT(i, stride))
 )
 {
 	return i * stride;

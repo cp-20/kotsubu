@@ -46,11 +46,14 @@ typedef struct {
 	size_t stride;
 	/* Rows of the large picture that are still to come, and the byte where they begin */
 	int ready, place;
+	/* Only vp8l-reader.c uses the rest. In proofs, other files can't even see it. */
+#if !defined(CBMC) || defined(INSIDE_VP8L_READER)
 	/* A bit for each four of them: do they all repeat the row before them? That is only asked if no pixel depends
 	 * on another row, and not where new tiles begin, one line of which has so many rows. */
 	int alone, tile_rows;
 	uint32_t repeats;
 	const uint8_t *newest;       /* the last row of the result that isn't a repeated one */
+#endif
 } Vp8lReader;
 
 /* In promises: the transform i, if there are so many, */
@@ -64,14 +67,33 @@ typedef struct {
 #define TRANSFORM_RIGHT(needs, r, i, when) \
 	needs(!(when) || (i) >= (r)->count || (TRANSFORM_NUMBERS(&(r)->transforms[i], (r)->w, (r)->h) && (r)->main->w <= (r)->transforms[i].w)) \
 	needs(!(when) || ((i) >= (r)->count ? missing((r)->transforms[i].data) : TRANSFORM_DATA(&(r)->transforms[i], (r)->h))) \
+	needs(!(when) || (i) >= (r)->count || ALONE_RIGHT(r, i)) \
 	needs(!(when) || (i) >= (r)->count || (r)->transforms[i].kind != COLOR_TABLE || \
 		(r)->main->w == NUMBERS_SIZE((r)->transforms[i].w, (r)->transforms[i].shift))
+#ifdef INSIDE_VP8L_READER
+/* Only without a predictor can rows be used in fours. */
+#define ALONE_RIGHT(r, i) (!(r)->alone || (r)->transforms[i].kind != PREDICTOR)
+/* Which rows can repeat the one before them? Not the first one of the picture, so there is a newest row whenever one does. */
+#define REPEATS_RIGHT(r) (((r)->alone == 0 || ((r)->alone == 1 && (r)->kind == VP8L_BGRA)) && (r)->repeats < 1 << VP8L_MOST_ROWS / 4 && \
+	((r)->alone || (r)->repeats == 0) && ((r)->y > 0 || (r)->repeats % 2 == 0) && (r)->tile_rows >= 4 && (r)->tile_rows <= VP8L_MOST_SIDE && \
+	((r)->y == (r)->h || (r)->y % ((r)->alone ? 4 : VP8L_MOST_ROWS) == 0))
+#define NEWEST_RIGHT(r) (!(r)->alone || (r)->y == 0 || within((r)->rows, (r)->newest, (r)->rows + VP8L_MOST_ROWS * (r)->stride))
+#define VP8L_REPEATS_CHANGE(r, when) when: (r)->repeats; when: pointer((r)->newest);
+#else
+#define ALONE_RIGHT(r, i) 1
+#define REPEATS_RIGHT(r) 1
+#define NEWEST_RIGHT(r) 1
+#define VP8L_REPEATS_CHANGE(r, when)
+#endif
+#define COMING_RIGHT(r) ((r)->ready == 0 || ROWS_AT((r)->main, (r)->place, (r)->ready))
 /* and everything that a reader has */
-#define VP8L_ROWS_RIGHT(r) ((r)->w >= 1 && (r)->w <= VP8L_MOST_SIDE && (r)->h >= 1 && (r)->h <= VP8L_MOST_SIDE && ROW_SIZE((r)->w, (r)->stride) && \
-	(r)->y >= 0 && (r)->y <= (r)->h && (r)->ready >= 0 && (r)->ready <= VP8L_MOST_ROWS && \
-	(((r)->y + (r)->ready) % VP8L_MOST_ROWS == 0 || (r)->y + (r)->ready == (r)->h) && (r)->count >= 0 && (r)->count <= TRANSFORMS)
+#define VP8L_SIZES_RIGHT(r) ((r)->w >= 1 && (r)->w <= VP8L_MOST_SIDE && (r)->h >= 1 && (r)->h <= VP8L_MOST_SIDE && ROW_SIZE((r)->w, (r)->stride) && \
+	(r)->y >= 0 && (r)->y <= (r)->h && (r)->count >= 0 && (r)->count <= TRANSFORMS)
+#define VP8L_ROWS_RIGHT(r) (VP8L_SIZES_RIGHT(r) && (r)->ready >= 0 && (r)->ready <= VP8L_MOST_ROWS && (r)->ready <= (r)->h - (r)->y && \
+	((r)->kind == VP8L_BGRA || !(r)->ready) && \
+	(((r)->y + (r)->ready) % VP8L_MOST_ROWS == 0 || (r)->y + (r)->ready == (r)->h))
 #define VP8L_READER(needs, r, when, data_right) \
-	needs(!(when) || VP8L_ROWS_RIGHT(r)) \
+	needs(!(when) || (VP8L_ROWS_RIGHT(r) && REPEATS_RIGHT(r))) \
 	needs(!(when) || (BITS_NUMBERS(&(r)->bits) && (data_right))) \
 	needs(!(when) || (object((r)->main, sizeof(Vp8lPicture)) && (r)->main->h == (r)->h && (r)->main->w <= (r)->w)) \
 	PICTURE_RIGHT(needs, (r)->main, when) \
@@ -81,15 +103,16 @@ typedef struct {
 	TRANSFORM_RIGHT(needs, r, 1, when) \
 	TRANSFORM_RIGHT(needs, r, 2, when) \
 	TRANSFORM_RIGHT(needs, r, 3, when) \
-	needs(!(when) || object((r)->rows, (1 + VP8L_MOST_ROWS) * (r)->stride))
+	needs(!(when) || object((r)->rows, (1 + VP8L_MOST_ROWS) * (r)->stride)) \
+	needs(!(when) || (NEWEST_RIGHT(r) && COMING_RIGHT(r)))
 
 /* The data belongs to the caller. Behind the start, it is what the caller gave. */
 #define VP8L_DATA(r) object((r)->bits.data, (r)->bits.size)
 #define VP8L_GIVEN(r, from, length) (points((r)->bits.data, from) && (r)->bits.size == (length))
 
 /* What reading rows changes, and what is true again behind it */
-#define VP8L_CHANGES(r, when) when: (r)->y; when: (r)->ready; when: (r)->place; when: (r)->repeats; when: (r)->newest; when: (r)->bits.at; when: whole((r)->rows); PICTURE_CHANGES((r)->main, when)
-#define VP8L_STATE(r) (VP8L_ROWS_RIGHT(r) && ROWS_BEFORE((r)->main, (r)->y + (r)->ready) && PICTURE_STATE((r)->main))
+#define VP8L_CHANGES(r, when) when: (r)->y; when: (r)->ready; when: (r)->place; VP8L_REPEATS_CHANGE(r, when) when: (r)->bits.at; when: whole((r)->rows); PICTURE_CHANGES((r)->main, when)
+#define VP8L_STATE(r) (VP8L_ROWS_RIGHT(r) && REPEATS_RIGHT(r) && NEWEST_RIGHT(r) && COMING_RIGHT(r) && ROWS_BEFORE((r)->main, (r)->y + (r)->ready) && PICTURE_STATE((r)->main))
 
 /* Its memory at any time */
 #define VP8L_OWNED(needs, r, when) \

@@ -48,7 +48,7 @@
 		WEBP_DATA(r, (r)->alpha->packed->bits.data, (r)->alpha->packed->bits.size)) \
 	so(!(when) || !HAS_ALPHA(r) || ((r)->alpha->w == (r)->w && (r)->alpha->h == (r)->h && (r)->alpha->room == WEBP_MOST_ROWS + VP8L_MOST_ROWS))
 /* The next row follows those that the decoder has finished. */
-#define WEBP_LOSSY_STATE(r) ((r)->lossy.h == (r)->h && (r)->lossy.across == ((r)->w + 15) / 16 && (r)->lossy.kept >= 1 && \
+#define WEBP_LOSSY_STATE(r) ((r)->lossy.h == (r)->h && (r)->lossy.across == ((r)->w + 15) / 16 && (r)->lossy.kept >= 1 && (r)->step == (r)->stride && \
 	(r)->y == ((r)->lossy.next ? READY_ROWS(&(r)->lossy.rows, (r)->h) : 0))
 #define WEBP_PARTS(so, r, when) \
 	so(!(when) || (IS_LOSSLESS(r) ? object((r)->lossless, sizeof(Vp8lReader)) : missing((r)->lossless))) \
@@ -57,7 +57,7 @@
 
 /* What reading rows changes, and what is true again behind it */
 #define WEBP_PARTS_CHANGE(r) (r)->y, (r)->opaque, (r)->open LOSSY_CHANGES(r) LOSSLESS_CHANGES(r) TRANSPARENCY_CHANGES(r)
-#define LOSSLESS_CHANGES(r) ; VP8L_CHANGES((r)->lossless, IS_LOSSLESS(r))
+#define LOSSLESS_CHANGES(r) ; IS_LOSSLESS(r): (r)->step; VP8L_CHANGES((r)->lossless, IS_LOSSLESS(r))
 #define LOSSY_CHANGES(r) , VP8_CHANGED_NUMBERS(&(r)->lossy), VP8_CHANGED_PLACES(&(r)->lossy); \
 	!IS_LOSSLESS(r): whole((r)->lossy.above); !IS_LOSSLESS(r): whole((r)->lossy.changes); !IS_LOSSLESS(r): whole((r)->lossy.planes); !IS_LOSSLESS(r): whole((r)->rows)
 #define TRANSPARENCY_CHANGES(r) ; ALPHA_CHANGES((r)->alpha, HAS_ALPHA(r))
