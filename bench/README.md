@@ -117,13 +117,18 @@ little about other animations.
    time.
 7. [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2) compares each still
    result with a careful reduction: libvips reduces all pixels of the source
-   with a Lanczos filter. 100 is the same picture, 90 looks the same, 70 is good,
+   with a Lanczos filter. A drawing is drawn 8 times as large before that, because
+   librsvg loses thin lines when it draws small. 100 is the same picture, 90 looks the same, 70 is good,
    and a number below 30 is bad. So this score is about everything that a package
    does: reading, reducing and writing. Transparent pictures are put on white.
    Drawings with text have no score: librsvg draws them for this, with other fonts
-   than Kotsubu, and the score would only be about that.
+   than Kotsubu, and the score would only be about that. A photo in CMYK without a
+   profile has none either, because nobody knows its right colors.
 8. For animations, the number of frames, the duration and the repetitions are
-   compared with the source. There is no score.
+   compared with the source. There is no score. A still picture of an animation
+   isn't a conversion of it, so it has the error `STILL`, and its time and bytes
+   count nowhere. Fewer frames with the same duration are right: a package may join
+   frames that look the same.
 9. [cloud.mjs](cloud.mjs) compares some of the times with those in the log of
    Cloudflare Workers, and [versus-join.mjs](versus-join.mjs) makes one file of
    everything.
