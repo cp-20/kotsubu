@@ -1321,20 +1321,22 @@ PROMISE(
 	return 1;
 }
 
+/* In promises: a whole row gets the indices of its colors. */
+#define ROW_GETS_INDICES PROMISE( \
+	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1 && v->picture >= 1 && w >= 1 && w <= 8192) \
+	needs(object(pixels, sizeof(*pixels) * w) && object(plane, w + SLACK) && object(last, sizeof(*last)) && object(index, sizeof(*index))) \
+	COLORS_MEANS(needs(SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last) && kept < v->count)) \
+	writes(FOUND(v), bytes(plane, w + SLACK), *last, *index) \
+	gives(VP8L_COUNT(v) && v->count >= 1) \
+	/* The pixel at `spot` gets the right index, and `kept` stays right for one before the row. */ \
+	COLORS_MEANS(gives(!returned || (SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last))) gives(!returned || INDEX_KEPT(v, kept))) \
+	COLORS_MEANS(gives(!returned || spot < 0 || spot >= w || INDEX_RIGHT(v, plane[spot], pixels[spot]))) \
+)
 /* Replace the pixels of a row by the indices of their colors. It begins and
  * ends with the last color and its index, and can write behind the row. Returns 0 for one color too many. */
 INLINE int
 index_row(Vp8l *v, const uint32_t *pixels, int w, uint8_t *plane, uint32_t *last, int *index COLORS_MEANS(, int spot, int kept))
-PROMISE(
-	needs(object(v, sizeof(Vp8l)) && VP8L_COUNT(v) && v->count >= 1 && v->picture >= 1 && w >= 1 && w <= 8192)
-	needs(object(pixels, sizeof(*pixels) * w) && object(plane, w + SLACK) && object(last, sizeof(*last)) && object(index, sizeof(*index)))
-	COLORS_MEANS(needs(SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last) && kept < v->count))
-	writes(FOUND(v), bytes(plane, w + SLACK), *last, *index)
-	gives(VP8L_COUNT(v) && v->count >= 1)
-	/* The pixel at `spot` gets the right index, and `kept` stays right for one before the row. */
-	COLORS_MEANS(gives(!returned || (SLOTS_RIGHT(v) && INDEX_RIGHT(v, *index, *last))) gives(!returned || INDEX_KEPT(v, kept)))
-	COLORS_MEANS(gives(!returned || spot < 0 || spot >= w || INDEX_RIGHT(v, plane[spot], pixels[spot])))
-)
+ROW_GETS_INDICES
 {
 	const uint32_t factor = v->factor;
 	int x = 0;
@@ -1370,6 +1372,19 @@ PROMISE(
 	return 1;
 }
 
+/* The same, and then colors that are far from their place move. This doesn't change their indices. The loop over the rows has a much faster proof if both
+ * are one step there. */
+INLINE int
+index_and_move(Vp8l *v, const uint32_t *pixels, int w, uint8_t *plane, uint32_t *last, int *index COLORS_MEANS(, int spot, int kept))
+ROW_GETS_INDICES
+{
+	if (!index_row(v, pixels, w, plane, last, index COLORS_MEANS(, spot, kept)))
+		return 0;
+	if (v->far)
+		move_colors(v);
+	return 1;
+}
+
 /* The same for all pixels. In vp8l-table.c, this is about the one in any row and any column. */
 STEP int
 index_pixels(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, uint8_t *plane)
@@ -1399,11 +1414,8 @@ PROMISE(
 	)
 	{
 		COLORS_MEANS(ROWS_NEXT(stride, w, h))
-		if (!index_row(v, pixels + from, w, plane + to, &last, &index COLORS_MEANS(, inside && any_row == y ? any_column : -1, inside && any_row < y ? plane[here] : -1)))
+		if (!index_and_move(v, pixels + from, w, plane + to, &last, &index COLORS_MEANS(, inside && any_row == y ? any_column : -1, inside && any_row < y ? plane[here] : -1)))
 			return 0;
-		/* This doesn't change their indices. */
-		if (v->far)
-			move_colors(v);
 	}
 	COLORS_MEANS(ROWS_END(stride, w, h))
 	return 1;
