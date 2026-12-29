@@ -77,9 +77,7 @@ returns the original or a vector.
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 2 to 3 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
 | Cleaner thin colored lines | `colors: "fine"` for JPEG below Q90, and for WebP from GIF recordings | About 10 % more bytes for JPEG, and 2 to 3 ms more for a recording |
-| Exact pixels | `lossless: true` for WebP | Bytes: photos are 4 to 5 times as large |
-
-<!-- TODO(final): photos without losses, 4 to 5 times as large. Lossy WebP photos got smaller since then. -->
+| Exact pixels | `lossless: true` for WebP | Bytes: photos are 5 to 6 times as large as at Q90, and 7 to 10 times as large as at Q80 |
 
 The percentages are sums for public pictures of each kind, with a width of 360 or 1000 pixels at
 Q80 and Q90. A single file can differ. With `effort: "small"`, a lossy one can also grow, because it
