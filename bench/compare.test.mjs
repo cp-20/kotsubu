@@ -42,6 +42,9 @@ test("the second page says who is better, whoever that is", () => {
     const some = made();
     some.whole.push(...[70, 50, 81].map((v, i) => ({ ...some.whole[0], id: `photos/${i + 2}`, s360: { ...some.whole[0].s360, k: [2, 2, 100, v + 9, v + 9] } })));
     assert.match(text(compare(some, null, "")), /Photos: in 1 of 4, small details such as text come out clearly worse/);
+    // Larger pictures have a sentence of their own, also if it is a bad one.
+    const wide = made(); wide.equal[1000] = [{ ...wide.equal[360][0], webp: { s: .02, fbest: .05 } }];
+    assert.match(text(compare(wide, null, "")), /With at most 1000, WebP files are 2 to 5% larger, JPEG files 20% smaller, and lossless WebP files 4% larger \(1 pictures\)/);
     // The other way round
     for (const p of other.equal[360]) { p.lossless.s = p.lossless.fbest = -.1; p.webp.s = p.webp.fbest = .3; }
     other.whole[1].s360.k = [1, 1, 100, 80, 81];

@@ -17,7 +17,7 @@
 section > p + p { margin-top: 10px; } .panels ~ details, .simple + details { margin-top: 28px; } .kinds { display: none; }
 @media (max-width: 1039px) {
   .panels[style] { grid-template-columns: repeat(2, minmax(0, 1fr)); } .panels[style] .pair { padding: 0 0 12px; } .panels[style] .name + .panel .pair { padding-top: 12px; }
-  .simple { grid-template-columns: 130px minmax(0, 1fr); }
+  .simple { grid-template-columns: 142px minmax(0, 1fr); }
 }
 @media (min-width: 600px) and (max-width: 1039px) { .panels[style] { grid-template-columns: repeat(3, minmax(0, 1fr)); } .panels[style] .name + .panel + .panel .pair { padding-top: 12px; } }
 /* A phone shows the most common kinds first. */

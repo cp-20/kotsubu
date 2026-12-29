@@ -155,6 +155,10 @@ for step in whole server equal options; do node bench/native.mjs $step --every=8
 node bench/native-join.mjs --partial && npm run bench:report
 ```
 
+The [published numbers](results/native.json) are for all pictures instead of every eighth one,
+except for the step `server`, and `equal` with `--side=1000`. Machines with the same CPU shared the
+others with `--part=I/N`.
+
 - **whole:** each program reads the file and writes a WebP at quality 80, in turns. Kotsubu
   and sharp run in one process of Node.js that is warm. FFmpeg starts for each picture, so
   the page takes off what a picture with a single pixel needs. The time is the CPU time of
