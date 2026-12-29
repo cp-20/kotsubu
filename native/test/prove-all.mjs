@@ -17,6 +17,8 @@
 //
 // never.mjs and the C code that some formulas rely on are looked at in each run.
 //
+// Each case has LIMIT seconds (3600). With more, nobody has decided it, so it's refused, and the others go on.
+//
 // If UNTIL_REFUSED is a text, the run ends with the first refusal that has it. That is enough for a planted mistake, see planted.mjs.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -158,9 +160,9 @@ class Proven {
     }
 }
 
-/** What these proofs answer, as jobs of this kind. One that breaks its thread is refused. That happens if z3 has no memory left. */
+/** What these proofs answer, as jobs of this kind. One that breaks its thread is refused. That happens if z3 has no memory left, or needs too long. */
 const answersOf = (kind, proofs, before) => answers(WORK, proofs.map(proof => ({ kind, file: before.file(proof), title: proof.title })), directory,
-    (number, error) => ({ refused: `${proofs[number].title}: this broke its thread: ${error.message}` }));
+    (number, error) => ({ refused: `${proofs[number].title}: this broke its thread: ${error.message}` }), Number(process.env.LIMIT ?? 3600));
 
 /** The ways that these proofs go, and why some of them are refused */
 async function waysOfAll(proofs, before) {
