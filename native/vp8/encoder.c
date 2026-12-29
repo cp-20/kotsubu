@@ -309,6 +309,17 @@ vp8_tuning(Vp8Tuning *t, int quality)
 	};
 }
 
+void
+vp8_tune_photo(Vp8Tuning *t)
+{
+	t->step = clamp(t->step + clamp(t->step / 10, 0, 2), 0, 127);
+	/* Finer steps of means than 7 levels take many bytes, and nobody sees the difference. This is for Q90 and better. */
+	const int finer = clamp(3 - t->step, -15, -8);
+	t->mean = finer;
+	t->second = (finer - 1) / 2;
+	t->chroma_mean = finer;
+}
+
 /* The scores of the 4x4 modes for two neighbours, from their costs in bits */
 static void
 submode_scores(int32_t score[12], const uint16_t cost[SUBMODES], float weight)

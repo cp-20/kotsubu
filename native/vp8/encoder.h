@@ -75,6 +75,14 @@ PROMISE(
 	writes(*t)
 	gives(t->step >= 0 && t->step <= 127)
 );
+/* The same for a photo that comes as planes, so from a JPEG or a lossy WebP file. It has errors already, so its waves can be slightly
+ * coarser, and its means don't need the finest steps. The effort doesn't matter here: it decides how to look for modes, and which waves are left out. */
+void vp8_tune_photo(Vp8Tuning *t)
+PROMISE(
+	needs(object(t, sizeof(Vp8Tuning)) && t->step >= 0 && t->step <= 127)
+	writes(*t)
+	gives(t->step >= 0 && t->step <= 127)
+);
 /* The step for waves of brightness */
 int vp8_step(int quality)
 PROMISE(needs(1) writes() gives(returned >= 4 && returned <= 284));

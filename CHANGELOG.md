@@ -16,6 +16,9 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 | Drawings as SVG | −33 % | +27 % | +4 % | −20 % |
 | Recordings of screens as GIF | −33 % | −11 % | – | – |
 
+**A Worker gets larger,** because the package has more code: by 0.2 MiB, to about 1.5 MiB with
+`kotsubu/lite` and 3.7 MiB with `kotsubu` (uncompressed, minified).
+
 ### New options
 
 - **`effort`** trades time against bytes. `"small"` makes WebP files 1 to 3 % smaller, and
@@ -35,10 +38,11 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
   stored ones, store them again.
 - **JPEG** has new steps for each quality. At quality 50 and a width of 360 pixels, photos are
   11 % smaller, and at 90 about 6 %. Drawings are 4 % larger at 80, and look better.
-- **Lossy WebP** files look better at the same number, although most are smaller: at quality 80,
-  photos score 1.7 to 3.5 points higher in SSIMULACRA2 (medians). Single files can be much
-  larger, by 74 % in the worst case that we found, at quality 90 and a width of 1000 pixels. It
-  scored higher, too.
+- **Lossy WebP** files of photos are smaller, and most look better at the same number. They take 9 to
+  13 % fewer bytes, and score 1.0 to 2.6 points higher in SSIMULACRA2 at quality 80, and 0.3 to 1.1 at
+  90 (medians). But some lose: of 180 public photos with a width of 360 pixels, 19 score lower than with
+  0.3.0 at quality 80, and 57 at 90. Other pictures can have much larger files, by 74 % in the
+  worst case that we found, which scored higher, too.
 - **Recordings of screens** keep [our limits for losses](docs/correctness.md#a-correct-result) better. We
   checked up to 12 screens of each of the 30 public GIF recordings that both versions convert to a width of 360
   pixels and that aren't transparent. With 0.3.0, 7 of them had a screen beyond these limits at quality
@@ -46,6 +50,8 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 
 ### Smaller files
 
+- **Color profiles** that say the same as sRGB are left out of results. That saves about 3 KB per file.
+  All other profiles, such as Display P3 and Adobe RGB, stay as they are.
 - **Screenshots, drawings and stickers as WebP** are lossless if that takes about as few bytes,
   at every quality. If not, they can become lossless with fewer colors, which gives sharper edges
   than a lossy file: 6 % fewer bytes in all at quality 90, and 1 % at 80.
@@ -59,8 +65,13 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **Thin colored lines and letters** keep their brightness in lossy WebP and JPEG files. A few
   files get much smaller by this at the same quality by SSIMULACRA2, and most hardly change:
   screenshots as WebP need about 2 % fewer bytes on average, and half of them less than about 1 %.
-- **Small JPEG files** have a single scan. At quality 80, this makes them 9 to 11 % smaller at
-  32 × 32 pixels and 4 to 6 % at 64 × 64.
+- **JPEG files made from JPEG files** of the same size keep one color for 2 × 2 pixels if the
+  source has no more, also from quality 90 on. At quality 90, 74 public photos take 10 % fewer
+  bytes in all, and 69 of them look closer to the source by SSIMULACRA2. `colors: "fine"` still
+  writes the color of each pixel.
+- **Small JPEG files** have a single scan. At quality 80, this makes public pictures 14 to 22 % smaller
+  with at most 32 × 32 pixels, and 6 to 13 % with 64 × 64. Photos that had a color
+  profile take only 13 to 33 % of the bytes: most of these profiles say sRGB, and are left out now.
 - **JPEG files without any color** become grayscale files if that is shorter. Some programs treat
   these in another way: Pillow opens them in mode `L`, for example. Files of `"baseline-jpeg"`
   always have three components.
@@ -80,7 +91,8 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **Faster in a Worker:** `convert(request.body)` needs 1.4 to 2.3 ms less CPU time for each MB of
   a large file. The first pictures after `warmUp()` take less time, too.
 - **Slower:** screenshots and drawings as WebP and PNG take 0.2 to 0.4 ms longer on average, because
-  more ways to write a file are compared. GIF recordings that keep their size take 28 % longer
+  more ways to write a file are compared. For single drawings, it can be 2.5 ms. A few smooth pictures,
+  such as scanned pages, take up to 2.4 times as long as WebP: a lossless file is tried, and turns out larger. GIF recordings that keep their size take 28 % longer
   at quality 90, for 24 % fewer bytes.
 - **Pictures of regular colors, scattered like noise,** no longer take up to three times as long
   as others. Their colors got neighboring places in the tables that find them.
@@ -107,7 +119,10 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **TIFF:** wrong colors in files whose colors are multiplied by their opacity, with inks or
   L\*a\*b\* colors, with declared ranges of samples, or with color maps of 16 bits. Tiles of the old
   JPEG kind that are wider than the picture could be distorted.
-- **SVG:** text with a `textLength` next to `dx` or `dy`, text spans with opacity, units in
+- **Damaged TIFF files with fax data** could show other rows, depending on the picture that the same
+  instance had converted before.
+- **SVG:** `mix-blend-mode` inside of a nested `<svg>` or a `<symbol>` whose edge is inside of a pixel
+  had no effect. Other repairs are for text with a `textLength` next to `dx` or `dy`, text spans with opacity, units in
   transforms, and gradients whose stops are extremely close.
 - **Color profiles:** if a JPEG file has one between its scans and another one behind the last,
   the first one counts.

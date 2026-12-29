@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-835 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+836 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all samples](#proven-for-all-samples) | 515 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 246 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 247 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 55 | A larger file, more time, or losses that aren't needed |
 
@@ -21,7 +21,8 @@ The checks fail when a new function is in none of these groups.
 The proofs execute the compiled code with unknown samples. They show that each
 result equals a formula, or is as close to it as the formula says. This is true for
 all samples that the formula allows, in the few sizes and settings that each proof
-looks at.
+looks at. They ran on December 29, 2026, and [don't run for each
+release](correctness.md#which-code-the-proofs-are-about).
 Whether a formula is the right one for the format has to be checked by reading.
 
 Each proof has the name of its formula in
@@ -99,7 +100,7 @@ which sanitizers can check.
 | [tiff-samples.c](../native/tiff-samples.c): `real_levels`, `narrow_reals`, `shorten_reals` | [samples.c](../native/test/samples.c) | The exact samples and colors, calculated one after the other |
 | [repeats.h](../native/repeats.h): `chunk_differs` | [resize.c](../native/test/resize.c) | The new rows from a filter that uses no columns again |
 | [shrink.c](../native/shrink.c): `mark_four` | [shrink.c](../native/test/shrink.c) | The pixels that differ, one after the other |
-| [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
+| [svg/document.c](../native/svg/document.c): `go_to`, `decode`, `suspicious`, `count_of`, `check_text`<br>[svg/outline.c](../native/svg/outline.c): `place_of`, `outline_bounds`<br>[svg/path.c](../native/svg/path.c): `read_point`<br>[svg/values.c](../native/svg/values.c): `usual_digits`, `values_of`, `read_items`, `read_number`<br>[svg/draw.c](../native/svg/draw.c): `is_mentioned` | [svg.c](../native/test/svg.c) | The exact areas of random shapes, the numbers that strtod() reads, places all along curves, and texts that are read one character after the other |
 | [tiff-lzw.c](../native/tiff-lzw.c): `put_string`, `read_batches`<br>[tiff-rows.c](../native/tiff-rows.c): `packbits_rows` | [tiff.c](../native/test/tiff.c) | The pixels that were written with libtiff |
 | [vp8/tokens.h](../native/vp8/tokens.h): `level_tables`, `read_quickly` | [vp8.c](../native/test/vp8.c) | The planes that libwebp reads, for random files with everything that VP8 has |
 | [vp8l-codes.c](../native/vp8l-codes.c): `list_first`<br>[vp8l-symbols.c](../native/vp8l-symbols.c): `look_up_places`, `four_places`, `missing_colors`, `copy_and_remember` | [vp8l-reader.c](../native/test/vp8l-reader.c) | The pixels that the decoder of libwebp reads, from random files with everything that the format has |

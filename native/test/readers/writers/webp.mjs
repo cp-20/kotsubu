@@ -1,9 +1,9 @@
 // A writer for lossless pictures and containers of WebP. It takes random decisions, so its files use everything that the
 // format allows, also what no encoder writes. The numbers of sections are those of RFC 9649.
 import { riff as chunk } from "../../../../test/inputs.mjs";
-import { chance, many } from "../sources.mjs";
+import { chanceFor, many } from "../sources.mjs";
 
-export const random = chance(9649);
+export const random = chanceFor(9649);
 const { some, one, between, often } = random;
 
 // How often the files have each feature

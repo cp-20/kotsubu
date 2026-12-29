@@ -3480,24 +3480,25 @@ function goodNumbers(step, scale, part, most) {
 // The steps of section 14.1 for each index of the waves, and good numbers for them. Means have steps from 15 places before, and
 // averages of means from 8. The dead zones are 1/20 for waves of brightness, 3/100 for colors, and nothing for other numbers.
 // A wave of brightness has no level up to 0.55 steps, and 0.08 more for each further half wave. With `effort: "small"`, these are
-// 0.6 steps for large pictures and animations, and 0.565 for others.
-proof("LOSSY", range(0, 128, 16).map(first => [first]), relies("proofs/Spec/Lossy.lean", `
+// 0.6 steps for large pictures and animations, and 0.565 for others. For a photo, the index and these places are others, see stepsOf in Lossy.lean.
+proof("LOSSY", [0, 1].flatMap(photo => range(0, 128, 16).map(first => [first, photo])), relies("proofs/Spec/Lossy.lean", `
     let limit (t : Term) : Rat := if t.level = 0 && t.waves > 0 then (if small then 0.6 else 0.55) + 0.08 * ((t.waves - 1 : Nat) : Rat) else 0.55
     let rest (t : Term) (part : Rat) : Rat := (t.level.natAbs + part) * t.step ^ 2 / 2 ^ 14 + 0.62
     { below := fun t => limit t * t.step + rest t 0.55
-      above := fun t => t.step / 2 + rest t 0 }`), function* lossy_steps(execute, first) {
+      above := fun t => t.step / 2 + rest t 0 }`), function* lossy_steps(execute, first, photo) {
     const none = Fraction.of(0, 1), twentieth = Fraction.of(1, 20), colors = Fraction.of(3, 100);
-    for (const index of range(first, first + 16)) {
+    for (const asked of range(first, first + 16)) {
+        const index = photo ? Math.min(asked + Math.min(Math.floor(asked / 10), 2), 127) : asked, finer = photo ? Math.max(8, Math.min(15, index - 3)) : 15, second = finer + 1 >> 1;
         const prepare = m => {
             m.scratch(LAST, 1 << 15);
             const costs = m.module.variables.get("submode_cost"); // They have nothing to do with steps.
             m.write(costs.start, Array(costs.size).fill(0));
-            return [LAST, index, OUT];
+            return [LAST, asked, photo, OUT];
         };
-        const before = (steps, places) => steps[Math.max(index - places, 0)], ac = AC_STEPS[index], light = [[before(DC_STEPS, 15), none], [ac, twentieth]];
+        const before = (steps, places) => steps[Math.max(index - places, 0)], ac = AC_STEPS[index], light = [[before(DC_STEPS, finer), none], [ac, twentieth]];
         // Averages of averages have no fractional bits, others have two. The step for colors can be a bit smaller.
-        const averages = [[2 * before(DC_STEPS, 8), none], [Math.max(Math.floor(before(AC_STEPS, 8) * 155 / 100), 8), none]];
-        const blocks = [[light, 4], [light, 4], [averages, 1], [[[Math.min(before(DC_STEPS, 15), 132), colors], [ac, colors]], 4]];
+        const averages = [[2 * before(DC_STEPS, second), none], [Math.max(Math.floor(before(AC_STEPS, second) * 155 / 100), 8), none]];
+        const blocks = [[light, 4], [light, 4], [averages, 1], [[[Math.min(before(DC_STEPS, finer), 132), colors], [ac, colors]], 4]];
         // The module calculates with floats.
         const f = Math.fround, leastFrom = (first, allowed) => many(16, k => {
             const v = k >> 3 << 1 | k & 1, waves = v + (k >> 1 & 3), number = waves ? Math.floor(f(4 * ac * f(first + f(f(0.08) * (waves - 1))))) : 0;

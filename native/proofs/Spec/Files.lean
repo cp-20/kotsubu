@@ -259,6 +259,90 @@ def fitsProfile (profile : File) : Bool :=
   -- Since version 4, zeros fill up the last four bytes.
   (profile.size % 4 = 0 || (byte profile 8).toOption.any (· < 4))
 
+/- ---- Profiles that say the same as sRGB ---- -/
+
+/-- The light of a sample from 0 to 255 in sRGB, from 0 to 1 (IEC 61966-2-1) -/
+def srgbLight (v : Nat) : Float :=
+  let x := v.toFloat / 255
+  if x ≤ 0.04045 then x / 12.92 else ((x + 0.055) / 1.055) ^ (2.4 : Float)
+
+/-- X, Y and Z of red, green and blue in sRGB for the white D50, in 65536ths, and the amounts of red, green and blue
+    in X, Y and Z, which is the inverse of it -/
+def srgbPrimaries : List (List Float) := [[28578, 14581, 912], [25241, 46981, 6362], [9376, 3972, 46799]]
+def srgbAmounts : List (List Float) :=
+  [[3.13411215332385, -1.61739245955187, -0.49063340456472], [-0.978787296139183, 1.91627958642662, 0.033454714231382],
+   [0.0719830443856949, -0.228985850247545, 1.4053851315845]]
+
+/-- A number with a sign and 16 bits behind the point (s15Fixed16Number; ICC.1, 4.6) -/
+def fixedAt (profile : File) (i : Nat) : Option Float := do
+  let n ← (big profile i 4).toOption
+  return (if n < 2 ^ 31 then n.toFloat else -(2 ^ 32 - n).toFloat) / 65536
+
+/-- The light of all samples with a curve of a profile: a table with at least two numbers (curveType; ICC.1, 10.6), or a power
+    with a straight part near black (parametricCurveType, forms 3 and 4; 10.18). No other curve is like the one of sRGB. -/
+def curveLights (profile : File) (at' size : Nat) : Option (List Float) := do
+  let limited (y : Float) : Float := if y < 0 then 0 else if y > 1 then 1 else y
+  if size < 12 then none
+  if hasAt profile at' (ascii "curv") then
+    let n ← (big profile (at' + 8) 4).toOption
+    if n < 2 || size < 12 + 2 * n then none
+    (List.range 256).mapM fun v => do
+      let place := v * (n - 1)
+      let value (i : Nat) : Option Nat := (big profile (at' + 12 + 2 * i) 2).toOption
+      let part := place % 255
+      let a ← value (place / 255)
+      let b ← if part = 0 then some a else value (place / 255 + 1)
+      return (a * (255 - part) + b * part).toFloat / (255 * 65535)
+  else if hasAt profile at' (ascii "para") then
+    let form ← (big profile (at' + 8) 2).toOption
+    if form ≠ 3 && form ≠ 4 || size < 12 + 4 * (if form = 3 then 5 else 7) then none
+    let number (i : Nat) : Option Float := fixedAt profile (at' + 12 + 4 * i)
+    let g ← number 0; let a ← number 1; let b ← number 2; let c ← number 3; let d ← number 4
+    let e ← if form = 4 then number 5 else some 0
+    let f ← if form = 4 then number 6 else some 0
+    return (List.range 256).map fun v =>
+      let x := v.toFloat / 255
+      limited (if x ≥ d then (a * x + b) ^ g + e else c * x + f)
+  else none
+
+/-- Tags that say nothing about colors: texts, and facts about the device and its white -/
+def harmlessTags : List String :=
+  ["desc", "cprt", "wtpt", "bkpt", "chad", "chrm", "dmnd", "dmdd", "vued", "view", "lumi", "meas", "tech", "dscm", "meta"]
+
+/-- Do all colors with 8 bits look the same with this profile as with sRGB? Only what it does counts, not its names. It
+    has three primary colors with a curve each and no other tag that could change colors, each tag is there once and inside
+    of the file, and no channel of any color differs by more than one step of 255. The other two channels of a color
+    add at least `least` and at most `most` to a channel. A result has no such profile, because pictures without one are sRGB. -/
+def saysSrgb (profile : File) : Bool := Option.getD (do
+  let version ← (byte profile 8).toOption
+  let count ← (big profile 128 4).toOption
+  let tags ← (List.range count).mapM fun i => do
+    let place := 132 + 12 * i
+    return ((← (big profile place 4).toOption), (← (big profile (place + 4) 4).toOption), (← (big profile (place + 8) 4).toOption))
+  let name (text : String) : Nat := (ascii text).foldl (256 * · + ·) 0
+  let find (text : String) : Option (Nat × Nat) := (tags.find? (·.1 = name text)).map (·.2)
+  let channels := ["r", "g", "b"]
+  let known := (channels.flatMap fun c => [c ++ "XYZ", c ++ "TRC"]) ++ harmlessTags
+  let changes ← channels.mapM fun c => do
+    let (at', size) ← find (c ++ "XYZ")
+    if size < 20 || !hasAt profile at' (ascii "XYZ ") then none
+    [0, 1, 2].mapM fun i => fixedAt profile (at' + 8 + 4 * i)
+  let lights ← channels.mapM fun c => do
+    let (at', size) ← find (c ++ "TRC")
+    curveLights profile at' size
+  -- How much more light of a channel each primary color has than in sRGB
+  let more := srgbAmounts.map fun amounts => (changes.zip srgbPrimaries).map fun (color, wanted) =>
+    (amounts.zip (color.zip wanted)).foldl (fun sum (a, x, y) => sum + a * (x - y / 65536)) 0
+  return (version = 2 || version = 4) && hasAt profile 20 (ascii "XYZ ") && ["mntr", "scnr", "spac"].any (hasAt profile 12 <| ascii ·) &&
+    tags.all (fun (tag, at', size) => known.any (name · = tag) && at' + size ≤ profile.size) && (tags.map (·.1)).Nodup &&
+    ((more.zip lights).zipIdx.all fun ((row, light), channel) =>
+      let others := row.eraseIdx channel
+      let least := others.foldl (fun sum x => sum + min x 0) 0
+      let most := others.foldl (fun sum x => sum + max x 0) 0
+      light.zipIdx.all fun (y, v) =>
+        let y := y * (1 + row.getD channel 0)
+        (v = 0 || y + least ≥ srgbLight (v - 1)) && (v = 255 || y + most ≤ srgbLight (v + 1)))) false
+
 /- ---- Complete descriptions ---- -/
 
 /-- Is this an amount of light? Colors can't have more than alpha. -/

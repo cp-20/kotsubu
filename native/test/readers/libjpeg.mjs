@@ -34,10 +34,10 @@ export const samples = (file, size) => placed([file], at => {
 
 // A file with these samples, which have `count` components. The factors are pairs for each of them. Scans are those of
 // writers/jpeg.mjs.
-export function encoded({ w, h, count, samples }, { bits = 8, space, quality, factors, restart = 0, optimize = false, scans = [] }) {
+export function encoded({ w, h, count, samples }, { bits = 8, space, quality, factors, restart = 0, optimize = false, arithmetic = false, scans = [] }) {
     const script = scans.flatMap(({ parts, first, last, high, low }) => [parts.length, ...Array.from({ length: 4 }, (_, i) => parts[i] ?? 0), first, last, high, low]);
     return placed([Buffer.from(Uint16Array.from(samples).buffer), factors.flat(), script], (from, sizes, list) => {
-        const at = module._file_of(from, w, h, count, bits, spaces[space], quality, sizes, restart, optimize, list, scans.length);
+        const at = module._file_of(from, w, h, count, bits, spaces[space], quality, sizes, restart, arithmetic ? 2 : +optimize, list, scans.length);
         if (!at) throw new Error("libjpeg doesn't like these settings.");
         const file = Buffer.from(module.HEAPU8.subarray(at + 4, at + 4 + module.HEAP32[at >> 2]));
         module._free(at);

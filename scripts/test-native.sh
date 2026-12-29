@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check the C code: test-native.sh [codecs] [simd] [module]. The memory proofs are in native/proofs/memory/.
+# Test the C code: test-native.sh [codecs] [simd] [module]. With proofs, it runs those that aren't in native/proofs/memory/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export BUILD_DIR="$PWD/build/native" OUT_DIR="$PWD/build/wasm"
@@ -13,9 +13,12 @@ for part in "$@"; do
         node native/test/distances.mjs
         bash native/test/run.sh ;;
     simd)
-        # Only the comparison needs a single CPU. The proofs use all of them.
+        # Only the first one needs a single CPU. The other one uses all of them.
         bash scripts/one-cpu.sh bash native/test/simd.sh
-        bash native/test/prove.sh ;;
+        bash native/test/prove.sh random ;;
+    proofs)
+        bash native/test/prove.sh
+        bash native/proofs/check.sh ;;
     module)
         SANITIZE=1 OUT_DIR="$BUILD_DIR/sanitized" bash native/compact.sh
         node native/test/module.mjs "$BUILD_DIR/sanitized/raster.mjs"
@@ -26,7 +29,7 @@ for part in "$@"; do
         node native/test/passes.mjs "$BUILD_DIR/counted/raster.mjs" "${inputs[@]}"
         node native/test/jpeg-transform.mjs
         node native/vp8/tables.mjs "$BUILD_DIR/webp/src" | cmp native/vp8/tables.h -
-        bash native/proofs/check.sh ;;
+        bash native/proofs/check.sh files ;;
     *)
         echo "Unknown part: $part" >&2; exit 2 ;;
     esac

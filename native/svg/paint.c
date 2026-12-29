@@ -1207,6 +1207,33 @@ clip_canvas(Canvas *c, const Canvas *shape)
 	}
 }
 
+static void
+replace_run(uint32_t *to, const uint32_t *from, const uint32_t *shape, int count)
+PROMISE(
+	needs(count >= 0 && count <= MOST_LAYER && PIXELS(to, count) && PIXELS(from, count) && PIXELS(shape, count))
+	writes(bytes(to, sizeof(uint32_t) * count))
+)
+{
+	for (int x = 0; x < count; x++)
+	COUNTS(x, count, whole(to))
+	{
+		const uint32_t part = shape[x] >> 24;
+		to[x] = fade(to[x], 255 - part) + fade(from[x], part);
+	}
+}
+
+void
+replace_canvas(Canvas *c, const Canvas *other, const Canvas *shape)
+{
+	const Area a = common_area(common_area(c->open, other->all), shape->all);
+	if (no_area(a))
+		return;
+	const int width = a.right - a.left;
+	for (int y = a.top; y < a.bottom; y++)
+	LOOP(writes(y, whole(c->pixels)) keeps(y >= a.top && y <= a.bottom) lessens(a.bottom - y))
+		replace_run(row_at(c, a.left, y, width), row_at(other, a.left, y, width), row_at(shape, a.left, y, width), width);
+}
+
 /* ---- Colors ---- */
 
 Curve to_linear, to_srgb;

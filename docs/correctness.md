@@ -11,16 +11,19 @@ This page tells what you can expect from it, and what that is based on.
   conversion. Proofs cover many of its steps, and tests compare whole conversions
   with [a definition of right results](#a-correct-result).
 - **A damaged image** gives an error, or a picture that can be wrong. Our C code
-  stays within its memory, and its loops end. That is
-  [proven](#memory-safety), if we can trust the things below. A file can still
-  take longer than a Worker allows.
+  should never read or write outside of its memory, and its loops should end.
+  [Proofs](#memory-safety) show that for nearly all of the code, and [random
+  tests](#random-tests) search for mistakes in all of it. A file can still take
+  longer than a Worker allows.
+- **The proofs are about commit 740dc5b1a** from December 29, 2026. The code that changed
+  after it is [only tested](#which-code-the-proofs-are-about).
 - **AVIF and HEIC** are different. Libraries of other projects read both and write
   AVIF. For them, there are only tests.
 
-| Question | Proven | Only tested |
+| Question | Proven for that commit | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 515 of the 835 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
-| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends | The compiled module, and that no earlier picture shows up |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 515 of the 836 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, except for a few small functions | The compiled module, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
 | [Are our files right?](#files-that-we-write) | In PNG and lossless WebP files, most codes are put together without changing each other | The structure of JPEG, PNG and WebP files, and whether results show their source |
@@ -39,6 +42,29 @@ This page tells what you can expect from it, and what that is based on.
   see](proofs.md#what-only-people-can-check) that two speak of the same thing.
 
 If you only want to know whether to use the package, you can stop here.
+
+## Which code the proofs are about
+
+Proofs take hours, and each change of a function can need new ones. So releases
+don't wait for them: they need all tests, and somebody starts the proofs by hand.
+
+**On December 29, 2026, all proofs ran for commit 740dc5b1a:**
+
+| Proofs about | Tool | Result |
+| --- | --- | --- |
+| Memory, and loops that end | CBMC | All 3,960 passed |
+| Formats, sizes and our definitions | Lean | All 647 parts passed, without gaps |
+| Functions with SIMD | z3 | 2,693 of 2,720 cases passed |
+
+The other 27 cases had formulas or steps that didn't fit the newer code. They passed soon
+after it, with better ones. The code didn't change for that.
+
+**Some code changed after this commit, and nobody has proven it again.** It leaves out
+needless color profiles, chooses the steps for photos in lossy WebP files, keeps the colors of
+JPEG files, copies equal rows when a picture gets smaller, mixes shapes in SVG files, and
+reads two old kinds of TIFF files. [A list](proofs.md#changed-since-the-proofs) names the
+functions. Where this page says "proven", it doesn't mean these. They are only tested,
+and so is whether the others still keep what they promise to them.
 
 ## A correct result
 
@@ -71,14 +97,15 @@ rules](../native/proofs/Spec/Results.lean) count:
   the average may be off by 3 of 255 levels, and at Q90 by 2. **A single pixel can be
   off by much more, and thin colored stripes can become a single color.** The
   definition doesn't ask how a file was made. This is version 3.1, from December 2026.
-  We test our files with it, and have no proof that all of them keep it. The test below
-  judged 807 results on December 29, 2026, and refused two: WebP files made from small random
-  JPEG photos. It gave the same counts with `effort: "small"`.
-- **Public pictures:** on the same day, we judged 6,608 files that commit eb23ae72c made from
+  We test our files with it, and have no proof that all of them keep it. Before
+  this release, we judged 5,328 random results. 26 were refused, nearly all of them lossy WebP
+  files from photos of 1 to 60 pixels, most of them after memory had run out. Of 24,329 random
+  photos as lossy WebP, 12 were refused.
+- **Public pictures:** on December 29, 2026, we judged 6,608 files that commit eb23ae72c made from
   885 public pictures: WebP and JPEG, up to 360 and 1000 pixels wide, at Q80 and Q90. One was
   refused, a WebP photo at Q90 that lost 2 % more detail than allowed in one block. 944 of these
   files come from SVG files. We compared them with our own drawing, so for them, this only checks
-  what the compression loses.
+  what the compression loses. After that commit, photos as lossy WebP got coarser steps.
 - **If the source is a JPEG or lossy WebP file,** it stores brightness and colors in planes,
   and not pixels. An opaque still picture may follow [these
   planes](../native/proofs/Spec/LossPlanes.lean) instead of the pixels, also if the picture
@@ -89,7 +116,8 @@ rules](../native/proofs/Spec/Results.lean) count:
 - **With `effort: "balanced"` or `"small"`,** a file should keep the limits of its own
   quality. **`"fast"` promises no limits for lossy files.** All public photos,
   large photos and screenshots that we checked kept the limits of quality 70 (from
-  quality 70 on). Small patterns with strong colors in a JPEG file can lose much more.
+  quality 70 on). That was before photos as lossy WebP got coarser steps. Small patterns with
+  strong colors in a JPEG file can lose much more.
 - **`colors: "simple"` for JPEG from quality 90 on** keeps the limits of quality 66.
   Public pictures even kept those of their own quality. We counted this, and haven't
   proven it.
@@ -141,8 +169,8 @@ step](proofs.md#gif). For all other formats, it is tested.
 | PNG, one picture | The size, the orientation, and each pixel ([`statement`](../native/proofs/Spec/PngRunsProof.lean)), if the table for a gamma is right. Each color is the nearest of 256 levels to what the definition gives. This is about [every order of steps](proofs.md#png) that the reader can take | The table for a gamma. Only people can see that Lean and the proofs of the code mean the same steps |
 | PNG, animations | The number of frames and the place of each one ([`counted`](../native/proofs/Spec/ApngCounted.lean)) | How the frames come together |
 | Deflate data in PNG and TIFF files | The bytes of one stream, below 2 GiB, if the caller keeps [two rules](proofs.md#deflate-data) about the data and the bytes before ([`statement`](../native/proofs/Spec/DeflatePlaces.lean)). The PNG reader does | That the TIFF reader does, too |
-| JPEG, baseline | Each code ([`codes`](../native/proofs/Spec/JpegPlaces.lean)). If a block starts at the right bit, with the right tables and the right mean before it, then it ends at the right bit, and its waves have the right values ([`squares`](../native/proofs/Spec/JpegPlaces.lean)). Each wave gets to its place ([`places_right`](../native/proofs/Spec/JpegWaves.lean)), and the mean of a block is added to the last one of its component. The bytes of a scan ([`says_right`](../native/proofs/Spec/JpegScanSame.lean)). Large scans are read at four places at once. The tables for that say the same as the codes, and a loop that starts at the right bit with the right tables stays at the same bit and wave as the definition | That each restart marker sets the means back to 0, the choice of the tables, and the order of the blocks. For the four places at once, also that each part of a scan gets its tables, and that each value gets to its place |
-| JPEG, all others | | Everything, such as progressive files |
+| JPEG, baseline | Each code ([`codes`](../native/proofs/Spec/JpegPlaces.lean)). If a block starts at the right bit, with the right tables and the right mean before it, then it ends at the right bit, and its waves have the right values ([`squares`](../native/proofs/Spec/JpegPlaces.lean)). Each wave gets to its place ([`places_right`](../native/proofs/Spec/JpegWaves.lean)), and the mean of a block is added to the last one of its component. The bytes of a scan ([`says_right`](../native/proofs/Spec/JpegScanSame.lean)). Large scans are read at four places at once. The tables for that say the same as the codes, and a loop that starts at the right bit with the right tables stays at the same bit and wave as the definition | That the codes and steps in memory are those of the file, that each restart marker sets the means back to 0, the choice of the tables, and the order of the blocks. For the four places at once, also that each part of a scan gets its tables, and that each value gets to its place |
+| JPEG, all others | In a progressive file, one look-up gives the same as its codes, one after the other | Everything else, such as how the scans come together |
 | Lossy WebP, one picture | The header and the modes ([`headers_and_modes`](../native/proofs/Spec/Vp8HeadersAndModes.lean)), the numbers behind them ([`levelRows_right`](../native/proofs/Spec/Vp8LevelRows.lean)), and the samples of brightness and color, if a [list of conditions](proofs.md#lossy-webp) is true ([`rows_right`](../native/proofs/Spec/Vp8DrawnFrom.lean)). Each condition has a proof about our code | Whole pictures. Only people can see that Lean and the proofs of the code mean the same by these [conditions](proofs.md#lossy-webp) |
 | Lossless WebP | The lengths of all codes ([`follows`](../native/proofs/Spec/Vp8lSame.lean)), and the tables that are made of them. Each code is read with the tables of the right tile, and each look-up finds the codewords that the file has there. A copy of earlier pixels has the colors that its distance leads to. All pixels of the small pictures that say how to read the large one ([`told_picture`](../native/proofs/Spec/Vp8lReads.lean)), and of large ones where only green changes and there is no color cache. That a picture is opaque, if its codes and the color cache can't give any other pixel ([`readImageStream_opaque`](../native/proofs/Spec/Vp8lOpaque.lean)) | That the other loops for large pictures write what these codewords say, each pixel to its place |
 | WebP, everything around the pictures | For an animation, the size of the canvas, the number of frames, and the place of each one ([`counted`](../native/proofs/Spec/WebpCounted.lean)) | Alpha, times, and how the frames of an animation come together |
@@ -151,7 +179,7 @@ step](proofs.md#gif). For all other formats, it is tested.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 515 of these 835
+and another order of steps than the specification. For 515 of these 836
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.
@@ -173,7 +201,7 @@ file on each computer. That isn't proven.
 
 The model checker [CBMC](https://github.com/diffblue/cbmc) looks at the C code of
 the common module. That is the one for all formats but AVIF and HEIC. Whatever a
-file contains, it proves that
+file contains, it has proven for [commit 740dc5b1a](#which-code-the-proofs-are-about) that
 
 - each read and write stays within its data, and only living memory is used,
 - no signed integer overflows, and nothing is divided by zero,
@@ -199,7 +227,8 @@ These things are not covered:
 Tests also run the whole common module with sanitizers, which stop at wrong
 accesses, on valid and damaged files. [One
 test](../test/leftovers.test.mjs) checks that damaged files give the same bytes,
-whatever was converted before.
+whatever was converted before. [Random tests](#random-tests) do both with many more files,
+and with the code of this release.
 
 ## Memory
 
@@ -251,7 +280,8 @@ These things are not covered:
 
 ## Time
 
-It is proven that each loop ends. No CPU time is guaranteed, and it isn't proven that
+It is proven that each loop ends, for the code [that the proofs are
+about](#which-code-the-proofs-are-about). No CPU time is guaranteed, and it isn't proven that
 the work grows in proportion to the size. [A test](../native/test/passes.mjs) checks that for
 random files of all kinds, and for about 30 kinds of files that were made to be
 slow: it counts the rounds of each loop, and compares them with [a
@@ -339,6 +369,7 @@ This is only tested:
 - That all other matches stand for the right bytes, and that this list is the whole
   picture.
 - That the other writers leave out no code and have the right one for each value.
+- That lossless WebP files with fewer colors keep their limits.
 - That a file has all the right parts in front of its pixels and behind them.
 
 For that, [a test](../native/test/readers/results.mjs) converts random pictures, and
@@ -347,16 +378,52 @@ rules](../native/proofs/Spec/Strict.lean). For example, the data of a lossless W
 picture has to end in the byte with its last pixel. Another test compares results with
 their sources, by [the rules above](#a-correct-result).
 
+## Random tests
+
+These tests make pictures, files and options from random numbers, and check a sentence that has
+to be true for each of them. Nobody has to think of the case that goes wrong. On December 29,
+2026, we searched with many machines at once. Most of these searches ran before the last changes
+of the code, and shorter ones after them.
+
+| Question | How it was checked | How much |
+| --- | --- | --- |
+| Do we read a file as others do? | Files in real sizes, mostly from sharp, FFmpeg and libjpeg, compared with what these programs read | 125,000 files |
+| Do our sentences hold? | [Properties](../test/properties/properties.mjs), such as "a turned photo has the same pixels" | 10.9 million examples |
+| Are our own files right? | sharp reads each result again, and [our rules](#a-correct-result) judge what it lost | 72,925 results |
+| Does the C code stay in its memory? | The whole module with sanitizers, for valid and damaged files. In some of them, requests for memory fail | 1.7 million files |
+| Does anything of an earlier picture stay? | The same file in a used and in a new instance, also with other bytes in unused memory | 1.4 million files |
+| Do the functions with SIMD compute their formulas? | The compiled code, with random numbers on each way through it | 1.4 million results |
+
+**They found five mistakes that a user could meet, and all are repaired.** Large interlaced PNG
+files could get colors of the wrong row. Damaged fax data in TIFF files could give other rows after
+another picture. In SVG files, shapes in some frames weren't mixed with what is behind them, and
+others were mixed that shouldn't be. And some old TIFF files with JPEG data were refused.
+[The changelog](../CHANGELOG.md) names those that version 0.3.0 had.
+
+**What they still find:** 129 of the 72,925 results are beyond our limits for losses. All are small
+made pictures with very strong colors. For 124 of them, the reason is that our readers and our
+definition handle such colors or odd sides in slightly different ways, and both follow the
+specification.
+
+**What they can't show:** that there are no more mistakes. We also planted mistakes to see what
+the tests notice. In one try, a minute of searching for each found 397 of 544. Most of the others need
+damaged files, very large ones, or show only in the memory. AVIF, HEIC and very large files were
+tested much less.
+
+To search yourself, run `node test/properties/run.mjs --seconds 1800 --seed 7`. [This
+page](../test/properties/README.md) describes all of these tests.
+
 ## Tests
 
 | Command | What it checks |
 | --- | --- |
-| `npm test` | The package: its API, unusual valid files, files of the largest sizes, and memory |
+| `npm test` | The package: its API, unusual valid files, files of the largest sizes, memory, and about 16,000 random examples |
 | `npm run test:formats` | Random files of all formats, against ffmpeg, libvips and the definitions. Most comparisons are exact. Some allow a small difference, and a few files are left out because other programs disagree about them |
-| `npm run test:native` | The C code, against other libraries and exact models, with sanitizers. The proofs with z3 and CBMC, and those about sizes and memory |
+| `npm run test:native` | The C code, against other libraries and exact models, with sanitizers. The functions with SIMD, against their formulas for random numbers |
+| `npm run test:proofs` | The proofs with z3 and CBMC, and those about sizes and memory. It takes hours |
 | `lake build`, in `native/proofs` | All proofs in Lean |
 | `npm run test:planted` | Whether the proofs refuse more than 200 mistakes that we put into the code |
 
-On the main branch and before a release, CI runs all of them, and repeats every
-proof. For pull requests, it takes over the results of proofs where nothing has
-changed, and leaves out the last command.
+CI runs the first three for each pull request, on the main branch and before a release. The
+others are in [a workflow of their own](../.github/workflows/proofs.yml), which somebody
+starts by hand.

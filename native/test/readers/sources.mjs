@@ -29,6 +29,9 @@ export function chance(seed) {
     };
 }
 
+// The numbers for a test that usually begins with this seed. SEED=2, 3, ... in the environment gives other files, for longer searches.
+export const chanceFor = usual => chance(usual + Math.imul((process.env.SEED ?? 1) - 1, 2654435761) >>> 0);
+
 // The own numbers of a member of a list. Those from `chance` would start almost the same for seeds that are close.
 export const ownChance = (seed, i) => chance(createHash("sha256").update(`${seed} ${i}`).digest().readUInt32LE());
 

@@ -9,6 +9,9 @@
 #   prove.sh tools     only what checks our tools
 #   prove.sh slices    only the test of what repeats a proof
 #   prove.sh twins     only the assembly
+#   prove.sh random [NAME...]  no proofs: compare the functions with their
+#                      formulas for random numbers, others for each SEED. This
+#                      is what every change needs, and it takes some minutes.
 #   prove.sh NAME...   only these functions of formulas.mjs
 #
 # If something fails, the rest goes on. The end lists all that has failed, and
@@ -127,6 +130,15 @@ proofs() { # NAME...
     return "$failed"
 }
 
+random() { # [NAME...]
+    local failed=0
+    rm -f "$tmp/proofs/runs.json"
+    compile_for proofs "$@"
+    node test/prove-all.mjs --sample "$tmp/proofs" "$@" || failed=1
+    node test/replay.mjs "$tmp/proofs"
+    return "$failed"
+}
+
 # These would be lost above everything else.
 refusals() {
     local file
@@ -138,6 +150,10 @@ refusals() {
 if [[ $# != 0 ]]; then
     if [[ $1 =~ ^(ways|tools|slices|twins)$ ]]; then
         "$1"
+        exit
+    fi
+    if [[ $1 == random ]]; then
+        random "${@:2}"
         exit
     fi
     compile_for proofs "$@"

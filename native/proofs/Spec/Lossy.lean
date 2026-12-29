@@ -122,14 +122,20 @@ def placeOf (quality : Nat) : Nat :=
     mean are easy to see, because they make edges between squares. So means have much finer steps
     than in libwebp: those of 15 places before, the most that the format allows, and 8 places for
     the averages of a whole macroblock. This pays for waves with steps that are up to two places
-    coarser, except for the best qualities. -/
-def stepsOf (quality : Nat) : Steps :=
+    coarser, except for the best qualities.
+
+    A still photo that comes from a JPEG or a lossy WebP file has errors already. If its planes are kept until here, its waves have
+    steps up to two places coarser again. Its means are still finer than its waves, but hardly below 7 levels. -/
+def stepsOf (quality : Nat) (photo : Bool := false) : Steps :=
   let place := placeOf quality
   let place := min 127 (place + min 2 ((place - 5) / 4))
+  let place := if photo then min 127 (place + min 2 (place / 10)) else place
+  let finer := if photo then max 8 (min 15 (place - 3)) else 15
+  let second := (finer + 1) / 2
   let waves := waveSteps[place]!
-  { mean := meanSteps[place - 15]!, waves
-    secondMean := 2 * meanSteps[place - 8]!, secondWaves := max 8 (waveSteps[place - 8]! * 155 / 100)
-    colorMean := meanSteps[min 117 (place - 15)]!, colorWaves := waves }
+  { mean := meanSteps[place - finer]!, waves
+    secondMean := 2 * meanSteps[place - second]!, secondWaves := max 8 (waveSteps[place - second]! * 155 / 100)
+    colorMean := meanSteps[min 117 (place - finer)]!, colorWaves := waves }
 
 -- No step for a mean is coarser than libwebp's, and no wave has one that is more than a tenth and a unit coarser.
 #guard (List.range 100).all fun quality =>
@@ -137,10 +143,18 @@ def stepsOf (quality : Nat) : Steps :=
   ours.mean ≤ meanSteps[place]! && ours.secondMean ≤ 2 * meanSteps[place]! && ours.colorMean ≤ meanSteps[place - 2]! &&
   ours.secondWaves ≤ max 8 (waveSteps[place]! * 155 / 100) && 10 * ours.waves ≤ 11 * waveSteps[place]! + 10
 
+-- For photos, no step is finer than for other pictures, no wave has one that is more than 2 units or 7 % coarser, and up to Q90, means have at
+-- least 7 levels. At Q80, only the place is another one.
+#guard (List.range 100).all fun quality =>
+  let (photo, other) := (stepsOf quality true, stepsOf quality)
+  other.mean ≤ photo.mean && other.secondMean ≤ photo.secondMean && other.waves ≤ photo.waves && photo.waves ≤ other.waves + max 2 (other.waves * 7 / 100) &&
+  (90 < quality || 7 ≤ photo.mean)
+#guard [stepsOf 80, stepsOf 80 true, stepsOf 90, stepsOf 90 true].map (fun s => (s.waves, s.mean, s.secondMean)) = [(25, 10, 32), (27, 11, 34), (14, 4, 12), (15, 7, 20)]
+
 /-- The strength of the filter that smoothes the edges of all squares after
     decoding (RFC 6386, 15): about 0.8 · waves / 4. Fine steps for means leave weaker edges. -/
-def filterOf (quality : Nat) : Nat :=
-  let level := (stepsOf quality).waves / 4 * 200 / 256
+def filterOf (quality : Nat) (photo : Bool := false) : Nat :=
+  let level := (stepsOf quality photo).waves / 4 * 200 / 256
   if level < 2 then 0 else min 63 level
 
 /-- Our encoder takes the nearest level, or the smaller one of two if that is hardly further away: up

@@ -2,9 +2,9 @@
 // it. The numbers of sections are those of the RFC.
 import { readFileSync } from "node:fs";
 import { riff as chunk } from "../../../../test/inputs.mjs";
-import { chance, many, parts } from "../sources.mjs";
+import { chanceFor, many, parts } from "../sources.mjs";
 
-export const random = chance(6386);
+export const random = chanceFor(6386);
 const { some, one, between, often } = random;
 
 /* ---- Tables, from our encoder ---- */

@@ -64,6 +64,9 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 		big32(p + 36) != 0x61637370 || /* "acsp" */ big32(p) != n || (p[8] > 3 && n & 3) ||
 		big32(p + 128) > (n - 132) / 12 || img->profile.size)
 		return 0;
+	/* Everybody shows a picture without a profile like this. */
+	if (profile_is_srgb(p, n))
+		return 0;
 	uint8_t *const copy = malloc(planned(n, PLAN_PROFILE));
 	if (!copy)
 		return 413;
@@ -132,8 +135,10 @@ PROMISE(
 	(void) w, (void) h;
 }
 
+/* Whether a JPEG file gets one color for 2 × 2 pixels */
+#define HALVED(img, config) ((img)->shares || !WANTS_FINE((config)->quality, (config)->colors))
 /* In promises: the planes for a JPEG file with these settings */
-#define PLANES_FIT(img, config) ((img)->planes == NULL || !(img)->whole_colors == !WANTS_FINE((config)->quality, (config)->colors))
+#define PLANES_FIT(img, config) ((img)->planes == NULL || !(img)->whole_colors == HALVED(img, config))
 static int
 write_jpeg(const Image *img, const Settings *config, Output *out)
 PROMISE(
@@ -146,7 +151,7 @@ PROMISE(
 	const int w = img->width, h = img->height;
 	const JpegSettings settings = {
 		.width = w, .height = h, .quality = config->quality,
-		.halved = !WANTS_FINE(config->quality, config->colors), .effort = config->effort,
+		.halved = HALVED(img, config), .effort = config->effort,
 		.progressive = img->target == JPEG_OUT, .careful = img->careful,
 		.profile = img->profile.bytes, .profile_size = img->profile.size,
 	};
@@ -725,8 +730,8 @@ PROMISE(
 	needs(UPRIGHT(img) && !img->mixed)
 	needs(img->profile.bytes == NULL && img->profile.size == 0 && (img->target != WEBP_OUT || !img->whole_colors))
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
-	writes(STILL_CHANGES(img), img->frames, img->animated, img->mixed, img->whole_colors, img->only_pixels, *out, whole(shrink_palette), heap)
-	gives(img->whole_colors == before(img->whole_colors))
+	writes(STILL_CHANGES(img), img->frames, img->animated, img->mixed, img->whole_colors, img->may_share, img->shares, img->only_pixels, *out, whole(shrink_palette), heap)
+	gives(img->whole_colors == before(img->whole_colors) || (img->shares && !img->whole_colors))
 	gives(ANY_BLOCK(img->scratch))
 	gives(ANY_FILTER(img->filter))
 	gives(returned || img->animated ? ANY_BLOCK(img->planes) : img->planes == NULL || PLANES(img))
@@ -739,6 +744,7 @@ PROMISE(
 	if (len >= 6 && (!memcmp(data, "GIF89a", 6) || !memcmp(data, "GIF87a", 6)))
 		return convert_gif(img, config, out);
 	const int tiff = len >= 4 && ((data[0] == 'I' && data[1] == 'I') || (data[0] == 'M' && data[1] == 'M'));
+	img->may_share = config->colors == COLORS_AUTO;
 	const int status = tiff ? decode_tiff(img) : decode_still(img);
 	/* This is rare: 2 to 8 of 120 photos. So all others don't have to pay for pixels. */
 	if (!status && config->colors == COLORS_FINE && img->mixed && img->planes && !img->careful && has_strong_colors(img)) {

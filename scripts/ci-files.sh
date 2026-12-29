@@ -9,7 +9,8 @@ trap 'rm -rf -- "$KEEP"' EXIT
 case $1 in
     codecs) bash scripts/one-cpu.sh bash scripts/test-native.sh codecs ;;
     1|2|3)
-        (cd native/proofs && lake build)
+        # Only the programs. Nothing here waits for a theorem that they don't need.
+        (cd native/proofs && lake build show judge)
         # Those that native/test/definitions.mjs compares with the formulas for z3
         (cd native/proofs && lake exe terms) | cmp - native/test/definitions.txt
         npm run test:formats -- --shard "$1/3" ;;

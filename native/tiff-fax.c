@@ -95,7 +95,8 @@ tiff_fax_new(enum FaxKind kind, int w)
 	z->w = w;
 	/* One more place than pixels, and the width behind them */
 	z->places = calloc(planned_each(FAX_PLACES(w), sizeof(int), PLAN_FAX_PLACES(w)));
-	z->codes = malloc(planned_constant(sizeof(FaxCodes), PLAN_FAX_CODES));
+	/* put_codes() leaves the zeros where there is no code. */
+	z->codes = calloc(1, planned_constant(sizeof(FaxCodes), PLAN_FAX_CODES));
 	if (!z->places || !z->codes) {
 		free(z->places);
 		free(z->codes);

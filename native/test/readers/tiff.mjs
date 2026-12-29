@@ -3,10 +3,10 @@
 // of libvips and ffmpeg, and go through the whole package.
 import sharp from "sharp";
 import { bySharp, check, compare, each, encoded, ffmpeg, ffmpegPlanes, finish, fromPlanes, lights, ours } from "./programs.mjs";
-import { chance, many, pixels } from "./sources.mjs";
+import { chanceFor, many, pixels } from "./sources.mjs";
 import { closeLevels, extra, fadedPalette, fax, layout, lightness, oldLossless, opacity, palette, predicted, privateTags, ranges, ycc, yccPlanes } from "./writers/tiff.mjs";
 
-const random = chance(59), { some, one, often, between, noise } = random;
+const random = chanceFor(59), { some, one, often, between, noise } = random;
 
 const programs = {
     libtiff: async files => (await bySharp(files, { animated: false })).map(found => found && { ...found, pixels: found.screens[0] }),

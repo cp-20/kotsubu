@@ -394,6 +394,8 @@ take_picture(Image *img, const Image *from)
 	img->again = from->again;
 	img->resized = from->resized;
 	img->mixed = from->mixed;
+	img->whole_colors = from->whole_colors;
+	img->shares = from->shares;
 	img->width = from->width;
 	img->height = from->height;
 	img->pad_x = from->pad_x;
@@ -414,7 +416,7 @@ read_as_file(Image *img, uint8_t *file, size_t size)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && size <= 1 << 30 && object(file, size))
 	needs(PROFILE(img->profile))
-	writes(STILL_CHANGES(img), img->mixed, heap)
+	writes(STILL_CHANGES(img), img->mixed, img->whole_colors, img->shares, heap)
 	gives(returned != 415 || RESULT_NOT_READ(img))
 	STILL_READ(img)
 	gives(missing(img->scratch))
@@ -773,8 +775,13 @@ PROMISE(
 	int interval = h.interval;
 	if (!interval && t->restart.count)
 		interval = tiff_integer(t, t->restart, 0) & 65535;
-	if (!interval && t->part_h < t->h)
-		interval = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
+	if (t->part_h < t->h) {
+		/* If all strips are shorter than the interval, there are only the
+		 * markers between them. */
+		const int units = (t->w + h.unit_w - 1) / h.unit_w * (t->part_h / h.unit_h);
+		if (!interval || (units > 0 && interval > units))
+			interval = units;
+	}
 	if (interval)
 		put_restart_interval(w, interval);
 	write_bytes(w, scan, SCAN_SIZE(t->samples));

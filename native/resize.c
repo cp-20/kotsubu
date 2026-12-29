@@ -1314,8 +1314,8 @@ PROMISE(
 		made = only ? f->total : 0;
 		next_row(f, last, out);
 	}
-	if (r && !same)
-		repeats_keep(r, row);
+	if (r)
+		repeats_keep(r, row, from, all, same);
 	f->fed = all;
 }
 
@@ -1360,7 +1360,7 @@ PROMISE(
 		next_row(f, last, out);
 	}
 	if (r)
-		repeats_keep(r, rows + row_offset(count - 1, count, stride));
+		repeats_keep(r, rows + row_offset(count - 1, count, stride), from, all, 0);
 	f->fed = all;
 }
 

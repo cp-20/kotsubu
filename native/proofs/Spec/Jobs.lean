@@ -211,8 +211,8 @@ def Request.size (r : Request) (source : Movie) : Nat × Nat := fitted source.si
 def carries (source : Kind) (result : Format) (moving : Bool) : Bool :=
   [.jpeg, .png, .webp, .tiff].contains source && result != .avif && !(moving && result = .png)
 
-/-- The color profile that the result keeps -/
+/-- The color profile that the result keeps. One that says the same as sRGB isn't needed. -/
 def Job.profile (job : Job) (source : Movie) : Option File :=
-  if carries source.kind job.format (source.steps.length > 1) then source.profile.filter fitsProfile else none
+  if carries source.kind job.format (source.steps.length > 1) then source.profile.filter (fun p => fitsProfile p && !saysSrgb p) else none
 
 end Kotsubu.Spec

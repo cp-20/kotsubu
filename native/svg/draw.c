@@ -1,5 +1,6 @@
 /* Walk through the elements of a document, and draw them. */
 #include "filter.h"
+#include "../simd.h"
 #include <stdlib.h>
 
 /* ---- Attributes ---- */
@@ -299,6 +300,50 @@ PROMISE(
 	return 1;
 }
 
+/* Whether this word of small letters is anywhere in the text of the document */
+static int
+is_mentioned(const Document *d, const char *word, size_t n)
+PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes())
+{
+	const char *const text = d->text;
+	const size_t length = d->length;
+	const v128_t small = wasm_i8x16_splat(32);
+	size_t i = 0;
+	/* Files can be large, and most of it is numbers. So look for the first
+	 * three letters in 16 places at once. */
+	for (; i + 18 <= length; i += 16)
+	LOOP(writes(i) keeps(i % 16 == 0 && i <= length) lessens(length - i))
+	{
+		v128_t same = wasm_i8x16_splat(-1);
+		for (int k = 0; k < 3; k++)
+			same = wasm_v128_and(same, wasm_i8x16_eq(wasm_v128_or(wasm_v128_load(text + i + k), small), wasm_i8x16_splat(word[k])));
+		for (uint32_t places = wasm_i8x16_bitmask(same); places; places &= places - 1)
+		LOOP(writes(places) keeps(places <= 0xffff) lessens(places))
+		{
+			const size_t at = i + (size_t) __builtin_ctz(places);
+			if (at + n <= length && same_letters(text + at, word, n))
+				return 1;
+		}
+	}
+	for (; i + n <= length; i++)
+	LOOP(writes(i) keeps(i <= length) lessens(length - i))
+		if (same_letters(text + i, word, n))
+			return 1;
+	return 0;
+}
+
+/* Whether something can be mixed with what is behind it. Only style sheets and
+ * style attributes can say that. */
+static int
+has_blends(Scene *s)
+PROMISE(needs(SOURCE(s)) writes(s->blends))
+{
+	static const char name[] = "mix-blend-mode";
+	if (s->blends < 0)
+		s->blends = is_mentioned(s->document, name, sizeof(name) - 1);
+	return s->blends;
+}
+
 static void
 draw_viewport(Scene *s, Target *t, uint32_t number, const Place *place)
 PROMISE(
@@ -347,13 +392,22 @@ draw_inside(Scene *s, Target *t, const Transform *around, const Box *box, uint32
 	Canvas layer, shape = { 0 };
 	Outline edge = { 0 };
 	outline_box(&edge, box->left, box->top, box->right - box->left, box->bottom - box->top, 0, 0);
+	/* This edge only cuts. Unlike a clip path, it doesn't make a group, so
+	 * what is inside can be mixed with what is behind. */
+	const int blends = !t->clip && has_blends(s);
 	if (open_layer(s, &layer, area) && open_layer(s, &shape, area) && !edge.failed) {
 		Target inner = { .canvas = &layer, .clip = t->clip };
+		if (blends)
+			add_canvas(&layer, t->canvas, 255, BLEND_NORMAL);
 		draw_viewport(s, &inner, number, place);
 		const Ink black = { .kind = INK_COLOR, .color = 255u << 24 };
 		paint_shape(s, &shape, &(Shape) { .outline = &edge, .place = *around }, &black);
-		clip_canvas(&layer, &shape);
-		add_canvas(t->canvas, &layer, 255, BLEND_NORMAL);
+		if (blends) {
+			replace_canvas(t->canvas, &layer, &shape);
+		} else {
+			clip_canvas(&layer, &shape);
+			add_canvas(t->canvas, &layer, 255, BLEND_NORMAL);
+		}
 	} else {
 		fail(s, 413);
 	}
@@ -854,14 +908,8 @@ has_contexts(Scene *s)
 PROMISE(needs(SOURCE(s)) writes(s->contexts))
 {
 	static const char name[] = "context-";
-	const Document *d = s->document;
-	const size_t n = sizeof(name) - 1;
-	if (s->contexts < 0) {
-		s->contexts = 0;
-		for (size_t i = 0; i + n <= d->length && !s->contexts; i++)
-		COUNTS(i, d->length, s->contexts)
-			s->contexts = (d->text[i] | 32) == name[0] && same_letters(d->text + i, name, n);
-	}
+	if (s->contexts < 0)
+		s->contexts = is_mentioned(s->document, name, sizeof(name) - 1);
 	return s->contexts;
 }
 
@@ -1082,7 +1130,8 @@ draw_group(Scene *s, Target *t, uint32_t number, const Place *here)
 	const Node *n = node_at(s->document, number);
 	uint32_t clip = node_at(s->document, style->clip)->kind == E_CLIP_PATH ? style->clip : 0;
 	const int filtered = !t->clip && style->filter.length;
-	if (t->canvas && clip && clip_fills(s, clip, here, t->canvas->open))
+	/* A clip path makes a group even if it cuts nothing off. */
+	if (t->canvas && clip && clip_fills(s, clip, here, t->canvas->open) && (t->clip || !has_blends(s)))
 		clip = 0;
 	/* Measure the shapes in the requested coordinates. Turning a box
 	 * around them can make it too large. Only filters need a local box. */

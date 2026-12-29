@@ -4084,6 +4084,14 @@ PROMISE(
 		(is_enough(r->w, c->h, most, img->width, r->most_h, half) && is_enough(r->h, c->v, most, img->height, r->most_v, half)));
 }
 
+/* Whether the file has one color for 2 x 2 pixels, or fewer */
+INLINE int
+shares_colors(const JpegReader *r)
+{
+	return r->components == 3 && !r->deep && r->space == YCC &&
+		2 * r->component[1].h <= r->most_h && 2 * r->component[1].v <= r->most_v && 2 * r->component[2].h <= r->most_h && 2 * r->component[2].v <= r->most_v;
+}
+
 /* Whether a color of the result comes from several ones of the file, if both are planes */
 INLINE int
 mixes_colors(const JpegReader *r, const Image *img)
@@ -4324,6 +4332,10 @@ PROMISE(
 	if (!FACTORS(r) || r->components == 2)
 		return 422;
 	const int size = r->lossless ? 1 : jpeg_scale(r->w, r->h, img->width, img->height);
+	/* More colors than the file has would only take bytes. */
+	img->shares = img->may_share && img->whole_colors && !img->resized && shares_colors(r);
+	if (img->shares)
+		img->whole_colors = 0;
 	/* Does a photo stay one? */
 	const int mixed = mixes_colors(r, img);
 	const int planes = !r->deep && r->space == YCC && !(img->only_pixels && mixed) && (img->target == WEBP_OUT ? !img->lossless : img->target == JPEG_OUT || img->target == BASELINE_OUT);

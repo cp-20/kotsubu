@@ -56,6 +56,9 @@ fi
 if [ "$name" = refusals ]; then
     REFUSE=1 OUT_DIR=build/readers/refusals bash native/compact.sh
 fi
+if [ "$name" = states ]; then
+    bash test/properties/states.sh
+fi
 if [ "$name" = lzw ] || [ "$name" = gif ] || [ "$name" = vp8-levels ]; then
     mkdir -p build/readers
     emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test "native/test/readers/$name.c" \
@@ -80,6 +83,6 @@ fi
 case $name in
     # With its own reader for containers. sharp uses the reader of the demuxer.
     webp | vp8) library libwebp -lwebp -lsharpyuv ;;
-    jpeg) library libjpeg -ljpeg ;;
+    jpeg | sizes) library libjpeg -ljpeg ;;
 esac
 node "native/test/readers/$name.mjs"

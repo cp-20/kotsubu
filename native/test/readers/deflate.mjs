@@ -6,10 +6,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { constants, deflateRawSync } from "node:zlib";
-import { chance, many, parts } from "./sources.mjs";
+import { chanceFor, many, parts } from "./sources.mjs";
 import { Bits, codes, dynamic, expand, fixed, pair, stored } from "./writers/png.mjs";
 
-const { some, one, between, often, noise } = chance(51), build = new URL("../../../build/", import.meta.url).pathname;
+const { some, one, between, often, noise } = chanceFor(51), build = new URL("../../../build/", import.meta.url).pathname;
 const { Z_FIXED, Z_HUFFMAN_ONLY, Z_RLE, Z_DEFAULT_STRATEGY } = constants;
 
 // The lengths of a complete code for `count` symbols: split a codeword until there are enough. Not all symbols get one.

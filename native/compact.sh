@@ -5,7 +5,8 @@
 # native/test/{module,memory}.mjs which stops at wrong accesses and at undefined
 # behavior in our files, and reports all requests for memory. With COUNT=1, it's
 # one for native/test/passes.mjs, which counts the passes through loops. With REFUSE=1,
-# native/test/readers/refusals.mjs can let any request for memory fail.
+# native/test/readers/refusals.mjs can let any request for memory fail, and with both,
+# test/properties/states.mjs.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 build=${BUILD_DIR:-"$here/build"}
@@ -58,6 +59,7 @@ simd=(-msimd128 -mrelaxed-simd)
 names=(-Werror=macro-redefined)
 if [[ ${REFUSE:-} ]]; then
     memory+=("$here/test/refuse.c")
+    names+=(${SANITIZE:+-DRECORDS_TOO})
     names+=(-DRECORD_REQUESTS -D{malloc=refusing_malloc,calloc=refusing_calloc,realloc=refusing_realloc,aligned_alloc=refusing_aligned_alloc,try_malloc=refusing_try_malloc,try_calloc=refusing_try_calloc})
 fi
 # Most of the work for an SVG file is in the others.
@@ -67,7 +69,7 @@ for name in sheet style draw ink filter marker text picture svg; do
     cold+=("$tmp/$name.o")
 done
 emcc "${mode[@]}" "${settings[@]}" -DNDEBUG "${simd[@]}" "${names[@]}" --no-entry \
-    "$here"/{alpha-mask,alpha-reader,apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,deflate-parts,deflate-paths,exif,gif,gif-planes,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,marks,memory,output,planes,png-chunks,png-reader,png-writer,resize,shrink,strips,tiff-fax,tiff-jpeg,tiff-log,tiff-lzw,tiff-pixels,tiff-reader,tiff-rows,tiff-samples,tiff-tags,unseen,vp8l,vp8l-any,vp8l-codes,vp8l-colors,vp8l-picture,vp8l-predict,vp8l-reader,vp8l-symbols,vp8l-writer,webp,webp-animation,webp-choice,webp-file,webp-near,webp-reader,zlib-reader}.c \
+    "$here"/{alpha-mask,alpha-reader,apng,areas,bmp,checksums,codecs,deflate,deflate-blocks,deflate-parts,deflate-paths,exif,gif,gif-planes,gif-reader,jpeg-data,jpeg-reader,jpeg-wide,jpeg-writer,lanczos,marks,memory,output,planes,png-chunks,png-reader,png-writer,profile,resize,shrink,strips,tiff-fax,tiff-jpeg,tiff-log,tiff-lzw,tiff-pixels,tiff-reader,tiff-rows,tiff-samples,tiff-tags,unseen,vp8l,vp8l-any,vp8l-codes,vp8l-colors,vp8l-picture,vp8l-predict,vp8l-reader,vp8l-symbols,vp8l-writer,webp,webp-animation,webp-choice,webp-file,webp-near,webp-reader,zlib-reader}.c \
     "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/codec.c "${memory[@]}" \
     -Wl,--wrap=emscripten_resize_heap \
     -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign "${output[@]}"

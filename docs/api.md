@@ -80,8 +80,8 @@ returns the original or a vector.
 | Exact pixels | `lossless: true` for WebP | Bytes: photos are 4 to 5 times as large |
 
 The percentages are sums for public pictures of each kind, with a width of 360 or 1000 pixels at
-Q80 and Q90. A single file can differ: with `effort: "small"`, a lossy one can also grow, by
-17 % in the worst case that we saw, when it looks better.
+Q80 and Q90. A single file can differ. With `effort: "small"`, a lossy one can also grow, because it
+keeps more of the picture. The worst of our random pictures, a smooth one, got 76 % larger.
 
 [Formats](#formats) says what each option does in detail. All formats accept `effort` and
 `colors`, also where they change nothing.
@@ -227,6 +227,10 @@ To write JPEG files even faster from Q90 on, also set `colors: "simple"`. At Q90
 360 to 1000 pixels, photos then take 15 to 30 % less time and about 10 % fewer bytes, but lose
 fine details of the colors. Screenshots and drawings get as much smaller, but hardly take less time.
 
+Most JPEG photos have one color for 2 × 2 pixels. If such a file becomes a JPEG file of the same
+size, it keeps that at every quality, unless you set `colors: "fine"`. More colors would only take
+bytes, because the source doesn't have them.
+
 With `"jpeg"`, a picture without any color becomes a grayscale JPEG file if that is
 shorter. It shows exactly the same, but some programs treat such files in another way:
 Pillow opens them in mode `L` instead of `RGB`, and getRGB() of Java's ImageIO returns
@@ -239,11 +243,12 @@ write the pixels:
 - With `"fast"`, drawings, icons and photos take about 15 % less time, and screenshots 7 to 10 %.
   Files are usually 2 to 4 % larger, and up to 25 % if noise repeats itself. Like in all formats,
   smaller pictures are made with a shorter filter, so they have slightly different pixels.
-- With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No PNG file gets larger than
-  with `"balanced"`. For still pictures, this only changes those with up to 256 colors that aren't tiny.
+- With `"small"`, drawings are 2 to 4 % smaller, and take 40 to 70 % more time. No still picture gets a larger
+  file than with `"balanced"`. Only those with up to 256 colors that aren't tiny change.
 - In animations, `"fast"` takes 8 to 13 % less time, and files are 1 to 4 % larger. With `"small"`, each
   frame gets as much time as a still picture: screen recordings are 1 to 9 % smaller, and take 35 to 100 %
-  more time. Small animations like stickers take 2 to 3 times as long, and some 6 times.
+  more time. Small animations like stickers take 2 to 3 times as long, and some 6 times. A few files get
+  larger, by 0.2 % at most in our tests.
 
 **WebP** can store a picture without losses, or with losses, which is usually smaller for photos.
 `lossless` decides:
@@ -286,7 +291,7 @@ and the file larger. `colors` decides that, and how a GIF animation becomes WebP
 
 | Value | JPEG | GIF animations as WebP |
 | --- | --- | --- |
-| `"auto"` | The color of each pixel from Q90 on | Below Q90 the fast way, up to Q94 only if the first frames are small with it. Files with few colors take the other one |
+| `"auto"` | The color of each pixel from Q90 on, unless the source is a JPEG file with one color for 2 × 2 pixels and keeps its size | Below Q90 the fast way, up to Q94 only if the first frames are small with it. Files with few colors take the other one |
 | `"simple"` | One color for 2 × 2 pixels, at every quality | Nearly always the fast way, if the animation also gets smaller |
 | `"fine"` | The color of each pixel, at every quality | Keeps thin colored lines better, such as a red frame around a button |
 
@@ -320,6 +325,13 @@ attached to WebP, JPEG and PNG results, except in APNG. A profile with a broken 
 is left out. Kotsubu never applies a profile to the pixels. It ignores those of other
 formats.
 
+A profile that says the same as sRGB is left out, too, because browsers show pictures without
+one as sRGB. The profile of most cameras and programs takes 0.5 to 25 KB, often more than a
+tenth of a small photo. Only its primary colors and curves count, not its name: for all colors,
+no channel may differ by more than 1 of 255 levels from sRGB. Display P3, Adobe RGB, and also a
+profile with sRGB in its name and a gamma of 2.2 stay as they are. So does every profile
+with tables of colors or with a tag that Kotsubu doesn't know.
+
 Floating-point numbers in a TIFF file go from 0 for black to 1 for white, and count as sRGB
 like all other samples. Some programs, such as sharp, take RGB without a profile as linear
 light instead, which looks brighter.
@@ -334,7 +346,8 @@ These kinds of files are not supported, among others:
 - GIF without an image.
 - TIFF with signed numbers, with integers of 12, 14, 24 or 32 bits, with
   floating-point numbers of 24 or 64 bits, or with ZSTD, LZMA, LERC or JBIG
-  compression.
+  compression. Also a few files with JPEG data of the old kind, if the distance of its restart
+  markers doesn't fit the tiles or strips.
 - BMP from OS/2 2.x, from Windows CE with 2 bits per pixel, or with RLE24, JPEG
   or PNG data.
 - HEIF with other codecs than HEVC and AV1.
