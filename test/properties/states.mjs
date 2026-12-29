@@ -292,8 +292,10 @@ if (!isMainThread) {
     const { shared, name } = workerData, now = new Float64Array(shared), used = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1e6; };
     let last = 0, before = 0;
     setInterval(() => {
-        if (now[1] !== last) last = now[1], before = used();
-        if (!now[1] || Date.now() - now[1] < 1000 * PATIENCE) return;
+        // Only once: the example can end between two reads, and then it seems to have begun in 1970.
+        const start = now[1];
+        if (start !== last) last = start, before = used();
+        if (!start || Date.now() - start < 1000 * PATIENCE) return;
         writeSync(1, `${name} example ${now[0]}: no end after ${PATIENCE} s, with ${(used() - before).toFixed(1)} s of CPU time\n`);
         process.kill(process.pid, "SIGKILL");
     }, 1000);
