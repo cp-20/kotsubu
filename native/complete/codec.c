@@ -394,6 +394,7 @@ PROMISE(
 	needs(marks == NULL ? s->shrink == NULL : CANVAS_MARKS(marks, s->w, s->h))
 	writes(whole(bgra), SEQUENCE_CHANGES(s))
 	gives(SEQUENCE_STATE(s))
+	gives(returned || s->index == before(s->index) + 1)
 )
 {
 	Image *img = &s->img;
@@ -535,37 +536,63 @@ PROMISE(
 	return s->shrink || img->filter ? 0 : 413;
 }
 
-/* Draw all frames, and append them to the movie. Proof: separate */
+/* Draw frames, and append them to the movie: up to the end, or up to one with pixels that shrink_update() doesn't know. That one is only drawn, and
+ * `duration` and `part` are about it. Proof: separate */
 static int
-add_animation(Sequence *s, Animation *a)
+add_frames(Sequence *s, Animation *a, int *duration, Rect *part)
 PROMISE(
-	needs(ANIMATION(a) && object(s, sizeof(Sequence)) && s->w == a->w && s->h == a->h)
+	needs(ANIMATION(a) && a->marks && object(s, sizeof(Sequence)) && s->w == a->w && s->h == a->h)
+	needs(object(duration, sizeof(int)) && object(part, sizeof(Rect)))
 	SEQUENCE(needs, s, 1)
-	writes(SEQUENCE_CHANGES(s); ANIMATION_CHANGES(a))
-	gives(ANIMATION_STATE(a))
+	writes(*duration, *part, SEQUENCE_CHANGES(s); ANIMATION_CHANGES(a))
+	gives(ANIMATION_STATE(a) && SEQUENCE_STATE(s))
+	gives(returned || s->index == s->img.frames || (s->shrink && IN_CANVAS(*part, s->w, s->h)))
 )
 {
 	int status = 0;
 	exchanged(a->w, a->h);
+	while (!status && s->index < s->img.frames)
+	LOOP(
+		writes(status, *duration, *part, SEQUENCE_CHANGES(s); ANIMATION_CHANGES(a))
+		keeps(ANIMATION_STATE(a) && SEQUENCE_STATE(s))
+		lessens(status ? 0 : s->img.frames - s->index + 1)
+	)
+	{
+		/* The old rectangle can be cleared or restored before the new one is drawn. */
+		const Rect old = a->gone ? a->last : (Rect) { 0 };
+		status = animation_next(a, duration);
+		*part = rect_join(old, a->last);
+		if (!status && s->shrink && a->faint)
+			return 0;
+		if (!status)
+			status = sequence_add(s, (uint8_t *) a->canvas, *duration, *part, a->marks, a->webp.lossy ? a->last : (Rect) { 0 });
+	}
+	return status;
+}
+
+/* Draw all frames, and append them to the movie. This has no promise: the filter can be another one afterwards, and only a proof that sees this code
+ * knows which one. */
+static int
+add_animation(Sequence *s, Animation *a)
+{
+	int status = 0, duration;
+	Rect part;
+	exchanged(a->w, a->h);
+	exchanged(a->h, MARK_WORDS(a->w));
 	a->marks = calloc(planned_each(product(a->h, MARK_WORDS(a->w)) + 1, 2, PLAN_GIF_MARKS(a->w, a->h)));
 	if (!a->marks)
 		return 413;
 	if (s->img.filter && a->orientation == 1 && !s->img.pad_x && !s->img.pad_y)
 		status = reduce_marks(s, a, 1);
-	for (int i = 0, duration; !status && i < s->img.frames; i++)
-	LOOP(
-		writes(i, duration, status, SEQUENCE_CHANGES(s); ANIMATION_CHANGES(a))
-		keeps(i >= 0 && i <= s->img.frames && ANIMATION_STATE(a) && SEQUENCE_STATE(s))
-		lessens(s->img.frames - i)
-	)
-	{
-		/* The old rectangle can be cleared or restored before the new one is drawn. */
-		const Rect old = a->gone ? a->last : (Rect) { 0 };
-		status = animation_next(a, &duration);
-		if (!status && s->shrink && a->faint)
-			status = reduce_marks(s, a, 0);
+	if (!status)
+		status = add_frames(s, a, &duration, &part);
+	/* The others need a filter that knows all pixels. */
+	if (!status && s->index < s->img.frames) {
+		status = reduce_marks(s, a, 0);
 		if (!status)
-			status = sequence_add(s, (uint8_t *) a->canvas, duration, rect_join(old, a->last), a->marks, a->webp.lossy ? a->last : (Rect) { 0 });
+			status = sequence_add(s, (uint8_t *) a->canvas, duration, part, a->marks, a->webp.lossy ? a->last : (Rect) { 0 });
+		if (!status)
+			status = add_frames(s, a, &duration, &part);
 	}
 	return status;
 }
@@ -573,11 +600,11 @@ PROMISE(
 static int
 all_frames(Animation *a, Image *img, const Settings *config, Output *out)
 PROMISE(
-	needs(ANIMATION(a) && ANIMATION_NEW(a))
+	needs(ANIMATION(a) && ANIMATION_NEW(a) && a->marks == NULL)
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img))
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
-	writes(img->width, img->height, img->source_w, img->source_h, img->frames, img->general, img->animated, *out, heap, ANIMATION_CHANGES(a))
-	gives(img->animated)
+	writes(img->width, img->height, img->source_w, img->source_h, img->frames, img->general, img->animated, *out, whole(shrink_palette), heap, pointer(a->marks), ANIMATION_CHANGES(a))
+	gives(img->animated && ANY_BLOCK(a->marks))
 )
 {
 	Sequence s = { .img = *img };
@@ -624,7 +651,7 @@ read_animation(Image *img, const Settings *config, Output *out)
 PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT_NONE(img) && img->len <= 1 << 28 && object(img->src, img->len))
 	needs(config == NULL || (object(config, sizeof(Settings)) && object(out, sizeof(Output))))
-	writes(READS_FILE(img), img->transpose, img->general, img->again, img->frames, img->animated, img->profile, heap; config != NULL: *out)
+	writes(READS_FILE(img), img->transpose, img->general, img->again, img->frames, img->animated, img->profile, heap; config != NULL: *out, whole(shrink_palette))
 	gives(config != NULL || img->animated == before(img->animated))
 	gives(returned || img->animated ? ANY_BLOCK(img->frame) : FRAME(img))
 	gives(ANY_BLOCK(img->scratch))
@@ -698,7 +725,7 @@ PROMISE(
 	needs(UPRIGHT(img) && !img->mixed)
 	needs(img->profile.bytes == NULL && img->profile.size == 0 && (img->target != WEBP_OUT || !img->whole_colors))
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
-	writes(STILL_CHANGES(img), img->frames, img->animated, img->mixed, img->whole_colors, img->only_pixels, *out, heap)
+	writes(STILL_CHANGES(img), img->frames, img->animated, img->mixed, img->whole_colors, img->only_pixels, *out, whole(shrink_palette), heap)
 	gives(img->whole_colors == before(img->whole_colors))
 	gives(ANY_BLOCK(img->scratch))
 	gives(ANY_FILTER(img->filter))
@@ -734,7 +761,7 @@ proxy_convert(uint8_t *data, size_t len, int x, int y, int quality, int ways,
 	int rw, int rh, int orientation, int kernel, int careful)
 PROMISE(
 	needs(object(data, len))
-	writes(whole(data), last, heap)
+	writes(whole(data), last, whole(shrink_palette), heap)
 	frees(data)
 	gives(missing(last.vector))
 )

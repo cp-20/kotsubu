@@ -46,6 +46,7 @@ export default [
     ["a frame that gets larger leaves the squares again", "webp.c", "uncut", "!(splits_squares(r, side, squares) || side_cuts(", "!(side_cuts(", keeps],
     ["only the first frame looks for the squares of its source", "webp.c", "pick_pixels", "r = onto_squares(r, w, h, squares);", "if (first)\n\t\t\tr = onto_squares(r, w, h, squares);", value],
     ["the place of a frame counts in a picture of another size", "complete/codec.c", "sequence_add", "img->filter ? (Rect) { 0 } : lossy", "lossy", calls("movie_add")],
+    ["the marks of an animation end with their last row", "complete/codec.c", "all_frames", "product(a->h, MARK_WORDS(a->w)) + 1, 2, PLAN_GIF_MARKS", "product(a->h, MARK_WORDS(a->w)), 2, PLAN_GIF_MARKS", calls("add_frames")],
     // The programs watch one symbol, which can be any. What they promise in the end has to notice if they forget it.
     ["runs that don't have all literals are right", "deflate-blocks.c", "block_runs", "return r->bad == b->count && r->sum[b->count] + b->run == b->literal_count;", "return r->sum[b->count] + b->run <= b->literal_count;", value],
     ["a length without codes is always right", "vp8l-writer.c", "webp_lengths", "if (r->histogram[j] != counts[j])", "if (counts[j] && r->histogram[j] != counts[j])", value],
