@@ -4777,12 +4777,13 @@ function areaMemory(m, fail = 0) {
 // The filter, line, table and sums, then the comparison and its three buffers. The half-size
 // filter needs only the filter, line and a spare row. A failure must not consume or produce pixels.
 proof("RESIZE", [
-    ...many(8, i => [64, 6, 4, 3, i + 1, "memory"]),
-    ...many(3, i => [4, 4, 2, 2, i + 1, "memory"]),
-], function* resize_areas(execute, w, h, newW, newH, fail) {
+    ...many(8, i => [64, 6, 4, 3, 1, i + 1, "memory"]),
+    [64, 1, 4, 1, 0, 5, "memory"], // A single opaque row also needs the comparison.
+    ...many(3, i => [4, 4, 2, 2, 1, i + 1, "memory"]),
+], function* resize_areas(execute, w, h, newW, newH, alpha, fail) {
     for (const m of execute(m => {
         areaMemory(m, fail);
-        return [IN, OUT, w, h, newW, newH, 1, 1, 1, 0, 1];
+        return [IN, OUT, w, h, newW, newH, 1, alpha, 1, 0, 1];
     })) yield [m.returned, 0];
 });
 
