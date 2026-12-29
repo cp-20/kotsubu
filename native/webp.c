@@ -177,9 +177,9 @@ typedef struct {
 #define VP8L_STATE(say, there, v) say(!(there) || VP8L_COUNT(v)) say(!(there) || VP8L_TOKENS(v)) say(!(there) || VP8L_SCRATCH(v)) \
 	say(!(there) || VP8L_MASK(v, above)) say(!(there) || VP8L_MASK(v, left))
 
-/* Returns an HTTP status, or 0. */
+/* photo: a still picture whose planes come from a JPEG or a lossy WebP file. Returns an HTTP status, or 0. */
 static int
-lossy_open(Lossy *l, const Settings *config)
+lossy_open(Lossy *l, const Settings *config, int photo)
 PROMISE(
 	needs(object(l, sizeof(Lossy)) && object(config, sizeof(Settings)))
 	writes(*l, heap)
@@ -194,6 +194,8 @@ PROMISE(
 {
 	Vp8Tuning tuning;
 	vp8_tuning(&tuning, config->quality);
+	if (photo)
+		vp8_tune_photo(&tuning);
 	tuning.effort = config->effort;
 	Vp8 *const vp8 = vp8_new(&tuning);
 	Vp8l *const vp8l = vp8 ? vp8l_new(0, config->effort) : NULL;
@@ -805,7 +807,7 @@ PROMISE(
 	(void) picture_size(w, h);
 	planes_as_products(w, h);
 	Lossy l;
-	int status = lossy_open(&l, config);
+	int status = lossy_open(&l, config, !!img->planes);
 	if (!status)
 		status = !img->planes ? lossy_add(&l, img->frame, 4 * w, w, h, NULL, 0)
 			: vp8_add_planes(l.vp8, img->planes, w, h) ? 0 : 413;
@@ -3070,7 +3072,7 @@ PROMISE(needs(object(m, sizeof(Movie)) && SLOTS_OF(m)) writes(bytes(m->recent, s
 static int
 open_encoders(Movie *m)
 {
-	return m->lossy.open ? 0 : lossy_open(&m->lossy, &m->config);
+	return m->lossy.open ? 0 : lossy_open(&m->lossy, &m->config, 0);
 }
 
 static void

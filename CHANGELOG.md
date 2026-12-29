@@ -36,8 +36,8 @@ together, at quality 80 and a width of 360 pixels (AMD EPYC):
 - **JPEG** has new steps for each quality. At quality 50 and a width of 360 pixels, photos are
   11 % smaller, and at 90 about 6 %. Drawings are 4 % larger at 80, and look better.
 - **Lossy WebP** files look better at the same number, although most are smaller: at quality 80,
-  photos score 1.7 to 3.5 points higher in SSIMULACRA2 (medians). Single files can be much
-  larger, by 74 % in the worst case that we found, at quality 90 and a width of 1000 pixels. It
+  photos score 1.0 to 2.6 points higher in SSIMULACRA2, with 9 to 13 % fewer bytes (medians). Single files
+  can be much larger, by 74 % in the worst case that we found, at quality 90 and a width of 1000 pixels. It
   scored higher, too.
 - **Recordings of screens** keep [our limits for losses](docs/correctness.md#a-correct-result) better. We
   checked up to 12 screens of each of the 30 public GIF recordings that both versions convert to a width of 360

@@ -649,10 +649,12 @@ lossy_averages(const int16_t *in, int16_t *out)
  * averages are elsewhere, those averages, and colors. Then those for brightness, with and without averages, with EFFORT_SMALL:
  * for a frame of an animation, a large picture and a small one */
 PROVE void
-lossy_steps(Vp8 *v, int step, vec (*out)[8])
+lossy_steps(Vp8 *v, int step, int photo, vec (*out)[8])
 {
 	vp8_tuning(&v->tuning, 0);
 	v->tuning.step = step;
+	if (photo)
+		vp8_tune_photo(&v->tuning);
 	set_quantizers(v);
 	const Settings *const s = &v->settings;
 	/* Only what makes levels. The numbers behind that are for estimates, which choose modes. */

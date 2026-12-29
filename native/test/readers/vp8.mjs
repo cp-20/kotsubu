@@ -123,20 +123,28 @@ async function testEncoders() {
 }
 
 // The steps and the filter that Contract.lean wants at this quality (stepsOf and filterOf in Lossy.lean)
-function ownSettings(quality) {
+function ownSettings(quality, photo) {
     const [top, bottom] = quality < 75 ? [quality, 150] : [quality - 50, 50], place = many(128, n => n).findLast(n => top * 127 ** 3 <= bottom * (127 - n) ** 3);
-    const wave = Math.min(127, place + Math.min(2, Math.max(0, place - 5) >> 2)), before = n => Math.max(0, wave - n), waves = waveSteps[wave], level = Math.floor((waves >> 2) * 200 / 256);
-    return { steps: [meanSteps[before(15)], waves, 2 * meanSteps[before(8)], Math.max(8, Math.floor(waveSteps[before(8)] * 155 / 100)), meanSteps[Math.min(117, before(15))], waves], smoothing: level < 2 ? 0 : Math.min(63, level) };
+    const usual = Math.min(127, place + Math.min(2, Math.max(0, place - 5) >> 2)), wave = photo ? Math.min(127, usual + Math.min(2, Math.floor(usual / 10))) : usual;
+    const finer = photo ? Math.max(8, Math.min(15, wave - 3)) : 15, second = finer + 1 >> 1, before = n => Math.max(0, wave - n), waves = waveSteps[wave], level = Math.floor((waves >> 2) * 200 / 256);
+    return { steps: [meanSteps[before(finer)], waves, 2 * meanSteps[before(second)], Math.max(8, Math.floor(waveSteps[before(second)] * 155 / 100)), meanSteps[Math.min(117, before(finer))], waves], smoothing: level < 2 ? 0 : Math.min(63, level) };
 }
 
-// The lossy results of our package are valid files with the right steps.
+// A JPEG or a lossy WebP file with weak colors. Strong ones could make our package take the pixels instead of the planes.
+const photoOf = (w, h, pixels, jpeg) => {
+    const image = sharp(Buffer.from(pixels.map((v, i) => i % 4 < 3 ? 128 + (v - 128 >> 3) : 255)), { raw: { width: w, height: h, channels: 4 } }).removeAlpha();
+    return (jpeg ? image.jpeg({ quality: 90 }) : image.webp({ quality: 90 })).toBuffer();
+};
+
+// The lossy results of our package are valid files with the right steps. Photos from JPEG and lossy WebP files have steps of their own, at each effort.
 async function testOwn() {
-    const qualities = [1, 10, 25, 40, 50, 60, 70, 75, 82, 90, 95, 99].flatMap(quality => [quality, quality]);
+    const qualities = [1, 10, 25, 40, 50, 60, 70, 75, 82, 90, 95, 99].flatMap(quality => [quality, quality, quality, quality]);
     const files = [];
-    for (const quality of qualities)
+    for (const [i, quality] of qualities.entries())
         for (;;) {
             const { w, h, rgb } = randomPicture(), pixels = Buffer.from(many(4 * w * h, i => i % 4 < 3 ? rgb[3 * (i >> 2) + i % 4] : 255));
-            const file = Buffer.from((await convert(pngFile({ w, h, frames: [{ w, h, x: 0, y: 0, pixels }] }), { format: "webp", quality })).data);
+            const source = i % 4 < 2 ? pngFile({ w, h, frames: [{ w, h, x: 0, y: 0, pixels }] }) : await photoOf(w, h, pixels, i % 4 === 2);
+            const file = Buffer.from((await convert(source, { format: "webp", quality, effort: one(["fast", "balanced", "small"]) })).data);
             // A picture with few colors can become a lossless one at a high quality.
             if (file.toString("latin1", 12, 16) === "VP8L") continue;
             files.push(chunkOf(`quality ${quality}`, file));
@@ -144,7 +152,7 @@ async function testOwn() {
         }
     (await checkValid("of our package", files)).forEach((video, i) => {
         check(video.simple === false && video.sharpness === 0, "our package uses the usual filter", files[i].data);
-        const want = ownSettings(qualities[i]);
+        const want = ownSettings(qualities[i], i % 4 > 1);
         check(video.macroblocks.every(({ steps, smoothing }) => isDeepStrictEqual({ steps, smoothing }, want)), `the steps or the smoothing are wrong at ${files[i].name}`, files[i].data);
     });
 }
