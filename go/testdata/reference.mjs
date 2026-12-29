@@ -1,0 +1,80 @@
+// node go/testdata/reference.mjs [--rules] [--pictures] [--random=COUNT] [--seed=N] [--part=I/N] [--every=N]: what the JavaScript package makes of many
+// files, with the module of the Go package. reference_test.go reads this from the standard output and compares. For each file: the length of
+// a line of JSON, that line, the length of the file, and the file.
+import { createHash } from "node:crypto";
+import { readFileSync, writeSync } from "node:fs";
+import { createAPI } from "../../src/api.mjs";
+import { instantiate } from "../../src/engine/instance.mjs";
+import { identify } from "../../src/engine/policy.mjs";
+
+const option = (name, usual) => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? usual;
+const seed = option("seed", "1"), [part, parts] = option("part", "1/1").split("/").map(Number);
+const module = new WebAssembly.Module(readFileSync(new URL("../raster.wasm", import.meta.url)));
+const api = createAPI({ core: () => instantiate(module) });
+
+function write(bytes) {
+    const length = Buffer.alloc(4);
+    length.writeUInt32LE(bytes.length);
+    for (let rest of [length, bytes]) while (rest.length) {
+        try { rest = rest.subarray(writeSync(1, rest)); } catch (error) { if (error.code !== "EAGAIN") throw error; }
+    }
+}
+
+async function add(name, file, operation, options) {
+    const bytes = new Uint8Array(file);
+    let result;
+    try {
+        const { data, ...rest } = await api[operation](bytes, options);
+        result = { ...rest, ...data && { size: data.length, sha256: createHash("sha256").update(data).digest("hex") } };
+    } catch (error) {
+        if (!error.code) throw error;
+        result = { code: error.code };
+    }
+    write(Buffer.from(JSON.stringify({ name, operation, options, kind: identify(bytes), result })));
+    write(bytes);
+}
+
+if (process.argv.includes("--rules")) {
+    const { rules } = await import("./rules.mjs");
+    for (const rule of rules) await add(...rule);
+}
+
+// The size of a result doesn't depend on the other options.
+const boundsOf = ({ width, height }) => ({ ...width && { width }, ...height && { height } });
+
+if (process.argv.includes("--pictures")) {
+    const { present, scope } = await import("../../bench/pictures.mjs"), log = console.log;
+    console.log = console.error;
+    const { there } = present(scope().chosen);
+    console.log = log;
+    for (const [i, { id, path }] of there.entries()) {
+        const file = readFileSync(path);
+        await add(id, file, "convert", { width: 360, height: 360, quality: 80 });
+        await add(id, file, "convert", { width: 1000, height: 1000, quality: 80, format: ["webp", "png", "jpeg", "baseline-jpeg"][i % 4] });
+        await add(id, file, "optimize", {});
+        await add(id, file, "metadata", { width: 500 });
+    }
+}
+
+const count = Number(option("random", 0));
+if (count) {
+    const [{ ownChance }, { fileFor, optionsFor, widthOf, damaged }, { engineOf }] = await Promise.all(["native/test/readers/sources.mjs", "test/properties/inputs.mjs", "test/properties/engine.mjs"].map(path => import("../../" + path)));
+    // Only for the files that a library in C has to write. Without it, there are fewer kinds of JPEG files.
+    const library = await import("../../native/test/readers/libjpeg.mjs").catch(() => {}), tools = { maker: await engineOf(), library };
+    const wrong = [{ quality: 101 }, { quality: -1 }, { width: 8193 }, { height: -5 }, { format: "gif" }, { format: "avif" }, { effort: "large" }, { colors: "none" }, { format: "jpeg", lossless: true }, { format: "png", lossless: false }];
+    for (let i = part - 1; i < count; i += parts) {
+        const random = ownChance(`go ${seed}`, i), { one, often, some } = random;
+        let source;
+        try {
+            source = fileFor(random, tools);
+        } catch (error) {
+            if (library) throw error;
+            continue;
+        }
+        const file = often(20) ? damaged(random, source, source.file).file : often(2) ? source.file.subarray(0, some(40)) : source.file;
+        const operation = one(["convert", "convert", "optimize", "metadata"]), options = optionsFor(random, undefined, widthOf(source.file, source.kind));
+        if (operation === "optimize" && often(source.kind === "svg" ? 40 : 5)) options.format = "svg", delete options.lossless;
+        if (often(3)) Object.assign(options, one(wrong));
+        await add(`${source.kind} ${source.name}, number ${i} of seed ${seed}`, file, operation, operation === "metadata" ? often(98) ? boundsOf(options) : options : options);
+    }
+}

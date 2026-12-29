@@ -1,0 +1,163 @@
+package kotsubu
+
+import "fmt"
+
+// Format is the name of a picture format.
+type Format string
+
+const (
+	WebP Format = "webp"
+	PNG  Format = "png"
+	JPEG Format = "jpeg"
+	// BaselineJPEG is only for Options. It makes a JPEG file that is not progressive, for old programs and devices.
+	// The result has the format JPEG.
+	BaselineJPEG Format = "baseline-jpeg"
+	// SVG as an output is only for Optimize, and only from another SVG file.
+	SVG  Format = "svg"
+	GIF  Format = "gif"
+	TIFF Format = "tiff"
+	BMP  Format = "bmp"
+	// AVIF and HEIC are recognized, but this package can't read or write them.
+	AVIF Format = "avif"
+	HEIC Format = "heic"
+)
+
+var contentTypes = map[Format]string{
+	WebP: "image/webp", PNG: "image/png", JPEG: "image/jpeg", SVG: "image/svg+xml", GIF: "image/gif",
+	TIFF: "image/tiff", BMP: "image/bmp", AVIF: "image/avif", HEIC: "image/heic",
+}
+
+// Effort weighs time against bytes, for about the same look.
+type Effort string
+
+const (
+	// Balanced is the default.
+	Balanced Effort = "balanced"
+	// Fast also makes pictures smaller with a shorter filter, so pixels differ slightly.
+	Fast Effort = "fast"
+	// Small takes longer, often about twice as long for animations without losses.
+	Small Effort = "small"
+)
+
+// Colors weighs thin colored lines and edges against time and bytes.
+type Colors string
+
+const (
+	// AutoColors is the default: it follows from the format and the quality.
+	AutoColors   Colors = "auto"
+	SimpleColors Colors = "simple"
+	FineColors   Colors = "fine"
+)
+
+// Lossless says whether a WebP file keeps exactly the same pixels. PNG files always do, so they take Exact, too.
+type Lossless string
+
+const (
+	// AutoLossless is the default: the smaller kind, and exact pixels at quality 100.
+	AutoLossless Lossless = "auto"
+	// Exact asks for exactly the same pixels.
+	Exact Lossless = "true"
+	// Lossy asks for losses. Frames of an animation can still be lossless if that makes them smaller.
+	Lossy Lossless = "false"
+)
+
+// Options tell how to convert a picture. The zero value of every field means its default, so nil and &Options{} are the same.
+type Options struct {
+	// The picture fits inside of Width and Height, from 1 to 8192, and keeps its proportions. 0 means no bound.
+	// Only SVG files grow.
+	Width, Height int
+	// Format of the result: WebP (the default), PNG, JPEG or BaselineJPEG. Optimize also takes SVG.
+	Format Format
+	// Quality from 1 to 100. The default is 90. WebP is lossless at 100, and below that if it takes about as few bytes.
+	// PNG ignores it.
+	Quality  int
+	Effort   Effort
+	Colors   Colors
+	Lossless Lossless
+}
+
+const maxSide = 8192
+
+// What the module gets to know about the options
+type settings struct {
+	width, height, quality int
+	format                 Format
+	// The values of Effort, Colors and Lossless in one number
+	ways uint32
+	// Take ways that need less memory, but more time.
+	careful bool
+}
+
+// The values of an option in the order of native/options.h, where the first one is the default
+var (
+	efforts  = []Effort{Balanced, Fast, Small}
+	colors   = []Colors{AutoColors, SimpleColors, FineColors}
+	lossless = []Lossless{AutoLossless, Exact, Lossy}
+)
+
+func position[T ~string](name string, values []T, value T) (uint32, error) {
+	if value == "" {
+		return 0, nil
+	}
+	for i, v := range values {
+		if v == value {
+			return uint32(i), nil
+		}
+	}
+	return 0, invalid("Unknown value for %s: %q. Expected one of %q.", name, value, values)
+}
+
+func invalid(message string, values ...any) error {
+	return &Error{Code: ErrInvalidOptions, Message: fmt.Sprintf(message, values...)}
+}
+
+func (o *Options) settings(op operation) (settings, error) {
+	if o == nil {
+		o = &Options{}
+	}
+	s := settings{width: o.Width, height: o.Height, quality: o.Quality, format: o.Format}
+	if op == metadata && *o != (Options{Width: o.Width, Height: o.Height}) {
+		return s, invalid("Metadata only knows the options Width and Height.")
+	}
+	if s.width < 0 || s.width > maxSide || s.height < 0 || s.height > maxSide {
+		return s, invalid("Width and Height must be from 1 to %d, or 0 for no bound.", maxSide)
+	}
+	if s.quality == 0 {
+		s.quality = 90
+	}
+	if s.quality < 1 || s.quality > 100 {
+		return s, invalid("Quality must be from 1 to 100, or 0 for the default.")
+	}
+	switch s.format {
+	case "":
+		s.format = WebP
+	case WebP, PNG, JPEG, BaselineJPEG, AVIF:
+	case SVG:
+		if op != optimize {
+			return s, invalid("Only Optimize can produce SVG.")
+		}
+	default:
+		return s, invalid("Unsupported output format: %q.", s.format)
+	}
+	effort, err := position("Effort", efforts, o.Effort)
+	if err != nil {
+		return s, err
+	}
+	color, err := position("Colors", colors, o.Colors)
+	if err != nil {
+		return s, err
+	}
+	exact, err := position("Lossless", lossless, o.Lossless)
+	if err != nil {
+		return s, err
+	}
+	s.ways = effort<<4 | color<<6 | exact<<8
+	// Exact pixels are a promise, so formats refuse what they can't keep or what makes no sense. Only WebP has all values.
+	if exact != 0 && s.format != WebP && !(s.format == PNG && o.Lossless == Exact) {
+		return s, invalid("Lossless: %q makes no sense for %s.", o.Lossless, s.format)
+	}
+	if s.format == AVIF {
+		return s, &Error{Code: ErrUnsupportedFormat, Message: "This package can't write AVIF files."}
+	}
+	return s, nil
+}
