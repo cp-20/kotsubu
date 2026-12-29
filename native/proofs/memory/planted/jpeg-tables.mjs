@@ -95,6 +95,10 @@ export default [
 ];
 
 export const programs = [
+    ["an unseen coefficient is counted as having one bit", "proofs/Spec/JpegScanLimit.lean", "Spec.JpegScanLimit", "14 - low.getD 14", "14 - low.getD 13"],
+    ["a restart interval definition consumes a scan number", "proofs/Spec/JpegScanLimit.lean", "Spec.JpegScanLimit", "if seg.marker = 0xda then 1 else 0", "if seg.marker = 0xda ∨ seg.marker = 0xdd then 1 else 0"],
+    ["the earlier scans omit the one just before this one", "proofs/Spec/JpegScanLimit.lean", "Spec.JpegScanLimit", "(earlier.filter (·.marker = 0xda)).length", "(earlier.filter (·.marker = 0xda)).dropLast.length"],
+    ["a valid picture fits a smaller scan counter", "proofs/Spec/JpegScanLimit.lean", "Spec.JpegScanLimit", "s.scans < 14 * 64 * frame.channels.length", "s.scans < 13 * 64 * frame.channels.length"],
     ["the first level is always complete after its first scan", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "said_dqt.first = low;", "said_dqt.first = 0;"],
     ["a component counts bits of scans that are still to come", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "HasComponent number k frame.channels[j] (fromBytes f i earlier.length number k j)", "HasComponent number k frame.channels[j] (fromBytes f i segs.length number k j)"],
     ["the search tests the byte after the marker code", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "let code := octet f (i + 1)", "let code := octet f (i + 2)"],

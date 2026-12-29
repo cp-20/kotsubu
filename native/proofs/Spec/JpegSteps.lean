@@ -194,9 +194,9 @@ theorem start_keeps {c next : Channel} {all : Steps} {b : Band} {baseline : Bool
     cases old : c.steps <;> simp [old] at same ⊢
     exact same.symm
 
-private def withSquares (c : Channel) (squares : Squares) : Channel := { c with squares }
+def withSquares (c : Channel) (squares : Squares) : Channel := { c with squares }
 
-private def replaceChannel (new : List Channel) (c : Channel) : Channel := (new.find? (·.id = c.id)).getD c
+def replaceChannel (new : List Channel) (c : Channel) : Channel := (new.find? (·.id = c.id)).getD c
 
 private theorem replace_id (new : List Channel) (c : Channel) : (replaceChannel new c).id = c.id := by
   unfold replaceChannel
@@ -206,7 +206,7 @@ private theorem replace_id (new : List Channel) (c : Channel) : (replaceChannel 
 
 /-- Linking the component back to the scan matters when a progressive scan has only one of several components.
     Even after entropy decoding replaces the squares, the identifier selects the same channel. -/
-private theorem scan_channel {cs started : List Channel} {all : Steps} {b : Band} {baseline : Bool} {ids : List Nat}
+theorem scan_channel {cs started : List Channel} {all : Steps} {b : Band} {baseline : Bool} {ids : List Nat}
     {grids : List Squares} {c : Channel} (names : (cs.map (·.id)).Nodup) (here : c ∈ cs)
     (read : (cs.filter (ids.contains ·.id)).mapM (·.start all b baseline) = .ok started)
     (size : grids.length = started.length) :
