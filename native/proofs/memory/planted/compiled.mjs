@@ -26,6 +26,6 @@ export default [
     ["a match is compared with the start of the window", deflate, "deflate_better", "same_bytes(here, window + at - distance)", "same_bytes(here, window)", elsewhere, "deflate_better(9, 20)"],
     ["two rows of a pass are as far from each other as those of the picture", png, "png_rows", "\tconst uint8_t *in = row + step * (x / 4), *second = in + r->stride;", "\tconst uint8_t *in = row + step * (x / 4), *second = in + r->full_stride;", wrong, "png_rows(2, 8, 1, (3, 3), '')"],
     ["only the pixels of the last pass decide whether a picture is opaque", png, "png_alpha", "size = picture_size(r->full_w, r->full_h);\n\t/* Opaque", "size = picture_size(r->w, r->h);\n\t/* Opaque", wrong, "png_alpha(6)"],
-    ["four rows are copied although a pixel has another corner", "vp8l-predict.c", "lossless_predicted", "if (!wasm_i32x4_all_true(others))", "if (!wasm_v128_any_true(others))", wrong, "lossless_predicted(6, 8, 8, 3, (11))"],
-    ["the last row has a difference, but nobody looks at it", "vp8l-predict.c", "lossless_predicted", "wasm_v128_or(v[2], v[3]))) && copy_steps", "v[2])) && copy_steps", wrong, "lossless_predicted(6, 8, 8, 3, (11))"],
+    ["four rows are copied although a pixel has another corner", "vp8l-predict.c", "lossless_predicted", "if (!wasm_i32x4_all_true(others))", "if (!wasm_v128_any_true(others))", wrong, "lossless_predicted(6, 8, 8, 3, (11)) part 1 of 4"],
+    ["the last row has a difference, but nobody looks at it", "vp8l-predict.c", "lossless_predicted", "wasm_v128_or(v[2], v[3]))) && copy_steps", "v[2])) && copy_steps", wrong, "lossless_predicted(6, 8, 8, 3, (11)) part 1 of 4"],
 ];

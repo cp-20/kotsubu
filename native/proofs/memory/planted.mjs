@@ -162,7 +162,13 @@ async function check(names, mistake, last, ...options) {
 if (places) {
     const lost = [...inCode, ...programs, ...inCompiled].flatMap(mistake => { try { return planted(native, mistake) && []; } catch (error) { return [error.message]; } });
     if (lost.length) throw new Error(`${lost.length} mistakes have lost their place:\n${lost.join("\n")}`);
-    for (const [what, , name, , , , input] of inCompiled) if (!input?.startsWith(name)) throw new Error(`${what}: the list has to say which input of ${name} refuses this`);
+    // formulas.mjs needs the package z3-solver, which isn't in every checkout.
+    const titles = await import("../../test/formulas.mjs").then(({ PROOFS }) => new Set(PROOFS.map(({ title }) => title)), error => { if (!/MODULE_NOT_FOUND/.test(error.code) || !error.message.includes("z3-solver")) throw error; });
+    if (!titles) console.log("z3-solver isn't installed, so nobody has looked whether the inputs for compiled code exist.");
+    for (const [what, , name, , , , input] of inCompiled) {
+        if (!input?.startsWith(name)) throw new Error(`${what}: the list has to say which input of ${name} refuses this`);
+        if (titles && !titles.has(input)) throw new Error(`${what}: formulas.mjs has no proof ${input}`);
+    }
     console.log(`All ${inCode.length + programs.length + inCompiled.length} mistakes have their place.`);
     process.exit(0);
 }
