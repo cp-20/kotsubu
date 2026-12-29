@@ -3446,12 +3446,19 @@ PROMISE(
 #define STILL_SEEN(r, was) ((r)->component[0].seen == was((r)->component[0].seen) && (r)->component[1].seen == was((r)->component[1].seen) && \
 	(r)->component[2].seen == was((r)->component[2].seen) && (r)->component[3].seen == was((r)->component[3].seen))
 
+/* C and Tq in the frame header. The id is how scans name a component. */
+#define FRAME_ENTRY(r, data, k) ((r)->component[k].id == (data)[6 + 3 * (k)] && (r)->component[k].table == (data)[8 + 3 * (k)] && (r)->component[k].table <= 3)
+#define FRAME_READ(r, marker, data, n) ((n) >= 9 && (r)->components == (data)[5] && (n) == 6 + 3 * (r)->components && \
+	(r)->progressive == ((marker) == 0xc2 || (marker) == 0xca) && (r)->lossless == ((marker) == 0xc3 || (marker) == 0xcb) && \
+	whichever(any_component, (r)->components, FRAME_ENTRY(r, data, any_component)))
+
 static int
 read_frame_header(JpegReader *r, int marker, const uint8_t *data, int n)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && CONTENTS(data, n) && QUANT_SAID(r))
 	writes(said_dqt; !r->components: FIELDS(r, w, component))
 	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
+	gives(returned || FRAME_READ(r, marker, data, n))
 )
 {
 	const int count = n < 6 ? 0 : data[5];
@@ -3474,6 +3481,7 @@ PROMISE(
 		writes(i, bytes(r->component, sizeof(r->component)))
 		keeps(i >= 0 && i <= count)
 		keeps(STILL_SEEN(r, entered))
+		keeps(whichever(any_component, i, FRAME_ENTRY(r, data, any_component)))
 		keeps(any_component < 0 || any_component >= i || (r->component[any_component].precision[0] == -1 && r->component[any_component].precision[any_level & 63] == -1))
 		lessens(count - i)
 	)
@@ -3582,8 +3590,11 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len))
 	needs(n >= 0 && n < 1 << 16 && at <= img->len && (size_t) n <= img->len - at && QUANT_SAID(r))
+	needs(at >= 4 && marker == img->src[at - 3] && n + 2 == 256 * img->src[at - 2] + img->src[at - 1] && r->pos == at + n)
 	writes(SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
 	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
+	gives(marker != 0xdb || said_dqt.wrong || (!returned && said_dqt.at == (uint32_t) n))
+	gives(returned || marker < 0xc0 || marker > 0xc2 || FRAME_READ(r, marker, img->src + at, n))
 )
 {
 	const uint8_t *const data = img->src + at;
@@ -3704,13 +3715,22 @@ PROMISE(
 /* The coefficients of a scan */
 #define KIND(s) ((s)->first >= 0 && (s)->first <= (s)->last && (s)->last <= 63 && (s)->low >= 0 && (s)->low <= 13 && (s)->high >= 0 && (s)->high <= 14)
 
+/* Ss, Se, Ah and Al in the last three bytes of SOS. Sequential files always send every bit. */
+#define BAND_READ(r, s, p, n) ((n) >= 6 && (p)[0] <= (r)->components && (n) == 4 + 2 * (p)[0] && ((r)->lossless || \
+	((s)->first == ((r)->progressive ? (p)[(n) - 3] : 0) && (s)->last == ((r)->progressive ? (p)[(n) - 2] : 63) && \
+	(s)->high == ((r)->progressive ? (p)[(n) - 1] / 16 : 0) && (s)->low == ((r)->progressive ? (p)[(n) - 1] % 16 : 0))))
+#define VALID_BAND(first, last, high, low, count) (((first) == 0 ? (last) == 0 : (count) == 1 && (first) <= (last) && (last) <= 63) && \
+	(high) <= 13 && (low) <= 13 && (!(high) || (high) == (low) + 1))
+
 /* Find out which ones it has, and check that this is possible. */
 static int
 scan_kind(const JpegReader *r, Scan *s, const uint8_t *p, int n)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && CONTENTS(p, n))
 	writes(s->first, s->last, s->high, s->low, s->predictor, s->shift)
-	gives(returned || (KIND(s) && n >= 6))
+	gives(returned || (KIND(s) && BAND_READ(r, s, p, n)))
+	gives(!returned || r->lossless || n < 6 || p[0] > r->components || n != 4 + 2 * p[0] ||
+		(r->progressive && !VALID_BAND(p[n - 3], p[n - 2], p[n - 1] / 16, p[n - 1] % 16, p[0])))
 )
 {
 	const int count = n ? p[0] : 0;
@@ -3740,6 +3760,9 @@ PROMISE(
 	return s->low > 13 || (s->high && s->high != s->low + 1) ? 422 : 0;
 }
 
+/* A successful scan records the missing bits of every level in its band. */
+#define SAW_BAND(c, s) ((c)->seen && (!ANY_OF_TABLES || any_level < (s)->first || any_level > (s)->last || (c)->precision[any_level] == (s)->low))
+
 /* Note that component k has these coefficients from now on. Returns 0 if that
  * isn't possible after the scans before it. Proof: no-tables */
 static int
@@ -3749,6 +3772,10 @@ PROMISE(
 	needs(QUANT_SAID(r) && s->number && k < r->components)
 	writes(SEEN(r, k), said_dqt)
 	gives(QUANT_SAID(r) && QUANT_WRONG(before) && (returned || said_dqt.wrong))
+	gives(!returned || SAW_BAND(&r->component[k], s))
+	gives(!returned || !ANY_OF_TABLES || (before(r->component[k].seen) ?
+		r->component[k].quant[STEP_PLACE] == before(r->component[k].quant[STEP_PLACE]) :
+		(uint16_t) r->component[k].quant[STEP_PLACE] == r->quant[r->component[k].table & 3][any_level]))
 )
 {
 	Component *const c = &r->component[k];
@@ -3791,6 +3818,10 @@ PROMISE(
 	return 1;
 }
 
+/* The first new block names the component that got the band. */
+#define NAMED_PART(r, s, id_, at) ((s)->parts > (at) && (s)->part[at].component < (r)->components && \
+	(r)->component[(s)->part[at].component].id == (id_) && SAW_BAND(&(r)->component[(s)->part[at].component], s))
+
 /* Add the blocks of a component to the MCUs of a scan. id: which one it is.
  * codes: which ones it has, as in the header. alone: whether there is no other
  * component */
@@ -3802,6 +3833,7 @@ PROMISE(
 	needs(QUANT_SAID(r) && s->number)
 	writes(ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt)
 	gives(s->parts >= 0 && s->parts <= MOST_PARTS && QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(returned || NAMED_PART(r, s, id, before(s->parts)))
 )
 {
 	int k = 0;
@@ -3830,6 +3862,7 @@ PROMISE(
 	LOOP(
 		writes(i, s->parts, bytes(s->part, sizeof(s->part)))
 		keeps(i >= 0 && i <= h * v && s->parts == first + i)
+		keeps(!i || s->part[first].component == k)
 		lessens(h * v - i)
 	)
 		s->part[s->parts++] = (Part) { .component = k, .scale = c->scale, .step = h, .x = i % h, .y = i / h, .blocks = h * v - i,
@@ -3837,15 +3870,16 @@ PROMISE(
 	return 0;
 }
 
-/* Prepare the scan with this header. Its kind is known. */
+/* Prepare the scan with this header. Its kind is known.
+ * Proof: no-tables; separate */
 static int
 start_scan(JpegReader *r, const uint8_t *p, int n)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)) && object(r->scan, sizeof(Scan)))
-	needs(KIND(r->scan) && CONTENTS(p, n) && QUANT_SAID(r))
+	needs(KIND(r->scan) && CONTENTS(p, n) && QUANT_SAID(r) && BAND_READ(r, r->scan, p, n))
 	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt)
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
-	gives(returned || (r->scan->parts >= 0 && r->scan->parts <= MOST_PARTS))
+	gives(returned || (r->scan->parts >= p[0] && r->scan->parts <= MOST_PARTS && BAND_READ(r, r->scan, p, n)))
 )
 {
 	Scan *const s = r->scan;
@@ -3863,7 +3897,7 @@ PROMISE(
 	for (int i = 0; i < count; i++)
 	LOOP(
 		writes(i, ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt)
-		keeps(i >= 0 && i <= count && s->parts >= 0 && s->parts <= MOST_PARTS && QUANT_SAID(r) && QUANT_WRONG(entered))
+		keeps(i >= 0 && i <= count && s->parts >= i && s->parts <= MOST_PARTS && QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(count - i)
 	)
 	{
@@ -3872,9 +3906,11 @@ PROMISE(
 		while (slot < i && p[2 + 2 * slot] != p[2 + 2 * i])
 		COUNTS(slot, i)
 			slot++;
+		only_proof(const int before_part = s->parts;)
 		const int status = add_component(r, s, p[1 + 2 * i], p[2 + 2 * i], slot, count == 1);
 		if (status)
 			return status;
+		only_proof(__CPROVER_assert(NAMED_PART(r, s, p[1 + 2 * i], before_part), "the scan gives its band to the named component");)
 	}
 	/* first_row() knows only one more table for up to five other blocks. */
 	const int others = s->part->blocks;
