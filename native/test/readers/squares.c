@@ -77,14 +77,15 @@ check_markers(void)
 	}
 }
 
-/* Alternate scan headers and tables. Every marker has a fill byte in front.
- * Test the ends saved by look_ahead and the fallback beyond its last slot. */
+/* Alternate scan headers and tables. Every other table is followed by an
+ * empty comment. Test the saved ends and the fallback beyond the last slot. */
 static void
 check_saved_ends(void)
 {
 	enum { count = MOST_SCANS + 2 };
 	static uint8_t file[4 + 160 * count];
 	const uint8_t scan[] = { 0xff, 0xda, 0, 8, 1, 1, 0, 0, 0, 0 };
+	const uint8_t comment[] = { 0xff, 0xff, 0xfe, 0, 2 };
 	size_t start[count], end[count], pos = 2;
 	file[0] = 0xff;
 	file[1] = 0xd8;
@@ -103,6 +104,10 @@ check_saved_ends(void)
 		pos += sizeof(table);
 		memset(file + pos, i + 1, 64);
 		pos += 64;
+		if (i & 1) {
+			memcpy(file + pos, comment, sizeof(comment));
+			pos += sizeof(comment);
+		}
 	}
 	file[pos++] = 0xff;
 	file[pos++] = 0xd9;
@@ -126,6 +131,12 @@ check_saved_ends(void)
 				fail("wrong marker after scan %d, saved %d\n", i, saved);
 			if (read_segment(&r, &img) || r.pos != end[i] + 69 || r.quant[0][63] != i + 1 || said_dqt.wrong || !QUANT_SAID(&r))
 				fail("wrong table after scan %d, saved %d\n", i, saved);
+			if ((i & 1) && (read_segment(&r, &img) || r.quant[0][63] != i + 1 || said_dqt.wrong || !QUANT_SAID(&r)))
+				fail("empty comment changed the table after scan %d\n", i);
+			const int last = i + 1 == count;
+			const size_t at = last ? pos - 2 : start[i + 1] - sizeof(scan);
+			if (r.pos != at || read_segment(&r, &img) != (last ? PICTURE_ENDS : SCAN_STARTS) || r.pos != at)
+				fail("wrong marker after the table of scan %d\n", i);
 		}
 	}
 }
