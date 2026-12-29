@@ -3555,10 +3555,14 @@ static size_t
 guess_squares(const Movie *m, const Image *img, const Picked *p)
 PROMISE(
 	needs(object(m, sizeof(Movie)) && object(img, sizeof(Image)) && FRAME(img) && object(p, sizeof(Picked)) && STARTED(m, img) && PICKED(m, p))
+	needs(growing(m->hidden, m->hides, MASK_SIZE(m)))
 	writes()
 )
 {
 	Vp8Tuning tuning;
+	fewer_macroblocks(p->q.rect.w, p->q.rect.h, m->width, m->height);
+	(void) product(m->height, m->width);
+	(void) picture_size(m->width, m->height);
 	vp8_tuning(&tuning, m->config.quality);
 	return guess_seen((const uint32_t *) img->frame, m->width, m->height, p->q.rect, p->hides ? m->hidden : NULL, tuning.step, m->frames ? 64 : 256);
 }

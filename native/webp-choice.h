@@ -35,7 +35,7 @@ size_t guess_seen(const uint32_t *frame, int w, int h, Rect r, const Unseen *hid
 PROMISE(
 	needs(w >= 1 && w <= 8192 && h >= 1 && h <= 8192 && PRODUCT(h, w) <= 1 << 26 && object(frame, 4 * PRODUCT(h, w)))
 	needs(IN_CANVAS(r, w, h) && r.w >= 1 && r.h >= 1 && step >= 0 && step <= 127 && most >= 1 && most <= 256)
-	needs(missing(hidden) || object(hidden, sizeof(Unseen) * (PRODUCT((r.w + 15) >> 4, (r.h + 15) >> 4))))
+	needs(missing(hidden) || object(hidden, sizeof(Unseen) * (((r.w + 15) >> 4) * ((r.h + 15) >> 4))))
 	writes()
 );
 /* Whether to begin with the lossless file, and whether one with this size is enough. Otherwise

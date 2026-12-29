@@ -249,14 +249,14 @@ is_small(uint32_t now, uint32_t left)
 }
 
 enum { STAYS, MOVES, OTHERS };
-/* Count a step. `up` is the pixel above, and there are two more to its left and one to its right. In a gradient, each row has the steps
+/* Count a step. `up` are four pixels: the one above is the third one. In a gradient, each row has the steps
  * of the one above, or they move a bit. If all move by a pixel, they take nothing, but if some do and some don't, a lossless file has to say which. */
 static inline void
 count_step(Survey *s, uint32_t now, uint32_t left, const uint32_t *up)
-PROMISE(needs(object(s, sizeof(Survey)) && object(up - 2, 4 * sizeof(uint32_t))) writes(*s))
+PROMISE(needs(object(s, sizeof(Survey)) && object(up, 4 * sizeof(uint32_t))) writes(*s))
 {
-	const int moves = (now == up[1] && left == up[0]) || (now == up[-1] && left == up[-2]);
-	const int kind = is_even(now, left, up[0], up[-1]) ? STAYS : moves ? MOVES : OTHERS;
+	const int moves = (now == up[3] && left == up[2]) || (now == up[1] && left == up[0]);
+	const int kind = is_even(now, left, up[2], up[1]) ? STAYS : moves ? MOVES : OTHERS;
 	s->steps[kind]++;
 	s->small += is_small(now, left);
 }
@@ -319,7 +319,7 @@ PROMISE(
 		}
 		const uint32_t above = at ? up[x] : left;
 		if (at && row[x] != left && x >= 2 && x < w - 1)
-			count_step(s, row[x], left, up + x);
+			count_step(s, row[x], left, up + x - 2);
 		kind = survey_pixel(s, kind, row[x], left, above, corner, !x);
 		left = row[x];
 		corner = above;
@@ -438,6 +438,11 @@ PROMISE(
 	return rows_alike(pixels, size, one + start, other + start, (part + 1) * w / PARTS - start);
 }
 
+/* In promises: `most` rows and two more fit behind each of the first ones that have been found. */
+#define FITS_BEHIND(rows, k, found, size, behind) ((k) >= (found) || rows[k] <= (size) - (behind))
+#define ALL_FIT(rows, found, size, behind) (FITS_BEHIND(rows, 0, found, size, behind) && FITS_BEHIND(rows, 1, found, size, behind) && \
+	FITS_BEHIND(rows, 2, found, size, behind) && FITS_BEHIND(rows, 3, found, size, behind) && FITS_BEHIND(rows, 4, found, size, behind) && \
+	FITS_BEHIND(rows, 5, found, size, behind) && FITS_BEHIND(rows, 6, found, size, behind) && FITS_BEHIND(rows, 7, found, size, behind))
 /* How many rows it takes until they repeat, or 0. This looks at two rows in each of eight parts of the picture, and at eight
  * parts of these. More than half of them have to repeat: a photo may cover some, but if there is only a table below a large
  * one, most of the picture isn't like the table. A quarter has to change from the first row to the second one: calm rows are
@@ -458,16 +463,31 @@ PROMISE(
 	int several = 0;
 	if (w < PARTS)
 		return 0;
-	for (int i = 0; i < PARTS; i++) {
-		rows[i] = line_start(i * room / PARTS + row_of(i, room / PARTS + 1), h, w);
+	inside(0, most + 2, h, w);
+	inside(0, 2, most + 2, w);
+	for (int i = 0; i < PARTS; i++)
+	LOOP(
+		writes(i, several, whole(rows), whole(uneven))
+		keeps(i >= 0 && i <= PARTS && several >= 0 && several <= PARTS * i && ALL_FIT(rows, i, size, PRODUCT(most + 2, w)))
+		lessens(PARTS - i)
+	)
+	{
+		rows[i] = lines_start(i * room / PARTS + row_of(i, room / PARTS + 1), most + 2, h, w);
 		for (int k = 0; k < PARTS; k++)
+		LOOP(writes(k, several, whole(uneven)) keeps(k >= 0 && k <= PARTS && several >= 0 && several <= PARTS * i + k) lessens(PARTS - k))
 			several += uneven[i][k] = !parts_alike(pixels, size, rows[i], rows[i] + w, w, k);
 	}
-	for (int n = 2; 4 * several >= PARTS * PARTS && n <= most; n++) {
+	for (int n = 2; 4 * several >= PARTS * PARTS && n <= most; n++)
+	LOOP(writes(n, *others) keeps(n >= 2 && n <= APART + 1) lessens(APART + 1 - n))
+	{
+		const uint32_t further = product(n, w);
 		int unlike = 0, telling = 0;
+		inside(n, 2, most + 2, w);
 		for (int i = 0; i < PARTS && 2 * unlike < PARTS * PARTS; i++)
+		LOOP(writes(i, unlike, telling) keeps(i >= 0 && i <= PARTS && unlike >= 0 && unlike <= PARTS * i && telling >= 0 && telling <= 255 * PARTS * i) lessens(PARTS - i))
 			for (int k = 0; k < PARTS; k++)
-				if (parts_alike(pixels, size, rows[i], rows[i] + n * w, w, k) && parts_alike(pixels, size, rows[i] + w, rows[i] + (n + 1) * w, w, k))
+			LOOP(writes(k, unlike, telling) keeps(k >= 0 && k <= PARTS && unlike >= 0 && unlike <= PARTS * i + k && telling >= 0 && telling <= 255 * (PARTS * i + k)) lessens(PARTS - k))
+				if (parts_alike(pixels, size, rows[i], rows[i] + further, w, k) && parts_alike(pixels, size, rows[i] + w, rows[i] + further + w, w, k))
 					telling += uneven[i][k];
 				else
 					unlike++;
@@ -633,7 +653,7 @@ PROMISE(needs(first >= 0 && first <= 3) writes() gives(returned >= 0 && returned
 {
 	int best = first, most = -1;
 	for (int i = 0; i < 4; i++)
-	COUNTS(i, 4, best, most)
+	LOOP(writes(i, best, most) keeps(i >= 0 && i <= 4 && best >= 0 && best <= 3) lessens(4 - i))
 	{
 		const int quarter = (first + i) & 3, seen = __builtin_popcount(squares >> (8 * (quarter >> 1) + 2 * (quarter & 1)) & 0x33);
 		best = seen > most ? quarter : best;
@@ -649,7 +669,7 @@ guess_seen(const uint32_t *frame, int w, int h, Rect r, const Unseen *hidden, in
 	const int across = (r.w + 15) >> 4, all = across * ((r.h + 15) >> 4);
 	int seen = all;
 	for (int i = 0; hidden && i < all; i++)
-	COUNTS(i, all, seen)
+	LOOP(writes(i, seen) keeps(i >= 0 && i <= all && seen >= all - i && seen <= all) lessens(all - i))
 		seen -= (hidden[i] & UNSEEN_ALL) == UNSEEN_ALL;
 	if (w < 8 || h < 8 || seen < 1)
 		return SMALLEST_FRAME;
@@ -668,7 +688,7 @@ guess_seen(const uint32_t *frame, int w, int h, Rect r, const Unseen *hidden, in
 		next = every - 1;
 		const unsigned squares = hidden ? ~hidden[i] & 0xffff : 0xffff;
 		const int quarter = seen_quarter(squares, row_of(taken++, 4)), x = r.x + i % across * 16 + (quarter & 1) * 8, y = r.y + i / across * 16 + (quarter >> 1) * 8;
-		const v128_t bits = place_bits(frame + line_start(y <= h - 8 ? y : h - 8, h, w) + (x <= w - 8 ? x : w - 8), w, per_step);
+		const v128_t bits = place_bits(frame + lines_start(y <= h - 8 ? y : h - 8, 8, h, w) + (x <= w - 8 ? x : w - 8), w, per_step);
 		sum = wasm_f32x4_add(sum, wasm_f32x4_mul(bits, wasm_f32x4_splat(WHOLE + __builtin_popcount(squares))));
 	}
 	/* A macroblock has 16 squares, and four quarters. */
