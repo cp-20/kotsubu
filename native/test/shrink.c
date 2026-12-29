@@ -268,6 +268,9 @@ compare(const char *name, const uint32_t *canvas, const uint32_t *src, int w, in
 		if (!(canvas[i] >> 24) != !canvas[i])
 			fail("%s: a color without alpha", name);
 		for (int c = 0; c < 4 && e[3] >= 0.5; c++) {
+			/* An alpha of a half can become 0, and then there is no color. Channel 3 says whether that is right. */
+			if (c < 3 && !(canvas[i] >> 24))
+				continue;
 			const double value = canvas[i] >> 8 * c & 255, d = c < 3 ? value * e[3] / 255 - e[c] : value - e[3];
 			const double most = c < 3 ? 0.52 * e[3] / 255 + r[c] + 2 * r[3] : 0.52 + r[3];
 			if (add_error(&error, d) > most)

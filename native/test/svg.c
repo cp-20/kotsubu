@@ -1845,7 +1845,7 @@ static void
 boxes(void)
 {
 	enum { PLACES = 2000, STEPS = 6 };
-	Outline o;
+	Outline o = { 0 };
 	if (!open_outline(&o, 3 * STEPS))
 		return;
 	const Transform m = { real(-2, 2), real(-2, 2), real(-2, 2), real(-2, 2), real(-50, 50), real(-50, 50) };

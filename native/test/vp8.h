@@ -87,6 +87,9 @@ is_clear(const uint8_t *data, size_t size)
 		const uint8_t *const sizes = data + 10 + d->frm_hdr.partition_length, *part = sizes + 3 * d->num_parts_minus_one;
 		for (uint32_t i = 0; i <= d->num_parts_minus_one && part < data + size; i++) {
 			clear &= *part != 255;
+			/* The last part has no size. It goes on up to the end. */
+			if (i == d->num_parts_minus_one)
+				break;
 			part += sizes[3 * i] | sizes[3 * i + 1] << 8 | sizes[3 * i + 2] << 16;
 		}
 	}
