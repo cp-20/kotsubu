@@ -59,6 +59,87 @@ block_place(int level, int scale)
 	return row < 1 << scale && column < 1 << scale ? 2 * (column << scale | row) : 0;
 }
 
+/* Try both sides of every boundary between vectors, with restart and stuffed bytes in front. */
+static void
+check_markers(void)
+{
+	for (size_t i = 0; i <= 132; i++) {
+		uint8_t bytes[136] = { 0 };
+		if (i >= 2) {
+			bytes[i - 2] = 0xff;
+			bytes[i - 1] = i % 2 ? 0xd3 : 0;
+		}
+		bytes[i] = bytes[i + 2] = 0xff;
+		bytes[i + 1] = 0xdb;
+		bytes[i + 3] = 0xd9;
+		if (skip_scan(bytes, 0, sizeof(bytes)) != i)
+			fail("missed the table at byte %zu\n", i);
+	}
+}
+
+/* Start at a segment with a fill byte. A scan has its header only. */
+static void
+check_segment(JpegReader *r, int marker, const uint8_t *data, int n)
+{
+	uint8_t file[7 + 65 + 65 + 129] = { 0xff, 0xd8, 0xff, 0xff, marker, (n + 2) >> 8, n + 2 };
+	if ((size_t) n > sizeof(file) - 7)
+		fail("the test segment is too long\n");
+	memcpy(file + 7, data, n);
+	const Image img = { .src = file, .len = 7 + n };
+	r->pos = 2;
+	const int status = read_segment(r, &img);
+	if (marker == 0xda) {
+		if (status != SCAN_STARTS || r->pos != 3 || segment_size(r, &img) != n ||
+			scan_kind(r, r->scan, file + 7, n) || start_scan(r, file + 7, n))
+			fail("cannot start scan %u\n", r->scans);
+	} else if (status || r->pos != img.len)
+		fail("cannot read marker %x\n", marker);
+	if (said_dqt.wrong || !QUANT_SAID(r))
+		fail("wrong steps or bits at scan %u, component %d, level %d\n", r->scans, any_component, any_level);
+}
+
+/* The first two components use table 3 at different times. Give the table back its old
+ * values for the later scans of the first component. Check every wave in memory. */
+static void
+check_steps(void)
+{
+	const uint8_t frame[] = { 12, 0, 8, 0, 8, 3, 31, 0x11, 3, 7, 0x11, 3, 241, 0x11, 0 };
+	const uint8_t first[] = { 1, 31, 0, 0, 0, 2 }, others[] = { 2, 7, 0, 241, 0, 0, 0, 0 };
+	const uint8_t more[] = { 1, 31, 0, 1, 63, 3 }, dc[] = { 1, 31, 0, 0, 0, 0x21 }, ac[] = { 1, 31, 0, 1, 63, 0x32 };
+	uint8_t tables[65 + 65 + 129] = { [65] = 3, [130] = 0x13 }, later[65] = { 3 };
+	for (int i = 0; i < 64; i++) {
+		tables[1 + i] = i + 1;
+		tables[66 + i] = 2;
+		tables[131 + 2 * i] = 0x80;
+		tables[132 + 2 * i] = i;
+		later[1 + i] = 192 - i;
+	}
+	Codes codes[MOST_CODES] = { 0 };
+	add_typical_codes(codes);
+	for (any_component = 0; any_component < 3; any_component++)
+		for (int wave = 0; wave < 64; wave++) {
+			any_steps = any_component < 2 ? 3 : 0;
+			any_level = jpeg_waves[wave];
+			Scan scan = { 0 };
+			JpegReader r = { .scan = &scan, .codes = codes };
+			jpeg_says_file();
+			check_segment(&r, 0xdb, tables, sizeof(tables));
+			check_segment(&r, 0xc2, frame, sizeof(frame));
+			check_segment(&r, 0xda, first, sizeof(first));
+			check_segment(&r, 0xdb, later, sizeof(later));
+			check_segment(&r, 0xda, others, sizeof(others));
+			check_segment(&r, 0xdb, tables, sizeof(tables));
+			check_segment(&r, 0xda, more, sizeof(more));
+			check_segment(&r, 0xda, dc, sizeof(dc));
+			check_segment(&r, 0xda, ac, sizeof(ac));
+			const int step = any_component == 0 ? 0x8000 + any_level : any_component == 1 ? 192 - any_level : 1 + any_level;
+			const int low = any_component == 0 ? (wave ? 2 : 1) : (wave ? -1 : 0);
+			const Component *const c = &r.component[any_component];
+			if ((uint16_t) c->quant[8 * (wave % 8) + wave / 8] != step || c->precision[any_level] != low || said_dqt.kept != step || said_dqt.low != low)
+				fail("wrong step or bits for component %d, wave %d\n", any_component, wave);
+		}
+}
+
 /* The reader has to find the same square, in all sizes. */
 static void
 compare(uint8_t *bytes, Tables *t, const Codes *codes, int before)
@@ -100,6 +181,8 @@ print_step(void)
 int
 main(int argc, char **argv)
 {
+	check_markers();
+	check_steps();
 	static uint8_t file[1 << 12], bytes[INPUT_ROOM];
 	static Codes codes[MOST_CODES];
 	static Tables tables;

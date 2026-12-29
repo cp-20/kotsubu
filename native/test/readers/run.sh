@@ -78,7 +78,7 @@ fi
 if [ "$name" = squares ]; then
     mkdir -p build/readers
     emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test native/test/readers/squares.c \
-        native/{planes,lanczos,jpeg-data,jpeg-wide}.c \
+        native/{planes,lanczos,jpeg-data,jpeg-wide,exif}.c \
         -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -o build/readers/squares.cjs
 fi
 if [ "$name" = deflate ]; then
