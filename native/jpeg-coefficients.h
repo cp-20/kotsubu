@@ -569,6 +569,8 @@ read_few(uint32_t from, int n, const Few *t, const Codes *dc, const Codes *ac, u
 PROMISE(
 	SOME_BLOCKS(out, n, step, 1)
 	SOME_NUMBERS(from, n)
+	/* For a page, the length of the last block also needs the entry after it. FOR_MCUS leaves room for 16. */
+	needs(!lanes.flat || from + (n - 1) * lanes.parts + 1 < lanes.room)
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
 	writes(whole(out))
 )

@@ -71,6 +71,7 @@ PROMISE(
 	needs(out == NULL || (most >= 1 && most <= MOST_PAIRS && object(out, sizeof(Pair) * most)))
 	writes(IF_ANY(out))
 	gives(returned >= 0 && returned <= MOST_PAIRS)
+	gives(!out || !returned || out[0].weight[0] > 0)
 )
 {
 	int pairs = 0, open = -1, sum = 0;
@@ -80,6 +81,7 @@ PROMISE(
 		writes(j, pairs, open, sum; IF_ANY(out))
 		keeps(j >= window.start && j <= window.end && sum >= 0 && sum <= a->most && (out == NULL || pairs <= most))
 		keeps(open < 0 ? open == -1 && pairs == 0 : pairs >= 1 && pairs <= MOST_PAIRS && open < j && 2 * (pairs - 1) <= open)
+		keeps(!out || !pairs || out[0].weight[0] > 0)
 		lessens(window.end - j)
 	)
 	{
@@ -101,7 +103,11 @@ PROMISE(
 	}
 	if (out)
 		for (int k = pairs; k < most; k++)
-		COUNTS(k, most, whole(out))
+		LOOP(
+			writes(k, whole(out))
+			keeps(k >= pairs && k <= most && (!pairs || out[0].weight[0] > 0))
+			lessens(most - k)
+		)
 			out[k] = (Pair) { .offset = out[0].offset };
 	return pairs;
 }

@@ -1,5 +1,5 @@
-// Mistakes in the way animated WebP and PNG files count their frames, and in the programs that the proofs compare them with: see ../planted.mjs
-import { value } from "./reasons.mjs";
+// Mistakes in drawing and counting WebP and PNG frames, including the reference programs. See ../planted.mjs.
+import { calls, gives, value } from "./reasons.mjs";
 
 const once = "each frame counts once", place = "it counts with its own place and end", right = "the frame has the right place and the right end", starts = "the frame begins at the right place", all = "all frames count";
 // The promise of apng_count() is in another file, so CBMC says this in its own words.
@@ -7,6 +7,15 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    // Without marks only the first WebP frame can be drawn in a different order from RGBA.
+    ["a WebP canvas loses the requested color order", "webp-animation.c", "webp_open", ".rgba = rgba", ".rgba = 0", gives],
+    ["a PNG canvas loses the requested color order", "apng.c", "apng_open", ".rgba = rgba", ".rgba = 0", gives],
+    ["the reader reverses the requested color order", "complete/codec.c", "animation_open", "webp_open(a, src, len, rgba)", "webp_open(a, src, len, !rgba)", gives],
+    ["a movie opens without requesting RGBA", "complete/codec.c", "movie_open", "animation_open(a, src, len, 1)", "animation_open(a, src, len, 0)", calls("check_animation")],
+    ["the still reader skips the first frame without marks", "complete/codec.c", "read_animation", "first_frame(&a, img) :", "(a.index = !!a.frames, first_frame(&a, img)) :", calls("animation_next")],
+    ["the next frame begins at one without marks", "complete/codec.c", "animation_next", "return a->is_png ? apng_next", "a->index = !!a->frames;\n\treturn a->is_png ? apng_next", calls("webp_next")],
+    ["a WebP animation blends its first frame without marks", "webp-animation.c", "webp_next", "const int alone = a->index == 0 || (full", "const int alone = (full", calls("draw_webp")],
+
     ["the place of a WebP frame isn't doubled", "webp-file.c", "webp_frame", ".y = 2 * little24(d + 3) }", ".y = little24(d + 3) }", starts],
     ["the blend flag of a WebP frame says that it goes away", "webp-file.c", "webp_frame", ".gone = d[15] & 1 };", ".gone = d[15] & 2 };", starts],
     ["the first WebP frame is skipped", "webp-file.c", "webp_file", "			f->next = start;", "			f->next = at;"],

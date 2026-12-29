@@ -85,10 +85,11 @@ typedef struct {
 #define WEBP_STATE(a) (CHUNKS(&(a)->webp.file) && (a)->webp.file.end <= (a)->size && (a)->webp.file.w == (a)->w && (a)->webp.file.h == (a)->h)
 #define ANIMATION_CHANGES(a) (a)->index, (a)->gone, (a)->last, (a)->webp, (a)->png.at, (a)->png.walk, (a)->png.late, ANIMATION_DRAWN(a); IF_ANY((a)->below)
 /* What opening one gives, and what closing it needs */
-#define ANIMATION_OPENED(a, file, length) \
+#define ANIMATION_OPENED(a, file, length, order) \
 	gives(points((a)->data, file) && (a)->size == (length)) \
 	gives(returned ? missing((a)->canvas) : ANIMATION_CANVAS(a)) \
 	gives(ANIMATION_BELOW(a) && missing((a)->marks)) \
+	gives(returned || ((a)->index == 0 && (a)->rgba == (order))) \
 	gives(returned || (ANIMATION_STATE(a) && ANIMATION_NEW(a))) \
 	gives(PROFILE((a)->profile))
 /* The only other reason for 413 */
@@ -101,14 +102,14 @@ int webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && size <= 1 << 28 && object(data, size))
 	writes(*a, heap)
-	ANIMATION_OPENED(a, data, size)
+	ANIMATION_OPENED(a, data, size, rgba)
 	gives(returned != 413 || heap_can_fail || CANVAS_TOO_LARGE(a->w, a->h, MOST_CANVAS))
 );
 int apng_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && size <= 1 << 28 && object(data, size))
 	writes(*a, heap)
-	ANIMATION_OPENED(a, data, size)
+	ANIMATION_OPENED(a, data, size, rgba)
 );
 /* Draw the next frame. duration is in ms. */
 int webp_next(Animation *a, int *duration)

@@ -22,7 +22,7 @@ import { ACROSS, DOWN, strengthError } from "./jpeg-errors.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
 import { ABOVE, IN, LANES, LAST, MORE, OUT, absolute, extended, join, lowest, split, term } from "./symbolic.mjs";
 import {
-    And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isTerm, simplify, substitute,
+    And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Op, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isFloatNumber, isTerm, simplify, substitute,
 } from "./z3.mjs";
 
 export const CLOSE = 0.5001; // How far a rounded number may be away: a tiny bit more than half, because factors or floats aren't exact
@@ -208,8 +208,14 @@ function* pngCases() {
         yield* [[PAETH, PAETH], [PAETH, PAETH, PAETH], [UP, PAETH], [PAETH, UP], [AVERAGE, AVERAGE], [AVERAGE, PAETH]].map(filters => [type, 8, 1, filters, ""]);
         yield* [PAETH, AVERAGE].map(filter => [type, 8, 0, [filter, filter], ""]);
         yield* pairs([0, 1], [PAETH, AVERAGE]).map(([y, filter]) => [type, 8, y, Array(4).fill(filter), ""]);
-        // One before or behind them, and four that aren't the same
-        yield* [[UP, ...Array(4).fill(PAETH)], Array(5).fill(AVERAGE), [PAETH, PAETH, PAETH, AVERAGE]].map(filters => [type, 8, 1, filters, ""]);
+        // One before or behind them, or a fourth filter that keeps them apart.
+        yield* [[UP, ...Array(4).fill(PAETH)], Array(5).fill(AVERAGE), [PAETH, PAETH, PAETH, UP]].map(filters => [type, 8, 1, filters, ""]);
+        // Each of the four can have either filter. The two uniform cases are above.
+        for (let mask = 1; mask < 15; mask++) {
+            const filters = many(4, i => mask & (1 << i) ? PAETH : AVERAGE);
+            yield* [0, 1].map(y => [type, 8, y, filters, ""]);
+        }
+        yield [type, 8, 1, [PAETH, AVERAGE, PAETH, AVERAGE], "one span"];
     }
     // One or two spans of 16 and the pixel after them. Leave every difference and every byte above independent:
     // the proof must find out from the tests of the code when repeating a pixel or copying the upper row is right.
@@ -306,6 +312,21 @@ export const sameExcept = (free, conditions, value) => And(conditions.toSpliced(
 
 /** The bytes that the file has for a row of finished pixels. They begin with red, pixels in memory with blue. */
 const stored = (pixels, size, step) => many(size, k => pixels[4 * Math.floor(k / step) + (6 - k % step) % 4]);
+
+// The reader refuses these headers before looking for a palette or any rows.
+proof("PNG", [
+    [7, 8, 1, 1, 422], [PALETTE, 16, 1, 1, 422], [GRAY, 3, 1, 1, 422],
+    [RGBA, 8, 0, 1, 422], [RGBA, 8, 1, 0, 422], [RGB, 8, 8193, 1, 413], [RGB, 8, 1, 8193, 413],
+], function* png_rows(execute, type, depth, w, h, status) {
+    const prepare = m => {
+        m.write(PNG_HEADER, pngHeader(w, h, type, depth));
+        return [PNG_HEADER, ...Array(12).fill(0)];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, status];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16]; // all_free() and no allocation
+    }
+});
 
 // Pixels from the header, the palette and the decompressed rows of a file
 proof("PNG", [...pngCases()], function* png_rows(execute, type, depth, y, filters, special, finished = filters.length) {
@@ -1839,8 +1860,9 @@ proof("ANY_COLORS", [[1, 1], [1, 2], [2, 3], [2, 4], [2, 7], [1, 16]], function*
 });
 
 // Pixels can come in the order in which the data has them: green, red, blue and alpha. Tiles have 1 << shift pixels.
-// The last cases change rows in their place.
-const FIRST_STEPS = [...pairs([2, 10, 14], [false, true]).map(([w, inPlace]) => [w, 0, 2, 0, 2, inPlace]), [6, 2, 3, 2, 2], [15, 7, 2, 2, 3]];
+// A group of 16 can be all zeros. Follow it with the next tile or with a second group of the same tile.
+const FIRST_STEPS = [...pairs([2, 10, 14], [false, true]).map(([w, inPlace]) => [w, 0, 2, 0, 2, inPlace]),
+    [6, 2, 3, 2, 2], [15, 7, 2, 2, 3], [16, 0, 1, 1, 4], [17, 0, 1, 2, 4, true], [32, 0, 1, 1, 5, true]];
 proof("LOSSLESS_COLORS", pairs(FIRST_STEPS, pairs([0, 1], [NO_CHANGE, NEGATE, ADD_GREEN])).map(([[w, y, count, across, shift, inPlace = false], x]) => [w, y, count, across, shift, ...x, inPlace]),
 function* lossless_crossed(execute, w, y, count, across, shift, reorder, last, inPlace) {
     const stride = 4 * w + 64, [from, fromStride] = inPlace ? [OUT, stride] : [IN, 100];
@@ -3847,26 +3869,32 @@ proof("GIF_PLANES", [[]], function* planes_words(execute) {
 
 // The sums of two new rows and of their colors, for each column of the source. rows: those of the source, in pairs. used[i]
 // has a number for both new rows: 1 if they need the first row of pair i, 2 for the second one, 3 for both. In a canvas
-// with indices, all pixels have different ones here, because planes_words is about all others. same: they have a single one in
-// 16 columns. Then the code multiplies its color with the sums of the weights, so these are known here.
+// with indices, 16 columns can have one index (1), a change only in the last column of the last row ("last") or
+// different indices throughout ("many"). The first two use fixed weights with the same totals, so a difference needs
+// to come from the pixels. The others use arbitrary weights up to those totals.
+// An empty span must leave the previous sums alone without reading any pixels.
 //
 // These are the rows of the second line. The first one has them the other way round, and without weights.
 const LIGHTS = [254, 190], TINTS = 64000;
 const ROWS_BELOW = [[[7], [[3, 3]]], [[3, 4, 5], [[3, 0], [0, 3]]], [[3, 9, 10, 11], [[0, 3], [3, 0]]], [[2, 3, 4, 5, 8, 31], [[3, 0], [0, 3], [0, 3]]], [[2, 3, 4, 5, 8], [[0, 3], [3, 0], [3, 0]]],
     [[0, 1, 2, 3, 4, 5, 6], [[3, 0], [3, 0], [0, 3], [0, 3]]], [range(20, 30), [[3, 0], [3, 3], [3, 3], [3, 3], [0, 3]]],
     [[2, 3, 6, 7], [[3, 0], [0, 3]]], [[2, 3, 4, 5], [[3, 2], [1, 3]]], [[2, 3, 4, 5, 8], [[3, 0], [1, 3], [0, 1]]]];
-proof("GIF_PLANES", ROWS_BELOW.flatMap(([rows, used]) => [[rows, used, 0], [rows, used, 1], [rows, used, 1, 1]]),
+proof("GIF_PLANES", ROWS_BELOW.flatMap(([rows, used]) => [[rows, used, 0], [rows, used, 1], [rows, used, 1, 1], [rows, used, 1, "last"], [rows, used, 1, "many"],
+    [rows, used, 0, "empty"], [rows, used, 1, "empty"]]),
 relies("gif-planes.c", ".any = { a.weight[0] | b.weight[0], a.weight[1] | b.weight[1] },"),
 relies("gif-planes.c", "ROWS_MOST = 254"), relies("gif-planes.c", "TINT_SUM = 64000"),
-function* planes_rows(execute, rows, used, indexed, same = 0) {
-    const w = same ? 24 : 12, start = 4, end = same ? 20 : 10, columns = same ? 16 : 8, distance = w + 8, count = used.length;
+function* planes_rows(execute, rows, used, indexed, block = 0) {
+    const empty = block === "empty", fixedWeights = empty || block === 1 || block === "last";
+    const w = block ? 24 : 12, start = 4, end = block ? 20 : 10, columns = block ? 16 : 8, distance = w + 8, count = used.length;
+    // For a single source row weigh_line uses half the total. Each weight must fit in a signed 16-bit lane.
+    const tints = fixedWeights && rows.length === 1 ? TINTS / 2 : TINTS;
     const needs = (k, i) => used[i >> 1][k] >> i % 2 & 1;
     /** Numbers with this sum, for the rows that count */
     const shared = (sum, counts) => { const all = rows.filter((_, i) => counts(i)).length; let left = sum; return rows.map((_, i) => { const part = !counts(i) ? 0 : Math.ceil(left / (all - rows.slice(0, i).filter((_, j) => counts(j)).length)); left -= part; return part; }); };
     const prepare = m => {
         const size = indexed ? 1 : 4;
-        m.lights = same ? [0, 1].map(k => shared(LIGHTS[k], i => needs(k, i)).map(byte)) : [0, 1].map(k => rows.map((_, i) => needs(k, i) ? m.unknown(`light${k}_${i}`, 8) : byte(0)));
-        m.tints = same ? shared(TINTS, () => true).map(x => BitVecVal(x, 16)) : rows.map((_, i) => m.unknown(`tint${i}`, 15));
+        m.lights = fixedWeights ? [0, 1].map(k => shared(LIGHTS[k], i => needs(k, i)).map(byte)) : [0, 1].map(k => rows.map((_, i) => needs(k, i) ? m.unknown(`light${k}_${i}`, 8) : byte(0)));
+        m.tints = fixedWeights ? shared(tints, () => true).map(x => BitVecVal(x, 16)) : rows.map((_, i) => m.unknown(`tint${i}`, 15));
         for (let i = 0; i < count; i++) {
             const both = [2 * i, 2 * i + 1], at = ABOVE + 96 * (count + i), weigh = (list, x) => x < rows.length ? whole(list[x]) : word(0);
             m.write(at, [0, 1].flatMap(k => both.flatMap(x => Array(4).fill(weigh(m.lights[k], x)).flatMap(x => [low16(x), low16(x.shl(6))]))), 16);
@@ -3875,24 +3903,32 @@ function* planes_rows(execute, rows, used, indexed, same = 0) {
             m.write(at - 96 * count, Array(80).fill(byte(0)));
             m.write(at - 96 * count + 80, [...both.map(x => rows.toReversed()[x] ?? rows[0]), 1, 1].map(word), 32);
         }
-        m.write(MORE, [[count, 0, 1, 1, 1], [count, rows.length % 2, ...LIGHTS, TINTS]].flat().map(word), 32);
-        // The rows of four columns at a time. In a canvas with indices, each has its own one.
-        const one = same && m.unknown("word", 32);
-        m.words = many(columns, x => rows.map((_, i) => one || m.unknown(`word${x}_${i}`, 32)));
-        if (indexed) m.write(m.module.variables.get("planes_palette").start, same ? [one] : m.words.flat(), 32);
-        rows.forEach((row, i) => m.write(IN + size * (row * w + start), m.words.map((column, x) => same ? byte(0) : indexed ? byte(x * rows.length + i) : column[i]), 8 * size));
-        m.assumed = same ? [] : [...m.lights.map((list, k) => Sum(list.map(whole)).le(LIGHTS[k])), Sum(m.tints.map(whole)).le(TINTS)];
+        m.write(MORE, [[count, 0, 1, 1, 1], [count, rows.length % 2, ...LIGHTS, tints]].flat().map(word), 32);
         leave(m, "planes_pairs");
+        if (empty) {
+            m.old = samples(m, "sum", OUT, 4 * distance, 16);
+            return [IN, ABOVE, MORE, OUT, w, indexed, start, start];
+        }
+        const index = (x, i) => !fixedWeights ? x * rows.length + i : Number(block === "last" && x === columns - 1 && i === rows.length - 1);
+        const palette = fixedWeights && many(block === 1 ? 1 : 2, i => m.unknown(i ? "last" : "word", 32));
+        m.words = many(columns, x => rows.map((_, i) => palette ? palette[index(x, i)] : m.unknown(`word${x}_${i}`, 32)));
+        if (indexed) m.write(m.module.variables.get("planes_palette").start, palette || m.words.flat(), 32);
+        rows.forEach((row, i) => m.write(IN + size * (row * w + start), m.words.map((column, x) => indexed ? byte(index(x, i)) : column[i]), 8 * size));
+        m.assumed = fixedWeights ? [] : [...m.lights.map((list, k) => Sum(list.map(whole)).le(LIGHTS[k])), Sum(m.tints.map(whole)).le(tints)];
         return [IN, ABOVE, MORE, OUT, w, indexed, start, end];
     };
     for (const m of execute(prepare)) {
+        if (empty) {
+            yield* zip(m.read(OUT, m.old.length, 16), m.old);
+            continue;
+        }
         // The code leaves out rows without a weight, and adds rows before it multiplies them with the same one.
-        const fixed = same ? [] : m.fixed([...m.lights.flat(), ...m.tints]), here = x => substitute(x, fixed);
+        const fixed = fixedWeights ? [] : m.fixed([...m.lights.flat(), ...m.tints]), here = x => substitute(x, fixed);
         for (let k = 0; k < 4; k++) {
-            const weights = k < 2 ? m.lights[k] : m.tints, [most, bits] = k < 2 ? [LIGHTS[k], 5] : [TINTS, 11], part = [brightnessOf, brightnessOf, blueOf, redOf][k];
+            const weights = k < 2 ? m.lights[k] : m.tints, [most, bits] = k < 2 ? [LIGHTS[k], 5] : [tints, 11], part = [brightnessOf, brightnessOf, blueOf, redOf][k];
             for (const [x, result] of m.read(OUT + 2 * (k * distance + start), columns, 16).entries()) {
                 // For one color, the mean is this color. So the numbers are exactly those that all others only come close to.
-                if (same) {
+                if (block === 1) {
                     yield [result, low16(LShR(part(m.words[x][0]).mul(most).add((1 << bits - 1) + Math.floor((k < 2 ? 16 * most / 32 : 4 * most / 64))), bits))];
                     continue;
                 }
@@ -4273,6 +4309,24 @@ proof("RESIZE", pairs(range(1, 255, 32), [0, 1]), function* resize_add_clear_aga
     }
 });
 
+// Check the dispatch to the repeated-row kernel too, including sums from earlier rows.
+proof("RESIZE", [[2, 127, 4, 1], [3, 80, 8, 0], [4, 63, 4, 1], [1, 80, 8, 0, 2], [1, 60, 8, 0, 4]],
+function* resize_group(execute, again, weight, w, start, n = 1) {
+    const prepare = m => {
+        m.row = samples(m, "x", IN, 4 * w);
+        m.write(ABOVE, many(4, i => i < n ? weight : 0), 16);
+        m.sums = firstSums(m, 4 * w, start);
+        return [IN, ABOVE, OUT, OUT + 64, w, start, n, again];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, [result, before, sum]] of zip(m.read(OUT, 4 * w, 16), m.sums, m.read(OUT + 64, 4 * w, 16)).entries()) {
+            const once = sum.sub(TOP);
+            yield new Near(once, weightedChannel(m.row, i, weight), 1.5, { high: 65535 });
+            yield [result, before.add(once.mul(n * again))];
+        }
+    }
+});
+
 // Which rows of opaque and transparent pixels need to mask hidden colors
 proof("RESIZE", [[]], function* resize_kind(execute) {
     for (const w of [...range(0, 10), 17, 32]) {
@@ -4285,6 +4339,20 @@ proof("RESIZE", [[]], function* resize_kind(execute) {
             const binary = m.pixels.map((x, i) => Or(opaque[i], ULT(x, 1 << 24)));
             yield [m.returned, If(And(opaque), word(0), If(And(plain), word(1), If(And(binary), word(-1), word(2))))];
         }
+    }
+});
+
+// All 32 pixels of the chunk must agree with every row, including the last one.
+proof("RESIZE", [[1, 32], [2, 35], [4, 64], [3, 0]], relies("repeats.h", "REPEATS_CHUNK = 32,"),
+function* resize_chunk(execute, n, stride) {
+    const prepare = m => {
+        m.above = samples(m, "above", ABOVE, 32, 32);
+        m.rows = many(stride ? n : 1, i => samples(m, `row${i}_`, IN + 4 * stride * i, 32, 32));
+        return [ABOVE, IN, 4 * stride, n];
+    };
+    for (const m of execute(prepare)) {
+        const changes = m.rows.flatMap(row => zip(row, m.above).map(([a, b]) => a.ne(b)));
+        yield [m.returned, oneIf(Or(changes))];
     }
 });
 
@@ -4377,6 +4445,7 @@ proof("RESIZE", pairs([0, 1], [1, 2, 3, 4, 5]),
         for (const [start, end, empty] of [[0, 0, 0], [8, 11, 0], clear && each > 1 ? [0, 7, 2 * each + 6] : [0, 7, 0]]) {
             const prepare = m => {
                 m.table = pairsOf(m, each, w, false, !clear, empty);
+                m.prefix = samples(m, "old", OUT, 4 * start);
                 m.scratch(OUT + 4 * end, 4 * upTo(end, 4));
                 m.sums = many(4 * (2 * each + w + empty), i => i < 4 * empty ? BitVecVal(0, 16) : m.unknown(`sum${i}`, 16));
                 m.write(IN, m.sums.map(x => x.xor(TOP)), 16);
@@ -4396,6 +4465,7 @@ proof("RESIZE", pairs([0, 1], [1, 2, 3, 4, 5]),
                 return [IN, ABOVE, each, m.down, m.across, OUT, start, end, w, clear];
             };
             for (const m of execute(prepare)) {
+                yield* zip(m.read(OUT, m.prefix.length), m.prefix);
                 for (const [x, places] of [...m.table.entries()].slice(start, end)) {
                     const out = m.read(OUT + 4 * x, 4);
                     if (x < 4 && empty) {
@@ -4701,24 +4771,267 @@ function opaquePixels(m, count, margin = 0) {
     return pixels;
 }
 
-// The mean of the area below each new pixel, with the tables of weights. If a new row has more than 257 different places in the
-// source, its weights are rounded.
-proof("RESIZE", [[3, 3, 2, 2, 1, CLOSE], [5, 4, 3, 3, 1, CLOSE], [7, 2, 4, 1, 1, CLOSE], [4, 5, 1, 2, 6, CLOSE], [9, 3, 2, 2, 7, CLOSE], [2, 131, 1, 3, 1, CLOSE], [1, 509, 1, 8, 1, 1.85]],
+// A bad size or orientation is refused before the first allocation or read of pixels.
+proof("RESIZE", [
+    [1, 1, 0, 1, 1], [1, 1, 1, 0, 1], [8193, 1, 1, 1, 1], [1, 8193, 1, 1, 1],
+    [1, 1, 2, 1, 1], [1, 1, 1, 2, 1], [1, 1, 1, 1, 0], [1, 1, 1, 1, 9],
+], function* resize_areas(execute, w, h, newW, newH, orientation) {
+    for (const m of execute(() => [IN, OUT, w, h, newW, newH, orientation, 0, 0, 0, 0])) {
+        yield [m.returned, 0];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16];
+    }
+});
+
+// Only the indicated request fails, even when the function tries other allocations afterwards.
+function areaMemory(m, fail = 0) {
+    m.scratch(LAST, 0x8000);
+    m.write(LAST + 4, [fail], 32);
+}
+
+// The filter, line, table and sums, then the comparison and its three buffers. The half-size
+// filter needs only the filter, line and a spare row. A failure must not consume or produce pixels.
+proof("RESIZE", [
+    ...many(8, i => [64, 6, 4, 3, 1, i + 1, "memory"]),
+    [64, 1, 4, 1, 0, 5, "memory"], // A single opaque row also needs the comparison.
+    ...many(3, i => [4, 4, 2, 2, 1, i + 1, "memory"]),
+], function* resize_areas(execute, w, h, newW, newH, alpha, fail) {
+    for (const m of execute(m => {
+        areaMemory(m, fail);
+        return [IN, OUT, w, h, newW, newH, 1, alpha, 1, 0, 1];
+    })) yield [m.returned, 0];
+});
+
+proof("RESIZE", [[5, "memory"]], function* resize_prefix(execute, fail) {
+    for (const m of execute(m => {
+        areaMemory(m, fail);
+        return [IN, OUT, 64, 6, 4, 3, 1, 0];
+    })) yield [m.returned, -1];
+});
+
+// For more than 64 source rows per new one, take 64 midpoints as in Kernel.share in Spec/Resize.lean.
+// A midpoint exactly on a boundary belongs to the row that begins there. Columns always use the whole area.
+const rowsOfArea = (y, h, newH) => h <= 64 * newH ? sharesOf(y, h, newH) :
+    many(64, i => [Math.floor(((128 * y + 2 * i + 1) * h) / (128 * newH)), Fraction.of(1, 64)]);
+
+// The mean of the area below each new pixel, including a partial turn and rounded weights for 509 rows.
+proof("RESIZE", [[3, 3, 2, 2, 1, CLOSE], [5, 4, 3, 3, 1, CLOSE], [7, 2, 4, 1, 1, CLOSE], [4, 5, 1, 2, 6, CLOSE], [9, 3, 2, 2, 7, CLOSE], [2, 131, 1, 3, 1, CLOSE], [1, 509, 1, 8, 1, 1.85],
+    [1, 64, 1, 1, 1, CLOSE], [1, 65, 1, 1, 1, CLOSE], [1, 128, 1, 1, 1, CLOSE], [3, 129, 2, 2, 1, CLOSE]],
     function* resize_areas(execute, w, h, newW, newH, orientation, error) {
         const prepare = m => {
             m.pixels = opaquePixels(m, w * h);
-            m.scratch(LAST, 0x8000);
-            return [IN, OUT, w, h, newW, newH, orientation];
+            areaMemory(m);
+            return [IN, OUT, w, h, newW, newH, orientation, 0, 0, 0, 0];
         };
         for (const m of execute(prepare)) {
             yield [m.returned, 1];
             for (const [y, x] of pairs(range(0, newH), range(0, newW))) {
                 const { place: [column, row], width } = oriented(orientation, x, y, newW, newH), out = m.read(OUT + 4 * (row * width + column), 4);
-                for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.pixels, w, c, sharesOf(x, w, newW), sharesOf(y, h, newH)), error);
+                for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.pixels, w, c, sharesOf(x, w, newW), rowsOfArea(y, h, newH)), error);
                 yield [out[3], 255];
             }
         }
     });
+
+// All rows arrive, possibly in several calls. With zero stride only one copy of a group is stored.
+// Each group of 32 columns that changes has the row number in the red channel of its first pixel.
+const AREA_ALPHA = {
+    opaque: () => 255,
+    hidden: (x, y) => y % 2 && x % 3 ? 0 : 255,
+    first: (x, y) => !y && !x ? 0 : 255,
+    middle: (x, y, h) => y === Math.floor(h / 2) && !x ? 0 : 255,
+    fade: (x, y) => y < 2 ? 255 : 255 - 100 * (x % 3),
+    rise: (x, y) => y ? 255 : 255 - 100 * (x % 3),
+    thin: () => 170,
+    last: (x, y, h) => y === h - 1 && !x ? 0 : 255,
+    translucent: x => 255 - 100 * (x % 3),
+};
+
+// A masked pixel takes its sign from the high bit of alpha. Check each known sign before using
+// it to reduce the bytes and the inverse of alpha. Keep the other arithmetic for the error bounds.
+function* maskedColors(out) {
+    const terms = new Set(), signs = [];
+    function visit(x) {
+        if (!x.parts.length || terms.has(x)) return;
+        terms.add(x);
+        x.parts.forEach(visit);
+    }
+    out.forEach(visit);
+    for (const test of terms) {
+        if (test.kind !== Op.SLT || test.parts[0].size !== 32 || test.parts[1].value !== 0n) continue;
+        const sign = simplify(Extract(31, 31, test.parts[0])).value;
+        if (sign === null) continue;
+        yield [oneIf(test), Number(sign)];
+        signs.push([test, BoolVal(sign === 1n)]);
+    }
+    const known = [];
+    for (const x of terms) {
+        if (x.size !== 8 && !x.sort.isFloat) continue;
+        const y = simplify(substitute(x, signs));
+        if (y.value !== null || y.isVariable || isFloatNumber(y)) known.push([x, y]);
+    }
+    return out.map(x => substitute(x, known));
+}
+
+proof("RESIZE", [
+    [4, 8, 2, 1, 8, "opaque"], [4, 6, 2, 1, 6, "opaque"], [3, 2, 2, 1, 2, "opaque"], [5, 5, 3, 2, 2, "opaque"],
+    [4, 4, 2, 2, 4, "opaque"], [3, 2, 3, 2, 1, "opaque"], [5, 4, 2, 2, 4, "hidden"],
+    [3, 9, 1, 1, 9, "first"], [3, 9, 1, 1, 9, "last"], [5, 4, 2, 2, 2, "opaque", "same"],
+    [5, 4, 2, 2, 2, "hidden", "same"], [3, 4, 2, 2, 4, "translucent"], [3, 4, 2, 2, 2, "translucent", "same"],
+    [4, 4, 1, 2, 2, "translucent", "same"], [4, 9, 1, 1, 9, "last"], [4, 10, 1, 1, 10, "last"],
+    [4, 8, 1, 1, 8, "first"], [4, 6, 1, 1, 6, "first"], [4, 6, 1, 1, 6, "opaque", "kept"],
+    [64, 5, 8, 1, 5, "opaque", "kept"], [4, 4, 2, 2, 2, "opaque", "kept"],
+    [66, 4, 32, 2, 4, "opaque", "kept"], [66, 4, 32, 2, 4, "opaque", "kept same"],
+    [64, 4, 8, 2, 1, "opaque", "kept"], [64, 4, 8, 2, 2, "opaque", "kept same"], [64, 4, 8, 2, 0, "opaque", "kept"],
+    [1, 128, 1, 1, 128, "first"], [4, 3, 2, 1, 3, "translucent"], [3, 5, 2, 3, 2, "translucent", "same"],
+    [3, 9, 2, 3, 9, "opaque", "same"], [3, 6, 2, 2, 1, "opaque", "same"], [3, 6, 2, 2, 4, "opaque", "same"],
+    [64, 4, 8, 2, 0, "opaque", "kept rgb"], [64, 6, 8, 2, 1, "opaque", "kept still"],
+    [64, 6, 8, 2, 3, "opaque", "kept same still"], [64, 6, 8, 2, 6, "opaque", "kept same"],
+    [64, 4, 8, 2, 1, "opaque", "kept right"], [64, 4, 8, 2, 4, "opaque", "kept right"],
+    [64, 12, 8, 6, 12, "opaque", "kept all"], [64, 12, 8, 6, 2, "opaque", "kept same all"],
+    [64, 12, 8, 6, 1, "opaque", "kept all"], [64, 4, 8, 2, 4, "opaque", "kept still"],
+    [64, 6, 4, 3, 6, "last", "kept"], [64, 6, 4, 3, 1, "first", "kept"], [64, 4, 4, 2, 2, "translucent", "kept same"],
+    [64, 4, 4, 4, 4, "opaque", "kept"], [160, 4, 20, 2, 1, "opaque", "kept ends"], [160, 4, 20, 2, 4, "opaque", "kept ends"],
+    [1, 10, 1, 1, 10, "last"], [4, 4, 1, 1, 4, "translucent"], [3, 3, 2, 1, 3, "translucent", "same"],
+    [4, 4, 2, 2, 1, "opaque"], [8, 6, 4, 3, 3, "opaque"], [4, 4, 2, 2, 1, "translucent", "same"],
+    [3, 128, 1, 1, 1, "opaque", "same"], [3, 129, 1, 2, 65, "opaque", "same"],
+    [64, 6, 8, 2, 1, "opaque", "kept same"], [64, 7, 8, 3, 2, "opaque", "kept same"], [64, 6, 8, 2, 4, "opaque", "kept same"],
+    [64, 6, 4, 3, 1, "translucent", "kept"], [64, 6, 4, 3, 1, "middle", "kept"], [64, 6, 4, 3, 2, "middle", "kept same"],
+    [64, 8, 4, 4, 2, "middle", "kept"], [64, 14, 4, 7, 2, "translucent", "kept same"],
+    [3, 4, 1, 1, 4, "translucent"], [64, 4, 4, 2, 4, "first", "kept same"],
+    [64, 9, 8, 3, 9, "opaque", "kept same"], [64, 8, 8, 2, 8, "opaque", "kept still"],
+    [64, 8, 8, 2, 2, "opaque", "kept still"], [64, 8, 8, 2, 3, "opaque", "kept still"],
+    [128, 6, 8, 3, 2, "opaque", "kept same still"], [160, 6, 8, 3, 2, "opaque", "kept same"],
+    [64, 6, 4, 3, 2, "translucent", "kept"], [64, 6, 4, 3, 2, "fade", "kept"],
+    [64, 5, 4, 3, 2, "opaque", "kept"], [64, 5, 4, 3, 2, "opaque", "kept same"],
+    [64, 8, 4, 4, 4, "rise", "kept same"], [1, 128, 1, 1, 128, "thin", "same"],
+    [256, 6, 4, 3, 2, "opaque", "kept same still"], [160, 6, 8, 3, 2, "opaque", "kept same right"],
+    [64, 6, 8, 3, 2, "first", "kept same"], [1, 96, 1, 1, 96, "thin", "same"],
+], function* resize_areas(execute, w, h, newW, newH, count, kind, special = "") {
+    const same = special.includes("same"), kept = special.includes("kept"), stored = same ? Math.ceil(h / count) : h;
+    const moves = x => special.includes("all") || (!special.includes("still") &&
+        (special.includes("ends") ? x < 32 || x >= w - 32 : special.includes("right") ? x >= 32 : x < 32));
+    const alpha = kind !== "opaque" || (kept && !special.includes("rgb"));
+    const rowOf = y => same ? Math.floor(y / count) : y, opacity = (x, y) => AREA_ALPHA[kind](x, y, stored);
+    const prepare = m => {
+        const colors = samples(m, "x", IN, 4 * w * stored);
+        m.pixels = colors.map((value, i) => {
+            const x = i % (4 * w) >> 2, y = Math.floor(i / (4 * w)), c = i % 4;
+            if (c === 3) return byte(opacity(x, y));
+            if (kept && !moves(x)) return colors[4 * x + c];
+            if (kept && x % 32 === 0 && !c) return byte(y);
+            return value;
+        });
+        m.write(IN, m.pixels);
+        areaMemory(m);
+        return [IN, OUT, w, h, newW, newH, 1, Number(alpha), count, Number(same), Number(kept)];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, 1];
+        // If row_kind skips the mask, every channel under a transparent pixel is zero on that path.
+        // Substitute just the zeros that follow from the branches, including in the result of the dot product.
+        const hidden = m.pixels.filter((_, i) => i % 4 !== 3 && !opacity(i % (4 * w) >> 2, Math.floor(i / (4 * w))));
+        const fixed = hidden.flatMap(x => m.fixed([x]));
+        for (const [y, x] of pairs(range(0, newH), range(0, newW))) {
+            const pixel = m.read(OUT + 4 * (y * newW + x), 4);
+            // A single visible pixel repeated over the whole image stays exactly the same.
+            // Both sides are bytes. A distance strictly below one proves equality, including after rounding.
+            if (same && w === 1 && stored === 1 && opacity(0, 0)) {
+                for (let c = 0; c < 4; c++) yield new Near(pixel[c], new Real([[1, whole(m.pixels[c])]]), Fraction.of(255, 256));
+                continue;
+            }
+            const out = hidden.length ? yield* maskedColors(pixel.map(x => substitute(x, fixed))) : pixel;
+            const parts = pairs(sharesOf(x, w, newW), rowsOfArea(y, h, newH)).map(([[j, a], [k, b]]) => {
+                const row = rowOf(k);
+                return [a.mul(b).mul(Fraction.of(opacity(j, row), 255)), 4 * (row * w + j)];
+            });
+            const alpha = parts.reduce((sum, [share]) => sum.add(share), Fraction.of(0));
+            const rounded = ["translucent", "fade", "rise"].includes(kind);
+            const opacityOfPixel = new Near(out[3], new Real([], alpha.mul(255)), rounded ? 0.52 : CLOSE);
+            yield opacityOfPixel;
+            for (let c = 0; c < 3; c++) {
+                if (alpha.eq(0)) yield [out[c], 0];
+                else {
+                    const mean = new Real(parts.filter(([a]) => a.gt(0)).map(([a, at]) => [a.div(alpha), whole(m.pixels[at + c])]));
+                    yield new Near(out[c], mean, rounded ? 0.6 : CLOSE, { where: opacityOfPixel });
+                    yield Or(out[3].ne(0), out[c].eq(0));
+                }
+            }
+        }
+    }
+});
+
+// Neither way of choosing part of a picture can read pixels if the result has a longer side.
+proof("RESIZE", [[8, 4, 9, 2]], function* resize_prefix(execute, w, h, newW, newH) {
+    for (const m of execute(() => [IN, OUT, w, h, newW, newH, 1, 0])) {
+        yield [m.returned, -1];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16];
+    }
+});
+
+proof("RESIZE", [[8, 4, 8, 5]], function* resize_patch(execute, w, h, newW, newH) {
+    for (const m of execute(() => [IN, OUT, w, h, newW, newH, MORE])) {
+        yield [m.returned, 0];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16];
+    }
+});
+
+// For 255 rows reduced to 97, the first three totals are 252, 253 and 252. With a
+// transparent first row the first total has the opposite sign. Every visible row
+// has the same colors, so the values in those columns are independent of rounding.
+proof("RESIZE", [[8, 0], [8, 1], [14, 0, 1]], function* resize_prefix(execute, count, clear, same = 0) {
+    const w = 64, h = 255, newW = 4, newH = 97, done = Math.floor(count * newH / h);
+    const prepare = m => {
+        m.row = samples(m, "x", IN, 4 * w).map((x, i) => i % 4 === 3 ? byte(255) : x);
+        for (let y = 0; y < (same ? 1 : count); y++) m.write(IN + 4 * w * y, clear && !y ? m.row.map(() => byte(0)) : m.row);
+        m.before = samples(m, "old", OUT, 4 * newW * newH);
+        areaMemory(m);
+        return [IN, OUT, w, h, newW, newH, count, same];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, done];
+        const next = 4 * newW * done;
+        yield* zip(m.read(OUT + next, m.before.length - next), m.before.slice(next));
+        for (const [y, x] of pairs(range(0, done), range(0, newW))) {
+            const out = m.read(OUT + 4 * (y * newW + x), 4);
+            const alpha = clear && !y ? 255 * (h - newH) / h : 255;
+            yield [out[3], alpha];
+            for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.row, w, c, sharesOf(x, w, newW), [[0, Fraction.of(1)]]), CLOSE);
+        }
+    }
+});
+
+// Replace a transparent rectangle by colors with the same nonzero alpha. Choose whole groups of new columns, so the bounds of the change
+// are exact. No other byte of the old picture may change.
+proof("RESIZE", [
+    [16, 6, 8, 2, 8, 3, 8, 3], [16, 6, 8, 2, 0, 0, 8, 6], [16, 4, 8, 2, 0, 2, 8, 2],
+    [8, 4, 8, 4, 4, 1, 4, 2], [16, 6, 8, 2, 0, 0, 0, 0], [16, 6, 8, 2, 0, 0, 8, 0],
+    [16, 6, 8, 2, 8, 3, 8, 3, 170],
+], function* resize_patch(execute, w, h, newW, newH, left, top, width, height, alpha = 255) {
+    const change = width && height ? [left * newW / w, top * newH / h, width * newW / w, height * newH / h] : [0, 0, 0, 0];
+    const [a, b, dx, dy] = change, changed = (x, y) => x >= a && x < a + dx && y >= b && y < b + dy;
+    const prepare = m => {
+        m.pixels = samples(m, "x", IN, 4 * w * h).map((v, i) => i % 4 === 3 ? byte(alpha) : v);
+        m.write(IN, m.pixels);
+        m.old = samples(m, "old", OUT, 4 * newW * newH).map((v, i) =>
+            i % 4 === 3 && changed((i >> 2) % newW, Math.floor(i / (4 * newW))) ? byte(0) : v);
+        m.write(OUT, m.old);
+        m.write(MORE, [left, top, width, height], 32);
+        areaMemory(m);
+        return [IN, OUT, w, h, newW, newH, MORE];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, 1];
+        yield* zip(m.read(MORE, 4, 32), change);
+        for (const [y, x] of pairs(range(0, newH), range(0, newW))) {
+            const at = 4 * (y * newW + x), out = m.read(OUT + at, 4);
+            if (!changed(x, y)) yield* zip(out, m.old.slice(at, at + 4));
+            else {
+                for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.pixels, w, c, sharesOf(x, w, newW), sharesOf(y, h, newH)), alpha === 255 ? CLOSE : 0.52);
+                yield [out[3], alpha];
+            }
+        }
+    }
+});
 
 // Weights repeat after a number of new samples, for source samples which are further away. The kernel of a sample at the edge of the
 // picture begins at another place.
@@ -4878,6 +5191,9 @@ proof("CANVAS", inParts(5, [4, 7, 23, 283].map(step => [step])), function* shrin
 // the same, all of them get marks. Where the tint is on another level and more than a quarter of a level away, or their alpha changes,
 // or one isn't opaque, the groups of 2 × 2 pixels next to them get marks, too. A small step has finer levels.
 proof("CANVAS", [[17, 1, 2, 1, 23], [5, 2, 2, 1, 7], [18, 2, 1, 1, 23], [8, 2, 8, 1, 283], [6, 0, 4, 1, 4, 7], [0, 0, 19, 3, 7, 47], [0, 0, 0, 3, 4], [8, 0, 0, 3, 4], [0, 0, 0, 0, 4], [0, 0, 19, 3, 7, 47, 1], [8, 0, 0, 3, 4, 47, 1], [8, 0, 8, 1, 11, 9, 0, 1], [0, 0, 16, 1, 11, 9, 1, 1], [0, 0, 16, 2, 4, 9, 1, 2], [0, 0, 8, 4, 4, 4, 0, 4], [8, 0, 8, 2, 4, 12, 2, 2],
+    // Propagation to a final pair of rows, over two vectors of marks and then zero, one or four more words.
+    ...[256, 257, 320].map(w => [248, 0, 8, 2, 4, 255, 0, 4, w]),
+    [248, 0, 8, 2, 4, 255, 0, 3, 256], // One last row, so both destinations coincide.
     ...inParts(4, [[8, 2, 8, 2, 4, 47, 0, 4]]),
     ...inParts(8, [[0, 0, 8, 2, 23], [0, 0, 16, 2, 4, [4, 12], 2, 2], [0, 0, 12, 2, 4, [4, 12], 2, 2], [8, 0, 16, 2, 4, [15, 16], 0, 2, 120], [120, 0, 9, 4, 4, [127, 386], 0, 4, 129]])], function* shrink_marks(execute, x, y, columns, rows, step, only = -1, given = 0, h = 3, w = 19) {
     const words = Math.ceil(w / 16);
@@ -4998,7 +5314,7 @@ proof("CANVAS", [[0], [5]], function* shrink_colors(execute, at) {
 
 // The same as shrink_half() for indices, whose rows follow each other without a gap. Here, these are numbers, and each pixel has a color of its own.
 // z3 can't decide this for any indices, but shrink_colors() is about those.
-proof("CANVAS", [[0, 4], [4, 8], [0, 1], [4, 7]], function* shrink_half_indices(execute, x, end) {
+proof("CANVAS", [[0, 4], [4, 8], [0, 8], [0, 1], [0, 6], [4, 7]], function* shrink_half_indices(execute, x, end) {
     const w = 2 * end + 2, count = 2 * (end - x);
     const prepare = m => {
         const colors = many(256, i => seenOrNot(m, `color${i}`));
@@ -5030,7 +5346,7 @@ proof("CANVAS", [[0], [1]], function* shrink_add(execute, first) {
 });
 
 // Like resize_finish(), for some pixels of a row
-proof("CANVAS", [[1, 0, 8], [1, 4, 6], [1, 0, 1], [2, 0, 5], [5, 0, 5]],
+proof("CANVAS", [[1, 0, 8], [1, 4, 6], [1, 0, 1], [2, 0, 5], [3, 0, 5], [4, 0, 5], [5, 0, 5]],
     relies("shrink.c", "COLUMNS_MOST = 1 << 14, ROWS_MOST = 257"),
     relies("test/weights.c", "if (sum < 1 || sum > most || (exact && sum != areas_sum(&axis)))"),
     function* shrink_finish(execute, each, x, end) {
@@ -5065,22 +5381,114 @@ proof("CANVAS", [[1, 0, 8], [1, 4, 6], [1, 0, 1], [2, 0, 5], [5, 0, 5]],
         }
     });
 
+// Three or four pairs with total weight 16. For opaque pixels both scale factors are exactly 1/16.
+// Check four pixels together and one by itself. Errors are multiples of 1/16, so CLOSE excludes anything over 1/2.
+proof("CANVAS", [[3], [4]], function* shrink_finish(execute, each) {
+    const weights = each === 3 ? [1, 2, 3, 4, 5, 1] : [1, 2, 3, 4, 1, 2, 1, 2], end = 5;
+    const prepare = m => {
+        m.colors = many(2 * each + end - 1, x => many(3, c => m.unknown(`x${4 * x + c}`, 8)));
+        m.write(IN, m.colors.flatMap(rgb => [...rgb.map(value => ZeroExt(8, value).xor(TOP)), TOP + 255]), 16);
+        for (let x = 0; x < end; x++) for (let j = 0; j < each; j++) {
+            const at = ABOVE + 8 * (x * each + j);
+            m.write(at, [8 * (x + 2 * j)], 32);
+            m.write(at + 4, weights.slice(2 * j, 2 * j + 2), 16);
+        }
+        m.old = samples(m, "old", OUT, end, 32);
+        m.marks = samples(m, "mark", LAST, 1, 16);
+        return [IN, ABOVE, each, 16, 1, OUT, 0, end, end, LAST];
+    };
+    for (const m of execute(prepare)) {
+        for (const [i, value] of m.read(OUT, 4 * end).entries()) {
+            if (i % 4 === 3) yield [value, 255];
+            else yield new Near(value, new Real(weights.map((weight, j) => [Fraction.of(weight, 16), whole(m.colors[(i >> 2) + j][i % 4])])), CLOSE);
+        }
+        yield* moreMarks(m, 0, zip(m.read(OUT, end, 32), m.old));
+    }
+});
+
+// Empty sides, too many samples or an enlargement refuse the reduction before it reads pixels.
+proof("CANVAS", [
+    [1, 1, 0, 1], [1, 1, 1, 0], [8193, 1, 1, 1], [1, 8193, 1, 1], [1, 1, 2, 1], [1, 1, 1, 2],
+], function* shrink_areas(execute, w, h, newW, newH) {
+    const prepare = m => {
+        m.write(MORE, [0, 0, 0, 0], 32);
+        return [IN, OUT, w, h, newW, newH, MORE, ABOVE, MORE + 16, 0, 0];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, 0];
+        yield [m.read(LAST, 1, 32)[0], LAST + 16]; // all_free() and no allocation
+    }
+});
+
+// The sums of one to four source rows at a time, including the last group after one or two full ones.
+// Use distinct weights. A zero can skip a pair or put the next group boundary inside a pair.
+proof("CANVAS", pairs([4, 5], [
+    [1, 0], [1, 2, 0, 0], [1, 2, 3, 0], [1, 2, 3, 4],
+    [1, 2, 3, 4, 5, 0], [1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6, 7, 0], [1, 2, 3, 4, 5, 6, 7, 8],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 0], [1, 2, 0, 3, 4, 5, 6, 7, 8, 9],
+]), function* shrink_areas(execute, w, weights) {
+    const h = weights.length, total = weights.reduce((a, b) => a + b);
+    const down = weights.flatMap((a, y) => a ? [[y, Fraction.of(a, total)]] : []);
+    const prepare = m => {
+        m.pixels = opaquePixels(m, w * h, 16);
+        m.old = samples(m, "old", OUT, w, 32);
+        for (let y = 0; y < h; y += 2) {
+            m.write(ABOVE + 4 * y, [y], 32);
+            m.write(ABOVE + 4 * y + 4, weights.slice(y, y + 2), 16);
+        }
+        m.write(MORE, [0, 0, w, h], 32);
+        m.write(MORE + 64, Array(h).fill((1 << w) - 1), 16);
+        // A load of the last column takes a second pixel with weight zero. A final store can also pad a vector.
+        m.margin(MORE + 128 + 8 * w, 8);
+        m.scratch(MORE + 128 + 8 * w, 8 * (padded(w) - w));
+        m.scratch(LAST, 0x4010);
+        return [IN, OUT, w, h, w, 1, MORE, MORE + 64, MORE + 16, ABOVE, MORE + 128];
+    };
+    for (const m of execute(prepare)) {
+        yield [m.returned, 1];
+        for (const [i, value] of m.read(MORE + 128, 4 * w, 16).entries()) {
+            const sum = i % 4 === 3 ? 255 * total : Sum(weights.map((a, y) => ZeroExt(8, m.pixels[4 * w * y + i]).mul(a)));
+            yield [value.xor(TOP), sum];
+        }
+        for (const [i, value] of m.read(OUT, 4 * w).entries()) {
+            if (i % 4 === 3) yield [value, 255];
+            else yield new Near(value, meanOfArea(m.pixels, w, i % 4, [[i >> 2, Fraction.of(1)]], down), CLOSE);
+        }
+        yield* zip(m.read(MORE + 16, 1, 16), wordsOfMarks(zip(m.read(OUT, w, 32), m.old)));
+    }
+});
+
 // All new pixels which are at least partly above a pixel with a mark, and more on both sides, which make their columns
-// multiples of four. The marks are those of a rectangle. In the last case that is a single column below two groups of four.
-proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6, 2, 6, 4, 1, 1], [39, 2, 27, 1, 36, 1, 2, 1], [39, 1, 20, 1, 0, 0, 3, 1], [39, 2, 27, 1, 5, 1, 1, 1]],
-    function* shrink_areas(execute, w, h, newW, newH, x, y, columns, rows) {
+// multiples of four. The marks fill a rectangle, or are separate pixels with whole unmarked words between them.
+proof("CANVAS", [
+    [5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6, 2, 6, 4, 1, 1],
+    [39, 2, 27, 1, 36, 1, 2, 1], [39, 1, 20, 1, 0, 0, 3, 1], [39, 2, 27, 1, 5, 1, 1, 1],
+    [4, 2, 3, 1, 0, 0, 0, 2], [4, 2, 3, 1, 1, 0, 2, 0], [4, 2, 3, 1, 0, 0, 4, 2, []],
+    ...[2, 4, 5, 9].map(w => [2 * w, 2, w, 1, 0, 0, 2 * w, 2]),
+    ...[4, 8, 12, 17].map(h => [3, h + 1, 2, h, 1, 0, 1, h + 1]),
+    ...[64, 65, 128].map(h => [1, h, 1, 1, 0, 0, 1, h]),
+    [1, 129, 1, 2, 0, 64, 1, 1], // Both new rows overlap row 64, though neither samples it.
+    [49, 1, 3, 1, 0, 0, 49, 1, [[0, 0], [32, 0]]], // Both reach the same new group.
+    [19, 8, 10, 1, 3, 0, 16, 8, [[18, 7]]], // One mark in the last row, with two words in each.
+    ...[[128, 1], [129, 1], [129, 2], [129, 4], [129, 5], [257, 10]].map(([w, h]) =>
+        [w, h, Math.ceil(w / 2), 1, 0, 0, w, h, [[0, 0], [w - 1, h - 1]]]),
+],
+    function* shrink_areas(execute, w, h, newW, newH, x, y, columns, rows, marked) {
         const words = Math.ceil(w / 16), newWords = Math.ceil(newW / 16);
+        const hasMark = (j, k) => marked ? marked.some(([u, v]) => j === u && k === v) : x <= j && j < x + columns && y <= k && k < y + rows;
         const prepare = m => {
             m.pixels = opaquePixels(m, w * h, 16);
             m.old = samples(m, "old", OUT, newW * newH, 32);
             m.scratch(LAST, 0x4010);
-            const bits = many(words, word => range(0, 16).filter(i => x <= 16 * word + i && 16 * word + i < x + columns).reduce((sum, i) => sum + 2 ** i, 0));
+            const bits = k => many(words, word => range(0, 16).filter(i => hasMark(16 * word + i, k)).reduce((sum, i) => sum + 2 ** i, 0));
             m.write(MORE, [x, y, columns, rows], 32);
-            m.write(ABOVE, range(0, h).flatMap(k => bits.map(value => y <= k && k < y + rows ? value : 0)), 16);
-            return [IN, OUT, w, h, newW, newH, MORE, ABOVE, MORE + 16];
+            m.write(ABOVE, range(0, h).flatMap(bits), 16);
+            return [IN, OUT, w, h, newW, newH, MORE, ABOVE, MORE + 16, 0, 0];
         };
-        const above = many(newW, i => sharesOf(i, w, newW).some(([j]) => x <= j && j < x + columns));
-        const isChanged = (i, k) => sharesOf(k, h, newH).some(([j]) => y <= j && j < y + rows) && above.slice(i & ~3, (i & ~3) + 4).includes(true);
+        // A mark counts anywhere in the area. Only the colors can be sampled at 64 midpoints instead.
+        const across = many(newW, i => sharesOf(i, w, newW)), down = many(newH, k => rowsOfArea(k, h, newH));
+        const above = many(newH, k => sharesOf(k, h, newH)).map(rows => across.map(columns => columns.some(([u]) => rows.some(([v]) => hasMark(u, v)))));
+        const isChanged = (i, k) => above[k].slice(i & ~3, (i & ~3) + 4).includes(true);
         for (const m of execute(prepare)) {
             yield [m.returned, 1];
             const now = m.read(OUT, newW * newH, 32);
@@ -5090,7 +5498,13 @@ proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6,
                     yield [pixelOf(out), m.old[k * newW + i]];
                     continue;
                 }
-                for (let c = 0; c < 3; c++) yield new Near(out[c], meanOfArea(m.pixels, w, c, sharesOf(i, w, newW), sharesOf(k, h, newH)), CLOSE);
+                for (let c = 0; c < 3; c++) {
+                    if (w === 2 * newW && h === 2 * newH) {
+                        // Four opaque pixels. Check the half-unit bound directly on integers, as in halves().
+                        const four = pairs(across[i], down[k]).map(([[u], [v]]) => whole(m.pixels[4 * (v * w + u) + c]));
+                        yield within(whole(out[c]).mul(4).sub(Sum(four)), -2, 2);
+                    } else yield new Near(out[c], meanOfArea(m.pixels, w, c, across[i], down[k]), CLOSE);
+                }
                 yield [out[3], 255];
             }
             const changed = m.read(MORE + 16, newH * newWords, 16);
@@ -5100,7 +5514,8 @@ proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6,
 
 /* ---- Resizer for planes: planes.c ---- */
 
-const COLOR_ONE = 14392;
+const COLOR_ONE = 14392, FROM_LUMA_ONE = 19077, FROM_COLOR_ONE = 18651;
+const PLANE_PAIRS = 13;
 
 /** A table for two new samples at a time, for each of these windows of source samples. Both have any weights of a Lanczos
     kernel. Each window has them in another order. Returns the products for each new sample: weights and places in the source. */
@@ -5117,7 +5532,9 @@ function weightsForTwo(m, at, each, starts) {
         return both.map(one => order.map((k, j) => [m.weights[one + k], start + j]));
     });
 }
-// No plane has a sum above LANCZOS_ONE, so this limit is below that of m.assumed.
+// Of the five ranges, FROM_BRIGHTNESS has the largest sum. Even there, the absolute weights
+// in these cases fit the bound in weightsForTwo.
+if (1.6 * FROM_LUMA_ONE + PLANE_PAIRS > 2 * LANCZOS_ONE) throw new Error("the absolute weights can exceed the bound for a plane");
 RELIES.push(["weightsForTwo", ...relies("test/weights.c", "if (all > 1.6 * one + pairs)")]);
 
 /** Where the sums for column x of these four new rows are: a vector has two columns */
@@ -5145,14 +5562,18 @@ proof("PLANES", [[1], [2], [3], [4]], function* planes_down(execute, each) {
     }
 });
 
-// Sums of columns for four rows, which can become columns. JPEG files use all values. WebP files have the range of video:
-// brightness above 16, and colors around 128, for which the weights have a sum of 14392.
-// The usual numbers of pairs have functions of their own.
-proof("PLANES", [...pairs([1, 2, 3, 5, 6, 8, 11], [0, 1, 2]).map(([each, kind]) => [each, kind, (each + kind) % 2]), ...[4, 7, 9, 10, 12, 13].map(each => [each, 0, 0])],
-    relies("planes.h", "JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS"),
-    relies("planes.c", "LUMA_ONE = 14071, COLOR_ONE = 14392"),
+// Sums for four rows, which can become columns. In either direction the weights change the range.
+// Black is 0 in JPEG and 16 in WebP. Neutral colors stay at 128. The usual numbers of pairs have
+// functions of their own, including 4 and 7 for the short kernel.
+proof("PLANES", pairs(range(1, PLANE_PAIRS + 1), pairs(range(0, 5), [0, 1])).map(x => x.flat()),
+    relies("planes.h", "JPEG_RANGE, WEBP_BRIGHTNESS, WEBP_COLORS, FROM_BRIGHTNESS, FROM_COLORS"),
+    relies("planes.c", "LUMA_ONE = 14071, COLOR_ONE = 14392, FROM_LUMA_ONE = 19077, FROM_COLOR_ONE = 18651"),
     function* planes_across(execute, each, kind, turn) {
-        const [middle, low, high] = [[0, 0, 255], [16, 16, 235], [Fraction.of(128).sub(Fraction.of(128 * 64 * COLOR_ONE, 1 << 20)), 0, 255]][kind];
+        const offset = (from, to, one) => Fraction.of(to).sub(Fraction.of(from * one, LANCZOS_ONE));
+        const [middle, low, high] = [
+            [0, 0, 255], [16, 16, 235], [offset(128, 128, COLOR_ONE), 0, 255],
+            [offset(16, 0, FROM_LUMA_ONE), 0, 255], [offset(128, 128, FROM_COLOR_ONE), 0, 255],
+        ][kind];
         for (const n of [0, each < 4 ? 13 : 16]) {
             const all = Math.ceil(n / 8) * 8, stride = turn ? 7 : 19, place = (x, row) => OUT + (turn ? x * stride + row : row * stride + x);
             const prepare = m => {

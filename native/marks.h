@@ -27,6 +27,8 @@ extern const uint32_t last_pixel;    /* what it was before: any color */
 #define MARK_INSIDE(marks, stride, all, r) (!PIXEL_IN(all) || !HAS_MARK((marks) + PRODUCT(any_row, stride), any_column) || PIXEL_IN(r))
 /* The word of the pixel is not among those from `start` to `end`, or it is zero. */
 #define NO_MARK(row, start, end) (any_column < 0 || any_column >> 4 < (start) || any_column >> 4 >= (end) || (row)[any_column >> 4] == 0)
+/* Each word of the run has at least one mark. */
+#define MARK_IN_EACH(row, start, end) (any_column < 0 || any_column >> 4 < (start) || any_column >> 4 >= (end) || (row)[any_column >> 4] != 0)
 /* join_marks() keeps the marks of row `joined`, which can be any one. */
 static int __attribute__((unused)) joined, word;     /* `word` is that of the pixel behind the pointers of join_eight() */
 #define JOINED(marks, stride, rows, start, end, out) (joined < 0 || joined >= (rows) || PRODUCT(joined, stride) > PRODUCT((rows) - 1, stride) || \
@@ -60,6 +62,7 @@ PROMISE(
 #define CHANGE_HAS_MARK(canvas, marks, w, h) 1
 #define MARK_INSIDE(marks, stride, all, r) 1
 #define NO_MARK(row, start, end) 1
+#define MARK_IN_EACH(row, start, end) 1
 #define JOINED(marks, stride, rows, start, end, out) 1
 #define marks_say(...)
 #define MARK_VARIABLES
@@ -87,6 +90,9 @@ PROMISE(
 	writes()
 	gives(returned.start >= start && returned.start <= returned.end && (returned.end <= end || returned.start == returned.end))
 	gives(NO_MARK(row, start, returned.start < returned.end ? returned.start : end))
+	gives(MARK_IN_EACH(row, returned.start, returned.end))
+	gives(returned.start >= end || (returned.start < returned.end && row[returned.start] && row[returned.end - 1]))
+	gives(returned.end >= end || !row[returned.end])
 )
 {
 	while (start < end && !row[start])
@@ -94,7 +100,11 @@ PROMISE(
 		start++;
 	int behind = start;
 	while (behind < end && row[behind])
-	COUNTS(behind, end)
+	LOOP(writes(behind)
+		keeps(behind >= entered(behind) && behind <= end)
+		keeps(behind == start || row[behind - 1])
+		keeps(MARK_IN_EACH(row, start, behind))
+		lessens(end - behind))
 		behind++;
 	return (Words) { start, behind };
 }

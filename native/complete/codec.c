@@ -475,7 +475,7 @@ animation_open(Animation *a, const uint8_t *src, size_t len, int rgba)
 PROMISE(
 	needs(object(a, sizeof(Animation)) && len <= 1 << 28 && object(src, len))
 	writes(*a, heap)
-	ANIMATION_OPENED(a, src, len)
+	ANIMATION_OPENED(a, src, len, rgba)
 )
 {
 	return len && src[0] == 0x89 ? apng_open(a, src, len, rgba) : webp_open(a, src, len, rgba);
@@ -485,6 +485,8 @@ static int
 animation_next(Animation *a, int *duration)
 PROMISE(
 	needs(ANIMATION(a) && object(duration, sizeof(int)))
+	/* first_frame starts at zero, add_frames has marks and movie_next draws RGBA. */
+	needs(a->is_png || a->index == 0 || a->marks || a->rgba)
 	writes(*duration, heap, ANIMATION_CHANGES(a))
 	gives(ANIMATION_STATE(a))
 )
@@ -989,7 +991,7 @@ decode_picture(uint8_t *file, size_t length, int across, int down, Picture *p)
 /* ---- Frames for other modules ---- */
 
 /* Like check_flow() for an animation */
-#define ANY_ANIMATION(a) needs(ANIMATION(a)) needs(PROFILE(a->profile))
+#define ANY_ANIMATION(a) needs(ANIMATION(a) && a->rgba) needs(PROFILE(a->profile))
 static inline void
 can_close(const Animation *a)
 PROMISE(needs(object(a, sizeof(Animation)) && ANIMATION_BLOCKS(a)) writes())

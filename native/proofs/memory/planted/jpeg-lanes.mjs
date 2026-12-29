@@ -1,4 +1,6 @@
 // Mistakes in the tables and loops that read several places of a JPEG scan at once, see ../planted.mjs
+import { calls, keeps } from "./reasons.mjs";
+
 const steps = "jpeg-steps.h", few = "jpeg-coefficients.h", lanes = "jpeg-lanes.h", reader = "jpeg-reader.c";
 export default [
     ["a value of the JPEG lanes is one place too far", steps, "copy_steps", "(i) + passed : -1)\n", "(i) + passed + 1 : -1)\n"],
@@ -14,6 +16,9 @@ export default [
     ["the rest of a long code goes on as a new code", steps, "rest_entries", "new_step(used, used, passed, -KIND, wide)", "new_step(used, used, passed, 0, wide)"],
     ["the long codes begin one too late", steps, "one_rest", ">> (16 - n)) + i;", ">> (16 - n)) + i + 1;"],
     ["the last bits of a value are one less", steps, "some_later", "new_step(LATER, LATER, 0, -2 * KIND, wide)", "new_step(LATER, LATER - 1, 0, -2 * KIND, wide)"],
+    ["a flat block looks two entries ahead", few, "read_few", "place_of(lane_lists[from + i * parts + 1])", "place_of(lane_lists[from + i * parts + 2])", "pointer outside object bounds"],
+    ["one-part blocks consume the space for the next list entry", reader, "mcus_to_row", "read_few(from + i, n,", "read_few(from + i + (lanes.parts == 1 ? 16 : 0), n,", calls("read_few")],
+    ["the page test counts a step twice", reader, "start_picture", "steps += r->quant[r->component[0].table & 3][i];", "steps += 2 * r->quant[r->component[0].table & 3][i];", keeps],
     ["the third coefficient of a 2 x 2 block is put in", few, "few_entries", "at == 3 ? 0 :", "0 ? 0 :"],
     ["a value that isn't complete ends a 2 x 2 block", few, "few_entries", "size && at <= 4 ? 0 : done", "done"],
     ["the coefficients of a 2 x 2 block have the wrong order", few, "few_entries", "(follows ? (run << FEW_BITS) + (1 << tail) : 0)", "(follows ? 1 << tail : 0)"],

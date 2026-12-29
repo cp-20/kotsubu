@@ -44,6 +44,8 @@ const programs = [
     { source: "vp8/samples.c", target: "Vp8SidesFollowed.lean", space: "Kotsubu.Spec.Vp8.SidesFollowed", what: "vp8-samples.h", functions: /^vp8_says_(picture|around_(row|next|end))$/ },
     { source: "gif-reader.c gif.c", target: "GifFollowed.lean", space: "Kotsubu.Spec.GifPlaces.Followed", what: "gif.h and gif-canvas.h", functions: /^(gif_says_(start|block|more|last|drawn|counts)|walk_(file|begin|scan_block|block|part|end|end_image|end_extension|scan|plays|has)|seen_(begin|index|image))$/ },
     { source: "gif.c", target: "FramesFollowed.lean", space: "Kotsubu.Spec.Frames.Followed", what: "../../frame-sum.h", functions: /^count_frame$/ },
+    { source: "resize.c areas.c", whole: true, uses: "all", target: "AreasFollowed.lean", space: "Kotsubu.Spec.Areas.Followed",
+        what: "next_total in native/resize.c with its weights from native/areas.c", functions: /^next_total$/ },
     { source: "gif-reader.c", target: "LzwFollowed.lean", space: "Kotsubu.Spec.Places.Followed", what: "lzw.h", functions: /^lzw_says(_(begin|color|block|end|gone|code))?$/ },
     { source: "proofs/memory/png-says.h", uses: "all", target: "PngFollowed.lean", space: "Kotsubu.Spec.Png.Followed", what: "png-says.h", functions: /^png_says_/ },
     { source: "proofs/memory/png-info.h", uses: "all", target: "PngInfoFollowed.lean", space: "Kotsubu.Spec.Png.InfoFollowed", what: "png-info.h", functions: /^png_info_/ },
@@ -78,7 +80,9 @@ export function symbolsOf(source, { knows, uses, functions, whole }) {
     try {
         const file = uses ? join(folder, "program.c") : resolve(native, source);
         if (uses) writeFileSync(file, `${knows ? `#define ${knows}\n` : ""}#include "contracts.h"\n#include "${source}"\nvoid uses(void) { ${uses.map(f => `(void) ${f};`).join(" ")} }\n`);
-        execFileSync("goto-cc", ["-E", "-Werror", ...whole ? [] : ["-DCBMC"], "-DNDEBUG", "-DPRODUCTS", "-std=gnu11", "-include", join(here, "wasm32.h"), "-I", here, "-I", native, file, "-o", out]);
+        // Our wasm_simd128.h provides the relaxed operations even when reading a whole implementation without CBMC contracts.
+        const mode = whole ? "-D__wasm_relaxed_simd__" : "-DCBMC";
+        execFileSync("goto-cc", ["-E", "-Werror", mode, "-DNDEBUG", "-DPRODUCTS", "-std=gnu11", "-include", join(here, "wasm32.h"), "-I", here, "-I", native, file, "-o", out]);
         return parsed(execFileSync("cbmc", ["--show-symbol-table", "--json-ui", out], { maxBuffer: Infinity })).find(x => x.symbolTable).symbolTable;
     } finally {
         rmSync(folder, { recursive: true });

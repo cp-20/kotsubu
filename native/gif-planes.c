@@ -104,6 +104,7 @@ PROMISE(
 	needs(object(start, sizeof(*start) * MOST_ROWS) && PRODUCT(p->h, p->w) >= p->w)
 	writes(whole(start))
 	gives(any_entry >= 2 * count || start[any_entry] <= PRODUCT(p->h, p->w) - p->w)
+	gives(start[0] <= PRODUCT(p->h, p->w) - p->w)
 )
 {
 	const RowPair *const pairs = p->rows + line_start(line, p->lines, p->row_pairs);
@@ -111,6 +112,7 @@ PROMISE(
 	LOOP(
 		writes(i, whole(start))
 		keeps(i >= 0 && i <= 2 * count && (any_entry >= i || start[any_entry] <= PRODUCT(p->h, p->w) - p->w))
+		keeps(!i || start[0] <= PRODUCT(p->h, p->w) - p->w)
 		lessens(2 * count - i)
 	)
 		start[i] = line_start(between(0, pairs[i >> 1].row[i & 1], p->h - 1), p->h, p->w);
@@ -243,6 +245,7 @@ PROMISE(
 	needs(PRODUCT(h, w) >= w && PRODUCT(h, w) <= 1 << 26 && object(canvas, PRODUCT(h, w) + 16))
 	needs(rows >= 1 && rows <= MOST_ROWS && object(start, sizeof(*start) * MOST_ROWS))
 	needs(any_entry >= rows || start[any_entry] <= PRODUCT(h, w) - w)
+	needs(start[0] <= PRODUCT(h, w) - w)
 	writes()
 )
 {
@@ -251,7 +254,7 @@ PROMISE(
 	(void) w, (void) h;        /* only for the promise */
 	for (int i = 0; i < rows; i++)
 	COUNTS(i, rows, differs)
-		differs = wasm_v128_or(differs, wasm_v128_xor(wasm_v128_load(canvas + any_of(&start[i], start[i]) + x), first));
+		differs = wasm_v128_or(differs, wasm_v128_xor(any_of(&start[i], wasm_v128_load(canvas + start[i] + x)), first));
 	return !wasm_v128_any_true(differs);
 }
 
@@ -320,6 +323,11 @@ PROMISE(
 		if (indexed && (x - columns.start) % SAME_COLUMNS == 0 && x + SAME_COLUMNS <= columns.end && one_index(canvas->p, w, h, x, start, 2 * count)) {
 			const RowSums sums = add_same(planes_palette[canvas->p[start[0] + x]], below, zero);
 			for (int i = 0; i < SAME_COLUMNS; i += 4)
+			LOOP(
+				writes(i, whole(planes->sums))
+				keeps(i >= 0 && i <= SAME_COLUMNS && i % 4 == 0)
+				lessens(SAME_COLUMNS - i)
+			)
 				put_sums(planes->sums + x + i, distance, sums);
 			x += SAME_COLUMNS - 4;
 			continue;

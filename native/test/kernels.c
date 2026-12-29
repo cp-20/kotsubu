@@ -13,6 +13,12 @@
 static inline void *
 allotted(size_t n)
 {
+#if defined(RESIZE)
+	/* The second word says which request to fail. Zero lets all requests succeed. */
+	uint32_t *const until = (uint32_t *) (HEAP + 1);
+	if (!--*until)
+		return NULL;
+#endif
 	uint8_t *const p = *HEAP;
 	*HEAP += (n + 15) / 16 * 16;
 	return p;
@@ -26,8 +32,19 @@ all_free(void)
 
 #if defined(PNG) || defined(RESIZE) || defined(CANVAS)
 #define malloc(size) allotted(size)
-/* planned_each() in planned.h gives both arguments. */
+#if defined(RESIZE)
+static inline void *
+zeroed(size_t n)
+{
+	void *const p = allotted(n);
+	return p ? memset(p, 0, n) : NULL;
+}
+
+#define ALLOTTED_ZEROS(n, size) zeroed((n) * (size))
+#else
 #define ALLOTTED_ZEROS(n, size) memset(allotted((n) * (size)), 0, (n) * (size))
+#endif
+/* planned_each() in planned.h gives both arguments. */
 #define calloc(...) ALLOTTED_ZEROS(__VA_ARGS__)
 #define free(p) ((void) (p))
 #endif
@@ -1234,6 +1251,15 @@ resize_add_clear_again(const uint8_t *rows, const int16_t *weight, int16_t *sums
 	add_clear_again(rows, &at, weight, sums, w, start, again);
 }
 
+/* The same translucent row in n places of a group, or one row taken several times. */
+PROVE void
+resize_group(const uint8_t *row, const int16_t *weights, int16_t *sums, int16_t *once, int w, int start, int n, int again)
+{
+	const uint32_t at[4] = { 0 };
+	add_clear_row(row, at, weights, once, w, 1);
+	add_part(row, at, weights, n, again, sums, w, start);
+}
+
 /* Add up to n rows with small weights. Returns whether all pixels are opaque. */
 PROVE int
 resize_dots(const uint8_t *rows, size_t stride, int count, const int16_t *weights, int n, int16_t *sums, int w, int start)
@@ -1245,6 +1271,12 @@ PROVE int
 resize_kind(const uint8_t *row, int w)
 {
 	return row_kind(row, w);
+}
+
+PROVE int
+resize_chunk(const uint8_t *above, const uint8_t *rows, size_t stride, int n)
+{
+	return chunk_differs(above, rows, stride, n);
 }
 
 PROVE int
@@ -1341,15 +1373,47 @@ resize_place(const uint8_t *row, uint8_t *out, int w, int h, int y, int orientat
 	*changed = f.changed;
 }
 
-/* The averages of areas for a whole opaque picture */
+/* The averages of areas for one picture. Send it at once or in groups of count rows.
+ * With zero stride a group has just one source row. Compare columns only with kept. */
 PROVE int
-resize_areas(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int out_h, int orientation)
+resize_areas(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int out_h, int orientation, int alpha, int count, int same, int kept)
 {
 	all_free();
-	Filter *f = resize_new(w, h, out_w, out_h, orientation, 0, 0, 0, KERNEL_AREA);
-	if (f)
+	Filter *f = resize_new(w, h, out_w, out_h, orientation, alpha, 0, 0, KERNEL_AREA);
+	if (!f || (kept && !resize_repeats(f)))
+		return 0;
+	if (!count)
 		resize_frame(f, pixels, out);
-	return !!f;
+	else
+		for (int y = 0; y < h; y += count)
+			resize_rows(f, pixels + 4 * w * (same ? y / count : y), same ? 0 : 4 * w, count < h - y ? count : h - y, out);
+	/* Nothing may change if another row arrives after the last one. */
+	resize_rows(f, pixels, 0, 1, out);
+	return 1;
+}
+
+/* Finish just the rows that no longer need any samples below this group. */
+PROVE int
+resize_prefix(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int out_h, int count, int same)
+{
+	all_free();
+	Filter *f = resize_new(w, h, out_w, out_h, 1, 1, 0, 0, KERNEL_AREA);
+	if (!f || !resize_repeats(f))
+		return -1;
+	resize_rows(f, pixels, same ? 0 : 4 * w, count, out);
+	return f->done;
+}
+
+/* Change just one rectangle. The caller has the old output and keeps the bounds of its changes. */
+PROVE int
+resize_patch(const uint8_t *pixels, uint8_t *out, int w, int h, int out_w, int out_h, Rect *part)
+{
+	all_free();
+	Filter *f = resize_new(w, h, out_w, out_h, 1, 1, 0, 0, KERNEL_AREA);
+	if (!f)
+		return 0;
+	*part = resize_update(f, pixels, *part, out);
+	return 1;
 }
 
 /* The weights of new sample i, if they are those of the one `period` before it. Returns whether they are. */
@@ -1437,14 +1501,20 @@ shrink_finish(int16_t *sums, Pair *pairs, int each, int across, int down, uint32
 	average_canvas_row(&s, down, dst, x, end, marks);
 }
 
-/* The averages of areas for the part of an opaque picture that has changed */
+/* The averages of areas for the part of an opaque picture that has changed.
+ * With a table of row weights, reduce to one row and leave the sums for inspection. */
 PROVE int
-shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int out_h, Rect *r, const uint16_t *marks, uint16_t *changed)
+shrink_areas(const uint8_t *src, uint8_t *canvas, int w, int h, int out_w, int out_h, Rect *r, const uint16_t *marks, uint16_t *changed, Pair *rows, int16_t *sums)
 {
 	all_free();
 	Shrink *s = shrink_new(w, h, out_w, out_h);
 	if (!s)
 		return 0;
+	if (rows) {
+		s->row_pairs = h / 2;
+		s->rows = rows;
+		s->sums = sums;
+	}
 	shrink_update(s, src, NULL, *r, marks, canvas);
 	for (int i = 0; i < out_h * MARK_WORDS(out_w); i++)
 		changed[i] = s->marks[i];

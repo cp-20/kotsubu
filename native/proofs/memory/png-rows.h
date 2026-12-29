@@ -451,6 +451,8 @@ typedef struct {
 #define PNG_DECODE_FOUR(reader) ({ \
 	const PngReader *const r_ = (reader); \
 	__CPROVER_assert(r_ == r && PNG_SAYS(r) && !r->again, "no new slot after a pending copy"); \
+	__CPROVER_assert(!r->ring || r->w < 4 || r->left < 4 * r->stride || r->out - r->row < 4 * r->stride || NEXT_PLACE(r) <= PNG_ROWS - 4, \
+		"room for four rows when the reader tries them together"); \
 	const int done_ = decode_four(r_, batch); \
 	if (done_) { \
 		__CPROVER_assert(png_says_may_decode(r->said, 2, r->direct, r->ring), "the bytes and the room for the first pair"); \
