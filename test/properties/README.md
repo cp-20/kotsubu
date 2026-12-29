@@ -34,3 +34,9 @@ one. Two more programs search with these pictures, and also look at the time. Ru
 - `versions.mjs OLD NEW` compares two copies of `dist/`: larger files, more time, or a worse look. Not each line that it prints is a
   mistake: a new version may make better files that are a bit larger.
 - `slowest.mjs DIST` begins with random pictures, and then changes the slowest ones a little, again and again.
+
+**Damaged files and the memory:** `states.mjs` converts valid and damaged files of all formats, with modules that `states.sh`
+builds. It looks for wrong accesses, blocks that are never free again, conversions without an end, requests for memory that
+fail, and anything of an earlier picture in a result. `native/test/readers/states.mjs` runs a few thousand examples. For a
+longer search, start `node test/properties/states.mjs MODE --seconds 1800 --jobs 4 --seed N`. Its first lines say what the
+modes are. `states-planted.mjs` plants mistakes for it. What a damaged file looks like isn't tested.

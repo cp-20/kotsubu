@@ -42,6 +42,11 @@ __sanitizer_free_hook(void *block)
 	report_free(block);
 }
 
+/* refuse.c has the other one if both are there. */
+#ifdef RECORDS_TOO
+void record_optional(int now);
+#define optional_requests record_optional
+#endif
 void
 optional_requests(int now)
 {

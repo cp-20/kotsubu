@@ -56,6 +56,9 @@ fi
 if [ "$name" = refusals ]; then
     REFUSE=1 OUT_DIR=build/readers/refusals bash native/compact.sh
 fi
+if [ "$name" = states ]; then
+    bash test/properties/states.sh
+fi
 if [ "$name" = lzw ] || [ "$name" = gif ] || [ "$name" = vp8-levels ]; then
     mkdir -p build/readers
     emcc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -msimd128 -mrelaxed-simd -Inative -Inative/test "native/test/readers/$name.c" \

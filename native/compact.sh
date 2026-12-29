@@ -5,7 +5,8 @@
 # native/test/{module,memory}.mjs which stops at wrong accesses and at undefined
 # behavior in our files, and reports all requests for memory. With COUNT=1, it's
 # one for native/test/passes.mjs, which counts the passes through loops. With REFUSE=1,
-# native/test/readers/refusals.mjs can let any request for memory fail.
+# native/test/readers/refusals.mjs can let any request for memory fail, and with both,
+# test/properties/states.mjs.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 build=${BUILD_DIR:-"$here/build"}
@@ -58,6 +59,7 @@ simd=(-msimd128 -mrelaxed-simd)
 names=(-Werror=macro-redefined)
 if [[ ${REFUSE:-} ]]; then
     memory+=("$here/test/refuse.c")
+    names+=(${SANITIZE:+-DRECORDS_TOO})
     names+=(-DRECORD_REQUESTS -D{malloc=refusing_malloc,calloc=refusing_calloc,realloc=refusing_realloc,aligned_alloc=refusing_aligned_alloc,try_malloc=refusing_try_malloc,try_calloc=refusing_try_calloc})
 fi
 # Most of the work for an SVG file is in the others.
