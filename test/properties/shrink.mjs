@@ -35,6 +35,8 @@ function* smaller(example) {
         yield { ...example, options: rest };
         if (key === "width" || key === "height") for (const less of [1, value >> 1, value - 1]) if (less > 0 && less < value) yield { ...example, options: { ...options, [key]: less } };
     }
+    // A drawing is a list of parts.
+    if (source?.parts?.length > 1) for (const i of source.parts.keys()) yield { ...example, source: { ...source, parts: source.parts.filter((_, k) => k !== i) } };
     if (example.plays) yield { ...example, plays: 0 };
     for (const [i, f] of frames.entries()) for (const [key, value] of [["gone", 0], ["blend", false], ["time", 20]]) if (f[key] && f[key] !== value) yield { ...example, frames: frames.map((g, k) => k === i ? { ...g, [key]: value } : g) };
     // Colors: all but one at once, one after the other, and then simple ones
@@ -73,7 +75,7 @@ export const kindOf = why => why?.replace(/\b[0-9a-f]{8}\b|\d+(\.\d+)?/g, "#");
 /** The smallest example that we find in this time (ms). `fails` says why an example fails, or nothing. It has to fail for the same reason, or it could end at another mistake. */
 export async function shrink(example, fails, time = 20000) {
     const end = Date.now() + time;
-    if (!example.frames.length) return { example, why: await fails(example), steps: 0 };
+    if (!example.frames.length && !example.source.parts) return { example, why: await fails(example), steps: 0 };
     let why = await fails(example), steps = 0;
     const kind = kindOf(why);
     for (let again = true; again && Date.now() < end;) {

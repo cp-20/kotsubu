@@ -16,6 +16,8 @@ function timeline() {
 }
 
 export default [
+    // The frame begins inside of a pixel. What is in it wasn't mixed with what is behind.
+    ["drawn", { w: 20, h: 20, frames: [], source: { kind: "svg", parts: ['<rect width="20" height="20" fill="#ab2"/><svg x="2.5" y="2.5" width="12" height="12"><rect width="20" height="20" fill="#581165" style="mix-blend-mode:color-dodge"/></svg>'] }, options: { format: "png" } }],
     // The only transparent pixel is the first one, in a drawing with predictions.
     ["exact", { w: 3, h: 86, frames: [{ x: 0, y: 0, w: 3, h: 86, pixels: "0 ff010101+10101*255 ff000000 ff010101" }], source: { kind: "png" }, options: { quality: 100 } }],
     // The last IDAT chunk of the PNG file is empty.

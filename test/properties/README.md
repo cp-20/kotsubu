@@ -40,3 +40,9 @@ builds. It looks for wrong accesses, blocks that are never free again, conversio
 fail, and anything of an earlier picture in a result. `native/test/readers/states.mjs` runs a few thousand examples. For a
 longer search, start `node test/properties/states.mjs MODE --seconds 1800 --jobs 4 --seed N`. Its first lines say what the
 modes are. `states-planted.mjs` plants mistakes for it. What a damaged file looks like isn't tested.
+
+**What it never reaches:** `coverage.mjs` counts how often each condition in `native/` is true and false during the search,
+and does the same for each branch of the module in the package. There, a function in C can have become several ones, with
+branches for vectors of their own. `node test/properties/coverage.mjs build`, then `run OUT`, then `report OUT` lists what is
+never or rarely taken. `also OUT NAME -- COMMAND` counts for other tests that use `dist/`, such as those of the readers.
+After adding a kind of picture or option, look whether the code that it is for runs now.

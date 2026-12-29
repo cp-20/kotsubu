@@ -157,7 +157,7 @@ export function shortRuns(side) {
 /* ---- TIFF ---- */
 
 // A TIFF file from these tags, which are pairs of a number and its values. The data is at byte 8. A buffer has plain bytes.
-function tiffFile(data, tags) {
+export function tiffFile(data, tags) {
     const at = 8 + data.length + data.length % 2, table = Buffer.alloc(6 + 12 * tags.length), more = [];
     let next = at + table.length;
     table.writeUInt16LE(tags.length);

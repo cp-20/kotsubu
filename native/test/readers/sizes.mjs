@@ -35,7 +35,7 @@ const writers = {
     },
     async mjpeg({ one, between }, picture) {
         const layout = one(["yuvj420p", "yuvj422p", "yuvj444p"]);
-        return { file: await encoded({ ...picture, rgb: picture.data }, "mjpeg", layout, "image2pipe", ["-q:v", String(between(1, 31)), "-huffman", one(["default", "optimal"])]), half: layout !== "yuvj444p", about: layout };
+        return { file: await encoded({ ...picture, rgb: picture.data }, "mjpeg", layout, "image2pipe", ["-q:v", String(between(1, 31)), "-huffman", one(["default", "optimal"])]), half: layout !== "yuvj444p", uneven: layout === "yuvj422p", about: layout };
     },
     async png({ one }, picture) {
         const layout = one(["rgb24", "rgb48be", "gray", "gray16be", "pal8", "monob", "rgba"]);
@@ -92,7 +92,7 @@ async function example(number) {
         const options = one([{ width: part(own.w) }, { height: part(own.h) }, { width: part(own.w), height: part(own.h) }]);
         step = `with ${JSON.stringify(options)}`;
         // The own picture is right by now. If only one side has fewer colors, choose_size() in native/jpeg-reader.c lets the resizer put some between them (`soft`). A reader makes inks smaller before it mixes them, so dark letters get lighter.
-        const small = await shown(file, options), why = !(made.cmyk && (small.w * 2 <= own.w || small.h * 2 <= own.h)) && await lightWrong(small, own, sure && file[0] !== 0x42 ? made.file : Buffer.alloc(20), { orientation, soft: made.uneven });
+        const small = await shown(file, options), why = !(made.cmyk && (small.w * 2 <= own.w || small.h * 2 <= own.h)) && await lightWrong(small, own, sure && file[0] !== 0x42 ? made.file : Buffer.alloc(20), { orientation, half: made.half && !made.exact, soft: made.uneven });
         if (why) throw new Error(why);
         check(true, name);
     } catch (error) {

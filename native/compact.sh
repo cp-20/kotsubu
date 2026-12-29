@@ -6,7 +6,8 @@
 # behavior in our files, and reports all requests for memory. With COUNT=1, it's
 # one for native/test/passes.mjs, which counts the passes through loops. With REFUSE=1,
 # native/test/readers/refusals.mjs can let any request for memory fail, and with both,
-# test/properties/states.mjs.
+# test/properties/states.mjs. With COVERAGE=1, it counts how often
+# each condition of the C code is true and false, for test/properties/coverage.mjs.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 build=${BUILD_DIR:-"$here/build"}
@@ -37,6 +38,11 @@ elif [[ ${COUNT:-} ]]; then
     # The else in front of a body has nothing to do with one inside of it.
     mode=(-O1 -DCOUNT_PASSES -Wno-empty-body -Wno-dangling-else)
     settings=(-sMALLOC=none -sENVIRONMENT=node -sSTACK_SIZE=1048576 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=1073741824)
+elif [[ ${COVERAGE:-} ]]; then
+    memory+=("$here/test/coverage.c")
+    # Without -g, the places of the conditions would be missing in the module.
+    mode=(-O1 -g -fprofile-instr-generate -fcoverage-mapping)
+    settings=(-sMALLOC=none -sSTANDALONE_WASM -sFILESYSTEM=0 -sSTACK_SIZE=1048576 -sINITIAL_MEMORY=4194304 -sMAXIMUM_MEMORY=1073741824)
 else
     # Binaryen would undo noinline for functions with a single caller. See simd.h.
     # The data and the stack take 1.2 MB of the memory. Pictures up to about 320 x 240
@@ -73,7 +79,7 @@ emcc "${mode[@]}" "${settings[@]}" -DNDEBUG "${simd[@]}" "${names[@]}" --no-entr
     "$here"/svg/{cover,document,effects,outline,paint,path,values}.c "${cold[@]}" "$here"/vp8/{decoder,encoder,pixels}.c "$here"/complete/codec.c "${memory[@]}" \
     -Wl,--wrap=emscripten_resize_heap \
     -sABORTING_MALLOC=0 -sALLOW_MEMORY_GROWTH=1 -sEXPORTED_FUNCTIONS=_malloc,_free,_realloc,_memalign "${output[@]}"
-if [[ ! ${SANITIZE:-}${COUNT:-} ]]; then
+if [[ ! ${SANITIZE:-}${COUNT:-}${COVERAGE:-} ]]; then
     "$emscripten/../bin/wasm-dis" "$out/raster.wasm" -o "$tmp/raster.wat"
     node "$here/test/relaxed.mjs" "$tmp/raster.wat" "$out/raster.wasm.symbols"
 fi

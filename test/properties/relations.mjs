@@ -64,7 +64,9 @@ export const relations = {
             const { movie } = await fileFor(example), { form, line } = example.source;
             // A border at the top: these rows are unlike all others.
             movie.frames[0].pixels.fill(0xff804020, 0, line * movie.w);
-            const files = await Promise.all([false, true].map(progressive => fileOfPixels(movie, { ...form, progressive })));
+            // One after the other: with a palette, libimagequant begins with rand() of the whole process, so two at a time can get other colors.
+            const files = [];
+            for (const progressive of [false, true]) files.push(await fileOfPixels(movie, { ...form, progressive }));
             // The second time, the memory has what the first one left there.
             const [plain, laced, again] = [files[0], files[1], files[1]].map(file => engine.convert(file, example.options).data), wanted = await pixelsOf(plain);
             same(await pixelsOf(laced), wanted, "interlaced"), same(await pixelsOf(again), wanted, "interlaced, for the second time");

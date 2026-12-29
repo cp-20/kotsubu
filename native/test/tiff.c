@@ -1025,15 +1025,16 @@ check_old_jpeg(void)
 	else {
 		double sum = 0;
 		int most = 0;
-		for (int i = 0; i < 4 * o.w * o.h; i++) {
+		/* If a tile ends below the picture, the last row has some color of what is there. */
+		const int rows = o.tile_w && o.h % o.tile_h && o.h > 1 ? o.h - 1 : o.h;
+		for (int i = 0; i < 4 * o.w * rows; i++) {
 			const int d = abs(here.pixels[i] - there.pixels[i]);
 			sum += d;
 			most = d > most ? d : most;
 		}
-		sum /= 4. * o.w * o.h;
+		sum /= 4. * o.w * rows;
 		old_files++;
-		/* The last row of a tile that ends below the picture has some color of what is there. */
-		if (sum > 1.5 || most > (o.samples == 1 ? 1 : o.tile_w ? 60 : 40))
+		if (sum > 1.5 || most > (o.samples == 1 ? 1 : 40))
 			fail("%.2f, up to %d away for this %s", sum, most, name);
 	}
 	free(here.pixels);

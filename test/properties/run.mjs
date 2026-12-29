@@ -5,8 +5,20 @@ import { parseArgs } from "node:util";
 import { ownChance } from "../../native/test/readers/sources.mjs";
 import { engineOf } from "./engine.mjs";
 import { properties } from "./properties.mjs";
+import { relations } from "./relations.mjs";
 import examples from "./examples.mjs";
 import { exampleOf, kindOf, lineOf, shrink } from "./shrink.mjs";
+
+// With losses, two neighbors that change places can look the same, and a film may leave that out: so films don't ask for them.
+// If memory nearly runs out, the module works in another way (careful). Then hidden colors can change a result, and fewer colors come from other pixels.
+const evenCarefully = new Set(["exact", "moving", "photos", "rare", "samples", "unwaved", "squares", "film", "touched", "leftover"]);
+/** What a caller can choose besides format, quality and size. Everything has to stay true with these, so all properties get them, except for those that compare options. Half of the examples have none. */
+export function withWays(name, example, { one, often }) {
+    if (!example.options || name in relations || often(50)) return example;
+    const { format = "webp", quality = 90 } = example.options, exact = format === "png" || format === "webp" && quality === 100;
+    return { ...example, options: { ...often(65) && { effort: one(["fast", "small"]) }, ...often(25) && { colors: one(["simple", "fine"]) }, ...!exact && format === "webp" && name !== "film" && often(20) && { lossless: false },
+        ...evenCarefully.has(name) && often(12) && { careful: 1 }, ...example.options } };
+}
 
 /** Examples until the time is over: { made, failed: [{ name, number, why, line }], times } */
 export async function search({ seconds = 60, seed = 1, from = 0, count = Infinity, only, dist, first, fresh } = {}) {
@@ -20,7 +32,7 @@ export async function search({ seconds = 60, seed = 1, from = 0, count = Infinit
     for (; number < from + count && Date.now() < end; number++) {
         const random = ownChance(seed, number), name = random.one(names), begin = performance.now(), { make, holds } = properties[name];
         const fails = async example => { try { await holds(example, engine); } catch (error) { await engine.again(); return error.message || String(error); } };
-        const example = make(random), why = await fails(example), time = times[name] ??= { count: 0, ms: 0 };
+        const example = withWays(name, make(random), random), why = await fails(example), time = times[name] ??= { count: 0, ms: 0 };
         time.count++, time.ms += performance.now() - begin;
         if (!why) try {
             if (number % 8 === 0) engine.repeat(random.some(1000));
