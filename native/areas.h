@@ -31,6 +31,7 @@ PROMISE(
 	needs(dst >= 1 && dst <= src && src <= MOST_SAMPLES && most >= AREA_ROWS && most <= 1 << 14)
 	writes()
 	gives(AREAS(returned) && returned.src == src && returned.dst == dst && returned.most == most)
+	gives(returned.points == (most < MOST_SAMPLES && src > AREA_ROWS * dst ? AREA_ROWS : 0))
 );
 /* The source samples which are part of new sample i */
 Window areas_window(const Areas *a, int i)
