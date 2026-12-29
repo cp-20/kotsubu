@@ -634,6 +634,13 @@ function areSame(machine, values, others) {
 }
 const isZero = (machine, values) => areSame(machine, values, values.map(() => 0));
 
+/** Whether a condition is always true on this way through the code */
+function isCertain(machine, condition) {
+    using solver = new Solver("QF_BV", 3_000_000);
+    solver.add(machine.condition(), Not(condition));
+    return solver.check() === "unsat";
+}
+
 proof("JPEG", [[]], function* jpeg_block(execute) {
     const prepare = m => {
         m.coefficients = samples(m, "c", IN, 64, 16);
@@ -1324,7 +1331,7 @@ proof("MAKE_JPEG", [[]], function* jpeg_losses(execute) {
 // whose product is the nearest one that 16 bits allow. The code writes how large its waves are, times 32. The first quotients
 // decide which levels are left out: small ones, and those that aren't much larger and have only such small ones near them. A bit
 // in a mask says whether a level stays or is at least 2, and another one that one is large.
-proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], [2, "mixed"]], function* jpeg_levels(execute, n, steps) {
+proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], ...inParts(6, [[2, "mixed"]])], function* jpeg_levels(execute, n, steps) {
     const stride = 24;
     const wave = (k, i) => k ? cosine((2 * i + 1) * k, 16).div(2) : root(Fraction.of(1, 8)), places = pairs(range(0, 8), range(0, 8));
     const waves = many(8, k => many(8, i => wave(k, i)));
@@ -4764,38 +4771,124 @@ proof("CANVAS", [[176, 2, 0], [304, 1, 0], [176, 1, 2], [170, 2, 9], [1, 1, 0]],
     }
 });
 
+/** The means of 2 × 2 of 8 × 2 pixels, as their bytes */
+const meansOfGroup = pixels => many(4, i => {
+    const middle = LANES.avgr_u, [a, b, c, d] = [0, 1, 8, 9].map(k => parts(pixels[2 * i + k]));
+    return range(0, 4).map(k => middle(middle(a[k], c[k]), middle(b[k], d[k])));
+});
+
+/** A vector as four numbers */
+const lanesOfVector = vector => many(4, k => pixelOf(vector.slice(4 * k, 4 * k + 4).map(x => term(join([x]), 8))));
+
+/** What is_seen() gets for a step, see Limits in shrink.c */
+function limitsOfStep(step) {
+    const each = (step >> 2) * 8192, pairs = step * 4096, bytes = Math.min(255, Math.floor(each / 7196));
+    return [...many(4, () => each), ...many(4, () => pairs), Math.floor(step / 3) * 8192, pairs, pairs, 2 ** 31 - 1, ...many(4, () => bytes * 0x1010101), ...many(4, () => Math.floor(Math.floor(step / 3) / 3) + 1 << 8)];
+}
+
+/** A group of 8 × 2 pixels for an example: all are equal, differ too little, only in what is transparent, only in their color, only in their
+ * brightness, in any way, in their color as a whole, a lot in their brightness and a bit in their color, everywhere by the same few levels, red
+ * and green of the same brightness change places, and every other pixel is faint, it's only in blue and red that nobody sees, or a few pixels are
+ * a bit too blue. Returns the new and the old value of pixel i. */
+function someChange(step) {
+    const bluer = Math.ceil(step / 22), tooBlue = Math.min(255, Math.floor((step >> 2) * 8192 / 3598) + 1), kind = random.some(12), faint = random.one([0x01000000, 0x80000000, 0xfe000000, 0xff000000]), few = random.between(1, 8), any = bits => random.some(2 ** bits);
+    return i => {
+        const value = any(kind === 2 ? 24 : 32), gray = 0xff000000 + (value & 0xfe) * 0x10101, middle = 0xff404040 + (value & 0x3f) * 0x10101;
+        return [[value, value], [gray, gray + (random.often(10) ? 0x10101 : 0)], [value, any(24)], [value - value % 256, value - value % 256 + (random.often(20) ? Math.ceil(step / 4) : 0)], [gray, 0xff000000 + any(8) * 0x10101], [value, any(32)], [middle - bluer, middle + bluer], [middle, middle + 0x404041], [middle, middle + few * 0x10101],
+            [i & 1 ? 0xff0000 + faint : 0xff008200, i & 1 ? 0x008200 + faint : 0xffff0000], [any(24), any(8) * 0x10001],
+            [gray - (value & 0xfe), gray - (value & 0xfe) + (random.often(20) ? tooBlue : 0)]][kind];
+    };
+}
+
+// Nobody sees the change of 8 × 2 pixels if everything is within its limit: the alpha of each pixel stays, and the green of the means of
+// 2 × 2 pixels, the brightness and both colors of each pixel, and those of 2 × 2 and of all pixels together change only a bit. This is a question
+// for each limit, because all of them together are too hard: if the answer is no, it holds, and if it's yes, one doesn't.
+proof("CANVAS", inParts(5, [4, 7, 23, 283].map(step => [step])), function* shrink_seen(execute, step) {
+    const VIDEO = [[802, 4130, 2104], [3598, -2384, -1214], [-585, -3013, 3598]];
+    const prepare = m => {
+        [m.now, m.old] = [["x", IN], ["old", ABOVE]].map(([name, address]) => samples(m, name, address, 16, 32));
+        m.choose = () => {
+            const change = someChange(step);
+            return Object.fromEntries(many(16, change).flatMap(([a, b], i) => [[`x${i}`, a], [`old${i}`, b]]));
+        };
+        return [IN, ABOVE, step];
+    };
+    for (const m of execute(prepare)) {
+        const [now, old] = [m.now, m.old].map(all => all.map(parts)), isSeen = m.returned.ne(0);
+        const [greens, olds] = [m.now, m.old].map(all => meansOfGroup(all).map(([, green]) => Concat(byte(0), byte(0), green, byte(0)))), changes = zip(greens, olds).map(([a, b]) => a.sub(b));
+        const inOrder = ([a, b, c, d]) => a.add(c).add(b.add(d));
+        // How far some pixels together are from the old ones: their blue, green and red, and then the largest one of brightness and both colors
+        const total = list => list.reduce((a, b) => a.add(b)), away = list => [0, 1, 2].map(k => total(list.map(i => whole(now[i][k]))).sub(total(list.map(i => whole(old[i][k])))));
+        const levels = ([blue, green, red]) => VIDEO.map(([b, g, r]) => absolute(blue.mul(b).add(red.mul(r)).add(green.mul(g)))), largest = list => list.reduce((most, x) => LANES.max_s(most, x));
+        // Four bytes change by up to 1020, and 16 by up to 4080. With that, their sums can't be negative.
+        // The order of the last sum isn't one of the code, and neither is that of `farthest`: a cut doesn't replace what is a part of itself.
+        const fours = many(4, i => [0, 1, 8, 9].map(k => 2 * i + k)), positive = fours.map(list => away(list).map(x => x.add(1020))), four = positive.map(list => list.map(x => x.sub(1020)));
+        const higher = many(3, k => total(four.map(list => list[k])).add(4080)), all = higher.map(x => x.sub(4080)), [light, ...tones] = levels(all);
+        // Brightness and both colors have the same limit for each pixel, and another one for 2 × 2 pixels, which also holds for the sums of the colors.
+        // If no byte of a pixel changes by more than `close`, its brightness and colors are within their limit: that needs no solver.
+        const each = (step >> 2) * 8192, close = Math.floor(each / 7196), farthest = many(16, i => [0, 1, 2].map(k => whole(now[i][k]).add(255).sub(whole(old[i][k])))), pixels = farthest.map(list => list.map(x => x.sub(255)));
+        const isClose = i => And(pixels[i].map(x => absolute(x).le(close))), most = pixels.map(x => largest(levels(x))), within = most.map(x => x.le(each));
+        if (VIDEO.some(weights => weights.reduce((sum, x) => sum + Math.abs(x), 0) * close > each)) throw new Error("a pixel whose bytes are close can be too far");
+        const alphas = zip(now, old).map(([p, q]) => p[3].eq(q[3])), means = changes.map(x => LANES.max_s(absolute(x), absolute(inOrder(changes))).le(Math.floor(Math.floor(step / 3) / 3) + 1 << 8));
+        const sums = [...four.map(x => largest(levels(x)).le(step * 4096)), ...tones.map(x => x.le(step * 4096)), light.le(Math.floor(step / 3) * 8192)];
+        const cut = (terms, range = {}) => terms.map(term => ({ term, ...range }));
+        // The code adds two bytes of a pixel at once in 16 bits, and takes the upper one away from the sum.
+        const lane = (p, k) => ZeroExt(8, p[k]).add(ZeroExt(8, p[k + 1]).mul(256)), upper = (list, k) => total(list.map(i => ZeroExt(8, now[i][k]))).sub(total(list.map(i => ZeroExt(8, old[i][k]))));
+        const cuts = [cut([now, old].flatMap(pixels => pixels.flatMap(p => [0, 2].map(k => lane(p, k))))), cut(fours.flatMap(list => [1, 3].map(k => upper(list, k).mul(256)))),
+            cut(four.flat().map(x => Extract(15, 0, x))), cut(four.flat()), cut(positive.flat(), { low: 0, high: 2040 }), cut(all), cut(higher, { low: 0, high: 8160 })];
+        // The same for each pixel: a part of it changes by up to 255. In the end, only the largest change of each one counts, whatever it is.
+        const single = [cut(pixels.flat()), cut(farthest.flat(), { low: 0, high: 510 }), cut(most, { low: 0, high: 2 ** 32 - 1 })];
+        const always = simplify(m.returned).value;
+        if (always === 1n) {
+            // The code has asked for the reasons in this order, and the last one is right. That is enough, and all of them would be too hard.
+            const [reasons, steps] = [[alphas], [means], [sums, cuts]][m.path.length - 1];
+            yield [Not(And(reasons)), BoolVal(true), steps];
+        } else {
+            for (const limit of [...alphas, ...means]) yield limit;
+            if (always === 0n) yield* range(0, 16).map(isClose);
+            else {
+                for (const limit of within) yield [Or(isSeen, limit), BoolVal(true), single];
+                yield [Or(Not(isSeen), Not(And(within))), BoolVal(true), single];
+            }
+            for (const limit of sums) yield [limit, BoolVal(true), cuts];
+        }
+        yield ULE(m.returned, 1);
+    }
+});
+
 // Only pixels of the rectangle can differ. Its rows get marks for those that do.
-// Groups of 8 × 2 pixels stay as they are if nobody sees a difference. The last pixels go on behind the canvas. In one case, the
-// rectangle is the whole canvas, and `only` this pixel differs, or these. Others have rows without columns. In some of them, marks
-// say where the canvas changed. Groups without any stay as they are. If `given` is 1, only the group with that pixel can have some,
-// and if it's 2 or 3, all have them, and it's known that everybody sees the change of the second or the first group. The last ones
-// have no row above and below, or both. With a single row, each pixel counts twice, so a small change needs a larger step to stay out.
+// Groups of 8 × 2 pixels stay as they are if nobody sees a difference: shrink_seen() says when. Here, the answer can be anything, but the question
+// has to be about the right pixels, and nobody asks if they are equal. The last pixels go on behind the canvas. In some cases, the rectangle is the
+// whole canvas, and `only` this pixel differs, or these. Others have rows without columns. In some of them, marks say where the canvas changed.
+// Groups without any stay as they are. If `given` is 1, only the group with that pixel can have some, and if it's 2, all have them. Then,
+// and in the last two, pixels that stay have a known color. Some of the others have no row above and below, or both. The last two have
+// eight words of marks in a row, or nine, where the code takes eight at once and the last ones overlap.
 // The result is one if some of the new pixels aren't opaque. If one of 2 × 2 pixels changes and their tints weren't about
 // the same, all of them get marks. Where the tint is on another level and more than a quarter of a level away, or their alpha changes,
-// or one isn't opaque, the pixels next to them get marks, too. A small step has finer levels.
-proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1, 1, 23], [8, 2, 8, 1, 284], [6, 0, 4, 1, 4, 7], [0, 0, 19, 3, 4, 47], [0, 0, 0, 3, 4], [8, 0, 0, 3, 4], [0, 0, 0, 0, 4], [0, 0, 19, 3, 4, 47, 1], [8, 0, 0, 3, 4, 47, 1], [8, 0, 8, 1, 8, 9, 0, 1], [0, 0, 16, 1, 8, 9, 1, 1], [0, 0, 16, 2, 4, 9, 1, 2], [0, 0, 8, 4, 4, 4, 0, 4], [8, 2, 8, 2, 4, 47, 0, 4], [0, 0, 16, 2, 4, [4, 12], 2, 2], [0, 0, 16, 2, 4, [4, 12], 3, 2], [0, 0, 12, 2, 4, [4, 12], 2, 2], [8, 0, 8, 2, 4, 12, 2, 2]], function* shrink_marks(execute, x, y, columns, rows, step, only = -1, given = 0, h = 3) {
-    const w = 19, words = 2, VIDEO = [[802, 4130, 2104], [3598, -2384, -1214], [-585, -3013, 3598]];
+// or one isn't opaque, the groups of 2 × 2 pixels next to them get marks, too. A small step has finer levels.
+proof("CANVAS", [[17, 1, 2, 1, 23], [5, 2, 2, 1, 7], [18, 2, 1, 1, 23], [8, 2, 8, 1, 283], [6, 0, 4, 1, 4, 7], [0, 0, 19, 3, 7, 47], [0, 0, 0, 3, 4], [8, 0, 0, 3, 4], [0, 0, 0, 0, 4], [0, 0, 19, 3, 7, 47, 1], [8, 0, 0, 3, 4, 47, 1], [8, 0, 8, 1, 11, 9, 0, 1], [0, 0, 16, 1, 11, 9, 1, 1], [0, 0, 16, 2, 4, 9, 1, 2], [0, 0, 8, 4, 4, 4, 0, 4], [8, 0, 8, 2, 4, 12, 2, 2],
+    ...inParts(4, [[8, 2, 8, 2, 4, 47, 0, 4]]),
+    ...inParts(8, [[0, 0, 8, 2, 23], [0, 0, 16, 2, 4, [4, 12], 2, 2], [0, 0, 12, 2, 4, [4, 12], 2, 2], [8, 0, 16, 2, 4, [15, 16], 0, 2, 120], [120, 0, 9, 4, 4, [127, 386], 0, 4, 129]])], function* shrink_marks(execute, x, y, columns, rows, step, only = -1, given = 0, h = 3, w = 19) {
+    const words = Math.ceil(w / 16);
     // Transparent pixels have no colors, see mark_update().
     const seen = x => If(UGT(x, 0xffffff), x, 0), differs = i => only < 0 ? i % w >= x && i % w < x + columns && Math.floor(i / w) >= y && Math.floor(i / w) < y + rows : [only].flat().includes(i);
     const prepare = m => {
-        const isKnown = i => given > 1 && i % w >= 8 === (given === 2);
-        m.old = [];
-        m.now = many(w * h, i => isKnown(i) ? word(differs(i) ? 0xffffffff : 0xff000000) : seen(m.unknown(`x${i}`, 32)));
+        // Two groups have too many ways for the solver if all pixels are unknown.
+        const isKnown = i => (given === 2 || w > 19) && !differs(i);
+        m.now = many(w * h, i => isKnown(i) ? word(0xff406080) : seen(m.unknown(`x${i}`, 32)));
         m.write(IN, m.now, 32);
-        m.old = m.now.map((now, i) => !differs(i) ? now : isKnown(i) ? word(0xff000000) : seen(m.unknown(`old${i}`, 32)));
+        m.old = m.now.map((now, i) => differs(i) ? seen(m.unknown(`old${i}`, 32)) : now);
         m.write(OUT, m.old, 32);
+        m.asked = [];
+        m.replaced.is_seen = (limits, now, old, bits, means, before) => {
+            const answer = m.unknown(`answer${m.asked.length}`, 1);
+            m.asked.push({ answer, vectors: [m.read(limits, 20, 32), m.read(now, 16, 32), m.read(old, 16, 32), ...[bits, means, before].map(lanesOfVector)] });
+            return ZeroExt(31, answer);
+        };
         m.marks = samples(m, "mark", LAST, words * h, 16);
-        // Each group is equal, differs too little, only in what is transparent, only in its color, only in its brightness, in any way,
-        // in its color as a whole, a lot in its brightness and a bit in its color, everywhere by the same few levels, red and green
-        // of the same brightness change places, and every other pixel is faint, or it's only in blue and red that nobody sees.
         m.choose = () => {
-            const bluer = Math.ceil(step / 22), kinds = many(3, () => random.some(11)), faint = random.one([0x01000000, 0x80000000, 0xfe000000, 0xff000000]), few = many(3, () => random.between(1, 8)), any = bits => random.some(2 ** bits);
-            return Object.fromEntries(m.now.flatMap((now, i) => {
-                const kind = kinds[i % w >> 3], value = any(kind === 2 ? 24 : 32), gray = 0xff000000 + (value & 0xfe) * 0x10101, middle = 0xff404040 + (value & 0x3f) * 0x10101;
-                const [a, b] = [[value, value], [gray, gray + (random.often(10) ? 0x10101 : 0)], [value, any(24)], [value - value % 256, value - value % 256 + (random.often(20) ? Math.ceil(step / 4) : 0)], [gray, 0xff000000 + any(8) * 0x10101], [value, any(32)], [middle - bluer, middle + bluer], [middle, middle + 0x404041], [middle, middle + few[i % w >> 3] * 0x10101],
-                    [i & 1 ? 0xff0000 + faint : 0xff008200, i & 1 ? 0x008200 + faint : 0xffff0000], [any(24), any(8) * 0x10001]][kind];
-                return [[`x${i}`, a], [`old${i}`, b]];
-            }));
+            const changes = many(Math.ceil(w / 8), () => someChange(step));
+            return Object.fromEntries(m.now.flatMap((_, i) => { const [a, b] = changes[i % w >> 3](i); return [[`x${i}`, a], [`old${i}`, b]]; }));
         };
         const group = Math.floor(only / w) * words * 2 + (only % w >> 3);
         m.changed = many(2 * words * h, i => given > 1 ? byte(255) : given && i === group ? m.unknown("changed", 8) : byte(0));
@@ -4804,36 +4897,21 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
     };
     for (const m of execute(prepare)) {
         const after = m.read(OUT, w * h, 32), others = new Set(range(0, w * h)), different = many(w * h, () => BoolVal(false)), tinted = [...different], filled = [...different], clear = [];
+        let count = 0;
         for (const top of rows ? range(y & ~1, y + rows, 2) : []) for (const left of range(x & ~7, x + columns, 8)) {
             const at = many(16, i => Math.min(top + (i >> 3), h - 1) * w + Math.min(left + i % 8, w - 1));
-            const now = at.map(i => parts(m.now[i])), old = at.map(i => parts(m.old[i]));
-            const away = zip(now, old).map(([p, q]) => offsets(p, q)), video = ([blue, green, red], [b, g, r]) => blue.mul(b).add(green.mul(g)).add(red.mul(r));
-            const levels = VIDEO.map(weights => away.map(p => video(p, weights)));
-            const inOrder = ([a, b, c, d]) => a.add(c).add(b.add(d));
+            const [now, old] = [m.now, m.old].map(all => at.map(i => all[i]));
             const isMarked = given ? Or([at[0], at[8]].map(i => m.changed[Math.floor(i / w) * words * 2 + (i % w >> 3)].ne(0))) : BoolVal(true);
-            // The means of 2 × 2 pixels, and how far the green of these is from the old one, in 256ths
-            const middle = LANES.avgr_u, [means, before] = [m.now, m.old].map(all => many(4, i => {
-                const [a, b, c, d] = [0, 1, 8, 9].map(k => parts(all[at[2 * i + k]]));
-                return range(0, 4).map(k => middle(middle(a[k], c[k]), middle(b[k], d[k])));
-            }));
-            const [greens, olds] = [means, before].map(all => all.map(([, green]) => Concat(byte(0), byte(0), green, byte(0)))), changes = zip(greens, olds).map(([a, b]) => a.sub(b));
-            // Brightness and both colors have the same limit for each pixel, and another one for 2 × 2 pixels, which also holds for the sums of
-            // the colors. The code compares the largest one.
-            const largest = list => list.reduce((most, x) => LANES.max_s(most, absolute(x)), word(0));
-            const fours = levels.map(list => many(4, i => list[2 * i].add(list[2 * i + 8]).add(list[2 * i + 1].add(list[2 * i + 9])))), [light, ...tones] = fours.map(inOrder);
-            const pixels = at.map((_, i) => largest(levels.map(list => list[i])));
-            const limits = [...changes.map(x => LANES.max_s(absolute(x), absolute(inOrder(changes))).le(Math.floor(Math.floor(step / 3) / 3) + 1 << 8)), ...zip(now, old).map(([p, q]) => p[3].eq(q[3])),
-                ...many(8, i => LANES.max_s(pixels[i + 8], pixels[i]).le((step >> 2) * 8192)), ...many(4, i => largest([fours[0][i], fours[1][i], tones[0], fours[2][i], tones[1]]).le(step * 4096)),
-                absolute(light).le(Math.floor(step / 3) * 8192)];
-            // The group keeps its old pixels if it has no mark or if everything is within its limit, and otherwise it gets the new ones. This is a
-            // question for each limit, because all of them together are too hard: if the pixels aren't new, it holds, and if they aren't old, one doesn't.
-            const places = [...new Set(at)], inOne = list => Concat(places.map(i => list[i])), isOld = inOne(after).eq(inOne(m.old)), isTaken = inOne(after).eq(inOne(m.now));
-            for (const limit of limits) yield Or(isTaken, Not(isMarked), limit);
-            yield Or(isOld, And(isMarked, Not(And(limits))));
-            yield [inOne(after), If(isOld, inOne(m.old), inOne(m.now))];
-            // Behind this, it's known that the screen is right. So the others only look at whether it has changed.
-            const isNew = inOne(after).ne(inOne(m.old));
-            clear.push(And(isNew, Or(places.map(i => Not(UGT(after[i], 0xfeffffff))))));
+            const middle = LANES.avgr_u, [means, before] = [now, old].map(meansOfGroup);
+            // This way through the code either asks about this group, or it has no mark or doesn't change.
+            const isOpen = And(isMarked, Or(zip(now, old).map(([a, b]) => a.ne(b)))), places = [...new Set(at)];
+            const question = isCertain(m, isOpen) ? m.asked[count++] : null, isNew = question ? question.answer.eq(1) : BoolVal(false);
+            if (question) {
+                const xors = zip(now, old).map(([a, b]) => a.xor(b)), bits = many(4, k => [0, 4, 8, 12].map(i => xors[i + k]).reduce((a, b) => a.or(b)));
+                yield* zip(question.vectors.flat(), [limitsOfStep(step).map(word), now, old, bits, means.map(pixelOf), before.map(pixelOf)].flat());
+            } else yield Not(isOpen);
+            yield* places.map(i => [after[i], If(isNew, m.now[i], m.old[i])]);
+            clear.push(And(isNew, Or(places.map(i => Not(UGT(m.now[i], 0xfeffffff))))));
             for (const i of places) {
                 others.delete(i);
                 different[i] = And(isNew, m.now[i].ne(m.old[i]));
@@ -4848,12 +4926,14 @@ proof("CANVAS", [[0, 0, 8, 2, 23], [17, 1, 2, 1, 23], [5, 2, 2, 1, 4], [18, 2, 1
                 for (const k of four) [tinted[k], filled[k]] = [other, fills];
             }
         }
+        yield [word(count), word(m.asked.length)];
         yield* [...others].map(i => [after[i], m.old[i]]);
         yield [m.returned, oneIf(Or(clear))];
-        const reached = (row, column) => Or(different[row * w + column], filled[row * w + column], ...pairs(range(row - 1, row + 2), range(column - 1, column + 2))
+        // Around a changed color, all of the 2 × 2 pixels next to it get marks.
+        const reached = (row, column) => Or(different[row * w + column], filled[row * w + column], ...pairs([-2, 0, 2], [-2, 0, 2]).map(([k, i]) => [(row & ~1) + k, (column & ~1) + i])
             .filter(([k, i]) => k >= 0 && k < h && i >= 0 && i < w).map(([k, i]) => tinted[k * w + i]));
         for (const row of range(0, h)) {
-            const inside = row >= (y & ~1) - 1 && row <= (rows ? y + rows + (y + rows & 1) : y & ~1), all = a => a.slice(row * words, row * words + words);
+            const inside = row >= (y & ~1) - 2 && row <= (rows ? y + rows + (y + rows & 1) : y & ~1) + 1, all = a => a.slice(row * words, row * words + words);
             yield* zip(all(m.read(LAST, words * h, 16)), inside ? many(words, i => bitsOf(many(16, k => 16 * i + k < w ? reached(row, 16 * i + k) : BoolVal(false)))) : all(m.marks));
         }
     }
@@ -4978,11 +5058,11 @@ proof("CANVAS", [[1, 0, 8], [1, 4, 6], [1, 0, 1], [2, 0, 5], [5, 0, 5]],
         }
     });
 
-// All new pixels which are at least partly above 16 pixels with a mark, and more on both sides, which make their columns
-// multiples of four. The marks are those of a rectangle.
-proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6, 2, 6, 4, 1, 1], [39, 2, 27, 1, 36, 1, 2, 1], [39, 1, 20, 1, 0, 0, 3, 1]],
+// All new pixels which are at least partly above a pixel with a mark, and more on both sides, which make their columns
+// multiples of four. The marks are those of a rectangle. In the last case that is a single column below two groups of four.
+proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6, 2, 6, 4, 1, 1], [39, 2, 27, 1, 36, 1, 2, 1], [39, 1, 20, 1, 0, 0, 3, 1], [39, 2, 27, 1, 5, 1, 1, 1]],
     function* shrink_areas(execute, w, h, newW, newH, x, y, columns, rows) {
-        const words = Math.ceil(w / 16), newWords = Math.ceil(newW / 16), isMarked = i => range(x, x + columns).some(j => j >> 4 === i);
+        const words = Math.ceil(w / 16), newWords = Math.ceil(newW / 16);
         const prepare = m => {
             m.pixels = opaquePixels(m, w * h, 16);
             m.old = samples(m, "old", OUT, newW * newH, 32);
@@ -4992,7 +5072,7 @@ proof("CANVAS", [[5, 3, 3, 2, 0, 0, 5, 3], [13, 4, 11, 3, 6, 1, 2, 1], [7, 5, 6,
             m.write(ABOVE, range(0, h).flatMap(k => bits.map(value => y <= k && k < y + rows ? value : 0)), 16);
             return [IN, OUT, w, h, newW, newH, MORE, ABOVE, MORE + 16];
         };
-        const above = many(newW, i => sharesOf(i, w, newW).some(([j]) => isMarked(j >> 4)));
+        const above = many(newW, i => sharesOf(i, w, newW).some(([j]) => x <= j && j < x + columns));
         const isChanged = (i, k) => sharesOf(k, h, newH).some(([j]) => y <= j && j < y + rows) && above.slice(i & ~3, (i & ~3) + 4).includes(true);
         for (const m of execute(prepare)) {
             yield [m.returned, 1];

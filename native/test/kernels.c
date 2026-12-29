@@ -1367,6 +1367,7 @@ resize_repeated(Pair *table, int i, int start, int pairs, int period, int shift,
 #include "../marks.c"
 /* The proofs look at the marks instead of the rectangle around them. */
 #define marked_rect(...) ((Rect) { 0 })
+#define IS_SEEN PROVE __attribute__((noinline))
 #include "../shrink.c"
 #undef marked_rect
 
@@ -1380,6 +1381,16 @@ PROVE int
 shrink_unmarked(const uint16_t *marks, int w, int rows, int word)
 {
 	return last_unmarked(marks, w, rows, word);
+}
+
+/* Does somebody see the change of 8 × 2 pixels? */
+PROVE int
+shrink_seen(const vec *now, const vec *old, int step)
+{
+	const Slack slack = slack_of(step, 4);
+	const Limits l = limits_of(&slack);
+	const vec bits = wasm_v128_or(wasm_v128_or(wasm_v128_xor(now[0], old[0]), wasm_v128_xor(now[1], old[1])), wasm_v128_or(wasm_v128_xor(now[2], old[2]), wasm_v128_xor(now[3], old[3])));
+	return is_seen(&l, now, old, bits, means_of(now), means_of(old));
 }
 
 PROVE int

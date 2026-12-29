@@ -403,8 +403,11 @@ means_too_far(const Limits *l, vec now, vec old)
 /* Does somebody see a difference between 8 × 2 pixels and the old ones? `bits` are those that differ. Each brightness and color
  * has a limit of its own, so what happens to one pixel can't make up for the change of another one. That also holds for faint
  * pixels, and another alpha always counts. The means have smaller limits: those of 2 × 2 pixels half of that, and the one of all
- * pixels even less. */
-INLINE int
+ * pixels even less. The proofs of the compiled code have this apart from its caller, see shrink_seen() in formulas.mjs. */
+#ifndef IS_SEEN
+#define IS_SEEN INLINE
+#endif
+IS_SEEN int
 is_seen(const Limits *l, const vec now[4], const vec old[4], vec bits, vec means, vec old_means)
 {
 	if (wasm_v128_any_true(wasm_v128_and(bits, SPLAT32(0xff000000))))
