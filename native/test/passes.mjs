@@ -29,9 +29,7 @@ import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions,
 const NEVER = new Map([
     ["vp8l.c vp8l_colors copy", "The encoder clears its table after 2^24 pictures. A conversion has at most 1,000 frames."],
     ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
-    ["shrink.c add_canvas_rows 2", "Its only caller gives a second weight of 0. add_few_rows() takes the rows in pairs."],
-    ["webp-animation.c draw_row 1", "It needs frames without marks that don't become RGBA. all_frames() makes marks, and movie_open() asks for RGBA."],
-    ["webp-animation.c draw_row copy", "The same as draw_row 1"],
+    ["webp-animation.c draw_row copy", "Only the first frame of an animated WebP file inside of an SVG file. SVG files don't come here. test/svg.test.mjs converts one."],
     ["marks.c find_squares copy 3", "A lossy animation has no marks if there is no memory for a copy of its last picture. The C test for hidden squares does without them."],
 ]);
 

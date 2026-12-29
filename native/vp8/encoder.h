@@ -153,8 +153,6 @@ PROMISE(
 	needs(VP8(v))
 	writes(whole(v), heap VP8_VARIABLES)
 );
-int vp8_count(const Vp8 *v)
-PROMISE(needs(VP8(v)) writes());
 /* Memory use of the queue, in units of four bytes. */
 size_t vp8_symbols(const Vp8 *v)
 PROMISE(needs(VP8(v)) writes());

@@ -820,54 +820,28 @@ PROMISE(MARKS_ROW(dst, x, end, marks) needs(w <= MOST_SAMPLES && 2 * end <= w &&
 
 /* ---- Other sizes ---- */
 
-/* Add n pixels of two weighted rows, of which the second one begins `next`
- * pixels behind the first one. The sums need all 16 bits, but canvas_column()
+/* Add n pixels of a weighted row. The sums need all 16 bits, but canvas_column()
  * multiplies signed numbers. So they start at -32768. */
 static void
-add_canvas_rows(const uint32_t *a, int next, const int16_t weight[2], int16_t *sums, int n, int first)
+add_canvas_row(const uint32_t *row, int weight, int16_t *sums, int n, int first)
 PROMISE(
-	needs(n >= 1 && n <= MOST_SAMPLES && next >= 0 && next <= MOST_SAMPLES && object(a, 4 * (next + PADDED(n))))
-	needs(object(weight, 2 * sizeof(*weight)) && object(sums, 8 * PADDED(n)))
+	needs(n >= 1 && n <= MOST_SAMPLES && object(row, 4 * PADDED(n)) && object(sums, 8 * PADDED(n)))
 	writes(bytes(sums, 8 * PADDED(n)))
 )
 {
-	const uint32_t *const b = a + next;
-	const vec wa = wasm_i16x8_splat(weight[0]), wb = wasm_i16x8_splat(weight[1]), start = SPLAT16(-32768);
-	/* A second row with weight zero needs no work. */
-	if (!weight[1])
-		for (int i = 0; i < n; i += 4)
-		LOOP(
-			writes(i, bytes(sums, 8 * PADDED(n)))
-			keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n))
-			lessens(PADDED(n) - i)
-		)
-		{
-			const vec pa = wasm_v128_load(a + i);
-			vec low = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pa), wa);
-			vec high = wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pa), wa);
-			low = wasm_i16x8_add(low, first ? start : wasm_v128_load(sums + 4 * i));
-			high = wasm_i16x8_add(high, first ? start : wasm_v128_load(sums + 4 * i + 8));
-			wasm_v128_store(sums + 4 * i, low);
-			wasm_v128_store(sums + 4 * i + 8, high);
-		}
-	else
-		for (int i = 0; i < n; i += 4)
-		LOOP(
-			writes(i, bytes(sums, 8 * PADDED(n)))
-			keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n))
-			lessens(PADDED(n) - i)
-		)
-		{
-			const vec pa = wasm_v128_load(a + i), pb = wasm_v128_load(b + i);
-			vec low = wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pa), wa),
-				wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(pb), wb));
-			vec high = wasm_i16x8_add(wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pa), wa),
-				wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(pb), wb));
-			low = wasm_i16x8_add(low, first ? start : wasm_v128_load(sums + 4 * i));
-			high = wasm_i16x8_add(high, first ? start : wasm_v128_load(sums + 4 * i + 8));
-			wasm_v128_store(sums + 4 * i, low);
-			wasm_v128_store(sums + 4 * i + 8, high);
-		}
+	const vec w = wasm_i16x8_splat(weight), start = SPLAT16(-32768);
+	for (int i = 0; i < n; i += 4)
+	LOOP(
+		writes(i, bytes(sums, 8 * PADDED(n)))
+		keeps(i >= 0 && i % 4 == 0 && i <= PADDED(n))
+		lessens(PADDED(n) - i)
+	)
+	{
+		const vec p = wasm_v128_load(row + i);
+		const vec low = wasm_i16x8_mul(wasm_u16x8_extend_low_u8x16(p), w), high = wasm_i16x8_mul(wasm_u16x8_extend_high_u8x16(p), w);
+		wasm_v128_store(sums + 4 * i, wasm_i16x8_add(low, first ? start : wasm_v128_load(sums + 4 * i)));
+		wasm_v128_store(sums + 4 * i + 8, wasm_i16x8_add(high, first ? start : wasm_v128_load(sums + 4 * i + 8)));
+	}
 }
 
 /* In promises: n pixels from each of these places can be read, also as whole vectors, in a canvas with room for so many. */
@@ -942,7 +916,7 @@ PROMISE(
 #undef WEIGHT_AT
 }
 
-/* Add a chunk of one to four rows. One row goes through add_canvas_rows(). */
+/* Add a chunk of one to four rows. One row goes through add_canvas_row(). */
 static void
 add_rows_chunk(const uint32_t *pixels, uint32_t room, const uint32_t rows[4], const int16_t weight[4], int count, int16_t *sums, int n, int first)
 PROMISE(
@@ -953,10 +927,8 @@ PROMISE(
 	writes(bytes(sums, 8 * PADDED(n)))
 )
 {
-	if (count == 1) {
-		const int16_t one[2] = { weight[0], 0 };
-		add_canvas_rows(pixels + rows[0], 0, one, sums, n, first);
-	}
+	if (count == 1)
+		add_canvas_row(pixels + rows[0], weight[0], sums, n, first);
 	else
 		add_few_rows(pixels, room, rows, weight, count, sums, n, first);
 }

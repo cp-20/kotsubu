@@ -518,7 +518,7 @@ static void
 check_draw_row(void)
 {
 	uint32_t in[40], out[40], expected[40];
-	const int w = 1 + some(40), blend = some(4) != 0, rgba = some(4) == 0, kinds = some(3);
+	const int w = 1 + some(40), rgba = some(4) != 0, blend = rgba && some(4), kinds = some(3);
 	const int clear = some(2), from = clear ? (int) some(60) - 20 : 0, end = clear ? from + (int) some(40) : 0;
 	for (int x = 0; x < w; x++) {
 		/* All opaque, all clear or opaque, or anything */
@@ -607,6 +607,9 @@ check_movie(int w, int h, int count)
 		a.orientation != (orientation ? orientation : 1) || (int) a.profile.size != profile ||
 		(profile && memcmp(a.profile.bytes, colors, profile)))
 		fail("animation, %d x %d: other properties", w, h);
+	/* As in the package: frames that don't become RGBA have marks. */
+	if (!rgba)
+		a.marks = calloc(h * MARK_WORDS(w) + 1, sizeof(*a.marks));
 	uint32_t *const canvas = calloc((size_t) w * h, 4);
 	uint8_t *const other = calloc(w, h);
 	for (int i = 0, end, time = 0; i <= count; i++) {

@@ -41,37 +41,24 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 	return a->canvas ? 0 : 413;
 }
 
-/* Draw a row of a frame. There is nothing to blend with from one column to another,
- * where the last frame disappeared. */
+/* Draw a row of a frame without marks. Only frames that become RGBA are blended here. There is
+ * nothing to blend with from one column to another, where the last frame disappeared. */
 static void
 draw_row(uint32_t *out, const uint32_t *in, int w, int blend, int from, int end, int rgba)
 PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && object(out, sizeof(*out) * w) && object(in, sizeof(*in) * w))
+	needs(w >= 1 && w <= MOST_SAMPLES && object(out, sizeof(*out) * w) && object(in, sizeof(*in) * w) && (rgba || !blend))
 	writes(bytes(out, sizeof(*out) * w))
 )
 {
-	if (!blend && !rgba) {
+	/* The first frame of a file inside of an SVG file. There is nothing below it. */
+	if (!rgba) {
 		memcpy(out, in, 4 * w);
 		return;
 	}
-	int x = 0;
-	if (blend && !rgba && (from == end || from >= w || end <= 0)) {
-		/* Where alpha is zero or 255, its sign bit selects the whole pixel. */
-		for (; x + 4 <= w; x += 4)
-		LOOP(writes(x, bytes(out, 4 * w)) keeps(x >= 0 && x <= w) lessens(w - x))
-		{
-			const vec p = wasm_v128_load(in + x), mask = wasm_i32x4_shr(p, 31);
-			if (wasm_v128_any_true(wasm_u32x4_shr(wasm_v128_xor(p, mask), 24)))
-				break;
-			wasm_v128_store(out + x, wasm_v128_bitselect(p, wasm_v128_load(out + x), mask));
-		}
-	}
-	for (; x < w; x++)
+	for (int x = 0; x < w; x++)
 	COUNTS(x, w, bytes(out, sizeof(*out) * w))
 	{
-		uint32_t p = in[x];
-		if (rgba)
-			p = (p & 0xff00ff00) | (p >> 16 & 255) | (p & 255) << 16;
+		const uint32_t p = (in[x] & 0xff00ff00) | (in[x] >> 16 & 255) | (in[x] & 255) << 16;
 		out[x] = blend && p >> 24 != 255 && (x < from || x >= end) ? over(p, out[x]) : p;
 	}
 }
@@ -81,6 +68,7 @@ static void
 draw_rows(Animation *a, Rect r, int blend, const uint8_t *rows, int stride, int y, int count)
 PROMISE(
 	needs(object(a, sizeof(*a)) && CANVAS(a) && ANIMATION_MARKS(a) && ON_CANVAS(a, a->last) && ON_CANVAS(a, r) && r.w >= 1)
+	needs(a->marks || a->rgba || !blend)
 	needs(count >= 1 && count <= WEBP_MOST_ROWS && y >= 0 && y <= r.h - count && (stride == 0 || stride >= 4 * r.w) && stride <= 1 << 16)
 	needs(object(rows, stride ? PRODUCT(count, stride) : 4 * r.w))
 	writes(ANIMATION_DRAWN(a))
@@ -107,6 +95,7 @@ static int
 draw_webp(Animation *a, const WebpFrame *f, int blend)
 PROMISE(
 	needs(ANIMATION(a) && !a->is_png && object(f, sizeof(*f)) && PICTURE(f->picture, a->size))
+	needs(a->marks || a->rgba || !blend)
 	needs(ON_CANVAS(a, f->place) && f->picture.w == f->place.w && f->picture.h == f->place.h)
 	writes(a->webp.again, heap, ANIMATION_DRAWN(a))
 )

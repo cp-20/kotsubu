@@ -1044,7 +1044,7 @@ sharp-colors.h
     repeat_groups 1: 0.5 result + 65536
     repeat_groups 2: 4 result + 65536
 shrink.c
-    add_canvas_rows 1: 0.125 pixels + 65536
+    add_canvas_row: 0.125 pixels + 65536
     add_few_rows 1: 4 result + 65536
     add_few_rows 2: 0.125 pixels + 65536
     add_index_rows 1: 2048 frames + 65536
@@ -1903,7 +1903,7 @@ vp8l.c
     write_tokens: 16 result + 16384 frames + 65536
 webp-animation.c
     clear_place: 65536 ?
-    draw_row 2: 4 pixels + 262144
+    draw_row: 4 pixels + 262144
     draw_rows: 0.125 pixels + 65536
     draw_webp: 256 frames + 65536
     webp_count: 65536

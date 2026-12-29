@@ -114,6 +114,8 @@ PROMISE(
 int webp_next(Animation *a, int *duration)
 PROMISE(
 	needs(ANIMATION(a) && !a->is_png && object(duration, sizeof(int)))
+	/* Without marks, a frame can only be blended with others if it becomes RGBA. */
+	needs(a->marks || a->rgba || a->index == 0)
 	writes(a->index, a->last, a->gone, a->webp, *duration, heap, ANIMATION_DRAWN(a))
 	gives(ANIMATION_STATE(a))
 );

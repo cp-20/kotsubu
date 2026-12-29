@@ -634,7 +634,7 @@ check(int round)
 			list[i].lowest = malloc(sizeof(Above));
 			*list[i].lowest = v->above;
 		}
-		if (vp8_count(v) != count || !vp8_flush(v))
+		if (v->count != count || !vp8_flush(v))
 			fail("round %d: cannot code %d pictures", round, count);
 		divided_queues += v->tables > 1;
 		for (int i = 0; i < count; i++) {

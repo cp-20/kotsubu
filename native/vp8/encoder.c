@@ -3938,12 +3938,6 @@ vp8_flush(Vp8 *v)
 	return code_partitions(v->list, parts, symbols, v->vectors) && parts_fit(v, parts);
 }
 
-int
-vp8_count(const Vp8 *v)
-{
-	return v->count;
-}
-
 size_t
 vp8_symbols(const Vp8 *v)
 {

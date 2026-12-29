@@ -5015,20 +5015,16 @@ proof("CANVAS", [[0, 4], [4, 8], [0, 1], [4, 7]], function* shrink_half_indices(
     for (const m of execute(prepare)) yield* halves(m, x, end);
 });
 
-// The same sums as in resize_add(), of two rows
+// The same sums as in resize_add(), of one row
 proof("CANVAS", [[0], [1]], function* shrink_add(execute, first) {
     for (const n of [0, 4, 8]) {
         const prepare = m => {
-            m.rows = [["a", IN], ["b", ABOVE]].map(([name, start]) => samples(m, name, start, 4 * n));
-            m.weights = samples(m, "w", MORE, 2, 16);
+            m.row = samples(m, "a", IN, 4 * n);
+            m.weight = m.unknown("w", 16);
             m.sums = firstSums(m, 4 * n, first);
-            return [IN, (ABOVE - IN) / 4, MORE, OUT, n, first];
+            return [IN, ZeroExt(16, m.weight), OUT, n, first];
         };
-        for (const m of execute(prepare)) {
-            for (const [result, before, a, b] of zip(m.read(OUT, 4 * n, 16), m.sums, ...m.rows)) {
-                yield [result, before.add(m.weights[0].mul(ZeroExt(8, a))).add(m.weights[1].mul(ZeroExt(8, b)))];
-            }
-        }
+        for (const m of execute(prepare)) for (const [result, before, a] of zip(m.read(OUT, 4 * n, 16), m.sums, m.row)) yield [result, before.add(m.weight.mul(ZeroExt(8, a)))];
     }
 });
 

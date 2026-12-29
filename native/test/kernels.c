@@ -1424,9 +1424,9 @@ shrink_half_indices(const uint8_t *rows, const uint32_t *colors, int w, uint32_t
 }
 
 PROVE void
-shrink_add(const uint32_t *a, int next, const int16_t *weight, int16_t *sums, int n, int first)
+shrink_add(const uint32_t *row, int weight, int16_t *sums, int n, int first)
 {
-	add_canvas_rows(a, next, weight, sums, n, first);
+	add_canvas_row(row, weight, sums, n, first);
 }
 
 /* across and down are the sums of the weights of columns and rows. */
