@@ -1,7 +1,7 @@
 { "date": "2026-12-29",
 "complete": true,
 "commit": "7e06deae6",
-"version": "0.3.0",
+"version": "0.4.0",
 "other": {"name":"wasm-image-optimization","version":"2.0.15"},
 "cpu": ["AMD EPYC 9V74 80-Core Processor"],
 "cloud": {"factor":2,"low":1.8,"high":2.3,"date":"2026-12-28"},

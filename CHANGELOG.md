@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 Files are smaller, more animations convert, and three new options choose between time,
 bytes and exact pixels. Your code can stay as it is.
