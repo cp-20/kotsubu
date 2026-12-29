@@ -311,7 +311,7 @@ typedef struct {
 	needs(!(when) || ((s)->index >= 0 && (s)->index <= (s)->img.frames && (s)->img.frames <= MOST_FRAMES))
 #define SEQUENCE_CHANGES(s) (s)->index, whole((s)->movie), whole((s)->img.frame), whole(shrink_palette), heap; FILTER_PARTS(1, (s)->img.filter); \
 	(s)->shrink != NULL: whole((s)->shrink->marks); (s)->shrink != NULL && (s)->shrink->sums != NULL: whole((s)->shrink->sums)
-#define SEQUENCE_STATE(s) ((s)->index >= 0 && (s)->index <= (s)->img.frames && ((s)->img.filter == NULL || FILTER_STATE((s)->img.filter)))
+#define SEQUENCE_STATE(s) ((s)->index >= 0 && (s)->index <= (s)->img.frames && ((s)->img.filter == NULL || FILTER_STATE((s)->img.filter)) && MOVIE_CHECKED((s)->movie))
 /* and what it can have at any time */
 #define SEQUENCE_BLOCKS(needs, s) \
 	needs(ANY_FILTER((s)->img.filter)) \
@@ -444,6 +444,7 @@ sequence_finish(Sequence *s, Output *out)
 PROMISE(
 	needs(object(s, sizeof(Sequence)) && MOVIE(s->movie) && object(out, sizeof(Output)))
 	writes(whole(s->movie), *out, heap)
+	gives(MOVIE_CHECKED(s->movie))
 )
 {
 	if (s->index != s->img.frames)
