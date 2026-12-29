@@ -15,7 +15,10 @@ import { rows } from "./stats.mjs";
 import { reduced } from "./versus.mjs";
 
 const pairs = ["screens", "scans", "photos"], cut = { width: 160, height: 120 }, side = 88;
-const chosen = {};
+const chosen = {
+    photos: "photos/019", camera: "large/050", "photos-webp": "photos-webp/040", "photos-avif": "photos-avif/116", papers: "comics/008", screens: "screens/084",
+    "screens-webp": "screens-webp/034", graphics: "charts/013", drawings: "drawings/046", recordings: "recordings/022", small: "small/002",
+};
 
 const [file = join(scope().root, "results.json")] = process.argv.slice(2).filter(a => !a.startsWith("--")), sheet = process.argv.find(a => a.startsWith("--sheet="))?.slice(8);
 const data = JSON.parse(readFileSync(file)), source = new Map(pictures.map(p => [p.id, p]));
