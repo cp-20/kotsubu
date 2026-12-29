@@ -1331,7 +1331,8 @@ proof("MAKE_JPEG", [[]], function* jpeg_losses(execute) {
 // whose product is the nearest one that 16 bits allow. The code writes how large its waves are, times 32. The first quotients
 // decide which levels are left out: small ones, and those that aren't much larger and have only such small ones near them. A bit
 // in a mask says whether a level stays or is at least 2, and another one that one is large.
-proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], ...inParts(6, [[2, "mixed"]])], function* jpeg_levels(execute, n, steps) {
+// For each block, is_flat can stop at the first row, find a difference later, or find none. Check the nine pairs separately.
+proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], ...inParts(9, [[2, "mixed"]])], function* jpeg_levels(execute, n, steps) {
     const stride = 24;
     const wave = (k, i) => k ? cosine((2 * i + 1) * k, 16).div(2) : root(Fraction.of(1, 8)), places = pairs(range(0, 8), range(0, 8));
     const waves = many(8, k => many(8, i => wave(k, i)));
