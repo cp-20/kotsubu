@@ -2906,6 +2906,8 @@ PROMISE(
 		return 0;
 	lanes.last = last_index[scale];
 	lanes.parts = s->parts;
+	/* This is paper, with a bit of noise. */
+	lanes.flat = r->page ? 40 : 0;
 	lane_codes = s->codes;
 	SAYS_UNSURE();
 	lanes_tables(s, scale);
@@ -4084,6 +4086,37 @@ PROMISE(
 		(is_enough(r->w, c->h, most, img->width, r->most_h, half) && is_enough(r->h, c->v, most, img->height, r->most_v, half)));
 }
 
+/* Is this a page with text, or something like it? The steps of the lower frequencies are small, and still most
+ * blocks take few bits: they are flat, and the bits belong to a few strong edges.
+ *
+ * A mean for each block is enough for a photo that gets 8 times smaller, or a bit more. But letters become blurred, because their
+ * edges are nowhere near those of the blocks. Twice as many samples in each direction help, but only if hardly any reduction is
+ * left behind them: from 1.3 times on, that hides most of the difference. They take up to half as long again, so
+ * most photos don't get them. Photos with as few bytes as a page do, because the header doesn't tell them apart from a page that
+ * was compressed a lot. Most gain 0 to 3 points of SSIMULACRA2, and such pages 5 to 26. */
+INLINE int
+is_page(const JpegReader *r, size_t bytes)
+{
+	/* The mean of the first six steps, times six */
+	int steps = 0;
+	for (int i = 0; i < 6; i++)
+	COUNTS(i, 6, steps)
+		steps += r->quant[r->component[0].table & 3][i];
+	/* At least about a million pixels: a page needs so many for its letters. And at most 8 bytes for a block, or at most 42 if they are
+	 * multiplied by the mean step */
+	const uint64_t blocks = (uint64_t) r->w * (uint64_t) r->h / 64;
+	return blocks >= 1 << 14 && bytes <= 8 * blocks && (uint64_t) bytes * (uint64_t) steps <= 6 * 42 * blocks;
+}
+
+/* Whether these samples of 8 leave less than 1.3 of them for each new one. Above 10 million pixels, twice as many samples take the
+ * most time, and nearly all files are photos: a page has 8.7 million at 300 dots per inch. So the limit is 1.15 there. */
+INLINE int
+hardly_smaller(int w, int h, int samples, int out_w, int out_h)
+{
+	const long long most = (long long) w * h > 10000000 ? 920 : 1040;
+	return 100ll * w * samples < most * out_w || 100ll * h * samples < most * out_h;
+}
+
 /* Whether the file has one color for 2 x 2 pixels, or fewer */
 INLINE int
 shares_colors(const JpegReader *r)
@@ -4331,7 +4364,9 @@ PROMISE(
 		return status;
 	if (!FACTORS(r) || r->components == 2)
 		return 422;
-	const int size = r->lossless ? 1 : jpeg_scale(r->w, r->h, img->width, img->height);
+	const int usual = r->lossless ? 1 : jpeg_scale(r->w, r->h, img->width, img->height);
+	r->page = !r->lossless && !r->deep && !img->careful && usual < 8 && hardly_smaller(r->w, r->h, usual, img->width, img->height) && is_page(r, img->len - r->pos);
+	const int size = usual << r->page;
 	/* More colors than the file has would only take bytes. */
 	img->shares = img->may_share && img->whole_colors && !img->resized && shares_colors(r);
 	if (img->shares)

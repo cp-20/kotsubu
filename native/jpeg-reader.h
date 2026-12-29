@@ -136,6 +136,7 @@ typedef struct JpegReader {
 	int across, down;              /* MCUs of the picture */
 	int lines;                     /* rows of pixels in one of them */
 	int out_w, out_h;
+	int page;                      /* a page with text that gets more samples, see is_page() */
 	int behind;                    /* a row needs samples from the next MCU */
 	int buffered;                  /* there are several scans */
 	int most_kept;                 /* room for so many, see below */

@@ -575,7 +575,7 @@ PROMISE(
 {
 	uint32_t place[GROUP];
 	uint64_t open = 0;
-	const uint32_t parts = lanes.parts;
+	const uint32_t parts = lanes.parts, flat = lanes.flat;
 	for (int i = 0; i < n; i++)
 	LOOP(
 		writes(i, open, whole(place), whole(out))
@@ -585,6 +585,10 @@ PROMISE(
 	{
 		const uint64_t x = lane_lists[from + i * parts];
 		place[i] = place_of(x);
+		if (flat && place[i] - place_of(lane_lists[from + i * parts + 1]) <= flat) {
+			out[i * step] = 0;
+			continue;
+		}
 		uint64_t w = lane_word(place[i]), sum = few_first(t, x);
 		FEW_DROP(w, sum);
 		FEW_LOOK(w, sum, t, FEW_FIRST);

@@ -98,6 +98,7 @@ static struct {
 	 * part has four bits here. */
 	uint8_t dc[16], ac[16], tables[16];
 	uint32_t parts;                /* blocks of an MCU */
+	uint32_t flat;                 /* Blocks with at most so many bits only need their first coefficient. */
 	int values;                    /* bytes for the values of a block, or 0 if they aren't needed */
 	uint8_t last;                  /* the last coefficient that matters */
 	uint32_t room;                 /* numbers in all lists */

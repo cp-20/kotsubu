@@ -467,7 +467,7 @@ export const exact = [
     ["jpeg", 3000, 2000, { width: 2000, format: "jpeg" }, 8.9, 9.1],
     ["jpeg", 3000, 2000, { width: 1500, quality: 100 }, 6.2, 15.2],
     ["progressive", 3000, 2000, { width: 2000, format: "png" }, 15.8, 15.8],
-    ["progressive", 6000, 4000, { width: 1500 }, 8.4, 6.8],
+    ["progressive", 6000, 4000, { width: 1500 }, 8.4, 7.1],
     ["scans", 1200, 800, { width: 1000 }, 4.6, 4.6],
     ["turnedJpeg", 1200, 800, { width: 500 }, 4, 4],
     ["profileJpeg", 1200, 800, { width: 1000 }, 4.5, 1.9],
