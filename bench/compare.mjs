@@ -65,10 +65,11 @@ function lossless(d) {
     const same = d.options.filter(p => p.same), m = id => ms(median(same.map(p => p.same[id][0]))), part = id => change(median(same.map(p => p.same[id][1] / p.same["k-lossless"][1] - 1)));
     return same.length ? table(["Lossless WebP, the same small picture", "Usual time", "Bytes"], [["Kotsubu", m("k-lossless"), "–"], ['Kotsubu, effort: "small"', m("k-lossless-small"), part("k-lossless-small")], ["libwebp in sharp", m("s-lossless"), part("s-lossless")], ["libwebp, its smallest files", m("s-lossless-best"), part("s-lossless-best")]]) : "";
 }
+/** Only the files that change, because a median of all of them would be 0 after a small version. There is no time: the package before runs less often in a row, so it's never as warm. */
 function before(d) {
-    const list = d.options.filter(p => p.changes["webp/80/before"]), all = [["webp/80", "WebP"], ["jpeg/80", "JPEG"], ["png/100", "PNG"]], of = (list, key, i) => change(changed(list, key + "/before", i)), better = typical(list, p => p.changes["webp/80/before"][2]);
-    return list.length ? more("What is new since 0.3.0", `<p>At quality 80, the usual WebP file has ${of(list, "webp/80", 1)} bytes and ${Math.abs(better).toFixed(1)} ${better < 0 ? "fewer" : "more"} points of quality. The usual JPEG file takes ${of(list, "jpeg/80", 0)} time.</p>`, table(["Usual change", ...all.map(f => [f[1], ["Bytes", "Time"]])], kinds(list).map(k => [k.name, ...all.flatMap(([key]) => [1, 0].map(i => of(k.list, key, i)))])),
-        "<p>Here, each picture counts the same. The changelog adds up the bytes and the time of all pictures of a kind, so that large ones count more, and has other numbers.</p>") : "";
+    const ways = [["webp/80", "WebP"], ["jpeg/80", "JPEG"], ["png/100", "PNG"]], other = (p, key) => { const c = p.changes[key + "/before"]; return c && (c[1] !== 1 || c[2]) ? c : null; };
+    const lines = d.before ? ways.flatMap(([key, name]) => kinds(d.options).slice(1).map(k => { const some = k.list.map(p => other(p, key)).filter(Boolean), score = typical(some, c => c[2]); return some.length && [name, k.name, `${some.length} of ${whole(k.list.length)}`, change(typical(some, c => c[1]) - 1), Number.isFinite(score) ? points(score).text : "–"]; }).filter(Boolean)) : [];
+    return lines.length ? more(`What is new since ${d.before}`, `<p>These files change at quality 80 and at most 360 px, and all others keep their bytes. The changes are medians. Animations have no score here. <a href="https://github.com/cp-20/kotsubu/blob/main/CHANGELOG.md">The changelog</a> says why.</p>`, table(["Result", "Source", "Files that change", "Bytes", "Points"], lines)) : "";
 }
 
 /* ---- Other languages ---- */

@@ -5,23 +5,23 @@ proven](correctness.md)
 
 Workers Free allows [10 ms of CPU
 time](https://developers.cloudflare.com/workers/platform/limits/#cpu-time) for
-each request, and stops a Worker that often needs more. By our estimate, 69 % of
-the 1,650 public pictures of [the benchmark](https://cp-20.github.io/kotsubu/) stay
+each request, and stops a Worker that often needs more. By our estimate, 70 % of
+the 1,649 public pictures of [the benchmark](https://cp-20.github.io/kotsubu/) stay
 within that when they become a WebP of at most 360 × 360 pixels at quality 80, and
-44 % with at most 1000 × 1000:
+45 % with at most 1000 × 1000:
 
 | Source | 360 × 360 | 1000 × 1000 | What decides |
 | --- | --- | --- | --- |
-| Photos as JPEG, up to 4 megapixels | 253 of 301 | 36 of 301 | The size of the file. For the small result, 240 of 241 up to 0.5 MB fit, 13 of 34 up to 1 MB, and none of the 26 larger ones |
-| Camera photos as JPEG, from 8 megapixels on | 20 of 114 | 7 of 114 | The same: 15 of 16 up to 0.5 MB, 4 of 8 up to 1 MB, and 1 of the 90 larger ones |
-| Photos as WebP | 42 of 100 | 19 of 100 | The same: 37 of 40 up to 50 KB, 5 of 28 up to 100 KB, and none of the 32 larger ones |
+| Photos as JPEG, up to 4 megapixels | 253 of 301 | 37 of 301 | The size of the file. For the small result, 240 of 241 up to 0.5 MB fit, 13 of 34 up to 1 MB, and none of the 26 larger ones |
+| Camera photos as JPEG, from 8 megapixels on | 20 of 114 | 7 of 114 | The same: all 16 up to 0.5 MB, 4 of 8 up to 1 MB, and none of the 90 larger ones |
+| Photos as WebP | 45 of 100 | 19 of 100 | The same: all 40 up to 50 KB, 5 of 28 up to 100 KB, and none of the 32 larger ones |
 | Photos as AVIF, about 0.8 megapixels | 0 of 75 | 0 of 75 | Nothing helps. They usually take about 200 ms |
-| Scans and prints as JPEG | 48 of 87 | 11 of 87 | The size of the file: all 36 up to 0.5 MB, 12 of 23 up to 1 MB, and none of the 28 larger ones |
-| Screenshots, mostly PNG | 280 of 334 | 231 of 334 | The pixels, and how much detail they have |
-| Screenshots as lossless WebP | 53 of 60 | 35 of 60 | The same |
-| Charts and icons, mostly PNG | 157 of 170 | 145 of 170 | The same |
-| Drawings as SVG | 250 of 264 | 222 of 264 | What they draw. Of the 14 that don't fit, Kotsubu refuses 5, and only 4 have more than 600 KB |
-| Recordings of screens as GIF | 30 of 105 | 16 of 105 | How many pixels change in all frames together |
+| Scans and prints as JPEG | 43 of 86 | 11 of 86 | The size of the file: all 35 up to 0.5 MB, 8 of 23 up to 1 MB, and none of the 28 larger ones |
+| Screenshots, mostly PNG | 287 of 334 | 233 of 334 | The pixels, and how much detail they have |
+| Screenshots as lossless WebP | 54 of 60 | 36 of 60 | The same |
+| Charts and icons, mostly PNG | 158 of 170 | 144 of 170 | The same |
+| Drawings as SVG | 250 of 264 | 221 of 264 | What they draw. Of the 14 that don't fit, Kotsubu refuses 5, and only 4 have more than 600 KB |
+| Recordings of screens as GIF | 31 of 105 | 18 of 105 | How many pixels change in all frames together |
 | Small animations as GIF, WebP and PNG | 12 of 40 | 12 of 40 | The same |
 
 A picture that Kotsubu refuses counts as one that doesn't fit. Photos as HEIC take longer than

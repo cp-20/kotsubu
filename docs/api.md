@@ -188,7 +188,7 @@ and JPEG and PNG output. The code for other formats, such as TIFF, AVIF and HEIC
 still compiles on its first use.
 
 A program that converts one picture and ends is faster without this call. In our
-measurement, a new process of Node.js took 67 ms for that, and 178 ms with `warmUp()`.
+measurement, a new process of Node.js took 55 ms for that, and 147 ms with `warmUp()`.
 
 
 ## Formats

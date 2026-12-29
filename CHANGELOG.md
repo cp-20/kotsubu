@@ -9,7 +9,7 @@ most photos keep the same bytes.
   pixels counted for each new one. Now all of them count. At 360 pixels, WebP files of our 64 test recordings
   are 6 % smaller in all at quality 80, but lossless WebP files 10 % and PNG files 8 % larger. The conversions
   take 6 % more time.
-- **Scanned pages** in JPEG files that become at most a quarter as wide take about a third more time, and their results get
+- **Scanned pages** in JPEG files that become at most a quarter as wide take about 30 % more time, and their results get
   up to 7 % larger. A JPEG photo with as few bytes for its size changes in the same way, because nothing in the
   file tells it apart from a page.
 - Animations that become less than 1/64 as high look better, and drawings in such tiny thumbnails change a little.

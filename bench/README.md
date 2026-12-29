@@ -164,7 +164,7 @@ downloads FFmpeg, and has the exact options of both programs.
 
 ```sh
 npm install --no-save sharp@0.35.6      # the version to compare with
-npm pack kotsubu@0.3.0 && tar xzf kotsubu-0.3.0.tgz -C /tmp
+npm pack kotsubu@0.4.0 && tar xzf kotsubu-0.4.0.tgz -C /tmp
 node bench/fetch.mjs --every=8
 for step in whole server equal options memory; do node bench/native.mjs $step --every=8 --before=/tmp/package/dist; done
 node bench/native-join.mjs --partial && npm run bench:report

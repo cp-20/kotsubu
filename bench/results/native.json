@@ -1,4 +1,4 @@
-{ "date": "2026-12-29", "version": "0.4.1", "cpu": ["AMD EPYC 9V74 80-Core Processor"], "node": "v24.19.0",
+{ "date": "2026-12-29", "version": "0.4.1", "before": "0.4.0", "cpu": ["AMD EPYC 9V74 80-Core Processor"], "node": "v24.19.0",
 "sharp": {"version":"0.35.6","vips":"8.18.8","webp":"1.6.0","threads":1}, "ffmpeg": {"version":"9.1","build":"n9.1-7-gb19b76de55-20261130","source":"https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz"},
 "server": {"cpus":4,"start":{"node":[20.767,20.254,43432],"kotsubu":[75.704,55.078,64800],"sharp":[96.269,85.377,77594],"kotsubu, warmUp":[274.23,146.911,76472],"ffmpeg":[32.305,30.925,37838],"ffmpeg -version":[10.739,10.78,26530]},"rate":{"kotsubu":755.67,"sharp":127.8,"sharp-threads":125.84,"ffmpeg":59.92},"memory":{"kotsubu":{"usual":17.1,"most":40.6},"sharp":{"usual":21.1,"most":41.7}},"installed":{"ffmpeg":179052144,"kotsubu":6987384,"sharp":20527031}},
 "whole": [

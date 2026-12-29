@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { compare, headline as serverTitle, lead } from "./compare.mjs";
 import { first, headline, summary } from "./first.mjs";
 import { overview } from "./overview.mjs";
-import { facts, ms, percent, share, timed, times } from "./stats.mjs";
+import { facts, ms, percent, rows, share, timed, times } from "./stats.mjs";
 
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
 const credit = text => text.replace(/^.*licenses\/([a-z-]+)\/([\d.]+).*$/, (_, kind, version) => `CC ${kind.toUpperCase()} ${version}`).replace(/^.*publicdomain\/zero.*$/, "CC0 1.0").replace(/^.*publicdomain\/mark.*$/, "Public domain");
@@ -56,6 +56,17 @@ export function sentences(data, server = native()) {
             ...server ? [`[サーバーでは、sharpやFFmpegの${times(lead(server))}倍の速さ](https://cp-20.github.io/kotsubu/compare.html)`] : [],
         ],
     };
+}
+
+/** What docs/limits.md says about the results: how many fit into 10 ms on Cloudflare */
+export function limits(data) {
+    const small = timed(data), large = timed(data, "s1000"), names = { photos: "Photos as JPEG, up to 4 megapixels", camera: "Camera photos as JPEG, from 8 megapixels on", "photos-webp": "Photos as WebP", "photos-avif": "Photos as AVIF, about 0.8 megapixels", papers: "Scans and prints as JPEG", screens: "Screenshots, mostly PNG", "screens-webp": "Screenshots as lossless WebP", graphics: "Charts and icons, mostly PNG", drawings: "Drawings as SVG", recordings: "Recordings of screens as GIF", small: "Small animations as GIF, WebP and PNG" };
+    const part = (list, limit = 10) => percent(share(list, "k", limit)).replace("%", " %"), of = (list, row) => { const own = list.filter(p => row.kinds.includes(p.kind)); return `${own.filter(p => p.k <= 10).length} of ${own.length}`; };
+    return [
+        `By our estimate, ${part(small)} of the ${small.length.toLocaleString("en")} public pictures of`, `at quality 80, and ${part(large)} with at most 1000 × 1000:`,
+        ...rows.filter(row => small.some(p => row.kinds.includes(p.kind))).map(row => `| ${names[row.id]} | ${of(small, row)} | ${of(large, row)} |`),
+        ...[data.cloud.low, data.cloud.high].map((v, i) => `${i ? "with" : "With"} ${v}, ${part(small, 10 * data.cloud.factor / v)}`),
+    ];
 }
 
 if (import.meta.main) {

@@ -55,7 +55,7 @@ const changed = merged(of("options")).map(([id, { row, file }]) => {
     for (const [name, r] of Object.entries(row)) {
         const [format, quality, what] = name.split("/"), base = row[`${format}/${quality}/default`];
         if (!what || what === "default" || r.error || !base || base.error) continue;
-        // Compared with 0.3.0, it's the default that changes.
+        // Compared with the version before, it's the default that changes.
         const [a, b] = what === "before" ? [base, r] : [r, base]; changes[name] = [round(a.t[1] / b.t[1]), round(a.bytes / b.bytes), a.score !== undefined && b.score !== undefined ? round(a.score - b.score, 2) : null];
     }
     return { id, kind: kindOf.get(id), changes, ...row.same && { same: Object.fromEntries(Object.entries(row.same).map(([k, v]) => [k, [round(v.t[1]), v.bytes]])) } };
@@ -67,7 +67,7 @@ if (problems.length) console.log(problems.join("\n"));
 const first = files[0], count = pictures.length - whole.length - new Set(files.flatMap(f => f.absent)).size;
 assert(options.includes("--partial") || count <= 0, `${count} pictures have no result`);
 const line = r => JSON.stringify(r), list = rows => `[\n${rows.map(line).join(",\n")}\n]`;
-writeFileSync(out, `{ "date": ${line(files.map(f => f.date).sort().at(-1))}, "version": ${line(JSON.parse(readFileSync("package.json")).version)}, "cpu": ${line([...used])}, "node": ${line(first.node)},
+writeFileSync(out, `{ "date": ${line(files.map(f => f.date).sort().at(-1))}, "version": ${line(JSON.parse(readFileSync("package.json")).version)}, "before": ${line(files.find(f => f.before)?.before ?? null)}, "cpu": ${line([...used])}, "node": ${line(first.node)},
 "sharp": ${line({ version: first.sharp.sharp, vips: first.sharp.vips, webp: first.sharp.webp, threads: first.sharpThreads })}, "ffmpeg": ${line({ version: "9.1", build: first.ffmpeg, source: ffmpegSource })},
 "server": ${line(server ?? null)},
 "whole": ${list(whole)},

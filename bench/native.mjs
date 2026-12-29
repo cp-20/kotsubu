@@ -3,7 +3,7 @@
 // Those two are native programs with AVX and threads, and Kotsubu is WebAssembly in one thread. All of them run on the same machine in turns.
 //   whole    From the file to a WebP at quality 80: CPU time, time on the clock, bytes, SSIMULACRA2, and what happens to animations
 //   equal    Everybody writes the same small picture at several qualities: the bytes at equal SSIMULACRA2. Uses all CPUs.
-//   options  What each option of Kotsubu changes. --before is the folder of another Kotsubu, such as `npm pack kotsubu@0.3.0`.
+//   options  What each option of Kotsubu changes. --before is the folder of another Kotsubu, such as `npm pack kotsubu@0.4.0`.
 //   server   Pictures per second on all CPUs, memory, the start of a process, and the size of what is installed
 //   memory   The largest memory of a new process for each picture
 // Each step writes native-STEP-PART.json, and native-join.mjs makes one file of them.
@@ -265,7 +265,7 @@ async function memory(p) {
     }
 }
 
-const about = { step, side, every, cpu: readFileSync("/proc/cpuinfo", "utf8").match(/^model name\s*:\s*(.*)$/m)[1].trim(), cpus: availableParallelism(), absent, date: new Date().toISOString().slice(0, 10), node: process.version, sharp: sharp.versions, sharpThreads: usual, ffmpeg: (await run(FF, ["-version"])).stdout.split("\n")[0].split(" ")[2] };
+const about = { step, side, every, ...before && { before: JSON.parse(readFileSync(join(before, "../package.json"))).version }, cpu: readFileSync("/proc/cpuinfo", "utf8").match(/^model name\s*:\s*(.*)$/m)[1].trim(), cpus: availableParallelism(), absent, date: new Date().toISOString().slice(0, 10), node: process.version, sharp: sharp.versions, sharpThreads: usual, ffmpeg: (await run(FF, ["-version"])).stdout.split("\n")[0].split(" ")[2] };
 if (step === "server") about.server = await server();
 else if (step === "equal") { sharp.concurrency(1); await each(there.filter(p => still.includes(p.group)), availableParallelism(), equal); }
 else if (step === "memory") {

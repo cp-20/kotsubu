@@ -152,17 +152,17 @@ It depends on the format of the picture:
 
 | | All pictures | JPEG | PNG | WebP | AVIF | GIF | SVG |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Speed | **11×** | 14× | 9.1× | 7.5× | 1.0× | 113× | 12× |
-| Memory | **−76%** | −80% | −76% | −76% | +3% | −88% | −76% |
-| Quality, in points | **+13** | +17 | +17 | +11 | +8 | – | +9 |
-| File size | **−18%** | −21% | −14% | −13% | −8% | −5% | −53% |
+| Speed | **11×** | 14× | 9.3× | 7.7× | 1.0× | 114× | 12× |
+| Memory | **−76%** | −78% | −76% | −76% | +3% | −88% | −76% |
+| Quality, in points | **+14** | +17 | +17 | +11 | +8 | – | +9 |
+| File size | **−18%** | −21% | −14% | −13% | −8% | −9% | −53% |
 
-This is Kotsubu 0.4.0 next to wasm-image-optimization 2.0.15, with 1,650 public pictures, each
+This is Kotsubu 0.4.1 next to wasm-image-optimization 2.0.15, with 1,649 public pictures, each
 as a WebP of at most 360 × 360 pixels at quality 80. The points are those of SSIMULACRA2. With at
-most 1000 × 1000 pixels, the usual picture takes 11 ms instead of 312 ms.
+most 1000 × 1000 pixels, the usual picture takes 11 ms instead of 311 ms.
 
 AVIF files are still slow. They, photos with many megapixels and long animations need more
-than the free 10 ms. By our estimate, 69% of the pictures take less than the 10 ms of CPU time that
+than the free 10 ms. By our estimate, 70% of the pictures take less than the 10 ms of CPU time that
 Workers Free has for a request, and 7% with wasm-image-optimization. [Read what
 fits, and how the rest can run in a Durable
 Object](https://github.com/cp-20/kotsubu/blob/main/docs/limits.md), which has more time on
@@ -170,10 +170,6 @@ the free plan, too.
 
 [On a server, 6.1 times as fast as sharp and FFmpeg](https://cp-20.github.io/kotsubu/compare.html).
 This page also has other runtimes, and says where the others are better.
-
-Compared with 0.3.0, the files of 602 public photos, screenshots, drawings and recordings
-together are 18% smaller at the default quality of 90 and at most 360 × 360 pixels, and take
-2% less time. JPEG files at quality 80 are 6% smaller and take 14% less time.
 
 [The benchmark](https://cp-20.github.io/kotsubu/) has the numbers of every picture, and
 you can [run it yourself](https://github.com/cp-20/kotsubu/blob/main/bench/README.md).

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { Window } from "happy-dom";
 import { overview } from "./overview.mjs";
-import { picture, prepare, render, sentences } from "./report.mjs";
+import { limits, picture, prepare, render, sentences } from "./report.mjs";
 import { facts, formats, line, median, percent, quantile, rows, share, timed } from "./stats.mjs";
 
 const reference = JSON.parse(readFileSync(new URL("results/reference.json", import.meta.url), "utf8")), data = prepare(reference);
@@ -71,6 +71,13 @@ test("both READMEs give the numbers of the reference", () => {
         change(copy);
         for (const [file, wanted] of Object.entries(said(copy))) assert.notDeepEqual(wanted, said(made())[file], `${file}: ${change}`);
     }
+});
+
+test("the limits have the numbers of the reference", () => {
+    const text = readFileSync("docs/limits.md", "utf8").replace(/\s+/g, " ");
+    for (const wanted of limits(data)) assert(text.includes(wanted), `docs/limits.md should say: ${wanted}`);
+    // The made-up ones take 8, 12, 4 and 40 ms.
+    assert.deepEqual(limits(made()).slice(0, 3), ["By our estimate, 50 % of the 4 public pictures of", "at quality 80, and 25 % with at most 1000 × 1000:", "| Photos as JPEG, up to 4 megapixels | 1 of 2 | 0 of 2 |"]);
 });
 
 test("the page is one file, and no text of a picture ends its script", () => {
