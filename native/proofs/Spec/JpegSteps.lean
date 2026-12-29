@@ -1,4 +1,4 @@
-import Spec.JpegTables
+import Spec.JpegTableMarkers
 import Spec.JpegReady
 
 /-! # The quantization steps of the picture
@@ -12,13 +12,8 @@ namespace Kotsubu.Spec.Jpeg.TablesSame
 
 open ReadFacts
 
-private def octet (data : File) (i : Nat) := (data.get! i).toNat
-
-private theorem octet_eq {data : File} {i n : Nat} (h : byte data i = .ok n) : octet data i = n := by
-  unfold byte at h
-  split at h
-  · next inside => simpa [octet, get_at inside] using h
-  · cases h
+private theorem octet_eq {data : File} {i n : Nat} (h : byte data i = .ok n) : octet data i = n :=
+  (read_at h).2
 
 /-- Besides the table program, keep just the fields needed to tell which scans have component j. -/
 structure Header where
@@ -350,37 +345,6 @@ theorem through_segments {number k j : Nat} (four : number < 4) (inside : k < 64
     obtain ⟨after, read, rfl⟩ := first
     exact (observe_right four inside (small seg (by simp)) right read).unchanged rfl rfl
 
-/-- The two bytes for the length bound every segment, independently of the size of the image. -/
-theorem short_segments {f : File} : ∀ (most i : Nat) (all : List Segment), segments f i most = .ok all →
-    ∀ seg ∈ all, seg.data.size < 2 ^ 16
-  | 0, _, _, h => by simp [segments, Jpeg.missing] at h
-  | most + 1, i, all, h => by
-    rw [segments] at h
-    simp only [bind_ok] at h
-    obtain ⟨⟨code, pos⟩, -, h⟩ := h
-    dsimp only at h
-    split at h
-    · rw [pure_ok] at h
-      subst h
-      simp
-    · simp only [bind_ok, rule_is, exists_const, decide_eq_true_eq] at h
-      obtain ⟨-, length, read, -, data, bytes, h⟩ := h
-      have small : data.size < 2 ^ 16 := by
-        unfold part at bytes
-        simp only [rule_ok, pure_ok] at bytes
-        rw [← bytes.2, ByteArray.size_extract]
-        obtain ⟨-, eq⟩ := big_two read
-        have := get_small f pos
-        have := get_small f (pos + 1)
-        omega
-      split at h <;> simp only [bind_ok, pure_ok] at h
-      all_goals
-        obtain ⟨⟨coded, next⟩, -, rest, later, rfl⟩ := h
-        intro seg here
-        rcases List.mem_cons.mp here with rfl | there
-        · exact small
-        · exact short_segments most next rest later _ there
-
 private def initial (segs : List Segment) (strict : Bool) : State :=
   { strict, coded := (segs.flatMap fun s => s.coded.map (·.size)).sum, lines := linesBehind segs }
 
@@ -437,7 +401,7 @@ theorem accepts_tables {f : File} {i : Nat} {segs earlier rest : List Segment} {
   obtain ⟨s, _, read, -⟩ := photo_channels valid
   rw [parts, List.foldlM_append, bind_ok, ← parts] at read
   obtain ⟨here, front, -⟩ := read
-  have small : ∀ seg ∈ earlier, seg.data.size < 2 ^ 16 := fun seg mem => short_segments _ _ _ parsed seg (by simp [parts, mem])
+  have small : ∀ seg ∈ earlier, seg.data.size < 2 ^ 16 := fun seg mem => (headers_agree parsed).small seg (by simp [parts, mem])
   exact never_refused (j := j) tables levels (fun any => (earlier.foldl (observe any j) (beginFile any)).program.saidDqt)
     (fun n k a b => (from_start small front j n k a b).table.fine) refusal
 
@@ -470,7 +434,7 @@ theorem photo_steps {segs : List Segment} {strict : Bool} {p : Photo} (small : �
 
 /-- Each step of the JPEG picture in the returned movie agrees with the table program on its segment bytes. -/
 theorem file_steps {f : File} {m : Movie} (read : readJpeg f = .ok m) :
-    ∃ i segs p, start f = .ok i ∧ segments f i f.size = .ok segs ∧ photo segs = .ok p ∧
+    ∃ i segs p, start f = .ok i ∧ segments f i f.size = .ok segs ∧ Headers f i segs ∧ photo segs = .ok p ∧
       m.steps = [{ place := ⟨0, 0, p.w, p.h⟩, image := .photo p }] ∧
       ∀ j (hj : j < p.components.length), ∃ number, number < 4 ∧ ∀ wave, wave < 64 →
         let seen := result segs number zigzag[wave]! j
@@ -478,8 +442,8 @@ theorem file_steps {f : File} {m : Movie} (read : readJpeg f = .ok m) :
   unfold readJpeg at read
   simp only [bind_ok, pure_ok] at read
   obtain ⟨i, first, segs, parsed, p, valid, rfl⟩ := read
-  refine ⟨i, segs, p, first, parsed, valid, rfl, fun j hj => ?_⟩
-  obtain ⟨number, four, all⟩ := photo_steps (short_segments _ _ _ parsed) valid j hj
+  refine ⟨i, segs, p, first, parsed, headers_agree parsed, valid, rfl, fun j hj => ?_⟩
+  obtain ⟨number, four, all⟩ := photo_steps ((headers_agree parsed).small) valid j hj
   exact ⟨number, four, fun wave inside => ⟨(all wave inside).1, (all wave inside).2.1, (all wave inside).2.2.1⟩⟩
 
 /-- info: 'Kotsubu.Spec.Jpeg.TablesSame.file_steps' depends on axioms: [propext, Classical.choice, Quot.sound] -/

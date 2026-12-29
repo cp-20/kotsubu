@@ -37,6 +37,10 @@ export default [
 ];
 
 export const programs = [
+    ["the search takes a stuffed FF for a marker", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "code ≠ 0 ∧ code ≠ 0xff ∧ (code < 0xd0", "code ≠ 256 ∧ code ≠ 0xff ∧ (code < 0xd0"],
+    ["the last restart code ends a scan", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "code ≠ 0xff ∧ (code < 0xd0 ∨ 0xd7 < code)", "code ≠ 0xff ∧ (code < 0xd0 ∨ 0xd7 ≤ code)"],
+    ["the two bytes of a header length are swapped", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "octet f (j + 2) * 256 + octet f (j + 3)", "octet f (j + 3) * 256 + octet f (j + 2)"],
+    ["the next search starts inside the payload", "proofs/Spec/JpegTableMarkers.lean", "Spec.JpegTableMarkers", "Headers f (j + 4 + seg.data.size) rest", "Headers f (j + 3 + seg.data.size) rest"],
     ["an AC scan is refused when the first coefficient already has all bits", "proofs/memory/jpeg-tables.h", "Spec.JpegTables", "if (first && said_dqt.first < 0) {", "if (first && said_dqt.first <= 0) {"],
     ["the frame chooses a quantization table from the sampling factors", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "octet data (8 + 3 * j) else 0", "octet data (7 + 3 * j) else 0"],
     ["a scan uses the codes as component identifiers", "proofs/Spec/JpegSteps.lean", "Spec.JpegSteps", "octet data (1 + 2 * i)", "octet data (2 + 2 * i)"],
