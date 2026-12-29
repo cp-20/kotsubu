@@ -50,9 +50,10 @@ npm run bench -- --smoke
 | `npm run test:types` | TypeScript consumers under NodeNext and Workers bundler resolution |
 | `npm run test:pack` | Pack, install offline in an empty project, run Node.js and use Wrangler dry runs with local workerd for both entries |
 | `npm run check` | The preceding three checks |
-| `npm run test:native` | [Checks of the C code](native/test/) against exact models and [other libraries](native/test/references.sh) for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The [proofs](docs/proofs.md) with Lean, z3 and CBMC. Byte comparisons with checked-in generated code. For a part of it, use `bash scripts/one-cpu.sh bash scripts/test-native.sh codecs`, `simd` or `module` |
+| `npm run test:native` | [Checks of the C code](native/test/) against exact models and [other libraries](native/test/references.sh) for random and damaged input, and of the whole raster module, with address and undefined behavior sanitizers. The compiled functions with SIMD, compared with their formulas for random numbers. Byte comparisons with checked-in generated code. For a part of it, use `bash scripts/one-cpu.sh bash scripts/test-native.sh codecs`, `simd` or `module` |
+| `npm run test:proofs` | The [proofs](docs/proofs.md) with z3 and CBMC, and those about sizes and memory. No merge or release needs them. Those in Lean about files run with `lake build` in `native/proofs` |
 | `npm run test:memory` | Only the [memory proofs](native/proofs/memory/) with CBMC, on all CPUs. They take 10 hours of CPU time at first. A proof only runs again if its function or something that it needs has changed; comments don't count |
-| `npm run test:planted` | Whether the proofs refuse [wrong versions](native/proofs/memory/planted/) of the code. This takes several hours of CPU time. CI does it on the main branch and before a release, and otherwise only looks whether each mistake still has its place |
+| `npm run test:planted` | Whether the proofs refuse [wrong versions](native/proofs/memory/planted/) of the code. This takes several hours of CPU time |
 | `npm run test:formats` | [Files of all formats](native/test/readers/), valid and damaged, from random writers, ffmpeg and libvips. The package, the definitions in Lean, ffmpeg and libvips have to show the same pixels, times and repetitions, and results have to be right by the definitions |
 | `node test/svg-prices.mjs` | How long the module works on SVG files that use one thing as often as possible, until it refuses them. It takes about 20 minutes and doesn't run in CI. Use it after changes in [native/svg](native/svg/) or of its [prices](native/svg/work.h), and add new elements and attributes to it |
 | `node native/test/passes.mjs` | The rounds of each loop in the raster module, compared with [a table](native/test/passes.txt). CI uses random files and the files of the C and format tests. Each loop must run or have a reason why it cannot. The check also finds entries for loops that are gone, and limits that would be too low for larger files |
@@ -72,9 +73,10 @@ it come from earlier jobs.
 
 Select jobs by name, for example `node scripts/test-ci.mjs module` runs
 `codecs` and `formats-1` through `formats-3` for the pictures, then `module`.
-The other choices are `package`, `simd`, `memory-1` through `memory-8`,
-`planted-1` through `planted-3` and `planted-programs`.
-`all` runs every job in turn, including all proofs without a cache. To use a
+The other choices are `package` and `simd`, and `all` runs every test in turn.
+`proofs` runs what [the workflow for proofs](.github/workflows/proofs.yml) does, without
+a cache, or parts of it: `compiled`, `definitions`, `memory-1` through `memory-8`,
+`planted-1` through `planted-3`, `planted-programs` and `planted-compiled`. To use a
 build of the same commit from CI, add `--archive path/to/built.tar.zst`.
 
 After changes to loops, make a new table with the same pictures that CI uses.
@@ -152,8 +154,13 @@ only checks the proofs for that function. It uses all CPUs, like the whole
 
 ## Changes to proven code
 
+**A change doesn't need a proof. It needs tests that can fail.** Compare the new code with
+a plain version for random inputs, or add [a property](test/properties/README.md). Plant a mistake
+to see that the test finds it. If a function with a proof changes and you don't prove it again, add it
+to [the list](docs/proofs.md#changed-since-the-proofs).
+
 **A tricky optimization is welcome if a proof covers it.** Tests with random
-samples miss a mistake that needs a rare combination of them.
+samples miss a mistake that needs a rare combination of them. This is how to write one:
 
 - For arithmetic, call the function from `kernels.c`, and write down in
   `formulas.mjs` what it has to compute, in the words of the specification. The
@@ -180,20 +187,22 @@ samples miss a mistake that needs a rare combination of them.
   `node native/proofs/memory/planted.mjs FUNCTION`. A refusal only counts if the
   same run accepts the code without the mistake: something else could be wrong,
   too.
-- Before each merge, run `native/test/prove.sh` on the merged state. It only
+- To run the proofs of the arithmetic, start `native/test/prove.sh` on the merged state. It only
   repeats a proof if something has changed that it uses: its formulas, the
   compiled functions that it executes, or our tools. Without earlier results it
   takes more than two hours of CPU time, so copy `build/native/proven` from
   another checkout.
-- Also run `npm run test:memory` on the merged state, and not only the proofs of
+- Also run `npm run test:memory` there, and not only the proofs of
   the files that have changed: a change in one file can take away the proof of a
   function in another. It remembers what it has proven. With 8
   CPUs it takes less than 2 minutes if nothing has changed, a few more after
   most changes, up to an hour if a type has changed that many files use, and an
   hour and a half without earlier results. Those of another checkout also count
   with `npm run test:memory -- --also FOLDER`, for its `build/native/memory`.
-- CI also uses earlier results, but only for pull requests. On the main branch
-  and before a release, it proves everything again.
+- [proofs.yml](.github/workflows/proofs.yml) proves everything on GitHub, without earlier results.
+  It only runs when somebody starts it. After it has passed, write its commit into
+  [correctness.md](docs/correctness.md#which-code-the-proofs-are-about), and empty the list of
+  changed functions.
 - No proof should take more than five minutes. If one does, the reason often is
   a product of two variables. [lines.h](native/lines.h) has facts about these.
   Otherwise, move a part of the function to a `static inline` function with a
