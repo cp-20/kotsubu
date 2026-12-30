@@ -154,6 +154,10 @@ prefix_token(unsigned x, unsigned first)
 }
 
 enum { NEAR_CODES = 120 };       /* the codes for distances to near pixels */
+/* For vp8l-copies.c: how far away the pixel with this code is */
+#ifdef COPIES_SAYS
+#include "proofs/memory/distances.h"
+#endif
 
 /* The code for a distance in a picture of this width */
 unsigned distance_code(size_t distance, size_t w)
@@ -161,6 +165,7 @@ PROMISE(
 	needs(distance >= 1 && distance <= VP8L_AREA && w >= 1 && w <= 8192)
 	writes()
 	gives(returned >= 1 && returned <= distance + NEAR_CODES)
+	COPIES_MEANS(gives(DISTANCE_OF(returned, w) == (int) distance))
 );
 
 /* ---- Masks of equal pixels ---- */

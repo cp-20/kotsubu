@@ -114,6 +114,7 @@ PROMISE(
 	needs(object(to, n) && object(from, n))
 	writes(bytes(to, n))
 	COLORS_MEANS(gives(any_column < 0 || (size_t) any_column >= n / 4 || ((const uint32_t *) to)[any_column] == ((const uint32_t *) from)[any_column]))
+	COLORS_MEANS(gives((size_t) any_column >= n || ((const uint8_t *) to)[(size_t) any_column] == ((const uint8_t *) from)[(size_t) any_column]))
 )
 {
 	memcpy(to, from, n);
@@ -1421,9 +1422,21 @@ PROMISE(
 	return 1;
 }
 
+#ifdef COLORS_SAYS
+/* The two indices of an arbitrary visible output byte. The high
+ * index of the last pair is zero on an odd row. */
+#define PACK_HALF(w) (((w) + 1) / 2)
+#define PAIR_AT(w) (PRODUCT(any_row, w) + 2 * any_column)
+#define PAIR_LOW(in, w) ((in)[PAIR_AT(w)])
+#define PAIR_HIGH(in, w) (2 * any_column + 1 < (w) ? (in)[PAIR_AT(w) + 1] : 0)
+#define PAIR_FITS(in, w, bits) (PAIR_LOW(in, w) < 1 << (bits) && PAIR_HIGH(in, w) < 1 << (bits))
+#define PAIR_VALUE(in, w, bits) (PAIR_LOW(in, w) + (PAIR_HIGH(in, w) << (bits)))
+#define PAIR_IN(out, w) ((out)[PRODUCT(any_row, PACK_HALF(w)) + any_column])
+#endif
+
 /* Join each two neighbors of a row in one byte. The left one gets the lower
  * bits. What follows the last row can have any value. Returns the size of
- * the result, which is at most n. */
+ * the result, which is at most n. Meaning: values; separate; z3 */
 STEP size_t
 join_indices(const uint8_t *in, int w, int h, int bits, uint8_t *out, size_t n)
 PROMISE(
@@ -1431,23 +1444,54 @@ PROMISE(
 	needs(VP8L_SIDES(w, h) && (bits == 1 || bits == 2 || bits == 4))
 	writes(whole(out))
 	gives(returned >= ((size_t) w + 1) / 2 && returned <= n)
+	COLORS_MEANS(
+		gives(PRODUCT(h, w) > n || returned == PRODUCT(h, PACK_HALF(w)))
+		gives(PRODUCT(h, w) > n || !IS_PLACE(PACK_HALF(w), h) || !PAIR_FITS(in, w, bits) ||
+			PAIR_IN(out, w) == PAIR_VALUE(in, w, bits))
+	)
 )
 {
 	const vec low = SPLAT16(0xff);
 	const size_t half = ((size_t) w + 1) / 2;
 	size_t from = 0, to = 0;
-	/* All rows are within n bytes, but a proof can't know this. */
+	COLORS_MEANS(
+		const int full = PRODUCT(h, w) <= n;
+		(void) product(0, w); (void) product(0, half);
+		(void) product(1, w); (void) product(1, half);
+		(void) product(h, w); (void) product(h, half);
+		grows(h, half, h, w);
+		const int inside = full && IS_PLACE((int) half, h), row = inside ? any_row : 0;
+		(void) product(row, w); (void) product(row, half);
+		lines_apart(row, h, w); lines_apart(row, h, half);
+		const int watch = inside && PAIR_FITS(in, w, bits);
+		const int column = watch ? 2 * any_column : 0, expected = watch ? PAIR_VALUE(in, w, bits) : 0;
+		const size_t byte = watch ? PRODUCT(row, half) + column / 2 : 0;
+		const int mask = column + 1 < w ? 255 : (1 << bits) - 1;
+	)
 	for (int y = 0; y < h && from <= n - w && to <= n - half; y++)
 	LOOP(
 		writes(y, from, to, whole(out))
 		keeps(y >= 0 && y <= h && from <= n && to <= n && (y == 0 ? from == 0 && to == 0 : to >= half))
+		COLORS_MEANS(
+			keeps(!full || (from == PRODUCT(y, w) && to == PRODUCT(y, half)))
+			keeps(!full || y == h || (from <= n - w && to <= n - half))
+			keeps(!watch || row >= y || out[byte] == expected)
+		)
 		lessens(h - y)
 	)
 	{
+		COLORS_MEANS(
+			adds_up(y, 1, y + 1, w); adds_up(y, 1, y + 1, half);
+			(void) product(y, half); lines_apart(row, y, half);
+			(void) product(y + 1, w); (void) product(y + 1, half);
+			lines_apart(y + 1, h, w); lines_apart(y + 1, h, half);
+		)
 		for (int x = 0; x < w; x += 16)
 		LOOP(
 			writes(x, whole(out))
 			keeps(x >= 0 && x <= w + 15 && x % 16 == 0)
+			COLORS_MEANS(keeps(!watch || row > y || (row == y && column >= x) ||
+				(out[byte] & (row == y ? mask : 255)) == expected))
 			lessens(w + 15 - x)
 		)
 		{
@@ -1465,7 +1509,7 @@ PROMISE(
 
 /* Join the indices of a picture until their bytes are full. `other` has as much
  * room as the plane. *row becomes the number of bytes in a row, and the result
- * is that of all rows. */
+ * is that of all rows. Meaning: separate */
 static size_t
 pack_indices(uint8_t *plane, uint8_t *other, int *row, int h, int bits, size_t n)
 PROMISE(
@@ -1473,6 +1517,7 @@ PROMISE(
 	needs(VP8L_SIDES(*row, h) && *row <= n && n <= VP8L_AREA && (bits == 1 || bits == 2 || bits == 4 || bits == 8))
 	writes(whole(plane), whole(other), *row)
 	gives(*row >= 1 && *row <= 8192 && *row <= returned && returned <= n)
+	COLORS_MEANS(gives(PRODUCT(h, before(*row)) != n || returned == PRODUCT(h, *row)))
 )
 {
 	size_t size = n;
@@ -1481,6 +1526,7 @@ PROMISE(
 	LOOP(
 		writes(bits, size, joined, *row, whole(plane), whole(other))
 		keeps((bits == 1 || bits == 2 || bits == 4 || bits == 8) && *row >= 1 && *row <= 8192 && *row <= size && size <= n)
+		COLORS_MEANS(keeps(PRODUCT(h, entered(*row)) != n || size == PRODUCT(h, *row)))
 		lessens(8 - bits)
 	)
 	{
@@ -1488,8 +1534,11 @@ PROMISE(
 		joined = !joined;
 		*row = (*row + 1) / 2;
 	}
+	COLORS_MEANS(const int keep = (size_t) any_column < size;
+		const uint8_t final = keep ? (joined ? other : plane)[any_column] : 0;)
 	if (joined)
 		copy_data(plane, other, size);
+	COLORS_MEANS(__CPROVER_assert(!keep || plane[any_column] == final, "the last plane keeps each packed byte");)
 	return size;
 }
 
@@ -1514,18 +1563,20 @@ PROMISE(
 	return v->colors[last / 2] == first + step * (last / 2) && v->colors[last] == first + step * last;
 }
 
-/* Make green values of indices. */
+/* Make green values of indices. Meaning: values; bytewise; separate; z3 */
 STEP void
 spread_indices(const uint8_t *plane, size_t n, uint32_t *to)
 PROMISE(
 	needs(n >= 1 && n <= VP8L_AREA && object(plane, n + SLACK) && object(to, sizeof(uint32_t) * (n + 8)))
 	writes(whole(to))
+	COLORS_MEANS(gives((size_t) any_column >= n || to[any_column] == (uint32_t) plane[any_column] << 8))
 )
 {
 	for (size_t i = 0; i < n; i += 8)
 	LOOP(
 		writes(i, whole(to))
 		keeps(i % 8 == 0 && i <= n + 7)
+		COLORS_MEANS(keeps((size_t) any_column >= i || to[any_column] == (uint32_t) plane[any_column] << 8))
 		lessens(n + 7 - i)
 	)
 	{
@@ -1820,6 +1871,7 @@ PROMISE(
 	needs(COLOR_KEPT(count, from[i_], colors[i_]))
 	writes(whole(ranks))
 	gives(color < 0 || color >= LITERALS || (ranks[color] < count && colors[ranks[color]] == value))
+	gives(whichever(any_color, LITERALS, ranks[any_color] < count || ranks[any_color] == before(ranks[any_color])))
 )
 {
 	(void) colors;
@@ -1827,6 +1879,7 @@ PROMISE(
 	LOOP(
 		writes(i, whole(ranks))
 		keeps(i >= 0 && i <= count)
+		keeps(whichever(any_color, LITERALS, ranks[any_color] < i || ranks[any_color] == entered(ranks[any_color])))
 		keeps(color < 0 || color >= LITERALS || every(i_, LITERALS, i_ >= i || from[i_] != color) || (ranks[color] < i && colors[ranks[color]] == value))
 		lessens(count - i)
 	)
@@ -1844,6 +1897,7 @@ PROMISE(
 	needs(object(v, sizeof(Vp8l)) && object(colors, sizeof(*colors) * LITERALS) && object(ranks, LITERALS) && VP8L_COUNT(v))
 	writes(whole(colors), whole(ranks))
 	gives(whichever(any_color, v->count, ranks[any_color] < v->count && colors[ranks[any_color]] == v->colors[any_color]))
+	gives(whichever(any_color, LITERALS, ranks[any_color] < v->count || ranks[any_color] == before(ranks[any_color])))
 )
 {
 	uint64_t order[LITERALS];
@@ -2038,6 +2092,8 @@ PROMISE(
 	uint32_t colors[LITERALS];
 	uint8_t ranks[LITERALS] = { 0 }, symbols[LITERALS];
 	const uint32_t opaque = sort_colors(v, 1, colors, ranks);
+	only_proof(__CPROVER_assert(whichever(any_color, LITERALS, ranks[any_color] < v->count),
+		"the sort leaves even unassigned indices in the color table");)
 	Bits b = { out->data + start, 0, 0 };
 	const int count = bits == 8 ? repeat_last(colors, v->count) : v->count;
 	write_index_head(&b, w, h, opaque == 255, colors, count, ranks, bits, symbols);

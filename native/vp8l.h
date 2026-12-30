@@ -25,6 +25,18 @@ typedef struct {
 #define BUFFER_THEN(b) (renewed((b)->data, (b)->room, (b)->room) && (b)->size <= (b)->room && \
 	(b)->room >= before((b)->room) && (b)->room <= MOST_BUFFER)
 
+/* For vp8l-copies.c: any item in a buffer, as the one of any token */
+#ifdef COPIES_SAYS
+#define COPIES_MEANS(...) __VA_ARGS__
+anything(any_item);
+anything(any_part);
+anything(any_counted);
+#define ANY_ITEM (any_item >= 0 && any_part >= 0 && any_part < 8 ? (size_t) any_item + any_part : 0)
+#define ITEM_INSIDE(size) (any_item >= 0 && any_part >= 0 && any_part < 8 && ANY_ITEM < (size) / 2)
+#else
+#define COPIES_MEANS(...)
+#endif
+
 /* Make room for more bytes. Returns 0 if memory runs out, and then the buffer
  * is as it was. */
 int buffer_reserve(Buffer *b, size_t more)
@@ -33,6 +45,8 @@ PROMISE(
 	writes(pointer(b->data), b->room, heap)
 	frees(b->data)
 	gives(BUFFER_THEN(b) && (!returned || b->room - b->size >= more))
+	COPIES_MEANS(gives(any_counted < 0 || (size_t) any_counted >= before(b->size) / 2 || ((const uint16_t *) b->data)[any_counted] == before(((const uint16_t *) b->data)[any_counted])))
+	COPIES_MEANS(gives(!ITEM_INSIDE(before(b->size)) || ((const uint16_t *) b->data)[ANY_ITEM] == before(((const uint16_t *) b->data)[ANY_ITEM])))
 );
 
 enum {
