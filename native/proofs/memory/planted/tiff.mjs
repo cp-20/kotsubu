@@ -18,3 +18,21 @@ export default [
     jpeg("old data without a single byte is joined", "measure_pieces", "413 : p->size ? 0 : 422;", "413 : 0;", gives),
     jpeg("nobody hears that the colors of a JPEG file in a TIFF file are mixed", "read_as_file", "\timg->mixed = from->mixed;\n", "", "it has all that the reader has changed"),
 ];
+
+export const programs = [
+    ["the first white terminating run uses the next word", "tiff-fax.c", "Spec.Fax", "309, 71, 23", "71, 71, 23"],
+    ["black makeup for 1728 uses the preceding code", "tiff-fax.c", "Spec.Fax", "8282, 8283, 8292, 8293", "8282, 8283, 8292, 8292"],
+    ["the two longest makeup words change places", "tiff-fax.c", "Spec.Fax", "4124, 4125, 4126, 4127", "4124, 4125, 4127, 4126"],
+    ["makeup above 1728 reads a color of its own", "proofs/memory/fax-words.h", "Spec.Fax", "< 91 ? codes", "< 92 ? codes"],
+    ["the shared run table begins one place late", "proofs/memory/fax-words.h", "Spec.Fax", "long_codes[(i) - 91]", "long_codes[(i) - 90]"],
+    ["the fax reader reverses black and white", "proofs/memory/fax-words.h", "Spec.Fax", "codes[color][i]", "codes[1u - (color)][i]"],
+    ["fax makeup starts a run at zero", "proofs/memory/fax-words.h", "Spec.Fax", "((i) - 63u) * 64u", "((i) - 64u) * 64u"],
+    ["the last terminating code counts as makeup", "proofs/memory/fax-words.h", "Spec.Fax", "< 64 ? (i)", "< 63 ? (i)"],
+    ["the run occupies the low part of a fax entry", "proofs/memory/fax-words.h", "Spec.Fax", "16u * (unsigned) (run) + (unsigned) (n)", "16u * (unsigned) (n) + (unsigned) (run)"],
+    ["the first bit of a fax prefix is missing", "proofs/memory/fax-words.h", "Spec.Fax", "((1u << (n)) +", "((0u << (n)) +"],
+    ["a fax prefix reads an extra bit", "proofs/memory/fax-words.h", "Spec.Fax", "(FAX_BITS - (n))", "(FAX_BITS - (n) - 1u)"],
+    ["an exact vertical step moves right", "proofs/memory/fax-words.h", "Spec.Fax", "FAX_ENTRY(3, 1)", "FAX_ENTRY(4, 1)"],
+    ["horizontal and pass codes are confused", "proofs/memory/fax-words.h", "Spec.Fax", "FAX_ENTRY(7, 3)", "FAX_ENTRY(8, 3)"],
+    ["the leftmost vertical step consumes six bits", "proofs/memory/fax-words.h", "Spec.Fax", "FAX_ENTRY(0, 7)", "FAX_ENTRY(0, 6)"],
+    ["the extension prefix becomes a vertical step", "proofs/memory/fax-words.h", "Spec.Fax", "FAX_ENTRY(0, 7) : 0u", "FAX_ENTRY(0, 7) : 49u"],
+];

@@ -24,6 +24,10 @@ static const uint16_t long_codes[13] = {
 	2056, 2060, 2061, 4114, 4115, 4116, 4117, 4118, 4119, 4124, 4125, 4126, 4127,
 };
 
+#ifdef CBMC
+#include "proofs/memory/fax-words.h"
+#endif
+
 /* The steps in two dimensions. Those up to 6 change the color near the place where it changes above, from 3 pixels to the left
  * to 3 to the right. */
 enum { RUNS = 7, PASS };

@@ -81,6 +81,8 @@ const programs = [
         functions: /^(make_lengths|vp8l_(plan|write)_plain|count_items|write_item_codes|write_token_head|write_tokens|write_index_(head|start)|write_last_items)$/ },
     { source: "vp8l-any.c", knows: "GROUPS_SAYS", uses: ["items_say_count", "items_say_number"], target: "WriterItemsFollowed.lean", space: "Kotsubu.Spec.Writer.ItemsFollowed", what: "vp8l-items.h", functions: /^items_say_(count|number)$/ },
     { source: "proofs/memory/jpeg-band.h", knows: "KNOWS_BAND", uses: "all", target: "JpegBandFollowed.lean", space: "Kotsubu.Spec.Jpeg.BandFollowed", what: "jpeg-band.h", functions: /^jpeg_band_(skip|left|wave)$/ },
+    { source: "tiff-fax.c", knows: "FAX_WORDS_READ", uses: ["fax_word", "fax_run", "fax_entry", "fax_prefix", "fax_action"],
+        target: "FaxFollowed.lean", space: "Kotsubu.Spec.Fax.Followed", what: "fax-words.h", functions: /^fax_(word|run|entry|prefix|action)$/ },
     { source: "bmp.c", target: "BmpFollowed.lean", space: "Kotsubu.Spec.Bmp.Followed", what: "bitmap.h", functions: /^bitmap_says_/ },
 ];
 

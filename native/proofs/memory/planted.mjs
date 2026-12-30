@@ -36,7 +36,7 @@ import { leanRefusal, some } from "./planted/reasons.mjs";
 import repeats, { programs as stripPrograms } from "./planted/repeats.mjs";
 import requests from "./planted/requests.mjs";
 import svg from "./planted/svg.mjs";
-import tiff from "./planted/tiff.mjs";
+import tiff, { programs as tiffPrograms } from "./planted/tiff.mjs";
 import vp8Compiled from "./planted/vp8-compiled.mjs";
 import drawing from "./planted/vp8-drawing.mjs";
 import levels from "./planted/vp8-levels.mjs";
@@ -55,7 +55,7 @@ const { values: { lean, compiled, random, places, shard, jobs, also }, positiona
     also: { type: "string", multiple: true, default: [] },
 } });
 const handwritten = [...jpegWritten, ...writerPrograms];
-const inCode = [...avif, ...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...profile, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...order, ...tables, ...colorGrid, ...pixels, ...webpReaders, ...svg, ...tiff, ...requests, ...repeats], programs = [...stripPrograms, ...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...handwritten, ...tablePrograms, ...pngPrograms, ...gifPrograms, ...framePrograms, ...pieces], known = join(build, "planted");
+const inCode = [...avif, ...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...profile, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...order, ...tables, ...colorGrid, ...pixels, ...webpReaders, ...svg, ...tiff, ...requests, ...repeats], programs = [...tiffPrograms, ...stripPrograms, ...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...handwritten, ...tablePrograms, ...pngPrograms, ...gifPrograms, ...framePrograms, ...pieces], known = join(build, "planted");
 // Those for prove.sh
 const inCompiled = [...vp8Compiled, ...compiledOnes];
 // How many GB there are for all proofs together, as in prove.mjs
