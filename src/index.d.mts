@@ -70,10 +70,15 @@ export interface OriginalImage<F extends ImageFormat = ImageFormat> extends Imag
     action: "original";
 }
 
+/** A JPEG source with exactly the same pixels, but fewer bytes, and without data such as the camera. It never has the size of a request. */
+export interface RepackedImage extends ImageBytes<"jpeg">, Dimensions {
+    action: "repacked";
+}
+
 export interface CompactSvg extends ImageBytes<"svg"> {
     action: "svg";
 }
-export type OptimizedImage = EncodedImage | OriginalImage | CompactSvg;
+export type OptimizedImage = EncodedImage | OriginalImage | RepackedImage | CompactSvg;
 
 export interface ImageMetadata<F extends ImageFormat = ImageFormat> extends Dimensions {
     format: F;

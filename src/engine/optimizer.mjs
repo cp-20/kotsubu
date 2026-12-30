@@ -1,11 +1,16 @@
-import { CLEAN, DRAW, belowAvif, convert, convertSvg } from "./core.mjs";
+import { CLEAN, DRAW, belowAvif, convert, convertSvg, repack } from "./core.mjs";
 import { readAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
+import { choices, optionIn } from "./options.mjs";
 import { qualityFor } from "./pick.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { nativeMovie } from "./sequence.mjs";
+
+// Repacking so many bytes takes about 2 ms on an EPYC 9V74.
+const quickly = 70_000;
+const [, fast, small] = choices.effort.keys(), always = choices.lossless.indexOf(true);
 
 export function createOptimizer(m, writes) {
     // What measure() writes: the first of these takes the least time, and knows animations.
@@ -71,21 +76,37 @@ export function createOptimizer(m, writes) {
         return { ...result, status: 413 };
     }
 
+    // A JPEG source with other scans and codes, but the same pixels: the smaller one of it and `best`, which is the
+    // source or a new encoding. `all`: take any time that it needs
+    async function repacked(bytes, best, p, all) {
+        if (!all && bytes.length > quickly) return best;
+        // This is new code for the same file, so nothing is lost if it fails.
+        const packed = await attempt((use, p) => p.careful ? { status: 413 } : use(["core"], ({ core }) => repack(core, bytes.subarray(jpegStart(bytes)), all ? small : 0)), p);
+        return packed.status ? best : choose(best, packed);
+    }
+
     return async function run(bytes, kind, p, operation) {
         if (operation === "metadata") return attempt((use, p) => measure(use, bytes, kind, p), p);
         const minimize = operation === "optimize";
         const needed = !minimize ? DRAW : p.format === "svg" ? CLEAN : DRAW | CLEAN;
         // Without `formats`, all of them are fine.
         const shown = format => p.formats?.includes(format) ?? true;
+        const original = { data: bytes, kind, path: "source" }, effort = optionIn(p.ways, "effort");
+        // The levels of a JPEG file take fewer bytes than its pixels in any lossless file. A baseline file has to stay one.
+        const exact = optionIn(p.ways, "lossless") === always, packs = minimize && kind === "jpeg" && p.format !== "baseline-jpeg" && shown("jpeg");
+        if (packs && exact && !p.width && !p.height) return repacked(bytes, original, p, true);
         let result = await attempt((use, p) => candidate(use, bytes, kind, p, needed), p);
         if (p.moving && result.status === 409) result = await attempt((use, p) => candidate(use, bytes, kind, p, needed), p.moving);
         if (!minimize) return result;
 
-        const original = { data: bytes, kind, path: "source" };
         if (kind !== "svg") {
             // Also keep a picture that is too large to convert.
-            if ([409, 413].includes(result.status) && shown(kind)) return original;
-            return result.status || !shown(kind) ? result : choose(original, result);
+            const failed = [409, 413].includes(result.status);
+            if (!shown(kind) || (result.status && !failed)) return result;
+            const best = failed ? original : choose(original, result);
+            // Repacking hardly ever saves more than a third. If a new encoding is much smaller, it wins.
+            if (!packs || effort === fast || (best !== original && (effort !== small || 2 * best.data.length < bytes.length))) return best;
+            return repacked(bytes, best, p, effort === small || exact);
         }
         // A drawing that needs too much memory can still become a shorter one.
         if (result.status === 413 && !result.vector && shown("svg"))

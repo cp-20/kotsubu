@@ -320,11 +320,13 @@ blocks_to_layers(JpegReader *r, const Image *img, Layer *layers)
 /* ---- All together ---- */
 
 static int
-allocate_layers(const JpegReader *r, Layer *layers)
+allocate_layers(const JpegReader *r, Layer *layers, uint32_t most)
 {
 	size_t all = 0;
 	for (int i = 0; i < r->components; i++)
 		all += (size_t) r->component[i].across * r->component[i].down;
+	if (all > most)
+		return 409;
 	if (all > MOST_LAYERS_BLOCKS)
 		return 413;
 	for (int i = 0; i < r->components; i++) {
@@ -360,7 +362,7 @@ allocate_blocks(JpegReader *r, const Image *img)
 
 /* Everything up to the data of the first scan, which has its header here */
 static int
-first_blocks(JpegReader *r, const Image *img, Layer *layers)
+first_blocks(JpegReader *r, const Image *img, Layer *layers, uint32_t most)
 {
 	const int n = segment_size(r, img);
 	if (n < 1)
@@ -389,7 +391,7 @@ first_blocks(JpegReader *r, const Image *img, Layer *layers)
 		c->size = c->room = 8;
 		c->row_bytes = ROW_BYTES(c->stride, 3) + (r->progressive ? c->stride * sizeof(uint64_t) : 0);
 	}
-	if ((status = allocate_layers(r, layers)))
+	if ((status = allocate_layers(r, layers, most)))
 		return status;
 	const int alone = !r->progressive && p[0] == r->components && !r->deep;
 	if (!alone && (status = allocate_blocks(r, img)))
@@ -403,7 +405,7 @@ first_blocks(JpegReader *r, const Image *img, Layer *layers)
 }
 
 int
-jpeg_layers_read(JpegReader *r, const uint8_t *file, size_t size, Layer *layers)
+jpeg_layers_read(JpegReader *r, const uint8_t *file, size_t size, Layer *layers, uint32_t most)
 {
 	const Image img = { .src = (uint8_t *) file, .len = size };
 	int status = 0;
@@ -411,7 +413,7 @@ jpeg_layers_read(JpegReader *r, const uint8_t *file, size_t size, Layer *layers)
 		status = read_segment(r, &img);
 	if (status != SCAN_STARTS)
 		return status > 0 ? status : 422;
-	if ((status = first_blocks(r, &img, layers)))
+	if ((status = first_blocks(r, &img, layers, most)))
 		return status;
 	/* pass_header() leaves out what a smaller picture doesn't need. This needs all. */
 	r->skipping = 0;

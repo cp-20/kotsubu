@@ -1,0 +1,97 @@
+// JPEG sources that optimize() writes again with other scans and codes: the same pixels, in fewer bytes
+import assert from "node:assert/strict";
+import test from "node:test";
+import sharp from "sharp";
+import { convert, metadata, optimize } from "kotsubu";
+
+/** A picture with areas, lines and some noise. Its pixels are always the same. */
+function picture(width, height, noise = 24) {
+    const data = Buffer.alloc(3 * width * height);
+    let random = 1;
+    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++) for (let c = 0; c < 3; c++) {
+        random = random * 48271 % 0x7fffffff;
+        data[i++] = Math.max(0, Math.min(255, 128 + 90 * Math.sin((x + 40 * c) / 37) * Math.cos(y / 29) + (x >> 5 ^ y >> 5 & 3 ? 0 : 40) + random % noise - noise / 2));
+    }
+    return sharp(data, { raw: { width, height, channels: 3 } });
+}
+const pixels = file => sharp(file).rotate().raw().toBuffer();
+const jpeg = (options, width = 500, height = 380) => picture(width, height).jpeg({ quality: 60, optimizeCoding: false, ...options });
+/** The markers in front of the first scan, and how many scans there are */
+function markers(file) {
+    const found = [];
+    for (let i = 2; i < file.length - 1;) {
+        if (file[i] !== 0xff || !file[i + 1] || file[i + 1] === 0xff || (file[i + 1] & 0xf8) === 0xd0) { i++; continue; }
+        found.push(file[i + 1]);
+        if (file[i + 1] === 0xd9) break;
+        i += 2 + (file[i + 2] << 8 | file[i + 3]);
+    }
+    return found;
+}
+
+test("lossless: true writes a JPEG source again with the same pixels", async () => {
+    for (const options of [{}, { chromaSubsampling: "4:4:4" }, { progressive: true }, { quality: 95, mozjpeg: true }]) {
+        const source = await jpeg(options).toBuffer(), result = await optimize(source, { lossless: true });
+        assert.deepEqual(await pixels(result.data), await pixels(source));
+        assert(result.data.length <= source.length);
+        if (result.action === "original") continue;
+        const { action, format, contentType, width, height, frames } = result;
+        assert.deepEqual({ action, format, contentType, width, height, frames }, { action: "repacked", format: "jpeg", contentType: "image/jpeg", width: 500, height: 380, frames: 1 });
+        // Once more, it doesn't grow, and the pixels stay.
+        const again = await optimize(result.data, { lossless: true });
+        assert(again.data.length <= result.data.length);
+        assert.deepEqual(await pixels(again.data), await pixels(source));
+    }
+    assert.equal((await optimize(await jpeg().toBuffer(), { lossless: true })).action, "repacked");
+});
+
+test("What tells how a picture looks stays, and the rest goes", async () => {
+    const source = await jpeg().withMetadata({ orientation: 6 }).withExif({ IFD0: { Artist: "Nobody".repeat(200), Orientation: "6" } }).withIccProfile("p3").toBuffer();
+    const result = await optimize(source, { lossless: true }), before = await sharp(source).metadata(), after = await sharp(result.data).metadata();
+    assert.equal(result.action, "repacked");
+    assert.deepEqual([result.width, result.height], [380, 500]);
+    assert.equal(after.orientation, 6);
+    assert.deepEqual(after.icc, before.icc);
+    assert(!Buffer.from(result.data).includes("Nobody"));
+    assert.deepEqual(await pixels(result.data), await pixels(source));
+    const { width, height } = await metadata(result.data);
+    assert.deepEqual([width, height], [380, 500]);
+});
+
+test("Files that have to stay as they are come back as they are", async () => {
+    const source = await jpeg().toBuffer(), same = async (file, options = { lossless: true }) => {
+        const result = await optimize(file, options);
+        assert.equal(result.action, "original");
+        assert.deepEqual(result.data, new Uint8Array(file));
+    };
+    // Without its end
+    await same(source.subarray(0, source.length * 0.7 | 0));
+    // Several pictures in one file, and a gain map in the description
+    const withSegment = (marker, data) => Buffer.concat([source.subarray(0, 2), Buffer.from([0xff, marker, data.length + 2 >> 8, data.length + 2 & 255]), data, source.subarray(2)]);
+    await same(withSegment(0xe2, Buffer.from("MPF\0II*\0\x08\0\0\0")));
+    await same(withSegment(0xe2, Buffer.from("urn:iso:std:iso:ts:21496:-1\0\0\0\0\0")));
+    await same(withSegment(0xe1, Buffer.from('http://ns.adobe.com/xap/1.0/\0<x xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/"/>')));
+    assert.equal((await optimize(withSegment(0xe1, Buffer.from("http://ns.adobe.com/xap/1.0/\0<x/>")), { lossless: true })).action, "repacked");
+    // It has the best scans already.
+    await same((await optimize(source, { lossless: true })).data);
+});
+
+test("optimize() without losses takes little time or none, unless the caller wants the smallest file", async () => {
+    // A new encoding with Q100 is larger than these.
+    const little = await jpeg({}, 300, 200).toBuffer(), large = await jpeg({ quality: 90 }, 1200, 900).toBuffer(), worst = { format: "jpeg", quality: 100 };
+    assert.equal((await optimize(little, worst)).action, "repacked");
+    assert.equal((await optimize(little, { ...worst, effort: "fast" })).action, "original");
+    assert.equal((await optimize(large, worst)).action, "original");
+    const small = await optimize(large, { ...worst, effort: "small" });
+    assert.equal(small.action, "repacked");
+    assert.deepEqual(await pixels(small.data), await pixels(large));
+    // The caller asked for a file without several scans.
+    assert.equal((await optimize(little, { ...worst, format: "baseline-jpeg" })).action, "original");
+    // A new encoding is much smaller.
+    assert.equal((await optimize(large, { quality: 30, effort: "small" })).action, "encoded");
+    assert(markers(small.data).filter(m => m === 0xda).length > 3);
+});
+
+test("convert() never repacks", async () => {
+    const source = await jpeg().toBuffer();
+    assert.equal((await convert(source, { format: "jpeg", quality: 100 })).action, "encoded");
+});

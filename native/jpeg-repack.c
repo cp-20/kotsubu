@@ -473,6 +473,13 @@ price(const Counts *c, const Plan *p, double part)
 
 enum { LISTS = 8, MOST_SCANS_OUT = 40, MOST_LOW = 3 };
 
+/* Whether it's one of two colors. If there are four layers, the third one can also be a part of a print, which doesn't matter much. */
+static int
+is_color(int layer)
+{
+	return layer == 1 || layer == 2;
+}
+
 /* What the bands of a layer are: none of these cuts, or up to two */
 typedef struct {
 	uint8_t bands, cut[2];
@@ -506,37 +513,34 @@ price_later(const Look *k, int low)
 	return price_scan(k, (Plan) { .first = 1, .last = 63, .low = low, .later = 1 });
 }
 
-/* The first levels of a block are often large, and the last ones rare and small. So bands with their own codes are smaller. */
-static const uint8_t EDGES[] = { 1, 2, 3, 4, 6, 9, 14, 21, 64 };
-enum { MOST_EDGES = sizeof(EDGES) };
-
-/* Find the best bands for this low bit. Without effort, brightness has two and colors have one. */
+/* The first levels of a block are often large, and the last ones rare and small. So bands with their own codes are smaller:
+ * two for brightness, and one for colors. They are nearly as good as the best ones. */
 static double
-choose_bands(const Look *k, int low, enum Effort effort, Cuts *cuts)
+usual_bands(const Look *k, int low, Cuts *cuts)
 {
-	if (effort != EFFORT_SMALL) {
-		*cuts = k->number == 1 || k->number == 2 ? (Cuts) { 1, { 0 } } : (Cuts) { 2, { 9 } };
-		return cuts->bands == 1 ? price_first(k, 1, 63, low) : price_first(k, 1, 8, low) + price_first(k, 9, 63, low);
-	}
+	*cuts = is_color(k->number) ? (Cuts) { 1, { 0 } } : (Cuts) { 2, { 9 } };
+	return cuts->bands == 1 ? price_first(k, 1, 63, low) : price_first(k, 1, 8, low) + price_first(k, 9, 63, low);
+}
+
+/* Look for better ones. best: the price of those in `cuts` */
+static void
+better_bands(const Look *k, int low, double best, Cuts *cuts)
+{
+	static const uint8_t EDGES[] = { 1, 2, 3, 6, 14, 64 };
+	enum { MOST_EDGES = sizeof(EDGES), END = MOST_EDGES - 1 };
 	double cost[MOST_EDGES][MOST_EDGES];
-	for (int a = 0; a < MOST_EDGES; a++)
-		for (int b = a + 1; b < MOST_EDGES; b++)
+	for (int a = 0; a < END; a++)
+		for (int b = a + 1; b <= END; b++)
 			cost[a][b] = price_first(k, EDGES[a], EDGES[b] - 1, low);
-	const int end = MOST_EDGES - 1;
-	double best = cost[0][end];
-	*cuts = (Cuts) { 1, { 0 } };
-	for (int a = 1; a < end; a++) {
-		if (cost[0][a] + cost[a][end] < best) {
-			best = cost[0][a] + cost[a][end];
-			*cuts = (Cuts) { 2, { EDGES[a] } };
+	/* a and b are the same for two bands, and all of them for one. */
+	for (int a = 0; a < END; a++)
+		for (int b = a; b < END; b++) {
+			const double all = (a ? cost[0][a] : 0) + (b > a ? cost[a][b] : 0) + cost[b][END];
+			if (all >= best || (!a && b))
+				continue;
+			best = all;
+			*cuts = !a ? (Cuts) { 1, { 0 } } : a == b ? (Cuts) { 2, { EDGES[a] } } : (Cuts) { 3, { EDGES[a], EDGES[b] } };
 		}
-		for (int b = a + 1; b < end; b++)
-			if (cost[0][a] + cost[a][b] + cost[b][end] < best) {
-				best = cost[0][a] + cost[a][b] + cost[b][end];
-				*cuts = (Cuts) { 3, { EDGES[a], EDGES[b] } };
-			}
-	}
-	return best;
 }
 
 /* The most tokens that a scan can have for this part of the rows */
@@ -554,26 +558,30 @@ tokens_of_part(const Layer *l, int every)
 static int
 choose_scans(const Layer *l, int number, enum Effort effort, Plan *plan, uint32_t *tokens, size_t room)
 {
-	const uint32_t blocks = (uint32_t) l->across * l->down, enough = effort == EFFORT_SMALL ? 4 * SAMPLE : SAMPLE;
-	int every = blocks / enough;
+	int every = (uint32_t) l->across * l->down / SAMPLE;
 	every = every < 1 ? 1 : every > l->down ? l->down : every;
 	while (every < l->down && tokens_of_part(l, every) > room)
 		every++;
 	const Look k = { l, number, every, (double) ((l->down + every - 1) / every) / l->down, tokens };
-	const int most = number == 1 || number == 2 ? effort == EFFORT_SMALL ? 2 : 1 : MOST_LOW;
-	double best = 0, later = 0;
+	const int most = is_color(number) ? effort == EFFORT_SMALL ? 2 : 1 : MOST_LOW;
+	double best = 0, later = 0, later_cost[MOST_LOW];
 	int low = 0;
 	Cuts cuts = { 0 };
 	for (int i = 0; i <= most; i++) {
 		Cuts now;
-		const double cost = choose_bands(&k, i, effort, &now) + later;
+		const double cost = usual_bands(&k, i, &now) + later;
 		if (!i || cost < best) {
 			best = cost;
 			low = i;
 			cuts = now;
 		}
 		if (i < most)
-			later += price_later(&k, i);
+			later_cost[i] = price_later(&k, i), later += later_cost[i];
+	}
+	if (effort == EFFORT_SMALL) {
+		for (int i = 0; i < low; i++)
+			best -= later_cost[i];
+		better_bands(&k, low, best, &cuts);
 	}
 	int n = 0;
 	for (int i = 0, from = 1; i < cuts.bands; i++) {
@@ -870,8 +878,8 @@ write_scan_header(const JpegReader *r, const ScanOut *s, Output *out)
 	return 1;
 }
 
-/* Below so many pixels, a single scan for each component can be smaller. */
-enum { SMALL_PICTURE = 512 * 512 };
+/* Below so many bytes, a single scan for each component can be smaller. */
+enum { SMALL_FILE = 6000 };
 
 static int
 write_file(Repacker *r, const uint8_t *file, size_t size, enum Effort effort, Output *out)
@@ -895,7 +903,7 @@ write_file(Repacker *r, const uint8_t *file, size_t size, enum Effort effort, Ou
 				plan[n++] = own[i][k];
 	uint64_t bits = make_scans(r, plan, n, r->scan);
 	r->scans = n;
-	if (r->reader->w * r->reader->h <= SMALL_PICTURE) {
+	if (size <= SMALL_FILE) {
 		ScanOut *const single = r->scan + n;
 		for (int i = 0; i < r->layers; i++)
 			plan[i] = (Plan) { .layer = i, .last = 63, .at_once = 1 };
@@ -971,15 +979,20 @@ has_more_pictures(const uint8_t *file, size_t size)
 	return 0;
 }
 
+/* Without effort for small files, this may take about 2 ms on an EPYC 9V74. optimizer.mjs looks at the bytes, and this is
+ * the most for blocks. */
+enum { QUICK_BLOCKS = 20000 };
+
 int
 jpeg_repack(const uint8_t *file, size_t size, enum Effort effort, Output *out, RepackedSize *found)
 {
+	const int quick = effort != EFFORT_SMALL;
 	if (size < 4 || has_more_pictures(file, size))
 		return 409;
 	Repacker *const r = calloc(1, sizeof(*r));
 	int status = 413;
 	if (r && (r->reader = jpeg_reader_new()) && (r->scan = malloc(MOST_SCANS_OUT * sizeof(ScanOut)))) {
-		status = jpeg_layers_read(r->reader, file, size, r->layer);
+		status = jpeg_layers_read(r->reader, file, size, r->layer, quick ? QUICK_BLOCKS : MOST_LAYERS_BLOCKS);
 		r->layers = r->reader->components;
 		if (!status)
 			status = write_file(r, file, size, effort, out);

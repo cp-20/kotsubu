@@ -90,6 +90,8 @@ export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
             return { action: "original", data: new Uint8Array(data), format, contentType };
         if (result.path === "vector")
             return { action: "svg", data: result.data, format, contentType };
+        if (result.path === "repacked")
+            return { action: "repacked", data: result.data, format, contentType, width, height, frames };
         return { action: "encoded", data: result.data, format, contentType, width, height, frames };
     }
     const convert = (input, options) => run(input, options, "convert");

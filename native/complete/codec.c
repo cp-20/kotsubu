@@ -992,7 +992,7 @@ proxy_repack(uint8_t *data, size_t len, int effort)
 	free(data);
 	if (status)
 		output_clear(&out);
-	last = (Result) { status, s.turned ? s.height : s.width, s.turned ? s.width : s.height, s.turned ? s.height : s.width, s.turned ? s.width : s.height, 1, 0, .out = out };
+	last = (Result) { status, s.turned ? s.height : s.width, s.turned ? s.width : s.height, s.turned ? s.height : s.width, s.turned ? s.width : s.height, 1, 0, .out = out, .target = JPEG_OUT };
 	return &last;
 }
 

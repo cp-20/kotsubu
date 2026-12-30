@@ -34,10 +34,10 @@ typedef struct {
 	size_t room;
 } Layer;
 
-/* Read them with a new reader, which then has the header of the file. Layers have to be empty, and jpeg_layers_free()
- * frees them, also after a failure. Besides what jpeg_reader_read() returns, this is 415 if the file has something that
+/* Read them with a new reader, which then has the header of the file. most: 409 if there are more blocks. Layers have to
+ * be empty, and jpeg_layers_free() frees them, also after a failure. Besides what jpeg_reader_read() returns, this is 415 if the file has something that
  * only few files have: 12 bits, arithmetic coding, no losses, or missing coefficients. */
-int jpeg_layers_read(JpegReader *r, const uint8_t *file, size_t size, Layer *layers);
+int jpeg_layers_read(JpegReader *r, const uint8_t *file, size_t size, Layer *layers, uint32_t most);
 void jpeg_layers_free(Layer *layers);
 
 /* The number in the file of the level k: see place() in jpeg-reader.c. A block in memory has its rows and columns exchanged. */

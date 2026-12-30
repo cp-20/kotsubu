@@ -6,6 +6,9 @@ export const choices = {
     lossless: ["auto", true, false],
 };
 
+/** The place of an option's value in `choices`, from the number of all */
+export const optionIn = (all, name) => all >> 4 + 2 * Object.keys(choices).indexOf(name) & 3;
+
 // Exact pixels are a promise, so formats refuse the values that they can't keep or that make no sense there. Only WebP has
 // all of them. For AVIF, quality 100 is the way to exact pixels. The other options are wishes, which all formats take.
 const exact = { webp: choices.lossless, png: ["auto", true] };
