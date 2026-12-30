@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 **Choose the formats, and your Worker gets much smaller.** Kotsubu is now one small module and one for each format that it
 reads or writes, and a Worker only contains those that you import. These are the sizes of a small Worker after gzip:
