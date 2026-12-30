@@ -107,7 +107,7 @@ bytes_at(vec x, int shift)
 static void
 load_pixels(Square *q, const uint8_t *p, size_t stride, int red_first)
 {
-	const vec white = all_of(255), blue_first = red_first ? wasm_u8x16_make(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15) : wasm_u8x16_make(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+	const vec white = all_of(255), blue_first = red_first ? wasm_i8x16_const(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15) : wasm_i8x16_const(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
 	vec colors[2][16][2];
 	for (int y = 0; y < 16; y++) {
 		vec blue[4], red[4];

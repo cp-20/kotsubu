@@ -81,3 +81,7 @@ test("only loops with a constant number of passes need no mark", () => {
 test("docs/simd.md says for each function with SIMD what shows that it is right", () => {
     execFileSync(process.execPath, [join(import.meta.dirname, "../native/test/vectors.mjs")], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
 });
+
+test("each SIMD instruction has a stand-in for the proofs, and a test", () => {
+    execFileSync("bash", [join(import.meta.dirname, "../native/test/simd-names.sh")], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+});

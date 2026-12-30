@@ -12,12 +12,5 @@ for mode in plain fallback; do
     node "$tmp/$mode.cjs" > "$tmp/$mode"
     cmp "$tmp/real" "$tmp/$mode" || { diff "$tmp/real" "$tmp/$mode" | head -20; exit 1; }
 done
-# All that is missing, not only the first one
-missing=0
-for name in $(grep -ohE '\bwasm_[a-z0-9_]+\b' ./*.[ch] svg/*.[ch] vp8/*.[ch] complete/*.[ch] | grep -v wasm_simd128 | sort -u); do
-    grep -qw "$name" proofs/memory/wasm_simd128.h || { echo "No stand-in for $name" >&2; missing=1; }
-    short=$(sed 's/^wasm_//; s/_const_splat/_splat/' <<< "$name")
-    grep -qwE "$short|wasm_$short" test/simd.c || { echo "$name isn't tested" >&2; missing=1; }
-done
-[[ $missing == 0 ]] || exit 1
+bash test/simd-names.sh
 echo "$(wc -l < "$tmp/real") SIMD operations are the same"
