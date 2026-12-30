@@ -71,4 +71,14 @@ export default [
 
     ["the scan width is rounded up in units of one pixel", "jpeg-reader.c", "start_picture", "r->across = divide_up(r->w, unit * r->most_h);", "r->across = divide_up(r->w, r->most_h);", gives],
     ["the last scan row uses the preceding height", "jpeg-reader.c", "start_picture", "r->down = divide_up(r->h, unit * r->most_v);", "r->down = divide_up(r->h - 1, unit * r->most_v);", gives],
+
+    ["the row height sets the maximum width", "jpeg-reader.c", "read_factors", "r->most_h = larger(r->most_h, c[i].h);", "r->most_h = larger(r->most_h, c[i].v);", value],
+    ["the height of the last component replaces the maximum", "jpeg-reader.c", "read_factors", "r->most_v = larger(r->most_v, c[i].v);", "r->most_v = larger(1, c[i].v);", value],
+    ["large horizontal sampling is ignored for a deep frame", "jpeg-reader.c", "read_factors", "r->most_h > 2 || r->most_v > 2 || c->h", "r->most_h > 4 || r->most_v > 2 || c->h", gives],
+    ["the file width becomes the number of lines", "jpeg-reader.c", "read_frame_header", "r->h = read16(data + 1);", "r->h = read16(data + 3);", gives],
+    ["the last width bit is always one", "jpeg-reader.c", "read_frame_header", "r->w = read16(data + 3);", "r->w = read16(data + 3) | 1;", gives],
+    ["a twelve-bit frame has eight-bit precision", "jpeg-reader.c", "read_frame_header", "r->depth = data[0];", "r->depth = 8;", gives],
+    ["horizontal sampling is read from the low nibble", "jpeg-reader.c", "read_frame_header", "c->h = p[1] >> 4;", "c->h = p[1] & 15;", value],
+    ["vertical sampling is read from the high nibble", "jpeg-reader.c", "read_frame_header", "c->v = p[1] & 15;", "c->v = p[1] >> 4;", value],
+    ["the gray row is allocated with the raw sampling height", "jpeg-reader.c", "read_frame_header", "c->h = c->v = 1;", "c->h = 1;", value],
 ];

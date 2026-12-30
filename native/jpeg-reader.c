@@ -3920,18 +3920,34 @@ PROMISE(
 	}
 }
 
+/* Starting at one, take the largest factor of all components so far. */
+#define PEAK_FACTOR(r, n, f, top) ((top) >= 1 && \
+	((n) < 1 || (r)->component[0].f <= (top)) && ((n) < 2 || (r)->component[1].f <= (top)) && \
+	((n) < 3 || (r)->component[2].f <= (top)) && ((n) < 4 || (r)->component[3].f <= (top)) && \
+	((top) == 1 || ((n) >= 1 && (r)->component[0].f == (top)) || ((n) >= 2 && (r)->component[1].f == (top)) || \
+	 ((n) >= 3 && (r)->component[2].f == (top)) || ((n) >= 4 && (r)->component[3].f == (top))))
+#define PEAK_FACTORS(r, n) (PEAK_FACTOR(r, n, h, (r)->most_h) && PEAK_FACTOR(r, n, v, (r)->most_v))
+#define DEEP_FRAME(r) ((r)->depth != 8 || (r)->lossless || (r)->most_h > 2 || (r)->most_v > 2 || \
+	(r)->component[0].h < (r)->most_h || (r)->component[0].v < (r)->most_v)
+
 /* What the MCUs of a frame are made of */
 static void
 read_factors(JpegReader *r)
 PROMISE(
 	needs(object(r, sizeof(*r)) && r->components >= 1 && r->components <= 4)
 	writes(r->deep, r->most_h, r->most_v)
+	gives(PEAK_FACTORS(r, r->components) && r->deep == DEEP_FRAME(r))
 )
 {
 	const Component *const c = r->component;
 	r->most_h = r->most_v = 1;
 	for (int i = 0; i < r->components; i++)
-	COUNTS(i, r->components, r->most_h, r->most_v)
+	LOOP(
+		writes(i, r->most_h, r->most_v)
+		keeps(0 <= i && i <= r->components)
+		keeps(PEAK_FACTORS(r, i))
+		lessens(r->components - i)
+	)
 	{
 		r->most_h = larger(r->most_h, c[i].h);
 		r->most_v = larger(r->most_v, c[i].v);
@@ -3961,10 +3977,13 @@ PROMISE(
 	FRAME_FIELDS(data, 0) && FRAME_FIELDS(data, 1) && FRAME_FIELDS(data, 2) && FRAME_FIELDS(data, 3))
 #define ACCEPT_FRAME(r, marker, data, n) gives(!returned || before((r)->components) || (marker) < 0xc0 || (marker) > 0xc2 || !FRAME_FITS(data, n))
 
-/* C and Tq in the frame header. The id is how scans name a component. */
-#define FRAME_ENTRY(r, data, k) ((r)->component[k].id == (data)[6 + 3 * (k)] && (r)->component[k].table == (data)[8 + 3 * (k)] && (r)->component[k].table <= 3)
+/* C, H, V and Tq. For a single component the factors cancel, see gray_size. */
+#define FRAME_ENTRY(r, data, k) ((r)->component[k].id == (data)[6 + 3 * (k)] && (r)->component[k].table == (data)[8 + 3 * (k)] && (r)->component[k].table <= 3 && \
+	(r)->component[k].h == ((data)[5] == 1 ? 1 : (data)[7 + 3 * (k)] / 16) && (r)->component[k].v == ((data)[5] == 1 ? 1 : (data)[7 + 3 * (k)] % 16))
 #define FRAME_READ(r, marker, data, n) ((n) >= 9 && (r)->components == (data)[5] && (n) == 6 + 3 * (r)->components && \
 	(r)->progressive == ((marker) == 0xc2 || (marker) == 0xca) && (r)->lossless == ((marker) == 0xc3 || (marker) == 0xcb) && \
+	(r)->depth == (data)[0] && (r)->h == 256 * (data)[1] + (data)[2] && (r)->w == 256 * (data)[3] + (data)[4] && \
+	PEAK_FACTORS(r, (r)->components) && (r)->deep == DEEP_FRAME(r) && \
 	whichever(any_component, (r)->components, FRAME_ENTRY(r, data, any_component)))
 
 static int
