@@ -1,5 +1,18 @@
 // Mistakes in the program which says what the bytes of a JPEG scan are, with the module of Lean that has to refuse each one: see ../planted.mjs
 export default [
+    ["the mask drops the first AC position", "proofs/memory/jpeg-band.h", "Spec.JpegBand", "(first) <= (i)", "(first) < (i)"],
+    ["the scan ends a coefficient before its stated boundary", "proofs/memory/jpeg-band.h", "Spec.JpegBand", "(i) <= (last)", "(i) < (last)"],
+    ["the block run uses the longer of the row and the end count", "proofs/memory/jpeg-band.h", "Spec.JpegBand", "(ends) < (room) ?", "(ends) > (room) ?"],
+    ["a completed row counts its first block twice", "proofs/memory/jpeg-band.h", "Spec.JpegBand", "((ends) - (done))", "((ends) - (done) - 1)"],
+    ["the first scan may skip a DC level", "proofs/Spec/JpegBand.lean", "Spec.JpegBand", "0 < s.first) (ordered : s.first ≤ s.last) (last : s.last < 64)\n    (start", "0 ≤ s.first) (ordered : s.first ≤ s.last) (last : s.last < 64)\n    (start"],
+    ["an active bit denotes a zero coefficient", "proofs/Spec/JpegBand.lean", "Spec.JpegBand", "i = 1 ∧ levels[i]! ≠ 0", "i = 1 ∧ levels[i]! = 0"],
+    ["a run without corrections stops on its last level", "proofs/Spec/JpegBand.lean", "Spec.JpegBand", "fuel fuel c = .ok { c with k := s.last + 1 }", "fuel fuel c = .ok { c with k := s.last }"],
+    ["one block consumes two positions in the common end", "proofs/Spec/JpegBand.lean", "Spec.JpegBand", "{ c with ends := c.ends - 1, k :=", "{ c with ends := c.ends - 2, k :="],
+    ["an empty AC band skips one bit of the file", "proofs/Spec/JpegBand.lean", "Spec.JpegBand", "s.next data m p = .ok out ∧ out.bit = m.bit ∧", "s.next data m p = .ok out ∧ out.bit = m.bit + 1 ∧"],
+    ["the correction run ignores the final block of the row", "proofs/Spec/JpegBand.lean", "Spec.JpegBand", "out.ends = m.ends - ps.length ∧", "out.ends = m.ends - (ps.length - 1) ∧"],
+    ["an EOB run without a previous value becomes a new level", "proofs/Spec/JpegBand.lean", "Spec.JpegBand", "cell out.squares q = cell m.squares q := by\n  let cc", "cell out.squares q = (cell m.squares q).push 1 := by\n  let cc"],
+    ["a short common end can consume the following code", "proofs/Spec/JpegBand.lean", "Spec.JpegBand", "let count := jpegBandSkip {} {} m.ends ps.length", "let count := jpegBandSkip {} {} m.ends ps.length + 1"],
+    ["more blocks in a row can coexist with a remaining count", "proofs/Spec/JpegBand.lean", "Spec.JpegBand", "(out.ends = 0 ∨ count = ps.length)", "(out.ends = 0 ∧ count = ps.length)"],
     ["a nonzero level loses magnitude on a correction", "proofs/memory/jpeg-corrections.h", "Spec.JpegCorrections", "(level) + AC_MAGNITUDE", "(level) - AC_MAGNITUDE"],
     ["a negative new AC level uses the positive sign", "proofs/memory/jpeg-corrections.h", "Spec.JpegCorrections", "((sign) ? -(one) : (one))", "((sign) ? (one) : (one))"],
     ["the common end omits the first square", "proofs/memory/jpeg-corrections.h", "Spec.JpegCorrections", "((1u << (bits)) + (suffix))", "((1u << (bits)) + (suffix) - 1)"],
