@@ -77,6 +77,16 @@ export default [
 
 /** For lean.mjs: is the program itself wrong? */
 export const programs = [
+    ["the APNG copy takes the previous byte of fdAT", "proofs/memory/apng-copy.h", "Spec.ApngCopy", "? 12u : 8u", "? 11u : 8u"],
+    ["the APNG copy treats IDAT as if it had a sequence number", "proofs/memory/apng-copy.h", "Spec.ApngCopy", "? 12u : 8u", "? 12u : 12u"],
+    ["the copied APNG data begins one byte late", "proofs/memory/apng-copy.h", "Spec.ApngCopy", "(at) + ((name)", "(at) + 1u + ((name)"],
+    ["an fdAT number is included in the defined compressed stream", "proofs/Spec/ApngCopy.lean", "Spec.ApngCopy", "c.data.extract 4 c.data.size else .empty", "c.data.extract 3 c.data.size else .empty"],
+    ["the APNG stream reverses the order of the chunks", "proofs/Spec/ApngCopy.lean", "Spec.ApngCopy", "fun c tail => bytes c ++ tail", "fun c tail => tail ++ bytes c"],
+    ["the APNG copier skips the first byte of the next chunk", "proofs/Spec/ApngCopy.lean", "Spec.ApngCopy", "(k - apngAcceptBytes default default (nameAt file i) (big32 file i)) byte", "(k + 1 - apngAcceptBytes default default (nameAt file i) (big32 file i)) byte"],
+    ["the APNG copier skips one byte after each chunk", "proofs/Spec/ApngCopy.lean", "Spec.ApngCopy", "(tail : Taken file (i + 12 + big32 file i)", "(tail : Taken file (i + 13 + big32 file i)"],
+    ["an APNG frame uses the next frame's image size", "proofs/Spec/ApngCopy.lean", "Spec.ApngCopy", "l.image step.place.w step.place.h (stream cs)", "l.image step.place.h step.place.w (stream cs)"],
+    ["the APNG copy misses a one-byte chunk", "proofs/Spec/ApngCopy.lean", "Spec.ApngCopy", "(fits : k < apngAcceptBytes", "(fits : k + 1 < apngAcceptBytes"],
+    ["the temporary PNG reports a byte past its compressed stream", "proofs/Spec/ApngCopy.lean", "Spec.ApngCopy", "∀ k, k < (stream own).size → Taken file i k", "∀ k, k ≤ (stream own).size → Taken file i k"],
     ["the animation demands 27 bytes for the frame control", "proofs/memory/apng-accepted.h", "Spec.ApngAccepted", "((n) == 26)", "((n) == 27)"],
     ["a frame at the right edge is deemed too wide", "proofs/memory/apng-accepted.h", "Spec.ApngAccepted", "(w) <= (across)", "(w) < (across)"],
     ["the bottom of an APNG frame is compared with the width", "proofs/memory/apng-accepted.h", "Spec.ApngAccepted", "(h) <= (down)", "(h) <= (across)"],
