@@ -4790,7 +4790,7 @@ PROMISE(needs(object(r, sizeof(*r))) writes())
 /* A quotient, rounded up */
 static int
 divide_up(int a, int b)
-PROMISE(needs(a >= 0 && a <= 1 << 20 && b >= 1 && b <= 64) writes() gives(returned >= 0 && returned <= a))
+PROMISE(needs(a >= 0 && a <= 1 << 20 && b >= 1 && b <= 64) writes() gives(returned >= 0 && returned <= a && returned == (a + b - 1) / b))
 {
 	return (a + b - 1) / b;
 }
@@ -4896,6 +4896,11 @@ mixes_colors(const JpegReader *r, const Image *img)
 #define SQUARE_OF_ONE(r, i) ((r)->component[i].scale >= 0 && (r)->component[i].scale <= 3 && SQUARE_FITS((r)->component[i]))
 #define SQUARES_OF(r) ((r)->components <= 4 && ((r)->components < 1 || SQUARE_OF_ONE(r, 0)) && ((r)->components < 2 || SQUARE_OF_ONE(r, 1)) && \
 	((r)->components < 3 || SQUARE_OF_ONE(r, 2)) && ((r)->components < 4 || SQUARE_OF_ONE(r, 3)))
+/* The number of visible blocks uses the sampling factors, but each row in
+ * memory has space for complete MCUs and is rounded up to eight blocks. */
+#define SCAN_EXTENT(n, factor, most) (((n) * (factor) + 8 * (most) - 1) / (8 * (most)))
+#define SCAN_GRID(r, c) ((c).across == SCAN_EXTENT((r)->w, (c).h, (r)->most_h) && (c).down == SCAN_EXTENT((r)->h, (c).v, (r)->most_v) && \
+	(c).stride == (((r)->across * (c).h + 7) & ~7) && (c).row_bytes == ROW_BYTES((c).stride, (c).scale & 3))
 /* Choose the size of the blocks of component i. size: of those of the first one.
  * planes: whether the result has planes. What this gives isn't known in
  * the proofs, see SIZES. */
@@ -4906,6 +4911,7 @@ PROMISE(
 	needs((size == 1 || size == 2 || size == 4 || size == 8) && r->across >= 0 && r->across <= MOST_SAMPLES)
 	writes(FIELDS(&r->component[i], size, row_bytes), r->behind)
 	gives(SQUARE_OF_ONE(r, i))
+	gives(r->progressive || r->lossless || SCAN_GRID(r, r->component[i]))
 )
 {
 	Component *const c = &r->component[i];
@@ -4958,7 +4964,7 @@ PROMISE(
 /* Bound the memory for the coefficients. If they don't fit, all scans are read side by side. */
 static int
 choose_band(JpegReader *r)
-PROMISE(needs(object(r, sizeof(*r)) && COMPONENTS(r)) writes(r->band))
+PROMISE(needs(object(r, sizeof(*r)) && COMPONENTS(r)) writes(r->band) gives(r->buffered || r->lossless || (!returned && r->band == 1)))
 {
 	size_t row = 0;
 	for (int i = 0; i < r->components; i++)
@@ -5066,19 +5072,27 @@ PROMISE(
 /* In promises: where the memory of a component is */
 #define PLACE_OF(r, i) FIELDS(&(r)->component[i], begin, sample_stride)
 #define ALL_PLACES(r) PLACE_OF(r, 0), PLACE_OF(r, 1), PLACE_OF(r, 2), PLACE_OF(r, 3)
+/* In one band the components are consecutive. These are byte positions
+ * computed with the size_t of the reader. */
+#define BAND_END(c) ((c).begin + (size_t) (c).v * (c).row_bytes)
+#define BAND_PLACES(r, n, end) ((r)->band != 1 || (!(n) ? !(end) : \
+	(!(r)->component[0].begin && ((n) == 1 ? (end) : (r)->component[1].begin) == BAND_END((r)->component[0]) && \
+	((n) < 2 || ((n) == 2 ? (end) : (r)->component[2].begin) == BAND_END((r)->component[1])) && \
+	((n) < 3 || ((n) == 3 ? (end) : (r)->component[3].begin) == BAND_END((r)->component[2])) && \
+	((n) < 4 || (end) == BAND_END((r)->component[3])))))
 
-/* Get memory for the coefficients and the samples. */
+/* Get memory for the coefficients and the samples. Proof: unwind allocate_rows.0:5; separate */
 static int
 allocate_rows(JpegReader *r)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && SQUARES_OF(r))
 	writes(ALL_PLACES(r), ROWS_START(r), heap)
 	gives(returned ? OWNED(r->coefficients) && OWNED(r->samples) : READER_ROWS(r))
+	gives(BAND_PLACES(r, r->components, r->room))
 )
 {
 	size_t room = 0, samples = 0;
 	for (int i = 0; i < r->components; i++)
-	COUNTS(i, r->components, room, samples, ALL_PLACES(r))
 	{
 		Component *const c = &r->component[i];
 		c->begin = room;
@@ -5099,8 +5113,14 @@ PROMISE(
 /* In promises: the result at any time, */
 #define RESULT_OWNED(img) (OWNED((img)->frame) && OWNED((img)->planes) && ANY_FILTER((img)->filter))
 
+/* What the sequential reader needs for one scan of all components. */
+#define COMPONENT_GRID(r, i) ((i) >= (r)->components || (SCAN_GRID(r, (r)->component[i]) && COMPONENT(r, (r)->component[i])))
+#define ONE_SCAN_GRID(r) (FACTORS(r) && (r)->band == 1 && BAND_PLACES(r, (r)->components, (r)->room) && \
+	(r)->across == SCAN_EXTENT((r)->w, 1, (r)->most_h) && (r)->down == SCAN_EXTENT((r)->h, 1, (r)->most_v) && \
+	COMPONENT_GRID(r, 0) && COMPONENT_GRID(r, 1) && COMPONENT_GRID(r, 2) && COMPONENT_GRID(r, 3))
+
 /* Allocate what the first scan needs.
- * Proof: unwind start_picture.0:5 */
+ * Proof: unwind start_picture.0:5; separate */
 static int
 start_picture(JpegReader *r, Image *img)
 PROMISE(
@@ -5112,6 +5132,7 @@ PROMISE(
 	gives(COLOR_GRID(img) && (img->whole_colors == before(img->whole_colors) || !img->resized))
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) :
 		r->components >= 1 && READER_ROWS(r) && NOTHING_KEPT(r) && NO_LANES(r) && READER_RESULT(r, img))
+	gives(returned || r->lossless || r->progressive || r->buffered || ONE_SCAN_GRID(r))
 )
 {
 	r->space = space_of(r);

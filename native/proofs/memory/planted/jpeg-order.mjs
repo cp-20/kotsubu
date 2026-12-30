@@ -62,4 +62,13 @@ export default [
     ["all the blocks of a component use its first row", "jpeg-reader.c", "start_row", "p->row_bytes, above + p->y);", "p->row_bytes, above);", value],
     ["the last byte of a row keeps the old level", "jpeg-reader.c", "start_row", "memset(row_of(s, p) + p->row_bytes - n, 0, n);", "memset(row_of(s, p) + p->row_bytes - n, 0, n - 1);", value],
     ["an even scan number prevents the clear", "jpeg-reader.c", "add_bits_known", "c->seen = s->number;", "c->seen = s->number | 1;", gives],
+    ["a partial group takes no space", "jpeg-reader.c", "divide_up", "return (a + b - 1) / b;", "return a / b;", gives],
+    ["the last visible block is missing in the column", "jpeg-reader.c", "choose_size", "c->down = divide_up(r->h * v, down);", "c->down = divide_up(r->h * v - 1, down);", gives],
+    ["the rows are packed without rounding to eight blocks", "jpeg-reader.c", "choose_size", "c->stride = (r->across * h + 7) & ~7;", "c->stride = r->across * h;", gives],
+    ["a sequential scan keeps two MCU rows", "jpeg-reader.c", "choose_band", "r->band = r->buffered ? r->down : least;", "r->band = r->buffered ? r->down : 2;", gives],
+    ["all components begin at the first byte of the buffer", "jpeg-reader.c", "allocate_rows", "c->begin = room;", "c->begin = 0;", value],
+    ["only one row of a tall component is allocated", "jpeg-reader.c", "allocate_rows", "room += (size_t) r->band * c->v * c->row_bytes;", "room += (size_t) r->band * c->row_bytes;", value],
+
+    ["the scan width is rounded up in units of one pixel", "jpeg-reader.c", "start_picture", "r->across = divide_up(r->w, unit * r->most_h);", "r->across = divide_up(r->w, r->most_h);", gives],
+    ["the last scan row uses the preceding height", "jpeg-reader.c", "start_picture", "r->down = divide_up(r->h, unit * r->most_v);", "r->down = divide_up(r->h - 1, unit * r->most_v);", gives],
 ];
