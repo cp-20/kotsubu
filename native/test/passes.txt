@@ -652,7 +652,7 @@ jpeg-repack.c
     make_scans copy 1: 65536
     make_scans copy 2: 65536
     write_file copy: 65536
-    write_meaning copy: 1 bytes + 65536
+    write_profile copy: 1 bytes + 65536
     write_scan_header copy: 65536
 jpeg-samples.h
     colors_row: 4 pixels + 65536

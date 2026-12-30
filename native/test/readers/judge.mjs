@@ -27,7 +27,7 @@ import { convert as attempt } from "../../../dist/engine/core.mjs";
 import { chosen } from "../../../dist/engine/options.mjs";
 import { factory } from "../../../test/engine.mjs";
 import { convert, metadata, optimize } from "../../../dist/lite-node.mjs";
-import { all as profiles, profileWith, same as srgb, withProfile } from "../../../test/properties/profiles.mjs";
+import { all as profiles, profileWith, same as srgb, withoutProfile, withProfile } from "../../../test/properties/profiles.mjs";
 import { gifOf, padded } from "../../../test/screens.mjs";
 import { compare, compareScreen, planesOf, valuesOf } from "./loss.mjs";
 import { bmpFile, chance, edges, film, gifFile, jpegFile, many, movie, pngFile, readPng, recording, webpFile, webpFrames } from "./sources.mjs";
@@ -255,7 +255,8 @@ function write({ input, options: { format, quality: asked, width = 0, height = 0
 
 // Do the other functions agree with convert()? optimize() only replaces a file by a smaller one. Instead of a JPEG source, it can give
 // one with the same pixels in fewer bytes.
-const pixelsOf = file => sharp(file).rotate().raw().toBuffer({ resolveWithObject: true });
+// The profile can be a shorter one now, and sharp would apply it.
+const pixelsOf = file => sharp(withoutProfile(Buffer.from(file))).rotate().raw().toBuffer({ resolveWithObject: true });
 async function isRepacked(best, input, converted) {
     if (best.action !== "repacked" || best.format !== "jpeg" || best.data.length >= Math.min(input.length, converted.length)) return false;
     const [a, b] = await Promise.all([best.data, input].map(pixelsOf));

@@ -4,7 +4,7 @@ import test from "node:test";
 import sharp from "sharp";
 import { convert, metadata, optimize } from "kotsubu";
 import { optimize as optimizeToWebp } from "kotsubu/webp";
-import { all as profiles, profileIn, profileWith, same as srgb, saysSame, withProfile } from "./properties/profiles.mjs";
+import { all as profiles, profileIn, profileWith, same as srgb, saysSame, withoutProfile, withProfile } from "./properties/profiles.mjs";
 
 /** A picture with areas, lines and some noise. Its pixels are always the same. */
 function picture(width, height, noise = 24) {
@@ -16,7 +16,10 @@ function picture(width, height, noise = 24) {
     }
     return sharp(data, { raw: { width, height, channels: 3 } });
 }
-const pixels = file => sharp(file).rotate().raw().toBuffer();
+// sharp would change the colors by the profile, and rounding makes a difference between two that say the same.
+const pixels = file => sharp(withoutProfile(Buffer.from(file))).rotate().raw().toBuffer();
+// Showing the difference of two large buffers would take minutes.
+const samePixels = async (a, b) => assert((await pixels(a)).equals(await pixels(b)), "other pixels");
 const jpeg = (options, width = 500, height = 380) => picture(width, height).jpeg({ quality: 60, optimizeCoding: false, ...options });
 /** The markers in front of the first scan, and how many scans there are */
 function markers(file) {
@@ -33,7 +36,7 @@ function markers(file) {
 test("lossless: true writes a JPEG source again with the same pixels", async () => {
     for (const options of [{}, { chromaSubsampling: "4:4:4" }, { progressive: true }, { quality: 95, mozjpeg: true }]) {
         const source = await jpeg(options).toBuffer(), exact = { lossless: true, effort: "small" }, result = await optimize(source, exact);
-        assert.deepEqual(await pixels(result.data), await pixels(source));
+        await samePixels(result.data, source);
         assert(result.data.length <= source.length);
         if (result.action === "original") continue;
         const { action, format, contentType, width, height, frames } = result;
@@ -41,7 +44,7 @@ test("lossless: true writes a JPEG source again with the same pixels", async () 
         // Once more, it doesn't grow, and the pixels stay.
         const again = await optimize(result.data, exact);
         assert(again.data.length <= result.data.length);
-        assert.deepEqual(await pixels(again.data), await pixels(source));
+        await samePixels(again.data, source);
     }
     assert.equal((await optimize(await jpeg().toBuffer(), { lossless: true })).action, "repacked");
 });
@@ -54,7 +57,7 @@ test("What tells how a picture looks stays, and the rest goes", async () => {
     assert.equal(after.orientation, 6);
     assert(saysSame(after.icc, before.icc));
     assert(!Buffer.from(result.data).includes("Nobody"));
-    assert.deepEqual(await pixels(result.data), await pixels(source));
+    await samePixels(result.data, source);
     const { width, height } = await metadata(result.data);
     assert.deepEqual([width, height], [380, 500]);
 });
@@ -85,7 +88,7 @@ test("optimize() without losses takes little time or none, unless the caller wan
     assert.equal((await optimize(large, worst)).action, "original");
     const small = await optimize(large, { ...worst, effort: "small" });
     assert.equal(small.action, "repacked");
-    assert.deepEqual(await pixels(small.data), await pixels(large));
+    await samePixels(small.data, large);
     // The caller asked for a file without several scans.
     assert.equal((await optimize(little, { ...worst, format: "baseline-jpeg" })).action, "original");
     // A new encoding is much smaller.
@@ -116,8 +119,9 @@ test("The color profile says the same, in fewer bytes", async () => {
         if (name in srgb) assert(!found, name);
         else assert(saysSame(found, profile), name);
     }
-    const large = profileWith({ ...profiles["Display P3"], more: [["text", Buffer.alloc(3000)]] }), result = await optimize(withProfile(source, large), { lossless: true });
-    assert(profileIn(Buffer.from(result.data)).length < 400);
+    // Such a profile has 3 KB, or less here.
+    const mac = withProfile(source, profileWith({ ...profiles["a screen of a Mac"], curve: "table" }));
+    assert(profileIn(Buffer.from((await optimize(mac, { lossless: true })).data)).length < 400);
 });
 
 test('format: "auto" only gives a repacked file to those who accept JPEG', async () => {
