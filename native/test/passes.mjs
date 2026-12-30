@@ -13,8 +13,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import sharp from "sharp";
-import { animation, convert, repack } from "../../src/engine/core.mjs";
+import { animation, belowAvif, convert, repack } from "../../src/engine/core.mjs";
 import { choices, chosen, fits } from "../../src/engine/options.mjs";
+import { automatic, longAvif } from "../../test/automatic.mjs";
 import { countFrames, flat, flatMovie } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
 import { boundFor, mostPasses, parseTable, readTable, units } from "./pass-table.mjs";
@@ -52,7 +53,11 @@ const reading = {
 };
 // The same for a result. Even for a picture of 20 × 20 pixels, the lossless WebP encoder compares many ways to group its codes. All of them together
 // take up to 190,000 passes, which is less than half a millisecond. With effort: "small", frames of PNG files took up to about 110 passes for each pixel.
-const writing = { webp: [0, 25, 250000, webpFrame], png: [0, 120, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000], repacked: [0, 3, 100000] };
+const writing = { webp: [0, 25, 250000, webpFrame], png: [0, 120, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000], avif: [0, 3, 1000], repacked: [0, 3, 100000] };
+// With "auto", a picture can become a WebP file, or go to the module for AVIF after all. "simple" can write both a PNG and a JPEG file.
+const both = (a, b) => a.slice(0, 3).map((n, i) => n + b[i]);
+writing.auto = both(writing.webp, writing.avif);
+writing.simple = both(writing.png, writing.jpeg);
 
 // Only JPEG files can be repacked, and they have conversions of their own here.
 const formats = Object.keys(writing).filter(to => to !== "repacked");
@@ -282,6 +287,21 @@ await addNoise(() => v, cases);
 for (const [kind, w, h, options] of cases) {
     const data = source(kind, w, h);
     count(`${kind}, ${w} × ${h}, ${JSON.stringify(options)}`, formatOf(data), options.format, data.length, false, () => run(v, kind, data, w, h, options));
+}
+
+// Requests with "auto", as the API hands them on
+const theirs = chance(+seed + 2), asks = [];
+for (let i = 0; i < rounds && kinds.length; i++) asks.push([kinds[theirs.some(kinds.length)], 1 + theirs.some(2 ** (3 + theirs.some(8))), 1 + theirs.some(2 ** (3 + theirs.some(8)))]);
+const possible = asks.filter(([kind, w, h]) => w * h <= (movies.includes(kind) ? 1 << 16 : 1 << 20) && w * h >= 16 && w >= (least[kind]?.[0] ?? 1) && h >= (least[kind]?.[1] ?? 1));
+await addNoise(() => v, possible);
+for (const [kind, w, h] of possible) {
+    const data = source(kind, w, h), { asked, still, moving } = automatic(theirs), p = movies.includes(kind) ? moving : still, from = formatOf(data);
+    // The module for AVIF would have to be there. JPEG files can't move.
+    const moves = movies.includes(kind);
+    if (moves && p.format === "avif") continue;
+    const options = { ...p, width: theirs.some(3) && 1 + theirs.some(w), height: 0 }, about = `automatic ${kind}, ${w} × ${h}, width ${options.width}, ${JSON.stringify(asked)}`;
+    const r = count(about, from, p.format, data.length, moves && p.format === "jpeg", () => run(v, kind, data, w, h, options)), avif = longAvif(theirs, options, r);
+    if (avif) count(`${about}, after an AVIF file with ${avif} bytes`, "rgba", "webp", 0, false, () => belowAvif(v, r, options, avif));
 }
 
 // Many pairs of rows, even in a small GIF. Try frames that stay the

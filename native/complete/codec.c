@@ -262,7 +262,7 @@ is_opaque(const Image *img)
 	const uint32_t *const pixels = (const uint32_t *) img->frame, n = product(img->height, img->width);
 	uint32_t all = ~0u;
 	WIDE_LOOP
-	for (uint32_t i = 0; i < n; i++)
+	for (uint32_t i = 0; i < n; i++) LOOP(writes(i, all) keeps(i <= n) lessens(n - i))
 		all &= pixels[i];
 	return all >> 24 == 255;
 }

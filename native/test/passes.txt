@@ -124,6 +124,7 @@ complete/codec.c
     clear_colors: 8 pixels + 65536
     has_strong_colors 1: 65536 ?
     has_strong_colors 2: 65536 ?
+    is_opaque: 2 result + 65536
     make_short copy: 65536
     save_profile copy: 65536
     swap_rb: 8 pixels + 65536
@@ -280,6 +281,8 @@ drawn.h
     draw_marked 3: 2 pixels + 65536
 exif.c
     exif_orientation: 0.25 bytes + 65536
+format-choice.c
+    look_at_jpeg: 1 bytes + 65536
 gif-lzw.h
     lzw_add: 0.25 bytes + 65536
     lzw_add copy: 65536

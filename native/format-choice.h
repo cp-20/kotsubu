@@ -3,6 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "contracts.h"
 
 typedef struct {
 	int w, h;                    /* 0 if nobody knows */

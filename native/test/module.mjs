@@ -5,19 +5,23 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { animation, convert } from "../../src/engine/core.mjs";
+import { animation, belowAvif, convert, convertSvg, DRAW } from "../../src/engine/core.mjs";
+import { automatic, longAvif } from "../../test/automatic.mjs";
 import { animated, apngOf, chunk, flat, png } from "../../test/inputs.mjs";
+import { chance, pixels as colorsOf } from "./readers/sources.mjs";
 
 const [file, most = 20] = process.argv.slice(2);
 const { default: create } = await import(pathToFileURL(file));
 const wasm = new WebAssembly.Module(readFileSync(file.replace(/mjs$/, "wasm")));
-let report = [];
+let report = [], started = 0;
 const v = await create({
     instantiateWasm(imports, receive) {
         const instance = new WebAssembly.Instance(wasm, imports);
         receive(instance, wasm);
         return instance.exports;
     },
+    // The plans for the memory count what is there when a still picture is complete. So this happens at most once.
+    onWriting: () => started++,
     print: line => report.push(line),
     printErr: line => report.push(line),
 });
@@ -27,9 +31,11 @@ function run(name, work) {
     count++;
     try {
         report = [];
+        started = 0;
         const result = work();
         assert.equal(result.status ?? 0, 0);
         assert.deepEqual(report, []);
+        assert(started <= 1, `writing starts ${started} times`);
         return result;
     } catch (error) {
         console.error([name, ...report.slice(0, 40), error.stack].join("\n"));
@@ -57,6 +63,48 @@ for (let w = 1; w <= most; w++) for (let h = 1; h <= most; h++) {
         const p = { width: 1 + h % w, height: 0, format: "webp", quality: 90 };
         run(`${name}, ${w} × ${h} to ${p.width}`, () => convert(v, flat[name](w, h), kind, p));
     }
+}
+
+/* ---- Format and quality "auto" ---- */
+
+// What comes out has to be one of the formats, with the right size, and with the exact pixels if somebody wants them. Pictures with
+// up to 8,192 pixels become WebP files at once, so there are many larger ones.
+const random = chance(1);
+let shorter = 0, tried = 0;
+for (let i = 0; i < 1500; i++) {
+    const { some, one } = random, side = () => 1 + some(2 ** one([3, 5, 7, 8, 8, 9, 9])), w = side(), h = side(), { asked, still } = automatic(random), about = `automatic ${i}, ${w} × ${h}, ${JSON.stringify(asked)}`;
+    const raw = colorsOf(random, w, h), size = { width: w, height: h }, p = { ...still, width: some(2) && 1 + some(w), height: 0, careful: +!some(4) };
+    const exact = run(about + ", the source", () => convert(v, raw, "rgba", { ...all, format: "png", quality: 90 }, size)), kind = one(["rgba", "png", "webp", "jpeg"]);
+    const file = kind === "rgba" ? raw : kind === "png" ? exact.data : run(about + ", the source", () => convert(v, raw, "rgba", { ...all, format: kind, quality: kind === "webp" ? 100 : 80 }, size)).data;
+    const out = run(about, () => convert(v, file, kind, p, kind === "rgba" ? size : undefined)), own = { auto: ["webp", "rgba"], simple: ["png", "jpeg"], avif: ["rgba"] }[p.format] ?? [p.format];
+    assert(own.includes(out.kind), `${about}: ${out.kind}`);
+    assert.deepEqual([out.originalWidth, out.originalHeight, p.width ? out.width : w], [w, h, out.width], about);
+    if (p.quality === 100 && asked.lossless !== false && !p.width && kind !== "jpeg" && out.kind !== "jpeg") {
+        const again = out.kind === "rgba" ? out.data : run(about + ", read it", () => convert(v, out.data, out.kind, { ...all, format: "rgba", quality: 90 })).data;
+        // Colors that nobody can see may change.
+        for (let k = 0; k < raw.length; k += 4) if (raw[k + 3] && Buffer.compare(raw.subarray(k, k + 4), again.subarray(k, k + 4))) assert.fail(`${about}: pixel ${k / 4} differs`);
+    }
+    const avif = longAvif(random, p, out);
+    if (!avif) continue;
+    tried++;
+    const below = run(`${about}, after an AVIF file with ${avif} bytes`, () => belowAvif(v, out, p, avif));
+    assert(below.data.length < avif, about);
+    if (!below.data.length) continue;
+    assert.deepEqual([below.kind, below.width, below.height], ["webp", out.width, out.height], about);
+    // At most with fewer colors
+    const again = run(about + ", read it", () => convert(v, below.data, "webp", { ...all, format: "rgba", quality: 90 })).data;
+    const wrong = again.reduce((sum, value, k) => sum + (out.data[k | 3] ? Math.abs(value - out.data[k]) : 0), 0) / again.length;
+    assert(wrong <= 8, `${about}: the WebP file differs by ${wrong}`);
+    shorter++;
+}
+assert(shorter > 9, `Only ${shorter} of ${tried} WebP files are shorter, so this says little.`);
+// Drawings as SVG files take another way.
+for (let i = 0; i < 200; i++) {
+    const { asked, still } = automatic(random), w = 1 + random.some(300), h = 1 + random.some(300), about = `automatic drawing ${i}, ${w} × ${h}, ${JSON.stringify(asked)}`;
+    const text = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${random.some(2) ? '<rect width="100%" height="100%" fill="#fe9"/>' : ""}<circle cx="${w / 2}" cy="${h / 3}" r="${h / 4}" fill="#${random.some(4096).toString(16).padStart(3, "0")}"/></svg>`;
+    const out = run(about, () => convertSvg(v, new TextEncoder().encode(text), { ...still, ...all }, DRAW)), avif = longAvif(random, still, out);
+    assert.deepEqual([out.width, out.height], [w, h], about);
+    if (avif) run(about + ", after an AVIF file", () => belowAvif(v, out, { ...still, ...all }, avif));
 }
 
 /* ---- Animations ---- */

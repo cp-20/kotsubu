@@ -11,7 +11,7 @@ static Sides
 look_at_jpeg(const uint8_t *p, size_t n)
 {
 	size_t at = 2;
-	while (at + 9 <= n && p[at] == 0xff) {
+	while (at + 9 <= n && p[at] == 0xff) LOOP(writes(at) lessens(n + 65537 - at)) {
 		const int marker = p[at + 1];
 		if (marker == 0xff) {
 			at++;
