@@ -26,6 +26,10 @@ typedef struct {
 	int frames;                  /* more than one for an animation */
 	unsigned plays;              /* of an animation, or 0 if it never ends */
 	enum Effort effort;
+	/* What the colors mean, if it isn't sRGB: an ICC profile, or two numbers of ITU-T H.273 for the primary colors and the
+	 * curve. This has to stay until the end. */
+	const uint8_t *colors;
+	size_t colors_size;
 } AvifSettings;
 
 /* NULL if memory runs out */

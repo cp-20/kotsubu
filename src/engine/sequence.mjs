@@ -8,10 +8,11 @@ const rgba = 4;
 
 // A still picture. `planes` is 0 for RGBA pixels, 1 if there are
 // planes with one color for 2 x 2 pixels, and 2 if they have a color for each one.
-export function writeAvif(av, raw, { quality, ways }) {
-    const pixels = av._still_pixels(raw.width, raw.height, raw.planes);
+export function writeAvif(av, { colors = [], ...raw }, { quality, ways }) {
+    const pixels = av._still_pixels(raw.width, raw.height, raw.planes, colors.length);
     if (!pixels) return { status: 413 };
     av.HEAPU8.set(raw.data, pixels);
+    av.HEAPU8.set(colors, pixels + raw.data.length);
     const out = av._still_write(quality, ways), data = out && join(av, out >>> 2);
     av._still_free();
     return out ? { ...raw, data, kind: "avif" } : { status: 413 };
@@ -23,16 +24,17 @@ function* pieces(v, i) {
 }
 
 // Write an animation. `next()` gives each frame: how long it stays, and the `parts` of its pixels in the memory of `v`, or a `status`.
-// The first one also tells `sides`: those of the result and of the source.
+// The first one also tells `sides`: those of the result and of the source. It can have `colors`: the bytes that say what they mean.
 function encodeMovie(v, av, p, { frames, loops, most }, next) {
     let image, size;
     try {
         for (let i = 0; i < frames; i++) {
-            const { status, ms, sides, parts } = next();
+            const { status, ms, sides, parts, colors = [] } = next();
             if (status) return { status };
             if (!i) {
                 const [width, height, originalWidth, originalHeight] = sides, pixels = width * height;
-                if (pixels > most || pixels * frames > mostFrameResults || !av._moving_start(width, height, p.quality, p.ways, frames, loops)) return { status: 413 };
+                if (pixels > most || pixels * frames > mostFrameResults || !av._moving_start(width, height, p.quality, p.ways, frames, loops, colors.length)) return { status: 413 };
+                av.HEAPU8.set(colors, av._moving_colors());
                 image = { width, height, originalWidth, originalHeight, frames };
                 size = pixels * 4;
             }
@@ -56,19 +58,23 @@ function encodeMovie(v, av, p, { frames, loops, most }, next) {
 // The same for frames that have to get smaller first. `reader.next()` gives their pixels: as `data`, or as the place `at` which they have in the memory of `v`.
 export function resizeMovie(v, reader, p, av) {
     const { width, height, frames, orientation = 1 } = reader, size = width * height * 4;
+    // Only the first frame needs them.
+    let { colors = [] } = reader;
     function next() {
         // Every result is free again before the next one.
         v._free_output();
         const f = reader.next();
         if (f.status) return f;
-        const block = v._malloc(size);
+        const all = size + colors.length, block = v._malloc(all);
         if (!block) return { status: 413 };
         if (f.data) v.HEAPU8.set(f.data, block);
         else v.HEAPU8.copyWithin(block, f.at, f.at + size);
+        v.HEAPU8.set(colors, block + size);
+        colors = [];
         // This frees the block, and returns a Result, see codec.c.
-        const i = v._proxy_convert(block, size, p.width, p.height, p.quality, rgba | p.ways, width, height, orientation, frames > 1 ? 1 : 0, p.careful) >>> 2;
-        const [status, ...sides] = v.HEAPU32.subarray(i, i + 5);
-        return status ? { status } : { ms: f.ms, sides, parts: pieces(v, i + 7) };
+        const i = v._proxy_convert(block, all, p.width, p.height, p.quality, rgba | p.ways, width, height, orientation, frames > 1 ? 1 : 0, p.careful) >>> 2;
+        const [status, ...sides] = v.HEAPU32.subarray(i, i + 5), [start, length] = v.HEAPU32.subarray(i + 13, i + 15);
+        return status ? { status } : { ms: f.ms, sides, parts: pieces(v, i + 7), colors: v.HEAPU8.subarray(start, start + length) };
     }
     try {
         return encodeMovie(v, av, p, reader, next);
@@ -103,7 +109,9 @@ export function nativeMovie(v, bytes, kind, p, av) {
             const f = read();
             return f.status ? f : { ...f, sides, parts: [[f.at, w * h * 4]] };
         });
-        return resizeMovie(v, { width, height, frames, loops, orientation, next: read }, p, av);
+        // Others have a color profile in the place of these sides.
+        const colors = v.HEAPU8.slice(w, w + h);
+        return resizeMovie(v, { width, height, frames, loops, orientation, colors, next: read }, p, av);
     } finally {
         if (handle) close(handle);
         v._free(ptr);

@@ -3,6 +3,7 @@
 #include <emscripten.h>
 #include <libheif/heif.h>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 
@@ -10,6 +11,9 @@ struct Decoded {
     heif_image* image;
     const uint8_t* pixels;  // RGBA, without gaps between the rows
     uint32_t width, height;
+    // What the colors mean: an ICC profile, or the numbers of the primary colors and the curve in ITU-T H.273
+    uint8_t* colors;
+    uint32_t colors_size;
 };
 constexpr unsigned max_pixels = 4u << 20;
 static bool fits(unsigned w, unsigned h) {
@@ -39,6 +43,22 @@ static int status_of(const heif_error& error) {
     default:
         return error.subcode == heif_suberror_Security_limit_exceeded ? 413 : 422;
     }
+}
+
+static int read_colors(const heif_image_handle* handle, Decoded* out) {
+    const size_t size = heif_image_handle_get_raw_color_profile_size(handle);
+    heif_color_profile_nclx* numbers = nullptr;
+    if (!size && heif_image_handle_get_nclx_color_profile(handle, &numbers).code != heif_error_Ok) return 0;
+    out->colors_size = size ? size : 2;
+    out->colors = static_cast<uint8_t*>(std::malloc(out->colors_size));
+    if (out->colors && size) {
+        if (heif_image_handle_get_raw_color_profile(handle, out->colors).code != heif_error_Ok) out->colors_size = 0;
+    } else if (out->colors) {
+        out->colors[0] = numbers->color_primaries;
+        out->colors[1] = numbers->transfer_characteristics;
+    }
+    if (numbers) heif_nclx_color_profile_free(numbers);
+    return out->colors ? 0 : 413;
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE
@@ -73,7 +93,7 @@ int heic_read(const uint8_t* data, size_t size, Decoded* out) try {
     if (heif_image_handle_is_premultiplied_alpha(handle))
         straighten(plane, out->width * out->height);
     out->pixels = plane;
-    return 0;
+    return read_colors(handle, out);
 } catch (std::bad_alloc&) {
     return 413;
 } catch (...) {
@@ -83,4 +103,5 @@ int heic_read(const uint8_t* data, size_t size, Decoded* out) try {
 extern "C" EMSCRIPTEN_KEEPALIVE
 void heic_release(Decoded* out) {
     if (out->image) heif_image_release(out->image);
+    std::free(out->colors);
 }

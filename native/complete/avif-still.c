@@ -11,20 +11,23 @@ static struct {
 	uint8_t *pixels;
 	int width, height;
 	enum AvifInput input;
+	size_t colors_size;
 	Output out;
 } still;
 
-/* Where the pixels or planes go, or NULL if the picture is too large */
+/* Where the pixels or planes go, or NULL if the picture is too large. Behind them, there is room for the bytes that say what the colors mean, see
+ * avif-writer.h. */
 EMSCRIPTEN_KEEPALIVE
 uint8_t *
-still_pixels(int width, int height, enum AvifInput input)
+still_pixels(int width, int height, enum AvifInput input, size_t colors_size)
 {
 	if (width < 1 || height < 1 || width > 8192 || height > 8192 || width * height > MOST_RESULT)
 		return NULL;
 	still.width = width;
 	still.height = height;
 	still.input = input;
-	return still.pixels = malloc(avif_input_size(width, height, input));
+	still.colors_size = colors_size;
+	return still.pixels = malloc(avif_input_size(width, height, input) + colors_size);
 }
 
 /* The file, or NULL if memory runs out. The pixels are free after this. `ways` are the options, see options.h: pixels only
@@ -35,7 +38,7 @@ still_write(int quality, int ways)
 {
 	const int halved = still.input == AVIF_PIXELS ? COLORS_IN(ways) == COLORS_SIMPLE : still.input == AVIF_HALVED;
 	const AvifSettings settings = { .width = still.width, .height = still.height, .quality = quality, .input = still.input, .halved = halved, .frames = 1, .plays = 1,
-		.effort = EFFORT_IN(ways) };
+		.effort = EFFORT_IN(ways), .colors = still.pixels + avif_input_size(still.width, still.height, still.input), .colors_size = still.colors_size };
 	AvifWriter *const w = avif_new(&settings);
 	/* The file of a larger picture without a loss could need too many bytes. */
 	const int fits = quality < 100 || still.width * still.height <= MOST_LOSSLESS;

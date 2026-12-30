@@ -337,7 +337,7 @@ export function countFrames(w, h, W, H, frames) {
 }
 
 // One solid red 64 × 40 frame that is rotated, encoded by x265 with ctu=32 and info=0.
-const hevc = Buffer.from("AAAAAUABDAH//wFgAAADAJAAAAMAAAMAHpWYCQAAAAFCAQEBYAAAAwCQAAADAAADAB6gIIKWWVmuTK8BaAgAAAMACAAAAwAIQAAAAAFEAcFz0IkAAAEoAa8TgPUko//klR/9heeHrue/cVVuyskdcXA=", "base64");
+export const hevc = Buffer.from("AAAAAUABDAH//wFgAAADAJAAAAMAAAMAHpWYCQAAAAFCAQEBYAAAAwCQAAADAAADAB6gIIKWWVmuTK8BaAgAAAMACAAAAwAIQAAAAAFEAcFz0IkAAAEoAa8TgPUko//klR/9heeHrue/cVVuyskdcXA=", "base64");
 const { data, decoder } = fromStream(hevc, 1, 8);
 export const heic = heif([{ type: "hvc1", data, properties: [
     size(64, 40), depth(3, 8), colors(1, 13, 6, false), decoder, rotated(1),

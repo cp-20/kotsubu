@@ -151,12 +151,19 @@ check(int frames, int pattern)
 	const enum AvifInput input = quality == 100 || alpha || frames > 1 ? AVIF_PIXELS : some(3);
 	const int halved = input == AVIF_HALVED || (input == AVIF_PIXELS && some(2));
 	const unsigned plays = some(3) ? some(5) : (unsigned) some(-1);
-	char name[100];
-	snprintf(name, sizeof(name), "%d x %d, quality %d, alpha %d, input %d, halved %d, %d frames, %u plays", width, height, quality, alpha, input, halved, frames, plays);
+	/* What the colors mean: nothing, two numbers, or a profile */
+	uint8_t colors[3000];
+	const int kind = some(3), size_of_colors = !kind ? 0 : kind == 1 ? 2 : 132 + some(sizeof(colors) - 131);
+	for (int i = 0; i < size_of_colors; i++)
+		colors[i] = kind == 1 ? (const uint8_t[]) { 1, 9, 12, 13, 16, 18 }[some(3) + 3 * i] : some(256);
+	const int primaries = !kind ? 1 : kind == 1 ? colors[0] : 2, transfer = !kind ? 13 : kind == 1 ? colors[1] : 2;
+	char name[140];
+	snprintf(name, sizeof(name), "%d x %d, quality %d, alpha %d, input %d, halved %d, %d frames, %u plays, %d bytes for colors", width, height, quality, alpha, input, halved, frames, plays, size_of_colors);
 	const size_t size = (size_t) 4 * width * height;
 	uint8_t *const rgba = malloc(size * frames);
 	unsigned durations[1000];
-	AvifWriter *const w = avif_new(&(AvifSettings) { .width = width, .height = height, .quality = quality, .input = input, .halved = halved, .frames = frames, .plays = plays });
+	AvifWriter *const w = avif_new(&(AvifSettings) { .width = width, .height = height, .quality = quality, .input = input, .halved = halved, .frames = frames, .plays = plays,
+		.colors = colors, .colors_size = size_of_colors });
 	for (int i = 0; i < frames; i++) {
 		uint8_t *const now = rgba + size * i, *const before = i ? now - size : NULL;
 		durations[i] = some(4) ? 100 : some(4) ? some(1000) : some(0x1000000);
@@ -187,9 +194,11 @@ check(int frames, int pattern)
 	if (r != AVIF_RESULT_OK)
 		fail("%s: %s, %s", name, avifResultToString(r), d->diag.error);
 	else if (d->imageCount != frames || (int) im->width != width || (int) im->height != height || im->depth != 8 ||
-		im->yuvFormat != (halved && quality < 100 ? AVIF_PIXEL_FORMAT_YUV420 : AVIF_PIXEL_FORMAT_YUV444) || im->yuvRange != AVIF_RANGE_FULL || im->colorPrimaries != 1 ||
-		im->transferCharacteristics != 13 || im->matrixCoefficients != (quality == 100 ? 0 : 6) || im->icc.size)
-		fail("%s: %d frames of %u x %u", name, d->imageCount, im->width, im->height);
+		im->yuvFormat != (halved && quality < 100 ? AVIF_PIXEL_FORMAT_YUV420 : AVIF_PIXEL_FORMAT_YUV444) || im->yuvRange != AVIF_RANGE_FULL || im->colorPrimaries != primaries ||
+		im->transferCharacteristics != transfer || im->matrixCoefficients != (quality == 100 ? 0 : 6))
+		fail("%s: %d frames of %u x %u with the primaries %d and the curve %d", name, d->imageCount, im->width, im->height, im->colorPrimaries, im->transferCharacteristics);
+	else if (im->icc.size != (kind == 2 ? (size_t) size_of_colors : 0) || (kind == 2 && memcmp(im->icc.data, colors, size_of_colors)))
+		fail("%s: the profile has %zu bytes", name, im->icc.size);
 	else {
 		const int expected = plays == 0 ? AVIF_REPETITION_COUNT_INFINITE : plays > INT32_MAX ? INT32_MAX - 1 : (int) plays - 1;
 		if (frames > 1 && d->repetitionCount != expected)

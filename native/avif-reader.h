@@ -2,6 +2,13 @@
 #pragma once
 #include "resize.h"
 
+/* What the samples mean: an ICC profile in the file, or the numbers of the primary colors and of the curve in ITU-T H.273. */
+typedef struct {
+	const uint8_t *data;
+	uint32_t size;
+	uint8_t numbers[2];
+} AvifMeaning;
+
 typedef struct {
 	/* What the caller wants: the longest sides, or 0, and how to reduce a photo */
 	int bound_w, bound_h;
@@ -11,6 +18,8 @@ typedef struct {
 	int source_w, source_h, width, height;
 	/* RGBA */
 	uint8_t *pixels;
+	/* This stays as long as the file and this structure. */
+	AvifMeaning colors;
 } AvifStill;
 
 /* Returns 0, 409 for an animation, 413, 415 for other files, or 422 for damaged ones. The caller has to free the pixels. */
@@ -24,6 +33,7 @@ typedef struct {
 	uint8_t *pixels;
 	uint32_t ms;
 	struct Reader *reader;
+	AvifMeaning colors;
 } AvifMovie;
 
 /* The data has to stay there until the end. Both return the same numbers, and leave something to close in any case. */

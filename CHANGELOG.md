@@ -6,6 +6,13 @@
 For the same score of SSIMULACRA2, large drawings and logos take up to 9 % fewer bytes, screenshots 2 % and photos 1 %. Photos take
 2 % more time for that.
 
+**Photos from phones keep their colors.** Those of iPhones have the colors of Display P3. They looked pale if they became AVIF, or
+if they came from a HEIC or AVIF file, because the result didn't say so. Now all results do, except for APNG. AVIF files need no
+extra bytes for this.
+
+**Screenshots from a Mac are up to 4 KB smaller.** They have a color profile of the screen, which was a quarter of a WebP file
+with 360 pixels. A short one with 388 bytes says the same. Most other profiles get shorter, too.
+
 - With `effort: "small"`, AVIF files are now smaller than usual: the encoder looks for these lines in more blocks.
 - GIF animations take about 10 % less time to become AVIF, with the same pixels.
 - `kotsubu/write/avif` has 77 KB after gzip instead of 73.

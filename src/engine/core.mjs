@@ -30,10 +30,12 @@ export function result(v, at, target) {
         v._free_output();
         return { status };
     }
-    const data = join(v, i + 7);
+    const data = join(v, i + 7), [colors, length] = h.subarray(i + 13, i + 15);
+    // What the colors of samples mean, for the module that writes AVIF files
+    const meaning = length ? { colors: v.HEAPU8.slice(colors, colors + length) } : {};
     v._free_output();
     return {
-        data, kind: names[target], width, height, originalWidth, originalHeight, frames,
+        data, ...meaning, kind: names[target], width, height, originalWidth, originalHeight, frames,
         path: general & 1 ? "general" : "fast", planes: general >> 1,
     };
 }
@@ -41,11 +43,14 @@ export function result(v, at, target) {
 export function convert(v, bytes, kind, p, raw) {
     const target = targetOf(p);
     if (target === undefined) return { status: 400 };
-    const ptr = v._malloc(bytes.length);
+    // Pixels can have a color profile, or two numbers in its place. See take_colors() in codec.c.
+    const colors = raw?.colors ?? [], size = bytes.length + colors.length;
+    const ptr = v._malloc(size);
     if (!ptr) return { status: 413 };
     v.HEAPU8.set(bytes, ptr);
+    v.HEAPU8.set(colors, ptr + bytes.length);
     // This frees the block, whose size is the second argument.
-    return result(v, v._proxy_convert(ptr, bytes.length, p.width, p.height, p.quality, target | p.ways,
+    return result(v, v._proxy_convert(ptr, size, p.width, p.height, p.quality, target | p.ways,
          raw?.width ?? 0, raw?.height ?? 0, raw?.orientation ?? 1,
         raw?.frames > 1 ? 1 : 0, p.careful), target);
 }
@@ -75,14 +80,16 @@ export function convertSvg(v, bytes, p, needed) {
 export function animation(v, reader, p) {
     const target = ids[p.format];
     if (target !== ids.webp && target !== ids.png) return { status: 409 };
-    const { width, height, frames, loops } = reader;
-    const s = v._sequence_new(width, height, frames, loops, p.width, p.height, p.quality,
-        target | p.ways, reader.orientation ?? 1, p.careful);
-    if (!s) return { status: 413 };
-    const size = width * height * 4;
-    const ptr = v._malloc(size);
+    const { width, height, frames, loops, colors = [] } = reader, size = width * height * 4;
+    // First for the colors, and then for each frame
+    const ptr = v._malloc(Math.max(size, colors.length));
+    if (!ptr) return { status: 413 };
+    let s;
     try {
-        if (!ptr) return { status: 413 };
+        v.HEAPU8.set(colors, ptr);
+        s = v._sequence_new(width, height, frames, loops, p.width, p.height, p.quality,
+            target | p.ways, reader.orientation ?? 1, p.careful, ptr, colors.length);
+        if (!s) return { status: 413 };
         for (let i = 0; i < frames; i++) {
             const frame = reader.next();
             if (frame.data?.length !== size) return { status: frame.status || 422 };
@@ -93,8 +100,8 @@ export function animation(v, reader, p) {
         }
         return result(v, v._sequence_output(s), target);
     } finally {
-        if (ptr) v._free(ptr);
+        v._free(ptr);
         // The end of the handle, whatever happened
-        v._sequence_free(s);
+        if (s) v._sequence_free(s);
     }
 }

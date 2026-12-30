@@ -152,6 +152,16 @@ has_cells(const uint8_t *data, size_t size)
 }
 
 /* All frames. *status is that of the first one for the other decoder, and then the first one that is different, if any. */
+/* What the colors mean */
+static void
+same_meaning(const AvifMeaning *m, const avifImage *im, const char *name)
+{
+	const uint8_t numbers[2] = { im->colorPrimaries, im->transferCharacteristics };
+	const size_t size = im->icc.size ? im->icc.size : 2;
+	if (m->size != size || memcmp(m->data, im->icc.size ? im->icc.data : numbers, size))
+		fail("%s: %u bytes instead of %zu say what the colors mean", name, m->size, size);
+}
+
 static int
 compare_movie(Other *o, const uint8_t *data, size_t size, const char *name, int *other)
 {
@@ -160,6 +170,8 @@ compare_movie(Other *o, const uint8_t *data, size_t size, const char *name, int 
 	const avifDecoder *const d = o->decoder;
 	if (!status && !*other && (m.frames != d->imageCount || m.loops != (d->repetitionCount < 0 ? 0 : d->repetitionCount + 1)))
 		fail("%s: %d frames and %d repetitions instead of %d and %d", name, m.frames, m.loops, d->imageCount, d->repetitionCount);
+	if (!status && !*other)
+		same_meaning(&m.colors, d->image, name);
 	double time = 0, should = 0;
 	const long before = failures;
 	for (int i = 0; !status && !*other && i < m.frames && failures == before; i++) {
@@ -190,8 +202,10 @@ compare(const uint8_t *data, size_t size, const char *name, int damaged)
 	int other = read_other(&o, data, size), status = first;
 	if (first == 409)
 		status = compare_movie(&o, copy, size, name, &other);
-	else if (!status && !other)
+	else if (!status && !other) {
 		same_pixels(still.width, still.height, still.pixels, &o, name);
+		same_meaning(&still.colors, o.decoder->image, name);
+	}
 	if (damaged && status == 422 && !other && has_cells(data, size))
 		borrowed++;
 	else if ((!other || !damaged) && status != other)
@@ -294,6 +308,14 @@ random_meaning(avifImage *im)
 	im->yuvRange = some(3) ? AVIF_RANGE_FULL : AVIF_RANGE_LIMITED;
 	im->matrixCoefficients = matrices[some(sizeof(matrices))];
 	im->colorPrimaries = primaries[some(sizeof(primaries))];
+	im->transferCharacteristics = some(19);
+	if (!some(3)) {
+		uint8_t profile[600];
+		const int size = 3 + some(sizeof(profile) - 2);
+		for (int i = 0; i < size; i++)
+			profile[i] = some(256);
+		must(avifImageSetProfileICC(im, profile, size), "profile");
+	}
 	if (im->matrixCoefficients == 0 && im->yuvFormat != AVIF_PIXEL_FORMAT_YUV444)
 		im->matrixCoefficients = 6;
 	if (im->matrixCoefficients == 16 && im->depth != 10)
@@ -395,6 +417,8 @@ random_file(void)
 			im->yuvRange = first->yuvRange;
 			im->matrixCoefficients = first->matrixCoefficients;
 			im->colorPrimaries = first->colorPrimaries;
+			im->transferCharacteristics = first->transferCharacteristics;
+			must(avifImageSetProfileICC(im, first->icc.data, first->icc.size), "profile");
 			im->alphaPremultiplied = first->alphaPremultiplied;
 			im->transformFlags = first->transformFlags;
 			im->irot = first->irot;

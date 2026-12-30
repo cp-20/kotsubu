@@ -8,7 +8,7 @@ import { filled, frame, random as vp8Chance, randomFrame, webp, write } from "..
 import { fileOf, hasProfile, tiffFile, lit, orientationOf, plainOf, profileOf, sourceFor } from "./files.mjs";
 import { arithmeticFile, change, losses } from "./jpegs.mjs";
 import { largeFile, squares } from "./large.mjs";
-import { all as profiles, profileIn, same as srgb, withoutProfile, withProfile } from "./profiles.mjs";
+import { all as profiles, profileIn, same as srgb, saysSame, withoutProfile, withProfile } from "./profiles.mjs";
 import { placeIn, picture, seen, sizeFor, turned } from "./pictures.mjs";
 import { exifOf, pngFile, readPng, screensOf } from "./png.mjs";
 import { apartBy, drawing, drawnByOthers, othersDiffer, svgOf } from "./svgs.mjs";
@@ -194,7 +194,7 @@ export const properties = {
         holds(example, engine) {
             const { source, options } = example, { w, h, pixels } = turned({ ...example, pixels: lit(example.frames[0].pixels, source) }, orientationOf(source));
             const found = shown(engine.convert(fileOf(example, source, engine), options), { ...example, w, h }, options.format), [picture] = found.frames;
-            if (hasProfile(source, example.frames[0].pixels) && !options.format?.includes("jpeg")) insist(source.profile in srgb ? !found.profile : found.profile && profileOf(source.profile).equals(found.profile), "the color profile stays if it isn't that of sRGB");
+            if (hasProfile(source, example.frames[0].pixels) && !options.format?.includes("jpeg")) insist(source.profile in srgb ? !found.profile : saysSame(found.profile, profileOf(source.profile)), "the color profile stays if it isn't that of sRGB, or a short one says the same");
             if (!picture.lossy && isExact(options)) same(seen(picture.pixels), seen(pixels), w, "without losses");
             else if (!picture.lossy) fewerColors(seen(picture.pixels), seen(pixels), w, options.quality);
             else {
@@ -457,7 +457,7 @@ export const properties = {
             throw new Error("hidden colors change the result");
         },
     },
-    /** A profile that says the same as sRGB changes no byte of any result, and every other one stays as it is. */
+    /** A profile that says the same as sRGB changes no byte of any result, and every other one stays, or a short one says the same. */
     profiles: {
         weight: 2,
         make(random) {
@@ -470,7 +470,7 @@ export const properties = {
                 kind === "webp" ? Buffer.from(engine.convert(fileOf(example, plain, engine), { quality: 100 }).data) : fileOf(example, { kind }, engine);
             const [without, found] = [file, withProfile(file, profile)].map(file => Buffer.from(engine.convert(file, options).data));
             if (name in srgb) insist(equal(without, found), `a profile of sRGB ${name} changes the result from ${without.length} to ${found.length} bytes`);
-            else if (options.format !== "png" || frames.length < 2) insist(profileIn(found)?.equals(profile), `the profile ${name} stays`);
+            else if (options.format !== "png" || frames.length < 2) insist(saysSame(profileIn(found), profile), `the profile ${name} stays`);
         },
     },
     /** What doesn't count in a file changes nothing: notes, unknown parts, a color behind an animation, and a profile that comes too late or where another one was before. */

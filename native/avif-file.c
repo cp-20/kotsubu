@@ -17,7 +17,7 @@ enum {
 	DIMG = NAME('d', 'i', 'm', 'g'), AUXL = NAME('a', 'u', 'x', 'l'), PREM = NAME('p', 'r', 'e', 'm'),
 	/* Properties */
 	ISPE = NAME('i', 's', 'p', 'e'), AUXC = NAME('a', 'u', 'x', 'C'), COLR = NAME('c', 'o', 'l', 'r'),
-	NCLX = NAME('n', 'c', 'l', 'x'), AV1C = NAME('a', 'v', '1', 'C'), PASP = NAME('p', 'a', 's', 'p'),
+	NCLX = NAME('n', 'c', 'l', 'x'), PROF = NAME('p', 'r', 'o', 'f'), RICC = NAME('r', 'I', 'C', 'C'), AV1C = NAME('a', 'v', '1', 'C'), PASP = NAME('p', 'a', 's', 'p'),
 	CLAP = NAME('c', 'l', 'a', 'p'), IROT = NAME('i', 'r', 'o', 't'), IMIR = NAME('i', 'm', 'i', 'r'),
 	PIXI = NAME('p', 'i', 'x', 'i'), A1OP = NAME('a', '1', 'o', 'p'), LSEL = NAME('l', 's', 'e', 'l'),
 	A1LX = NAME('a', '1', 'l', 'x'), CLLI = NAME('c', 'l', 'l', 'i'), AUXI = NAME('a', 'u', 'x', 'i'),
@@ -232,10 +232,13 @@ take_look(AvifLook *l, const Box *b)
 {
 	Cursor *to = b->name == CLAP ? &l->part : b->name == IROT ? &l->turn : b->name == IMIR ? &l->mirror : NULL;
 	if (b->name == COLR) {
-		/* There can be another one with a profile. */
+		/* There can be one with numbers, and another one with a profile. */
 		Cursor c = b->in;
-		if (number(&c, 4) == NCLX && !l->colors.data)
+		const uint32_t kind = number(&c, 4);
+		if (kind == NCLX && !l->colors.data)
 			l->colors = c;
+		if ((kind == PROF || kind == RICC) && !l->profile.data)
+			l->profile = c;
 	} else if (to && !to->data) {
 		*to = b->in;
 	}
@@ -260,6 +263,7 @@ finish_look(AvifFile *f, int w, int h, AvifLook *l)
 		f->full_range = number(&l->colors, 1) >> 7;
 		f->colors_known = 1;
 	}
+	f->profile = l->profile;
 	return l->colors.ended || l->turn.ended || l->mirror.ended ? 422 : 0;
 }
 

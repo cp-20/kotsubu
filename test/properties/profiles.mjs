@@ -8,10 +8,10 @@ const fixed = v => number(Math.round(65536 * v), 4);
 /** X, Y and Z of red, green and blue for the white D50, in 65536ths */
 export const primaries = {
     srgb: [28578, 14581, 912, 25241, 46981, 6362, 9376, 3972, 46799],
-    p3: [33756, 15807, -69, 19145, 45369, 2740, 10299, 4360, 51253],
+    p3: [33759, 15807, -69, 19135, 45367, 2745, 10296, 4363, 51385],
     adobe: [39956, 20389, 1277, 13453, 41000, 3991, 9779, 4147, 48820],
     prophoto: [52269, 18877, 0, 8860, 46653, 0, 2054, 6, 54073],
-    rec2020: [44136, 18284, -127, 10874, 44433, 1960, 8181, 2819, 52240],
+    rec2020: [44137, 18287, -127, 10858, 44260, 1965, 8195, 2989, 52223],
 };
 const light = x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
 const table = values => Buffer.concat([Buffer.from("curv\0\0\0\0"), number(values.length, 4), ...values.map(v => number(v, 2))]);
@@ -44,9 +44,35 @@ export const same = { "with a table": {}, "with a small table": { curve: "small"
     "with other rounding": { curve: "formula", change: [-14, -7, 0, 12, 11, 4, -3, -1, -17] } };
 export const others = { "Display P3": { space: "p3", curve: "formula", version: 4 }, "Adobe RGB": { space: "adobe", curve: "gamma" }, "ProPhoto RGB": { space: "prophoto", curve: "power", version: 4 }, "Rec. 2020": { space: "rec2020", curve: "table" },
     "sRGB with a gamma of 2.2": { curve: "gamma" }, "sRGB with a power of 2.2": { curve: "power", version: 4 }, "sRGB with a table of colors": { version: 4, curve: "formula", more: ["A2B0"] }, "sRGB with an unknown tag": { more: ["zzzz"] },
-    "sRGB with a red that is 2 % brighter": { change: [572, 292, 18] } };
+    "sRGB with a red that is 2 % brighter": { change: [572, 292, 18] }, "a screen of a Mac": { space: "p3", change: [-235, 91, 1, 357, 846, 45, -122, -756, -46], more: ["vcgt", "ndin", "mmod", "vcgp", "aarg", "aagg", "aabg"] } };
 
 export const all = { ...same, ...others };
+
+/** What a profile with a curve for each channel says: its primary colors, and the light of 256 samples. Or undefined for one with something else in it */
+export function meaningOf(file) {
+    const tags = new Map(Array.from({ length: file.readUInt32BE(128) }, (_, i) => 132 + 12 * i).map(at => [file.toString("latin1", at, at + 4), file.readUInt32BE(at + 4)]));
+    const known = "rXYZ gXYZ bXYZ rTRC gTRC bTRC cprt desc wtpt vcgt vcgp ndin mmod aarg aagg aabg flux".split(" ");
+    if (!known.slice(0, 6).every(name => tags.has(name)) || [...tags.keys()].some(name => !known.includes(name))) return;
+    const fixed = at => file.readInt32BE(at) / 65536;
+    const curveAt = at => {
+        if (file.toString("latin1", at, at + 4) === "para") {
+            const form = file.readUInt16BE(at + 8), p = Array.from({ length: [1, 3, 4, 5, 7][form] }, (_, i) => fixed(at + 12 + 4 * i));
+            return form < 3 ? x => x ** p[0] : x => x >= p[4] ? (p[1] * x + p[2]) ** p[0] + (p[5] ?? 0) : p[3] * x + (p[6] ?? 0);
+        }
+        const n = file.readUInt32BE(at + 8), value = i => file.readUInt16BE(at + 12 + 2 * i) / 65535;
+        return n === 1 ? x => x ** (file.readUInt16BE(at + 12) / 256) : x => { const place = x * (n - 1), i = Math.min(Math.floor(place), n - 2); return value(i) + (value(i + 1) - value(i)) * (place - i); };
+    };
+    return { primaries: ["rXYZ", "gXYZ", "bXYZ"].flatMap(name => [8, 12, 16].map(i => file.readInt32BE(tags.get(name) + i))), lights: ["rTRC", "gTRC", "bTRC"].map(name => Array.from({ length: 256 }, (_, v) => curveAt(tags.get(name))(v / 255))) };
+}
+
+/** May a result have this profile in the place of the one of its source? It's the same, or a short one: with the same primary colors, and curves that move no
+ *  sample by more than a quarter of the way to the next one. Rounding adds a bit. */
+export function saysSame(bytes, source) {
+    const found = bytes && Buffer.from(bytes);
+    if (!found || found.equals(source)) return !!found;
+    const [a, b] = [found, source].map(meaningOf), back = y => y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055;
+    return !!a && !!b && found.length < 400 && found.length < source.length && a.primaries.join() === b.primaries.join() && a.lights.every((light, i) => light.every((y, v) => Math.abs(back(y) - back(b.lights[i][v])) <= 0.26 / 255));
+}
 
 /** A PNG, JPEG, WebP or TIFF file with this profile, which has none yet */
 export function withProfile(file, profile) {

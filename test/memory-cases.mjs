@@ -336,10 +336,12 @@ export const source = (kind, w, h) => (stills[kind] ?? movies[kind])[0](w, h);
 const nowhere = {
     HEAPU32: new Uint32Array(4),
     _moving_start(w, h) {
-        this.HEAPU8 = new Uint8Array(4 * w * h);
+        // A profile also has room.
+        this.HEAPU8 = new Uint8Array(4 * w * h + (1 << 18));
         return 1;
     },
     _moving_pixels: () => 0,
+    _moving_colors: () => 0,
     _moving_add: () => 1,
     _moving_finish: () => 8,
     _moving_free() {},

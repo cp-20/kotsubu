@@ -9,6 +9,7 @@ import { createAPI } from "../dist/api.mjs";
 import { factory, read } from "./engine.mjs";
 import { animation, CLEAN, convertSvg, DRAW } from "../src/engine/core.mjs";
 import { animated, filtered, flat, growing, movie, png, svg } from "./inputs.mjs";
+import { profileWith } from "./properties/profiles.mjs";
 import { addNoise, anySize, exact, large, plansFor, run, source } from "./memory-cases.mjs";
 import * as plans from "./memory-plans.mjs";
 
@@ -283,9 +284,16 @@ test("calls in any order do no harm", async () => {
             v._free(block);
         }
     }
-    const at = v._malloc(size), files = anySize.map(kind => source(kind, w, h));
+    // What the colors of pixels mean: nothing, numbers, a profile, or bytes without any sense. They are behind the pixels.
+    const p3 = profileWith({ space: "p3" }), at = v._malloc(size + p3.length), files = anySize.map(kind => source(kind, w, h));
+    v.HEAPU8.fill(0, at, at + size);
+    function colors() {
+        const bytes = one([], [], [12, 13], [some(256), some(256)], p3, [...Buffer.from(p3).fill(some(256), some(p3.length))].slice(0, some(8) ? p3.length : some(p3.length)));
+        v.HEAPU8.set(bytes, at + size);
+        return bytes.length;
+    }
     for (let round = 0; round < 500; round++) {
-        const frames = 1 + some(4), sequence = v._sequence_new(w, h, frames, some(3), one(0, 20), 0, one(80, 100), some(2) | some(2) * some(64) << 4, 1 + some(8), some(2));
+        const frames = 1 + some(4), sequence = v._sequence_new(w, h, frames, some(3), one(0, 20), 0, one(80, 100), some(2) | some(2) * some(64) << 4, 1 + some(8), some(2), at + size, colors());
         for (let calls = some(9), complete = false; calls; calls--) {
             if (some(3)) v._sequence_push(sequence, at, some(5) ? size : some(size), some(5) ? 40 : odd());
             else {
@@ -308,7 +316,7 @@ test("calls in any order do no harm", async () => {
         v._free(block);
     }
     for (let round = 0; round < 3000; round++) {
-        const file = one(...files), raw = some(2), length = raw ? some(8) ? size : 1 + some(size) : file.length, data = v._malloc(length);
+        const file = one(...files), raw = some(2), length = raw ? some(8) ? size + colors() : 1 + some(size) : file.length, data = v._malloc(length);
         v.HEAPU8.set(raw ? v.HEAPU8.subarray(at, at + length) : file, data);
         const usual = (...values) => some(12) ? one(...values) : odd(), sides = [usual(0, 20, 300), usual(0, 20, 300)], quality = usual(1, 80, 95, 100);
         // The options are in the same number, see src/engine/options.mjs.

@@ -46,7 +46,7 @@ typedef struct {
 
 /* What only matters for what is shown: the first property of each kind */
 typedef struct {
-	Cursor colors, part, turn, mirror;
+	Cursor colors, profile, part, turn, mirror;
 } AvifLook;
 
 /* The frames of an animation. Boxes say how many there are in each chunk of the file, how large they are, and how
@@ -111,6 +111,8 @@ typedef struct {
 	 * AV1 data. */
 	uint8_t colors_known, full_range;
 	uint16_t primaries, transfer, matrix;
+	/* An ICC profile, or nothing. It says more than the first two of these numbers. */
+	Cursor profile;
 } AvifFile;
 
 /* An item with all of its cells. A single picture is its only cell. The frames of an animation have none. */

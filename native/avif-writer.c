@@ -105,16 +105,32 @@ put_configuration(Boxes *b, const Av1Settings *s)
 	end(b, at);
 }
 
-/* sRGB with all values from 0 to 255 */
+static int
+has_profile(const AvifSettings *s)
+{
+	return s->colors_size > 2;
+}
+
+/* What the colors mean, with all values from 0 to 255 */
 static void
 put_colors(Boxes *b, const Av1Settings *s)
 {
+	const Av1Format format = av1_format(s);
 	const size_t at = box(b, "colr");
 	put_text(b, "nclx", 4);
-	put(b, 1, 2);
-	put(b, 13, 2);
-	put(b, av1_format(s).matrix, 2);
+	put(b, format.primaries, 2);
+	put(b, format.transfer, 2);
+	put(b, format.matrix, 2);
 	put(b, 0x80, 1);
+	end(b, at);
+}
+
+static void
+put_profile(Boxes *b, const AvifSettings *s)
+{
+	const size_t at = box(b, "colr");
+	put_text(b, "prof", 4);
+	put_text(b, (const char *) s->colors, s->colors_size);
 	end(b, at);
 }
 
@@ -124,9 +140,11 @@ static Av1Settings
 settings_for(const AvifSettings *s, int track)
 {
 	const int animated = s->frames > 1, alpha = track == ALPHA;
+	/* 2 is for colors about which the numbers say nothing. */
+	const uint8_t *const numbers = !s->colors_size ? NULL : has_profile(s) ? (const uint8_t[]) { 2, 2 } : s->colors;
 	/* Transparency nearly always is all or nothing in animations, and without a loss that takes few bytes. */
 	return (Av1Settings) { .width = s->width, .height = s->height, .quality = animated && alpha ? 100 : s->quality, .halved = s->halved, .alpha = alpha,
-		.animated = animated, .effort = s->effort };
+		.animated = animated, .effort = s->effort, .primaries = numbers ? numbers[0] : 0, .transfer = numbers ? numbers[1] : 0 };
 }
 
 /* The still picture, or the first one of an animation. `offsets` say where the
@@ -199,13 +217,18 @@ put_items(Boxes *b, const AvifWriter *w, const size_t offsets[TRACKS])
 		else
 			put_colors(b, &settings);
 	}
+	if (has_profile(s))
+		put_profile(b, s);
 	end(b, all);
 	at = full_box(b, "ipma", 0, 0);
 	put(b, items, 4);
 	/* Readers have to know the properties with 0x80. */
 	put(b, 1, 2);
-	put(b, 4, 1);
+	put(b, 4 + has_profile(s), 1);
 	put(b, 0x01028304, 4);
+	/* The last one */
+	if (has_profile(s))
+		put(b, 2 + 3 * items, 1);
 	if (items > 1) {
 		put(b, 2, 2);
 		put(b, 4, 1);
@@ -269,8 +292,11 @@ put_samples(Boxes *b, const AvifWriter *w, int track, size_t offset)
 	put(b, 24, 2);
 	put(b, 0xffff, 2);
 	put_configuration(b, &settings);
-	if (track == COLORS)
+	if (track == COLORS) {
 		put_colors(b, &settings);
+		if (has_profile(s))
+			put_profile(b, s);
+	}
 	/* Pixels can come from other frames, and from their own one. */
 	const size_t constraints = full_box(b, "ccst", 0, 0);
 	put(b, 0x7c000000, 4);

@@ -17,12 +17,14 @@ typedef struct {
 	int alpha;                   /* the transparency of the pixels instead of their colors */
 	enum Effort effort;
 	int animated;                /* More than one picture follows. */
+	uint8_t primaries, transfer; /* Numbers of ITU-T H.273 for what the colors mean, or 0 for sRGB */
 } Av1Settings;
 
 /* The parts of an AV1 header that a container repeats */
 typedef struct {
 	uint8_t configuration[4];    /* section 2.3.3 of https://aomediacodec.github.io/av1-isobmff/ */
-	uint8_t matrix;              /* from colors to planes, by its number in the standard H.273 */
+	/* What the colors mean, and how they become planes: numbers of ITU-T H.273 */
+	uint8_t primaries, transfer, matrix;
 } Av1Format;
 
 /* RGBA pixels, or planes if that is NULL: the brightness, then both colors as the file has them. All rows are complete up to

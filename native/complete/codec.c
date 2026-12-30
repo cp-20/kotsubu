@@ -38,8 +38,10 @@ typedef struct {
 	char *vector;
 	size_t length;
 	int safe;
+	/* Only for the module that writes AVIF files: what the colors of the samples mean, see for_avif() */
+	Profile colors;
 } Result;
-_Static_assert(sizeof(Result) == 52, "Update core.mjs when changing the wasm32 result ABI");
+_Static_assert(sizeof(Result) == 60, "Update core.mjs when changing the wasm32 result ABI");
 static Result last;
 
 EMSCRIPTEN_KEEPALIVE
@@ -55,6 +57,7 @@ PROMISE(
 	output_clear(&last.out);
 	free(last.vector);
 	last.vector = NULL;
+	profile_free(&last.colors);
 }
 
 #ifdef CBMC
@@ -83,6 +86,42 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 #ifdef CBMC
 #undef profile_is_srgb
 #endif
+
+/* What another module knows about the colors of its pixels: a profile, or two numbers of ITU-T H.273, for the primary colors and the
+ * curve. Without a high dynamic range, all curves count as the one of sRGB. */
+static int
+take_colors(Image *img, const uint8_t *p, size_t n)
+{
+	if (n != 2)
+		return n ? save_profile(img, p, n) : 0;
+	const int curve = p[1], usual = curve == 1 || curve == 2 || curve == 6 || (curve >= 13 && curve <= 15);
+	uint8_t bytes[SHORT_PROFILE];
+	const size_t size = usual ? short_profile(bytes, p[0]) : 0;
+	return size ? save_profile(img, bytes, size) : 0;
+}
+
+/* The profile of a screen or a camera often has 3 KB, and that's a fifth of a small screenshot. */
+static void
+make_short(Profile *p)
+{
+	uint8_t bytes[SHORT_PROFILE];
+	const size_t size = p->size ? shorten_profile(bytes, p->bytes, p->size) : 0;
+	if (size && size < p->size)
+		*p = (Profile) { memcpy(p->bytes, bytes, size), size };
+}
+
+/* AVIF files have numbers for some colors, as in take_colors(). They need no more bytes than sRGB. */
+static Profile
+for_avif(Profile p)
+{
+	const int primaries = p.size ? profile_primaries(p.bytes, p.size) : 0;
+	if (primaries) {
+		p.bytes[0] = primaries;
+		p.bytes[1] = 13;
+		p.size = 2;
+	}
+	return p;
+}
 
 /* ---- Writing ---- */
 
@@ -218,6 +257,7 @@ PROMISE(
 )
 {
 	free_source(img);
+	make_short(&img->profile);
 	/* encode_webp() can have to make a frame from planes first. */
 	if (img->target != WEBP_OUT)
 		writing_starts();
@@ -267,16 +307,21 @@ PROMISE(
 	free_frame(img);
 	if (!status && img->profile.size && img->target == WEBP_OUT)
 		status = add_rgb_profile(&img->profile, img->width, img->height, out);
+	Profile colors = { 0 };
+	if (!status && (img->target == AVIF_OUT || img->target == RGBA_OUT)) {
+		colors = for_avif(img->profile);
+		img->profile = (Profile) { 0 };
+	}
 	profile_free(&img->profile);
 	if (status)
 		output_clear(out);
 	last = (Result) { status, img->width, img->height, img->source_w, img->source_h,
-		img->frames, img->general, .out = *out };
+		img->frames, img->general, .out = *out, .colors = colors };
 }
 
 /* ---- Reading ---- */
 
-/* RGBA pixels in the place of a file */
+/* RGBA pixels in the place of a file. What they mean can follow, see take_colors(). */
 static int
 read_pixels(Image *img, int w, int h, int orientation, int kernel)
 PROMISE(
@@ -299,8 +344,12 @@ PROMISE(
 	int status = dimensions(img, w, h);
 	if (status)
 		return status;
-	if (img->len != picture_size(w, h))
+	const size_t size = picture_size(w, h);
+	if (img->len < size)
 		return 422;
+	if ((status = take_colors(img, img->src + size, img->len - size)))
+		return status;
+	img->len = size;
 	(void) product(w, h);
 	img->scratch = img->src;
 	img->src = NULL;
@@ -649,6 +698,7 @@ PROMISE(
 )
 {
 	Sequence s = { .img = *img };
+	make_short(&a->profile);
 	/* It counts for the size of the result, but still belongs to the animation. */
 	s.img.profile = a->profile;
 	int status = sequence_open(&s, config, a, a->w, a->h, a->frames, a->plays, a->orientation);
@@ -857,13 +907,15 @@ PROMISE(
 )
 {
 	sequence_close(s);
+	profile_free(&s->img.profile);
 	free(s);
 }
 
+/* `colors` is as in take_colors(), and only necessary for this call. */
 EMSCRIPTEN_KEEPALIVE
 Sequence *
-sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int ways, int orientation, int careful)
-PROMISE(writes(heap))
+sequence_new(int w, int h, int n, unsigned loops, int x, int y, int q, int ways, int orientation, int careful, const uint8_t *colors, size_t size)
+PROMISE(needs(object(colors, size)) writes(heap))
 {
 	if (x < 0 || y < 0 || x > 8192 || y > 8192)
 		return NULL;
@@ -873,7 +925,7 @@ PROMISE(writes(heap))
 	const int target = FORMAT_IN(ways);
 	s->img = (Image) { .bound_w = x, .bound_h = y, .target = target, .careful = careful, .lossless = target == WEBP_OUT && wants_lossless(q, LOSSLESS_IN(ways)) };
 	Settings config;
-	if (configuration(&config, q, ways, s->img.lossless) ||
+	if (configuration(&config, q, ways, s->img.lossless) || take_colors(&s->img, colors, size) ||
 		sequence_open(s, &config, NULL, w, h, n, loops, orientation)) {
 		sequence_free(s);
 		return NULL;
@@ -910,7 +962,11 @@ PROMISE(
 {
 	const Image *img = &s->img;
 	Output out = { 0 };
-	const int status = sequence_finish(s, &out);
+	int status = sequence_finish(s, &out);
+	if (!status && img->profile.size && img->target == WEBP_OUT)
+		status = add_rgb_profile(&img->profile, img->width, img->height, &out);
+	if (status)
+		output_clear(&out);
 	last = (Result) { status, img->width, img->height, img->source_w, img->source_h, img->frames, 1, .out = out };
 	check_sequence(s);
 	return &last;
@@ -1035,7 +1091,7 @@ PROMISE(ANY_ANIMATION(a) writes())
 }
 
 /* Like gif_open() and gif_next(): draw the frames on an RGBA canvas. The file stays
- * where it is until movie_close(). `meta` can be in the same block, but not in the file. */
+ * where it is until movie_close(). `meta` can be in the same block, but not in the file. The profile stays there as long. */
 EMSCRIPTEN_KEEPALIVE
 Animation *
 movie_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
@@ -1057,7 +1113,7 @@ PROMISE(
 		/* Every frame of an AVIF file is a whole picture. */
 		if (!status && !acceptable_pictures(a->frames, a->w, a->h, img.width, img.height))
 			status = 413;
-		memcpy(meta, ((const uint32_t[]) { a->w, a->h, a->frames, a->plays, 0, 0, a->orientation }), 7 * sizeof(*meta));
+		memcpy(meta, ((const uint32_t[]) { a->w, a->h, a->frames, a->plays, (uintptr_t) a->profile.bytes, a->profile.size, a->orientation }), 7 * sizeof(*meta));
 	}
 	if (status) {
 		meta[0] = status;

@@ -116,7 +116,8 @@ Av1Format
 av1_format(const Av1Settings *s)
 {
 	const int level = level_of(s->width, s->height);
-	Av1Format f = { .configuration = { 0x81, level, 0, 0 }, .matrix = is_lossless(s) || s->alpha ? 0 : 6 };
+	Av1Format f = { .configuration = { 0x81, level, 0, 0 }, .primaries = s->primaries ? s->primaries : 1, .transfer = s->transfer ? s->transfer : 13,
+		.matrix = is_lossless(s) || s->alpha ? 0 : 6 };
 	if (s->alpha)
 		f.configuration[2] = 0x1c;
 	else if (is_halved(s))
@@ -164,11 +165,12 @@ sequence_header(const Av1Settings *s)
 		add_bits(&b, s->alpha, 1); /* only brightness */
 	add_bits(&b, !s->alpha, 1);
 	if (!s->alpha) {
-		add_bits(&b, 1, 8);
-		add_bits(&b, 13, 8);
+		add_bits(&b, format.primaries, 8);
+		add_bits(&b, format.transfer, 8);
 		add_bits(&b, format.matrix, 8);
 	}
-	if (s->alpha || format.matrix)
+	/* sRGB without planes always has the full range. */
+	if (s->alpha || format.matrix || format.primaries != 1 || format.transfer != 13)
 		add_bits(&b, 1, 1);      /* full range */
 	if (is_halved(s))
 		add_bits(&b, 0, 2);      /* where the halved colors are: not said */

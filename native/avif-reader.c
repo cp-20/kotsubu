@@ -416,6 +416,20 @@ find_meaning(Reader *r)
 		(!r->translucent || colors_new(&r->alpha_meaning, alpha->bits, 2, 2, alpha->full_range, 1, 0)) ? 0 : 422;
 }
 
+/* The same for whoever shows the pixels. The numbers of the AV1 data count if the file has none. */
+static void
+tell_meaning(AvifMeaning *m, const AvifFile *f, const Shown *s)
+{
+	const Cursor *const p = &f->profile;
+	const int primaries = f->colors_known || !s ? f->primaries : s->primaries, transfer = f->colors_known || !s ? f->transfer : s->transfer;
+	m->numbers[0] = primaries;
+	m->numbers[1] = transfer;
+	/* Numbers of more than 8 bits have no meaning. */
+	const int known = primaries < 256 && transfer < 256;
+	m->data = p->data ? p->data + p->at : m->numbers;
+	m->size = p->data ? p->end - p->at : known ? 2 : 0;
+}
+
 static int
 make_filter(Reader *r, enum Kernel kernel)
 {
@@ -523,6 +537,8 @@ read_avif(AvifStill *still, const uint8_t *data, uint32_t size)
 		status = start_still(&r, still);
 	if (!status)
 		status = read_rows(&r, still->pixels);
+	if (!status)
+		tell_meaning(&still->colors, &r.file, &r.colors.about);
 	close_reader(&r);
 	if (status) {
 		free(still->pixels);
@@ -553,6 +569,7 @@ open_avif_movie(AvifMovie *m, const uint8_t *data, uint32_t size)
 	m->height = f->orientation >= 5 ? f->w : f->h;
 	m->frames = f->frames;
 	m->loops = f->loops;
+	tell_meaning(&m->colors, f, NULL);
 	m->pixels = malloc((size_t) 4 * f->w * f->h);
 	return m->pixels ? make_ring(r) : 413;
 }

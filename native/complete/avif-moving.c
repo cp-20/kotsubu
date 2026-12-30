@@ -11,7 +11,7 @@ enum { MOST_MOVING = 2400000 };
 /* The frames take turns in both buffers: the encoder compares each one with the last one. */
 static struct {
 	AvifWriter *writer;
-	uint8_t *pixels[2];
+	uint8_t *pixels[2], *colors;
 	int number;
 	Output out;
 } moving;
@@ -26,24 +26,34 @@ moving_free(void)
 		free(moving.pixels[i]);
 		moving.pixels[i] = NULL;
 	}
+	free(moving.colors);
+	moving.colors = NULL;
 	moving.number = 0;
 	output_clear(&moving.out);
 }
 
-/* `plays` is how often the animation is shown, or 0 if it never ends, and `ways` are the options, see options.h. Returns 0 if
- * the animation is too large or memory runs out. */
+/* `plays` is how often the animation is shown, or 0 if it never ends, and `ways` are the options, see options.h. So many bytes at
+ * moving_colors() say what the colors mean, see avif-writer.h. Returns 0 if the animation is too large or memory runs out. */
 EMSCRIPTEN_KEEPALIVE
 int
-moving_start(int width, int height, int quality, int ways, int frames, unsigned plays)
+moving_start(int width, int height, int quality, int ways, int frames, unsigned plays, size_t colors_size)
 {
 	if (width < 1 || height < 1 || width > 8192 || height > 8192 || width * height > MOST_MOVING || frames < 2 || frames > MOST_FRAMES)
 		return 0;
+	moving.colors = malloc(colors_size + 1);
 	const AvifSettings settings = { .width = width, .height = height, .quality = quality, .input = AVIF_PIXELS, .halved = COLORS_IN(ways) == COLORS_SIMPLE,
-		.frames = frames, .plays = plays, .effort = EFFORT_IN(ways) };
+		.frames = frames, .plays = plays, .effort = EFFORT_IN(ways), .colors = moving.colors, .colors_size = colors_size };
 	moving.writer = avif_new(&settings);
 	for (int i = 0; i < 2; i++)
 		moving.pixels[i] = malloc(avif_input_size(width, height, AVIF_PIXELS));
-	return moving.writer && moving.pixels[0] && moving.pixels[1];
+	return moving.writer && moving.colors && moving.pixels[0] && moving.pixels[1];
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint8_t *
+moving_colors(void)
+{
+	return moving.colors;
 }
 
 /* Where the RGBA pixels of the next frame go */

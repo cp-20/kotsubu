@@ -36,9 +36,11 @@ export default [
     ["small effort: the second try of an APNG frame stays behind the first one", "png-writer.c", "write_patiently", "\t\toutput_cut(w->out, start, before);\n\t\tw->way = IN_GROUPS;", "\t\tw->way = IN_GROUPS;"],
     ["small effort: a split macroblock of a photo loses its last modes", "vp8/encoder.c", "code_macroblock", "divided = all ? !quiet && code_split(m, &s, ~0u)", "divided = all ? !quiet && (code_split(m, &s, ~0u), s.modes[24] ^= 1, 1)"],
     ["large frames: the next one has no space between them", "webp.c", "write_alone", "const int status = flush(m, m->frames);\n\tcheck_movie(IN_CALL, m);\n\treturn status;", "const int status = 0;\n\tcheck_movie(IN_CALL, m);\n\treturn status;"],
-    ["profiles: Display P3 also counts as sRGB", "profile.c", "profile_is_srgb", "more[to][from] += amounts[to][i] * change;", "more[to][from] += 0 * amounts[to][i] * change;"],
+    ["profiles: Display P3 also counts as sRGB", "profile.c", "has_colors_of", "more[to][from] += space->amounts[to][i] * change;", "more[to][from] += 0 * space->amounts[to][i] * change;"],
+    ["profiles: a short one has the curve of sRGB for any other", "profile.c", "shorten_profile", "usual = has_srgb_curves(parts, sizes);", "usual = has_srgb_curves(parts, sizes) | 1;"],
+    ["profiles: a short one has the red of Display P3", "profile.c", "shorten_profile", "primaries[from][i] = big32(parts[from] + 8 + 4 * i);", "primaries[from][i] = from ? big32(parts[from] + 8 + 4 * i) : space_p3.primaries[from][i];"],
     ["profiles: one of sRGB stays", "complete/codec.c", "save_profile", "if (profile_is_srgb(p, n))\n\t\treturn 0;", "(void) profile_is_srgb;"],
-    ["profiles: a table of colors doesn't matter", "profile.c", "profile_is_srgb", "if (k == TAGS || seen", "if (k == TAGS)\n\t\t\tcontinue;\n\t\tif (seen"],
+    ["profiles: a table of colors doesn't matter", "profile.c", "find_parts", "if (k == known || seen", "if (k == known)\n\t\t\tcontinue;\n\t\tif (seen"],
     ["profiles: a gamma of 2.2 also counts as sRGB", "profile.c", "read_curve", "return c->n > 1 && c->n <=", "if (c->n == 1)\n\t\t\treturn *c = (Curve) { .p = { 2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045 } }, 1;\n\t\treturn c->n > 1 && c->n <="],
     // Only relations.mjs has pictures and options that show these.
     ["options: below quality 50, lossless: true is like auto", "codec.h", "", "return exactness == LOSSLESS_ALWAYS || (", "return (exactness == LOSSLESS_ALWAYS && quality >= 50) || ("],

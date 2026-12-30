@@ -33,6 +33,17 @@ PROMISE(
 	gives(!returned || (returned == 1 && COULD_BE_SRGB(profile)))
 );
 
+/* Other colors with the curve of sRGB, by the numbers of their primaries in ITU-T H.273. A profile has to say the same as one of them, in the same
+ * sense as above. 0 is any other one. */
+enum { BT2020 = 9, DISPLAY_P3 = 12 };
+int profile_primaries(const uint8_t *profile, size_t n);
+/* A short profile for them. Returns its size, which is never more than this, or 0 for other numbers. */
+enum { SHORT_PROFILE = 396 };
+size_t short_profile(uint8_t *to, int primaries);
+/* A short one that says the same as this one: the primary colors are the same, and no sample moves by more than a quarter of a step. Programs add
+ * facts about a screen, long tables for simple curves, and texts. 0 if there is none. */
+size_t shorten_profile(uint8_t *to, const uint8_t *profile, size_t n);
+
 static inline void
 profile_free(Profile *p)
 {
