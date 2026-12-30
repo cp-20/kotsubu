@@ -90,6 +90,12 @@ export default [
     ["vertical sampling is read from the high nibble", "jpeg-reader.c", "read_frame_header", "c->v = p[1] & 15;", "c->v = p[1] >> 4;", value],
     ["the gray row is allocated with the raw sampling height", "jpeg-reader.c", "read_frame_header", "c->h = c->v = 1;", "c->h = 1;", value],
 
+    ["a baseline frame accidentally selects arithmetic coding", "jpeg-reader.c", "read_frame_header", "r->arithmetic = marker == 0xc9 || marker == 0xca || marker == 0xcb;", "r->arithmetic = marker == 0xc0 || marker == 0xc9 || marker == 0xca || marker == 0xcb;", gives],
+    ["every ordinary block is handed to the deep decoder", "jpeg-reader.c", "start_scan", "r->deep && !s->first ? PLAIN_CODES : USUAL_CODES;", "r->deep && !s->first ? PLAIN_CODES : PLAIN_CODES;", gives],
+    ["a component at full size requests only the mean", "jpeg-reader.c", "start_scan", "!c->scale && !r->component[(r->components - 1) & 3].scale &&", "!r->component[(r->components - 1) & 3].scale &&", gives],
+    ["the first scan gives back its table serial before returning", "jpeg-reader.c", "first_scan", "if (r->progressive && r->most_kept <= MOST_SCANS)\n\t\tplan_scans(r, scan, r->most_kept);", "if (r->progressive && r->most_kept <= MOST_SCANS)\n\t\tplan_scans(r, scan, r->most_kept);\n\tnumbers.last--;", gives],
+    ["the picture header consumes a second table number", "jpeg-reader.c", "read_headers", "if ((status = first_scan(r, img)))\n\t\tempty_again(r, img);", "if ((status = first_scan(r, img)))\n\t\tempty_again(r, img);\n\tnumbers.last++;", gives],
+
     ["the first part is handed a different DC table", "jpeg-reader.c", "read_scan_data", "const int status = read_picture(r, s, img);", "s->part[0].dc ^= 1;\n\tconst int status = read_picture(r, s, img);", calls("read_picture")],
     ["the picture inherits a partial byte from an earlier scan", "jpeg-reader.c", "read_scan_data", "const int status = read_picture(r, s, img);", "s->bits.bits = 1;\n\tconst int status = read_picture(r, s, img);", calls("read_picture")],
 ];

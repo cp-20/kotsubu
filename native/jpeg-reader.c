@@ -3990,6 +3990,7 @@ PROMISE(
 	(r)->component[k].h == ((data)[5] == 1 ? 1 : (data)[7 + 3 * (k)] / 16) && (r)->component[k].v == ((data)[5] == 1 ? 1 : (data)[7 + 3 * (k)] % 16))
 #define FRAME_READ(r, marker, data, n) ((n) >= 9 && (r)->components == (data)[5] && (n) == 6 + 3 * (r)->components && \
 	(r)->progressive == ((marker) == 0xc2 || (marker) == 0xca) && (r)->lossless == ((marker) == 0xc3 || (marker) == 0xcb) && \
+	(r)->arithmetic == ((marker) == 0xc9 || (marker) == 0xca || (marker) == 0xcb) && \
 	(r)->depth == (data)[0] && (r)->h == 256 * (data)[1] + (data)[2] && (r)->w == 256 * (data)[3] + (data)[4] && \
 	PEAK_FACTORS(r, (r)->components) && (r)->deep == DEEP_FRAME(r) && \
 	whichever(any_component, (r)->components, FRAME_ENTRY(r, data, any_component)))
@@ -4300,6 +4301,10 @@ PROMISE(
 /* The scan takes exactly the bytes of SOS. The next byte begins the coded data. */
 #define SOS_PAYLOAD(r, img) (img)->src + (r)->pos + 4, SEGMENT_BYTES(img, (r)->pos)
 #define NEXT_NUMBER(r) ((r)->scans == before((r)->scans) + 1 && (r)->scan->number == (r)->scans && (r)->scans != 0)
+/* The table serial is global. Before it wraps, a number from any earlier
+ * scan cannot prevent the first scan of the next picture from building tables. */
+#define NEXT_CODES(r) ((r)->scan->tables == numbers.last && numbers.last == before(numbers.last) + 1u && \
+	(!numbers.last || numbers.shared > before(numbers.last) || numbers.shared != (r)->scan->tables))
 #define PAST_SOS(r, img) (NEXT_NUMBER(r) && (r)->scan->pos == (r)->pos && ((r)->scans != 1 || (r)->first_data == (r)->pos) && \
 	WHOLE_SEGMENT(img, before((r)->pos)) && \
 	(r)->pos == before((r)->pos) + 4 + SEGMENT_BYTES(img, before((r)->pos)))
@@ -4553,7 +4558,10 @@ PROMISE(
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || NEXT_NUMBER(r))
 	gives(returned || SEEN_IN_SCAN(r, r->scan, before))
-	gives(returned || (r->scan->tables == numbers.last && numbers.last == before(numbers.last) + 1u))
+	gives(returned || NEXT_CODES(r))
+	gives(returned || r->arithmetic || r->lossless || r->deep || !r->scan->coding)
+	gives(returned || !r->scan->averages || (!r->component[r->scan->part[0].component & 3].scale &&
+		!r->component[(r->components - 1) & 3].scale && p[0] == r->components))
 	gives(returned || (r->scan->interval == r->interval && r->scan->left == r->interval))
 	gives(returned || (r->scan->across == (p[0] > 1 ? r->across : r->component[r->scan->part[0].component & 3].across) &&
 		r->scan->down == (p[0] > 1 ? r->down : r->component[r->scan->part[0].component & 3].down)))
@@ -5294,6 +5302,7 @@ PROMISE(
 	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) : READER_STARTED(r, img) && READER_BEGINS_SCAN(r)) gives(returned || HEADER_STATE(r))
 	gives(COLOR_GRID(img))
 	gives(returned || PAST_SOS(r, img))
+	gives(returned || NEXT_CODES(r))
 )
 {
 	const int n = segment_size(r, img);
@@ -5383,6 +5392,7 @@ PROMISE(
 	gives(COMPONENTS(r) && (returned ? READER_EMPTY(r) && RESULT_EMPTY(img) : READER_STARTED(r, img) && READER_BEGINS_SCAN(r))) gives(returned || HEADER_STATE(r))
 	gives(FILE_SAID(r) && FILE_WRONG(before))
 	gives(returned || (NEXT_NUMBER(r) && r->scan->pos == r->pos))
+	gives(returned || NEXT_CODES(r))
 )
 {
 	int status = 0;
