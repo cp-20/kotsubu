@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+**AVIF animations in which something scrolls or slides are up to 37 % smaller.** A frame can now take its parts from another place of
+the frame before it. On average, animations take 5 % fewer bytes for the same score of SSIMULACRA2, and as much time as before.
+
+- `kotsubu/write/avif` has 74 KB after gzip instead of 69.
+
 ## 0.7.0
 
 **AVIF animations are several times as fast, and a Worker with everything has 1.1 MB instead of 1.7.** Kotsubu now reads and

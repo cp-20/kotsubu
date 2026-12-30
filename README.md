@@ -117,9 +117,9 @@ smallest entry that has your formats:
 | Import | Reads | Writes | Worker, after gzip |
 | --- | --- | --- | ---: |
 | `kotsubu/webp` | JPEG, PNG, GIF, WebP | WebP | 331 KB |
-| `kotsubu/avif` | JPEG, PNG, WebP | AVIF | 263 KB |
+| `kotsubu/avif` | JPEG, PNG, WebP | AVIF | 267 KB |
 | `kotsubu/lite` | JPEG, PNG, GIF, WebP, TIFF, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller | 543 KB |
-| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF | 1,062 KB |
+| `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF | 1,068 KB |
 | `kotsubu/custom` | The formats that you choose | The formats that you choose | 270 KB for JPEG and PNG to WebP |
 
 All of them make the same files, and also read BMP. GIF, PNG and WebP input can be animated. Format
