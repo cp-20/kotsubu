@@ -7,6 +7,13 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    ["a WebP frame is cleared even when it was to stay", "webp-animation.c", "webp_next", "if (a->gone)\n\t\tclear_place(a);", "if (!a->gone)\n\t\tclear_place(a);", "clear the preceding rectangle exactly on disposal"],
+    ["a WebP frame mixes with the background after replacing it", "webp-animation.c", "webp_next", "f.blend && !alone only_proof", "(f.blend || alone) only_proof", calls("draw_webp")],
+    ["a lossy WebP frame with alpha hides earlier colors", "webp-animation.c", "webp_next", "!f.picture.lossless && !f.picture.translucent", "!f.picture.lossless", calls("draw_webp")],
+    ["one full row can hide the rest of the WebP canvas", "webp-animation.c", "webp_next", "const int full = r.w == a->w && r.h == a->h;", "const int full = r.w == a->w;", "the next decision remembers the frame just drawn"],
+    ["a WebP rectangle disappears without its disposal flag", "webp-animation.c", "webp_next", "(a->gone && (a->webp.alone ||", "((a->webp.alone ||", calls("draw_webp")],
+    ["a frame keeps the only flag of the preceding WebP frame", "webp-animation.c", "webp_next", "a->webp.alone = alone;", "a->webp.alone = !alone;", "the next decision remembers the frame just drawn"],
+    ["a WebP animation remembers the rectangle it had before", "webp-animation.c", "webp_next", "a->last = r;", "a->last = last;", "the next decision remembers the frame just drawn"],
     ["APNG seconds have only a tenth of the right number of ticks", "apng.c", "read_frame", "f->ticks = (2000LL * TICKS * time + parts)", "f->ticks = (200LL * TICKS * time + parts)", gives],
     ["a zero APNG denominator means one second", "apng.c", "read_frame", "const int parts = unit ? unit : 100;", "const int parts = unit ? unit : 1;", "the fcTL delay, blend and disposal reach the frame"],
     ["the APNG blend reads the disposal field", "apng.c", "read_frame", "f->blend = p[25];", "f->blend = p[24];", "the fcTL delay, blend and disposal reach the frame"],
@@ -53,6 +60,19 @@ export default [
 
 /** For lean.mjs: is the program itself wrong? */
 export const programs = [
+    ["the WebP reader skips the first blend one frame too late", "proofs/memory/webp-alone.h", "Spec.WebpAlone", "(!(index) ||", "((index) == 1 ||"],
+    ["a previous WebP frame hides everything without being cleared", "proofs/memory/webp-alone.h", "Spec.WebpAlone", "((gone) && ((alone) || (covered)))", "((alone) || (covered))"],
+    ["a WebP frame that spans the canvas always hides it", "proofs/memory/webp-alone.h", "Spec.WebpAlone", "((full) && (!(blend) || (opaque)))", "(full)"],
+    ["a full WebP frame must both replace and be opaque", "proofs/memory/webp-alone.h", "Spec.WebpAlone", "(!(blend) || (opaque))", "(!(blend) && (opaque))"],
+    ["a WebP frame must blend when it is the only one", "proofs/memory/webp-alone.h", "Spec.WebpAlone", "((blend) && !(only))", "((blend) && (only))"],
+    ["a WebP frame uses one row of the wrong picture", "proofs/Spec/WebpAlone.lean", "Spec.WebpAlone", "f.pixels.at (x - f.step.place.x) (y - f.step.place.y)", "f.pixels.at (x - f.step.place.x) (y + 1 - f.step.place.y)"],
+    ["the WebP background is cleared inside every old rectangle", "proofs/Spec/WebpAlone.lean", "Spec.WebpAlone", "t.gone && t.last.has x y", "t.last.has x y"],
+    ["a WebP row drops the last column from a replacement", "proofs/Spec/WebpAlone.lean", "Spec.WebpAlone", "if f.step.place.has x y then paint", "if f.step.place.has (x + 1) y then paint"],
+    ["the WebP reader discards the outside of a frame", "proofs/Spec/WebpAlone.lean", "Spec.WebpAlone", "if f.gone && f.step.place.has x y then default", "if f.gone && !(f.step.place.has x y) then default"],
+    ["two WebP frames in succession are both first", "proofs/Spec/WebpAlone.lean", "Spec.WebpAlone", "⟨t.index + 1, f.gone,", "⟨t.index, f.gone,"],
+    ["a WebP frame inherits disposal from its predecessor", "proofs/Spec/WebpAlone.lean", "Spec.WebpAlone", "⟨t.index + 1, f.gone,", "⟨t.index + 1, t.gone,"],
+    ["the WebP reader displays a frame only after disposing of it", "proofs/Spec/WebpAlone.lean", "Spec.WebpAlone", "shown :: run w h x y fs", "away x y f shown :: run w h x y fs"],
+    ["a picture without an alpha plane uses 254 instead of full opacity", "proofs/Spec/WebpAlone.lean", "Spec.WebpAlone", "(pixels.at x y).a = 255 := by", "(pixels.at x y).a = 254 := by"],
     ["the reciprocal uses only binary32 precision", "proofs/Spec/AnimationDouble.lean", "Spec.AnimationDouble", "4503599627370496 ≤ k", "8388608 ≤ k"],
     ["the two normal roundings can never go below the exact quotient", "proofs/Spec/AnimationDouble.lean", "Spec.AnimationDouble", "num - 1 / 2 < result * d", "num ≤ result * d"],
     ["the unsigned conversion rounds a half instead of truncating", "proofs/Spec/AnimationDouble.lean", "Spec.AnimationDouble", "result.floor.toNat = (n + h) / d", "result.floor.toNat = (n + h + 1) / d"],

@@ -59,6 +59,8 @@ const programs = [
     { source: "proofs/memory/jpeg-waves.h", knows: "KNOWS_WAVES", uses: ["jpeg_says_level", "jpeg_says_place"], target: "JpegWavesFollowed.lean", space: "Kotsubu.Spec.Jpeg.WavesFollowed", what: "jpeg-waves.h", functions: /^jpeg_says_(level|place)$/ },
     { source: "proofs/memory/jpeg-walk.h", knows: "KNOWS_WALK", uses: ["jpeg_says_first", "jpeg_says_next", "jpeg_says_row_end", "jpeg_says_restart"], target: "JpegWalkFollowed.lean", space: "Kotsubu.Spec.Jpeg.WalkFollowed", what: "jpeg-walk.h", memberArrays: true, functions: /^jpeg_says_(first|next|row_end|restart)$/ },
     { source: "proofs/memory/jpeg-tables.h", uses: "all", target: "JpegTablesFollowed.lean", space: "Kotsubu.Spec.Jpeg.TablesFollowed", what: "jpeg-tables.h", functions: /^jpeg_says_(file|tables?|frame|component|again|segment_codes|codes|typical|typical_byte|same_codes)$/ },
+    { source: "proofs/memory/webp-alone.h", knows: "WEBP_ALONE_CHECK", uses: "all", target: "WebpAloneFollowed.lean",
+        space: "Kotsubu.Spec.Webp.AloneFollowed", what: "webp-alone.h", functions: /^webp_alone_/ },
     { source: "webp-file.c", target: "WebpFollowed.lean", space: "Kotsubu.Spec.Webp.Followed", what: "webp-walk.h", functions: /^webp_says_/ },
     { source: "proofs/memory/webp-written.h", knows: "KNOWS_WRITTEN", uses: ["webp_writes_canvas", "webp_writes_profile", "webp_writes_plays", "webp_writes_frame"], target: "WebpWrittenFollowed.lean", space: "Kotsubu.Spec.Webp.WrittenFollowed", what: "webp-written.h", functions: /^webp_writes_/ },
     { source: "proofs/memory/webp-cost.h", knows: "WEBP_COUNT_SIZES", uses: "all", target: "WebpCostFollowed.lean", space: "Kotsubu.Spec.Webp.CostFollowed", what: "webp-cost.h", functions: /^webp_cost_/ },

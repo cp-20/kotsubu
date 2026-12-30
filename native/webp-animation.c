@@ -8,6 +8,9 @@
 #include "over.h"
 #include "planned.h"
 #include "webp-reader.h"
+#ifdef CBMC
+#include "proofs/memory/webp-alone.h"
+#endif
 
 /* In promises: the canvas, and a rectangle on it */
 #define CANVAS(a) ANIMATION_CANVAS(a)
@@ -92,10 +95,11 @@ PROMISE(
 
 /* Draw a frame. The result is 0, 413 or 422. */
 static int
-draw_webp(Animation *a, const WebpFrame *f, int blend)
+draw_webp(Animation *a, const WebpFrame *f, int blend only_proof(, int requested))
 PROMISE(
 	needs(ANIMATION(a) && !a->is_png && object(f, sizeof(*f)) && PICTURE(f->picture, a->size))
 	needs(a->marks || a->rgba || !blend)
+	needs(blend == requested)
 	needs(ON_CANVAS(a, f->place) && f->picture.w == f->place.w && f->picture.h == f->place.h)
 	writes(a->webp.again, heap, ANIMATION_DRAWN(a))
 )
@@ -135,6 +139,10 @@ PROMISE(
 		clear_pixels(a, last.y + y, last.x, last.w);
 }
 
+#ifdef CBMC
+#define clear_place(a) (clear_place(a), cleared = 1)
+#endif
+
 int
 webp_next(Animation *a, int *duration)
 {
@@ -142,6 +150,12 @@ webp_next(Animation *a, int *duration)
 	if (a->index >= a->frames || webp_frame(&a->webp.file, a->data, &f))
 		return 422;
 	*duration = f.duration;
+	/* Follow the decision independently, starting with the rectangle and
+	 * flags that webp_frame() returned, before anything can be cleared. */
+	only_proof(int cleared = 0;)
+	only_proof(const int only = WEBP_ONLY(a->index, a->gone, a->webp.alone,
+		a->last.w == a->w && a->last.h == a->h, f.place.w == a->w && f.place.h == a->h,
+		f.blend, !(f.picture.lossless || f.picture.translucent));)
 	const Rect r = f.place, last = a->last;
 	const int full = r.w == a->w && r.h == a->h;
 	if (a->marks)
@@ -151,16 +165,20 @@ webp_next(Animation *a, int *duration)
 	/* Such a frame replaces the canvas, or is the only one on it. */
 	const int alone = a->index == 0 || (full && ((!f.picture.lossless && !f.picture.translucent) || !f.blend)) ||
 		(a->gone && (a->webp.alone || (last.w == a->w && last.h == a->h)));
-	const int status = draw_webp(a, &f, f.blend && !alone);
+	only_proof(__CPROVER_assert(cleared == !!a->gone, "clear the preceding rectangle exactly on disposal");)
+	const int status = draw_webp(a, &f, f.blend && !alone only_proof(, WEBP_MIX(f.blend, only)));
 	a->index++;
 	a->last = r;
 	a->gone = f.gone;
 	a->webp.alone = alone;
 	a->webp.lossy = !f.picture.lossless;
+	only_proof(__CPROVER_assert(a->webp.alone == only && SAME_PLACE(a->last, f.place), "the next decision remembers the frame just drawn");)
 	return status;
 }
 
 #ifdef CBMC
+#undef clear_place
+
 /* count_frame() for the frame that comes next in this file */
 static void
 count_webp(FrameSum *s, Rect r, int gone, const FrameSum *counted, int images, const WebpFile *f, const WebpFrame *frame)
