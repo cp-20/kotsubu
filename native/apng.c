@@ -152,6 +152,9 @@ PROMISE(
 	needs(SOURCE(a))
 	writes(a->png.at, a->png.walk)
 	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size && returned <= a->size && APNG_WALKED(a))
+	gives(STAYS_ENDED(a))
+	gives(!returned || before(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frame == before(a->png.walk.frame) &&
+		a->png.walk.frames == before(a->png.walk.frames)))
 )
 {
 	size_t size = 0;
@@ -159,6 +162,9 @@ PROMISE(
 	LOOP(
 		writes(size, a->png.at, a->png.walk)
 		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size && size <= a->png.at && APNG_WALKED(a))
+		keeps(!entered(a->png.walk.ended) || a->png.walk.ended)
+		keeps(entered(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frame == entered(a->png.walk.frame) &&
+			a->png.walk.frames == entered(a->png.walk.frames)))
 		lessens(a->size - a->png.at)
 	)
 	{
@@ -505,9 +511,18 @@ typedef struct {
 	Rect rect;
 	int gone, blend;
 	int64_t ticks;               /* the time */
+	only_proof(unsigned numerator; int unit;)
 } Frame;
 
-/* Find the control chunk of the next frame. */
+/* The control chunk stays available until the corresponding image has
+ * been drawn. The order is numerator, denominator, disposal, blend. */
+#define FCTL_BYTE(a, k) ((a)->data[(a)->png.walk.frame + (k)])
+#define FCTL_DELAY(a, k) (256u * FCTL_BYTE(a, k) + FCTL_BYTE(a, (k) + 1))
+#define FCTL_FIELDS(a, f) ((a)->png.walk.frame <= (a)->size && (a)->size - (a)->png.walk.frame >= 34 && \
+	(f)->numerator == FCTL_DELAY(a, 28) && (f)->unit == (FCTL_DELAY(a, 30) ? FCTL_DELAY(a, 30) : 100) && \
+	(f)->gone == FCTL_BYTE(a, 32) && (f)->blend == FCTL_BYTE(a, 33))
+
+/* Find the control chunk of the next frame. Proof: z3; separate */
 static int
 read_frame(Animation *a, Frame *f)
 PROMISE(
@@ -518,6 +533,9 @@ PROMISE(
 	gives(STAYS_ENDED(a))
 	gives(!returned || before(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frames == before(a->png.walk.frames) + 1))
 	gives(!returned || (FITS(a, f->rect) && f->rect.w >= 1 && f->rect.h >= 1 && f->ticks >= 0 && f->ticks < 1ll << 51))
+	gives(!returned || a->png.walk.ended || FCTL_FIELDS(a, f))
+	gives(!returned || (f->numerator <= 65535 && f->unit >= 1 && f->unit <= 65535 &&
+		f->ticks == (2000LL * TICKS * f->numerator + f->unit) / (2 * f->unit)))
 )
 {
 	Chunk c = { 0 };
@@ -548,14 +566,22 @@ PROMISE(
 	/* The unit is a part of a second. */
 	const int parts = unit ? unit : 100;
 	f->ticks = (2000LL * TICKS * time + parts) / (2 * parts);
+	only_proof(
+		f->numerator = time;
+		f->unit = parts;
+		__CPROVER_assert(a->png.walk.ended || apng_says_display(p - 8, time, parts, f->blend, f->gone),
+			"the fcTL delay, blend and disposal reach the frame");
+	)
 	only_proof(__CPROVER_assert(SAME_PLACE(f->rect, ((Rect) { x, y, w, h })) && f->gone == p[24], "the frame has the right place and the right end");)
 	return 1;
 }
 
+/* Proof: separate */
 int
 apng_next(Animation *a, int *duration)
 {
 	Frame f;
+	only_proof(const int64_t earlier = a->png.late;)
 	if (a->index >= a->frames || !read_frame(a, &f))
 		return 422;
 	const size_t at = a->png.at, size = data_size(a);
@@ -587,6 +613,12 @@ apng_next(Animation *a, int *duration)
 	const int64_t ms = (a->png.late + TICKS / 2) >> 24;
 	*duration = ms < 0xffffff ? ms : 0xffffff;
 	a->png.late -= ms * TICKS;
+	only_proof(
+		__CPROVER_assert(a->png.walk.ended || FCTL_FIELDS(a, &f), "the delay and display flags still belong to this frame");
+		__CPROVER_assert(ms >= 0 && *duration == (ms > 0xffffff ? 0xffffff : ms) &&
+			a->png.late == earlier + f.ticks - ms * TICKS && a->png.late >= -TICKS / 2 && a->png.late < TICKS / 2,
+			"round elapsed ticks and keep the remainder before limiting this frame");
+	)
 	return status;
 }
 

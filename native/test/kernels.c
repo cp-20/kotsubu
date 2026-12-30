@@ -785,6 +785,38 @@ lossy_mean(const uint8_t *above, const uint8_t *left, int n, int has_above, int 
 	return edge_mean(above, left, n, has_above, has_left);
 }
 
+#elif defined(FRAME_COLOR)
+/* Keep one call for a pixel and one for the scalar part of a row. */
+static __attribute__((noinline)) uint32_t over(uint32_t top, uint32_t below);
+static __attribute__((noinline)) int draw_each(uint32_t *out, const uint32_t *in, int from, int end,
+	int blend, uint16_t *marks, int column);
+#include "../drawn.h"
+
+/* An arbitrary pixel and the one under it. */
+PROVE uint32_t
+frame_color(uint32_t top, uint32_t below)
+{
+	return over(top, below);
+}
+
+PROVE int
+frame_one(uint32_t *out, const uint32_t *in, int from, int blend, uint16_t *marks, int column)
+{
+	return draw_each(out, in, from, from + 1, blend, marks, column);
+}
+
+PROVE int
+frame_row(uint32_t *out, const uint32_t *in, int w, int blend, uint16_t *marks, int column)
+{
+	return draw_marked(out, in, w, blend, marks, column);
+}
+
+PROVE void
+frame_clear(uint32_t *out, int w, uint16_t *marks, int column)
+{
+	clear_marked(out, w, marks, column);
+}
+
 #elif defined(WEBP)
 #include "../webp.c"
 

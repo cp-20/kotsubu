@@ -3953,6 +3953,193 @@ proof("LOSSY", [0, 1].flatMap(photo => range(0, 128, 16).map(first => [first, ph
     }
 });
 
+/** The one double-precision expression used by over.h. Keep the operations
+ * until the unsigned conversion. Spec.AnimationDouble.biased gives the
+ * quotient for any two normal roundings, if d > 0. The caller must also
+ * prove that the integer addition fits in a word. */
+function readMixture(m) {
+    const compute = m.compute;
+    m.quotients = [];
+    m.compute = function(name, rest) {
+        if (name === "f64.const") return { constant: rest[0] };
+        if (name === "f64.convert_i32_u") return { integer: term(this.value(rest[0]), 32) };
+        if (["f64.div", "f64.mul", "f64.add"].includes(name)) {
+            return { op: name, a: this.value(rest[0]), b: this.value(rest[1]) };
+        }
+        if (name !== "i32.trunc_sat_f64_u") return compute.call(this, name, rest);
+        const product = this.value(rest[0]), reciprocal = product.a, plus = product.b;
+        if (product.op !== "f64.mul" || reciprocal.op !== "f64.div" || reciprocal.a.constant !== "1" ||
+            plus.op !== "f64.add" || plus.a.op !== "f64.add" || plus.a.b.constant !== "0.5")
+            throw new Error("the expression needs a different rounding proof");
+        const d = reciprocal.b.integer, h = plus.a.a.integer, n = plus.b.integer;
+        if (![d, h, n].every(x => isTerm(x) && x.size === 32)) throw new Error("the inputs should be unsigned words");
+        m.quotients.push({ d, h, n });
+        return UDiv(n.add(h), d);
+    };
+}
+
+const inChannel = (pixel, shift) => LShR(pixel, shift).and(255);
+
+/** The opaque case never forms a reciprocal. Spec.AnimationDouble.on_opaque
+ * proves the two shifts give the rounded quotient of each channel. */
+function overOpaque(top, below) {
+    const a = LShR(top, 24), b = LShR(below, 24), open = word(255).sub(a);
+    let out = word(0xff000000);
+    for (const shift of [0, 8, 16]) {
+        const x = inChannel(top, shift), y = inChannel(below, shift);
+        const biased = x.mul(a).add(y.mul(open)).add(128);
+        out = out.or(LShR(biased.add(LShR(biased, 8)), 8).shl(shift));
+    }
+    return If(a.eq(0), below, If(b.eq(0), top, out));
+}
+
+proof("FRAME_COLOR", [[]], function* frame_color(execute) {
+    const prepare = m => {
+        readMixture(m);
+        return [m.top = m.unknown("top", 32), m.below = m.unknown("below", 32)];
+    };
+    for (const m of execute(prepare)) {
+        const a = LShR(m.top, 24), b = LShR(m.below, 24);
+        const both = And(a.ne(0), b.ne(0), b.ne(255));
+        yield [both, BoolVal(m.quotients.length !== 0)];
+        if (!m.quotients.length) {
+            yield [m.returned, overOpaque(m.top, m.below)];
+            continue;
+        }
+        // Follow the evaluated arguments, in operand order. Check the
+        // identities before division, and the assembly of all three
+        // quotients after it. One check of n+h is needed per conversion.
+        const open = a.xor(255), rest = b.mul(open), upper = a.mul(255), sum = rest.add(upper);
+        yield [open, word(255).sub(a)];
+        let out = UDiv(m.quotients[0].d.add(127), 255).shl(24);
+        if (m.quotients.length !== 3) throw new Error("three colors need a quotient");
+        for (const [i, shift] of [0, 16, 8].entries()) {
+            const { d, h, n } = m.quotients[i];
+            yield d.ne(0);
+            yield UGE(n.add(h), n);
+            yield [d, sum];
+            yield [h, LShR(sum, 1)];
+            yield [n, rest.mul(inChannel(m.below, shift)).add(upper.mul(inChannel(m.top, shift)))];
+            out = out.or(UDiv(n.add(h), d).shl(shift));
+        }
+        yield [m.returned, out];
+    }
+});
+
+
+/* draw_each uses one pixel at a time. frame_one proves a pass with an
+ * arbitrary result from over, and checks both arguments of that call.
+ * For a group, the result can still be arbitrary on translucent pixels.
+ * On the two endpoints it is fixed by GifPlaces.over_opaque and by
+ * the first return in over.h. Transparent source pixels become zero. */
+const faintPixel = p => And(LShR(p, 24).ne(0), LShR(p, 24).ne(255));
+const sourcePixel = p => If(LShR(p, 24).eq(0), word(0), p);
+const blendedPixel = (p, old, mixed) => If(LShR(p, 24).eq(0), old,
+    If(Or(LShR(p, 24).eq(255), LShR(old, 24).eq(0)), p, mixed));
+
+function rowBefore(m, w, input) {
+    m.previous = samples(m, "base", OUT, w, 32);
+    m.marked = samples(m, "marks", MORE, 4, 16);
+    if (input) {
+        m.front = samples(m, "front", IN, w, 32);
+        m.mixed = many(w, x => m.unknown("over" + x, 32));
+    }
+}
+
+function* rowAfter(m, column, row) {
+    const marks = [...m.marked];
+    for (const [x, p] of row.entries()) {
+        yield [m.read(OUT + 4 * x, 1, 32)[0], p];
+        const i = (column + x) >> 4;
+        marks[i] = marks[i].or(If(p.ne(m.previous[x]), BitVecVal(1 << ((column + x) % 16), 16), 0));
+    }
+    yield* m.read(MORE, marks.length, 16).map((p, i) => [p, marks[i]]);
+}
+
+const alignments = range(0, 16);
+
+proof("FRAME_COLOR", pairs(alignments, [0, 1]).flatMap(([column, blend]) => [[0, blend, column], [17, blend, column]]),
+function* frame_one(execute, from, blend, column) {
+    const prepare = m => {
+        rowBefore(m, from + 1, true);
+        m.calls = [];
+        m.replaced.over = (front, old) => {
+            m.calls.push([term(front, 32), term(old, 32)]);
+            return m.mixed[from];
+        };
+        return [OUT, IN, from, blend, MORE, column];
+    };
+    for (const m of execute(prepare)) {
+        yield BoolVal(m.calls.length === blend);
+        for (const [p, q] of m.calls) {
+            yield [p, m.front[from]];
+            yield [q, m.previous[from]];
+        }
+        const next = blend ? m.mixed[from] : sourcePixel(m.front[from]);
+        yield* rowAfter(m, column, m.previous.with(from, next));
+        yield [m.returned, If(faintPixel(next), word(1), word(0))];
+    }
+});
+
+/* The effect of a scalar interval on the actual arrays at the point of
+ * the call. Each translucent pixel gets its own independent over result. */
+function eachPixel(m, w, blend, column) {
+    return (out, input, start, end, use, marks, x0) => {
+        if (out !== OUT || input !== IN || use !== blend || marks !== MORE || x0 !== column ||
+            !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > w)
+            throw new Error("draw_each needs the row and a subinterval");
+        let faint = word(0);
+        for (let x = start; x < end; x++) {
+            const p = m.read(IN + 4 * x, 1, 32)[0], old = m.read(OUT + 4 * x, 1, 32)[0];
+            m.operands.push([p, m.front[x]], [old, m.previous[x]]);
+            const now = blend ? blendedPixel(p, old, m.mixed[x]) : sourcePixel(p);
+            const place = MORE + 2 * ((x0 + x) >> 4), bit = BitVecVal(1 << ((x0 + x) % 16), 16);
+            const marked = m.read(place, 1, 16)[0].or(If(now.ne(old), bit, 0));
+            m.put(place, split(marked, 2));
+            m.put(OUT + 4 * x, split(now, 4));
+            faint = faint.or(If(faintPixel(now), word(1), word(0)));
+        }
+        return faint;
+    };
+}
+
+proof("FRAME_COLOR", [...pairs([0, 1, 15, 17, 31, 32], [0, 1]).map(([w, blend]) => [w, blend, 13]),
+    ...pairs([0, 1], alignments).map(([blend, column]) => [16, blend, column])],
+function* frame_row(execute, w, blend, column) {
+    const prepare = m => {
+        rowBefore(m, w, true);
+        m.operands = [];
+        m.replaced.draw_each = eachPixel(m, w, blend, column);
+        return [OUT, IN, w, blend, MORE, column];
+    };
+    for (const m of execute(prepare)) {
+        yield* m.operands;
+        const row = m.front.map((p, x) => blend ? blendedPixel(p, m.previous[x], m.mixed[x]) : sourcePixel(p));
+        yield* rowAfter(m, column, row);
+        // A block made entirely of endpoints can carry a translucent
+        // background through without reporting it. As in test/drawn.c,
+        // every *changed* translucent result must contribute. The scalar
+        // path may also report an unchanged one.
+        const counted = row.map((p, x) => {
+            const first = x & ~15;
+            if (!blend || first + 16 > w) return faintPixel(p);
+            return And(faintPixel(p), Or(m.front.slice(first, first + 16).map(faintPixel)));
+        });
+        yield [m.returned, If(Or(counted), word(1), word(0))];
+        yield Implies(Or(row.map((p, x) => And(p.ne(m.previous[x]), faintPixel(p)))), m.returned.eq(1));
+        yield Implies(m.returned.ne(0), Or(row.map(faintPixel)));
+    }
+});
+
+proof("FRAME_COLOR", [...[0, 1, 17, 32].map(w => [w, 13]), ...alignments.map(column => [16, column])],
+function* frame_clear(execute, w, column) {
+    const prepare = m => {
+        rowBefore(m, w, false);
+        return [OUT, w, MORE, column];
+    };
+    for (const m of execute(prepare)) yield* rowAfter(m, column, many(w, () => word(0)));
+});
+
 proof("WEBP", [[1, 1], [5, 3], [8, 1], [10, 1], [16, 2], [25, 1], [35, 1]], function* webp_opaque(execute, w, h) {
     const stride = 4 * w + 8;
     const prepare = m => {

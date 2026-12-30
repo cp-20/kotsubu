@@ -53,6 +53,11 @@ typedef struct {
 	(f)->w >= 1 && (f)->w <= 1 << 24 && (f)->h >= 1 && (f)->h <= 1 << 24 && (f)->frames >= 0 && ((f)->frames || PICTURE((f)->still, (f)->end)) && CHUNKS_WALKED(f))
 /* `next` is where the walk is. */
 #define CHUNKS_WALKED(f) ((f)->walk.end == (f)->end && ((f)->walk.ended || (f)->walk.at == (f)->next))
+/* From the frame found by the walk through delivery to the caller. */
+#define ANMF_AT(f, d) ((d) + (f)->walk.frame)
+#define ANMF_PLAY(f, d, time, gone) ((f)->walk.frame <= (f)->end && (f)->end - (f)->walk.frame >= 24 && \
+	(time) == (int) WEBP_THREE(ANMF_AT(f, d), 20) && (gone) == ANMF_AT(f, d)[23] % 2)
+#define ANMF_BLEND(f, d) (ANMF_AT(f, d)[23] / 2 % 2 == 0)
 /* The next frame is the first one. */
 #define FIRST_FRAME(f) (!(f)->walk.ended && !(f)->walk.frames && (f)->all == (uint32_t) (f)->frames)
 
@@ -74,6 +79,8 @@ PROMISE(
 	gives(f->next <= f->end && CHUNKS_WALKED(f))
 	/* It is the next one of the walk. */
 	gives(returned || before(f->walk.ended) || (!f->walk.ended && f->walk.frames == before(f->walk.frames) + 1))
+	gives(returned || (frame->duration >= 0 && frame->duration <= 0xffffff && frame->gone >= 0 && frame->gone <= 1))
+	gives(returned || f->walk.ended || (ANMF_PLAY(f, data, frame->duration, frame->gone) && frame->blend == ANMF_BLEND(f, data)))
 	gives(returned || (PICTURE(frame->picture, f->end) && frame->place.x >= 0 && frame->place.y >= 0 && \
 		frame->place.w >= 1 && frame->place.w <= f->w - frame->place.x && frame->place.h >= 1 && frame->place.h <= f->h - frame->place.y))
 	gives(returned || (frame->picture.w == frame->place.w && frame->picture.h == frame->place.h))

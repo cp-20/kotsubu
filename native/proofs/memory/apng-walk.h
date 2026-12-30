@@ -68,3 +68,12 @@ apng_says_counts(const uint8_t *chunk, int x, int y, int w, int h, int gone)
 	return w == (int) APNG_FOUR(chunk, 12) && h == (int) APNG_FOUR(chunk, 16) &&
 		x == (int) APNG_FOUR(chunk, 20) && y == (int) APNG_FOUR(chunk, 24) && (gone == 0) == (chunk[32] == 0);
 }
+
+/* The delay fraction and the two independent bytes of an fcTL header.
+ * A denominator of zero means 100 parts per second. */
+static int
+apng_says_display(const uint8_t *chunk, uint32_t time, uint32_t parts, int blend, int gone)
+{
+	const uint32_t unit = 256u * chunk[30] + chunk[31];
+	return time == 256u * chunk[28] + chunk[29] && parts == (unit ? unit : 100) && blend == chunk[33] && gone == chunk[32];
+}

@@ -65,4 +65,8 @@ def webpSaysSize (any : Any) (s : State) (chunk : Nat → Nat) (w : Int) (h : In
 def webpSaysPlace (any : Any) (s : State) (chunk : Nat → Nat) (x : Int) (y : Int) (gone : Int) : Int :=
   ((((x == (Int.bmod ((((2 * (((((chunk 8) + ((256 * (chunk 9)) % 2 ^ 32)) % 2 ^ 32) + ((65536 * (chunk 10)) % 2 ^ 32)) % 2 ^ 32)) % 2 ^ 32) : Nat) : Int) (2 ^ 32))) && (y == (Int.bmod ((((2 * (((((chunk 11) + ((256 * (chunk 12)) % 2 ^ 32)) % 2 ^ 32) + ((65536 * (chunk 13)) % 2 ^ 32)) % 2 ^ 32)) % 2 ^ 32) : Nat) : Int) (2 ^ 32)))) && ((gone == 0) == ((Int.tmod (((chunk 23) : Nat) : Int) 2) == 0))).toNat : Int)
 
+/-- webp_says_display() -/
+def webpSaysDisplay (any : Any) (s : State) (chunk : Nat → Nat) (time : Int) (blend : Int) (gone : Int) : Int :=
+  ((((time == (Int.bmod (((((((chunk 20) + ((256 * (chunk 21)) % 2 ^ 32)) % 2 ^ 32) + ((65536 * (chunk 22)) % 2 ^ 32)) % 2 ^ 32) : Nat) : Int) (2 ^ 32))) && (blend == (((Int.tmod ((((chunk 23) : Nat) : Int).tdiv 2) 2) == 0).toNat : Int))) && (gone == (Int.tmod (((chunk 23) : Nat) : Int) 2))).toNat : Int)
+
 end Kotsubu.Spec.Webp.Followed

@@ -55,4 +55,9 @@ def apngSaysFrames (any : Any) (s : State) (data : Nat → Nat) (chunk : Nat) (f
 def apngSaysCounts (any : Any) (s : State) (chunk : Nat → Nat) (x : Int) (y : Int) (w : Int) (h : Int) (gone : Int) : Int :=
   ((((((w == (Int.bmod ((((((((((16777216 * (chunk 12)) % 2 ^ 32) + ((65536 * (chunk 13)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 14)) % 2 ^ 32)) % 2 ^ 32) + (chunk 15)) % 2 ^ 32) : Nat) : Int) (2 ^ 32))) && (h == (Int.bmod ((((((((((16777216 * (chunk 16)) % 2 ^ 32) + ((65536 * (chunk 17)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 18)) % 2 ^ 32)) % 2 ^ 32) + (chunk 19)) % 2 ^ 32) : Nat) : Int) (2 ^ 32)))) && (x == (Int.bmod ((((((((((16777216 * (chunk 20)) % 2 ^ 32) + ((65536 * (chunk 21)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 22)) % 2 ^ 32)) % 2 ^ 32) + (chunk 23)) % 2 ^ 32) : Nat) : Int) (2 ^ 32)))) && (y == (Int.bmod ((((((((((16777216 * (chunk 24)) % 2 ^ 32) + ((65536 * (chunk 25)) % 2 ^ 32)) % 2 ^ 32) + ((256 * (chunk 26)) % 2 ^ 32)) % 2 ^ 32) + (chunk 27)) % 2 ^ 32) : Nat) : Int) (2 ^ 32)))) && ((gone == 0) == ((((chunk 32) : Nat) : Int) == 0))).toNat : Int)
 
+/-- apng_says_display() -/
+def apngSaysDisplay (any : Any) (s : State) (chunk : Nat → Nat) (time : Nat) (parts : Nat) (blend : Int) (gone : Int) : Int :=
+  let unit : Nat := ((((256 * (chunk 30)) % 2 ^ 32) + (chunk 31)) % 2 ^ 32)
+  (((((time == ((((256 * (chunk 28)) % 2 ^ 32) + (chunk 29)) % 2 ^ 32)) && (parts == ((if (unit != 0) then unit else 100) : Nat))) && (blend == (((chunk 33) : Nat) : Int))) && (gone == (((chunk 32) : Nat) : Int))).toNat : Int)
+
 end Kotsubu.Spec.Png.FramesFollowed

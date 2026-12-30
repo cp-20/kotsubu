@@ -214,6 +214,8 @@ webp_frame(WebpFile *f, const uint8_t *data, WebpFrame *frame)
 	only_proof(const WebpFrame said = *frame;)
 	only_proof(__CPROVER_assert(f->walk.ended || (f->walk.frame == c.data.at - 8 && webp_says_place(d - 8, said.place.x, said.place.y, said.gone)),
 		"the frame begins at the right place");)
+	only_proof(__CPROVER_assert(webp_says_display(d - 8, said.duration, said.blend, said.gone),
+		"the ANMF delay and both display flags reach the frame");)
 	uint32_t at = c.data.at + 16;
 	const uint32_t end = c.data.at + c.data.size;
 	only_proof(WebpWalk walk;)

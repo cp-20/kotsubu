@@ -91,3 +91,10 @@ webp_says_place(const uint8_t *chunk, int x, int y, int gone)
 {
 	return x == (int) (2 * WEBP_THREE(chunk, 8)) && y == (int) (2 * WEBP_THREE(chunk, 11)) && (gone == 0) == (chunk[23] % 2 == 0);
 }
+
+/* The duration and the two independent flags of an ANMF header. */
+static int
+webp_says_display(const uint8_t *chunk, int time, int blend, int gone)
+{
+	return time == (int) WEBP_THREE(chunk, 20) && blend == (chunk[23] / 2 % 2 == 0) && gone == chunk[23] % 2;
+}

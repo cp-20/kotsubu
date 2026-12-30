@@ -119,12 +119,17 @@ PROMISE(
 	needs(a->marks || a->rgba || a->index == 0)
 	writes(a->index, a->last, a->gone, a->webp, *duration, heap, ANIMATION_DRAWN(a))
 	gives(ANIMATION_STATE(a))
+	gives(returned || (a->index == before(a->index) + 1 && *duration >= 0 && *duration <= 0xffffff))
+	gives(returned || before(a->webp.file.walk.ended) || (!a->webp.file.walk.ended && ANMF_PLAY(&a->webp.file, a->data, *duration, a->gone)))
 );
 int apng_next(Animation *a, int *duration)
 PROMISE(
 	needs(ANIMATION(a) && a->is_png && object(duration, sizeof(int)))
 	writes(a->index, a->last, a->gone, a->png.at, a->png.walk, a->png.late, *duration, heap, ANIMATION_DRAWN(a); IF_ANY(a->below))
 	gives(ANIMATION_STATE(a))
+	gives(returned || (a->index == before(a->index) + 1 && *duration >= 0 && *duration <= 0xffffff))
+	gives(returned || before(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frames == before(a->png.walk.frames) + 1 &&
+		a->png.walk.frame <= a->size && a->size - a->png.walk.frame >= 34 && a->gone == a->data[a->png.walk.frame + 32]))
 );
 /* Add all frames to a sum, as far as the file has headers for them. The proofs show that each frame counts once, with the
  * place and the end that the file says. The rest is proven in Lean, see proofs/Spec/WebpCounted.lean and ApngCounted.lean. */
