@@ -47,18 +47,37 @@ const rare = new Set(["draw", "filter", "ink", "marker", "picture", "sheet", "st
 
 /**
  * V8 unrolls loops and inlines functions by itself, and we write SIMD instructions by hand. If LLVM does all of that, too, the
- * modules are a fifth larger. For most functions that saves no time that anybody could measure. So only these ones, which take
- * longer otherwise, are optimized for speed alone, and those with a WIDE_LOOP. Functions whose names come from a macro also stay as
- * they are.
+ * modules are a tenth larger, and conversions save less than 1 % of their instructions. So only these functions are optimized for
+ * speed alone, and those with a WIDE_LOOP. Most of them take 0.1 % of the time or more on average, or 5 % for some kind of picture.
+ * Functions whose names come from a macro also stay as they are.
+ *
+ * Measure in workerd, with bench/instructions.mjs. It checks each access to the memory, so a call or a loop that LLVM left as it
+ * was costs more there than in Node.js.
  */
-const fast = new Set(words(`add_length add_route add_rows_chunk areas_weight choose_lengths clear_rows code_bits code_chroma code_large code_split
-    code_strip compare_modes compare_pixels copy_around copy_changed count_branches cover_line cover_shape distance_code
-    draw_colors draw_marked empty_queue fill_means find_repeated finish_clear finish_opaque first_changes import_colors
-    import_planes import_rows inverse_row lanes_full large_edges large_errors make_lossless make_room make_straight
-    make_table make_token_codes paint parts_alike place_bits planes_update put_smoothed put_tokens read_few read_scan_data
-    reduce_far_columns repeats_compare row_indices row_work sequential_row set_costs sharpen slots_to_row sort_colors
-    sort_symbols sum_rows sum_tints take_webp try_colors wide_steps write_colors write_lengths write_partition
-    write_values`));
+const fast = new Set(words(`add_any_columns add_chunk add_length add_letters add_line add_lines add_one_row add_picture add_route add_rows_chunk
+    add_some_rows add_symbol adler_of areas_weight best_filter cheapest_way choose_lengths choose_steps clear_rows code_bits
+    code_chroma code_large code_lengths code_partitions code_split code_strip compare_modes compare_pixels compare_rows
+    convert_row copy_around copy_changed copy_clear copy_indices copy_opaque copy_repeats copy_words costs_for count_branches
+    count_bytes count_fresh count_items count_means count_tokens cover_line cover_outline cover_shape curve_range cuts_groups
+    distance_code draw_colors draw_edge draw_marked draw_row empty_queue encode_still end_block expand few_steps fill_changes
+    fill_costs fill_means fill_rows filter_gradient find_codes find_colors find_groups find_indices find_matches find_name
+    find_options find_part find_repeated find_seen_groups find_some_copies find_squares find_tints fine_row finish_clear
+    finish_opaque finish_row first_changes first_groups gif_read gif_row guessed_code import_colors import_large import_plain
+    import_planes import_rows inverse_1 inverse_2 inverse_row join_indices join_marks join_parts kernel_values lane_event
+    lanes_clear lanes_fetch lanes_full lanes_next large_blocks large_edges large_errors last_join less_green_all level_tables
+    look_at lossy_add lossy_open lzw_batches lzw_codes_alone make_header make_lengths make_levels make_lossless make_room
+    make_samples make_straight make_table make_token_codes make_twos mark_update mask_write narrow_steps new_writer
+    next_group next_total open_drawing order_codes output_room output_space pack_if_opaque pack_opaque packed_clear_strip
+    packed_strip paint palette_count part_of_row parts_alike place_bits place_row plane_rows planes_update prepare_frame
+    put_on_white put_row put_smoothed put_tokens read_few read_first_tokens read_indices read_items read_modes read_number
+    read_png read_quickly read_scan_data read_tokens reduce_far_columns repeats repeats_compare resize_rows row_indices
+    row_levels row_work rows_below scan_row second_forward second_transform sequential_row set_costs sharp_rows sharpen
+    shrink_update simplify_colors size_of skip_codes skip_table slots_to_row sort_colors sort_symbols sort_uses still_frame
+    sum_clear sum_opaque sum_rows sum_tints sum_words survey_rows take_name take_webp transform_large trimmed try_colors
+    uneven_edges uneven_seen unseen_marks unseen_row use_code vp8_more vp8l_rows walk_curve webp_next weigh_samples
+    wide_clear_strip wide_steps wide_strip write_block write_byte_code write_colors write_drawing write_index_head
+    write_indices write_item_codes write_items write_lengths write_pairs write_partition write_probabilities write_token_code
+    write_values write_words`));
 const mode = ["-O3", "-flto", "-DNDEBUG", "-DWIDE_LOOPS", "-fno-vectorize", "-fno-slp-vectorize", "-msimd128", "-mrelaxed-simd", "-Werror=macro-redefined"];
 // The data and the stack take 1.1 MB of the memory. Pictures up to about 320 x 240 need less than the rest, so it doesn't have to grow for them.
 const STACK = 512 << 10, MEMORY = 49 << 16, LIMIT = 64 << 20;
@@ -159,8 +178,8 @@ function swap(text, from, to) {
     return text.replace(from, () => to);
 }
 function share(name, text) {
-    // Tests give the common module less memory.
-    text = text.replace(/(\(import "\w+" "memory" \(memory \S+) \d+/, (_, begin) => begin + " 1");
+    // workerd checks each access, and twice if the address could be behind the smallest memory. So say how large it really is.
+    assert.equal(Number(text.match(/\(import "\w+" "memory" \(memory \S+ (\d+)/)[1]) << 16, MEMORY);
     const pointer = text.match(/\(export "__stack_pointer" \(global (\S+)\)\)/)[1];
     text = swap(text, text.split("\n").find(line => line.startsWith(` (global ${pointer} `)) + "\n", "");
     text = text.replace("\n (import ", () => `\n (import "env" "__stack_pointer" (global ${pointer} (mut i32)))\n (import `);

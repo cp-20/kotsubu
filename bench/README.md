@@ -39,6 +39,19 @@ Several computers can share the work: give each one another `--part=1/4`, and
 the folders with their files to [versus-join.mjs](versus-join.mjs). Computers
 with another CPU than the others shouldn't measure times.
 
+### Did a build get slower?
+
+```sh
+node bench/fetch.mjs --smoke
+node bench/instructions.mjs --smoke before=/path/to/published/dist now=dist
+```
+
+This counts the instructions that workerd takes for the same conversions. The
+numbers only change by about 0.1 % between runs, and other work on the computer
+doesn't disturb them, so half a minute is enough. The change of the time is
+usually about half as large. This needs `perf`, and a computer that lets it count
+instructions. Most virtual machines don't.
+
 ### How large a Worker is
 
 ```sh

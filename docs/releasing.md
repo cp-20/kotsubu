@@ -6,7 +6,9 @@
    The workflow that publishes runs all tests again. The proofs don't have to pass:
    check that [the page about them](correctness.md#which-code-the-proofs-are-about)
    names the version that they are about, and the functions that changed since.
-   For codec changes, collect a new benchmark and review any regressions.
+   For codec changes, and also for other options of the compiler, compare the new build with the
+   published package [in workerd](../bench/README.md#did-a-build-get-slower). Node.js alone doesn't
+   show if Workers get slower. Then collect a new benchmark and review any regressions.
    Check both entry points, the release report, third-party notices and the
    HEIC source archives.
 3. Run `npm pack --dry-run` and inspect the allowlisted files. Review the

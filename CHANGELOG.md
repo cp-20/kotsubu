@@ -7,10 +7,10 @@ reads or writes, and a Worker only contains those that you import. These are the
 
 | Import | Formats | 0.5.0 | Now |
 | --- | --- | ---: | ---: |
-| `kotsubu/custom` | Your choice, here JPEG and PNG to WebP | | 254 KB |
-| `kotsubu/webp` | JPEG, PNG, GIF and WebP to WebP | | 313 KB |
-| `kotsubu/avif` | JPEG, PNG and WebP to AVIF | | 239 KB |
-| `kotsubu/lite` | All but AVIF and HEIC | 571 KB | 517 KB |
+| `kotsubu/custom` | Your choice, here JPEG and PNG to WebP | | 270 KB |
+| `kotsubu/webp` | JPEG, PNG, GIF and WebP to WebP | | 331 KB |
+| `kotsubu/avif` | JPEG, PNG and WebP to AVIF | | 248 KB |
+| `kotsubu/lite` | All but AVIF and HEIC | 571 KB | 543 KB |
 
 ```js
 import { createKotsubu } from "kotsubu/custom";
