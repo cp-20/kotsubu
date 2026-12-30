@@ -357,6 +357,23 @@ test("a fact is about what its pointers lead to", () => {
     assert.deepEqual(about("__CPROVER_uninterpreted_x(a, b)"), ["a", "b"]);
 });
 
+test("splitting what a loop writes keeps the place of the assertion that follows", () => {
+    const source = new Source(`# 22 "rows.h"
+void join(int active)
+# 35 "spans.h"
+{
+    int i, n;
+    for (;;) __CPROVER_assigns(active: i,
+                                 n) {
+        __CPROVER_assert(i < n, "the next span is still here");
+    }
+}
+`);
+    const text = source.slice("join(1)");
+    assert.match(text, /# 38 "spans\.h"\n *\{\n *__CPROVER_assert/);
+    assert.doesNotMatch(text, /# \d+ ""/);
+});
+
 test("everything that a loop writes gets a condition of its own", () => {
     assert.equal(apart('# 7 "x.c"\nfor (;;) __CPROVER_assigns(i, j; x ? y : z:\n# 7 "x.c"\n a[f(1, 2)],\n b; x: c; d) i++;').replace(/ +/g, ""),
         '#7"x.c"\nfor(;;)__CPROVER_assigns(i;j;x?y:z:a[f(1,2)];x?y:z:b;x:c;d)\n#8"x.c"\ni++;');

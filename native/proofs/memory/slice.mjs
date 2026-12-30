@@ -14,9 +14,8 @@ const isName = word => /^[A-Za-z_]/.test(word) && !keywords.has(word), isType = 
 const opens = word => word === "(" || word === "[" || word === "{", closes = word => word === ")" || word === "]" || word === "}";
 
 /** The words of a preprocessed file, with their places in it. Each one also has the file and the line that it came from. */
-function* words(text) {
+function* words(text, { line = 1, file = "" } = {}) {
     const token = /(\n)|[^\S\n]+|^# (\d+) "((?:\\.|[^"\\])*)".*|(^#.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_]\w*|\.?\d(?:[eEpP][+-]|[\w.])*|[^\s])/gm;
-    let line = 1, file = "";
     for (const m of text.matchAll(token)) {
         if (m[1]) line++;
         // The next line has this number.
@@ -202,7 +201,7 @@ function* parts(text) {
         else if (closes(word)) depth--;
         if (depth || word !== ";" && !(word === "}" && body >= 0)) continue;
         const end = next.at + word.length;
-        if (item.length > 1) yield { start: item[0].at, head: body < 0 ? end : item[body].at, end, line: item[0].line, file: item[0].file, names: declared(body < 0 ? item : item.slice(0, body)) };
+        if (item.length > 1) yield { start: item[0].at, head: item[body]?.at ?? end, brace: item[body], end, line: item[0].line, file: item[0].file, names: declared(body < 0 ? item : item.slice(0, body)) };
         [item, body, value] = [[], -1, false];
     }
     if (item.length) throw new Error(`the file ends inside of ${item.slice(0, 8).map(w => w.word).join(" ")}`);
@@ -223,9 +222,9 @@ function joined(list) {
 }
 
 /** The clauses of promises and loops in this text: the word that each one begins with, its place, and the words in its brackets */
-function* clauses(text) {
+function* clauses(text, start) {
     let first = null, inside = 0;
-    for (const next of words(text)) {
+    for (const next of words(text, start)) {
         const { word, at } = next;
         if (first) {
             if (closes(word) && !--inside) {
@@ -278,9 +277,9 @@ export function separated(text) {
 export const withoutResults = (text, name) => replaced(text, (word, clause) => word === "__CPROVER_ensures" && clause.includes(name) ? "" : clause);
 
 /** This text with something else for each clause */
-function replaced(text, change) {
+function replaced(text, change, origin) {
     let out = "", from = 0;
-    for (const { word, start, end, ...more } of clauses(text)) {
+    for (const { word, start, end, ...more } of clauses(text, origin)) {
         out += text.slice(from, start) + change(word, text.slice(start, end), more);
         from = end;
     }
@@ -289,12 +288,12 @@ function replaced(text, change) {
 
 /** This text with a condition of its own for everything that a loop writes: "x: a; x: b" for "x: a, b". CBMC makes a list with an element for each condition,
  *  and then it adds each target. What has no room isn't in the list, so the proof would fail. */
-export function apart(text) {
+export function apart(text, origin) {
     return replaced(text, (word, clause, { last }) => {
         const list = word === "__CPROVER_assigns" ? conditional(clause) : [];
         if (list.every(({ condition }) => !condition)) return clause;
         return `${word}(${list.map(({ condition, target }) => condition ? `${plain(condition)}: ${plain(target)}` : plain(target)).join("; ")})\n# ${last.line} "${last.file}"\n`;
-    });
+    }, origin);
 }
 
 /** What a function writes according to such a clause, without the conditions: __CPROVER_assigns(condition: a, b; c) */
@@ -358,8 +357,9 @@ export class Source {
      *  original file, for messages, and `change` gets its text with the names in it. */
     slice(code, promises = new Set(), { body = ";", change = text => text } = {}) {
         return [...this.#needed(mentioned(code), promises)].sort(([a], [b]) => a - b).map(([i, last]) => {
-            const { start, head, end, line, file, names } = this.#parts[i];
-            return change(`# ${line} "${file}"\n${this.#text.slice(start, Math.min(head, last))}${apart(this.#text.slice(head, last))}${last < end ? body : ""}\n`, names);
+            // A loop can precede the first line directive inside a function. Its place then comes from the opening brace.
+            const { start, head, brace, end, line, file, names } = this.#parts[i];
+            return change(`# ${line} "${file}"\n${this.#text.slice(start, Math.min(head, last))}${apart(this.#text.slice(head, last), brace)}${last < end ? body : ""}\n`, names);
         }).join("");
     }
 
