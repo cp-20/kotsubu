@@ -27,6 +27,7 @@ export default [
     ["a rejected JPEG correction changes the block anyway", "jpeg-writer.c", "jpeg_pushed", "return square_stays(x, kept, wanted, d);", "return !square_stays(x, kept, wanted, d);", wrong, "jpeg_pushed"],
     ["the divided mean is taken from a wave", "test/kernels.c", "jpeg_divided", "wasm_v128_store16_lane(mean, x[0], 0);", "wasm_v128_store16_lane(mean, x[0], 1);", wrong, "jpeg_divided"],
     ["a nonuniform square stores its first detail as its mean", "jpeg-writer.c", "jpeg_written", "wasm_v128_store16_lane(means, x[0], 0);", "wasm_v128_store16_lane(means, x[0], 1);", wrong, "jpeg_written"],
+    ["the last group of JPEG levels keeps its old sign and low bits", "jpeg-writer.c", "jpeg_exact", "mark_large(levels, exact, from);", "if (from != 48) mark_large(levels, exact, from);", wrong, "jpeg_exact('marked')"],
     ["the exact levels repeat the first column", "jpeg-writer.c", "jpeg_exact", "wasm_v128_store(exact + SIDE * j, x[j]);", "wasm_v128_store(exact + SIDE * j, x[0]);", wrong, "jpeg_exact"],
     ["the second scalar pixel is skipped after a changed column", "drawn.h", "frame_one", "for (int x = from; x < end; x++)", "for (int x = from; x < end; x += 2)", wrong, "frame_one(1, 0, 14, 2)"],
     ["only the first scalar pixel of a clear marks its column", "drawn.h", "frame_clear", "for (; x < w; x++)", "for (; x < w; x += 2)", wrong, "frame_clear(18, 13)"],

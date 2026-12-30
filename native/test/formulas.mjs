@@ -1728,19 +1728,33 @@ proof("MAKE_JPEG", [[]], function* jpeg_written(execute) {
     }
 });
 
-proof("MAKE_JPEG", [[]], function* jpeg_exact(execute) {
+proof("MAKE_JPEG", [[], ["marked"]], function* jpeg_exact(execute, marked) {
+    // The four calls to mark_large see both empty and nonempty masks.
+    // For the latter, include both ends and signs at the threshold.
+    const group = [124, ...many(14, k => k % 2 ? 123 : -123), -124];
+    const bytes = many(64, k => byte(marked ? group[k % 16] : 0));
     const stride = 24, prepare = m => {
         m.samples = jpegSquare(m, stride);
         m.division = anyDivision(m, ABOVE);
-        // Which of them get another byte is what jpeg_large is about.
-        m.write(MORE, many(64, () => 0));
+        m.write(MORE, bytes);
         return [IN, stride, ABOVE, MORE, OUT, LAST];
     };
     for (const m of execute(prepare)) {
         const strengths = m.read(LAST, 64, 16), exact = m.read(OUT, 64, 16);
         yield* strengthsAreNear(strengths, m.samples);
         const { levels } = jpegWritten({ strengths: strengths.map(signed), ...m.division });
-        for (const [k, [u, v]] of ZIGZAG.entries()) yield [exact[8 * u + v], lowest(levels[k], 16)];
+        const after = m.read(MORE, 64);
+        for (const [k, [u, v]] of ZIGZAG.entries()) {
+            const x = exact[8 * u + v];
+            yield [x, lowest(levels[k], 16)];
+            if (marked && (k % 16 === 0 || k % 16 === 15)) {
+                // Follow the signed load too. The byte can then be checked
+                // for any level, independently of the transform that made it.
+                const level = extended(x, 32, true), amount = magnitude(level).and(3).or(124);
+                yield [level, levels[k]];
+                yield [after[k], low8(If(level.lt(0), amount.neg(), amount))];
+            } else yield [after[k], bytes[k]];
+        }
     }
 });
 
