@@ -83,6 +83,8 @@ const programs = [
     { source: "proofs/memory/jpeg-band.h", knows: "KNOWS_BAND", uses: "all", target: "JpegBandFollowed.lean", space: "Kotsubu.Spec.Jpeg.BandFollowed", what: "jpeg-band.h", functions: /^jpeg_band_(skip|left|wave)$/ },
     { source: "tiff-fax.c", knows: "FAX_WORDS_READ", uses: ["fax_word", "fax_run", "fax_entry", "fax_prefix", "fax_action"],
         target: "FaxFollowed.lean", space: "Kotsubu.Spec.Fax.Followed", what: "fax-words.h", functions: /^fax_(word|run|entry|prefix|action)$/ },
+    { source: "profile.c", knows: "PROFILE_TAGS", uses: ["profile_samples", "profile_tag", "profile_primary", "profile_curve", "profile_place", "profile_sum"],
+        target: "ProfileFollowed.lean", space: "Kotsubu.Spec.Profile.Followed", what: "profile-tags.h", functions: /^profile_(samples|tag|primary|curve|place|sum)$/ },
     { source: "bmp.c", target: "BmpFollowed.lean", space: "Kotsubu.Spec.Bmp.Followed", what: "bitmap.h", functions: /^bitmap_says_/ },
 ];
 

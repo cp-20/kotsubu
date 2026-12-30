@@ -25,6 +25,10 @@ enum { TAGS = sizeof(tags) / sizeof(*tags) };
 
 /* Red, green and blue of sRGB as X, Y and Z for the white D50, in 65536ths, as in the profile of IEC 61966-2.1 */
 static const int primaries[3][3] = { { 28578, 14581, 912 }, { 25241, 46981, 6362 }, { 9376, 3972, 46799 } };
+#ifdef CBMC
+#include "proofs/memory/profile-tags.h"
+#endif
+
 /* The amounts of red, green and blue in X, Y and Z */
 static const double amounts[3][3] = {
 	{ 3.13411215332385, -1.61739245955187, -0.49063340456472 },
