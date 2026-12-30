@@ -11,12 +11,26 @@ function readFrames(v, reader, p, av) {
     return frame.status ? frame : convert(v, frame.data, "rgba", p, reader);
 }
 
+// A still picture with our own decoder, which also makes it smaller
+function readStill(v, av, data, length, p) {
+    const at = av._read_still(data, length, p.width, p.height, p.ways ?? 0) >>> 2;
+    try {
+        const [status, , , , originalWidth, originalHeight, width, height, pixels] = av.HEAPU32.subarray(at, at + 9);
+        return status ? { status } : { ...convert(v, av.HEAPU8.subarray(pixels, pixels + width * height * 4), "rgba", p, { width, height }), originalWidth, originalHeight };
+    } finally {
+        av._read_free();
+    }
+}
+
 export function readAvif(v, av, bytes, p) {
     const ptr = av._malloc(24 + bytes.length);
     if (!ptr) return { status: 413 };
     let handle;
     try {
         av.HEAPU8.set(bytes, ptr + 24);
+        const still = readStill(v, av, ptr + 24, bytes.length, p);
+        // The libraries read animations and pictures in layers.
+        if (still.status !== 415) return still;
         handle = av._av_open(ptr + 24, bytes.length, ptr);
         const i = ptr >>> 2;
         const [width, height, frames, loops, pixels] = av.HEAPU32.subarray(i, i + 5);

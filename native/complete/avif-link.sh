@@ -17,15 +17,17 @@ patch -s -f -F 0 "$tmp/read.c" < "$here/complete/avif-alpha.patch"
 patch -s -f -F 0 "$tmp/read.c" < "$here/complete/avif-track.patch"
 # Our own encoder has to be fast. The libraries are small instead. Without -flto here, only our files get relaxed SIMD
 # instructions. In the libraries, their results would depend on the CPU.
-for file in av1/encoder avif-writer output complete/avif-still; do
-    emcc -O3 -DNDEBUG -msimd128 -mrelaxed-simd -Werror=macro-redefined -c "$here/$file.c" -o "$tmp/$(basename "$file").o"
+ours=()
+for file in av1/{coefficients,decoder,encoder,headers,modes,motion,noise,transforms} areas avif-{colors,file,reader,writer} lanczos marks output resize shrink strips complete/avif-{read,still}; do
+    ours+=("$tmp/our-$(basename "$file").o")
+    emcc -O3 -DNDEBUG -msimd128 -mrelaxed-simd -Werror=macro-redefined -c "$here/$file.c" -o "${ours[-1]}"
 done
 for file in "$here"/{memory,grow,complete/{outside,avif}}.c "$tmp"/{codec_aom,read}.c; do
     emcc -Oz -DNDEBUG -flto -msimd128 -I"$prefix/include" -I"$root/avif/include" \
         -DAVIF_CODEC_AOM=1 -DAVIF_CODEC_AOM_DECODE=1 -DAVIF_CODEC_AOM_ENCODE=1 -c "$file" -o "$tmp/$(basename "$file" .c).o"
 done
 emcc -O3 -DNDEBUG -flto -msimd128 -L"$prefix/lib" \
-    "$tmp"/{encoder,avif-writer,output,avif-still,memory,grow,outside,avif,codec_aom,read}.o -lavif -laom --no-entry \
+    "${ours[@]}" "$tmp"/{memory,grow,outside,avif,codec_aom,read}.o -lavif -laom --no-entry \
     -Wl,--wrap=emscripten_resize_heap \
     -sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=30 -sSTANDALONE_WASM -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=8388608 \
     -sMAXIMUM_MEMORY=67108864 -sSTACK_SIZE=2097152 -sABORTING_MALLOC=0 \

@@ -17,14 +17,14 @@ This page tells what you can expect from it, and what that is based on.
   longer than a Worker allows.
 - **The proofs are about version 0.5.0.** All of them passed for its code. [Code that changes
   later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
-- **AVIF and HEIC** are different, because there are only [tests](#avif-files-that-we-write). Our own code writes still AVIF files,
-  and has no proof. Libraries of other projects read both formats and write animated AVIF files. The code between
-  them and JavaScript has [proofs](#memory-safety) for AVIF, but only about memory.
+- **AVIF and HEIC** are different, because there are only [tests](#avif-files). Our own code reads and writes still AVIF files,
+  and has no proof. Libraries of other projects read HEIC files and animated AVIF files, and write the latter. The code between
+  the ones for AVIF and JavaScript has [proofs](#memory-safety), but only about memory.
 
 | Question | Proven for 0.5.0 | Only tested |
 | --- | --- | --- |
 | [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 838 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
-| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our writer and the libraries for AVIF, the one for HEIC, and that no earlier picture shows up |
+| [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code and the libraries for AVIF, the one for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
 | [Are our files right?](#files-that-we-write) | In PNG and lossless WebP files, most codes are put together without changing each other | Everything about AVIF files, the structure of JPEG, PNG and WebP files, and whether results show their source |
@@ -228,7 +228,7 @@ These things are not covered:
   [The details](proofs.md#memory-safety) say what is proven about such a list, and which tests look at the rest.
   All other functions of these two parts have a proof. The run of all proofs fails if one has none
   and isn't in [this list](../native/proofs/memory/unproven.txt).
-- **[Our writer for AVIF](../native/avif-writer.c).** It works in the module for AVIF, and has [only tests](#avif-files-that-we-write).
+- **Our [reader](../native/avif-reader.c) and [writer](../native/avif-writer.c) for AVIF.** They work in the module for AVIF, and have [only tests](#avif-files).
 - **The libraries for AVIF and HEIC,** and [our code](../native/complete/heic.cpp) around the one for HEIC. They work in modules of their own, and can't write
   into the memory of the common one. The proofs of our code for AVIF take as given that libavif does
   what [a model](../native/proofs/memory/avif-model.h) says.
@@ -394,11 +394,17 @@ rules](../native/proofs/Spec/Strict.lean). For example, the data of a lossless W
 picture has to end in the byte with its last pixel. Another test compares results with
 their sources, by [the rules above](#a-correct-result).
 
-### AVIF files that we write
+### AVIF files
 
-[Our writer](../native/avif-writer.c) makes still pictures. Nothing about it is proven, not even that it stays in its memory.
-Its module has a memory of its own, so a mistake there can't change data of the common one. These tests run for each
-change, with sanitizers:
+[Our reader](../native/avif-reader.c) and [our writer](../native/avif-writer.c) are for still pictures. Nothing about them is
+proven, not even that they stay in their memory. Their module has a memory of its own, so a mistake there can't change data of
+the common one. These tests run for each change, with sanitizers:
+
+- Frames with random settings and random data go through [the decoder](../native/test/av1-decoder.c), and through libaom. Each
+  sample has to be the same, for 8, 10 and 12 bits, all kinds of filters and film grain. Only frames with impossible numbers
+  can be different, because decoders may do anything then. Then both get damaged data.
+- [Files that libavif writes](../native/test/avif-reader.c) have to look the same as in libavif: with tiles, transparency,
+  turns, any size and any meaning of the colors. A level can be off by one. Then the files get damaged.
 
 - Random pictures of up to 20,000 pixels and with every quality go through [the encoder](../native/test/av1-encoder.c). libaom has to
   decode each file, and get exactly the pixels that the encoder expected. Some have settings
@@ -408,7 +414,11 @@ change, with sanitizers:
 - [Results of whole conversions](../native/test/readers/heif.mjs) have to look right in FFmpeg and libvips.
 - The tables come from the text of the AV1 specification, and [a script](../native/av1/encoder-tables.mjs) compares them.
 
-A library writes animated files, and there are only tests for it.
+A picture that gets at most half as wide and high is decoded without the filters that smooth it. In 15 photos with a very low to
+usual quality, that changed the result by 0.4 points of SSIMULACRA2 or less.
+
+Libraries read and write animated files. They also read a few rare kinds of still ones, such as pictures in layers, or with
+transparency in another size. There are only tests for them.
 
 ## Random tests
 
@@ -440,7 +450,9 @@ specification.
 **What they can't show:** that there are no more mistakes. We also planted mistakes to see what
 the tests notice. In one try, a minute of searching for each found 397 of 544. Most of the others need
 damaged files, very large ones, or show only in the memory. AVIF, HEIC and very large files were
-tested much less.
+tested much less. [Our reader for AVIF](#avif-files) is newer than these searches. It had its own
+ones: 60 hours of CPU time with about 10 million random and damaged frames and 2 million files, each
+compared with libaom or libavif. They found seven mistakes, which we repaired.
 
 To search yourself, run `node test/properties/run.mjs --seconds 1800 --seed 7`. [This
 page](../test/properties/README.md) describes all of these tests.

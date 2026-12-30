@@ -94,7 +94,7 @@ export default {
 
 どちらもアニメーションのGIF、PNG、WebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 
-Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.5MiB、`kotsubu` が約4.0MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
+Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.5MiB、`kotsubu` が約4.5MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
 
@@ -103,7 +103,7 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 - 規格どおりのファイルは、その変換で[保証している上限](docs/api.md#resource-bounds) (英語) までなら変換できることを目指しています。たとえばJPEGの写真なら、約5,000万画素からサムネイルを作れます。変換できないものがあれば、[お知らせください](https://github.com/cp-20/kotsubu/issues)。
 - 壊れたファイルは、エラーになるか、正しくない絵になることがあります。その場合も、KotsubuのCのコードがメモリの範囲の外を読み書きしないように作っています。
 
-これを、ランダムに作ったファイルと壊れたファイル、合わせて数百万個で試しています。Cのコードの大部分には、2つ目の点と、変換に必要なメモリ、ファイルを読む処理の多くの部分について、計算機で検査した証明もあります。この証明は、このバージョンについてすべて通っています。変換全体の証明はありません。AVIFを書く処理と、AVIFやHEICを読むライブラリにも、証明はありません。何を証明し、何をテストだけで確かめたかは、[こちら](docs/correctness.md) (英語) にあります。
+これを、ランダムに作ったファイルと壊れたファイル、合わせて数百万個で試しています。Cのコードの大部分には、2つ目の点と、変換に必要なメモリ、ファイルを読む処理の多くの部分について、計算機で検査した証明もあります。この証明は、このバージョンについてすべて通っています。変換全体の証明はありません。AVIFの処理と、AVIFやHEICのためのライブラリにも、証明はありません。何を証明し、何をテストだけで確かめたかは、[こちら](docs/correctness.md) (英語) にあります。
 
 ## 性能
 
@@ -120,7 +120,7 @@ Node.js 22.19以降のESM、またはWranglerでバンドルするモジュー�
 
 Kotsubu 0.4.1とwasm-image-optimization 2.0.15を、公開画像1,649枚で比べました。変換後は360×360ピクセル以内、Q80のWebPで、画質の点はSSIMULACRA2です。ふつうの画像にかかるCPU時間は、360×360ピクセル以内で6.2ms (wasm-image-optimizationは72ms)、1000×1000ピクセル以内で11ms (同311ms) です。
 
-AVIFの読み込みはまだ遅いです。画素数の多い写真や長いアニメーションにも、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで70%、wasm-image-optimizationでは7%です。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
+AVIFの写真、画素数の多い写真、長いアニメーションには、無料枠より長い時間がかかります。Workers Freeが1リクエストに許す10msに収まるのは、見積もりで70%、wasm-image-optimizationでは7%です。どんな画像が収まるかと、残りを無料枠のDurable Objectで変換する方法は、[こちら](docs/limits.md) (英語) にまとめています。
 
 [サーバーでは、sharpやFFmpegの6.1倍の速さ](https://cp-20.github.io/kotsubu/compare.html)です。このページには、ほかのランタイムでの時間と、sharpやFFmpegの方が良い場合も載せています。
 

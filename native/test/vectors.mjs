@@ -361,9 +361,9 @@ ${table(['Kind', 'Functions', 'What a mistake would do'], [
 The checks fail when a new function is in none of these groups.
 
 This is about the module of the npm package. The one of the Go package has [other
-instructions](../native/simd.h) in place of relaxed SIMD, which nothing on this page covers. The [encoder for
-AVIF](../native/av1/encoder.h) isn't on it either: a [test](../native/test/av1-encoder.c) compares its pixels with those
-that libaom decodes, and nothing about it is proven.
+instructions](../native/simd.h) in place of relaxed SIMD, which nothing on this page covers. The code for
+AVIF isn't on it either: tests compare the pixels of [the encoder](../native/test/av1-encoder.c) and [the
+decoder](../native/test/av1-decoder.c) with those of libaom, and nothing about them is proven.
 
 ## Proven for all samples
 

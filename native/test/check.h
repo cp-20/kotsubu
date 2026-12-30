@@ -26,6 +26,13 @@ smaller(int a, int b)
 	return a < b ? a : b;
 }
 
+/* Sizes in damaged headers can be huge. malloc() then has to return NULL, as usual. */
+const char *
+__asan_default_options(void)
+{
+	return "allocator_may_return_null=1";
+}
+
 static long failures;
 
 /* Count a failure, and print the first ones. */

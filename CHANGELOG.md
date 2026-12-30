@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+**Reading AVIF is about seven times as fast.** Kotsubu now reads still AVIF files with a decoder of its own, and not with a
+library. Your code can stay as it is.
+
+| Conversion | 0.5.0 | Now |
+| --- | ---: | ---: |
+| AVIF photo with 0.8 megapixels to WebP, 360 pixels | 93 ms | 14 ms |
+| The same, 1000 pixels | 101 ms | 20 ms |
+
+These are means for public pictures, on an AMD EPYC 9V74. A Worker needs about twice as long.
+
+- **Larger sources:** A still AVIF file can have 12,000,000 pixels instead of 4,194,304.
+- **Less memory:** Reading a photo with 0.8 megapixels takes 11 MiB of WebAssembly memory instead of 25.
+- When a picture gets at most half as wide and high, the last filters of the AV1 format are left out. Nobody sees that, but
+  strongly compressed files take half as long.
+- Animations, and the rare pictures with layers or with transparency in another size, still need a library. They are as slow as
+  before.
+- An app with `kotsubu` gets about 0.5 MiB larger.
+- Nothing about this decoder is proven. [This is how we test it](docs/correctness.md#avif-files).
+
 ## 0.5.0
 
 **Writing AVIF is about ten times as fast.** Kotsubu now writes still AVIF files with an encoder of its own, and not with a
@@ -20,7 +41,7 @@ These are means for public pictures, on an AMD EPYC 9V74. A Worker needs about t
 - **Transparency** is now lossy as well below Q100, with the same quality as the colors.
 - **`colors`** now has an effect on still AVIF files. `"auto"` stores one color for 2 × 2 pixels if a JPEG photo becomes a file
   below Q75, and the color of each pixel for everything else.
-- Nothing about this encoder is proven. [This is how we test it](docs/correctness.md#avif-files-that-we-write).
+- Nothing about this encoder is proven. [This is how we test it](docs/correctness.md#avif-files).
 - Reading AVIF files and writing AVIF animations are as slow as before.
 
 The Go package 0.5.0 makes the same files as 0.4.1. It can't write AVIF.

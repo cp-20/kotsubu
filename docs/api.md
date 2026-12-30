@@ -415,7 +415,9 @@ assume for that.
 | APNG | 2,097,152 | 2,097,152 |
 | TIFF | 2,097,152 | 16,777,216 |
 | BMP | 4,194,304 | 4,194,304 |
-| AVIF and HEIC | 1,000,000 (measured) | 4,194,304 |
+| AVIF | 4,194,304 (measured) | 12,000,000 |
+| Animated AVIF | 1,000,000 (measured) | 4,194,304 |
+| HEIC | 1,000,000 (measured) | 4,194,304 |
 | SVG | No guarantee | A result of 2,097,152 |
 
 For AVIF and HEIC, the first number comes from measurements and not from a proof. An APNG

@@ -8,8 +8,8 @@ import { chance, many, movie, ownChance, parts, pixels, pngFile } from "./source
 import { alpha, colors, cropped, depth, fromAvif, fromStream, grid, heif, mirrored, orientTracks, rotated, size } from "./writers/heif.mjs";
 
 const seed = Number(process.env.SEED ?? 1), random = chance(60 + seed), { one, often, between } = random;
-// libavif calculates with floating-point numbers.
-const inexact = 0.5001;
+// Our reader for AVIF files has factors with 13 bits.
+const inexact = 0.55;
 const libheif = async files => (await bySharp(files, { animated: false })).map(found => found && { ...found, pixels: found.screens[0] });
 
 /* ---- Files around pictures from libaom and x265 ---- */
@@ -249,6 +249,18 @@ async function results(count) {
     console.log(`${count} AVIF results, ${moving.length} of them animations`);
 }
 
+// As many pixels as a source can have: twelve times the same tile, whose squares of 100 × 100 pixels have one color each
+async function largest() {
+    const squares = random.noise(3 * 100), side = 1000, info = { raw: { width: 10, height: 10, channels: 3 } };
+    const tile = fromAvif(Buffer.from((await convert(await sharp(squares, info).resize(side, side, { kernel: "nearest" }).png().toBuffer(), { format: "avif", quality: 100 })).data));
+    const tiles = many(12, () => ({ type: "av01", data: tile.data, properties: [size(side, side), tile.decoder], hidden: true }));
+    const file = heif([{ type: "grid", data: grid(3, 4, 4 * side, 3 * side), properties: [size(4 * side, 3 * side), colors(1, 13, 0, true)], uses: { dimg: tiles.map((_, i) => i + 2) } }, ...tiles], "avif");
+    const { originalWidth } = await metadata(file), { data } = await convert(file, { format: "png", width: 40 }), found = await sharp(data).removeAlpha().raw().toBuffer();
+    const most = Math.max(...many(3 * 40 * 30, i => Math.abs(found[i] - squares[3 * (10 * (Math.floor(i / 120) % 10) + Math.floor(i / 3) % 10) + i % 3])));
+    check(originalWidth === 4 * side && most <= 1, `the largest AVIF file is wrong by ${most}`, file);
+}
+
+await largest();
 await compare("AVIF files with resized alpha", await each([8, 10, 12], bits => scaledAlpha(ownChance(seed, bits), bits)), { libheif });
 await compare("rotated 4:2:2 pictures", await each([8, 10, 12], bits => oddWidth(ownChance(seed, bits), bits)));
 for (const [codec, count] of [["av01", 120], ["hvc1", 120]]) {

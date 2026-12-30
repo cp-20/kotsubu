@@ -35,18 +35,18 @@ reads rotations and reflections from the display matrix of a track.
 The [tables of the VP8
 format](../native/vp8/tables.h) are copied from libwebp by [a
 script](../native/vp8/tables.mjs), and the [table of the colors in SGI
-LogLuv](../native/tiff-log.c) data comes from libtiff 4.7.2. The [tables of the AV1
-format](../native/av1/encoder-tables.h) come from the text of its specification, by [another
-script](../native/av1/encoder-tables.mjs). [Another
+LogLuv](../native/tiff-log.c) data comes from libtiff 4.7.2. The tables of the AV1
+format, for [writing](../native/av1/encoder-tables.h) and [reading](../native/av1/tables.h), come from the text of its
+specification. [A script](../native/av1/encoder-tables.mjs) copies the first ones. [Another
 patch](../native/complete/heic.patch) corrects colors in libheif and libde265, and
 keeps their filters. Pinned
 archives and SHA-256 checks make the starting sources identifiable.
 
 The readers for WebP, GIF, PNG, JPEG, TIFF and BMP files, the SVG renderer, the
-resizers and the writers for WebP, JPEG, PNG and still AVIF files are new code under
+resizers, the writers for WebP, JPEG and PNG, and the code for still AVIF files are new and under
 Kotsubu's license. [Tests](../native/test/references.sh) compare
 them with libjpeg-turbo, libwebp, libpng, zlib-ng and libtiff, which aren't in any module. libavif and libaom
-still read AVIF files and write animated ones.
+still read and write animated AVIF files, and read a few rare kinds of still ones.
 
 ## HEIC
 
