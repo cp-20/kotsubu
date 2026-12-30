@@ -1123,7 +1123,7 @@ PROMISE(
 		img.frame = (uint8_t *) g.pixels;
 		g.pixels = NULL;
 		img.took = time_for_drawing(g.work, g.rows, (Sides) { g.width, g.height });
-		if (automatic && EFFORT_IN(ways) != EFFORT_SMALL && must_hurry('<', len, (Sides) { g.width, g.height }, 0, 0))
+		if (automatic && EFFORT_IN(ways) != EFFORT_SMALL && drawing_must_hurry(g.work, g.rows, (Sides) { g.width, g.height }))
 			img.target = WEBP_OUT;
 		status = configuration(&config, quality, ways, img.lossless);
 		if (!status)

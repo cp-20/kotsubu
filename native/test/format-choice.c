@@ -119,6 +119,8 @@ main(int argc, char **argv)
 		/* More bytes and more pixels take longer, and nobody knows the time of a GIF file. */
 		const Took t = time_for_file(types[kind], bytes, s, s), more = time_for_file(types[kind], bytes + 100000, s, s), pixels = time_for_file(0, 0, s, s);
 		CHECK(t.ms > 0 && t.each > 0 && more.ms > t.ms && pixels.ms > 0 && pixels.ms < t.ms && !time_for_file('G', bytes, s, s).ms);
+		/* A drawing that takes long is late in any case, and a small one is in time. */
+		CHECK(!drawing_must_hurry(40000000, h, s) && !drawing_must_hurry(bytes, 10, (Sides) { 300, 300 }) && drawing_must_hurry(1000000, 300, (Sides) { 800, 800 }));
 		const Took drawn = time_for_drawing(bytes, h, s);
 		CHECK(drawn.ms > 0 && time_for_drawing(bytes + 1000000, h, s).ms > drawn.ms && time_for_drawing(bytes, h + 1000, s).ms > drawn.ms);
 	}

@@ -75,7 +75,7 @@ pictures if `time_for_file` or `time_for_drawing` in [format-choice.c](../native
 `draw_root` count rows of SVG files. The
 code that chooses the quality, [look.c](../native/look.c) and [avif-look.c](../native/avif-look.c), is new and only has [tests](../native/test/look.c).
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
-new and has only tests: `first_look`, `must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
+new and has only tests: `first_look`, `must_hurry`, `drawing_must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
 `avif_pays_until` and the functions around them.
 In [vp8/encoder.c](../native/vp8/encoder.c), macroblocks can have finer or coarser steps: `needs_flat`, `worth_of`, `kind_of`,
 `use_steps`, `set_steps`, `set_prices`, `finer_step`, `coarser_step`, `smoothing_for`, `share_of_zeros`, `leave_out_steps`, `prepare_varied`, `strip_at`,

@@ -21,6 +21,9 @@ int is_tiny(int type, int w, int h);
  * so many bytes, and this size. The result fits into the bounds, where 0 is none. */
 int must_hurry(int type, size_t length, Sides source, int bound_w, int bound_h);
 
+/* The same for an SVG file, from what drawing has counted, see svg.h */
+int drawing_must_hurry(uint64_t work, uint64_t rows, Sides result);
+
 /* About how many ms a conversion to a WebP file without losses takes on an EPYC 9V74: for a result with one color, and more for
  * each pixel that equals neither the left one nor the one above. A careful search for copies takes longer, see vp8l-any.c.
  * `type` is 0 for pixels without a file. If nobody knows, both numbers are 0. */

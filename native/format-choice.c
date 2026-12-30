@@ -69,7 +69,6 @@ static const Prices prices[] = {
 	{ 0xff, { 0.9f, 0.38f, 0.12f, 15 }, { 0.9f, 0.39f, 0.1f, 27 } },
 	{ 0x89, { 1.2f, 0.84f, 0.5f, 7.5f }, { 1.1f, 0.79f, 0.59f, 17.8f } },
 	{ 'R', { 1.6f, 5.3f, 0.5f, 6.7f }, { 1.8f, 4.7f, 1.1f, 20 } },
-	{ '<', { 1.3f, 0, 0, 4 }, { 1.2f, 0, 0, 13 } },
 };
 /* 10 ms on Cloudflare are 5 here. If a WebP file won't be ready in time either, nothing helps, so the smaller file is better. The
  * estimates are rough, so WebP has to have some time left. Then 16 of 23 pictures that become WebP for this reason need it. With 5
@@ -99,6 +98,15 @@ must_hurry(int type, size_t length, Sides s, int bound_w, int bound_h)
 			return milliseconds(&prices[i].avif, length, w * h, w * h * scale * scale) > ENOUGH_TIME &&
 				milliseconds(&prices[i].webp, length, w * h, w * h * scale * scale) <= SURE_TIME;
 	return 0;
+}
+
+int
+drawing_must_hurry(uint64_t work, uint64_t rows, Sides result)
+{
+	/* The pixels alone don't tell how long drawing took. Fitted to 118 SVG files with 700 to 1600 pixels: for others, this is on
+	 * the wrong side of SURE_TIME for 38 of 412 results, and with only the pixels it was for 179. */
+	const float pixels = (float) result.w * result.h, webp = 0.8f + (0.14f * work + 300 * rows + 1.7f * pixels) / 1e6f;
+	return webp + 9 * pixels / 1e6f > ENOUGH_TIME && webp <= SURE_TIME;
 }
 
 Took
