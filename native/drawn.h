@@ -150,13 +150,36 @@ clear_marks(Animation *a, Rect r)
 	}
 }
 
-/* Make w pixels of this row transparent. */
+/* Make w pixels of this row transparent. The canvas has marks. */
 static inline void
 clear_pixels(Animation *a, int y, int x, int w)
 {
-	uint32_t *const row = a->canvas + line_start(y, a->h, a->w) + x;
-	if (a->marks)
-		clear_marked(row, w, marks_of(a, y), x);
-	else
-		memset(row, 0, 4 * w);
+	clear_marked(a->canvas + line_start(y, a->h, a->w) + x, w, marks_of(a, y), x);
+}
+
+/* The same for a canvas on which red comes first. In the frame, that's blue. */
+static int
+draw_turned(uint32_t *out, const uint32_t *in, int w, int blend, uint16_t *marks, int column)
+{
+	enum { PART = 256 };
+	uint32_t turned[PART];
+	int faint = 0;
+	for (int x = 0; x < w; x += PART)
+	LOOP(lessens(w - x))
+	{
+		const int n = w - x < PART ? w - x : PART;
+		WIDE_LOOP
+		for (int i = 0; i < n; i++)
+		LOOP(lessens(n - i))
+			turned[i] = (in[x + i] & 0xff00ff00) | (in[x + i] >> 16 & 255) | (in[x + i] & 255) << 16;
+		faint |= draw_marked(out + x, turned, n, blend, marks, column + x);
+	}
+	return faint;
+}
+
+/* draw_marked() for a canvas with red or blue first */
+static int
+draw_changes(int rgba, uint32_t *out, const uint32_t *in, int w, int blend, uint16_t *marks, int column)
+{
+	return rgba ? draw_turned(out, in, w, blend, marks, column) : draw_marked(out, in, w, blend, marks, column);
 }

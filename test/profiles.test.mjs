@@ -4,7 +4,7 @@ import { test } from "node:test";
 import sharp from "sharp";
 import { convert } from "kotsubu";
 import { colors as numbers, depth, fromStream, heif, profile as kept, rotated, size } from "../native/test/readers/writers/heif.mjs";
-import { animated, chunk, flat, hevc, png } from "./inputs.mjs";
+import { animated, apngOf, chunk, flat, hevc, png } from "./inputs.mjs";
 import { others, profileIn, profileWith, same, withProfile } from "./properties/profiles.mjs";
 
 const formats = ["webp", "png", "jpeg", "baseline-jpeg"];
@@ -62,7 +62,8 @@ test("a profile from another program", async () => {
 });
 
 test("a profile stays, or a shorter one says the same", async () => {
-    const shorter = [];
+    const shorter = [], frame = color => ({ x: 0, y: 0, w: 4, h: 2, rows: Buffer.from(Array(2).fill([0, ...Array(4).fill(color).flat()]).flat()), delay: 1, unit: 20, gone: 0, blend: 0 });
+    const film = apngOf(4, 2, { type: 2, frames: [frame([200, 30, 40]), frame([20, 130, 40])] });
     for (const [name, how] of Object.entries(others)) {
         const profile = profileWith(how), files = await Promise.all(formats.map(format => result(withProfile(png(), profile), { format }))), found = profileIn(files[0]);
         for (const file of files) assert(profileIn(file).equals(found), name);
@@ -74,6 +75,9 @@ test("a profile stays, or a shorter one says the same", async () => {
         // Without losses, FFmpeg only knows red, green and blue by the numbers of sRGB, so the profile has to be there.
         const exact = meaningOf(await result(withProfile(png(), profile), { format: "avif", quality: 100 }));
         assert(exact.profile.equals(found) && exact.numbers.join() === "1,13", name);
+        // The same for an animation
+        const moving = withProfile(film, profile);
+        for (const [quality, still] of [[80, meaning], [100, exact]]) assert.deepEqual(meaningOf(await result(moving, { format: "avif", quality })), still, name);
     }
     // The other profiles here are already short, or have a tag that nobody knows.
     assert.deepEqual(shorter, ["Rec. 2020", "sRGB with a red that is 2 % brighter", "a screen of a Mac"]);

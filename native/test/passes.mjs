@@ -31,7 +31,7 @@ import { extraSamples, farCoefficients, fullTable, groupsOfCodes, manyDecisions,
 const NEVER = new Map([
     ["vp8l.c vp8l_colors copy", "The encoder clears its table after 2^24 pictures. A conversion has at most 1,000 frames."],
     ["jpeg-lanes.h lane_spans 1", "A lane has to join another one behind a restart marker. The C test for JPEG makes this happen with shorter lists."],
-    ["webp-animation.c draw_row copy", "Only the first frame of an animated WebP file inside of an SVG file. SVG files don't come here. test/svg.test.mjs converts one."],
+    ["webp-animation.c draw_rows copy", "Only the first frame of an animated WebP file inside of an SVG file. SVG files don't come here. test/svg.test.mjs converts one."],
     ["jpeg-repack.c choose_scans", "The scans are chosen with about 4,096 blocks or a single row, whose symbols always fit into the memory for all of them. This is only to be safe."],
     ["marks.c find_squares copy 3", "A lossy animation has no marks if there is no memory for a copy of its last picture. The C test for hidden squares does without them."],
 ]);

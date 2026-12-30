@@ -483,20 +483,9 @@ PROMISE(
 	return acceptable_frames(frames, sum.pixels, sum.results);
 }
 
-/* The frames are those of an animation, or whole pictures that sequence_add() gets. */
+/* Everything but the movie. The frames are those of an animation, or whole pictures that sequence_add() gets. */
 static int
-sequence_open(Sequence *s, const Settings *config, const Animation *from, int w, int h, int frames, unsigned loops, int orientation)
-PROMISE(
-	needs(object(s, sizeof(Sequence)) && object(config, sizeof(Settings)))
-	needs(from == NULL || (ANIMATION(from) && ANIMATION_NEW(from) && from->w == w && from->h == h))
-	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->shrink == NULL && s->index == 0)
-	writes(s->w, s->h, s->loops, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
-	gives(returned || (s->w == w && s->h == h && s->img.frames == frames))
-	gives(!returned || ANY_FILTER(s->img.filter))
-	gives(!returned || ANY_BLOCK(s->img.frame))
-	gives(!returned || missing(s->movie))
-	SEQUENCE(gives, s, !returned)
-)
+sequence_prepare(Sequence *s, const Animation *from, int w, int h, int frames, unsigned loops, int orientation)
 {
 	Image *img = &s->img;
 	if (orientation < 1 || orientation > 8)
@@ -517,6 +506,27 @@ PROMISE(
 	s->w = w;
 	s->h = h;
 	s->loops = loops;
+	return 0;
+}
+
+static int
+sequence_open(Sequence *s, const Settings *config, const Animation *from, int w, int h, int frames, unsigned loops, int orientation)
+PROMISE(
+	needs(object(s, sizeof(Sequence)) && object(config, sizeof(Settings)))
+	needs(from == NULL || (ANIMATION(from) && ANIMATION_NEW(from) && from->w == w && from->h == h))
+	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->shrink == NULL && s->index == 0)
+	writes(s->w, s->h, s->loops, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
+	gives(returned || (s->w == w && s->h == h && s->img.frames == frames))
+	gives(!returned || ANY_FILTER(s->img.filter))
+	gives(!returned || ANY_BLOCK(s->img.frame))
+	gives(!returned || missing(s->movie))
+	SEQUENCE(gives, s, !returned)
+)
+{
+	const int status = sequence_prepare(s, from, w, h, frames, loops, orientation);
+	if (status)
+		return status;
+	const Image *const img = &s->img;
 	s->movie = movie_new(img, config);
 	return s->movie ? 0 : 413;
 }
@@ -534,6 +544,24 @@ PROMISE(
 	for (uint32_t i = start; i < end; i++)
 	LOOP(writes(i, whole(canvas)) keeps(i >= start && i <= end) lessens(end - i))
 		canvas[i] = canvas[i] >> 24 ? canvas[i] : 0;
+}
+
+/* Draw this part of a canvas in the size of the result. If there are marks, only pixels with one have changed, and transparent ones are zero.
+ * Returns where the result is different now. */
+static Rect
+reduce_frame(Sequence *s, uint8_t *canvas, Rect part, const uint16_t *marks)
+{
+	Image *const img = &s->img;
+	exchanged(img->width, img->height);
+	inside(part.y, part.h, s->h, s->w);
+	if (s->shrink)
+		return shrink_update(s->shrink, canvas, NULL, part, marks, img->frame);
+	/* The others remove these colors anyway. */
+	if (img->filter && !img->resized && !marks) {
+		exchanged(s->w, s->h);
+		clear_colors((uint32_t *) canvas, s->w, s->h, part);
+	}
+	return img->filter ? resize_update(img->filter, canvas, part, img->frame) : copy_update(canvas, img->width, part, img->frame);
 }
 
 /* Add the next canvas. Only pixels in this part can have changed, and if there are marks, only those with one.
@@ -568,19 +596,10 @@ PROMISE(
 		now.frame = bgra;
 		return movie_add(s->movie, &now, duration, part, marks, lossy);
 	}
-	if (marks && s->shrink) {
-		const Rect new = shrink_update(s->shrink, bgra, NULL, part, marks, img->frame);
-		return movie_add(s->movie, img, duration, new, movie_compares(s->movie) ? s->shrink->marks : NULL, (Rect) { 0 });
-	}
-	/* The others remove these colors anyway. */
-	if (img->filter && !img->resized && !marks) {
-		exchanged(s->w, s->h);
-		clear_colors((uint32_t *) bgra, s->w, s->h, part);
-	}
-	const Rect changed = img->filter ? resize_update(img->filter, bgra, part, img->frame)
-		: copy_update(bgra, img->width, part, img->frame);
+	const Rect changed = reduce_frame(s, bgra, part, marks);
 	/* Nothing is left of its squares if the pixels get resized or turned. */
-	return movie_add(s->movie, img, duration, changed, NULL, img->filter ? (Rect) { 0 } : lossy);
+	return movie_add(s->movie, img, duration, changed, s->shrink && movie_compares(s->movie) ? s->shrink->marks : NULL,
+		s->shrink || img->filter ? (Rect) { 0 } : lossy);
 }
 
 static int
@@ -630,8 +649,8 @@ static int
 animation_next(Animation *a, int *duration)
 PROMISE(
 	needs(ANIMATION(a) && object(duration, sizeof(int)))
-	/* first_frame starts at zero, add_frames has marks and movie_next draws RGBA. */
-	needs(a->is_png || a->index == 0 || a->marks || a->rgba)
+	/* first_frame starts at zero, and all others have marks. */
+	needs(a->is_png || a->index == 0 || a->marks)
 	writes(*duration, heap, ANIMATION_CHANGES(a))
 	gives(ANIMATION_STATE(a))
 )
@@ -694,6 +713,17 @@ PROMISE(
 	return s->shrink || img->filter ? 0 : 413;
 }
 
+/* Draw the next frame on the canvas. `part` has all pixels that can change. */
+static int
+next_canvas(Animation *a, int *duration, Rect *part)
+{
+	/* The old rectangle can be cleared or restored before the new one is drawn. */
+	const Rect old = a->gone ? a->last : (Rect) { 0 };
+	const int status = animation_next(a, duration);
+	*part = rect_join(old, a->last);
+	return status;
+}
+
 /* Draw frames, and append them to the movie: up to the end, or up to one with pixels that shrink_update() doesn't know. That one is only drawn, and
  * `duration` and `part` are about it. Proof: separate */
 static int
@@ -716,10 +746,7 @@ PROMISE(
 		lessens(status ? 0 : s->img.frames - s->index + 1)
 	)
 	{
-		/* The old rectangle can be cleared or restored before the new one is drawn. */
-		const Rect old = a->gone ? a->last : (Rect) { 0 };
-		status = animation_next(a, duration);
-		*part = rect_join(old, a->last);
+		status = next_canvas(a, duration, part);
 		if (!status && s->shrink && a->faint)
 			return 0;
 		if (!status)
@@ -728,20 +755,25 @@ PROMISE(
 	return status;
 }
 
-/* Draw all frames, and append them to the movie. This has no promise: the filter can be another one afterwards, and only a proof that sees this code
- * knows which one. */
+/* From now on, the animation marks what changes. If the frames get smaller, that is all that they need. */
 static int
-add_animation(Sequence *s, Animation *a)
+prepare_marks(Sequence *s, Animation *a)
 {
-	int status = 0, duration;
-	Rect part;
 	exchanged(a->w, a->h);
 	exchanged(a->h, MARK_WORDS(a->w));
 	a->marks = calloc(planned_each(product(a->h, MARK_WORDS(a->w)) + 1, 2, PLAN_GIF_MARKS(a->w, a->h)));
 	if (!a->marks)
 		return 413;
-	if (s->img.filter && a->orientation == 1 && !s->img.pad_x && !s->img.pad_y)
-		status = reduce_marks(s, a, 1);
+	return s->img.filter && a->orientation == 1 && !s->img.pad_x && !s->img.pad_y ? reduce_marks(s, a, 1) : 0;
+}
+
+/* Draw all frames, and append them to the movie. This has no promise: the filter can be another one afterwards, and only a proof that sees this code
+ * knows which one. */
+static int
+add_animation(Sequence *s, Animation *a)
+{
+	int duration, status = prepare_marks(s, a);
+	Rect part;
 	if (!status)
 		status = add_frames(s, a, &duration, &part);
 	/* The others need a filter that knows all pixels. */
@@ -1197,83 +1229,78 @@ decode_picture(uint8_t *file, size_t length, int across, int down, Picture *p)
 
 /* ---- Frames for other modules ---- */
 
-/* Like check_flow() for an animation */
-#define ANY_ANIMATION(a) needs(ANIMATION(a) && a->rgba) needs(PROFILE(a->profile))
-static inline void
-can_close(const Animation *a)
-PROMISE(needs(object(a, sizeof(Animation)) && ANIMATION_BLOCKS(a)) writes())
-{
-	(void) a;
-}
-
-static inline void
-check_animation(const Animation *a)
-PROMISE(ANY_ANIMATION(a) writes())
-{
-	can_close(a);
-}
-
-/* Like gif_open() and gif_next(): draw the frames on an RGBA canvas. The file stays
- * where it is until movie_close(). `meta` can be in the same block, but not in the file. The profile stays there as long. */
-EMSCRIPTEN_KEEPALIVE
-Animation *
-movie_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta)
-PROMISE(
-	needs(len <= 1 << 28 && object(src, len) && object(meta, 7 * sizeof(*meta)))
-	writes(bytes(meta, 7 * sizeof(*meta)), heap)
-)
-{
-	Animation *a = malloc(planned_constant(sizeof(*a), PLAN_SEQUENCE));
-	if (!a) {
-		meta[0] = 413;
-		return NULL;
-	}
-	Image img = { .bound_w = x, .bound_h = y };
-	int status = animation_open(a, src, len, 1);
-	if (!status) {
-		img.transpose = a->orientation >= 5;
-		status = dimensions(&img, a->w, a->h);
-		/* Every frame of an AVIF file is a whole picture. */
-		if (!status && !acceptable_pictures(a->frames, a->w, a->h, img.width, img.height))
-			status = 413;
-		memcpy(meta, ((const uint32_t[]) { a->w, a->h, a->frames, a->plays, (uintptr_t) a->profile.bytes, a->profile.size, a->orientation }), 7 * sizeof(*meta));
-	}
-	if (status) {
-		meta[0] = status;
-		animation_close(a);
-		free(a);
-		return NULL;
-	}
-	check_animation(a);
-	return a;
-}
-
-EMSCRIPTEN_KEEPALIVE
-const uint32_t *
-movie_next(Animation *a, unsigned index, uint32_t *time)
-PROMISE(
-	ANY_ANIMATION(a)
-	needs(object(time, sizeof(uint32_t)))
-	writes(*time, heap, ANIMATION_CHANGES(a))
-	gives(returned == NULL || returned == a->canvas)
-)
-{
-	int duration = 0;
-	const int status = index != (unsigned) a->index ? 500 : animation_next(a, &duration);
-	time[0] = status ? status : duration;
-	check_animation(a);
-	return status ? NULL : a->canvas;
-}
+/* An animated WebP or PNG file, whose frames get the size of the result. There is no movie. */
+typedef struct {
+	Animation from;
+	Sequence to;
+} MovieSource;
 
 EMSCRIPTEN_KEEPALIVE
 void
-movie_close(Animation *a)
-PROMISE(
-	needs(object(a, sizeof(Animation)) && ANIMATION_BLOCKS(a))
-	writes(*a, heap)
-	frees(a, a->canvas, a->below, a->marks, a->profile.bytes)
-)
+movie_close(MovieSource *m)
 {
-	animation_close(a);
-	free(a);
+	if (!m)
+		return;
+	sequence_close(&m->to);
+	animation_close(&m->from);
+	free(m);
+}
+
+/* The words for the caller: the sides of the source, how many frames there are, how often they play, the sides of the result, and
+ * where the bytes are that say what the colors mean, and how many. After a failure, the first one is the status. */
+enum { MOVIE_META = 8 };
+
+/* Like gif_open() and gif_next(). The file stays where it is until movie_close(). `meta` can be in the same block, but not in the file.
+ * The bytes for the colors stay as long. They depend on the quality of the result, see finish(). */
+EMSCRIPTEN_KEEPALIVE
+MovieSource *
+movie_open(uint8_t *src, size_t len, int x, int y, uint32_t *meta, int quality)
+{
+	MovieSource *const m = calloc(1, planned_constant(sizeof(*m), PLAN_SEQUENCE));
+	if (!m) {
+		meta[0] = 413;
+		return NULL;
+	}
+	Animation *const a = &m->from;
+	Image *const img = &m->to.img;
+	img->bound_w = x;
+	img->bound_h = y;
+	int status = animation_open(a, src, len, 1);
+	if (!status)
+		status = sequence_prepare(&m->to, a, a->w, a->h, a->frames, a->plays, a->orientation);
+	if (!status)
+		status = prepare_marks(&m->to, a);
+	if (status) {
+		meta[0] = status;
+		movie_close(m);
+		return NULL;
+	}
+	make_short(&a->profile);
+	if (quality != 100)
+		a->profile = for_avif(a->profile);
+	memcpy(meta, ((const uint32_t[MOVIE_META]) { img->source_w, img->source_h, a->frames, a->plays, img->width, img->height,
+		(uintptr_t) a->profile.bytes, a->profile.size }), MOVIE_META * sizeof(*meta));
+	return m;
+}
+
+/* Returns the next frame as RGBA pixels, or NULL. They stay until the next call. The words for the caller are those of gif_next(). */
+EMSCRIPTEN_KEEPALIVE
+const uint8_t *
+movie_next(MovieSource *m, unsigned index, uint32_t *meta)
+{
+	Animation *const a = &m->from;
+	Sequence *const s = &m->to;
+	int duration = 0;
+	Rect part;
+	int status = index != (unsigned) a->index ? 500 : next_canvas(a, &duration, &part);
+	/* The other way is only for pixels that are opaque or transparent. */
+	if (!status && s->shrink && a->faint)
+		status = reduce_marks(s, a, 0);
+	meta[0] = status ? status : duration;
+	if (status)
+		return NULL;
+	const Rect r = reduce_frame(s, (uint8_t *) a->canvas, index ? part : (Rect) { 0, 0, a->w, a->h }, a->marks);
+	meta[1] = r.y;
+	meta[2] = r.y + r.h;
+	return s->img.frame;
 }

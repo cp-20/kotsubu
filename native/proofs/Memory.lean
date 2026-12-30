@@ -342,7 +342,7 @@ theorem Good.reads {r : Request} (good : Good source r.outW r.outH stage) : Read
 /-- Write a plan as sums. -/
 macro "sums" : tactic => `(tactic| simp only [readPng, readInterlacedPng, pngRing, readJpeg, readRareJpeg, readJpegWith, readWebp, readGif, readBmp,
   readPixels, readTiffRows, readTiffWhole, readTiffJpeg, readApng, apngMovie, apngPictures, gifMovie, webpMovie, pixelMovie,
-  gifPictures, webpPictures, eachPicture, profiles, pngReader, apng, pngFrame, openGif, gif, webp, changes, movie, eachFrame, deflater, pieces,
+  gifPictures, webpPictures, profiles, pngReader, apng, pngFrame, openGif, gif, webp, changes, movie, eachFrame, deflater, pieces,
   rawFile, most_cons, most_nil, cost_append, cost_cons, cost_nil, limits_are, literal, number, maximum, plan_entries] at *)
 
 section
@@ -688,10 +688,13 @@ theorem gif_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResul
 theorem webp_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (webpPictures n w h outW outH) := by
   have ⟨_, _⟩ := a.width
-  have := a.outWidth
+  have := marks_most w h
+  have ⟨_, _⟩ := a.height
+  have ⟨_, _⟩ := a.outHeight
+  have := marks_most outW outH
   have file := a.file
   have area := a.area
-  have := resizer_most a.smaller
+  have := areas_most a
   have := lossless_most a.sides
   have := lossy_most a.width.2
   have result := a.smaller.result
@@ -700,10 +703,13 @@ theorem webp_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResu
 theorem apng_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResult) :
     Good n outW outH (apngPictures n w h outW outH) := by
   have ⟨_, _⟩ := a.width
-  have := a.outWidth
+  have := marks_most w h
+  have ⟨_, _⟩ := a.height
+  have ⟨_, _⟩ := a.outHeight
+  have := marks_most outW outH
   have file := a.file
   have area := a.area
-  have := resizer_most a.smaller
+  have := areas_most a
   have := reader_most a.width.2
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega

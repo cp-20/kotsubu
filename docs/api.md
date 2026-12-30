@@ -652,7 +652,7 @@ before and 16,777,216 after resizing. They count like this:
 - If the frame before is taken away again, the rectangle is the smallest one around
   both.
 - No frame counts more than the whole picture. For an AVIF source, each one counts as a
-  whole picture, and also if a WebP or PNG file becomes an AVIF animation.
+  whole picture.
 
 The result of an animation can have 12 MiB. For a larger one, `convert` reports
 `LIMIT_EXCEEDED`.

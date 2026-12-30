@@ -310,7 +310,7 @@ test("calls in any order do no harm", async () => {
         const file = one(...files), block = v._malloc(32 + file.length), gif = file[0] === 0x47;
         const [open, next, close] = gif ? [v._gif_open, v._gif_next, v._gif_close] : [v._movie_open, v._movie_next, v._movie_close];
         v.HEAPU8.set(file, block + 32);
-        const movie = open(block + 32, file.length, one(0, 20), 0, block);
+        const movie = open(block + 32, file.length, one(0, 20), 0, block, one(80, 100));
         for (let calls = movie && some(9), i = 0; calls; calls--) i += !!next(movie, some(5) ? i : odd(), block + 16);
         if (movie) close(movie);
         v._free(block);

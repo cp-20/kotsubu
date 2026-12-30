@@ -67,9 +67,9 @@ function encodeMovie(v, av, p, { frames, loops, most, counted }, next) {
     }
 }
 
-// The same for frames that have to get smaller first. `reader.next()` gives their pixels: as `data`, or as the place `at` which they have in the memory of `v`.
+// The same for frames of another module, which have to get smaller first. `reader.next()` gives their pixels as `data`.
 export function resizeMovie(v, reader, p, av) {
-    const { width, height, frames, orientation = 1 } = reader, size = width * height * 4;
+    const { width, height, frames } = reader, size = width * height * 4;
     // Only the first frame needs them.
     let { colors = [] } = reader;
     function next() {
@@ -79,12 +79,11 @@ export function resizeMovie(v, reader, p, av) {
         if (f.status) return f;
         const all = size + colors.length, block = v._malloc(all);
         if (!block) return { status: 413 };
-        if (f.data) v.HEAPU8.set(f.data, block);
-        else v.HEAPU8.copyWithin(block, f.at, f.at + size);
+        v.HEAPU8.set(f.data, block);
         v.HEAPU8.set(colors, block + size);
         colors = [];
         // This frees the block, and returns a Result, see codec.c.
-        const i = v._proxy_convert(block, all, p.width, p.height, p.quality, rgba | p.ways, width, height, orientation, frames > 1 ? 1 : 0, p.careful) >>> 2;
+        const i = v._proxy_convert(block, all, p.width, p.height, p.quality, rgba | p.ways, width, height, 1, frames > 1 ? 1 : 0, p.careful) >>> 2;
         const [status, ...sides] = v.HEAPU32.subarray(i, i + 5), [start, length] = v.HEAPU32.subarray(i + 13, i + 15);
         return status ? { status } : { ms: f.ms, sides, parts: pieces(v, i + 7), colors: v.HEAPU8.subarray(start, start + length) };
     }
@@ -99,31 +98,25 @@ export function nativeMovie(v, bytes, kind, p, av) {
     const [open, next, close] = kind === "gif"
         ? [v._gif_open, v._gif_next, v._gif_close]
         : [v._movie_open, v._movie_next, v._movie_close];
-    // The module writes up to seven words to the start of this block. The file is behind them, and
+    // The module writes up to eight words to the start of this block. The file is behind them, and
     // stays there until the end of the handle.
     const ptr = v._malloc(32 + bytes.length);
     if (!ptr) return { status: 413 };
     let handle;
     try {
         v.HEAPU8.set(bytes, ptr + 32);
-        handle = open(ptr + 32, bytes.length, p.width, p.height, ptr);
+        handle = open(ptr + 32, bytes.length, p.width, p.height, ptr, p.quality);
         const k = ptr >>> 2;
         if (!handle) return { status: v.HEAPU32[k] };
-        const [width, height, frames, loops, w, h, orientation] = v.HEAPU32.subarray(k, k + 7), sides = [w, h, width, height];
+        const [width, height, frames, loops, w, h, start, length] = v.HEAPU32.subarray(k, k + 8), sides = [w, h, width, height];
+        // Nobody uses the color profiles of GIF files.
+        const colors = kind === "gif" ? [] : v.HEAPU8.slice(start, start + length);
         let i = 0;
-        // The time, and pixels which are valid until the next call
-        function read() {
+        // The frames have the size of the result. They are valid until the next call.
+        return encodeMovie(v, av, p, { frames, loops, counted: true }, () => {
             const at = next(handle, i++, ptr + 16), [ms, ...rows] = v.HEAPU32.subarray(k + 4, k + 7);
-            return at ? { at, ms, rows } : { status: ms };
-        }
-        // A GIF file gives frames with the size of the result.
-        if (kind === "gif") return encodeMovie(v, av, p, { frames, loops, counted: true }, () => {
-            const f = read();
-            return f.status ? f : { ...f, sides, parts: [[f.at, w * h * 4]] };
+            return at ? { ms, rows, sides, colors, parts: [[at, w * h * 4]] } : { status: ms };
         });
-        // Others have a color profile in the place of these sides.
-        const colors = v.HEAPU8.slice(w, w + h);
-        return resizeMovie(v, { width, height, frames, loops, orientation, colors, next: read }, p, av);
     } finally {
         if (handle) close(handle);
         v._free(ptr);

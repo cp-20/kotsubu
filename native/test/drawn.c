@@ -2,7 +2,7 @@
 #include "../drawn.h"
 #include "check.h"
 
-enum { MOST = 100, WORDS = MARK_WORDS(MOST) + 1 };
+enum { MOST = 600, WORDS = MARK_WORDS(MOST) + 1 };
 
 /* Usually only opaque pixels, holes, and some that are there already. Holes can have a hidden color. */
 static uint32_t
@@ -23,6 +23,7 @@ check_row(int w, int column, int blend, int kind)
 {
 	uint32_t in[MOST], out[MOST + 1], want[MOST + 1];
 	uint16_t marks[WORDS], wanted[WORDS];
+	const int turned = some(2);
 	int faint = 0;
 	/* A canvas has no hidden colors. */
 	for (int x = 0; x <= w; x++)
@@ -43,7 +44,10 @@ check_row(int w, int column, int blend, int kind)
 		}
 		want[x] = now;
 	}
-	const int found = draw_marked(out, in, w, blend, marks, column);
+	/* Red and blue can have the places of each other in the frame. */
+	for (int x = 0; x < w && turned; x++)
+		in[x] = (in[x] & 0xff00ff00) | (in[x] >> 16 & 255) | (in[x] & 255) << 16;
+	const int found = draw_changes(turned, out, in, w, blend, marks, column);
 	if (memcmp(out, want, 4 * (w + 1)))
 		fail("%d pixels from column %d, blend %d, kind %d: wrong pixels", w, column, blend, kind);
 	if (memcmp(marks, wanted, sizeof(marks)))

@@ -514,27 +514,6 @@ show(uint32_t *canvas, uint8_t *other, int w, const Frame *last, const Frame *f)
 }
 
 /* A file with frames anywhere on the canvas */
-/* Four pixels at once are blended like single ones, also the hidden colors of those that are
- * transparent. Between two columns, there is nothing behind them. */
-static void
-check_draw_row(void)
-{
-	uint32_t in[40], out[40], expected[40];
-	const int w = 1 + some(40), rgba = some(4) != 0, blend = rgba && some(4), kinds = some(3);
-	const int clear = some(2), from = clear ? (int) some(60) - 20 : 0, end = clear ? from + (int) some(40) : 0;
-	for (int x = 0; x < w; x++) {
-		/* All opaque, all clear or opaque, or anything */
-		const uint32_t alpha = kinds == 0 ? 255 : kinds == 1 || some(6) ? 255 * some(2) : some(256);
-		in[x] = alpha << 24 | some(1 << 24);
-		out[x] = (some(3) ? 255 * some(2) : some(256)) << 24 | some(1 << 24);
-		const uint32_t p = rgba ? (in[x] & 0xff00ff00) | (in[x] >> 16 & 255) | (in[x] & 255) << 16 : in[x];
-		expected[x] = blend && (x < from || x >= end) ? over(p, out[x]) : p;
-	}
-	draw_row(out, in, w, blend, from, end, rgba);
-	if (memcmp(out, expected, 4 * w))
-		fail("draw_row: other pixels in a row of %d, blend %d, rgba %d, nothing from %d to %d", w, blend, rgba, from, end);
-}
-
 static void
 check_movie(int w, int h, int count)
 {
@@ -609,8 +588,8 @@ check_movie(int w, int h, int count)
 		a.orientation != (orientation ? orientation : 1) || (int) a.profile.size != profile ||
 		(profile && memcmp(a.profile.bytes, colors, profile)))
 		fail("animation, %d x %d: other properties", w, h);
-	/* As in the package: frames that don't become RGBA have marks. */
-	if (!rgba)
+	/* As in the package. Only the first frame can do without marks, and only if blue comes first. */
+	if (rgba || count > 1 || some(2))
 		a.marks = calloc(h * MARK_WORDS(w) + 1, sizeof(*a.marks));
 	uint32_t *const canvas = calloc((size_t) w * h, 4);
 	uint8_t *const other = calloc(w, h);
@@ -687,7 +666,6 @@ main(int argc, char **argv)
 			check_movie(1 + some(80), 1 + some(80), 1 + some(7));
 	}
 	for (int i = 0; i < 20000; i++)
-		check_draw_row();
 	check_prefix();
 	for (int i = 0; i < 300; i++)
 		check_colored();

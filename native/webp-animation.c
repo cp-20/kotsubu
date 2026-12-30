@@ -5,7 +5,6 @@
 #include "simd.h"
 #include "codec.h"
 #include "drawn.h"
-#include "over.h"
 #include "planned.h"
 #include "webp-reader.h"
 
@@ -41,52 +40,29 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 	return a->canvas ? 0 : 413;
 }
 
-/* Draw a row of a frame without marks. Only frames that become RGBA are blended here. There is
- * nothing to blend with from one column to another, where the last frame disappeared. */
-static void
-draw_row(uint32_t *out, const uint32_t *in, int w, int blend, int from, int end, int rgba)
-PROMISE(
-	needs(w >= 1 && w <= MOST_SAMPLES && object(out, sizeof(*out) * w) && object(in, sizeof(*in) * w) && (rgba || !blend))
-	writes(bytes(out, sizeof(*out) * w))
-)
-{
-	/* The first frame of a file inside of an SVG file. There is nothing below it. */
-	if (!rgba) {
-		memcpy(out, in, 4 * w);
-		return;
-	}
-	for (int x = 0; x < w; x++)
-	COUNTS(x, w, bytes(out, sizeof(*out) * w))
-	{
-		const uint32_t p = (in[x] & 0xff00ff00) | (in[x] >> 16 & 255) | (in[x] & 255) << 16;
-		out[x] = blend && p >> 24 != 255 && (x < from || x >= end) ? over(p, out[x]) : p;
-	}
-}
-
 /* Draw rows of a frame whose place on the canvas is r, from its row y on. */
 static void
 draw_rows(Animation *a, Rect r, int blend, const uint8_t *rows, int stride, int y, int count)
 PROMISE(
 	needs(object(a, sizeof(*a)) && CANVAS(a) && ANIMATION_MARKS(a) && ON_CANVAS(a, a->last) && ON_CANVAS(a, r) && r.w >= 1)
-	needs(a->marks || a->rgba || !blend)
+	needs(a->marks || !blend)
 	needs(count >= 1 && count <= WEBP_MOST_ROWS && y >= 0 && y <= r.h - count && (stride == 0 || stride >= 4 * r.w) && stride <= 1 << 16)
 	needs(object(rows, stride ? PRODUCT(count, stride) : 4 * r.w))
 	writes(ANIMATION_DRAWN(a))
 )
 {
-	const Rect last = a->last;
 	for (int i = 0; i < count; i++)
 	COUNTS(i, count, ANIMATION_DRAWN(a))
 	{
 		stays_there(i);
-		const int line = r.y + y + i, clear = a->gone && line >= last.y && line < last.y + last.h;
-		const int from = clear ? last.x - r.x : 0, end = clear ? from + last.w : 0;
+		const int line = r.y + y + i;
 		uint32_t *const out = a->canvas + line_start(line, a->h, a->w) + r.x;
 		const uint32_t *const in = (const uint32_t *) (rows + line_start(i, count, stride));
 		if (a->marks)
-			a->faint |= draw_marked(out, in, r.w, blend, marks_of(a, line), r.x);
+			a->faint |= draw_changes(a->rgba, out, in, r.w, blend, marks_of(a, line), r.x);
 		else
-			draw_row(out, in, r.w, blend, from, end, a->rgba);
+			/* The first frame of a file inside of an SVG file. There is nothing below it. */
+			memcpy(out, in, 4 * r.w);
 	}
 }
 
@@ -95,7 +71,7 @@ static int
 draw_webp(Animation *a, const WebpFrame *f, int blend)
 PROMISE(
 	needs(ANIMATION(a) && !a->is_png && object(f, sizeof(*f)) && PICTURE(f->picture, a->size))
-	needs(a->marks || a->rgba || !blend)
+	needs(a->marks || !blend)
 	needs(ON_CANVAS(a, f->place) && f->picture.w == f->place.w && f->picture.h == f->place.h)
 	writes(a->webp.again, heap, ANIMATION_DRAWN(a))
 )
@@ -125,7 +101,7 @@ PROMISE(
 static void
 clear_place(Animation *a)
 PROMISE(
-	needs(object(a, sizeof(*a)) && CANVAS(a) && ANIMATION_MARKS(a) && ON_CANVAS(a, a->last))
+	needs(object(a, sizeof(*a)) && CANVAS(a) && ANIMATION_MARKS(a) && a->marks && ON_CANVAS(a, a->last))
 	writes(ANIMATION_DRAWN(a))
 )
 {
@@ -146,7 +122,7 @@ webp_next(Animation *a, int *duration)
 	const int full = r.w == a->w && r.h == a->h;
 	if (a->marks)
 		clear_marks(a, a->gone ? rect_join(last, r) : r);
-	if (a->gone)
+	if (a->gone && a->marks)
 		clear_place(a);
 	/* Such a frame replaces the canvas, or is the only one on it. */
 	const int alone = a->index == 0 || (full && ((!f.picture.lossless && !f.picture.translucent) || !f.blend)) ||

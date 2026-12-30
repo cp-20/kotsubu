@@ -68,7 +68,7 @@ libjpeg has to find the same pixels as in the source. Only a damaged file with s
 [gif.c](../native/gif.c), which read GIF files that become AVIF, `gif_new` and `read_header` in
 [gif-reader.c](../native/gif-reader.c), which know the order of the colors, `profile_is_srgb` in
 [profile.c](../native/profile.c), and what passes on color profiles in [codec.c](../native/complete/codec.c):
-`free_output`, `encode_still`, `finish`, `read_pixels`, `all_frames`, `movie_open`, `sequence_new`, `sequence_output`
+`free_output`, `encode_still`, `finish`, `read_pixels`, `all_frames`, `sequence_new`, `sequence_output`
 and `sequence_free`. `encode_webp` in [webp.c](../native/webp.c) and `configuration` in codec.c know `quality: "auto"`. `choose_way` and `write_gradient` in
 [vp8l-any.c](../native/vp8l-any.c) choose another way for some lossless WebP files, and `write_drawing`, `find_drawing_tokens` and `search_carefully` there search longer in large
 pictures if `time_for_file` or `time_for_drawing` in [format-choice.c](../native/format-choice.c) finds that there is time. `lossless_file`, `make_lossless` and `try_lossless` in webp.c know whether they did. For that, `paint_band`, `paint_root` and
@@ -81,7 +81,10 @@ In [vp8/encoder.c](../native/vp8/encoder.c), macroblocks can have finer or coars
 `use_steps`, `set_steps`, `set_prices`, `finer_step`, `coarser_step`, `smoothing_for`, `share_of_zeros`, `leave_out_steps`, `prepare_varied`, `strip_at`,
 `strip_of_planes` and `code_row` are new, and `set_quantizers`, `write_settings`, `begin_batch`, `is_plain`, `put_nothing`, `code_macroblock`,
 `take_macroblock`, `code_column`, `code_strip`, `set_scores`, `find_least`, `need_stronger_waves` and `add_picture` have changed for that, and `lossy_open` and
-`try_lossless` in [webp.c](../native/webp.c), too. If a function
+`try_lossless` in [webp.c](../native/webp.c), too. codec.c reads animated WebP and PNG files for AVIF in another way:
+`movie_open`, `movie_next`, `movie_close` and `draw_changes` have no proof, nor what `sequence_open`, `sequence_add`, `add_frames` and
+`add_animation` share with them. Without marks, only a first frame is drawn now, so `animation_next`, `apng_next`, `webp_next` and what they
+call to draw have changed. If a function
 with a proof changes, it gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs of its
 callers would be wrong, too, if it broke its promise.
 

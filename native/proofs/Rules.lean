@@ -657,7 +657,7 @@ def gifMovie (n w h outW outH : α) : Stage α :=
 def webp (w h : α) : List (Blocks α) :=
   [⟨1, Plan.profile⟩, ⟨1, Plan.gifCanvas (w * h)⟩]
 
-/-- add_animation() has marks for the pixels of the canvas, and shrink_new() for the new ones. -/
+/-- prepare_marks() has marks for the pixels of the canvas, and shrink_new() for the new ones. -/
 def changes (w h outW outH : α) : List (Blocks α) := [⟨1, Plan.gifMarks w h⟩, ⟨1, Plan.marks outW outH⟩]
 
 /-- all_frames() in complete/codec.c: a frame is read, and then it is written. -/
@@ -674,21 +674,17 @@ def pixelMovie (w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, 100000⟩, ⟨1, Plan.sequence⟩, ⟨1, Plan.profile⟩] ++ areas w h outW outH ++ movie outW outH ++ [⟨1, 4 * (w * h) + num mostProfile⟩], []⟩,
     ⟨[], eachFrame outW outH⟩]⟩
 
-/-- For the writer of AVIF files in another module, resizeMovie() in sequence.mjs converts a
-    copy of each canvas to pixels of the result. The color profile is behind the first one. -/
-def eachPicture (w h outW outH : α) : List (Part α) :=
-  [⟨[], [⟨1, 4 * (w * h) + num mostProfile⟩, ⟨1, Plan.profile⟩] ++ resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩, ⟨1, 100⟩]⟩]
-
-/-- gif_open(). shrink_new() makes the frames of GIF files smaller where they are drawn. If the canvas and its copy go on with
+/-- gif_open(), for the writer of AVIF files in another module. shrink_new() makes the frames of GIF files smaller where they are drawn. If the canvas and its copy go on with
     colors, use_words() needs both a second time. -/
 def gifPictures (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ gif w h ++ [⟨2, Plan.gifCanvas (w * h)⟩] ++ areas w h outW outH ++ [⟨1, Plan.marks outW outH⟩, ⟨1, Plan.frame outW outH⟩], []⟩]⟩
 
+/-- movie_open(): the same as for a movie that this module writes, but with a single frame of the result -/
 def webpPictures (n w h outW outH : α) : Stage α :=
-  ⟨[], ⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ webp w h, lossless w h ++ lossy w⟩ :: eachPicture w h outW outH⟩
+  ⟨[], [⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ webp w h ++ changes w h outW outH ++ areas w h outW outH ++ [⟨1, Plan.frame outW outH⟩], lossless w h ++ lossy w⟩]⟩
 
 def apngPictures (n w h outW outH : α) : Stage α :=
-  ⟨[], ⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ apng w h, pngFrame n w h⟩ :: eachPicture w h outW outH⟩
+  ⟨[], [⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ apng w h ++ changes w h outW outH ++ areas w h outW outH ++ [⟨1, Plan.frame outW outH⟩], pngFrame n w h⟩]⟩
 
 end
 

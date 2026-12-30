@@ -421,29 +421,28 @@ PROMISE(
 		if (from > count - r.w)
 			break;
 		if (a->marks) {
-			a->faint |= draw_marked(a->canvas + at, in + from, r.w, blend, marks_of(a, r.y + r.h - rows), r.x);
+			a->faint |= draw_changes(a->rgba, a->canvas + at, in + from, r.w, blend, marks_of(a, r.y + r.h - rows), r.x);
 			from += r.w;
 			continue;
 		}
-		if (!blend && !a->rgba) {
+		/* Only the first frame of a file is drawn without marks. */
+		if (!blend) {
 			memcpy(a->canvas + at, in + from, 4 * r.w);
 			from += r.w;
 			continue;
 		}
-		WIDE_LOOP
 		for (int x = 0; x < r.w; x++)
 		COUNTS(x, r.w, whole(a->canvas))
 		{
-			uint32_t p = in[from + x], *const out = a->canvas + at + x;
-			if (a->rgba)
-				p = (p & 0xff00ff00) | (p >> 16 & 255) | (p & 255) << 16;
-			*out = blend && p >> 24 != 255 ? over(p, *out) : p;
+			const uint32_t p = in[from + x];
+			uint32_t *const out = a->canvas + at + x;
+			*out = p >> 24 != 255 ? over(p, *out) : p;
 		}
 		from += r.w;
 	}
 }
 
-/* Take the last frame away, if it doesn't stay. */
+/* Take the last frame away, if it doesn't stay. The first one has none before it, and all others have marks. */
 static void
 remove_last(Animation *a)
 PROMISE(
@@ -455,7 +454,7 @@ PROMISE(
 	const Rect r = a->last;
 	const int room = pixels_of(a), clear = a->gone == BACKGROUND;
 	int from = 0;
-	if (clear || (a->gone == PREVIOUS && a->below))
+	if (a->marks && (clear || (a->gone == PREVIOUS && a->below)))
 		for ROWS(a, r, at)
 		LOOP(
 			writes(rows, at, from, ANIMATION_DRAWN(a))
@@ -466,10 +465,7 @@ PROMISE(
 			if (clear)
 				clear_pixels(a, r.y + r.h - rows, r.x, r.w);
 			else if (from <= room - r.w) {
-				if (a->marks)
-					draw_marked(a->canvas + at, a->below + from, r.w, 0, marks_of(a, r.y + r.h - rows), r.x);
-				else
-					memcpy(a->canvas + at, a->below + from, sizeof(uint32_t) * r.w);
+				draw_marked(a->canvas + at, a->below + from, r.w, 0, marks_of(a, r.y + r.h - rows), r.x);
 				from += r.w;
 			}
 		}

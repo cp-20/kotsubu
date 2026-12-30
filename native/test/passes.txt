@@ -61,7 +61,6 @@ apng.c
     read_start 1: 65536
     read_start 2: 65536
     remove_last: 65536
-    remove_last copy: 65536 ?
     save: 0.125 pixels + 65536
     save copy: 1 pixels + 65536
     still_file: 65536
@@ -119,13 +118,13 @@ codecs.c
     take_part copy: 65536 ?
     take_webp: 65536
 complete/codec.c
-    add_animation copy: 65536
     add_frames: 65536
     clear_colors: 8 pixels + 65536
     has_strong_colors 1: 65536 ?
     has_strong_colors 2: 65536 ?
     is_opaque: 2 result + 65536
     make_short copy: 65536
+    prepare_marks copy: 65536
     save_profile copy: 65536
     swap_rb: 8 pixels + 65536
 deflate-blocks.c
@@ -274,11 +273,12 @@ drawn.h
     clear_marked 2: 1 pixels + 65536
     clear_marked copy: 1 pixels + 65536
     clear_marks copy: 0.5 pixels + 65536
-    clear_pixels copy: 65536 ?
     draw_each: 8 pixels + 65536
     draw_marked 1: 0.5 pixels + 65536
     draw_marked 2: 2 pixels + 65536
     draw_marked 3: 2 pixels + 65536
+    draw_turned 1: 0.015625 pixels + 65536
+    draw_turned 2: 4 pixels + 262144
 exif.c
     exif_orientation: 0.25 bytes + 65536
 format-choice.c
@@ -1988,7 +1988,6 @@ vp8l.c
     write_tokens: 16 result + 16384 frames + 65536
 webp-animation.c
     clear_place: 65536 ?
-    draw_row: 4 pixels + 262144
     draw_rows: 0.125 pixels + 65536
     draw_webp: 256 frames + 65536
     webp_count: 65536

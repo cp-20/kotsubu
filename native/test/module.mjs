@@ -122,7 +122,7 @@ function picture(w, h, direction, square = 0) {
 function read(data, w, h, frames) {
     const at = v._malloc(32 + data.length), result = [];
     v.HEAPU8.set(data, at + 32);
-    const handle = v._movie_open(at + 32, data.length, 0, 0, at);
+    const handle = v._movie_open(at + 32, data.length, 0, 0, at, 80);
     assert(handle);
     assert.deepEqual([...v.HEAPU32.subarray(at >>> 2, (at >>> 2) + 3)], [w, h, frames]);
     for (let i = 0; i < frames; i++) {
@@ -236,7 +236,10 @@ for (let i = 0; i < 600; i++) {
             canvas.set(f.blend ? over(top, [...canvas.subarray(to, to + 4)]) : top, to);
         });
         elapsed += f.delay * 1000 / (f.unit || 100);
-        expected.push({ data: canvas.slice(), ms: Math.round(elapsed) - shown });
+        // Nobody sees the colors of transparent pixels, so the reader leaves them out.
+        const visible = canvas.slice();
+        for (let at = 0; at < visible.length; at += 4) if (!visible[at + 3]) visible.fill(0, at, at + 4);
+        expected.push({ data: visible, ms: Math.round(elapsed) - shown });
         if (f.gone === 2) canvas.set(before);
         if (f.gone === 1) each((from, to) => canvas.fill(0, to, to + 4));
     }

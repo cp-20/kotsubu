@@ -40,8 +40,7 @@ for (const [kind, make] of Object.entries(flatMovie)) {
 
     test(`${kind}: the same up to 2^24 pixels in the result`, async () => {
         const [last, next] = [0, 1].map(more => make(512, 512, exactly(512, 2 ** 24, more)));
-        // On the way to AVIF, frames of other files are whole pictures.
-        for (const format of ["webp", "png", ...kind === "gif" ? ["avif"] : []]) {
+        for (const format of ["webp", "png", "avif"]) {
             assert((await convert(last, { format })).frames > 64);
             await assert.rejects(convert(next, { format }), refused);
         }

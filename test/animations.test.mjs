@@ -50,6 +50,9 @@ const part = (from, to) => test(`random animations ${from} to ${to}`, async () =
         compare(await screens((await convert(copy, { quality: 89 })).data), exact, w, `${name}, from another format`);
         compare(await screens((await convert(file, { format: "avif", quality: 89 })).data), exact, w, `${name}, AVIF`);
         const width = 1 + some(w), reduced = await screens(file, { width });
+        // The frames of all sources become smaller in the same way for AVIF as for PNG.
+        const other = await screens(copy, { width }), shown = await screens((await convert(copy, { format: "avif", quality: 100, width })).data);
+        assert(shown.length === other.length && shown.every((x, k) => x.equals(other[k])), `${name}: a lossless screen of an AVIF file from another format is wrong, ${width} pixels wide`);
         // Pixels of other files can be partly transparent, so they are reduced in another way.
         compare(await screens((await convert(copy, { quality: 89, width })).data), await screens(copy, { width }), width, `${name}, from another format, ${width} pixels wide`);
         compare(await screens((await convert(file, { quality: 89, width })).data), reduced, width, `${name}, ${width} pixels wide`);
