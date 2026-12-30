@@ -2809,6 +2809,7 @@ lanes_for(int scale)
 	/* Values take more time for all blocks. Without them, small blocks are read
 	 * once more, but only at their start. */
 	lanes.values = scale < 2 ? 0 : scale == 2 ? 32 : 64;
+	only_proof(FORGET_WIDTH();)
 	lanes.room = list_start(LANES) + LIST_ROOM;
 }
 
@@ -2834,6 +2835,7 @@ lanes_place(const JpegReader *r)
 	lane_slots = slots + to_slot(slots);
 	lane_few = (Few *) lane_slots;
 	lane_steps = (uint32_t *) (steps + to_slot(steps));
+	only_proof(FORGET_STEPS();)
 	return 1;
 }
 
@@ -3449,7 +3451,7 @@ typedef struct {
 #include "proofs/memory/lane-slots.h"
 #endif
 
-/* Prepare them for a scan that has just begun. Returns 0 if they have no memory. Proof: open-steps; separate; no-tables; parts 4 */
+/* Prepare them for a scan that has just begun. Returns 0 if they have no memory. Proof: closed-tables; separate; no-tables */
 static int
 lanes_begin(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
 PROMISE(
@@ -3472,6 +3474,7 @@ PROMISE(
 	/* This is paper, with a bit of noise. */
 	lanes.flat = r->page ? 40 : 0;
 	lane_codes = s->codes;
+	only_proof(FORGET_CODES();)
 	only_proof(says_lane_slots(s, USUAL_SCAN(s, r->progressive));)
 	lanes_tables(s, scale);
 	lanes_start(s->pos, img->len, s->across * s->down * s->parts);

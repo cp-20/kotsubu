@@ -1293,6 +1293,18 @@ static int said_built[2], said_singled[2];
 #ifdef CLOSED_TABLES
 static _Bool slots_say, singled_say, valid_say, ready_say;
 #endif
+/* The three assignments that select a new set of tables invalidate every
+ * dependent flag. In a closed proof each becomes an independent unknown.
+ * says_lane_slots and lanes_tables must establish them again. */
+#ifdef CLOSED_TABLES
+#define FORGET_WIDTH() __CPROVER_havoc_object(&tables_say); __CPROVER_havoc_object(&codes_say); __CPROVER_havoc_object(&slots_say)
+#define FORGET_STEPS() __CPROVER_havoc_object(&tables_say); __CPROVER_havoc_object(&slots_say)
+#define FORGET_CODES() FORGET_WIDTH(); __CPROVER_havoc_object(&singled_say); __CPROVER_havoc_object(&valid_say)
+#else
+#define FORGET_WIDTH()
+#define FORGET_STEPS()
+#define FORGET_CODES()
+#endif
 #define SLOT_CODES CLOSED(valid_say, whichever(any_slot, 2, CODES_READY(SLOT_DC(any_slot)) && CODES_READY(SLOT_AC(any_slot))))
 #define SLOTS_STEPPED(wide) CLOSED(slots_say, whichever(any_slot, 2, !said_built[any_slot & 1] || SLOT_RIGHT(any_slot, wide)))
 #define SLOTS_SINGLED CLOSED(singled_say, whichever(any_slot, 2, !said_singled[any_slot & 1] || SINGLE_RIGHT(lane_single[any_slot & 1], SLOT_AC(any_slot))))

@@ -164,7 +164,7 @@ export default [
     ["the lane program never follows a valid scan", "proofs/memory/lane-slots.h", "says_lane_slots", "said_sure = 1;", "said_sure = 0;", gives],
     ["the lanes are given a third slot", reader, "worth_lanes", "lanes &= s->part[i].slot < 2;", "lanes &= s->part[i].slot < 3;", value],
     ["the caller never activates the lane tables", reader, "lanes_begin", "says_lane_slots(s, USUAL_SCAN(s, r->progressive));", "says_lane_slots(s, 0);", gives],
-    ["the scan starts without building the lane tables", reader, "lanes_begin", "lanes_tables(s, scale);", "lanes_ready();", gives],
+    ["the scan starts without building the lane tables", reader, "lanes_begin", "lanes_tables(s, scale);", "if (s->parts != 1) lanes_tables(s, scale);", gives],
     ["a value of the JPEG lanes is one place too far", steps, "copy_steps", "(i) + passed : -1)\n", "(i) + passed + 1 : -1)\n"],
     ["a lookup passes one coefficient too many", steps, "copy_steps", "passed_by(e, wide) + passed > MOST_PASSED ||", "passed_by(e, wide) + passed > MOST_PASSED + 1 ||"],
     ["values which have no room are lost", steps, "copy_steps", "wasm_v128_any_true(wasm_v128_and(v, lost)) ? add :", "0 ? add :"],
