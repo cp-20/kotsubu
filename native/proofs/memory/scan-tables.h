@@ -181,7 +181,8 @@ PROMISE(
 /* These are the parts of a component, behind those that were there. */
 #define CODES_STAY(b, was) ((b).dc == was((b).dc) && (b).ac == was((b).ac) && (b).slot == was((b).slot))
 #define PLACE_STAYS(b, was) ((b).component == was((b).component) && (b).scale == was((b).scale) && (b).step == was((b).step) && \
-	(b).x == was((b).x) && (b).y == was((b).y) && (b).blocks == was((b).blocks) && (b).stride == was((b).stride) && (b).row_bytes == was((b).row_bytes))
+	(b).x == was((b).x) && (b).y == was((b).y) && (b).blocks == was((b).blocks) && (b).stride == was((b).stride) && \
+	(b).row == was((b).row) && (b).row_bytes == was((b).row_bytes))
 #define EARLIER_PARTS(s, n, was) (whichever(any_scan_part, n, CODES_STAY(PART_AT(s, any_scan_part), was) && PLACE_STAYS(PART_AT(s, any_scan_part), was)) && \
 	whichever(any_other_part, n, CODES_STAY(PART_AT(s, any_other_part), was)))
 #define PARTS_STILL(s, n) EARLIER_PARTS(s, n, entered)
@@ -192,7 +193,7 @@ PROMISE(
 /* A component occupies a rectangle of blocks in each MCU, in row order.
  * A scan of a single component has one block per MCU, whatever its sampling. */
 #define BLOCK_PLACE(b, c, k, wide, high, i) ((b).component == (k) && (b).scale == (uint8_t) (c)->scale && (b).step == (wide) && \
-	(b).x == (i) % (wide) && (b).y == (i) / (wide) && (b).blocks == (wide) * (high) - (i) && (b).stride == (c)->stride && (b).row_bytes == (c)->row_bytes)
+	(b).x == (i) % (wide) && (b).y == (i) / (wide) && (b).blocks == (wide) * (high) - (i) && (b).stride == (c)->stride && !(b).row && (b).row_bytes == (c)->row_bytes)
 #define NEW_PLACES(s, c, k, wide, high, from) whichever(any_scan_part, (s)->parts, any_scan_part < (from) || \
 	BLOCK_PLACE(PART_AT(s, any_scan_part), c, k, wide, high, any_scan_part - (from)))
 #define PART_RECT(s, c, k, wide, high, from, end) ((wide) >= 1 && (wide) <= 4 && (high) >= 1 && (high) <= 4 && \
@@ -219,7 +220,7 @@ PROMISE(
 }
 
 #define ORDERED_GROUP(r, s, p, n, j, k, from, end) ((from) >= 0 && (from) < (end) && (end) <= (s)->parts && (k) >= 0 && (k) < (r)->components && \
-	(r)->component[(k) & 3].id == (p)[1 + 2 * (j)] && COMPONENT_RECT(r, s, k, (n) == 1, from, end) && \
+	(r)->component[(k) & 3].id == (p)[1 + 2 * (j)] && (r)->component[(k) & 3].seen && COMPONENT_RECT(r, s, k, (n) == 1, from, end) && \
 	(any_scan_part < (from) || any_scan_part >= (end) || (PART_AT(s, any_scan_part).dc == (p)[2 + 2 * (j)] >> 4 && \
 	PART_AT(s, any_scan_part).ac == AC + ((p)[2 + 2 * (j)] & 15))))
 #define ORDERED_PARTS(r, s, p, n, i, order) ((order)->first[0] == 0 && (order)->first[i] == (s)->parts && \

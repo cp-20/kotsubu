@@ -4407,6 +4407,11 @@ PROMISE(
 /* The first new block names the component that got the band. */
 #define NAMED_PART(r, s, id_, at) ((s)->parts > (at) && (s)->part[at].component < (r)->components && \
 	(r)->component[(s)->part[at].component].id == (id_) && SAW_BAND(&(r)->component[(s)->part[at].component], s))
+/* start_row clears a component on its first scan. A mark is never lost and
+ * only this scan can add one. */
+#define SEEN_ON(c, s, was) ((c).seen == was((c).seen) || (!was((c).seen) && (c).seen == (s)->number))
+#define SEEN_IN_SCAN(r, s, was) (SEEN_ON((r)->component[0], s, was) && SEEN_ON((r)->component[1], s, was) && \
+	SEEN_ON((r)->component[2], s, was) && SEEN_ON((r)->component[3], s, was))
 
 /* Add h x v blocks of component k to an MCU, with these codes. Proof: separate */
 INLINE void
@@ -4451,6 +4456,7 @@ PROMISE(
 	gives(returned || !USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || NAMED_PART(r, s, id, before(s->parts)))
+	gives(returned || SEEN_IN_SCAN(r, s, before))
 	gives(returned || COMPONENT_RECT(r, s, s->part[before(s->parts)].component, alone, before(s->parts), s->parts))
 )
 {
@@ -4493,6 +4499,7 @@ PROMISE(
 	gives(!NO_SUMS_THEN(s, before) || NO_SUMS(s))
 	gives(returned || (s->parts >= count && s->parts <= MOST_PARTS))
 	gives(returned || (PARTS_NAMED(s, p, count) && ORDERED_PARTS(r, s, p, count, count, order)))
+	gives(returned || SEEN_IN_SCAN(r, s, before))
 	gives(returned || !USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
@@ -4506,6 +4513,7 @@ PROMISE(
 		keeps(i >= 0 && i <= count && s->parts >= i && s->parts <= MOST_PARTS)
 		keeps(PARTS_NAMED(s, p, i))
 		keeps(ORDERED_PARTS(r, s, p, count, i, order))
+		keeps(SEEN_IN_SCAN(r, s, entered))
 		keeps(!USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
 		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(count - i)
@@ -4536,6 +4544,7 @@ PROMISE(
 	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt ALSO(begun_says) ALSO(coded_say))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || NEXT_NUMBER(r))
+	gives(returned || SEEN_IN_SCAN(r, r->scan, before))
 	gives(returned || (r->scan->tables == numbers.last && numbers.last == before(numbers.last) + 1u))
 	gives(returned || (r->scan->interval == r->interval && r->scan->left == r->interval))
 	gives(returned || (r->scan->across == (p[0] > 1 ? r->across : r->component[r->scan->part[0].component & 3].across) &&

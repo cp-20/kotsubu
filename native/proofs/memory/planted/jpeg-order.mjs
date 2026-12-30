@@ -72,6 +72,11 @@ export default [
     ["the scan width is rounded up in units of one pixel", "jpeg-reader.c", "start_picture", "r->across = divide_up(r->w, unit * r->most_h);", "r->across = divide_up(r->w, r->most_h);", gives],
     ["the last scan row uses the preceding height", "jpeg-reader.c", "start_picture", "r->down = divide_up(r->h, unit * r->most_v);", "r->down = divide_up(r->h - 1, unit * r->most_v);", gives],
 
+    ["a part starts with the last row already in use", "jpeg-reader.c", "add_blocks", ".stride = c->stride, .row_bytes = c->row_bytes };", ".stride = c->stride, .row = c->row_bytes, .row_bytes = c->row_bytes };", value],
+    ["a component is marked by another scan after the tables are set", "jpeg-reader.c", "add_component", "r->component[k].shift = s->shift;", "r->component[k].shift = s->shift;\n\tr->component[k].seen |= 1;", gives],
+    ["a later component removes the first component's row mark", "jpeg-reader.c", "add_components", "only_proof(says_part_order(order, i, s->part[before_part].component, s->parts);)", "only_proof(says_part_order(order, i, s->part[before_part].component, s->parts);)\n\t\tr->component[s->part[0].component].seen = 0;", value],
+    ["the scan header changes the row mark of its first component", "jpeg-reader.c", "start_scan", "\ts->tables = ++numbers.last;", "\ts->tables = ++numbers.last;\n\tr->component[s->part[0].component].seen |= 1;", gives],
+
     ["the row height sets the maximum width", "jpeg-reader.c", "read_factors", "r->most_h = larger(r->most_h, c[i].h);", "r->most_h = larger(r->most_h, c[i].v);", value],
     ["the height of the last component replaces the maximum", "jpeg-reader.c", "read_factors", "r->most_v = larger(r->most_v, c[i].v);", "r->most_v = larger(1, c[i].v);", value],
     ["large horizontal sampling is ignored for a deep frame", "jpeg-reader.c", "read_factors", "r->most_h > 2 || r->most_v > 2 || c->h", "r->most_h > 4 || r->most_v > 2 || c->h", gives],
