@@ -4,7 +4,7 @@
  * order of the transform. For the others, all scans are read side by side, for some rows of MCUs at a time. */
 #include "jpeg-layers.h"
 
-enum { BLOCKS_MEMORY = 1 << 20 };
+enum { BLOCKS_MEMORY = 1 << 20, USUAL_CHUNK = 128 << 10 };
 
 const uint8_t jpeg_places[SQUARE] = {
 	0, 8, 1, 2, 9, 16, 24, 17, 10, 3, 4, 11, 18, 25, 32, 40,
@@ -13,51 +13,67 @@ const uint8_t jpeg_places[SQUARE] = {
 	23, 31, 38, 45, 52, 59, 60, 53, 46, 39, 47, 54, 61, 62, 55, 63,
 };
 
-/* Get room for so many large levels. */
-static int
-large_room(Layer *l, size_t n)
+/* The other way round */
+static const uint8_t numbers_in_file[SQUARE] = {
+	0, 2, 3, 9, 10, 20, 21, 35, 1, 4, 8, 11, 19, 22, 34, 36, 5, 7, 12, 18, 23, 33, 37, 48, 6, 13, 17, 24, 32, 38, 47, 49,
+	14, 16, 25, 31, 39, 46, 50, 57, 15, 26, 30, 40, 45, 51, 56, 58, 27, 29, 41, 44, 52, 55, 59, 62, 28, 42, 43, 53, 54, 60, 61, 63,
+};
+
+/* Get room for the levels of these rows of blocks, whatever they are. */
+static int16_t *
+rows_begin(Layer *l, int rows)
 {
-	if (n <= l->large_room)
-		return 1;
-	const size_t room = 2 * n + 1024;
-	Large *const more = realloc(l->large, room * sizeof(Large));
-	if (!more)
-		return 0;
-	l->large = more;
-	l->large_room = room;
-	return 1;
+	const size_t most = (size_t) rows * l->across * (SQUARE - 1);
+	if (l->room < most) {
+		const size_t room = most > USUAL_CHUNK ? most : USUAL_CHUNK;
+		Chunk *const chunk = malloc(sizeof(Chunk) + room * sizeof(int16_t));
+		if (!chunk)
+			return NULL;
+		chunk->next = l->chunk;
+		l->chunk = chunk;
+		l->free = chunk->levels;
+		l->room = room;
+	}
+	return l->free;
 }
 
-/* Put a large level into the list. Returns 0 if it is too large for a file, or if there is no memory. */
-STEP int
-note_large(Layer *l, uint32_t block, int k, int value)
+/* The row y has n levels, which are somewhere behind the last ones. */
+static void
+row_ends(Layer *l, int y, const int16_t *from, size_t n)
 {
-	if (!large_room(l, l->larges + 1))
-		return 0;
-	const int size = abs(value), low = LARGE | (size & (LARGE - 1));
-	l->levels[(size_t) SQUARE * block + k] = value < 0 ? -low : low;
-	l->large[l->larges++] = (Large) { SQUARE * block + k, value };
-	return size <= MOST_LEVEL;
+	if (from != l->free)
+		memmove(l->free, from, n * sizeof(int16_t));
+	l->row[y] = l->free;
+	l->so_far[y + 1] = l->so_far[y] + n;
+	l->free += n;
+	l->room -= n;
+}
+
+/* A level that isn't 0 */
+INLINE void
+note_level(Block *b, int k, int level)
+{
+	const int size = abs(level);
+	for (int i = 0; i < MASKS; i++)
+		b->at_least[i] |= (uint64_t) (size >> i != 0) << k;
 }
 
 /* ---- A single scan ---- */
 
-/* The levels of a block behind the first one. Returns 0 if the data is damaged: then other programs may show something
- * else. */
-INLINE int
-block_levels(const uint8_t *input, Cursor *in, const uint32_t *table, const Codes *codes, Layer *l, uint32_t block)
+/* The levels of a block behind the first one, as a list without zeros. Returns its end, or NULL if the data is damaged:
+ * then other programs may show something else. */
+INLINE int16_t *
+block_levels(const uint8_t *input, Cursor *in, const uint32_t *table, const Codes *codes, Block *block, int16_t *to)
 {
-	int8_t *const levels = l->levels + (size_t) SQUARE * block;
+	Block b = { 0 };
 	int left = 63;
 	uint32_t e;
-	/* Three codes from the table also fit behind a first coefficient. */
-#define STORE(value) do { \
-		const int value_ = value; \
-		if (__builtin_expect((unsigned) (value_ + LARGE - 1) > 2 * LARGE - 2, 0)) { \
-			if (!note_large(l, block, 63 - left, value_)) \
-				return 0; \
-		} else \
-			levels[63 - left] = value_; \
+	/* 16 zeros at once also have a last level. That isn't in the list, and in no mask. */
+#define STORE(level) do { \
+		const int level_ = level; \
+		*to = level_; \
+		to += level_ != 0; \
+		note_level(&b, 63 - left, level_); \
 	} while (0)
 #define TAKE_ONE() \
 		e = look32(table, AC_BITS, in); \
@@ -67,27 +83,28 @@ block_levels(const uint8_t *input, Cursor *in, const uint32_t *table, const Code
 			goto end; \
 		STORE(VALUE_OF(e))
 	for (;;) {
+		/* Three codes from the table also fit behind a first coefficient. */
 		TAKE_ONE();
 		TAKE_ONE();
 		TAKE_ONE();
 		goto more;
 	end:
 		if (!(e & 63)) {
-			/* The code isn't in the table. */
+			/* The code isn't in the table. Only such ones can be for a level that is too large. */
 			left -= STEP_OF(e);
 			refill_next(input, in);
-			if (!(e = slow_code(codes, in->bits, 0)))
-				return 0;
+			e = slow_code(codes, in->bits, 0);
+			if (!e || abs(VALUE_OF(e)) > MOST_LEVEL)
+				return NULL;
 			drop(in, e);
 			left += STEP_OF(e);
 		}
-		if (left > 0) {
+		if (left >= 0)
 			STORE(VALUE_OF(e));
-			goto more;
+		if (left <= 0) {
+			*block = b;
+			return !left || STEP_OF(e) == STEP_END ? to : NULL;
 		}
-		if (!left)
-			STORE(VALUE_OF(e));
-		return !left || STEP_OF(e) == STEP_END;
 	more:
 		refill_next(input, in);
 	}
@@ -118,13 +135,15 @@ block_mean(const uint8_t *input, Cursor *in, const Blocks *b, const Codes *codes
 /* Where the blocks of a part of an MCU go */
 typedef struct {
 	Layer *layer;
-	uint32_t block;                /* the one in the first MCU of the row */
-	int x, step, across;           /* its column, and that of the next one. Those from `across` on aren't kept. */
+	uint32_t first;                /* the first block of the row */
+	int x, step, across;           /* the column of the first one, and how far the next one is. Those from `across` on aren't kept. */
+	int row;                       /* the first part for the same row of blocks. It has their levels, */
+	int16_t *levels, *end;         /* which begin and end here */
 } Target;
 
-/* The next MCUs of a row. spare: a layer with one block, for those behind the picture. Returns 0 if the data is damaged. */
+/* The next MCUs of a row. Returns 0 if the data is damaged. */
 STEP int
-level_row(Scan *s, int stop, const Target *target, Layer *spare)
+level_row(Scan *s, int stop, Target *target)
 {
 	const uint8_t *const input = s->bits.bytes, *const floor = input + s->bits.floor;
 	const int parts = s->parts;
@@ -135,23 +154,23 @@ level_row(Scan *s, int stop, const Target *target, Layer *spare)
 	Blocks blocks[MOST_PARTS];
 	for (int k = 0; k < parts; k++)
 		blocks[k] = (Blocks) { .dc = table_of[s->part[k].slot].dc, .ac = table_of[s->part[k].slot].ac, .component = s->part[k].component };
-	const vec zero = wasm_i32x4_const_splat(0);
+	int16_t behind[SQUARE];
+	Block none;
 	for (; x < stop && in.at >= floor && fine; x++)
 		for (int k = 0; k < parts; k++) {
 			const Target *const t = &target[k];
+			int16_t **const list = &target[t->row].end;
 			const int column = t->x + x * t->step, kept = column < t->across;
-			Layer *const l = kept ? t->layer : spare;
-			const uint32_t block = kept ? t->block + column : 0;
-			int8_t *const levels = l->levels + (size_t) SQUARE * block;
-			spare->larges = 0;
-			for (int i = 0; i < 4; i++)
-				wasm_v128_store(levels + 16 * i, zero);
 			fine &= block_mean(input, &in, &blocks[k], &s->codes[s->part[k].dc], sums);
-			fine &= block_levels(input, &in, blocks[k].ac, &s->codes[s->part[k].ac], l, block);
+			int16_t *const end = block_levels(input, &in, blocks[k].ac, &s->codes[s->part[k].ac], kept ? &t->layer->blocks[t->first + column] : &none, kept ? *list : behind);
+			if (__builtin_expect(!end, 0))
+				return 0;
+			if (__builtin_expect(!kept, 0))
+				continue;
+			*list = end;
 			const int mean = (int) sums[blocks[k].component];
 			fine &= mean >= -MOST_MEAN - 1 && mean <= MOST_MEAN;
-			l->means[block] = mean;
-			l->found[block] = at_least(levels, 1);
+			t->layer->means[t->first + column] = mean;
 		}
 	keep_cursor(&s->bits, &in);
 	memcpy(s->last_dc, sums, sizeof(sums));
@@ -159,77 +178,61 @@ level_row(Scan *s, int stop, const Target *target, Layer *spare)
 	return fine;
 }
 
-/* An MCU can have several rows of blocks. Bring the large levels from `from` on, which belong to n rows, into the order of
- * the rows. In each of them, they are in order already. */
+/* A row of MCUs */
 static int
-sort_large(Layer *l, size_t from, uint32_t first_row, int n)
+read_level_row(Scan *s, const Image *img, Target *target)
 {
-	const size_t count = l->larges - from;
-	if (n < 2 || !count)
-		return 1;
-	if (!large_room(l, l->larges + count))
-		return 0;
-	Large *const to = l->large + from, *const copy = l->large + l->larges;
-	memcpy(copy, to, count * sizeof(Large));
-	size_t done = 0;
-	for (int y = 0; y < n; y++) {
-		const uint32_t start = (first_row + y) * l->across * SQUARE, size = l->across * SQUARE;
-		for (size_t i = 0; i < count; i++)
-			if (copy[i].at - start < size)
-				to[done++] = copy[i];
+	Bits *const b = &s->bits;
+	while (s->x < s->across) {
+		if (s->interval && !s->left) {
+			if (at_marker(s, img) || (img->src[s->pos] & 0xf8) != 0xd0)
+				return 422;
+			s->pos++;
+			bits_start(b);
+			s->left = s->interval;
+			memset(s->last_dc, 0, sizeof(s->last_dc));
+		}
+		const int x = s->x, rest = s->across - x, stop = x + (s->interval && s->left < rest ? s->left : rest);
+		if (!level_row(s, stop, target))
+			return 422;
+		s->left -= s->interval ? s->x - x : 0;
+		if (s->x < stop) {
+			if (b->over)
+				return 422;
+			bits_fetch(b, img->src, &s->pos, img->len);
+			if (b->at < b->floor)
+				return 422;
+		}
 	}
-	return 1;
+	return 0;
 }
 
 static int
 read_only_scan(JpegReader *r, const Image *img, Layer *layers)
 {
 	Scan *const s = r->scan;
-	Bits *const b = &s->bits;
-	int8_t levels[SQUARE + 16];
-	int16_t mean;
-	uint64_t found;
-	Large large[SQUARE];
-	Layer spare = { .levels = levels, .means = &mean, .found = &found, .large = large, .large_room = SQUARE };
 	Target target[MOST_PARTS];
 	s->codes = r->codes;
-	b->bytes = r->input;
+	s->bits.bytes = r->input;
 	build_tables(s, 0);
 	for (s->y = 0; s->y < s->down; s->y++) {
+		int16_t *start = NULL;
 		for (int k = 0; k < s->parts; k++) {
 			const Part *const p = &s->part[k];
 			Layer *const l = &layers[p->component];
-			const int y = s->y * r->component[p->component].v + p->y;
-			target[k] = (Target) { l, (uint32_t) y * l->across, p->x, p->step, y < l->down ? l->across : 0 };
-		}
-		size_t large_before[MOST_LAYERS];
-		for (int i = 0; i < r->components; i++)
-			large_before[i] = layers[i].larges;
-		s->x = 0;
-		while (s->x < s->across) {
-			if (s->interval && !s->left) {
-				if (at_marker(s, img) || (img->src[s->pos] & 0xf8) != 0xd0)
-					return 422;
-				s->pos++;
-				bits_start(b);
-				s->left = s->interval;
-				memset(s->last_dc, 0, sizeof(s->last_dc));
-			}
-			const int x = s->x, rest = s->across - x, stop = x + (s->interval && s->left < rest ? s->left : rest);
-			if (!level_row(s, stop, target, &spare))
-				return 422;
-			s->left -= s->interval ? s->x - x : 0;
-			if (s->x < stop) {
-				if (b->over)
-					return 422;
-				bits_fetch(b, img->src, &s->pos, img->len);
-				if (b->at < b->floor)
-					return 422;
-			}
-		}
-		for (int i = 0; i < r->components; i++)
-			if (!sort_large(&layers[i], large_before[i], (uint32_t) s->y * r->component[i].v, r->component[i].v))
+			const int v = r->component[p->component].v, y = s->y * v + p->y;
+			if (!p->x && !p->y && !(start = rows_begin(l, v)))
 				return 413;
+			int16_t *const levels = start + (size_t) p->y * l->across * (SQUARE - 1);
+			target[k] = (Target) { l, (uint32_t) y * l->across, p->x, p->step, y < l->down ? l->across : 0, k - p->x, levels, levels };
+		}
+		s->x = 0;
+		const int status = read_level_row(s, img, target);
+		if (status)
+			return status;
+		for (int k = 0; k < s->parts; k++)
+			if (target[k].row == k && target[k].across)
+				row_ends(target[k].layer, target[k].first / target[k].across, target[k].levels, target[k].end - target[k].levels);
 	}
 	const int status = scan_ends(s, img);
 	if (s->pos > img->len || s->pos < r->pos)
@@ -241,48 +244,38 @@ read_only_scan(JpegReader *r, const Image *img, Layer *layers)
 
 /* ---- Several scans ---- */
 
-/* Take levels with exchanged rows and columns into the order of the file. */
-INLINE void
-in_order(const int16_t *in, int8_t *out)
-{
-	const vec a = wasm_i8x16_narrow_i16x8(wasm_v128_load(in), wasm_v128_load(in + 8)), b = wasm_i8x16_narrow_i16x8(wasm_v128_load(in + 16), wasm_v128_load(in + 24));
-	const vec c = wasm_i8x16_narrow_i16x8(wasm_v128_load(in + 32), wasm_v128_load(in + 40)), d = wasm_i8x16_narrow_i16x8(wasm_v128_load(in + 48), wasm_v128_load(in + 56));
-#define TAKE(from, ...) wasm_i8x16_relaxed_swizzle(from, wasm_i8x16_const(__VA_ARGS__))
-	const vec one = wasm_v128_or(wasm_v128_or(TAKE(a, 0, 8, 1, 2, 9, -1, -1, -1, 10, 3, 4, 11, -1, -1, -1, -1),
-		TAKE(b, -1, -1, -1, -1, -1, 0, 8, 1, -1, -1, -1, -1, 2, 9, -1, -1)), TAKE(c, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 8));
-	const vec two = wasm_v128_or(wasm_v128_or(TAKE(a, -1, -1, -1, 12, 5, 6, 13, -1, -1, -1, -1, -1, -1, -1, -1, -1),
-		TAKE(b, -1, 10, 3, -1, -1, -1, -1, 4, 11, -1, -1, -1, -1, -1, -1, -1)), wasm_v128_or(TAKE(c, 1, -1, -1, -1, -1, -1, -1, -1, -1, 2, 9, -1, -1, -1, 10, 3),
-		TAKE(d, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 8, 1, -1, -1)));
-	const vec three = wasm_v128_or(wasm_v128_or(TAKE(a, -1, -1, 14, 7, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1),
-		TAKE(b, 12, 5, -1, -1, -1, 6, 13, -1, -1, -1, -1, -1, -1, -1, -1, 14)), wasm_v128_or(TAKE(c, -1, -1, -1, -1, -1, -1, -1, 4, 11, -1, -1, -1, -1, 12, 5, -1),
-		TAKE(d, -1, -1, -1, -1, -1, -1, -1, -1, -1, 2, 9, 10, 3, -1, -1, -1)));
-	const vec four = wasm_v128_or(wasm_v128_or(TAKE(b, 7, 15, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1),
-		TAKE(c, -1, -1, 6, 13, -1, -1, -1, -1, 14, 7, 15, -1, -1, -1, -1, -1)), TAKE(d, -1, -1, -1, -1, 4, 11, 12, 5, -1, -1, -1, 6, 13, 14, 7, 15));
-#undef TAKE
-	wasm_v128_store(out, one);
-	wasm_v128_store(out + 16, two);
-	wasm_v128_store(out + 32, three);
-	wasm_v128_store(out + 48, four);
-}
-
 /* A row of blocks */
 STEP int
-rows_to_layer(Layer *l, const int16_t *in, uint32_t block, int n)
+row_to_layer(Layer *l, const int16_t *in, int y)
 {
-	int fine = 1;
-	for (int x = 0; x < n && fine; x++, in += SQUARE) {
-		int8_t *const levels = l->levels + (size_t) SQUARE * (block + x);
-		in_order(in, levels);
-		l->means[block + x] = in[0];
-		fine = in[0] >= -MOST_MEAN - 1 && in[0] <= MOST_MEAN;
-		/* The first level is the mean. */
-		const uint64_t found = l->found[block + x] = at_least(levels, 1) & ~1ull;
-		for (uint64_t large = found ? at_least(levels, LARGE) & ~1ull : 0; large; large &= large - 1) {
-			const int k = __builtin_ctzll(large);
-			fine &= note_large(l, block + x, k, in[jpeg_places[k]]);
+	int16_t *const start = rows_begin(l, 1), *to = start;
+	const uint32_t first = (uint32_t) y * l->across;
+	int most = 0, fine = 1;
+	if (!to)
+		return 413;
+	for (int x = 0; x < l->across; x++, in += SQUARE) {
+		Block b = { 0 };
+		/* Eight at a time, because most of them are 0 */
+		uint64_t found = 0;
+		for (int i = 0; i < SQUARE; i += 16) {
+			const vec pair = wasm_i8x16_narrow_i16x8(wasm_v128_load(in + i), wasm_v128_load(in + i + 8));
+			found |= (uint64_t) (uint16_t) ~wasm_i8x16_bitmask(wasm_i8x16_eq(pair, wasm_i8x16_const_splat(0))) << i;
 		}
+		uint64_t numbers = 0;
+		for (found &= ~1ull; found; found &= found - 1)
+			numbers |= 1ull << numbers_in_file[__builtin_ctzll(found)];
+		for (; numbers; numbers &= numbers - 1) {
+			const int k = __builtin_ctzll(numbers), level = in[jpeg_places[k]];
+			most |= abs(level);
+			note_level(&b, k, level);
+			*to++ = level;
+		}
+		l->blocks[first + x] = b;
+		l->means[first + x] = in[0];
+		fine &= in[0] >= -MOST_MEAN - 1 && in[0] <= MOST_MEAN;
 	}
-	return fine;
+	row_ends(l, y, start, to - start);
+	return fine && most <= MOST_LEVEL ? 0 : 422;
 }
 
 /* Read rows of MCUs up to this one. Those in front of r->base are gone. */
@@ -315,8 +308,9 @@ blocks_to_layers(JpegReader *r, const Image *img, Layer *layers)
 			const Component *const c = &r->component[i];
 			for (int y = row * c->v; y < (row + 1) * c->v && y < c->down; y++) {
 				const uint8_t *const blocks = r->coefficients + row_at(r->room, c->begin, c->row_bytes, (size_t) y - (size_t) r->base * c->v);
-				if (!rows_to_layer(&layers[i], (const int16_t *) blocks, (uint32_t) y * c->across, c->across))
-					return 422;
+				const int wrong = row_to_layer(&layers[i], (const int16_t *) blocks, y);
+				if (wrong)
+					return wrong;
 			}
 		}
 	}
@@ -331,7 +325,7 @@ allocate_layers(const JpegReader *r, Layer *layers)
 	size_t all = 0;
 	for (int i = 0; i < r->components; i++)
 		all += (size_t) r->component[i].across * r->component[i].down;
-	if (all > MOST_LAYERS_BYTES / (SQUARE + 10))
+	if (all > MOST_LAYERS_BLOCKS)
 		return 413;
 	for (int i = 0; i < r->components; i++) {
 		Layer *const l = &layers[i];
@@ -339,10 +333,10 @@ allocate_layers(const JpegReader *r, Layer *layers)
 		l->down = r->component[i].down;
 		const size_t n = (size_t) l->across * l->down;
 		l->means = malloc(2 * n);
-		l->found = malloc(8 * n);
-		l->levels = aligned_alloc(16, SQUARE * n);
-		l->so_far = malloc(4 * ((size_t) l->down + 1));
-		if (!l->means || !l->found || !l->levels || !l->so_far)
+		l->blocks = malloc(n * sizeof(Block));
+		l->row = malloc(l->down * sizeof(*l->row));
+		l->so_far = calloc((size_t) l->down + 1, sizeof(*l->so_far));
+		if (!l->means || !l->blocks || !l->row || !l->so_far)
 			return 413;
 	}
 	return 0;
@@ -408,19 +402,6 @@ first_blocks(JpegReader *r, const Image *img, Layer *layers)
 	return 0;
 }
 
-STEP void
-count_levels(Layer *l)
-{
-	uint32_t n = 0;
-	const uint64_t *found = l->found;
-	for (int y = 0; y < l->down; y++) {
-		l->so_far[y] = n;
-		for (int x = 0; x < l->across; x++)
-			n += __builtin_popcountll(*found++);
-	}
-	l->so_far[l->down] = n;
-}
-
 int
 jpeg_layers_read(JpegReader *r, const uint8_t *file, size_t size, Layer *layers)
 {
@@ -447,10 +428,7 @@ jpeg_layers_read(JpegReader *r, const uint8_t *file, size_t size, Layer *layers)
 		for (int k = 0; k < 64; k++)
 			if (r->component[i].precision[k])
 				return 415;
-	status = r->buffered ? blocks_to_layers(r, &img, layers) : 0;
-	for (int i = 0; i < r->components; i++)
-		count_levels(&layers[i]);
-	return status;
+	return r->buffered ? blocks_to_layers(r, &img, layers) : 0;
 }
 
 void
@@ -458,9 +436,12 @@ jpeg_layers_free(Layer *layers)
 {
 	for (int i = 0; i < MOST_LAYERS; i++) {
 		free(layers[i].means);
-		free(layers[i].found);
-		free(layers[i].levels);
-		free(layers[i].large);
+		free(layers[i].blocks);
+		free(layers[i].row);
 		free(layers[i].so_far);
+		for (Chunk *c = layers[i].chunk, *next; c; c = next) {
+			next = c->next;
+			free(c);
+		}
 	}
 }

@@ -133,38 +133,6 @@ band(int a, int b)
 	return ~0ull >> (63 - b) & ~0ull << a;
 }
 
-typedef struct {
-	const Large *next, *end;
-} Exact;
-
-/* Large levels from this block on */
-static Exact
-exact_from(const Layer *l, uint32_t block)
-{
-	size_t from = 0, to = l->larges;
-	while (from < to) {
-		const size_t middle = (from + to) / 2;
-		if (l->large[middle].at < SQUARE * block)
-			from = middle + 1;
-		else
-			to = middle;
-	}
-	return (Exact) { l->large + from, l->large + l->larges };
-}
-
-/* A level that isn't 0. Blocks and the levels in them have to come in order. */
-INLINE int
-exact_level(const Layer *l, Exact *e, uint32_t block, int k)
-{
-	const int level = l->levels[(size_t) SQUARE * block + k];
-	if (__builtin_expect(level > -LARGE && level < LARGE, 1))
-		return level;
-	const uint32_t at = SQUARE * block + k;
-	while (e->next < e->end && e->next->at < at)
-		e->next++;
-	return e->next < e->end ? e->next->value : level;
-}
-
 INLINE uint32_t *
 put(uint32_t *to, Counts *c, int symbol, uint32_t bits, int n)
 {
@@ -181,12 +149,20 @@ put_ends(uint32_t *to, Counts *c, int ends)
 	return put(to, c, n << 4, ends - (1 << n), n);
 }
 
-/* The levels of a block in this band (T.81, F.1.2.2 and G.1.2.2). *before: where the last one is */
+/* The place in a block's list of the level which is the lowest one in `some` */
+INLINE int
+place_of_first(uint64_t all, uint64_t some)
+{
+	return __builtin_popcountll(all & (some - 1) & ~some);
+}
+
+/* The levels of a block in this band (T.81, F.1.2.2 and G.1.2.2). found: which ones are sent. all: which ones are in the
+ * list of levels. *before: where the last one is */
 INLINE uint32_t *
-put_levels(uint32_t *to, Counts *c, const Layer *l, Exact *e, uint32_t block, uint64_t found, int *before, int low)
+put_levels(uint32_t *to, Counts *c, const int16_t *levels, uint64_t all, uint64_t found, int *before, int low)
 {
 	for (; found; found &= found - 1) {
-		const int k = __builtin_ctzll(found), level = exact_level(l, e, block, k), sign = level >> 31;
+		const int k = __builtin_ctzll(found), level = levels[place_of_first(all, found)], sign = level >> 31;
 		const int size = ((level ^ sign) - sign) >> low, n = bit_length(size);
 		int zeros = k - *before - 1;
 		for (; zeros > 15; zeros -= 16)
@@ -203,24 +179,25 @@ first_tokens(uint32_t *to, Counts *c, const Layer *l, const Plan *p, Rows rows)
 {
 	const uint64_t inside = band(p->first, p->last);
 	const int low = p->low, last = p->last, first = p->first;
-	Exact e = exact_from(l, (uint32_t) rows.from * l->across);
 	int ends = 0;
-	for (int y = rows.from; y < rows.to; y += rows.every)
-		for (uint32_t block = (uint32_t) y * l->across, end = block + l->across; block < end; block++) {
-			uint64_t found = l->found[block] & inside;
-			if (found && low)
-				found &= at_least(l->levels + (size_t) SQUARE * block, 1 << low);
+	for (int y = rows.from; y < rows.to; y += rows.every) {
+		const int16_t *levels = l->row[y];
+		const Block *const blocks = l->blocks + (size_t) y * l->across;
+		for (int x = 0; x < l->across; x++) {
+			const uint64_t all = blocks[x].at_least[0], found = blocks[x].at_least[low] & inside;
 			if (found) {
 				if (ends)
 					to = put_ends(to, c, ends);
 				int before = first - 1;
-				to = put_levels(to, c, l, &e, block, found, &before, low);
+				to = put_levels(to, c, levels, all, found, &before, low);
 				ends = before < last;
 			} else if (++ends == MOST_RUN) {
 				to = put_ends(to, c, ends);
 				ends = 0;
 			}
+			levels += __builtin_popcountll(all);
 		}
+	}
 	return ends ? put_ends(to, c, ends) : to;
 }
 
@@ -239,13 +216,13 @@ put_plain(uint32_t *to, Plain *p)
 	return to;
 }
 
-/* The bit `low` of the levels which are in `known`, in this order. ones: the levels which have this bit */
+/* The bit `low` of the levels which are in `known`, in this order. all: those in the list */
 INLINE uint32_t *
-put_known(uint32_t *to, Counts *c, Plain *p, uint64_t known, uint64_t ones)
+put_known(uint32_t *to, Counts *c, Plain *p, const int16_t *levels, uint64_t all, uint64_t known, int low)
 {
 	c->plain += __builtin_popcountll(known);
 	for (; known; known &= known - 1) {
-		p->bits = p->bits << 1 | (ones >> __builtin_ctzll(known) & 1);
+		p->bits = p->bits << 1 | (abs(levels[place_of_first(all, known)]) >> low & 1);
 		if (++p->n == MOST_PLAIN)
 			to = put_plain(to, p);
 	}
@@ -259,25 +236,15 @@ later_tokens(uint32_t *to, Counts *c, const Layer *l, const Plan *p, Rows rows)
 {
 	const uint64_t inside = band(p->first, p->last);
 	const int low = p->low, last = p->last, first = p->first;
-	const vec bit = wasm_i8x16_splat(1 << low);
 	uint32_t *end_token = NULL;
 	Plain plain = { 0 };
 	int ends = 0;
-	for (int y = rows.from; y < rows.to; y += rows.every)
-		for (uint32_t block = (uint32_t) y * l->across, end = block + l->across; block < end; block++) {
-			const int8_t *const levels = l->levels + (size_t) SQUARE * block;
-			uint64_t next = l->found[block] & inside, known = 0, ones = 0;
-			if (next) {
-				known = next & at_least(levels, 2 << low);
-				if (low)
-					next &= at_least(levels, 1 << low);
-				next &= ~known;
-				if (known) {
-#define ONES(i) wasm_i8x16_ne(wasm_v128_and(wasm_i8x16_abs(wasm_v128_load(levels + 16 * (i))), bit), wasm_i8x16_const_splat(0))
-					ones = four_masks(ONES(0), ONES(1), ONES(2), ONES(3));
-#undef ONES
-				}
-			}
+	for (int y = rows.from; y < rows.to; y += rows.every) {
+		const int16_t *levels = l->row[y];
+		const Block *const blocks = l->blocks + (size_t) y * l->across;
+		for (int x = 0; x < l->across; x++) {
+			const uint64_t all = blocks[x].at_least[0];
+			uint64_t known = blocks[x].at_least[low + 1] & inside, next = blocks[x].at_least[low] & inside & ~known;
 			int before = first - 1;
 			if (next) {
 				if (ends) {
@@ -295,30 +262,30 @@ later_tokens(uint32_t *to, Counts *c, const Layer *l, const Plan *p, Rows rows)
 							zeros &= zeros - 1;
 						const uint64_t passed = zeros ^ (zeros - 1);
 						to = put(to, c, 0xf0, 0, 0);
-						to = put_plain(put_known(to, c, &plain, between & known & passed, ones), &plain);
+						to = put_plain(put_known(to, c, &plain, levels, all, between & known & passed, low), &plain);
 						between &= ~passed;
 						zeros &= zeros - 1;
 						run -= 16;
 					}
-					to = put(to, c, run << 4 | 1, levels[k] > 0, 1);
+					to = put(to, c, run << 4 | 1, levels[place_of_first(all, next)] > 0, 1);
 					if (between & known)
-						to = put_plain(put_known(to, c, &plain, between & known, ones), &plain);
+						to = put_plain(put_known(to, c, &plain, levels, all, between & known, low), &plain);
 					before = k;
 				}
-				if (before == last)
-					continue;
-				known &= band(before + 1, last);
+				known &= before == last ? 0 : band(before + 1, last);
 			}
-			if (!ends++)
+			if (before < last && !ends++)
 				end_token = to++;
 			if (known)
-				to = put_known(to, c, &plain, known, ones);
+				to = put_known(to, c, &plain, levels, all, known, low);
 			if (ends == MOST_RUN) {
 				to = put_plain(to, &plain);
 				put_ends(end_token, c, ends);
 				ends = 0;
 			}
+			levels += __builtin_popcountll(all);
 		}
+	}
 	if (ends) {
 		to = put_plain(to, &plain);
 		put_ends(end_token, c, ends);
@@ -351,16 +318,20 @@ enum { MEAN = 257 };
 STEP uint32_t *
 all_tokens(uint32_t *to, Counts *means, Counts *c, const Layer *l, Rows rows)
 {
-	const uint32_t from = (uint32_t) rows.from * l->across, end = (uint32_t) rows.to * l->across;
-	int last = from ? l->means[from - 1] : 0;
-	Exact e = exact_from(l, from);
-	for (uint32_t block = from; block < end; last = l->means[block++]) {
-		put_mean(to, means->symbols, l->means[block] - last);
-		*to++ += MEAN;
-		int before = 0;
-		to = put_levels(to, c, l, &e, block, l->found[block], &before, 0);
-		if (before < 63)
-			to = put(to, c, 0, 0, 0);
+	uint32_t block = (uint32_t) rows.from * l->across;
+	int last = block ? l->means[block - 1] : 0;
+	for (int y = rows.from; y < rows.to; y++) {
+		const int16_t *levels = l->row[y];
+		for (int x = 0; x < l->across; last = l->means[block], x++, block++) {
+			const uint64_t all = l->blocks[block].at_least[0];
+			put_mean(to, means->symbols, l->means[block] - last);
+			*to++ += MEAN;
+			int before = 0;
+			to = put_levels(to, c, levels, all, all, &before, 0);
+			if (before < 63)
+				to = put(to, c, 0, 0, 0);
+			levels += __builtin_popcountll(all);
+		}
 	}
 	return to;
 }

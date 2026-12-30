@@ -206,7 +206,7 @@ static size_t
 random_file(uint8_t **file)
 {
 	static const uint8_t COLORS[] = { 1, 3, 3, 3, 3, 4 };
-	const int components = COLORS[some(6)], large = !some(12), w = 1 + some(large ? 700 : 90), h = 1 + some(large ? 500 : 90);
+	const int components = COLORS[some(6)], large = !some(12), w = 1 + some(large ? 900 : 90), h = 1 + some(large ? 900 : 90);
 	uint8_t *const pixels = malloc((size_t) w * h * components);
 	random_pixels(pixels, w, h, components);
 	Errors e;
