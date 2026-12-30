@@ -755,12 +755,37 @@ segment(Output *out, int marker, int size)
 	return p + 4;
 }
 
-/* An RGB profile that says the same as no profile. See save_profile(). */
+/* Is this an RGB profile that we can read? See save_profile(). */
 static int
-is_needless(const uint8_t *p, uint32_t n)
+is_known(const uint8_t *p, uint32_t n)
 {
 	return n >= 132 && n <= MOST_PROFILE && PROFILE_NUMBER(p, 16) == 0x52474220 && PROFILE_NUMBER(p, 36) == 0x61637370 && PROFILE_NUMBER(p, 0) == n &&
-		PROFILE_NUMBER(p, 128) <= (n - 132) / 12 && profile_is_srgb(p, n);
+		PROFILE_NUMBER(p, 128) <= (n - 132) / 12;
+}
+
+/* A part of the color profile. Returns 0 if memory runs out. */
+static int
+write_profile(Output *out, int part, int parts, const uint8_t *data, uint32_t size)
+{
+	uint8_t *const p = segment(out, 0xe2, 14 + size);
+	if (!p)
+		return 0;
+	memcpy(p, "ICC_PROFILE", 12);
+	p[12] = part;
+	p[13] = parts;
+	memcpy(p + 14, data, size);
+	return 1;
+}
+
+/* A profile with a single part: none if it says the same as sRGB, or a short one that says the same as this one */
+static int
+write_known_profile(Output *out, const uint8_t *profile, uint32_t n)
+{
+	uint8_t bytes[SHORT_PROFILE];
+	if (profile_is_srgb(profile, n))
+		return 1;
+	const size_t size = shorten_profile(bytes, profile, n);
+	return size && size < n ? write_profile(out, 1, 1, bytes, size) : write_profile(out, 1, 1, profile, n);
 }
 
 /* What tells decoders how to show the picture: which colors it has, how to turn it, and its color profile */
@@ -784,15 +809,13 @@ write_meaning(const JpegReader *r, const uint8_t *file, Output *out)
 	int whole = d->parts > 0;
 	for (int i = 1; i <= d->parts; i++)
 		whole &= d->start[i] != 0;
-	if (whole && !(d->parts == 1 && r->components != 4 && is_needless(file + d->start[1], d->size[1])))
-		for (int i = 1; i <= d->parts; i++) {
-			if (!(p = segment(out, 0xe2, 14 + d->size[i])))
+	if (whole && d->parts == 1 && r->components != 4 && is_known(file + d->start[1], d->size[1])) {
+		if (!write_known_profile(out, file + d->start[1], d->size[1]))
+			return 0;
+	} else if (whole)
+		for (int i = 1; i <= d->parts; i++)
+			if (!write_profile(out, i, d->parts, file + d->start[i], d->size[i]))
 				return 0;
-			memcpy(p, "ICC_PROFILE", 12);
-			p[12] = i;
-			p[13] = d->parts;
-			memcpy(p + 14, file + d->start[i], d->size[i]);
-		}
 	if (r->adobe) {
 		const uint8_t ADOBE[12] = { 'A', 'd', 'o', 'b', 'e', 0, 100, 0, 0, 0, 0, r->adobe - 1 };
 		if (!(p = segment(out, 0xee, sizeof(ADOBE))))
