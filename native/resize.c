@@ -988,7 +988,66 @@ PROMISE(
 	f->changed = rect_join(f->changed, orientation >= 5 ? (Rect) { line, first, 1, n } : (Rect) { first, line, n, 1 });
 }
 
-/* Copy a finished row to its place. */
+#ifdef CBMC
+#include "proofs/memory/strip-place.h"
+
+anything(strip_x);
+anything(strip_y);
+#define STRIP_POINT(x, y, w, h) ((x) >= 0 && (x) < (w) && (y) >= 0 && (y) < (h))
+#define STRIP_IMAGE(w, h, o) ((w) >= 1 && (w) <= MOST_SAMPLES && (h) >= 1 && (h) <= MOST_SAMPLES && (o) >= 1 && (o) <= 8)
+#define STRIP_SITE(x, y, w, h, o) (PRODUCT(STRIP_ROW(x, y, w, h, o), STRIP_WIDTH(w, h, o)) + STRIP_COLUMN(x, y, w, h, o))
+
+static uint32_t
+strip_site(int x, int y, int w, int h, int o)
+PROMISE(
+	needs(STRIP_IMAGE(w, h, o) && STRIP_POINT(x, y, w, h))
+	writes()
+	gives(returned < PRODUCT(w, h) && returned == STRIP_SITE(x, y, w, h, o))
+	gives(returned == PLACE(x, STRIP_LINE(y, h, o), w, h, o))
+)
+{
+	exchanged(w, h);
+	return line_start(STRIP_ROW(x, y, w, h, o), STRIP_HEIGHT(w, h, o), STRIP_WIDTH(w, h, o)) + STRIP_COLUMN(x, y, w, h, o);
+}
+
+/* A different source pixel has a different destination. A forward
+ * copy of a whole strip cannot touch a different source row. */
+static void
+strip_apart(int a, int b, int x, int y, int w, int h, int o)
+PROMISE(
+	needs(STRIP_IMAGE(w, h, o) && STRIP_POINT(a, b, w, h) && STRIP_POINT(x, y, w, h))
+	writes()
+	gives((STRIP_SITE(a, b, w, h, o) == STRIP_SITE(x, y, w, h, o)) == (a == x && b == y))
+	gives(o >= 5 || b == y || STRIP_SITE(a, b, w, h, o) < PRODUCT(STRIP_LINE(y, h, o), w) ||
+		STRIP_SITE(a, b, w, h, o) >= PRODUCT(STRIP_LINE(y, h, o), w) + w)
+)
+{
+	const unsigned i = STRIP_ROW(a, b, w, h, o), j = STRIP_ROW(x, y, w, h, o), width = STRIP_WIDTH(w, h, o);
+	(void) line_start(i, STRIP_HEIGHT(w, h, o), width);
+	(void) line_start(j, STRIP_HEIGHT(w, h, o), width);
+	lines_apart(i, j, width);
+	lines_apart(j, i, width);
+}
+
+/* The library takes a byte count. Check the actual arguments and
+ * identify the corresponding source for every destination in range. */
+#define memcpy(dst, src, bytes_) do { \
+	uint32_t *const dest_ = (dst); \
+	const uint32_t *const source_ = (src); \
+	const size_t length_ = (bytes_); \
+	const uint32_t start_ = PRODUCT(line, w) + first; \
+	const int inside_ = observed >= start_ && observed - start_ < length_ / sizeof(uint32_t); \
+	__CPROVER_assert(!copied && dest_ == to + start_ && source_ == from + first && \
+		length_ == sizeof(uint32_t) * (end - first) && inside_ == (b == y && a >= first && a < end) && \
+		(!inside_ || source_ + (observed - start_) == from + a), "the forward copy has exactly the requested columns"); \
+	memcpy(dest_, source_, length_); \
+	copied = 1; \
+} while (0)
+
+#define STRIP_SO_FAR(until) (to[observed] == (b == y && a >= first && a < (until) ? from[a] : old))
+#endif
+
+/* Copy a finished row to its place. Proof: separate; z3 */
 static void
 place_row(Filter *f, const uint8_t *row, uint8_t *out)
 PROMISE(
@@ -1002,11 +1061,18 @@ PROMISE(
 	const int line = 0xd8 >> orientation & 1 ? h - 1 - y : y;
 	const uint32_t *const from = (const uint32_t *) row;
 	uint32_t *const to = (uint32_t *) out;
+	only_proof(
+		const int a = (unsigned) strip_x < (unsigned) w ? strip_x : 0, b = (unsigned) strip_y < (unsigned) h ? strip_y : 0;
+		const uint32_t observed = strip_site(a, b, w, h, orientation), old = to[observed];
+		__CPROVER_assert(line == STRIP_LINE(y, h, orientation), "the row is measured from the correct edge");
+	)
 	if (f->update)
 		note_changes(f, from, to, line);
 	exchanged(w, h);
 	if (orientation == 1 || orientation == 4) {
+		only_proof(int copied = 0; strip_apart(a, b, first, y, w, h, orientation);)
 		memcpy(to + line_start(line, h, w) + first, from + first, 4 * (end - first));
+		only_proof(__CPROVER_assert(copied, "a forward row includes a copy");)
 		return;
 	}
 	uint32_t at = pixel_place(first, line, w, h, orientation);
@@ -1015,13 +1081,19 @@ PROMISE(
 	LOOP(
 		writes(x, at, whole(out))
 		keeps(x >= first && x <= end && (x == w || at == PLACE(x, line, w, h, orientation)))
+		keeps(STRIP_SO_FAR(x))
 		lessens(end - x)
 	)
 	{
 		(void) pixel_place(x, line, w, h, orientation); /* only for the proof */
+		only_proof(strip_apart(a, b, x, y, w, h, orientation);)
 		to[at] = from[x];
 	}
+	only_proof(__CPROVER_assert(STRIP_SO_FAR(end), "the turned strip reaches its last column");)
 }
+#ifdef CBMC
+#undef memcpy
+#endif
 
 static void
 half_pixels(const uint8_t *rows, const uint8_t *held, size_t stride, uint8_t *out, int n, int alpha)

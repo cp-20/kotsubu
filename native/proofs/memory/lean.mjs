@@ -46,6 +46,8 @@ const programs = [
         space: "Kotsubu.Spec.Vp8.PlacementFollowed", what: "vp8-placement.h", functions: /^vp8_says_(room|offsets)$/ },
     { source: "gif-reader.c gif.c", target: "GifFollowed.lean", space: "Kotsubu.Spec.GifPlaces.Followed", what: "gif.h and gif-canvas.h", functions: /^(gif_says_(start|block|more|last|drawn|counts)|walk_(file|begin|scan_block|block|part|end|end_image|end_extension|scan|plays|has)|seen_(begin|index|image))$/ },
     { source: "gif.c", target: "FramesFollowed.lean", space: "Kotsubu.Spec.Frames.Followed", what: "../../frame-sum.h", functions: /^count_frame$/ },
+    { source: "proofs/memory/strip-place.h", knows: "STRIP_COORDINATES", uses: "all", target: "StripFollowed.lean",
+        space: "Kotsubu.Spec.Strip.Followed", what: "strip-place.h", functions: /^strip_/ },
     { source: "resize.c areas.c lanczos.c", whole: true, uses: "all", target: "AreasFollowed.lean", space: "Kotsubu.Spec.Areas.Followed",
         what: "the code for areas_axis, common_divisor and next_total", functions: /^(areas_axis|next_total)$/ },
     { source: "gif-reader.c", target: "LzwFollowed.lean", space: "Kotsubu.Spec.Places.Followed", what: "lzw.h", functions: /^lzw_says(_(begin|color|block|end|gone|code))?$/ },
