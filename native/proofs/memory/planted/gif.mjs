@@ -30,7 +30,7 @@ export default [
     scan("no movie begins", "begin_movie", "status = d->begun ? 0 : 413;", "status = 413;", value),
     scan("an animation ends after its first frame", "add_frames", "		if (!status && !d->begun)", "		if (!status && d->begun)\n			return 413;\n		if (!status && !d->begun)", value),
     scan("a still picture has no room", "still_frame", "!(img->scratch = malloc(planned(4 * product(ROWS, w), PLAN_GIF_ROWS(ROWS, w)))))", "((img->scratch = malloc(planned(4 * product(ROWS, w), PLAN_GIF_ROWS(ROWS, w)))), 1))", value),
-    scan("no other writer can open a file", "gif_open", "if (!s->gif || gif_reserve(s->gif, scan.restores))", "if (!s->gif || !gif_reserve(s->gif, scan.restores))", value),
+    scan("no other writer can open a file", "gif_open", "fits = !gif_reserve(s->gif, scan.restores);", "fits = gif_reserve(s->gif, scan.restores);", value),
     scan("only the first frame is there for other writers", "gif_next", "index != s->index ? 500 :", "index != s->index ? 500 : index ? 413 :", value),
     scan("a file with one frame is too large", "convert_gif", "	if (!img->animated)\n		return still_frame(img);", "	if (!img->animated)\n		return 413;", value),
     scan("a file is too large for its first frame", "read_first_frame", "		status = still_frame(img);", "		status = 413;", value),

@@ -62,9 +62,10 @@ right. Much has no such statement, and this page names it: whole conversions, fo
 everything about the pixels of TIFF and SVG files, and [some ways through the functions with
 SIMD](#arithmetic).
 
-**Changed since then, and not proven again:** nothing. If a function with a proof changes, it
-gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs
-of its callers would be wrong, too, if it broke its promise.
+**Changed since then, and not proven again:** `gif_open`, `gif_next` and `gif_close` in
+[gif.c](../native/gif.c), which read GIF files that become AVIF. If a function with a proof changes, it
+gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs of its
+callers would be wrong, too, if it broke its promise.
 
 ## A correct result
 

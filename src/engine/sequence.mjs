@@ -91,13 +91,18 @@ export function nativeMovie(v, bytes, kind, p, av) {
         handle = open(ptr + 32, bytes.length, p.width, p.height, ptr);
         const k = ptr >>> 2;
         if (!handle) return { status: v.HEAPU32[k] };
-        const [width, height, frames, loops, , , turned] = v.HEAPU32.subarray(k, k + 7), orientation = kind === "gif" ? 1 : turned;
+        const [width, height, frames, loops, w, h, orientation] = v.HEAPU32.subarray(k, k + 7), sides = [w, h, width, height];
         let i = 0;
         // The time, and pixels which are valid until the next call
         function read() {
             const at = next(handle, i++, ptr + 16), ms = v.HEAPU32[k + 4];
             return at ? { at, ms } : { status: ms };
         }
+        // A GIF file gives frames with the size of the result.
+        if (kind === "gif") return encodeMovie(v, av, p, { frames, loops }, () => {
+            const f = read();
+            return f.status ? f : { ...f, sides, parts: [[f.at, w * h * 4]] };
+        });
         return resizeMovie(v, { width, height, frames, loops, orientation, next: read }, p, av);
     } finally {
         if (handle) close(handle);

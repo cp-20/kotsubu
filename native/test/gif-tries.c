@@ -9,7 +9,7 @@ static int counted_read(Gif *g, const uint8_t *data, size_t size, GifFrame *fram
 #include "../gif.c"
 #undef gif_read
 
-static long files, second_tries, avoided, seen_frames;
+static long files, second_tries, avoided, seen_frames, smaller_frames, same_frames;
 static const Frame *all_frames;
 static const char *file_name;
 static unsigned next_frame, tries;
@@ -75,6 +75,81 @@ check_scan(const File *f, int w, int h)
 	gif_free(g);
 }
 
+/* Frames for other modules: each one has to be the same as if the whole canvas got smaller at once. `count` is how many the file has,
+ * or -1 if it's damaged. */
+static void
+check_source(const File *f, int count)
+{
+	/* The file stays where it is, and nothing behind it may be read. */
+	uint8_t *const data = malloc(f->size);
+	memcpy(data, f->data, f->size);
+	const int w = data[6] | data[7] << 8, h = data[8] | data[9] << 8, kind = some(6);
+	uint32_t meta[GIF_META], time = 0;
+	const int x = !kind ? w : kind == 1 ? (w + 1) / 2 : 1 + some(w), y = !kind ? h : kind == 1 ? (h + 1) / 2 : 1 + some(kind == 2 ? 3 : h);
+	GifSource *const s = gif_open(data, f->size, x, y, meta);
+	if (!s) {
+		if (count >= 0)
+			fail("%s: status %u", file_name, meta[0]);
+		free(data);
+		return;
+	}
+	const int out_w = meta[4], out_h = meta[5];
+	if ((int) meta[0] != w || (int) meta[1] != h || out_w != smaller(w, x) || out_h != smaller(h, y) || (count >= 0 && (int) meta[2] != count))
+		fail("%s: %u frames of %u x %u, which become %d x %d", file_name, meta[2], meta[0], meta[1], out_w, out_h);
+	const size_t size = (size_t) 4 * out_w * out_h;
+	Gif *const g = gif_new(data, f->size, w, h, GIF_RGBA);
+	Shrink *const all = shrink_new(w, h, out_w, out_h);
+	uint16_t *const marks = all_marked(w, h);
+	uint8_t *const expected = malloc(size);
+	GifFrame frame;
+	/* One more than there are */
+	for (unsigned i = 0; i <= meta[2]; i++) {
+		const uint8_t *const now = gif_next(s, i, &time);
+		const int status = gif_read(g, data, f->size, &frame);
+		if (!now) {
+			if (!status || (int) time != status || (count >= 0 && (int) i < count))
+				fail("%s: status %u for frame %u, and not %d", file_name, time, i, status);
+			break;
+		}
+		if (status || time != frame.delay * 10) {
+			fail("%s: frame %u takes %u ms", file_name, i, time);
+			break;
+		}
+		if (s->shrink) {
+			memset(expected, 0, size);
+			shrink_update(all, g->canvas, NULL, (Rect) { 0, 0, w, h }, marks, expected);
+			smaller_frames++;
+		}
+		else
+			same_frames++;
+		if (memcmp(now, s->shrink ? expected : g->canvas, size)) {
+			fail("%s: frame %u is different with %d x %d pixels", file_name, i, out_w, out_h);
+			break;
+		}
+	}
+	free(expected);
+	free(marks);
+	shrink_free(all);
+	gif_free(g);
+	gif_close(s);
+	free(data);
+}
+
+static void
+check_sources(const File *f, size_t header, int count)
+{
+	check_source(f, count);
+	File damaged = { .data = malloc(f->size), .size = f->size };
+	for (int k = 0; k < 3; k++) {
+		memcpy(damaged.data, f->data, f->size);
+		for (int i = 1 + some(5); i > 0; i--)
+			damaged.data[header + some(f->size - header)] = some(256);
+		damaged.size = some(3) ? f->size : header + some(f->size - header);
+		check_source(&damaged, -1);
+	}
+	free(damaged.data);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -92,13 +167,15 @@ main(int argc, char **argv)
 		put16(&f, 0);
 		if (global)
 			put_palette(&f, colors, depth);
+		const size_t header = f.size;
 		size_t end = 0;
 		for (int k = 0; k < count; k++) {
 			end = f.size;
 			list[k] = put_frame(&f, w, h, global ? colors : NULL, depth, !k);
 		}
 		/* Without the end of the last frame, it doesn't count. */
-		if (!some(4))
+		const int complete = some(4) > 0;
+		if (!complete)
 			f.size = end + some(f.size - end);
 		else
 			put8(&f, 0x3b);
@@ -114,11 +191,13 @@ main(int argc, char **argv)
 				fail("%s: %u tries", name, tries);
 		}
 		check_scan(&f, w, h);
+		check_sources(&f, header, complete ? count : -1);
 		for (int k = 0; k < count; k++)
 			free(list[k].pixels);
 		free(f.data);
 	}
 	printf("gif-tries: %ld files with %ld frames, %ld began again because of holes, and %ld scans have avoided that\n", files, seen_frames, second_tries, avoided);
+	printf("gif-tries: %ld frames that got smaller for other modules, and %ld as large as before\n", smaller_frames, same_frames);
 	if (!second_tries || !avoided)
 		fail("the files have no such frames");
 	return finish();
