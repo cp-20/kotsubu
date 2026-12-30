@@ -1,0 +1,17 @@
+/* Write a JPEG file again with fewer bytes and exactly the same pixels */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "options.h"
+#include "output.h"
+
+typedef struct {
+	int width, height;             /* of the file, before its orientation */
+	int turned;                    /* the orientation exchanges width and height */
+} RepackedSize;
+
+/* Only the scans and the codes are other ones. The orientation and the color profile stay, unless the profile says the
+ * same as sRGB. All other data that isn't part of the picture is left out, such as the camera and previews. Returns 0,
+ * or a status if the file has to stay as it is: 409 if nothing smaller was found, or if it has a second picture that
+ * changes how the first one looks, such as a gain map for bright screens. */
+int jpeg_repack(const uint8_t *file, size_t size, enum Effort effort, Output *out, RepackedSize *found);

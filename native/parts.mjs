@@ -26,7 +26,7 @@ const words = text => text.trim().split(/\s+/);
 const core = `alpha-mask areas bmp checksums codecs exif format-choice grow lanczos marks memory output planes profile resize shrink strips unseen webp-file
     complete/codec`;
 const parts = {
-    "read-jpeg": "jpeg-data jpeg-reader jpeg-wide",
+    "read-jpeg": "jpeg-data jpeg-reader jpeg-repack jpeg-wide",
     "read-png": "apng png-chunks png-reader zlib-reader",
     "read-gif": "gif gif-planes gif-reader",
     "read-webp": "alpha-reader vp8/decoder vp8/pixels vp8l-colors vp8l-picture vp8l-predict vp8l-reader webp-animation webp-file webp-reader",

@@ -15,6 +15,7 @@
 #include "../codec.h"
 #include "../format-choice.h"
 #include "../jpeg-reader.h"
+#include "../jpeg-repack.h"
 #include "../jpeg-writer.h"
 #include "../planned.h"
 #include "../png-reader.h"
@@ -977,6 +978,21 @@ webp_below(uint8_t *data, size_t len, int w, int h, int quality, int ways, size_
 		status = encode_below(&config, &img, avif, &out);
 	}
 	finish(&img, &out, status, 0);
+	return &last;
+}
+
+/* Write a JPEG file with fewer bytes and the same pixels, see jpeg-repack.h. The data comes from malloc() and is freed. */
+EMSCRIPTEN_KEEPALIVE
+const Result *
+proxy_repack(uint8_t *data, size_t len, int effort)
+{
+	Output out = { 0 };
+	RepackedSize s = { 0 };
+	const int status = len > MOST_FILE ? 413 : jpeg_repack(data, len, effort, &out, &s);
+	free(data);
+	if (status)
+		output_clear(&out);
+	last = (Result) { status, s.turned ? s.height : s.width, s.turned ? s.width : s.height, s.turned ? s.height : s.width, s.turned ? s.width : s.height, 1, 0, .out = out };
 	return &last;
 }
 

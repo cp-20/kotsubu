@@ -4760,6 +4760,7 @@ PROMISE(needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->
 }
 
 #include "jpeg-samples.h"
+#include "jpeg-levels.h"
 
 /* The plans for memory rely on this, see native/proofs/Rules.lean. */
 _Static_assert(sizeof(Scan) <= 1800 && MOST_CODES * sizeof(Codes) <= 3328 && INPUT_ROOM <= 21504, "a scan needs more memory");
