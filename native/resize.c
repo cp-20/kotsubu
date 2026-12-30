@@ -958,7 +958,27 @@ PROMISE(
 
 #define NEW_LINE(f) (object(f, sizeof(Filter)) && FILTER_SIZES(f) && FILTER_CHOICE(f) && IN_RESULT(f, (f)->changed))
 
-/* Add the pixels of a row which differ to the rectangle of changes. */
+#ifdef CBMC
+/* One column of the selected strip. Neither end may pass it if the
+ * pixel has changed. The first and last differences also show why
+ * their bounding rectangle cannot be any smaller. */
+anything(change_x);
+#define SEEN_CHANGE (!different || (a <= chosen && chosen <= b))
+#define FOUND_EDGES (a >= start && b < end && a <= b + 1 && SEEN_CHANGE)
+#define STILL_SAME(r, s) ((r).x == (s).x && (r).y == (s).y && (r).w == (s).w && (r).h == (s).h)
+#define CHANGE_AT(k) (row[k] != old[PLACE(k, line, w, h, orientation)])
+#define HAS_WIDTH(r, x0, x1) ((r).x <= (x0) && (r).x + (r).w > (x1))
+#define HAS_HEIGHT(r, y0, y1) ((r).y <= (y0) && (r).y + (r).h > (y1))
+#define COVERS_CHANGES(r) (orientation >= 5 ? HAS_WIDTH(r, line, line) && HAS_HEIGHT(r, lo, hi) : \
+	HAS_WIDTH(r, lo, hi) && HAS_HEIGHT(r, line, line))
+#define TIGHT_SIDE(r, old, field, extent, l, u) \
+	(((r).field == (l) || (!rect_empty(old) && (r).field == (old).field)) && \
+		((r).field + (r).extent == (u) + 1 || (!rect_empty(old) && (r).field + (r).extent == (old).field + (old).extent)))
+#define CHANGE_BOUNDS(r) (TIGHT_SIDE(r, saved, x, w, orientation >= 5 ? line : lo, orientation >= 5 ? line : hi) && \
+	TIGHT_SIDE(r, saved, y, h, orientation >= 5 ? lo : line, orientation >= 5 ? hi : line))
+#endif
+
+/* Add the pixels of a row which differ to the rectangle of changes. Proof: separate; z3 */
 static void
 note_changes(Filter *f, const uint32_t *row, const uint32_t *old, int line)
 PROMISE(
@@ -970,22 +990,44 @@ PROMISE(
 	const int w = f->out_w, h = f->out_h, orientation = f->orientation;
 	int a = f->below.start, b = f->below.end - 1;
 	exchanged(w, h);
+	only_proof(
+		const int start = f->below.start, end = f->below.end;
+		const int chosen = change_x >= start && change_x < end ? change_x : start;
+		const int different = row[chosen] != old[pixel_place(chosen, line, w, h, orientation)];
+		const Rect saved = f->changed;
+	)
 	if (orientation == 1 || orientation == 4) {
 		const uint32_t *const same = old + line_start(line, h, w);
 		while (a + 3 <= b && wasm_i32x4_all_true(wasm_i32x4_eq(wasm_v128_load(row + a), wasm_v128_load(same + a))))
-		LOOP(writes(a) keeps(a >= 0 && a <= w) lessens(w - a))
+		LOOP(writes(a) keeps(FOUND_EDGES) lessens(w - a))
 			a += 4;
 	}
 	while (a <= b && row[a] == old[pixel_place(a, line, w, h, orientation)])
-	LOOP(writes(a) keeps(a >= 0 && a <= w) lessens(w - a))
+	LOOP(writes(a) keeps(FOUND_EDGES) lessens(w - a))
 		a++;
 	while (a < b && row[b] == old[pixel_place(b, line, w, h, orientation)])
-	LOOP(writes(b) keeps(a <= b && b < w) lessens(b))
+	LOOP(writes(b) keeps(FOUND_EDGES && (entered(b) < a || a <= b)) lessens(b))
 		b--;
+	only_proof(
+		__CPROVER_assert(a <= b || (!different && STILL_SAME(f->changed, saved)), "a strip with no differences leaves the rectangle alone");
+	)
 	if (a > b)
 		return;
+	only_proof(
+		const int lo = MIRRORS(orientation) ? w - 1 - b : a, hi = MIRRORS(orientation) ? w - 1 - a : b;
+		(void) pixel_place(a, line, w, h, orientation);
+		(void) pixel_place(b, line, w, h, orientation);
+		__CPROVER_assert(CHANGE_AT(a) && CHANGE_AT(b), "the two ends of the strip have changed");
+		__CPROVER_assert(!different || (ALONG(chosen, w, orientation) >= lo && ALONG(chosen, w, orientation) <= hi),
+			"no difference lies outside the two ends");
+	)
 	const int first = MIRRORS(orientation) ? w - 1 - b : a, n = b - a + 1;
 	f->changed = rect_join(f->changed, orientation >= 5 ? (Rect) { line, first, 1, n } : (Rect) { first, line, n, 1 });
+	only_proof(
+		__CPROVER_assert(rect_empty(saved) || rect_contains(f->changed, saved), "earlier changes stay inside the rectangle");
+		__CPROVER_assert(COVERS_CHANGES(f->changed), "the new rectangle includes both ends of the strip");
+		__CPROVER_assert(CHANGE_BOUNDS(f->changed), "each edge of the rectangle touches a change");
+	)
 }
 
 #ifdef CBMC

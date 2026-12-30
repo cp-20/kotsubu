@@ -5,6 +5,15 @@ const repeat = (what, name, from, to, why = gives) => [what, "repeats.h", name, 
 const area = (what, name, from, to, why = gives) => [what, "resize.c", name, from, to, why];
 
 export default [
+    area("the first check skips a difference in the fourth lane", "note_changes", "wasm_v128_load(row + a), wasm_v128_load(same + a)", "wasm_v128_load(row + a), wasm_v128_load(row + a)", value),
+    area("a changed pixel at the start of a strip is skipped", "note_changes", "a <= b && row[a] == old[pixel_place(a,", "a <= b && row[a] != old[pixel_place(a,", value),
+    area("the last changed pixel is discarded", "note_changes", "a < b && row[b] == old[pixel_place(b,", "a < b && row[b] != old[pixel_place(b,", value),
+    area("a strip keeps one unchanged pixel on the left", "note_changes", "a <= b && row[a] == old[pixel_place(a,", "a < b && row[a] == old[pixel_place(a,", "the two ends of the strip have changed"),
+    area("a strip keeps one unchanged pixel on the right", "note_changes", "a < b && row[b] == old[pixel_place(b,", "a + 1 < b && row[b] == old[pixel_place(b,", "the two ends of the strip have changed"),
+    area("a strip loses the preceding rectangle", "note_changes", "rect_join(f->changed, orientation >= 5 ?", "rect_join((Rect) { 0 }, orientation >= 5 ?", "earlier changes stay inside the rectangle"),
+    area("a strip omits the last difference from the rectangle", "note_changes", "n = b - a + 1;", "n = b - a;", "the new rectangle includes both ends of the strip"),
+    area("the changed rectangle includes an unchanged row", "note_changes", "(Rect) { first, line, n, 1 });", "(Rect) { first, line, n, line + 1 < h ? 2 : 1 });", "each edge of the rectangle touches a change"),
+    area("the changed rectangle forgets the mirror", "note_changes", "first = MIRRORS(orientation) ? w - 1 - b : a, n =", "first = a, n =", "the new rectangle includes both ends of the strip"),
     area("a turned strip uses its first pixel for every column", "strip_site", "+ STRIP_COLUMN(x, y, w, h, o);", "+ STRIP_COLUMN(0, y, w, h, o);", gives),
     area("being in the same row is enough to be at the same place", "strip_apart", "== (a == x && b == y))", "== (a == x || b == y))", gives),
     area("a quarter turn starts at the wrong edge", "place_row", "const int line = 0xd8 >> orientation", "const int line = 0x98 >> orientation", "the row is measured from the correct edge"),
