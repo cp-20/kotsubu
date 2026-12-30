@@ -55,3 +55,21 @@ test("quality auto goes with the other options", async () => {
     for (const quality of ["Auto", "best", "80", ["auto"], ""])
         await assert.rejects(convert(file, { quality }), error => error instanceof KotsubuError && error.code === "INVALID_OPTIONS");
 });
+
+test("with format auto, each format gets its own quality", async () => {
+    const formats = new Set();
+    for (const [noise, flat] of [[0, true], [12, false], [60, false]]) for (const save of ["png", "jpeg"]) {
+        const file = await pixels(400, 300, noise, flat)[save]().toBuffer(), all = { quality: "auto", format: "auto" };
+        for (const accept of ["image/avif,image/webp,*/*", ["avif"], "image/webp,*/*", "*/*", ["jpeg"], ["png"], undefined]) {
+            const found = await convert(file, { ...all, accept }), label = `${noise} ${flat} ${save} ${accept}: ${found.format}`;
+            formats.add(found.format);
+            // Next to AVIF, only smaller files count, so a WebP file can come from somewhere else than usually.
+            const alone = await convert(file, { format: found.format, quality: "auto" });
+            assert(same(found, alone) || (String(accept).includes("avif") && found.format === "webp"), label);
+        }
+        const exact = await convert(file, { ...all, lossless: true, accept: "image/avif,image/webp" }), shown = data => sharp(Buffer.from(data)).removeAlpha().raw().toBuffer();
+        assert.equal(exact.format, "webp");
+        if (save === "png") assert.equal(Buffer.compare(await shown(exact.data), await shown(file)), 0);
+    }
+    assert.deepEqual([...formats].sort(), ["avif", "jpeg", "png", "webp"]);
+});

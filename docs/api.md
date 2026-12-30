@@ -129,6 +129,7 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
 - **`quality`** is about the look: the result is about as good as a lossy WebP file with this number. So an AVIF file for 80
   is the one of `format: "avif"` with 68, and a JPEG file the one with 76. These are medians, and single pictures differ.
   At 100, or with `lossless: true`, all pixels stay exact, and the result is WebP or else PNG.
+  [`quality: "auto"`](#one-look-for-all-pictures) works here, too: each format gets the quality that is enough.
 - **Animations** become WebP, or without that PNG. Some browsers only show the first frame of an AVIF animation, and their
   header doesn't tell. An AVIF animation only comes out if `accept` has neither WebP nor PNG.
 - **Time comes first.** AVIF takes longer. If that would probably be too long for the 10 ms of a free Worker, and WebP would
