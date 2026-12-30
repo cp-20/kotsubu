@@ -12,12 +12,15 @@ static const uint16_t chroma_cost[4] = { 302, 984, 439, 642 };
 
 /* ---- What belongs to a macroblock ---- */
 
+/* What the modes of blocks cost, by the modes above and to the left. Four bits hold any mode. */
+typedef struct {
+	int32_t score[16][16][12] __attribute__((aligned(16)));
+	int32_t least[16][16];       /* the smallest of these */
+} Prices;
+
 /* What does not change after vp8_new() */
 typedef struct {
 	Matrix small, large, second, chroma;
-	/* By the modes above and to the left. Four bits hold any mode. */
-	int32_t submode_score[16][16][12] __attribute__((aligned(16)));
-	int32_t least_submode[16][16];   /* the smallest of these */
 	int32_t large_score[4] __attribute__((aligned(16)));
 	int32_t chroma_score[4] __attribute__((aligned(16)));
 	/* Costs of the bits for the modes, and for having one for each block */
@@ -64,9 +67,16 @@ typedef struct {
 
 typedef struct {
 	const Settings *settings;
-	const Settings *finer;       /* the ones for flat areas, or NULL */
-	uint32_t finer_count;        /* macroblocks with these */
+	const Prices *prices;
+	const Settings *usual;       /* those of most macroblocks */
+	const Prices *usual_prices;  /* finer and coarser steps have these, too: they are near enough */
+	const Settings *flat;        /* the ones for flat areas, or NULL */
+	const Settings *varied;      /* finer and coarser ones, or NULL */
+	float middle;                /* what a usual macroblock of the picture is worth, see worth_of() */
+	uint32_t kinds[4];           /* how many macroblocks have each kind of steps */
 	int row_skip;                /* the first row of the symbols that say whether there are coefficients, and perhaps which steps */
+	int usual_skip;              /* the same with the usual steps */
+	int kind;                    /* of the steps that are in use */
 	uint32_t *tokens, *modes;    /* the next symbols */
 	uint8_t *above_y, *above_u, *above_v, *above_modes;
 	uint16_t *above_set;
@@ -81,14 +91,24 @@ typedef struct {
 	uint8_t samples[4];
 } Macroblock;
 
+#define SETTINGS(m) (object((m)->settings, sizeof(Settings)) && object((m)->prices, sizeof(Prices)))
+
 /* A flat area with a color between two steps would get a tint, which is easy to see in a screenshot. With coarse steps, a macroblock
  * where this happens gets finer ones. Those after it repeat its color for nothing. */
 enum {
 	COARSE_COLOR = 12,           /* Colors with this step or a larger one need that: up to Q79. */
-	FINER_STEP = 22,             /* the index of the finer steps. Their colors are as at Q80. */
+	FLAT_STEP = 22,              /* the index of the finer steps. Their colors are as at Q80. */
 	/* The samples of a flat macroblock differ by at most so much, in its colors and in its brightness. */
 	FLAT_COLOR = 2, FLAT_LIGHT = 4,
 	FAR_COLOR = 48,              /* An error of a color is too large from here on, in 1/64 of a level. */
+};
+
+/* The kinds of steps that a macroblock can have. These are the segments of the format. */
+enum {
+	USUAL_STEPS, FINER_STEPS, COARSER_STEPS, FLAT_STEPS, STEP_KINDS,
+	/* Fewer macroblocks than this save less than the map of their kinds takes. */
+	FEW_VARIED = 48,
+	SAMPLED = 64,                /* so many of them tell what a usual one is worth, or up to twice as many */
 };
 
 /* ---- Variables which are only used during a call ---- */
@@ -117,7 +137,9 @@ static Branches branches;
 static TokenProbs probs;
 static Header header;
 static int ready;                /* the tables are complete */
-static Settings finer;           /* those for flat areas: the same for all encoders */
+static Settings flat;            /* those for flat areas: the same for all encoders */
+static Prices flat_prices;
+static Settings varied[2];       /* finer and coarser ones for the picture that is being added */
 /* The macroblock that is being coded. At a constant address, most of its parts need no
  * check of their bounds. */
 static Macroblock current __attribute__((aligned(16)));
@@ -129,7 +151,7 @@ static struct {
 } around __attribute__((aligned(16)));
 
 #define VP8_VARIABLES , whole(rows), whole(row_bits), whole(mode_vecs), whole(submode_cost), whole(ending_row), \
-	whole(&current), whole(&around), whole(&lanes), whole(counts), whole(branches), whole(probs), whole(&header), whole(&finer), ready
+	whole(&current), whole(&around), whole(&lanes), whole(counts), whole(branches), whole(probs), whole(&header), whole(&flat), whole(&flat_prices), whole(varied), ready
 #include "encoder.h"
 _Static_assert(QUEUE == VP8_QUEUE && PARTITIONS == QUEUE * (MAX_PARTS + 1) && COLUMNS * 16 > VP8_SIDE, "these belong together");
 
@@ -137,7 +159,7 @@ _Static_assert(QUEUE == VP8_QUEUE && PARTITIONS == QUEUE * (MAX_PARTS + 1) && CO
 
 typedef struct {
 	int width, height;
-	uint32_t rows, macroblocks, skipped, finer;
+	uint32_t rows, macroblocks, skipped, kinds[STEP_KINDS];
 	uint32_t early;              /* rows which are coded already */
 	uint32_t symbols;            /* of all coefficients */
 	int part_bits;               /* of the number of partitions for them */
@@ -155,9 +177,14 @@ typedef struct {
 
 struct Vp8 {
 	Settings settings;
-	int has_finer;               /* Flat macroblocks can have the finer steps. */
-	int usual_share;             /* the probability of a macroblock with the usual steps */
-	int one_kind;                /* This batch has no other macroblocks, so it doesn't say which is which. */
+	Prices prices;
+	int has_flat;                /* Flat macroblocks can have steps of their own. */
+	int has_varied;              /* Others can have finer or coarser ones. */
+	int steps[STEP_KINDS];            /* the indices of all of them */
+	int share[3];                /* the probabilities of USUAL_STEPS or FINER_STEPS, then of USUAL_STEPS and of COARSER_STEPS in their halves */
+	int one_kind;                /* This batch has only the usual kind, so it doesn't say which macroblock has which. */
+	int vary;                    /* The picture that is being added has finer and coarser steps, too. */
+	float middle;                /* see Macroblock */
 	Vp8Tuning tuning;
 	int filter;
 
@@ -353,20 +380,20 @@ PROMISE(
 
 /* The small mode with the fewest bits for two neighbours */
 static void
-find_least(Settings *s)
-PROMISE(needs(object(s, sizeof(Settings))) writes(*s))
+find_least(Prices *p)
+PROMISE(needs(object(p, sizeof(Prices))) writes(*p))
 {
 	for (int above = 0; above < SUBMODES; above++)
-	COUNTS(above, SUBMODES, whole(s))
+	COUNTS(above, SUBMODES, whole(p))
 		for (int left = 0; left < SUBMODES; left++)
-		COUNTS(left, SUBMODES, whole(s))
+		COUNTS(left, SUBMODES, whole(p))
 		{
-			const int32_t *const score = s->submode_score[above][left];
+			const int32_t *const score = p->score[above][left];
 			int least = score[0];
 			for (int mode = 1; mode < SUBMODES; mode++)
 			COUNTS(mode, SUBMODES, least)
 				least = score[mode] < least ? score[mode] : least;
-			s->least_submode[above][left] = least;
+			p->least[above][left] = least;
 		}
 }
 
@@ -378,6 +405,23 @@ vp8_step(int quality)
 	return vp8_ac_steps[clamp(t.step, 0, 127)];
 }
 
+/* The bits of these modes with the steps of `ac` */
+static void
+set_prices(Prices *p, const Vp8Tuning *t, int ac)
+PROMISE(
+	needs(object(p, sizeof(Prices)) && object(t, sizeof(Vp8Tuning)) && ac >= 4 && ac <= 284)
+	writes(*p)
+)
+{
+	const float bit = t->submode_weight * ac * ac;
+	for (int above = 0; above < SUBMODES; above++)
+	COUNTS(above, SUBMODES, whole(p))
+		for (int left = 0; left < SUBMODES; left++)
+		COUNTS(left, SUBMODES, whole(p))
+			submode_scores(p->score[above][left], submode_cost[above][left], bit);
+	find_least(p);
+}
+
 static void
 set_scores(Settings *s, const Vp8Tuning *t, int ac)
 PROMISE(
@@ -387,12 +431,6 @@ PROMISE(
 {
 	const float bit = t->submode_weight * ac * ac;
 	const int one = 145; /* the fixed probability of having a mode for each block, in 1/256 */
-	for (int above = 0; above < SUBMODES; above++)
-	COUNTS(above, SUBMODES, whole(s))
-		for (int left = 0; left < SUBMODES; left++)
-		COUNTS(left, SUBMODES, whole(s))
-			submode_scores(s->submode_score[above][left], submode_cost[above][left], bit);
-	find_least(s);
 	for (int i = 0; i < 4; i++)
 	COUNTS(i, 4, whole(s))
 	{
@@ -416,7 +454,7 @@ PROMISE(needs(object(q, sizeof(Matrix))) writes())
 	return least > 0 ? least * least : 0;
 }
 
-/* Everything that depends on the steps */
+/* Everything else that depends on the steps */
 static void
 set_steps(Settings *s, const Vp8Tuning *t)
 PROMISE(
@@ -446,11 +484,43 @@ PROMISE(
 	s->quiet_chroma += !s->quiet_chroma;
 }
 
+/* The indices of steps that are about 0.84 and 1.16 times as large. With these, the points of public pictures stay the same on average. */
+static int
+finer_step(int step)
+PROMISE(needs(step >= 0 && step <= 127) writes() gives(returned >= 0 && returned <= step))
+{
+	int i = step;
+	while (i > 0 && 32 * vp8_ac_steps[i - 1] >= 27 * vp8_ac_steps[step])
+	LOOP(writes(i) keeps(i >= 0 && i <= step) lessens(i))
+		i--;
+	return i;
+}
+
+static int
+coarser_step(int step)
+PROMISE(needs(step >= 0 && step <= 127) writes() gives(returned >= step && returned <= 127))
+{
+	int i = step;
+	while (i < 127 && 32 * vp8_ac_steps[i + 1] <= 37 * vp8_ac_steps[step])
+	LOOP(writes(i) keeps(i >= step && i <= 127) lessens(127 - i))
+		i++;
+	return i;
+}
+
+/* Level 40 of libwebp, for a single segment */
+static int
+smoothing_for(int step)
+PROMISE(needs(step >= 0 && step <= 127) writes() gives(returned >= 0 && returned <= 63))
+{
+	const int level = (vp8_ac_steps[step] >> 2) * 200 / 256;
+	return level < 2 ? 0 : level > 63 ? 63 : level;
+}
+
 static void
 set_quantizers(Vp8 *v)
 PROMISE(
 	needs(ENCODER(v))
-	writes(v->settings, v->has_finer, v->tuning, v->filter)
+	writes(v->settings, v->prices, v->has_flat, v->has_varied, bytes(v->steps, sizeof(v->steps)), v->tuning, v->filter)
 )
 {
 	Vp8Tuning *const t = &v->tuning;
@@ -459,11 +529,14 @@ PROMISE(
 	t->second = clamp(t->second, -15, 15);
 	t->chroma_mean = clamp(t->chroma_mean, -15, 15);
 	set_steps(&v->settings, t);
-	v->has_finer = vp8_dc_steps[clamp(t->step + t->chroma_mean, 0, 117)] >= COARSE_COLOR;
-	const int ac = vp8_ac_steps[t->step];
-	/* Level 40 of libwebp, for a single segment */
-	const int level = (ac >> 2) * 200 / 256;
-	v->filter = t->filter >= 0 ? t->filter : level < 2 ? 0 : level > 63 ? 63 : level;
+	set_prices(&v->prices, t, vp8_ac_steps[t->step]);
+	v->has_flat = vp8_dc_steps[clamp(t->step + t->chroma_mean, 0, 117)] >= COARSE_COLOR;
+	v->steps[USUAL_STEPS] = t->step;
+	v->steps[FINER_STEPS] = finer_step(t->step);
+	v->steps[COARSER_STEPS] = coarser_step(t->step);
+	v->steps[FLAT_STEPS] = FLAT_STEP;
+	v->has_varied = t->varied && v->steps[FINER_STEPS] < v->steps[COARSER_STEPS];
+	v->filter = t->filter >= 0 ? t->filter : smoothing_for(t->step);
 }
 
 /* ---- Memory ---- */
@@ -500,8 +573,9 @@ vp8_new(const Vp8Tuning *t)
 		block_tables();
 		Vp8Tuning usual;
 		vp8_tuning(&usual, 50);
-		usual.step = FINER_STEP;
-		set_steps(&finer, &usual);
+		usual.step = FLAT_STEP;
+		set_steps(&flat, &usual);
+		set_prices(&flat_prices, &usual, vp8_ac_steps[FLAT_STEP]);
 		ready = 1;
 	}
 	Vp8 *const v = aligned_alloc(16, sizeof(*v));
@@ -1859,7 +1933,7 @@ next_score(vec scores[3], unsigned last)
 	return least_score(scores);
 }
 
-/* Four modes, which are always valid indices of submode_score */
+/* Four modes, which are always valid indices of the scores */
 INLINE void
 load_modes(uint8_t out[4], const uint8_t in[4])
 {
@@ -2089,7 +2163,7 @@ typedef struct {
 	vec prediction, waves[2];    /* the coefficients of the rest */
 } Block;
 
-/* What the bits of a mode cost, from its price in submode_score */
+/* What the bits of a mode cost, from its score */
 #define BITS_OF(prices, mode) ((unsigned) (any_at(&(prices)[(mode) % SUBMODES]) >> 4) * COST_UNIT)
 
 /* How many modes to compare, if the best one by its error has this error. The estimated costs of others are only
@@ -2145,19 +2219,19 @@ PROMISE(
 INLINE void
 choose_mode(Macroblock *m, Split *s, int i, Block *b)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(s, sizeof(Split)))
+	needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(s, sizeof(Split)))
 	needs(i >= 0 && i < 16 && object(b, sizeof(Block)))
 	writes(m->work, *s, *b)
 )
 {
 	const int at = 5 * (i >> 2) + (i & 3) + 6;
 	const int above = s->modes[at - 5] & 15, left = s->modes[at - 1] & 15;
-	const int32_t *const bits = m->settings->submode_score[above][left];
+	const int32_t *const bits = m->prices->score[above][left];
 	vec *const near = &NEAR(m, i & 3, i >> 2);
 	const vec e = edge_of(near), one = pick8(e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 	/* Next to text and lines, many blocks are between pixels of a single color. Then all modes predict the same. */
 	if (!wasm_v128_any_true(wasm_v128_xor(e, one))) {
-		const int least = m->settings->least_submode[above][left];
+		const int least = m->prices->least[above][left];
 		s->modes[at] = least & 15;
 		s->score += least >> 4;
 		*b = (Block) { .prediction = one };
@@ -2214,7 +2288,7 @@ PROMISE(
 STEP int
 code_split(Macroblock *m, Split *out, unsigned limit)
 PROMISE(
-	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && object(m->above_modes, 4) && object(out, sizeof(Split)))
+	needs(BRIGHTNESS(m) && SETTINGS(m) && object(m->above_modes, 4) && object(out, sizeof(Split)))
 	writes(m->work, *out)
 )
 {
@@ -2331,13 +2405,13 @@ PROMISE(needs(object(m, sizeof(Macroblock))) writes(m->work))
 /* About how much the brightness costs with a mode for each block, after code_split(). Proof: any-loads */
 STEP unsigned
 cost_of_split(const Macroblock *m, const Split *s)
-PROMISE(needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(s, sizeof(Split))) writes())
+PROMISE(needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(s, sizeof(Split))) writes())
 {
 	const Settings *const v = m->settings;
 	unsigned cost = v->small_bits;
 	for (int i = 0; i < 16; i++) {
 		const int at = 5 * (i >> 2) + (i & 3) + 6;
-		cost += BITS_OF(v->submode_score[s->modes[at - 5] & 15][s->modes[at - 1] & 15], s->modes[at]);
+		cost += BITS_OF(m->prices->score[s->modes[at - 5] & 15][s->modes[at - 1] & 15], s->modes[at]);
 		if (!(m->unseen >> i & 1))
 			cost += cost_of(m->work.small[i], &m->small);
 	}
@@ -2347,7 +2421,7 @@ PROMISE(needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settin
 /* The same with a single mode, after transform_large() */
 STEP unsigned
 cost_of_large(const Macroblock *m, int mode)
-PROMISE(needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings))) writes())
+PROMISE(needs(object(m, sizeof(Macroblock)) && SETTINGS(m)) writes())
 {
 	const Settings *const v = m->settings;
 	unsigned cost = v->large_bits[mode & 3];
@@ -2454,7 +2528,7 @@ PROMISE(
 STEP unsigned
 try_colors(Macroblock *m, int mode, vec c[8][2], unsigned most)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(c, 16 * sizeof(vec)))
+	needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(c, 16 * sizeof(vec)))
 	writes(m->work, bytes(c, 16 * sizeof(vec)))
 )
 {
@@ -2479,7 +2553,7 @@ PROMISE(
 STEP int
 code_chroma(Macroblock *m, int mode, vec scores, int tries)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs(object(m, sizeof(Macroblock)) && SETTINGS(m) && object(m->above_u, 8) && object(m->above_v, 8))
 	writes(m->work, m->left, bytes(m->above_u, 8), bytes(m->above_v, 8))
 )
 {
@@ -2687,7 +2761,7 @@ put_nothing(Macroblock *m)
 	memset(m->left.modes, 0, 4);
 	*m->above_set = 0;
 	m->left.set = 0;
-	*m->modes++ = fixed_symbol(m->row_skip + 1);
+	*m->modes++ = fixed_symbol(m->usual_skip + 1);
 	*m->modes++ = fixed_symbol(ROW_I16 + MODE_DC);
 	*m->modes++ = fixed_symbol(ROW_CHROMA + MODE_DC);
 }
@@ -2704,7 +2778,7 @@ squared(int a, int b)
 INLINE int
 is_plain(const Macroblock *m, const uint8_t samples[4])
 {
-	const Settings *const v = m->settings;
+	const Settings *const v = m->usual;
 	const int y = m->above_y[0], a = m->above_u[0], b = m->above_v[0];
 	const vec light = wasm_i8x16_splat(y), colors = low_halves(wasm_i8x16_splat(a), wasm_i8x16_splat(b));
 	const vec other = wasm_v128_or(wasm_v128_xor(wasm_v128_load(m->above_y), light),
@@ -2716,7 +2790,7 @@ is_plain(const Macroblock *m, const uint8_t samples[4])
 	if (wasm_v128_any_true(wasm_v128_or(other, other2)))
 		return 0;
 	const int error = 256 * squared(samples[0], y), error2 = 64 * (squared(samples[1], a) + squared(samples[2], b));
-	return error < v->quiet && (int) ((unsigned) error + v->large_score[MODE_DC]) <= v->penalty && error2 < (m->finer ? 64 : v->quiet_chroma);      /* the finer steps could make any other color exact */
+	return error < v->quiet && (int) ((unsigned) error + v->large_score[MODE_DC]) <= v->penalty && error2 < (m->flat ? 64 : v->quiet_chroma);       /* the steps for flat areas could make any other color exact */
 }
 
 /* Returns whether the macroblock has no coefficients. */
@@ -2724,7 +2798,7 @@ static int
 code_macroblock(Macroblock *m, int has_above, int has_left)
 PROMISE(
 	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
-	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
+	needs(BRIGHTNESS(m) && SETTINGS(m) && TOKENS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
 	needs(object(m->above_set, sizeof(uint16_t)) && object(m->modes, sizeof(uint32_t) * MB_MODES))
 	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->work)
 	writes(bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8), bytes(m->above_modes, 4), *m->above_set)
@@ -3003,23 +3077,30 @@ PROMISE(
 {
 	const Vp8Tuning *t = &v->tuning;
 	put_bits(h, 0, 2);                    /* colour space, clamping */
-	const int two = v->has_finer && !v->one_kind;
-	put_bits(h, two, 1);                  /* Are there segments? The first one has the usual steps, and the third one the finer ones. */
-	if (two) {
+	const int several = v->has_flat || v->has_varied ? !v->one_kind : 0;
+	put_bits(h, several, 1);              /* Are there segments? */
+	if (several) {
 		put_bits(h, 7, 3);            /* a map, and values that replace the usual ones */
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < STEP_KINDS; i++)
+		COUNTS(i, STEP_KINDS, *h)
+		{
 			put_bits(h, 1, 1);
-			put_bits(h, i == 2 ? FINER_STEP : t->step, 7);
+			put_bits(h, v->steps[i], 7);
 			put_bits(h, 0, 1);
 		}
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < STEP_KINDS; i++)
+		COUNTS(i, STEP_KINDS, *h)
+		{
 			put_bits(h, 1, 1);
-			put_bits(h, v->filter, 6);
+			put_bits(h, i == FINER_STEPS || i == COARSER_STEPS ? smoothing_for(clamp(v->steps[i], 0, 127)) : v->filter, 6);
 			put_bits(h, 0, 1);
 		}
-		put_bits(h, 1, 1);
-		put_bits(h, v->usual_share, 8);
-		put_bits(h, 0, 2);            /* no probabilities for the other two segments */
+		for (int i = 0; i < 3; i++)
+		COUNTS(i, 3, *h)
+		{
+			put_bits(h, 1, 1);
+			put_bits(h, v->share[i], 8);
+		}
 	}
 	put_bits(h, 0, 1);                    /* normal loop filter */
 	put_bits(h, v->filter, 6);
@@ -3285,30 +3366,44 @@ PROMISE(needs(1) writes(heap))
 	}
 }
 
+/* The probability of a zero, from how often there is one and how often there isn't */
+static int
+share_of_zeros(uint64_t zeros, uint64_t ones)
+PROMISE(needs(zeros <= UINT32_MAX && ones <= UINT32_MAX) writes() gives(returned >= 1 && returned <= 255))
+{
+	const uint64_t all = zeros + ones;
+	const int share = 255 - (int) (all ? (ones * 255 + all / 2) / all & 255 : 0);
+	return share < 1 ? 1 : share;
+}
+
 /* Choose what the pictures have in common, from the symbols so far, and make the first table. `complete` says that no more symbols follow. */
 static void
 begin_batch(Vp8 *v, int count, int complete)
 PROMISE(
 	needs(ENCODER(v) && count >= 1 && count <= QUEUE)
-	writes(bytes(v->frames, sizeof(v->frames)), v->skip, v->usual_share, v->one_kind, v->tables, v->begun, WRITES_TABLE(v), heap)
+	writes(bytes(v->frames, sizeof(v->frames)), v->skip, bytes(v->share, sizeof(v->share)), v->one_kind, v->tables, v->begun, WRITES_TABLE(v), heap)
 	gives(v->tables >= 1 && v->tables <= TABLES)
 	gives(any_picture < 0 || any_picture >= count || (ANY_FRAME(v).table >= 0 && ANY_FRAME(v).table < v->tables))
 	gives(v->said.head == v->said.last && (any_table != 0 || v->said.vectors == v->said.last))
 )
 {
-	uint64_t macroblocks = 0, skipped = 0, found = 0;
+	uint64_t macroblocks = 0, skipped = 0;
+	uint32_t kinds[STEP_KINDS] = { 0 };
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, macroblocks, skipped, found)
+	COUNTS(i, count, macroblocks, skipped, whole(kinds))
 	{
 		macroblocks += v->frames[i].macroblocks;
 		skipped += v->frames[i].skipped;
-		found += v->frames[i].finer;
+		for (int k = 0; k < STEP_KINDS; k++)
+			kinds[k] += v->frames[i].kinds[k];
 	}
 	const int skip = skipped && macroblocks ? 255 - (int) (skipped * 255 / macroblocks & 255) : 255;
 	v->skip = skip ? skip : 1;
-	const int share = 255 - (int) (macroblocks ? (found * 255 + macroblocks / 2) / macroblocks : 0);
-	v->usual_share = share < 1 ? 1 : share;
-	v->one_kind = v->has_finer && complete && !found;
+	const uint64_t others = (uint64_t) kinds[COARSER_STEPS] + kinds[FLAT_STEPS];
+	v->share[0] = share_of_zeros(((uint64_t) kinds[USUAL_STEPS] + kinds[FINER_STEPS]) & UINT32_MAX, others & UINT32_MAX);
+	v->share[1] = share_of_zeros(kinds[USUAL_STEPS], kinds[FINER_STEPS]);
+	v->share[2] = share_of_zeros(kinds[COARSER_STEPS], kinds[FLAT_STEPS]);
+	v->one_kind = (v->has_flat || v->has_varied) && complete && !kinds[FINER_STEPS] && !others;
 	for (int i = 0; v->one_kind && i < count; i++)
 	COUNTS(i, count, heap)
 		leave_out_steps(v->frames[i].modes);
@@ -3528,7 +3623,7 @@ PROMISE(
 /* The symbols of a row of macroblocks */
 typedef struct {
 	Run tokens;
-	uint32_t modes, skipped, finer;
+	uint32_t modes, skipped, kinds[STEP_KINDS];
 } Coded;
 
 enum {
@@ -3554,7 +3649,7 @@ samples_of(uint8_t out[4], uint32_t pixel)
 INLINE int
 all_plain(Macroblock *m, const Strip *s, int column)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && object(m->settings, sizeof(Settings)) && object(m->above_y, 16) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs(object(m, sizeof(Macroblock)) && object(m->usual, sizeof(Settings)) && object(m->above_y, 16) && object(m->above_u, 8) && object(m->above_v, 8))
 	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16)
 	writes(m->single, bytes(m->samples, sizeof(m->samples)))
 )
@@ -3642,11 +3737,45 @@ sum_of_color(const vec x[8])
 	return wasm_i32x4_extract_lane(sum, 0) + wasm_i32x4_extract_lane(sum, 1) + wasm_i32x4_extract_lane(sum, 2) + wasm_i32x4_extract_lane(sum, 3);
 }
 
+/* What it is worth to have finer steps in this macroblock: the logarithm to base 2 of what they do for the look with each bit, against
+ * the mean of many public pictures. Errors are easy to see where there is a weak pattern, and hide in a strong one. They are also easier to see
+ * in the dark than in the light. For each macroblock of such pictures, finer and coarser steps changed SSIMULACRA2 and butteraugli,
+ * and this function fits both. Returns NO_WORTH for one color, which has no waves. */
+#define NO_WORTH -100.f
+STEP float
+worth_of(const vec light[32])
+PROMISE(needs(object(light, 512)) writes())
+{
+	vec squares = wasm_i32x4_splat(0), means = squares, all = squares;
+	for (int i = 0; i < 32; i += 8) {
+		vec sums[4];
+		for (int k = 0; k < 4; k++) {
+			const vec a = light[i + 2 * k], b = light[i + 2 * k + 1];
+			squares = wasm_i32x4_add(squares, wasm_i32x4_add(wasm_i32x4_dot_i16x8(a, a), wasm_i32x4_dot_i16x8(b, b)));
+			sums[k] = wasm_i32x4_extadd_pairwise_i16x8(wasm_i16x8_add(a, b));
+		}
+		/* Each lane is the sum of another block of 4 x 4 samples. */
+		const vec p = zip_low32(sums[0], sums[1]), q = zip_high32(sums[0], sums[1]), r = zip_low32(sums[2], sums[3]), s = zip_high32(sums[2], sums[3]);
+		const vec two = wasm_i32x4_add(p, q), more = wasm_i32x4_add(r, s);
+		const vec four = wasm_i32x4_add(wasm_i64x2_shuffle(two, more, 0, 2), wasm_i64x2_shuffle(two, more, 1, 3));
+		means = wasm_i32x4_add(means, wasm_i32x4_mul(four, four));
+		all = wasm_i32x4_add(all, four);
+	}
+	const int sum = wasm_i32x4_extract_lane(sum_lanes(all), 0), square = wasm_i32x4_extract_lane(sum_lanes(squares), 0);
+	const int waves = 16 * square - wasm_i32x4_extract_lane(sum_lanes(means), 0);       /* 4096 times the mean variance of the blocks */
+	if ((int64_t) 256 * square - (int64_t) sum * sum < 3600)       /* a variance below 0.055 */
+		return NO_WORTH;
+	/* From the samples of a file, 16 to 235, to levels from 0 to 255 */
+	const float scale = 255 / 219.f, variance = waves * (scale * scale / 4096), level = (sum / 256.f - 16) * scale;
+	const float fine = log2f(1 + variance), x = fine < 10 ? fine : 10, y = level < 16 ? 16 : level > 240 ? 240 : level;
+	return (x < 4 ? 0.42f + 0.2325f * x : 1.35f - 0.52f * (x - 4)) + (y < 80 ? -0.23f + 0.85f / 64 * (y - 16) : y < 160 ? 0.62f - 0.006f * (y - 80) : 0.14f - 0.67f / 80 * (y - 160));
+}
+
 /* Whether this macroblock is flat, and the usual steps would leave one of its colors too far from the right one */
 STEP int
-needs_finer(const Macroblock *m, int has_above, int has_left)
+needs_flat(const Macroblock *m, int has_above, int has_left)
 PROMISE(
-	needs(object(m, sizeof(Macroblock)) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs(object(m, sizeof(Macroblock)) && object(m->usual, sizeof(Settings)) && object(m->above_u, 8) && object(m->above_v, 8))
 	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
 	writes()
 	gives(returned == 0 || returned == 1)
@@ -3658,7 +3787,7 @@ PROMISE(
 		return 0;
 	/* Between uneven edges, another mode can predict another mean. That is rare enough. */
 	const int u = edge_mean(m->above_u, m->left.u, 2, has_above, has_left), v = edge_mean(m->above_v, m->left.v, 2, has_above, has_left);
-	const int step = 8 * wasm_i16x8_extract_lane(m->chroma.step[0], 0);     /* in 1/64 of a level */
+	const int step = 8 * wasm_i16x8_extract_lane(m->usual->chroma.step[0], 0);       /* in 1/64 of a level */
 	const int apart[2] = { abs(sum_of_color(colors) - 64 * u), abs(sum_of_color(colors + 8) - 64 * v) };
 	for (int i = 0; i < 2; i++) {
 		const int rest = step > 0 ? apart[i] % step : 0;
@@ -3668,14 +3797,16 @@ PROMISE(
 	return 0;
 }
 
-#define STEPS_OF(m) (m)->settings, (m)->small, (m)->large, (m)->second, (m)->chroma, (m)->row_skip
+#define STEPS_OF(m) (m)->settings, (m)->prices, (m)->small, (m)->large, (m)->second, (m)->chroma, (m)->row_skip, (m)->kind
 
 /* Code the next macroblocks with these steps. */
 INLINE void
-use_steps(Macroblock *m, const Settings *s, int row_skip)
+use_steps(Macroblock *m, const Settings *s, int kind, int row_skip)
 PROMISE(needs(object(m, sizeof(Macroblock)) && object(s, sizeof(Settings))) writes(STEPS_OF(m)))
 {
+	m->kind = kind;
 	m->settings = s;
+	m->prices = kind == FLAT_STEPS ? &flat_prices : m->usual_prices;
 	m->small = s->small;
 	m->large = s->large;
 	m->second = s->second;
@@ -3683,15 +3814,33 @@ PROMISE(needs(object(m, sizeof(Macroblock)) && object(s, sizeof(Settings))) writ
 	m->row_skip = row_skip;
 }
 
+/* Which steps this macroblock gets */
+INLINE int
+kind_of(const Macroblock *m, int has_above, int has_left)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->usual, sizeof(Settings)) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
+	writes()
+	gives(returned >= USUAL_STEPS && returned < STEP_KINDS && (returned != FLAT_STEPS || m->flat) && (returned == USUAL_STEPS || returned == FLAT_STEPS || m->varied))
+)
+{
+	if (m->flat && needs_flat(m, has_above, has_left))
+		return FLAT_STEPS;
+	if (!m->varied || m->unseen)
+		return USUAL_STEPS;
+	const float worth = worth_of(m->source.wide_luma), more = worth - m->middle;
+	return worth == NO_WORTH ? USUAL_STEPS : more > 0.625f ? FINER_STEPS : more < -0.625f ? COARSER_STEPS : USUAL_STEPS;
+}
+
 /* Turn this macroblock of a strip into symbols. Returns whether it has no coefficients. */
 INLINE int
 take_macroblock(Macroblock *m, const Strip *s, int row, int column)
 PROMISE(
-	needs(missing(m->finer) || object(m->finer, sizeof(Settings)))
-	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
+	needs(object(m->usual, sizeof(Settings)) && object(m->usual_prices, sizeof(Prices)) && (missing(m->flat) || object(m->flat, sizeof(Settings))) && (missing(m->varied) || object(m->varied, 2 * sizeof(Settings))))
+	needs(BRIGHTNESS(m) && SETTINGS(m) && TOKENS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
 	needs(object(m->above_set, sizeof(uint16_t)) && object(m->modes, sizeof(uint32_t) * MB_MODES))
 	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16)
-	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)), STEPS_OF(m), m->finer_count)
+	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)), STEPS_OF(m), bytes(m->kinds, sizeof(m->kinds)))
 	writes(bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8), bytes(m->above_modes, 4), *m->above_set, whole(&around))
 	gives(returned >= 0 && returned <= 1 && ADDS(m, 25))
 	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
@@ -3699,17 +3848,16 @@ PROMISE(
 {
 	if (all_plain(m, s, column)) {
 		put_nothing(m);
+		m->kinds[USUAL_STEPS]++;
 		return 1;
 	}
 	load_source(m, s, column);
-	if (!m->finer || !needs_finer(m, row > 0, column > 0))
-		return code_macroblock(m, row > 0, column > 0);
-	const Settings *const usual = m->settings;
-	use_steps(m, m->finer, ROW_STEPS + 2);
-	const int skip = code_macroblock(m, row > 0, column > 0);
-	use_steps(m, usual, ROW_STEPS);
-	m->finer_count++;
-	return skip;
+	const int kind = kind_of(m, row > 0, column > 0);
+	m->kinds[kind]++;
+	/* Neighbours often have the same kind. */
+	if (kind != m->kind)
+		use_steps(m, kind == USUAL_STEPS ? m->usual : kind == FLAT_STEPS ? m->flat : &m->varied[kind == COARSER_STEPS], kind, ROW_STEPS + 2 * kind);
+	return code_macroblock(m, row > 0, column > 0);
 }
 
 /* Where the symbols of the next macroblock go. Returns 0 if memory runs out. */
@@ -3731,12 +3879,12 @@ PROMISE(
 INLINE void
 add_macroblock(Output *tokens, Output *modes, Macroblock *m, const Strip *s, int row, int column, Coded *r, uint32_t *token, uint32_t *mode)
 PROMISE(
-	needs(missing(m->finer) || object(m->finer, sizeof(Settings)))
-	needs(object(tokens, sizeof(Output)) && object(modes, sizeof(Output)) && BRIGHTNESS(m) && object(m->settings, sizeof(Settings)))
+	needs(object(m->usual, sizeof(Settings)) && object(m->usual_prices, sizeof(Prices)) && (missing(m->flat) || object(m->flat, sizeof(Settings))) && (missing(m->varied) || object(m->varied, 2 * sizeof(Settings))))
+	needs(object(tokens, sizeof(Output)) && object(modes, sizeof(Output)) && BRIGHTNESS(m) && SETTINGS(m))
 	needs(object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4) && object(m->above_set, sizeof(uint16_t)))
 	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16 && object(r, sizeof(Coded)))
 	needs(object(token, sizeof(uint32_t) * MB_SYMBOLS) && object(mode, sizeof(uint32_t) * MB_MODES))
-	writes(*tokens, *modes, *r, whole(token), whole(mode), pointer(m->tokens), pointer(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)), STEPS_OF(m), m->finer_count)
+	writes(*tokens, *modes, *r, whole(token), whole(mode), pointer(m->tokens), pointer(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)), STEPS_OF(m), bytes(m->kinds, sizeof(m->kinds)))
 	writes(bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8), bytes(m->above_modes, 4), *m->above_set, whole(&around), heap)
 )
 {
@@ -3766,7 +3914,6 @@ PROMISE(
 		return 0;
 	if (!column)
 		r->tokens.start = output_end(&v->tokens);
-	m->settings = &v->settings;
 	m->last_column = column == (s->width - 1) / 16;
 	m->effort = s->effort;
 	m->unseen = s->unseen ? s->unseen[column] : 0;
@@ -3791,9 +3938,14 @@ PROMISE(
 )
 {
 	Macroblock *const m = &current;
-	m->finer = v->has_finer ? &finer : NULL;
-	m->finer_count = 0;
-	use_steps(m, &v->settings, m->finer ? ROW_STEPS : ROW_SKIP);
+	m->flat = v->has_flat ? &flat : NULL;
+	m->varied = v->has_varied && v->vary ? varied : NULL;
+	m->middle = v->middle;
+	memset(m->kinds, 0, sizeof(m->kinds));
+	m->usual = &v->settings;
+	m->usual_prices = &v->prices;
+	m->usual_skip = v->has_flat || v->has_varied ? ROW_STEPS : ROW_SKIP;
+	use_steps(m, m->usual, USUAL_STEPS, m->usual_skip);
 	m->single = 0;               /* No opaque pixel is like this. */
 	memset(&m->left, 0, sizeof(m->left));
 	memset(m->left.y, 129, sizeof(m->left.y));
@@ -3807,7 +3959,7 @@ PROMISE(
 	COUNTS(column, columns, v->tokens, v->modes, v->above, *m, *r, whole(&around), heap)
 		if (!code_column(v, m, s, row, column, r))
 			return 0;
-	r->finer = m->finer_count;
+	memcpy(r->kinds, m->kinds, sizeof(r->kinds));
 	output_used(&v->tokens, (-output_end(&v->tokens).at & 15) + GAP);
 	return 1;
 }
@@ -3830,25 +3982,20 @@ begin_strip(const Picture *s, int row, Strip *out)
 	return rest;
 }
 
-/* Turn a row of macroblocks into symbols, from planes. Returns 0 if memory runs out. */
+/* A row of macroblocks of planes. Returns 0 if the picture ends before it. */
 static int
-code_row_of_planes(Vp8 *v, const Picture *s, int row, Coded *r)
-PROMISE(
-	needs(ENCODER(v) && PICTURE(s) && s->y != NULL && row >= 0 && row < COLUMNS && object(r, sizeof(Coded)))
-	writes(v->tokens, v->modes, v->above, *r, whole(&current), whole(&around), heap)
-)
+strip_of_planes(const Picture *s, int row, Strip *out)
 {
-	Strip strip;
-	if (begin_strip(s, row, &strip) < 1)
+	if (begin_strip(s, row, out) < 1)
 		return 0;
 	const size_t at = (size_t) 16 * s->stride * row;
-	const int w = s->complete ? (s->width + 15) & ~15 : s->width, h = s->complete ? 16 : strip.height;
+	const int w = s->complete ? (s->width + 15) & ~15 : s->width, h = s->complete ? 16 : out->height;
 	if (at > s->bytes || s->bytes - at < (size_t) (s->stride * (h - 1) + w) || at / 4 > s->colors || s->colors - at / 4 < VP8_COLORS(s->stride, w, h))
 		return 0;
-	strip.y = s->y + at;
-	strip.u = s->u + at / 4;
-	strip.v = s->v + at / 4;
-	return code_strip(v, &strip, row, r);
+	out->y = s->y + at;
+	out->u = s->u + at / 4;
+	out->v = s->v + at / 4;
+	return 1;
 }
 
 /* A row of macroblocks of pixels, with those around it. Returns 0 if the picture ends before it. */
@@ -3885,23 +4032,37 @@ PROMISE(
 	unseen_row(s->alpha + (s->above - above) * s->width, above, s->height, below, s->width, s->moving, out);
 }
 
-/* The same as code_row_of_planes(), from pixels */
+/* Any row of macroblocks. unseen has room for what nobody sees in it. Returns 0 if the picture ends before it. */
 static int
-code_row_of_pixels(Vp8 *v, const Picture *s, int row, Coded *r)
+strip_at(const Picture *s, int row, Strip *out, Unseen unseen[COLUMNS])
 PROMISE(
-	needs(ENCODER(v) && PICTURE(s) && !s->y && row >= 0 && row < COLUMNS && object(r, sizeof(Coded)))
+	needs(PICTURE(s) && row >= 0 && row < COLUMNS && object(out, sizeof(Strip)) && object(unseen, sizeof(Unseen) * COLUMNS))
+	writes(*out, whole(unseen))
+	gives(!returned || STRIP(out))
+)
+{
+	if (s->y)
+		return strip_of_planes(s, row, out);
+	if (!strip_of(s, row, out))
+		return 0;
+	if (out->alpha) {
+		find_unseen(out, unseen);
+		out->unseen = unseen;
+	}
+	return 1;
+}
+
+/* Turn a row of macroblocks into symbols. Returns 0 if memory runs out. */
+static int
+code_row(Vp8 *v, const Picture *s, int row, Coded *r)
+PROMISE(
+	needs(ENCODER(v) && PICTURE(s) && row >= 0 && row < COLUMNS && object(r, sizeof(Coded)))
 	writes(v->tokens, v->modes, v->above, *r, whole(&current), whole(&around), heap)
 )
 {
 	Strip strip;
 	Unseen unseen[COLUMNS];
-	if (!strip_of(s, row, &strip))
-		return 0;
-	if (strip.alpha) {
-		find_unseen(&strip, unseen);
-		strip.unseen = unseen;
-	}
-	return code_strip(v, &strip, row, r);
+	return strip_at(s, row, &strip, unseen) && code_strip(v, &strip, row, r);
 }
 
 /* What is above the first row */
@@ -3945,16 +4106,61 @@ PROMISE(
  * With these numbers, public pictures had about the same SSIMULACRA2 as usual at each quality. set_least() rounds to whole numbers, so
  * 0.045 and 0.048 are the same at Q80 and Q90. */
 static void
-need_stronger_waves(Vp8 *v, const Picture *s)
-PROMISE(needs(ENCODER(v) && PICTURE(s)) writes(v->settings))
+need_stronger_waves(Settings *to, const Vp8Tuning *t, const Picture *s)
+PROMISE(needs(object(to, sizeof(Settings)) && object(t, sizeof(Vp8Tuning)) && PICTURE(s)) writes(*to))
 {
-	const Vp8Tuning *const t = &v->tuning;
 	const int macroblocks = ((s->width + 15) >> 4) * ((s->height + 15) >> 4);
 	const float more = s->moving || macroblocks > LARGE_PICTURE ? 0.05f : 0.015f;
-	Settings *const to = &v->settings;
 	set_least(&to->small, vp8_ac_steps[clamp(t->step, 0, 127)], 4, t->least + more, t->least_slope);
 	to->large.least[0] = to->small.least[0];
 	to->large.least[1] = to->small.least[1];
+}
+
+/* The finer and coarser steps of a picture, and what a usual macroblock is worth: the mean of some that are spread over it. */
+static void
+prepare_varied(Vp8 *v, const Picture *s)
+PROMISE(
+	needs(ENCODER(v) && PICTURE(s))
+	writes(v->middle, whole(varied), whole(&current), whole(&around))
+)
+{
+	for (int i = 0; i < 2; i++) {
+		Vp8Tuning t = v->tuning;
+		t.step = clamp(v->steps[i ? COARSER_STEPS : FINER_STEPS], 0, 127);
+		set_steps(&varied[i], &t);
+		if (t.effort == EFFORT_SMALL)
+			need_stronger_waves(&varied[i], &t, s);
+	}
+	Macroblock *const m = &current;
+	const int columns = (s->width + 15) >> 4, rows = (s->height + 15) >> 4, all = columns * rows, apart = all < 2 * SAMPLED ? 1 : all / SAMPLED;
+	const int moved = apart < 3 ? 1 : (382 * (int64_t) apart + 500) / 1000;
+	float sum = 0;
+	int count = 0;
+	for (int row = 0; row < rows; row++)
+	LOOP(writes(row, sum, count, m->unseen, m->source, whole(&around)) keeps(row >= 0 && row <= rows && count >= 0) lessens(rows - row))
+	{
+		Strip strip;
+		Unseen unseen[COLUMNS];
+		int column = (int) ((int64_t) (apart - moved % apart) * row % apart);
+		if (column >= columns)
+			continue;
+		if (!strip_at(s, row, &strip, unseen))
+			break;
+		for (; column < columns; column += apart)
+		LOOP(writes(column, sum, count, m->unseen, m->source, whole(&around)) keeps(column >= 0 && count >= 0) lessens(columns > column ? columns - column : 0))
+		{
+			m->unseen = strip.unseen ? strip.unseen[column] : 0;
+			if (m->unseen)
+				continue;
+			load_source(m, &strip, column);
+			const float worth = worth_of(m->source.wide_luma);
+			if (worth != NO_WORTH) {
+				sum += worth;
+				count++;
+			}
+		}
+	}
+	v->middle = count ? sum / count : 0;
 }
 
 static int
@@ -3977,19 +4183,23 @@ PROMISE(
 	f->modes.start = output_end(&v->modes);
 	clear_edges(&v->above, columns);
 	if (v->tuning.effort == EFFORT_SMALL)
-		need_stronger_waves(v, s);
+		need_stronger_waves(&v->settings, &v->tuning, s);
+	v->vary = v->has_varied && !s->moving && columns * rows >= FEW_VARIED;
+	if (v->vary)
+		prepare_varied(v, s);
 	for (int row = 0; row < rows; row++)
 	COUNTS(row, rows, whole(runs), whole(v), whole(&current), whole(&around), whole(counts), whole(branches), whole(probs),
 		whole(&header), whole(&lanes), heap)
 	{
 		Coded c;
-		if (!(s->y ? code_row_of_planes(v, s, row, &c) : code_row_of_pixels(v, s, row, &c)))
+		if (!code_row(v, s, row, &c))
 			return 0;
 		runs[row] = c.tokens;
 		f->modes.symbols += c.modes;
 		f->macroblocks += columns;
 		f->skipped += c.skipped;
-		f->finer += c.finer;
+		for (int k = 0; k < STEP_KINDS; k++)
+			f->kinds[k] += c.kinds[k];
 		f->symbols += c.tokens.symbols;
 		v->symbols += c.tokens.symbols;
 		/* Code the rows of a large picture which are complete. */
@@ -4092,7 +4302,8 @@ vp8_flush(Vp8 *v)
 	if (!begin_all_modes(v, count))
 		return 0;
 	mode_vecs[VEC_FIXED][7] = v->skip;
-	mode_vecs[VEC_FIXED][8] = v->usual_share;
+	for (int i = 0; i < 3; i++)
+		mode_vecs[VEC_FIXED][8 + i] = v->share[i];
 	const int parts = mode_part(v, 0) + count;
 	only_proof(__CPROVER_assert(begun || !OF_TABLE(v, any_table, count) || ELSEWHERE(v, ONE_OF(any_picture, QUEUE)) || (BELONGS(v, ONE_OF(any_picture, QUEUE)) && v->said.modes == v->said.vectors),
 		"the coefficients of each picture have the probabilities of its own header");)

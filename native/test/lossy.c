@@ -6,7 +6,7 @@
 #include "../vp8/encoder.c"
 #include "check.h"
 
-enum Kind { FLAT, AREAS, SMOOTH, DRAWING, BLACK_AND_WHITE, NOISE, KINDS };
+enum Kind { FLAT, AREAS, SMOOTH, DRAWING, BLACK_AND_WHITE, MIXED, NOISE, KINDS };
 
 typedef struct {
 	int w, h, planar, opaque;
@@ -29,6 +29,11 @@ value_at(enum Kind kind, int x, int y, int channel, unsigned base)
 	case SMOOTH: return 128 + 100 * sin((x + (channel + 1) * 0.3 * y) * (1 + (base & 7)) / 40 + channel);
 	case DRAWING: return ((x >> 3) + (y >> 2) & 3) * 80 + (x * y % 23 < 3 ? channel * 7 : 0);
 	case BLACK_AND_WHITE: return 255 * some(2);
+	/* Each macroblock has its own strength and brightness. */
+	case MIXED: {
+		const unsigned own = ((x >> 4) * 73 + (y >> 4) * 151 + base) * 2654435761u >> 20;
+		return 30 + (own >> 4 & 127) + (channel ? 0 : some(1 + (own & 15 ? 1 << (own & 7) : 0)) / 2);
+	}
 	default: return some(256);
 	}
 }
@@ -37,16 +42,22 @@ static Source
 draw(void)
 {
 	Source p = { .planar = some(2), .opaque = some(2) };
-	const enum Kind kind = only_noise ? NOISE : some(KINDS);
-	const unsigned base = some(1 << 24);
 	/* Enough rows for several runs, or enough columns for a full block of memory */
 	const int shape = some(20);
+	const enum Kind kind = only_noise ? NOISE : shape == 4 || shape == 5 ? MIXED : some(KINDS);
+	const unsigned base = some(1 << 24);
 	p.w = 1 + some(shape < 2 ? 700 : 80);
 	p.h = 1 + some(shape == 2 ? 400 : 80);
 	/* The modes of a picture with more than 800 macroblocks are chosen in another way. */
 	if (shape == 3 && !some(5)) {
 		p.w = 420 + some(100);
 		p.h = 420 + some(100);
+	}
+	/* Small pictures have the same steps everywhere. */
+	if (kind == MIXED && shape < 6) {
+		p.opaque = 1;
+		p.w = 160 + some(100);
+		p.h = 160 + some(100);
 	}
 	if (only_noise)
 		p.w = p.h = 96;
@@ -591,19 +602,38 @@ add(Vp8 *v, const Source *p)
 /* Many macroblocks have 16 modes, also some without any levels. But next to a few
  * modes, these cost too much. */
 static void
-change_choices(Settings *s)
+change_choices(Vp8 *v)
 {
-	s->penalty = -(1 << 16);
+	v->settings.penalty = -(1 << 16);
 	for (int above = 0; above < SUBMODES; above++)
 		for (int left = 0; left < SUBMODES; left++)
 			if (!some(8))
 				for (int mode = 0; mode < SUBMODES; mode++)
-					s->submode_score[above][left][mode] = 1 << 24 | mode;
-	find_least(s);
+					v->prices.score[above][left][mode] = 1 << 24 | mode;
+	find_least(&v->prices);
 }
 
-/* How many queues had several tables of probabilities */
+/* How many queues had several tables of probabilities, and the macroblocks with each kind of steps */
 static int divided_queues;
+static long kinds_seen[STEP_KINDS];
+
+/* Does the file say for as many macroblocks as the encoder has counted which steps they have? */
+static void
+compare_kinds(const char *name, const Vp8 *v, const Frame *f)
+{
+	uint32_t found[STEP_KINDS] = { 0 }, n;
+	for (Run r = f->modes; r.symbols; skip_symbols(&r, n)) {
+		const uint32_t *const symbol = next_symbols(&r, &n);
+		for (uint32_t i = 0; i < n; i++) {
+			const int row = symbol[i] >> 8 & 255;
+			if (row >= ROW_STEPS && row < ROW_STEPS + 2 * STEP_KINDS && symbol[i] >> 24 == VEC_FIXED)
+				found[(row - ROW_STEPS) / 2]++;
+		}
+	}
+	if ((v->has_flat || v->has_varied) && memcmp(found, f->kinds, sizeof(found)))
+		fail("%s: %u, %u, %u and %u macroblocks with each kind of steps, but %u, %u, %u and %u were chosen", name,
+			found[0], found[1], found[2], found[3], f->kinds[0], f->kinds[1], f->kinds[2], f->kinds[3]);
+}
 
 /* Small pictures of the same queue share their probabilities, and all pictures share nothing else. */
 static void
@@ -617,13 +647,14 @@ check(int round)
 		t.step = some(6);
 	if (some(2))
 		vp8_tune_photo(&t);
+	t.varied = some(2);
 	t.parts = some(3) ? 0 : 1 << some(4);
 	/* Large pictures are coded in several runs. */
 	if (some(2))
 		t.symbols = 3000;
 	Vp8 *const v = vp8_new(&t);
 	if (!some(4))
-		change_choices(&v->settings);
+		change_choices(v);
 	const int count = only_noise ? VP8_QUEUE : 1 + some(some(4) ? 3 : VP8_QUEUE);
 	for (int again = 0; again < 2; again++) {
 		Source list[VP8_QUEUE];
@@ -633,6 +664,7 @@ check(int round)
 				fail("round %d: out of memory", round);
 			list[i].lowest = malloc(sizeof(Above));
 			*list[i].lowest = v->above;
+			compare_kinds("a new picture", v, &v->frames[i]);
 		}
 		if (v->count != count || !vp8_flush(v))
 			fail("round %d: cannot code %d pictures", round, count);
@@ -649,12 +681,57 @@ check(int round)
 			char name[100];
 			snprintf(name, sizeof(name), "round %d, picture %d of %d, %dx%d%s, step %d", round, i, count, list[i].w, list[i].h,
 				list[i].planar ? ", planes" : list[i].opaque ? "" : ", alpha", t.step);
-			compare(name, &list[i], payload, size, fine, &v->tuning);
+			/* The largest errors are those of the coarser steps. */
+			Vp8Tuning coarsest = v->tuning;
+			if (v->frames[i].kinds[COARSER_STEPS])
+				coarsest.step = v->steps[COARSER_STEPS];
+			for (int k = 0; k < STEP_KINDS; k++)
+				kinds_seen[k] += v->frames[i].kinds[k];
+			compare(name, &list[i], payload, size, fine, &coarsest);
 			free(payload);
 			drop(&list[i]);
 		}
 	}
 	vp8_free(v);
+}
+
+/* What finer steps are worth in a macroblock, with whole numbers and with fractions, and that a finer step is finer */
+static void
+check_worth(int count)
+{
+	double most = 0;
+	for (int round = 0; round < count; round++) {
+		int16_t light[256] __attribute__((aligned(16)));
+		double squares = 0, all = 0, sum = 0;
+		const int middle = 16 + some(220), noise = 1 << some(8), areas = 1 << some(8);
+		for (int i = 0; i < 16; i++) {
+			double part = 0, own = 0;
+			const int base = middle + (int) some(areas);
+			for (int k = 0; k < 16; k++) {
+				const int x = light[16 * i + k] = smaller(255, base + some(noise));
+				part += x;
+				own += x * x;
+			}
+			squares += (own - part * part / 16) / 256;
+			all += own;
+			sum += part;
+		}
+		const double variance = squares * 255 * 255 / 219 / 219, fine = fmin(log2(1 + variance), 10), level = fmin(fmax((sum / 256 - 16) * 255 / 219, 16), 240);
+		const double first = fine < 4 ? 0.42 + (1.35 - 0.42) * fine / 4 : 1.35 + (-1.77 - 1.35) * (fine - 4) / 6;
+		const double second = level < 80 ? -0.23 + 0.85 * (level - 16) / 64 : level < 160 ? 0.62 - 0.48 * (level - 80) / 80 : 0.14 - 0.67 * (level - 160) / 80;
+		const float found = worth_of((const vec *) light);
+		if ((all - sum * sum / 256) / 256 * 256 * 256 < 3600 ? found != NO_WORTH : fabs(found - first - second) > 1e-3)
+			fail("finer steps are worth %.4f instead of %.4f", found, first + second);
+		else if (found != NO_WORTH)
+			most = fmax(most, fabs(found - first - second));
+	}
+	for (int step = 0; step < 128; step++) {
+		const int finer = finer_step(step), coarser = coarser_step(step);
+		const double less = vp8_ac_steps[finer] / (double) vp8_ac_steps[step], more = vp8_ac_steps[coarser] / (double) vp8_ac_steps[step];
+		if (less < 27 / 32. || (finer && vp8_ac_steps[finer - 1] >= 27 / 32. * vp8_ac_steps[step]) || more > 37 / 32. || (coarser < 127 && vp8_ac_steps[coarser + 1] <= 37 / 32. * vp8_ac_steps[step]))
+			fail("step %d has the finer one %d and the coarser one %d", step, finer, coarser);
+	}
+	printf("the worth of finer steps is at most %.6f off\n", most);
 }
 
 /* Flat areas between others, with coarse steps: a decoder gets nearly all of their colors right. Pictures without such an area don't say anything
@@ -669,6 +746,7 @@ check_flat(int count)
 		if (some(2))
 			vp8_tune_photo(&t);
 		t.effort = some(3);
+		t.varied = some(2);
 		const int large = some(8) == 0, across = 1 + some(large ? 40 : 12), down = 1 + some(large ? 60 : 12), w = 16 * across, h = 16 * down, pictures = large ? 1 : 1 + some(3);
 		if (large)
 			t.symbols = 500;
@@ -695,6 +773,7 @@ check_flat(int count)
 				}
 			if (!vp8_add_planes(v, planes[k], w, h))
 				fail("flat areas: out of memory");
+			compare_kinds("flat areas", v, &v->frames[k]);
 		}
 		early += v->begun;
 		if (!vp8_flush(v))
@@ -732,7 +811,7 @@ check_flat(int count)
 					tinted += fabs(error) > 1.25;
 				}
 			}
-			with += v->frames[k].finer > 0;
+			with += v->frames[k].kinds[FLAT_STEPS] > 0;
 			without += v->one_kind;
 			WebPFreeDecBuffer(&d.output);
 			free(file);
@@ -741,7 +820,7 @@ check_flat(int count)
 		}
 		vp8_free(v);
 	}
-	if (tinted > blocks / 100)
+	if (tinted > blocks / 250)
 		fail("flat areas: %ld of %ld colors are more than 1.25 levels off", tinted, blocks);
 	if (count >= 100 && (with < count / 4 || without < count / 20 || early < count / 40))
 		fail("flat areas: some cases are too rare: %ld, %ld, %ld", with, without, early);
@@ -1194,8 +1273,8 @@ check_modes(void)
 	for (int above = 0; above < SUBMODES; above++)
 		for (int left = 0; left < SUBMODES; left++)
 			for (int mode = 0; mode < SUBMODES; mode++)
-				v->settings.submode_score[above][left][mode] = ((1 << 20) - 100 * submode_cost[above][left][mode]) << 4 | mode;
-	find_least(&v->settings);
+				v->prices.score[above][left][mode] = ((1 << 20) - 100 * submode_cost[above][left][mode]) << 4 | mode;
+	find_least(&v->prices);
 	for (int rows = 31; rows <= 45; rows += 14) {
 		const int h = 16 * rows, large = W / 16 * rows > 16231;
 		uint8_t *const pixels = malloc(4 * W * h);
@@ -1389,6 +1468,11 @@ main(int argc, char **argv)
 	check_bytes(n);
 	check_quiet(4 * n);
 	check_flat(4 * n);
+	check_worth(30 * n);
+	printf("macroblocks with usual steps: %ld, with finer ones: %ld, with coarser ones: %ld, with those for flat areas: %ld\n", kinds_seen[0], kinds_seen[1], kinds_seen[2], kinds_seen[3]);
+	for (int k = 0; k < STEP_KINDS; k++)
+		if (n >= 100 && kinds_seen[k] < n)
+			fail("steps of kind %d are too rare", k);
 	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
 		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));
 	printf("with coarse quantizers %.1f (%.2f) and %.1f (%.2f)\n",

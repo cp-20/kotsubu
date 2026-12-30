@@ -75,9 +75,11 @@ code that chooses the quality, [look.c](../native/look.c) and [avif-look.c](../n
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
 new and has only tests: `first_look`, `must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
 `avif_pays_until` and the functions around them.
-In [vp8/encoder.c](../native/vp8/encoder.c), flat macroblocks can have finer steps: `needs_finer`, `use_steps`, `set_steps` and
-`leave_out_steps` are new, and `set_quantizers`, `write_settings`, `begin_batch`, `is_plain`, `put_nothing`, `code_macroblock`,
-`take_macroblock` and `code_strip` have changed for that. If a function
+In [vp8/encoder.c](../native/vp8/encoder.c), macroblocks can have finer or coarser steps: `needs_flat`, `worth_of`, `kind_of`,
+`use_steps`, `set_steps`, `set_prices`, `finer_step`, `coarser_step`, `smoothing_for`, `share_of_zeros`, `leave_out_steps`, `prepare_varied`, `strip_at`,
+`strip_of_planes` and `code_row` are new, and `set_quantizers`, `write_settings`, `begin_batch`, `is_plain`, `put_nothing`, `code_macroblock`,
+`take_macroblock`, `code_column`, `code_strip`, `set_scores`, `find_least`, `need_stronger_waves` and `add_picture` have changed for that, and `lossy_open` and
+`try_lossless` in [webp.c](../native/webp.c), too. If a function
 with a proof changes, it gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs of its
 callers would be wrong, too, if it broke its promise.
 

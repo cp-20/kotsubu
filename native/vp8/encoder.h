@@ -31,6 +31,7 @@ typedef struct {
 	/* EFFORT_FAST always takes the modes with the smallest errors, EFFORT_SMALL always those that cost the least. Otherwise it
 	 * depends on the size of a picture. */
 	enum Effort effort;
+	int varied;                /* Macroblocks of still pictures can have finer or coarser steps, by how well they hide errors. */
 } Vp8Tuning;
 
 enum { VP8_QUEUE = 32, VP8_SIDE = 16383 };

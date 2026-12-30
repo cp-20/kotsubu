@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.0
+
+**Still WebP files are smaller at the same look.** Errors are easy to see next to a weak pattern and in the dark, and hide in a strong one.
+So each square of 16 × 16 pixels can now have slightly finer or coarser steps than the rest of the picture. The points of SSIMULACRA2 and
+the errors that butteraugli finds stay about the same for each quality, and files get smaller:
+
+| Public pictures, at most 360 pixels | Q80 | Q90 | `quality: "auto"` |
+| --- | ---: | ---: | ---: |
+| 119 photos | -1.7 % | -0.8 % | -1.6 % |
+| 106 screenshots, charts and banners | -1.4 % | -1.2 % | -2.0 % |
+| 22 scans and comics | -1.1 % | -0.5 % | -1.0 % |
+| 82 drawings and stickers | +0.1 % | 0.0 % | 0.0 % |
+
+On an AMD EPYC 9V74, this takes 0.1 ms, and 0.2 to 0.3 ms for photos with 1000 pixels. Animations stay as they were.
+
 ## 0.10.0
 
 **Two new options make pictures 46 % smaller together:** `format: "auto"` and `quality: "auto"`. Without them, nothing changes.

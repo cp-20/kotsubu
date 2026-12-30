@@ -126,16 +126,24 @@ def placeOf (quality : Nat) : Nat :=
 
     A still photo that comes from a JPEG or a lossy WebP file has errors already. If its planes are kept until here, its waves have
     steps up to two places coarser again. Its means are still finer than its waves, but hardly below 7 levels. -/
-def stepsOf (quality : Nat) (photo : Bool := false) : Steps :=
+def usualPlace (quality : Nat) (photo : Bool := false) : Nat :=
   let place := placeOf quality
   let place := min 127 (place + min 2 ((place - 5) / 4))
-  let place := if photo then min 127 (place + min 2 (place / 10)) else place
-  let finer := if photo then max 8 (min 15 (place - 3)) else 15
+  if photo then min 127 (place + min 2 (place / 10)) else place
+
+/-- The steps of this place, where those for means are so many places before it -/
+def stepsAt (place finer : Nat) : Steps :=
   let second := (finer + 1) / 2
   let waves := waveSteps[place]!
   { mean := meanSteps[place - finer]!, waves
     secondMean := 2 * meanSteps[place - second]!, secondWaves := max 8 (waveSteps[place - second]! * 155 / 100)
     colorMean := meanSteps[min 117 (place - finer)]!, colorWaves := waves }
+
+/-- How many places the steps for means are before those for waves -/
+def finerMeans (quality : Nat) (photo : Bool := false) : Nat :=
+  if photo then max 8 (min 15 (usualPlace quality photo - 3)) else 15
+
+def stepsOf (quality : Nat) (photo : Bool := false) : Steps := stepsAt (usualPlace quality photo) (finerMeans quality photo)
 
 -- No step for a mean is coarser than libwebp's, and no wave has one that is more than a tenth and a unit coarser.
 #guard (List.range 100).all fun quality =>
@@ -152,7 +160,7 @@ def stepsOf (quality : Nat) (photo : Bool := false) : Steps :=
 #guard [stepsOf 80, stepsOf 80 true, stepsOf 90, stepsOf 90 true].map (fun s => (s.waves, s.mean, s.secondMean)) = [(25, 10, 32), (27, 11, 34), (14, 4, 12), (15, 7, 20)]
 
 /-- A flat square whose color is between two coarse steps would get a tint, which is easy to see. So where the means of colors have
-    steps of 12 or more, such a square can belong to a second segment with these steps (RFC 6386, 9.3): the place is 22, and the means
+    steps of 12 or more, such a square can belong to another segment with these steps (RFC 6386, 9.3): the place is 22, and the means
     are as fine as usual. The filter stays the same. -/
 def flatSteps : Steps :=
   { mean := meanSteps[22 - 15]!, waves := waveSteps[22]!
@@ -168,11 +176,26 @@ def hasFlatSteps (quality : Nat) (photo : Bool := false) : Bool := 12 ≤ (steps
     flat.mean ≤ usual.mean && flat.waves ≤ usual.waves && flat.secondMean ≤ usual.secondMean && flat.secondWaves ≤ usual.secondWaves &&
     flat.colorMean ≤ usual.colorMean && flat.colorWaves ≤ usual.colorWaves)
 
+/-- Errors are easy to see next to a weak pattern and in the dark, and hide in a strong one. So in a still picture, a macroblock can also
+    belong to a segment with finer steps, or to one with coarser ones. Their waves have the smallest step that is at least 27 / 32 of the
+    usual one, and the largest that is at most 37 / 32 of it. -/
+def finerSteps (quality : Nat) (photo : Bool := false) : Steps :=
+  let usual := usualPlace quality photo
+  stepsAt (((List.range 128).find? fun n => 27 * waveSteps[usual]! ≤ 32 * waveSteps[n]!).getD usual) (finerMeans quality photo)
+
+def coarserSteps (quality : Nat) (photo : Bool := false) : Steps :=
+  let usual := usualPlace quality photo
+  stepsAt (((List.range 128).filter fun n => 32 * waveSteps[n]! ≤ 37 * waveSteps[usual]!).getLastD usual) (finerMeans quality photo)
+
+#guard [finerSteps 80, stepsOf 80, coarserSteps 80, finerSteps 90, stepsOf 90, coarserSteps 90].map (·.waves) = [22, 25, 28, 12, 14, 16]
+
 /-- The strength of the filter that smoothes the edges of all squares after
-    decoding (RFC 6386, 15): about 0.8 · waves / 4. Fine steps for means leave weaker edges. -/
-def filterOf (quality : Nat) (photo : Bool := false) : Nat :=
-  let level := (stepsOf quality photo).waves / 4 * 200 / 256
+    decoding (RFC 6386, 15): about 0.8 · waves / 4. Fine steps for means leave weaker edges. Finer and coarser steps have their own. -/
+def filterFor (steps : Steps) : Nat :=
+  let level := steps.waves / 4 * 200 / 256
   if level < 2 then 0 else min 63 level
+
+def filterOf (quality : Nat) (photo : Bool := false) : Nat := filterFor (stepsOf quality photo)
 
 /-- Our encoder takes the nearest level, or the smaller one of two if that is hardly further away: up
     to 0.55 steps. For brightness, a wave of length 1 also has this limit for level 0, and each shorter one

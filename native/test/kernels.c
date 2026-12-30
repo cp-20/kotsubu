@@ -685,7 +685,7 @@ lossy_steps(Vp8 *v, int step, int photo, vec (*out)[8])
 	const Picture pictures[3] = { { .moving = 1, .width = 16, .height = 16 }, { .width = 16 * 89, .height = 16 * 9 }, { .width = 16 * 100, .height = 16 * 8 } };
 	_Static_assert(89 * 9 == LARGE_PICTURE + 1 && 100 * 8 == LARGE_PICTURE, "the sizes are next to the limit");
 	for (int i = 0; i < 3; i++) {
-		need_stronger_waves(v, &pictures[i]);
+		need_stronger_waves(&v->settings, &v->tuning, &pictures[i]);
 		for (int k = 0; k < 8; k++) {
 			out[4 + 2 * i][k] = ((const vec *) &s->small)[k];
 			out[5 + 2 * i][k] = ((const vec *) &s->large)[k];

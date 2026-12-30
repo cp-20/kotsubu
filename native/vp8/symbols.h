@@ -20,7 +20,7 @@ enum {
 	ROW_FULL = 96,       /* last coefficient at position 15 */
 	ROW_SUBMODE = 128,   /* 4x4 prediction mode */
 	ROW_SKIP = 138,      /* macroblock without coefficients */
-	ROW_STEPS = 140,     /* the same with the steps before it: 2 for the finer ones */
+	ROW_STEPS = 140,     /* the same with the kind of the steps before it: 2 * kind */
 	ROW_I16 = 160,       /* 16x16 prediction mode */
 	ROW_I4 = 164,
 	ROW_CHROMA = 165,
@@ -212,8 +212,8 @@ PROMISE(needs(1) writes(whole(rows), whole(row_bits), whole(mode_vecs), whole(su
 	}
 
 	/* The other elements of a key frame use fixed probabilities. */
-	enum { KIND, FAMILY, HALF, VERTICAL, CHROMA, CHROMA_V, CHROMA_H, SKIP, FINER };
-	static const uint8_t fixed[16] = { 145, 156, 128, 163, 142, 114, 183, 255, 255, [SLOT_ONES] = 255 };
+	enum { KIND, FAMILY, HALF, VERTICAL, CHROMA, CHROMA_V, CHROMA_H, SKIP, HALVES, FIRST, SECOND };
+	static const uint8_t fixed[16] = { 145, 156, 128, 163, 142, 114, 183, 255, 255, 255, 255, [SLOT_ONES] = 255 };
 	memcpy(mode_vecs[VEC_FIXED], fixed, 16);
 	enum { DC, TM, V, H };
 	for (int mode = DC; mode < 4; mode++)
@@ -233,12 +233,12 @@ PROMISE(needs(1) writes(whole(rows), whole(row_bits), whole(mode_vecs), whole(su
 	add_bit(ROW_I4, KIND, 0);
 	add_bit(ROW_SKIP, SKIP, 0);
 	add_bit(ROW_SKIP + 1, SKIP, 1);
-	/* Segments 0 and 2 of the four that there can be */
-	for (int i = 0; i < 4; i++)
-	COUNTS(i, 4, whole(rows), whole(row_bits))
+	/* The number of one of four segments, then the same */
+	for (int i = 0; i < 8; i++)
+	COUNTS(i, 8, whole(rows), whole(row_bits))
 	{
-		add_bit(ROW_STEPS + i, FINER, i >> 1);
-		add_bit(ROW_STEPS + i, SLOT_ONES, 0);
+		add_bit(ROW_STEPS + i, HALVES, i >> 2);
+		add_bit(ROW_STEPS + i, i >> 2 ? SECOND : FIRST, i >> 1 & 1);
 		add_bit(ROW_STEPS + i, SKIP, i & 1);
 	}
 }

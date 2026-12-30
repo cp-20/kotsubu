@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 import sharp from "sharp";
 import { compare } from "./loss.mjs";
 import { ownChance } from "./sources.mjs";
-import { meanSteps } from "./writers/vp8.mjs";
+import { meanSteps, waveSteps } from "./writers/vp8.mjs";
 
 const [count = 16, seed = 1, first = 0] = process.argv.slice(2).map(Number), seconds = Number(process.env.SECONDS) || Infinity, wrong = (quality, { scene }) => process.env.WRONG ? (2 + Math.max(0.5, (100 - quality) / 10)) * (scene === "dark" ? 1 : -1) : 0;
 const load = async folder => (await import(pathToFileURL(resolve(folder, "node.mjs")))).convert;
@@ -141,8 +141,15 @@ function fromPlanes(photo, name, w, h, more) {
 
 /* ---- The result ---- */
 
-/** The place of the steps in a lossy file, and how many places before it those of means are (RFC 6386, 9.3 to 9.6). Flat squares can have those of
- * flatSteps in Lossy.lean, but only if the usual ones are coarse for colors. */
+/** What the four segments of a file have if its usual steps are at this place: the usual ones, finerSteps, coarserSteps and flatSteps in Lossy.lean */
+function segmentsFor(base) {
+    const all = [...waveSteps.keys()], finer = all.find(n => 27 * waveSteps[base] <= 32 * waveSteps[n]), coarser = all.findLast(n => 32 * waveSteps[n] <= 37 * waveSteps[base]);
+    const filters = [base, finer, coarser, base].map(place => { const level = Math.floor((waveSteps[place] >> 2) * 200 / 256); return level < 2 ? 0 : Math.min(63, level); });
+    return { places: [base, finer, coarser, 22], filters };
+}
+
+/** The place of the steps in a lossy file, and how many places before it those of means are (RFC 6386, 9.3 to 9.6). If there are segments, they have
+ * the steps of segmentsFor(). The last one is for flat squares, and only if the usual steps are coarse for colors. */
 function stepsIn(file) {
     const at = file.indexOf("VP8 ") + 18;
     let next = at + 2, value = file.readUInt16BE(at), range = 255, shift = 0;
@@ -156,15 +163,19 @@ function stepsIn(file) {
     const signed = n => bit() ? number(n) * (bit() ? -1 : 1) : 0;
     number(2);
     const segments = bit() ? { map: bit(), data: bit(), absolute: bit(), places: [0, 0, 0, 0].map(() => signed(7)), filters: [0, 0, 0, 0].map(() => signed(6)) } : null;
-    if (segments) for (let i = 0; i < 3; i++) if (bit()) number(8);
+    const shares = segments && [0, 0, 0].map(() => bit() ? number(8) : 255);
     number(1);
     const filter = number(6);
     number(3);
     if (bit()) { if (bit()) for (let i = 0; i < 8; i++) if (bit()) number(7); }
     number(2);
     const places = [number(7), ...Array.from({ length: 5 }, () => signed(4))], [base, , , , colorMean] = places;
-    if (segments && !(segments.map && segments.data && segments.absolute && meanSteps[Math.min(117, Math.max(0, base + colorMean))] >= 12
-        && segments.places.every(place => place === base || place === 22) && segments.filters.every(level => level === filter))) throw new Error(`the segments are ${JSON.stringify(segments)}`);
+    if (segments) {
+        const want = segmentsFor(base), flat = meanSteps[Math.min(117, Math.max(0, base + colorMean))] >= 12, same = (a, b) => a.join() === b.join();
+        if (!(segments.map && segments.data && segments.absolute && same(segments.places, want.places) && same(segments.filters, want.filters) && filter === want.filters[0] && (flat || shares[2] === 255)))
+            throw new Error(`the segments are ${JSON.stringify({ ...segments, shares })}`);
+        divided++;
+    }
     return places;
 }
 /** stepsOf in Lossy.lean, as places */
@@ -204,7 +215,7 @@ async function judged(photo, make, anySteps = false) {
 /* ---- All of them ---- */
 
 const end = Date.now() + 1000 * seconds, seen = {}, refused = [];
-let made = 0, tuned = 0, usual = 0, exact = 0, most = 0, more = 0, before = 0;
+let made = 0, divided = 0, tuned = 0, usual = 0, exact = 0, most = 0, more = 0, before = 0;
 for (let number = first; number < first + (seconds < Infinity ? Infinity : count) && Date.now() < end; number++) {
     const photo = await example(number), key = `${photo.scene} ${photo.options.effort}`, tally = seen[key] ??= { all: 0, refused: 0, old: 0, most: 0 }, found = await judged(photo, convert).catch(error => ({ error: error.message }));
     made++;
@@ -223,6 +234,7 @@ for (let number = first; number < first + (seconds < Infinity ? Infinity : count
 }
 rmSync(temp, { recursive: true });
 console.log(Object.entries(seen).sort().map(([key, { all, refused, old, most }]) => `${key}: ${refused} of ${all}${process.env.OLD_ALL ? ` (before ${old})` : ""}, most ${most.toFixed(2)}`).join("; "));
-console.log(`${made} photos from ${first} of seed ${seed}: ${tuned} files with the steps for photos, ${usual} with the usual ones, ${exact} lossless. ${refused.length} refused${olds.length ? `, ${more} of them were right before` : ""}${process.env.OLD_ALL ? ` (${before} refused before)` : ""}`);
+console.log(`${made} photos from ${first} of seed ${seed}: ${tuned} files with the steps for photos, ${usual} with the usual ones, ${divided} with several kinds, ${exact} lossless. ${refused.length} refused${olds.length ? `, ${more} of them were right before` : ""}${process.env.OLD_ALL ? ` (${before} refused before)` : ""}`);
 if (!tuned) throw new Error("No file has the steps for photos");
+if (made > 8 && !divided) throw new Error("No file has several kinds of steps");
 process.exitCode = refused.length ? 1 : 0;

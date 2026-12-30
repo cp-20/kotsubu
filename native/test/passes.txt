@@ -1470,6 +1470,7 @@ vp8/encoder.c
     clear_edges copy 3: 0.0078125 result + 65536
     clear_edges copy 4: 65536
     clear_edges copy 5: 65536
+    coarser_step: 65536
     code_strip: 0.125 result + 65536
     copy_around 1: 0.5 result + 65536
     copy_around 2: 8 result + 65536
@@ -1499,6 +1500,7 @@ vp8/encoder.c
     find_least 1: 65536
     find_least 2: 65536
     find_least 3: 65536
+    finer_step: 65536
     hand_over: 65536
     large_edges 1: 0.5 result + 4096 frames + 65536
     large_edges 2: 0.5 result + 4096 frames + 65536
@@ -1514,13 +1516,15 @@ vp8/encoder.c
     number_parts: 65536
     opaque_around: 0.25 result + 65536
     parts_fit: 65536
+    prepare_varied 1: 65536
+    prepare_varied 2: 65536
     put_bits: 0.125 result + 4096 frames + 65536
     repeat_colors 1: 0.5 result + 256 frames + 65536
     repeat_colors 2: 4 result + 1024 frames + 65536
     set_least: 65536
-    set_scores 1: 65536
-    set_scores 2: 65536
-    set_scores 3: 65536
+    set_prices 1: 65536
+    set_prices 2: 65536
+    set_scores: 65536
     submode_scores: 65536
     vp8_flush 1: 65536 ?
     vp8_flush 2: 65536
@@ -1529,6 +1533,9 @@ vp8/encoder.c
     vp8_write 1: 65536
     vp8_write 2: 65536
     write_probabilities: 0.125 result + 4096 frames + 65536
+    write_settings 1: 65536
+    write_settings 2: 65536
+    write_settings 3: 65536
 vp8/pixels.c
     end_sums: 8 pixels + 65536
     put_row: 0.25 pixels + 65536

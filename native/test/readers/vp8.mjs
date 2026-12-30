@@ -125,12 +125,17 @@ async function testEncoders() {
 // The steps of a flat macroblock where those for colors are coarse (flatSteps in Lossy.lean)
 const flatSteps = [meanSteps[7], waveSteps[22], 2 * meanSteps[14], Math.max(8, Math.floor(waveSteps[14] * 155 / 100)), meanSteps[7], waveSteps[22]];
 
-// The steps and the filter that Contract.lean wants at this quality (stepsOf and filterOf in Lossy.lean)
+// All steps and filters that our writer can have at this quality: the usual ones, finer and coarser ones, and those for flat areas (stepsOf, finerSteps, coarserSteps and flatSteps in Lossy.lean)
 function ownSettings(quality, photo) {
     const [top, bottom] = quality < 75 ? [quality, 150] : [quality - 50, 50], place = many(128, n => n).findLast(n => top * 127 ** 3 <= bottom * (127 - n) ** 3);
     const usual = Math.min(127, place + Math.min(2, Math.max(0, place - 5) >> 2)), wave = photo ? Math.min(127, usual + Math.min(2, Math.floor(usual / 10))) : usual;
-    const finer = photo ? Math.max(8, Math.min(15, wave - 3)) : 15, second = finer + 1 >> 1, before = n => Math.max(0, wave - n), waves = waveSteps[wave], level = Math.floor((waves >> 2) * 200 / 256);
-    return { steps: [meanSteps[before(finer)], waves, 2 * meanSteps[before(second)], Math.max(8, Math.floor(waveSteps[before(second)] * 155 / 100)), meanSteps[Math.min(117, before(finer))], waves], smoothing: level < 2 ? 0 : Math.min(63, level) };
+    const finer = photo ? Math.max(8, Math.min(15, wave - 3)) : 15, second = finer + 1 >> 1;
+    const at = place => {
+        const before = n => Math.max(0, place - n), waves = waveSteps[place], level = Math.floor((waves >> 2) * 200 / 256);
+        return { steps: [meanSteps[before(finer)], waves, 2 * meanSteps[before(second)], Math.max(8, Math.floor(waveSteps[before(second)] * 155 / 100)), meanSteps[Math.min(117, before(finer))], waves], smoothing: level < 2 ? 0 : Math.min(63, level) };
+    };
+    const own = at(wave), places = many(128, n => n);
+    return [own, at(places.find(n => 27 * waveSteps[wave] <= 32 * waveSteps[n])), at(places.findLast(n => 32 * waveSteps[n] <= 37 * waveSteps[wave])), ...own.steps[4] >= 12 ? [{ steps: flatSteps, smoothing: own.smoothing }] : []];
 }
 
 // A JPEG or a lossy WebP file with weak colors. Strong ones could make our package take the pixels instead of the planes.
@@ -143,9 +148,11 @@ const photoOf = (w, h, pixels, jpeg) => {
 async function testOwn() {
     const qualities = [1, 10, 25, 40, 50, 60, 70, 75, 82, 90, 95, 99].flatMap(quality => [quality, quality, quality, quality]);
     const files = [];
+    let varied = 0;
     for (const [i, quality] of qualities.entries())
         for (;;) {
-            const { w, h, rgb } = randomPicture(), pixels = Buffer.from(many(4 * w * h, i => i % 4 < 3 ? rgb[3 * (i >> 2) + i % 4] : 255));
+            // Only pictures with 48 macroblocks have finer and coarser steps.
+            const { w, h, rgb } = i % 5 ? randomPicture() : randomPicture([160, 176]), pixels = Buffer.from(many(4 * w * h, i => i % 4 < 3 ? rgb[3 * (i >> 2) + i % 4] : 255));
             const source = i % 4 < 2 ? pngFile({ w, h, frames: [{ w, h, x: 0, y: 0, pixels }] }) : await photoOf(w, h, pixels, i % 4 === 2);
             const file = Buffer.from((await convert(source, { format: "webp", quality, effort: one(["fast", "balanced", "small"]) })).data);
             // A picture with few colors can become a lossless one at a high quality.
@@ -155,9 +162,11 @@ async function testOwn() {
         }
     (await checkValid("of our package", files)).forEach((video, i) => {
         check(video.simple === false && video.sharpness === 0, "our package uses the usual filter", files[i].data);
-        const want = ownSettings(qualities[i], i % 4 > 1), can = want.steps[4] >= 12;
-        check(video.macroblocks.every(({ steps, smoothing }) => smoothing === want.smoothing && (isDeepStrictEqual(steps, want.steps) || can && isDeepStrictEqual(steps, flatSteps))), `the steps or the smoothing are wrong at ${files[i].name}`, files[i].data);
+        const known = ownSettings(qualities[i], i % 4 > 1);
+        check(video.macroblocks.every(({ steps, smoothing }) => known.some(k => k.smoothing === smoothing && isDeepStrictEqual(k.steps, steps))), `the steps or the smoothing are wrong at ${files[i].name}`, files[i].data);
+        varied += new Set(video.macroblocks.map(m => m.steps[1])).size > 1;
     });
+    check(varied > 4, "too few pictures have several kinds of steps");
 }
 
 /* ---- Frames of the writer ---- */

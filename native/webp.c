@@ -181,9 +181,9 @@ typedef struct {
 #define VP8L_STATE(say, there, v) say(!(there) || VP8L_COUNT(v)) say(!(there) || VP8L_TOKENS(v)) say(!(there) || VP8L_SCRATCH(v)) \
 	say(!(there) || VP8L_MASK(v, above)) say(!(there) || VP8L_MASK(v, left))
 
-/* photo: a still picture whose planes come from a JPEG or a lossy WebP file. Returns an HTTP status, or 0. */
+/* still: this isn't an animation. photo: such a picture whose planes come from a JPEG or a lossy WebP file. Returns an HTTP status, or 0. */
 static int
-lossy_open(Lossy *l, const Settings *config, int photo)
+lossy_open(Lossy *l, const Settings *config, int still, int photo)
 PROMISE(
 	needs(object(l, sizeof(Lossy)) && object(config, sizeof(Settings)))
 	writes(*l, heap)
@@ -201,6 +201,7 @@ PROMISE(
 	if (photo)
 		vp8_tune_photo(&tuning);
 	tuning.effort = config->effort;
+	tuning.varied = still;
 	Vp8 *const vp8 = vp8_new(&tuning);
 	Vp8l *const vp8l = vp8 ? vp8l_new(0, config->effort) : NULL;
 	*l = (Lossy) { 0 };
@@ -781,10 +782,12 @@ PROMISE(
 	gives(BUFFER_AFTER(file))
 )
 {
-	if (!file->data && lossless_pays(guess, lossy))
+	/* The rules for these guesses were found when lossy files had about 2 % more bytes at the same look. */
+	const size_t usual = lossy + lossy / 50;
+	if (!file->data && lossless_pays(guess, usual))
 		make_lossless(img, file);
 	/* If the lossy file would be taken, one with fewer colors can be smaller, and has sharper edges. */
-	if (!(file->size && lossless_wins(file->size, lossy)) && fewer_colors_pay(guess, lossy, file->size)) {
+	if (!(file->size && lossless_wins(file->size, lossy)) && fewer_colors_pay(guess, usual, file->size)) {
 		exchanged(img->width, img->height);
 		if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality)) {
 			free(file->data);
@@ -822,7 +825,7 @@ PROMISE(
 	(void) picture_size(w, h);
 	planes_as_products(w, h);
 	Lossy l;
-	int status = lossy_open(&l, config, !!img->planes);
+	int status = lossy_open(&l, config, 1, !!img->planes);
 	if (!status)
 		status = !img->planes ? lossy_add(&l, img->frame, 4 * w, w, h, NULL, 0)
 			: vp8_add_planes(l.vp8, img->planes, w, h) ? 0 : 413;
@@ -3237,7 +3240,7 @@ PROMISE(needs(object(m, sizeof(Movie)) && SLOTS_OF(m)) writes(bytes(m->recent, s
 static int
 open_encoders(Movie *m)
 {
-	return m->lossy.open ? 0 : lossy_open(&m->lossy, &m->config, 0);
+	return m->lossy.open ? 0 : lossy_open(&m->lossy, &m->config, 0, 0);
 }
 
 static void
