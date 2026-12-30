@@ -171,7 +171,7 @@ compare_movie(Other *o, const uint8_t *data, size_t size, const char *name, int 
 		same_pixels(m.width, m.height, m.pixels, o, name);
 		should += 1000 * d->imageTiming.duration;
 		/* No frame lasts longer than this. */
-		time = m.ms == 0xffffff ? should : time + m.ms;
+		time = m.ms == 0xffffff ? round(should) : time + m.ms;
 		if (fabs(time - should) > .501)
 			fail("%s: frame %d ends after %.0f ms instead of %.1f", name, i, time, should);
 	}

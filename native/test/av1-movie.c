@@ -27,14 +27,31 @@ describe(const Frame *f)
 		f->level_deltas, f->delta_level, f->cdef, f->restoration[0], f->restoration[1], f->restoration[2], f->all_lossless, f->copies, f->delta_step, f->grain.on);
 }
 
+/* After many rounds, the free memory of the sanitizers is in pieces that are too small. Nothing can be compared then. */
+static _Noreturn void
+stop(void)
+{
+	puts("av1-movie: no memory is left for more rounds");
+	exit(2);
+}
+
 static aom_codec_ctx_t
 new_other(void)
 {
 	aom_codec_ctx_t aom;
 	const aom_codec_dec_cfg_t config = { 1, 0, 0, 1 };
 	if (aom_codec_dec_init(&aom, aom_codec_av1_dx(), &config, 0))
-		fail("libaom doesn't start");
+		stop();
 	return aom;
+}
+
+static Movie *
+new_movie(void)
+{
+	Movie *m;
+	if (movie_open(&m))
+		stop();
+	return m;
 }
 
 /* Is the frame that is shown the other picture? */
@@ -141,11 +158,9 @@ decode_random(Movie *m, uint8_t *data, uint32_t size)
 static void
 compare_damaged(const Units *u, const uint8_t *data, uint32_t size, const char *name)
 {
-	Movie *m;
+	Movie *const m = new_movie();
 	aom_codec_ctx_t aom = new_other();
 	const long before = failures;
-	if (movie_open(&m))
-		fail("no memory");
 	/* What the message says if the unit has no header */
 	*what = 0;
 	for (int i = 0; i < u->count; i++) {
@@ -196,12 +211,10 @@ static void
 compare_random(uint8_t *data, int round, const char *seed_name)
 {
 	Units u = { data, { 0 }, 0 };
-	Movie *m;
+	Movie *const m = new_movie();
 	aom_codec_ctx_t aom = new_other();
 	const long before = failures;
 	char name[60];
-	if (movie_open(&m))
-		fail("no memory");
 	uint32_t start = random_sequence(data, 1);
 	const int known = !movie_next(m, data, start);
 	for (int i = 0; i < (known ? MOST_FRAMES : 0) && failures == before; i++) {
@@ -230,6 +243,8 @@ compare_random(uint8_t *data, int round, const char *seed_name)
 
 		const aom_codec_err_t error = aom_codec_decode(&aom, data + u.starts[i], size, 0);
 		aom_codec_iter_t iterator = 0;
+		if (error == AOM_CODEC_MEM_ERROR)
+			stop();
 		if (error)
 			fail("%s: libaom says %s, %s (%s)", name, aom_codec_err_to_string(error), aom_codec_error_detail(&aom), what);
 		else if (!same_frame(m, aom_codec_get_frame(&aom, &iterator), name))
@@ -270,10 +285,8 @@ compare_file(const char *name)
 		fail("%s: can't be read", name);
 	fclose(f);
 	aom_codec_ctx_t aom = new_other();
-	Movie *m;
+	Movie *const m = new_movie();
 	Unit u;
-	if (movie_open(&m))
-		fail("no memory");
 	int count = 0;
 	for (uint32_t at = 0, next; at < size; at = next, count++) {
 		char frame[700];
