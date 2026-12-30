@@ -1,5 +1,14 @@
 // Mistakes in the program which says what the bytes of a JPEG scan are, with the module of Lean that has to refuse each one: see ../planted.mjs
 export default [
+    ["the following bit comes from the current record", "proofs/Spec/JpegLaneLimit.lean", "Spec.JpegLaneLimit", ".bit = d.bit (i + 1) ∧", ".bit = d.bit i ∧"],
+    ["the first difference is sign reversed", "proofs/Spec/JpegLaneLimit.lean", "Spec.JpegLaneLimit", ".levels 0 = b.change ∧", ".levels 0 = -b.change ∧"],
+    ["the next record supplies the detail levels", "proofs/Spec/JpegLaneLimit.lean", "Spec.JpegLaneLimit", ".levels = (d.read i b.trial.part).levels", ".levels = (d.read (i + 1) b.trial.part).levels"],
+    ["a block that uses exactly the available suffix is excluded", "proofs/Spec/JpegLaneLimit.lean", "Spec.JpegLaneLimit", "bitOf d.wide (d.word (i + 1)) ≤ stop)", "bitOf d.wide (d.word (i + 1)) < stop)"],
+    ["an incomplete block is kept when the next word looks plausible", "proofs/Spec/JpegLaneLimit.lean", "Spec.JpegLaneLimit", "((d.read i b.trial.part).status ≠ .wrong ∧", "((d.read i b.trial.part).status = .wrong ∧"],
+    ["the requested stop forgets the bytes already removed", "proofs/Spec/JpegLaneLimit.lean", "Spec.JpegLaneLimit", ".bit ≤ stop + 8 * d.window.skipped :=", ".bit ≤ stop :="],
+    ["an event one bit before the end of the read still counts as complete", "proofs/Spec/JpegLaneLimit.lean", "Spec.JpegLaneLimit", "∨ stop < bitOf d.wide (d.word (i + 1)))", "∨ stop + 1 < bitOf d.wide (d.word (i + 1)))"],
+    ["a piece stops at the marker before the intended one", "proofs/Spec/JpegLaneLimit.lean", "Spec.JpegLaneLimit", "min (o.base (j + 1))", "min (o.base j)"],
+    ["one partial byte counts as eight available bits", "proofs/Spec/JpegLaneLimit.lean", "Spec.JpegLaneLimit", "8 * (d.window.skipped + d.window.used) < (ordinary o d i b.kind).bit :=", "8 * (d.window.skipped + d.window.used + 1) < (ordinary o d i b.kind).bit :="],
     ["a restart can be one byte beyond the loaded suffix", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "(suffix : t.saidScan.passed ≤ d.window.skipped + d.window.used)", "(suffix : t.saidScan.passed ≤ d.window.skipped + d.window.used + 1)"],
     ["a marker of the previous segment bounds this segment", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "(which : t.saidScan.marks = j)", "(which : t.saidScan.marks + 1 = j)"],
     ["a completed scan needs no last byte", "proofs/Spec/JpegLaneCovered.lean", "Spec.JpegLaneCovered", "(suffix : t.saidScan.passed = d.window.skipped + d.window.used)", "(suffix : t.saidScan.passed = d.window.skipped + d.window.used + 1)"],
