@@ -111,7 +111,7 @@ codes_ready(Codes *c)
 PROMISE(
 	needs(object(c, sizeof(*c)))
 	writes(bytes(c->limit, sizeof(c->limit)), bytes(c->offset, sizeof(c->offset)), c->known)
-	gives(returned == c->known && (returned ? CODES_READY(c) : !VALID_COUNTS(c)))
+	gives(returned == c->known && returned >= 0 && returned <= 1 && (returned ? CODES_READY(c) : !VALID_COUNTS(c)))
 )
 {
 	uint32_t code = 0, k = 0;

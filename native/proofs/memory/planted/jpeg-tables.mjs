@@ -98,6 +98,9 @@ export default [
     ["TIFF samples lose the first component's precision on return", "jpeg-samples.h", "read_samples", "return status == PICTURE_ENDS ? 0 : status > 0 ? status : 422;", "r->component[0].precision[0] = -1;\n\treturn status == PICTURE_ENDS ? 0 : status > 0 ? status : 422;", gives],
     ["the TIFF strip clears the shared tables", "jpeg-samples.h", "jpeg_samples_start", "jpeg_says_again(QUANT_NOW(r));", "jpeg_says_again(QUANT_NOW(r));\n\tr->quant_known = 0;", keeps],
     ["a row of TIFF samples changes the step for the next row", "jpeg-samples.h", "jpeg_samples_row", "const int y = r->rows++;", "const int y = r->rows++;\n\tr->component[0].quant[0] = 1;", writes],
+
+    // The counts and values of Huffman tables
+    ["a valid code table gets a flag other than one", "jpeg-bits.h", "codes_ready", "return c->known = k <= 256;", "return c->known = k <= 256 ? 2 : 0;", gives],
 ];
 
 export const programs = [
