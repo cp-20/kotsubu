@@ -19,7 +19,7 @@ export function summary(data) {
     const all = timed(data), usual = facts(all), memory = ["ours", "theirs"].map(who => typical(both(all), p => p[who][3])), quality = ["ours", "theirs"].map(who => score(who)(all));
     const gains = [{ id: "", name: "All pictures", list: all }, ...formats.map(x => ({ ...x, list: all.filter(p => p.format === x.id) }))].filter(x => both(x.list).length)
         .map(x => ({ name: x.name, speed: factor(typical(both(x.list), p => p.o / p.k)), memory: part(ratio(3)(x.list) - 1), quality: points(score("ours")(x.list) - score("theirs")(x.list)), files: part(ratio(1)(x.list) - 1) }));
-    return { usual, memory, quality, gains, numbers: [["speed", "Speed", ms(usual.time.k), `instead of ${ms(usual.time.o)}`], ["memory", "Memory", size(memory[0]), `instead of ${size(memory[1])}`], ["quality", "Quality", `${show(quality[0])} points`, `instead of ${show(quality[1])}`], ["files", "File size", change(-usual.smaller).replace(/\.\d/, ""), "at the same setting"]] };
+    return { usual, memory, quality, gains, numbers: [["speed", "Speed", ms(usual.time.k), `instead of ${ms(usual.time.o)}`], ["memory", "Memory", size(memory[0]), `instead of ${size(memory[1])}`], ["quality", "Quality", show(quality[0]), `points instead of ${show(quality[1])}`], ["files", "File size", change(-usual.smaller).replace(/\.\d/, ""), "at the same setting"]] };
 }
 
 /** How many pictures are done after each time: a curve for each package, and the limit of the free plan */
@@ -82,7 +82,7 @@ export function first(data, { style, script, second, bundle } = {}) {
     // What isn't good yet, from the numbers
     const camera = all.filter(p => rows.find(r => r.id === "camera").kinds.includes(p.kind)), refused = mine("ours"), animated = all.filter(p => !p.ours && p.frames > 1).length, heavy = own.map(x => ({ ...x, more: ratio(1)(x.large) - 1, up: score("ours")(x.large) - score("theirs")(x.large) })).filter(x => x.more >= .05);
     const weak = [
-        ...own.filter(x => typical(x.list, p => p.o / p.k) < 1.25).map(x => [`${x.name} files are still slow`, `The usual one takes ${ms(typical(x.list, p => p.k))}, and ${ms(typical(x.list, p => p.o))} with ${other}. ${x.all.some(p => p.k <= LIMIT) ? "Few" : "None"} of them fit into 10 ms.`]),
+        ...own.map(x => ({ ...x, slow: typical(x.list, p => p.o / p.k) < 1.25, none: !x.all.some(p => p.k <= LIMIT) })).filter(x => x.slow || x.none).map(x => [`${x.name} files ${x.slow ? "are still slow" : "need more than the free 10 ms"}`, `The usual one takes ${ms(typical(x.list, p => p.k))}, and ${ms(typical(x.list, p => p.o))} with ${other}. ${x.none ? "None" : "Few"} of them fit into 10 ms.`]),
         ...camera.length && share(camera, "k", LIMIT) < .5 ? [["Large photos need more than the free 10 ms", `From 8 megapixels, a JPEG photo usually takes ${ms(typical(camera, p => p.k))}, and ${percent(share(camera, "k", LIMIT))} of them fit.`]] : [],
         ...refused ? [["Long animations may be refused", `Kotsubu refuses ${whole(refused)} of the pictures, ${animated > refused / 2 ? "mostly animations with too many pixels" : "because they are too large"}. ${other} refuses ${whole(mine("theirs"))}.`]] : [],
         ...heavy.length ? [[`Larger files from ${and(heavy.map(x => x.name))} pictures at 1000 pixels`, `${and(heavy.map(x => percent(x.more)))} more bytes at quality 80, but also ${and([...new Set(heavy.map(x => x.up.toFixed(0)))])} more points of quality.`]] : [],

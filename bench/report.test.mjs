@@ -102,7 +102,7 @@ test("speed, memory, quality, file size and bundle size have the same parts: eve
         // What isn't good yet comes behind all measures.
         const order = all("main > *").map(e => e.id || e.className || e.localName), weak = order.findIndex((_, i) => all("main > *")[i].querySelector(".cons"));
         assert(weak > order.indexOf("bundle") && weak < order.indexOf("next"));
-        assert.match(text(".cons"), /AVIF files are still slow/);
+        assert.match(text(".cons"), /AVIF files need more than the free 10 ms/);
         assert.equal(text("#clock"), "1.00 s", "the grains stop after a second");
         assert.equal(all("select, input").length, 0, "nothing has to be chosen before it's visible");
         const list = document.getElementById("list");
