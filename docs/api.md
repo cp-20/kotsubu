@@ -469,9 +469,7 @@ Behind them is how many had less than 71 points, and how many would have at Q80 
 | 34 or 35 photos, 1000 pixels | yes | -11 % | 11.4 % (8.6 %) | -11 % | 5.9 % (5.9 %) |
 | 35 to 52 others, 1000 pixels | yes | -15 % | 1.9 % (0 %) | -17 % | 2.9 % (0 %) |
 
-Looking at a picture takes about 0.1 ms. In WebP files below Q80, the flat background of a screenshot can get a faint tint, because the
-format has few steps for colors there. SSIMULACRA2 hardly sees that. [Butteraugli](https://github.com/google/butteraugli) does: for 10 of
-106 screenshots, charts and banners, it says clearly worse than the points. For AVIF files, it never did.
+Looking at a picture takes about 0.1 ms.
 
 **The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
 are different. So the same number doesn't give the same file as another program.

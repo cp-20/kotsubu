@@ -657,6 +657,97 @@ check(int round)
 	vp8_free(v);
 }
 
+/* Flat areas between others, with coarse steps: a decoder gets nearly all of their colors right. Pictures without such an area don't say anything
+ * about the steps of a macroblock. */
+static void
+check_flat(int count)
+{
+	long tinted = 0, blocks = 0, with = 0, without = 0, early = 0;
+	for (int round = 0; round < count; round++) {
+		Vp8Tuning t;
+		vp8_tuning(&t, 1 + some(78));
+		if (some(2))
+			vp8_tune_photo(&t);
+		t.effort = some(3);
+		const int large = some(8) == 0, across = 1 + some(large ? 40 : 12), down = 1 + some(large ? 60 : 12), w = 16 * across, h = 16 * down, pictures = large ? 1 : 1 + some(3);
+		if (large)
+			t.symbols = 500;
+		Vp8 *const v = vp8_new(&t);
+		uint8_t *planes[3], *flat[3];
+		for (int k = 0; k < pictures; k++) {
+			const int kind = some(4), busy = kind ? 2 + some(8) : 1;
+			uint8_t color[3];
+			planes[k] = malloc(w * h * 3 / 2);
+			flat[k] = malloc(across * down);
+			for (int row = 0; row < down; row++)
+				for (int column = 0; column < across; column++) {
+					if ((!row && !column) || some(30) == 0)
+						for (int c = 0; c < 3; c++)
+							color[c] = 20 + some(210);
+					/* The first pictures of some rows have no flat macroblock, so a large one can begin without any. */
+					flat[k][row * across + column] = some(busy) && !(kind == 1 && row < down / 2);
+					for (int c = 0; c < 3; c++) {
+						const int side = c ? 8 : 16, stride = c ? w / 2 : w, noise = some(2);
+						uint8_t *const p = planes[k] + (c ? w * h + (c - 1) * w * h / 4 : 0) + row * side * stride + column * side;
+						for (int i = 0; i < side * side; i++)
+							p[i / side * stride + i % side] = flat[k][row * across + column] ? color[c] + (noise ? some(2) : 0) : some(256);
+					}
+				}
+			if (!vp8_add_planes(v, planes[k], w, h))
+				fail("flat areas: out of memory");
+		}
+		early += v->begun;
+		if (!vp8_flush(v))
+			fail("flat areas: cannot code the pictures");
+		for (int k = 0; k < pictures; k++) {
+			const size_t size = vp8_size(v, k);
+			Output out = { 0 };
+			vp8_write(v, k, &out);
+			uint8_t *const file = malloc(20 + size + 1), *to = file + 20;
+			const uint32_t sizes[2] = { 12 + size + (size & 1), size };
+			memcpy(file, "RIFF    WEBPVP8 ", 16);
+			memcpy(file + 4, &sizes[0], 4);
+			memcpy(file + 16, &sizes[1], 4);
+			file[20 + size] = 0;
+			for (const Piece *p = out.first; p; to += p->size, p = p->next)
+				memcpy(to, p->data, p->size);
+			output_clear(&out);
+			WebPDecoderConfig d;
+			WebPInitDecoderConfig(&d);
+			d.options.bypass_filtering = 1;
+			d.output.colorspace = MODE_YUV;
+			const int read = WebPDecode(file, 20 + size + (size & 1), &d) == VP8_STATUS_OK && d.output.width == w && d.output.height == h;
+			if (!read)
+				fail("flat areas: libwebp doesn't read the picture");
+			for (int i = 0; read && i < across * down; i++) {
+				if (!flat[k][i])
+					continue;
+				for (int c = 0; c < 2; c++) {
+					double error = 0;
+					for (int j = 0; j < 64; j++) {
+						const int py = i / across * 8 + j / 8, px = i % across * 8 + j % 8;
+						error += ((c ? d.output.u.YUVA.v : d.output.u.YUVA.u)[py * d.output.u.YUVA.u_stride + px] - planes[k][w * h + c * w * h / 4 + py * w / 2 + px]) / 64.;
+					}
+					blocks++;
+					tinted += fabs(error) > 1.25;
+				}
+			}
+			with += v->frames[k].finer > 0;
+			without += v->one_kind;
+			WebPFreeDecBuffer(&d.output);
+			free(file);
+			free(planes[k]);
+			free(flat[k]);
+		}
+		vp8_free(v);
+	}
+	if (tinted > blocks / 100)
+		fail("flat areas: %ld of %ld colors are more than 1.25 levels off", tinted, blocks);
+	if (count >= 100 && (with < count / 4 || without < count / 20 || early < count / 40))
+		fail("flat areas: some cases are too rare: %ld, %ld, %ld", with, without, early);
+	printf("flat areas: %ld of %ld colors are more than 1.25 levels off, %ld pictures with finer steps, %ld without, %ld in several runs\n", tinted, blocks, with, without, early);
+}
+
 /* Brightness and both colors of a macroblock with a single color are the nearest
  * numbers to the exact ones, but for a tiny part of a level. */
 static void
@@ -1297,6 +1388,7 @@ main(int argc, char **argv)
 	check_early();
 	check_bytes(n);
 	check_quiet(4 * n);
+	check_flat(4 * n);
 	printf("lossy: %ld pictures, errors of brightness up to %.1f (%.2f on average), of colors %.1f (%.2f)\n", pictures,
 		errors[0][0].most, root_mean_square(&errors[0][0]), errors[1][0].most, root_mean_square(&errors[1][0]));
 	printf("with coarse quantizers %.1f (%.2f) and %.1f (%.2f)\n",

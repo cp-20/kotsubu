@@ -64,6 +64,9 @@ typedef struct {
 
 typedef struct {
 	const Settings *settings;
+	const Settings *finer;       /* the ones for flat areas, or NULL */
+	uint32_t finer_count;        /* macroblocks with these */
+	int row_skip;                /* the first row of the symbols that say whether there are coefficients, and perhaps which steps */
 	uint32_t *tokens, *modes;    /* the next symbols */
 	uint8_t *above_y, *above_u, *above_v, *above_modes;
 	uint16_t *above_set;
@@ -77,6 +80,16 @@ typedef struct {
 	uint32_t single;             /* the last color of a macroblock with only one, and its samples: see is_plain() */
 	uint8_t samples[4];
 } Macroblock;
+
+/* A flat area with a color between two steps would get a tint, which is easy to see in a screenshot. With coarse steps, a macroblock
+ * where this happens gets finer ones. Those after it repeat its color for nothing. */
+enum {
+	COARSE_COLOR = 12,           /* Colors with this step or a larger one need that: up to Q79. */
+	FINER_STEP = 22,             /* the index of the finer steps. Their colors are as at Q80. */
+	/* The samples of a flat macroblock differ by at most so much, in its colors and in its brightness. */
+	FLAT_COLOR = 2, FLAT_LIGHT = 4,
+	FAR_COLOR = 48,              /* An error of a color is too large from here on, in 1/64 of a level. */
+};
 
 /* ---- Variables which are only used during a call ---- */
 
@@ -104,6 +117,7 @@ static Branches branches;
 static TokenProbs probs;
 static Header header;
 static int ready;                /* the tables are complete */
+static Settings finer;           /* those for flat areas: the same for all encoders */
 /* The macroblock that is being coded. At a constant address, most of its parts need no
  * check of their bounds. */
 static Macroblock current __attribute__((aligned(16)));
@@ -115,7 +129,7 @@ static struct {
 } around __attribute__((aligned(16)));
 
 #define VP8_VARIABLES , whole(rows), whole(row_bits), whole(mode_vecs), whole(submode_cost), whole(ending_row), \
-	whole(&current), whole(&around), whole(&lanes), whole(counts), whole(branches), whole(probs), whole(&header), ready
+	whole(&current), whole(&around), whole(&lanes), whole(counts), whole(branches), whole(probs), whole(&header), whole(&finer), ready
 #include "encoder.h"
 _Static_assert(QUEUE == VP8_QUEUE && PARTITIONS == QUEUE * (MAX_PARTS + 1) && COLUMNS * 16 > VP8_SIDE, "these belong together");
 
@@ -123,7 +137,7 @@ _Static_assert(QUEUE == VP8_QUEUE && PARTITIONS == QUEUE * (MAX_PARTS + 1) && CO
 
 typedef struct {
 	int width, height;
-	uint32_t rows, macroblocks, skipped;
+	uint32_t rows, macroblocks, skipped, finer;
 	uint32_t early;              /* rows which are coded already */
 	uint32_t symbols;            /* of all coefficients */
 	int part_bits;               /* of the number of partitions for them */
@@ -141,6 +155,9 @@ typedef struct {
 
 struct Vp8 {
 	Settings settings;
+	int has_finer;               /* Flat macroblocks can have the finer steps. */
+	int usual_share;             /* the probability of a macroblock with the usual steps */
+	int one_kind;                /* This batch has no other macroblocks, so it doesn't say which is which. */
 	Vp8Tuning tuning;
 	int filter;
 
@@ -399,19 +416,14 @@ PROMISE(needs(object(q, sizeof(Matrix))) writes())
 	return least > 0 ? least * least : 0;
 }
 
+/* Everything that depends on the steps */
 static void
-set_quantizers(Vp8 *v)
+set_steps(Settings *s, const Vp8Tuning *t)
 PROMISE(
-	needs(ENCODER(v))
-	writes(v->settings, v->tuning, v->filter)
+	needs(object(s, sizeof(Settings)) && object(t, sizeof(Vp8Tuning)))
+	writes(*s)
 )
 {
-	Vp8Tuning *const t = &v->tuning;
-	Settings *const s = &v->settings;
-	t->step = clamp(t->step, 0, 127);
-	t->mean = clamp(t->mean, -15, 15);
-	t->second = clamp(t->second, -15, 15);
-	t->chroma_mean = clamp(t->chroma_mean, -15, 15);
 	const int dc = vp8_dc_steps[clamp(t->step + t->mean, 0, 127)], ac = vp8_ac_steps[t->step];
 	set_scores(s, t, ac);
 	set_matrix(&s->small, dc, ac, 4, t->dead_dc, t->dead_ac);
@@ -432,6 +444,23 @@ PROMISE(
 	/* Without any error, there are no levels at any quality. */
 	s->quiet += !s->quiet;
 	s->quiet_chroma += !s->quiet_chroma;
+}
+
+static void
+set_quantizers(Vp8 *v)
+PROMISE(
+	needs(ENCODER(v))
+	writes(v->settings, v->has_finer, v->tuning, v->filter)
+)
+{
+	Vp8Tuning *const t = &v->tuning;
+	t->step = clamp(t->step, 0, 127);
+	t->mean = clamp(t->mean, -15, 15);
+	t->second = clamp(t->second, -15, 15);
+	t->chroma_mean = clamp(t->chroma_mean, -15, 15);
+	set_steps(&v->settings, t);
+	v->has_finer = vp8_dc_steps[clamp(t->step + t->chroma_mean, 0, 117)] >= COARSE_COLOR;
+	const int ac = vp8_ac_steps[t->step];
 	/* Level 40 of libwebp, for a single segment */
 	const int level = (ac >> 2) * 200 / 256;
 	v->filter = t->filter >= 0 ? t->filter : level < 2 ? 0 : level > 63 ? 63 : level;
@@ -460,6 +489,7 @@ PROMISE(needs(ENCODER(v)) writes(whole(v), heap))
 	output_rewind(&v->modes);
 	v->symbols = 0;
 	v->count = v->coded = v->begun = 0;
+	v->one_kind = 0;
 }
 
 Vp8 *
@@ -468,6 +498,10 @@ vp8_new(const Vp8Tuning *t)
 	if (!ready) {
 		symbol_tables();
 		block_tables();
+		Vp8Tuning usual;
+		vp8_tuning(&usual, 50);
+		usual.step = FINER_STEP;
+		set_steps(&finer, &usual);
 		ready = 1;
 	}
 	Vp8 *const v = aligned_alloc(16, sizeof(*v));
@@ -2653,7 +2687,7 @@ put_nothing(Macroblock *m)
 	memset(m->left.modes, 0, 4);
 	*m->above_set = 0;
 	m->left.set = 0;
-	*m->modes++ = fixed_symbol(ROW_SKIP + 1);
+	*m->modes++ = fixed_symbol(m->row_skip + 1);
 	*m->modes++ = fixed_symbol(ROW_I16 + MODE_DC);
 	*m->modes++ = fixed_symbol(ROW_CHROMA + MODE_DC);
 }
@@ -2682,7 +2716,7 @@ is_plain(const Macroblock *m, const uint8_t samples[4])
 	if (wasm_v128_any_true(wasm_v128_or(other, other2)))
 		return 0;
 	const int error = 256 * squared(samples[0], y), error2 = 64 * (squared(samples[1], a) + squared(samples[2], b));
-	return error < v->quiet && (int) ((unsigned) error + v->large_score[MODE_DC]) <= v->penalty && error2 < v->quiet_chroma;
+	return error < v->quiet && (int) ((unsigned) error + v->large_score[MODE_DC]) <= v->penalty && error2 < (m->finer ? 64 : v->quiet_chroma);      /* the finer steps could make any other color exact */
 }
 
 /* Returns whether the macroblock has no coefficients. */
@@ -2754,7 +2788,7 @@ PROMISE(
 	else
 		put_tokens(m, divided);
 
-	*m->modes++ = fixed_symbol(ROW_SKIP + skip);
+	*m->modes++ = fixed_symbol(m->row_skip + skip);
 	if (divided) {
 		*m->modes++ = fixed_symbol(ROW_I4);
 		put_submodes(m, wasm_v128_load(split));
@@ -2969,7 +3003,24 @@ PROMISE(
 {
 	const Vp8Tuning *t = &v->tuning;
 	put_bits(h, 0, 2);                    /* colour space, clamping */
-	put_bits(h, 0, 1);                    /* no segments */
+	const int two = v->has_finer && !v->one_kind;
+	put_bits(h, two, 1);                  /* Are there segments? The first one has the usual steps, and the third one the finer ones. */
+	if (two) {
+		put_bits(h, 7, 3);            /* a map, and values that replace the usual ones */
+		for (int i = 0; i < 4; i++) {
+			put_bits(h, 1, 1);
+			put_bits(h, i == 2 ? FINER_STEP : t->step, 7);
+			put_bits(h, 0, 1);
+		}
+		for (int i = 0; i < 4; i++) {
+			put_bits(h, 1, 1);
+			put_bits(h, v->filter, 6);
+			put_bits(h, 0, 1);
+		}
+		put_bits(h, 1, 1);
+		put_bits(h, v->usual_share, 8);
+		put_bits(h, 0, 2);            /* no probabilities for the other two segments */
+	}
 	put_bits(h, 0, 1);                    /* normal loop filter */
 	put_bits(h, v->filter, 6);
 	put_bits(h, 0, 3);                    /* sharpness */
@@ -3211,26 +3262,56 @@ PROMISE(
 	code_head(v, part_bits(v, first));
 }
 
-/* Choose what the pictures have in common, from the symbols so far, and make the first table. */
+/* Change the modes of a picture so that they don't say which steps a macroblock has. */
 static void
-begin_batch(Vp8 *v, int count)
+leave_out_steps(Run r)
+PROMISE(needs(1) writes(heap))
+{
+	while (r.symbols)
+	LOOP(writes(r, heap) lessens(r.symbols))
+	{
+		uint32_t n;
+		uint32_t *const symbol = (uint32_t *) next_symbols(&r, &n);
+		if (!symbol)
+			break;
+		for (uint32_t i = 0; i < n; i++)
+		COUNTS(i, n, heap)
+		{
+			const int row = symbol[i] >> 8 & 255;
+			if ((row & ~1) == ROW_STEPS)
+				symbol[i] = fixed_symbol(ROW_SKIP + (row & 1));
+		}
+		skip_symbols(&r, n);
+	}
+}
+
+/* Choose what the pictures have in common, from the symbols so far, and make the first table. `complete` says that no more symbols follow. */
+static void
+begin_batch(Vp8 *v, int count, int complete)
 PROMISE(
 	needs(ENCODER(v) && count >= 1 && count <= QUEUE)
-	writes(bytes(v->frames, sizeof(v->frames)), v->skip, v->tables, v->begun, WRITES_TABLE(v))
+	writes(bytes(v->frames, sizeof(v->frames)), v->skip, v->usual_share, v->one_kind, v->tables, v->begun, WRITES_TABLE(v), heap)
 	gives(v->tables >= 1 && v->tables <= TABLES)
 	gives(any_picture < 0 || any_picture >= count || (ANY_FRAME(v).table >= 0 && ANY_FRAME(v).table < v->tables))
 	gives(v->said.head == v->said.last && (any_table != 0 || v->said.vectors == v->said.last))
 )
 {
-	uint64_t macroblocks = 0, skipped = 0;
+	uint64_t macroblocks = 0, skipped = 0, found = 0;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, macroblocks, skipped)
+	COUNTS(i, count, macroblocks, skipped, found)
 	{
 		macroblocks += v->frames[i].macroblocks;
 		skipped += v->frames[i].skipped;
+		found += v->frames[i].finer;
 	}
 	const int skip = skipped && macroblocks ? 255 - (int) (skipped * 255 / macroblocks & 255) : 255;
 	v->skip = skip ? skip : 1;
+	const int share = 255 - (int) (macroblocks ? (found * 255 + macroblocks / 2) / macroblocks : 0);
+	v->usual_share = share < 1 ? 1 : share;
+	v->one_kind = v->has_finer && complete && !found;
+	for (int i = 0; v->one_kind && i < count; i++)
+	COUNTS(i, count, heap)
+		leave_out_steps(v->frames[i].modes);
 	choose_parts(v, count);
 	choose_tables(v, count);
 	make_table(v, 0, count);
@@ -3429,7 +3510,7 @@ PROMISE(
 )
 {
 	if (!v->begun) {
-		begin_batch(v, 1);
+		begin_batch(v, 1, 0);
 		number_parts(v, 1);
 		if (!begin_tokens(v, 0))
 			return 0;
@@ -3447,7 +3528,7 @@ PROMISE(
 /* The symbols of a row of macroblocks */
 typedef struct {
 	Run tokens;
-	uint32_t modes, skipped;
+	uint32_t modes, skipped, finer;
 } Coded;
 
 enum {
@@ -3533,14 +3614,84 @@ PROMISE(
 		load_pixels(&m->source, s, column, m->unseen);
 }
 
+/* Whether all samples in n vectors differ by at most so much */
+INLINE int
+is_flat(const vec *x, int n, int most)
+{
+	vec least = x[0], largest = x[0];
+	for (int i = 1; i < n; i++) {
+		least = wasm_i16x8_min(least, x[i]);
+		largest = wasm_i16x8_max(largest, x[i]);
+	}
+	/* The range of all lanes: the largest one, and that of the others turned around */
+	least = wasm_i16x8_min(least, wasm_i64x2_shuffle(least, least, 1, 0));
+	largest = wasm_i16x8_max(largest, wasm_i64x2_shuffle(largest, largest, 1, 0));
+	least = wasm_i16x8_min(least, wasm_i32x4_shuffle(least, least, 1, 0, 3, 2));
+	largest = wasm_i16x8_max(largest, wasm_i32x4_shuffle(largest, largest, 1, 0, 3, 2));
+	const int low = wasm_i16x8_extract_lane(least, 0), low2 = wasm_i16x8_extract_lane(least, 1), high = wasm_i16x8_extract_lane(largest, 0), high2 = wasm_i16x8_extract_lane(largest, 1);
+	return (high > high2 ? high : high2) - (low < low2 ? low : low2) <= most;
+}
+
+/* The sum of the 64 samples of a color */
+INLINE int
+sum_of_color(const vec x[8])
+{
+	vec sum = wasm_i32x4_splat(0);
+	for (int i = 0; i < 8; i++)
+		sum = wasm_i32x4_add(sum, wasm_i32x4_extadd_pairwise_i16x8(x[i]));
+	return wasm_i32x4_extract_lane(sum, 0) + wasm_i32x4_extract_lane(sum, 1) + wasm_i32x4_extract_lane(sum, 2) + wasm_i32x4_extract_lane(sum, 3);
+}
+
+/* Whether this macroblock is flat, and the usual steps would leave one of its colors too far from the right one */
+STEP int
+needs_finer(const Macroblock *m, int has_above, int has_left)
+PROMISE(
+	needs(object(m, sizeof(Macroblock)) && object(m->above_u, 8) && object(m->above_v, 8))
+	needs((has_above == 0 || has_above == 1) && (has_left == 0 || has_left == 1))
+	writes()
+	gives(returned == 0 || returned == 1)
+)
+{
+	const vec *const light = m->source.wide_luma, *const colors = m->source.wide_chroma;
+	/* Most macroblocks with details have some in the first rows. */
+	if (m->unseen || !is_flat(light, 4, FLAT_LIGHT) || !is_flat(colors, 8, FLAT_COLOR) || !is_flat(colors + 8, 8, FLAT_COLOR) || !is_flat(light, 32, FLAT_LIGHT))
+		return 0;
+	/* Between uneven edges, another mode can predict another mean. That is rare enough. */
+	const int u = edge_mean(m->above_u, m->left.u, 2, has_above, has_left), v = edge_mean(m->above_v, m->left.v, 2, has_above, has_left);
+	const int step = 8 * wasm_i16x8_extract_lane(m->chroma.step[0], 0);     /* in 1/64 of a level */
+	const int apart[2] = { abs(sum_of_color(colors) - 64 * u), abs(sum_of_color(colors + 8) - 64 * v) };
+	for (int i = 0; i < 2; i++) {
+		const int rest = step > 0 ? apart[i] % step : 0;
+		if ((rest < step - rest ? rest : step - rest) > FAR_COLOR)
+			return 1;
+	}
+	return 0;
+}
+
+#define STEPS_OF(m) (m)->settings, (m)->small, (m)->large, (m)->second, (m)->chroma, (m)->row_skip
+
+/* Code the next macroblocks with these steps. */
+INLINE void
+use_steps(Macroblock *m, const Settings *s, int row_skip)
+PROMISE(needs(object(m, sizeof(Macroblock)) && object(s, sizeof(Settings))) writes(STEPS_OF(m)))
+{
+	m->settings = s;
+	m->small = s->small;
+	m->large = s->large;
+	m->second = s->second;
+	m->chroma = s->chroma;
+	m->row_skip = row_skip;
+}
+
 /* Turn this macroblock of a strip into symbols. Returns whether it has no coefficients. */
 INLINE int
 take_macroblock(Macroblock *m, const Strip *s, int row, int column)
 PROMISE(
+	needs(missing(m->finer) || object(m->finer, sizeof(Settings)))
 	needs(BRIGHTNESS(m) && object(m->settings, sizeof(Settings)) && TOKENS(m, 25) && object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4))
 	needs(object(m->above_set, sizeof(uint16_t)) && object(m->modes, sizeof(uint32_t) * MB_MODES))
 	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16)
-	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)))
+	writes(pointer(m->tokens), whole(m->tokens), pointer(m->modes), whole(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)), STEPS_OF(m), m->finer_count)
 	writes(bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8), bytes(m->above_modes, 4), *m->above_set, whole(&around))
 	gives(returned >= 0 && returned <= 1 && ADDS(m, 25))
 	gives(within(before(m->modes), m->modes, before(m->modes) + MB_MODES))
@@ -3551,7 +3702,14 @@ PROMISE(
 		return 1;
 	}
 	load_source(m, s, column);
-	return code_macroblock(m, row > 0, column > 0);
+	if (!m->finer || !needs_finer(m, row > 0, column > 0))
+		return code_macroblock(m, row > 0, column > 0);
+	const Settings *const usual = m->settings;
+	use_steps(m, m->finer, ROW_STEPS + 2);
+	const int skip = code_macroblock(m, row > 0, column > 0);
+	use_steps(m, usual, ROW_STEPS);
+	m->finer_count++;
+	return skip;
 }
 
 /* Where the symbols of the next macroblock go. Returns 0 if memory runs out. */
@@ -3573,11 +3731,12 @@ PROMISE(
 INLINE void
 add_macroblock(Output *tokens, Output *modes, Macroblock *m, const Strip *s, int row, int column, Coded *r, uint32_t *token, uint32_t *mode)
 PROMISE(
+	needs(missing(m->finer) || object(m->finer, sizeof(Settings)))
 	needs(object(tokens, sizeof(Output)) && object(modes, sizeof(Output)) && BRIGHTNESS(m) && object(m->settings, sizeof(Settings)))
 	needs(object(m->above_u, 8) && object(m->above_v, 8) && object(m->above_modes, 4) && object(m->above_set, sizeof(uint16_t)))
 	needs(STRIP(s) && column >= 0 && column <= (s->width - 1) / 16 && object(r, sizeof(Coded)))
 	needs(object(token, sizeof(uint32_t) * MB_SYMBOLS) && object(mode, sizeof(uint32_t) * MB_MODES))
-	writes(*tokens, *modes, *r, whole(token), whole(mode), pointer(m->tokens), pointer(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)))
+	writes(*tokens, *modes, *r, whole(token), whole(mode), pointer(m->tokens), pointer(m->modes), m->left, m->work, m->source, m->single, bytes(m->samples, sizeof(m->samples)), STEPS_OF(m), m->finer_count)
 	writes(bytes(m->above_y, 16), bytes(m->above_u, 8), bytes(m->above_v, 8), bytes(m->above_modes, 4), *m->above_set, whole(&around), heap)
 )
 {
@@ -3632,10 +3791,9 @@ PROMISE(
 )
 {
 	Macroblock *const m = &current;
-	m->small = v->settings.small;
-	m->large = v->settings.large;
-	m->second = v->settings.second;
-	m->chroma = v->settings.chroma;
+	m->finer = v->has_finer ? &finer : NULL;
+	m->finer_count = 0;
+	use_steps(m, &v->settings, m->finer ? ROW_STEPS : ROW_SKIP);
 	m->single = 0;               /* No opaque pixel is like this. */
 	memset(&m->left, 0, sizeof(m->left));
 	memset(m->left.y, 129, sizeof(m->left.y));
@@ -3649,6 +3807,7 @@ PROMISE(
 	COUNTS(column, columns, v->tokens, v->modes, v->above, *m, *r, whole(&around), heap)
 		if (!code_column(v, m, s, row, column, r))
 			return 0;
+	r->finer = m->finer_count;
 	output_used(&v->tokens, (-output_end(&v->tokens).at & 15) + GAP);
 	return 1;
 }
@@ -3830,6 +3989,7 @@ PROMISE(
 		f->modes.symbols += c.modes;
 		f->macroblocks += columns;
 		f->skipped += c.skipped;
+		f->finer += c.finer;
 		f->symbols += c.tokens.symbols;
 		v->symbols += c.tokens.symbols;
 		/* Code the rows of a large picture which are complete. */
@@ -3908,7 +4068,7 @@ vp8_flush(Vp8 *v)
 	/* The first picture can have begun early. */
 	const int begun = v->begun;
 	if (!begun)
-		begin_batch(v, count);
+		begin_batch(v, count, 1);
 	/* The entries of the start are gone if it was in another call. */
 	for (int i = 1; begun && i < count; i++)
 	COUNTS(i, count, bytes(v->frames, sizeof(v->frames)))
@@ -3932,6 +4092,7 @@ vp8_flush(Vp8 *v)
 	if (!begin_all_modes(v, count))
 		return 0;
 	mode_vecs[VEC_FIXED][7] = v->skip;
+	mode_vecs[VEC_FIXED][8] = v->usual_share;
 	const int parts = mode_part(v, 0) + count;
 	only_proof(__CPROVER_assert(begun || !OF_TABLE(v, any_table, count) || ELSEWHERE(v, ONE_OF(any_picture, QUEUE)) || (BELONGS(v, ONE_OF(any_picture, QUEUE)) && v->said.modes == v->said.vectors),
 		"the coefficients of each picture have the probabilities of its own header");)

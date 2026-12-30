@@ -22,7 +22,7 @@ This page tells what you can expect from it, and what that is based on.
 
 | Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 852 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 855 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF, the library for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
@@ -73,8 +73,11 @@ and `sequence_free`. `encode_webp` in [webp.c](../native/webp.c) and `configurat
 code that chooses the quality, [look.c](../native/look.c) and [avif-look.c](../native/avif-look.c), is new and only has [tests](../native/test/look.c).
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
 new and has only tests: `first_look`, `must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,
-`avif_pays_until` and the functions around them. If a function with a proof changes, it
-gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs of its
+`avif_pays_until` and the functions around them.
+In [vp8/encoder.c](../native/vp8/encoder.c), flat macroblocks can have finer steps: `needs_finer`, `use_steps`, `set_steps` and
+`leave_out_steps` are new, and `set_quantizers`, `write_settings`, `begin_batch`, `is_plain`, `put_nothing`, `code_macroblock`,
+`take_macroblock` and `code_strip` have changed for that. If a function
+with a proof changes, it gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs of its
 callers would be wrong, too, if it broke its promise.
 
 ## A correct result
@@ -194,7 +197,7 @@ step](proofs.md#gif). For all other formats, it is tested.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 519 of these 852
+and another order of steps than the specification. For 519 of these 855
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.

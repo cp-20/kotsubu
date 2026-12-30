@@ -31,6 +31,10 @@ with Q80 or Q69 for all, photos took 10 to 13 % fewer bytes, other pictures 15 t
 
 [How it works](docs/api.md#one-look-for-all-pictures). JPEG files and animations get a fixed quality with it for now.
 
+**Flat backgrounds keep their color in WebP files below Q80.** The format has few steps for colors there, so the gray or white background
+of a screenshot could get a faint tint. Now such areas have finer steps. For 106 public screenshots and charts, files have 0.8 % more bytes
+for that, and look clearly better: at the same score of SSIMULACRA2, they are 0.4 to 0.6 % smaller. Files from Q80 on stay the same.
+
 **`format: "auto"` picks the smallest format that a browser can show.** Pass the `Accept` header of the request as `accept`, and photos
 become AVIF, drawings lossless WebP, and old browsers get JPEG or PNG. Kotsubu decides that from the picture, and rarely writes
 two files. [How it works, and what a cache needs](docs/api.md#the-smallest-format)
@@ -47,7 +51,7 @@ JPEG files, that saves about 20 % up to 110 KB, and 9 % above. [When it does tha
 - **Such results have the new `action: "repacked"`**, with `width`, `height` and `frames`. If your code handles each `action`, add this one.
 - `kotsubu/write/jpeg` has 35 KB after gzip instead of 29, and `kotsubu/read/jpeg` 53 instead of 50.
 
-Without `quality: "auto"` and `format: "auto"`, all other results stay as they were.
+Without `quality: "auto"` and `format: "auto"`, all other files that `convert()` makes stay as they were, except for WebP files below Q80.
 
 ## 0.9.0
 
