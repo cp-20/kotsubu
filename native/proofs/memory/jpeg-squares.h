@@ -427,12 +427,12 @@ static uint64_t said_top;
 #define WALK_THERE(bytes) (SAID_INSIDE(bytes) && said_walk.bit + (uint64_t) said.at == said_top)
 
 static void
-says_walk_begins(const uint8_t *bytes)
+says_walk_begins(const uint8_t *bytes, int clear)
 {
 	(void) bytes;
 	said.status = said_walk.status == WALK_WRONG ? SQUARE_WRONG : SQUARE_RUNNING;
-	/* Its levels have no known place yet. */
-	said.placed = 0;
+	/* Check the final value even when the decoder leaves a zero in place. */
+	said.placed = clear;
 	if (said.status == SQUARE_WRONG)
 		return;
 	said.at = said_top - said_walk.bit;
@@ -557,7 +557,11 @@ PROMISE(
 #define SAYS_RESTART(s, img) says_no_walk()
 #endif
 #define SAYS_ROW_END(s) jpeg_says_row_end((s)->across)
-#define SAYS_BLOCK_BEGINS(bytes) says_walk_begins(bytes)
+#ifdef CBMC
+#define SAYS_BLOCK_BEGINS(bytes, clear) says_walk_begins(bytes, clear)
+#else
+#define SAYS_BLOCK_BEGINS(bytes, clear) says_walk_begins(bytes, 0)
+#endif
 #define SAYS_BLOCK_ENDS(s) says_walk_ends((s)->parts, (s)->part[said_walk.part >= 0 && said_walk.part < (s)->parts ? said_walk.part : 0].component)
 /* No proof has the promises that a square needs. */
 static void

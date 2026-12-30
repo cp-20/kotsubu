@@ -39,7 +39,7 @@ static _Bool shared_say[4], shared_codes_say[4], fill_codes_say, dc_says, ac_say
 #endif
 #define TABLES_SAID whole(said_table), whole(said_there), said_fill ALSO(whole(shared_say)) ALSO(whole(shared_codes_say)) ALSO(FILL_SAYS)
 #else
-#define SAYS_BLOCK_BEGINS(bytes) ((void) 0)
+#define SAYS_BLOCK_BEGINS(bytes, clear) ((void) 0)
 #define SAYS_BLOCK_ENDS(s) ((void) 0)
 #define SAYS_NO_WALK() ((void) 0)
 #define SAYS_BROKEN(s, holds) ((void) 0)
@@ -261,6 +261,7 @@ _Static_assert(sizeof(Blocks) == 4 * sizeof(void *) + 16, "it takes longer to fi
 
 /* These are the blocks of part k. */
 #define BLOCKS_OF(s, k, b) ((b)->dc == shared[(s)->part[k].slot].dc && (b)->skip == shared[(s)->part[k].slot].skip && (b)->ac == shared[(s)->part[k].slot].ac && \
+	(b)->at == (s)->part[k].row + ((s)->part[k].x << (2 * (s)->part[k].scale + 1)) && (b)->shift == 2 * (s)->part[k].scale + (s)->part[k].step && \
 	(b)->scale == (s)->part[k].scale && (b)->unused == FOLLOWING(last_index[(b)->scale]) && (b)->component == (s)->part[k].component && \
 	(b)->dc_codes == (s)->part[k].dc && (b)->ac_codes == (s)->part[k].ac)
 
@@ -667,7 +668,7 @@ PROMISE(
 	needs(object(b, sizeof(*b)) && BLOCKS(s, b)) needs(object(sums, SUMS))
 	needs(object(in, sizeof(*in)) && within(s->bits.bytes + BLOCK_INPUT, in->at, s->bits.bytes + INPUT_TOP))
 	needs(SAID_STATUS && (said.status == SQUARE_WRONG || KNOWS_SQUARE(s, b, in, x)))
-	writes(*in, sums[b->component], whole(s->coefficients), SAID_VARIABLES)
+	writes(*in, sums[b->component], bytes(SQUARE_OF(s, b, x), BLOCK_BYTES(b->scale)), SAID_VARIABLES)
 	gives(within(s->bits.bytes, in->at, before(in->at)))
 	gives(WRONG_STAYS(before) && said.placed == before(said.placed))
 	gives(said.status == SQUARE_COMPLETE || said.status == SQUARE_WRONG)
@@ -772,8 +773,22 @@ PROMISE(
 			keeps(WALK_KNOWN(said_walk.part == (k < parts ? k : 0) && said_walk.x == x + (k == parts) && said_walk.done == entered(said_walk.done) + (k == parts) && said_walk.y == entered(said_walk.y)))
 			lessens(parts - k)
 		) {
-			SAYS_BLOCK_BEGINS(s->bits.bytes);
+			/* Locate the block by its column in the component, independently of blocks_in.
+			 * A zero level takes no store, so compare it too if its place was clear. */
+			only_proof(
+				const Part *const p = &s->part[k];
+				const int column = (p->step == 2 ? 2 * x : x) + p->x;
+				const int16_t *const expected = block_in(row_of(s, p), p->scale, column);
+				const int offset = THE_WAVE ? WAVE_AT(1 << p->scale, any_wave) : 0;
+				const int clear = offset && !expected[offset / 2];
+				SAYS_PLACE(blocks[k].to, blocks[k].scale);
+			)
+			SAYS_BLOCK_BEGINS(s->bits.bytes, clear);
 			sequential_block(s, &blocks[k], &in, sums, x);
+			only_proof(
+				__CPROVER_assert(KNOWN(expected[0] == (int16_t) said.first), "the mean is in the block of this part");
+				__CPROVER_assert(KNOWN(!clear || expected[offset / 2] == said.level), "the level is in the block of this part");
+			)
 			SAYS_BLOCK_ENDS(s);
 		}
 	keep_cursor(&s->bits, &in);
@@ -2516,6 +2531,17 @@ PROMISE(
 #define PART_ROWS(s) (s)->part[0].row, (s)->part[1].row, (s)->part[2].row, (s)->part[3].row, (s)->part[4].row, \
 	(s)->part[5].row, (s)->part[6].row, (s)->part[7].row, (s)->part[8].row, (s)->part[9].row
 
+/* A single sequential scan uses one row of MCUs at a time. The leftmost block
+ * of each component row clears it for all the MCUs. A block of just one mean
+ * has no AC levels to clear. */
+anything(any_row_byte);
+#define PART_ROW_START(c, p) ((c).begin + (size_t) (p).y * (p).row_bytes)
+#define COMPONENT_ROW(r, s, c, p) ( \
+	((r)->buffered || (r)->lossless || PART_ROW_START(c, p) > (s)->room - (p).row_bytes || (p).row == PART_ROW_START(c, p)) && \
+	((p).x || !(p).scale || (c).seen != (s)->number || (size_t) any_row_byte >= (p).row_bytes || !(s)->coefficients[(p).row + (size_t) any_row_byte]))
+#define ROWS_CLEAR(r, s, n) whichever(any_scan_part, n, COMPONENT_ROW(r, s, \
+	(r)->component[PART_AT(s, any_scan_part).component & 3], PART_AT(s, any_scan_part)))
+
 /* Prepare the next row of MCUs. */
 static void
 start_row(const JpegReader *r, Scan *s)
@@ -2524,12 +2550,14 @@ PROMISE(
 	SCAN(s) SCAN_OUTPUT(s)
 	writes(PART_ROWS(s), whole(s->coefficients))
 	PARTS_FIT(s, gives)
+	gives(ROWS_CLEAR(r, s, s->parts))
 )
 {
 	for (int i = 0; i < s->parts; i++)
 	LOOP(
 		writes(i, PART_ROWS(s), whole(s->coefficients))
 		keeps(i >= 0 && i <= s->parts) PARTS_FIT(s, keeps)
+		keeps(ROWS_CLEAR(r, s, i))
 		lessens(s->parts - i)
 	)
 	{
@@ -4311,6 +4339,7 @@ PROMISE(
 	writes(SEEN(r, k), said_dqt)
 	gives(QUANT_SAID(r) && QUANT_WRONG(before) && (returned || said_dqt.wrong))
 	gives(!returned || SAW_BAND(&r->component[k], s))
+	gives(!returned || r->component[k].seen == (before(r->component[k].seen) ? before(r->component[k].seen) : s->number))
 	gives(!returned || !ANY_OF_TABLES || (before(r->component[k].seen) ?
 		r->component[k].quant[STEP_PLACE] == before(r->component[k].quant[STEP_PLACE]) :
 		(uint16_t) r->component[k].quant[STEP_PLACE] == r->quant[r->component[k].table & 3][any_level]))

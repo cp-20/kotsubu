@@ -1,5 +1,5 @@
 // Mistakes in the order of the blocks of a JPEG scan, in its restart markers, and in which codes and tables they have, see ../planted.mjs
-import { gives, keeps, value } from "./reasons.mjs";
+import { gives, keeps, value, writes } from "./reasons.mjs";
 
 const reader = "jpeg-reader.c", block = "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n";
 const front = "\tmemcpy(sums, s->last_dc, sizeof(sums));\n\tCursor in = cursor_of(&s->bits);\n\tconst uint8_t *const floor = s->bits.bytes + s->bits.floor;\n\tBlocks blocks";
@@ -52,4 +52,14 @@ export default [
     ["a sequential scan loses its witness at entry", "jpeg-reader.c", "read_picture", "SAYS_SCAN(s, img, r->progressive);", "SAYS_SCAN(s, img, r->progressive);\n\tSAYS_LOST(s);", gives],
     ["a fresh table is mistaken for an unavailable one", "jpeg-reader.c", "read_picture", "if (!scan_goes_on(r, s, img, s->down))", "if (numbers.shared != s->tables || !scan_goes_on(r, s, img, s->down))", gives],
     ["a complete picture leaves the marker on the wrong byte", "jpeg-reader.c", "read_picture", "return picture_rows(r, s, img);", "const int result = picture_rows(r, s, img);\n\tif (!result && s->pos) s->pos--;\n\treturn result;", gives],
+
+    // The space for the levels of each MCU
+    ["two blocks in a component begin at the same column", "jpeg-reader.c", "blocks_in", ".at = p->row + (p->x << (2 * p->scale + 1)),", ".at = p->row,", gives],
+    ["the distance to the next MCU is always one block", "jpeg-reader.c", "blocks_in", ".shift = 2 * p->scale + p->step,", ".shift = 2 * p->scale + 1,", gives],
+    ["a coefficient overwrites the preceding MCU", "jpeg-reader.c", "sequential_block", "\tblock[0] = sums[b->component];\n", "\tblock[0] = sums[b->component];\n\tif (x) s->coefficients[b->at] ^= 1;\n", writes],
+    ["the stored mean is lost before the next block", "jpeg-reader.c", "sequential_row", "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n", "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n\t\t\tscan_block(s, &blocks[k], x)[0] ^= 1;\n", "the mean is in the block of this part"],
+    ["a level of the block is lost before the next part", "jpeg-reader.c", "sequential_row", "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n", "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n\t\t\tif (blocks[k].scale) scan_block(s, &blocks[k], x)[1] ^= 1;\n", "the level is in the block of this part"],
+    ["all the blocks of a component use its first row", "jpeg-reader.c", "start_row", "p->row_bytes, above + p->y);", "p->row_bytes, above);", value],
+    ["the last byte of a row keeps the old level", "jpeg-reader.c", "start_row", "memset(row_of(s, p) + p->row_bytes - n, 0, n);", "memset(row_of(s, p) + p->row_bytes - n, 0, n - 1);", value],
+    ["an even scan number prevents the clear", "jpeg-reader.c", "add_bits_known", "c->seen = s->number;", "c->seen = s->number | 1;", gives],
 ];
