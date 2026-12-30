@@ -21,7 +21,8 @@ const { convert } = createKotsubu([jpeg, webp]);
 ```
 
 [All parts and their sizes](docs/api.md#choose-the-formats). `kotsubu` and `kotsubu/lite` work as before, and make the same files.
-They have one Wasm module for each format, too. If your bundler has a list of files, look at it again.
+They have one Wasm module for each format, too. If your bundler has a list of files, look at it again. In a Worker,
+the formats that 0.5.0 already had take about 1 % more time now.
 
 **Reading AVIF is about seven times as fast.** Kotsubu now reads still AVIF files with a decoder of its own, and not with a
 library. Your code can stay as it is.
