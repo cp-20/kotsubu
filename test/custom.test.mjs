@@ -10,6 +10,7 @@ import sharp from "sharp";
 import * as full from "kotsubu";
 import { createKotsubu, KotsubuError } from "kotsubu/custom";
 import { bundle, worker } from "../scripts/workerd.mjs";
+import { names, read as readModule } from "./engine.mjs";
 import { heic, movie, png, svg } from "./inputs.mjs";
 
 const dist = fileURLToPath(new URL("../dist", import.meta.url)), readers = ["jpeg", "png", "gif", "webp", "tiff", "svg", "avif", "heic"], writers = ["webp", "jpeg", "png", "avif"];
@@ -100,6 +101,16 @@ test("metadata works with any writer", async () => {
     for (const writer of writers) for (const reader of ["jpeg", "svg", "avif"]) {
         const { metadata } = createKotsubu([read[reader], write[writer]]);
         assert.deepEqual(await metadata(files[reader], { width: 50 }), await full.metadata(files[reader], { width: 50 }), `${reader} with ${writer}`);
+    }
+});
+
+test("the functions of the parts have at most 8 arguments, as links.mjs says", () => {
+    const parts = names.slice(1).map(name => new WebAssembly.Module(readModule(name))), memory = new WebAssembly.Memory({ initial: 100, maximum: 1024 });
+    for (const part of parts) {
+        const kinds = { memory: () => memory, global: () => new WebAssembly.Global({ value: "i32", mutable: true }, 1 << 20), function: () => () => 0 };
+        const { exports } = new WebAssembly.Instance(part, { env: Object.fromEntries(WebAssembly.Module.imports(part).map(({ name, kind }) => [name, kinds[kind]()])) });
+        const counts = Object.values(exports).filter(value => typeof value === "function").map(({ length }) => length);
+        assert(counts.length > 0 && Math.max(...counts) <= 8);
     }
 });
 

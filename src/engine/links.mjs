@@ -1,5 +1,5 @@
 // The common module (core.wasm) and those for some formats share one memory, see native/parts.mjs. The common one calls the
-// others through JavaScript functions, which make an instance at the first call. There are only a few such calls for a picture.
+// others through JavaScript functions, which make an instance at the first call. There are only a few such calls for a picture, or for a row of a WebP file.
 // The other direction is busy, so there the instances call each other without JavaScript.
 import { KotsubuError } from "../errors.mjs";
 import { instantiate } from "./instance.mjs";
@@ -23,7 +23,12 @@ export function joined(core, parts) {
             }).exports);
             return open.get(part);
         }
-        const later = name => (...numbers) => exportsOf(name)[name](...numbers);
+        // Any number of arguments would take a microsecond for each of the first calls, and a WebP file needs 200. No function
+        // has more than these, and WebAssembly ignores those that are too many.
+        const later = name => {
+            let call;
+            return (a, b, c, d, e, f, g, h) => (call ??= exportsOf(name)[name])(a, b, c, d, e, f, g, h);
+        };
         const module = instantiate(core, (_, exports) => {
             common = exports;
             return { env: Object.fromEntries(wanted.map(name => [name, later(name)])) };
