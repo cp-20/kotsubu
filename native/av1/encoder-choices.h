@@ -23,11 +23,33 @@
 /* and modes besides a flat one, */
 #ifndef COST_OF_DIRECTION
 #define COST_OF_DIRECTION 20
+#define COST_OF_SLANTED 70
 #define COST_OF_FACTORS 56
 #endif
 /* also without a loss. */
 #ifndef COST_OF_EXACT_DIRECTION
 #define COST_OF_EXACT_DIRECTION 16
+#define COST_OF_EXACT_OTHER 28
+#endif
+
+/* Lines are clear if this part of all changes of brightness goes in one direction. */
+#ifndef CLEAR_LINES
+#define CLEAR_LINES 0.8f
+#endif
+
+/* What isn't tried, because it hardly ever makes a file smaller: predictions of blocks that cost less than this, blocks of
+ * 16 x 16 pixels in place of more small transforms or palettes than this, and palettes in most of the blocks after so many
+ * without one */
+#ifndef LEAST_FOR_PREDICTION
+#define LEAST_FOR_PREDICTION 100
+#define MOST_SMALL 2
+#define MOST_MISSES 24
+#endif
+
+/* Blocks with sides of 8 and 16 have to cost this much for a look at slanted lines. That takes time, and others gain little. */
+#ifndef LEAST_FOR_SLANTED
+#define LEAST_FOR_SLANTED 300
+#define LEAST_FOR_SLANTED16 600
 #endif
 
 /* A list of colors, each of them, and each pixel that has the most likely one or another one */
@@ -35,7 +57,7 @@
 #define COST_OF_PALETTE 40
 #define COST_OF_COLOR 40
 #define COST_OF_LIKELY 2
-#define COST_OF_OTHER 28
+#define COST_OF_OTHER 44
 #endif
 
 /* The tables of weights: the steps for fast waves are larger, because nobody sees their errors as well. The more exact a

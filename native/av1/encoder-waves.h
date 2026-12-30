@@ -11,11 +11,7 @@
  * wave of a block with sides of n up to 8 * 255 * n, or half of it for 32. */
 #pragma once
 #include "../simd.h"
-
-enum {
-	SIDE = 64,                   /* of a superblock */
-	PITCH = SIDE + 16,           /* from a row of pixels to the next one, for all blocks */
-};
+#include "encoder-angles.h"
 
 /* 4096 * cos(pi / 128 * angle) */
 enum {

@@ -21,6 +21,7 @@ typedef struct {
 	 * the number of the table for that */
 	vec symbols[4];
 	vec places[4];               /* the number of the color of each pixel */
+	int others;                  /* how many pixels aren't the most likely one */
 	int cost;                    /* about, in 1 / 8 bits */
 } Palette;
 
@@ -81,7 +82,28 @@ find_symbols(Palette *p, const vec *places)
 	}
 	p->first = wasm_u8x16_extract_lane(places[0], 0);
 	const int others = sum16(wasm_u16x8_extadd_pairwise_u8x16(unlikely));
+	p->others = others;
 	p->cost = COST_OF_PALETTE + COST_OF_COLOR * p->count + COST_OF_OTHER * others + COST_OF_LIKELY * (PIXELS_OF_PALETTE - others);
+}
+
+/* The least that a palette can cost for 8 x 8 pixels: those that differ by more than `width` from the one above and the one
+ * on the left have another color. */
+INLINE int
+least_for_palette(const uint8_t *at, int width)
+{
+	const vec most = bytes_of(at_most(width, 255)), seven = KEPT8(-1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, -1, 0);
+	vec changes = wasm_i8x16_const_splat(0);
+#define TWO(p) wasm_v128_load64_lane((p) + PITCH, wasm_v128_load64_zero(p), 1)
+#define DIFFERS(a, b) wasm_u8x16_gt(wasm_v128_or(wasm_u8x16_sub_sat(a, b), wasm_u8x16_sub_sat(b, a)), most)
+	for (int y = 1; y < 8; y += 2) {
+		const uint8_t *const row = at + (y < 7 ? y : 6) * PITCH;
+		const vec here = TWO(row + 1), both = wasm_v128_and(DIFFERS(here, TWO(row)), DIFFERS(here, TWO(row + 1 - PITCH)));
+		/* The last row is alone. */
+		changes = wasm_i8x16_sub(changes, wasm_v128_and(both, y < 7 ? seven : wasm_v128_and(seven, wasm_i64x2_const(0, -1))));
+	}
+#undef TWO
+#undef DIFFERS
+	return COST_OF_PALETTE + 2 * COST_OF_COLOR + COST_OF_LIKELY * PIXELS_OF_PALETTE + (COST_OF_OTHER - COST_OF_LIKELY) * sum16(wasm_u16x8_extadd_pairwise_u8x16(changes));
 }
 
 /* The colors of 8 x 8 pixels of one plane. Each of them stands for all values

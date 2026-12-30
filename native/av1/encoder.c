@@ -36,22 +36,23 @@ struct Av1 {
 	Av1Settings settings;
 	int lossless, planes, quantizer;
 	Weights weights;
-	/* Each superblock has one of these quantizers, of which most are never needed. For the last superblock and this one:
+	/* Each superblock has one of these quantizers, of which most are never needed. For the superblock before and this one:
 	 * how far they are from that of the picture, in STEP_OF_INDEX */
-	int last, change;
+	int before, change;
 	uint8_t ready[CHANGES];
 	Quantizer (*sets)[2][SIZES];
 	Filters filters;
 	int width, height;           /* rounded up to a multiple of 8 */
-	int x, y, first;             /* of the superblock, and the first column of its tile */
+	int x, y;                    /* of the superblock */
+	int first;                   /* column of its tile */
 	int right, bottom;           /* how much of it is in the picture */
 
 	/* The last piece of the output: the part which it doesn't know yet, and the end */
 	Output *out;
 	uint8_t *from, *at, *end;
 	int failed;                  /* no memory */
-	/* The last pixels of the superblocks above */
-	uint8_t *lines;
+	/* The last pixels of the superblocks above, and of the brightness of the one above on the left */
+	uint8_t *lines, corner;
 
 	Note above[AV1_SIDE / 8], left[SIDE / 8];
 	/* For each 4 pixels: the sum of the levels, and whether the first one is
@@ -103,11 +104,11 @@ flush(Av1 *a, const uint32_t *to)
 	return a->words;
 }
 
-/* The angle of a mode with a direction isn't changed. */
+/* Modes with a direction can be turned by up to 3 steps. */
 INLINE uint32_t *
-put_angle(uint32_t *to, int mode)
+put_angle(uint32_t *to, int mode, int steps)
 {
-	return mode == FROM_ABOVE || mode == FROM_LEFT ? put(to, AT_ANGLE + mode - 1, 3, 7) : to;
+	return mode != FLAT && mode <= LAST_DIRECTION ? put(to, AT_ANGLE + mode - 1, 3 + steps, 7) : to;
 }
 
 /* Whether a block has palettes, and their pixels. x and y are in 8 pixels. */
@@ -140,8 +141,8 @@ put_palettes(Av1 *a, uint32_t *to, const Block *b, int x, int y, int context)
 STEP uint32_t *
 put_change(Av1 *a, uint32_t *to)
 {
-	const int more = a->change - a->last, size = abs(more);
-	a->last = a->change;
+	const int more = a->change - a->before, size = abs(more);
+	a->before = a->change;
 	to = put(to, AT_CHANGE, at_most(size, 3), 4);
 	if (size > 2) {
 		const int bits = 31 - __builtin_clz(size - 1);
@@ -160,9 +161,8 @@ put_head(Av1 *a, uint32_t *to, const Block *b, Note above, Note left, int skip, 
 	to = put(to, AT_SKIP + above.skip + left.skip, skip, 2);
 	if (!a->lossless && !x && !y)
 		to = put_change(a, to);
-	/* The other modes have the same numbers in their groups. */
 	to = put(to, AT_MODE + 2 * (5 * above.mode + left.mode), b->mode, MODES);
-	to = put_angle(to, b->mode);
+	to = put_angle(to, b->mode, b->steps);
 	if (a->planes > 1) {
 		const int luma = !a->lossless;
 		to = put(to, (luma ? AT_COLOR_MODE_LUMA : AT_COLOR_MODE) + 2 * b->mode, b->color_mode, MODES + luma);
@@ -176,7 +176,7 @@ put_head(Av1 *a, uint32_t *to, const Block *b, Note above, Note left, int skip, 
 				to = put(to, AT_LUMA_FACTOR + 4 * (3 * (sign_v - 1) + sign_u), abs(v) - 1, 16);
 		}
 		else
-			to = put_angle(to, b->color_mode);
+			to = put_angle(to, b->color_mode, 0);
 	}
 	to = put_palettes(a, to, b, x / 8, y / 8, above.palette + left.palette);
 	if (!a->lossless) {
@@ -245,6 +245,7 @@ put_block(Av1 *a, uint32_t *to, const Block *b, int x, int y)
 {
 	const int log = b->log;
 	Note *const above = a->above + (a->x + x) / 8, *const left = a->left + y / 8;
+	static const uint8_t groups[MODES] = { 0, 1, 2, 3, 4, 4, 4, 4, 3, 0, 1, 2, 0 };
 	int any = 0;
 #pragma clang loop unroll(full)
 	for (int plane = 0; plane < PLANES; plane++) {
@@ -254,7 +255,7 @@ put_block(Av1 *a, uint32_t *to, const Block *b, int x, int y)
 	}
 	to = put_head(a, to, b, *above, *left, !any, x, y);
 	for (int i = 0; i < 1 << (log - 3); i++)
-		above[i] = left[i] = (Note) { !any, b->mode, log, b->split ? 2 : log, !!b->palettes[0] };
+		above[i] = left[i] = (Note) { !any, groups[b->mode], log, b->split ? 2 : log, !!b->palettes[0] };
 	for (int plane = 0; plane < a->planes; plane++) {
 		const int halved = plane ? a->scene.halved : 0;
 		if (!any) {
@@ -283,6 +284,9 @@ code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	uint8_t *at[PLANES];
 	find_planes(s, x, y, at);
 	Block b = { .log = log, .has_above = a->y + y > 0, .has_left = a->x + x > a->first, .split = log == 3 && p->parts[number] == SPLIT };
+	b.angle = log == 3 ? p->angle8[number] : log == 4 ? p->angle16[number / 4] : 0;
+	if (b.angle)
+		b.around = around_of(p, at[LUMA], x, y, 1 << log);
 	if (log == 3 && p->parts[number] == WITH_PALETTE) {
 		b.palettes[0] = &p->palettes[number];
 		fill_palette(b.palettes[0], at[LUMA], 1);
@@ -290,6 +294,8 @@ code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	}
 	else if (b.split)
 		code_split(s, &b, at[LUMA], p->of4[number]);
+	else if (b.angle)
+		code_slanted(s, &b, at[LUMA], log == 3 ? p->of8[number] : p->of16[number / 4], log);
 	else if (log == 3)
 		code_whole8(s, &b, at[LUMA], p->of8[number]);
 	else if (log == 4)
@@ -321,7 +327,7 @@ code_block_exactly(Av1 *a, uint32_t *to, int x, int y, int log, int predictions)
 			find_pairs(p, at[BLUE], at[RED]);
 		else
 			find_palette(p, at[LUMA], 0);
-		int mode = code_exactly(at + i, 1 + i, has_above, has_left, p->count > 1 ? p->cost : INT32_MAX, s->levels + i, b.ends + i);
+		int mode = code_exactly(at + i, 1 + i, has_above, has_left, p->count > 1 ? p->cost - (COST_OF_OTHER - COST_OF_EXACT_OTHER) * p->others : INT32_MAX, s->levels + i, b.ends + i);
 		if (mode < 0) {
 			mode = FLAT;
 			b.palettes[i] = p;
@@ -370,7 +376,7 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	if (log == 5 && !a->lossless) {
 		uint8_t *at[PLANES];
 		find_planes(&a->scene, x, y, at);
-		plan_area(&a->scene.plan, at, a->planes > 1 ? 1 + a->scene.halved : 0, a->right - x, a->bottom - y, a->scene.quantizers[0]);
+		plan_area(&a->scene.plan, at, a->planes > 1 ? 1 + a->scene.halved : 0, x, y, a->right - x, a->bottom - y, a->scene.quantizers[0]);
 	}
 	const int half = 1 << log >> 1, inside = x + half < a->right && y + half < a->bottom;
 	const int predictions = a->lossless ? a->exact.of[log - 3][y >> log][x >> log] : 0;
@@ -482,9 +488,10 @@ STEP void
 code_tile(Av1 *a, const Av1Picture *p, int first, int end)
 {
 	fill_tables(a->tables, a->quantizer);
-	a->last = 0;
+	a->before = 0;
 	a->coder = coder_start();
 	a->first = first;
+	a->scene.plan.misses = 0;
 	for (a->y = 0; a->y < a->height; a->y += SIDE) {
 		for (int i = 0; i < SIDE / 8; i++)
 			a->left[i] = (Note) { .side = 6 };
@@ -493,10 +500,18 @@ code_tile(Av1 *a, const Av1Picture *p, int first, int end)
 		for (a->x = first; a->x < end; a->x += SIDE) {
 			a->right = at_most(a->width - a->x, SIDE);
 			load_superblock(a, p);
+			Plan *const plan = &a->scene.plan;
+			plan->above = a->lines + a->x;
+			plan->corner = a->corner;
+			plan->across = end - a->x;
+			plan->down = a->height - a->y;
+			plan->has_above = a->y > 0;
+			plan->has_left = a->x > first;
 			if (!a->lossless)
 				choose_quantizer(a);
 			flush(a, code_area(a, a->words, 0, 0, 6, 0));
 			AFTER_SUPERBLOCK(a);
+			a->corner = a->lines[a->x + a->right - 1];
 			for (int k = 0; k < a->planes; k++) {
 				const int halved = k ? a->scene.halved : 0;
 				memcpy(a->lines + k * a->width + (a->x >> halved), a->scene.pixels[k] + CORNER + ((SIDE >> halved) - 1) * PITCH, a->right >> halved);
@@ -520,13 +535,15 @@ av1_new(const Av1Settings *settings)
 	a->settings = *settings;
 	a->lossless = is_lossless(settings);
 	a->planes = settings->alpha ? 1 : 3;
+	a->scene.plan.slanted = !settings->fast;
 	a->scene.halved = is_halved(settings);
 	a->quantizer = a->lossless ? 0 : quantizer_for(settings->quality, a->scene.halved);
 	a->filters = filters_for(a->quantizer);
 	a->weights = weights_for(a->quantizer, a->scene.halved);
 	a->width = (settings->width + 7) & ~7;
 	a->height = (settings->height + 7) & ~7;
-	a->lines = malloc((size_t) a->width * a->planes);
+	/* fill_slanted() reads up to 8 pixels behind the last one */
+	a->lines = malloc((size_t) a->width * a->planes + 8);
 	if (!a->lossless)
 		a->sets = aligned_alloc(16, CHANGES * sizeof(*a->sets));
 	if (a->lines && (a->sets || a->lossless))

@@ -13,7 +13,8 @@ typedef struct {
 	int width, height;           /* up to AV1_SIDE */
 	int quality;                 /* 1 to 100, which is without loss */
 	int halved;                  /* one color for 2 x 2 pixels, unless it is without loss */
-	int alpha;                   /* the transparency of the pixels instead of their colors, always without loss */
+	int alpha;                   /* the transparency of the pixels instead of their colors */
+	int fast;                    /* without slanted predictions, which take time and save bytes */
 } Av1Settings;
 
 /* The parts of an AV1 header that a container repeats */

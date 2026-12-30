@@ -60,19 +60,25 @@ STEP int
 hide_colors(Seen *s, const uint8_t *from, size_t stride, int w, int h)
 {
 	vec least = wasm_i32x4_const_splat(-1);
+	for (int y = 0; y < h; y++) {
+		const uint8_t *const row = from + y * stride;
+		int x = 0;
+		for (; x + 4 <= w; x += 4)
+			least = wasm_u8x16_min(least, wasm_v128_load(row + 4 * x));
+		for (; x < w; x++)
+			least = wasm_u8x16_min(least, wasm_v128_load32_splat(row + 4 * x));
+	}
+	least = wasm_u8x16_min(least, wasm_i32x4_shuffle(least, least, 2, 3, 0, 1));
+	least = wasm_u8x16_min(least, wasm_i32x4_shuffle(least, least, 1, 0, 3, 2));
+	if (wasm_u8x16_extract_lane(least, 3) >= FAINT)
+		return 0;
 	s->hidden = 0;
 	for (int y = 0; y < h; y++) {
 		uint8_t *const row = s->pixels + y * SEEN_STRIDE;
 		memcpy(row, from + y * stride, 4 * w);
 		for (int x = w; x & 7; x++)
 			memcpy(row + 4 * x, row + 4 * (w - 1), 4);
-		for (int x = 0; x < w; x += 4)
-			least = wasm_u8x16_min(least, wasm_v128_load(row + 4 * x));
 	}
-	least = wasm_u8x16_min(least, wasm_i32x4_shuffle(least, least, 2, 3, 0, 1));
-	least = wasm_u8x16_min(least, wasm_i32x4_shuffle(least, least, 1, 0, 3, 2));
-	if (wasm_u8x16_extract_lane(least, 3) >= FAINT)
-		return 0;
 	/* Sums of squares with 8, 16, 32 and 64 pixels on a side. Those of the smallest ones start at 0. */
 	enum { STARTS = 64 + 16 + 4 + 1 };
 	static const uint8_t starts[4] = { 0, 64, 80, 84 };

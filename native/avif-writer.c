@@ -123,7 +123,8 @@ static const char alpha_name[] = "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha";
 static Av1Settings
 settings_for(const AvifSettings *s, int track)
 {
-	return (Av1Settings) { .width = s->width, .height = s->height, .quality = s->quality, .halved = s->halved, .alpha = track == ALPHA };
+	return (Av1Settings) { .width = s->width, .height = s->height, .quality = s->quality, .halved = s->halved, .alpha = track == ALPHA,
+		.fast = s->fast };
 }
 
 /* The still picture, or the first one of an animation. `offsets` say where the

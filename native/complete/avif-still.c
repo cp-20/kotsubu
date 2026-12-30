@@ -1,12 +1,12 @@
 /* Still AVIF files for JavaScript: writeAvif() in sequence.mjs calls these in their order here. Our own encoder makes them,
  * so nothing of the libraries in this module works for them. */
 #include "../avif-writer.h"
+#include "../geometry.h"
 #include "../options.h"
 #include <emscripten/emscripten.h>
 #include <stdlib.h>
 
-/* The most pixels, with both sides rounded up to complete superblocks */
-enum { MOST_TO_WRITE = 1200000, MOST_BYTES = 12 << 20 };
+enum { MOST_BYTES = 12 << 20 };
 
 static struct {
 	uint8_t *pixels;
@@ -20,7 +20,7 @@ EMSCRIPTEN_KEEPALIVE
 uint8_t *
 still_pixels(int width, int height, enum AvifInput input)
 {
-	if (width < 1 || height < 1 || width > 8192 || height > 8192 || ((width + 63) & ~63) * ((height + 63) & ~63) > MOST_TO_WRITE)
+	if (width < 1 || height < 1 || width > 8192 || height > 8192 || width * height > MOST_RESULT)
 		return NULL;
 	still.width = width;
 	still.height = height;
@@ -35,9 +35,12 @@ const Output *
 still_write(int quality, int ways)
 {
 	const int halved = still.input == AVIF_PIXELS ? COLORS_IN(ways) == COLORS_SIMPLE : still.input == AVIF_HALVED;
-	const AvifSettings settings = { .width = still.width, .height = still.height, .quality = quality, .input = still.input, .halved = halved, .frames = 1, .plays = 1 };
+	const AvifSettings settings = { .width = still.width, .height = still.height, .quality = quality, .input = still.input, .halved = halved, .frames = 1, .plays = 1,
+		.fast = EFFORT_IN(ways) == EFFORT_FAST };
 	AvifWriter *const w = avif_new(&settings);
-	const int complete = w && avif_add(w, still.pixels, 1) && avif_finish(w, &still.out) && still.out.size <= MOST_BYTES;
+	/* The file of a larger picture without a loss could need too many bytes. */
+	const int fits = quality < 100 || still.width * still.height <= MOST_LOSSLESS;
+	const int complete = fits && w && avif_add(w, still.pixels, 1) && avif_finish(w, &still.out) && still.out.size <= MOST_BYTES;
 	avif_free(w);
 	free(still.pixels);
 	still.pixels = NULL;

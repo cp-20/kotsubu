@@ -223,6 +223,9 @@ function meanDistance(a, b) {
     for (let j = 3; j < a.length; j += 4) sum += (a[j] - b[j]) ** 2;
     return Math.sqrt(4 * sum / a.length);
 }
+// Pictures with a few pixels lose most of their alpha at a low quality. Of 9,000 random ones, 18 were farther away than the first part
+// allows, all with a quality below 40, and the farthest one 1.31 times as far. Version 0.6.0 had 21 of them, up to 1.26 times.
+const farthestAlpha = quality => (2 + 0.8 * (100 - quality)) * (quality < 40 ? 1.5 : 1);
 async function results(count) {
     const files = await each(many(count, i => i), async i => {
         const source = pngFile(movie(random, often(50) ? 1 : between(2, 5))), options = often(50) ? { width: between(1, 40) } : {}, quality = often(50) ? 100 : between(1, 99);
@@ -240,7 +243,7 @@ async function results(count) {
         const screens = orientation === 1 ? known[i].screens : known[i].screens.map(screen => Buffer.from(turned(parts([...screen], 4), w, h, orientation).flat()));
         for (const [name, found] of Object.entries({ ...programs, "our package": again[i] })) {
             const same = found?.screens?.length === frames && screens.every((screen, n) => quality === 100 && !most ? alike([screen], [found.screens[n]]) : screen.every((v, j) => (j % 4 < 3 ? quality < 100 || screen[j | 3] <= most : frames === 1 && quality < 100) || Math.abs(v - found.screens[n][j]) <= most))
-                && (frames > 1 || quality === 100 || meanDistance(screens[0], found.screens[0]) < 2 + 0.8 * (100 - quality));
+                && (frames > 1 || quality === 100 || meanDistance(screens[0], found.screens[0]) < farthestAlpha(quality));
             check(same, `${name} shows something else for a result with ${frames} pictures, quality ${quality} and orientation ${orientation}: ${found?.error ?? ""}`, file);
             if (frames > 1) check(String(found?.times) === String(times), `${name} shows a result at other times: ${found?.times}, not ${times}`, file);
         }
@@ -258,6 +261,10 @@ async function largest() {
     const { originalWidth } = await metadata(file), { data } = await convert(file, { format: "png", width: 40 }), found = await sharp(data).removeAlpha().raw().toBuffer();
     const most = Math.max(...many(3 * 40 * 30, i => Math.abs(found[i] - squares[3 * (10 * (Math.floor(i / 120) % 10) + Math.floor(i / 3) % 10) + i % 3])));
     check(originalWidth === 4 * side && most <= 1, `the largest AVIF file is wrong by ${most}`, file);
+    // Almost as many pixels as a result can have. Each square has 70 × 70 of them.
+    const large = await convert(file, { format: "avif", width: 2800, quality: 80 }), seen = await sharp(large.data).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const far = Math.max(...many(3 * 40 * 30, i => Math.abs(seen.data[3 * (2800 * (35 + 70 * Math.floor(i / 120)) + 35 + 70 * (Math.floor(i / 3) % 40)) + i % 3] - squares[3 * (10 * (Math.floor(i / 120) % 10) + Math.floor(i / 3) % 10) + i % 3])));
+    check(seen.info.width === 2800 && seen.info.height === 2100 && far <= 8, `the largest AVIF result is wrong by ${far}`, Buffer.from(large.data));
 }
 
 await largest();

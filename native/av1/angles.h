@@ -3,12 +3,7 @@
  * all sizes. */
 #pragma once
 #include "lanes.h"
-#include "tables.h"
-
-/* An edge has up to 128 pixels, with the one between both edges before them. This
- * is the room for more numbers on both sides, so that vectors can start or end
- * there. */
-enum { EDGE_START = 24, EDGE_SIZE = EDGE_START + 128 + 24 };
+#include "slants.h"
 
 /* Section 7.11.2.9: how much the pixels around a block are blurred */
 static int
@@ -69,27 +64,4 @@ double_edge(int16_t *out, const int16_t *edge, int count, int bits)
 	out[-2] = edge[-1];
 	out[2 * count - 2] = edge[count - 1];
 	extend_edge(out, 2 * count - 1, 2 * count - 1, edge[count - 1]);
-}
-
-/* Rows of 8 pixels, or columns: the first one is `at` / 64 pixels away from the
- * pixels x of an edge, and each further one `slope` more. An edge with twice as
- * many pixels is `doubled`. Pixels from `last` on are the same, and those that
- * would be before the edge aren't used later. */
-STEP void
-follow_edge(vec *out, const int16_t *edge, int at, int slope, int count, int x, int last, int doubled)
-{
-	for (int i = 0; i < count; i++, at += slope) {
-		if (doubled) {
-			const int from = at >> 5 < -18 ? -18 : at >> 5, part = at & 31;
-			const vec parts = wasm_i32x4_splat(part << 16 | (32 - part)), half = SPLAT32(16);
-			const vec low = wasm_i32x4_dot_i16x8(wasm_v128_load(edge + from), parts);
-			const vec high = wasm_i32x4_dot_i16x8(wasm_v128_load(edge + from + 8), parts);
-			out[i] = wasm_i16x8_narrow_i32x4(wasm_i32x4_shr(wasm_i32x4_add(low, half), 5), wasm_i32x4_shr(wasm_i32x4_add(high, half), 5));
-		} else {
-			const int place = (at >> 6) + x, from = place < -9 ? -9 : place > last ? last : place;
-			const vec first = wasm_v128_load(edge + from), step = wasm_i16x8_sub(wasm_v128_load(edge + from + 1), first);
-			/* The step times (at >> 1 & 31) / 32, and rounded */
-			out[i] = wasm_i16x8_add(first, wasm_i16x8_q15mulr_sat(step, wasm_i16x8_splat((at & 62) << 9)));
-		}
-	}
 }

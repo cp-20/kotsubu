@@ -180,27 +180,13 @@ NAME(predict_angle)(Sample *p, int stride, int w, int h, int angle, int known_ab
 			}
 		}
 	}
-	const int dx = angle < 90 ? slopes[angle] : up ? -slopes[180 - angle] : 0, dy = !side ? 0 : up ? -slopes[angle - 90] : slopes[270 - angle];
 	for (int y = 0; y < h; y += 8)
 		for (int x = 0; x < w; x += 8) {
 			const int rows = smaller(h - y, 8);
-			Sample *const to = p + y * stride + x;
-			vec from_above[8], from_left[8];
-			if (up)
-				follow_edge(from_above, edges[0], (y + 1) * dx, dx, rows, x, size - 1, doubled[0]);
-			if (side) {
-				follow_edge(from_left, edges[1], (x + 1) * dy, dy, 8, y, size - 1, doubled[1]);
-				turn_eight(from_left);
-			}
-			for (int i = 0; i < rows; i++) {
-				vec pixels = up ? from_above[i] : from_left[i];
-				if (up && side) {
-					/* The first pixel that is below the ones above the block */
-					const int first = (-(y + i + 1) * dx - 1) >> 6;
-					pixels = wasm_v128_bitselect(from_left[i], pixels, wasm_i16x8_gt(wasm_i16x8_splat(first - x), KEPT16(0, 1, 2, 3, 4, 5, 6, 7)));
-				}
-				NAME(put_eight)(to + i * stride, pixels);
-			}
+			vec pixels[8];
+			follow_edges(pixels, (const int16_t *const *) edges, angle, x, y, rows, size, doubled);
+			for (int i = 0; i < rows; i++)
+				NAME(put_eight)(p + (y + i) * stride + x, pixels[i]);
 		}
 }
 

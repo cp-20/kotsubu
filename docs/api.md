@@ -340,8 +340,8 @@ is the fastest already.
 and a change of the format before that can still lose details. The color of a fully
 transparent pixel isn't kept.
 
-**AVIF.** Only `effort: "fast"` has an effect, and only if the picture gets smaller, because of the
-shorter filter. `"small"` changes nothing. At Q100, a still picture keeps the exact pixels.
+**AVIF.** With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
+the next. Pictures that get smaller also have the shorter filter. `"small"` changes nothing. At Q100, a still picture keeps the exact pixels.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,
@@ -502,7 +502,8 @@ A result has limits too. Use `width` and `height` to stay below them.
 | --- | --- |
 | WebP, JPEG, PNG | 6,000,000 |
 | WebP with `lossless: true`, or with `"auto"` at Q100 | 2,400,000 |
-| AVIF | 1,200,000, with both sides rounded up to multiples of 64. For an animation, there is always enough memory up to 512 × 512. |
+| AVIF | 6,000,000, or 2,400,000 at Q100 |
+| Animated AVIF | 1,200,000, with both sides rounded up to multiples of 64. There is always enough memory up to 512 × 512. |
 
 An animation can have 1000 frames. All of them together can have 67,108,864 pixels
 before and 16,777,216 after resizing. They count like this:

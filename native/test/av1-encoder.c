@@ -13,11 +13,17 @@ static int wild;
 #define COST_OF_32 COST(48)
 #define COST_OF_DIRECTION COST(20)
 #define COST_OF_FACTORS COST(56)
+#define COST_OF_SLANTED (wild ? (int) some(100) : 70)
+#define CLEAR_LINES (wild ? some(5) / 5.0f : 0.7f)
+#define LEAST_FOR_PREDICTION COST(100)
+#define MOST_SMALL (wild ? (int) some(5) : 2)
+#define MOST_MISSES (wild ? some(50) : 24u)
 #define COST_OF_EXACT_DIRECTION COST(16)
+#define COST_OF_EXACT_OTHER 28
 #define COST_OF_PALETTE COST(40)
 #define COST_OF_COLOR 40
 #define COST_OF_LIKELY 2
-#define COST_OF_OTHER 28
+#define COST_OF_OTHER 44
 /* They also have any of the weights in encoder-tables.h, and any quantizers. */
 #define WEIGHTS_OF_LUMA(index) (wild ? 3 + 2 * (int) some(4) : (index) < 72 ? 7 : 3)
 #define WEIGHTS_OF_COLORS(halved) (wild ? 1 + 2 * (int) some(2) : 1)
@@ -99,10 +105,11 @@ static void
 check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, int alpha, int kind)
 {
 	char name[100];
-	snprintf(name, sizeof(name), "%d x %d, quality %d, halved %d, alpha %d, kind %d, wild %d", width, height, quality, halved, alpha, kind, wild);
+	const int fast = !some(4);
+	snprintf(name, sizeof(name), "%d x %d, quality %d, halved %d, alpha %d, fast %d, kind %d, wild %d", width, height, quality, halved, alpha, fast, kind, wild);
 	uint8_t *const rgba = malloc((size_t) 4 * width * height);
 	paint(rgba, width, height, kind);
-	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha });
+	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .fast = fast });
 	/* The encoder doesn't know the pixels after the filters. */
 	const int filtered = !a->lossless && some(8) == 0;
 	if (!filtered)

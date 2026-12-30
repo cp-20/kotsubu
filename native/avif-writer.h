@@ -24,6 +24,7 @@ typedef struct {
 	int halved;                  /* one color for 2 x 2 pixels in the file */
 	int frames;                  /* more than one for an animation */
 	unsigned plays;              /* of an animation, or 0 if it never ends */
+	int fast;                    /* less time and more bytes */
 } AvifSettings;
 
 /* NULL if memory runs out */

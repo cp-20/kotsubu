@@ -1,10 +1,9 @@
 /* Which blocks and transforms a picture gets
  *
- * The source is transformed with all sizes before anything is coded. What these
- * waves cost decides about the sizes, and later they become the waves of
- * the differences without another transform: a prediction which is the same
- * along one direction only changes the first row or column of them. */
+ * The source is transformed with all sizes before anything is coded. What is left of these waves after a prediction decides
+ * about the sizes. The pixels around a block are those of the source then, unless they are already coded. */
 #pragma once
+#include "encoder-modes.h"
 #include "encoder-palette.h"
 
 enum { AREA = 32 };              /* planned at once, the side of the largest blocks */
@@ -19,10 +18,17 @@ typedef struct {
 	vec of4[16][8], of8[16][8], of16[4][32], of32[32];
 	uint8_t log[16];             /* of the side of the block there */
 	uint8_t parts[16];           /* enum Parts for blocks of 8 x 8 pixels */
+	Slope slopes[16];
+	/* Slanted predictions of the blocks, or 0. The largest ones have none. */
+	uint8_t angle8[16], angle16[4];
 	Palette palettes[16];
+	/* Around the superblock: the pixels above it, the one before these, how much of the tile starts at the same place, and
+	 * if there is something of the tile above and on the left */
+	const uint8_t *above;
+	int corner, across, down, has_above, has_left;
+	int slanted;                 /* Predictions can be. */
+	unsigned misses;             /* blocks for which a palette was searched since the last one that had one */
 } Plan;
-
-#define WITHOUT_FIRST wasm_i16x8_const(0, -1, -1, -1, -1, -1, -1, -1)
 
 /* The cost of all waves but the first one, for 2, 8 or 32 vectors */
 STEP int
@@ -41,22 +47,123 @@ cost_of(const vec *waves, int count, const vec *factors)
 	return sum16(sum);
 }
 
-/* Returns what the best way to code 8 x 8 pixels costs. */
+INLINE int
+cost_with_first(const vec *waves, int count, const vec *factors)
+{
+	const vec first = wasm_v128_andnot(waves[0], WITHOUT_FIRST);
+	return cost_of(waves, count, factors) + sum16(pairs_of(costs_of(first, wasm_i16x8_const_splat(0), factors)));
+}
+
+/* Is a square of the superblock coded before the one at x, y? Both are at multiples of their side. */
+INLINE int
+is_before(int left, int top, int x, int y)
+{
+	/* The first bit that differs decides, and that of the row counts more. */
+	const int across = left ^ x, down = top ^ y;
+	return down < across && down < (down ^ across) ? left < x : top < y;
+}
+
+/* What decoders know around the block at x, y of the superblock when it's its turn */
+INLINE Around
+around_of(const Plan *p, const uint8_t *at, int x, int y, int side)
+{
+	const int more_above = y ? x + side < SIDE && is_before(x + side, y - side, x, y) : 1;
+	const int more_left = y + side < SIDE && (!x || is_before(x - side, y + side, x, y));
+	return (Around) {
+		.above = y ? at - PITCH : p->above + x,
+		.corner = x || y ? at[-PITCH - 1] : p->corner,
+		.known_above = at_most(side << more_above, p->across - x),
+		.known_left = at_most(side << more_left, p->down - y),
+	};
+}
+
+INLINE Slope
+sum_of_slopes(const Slope s[4])
+{
+	Slope sum = { 0 };
+	for (int i = 0; i < 4; i++) {
+		sum.across += s[i].across;
+		sum.down += s[i].down;
+		sum.both += s[i].both;
+	}
+	return sum;
+}
+
+/* What a block with one transform costs if lines go on into it */
+INLINE int
+cost_of_slanted(const uint8_t *at, const vec *source, int log, int angle, const Around *around, const vec *factors)
+{
+	const int side = 1 << log, count = log == 3 ? 8 : 32;
+	uint8_t guess[32 * PITCH];
+	vec waves[32];
+	fill_slanted(guess, at, side, angle, around);
+	forward(guess, waves, log);
+	for (int i = 0; i < count; i++)
+		waves[i] = wasm_i16x8_sub(source[i], waves[i]);
+	return cost_with_first(waves, count, factors) + COST_OF_SLANTED;
+}
+
+/* and one with four of them */
 STEP int
-plan8(Plan *p, const uint8_t *at, int number, const Quantizer q[SIZES])
+cost_of_slanted_split(const uint8_t *at, const vec *source, int angle, const Around *around, const vec *factors)
+{
+	uint8_t guess[8 * PITCH];
+	vec waves[8], sum = wasm_i16x8_const_splat(0);
+	for (int i = 0; i < 4; i++) {
+		const int from = (i & 1) * 4 + (i >> 1) * 4 * PITCH;
+		const Around quarter = quarter_of(around, at + from, i);
+		fill_slanted(guess + from, at + from, 4, angle, &quarter);
+	}
+	forward4(guess, waves);
+	forward4(guess + 4 * PITCH, waves + 4);
+	for (int i = 0; i < 8; i += 2)
+		sum = wasm_i16x8_add(sum, pairs_of(costs_of(wasm_i16x8_sub(source[i], waves[i]), wasm_i16x8_sub(source[i + 1], waves[i + 1]), factors)));
+	return sum16(sum) + COST_OF_SLANTED;
+}
+
+/* Returns what the best way to code the 8 x 8 pixels at x, y of the superblock costs. */
+STEP int
+plan8(Plan *p, const uint8_t *at, int number, int x, int y, const Quantizer q[SIZES])
 {
 	vec *const small = p->of4[number], *const large = p->of8[number];
+	const int has_above = p->has_above || y, has_left = p->has_left || x;
 	forward4(at, small);
 	forward4(at + 4 * PITCH, small + 4);
 	forward8(at, large);
 	vec sum = wasm_i16x8_const_splat(0);
 	for (int i = 0; i < 8; i += 2)
 		sum = wasm_i16x8_add(sum, pairs_of(costs_of(wasm_v128_and(small[i], WITHOUT_FIRST), small[i + 1], q[0].cost)));
-	const int parts = sum16(sum) + 4 * COST_OF_4, whole = cost_of(large, 8, q[1].cost) + COST_OF_8;
-	int least = parts < whole ? parts : whole;
+	int parts = sum16(sum) + 4 * COST_OF_4, whole = cost_of(large, 8, q[1].cost) + COST_OF_8;
 	p->log[number] = 3;
+	int angle = 0, slanted_parts = 0, slanted_whole = 0;
+	p->slopes[number] = (Slope) { 0 };
+	if (at_most(parts, whole) > LEAST_FOR_PREDICTION) {
+		Edges e;
+		Straight m;
+		int change;
+		load_edges(&e, at, 8, has_above, has_left);
+		find_straight(&m, &e, large, 3, q[1].cost, has_above, has_left);
+		mode_of_split(&e, at, small, q[0].cost + 2, &change);
+		whole += m.change;
+		parts += change;
+		if (p->slanted && at_most(parts, whole) > LEAST_FOR_SLANTED)
+			p->slopes[number] = slope_of(at);
+		angle = has_above && has_left ? angle_of(p->slopes[number], CLEAR_LINES) : 0;
+		if (angle) {
+			const Around around = around_of(p, at, x, y, 8);
+			const int as_whole = cost_of_slanted(at, large, 3, angle, &around, q[1].cost) + COST_OF_8;
+			const int as_parts = cost_of_slanted_split(at, small, angle, &around, q[0].cost) + 4 * COST_OF_4;
+			slanted_whole = as_whole < whole;
+			slanted_parts = as_parts < parts;
+			whole = at_most(whole, as_whole);
+			parts = at_most(parts, as_parts);
+		}
+	}
+	int least = parts < whole ? parts : whole;
 	p->parts[number] = parts < whole ? SPLIT : WHOLE;
-	if (least > COST_OF_PALETTE) {
+	p->angle8[number] = (parts < whole ? slanted_parts : slanted_whole) ? angle : 0;
+	/* Where the last blocks had no palettes, only some are searched. */
+	if (least > least_for_palette(at, q->usual / 8) && (++p->misses < MOST_MISSES || !(p->misses & 3))) {
 		Palette *const palette = &p->palettes[number];
 		find_palette(palette, at, 0);
 		if (!palette->count) {
@@ -67,17 +174,50 @@ plan8(Plan *p, const uint8_t *at, int number, const Quantizer q[SIZES])
 		}
 		if (palette->count > 1 && palette->cost < least) {
 			p->parts[number] = WITH_PALETTE;
+			p->misses = 0;
 			least = palette->cost;
 		}
 	}
 	return least + COST_OF_BLOCK;
 }
 
+/* What the waves of a larger block cost with the best prediction that isn't slanted */
 STEP int
-plan16(Plan *p, const uint8_t *at, int quarter, const Quantizer *q)
+plan_large(const uint8_t *at, const vec *source, int log, int has_above, int has_left, const Quantizer *q)
 {
+	int cost = cost_of(source, 32, q->cost);
+	if (cost > LEAST_FOR_PREDICTION) {
+		Edges e;
+		Straight m;
+		load_edges(&e, at, 1 << log, has_above, has_left);
+		find_straight(&m, &e, source, log, q->cost, has_above, has_left);
+		cost += m.change;
+	}
+	return cost;
+}
+
+/* `parts` is the cost of the smaller blocks there. */
+STEP int
+plan16(Plan *p, const uint8_t *at, int quarter, int x, int y, int parts, const Quantizer *q)
+{
+	const vec *const source = p->of16[quarter];
+	const int has_above = p->has_above || y, has_left = p->has_left || x;
 	forward16(at, p->of16[quarter]);
-	return cost_of(p->of16[quarter], 32, q->cost) + COST_OF_16 + COST_OF_BLOCK;
+	int cost = plan_large(at, source, 4, has_above, has_left, q);
+	p->angle16[quarter] = 0;
+	/* Slanted predictions rarely help blocks that cost much more than their parts. */
+	if (cost > LEAST_FOR_SLANTED16 && has_above && has_left && cost < 2 * parts) {
+		const int angle = angle_of(sum_of_slopes(p->slopes + 4 * quarter), CLEAR_LINES);
+		if (angle) {
+			const Around around = around_of(p, at, x, y, 16);
+			const int slanted = cost_of_slanted(at, source, 4, angle, &around, q->cost);
+			if (slanted < cost) {
+				cost = slanted;
+				p->angle16[quarter] = angle;
+			}
+		}
+	}
+	return cost + COST_OF_16 + COST_OF_BLOCK;
 }
 
 /* The squares of waves that the largest blocks can't have: those in the faster
@@ -107,14 +247,14 @@ late_waves(const vec waves[32])
 }
 
 STEP int
-plan32(Plan *p, const uint8_t *at, const Quantizer *q)
+plan32(Plan *p, const uint8_t *at, int x, int y, const Quantizer *q)
 {
 	forward32(at, p->of32);
 	vec lost = wasm_i32x4_shl(late_waves(p->of32), 2);
 	for (int quarter = 0; quarter < 4; quarter++)
 		lost = wasm_i32x4_add(lost, fast_waves(p->of16[quarter]));
 	const float most = 1 << 20, cost = q->lost * (float) total(lost);
-	return cost_of(p->of32, 32, q->cost) + (int) (cost < most ? cost : most) + COST_OF_32 + COST_OF_BLOCK;
+	return plan_large(at, p->of32, 5, p->has_above || y, p->has_left || x, q) + (int) (cost < most ? cost : most) + COST_OF_32 + COST_OF_BLOCK;
 }
 
 /* Whether the largest blocks keep the colors of an area: no pixel is far from
@@ -157,31 +297,33 @@ down_of(int i)
 	return (i >> 1 & 1) * 8 + (i >> 3) * 16;
 }
 
-/* `colors` is 1 if there are any, or 2 if they are halved. `width` and `height` say how much of the area is inside of the
+/* The area is at left, top of the superblock. `colors` is 1 if there are any, or 2 if they are halved. `width` and `height` say how much of the area is inside of the
  * picture. */
 STEP void
-plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int width, int height, const Quantizer q[SIZES])
+plan_area(Plan *p, uint8_t *const planes[PLANES], int colors, int left, int top, int width, int height, const Quantizer q[SIZES])
 {
 	const uint8_t *const at = planes[LUMA];
-	int all = 0;
+	int all = 0, large = 0;
 	for (int quarter = 0; quarter < 4; quarter++) {
 		const int x = across_of(4 * quarter), y = down_of(4 * quarter);
 		if (x >= width || y >= height)
 			continue;
-		int parts = 0;
+		int parts = 0, small = 0;
 		for (int i = 4 * quarter; i < 4 * quarter + 4; i++) {
 			if (across_of(i) < width && down_of(i) < height)
-				parts += plan8(p, at + down_of(i) * PITCH + across_of(i), i, q);
+				parts += plan8(p, at + down_of(i) * PITCH + across_of(i), i, left + across_of(i), top + down_of(i), q);
+			small += p->parts[i] != WHOLE;
 		}
-		if (x + 16 <= width && y + 16 <= height) {
-			const int whole = plan16(p, at + y * PITCH + x, quarter, &q[2]);
+		if (x + 16 <= width && y + 16 <= height && small <= MOST_SMALL) {
+			const int whole = plan16(p, at + y * PITCH + x, quarter, left + x, top + y, parts, &q[2]);
 			if (whole < parts) {
 				memset(p->log + 4 * quarter, 4, 4);
+				large++;
 				parts = whole;
 			}
 		}
 		all += parts;
 	}
-	if (width >= AREA && height >= AREA && plan32(p, at, &q[3]) < all && (!colors || has_smooth_colors(planes, AREA >> (colors - 1), q[3].smooth)))
+	if (width >= AREA && height >= AREA && large == 4 && plan32(p, at, left, top, &q[3]) < all && (!colors || has_smooth_colors(planes, AREA >> (colors - 1), q[3].smooth)))
 		memset(p->log, 5, 16);
 }

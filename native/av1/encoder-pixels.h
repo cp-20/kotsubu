@@ -33,19 +33,6 @@ bytes_of(int value)
 	return wasm_i8x16_splat((int8_t) value);
 }
 
-/* n numbers from one column, up to 16, the last one first: then the others
- * need no check of their own. */
-INLINE vec
-column_of(const uint8_t *p, int n)
-{
-	vec x = wasm_i8x16_const_splat(0);
-#define FROM(i) if (i < n) x = wasm_v128_load8_lane(p + i * PITCH, x, i)
-	FROM(15); FROM(14); FROM(13); FROM(12); FROM(11); FROM(10); FROM(9); FROM(8);
-	FROM(7); FROM(6); FROM(5); FROM(4); FROM(3); FROM(2); FROM(1); FROM(0);
-#undef FROM
-	return x;
-}
-
 /* For a size n of 4 to 32. Pixels outside of the picture have the values which
  * the specification defines. */
 INLINE void
@@ -124,7 +111,7 @@ flat_color(const uint8_t *at, int n, int has_above, int has_left)
 	return has_above || has_left ? ((has_above ? above : left) + n / 2) / n : 128;
 }
 
-enum Mode { FLAT, FROM_ABOVE, FROM_LEFT, MODES = 13, FROM_LUMA = MODES };
+enum Mode { FLAT, FROM_ABOVE, FROM_LEFT, LAST_DIRECTION = 8, MODES = 13, FROM_LUMA = MODES };
 
 /* Fill a block. The pixels of modes which aren't used are zero in `base`, which
  * is the same in all rows, and in `left`. */
