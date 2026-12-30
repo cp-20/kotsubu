@@ -135,6 +135,80 @@ check_source(const File *f, int count)
 	free(data);
 }
 
+/* A frame in which hardly anything changes: only transparent pixels, one pixel, or a line */
+static void
+put_change(File *f, int w, int h)
+{
+	const int kind = some(4), x = some(w), y = some(h);
+	const Rect at = !kind ? (Rect) { 0, 0, w, h } : kind == 1 ? (Rect) { x, y, 1, 1 } : kind == 2 ? (Rect) { 0, y, w, 1 } : (Rect) { x, 0, 1, h };
+	const size_t n = (size_t) at.w * at.h;
+	uint32_t colors[256];
+	put(f, "\x21\xf9\4", 3);
+	put8(f, some(4) << 2 | !kind);
+	put16(f, some(20));
+	put16(f, 0);
+	put8(f, 0x2c);
+	put16(f, at.x);
+	put16(f, at.y);
+	put16(f, at.w);
+	put16(f, at.h);
+	put8(f, 0x80);
+	put_palette(f, colors, 1);
+	uint8_t *const indices = calloc(n, 1);
+	compress(f, indices, n, 2);
+	free(indices);
+}
+
+/* Canvases with many words of marks in a row, whose frames are often the same as the last one, or nearly so */
+static void
+check_wide(void)
+{
+	const int near = 16 * (1 + some(20)), w = some(2) ? near - 1 + some(3) : 1 + some(320), h = 1 + some(100), count = 2 + some(6), depth = 1 + some(8);
+	File f = { 0 };
+	uint32_t colors[256];
+	put(&f, "GIF89a", 6);
+	put16(&f, w);
+	put16(&f, h);
+	put8(&f, 0x80 | (depth - 1));
+	put16(&f, 0);
+	put_palette(&f, colors, depth);
+	size_t last = f.size;
+	for (int k = 0; k < count; k++) {
+		const size_t start = f.size, size = start - last;
+		const int kind = k ? some(4) : 0;
+		if (kind == 1) {
+			uint8_t *const again = malloc(size);
+			memcpy(again, f.data + last, size);
+			put(&f, again, size);
+			free(again);
+		}
+		else if (kind)
+			put_change(&f, w, h);
+		else
+			free(put_frame(&f, w, h, colors, depth, !k).pixels);
+		last = start;
+	}
+	const size_t end = f.size;
+	put8(&f, 0x3b);
+	file_name = "a wide canvas";
+	check_source(&f, count);
+	/* One more frame, which reaches one pixel out of the screen */
+	f.size = end;
+	put8(&f, 0x2c);
+	const int down = some(2);
+	put16(&f, down ? 0 : w);
+	put16(&f, down ? h : 0);
+	put16(&f, 1);
+	put16(&f, 1);
+	put(&f, "\0\2\2\x4c\1\0\x3b", 7);
+	uint32_t meta[GIF_META];
+	GifSource *const s = gif_open(f.data, f.size, w, h, meta);
+	if (s || meta[0] != 422)
+		fail("a frame outside of the screen: status %u", meta[0]);
+	gif_close(s);
+	free(f.data);
+}
+
 static void
 check_sources(const File *f, size_t header, int count)
 {
@@ -192,6 +266,8 @@ main(int argc, char **argv)
 		}
 		check_scan(&f, w, h);
 		check_sources(&f, header, complete ? count : -1);
+		if (i % 4 == 0)
+			check_wide();
 		for (int k = 0; k < count; k++)
 			free(list[k].pixels);
 		free(f.data);

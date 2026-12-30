@@ -53,6 +53,8 @@ const part = (from, to) => test(`random animations ${from} to ${to}`, async () =
         // Pixels of other files can be partly transparent, so they are reduced in another way.
         compare(await screens((await convert(copy, { quality: 89, width })).data), await screens(copy, { width }), width, `${name}, from another format, ${width} pixels wide`);
         compare(await screens((await convert(file, { quality: 89, width })).data), reduced, width, `${name}, ${width} pixels wide`);
+        const moving = await screens((await convert(file, { format: "avif", quality: 100, width })).data);
+        assert(moving.length === reduced.length && moving.every((x, k) => x.equals(reduced[k])), `${name}: a lossless screen of an AVIF file is wrong, ${width} pixels wide`);
     }
 });
 for (let i = 0; i < 6; i++) part(1 + 50 * i, 51 + 50 * i);

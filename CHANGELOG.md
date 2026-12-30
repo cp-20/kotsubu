@@ -14,7 +14,8 @@ extra bytes for this.
 with 360 pixels. A short one with 388 bytes says the same. Most other profiles get shorter, too.
 
 - With `effort: "small"`, AVIF files are now smaller than usual: the encoder looks for these lines in more blocks.
-- GIF animations take about 10 % less time to become AVIF, with the same pixels.
+- GIF animations take about a third less time to become AVIF: 69 ms instead of 108 in the mean of public recordings at 360 pixels, and
+  48 instead of 63 at 1000. Only the part of a frame that changed is made smaller now. A few samples differ by one level.
 - `kotsubu/write/avif` has 77 KB after gzip instead of 73.
 
 ## 0.8.0
