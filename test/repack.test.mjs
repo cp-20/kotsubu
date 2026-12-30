@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
 import { convert, metadata, optimize } from "kotsubu";
+import { optimize as optimizeToWebp } from "kotsubu/webp";
 
 /** A picture with areas, lines and some noise. Its pixels are always the same. */
 function picture(width, height, noise = 24) {
@@ -30,14 +31,14 @@ function markers(file) {
 
 test("lossless: true writes a JPEG source again with the same pixels", async () => {
     for (const options of [{}, { chromaSubsampling: "4:4:4" }, { progressive: true }, { quality: 95, mozjpeg: true }]) {
-        const source = await jpeg(options).toBuffer(), result = await optimize(source, { lossless: true });
+        const source = await jpeg(options).toBuffer(), exact = { lossless: true, effort: "small" }, result = await optimize(source, exact);
         assert.deepEqual(await pixels(result.data), await pixels(source));
         assert(result.data.length <= source.length);
         if (result.action === "original") continue;
         const { action, format, contentType, width, height, frames } = result;
         assert.deepEqual({ action, format, contentType, width, height, frames }, { action: "repacked", format: "jpeg", contentType: "image/jpeg", width: 500, height: 380, frames: 1 });
         // Once more, it doesn't grow, and the pixels stay.
-        const again = await optimize(result.data, { lossless: true });
+        const again = await optimize(result.data, exact);
         assert(again.data.length <= result.data.length);
         assert.deepEqual(await pixels(again.data), await pixels(source));
     }
@@ -89,6 +90,21 @@ test("optimize() without losses takes little time or none, unless the caller wan
     // A new encoding is much smaller.
     assert.equal((await optimize(large, { quality: 30, effort: "small" })).action, "encoded");
     assert(markers(small.data).filter(m => m === 0xda).length > 3);
+});
+
+test("lossless: true follows the effort, too", async () => {
+    const little = await jpeg({}, 300, 200).toBuffer(), large = await jpeg({ quality: 90 }, 1200, 900).toBuffer(), action = async (file, effort) => (await optimize(file, { lossless: true, effort })).action;
+    assert.deepEqual([await action(little, "fast"), await action(little, "balanced"), await action(little, "small")], ["original", "repacked", "repacked"]);
+    assert.deepEqual([await action(large, "fast"), await action(large, "balanced"), await action(large, "small")], ["original", "original", "repacked"]);
+});
+
+test("An entry that cannot write JPEG files returns the original", async () => {
+    const source = await jpeg({}, 300, 200).toBuffer();
+    for (const options of [{ lossless: true }, { lossless: true, effort: "small" }, { quality: 100 }]) {
+        const result = await optimizeToWebp(source, options);
+        assert.equal(result.action, "original");
+        assert.deepEqual(result.data, new Uint8Array(source));
+    }
 });
 
 test("convert() never repacks", async () => {

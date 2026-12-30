@@ -26,7 +26,7 @@ const words = text => text.trim().split(/\s+/);
 const core = `alpha-mask areas bmp checksums codecs exif format-choice grow lanczos marks memory output planes profile resize shrink strips unseen webp-file
     complete/codec`;
 const parts = {
-    "read-jpeg": "jpeg-data jpeg-reader jpeg-repack jpeg-wide",
+    "read-jpeg": "jpeg-data jpeg-reader jpeg-wide",
     "read-png": "apng png-chunks png-reader zlib-reader",
     "read-gif": "gif gif-planes gif-reader",
     "read-webp": "alpha-reader vp8/decoder vp8/pixels vp8l-colors vp8l-picture vp8l-predict vp8l-reader webp-animation webp-file webp-reader",
@@ -36,7 +36,8 @@ const parts = {
         svg/sheet svg/style svg/svg svg/text svg/values`,
     "write-webp": `look vp8/encoder vp8l vp8l-any vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols vp8l-writer webp webp-choice webp-file
         webp-near`,
-    "write-jpeg": "jpeg-writer",
+    // Who only reads JPEG files never writes them again with fewer bytes.
+    "write-jpeg": "jpeg-repack jpeg-writer",
     // An animated PNG file also needs the writer for WebP, which finds out what changes between the frames.
     "write-png": "deflate deflate-blocks deflate-parts deflate-paths png-writer",
 };

@@ -59,8 +59,10 @@ don't wait for them: they need all tests, and somebody starts the proofs by hand
 **This doesn't mean that all of the code is proven.** It means that each statement with a proof
 is true for this version, if the things that [we trust](#what-is-proven-and-what-is-tested) are
 right. Much has no such statement, and this page names it: whole conversions, for example, nearly
-everything about the pixels of TIFF and SVG files, and [some ways through the functions with
-SIMD](#arithmetic).
+everything about the pixels of TIFF and SVG files, [some ways through the functions with
+SIMD](#arithmetic), and all of the code that [repacks JPEG files](api.md#repacked-jpeg-files). For
+that one, [random files](../native/test/jpeg-repack.c), also damaged ones, go through it with checks for wrong accesses. In each result,
+libjpeg has to find the same pixels as in the source. Only a damaged file with several scans may change.
 
 **Changed since then, and not proven again:** `gif_open`, `gif_next` and `gif_close` in
 [gif.c](../native/gif.c), which read GIF files that become AVIF, `gif_new` and `read_header` in

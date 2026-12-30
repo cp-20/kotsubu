@@ -217,13 +217,20 @@ are left out. For public JPEG files, this saves about 20 % up to 110 KB, and 9 %
 
 | You ask for | When Kotsubu repacks a JPEG source |
 | --- | --- |
-| `lossless: true` without `width` and `height` | Always, whatever its size. It makes no WebP file, because one without losses was larger for 283 of 284 files. |
-| `effort: "small"` | If the new encoding doesn't have less than half of the source's bytes. |
 | `effort: "balanced"` | If the source has up to 70,000 bytes, and the new encoding isn't smaller. This takes about 2 ms. |
-| `effort: "fast"` or `format: "baseline-jpeg"` | Never, except that `lossless: true` counts more than `effort`. |
+| The same with `lossless: true`, but no `width` or `height` | If the source has up to 90,000 bytes. This takes up to 5 ms. |
+| `effort: "small"` | If the new encoding doesn't have less than half of the source's bytes. With `lossless: true` and no `width` or `height`, always. |
+| `effort: "fast"` or `format: "baseline-jpeg"` | Never. |
 
-The original comes back if it cannot get smaller, if it holds more pictures, such as the gain map of an HDR photo, or if
-it uses a rare kind of JPEG, such as one with 12 bits or arithmetic codes. A large file takes a while: about 4 ms for each 100 KB.
+With `effort: "small"`, there is no limit for the time: about 5 ms for each 100 KB, so more than 100 ms for most photos of a phone.
+
+With `lossless: true` and no `width` or `height`, a JPEG source never becomes a WebP file, because that was larger for 283 of 284 files. So the
+result is the repacked file or the original.
+
+As with the original, `width` and `height` of a repacked file can be larger than those that you ask for. The original comes back if it cannot
+get smaller, if it holds more pictures, such as the gain map of an HDR photo, if it is damaged, if there is too little memory,
+or if it uses a rare kind of JPEG, such as one with 12 bits or arithmetic codes. The code for this is in the part
+that writes JPEG files, so `kotsubu/webp`, `kotsubu/avif` and a `kotsubu/custom` without `write/jpeg` never repack one.
 
 ## metadata(input, bounds?)
 
@@ -295,7 +302,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | Part | After gzip | Also needs |
 | --- | ---: | --- |
 | `kotsubu/custom`, always there, reads BMP files | 81 KB | |
-| `kotsubu/read/jpeg` | 60 KB | |
+| `kotsubu/read/jpeg` | 53 KB | |
 | `kotsubu/read/png`, with animated PNG files | 25 KB | |
 | `kotsubu/read/gif` | 23 KB | |
 | `kotsubu/read/webp` | 38 KB | |
@@ -304,7 +311,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/read/avif`, with animations | 156 KB | |
 | `kotsubu/read/heic` | 291 KB | |
 | `kotsubu/write/webp` | 119 KB | |
-| `kotsubu/write/jpeg` | 29 KB | |
+| `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 35 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
 | `kotsubu/write/avif` | 81 KB | |
 

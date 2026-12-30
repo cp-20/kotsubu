@@ -6,13 +6,6 @@
 
 enum { BLOCKS_MEMORY = 1 << 20, USUAL_CHUNK = 128 << 10 };
 
-const uint8_t jpeg_places[SQUARE] = {
-	0, 8, 1, 2, 9, 16, 24, 17, 10, 3, 4, 11, 18, 25, 32, 40,
-	33, 26, 19, 12, 5, 6, 13, 20, 27, 34, 41, 48, 56, 49, 42, 35,
-	28, 21, 14, 7, 15, 22, 29, 36, 43, 50, 57, 58, 51, 44, 37, 30,
-	23, 31, 38, 45, 52, 59, 60, 53, 46, 39, 47, 54, 61, 62, 55, 63,
-};
-
 /* The other way round */
 static const uint8_t numbers_in_file[SQUARE] = {
 	0, 2, 3, 9, 10, 20, 21, 35, 1, 4, 8, 11, 19, 22, 34, 36, 5, 7, 12, 18, 23, 33, 37, 48, 6, 13, 17, 24, 32, 38, 47, 49,
@@ -319,15 +312,19 @@ blocks_to_layers(JpegReader *r, const Image *img, Layer *layers)
 
 /* ---- All together ---- */
 
+/* Memory for each byte of a file, also for what repacking does with its levels, and all that there is. A file that needs more would
+ * only fail after a tenth of a second. */
+enum { MEMORY_PER_BYTE = 6, MEMORY = 62000000 };
+
 static int
-allocate_layers(const JpegReader *r, Layer *layers, uint32_t most)
+allocate_layers(const JpegReader *r, size_t size, Layer *layers, uint32_t most)
 {
 	size_t all = 0;
 	for (int i = 0; i < r->components; i++)
 		all += (size_t) r->component[i].across * r->component[i].down;
 	if (all > most)
 		return 409;
-	if (all > MOST_LAYERS_BLOCKS)
+	if (all > MOST_LAYERS_BLOCKS || size > MEMORY / MEMORY_PER_BYTE || all * (sizeof(Block) + sizeof(int16_t)) > MEMORY - size * MEMORY_PER_BYTE)
 		return 413;
 	for (int i = 0; i < r->components; i++) {
 		Layer *const l = &layers[i];
@@ -391,7 +388,7 @@ first_blocks(JpegReader *r, const Image *img, Layer *layers, uint32_t most)
 		c->size = c->room = 8;
 		c->row_bytes = ROW_BYTES(c->stride, 3) + (r->progressive ? c->stride * sizeof(uint64_t) : 0);
 	}
-	if ((status = allocate_layers(r, layers, most)))
+	if ((status = allocate_layers(r, img->len, layers, most)))
 		return status;
 	const int alone = !r->progressive && p[0] == r->components && !r->deep;
 	if (!alone && (status = allocate_blocks(r, img)))
