@@ -7,6 +7,16 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    ["APNG disposal leaves one column uncleared", "apng.c", "remove_last", "clear_pixels(a, r.y + r.h - rows, r.x, r.w);", "clear_pixels(a, r.y + r.h - rows, r.x, r.w - (r.w > 0));", "clear the next row of the previous rectangle"],
+    ["the saved APNG rectangle is blended during restoration", "apng.c", "remove_last", "a->below + from, r.w, 0, marks_of", "a->below + from, r.w, 1, marks_of", "this marked row addresses the whole strip"],
+    ["APNG disposal copies the first saved line into every row", "apng.c", "remove_last", "memcpy(a->canvas + at, a->below + from, sizeof(uint32_t) * r.w);", "memcpy(a->canvas + at, a->below, sizeof(uint32_t) * r.w);", "copy one full row of the rectangle"],
+    ["APNG disposal does nothing when previous was requested", "apng.c", "remove_last", "if (clear || (a->gone == PREVIOUS && a->below))", "if (clear)", "exactly the rows due for disposal are processed"],
+    ["the scalar APNG drawing takes red in place of blue", "apng.c", "draw_frame", "(p >> 16 & 255) | (p & 255) << 16;", "(p & 255) | (p & 255) << 16;", "each frame sample reaches its own column with the requested channel order"],
+    ["APNG draws a translucent sample in front of itself", "apng.c", "draw_frame", "? over(p, *out) : p;", "? over(p, p) : p;", "mix the new sample over the old one"],
+    ["APNG draws alpha 254 as opaque", "apng.c", "draw_frame", "*out = blend && p >> 24 != 255 ?", "*out = blend && p >> 24 < 254 ?", "only nonopaque over samples use the result of the mixture"],
+    ["the next marked APNG row loses the blend flag", "apng.c", "draw_frame", "in + from, r.w, blend, marks_of", "in + from, r.w, 0, marks_of", "this marked row addresses the whole strip"],
+    ["a direct APNG copy always takes the first row", "apng.c", "draw_frame", "memcpy(a->canvas + at, in + from, 4 * r.w);", "memcpy(a->canvas + at, in, 4 * r.w);", "copy one full row of the rectangle"],
+    ["a full APNG canvas stops before drawing its last row", "apng.c", "draw_frame", "if (from > count - r.w)", "if (from >= count - r.w)", "the whole frame is drawn"],
     ["a WebP search stops at arbitrary chunks in front of ANMF", "webp-file.c", "webp_frame", "if (more <= 0)\n\t\t\treturn 422;", "if (more <= 0 || c.name != FRAME)\n\t\t\treturn 422;", gives],
     ["a small ANMF frame needs a 64-byte header", "webp-file.c", "webp_frame", "if (c.data.size < 16)\n\t\treturn 422;", "if (c.data.size < 64)\n\t\treturn 422;", gives],
     ["a valid ANMF picture that fills the canvas is refused", "webp-file.c", "webp_frame", "return r->w > f->w - r->x || r->h > f->h - r->y ? 422 : 0;", "return r->w >= f->w - r->x || r->h > f->h - r->y ? 422 : 0;", gives],

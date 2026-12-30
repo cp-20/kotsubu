@@ -540,6 +540,39 @@ pixels_of(const Animation *a)
 	return product(a->h, a->w);
 }
 
+#ifdef CBMC
+/* Check the actual arguments passed to the compiled row operations.
+ * The input can be a new frame or a saved rectangle. */
+#define APNG_TARGET(dst, src) ((dst) == a->canvas + PRODUCT(r.y + painted, a->w) + r.x && \
+	(src) == source + PRODUCT(painted, r.w))
+#define APNG_TO_CANVAS(a, r, rows) ({ \
+	APNG_LINE(a, r, rows); \
+	if (APNG_POINT(r)) lines_apart((r).y + apng_v, (r).y + (r).h - (rows), (a)->w); \
+})
+#define draw_marked(dst, src, w_, mix_, marks_, x_) ({ \
+	uint16_t *const marks_at_ = (marks_); \
+	__CPROVER_assert(!erase && APNG_TARGET(dst, src) && (w_) == r.w && (mix_) == mix && (x_) == r.x && \
+		marks_at_ == a->marks + PRODUCT(r.y + painted, MARK_WORDS(a->w)), "this marked row addresses the whole strip"); \
+	painted++; \
+	draw_marked(dst, src, w_, mix_, marks_at_, x_); \
+})
+#define clear_pixels(a_, y_, x_, w_) ({ \
+	__CPROVER_assert(erase && (a_) == a && (y_) == r.y + painted && (x_) == r.x && (w_) == r.w, \
+		"clear the next row of the previous rectangle"); \
+	painted++; \
+	clear_pixels(a_, y_, x_, w_); \
+})
+#define memcpy(dst, src, n_) ({ \
+	__CPROVER_assert(!erase && !mix && !swap && !a->marks && APNG_TARGET(dst, src) && (n_) == 4 * r.w, "copy one full row of the rectangle"); \
+	painted++; \
+	memcpy(dst, src, n_); \
+})
+#define APNG_RED_BLUE(p) (((p) & 0xff00ff00) + 65536 * ((p) % 256) + (p) / 65536 % 256)
+#define over(top_, bottom_) (__CPROVER_assert((top_) == p && (bottom_) == earlier, \
+	"mix the new sample over the old one"), ++mixed, result = over(top_, bottom_))
+#endif
+
+/* Proof: separate; parts 2 */
 static void
 draw_frame(Animation *a, const uint32_t *in, Rect r, int blend)
 PROMISE(
@@ -549,13 +582,21 @@ PROMISE(
 {
 	int from = 0;
 	const int count = product(r.h, r.w);
+	only_proof(
+		APNG_BEGIN(a, r);
+		const int erase = 0, mix = blend, swap = a->rgba;
+		const uint32_t *const source = in;
+		int painted = 0;
+	)
 	for ROWS(a, r, at)
 	LOOP(
-		writes(rows, at, from, ANIMATION_DRAWN(a))
+		writes(rows, at, from, painted, ANIMATION_DRAWN(a))
 		keeps(rows <= r.h && at >= 0 && at <= last + a->w && from >= 0 && from <= count)
+		keeps(APNG_ROWS(a, r, rows, at) && painted == r.h - rows && APNG_PACKED(r, rows, from))
 		lessens(rows)
 	)
 	{
+		only_proof(APNG_TO_CANVAS(a, r, rows);)
 		if (from > count - r.w)
 			break;
 		if (a->marks) {
@@ -568,38 +609,66 @@ PROMISE(
 			from += r.w;
 			continue;
 		}
+		only_proof(int written = 0;)
 		for (int x = 0; x < r.w; x++)
-		COUNTS(x, r.w, whole(a->canvas))
+		LOOP(writes(x, written, whole(a->canvas)) keeps(x >= 0 && x <= r.w && written == x) lessens(r.w - x))
 		{
 			uint32_t p = in[from + x], *const out = a->canvas + at + x;
 			if (a->rgba)
 				p = (p & 0xff00ff00) | (p >> 16 & 255) | (p & 255) << 16;
+			only_proof(
+				const uint32_t original = in[PRODUCT(painted, r.w) + written];
+				__CPROVER_assert(p == (a->rgba ? APNG_RED_BLUE(original) : original) &&
+					out == a->canvas + PRODUCT(r.y + painted, a->w) + r.x + written,
+					"each frame sample reaches its own column with the requested channel order");
+				written++;
+				const uint32_t earlier = *out;
+				uint32_t result = 0;
+				int mixed = 0;
+			)
 			*out = blend && p >> 24 != 255 ? over(p, *out) : p;
+			only_proof(__CPROVER_assert(mixed == (blend && p < 0xff000000) && *out == (mixed ? result : p),
+				"only nonopaque over samples use the result of the mixture");)
 		}
+		only_proof(__CPROVER_assert(written == r.w, "every sample of the row was used"); painted++;)
 		from += r.w;
 	}
+	only_proof(__CPROVER_assert(painted == r.h, "the whole frame is drawn");)
 }
 
-/* Take the last frame away, if it doesn't stay. */
+/* Take the last frame away, if it doesn't stay. Proof: separate; parts 2 */
 static void
 remove_last(Animation *a)
 PROMISE(
 	needs(CANVAS(a) && ANIMATION_BELOW(a) && ANIMATION_MARKS(a))
 	writes(a->gone, ANIMATION_DRAWN(a))
 	gives(a->gone == KEEP)
+	gives(a->marks || !APNG_POINT(a->last) || (APNG_PAIR(a, a->last) &&
+		(before(a->gone) != BACKGROUND || a->canvas[APNG_PLACE(a, a->last)] == 0) &&
+		(before(a->gone) != PREVIOUS || !a->below || APNG_SAVED(a, a->last))))
 )
 {
 	const Rect r = a->last;
 	const int room = pixels_of(a), clear = a->gone == BACKGROUND;
 	int from = 0;
+	only_proof(
+		APNG_BEGIN(a, r);
+		const int erase = a->gone == BACKGROUND, mix = 0, swap = 0;
+		const uint32_t *const source = a->below;
+		int painted = 0;
+	)
 	if (clear || (a->gone == PREVIOUS && a->below))
 		for ROWS(a, r, at)
 		LOOP(
-			writes(rows, at, from, ANIMATION_DRAWN(a))
+			writes(rows, at, from, painted, ANIMATION_DRAWN(a))
 			keeps(rows <= r.h && at >= 0 && at <= last + a->w && from >= 0 && from <= room)
+			keeps(APNG_ROWS(a, r, rows, at) && painted == r.h - rows && (clear || APNG_PACKED(r, rows, from)) && PRODUCT(r.h, r.w) <= room)
+			keeps(a->marks || !APNG_POINT(r) || (APNG_PAIR(a, r) && (apng_v >= r.h - rows ||
+				(clear ? a->canvas[APNG_PLACE(a, r)] == 0 : APNG_SAVED(a, r)))))
 			lessens(rows)
 		)
 		{
+			only_proof(APNG_TO_CANVAS(a, r, rows);)
 			if (clear)
 				clear_pixels(a, r.y + r.h - rows, r.x, r.w);
 			else if (from <= room - r.w) {
@@ -610,8 +679,17 @@ PROMISE(
 				from += r.w;
 			}
 		}
+	only_proof(__CPROVER_assert(painted == (erase || (a->gone == PREVIOUS && a->below) ? r.h : 0),
+		"exactly the rows due for disposal are processed");)
 	a->gone = KEEP;
 }
+
+#ifdef CBMC
+#undef over
+#undef draw_marked
+#undef clear_pixels
+#undef memcpy
+#endif
 
 /* Keep what will be below the next frame. Proof: separate; z3 */
 static void
