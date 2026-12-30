@@ -1,5 +1,5 @@
-/* AV1 for AVIF files: every pixel is predicted from its neighbours, or from the same one of the last picture in an
- * animation. Section 5 of https://aomediacodec.github.io/av1-spec/ */
+/* AV1 for AVIF files: every pixel is predicted from its neighbours, or from the last picture in an animation, where a part
+ * can have moved. Section 5 of https://aomediacodec.github.io/av1-spec/ */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

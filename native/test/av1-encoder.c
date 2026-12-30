@@ -17,6 +17,7 @@ static int wild;
 #define COST_OF_DIRECTION COST(20)
 #define COST_OF_SAME COST(8)
 #define COST_OF_CHANGE COST(24)
+#define SHIFT(found) (wild && some(2) ? any_shift() : (found))
 #define COST_OF_FACTORS COST(56)
 #define COST_OF_SLANTED (wild ? (int) some(100) : 70)
 #define CLEAR_LINES (wild ? some(5) / 5.0f : 0.7f)
@@ -37,6 +38,14 @@ static int wild;
 #define STEPS_BY_CONTRAST (wild ? some(5) / 1.0f : 1.0f)
 #define CALM 7.0f
 #define LEAST_CONTRAST 64.0f
+
+#include "../av1/encoder-moves.h"
+static Shift
+any_shift(void)
+{
+	const int distance = (int) some(SHIFTS) - MOST_SHIFT;
+	return some(2) ? (Shift) { distance, 0 } : (Shift) { 0, distance };
+}
 
 struct Av1;
 static void keep(const struct Av1 *a);
@@ -130,8 +139,8 @@ paint(uint8_t *rgba, int width, int height, int kind)
 	}
 }
 
-/* The next picture of an animation: some areas change completely or become their opposite, others change a little, and most stay.
- * Sometimes, it's the opposite of the last one everywhere. */
+/* The next picture of an animation: some areas move, change completely or become their opposite, others change a little, and most
+ * stay. Sometimes, it's the opposite of the last one everywhere. */
 static void
 change(uint8_t *rgba, const uint8_t *before, int width, int height, int kind)
 {
@@ -140,6 +149,14 @@ change(uint8_t *rgba, const uint8_t *before, int width, int height, int kind)
 	const int turn = kind >= KINDS || !some(5);
 	for (int i = 0; turn && i < 4 * width * height; i++)
 		rgba[i] = 255 - rgba[i];
+	/* A part or all of it moves. New pixels come from the other side. */
+	if (!turn && some(2)) {
+		const Shift shift = any_shift();
+		const int left = some(3) ? 0 : some(width), top = some(3) ? 0 : some(height);
+		for (int y = top; y < height; y++)
+			for (int x = left; x < width; x++)
+				memcpy(rgba + 4 * (y * width + x), before + 4 * ((y + shift.y + 64 * height) % height * width + (x + shift.x + 64 * width) % width), 4);
+	}
 	for (int i = turn ? 0 : some(4); i > 0; i--) {
 		const int w = 1 + some(width), h = 1 + some(height), left = some(width - w + 1), top = some(height - h + 1), way = some(3), noise = 1 + some(40);
 		paint(other, width, height, some(KINDS));
@@ -327,6 +344,30 @@ check_forward(void)
 		fail("a pixel changes by %d in a block with a side of %d (%d waves down)", worst, n, side);
 }
 
+/* The search has to find how far noise moved. */
+static void
+check_search(void)
+{
+	const int width = 100 + some(300), height = 100 + some(300), across = some(2), room = at_most(((across ? width : height) - 17) / 2, MOST_SHIFT);
+	const int distance = (int) some(2 * room + 1) - room, alpha = some(2);
+	uint8_t *const before = malloc((size_t) 4 * width * height), *const now = malloc((size_t) 4 * width * height);
+	for (int i = 0; i < 4 * width * height; i++)
+		before[i] = some(256);
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			const int from_x = (x + across * distance + width) % width, from_y = (y + !across * distance + height) % height;
+			memcpy(now + 4 * (y * width + x), before + 4 * (from_y * width + from_x), 4);
+		}
+	}
+	const Shift found = find_shift(now, before, 4 * width, width, height, (Area) { 0, 0, width, height }, alpha ? 0xff000000 : 0xffffff);
+	/* What leaves on one side comes back on the other one, so the way round is right, too. */
+	const int sides = across ? width : height, off = (across ? found.x : found.y) - distance;
+	if (off % sides || (across ? found.y : found.x))
+		fail("%d x %d pixels moved by %d, across %d, alpha %d, but the search says %d, %d", width, height, distance, across, alpha, found.x, found.y);
+	free(before);
+	free(now);
+}
+
 /* The planes of colors, against exact numbers */
 static void
 check_colors(void)
@@ -370,6 +411,8 @@ main(int argc, char **argv)
 		check_forward();
 		if (i % 10 == 0)
 			check_colors();
+		if (i % 100 == 0)
+			check_search();
 	}
 	/* The largest changes that there can be */
 	for (int i = 0; i < PATTERNS; i++) {

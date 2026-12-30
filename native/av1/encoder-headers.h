@@ -3,7 +3,7 @@
 #pragma once
 #include <string.h>
 #include "encoder.h"
-#include "encoder-pixels.h"
+#include "encoder-moves.h"
 
 /* These run once for a picture, or for few blocks. */
 #pragma clang attribute push(__attribute__((minsize)), apply_to = function)
@@ -187,12 +187,19 @@ tile_side(int width)
 	return width <= 4096 ? width : (width + 2 * SIDE - 1) / (2 * SIDE) * SIDE;
 }
 
-/* The kinds of blocks in a later frame, see encoder-later.h: which segments are like the next one for these features */
+/* What moves in a later frame, see encoder-later.h */
+typedef struct {
+	int kinds;                   /* of blocks */
+	int new;                     /* The frame before had other ones, or none. */
+	Shift shift, before;         /* of this frame and the last one */
+} Moves;
+
+/* The kinds of blocks: for each segment, which features it has */
 static void
-add_segments(Bits *b, int second)
+add_segments(Bits *b, const Moves *m)
 {
 	add_bits(b, 1, 1);
-	if (!second) {
+	if (!m->new) {
 		add_bits(b, 4, 3);   /* A map follows, but the kinds are those of the frame before. */
 		return;
 	}
@@ -206,8 +213,57 @@ add_segments(Bits *b, int second)
 	add_bits(b, 0, 5);
 	add_bits(b, 9, 4);
 	add_bits(b, 3, 2);           /* without a difference */
-	for (int i = 3; i < 8; i++)
+	if (m->kinds > 3) {
+		add_bits(b, 0, 5);
+		add_bits(b, 10, 4);  /* from the second reference, */
+		add_bits(b, 1, 2);   /* which moves as a whole */
+	}
+	for (int i = m->kinds; i < 8; i++)
 		add_bits(b, 0, 8);
+}
+
+/* A number from -256 to 256 that is probably close to another one, section 5.9.26 */
+static void
+add_near(Bits *b, int x, int near)
+{
+	enum { MOST = 256, COUNT = 2 * MOST + 1 };
+	const int up = near <= 0, center = MOST - abs(near), distance = up ? x - near : near - x;
+	int rest = distance > center ? center + distance : distance >= 0 ? 2 * distance : -2 * distance - 1, bits = 3;
+	/* The first numbers have a few bits, and then more and more. */
+	for (int from = 0, more = 0; ; more++) {
+		bits = more ? 2 + more : 3;
+		if (COUNT <= from + (3 << bits)) {
+			/* As section 4.10.7 for the numbers that are left: only the last ones need all bits. */
+			const int left = COUNT - from, all = bits_for(left), short_ones = (1 << all) - left;
+			if (rest < short_ones)
+				add_bits(b, rest, all - 1);
+			else
+				add_bits(b, rest + short_ones, all);
+			return;
+		}
+		add_bits(b, rest >= 1 << bits, 1);
+		if (rest < 1 << bits) {
+			add_bits(b, rest, bits);
+			return;
+		}
+		rest -= 1 << bits;
+		from += 1 << bits;
+	}
+}
+
+/* How each reference moves as a whole: only the second one does, and only by whole pixels. Section 5.9.24 */
+static void
+add_shift(Bits *b, const Moves *m)
+{
+	const int moves = m->shift.x || m->shift.y;
+	add_bits(b, 0, 1);
+	add_bits(b, moves, 1);
+	if (moves) {
+		add_bits(b, 1, 2);           /* It isn't turned. */
+		add_near(b, 4 * m->shift.y, 4 * m->before.y);
+		add_near(b, 4 * m->shift.x, 4 * m->before.x);
+	}
+	add_bits(b, 0, 5);
 }
 
 /* The start of a header if there is more than one frame. `number` counts them. */
@@ -233,9 +289,9 @@ add_place(Bits *b, int number)
 	add_bits(b, 0, 1 + 2 + 1);   /* no filters for vectors */
 }
 
-/* `number` is 0 for a still picture and the first one of an animation. */
+/* `number` is 0 for a still picture and the first one of an animation, where nothing moves. */
 static Bits
-frame_header(const Av1Settings *s, int number, int quantizer, const Weights *w, const Filters *f)
+frame_header(const Av1Settings *s, int number, int quantizer, const Weights *w, const Filters *f, const Moves *m)
 {
 	Bits b = { 0 };
 	const int colors = !s->alpha;
@@ -271,7 +327,7 @@ frame_header(const Av1Settings *s, int number, int quantizer, const Weights *w, 
 		add_bits(&b, w->colors, 4);
 	}
 	if (number)
-		add_segments(&b, number == 1);
+		add_segments(&b, m);
 	else
 		add_bits(&b, 0, 1);  /* no segments */
 	if (quantizer) {
@@ -298,7 +354,7 @@ frame_header(const Av1Settings *s, int number, int quantizer, const Weights *w, 
 		add_bits(&b, 0, 1);  /* one frame for each prediction */
 	add_bits(&b, 0, 1);          /* all types of transforms */
 	if (number)
-		add_bits(&b, 0, 7);  /* The whole picture doesn't move. */
+		add_shift(&b, m);
 	b.count = (b.count + 7) & ~7;
 	return b;
 }

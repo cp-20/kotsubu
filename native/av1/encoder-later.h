@@ -1,23 +1,34 @@
 /* Frames of an animation after the first one
  *
- * A block of them is one of three kinds. The file tells it by the number of a segment, section 5.9.14 of the specification:
- * these can say that all of their blocks come from the last frame, from the same place there, and that nothing else follows. */
+ * A block of them is one of these kinds. The file tells it by the number of a segment, section 5.9.14 of the specification:
+ * these can say that all of their blocks come from the last frame, from which place there, and that nothing else follows. */
 #pragma once
 #include "encoder-blocks.h"
 #include "encoder-exact.h"
+#include "encoder-moves.h"
 #include "encoder-symbols.h"
 
 enum Kind {
 	OWN,                         /* predicted from the pixels around it, as in a still picture */
 	CHANGED,                     /* the last frame, and a difference */
 	SAME,                        /* only the last frame */
+	MOVED,                       /* another place of the last frame, and maybe a difference */
 	KINDS_OF_BLOCKS,
 };
+
+/* For an area, in the order of a file: the waves of the difference from one place of the last frame, and if blocks of 8 x 8 pixels
+ * have four transforms */
+typedef struct {
+	vec of4[16][8], of8[16][8], of16[4][32], of32[32];
+	uint8_t split[16];
+} Change;
 
 typedef struct {
 	/* The last picture as decoders have it */
 	uint8_t *planes[PLANES];
 	int strides[PLANES];
+	/* If something moves, two rows of superblocks, which wait until nothing needs the last picture there */
+	uint8_t *waiting[PLANES];
 	/* For each 8 x 8 pixels, one more than their kind. The first row and column are zero. */
 	uint8_t *kinds;
 	int columns;
@@ -27,10 +38,17 @@ typedef struct {
 	 * outside of the picture count as well. */
 	uint8_t pixels[PLANES][PLANE_BYTES] __attribute__((aligned(16)));
 	uint64_t same;
-	/* For the current area, in the order of a file: the waves of the difference, the kinds of blocks, and if CHANGED ones of
-	 * 8 x 8 pixels have four transforms */
-	vec of4[16][8], of8[16][8], of16[4][32], of32[32];
-	uint8_t kind[16], split[16];
+	/* The same squares for all superblocks */
+	uint64_t *all_same;
+	/* The same for pixels that move, if there is a shift. Halved colors are between two others if it's odd. Then blocks of
+	 * 4 x 4 of them have others than larger ones, and those are in the last two planes. */
+	Shift shift, shift_before;
+	int kinds_used, moves, between;
+	uint8_t moved[PLANES + 2][PLANE_BYTES] __attribute__((aligned(16)));
+	uint64_t moved_same;
+	/* For the current area: the kinds of blocks, and the difference for those with CHANGED and MOVED */
+	uint8_t kind[16];
+	Change changes[2];
 } Later;
 
 /* The squares of a block in the superblock, as bits */
@@ -44,27 +62,48 @@ squares_of(int x, int y, int log)
 	return all;
 }
 
+/* The pixels of the last frame from which a block with sides of 2^log comes, for a plane */
+INLINE const uint8_t *
+source_of(const Later *l, int plane, enum Kind kind, int log)
+{
+	return kind != MOVED ? l->pixels[plane] : l->moved[plane && l->between && log == 3 ? plane + 2 : plane];
+}
+
 /* Compare the pixels of a superblock with those of the last frame. Only the bits in `mask` count. */
 STEP uint64_t
 find_same(const uint8_t *now, const uint8_t *before, size_t stride, int width, int height, uint32_t mask)
 {
 	uint64_t others = 0;
 	const vec used = wasm_i32x4_splat(mask);
-	for (int y = 0; y < height; y++, now += stride, before += stride) {
-		int x = 0;
-		uint64_t row = 0;
-		for (; x + 8 <= width; x += 8) {
-			const vec a = wasm_v128_xor(wasm_v128_load(now + 4 * x), wasm_v128_load(before + 4 * x));
-			const vec b = wasm_v128_xor(wasm_v128_load(now + 4 * x + 16), wasm_v128_load(before + 4 * x + 16));
-			row |= (uint64_t) wasm_v128_any_true(wasm_v128_and(wasm_v128_or(a, b), used)) << x / 8;
+	for (int top = 0; top < height; top += 8, now += 8 * stride, before += 8 * stride) {
+		const int rows = at_most(height - top, 8);
+		/* In most of them, nothing changed. */
+		vec any = used;
+		if (width % 4 == 0) {
+			any = wasm_i8x16_const_splat(0);
+			for (int y = 0; y < rows; y++)
+				for (int x = 0; x < width; x += 4)
+					any = wasm_v128_or(any, wasm_v128_xor(wasm_v128_load(now + y * stride + 4 * x), wasm_v128_load(before + y * stride + 4 * x)));
 		}
-		for (; x < width; x++) {
-			uint32_t a, b;
-			memcpy(&a, now + 4 * x, 4);
-			memcpy(&b, before + 4 * x, 4);
-			row |= (uint64_t) (((a ^ b) & mask) != 0) << x / 8;
+		if (!wasm_v128_any_true(wasm_v128_and(any, used)))
+			continue;
+		for (int y = 0; y < rows; y++) {
+			const uint8_t *const p = now + y * stride, *const q = before + y * stride;
+			uint64_t row = 0;
+			int x = 0;
+			for (; x + 8 <= width; x += 8) {
+				const vec c = wasm_v128_xor(wasm_v128_load(p + 4 * x), wasm_v128_load(q + 4 * x));
+				const vec d = wasm_v128_xor(wasm_v128_load(p + 4 * x + 16), wasm_v128_load(q + 4 * x + 16));
+				row |= (uint64_t) wasm_v128_any_true(wasm_v128_and(wasm_v128_or(c, d), used)) << x / 8;
+			}
+			for (; x < width; x++) {
+				uint32_t c, d;
+				memcpy(&c, p + 4 * x, 4);
+				memcpy(&d, q + 4 * x, 4);
+				row |= (uint64_t) (((c ^ d) & mask) != 0) << x / 8;
+			}
+			others |= row << top;
 		}
-		others |= row << (y & ~7);
 	}
 	return ~others;
 }
@@ -81,23 +120,11 @@ difference(const vec *waves, const uint8_t *before, int log, vec *out)
 		out[i] = wasm_i16x8_sub(waves[i], out[i]);
 }
 
-/* What the colors of 8 x 8 pixels cost: from the last frame, and with a flat prediction */
-INLINE void
-compare_colors(const uint8_t *at, const uint8_t *before, int log, const vec *factors, int *changed, int *own)
-{
-	vec waves[8], others[8];
-	const int count = log == 2 ? 2 : 8;
-	forward(at, waves, log);
-	difference(waves, before, log, others);
-	*own += cost_of(waves, count, factors);
-	*changed += cost_with_first(others, count, factors);
-}
-
 /* What the difference of 8 x 8 pixels costs with the better kind of transforms */
 STEP int
-plan_change8(Later *l, const Plan *p, const uint8_t *before, int number, const Quantizer q[SIZES])
+plan_change8(Change *c, const Plan *p, const uint8_t *before, int number, const Quantizer q[SIZES])
 {
-	vec *const small = l->of4[number], *const large = l->of8[number], sum = wasm_i16x8_const_splat(0);
+	vec *const small = c->of4[number], *const large = c->of8[number], sum = wasm_i16x8_const_splat(0);
 	difference(p->of8[number], before, 3, large);
 	forward4(before, small);
 	forward4(before + 4 * PITCH, small + 4);
@@ -106,8 +133,30 @@ plan_change8(Later *l, const Plan *p, const uint8_t *before, int number, const Q
 	for (int i = 0; i < 8; i += 2)
 		sum = wasm_i16x8_add(sum, pairs_of(costs_of(small[i], small[i + 1], q[0].cost)));
 	const int parts = sum16(sum) + 4 * COST_OF_4, whole = cost_with_first(large, 8, q[1].cost) + COST_OF_8;
-	l->split[number] = parts < whole;
+	c->split[number] = parts < whole;
 	return parts < whole ? parts : whole;
+}
+
+/* How different 8 x 8 pixels are */
+INLINE int
+distance8(const uint8_t *a, const uint8_t *b)
+{
+	vec sum = wasm_i16x8_const_splat(0);
+#pragma clang loop unroll(full)
+	for (int y = 0; y < 8; y += 2) {
+		const vec x = wasm_v128_load64_lane(a + (y + 1) * PITCH, wasm_v128_load64_zero(a + y * PITCH), 1);
+		const vec z = wasm_v128_load64_lane(b + (y + 1) * PITCH, wasm_v128_load64_zero(b + y * PITCH), 1);
+		sum = wasm_i16x8_add(sum, wasm_u16x8_extadd_pairwise_u8x16(wasm_v128_or(wasm_u8x16_sub_sat(x, z), wasm_u8x16_sub_sat(z, x))));
+	}
+	return sum16(sum);
+}
+
+/* The better one of both places in the last frame for a block, from what they cost. `least` becomes that cost. */
+INLINE enum Kind
+better_place(const int costs[2], int *least)
+{
+	*least = costs[1] < costs[0] ? costs[1] : costs[0];
+	return costs[1] < costs[0] ? MOVED : CHANGED;
 }
 
 /* As plan_area() */
@@ -119,31 +168,55 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 	find_planes(s, left, top, at);
 	const Quantizer *const q = s->quantizers[0];
 	const vec *const factors = s->quantizers[1][3 - s->halved - 2].cost;
-	int all = 0, large = 0, changed_colors = 0, own_colors = 0;
-	/* What is at the same place of the last frame */
-#define BEFORE(k) (l->pixels[k] + (at[k] - s->pixels[k]))
+	int all = 0, large = 0, own_colors = 0, colors32[2] = { 0, 0 }, costs[2] = { 0, INT32_MAX }, least;
+	/* How many places in the last frame are worth a try, and if that's both for the whole area */
+	int places = 1, try_all = 1;
+	/* What it has for the area at one of them */
+#define FOR_PLACES(i) for (int i = 0; i < places; i++)
+#define BEFORE(k, i, log) (source_of(l, k, i ? MOVED : CHANGED, log) + (at[k] - s->pixels[k]))
 	for (int quarter = 0; quarter < 4; quarter++) {
 		const int x = across_of(4 * quarter), y = down_of(4 * quarter);
 		if (x >= width || y >= height)
 			continue;
-		int parts = 0, small = 0, changed = 0, own = 0;
+		int parts = 0, small = 0, own = 0, colors16[2] = { 0, 0 };
+		if (l->moves) {
+			int closer = 0;
+			for (int i = 4 * quarter; i < 4 * quarter + 4; i++) {
+				const int across = across_of(i), down = down_of(i), place = down * PITCH + across;
+				if (across >= width || down >= height)
+					continue;
+				closer |= distance8(at[LUMA] + place, BEFORE(LUMA, 1, 3) + place) < distance8(at[LUMA] + place, BEFORE(LUMA, 0, 3) + place);
+			}
+			places = 1 + closer;
+			costs[1] = INT32_MAX;
+			try_all &= closer;
+		}
 		for (int i = 4 * quarter; i < 4 * quarter + 4; i++) {
 			const int across = across_of(i), down = down_of(i);
 			if (across >= width || down >= height)
 				continue;
-			int change = 0, new = 0;
+			int new = 0, colors8[2] = { 0, 0 };
+			const int same = l->same >> (top + down + (left + across) / 8) & 1, place = down * PITCH + across;
 			for (int k = BLUE; k < PLANES && colors; k++) {
-				const int from = (down >> s->halved) * PITCH + (across >> s->halved);
-				compare_colors(at[k] + from, BEFORE(k) + from, 3 - s->halved, factors, &change, &new);
+				const int from = (down >> s->halved) * PITCH + (across >> s->halved), size = 3 - s->halved, count = size == 2 ? 2 : 8;
+				vec waves[8], others[8];
+				forward(at[k] + from, waves, size);
+				new += cost_of(waves, count, factors);
+				FOR_PLACES(j) {
+					difference(waves, BEFORE(k, j, 3) + from, size, others);
+					colors8[j] += cost_with_first(others, count, factors);
+				}
 			}
-			changed += change;
 			own += new;
-			new += plan8(p, at[LUMA] + down * PITCH + across, i, left + across, top + down, q);
+			new += plan8(p, at[LUMA] + place, i, left + across, top + down, q);
 			small += p->parts[i] != WHOLE;
-			change += plan_change8(l, p, BEFORE(LUMA) + down * PITCH + across, i, q) + COST_OF_CHANGE;
-			const int same = l->same >> (top + down + (left + across) / 8) & 1;
-			l->kind[i] = change <= new ? CHANGED : OWN;
-			parts += same ? COST_OF_SAME : change <= new ? change : new;
+			FOR_PLACES(j) {
+				colors16[j] += colors8[j];
+				costs[j] = colors8[j] + plan_change8(&l->changes[j], p, BEFORE(LUMA, j, 3) + place, i, q) + COST_OF_CHANGE;
+			}
+			const enum Kind kind = better_place(costs, &least);
+			l->kind[i] = least <= new ? kind : OWN;
+			parts += same ? COST_OF_SAME : least <= new ? least : new;
 		}
 		if (x + 16 <= width && y + 16 <= height) {
 			const int from = y * PITCH + x;
@@ -154,11 +227,16 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 				forward16(at[LUMA] + from, p->of16[quarter]);
 				p->angle16[quarter] = 0;
 			}
-			difference(p->of16[quarter], BEFORE(LUMA) + from, 4, l->of16[quarter]);
-			const int change = cost_with_first(l->of16[quarter], 32, q[2].cost) + COST_OF_16 + COST_OF_CHANGE + changed;
-			const enum Kind kind = change <= whole ? CHANGED : OWN;
-			if (change <= whole)
-				whole = change;
+			FOR_PLACES(j) {
+				vec *const waves = l->changes[j].of16[quarter];
+				difference(p->of16[quarter], BEFORE(LUMA, j, 4) + from, 4, waves);
+				costs[j] = cost_with_first(waves, 32, q[2].cost) + COST_OF_16 + COST_OF_CHANGE + colors16[j];
+			}
+			enum Kind kind = better_place(costs, &least);
+			if (least <= whole)
+				whole = least;
+			else
+				kind = OWN;
 			if (whole < parts) {
 				memset(p->log + 4 * quarter, 4, 4);
 				l->kind[4 * quarter] = kind;
@@ -167,19 +245,27 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 			}
 		}
 		all += parts;
-		changed_colors += changed;
 		own_colors += own;
+		FOR_PLACES(j)
+			colors32[j] += colors16[j];
 	}
 	if (width < AREA || height < AREA || large < 4)
 		return;
 	const int own = plan32(p, at[LUMA], left, top, &q[3]) + own_colors;
-	difference(p->of32, BEFORE(LUMA), 5, l->of32);
-	const int change = cost_with_first(l->of32, 32, q[3].cost) + cost_of_lost(l->of32, l->of16, &q[3]) + COST_OF_32 + COST_OF_CHANGE + changed_colors;
-	if (at_most(own, change) < all && (!colors || has_smooth_colors(at, AREA >> s->halved, q[3].smooth))) {
+	places = 1 + (l->moves && try_all);
+	costs[1] = INT32_MAX;
+	FOR_PLACES(j) {
+		Change *const c = &l->changes[j];
+		difference(p->of32, BEFORE(LUMA, j, 5), 5, c->of32);
+		costs[j] = cost_with_first(c->of32, 32, q[3].cost) + cost_of_lost(c->of32, c->of16, &q[3]) + COST_OF_32 + COST_OF_CHANGE + colors32[j];
+	}
+	const enum Kind kind = better_place(costs, &least);
+	if (at_most(own, least) < all && (!colors || has_smooth_colors(at, AREA >> s->halved, q[3].smooth))) {
 		memset(p->log, 5, 16);
-		l->kind[0] = change <= own ? CHANGED : OWN;
+		l->kind[0] = least <= own ? kind : OWN;
 	}
 #undef BEFORE
+#undef FOR_PLACES
 }
 
 /* ---- Coding ---- */
@@ -209,36 +295,40 @@ is_possible(const Quantizer *q, const vec *waves, int log)
 	return fits(q, sums[0], sums[1]);
 }
 
-/* A block of the kind CHANGED, of which the first square has a number in the plan. Returns 0 and changes nothing if the difference
+/* A block with a difference, of which the first square has a number in the plan. Returns 0 and changes nothing if the difference
  * is too large, as between black and white. */
 STEP int
-code_change(Scene *s, Later *l, Block *b, uint8_t *const at[PLANES], int planes, int number)
+code_change(Scene *s, Later *l, Block *b, uint8_t *const at[PLANES], int planes, int number, enum Kind kind)
 {
-	const int log = b->log, size = log - s->halved, split = log == 3 && l->split[number];
+	const int log = b->log, size = log - s->halved;
+	const Change *const c = &l->changes[kind == MOVED];
+	const int split = log == 3 && c->split[number];
+	const uint8_t *before[PLANES];
 	vec values[32], rest[2][32];
-	uint8_t *const before = l->pixels[LUMA] + (at[LUMA] - s->pixels[LUMA]);
-	const vec *const waves = log == 3 ? l->of8[number] : log == 4 ? l->of16[number / 4] : l->of32;
+	for (int k = 0; k < planes; k++)
+		before[k] = source_of(l, k, kind, log) + (at[k] - s->pixels[k]);
+	const vec *const waves = log == 3 ? c->of8[number] : log == 4 ? c->of16[number / 4] : c->of32;
 	int possible = split || is_possible(&s->quantizers[0][log - 2], waves, log);
 	for (int i = 0; i < 4 && split; i++)
-		possible &= is_possible(&s->quantizers[0][0], l->of4[number] + 2 * i, 2);
+		possible &= is_possible(&s->quantizers[0][0], c->of4[number] + 2 * i, 2);
 	for (int k = BLUE; k < planes; k++) {
 		vec source[32];
 		forward(at[k], source, size);
-		difference(source, l->pixels[k] + (at[k] - s->pixels[k]), size, rest[k - 1]);
+		difference(source, before[k], size, rest[k - 1]);
 		possible &= is_possible(&s->quantizers[1][size - 2], rest[k - 1], size);
 	}
 	if (!possible)
 		return 0;
 	b->split = split;
-	copy_block(at[LUMA], before, 1 << log);
+	copy_block(at[LUMA], before[LUMA], 1 << log);
 	if (b->split)
 		for (int i = 0; i < 4; i++)
-			b->ends[LUMA][i] = code_waves(&s->quantizers[0][0], l->of4[number] + 2 * i, 2, s->levels[LUMA] + 16 * i, values,
+			b->ends[LUMA][i] = code_waves(&s->quantizers[0][0], c->of4[number] + 2 * i, 2, s->levels[LUMA] + 16 * i, values,
 				at[LUMA] + (i & 1) * 4 + (i >> 1) * 4 * PITCH);
 	else
 		b->ends[LUMA][0] = code_waves(&s->quantizers[0][log - 2], waves, log, s->levels[LUMA], values, at[LUMA]);
 	for (int k = BLUE; k < planes; k++) {
-		copy_block(at[k], l->pixels[k] + (at[k] - s->pixels[k]), 1 << size);
+		copy_block(at[k], before[k], 1 << size);
 		b->ends[k][0] = code_waves(&s->quantizers[1][size - 2], rest[k - 1], size, s->levels[k], values, at[k]);
 	}
 	return 1;

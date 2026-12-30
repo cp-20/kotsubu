@@ -38,6 +38,12 @@
 #define COST_OF_CHANGE 24
 #endif
 
+/* A shift of the last frame has to save this much of what the changes cost, in the numbers of encoder-moves.h, and at most this
+ * part may stay. Only frames where so many squares of 8 x 8 pixels changed are searched for one. */
+#define LEAST_SAVED 500
+#define MOST_LEFT 0.875f
+#define LEAST_CHANGED 8
+
 /* Lines are clear if this part of all changes of brightness goes in one direction. */
 #ifndef CLEAR_LINES
 #define CLEAR_LINES 0.8f
