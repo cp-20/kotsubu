@@ -3,6 +3,7 @@
  * Colors have 8 bits. Transparency is a second picture without colors. A file only has one if a pixel is
  * transparent. */
 #pragma once
+#include "options.h"
 #include "output.h"
 
 typedef struct AvifWriter AvifWriter;
@@ -24,7 +25,7 @@ typedef struct {
 	int halved;                  /* one color for 2 x 2 pixels in the file */
 	int frames;                  /* more than one for an animation */
 	unsigned plays;              /* of an animation, or 0 if it never ends */
-	int fast;                    /* less time and more bytes */
+	enum Effort effort;
 } AvifSettings;
 
 /* NULL if memory runs out */

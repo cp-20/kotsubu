@@ -25,9 +25,12 @@ Slope slope_of(const uint8_t *at);
 /* The angle of the lines in a square, from 36 to 212 degrees: 90 comes from above, and 180 from the left. Or 0 if the
  * pixels have no clear direction, or one that isn't slanted. */
 int angle_of(Slope s, float clear);
+/* The best one of an angle and those next to it, up to so many steps of 3 degrees away, for a block with sides of 8 or 16. Its prediction
+ * gets stored, too. Returns 0 if the squares of the errors at the first angle are more than `most`. */
+int best_angle(uint8_t *to, const uint8_t *at, int side, int angle, const Around *around, int steps, int most);
 /* The number of a mode, and how many steps of 3 degrees an angle is away from it */
 void find_direction(int angle, int *mode, int *steps);
-/* Predict the block at `at` in a superblock, and store it at `to`, where rows are as long. Its side can also be 4. */
+/* Predict the block at `at` in a superblock, and store it at `to`. Its side can also be 4. */
 void fill_slanted(uint8_t *to, const uint8_t *at, int side, int angle, const Around *around);
 /* The same for number i of the 4 x 4 pixels in a block with sides of 8 */
 Around quarter_of(const Around *a, const uint8_t *at, int i);

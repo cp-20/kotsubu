@@ -31,12 +31,27 @@ typedef struct {
 	int split;                   /* into transforms of 4 x 4 pixels: only the brightness (1) or everything (2) */
 	int has_above, has_left;     /* pixels in the picture */
 	int mode, color_mode;
-	int angle, steps;            /* one to try, or 0, and how far a slanted mode is turned */
-	Around around;               /* for that */
+	int angle;                   /* for a slanted mode, or 0 */
+	int steps, color_steps;      /* how far these modes are turned */
+	Around around;               /* the brightness, for that */
 	int factors[2];              /* of the brightness, for both colors */
 	int ends[PLANES][4];         /* for each transform, one more than the number of the last wave, or 0 */
 	const Palette *palettes[2];  /* for flat modes, or NULL */
 } Block;
+
+INLINE void
+copy_block(uint8_t *to, const uint8_t *from, int n)
+{
+	for (int y = 0; y < n; y++) {
+		if (n == 4)
+			memcpy(to + y * PITCH, from + y * PITCH, 4);
+		else if (n == 8)
+			memcpy(to + y * PITCH, from + y * PITCH, 8);
+		else
+			for (int x = 0; x < n; x += 16)
+				wasm_v128_store(to + y * PITCH + x, wasm_v128_load(from + y * PITCH + x));
+	}
+}
 
 /* Levels that would need more than 16 bits in a decoder get smaller: first those which do so alone, and then all of them until
  * no sum does. */
@@ -69,13 +84,20 @@ order_of(int log)
 	return log == 2 ? order4 : log == 3 ? order8 : log == 4 ? order16 : order32;
 }
 
+/* The end of the levels of a block with sides of 2^log, as quantize() returns it */
+INLINE int
+quantize_block(const vec *waves, const Quantizer *q, int log, int16_t *levels, vec *values)
+{
+	return log == 2 ? quantize4(waves, q, levels, values) : log == 3 ? quantize8(waves, q, levels, values) :
+		log == 4 ? quantize16(waves, q, levels, values) : quantize32(waves, q, levels, values);
+}
+
 /* Quantize the waves of a difference, and add what is left of them to the
  * prediction. Returns the end of the levels. */
 INLINE int
 code_waves(const Quantizer *q, const vec *waves, int log, int16_t *levels, vec *values, uint8_t *at)
 {
-	const int end = log == 2 ? quantize4(waves, q, levels, values) : log == 3 ? quantize8(waves, q, levels, values) :
-		log == 4 ? quantize16(waves, q, levels, values) : quantize32(waves, q, levels, values);
+	const int end = quantize_block(waves, q, log, levels, values);
 	if (__builtin_expect(end < 0, 0))
 		return code_carefully(q, order_of(log), log, levels, values, -end, at);
 	if (end == 1)
@@ -294,18 +316,57 @@ follow_luma(Scene *s, Block *b, uint8_t *const at[PLANES], const vec waves[2][32
 	return other < cost && (s->halved ? fill_from_more_luma : fill_from_luma)(at, n, flat, b->factors);
 }
 
-/* Both colors of a block, after its brightness */
+/* Lines that go on into a block often do so in its colors, too. So these can have the mode of the brightness. For most modes,
+ * decoders expect another transform then than ours, so nothing may be left of the difference. Returns whether that's so, and costs
+ * less than `cost`. */
+STEP int
+follow_mode(Scene *s, Block *b, uint8_t *const at[PLANES], int x, int y, const vec waves[2][32], int cost)
+{
+	const int log = b->log - s->halved, n = 1 << log, count = log == 2 ? 2 : log == 3 ? 8 : 32;
+	const Quantizer *const q = &s->quantizers[1][log - 2];
+	uint8_t guesses[2][32 * PITCH];
+	int own = COST_OF_SAME_MODE;
+	for (int k = 0; k < 2; k++) {
+		vec rest[32], values[32];
+		if (b->angle) {
+			const Around around = around_color(&s->plan, &b->around, at[BLUE + k], BLUE + k, x, y, s->halved);
+			fill_slanted(guesses[k], at[BLUE + k], n, b->angle, &around);
+		}
+		else {
+			Edges e;
+			load_edges(&e, at[BLUE + k], n, b->has_above, b->has_left);
+			fill_mode(guesses[k], n, &e, b->mode, 0);
+		}
+		forward(guesses[k], rest, log);
+		for (int i = 0; i < count; i++)
+			rest[i] = wasm_i16x8_sub(waves[k][i], rest[i]);
+		own += cost_with_first(rest, count, q->cost);
+		if (own >= cost || quantize_block(rest, q, log, s->levels[BLUE + k], values))
+			return 0;
+	}
+	for (int k = 0; k < 2; k++)
+		copy_block(at[BLUE + k], guesses[k], n);
+	b->color_mode = b->mode;
+	b->color_steps = b->steps;
+	return 1;
+}
+
+/* Both colors of a block at x, y of the superblock, after its brightness */
 STEP void
-code_colors(Scene *s, Block *b, uint8_t *const at[PLANES])
+code_colors(Scene *s, Block *b, uint8_t *const at[PLANES], int x, int y)
 {
 	const int log = b->log - s->halved, n = 1 << log, count = log == 2 ? 2 : log == 3 ? 8 : 32;
 	const Quantizer *const q = &s->quantizers[1][log - 2];
 	int flat[2], cost = 0;
 	vec waves[2][32], others[2][32];
 	for (int k = 0; k < 2; k++) {
-		flat[k] = flat_color(at[BLUE + k], n, b->has_above, b->has_left);
 		forward(at[BLUE + k], waves[k], log);
 		cost += cost_of(waves[k], count, q->cost);
+	}
+	if (b->mode != FLAT && cost > s->plan.search->least_colors && follow_mode(s, b, at, x, y, waves, cost))
+		return;
+	for (int k = 0; k < 2; k++) {
+		flat[k] = flat_color(at[BLUE + k], n, b->has_above, b->has_left);
 		waves[k][0] = wasm_i16x8_sub(waves[k][0], wasm_i16x8_replace_lane(wasm_i16x8_const_splat(0), 0, flat[k] << (log == 5 ? 7 : 3 + log)));
 	}
 	Palette *const palette = &s->palettes[1];

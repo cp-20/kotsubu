@@ -126,36 +126,51 @@ fill_small(uint8_t *to, const uint8_t *at, int angle, const Around *around)
 	wasm_v128_store32_lane(to + 3 * PITCH, all, 3);
 }
 
-void
-fill_slanted(uint8_t *to, const uint8_t *at, int side, int angle, const Around *around)
-{
-	if (side < 8) {
-		fill_small(to, at, angle, around);
-		return;
-	}
-	static const int doubled[2];
+/* Both edges of a block, with 16 bits for each pixel. The one before them is number -1. */
+typedef struct {
 	int16_t numbers[2][EDGE_SIZE];
-	int16_t *const edges[2] = { numbers[0] + EDGE_START, numbers[1] + EDGE_START };
+	const int16_t *edges[2];
+} Lines;
+
+/* Load what predictions with this angle need. All angles below 90 degrees need the same, and those between 90 and 180, and the others. */
+INLINE void
+load_lines(Lines *l, const uint8_t *at, int side, int angle, const Around *around)
+{
+	int16_t *const above = l->numbers[0] + EDGE_START, *const left = l->numbers[1] + EDGE_START;
+	l->edges[0] = above;
+	l->edges[1] = left;
+	above[-1] = above[-2] = left[-1] = left[-2] = around->corner;
 	if (angle < 180) {
-		const int count = angle < 90 ? smaller(around->known_above, 2 * side) : smaller(around->known_above, side);
+		const int count = smaller(around->known_above, angle < 90 ? 2 * side : side);
 		for (int i = 0; i < count; i += 8)
-			wasm_v128_store(edges[0] + i, wasm_u16x8_load8x8(around->above + i));
+			wasm_v128_store(above + i, wasm_u16x8_load8x8(around->above + i));
 		for (int i = count; i < 2 * side + 9; i += 8)
-			wasm_v128_store(edges[0] + i, wasm_i16x8_splat(around->above[count - 1]));
+			wasm_v128_store(above + i, wasm_i16x8_splat(around->above[count - 1]));
 	}
 	if (angle > 90) {
-		const int count = angle > 180 ? smaller(around->known_left, 2 * side) : smaller(around->known_left, side);
+		const int count = smaller(around->known_left, angle > 180 ? 2 * side : side);
 		for (int i = 0; i < count; i += 8)
-			wasm_v128_store(edges[1] + i, wasm_u16x8_extend_low_u8x16(column_of(at + i * PITCH - 1, 8)));
+			wasm_v128_store(left + i, wasm_u16x8_extend_low_u8x16(column_of(at + i * PITCH - 1, 8)));
 		for (int i = count; i < 2 * side + 9; i += 8)
-			wasm_v128_store(edges[1] + i, wasm_i16x8_splat(at[(count - 1) * PITCH - 1]));
+			wasm_v128_store(left + i, wasm_i16x8_splat(at[(count - 1) * PITCH - 1]));
 	}
-	for (int i = 0; i < 2; i++)
-		edges[i][-1] = edges[i][-2] = around->corner;
+}
+
+/* Predict a block with these edges, and return the squares of the errors */
+INLINE int
+follow_lines(uint8_t *to, const uint8_t *at, int side, int angle, const Lines *l)
+{
+	static const int doubled[2];
+	vec sum = wasm_i32x4_const_splat(0);
 	for (int y = 0; y < side; y += 8)
 		for (int x = 0; x < side; x += 8) {
 			vec pixels[8];
-			follow_edges(pixels, (const int16_t *const *) edges, angle, x, y, 8, 2 * side, doubled);
+			follow_edges(pixels, l->edges, angle, x, y, 8, 2 * side, doubled);
+#pragma clang loop unroll(full)
+			for (int i = 0; i < 8; i++) {
+				const vec error = wasm_i16x8_sub(wasm_u16x8_load8x8(at + (y + i) * PITCH + x), pixels[i]);
+				sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(error, error));
+			}
 #pragma clang loop unroll(full)
 			for (int i = 0; i < 8; i += 2) {
 				const vec both = wasm_u8x16_narrow_i16x8(pixels[i], pixels[i + 1]);
@@ -163,4 +178,64 @@ fill_slanted(uint8_t *to, const uint8_t *at, int side, int angle, const Around *
 				wasm_v128_store64_lane(to + (y + i + 1) * PITCH + x, both, 1);
 			}
 		}
+	sum = wasm_i32x4_add(sum, wasm_i32x4_shuffle(sum, sum, 2, 3, 0, 1));
+	return wasm_i32x4_extract_lane(sum, 0) + wasm_i32x4_extract_lane(sum, 1);
+}
+
+void
+fill_slanted(uint8_t *to, const uint8_t *at, int side, int angle, const Around *around)
+{
+	if (side < 8) {
+		fill_small(to, at, angle, around);
+		return;
+	}
+	Lines l;
+	load_lines(&l, at, side, angle, around);
+	follow_lines(to, at, side, angle, &l);
+}
+
+/* The next angle that a block can have, if `way` is 1, or the one before it, if it's -1. 0 is none that needs the same edges. */
+INLINE int
+next_angle(int angle, int way)
+{
+	int i = 0;
+	while (i < 7 && angle > directions[i].angle + 9)
+		i++;
+	int next = angle + 3 * way;
+	if (next > directions[i].angle + 9 || next < directions[i].angle - 9) {
+		if (i + way < 0 || i + way > 7)
+			return 0;
+		next = directions[i + way].angle - 9 * way;
+	}
+	return next == 90 || next == 180 ? 0 : next;
+}
+
+int
+best_angle(uint8_t *to, const uint8_t *at, int side, int angle, const Around *around, int steps, int most)
+{
+	Lines l;
+	uint8_t other[16 * PITCH], *guesses[2] = { to, other };
+	load_lines(&l, at, side, angle, around);
+	int least = follow_lines(to, at, side, angle, &l);
+	if (least > most)
+		return 0;
+	for (int way = 1; way >= -1; way -= 2) {
+		int moved = 0;
+		for (; moved < steps; moved++) {
+			const int next = next_angle(angle, way), errors = next ? follow_lines(guesses[1], at, side, next, &l) : least;
+			if (errors >= least)
+				break;
+			uint8_t *const worse = guesses[0];
+			guesses[0] = guesses[1];
+			guesses[1] = worse;
+			least = errors;
+			angle = next;
+		}
+		if (moved)
+			break;
+	}
+	if (guesses[0] != to)
+		for (int y = 0; y < side; y++)
+			wasm_v128_store(to + y * PITCH, wasm_v128_load(guesses[0] + y * PITCH));
+	return angle;
 }

@@ -21,7 +21,7 @@ static int wild;
 #define SHIFT(found) (wild && some(2) ? any_shift() : (found))
 #define COST_OF_FACTORS COST(56)
 #define COST_OF_SLANTED (wild ? (int) some(100) : 70)
-#define CLEAR_LINES (wild ? some(5) / 5.0f : 0.7f)
+#define COST_OF_SAME_MODE COST(24)
 #define LEAST_FOR_PREDICTION COST(100)
 #define MOST_SMALL (wild ? (int) some(5) : 2)
 #define MOST_MISSES (wild ? some(50) : 24u)
@@ -219,15 +219,15 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 {
 	uint8_t *rgba = malloc((size_t) 4 * width * height), *before = malloc((size_t) 4 * width * height);
 	paint(rgba, width, height, kind);
-	const int fast = !some(4);
-	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .fast = fast, .animated = frames > 1 });
+	const enum Effort effort = some(3);
+	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .effort = effort, .animated = frames > 1 });
 	/* The encoder doesn't know the pixels after the filters. */
 	const int filtered = frames == 1 && !a->lossless && some(8) == 0;
 	if (!filtered)
 		a->filters = (Filters) { .damping = 3 };
 	for (int i = 0, right = 1; i < frames && right; i++) {
 		char name[120];
-		snprintf(name, sizeof(name), "%d x %d, quality %d, halved %d, alpha %d, fast %d, kind %d, wild %d, picture %d of %d", width, height, quality, halved, alpha, fast, kind, wild, i, frames);
+		snprintf(name, sizeof(name), "%d x %d, quality %d, halved %d, alpha %d, effort %d, kind %d, wild %d, picture %d of %d", width, height, quality, halved, alpha, effort, kind, wild, i, frames);
 		if (i) {
 			uint8_t *const last = rgba;
 			rgba = before;

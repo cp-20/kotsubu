@@ -1,6 +1,8 @@
 /* Numbers behind the choices of the encoder. They were found by comparing files with the same score (SSIMULACRA2 and
  * butteraugli) of public pictures. Any other values also give right files, and tests replace some of them to see that. */
 #pragma once
+#include <limits.h>
+#include "../options.h"
 
 /* A wave becomes zero up to the first part of its step. The same happens up to the second one if no other wave is close,
  * because then its level would take many bits. In 1 / 100 */
@@ -24,6 +26,7 @@
 #ifndef COST_OF_DIRECTION
 #define COST_OF_DIRECTION 20
 #define COST_OF_SLANTED 70
+#define COST_OF_SAME_MODE 24
 #define COST_OF_FACTORS 56
 #endif
 /* also without a loss. */
@@ -46,11 +49,6 @@
 #define MOST_LEFT 0.875f
 #define LEAST_CHANGED 8
 
-/* Lines are clear if this part of all changes of brightness goes in one direction. */
-#ifndef CLEAR_LINES
-#define CLEAR_LINES 0.8f
-#endif
-
 /* What isn't tried, because it hardly ever makes a file smaller: predictions of blocks that cost less than this, blocks of
  * 16 x 16 pixels in place of more small transforms or palettes than this, and palettes in most of the blocks after so many
  * without one */
@@ -60,11 +58,22 @@
 #define MOST_MISSES 24
 #endif
 
-/* Blocks with sides of 8 and 16 have to cost this much for a look at slanted lines. That takes time, and others gain little. */
-#ifndef LEAST_FOR_SLANTED
-#define LEAST_FOR_SLANTED 300
-#define LEAST_FOR_SLANTED16 600
-#endif
+/* How thoroughly to look for lines that go on into a block, which takes time and saves bytes */
+typedef struct {
+	int least8, least16;         /* Blocks with sides of 8 and 16 have to cost this much for a look at slanted lines, */
+	int least_colors;            /* and the colors of a block for one at the mode of its brightness. */
+	/* Lines are clear if this part of all changes of brightness goes in one direction. */
+	float clear;
+	/* The squares of the errors of the first try, as a part of those without a prediction. With more, nothing else is tried. */
+	float most_errors;
+	int steps;                   /* How far the angle can be from the one that the pixels tell, in steps of 3 degrees */
+} Search;
+
+static const Search searches[] = {
+	[EFFORT_BALANCED] = { 200, 300, 100, 0.8f, 0.5f, 2 },
+	[EFFORT_FAST] = { INT_MAX, INT_MAX, INT_MAX, 1, 0, 0 },
+	[EFFORT_SMALL] = { 100, 200, 24, 0.5f, 2, 3 },
+};
 
 /* A list of colors, each of them, and each pixel that has the most likely one or another one */
 #ifndef COST_OF_PALETTE

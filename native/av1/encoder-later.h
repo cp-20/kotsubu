@@ -270,20 +270,6 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 
 /* ---- Coding ---- */
 
-INLINE void
-copy_block(uint8_t *to, const uint8_t *from, int n)
-{
-	for (int y = 0; y < n; y++) {
-		if (n == 4)
-			memcpy(to + y * PITCH, from + y * PITCH, 4);
-		else if (n == 8)
-			memcpy(to + y * PITCH, from + y * PITCH, 8);
-		else
-			for (int x = 0; x < n; x += 16)
-				wasm_v128_store(to + y * PITCH + x, wasm_v128_load(from + y * PITCH + x));
-	}
-}
-
 /* Whether decoders have enough bits for the waves of a transform. Differences can be twice as large as pixels. */
 INLINE int
 is_possible(const Quantizer *q, const vec *waves, int log)

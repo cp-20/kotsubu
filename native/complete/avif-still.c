@@ -35,7 +35,7 @@ still_write(int quality, int ways)
 {
 	const int halved = still.input == AVIF_PIXELS ? COLORS_IN(ways) == COLORS_SIMPLE : still.input == AVIF_HALVED;
 	const AvifSettings settings = { .width = still.width, .height = still.height, .quality = quality, .input = still.input, .halved = halved, .frames = 1, .plays = 1,
-		.fast = EFFORT_IN(ways) == EFFORT_FAST };
+		.effort = EFFORT_IN(ways) };
 	AvifWriter *const w = avif_new(&settings);
 	/* The file of a larger picture without a loss could need too many bytes. */
 	const int fits = quality < 100 || still.width * still.height <= MOST_LOSSLESS;

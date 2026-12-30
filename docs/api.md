@@ -229,7 +229,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/write/webp` | 115 KB | |
 | `kotsubu/write/jpeg` | 29 KB | |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 73 KB | |
+| `kotsubu/write/avif` | 77 KB | |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
@@ -341,8 +341,9 @@ and a change of the format before that can still lose details. The color of a fu
 transparent pixel isn't kept.
 
 **AVIF.** With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
-the next. Pictures that get smaller also have the shorter filter. `"small"` changes nothing. At Q100, all pixels stay exact. The transparency of an
-animation always does.
+the next. Pictures that get smaller also have the shorter filter. With `"small"`, it looks for these lines in more
+blocks, and tries more angles. Files are then up to 1 % smaller, and the encoder takes about 15 % more time. At Q100,
+all pixels stay exact. The transparency of an animation always does.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,

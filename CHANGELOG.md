@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0
+
+**AVIF files of drawings and screenshots are smaller.** The encoder now finds slanted lines in more places, and their exact angles.
+For the same score of SSIMULACRA2, large drawings and logos take up to 9 % fewer bytes, screenshots 2 % and photos 1 %. Photos take
+2 % more time for that.
+
+- With `effort: "small"`, AVIF files are now smaller than usual: the encoder looks for these lines in more blocks.
+- GIF animations take about 10 % less time to become AVIF, with the same pixels.
+- `kotsubu/write/avif` has 77 KB after gzip instead of 73.
+
 ## 0.8.0
 
 **AVIF animations in which something scrolls or slides are up to 37 % smaller.** A frame can now take its parts from another place of

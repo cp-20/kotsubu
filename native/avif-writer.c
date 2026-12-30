@@ -126,7 +126,7 @@ settings_for(const AvifSettings *s, int track)
 	const int animated = s->frames > 1, alpha = track == ALPHA;
 	/* Transparency nearly always is all or nothing in animations, and without a loss that takes few bytes. */
 	return (Av1Settings) { .width = s->width, .height = s->height, .quality = animated && alpha ? 100 : s->quality, .halved = s->halved, .alpha = alpha,
-		.animated = animated, .fast = s->fast };
+		.animated = animated, .effort = s->effort };
 }
 
 /* The still picture, or the first one of an animation. `offsets` say where the

@@ -60,8 +60,8 @@ struct Av1 {
 	Output *out;
 	uint8_t *from, *at, *end;
 	int failed;                  /* no memory */
-	/* The last pixels of the superblocks above, and of the brightness of the one above on the left */
-	uint8_t *lines, corner;
+	/* The last pixels of the superblocks above, and for each plane that of the one above on the left */
+	uint8_t *lines, corner[PLANES];
 
 	Note above[AV1_SIDE / 8], left[SIDE / 8];
 	/* For each 4 pixels: the sum of the levels, and whether the first one is
@@ -213,7 +213,7 @@ put_head(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, Note above, Note 
 				to = put(to, AT_LUMA_FACTOR + 4 * (3 * (sign_v - 1) + sign_u), abs(v) - 1, 16);
 		}
 		else
-			to = put_angle(to, b->color_mode, 0);
+			to = put_angle(to, b->color_mode, b->color_steps);
 	}
 	to = put_palettes(a, to, b, x / 8, y / 8, above.palette + left.palette);
 	if (!a->lossless) {
@@ -351,7 +351,7 @@ code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	else
 		code_whole32(s, &b, at[LUMA], p->of32);
 	if (a->planes > 1)
-		code_colors(s, &b, at);
+		code_colors(s, &b, at, x, y);
 	return put_block(a, to, &b, OWN, x, y);
 }
 
@@ -726,8 +726,10 @@ code_tile(Av1 *a, const Av1Picture *p, int first, int end)
 			if (!stays)
 				load_superblock(a, p);
 			Plan *const plan = &a->scene.plan;
-			plan->above = a->lines + a->x;
-			plan->corner = a->corner;
+			for (int k = 0; k < a->planes; k++) {
+				plan->above[k] = a->lines + k * a->width + (a->x >> (k ? a->scene.halved : 0));
+				plan->corner[k] = a->corner[k];
+			}
 			plan->across = end - a->x;
 			plan->down = a->height - a->y;
 			plan->has_above = a->y > 0;
@@ -740,9 +742,9 @@ code_tile(Av1 *a, const Av1Picture *p, int first, int end)
 			if (a->later && (!stays || a->later->moves))
 				keep_superblock(a);
 			AFTER_SUPERBLOCK(a);
-			a->corner = a->lines[a->x + a->right - 1];
 			for (int k = 0; k < a->planes; k++) {
 				const int halved = k ? a->scene.halved : 0;
+				a->corner[k] = a->lines[k * a->width + ((a->x + a->right) >> halved) - 1];
 				memcpy(a->lines + k * a->width + (a->x >> halved), a->scene.pixels[k] + CORNER + ((SIDE >> halved) - 1) * PITCH, a->right >> halved);
 			}
 		}
@@ -798,7 +800,7 @@ av1_new(const Av1Settings *settings)
 	a->settings = *settings;
 	a->lossless = is_lossless(settings);
 	a->planes = settings->alpha ? 1 : 3;
-	a->scene.plan.slanted = !settings->fast;
+	a->scene.plan.search = &searches[settings->effort];
 	a->scene.halved = is_halved(settings);
 	a->quantizer = a->lossless ? 0 : quantizer_for(settings->quality, a->scene.halved, settings->animated);
 	a->filters = settings->animated ? (Filters) { .damping = 3 } : filters_for(a->quantizer);

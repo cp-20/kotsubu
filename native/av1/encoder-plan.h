@@ -22,11 +22,12 @@ typedef struct {
 	/* Slanted predictions of the blocks, or 0. The largest ones have none. */
 	uint8_t angle8[16], angle16[4];
 	Palette palettes[16];
-	/* Around the superblock: the pixels above it, the one before these, how much of the tile starts at the same place, and
-	 * if there is something of the tile above and on the left */
-	const uint8_t *above;
-	int corner, across, down, has_above, has_left;
-	int slanted;                 /* Predictions can be. */
+	/* Around the superblock, for each plane: the pixels above it, and the one before these. How much of the tile starts at the
+	 * same place, and if there is something of the tile above and on the left */
+	const uint8_t *above[PLANES];
+	uint8_t corner[PLANES];
+	int across, down, has_above, has_left;
+	const Search *search;
 	unsigned misses;             /* blocks for which a palette was searched since the last one that had one */
 } Plan;
 
@@ -70,10 +71,22 @@ around_of(const Plan *p, const uint8_t *at, int x, int y, int side)
 	const int more_above = y ? x + side < SIDE && is_before(x + side, y - side, x, y) : 1;
 	const int more_left = y + side < SIDE && (!x || is_before(x - side, y + side, x, y));
 	return (Around) {
-		.above = y ? at - PITCH : p->above + x,
-		.corner = x || y ? at[-PITCH - 1] : p->corner,
+		.above = y ? at - PITCH : p->above[LUMA] + x,
+		.corner = x || y ? at[-PITCH - 1] : p->corner[LUMA],
 		.known_above = at_most(side << more_above, p->across - x),
 		.known_left = at_most(side << more_left, p->down - y),
+	};
+}
+
+/* The same for one of the colors, from what is known around the brightness of the block */
+INLINE Around
+around_color(const Plan *p, const Around *luma, const uint8_t *at, int plane, int x, int y, int halved)
+{
+	return (Around) {
+		.above = y ? at - PITCH : p->above[plane] + (x >> halved),
+		.corner = x || y ? at[-PITCH - 1] : p->corner[plane],
+		.known_above = luma->known_above >> halved,
+		.known_left = luma->known_left >> halved,
 	};
 }
 
@@ -89,14 +102,24 @@ sum_of_slopes(const Slope s[4])
 	return sum;
 }
 
-/* What a block with one transform costs if lines go on into it */
+/* The squares of all pixels of a block, as differences from their mean */
 INLINE int
-cost_of_slanted(const uint8_t *at, const vec *source, int log, int angle, const Around *around, const vec *factors)
+contrast_in(const vec *waves, int count)
 {
-	const int side = 1 << log, count = log == 3 ? 8 : 32;
-	uint8_t guess[32 * PITCH];
+	const vec first = wasm_v128_and(waves[0], WITHOUT_FIRST);
+	vec sum = wasm_i32x4_dot_i16x8(first, first);
+	for (int i = 1; i < count; i++)
+		sum = wasm_i32x4_add(sum, wasm_i32x4_dot_i16x8(waves[i], waves[i]));
+	/* Those of the waves are 64 times as much. */
+	return total(sum) / 64;
+}
+
+/* What a block with one transform costs with this prediction */
+INLINE int
+cost_of_guess(const uint8_t *guess, const vec *source, int log, const vec *factors)
+{
+	const int count = log == 3 ? 8 : 32;
 	vec waves[32];
-	fill_slanted(guess, at, side, angle, around);
 	forward(guess, waves, log);
 	for (int i = 0; i < count; i++)
 		waves[i] = wasm_i16x8_sub(source[i], waves[i]);
@@ -146,17 +169,21 @@ plan8(Plan *p, const uint8_t *at, int number, int x, int y, const Quantizer q[SI
 		mode_of_split(&e, at, small, q[0].cost + 2, &change);
 		whole += m.change;
 		parts += change;
-		if (p->slanted && at_most(parts, whole) > LEAST_FOR_SLANTED)
+		if (at_most(parts, whole) > p->search->least8)
 			p->slopes[number] = slope_of(at);
-		angle = has_above && has_left ? angle_of(p->slopes[number], CLEAR_LINES) : 0;
+		angle = has_above && has_left ? angle_of(p->slopes[number], p->search->clear) : 0;
 		if (angle) {
 			const Around around = around_of(p, at, x, y, 8);
-			const int as_whole = cost_of_slanted(at, large, 3, angle, &around, q[1].cost) + COST_OF_8;
-			const int as_parts = cost_of_slanted_split(at, small, angle, &around, q[0].cost) + 4 * COST_OF_4;
-			slanted_whole = as_whole < whole;
-			slanted_parts = as_parts < parts;
-			whole = at_most(whole, as_whole);
-			parts = at_most(parts, as_parts);
+			uint8_t guess[8 * PITCH];
+			angle = best_angle(guess, at, 8, angle, &around, p->search->steps, (int) (p->search->most_errors * (float) contrast_in(large, 8)));
+			if (angle) {
+				const int as_whole = cost_of_guess(guess, large, 3, q[1].cost) + COST_OF_8;
+				const int as_parts = cost_of_slanted_split(at, small, angle, &around, q[0].cost) + 4 * COST_OF_4;
+				slanted_whole = as_whole < whole;
+				slanted_parts = as_parts < parts;
+				whole = at_most(whole, as_whole);
+				parts = at_most(parts, as_parts);
+			}
 		}
 	}
 	int least = parts < whole ? parts : whole;
@@ -174,6 +201,7 @@ plan8(Plan *p, const uint8_t *at, int number, int x, int y, const Quantizer q[SI
 		}
 		if (palette->count > 1 && palette->cost < least) {
 			p->parts[number] = WITH_PALETTE;
+			p->angle8[number] = 0;
 			p->misses = 0;
 			least = palette->cost;
 		}
@@ -206,11 +234,13 @@ plan16(Plan *p, const uint8_t *at, int quarter, int x, int y, int parts, const Q
 	int cost = plan_large(at, source, 4, has_above, has_left, q);
 	p->angle16[quarter] = 0;
 	/* Slanted predictions rarely help blocks that cost much more than their parts. */
-	if (cost > LEAST_FOR_SLANTED16 && has_above && has_left && cost < 2 * parts) {
-		const int angle = angle_of(sum_of_slopes(p->slopes + 4 * quarter), CLEAR_LINES);
+	if (cost > p->search->least16 && has_above && has_left && cost < 2 * parts) {
+		int angle = angle_of(sum_of_slopes(p->slopes + 4 * quarter), p->search->clear);
 		if (angle) {
 			const Around around = around_of(p, at, x, y, 16);
-			const int slanted = cost_of_slanted(at, source, 4, angle, &around, q->cost);
+			uint8_t guess[16 * PITCH];
+			angle = best_angle(guess, at, 16, angle, &around, p->search->steps, (int) (p->search->most_errors * (float) contrast_in(source, 32)));
+			const int slanted = angle ? cost_of_guess(guess, source, 4, q->cost) : cost;
 			if (slanted < cost) {
 				cost = slanted;
 				p->angle16[quarter] = angle;

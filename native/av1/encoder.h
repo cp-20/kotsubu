@@ -3,6 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "../options.h"
 #include "../output.h"
 
 typedef struct Av1 Av1;
@@ -14,7 +15,7 @@ typedef struct {
 	int quality;                 /* 1 to 100, which is without loss */
 	int halved;                  /* one color for 2 x 2 pixels, unless it is without loss */
 	int alpha;                   /* the transparency of the pixels instead of their colors */
-	int fast;                    /* without slanted predictions, which take time and save bytes */
+	enum Effort effort;
 	int animated;                /* More than one picture follows. */
 } Av1Settings;
 

@@ -39,7 +39,7 @@ moving_start(int width, int height, int quality, int ways, int frames, unsigned 
 	if (width < 1 || height < 1 || width > 8192 || height > 8192 || width * height > MOST_MOVING || frames < 2 || frames > MOST_FRAMES)
 		return 0;
 	const AvifSettings settings = { .width = width, .height = height, .quality = quality, .input = AVIF_PIXELS, .halved = COLORS_IN(ways) == COLORS_SIMPLE,
-		.frames = frames, .plays = plays, .fast = EFFORT_IN(ways) == EFFORT_FAST };
+		.frames = frames, .plays = plays, .effort = EFFORT_IN(ways) };
 	moving.writer = avif_new(&settings);
 	for (int i = 0; i < 2; i++)
 		moving.pixels[i] = malloc(avif_input_size(width, height, AVIF_PIXELS));

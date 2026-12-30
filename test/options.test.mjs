@@ -268,10 +268,13 @@ test("effort: \"fast\" makes AVIF files without slanted predictions", async () =
     const file = await sharp(stripes, { raw: { width: side, height: side, channels: 1 } }).png().toBuffer();
     for (const quality of [40, 60, 80]) {
         const [fast, usual, small] = await Promise.all(["fast", "balanced", "small"].map(async effort => (await full.convert(file, { format: "avif", quality, effort })).data));
-        assert.deepEqual(small, usual);
         assert(usual.length < 0.8 * fast.length, `quality ${quality}: ${usual.length} bytes, and ${fast.length} with less effort`);
-        const [known, seen] = await Promise.all([file, fast].map(pixels)), far = seen.reduce((sum, v, i) => sum + Math.abs(v - known[i]), 0) / seen.length;
-        assert(far < 8, `quality ${quality}: ${far} levels`);
+        assert(small.length < 1.01 * usual.length, `quality ${quality}: ${small.length} bytes with more effort, and not ${usual.length}`);
+        const [known, ...seen] = await Promise.all([file, fast, usual, small].map(pixels));
+        for (const got of seen) {
+            const far = got.reduce((sum, v, i) => sum + Math.abs(v - known[i]), 0) / got.length;
+            assert(far < 8, `quality ${quality}: ${far} levels`);
+        }
     }
 });
 
