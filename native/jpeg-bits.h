@@ -24,6 +24,7 @@
 #define jpeg_says_end(data, size, next) ((void) (data), (void) (size), (void) (next))
 #define jpeg_says_segment(data, size) ((void) (data), (void) (size))
 #define jpeg_says_gone(filled) ((void) (filled))
+#define jpeg_says_lost() ((void) 0)
 #define jpeg_says_listed(i, number, marks, n, filled) ((void) 0)
 #endif
 /* A promise for proofs with "values" only. Its own function needs this option, too. */
@@ -663,7 +664,7 @@ PROMISE(
 	gives(BITS(b) && !b->over && b->at < b->floor)
 	gives(!b->bits && !b->count && b->at == b->end - 8)
 	SCAN_MEANS(
-		needs(object(b->bytes, INPUT_ROOM) && said_scan.first == said_scan.passed)
+		needs(object(b->bytes, INPUT_ROOM) && SCAN_KNOWN(said_scan.first == said_scan.passed))
 		gives(SCAN_HOLDS(b->bytes, b->end, b->at + 16, said_scan.first, 0))
 	)
 )
@@ -730,6 +731,8 @@ PROMISE(
 	SCAN_MEANS(
 		needs(SCAN_HOLDS(bytes, from, from + n, said_scan.first, 0))
 		gives(SCAN_HOLDS(bytes, to, to + n, said_scan.first, 0))
+		gives(n < 16 || LONG_AT(bytes + to + n - 16) == before(LONG_AT(bytes + from + (n < 16 ? 16 : n) - 16)))
+		gives(n < 8 || LONG_AT(bytes + to + n - 8) == before(LONG_AT(bytes + from + (n < 8 ? 8 : n) - 8)))
 	)
 )
 {
@@ -743,7 +746,7 @@ copy_input(uint8_t *bytes, int *out, const uint8_t *data, size_t *at, size_t siz
 PROMISE(
 	needs(object(bytes, INPUT_ROOM) && object(out, sizeof(*out)) && *out >= MCU_BYTES + 16 && *out <= INPUT_ROOM)
 	needs(object(data, size) && object(at, sizeof(*at)) && *at < size)
-	writes(whole(bytes), *out, *at)
+	writes(bytes(bytes, *out), *out, *at)
 	gives(*at > before(*at) && *at <= size && *at - before(*at) <= 16 && *out == before(*out) - (int) (*at - before(*at)) && returned >= 0 && returned <= 1)
 	SCAN_MEANS(
 		needs(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at == *at && said_scan.status == SCAN_READING))
@@ -752,7 +755,7 @@ PROMISE(
 		gives(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.at + returned == *at && said_scan.status == SCAN_READING))
 		gives(SCAN_HOLDS(bytes, *out + returned, INPUT_TOP + 16, said_scan.first, 0))
 		gives(!returned || (bytes[*out] == 0xff && data[*at - 1] == 0xff))
-		gives(said_scan.status == before(said_scan.status))
+		gives(said_scan.status == before(said_scan.status) && said_scan.passed >= before(said_scan.passed))
 		gives(SCAN_KNOWN(*at - before(*at) == said_scan.passed - before(said_scan.passed) + returned))
 	)
 )
@@ -781,14 +784,19 @@ PROMISE(
 	needs(object(pos, sizeof(*pos)) && object(data, size) && *pos <= size)
 	writes(*pos, b->at, b->floor, b->end, b->over, whole(b->bytes))
 	gives(BITS(b) && b->at == INPUT_TOP && *pos >= before(*pos) && *pos <= size && (!b->over || *pos < size))
+	/* No byte of the input is lost. */
+	gives(b->at - b->end >= before(b->at) - before(b->end))
 	SCAN_MEANS(
 		needs(SCAN_NUMBERS(size) && SCAN_KNOWN(said_scan.status == SCAN_READING && said_scan.at == *pos))
 		needs(SCAN_HOLDS(b->bytes, b->end, b->at + 16, said_scan.first, 0))
 		writes(SCAN_READS)
-		gives(SCAN_NUMBERS(size) && (before(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG))
+		gives(SCAN_NUMBERS(size) && (before(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG) && said_scan.passed >= before(said_scan.passed))
 		gives(SCAN_HOLDS(b->bytes, b->end, b->at + 16, said_scan.first, 0))
 		gives(SCAN_KNOWN(said_scan.at == *pos && said_scan.status == (b->over ? SCAN_MARKER : SCAN_READING)))
 		gives(b->over || b->end < MCU_BYTES + 16 || SCAN_ONLY_FF(data, *pos, size))
+		/* What was loaded is still there. */
+		gives(LONG_AT(b->bytes + INPUT_TOP + 8) == before(LONG_AT(b->bytes + b->at + 8)) || before(b->at) + 8 < before(b->end))
+		gives(LONG_AT(b->bytes + INPUT_TOP) == before(LONG_AT(b->bytes + b->at)) || before(b->at) < before(b->end))
 		gives(SCAN_KNOWN((uint32_t) (b->at - b->end) == (uint32_t) (before(b->at) - before(b->end)) + (said_scan.passed - before(said_scan.passed))))
 	)
 )
@@ -797,14 +805,15 @@ PROMISE(
 	 * possibly not used. */
 	uint8_t *const bytes = b->bytes;
 	int out = b->end + INPUT_TOP - b->at, over = 0;
+	known(int, kept, out);
 	keep_input(bytes, out, b->end, b->at + 16 - b->end);
 	size_t at = *pos;
 	while (!over && out >= MCU_BYTES + 16 && at < size)
 	LOOP(
-		writes(at, out, over, whole(bytes) SCAN_ALSO(SCAN_READS))
-		keeps(at >= entered(at) && at <= size && out >= MCU_BYTES && out <= entered(out) && (!over || at < size))
+		writes(at, out, over, bytes(bytes, kept) SCAN_ALSO(SCAN_READS))
+		keeps(at >= entered(at) && at <= size && out >= MCU_BYTES && out <= kept && (!over || at < size))
 		SCAN_MEANS(
-			keeps(SCAN_NUMBERS(size) && (entered(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG))
+			keeps(SCAN_NUMBERS(size) && (entered(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG) && said_scan.passed >= entered(said_scan.passed))
 			keeps(SCAN_HOLDS(bytes, out, INPUT_TOP + 16, said_scan.first, 0))
 			keeps(SCAN_KNOWN(said_scan.at == at && said_scan.status == (over ? SCAN_MARKER : SCAN_READING)))
 			keeps(SCAN_KNOWN((uint32_t) out + (said_scan.passed - entered(said_scan.passed)) == (uint32_t) entered(out)))

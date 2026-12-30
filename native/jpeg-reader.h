@@ -250,14 +250,14 @@ typedef struct JpegReader {
 #define RESULT_EMPTY(img) ((img)->frame == NULL && (img)->planes == NULL && (img)->filter == NULL)
 
 /* What changes before the first scan, while the header of the file is read, */
-#define READER_BEGINS(r, img) FIELDS(r, w, base), whole((r)->codes), whole((r)->scan), FIELDS(r, coefficients, lane_size), PICTURE_BEGINS(img)
+#define READER_BEGINS(r, img) FIELDS(r, w, base), whole((r)->codes), whole((r)->scan), FIELDS(r, coefficients, lane_size), PICTURE_BEGINS(img) ALSO(begun_says) ALSO(coded_say) ALSO(whole(known_say))
 #define ROWS_START(r) FIELDS(r, coefficients, sample_room)
 #define PIXELS_START(r) FIELDS(r, wide, pixel_stride)
 #define PLANES_START(r) bytes((r)->plane, sizeof((r)->plane))
 #define KEPT_START(r) FIELDS(r, kept, kept_input)
 /* and afterwards: the numbers of the reader, */
-#define PART_CHANGES(r) FIELDS(r, pos, base), whole((r)->codes), ALL_SEEN(r), whole((r)->scan), whole((r)->input)
-#define SEGMENT_CHANGES(r) FIELDS(r, quant_known, data), whole((r)->codes)
+#define PART_CHANGES(r) FIELDS(r, pos, base), whole((r)->codes), ALL_SEEN(r), whole((r)->scan), whole((r)->input) ALSO(begun_says) ALSO(coded_say) ALSO(whole(known_say))
+#define SEGMENT_CHANGES(r) FIELDS(r, quant_known, data), whole((r)->codes) ALSO(whole(known_say)) ALSO(coded_say)
 #define ALL_SEEN(r) SEEN(r, 0), SEEN(r, 1), SEEN(r, 2), SEEN(r, 3)
 #define SEEN(r, i) FIELDS(&(r)->component[i], quant, shift)
 /* These are the other numbers of a component that the frame doesn't say. */
@@ -294,13 +294,17 @@ typedef struct JpegReader {
 	((r)->components < 3 ? NO_PIXELS(r) : READER_COLORS(r) && object((r)->pixels, 4 * (r)->out_w)))
 #define SAMPLES_BYTES(r) ((size_t) ((r)->components == 1 ? (r)->w : (r)->components == 2 ? 2 * (r)->w : (r)->components == 3 ? 3 * (r)->w : 4 * (r)->w))
 
+#ifndef HEADER_STATE
+#define HEADER_STATE(r) 1
+#define NEW_SCAN(r) 1
+#endif
 /* What the functions below need, change and give */
-#define NEW_READER(r) r == NULL || (object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && !r->scans && READER_INPUT(r) && READER_EMPTY(r))
+#define NEW_READER(r) r == NULL || (object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && !r->scans && READER_INPUT(r) && READER_EMPTY(r) && HEADER_STATE(r) && NEW_SCAN(r))
 #define ANY_READER(r) (object(r, sizeof(JpegReader)) && OWNED(r->scan) && OWNED(r->codes) && OWNED(r->input) && READER_OWNED(r))
 #define READER_BLOCKS(r) r != NULL: r, r->scan, r->codes, r->input, r->coefficients, r->samples, r->kept, r->kept_codes, r->kept_input, \
 	r->lane_memory[0], r->lane_memory[1], r->lane_memory[2], r->wide, r->sums, r->pixels; \
 	r != NULL && PLANE_MEMORY(r->plane[0]); r != NULL && PLANE_MEMORY(r->plane[1]); r != NULL && PLANE_MEMORY(r->plane[2])
-#define READER_NEEDS(r) object(r, sizeof(JpegReader)) && NOTHING_READ(r) && READER_INPUT(r) && READER_EMPTY(r)
+#define READER_NEEDS(r) object(r, sizeof(JpegReader)) && NOTHING_READ(r) && READER_INPUT(r) && READER_EMPTY(r) && HEADER_STATE(r) && NEW_SCAN(r)
 #define READER_CHANGES(r, img) READER_BEGINS(r, img), FIELDS(r, row, first_row), whole(r->input)
 #define READER_GIVES(r, img) gives(COMPONENTS(r) && (HAS_RESULT(img) ? READER_STARTED(r, img) : returned && READER_EMPTY(r) && RESULT_EMPTY(img)))
 
@@ -334,6 +338,7 @@ struct JpegReader {
 
 /* ---- Functions ---- */
 
+/* Proof: any-tables */
 JpegReader *jpeg_reader_new(void)
 PROMISE(
 	writes(JPEG_TABLES) writes(heap)
@@ -348,7 +353,7 @@ PROMISE(
 
 /* Read a file with a new reader. Returns 0, 413 if it is too large, 415 for files of a kind that
  * nobody reads here, and 422 if something is wrong.
- * Proof: cases FOR_PLANES */
+ * Proof: closed-tables; cases FOR_PLANES */
 int jpeg_reader_read(JpegReader *r, Image *img)
 PROMISE(
 	needs(READER_NEEDS(r))
@@ -371,18 +376,18 @@ PROMISE(
  * are a file without a picture. */
 int jpeg_samples_tables(JpegReader *r, const uint8_t *file, size_t size)
 PROMISE(
-	needs(object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && object(r->codes, MOST_CODES * sizeof(Codes)))
+	needs(object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && object(r->codes, MOST_CODES * sizeof(Codes)) && HEADER_STATE(r))
 	needs(object(file, size))
 	writes(JPEG_TABLES)
 	writes(r->plain, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component))
-	gives(returned || (r->components == 0 && r->pos == 0 && NOT_BEGUN(r)))
+	gives(returned || (r->components == 0 && r->pos == 0 && NOT_BEGUN(r) && HEADER_STATE(r)))
 );
 /* Get ready for JPEG data that is all there. ycc: whether three components are YCbCr, which become red, green
  * and blue. Then r->w, r->h and r->components tell what it has. The status is like that of
  * jpeg_reader_read(). */
 int jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, int ycc)
 PROMISE(
-	needs(object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && NOT_BEGUN(r) && READER_INPUT(r) && READER_EMPTY(r))
+	needs(object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && READER_INPUT(r) && READER_EMPTY(r) && NOT_BEGUN(r) && HEADER_STATE(r))
 	needs(object(file, size))
 	writes(JPEG_TABLES)
 	writes(whole(r), whole(r->scan), whole(r->codes), whole(r->input), heap)

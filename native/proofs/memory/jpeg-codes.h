@@ -53,6 +53,7 @@ static struct {
 	int length, symbol;         /* of the next code. It can be any one in the proofs about a single code. */
 	int first, level;           /* the first level, and number any_level */
 	int change;                 /* how much the first level differs from that of the square before */
+	_Bool placed;               /* The place of level any_level was empty when the square began. */
 	/* The codes that begin in the next bits, as any_code, any_symbol and any_sum */
 	struct {
 		int code[SKIP_BITS + 1], symbol[SKIP_BITS + 1];

@@ -9,7 +9,7 @@ export default [
     ["two coefficients change their places", scans, "rough_sum", "rough_entry(second << 16 | value,", "rough_entry(value << 16 | second,"],
     ["a table with single coefficients has two of them", scans, "singles_level", "rough_step(ac[i << (AC_BITS - bits)], bits, i, 0)", "rough_step(ac[i << (AC_BITS - bits)], bits, i, 1)"],
     ["a pair of first coefficients is behind the end of its table", scans, "pair_table", "t + (at & -step);", "t + at;"],
-    ["a scan has more tables of pairs than there are", reader, "fill_tables", "pair_table(scan_pairs[THE_SLOT], t->ac", "pair_table(scan_pairs[THE_SLOT + 1], t->ac"],
+    ["a scan has more tables of pairs than there are", reader, "fill_dc", "pair_table(scan_pairs[slot], t->ac", "pair_table(scan_pairs[slot + 1], t->ac"],
     ["two first coefficients are read where only one is left", reader, "first_mcu", "for (; i < lumas - 1; i += 2)", "for (; i < lumas; i += 2)"],
     // Blocks with six samples in each direction
     ["a small block has six samples in each direction", reader, "choose_size", "c->size = planes && samples == 8 &&", "c->size = planes && samples >= 4 &&"],

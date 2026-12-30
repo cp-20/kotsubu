@@ -51,15 +51,15 @@ export default [
     ["a component has fewer bits than its scan says", "jpeg-reader.c", "add_bits_known", "\t\tc->precision[j] = s->low;\n", "\t\tc->precision[j] = s->low + 1;\n", keeps],
     ["a later scan of a level is refused", "jpeg-reader.c", "add_bits_known", "\t\tif (s->high != larger(0, c->precision[j])) {\n", "\t\tif (s->high) {\n", "the file breaks a rule"],
     ["a scan chooses a different component from the one named", "jpeg-reader.c", "add_component", "r->component[k].id != id || r->component[k].seen == s->number", "r->component[k].id == id || r->component[k].seen == s->number", gives],
-    ["the first block belongs to a different component", "jpeg-reader.c", "add_component", "(Part) { .component = k, .scale = c->scale", "(Part) { .component = (k + 1) & 3, .scale = c->scale", value],
-    ["a scan sends every band to its first component", "jpeg-reader.c", "start_scan", "add_component(r, s, p[1 + 2 * i],", "add_component(r, s, p[1],", "the scan gives its band to the named component"],
+    ["the first block belongs to a different component", "jpeg-reader.c", "add_blocks", "(Part) { .component = k, .scale = c->scale", "(Part) { .component = (k + 1) & 3, .scale = c->scale", value],
+    ["a scan sends every band to its first component", "jpeg-reader.c", "add_components", "add_component(r, s, p[1 + 2 * i],", "add_component(r, s, p[1],", "the scan gives its band to the named component"],
 
     // The boundaries of a scan header
     ["a new reader starts with a scan already counted", "jpeg-reader.c", "jpeg_reader_new", "r->memory = MOST_COEFFICIENTS;", "r->memory = MOST_COEFFICIENTS;\n\tr->scans = 1;", gives],
     ["the scan number skips a saved marker", "jpeg-reader.c", "start_scan", "s->number = ++r->scans;", "s->number = r->scans += 2;", gives],
     ["a first scan leaving thirteen bits counts for nothing", "jpeg-reader.c", "start_scan", "if (r->scans >= 14 * 64 * (unsigned) r->components)", "if (r->scans >= 13 * 64 * (unsigned) r->components)", "all scans that can add bits have been counted"],
-    ["a scan starts one byte before its coded data", "jpeg-reader.c", "next_scan", "r->scan->pos = r->pos;", "r->scan->pos = r->pos - 1;", gives],
-    ["the first scan records another scan's position", "jpeg-reader.c", "first_scan", "r->first_data = r->pos;", "r->first_data = 0;", gives],
+    ["a scan starts one byte before its coded data", "jpeg-reader.c", "pass_header", "r->scan->pos = r->pos;", "r->scan->pos = r->pos - 1;", gives],
+    ["the first scan records another scan's position", "jpeg-reader.c", "pass_header", "r->first_data = r->pos;", "r->first_data = 0;", gives],
     ["the next marker is counted twice before reading the picture", "jpeg-reader.c", "read_headers", "empty_again(r, img);\n\treturn status;", "empty_again(r, img);\n\tr->scans++;\n\treturn status;", gives],
     ["the lookahead ignores a single component scan", "jpeg-reader.c", "look_ahead", "if (marker != 0xda || length < 6)", "if (marker != 0xda || length < 7)", "each whole scan header counts"],
     ["the lookahead counts a table as the next scan", "jpeg-reader.c", "look_ahead", "if (marker != 0xda || length < 6)", "if ((marker != 0xda && marker != 0xdb) || length < 6)", "only a scan header advances the count"],
@@ -88,7 +88,7 @@ export default [
     ["the header drops the tables just before the first scan", "jpeg-reader.c", "read_headers", "if ((status = first_scan(r, img)))", "r->quant_known = 0;\n\tif ((status = first_scan(r, img)))", calls("first_scan")],
     ["the next segment alters a step already used by the picture", "jpeg-reader.c", "read_next", "status = read_scan_data(r, img);\n\treturn status;", "status = read_scan_data(r, img);\n\tr->component[0].quant[0] = 1;\n\treturn status;", gives],
     ["the last segment clears the precision of the first component", "jpeg-reader.c", "read_parts", "status = read_next(r, img);\n\treturn status;", "status = read_next(r, img);\n\tr->component[0].precision[0] = -1;\n\treturn status;", gives],
-    ["finishing the scans forgets a component's first scale", "jpeg-reader.c", "read_scans", "const int status = read_parts(r, img);", "const int status = read_parts(r, img);\n\tr->component[0].quant[0] = 0;", gives],
+    ["finishing the scans forgets a component's first scale", "jpeg-reader.c", "read_scans", "status = read_parts(r, img);", "status = read_parts(r, img);\n\tr->component[0].quant[0] = 0;", gives],
     ["the JPEG result resets its first step", "jpeg-reader.c", "jpeg_reader_read", "status = read_scans(r, img);", "status = read_scans(r, img);\n\tr->component[0].quant[0] = 0;", gives],
 
     // JPEG data inside a TIFF file

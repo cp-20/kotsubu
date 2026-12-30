@@ -6,7 +6,7 @@
 enum { SAMPLES_MEMORY = 1 << 20, MOST_SAMPLES_SCANS = 32 };
 
 /* In promises: what the next row of MCUs changes */
-#define SAMPLES_CHANGE(r) FIELDS(r, base, filled), TABLE_CHANGES, numbers.shared, whole((r)->coefficients), whole((r)->samples); \
+#define SAMPLES_CHANGE(r) FIELDS(r, base, filled), TABLE_CHANGES, whole((r)->coefficients), whole((r)->samples); \
 	IF_ANY((r)->kept); IF_ANY((r)->kept_input)
 
 /* Proof: no-tables */
@@ -20,7 +20,8 @@ jpeg_samples_tables(JpegReader *r, const uint8_t *file, size_t size)
 	while (!status)
 	LOOP(
 		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), said_dqt)
-		keeps(COMPONENTS(r) && r->pos <= size && QUANT_SAID(r) && QUANT_WRONG(entered) && NOT_BEGUN(r))
+		keeps(COMPONENTS(r) && r->pos <= size && (status > 0 || HEADER_STATE(r)))
+		keeps(QUANT_SAID(r) && QUANT_WRONG(entered) && NOT_BEGUN(r))
 		lessens(!status, size - r->pos)
 	)
 		status = read_segment(r, &tables only_proof(, &(size_t) { 0 }));
@@ -78,14 +79,14 @@ PROMISE(
 	return sizes_fit(r) && (r->components == 2 || columns_fit(r)) ? 0 : 422;
 }
 
-/* Get ready for the first scan, which has its header here. */
+/* Get ready for the first scan, which has its header here. Proof: closed-tables */
 static int
 first_samples(JpegReader *r, const Image *img)
 PROMISE(
-	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r))
-	needs(object(img, sizeof(*img)) && object(img->src, img->len) && QUANT_SAID(r))
-	writes(FIELDS(r, component, filled), FIELDS(r, coefficients, kept_input), whole(r->codes), whole(r->scan), r->deep, r->memory, numbers.last, said_dqt, heap)
-	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r) && r->pos <= img->len)
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r)) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len))
+	writes(FIELDS(r, component, filled), FIELDS(r, coefficients, kept_input), whole(r->codes), whole(r->scan), r->deep, r->memory, numbers.last, said_dqt, heap ALSO(begun_says) ALSO(coded_say) ALSO(whole(known_say)))
+	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r) && r->pos <= img->len && HEADER_STATE(r))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || PAST_SOS(r, img))
 )
@@ -114,21 +115,22 @@ PROMISE(
 }
 
 /* Read the scans. If their coefficients don't fit in memory, only find out where they are.
- * Proof: no-tables */
+ * Proof: closed-tables; no-tables */
 static int
 read_samples(JpegReader *r, const Image *img)
 PROMISE(
-	needs(object(r, sizeof(*r)) && READER_INPUT(r) && SAMPLES_READY(r))
-	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len && QUANT_SAID(r))
-	writes(TABLE_CHANGES, numbers.shared, numbers.last, said_dqt, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
+	needs(object(r, sizeof(*r)) && READER_INPUT(r) && SAMPLES_READY(r)) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len)
+	writes(TABLE_CHANGES, numbers.last, said_dqt, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	int status = read_one_of_scans(r, img);
 	while (!status)
 	LOOP(
-		writes(status, TABLE_CHANGES, numbers.shared, numbers.last, said_dqt, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
-		keeps((status || r->pos <= img->len) && COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(entered))
+		writes(status, TABLE_CHANGES, numbers.last, said_dqt, PART_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes); IF_ANY(r->kept_input))
+		keeps((status || r->pos <= img->len) && COMPONENTS(r) && (status > 0 || HEADER_STATE(r)))
+		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
 		if ((status = read_segment(r, img only_proof(, &(size_t) { 0 }))) == SCAN_STARTS && !(status = next_scan(r, img)))
@@ -147,7 +149,8 @@ jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, int ycc)
 	while (!status)
 	LOOP(
 		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), said_dqt)
-		keeps(COMPONENTS(r) && r->pos <= size && QUANT_SAID(r) && QUANT_WRONG(entered))
+		keeps(COMPONENTS(r) && r->pos <= size && (status > 0 || HEADER_STATE(r)))
+		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(!status, size - r->pos)
 	)
 		status = read_segment(r, &img only_proof(, &(size_t) { 0 }));

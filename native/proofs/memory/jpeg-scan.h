@@ -33,7 +33,7 @@ static struct {
 /* This is true unless the file breaks a rule. */
 #define SCAN_KNOWN(...) (said_scan.status == SCAN_WRONG || (__VA_ARGS__))
 /* What is always true in a file with so many bytes */
-#define SCAN_NUMBERS(size) (said_scan.status >= SCAN_READING && said_scan.status <= SCAN_WRONG && said_scan.first <= said_scan.passed && \
+#define SCAN_NUMBERS(size) (said_scan.status >= SCAN_READING && said_scan.status <= SCAN_WRONG && (said_scan.status != SCAN_MARKER || said_scan.at < (size)) && said_scan.first <= said_scan.passed && \
 	said_scan.passed <= said_scan.at && said_scan.at <= (size) && said_scan.marks <= said_scan.at && \
 	(said_scan.marks <= (uint32_t) any_mark || said_scan.marked <= said_scan.passed) && said_scan.value >= 0 && said_scan.value <= 255)
 
@@ -182,6 +182,13 @@ jpeg_says_segment(const uint8_t *data, size_t size)
 		said_scan.first = said_scan.passed;
 		said_scan.status = SCAN_READING;
 	}
+}
+
+/* The reader goes on where the definition has no scan any more. */
+static void
+jpeg_says_lost(void)
+{
+	said_scan.status = SCAN_WRONG;
 }
 
 /* Before marker i of the list is used, and maybe kept behind `marks` others. What is promised about any of them is true for this one, too. */

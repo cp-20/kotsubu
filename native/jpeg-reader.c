@@ -14,7 +14,8 @@ static Few *lane_few;
 static uint8_t bit_list[256][8];
 
 /* In promises: what changes with the tables and what they are used for. All of these, for the header */
-#define TABLE_CHANGES whole(shared), whole(short_skips), whole(scan_steps), SAID_VARIABLES
+#define TABLES_WRITTEN numbers.shared, whole(shared), whole(short_skips), whole(scan_steps), SAID_VARIABLES, TABLES_SAID
+#define TABLE_CHANGES TABLES_WRITTEN, said_checked, said_walk
 #define SCAN_TABLES LANE_STATICS, pointer(lane_few), TABLE_CHANGES, numbers, whole(bit_list)
 #define JPEG_TABLES SCAN_TABLES, said_dqt
 #define JPEG_STEPS(r) gives(returned || QUANT_SAID(r))
@@ -22,7 +23,31 @@ static uint8_t bit_list[256][8];
 #include "proofs/memory/jpeg-squares.h"
 #include "proofs/memory/jpeg-tables.h"
 #define SAID_VARIABLES said
+/* The same for the rows of a scan */
+#define SAID_IN_ROWS said, said_walk
+/* What the program in scan-tables.h knows about shared[]: the first part with each slot, or -1, and its codes; which
+ * tables are there. */
+static struct said_table { int part, dc, ac; } said_table[4];
+static int said_there[4];
+/* Whether the codes of the scan are known to be those that its header says. Scans that were kept for later don't prove that. */
+static int said_checked;
+/* The tables that are filled now, their codes, which of them are there, and whether the scan has all coefficients */
+static struct { const Tables *t; const Codes *dc, *ac; int had, usual; } said_fill;
+#ifdef CLOSED_TABLES
+static _Bool shared_say[4], shared_codes_say[4], fill_codes_say, dc_says, ac_says, skip_says;
+#define FILL_SAYS fill_codes_say, dc_says, ac_says, skip_says
+#endif
+#define TABLES_SAID whole(said_table), whole(said_there), said_fill ALSO(whole(shared_say)) ALSO(whole(shared_codes_say)) ALSO(FILL_SAYS)
 #else
+#define SAYS_BLOCK_BEGINS(bytes) ((void) 0)
+#define SAYS_BLOCK_ENDS(s) ((void) 0)
+#define SAYS_NO_WALK() ((void) 0)
+#define SAYS_BROKEN(s, holds) ((void) 0)
+#define SAYS_LOST(s) ((void) 0)
+#define SAYS_ROW(s) ((void) 0)
+#define SAYS_ROW_END(s) ((void) 0)
+#define SAYS_REGISTER(s) ((void) 0)
+#define SAYS_RESTART(s, img) ((void) 0)
 #define jpeg_says_tables() ((void) 0)
 #define jpeg_says_table(data, n) ((void) 0)
 #define jpeg_says_frame() ((void) 0)
@@ -40,6 +65,20 @@ static uint8_t bit_list[256][8];
 #define SAYS_CODE(codes) ((void) 0)
 #define SAYS_STEP(bytes) ((void) 0)
 #endif
+/* For the callers of a scan: has it just begun, are its codes valid, and are those of the header? See CLOSED() in contracts.h. */
+#ifdef CLOSED_TABLES
+static _Bool begun_says, coded_say, known_say[MOST_CODES];
+#endif
+/* While a header is read: all codes that count as valid are, */
+#define HEADER_CODE(codes, k) CLOSED(known_say[k], (codes)[k].known != 1 || CODES_READY(&(codes)[k]))
+#define HEADER_KNOWN(codes) (HEADER_CODE(codes, 0) && HEADER_CODE(codes, 1) && HEADER_CODE(codes, 2) && HEADER_CODE(codes, 3) && \
+	HEADER_CODE(codes, 4) && HEADER_CODE(codes, 5) && HEADER_CODE(codes, 6) && HEADER_CODE(codes, 7))
+/* In all of a reader's life. Other files don't know that, and never change the codes. */
+#define HEADER_STATE(r) HEADER_KNOWN((r)->codes)
+/* A new reader begins with sums of 0, and start_scan() only sets those of the components that a scan has. */
+#define NO_SUMS_THEN(s, then) (!then((s)->last_dc[0]) && !then((s)->last_dc[1]) && !then((s)->last_dc[2]) && !then((s)->last_dc[3]))
+#define NO_SUMS(s) NO_SUMS_THEN(s, )
+#define NEW_SCAN(r) NO_SUMS((r)->scan)
 #define KNOWS_JPEG_READER
 /* The promises of the reader already use the order defined below. */
 only_proof(static const uint8_t zigzag[64];)
@@ -209,6 +248,11 @@ _Static_assert(sizeof(Blocks) == 4 * sizeof(void *) + 16, "it takes longer to fi
 #define BLOCKS(s, b) (BLOCKS_FIT(s, b) && within(PLACES_OF((b)->scale), (b)->to, PLACES_OF((b)->scale)) && \
 	IN_TABLES((b)->dc, dc) && IN_TABLES((b)->skip, skip) && IN_TABLES((b)->ac, ac))
 
+/* These are the blocks of part k. */
+#define BLOCKS_OF(s, k, b) ((b)->dc == shared[(s)->part[k].slot].dc && (b)->skip == shared[(s)->part[k].slot].skip && (b)->ac == shared[(s)->part[k].slot].ac && \
+	(b)->scale == (s)->part[k].scale && (b)->unused == FOLLOWING(last_index[(b)->scale]) && (b)->component == (s)->part[k].component && \
+	(b)->dc_codes == (s)->part[k].dc && (b)->ac_codes == (s)->part[k].ac)
+
 /* for part k of a scan */
 INLINE void
 blocks_in(const Scan *s, int k, Blocks *b)
@@ -217,6 +261,7 @@ PROMISE(
 	needs(object(b, sizeof(*b)))
 	writes(bytes(b, sizeof(*b)))
 	gives(BLOCKS(s, b))
+	gives(BLOCKS_OF(s, k, b))
 )
 {
 	const Part *const p = &s->part[k];
@@ -381,6 +426,7 @@ PROMISE(
 	needs(object(sums, SUMS))
 	needs(SAID_STATUS && (said.status == SQUARE_WRONG || (SAID_RUNNING && CODES_READY(c) && DC_RIGHT(b->dc, c) && SAME_BITS(input, in))))
 	writes(sums[b->component], SAID_VARIABLES)
+	gives(said.placed == before(said.placed))
 	gives(WRONG_STAYS(before))
 	gives(SAID_STATUS && KNOWN(SAID_RUNNING && said.k == 1 && !said.level))
 	gives(KNOWN((in->count & 63) >= REFILLED - DC_BITS - MOST_DC))
@@ -598,9 +644,9 @@ PROMISE(
 /* What the program for a square needs to know at its start: the tables are right, and the place
  * for the level is empty. A status that is wrong tells that it doesn't. */
 #define KNOWS_SQUARE(s, b, in, x) (SAID_RUNNING && CODES_READY(&(s)->codes[(b)->dc_codes]) && CODES_READY(&(s)->codes[(b)->ac_codes]) && \
-	DC_RIGHT((b)->dc, &(s)->codes[(b)->dc_codes]) && SKIP_RIGHT((b)->skip, &(s)->codes[(b)->ac_codes]) && \
+	DC_RIGHT((b)->dc, &(s)->codes[(b)->dc_codes]) && ((b)->scale == 3 || SKIP_RIGHT((b)->skip, &(s)->codes[(b)->ac_codes])) && \
 	(!(b)->scale || AC_RIGHT((b)->ac, &(s)->codes[(b)->ac_codes], 0, 0, 0)) && (b)->unused == FOLLOWING(last_index[(b)->scale]) && \
-	SAME_BITS((s)->bits.bytes, in) && (!ANY_PLACE((b)->to) || !*(const int16_t *) ((const uint8_t *) SQUARE_OF(s, b, x) + ANY_PLACE((b)->to))))
+	SAME_BITS((s)->bits.bytes, in) && (!said.placed || !ANY_PLACE((b)->to) || !*(const int16_t *) ((const uint8_t *) SQUARE_OF(s, b, x) + ANY_PLACE((b)->to))))
 
 /* The next block of a sequential scan, which is in MCU x of the row. Proof: values; any-tables */
 INLINE void
@@ -611,12 +657,12 @@ PROMISE(
 	needs(object(in, sizeof(*in)) && within(s->bits.bytes + BLOCK_INPUT, in->at, s->bits.bytes + INPUT_TOP))
 	needs(SAID_STATUS && (said.status == SQUARE_WRONG || KNOWS_SQUARE(s, b, in, x)))
 	writes(*in, sums[b->component], whole(s->coefficients), SAID_VARIABLES)
-	gives(WRONG_STAYS(before))
+	gives(within(s->bits.bytes, in->at, before(in->at)))
+	gives(WRONG_STAYS(before) && said.placed == before(said.placed))
 	gives(said.status == SQUARE_COMPLETE || said.status == SQUARE_WRONG)
 	gives(KNOWN(sums[b->component] == (uint32_t) said.first && (uint32_t) said.first == before(sums[b->component]) + said.change))
 	gives(KNOWN(SQUARE_OF(s, b, x)[0] == (int16_t) said.first && LEVEL_PLACED(SQUARE_OF(s, b, x), b->scale)))
 	EACH_SAME(gives, s->bits.bytes, in)
-	gives(within(s->bits.bytes, in->at, before(in->at)))
 	gives(POSITION(s->bits.bytes, in->at, in->count) >= POSITION(s->bits.bytes, before(in->at), before(in->count)) - MOST_LOOKUPS * MOST_DROPPED)
 )
 {
@@ -633,14 +679,61 @@ PROMISE(
 	SAYS_PLACE(b->to, b->scale);
 }
 
+/* Between two blocks, the reader is where the program for a scan is. */
+#define WALK_SUMS(sums) ((sums)[0] == said_walk.sum[0] && (sums)[1] == said_walk.sum[1] && (sums)[2] == said_walk.sum[2] && (sums)[3] == said_walk.sum[3])
+#define WALK_SAME(s, in, sums, clause) clause(WALK_STATUS) clause(WALK_KNOWN(WALK_THERE((s)->bits.bytes) && SAME_PLACE((s)->bits.bytes, in))) \
+	clause(WALK_KNOWN(SAME_FIRST_BITS(in) && SAME_LAST_BITS(in))) clause(WALK_KNOWN(WALK_SUMS(sums)))
+/* The same for the bits and sums that a scan keeps between two calls */
+#define WALK_REST(s, clause) clause(WALK_STATUS) clause(WALK_KNOWN(WALK_THERE((s)->bits.bytes) && said.at == 8 * (s)->bits.at + (int) ((s)->bits.count & 63))) \
+	clause(WALK_KNOWN(SAME_FIRST_BITS(&(s)->bits) && SAME_LAST_BITS(&(s)->bits))) clause(WALK_KNOWN(WALK_SUMS((s)->last_dc))) \
+	clause(WALK_KNOWN(!said_walk.part && said_walk.x == (s)->x))
+/* The codes and tables of each part are ready. */
+#define PART_READY(s, k) ((k) >= (s)->parts || (CODES_READY(&(s)->codes[(s)->part[k].dc]) && CODES_READY(&(s)->codes[(s)->part[k].ac]) && \
+	DC_RIGHT(shared[(s)->part[k].slot].dc, &(s)->codes[(s)->part[k].dc]) && ((s)->part[k].scale == 3 || SKIP_RIGHT(shared[(s)->part[k].slot].skip, &(s)->codes[(s)->part[k].ac])) && \
+	(!(s)->part[k].scale || AC_RIGHT(shared[(s)->part[k].slot].ac, &(s)->codes[(s)->part[k].ac], 0, 0, 0))))
+#define PARTS_READY(s, clause) clause(WALK_KNOWN(PART_READY(s, 0))) clause(WALK_KNOWN(PART_READY(s, 1))) clause(WALK_KNOWN(PART_READY(s, 2))) \
+	clause(WALK_KNOWN(PART_READY(s, 3))) clause(WALK_KNOWN(PART_READY(s, 4))) clause(WALK_KNOWN(PART_READY(s, 5))) clause(WALK_KNOWN(PART_READY(s, 6))) \
+	clause(WALK_KNOWN(PART_READY(s, 7))) clause(WALK_KNOWN(PART_READY(s, 8))) clause(WALK_KNOWN(PART_READY(s, 9)))
+/* The tables for a slot: those of the first coefficients, of the others with
+ * their values, and without them */
+enum { NEEDS_DC = 1, NEEDS_AC = 2, NEEDS_SKIP = 4 };
+#if defined(CBMC) || defined(JPEG_SAYS)
+#include "proofs/memory/scan-tables.h"
+#else
+#define SAYS_KNOWN(codes, k) ((void) 0)
+#define SAYS_NO_PARTS(s, codes) ((void) 0)
+#define SAYS_CHECKED(is) ((void) 0)
+#define SAYS_NO_TABLES(s) ((void) 0)
+#define SAYS_SLOT(s, i, usual) ((void) 0)
+#define SAYS_FILL(s, i, usual) ((void) 0)
+#define SAYS_FULL(s, i) ((void) 0)
+#define SAYS_FILLED(needed) ((void) 0)
+#define SAYS_READY(s) ((void) 0)
+#endif
+/* Once it's wrong, it stays so. For a scan that the proofs follow, only a broken rule can do that. */
+#define WALK_STAYS(was, followed) ((was(said_walk.status) != WALK_WRONG || said_walk.status == WALK_WRONG) && (!(followed) || said_walk.lost == was(said_walk.lost)))
+/* Do they follow this scan? */
+#define SCAN_FOLLOWS(s, progressive) (USUAL_SCAN(s, progressive) && !(s)->averages)
+/* While MCUs of a row are read */
+#define WALK_IN_ROW(s, stop, followed) \
+	WALK_REST(s, needs) needs(WALK_KNOWN(said_walk.done >= 0 && said_walk.done <= 1 << 30)) \
+	WALK_REST(s, gives) gives(WALK_STAYS(before, followed)) gives(WALK_KNOWN((s)->x == (stop) || (s)->bits.at < (s)->bits.floor)) \
+	gives(WALK_KNOWN(said_walk.done == before(said_walk.done) + (s->x - before(s->x)) && said_walk.y == before(said_walk.y))) \
+	gives(WALK_KNOWN(s->x == before(s->x) ? s->bits.at == before(s->bits.at) && s->bits.count == before(s->bits.count) && s->bits.bits == before(s->bits.bits) : \
+		s->bits.over || s->bits.at >= s->bits.end))
+
 /* What the rows of a scan with first coefficients write */
-#define FIRSTS(s) SAID_VARIABLES, s->x, s->bits.bits, s->bits.count, s->bits.at, bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients)
+#define FIRSTS(s) SAID_IN_ROWS, s->x, s->bits.bits, s->bits.count, s->bits.at, bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients)
 
 /* The next MCUs of a row in a sequential scan
  * Proof: unwind sequential_row.0:11; any-tables */
 STEP void
 sequential_row(Scan *s, int stop)
-PROMISE(ROW(s, stop) writes(FIRSTS(s)))
+PROMISE(
+	ROW(s, stop)
+	PARTS_READY(s, needs) WALK_IN_ROW(s, stop, 1)
+	writes(FIRSTS(s))
+)
 {
 	uint32_t sums[4];
 	memcpy(sums, s->last_dc, sizeof(sums));
@@ -653,18 +746,24 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	int x = s->x;
 	for (; x < stop && in.at >= floor; x++)
 	LOOP(
-		writes(x, in, whole(sums), whole(s->coefficients), SAID_VARIABLES)
+		writes(x, in, whole(sums), whole(s->coefficients), SAID_IN_ROWS)
 		keeps(IN_ROW(s, x, stop, in))
+		WALK_SAME(s, &in, sums, keeps) keeps(WALK_STAYS(entered, 1))
+		keeps(x > entered(x) ? s->bits.over || moved(in.at, s->bits.bytes) >= s->bits.end : in.count == entered(in.count) && in.bits == entered(in.bits))
+		keeps(WALK_KNOWN(!said_walk.part && said_walk.x == x && said_walk.done == entered(said_walk.done) + (x - entered(x)) && said_walk.y == entered(said_walk.y)))
 		lessens(stop - x)
 	)
 		for (int k = 0; k < parts; k++)
 		LOOP(
-			writes(k, in, whole(sums), whole(s->coefficients), SAID_VARIABLES)
+			writes(k, in, whole(sums), whole(s->coefficients), SAID_IN_ROWS)
 			keeps(k >= 0 && k <= parts && LOOKED(s->bits.bytes, &in, k * MOST_LOOKUPS))
+			WALK_SAME(s, &in, sums, keeps) keeps(WALK_STAYS(entered, 1))
+			keeps(WALK_KNOWN(said_walk.part == (k < parts ? k : 0) && said_walk.x == x + (k == parts) && said_walk.done == entered(said_walk.done) + (k == parts) && said_walk.y == entered(said_walk.y)))
 			lessens(parts - k)
 		) {
-			SAYS_NOTHING();
+			SAYS_BLOCK_BEGINS(s->bits.bytes);
 			sequential_block(s, &blocks[k], &in, sums, x);
+			SAYS_BLOCK_ENDS(s);
 		}
 	keep_cursor(&s->bits, &in);
 	memcpy(s->last_dc, sums, sizeof(sums));
@@ -2225,9 +2324,28 @@ PROMISE(
 
 /* What is always true about where a scan is. read_scan() looks at it once more
  * when it starts, together with SCAN_FITS and PART_FITS. */
-#define SCAN_PLACE(s) (((s)->x >= 0) & ((s)->x < (s)->across) & ((s)->y >= 0) & ((s)->down >= 1) & ((s)->down <= MOST_SAMPLES) & \
+#define SCAN_POSITION(s) (((s)->x >= 0) & ((s)->x < (s)->across) & ((s)->y >= 0) & ((s)->down >= 1) & ((s)->down <= MOST_SAMPLES) & \
 	((s)->interval >= 0) & ((s)->interval < 1 << 16) & ((s)->left >= 0) & ((s)->left <= (s)->interval))
 #define IF_SO(...) gives(!returned || (__VA_ARGS__))
+/* What was loaded is another fact after these changes, see REGISTER_SAID. */
+#if defined(SCAN_SAYS) && defined(CLOSED_TABLES)
+#define BYTES_CHANGE , register_says, bytes_say
+#else
+#define BYTES_CHANGE
+#endif
+/* The bytes themselves stay. (prove.mjs has to see SCAN_MEANS in each promise.) */
+#define BYTES_STAY(s) needs(BYTES_SAID((s)->bits.bytes, (s)->bits.end)) gives(BYTES_SAID((s)->bits.bytes, (s)->bits.end))
+/* In jpeg-scan.c, where the program for the bytes of a scan is, and the one for its blocks: at the same bit as the reader, */
+#define SCAN_THERE(s, clause) \
+	clause(SCAN_KNOWN(said_scan.at == (s)->pos && (s)->pos >= 1 && said_scan.status == ((s)->bits.over ? SCAN_MARKER : SCAN_READING))) \
+	clause(BYTES_SAID((s)->bits.bytes, (s)->bits.end)) \
+	clause(WALK_STATUS && WALK_KNOWN(WALK_BEFORE(&(s)->bits))) \
+	clause(WALK_KNOWN((s)->bits.over || (s)->bits.at >= (s)->bits.end || (!(s)->bits.bits && !(s)->bits.count))) \
+	clause(WALK_KNOWN(REGISTER_SAID(&(s)->bits)))
+/* and at the same MCU, with the same sums, and as many MCUs in front of the next restart marker */
+#define SCAN_FOLLOWED(s, clause) SCAN_THERE(s, clause) \
+	clause(WALK_KNOWN(!said_walk.part && said_walk.x == (s)->x && said_walk.y == (s)->y && WALK_SUMS((s)->last_dc))) \
+	clause(WALK_KNOWN((s)->interval ? said_walk.done == (s)->interval - (s)->left : said_walk.done >= 0 && (uint32_t) said_walk.done <= ((uint32_t) (s)->y << 14) + (uint32_t) (s)->x))
 
 /* Proof: unwind scan_fits.0:11 */
 INLINE int
@@ -2235,10 +2353,10 @@ scan_fits(const Scan *s)
 PROMISE(
 	needs(object(s, sizeof(*s)))
 	writes()
-	IF_SO(SCAN_FITS(s)) IF_SO(SCAN_PLACE(s)) IF_SO(BITS(&s->bits)) PARTS_FIT(s, IF_SO)
+	IF_SO(SCAN_FITS(s)) IF_SO(SCAN_POSITION(s)) IF_SO(BITS(&s->bits)) PARTS_FIT(s, IF_SO)
 )
 {
-	if (!(SCAN_FITS(s) & SCAN_PLACE(s)) || !BITS(&s->bits))
+	if (!(SCAN_FITS(s) & SCAN_POSITION(s)) || !BITS(&s->bits))
 		return 0;
 	for (int i = 0; i < s->parts; i++)
 		if (!PART_FITS(s, i))
@@ -2246,30 +2364,38 @@ PROMISE(
 	return 1;
 }
 
-/* The tables for a slot: those of the first coefficients, of the others with
- * their values, and without them */
-enum { NEEDS_DC = 1, NEEDS_AC = 2, NEEDS_SKIP = 4 };
-/* The proof looks at one slot after the other. */
-#ifndef THE_SLOT
-#define THE_SLOT slot
-#endif
-/* Proof: no-tables; cases THE_SLOT:4 */
-static void
-fill_tables(int slot, const Codes *dc, const Codes *ac, int needed, int progressive, int low, int high, uint32_t blocks)
+/* Fill the tables of a slot, if they are needed. In promises: those that were there stay right.
+ * Proof: z3; separate */
+INLINE void
+fill_dc(int slot, Tables *t, const Codes *dc, int needed, int progressive, int low, uint32_t blocks)
 PROMISE(
-	needs(slot >= 0 && slot < 4 && slot == THE_SLOT && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && low >= 0 && low <= 13)
-	writes(whole(shared), whole(short_skips), whole(scan_steps))
+	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && low >= 0 && low <= 13 && slot >= 0 && slot < 4) needs(points(said_fill.t, t) && points(said_fill.dc, dc))
+	needs(!said_fill.usual || (!progressive && FILL_CODES && FILL_THERE(said_fill.had, NEEDS_DC, FILL_DC)))
+	writes(bytes(t->dc, sizeof(t->dc)) ALSO(dc_says); progressive: bytes(t->ac, sizeof(t->ac)), whole(scan_steps) ALSO(ac_says))
+	gives(!said_fill.usual || FILL_THERE(said_fill.had | needed, NEEDS_DC, FILL_DC))
 )
 {
-	Tables *const t = &shared[THE_SLOT];
 	if (needed & NEEDS_DC) {
 		dc_table(t->dc, dc);
 		/* A scan with nothing else has room for a table with values. */
 		if (progressive) {
 			ac_table(t->ac, dc, low, 0, 0);
-			pair_table(scan_pairs[THE_SLOT], t->ac, low, blocks);
+			pair_table(scan_pairs[slot], t->ac, low, blocks);
 		}
 	}
+}
+
+/* Proof: z3; separate */
+INLINE void
+fill_ac(Tables *t, const Codes *ac, int needed, int progressive, int low, int high, uint32_t blocks)
+PROMISE(
+	needs(object(t, sizeof(*t)) && object(ac, sizeof(*ac)) && low >= 0 && low <= 13)
+	needs(points(said_fill.t, t) && points(said_fill.ac, ac))
+	needs(!said_fill.usual || (!progressive && !low && !high && FILL_CODES && FILL_THERE(said_fill.had, NEEDS_AC, FILL_AC)))
+	writes(bytes(t->ac, sizeof(t->ac)), whole(scan_steps) ALSO(ac_says))
+	gives(!said_fill.usual || FILL_THERE(said_fill.had | needed, NEEDS_AC, FILL_AC))
+)
+{
 	if (needed & NEEDS_AC)
 		ac_table(t->ac, ac, low, progressive, high);
 	if (needed & NEEDS_AC && progressive) {
@@ -2278,32 +2404,103 @@ PROMISE(
 		else
 			rough_table(t->ac, blocks);
 	}
+}
+
+/* Proof: z3; separate */
+INLINE void
+fill_skip(Tables *t, const Codes *ac, int needed)
+PROMISE(
+	needs(object(t, sizeof(*t)) && object(ac, sizeof(*ac))) needs(points(said_fill.t, t) && points(said_fill.ac, ac))
+	needs(!said_fill.usual || (FILL_CODES && FILL_THERE(said_fill.had, NEEDS_SKIP, FILL_SKIP)))
+	writes(bytes(t->skip, sizeof(t->skip)), whole(short_skips) ALSO(skip_says))
+	gives(!said_fill.usual || FILL_THERE(said_fill.had | needed, NEEDS_SKIP, FILL_SKIP))
+)
+{
 	if (needed & NEEDS_SKIP)
 		skip_table(t->skip, ac);
 }
 
+/* Proof: closed-tables */
+static void
+fill_tables(int slot, const Codes *dc, const Codes *ac, int needed, int progressive, int low, int high, uint32_t blocks)
+PROMISE(
+	needs(object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)) && low >= 0 && low <= 13 && slot >= 0 && slot < 4)
+	needs(points(said_fill.t, &shared[slot]) && points(said_fill.dc, dc) && points(said_fill.ac, ac))
+	needs(needed >= 0 && needed < 8 && said_fill.had >= 0 && said_fill.had < 8)
+	needs(!said_fill.usual || (!progressive && !low && !high && FILL_RIGHT))
+	writes(bytes(&shared[slot & 3], sizeof(Tables)), whole(short_skips), whole(scan_steps), said_fill.had ALSO(FILL_SAYS) ALSO(shared_say[slot & 3]))
+	gives(said_fill.had == (before(said_fill.had) | needed))
+	gives(!said_fill.usual || FILL_RIGHT)
+)
+{
+	Tables *const t = &shared[slot];
+	fill_dc(slot, t, dc, needed, progressive, low, blocks);
+	fill_ac(t, ac, needed, progressive, low, high, blocks);
+	fill_skip(t, ac, needed);
+	SAYS_FILLED(needed);
+}
+
+/* Fill those that are needed for part i. Proof: closed-tables */
+INLINE void
+fill_part(const Scan *s, int i, int needed, int progressive)
+PROMISE(
+	needs(object(s, sizeof(*s)) && SCAN_FITS(s) && i >= 0 && i < s->parts) needs(PART_FITS(s, i)) needs(object(s->codes, MOST_CODES * sizeof(Codes)))
+	needs(needed >= 0 && needed < 8 && SLOT_THERE(s, i) >= 0 && SLOT_THERE(s, i) < 8)
+	needs(!CHECKED_SCAN(s, progressive) || (SLOT_HERE(s, i) && SLOT_CODED(s, s->part[i].slot) && TABLES_OF(s, s->part[i].slot)))
+	writes(bytes(&shared[s->part[i].slot & 3], sizeof(Tables)), whole(short_skips), whole(scan_steps), said_fill, SLOT_THERE(s, i) ALSO(shared_say[s->part[i].slot & 3]) ALSO(FILL_SAYS))
+	gives(SLOT_THERE(s, i) == (before(SLOT_THERE(s, i)) | needed))
+	gives(!CHECKED_SCAN(s, progressive) || TABLES_OF(s, s->part[i].slot))
+)
+{
+	const Part *const p = &s->part[i];
+	SAYS_FILL(s, i, CHECKED_SCAN(s, progressive));
+	fill_tables(p->slot, &s->codes[p->dc], &s->codes[p->ac], needed, progressive, s->low, s->high,
+		(uint32_t) s->across * (uint32_t) s->down);
+	SAYS_FULL(s, i);
+}
+
+/* In promises: the lists of tables here and in the program are the same. */
+#define SAME_SLOTS(done) ((done)[0] == said_there[0] && (done)[1] == said_there[1] && (done)[2] == said_there[2] && (done)[3] == said_there[3] && \
+	(done)[0] < 8 && (done)[1] < 8 && (done)[2] < 8 && (done)[3] < 8)
+
+/* Proof: closed-tables */
 STEP void
 build_tables(const Scan *s, int progressive)
 PROMISE(
 	SCAN(s)
 	needs(object(s->codes, MOST_CODES * sizeof(Codes)))
-	writes(TABLE_CHANGES, numbers.shared)
+	needs(!CHECKED_SCAN(s, progressive) || SCAN_CODED(s))
+	writes(TABLES_WRITTEN)
+	gives(!CHECKED_SCAN(s, progressive) || SCAN_BUILT(s))
 )
 {
 	uint8_t done[4] = { 0 };
+	SAYS_NO_TABLES(s);
 	for (int i = 0; i < s->parts; i++)
-	COUNTS(i, s->parts, whole(done), whole(shared), whole(short_skips), whole(scan_steps))
+	LOOP(
+		writes(i, whole(done), whole(shared), whole(short_skips), whole(scan_steps), TABLES_SAID)
+		keeps(i >= 0 && i <= s->parts && SLOTS_KNOWN(s, i) && SAME_SLOTS(done))
+		keeps(!CHECKED_SCAN(s, progressive) || (SLOTS_RIGHT(s) && PARTS_BUILT(s, i)))
+		lessens(s->parts - i)
+	)
 	{
 		const Part *const p = &s->part[i];
 		int needed = !s->first && !s->high ? NEEDS_DC : 0;
 		if (s->last)
 			needed |= (p->scale || progressive ? NEEDS_AC : 0) | (p->scale < 3 && !progressive ? NEEDS_SKIP : 0);
-		fill_tables(p->slot, &s->codes[p->dc], &s->codes[p->ac], needed & ~done[p->slot], progressive, s->low, s->high,
-			(uint32_t) s->across * (uint32_t) s->down);
+		SAYS_SLOT(s, i, CHECKED_SCAN(s, progressive));
+		fill_part(s, i, needed & ~done[p->slot], progressive);
 		done[p->slot] |= needed;
 	}
 	numbers.shared = s->tables;
 }
+
+/* In promises: this is true if nothing is wrong with the data. */
+#define UNLESS_WRONG(...) gives(returned || (__VA_ARGS__))
+
+/* In promises: this is what a new row changes in the parts. */
+#define PART_ROWS(s) (s)->part[0].row, (s)->part[1].row, (s)->part[2].row, (s)->part[3].row, (s)->part[4].row, \
+	(s)->part[5].row, (s)->part[6].row, (s)->part[7].row, (s)->part[8].row, (s)->part[9].row
 
 /* Prepare the next row of MCUs. */
 static void
@@ -2311,13 +2508,13 @@ start_row(const JpegReader *r, Scan *s)
 PROMISE(
 	needs(object(r, sizeof(*r)))
 	SCAN(s) SCAN_OUTPUT(s)
-	writes(bytes(s->part, sizeof(s->part)), whole(s->coefficients))
+	writes(PART_ROWS(s), whole(s->coefficients))
 	PARTS_FIT(s, gives)
 )
 {
 	for (int i = 0; i < s->parts; i++)
 	LOOP(
-		writes(i, bytes(s->part, sizeof(s->part)), whole(s->coefficients))
+		writes(i, PART_ROWS(s), whole(s->coefficients))
 		keeps(i >= 0 && i <= s->parts) PARTS_FIT(s, keeps)
 		lessens(s->parts - i)
 	)
@@ -2349,8 +2546,55 @@ PROMISE(needs(object(data, size) && pos <= size) writes() gives(returned >= pos 
 	return pos;
 }
 
+/* Fetch more of the scan. Meaning: z3; known-bytes */
+INLINE void
+fetch_more(Scan *s, const Image *img)
+PROMISE(
+	needs(object(s, sizeof(*s)) && BITS(&s->bits) && !s->bits.over && object(s->bits.bytes, INPUT_ROOM))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos <= img->len)
+	writes(s->pos, FIELDS(&s->bits, at, over), whole(s->bits.bytes))
+	gives(BITS(&s->bits) && s->bits.at == INPUT_TOP && s->pos >= before(s->pos) && s->pos <= img->len && (!s->bits.over || s->pos < img->len))
+	SCAN_MEANS(
+		needs(SCAN_NUMBERS(img->len)) SCAN_THERE(s, needs)
+		writes(SCAN_READS BYTES_CHANGE)
+		gives(SCAN_NUMBERS(img->len) && (before(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG))
+		SCAN_THERE(s, gives)
+		gives(s->bits.over || s->bits.at >= s->bits.floor || SCAN_ONLY_FF(img->src, s->pos, img->len))
+	)
+)
+{
+	bits_fetch(&s->bits, img->src, &s->pos, img->len);
+}
+
+/* Read what follows a restart marker, whose second byte is the next one. b: the bits of the scan. Meaning: z3; known-bytes */
+INLINE void
+pass_marker(Scan *s, Bits *b, const Image *img)
+PROMISE(
+	needs(object(s, sizeof(*s)) && object(s->bits.bytes, INPUT_ROOM) && s->interval >= 1 && s->interval < 1 << 16) needs(points(b, &s->bits))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos < img->len && (img->src[s->pos] & 0xf8) == 0xd0)
+	writes(s->pos, s->left, s->ends, s->fresh, bytes(s->last_dc, sizeof(s->last_dc)), FIELDS(&s->bits, bits, over), SAID_IN_ROWS)
+	gives(BITS(&s->bits) && s->pos == before(s->pos) + 1 && s->left == s->interval)
+	SCAN_MEANS(
+		needs(SCAN_NUMBERS(img->len) && SCAN_KNOWN(said_scan.status == SCAN_MARKER && said_scan.at == s->pos))
+		needs(WALK_STATUS && WALK_KNOWN(!said_walk.part && said_walk.done == s->interval && said_walk.x == s->x && said_walk.y == s->y))
+		writes(said_scan BYTES_CHANGE)
+		gives(SCAN_NUMBERS(img->len) && (before(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG) && WALK_STAYS(before, 1))
+		SCAN_FOLLOWED(s, gives)
+	)
+)
+{
+	(void) img;
+	SAYS_RESTART(s, img);
+	s->pos++;
+	bits_start(b);
+	s->left = s->interval;
+	s->ends = 0;
+	s->fresh = 1;
+	memset(s->last_dc, 0, sizeof(s->last_dc));
+}
+
 /* Check that the data ends here. Some cameras write a few bytes too many, which mean
- * nothing. Then the next byte is the second one of a marker. */
+ * nothing. Then the next byte is the second one of a marker. Meaning: z3; known-bytes */
 static int
 at_marker(Scan *s, const Image *img)
 PROMISE(
@@ -2358,19 +2602,30 @@ PROMISE(
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos <= img->len)
 	writes(s->pos, FIELDS(&s->bits, bits, over), whole(s->bits.bytes))
 	gives(BITS(&s->bits) && s->pos <= img->len && (returned || (s->pos >= 1 && s->pos < img->len)))
+	SCAN_MEANS(
+		needs(SCAN_NUMBERS(img->len)) SCAN_THERE(s, needs) needs(WALK_KNOWN(WALK_AT_END(s)))
+		writes(said_scan, said_walk.status, said_walk.lost BYTES_CHANGE)
+		gives(SCAN_NUMBERS(img->len) && (before(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG) && WALK_STAYS(before, s->coding != ARITHMETIC_CODES))
+		SCAN_THERE(s, UNLESS_WRONG)
+		gives(returned ? said_walk.status == WALK_WRONG : SCAN_KNOWN(said_scan.status == SCAN_MARKER))
+	)
 )
 {
 	Bits *const b = &s->bits;
 	if (s->coding == ARITHMETIC_CODES) {
+		SAYS_LOST(s);
 		s->pos = find_marker(img->src, s->pos, img->len);
 		return s->pos < 1 || s->pos >= img->len ? 422 : 0;
 	}
 	if (!b->over)
-		bits_fetch(b, img->src, &s->pos, img->len);
+		fetch_more(s, img);
 	if (!b->over) {
-		if (b->at < b->floor)
+		if (b->at < b->floor) {
+			SAYS_BROKEN(s, BROKEN_FILE(img));
 			return JPEG_MORE;
+		}
 		/* There is so much that no marker was found yet. */
+		SAYS_BROKEN(s, BROKEN_REST(s));
 		s->pos = find_marker(img->src, s->pos, img->len);
 		if (s->pos < img->len)
 			return s->pos ? 0 : 422;
@@ -2381,7 +2636,11 @@ PROMISE(
 		return JPEG_MORE;
 	}
 	/* Behind the zeros that follow the data, there can be something of another picture. */
-	return bits_left(b) < 0 || s->pos < 1 || s->pos >= img->len ? 422 : 0;
+	if (bits_left(b) < 0 || s->pos < 1 || s->pos >= img->len) {
+		SAYS_BROKEN(s, BROKEN_BITS);
+		return 422;
+	}
+	return 0;
 }
 
 /* The place in the file that is n bytes of a scan's data in front of `end`. first: where
@@ -2477,7 +2736,7 @@ lanes_help(const Scan *s, const Image *img, size_t size)
 #define TABLES_FILLED bytes(lanes.dc, sizeof(lanes.dc)), bytes(lanes.ac, sizeof(lanes.ac)), bytes(lanes.tables, sizeof(lanes.tables)), whole(lane_single), whole(lane_lists), LANE_SEEN, whole(lane_steps), \
 	whole(said_built), whole(said_singled), whole(said_ones) ALSO(tables_say) ALSO(codes_say) ALSO(slots_say) ALSO(singled_say) ALSO(ready_say)
 /* Those of the first n parts are there. */
-#define TABLES_THERE(s, n) (!said_sure || (PARTS_LISTED(n) && PARTS_THERE(s, n) && SLOTS_BUILT(LANES_WIDE)))
+#define LANE_TABLES_THERE(s, n) (!said_sure || (PARTS_LISTED(n) && PARTS_THERE(s, n) && SLOTS_BUILT(LANES_WIDE)))
 
 /* Fill the tables of a slot for blocks of 2 x 2 coefficients. Its codes have these numbers. */
 INLINE void
@@ -2579,9 +2838,9 @@ INLINE void
 part_tables(const Scan *s, int i, int scale)
 PROMISE(
 	FOR_TABLES(s)
-	needs(i >= 0 && i < s->parts && TABLES_THERE(s, i))
+	needs(i >= 0 && i < s->parts && LANE_TABLES_THERE(s, i))
 	writes(TABLES_FILLED; !lanes.values: whole(lane_few))
-	gives(TABLES_THERE(s, i + 1))
+	gives(LANE_TABLES_THERE(s, i + 1))
 )
 {
 	const Part *const p = &s->part[i];
@@ -2609,7 +2868,7 @@ PROMISE(
 	LOOP(
 		writes(i, TABLES_FILLED; !lanes.values: whole(lane_few))
 		keeps(i >= 0 && i <= s->parts)
-		keeps(TABLES_THERE(s, i))
+		keeps(LANE_TABLES_THERE(s, i))
 		lessens(s->parts - i)
 	)
 		part_tables(s, i, scale);
@@ -2723,21 +2982,52 @@ PROMISE(
 #define FOR_SCAN(r, s, img) \
 	needs(object(r, sizeof(*(r))) && object(s, sizeof(*(s))) && object(img, sizeof(*(img))) && object((img)->src, (img)->len)) \
 	SCAN_INPUT(s)
-#define SCAN_CHANGES(s) SAID_VARIABLES, FIELDS(s, part, bits.over), whole((s)->bits.bytes)
+#define SCAN_CHANGES(s) SAID_IN_ROWS, FIELDS(s, part, bits.over), whole((s)->bits.bytes) ALSO(coded_say)
+/* The same for the rest of a row: the parts stay, only their rows change. */
+#define ROW_CHANGES(s) SAID_IN_ROWS, PART_ROWS(s), FIELDS(s, last_dc, bits.over), whole((s)->bits.bytes)
 /* and what is true between two rows */
-#define SCAN_STATE(s, img, clause) clause(SCAN_PLACE(s)) clause((s)->pos <= (img)->len) clause(BITS(&(s)->bits)) PARTS_FIT(s, clause)
-#define UNLESS_WRONG(...) gives(returned == 422 || (__VA_ARGS__))
+#define SCAN_STATE(s, img, clause) clause(SCAN_POSITION(s)) clause((s)->pos <= (img)->len) clause(BITS(&(s)->bits)) PARTS_FIT(s, clause)
+/* Nothing of it has been read yet: no bit, no MCU, and all sums are 0. */
+#define SCAN_BEGUN(s) (!(s)->x && !(s)->y && (s)->left == (s)->interval && !(s)->ends && !(s)->last_dc[0] && !(s)->last_dc[1] && !(s)->last_dc[2] && !(s)->last_dc[3] && \
+	BITS(&(s)->bits) && !(s)->bits.bits && !(s)->bits.count && (s)->bits.at == (s)->bits.end - 8 && !(s)->bits.over)
+/* and that's at the first byte behind the header. */
+#define READER_BEGINS_SCAN(r) (CLOSED(begun_says, SCAN_BEGUN((r)->scan)) && (r)->scan->pos == (r)->pos && (r)->pos >= 1 && HEADER_CODED(r))
+#define HEADER_CODED(r) (!USUAL_SCAN((r)->scan, (r)->progressive) || SCAN_CODED_BY((r)->scan, (r)->codes))
+#ifdef SCAN_SAYS
+/* The last row is complete, and no other one has begun. */
+#define SCAN_COMPLETE(s) (!said_walk.part && !said_walk.x && said_walk.y == (s)->down)
+/* Both programs begin with the scan. Proof: known-bytes */
+static void
+says_scan(const Scan *s, const Image *img)
+PROMISE(
+	needs(object(s, sizeof(*s)) && BITS(&s->bits) && object(s->bits.bytes, INPUT_ROOM) && SCAN_BEGUN(s) && object(img, sizeof(*img)) && s->pos >= 1 && s->pos <= img->len)
+	writes(said_scan, said_walk BYTES_CHANGE)
+	gives(SCAN_NUMBERS(img->len) && !said_walk.lost) SCAN_FOLLOWED(s, gives)
+)
+{
+	(void) img;
+	jpeg_says_scan(s->pos);
+	jpeg_says_first();
+}
+/* They are only about the usual scans, and only if the tables are built for this one: see read_picture(). */
+#define SAYS_SCAN(s, img, progressive) do { says_scan(s, img); if (!USUAL_SCAN(s, progressive) || numbers.shared == (s)->tables) SAYS_LOST(s); } while (0)
+#else
+#define SAYS_SCAN(s, img, progressive) ((void) 0)
+#endif
 
 /* Read MCUs of the current row up to `stop`, with the function for scans of this
- * kind. */
+ * kind. Proof: any-tables
+ * Meaning: any-tables */
 INLINE void
 read_mcus(Scan *s, int stop, int progressive)
-PROMISE(ROW(s, stop) writes(s->ends, FIRSTS(s)))
+PROMISE(ROW(s, stop) needs(WALK_KNOWN(SCAN_BUILT(s))) WALK_IN_ROW(s, stop, SCAN_FOLLOWS(s, progressive)) SCAN_MEANS(BYTES_STAY(s)) writes(s->ends, FIRSTS(s) BYTES_CHANGE))
 {
 	if (s->averages)
 		average_row(s, stop);
-	else if (!progressive)
+	else if (!progressive) {
+		SAYS_READY(s);
 		sequential_row(s, stop);
+	}
 	else if (s->first && s->high)
 		fine_row(s, stop);
 	else if (s->first)
@@ -2748,6 +3038,9 @@ PROMISE(ROW(s, stop) writes(s->ends, FIRSTS(s)))
 		mixed_first_row(s, stop);
 	else
 		first_row(s, stop);
+	/* No program follows the others yet. */
+	if (s->averages || progressive)
+		SAYS_NO_WALK();
 }
 
 /* The same for the other ones */
@@ -2757,7 +3050,8 @@ PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(SCAN_FITS(s) && s->coding && s->x >= 0 && s->x <= stop && stop <= s->across) PARTS_FIT(s, needs) SCAN_OUTPUT(s)
 	needs(BITS(&s->bits) && s->pos <= img->len)
-	writes(FIELDS(s, last_dc, x), FIELDS(s, fresh, pos), s->bits.bits, s->bits.count, s->bits.at, whole(s->coefficients))
+	writes(FIELDS(s, last_dc, x), FIELDS(s, fresh, pos), s->bits.bits, s->bits.count, s->bits.at, whole(s->coefficients) BYTES_CHANGE)
+	SCAN_MEANS(BYTES_STAY(s))
 	gives(BITS(&s->bits) && s->pos <= img->len && s->x >= before(s->x) && s->x <= stop)
 	gives(returned || s->x > before(s->x) || s->x == stop || before(s->bits.at) < s->bits.floor)
 )
@@ -2769,24 +3063,33 @@ PROMISE(
 	return plain_row(r, s, stop);
 }
 
-/* Read MCUs up to the end of a row of them. If there isn't enough input for
- * that, the next call goes on where this one stops. */
+/* Read MCUs up to the end of a row of them. The lanes may have read some of them already.
+ * Proof: any-tables
+ * Meaning: any-tables; closed-tables */
 static int
 read_scan_row(const JpegReader *r, Scan *s, const Image *img)
 PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(SCAN_FITS(s) && s->y < s->down) SCAN_STATE(s, img, needs) SCAN_OUTPUT(s)
-	writes(SCAN_CHANGES(s), whole(s->coefficients))
+	writes(ROW_CHANGES(s), whole(s->coefficients))
 	SCAN_STATE(s, img, UNLESS_WRONG)
-	gives(returned == 422 || s->y == before(s->y) + !returned)
+	gives(returned || (s->y == before(s->y) + 1 && !s->x))
+	SCAN_MEANS(
+		needs(SCAN_NUMBERS(img->len)) SCAN_FOLLOWED(s, needs) needs(WALK_KNOWN(SCAN_BUILT(s)))
+		writes(said_scan, said_top BYTES_CHANGE)
+		gives(SCAN_NUMBERS(img->len) && (before(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG) && WALK_STAYS(before, SCAN_FOLLOWS(s, r->progressive)))
+		gives(!returned || said_walk.status == WALK_WRONG)
+		SCAN_FOLLOWED(s, UNLESS_WRONG)
+	)
 )
 {
 	Bits *const b = &s->bits;
 	int status;
 	for (;;)
 	LOOP(
-		writes(status, SCAN_CHANGES(s), whole(s->coefficients))
+		writes(status, ROW_CHANGES(s), whole(s->coefficients) SCAN_ALSO(said_scan, said_top) BYTES_CHANGE)
 		SCAN_STATE(s, img, keeps) keeps(s->y == entered(s->y))
+		SCAN_MEANS(keeps(SCAN_NUMBERS(img->len) && (entered(said_scan.status) != SCAN_WRONG || said_scan.status == SCAN_WRONG) && WALK_STAYS(entered, SCAN_FOLLOWS(s, r->progressive))) SCAN_FOLLOWED(s, keeps))
 		lessens(s->across - s->x, s->interval && !s->left, b->at < b->floor)
 	)
 	{
@@ -2794,35 +3097,39 @@ PROMISE(
 			if ((status = at_marker(s, img)))
 				return status;
 			/* Without this, each scan could read all of the file. */
-			if ((img->src[s->pos] & 0xf8) != 0xd0)
+			if ((img->src[s->pos] & 0xf8) != 0xd0) {
+				SAYS_BROKEN(s, BROKEN_MARKER(s, img));
 				return 422;
-			s->pos++;
-			bits_start(b);
-			s->left = s->interval;
-			s->ends = 0;
-			s->fresh = 1;
-			memset(s->last_dc, 0, sizeof(s->last_dc));
+			}
+			pass_marker(s, b, img);
 		}
 		if (!s->x)
 			start_row(r, s);
 		const int x = s->x, row_left = s->across - x;
 		const int stop = x + (s->interval && s->left < row_left ? s->left : row_left);
+		SAYS_ROW(s);
 		if (!s->coding)
 			read_mcus(s, stop, r->progressive);
 		else if (rare_mcus(r, s, img, stop))
 			return 422;
+		SAYS_REGISTER(s);
 		if (s->interval)
 			s->left -= s->x - x;
 		if (s->x == s->across)
 			break;
 		if (s->x < stop) {
-			if (b->over)
+			if (b->over) {
+				SAYS_BROKEN(s, BROKEN_BITS);
 				return 422;
-			bits_fetch(b, img->src, &s->pos, img->len);
-			if (b->at < b->floor)
+			}
+			fetch_more(s, img);
+			if (b->at < b->floor) {
+				SAYS_BROKEN(s, BROKEN_FILE(img));
 				return JPEG_MORE;
+			}
 		}
 	}
+	SAYS_ROW_END(s);
 	s->x = 0;
 	s->y++;
 	return 0;
@@ -2838,7 +3145,7 @@ scan_goes_on(const JpegReader *r, Scan *s, const Image *img, int end)
 	return scan_fits(s) && s->pos <= img->len && end >= 0 && end <= s->down;
 }
 
-/* A marker follows the last MCU. */
+/* A marker follows the last MCU. Meaning: closed-tables */
 static int
 scan_ends(Scan *s, const Image *img)
 PROMISE(
@@ -2846,6 +3153,12 @@ PROMISE(
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && s->pos <= img->len)
 	writes(s->pos, FIELDS(&s->bits, bits, over), whole(s->bits.bytes))
 	gives(s->pos <= img->len)
+	SCAN_MEANS(
+		needs(SCAN_NUMBERS(img->len)) SCAN_THERE(s, needs) needs(WALK_KNOWN(WALK_AT_END(s)))
+		writes(said_scan, said_walk.status, said_walk.lost BYTES_CHANGE)
+		gives(WALK_STAYS(before, s->coding != ARITHMETIC_CODES))
+		gives(returned ? said_walk.status == WALK_WRONG : SCAN_KNOWN(said_scan.status == SCAN_MARKER && said_scan.at == s->pos + 1))
+	)
 )
 {
 	if (at_marker(s, img))
@@ -2854,18 +3167,19 @@ PROMISE(
 	return 0;
 }
 
-/* Read one of several scans, up to row `end` of its MCUs. */
+/* Read one of several scans, up to row `end` of its MCUs. Proof: closed-tables */
 static int
 read_scan(const JpegReader *r, Scan *s, const Image *img, int end)
 PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(r->room >= 1 && object(r->coefficients, r->room))
-	writes(TABLE_CHANGES, numbers.shared, SCAN_CHANGES(s), pointer(s->coefficients), s->room, whole(r->coefficients))
+	writes(TABLE_CHANGES, SCAN_CHANGES(s), pointer(s->coefficients), s->room, whole(r->coefficients))
 	gives(returned || s->pos <= img->len)
 )
 {
 	if (!scan_goes_on(r, s, img, end))
 		return 422;
+	SAYS_CHECKED(0);
 	if (numbers.shared != s->tables && !s->coding)
 		build_tables(s, r->progressive);
 	while (s->y < end)
@@ -2935,16 +3249,16 @@ static int
 lane_row(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len) && object(a, sizeof(*a)))
-	SCAN(s) SCAN_OUTPUT(s) needs(SCAN_PLACE(s) && !s->coding && s->y < s->down) needs(LANES_READY(s)) needs(LANES_STATE(a, img))
-	writes(*a, FIELDS(s, part, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots))
-	gives(LANES_STATE(a, img)) gives(SCAN_PLACE(s)) PARTS_FIT(s, gives)
+	SCAN(s) SCAN_OUTPUT(s) needs(SCAN_POSITION(s) && !s->coding && s->y < s->down) needs(LANES_READY(s)) needs(LANES_STATE(a, img))
+	writes(*a, PART_ROWS(s), FIELDS(s, last_dc, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots))
+	gives(LANES_STATE(a, img)) gives(SCAN_POSITION(s)) PARTS_FIT(s, gives)
 	gives(s->y == before(s->y) + !!returned)
 )
 {
 	for (;;)
 	LOOP(
-		writes(*a, FIELDS(s, part, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots))
-		keeps(LANES_STATE(a, img)) keeps(SCAN_PLACE(s)) PARTS_FIT(s, keeps) keeps(s->y == entered(s->y))
+		writes(*a, PART_ROWS(s), FIELDS(s, last_dc, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots))
+		keeps(LANES_STATE(a, img)) keeps(SCAN_POSITION(s)) PARTS_FIT(s, keeps) keeps(s->y == entered(s->y))
 		lessens(s->across - s->x)
 	)
 	{
@@ -2996,9 +3310,9 @@ PROMISE(
 }
 
 /* In promises: what is true while the lanes are used, and what changes */
-#define LANES_CHANGE(r, s, img, a) *(a), FIELDS(s, part, lane_loss), LANES_NEXT, whole((r)->coefficients), RESULT_CHANGES(r, img); \
+#define LANES_CHANGE(r, s, img, a) *(a), PART_ROWS(s), FIELDS(s, last_dc, lane_loss), LANES_NEXT, whole((r)->coefficients), RESULT_CHANGES(r, img); \
 	lanes.values: whole(lane_slots)
-#define LANES_WITH(s, img, a, always) always(LANES_STATE(a, img)) always(SCAN_PLACE(s)) PARTS_FIT(s, always)
+#define LANES_WITH(s, img, a, always) always(LANES_STATE(a, img)) always(SCAN_POSITION(s)) PARTS_FIT(s, always)
 
 /* Take over all rows that they find. Each one becomes a part of the result at
  * once.
@@ -3025,7 +3339,7 @@ PROMISE(
 
 /* Read many rows at several places at once, see jpeg-lanes.h. The usual way goes
  * on where this stops: near the end of the input, and where a lane finds no code.
- * Proof: cases FOR_PLANES */
+ * Proof: closed-tables; cases FOR_PLANES */
 static void
 lane_rows(JpegReader *r, Scan *s, Image *img)
 PROMISE(
@@ -3033,7 +3347,8 @@ PROMISE(
 	needs(READER_ROWS(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img))
 	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs)
 	needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room && !s->coding && s->y < s->down)
-	writes(LANE_STATICS, pointer(lane_few), SCAN_CHANGES(s), whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
+	needs(!USUAL_SCAN(s, r->progressive) || SCAN_CODED(s))
+	writes(LANE_STATICS, pointer(lane_few), ROW_CHANGES(s) SCAN_ALSO(said_scan) BYTES_CHANGE, whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
 	SCAN_STATE(s, img, gives)
 	gives(RESULT_STATE(r, img))
 )
@@ -3047,7 +3362,8 @@ PROMISE(
 
 /* Read the rest of the only scan of a file in the usual way. Each row becomes a
  * part of the result at once.
- * Proof: cases FOR_PLANES */
+ * Proof: cases FOR_PLANES
+ * Meaning: closed-tables; cases FOR_PLANES */
 static int
 picture_rows(JpegReader *r, Scan *s, Image *img)
 PROMISE(
@@ -3057,12 +3373,19 @@ PROMISE(
 	needs(within(r->coefficients, s->coefficients, r->coefficients) && s->room == r->room)
 	writes(SCAN_CHANGES(s), whole(r->coefficients), RESULT_CHANGES(r, img))
 	gives((returned == 422 || s->pos <= img->len) && RESULT_STATE(r, img))
+	SCAN_MEANS(
+		needs(SCAN_NUMBERS(img->len)) SCAN_FOLLOWED(s, needs) needs(WALK_KNOWN(SCAN_BUILT(s) && (s->y < s->down || (s->y == s->down && !s->x))))
+		writes(said_scan, said_top BYTES_CHANGE)
+		gives(WALK_STAYS(before, SCAN_FOLLOWS(s, r->progressive)))
+		gives(returned ? said_walk.status == WALK_WRONG : WALK_KNOWN(SCAN_COMPLETE(s)) && SCAN_KNOWN(said_scan.status == SCAN_MARKER && said_scan.at == s->pos + 1))
+	)
 )
 {
 	while (s->y < s->down)
 	LOOP(
-		writes(SCAN_CHANGES(s), whole(s->coefficients), RESULT_CHANGES(r, img))
+		writes(SCAN_CHANGES(s) SCAN_ALSO(said_scan, said_top) BYTES_CHANGE, whole(s->coefficients), RESULT_CHANGES(r, img))
 		SCAN_STATE(s, img, keeps) keeps(RESULT_STATE(r, img))
+		SCAN_MEANS(keeps(SCAN_NUMBERS(img->len)) SCAN_FOLLOWED(s, keeps) keeps(WALK_KNOWN(SCAN_BUILT(s) && (s->y < s->down || (s->y == s->down && !s->x)))) keeps(WALK_STAYS(entered, SCAN_FOLLOWS(s, r->progressive))))
 		lessens(s->down - s->y)
 	)
 	{
@@ -3075,22 +3398,33 @@ PROMISE(
 }
 
 /* Read the only scan of a file.
- * Proof: cases FOR_PLANES; parts 2 */
+ * Proof: closed-tables; cases FOR_PLANES; parts 2
+ * Meaning: closed-tables; cases FOR_PLANES */
 static int
 read_picture(JpegReader *r, Scan *s, Image *img)
 PROMISE(
 	FOR_SCAN(r, s, img)
-	needs(READER_ROWS(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img))
+	needs(READER_ROWS(r)) needs(READER_LANES(r)) needs(READER_RESULT(r, img)) needs(SCAN_BEGUN(s) && s->pos >= 1)
+	needs(!USUAL_SCAN(s, r->progressive) || SCAN_CODED(s))
 	writes(SCAN_TABLES)
 	writes(SCAN_CHANGES(s), pointer(s->coefficients), s->room, whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
 	gives((returned == 422 || s->pos <= img->len) && RESULT_STATE(r, img))
+	SCAN_MEANS(
+		writes(said_scan, said_top BYTES_CHANGE)
+		gives(returned || WALK_KNOWN(SCAN_COMPLETE(s)))
+	)
 )
 {
 	if (!scan_goes_on(r, s, img, s->down))
 		return 422;
+	SAYS_SCAN(s, img, r->progressive);
 	/* The scan has just begun, and always has a row. */
-	if (s->lanes && !s->coding && s->y < s->down)
+	if (s->lanes && !s->coding && s->y < s->down) {
 		lane_rows(r, s, img);
+		SAYS_LOST(s);
+	}
+	/* The number of the only scan is a new one. If numbers of 32 bits are used up, the program says nothing. */
+	SAYS_CHECKED(numbers.shared != s->tables);
 	if (numbers.shared != s->tables && !s->coding)
 		build_tables(s, r->progressive);
 	return picture_rows(r, s, img);
@@ -3155,7 +3489,7 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len))
 	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r))
 	needs(r->kept != NULL && i >= 0 && i < r->most_kept && stop >= 0 && stop <= MOST_SAMPLES)
-	writes(TABLE_CHANGES, numbers.shared, whole(r->coefficients), whole(r->kept), whole(r->kept_input))
+	writes(TABLE_CHANGES, whole(r->coefficients), whole(r->kept), whole(r->kept_input))
 )
 {
 	Scan s;
@@ -3175,12 +3509,12 @@ PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len))
 	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r))
 	needs(stop >= 0 && stop <= MOST_SAMPLES && r->keeping <= (r->kept ? r->most_kept : 0))
-	writes(TABLE_CHANGES, numbers.shared, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
+	writes(TABLE_CHANGES, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
 )
 {
 	for (int i = 0; i < r->keeping; i++)
 	LOOP(
-		writes(i, TABLE_CHANGES, numbers.shared, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
+		writes(i, TABLE_CHANGES, whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_input))
 		keeps(i >= 0)
 		lessens(r->keeping - i)
 	)
@@ -3193,7 +3527,7 @@ PROMISE(
 }
 
 /* What reading the kept scans changes */
-#define BAND_CHANGES(r, img) TABLE_CHANGES, numbers.shared, whole((r)->coefficients), (r)->base, RESULT_CHANGES(r, img); \
+#define BAND_CHANGES(r, img) TABLE_CHANGES, whole((r)->coefficients), (r)->base, RESULT_CHANGES(r, img); \
 	IF_ANY((r)->kept); IF_ANY((r)->kept_input)
 
 /* Read the next rows of all scans that were kept, and turn them into a part of the
@@ -3372,27 +3706,23 @@ PROMISE(
 /* Instead of 1 for `known` */
 enum { LOSSLESS_ONLY = 2, WRONG_CODES = 3 };
 
-/* One of the tables of a segment. Returns how long it is, or 0 if it's invalid. */
-static int
-read_code_table(Codes *codes, const uint8_t *data, int n)
+/* Read the codes of a table whose first byte is known. Returns how long it is, or 0 if it's invalid. Proof: separate */
+INLINE int
+read_table(Codes *c, const uint8_t *data, int n, int others)
 PROMISE(
-	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n))
-	writes(whole(codes))
-	gives(returned >= 0 && returned <= n)
+	needs(object(c, sizeof(*c)) && CONTENTS(data, n) && n >= 17)
+	writes(*c)
+	gives(returned >= 0 && returned <= n) gives(returned ? c->known != 1 || CODES_READY(c) : !c->known || c->known == before(c->known))
 )
 {
-	if (n < 17 || *data > 0x1f || (*data & 15) > 3)
-		return 0;
-	const int others = *data >> 4;
-	Codes *const c = &codes[others * AC + (*data & 3)];
 	int count = 0, most = 0;
 	for (int i = 1; i <= 16; i++)
-	LOOP(writes(i, count, whole(codes)) keeps(i >= 1 && i <= 17 && count >= 0 && count < i << 8) lessens(17 - i))
+	LOOP(writes(i, count, bytes(c->counts, sizeof(c->counts))) keeps(i >= 1 && i <= 17 && count >= 0 && count < i << 8) lessens(17 - i))
 		count += c->counts[i] = data[i];
 	if (count > 256 || n - 17 < count)
 		return 0;
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, whole(codes), most)
+	COUNTS(i, count, bytes(c->symbols, sizeof(c->symbols)), most)
 	{
 		c->symbols[i] = data[17 + i];
 		most = larger(most, c->symbols[i]);
@@ -3406,15 +3736,38 @@ PROMISE(
 	return 17 + count;
 }
 
+/* In promises: which table this is */
+#define TABLE_AT(data) ((*(data) >> 4 & 1) * AC + (*(data) & 3))
+
+/* One of the tables of a segment. Returns how long it is, or 0 if it's invalid. */
+static int
+read_code_table(Codes *codes, const uint8_t *data, int n)
+PROMISE(
+	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n))
+	needs(n < 17 || HEADER_CODE(codes, TABLE_AT(data)))
+	writes(n >= 17: bytes(&codes[TABLE_AT(data)], sizeof(Codes)) ALSO(known_say[TABLE_AT(data)]) ALSO(coded_say))
+	gives(returned >= 0 && returned <= n)
+	/* Codes that weren't there still aren't if these are invalid. */
+	gives((!returned && (n < 17 || before(codes[TABLE_AT(data)].known))) || HEADER_CODE(codes, TABLE_AT(data)))
+)
+{
+	if (n < 17 || *data > 0x1f || (*data & 15) > 3)
+		return 0;
+	const int others = *data >> 4;
+	return read_table(&codes[others * AC + (*data & 3)], data, n, others);
+}
+
+/* Proof: closed-tables */
 static int
 read_code_tables(Codes *codes, const uint8_t *data, int n)
 PROMISE(
-	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n))
-	writes(whole(codes))
+	needs(object(codes, MOST_CODES * sizeof(Codes)) && CONTENTS(data, n)) needs(HEADER_KNOWN(codes))
+	writes(whole(codes) ALSO(whole(known_say)) ALSO(coded_say))
+	gives(returned ? returned == 422 : HEADER_KNOWN(codes))
 )
 {
 	for (int at = 0, size; at < n; at += size)
-	LOOP(writes(at, size, whole(codes)) keeps(at >= 0 && at <= n) lessens(n - at))
+	LOOP(writes(at, size, whole(codes) ALSO(whole(known_say)) ALSO(coded_say)) keeps(at >= 0 && at <= n) keeps(HEADER_KNOWN(codes)) lessens(n - at))
 		if (!(size = read_code_table(codes, data + at, n - at)))
 			return 422;
 	return 0;
@@ -3450,10 +3803,10 @@ static const uint8_t typical_codes[416] = {
 	0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa,
 };
 
-/* Use them for what a sequential file has not said in front of its first scan. */
+/* Use them for what a sequential file has not said in front of its first scan. Proof: closed-tables */
 static void
 add_typical_codes(Codes *codes)
-PROMISE(needs(object(codes, MOST_CODES * sizeof(Codes))) writes(whole(codes)))
+PROMISE(needs(object(codes, MOST_CODES * sizeof(Codes))) needs(HEADER_KNOWN(codes)) writes(whole(codes) ALSO(whole(known_say)) ALSO(coded_say)) gives(HEADER_KNOWN(codes)))
 {
 	for (int i = 0; i < 2; i++) {
 		const uint8_t *const p = typical_codes + i * TYPICAL_COLORS;
@@ -3641,13 +3994,13 @@ PROMISE(
 }
 
 /* Read the contents of a segment. at: where they are in the file. behind: whether the
- * segment is right behind a scan */
+ * segment is right behind a scan. Proof: closed-tables */
 static int
 read_contents(JpegReader *r, int marker, const Image *img, size_t at, int n, int behind)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len))
-	needs(n >= 0 && n < 1 << 16 && at <= img->len && (size_t) n <= img->len - at && QUANT_SAID(r))
+	needs(n >= 0 && n < 1 << 16 && at <= img->len && (size_t) n <= img->len - at && QUANT_SAID(r)) needs(HEADER_STATE(r))
 	needs(at >= 4 && marker == img->src[at - 3] && n + 2 == 256 * img->src[at - 2] + img->src[at - 1] && r->pos == at + n)
 	writes(SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
 	gives(COMPONENTS(r) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
@@ -3656,6 +4009,7 @@ PROMISE(
 	gives(marker != 0xdb || said_dqt.wrong || (!returned && said_dqt.at == (uint32_t) n))
 	gives(returned || marker < 0xc0 || marker > 0xc2 || FRAME_READ(r, marker, img->src + at, n))
 	ACCEPT_FRAME(r, marker, img->src + at, n)
+	gives(returned > 0 || HEADER_STATE(r))
 )
 {
 	const uint8_t *const data = img->src + at;
@@ -3721,12 +4075,12 @@ enum { PICTURE_ENDS = -1, SCAN_STARTS = -2, FILE_ENDS = -3 };
 #define HEADER_HERE(img, at) ((at) != 0 && WHOLE_SEGMENT(img, at))
 
 /* Read everything up to the next marker, or a whole segment, unless that is the
- * header of a scan. Proof: no-tables; separate */
+ * header of a scan. Proof: closed-tables; no-tables; separate */
 static int
 read_segment(JpegReader *r, const Image *img only_proof(, size_t *found))
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
-	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len && QUANT_SAID(r))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len) && r->pos <= img->len && QUANT_SAID(r)) needs(HEADER_STATE(r))
 	needs(object(found, sizeof(*found)))
 	writes(*found, r->pos, r->behind_scan, SEGMENT_CHANGES(r), said_dqt; !r->components: FIELDS(r, w, component))
 	gives(COMPONENTS(r) && r->pos <= img->len && r->pos >= before(r->pos) && (returned || r->pos - before(r->pos) >= 2) && QUANT_SAID(r) && QUANT_WRONG(before) && STILL_SEEN(r, before))
@@ -3742,6 +4096,7 @@ PROMISE(
 	gives(!HEADER_HERE(img, *found) || !FRAME_HERE(img, *found) ||
 		(returned ? before(r->components) || !FRAME_FITS(img->src + *found + 4, SEGMENT_BYTES(img, *found)) :
 		FRAME_READ(r, img->src[*found + 1], img->src + *found + 4, SEGMENT_BYTES(img, *found))))
+	gives(returned > 0 || HEADER_STATE(r))
 )
 {
 	const size_t size = img->len;
@@ -3920,17 +4275,46 @@ PROMISE(
 #define NAMED_PART(r, s, id_, at) ((s)->parts > (at) && (s)->part[at].component < (r)->components && \
 	(r)->component[(s)->part[at].component].id == (id_) && SAW_BAND(&(r)->component[(s)->part[at].component], s))
 
+/* Add h x v blocks of component k to an MCU, with these codes. Proof: separate */
+INLINE void
+add_blocks(Scan *s, const Component *c, int k, int h, int v, int dc, int ac, int slot)
+PROMISE(
+	needs(object(s, sizeof(*s)) && object(c, sizeof(*c)) && k >= 0 && k < 4 && h >= 1 && h <= 4 && v >= 1 && v <= 4)
+	needs(s->parts >= 0 && s->parts <= MOST_PARTS && s->parts + h * v <= MOST_PARTS && dc >= 0 && dc < AC && ac >= 0 && ac < AC && slot >= 0 && slot < 4)
+	writes(s->parts, bytes(s->part, sizeof(s->part)))
+	gives(s->part[before(s->parts)].component == k)
+	gives(s->parts == before(s->parts) + h * v && PARTS_STAY(s) && PARTS_ADDED(s, dc, ac, slot, before(s->parts)))
+)
+{
+	for (int i = 0; i < h * v; i++)
+	LOOP(
+		writes(i, s->parts, bytes(s->part, sizeof(s->part)))
+		keeps(i >= 0 && i <= h * v && s->parts == entered(s->parts) + i)
+		keeps(!i || s->part[entered(s->parts)].component == k)
+		keeps(PARTS_ADDED(s, dc, ac, slot, entered(s->parts))) keeps(PARTS_STILL(s, entered(s->parts)))
+		lessens(h * v - i)
+	)
+		s->part[s->parts++] = (Part) { .component = k, .scale = c->scale, .step = h, .x = i % h, .y = i / h, .blocks = h * v - i,
+			.dc = dc, .ac = AC + ac, .slot = slot, .stride = c->stride, .row_bytes = c->row_bytes };
+}
+
 /* Add the blocks of a component to the MCUs of a scan. id: which one it is.
  * codes: which ones it has, as in the header. alone: whether there is no other
- * component */
+ * component. Proof: any-tables */
 static int
 add_component(JpegReader *r, Scan *s, int id, int codes, int slot, int alone)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)))
 	needs(object(s, sizeof(*s)) && KIND(s) && s->parts >= 0 && s->parts <= MOST_PARTS && codes >= 0 && codes < 256)
-	needs(QUANT_SAID(r) && s->number)
-	writes(ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt)
-	gives(s->parts >= 0 && s->parts <= MOST_PARTS && QUANT_SAID(r) && QUANT_WRONG(before))
+	needs(slot >= 0 && slot < 4) needs(HEADER_KNOWN(r->codes)) needs(QUANT_SAID(r) && s->number)
+	needs(SLOT_FITS(s, slot, codes)) needs(!USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
+	writes(ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt ALSO(coded_say))
+	gives(!NO_SUMS_THEN(s, before) || NO_SUMS(s))
+	gives(s->parts >= 0 && s->parts <= MOST_PARTS)
+	gives(returned || (s->parts >= before(s->parts) && PARTS_STAY(s) && PARTS_ADDED(s, codes >> 4, codes & 15, slot, before(s->parts))))
+	gives(returned || (codes >> 4 < AC && (codes & 15) < AC))
+	gives(returned || !USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
+	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || NAMED_PART(r, s, id, before(s->parts)))
 )
 {
@@ -3945,6 +4329,8 @@ PROMISE(
 	const int dc = codes >> 4, ac = codes & 15;
 	if (dc > 3 || ac > 3)
 		return 422;
+	SAYS_KNOWN(r->codes, dc);
+	SAYS_KNOWN(r->codes, AC + ac);
 	const int needs_dc = !s->first && !s->high, known = r->codes[dc].known;
 	if (r->arithmetic ? (needs_dc && r->least[dc] > r->most[dc]) || (s->last && (!r->low[ac] || r->low[ac] > 63)) :
 		(needs_dc && known != 1 && !(r->lossless && known == LOSSLESS_ONLY)) || (s->last && r->codes[AC + ac].known != 1))
@@ -3956,30 +4342,62 @@ PROMISE(
 	const int h = alone ? 1 : c->h, v = alone ? 1 : c->v, first = s->parts;
 	if (h < 1 || h > (s->coding ? 4 : 2) || v < 1 || v > 4 || first + h * v > MOST_PARTS)
 		return 422;
-	for (int i = 0; i < h * v; i++)
-	LOOP(
-		writes(i, s->parts, bytes(s->part, sizeof(s->part)))
-		keeps(i >= 0 && i <= h * v && s->parts == first + i)
-		keeps(!i || s->part[first].component == k)
-		lessens(h * v - i)
-	)
-		s->part[s->parts++] = (Part) { .component = k, .scale = c->scale, .step = h, .x = i % h, .y = i / h, .blocks = h * v - i,
-			.dc = dc, .ac = AC + ac, .slot = slot, .stride = c->stride, .row_bytes = c->row_bytes };
+	add_blocks(s, c, k, h, v, dc, ac, slot);
 	return 0;
 }
 
-/* Prepare the scan with this header. Its kind is known.
- * Proof: no-tables; separate */
+/* Add all components of a scan to its MCUs, as in its header. Proof: closed-tables */
+INLINE int
+add_components(JpegReader *r, Scan *s, const uint8_t *p, int count)
+PROMISE(
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)) && object(s, sizeof(*s)) && KIND(s) && !s->parts)
+	needs(count >= 1 && count <= 4 && object(p, 4 + 2 * count)) needs(HEADER_KNOWN(r->codes)) needs(QUANT_SAID(r) && s->number)
+	writes(ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt ALSO(coded_say))
+	gives(!NO_SUMS_THEN(s, before) || NO_SUMS(s))
+	gives(returned || (s->parts >= count && s->parts <= MOST_PARTS))
+	gives(returned || !USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
+	gives(QUANT_SAID(r) && QUANT_WRONG(before))
+)
+{
+	SAYS_NO_PARTS(s, r->codes);
+	for (int i = 0; i < count; i++)
+	LOOP(
+		writes(i, ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt ALSO(coded_say))
+		keeps(!NO_SUMS_THEN(s, entered) || NO_SUMS(s))
+		keeps(i >= 0 && i <= count && s->parts >= i && s->parts <= MOST_PARTS)
+		keeps(PARTS_NAMED(s, p, i))
+		keeps(!USUAL_KIND(r, s) || SCAN_CODED_BY(s, r->codes))
+		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
+		lessens(count - i)
+	)
+	{
+		/* Use the same tables as another component with the same codes. */
+		int slot = 0;
+		while (slot < i && p[2 + 2 * slot] != p[2 + 2 * i])
+		COUNTS(slot, i)
+			slot++;
+		only_proof(const int before_part = s->parts;)
+		const int status = add_component(r, s, p[1 + 2 * i], p[2 + 2 * i], slot, count == 1);
+		if (status)
+			return status;
+		only_proof(__CPROVER_assert(NAMED_PART(r, s, p[1 + 2 * i], before_part), "the scan gives its band to the named component");)
+	}
+	return 0;
+}
+
+/* Prepare the scan with this header. Its kind is known. Proof: any-tables; separate */
 static int
 start_scan(JpegReader *r, const uint8_t *p, int n only_proof(, const uint8_t *payload, int length))
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->codes, MOST_CODES * sizeof(Codes)) && object(r->scan, sizeof(Scan)))
-	needs(KIND(r->scan) && CONTENTS(p, n) && QUANT_SAID(r) && BAND_READ(r, r->scan, p, n))
+	needs(KIND(r->scan) && CONTENTS(p, n) && QUANT_SAID(r) && BAND_READ(r, r->scan, p, n)) needs(HEADER_KNOWN(r->codes))
 	needs(points(payload, p) && length == n)
-	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt)
+	writes(r->scans, ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt ALSO(begun_says) ALSO(coded_say))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || NEXT_NUMBER(r))
 	gives(returned || (r->scan->parts >= p[0] && r->scan->parts <= MOST_PARTS && BAND_READ(r, r->scan, p, n)))
+	gives(returned || !USUAL_SCAN(r->scan, r->progressive) || SCAN_CODED_BY(r->scan, r->codes))
+	gives(returned || !NO_SUMS_THEN(r->scan, before) || CLOSED(begun_says, SCAN_BEGUN(r->scan)))
 )
 {
 	Scan *const s = r->scan;
@@ -3996,24 +4414,9 @@ PROMISE(
 	s->number = ++r->scans;
 	s->parts = 0;
 	s->coding = r->arithmetic ? ARITHMETIC_CODES : r->lossless ? LOSSLESS_CODES : r->deep && !s->first ? PLAIN_CODES : USUAL_CODES;
-	for (int i = 0; i < count; i++)
-	LOOP(
-		writes(i, ALL_SEEN(r), s->parts, bytes(s->part, sizeof(s->part)), bytes(s->last_dc, sizeof(s->last_dc)), said_dqt)
-		keeps(i >= 0 && i <= count && s->parts >= i && s->parts <= MOST_PARTS && QUANT_SAID(r) && QUANT_WRONG(entered))
-		lessens(count - i)
-	)
-	{
-		/* Use the same tables as another component with the same codes. */
-		int slot = 0;
-		while (slot < i && p[2 + 2 * slot] != p[2 + 2 * i])
-		COUNTS(slot, i)
-			slot++;
-		only_proof(const int before_part = s->parts;)
-		const int status = add_component(r, s, p[1 + 2 * i], p[2 + 2 * i], slot, count == 1);
-		if (status)
-			return status;
-		only_proof(__CPROVER_assert(NAMED_PART(r, s, p[1 + 2 * i], before_part), "the scan gives its band to the named component");)
-	}
+	const int status = add_components(r, s, p, count);
+	if (status)
+		return status;
 	/* first_row() knows only one more table for up to five other blocks. */
 	const int others = s->part->blocks;
 	int mixed = s->parts - others > 5;
@@ -4653,6 +5056,12 @@ PROMISE(
 /* The data of the current scan is behind its header with n bytes. */
 INLINE void
 pass_header(JpegReader *r, int n)
+PROMISE(
+	needs(object(r, sizeof(*r)) && object(r->scan, sizeof(Scan)) && n >= 0 && n < 1 << 16)
+	writes(r->skipping, r->pos, r->first_data, r->scan->pos)
+	gives(r->pos == before(r->pos) + n + 4 && r->scan->pos == r->pos)
+	gives(r->first_data == (r->scans == 1 ? r->pos : before(r->first_data)))
+)
 {
 	r->skipping = is_unused(r);
 	r->pos += n + 4;
@@ -4664,13 +5073,13 @@ pass_header(JpegReader *r, int n)
 /* In promises: what this changes besides the reader and the picture */
 #define START_TABLES numbers.last, lanes.values, lanes.room, said_dqt
 
-/* The lanes have their own memory. It's only there if they can be used. */
+/* The lanes have their own memory. It's only there if they can be used. Proof: any-tables */
 static void
 allocate_lanes(JpegReader *r)
 PROMISE(
-	needs(object(r, sizeof(*r)) && object(r->scan, sizeof(Scan)) && NO_LANES(r))
-	writes(FIELDS(r, lane_memory, lane_size), r->scan->lanes, lanes.values, lanes.room, heap)
-	gives(READER_LANES(r))
+	needs(object(r, sizeof(*r)) && object(r->scan, sizeof(Scan)) && NO_LANES(r)) needs(CLOSED(begun_says, SCAN_BEGUN(r->scan)) && HEADER_CODED(r))
+	writes(FIELDS(r, lane_memory, lane_size), r->scan->lanes, lanes.values, lanes.room, heap ALSO(begun_says) ALSO(coded_say))
+	gives(READER_LANES(r)) gives(CLOSED(begun_says, SCAN_BEGUN(r->scan)) && HEADER_CODED(r))
 )
 {
 	int all = 1;
@@ -4688,18 +5097,17 @@ PROMISE(
 	r->scan->lanes = all;
 }
 
-/* Get ready for the first scan. */
+/* Get ready for the first scan. Proof: closed-tables */
 static int
 first_scan(JpegReader *r, Image *img)
 PROMISE(
-	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r))
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)) && READER_EMPTY(r)) needs(HEADER_STATE(r) && NEW_SCAN(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
 	needs(PROFILE(img->profile) && QUANT_SAID(r))
-	writes(FIELDS(r, component, base), FIELDS(r, coefficients, lane_size), whole(r->codes), whole(r->scan), START_TABLES, PICTURE_BEGINS(img), heap)
-	gives(PROFILE_THEN(img->profile))
+	writes(FIELDS(r, component, base), FIELDS(r, coefficients, lane_size), whole(r->codes), whole(r->scan), START_TABLES, PICTURE_BEGINS(img), heap ALSO(begun_says) ALSO(coded_say) ALSO(whole(known_say)))
+	gives(PROFILE_THEN(img->profile)) gives(QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) : READER_STARTED(r, img) && READER_BEGINS_SCAN(r)) gives(returned || HEADER_STATE(r))
 	gives(COLOR_GRID(img))
-	gives(returned ? READER_OWNED(r) && RESULT_OWNED(img) : READER_STARTED(r, img))
-	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || PAST_SOS(r, img))
 )
 {
@@ -4777,17 +5185,17 @@ PROMISE(
 	img->frame = img->planes = NULL;
 }
 
-/* Read everything up to the first scan, and get ready for it. Proof: separate; no-tables */
+/* Read everything up to the first scan, and get ready for it. Proof: closed-tables; separate; no-tables */
 static int
 read_headers(JpegReader *r, Image *img)
 PROMISE(
-	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_INPUT(r) && READER_EMPTY(r))
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && READER_INPUT(r) && READER_EMPTY(r)) needs(HEADER_STATE(r) && NEW_SCAN(r))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && RESULT_EMPTY(img))
 	needs(PROFILE(img->profile) && QUANT_SAID(r))
 	writes(READER_BEGINS(r, img), START_TABLES, heap)
 	gives(PROFILE_THEN(img->profile))
 	gives(COLOR_GRID(img))
-	gives(COMPONENTS(r) && (returned ? READER_EMPTY(r) && RESULT_EMPTY(img) : READER_STARTED(r, img)))
+	gives(COMPONENTS(r) && (returned ? READER_EMPTY(r) && RESULT_EMPTY(img) : READER_STARTED(r, img) && READER_BEGINS_SCAN(r))) gives(returned || HEADER_STATE(r))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || (NEXT_NUMBER(r) && r->scan->pos == r->pos))
 )
@@ -4798,7 +5206,8 @@ PROMISE(
 	while (!status)
 	LOOP(
 		writes(status, r->pos, r->behind_scan, SEGMENT_CHANGES(r), FIELDS(r, w, component), said_dqt)
-		keeps(COMPONENTS(r) && r->pos <= img->len && QUANT_SAID(r) && QUANT_WRONG(entered))
+		keeps(COMPONENTS(r) && r->pos <= img->len && (status > 0 || HEADER_STATE(r)))
+		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
 		status = read_segment(r, img only_proof(, &(size_t) { 0 }));
@@ -4811,14 +5220,14 @@ PROMISE(
 
 /* ---- All together ---- */
 
-/* Get ready for another scan. */
+/* Get ready for another scan. Proof: closed-tables */
 static int
 next_scan(JpegReader *r, const Image *img)
 PROMISE(
-	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes)))
-	needs(object(img, sizeof(*img)) && object(img->src, img->len) && QUANT_SAID(r))
-	writes(r->pos, FIELDS(r, scans, skipping), ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt)
-	gives(QUANT_SAID(r) && QUANT_WRONG(before) && (returned || (r->pos <= img->len && r->pos > before(r->pos))))
+	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(r->scan, sizeof(Scan)) && object(r->codes, MOST_CODES * sizeof(Codes))) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
+	needs(object(img, sizeof(*img)) && object(img->src, img->len))
+	writes(r->pos, FIELDS(r, scans, skipping), ALL_SEEN(r), whole(r->scan), numbers.last, said_dqt ALSO(begun_says) ALSO(coded_say))
+	gives(returned || (r->pos <= img->len && r->pos > before(r->pos) && r->buffered)) gives(QUANT_SAID(r) && QUANT_WRONG(before))
 	gives(returned || PAST_SOS(r, img))
 )
 {
@@ -4834,7 +5243,7 @@ PROMISE(
 }
 
 /* In promises: what reading such a scan changes */
-#define SCAN_DATA_CHANGES(r) r->pos, r->behind_scan, r->keeping, whole(r->scan), whole(r->input)
+#define SCAN_DATA_CHANGES(r) r->pos, r->behind_scan, r->keeping, whole(r->scan), whole(r->input) ALSO(begun_says) ALSO(coded_say)
 
 /* A skipped scan goes to its own saved marker, or searches from the first
  * byte of its data when there is no such position. */
@@ -4848,7 +5257,7 @@ read_one_of_scans(JpegReader *r, const Image *img)
 PROMISE(
 	needs(object(r, sizeof(*r)) && COMPONENTS(r) && object(img, sizeof(*img)) && object(img->src, img->len))
 	needs(r->room >= 1 && object(r->coefficients, r->room)) needs(READER_KEPT(r)) needs(READER_INPUT(r) && r->pos <= img->len)
-	writes(TABLE_CHANGES, numbers.shared, SCAN_DATA_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes))
+	writes(TABLE_CHANGES, SCAN_DATA_CHANGES(r), whole(r->coefficients); IF_ANY(r->kept); IF_ANY(r->kept_codes))
 	gives(r->pos <= img->len && (returned || r->pos >= before(r->pos)))
 	gives(returned || (!r->skipping && (!r->buffered || r->band >= r->down)) || SKIPPED_TO(r, img))
 )
@@ -4878,12 +5287,12 @@ PROMISE(
 }
 
 /* Read the data of the current scan, or pass it.
- * Proof: cases FOR_PLANES */
+ * Proof: any-tables; cases FOR_PLANES */
 static int
 read_scan_data(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r) && r->pos <= img->len)
+	needs(READER_INPUT(r) && r->pos <= img->len && (r->buffered || READER_BEGINS_SCAN(r)))
 	writes(SCAN_TABLES)
 	writes(SCAN_DATA_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(r->pos <= img->len && (returned || r->pos >= before(r->pos)))
@@ -4907,16 +5316,17 @@ PROMISE(
 }
 
 /* Read the next segment, and the data behind it if that's the header of a scan.
- * Proof: cases FOR_PLANES; no-tables; separate */
+ * Proof: closed-tables; cases FOR_PLANES; no-tables; separate */
 INLINE int
 read_next(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r) && r->pos <= img->len && QUANT_SAID(r))
+	needs(READER_INPUT(r) && r->pos <= img->len) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(returned || (r->pos <= img->len && r->pos > before(r->pos)))
-	gives(COMPONENTS(r) && RESULT_STATE(r, img) && QUANT_SAID(r) && QUANT_WRONG(before))
+	gives(COMPONENTS(r) && RESULT_STATE(r, img) && (returned > 0 || HEADER_STATE(r)))
+	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
 	int status = read_segment(r, img only_proof(, &(size_t) { 0 }));
@@ -4925,24 +5335,25 @@ PROMISE(
 	return status;
 }
 
-/* Read the data of the first scan, and everything up to the end of the picture.
- * Proof: cases FOR_PLANES */
+/* Read everything behind the first scan, up to the end of the picture.
+ * Proof: closed-tables; cases FOR_PLANES */
 static int
 read_parts(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r) && r->pos <= img->len && QUANT_SAID(r))
+	needs(READER_INPUT(r) && r->pos <= img->len && RESULT_STATE(r, img)) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(RESULT_STATE(r, img))
 	gives(QUANT_SAID(r) && QUANT_WRONG(before))
 )
 {
-	int status = read_scan_data(r, img);
+	int status = 0;
 	while (!status)
 	LOOP(
 		writes(status, JPEG_TABLES, PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
-		keeps((status || r->pos <= img->len) && COMPONENTS(r) && RESULT_STATE(r, img) && QUANT_SAID(r) && QUANT_WRONG(entered))
+		keeps((status || r->pos <= img->len) && COMPONENTS(r) && RESULT_STATE(r, img) && (status > 0 || HEADER_STATE(r)))
+		keeps(QUANT_SAID(r) && QUANT_WRONG(entered))
 		lessens(!status, img->len - r->pos)
 	)
 		status = read_next(r, img);
@@ -4967,12 +5378,12 @@ PROMISE(
 }
 
 /* Read all scans.
- * Proof: cases FOR_PLANES */
+ * Proof: closed-tables; cases FOR_PLANES */
 static int
 read_scans(JpegReader *r, Image *img)
 PROMISE(
 	FOR_READER(r, img)
-	needs(READER_INPUT(r) && QUANT_SAID(r))
+	needs(READER_INPUT(r) && READER_BEGINS_SCAN(r)) needs(HEADER_STATE(r)) needs(QUANT_SAID(r))
 	writes(JPEG_TABLES)
 	writes(PART_CHANGES(r), RESULT_CHANGES(r, img); MEMORY_CHANGES(r))
 	gives(RESULT_STATE(r, img))
@@ -4981,7 +5392,9 @@ PROMISE(
 {
 	if (r->pos > img->len)
 		return 422;
-	const int status = read_parts(r, img);
+	int status = read_scan_data(r, img);
+	if (!status)
+		status = read_parts(r, img);
 	return status == PICTURE_ENDS ? finish_scans(r, img) : status > 0 ? status : 422;
 }
 
