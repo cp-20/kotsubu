@@ -42,6 +42,11 @@ typedef struct {
 _Static_assert(sizeof(Result) == 52, "Update core.mjs when changing the wasm32 result ABI");
 static Result last;
 
+/* One conversion owns the result until free_output(). No failed
+ * attempt has any pieces to hand to the next caller. */
+#define NO_OUTPUT(o) (!(o)->first && !(o)->last && !(o)->size)
+#define CURRENT_RESULT (!last.status || NO_OUTPUT(&last.out))
+
 EMSCRIPTEN_KEEPALIVE
 void
 free_output(void)
@@ -49,7 +54,7 @@ PROMISE(
 	needs(ANY_BLOCK(last.vector))
 	writes(last.out, pointer(last.vector), heap)
 	frees(last.vector)
-	gives(missing(last.vector))
+	gives(missing(last.vector) && NO_OUTPUT(&last.out))
 )
 {
 	output_clear(&last.out);
@@ -232,7 +237,11 @@ PROMISE(
 	needs(object(out, sizeof(Output)))
 	writes(pointer(img->src), pointer(img->scratch), pointer(img->filter), pointer(img->frame), pointer(img->planes), img->profile, *out, last, heap)
 	frees(IMAGE_MEMORY(img))
-	gives(missing(last.vector))
+	gives(missing(last.vector) && CURRENT_RESULT)
+	gives(!status || last.status == status)
+	gives(last.w == img->width && last.h == img->height && last.frames == img->frames && last.general == img->general)
+	gives(last.source_w == img->source_w && last.source_h == img->source_h)
+	gives(last.out.first == out->first && last.out.last == out->last && last.out.size == out->size)
 	gives(missing(img->src) && missing(img->scratch) && missing(img->filter) && missing(img->frame) && missing(img->planes))
 	gives(missing(img->profile.bytes) && img->profile.size == 0)
 )
@@ -348,7 +357,7 @@ PROMISE(
 	needs(from == NULL || (ANIMATION(from) && ANIMATION_NEW(from) && from->w == w && from->h == h))
 	needs(RESULT_NONE(&s->img) && s->movie == NULL && s->shrink == NULL && s->index == 0)
 	writes(s->w, s->h, s->loops, pointer(s->movie), READS_FILE(&s->img), s->img.transpose, s->img.general, s->img.animated, s->img.frames, heap)
-	gives(returned || (s->w == w && s->h == h && s->img.frames == frames))
+	gives(returned || (s->w == w && s->h == h && s->img.frames == frames && s->index == 0 && s->loops == loops))
 	gives(!returned || ANY_FILTER(s->img.filter))
 	gives(!returned || ANY_BLOCK(s->img.frame))
 	gives(!returned || missing(s->movie))
@@ -392,6 +401,16 @@ PROMISE(
 		canvas[i] = canvas[i] >> 24 ? canvas[i] : 0;
 }
 
+#ifdef CBMC
+/* Compare the duration at the actual writer call, on every path through
+ * the filter. A successful frame already advanced the sequence once. */
+#define movie_add(m_, img_, ms_, changed_, marks_, loss_) ({ \
+	__CPROVER_assert((m_) == s->movie && (ms_) == selected_ms && s->index == next_index, \
+		"the movie gets the duration of this frame at its own index"); \
+	movie_add(m_, img_, ms_, changed_, marks_, loss_); \
+})
+#endif
+
 /* Add the next canvas. Only pixels in this part can have changed, and if there are marks, only those with one.
  * Then transparent ones are zero. lossy is the place of a frame that had losses, or empty. */
 static int
@@ -411,12 +430,15 @@ PROMISE(
 	Image *img = &s->img;
 	if (s->index >= img->frames || duration < 0 || duration > 0xffffff)
 		return 422;
+	only_proof(const int selected_ms = duration, next_index = s->index + 1;)
 	++s->index;
 	if (!movie_remember(s->movie, img))
 		return 413;
 	exchanged(img->width, img->height);
 	if (s->index == 1)
 		part = (Rect) { 0, 0, s->w, s->h };
+	only_proof(__CPROVER_assert(next_index != 1 || (!part.x && !part.y && part.w == s->w && part.h == s->h),
+		"the first submitted frame covers the whole canvas");)
 	inside(part.y, part.h, s->h, s->w);
 	/* This only compares the canvas with what is on the screen, so it needs no copy. */
 	if (marks && !img->filter && !s->shrink && movie_compares(s->movie)) {
@@ -439,12 +461,17 @@ PROMISE(
 	return movie_add(s->movie, img, duration, changed, NULL, img->filter ? (Rect) { 0 } : lossy);
 }
 
+#ifdef CBMC
+#undef movie_add
+#endif
+
 static int
 sequence_finish(Sequence *s, Output *out)
 PROMISE(
 	needs(object(s, sizeof(Sequence)) && MOVIE(s->movie) && object(out, sizeof(Output)))
 	writes(whole(s->movie), *out, heap)
 	gives(MOVIE_CHECKED(s->movie))
+	gives(s->index == s->img.frames || returned == 422)
 )
 {
 	if (s->index != s->img.frames)
@@ -490,6 +517,7 @@ PROMISE(
 	needs(a->is_png || a->index == 0 || a->marks || a->rgba)
 	writes(*duration, heap, ANIMATION_CHANGES(a))
 	gives(ANIMATION_STATE(a))
+	gives(returned || (a->index == before(a->index) + 1 && *duration >= 0 && *duration <= 0xffffff))
 )
 {
 	return a->is_png ? apng_next(a, duration) : webp_next(a, duration);
@@ -550,31 +578,45 @@ PROMISE(
 	return s->shrink || img->filter ? 0 : 413;
 }
 
+#ifdef CBMC
+/* If a frame makes the fast filter stop, its canvas and duration must be
+ * forwarded once the general filter is ready, before reading another. */
+#define sequence_add(s_, pixels_, ms_, part_, marks_, loss_) ({ \
+	__CPROVER_assert((s_) == s && (pixels_) == (uint8_t *) a->canvas && (ms_) == *drawn_ms && s->index + 1 == a->index, \
+		"the next submission is exactly the frame just drawn"); \
+	sequence_add(s_, pixels_, ms_, part_, marks_, loss_); \
+})
+#endif
+
 /* Draw frames, and append them to the movie: up to the end, or up to one with pixels that shrink_update() doesn't know. That one is only drawn, and
  * `duration` and `part` are about it. Proof: separate */
 static int
-add_frames(Sequence *s, Animation *a, int *duration, Rect *part)
+add_frames(Sequence *s, Animation *a, int *duration, Rect *part only_proof(, int *drawn_ms))
 PROMISE(
 	needs(ANIMATION(a) && a->marks && object(s, sizeof(Sequence)) && s->w == a->w && s->h == a->h)
 	needs(object(duration, sizeof(int)) && object(part, sizeof(Rect)))
+	needs(object(drawn_ms, sizeof(int)) && a->index == s->index && a->frames == s->img.frames)
 	SEQUENCE(needs, s, 1)
-	writes(*duration, *part, SEQUENCE_CHANGES(s); ANIMATION_CHANGES(a))
+	writes(*duration, *part, *drawn_ms, SEQUENCE_CHANGES(s); ANIMATION_CHANGES(a))
 	gives(ANIMATION_STATE(a) && SEQUENCE_STATE(s))
-	gives(returned || s->index == s->img.frames || (s->shrink && IN_CANVAS(*part, s->w, s->h)))
+	gives(returned || (s->index == s->img.frames ? a->index == s->index :
+		s->shrink && IN_CANVAS(*part, s->w, s->h) && a->index == s->index + 1 && *duration == *drawn_ms))
 )
 {
 	int status = 0;
 	exchanged(a->w, a->h);
 	while (!status && s->index < s->img.frames)
 	LOOP(
-		writes(status, *duration, *part, SEQUENCE_CHANGES(s); ANIMATION_CHANGES(a))
+		writes(status, *duration, *part, *drawn_ms, SEQUENCE_CHANGES(s); ANIMATION_CHANGES(a))
 		keeps(ANIMATION_STATE(a) && SEQUENCE_STATE(s))
+		keeps(status || a->index == s->index)
 		lessens(status ? 0 : s->img.frames - s->index + 1)
 	)
 	{
 		/* The old rectangle can be cleared or restored before the new one is drawn. */
 		const Rect old = a->gone ? a->last : (Rect) { 0 };
 		status = animation_next(a, duration);
+		only_proof(if (!status) *drawn_ms = *duration;)
 		*part = rect_join(old, a->last);
 		if (!status && s->shrink && a->faint)
 			return 0;
@@ -590,6 +632,7 @@ static int
 add_animation(Sequence *s, Animation *a)
 {
 	int status = 0, duration;
+	only_proof(int noted; int *const drawn_ms = &noted;)
 	Rect part;
 	exchanged(a->w, a->h);
 	exchanged(a->h, MARK_WORDS(a->w));
@@ -599,17 +642,21 @@ add_animation(Sequence *s, Animation *a)
 	if (s->img.filter && a->orientation == 1 && !s->img.pad_x && !s->img.pad_y)
 		status = reduce_marks(s, a, 1);
 	if (!status)
-		status = add_frames(s, a, &duration, &part);
+		status = add_frames(s, a, &duration, &part only_proof(, drawn_ms));
 	/* The others need a filter that knows all pixels. */
 	if (!status && s->index < s->img.frames) {
 		status = reduce_marks(s, a, 0);
 		if (!status)
 			status = sequence_add(s, (uint8_t *) a->canvas, duration, part, a->marks, a->webp.lossy ? a->last : (Rect) { 0 });
 		if (!status)
-			status = add_frames(s, a, &duration, &part);
+			status = add_frames(s, a, &duration, &part only_proof(, drawn_ms));
 	}
 	return status;
 }
+
+#ifdef CBMC
+#undef sequence_add
+#endif
 
 static int
 all_frames(Animation *a, Image *img, const Settings *config, Output *out)
@@ -619,11 +666,14 @@ PROMISE(
 	needs(object(config, sizeof(Settings)) && object(out, sizeof(Output)))
 	writes(img->width, img->height, img->source_w, img->source_h, img->frames, img->general, img->animated, *out, whole(shrink_palette), heap, pointer(a->marks), ANIMATION_CHANGES(a))
 	gives(img->animated && ANY_BLOCK(a->marks))
+	gives(returned || (a->index == a->frames && img->frames == a->frames))
 )
 {
 	Sequence s = { .img = *img };
 	/* It counts for the size of the result, but still belongs to the animation. */
 	s.img.profile = a->profile;
+	only_proof(__CPROVER_assert(!s.index && !a->index && s.img.profile.bytes == a->profile.bytes && s.img.profile.size == a->profile.size,
+		"the new movie starts at zero and uses the profile of this animation");)
 	int status = sequence_open(&s, config, a, a->w, a->h, a->frames, a->plays, a->orientation);
 	if (!status)
 		status = add_animation(&s, a);
@@ -778,7 +828,7 @@ PROMISE(
 	needs(object(data, len))
 	writes(whole(data), last, whole(shrink_palette), heap)
 	frees(data)
-	gives(missing(last.vector))
+	gives(returned == &last && missing(last.vector) && CURRENT_RESULT)
 )
 {
 	const int target = FORMAT_IN(ways);
@@ -788,6 +838,8 @@ PROMISE(
 		.lossless = target == WEBP_OUT && wants_lossless(quality, LOSSLESS_IN(ways)), .whole_colors = target != WEBP_OUT && WANTS_FINE(quality, COLORS_IN(ways)) };
 	Settings config;
 	Output out = { 0 };
+	only_proof(__CPROVER_assert(NO_OUTPUT(&out) && !img.profile.bytes && !img.profile.size && !img.animated && img.frames == 1 && img.careful == careful,
+		"each attempt has its own empty output and initial image");)
 	int status = configuration(&config, quality, ways, img.lossless);
 	if (x < 0 || y < 0 || x > 8192 || y > 8192 || target > RGBA_OUT)
 		status = 400;

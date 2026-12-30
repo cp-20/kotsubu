@@ -197,6 +197,7 @@ PROMISE(
 	needs(object(o, sizeof(Output)))
 	CHECKED_END(o)
 	writes(*o, heap)
+	gives(!o->first && !o->last && !o->size)
 );
 Place output_end(const Output *o)
 PROMISE(

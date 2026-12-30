@@ -79,7 +79,7 @@ typedef struct {
 /* `at` is where the walk is. */
 #define APNG_WALKED(a) ((a)->png.walk.ended || (a)->png.walk.at == (a)->png.at)
 /* Nobody has read a frame yet. A PNG file is damaged if its chunks end in front of all image data. */
-#define ANIMATION_NEW(a) ((a)->is_png ? APNG_NEW(a) : WEBP_NEW(a))
+#define ANIMATION_NEW(a) (!(a)->index && !(a)->gone && !(a)->faint && ((a)->is_png ? !(a)->png.late && APNG_NEW(a) : WEBP_NEW(a)))
 #define APNG_NEW(a) ((a)->png.walk.ended || !(a)->png.walk.frames)
 #define WEBP_NEW(a) (FIRST_FRAME(&(a)->webp.file) && (a)->frames == (a)->webp.file.frames)
 #define WEBP_STATE(a) (CHUNKS(&(a)->webp.file) && (a)->webp.file.end <= (a)->size && (a)->webp.file.w == (a)->w && (a)->webp.file.h == (a)->h)
