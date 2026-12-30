@@ -218,9 +218,17 @@ PROMISE(
 );
 #define SKIP_WORD(t, word) skip_word(t, word, sizeof(word) - 1)
 
-/* Ignore the case of ASCII letters in CSS keywords and language tags. */
+#ifdef CBMC
+#include "../proofs/memory/svg-search.h"
+#endif
+
+/* Ignore the case of ASCII letters in CSS keywords and language tags. Proof: values; no-tables; separate */
 int same_letters(const char *a, const char *b, size_t n)
-PROMISE(needs(n <= 512 && object(a, n) && object(b, n)) writes());
+PROMISE(
+	needs(n <= 512 && object(a, n) && object(b, n))
+	writes()
+	SVG_COMPARED(a, b, n)
+);
 static inline int
 skip_letters(Text *t, const char *word, size_t n)
 PROMISE(

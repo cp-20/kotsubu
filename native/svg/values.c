@@ -210,7 +210,7 @@ int
 same_letters(const char *a, const char *b, size_t n)
 {
 	for (size_t i = 0; i < n; i++)
-	COUNTS(i, n)
+	LOOP(writes(i) keeps(i <= n) SVG_COMPARE(a, b, n, i) lessens(n - i))
 		if (a[i] != b[i] && (!is_letter(a[i]) || (a[i] | 32) != (b[i] | 32)))
 			return 0;
 	return 1;

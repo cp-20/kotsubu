@@ -300,10 +300,15 @@ PROMISE(
 	return 1;
 }
 
-/* Whether this word of small letters is anywhere in the text of the document */
+/* Whether this word of small letters is anywhere in the text of the document. Proof: values; separate */
 static int
 is_mentioned(const Document *d, const char *word, size_t n)
-PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes() gives(returned == 0 || returned == 1))
+PROMISE(
+	needs(TREE(d) && n >= 3 && n <= 64 && object(word, n))
+	writes(SVG_WROTE)
+	gives(returned == 0 || returned == 1)
+	SVG_REPORT(d, word, n)
+)
 {
 	const char *const text = d->text;
 	const size_t length = d->length;
@@ -312,24 +317,28 @@ PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes() gives(re
 	/* Files can be large, and most of it is numbers. So look for the first
 	 * three letters in 16 places at once. */
 	for (; i + 18 <= length; i += 16)
-	LOOP(writes(i) keeps(i % 16 == 0 && i <= length) lessens(length - i))
+	LOOP(writes(i SVG_ANSWER) keeps(i % 16 == 0 && i <= length) SVG_SEARCH(i) lessens(length - i))
 	{
 		v128_t same = wasm_i8x16_splat(-1);
 		for (int k = 0; k < 3; k++)
-		COUNTS(k, 3, same)
+		LOOP(writes(k, same) keeps(k >= 0 && k <= 3) SVG_SIXTEEN(i) lessens(3 - k))
 			same = wasm_v128_and(same, wasm_i8x16_eq(wasm_v128_or(wasm_v128_load(text + i + k), small), wasm_i8x16_splat(word[k])));
 		for (uint32_t places = wasm_i8x16_bitmask(same); places; places &= places - 1)
-		LOOP(writes(places) keeps(places <= 0xffff) lessens(places))
+		LOOP(writes(places SVG_ANSWER) keeps(places <= 0xffff) SVG_MORE(i) lessens(places))
 		{
 			const size_t at = i + (size_t) __builtin_ctz(places);
-			if (at + n <= length && same_letters(text + at, word, n))
+			if (at + n <= length && same_letters(text + at, word, n)) {
+				only_proof(SVG_THERE(at))
 				return 1;
+			}
 		}
 	}
 	for (; i + n <= length; i++)
-	LOOP(writes(i) keeps(i <= length) lessens(length - i))
-		if (same_letters(text + i, word, n))
+	LOOP(writes(i SVG_ANSWER) keeps(i <= length) SVG_SEARCH(i) lessens(length - i))
+		if (same_letters(text + i, word, n)) {
+			only_proof(SVG_THERE(i))
 			return 1;
+		}
 	return 0;
 }
 
@@ -337,10 +346,15 @@ PROMISE(needs(TREE(d) && n >= 3 && n <= 64 && object(word, n)) writes() gives(re
 #define WORD_FOUND(place) (returned == (place) && (before(place) < 0 ? ((place) == 0 || (place) == 1) : (place) == before(place)))
 
 /* Whether something can be mixed with what is behind it. Only style sheets and
- * style attributes can say that. */
+ * style attributes can say that. Proof: values; separate */
 static int
 has_blends(Scene *s)
-PROMISE(needs(SOURCE(s)) writes(s->blends) gives(WORD_FOUND(s->blends)))
+PROMISE(
+	needs(SOURCE(s))
+	writes(s->blends SVG_ANSWER)
+	gives(WORD_FOUND(s->blends))
+	SVG_FIRST(s->document, s->blends, "mix-blend-mode")
+)
 {
 	static const char name[] = "mix-blend-mode";
 	if (s->blends < 0)
@@ -906,10 +920,15 @@ PROMISE(
 		draw_inside(s, t, &here->matrix, &(Box) { x, y, x + w, y + h }, number, &inside);
 }
 
-/* Whether something can have the paint of what is around it */
+/* Whether something can have the paint of what is around it Proof: values; separate */
 static int
 has_contexts(Scene *s)
-PROMISE(needs(SOURCE(s)) writes(s->contexts) gives(WORD_FOUND(s->contexts)))
+PROMISE(
+	needs(SOURCE(s))
+	writes(s->contexts SVG_ANSWER)
+	gives(WORD_FOUND(s->contexts))
+	SVG_FIRST(s->document, s->contexts, "context-")
+)
 {
 	static const char name[] = "context-";
 	if (s->contexts < 0)
