@@ -47,6 +47,24 @@ test("everything else gets a quality that is enough for nearly all pictures", as
         assert(same(await convert(small, { format, quality: "auto" }), await convert(small, { format, quality: enough[format] })), "a small picture says too little");
 });
 
+test("an AVIF animation gets a quality from its first frame, or the usual one if that needs much", async () => {
+    const size = [400, 300], film = async (...kinds) => sharp(await Promise.all(kinds.map(kind => pixels(...size, ...kind).png().toBuffer())), { join: { animated: true } }).webp({ lossless: true, delay: kinds.map(() => 90), loop: 0 }).toBuffer();
+    const calm = [12, false], busy = [60, false], flat = [0, true], found = [];
+    for (const kinds of [[calm, busy], [flat, calm], [busy, calm]]) {
+        const file = await film(...kinds), auto = await convert(file, { format: "avif", quality: "auto" });
+        assert.equal(auto.frames, 2);
+        // The same first frame as a still picture
+        const first = await pixels(...size, ...kinds[0]).png().toBuffer(), still = await convert(first, { format: "avif", quality: "auto" });
+        let quality = 55;
+        while (!same(still, await convert(first, { format: "avif", quality }))) assert(++quality <= enough.avif);
+        quality = quality > 65 ? enough.avif : quality + 1;
+        assert(same(auto, await convert(file, { format: "avif", quality })), `Q${quality}`);
+        found.push(quality);
+    }
+    assert(new Set(found).size > 1, String(found));
+    assert(found.some(q => q < enough.avif));
+});
+
 test("quality auto goes with the other options", async () => {
     const source = pixels(300, 200, 9), file = await source.clone().png().toBuffer(), exact = await convert(file, { quality: "auto", lossless: true });
     assert(Buffer.compare(await sharp(Buffer.from(exact.data)).removeAlpha().raw().toBuffer(), await source.clone().raw().toBuffer()) === 0);

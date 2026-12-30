@@ -463,8 +463,9 @@ The last two don't happen with `lossless: false`.
 The same number means something else for each picture: at Q80, a blue sky looks perfect, and a photo of grass has
 lost details that one sees. With `quality: "auto"`, no picture should look bad. Kotsubu looks at about 100 to 200 squares of
 16 × 16 pixels, and guesses how well the picture hides losses. That happens for still WebP files, which get between Q50 and Q80,
-and for still AVIF files, which get between Q55 and Q69. All others get a quality that is enough for nearly all pictures: Q75
-for JPEG, and Q80 or Q69 for WebP and AVIF animations, and for pictures with less than 16 of these squares.
+and for still AVIF files, which get between Q55 and Q69. AVIF animations get the quality of their first frame plus 1, or Q69 if
+that frame needs more than Q65. All others get a quality that is enough for nearly all pictures: Q75
+for JPEG, Q80 for WebP animations, and Q80 or Q69 for pictures with less than 16 of these squares.
 
 The goal is 75 points of [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2). The guess is about 3 points off, so
 some files look worse than that. For public pictures that no formula was fitted to, the files had these sizes compared with Q80 for
