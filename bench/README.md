@@ -143,6 +143,8 @@ little about other animations.
    package gets exactly this size with `fit: "fill"`, because its own
    `"contain"` often makes the picture one pixel smaller.
 3. An error only counts if a new process has it, too.
+   The same Workers also convert each picture with `format: "auto"` and `quality: "auto"`. For a still one, the other package writes an AVIF
+   file at quality 55 in these turns, so that the page can say how many of its AVIF files are done within 10 ms.
 4. Every eighth picture also becomes 128, 360, 640 and 1000 pixels large, as
    WebP, JPEG and PNG.
 5. Seven new processes show the CPU time until a Worker is ready, and what a
@@ -209,12 +211,12 @@ others with `--part=I/N`.
   photos are off.
 - **server:** three rounds with the still pictures of the run on all CPUs. Kotsubu has a
   thread for each CPU, sharp its own threads, and FFmpeg as many processes. The memory is what a process needs more than
-  Node.js with nothing in it.
+  Node.js with nothing in it. If this version isn't on npm yet, the step needs its file from `npm pack`: `--package=FILE`.
 - **memory:** the largest resident memory of a new process that converts one picture as in `whole`,
   the median of three. For Kotsubu and sharp, it's without the memory of a Node.js that does nothing. FFmpeg
   has no Node.js, so its whole process counts, with one thread. This step can run on any CPU, but how much of
   the file of Node.js counts depends on how Linux has it in its cache. That moves Kotsubu and sharp together, by up to 6 MB.
-- **options:** each option next to the same call without it, and next to the version before.
+- **options:** each option next to the same call without it, also `quality: "auto"` and that together with `format: "auto"`, and next to the version before.
 
 ### The pictures on the page
 
@@ -257,6 +259,11 @@ that are equally good:
   count if the difference in front of any background is at most one level of
   255, and the page says how many aren't exact.
 
+**Format and quality "auto"** can't be compared at the same number. So Kotsubu picks both for these small pictures, and the
+points of its file say which files of the other package count: those with the same points, on the lines between its WebP files
+at seven qualities and between its AVIF files at seven. If its WebP file without losses is smaller, or if ours has no losses either, that one counts.
+A picture is left out if no quality of the other package reaches these points. The page shows our bytes and those of its AVIF as parts of its WebP.
+
 What this can't say: a metric isn't an eye. The two metrics often disagree,
 and the page only gives SSIMULACRA2. The result is a mean over a wide range of
 qualities, so it can be different at the one that you use. It's also only
@@ -278,4 +285,5 @@ npm run bench:report
 npm run bench:check
 ```
 
-The last command also checks the numbers in both READMEs.
+`bench:report` also puts the numbers into both READMEs and `docs/limits.md`, and the last command checks them.
+The sentences about JPEG and `effort: "fast"` in `docs/limits.md` are written by hand.

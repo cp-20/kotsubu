@@ -1,7 +1,7 @@
 // node bench/versus.mjs times|scores [--smoke | --every=N] [--part=I/N] [NAME=PACKAGE_FOLDER ...]: Kotsubu and wasm-image-optimization
 //
 // Both run in local workerd, and make WebP files at quality 80 which fit into 360 and 1000 pixels.
-//   times   CPU time and bytes. Needs one CPU without other work: taskset -c 0 node bench/versus.mjs times
+//   times   CPU time and bytes, also of our format "auto" with quality "auto", next to an AVIF file of the other one. Needs one CPU without other work: taskset -c 0 node bench/versus.mjs times
 //   scores  SSIMULACRA2 and memory. Uses all CPUs.
 // Each step writes STEP-I.json, and versus-join.mjs makes one file of them. With --part, several computers share the work. The times
 // are only comparable from the same kind of CPU. If a step stops, the same command goes on where it was.
@@ -31,7 +31,8 @@ const others = process.argv.slice(3).filter(a => /^\w[\w.-]*=/.test(a)).map(a =>
 
 // As the README recommends it. The other package has nothing like warmUp().
 const kotsubu = from => `import { convert, warmUp } from ${JSON.stringify(from)};\nawait warmUp();\nexport const transform = (image, { height, format, ...options }) =>
-    format === "webp-fast" ? convert(image, { ...options, height, format: "webp", effort: "fast" }) : convert(image, { ...options, height, format });`;
+    format === "webp-fast" ? convert(image, { ...options, height, format: "webp", effort: "fast" })
+    : format === "auto" ? convert(image, { ...options, height, format, accept: ["avif", "webp"] }) : convert(image, { ...options, height, format });`;
 const codes = {
     k: kotsubu("kotsubu"),
     ...Object.fromEntries(others.map(([name, folder]) => [name, kotsubu(resolve(folder, "worker.mjs"))])),
@@ -81,7 +82,7 @@ class Runner {
         const before = this.used(), limit = new AbortController();
         const answer = this.app.dispatchFetch("http://localhost/" + path, { method: "POST", body }).then(async response => {
             const data = Buffer.from(await response.arrayBuffer());
-            return response.status === 200 ? { data, size: response.headers.get("x-size"), memory: Number(response.headers.get("x-linear-bytes")) } : { error: String(data).slice(0, 80) || "HTTP " + response.status };
+            return response.status === 200 ? { data, size: response.headers.get("x-size"), type: response.headers.get("content-type").replace("image/", ""), memory: Number(response.headers.get("x-linear-bytes")) } : { error: String(data).slice(0, 80) || "HTTP " + response.status };
         }, error => ({ error: "CRASH: " + String(error.message).slice(0, 60) })).catch(error => ({ error: "CRASH: " + String(error.message).slice(0, 60) }));
         const result = await Promise.race([answer, sleep(longest, { error: "TIMEOUT" }, { signal: limit.signal }).catch(() => {})]);
         limit.abort();
@@ -101,6 +102,8 @@ class Runner {
     }
 }
 
+/** An AVIF file of the other package with this quality looks about as good as ours with "auto". Its time hardly depends on it. */
+const avifLike = 55;
 const round = (n, digits) => +n.toFixed(digits);
 const target = (format, width, quality = 80) => `${format}/${quality}/${width}/${width}`;
 
@@ -155,11 +158,13 @@ async function times(list, tables) {
     // While one of them converts, the other one's data leaves the caches. So both run in turns (k o o k k o …), three or more in a
     // circle, because there and back the first and the last one would follow themselves more often. And ours never goes on alone: when the other package has converted a slow picture often enough, it converts this one in between.
     const photo = readFileSync((list.find(p => p.group === "photos") ?? some[0]).path);
-    /** { engine: { bytes, size, ms: the median time, n: how many times count } or { error } } */
-    async function both(p, format, width, most) {
-        const body = readFileSync(p.path), result = {}, taken = {}, rounds = smoke ? 2 : most;
-        const ours = await running.k.convert(body, target(format === "webp-fast" ? "webp" : format, width), warm);
-        const size = await sizeOf(p, width, ours), path = target(format, width), theirs = `${format.replace("-fast", "")}/80/${size}`;
+    /** { engine: { bytes, size, type, ms: the median time, n: how many times count } or { error } }. With format "auto", the other package
+        writes an AVIF file, or converts another picture in between if `alone`. */
+    async function both(p, format, width, most, alone = false) {
+        const body = readFileSync(p.path), result = {}, taken = {}, rounds = smoke ? 2 : most, auto = format === "auto";
+        const ours = await running.k.convert(body, target(format === "webp-fast" ? "webp" : format, width, auto ? "auto" : 80), warm);
+        const size = await sizeOf(p, width, ours), path = target(format, width, auto ? "auto" : 80), theirs = auto ? `avif/${avifLike}/${size}` : `${format.replace("-fast", "")}/80/${size}`;
+        if (alone) result.o = { error: "NOT ASKED" };
         for (let n = 0; n < rounds; n++) for (const id of engines.length > 2 ? engines.map((_, i) => engines[(i + n) % engines.length]) : n % 2 ? engines.toReversed() : engines) {
             const mine = taken[id] ??= [], last = mine.at(-1) ?? 0;
             // The first conversion doesn't count. Long ones need fewer repetitions.
@@ -167,10 +172,10 @@ async function times(list, tables) {
             const r = await running[id].convert(body, id === "o" ? theirs : path, warm);
             if (r.error) { result[id] = { error: r.error }; continue; }
             if (n && !r.fresh) mine.push(r.ms); else if (!n) mine.push(NaN);
-            result[id] = { bytes: r.data.length, size: r.size };
+            result[id] = { bytes: r.data.length, size: r.size, type: r.type };
         }
         for (const id of engines) {
-            const counted = taken[id].filter(ms => ms === ms);
+            const counted = (taken[id] ?? []).filter(ms => ms === ms);
             if (!result[id].error) result[id].ms = round(median(counted), 3), result[id].n = counted.length;
         }
         return result;
@@ -180,7 +185,13 @@ async function times(list, tables) {
         if (rows[p.id]) continue;
         const row = {};
         for (const width of widths) row[width] = await both(p, "webp", width, 9);
-        if (!others.length) row[360].fast = (await both(p, "webp-fast", 360, 7)).k;
+        if (!others.length) {
+            row[360].fast = (await both(p, "webp-fast", 360, 7)).k;
+            // An animation stays a WebP file, also with format "auto". The other package writes AVIF files only as still pictures.
+            const { k, o } = await both(p, "auto", 360, 7, moving.includes(p.group));
+            row[360].auto = k; if (!moving.includes(p.group)) row[360].avif = o;
+            row[1000].auto = (await both(p, "auto", 1000, 7, true)).k;
+        }
         // Animations stay WebP files, because the other package only writes a first frame as JPEG or PNG.
         if (tables.has(p.id) && !others.length) for (const width of table.widths) for (const format of table.formats) {
             if (format === "webp" && widths.includes(width) || format !== "webp" && moving.includes(p.group)) continue;
@@ -192,7 +203,7 @@ async function times(list, tables) {
     for (const runner of Object.values(running)) await runner.stop();
     done();
     // What the smoke test is for
-    if (smoke) for (const p of list) for (const width of widths) assert(!rows[p.id][width].k.error, `Kotsubu did not convert ${p.id} to ${width} pixels: ${rows[p.id][width].k.error}`);
+    if (smoke) for (const p of list) for (const width of widths) assert(!rows[p.id][width].k.error && !rows[p.id][width].auto?.error, `Kotsubu did not convert ${p.id} to ${width} pixels: ${rows[p.id][width].k.error ?? rows[p.id][width].auto.error}`);
     for (const [name] of others) for (const width of widths) {
         console.log(`\nOurs as a part of ${name} at ${width} pixels: medians of the times, and all bytes together`);
         for (const [group, own] of Object.entries(Object.groupBy(list, p => p.group))) {

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { groups as kinds, page, scope } from "./pictures.mjs";
-import { writers } from "./quality.mjs";
+import { automatic, writers } from "./quality.mjs";
 import { median } from "./stats.mjs";
 
 const { chosen, complete, root } = scope(), options = process.argv.slice(2).filter(a => a.startsWith("--")), [out = join(root, "results.json"), ...given] = process.argv.slice(2).filter(a => !a.startsWith("--")), folders = given.length ? given : [root];
@@ -53,6 +53,8 @@ const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)
         }
         if (row.k && row.o && a.k.size !== a.o.size) problems.push(`${p.id} ${width}: ${a.k.size} against ${a.o.size} pixels`);
         if (width === 360 && a.fast && !a.fast.error) row.fast = [round(a.fast.ms, 3), a.fast.bytes];
+        if (a.auto && !a.auto.error) row.auto = [round(a.auto.ms, 3), a.auto.bytes, a.auto.type];
+        if (a.avif && !a.avif.error) row.avif = [round(a.avif.ms, 3), a.avif.bytes];
                 // An animated PNG file only tells its number of frames. A single frame has no duration and no repetitions.
         for (const id of ["k", "o"]) if (b.moves && b[id].moves && !a[id].error) {
             const wanted = b.moves[0] === 1 ? [1] : b.moves, made = b[id].moves.slice(0, wanted.length);
@@ -60,7 +62,7 @@ const pictures = chosen.filter(p => !missing.includes(p.id) && !absent.has(p.id)
         }
     }
     return { id: p.id, kind: p.row ?? p.group, title: p.title, author: p.author, license: p.license, page: page(p), format: p.kind, w: s.w ?? p.width, h: s.h ?? p.height, frames: s[360].moves?.[0] ?? p.frames, bytes: s.input ?? p.bytes,
-        ...result, ...(Object.keys(errors).length ? { errors } : {}) };
+        ...result, ...(written[p.id]?.auto ? { auto: automatic(written[p.id]) } : {}), ...(Object.keys(errors).length ? { errors } : {}) };
 });
 
 // Medians of the pictures that both packages convert

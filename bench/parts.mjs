@@ -28,6 +28,8 @@ const who = ["k", "o", "t"], bar = (i, v, most, text) => Number.isFinite(v) ? `<
 export const factor = v => !Number.isFinite(v) ? null : v >= .95 ? { text: `${v < 9.95 ? v.toFixed(1) : whole(v)}×`, good: v >= 1.1 } : { text: `${(1 / v).toFixed(1)}× slower`, good: false };
 export const part = v => Number.isFinite(v) ? { text: Math.abs(v) < .005 ? "0%" : `${v > 0 ? "+" : "−"}${Math.round(100 * Math.abs(v))}%`, good: v < -.02 } : null;
 export const points = v => Number.isFinite(v) ? { text: Math.abs(v) < .5 ? "0" : `${v > 0 ? "+" : "−"}${Math.round(Math.abs(v))}`, good: v >= .5 } : null;
+/** A bar for each program, and ours is the one to remember */
+export const race = (programs, all, show, top) => `<div class="race">${programs.map((p, i) => Number.isFinite(all[i]) ? `<div class="${who[i]}"><span><b>${html(p)}</b></span><div style="--v:${(all[i] / top).toFixed(4)}"><i></i><span class="big">${html(show(all[i]))}</span></div></div>` : "").join("")}</div>`;
 /**
  * Speed, memory, quality or the size of the files. `claim` is what holds for all pictures, and `all` has its values in the order of `programs`, ours first.
  * Each of `rows` is a file format with its values and its gain. `most` is the end of the scale, if it has one.
@@ -35,7 +37,7 @@ export const points = v => Number.isFinite(v) ? { text: Math.abs(v) < .5 ? "0" :
 export function measure({ id, name, claim, text, programs, all, rows, show, most, foot = "", inside = "" }) {
     const top = most ?? Math.max(...known(all)), end = most ?? longest(rows.flatMap(r => r.values));
     return `<section class="split measure" id="${id}"><div><h2><span>${html(name)}</span> ${html(claim)}</h2>${paragraphs(text)}</div><div class="show">
-<div class="race">${programs.map((p, i) => Number.isFinite(all[i]) ? `<div class="${who[i]}"><span><b>${html(p)}</b></span><div style="--v:${(all[i] / top).toFixed(4)}"><i></i><span class="big">${html(show(all[i]))}</span></div></div>` : "").join("")}</div>
+${race(programs, all, show, top)}
 <div class="formats">${rows.filter(r => known(r.values).length).map(r => `<div><p><b>${html(r.name)}</b><small>${html(r.note)}</small></p><div>${r.values.map((v, i) => bar(i, v, end, show(v))).join("")}</div>${r.gain ? `<strong${r.gain.good ? "" : ' class="same"'}>${html(r.gain.text)}</strong>` : ""}</div>`).join("")}</div>${foot && `<p class="note">${foot}</p>`}${inside}</div></section>`;
 }
 /** What isn't good yet: [what, how much, who is better] */

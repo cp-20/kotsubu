@@ -4,13 +4,14 @@
 //   whole    From the file to a WebP at quality 80: CPU time, time on the clock, bytes, SSIMULACRA2, and what happens to animations
 //   equal    Everybody writes the same small picture at several qualities: the bytes at equal SSIMULACRA2. Uses all CPUs.
 //   options  What each option of Kotsubu changes. --before is the folder of another Kotsubu, such as `npm pack kotsubu@0.4.0`.
-//   server   Pictures per second on all CPUs, memory, the start of a process, and the size of what is installed
+//   server   Pictures per second on all CPUs, memory, the start of a process, and the size of what is installed. --package is the file of
+//            `npm pack` for a version that isn't on npm yet.
 //   memory   The largest memory of a new process for each picture
 // Each step writes native-STEP-PART.json, and native-join.mjs makes one file of them.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import sharp from "sharp";
 import { bySharp, densityFor, ffmpeg, ffmpegArguments, kotsubu, quiet, run, timedProcess } from "./others.mjs";
 import { present, scope } from "./pictures.mjs";
@@ -189,7 +190,7 @@ async function equal(p, lane) {
 
 const before = option("before"), old = step === "options" && before ? await kotsubu(before) : null;
 const settings = {
-    "webp/80": [{}, { effort: "fast" }, { effort: "small" }, { colors: "simple" }, { colors: "fine" }, { lossless: true }], "webp/90": [{}, { effort: "fast" }, { effort: "small" }],
+    "webp/80": [{}, { effort: "fast" }, { effort: "small" }, { colors: "simple" }, { colors: "fine" }, { lossless: true }, { quality: "auto" }, { format: "auto", quality: "auto", accept: ["avif", "webp"] }], "webp/90": [{}, { effort: "fast" }, { effort: "small" }],
     "jpeg/80": [{}, { effort: "fast" }, { effort: "small" }, { colors: "simple" }, { colors: "fine" }], "jpeg/90": [{}, { colors: "simple" }], "png/100": [{}, { effort: "fast" }, { effort: "small" }],
 };
 async function options(p) {
@@ -234,8 +235,8 @@ async function server() {
     for (let n = 0; n < 3; n++) for (const name of [...names, "sharp-threads", "ffmpeg"]) (rate[name] ??= []).push(await parse("rate", name, ...scopeOf));
     // What npm brings, with everything that belongs to it
     const installed = { ffmpeg: statSync(FF).size }, version = JSON.parse(readFileSync("package.json")).version;
-    for (const name of ["kotsubu@" + version, "sharp@" + sharp.versions.sharp]) {
-        const folder = at(name); mkdirSync(folder); writeFileSync(join(folder, "package.json"), '{"private":true}');
+    for (const name of ["kotsubu@" + (option("package") ? `file:${resolve(option("package"))}` : version), "sharp@" + sharp.versions.sharp]) {
+        const folder = at("installed-" + name.split("@")[0]); mkdirSync(folder); writeFileSync(join(folder, "package.json"), '{"private":true}');
         await run("npm", ["install", "--no-audit", "--no-fund", name], { cwd: folder }).then(() => { installed[name.split("@")[0]] = readdirSync(join(folder, "node_modules"), { recursive: true, withFileTypes: true }).filter(f => f.isFile()).reduce((sum, f) => sum + statSync(join(f.parentPath, f.name)).size, 0); }, () => console.log(name, "is not on npm"));
     }
     return { picture: first.id, start, memory, rate, installed };

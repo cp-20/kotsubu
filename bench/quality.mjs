@@ -19,6 +19,8 @@ import { quantile } from "./stats.mjs";
 export const still = ["photos", "large", "screens", "drawings", "phone", "web", "products", "faces", "scans", "phones", "comics", "pixels", "charts", "banners", "stickers", "webp"];
 export const qualities = { webp: [35, 50, 65, 80, 90, 95], jpeg: [40, 55, 70, 80, 88, 94] };
 export const side = 360;
+/** Those of the other package for AVIF, which are only compared with our format "auto" */
+const avifs = [35, 45, 55, 65, 75, 85, 95];
 
 /* ---- The metrics ---- */
 
@@ -85,25 +87,34 @@ export function distance(a, b) {
     return most;
 }
 
-/** { width, height, webp: { engine: [[bytes, SSIMULACRA2, butteraugli], ...] }, jpeg, png: { engine: [bytes, whether the pixels are exact] }, lossless } */
+/** { width, height, webp: { engine: [[bytes, SSIMULACRA2, butteraugli], ...] }, jpeg, png: { engine: [bytes, whether the pixels are exact] }, lossless,
+    auto: { kotsubu: [bytes, SSIMULACRA2, butteraugli, format], avif: [those of the other package], webp: [its best one with losses], exact: its bytes without losses } } */
 async function measure(p, packages, tools, temp) {
     const png = await source(p), pixels = await rgba(png), row = { width: pixels.info.width, height: pixels.info.height };
     // The metrics don't know transparency, and JPEG doesn't either.
     const flat = await sharp(png).flatten({ background: "white" }).png().toBuffer(), names = Object.entries(packages);
     const at = name => join(temp, p.id.replace("/", "-") + name + ".png");
     await save(sharp(flat), at(""));
+    const compared = async (data, format, name) => {
+        const info = await sharp(data).metadata(), result = at(name);
+        assert.deepEqual([info.format === "heif" ? "avif" : info.format, info.width, info.height], [format, row.width, row.height], name);
+        await save(sharp(data), result);
+        const [a, b] = await Promise.all([run(join(tools, "ssimulacra2"), [at(""), result]), run(join(tools, "butteraugli_main"), [at(""), result, "--pnorm", "3"])]);
+        const scores = [Number(a.stdout), Number(/3-norm: ([\d.]+)/.exec(b.stdout)?.[1])];
+        assert(scores.every(Number.isFinite), `${name}: ${a.stdout} ${b.stdout}`);
+        return [data.length, +scores[0].toFixed(2), +scores[1].toFixed(3)];
+    };
     for (const format of ["webp", "jpeg"]) {
         row[format] = Object.fromEntries(names.map(([engine]) => [engine, []]));
         for (const quality of qualities[format]) for (const [engine, write] of names) {
-            const data = Buffer.from(await write(flat, { format, quality })), info = await sharp(data).metadata(), result = at(`-${format}-${engine}`);
-            assert.deepEqual([info.format, info.width, info.height], [format, row.width, row.height], `${engine}: ${format}`);
-            await save(sharp(data), result);
-            const [a, b] = await Promise.all([run(join(tools, "ssimulacra2"), [at(""), result]), run(join(tools, "butteraugli_main"), [at(""), result, "--pnorm", "3"])]);
-            const scores = [Number(a.stdout), Number(/3-norm: ([\d.]+)/.exec(b.stdout)?.[1])];
-            assert(scores.every(Number.isFinite), `${engine}: ${a.stdout} ${b.stdout}`);
-            row[format][engine].push([data.length, +scores[0].toFixed(2), +scores[1].toFixed(3)]);
+            row[format][engine].push(await compared(Buffer.from(await write(flat, { format, quality })), format, `-${format}-${engine}`));
         }
     }
+    // Both chosen by us: the format and the quality
+    const auto = Buffer.from(await packages.kotsubu(flat, { format: "auto", quality: "auto", accept: ["avif", "webp"] })), kind = auto.toString("latin1", 0, 4) === "RIFF" ? "webp" : "avif";
+    row.auto = { kotsubu: [...await compared(auto, kind, "-auto"), kind], avif: [], webp: [], exact: (await packages.other(flat, { format: "webp", quality: 100 })).length };
+    row.auto.webp.push(await compared(Buffer.from(await packages.other(flat, { format: "webp", quality: 99 })), "webp", "-best"));
+    for (const quality of avifs) row.auto.avif.push(await compared(Buffer.from(await packages.other(flat, { format: "avif", quality })), "avif", "-avif"));
     for (const [name, options] of [["png", { format: "png", quality: 100 }], ["lossless", { format: "webp", quality: 100 }]]) {
         row[name] = {};
         for (const [engine, write] of names) {
@@ -135,6 +146,22 @@ export function ratio(points, others, score) {
     let sum = 0;
     for (let k = 0; k < steps; k++) { const x = from + (to - from) * (k + .5) / steps; sum += at(a, x) - at(b, x); }
     return Math.exp(sum / steps);
+}
+
+/** The bytes of a file with this score, on the straight lines between the measured points, or null if none reaches it. `score` as above. */
+export function bytesAt(points, wanted, score) {
+    const list = points.map(p => [score(p), Math.log(p[0])]).sort((a, b) => a[0] - b[0]), i = list.findIndex(p => p[0] >= wanted);
+    if (i < 0 || !i && list[0][0] !== wanted) return null;
+    const [p, q] = [list[Math.max(0, i - 1)], list[i]];
+    return Math.exp(q[0] === p[0] ? q[1] : p[1] + (q[1] - p[1]) * (wanted - p[0]) / (q[0] - p[0]));
+}
+/** Our file with format "auto" and quality "auto", next to the smallest WebP and the smallest AVIF file of the other package with the same
+    SSIMULACRA2: { k: [bytes, points, format], o: [WebP, AVIF] }. Without losses, a WebP file has any score. A format that doesn't reach it has null. */
+export function automatic({ webp, auto }) {
+    const [bytes, points, , format] = auto.kotsubu, whole = n => n === null ? null : Math.round(n), lossy = bytesAt([...webp.other, ...auto.webp], points, p => p[1]);
+    // Below the lowest quality that was measured, nobody knows the size.
+    const low = Math.min(...webp.other.map(p => p[1])) > points;
+    return { k: [bytes, points, format], o: [low ? null : whole(Math.min(lossy ?? Infinity, auto.exact)), whole(bytesAt(auto.avif, points, p => p[1]))] };
 }
 
 /** Our bytes at the same SSIMULACRA2 as a part of those of the other package, minus 1: the quartiles of all pictures. Files without

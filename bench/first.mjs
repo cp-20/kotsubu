@@ -1,6 +1,6 @@
 // The first page: Kotsubu in a Worker, next to one other package. Everything is calculated here, when the page is made.
 // app.mjs lets the grains fall, and has the list of all pictures.
-import { and, change, cons, factor, hero, html, measure, more, named, next, page, part, points, section, table, typical, whole } from "./parts.mjs";
+import { and, change, cons, factor, hero, html, measure, more, named, next, page, part, points, race, section, table, typical, whole } from "./parts.mjs";
 import { facts, formats, line, median, ms, percent, rows, share, size, timed, times } from "./stats.mjs";
 
 const LIMIT = 10, WORKER = 128e6, both = list => list.filter(p => p.ours && p.theirs);
@@ -20,6 +20,20 @@ export function summary(data) {
     const gains = [{ id: "", name: "All pictures", list: all }, ...formats.map(x => ({ ...x, list: all.filter(p => p.format === x.id) }))].filter(x => both(x.list).length)
         .map(x => ({ name: x.name, speed: factor(typical(both(x.list), p => p.o / p.k)), memory: part(ratio(3)(x.list) - 1), quality: points(score("ours")(x.list) - score("theirs")(x.list)), files: part(ratio(1)(x.list) - 1) }));
     return { usual, memory, quality, gains, numbers: [["speed", "Speed", ms(usual.time.k), `instead of ${ms(usual.time.o)}`], ["memory", "Memory", size(memory[0]), `instead of ${size(memory[1])}`], ["quality", "Quality", show(quality[0]), `points instead of ${show(quality[1])}`], ["files", "File size", change(-usual.smaller).replace(/\.\d/, ""), "at the same setting"]] };
+}
+
+/** Our format "auto" with quality "auto" next to files of the other package with the same points: how many bytes ours, its WebP and its AVIF files
+    take as a part of its WebP files, how much the usual AVIF file of the other one differs from ours, the usual time of both, how many of the
+    pictures are done within 10 ms, and the usual points. Without such results, nothing. */
+export function automatic(all, factor) {
+    const some = all.filter(p => p.auto), part = of => median(some.map(p => p.auto.o[0] === null ? NaN : of(p.auto)));
+    if (!some.length) return;
+    const within = of => all.filter(p => of(p.s360)?.[0] * factor <= 10).length / all.length, webp = a => a.k[0] / a.o[0];
+    return {
+        count: some.length, bytes: [part(webp), 1, part(a => a.o[1] === null ? NaN : a.o[1] / a.o[0])], points: median(some.map(p => p.auto.k[1])),
+        avifs: median(some.map(p => p.auto.o[1] === null ? NaN : p.auto.o[1] / p.auto.k[0])) - 1, time: ["auto", "avif"].map(way => median(some.filter(p => p.s360.auto && p.s360.avif).map(p => p.s360[way][0] * factor))), within: [within(s => s.auto), within(s => s.o), within(s => s.avif)],
+        picked: some.filter(p => p.auto.k[2] === "avif").length / some.length,
+    };
 }
 
 /** How many pictures are done after each time: a curve for each package, and the limit of the free plan */
@@ -72,13 +86,20 @@ export function first(data, { style, script, second, bundle } = {}) {
         text: [`WebP files at quality 80, for the same picture. ${html(other)} is 100%. With at most 1000 × 1000 pixels, they are ${Math.abs(wide.smaller) < .005 ? "as large" : `${percent(Math.abs(wide.smaller))} ${wide.smaller > 0 ? "smaller" : "larger"}`}.`, data.writers ? `If both packages get the same small picture, ours are ${percent(Math.abs(data.writers.webp[1]))} ${data.writers.webp[1] < 0 ? "smaller" : "larger"} with the same points of quality.` : ""],
         rows: own.map(x => ({ name: x.name, note: x.note, values: [ratio(1)(x.list), 1], gain: part(ratio(1)(x.list) - 1) })),
     });
+    // Three files that look equally good
+    const auto = automatic(all, f), both3 = ["Kotsubu", `${other}, WebP`, `${other}, AVIF`], chosen = auto ? measure({
+        id: "auto", name: "Format and quality “auto”", claim: `${percent(Math.abs(1 - auto.bytes[0]))} ${auto.bytes[0] < 1 ? "smaller" : "larger"} than WebP at the same quality`, programs: both3, show: percent, all: auto.bytes,
+        text: [`With <code>format: "auto"</code> and <code>quality: "auto"</code>, Kotsubu looks at each picture and picks both. These files have the same points of quality, usually ${show(auto.points)}. A WebP file of ${html(other)} is 100%.`, `Its AVIF files are ${Math.abs(auto.avifs) < .05 ? "about as large as ours" : `${percent(Math.abs(auto.avifs))} ${auto.avifs > 0 ? "larger" : "smaller"} than ours`}, but the usual one takes ${ms(auto.time[1])} instead of ${ms(auto.time[0])}.`],
+        rows: own.map(x => { const a = automatic(x.all, f); return { name: x.name, note: x.note, values: a ? a.bytes : [], gain: a ? part(a.bytes[0] - 1) : null }; }),
+        foot: `Bars are medians, and the last column compares with its WebP. Both packages got the same small still pictures. Kotsubu picked AVIF for ${percent(auto.picked)} of them, and WebP for the others. For ${html(other)}, we looked for the quality with the same points.`, inside: `<h3>Within the 10 ms of the free plan</h3>${race(both3, auto.within, percent, 1)}<p class="note">${whole(all.length)} pictures, also animations. Those stay WebP files with a fixed quality, and ${html(other)} doesn’t write them as AVIF.</p>`,
+    }) : "";
     const worker = bundle && bundles(bundle), upload = worker ? measure({
         id: "bundle", name: "Bundle size", claim: worker.claim, programs, show: size, all: [worker.usual.gzip, worker.other.gzip],
         text: ["What Wrangler uploads, after gzip. The free plan allows 3 MB, for your own code, too.", `A Worker only contains the formats that it imports from Kotsubu. ${html(other)} has one module for all of them.`],
         rows: worker.rows, foot: `Kotsubu ${html(bundle.version)} and ${html(other)} ${html(bundle.other.version)}. The large bars at the top are for the first row.`,
     }) : "";
     const quick = all.filter(p => Math.min(p.k, (p.s360?.fast?.[0] ?? Infinity) * f) <= LIMIT).length / all.length, within = who => share(all, who, LIMIT);
-    const free = section(`${percent(within("k"))} of the pictures fit into the free plan`, [`Cloudflare’s free plan has 10 ms of CPU time for a request. With ${html(other)}, ${percent(within("o"))} fit. A paid plan has more, and so does a Durable Object.`, quick > within("k") + .02 ? `With <code>effort: "fast"</code>, ${percent(quick)} fit. Their files are larger.` : ""], curve(all, other), more("How many fit, by format and megapixels", sizes(all)));
+    const free = section(`${percent(within("k"))} of the pictures fit into the free plan`, [`Cloudflare’s free plan has 10 ms of CPU time for a request. With ${html(other)}, ${percent(within("o"))} fit. A paid plan has more, and so does a Durable Object.`, quick > within("k") + .02 ? `With <code>effort: "fast"</code>, ${percent(quick)} fit. Their files are larger.` : "", auto ? `With <code>format: "auto"</code> and <code>quality: "auto"</code>, ${percent(auto.within[0])} fit.` : ""], curve(all, other), more("How many fit, by format and megapixels", sizes(all)));
     // What isn't good yet, from the numbers
     const camera = all.filter(p => rows.find(r => r.id === "camera").kinds.includes(p.kind)), refused = mine("ours"), animated = all.filter(p => !p.ours && p.frames > 1).length, heavy = own.map(x => ({ ...x, more: ratio(1)(x.large) - 1, up: score("ours")(x.large) - score("theirs")(x.large) })).filter(x => x.more >= .05);
     const weak = [
@@ -106,7 +127,7 @@ export function first(data, { style, script, second, bundle } = {}) {
             jars: [["Kotsubu", 1000 / usual.time.k, `${ms(usual.time.k)} each`], [other, 1000 / usual.time.o, `${ms(usual.time.o)} each`]], clock: "Usual pictures in one second of CPU time, in real time",
             numbers: worker ? [...four, worker.number] : four,
         }),
-        body: [speed, space, closer, files, upload, free, cons("What isn’t good yet", [], weak), second ? next("compare.html", "Not in a Worker?", second) : "", numbers],
+        body: [speed, space, closer, files, chosen, upload, free, cons("What isn’t good yet", [], weak), second ? next("compare.html", "Not in a Worker?", second) : "", numbers],
         footer: `<span>Kotsubu ${html(data.version)}, ${html(data.date)}</span><button type="button" id="csv">Download all numbers (CSV)</button>`,
         script: `<script type="application/json" id="data">${JSON.stringify({ version: data.version, other: data.other, cloud: data.cloud, pictures: data.pictures }).replaceAll("<", "\\u003c")}</script>\n<script type="module">${script}</script>\n`,
     });

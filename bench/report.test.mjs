@@ -3,8 +3,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { Window } from "happy-dom";
+import { automatic } from "./first.mjs";
 import { overview } from "./overview.mjs";
-import { limits, picture, prepare, render, sentences } from "./report.mjs";
+import { automatic as equal, bytesAt } from "./quality.mjs";
+import { limits, picture, prepare, render, sentences, updated } from "./report.mjs";
 import { facts, formats, line, median, percent, quantile, rows, share, timed, times } from "./stats.mjs";
 
 const reference = JSON.parse(readFileSync(new URL("results/reference.json", import.meta.url), "utf8")), data = prepare(reference), bundle = JSON.parse(readFileSync(new URL("results/bundle.json", import.meta.url), "utf8"));
@@ -77,7 +79,42 @@ test("the limits have the numbers of the reference", () => {
     const text = readFileSync("docs/limits.md", "utf8").replace(/\s+/g, " ");
     for (const wanted of limits(data)) assert(text.includes(wanted), `docs/limits.md should say: ${wanted}`);
     // The made-up ones take 8, 12, 4 and 40 ms.
-    assert.deepEqual(limits(made()).slice(0, 3), ["By our estimate, 50 % of the 4 public pictures of", "at quality 80, and 25 % with at most 1000 × 1000:", "| Photos as JPEG, up to 4 megapixels | 1 of 2 | 0 of 2 |"]);
+    assert.deepEqual(limits(made()).slice(0, 3), ["By our estimate, 50 % of the 4 public pictures of", "at quality 80, and 25 % with at most 1000 × 1000:", "| Photos as JPEG, up to 4 megapixels | 1 of 2 | 0 of 2 | The size of the file. For the small result, 1 of 2 up to 0.5 MB fit, none of the 0 up to 1 MB, and none of the 0 larger ones |"]);
+});
+
+test("new numbers go into the documents, and nothing else changes", () => {
+    const text = "By our estimate,\n68% of 1,649 pictures fit.\nMore.\n\n| Speed | **11×** | – |\n| Memory | **−77%** | 3× |\n";
+    assert.equal(updated(text, ["By our estimate, 7% of 12 pictures fit.", "| Speed | **9.5×** | 2× |"]), text.replace("68%", "7%").replace("1,649", "12").replace("**11×** | –", "**9.5×** | 2×"));
+    assert.equal(updated(text, ["68% of 1,649 pictures fit.", "With both, 80% do."]), text.replace("fit.", "fit.\nWith both, 80% do."), "a new sentence comes behind the one before it");
+    assert.throws(() => updated(text, ["Nobody said this about 3 pictures."]), /No place/);
+    // The published documents are finished.
+    for (const [file, wanted] of [...Object.entries(sentences(data)), ["docs/limits.md", limits(data)]]) { const is = readFileSync(file, "utf8"); assert.equal(updated(is, wanted), is, file); }
+});
+
+test("format and quality auto next to files that look as good", async () => {
+    // Between 100 and 400 bytes, the middle of the points is at 200.
+    const curve = [[100, 60], [400, 80]], at = p => p[1];
+    assert.deepEqual([70, 60, 80, 81, 59].map(v => { const n = bytesAt(curve, v, at); return n && Math.round(n); }), [200, 100, 400, null, null]);
+    const row = (points, exact, format = "avif") => equal({ webp: { other: curve }, auto: { kotsubu: [150, points, 1, format], avif: [[90, 50], [160, 75]], webp: [[800, 90]], exact } });
+    assert.deepEqual(row(70, 900), { k: [150, 70, "avif"], o: [200, 143] });
+    assert.deepEqual(row(100, 900, "webp").o, [900, null], "only a file without losses looks as good");
+    assert.deepEqual(row(90, 900).o, [800, null], "the best file with losses counts, too");
+    assert.deepEqual(row(70, 120).o[0], 120, "a file without losses can be the smallest");
+    assert.equal(row(50, 900).o[0], null, "nobody knows the size below the lowest quality");
+    const some = made(), [photo, , screen, film] = some.pictures;
+    photo.auto = { k: [5900, 78, "avif"], o: [10_000, 12_000] }; screen.auto = { k: [3000, 80, "webp"], o: [4000, null] };
+    photo.s360.auto = [4.5, 6000, "avif"]; photo.s360.avif = [300, 12_000]; screen.s360.auto = [6, 3000, "webp"]; film.s360.auto = [20, 50_000, "webp"];
+    const auto = automatic(timed(some), 2);
+    assert.deepEqual({ ...auto, bytes: auto.bytes.map(v => +v.toFixed(3)), avifs: +auto.avifs.toFixed(2) }, { count: 2, bytes: [.67, 1, 1.2], points: 79, avifs: 1.03, time: [9, 600], within: [.25, .25, 0], picked: .5 });
+    assert.equal(automatic(timed(made()), 2), undefined);
+    await open(some, ({ all, text }) => {
+        assert.deepEqual(all(".measure").map(m => m.id), ["speed", "memory", "quality", "files", "auto", "bundle"]);
+        assert.equal(text("#auto h2"), "Format and quality “auto” 33% smaller than WebP at the same quality");
+        assert.deepEqual(all("#auto .race").map(r => all(".big", r).map(e => e.textContent)), [["67%", "100%", "120%"], ["25%", "25%", "0%"]]);
+        assert.match(text("#auto"), /Its AVIF files are 103% larger than ours, but the usual one takes 600 ms instead of 9\.0 ms/);
+        assert.deepEqual(all("#auto .formats strong").map(e => e.textContent), ["−41%", "−25%"]);
+    });
+    assert(sentences(some, null)["README.md"].some(s => String(s).includes('`quality: "auto"`, 25% do. A still picture then usually takes 33% fewer bytes than a WebP file of another that looks as good. An AVIF file of that one takes 600 ms.')));
 });
 
 test("the page is one file, and no text of a picture ends its script", () => {
