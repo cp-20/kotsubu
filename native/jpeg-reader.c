@@ -1801,10 +1801,24 @@ PROMISE(needs(object(out, 64 + 32) && last_known >= 0 && last_known <= 63) write
 	wasm_v128_store(out + 16, wasm_i8x16_add(more, wasm_i8x16_const_splat(16)));
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-zero-runs.h"
+#define list_zeros(out_, zeros_, last_) ({ \
+	__CPROVER_assert((out_) == zeros && (zeros_) == (~known & (UINT64_MAX << s->first)) && \
+		(last_) == 63 - __builtin_clzll(known), "the zero list starts at the first level and reaches the last one already known"); \
+	list_zeros(out_, zeros_, last_); \
+})
+#define take_bits(input_, in_, bits_, n_) ({ \
+	__CPROVER_assert((input_) == s->bits.bytes && (in_) == in && (bits_) == previous && \
+		(n_) == RUN_BETWEEN(k, s->first, passed, used), "append exactly the corrections before the next free position"); \
+	take_bits(input_, in_, bits_, n_); \
+})
+#endif
+
 /* The codes up to the last coefficient that is known. Each tells how many zeros stay so
  * before the next new one. Behind it is a bit for each coefficient in between that is
  * known. all: how many are. The last code is the one that passes all zeros in front of the
- * last known coefficient. */
+ * last known coefficient. Proof: separate */
 INLINE void
 codes_between(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, uint64_t known, int all, Fine *f)
 PROMISE(
@@ -1812,18 +1826,21 @@ PROMISE(
 	needs(known && all >= 1 && all <= 64 && object(f, sizeof(*f)) && !f->taken)
 	writes(*f)
 	gives(f->taken >= -512 && f->taken <= 512 && f->next >= 0 && f->next <= 256)
+	gives(RUN_SIGNS(f, before))
 )
 {
 	const int first = s->first, last_known = 63 - __builtin_clzll(known);
 	uint8_t zeros[64 + 32];
 	list_zeros(zeros, ~known & ~(((uint64_t) 1 << first) - 1), last_known);
 	const int in_front = last_known - first - (all - 1);
+	only_proof(__CPROVER_assert(in_front == RUN_BEFORE(last_known, s->first, all), "each occupied level removes one place from the run");)
 	int passed = 0, k = 0;
 	do
 	LOOP(
 		writes(passed, k, *in, *ends, f->new, f->negative, f->bits, f->taken, f->next)
 		keeps(passed >= 0 && passed <= 63 && (!passed || passed <= in_front) && k >= 0 && k <= 255 && f->taken >= -512 && f->taken <= 512)
 		keeps(passed ? f->taken == k - first - (passed - 1) : !f->taken)
+		keeps(RUN_SIGNS(f, entered))
 		keeps(LOOKED(s->bits.bytes, in, 4 * passed))
 		lessens(64 - passed)
 	)
@@ -1832,26 +1849,36 @@ PROMISE(
 		const uint32_t e = single_code(s, b, in, ends);
 		if (!e) {
 			f->next = 64;
+			only_proof(__CPROVER_assert(f->next > s->last, "the end leaves no codes behind the last known level");)
 			return;
 		}
+		only_proof(const int old = passed, used = f->taken; const uint64_t previous = f->bits, raised = f->new, signed_ = f->negative;)
 		passed += ZEROS_OF(e) + 1;
 		k = zeros[passed - 1];
+		only_proof(__CPROVER_assert(passed == RUN_PASSED(old, (int) (~e >> 6 & 15)) && k == zeros[RUN_INDEX(passed)],
+			"a code selects the next zero after its run");)
 		const int between = k - first - (passed - 1) - f->taken;
 		f->bits = take_bits(s->bits.bytes, in, f->bits, between);
 		f->taken += between;
 		f->new |= (uint64_t) (VALUE_OF(e) != 0) << (k & 63);
 		f->negative |= (uint64_t) (VALUE_OF(e) < 0) << (k & 63);
+		only_proof(__CPROVER_assert(f->taken == used + between && RUN_ON(f->new) == RUN_NEW(raised, e, k) &&
+			RUN_ON(f->negative) == RUN_NEGATIVE(signed_, e, k), "only the selected position acquires the new sign and magnitude");)
 	} while (passed <= in_front);
 	f->next = k + 1;
+	only_proof(__CPROVER_assert(passed > in_front && f->next == k + 1, "the consecutive codes begin just beyond the last selected zero");)
 }
+#undef list_zeros
+#undef take_bits
 
-/* The codes behind it, which follow each other */
+/* The codes behind it, which follow each other. Proof: separate */
 INLINE void
 codes_behind(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, Fine *f)
 PROMISE(
 	IN_CODES(s, b, in, ends, 2 * 66)
 	needs(object(f, sizeof(*f)) && f->next >= 0 && f->next <= 256)
 	writes(f->new, f->negative)
+	gives(RUN_BOTH(f, before))
 )
 {
 	const int stop = s->last + 1;
@@ -1860,15 +1887,19 @@ PROMISE(
 	while (k < stop)
 	LOOP(
 		writes(k, new, negative, *in, *ends)
+		keeps(RUN_ADDED(f->new, new) && RUN_ADDED(f->negative, negative))
 		keeps(k >= entered(k) && k <= 256 && LOOKED(s->bits.bytes, in, 2 * (k < 64 ? k : 64)))
 		lessens(k < stop ? stop - k : 0)
 	)
 	{
 		refill(in);
 		const uint64_t e = fine_steps[(1 << FINE_BITS) + (in->bits >> (64 - FINE_BITS))];
+		only_proof(const int start = k, joined = e && FINE_NEEDED(e) <= s->last - k + 1;
+			const uint64_t raised = new, signed_ = negative;)
 		/* A block with its last coefficient has no code for its end. What follows
 		 * belongs to another block. */
 		if (__builtin_expect(!e || k + FINE_NEEDED(e) > stop, 0)) {
+			only_proof(__CPROVER_assert(!joined, "a group that fits is read together");)
 			const uint32_t one = single_code(s, b, in, ends);
 			if (!one)
 				break;
@@ -1876,19 +1907,26 @@ PROMISE(
 			new |= (uint64_t) (VALUE_OF(one) != 0) << (k & 63);
 			negative |= (uint64_t) (VALUE_OF(one) < 0) << (k & 63);
 			k++;
+			only_proof(__CPROVER_assert(k == start + (int) (~one >> 6 & 15) + 1 && RUN_ON(new) == RUN_NEW(raised, one, k - 1) &&
+				RUN_ON(negative) == RUN_NEGATIVE(signed_, one, k - 1), "a single AC run puts its sign at the last position");)
 			continue;
 		}
 		drop(in, e);
+		only_proof(__CPROVER_assert(joined, "a group cannot consume the first code of another square");)
 		new |= FINE_NEW(e) << (k & 63);
 		negative |= FINE_NEGATIVE(e) << (k & 63);
 		k += FINE_PASSED(e);
+		only_proof(__CPROVER_assert(k == start + ((e >> 6) & 31) + 1 && RUN_ON(new) == (RUN_ON(raised) || RUN_DIGIT(FINE_NEW(e), start)) &&
+			RUN_ON(negative) == (RUN_ON(signed_) || RUN_DIGIT(FINE_NEGATIVE(e), start)), "the code group adds both masks at its starting position");)
 		if (FINE_ENDS(e)) {
 			*ends = FINE_ENDS(e);
+			only_proof(__CPROVER_assert(*ends == (e >> 20 & 4095), "a joined end includes the current square");)
 			break;
 		}
 	}
 	f->new = new;
 	f->negative = negative;
+	only_proof(__CPROVER_assert(f->new == new && f->negative == negative, "the final masks keep all the new levels and signs");)
 }
 
 /* In promises: where store_new() writes */
@@ -1927,6 +1965,14 @@ PROMISE(IN_SQUARE(b, block, one) tells(AC_NEW(before, 0)))
 	}
 }
 
+#ifdef CBMC
+#define take_bits(input_, in_, bits_, n_) ({ \
+	__CPROVER_assert((input_) == s->bits.bytes && (in_) == in && (bits_) == f.bits && \
+		(n_) == RUN_LEFT(__builtin_popcountll(known), f.taken), "the final corrections exhaust the known levels"); \
+	take_bits(input_, in_, bits_, n_); \
+})
+#endif
+
 /* The next bit of the coefficients in a block. known: which of them are not
  * zero yet. ends: blocks without new ones, from this one on. Returns the set of
  * the new ones. Proof: values; separate */
@@ -1957,6 +2003,7 @@ PROMISE(
 	*block = dc;
 	return f.new;
 }
+#undef take_bits
 
 /* The next bit of all coefficients of a progressive scan. Proof: values; separate */
 STEP void
