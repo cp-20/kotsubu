@@ -66,8 +66,11 @@ PROMISE(
 /* ---- The number of a lane ---- */
 
 /* Its parts, as low_of(), place_of() and so on have them in jpeg-lanes.h */
+#define HALF_AT(low, wide) ((uint64_t) ((uint32_t) (low) >> ((wide) ? AT_LEFT : 0)))
 #define X_LOW(x, wide) ((uint32_t) (x) << ((wide) ? AT_LEFT : 0))
 #define X_PLACE(x, wide) ((int) ((x) >> ((wide) ? WIDE_PLACE : AT_PLACE)))
+/* The same without anything above it, as in the lists */
+#define ITEM_PLACE(x, wide) ((uint32_t) ((x) >> ((wide) ? WIDE_PLACE : AT_PLACE)) & PLACE_MASK)
 #define X_ROOM(x, wide) ((int) ((wide) ? (x) >> WIDE_ROOM & 8191 : (x) & 255))
 #define X_LEFT(x, wide) ((int) LEFT_OF(X_LOW(x, wide)))
 #define X_KIND(x, wide) ((int) KIND_OF(X_LOW(x, wide)))
@@ -154,6 +157,19 @@ PROMISE(
 #define X_BEHIND(kind, ones) ((kind) == 2 ? (ones) : (kind) == 3 ? -LATER : 0)
 /* The place where the square began. The data of the lanes has 512 bytes behind it, which is more than any square needs. */
 static int said_from;
+/* The same for the block whose number is THE_NUMBER, as places in the lists, which are 8 more. When the block is over, also where it
+ * ends, its part of the MCU, and how: the program has read a complete square between the two, or found out that it's wrong. */
+typedef struct { uint32_t from, end; int part, begin_bit, end_bit, status; _Bool right, wrong; } SaidItem;
+static SaidItem said_item;
+/* Retain the result of the serial walk even after another block has changed said.
+ * The lane lists number bits from the other end, with eight extra bits. */
+#define ITEM_RECORDED(a) (((a).right || (a).wrong) && (a).status >= SQUARE_RUNNING && (a).status <= SQUARE_WRONG && \
+	(a).right == ((a).status == SQUARE_COMPLETE && (uint32_t) (a).begin_bit + 8 == (a).from && (uint32_t) (a).end_bit + 8 == (a).end) && \
+	(a).wrong == ((a).status == SQUARE_WRONG || (a).end_bit > LANE_TOP - 64))
+#define ITEM_SAME(field) (said_item.field == before(said_item.field))
+/* Whether all that is known about the scan, which has nothing to do with one of the numbers that can be any. Only then
+ * the lanes promise something about their tables. */
+static int said_sure;
 #define LEAST_FROM (8 * DATA_MARGIN - 64)
 #define NOT_FAR(s) (said_from >= LEAST_FROM && said_from <= LANE_TOP - 64 && (s).at <= said_from && (s).at >= said_from - (MOST_CODE + MOST_AC) * (s).k)
 #define LANE_FAR NOT_FAR(said)
@@ -715,6 +731,7 @@ PROMISE(
 	needs(mask == ((wide) ? ((uint64_t) 1 << WIDE_PLACE) - ((uint64_t) 1 << WIDE_ROOM) | (PLAIN | (X_KIND(x, wide) ? 0 : LEFT_MASK)) >> AT_LEFT : (uint64_t) ((1 << AT_LEFT) - 1) | PLAIN | (X_KIND(x, wide) ? 0 : LEFT_MASK)))
 	needs(next == ones || X_KIND(x, wide) == 0)
 	writes(said.status, said.at, said.window, said.k, said_from)
+	gives(said_from == (X_KIND(x, wide) ? before(said_from) : (int) ITEM_PLACE(x, wide) - 8) && ITEM_PLACE(x | mask, wide) == ITEM_PLACE(x, wide))
 	gives(X_BLOCK(x | mask, wide) <= block + 1 && LANE_BEGINS(x | mask, X_BLOCK(x | mask, wide), next, wide))
 	gives(X_KIND(x | mask, wide) == X_KIND(x, wide) && X_BLOCK(x | mask, wide) == X_BLOCK(x, wide) && (X_KIND(x, wide) == 0 || X_BLOCK(x, wide) == block))
 )
@@ -729,13 +746,51 @@ PROMISE(
 	said.k = 0;
 	/* It doesn't follow a lane that is somewhere behind the data. */
 	const int from = X_PLACE(x, wide);
+	said_from = (int) ITEM_PLACE(x, wide) - 8;
 	said.status = from >= LEAST_FROM + 8 && from <= LANE_TOP - 56 ? SQUARE_RUNNING : SQUARE_WRONG;
 	if (!SAID_RUNNING)
 		return;
-	said_from = said.at = from - 8;
+	said.at = from - 8;
 	said.window = LANE_WINDOW(said.at);
 }
+/* THE_NUMBER is the one of the block that ends here, or of the one that begins. to: where the number of block 0 is */
+#define ITEM_ENDS(to, x, block, wide) (ANY_NUMBER == (to) + (uint32_t) (block) && X_KIND(x, wide) == 0 && X_BLOCK(x, wide) == (block) + 1)
+#define ITEM_BEGINS(to, x, wide) (ANY_NUMBER == (to) + (uint32_t) X_BLOCK(x, wide) && X_KIND(x, wide) == 0)
+/* Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_item(uint32_t to, uint64_t x, int block, int ones, int wide)
+PROMISE(
+	needs(LANE_LISTS && ONE_WIDTH && (wide == 0 || wide == 1) && block >= 0 && block < 63 && LANE_LEFT_AT(x, block, ones, wide))
+	needs(!ITEM_ENDS(to, x, block, wide) || (uint32_t) said_from + 8 == said_item.from)
+	writes(whole(&said_item))
+	gives(said_item.from == (ITEM_BEGINS(to, x, wide) ? ITEM_PLACE(x, wide) : before(said_item.from)))
+	gives(!ITEM_ENDS(to, x, block, wide) || (said_item.end == ITEM_PLACE(x, wide) && said_item.part == lane_part[block] && ITEM_RECORDED(said_item)))
+	gives(!ITEM_ENDS(to, x, block, wide) || (said_item.status == said.status && said_item.begin_bit == said_from && said_item.end_bit == said.at))
+	gives(!ITEM_ENDS(to, x, block, wide) || !said_item.right || (said.status == SQUARE_COMPLETE && (uint32_t) said.at + 8 == said_item.end))
+	gives(ITEM_ENDS(to, x, block, wide) || ITEM_BEGINS(to, x, wide) ||
+		(ITEM_SAME(right) && ITEM_SAME(wrong) && ITEM_SAME(status) && ITEM_SAME(begin_bit) && ITEM_SAME(end_bit) && ITEM_SAME(end) && ITEM_SAME(part)))
+)
+{
+	KNOW_WIDTH();
+	(void) ones;
+	const uint32_t place = ITEM_PLACE(x, wide);
+	if (ITEM_ENDS(to, x, block, wide)) {
+		said_item.end = place;
+		said_item.part = lane_part[block];
+		said_item.begin_bit = said_from;
+		said_item.end_bit = said.at;
+		said_item.status = said.status;
+		said_item.right = said.status == SQUARE_COMPLETE && (uint32_t) said.at + 8 == place && (uint32_t) said_from + 8 == said_item.from;
+		/* No square ends in front of the data. */
+		said_item.wrong = said.status == SQUARE_WRONG || said.at > LANE_TOP - 64;
+	}
+	if (ITEM_BEGINS(to, x, wide)) {
+		said_item.from = place;
+		said_item.right = said_item.wrong = 0;
+	}
+}
 #define SAYS_NEXT_ROUND(i, block, ones, x) if ((i) == said_lane) { \
+	says_item(lane_to[i], x, block, ones, wide); \
 	says_mask((int) INDEX_OF(X_LOW(x, wide)), wide); \
 	says_next_round(x, lane_masks[INDEX_OF(X_LOW(x, wide))], block, ones, X_ONES(x, wide), wide); \
 }
@@ -810,9 +865,12 @@ PROMISE(
 /* A round is repeated from its start on. */
 #define SAYS_AGAIN(i) if ((i) == said_lane) says_again()
 #define LANE_LOST(i) (lanes.lost >> (i) & 1)
-#define SAYS_REPEATED(i, block, ones, x) if (!LANE_LOST(i)) SAYS_NEXT_ROUND(i, block, ones, x)
+#define SAYS_REPEATED(i, block, ones, x) if (LANE_LOST(i)) { \
+	if ((i) == said_lane) \
+		says_mask((int) INDEX_OF(X_LOW(x, wide)), wide); \
+} else SAYS_NEXT_ROUND(i, block, ones, x)
 /* The lane that is followed after its round was repeated, or if that isn't necessary. It can also be lost. */
-#define LANE_REPEATED(before, x, wide) (LANE_LOST(IS_FOLLOWED) || LANE_WAS(before, x, wide))
+#define LANE_REPEATED(before, x, wide) (LANE_LOST(IS_FOLLOWED) ? X_BLOCK(x, wide) == X_BLOCK(before, wide) : LANE_WAS(before, x, wide))
 
 /* ---- What the loops over rounds only pass on ---- */
 
@@ -831,17 +889,210 @@ PROMISE(writes(said_left) gives(said_left == left))
 	said_left = left;
 }
 #ifdef CLOSED_TABLES
-static _Bool tables_say, codes_say, begins_say, ends_say, repeated_say;
+static _Bool tables_say, codes_say, begins_say, ends_say, repeated_say, items_say, lost_say, looked_items_say;
 #endif
 #define TABLES_KNOWN(wide) CLOSED(tables_say, PARTS_RIGHT(wide) && MASK_RIGHT(any_mask, wide))
 #define CODES_KNOWN(wide) CLOSED(codes_say, ALL_CODES_RIGHT && MASK_RIGHT(any_mask, wide))
+/* If the lane has come to THE_NUMBER in this turn, that has the place where its block begins, and it's known how the block has ended. */
+#define ITEM_FROM(from, wide) (ITEM_PLACE(THE_NUMBER, wide) == (from))
+#define ITEM_DONE ITEM_RECORDED(said_item)
+/* In a turn, a lane never goes back to blocks in front of the one where it began. */
+#define NOT_BACK(x, wide) (X_BLOCK(x, wide) >= X_BLOCK(lane_was[IS_FOLLOWED], wide))
+#define ITEMS_AT(to, x, wide) (NOT_BACK(x, wide) && (ANY_NUMBER - (to) > (uint32_t) X_BLOCK(x, wide) || (ITEM_FROM(said_item.from, wide) && \
+	(ANY_NUMBER - (to) == (uint32_t) X_BLOCK(x, wide) ? (uint32_t) said_from + 8 == said_item.from : ITEM_DONE))))
+/* The same about a lane that is lost in the block where x is */
+#define ITEMS_LOST(x, wide) (NOT_BACK(x, wide) && (ANY_NUMBER - lane_to[IS_FOLLOWED] >= (uint32_t) X_BLOCK(x, wide) || (ITEM_FROM(said_item.from, wide) && ITEM_DONE)))
+#define ITEMS(x, wide) ITEMS_AT(lane_to[IS_FOLLOWED], x, wide)
 /* The lane begins round said_round, */
-#define ROUND_BEGINS(wide) CLOSED(begins_say, LANE_GOES(lane_x[IS_FOLLOWED], said_round, wide))
+#define ROUND_BEGINS(wide) (CLOSED(begins_say, LANE_GOES(lane_x[IS_FOLLOWED], said_round, wide)) && CLOSED(items_say, ITEMS(lane_x[IS_FOLLOWED], wide)))
 /* or it has done its look-ups, but it isn't clear that they were right, */
-#define ROUND_LOOKED(wide) CLOSED(ends_say, LANE_WENT(lane_before[IS_FOLLOWED], lane_x[IS_FOLLOWED], wide) && X_LEFT(lane_x[IS_FOLLOWED], wide) == said_left && \
-	GOES_AT(said_old, lane_before[IS_FOLLOWED], said_round, wide))
+#define ROUND_LOOKED(wide) (CLOSED(ends_say, LANE_WENT(lane_before[IS_FOLLOWED], lane_x[IS_FOLLOWED], wide) && X_LEFT(lane_x[IS_FOLLOWED], wide) == said_left && \
+	GOES_AT(said_old, lane_before[IS_FOLLOWED], said_round, wide)) && CLOSED(looked_items_say, ITEMS(lane_before[IS_FOLLOWED], wide)))
 /* and now it is. */
-#define ROUND_REPEATED(wide) CLOSED(repeated_say, said_round >= 0 && said_round <= ROUNDS && LANE_REPEATED(lane_before[IS_FOLLOWED], lane_x[IS_FOLLOWED], wide) && X_BLOCK(lane_before[IS_FOLLOWED], wide) <= MCU_BLOCKS + said_round)
+#define ROUND_REPEATED(wide) (CLOSED(repeated_say, said_round >= 0 && said_round <= ROUNDS && LANE_REPEATED(lane_before[IS_FOLLOWED], lane_x[IS_FOLLOWED], wide) && X_BLOCK(lane_before[IS_FOLLOWED], wide) <= MCU_BLOCKS + said_round) && CLOSED(looked_items_say, ITEMS(lane_before[IS_FOLLOWED], wide)))
+
+/* ---- From one turn to the next ---- */
+
+/* The program looks at the part of the lists of this lane, and follows the lane as long as that has a piece. What it knows about
+ * THE_NUMBER stays when the lane has passed that. */
+anything(any_own);
+static SaidItem said_passed;
+/* The lane was lost in the last turn. */
+static int said_lost;
+/* Where a lane goes on after a turn, and whether a block has ended since then */
+static uint64_t said_cont;
+static int said_new;
+#ifdef CLOSED_TABLES
+static _Bool cont_say;
+#endif
+#define OWN_LANE (any_own & (LANES - 1))
+#define IS_OWN(i) (said_sure && (i) == OWN_LANE)
+#define OWN_K lane_piece[OWN_LANE]
+#define OWN_NOW OWN_PIECE(OWN_LANE)
+/* It has read the block of THE_NUMBER to its end, and the number has the place where the block begins. */
+#define PASSED_DONE (ITEM_FROM(said_passed.from, LANES_WIDE) && ITEM_RECORDED(said_passed))
+/* Any piece of this lane, and whether THE_NUMBER belongs to it */
+anything(any_piece);
+#define ANY_PIECE lanes.piece[any_piece & (MOST_PIECES - 1)]
+#define OWN_ANY (any_piece >= 0 && any_piece < lanes.pieces && ANY_PIECE.list >= LIST_FROM(OWN_LANE) && ANY_PIECE.list < LIST_FROM(OWN_LANE + 1))
+#define ANY_HAS (OWN_ANY && IN_PART(OWN_LANE) && ANY_NUMBER - ANY_PIECE.list < ANY_PIECE.n)
+/* That's true for all blocks of each piece, */
+#define ANY_DONE (!ANY_HAS || PASSED_DONE)
+#define CUR_DONE (ANY_NUMBER - OWN_NOW.list >= OWN_NOW.n || PASSED_DONE)
+#define EARLIER_DONE (!ANY_HAS || any_piece == OWN_K || PASSED_DONE)
+/* or for those of its last piece in front of this place. */
+#define DONE_UP_TO(to) (ANY_NUMBER < OWN_NOW.list || ANY_NUMBER >= (to) || PASSED_DONE)
+/* The lists of the others end in front of that of piece k. */
+#define APART_FROM(k) (!OWN_ANY || any_piece == (k) || (ANY_PIECE.n <= MOST_NUMBERS && ANY_PIECE.list + ANY_PIECE.n <= lanes.piece[(k) & (MOST_PIECES - 1)].list))
+#define OWN_PASSED (EARLIER_DONE && APART_FROM(OWN_K) && DONE_UP_TO(lane_to[OWN_LANE]) && OWN_NOW.n <= lane_to[OWN_LANE] + (uint32_t) X_BLOCK(lane_was[OWN_LANE], LANES_WIDE) - OWN_NOW.list)
+/* A round is over, also if that has lost the lane. */
+#define LOST_SAYS CLOSED(lost_say, ITEMS_LOST(lane_x[IS_FOLLOWED], LANES_WIDE))
+#define ROUND_ENDED (LANE_LOST(IS_FOLLOWED) ? LOST_SAYS : ROUND_BEGINS(LANES_WIDE))
+/* The same between two turns. OWN_NEXT: the lanes without a bit in `events` can begin the next one. */
+#define OWN_STATE(over) (!said_sure || (LANE_ACTIVE(OWN_LANE) ? said_lane == OWN_LANE && OWN_PASSED && (over) : !LANE_FOLLOWED && ANY_DONE))
+#define OWN_ROUNDS OWN_STATE(ROUND_ENDED)
+#define OWN_TURN OWN_STATE(said_lost ? LOST_SAYS : ROUND_BEGINS(LANES_WIDE))
+#define OWN_NEXT(events) (!said_sure || !LANE_ACTIVE(OWN_LANE) || ((events) >> OWN_LANE & 1 ? said_lost == (int) LANE_LOST(OWN_LANE) : said_round == 0 && !said_lost))
+#define OWN_ORDER (!LANE_FOLLOWED || (said_sure && said_lane == OWN_LANE))
+#define OWN_CODES (!said_sure || CODES_KNOWN(LANES_WIDE))
+#define OWN_TABLES (!said_sure || TABLES_KNOWN(LANES_WIDE))
+/* While lane i gets another place, and then */
+/* The observed lane can still be active while another one starts.
+ * In that case its previous and current numbers must be in its own
+ * list. Before its first turn it has no room requirement. */
+#define OWN_APART(i) (!said_sure || (i) == OWN_LANE || !LANE_ACTIVE(OWN_LANE) || LANE_OWNS(OWN_LANE))
+#define OWN_BEFORE(i) (!said_sure || ((i) == OWN_LANE ? ANY_DONE && CUR_DONE && APART_FROM(OWN_K) : OWN_TURN))
+#define OWN_AFTER(i) (OWN_TURN && (!IS_OWN(i) || (ANY_DONE && (!LANE_ACTIVE(i) || (CUR_DONE && said_round == 0 && !said_lost)))))
+#define SAID_EVENT said.status, said.at, said.window, said.k, said_from, said_round, said_lost, said_lane, said_cont, said_new, whole(&said_item), whole(&said_passed) ALSO(cont_say)
+#define SAID_TURN SAID_LOOKS, SAID_LOOKED, SAID_EVENT
+
+/* The numbers of the lane are lower by those of whole MCUs that it has passed. x, to: before that
+ * Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_next_turn(uint64_t x, uint32_t to, int wide)
+PROMISE(
+	needs(ONE_WIDTH && wide == LANES_WIDE && LANE_LISTS && LANE_FOLLOWED && said_lane == OWN_LANE && to <= lane_to[IS_FOLLOWED] && lane_to[IS_FOLLOWED] - to <= (uint32_t) X_BLOCK(x, wide))
+	needs(lane_x[IS_FOLLOWED] == x - HALF_AT((lane_to[IS_FOLLOWED] - to) << AT_BLOCK, wide) && lane_was[IS_FOLLOWED] == lane_x[IS_FOLLOWED] && LANE_GOES(x, said_round, wide) && ITEMS_AT(to, x, wide))
+	needs(lane_part[X_BLOCK(x, wide)] == X_BLOCK(x, wide) - (int) (lane_to[IS_FOLLOWED] - to) && lane_part[X_BLOCK(x, wide)] < MCU_BLOCKS)
+	needs(lane_part[lane_part[X_BLOCK(x, wide)] & 63] == lane_part[X_BLOCK(x, wide)])
+	needs(EARLIER_DONE && APART_FROM(OWN_K) && DONE_UP_TO(to) && OWN_NOW.list <= to && OWN_NOW.n <= to + (uint32_t) X_BLOCK(x, wide) - OWN_NOW.list)
+	writes(said_round, said_lost, whole(&said_passed) ALSO(begins_say) ALSO(items_say) ALSO(lost_say))
+	gives(said_round == 0 && !said_lost && ROUND_BEGINS(wide) && OWN_PASSED)
+)
+{
+	KNOW_WIDTH();
+	said_round = said_lost = 0;
+	if (ANY_NUMBER >= to && ANY_NUMBER < lane_to[IS_FOLLOWED])
+		said_passed = said_item;
+}
+static void
+says_lane_lost(int lost)
+PROMISE(writes(said_lost) gives(said_lost == lost))
+{
+	said_lost = lost;
+}
+#define SAYS_NEXT_TURN(i, x, to, event) \
+	if (IS_OWN(i) && LANE_ACTIVE(i)) { \
+		if (event) \
+			says_lane_lost(LANE_LOST(i)); \
+		else \
+			says_next_turn(x, to, LANES_WIDE); \
+	}
+
+#define CONT_KNOWN CLOSED(cont_say, LANE_BEGINS(said_cont, X_BLOCK(said_cont, LANES_WIDE), X_ONES(said_cont, LANES_WIDE), LANES_WIDE))
+#define ITEM_OPEN(at) (ANY_NUMBER != (at) || (ITEM_FROM(said_item.from, LANES_WIDE) && (uint32_t) said_from + 8 == said_item.from))
+/* What the lane goes on with after a turn: x, or something else if it is lost. All blocks in front of that are done.
+ * Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_taken(uint64_t x, int wide)
+PROMISE(
+	needs(ONE_WIDTH && wide == LANES_WIDE && LANE_LISTS && LANE_FOLLOWED && said_lane == OWN_LANE && LANE_ACTIVE(OWN_LANE) && OWN_PASSED && OWN_NOW.list <= lane_to[OWN_LANE])
+	needs(said_lost ? LOST_SAYS : ROUND_BEGINS(LANES_WIDE))
+	needs(lane_part[X_BLOCK(lane_x[IS_FOLLOWED], wide)] <= X_BLOCK(lane_x[IS_FOLLOWED], wide) && lane_part[lane_part[X_BLOCK(lane_x[IS_FOLLOWED], wide)] & 63] == lane_part[X_BLOCK(lane_x[IS_FOLLOWED], wide)])
+	needs(x == lane_x[IS_FOLLOWED] - HALF_AT((uint32_t) (X_BLOCK(lane_x[IS_FOLLOWED], wide) - lane_part[X_BLOCK(lane_x[IS_FOLLOWED], wide)]) << AT_BLOCK, wide))
+	writes(whole(&said_passed), said_cont, said_new ALSO(cont_say))
+	gives(EARLIER_DONE && APART_FROM(OWN_K) && DONE_UP_TO(lane_to[OWN_LANE] + (uint32_t) X_BLOCK(lane_x[OWN_LANE], wide)))
+	gives(X_BLOCK(lane_was[OWN_LANE], wide) <= X_BLOCK(lane_x[OWN_LANE], wide))
+	gives(said_lost || (said_cont == x && !said_new && CONT_KNOWN && ITEM_OPEN(lane_to[OWN_LANE] + (uint32_t) X_BLOCK(lane_x[OWN_LANE], wide))))
+)
+{
+	KNOW_WIDTH();
+	said_cont = x;
+	said_new = 0;
+	if (ANY_NUMBER >= lane_to[OWN_LANE] && ANY_NUMBER - lane_to[OWN_LANE] < (uint32_t) X_BLOCK(lane_x[OWN_LANE], wide))
+		said_passed = said_item;
+}
+#define SAYS_TAKEN(i, x) if (IS_OWN(i)) says_taken(x, LANES_WIDE)
+#define CONTINUES(x) (said_cont == (x) && !said_new && CONT_KNOWN && ITEM_OPEN(NEXT_PLACE(OWN_LANE)))
+
+#define AT_NEXT_PLACE (OWN_NOW.list <= lane_to[OWN_LANE] && lane_was[OWN_LANE] == lane_x[OWN_LANE] && lane_to[OWN_LANE] <= NEXT_PLACE(OWN_LANE) && NEXT_PLACE(OWN_LANE) - lane_to[OWN_LANE] == (uint32_t) X_BLOCK(lane_x[OWN_LANE], LANES_WIDE) && \
+	X_BLOCK(lane_x[OWN_LANE], LANES_WIDE) <= MCU_BLOCKS)
+/* A block begins where the lane goes on. Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_began(int wide)
+PROMISE(
+	needs(ONE_WIDTH && wide == LANES_WIDE && LANE_LISTS && LANE_ACTIVE(OWN_LANE) && AT_NEXT_PLACE && ANY_DONE && CUR_DONE && APART_FROM(OWN_K))
+	needs(X_KIND(lane_x[OWN_LANE], wide) == 0 && X_LEFT(lane_x[OWN_LANE], wide) == 127 && X_ROOM(lane_x[OWN_LANE], wide) >= 255 && X_PLAIN(lane_x[OWN_LANE], wide))
+	needs(ANY_NUMBER != NEXT_PLACE(OWN_LANE) || ITEM_PLACE(THE_NUMBER, wide) == ITEM_PLACE(lane_x[OWN_LANE], wide))
+	writes(said.status, said.at, said.window, said.k, said_from, said_round, said_lost, said_lane, whole(&said_item) ALSO(begins_say) ALSO(items_say) ALSO(lost_say))
+	gives(said_lane == OWN_LANE && said_round == 0 && !said_lost && ROUND_BEGINS(wide) && OWN_PASSED)
+)
+{
+	KNOW_WIDTH();
+	const uint64_t x = lane_x[OWN_LANE];
+	said_lane = OWN_LANE;
+	said_round = said_lost = 0;
+	said_from = (int) ITEM_PLACE(x, wide) - 8;
+	if (ANY_NUMBER == NEXT_PLACE(OWN_LANE))
+		said_item = (SaidItem) { .from = ITEM_PLACE(x, wide) };
+	else
+		said_item = said_passed;
+	said.k = 0;
+	said.at = said_from;
+	said.status = SQUARE_WRONG;
+	if (X_PLACE(x, wide) == said_from + 8 && said_from >= LEAST_FROM && said_from <= LANE_TOP - 64) {
+		said.status = SQUARE_RUNNING;
+		said.window = LANE_WINDOW(said.at);
+	}
+}
+#define SAYS_BEGAN(i) if (IS_OWN(i)) says_began(LANES_WIDE)
+/* It goes on in a block. Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_goes_on(int wide)
+PROMISE(
+	needs(ONE_WIDTH && wide == LANES_WIDE && LANE_LISTS && LANE_FOLLOWED && said_lane == OWN_LANE && LANE_ACTIVE(OWN_LANE) && AT_NEXT_PLACE && ANY_DONE && CUR_DONE && APART_FROM(OWN_K))
+	needs(LANE_BEGINS(lane_x[OWN_LANE], X_BLOCK(lane_x[OWN_LANE], wide), X_ONES(lane_x[OWN_LANE], wide), wide) && ITEM_OPEN(NEXT_PLACE(OWN_LANE)))
+	writes(said_round, said_lost, whole(&said_item) ALSO(begins_say) ALSO(items_say) ALSO(lost_say))
+	gives(said_round == 0 && !said_lost && ROUND_BEGINS(wide) && OWN_PASSED)
+)
+{
+	KNOW_WIDTH();
+	said_round = said_lost = 0;
+	if (ANY_NUMBER != NEXT_PLACE(OWN_LANE))
+		said_item = said_passed;
+}
+#define SAYS_GOES_ON(i) \
+	if (IS_OWN(i)) { \
+		if (said_new) \
+			says_began(LANES_WIDE); \
+		else \
+			says_goes_on(LANES_WIDE); \
+	}
+
+/* The turns are over. All blocks of all pieces are done. Proof: open-steps; separate */
+static void
+says_all_done(void)
+PROMISE(
+	needs(LANE_LISTS && LANES_OWN && OWN_TURN && said_sure)
+	writes(whole(&said_passed))
+	gives(ANY_DONE)
+)
+{
+	if (LANE_ACTIVE(OWN_LANE) && ANY_NUMBER >= lane_to[OWN_LANE] && ANY_NUMBER - lane_to[OWN_LANE] < (uint32_t) X_BLOCK(lane_x[OWN_LANE], LANES_WIDE))
+		said_passed = said_item;
+}
+#define SAYS_ALL_DONE() if (said_sure) says_all_done()
+#define SAYS_RESTS(i) if (IS_OWN(i)) says_nobody()
 
 /* ---- What the loops over the codes of a block only pass on ---- */
 
@@ -945,7 +1196,6 @@ PROMISE(
 #endif
 #define FIT_KNOWN(wide) CLOSED(fits_say, SINGLES_FIT(said_x, wide))
 #define X_BIT(x, wide) ((uint32_t) FIRST_PLACE - (uint32_t) ((wide) ? (x) >> WIDE_PLACE : (x) >> AT_PLACE & PLACE_MASK))
-#define HALF_AT(low, wide) ((uint64_t) ((uint32_t) (low) >> ((wide) ? AT_LEFT : 0)))
 /* The number behind them */
 #define SINGLES_END(x, start, wide) ((x) - (((uint64_t) (uint32_t) (said_singles.bit - (start)) << ((wide) ? WIDE_PLACE : AT_PLACE)) + \
 	HALF_AT(((uint32_t) X_LEFT(x, wide) - 63 - said_singles.left) << AT_LEFT, wide)) + (said_singles.left ? 0 : HALF_AT(NEXT_BLOCK, wide) - HALF_AT(KIND, wide)))
@@ -985,6 +1235,25 @@ PROMISE(
 	said_x = after;
 }
 #define SAYS_CODES_AT(i, x, wide) if ((i) == said_lane) says_codes_at(x, wide); else says_here(0)
+#define SAYS_CONTINUES(i, x) if (IS_OWN(i)) says_codes_at(x, LANES_WIDE); else says_here(0)
+/* This block has ended where x is. to: where the number of block 0 is. Proof: open-steps; z3; separate; cases WIDE_TABLE */
+static void
+says_over(uint32_t to, uint64_t x, int block, int wide)
+PROMISE(
+	needs(ONE_WIDTH && wide == LANES_WIDE && LANE_LISTS && block >= 0 && block < 63 && LANE_OVER(x, block, wide))
+	needs(to + (uint32_t) block == NEXT_PLACE(OWN_LANE) && ITEM_OPEN(to + (uint32_t) block) && ANY_DONE && CUR_DONE && APART_FROM(OWN_K))
+	writes(whole(&said_item), whole(&said_passed), said_new)
+	gives(said_new == 1 && ANY_DONE && CUR_DONE && (ANY_NUMBER != to + (uint32_t) block || PASSED_DONE))
+)
+{
+	KNOW_WIDTH();
+	const int mine = ANY_NUMBER == to + (uint32_t) block;
+	says_item(to, x, block, 0, wide);
+	if (mine)
+		said_passed = said_item;
+	said_new = 1;
+}
+#define SAYS_OVER(i, to, x, block) if (IS_OWN(i)) says_over(to, x, block, LANES_WIDE)
 #define SAYS_IF(condition, ...) if (condition) { __VA_ARGS__; }
 
 /* For the lanes in front of i in a loop over all of them, and for the others */
@@ -996,14 +1265,15 @@ PROMISE(
 
 static void
 says_nobody(void)
-PROMISE(writes(said_lane) gives(!LANE_FOLLOWED))
+PROMISE(writes(said_lane ALSO(begins_say) ALSO(items_say) ALSO(lost_say)) gives(!LANE_FOLLOWED))
 {
 	said_lane = -1;
 }
 #define SAYS_NOBODY() says_nobody()
 #define SAYS_NOT_HERE() says_here(0)
 /* What the loops over rounds write, besides what is only written if there is such a lane */
-#define SAID_ROUNDS said_round, said_left, said_here, SAID_PLACE, said_word, said_look, whole(&said_old)
+#define SAID_ROUNDS said_round, said_left, said_here, SAID_PLACE, said_word, said_look, whole(&said_old) \
+	ALSO(begins_say) ALSO(items_say) ALSO(lost_say) ALSO(ends_say) ALSO(looked_items_say) ALSO(repeated_say)
 
 /* ---- The tables of a scan ---- */
 
@@ -1013,10 +1283,7 @@ anything(any_slot);
 anything(any_part);
 static struct { int dc, ac; } said_slot[2];
 static int said_built[2], said_singled[2];
-/* Whether all that is known about the scan, which has nothing to do with one of the numbers that can be any. Only then
- * the lanes promise something about their tables. */
-static int said_sure;
-#define SAID_TABLES said_sure, whole(said_slot), whole(said_built), whole(said_singled), whole(said_ones) ALSO(tables_say) ALSO(codes_say) ALSO(slots_say) ALSO(singled_say) ALSO(ready_say)
+#define SAID_TABLES said_sure, whole(said_slot), whole(said_built), whole(said_singled), whole(said_ones) ALSO(tables_say) ALSO(codes_say) ALSO(slots_say) ALSO(singled_say) ALSO(ready_say) ALSO(valid_say)
 #define SLOT_DC(k) (&lane_codes[said_slot[(k) & 1].dc & (MOST_CODES - 1)])
 #define SLOT_AC(k) (&lane_codes[said_slot[(k) & 1].ac & (MOST_CODES - 1)])
 #define SLOT_STEPS(k, kind, wide) (lane_steps + ((((k) & 1) * 4 + (kind)) * TABLE << 2 * (wide)))

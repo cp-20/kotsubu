@@ -865,23 +865,48 @@ PROMISE(
 #define PLAIN_LOOP _Pragma("clang loop vectorize(disable) interleave(disable) unroll(disable)")
 #endif
 
+#ifdef CBMC
+#include "proofs/memory/lane-means.h"
+
+/* A row starts at its offset in the coefficient buffer. The stride of a
+ * column is the square of its side, in 16-bit levels. */
+#define LANE_ROW_BLOCK(s, k, column) ((int16_t *) ((s)->coefficients + (s)->part[k].row) + \
+	(((column) * (s)->part[k].step + (s)->part[k].x) * (1 << (2 * (s)->part[k].scale))))
+#endif
+
 /* The differences of a component become sums. There are n groups of blocks,
- * `parts` apart. */
+ * `parts` apart. Proof: values; separate; z3 */
 INLINE uint32_t
 add_up(int16_t *changes, int parts, int blocks, int n, uint32_t sum)
 PROMISE(
 	needs(n >= 1 && n <= GROUP && parts >= 1 && parts <= MOST_PARTS && blocks >= 1 && blocks <= parts)
 	needs(object(changes, sizeof(*changes) * ((n - 1) * parts + blocks)))
-	writes(whole(changes))
+	writes(bytes(changes, sizeof(*changes) * CHANGE_END))
+	tells(CHANGE_CHAIN(before, before(sum), 0, n * parts, CHANGE_INDEX))
+	tells((int16_t) returned == CHANGE_BASE(n * parts, before(sum)))
 )
 {
+	only_proof(const uint32_t initial = sum;)
 	const int last = (n - 1) * parts;
 	for (int at = 0; at <= last; at += parts)
-	LOOP(writes(at, sum, whole(changes)) keeps(at >= 0 && at <= last + parts) lessens(last + parts - at))
+	LOOP(
+		writes(at, sum, bytes(changes, sizeof(*changes) * CHANGE_END))
+		keeps(at >= 0 && at <= last + parts && at % parts == 0)
+		keeps(CHANGE_CHAIN(entered, initial, 0, at, CHANGE_INDEX))
+		keeps((int16_t) sum == CHANGE_BASE(at, initial))
+		lessens(last + parts - at)
+	)
 	{
 		int16_t *const group = changes + at;
 		for (int i = 0; i < blocks; i++)
-		COUNTS(i, blocks, sum, whole(changes))
+		LOOP(
+			writes(i, sum, bytes(changes, sizeof(*changes) * CHANGE_END))
+			keeps(i >= 0 && i <= blocks)
+			keeps(CHANGE_CHAIN(entered, initial, at, at + i, CHANGE_INDEX))
+			keeps(CHANGE_SAME(entered, at, CHANGE_INDEX))
+			keeps((int16_t) sum == CHANGE_BASE(at + i, initial))
+			lessens(blocks - i)
+		)
 			group[i] = sum += group[i];
 	}
 	return sum;
@@ -897,12 +922,13 @@ PROMISE(
 #define FIRST_OF(i, scale, x, step) (((x) + ((i) << ((step) > 1))) << 2 * (scale))
 
 /* Store the first coefficients of these blocks. They are `parts` apart in the
- * list. */
+ * list. Proof: values; separate; z3 */
 INLINE void
 store_part(uint8_t *row, int stride, int scale, int x, int step, const int16_t *from, int parts, int n)
 PROMISE(
 	ROW_BLOCKS(row, stride, scale, x, step, n)
 	needs(parts >= 1 && parts <= MOST_PARTS && object(from, sizeof(*from) * ((n - 1) * parts + 1)))
+	tells(MEAN_COPY(n) && MEAN_UNTOUCHED(before, n))
 )
 {
 	(void) stride;
@@ -912,18 +938,21 @@ PROMISE(
 	LOOP(
 		writes(i, to, at, whole(row))
 		keeps(i >= 0 && i <= n && to == FIRST_OF(i, scale, x, step) && at == i * parts)
+		keeps(MEAN_COPY(i) && MEAN_UNTOUCHED(entered, i))
 		lessens(n - i)
 	)
 		((int16_t *) row)[to] = from[at];
 }
 
 /* The same for a component with only one block in each MCU. These are still
- * differences, which are added to its sum. */
+ * differences, which are added to its sum. Proof: values; separate; z3 */
 INLINE uint32_t
 store_sums(uint8_t *row, int stride, int scale, int x, int step, const int16_t *from, int parts, int n, uint32_t sum)
 PROMISE(
 	ROW_BLOCKS(row, stride, scale, x, step, n)
 	needs(parts >= 1 && parts <= MOST_PARTS && object(from, sizeof(*from) * ((n - 1) * parts + 1)))
+	tells(MEAN_CHAIN(before(sum), n) && MEAN_UNTOUCHED(before, n))
+	tells((int16_t) returned == MEAN_AT(n - 1))
 )
 {
 	(void) stride;
@@ -933,15 +962,22 @@ PROMISE(
 	LOOP(
 		writes(i, to, at, sum, whole(row))
 		keeps(i >= 0 && i <= n && to == FIRST_OF(i, scale, x, step) && at == i * parts)
+		keeps(MEAN_CHAIN(entered(sum), i) && MEAN_UNTOUCHED(entered, i))
+		keeps((int16_t) sum == MEAN_BASE(i, entered(sum)))
 		lessens(n - i)
 	)
 		((int16_t *) row)[to] = sum += from[at];
 	return sum;
 }
 
-/* Each value and all in front of it together. last: this sum for the values before, eight times */
+/* Each value and all in front of it together. last: this sum for the values before, eight times. Proof: values */
 INLINE vec
 running_sums(vec v, vec *last)
+PROMISE(
+	needs(object(last, sizeof(*last))) writes(*last)
+	tells(EIGHT_SPLAT(*last) && FOUR_HALF(*last, 0) == FOUR_HALF(returned, 7))
+	tells(PLUS_EIGHT(1, EIGHT_SPLAT))
+)
 {
 	v = wasm_i16x8_add(v, wasm_i64x2_shl(v, 16));
 	v = wasm_i16x8_add(v, wasm_i64x2_shl(v, 32));
@@ -951,9 +987,14 @@ running_sums(vec v, vec *last)
 	return v;
 }
 
-/* The same for the values of two colors, which take turns */
+/* The same for the values of two colors, which take turns. Proof: values */
 INLINE vec
 color_sums(vec v, vec *last)
+PROMISE(
+	needs(object(last, sizeof(*last))) writes(*last)
+	tells(FOUR_SPLAT(*last) && FOUR_HALF(*last, 0) == FOUR_HALF(returned, 6) && FOUR_HALF(*last, 1) == FOUR_HALF(returned, 7))
+	tells(PLUS_EIGHT(2, FOUR_SPLAT))
+)
 {
 	v = wasm_i16x8_add(v, wasm_i64x2_shl(v, 32));
 	v = wasm_i16x8_add(v, wasm_i32x4_shuffle(v, wasm_i64x2_const_splat(0), 4, 4, 1, 1));
@@ -964,7 +1005,7 @@ color_sums(vec v, vec *last)
 
 /* store_firsts() for four MCUs at once, if there are only averages, and the colors have
  * half as many columns and maybe half as many rows. Nearly all cameras write such
- * photos. Returns how many MCUs it did. */
+ * photos. Returns how many MCUs it did. Proof: values; no-tables; separate; parts 8 */
 INLINE int
 store_fours(const Scan *s, uint32_t *sums, const int16_t *changes, int x, int n)
 PROMISE(
@@ -972,7 +1013,8 @@ PROMISE(
 	needs(!s->coding && object(sums, SUMS) && object(changes, sizeof(*changes) * GROUP * MOST_PARTS))
 	needs(n >= 1 && n <= GROUP && x >= 0 && x < s->across && n <= s->across - x)
 	writes(whole(sums), whole(s->coefficients))
-	gives(returned >= 0 && returned <= n)
+	gives(returned >= 0 && returned <= n && (!returned || returned == (n & ~3)))
+	tells(returned || sums[any_lane_mean & 3] == before(sums[any_lane_mean & 3]))
 )
 {
 	const int parts = s->parts, lumas = parts - 2, all = n & ~3;
@@ -988,9 +1030,19 @@ PROMISE(
 	int16_t *const blue = (int16_t *) row_of(s, color) + x, *const red = (int16_t *) row_of(s, color + 1) + x;
 	uint32_t *const luma_sum = &sums[p->component], *const blue_sum = &sums[color->component], *const red_sum = &sums[color[1].component];
 	vec last = wasm_i16x8_splat(*luma_sum), last_colors = wasm_i32x4_splat((*blue_sum & 0xffff) | *red_sum << 16);
+	only_proof(__CPROVER_assert(FOUR_HALF(last, 0) == (uint16_t) *luma_sum && FOUR_HALF(last_colors, 0) == (uint16_t) *blue_sum &&
+		FOUR_HALF(last_colors, 1) == (uint16_t) *red_sum, "the three prefix sums start at the preceding MCU");)
 	for (int i = 0; i < all; i += 4)
-	LOOP(writes(i, last, last_colors, whole(s->coefficients)) keeps(i >= 0 && i <= all && !(i & 3)) lessens(all - i))
+	LOOP(
+		writes(i, last, last_colors, whole(s->coefficients))
+		keeps(i >= 0 && i <= all && !(i & 3) && EIGHT_SPLAT(last) && FOUR_SPLAT(last_colors))
+		lessens(all - i)
+	)
 	{
+		only_proof(
+			const int j = any_lane_mean & 3;
+			const int light = FOUR_HALF(last, 0), cb = FOUR_HALF(last_colors, 0), cr = FOUR_HALF(last_colors, 1);
+		)
 		const int16_t *const in = changes + i * parts;
 		const vec a = wasm_v128_load(in), b = wasm_v128_load(in + 8);
 		vec colors;
@@ -1007,20 +1059,25 @@ PROMISE(
 			wasm_v128_store(top + 2 * i, running_sums(wasm_i32x4_shuffle(a, b, 0, 2, 4, 6), &last));
 			colors = wasm_i32x4_shuffle(a, b, 1, 3, 5, 7);
 		}
+		only_proof(__CPROVER_assert(!FOUR_ROWS_APART || FOUR_LIGHT(j, light), "the luma sums visit both columns in MCU order");)
 		colors = color_sums(colors, &last_colors);
 		colors = wasm_i16x8_shuffle(colors, colors, 0, 2, 4, 6, 1, 3, 5, 7);
 		wasm_v128_store64_lane(blue + i, colors, 0);
+		only_proof(__CPROVER_assert(FOUR_PLANE(blue, j, lumas, cb, 0), "the first chroma row adds only its own differences");)
 		wasm_v128_store64_lane(red + i, colors, 1);
+		only_proof(__CPROVER_assert(FOUR_PLANE(red, j, lumas + 1, cr, 1), "the second chroma row adds only its own differences");)
 	}
 	const uint32_t both = wasm_i32x4_extract_lane(last_colors, 0);
 	*luma_sum = wasm_i32x4_extract_lane(last, 0) & 0xffff;
 	*blue_sum = both & 0xffff;
 	*red_sum = both >> 16;
+	only_proof(__CPROVER_assert(!FOUR_COLORS_APART || (*luma_sum == FOUR_HALF(last, 0) &&
+		*blue_sum == FOUR_HALF(last_colors, 0) && *red_sum == FOUR_HALF(last_colors, 1)), "the next group keeps the three low sums");)
 	return all;
 }
 
 /* Add up the differences of n MCUs from x on. The sums are the first
- * coefficients. Proof: parts 2 */
+ * coefficients. Proof: values; separate; no-tables; parts 4 */
 INLINE void
 store_firsts(const Scan *s, uint32_t *sums, int16_t *changes, int x, int n)
 PROMISE(
@@ -1030,10 +1087,16 @@ PROMISE(
 	writes(whole(sums), whole(changes), whole(s->coefficients))
 )
 {
+	only_proof(
+		const int begin = x, count = n;
+		const int16_t *const source = changes;
+	)
 	const int parts = s->parts, done = store_fours(s, sums, changes, x, n);
 	changes += done * parts;
 	x += done;
 	n -= done;
+	only_proof(__CPROVER_assert(x == begin + done && n == count - done && changes == source + done * s->parts,
+		"the tail starts after all vectorized MCUs");)
 	if (!n)
 		return;
 	for (int i = 0, blocks; i < parts; i += blocks)
@@ -1047,15 +1110,27 @@ PROMISE(
 		uint32_t *const sum = &sums[p->component];
 		blocks = p->blocks;
 		if (blocks == 1) {
+			only_proof(const uint32_t initial = sums[s->part[i].component];)
 			*sum = store_sums(row_of(s, p), p->stride, p->scale, x * p->step + p->x, p->step, changes + i, parts, n, *sum);
+			only_proof(
+				__CPROVER_assert((int16_t) sums[s->part[i].component] == *LANE_ROW_BLOCK(s, i, x + n - 1),
+					"the single part keeps its final predictor");
+				const int prior = MEAN_BLOCK ? *LANE_ROW_BLOCK(s, i, x + MEAN_BLOCK - 1) : (int16_t) initial;
+				__CPROVER_assert(*LANE_ROW_BLOCK(s, i, x + MEAN_BLOCK) == (int16_t) (prior + changes[MEAN_BLOCK * parts + i]),
+					"one part per MCU adds its own DC differences");
+			)
 			continue;
 		}
 		*sum = add_up(changes + i, parts, blocks, n, *sum);
+		only_proof(__CPROVER_assert((int16_t) sums[s->part[i].component] == changes[(n - 1) * parts + i + blocks - 1],
+			"the grouped predictor ends at the last block of the last MCU");)
 		for (int k = i; k < i + blocks; k++)
 		LOOP(writes(k, whole(s->coefficients)) keeps(k >= i && k <= i + blocks) lessens(i + blocks - k))
 		{
 			const Part *const q = &s->part[k];
 			store_part(row_of(s, q), q->stride, q->scale, x * q->step + q->x, q->step, changes + k, parts, n);
+			only_proof(__CPROVER_assert(*LANE_ROW_BLOCK(s, k, x + MEAN_BLOCK) == changes[MEAN_BLOCK * parts + k],
+				"the column gets its own accumulated DC level");)
 		}
 	}
 }
@@ -1784,10 +1859,12 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 
 /* What is always true for the sizes that start_picture() chooses. finish_until()
  * looks at them once more, and the functions in front of it rely on that. */
-#define SIZES(r) ( \
-	((r)->components >= 1) & ((r)->components <= 4) & ((r)->row >= 0) & ((r)->down <= MOST_SAMPLES) & \
+#define OUTPUT_NOW(value) (value)
+#define SIZES(r) SIZES_AT(r, OUTPUT_NOW)
+#define SIZES_AT(r, when) ( \
+	((r)->components >= 1) & ((r)->components <= 4) & (when((r)->row) >= 0) & ((r)->down <= MOST_SAMPLES) & \
 	((r)->out_w >= 1) & ((r)->out_w <= MOST_SAMPLES) & ((r)->out_h >= 1) & ((r)->out_h <= MOST_SAMPLES) & \
-	((r)->rows >= 0) & ((r)->rows <= MOST_SAMPLES) & ((r)->lines >= 1) & ((r)->lines <= 32) & ((r)->deep >= 0) & ((r)->deep <= 1))
+	(when((r)->rows) >= 0) & (when((r)->rows) <= MOST_SAMPLES) & ((r)->lines >= 1) & ((r)->lines <= 32) & ((r)->deep >= 0) & ((r)->deep <= 1))
 #define SIZES_OF(r, i) (((i) >= (r)->components) | COMPONENT(r, (r)->component[i]))
 /* A component: its rows of blocks are in the memory for coefficients, and those
  * of samples in the other one. */
@@ -1829,6 +1906,11 @@ columns_fit(const JpegReader *r)
 /* In promises */
 #define FOR_SIZES(r) needs(object(r, sizeof(*(r)))) needs(SIZES(r)) needs(SIZES_OF(r, 0)) needs(SIZES_OF(r, 1)) needs(SIZES_OF(r, 2)) needs(SIZES_OF(r, 3))
 #define FOR_COLUMNS(r) needs((r)->components != 2) needs(COLUMNS_OF(r, 0)) needs(COLUMNS_OF(r, 1)) needs(COLUMNS_OF(r, 2)) needs(COLUMNS_OF(r, 3))
+/* A row can be sent on either as planes or to the color conversion.
+ * A change in an output counter must not invalidate the next row. */
+#define CAN_FINISH(r, img) CAN_FINISH_AT(r, img, OUTPUT_NOW)
+#define CAN_FINISH_AT(r, img, when) (SIZES_AT(r, when) && SIZES_OF(r, 0) && SIZES_OF(r, 1) && SIZES_OF(r, 2) && SIZES_OF(r, 3) && \
+	(r)->components != 2 && (HAS_PLANES(img) || (COLUMNS_OF(r, 0) && COLUMNS_OF(r, 1) && COLUMNS_OF(r, 2) && COLUMNS_OF(r, 3))))
 
 /* Where some rows of samples are, from row y of a component on. These are always
  * ones which exist. */
@@ -2224,6 +2306,7 @@ PROMISE(
 	needs(stop <= r->down)
 	needs(object(img, sizeof(*img)) && FRAME(img) && READER_PIXELS(r, img))
 	writes(FIELDS(r, row, rows), PICTURE_CHANGES(r, img))
+	gives(r->row == (stop > before(r->row) ? stop : before(r->row)) && r->rows >= 0 && r->rows <= MOST_SAMPLES)
 	gives(img->filter == NULL || FILTER_STATE(img->filter))
 )
 {
@@ -2231,6 +2314,7 @@ PROMISE(
 	LOOP(
 		writes(FIELDS(r, row, rows), PICTURE_CHANGES(r, img))
 		keeps(r->row >= 0 && r->rows >= 0 && r->rows <= MOST_SAMPLES && (img->filter == NULL || FILTER_STATE(img->filter)))
+		keeps(r->row >= entered(r->row) && (r->row <= stop || r->row == entered(r->row)))
 		lessens(stop - r->row)
 	)
 		finish_picture(r, img);
@@ -2296,6 +2380,7 @@ PROMISE(
 	needs(object(img, sizeof(*img)) && img->planes != NULL && PLANES(img)) needs(READER_PLANES(r, img))
 	writes(FIELDS(r, row, first_row), whole(r->samples), whole(img->planes); PLANE_PARTS(1, r->plane[0]); PLANE_PARTS(1, r->plane[1]); PLANE_PARTS(1, r->plane[2]))
 	gives(PLANES_STATE(r))
+	gives(r->row == stop && r->rows >= 0 && r->rows <= MOST_SAMPLES)
 )
 {
 	(void) img;
@@ -2319,6 +2404,8 @@ PROMISE(
 	needs(READER_ROWS(r)) needs(READER_RESULT(r, img))
 	writes(RESULT_CHANGES(r, img))
 	gives(RESULT_STATE(r, img))
+	gives(!CAN_FINISH_AT(r, img, before) || CAN_FINISH(r, img))
+	gives(r->row == (CAN_FINISH_AT(r, img, before) && before(r->row) < stop && stop <= r->down ? stop : before(r->row)))
 )
 {
 	/* The sizes always fit. */
@@ -2669,20 +2756,36 @@ PROMISE(
 	return 0;
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-before.h"
+#endif
+
 /* The place in the file that is n bytes of a scan's data in front of `end`. first: where
  * this data starts. marker: whether to go in front of a restart marker that is there. */
 static size_t
-place_before(const uint8_t *data, size_t first, size_t end, uint32_t n, int marker)
-PROMISE(needs(object(data, end)) writes() gives(returned <= end))
+place_before(const uint8_t *data, size_t first, size_t end, uint32_t n, int marker only_proof(, JpegBack *back))
+PROMISE(
+	needs(object(data, end) && object(back, sizeof(*back)))
+	needs(first == back->first && end == back->stop && n == back->behind && !!marker == back->marker)
+	writes(back->resume)
+	gives(returned <= end && returned == back->resume)
+)
 {
 	size_t pos = end;
+	only_proof(__CPROVER_assert(pos == back->stop, "the backward search starts at the end of the bytes");)
 	while (n && pos > first)
 	LOOP(writes(n, pos) keeps(pos <= end) lessens(pos))
 	{
+		only_proof(__CPROVER_assert(n && pos > first, "the backward search still has a byte to find");)
+		only_proof(const size_t previous = pos; const uint32_t left = n;)
 		pos--;
 		/* 0xff is data only with a zero behind it. */
 		n -= data[pos] == 0xff ? pos + 1 < end && !data[pos + 1] : pos == first || data[pos - 1] != 0xff;
+		only_proof(__CPROVER_assert(pos == previous - 1 && n == left - jpeg_before_byte(data, first, end, pos),
+			"the backward search takes one file byte and counts only payload");)
 	}
+	only_proof(__CPROVER_assert(!n || pos <= first, "the backward search stops at the requested byte or the start");)
+	only_proof(back->resume = jpeg_before_resume(data, first, pos, marker);)
 	return marker && pos > first && pos - first > 1 && data[pos - 2] == 0xff && data[pos - 1] ? pos - 2 : pos;
 }
 
@@ -2885,7 +2988,7 @@ lanes_tables(const Scan *s, int scale)
 PROMISE(
 	FOR_TABLES(s)
 	writes(TABLES_FILLED, whole(lane_part), whole(lane_tables), whole(lane_masks); !lanes.values: whole(lane_few))
-	gives(every(n, 64, lane_part[n] <= n))
+	gives(PARTS_FOLLOW)
 	gives(!said_sure || (PARTS_THERE(s, s->parts) && SLOTS_BUILT(LANES_WIDE) && TABLES_KNOWN(LANES_WIDE) && CODES_KNOWN(LANES_WIDE)))
 )
 {
@@ -2902,6 +3005,7 @@ PROMISE(
 	SAYS_TABLES(LANES_WIDE);
 }
 
+
 /* Where the blocks of a part are in n MCUs of a row, from the one at x on */
 INLINE int16_t *
 blocks_at(const Scan *s, int k, int x, int n)
@@ -2910,6 +3014,7 @@ PROMISE(
 	needs(n >= 1 && n <= GROUP && x >= 0 && x < s->across && n <= s->across - x)
 	writes()
 	gives(within(s->coefficients, (uint8_t *) returned, s->coefficients + (s->room - BLOCKS_BYTES(n, s->part[k].step, s->part[k].scale))))
+	gives(returned == LANE_ROW_BLOCK(s, k, x))
 )
 {
 	const Part *const p = &s->part[k];
@@ -2924,75 +3029,151 @@ PROMISE(
 	needs(!(s)->coding && (n) >= 1 && (n) <= GROUP && (s)->x >= 0 && (s)->x < (s)->across && (n) <= (s)->across - (s)->x) \
 	needs(lanes.parts == (s)->parts && LANE_LISTS && LANE_CODES && (from) <= lanes.room - (n) * lanes.parts - 16)
 
-/* Add the values which have more bits than their place in the slots. */
+/* Add the values which have more bits than their place in the slots.
+ * Proof: separate; no-tables; parts 3 */
 STEP void
-large_blocks(const Scan *s, uint32_t from, int n)
+large_blocks(const Scan *s, uint32_t from, int n only_proof(, LaneGroup *group))
 PROMISE(
 	FOR_MCUS(s, from, n)
 	needs(lanes.values && LANE_SLOTS)
-	writes(whole(s->coefficients))
+	needs(object(group, sizeof(*group)))
+	writes(whole(s->coefficients), *group)
+	gives(group->from == from && group->n == n && group->x == s->x && group->y == s->y)
 )
 {
 	const int parts = lanes.parts, blocks = n * parts;
+	only_proof(
+		*group = (LaneGroup) { from, n, s->x, s->y };
+		const unsigned watch = any_lift;
+		const int wanted = watch < (unsigned) blocks && !(lane_lists[from + watch] & HIGH_PLAIN) && s->part[watch % parts].scale;
+		int visits = 0;
+	)
 	for (int first = 0; first < blocks; first += 16)
-	LOOP(writes(first, whole(s->coefficients)) keeps(first >= 0 && first < blocks + 16 && !(first & 15)) lessens(blocks + 16 - first))
+	LOOP(
+		writes(first, visits, whole(s->coefficients))
+		keeps(first >= 0 && first < blocks + 16 && !(first & 15))
+		keeps(visits == (wanted && watch < (unsigned) first))
+		lessens(blocks + 16 - first)
+	)
 	{
 		unsigned large = not_plain(lane_lists + from + first);
 		if (blocks - first < 16)
 			large &= (1 << (blocks - first)) - 1;
 		for (; large; large &= large - 1)
-		LOOP(writes(large, whole(s->coefficients)) keeps(large < 1 << 16 && (blocks - first >= 16 || large < 1 << (blocks - first))) lessens(large))
+		LOOP(
+			writes(large, visits, whole(s->coefficients))
+			keeps(large < 1 << 16 && (blocks - first >= 16 || large < 1 << (blocks - first)))
+			keeps(!(large & ~entered(large)))
+			keeps(visits == (wanted && watch < (unsigned) first + 16 && (watch < (unsigned) first || !(large & LIFT_BIT(watch)))))
+			lessens(large)
+		)
 		{
 			const int k = first + __builtin_ctz(large), part = k % parts;
 			const int scale = s->part[part].scale;
+			only_proof(Lift use = { 0 };)
 			if (scale)
-				large_values(from + k, part, blocks_at(s, part, s->x + k / parts, 1), scale);
+				large_values(from + k, part, blocks_at(s, part, s->x + k / parts, 1), scale only_proof(, &use));
+			only_proof(
+				const int which = first + __builtin_ctz(large), p = which % s->parts;
+				__CPROVER_assert(use.scale == s->part[p].scale && (!use.scale || (use.number == from + which && use.part == p &&
+					use.out == LANE_ROW_BLOCK(s, p, s->x + which / s->parts))), "a large level goes to its own block");
+				visits += use.scale && use.number - from == watch;
+			)
 		}
 	}
+	only_proof(__CPROVER_assert(visits == wanted, "each non-plain block with AC levels is revisited once");)
 }
 
-/* Store the next n MCUs of a row. from: where their numbers are in the lists */
+/* Store the next n MCUs of a row. from: where their numbers are in the lists. Proof: values; separate; z3; parts 3 */
 static void
-mcus_to_row(Scan *s, uint32_t from, int n)
+mcus_to_row(Scan *s, uint32_t from, int n only_proof(, LaneGroup *group))
 PROMISE(
 	FOR_MCUS(s, from, n)
 	needs(LANE_STEPS && (lanes.values ? LANE_SLOTS : object(lane_few, 2 * sizeof(Few))))
-	writes(bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients))
+	needs(object(group, sizeof(*group)))
+	writes(bytes(s->last_dc, sizeof(s->last_dc)), whole(s->coefficients), *group)
+	gives(group->from == from && group->n == n && group->x == s->x && group->y == s->y)
 )
 {
+	only_proof(
+		*group = (LaneGroup) { from, n, s->x, s->y };
+		LaneGroup lifted = {0};
+		const unsigned channel = (unsigned) any_lane_mean & 3;
+	)
 	int16_t changes[GROUP * MOST_PARTS + 7];
 	for (int i = 0; i < s->parts; i++)
 	COUNTS(i, s->parts, whole(s->coefficients))
 	{
 		const Part *const p = &s->part[i];
+		only_proof(SmallRow used = {0};)
 		if (p->scale && lanes.values)
 			slots_to_row(from + i, n, p->scale, blocks_at(s, i, s->x, n), p->step);
 		else if (p->scale)
-			read_few(from + i, n, &lane_few[p->slot & 1], &lane_codes[p->dc], &lane_codes[p->ac], (uint64_t *) blocks_at(s, i, s->x, n), p->step);
+			read_few(from + i, n, &lane_few[p->slot & 1], &lane_codes[p->dc], &lane_codes[p->ac], (uint64_t *) blocks_at(s, i, s->x, n), p->step only_proof(, &used));
+		only_proof(
+			__CPROVER_assert(!p->scale || lanes.values ||
+				(used.from == from + i && used.n == n && used.step == p->step && used.table == &lane_few[p->slot & 1] &&
+				used.dc == &lane_codes[p->dc] && used.ac == &lane_codes[p->ac] &&
+				(int16_t *) used.out == LANE_ROW_BLOCK(s, i, s->x)), "the small part gets its own codes and row");
+			__CPROVER_assert(!p->scale || !lanes.values || !SLOT_VISIBLE(p->scale) || SLOT_COLUMN(n, p->step) % p->step ||
+				COPIED_WAVE(LANE_ROW_BLOCK(s, i, s->x), n, p->scale, p->step) == SLOT_LEVEL(SLOT_ENTRY(from + i, n, p->step)),
+				"the part copies each AC level from its own slot");
+		)
 	}
 	if (lanes.values)
-		large_blocks(s, from, n);
+		large_blocks(s, from, n only_proof(, &lifted));
+	only_proof(__CPROVER_assert(!lanes.values || (lifted.from == from && lifted.n == n && lifted.x == s->x && lifted.y == s->y),
+		"large AC levels are restored for exactly this group");)
 	lanes_changes(from, n * lanes.parts, changes);
+	only_proof(
+		const int blocks = n * s->parts;
+		__CPROVER_assert(DELTA_RIGHT(DELTA_FULL(from, blocks), lanes.values ? DELTA_WIDE(from, blocks) : DELTA_SHORT(from, blocks),
+			changes[DELTA_AT(blocks)]), "the DC differences use the same MCU numbers as the AC slots");
+	)
 	uint32_t sums[4];
 	memcpy(sums, s->last_dc, sizeof(sums));
+	only_proof(__CPROVER_assert(sums[channel] == s->last_dc[channel], "a group takes over all four predictors");)
 	store_firsts(s, sums, changes, s->x, n);
 	memcpy(s->last_dc, sums, sizeof(sums));
+	only_proof(__CPROVER_assert(s->last_dc[channel] == sums[channel], "the next group starts with the predictors just stored");)
 }
+
+#ifdef CBMC
+typedef struct {
+	size_t first;
+	uint32_t bit;
+	int marker;
+} LaneResume;
+#endif
+
+/* The first byte available to the bit reader has already contributed
+ * bit % 8 bits. The remaining bits are left aligned in the register. */
+#define LANE_SUFFIX(b, bit) ((bit) % 8 && (b)->end < INPUT_ROOM ? \
+	(b)->count == 8 - (bit) % 8 && (b)->at == INPUT_TOP - 1 && \
+	(b)->bits == (uint64_t) (((uint32_t) (b)->bytes[INPUT_TOP + 7] << ((bit) % 8)) & 255u) << 56 : \
+	!(b)->count && !(b)->bits && (b)->at == INPUT_TOP)
 
 /* Go on in the usual way behind the MCUs that the lanes have found. bit: where
  * they end in the data, which starts at `first` in the file. marker: whether a
  * restart marker which is there was not read yet. */
 static void
-lanes_end(Scan *s, const Image *img, size_t first, uint32_t bit, int marker)
+lanes_end(Scan *s, const Image *img, size_t first, uint32_t bit, int marker only_proof(, LaneResume *origin))
 PROMISE(
 	needs(object(s, sizeof(*s)) && object(s->bits.bytes, INPUT_ROOM))
 	needs(object(img, sizeof(*img)) && object(img->src, img->len) && LANE_DATA(img->len))
-	writes(FIELDS(s, pos, bits.over), whole(s->bits.bytes))
+	needs(object(origin, sizeof(*origin)))
+	writes(FIELDS(s, pos, bits.over), whole(s->bits.bytes), *origin)
+	gives(origin->first == first && origin->bit == bit && origin->marker == marker)
 	gives(BITS(&s->bits) && s->pos <= img->len)
+	gives(LANE_SUFFIX(&s->bits, bit))
 )
 {
 	Bits *const b = &s->bits;
-	s->pos = place_before(img->src, first, lanes.pos - !!lanes.over, lanes.filled - (bit >> 3), marker && !(bit & 7));
+	only_proof(*origin = (LaneResume) { first, bit, marker };)
+	only_proof(JpegBack back = { .first = first, .stop = lanes.over ? lanes.pos - 1 : lanes.pos,
+		.behind = lanes.filled - bit / 8, .marker = marker && bit % 8 == 0 };)
+	s->pos = place_before(img->src, first, lanes.pos - !!lanes.over, lanes.filled - (bit >> 3), marker && !(bit & 7) only_proof(, &back));
+	only_proof(__CPROVER_assert(s->pos == back.resume, "refill begins at the byte found by the backward search");)
 	bits_start(b);
 	bits_fetch(b, img->src, &s->pos, img->len);
 	/* Only a part of the first byte is left. There may be no other one. */
@@ -3249,7 +3430,7 @@ typedef struct {
 
 /* In promises: what the lanes need for a scan, and what is true between two of
  * their rows */
-#define LANES_READY(s) (lanes.parts == (s)->parts && LANE_ROOMS && LANE_LISTS && LANE_STEPS && LANE_CODES && \
+#define LANES_READY(s) (lanes.parts == (s)->parts && OWN_CODES && OWN_TABLES && LANE_ROOMS && LANE_LISTS && LANE_STEPS && LANE_CODES && \
 	(lanes.values ? LANE_SLOTS : object(lane_few, 2 * sizeof(Few))))
 #define LANES_STATE(a, img) ((a)->span >= 0 && (a)->span <= MOST_SPANS && lanes.spans >= 0 && lanes.spans <= MOST_SPANS && \
 	LANE_DATA((img)->len) && LANE_NUMBERS && lanes.most <= LANE_BYTES)
@@ -3260,15 +3441,26 @@ typedef struct {
 #define LANES_IN(r, i, p) ((r)->lane_memory[i] != NULL && (r)->lane_size[i] >= LANES_NEED(i) && \
 	within((r)->lane_memory[i], (uint8_t *) (p), (r)->lane_memory[i] + ((r)->lane_size[i] - LANES_NEED(i))))
 
-/* Prepare them for a scan that has just begun. Returns 0 if they have no memory. Proof: separate */
+#define LANE_SLOT_FITS(s, k, n) ((k) >= (n) || (s)->part[k].slot < 2)
+#define TWO_SLOTS(s, n) (LANE_SLOT_FITS(s, 0, n) && LANE_SLOT_FITS(s, 1, n) && LANE_SLOT_FITS(s, 2, n) && LANE_SLOT_FITS(s, 3, n) && LANE_SLOT_FITS(s, 4, n) && \
+	LANE_SLOT_FITS(s, 5, n) && LANE_SLOT_FITS(s, 6, n) && LANE_SLOT_FITS(s, 7, n) && LANE_SLOT_FITS(s, 8, n) && LANE_SLOT_FITS(s, 9, n))
+
+#ifdef CBMC
+#include "proofs/memory/lane-slots.h"
+#endif
+
+/* Prepare them for a scan that has just begun. Returns 0 if they have no memory. Proof: open-steps; separate; no-tables; parts 4 */
 static int
 lanes_begin(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
 PROMISE(
 	FOR_SCAN(r, s, img)
 	needs(READER_LANES(r)) needs(object(a, sizeof(*a)))
 	needs(SCAN_FITS(s)) SCAN_STATE(s, img, needs) needs(s->y < s->down)
+	needs(!USUAL_SCAN(s, r->progressive) || SCAN_CODED(s))
 	writes(*a, LANE_STATICS, pointer(lane_few); LANE_MEMORY(r))
 	gives(!returned || (LANES_PLACED(r) && points(lane_codes, s->codes) && lanes.parts == s->parts && LANE_ROOMS && LANES_STATE(a, img)))
+	gives(!returned || (said_sure == (USUAL_SCAN(s, r->progressive) && TWO_SLOTS(s, s->parts)) && OWN_CODES && OWN_TABLES))
+	gives(!returned || (!a->span && !a->bit && a->behind == !!s->interval && !lanes.start && lanes.pos == s->pos && lanes.first == s->pos))
 )
 {
 	const int scale = largest_scale(s);
@@ -3280,7 +3472,7 @@ PROMISE(
 	/* This is paper, with a bit of noise. */
 	lanes.flat = r->page ? 40 : 0;
 	lane_codes = s->codes;
-	SAYS_UNSURE();
+	only_proof(says_lane_slots(s, USUAL_SCAN(s, r->progressive));)
 	lanes_tables(s, scale);
 	lanes_start(s->pos, img->len, s->across * s->down * s->parts);
 	*a = (LanePlace) { .behind = !!s->interval };
@@ -3288,21 +3480,21 @@ PROMISE(
 }
 
 /* Take over what the lanes have found, up to the end of a row. Returns 0 where
- * the usual way has to go on. */
+ * the usual way has to go on. Proof: closed-tables */
 static int
 lane_row(const JpegReader *r, Scan *s, const Image *img, LanePlace *a)
 PROMISE(
 	needs(object(r, sizeof(*r)) && object(img, sizeof(*img)) && object(img->src, img->len) && object(a, sizeof(*a)))
 	SCAN(s) SCAN_OUTPUT(s) needs(SCAN_POSITION(s) && !s->coding && s->y < s->down) needs(LANES_READY(s)) needs(LANES_STATE(a, img))
-	writes(*a, PART_ROWS(s), FIELDS(s, last_dc, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots))
+	writes(*a, PART_ROWS(s), FIELDS(s, last_dc, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots); said_sure: SAID_TURN)
 	gives(LANES_STATE(a, img)) gives(SCAN_POSITION(s)) PARTS_FIT(s, gives)
-	gives(s->y == before(s->y) + !!returned)
+	gives(s->y == before(s->y) + !!returned && (returned ? !s->x : s->x >= before(s->x)))
 )
 {
 	for (;;)
 	LOOP(
-		writes(*a, PART_ROWS(s), FIELDS(s, last_dc, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots))
-		keeps(LANES_STATE(a, img)) keeps(SCAN_POSITION(s)) PARTS_FIT(s, keeps) keeps(s->y == entered(s->y))
+		writes(*a, PART_ROWS(s), FIELDS(s, last_dc, lane_loss), whole(s->coefficients), LANES_NEXT; lanes.values: whole(lane_slots); said_sure: SAID_TURN)
+		keeps(LANES_STATE(a, img)) keeps(SCAN_POSITION(s)) PARTS_FIT(s, keeps) keeps(s->y == entered(s->y) && s->x >= entered(s->x))
 		lessens(s->across - s->x)
 	)
 	{
@@ -3321,6 +3513,14 @@ PROMISE(
 			s->lane_loss = larger(0, (int) ((uint32_t) s->lane_loss + (loss < most ? loss : most)));
 		}
 		Span *const span = &lanes.span[a->span];
+		only_proof(
+			const Span take = *span;
+			const int index = a->span, x = s->x;
+			const int behind = a->behind;
+			const int left = take.restart ? s->interval : s->left;
+			const unsigned channel = (unsigned) any_scan_part & 3;
+			const uint32_t dc = take.restart ? 0 : s->last_dc[channel];
+		)
 		if (span->restart) {
 			s->left = s->interval;
 			memset(s->last_dc, 0, sizeof(s->last_dc));
@@ -3334,9 +3534,19 @@ PROMISE(
 			n = s->across - s->x;
 		if (s->interval && n > s->left)
 			n = s->left;
+		only_proof(
+			__CPROVER_assert(s->left == left && s->last_dc[channel] == dc && !span->restart &&
+				a->behind == (take.restart ? 1 : behind), "a span restarts exactly before its first MCU");
+			__CPROVER_assert(n <= GROUP && n <= take.left && n <= s->across - x && (!s->interval || n <= left) &&
+				(n == GROUP || n == take.left || n == s->across - x || (s->interval && n == left)),
+				"a group ends at the nearest boundary");
+		)
 		if (n < 1 || span->list > lanes.room - n * lanes.parts - 16)
 			return 0;
-		mcus_to_row(s, span->list, n);
+		only_proof(LaneGroup group = {0};)
+		mcus_to_row(s, span->list, n only_proof(, &group));
+		only_proof(__CPROVER_assert(group.from == take.list && group.n == n && group.x == x && group.y == s->y,
+			"a span hands over exactly this group");)
 		span->list += n * s->parts;
 		a->bit = bit_of(*number_at(span->list));
 		a->behind = 0;
@@ -3345,6 +3555,14 @@ PROMISE(
 		if (!(span->left -= n))
 			a->span++;
 		s->x += n;
+		only_proof(
+			__CPROVER_assert(s->x == x + n && s->left == left - (s->interval ? n : 0) &&
+				a->span == index + (n == take.left) && span->left == take.left - n &&
+				span->list == take.list + n * s->parts && !a->behind,
+				"a group consumes each MCU once and in order");
+			__CPROVER_assert(a->bit == FIRST_PLACE - ITEM_PLACE(lane_lists[span->list], LANES_WIDE),
+				"the usual way can resume at the first unread bit");
+		)
 		if (s->x == s->across)
 			break;
 	}
@@ -3355,12 +3573,14 @@ PROMISE(
 
 /* In promises: what is true while the lanes are used, and what changes */
 #define LANES_CHANGE(r, s, img, a) *(a), PART_ROWS(s), FIELDS(s, last_dc, lane_loss), LANES_NEXT, whole((r)->coefficients), RESULT_CHANGES(r, img); \
-	lanes.values: whole(lane_slots)
+	lanes.values: whole(lane_slots); said_sure: SAID_TURN
 #define LANES_WITH(s, img, a, always) always(LANES_STATE(a, img)) always(SCAN_POSITION(s)) PARTS_FIT(s, always)
+#define SENT_ROWS(r, s, img) SENT_ROWS_AT(r, s, img, OUTPUT_NOW)
+#define SENT_ROWS_AT(r, s, img, when) (CAN_FINISH_AT(r, img, when) && when((r)->row) == when((s)->y) && (s)->down == (r)->down && when((s)->y) <= (s)->down)
 
 /* Take over all rows that they find. Each one becomes a part of the result at
  * once.
- * Proof: cases FOR_PLANES; parts 2 */
+ * Proof: closed-tables; cases FOR_PLANES; parts 2 */
 static void
 lanes_follow(JpegReader *r, Scan *s, Image *img, LanePlace *a)
 PROMISE(
@@ -3370,12 +3590,17 @@ PROMISE(
 	LANES_WITH(s, img, a, needs)
 	writes(LANES_CHANGE(r, s, img, a))
 	LANES_WITH(s, img, a, gives) gives(RESULT_STATE(r, img))
+	gives(!SENT_ROWS_AT(r, s, img, before) || SENT_ROWS(r, s, img))
+	gives(s->y >= before(s->y) && (s->y > before(s->y) || s->x >= before(s->x)))
 )
 {
+	only_proof(const int aligned = SENT_ROWS(r, s, img), first = s->y, begin = s->x;)
 	while (s->y < s->down && lane_row(r, s, img, a))
 	LOOP(
 		writes(LANES_CHANGE(r, s, img, a))
 		LANES_WITH(s, img, a, keeps) keeps(RESULT_STATE(r, img))
+		keeps(!aligned || SENT_ROWS(r, s, img))
+		keeps(s->y >= first && (s->y > first || s->x >= begin))
 		lessens(s->down - s->y)
 	)
 		finish_until(r, img, s->y);
@@ -3395,13 +3620,19 @@ PROMISE(
 	writes(LANE_STATICS, pointer(lane_few), ROW_CHANGES(s) SCAN_ALSO(said_scan) BYTES_CHANGE, whole(r->coefficients), RESULT_CHANGES(r, img); LANE_MEMORY(r))
 	SCAN_STATE(s, img, gives)
 	gives(RESULT_STATE(r, img))
+	gives(!SENT_ROWS_AT(r, s, img, before) || SENT_ROWS(r, s, img))
+	gives(s->y >= before(s->y) && (s->y > before(s->y) || s->x >= before(s->x)))
 )
 {
 	LanePlace a;
 	if (!lanes_begin(r, s, img, &a))
 		return;
 	lanes_follow(r, s, img, &a);
-	lanes_end(s, img, r->first_data, a.bit, s->interval && !a.behind);
+	only_proof(LaneResume origin = {0};)
+	lanes_end(s, img, r->first_data, a.bit, s->interval && !a.behind only_proof(, &origin));
+	only_proof(__CPROVER_assert(origin.first == r->first_data && origin.bit == a.bit &&
+		origin.marker == (s->interval && !a.behind) && LANE_SUFFIX(&s->bits, a.bit),
+		"the usual reader keeps the bit, marker and first data byte");)
 }
 
 /* Read the rest of the only scan of a file in the usual way. Each row becomes a
@@ -4607,7 +4838,7 @@ PROMISE(
  * the usual way needs most of the values. left: the bytes that follow */
 static int
 worth_lanes(const JpegReader *r, const Scan *s, size_t left)
-PROMISE(needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && s->parts >= 0 && s->parts <= MOST_PARTS) writes())
+PROMISE(needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && s->parts >= 0 && s->parts <= MOST_PARTS) writes() gives(!returned || (TWO_SLOTS(s, s->parts) && !s->coding && !r->buffered)))
 {
 	const uint32_t blocks = (uint32_t) s->across * (uint32_t) s->down * (uint32_t) s->parts;
 	const int scale = largest_scale(s), wide = scale >= 2;
@@ -4615,7 +4846,7 @@ PROMISE(needs(object(r, sizeof(*r)) && object(s, sizeof(*s)) && s->parts >= 0 &&
 		(uint64_t) left * 8 >= (uint64_t) lane_limits.short_blocks[wide] * blocks &&
 		(scale != 2 || left <= (uint64_t) lane_limits.long_blocks * blocks);
 	for (int i = 0; i < s->parts; i++)
-	COUNTS(i, s->parts, lanes)
+	LOOP(writes(i, lanes) keeps(i >= 0 && i <= s->parts && (!lanes || (!s->coding && !r->buffered && TWO_SLOTS(s, i)))) lessens(s->parts - i))
 		lanes &= s->part[i].slot < 2;
 	return lanes;
 }

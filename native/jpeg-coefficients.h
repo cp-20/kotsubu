@@ -96,6 +96,7 @@ static const uint8_t few_at[32] = { 0, 32, 16, 0, 48 };
 #define STATE(state, left) (state >= 0 && state < 4 && left >= 1 && left <= FEW_BITS)
 #ifdef CBMC
 #include "proofs/memory/few-tables.h"
+#include "proofs/memory/lane-few.h"
 #else
 #define SAYS_FEW_FIRST(...) ((void) 0)
 #define SAYS_FEW_VALUE(...) ((void) 0)
@@ -430,14 +431,15 @@ PROMISE(
 /* What the tables have for the next bits. It can be anything. */
 INLINE uint64_t
 few_entry(const Few *t, uint32_t state, uint64_t word)
-PROMISE(needs(object(t, sizeof(*t)) && state < 4) writes())
+PROMISE(needs(object(t, sizeof(*t)) && state < 4) writes()
+	gives(returned == t->next[state * FEW_TABLE + FEW_INDEX(word)]))
 {
 	return t->next[state << FEW_BITS | (word >> (AHEAD + 1 - FEW_BITS) & (FEW_TABLE - 1))];
 }
 
 INLINE uint32_t
 few_code(const Few *t, uint64_t word)
-PROMISE(needs(object(t, sizeof(*t))) writes())
+PROMISE(needs(object(t, sizeof(*t))) writes() gives(returned == t->code[FEW_INDEX(word)]))
 {
 	return t->code[word >> (AHEAD + 1 - FEW_BITS) & (FEW_TABLE - 1)];
 }
@@ -446,7 +448,7 @@ PROMISE(needs(object(t, sizeof(*t))) writes())
  * that follow */
 INLINE uint32_t
 few_first(const Few *t, uint64_t number)
-PROMISE(needs(object(t, sizeof(*t))) writes())
+PROMISE(needs(object(t, sizeof(*t))) writes() gives(returned == t->dc[FEW_LENGTH(number)]))
 {
 	return t->dc[number >> (AT_SEEN + WINDOW - FEW_DC_BITS) & ((1 << FEW_DC_BITS) - 1)];
 }
@@ -457,6 +459,7 @@ PROMISE(needs(object(t, sizeof(*t))) writes())
 #define FEW_DROP(word, bits) ((word) <<= (bits) & 63)
 #define FEW_LOOK(word, all, table, state) do { \
 	const uint64_t e_ = few_entry(table, state(all), word); \
+	only_proof(FEW_ADVANCE(word, all, table, e_);) \
 	(all) += e_; \
 	FEW_DROP(word, e_); \
 } while (0)
@@ -479,12 +482,13 @@ few_open(uint64_t sum)
 	return ((uint32_t) sum - FEW_DONE) >> 7 & 1;
 }
 
-/* Go on with single codes of any length. place: where the last word was */
+/* Go on with single codes of any length. place: where the last word was. Proof: values; separate; no-tables */
 static uint64_t
 few_slowly(uint64_t sum, uint32_t place, const Codes *dc, const Codes *ac)
-PROMISE(needs(object(dc, sizeof(*dc)) && object(ac, sizeof(*ac))) writes())
+PROMISE(needs(object(dc, sizeof(*dc)) && object(ac, sizeof(*ac))) writes() gives(!(returned & 0xffff)))
 {
 #define NEXT_BITS(place) ~(lane_word((place) & PLACE_MASK) << (63 - AHEAD))
+	only_proof(const uint32_t from_place = place; const uint64_t start_sum = sum;)
 	int at = (sum >> AT_NEXT & 3) + 1;
 	if ((sum & 255) == NO_LENGTH) {
 		place -= long_dc(dc, NEXT_BITS(place)) & 63;
@@ -494,38 +498,62 @@ PROMISE(needs(object(dc, sizeof(*dc)) && object(ac, sizeof(*ac))) writes())
 	else
 		place -= sum & 255;
 	sum &= ~(uint64_t) 0xffff;
+	only_proof(
+		__CPROVER_assert((start_sum & 255) == NO_LENGTH ?
+			at == 1 && !sum && FEW_LONG(dc, from_place, place) :
+			at == FEW_STATE(start_sum) + 1 && sum == (start_sum & ~(uint64_t) 0xffff) && place == from_place - (uint32_t) (start_sum & 255),
+			"the slow path starts after the DC difference");
+	)
 	while (at <= 4)
-	LOOP(writes(at, sum, place) keeps(at >= 1 && at <= 4 + BEYOND) lessens(5 + BEYOND - at))
+	LOOP(writes(at, sum, place) keeps(at >= 1 && at <= 4 + BEYOND && !(sum & 0xffff)) lessens(5 + BEYOND - at))
 	{
 		const uint32_t e = slow_code(ac, NEXT_BITS(place), 0);
+		only_proof(
+			const uint32_t prev = place;
+			const int first = at;
+			const uint64_t prior = sum;
+			__CPROVER_assert(FEW_AMPLITUDE(ac, place, e), "each slow code starts at the remaining word");
+		)
 		if (!e || STEP_OF(e) == STEP_END)
 			break;
 		place -= e & 63;
 		at -= STEP_OF(e);
 		if (at <= 5 && at != 4)
 			sum += (uint64_t) (uint16_t) VALUE_OF(e) << few_at[at - 1];
+		only_proof(
+			__CPROVER_assert(place == prev - (e & 63) && at == first - STEP_OF(e) &&
+				sum == prior + FEW_ADD(VALUE_OF(e), first - STEP_OF(e) - 1),
+				"the slow path visits each of the three frequencies in order");
+		)
 	}
 	return sum;
 #undef NEXT_BITS
 }
 
 /* Go on with a block: one code of any size, then as many as fit in. place: where
- * its last word was. Returns whether there are more. */
+ * its last word was. Returns whether there are more. Proof: values; separate; z3 */
 INLINE uint32_t
-few_again(uint64_t *out, uint32_t *place, const Few *t, const Codes *dc, const Codes *ac)
+few_again(uint64_t *out, uint32_t *place, const Few *t, const Codes *dc, const Codes *ac only_proof(, uint32_t *again))
 PROMISE(
 	needs(object(out, sizeof(*out)) && object(place, sizeof(*place)))
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
-	writes(*out, *place)
-	gives(returned <= 1)
+	needs(object(again, sizeof(*again)))
+	writes(*out, *place, *again)
+	gives(returned == *again && returned <= 1)
+	gives(!returned || (FEW_PENDING(*out) && *place == FEW_HERE(before(*place), before(*out))))
 )
 {
 	uint64_t sum = *out;
 	const uint32_t last = *place, here = (last - (uint32_t) (sum & 255)) & PLACE_MASK;
 	uint64_t w = lane_word(here);
 	const uint32_t c = few_code(t, w);
+	only_proof(
+		__CPROVER_assert(here == FEW_HERE(*place, *out) && c == t->code[FEW_INDEX(w)], "the continuation begins at the first unread bit");
+		const uint64_t word = w, start = sum;
+	)
 	if (__builtin_expect(!c | ((sum & 255) == NO_LENGTH), 0)) {
 		*out = few_slowly(sum, last, dc, ac);
+		only_proof(*again = 0;)
 		return 0;
 	}
 	const int size = c & 15, at = (sum >> AT_NEXT & 3) + 1 + (c >> 4 & 15), n = c >> 8 & 15;
@@ -533,51 +561,99 @@ PROMISE(
 	const int value = (~(int) ((int64_t) u >> 63) & ((1 << size) - 1)) - (int) (u >> 1 >> (63 - size));
 	const uint64_t bits = (!size | (at > 3)) ? FEW_DONE : n + size;
 	sum = (((sum & ~(uint64_t) 0xffff) + ((uint64_t) (uint16_t) value << few_at[at])) & ~(uint64_t) 0xffff) | (uint64_t) (at & 3) << AT_NEXT | bits;
+	only_proof(
+		const int k = FEW_STEP_AT(c, start), count = c >> 8 & 15, width = c & 15;
+		const unsigned eaten = !width || k > 3 ? FEW_DONE : count + width;
+		const int level = EXTENDED(EXTRA(FEW_BITS_OF(word), count, width), width);
+		__CPROVER_assert(at == k && value == level && bits == eaten &&
+			sum == (start & ~(uint64_t) 0xffff) + FEW_ADD(level, k) + ((uint64_t) (k % 4) << AT_NEXT) + eaten,
+			"a long code contributes its signed amplitude");
+		FEW_WALK(word, sum);
+	)
 	FEW_DROP(w, bits);
 	FEW_LOOK(w, sum, t, FEW_NEXT);
 	FEW_LOOK(w, sum, t, FEW_NEXT);
 	*out = sum;
 	*place = here;
+	only_proof(
+		__CPROVER_assert(*out == total && *place == here && w == take && looks == 2, "two lookups follow a long code");
+		*again = FEW_PENDING(total);
+	)
 	return few_open(sum);
 }
 
 /* Finish the blocks in `open`, which are `step` apart. place: where the last
- * word of each one was */
+ * word of each one was. Proof: separate; no-tables */
 STEP void
-few_more(uint64_t *out, int step, uint64_t open, uint32_t *place, const Few *t, const Codes *dc, const Codes *ac)
+few_more(uint64_t *out, int step, uint64_t open, uint32_t *place, const Few *t, const Codes *dc, const Codes *ac only_proof(, uint64_t *visited))
 PROMISE(
 	needs(step >= 1 && step <= 2 && open && object(out, sizeof(*out) * (step * (63 - __builtin_clzll(open)) + 1)) && object(place, sizeof(*place) * GROUP))
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
-	writes(whole(out), whole(place))
+	needs(object(visited, sizeof(*visited)))
+	writes(whole(out), whole(place), *visited)
+	gives(*visited == before(open))
 )
 {
 	/* The index of the next coefficient grows each time. */
+	only_proof(
+		const uint64_t first = open;
+		uint64_t stalled = 0;
+		*visited = 0;
+	)
 	for (int pass = 0; open && pass < 4; pass++)
-	LOOP(writes(pass, open, whole(out), whole(place)) keeps(pass >= 0 && pass <= 4 && open <= entered(open)) lessens(4 - pass))
+	LOOP(
+		writes(pass, open, whole(out), whole(place), stalled, *visited)
+		keeps(pass >= 0 && pass <= 4 && !(open & ~first) && *visited == (pass ? first : 0))
+		keeps(pass || open == first)
+		keeps(!FEW_HAS(open) || FEW_HAS(stalled) || FEW_STATE(out[FEW_I * step]) >= (unsigned) pass)
+		lessens(4 - pass)
+	)
 		for (uint64_t left = open; left; left &= left - 1)
-		LOOP(writes(left, open, whole(out), whole(place)) keeps(left <= entered(left) && open <= entered(open)) lessens(left))
+		LOOP(
+			writes(left, open, whole(out), whole(place), stalled, *visited)
+			keeps(entered(left) == entered(open) && !(left & ~open) && !(open & ~entered(open)))
+			keeps(*visited == ((pass ? first : 0) | (entered(open) & ~left)))
+			keeps(!FEW_HAS(open) || FEW_HAS(stalled) || FEW_STATE(out[FEW_I * step]) >= (unsigned) pass + !FEW_HAS(left))
+			lessens(left)
+		)
 		{
 			const int i = __builtin_ctzll(left);
-			open &= ~((uint64_t) (few_again(out + i * step, place + i, t, dc, ac) ^ 1) << i);
+			only_proof(
+				const uint64_t was = open, state = FEW_STATE(out[i * step]);
+				uint32_t again;
+			)
+			open &= ~((uint64_t) (few_again(out + i * step, place + i, t, dc, ac only_proof(, &again)) ^ 1) << i);
+			only_proof(
+				__CPROVER_assert(FEW_FLAG(i) == (left & -left) && open == (again ? was : was & ~FEW_FLAG(i)),
+					"the next pass contains exactly the unfinished blocks");
+				if (again && FEW_STATE(out[i * step]) <= state)
+					stalled |= FEW_FLAG(i);
+				*visited |= FEW_FLAG(i);
+			)
 		}
+	only_proof(__CPROVER_assert(!FEW_HAS(open) || FEW_HAS(stalled), "four strictly advancing passes finish each block");)
 }
 
 /* The coefficients of n blocks. from: the number of the first one in the lists.
- * They are `step` apart in the row. */
+ * They are `step` apart in the row. Proof: values; separate; z3 */
 STEP void
-read_few(uint32_t from, int n, const Few *t, const Codes *dc, const Codes *ac, uint64_t *out, int step)
+read_few(uint32_t from, int n, const Few *t, const Codes *dc, const Codes *ac, uint64_t *out, int step only_proof(, SmallRow *used))
 PROMISE(
 	SOME_BLOCKS(out, n, step, 1)
 	SOME_NUMBERS(from, n)
 	/* For a page, the length of the last block also needs the entry after it. FOR_MCUS leaves room for 16. */
 	needs(!lanes.flat || from + (n - 1) * lanes.parts + 1 < lanes.room)
 	needs(object(t, sizeof(*t)) && object(dc, sizeof(*dc)) && object(ac, sizeof(*ac)))
-	writes(whole(out))
+	needs(object(used, sizeof(*used)))
+	writes(whole(out), *used)
+	gives(used->from == from && used->n == n && used->step == step && used->out == out)
+	gives(used->table == t && used->dc == dc && used->ac == ac)
 )
 {
 	uint32_t place[GROUP];
 	uint64_t open = 0;
 	const uint32_t parts = lanes.parts, flat = lanes.flat;
+	only_proof(uint64_t visited = 0; *used = (SmallRow) { from, n, step, out, t, dc, ac };)
 	for (int i = 0; i < n; i++)
 	LOOP(
 		writes(i, open, whole(place), whole(out))
@@ -587,56 +663,148 @@ PROMISE(
 	{
 		const uint64_t x = lane_lists[from + i * parts];
 		place[i] = place_of(x);
+		only_proof(
+			const uint32_t number = from + i * lanes.parts;
+			const uint64_t mask = open;
+			__CPROVER_assert(x == FEW_NUMBER(number) && place[i] == FEW_PLACED_AT(FEW_NUMBER(number)), "each small block starts at its own list entry");
+		)
 		if (flat && place[i] - place_of(lane_lists[from + i * parts + 1]) <= flat) {
 			out[i * step] = 0;
+			only_proof(__CPROVER_assert(FEW_SHORT(number, lanes.flat) && !out[i * step] && open == mask,
+				"only a short block on a page can be discarded");)
 			continue;
 		}
 		uint64_t w = lane_word(place[i]), sum = few_first(t, x);
+		only_proof(
+			__CPROVER_assert(!FEW_SHORT(number, lanes.flat) && sum == t->dc[FEW_LENGTH(x)], "the first drop is this block's DC length");
+			FEW_WALK(w, t->dc[FEW_LENGTH(x)]);
+		)
 		FEW_DROP(w, sum);
 		FEW_LOOK(w, sum, t, FEW_FIRST);
 		FEW_LOOK(w, sum, t, FEW_NEXT);
 		FEW_LOOK(w, sum, t, FEW_NEXT);
 		out[i * step] = sum;
 		open |= (uint64_t) few_open(sum) << i;
+		only_proof(__CPROVER_assert(looks == 3 && w == take && out[i * step] == total && open == (mask | ((uint64_t) FEW_PENDING(total) << i)),
+			"the first three lookups and their positions are saved");)
 	}
 	if (open)
-		few_more(out, step, open, place, t, dc, ac);
+		few_more(out, step, open, place, t, dc, ac only_proof(, &visited));
+	only_proof(__CPROVER_assert(visited == open, "all open small blocks go through the remaining passes");)
 }
 
 /* ---- From the slots ---- */
 
+/* Pick a wave that the output block has. Its number in the file is
+ * any_level. The vectors of a slot hold groups of sixteen such levels,
+ * from right to left. Its first coefficient comes from store_firsts. */
+anything(any_slot_block);
+#define SLOT_VISIBLE(scale) (THE_WAVE && WAVE_AT(1 << (scale), any_wave))
+#define SLOT_WAVE(scale) (WAVE_AT(1 << (scale), any_wave & 63) / 2)
+#define SLOT_GROUP ((any_level & 63) / 16)
+#define SLOT_SAMPLE(v) ((int8_t) wasm_u8x16_extract_lane((v)[SLOT_GROUP], 15 - (any_level & 15)))
+#define SLOT_LEVEL(slot) ((int8_t) lane_slots[(slot) + SLOT - 1 - (any_level & 63)])
+#define SLOT_COLUMN(n, step) ((uint32_t) any_slot_block <= (uint32_t) (((n) - 1) * (step)) ? (uint32_t) any_slot_block : 0u)
+#define SLOT_MCU(n, step) (SLOT_COLUMN(n, step) / (uint32_t) (step))
+#define SLOT_ENTRY(from, n, step) (((from) + 1 + SLOT_MCU(n, step) * lanes.parts) * SLOT)
+#define COPIED_WAVE(out, n, scale, step) (out)[(SLOT_COLUMN(n, step) << (2 * (scale))) + SLOT_WAVE(scale)]
+/* A column between the blocks of this part still has the other part's level. */
+#define COPIED_SLOTS(old, done) (!SLOT_VISIBLE(scale) || COPIED_WAVE(out, n, scale, step) == \
+	(SLOT_COLUMN(n, step) % (uint32_t) step || SLOT_MCU(n, step) >= (uint32_t) (done) ? old(COPIED_WAVE(out, n, scale, step)) : \
+	SLOT_LEVEL(SLOT_ENTRY(from, n, step))))
+
+/* A high byte replaces sign extension of the low byte. If an index is
+ * repeated, the last write wins. An unrelated level remains untouched. */
+#define AT_HIGH(slot, n, k) ((n) >= (k) && (slot)[k] == any_level)
+#define LAST_HIGH(slot, n) (AT_HIGH(slot, n, 7) ? 7 : AT_HIGH(slot, n, 6) ? 6 : AT_HIGH(slot, n, 5) ? 5 : AT_HIGH(slot, n, 4) ? 4 : \
+	AT_HIGH(slot, n, 3) ? 3 : AT_HIGH(slot, n, 2) ? 2 : AT_HIGH(slot, n, 1) ? 1 : 0)
+#define LIFT_BYTE(slot, k) ((int16_t) ((slot)[MOST_LARGE + (k)] << 8 | (slot)[SLOT - 1 - (any_level & 63)]))
+#define LIFTED(old, slot, n) (!SLOT_VISIBLE(scale) || block[SLOT_WAVE(scale)] == \
+	(LAST_HIGH(slot, n) ? LIFT_BYTE(slot, LAST_HIGH(slot, n)) : old(block[SLOT_WAVE(scale)])))
+#define LARGE_AT(number) (lane_slots + SLOT_OFFSET(number))
+
+/* With too many high bytes, go back to the bit recorded for the block
+ * and follow the individual codes. As in strange_changes, the length in
+ * SAID can select any one of the codes in the current window. */
+#define LIFT_START(n) DELTA_BIT(lane_lists[(n) < lanes.room ? (n) : 0])
+#define LIFT_WINDOW(b) LANE_WINDOW((LANE_TOP - 64 - (b)) & PLACE_MASK)
+#define LIFT_DC(c, b, next) ((b) > LANE_TOP - 64 || !SAID(c, LIFT_WINDOW(b)) || \
+	(next) == (b) + (DC_SAYS(SAID_SYMBOL(c, LIFT_WINDOW(b)), said.length) & 63))
+#define LIFT_AC(c, b, e) ((b) > LANE_TOP - 64 || !SAID(c, LIFT_WINDOW(b)) || \
+	(e) == AC_SAYS(SAID_SYMBOL(c, LIFT_WINDOW(b)), said.length, LIFT_WINDOW(b), 0))
+#define LIFT_LAST(k) ((k) == 1 ? 4 : (k) == 2 ? 24 : 63)
+
+/* For large_blocks: the exact write requested for one selected slot.
+ * This record lives only in the caller, for just one visit. */
+only_proof(typedef struct {
+	uint32_t number;
+	int part, scale;
+	int16_t *out;
+} Lift;)
+
 /* Add the coefficients of a block that have more bits than their place in the
- * slot. */
+ * slot. Proof: values; separate; z3; parts 3 */
 static void
-large_values(uint32_t number, int part, int16_t *block, int scale)
+large_values(uint32_t number, int part, int16_t *block, int scale only_proof(, Lift *use))
 PROMISE(
 	needs(scale >= 1 && scale <= 3 && object(block, BLOCK_BYTES(scale)) && lanes.values && LANE_LISTS && LANE_SLOTS && LANE_CODES)
-	writes(bytes(block, BLOCK_BYTES(scale)))
+	needs(object(use, sizeof(*use)))
+	writes(bytes(block, BLOCK_BYTES(scale)), *use)
+	gives(use->number == number && use->part == part && use->scale == scale && points(use->out, block))
+	tells(*LARGE_AT(number) > MOST_LARGE || LIFTED(before, LARGE_AT(number), *LARGE_AT(number)))
 )
 {
+	only_proof(*use = (Lift) { number, part, scale, block };)
 	const uint8_t *const slot = slot_at(number), *const to = PLACES_OF(scale);
 	const int large = *slot;
 	if (large <= MOST_LARGE) {
 		for (int i = 1; i <= large; i++)
-		COUNTS(i, large + 1, bytes(block, BLOCK_BYTES(scale)))
+		LOOP(
+			writes(i, bytes(block, BLOCK_BYTES(scale)))
+			keeps(i >= 1 && i <= large + 1 && LIFTED(entered, slot, i - 1))
+			lessens(large + 1 - i)
+		)
 			store(block, scale, to, FOLLOWING(slot[i]), slot[MOST_LARGE + i] << 8 | slot[SLOT - 1 - slot[i]]);
 		return;
 	}
 	/* These are too many, so read the block again. */
 	const Codes *const ac = ac_of(part);
 	uint32_t bit = bit_of(*number_at(number));
+	only_proof(const uint32_t start = LIFT_START(number);)
 	bit += long_dc(dc_of(part), lane_bits(bit)) & 63;
+	only_proof(
+		__CPROVER_assert(LIFT_DC(PART_DC(part), start, bit), "the second pass skips exactly the DC code");
+		int failed = 0;
+	)
 	int left = 63;
+	only_proof(__CPROVER_assert(left == 63, "the second pass starts with the first AC level");)
 	while (left > FOLLOWING(last_index[scale]))
-	LOOP(writes(left, bit, bytes(block, BLOCK_BYTES(scale))) keeps(left <= 63 && left >= -BEYOND) lessens(left + BEYOND))
+	LOOP(
+		writes(left, bit, failed, bytes(block, BLOCK_BYTES(scale)))
+		keeps(left <= 63 && left >= -BEYOND && !failed)
+		lessens(left + BEYOND)
+	)
 	{
 		const uint32_t e = slow_code(ac, lane_bits(bit), 0);
+		only_proof(
+			__CPROVER_assert(LIFT_AC(PART_AC(part), bit, e), "the second pass takes this part's AC code");
+			const uint32_t next = bit + (e & 63);
+			const int after_run = left + STEP_OF(e);
+			const int16_t prior = block[SLOT_WAVE(scale)];
+			failed = !e;
+		)
 		if (!e)
 			break;
 		left += STEP_OF(e);
 		store(block, scale, to, left, VALUE_OF(e));
 		bit += e & 63;
+		only_proof(
+			__CPROVER_assert(left == after_run && bit == next, "a second pass consumes the run and all bits of the code");
+			__CPROVER_assert(!SLOT_VISIBLE(scale) || block[SLOT_WAVE(scale)] ==
+				(after_run == 63 - any_level ? (int16_t) VALUE_OF(e) : prior), "only the coefficient at the end of the run is replaced");
+		)
 	}
+	only_proof(__CPROVER_assert(failed || left <= 63 - LIFT_LAST(scale), "the second pass reaches the last visible level");)
 }
 
 /* Bytes of a slot in the order of the block. The index of a coefficient is 127
@@ -651,12 +819,15 @@ PROMISE(
 #define SLOT_STORE(out, bytes) ({ const vec b_ = bytes; wasm_v128_store(out, wasm_i16x8_extend_low_i8x16(b_)); \
 	wasm_v128_store((out) + 8, wasm_i16x8_extend_high_i8x16(b_)); })
 
-/* One block. v: its slot, with the first coefficients at the end of v[0] */
+
+
+/* One block. v: its slot, with the first coefficients at the end of v[0]. Proof: values; separate */
 INLINE void
 read_slot(const vec *v, int16_t *out, int scale)
 PROMISE(
 	needs(scale >= 1 && scale <= 3 && object(v, 4 * sizeof(*v)) && object(out, BLOCK_BYTES(scale)))
 	writes(bytes(out, BLOCK_BYTES(scale)))
+	tells(!SLOT_VISIBLE(scale) || out[SLOT_WAVE(scale)] == SLOT_SAMPLE(v))
 )
 {
 	if (scale == 1)
@@ -685,14 +856,16 @@ PROMISE(
 /* The coefficients of n blocks of a part that matter at a scale. from: the
  * number of the first one in the lists. They are `step` apart in the row.
  * large_blocks() adds the values that have more bits than their place. Without
- * them, this loop has few enough variables to keep them all in registers. */
+ * them, this loop has few enough variables to keep them all in registers.
+ * Proof: values; bytewise; separate; z3 */
 INLINE void
 read_slots(uint32_t from, int n, int scale, int16_t *out, int step)
 PROMISE(
 	needs(scale >= 1 && scale <= 3 && lanes.values && LANE_SLOTS)
 	SOME_BLOCKS(out, n, step, scale)
 	SOME_NUMBERS(from, n)
-	writes(whole(out))
+	writes(bytes(out, BLOCKS_BYTES(n, step, scale)))
+	tells(COPIED_SLOTS(before, n))
 )
 {
 	const uint8_t *const slots = lane_slots;
@@ -700,26 +873,36 @@ PROMISE(
 	uint32_t slot = (from + 1) * SLOT, at = 0;
 	for (int left = n; left; left--, slot += parts * SLOT, at += step << (2 * scale))
 	LOOP(
-		writes(left, slot, at, whole(out))
+		writes(left, slot, at, bytes(out, BLOCKS_BYTES(n, step, scale)))
 		keeps(left >= 0 && left <= n && slot == (from + 1 + (n - left) * parts) * SLOT && at == (uint32_t) ((n - left) * step) << (2 * scale))
+		keeps(COPIED_SLOTS(entered, n - left))
 		lessens(left)
 	)
 	{
 		vec v[4];
 		for (int i = 0; i < 1 << scale >> 1; i++)
-		COUNTS(i, 1 << scale >> 1, whole(v))
+		LOOP(
+			writes(i, whole(v))
+			keeps(i >= 0 && i <= 1 << scale >> 1)
+			keeps(SLOT_GROUP >= i || SLOT_SAMPLE(v) == SLOT_LEVEL(slot))
+			lessens((1 << scale >> 1) - i)
+		)
 			v[i] = wasm_v128_load(slots + slot + SLOT - 16 - 16 * i);
+		only_proof(__CPROVER_assert(!SLOT_VISIBLE(scale) || SLOT_SAMPLE(v) == SLOT_LEVEL(slot),
+			"the vectors have the signed byte of the selected level");)
 		read_slot(v, out + at, scale);
 	}
 }
 
+/* Send every part to its own columns. Proof: values; separate */
 STEP void
 slots_to_row(uint32_t from, int n, int scale, int16_t *out, int step)
 PROMISE(
 	needs(scale >= 1 && scale <= 3 && lanes.values && LANE_SLOTS)
 	SOME_BLOCKS(out, n, step, scale)
 	SOME_NUMBERS(from, n)
-	writes(whole(out))
+	writes(bytes(out, BLOCKS_BYTES(n, step, scale)))
+	tells(COPIED_SLOTS(before, n))
 )
 {
 	if (scale == 1)
