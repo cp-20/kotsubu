@@ -222,9 +222,10 @@ theorem ordered_scan {f : File} {first : Nat} {all front back : List Segment} {s
     (sequential : p.progressive = false) (bits : p.bits = 8) (parts : all = front ++ seg :: back) (scan : seg.marker = 0xda) :
     ∃ s frame next band channels ps final,
       front.foldlM WalkFollowed.step (initial all strict) = .ok s ∧ s.frame = some frame ∧
-      s.scan frame seg.data seg.coded = .ok next ∧
+      s.scan frame seg.data seg.coded = .ok next ∧ WalkFollowed.Started s frame seg.data band channels ps ∧
+      next = WalkFollowed.afterScan frame channels final ∧
       OrderedScan f first front.length seg (orderOf s frame band channels ps seg.coded) final := by
-  obtain ⟨s, frame, next, band, channels, ps, final, _, before, some, read, order, chosen, -⟩ :=
+  obtain ⟨s, frame, next, band, channels, ps, final, _, before, some, read, order, chosen, began, same, -⟩ :=
     Broken.scans_valid small parsed valid sequential bits parts scan
   have follows : Follows (forCode 0 1 0) 0 1 0 := ⟨rfl, by unfold Numbered; decide, rfl, by decide, by decide, rfl, by decide⟩
   have interval := (prefix_codes follows parsed parts before).interval
@@ -240,7 +241,7 @@ theorem ordered_scan {f : File} {first : Nat} {all front back : List Segment} {s
     have start : firstData f first front.length = byIndex f front.length first + 4 + seg.data.size := by
       dsimp only [firstData]
       omega
-    refine ⟨s, frame, next, band, channels, ps, final, before, some, read,
+    refine ⟨s, frame, next, band, channels, ps, final, before, some, read, began, same,
       small, tag.trans scan, length, ?_, ?_, ?_, interval, selectors, order⟩
     · rw [start]; exact payload
     · rw [start]; exact room

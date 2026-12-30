@@ -64,7 +64,8 @@ theorem scans_valid {f : File} {first : Nat} {all front back : List Segment} {se
     ∃ s frame next band channels parts final i,
       front.foldlM step { strict, coded := (all.flatMap fun s => s.coded.map (·.size)).sum, lines := linesBehind all } = .ok s ∧ s.frame = some frame ∧
       s.scan frame segment.data segment.coded = .ok next ∧ (orderOf s frame band channels parts segment.coded).Right final ∧
-      s.parts frame band channels segment.data = .ok parts ∧
+      s.parts frame band channels segment.data = .ok parts ∧ Started s frame segment.data band channels parts ∧
+      next = afterScan frame channels final ∧
       ∀ (component : Nat → Nat) (any : WalkFollowed.Any) (data : Nat → Nat) (any' : ScanFollowed.Any) (j k m : Nat) (t : ScanFollowed.State) (w : WalkFollowed.State),
         Numbers (orderOf s frame band channels parts segment.coded) component → (∀ i, i < f.size → data i = at0 f i) →
         any'.scanByte = k → k < 2 ^ 31 → any'.mark = m → m < 2 ^ 31 →
@@ -77,9 +78,9 @@ theorem scans_valid {f : File} {first : Nat} {all front back : List Segment} {se
     omega
   have here : segment ∈ all := by simp [parts]
   obtain ⟨s, frame, next, before, some, one, ready⟩ := scans_ready sizes valid sequential bits parts scan
-  obtain ⟨band, channels, parts', final, right, chosen, -, -⟩ := scan_right ready (sizes _ here) one
+  obtain ⟨band, channels, parts', final, right, chosen, began, -, same⟩ := scan_right ready (sizes _ here) one
   obtain ⟨i, stop, inside, coded⟩ := (each _ here).2 scan
-  refine ⟨s, frame, next, band, channels, parts', final, i, before, some, one, right, chosen, ?_⟩
+  refine ⟨s, frame, next, band, channels, parts', final, i, before, some, one, right, chosen, began, same, ?_⟩
   intro component any data any' j k m t w numbers reads byte k_small mark m_small both
   have scanned : Scanned (orderOf s frame band channels parts' segment.coded) f data any' i :=
     ⟨reads, ⟨k, byte, k_small⟩, ⟨m, mark, m_small⟩, small, inside, stop, f.size, coded⟩

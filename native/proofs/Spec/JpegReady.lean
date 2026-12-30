@@ -145,7 +145,7 @@ theorem scan_same {st : Jpeg.State} {frame next : Frame} {data : File} {coded : 
 
 theorem scan_ready {st : Jpeg.State} {frame next : Frame} {data : File} {coded : List File} (ready : Ready st frame)
     (small : 8 * (coded.map (·.size)).sum < 2 ^ 64) (h : st.scan frame data coded = .ok next) : Fresh next := by
-  obtain ⟨band, channels, parts, final, right, -, started, same⟩ := scan_right ready small h
+  obtain ⟨band, channels, parts, final, right, -, -, started, same⟩ := scan_right ready small h
   have sizes : shape final = shape (channels.map (·.squares)).toArray := intervals_shape _ _ _ _ right.read
   subst same
   refine ⟨fun c hc => ?_, ready.size, ready.factors⟩

@@ -483,7 +483,7 @@ theorem bytes_prefix {f : File} {i : Nat} {segs earlier rest : List Segment} (he
     fromBytes f i earlier.length number k j = result earlier number k j := by
   simp only [fromBytes, bytes_agree headers, parts, List.take_left, result]
 
-private theorem from_start {segs all : List Segment} {strict : Bool} {s : State} (small : ∀ seg ∈ segs, seg.data.size < 2 ^ 16)
+theorem from_start {segs all : List Segment} {strict : Bool} {s : State} (small : ∀ seg ∈ segs, seg.data.size < 2 ^ 16)
     (read : segs.foldlM WalkFollowed.step (initial all strict) = .ok s) (j number k : Nat) (four : number < 4) (inside : k < 64) :
     let any := following number k j
     Agrees number k j (segs.foldl (observe any j) (beginFile any)) s := by

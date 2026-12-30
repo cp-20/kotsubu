@@ -131,15 +131,33 @@ theorem parts_right {st : Jpeg.State} {frame : Frame} {band : Band} {channels : 
   subst made
   exact ⟨channels[i], List.getElem?_eq_getElem (by omega), rfl, rfl, code_valid known (by simpa using hdc), code_valid known (by simpa using hac)⟩
 
+/-- The start of the scan, before any levels are read. Keep the original
+    identifiers and sampling factors, even if two components use the same codes. -/
+structure Started (st : Jpeg.State) (frame : Frame) (data : File) (band : Band)
+    (channels : List Channel) (parts : List Part) : Prop where
+  header : ∃ n ids, byte data 0 = .ok n ∧ 1 ≤ n ∧ n ≤ 4 ∧ data.size = 4 + 2 * n ∧
+    (List.range n).mapM (fun i => byte data (1 + 2 * i)) = .ok ids ∧
+    ids.isSublist (frame.channels.map (·.id)) ∧ readBand frame n data (1 + 2 * n) = .ok band ∧
+    (frame.channels.filter (ids.contains ·.id)).mapM (·.start st.steps band frame.baseline) = .ok channels
+  length : parts.length = channels.length
+  factors : ∀ (i : Nat) (p : Part), parts[i]? = some p →
+    ∃ c : Channel, channels[i]? = some c ∧ p.across = c.across ∧ p.down = c.down
+
+/-- The association between the final array of a scan and the frame of the photo. -/
+def afterScan (frame : Frame) (channels : List Channel) (final : Array Squares) : Frame :=
+  let read := channels.zipWith (fun c squares => { c with squares }) final.toList
+  { frame with channels := frame.channels.map fun c => (read.find? (·.id = c.id)).getD c }
+
 /-- **Each scan of a valid baseline file is a right order**, for the scan, the segments and the squares that the definition has there. -/
 theorem scan_right {st : Jpeg.State} {frame next : Frame} {data : File} {coded : List File} (ready : Ready st frame)
     (small : 8 * (coded.map (·.size)).sum < 2 ^ 64) (h : st.scan frame data coded = .ok next) :
     ∃ band channels parts final, (orderOf st frame band channels parts coded).Right final ∧
-      st.parts frame band channels data = .ok parts ∧ (∀ c ∈ channels, Unread frame c ∧ c.low 0 = some 0) ∧
-      next = { frame with channels := frame.channels.map fun c => ((channels.zipWith (fun c squares => { c with squares }) final.toList).find? (·.id = c.id)).getD c } := by
+      st.parts frame band channels data = .ok parts ∧ Started st frame data band channels parts ∧
+      (∀ c ∈ channels, Unread frame c ∧ c.low 0 = some 0) ∧
+      next = afterScan frame channels final := by
   unfold State.scan at h
   simp only [ReadFacts.bind_ok, ReadFacts.rule_is, exists_const] at h
-  obtain ⟨n, -, count, -, ids, read_ids, sub, band, read_band, channels, start, parts, read_parts, ten, final, read, same⟩ := h
+  obtain ⟨n, count_byte, count, length_bytes, ids, read_ids, sub, band, read_band, channels, start, parts, read_parts, ten, final, read, same⟩ := h
   simp only [pure, Except.pure, Except.ok.injEq] at same
   have band_eq := band_right ready.sequential read_band
   obtain ⟨parts_length, parts_each⟩ := parts_right ready.codes band_eq read_parts
@@ -184,7 +202,13 @@ theorem scan_right {st : Jpeg.State} {frame next : Frame} {data : File} {coded :
     obtain ⟨i, lt, rfl⟩ := List.getElem_of_mem hp
     obtain ⟨c, -, -, -, codes⟩ := parts_each i _ (List.getElem?_eq_getElem lt)
     exact codes
-  refine ⟨band, channels, parts, final, ?_, read_parts, fun c hc => ?_, same.symm⟩
+  have began : Started st frame data band channels parts := by
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at count length_bytes
+    refine ⟨⟨n, ids, count_byte, count.1, count.2, length_bytes, read_ids, sub, read_band, start⟩, parts_length, ?_⟩
+    intro i p h
+    obtain ⟨c, found, wide, high, -⟩ := parts_each i p h
+    exact ⟨c, found, wide, high⟩
+  refine ⟨band, channels, parts, final, ?_, read_parts, began, fun c hc => ?_, same.symm⟩
   case refine_2 =>
     obtain ⟨w_eq, h_eq, across, down, -⟩ := width c hc
     obtain ⟨_, -, -, -, -, -, low⟩ := old c hc
