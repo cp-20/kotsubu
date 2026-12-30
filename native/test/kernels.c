@@ -1012,6 +1012,23 @@ marks_join(const uint16_t *marks, int stride, int rows, int start, int end, uint
 	join_marks(marks, stride, rows, (Words) { start, end }, out);
 }
 
+#elif defined(VP8_LAYOUT)
+#define VP8_LAYOUT_WORDS
+#include "../proofs/memory/vp8-placement.h"
+
+PROVE uint32_t
+lossy_address(uint32_t pointer, uint32_t place, uint32_t color, uint32_t apart, uint32_t half, uint32_t left, uint32_t above)
+{
+	return vp8_says_room(pointer, place, color, apart, half, left, above);
+}
+
+PROVE uint32_t
+lossy_offsets(uint32_t place, uint32_t color, uint32_t apart, uint32_t stride,
+	uint32_t row_bytes, uint32_t plane_bytes, uint32_t x, uint32_t step)
+{
+	return vp8_says_offsets(place, color, apart, stride, row_bytes, plane_bytes, x, step);
+}
+
 #elif defined(DECODER)
 #include <stddef.h>
 #define SMALL_BLOCK STEP

@@ -2889,11 +2889,86 @@ export function edges(n, left, above, inside) {
     return [...left ? [{ outer: 1, vertical: 1, at: 0 }] : [], ...inner(1), ...above ? [{ outer: 1, vertical: 0, at: 0 }] : [], ...inner(0)];
 }
 
+// This predicate is also evaluated by vp8_says_room in vp8-placement.h.
+// Vp8Placed.lean proves that the reader's arguments pass it.
+function roomForRows(pointer, place, color, apart, half, left, above) {
+    const stride = half.shl(1), wide = x => ZeroExt(32, x);
+    const before = distance => above ? distance.mul(4) : word(left ? 4 : 0);
+    // Include every neighbour used by the filter. The last row of the last
+    // plane has to fit in the 32-bit address space, including its last byte.
+    return And(UGE(half, 16), ULE(half, 16384), ...[place, color, apart].map(x => ULE(x, 1 << 30)),
+        UGE(place, before(stride)), UGE(color, place.add(stride.mul(15)).add(16).add(before(half))),
+        UGE(apart, half.mul(7).add(8).add(before(half))),
+        ULE(wide(pointer).add(wide(color)).add(wide(apart)).add(wide(half).mul(7)).add(8), 2 ** 32));
+}
+
+proof("VP8_LAYOUT", pairs([0, 1], [0, 1]), function* lossy_address(execute, left, above) {
+    const prepare = m => {
+        const args = ["planes", "place", "color", "apart", "half"].map(name => m.unknown(name, 32));
+        m.fits = roomForRows(...args, left, above);
+        return [...args, left, above];
+    };
+    for (const m of execute(prepare)) yield [m.returned, oneIf(m.fits)];
+});
+
+// VP8_GETS_PLACE for the products supplied by the reader.
+proof("VP8_LAYOUT", [[]], function* lossy_offsets(execute) {
+    const prepare = m => {
+        const args = ["place", "color", "apart", "stride", "row", "plane", "x", "step"].map(name => m.unknown(name, 32));
+        const [place, color, apart, stride, row, plane, x, step] = args;
+        m.correct = And(place.eq(row.add(x).mul(16)), color.eq(plane.mul(16).add(row.mul(4)).add(x.mul(8))),
+            apart.eq(plane.mul(4)), stride.eq(step));
+        return args;
+    };
+    for (const m of execute(prepare)) yield [m.returned, oneIf(m.correct)];
+});
+
+/** Name each sample by its address in one layout. For every load or store the compiled address must equal
+ *  the address of that same sample in every allowed layout. A whole access has to fit in one row, so its
+ *  first address determines all its bytes. The layout used for the names is also an input for replay. */
+function placedRows(m, planes, left, above) {
+    const pointer = m.unknown("planes", 32), place = m.unknown("place", 32), color = m.unknown("color", 32), apart = m.unknown("apart", 32);
+    const step = m.unknown("half", 15), half = ZeroExt(17, step), stride = half.shl(1), wide = x => ZeroExt(32, x);
+    const fits = roomForRows(pointer, place, color, apart, half, left, above);
+    const names = [[pointer, OUT], [place, planes[0][1] - OUT], [color, planes[1][1] - OUT],
+        [apart, planes[2][1] - planes[1][1]], [step, planes[1][2]]];
+    m.choose = () => Object.fromEntries(names.map(([x, value]) => [x.name, value]));
+    const example = names.map(([x, value]) => [x, BitVecVal(value, x.size)]), rows = new Map();
+    for (const [k, [n, first, distance]] of planes.entries()) {
+        const start = wide(pointer).add(wide([place, color, color.add(apart)][k])), next = wide(k ? half : stride);
+        for (let y = above ? -4 : 0; y < n; y++) {
+            const row = start.add(next.mul(y));
+            for (let x = left && y >= 0 ? -4 : 0; x < n; x++) {
+                const name = first + y * distance + x;
+                if (rows.has(name)) throw new Error("two samples have the same name");
+                rows.set(name, [row.add(x), n - x]);
+            }
+        }
+    }
+    const checks = m.rowAddresses = [];
+    function locate(address, length) {
+        if (!isTerm(address) && !rows.has(address)) return address; // stack, constants and input blocks
+        const actual = !isTerm(address) ? BitVecVal(address, 64) : address.size === 32 ? wide(address) : address;
+        const index = simplify(substitute(actual, example)).value;
+        const entry = index === null ? undefined : rows.get(Number(index));
+        if (!Number.isSafeInteger(length) || length < 1 || !entry || length > entry[1]) throw new Error("the access does not fit a row of samples");
+        // Even without any bounds the low word has to match. A Wasm instruction can add an
+        // immediate offset after that, so compare the full effective addresses too when the planes fit.
+        checks.push([Extract(31, 0, actual), Extract(31, 0, entry[0])], Implies(fits, actual.eq(entry[0])));
+        return Number(index);
+    }
+    // Use the machine's byte reader. In formulas, the bare name fetch is reserved for the network.
+    const readBytes = m["fetch"], put = m.put;
+    m["fetch"] = function(address, length) { return readBytes.call(this, locate(address, length), length); };
+    m.put = function(address, parts) { return put.call(this, locate(address, parts.length), parts); };
+    return [pointer, place, color, apart, stride];
+}
+
 // All edges of a macroblock. An edge can do anything here: its result is unknown, and only the same samples lead to the same result.
 // lossy_seam has what it really does. at: which edges there are, on the left, above, and inside, and whether colors have them.
-// The simple filter leaves colors alone. stride: how far two rows are apart. The other distances depend on it, too, and two strides
-// that have nothing in common don't fit to the same wrong number.
-proof("DECODER", pairs(range(0, 16), [40, 1234]), function* lossy_placed(execute, at, stride) {
+// The simple filter leaves colors alone. The two concrete distances are also checked directly.
+proof("DECODER", pairs(range(0, 16), [40, 1234, "all"]), function* lossy_placed(execute, at, distance) {
+    const stride = distance === "all" ? 40 : distance;
     const [left, above, inside, colors] = [1, 2, 4, 8].map(bit => at & bit ? 1 : 0), place = 4 * stride + 4, color = 24 * stride + 6, apart = 13 * stride / 2;
     // Brightness, and the planes of both colors: samples in a row, the first one, and the next row
     const planes = [[16, OUT + place, stride], [8, OUT + color, stride / 2], [8, OUT + color + apart, stride / 2]];
@@ -2921,7 +2996,8 @@ proof("DECODER", pairs(range(0, 16), [40, 1234]), function* lossy_placed(execute
                 zip(places, m.edge(outer, places.map(place => m.read(place, 1)[0]))).forEach(([place, x]) => m.write(place, [x]));
             }
         };
-        return [IN, OUT, place, color, apart, stride, MORE, at];
+        const layout = distance === "all" ? placedRows(m, planes, left, above) : [OUT, place, color, apart, stride];
+        return [IN, ...layout, MORE, at];
     };
     for (const m of execute(prepare)) {
         for (const [k, picture] of m.pictures.entries()) {
@@ -2933,6 +3009,7 @@ proof("DECODER", pairs(range(0, 16), [40, 1234]), function* lossy_placed(execute
             for (const edge of edges(n, left, above, inside)) smooth(edge.outer, (edge.vertical ? vertical : horizontal)(edge.at));
         }
         for (const [k, picture] of m.pictures.entries()) yield* [...picture].map(([place, x]) => [m.read(addressOf(planes[k], ...place.split(" ").map(Number)), 1)[0], x]);
+        yield* m.rowAddresses ?? [];
         yield* m.limits.map(address => [word(address), word(MORE)]);
     }
 });

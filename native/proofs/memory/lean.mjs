@@ -42,6 +42,8 @@ const programs = [
         functions: /^vp8_(first_part|begin_file|(segment|filter)_(bits|signed|answer)|says_(segments|smoothing|changes|chances|context_end)|filter_level|outer|inner|interior|rough|quant_(base|answer|step)|(update|usual)_chance|(change|parts?)_answer)$/ },
     { source: "vp8/levels.c", target: "Vp8Followed.lean", space: "Kotsubu.Spec.Vp8.Followed", what: "vp8.h", functions: /^vp8_says(_(chance|begin|level|range|size|blocks|block|block_end|sides|macroblock|macroblock_end))?$/ },
     { source: "vp8/samples.c", target: "Vp8SidesFollowed.lean", space: "Kotsubu.Spec.Vp8.SidesFollowed", what: "vp8-samples.h", functions: /^vp8_says_(picture|around_(row|next|end))$/ },
+    { source: "proofs/memory/vp8-placement.h", knows: "VP8_LAYOUT_WORDS", uses: "all", target: "Vp8PlacementFollowed.lean",
+        space: "Kotsubu.Spec.Vp8.PlacementFollowed", what: "vp8-placement.h", functions: /^vp8_says_(room|offsets)$/ },
     { source: "gif-reader.c gif.c", target: "GifFollowed.lean", space: "Kotsubu.Spec.GifPlaces.Followed", what: "gif.h and gif-canvas.h", functions: /^(gif_says_(start|block|more|last|drawn|counts)|walk_(file|begin|scan_block|block|part|end|end_image|end_extension|scan|plays|has)|seen_(begin|index|image))$/ },
     { source: "gif.c", target: "FramesFollowed.lean", space: "Kotsubu.Spec.Frames.Followed", what: "../../frame-sum.h", functions: /^count_frame$/ },
     { source: "resize.c areas.c", whole: true, uses: "all", target: "AreasFollowed.lean", space: "Kotsubu.Spec.Areas.Followed",

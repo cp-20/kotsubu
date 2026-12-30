@@ -221,12 +221,11 @@ vp8_says_put(const Vp8Reader *d, int x)
 	said_put.colors = d->simple == 0;
 }
 
-/* The places of brightness and of both colors in memory. See `place_right` in ../Spec/Vp8DrawnAround.lean. */
-#define VP8_PUT_PLACE (16 * PRODUCT(said_put.row, said_put.stride) + 16 * (uint32_t) said_put.x)
-#define VP8_PUT_COLOR (16 * PRODUCT(said_put.room, said_put.stride) + 4 * PRODUCT(said_put.row, said_put.stride) + 8 * (uint32_t) said_put.x)
-#define VP8_PUT_APART (4 * PRODUCT(said_put.room, said_put.stride))
+/* The same offsets as the compiled formulas and Spec.Vp8.Placed. */
+#include "vp8-placement.h"
 #define VP8_GETS_BLOCKS(blocks) (said_put.x != any_column || VP8_WAITS_IN(blocks))
-#define VP8_GETS_PLACE(place, color, apart, stride_) ((place) == VP8_PUT_PLACE && (color) == VP8_PUT_COLOR && (apart) == VP8_PUT_APART && (stride_) == said_put.stride)
+#define VP8_GETS_PLACE(place, color, apart, stride_) VP8_AT_OFFSETS(place, color, apart, stride_, \
+	PRODUCT(said_put.row, said_put.stride), PRODUCT(said_put.room, said_put.stride), said_put.x, said_put.stride)
 /* It's the next one of this row. */
 #define VP8_GETS_NEXT (said_put.x == said_placed)
 #define VP8_GETS_SEAMS(at) ((at).left == said_put.left && (at).above == said_put.above && (at).inside == said_put.inside && (at).colors == said_put.colors)
