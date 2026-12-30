@@ -74,22 +74,6 @@ static _Bool shared_say[4], shared_codes_say[4], fill_codes_say, dc_says, ac_say
 #define SAYS_CODE(codes) ((void) 0)
 #define SAYS_STEP(bytes) ((void) 0)
 #endif
-/* For the callers of a scan: has it just begun, are its codes valid, and are those of the header? See CLOSED() in contracts.h. */
-#ifdef CLOSED_TABLES
-static _Bool begun_says, coded_say, known_say[MOST_CODES];
-#endif
-/* While a header is read: all codes that count as valid are, */
-#define HEADER_CODE(codes, k) CLOSED(known_say[k], (codes)[k].known != 1 || CODES_READY(&(codes)[k]))
-#define HEADER_KNOWN(codes) (HEADER_CODE(codes, 0) && HEADER_CODE(codes, 1) && HEADER_CODE(codes, 2) && HEADER_CODE(codes, 3) && \
-	HEADER_CODE(codes, 4) && HEADER_CODE(codes, 5) && HEADER_CODE(codes, 6) && HEADER_CODE(codes, 7))
-/* In all of a reader's life. Other files don't know that, and never change the codes. */
-#define HEADER_STATE(r) HEADER_KNOWN((r)->codes)
-/* A new reader begins with sums of 0, and start_scan() only sets those of the components that a scan has. */
-#define NO_SUMS_THEN(s, then) (!then((s)->last_dc[0]) && !then((s)->last_dc[1]) && !then((s)->last_dc[2]) && !then((s)->last_dc[3]))
-#define NO_SUMS(s) NO_SUMS_THEN(s, )
-#define NEW_SCAN(r) NO_SUMS((r)->scan)
-/* and has no codes. */
-#define NO_CODES(r) (!(r)->codes[any_codes & 7].known)
 #define KNOWS_JPEG_READER
 /* The promises of the reader already use the order defined below. */
 only_proof(static const uint8_t zigzag[64];)

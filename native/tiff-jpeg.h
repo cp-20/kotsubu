@@ -62,7 +62,7 @@ PROMISE(writes(heap) gives(returned == NULL || TIFF_JPEG(returned)));
 void tiff_jpeg_free(TiffJpeg *j)
 PROMISE(needs(j == NULL || TIFF_JPEG(j)) writes(heap; j != NULL: whole(j)) frees(TIFF_JPEG_MEMORY(j)));
 /* Start with a part that has so many rows. Its data is at this place in the file, except if there is
- * a file that was joined. An old tile gets a file of its own. Returns 0, 413, 415 or 422. Proof: parts 2 */
+ * a file that was joined. An old tile gets a file of its own. Returns 0, 413, 415 or 422. Proof: separate; no-tables; parts 2 */
 int tiff_jpeg_start(TiffJpeg *j, const Tiff *t, size_t at, size_t size, int rows)
 PROMISE(
 	needs(TIFF_JPEG(j) && TIFF_FILE(t) && TIFF(t) && at <= t->size && size <= t->size - at)

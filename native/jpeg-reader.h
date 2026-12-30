@@ -294,11 +294,26 @@ typedef struct JpegReader {
 	((r)->components < 3 ? NO_PIXELS(r) : READER_COLORS(r) && object((r)->pixels, 4 * (r)->out_w)))
 #define SAMPLES_BYTES(r) ((size_t) ((r)->components == 1 ? (r)->w : (r)->components == 2 ? 2 * (r)->w : (r)->components == 3 ? 3 * (r)->w : 4 * (r)->w))
 
-#ifndef HEADER_STATE
-#define HEADER_STATE(r) 1
-#define NEW_SCAN(r) 1
-#define NO_CODES(r) 1
+#if defined(CBMC) && !defined(CODES_READY)
+#include "proofs/memory/jpeg-code-shape.h"
+anything(any_codes);
 #endif
+/* For the callers of a scan: has it just begun, are its codes valid, and are those of the header? See CLOSED() in contracts.h. */
+#ifdef CLOSED_TABLES
+static _Bool begun_says, coded_say, known_say[MOST_CODES];
+#endif
+/* While a header is read: all codes that count as valid are, */
+#define HEADER_CODE(codes, k) CLOSED(known_say[k], (codes)[k].known != 1 || CODES_READY(&(codes)[k]))
+#define HEADER_KNOWN(codes) (HEADER_CODE(codes, 0) && HEADER_CODE(codes, 1) && HEADER_CODE(codes, 2) && HEADER_CODE(codes, 3) && \
+	HEADER_CODE(codes, 4) && HEADER_CODE(codes, 5) && HEADER_CODE(codes, 6) && HEADER_CODE(codes, 7))
+/* A TIFF reader can supply these tables before giving the JPEG reader a strip. */
+#define HEADER_STATE(r) HEADER_KNOWN((r)->codes)
+/* A new reader begins with sums of 0, and start_scan() only sets those of the components that a scan has. */
+#define NO_SUMS_THEN(s, then) (!then((s)->last_dc[0]) && !then((s)->last_dc[1]) && !then((s)->last_dc[2]) && !then((s)->last_dc[3]))
+#define NO_SUMS(s) NO_SUMS_THEN(s, )
+#define NEW_SCAN(r) NO_SUMS((r)->scan)
+/* and has no codes. */
+#define NO_CODES(r) (!(r)->codes[any_codes & 7].known)
 /* What the functions below need, change and give */
 #define NEW_READER(r) r == NULL || (object(r, sizeof(JpegReader)) && NOTHING_READ(r) && r->pos == 0 && !r->scans && READER_INPUT(r) && READER_EMPTY(r) && HEADER_STATE(r) && NEW_SCAN(r) && NO_CODES(r))
 #define ANY_READER(r) (object(r, sizeof(JpegReader)) && OWNED(r->scan) && OWNED(r->codes) && OWNED(r->input) && READER_OWNED(r))

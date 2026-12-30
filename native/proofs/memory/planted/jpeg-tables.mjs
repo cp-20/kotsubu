@@ -2,6 +2,10 @@
 import { calls, gives, keeps, value, writes } from "./reasons.mjs";
 
 export default [
+    // The header across the TIFF and JPEG readers
+    ["a TIFF reader supplies tables to an initialized JPEG code", "tiff-jpeg.c", "tiff_jpeg_start", "int status = t->tables.count && t->compression == TIFF_JPEG ?", "r->codes[0].known = 1;\n\tint status = t->tables.count && t->compression == TIFF_JPEG ?", calls("jpeg_samples_tables")],
+    ["a TIFF strip starts with an invalid known prefix", "tiff-jpeg.c", "tiff_jpeg_start", "if (!status)\n\t\tstatus = jpeg_samples_start(r, data, all, t->jpeg_ycc);", "if (!status) {\n\t\tr->codes[0].known = 1;\n\t\tr->codes[0].counts[1] = 0;\n\t\tr->codes[0].limit[1] = 1;\n\t\tstatus = jpeg_samples_start(r, data, all, t->jpeg_ycc);\n\t}", calls("jpeg_samples_start")],
+
     // The search inside a scan
     ["the marker load repeats its first byte", "jpeg-reader.c", "jpeg_marker_load", "remember(p, data);\n\treturn wasm_v128_load(p);", "remember(p, data);\n\treturn wasm_i8x16_splat((int8_t) *p);", gives],
     ["a marker in the second group of sixteen bytes is skipped", "jpeg-reader.c", "skip_scan", "b = MARKS_AT(data + pos + 16)", "b = MARKS_AT(data + pos + 32)", value],
