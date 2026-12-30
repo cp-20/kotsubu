@@ -2,6 +2,22 @@
 
 ## 0.10.0
 
+**Two new options make pictures 46 % smaller together:** `format: "auto"` and `quality: "auto"`. Without them, nothing changes.
+
+| Public pictures that we didn't tune with | Bytes, against the default (WebP, Q90) | Against WebP at Q80 |
+| --- | ---: | ---: |
+| 195 photos, 360 pixels | -45 % | -21 % |
+| 135 screenshots | -47 % | -32 % |
+| 40 charts | -14 % | -10 % |
+| 55 icons | -50 % | -39 % |
+| 24 scans | -47 % | -27 % |
+| All 449 | -46 % | -24 % |
+
+This isn't the same look: the mean of SSIMULACRA2 is 80 points, where Q80 has 84 and Q90 has 88. Its authors
+[say of 80 points](https://github.com/cloudinary/ssimulacra2#usage) that an average observer doesn't notice a difference side by side.
+Some pictures have less: 17 of the 449 are below 71 points, and 6 at Q80. If you want more, keep a number as `quality`: `format: "auto"`
+works with that, too. The mean CPU time on an AMD EPYC 9V74 was 6.9 ms instead of 6.4.
+
 **`quality: "auto"` finds the quality that a picture needs.** One number for all pictures is too much for some and too little for others.
 Now Kotsubu can look at a picture first. Still WebP files get between Q50 and Q80, and still AVIF files between Q55 and Q69. Compared
 with Q80 or Q69 for all, photos took 10 to 13 % fewer bytes, other pictures 15 to 19 %, and few looked worse than they should:
@@ -20,7 +36,6 @@ become AVIF, drawings lossless WebP, and old browsers get JPEG or PNG. Kotsubu d
 two files. [How it works, and what a cache needs](docs/api.md#the-smallest-format)
 
 - `accepted()` turns such a header into a short list, for the key of a cache.
-- Without these two options, nothing changes.
 - `kotsubu/write/avif` has 81 KB after gzip instead of 77, and `kotsubu/write/webp` 119 instead of 115.
 
 ## 0.9.0
