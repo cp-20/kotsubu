@@ -29,4 +29,14 @@ export default [
     ["still encoding reports success without handing off the planes", "complete/codec.c", "encode_still", "return write_samples(img, out);", "return img->planes ? 0 : write_samples(img, out);", gives],
     ["sample conversion reads a byte past a short input", "complete/codec.c", "proxy_convert", ".src = data, .len = len, .type = rw || !len ? 0 : data[0]", ".src = data, .len = len, .type = rw || !len ? 0 : data[target == AVIF_OUT]", "pointer outside object bounds"],
     ["a drawing gives the same buffer as both pixels and planes", "complete/codec.c", "svg_convert", "img.frame = (uint8_t *) g.pixels;", "img.frame = img.planes = (uint8_t *) g.pixels;", calls("encode_still")],
+
+    // Other uses of the output format and its settings
+    ["finishing an image leaves a frame with its old owner", "complete/codec.c", "finish", "free_frame(img);\n\tif (!status && img->profile.size", "if (!status && img->profile.size", gives],
+    ["the color check reads the next sampled row", "complete/codec.c", "has_strong_colors", "start = line_start(y, down, across), bright", "start = line_start(y + step, down, across), bright", calls("line_start")],
+    ["a sequence starts at the second frame", "complete/codec.c", "sequence_new", "Settings config;\n\tif (configuration(&config, q, ways, s->img.lossless)", "Settings config;\n\ts->index = 1;\n\tif (configuration(&config, q, ways, s->img.lossless)", calls("sequence_open")],
+    ["a WebP reader discards the requested color resolution", "codecs.c", "read_webp", "int status = webp_file(&f, img->src, img->len);", "img->whole_colors = 0;\n\tint status = webp_file(&f, img->src, img->len);", gives],
+
+    // The memory needed for rounded plane dimensions
+    ["a plane starts with a stride one byte too short", "jpeg-reader.c", "start_plane", "img->planes + at, stride);", "img->planes + at, stride - 1);", calls("plane_new")],
+    ["a full color image only reserves subsampled planes", "codec.h", "planes_bytes", "/ 2 * (img->whole_colors ? 6 : 3);", "/ 2 * 3;", gives],
 ];
