@@ -38,6 +38,17 @@ two files. [How it works, and what a cache needs](docs/api.md#the-smallest-forma
 - `accepted()` turns such a header into a short list, for the key of a cache.
 - `kotsubu/write/avif` has 81 KB after gzip instead of 77, and `kotsubu/write/webp` 119 instead of 115.
 
+**`optimize()` can make a JPEG file smaller without changing a single pixel.** It writes the same numbers with better codes. For public
+JPEG files, that saves about 20 % up to 110 KB, and 9 % above. [When it does that](docs/api.md#repacked-jpeg-files)
+
+- By default, it happens for sources of up to 70,000 bytes that would otherwise come back as they are, and takes about 2 ms. With
+  `lossless: true` and no size, up to 90,000 bytes and 5 ms.
+- With `effort: "small"`, it happens for all sources, also when a new encoding saves less than half of the bytes. Photos of a phone take more than 100 ms.
+- **Such results have the new `action: "repacked"`**, with `width`, `height` and `frames`. If your code handles each `action`, add this one.
+- `kotsubu/write/jpeg` has 35 KB after gzip instead of 29, and `kotsubu/read/jpeg` 53 instead of 50.
+
+Without `quality: "auto"` and `format: "auto"`, all other results stay as they were.
+
 ## 0.9.0
 
 **GIF animations become AVIF in about half the time.** Only the part of a frame that changed is made smaller, copied and compared now.

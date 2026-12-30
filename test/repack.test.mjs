@@ -4,6 +4,7 @@ import test from "node:test";
 import sharp from "sharp";
 import { convert, metadata, optimize } from "kotsubu";
 import { optimize as optimizeToWebp } from "kotsubu/webp";
+import { all as profiles, profileIn, profileWith, same as srgb, saysSame, withProfile } from "./properties/profiles.mjs";
 
 /** A picture with areas, lines and some noise. Its pixels are always the same. */
 function picture(width, height, noise = 24) {
@@ -51,7 +52,7 @@ test("What tells how a picture looks stays, and the rest goes", async () => {
     assert.equal(result.action, "repacked");
     assert.deepEqual([result.width, result.height], [380, 500]);
     assert.equal(after.orientation, 6);
-    assert.deepEqual(after.icc, before.icc);
+    assert(saysSame(after.icc, before.icc));
     assert(!Buffer.from(result.data).includes("Nobody"));
     assert.deepEqual(await pixels(result.data), await pixels(source));
     const { width, height } = await metadata(result.data);
@@ -105,6 +106,26 @@ test("An entry that cannot write JPEG files returns the original", async () => {
         assert.equal(result.action, "original");
         assert.deepEqual(result.data, new Uint8Array(source));
     }
+});
+
+test("The color profile says the same, in fewer bytes", async () => {
+    const source = await jpeg({}, 300, 200).toBuffer();
+    for (const [name, values] of Object.entries(profiles)) {
+        const profile = profileWith(values), result = await optimize(withProfile(source, profile), { lossless: true }), found = profileIn(Buffer.from(result.data));
+        assert.equal(result.action, "repacked");
+        if (name in srgb) assert(!found, name);
+        else assert(saysSame(found, profile), name);
+    }
+    const large = profileWith({ ...profiles["Display P3"], more: [["text", Buffer.alloc(3000)]] }), result = await optimize(withProfile(source, large), { lossless: true });
+    assert(profileIn(Buffer.from(result.data)).length < 400);
+});
+
+test('format: "auto" only gives a repacked file to those who accept JPEG', async () => {
+    const source = await jpeg({ quality: 30 }, 300, 200).toBuffer(), action = async options => (await optimize(source, { format: "auto", quality: 99, ...options })).action;
+    assert.equal(await action({ accept: ["avif", "webp", "jpeg"] }), "repacked");
+    assert.equal(await action({ accept: ["webp"] }), "encoded");
+    assert.equal(await action({ accept: ["webp"], lossless: true }), "encoded");
+    assert.equal(await action({ accept: ["webp", "jpeg"], lossless: true }), "repacked");
 });
 
 test("convert() never repacks", async () => {

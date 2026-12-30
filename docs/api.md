@@ -212,7 +212,8 @@ Kotsubu can stop decoding when it knows that the image is too large.
 
 A JPEG file is a list of numbers, and most programs don't store them in the shortest way. `optimize` can write the
 same numbers again with other codes and in another order, as a progressive file. All pixels stay exactly the
-same, and so do the orientation, the color profile and the colors of a CMYK file. Metadata such as the camera and the place
+same, and so do the orientation and the colors of a CMYK file. A color profile stays or becomes a short one that
+says the same, [as in other results](#formats). Metadata such as the camera and the place
 are left out. For public JPEG files, this saves about 20 % up to 110 KB, and 9 % above.
 
 | You ask for | When Kotsubu repacks a JPEG source |
@@ -220,7 +221,7 @@ are left out. For public JPEG files, this saves about 20 % up to 110 KB, and 9 %
 | `effort: "balanced"` | If the source has up to 70,000 bytes, and the new encoding isn't smaller. This takes about 2 ms. |
 | The same with `lossless: true`, but no `width` or `height` | If the source has up to 90,000 bytes. This takes up to 5 ms. |
 | `effort: "small"` | If the new encoding doesn't have less than half of the source's bytes. With `lossless: true` and no `width` or `height`, always. |
-| `effort: "fast"` or `format: "baseline-jpeg"` | Never. |
+| `effort: "fast"`, `format: "baseline-jpeg"`, or `format: "auto"` if JPEG [isn't accepted](#the-smallest-format) | Never. |
 
 With `effort: "small"`, there is no limit for the time: about 5 ms for each 100 KB, so more than 100 ms for most photos of a phone.
 
