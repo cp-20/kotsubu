@@ -37,9 +37,51 @@ typedef struct {
 	uint8_t is_alpha;
 	/* Is there something that a reader has to know, and this one doesn't? */
 	uint8_t unknown;
-	/* Does it want certain layers only? */
-	uint8_t layered;
+	/* Its data can have several layers: which choice of them it wants, and the one that is shown, or -1 for the
+	 * last one of them. The first three have these sizes if they aren't 0. */
+	uint8_t point;
+	int8_t layer;
+	uint32_t layer_sizes[3];
 } AvifItem;
+
+/* What only matters for what is shown: the first property of each kind */
+typedef struct {
+	Cursor colors, part, turn, mirror;
+} AvifLook;
+
+/* The frames of an animation. Boxes say how many there are in each chunk of the file, how large they are, and how
+ * long they are shown. */
+typedef struct {
+	uint32_t id, alpha_for, multiplied_by;
+	int w, h;
+	Cursor chunks, runs, sizes, times;
+	/* Do the places of chunks have 8 bytes? */
+	int wide;
+	/* The size of all frames, if it isn't 0 */
+	uint32_t same_size;
+	/* A second has this many units of time. */
+	uint32_t second;
+	/* Does it have a list of repetitions, and is it repeated? Then this is how long it is, or 0 if it never ends, and
+	 * each repetition. */
+	int edited, repeats;
+	uint64_t duration, once;
+	/* Does it have AV1 data, and does it say that it's something else than alpha? */
+	int is_av1, is_other;
+	/* How the pixels are turned */
+	int turn, mirror;
+	AvifLook look;
+} AvifTrack;
+
+/* The next frame of a track */
+typedef struct {
+	const uint8_t *data;
+	/* How long it's shown, in units of time */
+	uint32_t size, duration;
+	/* What is left of the lists of the track, and what they say */
+	Cursor chunks, runs, sizes, times;
+	uint64_t at;
+	uint32_t chunk, left, in_chunk, next_in_chunk, next_run, same_time;
+} AvifFrame;
 
 typedef struct {
 	const uint8_t *data;
@@ -57,7 +99,11 @@ typedef struct {
 	Cursor stored;
 	uint32_t primary;
 
-	/* About the primary item. The part of it that is shown: */
+	/* Of an animation, or 0. These have no items. The number of repetitions is 0 for endless ones. */
+	uint32_t frames, loops;
+	AvifTrack track, alpha_track;
+
+	/* About the primary item or the track. The part of it that is shown: */
 	int x, y, w, h;
 	/* How to turn and mirror that part, as in EXIF data */
 	int orientation;
@@ -67,7 +113,7 @@ typedef struct {
 	uint16_t primaries, transfer, matrix;
 } AvifFile;
 
-/* An item with all of its cells. A single picture is its only cell. */
+/* An item with all of its cells. A single picture is its only cell. The frames of an animation have none. */
 typedef struct {
 	const AvifItem *item;
 	/* Its cells are the alpha of those of `item`. */
@@ -83,6 +129,10 @@ void avif_close(AvifFile *f);
 /* The colors, or alpha. Returns 0, 415, 422, or 404 if there is no alpha. */
 int avif_colors(const AvifFile *f, AvifPicture *p);
 int avif_alpha(const AvifFile *f, const AvifPicture *colors, AvifPicture *p);
-/* The data of a cell. If it's in several pieces, *copy has all of them, and
- * otherwise it's NULL. Returns 0, 413, 415 or 422. */
-int avif_cell(const AvifFile *f, const AvifPicture *p, uint32_t i, const uint8_t **data, uint32_t *size, uint8_t **copy);
+/* A cell, or NULL if it's missing */
+const AvifItem *avif_cell(const AvifFile *f, const AvifPicture *p, uint32_t i);
+/* Its data. If it's in several pieces, *copy has all of them, and otherwise it's NULL. Returns 0, 413 or 422. */
+int avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_t *size, uint8_t **copy);
+
+/* For animations: *frame starts with zeros, and then it's the next one with each call. Returns 0 or 422. */
+int avif_frame(const AvifFile *f, const AvifTrack *t, AvifFrame *frame);

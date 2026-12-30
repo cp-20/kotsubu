@@ -10,6 +10,8 @@
 #include "motion.h"
 #include "tables.h"
 #include "transforms.h"
+#include "later-masks.h"
+#include "movie.h"
 
 enum {
 	/* Filters change up to 6 rows above an edge, and read some more. The rows
@@ -90,16 +92,32 @@ finish_transform(Decoder *d, int plane, int x, int y, int tw, int th)
 	put_bytes(left, width, h);
 }
 
+/* A block without coefficients that refers to another frame has no edges inside. */
+static void
+clear_edges(Decoder *d, const Block *b)
+{
+	if (!b->lossless && b->w <= 8 && b->h <= 8)
+		return;
+	for (int chroma = 0; chroma < 1 + b->chroma; chroma++) {
+		const int half_w = chroma & d->sequence->half_w, half_h = chroma & d->sequence->half_h;
+		const int x = b->x >> half_w, y = (b->y - d->top) >> half_h, w = larger(b->w >> half_w, 1), h = larger(b->h >> half_h, 1);
+		for (int i = 1; i < h; i++)
+			memset(d->edge_rows[chroma] + (y + i) * d->edge_stride + x, 0, w);
+		for (int i = 1; i < w; i++)
+			memset(d->edge_columns[chroma] + (x + i) * SQUARE + y, 0, h);
+	}
+}
+
 /* Section 7.14.5: the filter for edges, for blocks that are predicted from
- * their neighbours */
+ * their neighbours (reference 0) or from another frame */
 static int
-edge_level(const Frame *f, int which, int segment, int change)
+edge_level(const Frame *f, int which, int segment, int change, int reference, int moves)
 {
 	int level = limit(f->levels[which] + change, 0, 63);
 	if (f->carried.features[segment] >> (SEGMENT_LEVEL + which) & 1)
 		level = limit(level + f->carried.values[segment][SEGMENT_LEVEL + which], 0, 63);
 	if (f->level_deltas)
-		level = limit(level + f->carried.reference_deltas[0] * (1 << (level >> 5)), 0, 63);
+		level = limit(level + (f->carried.reference_deltas[reference] + (reference ? f->carried.mode_deltas[moves] : 0)) * (1 << (level >> 5)), 0, 63);
 	return level;
 }
 
@@ -109,11 +127,12 @@ finish_block(Decoder *d, const Tile *t, const Block *b)
 {
 	const Frame *const f = d->frame;
 	const int row = b->y - d->top;
+	const int reference = b->references[0], moves = !(b->flags & IS_GLOBAL);
 	for (int which = 0; which < 4; which++) {
 		if (!d->levels[which] || (which > 1 && !b->chroma))
 			continue;
 		const int half_w = which > 1 ? d->sequence->half_w : 0, half_h = which > 1 ? d->sequence->half_h : 0;
-		const int level = edge_level(f, which, b->segment, t->levels_change[f->delta_levels ? which : 0]);
+		const int level = edge_level(f, which, b->segment, t->levels_change[f->delta_levels ? which : 0], reference, moves);
 		for (int i = 0; i < larger(b->h >> half_h, 1); i++)
 			memset(d->levels[which] + ((row >> half_h) + i) * d->edge_stride + (b->x >> half_w), level, larger(b->w >> half_w, 1));
 	}
@@ -150,7 +169,7 @@ finish_block(Decoder *d, const Tile *t, const Block *b)
 
 /* The first units: headers and the places of all tiles. Later frames are
  * something for other decoders. `own` is whether the tiles have a unit of their own. */
-static int
+int
 read_tiles(Decoder *d, const uint8_t *data, uint32_t size, int own, int *next)
 {
 	const Frame *const f = d->frame;
@@ -197,11 +216,10 @@ read_tiles(Decoder *d, const uint8_t *data, uint32_t size, int own, int *next)
 	return 0;
 }
 
-/* Does the unit belong to the layers that the first choice of them has? */
-static int
-is_chosen(const Sequence *q, const Unit *u)
+int
+is_chosen(const Sequence *q, const Unit *u, int point)
 {
-	const int layers = q->point_layers[0];
+	const int layers = q->point_layers[point < q->points ? point : 0];
 	return !layers || !u->has_layer || layers >> u->time_layer & layers >> (u->space_layer + 8) & 1;
 }
 
@@ -252,7 +270,7 @@ read_headers(Decoder *d, uint32_t size)
 		} else if (u.type == FRAME || u.type == FRAME_HEADER) {
 			if (!known || started)
 				return complete ? 415 : 422;
-			if (!is_chosen(d->sequence, &u))
+			if (!is_chosen(d->sequence, &u, 0))
 				continue;
 			status = start_frame(d, &u, &next);
 			started = 1;
@@ -272,7 +290,7 @@ read_headers(Decoder *d, uint32_t size)
 
 /* All arrays. Their sizes follow from the width, except for pictures that
  * refer to themselves. */
-static int
+int
 allocate(Decoder *d)
 {
 	const Sequence *const q = d->sequence;
@@ -284,7 +302,9 @@ allocate(Decoder *d)
 	d->above_smooth = calloc(all_w, 1);
 	if (!prepare_steps(d))
 		return 0;
-	d->segments = f->segments ? calloc(d->columns[0] * d->rows[0], 1) : 0;
+	/* Those of movies belong to the frame. */
+	if (!d->now && f->segments)
+		d->segments = calloc(d->columns[0] * d->rows[0], 1);
 	d->edge_stride = all_w;
 	d->busy_stride = all_w >> 1;
 	const int pieces = (d->columns[0] + 15) >> 4;
@@ -292,7 +312,7 @@ allocate(Decoder *d)
 	d->memory.strengths = calloc((d->square >> 4) + 1, pieces);
 	if (!d->tiles || !d->above || !d->above_smooth || !d->memory.busy || !d->memory.strengths || (f->segments && !d->segments))
 		return 0;
-	if (f->copies) {
+	if (f->copies || !f->intra) {
 		d->motion_stride = all_w;
 		d->memory.motions = calloc((d->square + MOTIONS) * all_w, sizeof(Motion));
 		if (!d->memory.motions)
@@ -302,11 +322,11 @@ allocate(Decoder *d)
 	d->busy = d->memory.busy + d->busy_stride;
 	d->strengths = d->memory.strengths + pieces;
 	/* The filter of edges can change with each block, or not at all. */
-	int varies = f->delta_level;
+	int varies = f->delta_level || (!f->intra && f->level_deltas);
 	for (int i = 0; i < SEGMENTS; i++)
 		varies |= f->carried.features[i] >> SEGMENT_LEVEL & 15;
 	for (int i = 0; i < 4; i++) {
-		d->level[i] = edge_level(f, i, 0, 0);
+		d->level[i] = edge_level(f, i, 0, 0, 0, 0);
 		if (!varies)
 			continue;
 		d->memory.levels[i] = calloc(d->square + 1, d->edge_stride);
@@ -371,13 +391,14 @@ allocate(Decoder *d)
 }
 
 void
-decoder_close(Decoder *d)
+free_arrays(Decoder *d)
 {
 	free(d->parts);
 	free(d->tiles);
 	free(d->above);
 	free(d->above_smooth);
-	free(d->segments);
+	if (!d->now)
+		free(d->segments);
 	free(d->boxes);
 	free(d->memory.busy);
 	free(d->memory.motions);
@@ -403,7 +424,33 @@ decoder_close(Decoder *d)
 	}
 	free(d->noise);
 	free(d->noise_row);
+}
+
+void
+decoder_close(Decoder *d)
+{
+	free_arrays(d);
 	free(d);
+}
+
+/* Everything that follows from the headers */
+void
+use_headers(Decoder *d, int rough)
+{
+	const Sequence *const q = d->sequence;
+	d->shift = q->big_squares ? 5 : 4;
+	d->square = 1 << d->shift;
+	d->columns[0] = d->header.columns;
+	d->rows[0] = d->header.rows;
+	d->columns[1] = d->header.columns >> q->half_w;
+	d->rows[1] = d->header.rows >> q->half_h;
+	d->whole = d->header.copies;
+	/* Lines and letters show the difference. */
+	d->rough = rough && !d->header.screen_tools;
+	d->shown = (Shown) { .w = d->header.w, .h = d->header.h, .bits = q->bits,
+		.planes = q->planes, .half_w = q->half_w, .half_h = q->half_h,
+		.primaries = q->primaries, .transfer = q->transfer, .matrix = q->matrix, .full_range = q->full_range,
+		.drawing = d->header.screen_tools };
 }
 
 int
@@ -417,20 +464,7 @@ decoder_open(Decoder **out, const uint8_t *data, uint32_t size, int rough)
 	d->data = data;
 	int status = size <= INT32_MAX / 8 ? read_headers(d, size) : 413;
 	if (!status) {
-		const Sequence *const q = d->sequence;
-		d->shift = q->big_squares ? 5 : 4;
-		d->square = 1 << d->shift;
-		d->columns[0] = d->header.columns;
-		d->rows[0] = d->header.rows;
-		d->columns[1] = d->header.columns >> q->half_w;
-		d->rows[1] = d->header.rows >> q->half_h;
-		d->whole = d->header.copies;
-		/* Lines and letters show the difference. */
-		d->rough = rough && !d->header.screen_tools;
-		d->shown = (Shown) { .w = d->header.w, .h = d->header.h, .bits = q->bits,
-			.planes = q->planes, .half_w = q->half_w, .half_h = q->half_h,
-			.primaries = q->primaries, .transfer = q->transfer, .matrix = q->matrix, .full_range = q->full_range,
-			.drawing = d->header.screen_tools };
+		use_headers(d, rough);
 		status = allocate(d) ? 0 : 413;
 	}
 	if (status) {
@@ -458,6 +492,14 @@ set_odds(uint16_t *to, size_t size, const uint16_t *numbers, const OddsShape *sh
 				*to++ = i < shapes->numbers ? *numbers++ : 0;
 }
 
+/* The first odds of a frame that doesn't take over those of another one */
+static void
+set_first_odds(const Frame *f, struct LevelOdds *levels, struct ModeOdds *modes)
+{
+	set_odds((uint16_t *) levels, sizeof(*levels), level_numbers[(f->step > 20) + (f->step > 60) + (f->step > 120)], level_shapes);
+	set_odds((uint16_t *) modes, sizeof(*modes), mode_numbers, mode_shapes);
+}
+
 /* Section 5.11.2: a new tile in one of the columns */
 static void
 start_tile(Decoder *d, int column)
@@ -480,8 +522,10 @@ start_tile(Decoder *d, int column)
 			t->wiener[plane][i][2] = 15;
 		}
 	}
-	set_odds((uint16_t *) &t->levels, sizeof(t->levels), level_numbers[(f->step > 20) + (f->step > 60) + (f->step > 120)], level_shapes);
-	set_odds((uint16_t *) &t->modes, sizeof(t->modes), mode_numbers, mode_shapes);
+	if (d->odds)
+		t->odds = *d->odds;
+	else
+		set_first_odds(f, &t->levels, &t->modes);
 	t->symbols.data = d->data + part->at;
 	t->symbols.size = part->size;
 	if (part->size < 8) {
@@ -611,7 +655,7 @@ filter_rows(Decoder *d)
 	}
 }
 
-static void
+void
 add_noise(Decoder *d)
 {
 	/* The one of chroma depends on luma without it. */
@@ -638,6 +682,51 @@ exchange_rows(Decoder *d, int plane, int back)
 			memcpy(above, filtered, stride);
 		memcpy(plain, above + rows * stride, stride);
 	}
+}
+
+/* The counters start again in each frame. */
+static void
+clear_counters(uint16_t *at, size_t size, const OddsShape *shapes)
+{
+	const uint16_t *const end = at + size / sizeof(*at);
+	for (; at < end; at += shapes->tables * shapes->places, shapes++)
+		for (int i = 1; i <= shapes->tables; i++)
+			at[i * shapes->places - 1] = 0;
+}
+
+static void
+keep_odds(Odds *to, const Tile *t)
+{
+	*to = t->odds;
+	clear_counters((uint16_t *) &to->levels, sizeof(to->levels), level_shapes);
+	clear_counters((uint16_t *) &to->modes, sizeof(to->modes), mode_shapes);
+	clear_counters((uint16_t *) &to->later, sizeof(to->later), later_shapes);
+}
+
+void
+start_odds(const Frame *f, Odds *odds)
+{
+	set_first_odds(f, &odds->levels, &odds->modes);
+	set_odds((uint16_t *) &odds->later, sizeof(odds->later), later_numbers, later_shapes);
+}
+
+/* Section 7.19: vectors to earlier frames, from the current row of squares */
+static void
+keep_traces(Decoder *d)
+{
+	const Frame *const f = d->frame;
+	enum { MOST = (1 << 12) - 1 };
+	for (int y = 1; y < smaller(d->square, d->rows[0] - d->top); y += 2)
+		for (int x = 1; x < d->columns[0]; x += 2) {
+			const Motion *const m = d->motions + y * d->motion_stride + x;
+			Trace *const to = d->now->traces + ((d->top + y) >> 1) * (d->columns[0] >> 1) + (x >> 1);
+			for (int i = 0; i < 2; i++) {
+				const int reference = m->references[i];
+				const Vector v = m->vectors[i];
+				if (reference > 0 && time_between(d->sequence, f->orders[reference], f->order) < 0 && abs(v.x) <= MOST && abs(v.y) <= MOST)
+					*to = (Trace) { v, reference };
+			}
+		}
 }
 
 int
@@ -675,7 +764,11 @@ decoder_next(Decoder *d)
 		const Part *const part = d->parts + d->tile_row * f->tile_columns + i;
 		if (d->top + d->square >= t->bottom && !is_end(d->data + part->at, part->size, end_of_symbols(&t->symbols) - 1))
 			return 422;
+		if (d->top + d->square >= t->bottom && d->tile_row * f->tile_columns + i == f->context_tile && !f->keep_odds && d->now)
+			keep_odds(&d->now->odds, t);
 	}
+	if (!f->intra)
+		keep_traces(d);
 	for (int plane = 0; plane < d->sequence->planes; plane++)
 		if (d->plain[plane])
 			exchange_rows(d, plane, 1);

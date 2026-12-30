@@ -28,12 +28,12 @@ add_candidate(Candidates *c, const Motion *m, int weight)
 	if (!m->copied)
 		return;
 	int i = 0;
-	while (i < c->count && (c->list[i].x != m->vector.x || c->list[i].y != m->vector.y))
+	while (i < c->count && (c->list[i].x != m->vectors[0].x || c->list[i].y != m->vectors[0].y))
 		i++;
 	if (i == 8)
 		return;
 	if (i == c->count) {
-		c->list[i] = m->vector;
+		c->list[i] = m->vectors[0];
 		c->weights[i] = 0;
 		c->count++;
 	}
@@ -170,15 +170,28 @@ read_vector(Decoder *d, Tile *t, Block *b)
 	const int y = v.y + (axes & 2 ? read_distance(&t->symbols, odds, 0) : 0), x = v.x + (axes & 1 ? read_distance(&t->symbols, odds, 1) : 0);
 	if (!is_finished(d, t, b, x, y))
 		return 422;
-	b->vector.x = x;
-	b->vector.y = y;
+	b->vectors[0].x = x;
+	b->vectors[0].y = y;
 	return 0;
+}
+
+Motion
+motion_of(const Block *b)
+{
+	Motion m = { .vectors = { b->vectors[0] }, .copied = b->copied, .lw = b->lw, .lh = b->lh };
+	m.vectors[1] = b->vectors[1];
+	m.references[0] = b->references[0];
+	m.references[1] = b->references[1];
+	m.filters[0] = b->filters[0];
+	m.filters[1] = b->filters[1];
+	m.flags = b->flags;
+	return m;
 }
 
 void
 write_motion(Decoder *d, const Block *b)
 {
-	const Motion m = { b->vector, b->copied, b->lw, b->lh };
+	const Motion m = motion_of(b);
 	Motion *const to = d->motions + (b->y - d->top) * d->motion_stride + b->x;
 	for (int i = 0; i < b->h; i++)
 		for (int j = 0; j < b->w; j++)

@@ -20,13 +20,21 @@ enum {
 	NCLX = NAME('n', 'c', 'l', 'x'), AV1C = NAME('a', 'v', '1', 'C'), PASP = NAME('p', 'a', 's', 'p'),
 	CLAP = NAME('c', 'l', 'a', 'p'), IROT = NAME('i', 'r', 'o', 't'), IMIR = NAME('i', 'm', 'i', 'r'),
 	PIXI = NAME('p', 'i', 'x', 'i'), A1OP = NAME('a', '1', 'o', 'p'), LSEL = NAME('l', 's', 'e', 'l'),
-	A1LX = NAME('a', '1', 'l', 'x'), CLLI = NAME('c', 'l', 'l', 'i'),
+	A1LX = NAME('a', '1', 'l', 'x'), CLLI = NAME('c', 'l', 'l', 'i'), AUXI = NAME('a', 'u', 'x', 'i'),
+	/* The parts of a track */
+	TRAK = NAME('t', 'r', 'a', 'k'), TKHD = NAME('t', 'k', 'h', 'd'), TREF = NAME('t', 'r', 'e', 'f'),
+	EDTS = NAME('e', 'd', 't', 's'), ELST = NAME('e', 'l', 's', 't'), MDIA = NAME('m', 'd', 'i', 'a'),
+	MDHD = NAME('m', 'd', 'h', 'd'), MINF = NAME('m', 'i', 'n', 'f'), STBL = NAME('s', 't', 'b', 'l'),
+	STSD = NAME('s', 't', 's', 'd'), STTS = NAME('s', 't', 't', 's'), STSC = NAME('s', 't', 's', 'c'),
+	STSZ = NAME('s', 't', 's', 'z'), STCO = NAME('s', 't', 'c', 'o'), CO64 = NAME('c', 'o', '6', '4'),
 };
 
 enum {
 	/* The entry of an item has this many bytes at least. */
 	LEAST_ITEM = 20,
-	MOST_ITEMS = 1 << 16,
+	MOST_ITEMS = 1 << 16, MOST_FRAMES = 1000,
+	/* The start of the description of the frames, before its properties */
+	DESCRIPTION = 78,
 };
 
 /* A number with up to 8 bytes */
@@ -132,6 +140,7 @@ read_items(AvifFile *f, Cursor c)
 		f->items[i].id = number(&b.in, version == 2 ? 2 : 4);
 		skip(&b.in, 2);
 		f->items[i].type = number(&b.in, 4);
+		f->items[i].layer = -1;
 		if (b.in.ended || (version != 2 && version != 3))
 			return 422;
 	}
@@ -218,14 +227,8 @@ cut(AvifFile *f, int all_w, int all_h, Cursor c)
 	f->h = h;
 }
 
-/* What only matters for the primary item. Of several properties with the same
- * name, only the first one counts. */
-typedef struct {
-	Cursor colors, part, turn, mirror;
-} Look;
-
 static void
-take_look(Look *l, const Box *b)
+take_look(AvifLook *l, const Box *b)
 {
 	Cursor *to = b->name == CLAP ? &l->part : b->name == IROT ? &l->turn : b->name == IMIR ? &l->mirror : NULL;
 	if (b->name == COLR) {
@@ -238,16 +241,16 @@ take_look(Look *l, const Box *b)
 	}
 }
 
+/* As in EXIF data: turn it to the left, and then mirror it: not at all, from top to bottom, or from left to right. */
+static const uint8_t orientations[3][4] = { { 1, 8, 3, 6 }, { 4, 5, 2, 7 }, { 2, 7, 4, 5 } };
+
 static int
-finish_look(AvifFile *f, const AvifItem *item, Look *l)
+finish_look(AvifFile *f, int w, int h, AvifLook *l)
 {
-	f->w = item->w;
-	f->h = item->h;
+	f->w = w;
+	f->h = h;
 	if (l->part.data)
-		cut(f, item->w, item->h, l->part);
-	/* Turn it to the left, and then mirror it: not at all, from top to bottom, or
-	 * from left to right. */
-	static const uint8_t orientations[3][4] = { { 1, 8, 3, 6 }, { 4, 5, 2, 7 }, { 2, 7, 4, 5 } };
+		cut(f, w, h, l->part);
 	const int turn = l->turn.data ? number(&l->turn, 1) & 3 : 0, mirror = l->mirror.data ? 1 + (number(&l->mirror, 1) & 1) : 0;
 	f->orientation = orientations[mirror][turn];
 	if (l->colors.data) {
@@ -278,12 +281,18 @@ take_property(AvifItem *item, const Box *b, int essential)
 		item->is_alpha |= is_alpha(c);
 		return;
 	case A1OP:
-		item->layered |= number(&c, 1) > 0;
+		item->point = number(&c, 1) & 31;
 		return;
 	case LSEL:
-		item->layered |= number(&c, 2) != 0xffff;
+		const uint32_t layer = number(&c, 2);
+		item->layer = layer == 0xffff ? -1 : layer < 4 ? layer : 4;
 		return;
-	case COLR: case AV1C: case PASP: case CLAP: case IROT: case IMIR: case PIXI: case A1LX: case CLLI:
+	case A1LX:
+		const int bytes = number(&c, 1) & 1 ? 4 : 2;
+		for (int i = 0; i < 3; i++)
+			item->layer_sizes[i] = number(&c, bytes);
+		return;
+	case COLR: case AV1C: case PASP: case CLAP: case IROT: case IMIR: case PIXI: case CLLI:
 		return;
 	default:
 		item->unknown |= essential;
@@ -292,7 +301,7 @@ take_property(AvifItem *item, const Box *b, int essential)
 
 /* Which properties belong to which items */
 static int
-read_connections(AvifFile *f, Cursor c, Look *look)
+read_connections(AvifFile *f, Cursor c, AvifLook *look)
 {
 	const uint32_t head = number(&c, 4), wide = head & 1, count = number(&c, 4);
 	for (uint32_t i = 0; i < count && !c.ended; i++) {
@@ -329,7 +338,7 @@ read_properties(AvifFile *f, Cursor c)
 	in = all.in;
 	for (; f->property_count < count; f->property_count++)
 		next_box(&in, 0, f->properties + f->property_count);
-	Look look = { 0 };
+	AvifLook look = { 0 };
 	while (next_box(&c, 0, &b)) {
 		const int status = b.name == IPMA ? read_connections(f, b.in, &look) : 422;
 		if (status)
@@ -338,7 +347,7 @@ read_properties(AvifFile *f, Cursor c)
 	if (c.ended)
 		return 422;
 	const AvifItem *const item = find_item(f, f->primary);
-	return item && item->w && item->h ? finish_look(f, item, &look) : 422;
+	return item && item->w && item->h ? finish_look(f, item->w, item->h, &look) : 422;
 }
 
 /* ---- What connects items ---- */
@@ -423,6 +432,244 @@ connect_alpha(AvifFile *f)
 	}
 }
 
+/* ---- Tracks ---- */
+
+/* Three quarter turns and mirrors, as numbers of 16 or 30 bits behind the point: where a pixel to the right and one
+ * below lead to */
+static void
+read_matrix(AvifTrack *t, Cursor c)
+{
+	uint32_t m[9];
+	for (int i = 0; i < 9; i++)
+		m[i] = number(&c, 4);
+	const uint32_t one = 1 << 16;
+	if (m[2] || m[5] || m[8] != 1 << 30)
+		return;
+	if (!m[1] && !m[3] && (m[0] == one || m[0] == -one) && (m[4] == one || m[4] == -one)) {
+		t->turn = m[0] == one ? 0 : 2;
+		t->mirror = m[0] != m[4];
+	} else if (!m[0] && !m[4] && (m[1] == one || m[1] == -one) && (m[3] == one || m[3] == -one)) {
+		t->turn = m[3] == one ? 1 : 3;
+		t->mirror = m[1] == m[3];
+	}
+}
+
+static int
+read_track_head(AvifTrack *t, Cursor c)
+{
+	const uint32_t version = number(&c, 4) >> 24, bytes = version ? 8 : 4;
+	skip(&c, 2 * bytes);
+	t->id = number(&c, 4);
+	skip(&c, 4);
+	t->duration = number(&c, bytes);
+	if (t->duration == (version ? UINT64_MAX : UINT32_MAX))
+		t->duration = 0;
+	skip(&c, 16);
+	read_matrix(t, c);
+	skip(&c, 36);
+	t->w = number(&c, 4) >> 16;
+	t->h = number(&c, 4) >> 16;
+	return c.ended || version > 1 ? 422 : 0;
+}
+
+/* The first description of frames with AV1 data, and its properties */
+static int
+read_description(AvifTrack *t, Cursor c)
+{
+	Box b, property;
+	skip(&c, 8);
+	while (!t->is_av1 && next_box(&c, 0, &b)) {
+		if (b.name != AV01)
+			continue;
+		t->is_av1 = 1;
+		skip(&b.in, DESCRIPTION);
+		while (next_box(&b.in, 0, &property)) {
+			take_look(&t->look, &property);
+			t->is_other |= property.name == AUXI && !is_alpha(property.in);
+		}
+	}
+	return c.ended || b.in.ended ? 422 : 0;
+}
+
+/* A list with an entry for frames, chunks or times. It starts with its length. */
+static int
+take_list(Cursor *to, Cursor c, uint32_t bytes)
+{
+	if (to->data || number(&c, 4) >> 24)
+		return 422;
+	const uint32_t count = number(&c, 4);
+	*to = c;
+	if (c.ended || count > (c.end - c.at) / bytes)
+		return 422;
+	to->end = c.at + count * bytes;
+	return 0;
+}
+
+static int
+read_track(AvifTrack *t, Cursor c, int depth)
+{
+	Box b;
+	int status = 0;
+	while (!status && next_box(&c, 0, &b)) {
+		Cursor in = b.in;
+		switch (b.name) {
+		case TREF: case EDTS: case MDIA: case MINF: case STBL:
+			status = depth < 4 ? read_track(t, in, depth + 1) : 422;
+			break;
+		case TKHD:
+			status = read_track_head(t, in);
+			break;
+		case AUXL:
+			t->alpha_for = number(&in, 4);
+			break;
+		case PREM:
+			t->multiplied_by = number(&in, 4);
+			break;
+		case MDHD:
+			skip(&in, number(&in, 4) >> 24 ? 16 : 8);
+			t->second = number(&in, 4);
+			break;
+		case ELST:
+			const uint32_t head = number(&in, 4), count = number(&in, 4);
+			t->edited = 1;
+			if (!(head & 1))
+				break;
+			t->once = number(&in, head >> 24 ? 8 : 4);
+			t->repeats = 1;
+			if (count != 1 || !t->once)
+				return 422;
+			break;
+		case STSD:
+			status = read_description(t, in);
+			break;
+		case STTS:
+			status = take_list(&t->times, in, 8);
+			break;
+		case STSC:
+			status = take_list(&t->runs, in, 12);
+			break;
+		case STSZ:
+			/* The size of all of them comes first. */
+			Cursor size = in;
+			skip(&size, 4);
+			t->same_size = number(&size, 4);
+			if (!t->same_size) {
+				skip(&in, 4);
+				status = take_list(&t->sizes, in, 4);
+			}
+			break;
+		case STCO: case CO64:
+			t->wide = b.name == CO64;
+			status = take_list(&t->chunks, in, t->wide ? 8 : 4);
+			break;
+		}
+		if (in.ended)
+			return 422;
+	}
+	return c.ended ? 422 : status;
+}
+
+int
+avif_frame(const AvifFile *f, const AvifTrack *t, AvifFrame *n)
+{
+	if (!n->chunk && !n->left) {
+		n->chunks = t->chunks;
+		n->runs = t->runs;
+		n->sizes = t->sizes;
+		n->times = t->times;
+		n->next_run = number(&n->runs, 4);
+		n->next_in_chunk = number(&n->runs, 4);
+		skip(&n->runs, 4);
+		if (n->next_run != 1)
+			return 422;
+		n->duration = 1;
+	}
+	if (!n->left) {
+		n->at = number(&n->chunks, t->wide ? 8 : 4);
+		n->chunk++;
+		if (n->chunk == n->next_run) {
+			/* The numbers of chunks grow. */
+			n->in_chunk = n->next_in_chunk;
+			if (n->runs.at < n->runs.end) {
+				n->next_run = number(&n->runs, 4);
+				n->next_in_chunk = number(&n->runs, 4);
+				skip(&n->runs, 4);
+				if (n->next_run <= n->chunk)
+					return 422;
+			}
+		}
+		n->left = n->in_chunk;
+	}
+	n->size = t->same_size ? t->same_size : number(&n->sizes, 4);
+	if (n->chunks.ended || n->runs.ended || n->sizes.ended || !n->left || !n->size || n->at > f->size || n->size > f->size - n->at)
+		return 422;
+	n->data = f->data + n->at;
+	n->at += n->size;
+	n->left--;
+	/* The last time is also for all frames after it. */
+	while (!n->same_time && n->times.at < n->times.end) {
+		n->same_time = number(&n->times, 4);
+		n->duration = number(&n->times, 4);
+	}
+	n->same_time -= n->same_time > 0;
+	return 0;
+}
+
+/* Is there a frame after this one? */
+static int
+has_more(const AvifFrame *n)
+{
+	return n->left || n->chunks.at < n->chunks.end;
+}
+
+/* The first track with colors, and the one with alpha for it */
+static int
+read_movie(AvifFile *f, Cursor c)
+{
+	Cursor again = c;
+	Box b;
+	AvifTrack *const t = &f->track;
+	while (!t->id && next_box(&c, 0, &b)) {
+		if (b.name != TRAK)
+			continue;
+		const int status = read_track(t, b.in, 0);
+		if (status)
+			return status;
+		if (!t->is_av1 || t->alpha_for || t->chunks.at == t->chunks.end)
+			*t = (AvifTrack) { 0 };
+	}
+	if (!t->id || !t->w || !t->h)
+		return 422;
+	while (!f->alpha_track.id && next_box(&again, 0, &b)) {
+		AvifTrack *const alpha = &f->alpha_track;
+		if (b.name != TRAK)
+			continue;
+		const int status = read_track(alpha, b.in, 0);
+		if (status)
+			return status;
+		if (!alpha->is_av1 || alpha->is_other || alpha->alpha_for != t->id || alpha->chunks.at == alpha->chunks.end)
+			*alpha = (AvifTrack) { 0 };
+	}
+	AvifFrame frame = { 0 };
+	do {
+		const int status = avif_frame(f, t, &frame);
+		if (status)
+			return status;
+	} while (++f->frames <= MOST_FRAMES && has_more(&frame));
+	if (f->frames > MOST_FRAMES)
+		return 413;
+	/* Without a length or this list, it goes on forever. */
+	f->loops = t->edited && !t->repeats ? 1 : 0;
+	if (t->repeats && t->duration) {
+		const uint64_t loops = t->duration / t->once + (t->duration % t->once != 0);
+		f->loops = loops > INT32_MAX ? 0 : loops;
+	}
+	const int status = finish_look(f, t->w, t->h, &t->look);
+	if (!t->look.turn.data && !t->look.mirror.data)
+		f->orientation = orientations[t->mirror][t->turn];
+	return status;
+}
+
 /* ---- The file ---- */
 
 static int
@@ -465,12 +712,12 @@ int
 avif_open(AvifFile *f, const uint8_t *data, uint32_t size)
 {
 	*f = (AvifFile) { .data = data, .size = size };
-	Cursor c = { data, 0, size, 0 }, meta = { 0 };
+	Cursor c = { data, 0, size, 0 }, meta = { 0 }, movie = { 0 };
 	Box b;
 	if (size > INT32_MAX || !next_box(&c, 1, &b) || b.name != FTYP)
 		return 415;
 	const uint32_t brand = number(&b.in, 4);
-	int still = brand == AVIF, moving = brand == AVIS, movie = 0;
+	int still = brand == AVIF, moving = brand == AVIS;
 	skip(&b.in, 4);
 	while (b.in.end - b.in.at >= 4) {
 		const uint32_t other = number(&b.in, 4);
@@ -482,11 +729,12 @@ avif_open(AvifFile *f, const uint8_t *data, uint32_t size)
 	while (next_box(&c, 1, &b)) {
 		if (b.name == META && !meta.data)
 			meta = b.in;
-		movie |= b.name == MOOV;
+		if (b.name == MOOV && !movie.data)
+			movie = b.in;
 	}
 	/* The first name decides what to show, if it's one of these two. */
-	if (brand == AVIS || (brand != AVIF && moving && movie))
-		return 415;
+	if (brand == AVIS || (brand != AVIF && moving && movie.data))
+		return movie.data ? read_movie(f, movie) : 422;
 	return meta.data ? read_meta(f, meta) : 422;
 }
 
@@ -501,8 +749,8 @@ avif_close(AvifFile *f)
 
 /* ---- Pictures ---- */
 
-static int
-read_item(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_t *size, uint8_t **copy)
+int
+avif_data(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_t *size, uint8_t **copy)
 {
 	int method;
 	uint64_t base;
@@ -544,8 +792,8 @@ read_item(const AvifFile *f, const AvifItem *item, const uint8_t **data, uint32_
 	return 0;
 }
 
-static const AvifItem *
-cell_item(const AvifFile *f, const AvifPicture *p, uint32_t i)
+const AvifItem *
+avif_cell(const AvifFile *f, const AvifPicture *p, uint32_t i)
 {
 	const AvifItem *item = p->item;
 	if (item->type == GRID) {
@@ -556,18 +804,11 @@ cell_item(const AvifFile *f, const AvifPicture *p, uint32_t i)
 	}
 	if (item && p->alphas)
 		item = item->alpha ? f->items + item->alpha - 1 : NULL;
-	return item && item->type == AV01 && is_usable(item) ? item : NULL;
-}
-
-int
-avif_cell(const AvifFile *f, const AvifPicture *p, uint32_t i, const uint8_t **data, uint32_t *size, uint8_t **copy)
-{
-	const AvifItem *const item = cell_item(f, p, i);
-	*copy = NULL;
-	/* Alpha can be without a size. */
-	if (!item || (item->w && (item->w != p->cell_w || item->h != p->cell_h)))
-		return 422;
-	return item->layered ? 415 : read_item(f, item, data, size, copy);
+	if (!item || item->type != AV01 || !is_usable(item))
+		return NULL;
+	/* All cells have the same size. Only that of alpha can be another one, or missing. */
+	const int other = item->w && p->cell_w && p->item->type == GRID && !p->alphas && (item->w != p->cell_w || item->h != p->cell_h);
+	return other ? NULL : item;
 }
 
 /* How many cells a grid has, and which size the whole picture has */
@@ -577,7 +818,7 @@ read_grid(const AvifFile *f, const AvifItem *item, AvifPicture *p)
 	const uint8_t *data;
 	uint8_t *copy;
 	uint32_t size;
-	const int status = read_item(f, item, &data, &size, &copy);
+	const int status = avif_data(f, item, &data, &size, &copy);
 	if (status) {
 		free(copy);
 		return status;
@@ -588,28 +829,29 @@ read_grid(const AvifFile *f, const AvifItem *item, AvifPicture *p)
 	p->across = 1 + number(&c, 1);
 	const uint32_t w = number(&c, bytes), h = number(&c, bytes);
 	free(copy);
-	if (version)
-		return 415;
-	if (c.ended || !w || !h || (uint32_t) p->across * p->down != item->cell_count)
+	if (version || c.ended || !w || !h || (uint32_t) p->across * p->down != item->cell_count)
 		return 422;
 	if (w > 8192 || h > 8192)
 		return 413;
 	p->w = w;
 	p->h = h;
-	/* The part that is shown belongs to the size that the item has. libavif has an answer if this is another one. */
-	return item->w && (p->w != item->w || p->h != item->h) ? 415 : 0;
+	/* The part that is shown belongs to the size that the item has. */
+	return item->w && (p->w != item->w || p->h != item->h) ? 422 : 0;
 }
 
 static int
 read_picture(const AvifFile *f, const AvifItem *item, AvifPicture *p)
 {
-	*p = (AvifPicture) { .item = item, .w = item->w, .h = item->h, .across = 1, .down = 1, .cell_w = item->w, .cell_h = item->h };
-	if (item->type != GRID)
+	*p = (AvifPicture) { .item = item, .w = item->w, .h = item->h, .across = 1, .down = 1 };
+	if (item->type != GRID) {
+		p->cell_w = p->w;
+		p->cell_h = p->h;
 		return 0;
+	}
 	const int status = read_grid(f, item, p);
 	if (status)
 		return status;
-	const AvifItem *const first = cell_item(f, p, 0);
+	const AvifItem *const first = avif_cell(f, p, 0);
 	if (!first)
 		return 422;
 	p->cell_w = first->w;
@@ -623,6 +865,10 @@ read_picture(const AvifFile *f, const AvifItem *item, AvifPicture *p)
 int
 avif_colors(const AvifFile *f, AvifPicture *p)
 {
+	if (f->frames) {
+		*p = (AvifPicture) { .w = f->track.w, .h = f->track.h, .cell_w = f->track.w, .cell_h = f->track.h, .across = 1, .down = 1 };
+		return 0;
+	}
 	const AvifItem *const item = find_item(f, f->primary);
 	return item && is_usable(item) ? read_picture(f, item, p) : 422;
 }
@@ -631,18 +877,21 @@ int
 avif_alpha(const AvifFile *f, const AvifPicture *colors, AvifPicture *p)
 {
 	const AvifItem *const item = colors->item;
+	if (f->frames)
+		*p = *colors;
+	if (f->frames)
+		return f->alpha_track.id ? 0 : 404;
 	if (item->alpha) {
 		const AvifItem *const alpha = f->items + item->alpha - 1;
 		const int status = read_picture(f, alpha, p);
 		if (status)
 			return status;
-		if (!p->w && !p->h && alpha->type != GRID) {
-			/* Some programs leave out the size. */
+		if (alpha->type != GRID) {
+			/* It can have another size, and some programs leave it out. */
 			p->w = p->cell_w = colors->w;
 			p->h = p->cell_h = colors->h;
 		}
-		/* libavif can change the size of alpha. */
-		return p->w == colors->w && p->h == colors->h ? 0 : 415;
+		return p->w && p->h && p->cell_w && p->cell_h ? 0 : 422;
 	}
 	if (item->type != GRID)
 		return 404;
@@ -650,7 +899,7 @@ avif_alpha(const AvifFile *f, const AvifPicture *colors, AvifPicture *p)
 	*p = *colors;
 	p->alphas = 1;
 	for (int i = 0; i < p->across * p->down; i++)
-		if (!cell_item(f, p, i))
+		if (!avif_cell(f, p, i))
 			return 404;
 	return 0;
 }

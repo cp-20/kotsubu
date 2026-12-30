@@ -224,12 +224,12 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/read/webp` | 38 KB | |
 | `kotsubu/read/tiff` | 35 KB | `read/jpeg` or `read/webp` for files with such data inside |
 | `kotsubu/read/svg` | 114 KB | The readers for pictures inside of a drawing |
-| `kotsubu/read/avif` | 127 KB | `kotsubu`, the full entry, for animations and rare files |
+| `kotsubu/read/avif`, with animations | 155 KB | |
 | `kotsubu/read/heic` | 291 KB | |
 | `kotsubu/write/webp` | 115 KB | |
 | `kotsubu/write/jpeg` | 29 KB | |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 55 KB | `kotsubu`, the full entry, for animations |
+| `kotsubu/write/avif` | 68 KB | |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
@@ -464,7 +464,7 @@ assume for that.
 | TIFF | 2,097,152 | 16,777,216 |
 | BMP | 4,194,304 | 4,194,304 |
 | AVIF | 4,194,304 (measured) | 12,000,000 |
-| Animated AVIF | 1,000,000 (measured) | 4,194,304 |
+| Animated AVIF | 750,000 (measured) | 4,194,304 |
 | HEIC | 1,000,000 (measured) | 4,194,304 |
 | SVG | No guarantee | A result of 2,097,152 |
 
@@ -490,6 +490,9 @@ programs that don't know APNG.
   frames of an animation, and to compressed alpha in a lossy WebP file. TIFF files with
   WebP data have the same limit for all of their strips or tiles together.
 - The first number for AVIF and HEIC is for sides up to 4096.
+- In an animated AVIF file, each frame can refer to eight others, and all of them stay in memory. The first number
+  is for frames with 12 bits, colors in full size and transparency. The usual ones, with 8 bits
+  and one color for 2 × 2 pixels, always fit up to 2,000,000 pixels.
 - SVG files can have 1 MiB. Each group with an effect and each filter needs as much
   memory as the part of the picture that it covers. Drawing also has a limit for the
   work, which most files stay far below. A file that needs more fails with

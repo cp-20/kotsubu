@@ -1,12 +1,11 @@
 /* How blocks are predicted and transformed, sections 5.11.4 to 5.11.28 and
  * 5.11.46 to 5.11.50 of the specification */
 #include <string.h>
+#include "later.h"
 #include "modes.h"
 #include "motion.h"
 
-/* The specification has numbers for the sizes of blocks. This is the one for
- * the logarithms of the width and the height, and 0 where there is none. */
-static const uint8_t numbers[6][6] = {
+const uint8_t size_numbers[6][6] = {
 	{ 0, 1, 16 }, { 2, 3, 4, 18 }, { 17, 5, 6, 7, 20 }, { 0, 19, 8, 9, 10 }, { 0, 0, 21, 11, 12, 13 }, { 0, 0, 0, 0, 14, 15 }
 };
 
@@ -34,8 +33,16 @@ find_segment(int change, int likely, int count)
 	return 2 * likely < count ? change : count - (change + 1);
 }
 
+void
+write_segment(Decoder *d, const Block *b)
+{
+	const int w = smaller(b->w, d->columns[0] - b->x), h = smaller(b->h, d->rows[0] - b->y);
+	for (int i = 0; i < h; i++)
+		memset(d->segments + (b->y + i) * d->columns[0] + b->x, b->segment, w);
+}
+
 /* Section 5.11.9 */
-static int
+int
 read_segment(Decoder *d, Tile *t, Block *b)
 {
 	const uint8_t *const at = d->segments + b->y * d->columns[0] + b->x;
@@ -47,12 +54,10 @@ read_segment(Decoder *d, Tile *t, Block *b)
 		const int c = corner < 0 ? 0 : corner == above && corner == left ? 2 : corner == above || corner == left || above == left;
 		const int change = SYMBOL(&t->symbols, t->modes.segment[c]);
 		b->segment = find_segment(change, likely, d->frame->last_segment + 1);
+		if (b->segment < 0 || b->segment > d->frame->last_segment)
+			return 422;
 	}
-	if (b->segment < 0 || b->segment > d->frame->last_segment)
-		return 422;
-	const int w = b->w < d->columns[0] - b->x ? b->w : d->columns[0] - b->x, h = b->h < d->rows[0] - b->y ? b->h : d->rows[0] - b->y;
-	for (int i = 0; i < h; i++)
-		memset(d->segments + (b->y + i) * d->columns[0] + b->x, b->segment, w);
+	write_segment(d, b);
 	return 0;
 }
 
@@ -401,7 +406,29 @@ read_transform_size(Decoder *d, Tile *t, Block *b)
 		split_transform(&b->tw, &b->th);
 }
 
-/* Section 5.11.7, for frames without references to others */
+int
+read_skip(Decoder *d, Tile *t, const Block *b)
+{
+	const Frame *const f = d->frame;
+	if (f->segment_first && f->carried.features[b->segment] >> SEGMENT_SKIP & 1)
+		return 1;
+	return read_flag(&t->symbols, t->modes.skip[side(d->above[b->x], SIDE_SKIPPED, 1) + side(d->left[b->y & (SQUARE - 1)], SIDE_SKIPPED, 1)]);
+}
+
+/* The segment, and if there are coefficients, sections 5.11.7 and 5.11.18 */
+static int
+read_start(Decoder *d, Tile *t, Block *b)
+{
+	const Frame *const f = d->frame;
+	if (!f->intra)
+		return read_later_start(d, t, b);
+	if (f->segments && f->segment_first && read_segment(d, t, b))
+		return 422;
+	b->skipped = read_skip(d, t, b);
+	return f->segments && !f->segment_first ? read_segment(d, t, b) : 0;
+}
+
+/* Sections 5.11.7 and 5.11.18 */
 int
 read_block(Decoder *d, Tile *t, Block *b)
 {
@@ -412,11 +439,9 @@ read_block(Decoder *d, Tile *t, Block *b)
 	b->segment = b->skipped = b->copied = b->colors = b->chroma_colors = b->leaves = 0;
 	b->mode = b->chroma_mode = b->angle = b->chroma_angle = 0;
 	b->filter = -1;
-	if (f->segments && f->segment_first && read_segment(d, t, b))
-		return 422;
-	const int known = f->segment_first && f->carried.features[b->segment] >> SEGMENT_SKIP & 1;
-	b->skipped = known || read_flag(s, t->modes.skip[side(above, SIDE_SKIPPED, 1) + side(left, SIDE_SKIPPED, 1)]);
-	if (f->segments && !f->segment_first && read_segment(d, t, b))
+	b->flags = b->references[0] = 0;
+	b->references[1] = -1;
+	if (read_start(d, t, b))
 		return 422;
 	b->lossless = f->lossless[b->segment];
 	read_strength(d, t, b);
@@ -428,7 +453,14 @@ read_block(Decoder *d, Tile *t, Block *b)
 		read_transform_size(d, t, b);
 		return status;
 	}
-	b->mode = read_symbol(s, t->modes.key_luma[side(above, SIDE_MODE, 3)][side(left, SIDE_MODE, 3)], 16, 13);
+	if (!f->intra && read_inter(d, t, b)) {
+		b->copied = 1;
+		const int status = read_later_block(d, t, b);
+		read_transform_size(d, t, b);
+		return status;
+	}
+	b->mode = read_symbol(s, f->intra ? t->modes.key_luma[side(above, SIDE_MODE, 3)][side(left, SIDE_MODE, 3)]
+		: t->modes.luma[smaller(smaller(b->lw, b->lh), 3)], 16, 13);
 	b->angle = read_angle(t, b, b->mode);
 	if (b->chroma) {
 		const int from_luma = b->lossless ? b->lw <= q->half_w && b->lh <= q->half_h : !large;
@@ -439,7 +471,7 @@ read_block(Decoder *d, Tile *t, Block *b)
 	}
 	if (f->screen_tools && b->lw + b->lh > 1 && b->lw < 5 && b->lh < 5)
 		read_palettes(d, t, b);
-	if (q->filter_intra && b->mode == DC && !b->colors && !large && read_flag(s, t->modes.filter[numbers[b->lw][b->lh]]))
+	if (q->filter_intra && b->mode == DC && !b->colors && !large && read_flag(s, t->modes.filter[size_numbers[b->lw][b->lh]]))
 		b->filter = read_symbol(s, t->modes.filter_mode, 8, 5);
 	read_color_maps(d, t, b);
 	read_transform_size(d, t, b);

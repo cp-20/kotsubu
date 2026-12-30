@@ -15,7 +15,7 @@ NAME(place)(const Decoder *d, int plane, int x, int y)
 static void
 NAME(copy_block)(Decoder *d, const Block *b)
 {
-	const int across = b->vector.x >> 3, down = b->vector.y >> 3;
+	const int across = b->vectors[0].x >> 3, down = b->vectors[0].y >> 3;
 	for (int plane = 0; plane < (b->chroma ? 3 : 1); plane++) {
 		const int half_w = plane ? d->sequence->half_w : 0, half_h = plane ? d->sequence->half_h : 0;
 		const int w = larger(b->w * 4 >> half_w, 4), h = larger(b->h * 4 >> half_h, 4), stride = d->stride[plane] / (int) sizeof(Sample);
@@ -85,6 +85,8 @@ NAME(predict)(Decoder *d, const Block *b, int plane, int x, int y, int in_x, int
 	}
 }
 
+#include "later-predict.h"
+
 /* Section 5.11.35 */
 static int
 NAME(decode_transform)(Decoder *d, Tile *t, Block *b, int plane, int x, int y, int in_x, int in_y, int tw, int th)
@@ -124,6 +126,9 @@ NAME(decode_block)(Decoder *d, Tile *t, int x, int y, int lw, int lh)
 		return status;
 	if (b.skipped)
 		clear_levels(d, &b);
+	if (b.copied && !d->frame->intra)
+		NAME(predict_later)(d, &b);
+	else
 	if (b.copied)
 		NAME(copy_block)(d, &b);
 	choose_steps(d, t, &b);
@@ -151,6 +156,8 @@ NAME(decode_block)(Decoder *d, Tile *t, int x, int y, int lw, int lh)
 							return status;
 					}
 			}
+	if (b.copied && b.skipped)
+		clear_edges(d, &b);
 	finish_block(d, t, &b);
 	return 0;
 }

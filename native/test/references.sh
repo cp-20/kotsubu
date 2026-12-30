@@ -53,6 +53,12 @@ library webp webp https://github.com/webmproject/libwebp/archive/refs/tags/v1.6.
     93a852c2b3efafee3723efd4636de855b46f9fe1efddd607e1f42f60fc8f2136 \
     -DCMAKE_C_FLAGS="$flags -U__AVX2__" -DWEBP_ENABLE_SIMD=ON -DWEBP_USE_THREAD=OFF \
     -DWEBP_BUILD_{ANIM_UTILS,CWEBP,DWEBP,GIF2WEBP,IMG2WEBP,VWEBP,WEBPINFO,WEBPMUX,EXTRAS}=OFF
+library aom libaom https://storage.googleapis.com/aom-releases/libaom-3.15.3.tar.gz \
+    12c01dc731ed7b5a999e28120b45bf58a002ba3435a4ba2cfbc1e084a27c9c04 \
+    -DAOM_TARGET_CPU=generic -DCONFIG_{MULTITHREAD,RUNTIME_CPU_DETECT,WEBM_IO,LIBYUV,DENOISE}=0 -DENABLE_{TESTS,DOCS,APPS,EXAMPLES,TOOLS}=0
+library avif libavif https://github.com/AOMediaCodec/libavif/archive/refs/tags/v1.4.2.tar.gz \
+    2b645287340ba5a631d268b551dc2d72bd73ac33335962dd36dcdb6d8366921d \
+    -DAVIF_CODEC_AOM=SYSTEM -DAVIF_{LIBYUV,LIBSHARPYUV}=OFF -DAVIF_BUILD_{APPS,TESTS}=OFF
 if [[ ! -f $prefix/lib/libtiff.a ]]; then
     library tiff tiff https://download.osgeo.org/libtiff/tiff-4.7.2.tar.gz \
         672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a \

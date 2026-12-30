@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Three modules for AVIF: our writer and our reader for still pictures, and the libraries for everything else. A Worker only
-# contains the ones that it imports.
+# Three modules for AVIF: our writer, our reader, and the libraries. A Worker only contains those that it imports, and nothing uses
+# the libraries any more.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 root=${AVIF_BUILD_DIR:-${BUILD_DIR:-$here/build}/avif}
@@ -30,14 +30,15 @@ done
 # would depend on the CPU.
 declare -A files=(
     [avif-write]='av1/encoder av1/encoder-angles avif-writer complete/avif-moving complete/avif-still output'
-    [avif-read]='areas av1/coefficients av1/decoder av1/headers av1/modes av1/motion av1/noise av1/transforms av1/transforms-wide
-        avif-colors avif-file avif-reader complete/avif-read lanczos marks resize shrink strips'
+    [avif-read]='areas av1/coefficients av1/decoder av1/headers av1/later-modes av1/later-vectors av1/modes av1/motion av1/movie av1/noise
+        av1/transforms av1/transforms-wide
+        avif-cell avif-colors avif-file avif-fit avif-reader complete/avif-read lanczos marks resize shrink strips'
 )
 # The files where time is spent. The loops that need to be unrolled say so. All others would only make the modules larger.
 # The rest takes hardly any time: headers, boxes, and what only few pictures need, such as film grain.
 level() {
     case $1 in
-    av1/coefficients | av1/decoder | av1/transforms | avif-colors) echo -O3 ;;
+    av1/coefficients | av1/decoder | av1/later-* | av1/transforms | avif-colors) echo -O3 ;;
     av1/encoder* | av1/modes) echo -Os ;;
     *) echo -Oz ;;
     esac

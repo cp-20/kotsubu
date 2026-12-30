@@ -1,5 +1,5 @@
 import { CLEAN, DRAW, convert, convertSvg } from "./core.mjs";
-import { readAvif, readRareAvif, writeAvif, readHeic } from "./render.mjs";
+import { readAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
@@ -18,11 +18,8 @@ export function createOptimizer(m, writes) {
             if (output.vector) output.vector = shorterVector(output.vector) ?? output.vector;
         } else if (kind === "avif") {
             output = await run(["core", "avifRead"], ({ core, avifRead }) => readAvif(core, avifRead, bytes, p));
-            if (output.status === 415 && m.has("avifLibrary")) {
-                output = await run(["core", "avifLibrary"], ({ core, avifLibrary }) => readRareAvif(core, avifLibrary, bytes, p));
-                if (output.status === 409 && p.format === "avif")
-                    output = await run(["core", "avifLibrary", "avif"], ({ core, avifLibrary, avif }) => readRareAvif(core, avifLibrary, bytes, p, avif));
-            }
+            if (output.status === 409 && p.format === "avif")
+                output = await run(["core", "avifRead", "avif"], ({ core, avifRead, avif }) => readAvif(core, avifRead, bytes, p, avif));
         } else if (kind === "heic") {
             output = await run(["core", "heic"], ({ core, heic }) => readHeic(core, heic, bytes, p));
         } else {

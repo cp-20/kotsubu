@@ -1,7 +1,7 @@
 // Keep the common module warm, and let go of a large memory after use. Wasm
 // linear memory never shrinks while its instance is live. A new instance costs
 // more than what it needs itself: 20 MiB of new pages take 9 ms. The modules that write and read
-// still AVIF files usually need less than 16 MiB. The libraries for other ones don't stay.
+// AVIF files usually need less than 16 MiB. The library for HEIC doesn't stay.
 const limits = { core: 32 << 20, avif: 16 << 20, avifRead: 16 << 20 };
 
 // The modules for AVIF and HEIC can take 64 MiB and 48 MiB while they work, and
@@ -38,7 +38,6 @@ export function modules(factories) {
         return value;
     }
     const pool = {
-        has: name => name in factories,
         // Call `work` with instances of these modules. It may not wait for
         // anything, nor keep them.
         async use(names, work, refused) {

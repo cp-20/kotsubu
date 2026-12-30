@@ -1,5 +1,4 @@
-/* Still AVIF files for JavaScript: writeAvif() in sequence.mjs calls these in their order here. Our own encoder makes them,
- * so nothing of the libraries in this module works for them. */
+/* Still AVIF files for JavaScript: writeAvif() in sequence.mjs calls these in their order here. Our own encoder makes them. */
 #include "../avif-writer.h"
 #include "../geometry.h"
 #include "../options.h"

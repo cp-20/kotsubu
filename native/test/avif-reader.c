@@ -1,8 +1,8 @@
 /* Compares our reader for AVIF files with libavif: all kinds of pictures that
  * its encoder can write, and damaged files. */
-#include <aom/aom_encoder.h>
 #include <avif/avif.h>
 #include "check.h"
+#include "../avif-fit.h"
 #include "../avif-reader.h"
 #include "../geometry.h"
 
@@ -20,13 +20,39 @@ typedef struct {
 	avifCropRect part;
 	/* The colors have 8 bits without a loss. If there are fewer samples of them,
 	 * both round differently. */
-	int orientation, moves, exact;
+	int orientation, exact;
 	const uint8_t *data;
 	size_t size;
 } Other;
 
 /* Damaged files can have coefficients that no encoder may write, see avif-wild.c. */
 int is_wild(const uint8_t *data, size_t size);
+
+/* The next picture */
+static int
+next_other(Other *o)
+{
+	avifDecoder *const d = o->decoder;
+	int status = status_of(avifDecoderNextImage(d));
+	if (status)
+		return status;
+	const avifImage *const im = d->image;
+	avifRGBImage rgb;
+	avifRGBImageSetDefaults(&rgb, im);
+	/* It would divide by alpha after it rounded. */
+	rgb.alphaPremultiplied = im->alphaPremultiplied;
+	o->exact = im->matrixCoefficients == 16;
+	rgb.depth = o->exact ? 8 : 16;
+	rgb.format = AVIF_RGB_FORMAT_RGBA;
+	rgb.rowBytes = 8 * im->width;
+	free(o->pixels);
+	rgb.pixels = (uint8_t *) (o->pixels = malloc(rgb.rowBytes * im->height));
+	status = status_of(avifImageYUVToRGB(im, &rgb));
+	for (unsigned y = 0; o->exact && !status && y < im->height; y++)
+		for (int x = 4 * im->width - 1; x >= 0; x--)
+			o->pixels[y * 4 * im->width + x] = 257 * rgb.pixels[y * rgb.rowBytes + x];
+	return status;
+}
 
 static int
 read_other(Other *o, const uint8_t *data, size_t size)
@@ -43,11 +69,8 @@ read_other(Other *o, const uint8_t *data, size_t size)
 		status = status_of(avifDecoderParse(d));
 	if (status)
 		return status;
-	o->moves = d->imageCount > 1;
 	if (d->image->width > 8192 || d->image->height > 8192 || d->image->width * d->image->height > MOST_PIXELS)
 		return 413;
-	if ((status = status_of(avifDecoderNextImage(d))))
-		return status;
 	const avifImage *const im = d->image;
 	const int turn = im->transformFlags & AVIF_TRANSFORM_IROT ? im->irot.angle : 0;
 	const int mirror = im->transformFlags & AVIF_TRANSFORM_IMIR ? 1 + im->imir.axis : 0;
@@ -58,20 +81,7 @@ read_other(Other *o, const uint8_t *data, size_t size)
 	avifCropRect part;
 	if (im->transformFlags & AVIF_TRANSFORM_CLAP && avifCropRectFromCleanApertureBox(&part, &im->clap, im->width, im->height, &d->diag))
 		o->part = part;
-	avifRGBImage rgb;
-	avifRGBImageSetDefaults(&rgb, im);
-	/* It would divide by alpha after it rounded. */
-	rgb.alphaPremultiplied = im->alphaPremultiplied;
-	o->exact = im->matrixCoefficients == 16;
-	rgb.depth = o->exact ? 8 : 16;
-	rgb.format = AVIF_RGB_FORMAT_RGBA;
-	rgb.rowBytes = 8 * im->width;
-	rgb.pixels = (uint8_t *) (o->pixels = malloc(rgb.rowBytes * im->height));
-	status = status_of(avifImageYUVToRGB(im, &rgb));
-	for (unsigned y = 0; o->exact && !status && y < im->height; y++)
-		for (int x = 4 * im->width - 1; x >= 0; x--)
-			o->pixels[y * 4 * im->width + x] = 257 * rgb.pixels[y * rgb.rowBytes + x];
-	return status;
+	return next_other(o);
 }
 
 /* The largest difference from the exact values. Colors that have to be divided by
@@ -90,12 +100,12 @@ before_turn(int orientation, int w, int h, int x, int y, int *column, int *row)
 }
 
 static void
-same_pixels(const AvifStill *still, const Other *o, const char *name)
+same_pixels(int width, int height, const uint8_t *pixels, const Other *o, const char *name)
 {
 	const avifCropRect *const p = &o->part;
 	const int turned = o->orientation >= 5, w = turned ? p->height : p->width, h = turned ? p->width : p->height;
-	if (still->width != w || still->height != h || still->source_w != w || still->source_h != h) {
-		fail("%s: %d x %d from %d x %d instead of %d x %d", name, still->width, still->height, still->source_w, still->source_h, w, h);
+	if (width != w || height != h) {
+		fail("%s: %d x %d instead of %d x %d", name, width, height, w, h);
 		return;
 	}
 	const int all = o->decoder->image->width;
@@ -103,7 +113,7 @@ same_pixels(const AvifStill *still, const Other *o, const char *name)
 		for (int x = 0; x < w; x++) {
 			int column, row;
 			before_turn(o->orientation, p->width, p->height, x, y, &column, &row);
-			const uint8_t *const is = still->pixels + 4 * (y * w + x);
+			const uint8_t *const is = pixels + 4 * (y * w + x);
 			const uint16_t *const found = o->pixels + 4 * ((row + p->y) * all + column + p->x);
 			const int divide = o->decoder->image->alphaPremultiplied;
 			const double most = divide ? found[3] : 65535;
@@ -141,6 +151,34 @@ has_cells(const uint8_t *data, size_t size)
 	return 0;
 }
 
+/* All frames. *status is that of the first one for the other decoder, and then the first one that is different, if any. */
+static int
+compare_movie(Other *o, const uint8_t *data, size_t size, const char *name, int *other)
+{
+	AvifMovie m;
+	int status = open_avif_movie(&m, data, size);
+	const avifDecoder *const d = o->decoder;
+	if (!status && !*other && (m.frames != d->imageCount || m.loops != (d->repetitionCount < 0 ? 0 : d->repetitionCount + 1)))
+		fail("%s: %d frames and %d repetitions instead of %d and %d", name, m.frames, m.loops, d->imageCount, d->repetitionCount);
+	double time = 0, should = 0;
+	const long before = failures;
+	for (int i = 0; !status && !*other && i < m.frames && failures == before; i++) {
+		status = next_avif_frame(&m);
+		if (i)
+			*other = next_other(o);
+		if (status || *other)
+			break;
+		same_pixels(m.width, m.height, m.pixels, o, name);
+		should += 1000 * d->imageTiming.duration;
+		/* No frame lasts longer than this. */
+		time = m.ms == 0xffffff ? should : time + m.ms;
+		if (fabs(time - should) > .501)
+			fail("%s: frame %d ends after %.0f ms instead of %.1f", name, i, time, should);
+	}
+	close_avif_movie(&m);
+	return status;
+}
+
 /* Returns our status. This has to read whatever the other one reads. */
 static int
 compare(const uint8_t *data, size_t size, const char *name, int damaged)
@@ -148,24 +186,62 @@ compare(const uint8_t *data, size_t size, const char *name, int damaged)
 	Other o = { 0 };
 	uint8_t *const copy = memcpy(malloc(size), data, size);
 	AvifStill still = { .kernel = KERNEL_LANCZOS };
-	const int status = read_avif(&still, copy, size), other = read_other(&o, data, size);
-	if (!status && !other)
-		same_pixels(&still, &o, name);
-	/* Animations and layers are for the other one. */
-	else if (damaged && status == 422 && !other && has_cells(data, size))
+	const int first = read_avif(&still, copy, size);
+	int other = read_other(&o, data, size), status = first;
+	if (first == 409)
+		status = compare_movie(&o, copy, size, name, &other);
+	else if (!status && !other)
+		same_pixels(still.width, still.height, still.pixels, &o, name);
+	if (damaged && status == 422 && !other && has_cells(data, size))
 		borrowed++;
-	else if (status != 415 && (!other || !damaged) && status != other)
+	else if ((!other || !damaged) && status != other)
 		fail("%s: %d instead of %d (%s)", name, status, other, o.decoder->diag.error);
 	free(still.pixels);
 	/* It also has to make any smaller size, with and without a picture. */
 	still = (AvifStill) { .kernel = some(2) ? KERNEL_LANCZOS : KERNEL_SHORT, .bound_w = some(2) * (1 + some(700)), .bound_h = some(2) * (1 + some(700)) };
-	if (read_avif(&still, copy, size) != status)
+	if (read_avif(&still, copy, size) != first)
 		fail("%s: another status for %d x %d", name, still.bound_w, still.bound_h);
 	free(still.pixels);
 	free(copy);
 	free(o.pixels);
 	avifDecoderDestroy(o.decoder);
 	return status;
+}
+
+/* ---- Other sizes ---- */
+
+/* The same size changes nothing, a fraction of it is an average, and everything else is between the old samples. */
+static void
+check_fit(void)
+{
+	enum { MOST = 40 };
+	static uint16_t old[MOST * MOST], new[4 * MOST * MOST];
+	const int bytes = 1 + some(2), w = 1 + some(MOST), h = 1 + some(MOST), across = 1 + some(3), down = 1 + some(3), exact = some(2);
+	const int to_w = exact ? 1 + some(MOST / across) : 1 + some(2 * MOST), to_h = exact ? 1 + some(MOST / down) : 1 + some(2 * MOST);
+	const int from_w = exact ? to_w * across : w, from_h = exact ? to_h * down : h, start = some(bytes > 1 ? 4000 : 200);
+	int least = 1 << 16, most = 0;
+	for (int i = 0; i < from_w * from_h; i++) {
+		const int n = start + some(56);
+		least = n < least ? n : least;
+		most = n > most ? n : most;
+		if (bytes > 1)
+			old[i] = n;
+		else
+			((uint8_t *) old)[i] = n;
+	}
+	if (!fit_samples((uint8_t *) old, from_w * bytes, from_w, from_h, (uint8_t *) new, to_w * bytes, to_w, to_h, bytes))
+		fail("no memory");
+	for (int y = 0; y < to_h; y++)
+		for (int x = 0; x < to_w; x++) {
+			const int at = y * to_w + x, is = bytes > 1 ? new[at] : ((uint8_t *) new)[at];
+			double sum = 0;
+			for (int i = 0; exact && i < across * down; i++) {
+				const int from = (y * down + i / across) * from_w + x * across + i % across;
+				sum += bytes > 1 ? old[from] : ((uint8_t *) old)[from];
+			}
+			if (is < least || is > most || (exact && fabs(is - sum / (across * down)) > .501))
+				fail("%d x %d to %d x %d: %d at %d, %d", from_w, from_h, to_w, to_h, is, x, y);
+		}
 }
 
 /* ---- Random pictures ---- */
@@ -177,15 +253,6 @@ must(avifResult result, const char *what)
 		printf("%s: %s\n", what, avifResultToString(result));
 		exit(1);
 	}
-}
-
-/* Our library has only one of the ways to encode. */
-aom_codec_err_t __real_aom_codec_enc_config_default(aom_codec_iface_t *kind, aom_codec_enc_cfg_t *config, unsigned int usage);
-aom_codec_err_t
-__wrap_aom_codec_enc_config_default(aom_codec_iface_t *kind, aom_codec_enc_cfg_t *config, unsigned int usage)
-{
-	(void) usage;
-	return __real_aom_codec_enc_config_default(kind, config, AOM_USAGE_REALTIME);
 }
 
 static void
@@ -255,6 +322,45 @@ random_meaning(avifImage *im)
 	}
 }
 
+/* Adds up to 6 frames, which move a bit and get another color in some part. */
+static void
+add_frames(avifEncoder *e, avifImage *im, int bits)
+{
+	const int count = 2 + some(5), bytes = bits > 8 ? 2 : 1;
+	e->timescale = 1 + some(some(2) ? 100 : 100000);
+	e->repetitionCount = some(4) - 1;
+	e->keyframeInterval = some(3);
+	/* The encoder has an error with these. */
+	im->transformFlags = 0;
+	for (int i = 0; i < count; i++) {
+		must(avifEncoderAddImage(e, im, 1 + some(2 * e->timescale), 0), e->diag.error);
+		uint8_t *const planes[] = { im->yuvPlanes[0], im->yuvPlanes[1], im->yuvPlanes[2], im->alphaPlane };
+		const uint32_t strides[] = { im->yuvRowBytes[0], im->yuvRowBytes[1], im->yuvRowBytes[2], im->alphaRowBytes };
+		const int right = some(9), down = some(5);
+		for (int plane = 0; plane < 4; plane++) {
+			const int stride = strides[plane], w = stride / bytes, h = !planes[plane] ? 0 : avifImagePlaneHeight(im, plane);
+			for (int y = h - 1; y >= down; y--)
+				memmove(planes[plane] + y * stride + right % w * bytes, planes[plane] + (y - down) * stride, (w - right % w) * bytes);
+			if (h && some(2))
+				fill(planes[plane], stride, 1 + some(w), 1 + some(h), bits, some(1 << bits));
+		}
+	}
+}
+
+/* The same picture up to 4 times. The first ones can have fewer pixels or a lower quality. */
+static void
+add_layers(avifEncoder *e, const avifImage *im)
+{
+	static const avifFraction parts[] = { { 1, 4 }, { 1, 2 }, { 3, 4 }, { 1, 1 } };
+	const int extra = e->extraLayerCount = 1 + some(3);
+	for (int i = 0, part = 0; i <= extra; i++) {
+		part = i < extra ? part + some(4 - part) : 3;
+		e->scalingMode.horizontal = e->scalingMode.vertical = parts[part];
+		e->quality = some(101);
+		must(avifEncoderAddImage(e, im, 1, 0), e->diag.error);
+	}
+}
+
 static avifRWData
 random_file(void)
 {
@@ -298,13 +404,63 @@ random_file(void)
 		cells[i] = im;
 	}
 	avifRWData file = AVIF_DATA_EMPTY;
-	must(count > 1 ? avifEncoderAddImageGrid(e, across, down, cells, AVIF_ADD_IMAGE_FLAG_SINGLE) :
-		avifEncoderAddImage(e, first, 1, AVIF_ADD_IMAGE_FLAG_SINGLE), e->diag.error);
+	const int kind = count > 1 ? 4 : some(4);
+	if (kind < 2)
+		add_frames(e, first, bits);
+	else if (kind == 2)
+		add_layers(e, first);
+	else
+		must(count > 1 ? avifEncoderAddImageGrid(e, across, down, cells, AVIF_ADD_IMAGE_FLAG_SINGLE) :
+			avifEncoderAddImage(e, first, 1, AVIF_ADD_IMAGE_FLAG_SINGLE), e->diag.error);
 	must(avifEncoderFinish(e, &file), e->diag.error);
 	avifEncoderDestroy(e);
 	for (int i = 0; i < count; i++)
 		avifImageDestroy((avifImage *) cells[i]);
 	return file;
+}
+
+/* The place of a box with this name behind `at`, or of its end if there is none */
+static size_t
+find_box(const uint8_t *data, size_t size, size_t at, const char *name)
+{
+	while (at + 4 < size && memcmp(data + at, name, 4))
+		at++;
+	return at + 4 < size ? at : size;
+}
+
+/* Turns the property with the bits of the samples into one that chooses layers. This has to be marked as one that matters. */
+static void
+choose_layers(uint8_t *data, size_t size)
+{
+	const size_t at = find_box(data, size, 0, "pixi"), list = find_box(data, size, at, "ipma");
+	if (list + 256 >= size)
+		return;
+	const int point = some(2);
+	memcpy(data + at, point ? "a1op" : "lsel", 4);
+	data[at + 4] = point ? some(4) : 0;
+	data[at + 5] = some(some(4) ? 4 : 256);
+	int number = 1;
+	for (size_t i = find_box(data, size, 0, "ipco") + 4; i + 4 < at; i += data[i + 3] + 256 * data[i + 2])
+		number++;
+	for (size_t i = list + 12; i < list - 4 + data[list - 1]; i++)
+		data[i] |= data[i] == number ? 128 : 0;
+}
+
+/* Another size than that of the frames */
+static void
+change_size(uint8_t *data, size_t size)
+{
+	const char *const name = some(2) ? "ispe" : "tkhd";
+	size_t at = find_box(data, size, 0, name);
+	if (some(2))
+		at = find_box(data, size, at + 4, name);
+	at += *name == 'i' ? 8 : 92;
+	if (at + 8 >= size)
+		return;
+	uint8_t *const p = data + at + 4 * some(2) + (*name == 'i' ? 2 : 0);
+	const int n = 256 * p[0] + p[1], to = some(2) ? 1 + some(2 * n) : n + 1 - 2 * some(2);
+	p[0] = to >> 8;
+	p[1] = to;
 }
 
 /* Changes a few bytes, mostly in the boxes, and sometimes the size */
@@ -347,8 +503,10 @@ main(int argc, char **argv)
 			compare_file(argv[i]);
 		return finish();
 	}
-	const int count = rounds(argc, argv, 150);
-	int read = 0, left = 0, survived = 0;
+	const int count = rounds(argc, argv, 60);
+	int read = 0, survived = 0;
+	for (int i = 0; i < 1000; i++)
+		check_fit();
 	for (int i = 0; i < count; i++) {
 		char name[40];
 		const uint64_t start = seed;
@@ -357,7 +515,6 @@ main(int argc, char **argv)
 		const long before = failures;
 		const int status = compare(file.data, file.size, name, 0);
 		read += !status;
-		left += status == 415;
 		if (failures > before) {
 			snprintf(name, sizeof(name), "file-%d.avif", i);
 			FILE *const f = fopen(name, "wb");
@@ -369,7 +526,13 @@ main(int argc, char **argv)
 		for (int j = 0; j < 10; j++) {
 			size_t size = file.size;
 			uint8_t *const copy = memcpy(malloc(size), file.data, size);
-			damage(copy, &size);
+			const int way = some(8);
+			if (way == 0)
+				choose_layers(copy, size);
+			else if (way == 1)
+				change_size(copy, size);
+			else
+				damage(copy, &size);
 			snprintf(name, sizeof(name), "file %d, damage %d", i, j);
 			const long before = failures;
 			survived += !compare(copy, size, name, 1);
@@ -385,8 +548,8 @@ main(int argc, char **argv)
 		}
 		avifRWDataFree(&file);
 	}
-	printf("%d of %d files are the same, %d are for libavif, and %d damaged ones still have pictures. Levels are off by %.3f at most.\n",
-		read, count, left, survived, worst);
+	printf("%d of %d files are the same, and %d damaged ones still have pictures. Levels are off by %.3f at most.\n",
+		read, count, survived, worst);
 	if (borrowed > 2 + survived / 20)
 		fail("%ld damaged pictures with cells are only read by libavif", borrowed);
 	return finish();

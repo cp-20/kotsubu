@@ -37,3 +37,19 @@ int decoder_next(Decoder *d);
 /* It finishes at most this many rows of luma at a time: a row of squares, and
  * those above that waited for its filters. */
 enum { MOST_NEW_ROWS = 128 + 8 };
+
+/* The frames of a movie, which can refer to others. All of them are completely in memory. */
+typedef struct Movie Movie;
+int movie_open(Movie **out);
+void movie_close(Movie *m);
+/* Data can have several layers. Then this takes one of the choices of them that it offers, and only shows one layer, unless
+ * that is -1. */
+void movie_choose(Movie *m, int point, int layer);
+/* Decode the data of one frame that is shown, together with those before it that aren't. The data only has to stay there
+ * during the call. If several frames are shown, it's the last one. Returns the same numbers as above. */
+int movie_next(Movie *m, const uint8_t *data, uint32_t size);
+/* That frame, or NULL if none is shown. It changes with each call of movie_rows(). Before the first one, there are no
+ * rows yet. */
+const Shown *movie_shown(const Movie *m);
+/* More rows, up to 128. Returns 0, or 413. */
+int movie_rows(Movie *m);

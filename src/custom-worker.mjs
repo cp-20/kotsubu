@@ -8,4 +8,4 @@ import core from "./wasm/core.wasm";
 export { KotsubuError, MAX_INPUT_BYTES } from "./errors.mjs";
 export const createKotsubu = parts => compose(parts,
     parts => joined(core, parts.map(({ wasm }) => wasm)),
-    ({ wasm, imports }) => () => instantiate(wasm, imports));
+    ({ wasm }) => () => instantiate(wasm));

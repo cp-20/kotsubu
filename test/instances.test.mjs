@@ -2,15 +2,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createAPI } from "../dist/api.mjs";
-import { instantiate } from "../dist/engine/instance.mjs";
-import { jumps } from "../dist/engine/jumps.mjs";
 import { modules } from "../dist/engine/modules.mjs";
 import { codec } from "../dist/engine/node.mjs";
 import { core } from "./engine.mjs";
 import { flat, heic, png } from "./inputs.mjs";
 
 const MiB = 2 ** 20, small = png(40, 30, true), large = png(1200, 1200, true), larger = flat.movie(2000, 1200, 3);
-const forAvif = () => ({ avif: codec("avif-write"), avifRead: codec("avif-read"), avifLibrary: codec("avif-library", wasm => instantiate(wasm, jumps)) });
+const forAvif = () => ({ avif: codec("avif-write"), avifRead: codec("avif-read") });
 
 // Convert these one after another. Returns the instances of the common module, and which one each conversion had.
 async function convertAll(...conversions) {
@@ -39,8 +37,8 @@ test("an instance with more than 32 MiB doesn't stay", async () => {
     assert.deepEqual(had, [0, 1, 1]);
 });
 
-test("the module that writes AVIF stays, and the library only comes to read an animation", async () => {
-    const counts = { avif: 0, avifRead: 0, avifLibrary: 0 }, had = [], api = createAPI({ core: core(), ...Object.fromEntries(Object.entries(forAvif()).map(([name, make]) => [name, () => {
+test("the modules that read and write AVIF stay, also after animations", async () => {
+    const counts = { avif: 0, avifRead: 0 }, had = [], api = createAPI({ core: core(), ...Object.fromEntries(Object.entries(forAvif()).map(([name, make]) => [name, () => {
         const v = make();
         if (!(v instanceof Promise)) counts[name]++;
         return v;
@@ -50,8 +48,7 @@ test("the module that writes AVIF stays, and the library only comes to read an a
         await api.convert(file, { ...options, format: "avif" });
         had.push(Object.values(counts).join(" "));
     }
-    // The library can take 64 MiB, so nothing else waits next to it. The module that writes comes back when the library has found an animation.
-    assert.deepEqual(had, ["1 0 0", "1 0 0", "1 1 0", "1 1 0", "1 1 0", "2 1 1", "2 1 1", "3 2 2"]);
+    assert.deepEqual(had, ["1 0", "1 0", "1 1", "1 1", "1 1", "1 1", "1 1", "1 1"]);
 });
 
 test("the modules for AVIF don't work next to a large instance", async () => {
@@ -75,7 +72,7 @@ test("without a list, an API has the formats of its modules", async () => {
 // All orders of four steps, with instances that only have a size and grow as far as they can. This knows the size of a module
 // that waits, because then a factory that refuses isn't asked. Asking for the one for AVIF can take a large common one away.
 test("all instances together never have more memory than these sums", async () => {
-    const most = { core: 64, avif: 64, avifRead: 64, avifLibrary: 64, heic: 48 }, sums = { "one conversion": 0, "with AVIF": 0, "with HEIC": 0, "nobody works": 0 };
+    const most = { core: 64, avif: 64, avifRead: 64, heic: 48 }, sums = { "one conversion": 0, "with AVIF": 0, "with HEIC": 0, "nobody works": 0 };
     let refuse, pool;
     const make = () => {
         if (refuse) throw new Error("nothing waits");
@@ -106,13 +103,13 @@ test("all instances together never have more memory than these sums", async () =
         count(kind, all + await waiting("avif") + (name === "avifRead" ? 0 : await waiting("avifRead")));
     };
     // From one animated AVIF file to another one, whose size has a limit for that
-    const both = async () => count("with AVIF", await pool.use(["core", "avifLibrary", "avif"], found => size(found.core) + grow(found.avifLibrary, 64) + grow(found.avif, 16)) + await waiting("avifRead"));
+    const both = async () => count("with AVIF", await pool.use(["core", "avifRead", "avif"], found => size(found.core) + grow(found.avifRead, 64) + grow(found.avif, 16)));
     const steps = [
         ...[3, 16, 20, 32, 33, 64].map(to => () => work(to)), write(3, 16), write(20, 17), write(64, 64), read("avifRead", "with AVIF"), read("avifRead", "with AVIF", 16),
-        read("avifLibrary", "with AVIF"), both, read("heic", "with HEIC"),
+        both, read("heic", "with HEIC"),
     ];
     for (let order = 0; order < steps.length ** 4; order++) {
-        pool = modules({ core: make, avif: make, avifRead: make, avifLibrary: make, heic: make });
+        pool = modules({ core: make, avif: make, avifRead: make, heic: make });
         for (let i = 0, rest = order; i < 4; i++, rest = Math.floor(rest / steps.length)) {
             await steps[rest % steps.length]();
             pool.done();

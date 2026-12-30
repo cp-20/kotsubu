@@ -78,3 +78,23 @@ struct ModeOdds {
 		} axis[2];
 	} vector[2];
 };
+
+/* and what only frames that refer to others have. Sizes of blocks have the numbers of
+ * the specification. */
+struct LaterOdds {
+	/* Is a block predicted from other frames, from the usual two, and from two at all? */
+	Odds2 inter[4], usual[3], two[5];
+	/* Both on the same side in time, and which ones */
+	Odds2 one_side[5], single[3][6], first[3][3], second[3][2], same_side[3][3];
+	/* How its vectors are found */
+	Odds2 new[6], global[2], nearest[6], further[3];
+	Odds8 ways[8];
+	Odds4 filter[16], moves[22];
+	Odds2 overlap[22];
+	/* How two predictions are combined */
+	Odds2 evenly[6], masked[6], mask[22];
+	Odds16 wedge[22];
+	Odds2 inner[3];
+	Odds4 inner_mode[3];
+	Odds2 inner_wedge[22];
+};

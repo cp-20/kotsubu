@@ -1,4 +1,4 @@
-/* Still AVIF files for JavaScript: readAvif() in render.mjs calls these in their order here. Our own decoder reads them. */
+/* AVIF files for JavaScript: readAvif() in render.mjs calls these in their order here. */
 #include "../avif-reader.h"
 #include "../options.h"
 #include <emscripten/emscripten.h>
@@ -9,8 +9,13 @@ static struct {
 	AvifStill still;
 } result;
 
+static struct {
+	int status;
+	AvifMovie movie;
+} moving;
+
 /* What is in the file, reduced to at most these sides unless they are 0. The words are the status and then an AvifStill.
- * A status of 415 means that the libraries have to try it. */
+ * A status of 409 means that it's an animation. */
 EMSCRIPTEN_KEEPALIVE
 const void *
 read_still(const uint8_t *data, uint32_t size, int bound_w, int bound_h, int ways)
@@ -20,10 +25,28 @@ read_still(const uint8_t *data, uint32_t size, int bound_w, int bound_h, int way
 	return &result;
 }
 
+/* An animation. The words are the status and then an AvifMovie. */
+EMSCRIPTEN_KEEPALIVE
+const void *
+read_movie(const uint8_t *data, uint32_t size)
+{
+	moving.status = open_avif_movie(&moving.movie, data, size);
+	return &moving;
+}
+
+/* The next frame of it. Returns the status. */
+EMSCRIPTEN_KEEPALIVE
+int
+read_frame(void)
+{
+	return next_avif_frame(&moving.movie);
+}
+
 EMSCRIPTEN_KEEPALIVE
 void
 read_free(void)
 {
 	free(result.still.pixels);
 	result.still.pixels = NULL;
+	close_avif_movie(&moving.movie);
 }

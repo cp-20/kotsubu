@@ -74,10 +74,16 @@ typedef struct {
 	int16_t x, y;
 } Vector;
 
-/* What later blocks need for the prediction of their vectors, for each unit */
+/* What later blocks need for the prediction of their vectors, for each unit. Blocks
+ * of frames that refer to others can have two vectors. */
 typedef struct {
-	Vector vector;
+	Vector vectors[2];
 	uint8_t copied, lw, lh;
+	/* See later.h. The first two are from 1 to 7. The first one is 0 if the pixels
+	 * are predicted from their neighbours, and the second one if they are mixed with
+	 * such a prediction. It's -1 for blocks with only one reference. */
+	int8_t references[2];
+	uint8_t filters[2], flags;
 } Motion;
 
 /* A transform with its place, and the logarithms of its size */
@@ -102,10 +108,27 @@ typedef struct {
 	int tw, th;
 	/* or how many different ones it has, which are in d->leaves */
 	int leaves;
-	Vector vector;
+	Vector vectors[2];
 	/* For luma that chroma is predicted from: where the known part ends */
 	int known_w, known_h;
+	/* As in Motion */
+	int8_t references[2];
+	uint8_t filters[2], flags;
+	/* How each vector is found, what changes it, and how two predictions are combined */
+	uint8_t ways[2], moves, mix;
+	/* Which mask they have, is it the inverse one, and the prediction from neighbours */
+	uint8_t wedge, inverse, inner;
+	/* Is this transformation of the reference valid, and what it is */
+	uint8_t warped;
+	int32_t warp[6];
 } Block;
+
+/* All odds of a tile */
+typedef struct {
+	struct LevelOdds levels;
+	struct ModeOdds modes;
+	struct LaterOdds later;
+} Odds;
 
 /* A column of tiles, while one of its tiles is decoded */
 typedef struct {
@@ -116,8 +139,14 @@ typedef struct {
 	int step;
 	int8_t levels_change[4];
 	int8_t guided[3][2], wiener[3][2][3];
-	struct LevelOdds levels;
-	struct ModeOdds modes;
+	union {
+		Odds odds;
+		struct {
+			struct LevelOdds levels;
+			struct ModeOdds modes;
+			struct LaterOdds later;
+		};
+	};
 	/* For data with less than 8 bytes */
 	uint8_t few[8];
 } Tile;
@@ -129,6 +158,33 @@ typedef struct {
 	/* For columns and rows: the three outer factors of seven */
 	int8_t taps[2][3];
 } Restoration;
+
+/* The vectors of a frame for those that refer to it: one for each 8x8 pixels, and which
+ * of its references it leads to, or 0 if there is none */
+typedef struct {
+	Vector vector;
+	uint8_t reference;
+} Trace;
+
+/* A vector between two other frames that crosses these pixels, and the time between
+ * them, or 0 if there is none */
+typedef struct {
+	Vector vector;
+	uint8_t time;
+} Flow;
+
+/* A finished frame that others can refer to, with everything that they need */
+typedef struct {
+	int users;
+	/* Its size in luma, and in units as it was coded */
+	int w, h, columns, rows;
+	uint8_t *rows_of[3];
+	int stride[3];
+	Trace *traces;
+	uint8_t *segments;
+	Odds odds;
+	Shown shown;
+} Picture;
 
 typedef struct {
 	/* Where the compressed data of a tile is */
@@ -238,6 +294,20 @@ struct Decoder {
 	uint8_t *noisy[3];
 	Noise *noise;
 	int16_t *noise_row;
+
+	/* For frames that refer to others: these, the frame itself, and the segments of the one
+	 * before it, or 0 */
+	Picture *references[8], *now;
+	const uint8_t *old_segments;
+	/* For each 8x8 pixels */
+	Flow *flows;
+	/* The size of a reference: 1 << 14 is the one of this frame. */
+	int scales[8][2];
+	/* Can the transformation of the whole frame be used? */
+	uint8_t can_warp[8];
+	/* The odds at the start of each tile */
+	const Odds *odds;
+	struct Room *room;
 
 	/* Memory for pointers above that don't stay at its start */
 	struct {

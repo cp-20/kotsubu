@@ -181,6 +181,22 @@ typedef struct {
 	int time_layer, space_layer;
 } Stream;
 
+/* How much later a frame is shown than another one. Only the lowest bits of their
+ * numbers are known. */
+int time_between(const Sequence *s, int a, int b)
+PROMISE(
+	needs(object(s, sizeof(Sequence)) && s->order_bits <= 8 && a >= 0 && a <= 255 && b >= 0 && b <= 255)
+	writes()
+	gives(returned >= -128 && returned < 128)
+);
+
+/* Section 7.20: later frames can refer to this one. */
+void keep_frame(Stream *s, const Frame *f)
+PROMISE(
+	needs(object(s, sizeof(Stream)) && object(f, sizeof(Frame)))
+	writes(*s)
+);
+
 /* The header of a frame, which ends at bit `*end`. Slots that become invalid
  * change, but nothing else in the stream. Returns 0, or 415 or 422. */
 int read_frame_header(Frame *f, Stream *s, const uint8_t *data, uint32_t size, uint32_t *end)

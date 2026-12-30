@@ -262,15 +262,8 @@ read_sequence(Sequence *s, const uint8_t *data, uint32_t size)
 	return status ? status : b->ended || !is_end(data, size, b->at) ? 422 : 0;
 }
 
-/* How much later a frame is shown than another one. Only the lowest bits of their
- * numbers are known. */
-static int
-distance(const Sequence *s, int a, int b)
-PROMISE(
-	needs(object(s, sizeof(Sequence)) && s->order_bits <= 8 && a >= 0 && a <= 255 && b >= 0 && b <= 255)
-	writes()
-	gives(returned >= -128 && returned < 128)
-)
+int
+time_between(const Sequence *s, int a, int b)
 {
 	if (!s->order_bits)
 		return 0;
@@ -353,7 +346,7 @@ guess_slots(Frame *f, const Stream *s, int first, int golden)
 	int orders[SLOTS], slots[REFERENCES], first_shown = 0;
 	uint8_t used[SLOTS] = { 0 };
 	for (int i = 0; i < SLOTS; i++) {
-		orders[i] = distance(&s->sequence, s->slots[i].order, f->order);
+		orders[i] = time_between(&s->sequence, s->slots[i].order, f->order);
 		if (orders[i] < orders[first_shown])
 			first_shown = i;
 	}
@@ -414,7 +407,7 @@ read_references(Frame *f, const Stream *s, Bits *b, int other_size)
 		if (2 * f->coded_w < slot->w || 2 * f->h < slot->h || f->coded_w > 16 * slot->w || f->h > 16 * slot->h)
 			return 422;
 		f->orders[i + 1] = slot->order;
-		f->from_later[i + 1] = distance(q, slot->order, f->order) > 0;
+		f->from_later[i + 1] = time_between(q, slot->order, f->order) > 0;
 	}
 	return 0;
 }
@@ -688,10 +681,10 @@ find_skip_references(Frame *f, const Sequence *s)
 	if (f->intra || !f->choose_references || !s->order_bits)
 		return;
 	for (int i = 0; i < REFERENCES; i++) {
-		const int order = f->orders[i + 1], from_now = distance(s, order, f->order);
-		if (from_now < 0 && (before < 0 || distance(s, order, f->orders[before + 1]) > 0))
+		const int order = f->orders[i + 1], from_now = time_between(s, order, f->order);
+		if (from_now < 0 && (before < 0 || time_between(s, order, f->orders[before + 1]) > 0))
 			before = i;
-		else if (from_now > 0 && (after < 0 || distance(s, order, f->orders[after + 1]) < 0))
+		else if (from_now > 0 && (after < 0 || time_between(s, order, f->orders[after + 1]) < 0))
 			after = i;
 	}
 	if (before < 0)
@@ -700,7 +693,7 @@ find_skip_references(Frame *f, const Sequence *s)
 		/* The second closest one before */
 		for (int i = 0; i < REFERENCES; i++) {
 			const int order = f->orders[i + 1];
-			if (distance(s, order, f->orders[before + 1]) < 0 && (after < 0 || distance(s, order, f->orders[after + 1]) > 0))
+			if (time_between(s, order, f->orders[before + 1]) < 0 && (after < 0 || time_between(s, order, f->orders[after + 1]) > 0))
 				after = i;
 		}
 	if (after < 0)
@@ -925,9 +918,14 @@ read_start(Frame *f, Stream *s, Bits *b, int *other_size)
 	if (f->type == INTRA_FRAME && f->refresh == 255)
 		return 422;
 	if ((!f->intra || f->refresh != 255) && f->resilient)
-		for (int i = 0; i < SLOTS && q->order_bits; i++)
-			if (read(b, q->order_bits) != s->slots[i].order)
-				s->slots[i].valid = 0;
+		for (int i = 0; i < SLOTS && q->order_bits; i++) {
+			const uint32_t order = read(b, q->order_bits);
+			if (order == s->slots[i].order)
+				continue;
+			/* That frame was lost. */
+			s->slots[i].valid = 0;
+			s->slots[i].order = order;
+		}
 	return 0;
 }
 
@@ -941,6 +939,7 @@ read_frame_header(Frame *f, Stream *s, const uint8_t *data, uint32_t size, uint3
 	*end = 0;
 	*f = (Frame) { .existing = -1 };
 	int status = read_start(f, s, b, &other_size);
+	*end = b->at;
 	if (status || f->existing >= 0)
 		return status ? status : b->ended ? 422 : 0;
 	if (f->intra) {
@@ -986,4 +985,24 @@ read_frame_header(Frame *f, Stream *s, const uint8_t *data, uint32_t size, uint3
 	status = read_grain(f, s, b);
 	*end = b->at;
 	return b->ended ? 422 : status;
+}
+
+void
+keep_frame(Stream *s, const Frame *f)
+{
+	const Sequence *const q = &s->sequence;
+	Slot new = {
+		.valid = 1, .type = f->type, .showable = f->showable, .bits = q->bits, .half_w = q->half_w, .half_h = q->half_h, .planes = q->planes,
+		.order = f->order, .id = f->id, .w = f->w, .h = f->h, .coded_w = f->coded_w, .render_w = f->render_w, .render_h = f->render_h,
+		.columns = f->columns, .rows = f->rows, .carried = f->carried, .grain = f->grain
+	};
+	memcpy(new.orders, f->orders, 8);
+	if (f->existing >= 0) {
+		/* A key frame that is shown later, but only once */
+		new = s->slots[f->existing];
+		new.showable = 0;
+	}
+	for (int i = 0; i < SLOTS; i++)
+		if (f->refresh >> i & 1)
+			s->slots[i] = new;
 }
