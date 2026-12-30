@@ -412,7 +412,12 @@ each way has a proof or a test of its own.
 ${table(['Functions', 'What checks each way'], choices.map(([what, lists]) => [rows(lists), what]))}
 `;
 
-if (process.argv[2] === '--write') writeFileSync(page, text);
+// The page about correctness names two of the numbers. test/documents.test.mjs compares them.
+const other = join(native, '../docs/correctness.md');
+if (process.argv[2] === '--write') {
+  writeFileSync(page, text);
+  writeFileSync(other, readFileSync(other, 'utf8').replace(/\d+( of the(?:se)?\s+)\d+(\s+functions)/g, `${done}$1${count}$2`));
+}
 else if (!existsSync(page) || readFileSync(page, 'utf8') !== text) problems.push('docs/simd.md is outdated. Run: node native/test/vectors.mjs --write');
 if (problems.length) {
   console.error(problems.join('\n'));
