@@ -2396,7 +2396,7 @@ INLINE void
 lanes_turn(void)
 PROMISE(
 	needs(LANE_NUMBERS && LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && LANES_FIT && LANES_OWN)
-	needs(OWN_ORDER && OWN_TURN && OWN_NEXT(0) && OWN_CODES && OWN_TABLES)
+	needs(OWN_ORDER && OWN_TURN && OWN_NEXT(0) && OWN_CODES && OWN_LANE_TABLES)
 	writes(LANES_TURN; lanes.values: whole(lane_slots); said_sure: SAID_TURN)
 	gives(LANE_NUMBERS && LANES_FIT && LANES_OWN && FOUND_STAYS)
 	gives(OWN_TURN && OWN_NEXT(0))
@@ -2425,7 +2425,7 @@ lanes_next(const uint8_t *data, size_t size)
 PROMISE(
 	needs(object(data, size) && LANE_DATA(size) && LANE_NUMBERS && lanes.most <= LANE_BYTES)
 	needs(LANE_LISTS && LANE_SLOTS && LANE_STEPS && LANE_CODES && LANE_ROOMS)
-	needs(OWN_CODES && OWN_TABLES)
+	needs(OWN_CODES && OWN_LANE_TABLES)
 	writes(LANES_NEXT; lanes.values: whole(lane_slots); said_sure: SAID_TURN)
 	gives(LANE_DATA(size) && LANE_NUMBERS && lanes.most <= LANE_BYTES && lanes.spans >= 0 && lanes.spans <= MOST_SPANS)
 	gives(!returned || lanes.spans)

@@ -955,7 +955,7 @@ anything(any_piece);
 #define OWN_NEXT(events) (!said_sure || !LANE_ACTIVE(OWN_LANE) || ((events) >> OWN_LANE & 1 ? said_lost == (int) LANE_LOST(OWN_LANE) : said_round == 0 && !said_lost))
 #define OWN_ORDER (!LANE_FOLLOWED || (said_sure && said_lane == OWN_LANE))
 #define OWN_CODES (!said_sure || CODES_KNOWN(LANES_WIDE))
-#define OWN_TABLES (!said_sure || TABLES_KNOWN(LANES_WIDE))
+#define OWN_LANE_TABLES (!said_sure || TABLES_KNOWN(LANES_WIDE))
 /* While lane i gets another place, and then */
 /* The observed lane can still be active while another one starts.
  * In that case its previous and current numbers must be in its own
