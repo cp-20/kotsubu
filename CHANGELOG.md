@@ -17,7 +17,7 @@ These are means for public recordings, on an AMD EPYC 9V74. A Worker needs about
 - **Larger results:** A still AVIF result can have 6,000,000 pixels instead of 1,200,000, or 2,400,000 at Q100. An animated one can
   have 2,400,000 instead of about 580,000.
 - **AVIF animations in small Workers:** `kotsubu/write/avif` and `kotsubu/avif` write them now, and `kotsubu/read/avif` reads them. These parts
-  have 68 and 155 KB after gzip, and `kotsubu` no longer has `avif-library.wasm`.
+  have 69 and 155 KB after gzip instead of 55 and 127. `kotsubu` no longer has `avif-library.wasm`.
 - `colors` and `quality` now mean the same for animations as for still AVIF files. Their transparency has no losses, as before.
 - **Old colors no longer stay in AVIF animations.** When a large area changed at once, such as squares of 32 pixels that turn from black
   to white, parts of it could stay as they were in some frames.

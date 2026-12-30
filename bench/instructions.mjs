@@ -45,11 +45,15 @@ const config :Workerd.Config = (
 
 /** Millions of instructions for each conversion, after enough of them for V8 to have its fastest code */
 async function count({ server, port }, { width, format, path }) {
-    const body = readFileSync(path), rounds = 12;
+    const body = readFileSync(path);
     const convert = async () => { const answer = await fetch(`http://127.0.0.1:${port}/${width}/${format}`, { method: "POST", body }); await answer.arrayBuffer(); return answer.ok; };
     // Kotsubu refuses a few of the pictures.
     if (!await convert()) return;
-    for (let i = 0; i < 24; i++) await convert();
+    // Long ones, such as animations, run the same code much more often each time.
+    const begin = performance.now();
+    await convert();
+    const rounds = Math.max(2, Math.min(12, Math.ceil(600 / (performance.now() - begin))));
+    for (let i = 0; i < 2 * rounds; i++) await convert();
     const perf = spawn(process.env.PERF ?? "perf", ["stat", "-x,", "-e", "instructions:u", "-t", String(server.pid)], { stdio: ["ignore", "ignore", "pipe"] }), closed = once(perf, "close");
     let said = "";
     perf.stderr.on("data", data => said += data);
