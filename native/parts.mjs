@@ -34,7 +34,7 @@ const parts = {
     "read-tiff": "tiff-fax tiff-jpeg tiff-log tiff-lzw tiff-pixels tiff-reader tiff-rows tiff-samples tiff-tags webp-file zlib-reader",
     "read-svg": `png-chunks svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
         svg/sheet svg/style svg/svg svg/text svg/values`,
-    "write-webp": `vp8/encoder vp8l vp8l-any vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols vp8l-writer webp webp-choice webp-file
+    "write-webp": `look vp8/encoder vp8l vp8l-any vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols vp8l-writer webp webp-choice webp-file
         webp-near`,
     "write-jpeg": "jpeg-writer",
     // An animated PNG file also needs the writer for WebP, which finds out what changes between the frames.

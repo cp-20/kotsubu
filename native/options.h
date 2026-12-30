@@ -9,9 +9,11 @@ enum Fineness { COLORS_AUTO, COLORS_SIMPLE, COLORS_FINE };
 /* Only for WebP: exact pixels against bytes */
 enum Exactness { LOSSLESS_AUTO, LOSSLESS_ALWAYS, LOSSLESS_NEVER };
 
-/* One number has the format of the result in its lowest four bits, and then these options in two bits each. */
+/* One number has the format of the result in its lowest four bits, and then these options in two bits each, and at last whether to choose the quality. */
 #define FORMAT_IN(ways) ((ways) & 15)
 #define EFFORT_IN(ways) ((enum Effort) ((ways) >> 4 & 3))
 #define COLORS_IN(ways) ((enum Fineness) ((ways) >> 6 & 3))
 #define LOSSLESS_IN(ways) ((enum Exactness) ((ways) >> 8 & 3))
-#define WAYS_KNOWN(ways) (!((ways) >> 10) && EFFORT_IN(ways) <= EFFORT_SMALL && COLORS_IN(ways) <= COLORS_FINE && LOSSLESS_IN(ways) <= LOSSLESS_NEVER)
+/* The quality only is the most for a still WebP picture: see look.h. */
+#define LOOK_IN(ways) ((ways) >> 10 & 1)
+#define WAYS_KNOWN(ways) (!((ways) >> 11) && EFFORT_IN(ways) <= EFFORT_SMALL && COLORS_IN(ways) <= COLORS_FINE && LOSSLESS_IN(ways) <= LOSSLESS_NEVER)

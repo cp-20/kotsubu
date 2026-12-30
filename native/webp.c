@@ -10,6 +10,7 @@
 #include "alpha-mask.h"
 #include "careful.h"
 #include "geometry.h"
+#include "look.h"
 #include "marks.h"
 #include "png-writer.h"
 #include "shrink.h"
@@ -852,9 +853,14 @@ PROMISE(
 
 /* Only the promises of the other encoders mention table entries. Proof: no-tables */
 int
-encode_webp(const Settings *config, Image *img, Output *out)
+encode_webp(const Settings *wanted, Image *img, Output *out)
 {
 	int status = 413;
+	Settings own = *wanted;
+	const Settings *const config = &own;
+	/* A file from a JPEG picture starts with this byte. */
+	if (own.look && !own.lossless && !img->careful)
+		own.quality = webp_quality(&(Looks) { img->planes ? NULL : (const uint32_t *) img->frame, img->planes, img->width, img->height, img->type == 0xff }, own.quality);
 	img->effort = config->effort;
 	img->smooth = 0;
 	if (!img->careful) {
@@ -863,8 +869,9 @@ encode_webp(const Settings *config, Image *img, Output *out)
 		Guess guess = { 0 };
 		Buffer file = { 0 };
 		if (!exact && !img->planes) {
+			/* Whether to try a lossless file doesn't depend on a quality that was chosen here. Otherwise, some files would get larger. */
 			Vp8Tuning tuning;
-			vp8_tuning(&tuning, config->quality);
+			vp8_tuning(&tuning, wanted->quality);
 			exchanged(img->width, img->height);
 			const uint32_t pixels = product(img->height, img->width);
 			guess_sizes(&guess, (const uint32_t *) img->frame, img->width, img->height, tuning.step);

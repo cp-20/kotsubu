@@ -67,8 +67,9 @@ SIMD](#arithmetic).
 [gif-reader.c](../native/gif-reader.c), which know the order of the colors, `profile_is_srgb` in
 [profile.c](../native/profile.c), and what passes on color profiles in [codec.c](../native/complete/codec.c):
 `free_output`, `encode_still`, `finish`, `read_pixels`, `all_frames`, `movie_open`, `sequence_new`, `sequence_output`
-and `sequence_free`. If a function with a proof changes, it
-gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs of its
+and `sequence_free`. `encode_webp` in [webp.c](../native/webp.c) and `configuration` in codec.c know `quality: "auto"`. The
+code that chooses the quality, [look.c](../native/look.c), is new and only has [a test](../native/test/look.c). If a function
+with a proof changes, it gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs of its
 callers would be wrong, too, if it broke its promise.
 
 ## A correct result

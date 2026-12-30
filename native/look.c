@@ -1,0 +1,264 @@
+/* Guess how good a picture will look at a quality, before it is coded. A few macroblocks tell how much of their waves the steps would
+ * lose, and how well the picture hides that. A sum of these numbers gives the points of SSIMULACRA2. Its weights fit our writer for public
+ * pictures. If the writer changes, they may have to change as well: about 3 points are the usual mistake. */
+#include "look.h"
+#include <math.h>
+#include <string.h>
+#include <wasm_simd128.h>
+#include "vp8/encoder.h"
+
+typedef v128_t vec;
+enum {
+	SAMPLE = 100,                /* Look at so many macroblocks, or up to twice as many, */
+	SMALLEST = 16,               /* and if there are fewer than this, the guess would be bad. */
+	STEPS = 4,                   /* These numbers are for steps of 3, 6, 12 and 24. Others are between them. */
+};
+/* A squared error hides next to this much variance, 16 times: SSIM has (0.03 * 255)^2. */
+#define SEEN 936
+/* A wave below 0.6 of a step is lost. All others are rounded. */
+#define WEAK 0.36f
+
+/* The brightness and the colors of a macroblock, from 0 to 255 and around 0. A vector has 4 pixels next to each other. */
+typedef struct {
+	vec light[16][4];
+	vec colors[2][8][2];
+} Square;
+
+/* Sums over the macroblocks of the sample */
+typedef struct {
+	vec waves[STEPS], means[STEPS];
+	vec flat, busy, all, fine, dark;
+	float rough[2];
+	int count;
+} Sums;
+
+static inline vec
+all_of(float x)
+{
+	return wasm_f32x4_splat(x);
+}
+
+static inline float
+sum_of(vec x)
+{
+	return wasm_f32x4_extract_lane(x, 0) + wasm_f32x4_extract_lane(x, 1) + wasm_f32x4_extract_lane(x, 2) + wasm_f32x4_extract_lane(x, 3);
+}
+
+/* Of each 4 values with a distance of `apart`: a cosine transform that keeps the sum of the squares */
+static inline void
+turn(vec *x, int apart)
+{
+	const vec a = wasm_f32x4_add(x[0], x[3 * apart]), b = wasm_f32x4_add(x[apart], x[2 * apart]);
+	const vec c = wasm_f32x4_sub(x[0], x[3 * apart]), d = wasm_f32x4_sub(x[apart], x[2 * apart]);
+	const vec half = all_of(0.5f), more = all_of(0.65328148f), less = all_of(0.27059805f);
+	x[0] = wasm_f32x4_mul(wasm_f32x4_add(a, b), half);
+	x[2 * apart] = wasm_f32x4_mul(wasm_f32x4_sub(a, b), half);
+	x[apart] = wasm_f32x4_add(wasm_f32x4_mul(c, more), wasm_f32x4_mul(d, less));
+	x[3 * apart] = wasm_f32x4_sub(wasm_f32x4_mul(c, less), wasm_f32x4_mul(d, more));
+}
+
+/* Each lane is a block of 4 x 4 values. Afterwards x has the squares of the waves, but the first one as it is. Returns their sum without it. */
+static inline vec
+squares_of_waves(vec x[16])
+{
+	for (int i = 0; i < 4; i++)
+		turn(x + 4 * i, 1);
+	for (int i = 0; i < 4; i++)
+		turn(x + i, 4);
+	vec all = all_of(0);
+	for (int i = 1; i < 16; i++) {
+		x[i] = wasm_f32x4_mul(x[i], x[i]);
+		all = wasm_f32x4_add(all, x[i]);
+	}
+	return all;
+}
+
+/* How much of these blocks each step would change, compared with what hides it. `first` is the square of the first step. */
+static inline void
+add_losses(vec sum[STEPS], const vec x[16], vec all, float first, vec weight)
+{
+	const vec share = wasm_f32x4_div(weight, wasm_f32x4_add(wasm_f32x4_add(all, all), all_of(SEEN)));
+	for (int s = 0; s < STEPS; s++, first *= 4) {
+		const vec weak = all_of(WEAK * first), kept = all_of(first / 12);
+		vec lost = all_of(0);
+		for (int i = 1; i < 16; i++)
+			lost = wasm_f32x4_add(lost, wasm_v128_bitselect(x[i], kept, wasm_f32x4_lt(x[i], weak)));
+		sum[s] = wasm_f32x4_add(sum[s], wasm_f32x4_mul(lost, share));
+	}
+}
+
+/* The natural logarithm of numbers from 1 on, less than 0.01 off */
+static inline vec
+logarithm(vec x)
+{
+	const vec power = wasm_f32x4_convert_i32x4(wasm_i32x4_sub(wasm_u32x4_shr(x, 23), wasm_i32x4_splat(127)));
+	const vec m = wasm_v128_or(wasm_v128_and(x, wasm_i32x4_splat(0x7fffff)), wasm_i32x4_splat(0x3f800000));
+	const vec part = wasm_f32x4_sub(wasm_f32x4_mul(m, wasm_f32x4_sub(all_of(2.02466f), wasm_f32x4_mul(m, all_of(0.34484f)))), all_of(1.67487f));
+	return wasm_f32x4_mul(wasm_f32x4_add(power, part), all_of(0.69314718f));
+}
+
+static inline vec
+bytes_at(vec x, int shift)
+{
+	return wasm_f32x4_convert_i32x4(wasm_v128_and(wasm_u32x4_shr(x, shift), wasm_i32x4_splat(255)));
+}
+
+/* White shows through transparent pixels, as it did when the weights were found. */
+static void
+load_pixels(Square *q, const uint32_t *p, int stride)
+{
+	const vec white = all_of(255);
+	vec colors[2][16][2];
+	for (int y = 0; y < 16; y++) {
+		vec blue[4], red[4];
+		for (int i = 0; i < 4; i++) {
+			const vec x = wasm_v128_load(p + (size_t) y * stride + 4 * i), share = wasm_f32x4_mul(bytes_at(x, 24), all_of(1 / 255.f)), under = wasm_f32x4_sub(white, wasm_f32x4_mul(white, share));
+			const vec b = wasm_f32x4_add(wasm_f32x4_mul(bytes_at(x, 0), share), under), g = wasm_f32x4_add(wasm_f32x4_mul(bytes_at(x, 8), share), under);
+			const vec r = wasm_f32x4_add(wasm_f32x4_mul(bytes_at(x, 16), share), under);
+			const vec light = wasm_f32x4_add(wasm_f32x4_mul(g, all_of(0.587f)), wasm_f32x4_add(wasm_f32x4_mul(b, all_of(0.114f)), wasm_f32x4_mul(r, all_of(0.299f))));
+			q->light[y][i] = light;
+			blue[i] = wasm_f32x4_mul(wasm_f32x4_sub(b, light), all_of(0.5643f));
+			red[i] = wasm_f32x4_mul(wasm_f32x4_sub(r, light), all_of(0.7133f));
+		}
+		for (int i = 0; i < 2; i++) {
+#define PAIRS(x) wasm_f32x4_add(wasm_i32x4_shuffle((x)[2 * i], (x)[2 * i + 1], 0, 2, 4, 6), wasm_i32x4_shuffle((x)[2 * i], (x)[2 * i + 1], 1, 3, 5, 7))
+			colors[0][y][i] = PAIRS(blue);
+			colors[1][y][i] = PAIRS(red);
+#undef PAIRS
+		}
+	}
+	for (int c = 0; c < 2; c++)
+		for (int y = 0; y < 8; y++)
+			for (int i = 0; i < 2; i++)
+				q->colors[c][y][i] = wasm_f32x4_mul(wasm_f32x4_add(colors[c][2 * y][i], colors[c][2 * y + 1][i]), all_of(0.25f));
+}
+
+/* Planes for WebP files have brightness from 16 to 235, and colors from 16 to 240. */
+static void
+load_planes(Square *q, const uint8_t *y, const uint8_t *u, const uint8_t *v, int stride)
+{
+#define FOUR(at, low, scale) wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_i32x4_sub(wasm_u32x4_extend_low_u16x8(wasm_u16x8_extend_low_u8x16(wasm_v128_load32_zero(at))), wasm_i32x4_splat(low))), all_of(scale))
+	for (int row = 0; row < 16; row++)
+		for (int i = 0; i < 4; i++)
+			q->light[row][i] = FOUR(y + (size_t) row * stride + 4 * i, 16, 255 / 219.f);
+	for (int row = 0; row < 8; row++)
+		for (int i = 0; i < 2; i++) {
+			q->colors[0][row][i] = FOUR(u + (size_t) row * (stride / 2) + 4 * i, 128, 255 / 224.f);
+			q->colors[1][row][i] = FOUR(v + (size_t) row * (stride / 2) + 4 * i, 128, 255 / 224.f);
+		}
+#undef FOUR
+}
+
+/* The sum of the squares that a mean of 2 x 2 colors would lose */
+static float
+roughness(const vec c[8][2])
+{
+	vec sum = all_of(0);
+	for (int y = 0; y < 8; y += 2)
+		for (int i = 0; i < 2; i++) {
+			const vec a = c[y][i], b = c[y + 1][i], s = wasm_f32x4_add(a, b), d = wasm_f32x4_sub(a, b);
+			/* Both rows of a square: the sums and the differences of its columns */
+			const vec e = wasm_i32x4_shuffle(s, d, 0, 2, 4, 6), f = wasm_i32x4_shuffle(s, d, 1, 3, 5, 7), across = wasm_f32x4_sub(e, f), down = wasm_f32x4_add(e, f);
+			const vec one = wasm_f32x4_mul(across, across), two = wasm_v128_and(wasm_f32x4_mul(down, down), wasm_i32x4_make(0, 0, -1, -1));
+			sum = wasm_f32x4_add(sum, wasm_f32x4_add(one, two));
+		}
+	return sum_of(sum) / 4;
+}
+
+static void
+add_square(Sums *s, const Square *q, float mean[4][4])
+{
+	const vec one = all_of(1);
+	for (int part = 0; part < 4; part++) {
+		vec x[16];
+		for (int i = 0; i < 4; i++) {
+			const vec *const r = q->light[4 * part + i];
+			const vec a = wasm_i32x4_shuffle(r[0], r[1], 0, 4, 1, 5), b = wasm_i32x4_shuffle(r[2], r[3], 0, 4, 1, 5);
+			const vec c = wasm_i32x4_shuffle(r[0], r[1], 2, 6, 3, 7), d = wasm_i32x4_shuffle(r[2], r[3], 2, 6, 3, 7);
+			x[4 * i] = wasm_i64x2_shuffle(a, b, 0, 2);
+			x[4 * i + 1] = wasm_i64x2_shuffle(a, b, 1, 3);
+			x[4 * i + 2] = wasm_i64x2_shuffle(c, d, 0, 2);
+			x[4 * i + 3] = wasm_i64x2_shuffle(c, d, 1, 3);
+		}
+		const vec all = squares_of_waves(x);
+		add_losses(s->waves, x, all, 9, one);
+		s->flat = wasm_f32x4_add(s->flat, wasm_v128_and(one, wasm_f32x4_lt(all, all_of(16))));
+		s->dark = wasm_f32x4_add(s->dark, wasm_v128_and(one, wasm_f32x4_lt(x[0], all_of(160))));
+		s->busy = wasm_f32x4_add(s->busy, logarithm(wasm_f32x4_add(all, all_of(16))));
+		s->all = wasm_f32x4_add(s->all, all);
+		s->fine = wasm_f32x4_add(s->fine, wasm_f32x4_add(wasm_f32x4_add(x[10], x[11]), wasm_f32x4_add(x[14], x[15])));
+		wasm_v128_store(mean[part], wasm_f32x4_mul(x[0], all_of(0.25f)));
+	}
+	for (int c = 0; c < 2; c++)
+		s->rough[c] += roughness(q->colors[c]);
+}
+
+/* The same for the means of blocks, in up to 4 macroblocks at once */
+static void
+add_means(Sums *s, float mean[4][4][4], int count)
+{
+	vec x[16];
+	for (int i = 0; i < 16; i++)
+		x[i] = wasm_f32x4_make(mean[0][i / 4][i % 4], mean[1][i / 4][i % 4], mean[2][i / 4][i % 4], mean[3][i / 4][i % 4]);
+	const vec weight = wasm_f32x4_make(1, count > 1, count > 2, count > 3), all = squares_of_waves(x);
+	add_losses(s->means, x, all, 9 / 16.f, weight);
+}
+
+/* Every so many macroblocks, moved from row to row so that they are spread over the picture. Those that aren't complete don't count. */
+static void
+look_around(const Looks *l, Sums *s)
+{
+	const int across = l->width / 16, down = l->height / 16, all = across * down, apart = all < 2 * SAMPLE ? 1 : all / SAMPLE;
+	const int moved = apart < 3 ? 1 : (382 * apart + 500) / 1000, stride = l->pixels ? l->width : (l->width + 15) & ~15;
+	const uint8_t *const u = l->pixels ? NULL : l->planes + (size_t) stride * ((l->height + 15) & ~15), *const v = l->pixels ? NULL : u + (size_t) stride / 2 * (((l->height + 15) & ~15) / 2);
+	float mean[4][4][4] = { 0 };
+	*s = (Sums) { 0 };
+	for (int row = 0; row < down; row++) {
+		for (int column = (int) ((int64_t) (apart - moved % apart) * row % apart); column < across; column += apart) {
+			Square q;
+			if (l->pixels)
+				load_pixels(&q, l->pixels + (size_t) row * 16 * stride + 16 * column, stride);
+			else
+				load_planes(&q, l->planes + (size_t) row * 16 * stride + 16 * column, u + (size_t) row * 8 * (stride / 2) + 8 * column, v + (size_t) row * 8 * (stride / 2) + 8 * column, stride);
+			add_square(s, &q, mean[s->count % 4]);
+			if (++s->count % 4 == 0)
+				add_means(s, mean, 4);
+		}
+	}
+	if (s->count % 4)
+		add_means(s, mean, s->count % 4);
+}
+
+/* Between the numbers for two steps, on a line over the logarithm of the step */
+static float
+loss_at(const vec sums[STEPS], float count, float step)
+{
+	const float place = log2f(step / 3), x = place < 0 ? 0 : place > STEPS - 1 ? STEPS - 1 : place;
+	const int i = x < STEPS - 2 ? (int) x : STEPS - 2;
+	const float a = sum_of(sums[i]) / count, b = sum_of(sums[i + 1]) / count;
+	return a + (b - a) * (x - i);
+}
+
+int
+webp_quality(const Looks *l, int most)
+{
+	Sums s;
+	if (l->width / 16 * (l->height / 16) < SMALLEST || most <= LEAST_QUALITY)
+		return most;
+	look_around(l, &s);
+	const float blocks = 16.f * s.count, share = blocks / 6000, busy = sum_of(s.busy) / blocks, area = 256.f * (l->width / 16) * (l->height / 16);
+	/* What doesn't depend on the quality: flat and busy blocks, how much of the waves is fine, dark blocks, rough colors, the size */
+	const float same = 91.98f - 3.3518f * sum_of(s.flat) / blocks - 0.26014f * busy - 0.43496f * logf((sum_of(s.fine) + 100 * share) / (sum_of(s.all) + 1000 * share))
+		- 4.8805f * sum_of(s.dark) / blocks - 0.20502f * logf(s.rough[0] / (64.f * s.count) + 0.3f) - 1.1137f * logf(s.rough[1] / (64.f * s.count) + 0.3f)
+		- (l->compressed ? 2.7344f : 0) - 0.97015f * logf(area / 1e5f);
+	int quality = LEAST_QUALITY;
+	for (; quality < most; quality++) {
+		/* A wave of the format is twice as long as here. SSIMULACRA2 has this exponent, too. */
+		const float q = (quality - 72) / 20.f, step = vp8_step(quality) / 2.f;
+		const float points = same + (2.9578f + 0.092231f * busy) * q + 1.3679f * q * q - 50.237f * powf(loss_at(s.waves, blocks, step), 0.6276f)
+			- 151.09f * powf(loss_at(s.means, (float) s.count, step), 0.6276f);
+		if (points >= LOOK_TARGET)
+			break;
+	}
+	return quality;
+}

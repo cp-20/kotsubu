@@ -1,0 +1,158 @@
+/* The guess of a quality against plain code for the same formulas, with random pictures and planes: smooth ones, noise, flat areas and edges */
+#include "../look.c"
+#include "check.h"
+
+enum { SIDE = 1100 };
+static uint32_t *pixels;
+static uint8_t *planes;
+
+/* The squares of the 16 waves of a block, by the definition of the cosine transform. The first one stays as it is. */
+static double
+waves(double out[16], const double in[16])
+{
+	double all = 0;
+	for (int v = 0; v < 4; v++)
+		for (int u = 0; u < 4; u++) {
+			double sum = 0;
+			for (int y = 0; y < 4; y++)
+				for (int x = 0; x < 4; x++)
+					sum += in[4 * y + x] * cos((2 * x + 1) * u * M_PI / 8) * cos((2 * y + 1) * v * M_PI / 8);
+			sum *= (u ? sqrt(0.5) : 0.5) * (v ? sqrt(0.5) : 0.5);
+			out[4 * v + u] = u || v ? sum * sum : sum;
+			all += u || v ? sum * sum : 0;
+		}
+	return all;
+}
+
+static void
+lose(double sum[STEPS], const double x[16], double all, double first)
+{
+	for (int s = 0; s < STEPS; s++, first *= 4) {
+		double lost = 0;
+		for (int i = 1; i < 16; i++)
+			lost += x[i] < 0.36 * first ? x[i] : first / 12;
+		sum[s] += lost / (2 * all + 936);
+	}
+}
+
+/* A sample of brightness (0) or of a color, as the picture is seen on white */
+static double
+value(const Looks *l, int kind, int x, int y)
+{
+	if (l->planes) {
+		const int stride = (l->width + 15) & ~15, rows = (l->height + 15) & ~15;
+		return !kind ? (l->planes[y * stride + x] - 16) * 255 / 219. : (l->planes[stride * rows + (kind - 1) * (stride / 2) * (rows / 2) + y * (stride / 2) + x] - 128) * 255 / 224.;
+	}
+	double sum = 0;
+	for (int i = 0; i < (kind ? 4 : 1); i++) {
+		const uint32_t p = l->pixels[(kind ? 2 * y + i / 2 : y) * l->width + (kind ? 2 * x + i % 2 : x)];
+		const double a = (p >> 24) / 255., b = (p & 255) * a + 255 * (1 - a), g = (p >> 8 & 255) * a + 255 * (1 - a), r = (p >> 16 & 255) * a + 255 * (1 - a), light = 0.299 * r + 0.587 * g + 0.114 * b;
+		sum += !kind ? light : kind == 1 ? (b - light) * 0.5643 / 4 : (r - light) * 0.7133 / 4;
+	}
+	return sum;
+}
+
+static void
+near(const char *what, double got, double right, double most, const Looks *l)
+{
+	if (!(fabs(got - right) <= most))
+		fail("%s: %.6f instead of %.6f for %d x %d %s", what, got, right, l->width, l->height, l->planes ? "planes" : "pixels");
+}
+
+static void
+compare(const Looks *l)
+{
+	const int across = l->width / 16, down = l->height / 16, all = across * down, apart = all < 200 ? 1 : all / 100, moved = apart < 3 ? 1 : (382 * apart + 500) / 1000;
+	double lost[STEPS] = { 0 }, means[STEPS] = { 0 }, flat = 0, dark = 0, busy = 0, every = 0, fine = 0, rough[2] = { 0 };
+	int count = 0;
+	for (int j = 0; j < down; j++)
+		for (int i = 0; i < across; i++) {
+			if ((i + moved * j) % apart)
+				continue;
+			count++;
+			double mean[16], x[16], e;
+			for (int b = 0; b < 16; b++) {
+				double in[16];
+				mean[b] = 0;
+				for (int k = 0; k < 16; k++)
+					mean[b] += (in[k] = value(l, 0, 16 * i + b % 4 * 4 + k % 4, 16 * j + b / 4 * 4 + k / 4)) / 16;
+				e = waves(x, in);
+				lose(lost, x, e, 9);
+				/* At a limit, both answers are right. */
+				flat += fabs(e - 16) < 1e-3 ? 0.5 : e < 16;
+				dark += fabs(x[0] - 160) < 1e-3 ? 0.5 : x[0] < 160;
+				busy += log(e + 16);
+				every += e;
+				fine += x[10] + x[11] + x[14] + x[15];
+			}
+			e = waves(x, mean);
+			lose(means, x, e, 9 / 16.);
+			for (int c = 0; c < 2; c++)
+				for (int k = 0; k < 16; k++) {
+					double v[4], m = 0;
+					for (int n = 0; n < 4; n++)
+						m += (v[n] = value(l, 1 + c, 8 * i + k % 4 * 2 + n % 2, 8 * j + k / 4 * 2 + n / 2)) / 4;
+					for (int n = 0; n < 4; n++)
+						rough[c] += (v[n] - m) * (v[n] - m);
+				}
+		}
+	Sums s;
+	look_around(l, &s);
+	if (s.count != count)
+		fail("%d macroblocks instead of %d for %d x %d", s.count, count, l->width, l->height);
+	const double blocks = 16 * count;
+	for (int k = 0; k < STEPS; k++) {
+		near("waves", sum_of(s.waves[k]) / blocks, lost[k] / blocks, 2e-3, l);
+		near("means", sum_of(s.means[k]) / count, means[k] / count, 2e-3, l);
+	}
+	near("flat", sum_of(s.flat) / blocks, flat / blocks, 0.03, l);
+	near("dark", sum_of(s.dark) / blocks, dark / blocks, 0.03, l);
+	near("busy", sum_of(s.busy) / blocks, busy / blocks, 0.01, l);
+	near("all", sum_of(s.all) / (every + 1), every / (every + 1), 1e-3, l);
+	near("fine", sum_of(s.fine) / (every + 1), fine / (every + 1), 1e-3, l);
+	for (int c = 0; c < 2; c++)
+		near("rough", s.rough[c] / (rough[c] + count), rough[c] / (rough[c] + count), 1e-3, l);
+}
+
+static int
+draw(int kind, int x, int y, int channel, int strength)
+{
+	const int slope = (x * (1 + channel) + y * 2) / 7, noise = strength ? (int) some(strength) : 0;
+	const int v = kind == 0 ? slope + noise : kind == 1 ? noise * 4 : kind == 2 ? (x / 24 + y / 24) % 2 * 230 + noise / 8 : kind == 3 ? 200 - channel * 40 : x % 37 < 2 || y % 29 < 2 ? 0 : 250 - noise / 16;
+	return v & 255;
+}
+
+int
+main(int argc, char **argv)
+{
+	const int rounds = argc > 1 ? atoi(argv[1]) : 60;
+	seed ^= argc > 2 ? strtoull(argv[2], NULL, 10) * 0x9e3779b97f4a7c15 : 0;
+	int below = 0, more = 0;
+	for (int round = 0; round < rounds; round++) {
+		const int large = round % 12 == 11, w = 1 + some(large ? SIDE : 420), h = 1 + some(large ? SIDE : 420), kind = some(5), strength = 1 << some(8), clear = !some(3);
+		const int stride = (w + 15) & ~15, rows = (h + 15) & ~15;
+		/* The blocks are exactly as large as they have to be, so the sanitizer sees each access behind them. */
+		pixels = malloc(4 * w * h);
+		planes = malloc(stride * rows / 2 * 3);
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+				pixels[y * w + x] = (uint32_t) (clear ? draw(some(8) ? 3 : 1, x, y, 0, 60) : 255) << 24 | draw(kind, x, y, 0, strength) << 16 | draw(kind, x, y, 1, strength) << 8 | draw(kind, x, y, 2, strength);
+		for (int i = 0; i < stride * rows / 2 * 3; i++)
+			planes[i] = some(9) ? 16 + draw(kind, i % stride, i / stride, 0, strength) * 219 / 255 : some(256);
+		const Looks both[] = { { .pixels = pixels, .width = w, .height = h }, { .planes = planes, .width = w, .height = h, .compressed = some(2) } };
+		for (int k = 0; k < 2; k++) {
+			if (w >= 16 && h >= 16)
+				compare(&both[k]);
+			const int most = 1 + some(100), quality = webp_quality(&both[k], most), best = webp_quality(&both[k], 100);
+			if (quality < 1 || quality > most || (most > LEAST_QUALITY && quality < LEAST_QUALITY) || (w >= 64 && h >= 64 && most > LEAST_QUALITY && quality != smaller(best, most)))
+				fail("quality %d of at most %d (%d without that) for %d x %d", quality, most, best, w, h);
+			below += best < 60;
+			more += best > 80 && best < 100;
+		}
+		free(pixels);
+		free(planes);
+	}
+	if (!below || !more)
+		fail("%d pictures need little, and %d much", below, more);
+	return finish();
+}

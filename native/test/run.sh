@@ -11,7 +11,7 @@ source "$(dirname "$0")/../complete/env.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 
-# The files that each one needs. choice.c, codes.c, effects.c, gif-tries.c, jpeg.c, lossy.c, vp8.c, vp8l-reader.c, ways.c, webp-near.c and zlib.c
+# The files that each one needs. choice.c, codes.c, effects.c, gif-tries.c, jpeg.c, look.c, lossy.c, vp8.c, vp8l-reader.c, ways.c, webp-near.c and zlib.c
 # include their subject.
 declare -A sources=(
     [svg]='svg/cover svg/document svg/draw svg/effects svg/filter svg/ink svg/marker svg/outline svg/paint svg/path svg/picture
@@ -25,7 +25,7 @@ declare -A sources=(
     [lossless]='vp8l vp8l-any vp8l-writer output' [predict]='vp8l vp8l-writer output' [ways]='vp8l vp8l-writer output' [lossy]='output unseen' [vp8]=''
     [unseen]='unseen marks alpha-mask vp8/encoder vp8l vp8l-any vp8l-writer output'
     [webp]='exif webp-file planes lanczos vp8/decoder vp8/pixels vp8l-reader vp8l-codes vp8l-colors vp8l-picture vp8l-predict vp8l-symbols alpha-reader'
-    [webp-near]='' [choice]='' [codes]='' [vp8l-reader]='vp8l-codes vp8l-colors vp8l-predict vp8l-symbols'
+    [webp-near]='' [look]='output unseen vp8/encoder' [choice]='' [codes]='' [vp8l-reader]='vp8l-codes vp8l-colors vp8l-predict vp8l-symbols'
     [vp8l-transforms]='vp8l-colors vp8l-predict'
     [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
     [av1-encoder]='av1/encoder-angles output' [avif-writer]='avif-writer av1/encoder av1/encoder-angles output'
@@ -37,7 +37,7 @@ declare -A sources=(
 declare -A libraries=([av1-encoder]=-laom [avif-writer]='-lavif -laom' [av1-decoder]=-laom [av1-movie]=-laom [avif-reader]='-lavif -laom')
 # These also run with -O3: with the assembly, or because the compiler treats floats in another way then.
 declare -A optimized=([zlib]=1 [jpeg]=1 [weights]=1)
-names=(exif profile bmp svg effects weights resize planes shrink drawn zlib png png-writer png-models gif gif-tries gif-planes jpeg wide tiff samples output jpeg-writer lossless predict ways lossy unseen vp8 webp webp-near choice vp8l-reader vp8l-transforms codes av1-encoder avif-writer av1-decoder av1-movie avif-reader)
+names=(exif profile bmp svg effects weights resize planes shrink drawn zlib png png-writer png-models gif gif-tries gif-planes jpeg wide tiff samples output jpeg-writer lossless predict ways lossy unseen vp8 webp webp-near look choice vp8l-reader vp8l-transforms codes av1-encoder avif-writer av1-decoder av1-movie avif-reader)
 if [[ $# == 0 ]]; then
     bash ../scripts/each.sh test/run.sh "${names[@]}"
     exit

@@ -282,7 +282,7 @@ PROMISE(
 static int
 configuration(Settings *config, int quality, int ways, int lossless)
 {
-	*config = (Settings) { quality, lossless, EFFORT_IN(ways), COLORS_IN(ways), LOSSLESS_IN(ways) };
+	*config = (Settings) { quality, lossless, EFFORT_IN(ways), COLORS_IN(ways), LOSSLESS_IN(ways), LOOK_IN(ways) };
 	return quality < 1 || quality > 100 || !WAYS_KNOWN(ways) ? 400 : 0;
 }
 

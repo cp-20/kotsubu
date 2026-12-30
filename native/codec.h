@@ -94,6 +94,7 @@ typedef struct {
 	enum Effort effort;
 	enum Fineness colors;
 	enum Exactness exactness;
+	int look;                    /* The quality is only the most, and a still WebP picture gets the one that it needs. */
 } Settings;
 /* Whether thin colored lines and edges matter more than time and bytes. From this quality on, they do, unless the caller says something else. */
 enum { FINE_QUALITY = 90 };
