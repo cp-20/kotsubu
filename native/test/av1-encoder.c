@@ -126,20 +126,27 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 	}
 	for (int plane = 0; plane < a->planes && !filtered; plane++) {
 		double errors = 0;
+		int seen = 0;
 		const int half = plane ? a->scene.halved : 0;
 		for (int y = 0; y < (height + half) >> half; y++) {
 			for (int x = 0; x < (width + half) >> half; x++) {
 				const int is = image->planes[plane][y * image->stride[plane] + x], expected = kept_pixels[plane][y * ROW + x];
 				/* The mean of all pixels to which this sample belongs */
 				double p[4] = { 0 };
+				int faint = 0;
 				for (int i = 0; i < 1 + 3 * half; i++) {
 					const uint8_t *const one = rgba + 4 * (at_most((y << half) + (i >> 1), height - 1) * width + at_most((x << half) + (i & 1), width - 1));
+					faint |= one[3] < FAINT && !alpha && !a->lossless;
 					for (int k = 0; k < 4; k++)
 						p[k] += one[k] / (1.0 + 3 * half);
 				}
 				const double luma = 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
 				const double error = is - (alpha ? p[3] : plane == 0 ? luma : plane == 1 ? 128 + (p[2] - luma) / 1.772 : 128 + (p[0] - luma) / 1.402);
-				errors += error * error;
+				/* The colors of pixels that are hardly seen can be others. */
+				if (!faint) {
+					errors += error * error;
+					seen++;
+				}
 				if (is != expected || (a->lossless && is != p[alpha ? 3 : plane == 0 ? 1 : plane == 1 ? 2 : 0])) {
 					fail("%s: plane %d is %d instead of %d at %d, %d", name, plane, is, expected, x, y);
 					goto done;
@@ -147,8 +154,8 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 			}
 		}
 		/* The superblocks with the most contrast have the largest steps, and the weights multiply those of fast waves. */
-		const double step = ac_steps[in_range(a->quantizer + MOST_MORE * STEP_OF_INDEX + (plane ? 30 : 0))] / 8.0, mean = errors / (width * height >> 2 * half);
-		if (!a->lossless && !wild && width * height >= 256 && mean > step * step + 2)
+		const double step = ac_steps[in_range(a->quantizer + MOST_MORE * STEP_OF_INDEX + (plane ? 30 : 0))] / 8.0, mean = errors / (seen + !seen);
+		if (!a->lossless && !wild && seen >= 256 >> 2 * half && mean > step * step + 2)
 			fail("%s: the mean squared error of plane %d is %.1f, with steps of %.1f", name, plane, mean, step);
 	}
 done:

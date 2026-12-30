@@ -12,6 +12,8 @@ library. Your code can stay as it is.
 
 These are means for public pictures, on an AMD EPYC 9V74. A Worker needs about twice as long.
 
+- **Smaller AVIF files with transparency:** For the same score of SSIMULACRA2, they take 36 % fewer bytes than with 0.5.0. Colors
+  that nobody sees become similar to those around them. This is for 20 pictures at 360 pixels.
 - **Larger sources:** A still AVIF file can have 12,000,000 pixels instead of 4,194,304.
 - **Less memory:** Reading a photo with 0.8 megapixels takes 11 MiB of WebAssembly memory instead of 25.
 - When a picture gets at most half as wide and high, the last filters of the AV1 format are left out. Nobody sees that, but

@@ -54,6 +54,18 @@ planes_at(const uint8_t *rgba, int width, int height, int x, int y, int half, do
 	planes[2] = 128 + (sum[0] - luma) / 1.402;
 }
 
+/* Are the pixels hardly seen of which a sample is the color? Then it can be any other one. */
+static int
+is_faint(const uint8_t *rgba, int width, int height, int x, int y, int half)
+{
+	for (int i = 0; i < 1 + 3 * half; i++) {
+		const int across = half ? (x & ~1) + (i & 1) : x, down = half ? (y & ~1) + (i >> 1) : y;
+		if (across < width && down < height && rgba[4 * (down * width + across) + 3] < 32)
+			return 1;
+	}
+	return 0;
+}
+
 /* Compare a decoded picture with its source. */
 static void
 compare(const char *name, const avifImage *im, const uint8_t *rgba, int quality)
@@ -75,7 +87,8 @@ compare(const char *name, const avifImage *im, const uint8_t *rgba, int quality)
 			planes_at(rgba, width, height, x, y, half, expected);
 			for (int k = 0; k < 3; k++) {
 				const int h = k ? half : 0, is = im->yuvPlanes[k][(y >> h) * im->yuvRowBytes[k] + (x >> h)];
-				errors[k] += (is - expected[k]) * (is - expected[k]);
+				if (exact || !is_faint(rgba, width, height, x, y, h))
+					errors[k] += (is - expected[k]) * (is - expected[k]);
 				if (exact && is != p[k == 0 ? 1 : k == 1 ? 2 : 0]) {
 					fail("%s: plane %d is %d at %d, %d", name, k, is, x, y);
 					return;

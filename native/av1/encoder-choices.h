@@ -56,3 +56,10 @@
 #define CALM 7.0f
 #define LEAST_CONTRAST 64.0f
 #endif
+
+/* Pixels with less alpha than 2 to the power of this are hardly seen. They get a part of their color from the pixels around
+ * them. */
+#ifndef FAINT_LOG
+#define FAINT_LOG 5
+#endif
+#define FAINT (1 << FAINT_LOG)

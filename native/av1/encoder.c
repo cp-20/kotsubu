@@ -6,6 +6,7 @@
 #include "encoder-colors.h"
 #include "encoder-exact.h"
 #include "encoder-headers.h"
+#include "encoder-hidden.h"
 #include "encoder-levels.h"
 
 /* Tests look at the pixels of a superblock when it is complete. */
@@ -62,6 +63,7 @@ struct Av1 {
 	uint16_t tables[8 * PROBABILITY_VECTORS] __attribute__((aligned(16)));
 	Coder coder;
 	Scene scene;
+	Seen seen;
 	Exact exact;
 	uint32_t words[MOST_WORDS];
 };
@@ -396,8 +398,13 @@ load_superblock(Av1 *a, const Av1Picture *p)
 		for (int y = 0; y < SIDE; y++)
 			corner[y * PITCH - 1] = corner[y * PITCH + last];
 	}
-	const size_t stride = p->stride;
-	const uint8_t *const from = p->rgba ? p->rgba + a->y * stride + 4 * a->x : NULL;
+	const uint8_t *from = p->rgba ? p->rgba + a->y * p->stride + 4 * a->x : NULL;
+	size_t stride = p->stride;
+	a->seen.hidden = 0;
+	if (p->rgba && !a->settings.alpha && !a->lossless && hide_colors(&a->seen, from, stride, width, height)) {
+		from = a->seen.pixels;
+		stride = SEEN_STRIDE;
+	}
 	if (!p->rgba)
 		load_planes(planes, p, a->x, a->y, a->right, a->bottom, a->scene.halved);
 	else if (a->settings.alpha)
@@ -416,12 +423,14 @@ load_superblock(Av1 *a, const Av1Picture *p)
 
 /* The mean logarithm of the variances of all blocks with 8 x 8 pixels in a superblock */
 STEP float
-contrast_of(const uint8_t *at, int right, int bottom)
+contrast_of(const uint8_t *at, int right, int bottom, uint64_t hidden)
 {
 	float sum = 0, product = 1;
 	int count = 0;
 	for (int y = 0; y < bottom; y += 8, at += 8 * PITCH) {
 		for (int x = 0; x < right; x += 8) {
+			if (hidden >> (y + x / 8) & 1)
+				continue;
 			vec all = wasm_i16x8_const_splat(0), squares = wasm_i32x4_const_splat(0);
 			for (int i = 7; i >= 0; i--) {
 				const vec row = load_low16(at + i * PITCH + x);
@@ -437,14 +446,14 @@ contrast_of(const uint8_t *at, int right, int bottom)
 			}
 		}
 	}
-	return (sum + __builtin_log2f(product)) / (float) count;
+	return count ? (sum + __builtin_log2f(product)) / (float) count : CALM;
 }
 
 /* Choose the quantizer of a superblock, and calculate it if it's a new one. */
 STEP void
 choose_quantizer(Av1 *a)
 {
-	const float more = STEPS_BY_CONTRAST * (contrast_of(a->scene.pixels[LUMA] + CORNER, a->right, a->bottom) - CALM);
+	const float more = STEPS_BY_CONTRAST * (contrast_of(a->scene.pixels[LUMA] + CORNER, a->right, a->bottom, a->seen.hidden) - CALM);
 	int change = (int) __builtin_rintf(more);
 	change = change < -MOST_LESS ? -MOST_LESS : change > MOST_MORE ? MOST_MORE : change;
 	while (a->quantizer + change * STEP_OF_INDEX < 1)
