@@ -217,7 +217,7 @@ export default [
     ["a block behind one with all coefficients begins one bit too late", lanes, "lane_listed_again", "\tSAYS_REPEATED(i,", "\tif (!kind_of(x))\n\t\tx -= at_place(1);\n\tSAYS_REPEATED(i,"],
     ["the last two lanes write into the same list", lanes, "lanes_split", ".list = list_start(i), .met", ".list = list_start(i - i / 3), .met"],
     ["the second piece of a lane can go beyond its list", lanes, "lane_done", "+ 4 * ROUNDS > list_start(i) + lanes_list())", "+ 4 * ROUNDS > list_start(i + 1) + lanes_list())"],
-    ["a lane has room up to the end of all lists", lanes, "lane_event", "block_of(lane_x[i]) > lane_room[i])", "block_of(lane_x[i]) > lanes.room)"],
+    ["a lane has room up to the end of all lists", lanes, "lane_event", "block_of(lane_x[i]) > lane_room[i])", "block_of(lane_x[i]) > lanes.room)", calls("lane_meets")],
     ["the second piece of a lane begins on a block of the first one", lanes, "lane_done", "piece_of(i)->n + 1 + MCU_BLOCKS;", "piece_of(i)->n;"],
     ["a number of a lane goes one place too far to the front", lanes, "lane_listed", "index_of(lane_x[i])] = listed", "index_of(lane_x[i]) - 1] = listed"],
     ["a lane goes back to blocks that it has passed", lanes, "lanes_check", "room_at(to + passed)", "room_at(to - passed)"],
@@ -225,7 +225,7 @@ export default [
     ["the lists have the place of the next bit instead of the one where a block begins", lanes, "lane_listed", "= listed(lane_x[i]);", "= listed(lane_x[i] - at_place(1));"],
     ["a block that begins behind one with all coefficients is listed one bit too late", lanes, "lane_listed_again", "number_at(lane_to[i] + index_of(x)) = listed(x);", "number_at(lane_to[i] + index_of(x)) = listed(x - at_place(1));"],
     ["a value that isn't plain changes where its block begins", lanes, "lane_value", "*item &= ~from_low(PLAIN);", "*item &= ~from_low(PLAIN) - at_place(1);"],
-    ["a piece has a block that isn't complete", lanes, "lane_event", "a->n = zero + k;", "a->n = zero + k + 1;"],
+    ["a piece has a block that isn't complete", lanes, "lane_event", "a->n = zero + k;", "a->n = zero + k + 1;", gives],
     ["a block that begins after a turn is listed where the last one was", lanes, "lane_continues", "a->list + ++a->n) = listed(x);", "a->list + a->n++) = listed(x);", calls("says_began")],
     ["a block that begins after a turn is listed one bit too late", lanes, "lane_starts", "a->list + a->n) = listed(x);", "a->list + a->n) = listed(x - at_place(1));"],
 ];
