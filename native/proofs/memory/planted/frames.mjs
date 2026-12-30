@@ -7,6 +7,10 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    ["a WebP search stops at arbitrary chunks in front of ANMF", "webp-file.c", "webp_frame", "if (more <= 0)\n\t\t\treturn 422;", "if (more <= 0 || c.name != FRAME)\n\t\t\treturn 422;", gives],
+    ["a small ANMF frame needs a 64-byte header", "webp-file.c", "webp_frame", "if (c.data.size < 16)\n\t\treturn 422;", "if (c.data.size < 64)\n\t\treturn 422;", gives],
+    ["a valid ANMF picture that fills the canvas is refused", "webp-file.c", "webp_frame", "return r->w > f->w - r->x || r->h > f->h - r->y ? 422 : 0;", "return r->w >= f->w - r->x || r->h > f->h - r->y ? 422 : 0;", gives],
+    ["a WebP frame stops looking at the first ALPH chunk", "webp-file.c", "webp_frame", "if (c.name == ALPHA && !p->alpha.at)", "if (c.name == ALPHA) break;\n\t\tif (c.name == ALPHA && !p->alpha.at)", gives],
     ["the APNG backup search overlooks ordinary fcTL chunks", "apng.c", "has_temporary_frame", "size == EMPTY_CHUNK + 26 && a->data[at + 8 + 24] == PREVIOUS", "size == EMPTY_CHUNK + 27 && a->data[at + 8 + 24] == PREVIOUS", "a control asking for restoration stops the search"],
     ["an APNG backup search moves one byte too little", "apng.c", "has_temporary_frame", "stops the search\");)\n\t\tat += size;", "stops the search\");)\n\t\tat += size - 1;", loop],
     ["the APNG search stops for a background frame", "apng.c", "has_temporary_frame", "a->data[at + 8 + 24] == PREVIOUS", "a->data[at + 8 + 24] == BACKGROUND", gives],

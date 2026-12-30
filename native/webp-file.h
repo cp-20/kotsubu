@@ -44,6 +44,10 @@ typedef struct {
 	int duration;                /* in ms */
 	int blend, gone;             /* Is it drawn over the canvas? Is it only there until the next one? */
 	WebpPicture picture;
+#ifdef CBMC
+	/* An exhausted walk, a short or invalid header or a rectangle beyond the canvas. */
+	int refused;
+#endif
 } WebpFrame;
 
 /* What a proof has to know about them */
@@ -78,6 +82,7 @@ PROMISE(
 	needs(object(f, sizeof(*f)) && CHUNKS(f) && object(data, f->end) && object(frame, sizeof(*frame)))
 	writes(f->next, f->walk, *frame)
 	gives(f->next <= f->end && CHUNKS_WALKED(f))
+	gives(!returned || frame->refused)
 	/* It is the next one of the walk. */
 	gives(returned || before(f->walk.ended) || (!f->walk.ended && f->walk.frames == before(f->walk.frames) + 1))
 	gives(returned || (frame->duration >= 0 && frame->duration <= 0xffffff && frame->gone >= 0 && frame->gone <= 1))

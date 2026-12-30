@@ -192,22 +192,28 @@ webp_file(WebpFile *f, const uint8_t *data, size_t size)
 	return animated || (f->still.w == f->w && f->still.h == f->h) ? 0 : 422;
 }
 
+/* Proof: separate; z3; parts 3 */
 int
 webp_frame(WebpFile *f, const uint8_t *data, WebpFrame *frame)
 {
 	Chunk c = { 0 };
+	only_proof(frame->refused = 0;)
 	do
 	LOOP(
-		writes(c, f->next, f->walk)
+		writes(c, f->next, f->walk, frame->refused)
 		keeps(f->next <= f->end && CHUNKS_WALKED(f) && !f->walk.ended == !entered(f->walk.ended) && f->walk.frames == entered(f->walk.frames))
 		lessens(f->end - f->next)
 	)
 	{
 		const int more = webp_chunk(data, &f->next, f->end, &c);
 		walk_chunk(f->walk, data);
+		only_proof(frame->refused = f->walk.ended;)
 		if (more <= 0)
 			return 422;
 	} while (c.name != FRAME);
+	only_proof(__CPROVER_assert(f->walk.ended || (f->walk.frame == c.data.at - 8 && c.data.size == WEBP_FOUR(data, f->walk.frame + 4)),
+		"the frame length belongs to the next ANMF chunk");)
+	only_proof(frame->refused = !WEBP_ANMF_HEADER(c.data.size);)
 	if (c.data.size < 16)
 		return 422;
 	const uint8_t *const d = data + c.data.at;
@@ -226,7 +232,7 @@ webp_frame(WebpFile *f, const uint8_t *data, WebpFrame *frame)
 	WebpPicture *const p = &frame->picture;
 	while (webp_chunk(data, &at, end, &c) > 0)
 	LOOP(
-		writes(at, c, p->alpha, walk)
+		writes(at, c, p->alpha, walk, frame->refused)
 		keeps(at <= end && INSIDE(p->alpha, end))
 		keeps(WALKS_AT(walk, at, end) && walk.picture == 0)
 		lessens(end - at)
@@ -236,6 +242,9 @@ webp_frame(WebpFile *f, const uint8_t *data, WebpFrame *frame)
 		if (c.name == ALPHA && !p->alpha.at)
 			p->alpha = c.data;
 		if (c.name == LOSSY || c.name == LOSSLESS) {
+			only_proof(__CPROVER_assert(walk.picture == c.data.at - 8 && c.data.size == WEBP_FOUR(data, walk.picture + 4) &&
+				(c.name == LOSSLESS) == (WEBP_FOUR(data, walk.picture) == WEBP_NAMED_VP8L), "the first picture supplies the header");)
+			only_proof(frame->refused = !WEBP_PICTURE_HEADER(data + c.data.at, c.data.size, c.name == LOSSLESS);)
 			if (webp_picture(data, c.data, c.name == LOSSLESS, p))
 				return 422;
 			/* The frame repeats this size. */
@@ -243,8 +252,10 @@ webp_frame(WebpFile *f, const uint8_t *data, WebpFrame *frame)
 			r->h = p->h;
 			only_proof(__CPROVER_assert(walk.picture == c.data.at - 8 && webp_says_size(data + c.data.at - 8, r->w, r->h), "the frame has the size of its picture");)
 			only_proof(__CPROVER_assert(r->x == said.place.x && r->y == said.place.y && frame->gone == said.gone, "it stays at this place");)
+			only_proof(frame->refused = !WEBP_FRAME_FITS(f->w, f->h, r->x, r->y, r->w, r->h);)
 			return r->w > f->w - r->x || r->h > f->h - r->y ? 422 : 0;
 		}
 	}
+	only_proof(walk_chunk(walk, data); frame->refused = walk.ended && !walk.picture;)
 	return 422;
 }
