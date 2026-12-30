@@ -9,7 +9,7 @@ enum { SAMPLES_MEMORY = 1 << 20, MOST_SAMPLES_SCANS = 32 };
 #define SAMPLES_CHANGE(r) FIELDS(r, base, filled), TABLE_CHANGES, whole((r)->coefficients), whole((r)->samples); \
 	IF_ANY((r)->kept); IF_ANY((r)->kept_input)
 
-/* Proof: no-tables */
+/* Proof: closed-tables; separate; no-tables */
 int
 jpeg_samples_tables(JpegReader *r, const uint8_t *file, size_t size)
 {
@@ -138,7 +138,7 @@ PROMISE(
 	return status == PICTURE_ENDS ? 0 : status > 0 ? status : 422;
 }
 
-/* Proof: no-tables */
+/* Proof: closed-tables; separate; no-tables */
 int
 jpeg_samples_start(JpegReader *r, const uint8_t *file, size_t size, int ycc)
 {

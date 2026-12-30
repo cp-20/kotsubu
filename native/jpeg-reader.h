@@ -391,7 +391,7 @@ PROMISE(
 	needs(object(r, sizeof(JpegReader)) && r->components == 0 && r->pos == 0 && READER_INPUT(r) && READER_EMPTY(r) && NOT_BEGUN(r) && HEADER_STATE(r))
 	needs(object(file, size))
 	writes(JPEG_TABLES)
-	writes(whole(r), whole(r->scan), whole(r->codes), whole(r->input), heap)
+	writes(whole(r), whole(r->scan), whole(r->codes), whole(r->input), heap ALSO(begun_says) ALSO(coded_say) ALSO(whole(known_say)))
 	gives(points(r->scan, before(r->scan)) && points(r->codes, before(r->codes)) && points(r->input, before(r->input)))
 	gives(returned ? READER_OWNED(r) : SAMPLES_READY(r))
 	JPEG_STEPS(r)
