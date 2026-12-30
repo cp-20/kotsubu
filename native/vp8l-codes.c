@@ -9,6 +9,7 @@
 /* Codeword k is the first one that has these FIRST_BITS bits. */
 #define TABLE_PLACES (1 << (MOST_CODE_BITS - FIRST_BITS))
 #define FIRST_OF_TABLE(k, length) ((k) >= any_ends[(length) - 1] && (k) < any_ends[length] && PLACE(k, length) % TABLE_PLACES == 0)
+#include "proofs/memory/vp8l-room.h"
 
 /* The compiled code has a load instead of last_bits(), which gives the same. Proof: z3 */
 int
@@ -129,10 +130,11 @@ PROMISE(
 	gives(returned < 1u << bits)
 	gives(!(ITS_CODE(c) && ANY_CODEWORD) || (table[LOWEST(any_bits, bits)] == (any_n <= bits ? c->entries[any_k] : TOO_LONG) &&
 		IS_CODE(returned, any_ends[bits], bits)))
+	gives(!COMPLETE_LENGTHS(c) || IS_CODE(returned, any_ends[bits], bits))
 )
 {
 #ifdef CBMC
-	const int known = ITS_CODE(c) && ANY_CODEWORD;
+	const int known = ITS_CODE(c) && ANY_CODEWORD, ordered = COMPLETE_LENGTHS(c);
 #endif
 	unsigned code = 0;
 	int k = 0;
@@ -141,7 +143,7 @@ PROMISE(
 	LOOP(
 		writes(length, k, code, bytes(table, 2 << bits))
 		keeps(length >= 1 && length <= bits + 1 && k >= 0 && k <= MOST_SYMBOLS && code < 1u << (length - 1))
-		keeps(!known || (k == any_ends[length - 1] && IS_CODE(code, k, length)))
+		keeps(!ordered || (k == any_ends[length - 1] && IS_CODE(code, k, length)))
 		keeps(!known || table[LOWEST(any_bits, length - 1)] == (any_n < length ? c->entries[any_k] : TOO_LONG))
 		lessens(bits + 1 - length)
 	)
@@ -153,7 +155,7 @@ PROMISE(
 		LOOP(
 			writes(k, code, bytes(table, 2 << bits))
 			keeps(k >= 0 && k <= MOST_SYMBOLS && code < 2u * half)
-			keeps(!known || (k >= any_ends[length - 1] && k <= any_ends[length] && IS_CODE(code, k, length)))
+			keeps(!ordered || (k >= any_ends[length - 1] && k <= any_ends[length] && IS_CODE(code, k, length)))
 			keeps(!known || table[LOWEST(any_bits, length)] == (any_n <= length && any_k < k ? c->entries[any_k] : TOO_LONG))
 			lessens(MOST_SYMBOLS - k)
 		)
@@ -420,12 +422,13 @@ PROMISE(
 	needs(length > FIRST_BITS && length <= MOST_CODE_BITS && k >= 0 && k <= MOST_SYMBOLS)
 	writes()
 	gives(returned >= 1 && returned <= MOST_CODE_BITS - FIRST_BITS)
+	gives(!(COMPLETE_LENGTHS(c) && FIRST_OF_TABLE(k, length)) || END_OF_LENGTH(7 + returned) < PLACE(k, length) + TABLE_PLACES)
 	gives(!(ITS_CODE(c) && ANY_CODEWORD && FIRST_OF_TABLE(k, length) && PLACE(any_k, any_n) >> (MOST_CODE_BITS - FIRST_BITS) == PLACE(k, length) >> (MOST_CODE_BITS - FIRST_BITS)) ||
 		any_n <= FIRST_BITS + returned)
 )
 {
 #ifdef CBMC
-	const int known = ITS_CODE(c) && ANY_CODEWORD && FIRST_OF_TABLE(k, length);
+	const int known = COMPLETE_LENGTHS(c) && FIRST_OF_TABLE(k, length);
 #endif
 	int bits = length - FIRST_BITS, free = places(1, FIRST_BITS) - places(c->ends[length] - k, length);
 	for (; free > 0 && FIRST_BITS + bits < MOST_CODE_BITS; bits++)
@@ -433,6 +436,7 @@ PROMISE(
 		writes(bits, free)
 		keeps(bits >= 1 && bits <= MOST_CODE_BITS - FIRST_BITS && free >= -MOST_SYMBOLS * 64 && free <= 128 + MOST_SYMBOLS * (256 - (128 >> bits)))
 		keeps(!known || free == PLACE(k, length) + (1 << (MOST_CODE_BITS - FIRST_BITS)) - PLACE(any_ends[FIRST_BITS + bits], FIRST_BITS + bits))
+		keeps(!known || END_OF_LENGTH(7 + bits) < PLACE(k, length) + TABLE_PLACES)
 		lessens(MOST_CODE_BITS - bits)
 	)
 		free -= places(c->ends[FIRST_BITS + bits + 1] - c->ends[FIRST_BITS + bits], FIRST_BITS + bits + 1);
@@ -500,24 +504,41 @@ typedef struct {
 #define SHORT_RIGHT(table, c) (any_n > FIRST_BITS || ANY_FIRST(table) == (c)->entries[any_k])
 /* The first k codewords are in the tables. */
 #define TABLES_RIGHT(table, s, c, k) (ROOM_RIGHT(table, s, k) && LONG_RIGHT(table, c, k) && SHORT_RIGHT(table, c))
+
+static void
+empty_seconds(const SecondTable *s, PaidSeconds *paid)
+PROMISE(
+	needs(object(paid, sizeof(*paid)))
+	needs(object(s, sizeof(*s)) && s->first == -1 && s->end == 256)
+	writes(RECORD_PLACEMENT(paid))
+	gives(SECOND_PAID(paid, s))
+)
+{
+	*paid = (PaidSeconds) { s->first, s->end };
+}
 #endif
 
 /* Enter codeword k, which has more than FIRST_BITS bits. Returns 0 if there is no room for a new table. */
-/* Proof: z3; parts 5 */
+/* Proof: closed-tables; z3; parts 5 */
 INLINE int
-enter_codeword(uint16_t *table, int room, const PrefixCode *c, int k, unsigned code, int length, SecondTable *s)
+enter_codeword(uint16_t *table, int room, const PrefixCode *c, int k, unsigned code, int length, SecondTable *s only_proof(, int ordered, int known, int fits, PaidSeconds *paid))
 PROMISE(
+	needs(object(paid, sizeof(*paid)))
 	needs(room >= 1 << FIRST_BITS && room <= 1 << 12 && object(table, 2 * room))
 	needs(object(c, sizeof(PrefixCode)) && c->count > 1 && CODE_RIGHT(c) && object(s, sizeof(*s)) && SECOND_INSIDE(s, room))
 	needs(length > FIRST_BITS && length <= MOST_CODE_BITS && k >= 0 && k < MOST_SYMBOLS && code < 1u << length)
-	needs(!ANY_ENTRY(c) || (k >= any_ends[length - 1] && k < any_ends[length] && IS_CODE(code, k, length) && NEAR_TABLE(s, k, length) &&
-		TABLES_RIGHT(table, s, c, k)))
-	writes(whole(s), bytes(table, 2 * room))
+	needs(ordered == COMPLETE_LENGTHS(c) && known == ANY_ENTRY(c) && fits == LONG_TABLES_FIT(c, room))
+	needs(!ordered || (k >= any_ends[length - 1] && k < any_ends[length] && IS_CODE(code, k, length) && NEAR_TABLE(s, k, length)))
+	needs(!known || TABLES_RIGHT(table, s, c, k))
+	needs(!fits || SECOND_PAID(paid, s))
+	writes(whole(s), bytes(table, 2 * room), RECORD_PLACEMENT(paid))
 	gives(!returned || SECOND_INSIDE(s, room))
-	gives(!returned || !ANY_ENTRY(c) || NEAR_TABLE(s, k + 1, length))
-	gives(!returned || !ANY_ENTRY(c) || ROOM_RIGHT(table, s, k + 1))
-	gives(!returned || !ANY_ENTRY(c) || LONG_RIGHT(table, c, k + 1))
-	gives(!returned || !ANY_ENTRY(c) || SHORT_RIGHT(table, c))
+	gives(!returned || !ordered || NEAR_TABLE(s, k + 1, length))
+	gives(!fits || returned)
+	gives(!fits || SECOND_PAID(paid, s))
+	gives(!returned || !known || ROOM_RIGHT(table, s, k + 1))
+	gives(!returned || !known || LONG_RIGHT(table, c, k + 1))
+	gives(!returned || !known || SHORT_RIGHT(table, c))
 )
 {
 #ifdef CBMC
@@ -528,6 +549,7 @@ PROMISE(
 	const int first = code & ((1 << FIRST_BITS) - 1);
 	if (first != s->first) {
 		const int bits = more_bits(c, k, length);
+		only_proof(if (fits) prefix_fits(room, PREFIX_OF(first), bits, s->first, s->end, paid, first);)
 		*s = (SecondTable) { s->end, bits, first, s->end + (1 << bits) };
 		if (s->end > room)
 			return 0;
@@ -538,15 +560,16 @@ PROMISE(
 }
 
 /* The same with a promise that only looks at the entries of the code */
-/* Proof: z3; parts 3 */
+/* Proof: closed-tables; z3; parts 3 */
 INLINE int
 enter_codewords(uint16_t *table, int room, const PrefixCode *c)
 PROMISE(
 	needs(room >= 1 << FIRST_BITS && room <= 1 << 12 && object(table, 2 * room))
 	needs(object(c, sizeof(PrefixCode)) && CODE_RIGHT(c))
-	writes(bytes(table, 2 * room))
+	writes(bytes(table, 2 * room) ALSO(second_placed))
 	gives(!returned || TABLE_RIGHT(table, room, c))
 	gives(returned || !ONLY_FIRST_TABLE(c))
+	gives(returned || !LONG_TABLES_FIT(c, room))
 )
 {
 	if (c->count <= 2) {
@@ -555,32 +578,36 @@ PROMISE(
 	}
 #ifdef CBMC
 	const int known = ANY_ENTRY(c), only_first = ONLY_FIRST_TABLE(c);
+	const int ordered = COMPLETE_LENGTHS(c), fits = LONG_TABLES_FIT(c, room);
 #endif
 	unsigned code = enter_short_codes(table, FIRST_BITS, c);
 	SecondTable s = { .first = -1, .end = 1 << FIRST_BITS };
+	only_proof(PaidSeconds paid; empty_seconds(&s, &paid);)
 	int k = c->ends[FIRST_BITS];
 	for (int length = FIRST_BITS + 1; length <= MOST_CODE_BITS; length++)
 	LOOP(
-		writes(length, k, code, s, bytes(table, 2 * room))
+		writes(length, k, code, s, paid, bytes(table, 2 * room) ALSO(second_placed))
 		keeps(length > FIRST_BITS && length <= MOST_CODE_BITS + 1 && k >= 0 && k <= MOST_SYMBOLS && code < 1u << (length - 1))
 		keeps(SECOND_INSIDE(&s, room))
-		keeps(!known || (k == any_ends[length - 1] && (length > MOST_CODE_BITS || (IS_CODE(code, k, length) && NEAR_TABLE(&s, k, length)))))
+		keeps(!ordered || (k == any_ends[length - 1] && (length > MOST_CODE_BITS || (IS_CODE(code, k, length) && NEAR_TABLE(&s, k, length)))))
+		keeps(!fits || SECOND_PAID(&paid, &s))
 		keeps(!known || TABLES_RIGHT(table, &s, c, k))
 		keeps(!only_first || k == any_ends[MOST_CODE_BITS])
 		lessens(MOST_CODE_BITS + 1 - length)
 	)
 		for (; k < c->ends[length]; k++, code = next_code(code, 1u << length))
 		LOOP(
-			writes(k, code, s, bytes(table, 2 * room))
+			writes(k, code, s, paid, bytes(table, 2 * room) ALSO(second_placed))
 			keeps(k >= 0 && k <= MOST_SYMBOLS && code < 1u << length)
 			keeps(SECOND_INSIDE(&s, room))
-			keeps(!known || (k >= any_ends[length - 1] && k <= any_ends[length] && IS_CODE(code, k, length)))
-			keeps(!known || NEAR_TABLE(&s, k, length))
+			keeps(!ordered || (k >= any_ends[length - 1] && k <= any_ends[length] && IS_CODE(code, k, length)))
+			keeps(!ordered || NEAR_TABLE(&s, k, length))
+			keeps(!fits || SECOND_PAID(&paid, &s))
 			keeps(!known || TABLES_RIGHT(table, &s, c, k))
 			keeps(!only_first || k == any_ends[MOST_CODE_BITS])
 			lessens(MOST_SYMBOLS - k)
 		)
-			if (!enter_codeword(table, room, c, k, code, length, &s))
+			if (!enter_codeword(table, room, c, k, code, length, &s only_proof(, ordered, known, fits, &paid)))
 				return 0;
 	return 1;
 }

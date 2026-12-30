@@ -3,6 +3,16 @@ import { calls, gives, keeps, value } from "./reasons.mjs";
 
 const symbols = "vp8l-symbols.c", picture = "vp8l-picture.c", codes = "vp8l-codes.c";
 export default [
+    ["a doubling allows one extra entry at the following depth", "proofs/memory/vp8l-room.h", "pay_for_depth", "TABLES_COUNTED(used + (1 <<", "TABLES_COUNTED(used + 1 + (1 <<", gives],
+    ["the rounding loss at all depths is at most 119 entries", "proofs/memory/vp8l-room.h", "count_tables", "? 57 : 120", "? 57 : 119", gives],
+    ["the last prefix table always leaves an unused entry", "proofs/memory/vp8l-room.h", "tables_fit", "gives(ROOM_UP_TO(256) <= room)", "gives(ROOM_UP_TO(256) < room)", gives],
+    ["each table has room for one more bit than its longest suffix", "proofs/memory/vp8l-room.h", "prefix_fits", "ROOM_UP_TO(group) + (1 << bits) <= ROOM_UP_TO(group + 1)", "ROOM_UP_TO(group) + (2 << bits) <= ROOM_UP_TO(group + 1)", gives],
+    ["the first long code starts at the preceding prefix", "vp8l-codes.c", "enter_short_codes", "\treturn code;\n}", "\treturn code ^ 1;\n}", gives],
+    ["a short second table asks for one unnecessary bit", "vp8l-codes.c", "more_bits", "\treturn bits;\n}", "\treturn bits < MOST_CODE_BITS - FIRST_BITS ? bits + 1 : bits;\n}", gives],
+    ["a second table takes an extra entry", "vp8l-codes.c", "enter_codeword", "first, s->end + (1 << bits) };", "first, s->end + (1 << bits) + 1 };", gives],
+    ["the first suffix table starts past its uncharged prefix", codes, "empty_seconds", "s->first == -1 && s->end == 256", "s->first == -1 && s->end == 257", gives],
+    ["a table with long codes is always refused", "vp8l-codes.c", "enter_codewords", "if (!enter_codeword(table, room, c, k, code, length, &s only_proof(, ordered, known, fits, &paid)))\n\t\t\t\treturn 0;\n\treturn 1;\n}", "if (!enter_codeword(table, room, c, k, code, length, &s only_proof(, ordered, known, fits, &paid)))\n\t\t\t\treturn 0;\n\treturn c->ends[FIRST_BITS] == c->count;\n}", gives],
+    ["the caller refuses a complete table with a second lookup", "vp8l-codes.c", "build_table", "\treturn built;", "\treturn built && (c->count <= 2 || c->ends[FIRST_BITS] == c->count);", gives],
     // Copies
     ["a copy loads all vectors before it stores one", symbols, "copy_part",
         "store_vector(pixels, to, i, 0, load_vector(pixels, source, i, 0, room), room THESE_PLACES);\n\t\tstore_vector(pixels, to, i, 16, load_vector(pixels, source, i, 16, room), room THESE_PLACES);",

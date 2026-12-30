@@ -275,8 +275,13 @@ extern int any_k, any_n, any_bits, any_at; /* test/codes.c looks at all of them.
 #define TABLE_RIGHT(table, room, c) ((c)->count == 1 ? ANY_FIRST(table) == (c)->entries[0] : \
 	!ANY_ENTRY(c) || (any_n <= FIRST_BITS ? ANY_FIRST(table) == (c)->entries[any_k] : \
 	ANY_MORE(table) > 0 && ANY_SECOND(table) < (room) && (any_at != ANY_SECOND(table) || (table)[any_at] + FIRST_BITS == (c)->entries[any_k])))
-/* No second table is necessary. How large those of other codes can become is no proof, but the calculation of test/enough.mjs. */
+/* A code with no long words needs no second table. */
 #define ONLY_FIRST_TABLE(c) ((c)->count <= 2 || (ITS_CODE(c) && CODES_COMPLETE && any_ends[FIRST_BITS] == any_ends[MOST_CODE_BITS]))
+/* For the first table and all second tables, in entries. */
+#define COMPLETE_LENGTHS(c) (ITS_CODE(c) && CODES_COMPLETE)
+#define ALPHABET_FITS(room) ((room) >= 256 + any_ends[15] + 120 || ((room) >= COLOR_ROOM && any_ends[15] <= LITERALS) || \
+	((room) >= DISTANCE_ROOM && any_ends[15] <= DISTANCES))
+#define LONG_TABLES_FIT(c, room) (COMPLETE_LENGTHS(c) && ALPHABET_FITS(room))
 /* any_k is one of the codewords with any_n bits, and `more` others follow. */
 #define ANY_PLACE(c, more) (any_n >= 1 && any_n <= MOST_CODE_BITS && any_k >= (c)->ends[any_n - (any_n > 0)] && any_k < (c)->ends[any_n] - (more))
 /* The code is complete, shorter codewords come first, and those of the same length are in the order of
@@ -365,6 +370,7 @@ extern int any_k, any_n, any_bits, any_at; /* test/codes.c looks at all of them.
 #define TABLE_RIGHT(table, room, c) 1
 #define FIRST_TABLE_RIGHT(table, bits, c) 1
 #define ONLY_FIRST_TABLE(c) ((c)->count <= 2)
+#define LONG_TABLES_FIT(c, room) 0
 #define CODE_SORTED(c) 1
 #define SIZES_RIGHT(c) 1
 #endif
@@ -414,6 +420,7 @@ PROMISE(
 	gives(!returned || code == NO_CODE || (CODEWORDS_RIGHT(code, alphabet) && (!FIFTEEN(any_next) || TABLE_SAYS(table, room, code, any_next))))
 	gives(!returned || TABLE_RIGHT(table, room, c))
 	gives(returned || !ONLY_FIRST_TABLE(c))
+	gives(returned || !LONG_TABLES_FIT(c, room))
 );
 
 /* A table with only the codewords that have up to `bits` bits. The others have
