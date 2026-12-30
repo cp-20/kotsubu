@@ -4,6 +4,21 @@ import { calls, gives, keeps, value, writes } from "./reasons.mjs";
 const reader = "jpeg-reader.c", block = "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n";
 const front = "\tmemcpy(sums, s->last_dc, sizeof(sums));\n\tCursor in = cursor_of(&s->bits);\n\tconst uint8_t *const floor = s->bits.bytes + s->bits.floor;\n\tBlocks blocks";
 export default [
+    ["the next correction is taken two positions later", "proofs/memory/jpeg-corrections.h", "ac_later", "AC_LEADING(word << 1, AC_LESS(set))", "AC_LEADING(word << 2, AC_LESS(set))", gives],
+    ["the common end of a band forgets the leading one", reader, "block_ends", "const unsigned n = (1u << more) +", "const unsigned n = (1u << more) - 1 +", gives],
+    ["a common end keeps one bit of the suffix", reader, "block_ends", "drop(in, more);\n\treturn n;", "drop(in, more ? more - 1 : 0);\n\treturn n;", gives],
+    ["the first half of a long correction word comes one bit late", reader, "take_bits", "known = known << 32 | in->bits >> 32;", "known = known << 32 | in->bits >> 33;", gives],
+    ["shifting in the final bits keeps the old lowest bit", reader, "take_bits", "known = known << (n & 63) | in->bits >> 1 >> (~n & 63);", "known = known << (n & 63) | in->bits >> 1 >> (~n & 63) | (known & 1);", gives],
+    ["a word that fits is consumed twice", reader, "take_bits", "drop(in, n);\n\treturn known;", "drop(in, n);\n\tdrop(in, n);\n\treturn known;", gives],
+    ["a negative AC coefficient gains a positive correction", reader, "refine", "((v >> 31 | 1) * one)", "((v >> 31 | 1) * (v < 0 ? -one : one))", value],
+    ["each remaining coefficient takes the same correction bit", reader, "refine", "set &= set - 1, next <<= 1", "set &= set - 1, next <<= 0", value],
+    ["a coefficient gets the correction of its neighbor", reader, "refine", "& -(int) (next >> 63)", "& -(int) (next >> 62 & 1)", value],
+    ["new AC coefficients always start with a positive value", reader, "store_next", "one - (int) (negative >> (k & 63) & 1) * 2 * one;", "one - (int) (negative >> (k & 63) & 0) * 2 * one;", gives],
+    ["a new AC coefficient consumes the rest of the band", reader, "store_next", "return set & (set - 1);", "return 0;", gives],
+    ["the last new coefficient of four ignores its sign", reader, "store_new", "set = store_next(block, b, set, negative, one);\n\t}\n}", "set = store_next(block, b, set, 0, one);\n\t}\n}", value],
+    ["a band leaves one new coefficient behind", reader, "store_new", "while (set)\n\tLOOP(writes(set, bytes(block, BLOCK_BYTES(b->scale)))", "while (set && (set & (set - 1)))\n\tLOOP(writes(set, bytes(block, BLOCK_BYTES(b->scale)))", gives],
+    ["refinement never restores the DC value", reader, "fine_block", "*block = dc;\n\treturn f.new;", "*block = dc ^ 1;\n\treturn f.new;", gives],
+    ["the next block also belongs to the common end", reader, "fine_block", "*ends -= *ends > 0;\n\t*block = dc;", "*ends -= *ends > 1;\n\t*block = dc;", gives],
     ["a DC refinement uses the second bit of its group", reader, "add_bits", "((int16_t *) row)[to] |= (int) (bits >> 63) << low;", "((int16_t *) row)[to] |= (int) (bits >> 62 & 1) << low;", value],
     ["a DC refinement discards the previously decoded bits", reader, "add_bits", "((int16_t *) row)[to] |= (int) (bits >> 63) << low;", "((int16_t *) row)[to] = (int) (bits >> 63) << low;", value],
     ["the first coefficient erases its neighbor", reader, "add_bits", "((int16_t *) row)[to] |= (int) (bits >> 63) << low;", "((int16_t *) row)[to] |= (int) (bits >> 63) << low;\n\tif (x) ((int16_t *) row)[0] = 0;", value],

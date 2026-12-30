@@ -1525,10 +1525,21 @@ PROMISE(
 #undef first_bits
 #endif
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-corrections.h"
+#endif
+
 /* How many blocks end with this one. The value of the code tells how many
- * bits follow for that. */
+ * bits follow for that. Proof: values; separate; z3 */
 INLINE unsigned
-block_ends(Cursor *in, uint32_t e)
+block_ends(Cursor *in, uint32_t e only_proof(, const uint8_t *input))
+PROMISE(
+	needs(object(input, INPUT_ROOM))
+	LOOKS(input, in, 2)
+	gives(returned >= 1 && returned < 1u << 16)
+	tells(returned == AC_ENDS(before, e))
+	tells((before(in->count) & 63) < AC_LENGTH(e) || AC_PROGRESS(AC_LENGTH(e) + AC_EXTRA(e)))
+)
 {
 	const int more = VALUE_OF(e) & 15;
 	drop(in, e);
@@ -1570,7 +1581,7 @@ PROMISE(
 	if (STEP_OF(e) == STEP_SLOW)
 		e = slow_code(c, in->bits, low);
 	if (STEP_OF(e) == STEP_END) {
-		*ends = block_ends(in, e);
+		*ends = block_ends(in, e only_proof(, input));
 		return 0;
 	}
 	drop(in, e);
@@ -1686,19 +1697,25 @@ PROMISE(ROW(s, stop) needs(s->first) writes(OTHERS(s)))
 	s->x = x;
 }
 
-/* Another bit for each coefficient in `set`, from the top of `next` */
+/* Another bit for each coefficient in `set`, from the top of `next`. Proof: values; separate */
 INLINE void
 refine(int16_t *block, const Blocks *b, uint64_t set, uint64_t next, int one)
 PROMISE(
 	needs(object(b, sizeof(*b)) && b->scale <= 3 && within(PLACES_OF(b->scale), b->to, PLACES_OF(b->scale)))
 	needs(object(block, BLOCK_BYTES(b->scale)) && one >= 1 && one <= 1 << 13)
 	writes(bytes(block, BLOCK_BYTES(b->scale)))
+	tells(AC_DONE(before, 0))
 )
 {
 	const uint8_t *const to = BY_INDEX(b->to);
 	for (; set; set &= set - 1, next <<= 1)
-	LOOP(writes(set, next, bytes(block, BLOCK_BYTES(b->scale))) keeps(1) lessens(set))
+	LOOP(
+		writes(set, next, bytes(block, BLOCK_BYTES(b->scale)))
+		keeps(AC_DONE(entered, set) && AC_LATER(entered))
+		lessens(set)
+	)
 	{
+		only_proof(if (set & AC_WATCH) ac_later(set, next);)
 		int16_t *const p = (int16_t *) ((uint8_t *) block + to[-__builtin_ctzll(set)]);
 		const int v = *p;
 		*p = v + (((v >> 31 | 1) * one) & -(int) (next >> 63));
@@ -1708,11 +1725,14 @@ PROMISE(
 /* Move n of the next bits to the end of `known`. At least 32 of them must be
  * there, also behind a new coefficient of one bit. */
 FITS(MOST_CODE + 1 + 32, REFILLED);
+/* Proof: values; separate; z3 */
 INLINE uint64_t
 take_bits(const uint8_t *input, Cursor *in, uint64_t known, int n)
 PROMISE(
 	needs(object(input, INPUT_ROOM))
 	LOOKS(input, in, 2)
+	tells(before(n) < 0 || before(n) > 64 || (before(in->count) & 63) < 32 ||
+		(returned == AC_BITS_TAKEN(before) && AC_PROGRESS(before(n))))
 )
 {
 	(void) input;
@@ -1861,23 +1881,27 @@ PROMISE(
 	writes(bytes(block, BLOCK_BYTES((b)->scale)))
 
 /* Store the first coefficient in `set`, or something at the place of the first one of the block
- * if the set is empty. Returns the others. */
+ * if the set is empty. Returns the others. Proof: values */
 INLINE uint64_t
 store_next(int16_t *block, const Blocks *b, uint64_t set, uint64_t negative, int one)
-PROMISE(IN_SQUARE(b, block, one) gives(set ? returned < set : !returned))
+PROMISE(
+	IN_SQUARE(b, block, one)
+	gives(set ? returned < set : !returned)
+	tells(returned == AC_LESS(set) && AC_NEW(before, returned))
+)
 {
 	const int k = set ? __builtin_ctzll(set) : 64;
 	*(int16_t *) ((uint8_t *) block + BY_INDEX(b->to)[-k]) = one - (int) (negative >> (k & 63) & 1) * 2 * one;
 	return set & (set - 1);
 }
 
-/* Store the new coefficients in `set`, four at a time. */
+/* Store the new coefficients in `set`, four at a time. Proof: values; separate */
 INLINE void
 store_new(int16_t *block, const Blocks *b, uint64_t set, uint64_t negative, int one)
-PROMISE(IN_SQUARE(b, block, one))
+PROMISE(IN_SQUARE(b, block, one) tells(AC_NEW(before, 0)))
 {
 	while (set)
-	LOOP(writes(set, bytes(block, BLOCK_BYTES(b->scale))) keeps(1) lessens(set))
+	LOOP(writes(set, bytes(block, BLOCK_BYTES(b->scale))) keeps(AC_NEW(entered, set)) lessens(set))
 	{
 		set = store_next(block, b, set, negative, one);
 		set = store_next(block, b, set, negative, one);
@@ -1888,10 +1912,14 @@ PROMISE(IN_SQUARE(b, block, one))
 
 /* The next bit of the coefficients in a block. known: which of them are not
  * zero yet. ends: blocks without new ones, from this one on. Returns the set of
- * the new ones. */
+ * the new ones. Proof: values; separate */
 INLINE uint64_t
 fine_block(const Scan *s, const Blocks *b, Cursor *in, unsigned *ends, uint64_t known, int16_t *block)
-PROMISE(IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in))
+PROMISE(
+	IN_PROGRESSIVE(s, b, in, ends, block) IN_ONE_BLOCK(s, in)
+	tells(*block == before(*block))
+	tells(!before(*ends) || (!returned && *ends == before(*ends) - 1))
+)
 {
 	const uint64_t used = ((uint64_t) 2 << FOLLOWING(b->unused)) - 1;
 	const int16_t dc = *block;
