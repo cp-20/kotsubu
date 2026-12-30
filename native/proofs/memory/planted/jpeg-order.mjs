@@ -1,5 +1,5 @@
 // Mistakes in the order of the blocks of a JPEG scan, in its restart markers, and in which codes and tables they have, see ../planted.mjs
-import { gives, keeps, value, writes } from "./reasons.mjs";
+import { calls, gives, keeps, value, writes } from "./reasons.mjs";
 
 const reader = "jpeg-reader.c", block = "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n";
 const front = "\tmemcpy(sums, s->last_dc, sizeof(sums));\n\tCursor in = cursor_of(&s->bits);\n\tconst uint8_t *const floor = s->bits.bytes + s->bits.floor;\n\tBlocks blocks";
@@ -89,4 +89,7 @@ export default [
     ["horizontal sampling is read from the low nibble", "jpeg-reader.c", "read_frame_header", "c->h = p[1] >> 4;", "c->h = p[1] & 15;", value],
     ["vertical sampling is read from the high nibble", "jpeg-reader.c", "read_frame_header", "c->v = p[1] & 15;", "c->v = p[1] >> 4;", value],
     ["the gray row is allocated with the raw sampling height", "jpeg-reader.c", "read_frame_header", "c->h = c->v = 1;", "c->h = 1;", value],
+
+    ["the first part is handed a different DC table", "jpeg-reader.c", "read_scan_data", "const int status = read_picture(r, s, img);", "s->part[0].dc ^= 1;\n\tconst int status = read_picture(r, s, img);", calls("read_picture")],
+    ["the picture inherits a partial byte from an earlier scan", "jpeg-reader.c", "read_scan_data", "const int status = read_picture(r, s, img);", "s->bits.bits = 1;\n\tconst int status = read_picture(r, s, img);", calls("read_picture")],
 ];

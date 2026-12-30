@@ -5472,7 +5472,7 @@ PROMISE(
 }
 
 /* Read the data of the current scan, or pass it.
- * Proof: any-tables; cases FOR_PLANES */
+ * Proof: separate; cases FOR_PLANES */
 static int
 read_scan_data(JpegReader *r, Image *img)
 PROMISE(
