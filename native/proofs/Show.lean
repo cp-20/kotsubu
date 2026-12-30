@@ -6,7 +6,7 @@ import Spec.DeflatePlaces
 import Spec.LzwPlaces
 import Spec.Vp8Places
 import Spec.GifPlaces
-import Spec.JpegLimits
+import Spec.JpegStays
 
 /-! # What is in a file, as JSON
 
@@ -277,15 +277,24 @@ partial def showSquare (file : File) : IO Unit := do
 
 /-- For each quality, for brightness and colors: what is left for the square and for its mean if the writer looks at them,
     which knows each strength up to 0.3. Then for each wave its step,
-    and up to which part of it a level is left out, usually and if it stands alone -/
+    and up to which part of it a level is left out, usually and if it stands alone. Behind that are the tables of the
+    division, and for brightness those of the check. First, there are the waves, and how large and precise the strengths are. -/
 def showLimits : IO Unit := do
+  for k in List.range 8 do
+    IO.println s!"waves {" ".intercalate ((List.range 8).map fun i => toString (wave k (2 * i + 1)))}"
+  for k in List.range 64 do
+    IO.println s!"strength {JpegWritten.larger k} {JpegWritten.precise k}"
   for quality in List.range' 1 100 do
     for color in [false, true] do
       IO.println s!"{quality} {color.toNat} {64 * (JpegLimits.left quality - 45 / 100) ^ 2} {allowance quality - 1 / 2 - 52 / 100 - 3 / 80}"
+      let d := JpegWritten.divisionOf quality color
+      let c := JpegWritten.checkOfQuality quality
+      if !color then IO.println s!"check {c.rest} {c.mean}"
       for w in (JpegLimits.waves quality color).mergeSort (·.place ≤ ·.place) do
         let limit := JpegLimits.limit w.step (JpegLimits.own w.place) (JpegLimits.most (JpegLimits.leftOut quality color) w.step w.standard)
           (JpegLimits.unit w.place w.step)
         IO.println s!"{w.place} {w.step} {limit false} {limit true} {JpegLimits.unit w.place w.step}"
+        IO.println s!"tables {d.factor w.place} {d.shift w.place} {d.none w.place} {d.weak w.place}{if color then "" else s!" {c.scale w.place} {c.eight w.place} {c.half w.place}"}"
 
 def main (words : List String) : IO Unit := do
   if words = ["--jpeg-limits"] then

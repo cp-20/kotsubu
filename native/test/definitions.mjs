@@ -13,12 +13,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-    ADD_GREEN, FILTERS, LOSSLESS_MODES, MODES, averageColumns, averageRows, columnsOf, crossedPixel, difference, edges, limitsFor, losslessPrediction, low8, many, neighbours, pixel, predicted, predictionAt, predictionFor, range, rowsOf, shareOf, smoothed,
+    ADD_GREEN, FILTERS, JPEG_PLACES, LOSSLESS_MODES, MODES, averageColumns, averageRows, columnsOf, crossedPixel, difference, edges, jpegBack, jpegBehind, jpegFile, jpegFirst, jpegSecond, jpegWritten, limitsFor, losslessPrediction, low8, many, neighbours, pixel, predicted, predictionAt, predictionFor, range, rowsOf, shareOf, smoothed,
     subblock, unfiltered, whole,
 } from "./formulas.mjs";
 import { proven, provenInParts } from "./prove.mjs";
 import { turned } from "./reals.mjs";
-import { And, BitVec, BitVecVal, BoolVal, If, Not, Or, SignExt, UDiv, ZeroExt, substitute } from "./z3.mjs";
+import { LANES, lowest } from "./symbolic.mjs";
+import { And, BitVec, BitVecVal, BoolVal, Extract, If, Not, Or, SignExt, UDiv, ZeroExt, substitute } from "./z3.mjs";
 
 /* ---- Terms of Lean ---- */
 
@@ -59,8 +60,9 @@ const OPERATIONS = {
         if (b.low !== 2n || b.high !== 2n) throw new Error("only halves are rounded like this");
         return numberOf(If(a.term.lt(0), a.term.neg().shr(1).neg(), a.term.shr(1)), a.low / 2n, a.high / 2n);
     },
-    "min": (a, b) => numberOf(If(a.term.lt(b.term), a.term, b.term), smallest([a.low, b.low]), smallest([a.high, b.high])),
-    "max": (a, b) => numberOf(If(a.term.lt(b.term), b.term, a.term), largest([a.low, b.low]), largest([a.high, b.high])),
+    // A limit that is never reached isn't there.
+    "min": (a, b) => a.high <= b.low ? a : b.high <= a.low ? b : numberOf(If(a.term.lt(b.term), a.term, b.term), smallest([a.low, b.low]), smallest([a.high, b.high])),
+    "max": (a, b) => a.low >= b.high ? a : b.low >= a.high ? b : numberOf(If(a.term.lt(b.term), b.term, a.term), largest([a.low, b.low]), largest([a.high, b.high])),
     "abs": a => numberOf(If(a.term.lt(0), a.term.neg(), a.term), a.low > 0n ? a.low : a.high < 0n ? -a.high : 0n, largest([-a.low, a.high])),
     // A negative number becomes 0.
     "toNat": a => numberOf(If(a.term.lt(0), 0, a.term), largest([a.low, 0n]), largest([a.high, 0n])),
@@ -193,6 +195,31 @@ const COMPARED = {
         const all = pixels(..."abcde".slice(0, i)), done = Object.values(all).map(x => x.map(whole));
         return [inputsOf(all), predictionAt(10, i % 3, done.slice(i - i % 3), i < 3 ? null : done.slice(0, 3))];
     }])),
+    "jpeg written": () => {
+        const [strength, ...tables] = ["strength", "factor", "shift", "none", "weak"].map((name, i) => i ? many(64, k => ZeroExt(17, BitVec(`${name}${k}`, 15))) : words(name, 64).map(x => SignExt(16, x)));
+        const [factors, shifts, nones, weaks] = tables, { levels, stays } = jpegWritten({ strengths: strength, factors, shifts, nones, weaks }), upTo15 = list => [list, 0, 32767];
+        return [{ strength: [strength, -32768, 32767], factor: upTo15(factors), shift: upTo15(shifts), none: upTo15(nones), weak: upTo15(weaks) }, [...levels, ...stays.map(x => If(x, BitVecVal(1, 32), BitVecVal(0, 32)))]];
+    },
+    ...(() => {
+        const any = (name, count = 64) => words(name, count).map(x => SignExt(16, x)), some = (name, bits, count = 64) => many(count, k => ZeroExt(32 - bits, BitVec(`${name}${k}`, bits)));
+        const oneIf = x => If(x, BitVecVal(1, 32), BitVecVal(0, 32)), limits = some("limits", 31, 2), [rest, mean] = limits, all = { level: any("level"), kept: many(64, k => SignExt(30, BitVec(`kept${k}`, 2))), strength: any("strength"), waves: any("waves"), first: any("first"), behind: any("behind"),
+            scale: some("scale", 15), eight: some("eight", 15), half: some("half", 15) };
+        const inputs = (...names) => Object.fromEntries(names.map(name => [name, [all[name], ...(name === "kept" ? [-2, 1] : ["scale", "eight", "half"].includes(name) ? [0, 32767] : [-32768, 32767])]]));
+        const given = { levels: all.level, kept: all.kept, strengths: all.strength, scales: all.scale, eights: all.eight, halves: all.half, rest, mean, waves: all.waves, first: all.first, behind: all.behind };
+        // What the waves lose, and then the sums of its squares
+        const cuts = (lost, sums) => [lost.map(term => ({ term, low: 0, high: 4095 })), sums.map(term => ({ term, low: 0, high: 2 ** 32 - 1 }))];
+        return {
+            "jpeg stays file": () => { const x = jpegFile(all.level, all.kept, all.eight); return [inputs("level", "kept", "eight"), JPEG_PLACES.map(at => x[at])]; },
+            "jpeg stays back": () => { const x = many(8, i => SignExt(17, BitVec(`x${i}`, 15))); return [{ x: [x, -16384, 16383] }, jpegBack(x)]; },
+            "jpeg stays behind": () => { const value = any("value", 1); return [{ value: [value, -32768, 32767] }, [jpegBehind(value[0])]]; },
+            "jpeg stays first": () => {
+                // Lean has all products with 32 bits, and gets numbers from 0 to 65535 from them. The code only calculates their lowest 16 bits.
+                const x = jpegFirst(given), products = all.level.map((level, k) => LANES.mul(lowest(level, 16), lowest(all.eight[k], 16))), shifted = products.map(product => ZeroExt(16, product.add(0x8000)));
+                const within = term => substitute(term, products.map((product, k) => [product, Extract(15, 0, shifted[k]).sub(0x8000)]));
+                return [{ ...inputs("level", "kept", "strength", "scale", "eight", "half"), limits: [limits, 0, 2 ** 31 - 1] }, [within(oneIf(x.right))], () => BoolVal(true), [shifted.map(term => ({ term, low: 0, high: 65535 })), ...cuts(x.lost.map(within), [within(x.sum)])]]; },
+            "jpeg stays second": () => { const x = jpegSecond(given); return [{ ...inputs("strength", "scale", "half", "waves", "first", "behind"), limits: [limits, 0, 2 ** 31 - 1] }, [oneIf(x.right)], () => BoolVal(true), cuts([...x.lost, ...x.other], x.sums)]; },
+        };
+    })(),
     "lossless crossed": () => {
         const { element, x } = pixels("element", "x"), all = crossedPixel(x, element, null);
         const cuts = [[byte(all[2])], [byte(shareOf(element[1], x[1])), byte(shareOf(element[2], all[2]))]];

@@ -300,6 +300,8 @@ function provenInCases([path, result, formula], cases, known, limit) {
  * each other. A cut has a term, and low and high if it is in this range. Others depend on those. high can be a term. With
  * same, it's still known behind the cut that the term is equal to this one. few: see provenInCases()
  *
+ *  With local, two terms must agree even without the condition of this path. In a large sum, accidentally
+ *  matching a smaller term inside a summand should not make the solver try to establish it using the whole sum.
  * The code may calculate a value in another way. So this looks for all parts of the result that are equal to it for some
  * inputs, and proves that they always are. Then it goes on with any value in the range. That is more than necessary, but
  * nothing of what is in front of a cut is left. The same happens in the condition for this way through the function. */
@@ -310,7 +312,7 @@ export function provenInParts([path, result, formula], groups, known, limit = LI
     const later = x => swaps.reduce((x, swap) => substitute(x, [swap]), x), size = x => partsOf(x).length;
     const fit = (x, bits) => x.size === bits ? x : x.size > bits ? Extract(bits - 1, 0, x) : ZeroExt(bits - x.size, x);
     for (const group of groups) {
-        const cuts = group.map(({ term, low, high, same, few }) => ({ term: later(term), same: same && later(same), low, few, high: high === undefined ? null : isTerm(high) ? later(high) : BitVecVal(high, term.size) }))
+        const cuts = group.map(({ term, low, high, same, few, local }) => ({ term: later(term), same: same && later(same), low, few, local, high: high === undefined ? null : isTerm(high) ? later(high) : BitVecVal(high, term.size) }))
             .filter(({ term }) => !term.isVariable); // It has been cut already.
         const own = new Set(cuts.flatMap(({ term }) => partsOf(term).slice(1)));
         const parts = [...new Set([path, result].flatMap(x => partsOf(x)))].filter(x => x.size >= 4 && x.size <= 64 && !x.isVariable && x.value === null && !own.has(x));
@@ -320,10 +322,10 @@ export function provenInParts([path, result, formula], groups, known, limit = LI
             return numbers([...cuts.map(x => x.term), ...parts], values);
         });
         const replaced = new Map(), here = And(path, ...conditions), next = [];
-        for (const [k, { term, low, high, same, few }] of cuts.entries()) {
+        for (const [k, { term, low, high, same, few, local }] of cuts.entries()) {
             parts.forEach((part, i) => {
                 if (replaced.has(part) || !some.every(values => values[cuts.length + i] === values[k])) return;
-                if (proven([here, part, fit(term, part.size), []], known, limit)) replaced.set(part, fit(term, part.size));
+                if (proven([local ? BoolVal(true) : here, part, fit(term, part.size), []], known, limit)) replaced.set(part, fit(term, part.size));
             });
             if (!high) continue;
             const inside = And(ULE(BitVecVal(low, term.size), term), ULE(term, high));
@@ -661,6 +663,17 @@ function sample(module, name, f, values, count) {
     return { compared, machines };
 }
 
+/** Check the full statement on this path, including any answers supplied to
+ * calls. A disagreement on intermediate values alone does not refute it. */
+function refuseExample([path, result, formula], machine, i) {
+    if (isTrue(normal(result.eq(formula)))) return;
+    for (const { values } of machine.rehearsals) {
+        if (!isMet(result.ne(formula), values) || !isMet(path, values)) continue;
+        const inputs = valuesIn(values, path, result, formula);
+        throw new Refused(`result ${i} is wrong for ${inputs.map(([x, v]) => `${x.name} = ${v.value}`).join(", ") || "zeros"}`);
+    }
+}
+
 /** Returns the statements, and the machines after all runs. */
 function prove(module, name, f, values) {
     const groups = [], unfinished = new Set(), known = new Set(), proof = [];
@@ -694,7 +707,11 @@ function prove(module, name, f, values) {
         }
         if (machine?.assumptions.length) throw new Refused("only reals.mjs knows what the proof assumes");
         const statement = [machine ? machine.condition() : BoolVal(true), result, formula, machine ? [...machine.before] : [], cuts];
+        // For calls replaced by functions of their inputs, different answers can make
+        // a wrong choice immediately visible, even on a path too large to solve at once.
+        if (machine && !machine.isReal) refuseExample(statement, machine, proof.length);
         if (!isRight(statement, known)) {
+            if (machine?.isReal) refuseExample(statement, machine, proof.length);
             const example = exampleAgainst(statement);
             throw new Refused(example === null ? `z3 didn't decide whether result ${proof.length} is right` : `result ${proof.length} is wrong for ${example}`);
         }

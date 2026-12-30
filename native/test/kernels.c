@@ -1624,6 +1624,85 @@ jpeg_values(const int16_t *waves, int16_t *values)
 		wasm_v128_store(values + SIDE * j, x[j]);
 }
 
+/* Numbers on the way of square_stays(): the waves of the file, the values in one direction, and what is behind white and black */
+PROVE void
+jpeg_way(const int16_t *levels, const int16_t *kept, const Division *d, int16_t *way)
+{
+	vec x[SIDE], k[SIDE], y[SIDE];
+	for (int j = 0; j < SIDE; j++) {
+		x[j] = wasm_v128_load(levels + SIDE * j);
+		k[j] = wasm_v128_load(kept + SIDE * j);
+	}
+	file_waves(y, x, k, d);
+	for (int j = 0; j < SIDE; j++)
+		wasm_v128_store(way + SIDE * j, y[j]);
+	jpeg_values(way, way + SQUARE);
+	waves_behind(y);
+	for (int j = 0; j < SIDE; j++)
+		wasm_v128_store(way + 2 * SQUARE + SIDE * j, y[j]);
+}
+
+/* Does a square stay whose samples went behind white and black? Also writes what jpeg_way() does, and the strengths of what is
+ * behind white and black. */
+PROVE int
+jpeg_stays(const int16_t *levels, const int16_t *kept, const int16_t *strengths, const Division *d, int16_t *way)
+{
+	vec x[SIDE], k[SIDE], s[SIDE];
+	for (int j = 0; j < SIDE; j++) {
+		x[j] = wasm_v128_load(levels + SIDE * j);
+		k[j] = wasm_v128_load(kept + SIDE * j);
+		s[j] = wasm_v128_load(strengths + SIDE * j);
+	}
+	jpeg_way(levels, kept, d, way);
+	jpeg_behind(way + 2 * SQUARE, way + 3 * SQUARE);
+	return square_stays(x, k, s, d);
+}
+
+/* The levels for these strengths, as jpeg_written and jpeg_pushed have them. Returns whether one is large, or something is lost. */
+PROVE int
+jpeg_divided(const int16_t *strengths, const Division *d, const int16_t *lost, int8_t *levels, uint64_t *masks, int16_t *mean)
+{
+	vec x[SIDE], kept[SIDE], most = wasm_i64x2_const_splat(0);
+	for (int j = 0; j < SIDE; j++) {
+		x[j] = divided(wasm_v128_load(strengths + SIDE * j), d, j, kept);
+		most = wasm_i16x8_max(most, wasm_i16x8_abs(j ? x[j] : wasm_i16x8_replace_lane(x[j], 0, 0)));
+	}
+	wasm_v128_store16_lane(mean, x[0], 0);
+	store_levels(levels, masks, masks + 1, x, kept);
+	return wasm_v128_any_true(wasm_v128_or(wasm_v128_load(lost), wasm_i16x8_gt(most, SAME16(LARGE - 1))));
+}
+
+/* The levels of a block with samples behind white and black. In `numbers` are the strengths of the samples, and then those
+ * with what is behind. Then follows what jpeg_divided() makes from them and returns, and whether square_stays() says yes. If
+ * push_behind() ends before that, there are zeros. This is about pictures without stronger colors than usual. */
+PROVE void
+jpeg_pushed(const uint8_t *samples, int stride, const Division *d, int8_t *levels, uint64_t *masks, int16_t *mean, int16_t *numbers)
+{
+	const Blocks b = { .levels = levels, .masks = { masks, masks + 1 }, .means = mean, .count = 1 };
+	int16_t *const pushed = numbers + SQUARE, *const last = numbers + 4 * SQUARE, lost[SIDE];
+	vec s[SIDE], x[SIDE], kept[SIDE], most = wasm_i64x2_const_splat(0), more = most;
+	memset(pushed, 0, 6 * SQUARE + 6);
+	strengths_of(s, samples, stride);
+	for (int j = 0; j < SIDE; j++)
+		wasm_v128_store(numbers + SIDE * j, s[j]);
+	if (masks[0] && values_behind(x, s, samples, stride, d)) {
+		for (int j = 0; j < SIDE; j++)
+			x[j] = wasm_i16x8_shl(x[j], 3);
+		strengths_behind(x);
+		for (int j = 0; j < SIDE; j++) {
+			const vec sum = wasm_i16x8_add_sat(s[j], x[j]);
+			more = wasm_v128_or(more, wasm_v128_xor(sum, wasm_i16x8_add(s[j], x[j])));
+			wasm_v128_store(pushed + SIDE * j, sum);
+			x[j] = divided(sum, d, j, kept);
+		}
+		wasm_v128_store(lost, more);
+		last[1] = (int16_t) jpeg_divided(pushed, d, lost, (int8_t *) (pushed + SQUARE), (uint64_t *) (pushed + 2 * SQUARE), last);
+		if (!last[1])
+			last[2] = square_stays(x, kept, s, d) != 0;
+	}
+	push_behind(&b, 0, samples, NULL, stride, d);
+}
+
 /* What eight waves lose beyond their halves */
 PROVE void
 jpeg_losses(const int16_t *off, const int16_t *wave, const Division *d, int16_t *lost)
@@ -1647,6 +1726,26 @@ jpeg_levels(const uint8_t *samples, int stride, int n, const Division *d, int8_t
 			wasm_v128_store(exact + SQUARE * (n + i) + SIDE * j, times(x[j], load_now(d->factor + SIDE * j)));
 	}
 	return find_levels(&b, 0, n, samples, stride, d);
+}
+
+/* The levels of a block for any division, with the strengths which they are made from, and what jpeg_divided() makes from these */
+PROVE uint32_t
+jpeg_written(const uint8_t *samples, int stride, const Division *d, int8_t *levels, uint64_t *masks, int16_t *mean, int16_t *strengths)
+{
+	const Blocks b = { .levels = levels, .masks = { masks, masks + 1 }, .means = mean, .count = 1 };
+	jpeg_strengths(samples, stride, strengths);
+	const int16_t none[SIDE] = { 0 };
+	jpeg_divided(strengths, d, none, (int8_t *) (strengths + SQUARE), (uint64_t *) (strengths + 2 * SQUARE), strengths + 3 * SQUARE);
+	return find_levels(&b, 0, 1, samples, stride, d);
+}
+
+/* The exact levels, where these have more than 7 bits */
+PROVE void
+jpeg_exact(const uint8_t *samples, int stride, const Division *d, int8_t *levels, int16_t *exact, int16_t *strengths)
+{
+	const Blocks b = { .levels = levels, .large = exact, .count = 1 };
+	jpeg_strengths(samples, stride, strengths);
+	keep_large(&b, 0, samples, stride, d);
 }
 
 PROVE void

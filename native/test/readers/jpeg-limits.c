@@ -189,10 +189,16 @@ main(void)
 			int taken[2] = { 0 };
 			const double worst = color ? 0 : worst_square(&d, steps, quality, 20000, taken);
 			printf("%d %d %d %d %.6f %.6f %.4f %d %d\n", quality, color, d.rest, d.mean, worst_division(&d, steps), color ? 0 : worst_wave(&d, steps), worst, taken[0], taken[1]);
+			if (!color)
+				printf("check %d %d\n", d.rest, d.mean);
 			for (int place = 0; place < SQUARE; place++) {
 				/* The division is in the order of the transform, by columns. */
 				const int i = place_of(place);
 				printf("%d %d %d %d %d\n", place, steps[place], 15 - __builtin_ctz((unsigned) (uint16_t) d.shift[i]), d.none[i], d.weak[i]);
+				printf("tables %d %d %d %d", d.factor[i], d.shift[i], d.none[i], d.weak[i]);
+				if (!color)
+					printf(" %d %d %d", d.scale[i], d.eight[i], d.half[i]);
+				printf("\n");
 			}
 		}
 	return 0;

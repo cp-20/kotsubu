@@ -42,15 +42,17 @@ theorem pattern_eq {k i : Nat} (hk : k < 64) (hi : i < 64) :
     pattern k i = wave (k % 8) (2 * (i % 8) + 1) * wave (k / 8) (2 * (i / 8) + 1) := by
   simp [pattern, cosines, hk, hi, Nat.mod_lt, show k / 8 < 8 by omega, show i / 8 < 8 by omega]
 
+theorem squares_rows {k : Nat} (hk : k < 64) : squares k = row (k % 8) * row (k / 8) := by
+  have := total_products 8 (fun i => wave (k % 8) (2 * i + 1) * wave (k % 8) (2 * i + 1))
+    (fun i => wave (k / 8) (2 * i + 1) * wave (k / 8) (2 * i + 1))
+  unfold row
+  rw [← this]
+  refine congrArg total (List.map_congr_left fun i hi => ?_)
+  rw [pattern_eq hk (List.mem_range.mp hi)]
+  grind
+
 theorem squares_near {k : Nat} (hk : k < 64) : 999 / 1000 ≤ squares k := by
-  have both : squares k = row (k % 8) * row (k / 8) := by
-    have := total_products 8 (fun i => wave (k % 8) (2 * i + 1) * wave (k % 8) (2 * i + 1))
-      (fun i => wave (k / 8) (2 * i + 1) * wave (k / 8) (2 * i + 1))
-    unfold row
-    rw [← this]
-    refine congrArg total (List.map_congr_left fun i hi => ?_)
-    rw [pattern_eq hk (List.mem_range.mp hi)]
-    grind
+  have both := squares_rows hk
   have a := (row_near (k % 8) (List.mem_range.mpr (by omega))).1
   have b := (row_near (k / 8) (List.mem_range.mpr (by omega))).1
   have := Rat.mul_nonneg (show 0 ≤ row (k % 8) - 9999 / 10000 by grind) (show 0 ≤ row (k / 8) - 9999 / 10000 by grind)

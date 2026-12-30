@@ -4,6 +4,17 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["the first JPEG transform row repeats its neighbor", "jpeg-writer.c", "jpeg_strengths", "columns_of(x, samples, stride);\n\ttransform_across(x, 0, NULL, NULL);", "columns_of(x, samples, stride);\n\tx[0] = x[1];\n\ttransform_across(x, 0, NULL, NULL);", inexact, "jpeg_strengths"],
+    ["the strengths behind white and black are halved a second time", "jpeg-writer.c", "jpeg_behind", "x[j] = wasm_i16x8_shr(wasm_i16x8_add(x[j], SAME16(4)), 3);", "x[j] = wasm_i16x8_shr(wasm_i16x8_add(x[j], SAME16(4)), 4);", inexact, "jpeg_behind"],
+    ["the comparison always retains every weak wave", "jpeg-writer.c", "jpeg_way", "coded[PLACE[i]] = (int16_t) -(int) (ones >> i & 1);", "coded[PLACE[i]] = -1;", wrong, "jpeg_way"],
+    ["the JPEG error test returns its opposite", "test/kernels.c", "jpeg_stays", "return square_stays(x, k, s, d);", "return !square_stays(x, k, s, d);", wrong, "jpeg_stays part 1 of 12"],
+    ["the JPEG correction accepts two means on the same side instead of opposite sides", "jpeg-writer.c", "jpeg_stays", "(mean < 0) != (other < 0)", "(mean < 0) == (other < 0)", wrong, "jpeg_stays part 6 of 12"],
+    ["the square on the white edge changes a mean even if it is rejected", "jpeg-writer.c", "jpeg_pushed", "int right = 0;", "int right = 0;\n\tb->means[i] ^= 1;", wrong, "jpeg_pushed"],
+    ["the verdict tests the quantized levels instead of the requested strengths", "jpeg-writer.c", "jpeg_pushed", "return square_stays(x, kept, wanted, d);", "return square_stays(x, kept, x, d);", wrong, "jpeg_pushed"],
+    ["a rejected JPEG correction changes the block anyway", "jpeg-writer.c", "jpeg_pushed", "return square_stays(x, kept, wanted, d);", "return !square_stays(x, kept, wanted, d);", wrong, "jpeg_pushed"],
+    ["the divided mean is taken from a wave", "test/kernels.c", "jpeg_divided", "wasm_v128_store16_lane(mean, x[0], 0);", "wasm_v128_store16_lane(mean, x[0], 1);", wrong, "jpeg_divided"],
+    ["a nonuniform square stores its first detail as its mean", "jpeg-writer.c", "jpeg_written", "wasm_v128_store16_lane(means, x[0], 0);", "wasm_v128_store16_lane(means, x[0], 1);", wrong, "jpeg_written"],
+    ["the exact levels repeat the first column", "jpeg-writer.c", "jpeg_exact", "wasm_v128_store(exact + SIDE * j, x[j]);", "wasm_v128_store(exact + SIDE * j, x[0]);", wrong, "jpeg_exact"],
     ["the height is checked twice and the width can grow", "shrink.c", "shrink_areas", "!resizable(w, h, out_w, out_h, 1, 0, 0)", "!resizable(w, h, out_h, out_h, 1, 0, 0)", wrong, "shrink_areas(1, 1, 2, 1)"],
     ["the last two source pixels come from the start of the second row", "shrink.c", "shrink_areas", "memcpy(bottom, b + 8 * x, 8 * (end - x));", "memcpy(bottom, b, 8 * (end - x));", wrong, "shrink_areas(10, 2, 5, 1, 0, 0, 10, 2)"],
     ["the last changed row is left out of the marks", "marks.c", "shrink_areas", "for (int y = 1; y < rows; y++)", "for (int y = 1; y + 1 < rows; y++)", wrong, "shrink_areas(257, 10, 129, 1, 0, 0, 257, 10, ((0, 0), (256, 9)))"],

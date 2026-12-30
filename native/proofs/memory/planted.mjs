@@ -25,6 +25,7 @@ import gif, { programs as gifPrograms } from "./planted/gif.mjs";
 import lanes from "./planted/jpeg-lanes.mjs";
 import order from "./planted/jpeg-order.mjs";
 import jpegPrograms from "./planted/jpeg-programs.mjs";
+import jpegWritten from "./planted/jpeg-written.mjs";
 import scan from "./planted/jpeg-scan.mjs";
 import scans from "./planted/jpeg-scans.mjs";
 import squares from "./planted/jpeg-squares.mjs";
@@ -53,7 +54,7 @@ const { values: { lean, compiled, random, places, shard, jobs, also }, positiona
     lean: { type: "boolean" }, compiled: { type: "boolean" }, random: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...avif, ...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...profile, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...order, ...tables, ...colorGrid, ...pixels, ...webpReaders, ...svg, ...tiff, ...requests, ...repeats], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...tablePrograms, ...pngPrograms, ...gifPrograms, ...framePrograms, ...pieces], known = join(build, "planted");
+const inCode = [...avif, ...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...profile, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...order, ...tables, ...colorGrid, ...pixels, ...webpReaders, ...svg, ...tiff, ...requests, ...repeats], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...jpegWritten, ...tablePrograms, ...pngPrograms, ...gifPrograms, ...framePrograms, ...pieces], known = join(build, "planted");
 // Those for prove.sh
 const inCompiled = [...vp8Compiled, ...compiledOnes];
 // How many GB there are for all proofs together, as in prove.mjs
@@ -132,9 +133,18 @@ async function definitions(folder, names, mistake) {
     const modules = names.flatMap(name => [...textsOf(cwd, name).keys()]);
     // CBMC takes some seconds to read the C code of each program, so this leaves out those that no proof here is about.
     const followed = [...new Set(modules.filter(name => /^Spec\.\w+Followed$/.test(name)).map(name => name.slice(5)))];
-    if (!followed.length) return { text: `No program is a part of ${names.join(", ")}.` };
-    const written = await run("node", [join(cwd, "memory/lean.mjs"), "--write", ...followed]);
-    if (!written.good) return { text: written.text };
+    const inputOf = name => "proofs/" + name.replaceAll(".", "/") + ".lean";
+    if (followed.length) {
+        const written = await run("node", [join(cwd, "memory/lean.mjs"), "--write", ...followed]);
+        if (!written.good) return { text: written.text };
+    } else if (names.some(name => !programs.some(([, source, proof]) => proof === name && source === inputOf(name)))) {
+        return { text: `No program is a part of ${names.join(", ")}.` };
+    }
+    // For a mistake in a Lean definition, check that the theorem uses that file.
+    if (mistake && mistake[1].endsWith(".lean") && !modules.some(name => inputOf(name) === mistake[1]))
+        return { text: `${mistake[1]} is not an input of ${names.join(", ")}.` };
+    if (mistake && !mistake[1].endsWith(".lean") && !followed.length)
+        return { text: `No program uses ${mistake[1]} in ${names.join(", ")}.` };
     const all = [names, ...["lean-toolchain", "lakefile.toml"].map(file => readFileSync(join(cwd, file), "utf8")), ...names.flatMap(name => [...textsOf(cwd, name)])];
     const before = join(known, createHash("sha256").update(JSON.stringify(all)).digest("hex"));
     if (mistake && existsSync(before)) {
@@ -159,13 +169,20 @@ async function results(folder, inputs, mistake) {
         all.accepted ? `The proof has become weaker: no input of ${name} refuses this mistake.` : `No input of ${name} says "${reason}":\n${all.text}`}` };
 }
 
+/** A compiled proof with no arguments can still have several numbered parts. */
+function aboutInput(name, line) {
+    if (!line.startsWith(name)) return false;
+    const suffix = line.slice(name.length);
+    return suffix.startsWith(":") || suffix.startsWith("(") || /^ part [1-9]\d* of [1-9]\d*:/.test(suffix);
+}
+
 /** What prove.sh says about these functions or inputs. What it remembers about the right version also helps with each mistake, above all that
  *  our tools refuse what is wrong. */
 async function proven(folder, names, mistake, env = {}) {
     const own = join(folder, "build/native"), before = join(build, "proven"), [, , name, , , reason] = mistake ?? [];
     if (mistake && existsSync(before)) cpSync(before, join(own, "proven"), { recursive: true });
     const { good, text } = await run("bash", [join(folder, "native/test/prove.sh"), ...random ? ["random"] : [], ...names], { env: { ...process.env, BUILD_DIR: mistake ? own : build, KERNELS: "", ...env } });
-    const reasons = mistake && text.split("\n").filter(line => line.startsWith(name) && "(:".includes(line[name.length]) && (random ? !line.includes("it took more than") : line.includes(reason))).slice(0, 3).map(line => line.slice(0, 300)).join("\n");
+    const reasons = mistake && text.split("\n").filter(line => aboutInput(name, line) && (random ? !line.includes("it took more than") : line.includes(reason))).slice(0, 3).map(line => line.slice(0, 300)).join("\n");
     return { accepted: good, reasons: good ? undefined : reasons || undefined, text };
 }
 
@@ -193,7 +210,7 @@ if (places) {
     const titles = await import("../../test/formulas.mjs").then(({ PROOFS }) => new Set(PROOFS.map(({ title }) => title)), error => { if (!/MODULE_NOT_FOUND/.test(error.code) || !error.message.includes("z3-solver")) throw error; });
     if (!titles) console.log("z3-solver isn't installed, so nobody has looked whether the inputs for compiled code exist.");
     for (const [what, , name, , , , input] of inCompiled) {
-        if (!input?.startsWith(name)) throw new Error(`${what}: the list has to say which input of ${name} refuses this`);
+        if (!input || !aboutInput(name, `${input}:`)) throw new Error(`${what}: the list has to say which input of ${name} refuses this`);
         if (titles && !titles.has(input)) throw new Error(`${what}: formulas.mjs has no proof ${input}`);
     }
     console.log(`All ${inCode.length + programs.length + inCompiled.length} mistakes have their place.`);

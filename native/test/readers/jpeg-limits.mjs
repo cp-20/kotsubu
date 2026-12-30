@@ -4,8 +4,10 @@ import { execFileSync } from "node:child_process";
 import { ACROSS, DOWN, strengthError } from "../jpeg-errors.mjs";
 
 const build = new URL("../../../build/", import.meta.url).pathname, options = { encoding: "utf8", maxBuffer: 1 << 28 };
-const [ours, defined] = [execFileSync("node", [build + "readers/jpeg-limits.cjs"], options), execFileSync(build + "native/lake/bin/show", ["--jpeg-limits"], options)]
+const [ours, all] = [execFileSync("node", [build + "readers/jpeg-limits.cjs"], options), execFileSync(build + "native/lake/bin/show", ["--jpeg-limits"], options)]
     .map(text => text.trimEnd().split("\n").map(line => line.split(" ")));
+// The first lines have the waves of T.81, and how much larger and how precise a strength is.
+const isExtra = line => ["waves", "strength"].includes(line[0]), defined = all.filter(line => !isExtra(line)), extra = all.filter(isExtra);
 /** An exact fraction, from "3/4" or from two numbers */
 const fraction = (a, b = 1) => typeof a === "string" ? a.split("/").concat("1").slice(0, 2).map(BigInt) : [BigInt(a), BigInt(b)];
 const compare = ([a, b], [c, d]) => Number(a * d - c * b > 0n) - Number(a * d - c * b < 0n), minus = ([a, b], [c, d]) => [a * d - c * b, b * d];
@@ -15,8 +17,20 @@ let wrong = 0, waves = 0, quality, color, least = 0, wave = 0, square = 0, taken
 const insist = (right, ...text) => {
     if (!right && wrong++ < 5) console.log(`quality ${quality}, ${color === "1" ? "colors" : "brightness"}: ${text.join(" ")}`);
 };
+const near = (a, b, apart) => { const [x, y] = fraction(b); return Math.abs(a - Number(x * 2n ** 80n / y) / 2 ** 80) < apart; };
+for (const [k, line] of extra.entries()) {
+    // The proofs for the compiled code have 0.000001 less for each strength, because the waves are rounded here and there.
+    const cosines = Array.from({ length: 8 }, (_, i) => k ? Math.cos((2 * i + 1) * k * Math.PI / 16) / 2 : Math.sqrt(1 / 8)), [u, v] = [(k - 8) % 8, k - 8 >> 3];
+    const right = k < 8 ? line.slice(1).every((x, i) => near(cosines[i], x, 1e-14)) : near(ACROSS[u] * DOWN[v], line[1], 1e-12) && near(strengthError(u, v), line[2], 1e-12);
+    insist(right && line.length === (k < 8 ? 9 : 3), "line", k, "of the waves and strengths is wrong");
+}
+insist(extra.length === 72, "there are", extra.length, "lines about waves and strengths");
 for (const [i, a] of ours.entries()) {
     const b = defined[i] ?? [];
+    if (a[0] === "tables" || a[0] === "check") {
+        insist(a.join(" ") === b.join(" "), a.join(" "), "are the numbers in C, and", b.join(" "), "in Lean");
+        continue;
+    }
     if (b.length === 4) {
         [quality, color] = a;
         insist(a[0] === b[0] && a[1] === b[1] && b.length === 4, "is missing in Lean");

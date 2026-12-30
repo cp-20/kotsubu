@@ -20,7 +20,7 @@ import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
 import { ACROSS, DOWN, strengthError } from "./jpeg-errors.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
-import { ABOVE, IN, LANES, LAST, MORE, OUT, absolute, extended, join, lowest, split, term } from "./symbolic.mjs";
+import { ABOVE, IN, LANES, LAST, MORE, OUT, absolute, clamp, extended, join, lowest, split, term } from "./symbolic.mjs";
 import {
     And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Op, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isFloatNumber, isTerm, simplify, substitute,
 } from "./z3.mjs";
@@ -1278,20 +1278,21 @@ const WAVE_STEPS = { finest: () => 1, coarsest: () => 255, mixed: (u, v) => 2 + 
 
 // T.81, A.3.3: the strengths of 64 waves, which the writer has these factors larger
 const jpegWave = (k, i) => k ? cosine((2 * i + 1) * k, 16).div(2) : root(Fraction.of(1, 8));
+function* strengthsAreNear(strengths, samples) {
+    const places = pairs(range(0, 8), range(0, 8));
+    for (const [i, [u, v]] of places.entries()) {
+        const size = Fraction.of(ACROSS[u]).mul(Fraction.of(DOWN[v]));
+        const exact = new Real(places.map(([x, y]) => [jpegWave(u, x).mul(jpegWave(v, y)).mul(size), whole(samples[y][x])]), i ? 0 : Fraction.of(-1024).mul(size));
+        yield new Near(strengths[i], exact, size.mul(Fraction.of(strengthError(u, v) - 1e-6)), { low: -32768, high: 32767 });
+    }
+}
+const jpegSquare = (m, stride) => many(8, y => samples(m, `s${y}_`, IN + stride * y, 8));
 proof("MAKE_JPEG", [[]], function* jpeg_strengths(execute) {
-    const places = pairs(range(0, 8), range(0, 8)), stride = 24;
-    const prepare = m => {
-        m.samples = many(8, y => samples(m, `s${y}_`, IN + stride * y, 8));
+    const stride = 24, prepare = m => {
+        m.samples = jpegSquare(m, stride);
         return [IN, stride, OUT];
     };
-    for (const m of execute(prepare)) {
-        const strengths = m.read(OUT, 64, 16);
-        for (const [i, [u, v]] of places.entries()) {
-            const size = Fraction.of(ACROSS[u]).mul(Fraction.of(DOWN[v]));
-            const exact = new Real(places.map(([x, y]) => [jpegWave(u, x).mul(jpegWave(v, y)).mul(size), whole(m.samples[y][x])]), i ? 0 : Fraction.of(-1024).mul(size));
-            yield new Near(strengths[i], exact, size.mul(Fraction.of(strengthError(u, v))), { low: -32768, high: 32767 });
-        }
-    }
+    for (const m of execute(prepare)) yield* strengthsAreNear(m.read(OUT, 64, 16), m.samples);
 });
 
 // The same for what is behind white and black: eight times the values, from -128 to 127. The strengths are those of the values.
@@ -1306,7 +1307,7 @@ proof("MAKE_JPEG", [[]], function* jpeg_behind(execute) {
         for (const [i, [u, v]] of places.entries()) {
             const size = Fraction.of(ACROSS[u]).mul(Fraction.of(DOWN[v]));
             const exact = new Real(places.map(([x, y]) => [jpegWave(u, x).mul(jpegWave(v, y)).mul(size).div(8), signed(m.values[8 * y + x])]));
-            yield new Near(strengths[i], exact, size.mul(Fraction.of(strengthError(u, v))).div(8).add(Fraction.of(1, 2)), { low: -32768, high: 32767 });
+            yield new Near(strengths[i], exact, size.mul(Fraction.of(strengthError(u, v) - 1e-6)).div(8).add(Fraction.of(1, 2)), { low: -32768, high: 32767 });
         }
     }
 });
@@ -1327,6 +1328,228 @@ proof("MAKE_JPEG", [[]], function* jpeg_values(execute) {
             const exact = new Real(range(0, 8).map(k => [jpegWave(k, i >> 3), signed(m.waves[8 * k + i % 8])]));
             yield new Near(value, exact, 1.6, { low: -32768, high: 32767 });
         }
+    }
+});
+
+// What native/proofs/Spec/JpegChecked.lean says about square_stays(), one step after the other. All numbers have 32 bits, and those that
+// have 16 in the code go through these.
+const wrapped = x => signed(low16(x)), saturated = x => wrapped(limited(x, -32768, 32767));
+const jpegPlace = k => 8 * ZIGZAG[k][0] + ZIGZAG[k][1];
+export const JPEG_PLACES = range(0, 64).map(jpegPlace);
+/** Eight times the waves of the file, in the order of the transform */
+export function jpegFile(levels, kept, eights) {
+    const some = ZIGZAG.map((_, k) => k ? kept[jpegPlace(k)].lt(0) : BoolVal(false)), all = [];
+    for (const [k] of ZIGZAG.entries()) {
+        const at = jpegPlace(k), stays = k ? And(some[k], Or(kept[at].lt(-1), ...[-2, -1, 1, 2].filter(by => k + by in some).map(by => some[k + by]))) : BoolVal(true);
+        all[at] = wrapped(If(stays, levels[at].mul(eights[at]), 0));
+    }
+    return all;
+}
+// cos(k * (2 * i + 1) * pi / 16) / 2 in 32768 parts
+const JPEG_BACK = [[11585, 11585, 11585, 11585, 11585, 11585, 11585, 11585], [16069, 13623, 9102, 3196, -3196, -9102, -13623, -16069], [15137, 6270, -6270, -15137, -15137, -6270, 6270, 15137],
+    [13623, -3196, -16069, -9102, 9102, 16069, 3196, -13623], [11585, -11585, -11585, 11585, 11585, -11585, -11585, 11585], [9102, -16069, 3196, 13623, -13623, -3196, 16069, -9102],
+    [6270, -15137, 15137, -6270, -6270, 15137, -15137, 6270], [3196, -9102, 13623, -16069, 16069, -13623, 9102, -3196]];
+export const jpegBack = x => range(0, 8).map(i => extended(clamp(Sum(x.map((wave, k) => wave.mul(JPEG_BACK[k][i]))).add(16384).shr(15), 16, true), 32, true));
+export const jpegBehind = value => wrapped(limited(value.sub(1020), 0, 120).or(limited(value.add(1028), -120, 0)));
+const jpegWaves = (strengths, scales) => zip(strengths, scales).map(([x, scale]) => jpegProduct(x, scale));
+/** The size of a number that has 16 bits in the code */
+const jpegSize = x => whole(absolute(lowest(x, 16)));
+/** By how much more than its half a wave is off, and what it loses. These are the instructions of the code, so that both have the same terms. */
+const jpegOver = (wave, off, half) => LANES.sub_sat_u(lowest(off, 16), LANES.min_u(LANES.abs(lowest(wave, 16)), lowest(half, 16)));
+const jpegLost = over => over.map(x => extended(LANES.min_u(x, BitVecVal(4095, 16)), 32, true));
+const jpegSum = lost => Sum(lost.map(x => x.mul(x)));
+/** One of two numbers with 16 bits, for each byte, as a mask chooses in the code */
+const byMask = (condition, a, b) => Concat([1, 0].map(i => If(condition, ...[a, b].map(x => Extract(8 * i + 7, 8 * i, x)))));
+/** The first look, and the values on its way. These numbers have 16 bits. */
+export function jpegFirst({ levels, kept, strengths, scales, eights, halves, rest, mean }) {
+    const waves = jpegWaves(strengths, scales), zero = BitVecVal(0, 16), file = zip(levels, eights).map(([x, eight]) => LANES.mul(lowest(x, 16), lowest(eight, 16)).shl(1));
+    // Without the level, or without both if it's a weak one, as the code finds it
+    const most = waves.map((x, k) => {
+        const [wave, now] = [x, kept[k]].map(x => lowest(x, 16)), size = LANES.abs(LANES.sub_sat_s(k ? byMask(now.eq(0), zero, file[k]) : file[k], wave));
+        return LANES.max_u(size, byMask(now.eq(-1), LANES.abs(wave), zero));
+    });
+    const over = waves.map((wave, k) => jpegOver(wave, most[k], halves[k])), lost = jpegLost(over), sum = jpegSum(lost);
+    return { waves, over, lost, sum, right: And(sum.le(rest), magnitude(signed(LANES.sub_sat_s(file[0], lowest(waves[0], 16)))).le(mean)) };
+}
+/** The second one */
+export function jpegSecond({ strengths, scales, halves, rest, mean, waves: file, first, behind }) {
+    const waves = jpegWaves(strengths, scales), parts = jpegWaves(behind, scales), off = zip(file, waves).map(([x, wave]) => LANES.sub_sat_s(lowest(x, 16).shl(1), lowest(wave, 16)));
+    const both = [off, zip(off, parts).map(([x, part]) => LANES.sub_sat_s(x, lowest(part, 16)))], over = both.map(list => waves.map((wave, k) => jpegOver(wave, LANES.abs(list[k]), halves[k]))), [lost, other] = over.map(jpegLost);
+    const sums = [lost, other].map(jpegSum), mostly = signed(off[0]), now = mostly.sub(parts[0]);
+    const right = And(And(first.map(x => magnitude(x).le(16383))), sums[1].le(rest), Or(magnitude(now).le(mean), And(sums[0].le(rest), Or(magnitude(mostly).le(mean), And(mostly.lt(0), now.ge(0)), And(mostly.ge(0), now.lt(0))))));
+    return { waves, parts, over, lost, other, sums, right };
+}
+
+/** Any numbers with as many bits instead of these, as a cut. The code has those that it calculates with 32 bits in this form. */
+const anything = list => list.map(term => ({ term, low: 0, high: 2 ** term.size - 1 })), wider = x => extended(x, 32, true);
+proof("MAKE_JPEG", [[]], function* jpeg_way(execute) {
+    const prepare = m => {
+        [m.levels, m.kept] = [samples(m, "level", IN, 64, 16), samples(m, "kept", IN + 0x80, 64, 16)];
+        m.division = anyDivision(m, ABOVE);
+        return [IN, IN + 0x80, ABOVE, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const [file, first, behind] = range(0, 3).map(i => m.read(OUT + 128 * i, 64, 16));
+        yield* jpegFile(m.levels.map(signed), m.kept.map(signed), m.division.eights).map((x, i) => [file[i], low16(x)]);
+        // The first direction is for each wave down, and the other one for each place across.
+        const down = i => range(0, 8).map(u => file[8 * u + i % 8]), across = i => range(0, 8).map(v => first[8 * (i % 8) + v]);
+        yield* range(0, 64).map(i => [first[i], low16(jpegBack(down(i).map(signed))[i >> 3]), [anything(down(i))]]);
+        const values = range(0, 64).map(i => jpegBack(across(i).map(wider))[i >> 3]);
+        yield* values.map((x, i) => [behind[i], low16(jpegBehind(x)), [anything(across(i).map(wider)), anything([x])]]);
+    }
+});
+
+const times15 = (a, b) => a * b / 32768, sumOf = list => list.reduce((a, b) => a + b, 0);
+/** What square_stays() finds out about a square, nearly: the sums of what it loses at first, with the levels of the file, and without what is
+ * behind white and black. Then the mean with that and without it. */
+function nearlyLost({ level, kept, strength, eight, scale, half }) {
+    const all = range(0, 64), waves = all.map(k => times15(strength[k], scale[k])), lost = list => sumOf(list.map((x, k) => Math.min(4095, Math.max(0, Math.abs(x) - Math.min(Math.abs(waves[k]), half))) ** 2));
+    const some = ZIGZAG.map((_, k) => k > 0 && kept[jpegPlace(k)] < 0), file = many(64, () => 0), first = all.map(k => (k && !kept[k] ? 0 : 2 * level[k] * eight) - waves[k]);
+    for (const k of all) if (!k || some[k] && (kept[jpegPlace(k)] < -1 || [-2, -1, 1, 2].some(by => some[k + by]))) file[jpegPlace(k)] = level[jpegPlace(k)] * eight;
+    const turned = (x, back) => all.map(i => sumOf(all.map(k => times15(times15(x[k], JPEG_BACK[back ? k >> 3 : i >> 3][back ? i >> 3 : k >> 3]), JPEG_BACK[back ? k & 7 : i & 7][back ? i & 7 : k & 7]))));
+    const behind = turned(turned(file, true).map(x => limited0(x - 1020, 0, 120) + limited0(x + 1028, -120, 0)), false), off = file.map((x, k) => 2 * x - waves[k]), other = off.map((x, k) => x - 2 * behind[k]);
+    return { sums: [lost(first.map((x, k) => kept[k] === -1 ? Math.max(Math.abs(x), Math.abs(waves[k])) : x)), lost(off), lost(other)], means: [off[0], other[0]] };
+}
+const limited0 = (x, low, high) => Math.max(low, Math.min(high, x));
+
+/** Squares for each way through square_stays(). Many have values behind white or black. How much they may lose is chosen last: between two of the
+ * sums, or more or less than all of them, and the same for the mean. */
+function someStrengths() {
+    const step = random.one([8, 30, 60]), sign = random.one([-1, 1]), rare = random.often(20), flat = rare || random.often(50), wild = !rare && random.often(10);
+    const level = many(64, () => 0), kept = many(64, () => 0), scale = [], strength = [], half = rare ? 1 : random.one([1, 8 * step]), off = rare ? random.between(600, 2200) : random.one([0, 0, random.between(-200, 2200)]);
+    level[0] = sign * Math.round((flat ? random.between(1030, 1160) : random.between(400, 900)) / step);
+    if (!flat) level[random.one([1, 8])] = Math.round(random.between(300, 700) / step);
+    // Weak levels, which could be left out
+    for (const k of range(3, 3 + random.one(rare ? [1, 8] : [0, 8, 16]))) level[jpegPlace(k)] = random.one([-1, 1]);
+    for (const [k, [v, u]] of pairs(range(0, 8), range(0, 8)).entries()) {
+        const size = ACROSS[u] * DOWN[v];
+        kept[k] = level[k] ? Math.abs(level[k]) > 1 ? -2 : -1 : 0;
+        // The writer has no such number, but then the first sum can be the smallest one.
+        if (level[k] && (rare ? k === jpegPlace(3) : random.often(4))) kept[k] = 1;
+        strength.push(limited0(Math.round((step * level[k] - (k ? 0 : sign * off / 16)) * size), -32768, 32767));
+        scale.push(Math.floor(524288 / size));
+        if (wild) level[k] = random.between(-32768, 32767);
+    }
+    const { sums, means } = nearlyLost({ level, kept, strength, eight: 8 * step, scale, half });
+    const between = list => { const all = [0, ...list.map(Math.abs).sort((a, b) => a - b)], i = random.one(range(0, all.length)); return Math.min(2 ** 31 - 1, Math.floor(i + 1 < all.length ? (all[i] + all[i + 1]) / 2 : 2 * all[i] + 100)); };
+    return Object.fromEntries([
+        ["rest", between(sums)], ["mean", between(means)],
+        ...range(0, 64).flatMap(k => [[`level${k}`, level[k] & 0xffff], [`kept${k}`, kept[k] & 3], [`strength${k}`, strength[k] & 0xffff], [`eight${k}_`, 8 * step], [`scale${k}_`, scale[k]], [`half${k}_`, half]]),
+    ]);
+}
+
+// The writer has 0, -1 or -2 in `kept`: yes_is_right in native/proofs/Spec/JpegStays.lean needs that, and Division.leftOut there has only these.
+proof("MAKE_JPEG", inParts(12, [[]]), function* jpeg_stays(execute) {
+    const levels = 0, kept = 0x80, strengths = 0x100;
+    const prepare = m => {
+        m.levels = samples(m, "level", IN + levels, 64, 16);
+        m.kept = many(64, k => SignExt(14, m.unknown(`kept${k}`, 2)));
+        m.write(IN + kept, m.kept, 16);
+        m.strengths = samples(m, "strength", IN + strengths, 64, 16);
+        m.division = anyDivision(m, ABOVE);
+        m.choose = someStrengths;
+        return [IN + levels, IN + kept, IN + strengths, ABOVE, OUT];
+    };
+    for (const m of execute(prepare)) {
+        const way = m.read(OUT, 256, 16), [file, first, behind, parts] = range(0, 4).map(i => way.slice(64 * i, 64 * i + 64));
+        const inputs = { ...m.division, levels: m.levels.map(signed), kept: m.kept.map(signed), strengths: m.strengths.map(signed) };
+        // jpeg_way and jpeg_behind are about these.
+        yield* asCalculated(m, "way", way);
+        const one = jpegFirst(inputs), two = jpegSecond({ ...inputs, waves: file.map(signed), first: first.map(signed), behind: parts.map(signed) });
+        yield [m.returned, oneIf(Or(one.right, two.right)), [
+            // Keep the 16-bit lanes before sign extension. In particular, subtracting the two DC
+            // values below needs their signs after the cut just as it does in square_stays().
+            // The first test and the file always use the same mean. The last test may reuse
+            // the failure of the first one, so keep the file's DC coefficient throughout.
+            anything(first), anything(file.slice(1)), anything(behind), anything(parts),
+            anything([...one.over, ...two.over.flat()]), anything([one.sum, ...two.sums]), anything([one.waves[0], two.parts[0]].map(low16)),
+        ].map(group => group.map(cut => ({ ...cut, local: true })))];
+    }
+});
+
+/** Numbers for the tables of anyDivision that fit together as in the writer: each wave has this step. The values of a square with
+ * wild ones are too large. mean and rest: how much it may lose */
+function someDivision({ step, wild = false, mean, rest, half = 8 * step }) {
+    const table = (name, value) => pairs(range(0, 8), range(0, 8)).map(([u, v], k) => {
+        const size = ACROSS[u] * DOWN[v] * step, more = Math.min(Math.floor(Math.log2(size * 32767.5 / 32768)), 14);
+        return [`${name}${k}_`, Math.floor(value(size, 2 ** more))];
+    });
+    return Object.fromEntries([
+        ...table("factor", (size, unit) => 32768 * unit / size), ...table("shift", (_, unit) => 32768 / unit), ...table("none", (_, unit) => 0.55 * unit), ...table("weak", (_, unit) => 0.67 * unit),
+        ...table("eight", () => wild ? random.between(0, 32767) : 8 * step), ...table("scale", size => 524288 * step / size), ...table("half", () => half), ["mean", mean], ["rest", rest],
+    ]);
+}
+// Squares with white or black samples for jpeg_pushed, some for each way through push_behind() and square_stays(): the step, how much the mean and all waves may lose,
+// half a step, four colors, the last row of the upper two, and the last column of the left ones
+const MOST = 2 ** 31 - 1, EDGES = [
+    [60, 0, MOST, 480, [0, 255, 130, 255], 1, 6, { mask0: 0 }], [30, MOST, MOST, 240, [0, 255, 60, 200], 4, 0, { mask0: 0 }],
+    [60, MOST, 262144, 60, [130, 60, 255, 60], 7, 6], [1, 0, MOST, 89, [130, 200, 130, 255], 4, 0], [1, MOST, 2097152, 1, [255, 60, 0, 130], 4, 1],
+    [1, 0, 4096, 64, [255, 0, 200, 255], 4, 5], [60, 0, 2048, 480, [0, 130, 0, 255], 6, 4], [16, 0, 1, 16, [0, 200, 130, 200], 1, 2],
+    [60, 0, 16384, 60, [60, 130, 130, 255], 0, 2], [16, 0, 262144, 16, [255, 255, 200, 60], 0, 0], [60, 64, 2097152, 55, [0, 200, 255, 0], 2, 2],
+    [8, 0, 32768, 8, [0, 60, 0, 0], 4, 2], [30, 64, 2048, 190, [0, 0, 255, 255], 6, 3], [16, 0, 1, 128, [0, 130, 130, 0], 2, 2],
+    [30, 64, 16384, 56, [255, 255, 0, 0], 0, 5], [16, 64, 1, 171, [255, 0, 0, 60], 4, 0], [30, 128, 131072, 30, [200, 130, 255, 200], 1, 4],
+    [8, MOST, 1, 8, [255, 255, 0, 60], 6, 4], [30, 4096, 1, 30, [255, 255, 130, 255], 4, 6], [30, 64, 16384, 131, [60, 0, 0, 0], 7, 6],
+    [8, 32, 1, 64, [0, 0, 0, 200], 2, 2], [8, 16, 1, 64, [0, 60, 0, 200], 0, 2], [8, MOST, 256, 64, [60, 0, 130, 130], 1, 5],
+    [8, 256, 1, 64, [130, 60, 60, 255], 0, 4], [8, MOST, 512, 64, [0, 255, 0, 0], 0, 0], [30, MOST, 1, 123, [0, 0, 255, 255], 2, 6],
+    [8, 0, 1, 64, [0, 0, 130, 60], 1, 7], [30, 0, 1, 240, [255, 255, 255, 130], 0, 4], [8, 8, 1, 155, [0, 255, 0, 255], 2, 1],
+    [60, 0, MOST, 480, [0, 255, 200, 130], 7, 1], [60, 0, MOST, 97, [60, 130, 255, 200], 5, 6], [60, 0, MOST, 1, [255, 130, 0, 255], 4, 4],
+    [16, 0, 8192, 128, [0, 200, 255, 130], 0, 1], [30, 128, 4194304, 240, [130, 0, 200, 0], 4, 1], [30, 256, MOST, 48, [255, 255, 200, 130], 2, 4],
+    [60, 4096, 1, 480, [130, 255, 200, 200], 2, 0], [16, 64, 1, 128, [60, 255, 255, 255], 3, 7], [60, 1024, 1, 480, [200, 130, 255, 60], 1, 7],
+    [30, MOST, MOST, 240, [255, 200, 200, 0], 1, 7], [8, 512, MOST, 79, [200, 130, 130, 255], 0, 1], [30, MOST, MOST, 240, [0, 255, 200, 130], 2, 2],
+    [8, 0, MOST, 64, [0, 255, 255, 0], 6, 3, { wild: true }], [16, 0, MOST, 64, [0, 255, 255, 0], 0, 3, { wild: true }],
+    [8, 0, 1, 64, [0, 255, 255, 0], 1, 3, { wild: true }], [16, 0, 1, 64, [0, 255, 255, 0], 2, 3, { wild: true }],
+];
+function someEdges() {
+    const [step, mean, rest, half, sides, down, across, { mask0 = 1, wild } = {}] = random.one(EDGES);
+    return {
+        ...someDivision({ step, wild, mean, rest, half }), mask0,
+        ...Object.fromEntries(pairs(range(0, 8), range(0, 8)).map(([y, x]) => [`s${y}_${x}`, sides[2 * (y > down) + (x > across)]])),
+    };
+}
+
+// If push_behind() writes other levels, they are those of some strengths, as in jpeg_written, and square_stays() says yes to them.
+proof("MAKE_JPEG", [[]], function* jpeg_pushed(execute) {
+    const stride = 24, prepare = m => {
+        m.samples = jpegSquare(m, stride);
+        m.division = anyDivision(m, ABOVE);
+        let attempt = 0;
+        m.choose = () => {
+            // If the arguments to the two calls differ, also try opposite answers.
+            const verdict = attempt++ & 1;
+            return { ...someEdges(), stays0: verdict, stays1: 1 - verdict };
+        };
+        // jpeg_stays proves square_stays separately. Here any answer must work,
+        // and the two calls can share it only if all their inputs are identical.
+        const calls = [];
+        m.replaced.square_stays = (x, kept, strengths, division) => {
+            const args = [x, kept, strengths].flatMap(p => m.read(p, 64, 16)).concat(m.read(division, 7 * 64 + 4, 16));
+            const same = calls.find(({ inputs }) => inputs.every((v, i) => v === args[i]));
+            if (same) return same.answer;
+            const answer = ZeroExt(31, m.unknown(`stays${calls.length}`, 1));
+            calls.push({ inputs: args, answer });
+            return answer;
+        };
+        [m.levels, m.masks, m.mean] = [samples(m, "level", OUT, 64), samples(m, "mask", MORE, 2, 64), samples(m, "mean", MORE + 0x100, 1, 16)];
+        return [IN, stride, ABOVE, OUT, MORE, MORE + 0x100, LAST];
+    };
+    for (const m of execute(prepare)) {
+        const bytes = m.read(OUT, 64), masks = m.read(MORE, 2, 64), [mean] = m.read(MORE + 0x100, 1, 16), before = [...m.levels, ...m.masks, ...m.mean];
+        const [large, right] = m.read(LAST + 514, 2, 16);
+        // Is this a way where all levels stay?
+        m.stays ??= [...bytes, ...masks, mean].every((x, i) => x === before[i]);
+        if (!m.stays) {
+            yield [large, 0];
+            yield [right, 1];
+        }
+        yield* strengthsAreNear(m.read(LAST, 64, 16), m.samples);
+        yield* asCalculated(m, "pushed", m.read(LAST + 128, 64, 16));
+        if (m.stays) {
+            yield* [...bytes, ...masks, mean].map((x, i) => [x, before[i]]);
+            yield* asCalculated(m, "rest", [...m.read(LAST + 256, 64), ...m.read(LAST + 320, 64), ...m.read(LAST + 384, 2, 64), ...m.read(LAST + 400, 112), ...m.read(LAST + 512, 1, 16), large, right]);
+            continue;
+        }
+        yield* areDivided(m, { bytes, masks, mean }, LAST + 256);
+        yield* [...m.read(LAST + 320, 64), ...m.read(LAST + 400, 112)].map(x => [x, 0]);
     }
 });
 
@@ -1410,6 +1633,114 @@ proof("MAKE_JPEG", [[1, "finest"], [1, "coarsest"], [1, "mixed"], ...inParts(9, 
             large.push(Or(sizes.map(size => size.ge(124))));
         }
         yield [m.returned, Sum(large.map((x, i) => oneIf(x).shl(n - 1 - i)))];
+    }
+});
+
+// What native/proofs/Spec/JpegWritten.lean says about the levels of a file, for any tables of the division. definitions.mjs proves that it's
+// the same. All lists have the order of the transform, and the levels and whether they stay that of the file.
+const jpegProduct = (a, b) => extended(LANES.q15mulr_sat_s(lowest(a, 16), lowest(b, 16)), 32, true);
+export function jpegWritten({ strengths, factors, shifts, nones, weaks }) {
+    const quotients = zip(strengths, factors).map(([a, b]) => jpegProduct(a, b)), sizes = quotients.map(magnitude), places = ZIGZAG.map(([u, v]) => 8 * u + v);
+    const some = places.map((at, k) => k ? sizes[at].gt(nones[at]) : BoolVal(false));
+    const stays = places.map((at, k) => And(some[k], Or(sizes[at].gt(weaks[at]), ...[-2, -1, 1, 2].filter(by => k + by in some).map(by => some[k + by]))));
+    return { sizes, levels: places.map(at => jpegProduct(quotients[at], shifts[at])), stays };
+}
+
+/** A number that has 16 bits in the code */
+const sixteen = x => signed(lowest(x, 16));
+/** Any numbers in this range instead of these terms, as a cut */
+const anyOf = (terms, high) => [terms.map(term => ({ term, low: 0, high }))];
+
+/** Numbers on the way that the code writes for the statements behind them. They only have to be what it calculates. */
+function* asCalculated(m, name, numbers) {
+    m[name] ??= numbers;
+    yield* numbers.map((x, i) => [x, m[name][i]]);
+}
+
+/** The tables of a division with any numbers. No factor is negative, and weak levels have the larger limit: none_below_weak in
+ * native/proofs/Spec/JpegWritten.lean. */
+function anyDivision(m, address) {
+    const numbers = name => many(64, k => ZeroExt(1, m.unknown(`${name}${k}_`, 15)));
+    const tables = ["factor", "shift", "none", "weak", "eight", "scale", "half"].map(numbers);
+    tables[3] = zip(tables[2], tables[3]).map(([none, weak]) => If(none.gt(weak), none, weak));
+    tables.forEach((values, i) => m.write(address + 128 * i, values, 16));
+    const [factors, shifts, nones, weaks, eights, scales, halves] = tables.map(values => values.map(signed));
+    const [mean, rest] = ["mean", "rest"].map((name, i) => {
+        const value = ZeroExt(1, m.unknown(name, 31));
+        m.write(address + 7 * 128 + 4 * i, [value], 32);
+        return value;
+    });
+    return { factors, shifts, nones, weaks, eights, scales, halves, mean, rest };
+}
+
+// The levels that the code makes from any strengths are those of jpegWritten. In the masks is a bit for each level that stays, and for
+// each one that is at least 2. The mean has its own place.
+proof("MAKE_JPEG", [[]], function* jpeg_divided(execute) {
+    const prepare = m => {
+        m.strengths = samples(m, "strength", IN, 64, 16);
+        m.lost = samples(m, "lost", IN + 0x80, 8, 16);
+        m.division = anyDivision(m, ABOVE);
+        return [IN, ABOVE, IN + 0x80, OUT, MORE, MORE + 0x100];
+    };
+    for (const m of execute(prepare)) {
+        const bytes = m.read(OUT, 64), [mean] = m.read(MORE + 0x100, 1, 16), [ones, twos] = m.read(MORE, 2, 64), bit = x => If(x, BitVecVal(1, 1), BitVecVal(0, 1));
+        const { sizes, levels: exact, stays } = jpegWritten({ strengths: m.strengths.map(signed), ...m.division }), levels = exact.map(sixteen);
+        const near = k => anyOf([-2, -1, 0, 1, 2].map(by => k + by).filter(k => k in ZIGZAG).map(k => sizes[jpegPlace(k)]), 32767), level = k => anyOf([lowest(levels[k], 16)], 65535);
+        yield* levels.map((x, k) => [bytes[k], k ? low8(limited(x, -128, 127)) : byte(0), level(k)]);
+        yield [mean, lowest(levels[0], 16)];
+        yield* stays.map((x, k) => [Extract(k, k, ones), bit(x), near(k)]);
+        yield* levels.map((x, k) => [Extract(k, k, twos), k ? bit(magnitude(x).gt(1)) : BitVecVal(0, 1), level(k)]);
+        const most = levels.slice(1).map(magnitude);
+        yield [m.returned, oneIf(Or(...m.lost.map(x => x.ne(0)), ...most.map(x => x.ge(124)))), anyOf(most, 32767)];
+    }
+});
+
+/** The levels, masks and mean of a block are those that jpeg_divided() has made at this address. */
+function* areDivided(m, { bytes, masks, mean }, address) {
+    const copy = [...m.read(address, 64), ...m.read(address + 128, 2, 64), ...m.read(address + 256, 1, 16)];
+    yield* asCalculated(m, "copy", copy);
+    yield* [...bytes, ...masks, mean].map((x, i) => [x, copy[i]]);
+}
+
+proof("MAKE_JPEG", [[]], function* jpeg_written(execute) {
+    const stride = 24, prepare = m => {
+        m.samples = jpegSquare(m, stride);
+        m.division = anyDivision(m, ABOVE);
+        return [IN, stride, ABOVE, OUT, MORE, MORE + 0x100, LAST];
+    };
+    for (const m of execute(prepare)) {
+        const bytes = m.read(OUT, 64), masks = m.read(MORE, 2, 64), [mean] = m.read(MORE + 0x100, 1, 16);
+        const strengths = m.read(LAST, 64, 16), levels = jpegWritten({ strengths: strengths.map(signed), ...m.division }).levels.map(sixteen);
+        yield* strengthsAreNear(strengths, m.samples);
+        const all = m.samples.flat();
+        if (areSame(m, all, all.map(() => all[0]))) {
+            // A block of one color has these strengths. So no level stays, and nobody looks at them: they are as they were.
+            const exact = range(0, 64).map(k => k ? word(0) : whole(all[0]).mul(256).sub(32768)), file = jpegWritten({ strengths: exact, ...m.division });
+            yield* strengths.map((x, k) => [x, low16(exact[k])]);
+            yield Not(Or(file.stays));
+            yield* [[masks[0], 0], [masks[1], 0], [mean, lowest(file.levels[0], 16)]];
+            yield* asCalculated(m, "rest", m.read(LAST + 128, 258));
+            yield [m.returned, 0];
+            continue;
+        }
+        yield* areDivided(m, { bytes, masks, mean }, LAST + 128);
+        yield [m.returned, oneIf(Or(levels.slice(1).map(x => magnitude(x).ge(124)))), anyOf(levels.map(x => lowest(x, 16)), 65535)];
+    }
+});
+
+proof("MAKE_JPEG", [[]], function* jpeg_exact(execute) {
+    const stride = 24, prepare = m => {
+        m.samples = jpegSquare(m, stride);
+        m.division = anyDivision(m, ABOVE);
+        // Which of them get another byte is what jpeg_large is about.
+        m.write(MORE, many(64, () => 0));
+        return [IN, stride, ABOVE, MORE, OUT, LAST];
+    };
+    for (const m of execute(prepare)) {
+        const strengths = m.read(LAST, 64, 16), exact = m.read(OUT, 64, 16);
+        yield* strengthsAreNear(strengths, m.samples);
+        const { levels } = jpegWritten({ strengths: strengths.map(signed), ...m.division });
+        for (const [k, [u, v]] of ZIGZAG.entries()) yield [exact[8 * u + v], lowest(levels[k], 16)];
     }
 });
 
