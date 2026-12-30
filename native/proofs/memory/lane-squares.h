@@ -516,6 +516,9 @@ PROMISE(
 /* After some look-ups of a round, x is in order, whatever the data is: it's in the same block, or at the start of the next one
  * without any more bits. Otherwise another code comes next. After three look-ups, the word doesn't matter. */
 #define X_PLAIN(x, wide) (X_LOW(x, wide) & PLAIN)
+/* Starting another block resets the room for lookups, the coefficient
+ * counter and the flag for a plain block, including after lane_step. */
+#define FRESH_BLOCK(x, wide) (X_KIND(x, wide) == 0 && X_LEFT(x, wide) == 127 && X_ROOM(x, wide) >= 255 && X_PLAIN(x, wide))
 #ifdef SEES_STEPS
 #define LANE_ANY(x, w, block, looks, ones, wide) (X_ROOM(x, wide) >= 255 - 64 * (looks) && X_LEFT(x, wide) >= 64 - (looks) * MOST_PASSED && (X_KIND(x, wide) != 2 || LONG_ONES(ones)) && \
 	((X_BLOCK(x, wide) == (block) && (!(looks) || X_KIND(x, wide) == 1) && X_PLAIN(x, wide)) || \
@@ -1032,7 +1035,7 @@ static void
 says_began(int wide)
 PROMISE(
 	needs(ONE_WIDTH && wide == LANES_WIDE && LANE_LISTS && LANE_ACTIVE(OWN_LANE) && AT_NEXT_PLACE && ANY_DONE && CUR_DONE && APART_FROM(OWN_K))
-	needs(X_KIND(lane_x[OWN_LANE], wide) == 0 && X_LEFT(lane_x[OWN_LANE], wide) == 127 && X_ROOM(lane_x[OWN_LANE], wide) >= 255 && X_PLAIN(lane_x[OWN_LANE], wide))
+	needs(FRESH_BLOCK(lane_x[OWN_LANE], wide))
 	needs(ANY_NUMBER != NEXT_PLACE(OWN_LANE) || ITEM_PLACE(THE_NUMBER, wide) == ITEM_PLACE(lane_x[OWN_LANE], wide))
 	writes(said.status, said.at, said.window, said.k, said_from, said_round, said_lost, said_lane, whole(&said_item) ALSO(begins_say) ALSO(items_say) ALSO(lost_say))
 	gives(said_lane == OWN_LANE && said_round == 0 && !said_lost && ROUND_BEGINS(wide) && OWN_PASSED)

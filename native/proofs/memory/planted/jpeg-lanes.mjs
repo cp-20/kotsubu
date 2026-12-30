@@ -3,6 +3,7 @@ import { calls, gives, keeps, value } from "./reasons.mjs";
 
 const steps = "jpeg-steps.h", few = "jpeg-coefficients.h", lanes = "jpeg-lanes.h", reader = "jpeg-reader.c";
 export default [
+    ["the first word of a block has no coefficient room left", lanes, "lane_step", "*lane = x | lane_masks[index_of(x)];", "*lane = x | lane_masks[index_of(x)];\n\tif (!kind_of(*lane)) *lane &= ~from_low(LEFT_MASK);", gives],
     ["the record of a completed block begins one bit later", "proofs/memory/lane-squares.h", "says_item", "said_item.begin_bit = said_from;", "said_item.begin_bit = said_from ^ 1;", gives],
     ["a block record keeps the bit before its last value", "proofs/memory/lane-squares.h", "says_item", "said_item.end_bit = said.at;", "said_item.end_bit = said.at ^ 1;", gives],
     ["the record reports a completed square even if a code was wrong", "proofs/memory/lane-squares.h", "says_item", "said_item.status = said.status;", "said_item.status = SQUARE_COMPLETE;", gives],
@@ -109,12 +110,12 @@ export default [
     ["the third of four MCUs loses its DC difference", lanes, "part_changes", "CHANGE(2 * parts);", "CHANGE(parts);", value],
     ["the last short DC difference is skipped", lanes, "part_changes", "for (; i < n; i += parts)\n\tLOOP(writes(i, whole(out))", "for (; i + 1 < n; i += parts)\n\tLOOP(writes(i, whole(out))", value],
     ["narrow DC differences always come from the first table", lanes, "short_changes", "part_changes(lane_lists + from, changes_of(part), part, parts, n, out);", "part_changes(lane_lists + from, changes_of(0), part, parts, n, out);", value],
-    ["a long DC code is left as the sentinel", lanes, "strange_changes", "if (k < n) {\n\t\t\tconst uint64_t x = lane_lists[from + k], bits = lane_bits(bit_of(x));", "if (k + 1 < n) {\n\t\t\tconst uint64_t x = lane_lists[from + k], bits = lane_bits(bit_of(x));", value],
-    ["every long DC code is taken from block zero", lanes, "strange_changes", "out[k] = difference(long_dc(dc_of(lane_part[block_of(x)]), bits), bits);", "out[k] = difference(long_dc(dc_of(lane_part[0]), bits), bits);", value],
+    ["a long DC code is left as the sentinel", lanes, "strange_changes", "if (k < n) {\n\t\t\tconst uint64_t x = lane_lists[from + k], bits = lane_bits(bit_of(x));", "if (k + 1 < n) {\n\t\t\tconst uint64_t x = lane_lists[from + k], bits = lane_bits(bit_of(x));", "the selected long DC code replaces its sentinel"],
+    ["every long DC code is taken from block zero", lanes, "strange_changes", "out[k] = difference(long_dc(dc_of(lane_part[block_of(x)]), bits), bits);", "out[k] = difference(long_dc(dc_of(lane_part[0]), bits), bits);", "the selected long DC code replaces its sentinel"],
     ["the last of eight differences wraps to the first sum", lanes, "sum_changes", "wasm_i16x8_shuffle(v, next, 1, 2, 3, 4, 5, 6, 7, 8), v);", "wasm_i16x8_shuffle(v, next, 1, 2, 3, 4, 5, 6, 7, 0), v);", "eight differences use the sums of adjacent blocks"],
     ["a batch of eight starts with the preceding sums", lanes, "sum_changes", "v = next;\n\t}\n#undef SUMS", "v = v;\n\t}\n#undef SUMS", keeps],
     ["the wide path forgets to recover differences", lanes, "lanes_changes", "sum_changes(from, n, out);\n\t\treturn;", "return;", gives],
-    ["short differences are obtained from the preceding lists", lanes, "lanes_changes", "short_changes(from, n, out);", "short_changes(0, n, out);", value],
+    ["short differences are obtained from the preceding lists", lanes, "lanes_changes", "short_changes(from, n, out);", "short_changes(0, n, out);", "keeps() isn't true when this loop begins"],
     ["the first turn starts a byte inside the scan", lanes, "lanes_start", "lanes.first = lanes.pos = pos;", "lanes.first = lanes.pos = pos + (pos < size);", gives],
     ["a new scan starts at an earlier picture's bit", lanes, "lanes_start", "lanes.start = lanes.filled = lanes.over = lanes.marks = lanes.restart = lanes.spans = 0;", "lanes.filled = lanes.over = lanes.marks = lanes.restart = lanes.spans = 0;", gives],
     ["the join discards the first block shared by two pieces", lanes, "lanes_join", "uint32_t next = a->met + skip;", "uint32_t next = a->met + skip + 1;", "the two pieces start the splice at the first shared block still needed"],

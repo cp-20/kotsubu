@@ -861,6 +861,7 @@ PROMISE(
 	writes(*lane; to != (uint32_t) NONE: whole(lane_lists), whole(lane_slots); said_here: SAID_STEPS, said.first, said_x ALSO(place_say))
 	gives(!said_here || !returned || (said_x == *lane && PLACE_KNOWN(LANES_WIDE)))
 	gives(returned || *lane == before(*lane))
+	gives(!said_here || !returned || X_KIND(*lane, LANES_WIDE) != 0 || FRESH_BLOCK(*lane, LANES_WIDE))
 	gives(STAYS_UNLESS(ANY_NUMBER - to < 64))
 	gives(PLAIN_ONLY(before))
 )
@@ -1749,7 +1750,7 @@ PROMISE(
 		"the first block starts at the chosen bit");)
 }
 
-/* This lane has nothing to do. It reads only what stands for nothing. Proof: open-steps; z3; separate; cases WIDE_TABLE */
+/* This lane has nothing to do. It reads only what stands for nothing. Proof: open-steps; separate; cases WIDE_TABLE */
 INLINE void
 lane_rests(int i)
 PROMISE(
@@ -2523,6 +2524,8 @@ PROMISE(
 			const uint64_t x = lane_lists[from + k], bits = lane_bits(bit_of(x));
 			out[k] = difference(long_dc(dc_of(lane_part[block_of(x)]), bits), bits);
 		}
+		only_proof(__CPROVER_assert(k >= n || DELTA_LONG(lane_lists[from + k], out[k]),
+			"the selected long DC code replaces its sentinel");)
 	}
 }
 
