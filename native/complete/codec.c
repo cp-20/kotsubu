@@ -119,6 +119,11 @@ PROMISE(
 	return output_take(out, pixels, size) ? 0 : 413;
 }
 
+/* Once handed off, neither buffer belongs to the image. A plane buffer adds
+ * its layout bit without clearing any existing result flags. */
+#define SAMPLES_GIVEN(img) (missing((img)->frame) && missing((img)->planes) && \
+	(img)->general == (before((img)->general) | (before((img)->planes) == NULL ? 0 : (img)->whole_colors ? GIVES_WHOLE : GIVES_HALVED)))
+
 /* The planes as they are, or RGBA pixels */
 static int
 write_samples(Image *img, Output *out)
@@ -126,7 +131,7 @@ PROMISE(
 	needs(object(img, sizeof(Image)) && RESULT(img) && object(out, sizeof(Output)))
 	writes(pointer(img->frame), pointer(img->planes), img->general, *out, heap; IF_ANY(img->frame))
 	frees(img->frame, img->planes)
-	gives(missing(img->frame) && missing(img->planes))
+	gives(SAMPLES_GIVEN(img))
 )
 {
 	uint8_t *const planes = img->planes;
@@ -208,8 +213,8 @@ PROMISE(
 		IF_ANY(img->frame))
 	frees(img->src, img->scratch, img->frame, img->planes; FILTER_MEMORY(img->filter))
 	gives(missing(img->src) && missing(img->scratch) && missing(img->filter))
-	gives(given_up(img->planes))
-	gives(before(img->frame) == NULL ? ANY_BLOCK(img->frame) : given_up(img->frame))
+	gives(img->target == AVIF_OUT ? SAMPLES_GIVEN(img) :
+		given_up(img->planes) && (before(img->frame) == NULL ? ANY_BLOCK(img->frame) : given_up(img->frame)))
 )
 {
 	free_source(img);
