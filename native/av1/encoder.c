@@ -1026,14 +1026,13 @@ find_changes(Av1 *a, const Av1Picture *p, Area *area)
 
 /* What moves in the next picture. The tiles of very wide ones are coded one after another, so they can't use each other's pixels. */
 static Moves
-find_moves(Av1 *a, const Av1Picture *p)
+find_moves(Av1 *a, const Av1Picture *p, Area area)
 {
 	Later *const l = a->later;
 	const int kinds = l->kinds_used;
 	l->shift_before = l->shift;
 	l->shift = (Shift) { 0, 0 };
-	Area area;
-	if (a->number && find_changes(a, p, &area) >= LEAST_CHANGED && tile_side(a->width) == a->width)
+	if (l->changed >= LEAST_CHANGED && tile_side(a->width) == a->width)
 		l->shift = SHIFT(find_shift(p->rgba, p->before, p->stride, a->settings.width, a->settings.height, area, a->settings.alpha ? 0xff000000 : 0xffffff));
 	/* Only one row of superblocks waits. This one needs pixels before it for the ones between two others. */
 	if (a->scene.halved && l->shift.y & 1 && l->shift.y < 4 - SIDE)
@@ -1057,6 +1056,22 @@ choose_settings(Av1 *a, const Av1Picture *p)
 		a->weights = weights_for(a->quantizer, halved, animated, a->drawn);
 }
 
+/* A frame that is the same as the last one, sections 5.9.2 and 7.21: only "show that one again" */
+static int
+show_again(Av1 *a)
+{
+	Bits b = { 0 };
+	add_bits(&b, 1, 1);
+	add_bits(&b, PLACE_OF_LAST, 3);
+	add_bits(&b, 1, 1);          /* This is the end. */
+	uint8_t unit[8];
+	if (!put_bytes(a, unit, put_unit(unit, 3, &b, 0)))
+		return 0;
+	output_used(a->out, a->at - a->from);
+	a->number++;
+	return 1;
+}
+
 int
 av1_picture(Av1 *a, const Av1Picture *p, Output *out)
 {
@@ -1067,10 +1082,17 @@ av1_picture(Av1 *a, const Av1Picture *p, Output *out)
 	a->from = a->at = a->end = NULL;
 	a->failed = 0;
 
+	Area area = { 0 };
+	if (a->later)
+		a->later->changed = a->number ? find_changes(a, p, &area) : 0;
+	/* Only frames that need others can be shown again, sections 5.9.2 and 6.8.2. */
+	if (a->number > 1 && !a->later->changed)
+		return show_again(a);
+
 	uint8_t head[ROOM_FOR_HEADERS];
 	if (!a->number)
 		choose_settings(a, p);
-	const Moves moves = a->later ? find_moves(a, p) : (Moves) { 0 };
+	const Moves moves = a->later ? find_moves(a, p, area) : (Moves) { 0 };
 	const Bits sequence = sequence_header(&a->settings), frame = frame_header(&a->settings, a->number, a->quantizer, &a->weights, &a->filters, &moves);
 	size_t n = a->number ? 0 : put_unit(head, 1, &sequence, 0);
 	n += put_unit(head + n, 6, &frame, SIZE_BYTES);

@@ -227,9 +227,17 @@ function meanDistance(a, b) {
 // Pictures with a few pixels lose most of their alpha at a low quality. Of 9,000 random ones, 18 were farther away than the first part
 // allows, all with a quality below 40, and the farthest one 1.31 times as far. Version 0.6.0 had 21 of them, up to 1.26 times.
 const farthestAlpha = quality => (2 + 0.8 * (100 - quality)) * (quality < 40 ? 1.5 : 1);
+// In a quarter of the frames, nothing changes.
+function halting(film) {
+    for (let i = 1; i < film.frames.length; i++) if (often(25)) {
+        film.frames[i - 1].gone = 0;
+        Object.assign(film.frames[i], { x: 0, y: 0, w: 1, h: 1, pixels: Buffer.alloc(4), gone: 0, blend: 1 });
+    }
+    return film;
+}
 async function results(count) {
     const files = await each(many(count, i => i), async i => {
-        const source = pngFile(movie(random, often(50) ? 1 : between(2, 5))), options = often(50) ? { width: between(1, 40) } : {}, quality = often(50) ? 100 : between(1, 99);
+        const source = pngFile(halting(movie(random, often(50) ? 1 : between(2, 7)))), options = often(50) ? { width: between(1, 40) } : {}, quality = often(50) ? 100 : between(1, 99);
         const [avif, webp] = await Promise.all(["avif", "webp"].map(format => convert(source, { ...options, format, quality: format === "avif" ? quality : 100 })));
         // Some sequences have a display matrix on both the color and alpha tracks.
         const orientation = webp.frames > 1 && i < count / 2 ? i % 8 + 1 : 1;

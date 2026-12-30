@@ -269,6 +269,9 @@ add_shift(Bits *b, const Moves *m)
 	add_bits(b, 0, 5);
 }
 
+/* Where decoders keep the last frame. The key frame stays in the other seven places. */
+enum { PLACE_OF_LAST = 0 };
+
 /* The start of a header if there is more than one frame. `number` counts them. */
 static void
 add_place(Bits *b, int number)
@@ -286,7 +289,7 @@ add_place(Bits *b, int number)
 		return;
 	}
 	add_bits(b, 0, 3);           /* with the probabilities of the last frame, */
-	add_bits(b, 1, 8);           /* which this one replaces */
+	add_bits(b, 1 << PLACE_OF_LAST, 8); /* which this one replaces */
 	add_bits(b, 0, 7 * 3);
 	add_bits(b, 0, 1);           /* the same size when it is shown */
 	add_bits(b, 0, 1 + 2 + 1);   /* no filters for vectors */

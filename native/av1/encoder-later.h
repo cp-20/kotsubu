@@ -38,8 +38,9 @@ typedef struct {
 	 * outside of the picture count as well. */
 	uint8_t pixels[PLANES][PLANE_BYTES] __attribute__((aligned(16)));
 	uint64_t same;
-	/* The same squares for all superblocks */
+	/* The same squares for all superblocks, and how many others there are */
 	uint64_t *all_same;
+	int changed;
 	/* The same for pixels that move, if there is a shift. Halved colors are between two others if it's odd. Then blocks of
 	 * 4 x 4 of them have others than larger ones, and those are in the last two planes. */
 	Shift shift, shift_before;

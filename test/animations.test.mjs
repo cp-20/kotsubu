@@ -142,6 +142,29 @@ test("the last column and the last row change like all others", async () => {
     }
 });
 
+// Such a frame only says "the one before again". The first one can't be shown again, so the second one is a usual one.
+test("a frame of an AVIF animation in which nothing changed needs a few bytes, and keeps its time", async () => {
+    const some = random(11), w = 120, h = 80, colors = Array.from({ length: 64 }, () => [some(256), some(256), some(256)]);
+    const pictures = Array.from({ length: 3 }, () => Uint8Array.from({ length: w * h }, () => some(64))), order = [0, 0, 0, 0, 1, 1, 1, 2, 0, 0], delays = [3, 5, 2, 30, 4, 9, 2, 7, 6, 8];
+    const gif = numbers => gifOf(w, h, colors, numbers.map(([n, delay]) => ({ x: 0, y: 0, w, h, indices: pictures[n], gone: 1, delay })));
+    const all = gif(order.map((n, i) => [n, delays[i]])), few = gif([[0, 3], [0, 5], [1, 4], [2, 7], [0, 6]]);
+    for (const quality of [50, 100]) {
+        const [long, short, exact] = [await convert(all, { format: "avif", quality }), await convert(few, { format: "avif", quality }), await convert(all, { quality: 100 })];
+        assert.equal(long.frames, order.length);
+        assert(long.data.length - short.data.length <= 5 * 20, `${long.data.length} bytes, and ${short.data.length} without them`);
+        // As WebP, the times are easy to find.
+        const again = Buffer.from((await convert(Buffer.from(long.data), { quality: 100 })).data), times = [];
+        for (let i = 12; i < again.length; i += 8 + again.readUInt32LE(i + 4) + 1 & ~1)
+            if (again.toString("latin1", i, i + 4) === "ANMF") times.push(again.readUIntLE(i + 20, 3) / 10);
+        assert.deepEqual(times, delays);
+        const shown = await screens(Buffer.from(long.data)), wanted = await screens(Buffer.from(exact.data));
+        for (const [i, n] of order.entries()) {
+            if (quality === 100) assert.deepEqual(shown[i], wanted[i]);
+            else if (i && n === order[i - 1] && i > 1) assert.deepEqual(shown[i], shown[i - 1]);
+        }
+    }
+});
+
 // With 256 colors or more, a frame without losses keeps the pixels that stay, too, if it gets smaller like that. The encoder learns in
 // the middle of it whether a new pixel isn't opaque. Then the frame needs all pixels, and the next one has to know what is on the screen.
 test("pixels stay in frames with many colors", async () => {

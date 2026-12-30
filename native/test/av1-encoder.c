@@ -258,11 +258,15 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 	for (int i = 0, right = 1; i < frames && right; i++) {
 		char name[120];
 		snprintf(name, sizeof(name), "%d x %d, quality %d, halved %d, alpha %d, effort %d, kind %d, wild %d, picture %d of %d", width, height, quality, halved, alpha, effort, kind, wild, i, frames);
+		const int stays = i && !some(6);
 		if (i) {
 			uint8_t *const last = rgba;
 			rgba = before;
 			before = last;
-			change(rgba, before, width, height, kind);
+			if (stays)
+				memcpy(rgba, before, (size_t) 4 * width * height);
+			else
+				change(rgba, before, width, height, kind);
 		}
 		Output out = { 0 };
 		const int complete = av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width, .before = i ? before : NULL, .bottom = height }, &out);
@@ -270,6 +274,9 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 		size_t size = 0;
 		for (const Piece *p = out.first; p; size += p->size, p = p->next)
 			memcpy(data + size, p->data, p->size);
+		/* Only the key frame can't be shown again. */
+		if (stays && i > 1 && size != 3)
+			fail("%s: nothing changed, but it has %zu bytes", name, size);
 		aom_codec_iter_t next = NULL;
 		const aom_image_t *image = NULL;
 		if (!complete || size != out.size || aom_codec_decode(decoder, data, size, NULL)) {
