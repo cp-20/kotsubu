@@ -1,4 +1,6 @@
-// node bench/instructions.mjs [--smoke | --every=N] BEFORE=DIST NOW=DIST...: how many instructions conversions take in workerd
+// node bench/instructions.mjs [--smoke | --every=N] [--avif] BEFORE=DIST NOW=DIST...: how many instructions conversions take in workerd
+//
+// With --avif, all pictures become AVIF files, and those that are one already become WebP files.
 //
 // Times differ from run to run, also on the same computer, but these numbers only by about 0.1 %. So a minute is enough to find
 // out that a build got slower. Node.js can't tell that: V8 checks each access to the memory in workerd, but not in Node.js, so
@@ -16,18 +18,19 @@ import { bundle, compatibilityDate } from "../scripts/workerd.mjs";
 import { present, scope } from "./pictures.mjs";
 
 const builds = process.argv.slice(2).filter(a => !a.startsWith("--")).map(a => a.split("=")), workerd = createRequire(import.meta.url)("workerd").default, { there } = present(scope().chosen);
-assert(builds.length > 1 && builds.every(b => b.length === 2), "Give each build a name and the folder with its lite-worker.mjs, such as before=/path/to/dist");
-const jobs = there.filter(p => p.kind !== "avif").flatMap(p => [360, 1000].map(width => ({ name: `${p.id} ${width}`, width, path: p.path })));
+assert(builds.length > 1 && builds.every(b => b.length === 2), "Give each build a name and the folder with its modules, such as before=/path/to/dist");
+const avif = process.argv.includes("--avif"), entry = avif ? "worker.mjs" : "lite-worker.mjs";
+const jobs = there.filter(p => avif || p.kind !== "avif").flatMap(p => [360, 1000].map(width => ({ name: `${p.id} ${width}`, width, format: avif && p.kind !== "avif" ? "avif" : "webp", path: p.path })));
 
 /** A server with a build. It has a single thread for JavaScript and WebAssembly. */
 async function serve(name, dist) {
     const folder = join("bench/local/instructions", name);
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "index.mjs"), `import { convert, warmUp } from ${JSON.stringify(resolve(dist, "lite-worker.mjs"))};
+    writeFileSync(join(folder, "index.mjs"), `import { convert, warmUp } from ${JSON.stringify(resolve(dist, entry))};
 await warmUp();
 export default { async fetch(request) {
-    const width = Number(new URL(request.url).pathname.slice(1));
-    return new Response((await convert(request.body, { width, height: width, quality: 80 })).data);
+    const [, side, format] = new URL(request.url).pathname.split("/"), width = Number(side);
+    return new Response((await convert(request.body, { width, height: width, quality: 80, format })).data);
 } };`);
     const { root, parts } = bundle(folder), modules = parts.map(({ name }) => `(name = "${name}", ${name.endsWith(".wasm") ? "wasm" : "esModule"} = embed "${name}")`);
     writeFileSync(join(root, "config.capnp"), `using Workerd = import "/workerd/workerd.capnp";
@@ -41,9 +44,9 @@ const config :Workerd.Config = (
 }
 
 /** Millions of instructions for each conversion, after enough of them for V8 to have its fastest code */
-async function count({ server, port }, { width, path }) {
+async function count({ server, port }, { width, format, path }) {
     const body = readFileSync(path), rounds = 12;
-    const convert = async () => { const answer = await fetch(`http://127.0.0.1:${port}/${width}`, { method: "POST", body }); await answer.arrayBuffer(); return answer.ok; };
+    const convert = async () => { const answer = await fetch(`http://127.0.0.1:${port}/${width}/${format}`, { method: "POST", body }); await answer.arrayBuffer(); return answer.ok; };
     // Kotsubu refuses a few of the pictures.
     if (!await convert()) return;
     for (let i = 0; i < 24; i++) await convert();
