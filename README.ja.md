@@ -91,11 +91,11 @@ Workerには、使わない形式も含めて、インポートしたものが�
 
 | インポート | 読み込み | 書き出し | Workerの大きさ (gzip後) |
 | --- | --- | --- | ---: |
-| `kotsubu/webp` | JPEG、PNG、GIF、WebP | WebP | 331 KB |
-| `kotsubu/avif` | JPEG、PNG、WebP | AVIF | 267 KB |
-| `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる | 544 KB |
-| `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF | 1,067 KB |
-| `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 270 KB (JPEGとPNGからWebPの場合) |
+| `kotsubu/webp` | JPEG、PNG、GIF、WebP | WebP | 334 KB |
+| `kotsubu/avif` | JPEG、PNG、WebP | AVIF | 273 KB |
+| `kotsubu/lite` | JPEG、PNG、GIF、WebP、TIFF、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる | 546 KB |
+| `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF | 1,076 KB |
+| `kotsubu/custom` | 選んだ形式 | 選んだ形式 | 272 KB (JPEGとPNGからWebPの場合) |
 
 変換した結果は、どれを使っても同じファイルになります。BMPはどれでも読み込めます。GIF、PNG、WebPはアニメーションにも対応しています。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
 

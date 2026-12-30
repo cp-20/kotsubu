@@ -118,7 +118,7 @@ PROMISE(
 #define PART_IN_PROFILE(k) (!(seen >> (k) & 1) || (sizes[k] <= n && together(parts[k], p) && moved(parts[k], p) >= 0 && moved(parts[k], p) <= n - sizes[k]))
 
 /* The parts that make its colors, if nothing else in the profile does. `known` says how many of the tags it may have. */
-static int
+static __attribute__((noinline)) int
 find_parts(const uint8_t *p, size_t n, unsigned known, const uint8_t *parts[PARTS], uint32_t sizes[PARTS])
 {
 	/* Version 2 or 4, colors as X, Y and Z, and the kind of a screen, a camera or a color space */
@@ -160,7 +160,7 @@ find_parts(const uint8_t *p, size_t n, unsigned known, const uint8_t *parts[PART
 }
 
 /* The light of all samples with a curve of the profile, unless it's the same curve as the last one */
-static int
+static __attribute__((noinline)) int
 read_lights(double had[256], const uint8_t *const parts[PARTS], const uint32_t sizes[PARTS], int channel)
 {
 	const int part = RED_CURVE + channel;
@@ -175,7 +175,7 @@ read_lights(double had[256], const uint8_t *const parts[PARTS], const uint32_t s
 	return 1;
 }
 
-static void
+static __attribute__((noinline)) void
 fill_srgb(void)
 {
 	if (!srgb[255])
@@ -188,7 +188,7 @@ fill_srgb(void)
  * two channels add to a channel is between `least` and `most`. The comparison at the end is false for something that isn't a number, so then the
  * profile stays. Take the three channels separately, each with the local curve whose address goes to read_curve.
  * Proof: unwind has_colors_of.9:4 */
-static int
+static __attribute__((noinline)) int
 has_colors_of(const Space *space, const uint8_t *p, size_t n, unsigned known)
 {
 	const uint8_t *parts[PARTS];
@@ -255,7 +255,7 @@ profile_primaries(const uint8_t *p, size_t n)
 	return has_colors_of(&space_p3, p, n, ALL_TAGS) ? DISPLAY_P3 : has_colors_of(&space_2020, p, n, ALL_TAGS) ? BT2020 : 0;
 }
 
-static uint8_t *
+static __attribute__((noinline)) uint8_t *
 put_words(uint8_t *to, const uint32_t *words, int count)
 {
 	for (int i = 0; i < count; i++, to += 4)

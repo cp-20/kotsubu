@@ -89,7 +89,7 @@ save_profile(Image *img, const uint8_t *p, size_t n)
 
 /* What another module knows about the colors of its pixels: a profile, or two numbers of ITU-T H.273, for the primary colors and the
  * curve. Without a high dynamic range, all curves count as the one of sRGB. */
-static int
+static __attribute__((noinline)) int
 take_colors(Image *img, const uint8_t *p, size_t n)
 {
 	if (n != 2)
@@ -101,7 +101,7 @@ take_colors(Image *img, const uint8_t *p, size_t n)
 }
 
 /* The profile of a screen or a camera often has 3 KB, and that's a fifth of a small screenshot. */
-static void
+static __attribute__((noinline)) void
 make_short(Profile *p)
 {
 	uint8_t bytes[SHORT_PROFILE];
@@ -111,7 +111,7 @@ make_short(Profile *p)
 }
 
 /* AVIF files have numbers for some colors, as in take_colors(). They need no more bytes than sRGB. */
-static Profile
+static __attribute__((noinline)) Profile
 for_avif(Profile p)
 {
 	const int primaries = p.size ? profile_primaries(p.bytes, p.size) : 0;

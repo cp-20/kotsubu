@@ -2,23 +2,32 @@
 
 ## 0.9.0
 
-**AVIF files of drawings and screenshots are smaller.** The encoder now finds slanted lines in more places, and their exact angles.
-For the same score of SSIMULACRA2, large drawings and logos take up to 9 % fewer bytes, screenshots 2 % and photos 1 %. Photos take
-2 % more time for that.
+**GIF animations become AVIF in about half the time.** Only the part of a frame that changed is made smaller, copied and compared now.
+A few samples differ by one level.
+
+| GIF to AVIF, quality 80 | 0.8.0 | Now |
+| --- | ---: | ---: |
+| 45 public recordings, at most 360 pixels | 86 ms | 46 ms |
+| 32 public recordings, at most 1000 pixels | 53 ms | 36 ms |
+
+These are means on an AMD EPYC 9V74. A Worker needs about twice as long.
 
 **Photos from phones keep their colors.** Those of iPhones have the colors of Display P3. They looked pale if they became AVIF, or
 if they came from a HEIC or AVIF file, because the result didn't say so. Now all results do, except for APNG. AVIF files need no
 extra bytes for this.
 
 **Screenshots from a Mac are up to 4 KB smaller.** They have a color profile of the screen, which was a quarter of a WebP file
-with 360 pixels. A short one with 388 bytes says the same. Most other profiles get shorter, too.
+with 360 pixels. A short one with 388 bytes says the same. Together, 268 public screenshots are 3.6 % smaller with 360 pixels, although
+only one in ten has such a profile. Most other profiles get shorter, too.
+
+**AVIF files of drawings and screenshots are smaller.** The encoder finds slanted lines in more places, and their exact angles.
+For the same score of SSIMULACRA2, large drawings and logos take up to 9 % fewer bytes, screenshots 2 % and photos 1 %. Photos take
+2 % more time for that.
 
 - With `effort: "small"`, AVIF files are now smaller than usual: the encoder looks for these lines in more blocks.
-- GIF animations take about half the time to become AVIF: 46 ms instead of 86 in the mean of 45 public recordings at 360 pixels, and 36
-  instead of 53 at 1000. Only the part of a frame that changed is made smaller, copied and compared now. A few samples differ by one level.
 - Longer GIF recordings can become AVIF. Each frame now counts with the part that it changes, as for WebP, and not as a whole picture. In
   their own size, 44 of 80 public recordings convert instead of 31. The others are too long for WebP, too, unless they get smaller.
-- `kotsubu/write/avif` has 77 KB after gzip instead of 73.
+- `kotsubu/write/avif` has 77 KB after gzip instead of 73, and the common module for all formats 81 instead of 78.
 
 ## 0.8.0
 
