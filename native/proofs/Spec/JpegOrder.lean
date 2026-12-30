@@ -200,6 +200,7 @@ structure Known (o : Order) (component : Nat → Nat) (final : Array Squares) (s
   place : o.units[(s.saidWalk.y * o.across + s.saidWalk.x).toNat]?.bind (·[k]?) = some p
   part : p.part = i
   first : ∃ level : Int, (cell final p)[0]? = some level ∧ (next.saidWalk.sum (component i) : Int) = level % 2 ^ 32
+  range : ∀ dc, (cell final p)[0]? = some dc → -1024 ≤ dc ∧ dc ≤ 1023
   levels : ∀ w, 0 < w → w < 64 → (cell final p)[w]? = some ((after o.scan.parts[i]!.dc o.scan.parts[i]!.ac other 0 start 63).levels w)
 
 theorem square_right (right : o.Right final) {component : Nat → Nat} (numbers : Numbers o component) {any : Any} {s : State} {other : File} {start d k i : Nat}
@@ -303,7 +304,7 @@ theorem square_right (right : o.Right final) {component : Nat → Nat} (numbers 
       refine ⟨there.going, rfl, new_sums, by simp only [parts.1]; rfl, by simp only [parts.2, there.done]; omega, by simp only; omega, there.row, ?_⟩
       simp only [parts.2]
       omega
-  refine ⟨next, p, stand', there', ?_, rfl, ?_, ?_⟩
+  refine ⟨next, p, stand', there', ?_, rfl, ?_, ?_, ?_⟩
   · rw [mcu, Int.toNat_natCast, hu, Option.bind_some, hp]
   all_goals
     have done : p ∉ o.rest j (l + 1) := by
@@ -311,6 +312,10 @@ theorem square_right (right : o.Right final) {component : Nat → Nat} (numbers 
       rw [rest_cons at_l, List.nodup_cons] at once
       exact once.1
   · exact ⟨next.before[p.part]!, by rw [stand_final right stand' done]; exact new_first, there'.sums _ known⟩
+  · intro dc value
+    rw [stand_final right stand' done, new_first] at value
+    rw [← Option.some.inj value]
+    exact (Places.fits_iff [] _).mp (stand'.fits _ known)
   · intro w pos lt
     rw [stand_final right stand' done, new_levels w pos lt, elsewhere]
     simp only [Places.State.shift]
