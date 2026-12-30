@@ -115,6 +115,12 @@ main(int argc, char **argv)
 		CHECK(!must_hurry(types[kind], 1000, (Sides) { 100, 100 }, bound, 0));
 		CHECK(!must_hurry(types[kind], 7 << 20, (Sides) { 6000, 4000 }, bound, 0));
 		CHECK(!must_hurry('G', bytes, s, bound, 0));
+
+		/* More bytes and more pixels take longer, and nobody knows the time of a GIF file. */
+		const Took t = time_for_file(types[kind], bytes, s, s), more = time_for_file(types[kind], bytes + 100000, s, s), pixels = time_for_file(0, 0, s, s);
+		CHECK(t.ms > 0 && t.each > 0 && more.ms > t.ms && pixels.ms > 0 && pixels.ms < t.ms && !time_for_file('G', bytes, s, s).ms);
+		const Took drawn = time_for_drawing(bytes, h, s);
+		CHECK(drawn.ms > 0 && time_for_drawing(bytes + 1000000, h, s).ms > drawn.ms && time_for_drawing(bytes, h + 1000, s).ms > drawn.ms);
 	}
 	CHECK(hurried > count / 100);
 	CHECK(is_tiny(0xff, 64, 64) && !is_tiny(0xff, 65, 64) && is_tiny(0x89, 128, 64) && !is_tiny(0x89, 129, 64) && !is_tiny(0x89, 8192, 8192));

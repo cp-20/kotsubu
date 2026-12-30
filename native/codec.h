@@ -10,6 +10,7 @@
 #include "output.h"
 #include "profile.h"
 #include "resize.h"
+#include "took.h"
 #ifdef CBMC
 #include "proofs/memory/webp-written.h"
 #endif
@@ -29,6 +30,7 @@ typedef struct {
 	int careful;
 	int smooth;                  /* a still WebP picture: see Guess */
 	enum Effort effort;          /* what the caller wants, for a still WebP picture. Others look at the Settings. */
+	Took took;                   /* for a file without losses */
 	int resized;
 	int mixed;                   /* planes: whether a color comes from several ones of the file */
 	int width;

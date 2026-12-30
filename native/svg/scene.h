@@ -91,7 +91,7 @@ typedef struct {
  * only its pixels change. In writes(), nothing can follow this. */
 #define DRAWS(s, t) whole((s)->busy), CHANGES(s), CURVES, heap, \
 	bytes(&(t)->object, 2 * sizeof(Box)); (t)->canvas != NULL: whole((s)->brush.cells); \
-	(t)->canvas != NULL: whole((s)->brush.row); (t)->canvas != NULL: bytes(&(s)->brush.kept, sizeof(Edges)); (t)->canvas != NULL: whole((s)->pictures.last); \
+	(t)->canvas != NULL: whole((s)->brush.row); (t)->canvas != NULL: bytes(&(s)->brush.kept, sizeof(Edges)), (s)->brush.rows; (t)->canvas != NULL: whole((s)->pictures.last); \
 	(t)->canvas != NULL && (t)->canvas->pixels != NULL: whole((t)->canvas->pixels)
 /* The same for a function that draws on this canvas */
 #define needs_canvas(s, c) needs(CANVAS(c)) needs(BRUSH_MEMORY(&(s)->brush))

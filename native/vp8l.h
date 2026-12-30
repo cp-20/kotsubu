@@ -9,6 +9,7 @@
 #include "contracts.h"
 #include "options.h"
 #include "output.h"
+#include "took.h"
 #include "proofs/memory/clean.h"
 
 enum { MOST_BUFFER = 1 << 30 };   /* more than the memory of a module */
@@ -58,6 +59,7 @@ typedef struct {
 	int count;
 	int intact;               /* is the last alpha plane as it was? */
 	enum Effort effort;       /* for the indices of colors */
+	Took took;                /* the whole conversion. Large pictures get a longer search if there is time. */
 	int smooth;               /* a gradient: the careful search for copies takes twice the time there, and most files get larger */
 	uint32_t clear_below;     /* map smaller BGRA words to transparent black, */
 	uint32_t hidden;          /* and these are the bits that any of them had */

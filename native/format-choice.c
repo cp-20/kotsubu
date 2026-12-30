@@ -101,6 +101,27 @@ must_hurry(int type, size_t length, Sides s, int bound_w, int bound_h)
 	return 0;
 }
 
+Took
+time_for_file(int type, size_t length, Sides source, Sides result)
+{
+	/* Making the result smaller, and looking at it. Fitted to 260 screenshots, icons and charts */
+	Price p = { 0, 0, 0, 1.73f };
+	for (size_t i = 0; i < sizeof(prices) / sizeof(*prices); i++)
+		if (prices[i].type == type)
+			p.bytes = prices[i].webp.bytes, p.source = prices[i].webp.source;
+	if (type && !p.source)
+		return (Took) { 0 };
+	return (Took) { milliseconds(&p, length, (float) source.w * source.h, (float) result.w * result.h), 0.000019f };
+}
+
+Took
+time_for_drawing(uint64_t work, uint64_t rows, Sides result)
+{
+	/* Fitted to 118 drawings with 700 to 1600 pixels. For 90 % of others that take less than 6 ms, this is
+	 * between 0.6 ms too little and 0.5 ms too much. New pixels are edges, which somebody has to draw. */
+	return (Took) { 0.09f + (0.135f * work + 177 * rows + 0.96f * result.w * result.h) / 1e6f, 0.00015f };
+}
+
 int
 is_tiny(int type, int w, int h)
 {

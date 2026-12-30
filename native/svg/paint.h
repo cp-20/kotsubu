@@ -196,13 +196,14 @@ typedef struct {
 	int count;                  /* of the cells, enough for a row of any canvas */
 	uint32_t *row;              /* MOST_SIDE pixels */
 	Edges kept;                 /* of the shape that is painted now */
+	uint64_t rows;              /* of all shapes until now */
 } Brush;
 
 #define BRUSH(b) (object(b, sizeof(Brush)) && BRUSH_MEMORY(b))
 #define BRUSH_MEMORY(b) ((b)->count >= MOST_SIDE + 2 && (b)->count <= MOST_CELLS && \
 	PIXELS((b)->cells, (b)->count) && PIXELS((b)->row, MOST_SIDE) && EDGES(&(b)->kept))
 /* What painting changes there */
-#define BRUSH_CHANGES(b) whole((b)->cells), whole((b)->row), bytes(&(b)->kept, sizeof(Edges)), heap
+#define BRUSH_CHANGES(b) whole((b)->cells), whole((b)->row), bytes(&(b)->kept, sizeof(Edges)), (b)->rows, heap
 
 /* For canvases that are mostly not larger than this. Returns whether there was
  * enough memory. */

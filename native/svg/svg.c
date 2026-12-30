@@ -70,7 +70,7 @@ paint_root(Scene *s, Drawing *g, uint32_t root, const Place *place, const Box *v
 PROMISE(
 	needs(SCENE(s) && object(g, sizeof(Drawing)) && g->width >= 1 && g->width <= MOST_SIDE && g->height >= 1 && g->height <= MOST_SIDE)
 	needs(PLACE(place) && object(view, sizeof(Box)) && g->pixels == NULL)
-	writes(pointer(g->pixels), g->status, s->brush, whole(s->busy), CHANGES(s), CURVES, heap, whole(s->pictures.last))
+	writes(pointer(g->pixels), g->status, g->rows, s->brush, whole(s->busy), CHANGES(s), CURVES, heap, whole(s->pictures.last))
 	gives(DRAWN(g))
 )
 {
@@ -100,6 +100,7 @@ PROMISE(
 		make_straight(canvas.pixels, (size_t) canvas.count);
 		g->pixels = canvas.pixels;
 	}
+	g->rows = s->brush.rows;
 	close_brush(&s->brush);
 }
 
@@ -108,7 +109,7 @@ draw_root(Scene *s, Drawing *g, int x, int y, int needed)
 PROMISE(
 	needs(SOURCE(s) && TABLE(s->document) && SHEET(s->sheet) && BUSY(s) && object(g, sizeof(Drawing)) && g->pixels == NULL)
 	needs(!s->pictures.all && !s->pictures.files && !s->pictures.last)
-	writes(pointer(g->pixels), g->status, g->width, g->height, g->original_width, g->original_height, s->brush, s->pictures, whole(s->busy), CHANGES(s), CURVES, heap)
+	writes(pointer(g->pixels), g->status, g->rows, g->width, g->height, g->original_width, g->original_height, s->brush, s->pictures, whole(s->busy), CHANGES(s), CURVES, heap)
 	gives(DRAWN(g))
 )
 {

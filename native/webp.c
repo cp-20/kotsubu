@@ -717,7 +717,7 @@ PROMISE(
 	(void) picture_size(w, h);
 	Vp8l *v = vp8l_new(!img->lossless, img->effort);
 	if (v)
-		v->smooth = img->smooth;
+		v->smooth = img->smooth, v->took = img->effort == EFFORT_FAST ? (Took) { 0 } : img->took;
 	Buffer b = { 0 };
 	int status = 413;
 	if (v && buffer_reserve(&b, 12)) {

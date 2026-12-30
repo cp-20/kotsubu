@@ -919,6 +919,7 @@ PROMISE(
 		cover_shape(&cover, s, left, top);
 	}
 	spend(work, cover.spent + price_of(ink) * pixels_of(&cover.drawn));
+	b->rows += cover.drawn.bottom > cover.drawn.top ? cover.drawn.bottom - cover.drawn.top : 0;
 	for (int row = cover.drawn.top; row < cover.drawn.bottom; row++)
 	LOOP(
 		writes(row, whole(b->cells), whole(b->row), whole(c->pixels))

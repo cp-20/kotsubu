@@ -14,7 +14,8 @@ typedef struct {
 	int safe;                   /* It is the same as the file. */
 	int original_width, original_height;
 	int status;                 /* why there are no pixels, or no size */
-	uint64_t work;              /* how much of MOST_WORK it took */
+	uint64_t work;              /* how much of MOST_WORK it took, */
+	uint64_t rows;              /* and the rows of all shapes together */
 } Drawing;
 
 /* What is needed besides the size */
