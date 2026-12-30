@@ -42,4 +42,14 @@ export default [
     ["the scan is one restart interval too long", "jpeg-reader.c", "start_scan", "s->left = s->interval = r->interval;", "s->left = s->interval = r->interval != 2 ? r->interval : 3;", gives],
     ["a gray scan uses the width of the frame", "jpeg-reader.c", "start_scan", "s->across = count > 1 ? r->across : c->across;", "s->across = r->across;", gives],
     ["a scan uses the other component's codes after start", "jpeg-reader.c", "start_scan", "const int others = s->part->blocks;", "s->part[0].dc ^= 1;\n\tconst int others = s->part->blocks;", "every block keeps its place and codes from SOS"],
+
+    // The entry to the sequential reader, the samples and its final marker
+    ["a valid scan with two blocks is refused before it starts", "jpeg-reader.c", "scan_fits", "if (!(SCAN_FITS(s) & SCAN_POSITION(s)) || !BITS(&s->bits))", "if (s->parts == 2 || !(SCAN_FITS(s) & SCAN_POSITION(s)) || !BITS(&s->bits))", gives],
+    ["the stream starts in the second entropy segment", "proofs/memory/jpeg-scan.h", "says_scan", "said_scan.marks = 0;", "said_scan.marks = 1;", gives],
+    ["the walk begins in an error state", "proofs/memory/jpeg-walk.h", "says_scan", "said_walk.status = WALK_GOING;", "said_walk.status = WALK_WRONG;", gives],
+    ["one complete row is enough for an entire picture", "jpeg-reader.c", "picture_rows", "while (s->y < s->down)\n\tLOOP(", "while (s->y < s->down && !s->y)\n\tLOOP(", /scan_ends\(\) is called|this gives\(\)/],
+    ["the picture stops before the marker", "jpeg-reader.c", "picture_rows", "return scan_ends(s, img);", "return 0;", gives],
+    ["a sequential scan loses its witness at entry", "jpeg-reader.c", "read_picture", "SAYS_SCAN(s, img, r->progressive);", "SAYS_SCAN(s, img, r->progressive);\n\tSAYS_LOST(s);", gives],
+    ["a fresh table is mistaken for an unavailable one", "jpeg-reader.c", "read_picture", "if (!scan_goes_on(r, s, img, s->down))", "if (numbers.shared != s->tables || !scan_goes_on(r, s, img, s->down))", gives],
+    ["a complete picture leaves the marker on the wrong byte", "jpeg-reader.c", "read_picture", "return picture_rows(r, s, img);", "const int result = picture_rows(r, s, img);\n\tif (!result && s->pos) s->pos--;\n\treturn result;", gives],
 ];

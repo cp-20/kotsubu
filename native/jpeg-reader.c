@@ -2338,6 +2338,8 @@ PROMISE(
 #define SCAN_POSITION(s) (((s)->x >= 0) & ((s)->x < (s)->across) & ((s)->y >= 0) & ((s)->down >= 1) & ((s)->down <= MOST_SAMPLES) & \
 	((s)->interval >= 0) & ((s)->interval < 1 << 16) & ((s)->left >= 0) & ((s)->left <= (s)->interval))
 #define IF_SO(...) gives(!returned || (__VA_ARGS__))
+#define AND_FIT(...) && (__VA_ARGS__)
+#define ALL_FIT(s) (SCAN_FITS(s) && SCAN_POSITION(s) && BITS(&(s)->bits) PARTS_FIT(s, AND_FIT))
 /* What was loaded is another fact after these changes, see REGISTER_SAID. */
 #if defined(SCAN_SAYS) && defined(CLOSED_TABLES)
 #define BYTES_CHANGE , register_says, bytes_say
@@ -2365,6 +2367,7 @@ PROMISE(
 	needs(object(s, sizeof(*s)))
 	writes()
 	IF_SO(SCAN_FITS(s)) IF_SO(SCAN_POSITION(s)) IF_SO(BITS(&s->bits)) PARTS_FIT(s, IF_SO)
+	gives(!ALL_FIT(s) || returned == 1)
 )
 {
 	if (!(SCAN_FITS(s) & SCAN_POSITION(s)) || !BITS(&s->bits))
@@ -3007,6 +3010,14 @@ PROMISE(
 #ifdef SCAN_SAYS
 /* The last row is complete, and no other one has begun. */
 #define SCAN_COMPLETE(s) (!said_walk.part && !said_walk.x && said_walk.y == (s)->down)
+/* scan_goes_on first sets room to r->room. The parts can change while
+ * reading rows. At entry SCAN_BEGUN already gives x, y, left and the bits. */
+#define PART_IN_READER(r, s, k) ((k) >= (s)->parts || (PART(before((s)->part[k]), 2, (s)->across, (r)->room, (s)->first) && \
+	before((s)->part[k].blocks) >= 1 && before((s)->part[k].blocks) + (k) <= (s)->parts))
+#define ORDERED_INPUT(r, s, img) (SCAN_FOLLOWS(s, (r)->progressive) && !before((s)->lanes) && before(numbers.shared) != (s)->tables && \
+	before((s)->pos) <= (img)->len && SCAN_FITS(s) && (s)->down >= 1 && (s)->down <= MOST_SAMPLES && (s)->interval >= 0 && (s)->interval < 1 << 16 && \
+	PART_IN_READER(r, s, 0) && PART_IN_READER(r, s, 1) && PART_IN_READER(r, s, 2) && PART_IN_READER(r, s, 3) && PART_IN_READER(r, s, 4) && \
+	PART_IN_READER(r, s, 5) && PART_IN_READER(r, s, 6) && PART_IN_READER(r, s, 7) && PART_IN_READER(r, s, 8) && PART_IN_READER(r, s, 9))
 /* Both programs begin with the scan. Proof: known-bytes */
 static void
 says_scan(const Scan *s, const Image *img)
@@ -3014,6 +3025,8 @@ PROMISE(
 	needs(object(s, sizeof(*s)) && BITS(&s->bits) && object(s->bits.bytes, INPUT_ROOM) && SCAN_BEGUN(s) && object(img, sizeof(*img)) && s->pos >= 1 && s->pos <= img->len)
 	writes(said_scan, said_walk BYTES_CHANGE)
 	gives(SCAN_NUMBERS(img->len) && !said_walk.lost) SCAN_FOLLOWED(s, gives)
+	gives(said_scan.status == SCAN_READING && said_scan.at == s->pos && !said_scan.marks && !said_scan.passed)
+	gives(said_walk.status == WALK_GOING && !said_walk.bit && !said_walk.done)
 )
 {
 	(void) img;
@@ -3422,7 +3435,8 @@ PROMISE(
 	gives((returned == 422 || s->pos <= img->len) && RESULT_STATE(r, img))
 	SCAN_MEANS(
 		writes(said_scan, said_top BYTES_CHANGE)
-		gives(returned || WALK_KNOWN(SCAN_COMPLETE(s)))
+		gives(returned || (WALK_KNOWN(SCAN_COMPLETE(s)) && SCAN_KNOWN(said_scan.status == SCAN_MARKER && said_scan.at == s->pos + 1)))
+		gives(!ORDERED_INPUT(r, s, img) || (!said_walk.lost && (!returned || said_walk.status == WALK_WRONG)))
 	)
 )
 {
