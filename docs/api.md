@@ -130,8 +130,11 @@ only, transparent pictures become PNG, photos JPEG, and drawings the smaller one
   is the one of `format: "avif"` with 68, and a JPEG file the one with 76. These are medians, and single pictures differ.
   At 100, or with `lossless: true`, all pixels stay exact, and the result is WebP or else PNG.
   [`quality: "auto"`](#one-look-for-all-pictures) works here, too: each format gets the quality that is enough.
-- **Animations** become WebP, or without that PNG. Some browsers only show the first frame of an AVIF animation, and their
-  header doesn't tell. An AVIF animation only comes out if `accept` has neither WebP nor PNG.
+- **Opaque animations** become AVIF if that is accepted. For public recordings, these files are less than
+  half as large as WebP. They take 3 to 4 times as long, so an animation stays WebP if only that is probably ready in 10 ms, as
+  below. It also does with at most 30,000 pixels in all frames, or if it's too large for the AVIF writer.
+- **Transparent animations** become WebP, or without that PNG. [Safari shows them wrong as AVIF](#formats). If
+  only a later frame is transparent, the frames before it are encoded twice.
 - **Time comes first.** AVIF takes longer. If that would probably be too long for the 10 ms of a free Worker, and WebP would
   be ready well before, the result is WebP. Kotsubu estimates this from the size of the file and both pictures, and is often
   30 % off, so it only does that for a few pictures. If you have more time, such as on the paid plan or in Node.js, set
@@ -151,6 +154,8 @@ const accept = accepted(request.headers.get("Accept")); // ["avif", "webp", "jpe
 const key = new URL(request.url);
 key.searchParams.set("accept", accept.join());
 ```
+
+This is the same for animations: the answer only depends on the source, the options and these formats.
 
 ## convert(input, options?)
 
@@ -350,6 +355,10 @@ most 16,777,215 ms, about 4 hours and 39 minutes, and at least one millisecond i
 AVIF. PNG rounds the time of each frame above 65 seconds to 10 ms or more. This can
 change the time of the whole animation. WebP plays an animation at most 65,535
 times, or forever.
+
+**Transparent AVIF animations look wrong in Safari.** It ignores the transparency, and shows colors where nothing should be. We saw this in Safari
+27.2 on macOS 15, and in iOS 18.5 and 26.2, also with files that libavif made. Still pictures and opaque animations are fine. So
+use WebP or [`format: "auto"`](#the-smallest-format) for transparent animations.
 
 **JPEG.** `"baseline-jpeg"` always gives a baseline file with one scan, which the simplest
 decoders can read. With `"jpeg"`, files with more than 10,000 pixels are progressive, and

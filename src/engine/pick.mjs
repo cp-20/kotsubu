@@ -26,7 +26,25 @@ export function pick(p, { writes, usual }) {
     const still = exact ? ["webp", "png", "avif", "jpeg"].find(can)
         : can("avif") ? can("webp") ? "auto" : "avif"
         : can("webp") ? "webp" : can("jpeg") ? can("png") ? "simple" : "jpeg" : can("png") ? "png" : undefined;
-    // Some browsers only show the first frame of an AVIF animation. The writer for PNG needs the one for WebP to make animations.
-    const moving = can("webp") ? "webp" : can("png") && writes.has("webp") ? "png" : can("avif") ? "avif" : undefined;
-    return { ...as(still ?? usual), moving: as(moving ?? still ?? usual) };
+    // Files of AVIF animations are much smaller, but Safari doesn't know which pixels are transparent. The writer for PNG needs the one for WebP to
+    // make animations.
+    const other = can("webp") ? "webp" : can("png") && writes.has("webp") ? "png" : undefined;
+    const moving = other && can("avif") && !exact ? { ...as("avif"), instead: as(other) } : as(other ?? (can("avif") ? "avif" : still ?? usual));
+    return { ...as(still ?? usual), moving };
+}
+
+// What an animation takes: some milliseconds, and more for each 100,000 bytes of the source, and for each million pixels of all frames of the
+// result. The numbers are for Node.js on an AMD EPYC 9V74. They are rough, because it matters most how much of the picture changes. As
+// for a still picture in native/format-choice.c, 10 ms on Cloudflare are 5 here. Of 81 public animations with this choice, 23 stay WebP for this
+// reason. 20 of them need it, and 6 others would.
+const prices = { gif: { webp: [1.1, 2, 0.06], avif: [0.5, 6.3, 0.9] }, other: { webp: [0, 0.9, 6.7], avif: [0, 4.5, 15] } };
+// Milliseconds
+const enoughTime = 5;
+// With so few pixels in all frames, a WebP file is smaller.
+const fewPixels = 30000;
+
+/** Whether an animation should be a WebP file and not an AVIF file, if it can be both. `pixels` are those of all frames of the result. */
+export function staysWebp(kind, bytes, pixels, hurry) {
+    const { webp, avif } = prices[kind] ?? prices.other, time = ([all, size, area]) => all + size * bytes / 1e5 + area * pixels / 1e6;
+    return pixels <= fewPixels || (hurry && time(avif) > enoughTime && time(webp) <= enoughTime);
 }

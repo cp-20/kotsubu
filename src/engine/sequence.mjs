@@ -26,7 +26,8 @@ function* pieces(v, i) {
 // Write an animation. `next()` gives each frame: how long it stays, and the `parts` of its pixels in the memory of `v`, or a `status`.
 // The first one also tells `sides`: those of the result and of the source. It can have `colors`: the bytes that say what they mean.
 // Later ones can say which `rows` are different from the last frame. Then all of the pixels are in one part. If nobody has counted the
-// pixels of all frames yet, each one is a whole picture.
+// pixels of all frames yet, each one is a whole picture. The status is also 413 if there is a better format, see pick.mjs: for a transparent
+// animation with `p.instead`, or for so many pixels that `p.refuses()` them.
 function encodeMovie(v, av, p, { frames, loops, most, counted }, next) {
     let image, size, last;
     try {
@@ -35,7 +36,7 @@ function encodeMovie(v, av, p, { frames, loops, most, counted }, next) {
             if (status) return { status };
             if (!i) {
                 const [width, height, originalWidth, originalHeight] = sides, pixels = width * height;
-                if (pixels > most || (!counted && pixels * frames > mostFrameResults) || !av._moving_start(width, height, p.quality, p.ways, frames, loops, colors.length)) return { status: 413 };
+                if (p.refuses?.(pixels * frames) || pixels > most || (!counted && pixels * frames > mostFrameResults) || !av._moving_start(width, height, p.quality, p.ways, frames, loops, colors.length, p.instead ? 1 : 0)) return { status: 413 };
                 av.HEAPU8.set(colors, av._moving_colors());
                 image = { width, height, originalWidth, originalHeight, frames };
                 size = pixels * 4;

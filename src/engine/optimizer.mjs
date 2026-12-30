@@ -2,7 +2,7 @@ import { CLEAN, DRAW, belowAvif, convert, convertSvg, repack } from "./core.mjs"
 import { readAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { choices, optionIn } from "./options.mjs";
-import { qualityFor } from "./pick.mjs";
+import { qualityFor, staysWebp } from "./pick.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
@@ -20,7 +20,7 @@ export function createOptimizer(m, writes) {
     // `needed` says what an SVG file becomes.
     async function candidate(run, bytes, kind, p, needed) {
         // With `moving`, an animation gets other options than a still picture. Then the status is 409.
-        const movie = p.format === "avif" && (p.moving?.format ?? "avif") === "avif";
+        const movie = p.format === "avif" && (!p.moving || (p.moving.format === "avif" && !p.moving.instead));
         let output;
         if (kind === "svg") {
             output = await run(["core"], ({ core }) => convertSvg(core, bytes, p, needed));
@@ -97,8 +97,14 @@ export function createOptimizer(m, writes) {
         const packs = minimize && kind === "jpeg" && writes.has("jpeg") && p.format !== "baseline-jpeg" && shown("jpeg");
         // The levels of a JPEG file take fewer bytes than its pixels in any lossless file.
         if (packs && optionIn(p.ways, "lossless") === always && !p.width && !p.height) return repacked(bytes, original, p, effort, alone);
-        let result = await attempt((use, p) => candidate(use, bytes, kind, p, needed), p);
-        if (p.moving && result.status === 409) result = await attempt((use, p) => candidate(use, bytes, kind, p, needed), p.moving);
+        const work = (use, p) => candidate(use, bytes, kind, p, needed);
+        let result = await attempt(work, p);
+        if (p.moving && result.status === 409) {
+            const { instead } = p.moving, refuses = instead?.format === "webp" ? pixels => staysWebp(kind, bytes.length, pixels, effort !== small) : undefined;
+            result = await attempt(work, { ...p.moving, refuses });
+            // Too large for an AVIF file, or it should be another one: see pick.mjs.
+            if (instead && result.status === 413) result = await attempt(work, instead);
+        }
         if (!minimize) return result;
 
         if (kind !== "svg") {

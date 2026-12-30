@@ -106,9 +106,59 @@ test("exact pixels stay exact in the smallest format that can keep them", async 
     }
 });
 
-test("an animation becomes WebP, or else what is left", async () => {
+/** A WebP file with these frames. `clear` ones have a transparent corner. */
+async function film(width, height, frames, clear = () => false) {
+    const pictures = await Promise.all(Array.from({ length: frames }, (_, i) => {
+        const data = Buffer.alloc(4 * width * height);
+        for (let y = 0; y < height; y++) for (let x = 0; x < width; x++)
+            data.set([128 + 90 * Math.sin((x + 3 * i) / 31 + y / 47), 110 + 80 * Math.cos(y / 29), 100 + 60 * Math.sin(x / 40), clear(i) && x + y < 40 ? 0 : 255], 4 * (y * width + x));
+        return sharp(data, { raw: { width, height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
+    }));
+    return sharp(pictures, { join: { animated: true } }).webp({ lossless: true, effort: 0, delay: pictures.map(() => 60), loop: 0 }).toBuffer();
+}
+
+test("an opaque animation becomes AVIF where that can be shown, and a transparent one WebP", async () => {
+    const auto = { format: "auto", quality: "auto" };
+    async function becomes(file, format, options, label) {
+        const found = await convert(file, { ...auto, ...options }), { accept, ...rest } = options;
+        assert.equal(found.format, format, label);
+        assert.deepEqual(found, await convert(file, { quality: "auto", ...rest, format }), label);
+    }
+    const opaque = await film(320, 240, 12);
+    for (const [accept, format] of [[chrome, "avif"], [["avif", "png"], "avif"], [oldSafari, "webp"], [undefined, "webp"], ["*/*", "png"]])
+        await becomes(opaque, format, { accept }, String(accept));
+    await becomes(opaque, "webp", { accept: chrome, quality: 100 }, "exact pixels");
+    // Safari doesn't know which pixels of an AVIF animation are transparent. That can begin with any frame.
+    for (const first of [0, 5, 11]) {
+        const file = await film(320, 240, 12, i => i >= first);
+        await becomes(file, "webp", { accept: chrome }, `transparent from frame ${first}`);
+        await becomes(file, "png", { accept: ["avif", "png"] }, `transparent from frame ${first}, without WebP`);
+        await becomes(file, "avif", { accept: ["avif"] }, `transparent from frame ${first}, only AVIF`);
+    }
+});
+
+test("an animation stays WebP if AVIF would be larger, too slow or too large to write", async () => {
+    const format = async (file, options) => (await convert(file, { format: "auto", quality: "auto", accept: chrome, ...options })).format;
+    assert.equal(await format(await film(40, 40, 6)), "webp", "few pixels");
+    // By our estimate, these 400,000 pixels take less than 5 ms as WebP on a fast server, and more as AVIF.
+    const { data: soon } = await convert(await film(200, 200, 10), { quality: 60 });
+    assert(soon.length < 50_000, String(soon.length));
+    assert.equal(await format(soon), "webp");
+    assert.equal(await format(soon, { effort: "small" }), "avif", "effort small doesn't look at the time");
+    // A frame with more than 2,400,000 pixels doesn't fit next to the AVIF writer.
+    const large = await film(1600, 1510, 2);
+    await assert.rejects(convert(large, { format: "avif" }), code("LIMIT_EXCEEDED"));
+    assert.equal(await format(large), "webp");
+    assert.equal(await format(large, { width: 1500 }), "avif");
+    // The limit is lower for an animation that is an AVIF file already.
+    const from = await convert(await film(800, 640, 2), { format: "avif" });
+    await assert.rejects(convert(from.data, { format: "avif" }), code("LIMIT_EXCEEDED"));
+    assert.equal(await format(from.data), "webp");
+});
+
+test("a tiny animation becomes WebP, or else what is left", async () => {
     const file = movie();
-    for (const [accept, format] of [[chrome, "webp"], [undefined, "webp"], ["*/*", "png"], [["avif", "jpeg", "png"], "png"], [["avif", "jpeg"], "avif"]]) {
+    for (const [accept, format] of [[chrome, "webp"], [undefined, "webp"], ["*/*", "png"], [["jpeg", "png"], "png"], [["avif", "jpeg"], "avif"]]) {
         const result = await convert(file, { format: "auto", accept });
         assert.deepEqual([result.format, result.frames], [format, 3], String(accept));
     }

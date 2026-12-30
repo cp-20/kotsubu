@@ -527,7 +527,7 @@ avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, int top, int
 	/* The rows that stay were opaque in the last frame. */
 	if (!before)
 		top = 0, bottom = s->height;
-	if (!w->av1[ALPHA] && s->input == AVIF_PIXELS && bottom > top && !is_opaque(data + (size_t) 4 * s->width * top, (size_t) s->width * (bottom - top)) && !start_alpha(w, before))
+	if (!w->av1[ALPHA] && s->input == AVIF_PIXELS && bottom > top && !is_opaque(data + (size_t) 4 * s->width * top, (size_t) s->width * (bottom - top)) && (s->opaque || !start_alpha(w, before)))
 		return 0;
 	if (!add_track(w, COLORS, w->frames, data, before, top, bottom) || (w->av1[ALPHA] && !add_track(w, ALPHA, w->frames, data, before, top, bottom)))
 		return 0;

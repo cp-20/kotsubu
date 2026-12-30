@@ -2,6 +2,27 @@
 
 ## 0.11.0
 
+**With `format: "auto"`, opaque animations become AVIF now, which makes them half as large.** That happens if `accept` has AVIF. Until now, they
+were always WebP or PNG files. The table compares public recordings of screens with `quality: "auto"`:
+
+| Without transparency | Files | Become AVIF | Bytes of all | CPU time before | Now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| At most 360 pixels | 58 | 42 | -54 % | 14 ms | 37 ms |
+| At most 1000 pixels | 19 | 13 | -56 % | 10 ms | 36 ms |
+
+The times are means on an AMD EPYC 9V74. No file got larger.
+
+- AVIF takes 3 to 4 times as long. An animation stays WebP if only that is probably ready within the 10 ms of a free Worker. With `effort: "small"`, the
+  time doesn't count, and the files are 59 to 62 % smaller.
+- Transparent animations stay WebP, because [Safari ignores the transparency of an AVIF animation](docs/api.md#formats). Those that you
+  get with `format: "avif"` look wrong there, as before.
+- An animation that is too large for the AVIF writer becomes WebP.
+- **If you use `accepted()` as a part of a cache key, old answers stay as they are,** and new ones are AVIF files.
+
+**`quality: "auto"` also looks at AVIF animations.** They get the quality that their first frame needs as a still picture, plus 1. If that frame needs more
+than Q65, it stays Q69. For 129 public animations, files are 13 to 18 % smaller than with Q69 for all, and one more
+has a frame with less than 71 points.
+
 **Still WebP files are smaller at the same look.** Errors are easy to see next to a weak pattern and in the dark, and hide in a strong one.
 So each square of 16 × 16 pixels can now have slightly finer or coarser steps than the rest of the picture. The points of SSIMULACRA2 and
 the errors that butteraugli finds stay about the same for each quality, and files get smaller:

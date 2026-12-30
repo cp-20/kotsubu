@@ -26,6 +26,7 @@ typedef struct {
 	int frames;                  /* more than one for an animation */
 	unsigned plays;              /* of an animation, or 0 if it never ends */
 	enum Effort effort;
+	int opaque;                  /* avif_add() refuses pixels that are transparent */
 	/* What the colors mean, if it isn't sRGB: an ICC profile, or two numbers of ITU-T H.273 for the primary colors and the
 	 * curve. This has to stay until the end. A file without loss should get a profile. It has red, green and blue instead of brightness, and FFmpeg
 	 * only sees that next to the numbers of sRGB. So it has these, and the profile counts more. */
@@ -37,7 +38,8 @@ typedef struct {
 AvifWriter *avif_new(const AvifSettings *settings);
 void avif_free(AvifWriter *w);
 /* Add the next frame, for some milliseconds: at least one. `before` has the pixels of the last frame, or is NULL for the first
- * one. Later ones only differ from it in rows from `top` to before `bottom`. Returns 0 if memory runs out. */
+ * one. Later ones only differ from it in rows from `top` to before `bottom`. Returns 0 if memory runs out, or if
+ * the pixels are refused. */
 int avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, int top, int bottom, unsigned duration);
 /* How many bytes all frames have so far */
 size_t avif_size(const AvifWriter *w);

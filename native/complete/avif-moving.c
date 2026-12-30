@@ -38,16 +38,16 @@ moving_free(void)
 }
 
 /* `plays` is how often the animation is shown, or 0 if it never ends, and `ways` are the options, see options.h. So many bytes at
- * moving_colors() say what the colors mean, see avif-writer.h. Returns 0 if the animation is too large or memory runs out. */
+ * moving_colors() say what the colors mean, see avif-writer.h. If it has to be `opaque`, moving_add() refuses other pixels. Returns 0 if the animation is too large or memory runs out. */
 EMSCRIPTEN_KEEPALIVE
 int
-moving_start(int width, int height, int quality, int ways, int frames, unsigned plays, size_t colors_size)
+moving_start(int width, int height, int quality, int ways, int frames, unsigned plays, size_t colors_size, int opaque)
 {
 	if (width < 1 || height < 1 || width > 8192 || height > 8192 || width * height > MOST_MOVING || frames < 2 || frames > MOST_FRAMES)
 		return 0;
 	moving.colors = malloc(colors_size + 1);
 	moving.settings = (AvifSettings) { .width = width, .height = height, .quality = quality, .input = AVIF_PIXELS, .halved = COLORS_IN(ways) == COLORS_SIMPLE,
-		.frames = frames, .plays = plays, .effort = EFFORT_IN(ways), .colors = moving.colors, .colors_size = colors_size };
+		.frames = frames, .plays = plays, .effort = EFFORT_IN(ways), .colors = moving.colors, .colors_size = colors_size, .opaque = opaque };
 	moving.look = LOOK_IN(ways) && quality < 100;
 	for (int i = 0; i < 2; i++)
 		moving.pixels[i] = malloc(avif_input_size(width, height, AVIF_PIXELS));
@@ -84,7 +84,7 @@ first_frame(void)
 }
 
 /* The frame there is shown for some milliseconds, at least one. It only differs from the last one in rows from `top` to before
- * `bottom`. Returns 0 if the file gets too large or memory runs out. */
+ * `bottom`. Returns 0 if it is refused, the file gets too large or memory runs out. */
 EMSCRIPTEN_KEEPALIVE
 int
 moving_add(unsigned duration, int top, int bottom)
