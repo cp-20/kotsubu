@@ -361,9 +361,8 @@ load_low16(const uint8_t *p)
 /* The waves of two blocks with 4 x 4 pixels side by side. Each one has two
  * vectors. */
 INLINE void
-forward4(const uint8_t *p, vec *out)
+waves_of_rows4(vec a, vec b, vec c, vec d, vec *out)
 {
-	vec d = load_low16(p + 3 * PITCH), c = load_low16(p + 2 * PITCH), b = load_low16(p + PITCH), a = load_low16(p);
 	BUTTERFLY(a, d);
 	BUTTERFLY(b, c);
 #pragma clang loop unroll(full)
@@ -386,19 +385,35 @@ forward4(const uint8_t *p, vec *out)
 	out[2] = high_halves(a, d), out[3] = high_halves(b, c);
 }
 
+INLINE void
+forward4(const uint8_t *p, vec *out)
+{
+	waves_of_rows4(load_low16(p), load_low16(p + PITCH), load_low16(p + 2 * PITCH), load_low16(p + 3 * PITCH), out);
+}
+
 STEP void
-forward8(const uint8_t *p, vec *out)
+waves_of_rows8(const vec *rows, vec *out)
 {
 	vec t[8];
 #pragma clang loop unroll(full)
 	for (int i = 7; i >= 0; i--)
-		t[i] = wasm_i16x8_shl(load_low16(p + i * PITCH), 1);
+		t[i] = wasm_i16x8_shl(rows[i], 1);
 	forward_cosine8(t);
 	transpose8(t);
 	forward_cosine8(t);
 #pragma clang loop unroll(full)
 	for (int i = 7; i >= 0; i--)
 		out[i] = t[i];
+}
+
+INLINE void
+forward8(const uint8_t *p, vec *out)
+{
+	vec rows[8];
+#pragma clang loop unroll(full)
+	for (int i = 7; i >= 0; i--)
+		rows[i] = load_low16(p + i * PITCH);
+	waves_of_rows8(rows, out);
 }
 
 /* Each wave across has 16 of them down, in two vectors. */
@@ -464,10 +479,10 @@ add_row8(uint8_t *at, vec difference)
 	wasm_v128_store64_lane(at, wasm_u8x16_narrow_i16x8(value, value), 0);
 }
 
-/* Add the waves of a block to its pixels, exactly like a decoder. They are in
- * the order of forward4() and so on. */
+/* What the waves of a block add to its pixels, exactly like a decoder: here two rows in each vector. They are in the order of forward4()
+ * and so on. */
 INLINE void
-inverse4(const vec *in, uint8_t *at)
+rest_of_waves4(const vec *in, vec *first, vec *last)
 {
 	const vec even = PAIR16(COS32, COS32), odd = PAIR16(COS32, -COS32);
 	const vec cosine = PAIR16(COS16, COS48), sine = PAIR16(COS48, -COS16), half = SPLAT32(2048);
@@ -483,15 +498,23 @@ inverse4(const vec *in, uint8_t *at)
 	b = wasm_i16x8_shuffle(e, f, 1, 3, 5, 7, 9, 11, 13, 15);
 	c = SUMS(a, a, even, odd), d = SUMS(b, b, cosine, sine);
 #undef SUMS
-	const vec first = SIXTEENTH(wasm_i16x8_add(c, d)), last = SIXTEENTH(wasm_i16x8_sub(c, d));
+	*first = SIXTEENTH(wasm_i16x8_add(c, d));
+	*last = swap_halves(SIXTEENTH(wasm_i16x8_sub(c, d)));
+}
+
+INLINE void
+inverse4(const vec *in, uint8_t *at)
+{
+	vec first, last;
+	rest_of_waves4(in, &first, &last);
 	vec rows = wasm_v128_load32_splat(at + 3 * PITCH);
-	rows = wasm_v128_load32_lane(at + 2 * PITCH, rows, 3);
+	rows = wasm_v128_load32_lane(at + 2 * PITCH, rows, 2);
 	rows = wasm_v128_load32_lane(at + PITCH, rows, 1);
 	rows = wasm_v128_load32_lane(at, rows, 0);
 	rows = wasm_u8x16_narrow_i16x8(wasm_i16x8_add(wasm_u16x8_extend_low_u8x16(rows), first),
 		wasm_i16x8_add(wasm_u16x8_extend_high_u8x16(rows), last));
-	wasm_v128_store32_lane(at + 3 * PITCH, rows, 2);
-	wasm_v128_store32_lane(at + 2 * PITCH, rows, 3);
+	wasm_v128_store32_lane(at + 3 * PITCH, rows, 3);
+	wasm_v128_store32_lane(at + 2 * PITCH, rows, 2);
 	wasm_v128_store32_lane(at + PITCH, rows, 1);
 	wasm_v128_store32_lane(at, rows, 0);
 }

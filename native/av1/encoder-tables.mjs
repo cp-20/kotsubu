@@ -91,17 +91,21 @@ const MODES = [
     ["PARTS_LATER", 2, ["Txfm_Split"], (i) => i > 5 && i % 6 < 3],
 ];
 // Name, number of symbols, name in the specification, and which tables of each quantizer are needed:
-// those of square transforms up to 32 x 32, and no contexts of transforms along one direction only
+// those of square transforms up to 32 x 32. Only the brightness of blocks up to 8 x 8 has transforms along one direction, whose
+// tables are LINES.
 const LEVELS = [
     ["ZERO", 2, "Txb_Skip", (i) => i < 4 * 13],
     ["END16", 5, "Eob_Pt_16", (i) => i % 2 === 0],
     ["END64", 7, "Eob_Pt_64", (i) => i % 2 === 0],
     ["END256", 9, "Eob_Pt_256", (i) => i % 2 === 0],
     ["END1024", 11, "Eob_Pt_1024"],
+    ["END16_LINES", 5, "Eob_Pt_16", (i) => i === 1],
+    ["END64_LINES", 7, "Eob_Pt_64", (i) => i === 1],
     ["END_BIT", 2, "Eob_Extra", (i) => i < 4 * 2 * 9],
     ["DC_SIGN", 2, "Dc_Sign"],
     ["LAST", 3, "Coeff_Base_Eob", (i) => i < 4 * 2 * 4],
     ["BASE", 4, "Coeff_Base", (i) => i < 4 * 2 * 42 && (i % 42 < 11 || (i % 42 > 20 && i % 42 < 26))],
+    ["BASE_LINES", 4, "Coeff_Base", (i) => i < 4 * 42 && i % 84 >= 26 && i % 84 < 41],
     ["MORE", 4, "Coeff_Br", (i) => i < 4 * 2 * 21],
 ];
 
@@ -223,12 +227,12 @@ for (const n of [8, 16, 32]) {
     show("int16_t", `edge_waves${n}`, values, n === 8 ? "From a row or column of pixels to waves" : undefined, 16);
 }
 
-// The cost of a wave in 1 / 8 bits, about, if it is x times as large as the step of the
-// quantizer: 1.2 * log2(1 + 12 * x * x). The first table is for 8 * x up to 15, and the second
-// one is added for x / 2.
-const bits = (x) => 8 * 1.2 * Math.log2(1 + 12 * x * x);
-show("int8_t", "small_costs", [...Array(16).keys()].map((i) => Math.round(bits(i / 8))), "Costs of waves", 16);
-show("int8_t", "large_costs", [...Array(16).keys()].map((i) => (i ? Math.round(bits(2 * i + 0.94) - bits(15 / 8)) : 0)), undefined, 16);
+// The cost of a wave in 1 / 8 bits, about, if it is x / 8 times as large as the step of the quantizer: its bits, and what its error
+// is worth. A wave close to a level costs less than those between two of them. These numbers are nearest to the exact prices
+// (encoder-prices.h) of all transforms with sides of 4 and 8 in many pictures. The first table is for x up to 15, and the second
+// one is added for x / 16.
+show("int8_t", "small_costs", [0, 2, 9, 20, 35, 44, 33, 27, 25, 26, 31, 41, 53, 50, 41, 34], "Costs of waves", 16);
+show("int8_t", "large_costs", [0, 10, 19, 27, 34, 38, 40, 42, 43, 45, 46, 47, 48, 49, 50, 51], undefined, 16);
 
 // The same for levels of blocks without a loss: 4 symbols, a sign, and what is above 14 as an
 // exponential code. The second table has the levels in the middle of 16.

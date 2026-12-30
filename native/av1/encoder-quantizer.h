@@ -23,6 +23,9 @@ typedef struct {
 } Quantizer;
 
 enum { SIZES = 4 };              /* 4, 8, 16 and 32 */
+/* Those for the brightness and the colors, and for transforms of the brightness without a cosine in some direction, which only
+ * the first two sizes have */
+enum { OF_LUMA, OF_COLORS, OF_OTHERS, QUANTIZERS };
 
 INLINE vec
 first_and_others(int first, int others)
@@ -44,6 +47,11 @@ static int16_t order16[256] __attribute__((aligned(16))), order32[256] __attribu
  * read from somewhere in them. What comes after the first wave has no place. */
 static uint8_t backwards4[16 + 16] __attribute__((aligned(16))), backwards8[64 + 16] __attribute__((aligned(16)));
 static uint8_t backwards16[256 + 16] __attribute__((aligned(16)));
+/* The same for a cosine down only: first all waves of its slowest part, from the left to the right */
+static int16_t order_lines4[16] __attribute__((aligned(16))), order_lines8[64] __attribute__((aligned(16)));
+/* The first four of these orders in bytes: for sides of 4 and 8, and for lines */
+static uint8_t numbers[2][2][64] __attribute__((aligned(16)));
+static uint8_t backwards_lines4[16 + 16] __attribute__((aligned(16))), backwards_lines8[64 + 16] __attribute__((aligned(16)));
 
 static void
 prepare_order(int side, int16_t *order, uint8_t *backwards)
@@ -62,13 +70,32 @@ prepare_order(int side, int16_t *order, uint8_t *backwards)
 }
 
 static void
+prepare_lines(int side, int16_t *order, uint8_t *backwards)
+{
+	memset(backwards + side * side, 255, 16);
+	for (int i = 0; i < side * side; i++) {
+		const int place = i % side * side + i / side;
+		order[place] = i + 1;
+		backwards[side * side - 1 - i] = place;
+	}
+}
+
+static void
 prepare_orders(void)
 {
 	if (order4[0])
 		return;
+	prepare_lines(4, order_lines4, backwards_lines4);
+	prepare_lines(8, order_lines8, backwards_lines8);
 	prepare_order(4, order4, backwards4);
 	prepare_order(8, order8, backwards8);
 	prepare_order(16, order16, backwards16);
+	for (int i = 0; i < 64; i++) {
+		numbers[0][0][i] = i < 16 ? order4[i] : 0;
+		numbers[0][1][i] = i < 16 ? order_lines4[i] : 0;
+		numbers[1][0][i] = order8[i];
+		numbers[1][1][i] = order_lines8[i];
+	}
 	for (int i = 0; i < 256; i++)
 		order32[i] = order16[i] <= 16 * 17 / 2 ? order16[i] : 0;
 }
@@ -91,12 +118,13 @@ in_range(int index)
 }
 
 /* `first` and `index` are those of the steps for the first wave and all others. `level` chooses the weights, for the
- * brightness or the colors. */
+ * brightness or the colors, or it's 0 for up to 8 x 8 waves with the same steps. */
 STEP void
 prepare_quantizer(Quantizer *q, int first, int index, int level, int colors, int log)
 {
 	static const int starts[] = { WEIGHTS4, WEIGHTS8, WEIGHTS16, WEIGHTS32 };
-	const uint8_t *const weights = wave_weights + WEIGHTS_AT(level, colors) + starts[log - 2];
+	static const uint8_t even[64] = { [0 ... 63] = 32 };
+	const uint8_t *const weights = level ? wave_weights + WEIGHTS_AT(level, colors) + starts[log - 2] : even;
 	const int halved = log == 5, unit = 1 << halved, side = log < 4 ? 1 << log : 16, count = side * side / 8, usual = step_of(ac_steps, index);
 	const vec step = wasm_i16x8_splat(usual), half = wasm_i32x4_const_splat(16), most = wasm_i32x4_const_splat(32767);
 	const vec ones = wasm_f32x4_splat(32768.0f * (float) unit), eight = wasm_f32x4_const_splat(8);
@@ -148,13 +176,17 @@ prepare_quantizer(Quantizer *q, int first, int index, int level, int colors, int
 /* About what 16 waves cost, in 1 / 8 bits, as bytes. Small ones cost the error
  * of leaving them out, and large ones their bits. */
 INLINE vec
-costs_of(vec a, vec b, const vec factors[2])
+cost_of_eighths(vec x)
 {
-	const vec x = wasm_u8x16_narrow_i16x8(times(wasm_i16x8_abs(a), factors[0]),
-		times(wasm_i16x8_abs(b), factors[1]));
 	const vec most = SPLAT8(15);
 	return wasm_i8x16_add(pick(kept(small_costs), wasm_u8x16_min(x, most)),
 		pick(kept(large_costs), wasm_v128_and(wasm_u16x8_shr(x, 4), most)));
+}
+
+INLINE vec
+costs_of(vec a, vec b, const vec factors[2])
+{
+	return cost_of_eighths(wasm_u8x16_narrow_i16x8(times(wasm_i16x8_abs(a), factors[0]), times(wasm_i16x8_abs(b), factors[1])));
 }
 
 INLINE vec
@@ -246,9 +278,9 @@ quantize(const vec *waves, int side, const Quantizer *q, const int16_t *order, i
 }
 
 STEP int
-quantize8(const vec *waves, const Quantizer *q, int16_t *levels, vec *values)
+quantize8(const vec *waves, const Quantizer *q, const int16_t *order, int16_t *levels, vec *values)
 {
-	return quantize(waves, 8, q, order8, levels, values, 0);
+	return quantize(waves, 8, q, order, levels, values, 0);
 }
 
 STEP int
@@ -266,7 +298,7 @@ quantize32(const vec *waves, const Quantizer *q, int16_t *levels, vec *values)
 /* The same for a block with 4 x 4 waves, each half of a vector with those of
  * one column */
 INLINE int
-quantize4(const vec *waves, const Quantizer *q, int16_t *levels, vec *values)
+quantize4(const vec *waves, const Quantizer *q, const int16_t *order, int16_t *levels, vec *values)
 {
 	const vec zero = wasm_i16x8_const_splat(0);
 	const vec a = wasm_i16x8_abs(waves[0]), b = wasm_i16x8_abs(waves[1]);
@@ -287,6 +319,6 @@ quantize4(const vec *waves, const Quantizer *q, int16_t *levels, vec *values)
 	wasm_v128_store(levels + 8, level1);
 	values[0] = wasm_i16x8_mul(level0, q->step[0]);
 	values[1] = wasm_i16x8_mul(level1, q->step[1]);
-	const vec last = wasm_i16x8_max(wasm_v128_and(keep0, wasm_v128_load(order4)), wasm_v128_and(keep1, wasm_v128_load(order4 + 8)));
+	const vec last = wasm_i16x8_max(wasm_v128_and(keep0, wasm_v128_load(order)), wasm_v128_and(keep1, wasm_v128_load(order + 8)));
 	return usual_end(largest(last), fits(q, a, b));
 }

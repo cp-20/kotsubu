@@ -57,7 +57,8 @@ first_look(const uint8_t *p, size_t n)
 
 /* What one conversion takes: some milliseconds, and more for each 100,000 bytes and each million pixels of the source, and for
  * each million pixels of the result. The numbers are for workerd on an AMD EPYC 9V74, from 370 pictures in up to four sizes. For 8
- * of 10 pictures, they are between 0.65 and 1.45 times the real time. Cloudflare takes about twice as long, see docs/limits.md. */
+ * of 10 pictures, they are between 0.65 and 1.45 times the real time. Some of the time for AVIF was measured in Node.js there, with 60
+ * pictures. Cloudflare takes about twice as long, see docs/limits.md. */
 typedef struct {
 	float all, bytes, source, result;
 } Price;
@@ -66,9 +67,9 @@ typedef struct {
 	Price webp, avif;
 } Prices;
 static const Prices prices[] = {
-	{ 0xff, { 0.9f, 0.38f, 0.12f, 15 }, { 0.9f, 0.39f, 0.1f, 27 } },
-	{ 0x89, { 1.2f, 0.84f, 0.5f, 7.5f }, { 1.1f, 0.79f, 0.59f, 17.8f } },
-	{ 'R', { 1.6f, 5.3f, 0.5f, 6.7f }, { 1.8f, 4.7f, 1.1f, 20 } },
+	{ 0xff, { 0.9f, 0.38f, 0.12f, 15 }, { 1.1f, 0.39f, 0.1f, 28.5f } },
+	{ 0x89, { 1.2f, 0.84f, 0.5f, 7.5f }, { 1.4f, 0.79f, 0.59f, 20.5f } },
+	{ 'R', { 1.6f, 5.3f, 0.5f, 6.7f }, { 2, 4.7f, 1.1f, 21.5f } },
 };
 /* 10 ms on Cloudflare are 5 here. If a WebP file won't be ready in time either, nothing helps, so the smaller file is better. The
  * estimates are rough, so WebP has to have some time left. Then 16 of 23 pictures that become WebP for this reason need it. With 5

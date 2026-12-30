@@ -5,6 +5,7 @@
 #include "encoder-careful.h"
 #include "encoder-palette.h"
 #include "encoder-plan.h"
+#include "encoder-tries.h"
 
 typedef struct {
 	uint8_t pixels[PLANES][PLANE_BYTES] __attribute__((aligned(16)));
@@ -36,6 +37,7 @@ typedef struct {
 	Around around;               /* the brightness, for that */
 	int factors[2];              /* of the brightness, for both colors */
 	int ends[PLANES][4];         /* for each transform, one more than the number of the last wave, or 0 */
+	uint8_t transforms[4];       /* of the brightness, enum Transform */
 	const Palette *palettes[2];  /* for flat modes, or NULL */
 } Block;
 
@@ -88,7 +90,7 @@ order_of(int log)
 INLINE int
 quantize_block(const vec *waves, const Quantizer *q, int log, int16_t *levels, vec *values)
 {
-	return log == 2 ? quantize4(waves, q, levels, values) : log == 3 ? quantize8(waves, q, levels, values) :
+	return log == 2 ? quantize4(waves, q, order4, levels, values) : log == 3 ? quantize8(waves, q, order8, levels, values) :
 		log == 4 ? quantize16(waves, q, levels, values) : quantize32(waves, q, levels, values);
 }
 
@@ -370,9 +372,10 @@ code_colors(Scene *s, Block *b, uint8_t *const at[PLANES], int x, int y)
 		waves[k][0] = wasm_i16x8_sub(waves[k][0], wasm_i16x8_replace_lane(wasm_i16x8_const_splat(0), 0, flat[k] << (log == 5 ? 7 : 3 + log)));
 	}
 	Palette *const palette = &s->palettes[1];
-	if (log == 3 && !s->halved && cost > COST_OF_PALETTE) {
+	if (log == 3 && !s->halved && cost > COST_OF_PALETTE && (++s->plan.misses_of_pairs < MOST_MISSES || !(s->plan.misses_of_pairs & 3))) {
 		find_pairs(palette, at[BLUE], at[RED]);
 		if (palette->count > 1 && palette->cost < cost) {
+			s->plan.misses_of_pairs = 0;
 			b->palettes[1] = palette;
 			cost = palette->cost;
 		}

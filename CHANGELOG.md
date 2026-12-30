@@ -22,6 +22,22 @@ On an AMD EPYC 9V74, this takes 0.1 ms, and 0.2 to 0.3 ms for photos with 1000 p
 - With `effort: "small"`, all large lossless WebP files with more than 256 colors get this search. Half of the files with 1000 pixels take 5 % less
   space and 2 ms more than before, and one took 13 ms more.
 
+**AVIF files of screenshots and drawings are up to 8 % smaller.** The encoder now tries several ways for blocks with letters, lines and
+edges, and takes the one with the fewest bits for its losses. At the same score of SSIMULACRA2:
+
+| Public pictures that we didn't tune with | Bytes, 360 pixels | Bytes, 1000 pixels | CPU time, 360 pixels |
+| --- | ---: | ---: | ---: |
+| Screenshots and charts, 80 points | -3 % | -6 % | 3.8 → 4.2 ms |
+| The same, 88 points | -7 % | -8 % | |
+| Drawings and logos, 88 points | -6 % | -8 % | 3.1 → 3.5 ms |
+| Photos, 80 points | -1 % | -1 % | 6.4 → 6.6 ms |
+
+The times are means on an AMD EPYC 9V74. With the same `quality` as before, all of them look slightly better, and files of photos have
+about 1 % more bytes. This is about still pictures and the first frame of animations. The other frames stay as they were.
+
+- With `effort: "small"`, still AVIF files are now 2 to 5 % smaller than usual instead of 1 %, and take about twice as long.
+- `kotsubu/write/avif` has 95 KB after gzip instead of 81.
+
 ## 0.10.0
 
 **Two new options make pictures 46 % smaller together:** `format: "auto"` and `quality: "auto"`. Without them, nothing changes.

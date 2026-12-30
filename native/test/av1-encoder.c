@@ -28,6 +28,10 @@ static int wild;
 #define COST_OF_EXACT_DIRECTION COST(16)
 #define COST_OF_EXACT_OTHER 28
 #define COST_OF_PALETTE COST(40)
+#define COST_OF_FOUR COST(48)
+#define SURE (wild ? (int) some(2000) : 80)
+#define PRICE_OF_NAME(price) (wild ? (int) some(500) : (price))
+#define LESS_FOR_LINES (wild ? (int) some(100) : 30)
 #define COST_OF_COLOR 40
 #define COST_OF_LIKELY 2
 #define COST_OF_OTHER 44

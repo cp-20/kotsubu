@@ -28,7 +28,7 @@ declare -A sources=(
     [webp-near]='' [look]='output unseen vp8/encoder' [choice]='' [codes]='' [vp8l-reader]='vp8l-codes vp8l-colors vp8l-predict vp8l-symbols'
     [vp8l-transforms]='vp8l-colors vp8l-predict'
     [tiff]='tiff-reader tiff-tags tiff-rows tiff-samples tiff-pixels tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
-    [av1-encoder]='av1/encoder-angles output' [avif-writer]='avif-writer av1/encoder av1/encoder-angles output'
+    [av1-encoder]='av1/encoder-angles output' [av1-tries]='av1/encoder-angles av1/transforms av1/transforms-wide' [avif-writer]='avif-writer av1/encoder av1/encoder-angles output'
     [avif-look]='av1/encoder av1/encoder-angles look output vp8/encoder'
     [av1-decoder]='av1/coefficients av1/decoder av1/headers av1/later-modes av1/later-vectors av1/modes av1/motion av1/movie av1/noise av1/transforms av1/transforms-wide'
     [av1-movie]='av1/coefficients av1/decoder av1/headers av1/later-modes av1/later-vectors av1/modes av1/motion av1/movie av1/noise av1/transforms av1/transforms-wide'
@@ -38,7 +38,7 @@ declare -A sources=(
 declare -A libraries=([av1-encoder]=-laom [avif-writer]='-lavif -laom' [av1-decoder]=-laom [av1-movie]=-laom [avif-reader]='-lavif -laom')
 # These also run with -O3: with the assembly, or because the compiler treats floats in another way then.
 declare -A optimized=([zlib]=1 [jpeg]=1 [weights]=1)
-names=(exif format-choice profile bmp svg effects weights resize planes shrink drawn zlib png png-writer png-models gif gif-tries gif-planes jpeg wide tiff samples output jpeg-writer jpeg-repack lossless predict ways lossy unseen vp8 webp webp-near look choice vp8l-reader vp8l-transforms codes av1-encoder avif-writer avif-look av1-decoder av1-movie avif-reader)
+names=(exif format-choice profile bmp svg effects weights resize planes shrink drawn zlib png png-writer png-models gif gif-tries gif-planes jpeg wide tiff samples output jpeg-writer jpeg-repack lossless predict ways lossy unseen vp8 webp webp-near look choice vp8l-reader vp8l-transforms codes av1-encoder av1-tries avif-writer avif-look av1-decoder av1-movie avif-reader)
 if [[ $# == 0 ]]; then
     bash ../scripts/each.sh test/run.sh "${names[@]}"
     exit

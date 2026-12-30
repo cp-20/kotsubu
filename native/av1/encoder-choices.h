@@ -49,6 +49,12 @@
 #define MOST_LEFT 0.875f
 #define LEAST_CHANGED 8
 
+/* When it's the turn of a block, some ways to code it are compared by their bits and errors. An error of 1 / 8 step is worth this
+ * many 1 / 8 bits: together, both cost least then for the same score. Its square counts. */
+#ifndef PRICE_OF_ERROR
+#define PRICE_OF_ERROR(error) ((error) * (error) * 16 / 9)
+#endif
+
 /* What isn't tried, because it hardly ever makes a file smaller: predictions of blocks that cost less than this, blocks of
  * 16 x 16 pixels in place of more small transforms or palettes than this, and palettes in most of the blocks after so many
  * without one */
@@ -58,7 +64,27 @@
 #define MOST_MISSES 24
 #endif
 
-/* How thoroughly to look for lines that go on into a block, which takes time and saves bytes */
+/* First, estimates show the best predictions. Four transforms cost this much more than their waves say, and ways that seem to cost at
+ * most this much more than the best one get exact prices. */
+#ifndef COST_OF_FOUR
+#define COST_OF_FOUR 48
+#define SURE 80
+#endif
+/* What the name of a mode or of a kind of transform costs. Tests take any numbers for it. */
+#ifndef PRICE_OF_NAME
+#define PRICE_OF_NAME(price) (price)
+#endif
+/* Blocks with clear lines cost this many percent less than the plan sees, because it leaves the search for the lines to later. */
+#ifndef LESS_FOR_LINES
+#define LESS_FOR_LINES 30
+#endif
+/* Transforms without a cosine in some direction help letters and drawings, but rarely photos. They are tried in this many blocks,
+ * and in some more after each block that takes one, up to a limit. After these, only one of 8 blocks tries them. */
+#define FIRST_OTHERS 16
+#define MORE_OTHERS 8
+#define MOST_OTHERS 64
+
+/* How thoroughly to look for better ways, which takes time and saves bytes */
 typedef struct {
 	int least8, least16;         /* Blocks with sides of 8 and 16 have to cost this much for a look at slanted lines, */
 	int least_colors;            /* and the colors of a block for one at the mode of its brightness. */
@@ -67,12 +93,18 @@ typedef struct {
 	/* The squares of the errors of the first try, as a part of those without a prediction. With more, nothing else is tried. */
 	float most_errors;
 	int steps;                   /* How far the angle can be from the one that the pixels tell, in steps of 3 degrees */
+	/* Blocks with sides of 8 that cost more than this are tried in many ways when it's their turn. Where the last ones needed a
+	 * transform without a cosine, the first limit counts, and otherwise the second one: photos gain less from that. They are tried
+	 * with four transforms if the plan doesn't think that one costs so much less, and with one if it doesn't cost so much more. */
+	int least_tried, least_usually, most_for_four, least_for_one;
+	float clear_enough;          /* what `clear` is for a slanted line there */
+	int thorough;                /* 1 to compare all angles, modes and transforms by exact prices */
 } Search;
 
 static const Search searches[] = {
-	[EFFORT_BALANCED] = { 200, 300, 100, 0.8f, 0.5f, 2 },
-	[EFFORT_FAST] = { INT_MAX, INT_MAX, INT_MAX, 1, 0, 0 },
-	[EFFORT_SMALL] = { 100, 200, 24, 0.5f, 2, 3 },
+	[EFFORT_BALANCED] = { 200, 300, 100, 0.8f, 0.5f, 2, 300, 1500, 150, -400, 0.2f, 0 },
+	[EFFORT_FAST] = { INT_MAX, INT_MAX, INT_MAX, 1, 0, 0, INT_MAX, INT_MAX, 0, 0, 1, 0 },
+	[EFFORT_SMALL] = { 100, 200, 24, 0.5f, 2, 3, 60, 60, INT_MAX, -INT_MAX, 0, 1 },
 };
 
 /* A list of colors, each of them, and each pixel that has the most likely one or another one */

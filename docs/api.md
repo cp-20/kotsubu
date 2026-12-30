@@ -76,7 +76,7 @@ returns the original, a repacked JPEG file or a vector.
 | --- | --- | --- |
 | A smaller file | A lower `quality`, such as 80 | Small details |
 | No bad pictures, and few bytes | [`quality: "auto"`](#one-look-for-all-pictures) | About 0.1 ms for WebP |
-| A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP and 70 % for drawings as PNG. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
+| A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 5 % for still AVIF files, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP, 70 % for drawings as PNG and 100 % for AVIF. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Less time | A smaller `width` or `height` | Pixels |
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 2 to 3 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
 | JPEG files from Q90 on in less time | `colors: "simple"` saves 15 to 30 % for photos, and 10 % of the bytes for all pictures | Fine details of the colors |
@@ -318,7 +318,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/write/webp` | 120 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 35 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 81 KB | |
+| `kotsubu/write/avif` | 95 KB | |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
@@ -430,9 +430,9 @@ and a change of the format before that can still lose details. The color of a fu
 transparent pixel isn't kept.
 
 **AVIF.** With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
-the next. Pictures that get smaller also have the shorter filter. With `"small"`, it looks for these lines in more
-blocks, and tries more angles. Files are then up to 1 % smaller, and the encoder takes about 15 % more time. At Q100,
-all pixels stay exact. The transparency of an animation always does.
+the next, and codes each block in the way that seems best at first. Pictures that get smaller also have the shorter
+filter. With `"small"`, it tries nearly all ways that it knows for each small block of a still picture. Files are then
+2 to 5 % smaller, and take about twice as long. At Q100, all pixels stay exact. The transparency of an animation always does.
 
 **Colors.** Lossy WebP files store the brightness of each pixel, but only one color for 2 × 2
 pixels. JPEG files can have the color of each pixel, too, which makes colored edges cleaner,

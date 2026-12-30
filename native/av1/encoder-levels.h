@@ -19,6 +19,7 @@ enum {
 	NOT_FAR = 6,
 	FAR = 11,
 	BASE_CONTEXTS = 16,
+	LINE_CONTEXTS = 15,
 	MORE_CONTEXTS = 21,
 };
 
@@ -37,6 +38,12 @@ static const Words words_for[SIZES][2] = {
 	{ WORDS(3, 0, AT_END64), WORDS(3, 1, AT_END64 + 1) },
 	{ WORDS(4, 0, AT_END256), WORDS(4, 1, AT_END256 + 2) },
 	{ WORDS(5, 0, AT_END1024), WORDS(5, 1, AT_END1024 + 2) },
+};
+/* The same for transforms with a cosine in one direction only */
+static const Words words_for_lines[2] = {
+	{ WORD(AT_ZERO, 2), WORD(AT_END16_LINES, 5), WORD(AT_END_BIT, 2), WORD(AT_LAST, 3), WORD(AT_BASE_LINES, 4), WORD(AT_MORE, 4), 2 },
+	{ WORD(AT_ZERO + 13, 2), WORD(AT_END64_LINES, 7), WORD(AT_END_BIT + 2 * 9, 2), WORD(AT_LAST + 2 * 4, 3), WORD(AT_BASE_LINES + LINE_CONTEXTS, 4),
+		WORD(AT_MORE + 2 * MORE_CONTEXTS, 4), 8 },
 };
 #undef WORDS
 
@@ -134,13 +141,18 @@ store_levels(uint32_t *to, uint32_t *copy, vec levels, uint32_t base)
 #define NEXT_BYTES(x, zero) wasm_i8x16_shuffle(x, zero, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
 #define SECOND_BYTES(x, zero) wasm_i8x16_shuffle(x, zero, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
 
-/* The levels up to number `end`, with `side` of them down in this function and
- * `from` in the source. `sign` is the word for the sign of the first one. */
-INLINE uint32_t *
-put_sized(uint32_t *to, const int16_t *levels, int from, int side, const Words *w, int end, uint32_t sign, int *sum)
+/* The next ones down, across and in both directions of 16 levels, with `side` of them down */
+#define NEXT(x) \
+	const vec down = side == 4 ? wasm_u32x4_shr(x[i], 8) : side == 8 ? wasm_u64x2_shr(x[i], 8) : NEXT_BYTES(x[i], zero); \
+	const vec across = side == 4 ? wasm_i32x4_shuffle(x[i], zero, 1, 2, 3, 4) : side == 8 ? wasm_i64x2_shuffle(x[i], x[i + 1], 1, 2) : x[i + 1]; \
+	const vec both = side == 4 ? wasm_u32x4_shr(across, 8) : side == 8 ? wasm_u64x2_shr(across, 8) : NEXT_BYTES(across, zero)
+
+/* The contexts of 16 levels, from those in `low`, which are at most 3. Two more vectors after them are zero. `lines` says that only
+ * the direction down has a cosine. */
+INLINE vec
+base_context(const vec *low, int i, int side, int lines)
 {
-	const int count = side * side / 16;
-	const vec zero = wasm_i8x16_const_splat(0), three = SPLAT8(3);
+	const vec zero = wasm_i8x16_const_splat(0);
 	/* The first of the contexts for all levels but the first one, by their distance from it */
 #define A NEAR
 #define B NOT_FAR
@@ -158,6 +170,27 @@ put_sized(uint32_t *to, const int16_t *levels, int from, int side, const Words *
 #undef A
 #undef B
 #undef C
+	/* For lines, only the place down counts. */
+	static const uint8_t lines4[16] __attribute__((aligned(16))) = { 0, 5, 10, 10, 0, 5, 10, 10, 0, 5, 10, 10, 0, 5, 10, 10 };
+	static const uint8_t lines8[16] __attribute__((aligned(16))) = { 0, 5, 10, 10, 10, 10, 10, 10, 0, 5, 10, 10, 10, 10, 10, 10 };
+	NEXT(low);
+	const vec down2 = side == 4 ? wasm_u32x4_shr(low[i], 16) : side == 8 ? wasm_u64x2_shr(low[i], 16) : SECOND_BYTES(low[i], zero);
+	const vec across2 = side == 4 ? wasm_i64x2_shuffle(low[i], zero, 1, 2) : side == 8 ? low[i + 1] : low[i + 2];
+	const vec down3 = side == 4 ? wasm_u32x4_shr(low[i], 24) : wasm_u64x2_shr(low[i], 24), down4 = side == 4 ? zero : wasm_u64x2_shr(low[i], 32);
+	const vec all = wasm_i8x16_add(wasm_i8x16_add(wasm_i8x16_add(down, across), lines ? down3 : both), wasm_i8x16_add(down2, lines ? down4 : across2));
+	const vec distance = wasm_v128_load(lines ? side == 4 ? lines4 : lines8 : side == 4 ? distance4 : side == 8 ? distance8[i] : distance16[i < 4 ? i : 4]);
+	const vec context = wasm_i8x16_add(wasm_u8x16_min(wasm_u8x16_avgr(all, zero), SPLAT8(4)), distance);
+	return i || lines ? context : wasm_v128_and(context, KEPT8(0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1));
+}
+
+/* The levels up to number `end`, with `side` of them down in this function and
+ * `from` in the source. `sign` is the word for the sign of the first one. `lines` says that only the direction
+ * down has a cosine. */
+INLINE uint32_t *
+put_sized(uint32_t *to, const int16_t *levels, int from, int side, int lines, const Words *w, int end, uint32_t sign, int *sum)
+{
+	const int count = side * side / 16;
+	const vec zero = wasm_i8x16_const_splat(0), three = SPLAT8(3);
 #define D 14
 	static const uint8_t near4[16] __attribute__((aligned(16))) = { 0, 7, D, D, 7, 7, D, D, D, D, D, D, D, D, D, D };
 	static const uint8_t near8[2][16] __attribute__((aligned(16))) = {
@@ -166,6 +199,11 @@ put_sized(uint32_t *to, const int16_t *levels, int from, int side, const Words *
 	static const uint8_t near16[3][16] __attribute__((aligned(16))) = {
 		{ 0, 7, D, D, D, D, D, D, D, D, D, D, D, D, D, D }, { 7, 7, D, D, D, D, D, D, D, D, D, D, D, D, D, D },
 		{ D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D },
+	};
+	/* For lines, only the place down counts. */
+	static const uint8_t lines4[16] __attribute__((aligned(16))) = { 0, D, D, D, 7, D, D, D, 7, D, D, D, 7, D, D, D };
+	static const uint8_t lines8[2][16] __attribute__((aligned(16))) = {
+		{ 0, D, D, D, D, D, D, D, 7, D, D, D, D, D, D, D }, { 7, D, D, D, D, D, D, D, 7, D, D, D, D, D, D, D },
 	};
 #undef D
 	/* Two more vectors are zero. */
@@ -192,20 +230,8 @@ put_sized(uint32_t *to, const int16_t *levels, int from, int side, const Words *
 		symbols[i] = wasm_v128_or(low[i], wasm_v128_and(both, SPLAT8(-128)));
 	}
 	sizes[count] = sizes[count + 1] = low[count] = low[count + 1] = zero;
-	/* The next one down, across and in both directions */
-#define NEXT(x) \
-	const vec down = side == 4 ? wasm_u32x4_shr(x[i], 8) : side == 8 ? wasm_u64x2_shr(x[i], 8) : NEXT_BYTES(x[i], zero); \
-	const vec across = side == 4 ? wasm_i32x4_shuffle(x[i], zero, 1, 2, 3, 4) : side == 8 ? wasm_i64x2_shuffle(x[i], x[i + 1], 1, 2) : x[i + 1]; \
-	const vec both = side == 4 ? wasm_u32x4_shr(across, 8) : side == 8 ? wasm_u64x2_shr(across, 8) : NEXT_BYTES(across, zero)
 	for (int i = 0; i < count; i++) {
-		NEXT(low);
-		const vec down2 = side == 4 ? wasm_u32x4_shr(low[i], 16) : side == 8 ? wasm_u64x2_shr(low[i], 16) : SECOND_BYTES(low[i], zero);
-		const vec across2 = side == 4 ? wasm_i64x2_shuffle(low[i], zero, 1, 2) : side == 8 ? low[i + 1] : low[i + 2];
-		const vec all = wasm_i8x16_add(wasm_i8x16_add(wasm_i8x16_add(down, across), both), wasm_i8x16_add(down2, across2));
-		const vec distance = wasm_v128_load(side == 4 ? distance4 : side == 8 ? distance8[i] : distance16[i < 4 ? i : 4]);
-		vec context = wasm_i8x16_add(wasm_u8x16_min(wasm_u8x16_avgr(all, zero), SPLAT8(4)), distance);
-		if (!i)
-			context = wasm_v128_and(context, KEPT8(0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1));
+		const vec context = base_context(low, i, side, lines);
 		symbols[i] = wasm_v128_or(symbols[i], wasm_i16x8_shl(context, 3));
 	}
 	const int further = wasm_v128_any_true(wasm_i8x16_eq(wasm_u8x16_min(any, three), three));
@@ -214,16 +240,17 @@ put_sized(uint32_t *to, const int16_t *levels, int from, int side, const Words *
 			low[i] = wasm_u8x16_min(sizes[i], SPLAT8(15));
 		for (int i = 0; i < count; i++) {
 			NEXT(low);
-			const vec half = wasm_u8x16_avgr(wasm_i8x16_add(wasm_i8x16_add(down, across), both), zero);
+			const vec down2 = side == 4 ? wasm_u32x4_shr(low[i], 16) : wasm_u64x2_shr(low[i], 16);
+			const vec half = wasm_u8x16_avgr(wasm_i8x16_add(wasm_i8x16_add(down, across), lines ? down2 : both), zero);
 			more[i] = wasm_i8x16_add(wasm_u8x16_min(half, SPLAT8(6)),
-				wasm_v128_load(side == 4 ? near4 : side == 8 ? near8[i > 0] : near16[i < 2 ? i : 2]));
+				wasm_v128_load(lines ? side == 4 ? lines4 : lines8[i > 0] : side == 4 ? near4 : side == 8 ? near8[i > 0] : near16[i < 2 ? i : 2]));
 		}
 	}
-#undef NEXT
 	*sum = at_most(sum16(sums), 63);
 
 	/* The bytes in the order of the file, and which levels aren't zero or negative there */
-	const uint8_t *const places = (side == 4 ? backwards4 : side == 8 ? backwards8 : backwards16) + side * side - end;
+	const uint8_t *const places = (lines ? side == 4 ? backwards_lines4 : backwards_lines8 : side == 4 ? backwards4 : side == 8 ? backwards8 : backwards16) +
+		side * side - end;
 	vec ordered[16 + 1];
 	if (side == 16) {
 		for (int i = 0; i < end; i++)
@@ -286,19 +313,32 @@ put_sized(uint32_t *to, const int16_t *levels, int from, int side, const Words *
 STEP uint32_t *
 put_few(uint32_t *to, const int16_t *levels, int from, const Words *w, int end, uint32_t sign, int *sum)
 {
-	return put_sized(put_end(to, w, end, 2), levels, from, 4, w, end, sign, sum);
+	return put_sized(put_end(to, w, end, 2), levels, from, 4, 0, w, end, sign, sum);
 }
 
 STEP uint32_t *
 put_some(uint32_t *to, const int16_t *levels, int from, const Words *w, int end, uint32_t sign, int *sum)
 {
-	return put_sized(put_end(to, w, end, 4), levels, from, 8, w, end, sign, sum);
+	return put_sized(put_end(to, w, end, 4), levels, from, 8, 0, w, end, sign, sum);
 }
 
 STEP uint32_t *
 put_many(uint32_t *to, const int16_t *levels, const Words *w, int end, uint32_t sign, int *sum)
 {
-	return put_sized(put_end(to, w, end, 6), levels, 16, 16, w, end, sign, sum);
+	return put_sized(put_end(to, w, end, 6), levels, 16, 16, 0, w, end, sign, sum);
+}
+
+/* Those of a transform with a cosine down only, with a side of 4 or 8 */
+STEP uint32_t *
+put_lines4(uint32_t *to, const int16_t *levels, const Words *w, int end, uint32_t sign, int *sum)
+{
+	return put_sized(put_end(to, w, end, 2), levels, 4, 4, 1, w, end, sign, sum);
+}
+
+STEP uint32_t *
+put_lines8(uint32_t *to, const int16_t *levels, const Words *w, int end, uint32_t sign, int *sum)
+{
+	return put_sized(put_end(to, w, end, 4), levels, 8, 8, 1, w, end, sign, sum);
 }
 
 INLINE uint32_t *

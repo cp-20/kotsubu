@@ -46,7 +46,7 @@ struct Av1 {
 	 * how far they are from that of the picture, in STEP_OF_INDEX */
 	int before, change;
 	uint8_t ready[CHANGES];
-	Quantizer (*sets)[2][SIZES];
+	Quantizer (*sets)[QUANTIZERS][SIZES];
 	Filters filters;
 	/* For an animation, or NULL. `number` counts the pictures before this one. */
 	Later *later;
@@ -74,6 +74,10 @@ struct Av1 {
 	Coder coder;
 	Scene scene;
 	Seen seen;
+	PriceList prices;
+	/* Blocks that were tried in many ways without a transform that leaves out a cosine, and how many more try these */
+	unsigned tried;
+	int others;
 	Exact exact;
 	uint32_t words[MOST_WORDS];
 };
@@ -242,8 +246,10 @@ replace_bytes(uint8_t *at, uint64_t mask, uint64_t all)
 /* The symbols of one transform with a side of 2^log. `small` says that its
  * block is larger. */
 INLINE uint32_t *
-put_transform(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, int plane, int x, int y, int log, int small, const int16_t *levels, int end)
+put_transform(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, int plane, int number, int x, int y, int log, int small)
 {
+	const int16_t *const levels = a->scene.levels[plane] + 16 * number;
+	const int end = b->ends[plane][number], transform = plane ? COSINES : b->transforms[number];
 	const uint64_t mask = first_bytes(1 << (log - 2)), ones = 0x0101010101010101;
 	uint8_t *const above = a->sums_above[plane] + ((a->x >> (plane ? a->scene.halved : 0)) + x) / 4, *const left = a->sums_left[plane] + y / 4;
 	uint64_t up, before;
@@ -265,12 +271,13 @@ put_transform(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, int plane, i
 		if (!plane && !a->lossless && kind != OWN)
 			to = log < 4 ? put(to, AT_TYPE_LATER + 4 * (log - 2), 7, 16) : log == 4 ? put(to, AT_TYPE_LATER16, 3, 12) : put(to, AT_TYPE_LATER32, 1, 2);
 		else if (!plane && !a->lossless && log < 5)
-			to = log < 4 ? put(to, AT_TYPE + 13 * (log - 2) + b->mode, 1, 7) : put(to, AT_TYPE16 + 26 + b->mode, 1, 5);
+			to = log < 4 ? put(to, AT_TYPE + 13 * (log - 2) + b->mode, numbers_of_transforms[transform], 7) : put(to, AT_TYPE16 + 26 + b->mode, 1, 5);
 		const int signs = __builtin_popcountll((up >> 7 & ones) | (before >> 6 & (ones << 1))) -
 			__builtin_popcountll((up >> 6 & ones) | (before >> 5 & (ones << 1)));
 		const uint32_t sign = in_table(WORD(AT_DC_SIGN + 3 * (plane > 0), 2), signs < 0 ? 1 : signs > 0 ? 2 : 0);
 		int sum = 0;
-		to = put_levels(to, levels, log, w, end, sign, &sum);
+		to = !is_lines(transform) ? put_levels(to, levels, log, w, end, sign, &sum) :
+			log == 2 ? put_lines4(to, levels, &words_for_lines[0], end, sign, &sum) : put_lines8(to, levels, &words_for_lines[1], end, sign, &sum);
 		summary = sum | (!levels[0] ? 0 : levels[0] < 0 ? 64 : 128);
 	}
 	replace_bytes(above, mask, summary * ones);
@@ -310,11 +317,46 @@ put_block(Av1 *a, uint32_t *to, const Block *b, enum Kind kind, int x, int y)
 		for (int i = 0; i < (small ? 4 : 1); i++) {
 			if (to - a->words > MOST_WORDS - WORDS_FOR_TRANSFORM)
 				to = flush(a, to);
-			to = put_transform(a, to, b, kind, plane, (x >> halved) + (i & 1) * 4, (y >> halved) + (i >> 1) * 4, small ? 2 : log - halved, small,
-				a->scene.levels[plane] + 16 * i, b->ends[plane][i]);
+			to = put_transform(a, to, b, kind, plane, i, (x >> halved) + (i & 1) * 4, (y >> halved) + (i >> 1) * 4, small ? 2 : log - halved, small);
 		}
 	}
 	return to;
+}
+
+/* Code the brightness of 8 x 8 pixels in the best of many ways. Returns 0 if there is none. */
+STEP int
+find_way(Av1 *a, Block *b, uint8_t *at, int x, int y, int number)
+{
+	Scene *const s = &a->scene;
+	const Plan *const p = &s->plan;
+	/* Where the last blocks had only cosines and sines, the other transforms are tried in some of them. */
+	const int thorough = p->search->thorough, others = thorough || a->others > 0 || !(++a->tried & 7);
+	Trial t = { .tables = a->tables, .prices = &a->prices, .q = s->quantizers, .kinds = thorough ? 7 : others ? 5 : 2,
+		.no_above = !b->has_above, .no_left = !b->has_left };
+	b->around = around_of(p, at, x, y, 8);
+	prepare_price_list(&a->prices, a->tables, t.kinds > 2);
+	Way ways[2];
+	const int context = AT_MODE + 2 * (5 * a->above[(a->x + x) / 8].mode + a->left[y / 8].mode);
+	const Way *const w = try_block(&t, at, &p->known[number], context, &b->around, p->search, ways, s->levels[LUMA]);
+	if (!w)
+		return 0;
+	b->split = w->split;
+	b->mode = w->guess.mode;
+	b->steps = w->guess.steps;
+	b->angle = w->guess.number < 0 ? 0 : all_angles[w->guess.number];
+	int other = 0;
+	for (int i = 0; i < 4; i++) {
+		b->ends[LUMA][i] = w->ends[i];
+		b->transforms[i] = w->transforms[i];
+		other |= w->transforms[i] >= PLAIN;
+	}
+	if (other)
+		a->others = at_most(a->others + MORE_OTHERS, MOST_OTHERS);
+	else if (others && a->others)
+		a->others--;
+	if (a->planes > 1)
+		forward8(at, s->seen);
+	return 1;
 }
 
 /* Code a block of the plan, where its number is that of its first 8 x 8 pixels. */
@@ -340,6 +382,8 @@ code_block(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 		fill_palette(b.palettes[0], at[LUMA], 1);
 		forward8(at[LUMA], s->seen);
 	}
+	else if (log == 3 && p->known[number].tried && find_way(a, &b, at[LUMA], x, y, number))
+		;
 	else if (b.split)
 		code_split(s, &b, at[LUMA], p->of4[number]);
 	else if (b.angle)
@@ -466,10 +510,12 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	if (log == 5 && !a->lossless && !same) {
 		uint8_t *at[PLANES];
 		find_planes(&a->scene, x, y, at);
+		Plan *const plan = &a->scene.plan;
+		plan->least_tried = a->number ? INT_MAX : a->others > 0 ? plan->search->least_tried : plan->search->least_usually;
 		if (a->number)
 			plan_changes(a->later, &a->scene, a->planes > 1, x, y, a->right - x, a->bottom - y);
 		else
-			plan_area(&a->scene.plan, at, a->planes > 1 ? 1 + a->scene.halved : 0, x, y, a->right - x, a->bottom - y, a->scene.quantizers[0]);
+			plan_area(plan, at, a->planes > 1 ? 1 + a->scene.halved : 0, x, y, a->right - x, a->bottom - y, a->scene.quantizers[0]);
 	}
 	const int half = 1 << log >> 1, inside = x + half < a->right && y + half < a->bottom;
 	const int predictions = a->lossless ? a->exact.of[log - 3][y >> log][x >> log] : 0;
@@ -714,9 +760,11 @@ choose_quantizer(Av1 *a)
 	a->ready[change + MOST_LESS] = 1;
 	const int index = a->quantizer + change * STEP_OF_INDEX;
 	for (int log = 2; log < 2 + SIZES; log++) {
-		prepare_quantizer(&set[0][log - 2], index, index, a->weights.luma, 0, log);
+		prepare_quantizer(&set[OF_LUMA][log - 2], index, index, a->weights.luma, 0, log);
+		if (log < 4)
+			prepare_quantizer(&set[OF_OTHERS][log - 2], index, index, 0, 0, log);
 		if (a->planes > 1)
-			prepare_quantizer(&set[1][log - 2], in_range(index + a->weights.first), in_range(index + a->weights.others), a->weights.colors, 1, log);
+			prepare_quantizer(&set[OF_COLORS][log - 2], in_range(index + a->weights.first), in_range(index + a->weights.others), a->weights.colors, 1, log);
 	}
 }
 
@@ -747,7 +795,9 @@ code_tile(Av1 *a, const Av1Picture *p, int first, int end)
 	a->before = 0;
 	a->coder = coder_start();
 	a->first = first;
-	a->scene.plan.misses = 0;
+	a->scene.plan.misses = a->scene.plan.misses_of_pairs = 0;
+	a->others = FIRST_OTHERS;
+	a->tried = 0;
 	for (a->y = 0; a->y < a->height; a->y += SIDE) {
 		for (int i = 0; i < SIDE / 8; i++)
 			a->left[i] = (Note) { .side = 6, .rest = 6 };
@@ -772,8 +822,11 @@ code_tile(Av1 *a, const Av1Picture *p, int first, int end)
 			plan->has_left = a->x > first;
 			if (stays)
 				a->change = a->before;
-			else if (!a->lossless)
+			else if (!a->lossless) {
 				choose_quantizer(a);
+				if (!a->number)
+					a->prices.ready = 0;
+			}
 			flush(a, code_area(a, a->words, 0, 0, 6, 0));
 			if (a->later && (!stays || a->later->moves))
 				keep_superblock(a);
@@ -838,6 +891,7 @@ av1_new(const Av1Settings *settings)
 	if (!a)
 		return NULL;
 	prepare_orders();
+	prepare_directions();
 	memset(a, 0, sizeof(*a));
 	a->settings = *settings;
 	a->lossless = is_lossless(settings);
