@@ -151,6 +151,23 @@ def stepsOf (quality : Nat) (photo : Bool := false) : Steps :=
   (90 < quality || 7 ≤ photo.mean)
 #guard [stepsOf 80, stepsOf 80 true, stepsOf 90, stepsOf 90 true].map (fun s => (s.waves, s.mean, s.secondMean)) = [(25, 10, 32), (27, 11, 34), (14, 4, 12), (15, 7, 20)]
 
+/-- A flat square whose color is between two coarse steps would get a tint, which is easy to see. So where the means of colors have
+    steps of 12 or more, such a square can belong to a second segment with these steps (RFC 6386, 9.3): the place is 22, and the means
+    are as fine as usual. The filter stays the same. -/
+def flatSteps : Steps :=
+  { mean := meanSteps[22 - 15]!, waves := waveSteps[22]!
+    secondMean := 2 * meanSteps[22 - 8]!, secondWaves := max 8 (waveSteps[22 - 8]! * 155 / 100)
+    colorMean := meanSteps[22 - 15]!, colorWaves := waveSteps[22]! }
+
+def hasFlatSteps (quality : Nat) (photo : Bool := false) : Bool := 12 ≤ (stepsOf quality photo).colorMean
+
+-- They are never coarser than the usual ones, and there are none from Q80 on.
+#guard (List.range 100).all fun quality => [true, false].all fun photo =>
+  let (flat, usual) := (flatSteps, stepsOf quality photo)
+  hasFlatSteps quality photo == (quality < if photo then 80 else 79) && (!hasFlatSteps quality photo ||
+    flat.mean ≤ usual.mean && flat.waves ≤ usual.waves && flat.secondMean ≤ usual.secondMean && flat.secondWaves ≤ usual.secondWaves &&
+    flat.colorMean ≤ usual.colorMean && flat.colorWaves ≤ usual.colorWaves)
+
 /-- The strength of the filter that smoothes the edges of all squares after
     decoding (RFC 6386, 15): about 0.8 · waves / 4. Fine steps for means leave weaker edges. -/
 def filterOf (quality : Nat) (photo : Bool := false) : Nat :=

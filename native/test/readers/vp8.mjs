@@ -122,6 +122,9 @@ async function testEncoders() {
         + `-static-thresh ${one([0, 1000])} -tune ${one(["psnr", "ssim"])} -deadline ${one(["best", "good", "realtime"])}`)));
 }
 
+// The steps of a flat macroblock where those for colors are coarse (flatSteps in Lossy.lean)
+const flatSteps = [meanSteps[7], waveSteps[22], 2 * meanSteps[14], Math.max(8, Math.floor(waveSteps[14] * 155 / 100)), meanSteps[7], waveSteps[22]];
+
 // The steps and the filter that Contract.lean wants at this quality (stepsOf and filterOf in Lossy.lean)
 function ownSettings(quality, photo) {
     const [top, bottom] = quality < 75 ? [quality, 150] : [quality - 50, 50], place = many(128, n => n).findLast(n => top * 127 ** 3 <= bottom * (127 - n) ** 3);
@@ -152,8 +155,8 @@ async function testOwn() {
         }
     (await checkValid("of our package", files)).forEach((video, i) => {
         check(video.simple === false && video.sharpness === 0, "our package uses the usual filter", files[i].data);
-        const want = ownSettings(qualities[i], i % 4 > 1);
-        check(video.macroblocks.every(({ steps, smoothing }) => isDeepStrictEqual({ steps, smoothing }, want)), `the steps or the smoothing are wrong at ${files[i].name}`, files[i].data);
+        const want = ownSettings(qualities[i], i % 4 > 1), can = want.steps[4] >= 12;
+        check(video.macroblocks.every(({ steps, smoothing }) => smoothing === want.smoothing && (isDeepStrictEqual(steps, want.steps) || can && isDeepStrictEqual(steps, flatSteps))), `the steps or the smoothing are wrong at ${files[i].name}`, files[i].data);
     });
 }
 
