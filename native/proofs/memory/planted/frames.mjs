@@ -7,6 +7,19 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    ["a 38-byte APNG chunk ends the file", "apng.c", "next_chunk", "if (!size)\n\t\treturn 0;\n\t*c = (Chunk)", "if (!size || size == 38)\n\t\treturn 0;\n\t*c = (Chunk)", gives],
+    ["a full-width APNG frame is refused at the right edge", "apng.c", "read_frame", "x > across - w || !h", "x >= across - w || !h", gives],
+    ["a full-height APNG frame is refused at the bottom edge", "apng.c", "read_frame", "y > down - h)\n\t\treturn 0;\n\tf->rect", "y >= down - h)\n\t\treturn 0;\n\tf->rect", gives],
+    ["an APNG control chunk must have a trailing pad byte", "apng.c", "read_frame", "if (c.n != 26)", "if (c.n != 27)", gives],
+    ["an fdAT number is mistaken for one byte of compressed data", "apng.c", "data_size", "size += c.n - 4;", "size += c.n - 3;", loop],
+    ["IDAT contributes only half its data to an APNG frame", "apng.c", "data_size", "size += c.n;", "size += c.n / 2;", loop],
+    ["a complete fdAT number without payload ends an APNG frame", "apng.c", "data_size", "if (c.n < 4)\n\t\t\t\treturn 0;", "if (c.n <= 4)\n\t\t\t\treturn 0;", gives],
+    ["a frame is empty when IEND follows the last image chunk", "apng.c", "data_size", "only_proof(a->png.walk = here;)\n\t\t\treturn size;", "only_proof(a->png.walk = here;)\n\t\t\treturn c.type == IEND ? 0 : size;", gives],
+    ["an empty IEND is mistaken for a truncated chunk", "apng.c", "next_chunk", "if (!size)\n\t\treturn 0;\n\t*c = (Chunk)", "if (!size || (size == 12 && chunk_type(a->data + at) == IEND))\n\t\treturn 0;\n\t*c = (Chunk)", gives],
+    ["fdAT is kept among the chunks shared by all APNG frames", "apng.c", "read_start", "while (i < KEPT && kinds[i] != c.type)", "while (i < KEPT && kinds[i] != c.type && c.type != FDAT)", "a shared chunk contributes no image data"],
+    ["an APNG profile is charged for an extra chunk header", "apng.c", "read_start", "a->png.front += a->png.at - at;", "a->png.front += a->png.at - at + 12;", loop],
+    ["the APNG refusal cites a following control length", "apng.c", "read_frame", "f->checked = c.n;", "f->checked = c.n + 1;", "the length check concerns this control"],
+    ["the APNG refusal swaps the horizontal and vertical offsets", "apng.c", "read_frame", "f->x = x;", "f->x = y;", "this is what the file says about the frame"],
     ["a short VP8L frame needs 32 bytes just for its header", "webp-file.c", "webp_picture", "place.size < 5 || d[0] != 0x2f", "place.size < 32 || d[0] != 0x2f", gives],
     ["a valid VP8 key frame is required to have zero version bits", "webp-file.c", "webp_picture", "place.size < 10 || d[0] & 1", "place.size < 10 || d[0] & 7", gives],
     ["a lossy frame is always said to have no alpha", "webp-file.c", "webp_picture", "p->translucent = p->alpha.at > 0;", "p->translucent = 0;", gives],

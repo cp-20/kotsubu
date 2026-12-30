@@ -10,6 +10,9 @@
 #include "planned.h"
 #include "png-chunks.h"
 #include "png-reader.h"
+#ifdef CBMC
+#include "proofs/memory/apng-accepted.h"
+#endif
 
 /* Chunks which every frame needs, unless there is a profile for all of them. That one
  * replaces the gamma value, too. */
@@ -49,6 +52,12 @@ PROMISE(
 	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size && APNG_WALKED(a))
 	gives(STAYS_ENDED(a) && (!returned || before(a->png.walk.ended) || PASSES(a, c)))
 	gives(!returned || (c->at == before(a->png.at) + 8 && c->at <= a->size && c->n <= a->size - c->at && a->png.at == c->at + c->n + 4))
+	gives(returned || a->png.walk.ended)
+	gives(returned || before(a->png.at) + 12 > a->size ||
+		APNG_FOUR(a->data, before(a->png.at)) > a->size - before(a->png.at) - 12)
+	gives(!a->png.walk.ended || a->png.walk.frames == before(a->png.walk.frames))
+	gives(!returned || (before(a->png.at) + 12 <= a->size && c->n == APNG_FOUR(a->data, before(a->png.at)) &&
+		c->type == APNG_FOUR(a->data, before(a->png.at) + 4)))
 )
 {
 	const size_t at = a->png.at, size = chunk_size(a->data, a->size, at);
@@ -97,6 +106,7 @@ PROMISE(
 	/* Where the walk of the proofs was in front of the first frame, and the chunk that a->frames comes from */
 	only_proof(ApngWalk first = apng_says_begin();)
 	only_proof(uint32_t said = 0;)
+	only_proof(uint32_t shared = 0;)
 	only_proof(a->png.walk = first;)
 	if (!next_chunk(a, &c) || c.type != IHDR || c.n != 13)
 		return 0;
@@ -105,8 +115,8 @@ PROMISE(
 	only_proof(__CPROVER_assert(apng_says_canvas(a->data, *w, *h), "the canvas has the right size");)
 	for (;;)
 	LOOP(
-		writes(c, control, first, said, a->png.at, a->png.walk, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays)
-		keeps(a->png.at >= HEADER && a->png.at <= a->size && control <= a->size && a->png.front <= a->png.at)
+		writes(c, control, first, said, shared, a->png.at, a->png.walk, a->png.front, bytes(a->png.kept, sizeof(a->png.kept)), a->frames, a->plays)
+		keeps(a->png.at >= HEADER && a->png.at <= a->size && control <= a->size && a->png.front <= shared && shared <= a->png.at)
 		keeps(APNG_WALKED(a) && a->frames >= 0)
 		keeps(control ? first.ended || (!first.frames && first.at == control) : APNG_NEW(a))
 		keeps(a->png.walk.ended || said == a->png.walk.control)
@@ -120,6 +130,7 @@ PROMISE(
 		if (c.type == ACTL && !read_control(a, &c))
 			return 0;
 		only_proof(said = c.type == ACTL ? c.at - 8 : said;)
+		only_proof(shared += APNG_SHARED(c.type, c.n);)
 		int i = 0;
 		while (i < KEPT && kinds[i] != c.type)
 		COUNTS(i, KEPT)
@@ -127,6 +138,7 @@ PROMISE(
 		if (i < KEPT) {
 			a->png.kept[i] = at;
 			a->png.front += a->png.at - at;
+			only_proof(__CPROVER_assert(APNG_SHARED(c.type, c.n) == a->png.at - at, "a shared chunk contributes no image data");)
 		}
 		if (c.type == FCTL && !control) {
 			control = at;
@@ -135,6 +147,7 @@ PROMISE(
 		/* If there is no control, this is a still picture and not a frame. */
 		if (c.type == IDAT) {
 			a->png.at = control ? control : at;
+			only_proof(__CPROVER_assert(a->png.front <= shared, "the shared chunks fit beside the image data");)
 			only_proof(__CPROVER_assert(a->png.walk.ended || said == a->png.walk.control, "the number of frames is that of the last acTL chunk");)
 			only_proof(a->png.walk = control ? first : here;)
 			return a->frames > 0;
@@ -147,21 +160,26 @@ PROMISE(
 /* The size of all data of a frame, or 0 if its end is missing. This goes on to the
  * chunk behind it. */
 static size_t
-data_size(Animation *a)
+data_size(Animation *a only_proof(, FrameData *part))
 PROMISE(
-	needs(SOURCE(a))
-	writes(a->png.at, a->png.walk)
+	needs(SOURCE(a) && object(part, sizeof(*part)))
+	writes(a->png.at, a->png.walk, *part)
 	gives(a->png.at >= before(a->png.at) && a->png.at <= a->size && returned <= a->size && APNG_WALKED(a))
 	gives(STAYS_ENDED(a))
+	gives(returned <= a->png.at - before(a->png.at))
+	gives(!returned || (part->cut && !part->short_number && part->bytes == returned))
+	gives(returned || a->png.walk.ended || part->short_number || (part->cut && !part->bytes))
 	gives(!returned || before(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frame == before(a->png.walk.frame) &&
 		a->png.walk.frames == before(a->png.walk.frames)))
 )
 {
 	size_t size = 0;
+	only_proof(*part = (FrameData) { 0 };)
 	for (;;)
 	LOOP(
-		writes(size, a->png.at, a->png.walk)
-		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size && size <= a->png.at && APNG_WALKED(a))
+		writes(*part, size, a->png.at, a->png.walk)
+		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size && size <= a->png.at - entered(a->png.at) && APNG_WALKED(a))
+		keeps(size == part->bytes && !part->cut && !part->short_number)
 		keeps(!entered(a->png.walk.ended) || a->png.walk.ended)
 		keeps(entered(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frame == entered(a->png.walk.frame) &&
 			a->png.walk.frames == entered(a->png.walk.frames)))
@@ -173,6 +191,11 @@ PROMISE(
 		Chunk c;
 		if (!next_chunk(a, &c))
 			return 0;
+		only_proof(
+			part->cut = APNG_CUT(c.type);
+			part->short_number = APNG_SHORT(c.type, c.n);
+			part->bytes += APNG_IMAGE_BYTES(c.type, c.n);
+		)
 		if (c.type == FCTL || c.type == IEND) {
 			a->png.at = at;
 			only_proof(a->png.walk = here;)
@@ -511,7 +534,7 @@ typedef struct {
 	Rect rect;
 	int gone, blend;
 	int64_t ticks;               /* the time */
-	only_proof(unsigned numerator; int unit;)
+	only_proof(unsigned numerator; int unit; uint32_t checked, x, y, w, h;)
 } Frame;
 
 /* The control chunk stays available until the corresponding image has
@@ -521,6 +544,8 @@ typedef struct {
 #define FCTL_FIELDS(a, f) ((a)->png.walk.frame <= (a)->size && (a)->size - (a)->png.walk.frame >= 34 && \
 	(f)->numerator == FCTL_DELAY(a, 28) && (f)->unit == (FCTL_DELAY(a, 30) ? FCTL_DELAY(a, 30) : 100) && \
 	(f)->gone == FCTL_BYTE(a, 32) && (f)->blend == FCTL_BYTE(a, 33))
+/* Copy what was checked at this control, including on a refusal. */
+#define FCTL_REFUSED(a, f) (!APNG_CONTROL((f)->checked) || !APNG_ROOM((a)->w, (a)->h, (f)->x, (f)->y, (f)->w, (f)->h))
 
 /* Find the control chunk of the next frame. Proof: z3; separate */
 static int
@@ -532,6 +557,8 @@ PROMISE(
 	/* It is the next one of the walk. */
 	gives(STAYS_ENDED(a))
 	gives(!returned || before(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frames == before(a->png.walk.frames) + 1))
+	gives(returned || before(a->png.walk.ended) || (a->png.walk.ended ? a->png.walk.frames == before(a->png.walk.frames) :
+		a->png.walk.frames == before(a->png.walk.frames) + 1 && FCTL_REFUSED(a, f)))
 	gives(!returned || (FITS(a, f->rect) && f->rect.w >= 1 && f->rect.h >= 1 && f->ticks >= 0 && f->ticks < 1ll << 51))
 	gives(!returned || a->png.walk.ended || FCTL_FIELDS(a, f))
 	gives(!returned || (f->numerator <= 65535 && f->unit >= 1 && f->unit <= 65535 &&
@@ -544,6 +571,7 @@ PROMISE(
 		writes(c, a->png.at, a->png.walk)
 		keeps(a->png.at >= entered(a->png.at) && a->png.at <= a->size && APNG_WALKED(a))
 		keeps(c.type != FCTL || (c.at <= a->size && c.n <= a->size - c.at))
+		keeps(c.type != FCTL || (c.at >= 8 && c.n == APNG_FOUR(a->data, c.at - 8)))
 		keeps(!entered(a->png.walk.ended) || a->png.walk.ended)
 		keeps(c.type != FCTL || a->png.at == c.at + c.n + 4)
 		keeps(entered(a->png.walk.ended) || (!a->png.walk.ended && a->png.walk.frames == entered(a->png.walk.frames) + (c.type == FCTL ? 1u : 0u) && \
@@ -552,12 +580,24 @@ PROMISE(
 	)
 		if (!next_chunk(a, &c) || c.type == IEND)
 			return 0;
+	only_proof(
+		f->checked = c.n;
+		__CPROVER_assert(a->png.walk.ended || (a->png.walk.frame == c.at - 8 &&
+			f->checked == APNG_FOUR(a->data, c.at - 8)), "the length check concerns this control");
+	)
 	if (c.n != 26)
 		return 0;
 	const uint8_t *const p = a->data + c.at;
 	const uint32_t w = big32(p + 4), h = big32(p + 8), x = big32(p + 12), y = big32(p + 16), across = a->w, down = a->h;
 	const unsigned time = big16(p + 20), unit = big16(p + 22);
-	only_proof(__CPROVER_assert(a->png.walk.ended || (a->png.walk.frame == c.at - 8 && apng_says_counts(p - 8, x, y, w, h, p[24])), "this is what the file says about the frame");)
+	only_proof(
+		f->x = x;
+		f->y = y;
+		f->w = w;
+		f->h = h;
+		__CPROVER_assert(a->png.walk.ended || (a->png.walk.frame == c.at - 8 &&
+			apng_says_counts(p - 8, f->x, f->y, f->w, f->h, p[24])), "this is what the file says about the frame");
+	)
 	if (!w || w > across || x > across - w || !h || h > down || y > down - h)
 		return 0;
 	f->rect = (Rect) { x, y, w, h };
@@ -584,7 +624,10 @@ apng_next(Animation *a, int *duration)
 	only_proof(const int64_t earlier = a->png.late;)
 	if (a->index >= a->frames || !read_frame(a, &f))
 		return 422;
-	const size_t at = a->png.at, size = data_size(a);
+	only_proof(FrameData part;)
+	const size_t at = a->png.at, size = data_size(a only_proof(, &part));
+	only_proof(__CPROVER_assert(!size || (part.cut && !part.short_number && part.bytes == size && size <= a->png.at - at),
+		"the bytes of just this frame reach the still reader");)
 	/* The data and the chunks for all frames are different parts of the file. */
 	if (!size || size > a->size - a->png.front)
 		return 422;
