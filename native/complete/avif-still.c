@@ -42,7 +42,7 @@ still_write(int quality, int ways)
 	AvifWriter *const w = avif_new(&settings);
 	/* The file of a larger picture without a loss could need too many bytes. */
 	const int fits = quality < 100 || still.width * still.height <= MOST_LOSSLESS;
-	const int complete = fits && w && avif_add(w, still.pixels, NULL, 1) && avif_finish(w, &still.out) && still.out.size <= MOST_BYTES;
+	const int complete = fits && w && avif_add(w, still.pixels, NULL, 0, 0, 1) && avif_finish(w, &still.out) && still.out.size <= MOST_BYTES;
 	avif_free(w);
 	free(still.pixels);
 	still.pixels = NULL;

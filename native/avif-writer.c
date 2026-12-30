@@ -487,13 +487,13 @@ is_opaque(const uint8_t *rgba, size_t pixels)
 
 /* Code a picture for the frame with a number. */
 static int
-add_track(AvifWriter *w, int track, int frame, const uint8_t *data, const uint8_t *before)
+add_track(AvifWriter *w, int track, int frame, const uint8_t *data, const uint8_t *before, int top, int bottom)
 {
 	Output *const out = &w->data[track];
 	const size_t start = out->size;
 	const AvifSettings *const s = &w->settings;
 	const int across = (s->width + 15) & ~15, down = (s->height + 15) & ~15, halved = s->input == AVIF_HALVED;
-	Av1Picture p = { .rgba = data, .stride = 4 * s->width, .before = before };
+	Av1Picture p = { .rgba = data, .stride = 4 * s->width, .before = before, .top = top, .bottom = bottom };
 	if (s->input != AVIF_PIXELS) {
 		const size_t size = (size_t) (across >> halved) * (down >> halved);
 		p = (Av1Picture) { .planes = { data, data + (size_t) across * down, data + (size_t) across * down + size }, .stride = across };
@@ -511,22 +511,25 @@ start_alpha(AvifWriter *w, const uint8_t *before)
 	const Av1Settings alpha = settings_for(&w->settings, ALPHA);
 	w->av1[ALPHA] = av1_new(&alpha);
 	for (int i = 0; w->av1[ALPHA] && i < w->frames; i++) {
-		if (!add_track(w, ALPHA, i, before, i ? before : NULL))
+		if (!add_track(w, ALPHA, i, before, i ? before : NULL, 0, 0))
 			return 0;
 	}
 	return w->av1[ALPHA] != NULL;
 }
 
 int
-avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, unsigned duration)
+avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, int top, int bottom, unsigned duration)
 {
 	const AvifSettings *const s = &w->settings;
 	if (w->frames == s->frames)
 		return 0;
 	w->durations[w->frames] = duration ? duration : 1;
-	if (!w->av1[ALPHA] && s->input == AVIF_PIXELS && !is_opaque(data, (size_t) s->width * s->height) && !start_alpha(w, before))
+	/* The rows that stay were opaque in the last frame. */
+	if (!before)
+		top = 0, bottom = s->height;
+	if (!w->av1[ALPHA] && s->input == AVIF_PIXELS && bottom > top && !is_opaque(data + (size_t) 4 * s->width * top, (size_t) s->width * (bottom - top)) && !start_alpha(w, before))
 		return 0;
-	if (!add_track(w, COLORS, w->frames, data, before) || (w->av1[ALPHA] && !add_track(w, ALPHA, w->frames, data, before)))
+	if (!add_track(w, COLORS, w->frames, data, before, top, bottom) || (w->av1[ALPHA] && !add_track(w, ALPHA, w->frames, data, before, top, bottom)))
 		return 0;
 	w->frames++;
 	return 1;

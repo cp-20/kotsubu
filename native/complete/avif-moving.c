@@ -64,13 +64,14 @@ moving_pixels(void)
 	return moving.pixels[moving.number & 1];
 }
 
-/* The frame there is shown for some milliseconds, at least one. Returns 0 if the file gets too large or memory runs out. */
+/* The frame there is shown for some milliseconds, at least one. It only differs from the last one in rows from `top` to before
+ * `bottom`. Returns 0 if the file gets too large or memory runs out. */
 EMSCRIPTEN_KEEPALIVE
 int
-moving_add(unsigned duration)
+moving_add(unsigned duration, int top, int bottom)
 {
 	const int number = moving.number++;
-	return avif_add(moving.writer, moving.pixels[number & 1], number ? moving.pixels[~number & 1] : NULL, duration) && avif_size(moving.writer) <= MOST_MOVIE;
+	return avif_add(moving.writer, moving.pixels[number & 1], number ? moving.pixels[~number & 1] : NULL, top, bottom, duration) && avif_size(moving.writer) <= MOST_MOVIE;
 }
 
 /* The file, or NULL if memory runs out */

@@ -25,11 +25,12 @@ function* pieces(v, i) {
 
 // Write an animation. `next()` gives each frame: how long it stays, and the `parts` of its pixels in the memory of `v`, or a `status`.
 // The first one also tells `sides`: those of the result and of the source. It can have `colors`: the bytes that say what they mean.
+// Later ones can say which `rows` are different from the last frame. Then all of the pixels are in one part.
 function encodeMovie(v, av, p, { frames, loops, most }, next) {
-    let image, size;
+    let image, size, last;
     try {
         for (let i = 0; i < frames; i++) {
-            const { status, ms, sides, parts, colors = [] } = next();
+            const { status, ms, sides, parts, colors = [], rows = [0, image?.height] } = next();
             if (status) return { status };
             if (!i) {
                 const [width, height, originalWidth, originalHeight] = sides, pixels = width * height;
@@ -40,13 +41,22 @@ function encodeMovie(v, av, p, { frames, loops, most }, next) {
             }
             let to = av._moving_pixels();
             const end = to + size;
-            for (const [start, length] of parts) {
+            if (i > 1 && rows[1] - rows[0] < image.height) {
+                // The frame before the last one is there, so its rows that have changed since then are missing.
+                const all = [rows, last].filter(([top, bottom]) => bottom > top), line = image.width * 4;
+                const top = Math.min(...all.map(r => r[0])) * line, bottom = Math.max(...all.map(r => r[1])) * line;
+                const [[start]] = parts;
+                if (all.length) av.HEAPU8.set(v.HEAPU8.subarray(start + top, start + bottom), to + top);
+                to = end;
+            }
+            else for (const [start, length] of parts) {
                 if (length > end - to) return { status: 422 };
                 av.HEAPU8.set(v.HEAPU8.subarray(start, start + length), to);
                 to += length;
             }
             if (to !== end) return { status: 422 };
-            if (!av._moving_add(ms)) return { status: 413 };
+            if (!av._moving_add(ms, ...rows)) return { status: 413 };
+            last = rows;
         }
         const out = av._moving_finish();
         return out ? { ...image, data: join(av, out >>> 2), kind: "avif", path: "general" } : { status: 413 };
@@ -101,8 +111,8 @@ export function nativeMovie(v, bytes, kind, p, av) {
         let i = 0;
         // The time, and pixels which are valid until the next call
         function read() {
-            const at = next(handle, i++, ptr + 16), ms = v.HEAPU32[k + 4];
-            return at ? { at, ms } : { status: ms };
+            const at = next(handle, i++, ptr + 16), [ms, ...rows] = v.HEAPU32.subarray(k + 4, k + 7);
+            return at ? { at, ms, rows } : { status: ms };
         }
         // A GIF file gives frames with the size of the result.
         if (kind === "gif") return encodeMovie(v, av, p, { frames, loops }, () => {

@@ -48,6 +48,8 @@ typedef enum {
 	/* Indices as long as all frames have the same colors and nothing is transparent. Then the
 	 * canvas becomes BGRA. */
 	GIF_SHARED,
+	/* The same with red first in all colors. */
+	GIF_SHARED_RGBA,
 } GifPixels;
 
 enum {
@@ -103,7 +105,8 @@ typedef struct {
 	uint8_t *saved;
 	uint32_t canvas_room, saved_room; /* the bytes of these blocks */
 	Span stale;
-	GifPixels pixels;
+	GifPixels pixels;            /* never GIF_SHARED_RGBA, but GIF_SHARED or GIF_BGRA with `rgba` */
+	int rgba;                    /* Is red the first byte of a color? */
 	GifCanvas kind;
 	/* The last frame, and how to remove it */
 	Header header;
@@ -203,7 +206,8 @@ PROMISE(
 	gives(returned == NULL || (GIF(returned) && GIF_STATE(returned) && returned->width == w && returned->height == h))
 	gives(returned == NULL || (missing(returned->line) && missing(returned->marks) && missing(returned->canvas) && missing(returned->saved)))
 	gives(returned == NULL || (!returned->reserved && !returned->canvas_room && !returned->saved_room))
-	gives(returned == NULL || (returned->pixels == pixels && returned->kind == GIF_COLORS))
+	gives(returned == NULL || returned->rgba == (pixels == GIF_RGBA || pixels == GIF_SHARED_RGBA))
+	gives(returned == NULL || (returned->pixels == (pixels == GIF_SHARED_RGBA ? GIF_SHARED : pixels) && returned->kind == GIF_COLORS))
 	gives(returned != NULL || heap_can_fail)
 );
 void gif_free(Gif *g)

@@ -869,6 +869,11 @@ find_changes(Av1 *a, const Av1Picture *p, Area *area)
 	uint64_t *to = a->later->all_same;
 	*area = (Area) { a->width, a->height, 0, 0 };
 	for (int y = 0; y < a->height; y += SIDE) {
+		if (p->bottom <= y || p->top >= y + SIDE) {
+			for (int x = 0; x < a->width; x += SIDE)
+				*to++ = ~(uint64_t) 0;
+			continue;
+		}
 		for (int x = 0; x < a->width; x += SIDE) {
 			const size_t from = y * p->stride + 4 * x;
 			const uint64_t same = *to++ = find_same(p->rgba + from, p->before + from, p->stride, at_most(a->settings.width - x, SIDE),

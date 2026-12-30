@@ -36,8 +36,8 @@ typedef struct {
 AvifWriter *avif_new(const AvifSettings *settings);
 void avif_free(AvifWriter *w);
 /* Add the next frame, for some milliseconds: at least one. `before` has the pixels of the last frame, or is NULL for the first
- * one. Returns 0 if memory runs out. */
-int avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, unsigned duration);
+ * one. Later ones only differ from it in rows from `top` to before `bottom`. Returns 0 if memory runs out. */
+int avif_add(AvifWriter *w, const uint8_t *data, const uint8_t *before, int top, int bottom, unsigned duration);
 /* How many bytes all frames have so far */
 size_t avif_size(const AvifWriter *w);
 /* Write the file after the last frame. */

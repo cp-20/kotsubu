@@ -9,7 +9,7 @@ static int counted_read(Gif *g, const uint8_t *data, size_t size, GifFrame *fram
 #include "../gif.c"
 #undef gif_read
 
-static long files, second_tries, avoided, seen_frames, smaller_frames, same_frames;
+static long files, second_tries, avoided, seen_frames, smaller_frames, same_frames, some_rows;
 static const Frame *all_frames;
 static const char *file_name;
 static unsigned next_frame, tries;
@@ -84,7 +84,7 @@ check_source(const File *f, int count)
 	uint8_t *const data = malloc(f->size);
 	memcpy(data, f->data, f->size);
 	const int w = data[6] | data[7] << 8, h = data[8] | data[9] << 8, kind = some(6);
-	uint32_t meta[GIF_META], time = 0;
+	uint32_t meta[GIF_META], words[3] = { 0 };
 	const int x = !kind ? w : kind == 1 ? (w + 1) / 2 : 1 + some(w), y = !kind ? h : kind == 1 ? (h + 1) / 2 : 1 + some(kind == 2 ? 3 : h);
 	GifSource *const s = gif_open(data, f->size, x, y, meta);
 	if (!s) {
@@ -100,21 +100,28 @@ check_source(const File *f, int count)
 	Gif *const g = gif_new(data, f->size, w, h, GIF_RGBA);
 	Shrink *const all = shrink_new(w, h, out_w, out_h);
 	uint16_t *const marks = all_marked(w, h);
-	uint8_t *const expected = malloc(size);
+	uint8_t *const expected = malloc(size), *const last = calloc(size, 1);
 	GifFrame frame;
 	/* One more than there are */
 	for (unsigned i = 0; i <= meta[2]; i++) {
-		const uint8_t *const now = gif_next(s, i, &time);
+		const uint8_t *const now = gif_next(s, i, words);
 		const int status = gif_read(g, data, f->size, &frame);
 		if (!now) {
-			if (!status || (int) time != status || (count >= 0 && (int) i < count))
-				fail("%s: status %u for frame %u, and not %d", file_name, time, i, status);
+			if (!status || (int) words[0] != status || (count >= 0 && (int) i < count))
+				fail("%s: status %u for frame %u, and not %d", file_name, words[0], i, status);
 			break;
 		}
-		if (status || time != frame.delay * 10) {
-			fail("%s: frame %u takes %u ms", file_name, i, time);
+		if (status || words[0] != frame.delay * 10) {
+			fail("%s: frame %u takes %u ms", file_name, i, words[0]);
 			break;
 		}
+		const int line = 4 * out_w, top = words[1], bottom = words[2];
+		if (top > bottom || bottom > out_h || memcmp(last, now, top * line) || memcmp(last + bottom * line, now + bottom * line, (out_h - bottom) * line)) {
+			fail("%s: frame %u changes more than rows %d to %d", file_name, i, top, bottom);
+			break;
+		}
+		some_rows += bottom - top < out_h;
+		memcpy(last, now, size);
 		if (s->shrink) {
 			memset(expected, 0, size);
 			shrink_update(all, g->canvas, NULL, (Rect) { 0, 0, w, h }, marks, expected);
@@ -128,6 +135,7 @@ check_source(const File *f, int count)
 		}
 	}
 	free(expected);
+	free(last);
 	free(marks);
 	shrink_free(all);
 	gif_free(g);
@@ -273,7 +281,7 @@ main(int argc, char **argv)
 		free(f.data);
 	}
 	printf("gif-tries: %ld files with %ld frames, %ld began again because of holes, and %ld scans have avoided that\n", files, seen_frames, second_tries, avoided);
-	printf("gif-tries: %ld frames that got smaller for other modules, and %ld as large as before\n", smaller_frames, same_frames);
+	printf("gif-tries: %ld frames that got smaller for other modules, and %ld as large as before. %ld changed only some rows\n", smaller_frames, same_frames, some_rows);
 	if (!second_tries || !avoided)
 		fail("the files have no such frames");
 	return finish();

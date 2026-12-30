@@ -32,9 +32,6 @@ const tested = {
   'gif-planes': ['Averages of the exact colors in floating point, and the blocks that differ', {
     'gif-planes.c': 'pair_rows',
   }],
-  'gif-tries': ['Every frame of random files, also damaged ones: a second reader has the other order from the start, and makes whole frames smaller', {
-    'gif.c': 'turn_colors',
-  }],
   jpeg: ['The coefficients that libjpeg-turbo reads, and the exact samples', {
     'jpeg-bits.h': 'copy_input',
     'jpeg-lanes.h': 'lanes_changes',

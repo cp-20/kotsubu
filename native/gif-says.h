@@ -31,7 +31,7 @@ anything(any_color);
 #define WALK_USUAL(c) ((c).transparent == -1 && (c).after == AFTER_KEEP && (c).delay == 10)
 #define GIF_NEXT(g, data, size) (WALK_LOST || (walk.status == WALK_BLOCK && !walk.scans && walk.at == (uint32_t) (g)->position && WALK_USUAL(walk.control) && seen.read == walk.images && \
 	WALK_TABLE(walk) && (g)->colors == walk.colors && \
-	whichever(any_color, COLORS, (g)->global[any_color] == WALK_ENTRY(data, (uint32_t) (size), walk.table, walk.colors, any_color, (g)->pixels == GIF_RGBA))))
+	whichever(any_color, COLORS, (g)->global[any_color] == WALK_ENTRY(data, (uint32_t) (size), walk.table, walk.colors, any_color, (g)->rgba))))
 /* A new reader begins with the first image, and each call reads the next one, with its time. */
 #define GIF_AT_START (WALK_LOST || walk.images == 0)
 #define GIF_ONE_MORE (WALK_LOST || walk.images == before(walk.images) + 1)
@@ -242,7 +242,7 @@ PROMISE(
 	needs(GIF(g) && GIF_STATE(g) && size >= 0 && size <= GIF_LARGEST && object(data, size))
 	needs(WALK_FILE(data, size))
 	needs(WALK_LOST || (SAME_HEADER(g->header) && walk.image.table <= GIF_LARGEST && NO_COLOR(g->header.control.transparent)))
-	needs(WALK_LOST || whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->pixels == GIF_RGBA)))
+	needs(WALK_LOST || whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->rgba)))
 	needs(WALK_LOST || (seen.read + 1 == walk.images && (WALK_EMPTY || SEEN_DECODED(g->indices))))
 	needs(choose(any_color, FOLLOWED(g) && HIT(g->header.rect) ? g->indices[FROM(g, g->header.rect)] : 0))
 	writes(SEEN_INDEX, walk.status)
@@ -253,7 +253,7 @@ PROMISE(
 	const Rect r = g->header.rect;
 	if (!WALK_LOST && HIT(r))
 		(void) line_start(WALK_ROW(any_row - r.y, r.h, g->header.interlace), r.h, r.w);
-	seen_index(g->indices, data, size, g->pixels == GIF_RGBA);
+	seen_index(g->indices, data, size, g->rgba);
 }
 
 /* The numbers of the canvas before a frame is drawn */

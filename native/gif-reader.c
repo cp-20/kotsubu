@@ -90,14 +90,14 @@ PROMISE(
 Gif *
 gif_new(const uint8_t *data, size_t size, int w, int h, GifPixels pixels)
 {
-	const int rgba = pixels == GIF_RGBA;
+	const int rgba = pixels == GIF_RGBA || pixels == GIF_SHARED_RGBA;
 	const uint32_t count = product(h, w);
 	(void) product(h, MARK_WORDS(w));
 	(void) product(0, 0);
 	Gif *const g = calloc(1, planned_constant(sizeof(*g), PLAN_GIF));
 	if (!g)
 		return NULL;
-	*g = (Gif) { .width = w, .height = h, .count = count, .colors = 2, .pixels = pixels, .empty = 1, .position = 13 };
+	*g = (Gif) { .width = w, .height = h, .count = count, .colors = 2, .pixels = pixels == GIF_SHARED_RGBA ? GIF_SHARED : pixels, .rgba = rgba, .empty = 1, .position = 13 };
 	walk_begin(data, size);
 	const unsigned colors = size >= 13 && data[10] & 128 ? 2 << (data[10] & 7) : 0;
 	if (colors && size >= 13 + 3 * colors) {
@@ -924,7 +924,7 @@ PROMISE(
 	gives(returned || WALK_LOST || WALK_EMPTY || g->header.pixels != 0)
 	gives(before(walk.status) != WALK_DAMAGED || WALK_LOST)
 	gives(WALK_LOST || (WALK_SAME && (returned ? REFUSED(g, data, size) : walk.status == WALK_IMAGE && walk.at == walk.image.data && !walk.scans && WALK_USUAL(walk.control) &&
-		SAME_HEADER(g->header) && whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->pixels == GIF_RGBA)))))
+		SAME_HEADER(g->header) && whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->rgba)))))
 	gives(returned || (g->header.data <= size && (g->header.pixels == 0 || (g->header.bits >= 1 && g->header.bits <= LZW_INDEX))))
 )
 {
@@ -968,7 +968,7 @@ PROMISE(
 		h->colors = 2 << (p[9] & 7);
 		if (size - at < 3 * (int) h->colors + 2)
 			return 422;
-		read_colors(palette, data + at, h->colors, g->pixels == GIF_RGBA);
+		read_colors(palette, data + at, h->colors, g->rgba);
 		at += 3 * h->colors;
 	}
 	else
@@ -1010,7 +1010,7 @@ PROMISE(
 	gives(before(walk.status) != WALK_DAMAGED || WALK_LOST) \
 	gives(WALK_LOST || (returned ? WALK_SAME && REFUSED(g, data, size) : g->written == g->header.pixels && walk.images == before(walk.images) + 1 && \
 		SAME_HEADER(g->header) && walk.table == before(walk.table) && walk.colors == before(walk.colors) && GIF_NEXT(g, data, size))) \
-	gives(returned || WALK_LOST || whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->pixels == GIF_RGBA))) \
+	gives(returned || WALK_LOST || whichever(any_color, COLORS, palette[any_color] == WALK_COLOR(&walk, data, (uint32_t) size, any_color, g->rgba))) \
 )
 
 /* Read the next frame without its place on the canvas. */

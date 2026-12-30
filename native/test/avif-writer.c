@@ -174,7 +174,16 @@ check(int frames, int pattern)
 		else if (i && some(2))
 			memcpy(now, before, size / 4 / height * some(height + 1) * 4);
 		uint8_t *const planes = input == AVIF_PIXELS ? NULL : planes_of(now, width, height, input);
-		if (!avif_add(w, planes ? planes : now, before, durations[i]))
+		/* The writer only compares the rows that can be different, or a few more. */
+		const size_t row = (size_t) 4 * width;
+		int top = 0, bottom = height;
+		while (before && top < bottom && !memcmp(now + top * row, before + top * row, row))
+			top++;
+		while (before && top < bottom && !memcmp(now + (bottom - 1) * row, before + (bottom - 1) * row, row))
+			bottom--;
+		if (some(2))
+			top = some(top + 1), bottom += some(height - bottom + 1);
+		if (!avif_add(w, planes ? planes : now, before, top, bottom, durations[i]))
 			fail("%s: can't add frame %d", name, i);
 		free(planes);
 	}

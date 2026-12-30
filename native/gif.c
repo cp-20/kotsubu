@@ -916,38 +916,14 @@ typedef struct {
 	unsigned index;
 	/* Without a reduction, the canvas is the result, and both of these are NULL. */
 	Shrink *shrink;
-	uint8_t *frame;            /* RGBA between two calls */
+	uint8_t *frame;
 } GifSource;
 
 /* In promises: src/engine/sequence.mjs keeps the file until gif_close(). */
-#define GIF_ORDER(s) ((s)->shrink ? (s)->gif->pixels == GIF_SHARED || (s)->gif->pixels == GIF_BGRA : \
-	(s)->gif->pixels == GIF_RGBA && (s)->gif->kind == GIF_COLORS)
+#define GIF_ORDER(s) ((s)->gif->rgba && ((s)->shrink ? (s)->gif->pixels == GIF_SHARED || (s)->gif->pixels == GIF_BGRA : \
+	(s)->gif->pixels == GIF_RGBA && (s)->gif->kind == GIF_COLORS))
 #define GIF_SMALLER(s) ((s)->shrink == NULL ? (s)->frame == NULL : SHRINK((s)->shrink) && (s)->shrink->w == (s)->gif->width && (s)->shrink->h == (s)->gif->height && \
 	PRODUCT((s)->shrink->out_w, (s)->shrink->out_h) <= 1 << 26 && object((s)->frame, 4 * PRODUCT((s)->shrink->out_w, (s)->shrink->out_h)))
-
-/* From BGRA to RGBA, or back */
-static void
-turn_colors(uint8_t *pixels, uint32_t count)
-PROMISE(
-	needs(count <= 1 << 26 && object(pixels, 4 * count))
-	writes(whole(pixels))
-)
-{
-	uint32_t i = 0;
-	for (; i + 4 <= count; i += 4)
-	LOOP(writes(i, whole(pixels)) keeps(i % 4 == 0 && i <= count) lessens(count - i))
-	{
-		const v128_t p = wasm_v128_load(pixels + 4 * i);
-		wasm_v128_store(pixels + 4 * i, wasm_i8x16_shuffle(p, p, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15));
-	}
-	for (; i < count; i++)
-	LOOP(writes(i, whole(pixels)) keeps(i <= count) lessens(count - i))
-	{
-		const uint8_t blue = pixels[4 * i];
-		pixels[4 * i] = pixels[4 * i + 2];
-		pixels[4 * i + 2] = blue;
-	}
-}
 
 EMSCRIPTEN_KEEPALIVE
 void
@@ -983,7 +959,7 @@ PROMISE(
 	gives(returned == NULL || (object(returned, sizeof(GifSource)) && returned->src == src && returned->len == len && !returned->index))
 	gives(returned == NULL || (GIF(returned->gif) && GIF_STATE(returned->gif) && GIF_SMALLER(returned)))
 	/* Until the first frame, a canvas for a reduction isn't there. */
-	gives(returned == NULL || (returned->shrink ? returned->gif->pixels == GIF_SHARED : GIF_ORDER(returned)))
+	gives(returned == NULL || (returned->shrink ? returned->gif->pixels == GIF_SHARED && returned->gif->rgba : GIF_ORDER(returned)))
 )
 {
 	Image img = { .src = src, .len = len, .bound_w = x, .bound_h = y };
@@ -996,7 +972,7 @@ PROMISE(
 		return NULL;
 	const int w = img.source_w, h = img.source_h, smaller = img.width != w || img.height != h;
 	(void) product(h, w);
-	*s = (GifSource) { .src = src, .len = len, .gif = gif_new(src, len, w, h, smaller ? GIF_SHARED : GIF_RGBA) };
+	*s = (GifSource) { .src = src, .len = len, .gif = gif_new(src, len, w, h, smaller ? GIF_SHARED_RGBA : GIF_RGBA) };
 	int fits = s->gif != NULL;
 	if (fits && smaller) {
 		img.animated = 1;
@@ -1021,40 +997,41 @@ PROMISE(
 }
 
 /* Returns the next frame as RGBA pixels with the size of the result, or NULL. They stay until the next call. The frames can only be
- * read in their order. */
+ * read in their order. The words for the caller are the time, or the status after a failure, and between which rows the pixels can differ
+ * from those of the last frame. */
 EMSCRIPTEN_KEEPALIVE
 const uint8_t *
-gif_next(GifSource *s, unsigned index, uint32_t *time)
+gif_next(GifSource *s, unsigned index, uint32_t *meta)
 PROMISE(
-	needs(object(s, sizeof(GifSource)) && s->len <= 1 << 30 && object(s->src, s->len) && object(time, sizeof(*time)))
+	needs(object(s, sizeof(GifSource)) && s->len <= 1 << 30 && object(s->src, s->len) && object(meta, 3 * sizeof(*meta)))
 	GIF_NEEDS(s->gif)
 	needs(GIF_SMALLER(s) && GIF_ORDER(s))
-	writes(s->index, *time, whole(s->gif), whole(s->gif->indices), heap GIF_VARIABLES, whole(shrink_palette))
+	writes(s->index, bytes(meta, 3 * sizeof(*meta)), whole(s->gif), whole(s->gif->indices), heap GIF_VARIABLES, whole(shrink_palette))
 	writes(IF_ANY(s->gif->line); IF_ANY(s->gif->marks); IF_ANY(s->gif->canvas); IF_ANY(s->gif->saved); IF_ANY(s->frame))
 	writes(s->shrink != NULL: whole(s->shrink->marks); s->shrink != NULL && s->shrink->sums != NULL: whole(s->shrink->sums))
 	frees(s->gif->canvas, s->gif->saved)
 	gives(GIF_ORDER(s))
 	gives(returned == NULL || returned == (s->shrink ? s->frame : s->gif->canvas))
-	gives(returned != NULL || time[0] != 413 || heap_can_fail)
+	gives(returned != NULL || meta[0] != 413 || heap_can_fail)
 	GIF_GIVES(s->gif)
 )
 {
 	GifFrame frame;
 	Gif *const g = s->gif;
-	if ((time[0] = index != s->index ? 500 : gif_read(g, s->src, s->len, &frame)))
+	if ((meta[0] = index != s->index ? 500 : gif_read(g, s->src, s->len, &frame)))
 		return NULL;
-	time[0] = frame.delay * 10;
+	meta[0] = frame.delay * 10;
 	s->index++;
-	if (!s->shrink)
-		return g->canvas;
-	const uint32_t pixels = product(s->shrink->out_w, s->shrink->out_h);
+	exchanged(g->width, g->height);
 	(void) product(g->height, MARK_WORDS(g->width));
-	/* The reduction only replaces what changed, in the order of its source. */
-	if (index)
-		turn_colors(s->frame, pixels);
-	shrink_update(s->shrink, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame.changed, g->marks, s->frame);
-	turn_colors(s->frame, pixels);
-	return s->frame;
+	const int words = MARK_WORDS(g->width);
+	inside(0, frame.changed.y + frame.changed.h, g->height, words);
+	/* The reduction only replaces what changed. */
+	const Rect r = s->shrink ? shrink_update(s->shrink, g->canvas, g->kind == GIF_INDICES ? g->words : NULL, frame.changed, g->marks, s->frame)
+		: marked_rect(g->marks, words, frame.changed);
+	meta[1] = r.y;
+	meta[2] = r.y + r.h;
+	return s->shrink ? s->frame : g->canvas;
 }
 
 int

@@ -235,7 +235,7 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 			change(rgba, before, width, height, kind);
 		}
 		Output out = { 0 };
-		const int complete = av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width, .before = i ? before : NULL }, &out);
+		const int complete = av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width, .before = i ? before : NULL, .bottom = height }, &out);
 		uint8_t *const data = malloc(out.size);
 		size_t size = 0;
 		for (const Piece *p = out.first; p; size += p->size, p = p->next)

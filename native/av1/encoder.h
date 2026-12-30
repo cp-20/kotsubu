@@ -35,6 +35,8 @@ typedef struct {
 	int stride;
 	/* For all pictures of an animation but the first one: the pixels of the one before. They are never planes. */
 	const uint8_t *before;
+	/* Only rows from `top` to before `bottom` can differ from those. */
+	int top, bottom;
 } Av1Picture;
 
 Av1 *av1_new(const Av1Settings *settings);

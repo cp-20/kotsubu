@@ -22,7 +22,7 @@ This page tells what you can expect from it, and what that is based on.
 
 | Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
-| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 839 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
+| [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 838 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code for AVIF, the library for HEIC, and that no earlier picture shows up |
 | [Is the memory enough?](#memory) | The planned blocks fit into 64 MiB within the guaranteed limits, if a JPEG result isn't larger than we assume | That conversions need no more than planned |
 | [How long can it take?](#time) | Each loop ends | How often loops run in test files. No CPU time is guaranteed |
@@ -63,7 +63,8 @@ everything about the pixels of TIFF and SVG files, and [some ways through the fu
 SIMD](#arithmetic).
 
 **Changed since then, and not proven again:** `gif_open`, `gif_next` and `gif_close` in
-[gif.c](../native/gif.c), which read GIF files that become AVIF, `profile_is_srgb` in
+[gif.c](../native/gif.c), which read GIF files that become AVIF, `gif_new` and `read_header` in
+[gif-reader.c](../native/gif-reader.c), which know the order of the colors, `profile_is_srgb` in
 [profile.c](../native/profile.c), and what passes on color profiles in [codec.c](../native/complete/codec.c):
 `free_output`, `encode_still`, `finish`, `read_pixels`, `all_frames`, `movie_open`, `sequence_new`, `sequence_output`
 and `sequence_free`. If a function with a proof changes, it
@@ -186,7 +187,7 @@ step](proofs.md#gif). For all other formats, it is tested.
 ### Arithmetic
 
 Functions with SIMD work on up to 16 samples at once. They use approximations,
-and another order of steps than the specification. For 519 of these 839
+and another order of steps than the specification. For 519 of these 838
 functions, [a proof](../native/test/prove.mjs) executes the compiled code with
 unknown samples. It shows that each result equals [a plain
 formula](../native/test/formulas.mjs), or is as close to it as the formula says.
