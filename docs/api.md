@@ -57,7 +57,7 @@ All options are optional. The first four are usually enough. An unknown key or v
 | `width` | Integer from 1 to 8192. Maximum display width in pixels. | Unbounded within codec limits |
 | `height` | Integer from 1 to 8192. Maximum display height in pixels. | Unbounded within codec limits |
 | `format` | `"webp"`, `"jpeg"`, `"baseline-jpeg"`, `"png"`, `"avif"` | `"webp"` |
-| `quality` | Integer from 1 to 100. Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `90` |
+| `quality` | Integer from 1 to 100, or [`"auto"`](#one-look-for-all-pictures). Applies to WebP, JPEG and AVIF. WebP at 100 is lossless, unless you set `lossless: false`. | `90` |
 | `effort` | `"fast"`, `"balanced"`, `"small"`. Time against bytes, for about the same look. | `"balanced"` |
 | `colors` | `"auto"`, `"simple"`, `"fine"`. How cleanly thin colored lines and edges are kept, against time and bytes. | `"auto"` |
 | `lossless` | `"auto"`, `true`, `false`. Whether a WebP file keeps the exact pixels. PNG only takes `"auto"` and `true`, all others only `"auto"`. | `"auto"` |
@@ -74,6 +74,7 @@ returns the original or a vector.
 | You want | Set | What you give up |
 | --- | --- | --- |
 | A smaller file | A lower `quality`, such as 80 | Small details |
+| No bad pictures, and few bytes | [`quality: "auto"`](#one-look-for-all-pictures) | About 0.1 ms for WebP |
 | A smaller file with the same look | `effort: "small"` saves 1 to 3 % for WebP, 2 to 4 % for drawings as PNG and 1 % for photos as JPEG | Time: up to 10 % more for JPEG, 30 % for WebP and 70 % for drawings as PNG. [Animations without losses](#formats) often take about twice as long, and some small ones 6 times |
 | Less time | A smaller `width` or `height` | Pixels |
 | PNG files in less time | `effort: "fast"` saves 7 to 17 %. For WebP and JPEG, it's only 2 to 3 % | PNG files are usually 2 to 4 % larger. For lossy files, [nothing is promised](correctness.md#a-correct-result) about their losses |
@@ -364,6 +365,26 @@ and the file larger. `colors` decides that for JPEG and AVIF files, and how a GI
   frames below Q90, too, and not only from Q90 on.
 
 The last two don't happen with `lossless: false`.
+
+### One look for all pictures
+
+The same number means something else for each picture: at Q80, a blue sky looks perfect, and a photo of grass has
+lost details that one sees. With `quality: "auto"`, no picture should look bad. Kotsubu looks at about 100 to 200 squares of
+16 × 16 pixels, and guesses how well the picture hides losses. That only happens for still WebP files, which get between Q50 and Q80.
+All others get a quality that is enough for nearly all pictures: Q75 for JPEG, Q69 for AVIF, and Q80 for WebP animations and
+for pictures with less than 16 of these squares.
+
+The goal is 75 points of [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2), and the guess is about 3 points off. For 263 public
+pictures, WebP files had these sizes compared with Q80, and so many had less than 71 points:
+
+| Pictures | Bytes | Below 71 points | At Q80 |
+| --- | ---: | ---: | ---: |
+| 51 photos, 360 pixels | -13 % | 3.9 % | 2.0 % |
+| 125 others, 360 pixels | -19 % | 3.2 % | 0 % |
+| 35 photos, 1000 pixels | -11 % | 11.4 % | 8.6 % |
+| 52 others, 1000 pixels | -15 % | 1.9 % | 0 % |
+
+The pictures of 360 pixels weren't used to find the formula, those of 1000 pixels were.
 
 **The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
 are different. So the same number doesn't give the same file as another program.

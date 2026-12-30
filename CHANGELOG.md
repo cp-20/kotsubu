@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+
+**`quality: "auto"` finds the quality that a picture needs.** One number for all pictures is too much for some and too little for others.
+Now Kotsubu can look at a picture first, and still WebP files get between Q50 and Q80. Compared with Q80 for all, photos took 11 to
+13 % fewer bytes, other pictures 15 to 19 %, and few looked worse than they should. [How it works](docs/api.md#one-look-for-all-pictures).
+JPEG and AVIF files and animations get a fixed quality with it for now.
+
 ## 0.9.0
 
 **GIF animations become AVIF in about half the time.** Only the part of a frame that changed is made smaller, copied and compared now.

@@ -94,6 +94,9 @@ const someJpeg: "jpeg" = (await some.convert(bytes, { format: "baseline-jpeg", w
 // @ts-expect-error There is no writer for AVIF.
 await some.convert(bytes, { format: "avif" });
 await some.optimize(bytes, { quality: 80 });
+await some.optimize(bytes, { quality: "auto" });
+// @ts-expect-error There is no other name for a quality.
+await some.optimize(bytes, { quality: "best" });
 await some.optimize(bytes, { format: "svg" });
 await some.warmUp();
 const avifOnly: Kotsubu<"avif"> = createKotsubu([readJpeg, writeAvif]);

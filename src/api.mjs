@@ -2,7 +2,7 @@ import { KotsubuError, codecError } from "./errors.mjs";
 import { readInput } from "./engine/input.mjs";
 import { modules } from "./engine/modules.mjs";
 import { createOptimizer } from "./engine/optimizer.mjs";
-import { choices, chosen, fits } from "./engine/options.mjs";
+import { choices, chosen, enough, fits, look } from "./engine/options.mjs";
 import { identify, mime } from "./engine/policy.mjs";
 import { warmUp } from "./engine/warm-up.mjs";
 
@@ -25,8 +25,9 @@ function options(input = {}, operation, usual) {
         if (n !== undefined && (!Number.isInteger(n) || n < 1 || n > 8192))
             invalid("Width and height must be integers from 1 to 8192.");
     }
-    if (!Number.isInteger(quality) || quality < 1 || quality > 100)
-        invalid("Quality must be an integer from 1 to 100.");
+    const auto = quality === "auto";
+    if (!auto && (!Number.isInteger(quality) || quality < 1 || quality > 100))
+        invalid('Quality must be an integer from 1 to 100, or "auto".');
     if (!outputs.includes(format) && !(operation === "optimize" && format === "svg"))
         invalid("Unsupported output format.");
     const ways = chosen(input);
@@ -34,7 +35,7 @@ function options(input = {}, operation, usual) {
         invalid("Expected one of these values: " + Object.entries(choices).map(([name, all]) => name + " " + all.join(", ")).join("; ") + ".");
     if (!fits(format, input.lossless))
         invalid(`The option lossless: ${input.lossless} makes no sense for ${format}.`);
-    return { width: width ?? 0, height: height ?? 0, format, quality, ways };
+    return { width: width ?? 0, height: height ?? 0, format, quality: auto ? enough[format] ?? 90 : quality, ways: auto ? ways | look : ways };
 }
 
 // What these factories can do if the common module has all of its parts, as that of the Go package does
