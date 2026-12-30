@@ -126,6 +126,7 @@ main(void)
 	TWO(i64x2_add); TWO(i64x2_sub); TWO(u64x2_extmul_low_u32x4); TWO(u64x2_extmul_high_u32x4);
 	FLOAT(f32x4_add); FLOAT(f32x4_sub); FLOAT(f32x4_mul); FLOAT(f32x4_div); FLOAT(f32x4_min); FLOAT(f32x4_max); FLOAT(f32x4_pmin); FLOAT(f32x4_pmax);
 	TEST(f32x4_abs, wasm_f32x4_abs(p)); TEST(f32x4_sqrt, wasm_f32x4_sqrt(wasm_f32x4_abs(p))); ONE(f32x4_convert_i32x4); TEST(i32x4_trunc_sat_f32x4, wasm_i32x4_trunc_sat_f32x4(p));
+	TEST(u32x4_trunc_sat_f32x4, wasm_u32x4_trunc_sat_f32x4(p));
 	DOUBLE(f64x2_add); DOUBLE(f64x2_sub); DOUBLE(f64x2_mul); DOUBLE(f64x2_div); DOUBLE(f64x2_pmin); DOUBLE(f64x2_pmax);
 	ONE(f64x2_convert_low_i32x4); TEST(f64x2_floor, same_nan2(wasm_f64x2_floor(x))); TEST(f64x2_ceil, same_nan2(wasm_f64x2_ceil(x))); TEST(f64x2_abs, wasm_f64x2_abs(x));
 	TEST(i8x16_shuffle, wasm_i8x16_shuffle(a, b, 0, 31, 2, 17, 4, 5, 6, 30, 8, 9, 16, 11, 12, 13, 1, 15));
@@ -154,6 +155,7 @@ main(void)
 	MEMORY(load, r = wasm_v128_load(m + at));
 	MEMORY(store, wasm_v128_store(m + at, c));
 	MEMORY(u16x8_load8x8, r = wasm_u16x8_load8x8(m + at));
+	MEMORY(u32x4_load16x4, r = wasm_u32x4_load16x4(m + at));
 	MEMORY(load32_zero, r = wasm_v128_load32_zero(m + at));
 	MEMORY(load64_zero, r = wasm_v128_load64_zero(m + at));
 	MEMORY(load8_splat, r = wasm_v128_load8_splat(m + at));

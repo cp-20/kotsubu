@@ -80,6 +80,12 @@ wasm_u16x8_load8x8(const void *p)
 }
 
 static inline v128_t
+wasm_u32x4_load16x4(const void *p)
+{
+	return LOADED(p, 8, ({ const uint64_t from = ((const Loose64 *) p)->v; EXACT(4, w, from >> 16 * i & 65535); }));
+}
+
+static inline v128_t
 wasm_v128_load32_zero(const void *p)
 {
 	return LOADED(p, 4, ((v128_t) { .w = { ((const Loose32 *) p)->v, 0, 0, 0 } }));
@@ -608,6 +614,12 @@ wasm_i32x4_trunc_sat_f32x4(v128_t a)
 		const float v = a.f[i];
 		(uint32_t) (v > -2147483648.f ? v < 2147483648.f ? (int32_t) v : INT32_MAX : isnan(v) ? 0 : INT32_MIN);
 	}));
+}
+
+static inline v128_t
+wasm_u32x4_trunc_sat_f32x4(v128_t a)
+{
+	return WASM_EACH(4, w, a.f[i] > -1.f ? a.f[i] < 4294967296.f ? (uint32_t) a.f[i] : UINT32_MAX : 0);
 }
 
 /* ---- Comparisons ---- */
