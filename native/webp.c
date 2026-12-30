@@ -703,13 +703,14 @@ PROMISE(needs(n >= 1 && n <= 1 << 26 && object(pixels, 4 * n)) writes(whole(pixe
 }
 
 /* The whole lossless file, or nothing if there is not enough memory. Returns whether colors that nobody
- * sees may have changed it.
+ * sees may have changed it, and in `longer` if it had more time than usual.
  * Proof: no-tables */
 static int
-lossless_file(const Image *img, Buffer *file)
+lossless_file(const Image *img, Buffer *file, int *longer)
 PROMISE(
 	needs(object(img, sizeof(Image)) && FRAME(img) && object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
-	writes(*file, heap)
+	needs(object(longer, sizeof(int)))
+	writes(*file, *longer, heap)
 	gives(BUFFER(file))
 )
 {
@@ -726,6 +727,7 @@ PROMISE(
 	}
 	/* With so many colors, it may not have seen all of them. */
 	const int hidden = v && (v->hidden || v->count == VP8L_COLORS);
+	*longer = v && v->longer;
 	vp8l_free(v);
 	if (status) {
 		free(b.data);
@@ -736,8 +738,9 @@ PROMISE(
 	return hidden;
 }
 
-/* The same, but without the influence of these colors, unless they have to stay. Resizing removes them. */
-static void
+/* The same, but without the influence of these colors, unless they have to stay. Resizing removes them. The result is
+ * whether it had more time than usual. */
+static int
 make_lossless(Image *img, Buffer *file)
 PROMISE(
 	needs(object(img, sizeof(Image)) && FRAME(img) && object(file, sizeof(Buffer)) && file->data == NULL && file->size == 0 && file->room == 0)
@@ -745,13 +748,22 @@ PROMISE(
 	gives(BUFFER(file))
 )
 {
-	const int hidden = lossless_file(img, file);
+	int longer;
+	const int hidden = lossless_file(img, file, &longer);
 	exchanged(img->width, img->height);
 	if (hidden && !img->lossless && !img->resized && clear_colors((uint32_t *) img->frame, product(img->height, img->width))) {
 		free(file->data);
 		*file = (Buffer) { 0 };
-		(void) lossless_file(img, file);
+		(void) lossless_file(img, file, &longer);
 	}
+	return longer;
+}
+
+/* About how large this file would be without a longer search. Whether to try other files as well was tuned with such ones. */
+static inline size_t
+usual_size(size_t size, int longer)
+{
+	return longer ? size + size / 16 : size;
 }
 
 /* Append this file. The buffer is empty then. */
@@ -782,12 +794,13 @@ PROMISE(
 	gives(BUFFER_AFTER(file))
 )
 {
+	int longer = 0;
 	/* The rules for these guesses were found when lossy files had about 2 % more bytes at the same look. */
 	const size_t usual = lossy + lossy / 50;
 	if (!file->data && lossless_pays(guess, usual))
-		make_lossless(img, file);
+		longer = make_lossless(img, file);
 	/* If the lossy file would be taken, one with fewer colors can be smaller, and has sharper edges. */
-	if (!(file->size && lossless_wins(file->size, lossy)) && fewer_colors_pay(guess, usual, file->size)) {
+	if (!(file->size && lossless_wins(usual_size(file->size, longer), lossy)) && fewer_colors_pay(guess, usual, file->size)) {
 		exchanged(img->width, img->height);
 		if (simplify_colors((uint32_t *) img->frame, img->width, img->height, quality)) {
 			free(file->data);
@@ -886,9 +899,10 @@ encode_webp(const Settings *wanted, Image *img, Output *out)
 			else if (keeps_palettes(config) && !lossless_first(&guess))
 				guess.few = !!small_palette(img);
 		}
+		int longer = 0;
 		if (exact || (!img->planes && !never && lossless_first(&guess)))
-			make_lossless(img, &file);
-		if (!exact && !(file.size && lossless_enough(&guess, file.size)))
+			longer = make_lossless(img, &file);
+		if (!exact && !(file.size && lossless_enough(&guess, usual_size(file.size, longer))))
 			status = encode_lossy(config, img, &guess, &file, out);
 		/* It is also good if there was not enough memory for the lossy one. */
 		if (status == 413 && file.size)

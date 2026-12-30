@@ -70,7 +70,9 @@ libjpeg has to find the same pixels as in the source. Only a damaged file with s
 [profile.c](../native/profile.c), and what passes on color profiles in [codec.c](../native/complete/codec.c):
 `free_output`, `encode_still`, `finish`, `read_pixels`, `all_frames`, `movie_open`, `sequence_new`, `sequence_output`
 and `sequence_free`. `encode_webp` in [webp.c](../native/webp.c) and `configuration` in codec.c know `quality: "auto"`. `choose_way` and `write_gradient` in
-[vp8l-any.c](../native/vp8l-any.c) choose another way for some lossless WebP files. The
+[vp8l-any.c](../native/vp8l-any.c) choose another way for some lossless WebP files, and `write_drawing`, `find_drawing_tokens` and `search_carefully` there search longer in large
+pictures if `time_for_file` or `time_for_drawing` in [format-choice.c](../native/format-choice.c) finds that there is time. `lossless_file`, `make_lossless` and `try_lossless` in webp.c know whether they did. For that, `paint_band`, `paint_root` and
+`draw_root` count rows of SVG files. The
 code that chooses the quality, [look.c](../native/look.c) and [avif-look.c](../native/avif-look.c), is new and only has [tests](../native/test/look.c).
 For `format: "auto"`, also `proxy_convert` and `svg_convert` changed. What decides there is
 new and has only tests: `first_look`, `must_hurry`, `encode_if_smaller`, `encode_below`, `webp_below`,

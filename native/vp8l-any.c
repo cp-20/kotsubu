@@ -33,8 +33,13 @@ enum {
 	COUNT_STEP = 8,
 	COUNTED = 1 << 13,
 	/* In a result with up to so many pixels, everything is tried that makes
-	 * the file smaller. In larger ones this would take too long. */
+	 * the file smaller. In larger ones this would take too long, except with
+	 * effort: "small". */
 	CAREFUL = 400 * 400,
+	/* How long the search for copies takes depends on the pixels that equal neither neighbor.
+	 * With so few of them, even a larger picture gets the careful search if there is time. That
+	 * takes 5 % less space and 1 ms (1000 x 600 pixels, EPYC 9V74). */
+	CAREFUL_FRESH = 25000,
 	SAMPLED_ROWS = 2,          /* one of so many rows tells the best codes for the tiles of a drawing */
 	NEARLY_ALL = 31,           /* 32nds: if so many of the new pixels are in the cache, there are few colors */
 	/* A copy has at least this many pixels: in a drawing, or of zeros */
@@ -421,7 +426,8 @@ typedef struct {
 	int stride, w, h;
 	int across, down, all;     /* tiles */
 	Tile *tiles;
-	int careful;               /* the whole picture has not more than CAREFUL pixels */
+	size_t whole;              /* the pixels of the whole picture, if this is only a part */
+	int careful;               /* there is time for everything that makes the file smaller */
 	int moves;                 /* it is a frame of an animation */
 	int few;                   /* 1: small, and with few new colors, so not written as a photo. 2: with transparent pixels, so copies are looked for behind a prediction */
 	int related;               /* does each tile have factors between its colors? */
@@ -2550,9 +2556,18 @@ PROMISE(
 	return i;
 }
 
+/* The pixels don't tell how long drawing or reading took. Where somebody knows that, the search can get more time than above:
+ * what is left of so many ms for the whole conversion. That is a bit less than the 4.4 ms that are 10 on Workers, since the
+ * search has to look at each pixel, too, and since estimates can be too low. In larger pictures, they are too low more often.
+ * A conversion that takes much longer in any case may as well make a smaller file. */
+#define TIME_FOR_INDICES 4.1f
+#define SURE_PIXELS 1100000
+#define TOO_LATE 6
+#define WORK_TIME 0.0000003f
+
 /* The most work for a picture of indices */
 INLINE unsigned
-work_for(size_t n, size_t fresh, enum Effort effort)
+work_for(size_t n, size_t fresh, enum Effort effort, Took took)
 {
 	const size_t most = n < WORK / WORK_EACH ? n * WORK_EACH : WORK, flat = n * INDEX_HALVES / 2;
 	if (most <= flat || fresh >= TOO_MANY_FRESH)
@@ -2561,14 +2576,17 @@ work_for(size_t n, size_t fresh, enum Effort effort)
 	const size_t others = n * PIXEL_WORK + fresh * FRESH_WORK;
 	if (effort != EFFORT_SMALL && n > LARGE_PICTURE && others < TOO_MUCH_WORK) {
 		const unsigned rest = others < WORK_FOR_ALL ? WORK_FOR_ALL - others : 0;
-		work = work < rest ? work : rest;
+		const float all = took.ms + fresh * took.each;
+		const float more = took.ms > 0 && n <= SURE_PIXELS ? (TIME_FOR_INDICES - all) / WORK_TIME - flat / 2 : 0;
+		if (all < TOO_LATE && work > rest)
+			work = more > work ? work : more > rest ? (unsigned) more : rest;
 	}
 	return fresh <= MANY_FRESH ? work : work / (TOO_MANY_FRESH - MANY_FRESH) * (TOO_MANY_FRESH - fresh);
 }
 
 /* Prepare the careful search. The result is whether it is worth its time. */
 STEP int
-search_carefully(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, uint8_t *known, Drawing *d, size_t n, enum Effort effort)
+search_carefully(Ways *ways, Work *work, const uint32_t *values, const uint8_t *above, const uint8_t *left, uint8_t *known, Drawing *d, size_t n, enum Effort effort, Took took)
 PROMISE(
 	needs(object(ways, sizeof(Ways)) && object(work, sizeof(Work)) && HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && KNOWN_BITS(known, n))
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t))
@@ -2587,7 +2605,7 @@ PROMISE(
 	memset(ways->longs, 0, sizeof(ways->longs));
 	*work = (Work) {
 		/* With a cache, the picture isn't large. */
-		.left_over = d->t.each == 1 ? work_for(n, fresh, effort) : COMPARED * (unsigned) (n < CAREFUL ? n : CAREFUL),
+		.left_over = d->t.each == 1 ? work_for(n, fresh, effort, took) : COMPARED * (unsigned) (n < CAREFUL ? n : CAREFUL),
 		.most = n <= FEW_INDICES && fresh <= FEW_FRESH ? ALL_PLACES : LONG_PLACES, .fresh = fresh,
 		.outside = effort == EFFORT_FAST && d->t.each == 1,
 		/* This is about what drawings take. The first blocks soon outweigh it. */
@@ -2626,7 +2644,7 @@ PROMISE(
  * With `careful`, it takes the time for the cheapest way, more or less by the
  * effort. Returns 0 if memory runs out. */
 static int
-find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, size_t n, int w, int predicted, int careful, enum Effort effort, Buffer *items)
+find_drawing_tokens(const uint32_t *values, const uint8_t *above, const uint8_t *left, Drawing *d, Segment *list, size_t n, int w, int predicted, int careful, enum Effort effort, Took took, Buffer *items)
 PROMISE(
 	needs(HAS_VALUES(values, n) && BOTH_MASKS(above, left, n) && w >= 1 && w <= 8192)
 	needs(object(d, sizeof(Drawing)) && EACH_AND_SHIFT(d->t) && LIST(&d->place, list))
@@ -2646,7 +2664,7 @@ PROMISE(
 		ways = malloc(sizeof(Ways));
 		known = malloc(n / 8 + 16);
 	}
-	careful = ways && known && search_carefully(ways, &work, values, above, left, known, d, n, effort);
+	careful = ways && known && search_carefully(ways, &work, values, above, left, known, d, n, effort, took);
 	if (!careful)
 		memset(d->places, 0, sizeof(d->places) + sizeof(d->longs));
 #define FIND(most) (i = find_more_tokens(careful ? ways : NULL, &work, values, above, left, known, d, list, items, most, &count, i, n, w, predicted), careful = careful && !work.gave_up)
@@ -3410,6 +3428,25 @@ one_group(Drawing *d, size_t n)
 	d->place.lost = 1;
 }
 
+/* Workers have 10 ms, which are about 4.4 on an EPYC 9V74. With an estimate of so many ms before the careful search, hardly any
+ * conversion takes longer than that because of it. */
+#define TIME_FOR_MANY 2.5f
+
+/* Is there time for the careful search for copies? The result is about the whole
+ * picture, so that a part of it tells which way is better for all. */
+INLINE int
+has_time(const Photo *s, Took took, const uint8_t *above, const uint8_t *left, size_t n, int predicted)
+{
+	/* An animation has many frames, and most of their pixels are transparent. This would
+	 * take a third of the time for a few percent of the bytes. */
+	if (s->moves)
+		return 0;
+	if (s->careful || predicted || !(took.ms > 0))
+		return s->careful;
+	const float fresh = (float) fresh_from(above, left, 0, n) * s->whole / n;
+	return fresh <= CAREFUL_FRESH && took.ms + fresh * took.each <= TIME_FOR_MANY;
+}
+
 static int
 write_drawing(Vp8l *v, const Photo *s, size_t n, int cache_bits, int predicted, Buffer *out)
 PROMISE(
@@ -3424,9 +3461,11 @@ PROMISE(
 {
 	if (!make_tables(v, n, n + 8))
 		return 413;
-	/* An animation has many frames, and most of their pixels are transparent. The careful search would
-	 * take a third of the time for a few percent of the bytes. */
-	const int careful = s->careful && !s->moves;
+	const int opaque = predicted ? predict_all(s, v->tokens, n) : less_green_all(s->pixels, s->reach, s->stride, s->w, v->tokens, n);
+	compare_pixels(v->tokens, n, s->w, v->above);
+	compare_pixels(v->tokens, n, 1, v->left);
+	const int careful = has_time(s, v->took, v->above, v->left, n, predicted);
+	v->longer |= careful && !s->careful;
 	/* One group of codes needs no list. */
 	const uint32_t room = careful ? (uint32_t) s->h * s->across + 2 : 1;
 	Drawing *const d = malloc(sizeof(Drawing));
@@ -3434,14 +3473,11 @@ PROMISE(
 	Buffer items = { 0 };
 	int status = 413;
 	if (d && list) {
-		const int opaque = predicted ? predict_all(s, v->tokens, n) : less_green_all(s->pixels, s->reach, s->stride, s->w, v->tokens, n);
-		compare_pixels(v->tokens, n, s->w, v->above);
-		compare_pixels(v->tokens, n, 1, v->left);
 		start_drawing(d, 4 - opaque, 32 - cache_bits, room, s->w);
 		d->t.uses[ALPHAS + (predicted ? 0 : 255)] = opaque;
 		if (!careful)
 			one_group(d, n);
-		if (find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, s->w, predicted, careful, EFFORT_BALANCED, &items))
+		if (find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, s->w, predicted, careful, EFFORT_BALANCED, (Took) { 0 }, &items))
 			status = write_drawing_tokens(d, list, (const Item *) items.data, items.size / sizeof(Item), s, predicted, opaque, cache_bits, n, out);
 	}
 	free(items.data);
@@ -4523,9 +4559,10 @@ PROMISE(
 
 /* A photo before its survey. Returns 0 if memory runs out. */
 INLINE int
-photo_begin(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t whole)
+photo_begin(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t whole, enum Effort effort)
 {
-	*s = (Photo) { .pixels = pixels, .reach = reach, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE, .careful = whole <= CAREFUL };
+	*s = (Photo) { .pixels = pixels, .reach = reach, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE, .whole = whole,
+		.careful = whole <= CAREFUL || effort == EFFORT_SMALL };
 	s->all = s->across * s->down;
 	s->tiles = malloc(sizeof(Tile) * s->all);
 	return s->tiles != NULL;
@@ -4534,9 +4571,9 @@ photo_begin(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, i
 /* Begin with a photo, and survey some of its tiles. Returns 0 if memory runs
  * out. */
 INLINE int
-photo_new(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t whole)
+photo_new(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t whole, enum Effort effort)
 {
-	if (!photo_begin(s, pixels, reach, stride, w, h, whole))
+	if (!photo_begin(s, pixels, reach, stride, w, h, whole, effort))
 		return 0;
 	s->opaque = pixels[0] >> 24 == 255;
 	survey(s, 1);
@@ -4759,7 +4796,7 @@ PROMISE(
 			if (from <= reach - part.w)
 				copy_line(some + to, pixels + from, part.w);
 		}
-		if (photo_new(&s, some, n, part.w, part.w, rows, (size_t) w * h)) {
+		if (photo_new(&s, some, n, part.w, part.w, rows, (size_t) w * h, v->effort)) {
 			s.few = c.few;
 			s.moves = moves;
 			status = write_best(v, &s, n, c, way, out);
@@ -4914,7 +4951,7 @@ int
 vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int moves, Buffer *out)
 {
 	Photo s;
-	if (!photo_new(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h))
+	if (!photo_new(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h, v->effort))
 		return 413;
 	s.moves = moves;
 	const int status = write_checked(v, &s, (size_t) w * h, choose_way(&s), out);
@@ -5472,7 +5509,7 @@ PROMISE(
 	start_drawing(d, 1, 32 - CACHE_BITS, room, w);
 	if (!tiles || !g)
 		one_group(d, n);
-	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, w, 0, ways & WITH_CARE, v->effort, &items) || !buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD))
+	if (!find_drawing_tokens(v->tokens, v->above, v->left, d, list, n, w, 0, ways & WITH_CARE, v->effort, v->took, &items) || !buffer_reserve(out, INDEX_HEAD + 2 * DIRECT_HEAD))
 		goto end;
 	/* The proofs only know these until something writes the table. */
 	const size_t segments = d->place.lost ? 0 : d->place.count;
@@ -5537,7 +5574,7 @@ vp8l_is_photo(const uint32_t *pixels, int stride, int w, int h, int gray)
 	if (!l.all || l.fresh * 8 < l.all || l.again * 2 >= l.fresh)
 		return 0;
 	Photo s;
-	if (!photo_new(&s, pixels, reach, stride, w, h, (size_t) w * h))
+	if (!photo_new(&s, pixels, reach, stride, w, h, (size_t) w * h, EFFORT_BALANCED))
 		return 0;
 	/* Where little is left of a prediction, the estimate for colors is right for gray, too. */
 	const size_t colors = photo_bits(&s, 0), grays = gray ? photo_bits(&s, 1) : colors, photo = grays < colors ? grays : colors;
@@ -5557,7 +5594,7 @@ int
 vp8l_drawing(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int edges, Buffer *out)
 {
 	Photo s;
-	if (!photo_begin(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h))
+	if (!photo_begin(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h, v->effort))
 		return 413;
 	s.careful = 0;
 	const int status = write_drawing(v, &s, (size_t) w * h, cache_for(edges), 0, out);
@@ -5569,7 +5606,7 @@ void
 vp8l_without_table(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, size_t start, Buffer *out)
 {
 	Photo s;
-	if (!photo_begin(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h))
+	if (!photo_begin(&s, pixels, VP8L_REACH(stride, w, h), stride, w, h, (size_t) w * h, v->effort))
 		return;
 	const size_t one = out->size - start;
 	const int status = write_drawing(v, &s, (size_t) w * h, cache_for(v->count), 0, out);

@@ -978,9 +978,11 @@ main(int argc, char **argv)
 	for (int i = 0; i < 20 * n; i++)
 		color_changes();
 	for (int i = 0; i < n; i++) {
-		const int large = !some(20), w = 1 + some(large ? 700 : 40), h = 1 + some(large ? 90 : 40);
+		/* From 160,000 or 250,000 pixels on, the search for copies depends on the time. */
+		const int large = !some(20), huge = !some(300), w = 1 + some(huge ? 1000 : large ? 700 : 40), h = 1 + some(huge ? 900 : large ? 90 : 40);
 		const int alpha = some(2), search = some(2);
 		encoder->effort = i % 3;
+		encoder->took = (Took) { some(3) * some(4), 0.00002f * some(8) };
 		char name[100];
 		snprintf(name, sizeof(name), "picture %d, %dx%d, %s%s", i, w, h, alpha ? "alpha" : "colors", search ? ", search" : "");
 		uint32_t *const pixels = malloc((size_t) w * h * 4);

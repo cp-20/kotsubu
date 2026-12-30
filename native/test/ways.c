@@ -51,7 +51,7 @@ best_way(const uint32_t *pixels, int w, int h)
 	size_t best = SIZE_MAX;
 	for (size_t k = 0; k < sizeof(ways) / sizeof(*ways); k++) {
 		Photo s;
-		if (!photo_new(&s, pixels, n, w, w, h, n))
+		if (!photo_new(&s, pixels, n, w, w, h, n, EFFORT_BALANCED))
 			abort();
 		const size_t other = taken(write_chosen(writer, &s, n, (Choice) { .cache_bits = CACHE_BITS, .way = ways[k] }, &out));
 		best = other < best ? other : best;

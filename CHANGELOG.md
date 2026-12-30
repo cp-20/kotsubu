@@ -15,6 +15,13 @@ the errors that butteraugli finds stay about the same for each quality, and file
 
 On an AMD EPYC 9V74, this takes 0.1 ms, and 0.2 to 0.3 ms for photos with 1000 pixels. Animations stay as they were.
 
+- **Large lossless WebP files are smaller where there is time for it.** The encoder now knows about how long reading or drawing took, and
+  looks longer for copies if a conversion probably stays below the 10 ms of Workers Free. Public SVG drawings with 1000 pixels: 49 of 259 take
+  9 % less space and 0.3 ms more. Screenshots, icons and charts with 1000 pixels and `lossless: true`: 77 of 485 take 5 % less and 0.8 ms more.
+  One of the 485 with 700 pixels gets 8 % larger.
+- With `effort: "small"`, all large lossless WebP files with more than 256 colors get this search. Half of the files with 1000 pixels take 5 % less
+  space and 2 ms more than before, and one took 13 ms more.
+
 ## 0.10.0
 
 **Two new options make pictures 46 % smaller together:** `format: "auto"` and `quality: "auto"`. Without them, nothing changes.
