@@ -7,6 +7,22 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    ["a direct WebP copy omits the last byte", "webp-animation.c", "draw_row", "memcpy(out, in, 4 * w);", "memcpy(out, in, 4 * w - 1);", "copy a complete WebP row"],
+    ["a WebP sample exchanges green and red", "webp-animation.c", "draw_row", "(in[x] >> 16 & 255) | (in[x] & 255) << 16;", "(in[x] >> 8 & 255) | (in[x] & 255) << 16;", "the WebP row exchanges red and blue once"],
+    ["a WebP mixture uses the incoming sample as its background", "webp-animation.c", "draw_row", "? over(p, out[x]) : p;", "? over(p, p) : p;", "mix the WebP sample over its own earlier color"],
+    ["the first uncleared WebP column still has no background", "webp-animation.c", "draw_row", "(x < from || x >= end) ? over", "(x < from || x > end) ? over", "use the WebP mixture outside a cleared interval"],
+    ["alpha 254 is treated as opaque in a WebP row", "webp-animation.c", "draw_row", "blend && p >> 24 != 255 &&", "blend && p >> 24 < 254 &&", "use the WebP mixture outside a cleared interval"],
+    ["a WebP row ends one pixel before its edge", "webp-animation.c", "draw_row", "for (int x = 0; x < w; x++)", "for (int x = 0; x < w - 1; x++)", "every WebP sample of the row was used"],
+    ["the unmarked WebP strip starts at the first line of the frame", "webp-animation.c", "draw_rows", "const int line = r.y + y + i, clear", "const int line = r.y + i, clear", "the unmarked WebP row keeps its place and channel order"],
+    ["every marked WebP row takes the first line of its strip", "webp-animation.c", "draw_rows", "rows + line_start(i, count, stride)", "rows + line_start(0, count, stride)", "the marked WebP row keeps its place and blend"],
+    ["a marked WebP row claims a mask at the start of the rectangle", "webp-animation.c", "draw_rows", "marks_of(a, line), r.x);", "marks_of(a, r.y), r.x);", "the marked WebP row keeps its place and blend"],
+    ["the cleared interval ends a column before the old frame", "webp-animation.c", "draw_rows", "end = clear ? from + last.w : 0;", "end = clear ? from + last.w - 1 : 0;", "only the cleared interval of the last frame is skipped"],
+    ["the final row of a WebP batch is omitted", "webp-animation.c", "draw_rows", "for (int i = 0; i < count; i++)", "for (int i = 0; i < count - 1; i++)", "every row of this WebP strip was painted"],
+    ["the next decoded WebP strip is painted at the top", "webp-animation.c", "draw_webp", "draw_rows(a, f->place, blend, rows, r.step, y, count);", "draw_rows(a, f->place, blend, rows, r.step, 0, count);", "the returned WebP strip goes to the next rows"],
+    ["a WebP strip repeats its top line for every row", "webp-animation.c", "draw_webp", "draw_rows(a, f->place, blend, rows, r.step, y, count);", "draw_rows(a, f->place, blend, rows, 0, y, count);", "the returned WebP strip goes to the next rows"],
+    ["one WebP row is left unread at the end", "webp-animation.c", "draw_webp", "while (r.open && r.y < r.h)", "while (r.open && r.y < r.h - 1)", "a complete WebP frame has all its rows"],
+    ["WebP disposal clears from the left edge of the canvas", "webp-animation.c", "clear_place", "clear_pixels(a, last.y + y, last.x, last.w);", "clear_pixels(a, last.y + y, 0, last.w);", "the complete earlier WebP rectangle is cleared one row at a time"],
+    ["WebP disposal preserves the bottom row", "webp-animation.c", "clear_place", "for (int y = 0; y < last.h; y++)", "for (int y = 0; y < last.h - 1; y++)", "all earlier WebP rows were cleared"],
     ["APNG disposal leaves one column uncleared", "apng.c", "remove_last", "clear_pixels(a, r.y + r.h - rows, r.x, r.w);", "clear_pixels(a, r.y + r.h - rows, r.x, r.w - (r.w > 0));", "clear the next row of the previous rectangle"],
     ["the saved APNG rectangle is blended during restoration", "apng.c", "remove_last", "a->below + from, r.w, 0, marks_of", "a->below + from, r.w, 1, marks_of", "this marked row addresses the whole strip"],
     ["APNG disposal copies the first saved line into every row", "apng.c", "remove_last", "memcpy(a->canvas + at, a->below + from, sizeof(uint32_t) * r.w);", "memcpy(a->canvas + at, a->below, sizeof(uint32_t) * r.w);", "copy one full row of the rectangle"],

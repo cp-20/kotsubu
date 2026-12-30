@@ -44,6 +44,15 @@ webp_open(Animation *a, const uint8_t *data, size_t size, int rgba)
 	return a->canvas ? 0 : 413;
 }
 
+#ifdef CBMC
+#define memcpy(dst, src, n_) ({ \
+	__CPROVER_assert(!rgba && !blend && (dst) == out && (src) == in && (n_) == 4 * w, "copy a complete WebP row"); \
+	memcpy(dst, src, n_); \
+})
+#define over(top_, base_) (__CPROVER_assert((top_) == converted && (base_) == earlier, \
+	"mix the WebP sample over its own earlier color"), ++mixed, result = over(top_, base_))
+#endif
+
 /* Draw a row of a frame without marks. Only frames that become RGBA are blended here. There is
  * nothing to blend with from one column to another, where the last frame disappeared. */
 static void
@@ -58,13 +67,53 @@ PROMISE(
 		memcpy(out, in, 4 * w);
 		return;
 	}
+	only_proof(int written = 0;)
 	for (int x = 0; x < w; x++)
-	COUNTS(x, w, bytes(out, sizeof(*out) * w))
+	LOOP(writes(x, written, bytes(out, sizeof(*out) * w)) keeps(x >= 0 && x <= w && written == x) lessens(w - x))
 	{
 		const uint32_t p = (in[x] & 0xff00ff00) | (in[x] >> 16 & 255) | (in[x] & 255) << 16;
+		only_proof(
+			const uint32_t original = in[written], earlier = out[written];
+			const uint32_t converted = (original & 0xff00ff00) + (original % 256) * 65536 + (original / 65536) % 256;
+			__CPROVER_assert(p == converted, "the WebP row exchanges red and blue once");
+			uint32_t result = 0;
+			int mixed = 0;
+		)
 		out[x] = blend && p >> 24 != 255 && (x < from || x >= end) ? over(p, out[x]) : p;
+		only_proof(
+			__CPROVER_assert(mixed == (blend && converted < 0xff000000 && !(from <= written && written < end)) &&
+				out[written] == (mixed ? result : converted), "use the WebP mixture outside a cleared interval");
+			written++;
+		)
 	}
+	only_proof(__CPROVER_assert(written == w, "every WebP sample of the row was used");)
 }
+#ifdef CBMC
+#undef over
+#undef memcpy
+#endif
+
+#ifdef CBMC
+/* A strip has exactly count rows, including when one decoded row is
+ * reused with stride zero. Each marked or plain call takes one of them. */
+#define WEBP_TARGET(dst, src, width_, mix_) ((dst) == a->canvas + PRODUCT(r.y + y + visited, a->w) + r.x && \
+	(src) == (const uint32_t *) (rows + PRODUCT(visited, stride)) && (width_) == r.w && (mix_) == blend)
+#define draw_marked(dst, src, width_, mix_, marks_, column_) ({ \
+	uint16_t *const words_ = (marks_); \
+	__CPROVER_assert(WEBP_TARGET(dst, src, width_, mix_) && (column_) == r.x && \
+		words_ == a->marks + PRODUCT(r.y + y + visited, MARK_WORDS(a->w)), "the marked WebP row keeps its place and blend"); \
+	visited++; \
+	draw_marked(dst, src, width_, mix_, words_, column_); \
+})
+#define draw_row(dst, src, width_, mix_, from_, end_, rgba_) ({ \
+	const int cleared_ = a->gone && r.y + y + visited >= a->last.y && r.y + y + visited < a->last.y + a->last.h; \
+	__CPROVER_assert(WEBP_TARGET(dst, src, width_, mix_) && (rgba_) == a->rgba, "the unmarked WebP row keeps its place and channel order"); \
+	__CPROVER_assert((from_) == (cleared_ ? a->last.x - r.x : 0) && (end_) == (cleared_ ? a->last.x + a->last.w - r.x : 0), \
+		"only the cleared interval of the last frame is skipped"); \
+	visited++; \
+	draw_row(dst, src, width_, mix_, from_, end_, rgba_); \
+})
+#endif
 
 /* Draw rows of a frame whose place on the canvas is r, from its row y on. */
 static void
@@ -78,8 +127,9 @@ PROMISE(
 )
 {
 	const Rect last = a->last;
+	only_proof(int visited = 0;)
 	for (int i = 0; i < count; i++)
-	COUNTS(i, count, ANIMATION_DRAWN(a))
+	LOOP(writes(i, visited, ANIMATION_DRAWN(a)) keeps(i >= 0 && i <= count && visited == i) lessens(count - i))
 	{
 		stays_there(i);
 		const int line = r.y + y + i, clear = a->gone && line >= last.y && line < last.y + last.h;
@@ -91,7 +141,19 @@ PROMISE(
 		else
 			draw_row(out, in, r.w, blend, from, end, a->rgba);
 	}
+	only_proof(__CPROVER_assert(visited == count, "every row of this WebP strip was painted");)
 }
+
+#ifdef CBMC
+#undef draw_marked
+#undef draw_row
+#define draw_rows(a_, rect_, mix_, rows_, step_, start_, count_) ({ \
+	__CPROVER_assert((a_) == a && SAME_PLACE(rect_, f->place) && (mix_) == requested && (rows_) == rows && \
+		(step_) == r.step && (start_) == delivered && (count_) == count, "the returned WebP strip goes to the next rows"); \
+	delivered += count; \
+	draw_rows(a_, rect_, mix_, rows_, step_, start_, count_); \
+})
+#endif
 
 /* Draw a frame. The result is 0, 413 or 422. */
 static int
@@ -108,10 +170,11 @@ PROMISE(
 	const int status = webp_start(&r, a->data, a->size, &f->picture, &a->webp.again);
 	if (status)
 		return status;
+	only_proof(int delivered = 0;)
 	while (r.open && r.y < r.h)
 	LOOP(
-		writes(whole(a->canvas), a->faint, WEBP_CHANGES(&r); IF_ANY(a->marks))
-		keeps(!r.open || WEBP_OPEN(&r))
+		writes(delivered, whole(a->canvas), a->faint, WEBP_CHANGES(&r); IF_ANY(a->marks))
+		keeps(!r.open || (WEBP_OPEN(&r) && delivered == r.y))
 		lessens(r.open ? r.h + 1 - r.y : 0)
 	)
 	{
@@ -121,9 +184,20 @@ PROMISE(
 		if (rows)
 			draw_rows(a, f->place, blend, rows, r.step, y, count);
 	}
+	only_proof(__CPROVER_assert(!r.open || delivered == f->place.h, "a complete WebP frame has all its rows");)
 	webp_finish(&r);
 	return r.open ? 0 : 422;
 }
+
+#ifdef CBMC
+#undef draw_rows
+#define clear_pixels(a_, y_, x_, w_) ({ \
+	__CPROVER_assert((a_) == a && (y_) == a->last.y + done && (x_) == a->last.x && (w_) == a->last.w, \
+		"the complete earlier WebP rectangle is cleared one row at a time"); \
+	done++; \
+	clear_pixels(a_, y_, x_, w_); \
+})
+#endif
 
 /* The last frame disappears. */
 static void
@@ -134,10 +208,15 @@ PROMISE(
 )
 {
 	const Rect last = a->last;
+	only_proof(int done = 0;)
 	for (int y = 0; y < last.h; y++)
-	COUNTS(y, last.h, ANIMATION_DRAWN(a))
+	LOOP(writes(y, done, ANIMATION_DRAWN(a)) keeps(y >= 0 && y <= last.h && done == y) lessens(last.h - y))
 		clear_pixels(a, last.y + y, last.x, last.w);
+	only_proof(__CPROVER_assert(done == a->last.h, "all earlier WebP rows were cleared");)
 }
+#ifdef CBMC
+#undef clear_pixels
+#endif
 
 #ifdef CBMC
 #define clear_place(a) (clear_place(a), cleared = 1)
