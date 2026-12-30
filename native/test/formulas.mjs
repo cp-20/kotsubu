@@ -2496,6 +2496,179 @@ const differences = rows => eighths(rows).map(row => row.map(x => x.shr(3)));
 
 const four = range(0, 4), inBlock = pairs(four, four);
 
+/** Every frame and every placement with the coefficient partitions before the modes.
+ * Name the bytes by their addresses for one instance, also used to replay the calls.
+ * All accesses must fit one record and select that same byte for every placement. */
+function payloadPlaces(m, parts, entry) {
+    const id = m.unknown("picture", 5), start = m.unknown("first", 8), end = m.unknown("modes", 9);
+    const slot = entry === "first" ? 0 : 13;
+    const index = entry === "first" ? word(0) : limited(ZeroExt(27, id), entry === "later" ? 1 : 0, 31);
+    const first = limited(ZeroExt(24, start), 0, 248);
+    const after = first.add(parts), high = limited(ZeroExt(23, end), 0, 256), modes = If(high.lt(after), after, high);
+    const names = [[id, slot], [start, 17], [end, 126]];
+    // Supply a replay for each way through the alpha bounds, including
+    // a zero end. A fallback example could use different table addresses.
+    const ends = [[0, 0, 0], [16, 4, 0], [16, 4, 8], [16, 4, 29], [16, 18, 12], [16, 32, 18], [16, 8, 4], [16, 4, 4]];
+    let pick = 0;
+    m.choose = () => {
+        const chosen = Object.fromEntries(names.map(([x, value]) => [x.name, value]));
+        if (entry) [chosen.buffer, chosen.previous, chosen.end] = ends[pick++ % ends.length];
+        return chosen;
+    };
+    const example = names.map(([x, value]) => [x, BitVecVal(value, x.size)]);
+    const entries = [], add = (base, size, i, at) => {
+        entries.push({ begin: LAST + base + size * i, size, place: ZeroExt(32, at).mul(size).add(LAST + base) });
+    };
+    // The field offsets and record sizes are checked at compile time in lossy_bytes.
+    add(14276, 60, slot, index);
+    for (let i = 0; i < parts; i++) add(16208, 120, 17 + i, first.add(i));
+    add(16208, 120, 126 + (slot), modes.add(index));
+    add(50768, 4, 0, word(0));
+    if (entry === "later") {
+        const endsAt = ABOVE + 36 - LAST;
+        add(endsAt, 4, slot - 1, index.sub(1));
+        add(endsAt, 4, slot, index);
+    }
+    const checks = m.addressesOfParts = [];
+    function locate(address, length) {
+        if (!isTerm(address) && (address + length <= LAST || address >= LAST + 0x20000)) return address;
+        const actual = !isTerm(address) ? BitVecVal(address, 64) : address.size === 32 ? ZeroExt(32, address) : address;
+        const value = simplify(substitute(actual, example)).value, name = value === null ? NaN : Number(value);
+        const record = entries.find(({ begin, size }) => name >= begin && name + length <= begin + size);
+        if (!Number.isSafeInteger(length) || length < 1 || !record) throw new Error("the access does not fit a VP8 record");
+        checks.push([actual, record.place.add(name - record.begin)]);
+        return name;
+    }
+    const readBytes = m["fetch"], put = m.put;
+    m["fetch"] = function(address, length) { return readBytes.call(this, locate(address, length), length); };
+    m.put = function(address, data) { return put.call(this, locate(address, data.length), data); };
+    return [entry === "first" ? 0 : index, first, modes];
+}
+
+function readyParts(m, parts) {
+    m.sizes = many(parts + 1, k => ZeroExt(k ? 8 : 13, m.unknown(`part${k}`, k ? 24 : 19)));
+    m.write(IN, m.sizes, 32);
+    m.scratch(LAST, 0x20000); // v->frames, v->list and v->parts
+}
+
+// The mode partition, 3 bytes for each coefficient partition except the last,
+// and all partition payloads. Symbolic placements plus three direct runs
+// including the ends of both tables. Sizes vary independently over the entire format ranges.
+const payloadCases = range(0, 4).flatMap(bits => [[bits, 0, 0, 1 << bits], [bits, 13, 17, 126], [bits, 31, 248, 256], [bits, "all"]]);
+proof("VP8_BYTES", payloadCases, function* lossy_bytes(execute, bits, index, first, modes) {
+    const parts = 1 << bits;
+    const prepare = m => {
+        readyParts(m, parts);
+        const [i, at, n] = index === "all" ? payloadPlaces(m, parts) : [index, first, modes];
+        return [LAST, i, bits, at, n, IN, OUT];
+    };
+    for (const m of execute(prepare)) {
+        yield* m.addressesOfParts ?? [];
+        const total = Sum(m.sizes).add(10 + 3 * (parts - 1));
+        yield [m.returned, 1];
+        for (const n of m.read(OUT, 2, 32)) yield [n, total];
+    }
+});
+
+
+// Both ALPH and VP8 carry a header and independent padding. Check the
+// length from lossy_size and the new position after the successful
+// appends of lossy_write, including the actual VP8 partitions above.
+// Every picture index has its own entry and (except the first) a prior
+// one in the buffer. Even an end beyond the alpha buffer is considered.
+const withAlpha = range(0, 4).flatMap(bits => ["first", "later"].map(entry => [bits, entry]));
+proof("VP8_BYTES", withAlpha, function* lossy_chunks(execute, bits, entry) {
+    const parts = 1 << bits;
+    const prepare = m => {
+        readyParts(m, parts);
+        const room = limited(ZeroExt(1, m.unknown("buffer", 31)), 0, 1 << 30);
+        m.bounds = [room, m.unknown("previous", 32), m.unknown("end", 32), ZeroExt(1, m.unknown("base", 31))];
+        m.write(MORE, m.bounds, 32);
+        m.scratch(ABOVE, 512);
+        const [i, at, n] = payloadPlaces(m, parts, entry);
+        return [LAST, i, bits, at, n, IN, MORE, ABOVE, IN + 256, OUT];
+    };
+    for (const m of execute(prepare)) {
+        yield* m.addressesOfParts;
+        const [room, before, after, base] = m.bounds;
+        const clamp = n => If(ULT(n, room), n, room);
+        const start = entry === "first" ? word(0) : clamp(before), stop = clamp(after);
+        const alpha = If(ULT(start, stop), stop.sub(start), word(0));
+        const payload = Sum(m.sizes).add(10 + 3 * (parts - 1));
+        const chunk = n => n.add(8).add(n.and(1));
+        const total = chunk(payload).add(If(alpha.eq(0), word(0), chunk(alpha)));
+        const [used, bytes, end] = m.read(OUT, 3, 32);
+        yield [m.returned, 1];
+        yield [used, alpha];
+        yield [bytes, total];
+        yield [ZeroExt(32, end), ZeroExt(32, base).add(ZeroExt(32, total))];
+    }
+});
+
+// Test the actual choice and both exits of write_lossy. The preceding
+// frames occupy base bytes. The profile will be appended only once,
+// after this and any later frames. Output appends here all succeed.
+proof("VP8_BYTES", withAlpha, function* lossy_frame(execute, bits, entry) {
+    const parts = 1 << bits, limit = 12582912;
+    const prepare = m => {
+        readyParts(m, parts);
+        const size = name => limited(ZeroExt(1, m.unknown(name, 31)), 0, 1 << 30);
+        const base = limited(ZeroExt(8, m.unknown("base", 24)), 44, limit);
+        m.bounds = [size("buffer"), m.unknown("previous", 32), m.unknown("end", 32), base,
+            m.unknown("profile", 32), size("exact"), ZeroExt(30, m.unknown("flags", 2))];
+        m.write(MORE, m.bounds, 32);
+        m.write(IN + 256 + 12, [m.unknown("hint", 8)]);
+        m.scratch(ABOVE - 32768, 65536);
+        const [i, at, n] = payloadPlaces(m, parts, entry);
+        const pick = m.choose;
+        let run = 0;
+        m.choose = () => {
+            const values = pick(), k = run++, group = Math.floor(k / 8);
+            // Cover the frame and retry branches while keeping the
+            // physical records at the placement used by payloadPlaces.
+            const position = group % 5;
+            values.base = [44, 128, limit - 28, 128, limit - 32][position];
+            values.profile = position === 3 ? limit : 0;
+            const candidate = Math.floor(group / 5) % 10;
+            values.exact = [0, 8, 26, 256, 8, 26, 256, 8, 26, 256][candidate];
+            values.flags = candidate < 4 ? 0 : candidate < 7 ? 1 : 2;
+            values.hint = (k & 1) << 4;
+            for (let j = 0; j <= parts; j++) values["part" + j] = 1 + (k + j) % 12;
+            return values;
+        };
+        return [LAST, i, bits, at, n, IN, MORE, ABOVE - 32768, IN + 256, OUT, entry === "first" ? 0 : 999];
+    };
+    for (const m of execute(prepare)) {
+        yield* m.addressesOfParts;
+        const [room, before, after, base, profile, exact, flags] = m.bounds;
+        const clip = n => If(UGT(room, n), n, room);
+        const low = entry === "first" ? word(0) : clip(before), high = clip(after);
+        const alpha = high.sub(low);
+        const vp8 = Sum(m.sizes).add(10 + 3 * (parts - 1));
+        const padded = n => n.add(8).add(n.and(1));
+        const compressed = If(UGE(low, high), padded(vp8), padded(vp8).add(padded(alpha)));
+        const takeExact = And(exact.ne(0), Or(flags.ne(0), ULT(exact, compressed)));
+        const chosen = If(takeExact, exact, compressed), begin = base.add(24);
+        // The writer appends ALPH before VP8. Its cursor at the join
+        // is independent of the size and count of the partitions.
+        const colorAt = begin.add(If(UGE(low, high), word(0), padded(alpha)));
+        const past = If(takeExact, begin.add(exact), colorAt.add(padded(vp8)));
+        const fits = n => ULE(ZeroExt(32, n).add(ZeroExt(32, base)).add(ZeroExt(32, profile)), BitVecVal(limit - 24, 64));
+        const ok = If(takeExact, fits(exact), fits(compressed));
+        const success = m.returned.eq(0);
+        const [written, saved, start] = m.read(OUT, 3, 32);
+        // The size and write paths form the same partition sum in
+        // different orders. Keep all its summands in the equality.
+        const clipped = [low, high].filter(n => n.value === null).map(term => ({ term, low: 0, high: 1 << 30 }));
+        const lengths = [clipped, [{ term: vp8 }], [{ term: compressed }]];
+        yield [m.returned, If(ok, word(0), word(413)), lengths];
+        const positions = [clipped, [{ term: vp8 }, { term: colorAt, local: true }], [{ term: compressed }]];
+        yield [written, If(success, past, base), positions];
+        yield [saved, If(success, chosen, word(0)), lengths];
+        yield [start, If(success, begin, word(0))];
+    }
+});
+
 proof("LOSSY", [[]], function* lossy_block(execute) {
     const prepare = m => {
         m.values = samples(m, "c", IN, 16, 16);

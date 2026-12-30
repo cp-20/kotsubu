@@ -519,6 +519,146 @@ lossless_changes(const uint8_t *p, int green)
 	return green ? changes(p) : color_changes(p);
 }
 
+#elif defined(VP8_BYTES)
+#include <stddef.h>
+/* Successful appends have the size change promised by output_write().
+ * This test needs neither the contents of the parts nor their allocations. */
+#define free(p) ((void) (p))
+#include "../vp8/encoder.c"
+
+int
+output_write(Output *out, const void *data, size_t n)
+{
+	(void) data;
+	out->size += n;
+	return 1;
+}
+
+/* For a picture with the indicated mode and coefficient partitions, compare the
+ * number before writing with the actual lengths passed to output_write. The
+ * unused carry byte is present even in a partition without a payload. */
+static void
+ready_bytes(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *sizes, Piece *bytes, uint8_t *lead)
+{
+	_Static_assert(offsetof(Vp8, frames) == 14276 && sizeof(Frame) == 60 && QUEUE == 32, "layout of the frames");
+	_Static_assert(offsetof(Vp8, list) == 16208 && sizeof(Partition) == 120 && MAX_PARTS == 8, "layout of the partitions");
+	_Static_assert(offsetof(Vp8, parts) == 50768 && sizeof(int) == 4, "layout of the partition count");
+	_Static_assert(offsetof(Vp8, parts) + sizeof(int) <= 0x20000, "room for the frames and partitions");
+	const int parts = 1 << bits;
+	v->frames[index].width = 1;
+	v->frames[index].height = 1;
+	v->frames[index].first = first;
+	v->frames[index].part_bits = bits;
+	v->parts = modes;
+	for (int i = 0; i <= parts; i++) {
+		bytes[i].size = 1 + (sizes[i] & (i ? 0xffffff : 0x7ffff));
+		bytes[i].data = lead;
+		v->list[i ? first + i - 1 : modes + index].bytes = bytes + i;
+	}
+}
+
+PROVE int
+lossy_bytes(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *sizes, uint32_t *result)
+{
+	Piece bytes[MAX_PARTS + 1];
+	uint8_t lead;
+	ready_bytes(v, index, bits, first, modes, sizes, bytes, &lead);
+	Output out = { 0 };
+	result[0] = vp8_size(v, index);
+	const int done = vp8_write(v, index, &out);
+	result[1] = out.size;
+	return done;
+}
+
+/* These private names also appear in the VP8 translation unit. */
+#define Pair WebpPair
+#define Settings WebpSettings
+#define Shown WebpShown
+#define part_size webp_part_size
+#define queued webp_queued
+#define add_picture webp_add_picture
+#include "../webp.c"
+#undef add_picture
+#undef queued
+#undef part_size
+#undef Shown
+#undef Settings
+#undef Pair
+
+/* The comparison at write_lossy, from the same partitions as lossy_bytes.
+ * Both ends of the alpha payload may be anywhere. The start of the
+ * output includes the ANMF header and all preceding chunks. */
+PROVE int
+lossy_chunks(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *sizes,
+	const uint32_t *bounds, Lossy *l, uint8_t *data, uint32_t *result)
+{
+	Piece bytes[MAX_PARTS + 1];
+	uint8_t lead;
+	ready_bytes(v, index, bits, first, modes, sizes, bytes, &lead);
+	_Static_assert(MOST_BUFFER == (1u << 30), "size of a buffer");
+	_Static_assert(offsetof(Lossy, ends) == 36 && sizeof(Lossy) < 512, "layout of queued pictures");
+	l->vp8 = v;
+	l->alpha.data = data;
+	l->alpha.size = bounds[0];
+	/* Element 31 is unused when this is the first picture. */
+	l->ends[(index + QUEUE - 1) % QUEUE] = bounds[1];
+	l->ends[index] = bounds[2];
+	Output out = { .size = bounds[3] };
+	result[0] = alpha_size(l, index);
+	result[1] = lossy_size(l, index);
+	const int done = lossy_write(l, index, &out);
+	result[2] = out.size;
+	return done;
+}
+
+/* One output piece. Its end is the position that the frame must save
+ * for a later repeat. A request for another attempt cannot change it. */
+Place
+output_end(const Output *o)
+{
+	return (Place) { .at = o->size };
+}
+
+void
+need_care(void)
+{
+}
+
+/* The exact candidate, if any, starts at the beginning of its buffer.
+ * For the number of bytes only its length matters. Test write_lossy
+ * itself, including the frame header, the limit and the final check. */
+PROVE int
+lossy_frame(Vp8 *v, int index, int bits, int first, int modes, const uint32_t *sizes,
+	const uint32_t *bounds, uint8_t *area, uint8_t *data, uint32_t *result, int slot)
+{
+	_Static_assert(offsetof(Movie, lossy) <= 32768 && sizeof(Movie) - offsetof(Movie, lossy) <= 32768, "room for the movie");
+	_Static_assert(HEADER == 44 && FRAME_HEAD == 24 && MOST_MOVIE == 12582912 && MOST_FRAMES == 1000, "WebP limits");
+	Movie *const m = (Movie *) (area + (32768 - offsetof(Movie, lossy)));
+	Piece bytes[MAX_PARTS + 1];
+	uint8_t lead, head[HEADER] = { 0 };
+	ready_bytes(v, index, bits, first, modes, sizes, bytes, &lead);
+	m->width = m->height = 1;
+	m->head = head;
+	m->most = m->first = m->later = m->spared = 0;
+	m->lossy.vp8 = v;
+	m->lossy.alpha.data = data;
+	m->lossy.alpha.size = bounds[0];
+	m->lossy.ends[(index + QUEUE - 1) % QUEUE] = bounds[1];
+	m->lossy.ends[index] = bounds[2];
+	m->out = (Output) { .size = bounds[3] };
+	m->profile = bounds[4];
+	m->lossy.exact.data = data;
+	m->lossy.exact.size = bounds[5];
+	m->payloads[slot] = (Payload) { 0 };
+	const Rect r = { .w = 1, .h = 1 };
+	const Queued q = { .rect = r, .exact = r, .chunk_size = bounds[5], .sure = bounds[6] & 1, .only = bounds[6] >> 1 };
+	const int status = write_lossy(m, q, slot, index);
+	result[0] = m->out.size;
+	result[1] = m->payloads[slot].size;
+	result[2] = m->payloads[slot].start.at;
+	return status;
+}
+
 #elif defined(LOSSY)
 #include "../vp8/encoder.c"
 
