@@ -1,7 +1,7 @@
 // Cold paths use independent Wasm memories. All views obtained from a
 // decoder are consumed before advancing it, closing it or awaiting I/O.
 import { animation, convert } from "./core.mjs";
-import { encodeMovie } from "./sequence.mjs";
+import { resizeMovie } from "./sequence.mjs";
 export { writeAvif } from "./sequence.mjs";
 
 // With three modules, this many pixels of a frame are the most. Up to here, the one that writes needs at most 16 MiB.
@@ -20,7 +20,7 @@ function readMovie(v, av, file, size, p, writer) {
             return status ? { status } : { data: av.HEAPU8.subarray(pixels, pixels + width * height * 4), ms: av.HEAPU32[at + 6] };
         },
     };
-    return writer ? encodeMovie(v, reader, p, writer) : animation(v, reader, p);
+    return writer ? resizeMovie(v, reader, p, writer) : animation(v, reader, p);
 }
 
 // A still picture becomes smaller at the same time.

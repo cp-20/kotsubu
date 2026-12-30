@@ -1,7 +1,10 @@
 // AVIF files. The frames of an animation come from a reader, one after the other, and never
 // go through another lossy codec.
-import { convert, join } from "./core.mjs";
+import { join } from "./core.mjs";
 import { mostFrameResults } from "./geometry.mjs";
+
+// The number of the format for pixels, in core.mjs
+const rgba = 4;
 
 // A still picture. `planes` is 0 for RGBA pixels, 1 if there are
 // planes with one color for 2 x 2 pixels, and 2 if they have a color for each one.
@@ -14,15 +17,34 @@ export function writeAvif(av, raw, { quality, ways }) {
     return out ? { ...raw, data, kind: "avif" } : { status: 413 };
 }
 
-function encodeAvif(av, image, { quality, ways }, loops, next) {
-    const { width, height, frames } = image;
+// Where the pieces of an Output are, whose words start at i, and how long they are. See output.h.
+function* pieces(v, i) {
+    for (let piece = v.HEAPU32[i] >>> 2; piece; piece = v.HEAPU32[piece] >>> 2) yield v.HEAPU32.subarray(piece + 1, piece + 3);
+}
+
+// Write an animation. `next()` gives each frame: how long it stays, and the `parts` of its pixels in the memory of `v`, or a `status`.
+// The first one also tells `sides`: those of the result and of the source.
+function encodeMovie(v, av, p, { frames, loops, most }, next) {
+    let image, size;
     try {
-        if (!av._moving_start(width, height, quality, ways, frames, loops)) return { status: 413 };
         for (let i = 0; i < frames; i++) {
-            const f = next();
-            if (f.data?.length !== width * height * 4) return { status: f.status || 422 };
-            av.HEAPU8.set(f.data, av._moving_pixels());
-            if (!av._moving_add(f.ms)) return { status: 413 };
+            const { status, ms, sides, parts } = next();
+            if (status) return { status };
+            if (!i) {
+                const [width, height, originalWidth, originalHeight] = sides, pixels = width * height;
+                if (pixels > most || pixels * frames > mostFrameResults || !av._moving_start(width, height, p.quality, p.ways, frames, loops)) return { status: 413 };
+                image = { width, height, originalWidth, originalHeight, frames };
+                size = pixels * 4;
+            }
+            let to = av._moving_pixels();
+            const end = to + size;
+            for (const [start, length] of parts) {
+                if (length > end - to) return { status: 422 };
+                av.HEAPU8.set(v.HEAPU8.subarray(start, start + length), to);
+                to += length;
+            }
+            if (to !== end) return { status: 422 };
+            if (!av._moving_add(ms)) return { status: 413 };
         }
         const out = av._moving_finish();
         return out ? { ...image, data: join(av, out >>> 2), kind: "avif", path: "general" } : { status: 413 };
@@ -31,31 +53,28 @@ function encodeAvif(av, image, { quality, ways }, loops, next) {
     }
 }
 
-export function encodeMovie(v, reader, p, av) {
-    let initial;
-    const options = { ...p, format: "rgba" };
-    function resize() {
+// The same for frames that have to get smaller first. `reader.next()` gives their pixels: as `data`, or as the place `at` which they have in the memory of `v`.
+export function resizeMovie(v, reader, p, av) {
+    const { width, height, frames, orientation = 1 } = reader, size = width * height * 4;
+    function next() {
+        // Every result is free again before the next one.
+        v._free_output();
         const f = reader.next();
         if (f.status) return f;
-        const out = convert(v, f.data, "rgba", options, reader);
-        out.ms = f.ms;
-        return out;
+        const block = v._malloc(size);
+        if (!block) return { status: 413 };
+        if (f.data) v.HEAPU8.set(f.data, block);
+        else v.HEAPU8.copyWithin(block, f.at, f.at + size);
+        // This frees the block, and returns a Result, see codec.c.
+        const i = v._proxy_convert(block, size, p.width, p.height, p.quality, rgba | p.ways, width, height, orientation, frames > 1 ? 1 : 0, p.careful) >>> 2;
+        const [status, ...sides] = v.HEAPU32.subarray(i, i + 5);
+        return status ? { status } : { ms: f.ms, sides, parts: pieces(v, i + 7) };
     }
-    initial = resize();
-    if (!initial.data) return initial;
-    const image = {
-        width: initial.width, height: initial.height, frames: reader.frames,
-        originalWidth: initial.originalWidth, originalHeight: initial.originalHeight,
-    };
-    const pixels = image.width * image.height;
-    if (pixels > reader.most || pixels * image.frames > mostFrameResults) return { status: 413 };
-    function next() {
-        if (!initial) return resize();
-        const f = initial;
-        initial = undefined;
-        return f;
+    try {
+        return encodeMovie(v, av, p, reader, next);
+    } finally {
+        v._free_output();
     }
-    return encodeAvif(av, image, p, reader.loops, next);
 }
 
 export function nativeMovie(v, bytes, kind, p, av) {
@@ -72,18 +91,14 @@ export function nativeMovie(v, bytes, kind, p, av) {
         handle = open(ptr + 32, bytes.length, p.width, p.height, ptr);
         const k = ptr >>> 2;
         if (!handle) return { status: v.HEAPU32[k] };
-        const [width, height, frames, loops] = v.HEAPU32.subarray(k, k + 4);
+        const [width, height, frames, loops, , , turned] = v.HEAPU32.subarray(k, k + 7), orientation = kind === "gif" ? 1 : turned;
         let i = 0;
-        return encodeMovie(v, {
-            width, height, frames, loops, orientation: kind === "gif" ? 1 : v.HEAPU32[k + 6],
-            next() {
-                // The time, and a canvas which is valid until the next call
-                const start = next(handle, i++, ptr + 16);
-                if (!start) return { status: v.HEAPU32[k + 4] };
-                // convert() uses the same heap and can detach the view.
-                return { data: v.HEAPU8.slice(start, start + width * height * 4), ms: v.HEAPU32[k + 4] };
-            },
-        }, p, av);
+        // The time, and pixels which are valid until the next call
+        function read() {
+            const at = next(handle, i++, ptr + 16), ms = v.HEAPU32[k + 4];
+            return at ? { at, ms } : { status: ms };
+        }
+        return resizeMovie(v, { width, height, frames, loops, orientation, next: read }, p, av);
     } finally {
         if (handle) close(handle);
         v._free(ptr);
