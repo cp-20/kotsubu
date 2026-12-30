@@ -114,6 +114,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { properties } from "./properties.mjs";
 import { Source, mentioned, plain, separated, withoutResults } from "./slice.mjs";
 
 const here = import.meta.dirname, native = resolve(here, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native")), work = join(build, "memory");
@@ -144,7 +145,7 @@ exec z3 "$@"
 // The results of earlier runs count as long as the same program gets the same options, and groups() divides it in the same way. A higher number makes them
 // worthless. That is necessary if this file has believed something wrong. The results for faults.c only count for exactly this prover, so that it finds the
 // faults itself after each change.
-const edition = 1, prover = ["prove.mjs", "slice.mjs"].map(f => readFileSync(join(here, f), "utf8"));
+const edition = 1, prover = ["prove.mjs", "slice.mjs", "properties.mjs"].map(f => readFileSync(join(here, f), "utf8"));
 
 // Options without a value, which the code can see as ANY_LOADS and so on
 const switches = ["values", "any-loads", "bytewise", "products", "choose", "known-bytes", "any-tables", "closed-tables", "closed-input", "any-tails", "own-tables", "open-steps"];
@@ -189,9 +190,10 @@ function peakOf(pid) {
     try { return Number(readFileSync(`/proc/${pid}/status`, "utf8").match(/^VmPeak:\s+(\d+) kB$/m)?.[1] ?? 0) / 2 ** 20; } catch { return 0; }
 }
 
+
 /** Run a program: whether it ended well, everything it printed, and whether it took too long. `output` is without its messages about errors, and
  *  `peak` is how many GB it needed, if they are limited. `patience` is the limit for z3 alone, from the line on that CBMC prints before it starts z3. */
-function run(command, { folder, limit, memory, patience = Infinity } = {}) {
+function run(command, { folder, limit, memory, patience = Infinity, names = false } = {}) {
     if (memory) command = ["prlimit", `--as=${Math.floor(memory * 2 ** 30)}`, ...command];
     return new Promise((done, fail) => {
         const child = spawn(command[0], command.slice(1), { cwd: folder, env, detached: true, stdio: ["ignore", "pipe", "pipe"] }), out = [], errors = [];
@@ -200,8 +202,10 @@ function run(command, { folder, limit, memory, patience = Infinity } = {}) {
         const look = memory && setInterval(() => { peak = Math.max(peak, peakOf(child.pid)); }, 500);
         const timers = [], within = seconds => timers.push(setTimeout(() => { late = true; stop(child); }, seconds * 1000));
         if (limit) within(limit);
+const listing = command.includes("--show-properties") && properties(d => out.push(d), names);
         child.stdout.on("data", d => {
-            out.push(d);
+            if (listing) listing.add(d);
+            else out.push(d);
             if (patience < Infinity && d.includes("Running SMT2 ")) within(patience);
         });
         child.stderr.on("data", d => errors.push(d));
@@ -211,6 +215,7 @@ function run(command, { folder, limit, memory, patience = Infinity } = {}) {
             timers.forEach(clearTimeout);
             clearInterval(look);
             running.delete(child);
+            if (listing) listing.finish();
             const output = Buffer.concat(out).toString(), text = output + Buffer.concat(errors);
             // The system can also stop a program that needs too much.
             done({ code: code ?? 1, late, large: !late && (signal === "SIGKILL" || /bad_alloc|out of memory|Solver ran out/i.test(text)), output, text, peak });
@@ -466,6 +471,14 @@ function parameters(type) {
         .map(p => ({ text: p, name: (p.match(/\(\*\s*(\w+)\)/) ?? p.match(/(\w+)$/))[1] }));
 }
 
+/** CBMC can give an uninitialized union independent values for its bytes, halfwords and words.
+ *  Any 16 bytes form a vector. Start with those bytes so that every view reads the same 128 bits. */
+function argument({ text, name }) {
+    if (!/^(?:vec|v128_t)\s+\w+$/.test(text)) return text;
+    const input = `__vector_bytes_${name}`, bytes = Array.from({ length: 16 }, (_, i) => `${input}[${i}]`);
+    return `unsigned char ${input}[16];\n\t${text} = { .b = { ${bytes.join(", ")} } }`;
+}
+
 /** Do this while no other run is in the folder. A run that was stopped can have left its number there. */
 async function alone(folder, action) {
     const busy = join(folder, "busy"), lives = pid => { try { return process.kill(pid, 0); } catch { return false; } };
@@ -630,7 +643,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
     // choose() is only about the numbers in the own promise.
     const macros = macrosOf(unit, name, only);
     const source = await unit.preprocessed(macros), ends = source.ends(name), call = `${name}(${given.map(p => p.name).join(", ")})`, reach = what => `__CPROVER_assert(0, "${what}")`;
-    const lines = [...given.map(p => p.text), ...ends.length ? [`__typeof__(${call}) returned`, ...ends.map(e => `if (${e}) ${reach(some)}`), `returned = ${call}`, ...ends.map(e => `if (${e}) ${reach(end)}`)] : [call, reach(end)]];
+    const lines = [...given.map(argument), ...ends.length ? [`__typeof__(${call}) returned`, ...ends.map(e => `if (${e}) ${reach(some)}`), `returned = ${call}`, ...ends.map(e => `if (${e}) ${reach(end)}`)] : [call, reach(end)]];
     const harness = `void harness(void)\n{\n${lines.map(l => `\t${l};\n`).join("")}}\n`;
     // With "values", a promise can say more. Nobody has proven that if the function itself has no such proof.
     if ("values" in extra) {
@@ -750,7 +763,8 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
             }
             const [found] = listed(done.text.slice(done.text.lastIndexOf("\nViolated property:") + 1)), same = like.filter(({ check, text }) => group.includes(check) && text === found?.text);
             // CBMC can write the condition in a simpler form here. Then it's one of the checks at this place.
-            const failing = same.find(({ condition }) => condition === found.condition) ?? same[0];
+            const digest = found && createHash("sha256").update(found.condition).digest("hex");
+            const failing = same.find(({ condition }) => condition === digest) ?? same[0];
             if (done.late || done.large || done.code !== (failing ? 10 : 0)) return failed(done);
             if (failing) return { ...definite(false, `${failing.text}\nHow this can happen: node native/proofs/memory/prove.mjs --trace ${failing.check} ${name}`), wrong: [failing] };
         }
@@ -758,7 +772,7 @@ async function proveIn(folder, { unit, name, only, part, parts }, limits, ask, e
     }
     let asked = [[]];
     if ("z3" in extra || ieee || parts > 1) {
-        const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], limits), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
+        const done = await run(["cbmc", ...solver, "--object-bits", "12", "--show-properties", "b.goto"], { ...limits, names: true }), all = [...done.text.matchAll(/^Property (\S+):$/gm)].map(m => m[1]);
         if (done.code || !all.includes("harness.assertion.1")) return failed(done);
         asked = groups(all, "z3" in extra, part, parts);
         if (!asked.length) return definite(true, "no checks");

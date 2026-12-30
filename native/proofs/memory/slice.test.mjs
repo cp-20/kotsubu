@@ -1,10 +1,12 @@
 // What a proof depends on, and what not. node --test runs this.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { properties } from "./properties.mjs";
 import { Source, apart, places, plain, separated, withoutResults } from "./slice.mjs";
 
 const file = `# 1 "a.h" 1
@@ -391,6 +393,26 @@ test("places are variables and their members, without types and sizes", () => {
 test("the variables of a header, without numbers from anything() and functions", () => {
     const source = new Source(`# 1 "p.h"\nextern int any; extern const int anything_any;\nstatic struct s { int n; } said;\nstatic unsigned table[4], more;\nstatic int step(void) { return 0; }\ntypedef int number;\n# 1 "a.c"\nstatic int other;\n`);
     assert.deepEqual([...source.variables(f => f.endsWith(".h"))].filter(n => n !== "s"), ["said", "table", "more"]);
+});
+
+test("a split property list keeps every check and distinguishes conditions at the same place", () => {
+    const ids = ["harness.assertion.1", "f.postcondition.1", "f.postcondition.2"];
+    const header = i => "Property " + ids[i] + ":\n";
+    const place = "  file a.c line 23 function f\n  assertion due to a conversion\n";
+    for (const size of [13, 70000]) {
+        const conditions = ids.map((_, i) => "  " + "x".repeat(size) + " ≤ " + i);
+        const input = Buffer.from(ids.map((_, i) => header(i) + place + conditions[i]).join("\n"));
+        for (const names of [true, false]) {
+            const expected = ids.map((_, i) => header(i) + (names ? "" :
+                place + createHash("sha256").update(conditions[i]).digest("hex") + "\n")).join("");
+            for (const stride of size < 20 ? [1, 2, 7, 9, 10, 23, 61, 101] : [4096, 65536, input.length]) {
+                const pieces = [], listing = properties(x => pieces.push(x), names);
+                for (let i = 0; i < input.length; i += stride) listing.add(input.subarray(i, i + stride));
+                listing.finish();
+                assert.equal(Buffer.concat(pieces).toString(), expected);
+            }
+        }
+    }
 });
 
 const cbmc = { skip: spawnSync("cbmc", ["--version"]).error && "this needs CBMC" };

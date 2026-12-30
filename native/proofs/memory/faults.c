@@ -8,6 +8,23 @@
 #include "png-reader.h"
 #include "simd.h"
 
+/* Every view of either argument reads the same bytes. Proof: values */
+void
+good_vector_parameter(vec v, v128_t w)
+PROMISE(needs(1) writes())
+{
+	__CPROVER_assert((uint16_t)v.h[0] == v.b[0] + 256 * v.b[1], "a halfword reads two bytes");
+	__CPROVER_assert((w.w[3] >> 16) == w.b[14] + 256 * w.b[15], "the top bytes of a word");
+}
+
+/* The bytes are free, even in two arguments to one function. Proof: values */
+void
+bad_vector_parameter(vec v, v128_t w)
+PROMISE(needs(1) writes())
+{
+	__CPROVER_assert(v.b[0] == v.b[1] || v.b[0] == w.b[0], "three independent bytes can differ");
+}
+
 static const int table[4] = { 1, 2, 3, 4 };
 static int state;
 int unknown(int n);
