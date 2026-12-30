@@ -53,7 +53,8 @@ static int
 same_pixels(const uint8_t *back, const uint32_t *pixels, size_t n)
 {
 	size_t i = 0;
-	for (uint32_t x; i < n && (memcpy(&x, back + 4 * i, 4), visible(x) == visible(pixels[i])); i++)
+	/* Transparent black can have any color afterwards. */
+	for (uint32_t x; i < n && (memcpy(&x, back + 4 * i, 4), visible(x) == visible(pixels[i]) || (!pixels[i] && !(x >> 24))); i++)
 		;
 	return i == n;
 }

@@ -421,7 +421,7 @@ typedef struct {
 } Tile;
 
 typedef struct {
-	const uint32_t *pixels;
+	uint32_t *pixels;
 	size_t reach;              /* pixels from the first to the last one */
 	int stride, w, h;
 	int across, down, all;     /* tiles */
@@ -432,6 +432,7 @@ typedef struct {
 	int few;                   /* 1: small, and with few new colors, so not written as a photo. 2: with transparent pixels, so copies are looked for behind a prediction */
 	int related;               /* does each tile have factors between its colors? */
 	int single;                /* the first tile gives the prediction for all */
+	int hidden;                /* do some transparent pixels have a color? See hide_colors(). */
 	int opaque;                /* are the pixels opaque, as far as we know? */
 	int calm;                  /* is group 0 for calm tiles? */
 	int count;                 /* of groups */
@@ -3559,6 +3560,86 @@ PROMISE(
 	return opaque;
 }
 
+/* What a tile with this mode predicts for one pixel, without its alpha */
+INLINE uint32_t
+predicted_color(int mode, uint32_t a, uint32_t b, uint32_t c)
+{
+	const vec left = wasm_i32x4_splat(a), above = wasm_i32x4_splat(b), between = wasm_i32x4_splat(c);
+	const vec x = mode == 0 ? left : mode == 1 ? above : mode == 2 ? average(left, above) : mode == 3 ? nearer(left, above, between)
+		: mode == 4 ? gradient(left, above, between) : half_gradient(average(left, above), between);
+	return wasm_i32x4_extract_lane(x, 0) & 0xffffff;
+}
+
+/* The same for the transparent pixels of a tile with these pixels. Returns how many there are. */
+STEP int
+hide_tile(const Photo *s, int x, int y, int cols, int rows, Tile *tile)
+PROMISE(
+	needs(object(s, sizeof(Photo)) && SIZES_OF(s) && object(s->pixels, sizeof(uint32_t) * s->reach) && object(tile, sizeof(Tile)))
+	needs(x >= 0 && y >= 0 && cols >= 1 && cols <= TILE && rows >= 1 && rows <= TILE && x <= s->w - cols && y <= s->h - rows)
+	writes(whole(s->pixels), tile->mode)
+	gives(returned >= 0 && returned <= TILE * TILE)
+)
+{
+	const int stride = s->stride;
+	uint32_t *const first = s->pixels + (size_t) y * stride + x, *p = first;
+	int hidden = 0;
+	for (int i = 0; i < rows; i++, p += stride)
+		for (int j = 0; j < cols; j++)
+			hidden += !p[j];
+	if (!hidden)
+		return 0;
+	p = first;
+	if (hidden == rows * cols) {
+		/* Nothing is left of it with any mode. This one takes the least time. */
+		tile->mode = 0;
+		for (int i = 0; i < rows; i++, p += stride) {
+			const uint32_t color = (x ? p[-1] : y + i ? p[-stride] : 0) & 0xffffff;
+			for (int j = 0; j < cols; j++)
+				p[j] = color;
+		}
+		return hidden;
+	}
+	for (int i = 0; i < rows; i++, p += stride)
+		for (int j = 0; j < cols; j++)
+			if (!p[j])
+				p[j] = !(y + i) ? (x + j ? p[j - 1] & 0xffffff : 0) : !(x + j) ? p[j - stride] & 0xffffff
+					: predicted_color(tile->mode, p[j - 1], p[j - stride], p[j - stride - 1]);
+	return hidden;
+}
+
+/* Nobody sees the colors of transparent pixels. Where they are 0, give them the
+ * predicted ones: then nothing is left of them. */
+static void
+hide_colors(Photo *s)
+PROMISE(
+	PHOTO(s)
+	writes(s->hidden, whole(s->pixels), whole(s->tiles))
+)
+{
+	int hidden = 0;
+	for (int ty = 0, first = 0; !s->opaque && ROWS_OF_TILES(ty, first); ty++, first += s->across)
+		for (int tx = 0; tx < s->across; tx++) {
+			const int x = tx * TILE, cols = s->w - x < TILE ? s->w - x : TILE;
+			hidden |= hide_tile(s, x, ty * TILE, cols, rows_at(s, ty), s->tiles + (s->single ? 0 : first + tx));
+		}
+	s->hidden = hidden != 0;
+}
+
+/* Before anything else looks at these pixels: the colors are 0 again. */
+static void
+clear_hidden(Photo *s)
+PROMISE(
+	PHOTO(s)
+	writes(s->hidden, whole(s->pixels))
+)
+{
+	uint32_t *p = s->pixels;
+	for (int y = 0; s->hidden && y < s->h; y++, p += s->stride)
+		for (int x = 0; x < s->w; x++)
+			p[x] = p[x] >> 24 ? p[x] : 0;
+	s->hidden = 0;
+}
+
 /* What is left of a row of tiles, which begins with this one. The result is
  * whether they are opaque. Proof: parts 2 */
 STEP int
@@ -4403,6 +4484,7 @@ PROMISE(
 )
 {
 	survey(s, 0);
+	hide_colors(s);
 	classify(s);
 	if (s->careful)
 		relate_all(s);
@@ -4561,7 +4643,7 @@ PROMISE(
 INLINE int
 photo_begin(Photo *s, const uint32_t *pixels, size_t reach, int stride, int w, int h, size_t whole, enum Effort effort)
 {
-	*s = (Photo) { .pixels = pixels, .reach = reach, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE, .whole = whole,
+	*s = (Photo) { .pixels = (uint32_t *) pixels, .reach = reach, .stride = stride, .w = w, .h = h, .across = (w + TILE - 1) / TILE, .down = (h + TILE - 1) / TILE, .whole = whole,
 		.careful = whole <= CAREFUL || effort == EFFORT_SMALL };
 	s->all = s->across * s->down;
 	s->tiles = malloc(sizeof(Tile) * s->all);
@@ -4596,6 +4678,7 @@ PROMISE(
 )
 {
 	survey(s, 0);
+	hide_colors(s);
 	s->calm = 0;
 	if (s->careful && s->few != 1)
 		relate_all(s);
@@ -4682,6 +4765,7 @@ PROMISE(
 	s->single = 1;
 	s->related = 0;
 	s->tiles[0] = (Tile) { .mode = 0 };
+	hide_colors(s);
 	return write_drawing(v, s, n, cache_bits, 1, out);
 }
 
@@ -4709,6 +4793,7 @@ PROMISE(
 	const size_t start = out->size;
 	const int first = write_gradient(v, s, n, c.cache_bits, out);
 	const size_t one = out->size - start;
+	clear_hidden(s);
 	const int second = write_from_left(v, s, n, c.cache_bits, out);
 	*way = keep_smaller(out, start, one, first, second) ? ROW_GRADIENT : GRADIENT;
 	const size_t best = out->size - start;
@@ -4717,6 +4802,7 @@ PROMISE(
 	 * no copies takes the longest. */
 	if (!failed && (uint64_t) n * c.others / 4096 > best)
 		return 0;
+	clear_hidden(s);
 	const int third = write_drawing(v, s, n, c.cache_bits, 0, out);
 	/* A small part doesn't show how much a drawing can copy from the others, for
 	 * example along the rings of a circle. */
@@ -4942,6 +5028,7 @@ PROMISE(
 		return first;
 	const size_t one = out->size - start;
 	s->single = 0;
+	clear_hidden(s);
 	const int second = write_photo(v, s, n, out);
 	keep_smaller(out, start, one, first, second);
 	return first && second ? second : 0;
@@ -4955,6 +5042,7 @@ vp8l_any(Vp8l *v, const uint32_t *pixels, int stride, int w, int h, int moves, B
 		return 413;
 	s.moves = moves;
 	const int status = write_checked(v, &s, (size_t) w * h, choose_way(&s), out);
+	clear_hidden(&s);
 	free(s.tiles);
 	return status;
 }
