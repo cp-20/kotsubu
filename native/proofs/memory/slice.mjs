@@ -592,7 +592,9 @@ export class Source {
         const facts = new Map();
         const collect = (text, globals) => {
             for (const list of given([...words(text)], word => word === "fact_about")) {
-                const [flag, ...conditions] = split(list), names = [...places(joined(flag))];
+                // The index chooses an entry of the flag array. Merge the conditions of
+                // all its entries, including what their indices read, as for writes().
+                const [flag, ...conditions] = split(list), names = [...places(joined(withoutIndices(flag)))];
                 if (names.length !== 1) throw new Error(`Expected one flag in CLOSED(): ${joined(flag)}`);
                 if (!facts.has(names[0])) facts.set(names[0], new Set());
                 const about = facts.get(names[0]);

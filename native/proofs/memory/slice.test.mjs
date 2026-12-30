@@ -207,6 +207,23 @@ void f(Item *p, Item *other) {
     ]));
 });
 
+test("an indexed flag names one array, and every condition still counts", () => {
+    const source = new Source(`# 1 "x.c"
+void check(Scan *s, int i) {
+    fact_about(ready[(s->part[i].slot) & 3], dc[s->part[i].slot] == first);
+    fact_about(ready[0], ac[0] == other);
+    fact_about((s)->valid[order[i]], size[i] > 0);
+}
+`);
+    assert.deepEqual(source.facts(), new Map([
+        ["ready", new Set(["dc", "s.part", "i", "first", "ac", "other"])],
+        ["s.valid", new Set(["size", "i"])],
+    ]));
+    assert.throws(() => new Source(`# 1 "x.c"
+void check(int i) { fact_about(ready[i] && other[i], 1); }
+`).facts(), /Expected one flag/);
+});
+
 test("the same name in another proof can belong to another structure", () => {
     const source = new Source(`# 1 "x.c"
 extern _Bool checked, private_flag;
