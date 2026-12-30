@@ -72,6 +72,9 @@ export default [
     ["the scan width is rounded up in units of one pixel", "jpeg-reader.c", "start_picture", "r->across = divide_up(r->w, unit * r->most_h);", "r->across = divide_up(r->w, r->most_h);", gives],
     ["the last scan row uses the preceding height", "jpeg-reader.c", "start_picture", "r->down = divide_up(r->h, unit * r->most_v);", "r->down = divide_up(r->h - 1, unit * r->most_v);", gives],
 
+    ["a scan keeps the old coefficients at the start of a row", "jpeg-reader.c", "read_scan_row", "\t\tif (!s->x)\n\t\t\tstart_row(r, s);\n\t\tonly_proof(\n\t\t\t__CPROVER_assert(s->x ? at >= s->room", "\t\tif (!s->x && s->y)\n\t\t\tstart_row(r, s);\n\t\tonly_proof(\n\t\t\t__CPROVER_assert(s->x ? at >= s->room", "only the beginning of an MCU row clears its levels"],
+    ["another fill clears the levels of preceding MCUs", "jpeg-reader.c", "read_scan_row", "\t\tif (!s->x)\n\t\t\tstart_row(r, s);\n\t\tonly_proof(\n\t\t\t__CPROVER_assert(s->x ? at >= s->room", "\t\tstart_row(r, s);\n\t\tonly_proof(\n\t\t\t__CPROVER_assert(s->x ? at >= s->room", "only the beginning of an MCU row clears its levels"],
+
     ["a part starts with the last row already in use", "jpeg-reader.c", "add_blocks", ".stride = c->stride, .row_bytes = c->row_bytes };", ".stride = c->stride, .row = c->row_bytes, .row_bytes = c->row_bytes };", value],
     ["a component is marked by another scan after the tables are set", "jpeg-reader.c", "add_component", "r->component[k].shift = s->shift;", "r->component[k].shift = s->shift;\n\tr->component[k].seen |= 1;", gives],
     ["a later component removes the first component's row mark", "jpeg-reader.c", "add_components", "only_proof(says_part_order(order, i, s->part[before_part].component, s->parts);)", "only_proof(says_part_order(order, i, s->part[before_part].component, s->parts);)\n\t\tr->component[s->part[0].component].seen = 0;", value],

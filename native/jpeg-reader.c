@@ -3155,8 +3155,16 @@ PROMISE(
 			}
 			pass_marker(s, b, img);
 		}
+		only_proof(
+			const size_t at = (size_t) any_row_byte;
+			const uint8_t previous = at < s->room ? s->coefficients[at] : 0;
+		)
 		if (!s->x)
 			start_row(r, s);
+		only_proof(
+			__CPROVER_assert(s->x ? at >= s->room || s->coefficients[at] == previous : ROWS_CLEAR(r, s, s->parts),
+				"only the beginning of an MCU row clears its levels");
+		)
 		const int x = s->x, row_left = s->across - x;
 		const int stop = x + (s->interval && s->left < row_left ? s->left : row_left);
 		SAYS_ROW(s);
