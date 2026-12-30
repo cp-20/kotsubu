@@ -823,6 +823,12 @@ later_new(const Av1 *a)
 	return NULL;
 }
 
+float
+av1_step(int quality, int halved)
+{
+	return step_of(ac_steps, quantizer_for(quality, halved, 0)) / 8.f;
+}
+
 Av1 *
 av1_new(const Av1Settings *settings)
 {

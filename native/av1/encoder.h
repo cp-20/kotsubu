@@ -42,6 +42,8 @@ typedef struct {
 Av1 *av1_new(const Av1Settings *settings);
 void av1_free(Av1 *a);
 Av1Format av1_format(const Av1Settings *settings);
+/* The usual step of a still picture, for waves whose squares have the same sum as those of the pixels */
+float av1_step(int quality, int halved);
 /* Code the next picture, and append it to an output. Returns 0 if memory
  * runs out. */
 int av1_picture(Av1 *a, const Av1Picture *p, Output *out);
