@@ -15,13 +15,13 @@ This page tells what you can expect from it, and what that is based on.
   [Proofs](#memory-safety) show that for nearly all of the code, and [random
   tests](#random-tests) search for mistakes in all of it. A file can still take
   longer than a Worker allows.
-- **The proofs are about version 0.4.1.** All of them passed for its code. [Code that changes
+- **The proofs are about version 0.5.0.** All of them passed for its code. [Code that changes
   later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
 - **AVIF and HEIC** are different, because there are only [tests](#avif-files-that-we-write). Our own code writes still AVIF files,
   and has no proof. Libraries of other projects read both formats and write animated AVIF files. The code between
   them and JavaScript has [proofs](#memory-safety) for AVIF, but only about memory.
 
-| Question | Proven for 0.4.1 | Only tested |
+| Question | Proven for 0.5.0 | Only tested |
 | --- | --- | --- |
 | [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 838 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our writer and the libraries for AVIF, the one for HEIC, and that no earlier picture shows up |
@@ -49,17 +49,13 @@ If you only want to know whether to use the package, you can stop here.
 Proofs take hours, and each change of a function can need new ones. So releases
 don't wait for them: they need all tests, and somebody starts the proofs by hand.
 
-**On December 30, 2026, all proofs passed for the code of version 0.4.1:**
+**On December 30, 2026, all proofs passed for the code of version 0.5.0:**
 
 | Proofs about | Tool | Result |
 | --- | --- | --- |
-| Memory, and loops that end | CBMC | All 4,014 passed |
+| Memory, and loops that end | CBMC | All 4,015 passed |
 | Formats, sizes and our definitions | Lean | All 653 parts passed, without gaps |
 | Functions with SIMD | z3 | All 3,214 cases passed |
-
-Some of these proofs were finished after the release, so the tag `v0.4.1` doesn't have them. Their commits
-added conditions, checks and comments to the C files, but the compiler still makes the same modules from
-them, byte for byte: `raster.wasm` and `avif.wasm` of the npm package, and the one of the Go package.
 
 **This doesn't mean that all of the code is proven.** It means that each statement with a proof
 is true for this version, if the things that [we trust](#what-is-proven-and-what-is-tested) are
@@ -67,9 +63,7 @@ right. Much has no such statement, and this page names it: whole conversions, fo
 everything about the pixels of TIFF and SVG files, and [some ways through the functions with
 SIMD](#arithmetic).
 
-**Changed since then, and not proven again:** `jpeg_reader_read` in [jpeg-reader.c](../native/jpeg-reader.c), and
-`write_samples`, `encode_still` and `proxy_convert` in [codec.c](../native/complete/codec.c). They hand the
-samples of a photo to our writer for AVIF. If a function with a proof changes, it
+**Changed since then, and not proven again:** nothing. If a function with a proof changes, it
 gets a line here. Where this page says "proven", it doesn't mean that function then. The proofs
 of its callers would be wrong, too, if it broke its promise.
 
@@ -212,7 +206,7 @@ file on each computer. That isn't proven.
 
 The model checker [CBMC](https://github.com/diffblue/cbmc) looks at the C code of
 the common module. That is the one for all formats but AVIF and HEIC. It also looks at [our
-code](../native/complete/avif.c) around the library for AVIF. Whatever a file contains, it has proven for [version 0.4.1](#which-code-the-proofs-are-about) that
+code](../native/complete/avif.c) around the library for AVIF. Whatever a file contains, it has proven for [version 0.5.0](#which-code-the-proofs-are-about) that
 
 - each read and write stays within its data, and only living memory is used,
 - no signed integer overflows, and nothing is divided by zero,
