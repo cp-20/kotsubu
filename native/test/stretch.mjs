@@ -83,10 +83,10 @@ export async function* stretches(v) {
             return { data: fill(data, n) };
         },
     };
-    // A profile that says the same as sRGB, with more and more bytes behind its curves
-    for (const curve of ["table", "formula"]) yield {
-        name: `the bytes of a color profile with a ${curve}`, from: "png", to: "webp", options: { quality: 80 }, sizes: [1 << 12, 1 << 16, MOST_PROFILE - 10_000], make: async n => {
-            const profile = Buffer.concat([profileWith({ curve }), Buffer.alloc(n)]);
+    // Profiles with more and more bytes behind their curves: two that say the same as sRGB, and two that become short. One of these keeps its curve.
+    for (const [kind, how] of Object.entries({ "a table": { curve: "table" }, "a formula": { curve: "formula" }, "the colors of a screen": { space: "p3" }, "a gamma of 2.2": { space: "adobe", curve: "gamma" } })) yield {
+        name: `the bytes of a color profile with ${kind}`, from: "png", to: "webp", options: { quality: 80 }, sizes: [1 << 12, 1 << 16, MOST_PROFILE - 10_000], make: async n => {
+            const profile = Buffer.concat([profileWith(how), Buffer.alloc(n)]);
             profile.writeUInt32BE(profile.length);
             return { data: withProfile((await save("png", 64, 64, paint(64, 64, fields["23 colors"]))).data, profile) };
         },

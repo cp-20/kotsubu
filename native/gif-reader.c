@@ -1514,7 +1514,8 @@ PROMISE(
 		out[i] = words[indices[i]];
 }
 
-/* From now on, the canvas has a word for each pixel instead of an index. */
+/* From now on, the canvas has a word for each pixel instead of an index. Both are there for a moment. Only the plan for AVIF files has room for that:
+ * a careful attempt for the others never comes here. */
 static int
 use_words(Gif *g)
 PROMISE(
@@ -1532,7 +1533,8 @@ PROMISE(
 )
 {
 	const uint32_t count = g->count;
-	uint32_t *const canvas = malloc(planned_first(4 * count + GIF_BEHIND)), *const saved = g->saved_room ? malloc(planned_first(4 * count)) : NULL;
+	uint32_t *const canvas = malloc(planned(4 * count + GIF_BEHIND, PLAN_GIF_CANVAS(count)));
+	uint32_t *const saved = g->saved_room ? malloc(planned(4 * count, PLAN_GIF_CANVAS(count))) : NULL;
 	if (!canvas || (g->saved_room && !saved)) {
 		free(canvas);
 		free(saved);

@@ -124,6 +124,7 @@ complete/codec.c
     clear_colors: 8 pixels + 65536
     has_strong_colors 1: 65536 ?
     has_strong_colors 2: 65536 ?
+    make_short copy: 65536
     save_profile copy: 65536
     swap_rb: 8 pixels + 65536
 deflate-blocks.c
@@ -987,16 +988,20 @@ png-writer.c
     write_profile: 65536 ?
     write_profile copy: 0.0001220703125 bytes + 65536
 profile.c
-    profile_is_srgb 1: 65536
-    profile_is_srgb 2: 65536
-    profile_is_srgb 3: 65536
-    profile_is_srgb 4: 65536
-    profile_is_srgb 5: 65536
-    profile_is_srgb 6: 65536
-    profile_is_srgb 7: 65536
-    profile_is_srgb 8: 65536
-    profile_is_srgb 9: 65536
+    fill_srgb: 65536
+    find_parts 1: 65536
+    find_parts 2: 65536
+    find_parts 3: 65536
+    has_colors_of 1: 65536
+    has_colors_of 2: 65536
+    has_colors_of 3: 65536
+    has_colors_of 4: 65536
+    has_colors_of 5: 65536
     read_curve: 65536
+    read_lights: 65536
+    shorten_profile copy: 65536
+    write_short copy 1: 65536
+    write_short copy 2: 65536
 repeats.h
     chunk_differs 1: 2 pixels + 65536
     chunk_differs 2: 0.125 pixels + 65536

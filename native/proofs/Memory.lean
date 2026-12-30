@@ -678,10 +678,10 @@ theorem gif_pictures_good (a : Accepted n w h outW outH mostRarePixels mostResul
   have := marks_most w h
   have ⟨_, _⟩ := a.height
   have ⟨_, _⟩ := a.outHeight
-  have := a.outWidth
+  have := marks_most outW outH
   have file := a.file
   have area := a.area
-  have := resizer_most a.smaller
+  have := areas_most a
   have result := a.smaller.result
   refine ⟨rfl, ?_, fun most le => ?_⟩ <;> sums <;> simp only [frame, literal] at * <;> omega
 

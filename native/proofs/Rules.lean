@@ -462,9 +462,10 @@ def readBmp (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩, ⟨1, Plan.pixels w h⟩] ++
     resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩ -- from_pixels()
 
-/-- Pictures from the modules for AVIF and HEIC, see read_pixels() -/
+/-- Pictures from the modules for AVIF and HEIC, see read_pixels(). A color profile comes behind the pixels, and
+    take_colors() copies it. -/
 def readPixels (w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, 4 * (w * h)⟩] ++                              -- convert() in core.mjs
+  ⟨[], [⟨[⟨1, 4 * (w * h) + num mostProfile⟩, ⟨1, Plan.profile⟩] ++ -- convert() in core.mjs
     resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩], []⟩]⟩ -- from_pixels()
 
 /- There is no plan for SVG files. A file has up to 2 ^ 20 bytes, and 5 * 2 ^ 20 with the text
@@ -667,18 +668,20 @@ def apngMovie (n w h outW outH : α) : Stage α :=
   ⟨[], [⟨[⟨1, n⟩] ++ apng w h ++ changes w h outW outH ++ areas w h outW outH ++ movie outW outH, pngFrame n w h⟩,
     ⟨[], eachFrame outW outH⟩]⟩
 
-/-- animation() in core.mjs, with frames from the module for AVIF -/
+/-- animation() in core.mjs, with frames from the module for AVIF. The block for them has the color profile first. -/
 def pixelMovie (w h outW outH : α) : Stage α :=
-  ⟨[], [⟨[⟨1, 100000⟩, ⟨1, Plan.sequence⟩] ++ areas w h outW outH ++ movie outW outH ++ [⟨1, 4 * (w * h)⟩], []⟩,
+  ⟨[], [⟨[⟨1, 100000⟩, ⟨1, Plan.sequence⟩, ⟨1, Plan.profile⟩] ++ areas w h outW outH ++ movie outW outH ++ [⟨1, 4 * (w * h) + num mostProfile⟩], []⟩,
     ⟨[], eachFrame outW outH⟩]⟩
 
-/-- For the writer of AVIF files in another module, nativeMovie() in sequence.mjs converts a
-    copy of each canvas to pixels of the result. -/
+/-- For the writer of AVIF files in another module, resizeMovie() in sequence.mjs converts a
+    copy of each canvas to pixels of the result. The color profile is behind the first one. -/
 def eachPicture (w h outW outH : α) : List (Part α) :=
-  [⟨[], [⟨1, 4 * (w * h)⟩] ++ resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩, ⟨1, 100⟩]⟩]
+  [⟨[], [⟨1, 4 * (w * h) + num mostProfile⟩, ⟨1, Plan.profile⟩] ++ resizer w h outW outH ++ [⟨1, Plan.frame outW outH⟩, ⟨1, 100⟩]⟩]
 
+/-- gif_open(). shrink_new() makes the frames of GIF files smaller where they are drawn. If the canvas and its copy go on with
+    colors, use_words() needs both a second time. -/
 def gifPictures (n w h outW outH : α) : Stage α :=
-  ⟨[], ⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ gif w h, []⟩ :: eachPicture w h outW outH⟩
+  ⟨[], [⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ gif w h ++ [⟨2, Plan.gifCanvas (w * h)⟩] ++ areas w h outW outH ++ [⟨1, Plan.marks outW outH⟩, ⟨1, Plan.frame outW outH⟩], []⟩]⟩
 
 def webpPictures (n w h outW outH : α) : Stage α :=
   ⟨[], ⟨[⟨1, n + 32⟩, ⟨1, Plan.sequence⟩] ++ webp w h, lossless w h ++ lossy w⟩ :: eachPicture w h outW outH⟩
