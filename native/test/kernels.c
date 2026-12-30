@@ -940,9 +940,9 @@ frame_color(uint32_t top, uint32_t below)
 }
 
 PROVE int
-frame_one(uint32_t *out, const uint32_t *in, int from, int blend, uint16_t *marks, int column)
+frame_one(uint32_t *out, const uint32_t *in, int from, int blend, uint16_t *marks, int column, int n)
 {
-	return draw_each(out, in, from, from + 1, blend, marks, column);
+	return draw_each(out, in, from, from + n, blend, marks, column);
 }
 
 PROVE int

@@ -28,6 +28,8 @@ export default [
     ["the divided mean is taken from a wave", "test/kernels.c", "jpeg_divided", "wasm_v128_store16_lane(mean, x[0], 0);", "wasm_v128_store16_lane(mean, x[0], 1);", wrong, "jpeg_divided"],
     ["a nonuniform square stores its first detail as its mean", "jpeg-writer.c", "jpeg_written", "wasm_v128_store16_lane(means, x[0], 0);", "wasm_v128_store16_lane(means, x[0], 1);", wrong, "jpeg_written"],
     ["the exact levels repeat the first column", "jpeg-writer.c", "jpeg_exact", "wasm_v128_store(exact + SIDE * j, x[j]);", "wasm_v128_store(exact + SIDE * j, x[0]);", wrong, "jpeg_exact"],
+    ["the second scalar pixel is skipped after a changed column", "drawn.h", "frame_one", "for (int x = from; x < end; x++)", "for (int x = from; x < end; x += 2)", wrong, "frame_one(1, 0, 14, 2)"],
+    ["only the first scalar pixel of a clear marks its column", "drawn.h", "frame_clear", "for (; x < w; x++)", "for (; x < w; x += 2)", wrong, "frame_clear(18, 13)"],
     ["drawing over interchanges the source and the canvas", "drawn.h", "frame_one", "over(p, out[x])", "over(out[x], p)", wrong, "frame_one(17, 1, 15)"],
     ["a transparent source keeps its hidden color", "drawn.h", "frame_one", "p >> 24 ? p : 0", "p", wrong, "frame_one(0, 0, 1)"],
     ["a scalar pixel changes the next column's mark", "drawn.h", "frame_one", "if (now != out[x])\n\t\t\tmark_columns(marks, column + x, 1);", "if (now != out[x])\n\t\t\tmark_columns(marks, column + x + 1, 1);", wrong, "frame_one(17, 0, 14)"],

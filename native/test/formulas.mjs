@@ -4231,26 +4231,28 @@ function* rowAfter(m, column, row) {
 
 const alignments = range(0, 16);
 
-proof("FRAME_COLOR", pairs(alignments, [0, 1]).flatMap(([column, blend]) => [[0, blend, column], [17, blend, column]]),
-function* frame_one(execute, from, blend, column) {
+// Include the empty tail, and two pixels on either side of a mark boundary.
+const scalarRuns = pairs(alignments, [0, 1]).flatMap(([column, blend]) => [[0, blend, column], [17, blend, column]]);
+proof("FRAME_COLOR", [...scalarRuns, [1, 0, 14, 0], [1, 0, 14, 2], [1, 1, 14, 2]],
+function* frame_one(execute, from, blend, column, n = 1) {
     const prepare = m => {
-        rowBefore(m, from + 1, true);
+        rowBefore(m, from + n, true);
         m.calls = [];
         m.replaced.over = (front, old) => {
             m.calls.push([term(front, 32), term(old, 32)]);
-            return m.mixed[from];
+            return m.mixed[from + m.calls.length - 1];
         };
-        return [OUT, IN, from, blend, MORE, column];
+        return [OUT, IN, from, blend, MORE, column, n];
     };
     for (const m of execute(prepare)) {
-        yield BoolVal(m.calls.length === blend);
-        for (const [p, q] of m.calls) {
-            yield [p, m.front[from]];
-            yield [q, m.previous[from]];
+        yield BoolVal(m.calls.length === blend * n);
+        for (const [i, [p, q]] of m.calls.entries()) {
+            yield [p, m.front[from + i]];
+            yield [q, m.previous[from + i]];
         }
-        const next = blend ? m.mixed[from] : sourcePixel(m.front[from]);
-        yield* rowAfter(m, column, m.previous.with(from, next));
-        yield [m.returned, If(faintPixel(next), word(1), word(0))];
+        const next = many(n, i => blend ? m.mixed[from + i] : sourcePixel(m.front[from + i]));
+        yield* rowAfter(m, column, [...m.previous.slice(0, from), ...next]);
+        yield [m.returned, n ? oneIf(Or(next.map(faintPixel))) : word(0)];
     }
 });
 
@@ -4304,7 +4306,7 @@ function* frame_row(execute, w, blend, column) {
     }
 });
 
-proof("FRAME_COLOR", [...[0, 1, 17, 32].map(w => [w, 13]), ...alignments.map(column => [16, column])],
+proof("FRAME_COLOR", [...[0, 1, 2, 3, 4, 17, 18, 20, 32].map(w => [w, 13]), ...alignments.map(column => [16, column])],
 function* frame_clear(execute, w, column) {
     const prepare = m => {
         rowBefore(m, w, false);
