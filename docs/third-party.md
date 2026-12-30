@@ -12,8 +12,8 @@ Worker bundler does not copy documentation into the runtime module graph.
 | `raster.wasm` | Tables of the VP8 format from libwebp 1.6.0 | [Copyright](../licenses/libwebp/COPYING) and [patents](../licenses/libwebp/PATENTS) |
 | `raster.wasm` | Table of the colors in SGI LogLuv data from libtiff 4.7.2 | [License](../licenses/libtiff/LICENSE.md) |
 | `raster.wasm` | Outlines of the letters in Abel Regular | [Font and SIL Open Font License](../native/svg/font.sh), [conversion](../native/svg/font.mjs) |
-| `avif.wasm`, full entry | Tables from the text of the AV1 specification | [License](../licenses/av1-spec/LICENSE) |
-| `avif.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |
+| `avif-write.wasm` and `avif-read.wasm`, full entry | Tables from the text of the AV1 specification | [License](../licenses/av1-spec/LICENSE) |
+| `avif-library.wasm`, full entry | libavif 1.4.2 and libaom 3.15.3 | [AVIF sources](../native/complete/avif-deps.sh). The package includes the AOM patent notice. |
 | `heic.wasm`, full entry | libheif 1.23.7 and libde265 1.1.3 | [HEIC sources](../native/complete/heic-deps.sh) and [changes](../native/complete/heic.patch), [relinking instructions](relink.md) |
 
 The benchmark pages in this directory contain a few letters of Bricolage Grotesque

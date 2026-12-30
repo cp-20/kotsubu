@@ -14,4 +14,4 @@ if grep -aFl -e "$HOME/" -e "$BUILD_DIR/" -e "$here/" "$OUT_DIR"/*.wasm; then
     echo "Local paths in deployment modules" >&2
     exit 1
 fi
-wc -c "$OUT_DIR"/{raster,avif,heic}.wasm
+wc -c "$OUT_DIR"/{raster,avif-{write,read,library},heic}.wasm

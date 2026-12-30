@@ -20,7 +20,8 @@ These are means for public pictures, on an AMD EPYC 9V74. A Worker needs about t
   strongly compressed files take half as long.
 - Animations, and the rare pictures with layers or with transparency in another size, still need a library. They are as slow as
   before.
-- An app with `kotsubu` gets about 0.5 MiB larger.
+- The code for AVIF is in three modules now: one writes still pictures, one reads them, and the libraries are only loaded for
+  the rest. An app with `kotsubu` gets about 0.5 MiB larger.
 - Nothing about this decoder is proven. [This is how we test it](docs/correctness.md#avif-files).
 
 ## 0.5.0

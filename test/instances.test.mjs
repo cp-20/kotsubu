@@ -9,12 +9,12 @@ import { codec } from "../dist/engine/node.mjs";
 import { flat, png } from "./inputs.mjs";
 
 const MiB = 2 ** 20, small = png(40, 30, true), large = png(1200, 1200, true), larger = flat.movie(2000, 1200, 3);
-const avif = () => codec("avif", wasm => instantiate(wasm, jumps));
+const forAvif = () => ({ avif: codec("avif-write"), avifRead: codec("avif-read"), avifLibrary: codec("avif-library", wasm => instantiate(wasm, jumps)) });
 
 // Convert these one after another. Returns the instances of the common module, and which one each conversion had.
 async function convertAll(...conversions) {
     const made = [], had = [];
-    const api = createAPI({ avif: avif(), core: codec("raster", wasm => {
+    const api = createAPI({ ...forAvif(), core: codec("raster", wasm => {
         made.push(instantiate(wasm));
         return made.at(-1);
     }) });
@@ -38,34 +38,34 @@ test("an instance with more than 32 MiB doesn't stay", async () => {
     assert.deepEqual(had, [0, 1, 1]);
 });
 
-test("the module for AVIF stays after a still picture, but not with more than 16 MiB", async () => {
-    const made = [], api = createAPI({ core: codec("raster"), avif: codec("avif", wasm => {
-        made.push(instantiate(wasm, jumps));
-        return made.at(-1);
-    }) });
-    const had = [];
-    for (const [file, options] of [[small, {}], [large, { width: 1000 }], [small, {}], [flat.movie(400, 400, 3), {}], [small, {}], [small, {}]]) {
+test("the module that writes AVIF stays, and the libraries only come for an animation", async () => {
+    const counts = { avif: 0, avifRead: 0, avifLibrary: 0 }, had = [], api = createAPI({ core: codec("raster"), ...Object.fromEntries(Object.entries(forAvif()).map(([name, make]) => [name, () => {
+        const v = make();
+        if (!(v instanceof Promise)) counts[name]++;
+        return v;
+    }])) });
+    const { data } = await api.convert(small, { format: "avif" });
+    for (const [file, options] of [[large, { width: 1000 }], [small, {}], [data, {}], [flat.movie(400, 400, 3), {}], [small, {}], [flat.movie(40, 40, 3), {}]]) {
         await api.convert(file, { ...options, format: "avif" });
-        had.push(made.length - 1);
+        had.push(Object.values(counts).join(" "));
     }
-    assert(made[0].HEAPU8.length > 16 * MiB);
-    assert.deepEqual(had, [0, 0, 0, 0, 1, 1]);
+    assert.deepEqual(had, ["1 0 0", "1 0 0", "1 1 0", "1 1 1", "1 1 1", "1 1 2"]);
 });
 
-test("the module for AVIF doesn't work next to a large instance", async () => {
-    const { data } = await createAPI({ core: codec("raster"), avif: avif() }).convert(small, { format: "avif" });
-    // To write a file and to read one
-    for (const next of [[small, { format: "avif" }], [data]]) {
+test("the modules for AVIF don't work next to a large instance", async () => {
+    const { data } = await createAPI({ core: codec("raster"), ...forAvif() }).convert(small, { format: "avif" });
+    // To write a file, the common module works first. To read one, both work together.
+    for (const [next, expected] of [[[small, { format: "avif" }], [0, 0, 1]], [[data], [0, 1, 1]]]) {
         const { made, had } = await convertAll([large, { quality: 100 }], next, [small]);
         assert(made[0].HEAPU8.length > 20 * MiB);
-        assert.deepEqual(had, [0, 1, 1]);
+        assert.deepEqual(had, expected);
     }
 });
 
 // All orders of four steps, with instances that only have a size and grow as far as they can. This knows the size of a module
 // that waits, because then a factory that refuses isn't asked. Asking for the one for AVIF can take a large common one away.
 test("all instances together never have more memory than these sums", async () => {
-    const most = { core: 64, avif: 64, heic: 48 }, sums = { "one conversion": 0, "with AVIF": 0, "with HEIC": 0, "nobody works": 0 };
+    const most = { core: 64, avif: 64, avifRead: 64, avifLibrary: 64, heic: 48 }, sums = { "one conversion": 0, "with AVIF": 0, "with HEIC": 0, "nobody works": 0 };
     let refuse, pool;
     const make = () => {
         if (refuse) throw new Error("nothing waits");
@@ -93,13 +93,14 @@ test("all instances together never have more memory than these sums", async () =
     // The other module reads, and gives its pixels to the common one. This is the sum when they start. The memory for the result comes on top of it.
     const read = (name, kind) => async () => {
         const all = await pool.use(["core", name], found => size(found.core) + grow(found[name], most[name]));
-        count(kind, all + (name === "avif" ? 0 : await waiting("avif")));
+        count(kind, all + await waiting("avif"));
     };
     const steps = [
-        ...[3, 16, 20, 32, 33, 64].map(to => () => work(to)), write(3, 16), write(20, 17), write(64, 64), read("avif", "with AVIF"), read("heic", "with HEIC"),
+        ...[3, 16, 20, 32, 33, 64].map(to => () => work(to)), write(3, 16), write(20, 17), write(64, 64), read("avifRead", "with AVIF"),
+        read("avifLibrary", "with AVIF"), read("heic", "with HEIC"),
     ];
     for (let order = 0; order < steps.length ** 4; order++) {
-        pool = modules({ core: make, avif: make, heic: make });
+        pool = modules({ core: make, avif: make, avifRead: make, avifLibrary: make, heic: make });
         for (let i = 0, rest = order; i < 4; i++, rest = Math.floor(rest / steps.length)) {
             await steps[rest % steps.length]();
             pool.done();
@@ -110,5 +111,5 @@ test("all instances together never have more memory than these sums", async () =
         count("one conversion", most.core + avif);
     }
     // The limit for instances that stay only changes the last one.
-    assert.deepEqual(sums, { "one conversion": 64 + 16, "with AVIF": 16 + 64, "with HEIC": 16 + 16 + 48, "nobody works": 32 + 16 });
+    assert.deepEqual(sums, { "one conversion": 64 + 16, "with AVIF": 16 + 16 + 64, "with HEIC": 16 + 16 + 48, "nobody works": 32 + 16 });
 });

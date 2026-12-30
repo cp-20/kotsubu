@@ -33,7 +33,7 @@ declare -A sources=(
     [avif-reader]='test/avif-wild avif-colors avif-file avif-reader av1/coefficients av1/decoder av1/headers av1/modes av1/motion av1/noise av1/transforms areas lanczos marks resize shrink strips'
     [samples]='tiff-tags tiff-samples tiff-pixels tiff-rows tiff-lzw tiff-fax tiff-log tiff-jpeg jpeg-reader jpeg-data jpeg-wide planes lanczos zlib-reader'
 )
-# The libraries of avif.wasm
+# The libraries of avif-library.wasm
 avif="-I$AVIF_BUILD_DIR/prefix/include -L$AVIF_BUILD_DIR/prefix/lib -lavif -laom -Wl,--wrap=aom_codec_enc_config_default"
 declare -A libraries=([av1-encoder]=${avif% *} [avif-writer]=${avif% *} [av1-decoder]=${avif% *} [avif-reader]=$avif)
 # These also run with -O3: with the assembly, or because the compiler treats floats in another way then.

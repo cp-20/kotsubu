@@ -125,9 +125,11 @@ unset KEEP
   [draw.c](native/svg/draw.c) walks through the elements, and
   [paint.c](native/svg/paint.c) fills the areas that [cover.c](native/svg/cover.c)
   finds for each outline.
-- AVIF and HEIC have modules and memories of their own. The one for AVIF has [our encoder](native/av1/encoder.c) and [our
-  decoder](native/av1/decoder.c) for still pictures. [avif-writer.c](native/avif-writer.c) puts the data into a file, and
-  [avif-reader.c](native/avif-reader.c) makes pixels of it. Libraries do the rest.
+- AVIF and HEIC have modules and memories of their own. AVIF has three, which [avif-link.sh](native/complete/avif-link.sh)
+  makes. `avif-write.wasm` has [our encoder](native/av1/encoder.c) for still pictures, and
+  [avif-writer.c](native/avif-writer.c) puts the data into a file. `avif-read.wasm` has [our
+  decoder](native/av1/decoder.c) for them, and [avif-reader.c](native/avif-reader.c) makes pixels of its data. The
+  libraries for all other files are in `avif-library.wasm`.
 - [Rules.lean](native/proofs/Rules.lean) has the rules for sizes and for the
   memory. [Write.lean](native/proofs/Write.lean) generates code for C and
   JavaScript from them. [Claims.lean](native/proofs/Claims.lean) tells what is

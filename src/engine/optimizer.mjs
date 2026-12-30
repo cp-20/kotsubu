@@ -1,5 +1,5 @@
 import { CLEAN, DRAW, convert, convertSvg } from "./core.mjs";
-import { readAvif, writeAvif, readHeic } from "./render.mjs";
+import { readAvif, readRareAvif, writeAvif, readHeic } from "./render.mjs";
 import { choose } from "./choose.mjs";
 import { bounded, fitHeight, fitWidth } from "./geometry.mjs";
 import { jpegStart } from "./policy.mjs";
@@ -9,22 +9,22 @@ import { nativeMovie } from "./sequence.mjs";
 export function createOptimizer(m) {
     // `needed` says what an SVG file becomes.
     async function candidate(run, bytes, kind, p, needed) {
-        const common = p.format === "avif" ? ["core", "avif"] : ["core"];
-        const use = (more, work) => run([...common, ...more], work);
         let output;
         if (kind === "svg") {
-            output = await use([], ({ core }) => convertSvg(core, bytes, p, needed));
+            output = await run(["core"], ({ core }) => convertSvg(core, bytes, p, needed));
             if (output.vector) output.vector = shorterVector(output.vector) ?? output.vector;
         } else if (kind === "avif") {
-            output = await use(["avif"], ({ core, avif }) => readAvif(core, avif, bytes, p));
+            output = await run(["core", "avifRead"], ({ core, avifRead }) => readAvif(core, avifRead, bytes, p));
+            if (output.status === 415)
+                output = await run(["core", "avifLibrary"], ({ core, avifLibrary }) => readRareAvif(core, avifLibrary, bytes, p));
         } else if (kind === "heic") {
-            output = await use(["heic"], ({ core, heic }) => readHeic(core, heic, bytes, p));
+            output = await run(["core", "heic"], ({ core, heic }) => readHeic(core, heic, bytes, p));
         } else {
             // The readers of JPEG files want the start marker at once.
             const file = kind === "jpeg" ? bytes.subarray(jpegStart(bytes)) : bytes;
-            output = await use([], ({ core }) => convert(core, file, kind, p));
+            output = await run(["core"], ({ core }) => convert(core, file, kind, p));
             if (output.status === 409 && p.format === "avif")
-                output = await use([], ({ core, avif }) => nativeMovie(core, bytes, kind, p, avif));
+                output = await run(["core", "avifLibrary"], ({ core, avifLibrary }) => nativeMovie(core, bytes, kind, p, avifLibrary));
         }
         if (output.kind === "rgba") {
             const encoded = await run(["avif"], ({ avif }) => writeAvif(avif, output, p));

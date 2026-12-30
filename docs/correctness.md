@@ -228,7 +228,8 @@ These things are not covered:
   [The details](proofs.md#memory-safety) say what is proven about such a list, and which tests look at the rest.
   All other functions of these two parts have a proof. The run of all proofs fails if one has none
   and isn't in [this list](../native/proofs/memory/unproven.txt).
-- **Our [reader](../native/avif-reader.c) and [writer](../native/avif-writer.c) for AVIF.** They work in the module for AVIF, and have [only tests](#avif-files).
+- **Our [reader](../native/avif-reader.c) and [writer](../native/avif-writer.c) for AVIF.** Each of them works in a module of
+  its own, and has [only tests](#avif-files).
 - **The libraries for AVIF and HEIC,** and [our code](../native/complete/heic.cpp) around the one for HEIC. They work in modules of their own, and can't write
   into the memory of the common one. The proofs of our code for AVIF take as given that libavif does
   what [a model](../native/proofs/memory/avif-model.h) says.
@@ -287,8 +288,8 @@ These things are not covered:
   of that. A larger one would end with `LIMIT_EXCEEDED`.
 - **SVG files.** A drawing can need any amount, because each layer and each filter
   has its own pixels.
-- **AVIF and HEIC.** Their modules can have 64 and 48 MiB. Their limits come from
-  measurements.
+- **AVIF and HEIC.** Each module for AVIF can have 64 MiB, and the one for HEIC 48. Their limits come
+  from measurements.
 - **The memory and the CPU time of a whole Worker,** which Cloudflare limits.
 
 ## Time
@@ -397,8 +398,8 @@ their sources, by [the rules above](#a-correct-result).
 ### AVIF files
 
 [Our reader](../native/avif-reader.c) and [our writer](../native/avif-writer.c) are for still pictures. Nothing about them is
-proven, not even that they stay in their memory. Their module has a memory of its own, so a mistake there can't change data of
-the common one. These tests run for each change, with sanitizers:
+proven, not even that they stay in their memory. Their modules have memories of their own, so a mistake there can't change data
+of the common one. These tests run for each change, with sanitizers:
 
 - Frames with random settings and random data go through [the decoder](../native/test/av1-decoder.c), and through libaom. Each
   sample has to be the same, for 8, 10 and 12 bits, all kinds of filters and film grain. Only frames with impossible numbers

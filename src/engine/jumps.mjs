@@ -1,4 +1,4 @@
-// The module for AVIF needs longjmp(), with which libaom leaves its functions after an
+// The module with the libraries for AVIF needs longjmp(), with which libaom leaves its functions after an
 // error. Emscripten compiles that to an exception of JavaScript. A function that setjmp()
 // has to protect is called through invoke_…(), which gets its place in the table and its
 // arguments.
