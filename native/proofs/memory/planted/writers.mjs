@@ -2,6 +2,20 @@
 import { calls, keeps, some, value } from "./reasons.mjs";
 
 export default [
+    ["a new output piece starts linked to itself", "output.c", "new_piece", "(Piece) { .data = (uint8_t *) (p + 1), .room = room }", "(Piece) { .next = p, .data = (uint8_t *) (p + 1), .room = room }", value],
+    ["the last piece forgets its new successor", "output.c", "append", "last->next = p;", "last->next = p->next;", "the new piece follows the last used piece and precedes any unused ones"],
+    ["the first piece is never linked into the output", "output.c", "append", "else\n\t\to->first = p;\n\to->last = p;", "else\n\t\to->first = NULL;\n\to->last = p;", "the new piece follows the last used piece and precedes any unused ones"],
+    ["appending a piece loses the unused tail", "output.c", "append", "p->next = last->next;", "p->next = NULL;", "the new piece follows the last used piece and precedes any unused ones"],
+    ["a reused piece still contains its old data", "output.c", "last_piece", "left->size = 0;", "left->size = left->room;", "an old piece is empty when it becomes active again"],
+    ["one accepted byte at the end is not published", "output.c", "output_used", "p->size += now;", "p->size += now - !!now;", "the last piece grows by exactly the accepted length"],
+    ["the transferred block is missing a byte", "output.c", "output_take", "p->size = p->room = n;", "p->size = n - 1; p->room = n;", "the owner publishes the whole transferred block"],
+    ["the replacement skips a middle piece", "output.c", "output_replace", "p->next = o->first;", "p->next = first->next;", "the new prefix leads to the whole remainder and its original successor"],
+    ["a separate block keeps the old prefix", "output.c", "output_replace", "memmove(first->data, first->data + old, first->size);", "memmove(first->data, first->data, first->size);", "move the suffix of a separate piece back to its start"],
+    ["no bytes are moved when shortening a separate piece", "output.c", "output_replace", "memmove(first->data, first->data + old, first->size);", "(void) first;", "the new prefix leads to the whole remainder and its original successor"],
+    ["the trimmed block forgets its next piece", "output.c", "output_replace", "first->size -= old;", "first->size -= old;\n\tfirst->next = NULL;", "the new prefix leads to the whole remainder and its original successor"],
+    ["cutting a file releases only the next piece", "output.c", "drop_next", "last->next = p->next;", "last->next = NULL;", "removing a piece retains its successor"],
+    ["cutting before the end always clears the last piece", "output.c", "output_cut", "last->size = end.at;", "last->size = 0;", "the retained prefix ends at the saved cursor"],
+    ["a saved cursor drops the last piece offset", "output.c", "output_end", "return (Place) { p, p ? p->size : 0 only_proof(, o->size) };", "return (Place) { p, 0 only_proof(, o->size) };", value],
     ["a match is counted at the following distance", "deflate-parts.c", "next_piece", "u->distances[s.distance % (DISTANCES + 2)]++;", "u->distances[(s.distance + 1) % (DISTANCES + 2)]++;", keeps],
     ["a single match adds two uses to its distance", "deflate-parts.c", "next_piece", "u->distances[s.distance % (DISTANCES + 2)]++;", "u->distances[s.distance % (DISTANCES + 2)] += 2;", keeps],
     ["only one pair index reaches the append", "deflate-blocks.c", "append_pairs", "read->places = at;", "read->places = (uint16_t) at;", value],

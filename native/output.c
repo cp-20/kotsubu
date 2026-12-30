@@ -25,13 +25,14 @@ copy_bytes(uint8_t *to, const uint8_t *from, size_t n only_proof(, uint32_t i))
 static void
 append(Output *o, Piece *p)
 PROMISE(
-	needs(object(o, sizeof(Output)) && PIECE(p))
+	needs(object(o, sizeof(Output)) && PIECE(p) && !p->next)
 	USE_END(o)
 	writes(pointer(o->first), pointer(o->last), o->left, pointer(p->next); o->last != NULL: pointer(o->last->next))
 	gives(points(o->last, p) && o->left == p->room - p->size)
 )
 {
 	Piece *const last = piece_at(o->last);
+	only_proof(const Piece *const front = o->first, *const after = last ? last->next : NULL;)
 	only_proof(o->changing = 1; o->left = p->room - p->size;)
 	if (last) {
 		p->next = last->next;
@@ -40,7 +41,11 @@ PROMISE(
 	else
 		o->first = p;
 	o->last = p;
-	only_proof(check_last(o, p);)
+	only_proof(
+		__CPROVER_assert(p->next == after && (last ? last->next == p && o->first == front : o->first == p),
+			"the new piece follows the last used piece and precedes any unused ones");
+		check_last(o, p);
+	)
 }
 
 /* If the old piece has enough room we lend it to the caller. Only the
@@ -71,6 +76,7 @@ PROMISE(
 	if (left && left->room >= least) {
 		only_proof(o->changing = 1;)
 		left->size = 0;
+		only_proof(__CPROVER_assert(!left->size, "an old piece is empty when it becomes active again");)
 		check_piece(left);
 		o->last = left;
 		only_proof(o->left = left->room;)
@@ -107,8 +113,10 @@ output_used(Output *o, size_t n)
 	Piece *const p = last_at(o);
 	only_proof(o->changing = 1;)
 	const size_t most = p ? p->room - p->size : 0, now = n < most ? n : most;
+	only_proof(const size_t used = p ? p->size : 0;)
 	if (p) {
 		p->size += now;
+		only_proof(__CPROVER_assert(p->size == used + now, "the last piece grows by exactly the accepted length");)
 		check_piece(p);
 	}
 	fits_memory(o->size, now);
@@ -227,6 +235,7 @@ output_take(Output *o, void *data, size_t n)
 	}
 	p->data = p->block = data;
 	p->size = p->room = n;
+	only_proof(__CPROVER_assert(p->data == data && p->size == n, "the owner publishes the whole transferred block");)
 	check_piece(p);
 	append(o, p);
 	fits_memory(o->size, n);
@@ -234,6 +243,17 @@ output_take(Output *o, void *data, size_t n)
 	only_proof(output_notes(o, data, n);)
 	return 1;
 }
+
+#ifdef CBMC
+/* For a separate block the address has to stay where free() expects
+ * it. Check the actual range passed to the overlapping copy. */
+#define memmove(to_, from_, n_) ({ \
+	__CPROVER_assert((to_) == original && (from_) == original + old && (n_) == kept, \
+		"move the suffix of a separate piece back to its start"); \
+	moved_suffix = 1; \
+	memmove(to_, from_, n_); \
+})
+#endif
 
 /* The first piece can also be the last. Proof: inline piece_at */
 uint8_t *
@@ -248,7 +268,13 @@ output_replace(Output *o, size_t old, size_t n)
 	p->size = n;
 	p->next = o->first;
 	check_piece(p);
-	only_proof(o->changing = 1;)
+	only_proof(
+		o->changing = 1;
+		const uint8_t *const original = first->data;
+		const Piece *const successor = first->next;
+		const size_t kept = first->size - old;
+		int moved_suffix = 0;
+	)
 	first->size -= old;
 	/* The data of a separate block stays at its start. */
 	if (first->block)
@@ -261,11 +287,18 @@ output_replace(Output *o, size_t old, size_t n)
 	only_proof(o->left = o->first == o->last ? first->room - first->size : o->left;)
 	o->first = p;
 	o->size += n - old;
+	only_proof(__CPROVER_assert(o->first == p && p->size == n && p->next == first && first->next == successor &&
+		first->size == kept && (first->block ? moved_suffix && first->data == original : !moved_suffix && first->data == original + old),
+		"the new prefix leads to the whole remainder and its original successor");)
 	/* What was behind the old bytes follows the new ones. */
 	only_proof(if ((uint32_t) output_source >= old && (uint32_t) output_place - n == (uint32_t) output_source - old) o->seen = o->source;)
 	only_proof(check_last(o, o->last);)
 	return p->data;
 }
+
+#ifdef CBMC
+#undef memmove
+#endif
 
 const uint8_t *
 output_start(const Output *o, size_t n)
@@ -295,6 +328,7 @@ PROMISE(
 	if (!p)
 		return 0;
 	last->next = p->next;
+	only_proof(__CPROVER_assert(last->next == p->next, "removing a piece retains its successor");)
 	free(p->block);
 	free(p);
 	return 1;
@@ -306,6 +340,7 @@ output_cut(Output *o, Place end, size_t size)
 	Piece *const last = (Piece *) source_at(o, &end);
 	if (!last || end.at > last->size)
 		return;
+	only_proof(const Piece *const front = o->first;)
 	only_proof(o->changing = 1;)
 	while (drop_next(last))
 	LOOP(writes(pointer(last->next), heap) lessens(heap_now))
@@ -314,7 +349,11 @@ output_cut(Output *o, Place end, size_t size)
 	check_piece(last);
 	o->last = last;
 	o->size = size;
-	only_proof(o->left = last->room - end.at;)
+	only_proof(
+		__CPROVER_assert(o->first == front && o->last == last && last->size == end.at && o->size == end.number,
+			"the retained prefix ends at the saved cursor");
+		o->left = last->room - end.at;
+	)
 	check_last(o, o->last);
 }
 

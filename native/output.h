@@ -203,6 +203,7 @@ PROMISE(
 	needs(object(o, sizeof(Output)))
 	writes()
 	gives(returned.number == (uint32_t) o->size)
+	AT_END(gives(returned.at == (returned.piece ? returned.piece->size : 0)))
 );
 
 /* Go back to a place that output_end() returned, when there was already a piece, and to the size
@@ -341,7 +342,7 @@ PROMISE(
 	needs(1)
 	writes(heap)
 	gives(returned != NULL || heap_can_fail || room > LARGEST_PIECE)
-	gives(returned == NULL || (PIECE(returned) && returned->room == room && returned->size == 0))
+	gives(returned == NULL || (PIECE(returned) && returned->room == room && returned->size == 0 && !returned->next))
 );
 /* Copies next to calls that return new memory would take the prover very long. It only looks at byte i. */
 void copy_bytes(uint8_t *to, const uint8_t *from, size_t n only_proof(, uint32_t i))
