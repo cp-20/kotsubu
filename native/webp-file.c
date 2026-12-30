@@ -61,6 +61,8 @@ PROMISE(
 	needs(place.at <= 1 << 28 && place.size <= 1 << 28 && object(data, place.at + place.size) && object(p, sizeof(*p)))
 	writes(p->data, p->lossless, p->w, p->h, p->translucent)
 	gives(p->data.at == place.at && p->data.size == place.size)
+	gives(!returned || !WEBP_PICTURE_HEADER(data + place.at, place.size, lossless))
+	gives(returned || (p->lossless == lossless && (lossless || p->translucent == !!p->alpha.at)))
 	gives(returned || (place.size >= 5 && p->w >= 1 && p->w <= 1 << 14 && p->h >= 1 && p->h <= 1 << 14))
 	gives(returned || (lossless ? place.size >= 5 && p->w == (int) (1 + WEBP_FOUR(data, place.at + 1) % 16384) && p->h == (int) (1 + WEBP_FOUR(data, place.at + 1) / 16384 % 16384) :
 		place.size >= 10 && p->w == (int) (WEBP_TWO(data, place.at + 6) % 16384) && p->h == (int) (WEBP_TWO(data, place.at + 8) % 16384)))

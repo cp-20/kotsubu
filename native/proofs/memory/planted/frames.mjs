@@ -7,6 +7,10 @@ const loop = /keeps\(\) isn't true after a pass|Check invariant after step for l
 const webp = "		count_frame(sum, f.place, f.gone);\n", apng = "		count_frame(sum, f.rect, f.gone);\n";
 
 export default [
+    ["a short VP8L frame needs 32 bytes just for its header", "webp-file.c", "webp_picture", "place.size < 5 || d[0] != 0x2f", "place.size < 32 || d[0] != 0x2f", gives],
+    ["a valid VP8 key frame is required to have zero version bits", "webp-file.c", "webp_picture", "place.size < 10 || d[0] & 1", "place.size < 10 || d[0] & 7", gives],
+    ["a lossy frame is always said to have no alpha", "webp-file.c", "webp_picture", "p->translucent = p->alpha.at > 0;", "p->translucent = 0;", gives],
+    ["a VP8 picture of width 31 is called damaged", "webp-file.c", "webp_picture", "return p->w && p->h ? 0 : 422;", "return p->w && p->w != 31 && p->h ? 0 : 422;", gives],
     ["a WebP frame is cleared even when it was to stay", "webp-animation.c", "webp_next", "if (a->gone)\n\t\tclear_place(a);", "if (!a->gone)\n\t\tclear_place(a);", "clear the preceding rectangle exactly on disposal"],
     ["a WebP frame mixes with the background after replacing it", "webp-animation.c", "webp_next", "f.blend && !alone only_proof", "(f.blend || alone) only_proof", calls("draw_webp")],
     ["a lossy WebP frame with alpha hides earlier colors", "webp-animation.c", "webp_next", "!f.picture.lossless && !f.picture.translucent", "!f.picture.lossless", calls("draw_webp")],
@@ -60,6 +64,18 @@ export default [
 
 /** For lean.mjs: is the program itself wrong? */
 export const programs = [
+    ["a frame with fewer than 64 bytes cannot have an ANMF header", "proofs/memory/webp-accepted.h", "Spec.WebpAccepted", "((size) >= 16)", "((size) >= 64)"],
+    ["a VP8L header has to begin with 0x30", "proofs/memory/webp-accepted.h", "Spec.WebpAccepted", "(d)[0] == 47", "(d)[0] == 48"],
+    ["the frame tag of a VP8 picture uses its version bit", "proofs/memory/webp-accepted.h", "Spec.WebpAccepted", "(d)[0] % 2 == 0", "(d)[0] % 4 == 0"],
+    ["a VP8 picture starts its code one byte too late", "proofs/memory/webp-accepted.h", "Spec.WebpAccepted", "(d)[3] == 157", "(d)[4] == 157"],
+    ["a one-column VP8 frame is deemed too narrow", "proofs/memory/webp-accepted.h", "Spec.WebpAccepted", "WEBP_KEY(d, 6) &&", "WEBP_KEY(d, 6) > 1 &&"],
+    ["a WebP frame cannot end exactly at the right edge", "proofs/memory/webp-accepted.h", "Spec.WebpAccepted", "(x) + (width) <= (w)", "(x) + (width) < (w)"],
+    ["a WebP frame checks its bottom against the width", "proofs/memory/webp-accepted.h", "Spec.WebpAccepted", "(y) + (height) <= (h)", "(y) + (height) <= (w)"],
+    ["an exact five-byte VP8L header is deemed too short", "proofs/memory/webp-accepted.h", "Spec.WebpAccepted", "(n) >= 5", "(n) >= 6"],
+    ["the WebP reader looks for a picture in the chunk header", "proofs/Spec/WebpAccepted.lean", "Spec.WebpAccepted", "(behind data (within.picture + 8))", "(behind data (within.picture + 3))"],
+    ["the inner WebP walk begins one byte late", "proofs/Spec/WebpAccepted.lean", "Spec.WebpAccepted", "(Followed.webpSaysInside any s data now.frame)", "(Followed.webpSaysInside any s data (now.frame + 1))"],
+    ["a WebP frame can be requested at the end of the animation", "proofs/Spec/WebpAccepted.lean", "Spec.WebpAccepted", "(more : n < m.steps.length)", "(more : n ≤ m.steps.length)"],
+    ["a frame whose predecessor was the last can count as a new frame", "proofs/Spec/WebpAccepted.lean", "Spec.WebpAccepted", "now.frames = n ∧ now.ended ≠ 0 ∨ now.frames = n + 1", "now.frames = n ∧ now.ended = 0 ∨ now.frames = n + 1"],
     ["the WebP reader skips the first blend one frame too late", "proofs/memory/webp-alone.h", "Spec.WebpAlone", "(!(index) ||", "((index) == 1 ||"],
     ["a previous WebP frame hides everything without being cleared", "proofs/memory/webp-alone.h", "Spec.WebpAlone", "((gone) && ((alone) || (covered)))", "((alone) || (covered))"],
     ["a WebP frame that spans the canvas always hides it", "proofs/memory/webp-alone.h", "Spec.WebpAlone", "((full) && (!(blend) || (opaque)))", "(full)"],

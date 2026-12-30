@@ -9,6 +9,7 @@
 #include "rect.h"
 #ifdef CBMC
 #include "proofs/memory/webp-walk.h"
+#include "proofs/memory/webp-accepted.h"
 #endif
 
 /* The data of a chunk in the file. `at` is 0 if there is no such chunk. */
