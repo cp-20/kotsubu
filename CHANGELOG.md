@@ -6,16 +6,16 @@
 
 | Public pictures that we didn't tune with | Bytes, against the default (WebP, Q90) | Against WebP at Q80 |
 | --- | ---: | ---: |
-| 195 photos, 360 pixels | -45 % | -21 % |
-| 135 screenshots | -47 % | -32 % |
+| 195 photos, 360 pixels | -46 % | -22 % |
+| 135 screenshots | -46 % | -30 % |
 | 40 charts | -14 % | -10 % |
 | 55 icons | -50 % | -39 % |
-| 24 scans | -47 % | -27 % |
-| All 449 | -46 % | -24 % |
+| 24 scans | -47 % | -28 % |
+| All 449 | -46 % | -25 % |
 
 This isn't the same look: the mean of SSIMULACRA2 is 80 points, where Q80 has 84 and Q90 has 88. Its authors
 [say of 80 points](https://github.com/cloudinary/ssimulacra2#usage) that an average observer doesn't notice a difference side by side.
-Some pictures have less: 17 of the 449 are below 71 points, and 6 at Q80. If you want more, keep a number as `quality`: `format: "auto"`
+Some pictures have less: 12 of the 449 are below 71 points, and 6 at Q80. If you want more, keep a number as `quality`: `format: "auto"`
 works with that, too. The mean CPU time on an AMD EPYC 9V74 was 6.9 ms instead of 6.4.
 
 **`quality: "auto"` finds the quality that a picture needs.** One number for all pictures is too much for some and too little for others.
