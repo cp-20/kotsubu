@@ -59,7 +59,6 @@ static uint16_t size_end[MAX_BITS + 1], size_symbol[SORTED], size_word[SIZES];
 static uint32_t size_table[SIZE_ROOM];
 #ifdef CBMC
 /* For the proofs: the first codeword with n bits, see zlib-codes.h */
-static unsigned no_room;               /* so many entries a second table needs, if that's more than it has. That never happens, see test/enough.mjs. */
 static uint32_t litlen_firsts[MAX_BITS + 1], distance_firsts[MAX_BITS + 1], size_firsts[MAX_BITS + 1];
 #endif
 /* For the tokens: where the literals with n bits end in the sorted symbols. And
@@ -164,7 +163,7 @@ anything(distance_k);
 /* In lists of changes, pointers and what they point to come first. For the solver, each of them could
  * change all variables in front of it. */
 #define ZLIB_POINTERS pointer(owner), pointer(followed)
-#define ZLIB_TABLES reach, no_room, built_fixed, size_table HIDDEN(fixed_litlen_ranks, fixed_distance_ranks) ALSO(fixed_say) \
+#define ZLIB_TABLES reach, built_fixed, size_table HIDDEN(fixed_litlen_ranks, fixed_distance_ranks) ALSO(fixed_say) \
 	HIDDEN(litlen_size, litlen_more, litlen_end, litlen_symbol, litlen_firsts, TOKEN_TABLES) \
 	HIDDEN(distance_size, distance_table, distance_more, distance_end, distance_symbol, distance_word, distance_firsts) \
 	HIDDEN(SIZE_TABLES, ranks) ALSO(tokens_say) ALSO(distance_say) ALSO(codes_say) ALSO(same_say) ALSO(sizes_say)
@@ -598,6 +597,9 @@ PROMISE( \
  * lowest number, so the others with these first bits follow. */
 typedef struct { unsigned start, bits, prefix; } Part;
 enum { NO_PREFIX = -1 };
+#ifdef CBMC
+#include "proofs/memory/zlib-room.h"
+#endif
 
 /* How many bits do the codewords from number i on have behind their first ones? */
 #define PART_BITS(name, MOST, BITS) \
@@ -683,9 +685,11 @@ PROMISE( \
 	needs(length > BITS && length <= MAX_BITS && IN_ROW(name##_end, i, length) && IS_WORD(name##_firsts, name##_end, code, i, length)) \
 	needs(UP_TO(BITS) && MORE(name##_size) && PART_INSIDE(name, BITS, p) && PART_NEAR(name, BITS, p, i, length)) \
 	needs(PARTS_ENTERED(name, first, BITS, p, i) && name##_WORDS(i)) \
-	writes(whole(p), whole(first), name##_more, name##_size, name##_word, no_room, ##__VA_ARGS__) \
-	gives(returned || no_room > ROOM) \
+	needs(WITHIN_COST(name, BITS, p)) \
+	writes(whole(p), whole(first), name##_more, name##_size, name##_word, ##__VA_ARGS__) \
+	gives(returned) \
 	gives(!returned || (UP_TO(BITS) && MORE(name##_size) && PART_INSIDE(name, BITS, p))) \
+	gives(WITHIN_COST(name, BITS, p)) \
 	gives(!returned || PART_NEAR(name, BITS, p, i + 1, length)) \
 	gives(!returned || PARTS_ENTERED(name, first, BITS, p, i + 1)) \
 	gives(!returned || name##_WORDS(i + 1)) \
@@ -696,8 +700,8 @@ PROMISE( \
 	if (prefix != p->prefix) { \
 		const int bits = name##_part_bits(i, length); \
 		BECAUSE(LATER_ROW(name, BITS + bits, its_n)); \
+		BECAUSE(name##_charge(p->prefix, prefix, name##_size, bits)); \
 		if (name##_size + (1u << bits) > ROOM) { \
-			BECAUSE(no_room = name##_size + (1u << bits)); \
 			return 0; \
 		} \
 		*p = (Part) { name##_size, bits, prefix }; \
@@ -716,8 +720,8 @@ PROMISE( \
 	needs(CODE_RIGHT(name##_firsts, name##_end, MOST) && CODE_COMPLETE(name) && UP_TO(BITS) && MORE(name##_size) && !name##_size) \
 	needs(IS_NEXT(name##_firsts, name##_end, code, name##_end[BITS], BITS + 1)) \
 	needs(SHORT_ENTERED(name, BITS) && name##_WORDS(name##_end[BITS])) \
-	writes(whole(first), name##_more, name##_size, name##_word, no_room, ##__VA_ARGS__) \
-	gives(returned || no_room > ROOM) \
+	writes(whole(first), name##_more, name##_size, name##_word, ##__VA_ARGS__) \
+	gives(returned) \
 	gives(!returned || (UP_TO(BITS) && MORE(name##_size))) \
 	gives(!returned || ALL_ENTERED(name, first, BITS)) \
 	gives(!returned || name##_WORDS(name##_end[MAX_BITS])) \
@@ -728,10 +732,11 @@ PROMISE( \
 	BECAUSE(LATER_ROW(name, BITS, its_n)); \
 	for (int i = name##_end[BITS]; i < name##_end[MAX_BITS]; i++) \
 	LOOP( \
-		writes(i, code, p, length, whole(first), name##_more, name##_size, name##_word, no_room, ##__VA_ARGS__) \
+		writes(i, code, p, length, whole(first), name##_more, name##_size, name##_word, ##__VA_ARGS__) \
 		keeps(length > BITS && length <= MAX_BITS && i >= name##_end[length - 1] && i <= name##_end[length]) \
 		keeps(IS_NEXT(name##_firsts, name##_end, code, i, length)) \
 		keeps(UP_TO(BITS) && MORE(name##_size) && PART_INSIDE(name, BITS, &p) && PART_NEAR(name, BITS, &p, i, length)) \
+		keeps(WITHIN_COST(name, BITS, &p)) \
 		keeps(PARTS_ENTERED(name, first, BITS, &p, i) && name##_WORDS(i)) \
 		lessens(MOST - i) \
 	) \
@@ -763,7 +768,10 @@ FIRST_TABLE(distance, DISTANCES, DISTANCE_BITS, DISTANCE_UP_TO, reach <= ZLIB_HI
 PART_BITS(distance, DISTANCES, DISTANCE_BITS)
 APPEND(distance, DISTANCE_BITS, DISTANCE_ROOM, DISTANCE_UP_TO, DISTANCE_MORE)
 FILL_PART(distance, DISTANCE_BITS, DISTANCE_ROOM, DISTANCE_UP_TO, DISTANCE_MORE)
+
+/* Proof: separate; parts 3 */
 ENTER(distance, DISTANCES, DISTANCE_BITS, DISTANCE_ROOM, DISTANCE_UP_TO, DISTANCE_MORE, distance_table, DISTANCE_LINK, reach)
+
 SECOND_TABLE(distance, DISTANCES, DISTANCE_BITS, DISTANCE_ROOM, DISTANCE_UP_TO, DISTANCE_MORE, distance_table, reach)
 
 /* ---- Tokens ---- */
@@ -1076,7 +1084,10 @@ PROMISE(
 PART_BITS(litlen, SYMBOLS, TOKEN_BITS)
 APPEND(litlen, TOKEN_BITS, LITLEN_ROOM, TOKENS_UP_TO, LITLEN_MORE)
 FILL_PART(litlen, TOKEN_BITS, LITLEN_ROOM, TOKENS_UP_TO, LITLEN_MORE)
+
+/* Proof: separate; parts 3 */
 ENTER(litlen, SYMBOLS, TOKEN_BITS, LITLEN_ROOM, TOKENS_UP_TO, LITLEN_MORE, tokens, LITLEN_LINK)
+
 SECOND_TABLE(litlen, SYMBOLS, TOKEN_BITS, LITLEN_ROOM, TOKENS_UP_TO, LITLEN_MORE, tokens)
 
 /* Sort the symbols of this block. These return 0 if there is no such code. */
@@ -1137,7 +1148,7 @@ PROMISE(
 	gives(ZLIB_TABLES_RIGHT && ZLIB_OWNS(z))
 	gives(returned ? owner == z : owner == NULL)
 	needs(!said_follows || (SAID_LISTS && SAID_SIZES(z)))
-	gives(!said_follows || (returned ? SAME_CODES : no_room > DISTANCE_ROOM))
+	gives(!said_follows || (returned && SAME_CODES))
 )
 {
 	/* A dynamic code has at most 286 symbols. Only the fixed one has 288. */
@@ -1449,7 +1460,7 @@ PROMISE(
 	needs(!said_follows || (SAID_LISTS && litlen == said_literal_count && distant == said_distance_count && SAME_SIZES(sizes, said_lengths, litlen + distant)))
 	writes(pointer(owner), z->litlen, z->distances HIDDEN(z->sizes), ZLIB_TABLES ALSO(small_say))
 	gives(ZLIB_TABLES_RIGHT && ZLIB_SIZES(z) && ZLIB_OWNS(z) && (!returned || owner == z))
-	gives(!said_follows || (returned ? SAME_CODES : no_room > DISTANCE_ROOM))
+	gives(!said_follows || (returned && SAME_CODES))
 )
 {
 	memcpy(z->sizes, sizes, sizeof(z->sizes));
@@ -1475,7 +1486,7 @@ PROMISE(
 	gives(ZLIB_SIZES(z) && ZLIB_OWNS(z))
 	gives(!returned || (z->state == STORED && z->used == 0) || (z->state == CODES && owner == z))
 	gives(said.status == SAYS_WRONG || (said.status == SAYS_SHORT ? said.size < said.gone + before(z->at) + ZLIB_HEAD && (!returned || 8 * said.gone + BITS_BEFORE(z) > 8 * said.size) :
-		returned ? HEAD_FOLLOWS(z) : no_room > DISTANCE_ROOM))
+		returned && HEAD_FOLLOWS(z)))
 	gives(STAYS_WRONG)
 )
 {

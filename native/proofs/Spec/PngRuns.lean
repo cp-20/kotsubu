@@ -41,7 +41,7 @@ png-reader.c, png-reader.h and memory/png-rows.h. Text in quotes is that of an a
 | `zlib_read()`: `ZLIB_MORE` | `ENDS_LIKE`: `said.waits`. This can also happen when there is enough, if a block has just ended. Or `follows`, then it can wait anywhere. | `call` with `back` |
 | `follows` | `PNG_DATA`: "only wait for the data of a next chunk that has some" | `more` |
 | `zlib_read()`: `ZLIB_END` | `ENDS_LIKE`, `ENDS_AMISS` | `call`, if the stream is complete |
-| `zlib_read()`: `ZLIB_ERROR` | `ENDS_LIKE`: the stream is wrong. A program counts all codes to show that the tables are large enough (docs/proofs.md). | `call`, if the stream is wrong |
+| `zlib_read()`: `ZLIB_ERROR` | `ENDS_LIKE`: the stream is wrong. The bounds in `distance_total` and `litlen_total` cover the second tables. Each `_charge` accounts for one more prefix. | `call`, if the stream is wrong |
 | `read_pixels()`: `r->fed` | "advance only on MORE" | `call` |
 | `read_pixels()`: earlier pixels | `PNG_SHOWN` | `slots` only change in `decode` |
 | `read_image_data()`, the next chunk | `PNG_DATA_STATUS`, `png_info_answer()`: "the next chunk follows", "finish this prefix or all the rows before asking for another" | `behind` |

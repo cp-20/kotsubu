@@ -961,11 +961,6 @@ zlib_says_from(size_t n)
 	said.from = said.gone + n;
 }
 
-#ifdef CBMC
-#define NO_ROOM (no_room > DISTANCE_ROOM)
-#else
-#define NO_ROOM 0
-#endif
 /* The reader can try the next steps and go back. That is only right if the program can't do them. */
 static void
 zlib_says_try(void)
@@ -976,7 +971,7 @@ zlib_says_try(void)
 static void
 zlib_says_back(void)
 {
-	__CPROVER_assert(said.status == SAYS_SHORT || said.status == SAYS_WRONG || NO_ROOM, "the next step isn't possible");
+	__CPROVER_assert(said.status == SAYS_SHORT || said.status == SAYS_WRONG, "the next step isn't possible");
 	said = said_before;
 	said.waits = 1;
 }
@@ -1620,7 +1615,7 @@ PROMISE(
 #define SAID_ALL COPY_CHANGES, kept_j, said_previous, front_a, front_b, said, said_before, SAID_CHANGES, BLOCK_CHANGES, FOUND_TOKEN, found_k, found_n, right
 /* How the reader ends. It only refuses a right stream if a table needs more than its room, and enough.mjs shows that none does.
  * It asks for the next part if a step isn't possible without it, or if the caller has said that there is one: `follows`. */
-#define ENDS_LIKE(result, follows_) (said.status == SAYS_WRONG || no_room > DISTANCE_ROOM || ((result) != ZLIB_ERROR && ((result) != ZLIB_END || said.status == SAYS_COMPLETE) && ((result) != ZLIB_MORE || said.waits || (follows_))))
+#define ENDS_LIKE(result, follows_) (said.status == SAYS_WRONG || ((result) != ZLIB_ERROR && ((result) != ZLIB_END || said.status == SAYS_COMPLETE) && ((result) != ZLIB_MORE || said.waits || (follows_))))
 
 /* The numbers for callers are those of the program. */
 #define TOLD(z) (said.size == (z)->told.arrived && said.to == (z)->told.written)

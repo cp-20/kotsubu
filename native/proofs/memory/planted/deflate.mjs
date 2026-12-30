@@ -2,6 +2,20 @@
 import { value } from "./reasons.mjs";
 
 export default [
+    ["the distance table can spare 32 entries", "proofs/memory/zlib-room.h", "distance_total", "gives(name##_cost(1u << BITS) <= ROOM)", "gives(name##_cost(1u << BITS) + 32 <= ROOM)", value],
+    ["the next distance prefix pays twice for its suffixes", "proofs/memory/zlib-room.h", "distance_charge", "gives(ALREADY_PAID(name, BITS, prefix, used + (1u << bits)))", "gives(ALREADY_PAID(name, BITS, prefix, used + (2u << bits)))", value],
+    ["a valid distance table refuses a last prefix before it fills", "zlib-reader.c", "distance_enter", "if (name##_size + (1u << bits) > ROOM) {", "if (name##_size + (1u << bits) + 64 > ROOM) {", value],
+    ["a valid distance table refuses a code with 15 bits", "zlib-reader.c", "distance_second", "if (!name##_enter(&p, i, code, length))", "if (!name##_enter(&p, i, code, length) || length == 15)", value],
+    ["the literal and length table can spare 32 entries", "proofs/memory/zlib-room.h", "litlen_total", "gives(name##_cost(1u << BITS) <= ROOM)", "gives(name##_cost(1u << BITS) + 32 <= ROOM)", value],
+    ["the next literal and length prefix pays twice for its suffixes", "proofs/memory/zlib-room.h", "litlen_charge", "gives(ALREADY_PAID(name, BITS, prefix, used + (1u << bits)))", "gives(ALREADY_PAID(name, BITS, prefix, used + (2u << bits)))", value],
+    ["a valid literal and length table refuses a last prefix before it fills", "zlib-reader.c", "litlen_enter", "if (name##_size + (1u << bits) > ROOM) {", "if (name##_size + (1u << bits) + 64 > ROOM) {", value],
+    ["a valid literal and length table refuses a code with 15 bits", "zlib-reader.c", "litlen_second", "if (!name##_enter(&p, i, code, length))", "if (!name##_enter(&p, i, code, length) || length == 15)", value],
+    ["all blocks using the second distance table fail", "zlib-reader.c", "own_tables", "&& !distance_second(distance))", "&& (!distance_second(distance) || distance_size))", value],
+    ["a dynamic code is refused even after all tables are ready", "zlib-reader.c", "take_sizes", "return own_tables(z);", "return own_tables(z) && litlen == ZLIB_LITLEN;", value],
+    ["a DEFLATE block refuses the full distance alphabet", "zlib-reader.c", "read_head", "ok = take_sizes(z, sizes, litlen, distant);", "ok = take_sizes(z, sizes, litlen, distant) && distant != 32;", value],
+    ["a block near the end is rejected despite a complete header", "zlib-reader.c", "read_carefully", "return ok ? GOES_ON : ZLIB_ERROR;", "return ok && state != BLOCK ? GOES_ON : ZLIB_ERROR;", value],
+    ["a resumed block rejects its current tables", "zlib-reader.c", "read_stream", "if (z->state == CODES && owner != z && !own_tables(z))", "if (z->state == CODES && (owner == z || !own_tables(z)))", value],
+    ["a complete stream is reported as a DEFLATE error", "zlib-reader.c", "zlib_read", "z->told.written + (*done - start) };\n\treturn result;", "z->told.written + (*done - start) };\n\treturn result == ZLIB_END ? ZLIB_ERROR : result;", value],
     ["four more bytes in the table lose the last one", "zlib-reader.c", "copy_behind", "memcpy(from + 4, from, 4);", "memcpy(from + 4, from, 3);", value],
     ["the first pair of four-byte entries loses a byte", "zlib-reader.c", "copy_behind", "memcpy(from + 8, from, 8);", "memcpy(from + 8, from, 7);", value],
     ["every vector in the copy repeats the first", "zlib-reader.c", "copy_behind", "wasm_v128_load(from + i)", "wasm_v128_load(from)", value],
