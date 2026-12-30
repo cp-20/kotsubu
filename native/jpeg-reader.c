@@ -1372,13 +1372,18 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	first_rows(s, stop, 1);
 }
 
+#ifdef CBMC
+#include "proofs/memory/jpeg-progress.h"
+#endif
+
 /* Add bits to the first coefficients of these blocks. The one for each is
- * `parts` behind that for the one before. */
+ * `parts` behind that for the one before. Proof: values; separate; z3 */
 INLINE void
 add_bits(uint8_t *row, int stride, int scale, int x, int step, uint64_t bits, int parts, int low, int n)
 PROMISE(
 	ROW_BLOCKS(row, stride, scale, x, step, n)
 	needs(parts >= 1 && parts <= MOST_PARTS && low >= 0 && low <= 13)
+	tells(DC_REFINED(before, n) && MEAN_UNTOUCHED(before, n))
 )
 {
 	(void) stride;
@@ -1388,10 +1393,26 @@ PROMISE(
 	LOOP(
 		writes(i, to, bits, whole(row))
 		keeps(i >= 0 && i <= n && to == FIRST_OF(i, scale, x, step))
+		keeps(bits == DC_AHEAD(entered, i))
+		keeps(DC_REFINED(entered, i) && MEAN_UNTOUCHED(entered, i))
 		lessens(n - i)
 	)
 		((int16_t *) row)[to] |= (int) (bits >> 63) << low;
 }
+
+#ifdef CBMC
+/* Before the row changes, compare the actual arguments with the
+ * component and block of this part. */
+#define add_bits(row_, stride_, scale_, x_, step_, bits_, parts_, low_, n_) ({ \
+	const Part *const target_ = &s->part[visited]; \
+	__CPROVER_assert((row_) == s->coefficients + target_->row && (stride_) == target_->stride && \
+		(scale_) == target_->scale && (x_) == x * target_->step + target_->x && (step_) == target_->step && \
+		(bits_) == bits << visited && (parts_) == s->parts && (low_) == s->low && (n_) == n, \
+		"each part refines its own blocks using its own first bit and stride"); \
+	visited++; \
+	add_bits(row_, stride_, scale_, x_, step_, bits_, parts_, low_, n_); \
+})
+#endif
 
 /* The next bit of all first coefficients in n MCUs, from MCU x on */
 INLINE void
@@ -1402,26 +1423,49 @@ PROMISE(
 	writes(whole(s->coefficients))
 )
 {
+	only_proof(int visited = 0;)
 	for (int i = 0; i < s->parts; i++)
-	COUNTS(i, s->parts, whole(s->coefficients))
+	LOOP(
+		writes(i, visited, whole(s->coefficients))
+		keeps(i >= 0 && i <= s->parts && visited == i)
+		lessens(s->parts - i)
+	)
 	{
 		const Part *const p = &s->part[i];
 		add_bits(row_of(s, p), p->stride, p->scale, x * p->step + p->x, p->step, bits << i, s->parts, s->low, n);
 	}
+	only_proof(__CPROVER_assert(visited == s->parts, "all parts of the MCU get a bit");)
 }
 
+#ifdef CBMC
+#undef add_bits
+#define first_bits(scan_, word_, x_, n_) ({ \
+	__CPROVER_assert((scan_) == s && (word_) == in.bits && (x_) == covered && (n_) >= 1 && \
+		(n_) <= stop - covered && (n_) * s->parts <= REFILLED, \
+		"a group of new DC bits starts at the next unread MCU and fits the word"); \
+	covered += (n_); \
+	first_bits(scan_, word_, x_, n_); \
+})
+#endif
+
+/* Proof: separate; z3 */
 STEP void
 first_bit_row(Scan *s, int stop)
-PROMISE(ROW(s, stop) writes(FIRSTS(s)))
+PROMISE(
+	ROW(s, stop) writes(FIRSTS(s))
+	gives(DC_ROOM(s->bits) == (int) before(s->bits.at) * 8 + (int) (before(s->bits.count) & 63) - (s->x - before(s->x)) * s->parts)
+)
 {
 	Cursor in = cursor_of(&s->bits);
 	const uint8_t *const floor = s->bits.bytes + s->bits.floor;
 	const int parts = s->parts, group = REFILLED / parts;
 	int x = s->x;
+	only_proof(int covered = x;)
 	while (x < stop && in.at >= floor)
 	LOOP(
-		writes(x, in, whole(s->coefficients))
-		keeps(IN_ROW(s, x, stop, in))
+		writes(x, covered, in, whole(s->coefficients))
+		keeps(IN_ROW(s, x, stop, in) && covered == x)
+		keeps(POSITION(s->bits.bytes, in.at, in.count) == DC_ROOM(s->bits) - (x - s->x) * parts)
 		lessens(stop - x)
 	)
 	{
@@ -1434,6 +1478,10 @@ PROMISE(ROW(s, stop) writes(FIRSTS(s)))
 	keep_cursor(&s->bits, &in);
 	s->x = x;
 }
+
+#ifdef CBMC
+#undef first_bits
+#endif
 
 /* How many blocks end with this one. The value of the code tells how many
  * bits follow for that. */

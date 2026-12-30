@@ -4,6 +4,15 @@ import { calls, gives, keeps, value, writes } from "./reasons.mjs";
 const reader = "jpeg-reader.c", block = "\t\t\tsequential_block(s, &blocks[k], &in, sums, x);\n";
 const front = "\tmemcpy(sums, s->last_dc, sizeof(sums));\n\tCursor in = cursor_of(&s->bits);\n\tconst uint8_t *const floor = s->bits.bytes + s->bits.floor;\n\tBlocks blocks";
 export default [
+    ["a DC refinement uses the second bit of its group", reader, "add_bits", "((int16_t *) row)[to] |= (int) (bits >> 63) << low;", "((int16_t *) row)[to] |= (int) (bits >> 62 & 1) << low;", value],
+    ["a DC refinement discards the previously decoded bits", reader, "add_bits", "((int16_t *) row)[to] |= (int) (bits >> 63) << low;", "((int16_t *) row)[to] = (int) (bits >> 63) << low;", value],
+    ["the first coefficient erases its neighbor", reader, "add_bits", "((int16_t *) row)[to] |= (int) (bits >> 63) << low;", "((int16_t *) row)[to] |= (int) (bits >> 63) << low;\n\tif (x) ((int16_t *) row)[0] = 0;", value],
+    ["a progressive group shifts by one place for every part", reader, "add_bits", "to += jump, bits <<= parts", "to += jump, bits <<= 1", value],
+    ["all DC blocks take the bit of the first part", reader, "first_bits", "p->step, bits << i, s->parts, s->low, n);", "p->step, bits, s->parts, s->low, n);", "each part refines its own blocks using its own first bit and stride"],
+    ["a DC refinement loses the component column", reader, "first_bits", "x * p->step + p->x, p->step, bits << i", "x * p->step, p->step, bits << i", "each part refines its own blocks using its own first bit and stride"],
+    ["the final part of each MCU gets no refinement", reader, "first_bits", "for (int i = 0; i < s->parts; i++)\n\tLOOP(\n\t\twrites(i, visited,", "for (int i = 0; i + 1 < s->parts; i++)\n\tLOOP(\n\t\twrites(i, visited,", "all parts of the MCU get a bit"],
+    ["the next DC group forgets the last bit", reader, "first_bit_row", "first_bits(s, in.bits, x, n);\n\t\tdrop(&in, n * parts);", "first_bits(s, in.bits, x, n);\n\t\tdrop(&in, n * parts - 1);", value],
+    ["a whole group of progressive DC bits is read a bit late", reader, "first_bit_row", "first_bits(s, in.bits, x, n);", "first_bits(s, in.bits << 1, x, n);", "a group of new DC bits starts at the next unread MCU and fits the word"],
     ["the next bits are lost in front of each block", reader, "sequential_row", block, `\t\t\tin.bits = 0;\n${block}`],
     ["the blocks of an MCU come in the opposite order", reader, "sequential_row", block, block.replace("[k]", "[parts - 1 - k]")],
     ["means begin at 0 whenever more data comes", reader, "sequential_row", front, front.replace("memcpy(sums, s->last_dc, sizeof(sums))", "memset(sums, 0, sizeof(sums))")],
