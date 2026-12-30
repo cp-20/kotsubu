@@ -139,8 +139,9 @@ Images from strangers can be rare, very large or broken. Kotsubu is made for tha
 
 We test this with millions of random and damaged files. Computers have also checked proofs
 of most of the C code for the second point, for the memory that a conversion needs, and for
-many steps of our readers. All these proofs passed for this version. No proof covers a whole
-conversion, and there is none for our writer for AVIF or the libraries that read AVIF and HEIC.
+many steps of our readers. All these proofs passed for version 0.4.1, and [the code that
+changed after that](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md#which-code-the-proofs-are-about) still waits for its own.
+No proof covers a whole conversion, and there is none for our writer for AVIF or the libraries that read AVIF and HEIC.
 [Read what is proven, and what is only
 tested](https://github.com/cp-20/kotsubu/blob/main/docs/correctness.md).
 
@@ -161,7 +162,7 @@ This is Kotsubu 0.4.1 next to wasm-image-optimization 2.0.15, with 1,649 public 
 as a WebP of at most 360 × 360 pixels at quality 80. The points are those of SSIMULACRA2. With at
 most 1000 × 1000 pixels, the usual picture takes 11 ms instead of 311 ms.
 
-AVIF files are still slow. They, photos with many megapixels and long animations need more
+Reading AVIF files is still slow. They, photos with many megapixels and long animations need more
 than the free 10 ms. By our estimate, 70% of the pictures take less than the 10 ms of CPU time that
 Workers Free has for a request, and 7% with wasm-image-optimization. [Read what
 fits, and how the rest can run in a Durable

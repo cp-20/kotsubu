@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
-**AVIF files take a tenth of the time.** Kotsubu now writes still AVIF files with an encoder of its own, and not with a
+**Writing AVIF is about ten times as fast.** Kotsubu now writes still AVIF files with an encoder of its own, and not with a
 library. Your code can stay as it is.
 
 | Conversion | 0.4.1 | Now |
@@ -22,6 +22,8 @@ These are means for public pictures, on an AMD EPYC 9V74. A Worker needs about t
   below Q75, and the color of each pixel for everything else.
 - Nothing about this encoder is proven. [This is how we test it](docs/correctness.md#avif-files-that-we-write).
 - Reading AVIF files and writing AVIF animations are as slow as before.
+
+The Go package 0.5.0 makes the same files as 0.4.1. It can't write AVIF.
 
 ## 0.4.1
 
