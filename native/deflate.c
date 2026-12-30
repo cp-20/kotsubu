@@ -1783,7 +1783,8 @@ PROMISE(
 			seen_at(d->window, d->base, d->oldest, d->filled, (size_t) any_byte - d->base);
 		__CPROVER_assert(!from || (n == end - d->start && LITERALS_ARE(from, 0, n, d->start)), "the window has the same bytes");
 	)
-	if (!(d->patient == PATIENT ? write_parts(&d->block, from, n, last) : write_block(&d->block, from, n, last)))
+	if (!(d->patient == PATIENT ? write_parts(&d->block, from, n, last RECORD_BLOCK(d->start, end, &(BlockCall){ 0 })) :
+			write_block(&d->block, from, n, last RECORD_BLOCK(&(BlockCall){ 0 }))))
 		return 0;
 	only_proof(d->start = d->base + d->at;)
 	if (last)

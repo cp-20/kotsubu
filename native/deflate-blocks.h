@@ -152,6 +152,13 @@ PROMISE(
 size_t least_bits(const Block *b, const uint32_t *literals)
 PROMISE(needs(object(b, sizeof(Block)) && (points(literals, b->uses.literals) || object(literals, 4 * LITERALS))) writes());
 
+#ifdef CBMC
+#include "proofs/memory/block-call.h"
+#define RECORD_BLOCK(...) , __VA_ARGS__
+#else
+#define RECORD_BLOCK(...)
+#endif
+
 /* Only the proofs of deflate-blocks.c follow what is written. */
 #if defined(CBMC) && defined(FOLLOWS_BLOCKS)
 #include "proofs/memory/block.h"
@@ -163,12 +170,14 @@ PROMISE(needs(object(b, sizeof(Block)) && (points(literals, b->uses.literals) ||
 /* Write everything that was found from `first` on, in the shortest kind of block. If there are matches,
  * `from` is the data for which it stands, or NULL if that is gone. Returns 0 if there is
  * no memory. */
-int write_block(Block *b, const uint8_t *from, size_t n, int last)
+int write_block(Block *b, const uint8_t *from, size_t n, int last RECORD_BLOCK(BlockCall *sent))
 PROMISE(
 	needs(object(b, sizeof(Block)) && COUNTED_BLOCK(b) && (last == 0 || last == 1) && n <= 1 << 28)
 	needs(BITS(&b->bits, PACKED / 2) && object(b->bits.to, sizeof(Output)))
 	needs(from == NULL || object(from, n))
-	writes(b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits) ALSO_WRITTEN)
+	needs(object(sent, sizeof(BlockCall)))
+	writes(*sent, b->uses, b->sampled, b->counted, b->listed, NEW_FILE(&b->bits) ALSO_WRITTEN)
+	gives(REPORTED_BLOCK(sent, b, from, n, last))
 	gives(b->counted == b->literal_count && b->listed == b->count)
 	gives(!returned || FLUSHED(&b->bits))
 );

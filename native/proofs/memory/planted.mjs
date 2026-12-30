@@ -47,14 +47,15 @@ import vp8Programs from "./planted/vp8-programs.mjs";
 import pixels from "./planted/vp8l-pixels.mjs";
 import vp8lPrograms from "./planted/vp8l-programs.mjs";
 import webpReaders from "./planted/webp-readers.mjs";
-import writers from "./planted/writers.mjs";
+import writers, { programs as writerPrograms } from "./planted/writers.mjs";
 
 const native = resolve(import.meta.dirname, "../.."), build = resolve(process.env.BUILD_DIR ?? join(native, "../build/native"));
 const { values: { lean, compiled, random, places, shard, jobs, also }, positionals: words } = parseArgs({ allowPositionals: true, options: {
     lean: { type: "boolean" }, compiled: { type: "boolean" }, random: { type: "boolean" }, places: { type: "boolean" }, shard: { type: "string", default: "1/1" }, jobs: { type: "string", default: String(availableParallelism()) },
     also: { type: "string", multiple: true, default: [] },
 } });
-const inCode = [...avif, ...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...profile, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...order, ...tables, ...colorGrid, ...pixels, ...webpReaders, ...svg, ...tiff, ...requests, ...repeats], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...jpegWritten, ...tablePrograms, ...pngPrograms, ...gifPrograms, ...framePrograms, ...pieces], known = join(build, "planted");
+const handwritten = [...jpegWritten, ...writerPrograms];
+const inCode = [...avif, ...writers, ...movie, ...deflate, ...bmp, ...gif, ...frames, ...png, ...profile, ...modes, ...levels, ...drawing, ...scan, ...scans, ...lanes, ...squares, ...order, ...tables, ...colorGrid, ...pixels, ...webpReaders, ...svg, ...tiff, ...requests, ...repeats], programs = [...vp8Programs, ...vp8lPrograms, ...jpegPrograms, ...handwritten, ...tablePrograms, ...pngPrograms, ...gifPrograms, ...framePrograms, ...pieces], known = join(build, "planted");
 // Those for prove.sh
 const inCompiled = [...vp8Compiled, ...compiledOnes];
 // How many GB there are for all proofs together, as in prove.mjs

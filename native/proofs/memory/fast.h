@@ -34,13 +34,16 @@ anything(writer_bit);
  * literal. An entry has the bits of both, the first ones first. */
 #define FIRST_LIT (any_symbol % (2 * NEAR))
 #define SECOND_LIT (any_symbol / (2 * NEAR))
-#define NEAR_CODE(i) literals[((i) + 256 - NEAR) % 256]
+#define NEAR_OF(words, i) (words)[((i) + 256 - NEAR) % 256]
+#define NEAR_CODE(i) NEAR_OF(literals, i)
 #define PAIR_PART(i, end) ((i) >= (end) || (codes[i] == (NEAR_CODE(i) & ~63ull) && lengths[i] == WIDTH_OF(NEAR_CODE(i)) && \
 	TOP_RIGHT(NEAR_CODE(i), LIMIT)))
 #define PAIR_READY(end) whichever(any_symbol, PAIRS, PAIR_PART(FIRST_LIT, end) && PAIR_PART(SECOND_LIT, end))
 #define PAIR_SAME(p, a, b) (TOP_RIGHT(p, 2 * LIMIT) && WIDTH_OF(p) == WIDTH_OF(a) + WIDTH_OF(b) && \
 	TOP_BITS(p, WIDTH_OF(p)) == JOIN_LOW(TOP_BITS(a, WIDTH_OF(a)), WIDTH_OF(a), TOP_BITS(b, WIDTH_OF(b))))
-#define PAIR_DONE(end) whichever(any_symbol, end, PAIR_SAME(pairs[any_symbol], NEAR_CODE(FIRST_LIT), NEAR_CODE(SECOND_LIT)))
+/* Every use of a pair must still have the very same literal table. */
+#define PAIRS_OF(table, words, end) whichever(any_symbol, end, PAIR_SAME((table)[any_symbol], NEAR_OF(words, FIRST_LIT), NEAR_OF(words, SECOND_LIT)))
+#define PAIR_DONE(end) PAIRS_OF(pairs, literals, end)
 
 /* A match: the code of the length with its extra bits, that of the distance, and
  * the extra bits of this one */

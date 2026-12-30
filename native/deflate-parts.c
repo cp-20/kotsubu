@@ -1,3 +1,4 @@
+#define FOLLOWS_LISTS
 #include "deflate-parts.h"
 
 /* About so many literals and matches are looked at together. */
@@ -52,18 +53,64 @@ PROMISE(needs(object(a, sizeof(Uses)) && object(b, sizeof(Uses))) writes())
 
 /* In promises: a place in what was found */
 #define MARKED(b, m) ((m)->sequence <= (b)->count && (m)->literal <= (b)->literal_count)
-/* The distances of these sequences, and no others, were counted. Each use in one promise needs another i. */
-#define USES_BETWEEN(i, b, u, from, to) (whichever(any_sequence, (b)->count, any_sequence < (from) || any_sequence >= (to) || \
-	(u)->distances[(b)->list[any_sequence].distance]) && every(i, DISTANCES + 2, (u)->distances[i] <= (to) - (from)))
+/* Count any symbol, as in USES_KNOWN. When merging two ranges, the
+ * distance of the selected sequence also needs the upper bound in the
+ * other range, even when this sequence is outside that range. */
+#define AT_SYMBOL(b, u) ((u)->distances[(b)->list[any_sequence].distance])
+#define USES_BETWEEN(b, u, from, to) (whichever(any_sequence, (b)->count, AT_SYMBOL(b, u) <= (to) - (from) && \
+	(any_sequence < (from) || any_sequence >= (to) || AT_SYMBOL(b, u))) && \
+	whichever(any_symbol, DISTANCES + 2, (u)->distances[any_symbol] <= (to) - (from)))
+
+#ifdef CBMC
+/* One use of TILED at the current match. Proof: choose */
+static void
+cut_joins(const Block *b, size_t i, size_t finish)
+PROMISE(
+	needs(object(b, sizeof(Block)) && OPEN_BLOCK(b) && i < b->count && b->run <= finish)
+	needs(TILED(b->list, b->count, finish - b->run, b->literal_count - b->run) && choose(any_sequence, i))
+	writes()
+	gives(HAS_PLACE(b->list[i]) && JOINS(b->list[i], NEXT_PLACE(b->list, i, b->count, finish - b->run),
+		NEXT_LITERAL(b->list, i, b->count, b->literal_count - b->run)))
+)
+{
+	(void) b, (void) i, (void) finish;
+}
+
+/* Any sequence ends no later than the beginning of the final run. */
+static void
+cut_fits(const Block *b, size_t i, size_t finish)
+PROMISE(
+	needs(object(b, sizeof(Block)) && OPEN_BLOCK(b) && i < b->count && b->run <= finish)
+	needs(TILED(b->list, b->count, finish - b->run, b->literal_count - b->run))
+	writes()
+	gives(HAS_PLACE(b->list[i]) && JOINS(b->list[i], NEXT_PLACE(b->list, i, b->count, finish - b->run),
+		NEXT_LITERAL(b->list, i, b->count, b->literal_count - b->run)))
+	gives(COPY_END(b->list[i]) <= finish - b->run && b->list[i].literal + b->list[i].literals <= b->literal_count - b->run)
+)
+{
+	cut_joins(b, i, finish);
+	for (size_t j = i + 1; j < b->count; j++)
+	LOOP(
+		writes(j)
+		keeps(j > i && j <= b->count)
+		keeps(COPY_END(b->list[i]) <= (j < b->count ? b->list[j].place : finish - b->run))
+		keeps(b->list[i].literal + b->list[i].literals <= (j < b->count ? b->list[j].literal : b->literal_count - b->run))
+		lessens(b->count - j)
+	)
+		cut_joins(b, j, finish);
+}
+#endif
 
 /* Count the next piece. Returns 0 if nothing is left behind it. */
 static int
-next_piece(const Block *b, Mark *p, Uses *u)
+next_piece(const Block *b, Mark *p, Uses *u RECORD_BLOCK(size_t base, size_t finish))
 PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && object(p, sizeof(Mark)) && MARKED(b, p) && object(u, sizeof(Uses)))
+	needs(CUT_LIST(b, base, finish) && CUT_AT(b, p))
 	writes(*p, *u)
+	gives(CUT_AT(b, p) && CUT_MOVES(p, before) && (returned || CUT_LAST(b, p)))
 	gives(MARKED(b, p) && p->sequence >= before(p->sequence) && p->literal >= before(p->literal))
-	gives(USES_BETWEEN(i_, b, u, before(p->sequence), p->sequence))
+	gives(USES_BETWEEN(b, u, before(p->sequence), p->sequence))
 	gives(returned == 0 || (returned == 1 && (p->sequence > before(p->sequence) || p->literal > before(p->literal))))
 )
 {
@@ -72,11 +119,13 @@ PROMISE(
 	LOOP(
 		writes(some, *p, *u)
 		keeps(MARKED(b, p) && p->sequence >= entered(p->sequence) && p->literal >= entered(p->literal) && some <= 4 * PIECE)
-		keeps(USES_BETWEEN(i_, b, u, entered(p->sequence), p->sequence))
+		keeps(CUT_AT(b, p) && CUT_MOVES(p, entered))
+		keeps(USES_BETWEEN(b, u, entered(p->sequence), p->sequence))
 		keeps(some == 0 || p->sequence > entered(p->sequence) || p->literal > entered(p->literal))
 		lessens(b->count - p->sequence + b->literal_count - p->literal)
 	) {
 		const int end = p->sequence == b->count;
+		only_proof(if (!end) cut_fits(b, p->sequence, finish);)
 		const size_t run = end ? b->run : b->list[p->sequence].literals, left = b->literal_count - p->literal;
 		size_t literals = run > p->taken ? run - p->taken : 0;
 		literals = literals < left ? literals : left;
@@ -135,7 +184,7 @@ typedef struct {
 
 /* In promises: a part of what was found, and the numbers of everything in it */
 #define PART(b, p, uses) (MARKED(b, &(p)->start) && MARKED(b, &(p)->end) && (p)->start.sequence <= (p)->end.sequence && \
-	(p)->start.literal <= (p)->end.literal && USES_BETWEEN(part_, b, uses, (p)->start.sequence, (p)->end.sequence))
+	(p)->start.literal <= (p)->end.literal && USES_BETWEEN(b, uses, (p)->start.sequence, (p)->end.sequence))
 #define NEW_WRITTEN(b) (b)->first, (b)->first_literal, (b)->count, (b)->literal_count, (b)->run, \
 	(b)->uses, (b)->sampled, (b)->counted, (b)->listed, NEW_FILE(&(b)->bits)
 /* What stays the same while parts are written */
@@ -144,14 +193,17 @@ typedef struct {
 
 /* Write this part as a block. */
 static int
-write_part(Block *b, const uint8_t *from, size_t n, const Part *p, const Uses *uses, int last)
+write_part(Block *b, const uint8_t *from, size_t n, const Part *p, const Uses *uses, int last RECORD_BLOCK(size_t base, size_t finish, BlockCall *sent))
 PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && (last == 0 || last == 1) && n <= 1 << 28)
 	needs(BITS(&b->bits, PACKED / 2) && object(b->bits.to, sizeof(Output)))
 	needs(from == NULL || object(from, n))
 	needs(object(p, sizeof(Part)) && object(uses, sizeof(Uses)) && PART(b, p, uses))
+	needs(CUT_SOURCE(b) && object(sent, sizeof(BlockCall)) && NEXT_CUT(b, p))
 	writes(p->start.sequence < b->count: b->list[p->start.sequence].literals)
-	writes(NEW_WRITTEN(b))
+	writes(*sent, NEW_WRITTEN(b))
+	gives(p->start.sequence >= b->count || b->list[p->start.sequence].literals == before(b->list[p->start.sequence].literals))
+	gives(!returned || CUT_SENT(b, p))
 	gives(BLOCK_AS(b, before))
 	gives(!returned || FLUSHED(&b->bits))
 )
@@ -171,7 +223,7 @@ PROMISE(
 	b->uses = *uses;
 	b->sampled = 0;
 	const size_t at = start->bytes < n ? start->bytes : n, stop = end->bytes < n ? end->bytes : n;
-	const int good = write_block(b, from ? from + at : NULL, stop > at ? stop - at : 0, last);
+	const int good = write_block(b, from ? from + at : NULL, stop > at ? stop - at : 0, last RECORD_BLOCK(sent));
 	b->count = count;
 	b->literal_count = literal_count;
 	b->run = run;
@@ -183,7 +235,8 @@ PROMISE(
 /* The next piece goes from the end of the part to `further`. If one block for both isn't
  * shorter, write the part, and begin another one. Returns 0 if there is no memory. */
 static int
-add_piece(Block *b, const uint8_t *from, size_t n, Part *p, Uses *uses, const Uses *next, const Mark *further)
+add_piece(Block *b, const uint8_t *from, size_t n, Part *p, Uses *uses, const Uses *next, const Mark *further
+	RECORD_BLOCK(size_t base, size_t finish, BlockCall *sent))
 PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && n <= 1 << 28)
 	needs(BITS(&b->bits, PACKED / 2) && object(b->bits.to, sizeof(Output)))
@@ -191,8 +244,13 @@ PROMISE(
 	needs(object(p, sizeof(Part)) && object(uses, sizeof(Uses)) && object(next, sizeof(Uses)) && object(further, sizeof(Mark)))
 	needs(PART(b, p, uses) && MARKED(b, further))
 	needs(p->end.sequence <= further->sequence && p->end.literal <= further->literal)
-	needs(USES_BETWEEN(i_, b, next, p->end.sequence, further->sequence))
-	writes(*p, *uses, whole(b->list), NEW_WRITTEN(b))
+	needs(USES_BETWEEN(b, next, p->end.sequence, further->sequence))
+	needs(CUT_SOURCE(b) && object(sent, sizeof(BlockCall)) && NEXT_CUT(b, p))
+	needs(CUT_AT(b, further) && CUT_AFTER(&p->end, further))
+	writes(p->start.sequence < b->count: b->list[p->start.sequence].literals)
+	writes(*sent, *p, *uses, NEW_WRITTEN(b))
+	gives(CUT_LIST(b, base, finish))
+	gives(!returned || (NEXT_CUT(b, p) && CUT_SAME(&p->end, further) && CUT_FOLLOWS(p)))
 	gives(BLOCK_AS(b, before) && SEQUENCES_RIGHT(b->list, b->count))
 	gives(!returned || (FLUSHED(&b->bits) && PART(b, p, uses) && p->end.sequence == further->sequence && p->end.literal == further->literal))
 )
@@ -204,7 +262,7 @@ PROMISE(
 		p->bits = joined;
 	}
 	else {
-		if (!write_part(b, from, n, p, uses, 0))
+		if (!write_part(b, from, n, p, uses, 0 RECORD_BLOCK(base, finish, sent)))
 			return 0;
 		p->start = p->end;
 		*uses = *next;
@@ -214,27 +272,36 @@ PROMISE(
 	return 1;
 }
 
+/* Proof: z3; separate */
 int
-write_parts(Block *b, const uint8_t *from, size_t n, int last)
+write_parts(Block *b, const uint8_t *from, size_t n, int last RECORD_BLOCK(size_t base, size_t finish, BlockCall *sent))
 {
+	only_proof(
+		*sent = (BlockCall) { 0 };
+		if (b->count)
+			cut_fits(b, 0, finish);
+		__CPROVER_assert(base <= finish, "the first match begins no later than the end of the block");
+	)
 	if (b->literal_count + b->count < 2 * PIECE)
-		return write_block(b, from, n, last);
+		return write_block(b, from, n, last RECORD_BLOCK(sent));
 	Part part = { 0 };
 	Uses uses = { 0 };
 	Mark further = { 0 };
 	int more = 1;
 	while (more)
 	LOOP(
-		writes(more, further, part, uses, whole(b->list), NEW_WRITTEN(b))
+		writes(*sent, more, further, part, uses, whole(b->list), NEW_WRITTEN(b))
+		keeps(CUT_SOURCE(b) && NEXT_CUT(b, &part) && CUT_SAME(&part.end, &further))
+		keeps(more || CUT_LAST(b, &further))
 		keeps((more == 0 || more == 1) && FLUSHED(&b->bits) && MARKED(b, &further))
 		keeps(BLOCK_AS(b, entered) && SEQUENCES_RIGHT(b->list, b->count))
 		keeps(PART(b, &part, &uses) && part.end.sequence == further.sequence && part.end.literal == further.literal)
-		lessens(b->count - further.sequence + b->literal_count - further.literal, more)
+		lessens(b->count - further.sequence, b->literal_count - further.literal, more)
 	) {
 		Uses next;
-		more = next_piece(b, &further, &next);
-		if (!add_piece(b, from, n, &part, &uses, &next, &further))
+		more = next_piece(b, &further, &next RECORD_BLOCK(base, finish));
+		if (!add_piece(b, from, n, &part, &uses, &next, &further RECORD_BLOCK(base, finish, sent)))
 			return 0;
 	}
-	return write_part(b, from, n, &part, &uses, last);
+	return write_part(b, from, n, &part, &uses, last RECORD_BLOCK(base, finish, sent));
 }

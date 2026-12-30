@@ -1011,11 +1011,18 @@ typedef struct {
  * in the block. It comes from the same pointer. See proofs/memory/block.h. */
 #ifdef CBMC
 #define AND_PLACE , size_t place
+/* Both parts of the lookup reach the fast path, including on a failed attempt. */
+typedef struct {
+	const uint64_t *table;
+	uint64_t places;
+} PairRead;
+#define RECORD_PAIRS(x) , x
 #define AT(p, start) p, (size_t) ((p) - (start))
 #define AT_NEXT(p, n) p, n
 #define AT_PLACE(p, start) p, place + (size_t) ((p) - (start))
 #else
 #define AND_PLACE
+#define RECORD_PAIRS(x)
 #define AT(p, start) p
 #define AT_PLACE(p, start) p
 #endif
@@ -1068,15 +1075,18 @@ PROMISE(
 /* Write eight literals as four pairs, or return NULL if these are too long. Each 16 bits
  * of `at` are the place of a pair, in bytes. */
 INLINE uint8_t *
-append_pairs(uint8_t *to, uint64_t at, const uint64_t *pairs, uint64_t *bits, unsigned *count)
+append_pairs(uint8_t *to, uint64_t at, const uint64_t *pairs, uint64_t *bits, unsigned *count RECORD_PAIRS(PairRead *read))
 PROMISE(
 	needs(object(to, 8) && object(pairs, 8 * PAIRS) && object(bits, 8) && object(count, 4) && *count <= 7)
 	needs(ENTRIES_RIGHT(pairs, PAIRS, 2 * LIMIT) && NEXT_LITERALS(written.literal, 8))
-	writes(whole(to), *bits, *count, written.literal)
+	needs(object(read, sizeof(PairRead)))
+	writes(whole(to), *bits, *count, written.literal, *read)
+	gives(read->table == pairs && read->places == at)
 	gives(*count <= 7 && (returned == NULL || within(to, returned, to + 7)))
 	gives(written.literal == before(written.literal) + (returned ? 8 : 0))
 )
 {
+	only_proof(read->table = pairs; read->places = at;)
 	const uint64_t code1 = pair_at(pairs, at), code2 = pair_at(pairs, at >> 16), code3 = pair_at(pairs, at >> 32), code4 = pair_at(pairs, at >> 48);
 	const unsigned length1 = (unsigned) (code1 + code2), length2 = (unsigned) (code3 + code4);
 	if (length1 + length2 > MOST_BITS)
@@ -1178,7 +1188,7 @@ PROMISE(
 		to[4] == before(to[4]) && to[5] == before(to[5]) && to[6] == before(to[6]) && to[7] == before(to[7])))
 )
 {
-	return append_pairs(to, at, pairs, bits, count);
+	return append_pairs(to, at, pairs, bits, count, &(PairRead){ 0 });
 }
 
 /* Proof: inline append_match append_code */
@@ -1204,6 +1214,7 @@ PROMISE(
 	needs(NEXT_LITERALS(place, n) && place <= LITERAL_ROOM)
 	needs(n >= LONG_RUN && n <= LITERAL_ROOM && object(from, n) && object(c, sizeof(Codes)) && object(pairs, 8 * PAIRS))
 	needs(ENTRIES_RIGHT(c->literals, LITERALS, LIMIT) && ENTRIES_RIGHT(pairs, PAIRS, 2 * LIMIT))
+	needs(PAIRS_OF(pairs, c->literals, PAIRS))
 	needs(object(o, sizeof(Bits)) && BITS(o, PACKED + SPARE / 2))
 	writes(NEW_BITS(o), written.literal)
 	gives(written.literal == before(written.literal) + returned)
@@ -1236,8 +1247,13 @@ PROMISE(
 			__CPROVER_assert(every(j, 4, (uint16_t) (at >> (16 * j)) ==
 				8 * ((uint8_t) (from[2 * j] + NEAR) + 2 * NEAR * (uint8_t) (from[2 * j + 1] + NEAR))),
 				"use the four pairs of the original eight literals in order");
+			PairRead read;
 #endif
-			uint8_t *const behind = append_pairs(to, at, pairs, &bits, &count);
+			uint8_t *const behind = append_pairs(to, at, pairs, &bits, &count RECORD_PAIRS(&read));
+			only_proof(
+				__CPROVER_assert(read.table == pairs && read.places == at && PAIRS_OF(pairs, c->literals, PAIRS),
+					"the four pairs still use the literal codes of this block");
+			)
 			if (behind) {
 				to = behind;
 				continue;
@@ -1273,6 +1289,7 @@ write_some(Block *b, const Codes *c, const uint64_t *pairs, Progress *p)
 PROMISE(
 	needs(object(b, sizeof(Block)) && BLOCK(b) && BITS(&b->bits, PACKED) && object(c, sizeof(Codes)) && object(p, sizeof(Progress)))
 	needs(pairs == NULL || (object(pairs, 8 * PAIRS) && ENTRIES_RIGHT(pairs, PAIRS, 2 * LIMIT)))
+	needs(pairs == NULL || PAIRS_OF(pairs, c->literals, PAIRS))
 	needs(ENTRIES_RIGHT(c->literals, LITERALS, LIMIT) && MATCHES_RIGHT(b, c))
 	needs(p->literal <= b->literal_count && p->run <= b->literal_count - p->literal && p->sequence >= b->first && p->sequence <= b->count)
 	needs(WRITTEN_UP_TO(p))
@@ -1504,6 +1521,7 @@ PROMISE(
 	LOOP(
 		writes(p, NEW_FILE(to), written)
 		keeps(WRITTEN_UP_TO(&p))
+		keeps(!many || PAIRS_OF(pairs, codes.literals, PAIRS))
 		keeps(p.literal <= b->literal_count && p.run <= b->literal_count - p.literal && p.sequence >= b->first && p.sequence <= b->count)
 		keeps(to->count <= 7 && to->size <= PACKED + SPARE / 2)
 		lessens(b->count - p.sequence + b->literal_count - p.literal)
@@ -1551,9 +1569,25 @@ PROMISE(
 	}
 }
 
+/* Proof: separate */
 int
-write_block(Block *b, const uint8_t *from, size_t n, int last)
+write_block(Block *b, const uint8_t *from, size_t n, int last RECORD_BLOCK(BlockCall *sent))
 {
+	only_proof(
+		sent->calls++;
+		sent->bytes += n;
+		sent->input = from;
+		sent->size = n;
+		sent->last = last;
+		sent->list = b->list;
+		sent->literals = b->literals;
+		sent->first = b->first;
+		sent->first_literal = b->first_literal;
+		sent->sequence = b->count;
+		sent->literal = b->literal_count;
+		sent->run = b->run;
+		sent->opening = b->first < b->count ? b->list[b->first].literals : b->run;
+	)
 	Bits *const to = &b->bits;
 	uint32_t symbols[SYMBOLS];
 	Lengths fixed, best;
