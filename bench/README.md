@@ -39,6 +39,16 @@ Several computers can share the work: give each one another `--part=1/4`, and
 the folders with their files to [versus-join.mjs](versus-join.mjs). Computers
 with another CPU than the others shouldn't measure times.
 
+### How large a Worker is
+
+```sh
+node bench/bundle.mjs bench/results/bundle.json
+```
+
+This makes a small Worker for some choices of formats, and one with the other
+package. Wrangler says how large they are, without uploading anything. The page
+and the READMEs show the sizes after gzip, because Cloudflare limits those.
+
 ### On Cloudflare
 
 ```sh

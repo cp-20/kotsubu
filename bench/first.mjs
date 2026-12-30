@@ -34,7 +34,13 @@ function sizes(all) {
     return table(["Format", ["Megapixels, with all frames", steps.map(s => s[2])]], formats.map(f => [f.name, ...steps.map(([low, high]) => { const some = all.filter(p => p.format === f.id && pixels(p) > low && pixels(p) <= high); return some.length < 4 ? "" : percent(share(some, "k", LIMIT)); })]));
 }
 
-export function first(data, { style, script, second } = {}) {
+/** How large a Worker is, from bundle.mjs. The first row is what most Workers need. */
+export function bundles({ rows, other }) {
+    const [usual] = rows, gain = v => part(v / other.gzip - 1), n = other.gzip / usual.gzip;
+    return { usual, other, number: ["bundle", "Bundle size", size(usual.gzip), `instead of ${size(other.gzip)}`], claim: n > 1.5 ? `${times(n)} times smaller` : `${size(usual.gzip)} instead of ${size(other.gzip)}`, rows: rows.map(r => ({ name: r.short, note: r.note, values: [r.gzip, other.gzip], gain: gain(r.gzip) })) };
+}
+
+export function first(data, { style, script, second, bundle } = {}) {
     const all = timed(data), large = timed(data, "s1000"), other = data.other.name, { usual, memory, quality, numbers: four } = summary(data), wide = facts(large), programs = ["Kotsubu", other], f = data.cloud.factor, start = data.start;
     const own = formats.map(x => ({ ...x, all: all.filter(p => p.format === x.id), large: both(large.filter(p => p.format === x.id)) })).map(x => ({ ...x, list: both(x.all) })).filter(x => x.list.length);
     const row = (of, gain) => own.map(x => ({ name: x.name, note: x.note, values: ["ours", "theirs"].map((who, i) => typical(x.list, p => of(p, who, i))), gain: gain(x.list) }));
@@ -66,6 +72,11 @@ export function first(data, { style, script, second } = {}) {
         text: [`WebP files at quality 80, for the same picture. ${html(other)} is 100%. With at most 1000 × 1000 pixels, they are ${Math.abs(wide.smaller) < .005 ? "as large" : `${percent(Math.abs(wide.smaller))} ${wide.smaller > 0 ? "smaller" : "larger"}`}.`, data.writers ? `If both packages get the same small picture, ours are ${percent(Math.abs(data.writers.webp[1]))} ${data.writers.webp[1] < 0 ? "smaller" : "larger"} with the same points of quality.` : ""],
         rows: own.map(x => ({ name: x.name, note: x.note, values: [ratio(1)(x.list), 1], gain: part(ratio(1)(x.list) - 1) })),
     });
+    const worker = bundle && bundles(bundle), upload = worker ? measure({
+        id: "bundle", name: "Bundle size", claim: worker.claim, programs, show: size, all: [worker.usual.gzip, worker.other.gzip],
+        text: ["What Wrangler uploads, after gzip. The free plan allows 3 MB, for your own code, too.", `A Worker only contains the formats that it imports from Kotsubu. ${html(other)} has one module for all of them.`],
+        rows: worker.rows, foot: `Kotsubu ${html(bundle.version)} and ${html(other)} ${html(bundle.other.version)}. The large bars at the top are for JPEG and PNG to WebP.`,
+    }) : "";
     const quick = all.filter(p => Math.min(p.k, (p.s360?.fast?.[0] ?? Infinity) * f) <= LIMIT).length / all.length, within = who => share(all, who, LIMIT);
     const free = section(`${percent(within("k"))} of the pictures fit into the free plan`, [`Cloudflare’s free plan has 10 ms of CPU time for a request. With ${html(other)}, ${percent(within("o"))} fit. A paid plan has more, and so does a Durable Object.`, quick > within("k") + .02 ? `With <code>effort: "fast"</code>, ${percent(quick)} fit. Their files are larger.` : ""], curve(all, other), more("How many fit, by format and megapixels", sizes(all)));
     // What isn't good yet, from the numbers
@@ -84,7 +95,7 @@ export function first(data, { style, script, second } = {}) {
         more("By kind of picture", table(["Median", ["Time", short], ["Memory, the most", short], ["Quality", short], ["Bytes", short], ["Within 10 ms", short]], kinds.map(l => [l.name, ...pair(l.time, ms), ...pair(l.memory, size), ...pair(l.looks, v => String(Math.round(v))), ...pair(l.size, whole), ...pair(l.fits, percent)])), `<p>The other one is ${html(other)}. A picture that a package refuses counts as too slow for it, but in no median.</p>`),
         settings && more("Other sizes and formats of the result", settings),
         more("How this was measured", `<p>Measured on ${html(data.date)} on one core of an ${html(data.cpu.join(" or "))}, the processor of many of Cloudflare’s servers. Both packages took turns on the same machine, with an instance that was warm. We multiply these times by ${f}, because the same conversions took ${data.cloud.low} to ${data.cloud.high} times as long on Cloudflare on ${data.cloud.date}. So all times here are estimates.</p>`,
-            `<p>A Worker with Kotsubu has ${size(data.worker.k)}, or ${size(data.worker.kLite)} without AVIF and HEIC. With ${html(other)}, it has ${size(data.worker.o)}. The first conversion takes ${ms(data.first.k * f)}, and ${ms(data.first.o * f)} with ${html(other)}.</p>`,
+            `<p>The first conversion takes ${ms(data.first.k * f)}, and ${ms(data.first.o * f)} with ${html(other)}.</p>`,
             `<p>The quality is that of SSIMULACRA2, compared with a careful reduction of the source. Memory is the WebAssembly memory that a new instance needs for the picture.</p>`),
         `<details id="list"><summary>All pictures, with their times and authors</summary><div class="scroll" id="all"></div></details>`,
     ].filter(Boolean).join("")}</section>`;
@@ -93,9 +104,9 @@ export function first(data, { style, script, second } = {}) {
         top: hero({
             title: headline(data), lead: `Kotsubu makes pictures small in a Cloudflare Worker. Here it is next to <b>${html(other)}</b>, with ${whole(all.length)} public pictures, each as a WebP of at most 360 pixels.`,
             jars: [["Kotsubu", 1000 / usual.time.k, `${ms(usual.time.k)} each`], [other, 1000 / usual.time.o, `${ms(usual.time.o)} each`]], clock: "Usual pictures in one second of CPU time, in real time",
-            numbers: four,
+            numbers: worker ? [...four, worker.number] : four,
         }),
-        body: [speed, space, closer, files, free, cons("What isn’t good yet", [], weak), second ? next("compare.html", "Not in a Worker?", second) : "", numbers],
+        body: [speed, space, closer, files, upload, free, cons("What isn’t good yet", [], weak), second ? next("compare.html", "Not in a Worker?", second) : "", numbers],
         footer: `<span>Kotsubu ${html(data.version)}, ${html(data.date)}</span><button type="button" id="csv">Download all numbers (CSV)</button>`,
         script: `<script type="application/json" id="data">${JSON.stringify({ version: data.version, other: data.other, cloud: data.cloud, pictures: data.pictures }).replaceAll("<", "\\u003c")}</script>\n<script type="module">${script}</script>\n`,
     });

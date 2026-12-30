@@ -116,12 +116,36 @@ Measure your traffic before relying on a per-request limit.
 | `kotsubu/lite` | JPEG, PNG, APNG, GIF, WebP, TIFF, BMP, SVG | WebP, JPEG, PNG. `optimize` can also make an SVG file smaller |
 | `kotsubu` | Everything in lite plus AVIF and HEIC | Everything in lite plus AVIF |
 
-Both entries support animated GIF, PNG and WebP input. Format support has
+| `kotsubu/custom` | The formats that you choose, and BMP | The formats that you choose |
+
+Both `kotsubu/lite` and `kotsubu` support animated GIF, PNG and WebP input. Format support has
 limits. For example, a multi-frame image cannot be converted to a still JPEG.
-The full build includes the extra modules in a Worker even if a request never
-uses them. The example Worker has about **1.5 MiB** with `kotsubu/lite` and
-**4.5 MiB** with `kotsubu` (uncompressed, minified). Check your app with
-`wrangler deploy --dry-run` and compare [Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size).
+
+### Make a Worker small
+
+A Worker contains everything that it imports, even if no request ever uses it. With `kotsubu/custom`,
+you import only the formats that you need:
+
+```js
+import { createKotsubu } from "kotsubu/custom";
+import jpeg from "kotsubu/read/jpeg";
+import png from "kotsubu/read/png";
+import webp from "kotsubu/write/webp";
+
+const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
+```
+
+| A Worker for | Size after gzip |
+| --- | ---: |
+| JPEG and PNG to WebP | 252 KB |
+| JPEG, PNG, WebP and GIF to WebP | 310 KB |
+| JPEG and PNG to AVIF | 222 KB |
+| `kotsubu/lite` | 515 KB |
+| `kotsubu` | 1,719 KB |
+
+The files are the same as those of the other entries. [All parts](https://github.com/cp-20/kotsubu/blob/main/docs/api.md#choose-the-formats)
+are in the API reference. Check your app with `wrangler deploy --dry-run` and compare
+[Worker size limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size): 3 MB after gzip on the free plan.
 
 Use ESM with Node.js 22.19+ or a module Worker bundled by Wrangler.
 See the [API reference](https://github.com/cp-20/kotsubu/blob/main/docs/api.md)

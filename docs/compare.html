@@ -43,7 +43,7 @@ code { font: .92em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; }
 header { min-height: 72px; } nav { display: flex; gap: 24px; font-size: 15px; } .stage a { color: var(--rice); } nav a { font-weight: 400; }
 .brand { display: inline-flex; align-items: center; gap: 8px; font: 600 22px/1 Grain, system-ui, sans-serif; letter-spacing: -.02em; } .brand:hover { text-decoration: none; } .brand svg { width: 20px; height: 20px; }
-/* The four numbers to remember, each with a link to its part */
+/* The numbers to remember, each with a link to its part */
 .numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; gap: 24px; padding: 24px 0 40px; border-top: 1px solid #f5f0df40; } .numbers a { font-weight: 400; } .numbers a:hover { text-decoration: none; } .numbers a:hover .big { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; } .numbers small { display: block; font-size: 14px; line-height: 1.35; color: var(--sage); } .numbers .big { display: block; font-size: clamp(28px, 3.4vw, 42px); line-height: 1; letter-spacing: -.02em; margin: 8px 0; }
 .hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 72px; align-items: center; padding: 40px 0 56px; } .hero:not(:has(.jars)) { grid-template-columns: minmax(0, 720px); }
 .lead { font-size: 18px; line-height: 1.55; margin-top: 24px; max-width: 44ch; } .stage .lead b { color: var(--rice); font-weight: 600; }
@@ -113,7 +113,7 @@ footer { padding: 32px 0 64px; font-size: 14px; color: var(--quiet); }
   .lead { font-size: 17px; margin-top: 16px; }
 }
 @media (max-width: 599px) {
-  .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row; gap: 20px 16px; padding: 20px 0 32px; } .numbers small { font-size: 13px; }
+  .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row; gap: 20px 16px; padding: 20px 0 32px; } .numbers a:nth-child(odd):last-child { grid-column: 1 / -1; } .numbers small { font-size: 13px; }
   section { padding-top: 56px; }
   .formats > div { grid-template-columns: 76px minmax(0, 1fr) auto; gap: 0 12px; padding: 7px 0; } .formats small { font-size: 12px; } .formats strong { font-size: 20px; min-width: 44px; } .formats .same { font-size: 15px; } .bar i { width: calc((100% - 58px) * var(--v)); } .bar { font-size: 13px; height: 18px; } .bar.k i { height: 12px; }
   .cons li { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 14px 0; } .cons em { order: 1; }

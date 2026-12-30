@@ -92,9 +92,32 @@ export default {
 | `kotsubu/lite` | JPEG、PNG、APNG、GIF、WebP、TIFF、BMP、SVG | WebP、JPEG、PNG。`optimize` ではSVGの軽量化もできる |
 | `kotsubu` | liteの対応形式とAVIF、HEIC | liteの対応形式とAVIF |
 
-どちらもアニメーションのGIF、PNG、WebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
+| `kotsubu/custom` | 選んだ形式とBMP | 選んだ形式 |
 
-Workerでは、使わないコーデックもアップロード容量に含まれます。実装例のバンドルは、コードを最小化した後の非圧縮サイズで `kotsubu/lite` が約1.5MiB、`kotsubu` が約4.5MiBです。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size)と比較してください。
+`kotsubu/lite` と `kotsubu` は、アニメーションのGIF、PNG、WebPを読み込めます。形式ごとに制約があり、たとえば複数フレームの画像は静止画のJPEGに変換できません。
+
+### Workerを小さくする
+
+Workerには、使わない形式も含めて、インポートしたものがすべて入ります。`kotsubu/custom` なら、必要な形式だけを選べます。
+
+```js
+import { createKotsubu } from "kotsubu/custom";
+import jpeg from "kotsubu/read/jpeg";
+import png from "kotsubu/read/png";
+import webp from "kotsubu/write/webp";
+
+const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
+```
+
+| 用途 | gzip後の大きさ |
+| --- | ---: |
+| JPEGとPNGからWebP | 252 KB |
+| JPEG、PNG、WebP、GIFからWebP | 310 KB |
+| JPEGとPNGからAVIF | 222 KB |
+| `kotsubu/lite` | 515 KB |
+| `kotsubu` | 1,719 KB |
+
+変換した結果は、ほかの入口と同じファイルになります。選べる形式は[APIリファレンス](docs/api.md#choose-the-formats)にあります。`wrangler deploy --dry-run` でアプリ全体のサイズを確認し、[Workerの上限](https://developers.cloudflare.com/workers/platform/limits/#worker-size) (無料プランはgzip後で3 MB) と比較してください。
 
 Node.js 22.19以降のESM、またはWranglerでバンドルするモジュールWorkerで使用できます。形式ごとの制限、ストリーム処理、エラーコードは[APIリファレンス](docs/api.md)を参照してください。
 

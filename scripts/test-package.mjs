@@ -42,6 +42,9 @@ try {
         import { readFileSync as read } from "node:fs";
         import * as full from "kotsubu";
         import * as lite from "kotsubu/lite";
+        import { createKotsubu, KotsubuError } from "kotsubu/custom";
+        import png from "kotsubu/read/png";
+        import webp from "kotsubu/write/webp";
         const { convert, metadata } = full;
         const names = ["KotsubuError", "MAX_INPUT_BYTES", "convert", "metadata", "optimize", "warmUp"];
         for (const entry of [full, lite]) {
@@ -49,6 +52,8 @@ try {
             assert.equal(entry.MAX_INPUT_BYTES, 8388608);
         }
         assert.equal(full.KotsubuError, lite.KotsubuError);
+        assert.equal(full.KotsubuError, KotsubuError);
+        assert.deepEqual(await createKotsubu([png, webp]).convert(read("input.png")), await full.convert(read("input.png")));
         assert.equal((await metadata(read("thumb.webp"))).width, 256);
         assert.equal((await lite.convert(read("input.gif"))).frames, 3);
         assert.equal((await convert(read("input.svg"))).format, "webp");
@@ -56,20 +61,16 @@ try {
     `]);
 
     // What both READMEs say about the size of a Worker, for each entry
-    const sizes = [["README.md", /about \*\*([\d.]+) MiB\*\* with `kotsubu\/lite` and\s+\*\*([\d.]+) MiB\*\* with `kotsubu`/], ["README.ja.md", /`kotsubu\/lite` が約([\d.]+)MiB、`kotsubu` が約([\d.]+)MiB/]]
-        .map(([file, text]) => [file, readFileSync(file, "utf8").match(text) ?? assert.fail(file + " doesn't give the sizes of a Worker")]);
+    const said = (file, entry) => Number(readFileSync(file, "utf8").match(new RegExp(`^\\| \`${entry}\` \\| ([\\d,]+) KB \\|$`, "m"))?.[1].replace(",", "") ?? assert.fail(`${file} doesn't give the size of a Worker with ${entry}`));
 
     for (const lite of [true, false]) {
         const source = readFileSync("examples/worker/src/index.ts", "utf8");
         writeFileSync(join(cwd, "index.ts"), lite ? source : source.replace("kotsubu/lite", "kotsubu"));
         const build = bundle(cwd, "index.ts");
-        assert.equal(build.parts.length, lite ? 2 : 4);
-        assert(build.bytes < (lite ? 2 : 7) * 1024 ** 2, "Uncompressed Worker bundle grew too large");
-        assert(build.gzip < (lite ? 1 : 3) * 1024 ** 2, "Compressed Worker bundle grew too large");
-        for (const [file, said] of sizes) {
-            const mib = build.bytes / 1024 ** 2;
-            assert(Math.abs(said[lite ? 1 : 2] - mib) < 0.1, `${file} says ${said[lite ? 1 : 2]} MiB for the ${lite ? "lite" : "full"} entry. It has ${mib.toFixed(2)}.`);
-        }
+        const entry = lite ? "kotsubu/lite" : "kotsubu", kb = build.upload.gzip / 1000;
+        assert.equal(build.parts.length, lite ? 11 : 15);
+        for (const file of ["README.md", "README.ja.md"])
+            assert(Math.abs(said(file, entry) / kb - 1) < 0.02, `${file} says ${said(file, entry)} KB for ${entry}. It has ${kb.toFixed(0)}. Run node bench/bundle.mjs bench/results/bundle.json.`);
         assert(!readFileSync(build.modules[0].path, "utf8").includes("node:fs"));
         console.log((lite ? "lite" : "full") + ": " + build.bytes + " bytes, " + build.gzip + " gzip");
         const app = worker(build);

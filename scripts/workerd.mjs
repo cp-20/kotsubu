@@ -15,14 +15,18 @@ export function bundle(dir, main = "index.mjs") {
     writeFileSync(join(cwd, "wrangler.json"), JSON.stringify({
         name: "kotsubu-check", main, compatibility_date: compatibilityDate, minify: true,
     }));
+    let said;
     try {
-        execFileSync(cli, ["deploy", "--dry-run", "--outdir", root, "--config", "wrangler.json"], {
+        said = execFileSync(cli, ["deploy", "--dry-run", "--outdir", root, "--config", "wrangler.json"], {
             cwd, encoding: "utf8", stdio: "pipe",
             env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" },
         });
     } catch (error) {
         throw new Error(error.stdout + "\n" + error.stderr, { cause: error });
     }
+    // The size that counts for Cloudflare's limits
+    const [, bytes, gzip] = said.match(/Total Upload: ([\d.]+) KiB \/ gzip: ([\d.]+) KiB/) ?? [];
+    if (!gzip) throw new Error("Wrangler does not say how large the Worker is: " + said);
     const names = readdirSync(root).filter(name => /\.(?:m?js|wasm)$/.test(name));
     const js = names.filter(name => name.endsWith("js"));
     if (js.length !== 1) throw new Error("Unexpected Wrangler output: " + names.join(", "));
@@ -34,7 +38,7 @@ export function bundle(dir, main = "index.mjs") {
         return { name: basename(path), bytes: bytes.length, gzip: gzipSync(bytes).length };
     });
     return {
-        root, modules, parts,
+        root, modules, parts, upload: { bytes: Math.round(bytes * 1024), gzip: Math.round(gzip * 1024) },
         bytes: parts.reduce((sum, mod) => sum + mod.bytes, 0),
         gzip: parts.reduce((sum, mod) => sum + mod.gzip, 0),
     };
