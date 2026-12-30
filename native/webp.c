@@ -129,7 +129,7 @@ PROMISE(
 	(void) rows, (void) words;
 }
 
-/* Proof: separate */
+/* Proof: z3; separate; parts 3 */
 static inline void
 reach_as_product(int stride, int w, int h)
 PROMISE(
@@ -603,21 +603,36 @@ PROMISE(
 	return 0;
 }
 
+#ifdef CBMC
+/* In PlainPlan.written, the encoder gets the very same plan, rows and
+ * dimensions. Track a refusal of that encoder separately from a size cut. */
+#define vp8l_write_plain(p_, bgra_, stride_, w_, h_, out_) ( \
+	__CPROVER_assert((p_) == p && (bgra_) == (const uint32_t *) bgra && (stride_) == stride / 4 && \
+		(w_) == w && (h_) == h && (out_) == out, "write the payload of this plan for these rows"), \
+	*missed = !vp8l_write_plain(p_, bgra_, stride_, w_, h_, out_), !*missed)
+#endif
+
 /* The same if there is not enough memory for these coders. This only needs
  * room for the chunk. */
 static int
-write_plain(const Plain *p, const uint8_t *bgra, int stride, int w, int h, Output *out)
+write_plain(const Plain *p, const uint8_t *bgra, int stride, int w, int h, Output *out only_proof(, int *missed))
 PROMISE(
 	needs(object(p, sizeof(Plain)) && PLAIN(p) && object(out, sizeof(Output)))
 	needs(PIXELS(bgra, stride, w, h))
-	writes(*out, heap)
+	needs(object(missed, sizeof(*missed)))
+	writes(*out, heap, *missed)
 	gives(returned ? returned == 413 : OUTPUT_MORE(out, 8 + p->size + (p->size & 1)))
+	gives(returned == 0 || heap_can_fail || *missed)
 )
 {
+	only_proof(*missed = 0;)
 	picture_facts(stride, w, h);
 	return write_head(out, "VP8L", p->size) && vp8l_write_plain(p, (const uint32_t *) bgra, stride / 4, w, h, out) &&
 		output_write(out, "", p->size & 1) ? 0 : 413;
 }
+#ifdef CBMC
+#undef vp8l_write_plain
+#endif
 
 /* ---- The simple way for stills ---- */
 
@@ -892,7 +907,8 @@ encode_webp(const Settings *config, Image *img, Output *out)
 	picture_facts(4 * w, w, h);
 	vp8l_plan_plain(&p, (const uint32_t *) img->frame, w, w, h);
 	uint8_t *const head = output_add(out, 12);
-	if (!head || write_plain(&p, img->frame, 4 * w, w, h, out))
+	only_proof(int missed;)
+	if (!head || write_plain(&p, img->frame, 4 * w, w, h, out only_proof(, &missed)))
 		return 413;
 	put_file(head, out->size);
 	return 0;
@@ -967,10 +983,13 @@ typedef struct {
 /* Only for proofs: any one of the frames in a file. What they prove about it is true for each of them. */
 anything(any_frame);
 anything(any_recent);
+anything(any_pending);
 #define RECENT_AT ((unsigned) any_recent % SLOTS)
+#define PENDING_AT ((unsigned) any_pending % VP8_QUEUE)
 /* What they follow of the frames that are written already */
 typedef struct {
 	int written;                 /* so many */
+	uint32_t content;            /* sum of the payload sizes, excluding frame headers */
 	/* A frame has begun, but it isn't complete. If the next one begins then, a part of it stays in the file for ever. */
 	int partly, broken;
 	/* The frame any_frame: what is in its header, where that begins, and where its payload ends */
@@ -1324,8 +1343,9 @@ static const uint8_t hold[16] = {
 /* In promises: all frames in this output are complete. The first one follows the head, each other one the end of the one before, and nothing
  * is behind the last one. Each has the right header. That's all of what ../Spec/WebpWritten.lean needs to know about their places. */
 #define COMPLETE(f) (!(f)->partly && !(f)->broken)
+#define FRAME_TOTAL(f) (HEADER + (uint64_t) FRAME_HEAD * (f)->written + (f)->content)
 #define FRAMES_IN(f, o) ((f)->written >= 0 && (f)->written <= MOST_MOVIE / FRAME_HEAD && (!COMPLETE(f) || ( \
-	(o)->size >= HEADER + FRAME_HEAD * (size_t) (f)->written && (o)->size <= MOST_MOVIE && ((f)->written > 0 || (o)->size == HEADER) && \
+	(o)->size == FRAME_TOTAL(f) && (o)->size >= HEADER + FRAME_HEAD * (size_t) (f)->written && (o)->size <= MOST_MOVIE && ((f)->written > 0 || (o)->size == HEADER) && \
 	(any_frame < 0 || any_frame >= (f)->written || (FRAME_IN(f, o) && \
 		(any_frame + 1 < (f)->written ? (f)->next == (f)->ends : (f)->ends == (o)->size))))))
 #define FRAME_IN(f, o) ((f)->begins >= HEADER && (f)->begins <= MOST_MOVIE && (f)->ends >= (f)->begins + FRAME_HEAD && (f)->ends <= (o)->size && \
@@ -1335,7 +1355,12 @@ static const uint8_t hold[16] = {
 /* The flag for alpha is in the head if a payload has any, or if the canvas is transparent around the first frame. */
 #define NEEDS_ALPHA(f, width, height) (any_frame >= 0 && any_frame < (f)->written && ((f)->alpha || (any_frame == 0 && ((f)->rect.w < (width) || (f)->rect.h < (height)))))
 #define HEAD_FLAGS(m) ((m)->head[20] == ANIMATION_FLAG || (m)->head[20] == (ANIMATION_FLAG | ALPHA_FLAG))
-#define FRAMES_RIGHT(m) (FRAMES_IN(&(m)->file, &(m)->out) && HEAD_FLAGS(m) && \
+/* A repeated frame only needs the payload, without the ANMF header.
+ * Its start and length must still be those of the selected frame. */
+#define FRAME_SAVED(m) (!COMPLETE(&(m)->file) || (m)->file.written > MOST_FRAMES || any_frame < 0 || any_frame >= (m)->file.written || ( \
+	(m)->payloads[any_frame].start.number == (m)->file.begins + FRAME_HEAD && \
+	(m)->payloads[any_frame].size == (m)->file.ends - (m)->file.begins - FRAME_HEAD))
+#define FRAMES_RIGHT(m) (FRAMES_IN(&(m)->file, &(m)->out) && HEAD_FLAGS(m) && FRAME_SAVED(m) && \
 	(!COMPLETE(&(m)->file) || !NEEDS_ALPHA(&(m)->file, (m)->width, (m)->height) || ((m)->head[20] & ALPHA_FLAG)))
 /* There are n more than before, or a part of one if that can't be written. After that, nothing is right any more. */
 #define WAS_COMPLETE(m) (!before((m)->file.partly) && !before((m)->file.broken))
@@ -1390,6 +1415,9 @@ PROMISE(
 	needs(WRITER(m) && object(p, sizeof(Payload)) && QUEUED(q))
 	writes(m->most, m->out, m->file, *p, bytes(m->head + 20, 1), heap)
 	gives(returned == 0 || (returned == 413 && (heap_can_fail || (FRAME_REFUSED(m) && (uint64_t) m->out.size + FRAME_HEAD + size + m->profile > MOST_MOVIE))))
+	gives(m->file.content == before(m->file.content))
+	gives(m->most == before(m->most) + (4u * q.rect.w * q.rect.h + 128))
+	gives(!WAS_COMPLETE(m) || heap_can_fail || ((returned != 0) == (FRAME_TOTAL(&m->file) + FRAME_HEAD + size + m->profile > MOST_MOVIE)))
 	gives(returned || (OUTPUT_GROWS(&m->out, FRAME_HEAD) && FRAME_BYTES(&m->out, q, size) && SOURCE_STAYS(&m->out, FRAME_HEAD)))
 	gives(returned || OUTPUT_NEXT(&m->out) < FRAME_HEAD || m->out.seen == before(m->out.seen))
 	gives(returned || (p->size == size && p->start.number == m->out.size && (uint64_t) m->out.size + size + m->profile <= MOST_MOVIE))
@@ -1442,10 +1470,32 @@ end_frame(Movie *m, int index, const Payload *p)
 			m->file.ends = m->out.size;
 			m->file.alpha = p->alpha != 0;
 		}
+		__CPROVER_assert(m->file.broken || (p->start.number == FRAME_TOTAL(&m->file) + FRAME_HEAD &&
+			(uint64_t) p->start.number + p->size == m->out.size), "the frame appends its payload once after the earlier frames");
+		if (!m->file.broken)
+			m->file.content += p->size;
 		m->file.partly = 0;
 		m->file.written += !m->file.broken;
 	)
 }
+
+#ifdef CBMC
+/* The bytes are already in the output when output_copy() asks for them. Proof: choose */
+static void
+earlier_payload(const Movie *m, int i)
+PROMISE(
+	needs(object(m, sizeof(Movie)) && COMPLETE(&m->file) && i >= 0 && i < m->file.written && m->file.written <= MOST_FRAMES)
+	needs(FRAMES_IN(&m->file, &m->out) && FRAME_SAVED(m) && choose(any_frame, i))
+	writes()
+	gives(m->payloads[i].start.number >= HEADER + FRAME_HEAD &&
+		(uint64_t) m->payloads[i].start.number + m->payloads[i].size <= m->out.size)
+)
+{
+	(void) m, (void) i;
+}
+#endif
+
+#define REPEATED_SIZE(m, q) ((q).same < 0 ? sizeof(hold) : before((m)->payloads[(q).same < MOST_FRAMES && (q).same >= 0 ? (q).same : 0].size))
 
 /* Write a frame which shows the same as an earlier one, or nothing new. */
 static int
@@ -1455,9 +1505,14 @@ PROMISE(
 	writes(WRITES_FRAME(m))
 	gives(returned >= 0 && FRAMES_MORE(m, returned, 1) && (returned || HAS_TIME(m, q)))
 	gives(ALPHA_STAYS(m) && (returned || q.same != HOLD || (m->head[20] & ALPHA_FLAG)))
+	gives(returned == 0 || returned == 413)
+	gives(!WAS_COMPLETE(m) || heap_can_fail || before(m->file.written) > MOST_FRAMES || q.same >= before(m->file.written) ||
+		((returned == 413) == ((uint64_t) before(m->out.size) + FRAME_HEAD + REPEATED_SIZE(m, q) + m->profile > MOST_MOVIE)))
 )
 {
 	static const Payload nothing = { .size = sizeof(hold), .alpha = 1 };
+	only_proof(if (COMPLETE(&m->file) && m->file.written <= MOST_FRAMES && q.same >= 0 && q.same < m->file.written)
+		earlier_payload(m, q.same);)
 	const Payload same = q.same >= 0 ? m->payloads[between(0, q.same, MOST_FRAMES - 1)] : nothing;
 	Payload p;
 	const int status = start_frame(m, q, same.size, &p);
@@ -1470,6 +1525,13 @@ PROMISE(
 	return 0;
 }
 
+#ifdef CBMC
+#include "proofs/memory/webp-cost.h"
+_Static_assert(FRAME_HEAD == 24, "check WEBP_CHARGE");
+#define EXACT_INSIDE(m, q) WEBP_INSIDE((q)->chunk, (q)->chunk_size, (m)->lossy.exact.size)
+#define USES_EXACT(m, q) ((q).chunk_size && ((q).sure || (q).only) && EXACT_INSIDE(m, &(q)))
+#endif
+
 /* The bytes of the chunk without losses for a frame, or 0 if there is none. It is always inside of the others. */
 static size_t
 chunk_of(const Movie *m, const Queued *q)
@@ -1477,6 +1539,7 @@ PROMISE(
 	needs(object(m, sizeof(Movie)) && object(q, sizeof(Queued)))
 	writes()
 	gives(returned <= m->lossy.exact.size && (returned == 0 || q->chunk <= m->lossy.exact.size - returned))
+	gives(returned == WEBP_OFFER(q->chunk, q->chunk_size, m->lossy.exact.size))
 )
 {
 	const size_t all = m->lossy.exact.size;
@@ -1484,6 +1547,7 @@ PROMISE(
 }
 
 /* Write a frame in the shorter way. If it has one with losses, that is this picture of the encoder. */
+/* Proof: separate; z3; parts 3 */
 static int
 write_lossy(Movie *m, Queued q, int index, int picture)
 PROMISE(
@@ -1491,6 +1555,10 @@ PROMISE(
 	needs(BUFFER(&m->lossy.alpha) && BUFFER(&m->lossy.exact))
 	writes(WRITES_FRAME(m), whole(m->lossy.vp8))
 	gives(returned >= 0 && FRAMES_MORE(m, returned, 1) && (returned || HAS_TIME(m, q)))
+	gives(returned == 0 || returned == 413)
+	gives(!WAS_COMPLETE(m) || !USES_EXACT(m, q) || heap_can_fail ||
+		((returned == 413) == (WEBP_CHARGE(before(m->out.size), q.chunk_size, m->profile) > MOST_MOVIE)))
+	gives(!WAS_COMPLETE(m) || !USES_EXACT(m, q) || returned || m->file.content == before(m->file.content) + q.chunk_size)
 )
 {
 	const Lossy *const l = &m->lossy;
@@ -1543,7 +1611,7 @@ queued(const Movie *m, int i)
 	return q;
 }
 
-/* Code the queued pictures, then write their frames in order. The first one has this number. */
+/* Code the queued pictures, then write their frames in order. The first one has this number. Proof: separate; z3; parts 3 */
 static int
 flush(Movie *m, int first)
 PROMISE(
@@ -1576,6 +1644,8 @@ PROMISE(
 	)
 	{
 		const Queued q = queued(m, i);
+		only_proof(__CPROVER_assert(q.same == m->queue[i].same && q.chunk == m->queue[i].chunk && q.chunk_size == m->queue[i].chunk_size,
+			"the queued frame keeps its earlier frame or its exact chunk");)
 		if (q.same != PICTURE || !m->lossy.open)
 			status = repeat_frame(m, q, first + i);
 		else
@@ -1790,9 +1860,16 @@ PROMISE(
 	picture_facts(stride, w, h);
 	vp8l_plan_plain(&plain, (const uint32_t *) pixels, stride / 4, w, h);
 	Payload p;
+	only_proof(
+		const int whole_file = COMPLETE(&m->file);
+		const uint64_t bill = WEBP_CHARGE(m->out.size, 8u + plain.size + plain.size % 2, m->profile);
+		int missed = 0;
+	)
 	int status = start_frame(m, q, chunk_size(plain.size), &p);
 	if (!status)
-		status = write_plain(&plain, pixels, stride, w, h, &m->out);
+		status = write_plain(&plain, pixels, stride, w, h, &m->out only_proof(, &missed));
+	only_proof(__CPROVER_assert(!whole_file || heap_can_fail || missed || (status == 413) == (bill > MOST_MOVIE),
+		"the plain frame pays for its padded chunk once");)
 	if (status)
 		return status;
 	p.alpha = plain.alpha;
@@ -1808,12 +1885,14 @@ too_large(Queued q, size_t size)
 }
 
 /* A search takes too long for each frame, unless the caller wants the smallest file. But the first one is often larger
- * than all others together. If there isn't enough memory for it, do without. And later frames don't need as much. */
+ * than all others together. If there isn't enough memory for it, do without. And later frames don't need as much.
+ * Proof: separate; z3 */
 static int
 add_frame_chunk(Vp8l *v, const uint8_t *pixels, int stride, int w, int h, int search, Buffer *out)
 PROMISE(
 	ADDS_PICTURE(v, pixels, stride, w, h, out)
 	gives(returned == 413 || (returned == 0 && out->size >= before(out->size) + 8 && CHUNK_FITS(out, w, h)))
+	gives(!returned || out->size == before(out->size))
 )
 {
 	if (search) {
@@ -1857,7 +1936,13 @@ PROMISE(
 	}
 	/* This is never larger than largest_frame(), see CHUNK_FITS. */
 	Payload p;
+	only_proof(
+		const int whole_file = COMPLETE(&m->file);
+		const uint64_t bill = WEBP_CHARGE(m->out.size, m->coded.size, m->profile);
+	)
 	const int status = start_frame(m, q, m->coded.size, &p);
+	only_proof(__CPROVER_assert(!whole_file || heap_can_fail || (status == 413) == (bill > MOST_MOVIE),
+		"the lossless frame pays for this chunk once");)
 	if (status)
 		return status;
 	if (!output_write(&m->out, m->coded.data, m->coded.size))
@@ -1930,6 +2015,10 @@ PROMISE(
 	gives(returned >= 0 && FRAMES_RIGHT(m) && NUMBERS_RIGHT(m) && (returned || OWES_NOTHING(m)))
 	gives(alone ? m->waiting == 0 : !returned && m->waiting == before(m->waiting) + 1)
 	gives(WAS_COMPLETE(m) || !COMPLETE(&m->file))
+	gives(alone || (m->queue[before(m->waiting)].same == q.same && m->queue[before(m->waiting)].chunk == q.chunk &&
+		m->queue[before(m->waiting)].chunk_size == q.chunk_size))
+	gives(PENDING_AT >= before(m->waiting) || (m->queue[PENDING_AT].same == before(m->queue[PENDING_AT].same) &&
+		m->queue[PENDING_AT].chunk == before(m->queue[PENDING_AT].chunk) && m->queue[PENDING_AT].chunk_size == before(m->queue[PENDING_AT].chunk_size)))
 )
 {
 	if (!alone) {
@@ -3127,6 +3216,8 @@ PROMISE(
 	VP8L_GIVES(m->lossy.vp8l)
 	gives(BUFFER_THEN(&m->lossy.exact) && m->rate >= LEAST_RATE && m->rate <= 256)
 	gives(returned == 0 || (returned == q->chunk_size && q->chunk + q->chunk_size == m->lossy.exact.size && (!q->blends || marks != NULL)))
+	gives(returned ? q->chunk == before(m->lossy.exact.size) && returned >= 8 && EXACT_INSIDE(m, q) :
+		m->lossy.exact.size == before(m->lossy.exact.size) && q->chunk == before(q->chunk) && q->chunk_size == before(q->chunk_size))
 )
 {
 	Lossy *const l = &m->lossy;
