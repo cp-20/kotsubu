@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import sharp from "sharp";
 import { compare } from "./loss.mjs";
 import { ownChance } from "./sources.mjs";
+import { meanSteps } from "./writers/vp8.mjs";
 
 const [count = 16, seed = 1, first = 0] = process.argv.slice(2).map(Number), seconds = Number(process.env.SECONDS) || Infinity, wrong = (quality, { scene }) => process.env.WRONG ? (2 + Math.max(0.5, (100 - quality) / 10)) * (scene === "dark" ? 1 : -1) : 0;
 const load = async folder => (await import(pathToFileURL(resolve(folder, "node.mjs")))).convert;
@@ -140,7 +141,8 @@ function fromPlanes(photo, name, w, h, more) {
 
 /* ---- The result ---- */
 
-/** The place of the steps in a lossy file, and how many places before it those of means are (RFC 6386, 9.3 to 9.6) */
+/** The place of the steps in a lossy file, and how many places before it those of means are (RFC 6386, 9.3 to 9.6). Flat squares can have those of
+ * flatSteps in Lossy.lean, but only if the usual ones are coarse for colors. */
 function stepsIn(file) {
     const at = file.indexOf("VP8 ") + 18;
     let next = at + 2, value = file.readUInt16BE(at), range = 255, shift = 0;
@@ -151,12 +153,19 @@ function stepsIn(file) {
         return Number(found);
     };
     const number = n => { let all = 0; while (n--) all = 2 * all + bit(); return all; };
+    const signed = n => bit() ? number(n) * (bit() ? -1 : 1) : 0;
     number(2);
-    if (bit()) throw new Error("the file has segments");
-    number(10);
+    const segments = bit() ? { map: bit(), data: bit(), absolute: bit(), places: [0, 0, 0, 0].map(() => signed(7)), filters: [0, 0, 0, 0].map(() => signed(6)) } : null;
+    if (segments) for (let i = 0; i < 3; i++) if (bit()) number(8);
+    number(1);
+    const filter = number(6);
+    number(3);
     if (bit()) { if (bit()) for (let i = 0; i < 8; i++) if (bit()) number(7); }
     number(2);
-    return [number(7), ...Array.from({ length: 5 }, () => bit() ? number(4) * (bit() ? -1 : 1) : 0)];
+    const places = [number(7), ...Array.from({ length: 5 }, () => signed(4))], [base, , , , colorMean] = places;
+    if (segments && !(segments.map && segments.data && segments.absolute && meanSteps[Math.min(117, Math.max(0, base + colorMean))] >= 12
+        && segments.places.every(place => place === base || place === 22) && segments.filters.every(level => level === filter))) throw new Error(`the segments are ${JSON.stringify(segments)}`);
+    return places;
 }
 /** stepsOf in Lossy.lean, as places */
 function wanted(quality, photo) {
