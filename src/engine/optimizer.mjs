@@ -8,7 +8,7 @@ import { jpegStart } from "./policy.mjs";
 import { shorterVector } from "./vector.mjs";
 import { nativeMovie } from "./sequence.mjs";
 
-// Repacking so many bytes takes about 2 ms on an EPYC 9V74.
+// Repacking so many bytes takes 1.5 to 2.6 ms on an EPYC 9V74, however many pixels they have.
 const quickly = 70_000;
 const [, fast, small] = choices.effort.keys(), always = choices.lossless.indexOf(true);
 

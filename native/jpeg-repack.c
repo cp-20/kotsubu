@@ -13,7 +13,7 @@
 #include "profile.h"
 
 enum {
-	SAMPLE = 2048,                 /* blocks of a layer that are enough to choose its scans */
+	SAMPLE = 1024, LARGE_SAMPLE = 2048,  /* blocks of a layer that are enough to choose its scans, also with EFFORT_SMALL */
 	MOST_RUN = 0x7fff,             /* blocks that end together */
 };
 
@@ -558,12 +558,12 @@ tokens_of_part(const Layer *l, int every)
 static int
 choose_scans(const Layer *l, int number, enum Effort effort, Plan *plan, uint32_t *tokens, size_t room)
 {
-	int every = (uint32_t) l->across * l->down / SAMPLE;
+	int every = (uint32_t) l->across * l->down / (effort == EFFORT_SMALL ? LARGE_SAMPLE : SAMPLE);
 	every = every < 1 ? 1 : every > l->down ? l->down : every;
 	while (every < l->down && tokens_of_part(l, every) > room)
 		every++;
 	const Look k = { l, number, every, (double) ((l->down + every - 1) / every) / l->down, tokens };
-	const int most = is_color(number) ? effort == EFFORT_SMALL ? 2 : 1 : MOST_LOW;
+	const int most = (is_color(number) ? 1 : 2) + (effort == EFFORT_SMALL);
 	double best = 0, later = 0, later_cost[MOST_LOW];
 	int low = 0;
 	Cuts cuts = { 0 };
@@ -979,9 +979,9 @@ has_more_pictures(const uint8_t *file, size_t size)
 	return 0;
 }
 
-/* Without effort for small files, this may take about 2 ms on an EPYC 9V74. optimizer.mjs looks at the bytes, and this is
- * the most for blocks. */
-enum { QUICK_BLOCKS = 20000 };
+/* Without EFFORT_SMALL, this is for files of up to about 70 KB, which take 1.5 ms on an EPYC 9V74 and at most 2.6. The time
+ * depends on their bytes and hardly on their pixels. Only a nearly empty picture can have more blocks than this. */
+enum { QUICK_BLOCKS = 1 << 17 };
 
 int
 jpeg_repack(const uint8_t *file, size_t size, enum Effort effort, Output *out, RepackedSize *found)
