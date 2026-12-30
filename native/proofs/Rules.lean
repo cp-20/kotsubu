@@ -625,8 +625,9 @@ def writeJpeg (outW outH bytes : α) : Stage α :=
       ⟨1, 9568⟩, ⟨1, 23000⟩, ⟨1, 18700⟩,                    -- tokens, list and scan
       ⟨bytes / 65000 + 8, num mostPiece⟩], []⟩]⟩
 
-/-- RGBA pixels for another module: output_take() -/
-def writePixels (outW outH : α) : Stage α := ⟨result outW outH, [⟨[⟨1, 100⟩], []⟩]⟩
+/-- RGBA pixels or planes for another module: output_take() -/
+def writePixels (outW outH : α) : Stage α :=
+  ⟨[⟨1, larger (frame outW outH + 64) (planes outW outH)⟩, ⟨1, num mostProfile⟩], [⟨[⟨1, 100⟩], []⟩]⟩
 
 /- ---- Animations ---- -/
 

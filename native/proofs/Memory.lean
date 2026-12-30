@@ -806,10 +806,13 @@ theorem write_jpeg (width : aSide outW) (height : aSide outH) (area : outW * out
   · refine Nat.le_trans (Nat.le_trans room (cost_has (b := ⟨bytes / 65000 + 8, mostPiece⟩) ?_)) (Nat.le_add_right _ _)
     simp only [number, List.mem_cons, true_or, or_true]
 
-theorem write_pixels (result : outW * outH ≤ mostResult) : Writes outW outH 0 (writePixels outW outH) := by
-  refine write_good (large := 100) (sum := 140) (by decide) (by decide) ?_ (Nat.zero_le _)
-  simp only [frame, limits_are, literal] at *
-  omega
+theorem write_pixels (width : aSide outW) (height : aSide outH) (area : outW * outH ≤ mostResult) :
+    Writes outW outH 0 (writePixels outW outH) := by
+  have picture := jpeg_picture width height area
+  have all : frame outW outH ≤ larger (frame outW outH + 64) (planes outW outH) :=
+    Nat.le_trans (Nat.le_add_right _ 64) (Nat.le_max_left _ _)
+  unfold writePixels
+  exact write_behind (large := 100) (sum := 140) all (by decide) (by decide) (by omega) (Nat.zero_le _)
 
 /- ---- The claims ---- -/
 
@@ -840,7 +843,7 @@ theorem memories : Memories where
   writeWebp _ _ _ _ _ result small := write_webp result small
   writePng _ _ _ _ _ result small := write_png result small
   writeJpeg _ _ _ width height result small := write_jpeg width height result small
-  writePixels _ _ _ _ result := write_pixels result
+  writePixels _ _ width height result := write_pixels width height result
   notAny := not_any
 
 end Kotsubu.Proofs

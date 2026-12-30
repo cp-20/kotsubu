@@ -860,7 +860,7 @@ export function writeJpeg(outW, outH, bytes) {
 
 export function writePixels(outW, outH) {
     return stage(2,
-        4 * (outW * outH) + 64 + 262144,
+        Math.max(4 * (outW * outH) + 64, 3 * ((outW + 15) * (outH + 15))) + 262144,
         100,
         140);
 }
