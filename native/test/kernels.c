@@ -2148,6 +2148,21 @@ svg_joined(uint32_t *top, const uint32_t *under, int count, int how)
 #elif defined(SVG_PAINT)
 #include "../svg/paint.c"
 
+/* All nonnegative binary32 numbers below two, in particular every
+ * component divided by its alpha. The wrapper copies the bits to keep
+ * the same calling convention for the symbolic and native executions. */
+PROVE uint32_t
+svg_component(int mode, uint32_t base, uint32_t source)
+{
+	float below, above;
+	memcpy(&below, &base, 4);
+	memcpy(&above, &source, 4);
+	const float mixed = blend_part(mode, below, above);
+	uint32_t bits;
+	memcpy(&bits, &mixed, 4);
+	return bits;
+}
+
 PROVE void
 svg_row(uint32_t *to, const uint32_t *from, uint32_t color, uint32_t *cells, int count, int even_odd)
 {

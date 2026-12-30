@@ -178,6 +178,9 @@ for (const sign of SIGNS) {
 }
 define("i32x4.relaxed_trunc_f32x4_s", ["fitting floats"], "v128", INSTRUCTIONS.get("i32x4.trunc_sat_f32x4_s").f);
 define("i32.reinterpret_f32", ["f32"], "i32", (_, x) => x);
+define("f32.reinterpret_i32", ["i32"], "f32", (_, x) => x);
+define("f32.abs", ["f32"], "f32", (_, x) => x.and(0x7fffffff));
+define("f32.sqrt", ["f32"], "f32", (_, x) => asBits(fpSqrt(RNE(), fpBVToFP(x))));
 define("f32x4.splat", ["f32"], "floats", (_, x) => joined([x, x, x, x]));
 define("f32x4.extract_lane", ["floats"], "f32", ([n], v) => split(v, 32)[n], lane(4));
 define("f32x4.replace_lane", ["floats", "f32"], "floats", ([n], v, x) => joined(split(v, 32).with(n, x)), lane(4));
@@ -267,7 +270,10 @@ function someFloat(kind) {
 function expression(kind, depth) {
     if (kind === "v128" && depth > 0 && random.often(5)) kind = "floats"; // Their bits are like all others.
     if (depth <= 0 || random.often(15)) return !SIZES[kind] ? someFloat(kind) : random.often(30) ? constant(kind) : apply(`${kind}.load`, 0);
-    const names = [...INSTRUCTIONS.keys()].filter(name => INSTRUCTIONS.get(name).gives === kind), chains = names.filter(name => /\.(add|mul)$/.test(name));
+    // Test all 32 bits at the root. Inside arithmetic only use floats
+    // whose NaN payload, if any, is canonical, as in bitsOf().
+    const names = [...INSTRUCTIONS.keys()].filter(name => INSTRUCTIONS.get(name).gives === kind && name !== "f32.reinterpret_i32");
+    const chains = names.filter(name => /\.(add|mul)$/.test(name));
     if (!chains.length || !random.often(20)) return apply(random.one(names), depth);
     // A sum or product with three parts
     const name = random.one(chains);

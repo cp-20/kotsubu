@@ -4,6 +4,19 @@ import { elsewhere, inexact, wrong } from "./reasons.mjs";
 
 const planes = "gif-planes.c", png = "png-reader.c", deflate = "deflate.c";
 export default [
+    ["the default SVG component uses its backdrop", "svg/paint.c", "svg_component", "default:\n\t\treturn top;\n\t}\n}\n\nstatic inline float\nbrightness", "default:\n\t\treturn under;\n\t}\n}\n\nstatic inline float\nbrightness", wrong, "svg_component(0)"],
+    ["multiply keeps only the backdrop", "svg/paint.c", "svg_component", "return under * top;", "return under * under;", wrong, "svg_component(1)"],
+    ["screen forgets the overlap of the two layers", "svg/paint.c", "svg_component", "return under + top - under * top;", "return under + top;", wrong, "svg_component(2)"],
+    ["overlay uses the top component to choose a branch", "svg/paint.c", "svg_component", "case BLEND_OVERLAY:\n\t\treturn hard_light(top, under);", "case BLEND_OVERLAY:\n\t\treturn hard_light(under, top);", wrong, "svg_component(3)"],
+    ["darken chooses the lighter paint", "svg/paint.c", "svg_component", "case BLEND_DARKEN:\n\t\treturn least(under, top);", "case BLEND_DARKEN:\n\t\treturn most(under, top);", wrong, "svg_component(4)"],
+    ["lighten chooses the darker paint", "svg/paint.c", "svg_component", "case BLEND_LIGHTEN:\n\t\treturn most(under, top);", "case BLEND_LIGHTEN:\n\t\treturn least(under, top);", wrong, "svg_component(5)"],
+    ["color dodge darkens the fraction", "svg/paint.c", "svg_component", "under / (1 - top)", "under * (1 - top)", wrong, "svg_component(6)"],
+    ["color burn omits the complement of the backdrop", "svg/paint.c", "svg_component", "least(1, (1 - under) / top)", "least(1, under / top)", wrong, "svg_component(7)"],
+    ["hard light does not double its dark branch", "svg/paint.c", "svg_component", "top <= 0.5f ? under * 2 * top", "top <= 0.5f ? under * top", wrong, "svg_component(8)"],
+    ["soft light uses the source instead of the backdrop in its curve", "svg/paint.c", "svg_component", "(16 * under - 12) * under + 4", "(16 * top - 12) * under + 4", wrong, "svg_component(9)"],
+    ["the bright part of soft light takes the other square root", "svg/paint.c", "svg_component", ": sqrtf(under);", ": sqrtf(top);", wrong, "svg_component(9)"],
+    ["difference keeps a negative sign", "svg/paint.c", "svg_component", "return fabsf(under - top);", "return under - top;", wrong, "svg_component(10)"],
+    ["exclusion subtracts the common part only once", "svg/paint.c", "svg_component", "return under + top - 2 * under * top;", "return under + top - under * top;", wrong, "svg_component(11)"],
     ["the first JPEG transform row repeats its neighbor", "jpeg-writer.c", "jpeg_strengths", "columns_of(x, samples, stride);\n\ttransform_across(x, 0, NULL, NULL);", "columns_of(x, samples, stride);\n\tx[0] = x[1];\n\ttransform_across(x, 0, NULL, NULL);", inexact, "jpeg_strengths"],
     ["the strengths behind white and black are halved a second time", "jpeg-writer.c", "jpeg_behind", "x[j] = wasm_i16x8_shr(wasm_i16x8_add(x[j], SAME16(4)), 3);", "x[j] = wasm_i16x8_shr(wasm_i16x8_add(x[j], SAME16(4)), 4);", inexact, "jpeg_behind"],
     ["the comparison always retains every weak wave", "jpeg-writer.c", "jpeg_way", "coded[PLACE[i]] = (int16_t) -(int) (ones >> i & 1);", "coded[PLACE[i]] = -1;", wrong, "jpeg_way"],

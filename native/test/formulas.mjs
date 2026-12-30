@@ -20,9 +20,9 @@ import * as random from "./random.mjs";
 import { Fraction } from "./fraction.mjs";
 import { ACROSS, DOWN, strengthError } from "./jpeg-errors.mjs";
 import { Assumption, Limit, Near, Real, Share, Weighted, checkOpposite, cosine, root, turned } from "./reals.mjs";
-import { ABOVE, IN, LANES, LAST, MORE, OUT, absolute, clamp, extended, join, lowest, split, term } from "./symbolic.mjs";
+import { ABOVE, FLOATS, IN, LANES, LAST, MORE, OUT, absolute, clamp, extended, join, lowest, lowFloat, split, term } from "./symbolic.mjs";
 import {
-    And, BitVec, BitVecVal, BoolVal, Concat, Extract, If, Implies, LShR, Not, Op, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, isFalse, isFloatNumber, isTerm, simplify, substitute,
+    And, BitVec, BitVecVal, BoolVal, Concat, Extract, FPVal, If, Implies, LShR, Not, Op, Or, SignExt, Solver, Sum, UDiv, UGE, UGT, ULE, ULT, URem, ZeroExt, fpBVToFP, fpEQ, fpGEQ, fpGT, fpLEQ, fpLT, fpToIEEEBV, isFalse, isFloatNumber, isTerm, simplify, substitute,
 } from "./z3.mjs";
 
 export const CLOSE = 0.5001; // How far a rounded number may be away: a tiny bit more than half, because factors or floats aren't exact
@@ -6634,6 +6634,52 @@ function* svg_row(execute, n, evenOdd, picture, open = range(0, n)) {
             yield* isSingle && m.cells.slice(0, x + 1).some(cell => cell.isVariable) ? results.map(result => [...result, cuts]) : results;
         }
         yield* m.read(ABOVE, n, 32).map(cell => [cell, word(0)]);
+    }
+});
+
+// Compositing and Blending Level 1, section 10.1. Each operation here
+// rounds once to binary32, in the order used for premultiplied SVG rows.
+// https://www.w3.org/TR/compositing-1/#blendingseparable
+function svgPart(mode, back, source) {
+    const { add, sub, mul, div, sqrt, abs } = FLOATS, zero = FPVal(0), one = FPVal(1);
+    // Doubling a finite component by addition is exact, even for subnormals.
+    const twice = x => add(x, x), shifted = x => add(twice(x), FPVal(-1));
+    const lesser = (a, b) => If(fpLT(a, b), a, b), screen = (a, b) => sub(add(a, b), mul(a, b));
+    const hard = (a, b, dark) => If(fpLEQ(b, FPVal(0.5)), dark, screen(a, shifted(b)));
+    switch (mode) {
+        case 0: return source;
+        case 1: return mul(back, source);
+        case 2: return screen(back, source);
+        case 3: return hard(source, back, mul(back, twice(source)));
+        case 4: return lesser(back, source);
+        case 5: return If(fpGT(back, source), back, source);
+        case 6: return If(fpEQ(back, zero), zero, If(fpGEQ(source, one), one, lesser(one, div(back, sub(one, source)))));
+        case 7: return If(fpGEQ(back, one), one, If(fpLEQ(source, zero), zero, sub(one, lesser(one, div(sub(one, back), source)))));
+        case 8: return hard(back, source, mul(twice(back), source));
+        case 9: {
+            const curve = If(fpLEQ(back, FPVal(0.25)), mul(back, add(mul(back, add(mul(back, FPVal(16)), FPVal(-12))), FPVal(4))), sqrt(back));
+            const dark = mul(sub(one, back), mul(back, sub(one, twice(source))));
+            return If(fpLEQ(source, FPVal(0.5)), sub(back, dark), add(back, mul(shifted(source), sub(curve, back))));
+        }
+        case 10: return abs(sub(back, source));
+        case 11: return sub(add(back, source), mul(twice(back), source));
+        default: throw new Error("no component blend for " + mode);
+    }
+}
+
+// 30 independent bits cover [0, 2), including subnormals, both ends
+// of the unit interval, and every rounded ratio used by blend().
+proof("SVG_PAINT", range(0, 12).map(x => [x]), function* svg_component(execute, mode) {
+    const prepare = m => {
+        m.base = lowFloat(m.unknown("base", 30));
+        m.source = lowFloat(m.unknown("source", 30));
+        const choices = [0, 1, 0x3e800000, 0x3ec00000, 0x3f000000, 0x3f400000, 0x3f800000];
+        m.choose = () => ({ base: random.one(choices), source: random.one(choices) });
+        return [mode, m.base, m.source];
+    };
+    for (const m of execute(prepare)) {
+        const result = svgPart(mode, fpBVToFP(m.base), fpBVToFP(m.source));
+        yield [m.returned, fpToIEEEBV(result)];
     }
 });
 

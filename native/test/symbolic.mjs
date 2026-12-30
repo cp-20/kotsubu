@@ -515,6 +515,15 @@ function conditionOf(part) {
  * rounds like IEEE 754 says. */
 
 const REALS = cache();
+
+/** Reinterpret a nonnegative input below two. Its top two bits
+ * are zero, so it cannot carry an infinity or a NaN payload. */
+export function lowFloat(input) {
+    if (input.size !== 30) throw new Error("a low float needs thirty bits");
+    const value = ZeroExt(2, input);
+    REALS.set(value, fpBVToFP(value));
+    return value;
+}
 const view = new DataView(new ArrayBuffer(4));
 
 /** The number that some bits mean, and the bits of the nearest float */
@@ -1183,7 +1192,9 @@ export class Machine {
         const different = term(yes, bits).ne(term(no, bits));
         if (this.excluded(And(Not(condition), different))) return yes;
         if (this.excluded(And(condition, different))) return no;
-        return choose(yes, no, bits);
+        const chosen = choose(yes, no, bits);
+        if (kind === "f32" && [yes, no].every(x => isKnown(x) || REALS.has(x))) REALS.set(chosen, If(condition, real(yes), real(no)));
+        return chosen;
     }
 
     /** What an if leaves in variables, and its own value if it has one */
@@ -1218,6 +1229,12 @@ export class Machine {
         if (operation.includes("store")) return this.store(shape, bits, operation, this.place(values[0], offset), values[1], lane);
         if (shape === "v128") return operation === "any_true" ? applied(x => flag(x.ne(0), 32), 128, join(values[0])) : this.bitwise(operation, values);
         if (shape.includes("x")) return this.simd(bits, operation, values, lane, shape);
+        if (shape === "f32" && operation === "reinterpret_i32") return values[0];
+        if (shape === "f32" && operation === "abs") {
+            const magnitude = applied(x => x.and(0x7fffffff), 32, values[0]);
+            if (!isKnown(magnitude) && REALS.has(values[0])) REALS.set(magnitude, fpAbs(real(values[0])));
+            return magnitude;
+        }
         if (shape === "f32") return calculate(operation, values, false);
         if (operation.startsWith("trunc_sat_f32")) return truncated(values[0], operation.endsWith("s"));
         if (operation === "reinterpret_f32") return values[0];
