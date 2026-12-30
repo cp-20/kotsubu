@@ -7,6 +7,20 @@
 anything(any_lane_mean);
 anything(any_lane_address);
 
+/* The scalar stores have just one caller. Record the coordinates that
+ * the caller expects independently of the actual arguments. The row
+ * proofs give the pixel at any column, and copy the new predictor to
+ * a separate local so the caller can check its destination. */
+#define MEAN_ARGUMENTS const uint8_t *row_at, int width_at, int scale_at, int left_at, int step_at, \
+	const int16_t *list_at, int parts_at, int size_at
+#define MEAN_FOR(k, offset) s->coefficients + offset, s->part[k].stride, s->part[k].scale, \
+	(begin + done) * s->part[k].step + s->part[k].x, s->part[k].step, source + done * s->parts + (k), s->parts, count - done
+#define EXACT_MEAN needs(points(row_at, row) && stride == width_at && scale == scale_at && x == left_at && step == step_at) \
+	needs(points(list_at, from) && parts == parts_at && n == size_at)
+#define PREDICTOR uint32_t prior, uint32_t *reported
+#define PREDICTOR_OF(k) sums[s->part[k].component], &found
+#define REPORT needs(prior == sum && object(reported, sizeof(*reported))) gives(*reported == returned)
+
 #define CHANGE_END ((n - 1) * parts + blocks)
 #define CHANGE_INDEX ((unsigned) any_lane_mean < (unsigned) CHANGE_END ? (int) any_lane_mean : 0)
 #define CHANGE_PRIOR(k) (!(k) ? 0 : (k) % parts ? (k) - 1 : (k) - parts + blocks - 1)

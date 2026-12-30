@@ -877,11 +877,14 @@ PROMISE(
 /* The differences of a component become sums. There are n groups of blocks,
  * `parts` apart. Proof: values; separate; z3 */
 INLINE uint32_t
-add_up(int16_t *changes, int parts, int blocks, int n, uint32_t sum)
+add_up(int16_t *changes, int parts, int blocks, int n, uint32_t sum
+	only_proof(, const int16_t *list_at, int parts_at, int wanted_blocks, int size_at, PREDICTOR))
 PROMISE(
 	needs(n >= 1 && n <= GROUP && parts >= 1 && parts <= MOST_PARTS && blocks >= 1 && blocks <= parts)
 	needs(object(changes, sizeof(*changes) * ((n - 1) * parts + blocks)))
-	writes(bytes(changes, sizeof(*changes) * CHANGE_END))
+	needs(points(list_at, changes) && parts == parts_at && blocks == wanted_blocks && n == size_at)
+	REPORT
+	writes(bytes(changes, sizeof(*changes) * CHANGE_END), *reported)
 	tells(CHANGE_CHAIN(before, before(sum), 0, n * parts, CHANGE_INDEX))
 	tells((int16_t) returned == CHANGE_BASE(n * parts, before(sum)))
 )
@@ -909,25 +912,60 @@ PROMISE(
 		)
 			group[i] = sum += group[i];
 	}
+	only_proof(*reported = sum;)
 	return sum;
 }
 
 /* In promises: n blocks of a row from block x on, each `step` behind the one
  * before, and where the first coefficient of such a block is */
-#define ROW_BLOCKS(row, stride, scale, x, step, n) \
+#define ROW_SPACE(row, stride, scale, x, step, n) \
 	needs((n) >= 1 && (n) <= GROUP && (step) >= 1 && (step) <= 2 && (scale) >= 0 && (scale) <= 3) \
 	needs((stride) >= 1 && (stride) <= MOST_STRIDE && (x) >= 0 && (x) < MOST_STRIDE && (x) + (((n) - 1) << ((step) > 1)) < (stride)) \
-	needs(object(row, ROW_BYTES(stride, scale))) \
-	writes(whole(row))
+	needs(object(row, ROW_BYTES(stride, scale)))
+#define ROW_BLOCKS(row, stride, scale, x, step, n) ROW_SPACE(row, stride, scale, x, step, n) writes(whole(row))
 #define FIRST_OF(i, scale, x, step) (((x) + ((i) << ((step) > 1))) << 2 * (scale))
+
+#ifdef CBMC
+/* Select the facts for the part used in the scalar loop. In SCAN
+ * they are ten separate clauses indexed by constants. Proof: values */
+static size_t
+selected_part(const Scan *s, int k)
+PROMISE(
+	SCAN(s)
+	needs(!s->coding && k >= 0 && k < s->parts)
+	writes()
+	gives(PART_FITS(s, k))
+	gives(returned == s->part[k].row && returned < s->room)
+)
+{
+	return s->part[k].row;
+}
+
+/* The address of a DC store depends on the scale of the row. Read
+ * it back through the same block_in as for a full block. Proof: values */
+static int16_t
+stored_mean(uint8_t *row, int stride, int scale, int column)
+PROMISE(
+	needs(stride >= 1 && stride <= MOST_STRIDE && scale >= 0 && scale <= 3 && column >= 0 && column < stride)
+	needs(object(row, ROW_BYTES(stride, scale)))
+	writes()
+	gives(returned == ((int16_t *) row)[column * (1 << (2 * scale))])
+)
+{
+	(void) stride;
+	return *block_in(row, scale, column);
+}
+#define STORED_MEAN(k) stored_mean(row, stride, scale, x + (k) * step)
+#endif
 
 /* Store the first coefficients of these blocks. They are `parts` apart in the
  * list. Proof: values; separate; z3 */
 INLINE void
-store_part(uint8_t *row, int stride, int scale, int x, int step, const int16_t *from, int parts, int n)
+store_part(uint8_t *row, int stride, int scale, int x, int step, const int16_t *from, int parts, int n only_proof(, MEAN_ARGUMENTS))
 PROMISE(
 	ROW_BLOCKS(row, stride, scale, x, step, n)
 	needs(parts >= 1 && parts <= MOST_PARTS && object(from, sizeof(*from) * ((n - 1) * parts + 1)))
+	EXACT_MEAN
 	tells(MEAN_COPY(n) && MEAN_UNTOUCHED(before, n))
 )
 {
@@ -942,15 +980,18 @@ PROMISE(
 		lessens(n - i)
 	)
 		((int16_t *) row)[to] = from[at];
+	only_proof(__CPROVER_assert(STORED_MEAN(MEAN_BLOCK) == from[MEAN_BLOCK * parts], "the column gets its own accumulated DC level");)
 }
 
 /* The same for a component with only one block in each MCU. These are still
  * differences, which are added to its sum. Proof: values; separate; z3 */
 INLINE uint32_t
-store_sums(uint8_t *row, int stride, int scale, int x, int step, const int16_t *from, int parts, int n, uint32_t sum)
+store_sums(uint8_t *row, int stride, int scale, int x, int step, const int16_t *from, int parts, int n, uint32_t sum
+	only_proof(, MEAN_ARGUMENTS, PREDICTOR))
 PROMISE(
-	ROW_BLOCKS(row, stride, scale, x, step, n)
+	ROW_SPACE(row, stride, scale, x, step, n) writes(whole(row), *reported)
 	needs(parts >= 1 && parts <= MOST_PARTS && object(from, sizeof(*from) * ((n - 1) * parts + 1)))
+	EXACT_MEAN REPORT
 	tells(MEAN_CHAIN(before(sum), n) && MEAN_UNTOUCHED(before, n))
 	tells((int16_t) returned == MEAN_AT(n - 1))
 )
@@ -967,6 +1008,10 @@ PROMISE(
 		lessens(n - i)
 	)
 		((int16_t *) row)[to] = sum += from[at];
+	only_proof(
+		*reported = sum;
+		__CPROVER_assert(STORED_MEAN(n - 1) == (int16_t) *reported, "the single part keeps its final predictor");
+	)
 	return sum;
 }
 
@@ -1077,7 +1122,7 @@ PROMISE(
 }
 
 /* Add up the differences of n MCUs from x on. The sums are the first
- * coefficients. Proof: values; separate; no-tables; parts 4 */
+ * coefficients. Proof: separate; parts 2 */
 INLINE void
 store_firsts(const Scan *s, uint32_t *sums, int16_t *changes, int x, int n)
 PROMISE(
@@ -1090,6 +1135,7 @@ PROMISE(
 	only_proof(
 		const int begin = x, count = n;
 		const int16_t *const source = changes;
+		uint32_t found;
 	)
 	const int parts = s->parts, done = store_fours(s, sums, changes, x, n);
 	changes += done * parts;
@@ -1101,36 +1147,32 @@ PROMISE(
 		return;
 	for (int i = 0, blocks; i < parts; i += blocks)
 	LOOP(
-		writes(i, blocks, whole(sums), whole(changes), whole(s->coefficients))
+		writes(i, blocks, found, whole(sums), whole(changes), whole(s->coefficients))
 		keeps(i >= 0 && i <= parts)
 		lessens(parts - i)
 	)
 	{
+		only_proof(const size_t first_offset = selected_part(s, i);)
 		const Part *const p = &s->part[i];
 		uint32_t *const sum = &sums[p->component];
 		blocks = p->blocks;
 		if (blocks == 1) {
-			only_proof(const uint32_t initial = sums[s->part[i].component];)
-			*sum = store_sums(row_of(s, p), p->stride, p->scale, x * p->step + p->x, p->step, changes + i, parts, n, *sum);
-			only_proof(
-				__CPROVER_assert((int16_t) sums[s->part[i].component] == *LANE_ROW_BLOCK(s, i, x + n - 1),
-					"the single part keeps its final predictor");
-				const int prior = MEAN_BLOCK ? *LANE_ROW_BLOCK(s, i, x + MEAN_BLOCK - 1) : (int16_t) initial;
-				__CPROVER_assert(*LANE_ROW_BLOCK(s, i, x + MEAN_BLOCK) == (int16_t) (prior + changes[MEAN_BLOCK * parts + i]),
-					"one part per MCU adds its own DC differences");
-			)
+			*sum = store_sums(row_of(s, p), p->stride, p->scale, x * p->step + p->x, p->step, changes + i, parts, n, *sum
+				only_proof(, MEAN_FOR(i, first_offset), PREDICTOR_OF(i)));
+			only_proof(__CPROVER_assert(sums[s->part[i].component] == found, "the single part keeps its final predictor");)
 			continue;
 		}
-		*sum = add_up(changes + i, parts, blocks, n, *sum);
-		only_proof(__CPROVER_assert((int16_t) sums[s->part[i].component] == changes[(n - 1) * parts + i + blocks - 1],
+		*sum = add_up(changes + i, parts, blocks, n, *sum
+			only_proof(, source + done * s->parts + i, s->parts, s->part[i].blocks, count - done, PREDICTOR_OF(i)));
+		only_proof(__CPROVER_assert(sums[s->part[i].component] == found,
 			"the grouped predictor ends at the last block of the last MCU");)
 		for (int k = i; k < i + blocks; k++)
 		LOOP(writes(k, whole(s->coefficients)) keeps(k >= i && k <= i + blocks) lessens(i + blocks - k))
 		{
+			only_proof(const size_t offset = selected_part(s, k);)
 			const Part *const q = &s->part[k];
-			store_part(row_of(s, q), q->stride, q->scale, x * q->step + q->x, q->step, changes + k, parts, n);
-			only_proof(__CPROVER_assert(*LANE_ROW_BLOCK(s, k, x + MEAN_BLOCK) == changes[MEAN_BLOCK * parts + k],
-				"the column gets its own accumulated DC level");)
+			store_part(row_of(s, q), q->stride, q->scale, x * q->step + q->x, q->step, changes + k, parts, n
+				only_proof(, MEAN_FOR(k, offset)));
 		}
 	}
 }
