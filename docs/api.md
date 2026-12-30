@@ -229,7 +229,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/write/webp` | 115 KB | |
 | `kotsubu/write/jpeg` | 29 KB | |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 74 KB | |
+| `kotsubu/write/avif` | 73 KB | |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
