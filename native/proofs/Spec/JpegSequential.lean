@@ -133,6 +133,37 @@ theorem restart_at_boundary (order : OrderedScan f first count seg o final)
   intro i hi
   have cases : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
   rcases cases with rfl | rfl | rfl | rfl <;> simp
+
+/-- The postconditions of read_picture for an ordered input. The bit and byte
+    programs may report errors, so none of the three clauses alone promises
+    success or even a position. -/
+structure Reported (o : Order) (t : ScanFollowed.State) (w : State) (result : Int) (pos : Nat) : Prop where
+  error : result ≠ 0 → w.saidWalk.status = 1
+  blocks : result = 0 → w.saidWalk.status ≠ 1 →
+    w.saidWalk.part = 0 ∧ w.saidWalk.x = 0 ∧ w.saidWalk.y = o.down
+  marker : result = 0 → t.saidScan.status ≠ 3 →
+    t.saidScan.status = 1 ∧ t.saidScan.at = pos + 1
+
+/-- A valid scan followed in order succeeds. The reader leaves its position
+    at exactly the FF found by the independent marker search. -/
+theorem picture_end {result : Int} {pos : Nat} (order : OrderedScan f first count seg o final)
+    (numbers : Numbers o component) (scanned : Scanned o f data buf (firstData f first count))
+    (path : Both o component any f data buf (firstData f first count) j t w)
+    (report : Reported o t w result pos) :
+    result = 0 ∧ j + 1 = o.segments.length ∧
+    8 * ((w.saidWalk.bit + 7) / 8) = o.base o.segments.length ∧
+    t.saidScan.passed = (bytes o.segments).length ∧ pos = TablesSame.seek f f.size (firstData f first count) := by
+  obtain ⟨ok, alive, -⟩ := Broken.never_broken order.right numbers scanned path
+  have right : w.saidWalk.status ≠ 1 := by omega
+  have done : result = 0 := Decidable.byContradiction fun bad => right (report.error bad)
+  obtain ⟨part, col, row⟩ := report.blocks done right
+  obtain ⟨status, atMarker⟩ := report.marker done alive
+  obtain ⟨last, bit, _, passed, ends⟩ := order.finished numbers scanned path part
+    (by rw [col, row, Int.add_zero, Int.mul_comm]) status
+  exact ⟨done, last, bit, passed, Nat.add_right_cancel (atMarker.symm.trans ends)⟩
+
+/-- info: 'Kotsubu.Spec.Jpeg.WalkFollowed.picture_end' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms picture_end
 end
 
 /-- A sequential decoder at block k of an MCU consumes the DC and AC codes
