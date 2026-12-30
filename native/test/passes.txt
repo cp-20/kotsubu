@@ -478,6 +478,9 @@ jpeg-lanes.h
     single_codes copy: 65536
     strange_changes: 65536
     sum_changes: 0.03125 pixels + 65536
+jpeg-levels.h
+    allocate_layers copy: 65536
+    row_ends copy: 1 pixels + 65536
 jpeg-pixels.h
     color_row 1: 16 pixels + 262144
     color_row 2: 0.5 pixels + 65536
@@ -641,6 +644,16 @@ jpeg-reader.c
     strong_row 2: 0.0625 pixels + 65536
     strong_row 3: 128 bytes + 65536
     worth_lanes: 65536
+jpeg-repack.c
+    contains copy: 1 bytes + 65536
+    count_scan copy: 65536
+    jpeg_repack copy: 65536
+    make_code copy: 65536
+    make_scans copy 1: 65536
+    make_scans copy 2: 65536
+    write_file copy: 65536
+    write_meaning copy: 1 bytes + 65536
+    write_scan_header copy: 65536
 jpeg-samples.h
     colors_row: 4 pixels + 65536
     deep_samples 1: 65536 ?

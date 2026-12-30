@@ -44,12 +44,14 @@ const save = async (name, w, h, pixels) => ({ data: await savers[name][1](sharp(
 /* ---- Bytes that don't change the picture ---- */
 
 const again = (n, part) => Buffer.alloc(n * part.length, part), insert = (file, at, more) => Buffer.concat([file.subarray(0, at), more, file.subarray(at)]);
+const segments = (marker, n, bytes) => Buffer.concat(many(Math.ceil(n / 65000), i => { const data = bytes(i, Math.ceil(n / 65000)); return Buffer.concat([Buffer.of(255, marker, data.length + 2 >> 8, data.length + 2 & 255), data]); }));
 const fillers = {
     "chunks of PNG": ["png", 12, (file, n) => insert(file, 33, again(n, chunk("teXt")))],
     "empty data chunks of PNG": ["png", 12, (file, n) => insert(file, file.indexOf("IDAT") - 4, again(n, chunk("IDAT")))],
     "comments in GIF": ["gif", 5, (file, n) => insert(file, 13 + (file[10] & 128 ? 6 << (file[10] & 7) : 0), again(n, Buffer.of(33, 254, 1, 65, 0)))],
     "comments in JPEG": ["jpeg", 4, (file, n) => insert(file, 2, again(n, Buffer.of(255, 254, 0, 2)))],
     "bytes in front of a marker of JPEG": ["jpeg", 1, (file, n) => insert(file, 2, again(n, Buffer.of(255)))],
+    "letters in JPEG": ["jpeg", 1, (file, n) => insert(file, 2, segments(0xe1, n, () => Buffer.alloc(65000, "hdr-")))],
     "chunks of WebP": ["lossless", 8, (file, n) => riff("RIFF", Buffer.concat([file.subarray(8), again(n, riff("ABCD", Buffer.alloc(0)))]))],
 };
 
@@ -77,8 +79,8 @@ export async function* stretches(v) {
     for (const [to, quality] of writers) for (const [small, large] of [[2, 16], [64, 256], [257, 4096], [16384, 65536]]) yield {
         name: "the colors", from: "rgba", to, options: { quality }, sizes: [small, large, large], make: colors => ({ data: paint(256, 256, (x, y) => color(x + 256 * y, colors)), raw: { width: 256, height: 256 } }),
     };
-    for (const [name, [saver, each, fill]] of Object.entries(fillers)) yield {
-        name: `the bytes with ${name}`, from: savers[saver][0], to: "rgba", options: { quality: 90 }, sizes: [1 << 12, 1 << 16, Math.floor(MOST_BYTES / each) - 1000], make: async n => {
+    for (const [name, [saver, each, fill]] of Object.entries(fillers)) for (const to of saver === "jpeg" ? ["rgba", "repacked"] : ["rgba"]) yield {
+        name: `the bytes with ${name}`, from: savers[saver][0], to, options: { quality: 90 }, sizes: [1 << 12, 1 << 16, Math.floor(MOST_BYTES / each) - 1000], make: async n => {
             const { data } = await save(saver, 64, 64, paint(64, 64, fields["23 colors"]));
             return { data: fill(data, n) };
         },
@@ -89,6 +91,12 @@ export async function* stretches(v) {
             const profile = Buffer.concat([profileWith(how), Buffer.alloc(n)]);
             profile.writeUInt32BE(profile.length);
             return { data: withProfile((await save("png", 64, 64, paint(64, 64, fields["23 colors"]))).data, profile) };
+        },
+    };
+    for (const to of ["rgba", "repacked"]) yield {
+        name: "the bytes of a color profile in JPEG", from: "jpeg", to, options: { quality: 90 }, sizes: [1 << 12, 1 << 16, MOST_PROFILE - 10_000], make: async n => {
+            const { data } = await save("jpeg", 64, 64, paint(64, 64, fields["23 colors"]));
+            return { data: insert(data, 2, segments(0xe2, n, (i, all) => Buffer.concat([Buffer.from("ICC_PROFILE\0"), Buffer.of(i + 1, all), Buffer.alloc(Math.min(n, 65000), i + 1)]))) };
         },
     };
     // Frames that change a pixel, a row, a column or everything
@@ -124,6 +132,9 @@ export async function* stretches(v) {
     // Mostly white pages with some lines of text, which get 8 times smaller. The JPEG reader asks whether a file is one, see is_page().
     const page = (x, y) => y % 56 < 9 ? fields.letters(x, y % 56) : 0xffffffff;
     for (const [to, quality] of [["rgba", 90], ["webp", 80]]) yield { name: "the height of a page", from: "jpeg", to, options: { quality }, sizes: [1100, 2200, Math.floor(MOST_PIXELS / 1024)], make: async n => ({ ...await save("jpeg", 1024, n, paint(1024, n, page)), width: 128 }) };
+    // JPEG files with the same pixels in fewer bytes, see jpeg-repack.c
+    for (const field of ["23 colors", "a slope with noise", "a circle"]) for (const [quantity, sides, sizes] of shapes) for (const saver of ["jpeg", "progressive"])
+        yield { name: `the ${quantity} of a repacked file with ${field}, ${saver}`, from: "jpeg", to: "repacked", options: {}, sizes, make: n => save(saver, ...sides(n), paint(...sides(n), fields[field])) };
     // Files of all kinds
     const [stills, movies] = await addNoise(() => v, []);
     for (const kind of [...stills, ...movies]) for (const [quantity, sides, sizes] of movieShapes) {

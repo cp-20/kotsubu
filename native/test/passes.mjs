@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import sharp from "sharp";
-import { animation, convert } from "../../src/engine/core.mjs";
+import { animation, convert, repack } from "../../src/engine/core.mjs";
 import { choices, chosen, fits } from "../../src/engine/options.mjs";
 import { countFrames, flat, flatMovie } from "../../test/inputs.mjs";
 import { addNoise, run, source } from "../../test/memory-cases.mjs";
@@ -52,7 +52,7 @@ const reading = {
 };
 // The same for a result. Even for a picture of 20 × 20 pixels, the lossless WebP encoder compares many ways to group its codes. All of them together
 // take up to 190,000 passes, which is less than half a millisecond. With effort: "small", frames of PNG files took up to about 110 passes for each pixel.
-const writing = { webp: [0, 25, 250000, webpFrame], png: [0, 120, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000] };
+const writing = { webp: [0, 25, 250000, webpFrame], png: [0, 120, 100000, pngFrame], jpeg: [0, 20, 100000], "baseline-jpeg": [0, 20, 100000], rgba: [0, 3, 1000], repacked: [0, 3, 100000] };
 
 const whole = side => Math.ceil(side / 16) * 16;
 const inSquares = ({ x, y, w, h, gone }) => ({ x: x & ~15, y: y & ~15, w: whole(x + w) - (x & ~15), h: whole(y + h) - (y & ~15), gone });
@@ -121,8 +121,10 @@ function counted() {
 
 // Where the last result is. JavaScript doesn't tell how large a refused picture is, but C does if it knew that before.
 let last = 0;
-const { _proxy_convert } = v;
-v._proxy_convert = (...values) => last = _proxy_convert(...values);
+for (const name of ["_proxy_convert", "_proxy_repack"]) {
+    const call = v[name];
+    v[name] = (...values) => last = call(...values);
+}
 function sizesOf(result) {
     if (!result.status || !last) return result;
     const [width, height, originalWidth, originalHeight, frames] = v.HEAPU32.subarray(last / 4 + 1, last / 4 + 6);
@@ -247,7 +249,8 @@ for await (const { name, from, to, options, make, sizes: [small, large, most] } 
     for (const size of [small, large]) {
         const { data, raw, parts, kind, w, h, width = 0 } = await make(size), values = { width, height: 0, format: to, ...options };
         known ??= formatOf(data);
-        count(`stretched: ${name}, ${size}`, known, to, raw ? 0 : data.length, false, () => kind ? run(v, kind, data, w, h, values) : convert(v, data, known, values, raw), parts);
+        count(`stretched: ${name}, ${size}`, known, to, raw ? 0 : data.length, to === "repacked" ? undefined : false,
+            () => to === "repacked" ? repack(v, data, 2) : kind ? run(v, kind, data, w, h, values) : convert(v, data, known, values, raw), parts);
         for (const loop of counts.found.keys()) stretched.add(loop);
         two.push(counts);
     }
@@ -424,6 +427,7 @@ for (const name of inputs) {
         return r;
     });
     if (w && w % 2 === 0) count(`${name}, half`, from, to, data.length, undefined, () => convert(v, data, from, { ...options, width: w / 2 }));
+    if (from === "jpeg") for (const effort of [0, 2]) count(`${name}, effort ${effort}`, from, "repacked", data.length, undefined, () => repack(v, data, effort));
     const ways = waysFor(to, ownChance(seed, name + " options").one);
     if (ways) count(`${name}, options ${ways}`, from, to, data.length, undefined, () => convert(v, data, from, { ...options, ways }));
 }
