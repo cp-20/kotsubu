@@ -2446,10 +2446,10 @@ fill_part(const Scan *s, int i, int needed, int progressive)
 PROMISE(
 	needs(object(s, sizeof(*s)) && SCAN_FITS(s) && i >= 0 && i < s->parts) needs(PART_FITS(s, i)) needs(object(s->codes, MOST_CODES * sizeof(Codes)))
 	needs(needed >= 0 && needed < 8 && SLOT_THERE(s, i) >= 0 && SLOT_THERE(s, i) < 8)
-	needs(!CHECKED_SCAN(s, progressive) || (SLOT_HERE(s, i) && SLOT_CODED(s, s->part[i].slot) && TABLES_OF(s, s->part[i].slot)))
+	needs(!CHECKED_SCAN(s, progressive) || (SLOT_HERE(s, i) && SLOT_FACT(s, i, SLOT_CODED) && SLOT_FACT(s, i, TABLES_OF)))
 	writes(bytes(&shared[s->part[i].slot & 3], sizeof(Tables)), whole(short_skips), whole(scan_steps), said_fill, SLOT_THERE(s, i) ALSO(shared_say[s->part[i].slot & 3]) ALSO(FILL_SAYS))
 	gives(SLOT_THERE(s, i) == (before(SLOT_THERE(s, i)) | needed))
-	gives(!CHECKED_SCAN(s, progressive) || TABLES_OF(s, s->part[i].slot))
+	gives(!CHECKED_SCAN(s, progressive) || SLOT_FACT(s, i, TABLES_OF))
 )
 {
 	const Part *const p = &s->part[i];

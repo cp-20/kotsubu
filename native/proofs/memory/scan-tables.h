@@ -13,6 +13,9 @@ anything(any_other_part);
 #define SLOTS_RIGHT(s) (TABLES_OF(s, 0) && TABLES_OF(s, 1) && TABLES_OF(s, 2) && TABLES_OF(s, 3))
 /* The codes of a slot are valid, also if it has no tables yet. */
 #define SLOT_CODED(s, k) CLOSED(shared_codes_say[(k) & 3], CODES_READY(TABLE_DC(s, k)) && CODES_READY(TABLE_AC(s, k)))
+/* A slot's fact is independent of the local index of the part that selects it. */
+#define SLOT_FACT(s, i, fact) (((s)->part[i].slot & 3) < 2 ? ((s)->part[i].slot & 1 ? fact(s, 1) : fact(s, 0)) : \
+	((s)->part[i].slot & 1 ? fact(s, 3) : fact(s, 2)))
 
 #define USUAL_SCAN(s, progressive) (!(progressive) && !(s)->coding && !(s)->first && (s)->last && !(s)->high && !(s)->low)
 #define CHECKED_SCAN(s, progressive) (said_checked && USUAL_SCAN(s, progressive))
@@ -68,11 +71,11 @@ says_slot(const Scan *s, int i, int usual)
 PROMISE(
 	needs(object(s, sizeof(*s)) && object(s->codes, MOST_CODES * sizeof(Codes)) && s->parts <= MOST_PARTS && i >= 0 && i < s->parts && s->part[i].slot < 4)
 	needs(SLOTS_KNOWN(s, i) && (!usual || SCAN_CODED(s)))
-	needs(choose(any_scan_part, i) && choose(any_other_part, SLOT_OF(s, i).part)) needs(!usual || TABLES_OF(s, s->part[i].slot))
+	needs(choose(any_scan_part, i) && choose(any_other_part, SLOT_OF(s, i).part)) needs(!usual || SLOT_FACT(s, i, TABLES_OF))
 	writes(SLOT_OF(s, i).part, SLOT_OF(s, i).dc, SLOT_OF(s, i).ac ALSO(shared_say[s->part[i].slot & 3]) ALSO(shared_codes_say[s->part[i].slot & 3]))
 	gives(SLOTS_KNOWN(s, i + 1) && SLOT_OF(s, i).part >= 0 && (!usual || SLOT_HERE(s, i)))
 	gives(before(SLOT_OF(s, i).part) < 0 || (SLOT_OF(s, i).dc == before(SLOT_OF(s, i).dc) && SLOT_OF(s, i).ac == before(SLOT_OF(s, i).ac)))
-	gives(!usual || (SLOT_CODED(s, s->part[i].slot) && TABLES_OF(s, s->part[i].slot)))
+	gives(!usual || (SLOT_FACT(s, i, SLOT_CODED) && SLOT_FACT(s, i, TABLES_OF)))
 )
 {
 	(void) usual;
@@ -116,7 +119,7 @@ static void
 says_fill_right(const Scan *s, int i)
 PROMISE(
 	needs(PART_OF_SCAN(s, i)) needs(PART_FILLS(s, i) && said_fill.had == SLOT_THERE(s, i))
-	needs(!said_fill.usual || (SLOT_HERE(s, i) && SLOT_CODED(s, s->part[i].slot) && TABLES_OF(s, s->part[i].slot)))
+	needs(!said_fill.usual || (SLOT_HERE(s, i) && SLOT_FACT(s, i, SLOT_CODED) && SLOT_FACT(s, i, TABLES_OF)))
 	writes()
 	gives(!said_fill.usual || FILL_RIGHT)
 )
@@ -137,7 +140,7 @@ says_full(const Scan *s, int i)
 PROMISE(
 	needs(PART_OF_SCAN(s, i)) needs(PART_FILLS(s, i) && (!said_fill.usual || (SLOT_HERE(s, i) && FILL_RIGHT)))
 	writes(SLOT_THERE(s, i) ALSO(shared_say[s->part[i].slot & 3]))
-	gives(SLOT_THERE(s, i) == said_fill.had && (!said_fill.usual || TABLES_OF(s, s->part[i].slot)))
+	gives(SLOT_THERE(s, i) == said_fill.had && (!said_fill.usual || SLOT_FACT(s, i, TABLES_OF)))
 )
 {
 	SLOT_THERE(s, i) = said_fill.had;
