@@ -433,10 +433,10 @@ def result (segs : List Segment) (number k j : Nat) : TablesFollowed.SaidDqt :=
   let any := following number k j
   (segs.foldl (observe any j) (beginFile any)).program.saidDqt
 
-/-- Run the table program on the file itself. It only uses the marker, the
+/-- Run a table program on the file itself. It only uses the marker, the
     two length bytes and the payload. It does not ask for a list of segments
     or decode squares to find where the next table begins. -/
-def takeBytes (f : File) (any : TablesFollowed.Any) (j : Nat) : Nat → Nat → Header → Header
+def readHeaders {α : Type} (f : File) (visit : α → Segment → α) : Nat → Nat → α → α
   | 0, _, t => t
   | fuel + 1, i, t =>
     let pos := seek f f.size i
@@ -444,28 +444,35 @@ def takeBytes (f : File) (any : TablesFollowed.Any) (j : Nat) : Nat → Nat → 
     if marker = 0xd9 then t else
       let next := pos + 2 + headerLength f pos
       let data := f.extract (pos + 4) next
-      takeBytes f any j fuel next (observe any j t { marker, data })
+      readHeaders f visit fuel next (visit t { marker, data })
 
-theorem bytes_agree {f : File} {i : Nat} {segs : List Segment} (headers : Headers f i segs)
-    (any : TablesFollowed.Any) (j : Nat) : ∀ fuel t,
-    takeBytes f any j fuel i t = (segs.take fuel).foldl (observe any j) t := by
+theorem readHeaders_eq {α : Type} {f : File} {i : Nat} {segs : List Segment} (headers : Headers f i segs)
+    (visit : α → Segment → α) (onlyHeader : ∀ t seg, visit t { marker := seg.marker, data := seg.data } = visit t seg) :
+    ∀ fuel t, readHeaders f visit fuel i t = (segs.take fuel).foldl visit t := by
   induction headers with
   | last found endOfImage =>
     intro fuel t
     have := found.ends.1
     cases fuel with
     | zero => rfl
-    | succ n => simp [takeBytes, found.seek_eq (fuel := f.size) (by omega), endOfImage]
-  | @more i pos seg rest found marker more length _ payload _ ih =>
+    | succ n => simp [readHeaders, found.seek_eq (fuel := f.size) (by omega), endOfImage]
+  | @more i pos seg rest found marker more length _ payload _ _ ih =>
     intro fuel t
     have := found.ends.1
     cases fuel with
     | zero => rfl
     | succ n =>
       have next : pos + 2 + headerLength f pos = pos + 4 + seg.data.size := by omega
-      simp only [takeBytes, found.seek_eq (fuel := f.size) (by omega), marker, more, ite_false, List.take_succ_cons, List.foldl_cons]
-      rw [next, ← payload]
-      exact ih n (observe any j t seg)
+      simp only [readHeaders, found.seek_eq (fuel := f.size) (by omega), marker, more, ite_false, List.take_succ_cons, List.foldl_cons]
+      rw [next, ← payload, onlyHeader t seg]
+      exact ih n (visit t seg)
+
+def takeBytes (f : File) (any : TablesFollowed.Any) (j : Nat) := readHeaders f (observe any j)
+
+theorem bytes_agree {f : File} {i : Nat} {segs : List Segment} (headers : Headers f i segs)
+    (any : TablesFollowed.Any) (j : Nat) : ∀ fuel t,
+    takeBytes f any j fuel i t = (segs.take fuel).foldl (observe any j) t :=
+  readHeaders_eq headers _ (fun _ _ => rfl)
 
 def fromBytes (f : File) (i fuel number k j : Nat) : TablesFollowed.SaidDqt :=
   let any := following number k j

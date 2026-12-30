@@ -196,8 +196,9 @@ private theorem coded_passed {f : File} : ∀ (fuel i : Nat) (now data : File) (
 
 /-- A scan can have any number of restart intervals. Neither an escaped byte
     nor the marker at a restart is a header for the outer reader. -/
-theorem scan_passed {f : File} : ∀ (most i number : Nat) (l : List File) (stop : Nat),
-    allCoded f i number most = .ok (l, stop) → Passed f i stop
+private theorem scan_marker {f : File} : ∀ (most i number : Nat) (l : List File) (stop : Nat),
+    allCoded f i number most = .ok (l, stop) → Passed f i stop ∧
+      ∀ code next, marker f stop = .ok (code, next) → code < 0xd0 ∨ 0xd7 < code
   | 0, _, _, _, _, h => by simp [allCoded, Jpeg.missing] at h
   | most + 1, i, number, l, stop, h => by
     rw [allCoded] at h
@@ -205,13 +206,31 @@ theorem scan_passed {f : File} : ∀ (most i number : Nat) (l : List File) (stop
     obtain ⟨⟨data, behind⟩, one, ⟨code, next⟩, found, h⟩ := h
     have front := coded_passed _ _ _ _ _ one
     split at h
-    · simp only [pure_ok, Prod.mk.injEq] at h
-      exact h.2 ▸ front
+    · next outside =>
+      simp only [pure_ok, Prod.mk.injEq] at h
+      refine ⟨h.2 ▸ front, fun c n last => ?_⟩
+      rw [← h.2, found, Except.ok.injEq, Prod.mk.injEq] at last
+      exact last.1 ▸ outside
     · next inside =>
       simp only [bind_ok] at h
       obtain ⟨_, _, ⟨others, stop'⟩, rest, h⟩ := h
       simp only [pure_ok, Prod.mk.injEq] at h
-      exact h.2 ▸ (front.trans (restart_passed found inside)).trans (scan_passed most _ _ _ _ rest)
+      obtain ⟨passed, last⟩ := scan_marker most _ _ _ _ rest
+      rw [← h.2]
+      exact ⟨(front.trans (restart_passed found inside)).trans passed, last⟩
+
+theorem scan_passed {f : File} (most i number : Nat) (l : List File) (stop : Nat)
+    (read : allCoded f i number most = .ok (l, stop)) : Passed f i stop :=
+  (scan_marker _ _ _ _ _ read).1
+
+/-- The marker byte seen by an entropy decoder is behind the same FF as the one
+    found by skipping. There can be any number of fill bytes in front of it. -/
+theorem coded_end {f : File} {i number most stop code next : Nat} {l : List File}
+    (read : allCoded f i number most = .ok (l, stop)) (last : marker f stop = .ok (code, next)) :
+    Found f i (next - 2) ∧ 2 ≤ next := by
+  obtain ⟨passed, outside⟩ := scan_marker _ _ _ _ _ read
+  obtain ⟨found, -, room⟩ := marker_found last (outside _ _ last)
+  exact ⟨⟨passed.trans found.toPassed, found.ends⟩, by omega⟩
 
 /-- The two bytes that segment_size reads, before deducting the length itself. -/
 def headerLength (f : File) (j : Nat) := octet f (j + 2) * 256 + octet f (j + 3)
@@ -224,6 +243,7 @@ inductive Headers (f : File) : Nat → List Segment → Prop where
   | more {i j seg rest} : Found f i j → octet f (j + 1) = seg.marker → seg.marker ≠ 0xd9 →
       headerLength f j = 2 + seg.data.size →
       j + 4 + seg.data.size ≤ f.size → seg.data = f.extract (j + 4) (j + 4 + seg.data.size) →
+      (seg.marker = 0xda → ∃ stop, allCoded f (j + 4 + seg.data.size) 0 f.size = .ok (seg.coded, stop)) →
       Headers f (j + 4 + seg.data.size) rest → Headers f i (seg :: rest)
 
 private theorem from_marker {f : File} : ∀ (most pos : Nat) (all : List Segment), segments f pos most = .ok all →
@@ -261,13 +281,16 @@ private theorem from_marker {f : File} : ∀ (most pos : Nat) (all : List Segmen
       have payload : data = f.extract (next - 2 + 4) (next - 2 + 4 + data.size) := by
         rw [show next - 2 + 4 = next + 2 by omega, n, bytes.2]
       have after : next - 2 + 4 + data.size = next + length := by omega
-      split at h <;> simp only [bind_ok, pure_ok] at h
+      split at h <;> rename_i sos <;> simp only [bind_ok, pure_ok] at h
       all_goals
         obtain ⟨⟨coded, behind⟩, more, rest, readRest, rfl⟩ := h
-        refine .more found eq (by dsimp only; omega) len (by dsimp only; omega) payload (from_marker most behind rest readRest _ ?_)
+        refine .more found eq (by dsimp only; omega) len (by dsimp only; omega) payload ?_ (from_marker most behind rest readRest _ ?_)
+      all_goals
         dsimp only
         rw [after]
+      · exact fun _ => ⟨behind, more⟩
       · exact scan_passed _ _ _ _ _ more
+      · exact fun yes => absurd yes sos
       · cases more
         exact ⟨by omega, fun _ _ _ => by omega⟩
 
@@ -279,7 +302,7 @@ theorem headers_agree {f : File} {most i : Nat} {segs : List Segment} (h : segme
 theorem Headers.small {f : File} {i : Nat} {segs : List Segment} (h : Headers f i segs) : ∀ seg ∈ segs, seg.data.size < 2 ^ 16 := by
   induction h with
   | last => simp
-  | @more i j seg rest _ _ _ len _ _ _ ih =>
+  | @more i j seg rest _ _ _ len _ _ _ _ ih =>
     intro other there
     rcases List.mem_cons.mp there with rfl | later
     · unfold headerLength octet at len
@@ -295,7 +318,7 @@ theorem Headers.enough {f : File} {i : Nat} {segs : List Segment} (h : Headers f
     have := found.ends.1
     simp only [List.length_nil]
     omega
-  | more found _ _ _ _ _ _ ih =>
+  | more found _ _ _ _ _ _ _ ih =>
     have := found.order
     simp only [List.length_cons]
     omega

@@ -79,10 +79,10 @@ private theorem Headers.reached {f : File} {i : Nat} {segs : List Segment} (h : 
     have := found.ends.1
     rw [found.seek_eq (by omega)]
     exact ⟨found, .last (self found) eoi⟩
-  | more found tag more len room payload later =>
+  | more found tag more len room payload coded later =>
     have := found.ends.1
     rw [found.seek_eq (by omega)]
-    exact ⟨found, .more (self found) tag more len room payload later⟩
+    exact ⟨found, .more (self found) tag more len room payload coded later⟩
 
 private theorem Headers.again {f : File} {i : Nat} {segs : List Segment} (h : Headers f i segs) (n : Nat) :
     byIndex f n (seek f f.size i) = byIndex f n i := by
@@ -128,7 +128,7 @@ private theorem at_slot {f : File} {seg : Segment} {rest : List Segment} (sos : 
     | zero => omega
     | succ fuel =>
       cases h with
-      | @more _ pos _ _ found tag more length _ payload later =>
+      | @more _ pos _ _ found tag more length _ payload _ later =>
         have := found.ends.1
         have first := planned_one found tag more length later (ok seg (by simp)) fuel 0
         simp only [List.filter_nil, List.length_nil, first, sos, ite_true, byIndex, found.seek_eq (fuel := f.size) (by omega)]
@@ -140,7 +140,7 @@ private theorem at_slot {f : File} {seg : Segment} {rest : List Segment} (sos : 
     | succ fuel =>
       rw [List.cons_append] at h
       cases h with
-      | @more _ pos _ _ found tag more length _ _ later =>
+      | @more _ pos _ _ found tag more length _ _ _ later =>
         have := found.ends.1
         have step := planned_one found tag more length later (ok head (by simp)) fuel
         have next : pos + 2 + headerLength f pos = pos + 4 + head.data.size := by omega
@@ -154,18 +154,19 @@ private theorem at_slot {f : File} {seg : Segment} {rest : List Segment} (sos : 
         · simp only [scan, List.filter_cons, decide_false, Bool.false_eq_true, ite_false]
           exact ih _ _ later tail (by omega)
 
-private theorem after_front {f : File} {rest : List Segment} :
-    ∀ (front : List Segment) (i : Nat), Headers f i (front ++ rest) → Headers f (byIndex f front.length i) rest := by
+theorem after_front {f : File} {rest : List Segment} :
+    ∀ (front : List Segment) (i : Nat), Headers f i (front ++ rest) →
+      AtMarker f (byIndex f front.length i) ∧ Headers f (byIndex f front.length i) rest := by
   intro front
   induction front with
   | nil =>
     intro i h
-    exact h.reached.2
+    exact ⟨h.reached.1.ends, h.reached.2⟩
   | cons seg front ih =>
     intro i h
     rw [List.cons_append] at h
     cases h with
-    | @more _ pos _ _ found _ _ length _ _ later =>
+    | @more _ pos _ _ found _ _ length _ _ _ later =>
       have := found.ends.1
       have next : pos + 2 + headerLength f pos = pos + 4 + seg.data.size := by omega
       simp only [List.length_cons, byIndex, found.seek_eq (fuel := f.size) (by omega), next]
@@ -212,7 +213,7 @@ theorem saved_scan {f : File} {i : Nat} {segs front between rest : List Segment}
   refine ⟨s, read, ordinal, ?_⟩
   have h := headers_agree parsed
   rw [parts, List.append_assoc] at h
-  have later := after_front front i h
+  have later := (after_front front i h).2
   have left := later.enough
   rw [List.length_append, List.length_cons] at left
   obtain ⟨_, through, -⟩ := prefix_steps (earlier := (front ++ between) ++ [seg]) (rest := rest) parsed valid (by simp [parts])

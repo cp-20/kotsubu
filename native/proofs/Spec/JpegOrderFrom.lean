@@ -134,7 +134,8 @@ theorem parts_right {st : Jpeg.State} {frame : Frame} {band : Band} {channels : 
 /-- **Each scan of a valid baseline file is a right order**, for the scan, the segments and the squares that the definition has there. -/
 theorem scan_right {st : Jpeg.State} {frame next : Frame} {data : File} {coded : List File} (ready : Ready st frame)
     (small : 8 * (coded.map (·.size)).sum < 2 ^ 64) (h : st.scan frame data coded = .ok next) :
-    ∃ band channels parts final, (orderOf st frame band channels parts coded).Right final ∧ (∀ c ∈ channels, Unread frame c ∧ c.low 0 = some 0) ∧
+    ∃ band channels parts final, (orderOf st frame band channels parts coded).Right final ∧
+      st.parts frame band channels data = .ok parts ∧ (∀ c ∈ channels, Unread frame c ∧ c.low 0 = some 0) ∧
       next = { frame with channels := frame.channels.map fun c => ((channels.zipWith (fun c squares => { c with squares }) final.toList).find? (·.id = c.id)).getD c } := by
   unfold State.scan at h
   simp only [ReadFacts.bind_ok, ReadFacts.rule_is, exists_const] at h
@@ -183,7 +184,7 @@ theorem scan_right {st : Jpeg.State} {frame next : Frame} {data : File} {coded :
     obtain ⟨i, lt, rfl⟩ := List.getElem_of_mem hp
     obtain ⟨c, -, -, -, codes⟩ := parts_each i _ (List.getElem?_eq_getElem lt)
     exact codes
-  refine ⟨band, channels, parts, final, ?_, fun c hc => ?_, same.symm⟩
+  refine ⟨band, channels, parts, final, ?_, read_parts, fun c hc => ?_, same.symm⟩
   case refine_2 =>
     obtain ⟨w_eq, h_eq, across, down, -⟩ := width c hc
     obtain ⟨_, -, -, -, -, -, low⟩ := old c hc
