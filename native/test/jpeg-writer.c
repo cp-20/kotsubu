@@ -2,6 +2,9 @@
  * one for the exact transform of samples that stand for the pixels, as
  * proofs/Spec/Lossy.lean says. */
 #include "../jpeg-writer.h"
+/* The sanitizer keeps freed memory for a while, to notice if somebody still uses it. Its usual 256 MB, with so many sizes, would need more than
+ * the 2 GB that a module can have. */
+#define SANITIZER_OPTIONS "quarantine_size_mb=32"
 #include "check.h"
 #define JPEG_INTERNALS
 #include <jpeglib.h>
@@ -1061,15 +1064,6 @@ check_pairs(int w, int h, int down, int quality)
 		fail("%d x %d, quality %d: two colors that are gray together don't become gray", w, h, quality);
 	free(files[0]);
 	free(files[1]);
-}
-
-/* The sanitizer keeps freed memory for a while, to notice if somebody still uses it. Its usual 256 MB, with so many sizes, would need more than
- * the 2 GB that a module can have. */
-const char *__asan_default_options(void);
-const char *
-__asan_default_options(void)
-{
-	return "quarantine_size_mb=32";
 }
 
 int

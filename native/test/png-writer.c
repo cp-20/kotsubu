@@ -6,18 +6,10 @@
 #include "../geometry.h"
 #include "../png-chunks.h"
 #include "../png-writer.h"
-#include "check.h"
-
 /* New memory is full of negative numbers, so nobody uses it before writing to it. Without
  * this, only the first 4 KB of each block are. */
-#if __has_feature(address_sanitizer)
-const char *__asan_default_options(void);
-const char *
-__asan_default_options(void)
-{
-	return "max_malloc_fill_size=16777216:malloc_fill_byte=190";
-}
-#endif
+#define SANITIZER_OPTIONS "max_malloc_fill_size=16777216:malloc_fill_byte=190"
+#include "check.h"
 
 static long files, kinds[7], huge_ones, profiles, written, raw, movies, frames, over;
 

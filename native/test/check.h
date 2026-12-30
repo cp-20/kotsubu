@@ -26,11 +26,16 @@ smaller(int a, int b)
 	return a < b ? a : b;
 }
 
+/* A test can define more options for the address sanitizer before it includes this file. */
+#ifndef SANITIZER_OPTIONS
+#define SANITIZER_OPTIONS ""
+#endif
 /* Sizes in damaged headers can be huge. malloc() then has to return NULL, as usual. */
+const char *__asan_default_options(void);
 const char *
 __asan_default_options(void)
 {
-	return "allocator_may_return_null=1";
+	return "allocator_may_return_null=1:" SANITIZER_OPTIONS;
 }
 
 static long failures;
