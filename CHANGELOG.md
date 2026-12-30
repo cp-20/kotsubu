@@ -14,7 +14,7 @@ These are means on an AMD EPYC 9V74. A Worker needs about twice as long.
 
 **Photos from phones keep their colors.** Those of iPhones have the colors of Display P3. They looked pale if they became AVIF, or
 if they came from a HEIC or AVIF file, because the result didn't say so. Now all results do, except for APNG. AVIF files need no
-extra bytes for this.
+extra bytes for this, except at quality 100.
 
 **Screenshots from a Mac are up to 4 KB smaller.** They have a color profile of the screen, which was a quarter of a WebP file
 with 360 pixels. A short one with 388 bytes says the same. Together, 268 public screenshots are 3.6 % smaller with 360 pixels, although

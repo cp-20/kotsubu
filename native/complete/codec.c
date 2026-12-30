@@ -110,7 +110,8 @@ make_short(Profile *p)
 		*p = (Profile) { memcpy(p->bytes, bytes, size), size };
 }
 
-/* AVIF files have numbers for some colors, as in take_colors(). They need no more bytes than sRGB. */
+/* AVIF files have numbers for some colors, as in take_colors(). They need no more bytes than sRGB. A file without losses can't use them: see
+ * avif-writer.h. */
 static __attribute__((noinline)) Profile
 for_avif(Profile p)
 {
@@ -288,9 +289,9 @@ configuration(Settings *config, int quality, int ways, int lossless)
 /* In frees(): everything that a picture can have */
 #define IMAGE_MEMORY(img) (img)->src, (img)->scratch, (img)->frame, (img)->planes, (img)->profile.bytes; FILTER_MEMORY((img)->filter)
 
-/* Free everything except for the result, which is the last one now. */
+/* Free everything except for the result, which is the last one now. `exact` is for AVIF files without losses. */
 static void
-finish(Image *img, Output *out, int status)
+finish(Image *img, Output *out, int status, int exact)
 PROMISE(
 	needs(object(img, sizeof(Image)) && SOURCE_BLOCKS(img))
 	needs(RESULT_BLOCKS(img))
@@ -309,7 +310,7 @@ PROMISE(
 		status = add_rgb_profile(&img->profile, img->width, img->height, out);
 	Profile colors = { 0 };
 	if (!status && (img->target == AVIF_OUT || img->target == RGBA_OUT)) {
-		colors = for_avif(img->profile);
+		colors = exact ? img->profile : for_avif(img->profile);
 		img->profile = (Profile) { 0 };
 	}
 	profile_free(&img->profile);
@@ -874,7 +875,7 @@ PROMISE(
 		status = rw ? read_pixels(&img, rw, rh, orientation, kernel) : read_file(&img, &config, &out);
 	if (!status && !img.animated)
 		status = encode_still(&img, &config, &out);
-	finish(&img, &out, status);
+	finish(&img, &out, status, quality == 100);
 	return &last;
 }
 
@@ -1006,7 +1007,7 @@ PROMISE(
 		if (!status)
 			status = encode_still(&img, &config, &out);
 	}
-	finish(&img, &out, status);
+	finish(&img, &out, status, quality == 100);
 	last.vector = g.vector;
 	last.length = g.length;
 	last.safe = g.safe;

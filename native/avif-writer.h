@@ -27,7 +27,8 @@ typedef struct {
 	unsigned plays;              /* of an animation, or 0 if it never ends */
 	enum Effort effort;
 	/* What the colors mean, if it isn't sRGB: an ICC profile, or two numbers of ITU-T H.273 for the primary colors and the
-	 * curve. This has to stay until the end. */
+	 * curve. This has to stay until the end. A file without loss should get a profile. It has red, green and blue instead of brightness, and FFmpeg
+	 * only sees that next to the numbers of sRGB. So it has these, and the profile counts more. */
 	const uint8_t *colors;
 	size_t colors_size;
 } AvifSettings;

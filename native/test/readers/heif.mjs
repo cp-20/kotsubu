@@ -3,6 +3,7 @@
 // writers/heif.mjs puts them into files. Our own AVIF files have to look right in other programs, too.
 import sharp from "sharp";
 import { convert, metadata } from "../../../dist/node.mjs";
+import { all as profiles, profileWith } from "../../../test/properties/profiles.mjs";
 import { alike, bySharp, check, compare, distances, each, encoded, ffmpegMovies, ffmpegPlanes, finish, fromPlanes, levels, lights, oursMoving, turned } from "./programs.mjs";
 import { chance, many, movie, ownChance, parts, pixels, pngFile } from "./sources.mjs";
 import { alpha, colors, cropped, depth, fromAvif, fromStream, grid, heif, mirrored, orientTracks, rotated, size } from "./writers/heif.mjs";
@@ -252,6 +253,21 @@ async function results(count) {
     console.log(`${count} AVIF results, ${moving.length} of them animations`);
 }
 
+// FFmpeg ignores color profiles, but what a file says about its colors must not change what FFmpeg makes of the samples. It takes those without losses for
+// red, green and blue only next to the numbers of sRGB. All other programs here follow the profile, so they show something else.
+const meanChange = (a, b) => many(a.length, i => Math.abs(a[i] - b[i])).reduce((sum, v) => sum + v, 0) / a.length;
+async function profiled() {
+    const w = 40, h = 24, frame = k => ({ x: 0, y: 0, w, h, pixels: Buffer.from(many(w * h, i => [6 * (i % w), 10 * Math.floor(i / w), 60 + 40 * k, 255]).flat()), delay: 100, unit: 1000, gone: 0, blend: 0 });
+    const jobs = Object.entries(profiles).flatMap(([name, how]) => [1, 2].flatMap(count => [100, 80].map(quality => ({ name, how, quality, frames: many(count, frame) }))));
+    const files = await each(jobs, async ({ how, quality, frames }) => Buffer.from((await convert(pngFile({ w, h, frames, plays: 0, profile: profileWith(how) }), { format: "avif", quality })).data));
+    for (const [i, found] of (await ffmpegMovies(files, "mov")).entries()) {
+        const { name, quality, frames } = jobs[i];
+        const far = found?.screens.length === frames.length ? Math.max(...frames.map((frame, k) => meanChange(frame.pixels, found.screens[k]))) : Infinity;
+        check(far <= (quality === 100 ? 0 : 2), `ffmpeg shows other colors with the profile ${name}, ${frames.length} pictures, quality ${quality}: ${far}`, files[i]);
+    }
+    console.log(`${files.length} AVIF results with ${Object.keys(profiles).length} profiles`);
+}
+
 // As many pixels as a source can have: twelve times the same tile, whose squares of 100 × 100 pixels have one color each
 async function largest() {
     const squares = random.noise(3 * 100), side = 1000, info = { raw: { width: 10, height: 10, channels: 3 } };
@@ -279,4 +295,5 @@ for (const [codec, count] of [["av01", 120], ["hvc1", 120]]) {
 await compare("AVIF files from libvips", await each(many(100, () => 0), byVips), { libheif });
 await sequences(40);
 await results(150);
+await profiled();
 finish();

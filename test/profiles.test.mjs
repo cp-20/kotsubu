@@ -71,6 +71,9 @@ test("a profile stays, or a shorter one says the same", async () => {
         if (!found.equals(profile)) shorter.push(name), assert(found.length < 400 && found.length < profile.length && await change(found, profile) <= 1, name);
         if (name === "Display P3" || name === "Rec. 2020") assert(!meaning.profile && meaning.numbers.join() === (name === "Display P3" ? "12,13" : "9,13"));
         else assert(meaning.profile.equals(found) && meaning.numbers.join() === "2,2", name);
+        // Without losses, FFmpeg only knows red, green and blue by the numbers of sRGB, so the profile has to be there.
+        const exact = meaningOf(await result(withProfile(png(), profile), { format: "avif", quality: 100 }));
+        assert(exact.profile.equals(found) && exact.numbers.join() === "1,13", name);
     }
     // The other profiles here are already short, or have a tag that nobody knows.
     assert.deepEqual(shorter, ["Rec. 2020", "sRGB with a red that is 2 % brighter", "a screen of a Mac"]);
@@ -111,6 +114,10 @@ test("an animation keeps the meaning of its colors as AVIF, and back", async () 
         const [first, last] = await Promise.all([source, await result(avif, { format: "webp", quality: 100 })].map(shownAs));
         assert(first.every((v, i) => Math.abs(v - last[i]) <= 6), name);
         assert.equal(meaningOf(await result(avif, { format: "avif" })).numbers.join(), wanted);
+        for (const file of [source, avif]) {
+            const exact = meaningOf(await result(file, { format: "avif", quality: 100 }));
+            assert(exact.profile && exact.numbers.join() === "1,13", name);
+        }
     }
 });
 

@@ -395,7 +395,8 @@ than a quarter of one of 255 levels. macOS adds a profile of the screen to each 
 are facts about the screen, and a long table for a simple curve. Texts such as the name aren't kept.
 
 AVIF files have numbers for the colors of Display P3, which photos of phones often have, and of BT.2020. If a profile says the
-same, the file has such numbers in its place, which take no extra bytes. AVIF and HEIC sources can have such numbers, too. Those with a high dynamic range
+same, the file has such numbers in its place, which take no extra bytes. Only at Q100, it has the profile, because FFmpeg would
+show wrong colors otherwise. AVIF and HEIC sources can have such numbers, too. Those with a high dynamic range
 (PQ or HLG) are still ignored, so their colors look pale.
 
 A profile that says the same as sRGB is left out, too, because browsers show pictures without

@@ -12,36 +12,36 @@
   {
    "name": "kotsubu/custom",
    "about": "JPEG, PNG → WebP",
-   "bytes": 714496,
-   "gzip": 272343,
+   "bytes": 714516,
+   "gzip": 272456,
    "modules": 4
   },
   {
    "name": "kotsubu/webp",
    "about": "+ GIF and WebP",
-   "bytes": 893184,
-   "gzip": 333660,
+   "bytes": 893204,
+   "gzip": 333732,
    "modules": 6
   },
   {
    "name": "kotsubu/avif",
    "about": "JPEG, PNG, WebP → AVIF",
-   "bytes": 698173,
-   "gzip": 272630,
+   "bytes": 698214,
+   "gzip": 272138,
    "modules": 5
   },
   {
    "name": "kotsubu/lite",
    "about": "All but AVIF, HEIC",
-   "bytes": 1388954,
-   "gzip": 546447,
+   "bytes": 1388974,
+   "gzip": 545935,
    "modules": 10
   },
   {
    "name": "kotsubu",
    "about": "All formats",
-   "bytes": 2754580,
-   "gzip": 1075794,
+   "bytes": 2754621,
+   "gzip": 1075374,
    "modules": 13
   }
  ]

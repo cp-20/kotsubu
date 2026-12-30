@@ -156,7 +156,8 @@ check(int frames, int pattern)
 	const int kind = some(3), size_of_colors = !kind ? 0 : kind == 1 ? 2 : 132 + some(sizeof(colors) - 131);
 	for (int i = 0; i < size_of_colors; i++)
 		colors[i] = kind == 1 ? (const uint8_t[]) { 1, 9, 12, 13, 16, 18 }[some(3) + 3 * i] : some(256);
-	const int primaries = !kind ? 1 : kind == 1 ? colors[0] : 2, transfer = !kind ? 13 : kind == 1 ? colors[1] : 2;
+	/* Without losses, a file with a profile has the numbers of sRGB. */
+	const int usual = !kind || (kind == 2 && quality == 100), primaries = usual ? 1 : kind == 1 ? colors[0] : 2, transfer = usual ? 13 : kind == 1 ? colors[1] : 2;
 	char name[140];
 	snprintf(name, sizeof(name), "%d x %d, quality %d, alpha %d, input %d, halved %d, %d frames, %u plays, %d bytes for colors", width, height, quality, alpha, input, halved, frames, plays, size_of_colors);
 	const size_t size = (size_t) 4 * width * height;
