@@ -141,10 +141,9 @@ theorem Stored.lookup {d : ListData} {i part : Nat} (stored : Stored d i part)
       exact answer
   exact either.resolve_left short
 
-/-- One surviving item of the list. Its begin and end marks belong to
-    the serial code walk. The following number is still in the loaded
-    window. The chosen slot stands for both tables of the MCU part. -/
-structure Item (o : Order) (d : ListData) (i : Nat) (b : Block) : Prop where
+/-- What was recorded at this index, before checking the speculative
+    block. The chosen slot stands for both tables of the MCU part. -/
+structure Observation (o : Order) (d : ListData) (i : Nat) (b : Block) : Prop where
   buffer : b.trial.window = d.window
   part : o.kinds[b.trial.part]? = some b.kind
   dc : d.dc (d.slot b.trial.part) = o.scan.parts[b.kind]!.dc
@@ -153,11 +152,14 @@ structure Item (o : Order) (d : ListData) (i : Nat) (b : Block) : Prop where
     b.trial.start + start = 8 * 65536 - 64 ∧
     (d.read i b.trial.part).bit + stop = 8 * 65536 - 64 ∧
     Recorded d.wide (d.word i) (d.word (i + 1)) start stop (d.read i b.trial.part).status
-  valid : (d.read i b.trial.part).status ≠ .wrong
-  inside : bitOf d.wide (d.word (i + 1)) ≤ 8 * d.window.used
   stored : Stored d i b.trial.part
   result : b.change = if d.shortAt i b.trial.part = -32768 then d.dcAt i b.trial.part
                       else d.shortAt i b.trial.part
+
+/-- A surviving item also passed the status and window checks. -/
+structure Item (o : Order) (d : ListData) (i : Nat) (b : Block) : Prop extends Observation o d i b where
+  valid : (d.read i b.trial.part).status ≠ .wrong
+  inside : bitOf d.wide (d.word (i + 1)) ≤ 8 * d.window.used
 
 variable {o : Order} {d : ListData} {f : File} {input : Nat → Nat} {pos : Nat}
   {p : Point} {i : Nat} {b : Block} {bs : List Block}
