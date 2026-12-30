@@ -280,6 +280,17 @@ export function proven([path, result, formula, before], known, limit = LIMIT) {
             asked.set(goal, found === "unknown" ? steps : LIMIT);
         }
     }
+    // Cutting at the bits of a float loses relations such as two
+    // identical sums on opposite sides of a branch. Ask about the
+    // original path and both results with the full floating types.
+    if (!onlyBits(whole)) {
+        using solver = new Solver("QF_BVFP", limit);
+        solver.add(path, result.ne(formula));
+        if (solver.check() === "unsat") {
+            known.add(whole);
+            return true;
+        }
+    }
     return false;
 }
 
@@ -363,11 +374,12 @@ export function provenInParts([path, result, formula], groups, known, limit = LI
 const isRight = ([path, result, formula, before, cuts], known, limit) => cuts ? provenInParts([path, result, formula], cuts, known, limit) : proven([path, result, formula, before], known, limit);
 
 /** Inputs for which the formula is wrong, or null if z3 doesn't find any */
-function exampleAgainst([path, result, formula]) {
-    using solver = new Solver("QF_BV", LIMIT);
-    solver.add(withoutFloats(And(path, result.ne(formula))));
+export function exampleAgainst([path, result, formula]) {
+    const goal = And(path, result.ne(formula));
+    using solver = new Solver(onlyBits(goal) ? "QF_BV" : "QF_BVFP", LIMIT);
+    solver.add(goal);
     if (solver.check() !== "sat") return null;
-    return [...variablesOf(result, formula)].map(x => [x.name, solver.value(x)]).filter(([, value]) => value.value).map(([name, value]) => `${name} = ${value.value}`).join(", ") || "zeros";
+    return [...variablesOf(path, result, formula)].map(x => [x.name, solver.value(x)]).filter(([, value]) => value.value).map(([name, value]) => `${name} = ${value.value}`).join(", ") || "zeros";
 }
 
 /* ---- Numbers for a run ---- */
@@ -623,13 +635,22 @@ export function checkDoubt([path, result, formula, before, cuts], machine) {
     if (isRight([path, result, wrong, before, cuts], new Set(), SHORT_LIMIT)) throw new Refused("the solver accepts a wrong formula, too");
 }
 
+/** A split proof numbers its paths afresh for each call. Coverage must
+ * use the same partition, including when just one part is missing. */
+function* casesOf(module, name, prepare, values) {
+    let way = 0;
+    for (const machine of run(module, name, prepare, decisions => new Recorder(module, decisions))) {
+        if (!values.part || way++ % values.part[1] === values.part[0]) yield machine;
+    }
+}
+
 /** The machines after all runs, without any proof */
-function follow(module, name, f, values) {
+export function follow(module, name, f, values) {
     const machines = [];
     function* execute(prepare) {
-        for (const machine of run(module, name, prepare, decisions => new Recorder(module, decisions))) {
+        for (const machine of casesOf(module, name, prepare, values)) {
             if (machine.returned !== null) machine.returned = term(machine.returned, 32);
-            rehearse(machine, 1);
+            rehearse(machine, values.part ? 4 : 1);
             machines.push(machine);
             yield machine;
         }
@@ -642,10 +663,10 @@ function follow(module, name, f, values) {
  * formulas with the compiled function. Returns how many comparisons there were, and the machines after all runs. */
 function sample(module, name, f, values, count) {
     const machines = [];
-    let compared = 0, way = 0;
+    let compared = 0;
     function* execute(prepare) {
-        for (const machine of run(module, name, prepare, decisions => new Recorder(module, decisions))) {
-            if (values.part && way++ % values.part[1] !== values.part[0]) continue;
+        for (const machine of casesOf(module, name, prepare, values)) {
+
             if (machine.returned !== null) machine.returned = term(machine.returned, 32);
             machine.claims = [];
             rehearse(machine, count);
@@ -680,11 +701,10 @@ function prove(module, name, f, values) {
     let worst = null; // of the results that are further away from a real number than the proof says
     function* execute(prepare) {
         const group = [];
-        let way = 0;
         groups.push(group);
         unfinished.add(group);
-        for (const machine of run(module, name, prepare, decisions => new Recorder(module, decisions))) {
-            if (values.part && way++ % values.part[1] !== values.part[0]) continue; // Another part of this case proves it.
+        for (const machine of casesOf(module, name, prepare, values)) {
+
             Object.assign(machine, { before: [], meanings: null, claims: [], refuted: new Set() });
             if (machine.returned !== null) machine.returned = term(machine.returned, 32);
             checkReads(machine);

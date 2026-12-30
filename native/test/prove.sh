@@ -96,7 +96,7 @@ slices() {
 tools() {
     failures=()
     part vectors node test/vectors.mjs
-    part pool node --test --test-reporter=dot test/pool.test.mjs
+    part pool node --test --test-reporter=dot test/pool.test.mjs test/prove.test.mjs
     part slices slices
     part ranges once ranges ranges.mjs "" node test/ranges.mjs
     part terms once terms terms.mjs "" node test/terms.mjs
