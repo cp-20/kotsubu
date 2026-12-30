@@ -30,6 +30,14 @@ sines_of(int mode)
 	return mode == FROM_ABOVE ? SINE_DOWN : mode == FROM_LEFT ? SINE_ACROSS : SINES;
 }
 
+/* The one that decoders expect for colors in this mode */
+INLINE enum Transform
+transform_of_colors(int mode)
+{
+	static const uint8_t transforms[LAST_DIRECTION + 1] = { COSINES, SINE_DOWN, SINE_ACROSS, COSINES, SINES, SINE_DOWN, SINE_ACROSS, SINE_ACROSS, SINE_DOWN };
+	return transforms[mode];
+}
+
 /* Their numbers in a file */
 static const uint8_t numbers_of_transforms[TRANSFORMS] = { [COSINES] = 1, [SINES] = 4, [SINE_DOWN] = 5, [SINE_ACROSS] = 6, [PLAIN] = 0, [COSINE_DOWN] = 2, [COSINE_ACROSS] = 3 };
 

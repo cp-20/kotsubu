@@ -318,7 +318,7 @@ export const { convert, warmUp } = createKotsubu([jpeg, png, webp]);
 | `kotsubu/write/webp` | 120 KB | |
 | `kotsubu/write/jpeg`, also for [repacking](#repacked-jpeg-files) | 35 KB | `read/jpeg` for repacking |
 | `kotsubu/write/png` | 33 KB | `write/webp` for animated PNG files |
-| `kotsubu/write/avif` | 95 KB | |
+| `kotsubu/write/avif` | 96 KB | |
 
 - The files are the same as those of the other entries, byte for byte.
 - If a part is missing, the error is `UNSUPPORTED_FORMAT`. Most of its messages name the part.
@@ -429,8 +429,12 @@ is the fastest already.
 and a change of the format before that can still lose details. The color of a fully
 transparent pixel isn't kept.
 
-**AVIF.** With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
-the next, and codes each block in the way that seems best at first. Pictures that get smaller also have the shorter
+**AVIF.** Still pictures where many pixels are the same as the next one count as drawn: screenshots, logos and
+charts. They get other settings than photos, which make their files smaller. Photos on a white ground stay photos.
+
+With `effort: "fast"`, the encoder doesn't look for slanted lines that go on from one block into
+the next, and codes each block in the way that seems best at first. Files of photos are then about 4 % larger, those of screenshots
+15 % and those of drawings 30 to 50 %. Pictures that get smaller also have the shorter
 filter. With `"small"`, it tries nearly all ways that it knows for each small block of a still picture. Files are then
 2 to 5 % smaller, and take about twice as long. At Q100, all pixels stay exact. The transparency of an animation always does.
 

@@ -61,22 +61,23 @@ typedef struct {
 enum { LOG_OF_STEP = 3, STEP_OF_INDEX = 1 << LOG_OF_STEP };
 
 static Weights
-weights_for(int quantizer, int halved)
+weights_for(int quantizer, int halved, int animated, int drawn)
 {
-	return (Weights) { WEIGHTS_OF_LUMA(quantizer), WEIGHTS_OF_COLORS(halved), FIRST_COLORS(halved), OTHER_COLORS(halved) };
+	return (Weights) { WEIGHTS_OF_LUMA(quantizer, animated, drawn), WEIGHTS_OF_COLORS(halved, drawn), FIRST_COLORS(halved), OTHER_COLORS(halved, drawn) };
 }
 
-/* The index of the quantizer for a quality from 1 to 99. The points have the same mean score (SSIMULACRA2) as files from
- * libavif 1.4.2 with libaom at speed 9, over many pictures: for all colors, halved ones and animations. With halved colors,
- * only photos were compared, and for animations, 42 GIF files with all colors. */
+/* The index of the quantizer for a quality from 1 to 99: for photos with all colors and with halved ones, animations, and drawings with
+ * all colors and with halved ones. The points have the same mean score (SSIMULACRA2) as files from libavif 1.4.2 with libaom at speed 9,
+ * over many pictures. For animations, these were 42 GIF files. */
+enum Steps { ALL_COLORS = 1, SIMPLE_COLORS, ANIMATED, DRAWN_COLORS /* and then with halved ones */ };
 static int
-quantizer_for(int quality, int halved, int animated)
+quantizer_for(int quality, enum Steps kind)
 {
-	static const uint8_t points[][4] = {
-		{ 1, 223, 222, 220 }, { 10, 200, 199, 198 }, { 20, 171, 170, 169 }, { 30, 144, 142, 145 }, { 40, 125, 122, 124 }, { 50, 116, 113, 103 },
-		{ 60, 90, 84, 77 }, { 70, 63, 57, 53 }, { 80, 44, 38, 32 }, { 90, 22, 10, 14 }, { 95, 12, 4, 6 }, { 99, 2, 1, 1 },
+	static const uint8_t points[][6] = {
+		{ 1, 224, 223, 220, 231, 229 }, { 10, 202, 201, 198, 211, 206 }, { 20, 173, 172, 169, 183, 179 }, { 30, 146, 143, 145, 161, 156 },
+		{ 40, 126, 123, 124, 147, 142 }, { 50, 118, 115, 103, 142, 136 }, { 60, 92, 86, 77, 126, 119 }, { 70, 65, 59, 53, 98, 87 },
+		{ 80, 49, 42, 32, 81, 56 }, { 90, 27, 11, 14, 43, 20 }, { 95, 13, 5, 6, 27, 13 }, { 99, 3, 2, 1, 10, 5 },
 	};
-	const int kind = animated ? 3 : 1 + halved;
 	int i = 1;
 	while (points[i][0] < quality)
 		i++;

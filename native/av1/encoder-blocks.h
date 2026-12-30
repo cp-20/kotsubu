@@ -318,39 +318,100 @@ follow_luma(Scene *s, Block *b, uint8_t *const at[PLANES], const vec waves[2][32
 	return other < cost && (s->halved ? fill_from_more_luma : fill_from_luma)(at, n, flat, b->factors);
 }
 
-/* Lines that go on into a block often do so in its colors, too. So these can have the mode of the brightness. For most modes,
- * decoders expect another transform then than ours, so nothing may be left of the difference. Returns whether that's so, and costs
- * less than `cost`. */
+/* Both colors of a block in the mode of its brightness */
+typedef struct {
+	uint8_t guesses[2][16 * PITCH];
+	int16_t levels[2][64];
+	vec values[2][8];
+	int ends[2];
+	enum Transform transform;
+} SameMode;
+
+/* The waves of what a prediction leaves of 4 x 4 or 8 x 8 pixels, with sines */
+STEP void
+sines_of_rest(const uint8_t *at, const uint8_t *guess, vec *out, int log, enum Transform transform)
+{
+	vec rows[8], both[8];
+#pragma clang loop unroll(full)
+	for (int i = 0; i < 8; i++)
+		rows[i] = wasm_i16x8_sub(load_low16(at + i * PITCH), load_low16(guess + i * PITCH));
+	if (log == 3)
+		waves_with_sines8(rows, out, transform);
+	else {
+		waves_with_sines4(rows, both, transform);
+		out[0] = both[0], out[1] = both[1];
+	}
+}
+
+/* Lines that go on into a block often do so in its colors, too. So these can have the mode of the brightness. Decoders expect sines for
+ * nearly all modes. The others aren't tried, and blocks of 16 x 16 colors only if nothing is left. Returns the cost, or `cost` if this
+ * one isn't less. */
 STEP int
-follow_mode(Scene *s, Block *b, uint8_t *const at[PLANES], int x, int y, const vec waves[2][32], int cost)
+try_same_mode(Scene *s, const Block *b, uint8_t *const at[PLANES], int x, int y, const vec waves[2][32], int cost, SameMode *m)
 {
 	const int log = b->log - s->halved, n = 1 << log, count = log == 2 ? 2 : log == 3 ? 8 : 32;
-	const Quantizer *const q = &s->quantizers[1][log - 2];
-	uint8_t guesses[2][32 * PITCH];
+	const Quantizer *const q = &s->quantizers[OF_COLORS][log - 2];
+	m->transform = transform_of_colors(b->mode);
 	int own = COST_OF_SAME_MODE;
+	if (m->transform == COSINES)
+		return cost;
 	for (int k = 0; k < 2; k++) {
-		vec rest[32], values[32];
+		vec rest[32];
+		uint8_t *const guess = m->guesses[k];
 		if (b->angle) {
 			const Around around = around_color(&s->plan, &b->around, at[BLUE + k], BLUE + k, x, y, s->halved);
-			fill_slanted(guesses[k], at[BLUE + k], n, b->angle, &around);
+			fill_slanted(guess, at[BLUE + k], n, b->angle, &around);
 		}
 		else {
 			Edges e;
 			load_edges(&e, at[BLUE + k], n, b->has_above, b->has_left);
-			fill_mode(guesses[k], n, &e, b->mode, 0);
+			fill_mode(guess, n, &e, b->mode, 0);
 		}
-		forward(guesses[k], rest, log);
-		for (int i = 0; i < count; i++)
-			rest[i] = wasm_i16x8_sub(waves[k][i], rest[i]);
+		if (log > 3) {
+			forward16(guess, rest);
+			for (int i = 0; i < 32; i++)
+				rest[i] = wasm_i16x8_sub(waves[k][i], rest[i]);
+		}
+		else
+			sines_of_rest(at[BLUE + k], guess, rest, log, m->transform);
 		own += cost_with_first(rest, count, q->cost);
-		if (own >= cost || quantize_block(rest, q, log, s->levels[BLUE + k], values))
-			return 0;
+		if (own >= cost)
+			return cost;
+		if (log > 3) {
+			vec values[32];
+			m->ends[k] = 0;
+			if (quantize16(rest, q, s->levels[BLUE + k], values))
+				return cost;
+		}
+		else
+			m->ends[k] = log == 2 ? quantize4(rest, q, order4, m->levels[k], m->values[k]) : quantize8(rest, q, order8, m->levels[k], m->values[k]);
+		if (m->ends[k] < 0)
+			return cost;
 	}
-	for (int k = 0; k < 2; k++)
-		copy_block(at[BLUE + k], guesses[k], n);
+	return own;
+}
+
+STEP void
+use_same_mode(Scene *s, Block *b, uint8_t *const at[PLANES], const SameMode *m)
+{
+	const int log = b->log - s->halved;
+	for (int k = 0; k < 2; k++) {
+		uint8_t *const to = at[BLUE + k];
+		const int end = b->ends[BLUE + k][0] = m->ends[k];
+		copy_block(to, m->guesses[k], 1 << log);
+		if (!end)
+			continue;
+		memcpy(s->levels[BLUE + k], m->levels[k], sizeof(m->levels[k]));
+		if (log == 3)
+			inverse_other8(m->values[k], to, m->transform);
+		else {
+			vec first, last;
+			rest_of_others4(m->values[k], &first, &last, m->transform);
+			add_rows4(to, first, last);
+		}
+	}
 	b->color_mode = b->mode;
 	b->color_steps = b->steps;
-	return 1;
 }
 
 /* Both colors of a block at x, y of the superblock, after its brightness */
@@ -365,8 +426,13 @@ code_colors(Scene *s, Block *b, uint8_t *const at[PLANES], int x, int y)
 		forward(at[BLUE + k], waves[k], log);
 		cost += cost_of(waves[k], count, q->cost);
 	}
-	if (b->mode != FLAT && cost > s->plan.search->least_colors && follow_mode(s, b, at, x, y, waves, cost))
-		return;
+	SameMode m;
+	int same = 0;
+	if (b->mode != FLAT && log < 5 && cost > s->plan.search->least_colors) {
+		const int own = try_same_mode(s, b, at, x, y, waves, cost, &m);
+		same = own < cost;
+		cost = own;
+	}
 	for (int k = 0; k < 2; k++) {
 		flat[k] = flat_color(at[BLUE + k], n, b->has_above, b->has_left);
 		waves[k][0] = wasm_i16x8_sub(waves[k][0], wasm_i16x8_replace_lane(wasm_i16x8_const_splat(0), 0, flat[k] << (log == 5 ? 7 : 3 + log)));
@@ -378,13 +444,16 @@ code_colors(Scene *s, Block *b, uint8_t *const at[PLANES], int x, int y)
 			s->plan.misses_of_pairs = 0;
 			b->palettes[1] = palette;
 			cost = palette->cost;
+			same = 0;
 		}
 	}
 	const int follow = cost > COST_OF_FACTORS && follow_luma(s, b, at, waves, others, flat, cost);
 	b->color_mode = follow ? FROM_LUMA : FLAT;
 	if (follow)
 		b->palettes[1] = NULL;
-	if (b->palettes[1])
+	else if (same)
+		use_same_mode(s, b, at, &m);
+	if (b->palettes[1] || (same && !follow))
 		return;
 	for (int k = 0; k < 2; k++) {
 		vec values[32];

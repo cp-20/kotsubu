@@ -503,10 +503,8 @@ rest_of_waves4(const vec *in, vec *first, vec *last)
 }
 
 INLINE void
-inverse4(const vec *in, uint8_t *at)
+add_rows4(uint8_t *at, vec first, vec last)
 {
-	vec first, last;
-	rest_of_waves4(in, &first, &last);
 	vec rows = wasm_v128_load32_splat(at + 3 * PITCH);
 	rows = wasm_v128_load32_lane(at + 2 * PITCH, rows, 2);
 	rows = wasm_v128_load32_lane(at + PITCH, rows, 1);
@@ -517,6 +515,14 @@ inverse4(const vec *in, uint8_t *at)
 	wasm_v128_store32_lane(at + 2 * PITCH, rows, 2);
 	wasm_v128_store32_lane(at + PITCH, rows, 1);
 	wasm_v128_store32_lane(at, rows, 0);
+}
+
+INLINE void
+inverse4(const vec *in, uint8_t *at)
+{
+	vec first, last;
+	rest_of_waves4(in, &first, &last);
+	add_rows4(at, first, last);
 }
 
 /* `all` is 0 if only the first half of the waves in both directions isn't zero. */

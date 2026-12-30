@@ -118,18 +118,34 @@ static const Search searches[] = {
 /* The tables of weights: the steps for fast waves are larger, because nobody sees their errors as well. The more exact a
  * picture is, the more these errors matter, so the steps are less different for small indices. */
 #ifndef WEIGHTS_OF_LUMA
-#define WEIGHTS_OF_LUMA(index) ((index) < 20 ? 9 : (index) < 44 ? 7 : (index) < 72 ? 5 : 3)
-#define WEIGHTS_OF_COLORS(halved) ((halved) ? 3 : 1)
+#define WEIGHTS_OF_LUMA(index, animated, drawn) ((drawn) ? (index) < 132 ? 9 : (index) < 155 ? 7 : 5 : \
+	(animated) ? (index) < 20 ? 9 : (index) < 44 ? 7 : (index) < 72 ? 5 : 3 : (index) < 42 ? 9 : (index) < 48 ? 7 : (index) < 72 ? 5 : 3)
+#define WEIGHTS_OF_COLORS(halved, drawn) ((halved) || (drawn) ? 3 : 1)
 /* How much larger the index of the quantizer is for the first wave of colors, and for their others */
 #define FIRST_COLORS(halved) ((halved) ? -20 : 0)
-#define OTHER_COLORS(halved) ((halved) ? -20 : 30)
+#define OTHER_COLORS(halved, drawn) ((halved) ? -20 : (drawn) ? 0 : 30)
+#endif
+
+/* A still picture is drawn if more than this part of its pixels, in %, are the same as the next one. That's so for screenshots, logos and
+ * charts, which are made of letters, lines and flat ground. All of their waves matter, so files get smaller with larger steps that are
+ * less different: 5 % at the same score, where photos would get as much larger. Photos of products often have a white ground, too. So
+ * where 16 pixels aren't all the same, this part of them has to be the same as the next one: more in planes, because these come
+ * from JPEG files, which are mostly photos. */
+#ifndef LEAST_DRAWN
+#define LEAST_DRAWN 56
+#define LEAST_BETWEEN(planes) ((planes) ? 40 : 25)
+#endif
+
+/* Whether still pictures get filters. Tests also leave them out, to compare the pixels that the encoder knows with those of a decoder. */
+#ifndef FILTERED
+#define FILTERED 1
 #endif
 
 /* Calm areas show errors more clearly than others, so a superblock gets smaller or larger steps than the picture. For each
  * power of two in the mean variance of its blocks, the index changes by this times STEP_OF_INDEX. CALM is the power without
  * a change. LEAST_CONTRAST is added to each variance. */
 #ifndef STEPS_BY_CONTRAST
-#define STEPS_BY_CONTRAST 1.0f
+#define STEPS_BY_CONTRAST(drawn) ((drawn) ? 0.5f : 1.0f)
 #define CALM 7.0f
 #define LEAST_CONTRAST 64.0f
 #endif

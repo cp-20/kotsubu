@@ -22,21 +22,24 @@ On an AMD EPYC 9V74, this takes 0.1 ms, and 0.2 to 0.3 ms for photos with 1000 p
 - With `effort: "small"`, all large lossless WebP files with more than 256 colors get this search. Half of the files with 1000 pixels take 5 % less
   space and 2 ms more than before, and one took 13 ms more.
 
-**AVIF files of screenshots and drawings are up to 8 % smaller.** The encoder now tries several ways for blocks with letters, lines and
-edges, and takes the one with the fewest bits for its losses. At the same score of SSIMULACRA2:
+**AVIF files of screenshots and drawings are 11 to 19 % smaller with the same look.** The encoder now tries several ways for blocks with
+letters, lines and edges, and takes the one with the fewest bits for its losses. And it knows pictures with many equal pixels next to each
+other: these need other settings than photos. Compared with files of 0.10.0 for Q80, with the same score of SSIMULACRA2:
 
 | Public pictures that we didn't tune with | Bytes, 360 pixels | Bytes, 1000 pixels | CPU time, 360 pixels |
 | --- | ---: | ---: | ---: |
-| Screenshots and charts, 80 points | -3 % | -6 % | 3.8 → 4.2 ms |
-| The same, 88 points | -7 % | -8 % | |
-| Drawings and logos, 88 points | -6 % | -8 % | 3.1 → 3.5 ms |
-| Photos, 80 points | -1 % | -1 % | 6.4 → 6.6 ms |
+| 244 screenshots and charts | -11 % | -12 % | 3.2 → 3.5 ms |
+| 199 drawings and logos | -14 % | -19 % | 3.1 → 3.2 ms |
+| 180 photos | -2 % | 0 % | 5.6 → 5.9 ms |
+| 49 scans and comics | -2 % | -3 % | 7.4 → 7.7 ms |
 
-The times are means on an AMD EPYC 9V74. With the same `quality` as before, all of them look slightly better, and files of photos have
-about 1 % more bytes. This is about still pictures and the first frame of animations. The other frames stay as they were.
+By butteraugli, another measure, it's 9 to 14 % for the first two. The times are means on an AMD EPYC 9V74, for some of the pictures.
+
+The same `quality` looks as before on average, and files are smaller: all of these together by 3 to 5 % at Q50, and by 8 to 11 % at Q90.
+Single pictures differ. This is about still pictures. Animations stay nearly as they were.
 
 - With `effort: "small"`, still AVIF files are now 2 to 5 % smaller than usual instead of 1 %, and take about twice as long.
-- `kotsubu/write/avif` has 95 KB after gzip instead of 81.
+- `kotsubu/write/avif` has 96 KB after gzip instead of 81.
 
 ## 0.10.0
 

@@ -42,6 +42,7 @@ struct Av1 {
 	Av1Settings settings;
 	int lossless, planes, quantizer;
 	Weights weights;
+	int drawn;                   /* 1 for a screenshot, logo or chart, see av1_is_drawn() */
 	/* Each superblock has one of these quantizers, of which most are never needed. For the superblock before and this one:
 	 * how far they are from that of the picture, in STEP_OF_INDEX */
 	int before, change;
@@ -745,7 +746,7 @@ contrast_of(const uint8_t *at, int right, int bottom, uint64_t hidden)
 STEP void
 choose_quantizer(Av1 *a)
 {
-	const float more = STEPS_BY_CONTRAST * (contrast_of(a->scene.pixels[LUMA] + CORNER, a->right, a->bottom, a->seen.hidden) - CALM);
+	const float more = STEPS_BY_CONTRAST(a->drawn) * (contrast_of(a->scene.pixels[LUMA] + CORNER, a->right, a->bottom, a->seen.hidden) - CALM);
 	int change = (int) __builtin_rintf(more);
 	change = change < -MOST_LESS ? -MOST_LESS : change > MOST_MORE ? MOST_MORE : change;
 	while (a->quantizer + change * STEP_OF_INDEX < 1)
@@ -877,9 +878,9 @@ later_new(const Av1 *a)
 }
 
 float
-av1_step(int quality, int halved)
+av1_step(int quality, int halved, int drawn)
 {
-	return step_of(ac_steps, quantizer_for(quality, halved, 0)) / 8.f;
+	return step_of(ac_steps, quantizer_for(quality, (drawn ? DRAWN_COLORS : ALL_COLORS) + !!halved)) / 8.f;
 }
 
 Av1 *
@@ -898,9 +899,7 @@ av1_new(const Av1Settings *settings)
 	a->planes = settings->alpha ? 1 : 3;
 	a->scene.plan.search = &searches[settings->effort];
 	a->scene.halved = is_halved(settings);
-	a->quantizer = a->lossless ? 0 : quantizer_for(settings->quality, a->scene.halved, settings->animated);
-	a->filters = settings->animated ? (Filters) { .damping = 3 } : filters_for(a->quantizer);
-	a->weights = weights_for(a->quantizer, a->scene.halved);
+	a->quantizer = a->lossless ? 0 : quantizer_for(settings->quality, settings->animated ? ANIMATED : a->scene.halved ? SIMPLE_COLORS : ALL_COLORS);
 	a->width = (settings->width + 7) & ~7;
 	a->height = (settings->height + 7) & ~7;
 	/* fill_slanted() reads up to 8 pixels behind the last one */
@@ -936,6 +935,41 @@ put_bytes(Av1 *a, const uint8_t *bytes, size_t n)
 	memcpy(to, bytes, n);
 	a->at += n;
 	return to;
+}
+
+/* Which of 16 pixels are the same as the next one, as bits */
+INLINE unsigned
+equal_pixels(const Av1Picture *p, const uint8_t *at, vec counts)
+{
+	const vec zero = wasm_i32x4_const_splat(0);
+	if (!p->rgba)
+		return wasm_i8x16_bitmask(wasm_i8x16_eq(wasm_v128_load(at), wasm_v128_load(at + 1)));
+	vec same[4];
+#pragma clang loop unroll(full)
+	for (int i = 0; i < 4; i++)
+		same[i] = wasm_i32x4_eq(wasm_v128_and(wasm_v128_xor(wasm_v128_load(at + 16 * i), wasm_v128_load(at + 16 * i + 4)), counts), zero);
+	return wasm_i8x16_bitmask(wasm_i8x16_narrow_i16x8(wasm_i16x8_narrow_i32x4(same[0], same[1]), wasm_i16x8_narrow_i32x4(same[2], same[3])));
+}
+
+int
+av1_is_drawn(const Av1Picture *p, int width, int height, int alpha)
+{
+	const vec counts = wasm_i32x4_splat(alpha ? (int) 0xff000000 : -1);
+	/* Pixels, and those that are the same as the next one: all of them, and only where 16 pixels aren't all the same */
+	int64_t all = 0, same = 0, busy = 0, between = 0;
+	for (int y = 0; y < height; y += 4) {
+		const uint8_t *const row = (p->rgba ? p->rgba : p->planes[0]) + (size_t) y * p->stride;
+		for (int x = 0; x + 16 < width; x += 16) {
+			const int count = __builtin_popcount(equal_pixels(p, row + (p->rgba ? 4 : 1) * x, counts));
+			all += 16;
+			same += count;
+			if (count < 16) {
+				busy += 16;
+				between += count;
+			}
+		}
+	}
+	return 100 * same > LEAST_DRAWN * all && 100 * between >= LEAST_BETWEEN(!p->rgba) * busy;
 }
 
 /* All tiles of a picture. Each one but the last starts with its size. */
@@ -1010,6 +1044,19 @@ find_moves(Av1 *a, const Av1Picture *p)
 	return (Moves) { .kinds = l->kinds_used, .new = l->kinds_used != kinds, .shift = l->shift, .before = l->shift_before };
 }
 
+/* Choose the steps, weights and filters by the first picture. */
+STEP void
+choose_settings(Av1 *a, const Av1Picture *p)
+{
+	const int animated = a->settings.animated, halved = a->scene.halved, quality = a->settings.quality;
+	a->drawn = !animated && !a->lossless && av1_is_drawn(p, a->settings.width, a->settings.height, a->settings.alpha);
+	if (a->drawn)
+		a->quantizer = quantizer_for(quality, DRAWN_COLORS + halved);
+	a->filters = animated || !FILTERED ? (Filters) { .damping = 3 } : filters_for(a->quantizer);
+	if (!a->lossless)
+		a->weights = weights_for(a->quantizer, halved, animated, a->drawn);
+}
+
 int
 av1_picture(Av1 *a, const Av1Picture *p, Output *out)
 {
@@ -1021,6 +1068,8 @@ av1_picture(Av1 *a, const Av1Picture *p, Output *out)
 	a->failed = 0;
 
 	uint8_t head[ROOM_FOR_HEADERS];
+	if (!a->number)
+		choose_settings(a, p);
 	const Moves moves = a->later ? find_moves(a, p) : (Moves) { 0 };
 	const Bits sequence = sequence_header(&a->settings), frame = frame_header(&a->settings, a->number, a->quantizer, &a->weights, &a->filters, &moves);
 	size_t n = a->number ? 0 : put_unit(head, 1, &sequence, 0);

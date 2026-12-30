@@ -36,12 +36,16 @@ static int wild;
 #define COST_OF_LIKELY 2
 #define COST_OF_OTHER 44
 /* They also have any of the weights in encoder-tables.h, and any quantizers. */
-#define WEIGHTS_OF_LUMA(index) (wild ? 3 + 2 * (int) some(4) : (index) < 72 ? 7 : 3)
-#define WEIGHTS_OF_COLORS(halved) (wild ? 1 + 2 * (int) some(2) : 1)
+#define WEIGHTS_OF_LUMA(index, animated, drawn) (wild ? 3 + 2 * (int) some(4) : (drawn) || ((animated) && (index) < 20) ? 9 : (index) < 72 ? 7 : 3)
+#define WEIGHTS_OF_COLORS(halved, drawn) (wild ? 1 + 2 * (int) some(2) : (drawn) ? 3 : 1)
 #define FIRST_COLORS(halved) (wild ? (int) some(127) - 63 : 0)
-#define OTHER_COLORS(halved) (wild ? (int) some(127) - 63 : (halved) ? -20 : 30)
-#define STEPS_BY_CONTRAST (wild ? some(5) / 1.0f : 1.0f)
+#define OTHER_COLORS(halved, drawn) (wild ? (int) some(127) - 63 : (halved) ? -20 : (drawn) ? 0 : 30)
+#define LEAST_DRAWN (wild ? (int) some(101) : 56)
+#define LEAST_BETWEEN(planes) (wild ? (int) some(101) : (planes) ? 40 : 25)
+#define STEPS_BY_CONTRAST(drawn) (wild ? some(5) / 1.0f : (drawn) ? 0.5f : 1.0f)
 #define CALM 7.0f
+static int filtered;
+#define FILTERED filtered
 #define LEAST_CONTRAST 64.0f
 
 #include "../av1/encoder-moves.h"
@@ -250,9 +254,7 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 	const enum Effort effort = some(3);
 	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .effort = effort, .animated = frames > 1 });
 	/* The encoder doesn't know the pixels after the filters. */
-	const int filtered = frames == 1 && !a->lossless && some(8) == 0;
-	if (!filtered)
-		a->filters = (Filters) { .damping = 3 };
+	filtered = frames == 1 && !a->lossless && some(8) == 0;
 	for (int i = 0, right = 1; i < frames && right; i++) {
 		char name[120];
 		snprintf(name, sizeof(name), "%d x %d, quality %d, halved %d, alpha %d, effort %d, kind %d, wild %d, picture %d of %d", width, height, quality, halved, alpha, effort, kind, wild, i, frames);
