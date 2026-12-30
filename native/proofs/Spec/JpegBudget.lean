@@ -114,14 +114,57 @@ private theorem totals (results : List (Nat × Verdict))
 
 private theorem chosen (modes : List Way) (planes : Way → List Loss.Plane) (way : Way) {i : Nat}
     (hp : (p, i) ∈ (((modes.map fun mode => (mode, planes mode)).lookup way).getD []).zipIdx) :
-    ∃ mode, (p, i) ∈ (planes mode).zipIdx := by
+    ∃ mode, (p, i) ∈ (planes mode).zipIdx ∧ mode = way := by
   induction modes with
   | nil => simp at hp
   | cons m modes ih =>
     simp only [List.map_cons, List.lookup] at hp
     split at hp
-    · exact ⟨m, hp⟩
+    · rename_i same
+      exact ⟨m, hp, (beq_iff_eq.mp same).symm⟩
     · exact ih hp
+
+/-- Only the way selected for the current part matters. For a shared
+    plane there is just one square in the part. -/
+def AtSquares (w h : Nat) (planes : Way → List Loss.Plane) (ways : Grid Way)
+    (check : Loss.Plane → Nat → Nat → Nat → Prop) : Prop :=
+  let across := (w + 15) / 16
+  ∀ part, part < across * ((h + 15) / 16) →
+    let column := part % across
+    let row := part / across
+    ∀ p i, (p, i) ∈ (planes (ways.at column row)).zipIdx →
+      let side := if p.want.w = w && p.want.h = h then 2 else 1
+      ∀ k, k < side * side →
+        let x := 8 * (side * column + k % side)
+        let y := 8 * (side * row + k / side)
+        x < p.want.w → y < p.want.h → check p i x y
+
+-- A mismatch of positions is a failed check before expanding all 64 waves.
+attribute [local irreducible] Loss.Plane.square
+
+theorem holds_at {w h : Nat} {planes : Way → List Loss.Plane} {choice : Choice}
+    (check : AtSquares w h planes choice.ways fun p i x y =>
+      Passes (p.square quality x y (choice.behind i x y)) ∧
+      ∃ v e, Reads p x y v e ∧ Budget p quality x y v e) :
+    holds w h quality planes choice = true := by
+  unfold holds
+  apply totals
+  intro item member
+  obtain ⟨part, which, sub⟩ := List.mem_flatMap.mp member
+  obtain ⟨⟨plane, i⟩, hp, rest⟩ := List.mem_flatMap.mp sub
+  obtain ⟨way, picked, eq⟩ := chosen _ _ _ hp
+  rw [eq] at picked
+  obtain ⟨k, place, atPlace⟩ := List.mem_filterMap.mp rest
+  have bound := check part (List.mem_range.mp which) plane i picked k (List.mem_range.mp place)
+  dsimp only at atPlace bound
+  generalize (if plane.want.w = w && plane.want.h = h then 2 else 1) = side at atPlace bound
+  split at atPlace
+  · rename_i here
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at here
+    obtain ⟨passes, src, err, reads, cost⟩ := bound here.1 here.2
+    cases Option.some.inj atPlace
+    exact ⟨passes, reads.within_budget cost _⟩
+  · contradiction
 
 /-- Use the actual part selection and positions of Loss.holds. No
     conditions on a nonexistent square to the right or below an edge. -/
@@ -133,22 +176,9 @@ theorem picture_holds {w h : Nat} {planes : Way → List Loss.Plane} {choice : C
       Passes (p.square quality x y (choice.behind i x y)) ∧
       ∃ v e, Reads p x y v e ∧ Budget p quality x y v e) :
     holds w h quality planes choice = true := by
-  unfold holds
-  apply totals
-  intro item member
-  obtain ⟨part, _, sub⟩ := List.mem_flatMap.mp member
-  obtain ⟨⟨plane, i⟩, hp, rest⟩ := List.mem_flatMap.mp sub
-  obtain ⟨way, picked⟩ := chosen _ _ _ hp
-  obtain ⟨k, _, atPlace⟩ := List.mem_filterMap.mp rest
-  dsimp only at atPlace
-  generalize (if plane.want.w = w && plane.want.h = h then 2 else 1) = side at atPlace
-  split at atPlace
-  · rename_i here
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at here
-    obtain ⟨passes, src, err, reads, bound⟩ := check way plane i picked _ _ here.1 here.2
-    cases Option.some.inj atPlace
-    exact ⟨passes, reads.within_budget bound _⟩
-  · contradiction
+  apply holds_at
+  intro part _ column row p i member side k _ x y width height
+  exact check _ p i member _ _ width height
 
 /-- A version that needs no verdicts. The numerical bounds concern the
     visible residual around a freely rounded field. Every plane can use
