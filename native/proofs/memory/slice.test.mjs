@@ -303,6 +303,32 @@ test("a new local structure can begin without the closed fact that later calls n
     assert.ok(changed("Item d = { .n = see(&d) }; ready = 0;").has("d"));
 });
 
+test("a new table can forget a closed fact only at the assignment that invalidates it", () => {
+    const forget = name => "__CPROVER_havoc_object(&" + name + ");", drop = forget("valid"), both = forget("full") + drop;
+    const changed = (code, parameters = "int *data", call = "set(data);") => new Source(`# 1 "x.c"
+static _Bool valid, full;
+static int *table;
+static struct { int width; } state;
+void set(${parameters}) { ${code} }
+void read(int *data) { ${call} }
+`).changed("read", () => false, "valid");
+    assert.deepEqual([...changed("table = data;" + both)].filter(x => x !== "full"), []);
+    assert.ok(!changed("state.width = 2;" + both).has("state.width"));
+    for (const code of [
+        "table = data;", "table = data;" + forget("full"), "table = data; valid = 1;",
+        "table = data; use();" + drop, "table = data;" + drop + "table = 0;",
+        "table = data, use();" + drop, "table = data; use(&valid);" + drop,
+        "table = data; __CPROVER_havoc_object(&full); full = 0;" + drop,
+        "table = data; _Bool valid;" + drop, "table = data;" + drop + "valid = 0;",
+        "if (data) table = data;" + drop, "for (; table = data;" + drop.slice(0, -1) + ") {}",
+        "table[0] = 1;" + drop, "table = data;" + drop + "table[0] = 1;",
+        "int **p = &table; *p = data;" + drop,
+    ]) assert.ok(changed(code).has("table"), code);
+    assert.ok(changed("table = data;" + drop, "int *data, _Bool valid", "set(data, 0);").has("table"));
+    assert.ok(changed("table = data;" + drop, "int *data", "set(data); table = 0;").has("table"));
+    assert.ok(changed(drop).has("valid"));
+});
+
 test("making a local pointer to a closed array does not write to the array", () => {
     const changed = code => new Source(`# 1 "x.c"
 typedef struct Item { int n; struct Item *items; } Item;

@@ -501,10 +501,42 @@ export class Source {
         return part ? given([...words(this.#text.slice(part.start, part.head))], word => word === name).slice(0, 1).flatMap(split).map(list => withoutIndices(list).findLast(({ word }) => isName(word))?.word) : null;
     }
 
+    /** A direct assignment can discard a closed fact by giving its flag an arbitrary value
+     *  before anything can read it again. Only match a whole statement immediately followed
+     *  by such invalidations, with an unshadowed global flag. Keep all other writes, including
+     *  through aliases and inside the right hand side. */
+    #discarded(name, flag, list) {
+        const at = i => list[i]?.word ?? "";
+        if (!flag || !this.#places.has(flag) || !list.some(({ word }) => word === "__CPROVER_havoc_object")) return {};
+        const position = list.findIndex(({ word }) => word === flag);
+        if (position < 0 || list.findLastIndex(({ word }) => word === flag) !== position || this.#parameters(name)?.includes(flag)) return {};
+        const havoc = i => at(i) === "__CPROVER_havoc_object" && at(i + 1) === "(" && at(i + 2) === "&" &&
+            isName(at(i + 3)) && at(i + 4) === ")" && at(i + 5) === ";";
+        const call = position - 3;
+        if (!havoc(call)) return {};
+        let end = call - 1;
+        while (havoc(end - 5)) end -= 6;
+        if (at(end) !== ";") return {};
+        let first = end - 1;
+        while (first > 0 && !/^[;{}]$/.test(at(first - 1))) first--;
+        // This must not be an initializer, a conditional statement or a clause of a for loop.
+        const depth = [];
+        for (let i = 0; i < first; i++) {
+            if (opens(at(i))) depth.push(at(i));
+            if (closes(at(i))) depth.pop();
+        }
+        if (depth.at(-1) !== "{" || !this.#places.has(at(first)) || at(first) === flag) return {};
+        const equal = first + (at(first + 1) === "." && isName(at(first + 2)) ? 3 : 1);
+        // In "table = data, use();" the call can still see the old flag.
+        if (list.slice(equal + 1, end).some(({ word }) => word === ",")) return {};
+        return at(equal) === "=" && at(equal + 1) !== "=" ? { equal, call } : {};
+    }
+
     /** The same, apart: what it assigns by its own name, and what it writes through a pointer or into an array. A local pointer stands for all that it was
      *  ever set to. */
-    #changed(name, promised, callers, fact) {
+    #changed(name, promised, callers, fact, global = fact) {
         const list = [...words(this.body(name))], at = i => list[i]?.word ?? "", isWord = i => /^\w/.test(at(i)), own = new Set(), through = new Set(), leading = new Set(), pointers = new Map();
+        const discarded = this.#discarded(name, global, list);
         const back = i => { let depth = 0; do depth += closes(at(i)) - opens(at(i)); while (depth && i-- > 0); return i; }, on = i => { let depth = 0; do depth += opens(at(i)) - closes(at(i)); while (depth && ++i < list.length); return i; };
         // Where the expression begins that ends here, and where the one ends that begins here: a->b[i].c or (*p)[1]
         const first = i => {
@@ -570,7 +602,7 @@ export class Source {
                 // another promise. Initializing the pointer leaves the array alone. Still
                 // record the alias below and follow writes through it.
                 const alias = at(from - 1) === "const" && at(from - 2) === "*" && freshName();
-                const star = !alias && !reset && i !== clear && change(from, i);
+                const star = !alias && !reset && i !== clear && i !== discarded.equal && change(from, i);
                 let end = begin;
                 for (; end < list.length && at(end) !== ";" && at(end) !== "," && !closes(at(end)); end++) if (opens(at(end))) end = on(end);
                 if (at(i) === "=" && !star) for (const to of about(from, i)) {
@@ -579,14 +611,15 @@ export class Source {
                     pointers.set(to, [...pointers.get(to) ?? [], ...from.map(name => ({ name, itself }))]);
                 }
                 i = begin - 1;
-            } else if (at(i + 1) === "(" && isName(at(i)) && !promised(at(i)) && !/^__(CPROVER_|builtin_(?!mem))/.test(at(i))) {
+            } else if (at(i + 1) === "(" && isName(at(i)) && !promised(at(i)) &&
+                (!/^__(CPROVER_|builtin_(?!mem))/.test(at(i)) || at(i) === "__CPROVER_havoc_object" && i !== discarded.call)) {
                 // Without its code, a function can write to all that its arguments lead to. Those for copies only write to the first one.
                 const all = split(list.slice(i + 2, on(i + 1))).map(list => [...places(joined(withoutIndices(list)))]), callee = at(i);
                 // Nobody knows which function s->run() is.
                 const parameters = [".", ">"].includes(at(i - 1)) || callers.includes(callee) ? null : this.#parameters(callee);
                 if (/^(__builtin_)?mem(cpy|move|set)$/.test(callee) || !parameters) for (const place of (/mem(cpy|move|set)$/.test(callee) ? all.slice(0, 1) : all).flat()) { through.add(place); leading.add(place); }
                 else {
-                    const inside = this.#changed(callee, promised, [...callers, name]);
+                    const inside = this.#changed(callee, promised, [...callers, name], undefined, global);
                     for (const place of inside.through) {
                         const [of, member] = place.split("."), i = parameters.indexOf(of);
                         // A place with a member already stays as it is.
