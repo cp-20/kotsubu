@@ -378,14 +378,16 @@ The goal is 75 points of [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2
 some files look worse than that. For public pictures, the files had these sizes compared with Q80 for WebP and Q69 for AVIF.
 Behind them is how many had less than 71 points, and how many would have at Q80 or Q69:
 
-| Pictures | WebP | Below 71 points | AVIF | Below 71 points |
-| --- | ---: | ---: | ---: | ---: |
-| 51 photos, 360 pixels | -13 % | 3.9 % (2.0 %) | -10 % | 0 % (0 %) |
-| 125 others, 360 pixels | -19 % | 3.2 % (0 %) | -18 % | 2.4 % (0 %) |
-| 34 photos, 1000 pixels | -11 % | 11.4 % (8.6 %) | -11 % | 5.9 % (5.9 %) |
-| 35 to 52 others, 1000 pixels | -15 % | 1.9 % (0 %) | -17 % | 2.9 % (0 %) |
+| Pictures | Used to find the formulas | WebP | Below 71 points | AVIF | Below 71 points |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 51 photos, 360 pixels | no | -13 % | 3.9 % (2.0 %) | -10 % | 0 % (0 %) |
+| 125 others, 360 pixels | no | -19 % | 3.2 % (0 %) | -18 % | 2.4 % (0 %) |
+| 34 or 35 photos, 1000 pixels | yes | -11 % | 11.4 % (8.6 %) | -11 % | 5.9 % (5.9 %) |
+| 35 to 52 others, 1000 pixels | yes | -15 % | 1.9 % (0 %) | -17 % | 2.9 % (0 %) |
 
-The pictures of 360 pixels weren't used to find the formulas, those of 1000 pixels were. Looking at a picture takes about 0.1 ms.
+Looking at a picture takes about 0.1 ms. In WebP files below Q80, the flat background of a screenshot can get a faint tint, because the
+format has few steps for colors there. SSIMULACRA2 hardly sees that. [Butteraugli](https://github.com/google/butteraugli) does: for 10 of
+106 screenshots, charts and banners, it says clearly worse than the points. For AVIF files, it never did.
 
 **The quality of JPEG files** goes from 1 to 100, as in libjpeg, but our tables for it
 are different. So the same number doesn't give the same file as another program.

@@ -4,7 +4,15 @@
 
 **`quality: "auto"` finds the quality that a picture needs.** One number for all pictures is too much for some and too little for others.
 Now Kotsubu can look at a picture first. Still WebP files get between Q50 and Q80, and still AVIF files between Q55 and Q69. Compared
-with Q80 or Q69 for all, photos took 10 to 13 % fewer bytes, other pictures 15 to 19 %, and few looked worse than they should.
+with Q80 or Q69 for all, photos took 10 to 13 % fewer bytes, other pictures 15 to 19 %, and few looked worse than they should:
+
+| Public pictures | Used to find the formulas | WebP | AVIF |
+| --- | --- | ---: | ---: |
+| 51 photos, 360 pixels | no | -13 % | -10 % |
+| 125 others, 360 pixels | no | -19 % | -18 % |
+| 34 or 35 photos, 1000 pixels | yes | -11 % | -11 % |
+| 35 to 52 others, 1000 pixels | yes | -15 % | -17 % |
+
 [How it works](docs/api.md#one-look-for-all-pictures). JPEG files and animations get a fixed quality with it for now.
 
 - `kotsubu/write/avif` has 81 KB after gzip instead of 77, and `kotsubu/write/webp` 119 instead of 115.
