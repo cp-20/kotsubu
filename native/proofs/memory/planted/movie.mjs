@@ -2,6 +2,14 @@
 import { calls, keeps, value } from "./reasons.mjs";
 
 export default [
+    ["the first picture finds a rectangle from an older animation", "webp.c", "movie_new", "m->slots = m->saved ? slots : 0;", "m->slots = m->saved ? slots : 0;\n\tif (m->slots) m->recent[0].w = 1;", "the first frame has no earlier rectangle"],
+    ["a match reuses the number of the new frame", "webp.c", "find_recent", "return m->recent[i].frame;", "return m->frames;", value],
+    ["a different rectangle height counts as a match", "webp.c", "find_recent", "m->recent[i].h == r.h && same_copy", "m->recent[i].h != r.h && same_copy", value],
+    ["a saved rectangle names the preceding picture", "webp.c", "save_recent", "(Recent) { r.w, r.h, m->frames };", "(Recent) { r.w, r.h, m->frames ^ 1 };", value],
+    ["two saved rectangles take the same frame number", "webp.c", "save_recent", "m->next = m->next + 1 < m->slots ? m->next + 1 : 0;", "m->recent[0].frame = m->frames;\n\tm->next = m->next + 1 < m->slots ? m->next + 1 : 0;", value],
+    ["every saved rectangle replaces the first one", "webp.c", "save_recent", "m->next = m->next + 1 < m->slots ? m->next + 1 : 0;", "m->next = 0;", value],
+    ["a discarded payload still matches a narrow rectangle", "webp.c", "forget_recent", "m->recent[m->next ? m->next - 1 : m->slots - 1].w = 0;", "m->recent[m->next ? m->next - 1 : m->slots - 1].w = 1;", value],
+    ["discarding an entry clears the next rectangle", "webp.c", "forget_recent", "m->recent[m->next ? m->next - 1 : m->slots - 1].w = 0;", "m->recent[m->next].w = 0;", value],
     ["a new sequence never receives a checked movie", "complete/codec.c", "sequence_open", "s->movie = movie_new(img, config);", "s->movie = movie_new(img, config);\n\tif (s->movie) *(uint8_t *) s->movie = 0;", value],
     ["a refused frame makes the movie unusable", "complete/codec.c", "sequence_add", "if (s->index >= img->frames || duration < 0 || duration > 0xffffff)\n\t\treturn 422;", "if (s->index >= img->frames || duration < 0 || duration > 0xffffff) {\n\t\t*(uint8_t *) s->movie = 0;\n\t\treturn 422;\n\t}", value],
     ["an unfinished sequence loses the state needed to free it", "complete/codec.c", "sequence_finish", "if (s->index != s->img.frames)\n\t\treturn 422;", "if (s->index != s->img.frames) {\n\t\t*(uint8_t *) s->movie = 0;\n\t\treturn 422;\n\t}", value],

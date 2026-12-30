@@ -966,6 +966,8 @@ typedef struct {
 #ifdef CBMC
 /* Only for proofs: any one of the frames in a file. What they prove about it is true for each of them. */
 anything(any_frame);
+anything(any_recent);
+#define RECENT_AT ((unsigned) any_recent % SLOTS)
 /* What they follow of the frames that are written already */
 typedef struct {
 	int written;                 /* so many */
@@ -1659,6 +1661,15 @@ PROMISE(
 	(m)->next >= 0 && ((m)->slots == 0 ? (m)->next == 0 : (m)->next < (m)->slots) && \
 	((m)->slots == 0 || PRODUCT((m)->slots, SLOT_BYTES((m)->width, (m)->height)) <= SAVED))
 #define COPIES(m) growing((m)->saved, (m)->slots, PRODUCT((m)->slots, SLOT_BYTES((m)->width, (m)->height)))
+
+/* The only source of an earlier frame number is a live entry of the
+ * same shape. A new entry takes the number before the call increments
+ * it, and a forgotten rectangle can no longer match a positive width. */
+#define RECENT_HIT(m, r, k, i) ((k) < (m)->slots && (m)->recent[k].w == (r).w && (m)->recent[k].h == (r).h && (m)->recent[k].frame == (i))
+#define RECENT_WAS(m, k) ((m)->recent[k].w == before((m)->recent[k].w) && (m)->recent[k].h == before((m)->recent[k].h) && \
+	(m)->recent[k].frame == before((m)->recent[k].frame))
+#define EARLIER_MATCH(m, r, i) (RECENT_HIT(m, r, 0, i) || RECENT_HIT(m, r, 1, i) || RECENT_HIT(m, r, 2, i) || RECENT_HIT(m, r, 3, i) || \
+	RECENT_HIT(m, r, 4, i) || RECENT_HIT(m, r, 5, i) || RECENT_HIT(m, r, 6, i) || RECENT_HIT(m, r, 7, i))
 /* All of a picture fits into the place for it. */
 #define FITS(s, r, m) (PRODUCT((m)->height, (m)->width) <= VP8L_AREA && PART_OF(r, (m)->width, (m)->height) && SHOWN_BYTES(s) <= 4 * PRODUCT((m)->height, (m)->width))
 
@@ -1723,6 +1734,7 @@ PROMISE(
 	needs(FITS(s, r, m))
 	needs(growing(m->hidden, m->hides, MASK_SIZE(m)))
 	writes()
+	gives(returned == PICTURE || EARLIER_MATCH(m, r, returned))
 )
 {
 	const int mask = m->hides ? 4 * macroblocks(r.w, r.h) : 0;
@@ -1746,6 +1758,8 @@ PROMISE(
 	needs(growing(m->hidden, m->hides, MASK_SIZE(m)))
 	writes(m->next, bytes(m->recent, sizeof(m->recent)); m->slots != 0: whole(m->saved))
 	gives(SLOTS_OF(m))
+	gives(m->next == (before(m->next) + 1 < m->slots ? before(m->next) + 1 : 0))
+	gives(m->slots && RECENT_AT == before(m->next) ? RECENT_HIT(m, r, RECENT_AT, m->frames) : RECENT_WAS(m, RECENT_AT))
 )
 {
 	if (!m->slots)
@@ -2228,6 +2242,7 @@ movie_new(const Image *img, const Settings *config)
 	if (slots)
 		m->saved = malloc(slot_start(slots - 1, slots, slot) + slot);
 	m->slots = m->saved ? slots : 0;
+	only_proof(__CPROVER_assert(!m->frames && !m->waiting && !m->recent[RECENT_AT].w, "the first frame has no earlier rectangle");)
 	check_movie(BETWEEN_CALLS, m);
 	return m;
 }
@@ -3150,7 +3165,11 @@ PROMISE(
 /* If a frame only has pixels without losses, it's transparent where nothing changes this time. So no later one can repeat it. */
 static void
 forget_recent(Movie *m)
-PROMISE(needs(object(m, sizeof(Movie)) && SLOTS_OF(m)) writes(bytes(m->recent, sizeof(m->recent))))
+PROMISE(
+	needs(object(m, sizeof(Movie)) && SLOTS_OF(m))
+	writes(bytes(m->recent, sizeof(m->recent)))
+	gives(m->slots && RECENT_AT == (m->next ? m->next - 1 : m->slots - 1) ? !m->recent[RECENT_AT].w : RECENT_WAS(m, RECENT_AT))
+)
 {
 	if (m->slots)
 		m->recent[m->next ? m->next - 1 : m->slots - 1].w = 0;
