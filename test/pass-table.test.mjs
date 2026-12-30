@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -74,4 +75,9 @@ test("only loops with a constant number of passes need no mark", () => {
     for (const [code, head = code.slice(0, code.lastIndexOf(")") + 1)] of [["for (int i = 0; i < n; i++) x++;"], ["for (;;) x++;"], ["while (n--) x++;"], ["for (; n > 0; n--) x++;"], ["for (int i = n; i >= 0; i--) x++;"],
         ["for (int i = 0; i < 16; i += n) x++;"], ["for (int i = 0; i < 16 || n; i++) x++;"], ["for (int i = 0; i < n; i++) OTHER(n);", "for (int i = 0; i < n; i++)"], ["do {\n\tx++;\n} while (n--);", "do while (n--)"],
         ["do {\n\twhile (n) LOOP() n--;\n} while (x);", "do while (x)"]]) assert.deepEqual(missing(code), [`work: ${head}`], code);
+});
+
+// The other checks of native/test/prove.sh take many minutes, and this one a moment. A new function with SIMD isn't in its lists.
+test("docs/simd.md says for each function with SIMD what shows that it is right", () => {
+    execFileSync(process.execPath, [join(import.meta.dirname, "../native/test/vectors.mjs")], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
 });

@@ -4,13 +4,13 @@
 
 <!-- node native/test/vectors.mjs --write creates this file. -->
 
-855 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
+857 functions of Kotsubu use SIMD instructions: they work on up to 16 samples at once.
 For each one, this page says what shows that it's right.
 
 | Kind | Functions | What a mistake would do |
 | --- | --- | --- |
 | [Proven for all samples](#proven-for-all-samples) | 519 | Wrong pixels, or a file that nobody can read |
-| [Compared with exact models](#compared-with-exact-models) | 262 | The same |
+| [Compared with exact models](#compared-with-exact-models) | 264 | The same |
 | [Only copies](#only-copies) | 19 | The same |
 | [Only a choice](#only-a-choice) | 55 | A larger file, more time, or losses that aren't needed |
 
@@ -96,6 +96,7 @@ which sanitizers can check.
 | [gif-lzw.h](../native/gif-lzw.h): `lzw_codes`, `lzw_places`, `lzw_one`, `lzw_special`, `lzw_repeat`<br>[gif-reader.c](../native/gif-reader.c): `video_colors`, `set_words`, `write_words`, `use_word_palette` | [gif.c](../native/test/gif.c) | Animations of random frames, whose canvases are known |
 | [gif-planes.c](../native/gif-planes.c): `pair_rows` | [gif-planes.c](../native/test/gif-planes.c) | Averages of the exact colors in floating point, and the blocks that differ |
 | [jpeg-bits.h](../native/jpeg-bits.h): `copy_input`<br>[jpeg-lanes.h](../native/jpeg-lanes.h): `lanes_changes`<br>[jpeg-reader.c](../native/jpeg-reader.c): `skip_scan`, `list_zeros`<br>[jpeg-steps.h](../native/jpeg-steps.h): `fill_table`, `no_first` | [jpeg.c](../native/test/jpeg.c) | The coefficients that libjpeg-turbo reads, and the exact samples |
+| [jpeg-levels.h](../native/jpeg-levels.h): `row_to_layer`<br>[jpeg-repack.c](../native/jpeg-repack.c): `add_bytes` | [jpeg-repack.c](../native/test/jpeg-repack.c) | Files of all kinds of JPEG: libjpeg-turbo has to read the same pixels from the repacked ones |
 | [jpeg-writer.c](../native/jpeg-writer.c): `find_tints`, `sharpen`, `halves_of`, `farther_halves`, `has_mixed_groups`, `has_strong_colors`, `beyond_bytes`, `pushed_levels`, `keep_large`, `gray_means`, `find_edges`, `waves_back`, `sum_of`, `values_behind`, `add_squares`, `file_waves`, `waves_behind`, `square_stays`, `push_behind`, `find_groups`, `list_groups`, `list_low_levels`, `list_own`, `find_kinds`, `add_reversed` | [jpeg-writer.c](../native/test/jpeg-writer.c) | The exact transform of the pixels, with the coefficients that libjpeg-turbo reads. For uneven colors, a plain model of `sharp-colors.h` |
 | [changes.h](../native/changes.h): `changes`<br>[vp8l.c](../native/vp8l.c): `match_near`, `index_sixteen`, `nearest_color`<br>[vp8l-writer.c](../native/vp8l-writer.c): `find_symbols`<br>[vp8l-any.c](../native/vp8l-any.c): `survey_row`, `none`, `write_joined`, `find_copy`, `look_up`, `note_range`, `weigh_group`, `predict_and_count` | [lossless.c](../native/test/lossless.c) | The pixels that the decoder of libwebp reads, and the changes of colors, one pixel after the other |
 | [webp-near.c](../native/webp-near.c): `edges_of`, `count_row`, `sums_of`, `keep_shade`, `nearest`, `merge_shades`, `square_of`, `drifts`, `change_row`, `edges_at` | [webp-near.c](../native/test/webp-near.c) | Plain code for each pixel, its neighbours, all colors, and each square: which ones change, how far, and to what |

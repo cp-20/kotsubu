@@ -38,6 +38,10 @@ const tested = {
     'jpeg-reader.c': 'skip_scan list_zeros',
     'jpeg-steps.h': 'fill_table no_first',
   }],
+  'jpeg-repack': ['Files of all kinds of JPEG: libjpeg-turbo has to read the same pixels from the repacked ones', {
+    'jpeg-levels.h': 'row_to_layer',
+    'jpeg-repack.c': 'add_bytes',
+  }],
   'jpeg-writer': ['The exact transform of the pixels, with the coefficients that libjpeg-turbo reads. For uneven colors, a plain model of `sharp-colors.h`', {
     'jpeg-writer.c': 'find_tints sharpen halves_of farther_halves has_mixed_groups has_strong_colors beyond_bytes pushed_levels keep_large gray_means find_edges waves_back sum_of values_behind add_squares file_waves waves_behind square_stays push_behind find_groups list_groups list_low_levels list_own find_kinds add_reversed',
   }],
