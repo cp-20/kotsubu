@@ -108,7 +108,7 @@ export default [
     ["a second code table starts back at the first count", "jpeg-reader.c", "next_codes", "read_code_table(codes, data + at, n - at)", "read_code_table(codes, data, n - at)", calls("jpeg_says_codes_read")],
     ["the first table with codes of a segment is the only one", "jpeg-reader.c", "read_code_tables", "\t\t\treturn 422;\n\treturn 0;\n", "\t\t\treturn 422;\n\t\telse\n\t\t\treturn 0;\n\treturn 0;\n", gives],
     ["typical codes replace those of the file", "jpeg-reader.c", "add_typical_codes", "\t\tif (!codes[i].known) {\n", "\t\tif (1) {\n"],
-    ["TIFF data doesn't get the codes of the file", "jpeg-samples.h", "jpeg_samples_tables", "\tr->pos = 0;\n", "\tr->pos = 0;\n\tr->codes[7].known = 0;\n"],
+    ["TIFF data doesn't get the codes of the file", "jpeg-samples.h", "jpeg_samples_tables", "\tjpeg_says_shared(r);\n", "\tjpeg_says_again(QUANT_NOW(r));\n\tjpeg_says_shared(r);\n", "the data gets the codes of the file"],
 
     // The payload of DHT and the interval of DRI
     ["a Huffman table starts at the length byte", "jpeg-reader.c", "read_contents", "read_code_tables(r->codes, data, n only_proof(", "read_code_tables(r->codes, data - 1, n only_proof(", calls("read_code_tables")],
