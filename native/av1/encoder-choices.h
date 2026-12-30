@@ -43,6 +43,25 @@
 #define COST_OF_EXACT_CHANGE 24
 #endif
 
+/* Squares look nearly the same if the mean colors of their quarters are no further apart than this. */
+#ifndef MOST_APART
+#define MOST_APART 3
+#endif
+/* One of so many changed squares has to be nearly the same as in an earlier frame for its use. The first use costs some bytes in the
+ * header, so it needs more squares than the second number. */
+#ifndef PART_BACK
+#define PART_BACK 100
+#define LEAST_BACK 2
+#endif
+/* If so many pictures have changed as a whole without any use of an earlier frame, it's a film, and nothing comes back. */
+#ifndef MOST_IN_VAIN
+#define MOST_IN_VAIN 8
+#endif
+/* So many bytes of earlier frames are kept. Large pictures with many changes have fewer such frames. */
+#ifndef MOST_KEPT
+#define MOST_KEPT (8 << 20)
+#endif
+
 /* A shift of the last frame has to save this much of what the changes cost, in the numbers of encoder-moves.h, and at most this
  * part may stay. Only frames where so many squares of 8 x 8 pixels changed are searched for one. */
 #define LEAST_SAVED 500

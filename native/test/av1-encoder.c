@@ -16,6 +16,12 @@ static int wild;
 #define COST_OF_32 COST(48)
 #define COST_OF_DIRECTION COST(20)
 #define COST_OF_SAME COST(8)
+#define MOST_APART 3
+#define MOST_IN_VAIN (wild ? (int) some(8) : 8)
+#define PART_BACK (wild ? 1 + (int) some(200) : 100)
+#define LEAST_BACK (wild ? (int) some(20) : 2)
+#define MOST_KEPT (wild ? some(200000) : 8u << 20)
+#define PLACE(best) (wild && some(2) ? (int) some(8) : (best))
 #define COST_OF_CHANGE COST(-48)
 #define COST_OF_EXACT_CHANGE COST(24)
 #define SHIFT(found) (wild && some(2) ? any_shift() : (found))
@@ -204,6 +210,15 @@ change(uint8_t *rgba, const uint8_t *before, int width, int height, int kind)
 	free(other);
 }
 
+/* A part of another picture replaces that of this one, or all of it. */
+static void
+bring_back(uint8_t *rgba, const uint8_t *from, int width, int height)
+{
+	const int all = !some(6), w = all ? width : 1 + some(width), h = all ? height : 1 + some(height), left = some(width - w + 1), top = some(height - h + 1);
+	for (int y = top; y < top + h; y++)
+		memcpy(rgba + 4 * (y * width + left), from + 4 * (y * width + left), 4 * w);
+}
+
 /* Compare what libaom shows with the pixels that the encoder expects, and with the source. Returns 0 if they are different. */
 static int
 same_picture(const char *name, const Av1 *a, const aom_image_t *image, const uint8_t *rgba)
@@ -247,10 +262,15 @@ same_picture(const char *name, const Av1 *a, const aom_image_t *image, const uin
 }
 
 static void
-check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, int alpha, int kind, int frames)
+check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, int alpha, int kind, int frames, int returns)
 {
 	uint8_t *rgba = malloc((size_t) 4 * width * height), *before = malloc((size_t) 4 * width * height);
 	paint(rgba, width, height, kind);
+	/* Everything can come back again and again: each part of a frame is from one of these pictures. */
+	enum { STATES = 3 };
+	uint8_t *const states = malloc((size_t) 4 * width * height * STATES);
+	for (int i = 0; i < STATES && returns; i++)
+		paint(states + (size_t) 4 * width * height * i, width, height, some(KINDS));
 	const enum Effort effort = some(3);
 	Av1 *const a = av1_new(&(Av1Settings) { .width = width, .height = height, .quality = quality, .halved = halved, .alpha = alpha, .effort = effort, .animated = frames > 1 });
 	/* The encoder doesn't know the pixels after the filters. */
@@ -265,8 +285,13 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 			before = last;
 			if (stays)
 				memcpy(rgba, before, (size_t) 4 * width * height);
-			else
+			else if (!returns || !some(8))
 				change(rgba, before, width, height, kind);
+			else {
+				memcpy(rgba, before, (size_t) 4 * width * height);
+				for (int j = 1 + some(3); j > 0; j--)
+					bring_back(rgba, states + (size_t) 4 * width * height * some(STATES), width, height);
+			}
 		}
 		Output out = { 0 };
 		const int complete = av1_picture(a, &(Av1Picture) { .rgba = rgba, .stride = 4 * width, .before = i ? before : NULL, .bottom = height }, &out);
@@ -296,6 +321,7 @@ check(aom_codec_ctx_t *decoder, int width, int height, int quality, int halved, 
 	av1_free(a);
 	free(rgba);
 	free(before);
+	free(states);
 }
 
 /* The inverse transforms have to be exactly those of the specification for all
@@ -455,15 +481,18 @@ main(int argc, char **argv)
 	/* The largest changes that there can be */
 	for (int i = 0; i < PATTERNS; i++) {
 		for (int quality = 1; quality <= 100; quality += 33)
-			check(&decoder, 64 + i % 5, 64, quality, i & 1, !(i % 7), KINDS + i, 3);
+			check(&decoder, 64 + i % 5, 64, quality, i & 1, !(i % 7), KINDS + i, 3, 0);
 	}
 	for (int i = 0; i < n; i++) {
 		wild = i % 4 != 0;
 		const int most = i % 16 ? 100 : 300, wide = i % 20 == 0 ? 4000 + some(4193) : 1 + some(most);
-		check(&decoder, wide, 1 + some(most), some(4) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS), some(2) ? 1 : 2 + some(5));
+		check(&decoder, wide, 1 + some(most), some(4) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS), some(2) ? 1 : 2 + some(5), 0);
 		/* Superblocks that stay on all sides of one that changes */
 		if (i % 8 == 0)
-			check(&decoder, 129 + some(120), 129 + some(120), some(4) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS), 3 + some(4));
+			check(&decoder, 129 + some(120), 129 + some(120), some(4) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS), 3 + some(4), 0);
+		wild = some(3) != 0;
+		if (i % 4 == 0)
+			check(&decoder, 1 + some(260), 1 + some(260), some(2) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS), 6 + some(10), 1);
 	}
 	aom_codec_destroy(&decoder);
 	printf("AV1: %d pictures\n", n);

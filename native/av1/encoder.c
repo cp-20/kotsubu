@@ -151,13 +151,21 @@ put_palettes(Av1 *a, uint32_t *to, const Block *b, int x, int y, int context)
 	return to;
 }
 
+/* A number below `count` if another one is likely: that one is 0, those closest to it on both sides are next, and all others follow. This
+ * is the inverse of neg_deinterleave() in section 5.11.9. */
+INLINE int
+number_near(int x, int likely, int count)
+{
+	const int distance = abs(x - likely), room = at_most(likely, count - 1 - likely);
+	if (distance <= room)
+		return 2 * distance - (x > likely);
+	return 2 * likely < count ? x : count - 1 - x;
+}
+
 /* The kind of a block in a later frame, section 5.11.9. Which number it has there depends on the kinds next to it. */
 STEP uint32_t *
 put_kind(Av1 *a, uint32_t *to, enum Kind kind, int x, int y, int log)
 {
-	static const uint8_t numbers[2][KINDS_OF_BLOCKS][KINDS_OF_BLOCKS] = {
-		{ { 0, 1, 2 }, { 2, 0, 1 }, { 2, 1, 0 } }, { { 0, 1, 2, 3 }, { 2, 0, 1, 3 }, { 3, 2, 0, 1 }, { 3, 2, 1, 0 } },
-	};
 	const int columns = a->later->columns, across = at_most(1 << log, a->width - a->x - x) / 8, down = at_most(1 << log, a->height - a->y - y) / 8;
 	uint8_t *const at = a->later->kinds + ((a->y + y) / 8 + 1) * columns + (a->x + x) / 8 + 1;
 	const int has_left = a->x + x > a->first, above = at[-columns], left = has_left ? at[-1] : 0, corner = has_left ? at[-columns - 1] : 0;
@@ -165,7 +173,7 @@ put_kind(Av1 *a, uint32_t *to, enum Kind kind, int x, int y, int log)
 	const int context = !corner ? 0 : corner == above && corner == left ? 2 : corner == above || corner == left || above == left;
 	for (int i = 0; i < down; i++)
 		memset(at + i * columns, kind + 1, across);
-	return put(to, AT_SEGMENT + 2 * context, numbers[a->later->kinds_used > MOVED][likely ? likely - 1 : 0][kind], 8);
+	return put(to, AT_SEGMENT + 2 * context, number_near(kind, likely ? likely - 1 : 0, a->later->kinds_used), 8);
 }
 
 /* The quantizer of this superblock, as a difference from the last one. Section 5.11.35 */
@@ -432,8 +440,10 @@ code_block_exactly(Av1 *a, uint32_t *to, int x, int y, int log, int predictions)
 	}
 	if (a->number && log == 3) {
 		enum Kind kind = OWN;
-		for (int i = 0; i < 1 + a->later->moves; i++) {
-			const enum Kind new = i ? MOVED : CHANGED;
+		for (int i = 0; i < 3; i++) {
+			const enum Kind new = i == 2 ? BACK : i ? MOVED : CHANGED;
+			if ((i == 1 && !a->later->moves) || (i == 2 && !a->later->has_back))
+				continue;
 			vec waves[PLANES][8];
 			int change = COST_OF_EXACT_CHANGE;
 			for (int k = 0; k < a->planes; k++)
@@ -507,7 +517,8 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	if (x >= a->right || y >= a->bottom)
 		return to;
 	const uint64_t squares = squares_of(x, y, log);
-	const int stays = a->number && (a->later->same & squares) == squares, same = stays || (a->number && (a->later->moved_same & squares) == squares);
+	const int stays = a->number && (a->later->same & squares) == squares, moved = a->number && (a->later->moved_same & squares) == squares;
+	const int back = a->number && (a->later->back_same & squares) == squares, same = stays || moved || back;
 	if (log == 5 && !a->lossless && !same) {
 		uint8_t *at[PLANES];
 		find_planes(&a->scene, x, y, at);
@@ -531,7 +542,7 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 	if (to - a->words > MOST_WORDS - WORDS_FOR_TRANSFORM - WORDS_FOR_HEAD)
 		to = flush(a, to);
 	if (same) {
-		const enum Kind kind = stays ? SAME : MOVED;
+		const enum Kind kind = stays ? SAME : moved ? MOVED : BACK;
 		if (!is_kept(a))
 			copy_last(a, x, y, log, kind);
 		return put_block(a, to, &(Block) { .log = log }, kind, x, y);
@@ -583,19 +594,18 @@ place_of(const Av1 *a, int plane)
 	return a->later->planes[plane] + (a->y >> halved) * a->later->strides[plane] + (a->x >> halved);
 }
 
+/* The number of the superblock */
+INLINE int
+number_of(const Av1 *a)
+{
+	return a->y / SIDE * ((a->width + SIDE - 1) / SIDE) + a->x / SIDE;
+}
+
 /* The bits of a pixel that count */
 INLINE uint32_t
 mask_of(const Av1 *a)
 {
 	return a->settings.alpha ? 0xff000000 : -1;
-}
-
-/* A row of a superblock. The calls of memcpy() would take longer. */
-INLINE void
-copy_row(uint8_t *to, const uint8_t *from, int side)
-{
-	for (int x = 0; x < side; x += 16)
-		wasm_v128_store(to + x, wasm_v128_load(from + x));
 }
 
 /* Which squares of a superblock are exactly in the last frame, with a shift. Squares behind an edge of it don't count. */
@@ -639,6 +649,32 @@ load_moved(Av1 *a, const Av1Picture *p, int width, int height, uint32_t mask)
 	l->moved_same = l->between ? 0 : find_moved(a, p, width, height, mask);
 }
 
+/* What an earlier frame has for a superblock */
+STEP void
+load_earlier(Av1 *a, int width, int height)
+{
+	Later *const l = a->later;
+	const int number = number_of(a);
+	const Earlier *const e = &l->earlier;
+	const Kept *const kept = e->kept[e->used][number];
+	/* Without its own pixels, it's as in the last frame. */
+	if (!kept)
+		return;
+	l->back_same = equal_marks(kept->marks, e->new_marks + number * SQUARES) & ~l->same;
+	/* It isn't worth a try if the last frame is as good for all that is new. */
+	if (!l->back_same && !(e->new_near[number][e->used] & ~e->new_near[number][e->last]))
+		return;
+	l->has_back = 1;
+	/* A larger block can also have squares that stay in both. */
+	l->back_same |= equal_marks(kept->marks, e->marks + number * SQUARES) & l->same;
+	const uint8_t *from = kept->pixels;
+	for (int k = 0; k < a->planes; k++) {
+		const int halved = k ? a->scene.halved : 0, side = SIDE >> halved;
+		load_square(l->back[k] + CORNER, from, side, at_most((width + halved) >> halved, side), at_most((height + halved) >> halved, side), 0, 0, side);
+		from += side * side;
+	}
+}
+
 /* The last column and the last row of a superblock that stays, if a superblock changes that needs them: the next one, or one of those
  * below. */
 STEP void
@@ -669,8 +705,9 @@ load_last(Av1 *a, const Av1Picture *p)
 {
 	const uint32_t mask = mask_of(a);
 	const int width = at_most(a->settings.width - a->x, SIDE), height = at_most(a->settings.height - a->y, SIDE);
-	a->later->same = a->later->all_same[a->y / SIDE * ((a->width + SIDE - 1) / SIDE) + a->x / SIDE];
-	a->later->moved_same = 0;
+	a->later->same = a->later->all_same[number_of(a)];
+	a->later->moved_same = a->later->back_same = 0;
+	a->later->has_back = 0;
 	if (is_kept(a)) {
 		load_ends(a, width, height);
 		return;
@@ -688,12 +725,20 @@ load_last(Av1 *a, const Av1Picture *p)
 	}
 	if (a->later->moves && ~a->later->same)
 		load_moved(a, p, width, height, mask);
+	if (a->later->earlier.used >= 0 && ~a->later->same)
+		load_earlier(a, width, height);
 }
 
 /* and keep it for the next one. If something moves, it waits. */
 STEP void
 keep_superblock(Av1 *a)
 {
+	if (a->number && ~a->later->same && a->later->earlier.in_vain >= 0) {
+		uint8_t *planes[PLANES] = { 0 };
+		for (int k = 0; k < a->planes; k++)
+			planes[k] = place_of(a, k);
+		keep_earlier(&a->later->earlier, number_of(a), a->number, planes, a->later->strides, a->planes, a->scene.halved);
+	}
 	for (int k = 0; k < a->planes; k++) {
 		const int halved = k ? a->scene.halved : 0, stride = a->later->strides[k];
 		uint8_t *const last = a->later->moves ? a->later->waiting[k] + (a->y & SIDE) / (1 + halved) * stride + (a->x >> halved) : place_of(a, k);
@@ -777,6 +822,7 @@ later_free(Later *l)
 			free(l->planes[k]);
 			free(l->waiting[k]);
 		}
+		earlier_end(&l->earlier);
 		free(l->kinds);
 		free(l->all_same);
 		free(l);
@@ -871,7 +917,8 @@ later_new(const Av1 *a)
 		if (!l->planes[k] || !l->waiting[k])
 			break;
 	}
-	if (l->kinds && l->all_same && l->planes[a->planes - 1] && l->waiting[a->planes - 1])
+	const int complete = earlier_start(&l->earlier, (across / SIDE) * (down / SIDE), a->planes == 1 ? SIDE * SIDE : SIDE * SIDE + (2 * SIDE * SIDE >> 2 * a->scene.halved));
+	if (complete && l->kinds && l->all_same && l->planes[a->planes - 1] && l->waiting[a->planes - 1])
 		return l;
 	later_free(l);
 	return NULL;
@@ -1039,8 +1086,39 @@ find_moves(Av1 *a, const Av1Picture *p, Area area)
 		l->shift.y--;
 	l->moves = l->shift.x || l->shift.y;
 	l->between = a->scene.halved && ((l->shift.x | l->shift.y) & 1);
-	l->kinds_used = !a->number ? 0 : l->moves ? KINDS_OF_BLOCKS : kinds ? kinds : MOVED;
-	return (Moves) { .kinds = l->kinds_used, .new = l->kinds_used != kinds, .shift = l->shift, .before = l->shift_before };
+	const int needed = l->earlier.used >= 0 ? BACK + 1 : l->moves ? MOVED + 1 : SAME + 1;
+	l->kinds_used = !a->number ? 0 : kinds > needed ? kinds : needed;
+	const Earlier *const e = &l->earlier;
+	return (Moves) { .kinds = l->kinds_used, .new = l->kinds_used != kinds, .shift = l->shift, .before = l->shift_before, .last = e->last,
+		.earlier = e->used < 0 ? e->last : e->used, .place = e->place };
+}
+
+/* Choose what the next frame has from an earlier one, and which one it replaces. */
+static void
+find_earlier(Av1 *a, const Av1Picture *p)
+{
+	Later *const l = a->later;
+	Earlier *const e = &l->earlier;
+	uint64_t *const same = l->all_same;
+	e->used = -1;
+	e->place = e->last;
+	if (e->in_vain < 0)
+		return;
+	for (int y = 0, i = 0; y < a->height; y += SIDE) {
+		for (int x = 0; x < a->width; x += SIDE, i++) {
+			/* Nothing is the same as before the first frame. */
+			if (!a->number)
+				same[i] = 0;
+			if (~same[i])
+				mark_squares(e, i, same[i], p->rgba + y * p->stride + 4 * x, p->stride, at_most(a->settings.width - x, SIDE), at_most(a->settings.height - y, SIDE), mask_of(a));
+		}
+	}
+	if (!a->number)
+		return;
+	find_near(e, same);
+	choose_used(e, same, l->changed, l->kinds_used > BACK ? 0 : LEAST_BACK);
+	if (e->in_vain >= 0)
+		choose_place(e, same, a->number);
 }
 
 /* Choose the steps, weights and filters by the first picture. */
@@ -1062,7 +1140,7 @@ show_again(Av1 *a)
 {
 	Bits b = { 0 };
 	add_bits(&b, 1, 1);
-	add_bits(&b, PLACE_OF_LAST, 3);
+	add_bits(&b, a->later->earlier.last, 3);
 	add_bits(&b, 1, 1);          /* This is the end. */
 	uint8_t unit[8];
 	if (!put_bytes(a, unit, put_unit(unit, 3, &b, 0)))
@@ -1092,6 +1170,8 @@ av1_picture(Av1 *a, const Av1Picture *p, Output *out)
 	uint8_t head[ROOM_FOR_HEADERS];
 	if (!a->number)
 		choose_settings(a, p);
+	if (a->later)
+		find_earlier(a, p);
 	const Moves moves = a->later ? find_moves(a, p, area) : (Moves) { 0 };
 	const Bits sequence = sequence_header(&a->settings), frame = frame_header(&a->settings, a->number, a->quantizer, &a->weights, &a->filters, &moves);
 	size_t n = a->number ? 0 : put_unit(head, 1, &sequence, 0);
@@ -1102,8 +1182,11 @@ av1_picture(Av1 *a, const Av1Picture *p, Output *out)
 	uint8_t *const size = start + n - frame.count / 8 - SIZE_BYTES;
 	const size_t before = out->size + n - frame.count / 8;
 	code_tiles(a, p);
-	if (a->later)
+	if (a->later) {
 		memcpy(a->later->tables, a->later->next, sizeof(a->tables));
+		if (a->later->earlier.in_vain >= 0)
+			earlier_next(&a->later->earlier, a->later->all_same, a->number);
+	}
 	if (a->failed)
 		return 0;
 	const size_t length = out->size + (a->at - a->from) - before;

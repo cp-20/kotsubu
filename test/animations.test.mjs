@@ -165,6 +165,22 @@ test("a frame of an AVIF animation in which nothing changed needs a few bytes, a
     }
 });
 
+// A frame can have squares of the last ones, but only a few of them are kept.
+test("what comes back in an AVIF animation needs few bytes", async () => {
+    const some = random(12), w = 200, h = 136, colors = Array.from({ length: 64 }, () => [some(256), some(256), some(256)]), noise = () => Uint8Array.from({ length: w * h }, () => some(64));
+    const page = noise(), menu = noise(), gif = frames => gifOf(w, h, colors, frames.map(indices => ({ x: 0, y: 0, w, h, indices, gone: 1, delay: 5 })));
+    // A menu opens and closes, and something else changes at the same time.
+    const frame = (open, k) => page.map((n, i) => open && i % w > 40 && i % w < 170 && i / w > 20 && i / w < 110 ? menu[i] : i % w < 16 && i < 16 * w ? (n + k) % 64 : n);
+    const frames = [0, 1, 0, 0, 1, 1, 0, 1, 0].map(frame);
+    for (const quality of [60, 100]) {
+        const all = await convert(gif(frames), { format: "avif", quality }), few = await convert(gif(frames.slice(0, 2)), { format: "avif", quality });
+        assert(all.data.length < 1.25 * few.data.length, `${all.data.length} bytes for all frames, and ${few.data.length} for two`);
+        const shown = await screens(Buffer.from(all.data)), wanted = await screens(gif(frames));
+        if (quality === 100) shown.forEach((screen, k) => assert.deepEqual(screen, wanted[k]));
+        else compare(shown, wanted, w, "a menu");
+    }
+});
+
 // With 256 colors or more, a frame without losses keeps the pixels that stay, too, if it gets smaller like that. The encoder learns in
 // the middle of it whether a new pixel isn't opaque. Then the frame needs all pixels, and the next one has to know what is on the screen.
 test("pixels stay in frames with many colors", async () => {

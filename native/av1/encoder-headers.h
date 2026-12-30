@@ -195,6 +195,8 @@ typedef struct {
 	int kinds;                   /* of blocks */
 	int new;                     /* The frame before had other ones, or none. */
 	Shift shift, before;         /* of this frame and the last one */
+	/* Where decoders have the last frame and the earlier one that is used, and where they put this one */
+	int last, earlier, place;
 } Moves;
 
 /* The kinds of blocks: for each segment, which features it has */
@@ -220,6 +222,11 @@ add_segments(Bits *b, const Moves *m)
 		add_bits(b, 0, 5);
 		add_bits(b, 10, 4);  /* from the second reference, */
 		add_bits(b, 1, 2);   /* which moves as a whole */
+	}
+	if (m->kinds > 4) {
+		add_bits(b, 0, 5);
+		add_bits(b, 11, 4);  /* from the third one, which is an earlier frame, */
+		add_bits(b, 1, 2);
 	}
 	for (int i = m->kinds; i < 8; i++)
 		add_bits(b, 0, 8);
@@ -269,12 +276,9 @@ add_shift(Bits *b, const Moves *m)
 	add_bits(b, 0, 5);
 }
 
-/* Where decoders keep the last frame. The key frame stays in the other seven places. */
-enum { PLACE_OF_LAST = 0 };
-
-/* The start of a header if there is more than one frame. `number` counts them. */
+/* The start of a header if there is more than one frame. `number` counts them. The first one goes to all eight places. */
 static void
-add_place(Bits *b, int number)
+add_place(Bits *b, int number, const Moves *m)
 {
 	add_bits(b, 0, 1);           /* not one of the frames before */
 	add_bits(b, number > 0, 2);
@@ -289,8 +293,9 @@ add_place(Bits *b, int number)
 		return;
 	}
 	add_bits(b, 0, 3);           /* with the probabilities of the last frame, */
-	add_bits(b, 1 << PLACE_OF_LAST, 8); /* which this one replaces */
-	add_bits(b, 0, 7 * 3);
+	add_bits(b, 1 << m->place, 8);
+	for (int i = 0; i < 7; i++)
+		add_bits(b, i == 2 ? m->earlier : m->last, 3);
 	add_bits(b, 0, 1);           /* the same size when it is shown */
 	add_bits(b, 0, 1 + 2 + 1);   /* no filters for vectors */
 }
@@ -302,7 +307,7 @@ frame_header(const Av1Settings *s, int number, int quantizer, const Weights *w, 
 	Bits b = { 0 };
 	const int colors = !s->alpha;
 	if (s->animated) {
-		add_place(&b, number);
+		add_place(&b, number, m);
 		add_bits(&b, 0, 1);  /* The next frame goes on with these probabilities. */
 	}
 	else {

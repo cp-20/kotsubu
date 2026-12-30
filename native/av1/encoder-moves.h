@@ -176,6 +176,14 @@ copy_short(uint8_t *to, const uint8_t *from, int n)
 		to[i] = from[i];
 }
 
+/* A row of a superblock. The calls of memcpy() would take longer. */
+INLINE void
+copy_row(uint8_t *to, const uint8_t *from, int side)
+{
+	for (int x = 0; x < side; x += 16)
+		wasm_v128_store(to + x, wasm_v128_load(from + x));
+}
+
 /* A square of a plane with this many pixels in a row. Places behind its edges have the pixels there. */
 STEP void
 load_square(uint8_t *to, const uint8_t *plane, size_t stride, int width, int height, int x, int y, int side)

@@ -4,6 +4,7 @@
  * these can say that all of their blocks come from the last frame, from which place there, and that nothing else follows. */
 #pragma once
 #include "encoder-blocks.h"
+#include "encoder-earlier.h"
 #include "encoder-exact.h"
 #include "encoder-moves.h"
 #include "encoder-symbols.h"
@@ -13,7 +14,7 @@ enum Kind {
 	CHANGED,                     /* the last frame, and a difference */
 	SAME,                        /* only the last frame */
 	MOVED,                       /* another place of the last frame, and maybe a difference */
-	KINDS_OF_BLOCKS,
+	BACK,                        /* an earlier frame, and maybe a difference */
 };
 
 /* For an area, in the order of a file: the waves of the difference from one place of the last frame, and if blocks of 8 x 8 pixels
@@ -47,9 +48,14 @@ typedef struct {
 	int kinds_used, moves, between;
 	uint8_t moved[PLANES + 2][PLANE_BYTES] __attribute__((aligned(16)));
 	uint64_t moved_same;
-	/* For the current area: the kinds of blocks, and the difference for those with CHANGED and MOVED */
+	/* The same for the earlier frame that is used */
+	Earlier earlier;
+	uint64_t back_same;
+	uint8_t back[PLANES][PLANE_BYTES] __attribute__((aligned(16)));
+	/* For the current area: the kinds of blocks, and the difference for those with CHANGED, MOVED and BACK */
 	uint8_t kind[16];
-	Change changes[2];
+	Change changes[3];
+	int has_back;                /* Is there anything from the earlier frame in this superblock? */
 } Later;
 
 /* The squares of a block in the superblock, as bits */
@@ -67,7 +73,7 @@ squares_of(int x, int y, int log)
 INLINE const uint8_t *
 source_of(const Later *l, int plane, enum Kind kind, int log)
 {
-	return kind != MOVED ? l->pixels[plane] : l->moved[plane && l->between && log == 3 ? plane + 2 : plane];
+	return kind == BACK ? l->back[plane] : kind != MOVED ? l->pixels[plane] : l->moved[plane && l->between && log == 3 ? plane + 2 : plane];
 }
 
 /* Compare the pixels of a superblock with those of the last frame. Only the bits in `mask` count. */
@@ -152,12 +158,13 @@ distance8(const uint8_t *a, const uint8_t *b)
 	return sum16(sum);
 }
 
-/* The better one of both places in the last frame for a block, from what they cost. `least` becomes that cost. */
+/* The best place for a block, in the last frame, at a shift there or in an earlier one, from what they cost. `least` becomes that cost. */
 INLINE enum Kind
-better_place(const int costs[2], int *least)
+better_place(const int costs[3], int *least)
 {
-	*least = costs[1] < costs[0] ? costs[1] : costs[0];
-	return costs[1] < costs[0] ? MOVED : CHANGED;
+	const int best = costs[2] < costs[0] && costs[2] < costs[1] ? 2 : costs[1] < costs[0];
+	*least = costs[best];
+	return best == 2 ? BACK : best ? MOVED : CHANGED;
 }
 
 /* As plan_area() */
@@ -169,35 +176,40 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 	find_planes(s, left, top, at);
 	const Quantizer *const q = s->quantizers[0];
 	const vec *const factors = s->quantizers[1][3 - s->halved - 2].cost;
-	int all = 0, large = 0, own_colors = 0, colors32[2] = { 0, 0 }, costs[2] = { 0, INT32_MAX }, least;
-	/* How many places in the last frame are worth a try, and if that's both for the whole area */
-	int places = 1, try_all = 1;
-	/* What it has for the area at one of them */
-#define FOR_PLACES(i) for (int i = 0; i < places; i++)
-#define BEFORE(k, i, log) (source_of(l, k, i ? MOVED : CHANGED, log) + (at[k] - s->pixels[k]))
+	int all = 0, large = 0, own_colors = 0, colors32[3] = { 0 }, costs[3] = { 0, INT32_MAX, INT32_MAX }, least;
+	/* Which of these places are worth a try, as bits, and which ones for the whole area */
+	int places = 1, try_all = 7;
+	/* What one of them has for the area */
+#define FOR_PLACES(i) for (int i = 0; i < 3; i++) if (places >> i & 1)
+#define BEFORE(k, i, log) (source_of(l, k, i == 2 ? BACK : i ? MOVED : CHANGED, log) + (at[k] - s->pixels[k]))
 	for (int quarter = 0; quarter < 4; quarter++) {
 		const int x = across_of(4 * quarter), y = down_of(4 * quarter);
 		if (x >= width || y >= height)
 			continue;
-		int parts = 0, small = 0, own = 0, colors16[2] = { 0, 0 };
-		if (l->moves) {
-			int closer = 0;
+		int parts = 0, small = 0, own = 0, colors16[3] = { 0 };
+		if (l->moves || l->has_back) {
+			int closer = 1;
 			for (int i = 4 * quarter; i < 4 * quarter + 4; i++) {
 				const int across = across_of(i), down = down_of(i), place = down * PITCH + across;
 				if (across >= width || down >= height)
 					continue;
-				closer |= distance8(at[LUMA] + place, BEFORE(LUMA, 1, 3) + place) < distance8(at[LUMA] + place, BEFORE(LUMA, 0, 3) + place);
+				const int still = distance8(at[LUMA] + place, BEFORE(LUMA, 0, 3) + place);
+				if (l->moves)
+					closer |= (distance8(at[LUMA] + place, BEFORE(LUMA, 1, 3) + place) < still) << 1;
+				if (l->has_back)
+					closer |= (distance8(at[LUMA] + place, BEFORE(LUMA, 2, 3) + place) < still) << 2;
 			}
-			places = 1 + closer;
-			costs[1] = INT32_MAX;
+			places = closer;
+			costs[1] = costs[2] = INT32_MAX;
 			try_all &= closer;
 		}
 		for (int i = 4 * quarter; i < 4 * quarter + 4; i++) {
 			const int across = across_of(i), down = down_of(i);
 			if (across >= width || down >= height)
 				continue;
-			int new = 0, colors8[2] = { 0, 0 };
-			const int same = l->same >> (top + down + (left + across) / 8) & 1, place = down * PITCH + across;
+			int new = 0, colors8[3] = { 0 };
+			const uint64_t square = (uint64_t) 1 << (top + down + (left + across) / 8);
+			const int place = down * PITCH + across;
 			for (int k = BLUE; k < PLANES && colors; k++) {
 				const int from = (down >> s->halved) * PITCH + (across >> s->halved), size = 3 - s->halved, count = size == 2 ? 2 : 8;
 				vec waves[8], others[8];
@@ -217,7 +229,8 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 			}
 			const enum Kind kind = better_place(costs, &least);
 			l->kind[i] = least <= new ? kind : OWN;
-			parts += same ? COST_OF_SAME : least <= new ? least : new;
+			least = at_most(least, new);
+			parts += (l->same | l->back_same) & square ? COST_OF_SAME : least;
 		}
 		if (x + 16 <= width && y + 16 <= height) {
 			const int from = y * PITCH + x;
@@ -253,8 +266,8 @@ plan_changes(Later *l, Scene *s, int colors, int left, int top, int width, int h
 	if (width < AREA || height < AREA || large < 4)
 		return;
 	const int own = plan32(p, at[LUMA], left, top, &q[3]) + own_colors;
-	places = 1 + (l->moves && try_all);
-	costs[1] = INT32_MAX;
+	places = l->moves || l->has_back ? try_all : 1;
+	costs[1] = costs[2] = INT32_MAX;
 	FOR_PLACES(j) {
 		Change *const c = &l->changes[j];
 		difference(p->of32, BEFORE(LUMA, j, 5), 5, c->of32);
@@ -288,7 +301,7 @@ STEP int
 code_change(Scene *s, Later *l, Block *b, uint8_t *const at[PLANES], int planes, int number, enum Kind kind)
 {
 	const int log = b->log, size = log - s->halved;
-	const Change *const c = &l->changes[kind == MOVED];
+	const Change *const c = &l->changes[kind == BACK ? 2 : kind == MOVED];
 	const int split = log == 3 && c->split[number];
 	const uint8_t *before[PLANES];
 	vec values[32], rest[2][32];
