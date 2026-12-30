@@ -56,10 +56,34 @@ static void keep(const struct Av1 *a);
 enum { ROW = AV1_SIDE, ROWS = 512 };
 static uint8_t kept_pixels[PLANES][ROW * ROWS];
 
+/* The pixels around a superblock have to be those of this picture. It can predict from them, also from those above the next one.
+ * Behind the picture, a superblock that stays repeats the edge, and the last picture can have others there. */
+static void
+check_around(const Av1 *a, int plane)
+{
+	const int halved = plane ? a->scene.halved : 0, side = SIDE >> halved, x = a->x >> halved, y = a->y >> halved;
+	const int tile = at_most(a->first + tile_side(a->width), a->settings.width), end = at_most(x + 2 * side, (tile + halved) >> halved), rows = at_most(side, ((a->settings.height + halved) >> halved) - y);
+	const uint8_t *const kept = kept_pixels[plane] + y * ROW + x, *const lines = a->lines + plane * a->width;
+	int wrong = 0;
+	if (a->y)
+		wrong |= memcmp(lines + x, kept - ROW, end - x) ? 1 : 0;
+	if (a->y && a->x > a->first)
+		wrong |= a->corner[plane] != kept[-ROW - 1] ? 2 : 0;
+	for (int i = 0; i < rows && a->x > a->first; i++)
+		wrong |= a->scene.pixels[plane][CORNER + i * PITCH - 1] != kept[i * ROW - 1] ? 4 : 0;
+	if (wrong)
+		fail("%d x %d, picture %d: the pixels around the superblock at %d, %d in plane %d are old: %s%s%s", a->settings.width, a->settings.height, a->number, a->x, a->y, plane,
+			wrong & 1 ? "above " : "", wrong & 2 ? "corner " : "", wrong & 4 ? "left" : "");
+}
+
 static void
 keep(const Av1 *a)
 {
-	for (int k = 0; k < a->planes; k++) {
+	/* If all of it stays, it's only made of copies. */
+	for (int k = 0; k < a->planes && !(a->number && !~a->later->same); k++)
+		check_around(a, k);
+	/* Those of the last frame are still there. */
+	for (int k = 0; k < a->planes && !is_kept(a); k++) {
 		const int halved = k ? a->scene.halved : 0;
 		for (int y = 0; y < a->bottom >> halved; y++)
 			memcpy(kept_pixels[k] + ((a->y >> halved) + y) * ROW + (a->x >> halved), a->scene.pixels[k] + CORNER + y * PITCH, a->right >> halved);
@@ -141,25 +165,25 @@ paint(uint8_t *rgba, int width, int height, int kind)
 }
 
 /* The next picture of an animation: some areas move, change completely or become their opposite, others change a little, and most
- * stay. Sometimes, it's the opposite of the last one everywhere. */
+ * stay. Sometimes, it's the opposite of the last one everywhere, or only a small area changes. */
 static void
 change(uint8_t *rgba, const uint8_t *before, int width, int height, int kind)
 {
 	memcpy(rgba, before, (size_t) 4 * width * height);
 	uint8_t *const other = malloc((size_t) 4 * width * height);
-	const int turn = kind >= KINDS || !some(5);
+	const int turn = kind >= KINDS || !some(5), small = !turn && !some(3), most_w = small ? at_most(width, 70) : width, most_h = small ? at_most(height, 70) : height;
 	for (int i = 0; turn && i < 4 * width * height; i++)
 		rgba[i] = 255 - rgba[i];
 	/* A part or all of it moves. New pixels come from the other side. */
-	if (!turn && some(2)) {
+	if (!turn && !small && some(2)) {
 		const Shift shift = any_shift();
 		const int left = some(3) ? 0 : some(width), top = some(3) ? 0 : some(height);
 		for (int y = top; y < height; y++)
 			for (int x = left; x < width; x++)
 				memcpy(rgba + 4 * (y * width + x), before + 4 * ((y + shift.y + 64 * height) % height * width + (x + shift.x + 64 * width) % width), 4);
 	}
-	for (int i = turn ? 0 : some(4); i > 0; i--) {
-		const int w = 1 + some(width), h = 1 + some(height), left = some(width - w + 1), top = some(height - h + 1), way = some(3), noise = 1 + some(40);
+	for (int i = turn ? 0 : small ? 1 : some(4); i > 0; i--) {
+		const int w = 1 + some(most_w), h = 1 + some(most_h), left = some(width - w + 1), top = some(height - h + 1), way = some(3), noise = 1 + some(40);
 		paint(other, width, height, some(KINDS));
 		for (int y = top; y < top + h; y++) {
 			for (int x = 4 * left; x < 4 * (left + w); x++) {
@@ -424,6 +448,9 @@ main(int argc, char **argv)
 		wild = i % 4 != 0;
 		const int most = i % 16 ? 100 : 300, wide = i % 20 == 0 ? 4000 + some(4193) : 1 + some(most);
 		check(&decoder, wide, 1 + some(most), some(4) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS), some(2) ? 1 : 2 + some(5));
+		/* Superblocks that stay on all sides of one that changes */
+		if (i % 8 == 0)
+			check(&decoder, 129 + some(120), 129 + some(120), some(4) ? 1 + some(99) : 100, some(2), some(5) == 0, some(KINDS), 3 + some(4));
 	}
 	aom_codec_destroy(&decoder);
 	printf("AV1: %d pictures\n", n);

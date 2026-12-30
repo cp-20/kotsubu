@@ -447,6 +447,13 @@ copy_last(Av1 *a, int x, int y, int log, enum Kind kind)
 	}
 }
 
+/* Is the superblock as it was, with all blocks copies of the same place? Then nobody needs its pixels, except for those at two edges. */
+INLINE int
+is_kept(const Av1 *a)
+{
+	return a->number && !~a->later->same && !a->later->moves;
+}
+
 /* Code an area of the current superblock: the part in the picture. `number` is
  * the one of its first 8 x 8 pixels in the plan. */
 STEP uint32_t *
@@ -478,7 +485,8 @@ code_area(Av1 *a, uint32_t *to, int x, int y, int log, int number)
 		to = flush(a, to);
 	if (same) {
 		const enum Kind kind = stays ? SAME : MOVED;
-		copy_last(a, x, y, log, kind);
+		if (!is_kept(a))
+			copy_last(a, x, y, log, kind);
 		return put_block(a, to, &(Block) { .log = log }, kind, x, y);
 	}
 	return a->lossless ? code_block_exactly(a, to, x, y, log, predictions) : code_block(a, to, x, y, log, number);
@@ -584,6 +592,30 @@ load_moved(Av1 *a, const Av1Picture *p, int width, int height, uint32_t mask)
 	l->moved_same = l->between ? 0 : find_moved(a, p, width, height, mask);
 }
 
+/* The last column and the last row of a superblock that stays, if a superblock changes that needs them: the next one, or one of those
+ * below. */
+STEP void
+load_ends(Av1 *a, int width, int height)
+{
+	const int across = (a->width + SIDE - 1) / SIDE, x = a->x / SIDE;
+	const uint64_t *const here = a->later->all_same + a->y / SIDE * across + x, *const below = here + across;
+	const int is_last = x + 1 == across, column = !is_last && ~here[1];
+	const int row = a->y + SIDE < a->height && (~below[0] || (x && ~below[-1]) || (!is_last && ~below[1]));
+	if (!column && !row)
+		return;
+	for (int k = 0; k < a->planes; k++) {
+		const int halved = k ? a->scene.halved : 0, w = (width + halved) >> halved, h = (height + halved) >> halved, side = SIDE >> halved;
+		const int stride = a->later->strides[k];
+		const uint8_t *const last = place_of(a, k), *const end = last + (h - 1) * stride;
+		uint8_t *const to = a->scene.pixels[k] + CORNER, *const lowest = to + (side - 1) * PITCH;
+		for (int y = 0; y < side && column; y++)
+			to[y * PITCH + side - 1] = last[at_most(y, h - 1) * stride + w - 1];
+		copy_row(lowest, end, side);
+		if (w < side)
+			memset(lowest + w, lowest[w - 1], side - w);
+	}
+}
+
 /* Compare a superblock with the last frame. */
 STEP void
 load_last(Av1 *a, const Av1Picture *p)
@@ -591,6 +623,11 @@ load_last(Av1 *a, const Av1Picture *p)
 	const uint32_t mask = mask_of(a);
 	const int width = at_most(a->settings.width - a->x, SIDE), height = at_most(a->settings.height - a->y, SIDE);
 	a->later->same = a->later->all_same[a->y / SIDE * ((a->width + SIDE - 1) / SIDE) + a->x / SIDE];
+	a->later->moved_same = 0;
+	if (is_kept(a)) {
+		load_ends(a, width, height);
+		return;
+	}
 	for (int k = 0; k < a->planes; k++) {
 		const int halved = k ? a->scene.halved : 0, w = (width + halved) >> halved, h = (height + halved) >> halved, side = SIDE >> halved;
 		const uint8_t *const last = place_of(a, k);
@@ -602,7 +639,6 @@ load_last(Av1 *a, const Av1Picture *p)
 				memset(to + y * PITCH + w, to[y * PITCH + w - 1], side - w);
 		}
 	}
-	a->later->moved_same = 0;
 	if (a->later->moves && ~a->later->same)
 		load_moved(a, p, width, height, mask);
 }
