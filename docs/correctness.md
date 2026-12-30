@@ -15,13 +15,13 @@ This page tells what you can expect from it, and what that is based on.
   [Proofs](#memory-safety) show that for nearly all of the code, and [random
   tests](#random-tests) search for mistakes in all of it. A file can still take
   longer than a Worker allows.
-- **The proofs are about version 0.5.0.** All of them passed for its code. [Code that changes
+- **The proofs are about version 0.6.0.** All of them passed for its code. [Code that changes
   later](#which-code-the-proofs-are-about) gets its name on this page until it's proven again.
 - **AVIF and HEIC** are different, because there are only [tests](#avif-files). Our own code reads and writes still AVIF files,
   and has no proof. Libraries of other projects read HEIC files and animated AVIF files, and write the latter. The code between
   the ones for AVIF and JavaScript has [proofs](#memory-safety), but only about memory.
 
-| Question | Proven for 0.5.0 | Only tested |
+| Question | Proven for 0.6.0 | Only tested |
 | --- | --- | --- |
 | [Is the picture right?](#right-pixels) | Many steps of our readers for GIF, BMP, PNG, JPEG and WebP. The arithmetic of 519 of the 838 functions with SIMD, for a few sizes and settings | Whole conversions, and nearly everything about TIFF and SVG files |
 | [Can a file overrun memory, or loop forever?](#memory-safety) | The C code stays within its memory, and each loop ends, if four small functions of the output keep their promises | The compiled module, our code and the libraries for AVIF, the one for HEIC, and that no earlier picture shows up |
@@ -49,7 +49,7 @@ If you only want to know whether to use the package, you can stop here.
 Proofs take hours, and each change of a function can need new ones. So releases
 don't wait for them: they need all tests, and somebody starts the proofs by hand.
 
-**On December 30, 2026, all proofs passed for the code of version 0.5.0:**
+**On December 30, 2026, all proofs passed for the code of version 0.6.0:**
 
 | Proofs about | Tool | Result |
 | --- | --- | --- |
@@ -193,6 +193,10 @@ to be checked by reading. In 11 compiled functions, only tests go
 [some of the ways](proofs.md#arithmetic) that the code has. For many formulas of WebP and for the filters of PNG,
 [z3 compares them with our definitions](../native/test/definitions.mjs), too.
 
+These proofs take each function on its own, compiled for speed. In the npm package, functions that take little time are
+compiled [for a small size](../native/parts.mjs), which no proof covers. [A test](../go/testdata/reference.mjs) compares
+the package with a module where all of them are compiled for speed: thousands of random files have to give the same bytes.
+
 [A list](simd.md) says for each function whether it is proven, or which test
 checks it. [Another table](proofs.md#arithmetic) says how large the rounding
 errors can be.
@@ -205,8 +209,9 @@ file on each computer. That isn't proven.
 ## Memory safety
 
 The model checker [CBMC](https://github.com/diffblue/cbmc) looks at the C code of
-the common module. That is the one for all formats but AVIF and HEIC. It also looks at [our
-code](../native/complete/avif.c) around the library for AVIF. Whatever a file contains, it has proven for [version 0.5.0](#which-code-the-proofs-are-about) that
+the common module. That is what reads and writes all formats but AVIF and HEIC. The npm package has a part of it for each
+format, and all parts share one memory. CBMC also looks at [our
+code](../native/complete/avif.c) around the library for AVIF. Whatever a file contains, it has proven for [version 0.6.0](#which-code-the-proofs-are-about) that
 
 - each read and write stays within its data, and only living memory is used,
 - no signed integer overflows, and nothing is divided by zero,

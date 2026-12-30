@@ -1,6 +1,7 @@
-// node go/testdata/reference.mjs [--rules] [--pictures] [--random=COUNT] [--seed=N] [--part=I/N] [--every=N]: what the JavaScript package makes of many
+// node go/testdata/reference.mjs [--rules] [--pictures] [--random=COUNT] [--seed=N] [--part=I/N] [--every=N] [--npm]: what the JavaScript package makes of many
 // files, with the module of the Go package. reference_test.go reads this from the standard output and compares. For each file: the length of
-// a line of JSON, that line, the length of the file, and the file.
+// a line of JSON, that line, the length of the file, and the file. With --npm, this comes from the modules of the npm package, which are
+// compiled in another way. It has to be the same.
 import { createHash } from "node:crypto";
 import { readFileSync, writeSync } from "node:fs";
 import { createAPI } from "../../src/api.mjs";
@@ -9,8 +10,11 @@ import { identify } from "../../src/engine/policy.mjs";
 
 const option = (name, usual) => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? usual;
 const seed = option("seed", "1"), [part, parts] = option("part", "1/1").split("/").map(Number);
-const module = new WebAssembly.Module(readFileSync(new URL("../raster.wasm", import.meta.url)));
-const api = createAPI({ core: () => instantiate(module) });
+const load = () => {
+    const module = new WebAssembly.Module(readFileSync(new URL("../raster.wasm", import.meta.url)));
+    return createAPI({ core: () => instantiate(module) });
+};
+const api = process.argv.includes("--npm") ? await import("../../dist/lite-node.mjs") : load();
 
 function write(bytes) {
     const length = Buffer.alloc(4);

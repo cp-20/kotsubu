@@ -14,7 +14,10 @@ tests=$PWD/../build/go
 mkdir -p "$tests"
 go test -c -o "$tests/go.test" .
 # Other systems read this file, too.
-node testdata/reference.mjs --rules --random="${COUNT:-6000}" --seed="${SEED:-1}" > "$tests/reference"
+files=(--rules --random="${COUNT:-6000}" --seed="${SEED:-1}")
+node testdata/reference.mjs "${files[@]}" > "$tests/reference"
+# The npm package has a module for each format, with other settings of the compiler.
+node testdata/reference.mjs "${files[@]}" --npm | cmp - "$tests/reference"
 KOTSUBU_REFERENCE=$tests/reference "$tests/go.test" -test.v -test.run SameAsJavaScript
 # Does that comparison notice mistakes?
 node testdata/planted.mjs "$tests/go.test"
