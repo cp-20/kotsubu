@@ -7,7 +7,7 @@ import { jumps } from "../dist/engine/jumps.mjs";
 import { modules } from "../dist/engine/modules.mjs";
 import { codec } from "../dist/engine/node.mjs";
 import { core } from "./engine.mjs";
-import { flat, png } from "./inputs.mjs";
+import { flat, heic, png } from "./inputs.mjs";
 
 const MiB = 2 ** 20, small = png(40, 30, true), large = png(1200, 1200, true), larger = flat.movie(2000, 1200, 3);
 const forAvif = () => ({ avif: codec("avif-write"), avifRead: codec("avif-read"), avifLibrary: codec("avif-library", wasm => instantiate(wasm, jumps)) });
@@ -62,6 +62,14 @@ test("the modules for AVIF don't work next to a large instance", async () => {
         assert(made[0].HEAPU8.length > 20 * MiB);
         assert.deepEqual(had, expected);
     }
+});
+
+// The Go package has only the common module, and its tests compare it with such an API.
+test("without a list, an API has the formats of its modules", async () => {
+    const { data: avif } = await createAPI({ core: core(), ...forAvif() }).convert(small, { format: "avif" }), api = createAPI({ core: core() });
+    const calls = [["convert", small, { format: "avif" }], ...[avif, heic].flatMap(file => [["convert", file], ["metadata", file], ["optimize", file, { format: "svg" }]])];
+    for (const [name, ...input] of calls) await assert.rejects(api[name](...input), { code: "UNSUPPORTED_FORMAT" });
+    assert.equal((await api.convert(small)).format, "webp");
 });
 
 // All orders of four steps, with instances that only have a size and grow as far as they can. This knows the size of a module

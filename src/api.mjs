@@ -37,10 +37,14 @@ function options(input = {}, operation, usual) {
     return { width: width ?? 0, height: height ?? 0, format, quality, ways };
 }
 
-const everything = { reads: new Set(Object.keys(mime)), writes: new Set(outputs) };
+// What these factories can do if the common module has all of its parts, as that of the Go package does
+const formatsOf = ({ avif, avifRead, heic }) => ({
+    reads: new Set(Object.keys(mime).filter(format => format === "avif" ? avifRead : format !== "heic" || heic)),
+    writes: new Set(outputs.filter(format => format !== "avif" || avif)),
+});
 
 /** The factories make instances of modules, and the sets have the formats that these modules read and write. */
-export function createAPI(factories, { reads, writes } = everything) {
+export function createAPI(factories, { reads, writes } = formatsOf(factories)) {
     const pool = modules(factories);
     const processImage = createOptimizer(pool, writes);
     // The format of a result unless the call says another one
